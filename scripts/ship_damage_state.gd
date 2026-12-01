@@ -1,0 +1,46 @@
+class_name ShipDamageState
+extends RefCounted
+
+const CORE_CODES := ["SI", "brg", "com", "lif", "CIC", "hyp", "flg"]
+const WEAPON_CODES := ["M", "L", "G", "MB", "ET"]
+
+var hits_by_code: Dictionary = {}
+var last_hits: Array[Dictionary] = []
+
+func record_hit(code: String, roll: int, hull_damage: int) -> void:
+    hits_by_code[code] = int(hits_by_code.get(code, 0)) + 1
+    last_hits.append({"code": code, "roll": roll, "hull_damage": hull_damage})
+    if last_hits.size() > 12:
+        last_hits.pop_front()
+
+func hit_count(code: String) -> int:
+    return int(hits_by_code.get(code, 0))
+
+func total_hits(codes: Array) -> int:
+    var total := 0
+    for code in codes:
+        total += hit_count(str(code))
+    return total
+
+func defense_box_losses(key: String) -> int:
+    match key:
+        "ecm_track": return hit_count("ECM")
+        "cm_track": return hit_count("CM")
+        "pd_track": return hit_count("PD")
+    return 0
+
+func launcher_losses() -> int:
+    return total_hits(WEAPON_CODES)
+
+func core_hits() -> int:
+    return total_hits(CORE_CODES)
+
+func summary() -> String:
+    if hits_by_code.is_empty():
+        return "No systems damaged"
+    var keys := hits_by_code.keys()
+    keys.sort()
+    var parts := PackedStringArray()
+    for code in keys:
+        parts.append("%s x%d" % [str(code), int(hits_by_code[code])])
+    return ", ".join(parts)
