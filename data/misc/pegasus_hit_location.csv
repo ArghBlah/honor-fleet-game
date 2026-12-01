@@ -1,0 +1,12 @@
+roll,col_2,col_3,col_4,col_5,col_6,col_7,col_8,col_9,col_10,col_11,col_12,col_13,col_14,col_15,col_16,col_17,col_18,col_19,col_20
+2-3,,,,,,,hull,hull,hull,hull,hull,hull,hull,,,,,,
+4-5,,,,,hull,hull,hull,hull,hull,hull,hull,hull,hull,hull,hull,,,,
+6-7,,,fwd,fwd,hull,hull,hull,hull,hull,hull,hull,hull,hull,hull,hull,aft,aft,,
+8,hull,hull,hull,hull,fwd,hull,hull,hull,hull,hull,hull,hull,hull,hull,aft,hull,hull,hull,hull
+9-10,hull,hull,piv,rol,SI,hull,brg,hull,SI,hull,SI,hull,brg,hull,SI,rol,piv,hull,hull
+11,hull,hull,2fwd,SI,com,lif,SI,CIC,brg,hyp,brg,CIC,SI,lif,com,SI,2aft,hull,hull
+12-13,hull,hull,piv,rol,SI,hull,brg,hull,SI,hull,SI,hull,brg,hull,SI,rol,piv,hull,hull
+14,hull,hull,hull,hull,fwd,hull,hull,hull,hull,hull,hull,hull,hull,hull,aft,hull,hull,hull,hull
+15-16,,,fwd,fwd,hull,hull,hull,hull,hull,hull,hull,hull,hull,hull,hull,aft,aft,,
+17-18,,,,,hull,hull,hull,hull,hull,hull,hull,hull,hull,hull,hull,,,,
+19-20,,,,,,,hull,hull,hull,hull,hull,hull,hull,,,,,,

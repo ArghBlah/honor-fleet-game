@@ -1,0 +1,19 @@
+[remap]
+
+importer="csv_translation"
+type="Translation"
+uid="uid://c0hlbwo3bvh8r"
+
+[deps]
+
+files=["res://data/ian/mendelssohn_hit_location.col.translation", "res://data/ian/mendelssohn_hit_location.col.translation", "res://data/ian/mendelssohn_hit_location.col.translation", "res://data/ian/mendelssohn_hit_location.col.translation", "res://data/ian/mendelssohn_hit_location.col.translation", "res://data/ian/mendelssohn_hit_location.col.translation", "res://data/ian/mendelssohn_hit_location.col.translation", "res://data/ian/mendelssohn_hit_location.col.translation", "res://data/ian/mendelssohn_hit_location.col.translation", "res://data/ian/mendelssohn_hit_location.col.translation", "res://data/ian/mendelssohn_hit_location.col.translation", "res://data/ian/mendelssohn_hit_location.col.translation", "res://data/ian/mendelssohn_hit_location.col.translation", "res://data/ian/mendelssohn_hit_location.col.translation", "res://data/ian/mendelssohn_hit_location.col.translation", "res://data/ian/mendelssohn_hit_location.col.translation", "res://data/ian/mendelssohn_hit_location.col.translation", "res://data/ian/mendelssohn_hit_location.col.translation", "res://data/ian/mendelssohn_hit_location.col.translation"]
+
+source_file="res://data/ian/mendelssohn_hit_location.csv"
+dest_files=["res://data/ian/mendelssohn_hit_location.col.translation", "res://data/ian/mendelssohn_hit_location.col.translation", "res://data/ian/mendelssohn_hit_location.col.translation", "res://data/ian/mendelssohn_hit_location.col.translation", "res://data/ian/mendelssohn_hit_location.col.translation", "res://data/ian/mendelssohn_hit_location.col.translation", "res://data/ian/mendelssohn_hit_location.col.translation", "res://data/ian/mendelssohn_hit_location.col.translation", "res://data/ian/mendelssohn_hit_location.col.translation", "res://data/ian/mendelssohn_hit_location.col.translation", "res://data/ian/mendelssohn_hit_location.col.translation", "res://data/ian/mendelssohn_hit_location.col.translation", "res://data/ian/mendelssohn_hit_location.col.translation", "res://data/ian/mendelssohn_hit_location.col.translation", "res://data/ian/mendelssohn_hit_location.col.translation", "res://data/ian/mendelssohn_hit_location.col.translation", "res://data/ian/mendelssohn_hit_location.col.translation", "res://data/ian/mendelssohn_hit_location.col.translation", "res://data/ian/mendelssohn_hit_location.col.translation"]
+
+[params]
+
+compress=1
+delimiter=0
+unescape_keys=false
+unescape_translations=true

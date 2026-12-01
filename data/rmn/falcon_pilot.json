@@ -1,0 +1,425 @@
+{
+  "class_id": "falcon",
+  "name": "Falcon",
+  "navy": "RMN",
+  "type": "DD",
+  "source": "Ship Book 1 (Jayne's), p.3 SSD, 1905 PD",
+  "point_value": 36,
+  "hull_boxes": 114,
+  "crew": {
+    "total": 292,
+    "officers": 25,
+    "enlisted": 223,
+    "marines": 44
+  },
+  "range_bands": [
+    {
+      "band": 1,
+      "range": "0-1",
+      "min": 0,
+      "max": 1,
+      "base_mql": 7,
+      "salvos": [
+        "early",
+        "middle",
+        "late"
+      ]
+    },
+    {
+      "band": 2,
+      "range": "2-4",
+      "min": 2,
+      "max": 4,
+      "base_mql": 5,
+      "salvos": [
+        "early",
+        "middle",
+        "late"
+      ]
+    },
+    {
+      "band": 3,
+      "range": "5-6",
+      "min": 5,
+      "max": 6,
+      "base_mql": 6,
+      "salvos": [
+        "early",
+        "middle",
+        "late"
+      ]
+    },
+    {
+      "band": 4,
+      "range": "7-10",
+      "min": 7,
+      "max": 10,
+      "base_mql": 7,
+      "salvos": [
+        "middle",
+        "late"
+      ]
+    },
+    {
+      "band": 5,
+      "range": "11-14",
+      "min": 11,
+      "max": 14,
+      "base_mql": 8,
+      "salvos": [
+        "middle",
+        "late"
+      ]
+    },
+    {
+      "band": 6,
+      "range": "15-18",
+      "min": 15,
+      "max": 18,
+      "base_mql": 9,
+      "salvos": [
+        "middle",
+        "late"
+      ]
+    },
+    {
+      "band": 7,
+      "range": "19-23",
+      "min": 19,
+      "max": 23,
+      "base_mql": 10,
+      "salvos": [
+        "late"
+      ]
+    },
+    {
+      "band": 8,
+      "range": "24-28",
+      "min": 24,
+      "max": 28,
+      "base_mql": 11,
+      "salvos": [
+        "late"
+      ]
+    }
+  ],
+  "mounts": {
+    "forward_hammerhead": {
+      "missile_launchers": 1,
+      "lasers": 2,
+      "fire_control_track": [
+        0,
+        2,
+        4
+      ],
+      "magazine": {
+        "missile_size": 4,
+        "dots": 12,
+        "note": "each dot = one full salvo of all launchers on this mount"
+      },
+      "laser_damage": "7/5L (damage 7 at short range, 5 at long range; see C4.1)",
+      "laser_boxes": [
+        2,
+        1
+      ],
+      "cm_track": [
+        1,
+        "2/3"
+      ],
+      "pd_track": [
+        1,
+        "1/3"
+      ],
+      "missile_boxes": [
+        1
+      ]
+    },
+    "aft_hammerhead": {
+      "missile_launchers": 1,
+      "lasers": 2,
+      "fire_control_track": [
+        0,
+        2,
+        4
+      ],
+      "magazine": {
+        "missile_size": 4,
+        "dots": 12,
+        "note": "each dot = one full salvo of all launchers on this mount"
+      },
+      "laser_damage": "7/5L (damage 7 at short range, 5 at long range; see C4.1)",
+      "laser_boxes": [
+        2,
+        1
+      ],
+      "cm_track": [
+        1,
+        "2/3"
+      ],
+      "pd_track": [
+        1,
+        "1/3"
+      ],
+      "missile_boxes": [
+        1
+      ]
+    },
+    "port_broadside": {
+      "missile_launchers": 3,
+      "lasers": 4,
+      "fire_control_track": [
+        0,
+        1,
+        3
+      ],
+      "magazine": {
+        "missile_size": 4,
+        "dots": 12,
+        "note": "each dot = one full salvo of all launchers on this mount"
+      },
+      "laser_damage": "6/4L (damage 6 at short range, 4 at long range; see C4.1)",
+      "laser_boxes": [
+        4,
+        3,
+        2,
+        1
+      ],
+      "missile_boxes": [
+        3,
+        2,
+        1
+      ],
+      "cm_track": [
+        1,
+        1,
+        "1/3"
+      ],
+      "pd_track": [
+        1,
+        1,
+        "2/3",
+        "1/3"
+      ],
+      "decoys": [
+        2,
+        2
+      ]
+    },
+    "starboard_broadside": {
+      "missile_launchers": 3,
+      "lasers": 4,
+      "fire_control_track": [
+        0,
+        1,
+        3
+      ],
+      "magazine": {
+        "missile_size": 4,
+        "dots": 12,
+        "note": "each dot = one full salvo of all launchers on this mount"
+      },
+      "laser_damage": "6/4L (damage 6 at short range, 4 at long range; see C4.1)",
+      "laser_boxes": [
+        4,
+        3,
+        2,
+        1
+      ],
+      "missile_boxes": [
+        3,
+        2,
+        1
+      ],
+      "cm_track": [
+        1,
+        1,
+        "1/3"
+      ],
+      "pd_track": [
+        1,
+        1,
+        "2/3",
+        "1/3"
+      ],
+      "decoys": [
+        2,
+        2
+      ]
+    }
+  },
+  "defenses_ship": {
+    "ecm_track": [
+      1
+    ],
+    "countermissile_note": "CM and PD boxes read from SSD; per-box values need check"
+  },
+  "movement": {
+    "pivot": {
+      "track": [
+        7,
+        5,
+        3
+      ],
+      "second_row": [
+        2,
+        2,
+        4
+      ]
+    },
+    "roll": {
+      "track": [
+        6,
+        4,
+        2
+      ]
+    },
+    "max_thrust_track": [
+      3,
+      3,
+      3,
+      2,
+      2,
+      2,
+      2,
+      1,
+      1,
+      1
+    ],
+    "forward_impeller": {
+      "boxes": 5,
+      "W_marker": true
+    },
+    "aft_impeller": {
+      "boxes": 5,
+      "W_marker": true
+    }
+  },
+  "internals": {
+    "bridge": [
+      0,
+      -1,
+      -2
+    ],
+    "structural_integrity": [
+      5,
+      6,
+      7,
+      8,
+      9,
+      10
+    ],
+    "hyper_generator": 1,
+    "life_support": 1
+  },
+  "magazines_total": {
+    "anti_ship_missiles": 96,
+    "countermissiles": 430,
+    "recon_drones": 6,
+    "ew_drones": 4
+  },
+  "confidence": {
+    "range_bands": "high (zoomed image read)",
+    "salvo_availability": "medium-high (read from zoomed Range Bands box; the Early row spans bands 1-3)",
+    "launchers_per_mount": "high (totals match spec: 8 missile launchers, 12 lasers)",
+    "fire_control_track": "high (values printed on each mount)",
+    "missile_size_and_laser_heads": "medium-high (magazine labels)",
+    "countermissile_and_pd_boxes": "high (fractions checked on zoomed image; rulebook A2.633 says these are probable kills)",
+    "hit_location_table": "high (read from two enlarged images; verify against printed page)",
+    "movement_tracks": "high (zoomed image; impeller boxes corrected to 5 + W)",
+    "magazine": "high (dot count 12 per mount; totals match spec 96 anti-ship missiles)"
+  },
+  "open_items": [
+    "Optional: spot-check the hit location grid against the printed page.",
+    "Hull track shows two wrench marks among 8 boxes; meaning not yet confirmed (likely repair or hull-box markers)."
+  ],
+  "hit_location": {
+    "scale": 3,
+    "core_armor": 1,
+    "file": "falcon_hit_location.csv",
+    "core_cells_note": "Grey block read from the image (rolls 9-10, 11, 12-13 across the central columns). Core armor 1."
+  },
+  "corrections": [
+    "Earlier CM/PD fractions (1/2) corrected to 1/3 and 2/3 using the zoomed display.",
+    "Earlier 'laser_head' label corrected: 6/4L and 7/5L are beam weapons with range damage falloff (C4.1).",
+    "Impeller tracks corrected from 10 boxes to 5 boxes plus W marker (zoomed image)."
+  ],
+  "officers_and_crew": {
+    "game_effect": {
+      "TAC": {
+        "POOR": "+1 MQL",
+        "AVG": "-",
+        "VETERAN": "-1 MQL",
+        "ELITE": "-2 MQL"
+      },
+      "EWO": {
+        "POOR": "-1 ECM",
+        "AVG": "-",
+        "VETERAN": "+1 ECM",
+        "ELITE": "+2 ECM"
+      },
+      "ATO": {
+        "POOR": "-1 CM",
+        "AVG": "-",
+        "VETERAN": "+1 CM",
+        "ELITE": "+1 CM & PD"
+      },
+      "HELM": {
+        "POOR": "-1 Piv & Rol",
+        "AVG": "-",
+        "VETERAN": "+1 Rol",
+        "ELITE": "+1 Piv or Rol"
+      },
+      "ENG": {
+        "POOR": "round down",
+        "AVG": "-",
+        "VETERAN": "round up",
+        "ELITE": "+1 thrust"
+      },
+      "CREW_check": {
+        "POOR": "<=2",
+        "AVG": "<=5",
+        "VETERAN": "<=7",
+        "ELITE": "<=9"
+      }
+    },
+    "cost_by_grade_P_A_V_E": {
+      "TAC": [
+        -1,
+        0,
+        1,
+        2
+      ],
+      "EWO": [
+        -1,
+        0,
+        1,
+        2
+      ],
+      "ATO": [
+        -1,
+        0,
+        1,
+        2
+      ],
+      "HELM": [
+        -4,
+        0,
+        2,
+        6
+      ],
+      "ENG": [
+        -7,
+        0,
+        7,
+        20
+      ],
+      "CREW": [
+        -1,
+        0,
+        1,
+        1
+      ]
+    },
+    "confidence": "high (zoomed image)"
+  }
+}

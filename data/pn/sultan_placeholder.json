@@ -1,0 +1,77 @@
+{
+  "class_id": "sultan",
+  "name": "Sultan",
+  "navy": "PN",
+  "type": "BC",
+  "status": "PLACEHOLDER",
+  "source": "Summary row (Ship Book 1 p.32): BC, 223 pts, 1892-1926 PD, 14-week endurance, broadside 18M 6L 6G, chase 6M 2L. Everything else is invented.",
+  "point_value": 223,
+  "hull_boxes": 280,
+  "hull_boxes_note": "estimate, between Star Knight (204) and Reliant (319) for a 223-point ship",
+  "mounts": {
+    "forward_hammerhead": {
+      "missile_launchers": 3,
+      "lasers": 1,
+      "fire_control_track": [
+        0,
+        2,
+        3
+      ],
+      "magazine": {
+        "missile_size": 6,
+        "dots": 20
+      }
+    },
+    "aft_hammerhead": {
+      "missile_launchers": 3,
+      "lasers": 1,
+      "fire_control_track": [
+        0,
+        2,
+        3
+      ],
+      "magazine": {
+        "missile_size": 6,
+        "dots": 20
+      }
+    },
+    "port_broadside": {
+      "missile_launchers": 9,
+      "lasers": 3,
+      "grasers": 3,
+      "fire_control_track": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "magazine": {
+        "missile_size": 6,
+        "dots": 20
+      }
+    },
+    "starboard_broadside": {
+      "missile_launchers": 9,
+      "lasers": 3,
+      "grasers": 3,
+      "fire_control_track": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "magazine": {
+        "missile_size": 6,
+        "dots": 20
+      }
+    }
+  },
+  "range_bands": "use the Reliant's bands as a stand-in (placeholder)",
+  "hit_location": {
+    "file": "sultan_hit_location.csv",
+    "note": "copied from the Reliant as a stand-in; not a Sultan grid"
+  },
+  "open_items": [
+    "Replace with the classified SSD once registration is available."
+  ]
+}

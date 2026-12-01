@@ -1,0 +1,19 @@
+[remap]
+
+importer="csv_translation"
+type="Translation"
+uid="uid://cby7hafxyauu"
+
+[deps]
+
+files=["res://data/rules/ecm_kill_table.quality.translation", "res://data/rules/ecm_kill_table.quality.translation", "res://data/rules/ecm_kill_table.quality.translation", "res://data/rules/ecm_kill_table.quality.translation", "res://data/rules/ecm_kill_table.quality.translation", "res://data/rules/ecm_kill_table.quality.translation", "res://data/rules/ecm_kill_table.quality.translation", "res://data/rules/ecm_kill_table.quality.translation", "res://data/rules/ecm_kill_table.quality.translation", "res://data/rules/ecm_kill_table.quality.translation", "res://data/rules/ecm_kill_table.quality.translation", "res://data/rules/ecm_kill_table.quality.translation", "res://data/rules/ecm_kill_table.quality.translation", "res://data/rules/ecm_kill_table.quality.translation", "res://data/rules/ecm_kill_table.quality.translation", "res://data/rules/ecm_kill_table.quality.translation", "res://data/rules/ecm_kill_table.quality.translation", "res://data/rules/ecm_kill_table.quality.translation", "res://data/rules/ecm_kill_table.quality.translation", "res://data/rules/ecm_kill_table.quality.translation", "res://data/rules/ecm_kill_table.quality.translation", "res://data/rules/ecm_kill_table.quality.translation", "res://data/rules/ecm_kill_table.quality.translation", "res://data/rules/ecm_kill_table.quality.translation", "res://data/rules/ecm_kill_table.quality.translation"]
+
+source_file="res://data/rules/ecm_kill_table.csv"
+dest_files=["res://data/rules/ecm_kill_table.quality.translation", "res://data/rules/ecm_kill_table.quality.translation", "res://data/rules/ecm_kill_table.quality.translation", "res://data/rules/ecm_kill_table.quality.translation", "res://data/rules/ecm_kill_table.quality.translation", "res://data/rules/ecm_kill_table.quality.translation", "res://data/rules/ecm_kill_table.quality.translation", "res://data/rules/ecm_kill_table.quality.translation", "res://data/rules/ecm_kill_table.quality.translation", "res://data/rules/ecm_kill_table.quality.translation", "res://data/rules/ecm_kill_table.quality.translation", "res://data/rules/ecm_kill_table.quality.translation", "res://data/rules/ecm_kill_table.quality.translation", "res://data/rules/ecm_kill_table.quality.translation", "res://data/rules/ecm_kill_table.quality.translation", "res://data/rules/ecm_kill_table.quality.translation", "res://data/rules/ecm_kill_table.quality.translation", "res://data/rules/ecm_kill_table.quality.translation", "res://data/rules/ecm_kill_table.quality.translation", "res://data/rules/ecm_kill_table.quality.translation", "res://data/rules/ecm_kill_table.quality.translation", "res://data/rules/ecm_kill_table.quality.translation", "res://data/rules/ecm_kill_table.quality.translation", "res://data/rules/ecm_kill_table.quality.translation", "res://data/rules/ecm_kill_table.quality.translation"]
+
+[params]
+
+compress=1
+delimiter=0
+unescape_keys=false
+unescape_translations=true

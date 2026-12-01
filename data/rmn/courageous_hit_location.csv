@@ -1,0 +1,12 @@
+roll,col_2,col_3,col_4,col_5,col_6,col_7,col_8,col_9,col_10,col_11,col_12,col_13,col_14,col_15,col_16,col_17,col_18,col_19,col_20
+2-3,,fcon,,,,,M,M,M,M,M,M,G,,,,,fcon,
+4-5,,hull,,,dcy,fcon,CM,L,PD,G,PD,L,CM,fcon,dcy,,,hull,
+6-7,CM,mag,fwd,fwd,hull,ECM,mag,mag,mag,sdwl,mag,mag,mag,ECM,hull,aft,aft,mag,CM
+8,L,hull,hull,hull,fwd,hull,hull,hull,hull,hull,hull,hull,hull,hull,aft,hull,hull,hull,L
+9-10,PD,hull,piv,rol,SI,hull,brg,hull,SI,hull,SI,hull,brg,hull,SI,rol,piv,hull,PD
+11,M,hull,2fwd,SI,com,lif,SI,CIC,brg,hyp,brg,CIC,SI,lif,com,SI,2aft,hull,M
+12-13,PD,mag,piv,rol,SI,hull,brg,hull,SI,hull,SI,hull,brg,hull,SI,rol,piv,mag,PD
+14,M,hull,hull,hull,fwd,hull,hull,hull,hull,hull,hull,hull,hull,hull,aft,hull,hull,hull,M
+15-16,CM,mag,fwd,fwd,hull,ECM,mag,mag,mag,sdwl,mag,mag,mag,ECM,hull,aft,aft,mag,CM
+17-18,,hull,,,dcy,fcon,CM,L,PD,G,PD,L,CM,fcon,dcy,,,hull,
+19-20,,fcon,,,,,M,M,M,M,M,M,G,,,,,fcon,

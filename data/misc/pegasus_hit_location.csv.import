@@ -1,0 +1,19 @@
+[remap]
+
+importer="csv_translation"
+type="Translation"
+uid="uid://cofe6be41qkb2"
+
+[deps]
+
+files=["res://data/misc/pegasus_hit_location.col.translation", "res://data/misc/pegasus_hit_location.col.translation", "res://data/misc/pegasus_hit_location.col.translation", "res://data/misc/pegasus_hit_location.col.translation", "res://data/misc/pegasus_hit_location.col.translation", "res://data/misc/pegasus_hit_location.col.translation", "res://data/misc/pegasus_hit_location.col.translation", "res://data/misc/pegasus_hit_location.col.translation", "res://data/misc/pegasus_hit_location.col.translation", "res://data/misc/pegasus_hit_location.col.translation", "res://data/misc/pegasus_hit_location.col.translation", "res://data/misc/pegasus_hit_location.col.translation", "res://data/misc/pegasus_hit_location.col.translation", "res://data/misc/pegasus_hit_location.col.translation", "res://data/misc/pegasus_hit_location.col.translation", "res://data/misc/pegasus_hit_location.col.translation", "res://data/misc/pegasus_hit_location.col.translation", "res://data/misc/pegasus_hit_location.col.translation", "res://data/misc/pegasus_hit_location.col.translation"]
+
+source_file="res://data/misc/pegasus_hit_location.csv"
+dest_files=["res://data/misc/pegasus_hit_location.col.translation", "res://data/misc/pegasus_hit_location.col.translation", "res://data/misc/pegasus_hit_location.col.translation", "res://data/misc/pegasus_hit_location.col.translation", "res://data/misc/pegasus_hit_location.col.translation", "res://data/misc/pegasus_hit_location.col.translation", "res://data/misc/pegasus_hit_location.col.translation", "res://data/misc/pegasus_hit_location.col.translation", "res://data/misc/pegasus_hit_location.col.translation", "res://data/misc/pegasus_hit_location.col.translation", "res://data/misc/pegasus_hit_location.col.translation", "res://data/misc/pegasus_hit_location.col.translation", "res://data/misc/pegasus_hit_location.col.translation", "res://data/misc/pegasus_hit_location.col.translation", "res://data/misc/pegasus_hit_location.col.translation", "res://data/misc/pegasus_hit_location.col.translation", "res://data/misc/pegasus_hit_location.col.translation", "res://data/misc/pegasus_hit_location.col.translation", "res://data/misc/pegasus_hit_location.col.translation"]
+
+[params]
+
+compress=1
+delimiter=0
+unescape_keys=false
+unescape_translations=true

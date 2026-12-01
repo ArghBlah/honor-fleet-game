@@ -1,0 +1,89 @@
+{
+  "class_id": "starhauler",
+  "name": "Starhauler Modular Freighter",
+  "navy": "Civilian",
+  "type": "M",
+  "source": "Ship Book 2 p.29 SSD, 1905 PD",
+  "point_value": 10,
+  "hull_boxes": 63,
+  "strategic_endurance_weeks": 25,
+  "crew": {
+    "total": 25,
+    "officers": 13,
+    "enlisted": 12
+  },
+  "cargo_tons": 1799750,
+  "cargo_note": "modular; standard 25,000-ton containers",
+  "armament": "none (the Missile Platform conversion is separate, see the book's Missile Platform entry)",
+  "mounts": {},
+  "defenses_ship": {
+    "ecm_track": [
+      0
+    ]
+  },
+  "command": {
+    "bridge": [
+      0,
+      -1,
+      -2
+    ]
+  },
+  "movement": {
+    "pivot": {
+      "track": [
+        2,
+        2,
+        1
+      ],
+      "second_row": [
+        6,
+        6,
+        12
+      ]
+    },
+    "roll": {
+      "track": [
+        2,
+        2,
+        1
+      ]
+    },
+    "max_thrust_track": [
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1
+    ]
+  },
+  "internals": {
+    "structural_integrity": [
+      "C",
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10
+    ],
+    "life_support": 1,
+    "communications": 1,
+    "hyper_generator": 1
+  },
+  "hit_location": {
+    "scale": 2,
+    "core_armor": 0,
+    "file": "starhauler_hit_location.csv"
+  },
+  "confidence": {
+    "hit_location_table": "high (same grid as Pegasus; checked both halves)",
+    "movement_and_SI": "medium (from the printed display text)"
+  },
+  "open_items": [
+    "Verify the SI track and max thrust with a zoom."
+  ]
+}

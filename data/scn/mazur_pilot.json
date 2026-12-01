@@ -1,0 +1,100 @@
+{
+  "class_id": "mazur",
+  "name": "Mazur (LAC)",
+  "navy": "SCN",
+  "type": "LAC",
+  "source": "Ship Book 2 p.2-3 SSD, 1905 PD",
+  "point_value": 28,
+  "hull_boxes": 12,
+  "strategic_endurance_weeks": 3,
+  "crew": {
+    "total": 16,
+    "officers": 2,
+    "enlisted": 14
+  },
+  "structure_note": "LACs use a squadron damage track (10 LACs per sheet), not a hit location grid. Each LAC is one row.",
+  "per_lac": {
+    "broadside_missile_boxes": 2,
+    "missile_box_capacity": 6,
+    "lasers": "1 (4L)",
+    "point_defense": "boxes printed on sheet"
+  },
+  "squadron": {
+    "ecm": 2,
+    "max_thrust": 3,
+    "lacs_per_sheet": 10,
+    "cost_by_lac_count": [
+      28,
+      56,
+      84,
+      112,
+      140,
+      168,
+      196,
+      224,
+      252,
+      280
+    ]
+  },
+  "mounts": {
+    "broadside": {
+      "missile_launchers": 2,
+      "lasers": 1,
+      "laser_damage": "4L",
+      "missile_size": 3,
+      "missile_boxes_per_launcher": 6,
+      "fire_control_track": null,
+      "fire_control_note": "not transcribed; the earlier value was a range band row by mistake"
+    }
+  },
+  "range_bands": [
+    {
+      "band": 1,
+      "range": "0-1",
+      "base_mql": 9
+    },
+    {
+      "band": 2,
+      "range": "2-3",
+      "base_mql": 7
+    },
+    {
+      "band": 3,
+      "range": "4-5",
+      "base_mql": 8
+    },
+    {
+      "band": 4,
+      "range": "6-8",
+      "base_mql": 9
+    },
+    {
+      "band": 5,
+      "range": "9-11",
+      "base_mql": 10
+    },
+    {
+      "band": 6,
+      "range": "12-15",
+      "base_mql": 11
+    },
+    {
+      "band": 7,
+      "range": "16-19",
+      "base_mql": 12
+    },
+    {
+      "band": 8,
+      "range": "20-23",
+      "base_mql": 13
+    }
+  ],
+  "confidence": {
+    "squadron_structure": "high",
+    "per_lac_values": "medium (LAC layout read from the printed sheet at overview level)"
+  },
+  "open_items": [
+    "Confirm per-LAC missile box and laser counts with a zoom.",
+    "Confirm the range band edges against the sheet."
+  ]
+}

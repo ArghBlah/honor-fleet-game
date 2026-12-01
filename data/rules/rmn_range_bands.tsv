@@ -1,0 +1,113 @@
+class_id	name	band_index	range_min	range_max	base_mql	source
+falcon	Falcon	1	0	1	7	SB1 p.3
+falcon	Falcon	2	2	4	5	SB1 p.3
+falcon	Falcon	3	5	6	6	SB1 p.3
+falcon	Falcon	4	7	10	7	SB1 p.3
+falcon	Falcon	5	11	14	8	SB1 p.3
+falcon	Falcon	6	15	18	9	SB1 p.3
+falcon	Falcon	7	19	23	10	SB1 p.3
+falcon	Falcon	8	24	28	11	SB1 p.3
+chanson	Chanson	1	0	1	7	SB1 p.5
+chanson	Chanson	2	2	4	5	SB1 p.5
+chanson	Chanson	3	5	6	6	SB1 p.5
+chanson	Chanson	4	7	10	7	SB1 p.5
+chanson	Chanson	5	11	14	8	SB1 p.5
+chanson	Chanson	6	15	18	9	SB1 p.5
+chanson	Chanson	7	19	23	10	SB1 p.5
+chanson	Chanson	8	24	28	11	SB1 p.5
+courageous	Courageous	1	0	1	8	SB1 p.7
+courageous	Courageous	2	2	4	6	SB1 p.7
+courageous	Courageous	3	5	6	7	SB1 p.7
+courageous	Courageous	4	7	10	8	SB1 p.7
+courageous	Courageous	5	11	14	9	SB1 p.7
+courageous	Courageous	6	15	17	10	SB1 p.7
+courageous	Courageous	7	18	22	11	SB1 p.7
+courageous	Courageous	8	23	26	12	SB1 p.7
+apollo	Apollo	1	0	1	7	SB1 p.9
+apollo	Apollo	2	2	4	5	SB1 p.9
+apollo	Apollo	3	5	6	6	SB1 p.9
+apollo	Apollo	4	7	10	7	SB1 p.9
+apollo	Apollo	5	11	14	8	SB1 p.9
+apollo	Apollo	6	15	18	9	SB1 p.9
+apollo	Apollo	7	19	23	10	SB1 p.9
+apollo	Apollo	8	24	28	11	SB1 p.9
+crusader	Crusader	1	0	1	6	SB1 p.11
+crusader	Crusader	2	2	4	4	SB1 p.11
+crusader	Crusader	3	5	6	5	SB1 p.11
+crusader	Crusader	4	7	10	6	SB1 p.11
+crusader	Crusader	5	11	14	7	SB1 p.11
+crusader	Crusader	6	15	19	8	SB1 p.11
+crusader	Crusader	7	20	24	9	SB1 p.11
+crusader	Crusader	8	25	29	10	SB1 p.11
+prince_consort	Prince Consort	1	0	1	6	SB1 p.13
+prince_consort	Prince Consort	2	2	4	4	SB1 p.13
+prince_consort	Prince Consort	3	5	6	5	SB1 p.13
+prince_consort	Prince Consort	4	7	10	6	SB1 p.13
+prince_consort	Prince Consort	5	11	14	7	SB1 p.13
+prince_consort	Prince Consort	6	15	19	8	SB1 p.13
+prince_consort	Prince Consort	7	20	24	9	SB1 p.13
+prince_consort	Prince Consort	8	25	29	10	SB1 p.13
+star_knight	Star Knight	1	0	1	6	SB1 p.15
+star_knight	Star Knight	2	2	4	4	SB1 p.15
+star_knight	Star Knight	3	5	6	5	SB1 p.15
+star_knight	Star Knight	4	7	10	6	SB1 p.15
+star_knight	Star Knight	5	11	14	7	SB1 p.15
+star_knight	Star Knight	6	15	19	8	SB1 p.15
+star_knight	Star Knight	7	20	24	9	SB1 p.15
+star_knight	Star Knight	8	25	29	10	SB1 p.15
+reliant	Reliant	1	0	1	6	SB1 p.17
+reliant	Reliant	2	2	4	4	SB1 p.17
+reliant	Reliant	3	5	6	5	SB1 p.17
+reliant	Reliant	4	7	10	6	SB1 p.17
+reliant	Reliant	5	11	14	7	SB1 p.17
+reliant	Reliant	6	15	19	8	SB1 p.17
+reliant	Reliant	7	20	24	9	SB1 p.17
+reliant	Reliant	8	25	29	10	SB1 p.17
+bastogne	Bastogne	1	0	1	9	SB1 p.19
+bastogne	Bastogne	2	2	4	7	SB1 p.19
+bastogne	Bastogne	3	5	6	8	SB1 p.19
+bastogne	Bastogne	4	7	10	9	SB1 p.19
+bastogne	Bastogne	5	11	14	10	SB1 p.19
+bastogne	Bastogne	6	15	17	11	SB1 p.19
+bastogne	Bastogne	7	18	22	12	SB1 p.19
+bastogne	Bastogne	8	23	26	13	SB1 p.19
+brilliance	Brilliance	1	0	1	9	SB1 p.21
+brilliance	Brilliance	2	2	4	7	SB1 p.21
+brilliance	Brilliance	3	5	6	8	SB1 p.21
+brilliance	Brilliance	4	7	10	9	SB1 p.21
+brilliance	Brilliance	5	11	14	10	SB1 p.21
+brilliance	Brilliance	6	15	17	11	SB1 p.21
+brilliance	Brilliance	7	18	22	12	SB1 p.21
+brilliance	Brilliance	8	23	26	13	SB1 p.21
+conqueror	Conqueror	1	0	1	9	SB1 p.23
+conqueror	Conqueror	2	2	4	7	SB1 p.23
+conqueror	Conqueror	3	5	6	8	SB1 p.23
+conqueror	Conqueror	4	7	10	9	SB1 p.23
+conqueror	Conqueror	5	11	14	10	SB1 p.23
+conqueror	Conqueror	6	15	17	11	SB1 p.23
+conqueror	Conqueror	7	18	22	12	SB1 p.23
+conqueror	Conqueror	8	23	26	13	SB1 p.23
+sword	Sword	1	0	1	8	SB1 p.25
+sword	Sword	2	2	4	6	SB1 p.25
+sword	Sword	3	5	6	7	SB1 p.25
+sword	Sword	4	7	10	8	SB1 p.25
+sword	Sword	5	11	14	9	SB1 p.25
+sword	Sword	6	15	18	10	SB1 p.25
+sword	Sword	7	19	23	11	SB1 p.25
+sword	Sword	8	24	28	12	SB1 p.25
+mars_b	Mars-B	1	0	1	8	SB1 p.27
+mars_b	Mars-B	2	2	4	6	SB1 p.27
+mars_b	Mars-B	3	5	6	7	SB1 p.27
+mars_b	Mars-B	4	7	10	8	SB1 p.27
+mars_b	Mars-B	5	11	14	9	SB1 p.27
+mars_b	Mars-B	6	15	18	10	SB1 p.27
+mars_b	Mars-B	7	19	23	11	SB1 p.27
+mars_b	Mars-B	8	24	28	12	SB1 p.27
+astra	Astra	1	0	1	8	SB1 p.29
+astra	Astra	2	2	4	6	SB1 p.29
+astra	Astra	3	5	6	7	SB1 p.29
+astra	Astra	4	7	10	8	SB1 p.29
+astra	Astra	5	11	14	9	SB1 p.29
+astra	Astra	6	15	18	10	SB1 p.29
+astra	Astra	7	19	23	11	SB1 p.29
+astra	Astra	8	24	28	12	SB1 p.29

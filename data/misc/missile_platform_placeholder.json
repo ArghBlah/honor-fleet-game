@@ -1,0 +1,22 @@
+{
+  "class_id": "missile_platform",
+  "name": "Missile Platform",
+  "navy": "Registered",
+  "type": "M",
+  "status": "PLACEHOLDER",
+  "source": "Summary row (Ship Book 2 p.32): M, 18 pts, 25-week endurance, broadside 24M, chase none. Everything else is invented.",
+  "point_value": 18,
+  "hull_boxes": null,
+  "strategic_endurance_weeks": 25,
+  "mounts": {
+    "broadside": {
+      "missile_launchers": 24,
+      "lasers": 0,
+      "magazine": "invented"
+    },
+    "note": "Modular platform: 24 missile launchers on a freighter frame (see the Starhauler modification)"
+  },
+  "open_items": [
+    "Replace with the classified display once registration is available."
+  ]
+}

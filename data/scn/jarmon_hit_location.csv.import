@@ -1,0 +1,19 @@
+[remap]
+
+importer="csv_translation"
+type="Translation"
+uid="uid://ei37jg6q02rb"
+
+[deps]
+
+files=["res://data/scn/jarmon_hit_location.col.translation", "res://data/scn/jarmon_hit_location.col.translation", "res://data/scn/jarmon_hit_location.col.translation", "res://data/scn/jarmon_hit_location.col.translation", "res://data/scn/jarmon_hit_location.col.translation", "res://data/scn/jarmon_hit_location.col.translation", "res://data/scn/jarmon_hit_location.col.translation", "res://data/scn/jarmon_hit_location.col.translation", "res://data/scn/jarmon_hit_location.col.translation", "res://data/scn/jarmon_hit_location.col.translation", "res://data/scn/jarmon_hit_location.col.translation", "res://data/scn/jarmon_hit_location.col.translation", "res://data/scn/jarmon_hit_location.col.translation", "res://data/scn/jarmon_hit_location.col.translation", "res://data/scn/jarmon_hit_location.col.translation", "res://data/scn/jarmon_hit_location.col.translation", "res://data/scn/jarmon_hit_location.col.translation", "res://data/scn/jarmon_hit_location.col.translation", "res://data/scn/jarmon_hit_location.col.translation"]
+
+source_file="res://data/scn/jarmon_hit_location.csv"
+dest_files=["res://data/scn/jarmon_hit_location.col.translation", "res://data/scn/jarmon_hit_location.col.translation", "res://data/scn/jarmon_hit_location.col.translation", "res://data/scn/jarmon_hit_location.col.translation", "res://data/scn/jarmon_hit_location.col.translation", "res://data/scn/jarmon_hit_location.col.translation", "res://data/scn/jarmon_hit_location.col.translation", "res://data/scn/jarmon_hit_location.col.translation", "res://data/scn/jarmon_hit_location.col.translation", "res://data/scn/jarmon_hit_location.col.translation", "res://data/scn/jarmon_hit_location.col.translation", "res://data/scn/jarmon_hit_location.col.translation", "res://data/scn/jarmon_hit_location.col.translation", "res://data/scn/jarmon_hit_location.col.translation", "res://data/scn/jarmon_hit_location.col.translation", "res://data/scn/jarmon_hit_location.col.translation", "res://data/scn/jarmon_hit_location.col.translation", "res://data/scn/jarmon_hit_location.col.translation", "res://data/scn/jarmon_hit_location.col.translation"]
+
+[params]
+
+compress=1
+delimiter=0
+unescape_keys=false
+unescape_translations=true

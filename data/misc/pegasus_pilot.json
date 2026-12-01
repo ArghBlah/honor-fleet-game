@@ -1,0 +1,91 @@
+{
+  "class_id": "pegasus",
+  "name": "Pegasus Passenger Liner",
+  "navy": "Civilian",
+  "type": "P",
+  "source": "Ship Book 2 p.27 SSD, 1905 PD",
+  "point_value": 19,
+  "hull_boxes": 43,
+  "strategic_endurance_weeks": 40,
+  "crew": {
+    "total": 100,
+    "officers": 50,
+    "enlisted": 50,
+    "passengers": 5000
+  },
+  "cargo_tons": 32250,
+  "armament": "none",
+  "mounts": {},
+  "defenses_ship": {
+    "ecm_track": [
+      0
+    ]
+  },
+  "command": {
+    "bridge": [
+      0,
+      -1,
+      -2
+    ]
+  },
+  "movement": {
+    "pivot": {
+      "track": [
+        3,
+        2,
+        2
+      ],
+      "second_row": [
+        4,
+        6,
+        6
+      ]
+    },
+    "roll": {
+      "track": [
+        3,
+        2,
+        2
+      ]
+    },
+    "max_thrust_track": [
+      3,
+      3,
+      3,
+      2,
+      2,
+      2,
+      2,
+      1,
+      1,
+      1
+    ]
+  },
+  "internals": {
+    "structural_integrity": [
+      7,
+      8,
+      9,
+      10
+    ],
+    "life_support": 1,
+    "communications": 1,
+    "hyper_generator": 1
+  },
+  "hit_location": {
+    "scale": 1,
+    "core_armor": 0,
+    "file": "pegasus_hit_location.csv"
+  },
+  "officers_and_crew": {
+    "cost_note": "Civilian crew grades: CREW check only (<=2 poor through <=9 elite)"
+  },
+  "confidence": {
+    "hit_location_table": "high (two enlarged images)",
+    "movement_and_SI": "medium (from the printed display text)",
+    "range_bands": "not applicable (no weapons)"
+  },
+  "open_items": [
+    "Verify the pivot second row and SI track with a zoom."
+  ]
+}

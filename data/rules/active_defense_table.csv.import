@@ -1,0 +1,19 @@
+[remap]
+
+importer="csv_translation"
+type="Translation"
+uid="uid://b3oyq7w7jx48j"
+
+[deps]
+
+files=["res://data/rules/active_defense_table.quality.translation", "res://data/rules/active_defense_table.quality.translation", "res://data/rules/active_defense_table.quality.translation", "res://data/rules/active_defense_table.quality.translation", "res://data/rules/active_defense_table.quality.translation", "res://data/rules/active_defense_table.quality.translation", "res://data/rules/active_defense_table.quality.translation", "res://data/rules/active_defense_table.quality.translation", "res://data/rules/active_defense_table.quality.translation", "res://data/rules/active_defense_table.quality.translation", "res://data/rules/active_defense_table.quality.translation", "res://data/rules/active_defense_table.quality.translation", "res://data/rules/active_defense_table.quality.translation", "res://data/rules/active_defense_table.quality.translation", "res://data/rules/active_defense_table.quality.translation", "res://data/rules/active_defense_table.quality.translation", "res://data/rules/active_defense_table.quality.translation", "res://data/rules/active_defense_table.quality.translation", "res://data/rules/active_defense_table.quality.translation"]
+
+source_file="res://data/rules/active_defense_table.csv"
+dest_files=["res://data/rules/active_defense_table.quality.translation", "res://data/rules/active_defense_table.quality.translation", "res://data/rules/active_defense_table.quality.translation", "res://data/rules/active_defense_table.quality.translation", "res://data/rules/active_defense_table.quality.translation", "res://data/rules/active_defense_table.quality.translation", "res://data/rules/active_defense_table.quality.translation", "res://data/rules/active_defense_table.quality.translation", "res://data/rules/active_defense_table.quality.translation", "res://data/rules/active_defense_table.quality.translation", "res://data/rules/active_defense_table.quality.translation", "res://data/rules/active_defense_table.quality.translation", "res://data/rules/active_defense_table.quality.translation", "res://data/rules/active_defense_table.quality.translation", "res://data/rules/active_defense_table.quality.translation", "res://data/rules/active_defense_table.quality.translation", "res://data/rules/active_defense_table.quality.translation", "res://data/rules/active_defense_table.quality.translation", "res://data/rules/active_defense_table.quality.translation"]
+
+[params]
+
+compress=1
+delimiter=0
+unescape_keys=false
+unescape_translations=true

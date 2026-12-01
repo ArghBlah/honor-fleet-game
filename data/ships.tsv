@@ -1,0 +1,35 @@
+id	name	faction	type	point_value	service_pd	strategic_endurance_weeks	broadside	chase	hull_boxes	classified	source
+falcon	Falcon	RMN	DD	36	1856-1916	9	3M 4L	1M 2L	114	no	SB1 summary; SSD p.3
+chanson	Chanson	RMN	DD	35	1867-1927	12	3M 3L	2M 1L	123	no	SB1 summary; SSD p.5
+courageous	Courageous	RMN	CL	35	1820-1907	9	7M 2L 2G	2M 1L	135	no	SB1 summary; SSD p.7
+fearless	HMS Fearless	RMN	CL	37	1832-1900	9	2M 1L 7ET GL	2M 1L		yes (Reg-01)	SB1 summary
+apollo	Apollo	RMN	CL	39	1856-1916	15	5M 6L	2M 1L	149	no	SB1 summary; SSD p.9
+crusader	Crusader	RMN	CA	109	1851-1908	16	6M 3L 1G	2M 1L	177	no	SB1 summary; SSD p.11
+prince_consort	Prince Consort	RMN	CA	111	1851-1908	16	8M 3L 2G	2M 1L	173	no	SB1 summary; SSD p.13
+star_knight	Star Knight	RMN	CA	124	1893-1926	15	8M 3L 2G	2M 1L	204	no	SB1 summary; SSD p.15
+reliant	Reliant	RMN	BC	270	1896-1946	20	22M 8L 6G 2ET	4M 1L 2G	319	no	SB1 summary; SSD p.17
+bastogne	Bastogne	PN	DD	32	1883-1946	8	8M 1L	1M 1L	111	no	SB1 summary; SSD p.19
+brilliance	Brilliance	PN	CL	35	1832-1901	14	4M 10L	2M 2L	143	no	SB1 summary; SSD p.21
+conqueror	Conqueror	PN	CL	42	1895-1967	13	9M 6L	2M 1L	152	no	SB1 summary; SSD p.23
+sword	Sword	PN	CA	91	1867-1919	15	7M 5L	2M 1L	178	no	SB1 summary; SSD p.25
+mars_b	Mars-B	PN	CA	119	1905-1957	12	11M 12L	3M 3G	244	no	SB1 summary; SSD p.27
+sultan	Sultan	PN	BC	223	1892-1926	14	18M 6L 6G	6M 2L		yes (Reg-02)	SB1 summary
+astra	Astra	PN	AMC	254	1897-1946	25	20M 10G	6M 2G	473	no	SB1 summary; SSD p.29
+medium_merchant	Medium Merchant	Civilian	M	12	n/a	25	none	none	90	no	SB1 summary; SSD p.31
+large_merchant	Large Merchant	Civilian	M	13	n/a	25	none	none	104	no	SB1 summary; SSD p.31
+mazur	Mazur	SCN	LAC	28	1872-1917	3	2MB 1L	none	12	no	SB2 summary; SSD p.3
+gryf	Gryf	SCN	FG	30	1868-1902	10	6M 3L	1M 1L	92	no	SB2 summary; SSD p.5
+cheslav	Joachim Cheslav	SCN	DD	32	1867-1907	12	8M 1L	1M 1L	118	no	SB2 summary; SSD p.7
+wroclaw	Wroclaw	SCN	CL	41	1873-1912	15	10M 2L	3M 2L	144	no	SB2 summary; SSD p.9
+telmach	Telmach	SCN	CA	82	1848-1910	13	10M 2L	2M 1L	147	no	SB2 summary; SSD p.11
+jarmon	Jarmon	SCN	CA	75	1884-1930	16	15M 3L	3M 2L	185	no	SB2 summary; SSD p.13
+silesia	Silesia	SCN	BC	177	1881-1940	16	20M 6L	4M 2L	242	no	SB2 summary; SSD p.15
+dolch	Dolch	IAN	DD	39	1872-1921	16	4M 3L 1G	2M 1L	124	no	SB2 summary; SSD p.17
+nachtschatten	Nachtschatten	IAN	CL	44	1876-1917	16	7M 4L 1G	2M 1L	145	no	SB2 summary; SSD p.19
+emden	Emden	IAN	CA	115	1859-1911	16	10M 5L 2G	2M 1G	187	no	SB2 summary; SSD p.21
+mendelssohn	Mendelssohn	IAN	BC	276	1843-1906	16	25M 10L 6G	6M 3L 1G	340	no	SB2 summary; SSD p.23
+liberator	Liberator	Pirate (LIF)	CL	31	n/a	16	12MB 6L	2MB 2L	121	no	SB2 summary; SSD p.25
+pegasus	Pegasus Passenger Liner	Civilian	P	19	n/a	40	none	none	43	no	SB2 summary; SSD p.27
+starhauler	Starhauler Modular Freighter	Civilian	M	10	n/a	25	none	none	63	no	SB2 summary; SSD p.29
+missile_platform	Missile Platform	Registered	M	18	n/a	25	24M	none		yes (Reg-04)	SB2 summary
+schronienie	Schronienie Transfer Station	Pirate (LIF)	SB	1085	n/a	52	24M 6L	none	203	no	SB2 summary; SSD p.31

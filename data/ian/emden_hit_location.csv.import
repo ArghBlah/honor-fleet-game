@@ -1,0 +1,19 @@
+[remap]
+
+importer="csv_translation"
+type="Translation"
+uid="uid://cl2lqbc72uenf"
+
+[deps]
+
+files=["res://data/ian/emden_hit_location.col.translation", "res://data/ian/emden_hit_location.col.translation", "res://data/ian/emden_hit_location.col.translation", "res://data/ian/emden_hit_location.col.translation", "res://data/ian/emden_hit_location.col.translation", "res://data/ian/emden_hit_location.col.translation", "res://data/ian/emden_hit_location.col.translation", "res://data/ian/emden_hit_location.col.translation", "res://data/ian/emden_hit_location.col.translation", "res://data/ian/emden_hit_location.col.translation", "res://data/ian/emden_hit_location.col.translation", "res://data/ian/emden_hit_location.col.translation", "res://data/ian/emden_hit_location.col.translation", "res://data/ian/emden_hit_location.col.translation", "res://data/ian/emden_hit_location.col.translation", "res://data/ian/emden_hit_location.col.translation", "res://data/ian/emden_hit_location.col.translation", "res://data/ian/emden_hit_location.col.translation", "res://data/ian/emden_hit_location.col.translation"]
+
+source_file="res://data/ian/emden_hit_location.csv"
+dest_files=["res://data/ian/emden_hit_location.col.translation", "res://data/ian/emden_hit_location.col.translation", "res://data/ian/emden_hit_location.col.translation", "res://data/ian/emden_hit_location.col.translation", "res://data/ian/emden_hit_location.col.translation", "res://data/ian/emden_hit_location.col.translation", "res://data/ian/emden_hit_location.col.translation", "res://data/ian/emden_hit_location.col.translation", "res://data/ian/emden_hit_location.col.translation", "res://data/ian/emden_hit_location.col.translation", "res://data/ian/emden_hit_location.col.translation", "res://data/ian/emden_hit_location.col.translation", "res://data/ian/emden_hit_location.col.translation", "res://data/ian/emden_hit_location.col.translation", "res://data/ian/emden_hit_location.col.translation", "res://data/ian/emden_hit_location.col.translation", "res://data/ian/emden_hit_location.col.translation", "res://data/ian/emden_hit_location.col.translation", "res://data/ian/emden_hit_location.col.translation"]
+
+[params]
+
+compress=1
+delimiter=0
+unescape_keys=false
+unescape_translations=true

@@ -1,0 +1,158 @@
+{
+  "class_id": "schronienie",
+  "name": "Schronienie Transfer Station",
+  "navy": "Pirate (LIF)",
+  "type": "SB",
+  "source": "Ship Book 2 p.31 SSD, 1905 PD",
+  "point_value": 1085,
+  "hull_boxes": 203,
+  "strategic_endurance_weeks": 52,
+  "crew": {
+    "total": 624,
+    "officers": 94,
+    "enlisted": 530,
+    "passengers": 3000
+  },
+  "small_craft": {
+    "cutters": 8,
+    "pinnaces": 4,
+    "cargo_shuttles": 12
+  },
+  "mounts": {
+    "weapon_mount": {
+      "missile_launchers": 24,
+      "lasers": 6,
+      "fire_control_track": [
+        0,
+        0,
+        1,
+        1,
+        2,
+        2
+      ],
+      "magazine": {
+        "missile_size": 7,
+        "dots": "see SSD (single ladder)"
+      },
+      "laser_damage": "8/5L",
+      "laser_boxes": [
+        6,
+        5,
+        4,
+        3,
+        2,
+        1
+      ],
+      "cm_track": [
+        4,
+        4,
+        3,
+        3,
+        3,
+        2,
+        2,
+        2,
+        1,
+        1,
+        "2/3",
+        "1/3"
+      ],
+      "pd_track": [
+        4,
+        4,
+        4,
+        3,
+        3,
+        2,
+        2,
+        2,
+        1,
+        1,
+        "2/3",
+        "1/3"
+      ],
+      "decoys": [
+        4,
+        4
+      ]
+    }
+  },
+  "defenses_ship": {
+    "ecm_track": [
+      1,
+      1,
+      1,
+      0,
+      0
+    ]
+  },
+  "command": {
+    "bridge": [
+      0,
+      -1,
+      -2
+    ]
+  },
+  "movement": {
+    "pivot": {
+      "track": [
+        2,
+        2,
+        2,
+        1,
+        1,
+        1
+      ],
+      "second_row": [
+        6,
+        6,
+        6,
+        12,
+        12,
+        12
+      ]
+    },
+    "roll": {
+      "track": [
+        3,
+        3,
+        2,
+        2,
+        2,
+        1
+      ]
+    },
+    "note": "no impellers; station is fixed in place"
+  },
+  "internals": {
+    "structural_integrity": [
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10
+    ],
+    "life_support": 1,
+    "communications": 1
+  },
+  "hit_location": {
+    "scale": 8,
+    "core_armor": 1,
+    "file": "schronienie_hit_location.csv",
+    "layout_note": "Bubble grid: rows 2-20 are the vertical axis (aft to fore), columns 2-20 are port to starboard. Grey cells form the core. Blanks are outside the hull."
+  },
+  "officers_and_crew": {
+    "note": "crew check and cost rows as printed"
+  },
+  "confidence": {
+    "mount": "high (launcher count matches spec of 24; lasers match spec of 6)",
+    "hit_location": "medium-high (zoomed halves; the grid is sparse, so check a few rows)",
+    "movement_and_SI": "medium (read from the overview)"
+  },
+  "open_items": [
+    "Verify CM and PD tracks and the magazine dot count with a zoom.",
+    "Spot-check a few rows of the bubble grid."
+  ]
+}
