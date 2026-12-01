@@ -255,9 +255,48 @@ func _build_ui() -> void:
 
     log_box = RichTextLabel.new()
     log_box.bbcode_enabled = true
+    log_box.selection_enabled = true
+    log_box.focus_mode = Control.FOCUS_ALL
+    log_box.mouse_filter = Control.MOUSE_FILTER_STOP
     log_box.scroll_following = true
-    log_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
-    # The log now shows in the top-left banner only; the box below the controls is not added.
+    log_box.anchor_left = 0.0
+    log_box.anchor_right = 0.0
+    log_box.anchor_top = 0.0
+    log_box.anchor_bottom = 0.0
+    log_box.offset_left = 10.0
+    log_box.offset_top = 46.0
+    log_box.offset_right = 640.0
+    log_box.offset_bottom = 520.0
+    log_box.visible = false
+    add_child(log_box)
+
+    msg_btn = Button.new()
+    msg_btn.text = "Messages"
+    msg_btn.toggle_mode = true
+    msg_btn.anchor_left = 0.0
+    msg_btn.anchor_right = 0.0
+    msg_btn.anchor_top = 0.0
+    msg_btn.anchor_bottom = 0.0
+    msg_btn.offset_left = 10.0
+    msg_btn.offset_top = 10.0
+    msg_btn.offset_right = 120.0
+    msg_btn.offset_bottom = 38.0
+    msg_btn.toggled.connect(_on_messages_toggled)
+    add_child(msg_btn)
+
+    copy_btn = Button.new()
+    copy_btn.text = "Copy all"
+    copy_btn.anchor_left = 0.0
+    copy_btn.anchor_right = 0.0
+    copy_btn.anchor_top = 0.0
+    copy_btn.anchor_bottom = 0.0
+    copy_btn.offset_left = 130.0
+    copy_btn.offset_top = 10.0
+    copy_btn.offset_right = 230.0
+    copy_btn.offset_bottom = 38.0
+    copy_btn.pressed.connect(_on_copy_messages)
+    copy_btn.visible = false
+    add_child(copy_btn)
 
 
 func _load_json(path: String) -> Dictionary:
@@ -480,7 +519,6 @@ func _try_select_ship(mouse: Vector2) -> bool:
             if not m["dead"] and (last_mid_screen + (m["pos"] - last_mid_world) * last_px).distance_to(mouse) < 20.0:
                 return false
         selected_ship = ""
-        _log("Selection cleared.")
     queue_redraw()
     return true
 
@@ -540,6 +578,17 @@ func _on_launch_cm() -> void:
         _launch_cm(player, salvo, int(cm_spin.value))
         return
     _queue_add({"t": time_slider.value, "kind": "cm", "salvo_id": selected_id, "n": int(cm_spin.value)})
+
+
+func _on_messages_toggled(on: bool) -> void:
+    log_box.visible = on
+    copy_btn.visible = on
+
+
+func _on_copy_messages() -> void:
+    # Copies the whole log, plain text, to the clipboard.
+    DisplayServer.clipboard_set(log_box.get_parsed_text())
+    _log("Messages copied to the clipboard.")
 
 
 func _on_resume() -> void:
@@ -1142,9 +1191,6 @@ func _log(msg: String) -> void:
     var plain := RegEx.new()
     plain.compile("\\[[^\\]]*\\]")
     banner += plain.sub(msg, "", true) + "\n"
-    var lines := banner.split("\n")
-    if lines.size() > 8:
-        banner = "\n".join(lines.slice(lines.size() - 8))
 
 
 func _draw() -> void:
@@ -1184,11 +1230,6 @@ func _draw() -> void:
     _draw_trail("player", mid_world, mid_screen, px, Color(0.3, 0.8, 1.0))
     _draw_trail("ai", mid_world, mid_screen, px, Color(1.0, 0.5, 0.3))
 
-    var y := 20.0
-    for line in banner.split("\n"):
-        if line.strip_edges() != "":
-            draw_string(font, Vector2(12, y), line, HORIZONTAL_ALIGNMENT_LEFT, size.x - 24, 13, Color(1, 1, 0.8))
-            y += 17.0
 
     for cm in cms:
         var cs: Vector2 = mid_screen + (cm["pos"] - mid_world) * px
@@ -1360,6 +1401,8 @@ var beam_timer := 0.0
 var beams_engaged := false
 var flash: Array = []           # floating damage numbers
 var resume_btn: Button
+var msg_btn: Button
+var copy_btn: Button
 var pause_text := ""          # "", "player", or "ai"
 var cam_follow := true
 var trails: Dictionary = {"player": [], "ai": []}
