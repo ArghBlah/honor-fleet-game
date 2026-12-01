@@ -32,6 +32,21 @@ func defense_box_losses(key: String) -> int:
 func launcher_losses() -> int:
     return total_hits(WEAPON_CODES)
 
+func fire_control_penalty() -> int:
+    return hit_count("fcon")
+
+func forward_impeller_hits() -> int:
+    return hit_count("fwd") + (2 * hit_count("2fwd"))
+
+func aft_impeller_hits() -> int:
+    return hit_count("aft") + (2 * hit_count("2aft"))
+
+func pivot_hits() -> int:
+    return hit_count("piv")
+
+func roll_hits() -> int:
+    return hit_count("rol")
+
 func core_hits() -> int:
     return total_hits(CORE_CODES)
 

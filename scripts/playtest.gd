@@ -5,15 +5,16 @@ const DamageResolverType = preload("res://scripts/damage_resolver.gd")
 
 var damage_rng := RandomNumberGenerator.new()
 
-# PLAYTEST BUILD 7: continuous flight, heading wheel, long-range salvos.
+# PLAYTEST BUILD 9.2: continuous flight, heading wheel, long-range salvos.
 # HOUSE RULES (not in the book) are marked HOUSE.
 
 const FALCON_PATH := "res://data/rmn/falcon_pilot.json"
+const APOLLO_PATH := "res://data/rmn/apollo_pilot.json"
 const CHANSON_PATH := "res://data/rmn/chanson_pilot.json"
 const ECM_CSV := "res://data/rules/ecm_kill_table.csv"
 const ACTIVE_CSV := "res://data/rules/active_defense_table.csv"
 
-const PANEL_H := 170.0
+const PANEL_H := 230.0
 const CYCLE_SECONDS := 10.0      # game seconds per planning cycle
 const SIM_STEP := 0.05           # physics step in game seconds
 const TIME_SCALE := 1.0          # game seconds per real second (tune this)
@@ -40,6 +41,7 @@ const INTEL_CAP := 2             # HOUSE: most probes that can add to launch acc
 var ecm_rows: Array = []
 var active_rows: Array = []
 var player: Dictionary
+var apollo: Dictionary
 var ai: Dictionary
 var missiles: Array = []
 var turn := 1
@@ -96,18 +98,19 @@ func _make_background() -> void:
 
 
 func _new_game() -> void:
-	player = _make_ship(FALCON_PATH, Vector2(0, 0), 0.0)
+	player = _make_ship(FALCON_PATH, Vector2(0, -6), 0.0)
+	apollo = _make_ship(APOLLO_PATH, Vector2(0, 6), 0.0)
 	ai = _make_ship(CHANSON_PATH, Vector2(START_RANGE, 0), PI)
 	missiles = []
 	cms = []
-	trails = {"player": [], "ai": []}
+	trails = {"player": [], "apollo": [], "ai": []}
 	trail_timer = 0.0
 	beam_timer = 0.0
 	beams_engaged = false
 	flash = []
 	cam_follow = true
 	selected_id = -1
-	selected_ship = ""
+	selected_ship = "player"
 	turn = 1
 	cycle_t = 0.0
 	ai_cooldown = 0.0
@@ -494,17 +497,25 @@ func _roll_location(ship: Dictionary) -> String:
 
 
 
+func _active_friendly() -> Dictionary:
+	return apollo if selected_ship == "apollo" else player
+
+
+func _friendly_ships() -> Array:
+	return [player, apollo]
+
+
 # ---------- player input ----------
 
 func _on_thrust_changed(v: float) -> void:
 	if state == "plan":
-		player["plan_thrust"] = v / 100.0
+		_active_friendly()["plan_thrust"] = v / 100.0
 
 
 func _on_launch() -> void:
-	if state != "plan" or not player["alive"]:
+	if state != "plan" or not _active_friendly()["alive"]:
 		return
-	_queue_add({"t": time_slider.value, "kind": "salvo", "n": int(launch_spin.value), "probe": probe_check.button_pressed})
+	_queue_add({"t": time_slider.value, "kind": "salvo", "shooter": selected_ship, "n": int(launch_spin.value), "probe": probe_check.button_pressed})
 
 
 func _on_time_changed(_v: float) -> void:
@@ -513,26 +524,25 @@ func _on_time_changed(_v: float) -> void:
 
 
 func _try_select_ship(mouse: Vector2) -> bool:
-	# Click a ship to select it. Click empty space to clear the selection.
 	if mouse.y > size.y - PANEL_H:
 		return false
-	var pp: Vector2 = last_player_screen
-	var ap: Vector2 = last_mid_screen + (ai["pos"] - last_mid_world) * last_px
-	if player["alive"] and mouse.distance_to(pp) < 22.0 and not (selected_ship == "player" and mouse.distance_to(pp) > WHEEL_R + 25.0):
-		selected_ship = "player"
-	elif ai["alive"] and mouse.distance_to(ap) < 22.0:
-		selected_ship = "ai"
-	else:
-		# Let wheel and missile clicks through; otherwise clear the selection.
-		var d: Vector2 = mouse - pp
-		if selected_ship == "player" and d.length() > 10.0 and d.length() < WHEEL_R + 25.0:
-			return false
-		for m in missiles:
-			if not m["dead"] and (last_mid_screen + (m["pos"] - last_mid_world) * last_px).distance_to(mouse) < 20.0:
-				return false
-		selected_ship = ""
-	queue_redraw()
-	return true
+	var screens := {
+		"player": last_mid_screen + (player["pos"] - last_mid_world) * last_px,
+		"apollo": last_mid_screen + (apollo["pos"] - last_mid_world) * last_px,
+		"ai": last_mid_screen + (ai["pos"] - last_mid_world) * last_px,
+	}
+	for key in ["player", "apollo", "ai"]:
+		var ship: Dictionary = player if key == "player" else (apollo if key == "apollo" else ai)
+		if ship["alive"] and mouse.distance_to(screens[key]) < 22.0:
+			selected_ship = key
+			if key != "ai":
+				thrust_slider.value = float(ship["plan_thrust"]) * 100.0
+				launch_spin.max_value = maxi(1, int(ship["total_launchers"]) - int(ship["launchers_lost"]))
+				launch_spin.value = mini(launch_spin.value, launch_spin.max_value)
+			_update_status()
+			queue_redraw()
+			return true
+	return false
 
 
 func _select_next() -> void:
@@ -572,11 +582,12 @@ func _queue_add(item: Dictionary) -> void:
 
 func _detected(salvo: Dictionary) -> bool:
 	# Enemy salvos are detected once they are inside sensor range.
-	return salvo["owner"] == ai["name"] and salvo["pos"].distance_to(player["pos"]) <= SENSOR_RANGE
+	var defender := _active_friendly()
+	return salvo["owner"] == ai["name"] and salvo["target"] == defender and salvo["pos"].distance_to(defender["pos"]) <= SENSOR_RANGE
 
 
 func _on_launch_cm() -> void:
-	if not player["alive"]:
+	if not _active_friendly()["alive"]:
 		return
 	var salvo: Dictionary = _find_salvo(selected_id)
 	if salvo.is_empty():
@@ -587,7 +598,7 @@ func _on_launch_cm() -> void:
 		return
 	if state == "exec" or state == "pause":
 		# Reactive: the countermissiles go out now, while the turn is running or paused.
-		_launch_cm(player, salvo, int(cm_spin.value))
+		_launch_cm(_active_friendly(), salvo, int(cm_spin.value))
 		return
 	_queue_add({"t": time_slider.value, "kind": "cm", "salvo_id": selected_id, "n": int(cm_spin.value)})
 
@@ -635,7 +646,7 @@ func _gui_input(event: InputEvent) -> void:
 	if _try_select_missile(event.position):
 		accept_event()
 		return
-	if state == "plan" and player["alive"] and selected_ship == "player" and _wheel_click(event.position):
+	if state == "plan" and player["alive"] and selected_ship in ["player", "apollo"] and _wheel_click(event.position):
 		accept_event()
 
 
@@ -655,11 +666,13 @@ func _try_select_missile(mouse: Vector2) -> bool:
 
 
 func _wheel_click(mouse: Vector2) -> bool:
-	var d: Vector2 = mouse - last_player_screen
+	var ship := _active_friendly()
+	var ship_screen: Vector2 = last_mid_screen + (ship["pos"] - last_mid_world) * last_px
+	var d: Vector2 = mouse - ship_screen
 	if d.length() <= 10.0 or d.length() >= WHEEL_R + 25.0:
 		return false
 	var deg := roundi(rad_to_deg(d.angle()))
-	player["plan_facing"] = deg_to_rad(float(deg))
+	ship["plan_facing"] = deg_to_rad(float(deg))
 	_log("Heading planned: %d deg." % deg)
 	queue_redraw()
 	return true
@@ -719,19 +732,20 @@ func _step(dt: float) -> void:
 	if trail_timer >= TRAIL_STEP:
 		trail_timer = 0.0
 		_add_trail("player", player["pos"])
+		_add_trail("apollo", apollo["pos"])
 		_add_trail("ai", ai["pos"])
 	_run_queue()
-	for s in [player, ai]:
+	for s in [player, apollo, ai]:
 		if s["alive"]:
 			_step_ship(s, dt)
 	_ai_respond()
 	_step_cms(dt)
 	_step_missiles(dt)
-	for s in [player, ai]:
+	for s in [player, apollo, ai]:
 		if s["alive"] and s["hull"] <= 0:
 			s["alive"] = false
 			_log("[color=red]%s is destroyed.[/color]" % s["name"])
-	if not player["alive"] or not ai["alive"]:
+	if (not player["alive"] and not apollo["alive"]) or not ai["alive"]:
 		_end_game()
 		return
 	if cycle_t >= CYCLE_SECONDS:
@@ -756,7 +770,8 @@ func _run_queue() -> void:
 	queue = rest
 	for q in due:
 		if q["kind"] == "salvo":
-			_launch(player, ai, int(q["n"]), bool(q["probe"]))
+			var shooter: Dictionary = apollo if str(q.get("shooter", "player")) == "apollo" else player
+			_launch(shooter, ai, int(q["n"]), bool(q["probe"]))
 		else:
 			var salvo: Dictionary = _find_salvo(int(q["salvo_id"]))
 			if salvo.is_empty():
@@ -765,15 +780,35 @@ func _run_queue() -> void:
 				_launch_cm(player, salvo, int(q["n"]))
 
 
+func _remaining_impeller_fraction(s: Dictionary) -> float:
+	var movement: Dictionary = s["data"].get("movement", {})
+	var fwd_boxes := maxi(1, int(movement.get("forward_impeller", {}).get("boxes", 1)))
+	var aft_boxes := maxi(1, int(movement.get("aft_impeller", {}).get("boxes", 1)))
+	var damage_state = DamageResolverType.ensure_state(s)
+	var fwd_left := maxi(0, fwd_boxes - int(damage_state.forward_impeller_hits()))
+	var aft_left := maxi(0, aft_boxes - int(damage_state.aft_impeller_hits()))
+	return minf(float(fwd_left) / float(fwd_boxes), float(aft_left) / float(aft_boxes))
+
+
+func _pivot_fraction(s: Dictionary) -> float:
+	var track: Array = s["data"].get("movement", {}).get("pivot", {}).get("track", [1])
+	if track.is_empty():
+		return 1.0
+	var damage_state = DamageResolverType.ensure_state(s)
+	var index := mini(int(damage_state.pivot_hits()), track.size() - 1)
+	return clampf(float(track[index]) / float(maxi(1, int(track[0]))), 0.1, 1.0)
+
+
 func _step_ship(s: Dictionary, dt: float) -> void:
 	# Turn rate falls as speed rises: changing course at speed takes longer.
 	var speed: float = s["vel"].length()
-	var turn_rate: float = deg_to_rad(BASE_TURN_DEG) / (1.0 + speed / SPEED_KNEE)
+	var turn_rate: float = (deg_to_rad(BASE_TURN_DEG) * _pivot_fraction(s)) / (1.0 + speed / SPEED_KNEE)
 	var diff: float = wrapf(s["plan_facing"] - s["facing"], -PI, PI)
 	var step_turn: float = turn_rate * dt
 	s["facing"] = wrapf(s["facing"] + clampf(diff, -step_turn, step_turn), -PI, PI)
 	# Thrust acts along the facing. Reversing means turning around first.
-	var accel: Vector2 = Vector2.from_angle(s["facing"]) * (s["max_accel"] * s["plan_thrust"])
+	var drive_fraction := _remaining_impeller_fraction(s)
+	var accel: Vector2 = Vector2.from_angle(s["facing"]) * (s["max_accel"] * drive_fraction * s["plan_thrust"])
 	s["vel"] += accel * dt
 	if s["vel"].length() > s["max_speed"]:
 		s["vel"] = s["vel"].normalized() * s["max_speed"]
@@ -812,10 +847,10 @@ func _end_game() -> void:
 	state = "over"
 	commit_btn.disabled = true
 	launch_btn.disabled = true
-	if player["alive"]:
-		_log("[color=green]Victory. Your Falcon holds the field.[/color]")
+	if ai["alive"] == false:
+		_log("[color=green]Victory. Falcon and Apollo hold the field.[/color]")
 	else:
-		_log("[color=red]Defeat. Your Falcon is lost.[/color]")
+		_log("[color=red]Defeat. Both friendly ships are lost.[/color]")
 
 
 # ---------- countermissiles ----------
@@ -873,7 +908,7 @@ func _step_cms(dt: float) -> void:
 func _ai_respond() -> void:
 	# HOUSE: the AI answers each player salvo that gets within 40 hexes, once, with half its missiles.
 	for m in missiles:
-		if m["dead"] or m["owner"] != player["name"] or m["ai_responded"]:
+		if m["dead"] or not (m["owner"] in [player["name"], apollo["name"]]) or m["ai_responded"]:
 			continue
 		if m["pos"].distance_to(ai["pos"]) <= 40.0:
 			m["ai_responded"] = true
@@ -885,17 +920,23 @@ func _ai_respond() -> void:
 # ---------- AI ----------
 
 func _ai_plan() -> void:
-	ai["plan_facing"] = (player["pos"] - ai["pos"]).angle()
+	var targets := _friendly_ships().filter(func(sh) -> bool: return bool(sh["alive"]))
+	if targets.is_empty():
+		return
+	targets.sort_custom(func(a, b) -> bool: return ai["pos"].distance_to(a["pos"]) < ai["pos"].distance_to(b["pos"]))
+	var target: Dictionary = targets[0]
+	ai["plan_facing"] = (target["pos"] - ai["pos"]).angle()
 	ai["plan_thrust"] = 1.0
-	if ai_cooldown <= 0.0 and ai["alive"] and _range() <= 90 and ai["magazine"] >= 10:
-		_launch(ai, player, 10)
+	var r := int(round(ai["pos"].distance_to(target["pos"])))
+	if ai_cooldown <= 0.0 and ai["alive"] and r <= 90 and ai["magazine"] >= 10:
+		_launch(ai, target, 10)
 		ai_cooldown = AI_COOLDOWN
 
 
 # ---------- combat ----------
 
 func _range() -> int:
-	return int(round(player["pos"].distance_to(ai["pos"])))
+	return int(round(_active_friendly()["pos"].distance_to(ai["pos"])))
 
 
 func _band_for(ship: Dictionary, r: int) -> Dictionary:
@@ -914,6 +955,8 @@ func _launch_mql(shooter: Dictionary, r: int) -> int:
 	var mql := int(band["base_mql"])
 	if r > NEAR_RANGE:
 		mql += int(float(r - NEAR_RANGE) / 40.0)
+	var damage_state = DamageResolverType.ensure_state(shooter)
+	mql += int(damage_state.fire_control_penalty())
 	return mql
 
 
@@ -951,6 +994,7 @@ func _launch(shooter: Dictionary, target: Dictionary, n_req: int, probe: bool = 
 	if shooter["name"] == ai["name"] and state == "exec":
 		state = "pause"
 		selected_id = salvo["id"]
+		selected_ship = "apollo" if target == apollo else "player"
 		_log("[color=yellow]Enemy launches %d missiles (#%d) at range %d. Turn paused: launch countermissiles if you want, then press Resume.[/color]" % [n, salvo["id"], r])
 	var tag := " (probe)" if probe else ""
 	var intel_note := " (intel -%d)" % int(shooter["intel"]) if int(shooter["intel"]) > 0 else ""
@@ -974,8 +1018,9 @@ func _resolve_salvo(m: Dictionary) -> void:
 	var mql: int = m["mql"]
 	var ecm := _ecm_kills(n, mql + _ecm_of(target))
 	n -= ecm
-	var cm := _active_kills(n, _sum_track(target, "cm_track"), mql + randi_range(1, 10))
-	n -= cm
+	# Countermissiles are resolved in flight by _step_cms(). Do not apply the
+	# target's CM track again at impact, or the same defense is counted twice.
+	var cm := 0
 	var pd := _active_kills(n, _sum_track(target, "pd_track"), mql + randi_range(1, 10))
 	n -= pd
 	var hits := maxi(0, n)
@@ -983,7 +1028,7 @@ func _resolve_salvo(m: Dictionary) -> void:
 	_flash(target, "-%d" % int(result["hull_damage"]))
 	var locations: PackedStringArray = result["locations"]
 	var location_text := ", ".join(locations) if not locations.is_empty() else "none"
-	_log("Impact on %s: %d missiles. ECM %d, CM %d, PD %d. %d hit: %d core, %d weapon, %d magazine. %d hull boxes. Locations: %s." % [
+	_log("Impact on %s: %d missiles arrived. ECM %d, CM-at-impact %d, PD %d. %d hit: %d core, %d weapon, %d magazine. %d hull boxes. Locations: %s." % [
 		target["name"], m["n"], ecm, cm, pd, hits, result["core_hits"], result["weapon_hits"],
 		result["magazine_hits"], result["hull_damage"], location_text])
 	if m["probe"]:
@@ -1050,7 +1095,7 @@ func _fire_beams(shooter: Dictionary, target: Dictionary) -> void:
 
 func _beam_hit(target: Dictionary, dmg: int, loc: String) -> void:
 	# HOUSE: a beam box costs half its damage in hull boxes; core hits double.
-	var boxes := maxi(1, dmg / 2)
+	var boxes: int = maxi(1, floori(float(dmg) / 2.0))
 	var damage_state = DamageResolverType.ensure_state(target)
 	if loc in ["SI", "brg", "com", "lif", "CIC", "hyp", "flg"]:
 		boxes *= 2
@@ -1065,8 +1110,8 @@ func _beam_hit(target: Dictionary, dmg: int, loc: String) -> void:
 
 func _ecm_of(ship: Dictionary) -> int:
 	var track: Array = ship["data"].get("defenses_ship", {}).get("ecm_track", [0]).duplicate()
-	var state = DamageResolverType.ensure_state(ship)
-	var losses: int = int(state.defense_box_losses("ecm_track"))
+	var damage_state = DamageResolverType.ensure_state(ship)
+	var losses: int = int(damage_state.defense_box_losses("ecm_track"))
 	while losses > 0 and not track.is_empty():
 		track.pop_front()
 		losses -= 1
@@ -1081,8 +1126,8 @@ func _sum_track(ship: Dictionary, key: String) -> float:
 			boxes.append(_frac_any(value))
 	boxes.sort()
 	boxes.reverse()
-	var state = DamageResolverType.ensure_state(ship)
-	var losses: int = int(state.defense_box_losses(key))
+	var damage_state = DamageResolverType.ensure_state(ship)
+	var losses: int = int(damage_state.defense_box_losses(key))
 	while losses > 0 and not boxes.is_empty():
 		boxes.pop_front()
 		losses -= 1
@@ -1133,7 +1178,10 @@ func _info_text(sh: Dictionary) -> String:
 	lines.append("")
 	lines.append("[b]Movement[/b]")
 	lines.append("Heading %d deg   Speed %.2f hex/s" % [int(heading), float(sh["vel"].length())])
-	lines.append("Max speed %.2f   Max accel %.3f" % [float(sh["max_speed"]), float(sh["max_accel"])])
+	var drive_fraction := _remaining_impeller_fraction(sh)
+	var pivot_fraction := _pivot_fraction(sh)
+	lines.append("Max speed %.2f   Effective accel %.3f (%d%% drive)" % [float(sh["max_speed"]), float(sh["max_accel"]) * drive_fraction, int(drive_fraction * 100.0)])
+	lines.append("Turn authority %d%%   Fire-control penalty +%d MQL" % [int(pivot_fraction * 100.0), int(damage_state.fire_control_penalty())])
 	lines.append("")
 	lines.append("[b]Magazine[/b]")
 	lines.append("Missiles: %d left of about %d" % [int(sh["magazine"]), int(sh["magazine_max"])])
@@ -1163,7 +1211,7 @@ func _update_info() -> void:
 	if selected_ship == "":
 		info_panel.visible = false
 		return
-	var sh: Dictionary = player if selected_ship == "player" else ai
+	var sh: Dictionary = player if selected_ship == "player" else (apollo if selected_ship == "apollo" else ai)
 	info_panel.visible = true
 	info_panel.text = _info_text(sh)
 
@@ -1174,20 +1222,22 @@ func _update_status() -> void:
 	var incoming_txt := ""
 	for m in missiles:
 		if not m["dead"] and m["owner"] == ai["name"]:
-			var eta: float = m["pos"].distance_to(player["pos"]) / MISSILE_SPEED
+			var eta: float = m["pos"].distance_to(m["target"]["pos"]) / MISSILE_SPEED
 			incoming_txt += "  #%d: %d (%.0f s)" % [m["id"], m["n"], eta]
 	if not sel.is_empty():
 		selected_label.text = "Selected #%d: %d missiles.%s" % [sel["id"], sel["n"], ("  Incoming:" + incoming_txt) if incoming_txt != "" else ""]
 	else:
 		selected_label.text = "Click a dot or use Select next." + (("  Incoming:" + incoming_txt) if incoming_txt != "" else "")
 	time_label.text = "t+%.1f s" % time_slider.value
-	if state == "plan" and player["alive"] and ai["alive"]:
-		var e := _estimate(player, ai, int(launch_spin.value))
+	if state == "plan" and _active_friendly()["alive"] and ai["alive"]:
+		var estimate_shooter := _active_friendly()
+		var e := _estimate(estimate_shooter, ai, int(launch_spin.value))
 		estimate_label.text = "Salvo of %d at range %d: MQL %d. Expected to land about %d missiles (%d hull boxes)." % [
 			int(launch_spin.value), e["range"], e["mql"], e["hits"], e["boxes"]]
-	var txt := "%s   Range %d   Speed %.2f hex/s   Your hull %d/%d   Enemy hull %d/%d   Magazine %d   CMs %d   Intel %d" % [
-		state.to_upper(), _range(), player["vel"].length(), player["hull"], player["hull_max"],
-		ai["hull"], ai["hull_max"], player["magazine"], player["cm_magazine"], player["intel"]]
+	var active := _active_friendly()
+	var txt := "%s   Selected %s   Range %d   Speed %.2f   Falcon %d/%d   Apollo %d/%d   Enemy %d/%d   Magazine %d" % [
+		state.to_upper(), active["name"], _range(), active["vel"].length(), player["hull"], player["hull_max"],
+		apollo["hull"], apollo["hull_max"], ai["hull"], ai["hull_max"], active["magazine"]]
 	if state == "exec":
 		txt += "   Cycle %.1f/%.0f s" % [cycle_t, CYCLE_SECONDS]
 	elif state == "pause":
@@ -1209,9 +1259,9 @@ func _log(msg: String) -> void:
 func _draw() -> void:
 	var map_h: float = size.y - PANEL_H
 	if cam_follow:
-		cam_pos = (player["pos"] + ai["pos"]) * 0.5
+		cam_pos = (player["pos"] + apollo["pos"] + ai["pos"]) / 3.0
 	var mid_world: Vector2 = cam_pos
-	var span: float = maxf(60.0, player["pos"].distance_to(ai["pos"]) * 1.4)
+	var span: float = maxf(60.0, maxf(player["pos"].distance_to(ai["pos"]), apollo["pos"].distance_to(ai["pos"])) * 1.4)
 	var px: float = minf(size.x, map_h) * 0.8 / span * zoom
 	var mid_screen := Vector2(size.x * 0.5, map_h * 0.5)
 	var font := ThemeDB.fallback_font
@@ -1225,6 +1275,7 @@ func _draw() -> void:
 		_draw_hex_grid(mid_world, mid_screen, px, map_h)
 
 	var p_screen: Vector2 = mid_screen + (player["pos"] - mid_world) * px
+	var ap_screen: Vector2 = mid_screen + (apollo["pos"] - mid_world) * px
 	var a_screen: Vector2 = mid_screen + (ai["pos"] - mid_world) * px
 	last_player_screen = p_screen
 
@@ -1234,6 +1285,10 @@ func _draw() -> void:
 		_draw_range_ring(ai, 56.0, Color(1.0, 0.9, 0.3), "56", a_screen, mid_world, mid_screen, px, font)
 		_draw_range_ring(ai, 90.0, Color(1.0, 0.4, 0.3), "90", a_screen, mid_world, mid_screen, px, font)
 		_draw_range_ring(ai, float(_beam_reach(ai)), Color(0.6, 0.9, 1.0), "beam reach %d" % _beam_reach(ai), a_screen, mid_world, mid_screen, px, font)
+	elif selected_ship == "apollo":
+		_draw_range_ring(apollo, 28.0, Color(0.3, 1.0, 0.3), "28: book band limit", ap_screen, mid_world, mid_screen, px, font)
+		_draw_range_ring(apollo, 56.0, Color(1.0, 0.9, 0.3), "56", ap_screen, mid_world, mid_screen, px, font)
+		_draw_range_ring(apollo, 90.0, Color(1.0, 0.4, 0.3), "90", ap_screen, mid_world, mid_screen, px, font)
 	elif selected_ship == "player":
 		_draw_range_ring(player, 28.0, Color(0.3, 1.0, 0.3), "28: book band limit", p_screen, mid_world, mid_screen, px, font)
 		_draw_range_ring(player, 56.0, Color(1.0, 0.9, 0.3), "56", p_screen, mid_world, mid_screen, px, font)
@@ -1241,6 +1296,7 @@ func _draw() -> void:
 		_draw_range_ring(player, float(_beam_reach(player)), Color(0.6, 0.9, 1.0), "beam reach %d" % _beam_reach(player), p_screen, mid_world, mid_screen, px, font)
 
 	_draw_trail("player", mid_world, mid_screen, px, Color(0.3, 0.8, 1.0))
+	_draw_trail("apollo", mid_world, mid_screen, px, Color(0.4, 1.0, 0.7))
 	_draw_trail("ai", mid_world, mid_screen, px, Color(1.0, 0.5, 0.3))
 
 
@@ -1262,6 +1318,7 @@ func _draw() -> void:
 		draw_string(font, ms + Vector2(6, -6), "#%d  %d missiles, %d hexes, %.0f s" % [m["id"], m["n"], int(round(d)), eta], HORIZONTAL_ALIGNMENT_LEFT, -1, 11, col)
 
 	_draw_ship(player, p_screen, Color(0.3, 0.8, 1.0), font)
+	_draw_ship(apollo, ap_screen, Color(0.4, 1.0, 0.7), font)
 	_draw_ship(ai, a_screen, Color(1.0, 0.5, 0.3), font)
 
 	for f in flash:
@@ -1270,15 +1327,17 @@ func _draw() -> void:
 
 	if selected_ship == "player":
 		_draw_arcs(player, p_screen, px, Color(0.3, 0.8, 1.0))
+	elif selected_ship == "apollo":
+		_draw_arcs(apollo, ap_screen, px, Color(0.4, 1.0, 0.7))
 	elif selected_ship == "ai":
 		_draw_arcs(ai, a_screen, px, Color(1.0, 0.5, 0.3))
-	if state == "plan" and player["alive"] and selected_ship == "player":
-		_draw_wheel(p_screen, font)
-	if state == "plan" and player["alive"]:
+	if state == "plan" and _active_friendly()["alive"] and selected_ship in ["player", "apollo"]:
+		_draw_wheel(p_screen if selected_ship == "player" else ap_screen, font)
+	if state == "plan" and (player["alive"] or apollo["alive"]):
 		_draw_ghosts(mid_world, mid_screen, px, font)
 
 
-func _draw_background(map_h: float, mid_world: Vector2, px: float) -> void:
+func _draw_background(map_h: float, mid_world: Vector2, _px: float) -> void:
 	draw_rect(Rect2(0, 0, size.x, map_h), Color(0.012, 0.012, 0.03))
 	# Nebula: soft layered blobs, drifting slowly with the camera.
 	for n in nebulae:
@@ -1330,7 +1389,7 @@ func _draw_arcs(sh: Dictionary, sc: Vector2, px: float, col: Color) -> void:
 		draw_polyline(pts, Color(col.r, col.g, col.b, 0.6), 1.0)
 
 
-func _draw_range_ring(s: Dictionary, radius: float, col: Color, label: String, c: Vector2, mid_world: Vector2, mid_screen: Vector2, px: float, font: Font) -> void:
+func _draw_range_ring(_s: Dictionary, radius: float, col: Color, label: String, c: Vector2, _mid_world: Vector2, _mid_screen: Vector2, px: float, font: Font) -> void:
 	draw_arc(c, radius * px, 0.0, TAU, 96, Color(col.r, col.g, col.b, 0.5), 1.5)
 	if label != "":
 		draw_string(font, c + Vector2(0, -radius * px - 4), label, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, col)
@@ -1390,22 +1449,25 @@ func _light(sh: Dictionary) -> Dictionary:
 		"pos": sh["pos"], "vel": sh["vel"], "facing": sh["facing"],
 		"plan_facing": sh["plan_facing"], "plan_thrust": sh["plan_thrust"],
 		"max_accel": sh["max_accel"], "max_speed": sh["max_speed"],
+		"data": sh["data"], "damage_state": sh.get("damage_state"),
 	}
 
 
 func _predict(t: float) -> Dictionary:
 	var pc: Dictionary = _light(player)
+	var apc: Dictionary = _light(apollo)
 	var ac: Dictionary = _light(ai)
 	var n := maxi(1, int(t * 10.0))
 	var dt := t / float(n)
 	for i in range(n):
 		_step_ship(pc, dt)
+		_step_ship(apc, dt)
 		_step_ship(ac, dt)
 	var shots: Array = []
 	for m in missiles:
 		if not m["dead"]:
 			shots.append(m["pos"] + m["vel"] * t)
-	return {"player": pc["pos"], "ai": ac["pos"], "missiles": shots}
+	return {"player": pc["pos"], "apollo": apc["pos"], "ai": ac["pos"], "missiles": shots}
 
 
 var cam_pos := Vector2.ZERO
@@ -1428,14 +1490,16 @@ var predict_val: Dictionary = {}
 
 func _draw_ghosts(mid_world: Vector2, mid_screen: Vector2, px: float, font: Font) -> void:
 	var t := time_slider.value
-	var key := "%.2f|%.3f|%.2f|%d|%d" % [t, player["plan_facing"], player["plan_thrust"], missiles.size(), int(ai["alive"])]
+	var key := "%.2f|%.3f|%.2f|%d|%d" % [t, _active_friendly()["plan_facing"], _active_friendly()["plan_thrust"], missiles.size(), int(ai["alive"])]
 	if key != predict_key:
 		predict_key = key
 		predict_val = _predict(t)
 	var pred := predict_val
 	var pp: Vector2 = mid_screen + (pred["player"] - mid_world) * px
+	var app: Vector2 = mid_screen + (pred["apollo"] - mid_world) * px
 	var ap: Vector2 = mid_screen + (pred["ai"] - mid_world) * px
 	draw_circle(pp, 8.0, Color(0.3, 0.8, 1.0, 0.35))
+	draw_circle(app, 8.0, Color(0.4, 1.0, 0.7, 0.35))
 	draw_circle(ap, 8.0, Color(1.0, 0.5, 0.3, 0.35))
 	for sp in pred["missiles"]:
 		draw_circle(mid_screen + (sp - mid_world) * px, 2.5, Color(1, 0.9, 0.2, 0.35))
@@ -1452,13 +1516,13 @@ func _draw_wheel(sc: Vector2, font: Font) -> void:
 		if is_major:
 			var lbl: Vector2 = sc + Vector2.from_angle(a) * (WHEEL_R + 14.0)
 			draw_string(font, lbl + Vector2(-10, 4), "%d" % deg, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.8, 0.8, 0.8))
-	var plan_deg := int(round(rad_to_deg(player["plan_facing"])))
-	var plan_pt: Vector2 = sc + Vector2.from_angle(player["plan_facing"]) * WHEEL_R
+	var plan_deg := int(round(rad_to_deg(_active_friendly()["plan_facing"])))
+	var plan_pt: Vector2 = sc + Vector2.from_angle(_active_friendly()["plan_facing"]) * WHEEL_R
 	draw_circle(plan_pt, 5.0, Color(1, 0.9, 0.2))
 	draw_string(font, sc + Vector2(-30, WHEEL_R + 30), "planned %d" % plan_deg, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1, 0.9, 0.2))
 	# current facing (solid) and planned facing (yellow)
-	draw_line(sc, sc + Vector2.from_angle(player["facing"]) * WHEEL_R, Color(0.3, 0.8, 1.0), 2.0)
-	draw_line(sc, sc + Vector2.from_angle(player["plan_facing"]) * (WHEEL_R - 8.0), Color(1, 0.9, 0.2), 2.0)
+	draw_line(sc, sc + Vector2.from_angle(_active_friendly()["facing"]) * WHEEL_R, Color(0.3, 0.8, 1.0), 2.0)
+	draw_line(sc, sc + Vector2.from_angle(_active_friendly()["plan_facing"]) * (WHEEL_R - 8.0), Color(1, 0.9, 0.2), 2.0)
 
 
 func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font) -> void:
@@ -1468,6 +1532,6 @@ func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font) -> void:
 		return
 	draw_circle(sc, 8.0, col)
 	draw_line(sc, sc + Vector2.from_angle(s["facing"]) * 18.0, col, 2.0)
-	if (selected_ship == "player" and s == player) or (selected_ship == "ai" and s == ai):
+	if (selected_ship == "player" and s == player) or (selected_ship == "apollo" and s == apollo) or (selected_ship == "ai" and s == ai):
 		draw_arc(sc, 14.0, 0.0, TAU, 32, Color(1, 1, 1), 1.5)
 	draw_string(font, sc + Vector2(12, 4), s["name"], HORIZONTAL_ALIGNMENT_LEFT, -1, 14, col)
