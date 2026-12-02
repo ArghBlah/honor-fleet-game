@@ -1,4 +1,1 @@
-res://scripts/damage_resolver.gd
-res://scripts/hit_location_grid.gd
 res://scripts/playtest.gd
-res://scripts/ship_damage_state.gd
