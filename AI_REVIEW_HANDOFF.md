@@ -33,7 +33,7 @@ This document gives another AI or developer enough context to review the current
 
 - Countermissiles exist as moving objects and intercept salvos in flight.
 - Countermissile launcher cycle: 2 game seconds in Build 13.
-- CM kills are capped by the number of countermissiles launched pending rulebook confirmation.
+- CM kills come from the array's probable kills (rulebook C5.13), not from the number launched. The player commits a share of the array (10-100%) to each salvo; a full array uses 20 countermissiles (house rule). The array's probable kills are reduced by lost CM boxes and adjusted for the ATO grade (D1.143). Crew grades are not in the data, so ships default to Average.
 - ECM has a one-second terminal-processing window.
 - Point-defense boxes have individual two-second cooldowns.
 - ECM and PD can be saturated by closely timed salvos.
@@ -158,12 +158,13 @@ Do not invent these without source rules or an explicit house-rule decision:
 - Grav lance
 - Magazine critical/explosion rules
 - Detailed firing arcs by mount
-- Exact CM probability interpretation
+- Array share and the 20-countermissile full-array consumption (house rules)
+- The 2d10- roll on the active defense table (approximated with a single d10 in code)
 
 ## Questions for the reviewing AI
 
 1. Are the four-second missile-tube cycle, two-second CM cycle, one-second ECM window, and two-second PD cycle internally coherent for this 10-second planning model?
-2. Is capping CM kills by CM count correct, or does the active-defense table imply aggregate/area effectiveness?
+2. (Resolved from the rulebook, C5.13) CM kills are looked up on the active defense table using the array's probable kills. The review question is now whether the array-share house rule is the right player control.
 3. What event schema best supports immutable replay while preserving random outcomes and object trajectories?
 4. How should launcher IDs map to mount arcs and magazines without breaking existing ship JSON?
 5. What is the cleanest migration path from one monolithic Control script to testable combat services?
