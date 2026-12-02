@@ -1,2 +1,3 @@
 res://scripts/playtest.gd
 res://scripts/damage_resolver.gd
+res://scripts/replay/cycle_event_log.gd

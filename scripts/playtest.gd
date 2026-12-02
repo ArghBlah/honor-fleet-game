@@ -2,10 +2,11 @@ extends Control
 
 const HitLocationGridType = preload("res://scripts/hit_location_grid.gd")
 const DamageResolverType = preload("res://scripts/damage_resolver.gd")
+const CycleEventLogType = preload("res://scripts/replay/cycle_event_log.gd")
 
 var damage_rng := RandomNumberGenerator.new()
 
-# PLAYTEST BUILD 15.1: continuous flight, heading wheel, long-range salvos.
+# PLAYTEST BUILD 19.2: continuous flight, heading wheel, long-range salvos.
 # HOUSE RULES (not in the book) are marked HOUSE.
 
 const FALCON_PATH := "res://data/rmn/falcon_pilot.json"
@@ -14,7 +15,7 @@ const CHANSON_PATH := "res://data/rmn/chanson_pilot.json"
 const ECM_CSV := "res://data/rules/ecm_kill_table.csv"
 const ACTIVE_CSV := "res://data/rules/active_defense_table.csv"
 
-const PANEL_H := 230.0
+const PANEL_H := 330.0
 const CYCLE_SECONDS := 10.0      # game seconds per planning cycle
 const SIM_STEP := 0.05           # physics step in game seconds
 const TIME_SCALE := 1.0          # game seconds per real second (tune this)
@@ -22,7 +23,8 @@ const WHEEL_R := 70.0            # heading wheel radius in pixels
 const HEADING_COUNT := 12        # 30 degree steps on the wheel
 const BASE_TURN_DEG := 8.0       # HOUSE: turn rate at a standstill, degrees per second
 const SPEED_KNEE := 2.0          # HOUSE: turn rate halves at this speed (hexes per second)
-const MISSILE_SPEED := 6.0       # HOUSE: hexes per second (about 4x the fastest ship)
+const MISSILE_SPEED := 6.0
+const BALLISTIC_LAUNCH_SPEED := 3.0 # Ejection/coast speed relative to launching ship       # HOUSE: hexes per second (about 4x the fastest ship)
 const START_RANGE := 200.0       # hexes between the two ships at the start
 const ZOOM_MAX := 12.0
 const ZOOM_MIN := 0.5
@@ -66,6 +68,7 @@ var launch_group: Array[String] = []
 var sync_launch_enabled := true
 var status_refresh_accum := 0.0
 var ai_target_id := ""
+var battle_end_pending := false
 var beam_effects: Array = []
 var ecm_effects: Array = []
 var pd_effects: Array = []
@@ -84,6 +87,29 @@ var time_slider: HSlider
 var time_label: Label
 var queue: Array = []
 var preview_on := true
+var cycle_event_log = CycleEventLogType.new()
+var replay_history: Array = []
+var event_sample_accum := 0.0
+var replay_mode := false
+var replay_playing := false
+var replay_time := 0.0
+var replay_speed := 1.0
+var replay_log = null
+var replay_slider: HSlider
+var replay_label: Label
+var replay_review_btn: Button
+var replay_play_btn: Button
+var replay_prev_btn: Button
+var replay_next_btn: Button
+var replay_start_btn: Button
+var replay_end_btn: Button
+var replay_exit_btn: Button
+var replay_speed_option: OptionButton
+var replay_cycle_option: OptionButton
+var replay_event_detail: RichTextLabel
+var replay_pan := Vector2.ZERO
+var replay_dragging := false
+var replay_reset_camera_btn: Button
 
 var status_label: Label
 var thrust_slider: HSlider
@@ -91,6 +117,93 @@ var launch_spin: SpinBox
 var launch_btn: Button
 var commit_btn: Button
 var log_box: RichTextLabel
+
+
+func _ship_snapshot(ship: Dictionary) -> Dictionary:
+	return {
+		"id": str(ship.get("id", "unknown")),
+		"name": str(ship.get("name", "Unknown")),
+		"pos": Vector2(ship.get("pos", Vector2.ZERO)),
+		"vel": Vector2(ship.get("vel", Vector2.ZERO)),
+		"facing": float(ship.get("facing", 0.0)),
+		"hull": int(ship.get("hull", 0)),
+		"magazine": int(ship.get("magazine", 0)),
+		"cm_magazine": int(ship.get("cm_magazine", 0)),
+		"alive": bool(ship.get("alive", false)),
+	}
+
+
+func _battle_snapshot() -> Dictionary:
+	var missile_states: Array[Dictionary] = []
+	for missile in missiles:
+		if not bool(missile.get("dead", false)):
+			missile_states.append({
+				"id": int(missile.get("id", -1)),
+				"pos": Vector2(missile.get("pos", Vector2.ZERO)),
+				"vel": Vector2(missile.get("vel", Vector2.ZERO)),
+				"n": int(missile.get("n", 0)),
+				"powered": bool(missile.get("powered", true)),
+				"owner": str(missile.get("owner", "")),
+				"ballistic": bool(missile.get("ballistic", false)),
+				"launch_time": float(missile.get("launch_time", 0.0)),
+				"activation_time": float(missile.get("activation_time", 0.0)),
+				"drift_velocity": Vector2(missile.get("drift_velocity", Vector2.ZERO)),
+			})
+	return {
+		"game_time": game_time,
+		"cycle_time": cycle_t,
+		"ships": [_ship_snapshot(player), _ship_snapshot(apollo), _ship_snapshot(ai)],
+		"missiles": missile_states,
+	}
+
+
+func _record_event(event_type: String, payload: Dictionary = {}) -> void:
+	if cycle_event_log != null and not cycle_event_log.sealed:
+		cycle_event_log.record(cycle_t, event_type, payload)
+
+
+func _json_safe(value: Variant) -> Variant:
+	if value is Vector2:
+		return {"x": value.x, "y": value.y}
+	if value is Dictionary:
+		var result := {}
+		for key in value.keys():
+			result[str(key)] = _json_safe(value[key])
+		return result
+	if value is Array:
+		var result: Array = []
+		for item in value:
+			result.append(_json_safe(item))
+		return result
+	return value
+
+
+func _export_replay_debug(log) -> void:
+	if log == null:
+		return
+	var payload := {
+		"build": "17.2",
+		"cycle_number": log.cycle_number,
+		"duration": log.duration,
+		"start_game_time": log.start_game_time,
+		"start_snapshot": log.start_snapshot,
+		"end_snapshot": log.end_snapshot,
+		"events": log.events,
+		"samples": log.samples,
+	}
+	var path := "user://honor_fleet_cycle_%03d_replay.json" % int(log.cycle_number)
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	if file == null:
+		_log("[color=red]Could not export replay debug file.[/color]")
+		return
+	var json_text := JSON.stringify(_json_safe(payload), "  ")
+	file.store_string(json_text)
+	file.close()
+	var latest := FileAccess.open("user://honor_fleet_last_replay.json", FileAccess.WRITE)
+	if latest != null:
+		latest.store_string(json_text)
+		latest.close()
+	_log("[color=gray]Replay debug exported to %s[/color]" % ProjectSettings.globalize_path(path))
 
 
 func _ready() -> void:
@@ -120,19 +233,33 @@ func _new_game() -> void:
 	ai = _make_ship(CHANSON_PATH, Vector2(START_RANGE, 0), PI)
 	missiles = []
 	cms = []
+	queue = []
+	beam_effects = []
+	ecm_effects = []
+	pd_effects = []
+	flash = []
+	ai_target_id = ""
+	battle_end_pending = false
 	trails = {"player": [], "apollo": [], "ai": []}
 	trail_timer = 0.0
-	flash = []
 	cam_follow = true
 	selected_id = -1
 	next_order_id = 1
 	launch_group = []
 	sync_launch_enabled = true
 	status_refresh_accum = 0.0
-	ai_target_id = ""
-	beam_effects = []
-	ecm_effects = []
-	pd_effects = []
+	event_sample_accum = 0.0
+	replay_history = []
+	replay_mode = false
+	replay_playing = false
+	replay_time = 0.0
+	replay_log = null
+	replay_pan = Vector2.ZERO
+	replay_dragging = false
+	if replay_cycle_option != null:
+		replay_cycle_option.clear()
+		replay_cycle_option.add_item("No cycles")
+		replay_cycle_option.disabled = true
 	selected_ship = "player"
 	turn = 1
 	cycle_t = 0.0
@@ -144,6 +271,10 @@ func _new_game() -> void:
 	launch_spin.max_value = player["total_launchers"]
 	launch_spin.value = mini(8, player["total_launchers"])
 	thrust_slider.value = 0
+	time_slider.value = 0.0
+	probe_check.button_pressed = false
+	ballistic_check.button_pressed = false
+	activation_spin.value = 10.0
 	_log("[b]Planning.[/b] Range %d. Choose heading (click the wheel), thrust, and salvo, then commit 10 seconds." % _range())
 	_update_status()
 	queue_redraw()
@@ -299,6 +430,71 @@ func _build_ui() -> void:
 	cm_btn.text = "Queue CMs at selected"
 	cm_btn.pressed.connect(_on_launch_cm)
 	row2.add_child(cm_btn)
+
+	var replay_row := HBoxContainer.new()
+	panel.add_child(replay_row)
+	replay_review_btn = Button.new()
+	replay_review_btn.text = "Review battle cycle"
+	replay_review_btn.disabled = true
+	replay_review_btn.pressed.connect(_enter_replay)
+	replay_row.add_child(replay_review_btn)
+	replay_cycle_option = OptionButton.new()
+	replay_cycle_option.tooltip_text = "Select any completed cycle from this battle"
+	replay_cycle_option.add_item("No cycles")
+	replay_cycle_option.disabled = true
+	replay_row.add_child(replay_cycle_option)
+	replay_start_btn = Button.new()
+	replay_start_btn.text = "|<"
+	replay_start_btn.pressed.connect(func() -> void: _set_replay_time(0.0))
+	replay_row.add_child(replay_start_btn)
+	replay_prev_btn = Button.new()
+	replay_prev_btn.text = "< Event"
+	replay_prev_btn.pressed.connect(_replay_previous_event)
+	replay_row.add_child(replay_prev_btn)
+	replay_play_btn = Button.new()
+	replay_play_btn.text = "Play"
+	replay_play_btn.pressed.connect(_toggle_replay_play)
+	replay_row.add_child(replay_play_btn)
+	replay_next_btn = Button.new()
+	replay_next_btn.text = "Event >"
+	replay_next_btn.pressed.connect(_replay_next_event)
+	replay_row.add_child(replay_next_btn)
+	replay_end_btn = Button.new()
+	replay_end_btn.text = ">|"
+	replay_end_btn.pressed.connect(func() -> void: _set_replay_time(CYCLE_SECONDS))
+	replay_row.add_child(replay_end_btn)
+	replay_slider = HSlider.new()
+	replay_slider.min_value = 0.0
+	replay_slider.max_value = CYCLE_SECONDS
+	replay_slider.step = 0.05
+	replay_slider.custom_minimum_size = Vector2(260, 0)
+	replay_slider.value_changed.connect(_on_replay_slider_changed)
+	replay_row.add_child(replay_slider)
+	replay_label = Label.new()
+	replay_label.text = "Replay unavailable"
+	replay_row.add_child(replay_label)
+	replay_speed_option = OptionButton.new()
+	for speed_text in ["0.25x", "0.5x", "1x", "2x", "4x"]:
+		replay_speed_option.add_item(speed_text)
+	replay_speed_option.select(2)
+	replay_speed_option.item_selected.connect(_on_replay_speed_selected)
+	replay_row.add_child(replay_speed_option)
+	replay_reset_camera_btn = Button.new()
+	replay_reset_camera_btn.text = "Reset camera"
+	replay_reset_camera_btn.disabled = true
+	replay_reset_camera_btn.pressed.connect(_reset_replay_camera)
+	replay_row.add_child(replay_reset_camera_btn)
+	replay_exit_btn = Button.new()
+	replay_exit_btn.text = "Exit replay"
+	replay_exit_btn.disabled = true
+	replay_exit_btn.pressed.connect(_exit_replay)
+	replay_row.add_child(replay_exit_btn)
+	replay_event_detail = RichTextLabel.new()
+	replay_event_detail.bbcode_enabled = true
+	replay_event_detail.fit_content = false
+	replay_event_detail.custom_minimum_size = Vector2(0, 62)
+	replay_event_detail.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	panel.add_child(replay_event_detail)
 
 	log_box = RichTextLabel.new()
 	log_box.bbcode_enabled = true
@@ -558,6 +754,111 @@ func _active_friendly() -> Dictionary:
 
 func _friendly_ships() -> Array:
 	return [player, apollo]
+
+
+func _enter_replay() -> void:
+	if replay_history.is_empty() or state not in ["plan", "over"]:
+		return
+	var selected_cycle := clampi(replay_cycle_option.selected, 0, replay_history.size() - 1)
+	replay_log = replay_history[selected_cycle]
+	replay_mode = true
+	replay_playing = false
+	replay_time = 0.0
+	replay_pan = Vector2.ZERO
+	replay_dragging = false
+	replay_slider.value = 0.0
+	replay_play_btn.text = "Play"
+	_update_replay_event_detail()
+	_log("[color=yellow]REPLAY MODE: viewing sealed Cycle %d. Orders and outcomes are locked.[/color]" % int(replay_log.cycle_number))
+	_update_status()
+	queue_redraw()
+
+
+func _reset_replay_camera() -> void:
+	replay_pan = Vector2.ZERO
+	queue_redraw()
+
+
+func _exit_replay() -> void:
+	replay_mode = false
+	replay_playing = false
+	replay_time = 0.0
+	replay_log = null
+	replay_play_btn.text = "Play"
+	_update_replay_event_detail()
+	_log("Replay closed. Authoritative state remains at the committed cycle end.")
+	_update_status()
+	queue_redraw()
+
+
+func _set_replay_time(value: float) -> void:
+	if not replay_mode or replay_log == null:
+		return
+	replay_time = clampf(value, 0.0, float(replay_log.duration))
+	if not is_equal_approx(float(replay_slider.value), replay_time):
+		replay_slider.set_value_no_signal(replay_time)
+	if replay_time >= float(replay_log.duration):
+		replay_playing = false
+		replay_play_btn.text = "Play"
+	_update_replay_event_detail()
+	_update_status()
+	queue_redraw()
+
+
+func _on_replay_slider_changed(value: float) -> void:
+	if replay_mode:
+		_set_replay_time(value)
+
+
+func _toggle_replay_play() -> void:
+	if not replay_mode:
+		return
+	if replay_time >= float(replay_log.duration):
+		_set_replay_time(0.0)
+	replay_playing = not replay_playing
+	replay_play_btn.text = "Pause" if replay_playing else "Play"
+
+
+func _on_replay_speed_selected(index: int) -> void:
+	var speeds := [0.25, 0.5, 1.0, 2.0, 4.0]
+	replay_speed = float(speeds[clampi(index, 0, speeds.size() - 1)])
+
+
+func _replay_previous_event() -> void:
+	if not replay_mode:
+		return
+	var target := 0.0
+	for event in replay_log.events:
+		var event_time := float(event["time"])
+		if event_time < replay_time - 0.001:
+			target = event_time
+		else:
+			break
+	_set_replay_time(target)
+
+
+func _replay_next_event() -> void:
+	if not replay_mode:
+		return
+	for event in replay_log.events:
+		var event_time := float(event["time"])
+		if event_time > replay_time + 0.001:
+			_set_replay_time(event_time)
+			return
+	_set_replay_time(float(replay_log.duration))
+
+
+func _replay_snapshot() -> Dictionary:
+	if not replay_mode or replay_log == null:
+		return {}
+	return replay_log.snapshot_at(replay_time)
+
+
+func _replay_ship(snapshot: Dictionary, ship_id: String) -> Dictionary:
+	for ship in snapshot.get("ships", []):
+		if str(ship.get("id", "")) == ship_id:
+			return ship
+	return {}
 
 
 # ---------- player input ----------
@@ -837,19 +1138,36 @@ func _on_commit() -> void:
 		return
 	state = "exec"
 	cycle_t = 0.0
+	event_sample_accum = 0.0
+	cycle_event_log = CycleEventLogType.new()
+	cycle_event_log.begin(turn, game_time, _battle_snapshot(), CYCLE_SECONDS)
+	_record_event("orders_committed", {"queued_orders": queue.size()})
 	_ai_plan()
 	_update_status()
 
 
 func _gui_input(event: InputEvent) -> void:
-	if not (event is InputEventMouseButton and event.pressed):
+	if event is InputEventMouseMotion:
+		if replay_mode and (event.button_mask & (MOUSE_BUTTON_MASK_LEFT | MOUSE_BUTTON_MASK_MIDDLE)) != 0:
+			replay_pan += event.relative
+			replay_dragging = true
+			queue_redraw()
+			accept_event()
+		return
+	if not (event is InputEventMouseButton):
 		return
 	if event.button_index == MOUSE_BUTTON_WHEEL_UP or event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
-		var factor := 1.15 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0 / 1.15
-		_zoom_at(event.position, factor)
-		accept_event()
+		if event.pressed:
+			var factor := 1.15 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0 / 1.15
+			_zoom_at(event.position, factor)
+			accept_event()
 		return
-	if event.button_index != MOUSE_BUTTON_LEFT:
+	if replay_mode:
+		if event.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_MIDDLE]:
+			replay_dragging = event.pressed
+			accept_event()
+		return
+	if not event.pressed or event.button_index != MOUSE_BUTTON_LEFT:
 		return
 	# Cross-platform additive selection: Command on macOS, Control elsewhere,
 	# with Shift as an accessibility fallback.
@@ -927,6 +1245,11 @@ func _process(delta: float) -> void:
 		cam_follow = false
 		cam_pos += pan.normalized() * (PAN_PX_PER_S / last_px) * delta
 		queue_redraw()
+	if replay_mode:
+		if replay_playing:
+			_set_replay_time(replay_time + delta * replay_speed)
+		queue_redraw()
+		return
 	if state != "exec":
 		return
 	for f in flash:
@@ -944,6 +1267,10 @@ func _process(delta: float) -> void:
 func _step(dt: float) -> void:
 	cycle_t += dt
 	game_time += dt
+	event_sample_accum += dt
+	if event_sample_accum >= 0.1:
+		event_sample_accum = 0.0
+		cycle_event_log.sample(cycle_t, _battle_snapshot())
 	for friendly in _friendly_ships():
 		if friendly["alive"] and ai["alive"]:
 			_try_fire_beams(friendly, ai)
@@ -968,10 +1295,9 @@ func _step(dt: float) -> void:
 	for s in [player, apollo, ai]:
 		if s["alive"] and s["hull"] <= 0:
 			s["alive"] = false
-			_log("[color=red]%s is destroyed.[/color]" % s["name"])
-	if (not player["alive"] and not apollo["alive"]) or not ai["alive"]:
-		_end_game()
-		return
+			battle_end_pending = (not player["alive"] and not apollo["alive"]) or not ai["alive"]
+			_record_event("ship_destroyed", {"ship_id": str(s["id"]), "name": str(s["name"]), "battle_end_pending": battle_end_pending})
+			_log("[color=red]%s is destroyed at T+%.2f. The committed cycle will continue to T+10.00.[/color]" % [s["name"], cycle_t])
 	if cycle_t >= CYCLE_SECONDS:
 		cycle_t = CYCLE_SECONDS
 		_run_queue()
@@ -1053,8 +1379,9 @@ func _step_missiles(dt: float) -> void:
 			if game_time >= float(m.get("activation_time", game_time)):
 				m["powered"] = true
 				var activation_dir: Vector2 = (target["pos"] - m["pos"]).normalized()
-				m["vel"] = activation_dir * MISSILE_SPEED + Vector2(m["vel"])
-				_log("Salvo #%d activates after ballistic coast and acquires %s." % [int(m["id"]), target["name"]])
+				m["vel"] = Vector2(m.get("drift_velocity", Vector2.ZERO)) + activation_dir * MISSILE_SPEED
+				_record_event("missile_activation", {"salvo_id": int(m["id"]), "target_id": str(target["id"]), "scheduled_time": float(m["activation_time"]), "actual_time": game_time})
+				_log("Salvo #%d activates at mission %.2f s (scheduled %.2f) and acquires %s." % [int(m["id"]), game_time, float(m["activation_time"]), target["name"]])
 			keep.append(m)
 			continue
 		var dist: float = m["pos"].distance_to(target["pos"])
@@ -1064,17 +1391,30 @@ func _step_missiles(dt: float) -> void:
 		# Lead the target: aim where it will be when the missile arrives.
 		var t_go := dist / MISSILE_SPEED
 		var aim: Vector2 = target["pos"] + target["vel"] * t_go
-		m["vel"] = (aim - m["pos"]).normalized() * MISSILE_SPEED
+		m["vel"] = Vector2(m.get("drift_velocity", Vector2.ZERO)) + (aim - m["pos"]).normalized() * MISSILE_SPEED
 		m["pos"] += m["vel"] * dt
 		keep.append(m)
 	missiles = keep
 
 
 func _finish_cycle() -> void:
-	state = "plan"
+	cycle_event_log.finish(_battle_snapshot())
+	replay_history.append(cycle_event_log)
+	if replay_cycle_option != null:
+		if replay_history.size() == 1:
+			replay_cycle_option.clear()
+		replay_cycle_option.add_item("Cycle %d" % int(cycle_event_log.cycle_number))
+		replay_cycle_option.select(replay_history.size() - 1)
+		replay_cycle_option.disabled = false
+	_export_replay_debug(cycle_event_log)
+	_log("[color=gray]Recorded %s.[/color]" % cycle_event_log.summary())
 	ai_cooldown = maxf(0.0, ai_cooldown - CYCLE_SECONDS)
-	turn += 1
-	_log("[b]Turn %d: planning.[/b] Range %d." % [turn, _range()])
+	if battle_end_pending:
+		_end_game()
+	else:
+		state = "plan"
+		turn += 1
+		_log("[b]Turn %d: planning.[/b] Range %d." % [turn, _range()])
 
 
 func _end_game() -> void:
@@ -1085,6 +1425,9 @@ func _end_game() -> void:
 		_log("[color=green]Victory. Falcon and Apollo hold the field.[/color]")
 	else:
 		_log("[color=red]Defeat. Both friendly ships are lost.[/color]")
+	_log("[color=yellow]Battle complete. Select any recorded cycle and choose Review battle cycle.[/color]")
+	_update_status()
+	queue_redraw()
 
 
 # ---------- countermissiles ----------
@@ -1111,6 +1454,7 @@ func _launch_cm(shooter: Dictionary, salvo: Dictionary, share_pct: int) -> bool:
 	shooter["cm_ready_at"] = game_time + CM_COOLDOWN
 	var probable := _cm_probable(shooter, float(share))
 	cms.append({"pos": shooter["pos"], "vel": Vector2.ZERO, "n": used, "probable": probable, "salvo_id": salvo["id"], "owner": shooter["name"], "alive": true})
+	_record_event("countermissile_launch", {"ship_id": str(shooter["id"]), "salvo_id": int(salvo["id"]), "share": share, "cm_count": used, "probable": probable})
 	_log("%s commits %d%% of its countermissile array (%d CMs, %.1f probable kills) against salvo #%d." % [shooter["name"], share, used, probable, salvo["id"]])
 	return true
 
@@ -1283,8 +1627,10 @@ func _launch(shooter: Dictionary, target: Dictionary, n_req: int, probe: bool = 
 	var salvo := {
 		"id": next_id,
 		"pos": shooter["pos"],
-		"vel": shooter["vel"] if ballistic else dir * MISSILE_SPEED + shooter["vel"],
+		"vel": Vector2(shooter["vel"]) + dir * (BALLISTIC_LAUNCH_SPEED if ballistic else MISSILE_SPEED),
+		"drift_velocity": Vector2(shooter["vel"]),
 		"powered": not ballistic,
+		"launch_time": game_time,
 		"activation_time": game_time + maxf(0.0, activation_delay),
 		"ballistic": ballistic,
 		"n": n,
@@ -1339,6 +1685,7 @@ func _resolve_salvo(m: Dictionary) -> void:
 	n -= pd
 	var hits := maxi(0, n)
 	var result := DamageResolverType.apply_hits(target, hits, int(m["size"]), damage_rng)
+	_record_event("missile_impact", {"salvo_id": int(m["id"]), "target_id": str(target["id"]), "arrived": int(m["n"]), "ecm_kills": ecm, "pd_kills": pd, "hits": hits, "hull_damage": int(result["hull_damage"]), "locations": result["locations"]})
 	_flash(target, "-%d" % int(result["hull_damage"]))
 	var locations: PackedStringArray = result["locations"]
 	var location_text := ", ".join(locations) if not locations.is_empty() else "none"
@@ -1414,6 +1761,7 @@ func _fire_beams(shooter: Dictionary, target: Dictionary) -> void:
 				_beam_hit(target, dmg, loc)
 	if fired > 0:
 		beam_effects.append({"from": shooter, "to": target, "age": 0.0, "duration": 0.45, "count": fired})
+		_record_event("beam_fire", {"ship_id": str(shooter["id"]), "target_id": str(target["id"]), "beams": fired, "damage": total})
 		_log("%s beams fire on %s at range %d: %d beams, %d damage total." % [shooter["name"], target["name"], r, fired, total])
 	elif _beam_reach(shooter) > 0:
 		_log("%s beams cannot reach %s at range %d (reach %d)." % [shooter["name"], target["name"], r, _beam_reach(shooter)])
@@ -1461,6 +1809,7 @@ func _fire_ecm(ship: Dictionary, missiles_n: int, mql: int) -> Dictionary:
 	var kills := _ecm_kills(missiles_n, mql + strength)
 	ship["ecm_ready_at"] = game_time + ECM_COOLDOWN
 	ecm_effects.append({"ship": ship, "age": 0.0, "duration": 0.8, "strength": strength})
+	_record_event("ecm_fire", {"ship_id": str(ship["id"]), "strength": strength, "kills": kills})
 	_log("%s ECM engages at strength %d; %d missiles defeated. Processing window %.1f s." % [
 		ship["name"], strength, kills, ECM_COOLDOWN])
 	return {"kills": kills, "strength": strength, "fired": true}
@@ -1503,6 +1852,7 @@ func _fire_point_defense(ship: Dictionary, missiles_n: int, mql: int) -> Diction
 		box["ready_at"] = game_time + PD_COOLDOWN
 	var kills := _active_kills(missiles_n, power, mql + randi_range(1, 10))
 	pd_effects.append({"ship": ship, "age": 0.0, "duration": 0.55, "shots": mini(12, ready_boxes.size())})
+	_record_event("point_defense_fire", {"ship_id": str(ship["id"]), "boxes": ready_boxes.size(), "power": power, "kills": kills})
 	_log("%s point defense fires %d/%d ready boxes (power %.2f); %d missiles destroyed. Cooldown %.1f s." % [
 		ship["name"], ready_boxes.size(), _effective_pd_boxes(ship).size(), power, kills, PD_COOLDOWN])
 	return {"kills": kills, "boxes": ready_boxes.size(), "power": power}
@@ -1569,6 +1919,8 @@ func _info_text(sh: Dictionary) -> String:
 	var crew: Dictionary = d.get("crew", {})
 	lines.append("[b]%s[/b]  [color=gray]ID %s[/color]" % [sh["name"], str(sh.get("id", "unknown"))])
 	lines.append("Status: %s   Mission time %.1f s" % [("OPERATIONAL" if sh["alive"] else "DESTROYED"), game_time])
+	if not replay_history.is_empty():
+		lines.append("Last committed replay: %s" % replay_history[-1].summary())
 	if launch_group.is_empty():
 		lines.append("Launch group: none   Cmd/Ctrl/Shift+click friendly ships to link")
 	else:
@@ -1688,11 +2040,33 @@ func _update_status() -> void:
 		txt += "   Cycle %.1f/%.0f s" % [cycle_t, CYCLE_SECONDS]
 	elif state == "pause":
 		txt += "   PAUSED for your countermissile decision"
+	if replay_mode and replay_log != null:
+		txt = "REPLAY MODE   Cycle %d   T+%.2f/%.2f s   AUTHORITATIVE STATE LOCKED" % [int(replay_log.cycle_number), replay_time, float(replay_log.duration)]
+		replay_label.text = "T+%.2f / %.2f" % [replay_time, float(replay_log.duration)]
+	else:
+		replay_label.text = "Last cycle ready" if not replay_history.is_empty() else "Replay unavailable"
 	status_label.text = txt
-	commit_btn.disabled = state != "plan"
-	launch_btn.disabled = state != "plan"
+	replay_review_btn.disabled = replay_history.is_empty() or state not in ["plan", "over"] or replay_mode
+	replay_cycle_option.disabled = replay_history.is_empty() or replay_mode
+	replay_reset_camera_btn.disabled = not replay_mode
+	replay_exit_btn.disabled = not replay_mode
+	replay_slider.editable = replay_mode
+	replay_play_btn.disabled = not replay_mode
+	replay_prev_btn.disabled = not replay_mode
+	replay_next_btn.disabled = not replay_mode
+	replay_start_btn.disabled = not replay_mode
+	replay_end_btn.disabled = not replay_mode
+	commit_btn.disabled = state != "plan" or replay_mode
+	launch_btn.disabled = state != "plan" or replay_mode
 	cm_btn.text = "Launch CMs now" if state != "plan" else "Queue CMs at selected"
-	resume_btn.disabled = state != "pause"
+	cm_btn.disabled = replay_mode
+	resume_btn.disabled = state != "pause" or replay_mode
+	thrust_slider.editable = not replay_mode
+	launch_spin.editable = not replay_mode
+	time_slider.editable = not replay_mode
+	probe_check.disabled = replay_mode
+	ballistic_check.disabled = replay_mode
+	activation_spin.editable = not replay_mode
 
 
 func _log(msg: String) -> void:
@@ -1713,6 +2087,9 @@ func _draw() -> void:
 	var font := ThemeDB.fallback_font
 
 	_draw_background(map_h, mid_world, px)
+	if replay_mode and replay_log != null:
+		_draw_replay_snapshot(map_h, mid_screen, px, font)
+		return
 
 	last_px = px
 	last_mid_world = mid_world
@@ -1812,6 +2189,173 @@ func _draw() -> void:
 		_draw_wheel(p_screen if selected_ship == "player" else ap_screen, font)
 	if state == "plan" and (player["alive"] or apollo["alive"]):
 		_draw_ghosts(mid_world, mid_screen, px, font)
+
+
+func _replay_ship_screen(snapshot: Dictionary, ship_id: String, center: Vector2, pixels: float, mid_screen: Vector2) -> Vector2:
+	for ship in snapshot.get("ships", []):
+		if str(ship.get("id", "")) == ship_id:
+			return mid_screen + (Vector2(ship.get("pos", Vector2.ZERO)) - center) * pixels
+	return Vector2(-10000, -10000)
+
+
+func _replay_missile_screen(snapshot: Dictionary, salvo_id: int, center: Vector2, pixels: float, mid_screen: Vector2) -> Vector2:
+	for missile in snapshot.get("missiles", []):
+		if int(missile.get("id", -1)) == salvo_id:
+			return mid_screen + (Vector2(missile.get("pos", Vector2.ZERO)) - center) * pixels
+	return Vector2(-10000, -10000)
+
+
+func _event_description(event: Dictionary) -> String:
+	var event_type := str(event.get("type", "event"))
+	var payload: Dictionary = event.get("payload", {})
+	match event_type:
+		"missile_launch": return "%s launched salvo #%d: %d missiles%s" % [str(payload.get("ship_id", "ship")), int(payload.get("salvo_id", -1)), int(payload.get("count", 0)), " ballistically" if bool(payload.get("ballistic", false)) else ""]
+		"missile_activation": return "Salvo #%d activated and acquired %s" % [int(payload.get("salvo_id", -1)), str(payload.get("target_id", "target"))]
+		"countermissile_launch": return "%s launched %d CMs against salvo #%d" % [str(payload.get("ship_id", "ship")), int(payload.get("cm_count", 0)), int(payload.get("salvo_id", -1))]
+		"ecm_fire": return "%s ECM defeated %d missiles" % [str(payload.get("ship_id", "ship")), int(payload.get("kills", 0))]
+		"point_defense_fire": return "%s PD fired %d boxes and defeated %d missiles" % [str(payload.get("ship_id", "ship")), int(payload.get("boxes", 0)), int(payload.get("kills", 0))]
+		"beam_fire": return "%s fired %d beams at %s for %d damage" % [str(payload.get("ship_id", "ship")), int(payload.get("beams", 0)), str(payload.get("target_id", "target")), int(payload.get("damage", 0))]
+		"missile_impact": return "Salvo #%d impacted %s: %d hits, %d hull damage, locations %s" % [int(payload.get("salvo_id", -1)), str(payload.get("target_id", "target")), int(payload.get("hits", 0)), int(payload.get("hull_damage", 0)), str(payload.get("locations", []))]
+		"ship_destroyed": return "%s was destroyed; committed cycle continues to T+10" % str(payload.get("name", payload.get("ship_id", "ship")))
+		"cycle_start": return "Cycle started"
+		"orders_committed": return "%d orders committed" % int(payload.get("queued_orders", 0))
+		"cycle_end": return "Cycle ended"
+	return event_type.replace("_", " ")
+
+
+func _update_replay_event_detail() -> void:
+	if replay_event_detail == null:
+		return
+	if not replay_mode or replay_log == null:
+		replay_event_detail.text = ""
+		return
+	var lines := PackedStringArray(["[b]Events near T+%.2f[/b]" % replay_time])
+	var shown := 0
+	for event in replay_log.events:
+		var difference := absf(float(event["time"]) - replay_time)
+		if difference <= 0.6:
+			lines.append("T+%.2f  %s" % [float(event["time"]), _event_description(event)])
+			shown += 1
+			if shown >= 3:
+				break
+	if shown == 0:
+		lines.append("No event within 0.6 seconds of the cursor.")
+	replay_event_detail.text = "
+".join(lines)
+
+
+func _draw_replay_snapshot(map_h: float, mid_screen: Vector2, base_px: float, font: Font) -> void:
+	var snapshot := _replay_snapshot()
+	if snapshot.is_empty():
+		draw_string(font, Vector2(30, 40), "Replay snapshot unavailable at T+%.2f" % replay_time, HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(1.0, 0.4, 0.4))
+		return
+	var replay_mid_screen := mid_screen + replay_pan
+	var replay_ships: Array = snapshot.get("ships", [])
+	var replay_missiles: Array = snapshot.get("missiles", [])
+	# Use one fixed frame derived from the sealed cycle's start and end states.
+	# Re-centering every replay sample can visually cancel common movement.
+	var frame_points: Array[Vector2] = []
+	for frame_snapshot in [replay_log.start_snapshot, replay_log.end_snapshot]:
+		for ship in frame_snapshot.get("ships", []):
+			frame_points.append(Vector2(ship.get("pos", Vector2.ZERO)))
+		for missile in frame_snapshot.get("missiles", []):
+			frame_points.append(Vector2(missile.get("pos", Vector2.ZERO)))
+	var replay_center := Vector2.ZERO
+	for point in frame_points:
+		replay_center += point
+	if not frame_points.is_empty():
+		replay_center /= float(frame_points.size())
+	var max_span := 60.0
+	for point in frame_points:
+		max_span = maxf(max_span, replay_center.distance_to(point) * 2.4)
+	var replay_px := minf(size.x, map_h) * 0.8 / max_span * zoom
+	for ship in replay_ships:
+		var ship_id := str(ship.get("id", ""))
+		var color := Color(0.3, 0.8, 1.0) if ship_id == "falcon" else (Color(0.4, 1.0, 0.7) if ship_id == "apollo" else Color(1.0, 0.5, 0.3))
+		var screen_pos: Vector2 = replay_mid_screen + (Vector2(ship.get("pos", Vector2.ZERO)) - replay_center) * replay_px
+		_draw_replay_ship(ship, screen_pos, color, font, replay_px)
+	for missile in replay_missiles:
+		var screen_pos: Vector2 = replay_mid_screen + (Vector2(missile.get("pos", Vector2.ZERO)) - replay_center) * replay_px
+		var velocity := Vector2(missile.get("vel", Vector2.RIGHT))
+		var direction := velocity.normalized() if velocity.length() > 0.001 else Vector2.RIGHT
+		var color := Color(0.55, 0.55, 0.62) if not bool(missile.get("powered", true)) else Color(1.0, 0.85, 0.25)
+		var length := clampf(4.0 + replay_px * 0.12, 4.0, 18.0)
+		var width := clampf(2.0 + replay_px * 0.04, 2.0, 7.0)
+		var poly := PackedVector2Array([screen_pos + direction * length, screen_pos - direction * length * 0.55 + direction.rotated(PI / 2.0) * width, screen_pos - direction * length * 0.55 - direction.rotated(PI / 2.0) * width])
+		draw_colored_polygon(poly, color)
+		draw_string(font, screen_pos + Vector2(7, -7), "#%d x%d%s" % [int(missile.get("id", -1)), int(missile.get("n", 0)), (" A@%.1f" % float(missile.get("activation_time", 0.0)) if not bool(missile.get("powered", true)) else "")], HORIZONTAL_ALIGNMENT_LEFT, -1, 11, color)
+	# Recreate recorded combat presentation from immutable events.
+	for event in replay_log.events:
+		var event_time := float(event["time"])
+		var age := replay_time - event_time
+		if age < 0.0 or age > 1.0:
+			continue
+		var event_type := str(event["type"])
+		var payload: Dictionary = event["payload"]
+		var fade := clampf(1.0 - age, 0.0, 1.0)
+		if event_type == "beam_fire":
+			var from_pos := _replay_ship_screen(snapshot, str(payload.get("ship_id", "")), replay_center, replay_px, replay_mid_screen)
+			var to_pos := _replay_ship_screen(snapshot, str(payload.get("target_id", "")), replay_center, replay_px, replay_mid_screen)
+			if from_pos.x > -9000 and to_pos.x > -9000:
+				for beam_index in range(mini(5, int(payload.get("beams", 1)))):
+					var offset := Vector2(0, float(beam_index - 2) * 2.0)
+					draw_line(from_pos + offset, to_pos + offset, Color(0.3, 0.85, 1.0, fade), 2.0)
+		elif event_type == "ecm_fire":
+			var center_pos := _replay_ship_screen(snapshot, str(payload.get("ship_id", "")), replay_center, replay_px, replay_mid_screen)
+			if center_pos.x > -9000:
+				for ring_index in range(3):
+					draw_arc(center_pos, 16.0 + age * 28.0 + ring_index * 9.0, 0.0, TAU, 48, Color(0.75, 0.3, 1.0, fade * 0.7), 2.0)
+		elif event_type == "point_defense_fire":
+			var center_pos := _replay_ship_screen(snapshot, str(payload.get("ship_id", "")), replay_center, replay_px, replay_mid_screen)
+			if center_pos.x > -9000:
+				var shots := mini(12, int(payload.get("boxes", 1)))
+				for shot_index in range(shots):
+					var angle := TAU * float(shot_index) / float(maxi(1, shots)) + age * 5.0
+					draw_line(center_pos, center_pos + Vector2.from_angle(angle) * 45.0, Color(1.0, 0.75, 0.2, fade), 1.5)
+		elif event_type == "missile_activation":
+			var missile_pos := _replay_missile_screen(snapshot, int(payload.get("salvo_id", -1)), replay_center, replay_px, replay_mid_screen)
+			if missile_pos.x > -9000:
+				draw_arc(missile_pos, 8.0 + age * 24.0, 0.0, TAU, 32, Color(0.2, 1.0, 0.8, fade), 2.0)
+		elif event_type == "countermissile_launch":
+			var from_pos := _replay_ship_screen(snapshot, str(payload.get("ship_id", "")), replay_center, replay_px, replay_mid_screen)
+			var to_pos := _replay_missile_screen(snapshot, int(payload.get("salvo_id", -1)), replay_center, replay_px, replay_mid_screen)
+			if from_pos.x > -9000 and to_pos.x > -9000:
+				draw_line(from_pos, from_pos.lerp(to_pos, minf(1.0, age * 2.0)), Color(0.4, 1.0, 1.0, fade), 2.0)
+		elif event_type == "missile_impact":
+			var target_pos := _replay_ship_screen(snapshot, str(payload.get("target_id", "")), replay_center, replay_px, replay_mid_screen)
+			if target_pos.x > -9000:
+				draw_circle(target_pos, 8.0 + age * 24.0, Color(1.0, 0.35, 0.1, fade * 0.55))
+				draw_string(font, target_pos + Vector2(12, -14), "-%d HULL" % int(payload.get("hull_damage", 0)), HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(1.0, 0.7, 0.3, fade))
+
+		elif event_type == "ship_destroyed":
+			var target_pos := _replay_ship_screen(snapshot, str(payload.get("ship_id", "")), replay_center, replay_px, replay_mid_screen)
+			if target_pos.x > -9000:
+				draw_arc(target_pos, 12.0 + age * 45.0, 0.0, TAU, 48, Color(1.0, 0.15, 0.05, fade), 4.0)
+				draw_line(target_pos + Vector2(-14, -14), target_pos + Vector2(14, 14), Color(1.0, 0.3, 0.1, fade), 3.0)
+				draw_line(target_pos + Vector2(-14, 14), target_pos + Vector2(14, -14), Color(1.0, 0.3, 0.1, fade), 3.0)
+
+	var visible_events: Array[Dictionary] = replay_log.events_at_or_before(replay_time)
+	var latest_text := "No events yet"
+	if not visible_events.is_empty():
+		var latest: Dictionary = visible_events[-1]
+		latest_text = "T+%.2f  %s" % [float(latest["time"]), str(latest["type"]).replace("_", " ")]
+	draw_rect(Rect2(10, 10, 460, 58), Color(0.05, 0.02, 0.08, 0.9), true)
+	draw_string(font, Vector2(22, 34), "REPLAY MODE - SEALED CYCLE %d - NO COMMANDS" % int(replay_log.cycle_number), HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(1.0, 0.8, 0.2))
+	draw_string(font, Vector2(22, 56), latest_text + "   Drag map to pan; wheel to zoom", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.9, 0.9, 1.0))
+
+
+func _draw_replay_ship(ship: Dictionary, screen_pos: Vector2, color: Color, font: Font, replay_px: float) -> void:
+	if not bool(ship.get("alive", true)):
+		draw_circle(screen_pos, 8.0, Color(0.3, 0.3, 0.3))
+		draw_string(font, screen_pos + Vector2(12, 4), "%s (destroyed)" % str(ship.get("name", "Ship")), HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.6, 0.6, 0.6))
+		return
+	var forward := Vector2.from_angle(float(ship.get("facing", 0.0)))
+	var side := forward.rotated(PI / 2.0)
+	var ship_scale := clampf(8.0 + replay_px * 0.1, 8.0, 24.0)
+	var hull := PackedVector2Array([screen_pos + forward * ship_scale * 1.3, screen_pos - forward * ship_scale + side * ship_scale * 0.55, screen_pos - forward * ship_scale * 0.65, screen_pos - forward * ship_scale - side * ship_scale * 0.55])
+	draw_colored_polygon(hull, Color(color.r, color.g, color.b, 0.9))
+	draw_polyline(PackedVector2Array([hull[0], hull[1], hull[2], hull[3], hull[0]]), Color(1, 1, 1, 0.65), 1.0)
+	draw_string(font, screen_pos + Vector2(12, 4), "%s H:%d M:%d" % [str(ship.get("name", "Ship")), int(ship.get("hull", 0)), int(ship.get("magazine", 0))], HORIZONTAL_ALIGNMENT_LEFT, -1, 13, color)
 
 
 func _draw_dotted_link(a: Vector2, b: Vector2, col: Color) -> void:
