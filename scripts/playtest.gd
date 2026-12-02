@@ -5,7 +5,7 @@ const DamageResolverType = preload("res://scripts/damage_resolver.gd")
 
 var damage_rng := RandomNumberGenerator.new()
 
-# PLAYTEST BUILD 9.2: continuous flight, heading wheel, long-range salvos.
+# PLAYTEST BUILD 11: continuous flight, heading wheel, long-range salvos.
 # HOUSE RULES (not in the book) are marked HOUSE.
 
 const FALCON_PATH := "res://data/rmn/falcon_pilot.json"
@@ -36,7 +36,10 @@ const BEAM_INTERVAL := 2.5       # HOUSE: game seconds between beam volleys whil
 const SENSOR_RANGE := 120.0      # HOUSE: a probe salvo needs the target inside this range
 const CM_SPEED := 10.0           # HOUSE: countermissile speed, hexes per second
 const CM_INTERCEPT := 0.8        # HOUSE: distance at which a countermissile engages its salvo
-const INTEL_CAP := 2             # HOUSE: most probes that can add to launch accuracy
+const INTEL_CAP := 2
+const PD_COOLDOWN := 2.0       # HOUSE: seconds before a PD box can fire again
+const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
+const LAUNCHER_COOLDOWN := 10.0 # HOUSE: launcher cycle time in game seconds
 
 var ecm_rows: Array = []
 var active_rows: Array = []
@@ -47,6 +50,7 @@ var missiles: Array = []
 var turn := 1
 var state := "plan"              # "plan", "exec", or "over"
 var cycle_t := 0.0
+var game_time := 0.0
 var ai_cooldown := 0.0
 var banner := ""
 var last_player_screen := Vector2.ZERO
@@ -54,6 +58,7 @@ var zoom := 1.0
 var estimate_label: Label
 var cms: Array = []
 var next_id := 1
+var next_order_id := 1
 var selected_id := -1
 var last_px := 1.0
 var last_mid_world := Vector2.ZERO
@@ -110,9 +115,11 @@ func _new_game() -> void:
 	flash = []
 	cam_follow = true
 	selected_id = -1
+	next_order_id = 1
 	selected_ship = "player"
 	turn = 1
 	cycle_t = 0.0
+	game_time = 0.0
 	ai_cooldown = 0.0
 	state = "plan"
 	banner = ""
@@ -429,11 +436,22 @@ func _make_ship(path: String, pos: Vector2, facing: float) -> Dictionary:
 	var track = data.get("movement", {}).get("max_thrust_track", [1])
 	if track.size() > 0:
 		top_thrust = int(track[0])
+	var pd_boxes: Array = []
+	for mount_name in data.get("mounts", {}).keys():
+		var mount: Dictionary = data["mounts"][mount_name]
+		for pd_value in mount.get("pd_track", []):
+			pd_boxes.append({"id": "pd-%02d" % (pd_boxes.size() + 1), "power": _frac_any(pd_value), "ready_at": 0.0})
+	pd_boxes.sort_custom(func(a, b) -> bool: return float(a["power"]) > float(b["power"]))
+	var launcher_boxes: Array = []
+	for launcher_index in range(total_launchers):
+		launcher_boxes.append({"id": "tube-%02d" % (launcher_index + 1), "ready_at": 0.0})
 	var cm_count := 100
 	var totals: Dictionary = data.get("magazines_total", {})
 	if totals.has("countermissiles"):
 		cm_count = int(totals["countermissiles"])
+	var ship_id := path.get_file().trim_suffix("_pilot.json")
 	var ship := {
+		"id": ship_id,
 		"intel": 0,
 		"cm_magazine": cm_count,
 		"name": data.get("name", path.get_file()),
@@ -455,6 +473,9 @@ func _make_ship(path: String, pos: Vector2, facing: float) -> Dictionary:
 		"hit_grid": _load_hit_grid_object(data),
 		"damage_state": null,
 		"launchers_lost": 0,
+		"pd_boxes": pd_boxes,
+		"ecm_ready_at": 0.0,
+		"launcher_boxes": launcher_boxes,
 	}
 	return ship
 
@@ -538,7 +559,7 @@ func _try_select_ship(mouse: Vector2) -> bool:
 			if key != "ai":
 				thrust_slider.value = float(ship["plan_thrust"]) * 100.0
 				launch_spin.max_value = maxi(1, int(ship["total_launchers"]) - int(ship["launchers_lost"]))
-				launch_spin.value = mini(launch_spin.value, launch_spin.max_value)
+				launch_spin.value = minf(float(launch_spin.value), float(launch_spin.max_value))
 			_update_status()
 			queue_redraw()
 			return true
@@ -572,10 +593,48 @@ func _on_clear_queue() -> void:
 	queue_redraw()
 
 
+func _reserved_launcher_ids(ship_id: String) -> Dictionary:
+	var reserved := {}
+	for order in queue:
+		if order.get("kind") == "salvo" and str(order.get("ship_id", "")) == ship_id:
+			for launcher_id in order.get("launcher_ids", []):
+				reserved[str(launcher_id)] = true
+	return reserved
+
+
+func _reserve_launchers(ship: Dictionary, requested: int, launch_time: float) -> Array[String]:
+	var reserved := _reserved_launcher_ids(str(ship["id"]))
+	var chosen: Array[String] = []
+	var absolute_launch_time := game_time + launch_time
+	for launcher in _effective_launcher_boxes(ship):
+		var launcher_id := str(launcher["id"])
+		if not reserved.has(launcher_id) and float(launcher["ready_at"]) <= absolute_launch_time:
+			chosen.append(launcher_id)
+			if chosen.size() >= requested:
+				break
+	return chosen
+
+
 func _queue_add(item: Dictionary) -> void:
+	item["order_id"] = next_order_id
+	next_order_id += 1
+	if item["kind"] == "salvo":
+		var queued_ship := apollo if str(item.get("shooter", "player")) == "apollo" else player
+		item["ship_id"] = queued_ship["id"]
+		item["launcher_ids"] = _reserve_launchers(queued_ship, int(item["n"]), float(item["t"]))
+		item["n"] = mini(int(item["n"]), item["launcher_ids"].size())
+		if int(item["n"]) <= 0:
+			_log("%s: no unreserved launchers will be ready at T+%.1f s." % [queued_ship["name"], float(item["t"])])
+			return
 	queue.append(item)
 	var what := "salvo of %d" % int(item["n"]) if item["kind"] == "salvo" else "%d countermissiles" % int(item["n"])
-	_log("Queued %s at %.1f s into the turn." % [what, float(item["t"])])
+	var owner_note := ""
+	var reservation_note := ""
+	if item["kind"] == "salvo":
+		var queued_ship := apollo if str(item.get("shooter", "player")) == "apollo" else player
+		owner_note = " for %s" % queued_ship["name"]
+		reservation_note = " [%d tubes reserved]" % item.get("launcher_ids", []).size()
+	_log("Order #%d: queued %s%s at %.1f s%s." % [int(item["order_id"]), what, owner_note, float(item["t"]), reservation_note])
 	_update_status()
 	queue_redraw()
 
@@ -771,7 +830,7 @@ func _run_queue() -> void:
 	for q in due:
 		if q["kind"] == "salvo":
 			var shooter: Dictionary = apollo if str(q.get("shooter", "player")) == "apollo" else player
-			_launch(shooter, ai, int(q["n"]), bool(q["probe"]))
+			_launch(shooter, ai, int(q["n"]), bool(q["probe"]), q.get("launcher_ids", []))
 		else:
 			var salvo: Dictionary = _find_salvo(int(q["salvo_id"]))
 			if salvo.is_empty():
@@ -960,19 +1019,50 @@ func _launch_mql(shooter: Dictionary, r: int) -> int:
 	return mql
 
 
-func _launch(shooter: Dictionary, target: Dictionary, n_req: int, probe: bool = false) -> void:
-	# Launchers destroyed by hits can't fire, so they cap the salvo.
-	var cap: int = int(shooter["total_launchers"]) - int(shooter["launchers_lost"])
-	var n: int = mini(n_req, maxi(0, cap))
-	if n <= 0 or shooter["magazine"] < n:
-		_log("%s: no missiles to launch." % shooter["name"])
+func _effective_launcher_boxes(ship: Dictionary) -> Array:
+	var boxes: Array = ship.get("launcher_boxes", [])
+	var losses := mini(boxes.size(), int(ship.get("launchers_lost", 0)))
+	return boxes.slice(0, maxi(0, boxes.size() - losses))
+
+
+func _launcher_status(ship: Dictionary) -> Dictionary:
+	var boxes := _effective_launcher_boxes(ship)
+	var ready_count := 0
+	var next_ready := 0.0
+	for box in boxes:
+		var remaining := maxf(0.0, float(box["ready_at"]) - game_time)
+		if remaining <= 0.0:
+			ready_count += 1
+		elif next_ready <= 0.0 or remaining < next_ready:
+			next_ready = remaining
+	return {"ready": ready_count, "total": boxes.size(), "next": next_ready}
+
+
+func _launch(shooter: Dictionary, target: Dictionary, n_req: int, probe: bool = false, reserved_ids: Array = []) -> void:
+	# Each surviving launcher can fire once per launcher cycle.
+	var ready_launchers: Array = []
+	for launcher in _effective_launcher_boxes(shooter):
+		if float(launcher["ready_at"]) <= game_time and (reserved_ids.is_empty() or str(launcher["id"]) in reserved_ids):
+			ready_launchers.append(launcher)
+	var n: int = mini(n_req, mini(ready_launchers.size(), int(shooter["magazine"])))
+	if n <= 0:
+		var status := _launcher_status(shooter)
+		if int(shooter["magazine"]) <= 0:
+			_log("%s: no missiles remain in the magazine." % shooter["name"])
+		else:
+			_log("%s: all %d surviving launchers are cycling; next ready in %.1f s." % [
+				shooter["name"], int(status["total"]), float(status["next"])])
 		return
+	if n < n_req:
+		_log("%s requested %d missiles, but only %d launchers are ready." % [shooter["name"], n_req, n])
 	var r := int(round(shooter["pos"].distance_to(target["pos"])))
 	if probe and float(r) > SENSOR_RANGE:
 		_log("Probe refused: target is outside sensor range (%d hexes)." % int(SENSOR_RANGE))
 		return
 	var mql := maxi(1, _launch_mql(shooter, r) - int(shooter["intel"]))
 	shooter["magazine"] -= n
+	for launcher_index in range(n):
+		ready_launchers[launcher_index]["ready_at"] = game_time + LAUNCHER_COOLDOWN
 	var dir: Vector2 = (target["pos"] - shooter["pos"]).normalized()
 	var salvo := {
 		"id": next_id,
@@ -1016,12 +1106,14 @@ func _resolve_salvo(m: Dictionary) -> void:
 	var target: Dictionary = m["target"]
 	var n: int = m["n"]
 	var mql: int = m["mql"]
-	var ecm := _ecm_kills(n, mql + _ecm_of(target))
+	var ecm_result := _fire_ecm(target, n, mql)
+	var ecm: int = int(ecm_result["kills"])
 	n -= ecm
 	# Countermissiles are resolved in flight by _step_cms(). Do not apply the
 	# target's CM track again at impact, or the same defense is counted twice.
 	var cm := 0
-	var pd := _active_kills(n, _sum_track(target, "pd_track"), mql + randi_range(1, 10))
+	var pd_result := _fire_point_defense(target, n, mql)
+	var pd: int = int(pd_result["kills"])
 	n -= pd
 	var hits := maxi(0, n)
 	var result := DamageResolverType.apply_hits(target, hits, int(m["size"]), damage_rng)
@@ -1108,6 +1200,69 @@ func _beam_hit(target: Dictionary, dmg: int, loc: String) -> void:
 	_flash(target, "-%d" % boxes)
 
 
+func _ecm_status(ship: Dictionary) -> Dictionary:
+	var remaining := maxf(0.0, float(ship.get("ecm_ready_at", 0.0)) - game_time)
+	return {"ready": remaining <= 0.0, "remaining": remaining}
+
+
+func _fire_ecm(ship: Dictionary, missiles_n: int, mql: int) -> Dictionary:
+	if missiles_n <= 0:
+		return {"kills": 0, "strength": 0, "fired": false}
+	var status := _ecm_status(ship)
+	if not bool(status["ready"]):
+		_log("%s ECM is processing another salvo; %.1f s until ready." % [ship["name"], float(status["remaining"])])
+		return {"kills": 0, "strength": 0, "fired": false}
+	var strength := _ecm_of(ship)
+	if strength <= 0:
+		return {"kills": 0, "strength": 0, "fired": false}
+	var kills := _ecm_kills(missiles_n, mql + strength)
+	ship["ecm_ready_at"] = game_time + ECM_COOLDOWN
+	_log("%s ECM engages at strength %d; %d missiles defeated. Processing window %.1f s." % [
+		ship["name"], strength, kills, ECM_COOLDOWN])
+	return {"kills": kills, "strength": strength, "fired": true}
+
+
+func _effective_pd_boxes(ship: Dictionary) -> Array:
+	var boxes: Array = ship.get("pd_boxes", [])
+	var damage_state = DamageResolverType.ensure_state(ship)
+	var losses: int = int(damage_state.defense_box_losses("pd_track"))
+	var usable_count := maxi(0, boxes.size() - losses)
+	return boxes.slice(0, usable_count)
+
+
+func _pd_status(ship: Dictionary) -> Dictionary:
+	var boxes := _effective_pd_boxes(ship)
+	var ready_count := 0
+	var next_ready := 0.0
+	for box in boxes:
+		var remaining := maxf(0.0, float(box["ready_at"]) - game_time)
+		if remaining <= 0.0:
+			ready_count += 1
+		elif next_ready <= 0.0 or remaining < next_ready:
+			next_ready = remaining
+	return {"ready": ready_count, "total": boxes.size(), "next": next_ready}
+
+
+func _fire_point_defense(ship: Dictionary, missiles_n: int, mql: int) -> Dictionary:
+	if missiles_n <= 0:
+		return {"kills": 0, "boxes": 0, "power": 0.0}
+	var ready_boxes: Array = []
+	for box in _effective_pd_boxes(ship):
+		if float(box["ready_at"]) <= game_time:
+			ready_boxes.append(box)
+	if ready_boxes.is_empty():
+		_log("%s point defense is cooling down; no PD boxes can engage." % ship["name"])
+		return {"kills": 0, "boxes": 0, "power": 0.0}
+	var power := 0.0
+	for box in ready_boxes:
+		power += float(box["power"])
+		box["ready_at"] = game_time + PD_COOLDOWN
+	var kills := _active_kills(missiles_n, power, mql + randi_range(1, 10))
+	_log("%s point defense fires %d/%d ready boxes (power %.2f); %d missiles destroyed. Cooldown %.1f s." % [
+		ship["name"], ready_boxes.size(), _effective_pd_boxes(ship).size(), power, kills, PD_COOLDOWN])
+	return {"kills": kills, "boxes": ready_boxes.size(), "power": power}
+
+
 func _ecm_of(ship: Dictionary) -> int:
 	var track: Array = ship["data"].get("defenses_ship", {}).get("ecm_track", [0]).duplicate()
 	var damage_state = DamageResolverType.ensure_state(ship)
@@ -1167,14 +1322,44 @@ func _info_text(sh: Dictionary) -> String:
 	var hull_pct := int(100.0 * float(sh["hull"]) / float(maxi(1, int(sh["hull_max"]))))
 	var heading := fposmod(rad_to_deg(float(sh["facing"])), 360.0)
 	var crew: Dictionary = d.get("crew", {})
-	lines.append("[b]%s[/b]" % sh["name"])
+	lines.append("[b]%s[/b]  [color=gray]ID %s[/color]" % [sh["name"], str(sh.get("id", "unknown"))])
+	lines.append("Status: %s" % ("OPERATIONAL" if sh["alive"] else "DESTROYED"))
 	lines.append("%s  %s" % [str(d.get("navy", "")), str(d.get("type", ""))])
 	lines.append("")
 	lines.append("[b]Damage[/b]")
 	lines.append("Hull %d / %d boxes (%d%%)" % [int(sh["hull"]), int(sh["hull_max"]), hull_pct])
 	lines.append("Launchers lost: %d" % int(sh["launchers_lost"]))
+	var launcher_status := _launcher_status(sh)
+	var launcher_text := "Launchers ready %d/%d" % [int(launcher_status["ready"]), int(launcher_status["total"])]
+	if float(launcher_status["next"]) > 0.0:
+		launcher_text += "   next cycle %.1f s" % float(launcher_status["next"])
+	lines.append(launcher_text)
+	var queued_orders: Array = []
+	for order in queue:
+		if order.get("kind") == "salvo" and str(order.get("ship_id", "")) == str(sh["id"]):
+			queued_orders.append(order)
+	if not queued_orders.is_empty():
+		lines.append("[b]Queued launch orders[/b]")
+		for order in queued_orders:
+			lines.append("#%d  T+%.1f s  %d missiles  %d tubes  target Chanson%s" % [int(order["order_id"]), float(order["t"]), int(order["n"]), order.get("launcher_ids", []).size(), "  PROBE" if bool(order.get("probe", false)) else ""])
+	var tube_parts := PackedStringArray()
+	for launcher in _effective_launcher_boxes(sh):
+		var remaining := maxf(0.0, float(launcher["ready_at"]) - game_time)
+		var tube_state := "READY" if remaining <= 0.0 else "%.1fs" % remaining
+		tube_parts.append("%s:%s" % [str(launcher["id"]).trim_prefix("tube-"), tube_state])
+	lines.append("Tubes: %s" % "  ".join(tube_parts))
 	var damage_state = DamageResolverType.ensure_state(sh)
 	lines.append("Systems: %s" % damage_state.summary())
+	var pd_status := _pd_status(sh)
+	var pd_text := "PD ready %d/%d" % [int(pd_status["ready"]), int(pd_status["total"])]
+	if float(pd_status["next"]) > 0.0:
+		pd_text += "   next recovery %.1f s" % float(pd_status["next"])
+	lines.append(pd_text)
+	var ecm_status := _ecm_status(sh)
+	var ecm_text := "ECM ready"
+	if not bool(ecm_status["ready"]):
+		ecm_text = "ECM processing   ready in %.1f s" % float(ecm_status["remaining"])
+	lines.append(ecm_text)
 	lines.append("")
 	lines.append("[b]Movement[/b]")
 	lines.append("Heading %d deg   Speed %.2f hex/s" % [int(heading), float(sh["vel"].length())])
