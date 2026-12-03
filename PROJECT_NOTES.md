@@ -9,7 +9,7 @@ Rule references (C5.13 etc.) are to the SITS 2.0 Core Rulebook.
 
 ## 1. Status
 
-- Latest build: 29. `BUILD_LABEL` in playtest.gd reads 29.
+- Latest build: 36. `BUILD_LABEL` in playtest.gd reads 36.
 - Scenario: Falcon + Apollo (player) vs Chanson (AI), 200 hexes apart.
 - playtest.gd is ~3,600 lines. Extracted so far: combat/missile_controller, ship_motion,
   control_groups, firing_arcs; damage_resolver, hit_location_grid, ship_damage_state;
@@ -33,6 +33,21 @@ Rule references (C5.13 etc.) are to the SITS 2.0 Core Rulebook.
 - Build 29: maneuver orders on the time bar (Broadside, Turn to planned heading, Turn back, Coast,
   Resume thrust, Wedge port/stbd/level). Path preview follows queued maneuvers. Queuing a turn logs
   how long it takes and warns if it runs past T+10.
+- Build 30: coasting enemy salvos are detected inside 40 hexes (was 10). The countermissile prompt
+  waits until a salvo is actually tracked, picks a friendly ship that can fire, and lists why any
+  ship cannot. Countermissiles are drawn larger, with a tail.
+- Build 31: order list beside Clear queue; pick a queued order and press Remove to take it off the
+  time bar (its tubes or CMs are freed).
+- Build 32: bridge damage and crew checks (C6.441); disabled ships drift; AI may strike its colors;
+  player Strike colors button; victory points at the end (D2.223-224, partial).
+- Build 33: automatic countermissiles. CM posture per ship (manual / light / standard / heavy),
+  CM reserve, Cover escorts. Ships launch once their track is good enough; pause prompt only on manual.
+- Build 34: escort point defense (C5.143). "Escort partner" option; crew check each cycle; an
+  escorting ship within 3 hexes, on the incoming side, adds its own PD roll.
+- Build 35: officer and crew grades rolled per ship each battle (D1.12) with their effects; adjusted
+  point costs (D1.112); enemy grades revealed after the battle.
+- Build 36: crew mistakes (orders delayed or lost, logged, counted per officer); helm grade speeds
+  or slows the wedge roll.
 
 ## 2. House rules in effect (not in the book)
 
@@ -62,12 +77,72 @@ Missiles
 - Wait until tubes bear (option, on by default): a due salvo order waits until enough ready tubes
   bear, then fires. At T+10 it fires with whatever bears. Linked orders wait for each other.
 
+Crew mistakes (Build 36)
+
+- HOUSE: every friendly order gets one check when it comes due: queued salvos (tactical officer),
+  queued and automatic countermissiles (ATO), turns, broadsides and wedge rolls (helm), thrust and
+  coast (engineer). Chance: Poor 15%, Average 5%, Veteran 2%, Elite 1%; +5% per point of bridge
+  penalty. 70% of mistakes delay the order 1-3 s (lost if that runs past T+10); 30% lose it.
+- Each mistake is logged with the officer and grade. A second mistake by the same officer in a
+  battle is flagged as a demotion candidate; the end-of-battle log lists every officer's count.
+  Demotion itself waits for XP and campaign saves. The enemy does not roll for mistakes yet.
+- Helm wedge roll time x1.3 Poor, x0.8 Veteran, x0.65 Elite, on top of the book's +-1 roll rating.
+
+Officer and crew grades (Build 35)
+
+- Rolled at New game for every ship, six times 2d10- (D1.12): 0 with odd dice = Poor, 8 = Veteran,
+  9 = Elite, otherwise Average. Your grades are logged at the start; the enemy's at the end.
+- TAC: MQL +1 / -1 / -2 (Poor / Veteran / Elite). EWO: ECM -1 / +1 / +2 while the ECM track lasts.
+  ATO: CM probable kills -1 (not below 1) / +1 / +1, Elite also +1 PD; CM lock time +1 / -0.5 / -1 s.
+  HELM: roll rating -1 (min 1) / +1 / +1; HOUSE: turn rate x0.85 Poor, x1.15 Elite.
+  ENG: HOUSE acceleration x0.9 Poor, x1.05 Veteran; Elite +1 thrust rating (book).
+  CREW: crew check number from CREW_check (Poor 2, Average 5, Veteran 7, Elite 9).
+- Victory points use the grade-adjusted cost (cost_by_grade_P_A_V_E in the ship data).
+
+Escorts (Build 34)
+
+- "Escort partner" (Options): at commit the ship makes a crew check (d10 <= crew number + bridge
+  penalty). On a pass it escorts this cycle (ship card: ESCORTING).
+- HOUSE: book escorts share PD only when adjacent to the Impact Window. Here: within 3 hexes of the
+  target (ESCORT_PD_RANGE), on the side the salvo comes from, own wedge not in the way. The escort
+  fires its own ready PD boxes after the target's PD and rolls its own kills.
+- Countermissiles: Cover escorts (Build 33) already lets a ship answer salvos on its partner at any
+  range. That is looser than the book (range 1, or range 2 next to the Impact Window); revisit.
+
+Automatic countermissiles (Build 33)
+
+- Posture per ship or formation (CM menu on the command bar). Share of the array by salvo size
+  (up to 4 / 5-10 / more): light 20/30/50%, standard 30/60/100%, heavy 50/100/100%. Manual = the
+  old pause prompt. Default: standard.
+- A ship launches once the salvo is within 40 hexes (AUTO_CM_RANGE) and it has tracked the salvo
+  for its lock time: 1.5 s, +1.5 s if the salvo is coasting (passive track), +1 s Green/Poor ATO,
+  -0.5 Veteran, -1 Elite, +0.5 s per ECM, fire-control or CIC hit; minimum 0.5 s.
+- CM reserve: automatic launches never use it; the share is cut in 10% steps to fit. Cover
+  escorts: also answer salvos aimed at the other friendly ship. Each ship answers a salvo once.
+  A queued manual CM order for that salvo replaces the automatic one. Probes are ignored.
+
+Command damage and surrender (Build 32)
+
+- Bridge track: 0 = plain box, a negative number = circled box with that crew-check penalty
+  (C6.441, C6.4411). With only circles left, each turn, thrust and missile launch needs a crew check:
+  d10 <= crew number + penalty (Average crew = 5, from CREW_check in the ship data). Failure: the
+  order does not happen. ECM, decoys, CMs, PD and beams never need the check.
+- HOUSE: Disabled = bridge track gone, or either impeller track destroyed (the ship has no thrust
+  already, because acceleration uses the weaker impeller). Disabled ships drift, cannot launch
+  missiles, and keep defenses and beams.
+- HOUSE: AI surrender check at the end of each cycle: d10 <= 6 if disabled; <= 3 if SI is down to a
+  third or it has no missiles or launchers (AI_SURRENDER_DISABLED / AI_SURRENDER_CRIPPLED).
+- Struck ships leave the battle. Victory points: destroyed = full point value; struck = value less
+  officers / 5 and (enlisted + Marines) / 100 (D2.224). Partial damage (D2.223) not counted yet.
+- Not built: officer rating loss on bridge hits (C6.4412, needs officer grades); C6.465 thrust
+  circles (the data does not mark them); life support (C6.423).
+
 Probes and sensors
 
 - Probe salvo: only launches at a target inside 120 hexes. Each landed probe gives +1 intel (max 2);
   each level is -1 MQL on later salvos against that target.
-- Active sensor 120 hexes; passive vs ships 140; coasting missiles detected only inside 10
-  (constant comment wrongly says it is for probes).
+- Active sensor 120 hexes; passive vs ships 140; coasting missiles detected inside 40 (Build 30;
+  PASSIVE_BALLISTIC_MISSILE_RANGE). Tune after playtest.
 
 Defenses
 
@@ -128,12 +203,13 @@ Rules
 
 ## 4. Open: needs a rules or design decision
 
-1. Coasting-missile detection: should ballistic salvos be visible at normal sensor range instead of 10
-   hexes? The enemy-launch prompt still says "launch countermissiles" for undetected salvos.
+1. Coasting-missile detection: set to 40 hexes in Build 30 and the prompt now waits for detection.
+   Still open: is 40 right, and should a seen launch give a rough track before the salvo is picked up?
 1. PD one-box-per-missile may make PD too weak against big salvos. Tune after playtest.
 1. Synchronized launch: should it become a linked salvo (C3.17: one salvo for ECM and active defense,
    needs comms + crew check), or stay separate salvos with a shared departure time?
-1. Disabled-ship state (see 6 below for rulebook hooks).
+1. Disabled ships and surrender: first version in Build 32 (house rules in section 2). Tune the
+   AI surrender odds after playtest.
 1. Fight length: with the book model, destroyer missiles get through a fresh destroyer sidewall about
    42% of the time (size 4 vs scale 3, sidewall -4). Fights may be much longer. Decide after playtest.
 
@@ -150,11 +226,56 @@ Rules
 - Control groups: group badge on the ship card. (Double-tap focus appears built; verify.)
 - Delete the old `_info_text` builder once the ship card is confirmed in play.
 - Damage leaking around the sidewall (C6.113) and the SI core cascade (C circles, C6.4211).
-- Escort sharing of CM/PD kills between Falcon and Apollo (C5.143).
+- Escorts: PD sharing built in Build 34. Still to do: let the escort hold back some PD for itself
+  (C5.143 allows it); escort chooses how many kills to donate; the AI uses escorts once it has more
+  than one ship.
 - Time-on-target sync mode.
-- Maneuver timeline: built in Build 29. Still to do: remove a single queued order (only "Clear
-  queue" today); show maneuver markers in their own colour on the time bar; let a maneuver order
+- Maneuver timeline: built in Build 29; single-order removal in Build 31. Still to do:
+  show maneuver markers in their own colour on the time bar (needs ui/timeline_strip.gd); let a maneuver order
   carry into the next cycle instead of finishing late.
+- Automatic countermissiles: first version in Build 33 (see section 2). Still to do: crew grades in
+  the data so crew quality matters; sensor-damage codes; a per-ship response table the player can
+  edit, instead of three fixed postures. Original request (2026-12-03): ships launch CMs when they judge
+  best; the player sets the response, not the timing. Player settings per ship or formation: how
+  much of the CM array to commit per salvo (by salvo size, e.g. "up to 4 missiles: 30%, 5-10: 60%,
+  more: 100%"), a CM reserve to keep back, and whether to cover escorted ships (C5.143). The ship
+  decides when: launch once the salvo is tracked well enough, sooner with better sensors (active vs
+  passive, ECM and sensor damage) and a better crew (ATO grade, D1.143; crews are all Average now),
+  later or with a worse lock when sensors or crew are poor. Reuse the AI CM response (50% of the
+  array per salvo) as the starting point. Manual CM orders stay available as an override; the pause
+  prompt becomes optional.
+- Crew alert levels (requested 2026-12-03). Per ship, set during planning:
+  - Action stations: +1 to all crew actions (crew checks, ATO lock time, PD/ECM columns) until
+    tired, then -1. Tired after 5 game minutes (30 cycles). Responds automatically to a surprise
+    attack (ECM, decoys, CMs, PD, wedge).
+  - High alert: no modifier. Tired after 10 game minutes (60 cycles). Also responds automatically.
+  - At ease: no automatic response to a surprise attack (first salvo meets only passive
+    defenses). Recovers to fully rested in 2.5 game minutes (15 cycles).
+  - Design notes: track stamina as a 0-100 meter so going back to high alert from action stations
+    keeps partial fatigue; a battle from 200 hexes lasts roughly 3-5 game minutes, so 5 minutes at
+    action stations rarely bites in the current scenario but will in longer campaign engagements.
+    Ties into the planned crew grades (D1.1) and crew fatigue roadmap item. Surprise attack =
+    first salvo detected while the ship is not at action stations or high alert.
+  - Additions (2026-12-03): taking and surviving hits drains stamina faster (crew killed and
+    injured). Surprise attack = an enemy ship or missile salvo first detected within 100 hexes of
+    the target ship.
+- Crew and character experience (requested 2026-12-03): crews and named officers earn XP over
+  battles and level up. Builds on the Build 35 grades: XP could replace or speed up the book's
+  yearly regrade roll (D1.131) and the victory re-roll (D1.135, +1 Overwhelming, +2 Legendary).
+  Ideas: XP for surviving salvos, hits scored, crew checks passed and victories; levels move a role
+  one grade up (Poor > Average > Veteran > Elite); losses and casualties can cost XP or a grade.
+  Note D1.134: book grades belong to the ship, not the officer. Named characters would carry their
+  own grade and XP when they transfer. Needs campaign persistence (save between battles).
+- Ship experience and traits (requested 2026-12-03): ships level up too, gaining positive and
+  negative traits over time (traits to be designed). Lives alongside crew XP in the campaign save.
+- Crew mistake demotion (requested 2026-12-03): crews that make more than one mistake per mission
+  may be demoted (lose XP). The counting and log are built (Build 36); the XP loss needs the save.
+- Engineer uses (proposed): lead damage control and repairs between cycles (C7.1); recover from
+  impeller damage faster; emergency overthrust for a short burst at the risk of drive damage.
+- Escape pods (low priority, visual; requested 2026-12-03): pods launch from ships that are
+  disabled, struck, or about to take an overwhelming salvo. After the battle each pod has a chance of
+  rescue (named characters too). Hooks: ship_struck / ship_destroyed events, crew counts in the ship
+  data (officers / enlisted / marines), D2.224 points for crew saved.
 - Ship automation, after playtest: auto-defense wedge roll with an Aggressive / Balanced / Cautious
   posture (reuse the AI wedge logic), then full standing orders ("Engage X, Balanced").
 - Godot warnings: integer division in ui/tube_grid.gd:39; "ready" shadowing in ui/ship_card.gd:123

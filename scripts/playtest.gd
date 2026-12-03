@@ -42,6 +42,9 @@ const ZOOM_MIN := 0.5
 const AI_SALVO_TIMES := [0.0, 4.0, 8.0] # HOUSE: Chanson firing opportunities per cycle
 const AI_BALLISTIC_MIN_RANGE := 35.0
 const AI_COMMON_ACTIVATION_DELAY := 12.0 # All AI salvos in the cycle activate together
+const AI_SURRENDER_DISABLED := 6  # HOUSE: AI strikes on d10 <= this when disabled
+const ESCORT_PD_RANGE := 3.0      # HOUSE: escorts share PD within this many hexes (book: adjacent, C5.143)
+const AI_SURRENDER_CRIPPLED := 3  # HOUSE: AI strikes on d10 <= this when its structure or missiles are nearly gone
 const NEAR_RANGE := 28           # top of the book's missile range bands
 const PAN_PX_PER_S := 500.0      # arrow-key panning speed, screen pixels per second
 const TRAIL_STEP := 0.5          # game seconds between trail dots
@@ -49,7 +52,7 @@ const TRAIL_MAX := 140
 const BEAM_INTERVAL := 2.5       # HOUSE: game seconds between beam volleys while in range           # trail length in dots (about 70 game seconds)
 const SENSOR_RANGE := 120.0
 const PASSIVE_SHIP_RANGE := 140.0
-const PASSIVE_BALLISTIC_MISSILE_RANGE := 10.0      # HOUSE: a probe salvo needs the target inside this range
+const PASSIVE_BALLISTIC_MISSILE_RANGE := 40.0      # HOUSE: friendly passive sensors pick up coasting (drive-off) salvos inside this range
 const CM_SPEED := 10.0           # HOUSE: countermissile speed, hexes per second
 const CM_INTERCEPT := 0.8        # HOUSE: distance at which a countermissile engages its salvo
 const CM_PER_ARRAY := 20         # HOUSE: countermissiles used by a full (100%) array per salvo
@@ -60,9 +63,10 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "29"
+const BUILD_LABEL := "36"
 const QUEUE_EPSILON := 0.001 # Floating-point tolerance for scheduled orders
 const WEDGE_ROLL_BASE := 12.0    # HOUSE: seconds to roll = this / roll rating (Chanson's 6 rolls in 2 s)
+const HELM_ROLL_TIME := {"POOR": 1.3, "AVG": 1.0, "VETERAN": 0.8, "ELITE": 0.65}  # HOUSE: wedge roll time by helm grade
 const AI_WEDGE_RANGE := 30.0     # HOUSE: the AI considers rolling for salvos inside this range
 const AI_WEDGE_MIN_SALVO := 6    # HOUSE: ...that have at least this many missiles
 const DECOY_MIN_SALVO := 4       # HOUSE: decoys are spent automatically on salvos at least this big
@@ -94,6 +98,9 @@ var group_chips: Array[Button] = []
 var timeline_strip: Control
 var new_game_btn: Button
 var new_game_armed_until := 0   # ticks (ms) until a second press confirms New game; 0 means not armed
+var strike_btn: Button
+var strike_armed_until := 0
+var strike_armed_ship := ""
 var last_recall_number := 0              # for double-tap to focus a group
 var last_recall_msec := 0
 var box_pending := false                  # left button is down on empty ground
@@ -122,6 +129,12 @@ var wait_arc_check: CheckBox
 var broadside_btn: Button
 var maneuver_option: OptionButton
 var maneuver_btn: Button
+var order_list: OptionButton
+var remove_order_btn: Button
+var cm_posture_option: OptionButton
+var cm_reserve_spin: SpinBox
+var cm_cover_check: CheckBox
+var escort_check: CheckBox
 
 # Maneuvers that can be queued on the time bar: [kind, menu text, short timeline tag].
 const MANEUVERS := [
@@ -307,6 +320,8 @@ func _new_game() -> void:
 	player = _make_ship(FALCON_PATH, Vector2(0, -6), 0.0)
 	apollo = _make_ship(APOLLO_PATH, Vector2(0, 6), 0.0)
 	ai = _make_ship(CHANSON_PATH, Vector2(START_RANGE, 0), PI)
+	for s in [player, apollo, ai]:
+		_roll_grades(s)
 	missiles = []
 	cms = []
 	queue = []
@@ -354,6 +369,8 @@ func _new_game() -> void:
 	probe_check.button_pressed = false
 	ballistic_check.button_pressed = false
 	if off_bore_check != null:
+		strike_armed_until = 0
+		strike_btn.text = "Strike colors..."
 		off_bore_check.button_pressed = false
 		wait_arc_check.button_pressed = true
 	activation_spin.value = 10.0
@@ -362,6 +379,10 @@ func _new_game() -> void:
 	if impact_delay_spin != null:
 		impact_delay_spin.value = 20.0
 	_log("[b]Planning.[/b] Range %d. Choose heading (click the wheel), thrust, and salvo, then commit 10 seconds." % _range())
+	for s in [player, apollo]:
+		_log("%s officers and crew (D1.12 rolls): %s. Adjusted cost %.0f points." % [s["name"], _grade_summary(s, false), _adjusted_cost(s)])
+	# Enemy grades stay hidden until the battle ends.
+	_log("%s: crew quality unknown." % ai["name"])
 	_update_contacts(0.01)
 	_update_status()
 	queue_redraw()
@@ -484,6 +505,36 @@ func _build_ui() -> void:
 	wait_arc_check.tooltip_text = "A queued salvo holds until enough tubes bear on the enemy, then fires. It fires with whatever bears by the end of the cycle. Linked salvos wait for each other."
 	advanced_row.add_child(wait_arc_check)
 
+	var reserve_label := Label.new()
+	reserve_label.text = "CM reserve:"
+	advanced_row.add_child(reserve_label)
+	cm_reserve_spin = SpinBox.new()
+	cm_reserve_spin.min_value = 0
+	cm_reserve_spin.max_value = 200
+	cm_reserve_spin.step = 1
+	cm_reserve_spin.tooltip_text = "Countermissiles the selected ship or formation keeps back. Automatic launches never dip into the reserve; manual ones can."
+	cm_reserve_spin.value_changed.connect(func(v: float) -> void:
+		for ship in _posture_ships():
+			ship["cm_reserve"] = int(v)
+	)
+	advanced_row.add_child(cm_reserve_spin)
+	cm_cover_check = CheckBox.new()
+	cm_cover_check.text = "Cover escorts"
+	cm_cover_check.tooltip_text = "Automatic countermissiles also engage salvos aimed at the other friendly ship, not just this one."
+	cm_cover_check.toggled.connect(func(on: bool) -> void:
+		for ship in _posture_ships():
+			ship["cm_cover"] = on
+	)
+	advanced_row.add_child(cm_cover_check)
+	escort_check = CheckBox.new()
+	escort_check.text = "Escort partner"
+	escort_check.tooltip_text = "Each cycle this ship makes a crew check to escort the other friendly ship (C5.143). While escorting and within %d hexes, on the side a salvo comes from, its point defense also fires at salvos hitting its partner." % int(ESCORT_PD_RANGE)
+	escort_check.toggled.connect(func(on: bool) -> void:
+		for ship in _posture_ships():
+			ship["escort_partner"] = on
+	)
+	advanced_row.add_child(escort_check)
+
 	var activation_label := Label.new()
 	activation_label.text = "Activate after:"
 	advanced_row.add_child(activation_label)
@@ -541,6 +592,16 @@ func _build_ui() -> void:
 	)
 	row.add_child(wedge_option)
 
+	cm_posture_option = OptionButton.new()
+	cm_posture_option.add_item("CM: manual", 0)
+	cm_posture_option.add_item("CM: light", 1)
+	cm_posture_option.add_item("CM: standard", 2)
+	cm_posture_option.add_item("CM: heavy", 3)
+	cm_posture_option.select(2)
+	cm_posture_option.tooltip_text = "Countermissile posture for the selected ship or formation. Manual: the game pauses and you launch. Light / standard / heavy: the ship launches by itself once it has a good track, committing more of its array against bigger salvos."
+	cm_posture_option.item_selected.connect(_on_cm_posture_selected)
+	row.add_child(cm_posture_option)
+
 	broadside_btn = Button.new()
 	broadside_btn.text = "Broadside"
 	broadside_btn.tooltip_text = "Plan the heading that brings the most tubes to bear on the enemy, choosing the turn closest to your current plan. In a linked group, every ship in the group turns."
@@ -565,6 +626,12 @@ func _build_ui() -> void:
 	new_game_btn.pressed.connect(_on_new_game_pressed)
 	advanced_row.add_child(VSeparator.new())
 	advanced_row.add_child(new_game_btn)
+
+	strike_btn = Button.new()
+	strike_btn.text = "Strike colors..."
+	strike_btn.tooltip_text = "Surrender the selected ship. It leaves the battle, and the enemy scores fewer points than for destroying it (D2.224). Press again within 3 seconds to confirm."
+	strike_btn.pressed.connect(_on_strike_pressed)
+	advanced_row.add_child(strike_btn)
 
 	var row3 := HBoxContainer.new()
 	var groups_row := HBoxContainer.new()
@@ -631,6 +698,16 @@ func _build_ui() -> void:
 	clear_btn.text = "Clear queue"
 	clear_btn.pressed.connect(_on_clear_queue)
 	row3.add_child(clear_btn)
+
+	order_list = OptionButton.new()
+	order_list.custom_minimum_size = Vector2(260, 0)
+	order_list.tooltip_text = "Queued orders, in time order. Pick one and press Remove to take it off the time bar."
+	row3.add_child(order_list)
+	remove_order_btn = Button.new()
+	remove_order_btn.text = "Remove"
+	remove_order_btn.tooltip_text = "Remove the order picked in the list. Its tubes or countermissiles are freed for other orders."
+	remove_order_btn.pressed.connect(_on_remove_order)
+	row3.add_child(remove_order_btn)
 
 	fleet_roster = FleetRosterType.new()
 	fleet_roster.anchor_left = 0.0
@@ -1001,6 +1078,11 @@ func _make_ship(path: String, pos: Vector2, facing: float) -> Dictionary:
 		"plan_facing": facing,
 		"plan_thrust": 0.0,
 		"coast": false,
+		"cm_posture": "standard",
+		"cm_reserve": 0,
+		"cm_cover": false,
+		"escort_partner": false,
+		"escort_ok": false,
 		"magazine": magazine,
 		"magazine_max": magazine,
 		"total_launchers": total_launchers,
@@ -1572,6 +1654,8 @@ func _on_commit() -> void:
 	cycle_event_log.begin(turn, game_time, _battle_snapshot(), CYCLE_SECONDS)
 	_record_event("orders_committed", {"queued_orders": queue.size()})
 	_ai_plan()
+	_command_checks()
+	_escort_checks()
 	_update_status()
 
 
@@ -1798,6 +1882,14 @@ func _on_queue_maneuver() -> void:
 # Carries out a maneuver order. live is false when the path preview runs it on a copy.
 func _apply_maneuver(ship: Dictionary, q: Dictionary, live: bool) -> void:
 	var kind := str(q.get("maneuver", ""))
+	# Turning and thrust need a working bridge (C6.441). Cutting the drive and the wedge do not.
+	if live and kind in ["turn", "turn_back", "broadside", "thrust"]:
+		var reason := _disabled_reason(ship)
+		if reason != "":
+			_log("%s cannot carry out order #%d: %s." % [ship["name"], int(q.get("order_id", 0)), reason])
+			return
+		if not _command_ok(ship, "apply thrust" if kind == "thrust" else "turn"):
+			return
 	match kind:
 		"turn", "turn_back":
 			ship["plan_facing"] = float(q["heading"])
@@ -1920,6 +2012,64 @@ func _refresh_timeline() -> void:
 			label = "#%d %s" % [int(item.get("order_id", 0)), _maneuver_tag(str(item.get("maneuver", "")))]
 		markers.append({"t": float(item["t"]), "kind": str(item.get("kind", "")), "label": label})
 	timeline_strip.set_state(float(time_slider.value), markers)
+	_refresh_order_list()
+
+
+# One line describing a queued order, for the order list.
+func _order_text(item: Dictionary) -> String:
+	var who: String = apollo["name"] if str(item.get("shooter", "player")) == "apollo" else player["name"]
+	var what := ""
+	match str(item.get("kind", "")):
+		"salvo":
+			what = "salvo of %d" % int(item.get("n", 0))
+			if bool(item.get("off_bore", false)):
+				what += " off-bore"
+			if bool(item.get("ballistic", false)):
+				what += " ballistic"
+		"cm":
+			what = "CM %d%% at #%d" % [int(item.get("n", 0)), int(item.get("salvo_id", 0))]
+		"maneuver":
+			what = _maneuver_name(str(item.get("maneuver", "")))
+		_:
+			what = str(item.get("kind", "order"))
+	return "#%d  T+%.1f  %s: %s" % [int(item.get("order_id", 0)), float(item["t"]), who, what]
+
+
+func _refresh_order_list() -> void:
+	if order_list == null:
+		return
+	var keep_id := -1
+	if order_list.selected >= 0 and order_list.selected < order_list.item_count:
+		keep_id = order_list.get_item_id(order_list.selected)
+	var sorted: Array = queue.duplicate()
+	sorted.sort_custom(func(a, b) -> bool: return float(a["t"]) < float(b["t"]) or (float(a["t"]) == float(b["t"]) and int(a.get("order_id", 0)) < int(b.get("order_id", 0))))
+	order_list.clear()
+	if sorted.is_empty():
+		order_list.add_item("No orders queued", 0)
+		order_list.disabled = true
+		remove_order_btn.disabled = true
+		return
+	for item in sorted:
+		order_list.add_item(_order_text(item), int(item.get("order_id", 0)))
+	var pick := order_list.get_item_index(keep_id)
+	order_list.select(pick if pick >= 0 else order_list.item_count - 1)
+	order_list.disabled = replay_mode or state != "plan"
+	remove_order_btn.disabled = replay_mode or state != "plan"
+
+
+func _on_remove_order() -> void:
+	if state != "plan" or order_list == null or queue.is_empty() or order_list.selected < 0:
+		return
+	var order_id := order_list.get_item_id(order_list.selected)
+	for i in range(queue.size()):
+		var item: Dictionary = queue[i]
+		if int(item.get("order_id", 0)) == order_id:
+			queue.remove_at(i)
+			_log("Removed %s." % _order_text(item))
+			break
+	predict_key = ""
+	_update_status()
+	queue_redraw()
 
 
 func _alive_map() -> Dictionary:
@@ -2140,6 +2290,16 @@ func _update_contacts(dt: float) -> void:
 			if observer["alive"] and missile["pos"].distance_to(observer["pos"]) <= detection_range:
 				detected = true
 		contact_manager.update_contact(side, "salvo-%d" % int(missile["id"]), detected, Vector2(missile["pos"]), Vector2(missile["vel"]), game_time, dt, bool(missile.get("powered", true)))
+		# An enemy salvo that launched dark gets its countermissile prompt when sensors first pick it up.
+		if side == "friendly" and detected and not missile.has("detected_at"):
+			missile["detected_at"] = game_time
+		if side == "friendly" and detected and not bool(missile.get("prompted", false)) and state == "exec":
+			missile["prompted"] = true
+			if _needs_manual_prompt(missile):
+				_prompt_incoming(missile, "detected")
+			else:
+				_log("[color=yellow]Salvo #%d (%d missiles) picked up, %d hexes from %s. Auto countermissiles will answer.[/color]" % [
+					int(missile["id"]), int(missile["n"]), int(round(Vector2(missile["pos"]).distance_to(Vector2(missile["target"]["pos"])))), missile["target"]["name"]])
 
 
 func _step(dt: float) -> void:
@@ -2170,6 +2330,7 @@ func _step(dt: float) -> void:
 		if s["alive"]:
 			_step_ship(s, dt)
 	_ai_respond()
+	_auto_cm_respond()
 	_ai_wedge()
 	_step_cms(dt)
 	_step_missiles(dt)
@@ -2254,6 +2415,27 @@ func _run_queue() -> void:
 		if q["kind"] != "maneuver":
 			maneuvers_first.append(q)
 	due = maneuvers_first
+	# Crew mistakes: each friendly order gets one check when it comes due. A delayed order goes back
+	# in the queue; a failed one is dropped.
+	var checked: Array = []
+	for q in due:
+		if bool(q.get("fumble_checked", false)):
+			checked.append(q)
+			continue
+		q["fumble_checked"] = true
+		var fship: Dictionary = apollo if str(q.get("shooter", "player")) == "apollo" else player
+		var role := _order_role(q)
+		var outcome := _crew_fumble(fship, role, _order_text(q))
+		if outcome == "":
+			checked.append(q)
+		elif outcome.begins_with("delay:"):
+			var delay := float(outcome.trim_prefix("delay:"))
+			if cycle_t + delay >= CYCLE_SECONDS - QUEUE_EPSILON:
+				_log("  ...and it is too late to carry out this cycle; the order is lost.")
+			else:
+				q["t"] = cycle_t + delay
+				queue.append(q)
+	due = checked
 	for q in due:
 		if q["kind"] == "maneuver":
 			var mship: Dictionary = apollo if str(q.get("shooter", "player")) == "apollo" else player
@@ -2282,13 +2464,280 @@ func _remaining_impeller_fraction(s: Dictionary) -> float:
 	return minf(float(fwd_left) / float(fwd_boxes), float(aft_left) / float(aft_boxes))
 
 
+# ---------- crew mistakes ----------
+
+# Chance (%) that an officer fumbles an order, by grade. HOUSE.
+const FUMBLE_CHANCE := {"POOR": 15, "AVG": 5, "VETERAN": 2, "ELITE": 1}
+const FUMBLE_DELAY_SHARE := 70   # HOUSE: % of fumbles that only delay the order; the rest fail outright
+
+
+# Which officer carries out an order.
+func _order_role(q: Dictionary) -> String:
+	match str(q.get("kind", "")):
+		"salvo":
+			return "TAC"
+		"cm":
+			return "ATO"
+		"maneuver":
+			return "ENG" if str(q.get("maneuver", "")) in ["thrust", "coast"] else "HELM"
+	return "CREW"
+
+
+# Rolls for a mistake. Returns "" (no mistake), "delay:<seconds>" or "fail", and logs what went wrong.
+# Each officer's mistakes are counted for the battle; repeat offenders are flagged for demotion.
+func _crew_fumble(s: Dictionary, role: String, what: String) -> String:
+	var chance := int(FUMBLE_CHANCE.get(_grade(s, role), 5))
+	var bridge := _bridge_state(s)
+	if bool(bridge["impaired"]) and not bool(bridge["gone"]):
+		chance += 5 * absi(int(bridge["penalty"]))
+	if randi_range(1, 100) > chance:
+		return ""
+	var counts: Dictionary = s.get("fumbles", {})
+	counts[role] = int(counts.get(role, 0)) + 1
+	s["fumbles"] = counts
+	var who := "%s's %s (%s)" % [s["name"], ROLE_TITLES.get(role, role), GRADE_NAMES.get(_grade(s, role), "Average")]
+	var outcome := "fail"
+	var text := ""
+	if randi_range(1, 100) <= FUMBLE_DELAY_SHARE:
+		var delay := float(randi_range(1, 3))
+		outcome = "delay:%.0f" % delay
+		text = "%s is slow with %s; it goes %.0f s late." % [who, what, delay]
+	else:
+		text = "%s botches %s; it does not happen." % [who, what]
+	if int(counts[role]) > 1:
+		text += " That is %d mistakes this battle; a candidate for demotion." % int(counts[role])
+	_log("[color=orange]%s[/color]" % text)
+	_record_event("crew_fumble", {"ship_id": str(s["id"]), "role": role, "outcome": outcome, "count": int(counts[role])})
+	return outcome
+
+
+const ROLE_TITLES := {"TAC": "tactical officer", "EWO": "EW officer", "ATO": "assistant tactical officer", "HELM": "helmsman", "ENG": "engineer", "CREW": "crew"}
+
+
+# ---------- officer and crew grades (D1.1) ----------
+
+const GRADE_ROLES := ["TAC", "EWO", "ATO", "HELM", "ENG", "CREW"]
+const GRADE_NAMES := {"POOR": "Poor", "AVG": "Average", "VETERAN": "Veteran", "ELITE": "Elite"}
+
+
+func _grade(s: Dictionary, role: String) -> String:
+	return str(s.get("grades", {}).get(role, "AVG"))
+
+
+# D1.12: roll 2d10- once per role. 0 on odd dice = Poor, 8 = Veteran, 9 = Elite, else Average.
+func _roll_one_grade() -> String:
+	var a := randi_range(0, 9)
+	var b := randi_range(0, 9)
+	var r := absi(a - b)
+	if r == 0 and a % 2 == 1:
+		return "POOR"
+	if r == 8:
+		return "VETERAN"
+	if r == 9:
+		return "ELITE"
+	return "AVG"
+
+
+func _roll_grades(s: Dictionary) -> void:
+	var grades := {}
+	for role in GRADE_ROLES:
+		grades[role] = _roll_one_grade()
+	s["grades"] = grades
+	s["crew_grade"] = str(grades["CREW"])
+	# Engineering officer (D1.145). HOUSE 2D stand-ins for the displacement rounding: Poor -10%
+	# acceleration, Veteran +5%. Elite: +1 thrust rating, as in the book.
+	match str(grades["ENG"]):
+		"POOR":
+			s["max_accel"] = float(s["max_accel"]) * 0.9
+		"VETERAN":
+			s["max_accel"] = float(s["max_accel"]) * 1.05
+		"ELITE":
+			s["max_accel"] = float(s["max_accel"]) + 0.05
+			s["max_speed"] = float(s["max_speed"]) + 0.5
+
+
+func _grade_summary(s: Dictionary, only_notable: bool) -> String:
+	var parts := PackedStringArray()
+	for role in GRADE_ROLES:
+		var g := _grade(s, role)
+		if only_notable and g == "AVG":
+			continue
+		parts.append("%s %s" % [role, GRADE_NAMES.get(g, g)])
+	if parts.is_empty():
+		return "all Average"
+	return ", ".join(parts)
+
+
+# Point cost adjusted for grades (D1.112), from the ship data's cost_by_grade table.
+func _adjusted_cost(s: Dictionary) -> float:
+	var cost := float(s["data"].get("point_value", 0))
+	var table: Dictionary = s["data"].get("officers_and_crew", {}).get("cost_by_grade_P_A_V_E", {})
+	for role in GRADE_ROLES:
+		var row: Array = table.get(role, [])
+		var index: int = ["POOR", "AVG", "VETERAN", "ELITE"].find(_grade(s, role))
+		if index >= 0 and index < row.size():
+			cost += float(row[index])
+	return cost
+
+
+# ---------- command damage, disabled ships and surrender ----------
+
+# Bridge track (C6.441). Plain boxes are 0; circled boxes hold their crew-check penalty (C6.4411).
+# Returns gone (no bridge left), impaired (only circles left) and the current penalty.
+func _bridge_state(s: Dictionary) -> Dictionary:
+	var track: Array = s["data"].get("internals", {}).get("bridge", [0])
+	var hits := int(DamageResolverType.ensure_state(s).hit_count("brg"))
+	if track.is_empty() or hits >= track.size():
+		return {"gone": true, "impaired": true, "penalty": 0, "hits": hits, "boxes": track.size()}
+	var value := int(track[hits])
+	return {"gone": false, "impaired": value != 0, "penalty": value, "hits": hits, "boxes": track.size()}
+
+
+# The crew quality number (D1.1). Crews are Average until grades are in the data: AVG passes on <=5.
+func _crew_number(s: Dictionary) -> int:
+	var grade := str(s.get("crew_grade", "AVG"))
+	var text := str(s["data"].get("officers_and_crew", {}).get("game_effect", {}).get("CREW_check", {}).get(grade, "<=5"))
+	var digits := text.replace("<=", "").strip_edges()
+	return int(digits) if digits.is_valid_int() else 5
+
+
+# A crew quality check: roll d10, pass on crew number + penalty or less. Logged with the result.
+func _crew_check(s: Dictionary, penalty: int, what: String) -> bool:
+	var need := _crew_number(s) + penalty
+	var roll := randi_range(1, 10)
+	var passed := roll <= need
+	_record_event("crew_check", {"ship_id": str(s["id"]), "what": what, "roll": roll, "need": need, "passed": passed})
+	_log("%s bridge is down to its circled boxes: crew check to %s, rolled %d (needs %d or less), %s." % [
+		s["name"], what, roll, need, "passed" if passed else "[color=orange]failed, the order doesn't happen[/color]"])
+	return passed
+
+
+# Whether a ship can carry out a helm, thrust or missile order right now (C6.441).
+# Defensive systems (ECM, decoys, CMs, PD) never need this check.
+func _command_ok(s: Dictionary, what: String) -> bool:
+	var bridge := _bridge_state(s)
+	if bool(bridge["gone"]):
+		_log("%s has no bridge left; it cannot %s." % [s["name"], what])
+		return false
+	if bool(bridge["impaired"]):
+		return _crew_check(s, int(bridge["penalty"]), what)
+	return true
+
+
+# HOUSE: a ship is disabled when its bridge is gone or either impeller track is destroyed.
+# It drifts, cannot launch missiles, and keeps its defenses and beams.
+func _disabled_reason(s: Dictionary) -> String:
+	if bool(_bridge_state(s)["gone"]):
+		return "bridge destroyed"
+	if _remaining_impeller_fraction(s) <= 0.0:
+		return "impeller drive destroyed"
+	return ""
+
+
+# Start of each cycle: impaired ships check before turning or thrusting; disabled ships drift.
+func _command_checks() -> void:
+	for s in [player, apollo, ai]:
+		if not bool(s["alive"]):
+			continue
+		var disabled := _disabled_reason(s)
+		if disabled != "":
+			s["plan_facing"] = float(s["facing"])
+			s["coast"] = true
+			_log("[color=orange]%s is disabled (%s) and drifts this cycle.[/color]" % [s["name"], disabled])
+			continue
+		if not bool(_bridge_state(s)["impaired"]):
+			continue
+		if absf(wrapf(float(s["plan_facing"]) - float(s["facing"]), -PI, PI)) > deg_to_rad(1.0):
+			if not _command_ok(s, "turn"):
+				s["plan_facing"] = float(s["facing"])
+		if not bool(s.get("coast", false)) and float(s["plan_thrust"]) > 0.0:
+			if not _command_ok(s, "apply thrust"):
+				s["coast"] = true
+
+
+# Victory points for one ship (D2.223-224): full cost if destroyed; if it struck its colors, the
+# cost less 0.2 per officer and 0.01 per enlisted rating or Marine. Damage fractions not yet counted.
+func _ship_victory_points(s: Dictionary) -> float:
+	var cost := _adjusted_cost(s)
+	if bool(s.get("struck", false)):
+		var crew: Dictionary = s["data"].get("crew", {})
+		var officers := float(crew.get("officers", 0))
+		var others := float(crew.get("enlisted", 0)) + float(crew.get("marines", 0))
+		return maxf(0.0, cost - officers / 5.0 - others / 100.0)
+	if not bool(s["alive"]):
+		return cost
+	return 0.0
+
+
+func _strike_colors(s: Dictionary, reason: String) -> void:
+	if not bool(s["alive"]):
+		return
+	s["alive"] = false
+	s["struck"] = true
+	_record_event("ship_struck", {"ship_id": str(s["id"]), "name": str(s["name"]), "reason": reason})
+	_log("[color=yellow]%s strikes her colors (%s).[/color]" % [s["name"], reason])
+	battle_end_pending = (not player["alive"] and not apollo["alive"]) or not ai["alive"]
+
+
+# HOUSE: at the end of each cycle the AI captain judges whether the fight is hopeless, and may
+# surrender rather than be destroyed (D2.224 makes surrender worth fewer points to the enemy).
+func _ai_consider_surrender() -> void:
+	if not bool(ai["alive"]):
+		return
+	var reasons := PackedStringArray()
+	var chance := 0
+	var disabled := _disabled_reason(ai)
+	if disabled != "":
+		reasons.append(disabled)
+		chance = maxi(chance, AI_SURRENDER_DISABLED)
+	var si_track: Array = ai["data"].get("internals", {}).get("structural_integrity", [])
+	if not si_track.is_empty() and DamageResolverType.uses_book_model(ai):
+		var si_left := si_track.size() - int(ai.get("si_hits", 0))
+		if si_left * 3 <= si_track.size():
+			reasons.append("structure failing, %d of %d left" % [si_left, si_track.size()])
+			chance = maxi(chance, AI_SURRENDER_CRIPPLED)
+	if int(ai["magazine"]) <= 0 and _effective_launcher_boxes(ai).is_empty():
+		reasons.append("no missiles left")
+		chance = maxi(chance, AI_SURRENDER_CRIPPLED)
+	if reasons.is_empty():
+		return
+	var roll := randi_range(1, 10)
+	_log("%s's captain weighs surrender (%s): rolled %d, strikes on %d or less." % [ai["name"], ", ".join(reasons), roll, chance])
+	if roll <= chance:
+		_strike_colors(ai, ", ".join(reasons))
+
+
+func _on_strike_pressed() -> void:
+	if state != "plan" or replay_mode:
+		return
+	var ship := _active_friendly()
+	if not bool(ship["alive"]):
+		return
+	var now := Time.get_ticks_msec()
+	if now < strike_armed_until and strike_armed_ship == str(ship["id"]):
+		strike_armed_until = 0
+		strike_btn.text = "Strike colors..."
+		_strike_colors(ship, "ordered by you")
+		if battle_end_pending:
+			_end_game()
+		_update_status()
+		queue_redraw()
+		return
+	strike_armed_until = now + 3000
+	strike_armed_ship = str(ship["id"])
+	strike_btn.text = "Confirm: strike %s" % ship["name"]
+	_log("Press again within 3 seconds to surrender %s. A surrendered ship gives the enemy fewer points than one destroyed (D2.224)." % ship["name"])
+
+
 func _pivot_fraction(s: Dictionary) -> float:
 	var track: Array = s["data"].get("movement", {}).get("pivot", {}).get("track", [1])
 	if track.is_empty():
 		return 1.0
 	var damage_state = DamageResolverType.ensure_state(s)
 	var index := mini(int(damage_state.pivot_hits()), track.size() - 1)
-	return clampf(float(track[index]) / float(maxi(1, int(track[0]))), 0.1, 1.0)
+	var base := clampf(float(track[index]) / float(maxi(1, int(track[0]))), 0.1, 1.0)
+	# HOUSE (2D stand-in for D1.144 pivot windows): a Poor helm turns 15% slower, an Elite one 15% faster.
+	return base * float({"POOR": 0.85, "ELITE": 1.15}.get(_grade(s, "HELM"), 1.0))
 
 
 func _step_ship(s: Dictionary, dt: float) -> void:
@@ -2315,7 +2764,14 @@ func _roll_rating(s: Dictionary) -> int:
 	var lost := int(DamageResolverType.ensure_state(s).roll_hits())
 	if track.is_empty() or lost >= track.size():
 		return 0
-	return int(track[lost])
+	# Helm (D1.144): Poor -1 (never below 1 while the track lasts), Veteran and Elite +1.
+	var rating := int(track[lost])
+	match _grade(s, "HELM"):
+		"POOR":
+			rating = maxi(1, rating - 1)
+		"VETERAN", "ELITE":
+			rating += 1
+	return rating
 
 
 func _order_wedge(s: Dictionary, side: String) -> void:
@@ -2327,9 +2783,11 @@ func _order_wedge(s: Dictionary, side: String) -> void:
 		return
 	s["wedge_target"] = side
 	s["wedge_side"] = ""
-	s["wedge_roll_left"] = WEDGE_ROLL_BASE / float(rating)
+	s["wedge_roll_left"] = WEDGE_ROLL_BASE / float(rating) * float(HELM_ROLL_TIME.get(_grade(s, "HELM"), 1.0))
 	var where := "level (both sidewalls up)" if side == "" else "over its %s broadside" % side
-	_log("%s rolls to put its wedge %s; %.1f s." % [s["name"], where, float(s["wedge_roll_left"])])
+	var helm := _grade(s, "HELM")
+	var helm_note := "" if helm == "AVG" else " (%s helm)" % GRADE_NAMES.get(helm, helm)
+	_log("%s rolls to put its wedge %s; %.1f s%s." % [s["name"], where, float(s["wedge_roll_left"]), helm_note])
 	_record_event("wedge_order", {"ship_id": str(s["id"]), "side": side})
 
 
@@ -2437,6 +2895,7 @@ func _finish_cycle() -> void:
 		replay_cycle_option.disabled = false
 	_export_replay_debug(cycle_event_log)
 	_log("[color=gray]Recorded %s.[/color]" % cycle_event_log.summary())
+	_ai_consider_surrender()
 	if battle_end_pending:
 		_end_game()
 	else:
@@ -2450,9 +2909,25 @@ func _end_game() -> void:
 	commit_btn.disabled = true
 	launch_btn.disabled = true
 	if ai["alive"] == false:
-		_log("[color=green]Victory. Falcon and Apollo hold the field.[/color]")
+		if bool(ai.get("struck", false)):
+			_log("[color=green]Victory. %s has struck her colors; Falcon and Apollo hold the field.[/color]" % ai["name"])
+		else:
+			_log("[color=green]Victory. Falcon and Apollo hold the field.[/color]")
 	else:
-		_log("[color=red]Defeat. Both friendly ships are lost.[/color]")
+		_log("[color=red]Defeat. Both friendly ships are out of the fight.[/color]")
+	var ours := _ship_victory_points(ai)
+	var theirs := _ship_victory_points(player) + _ship_victory_points(apollo)
+	_log("Victory points (D2.223-224, damage to surviving ships not counted yet): you %.1f, %s %.1f." % [ours, ai["name"], theirs])
+	_log("%s's officers and crew were: %s." % [ai["name"], _grade_summary(ai, false)])
+	for s in [player, apollo]:
+		var counts: Dictionary = s.get("fumbles", {})
+		if counts.is_empty():
+			_log("%s: no crew mistakes this battle." % s["name"])
+			continue
+		var parts := PackedStringArray()
+		for role in counts.keys():
+			parts.append("%s %d%s" % [ROLE_TITLES.get(role, role), int(counts[role]), " (demotion candidate)" if int(counts[role]) > 1 else ""])
+		_log("%s crew mistakes this battle: %s." % [s["name"], ", ".join(parts)])
 	_log("[color=yellow]Battle complete. Select any recorded cycle and choose Review battle cycle.[/color]")
 	_update_status()
 	queue_redraw()
@@ -2467,6 +2942,185 @@ func _find_salvo(id: int) -> Dictionary:
 		if m["id"] == id and not m["dead"]:
 			return m
 	return {}
+
+
+# Why a ship can't launch countermissiles at a salvo right now, or "" if it can.
+func _cm_blocker(ship: Dictionary, salvo: Dictionary) -> String:
+	if not bool(ship["alive"]):
+		return "destroyed"
+	if float(ship.get("cm_ready_at", 0.0)) > game_time:
+		return "launchers cycling, %.1f s" % (float(ship["cm_ready_at"]) - game_time)
+	if DamageResolverType.is_wedge_hit(ship, Vector2(salvo["pos"])):
+		return "salvo is on its wedge side"
+	if int(ship["cm_magazine"]) < _cm_cost(int(cm_spin.value)):
+		return "only %d CMs left" % int(ship["cm_magazine"])
+	return ""
+
+
+# ---------- automatic countermissiles ----------
+
+# Share of the array (%) a posture commits, by salvo size: [up to 4, 5-10, more than 10].
+const CM_POSTURES := {
+	"light": [20, 30, 50],
+	"standard": [30, 60, 100],
+	"heavy": [50, 100, 100],
+}
+const AUTO_CM_RANGE := 40.0        # HOUSE: auto CMs launch once a tracked salvo is this close
+const AUTO_CM_LOCK_BASE := 1.5     # HOUSE: seconds of tracking needed before an automatic launch
+const AUTO_CM_LOCK_PASSIVE := 1.5  # HOUSE: extra seconds when the salvo is coasting (passive track only)
+
+
+func _cm_posture_share(posture: String, salvo_size: int) -> int:
+	var row: Array = CM_POSTURES.get(posture, [0, 0, 0])
+	if salvo_size <= 4:
+		return int(row[0])
+	if salvo_size <= 10:
+		return int(row[1])
+	return int(row[2])
+
+
+# Seconds a ship must track a salvo before it trusts an automatic launch. Better crews (the ATO,
+# D1.143) settle a solution faster; a passive-only track of a coasting salvo takes longer; damaged
+# ECM, CIC or fire control slow it too.
+func _cm_lock_time(ship: Dictionary, salvo: Dictionary) -> float:
+	var t := AUTO_CM_LOCK_BASE
+	if not bool(salvo.get("powered", true)):
+		t += AUTO_CM_LOCK_PASSIVE
+	match _grade(ship, "ATO"):
+		"POOR":
+			t += 1.0
+		"VETERAN":
+			t -= 0.5
+		"ELITE":
+			t -= 1.0
+	var damage_state = DamageResolverType.ensure_state(ship)
+	t += 0.5 * float(int(damage_state.hit_count("ECM")) + int(damage_state.fire_control_penalty()))
+	return maxf(0.5, t)
+
+
+# Each cycle step: friendly ships on an automatic posture answer enemy salvos aimed at them (and at
+# the rest of their formation, if they cover escorts) once the track is good enough.
+func _auto_cm_respond() -> void:
+	for m in missiles:
+		if m["dead"] or m["owner"] != ai["name"] or not m.has("detected_at") or bool(m.get("probe", false)):
+			continue
+		var tracked_for := game_time - float(m["detected_at"])
+		var answered: Dictionary = m.get("auto_cm_by", {})
+		for ship in _friendly_ships():
+			var posture := str(ship.get("cm_posture", "manual"))
+			if posture == "manual" or not bool(ship["alive"]) or answered.has(str(ship["id"])):
+				continue
+			var target: Dictionary = m["target"]
+			if target != ship and not bool(ship.get("cm_cover", false)):
+				continue
+			if Vector2(m["pos"]).distance_to(Vector2(ship["pos"])) > AUTO_CM_RANGE:
+				continue
+			if tracked_for < _cm_lock_time(ship, m):
+				continue
+			if game_time < float(m.get("auto_cm_wait_%s" % str(ship["id"]), 0.0)):
+				continue
+			if _manual_cm_queued(ship, int(m["id"])):
+				answered[str(ship["id"])] = true
+				continue
+			var why := _cm_blocker_auto(ship, m)
+			if why != "":
+				continue
+			if not bool(m.get("auto_cm_checked_%s" % str(ship["id"]), false)):
+				m["auto_cm_checked_%s" % str(ship["id"])] = true
+				var slip := _crew_fumble(ship, "ATO", "the countermissile launch against salvo #%d" % int(m["id"]))
+				if slip == "fail":
+					answered[str(ship["id"])] = true
+					continue
+				if slip.begins_with("delay:"):
+					m["auto_cm_wait_%s" % str(ship["id"])] = game_time + float(slip.trim_prefix("delay:"))
+					continue
+			var share := _cm_posture_share(posture, int(m["n"]))
+			# Keep the reserve back; commit less if that is all the reserve allows.
+			var spare := int(ship["cm_magazine"]) - int(ship.get("cm_reserve", 0))
+			while share > 10 and _cm_cost(share) > spare:
+				share -= 10
+			if _cm_cost(share) > spare:
+				if not bool(m.get("auto_cm_short_%s" % str(ship["id"]), false)):
+					m["auto_cm_short_%s" % str(ship["id"])] = true
+					_log("%s holds its last %d countermissiles in reserve against salvo #%d." % [ship["name"], int(ship["cm_magazine"]), int(m["id"])])
+				answered[str(ship["id"])] = true
+				continue
+			_log("%s (auto CM, %s): salvo #%d of %d missiles tracked %.1f s, %d hexes out." % [
+				ship["name"], posture, int(m["id"]), int(m["n"]), tracked_for, int(round(Vector2(m["pos"]).distance_to(Vector2(ship["pos"]))))])
+			if _launch_cm(ship, m, share):
+				answered[str(ship["id"])] = true
+		m["auto_cm_by"] = answered
+
+
+# Same checks as the manual blocker, without the size of the manual array setting.
+func _cm_blocker_auto(ship: Dictionary, salvo: Dictionary) -> String:
+	if float(ship.get("cm_ready_at", 0.0)) > game_time:
+		return "cycling"
+	if DamageResolverType.is_wedge_hit(ship, Vector2(salvo["pos"])):
+		return "wedge"
+	return ""
+
+
+func _manual_cm_queued(ship: Dictionary, salvo_id: int) -> bool:
+	for q in queue:
+		if q.get("kind") == "cm" and str(q.get("ship_id", "")) == str(ship["id"]) and int(q.get("salvo_id", -1)) == salvo_id:
+			return true
+	return false
+
+
+# Pause and prompt only when the targeted ship is on manual countermissiles.
+func _needs_manual_prompt(salvo: Dictionary) -> bool:
+	var target: Dictionary = salvo["target"]
+	return str(target.get("cm_posture", "manual")) == "manual"
+
+
+func _on_cm_posture_selected(index: int) -> void:
+	var posture: String = ["manual", "light", "standard", "heavy"][index]
+	for ship in _posture_ships():
+		ship["cm_posture"] = posture
+		_log("%s countermissile posture: %s%s." % [ship["name"], posture,
+			"" if posture == "manual" else " (%d / %d / %d%% of the array for salvos of up to 4 / 5-10 / more)" % CM_POSTURES[posture]])
+	_update_status()
+
+
+func _posture_ships() -> Array:
+	var ships: Array = []
+	if selected_ship in launch_group and launch_group.size() > 1:
+		for key in launch_group:
+			ships.append(apollo if str(key) == "apollo" else player)
+	else:
+		ships.append(_active_friendly())
+	return ships
+
+
+# Pause for an incoming enemy salvo and select a friendly ship that can answer it.
+func _prompt_incoming(salvo: Dictionary, how: String) -> void:
+	state = "pause"
+	selected_id = int(salvo["id"])
+	selection_focus = "salvo"
+	var target: Dictionary = salvo["target"]
+	var order: Array = [target]
+	for f in _friendly_ships():
+		if not order.has(f):
+			order.append(f)
+	var chosen: Dictionary = {}
+	var notes := PackedStringArray()
+	for f in order:
+		var why := _cm_blocker(f, salvo)
+		if why == "":
+			if chosen.is_empty():
+				chosen = f
+			notes.append("%s ready" % f["name"])
+		else:
+			notes.append("%s: %s" % [f["name"], why])
+	var pick: Dictionary = target if chosen.is_empty() else chosen
+	selected_ship = "apollo" if pick == apollo else "player"
+	var r := int(round(Vector2(salvo["pos"]).distance_to(Vector2(target["pos"]))))
+	var verb := "launches" if how == "launch" else "salvo picked up:"
+	_log("[color=yellow]Enemy %s %d missiles (#%d) at %s, %d hexes out. Turn paused. Countermissiles: %s. %s selected; press Launch CM, then Resume.[/color]" % [
+		verb, int(salvo["n"]), int(salvo["id"]), target["name"], r, "; ".join(notes), pick["name"]])
+	_update_status()
+	queue_redraw()
 
 
 func _launch_cm(shooter: Dictionary, salvo: Dictionary, share_pct: int) -> bool:
@@ -2512,11 +3166,11 @@ func _cm_probable(ship: Dictionary, share_pct: float) -> float:
 	for i in range(usable):
 		total += float(boxes[i])
 	var prob := total * share_pct / 100.0
-	# Assistant tactical officer (rulebook D1.143). Crew grade is not in the data, so ships default to Average.
-	match str(ship.get("ato_grade", "Average")):
-		"Poor":
+	# Assistant tactical officer (D1.143): Poor -1 (never below 1), Veteran and Elite +1.
+	match _grade(ship, "ATO"):
+		"POOR":
 			prob = maxf(minf(prob, 1.0), prob - 1.0)
-		"Veteran", "Elite":
+		"VETERAN", "ELITE":
 			prob += 1.0
 	return prob
 
@@ -2587,6 +3241,10 @@ func _ai_plan() -> void:
 		ai_target_id = str(target["id"])
 	ai["plan_facing"] = (target["pos"] - ai["pos"]).angle()
 	ai["plan_thrust"] = 1.0
+	ai["coast"] = false
+	if bool(_bridge_state(ai)["gone"]):
+		ai_fire_plan.clear()
+		return
 	var range_now := int(round(ai["pos"].distance_to(target["pos"])))
 	var target_contact := contact_manager.quality_name("hostile", str(target["id"]))
 	if not ai["alive"] or range_now > 90:
@@ -2665,7 +3323,9 @@ func _launch_mql(shooter: Dictionary, r: int) -> int:
 		mql += int(float(r - NEAR_RANGE) / 40.0)
 	var damage_state = DamageResolverType.ensure_state(shooter)
 	mql += int(damage_state.fire_control_penalty())
-	return mql
+	# Tactical officer (D1.141): Poor +1, Veteran -1, Elite -2 MQL.
+	mql += int({"POOR": 1, "VETERAN": -1, "ELITE": -2}.get(_grade(shooter, "TAC"), 0))
+	return maxi(1, mql)
 
 
 func _effective_launcher_boxes(ship: Dictionary) -> Array:
@@ -2731,6 +3391,8 @@ func _tubes_bearing(shooter: Dictionary, target: Dictionary, facing: float) -> D
 
 
 func _launch(shooter: Dictionary, target: Dictionary, n_req: int, probe: bool = false, reserved_ids: Array = [], ballistic: bool = false, activation_delay: float = 0.0, off_bore: bool = false) -> void:
+	if not _command_ok(shooter, "launch missiles at %s" % target["name"]):
+		return
 	# Each surviving launcher can fire once per launcher cycle.
 	var ready_launchers: Array = []
 	for launcher in _effective_launcher_boxes(shooter):
@@ -2885,11 +3547,16 @@ func _spawn_salvo(shooter: Dictionary, target: Dictionary, tubes: Array, probe: 
 	next_id += 1
 	missiles.append(salvo)
 	if shooter["name"] == ai["name"] and state == "exec":
-		state = "pause"
-		selected_id = salvo["id"]
-		selection_focus = "salvo"
-		selected_ship = "apollo" if target == apollo else "player"
-		_log("[color=yellow]Enemy launches %d missiles (#%d) at range %d. Turn paused: launch countermissiles if you want, then press Resume.[/color]" % [n, salvo["id"], r])
+		if _detected(salvo):
+			salvo["prompted"] = true
+			salvo["detected_at"] = game_time
+			if _needs_manual_prompt(salvo):
+				_prompt_incoming(salvo, "launch")
+			else:
+				_log("[color=yellow]Enemy launches %d missiles (#%d) at %s. Auto countermissiles will answer.[/color]" % [n, int(salvo["id"]), target["name"]])
+		else:
+			_log("Sensors saw %s launch, but salvo #%d is coasting with its drive off and can't be tracked yet. You'll get a prompt when it's picked up (inside %d hexes, or when its drive lights)." % [
+				shooter["name"], int(salvo["id"]), int(PASSIVE_BALLISTIC_MISSILE_RANGE)])
 	var tag := " (probe)" if probe else ""
 	if off_bore:
 		tag += " (off-bore%s)" % ("" if ballistic else ", +%d MQL" % OFF_BORE_MQL_PENALTY)
@@ -2937,6 +3604,11 @@ func _resolve_salvo(m: Dictionary) -> void:
 	var pd_result := _fire_point_defense(target, n, mql, on_wedge)
 	var pd: int = int(pd_result["kills"])
 	n -= pd
+	var escort_pd := 0
+	if n > 0:
+		escort_pd = _escort_point_defense(target, n, mql, from_point)
+		n -= escort_pd
+		pd += escort_pd
 	var hits := maxi(0, n)
 	var result := DamageResolverType.apply_hits(target, hits, int(m["size"]), damage_rng, from_point)
 	_record_event("missile_impact", {"salvo_id": int(m["id"]), "target_id": str(target["id"]), "arrived": int(m["n"]), "ecm_kills": ecm, "pd_kills": pd, "hits": hits, "hull_damage": int(result["hull_damage"]), "locations": result["locations"]})
@@ -3140,6 +3812,9 @@ func _fire_point_defense(ship: Dictionary, missiles_n: int, mql: int, on_wedge: 
 	for box in committed:
 		power += float(box["power"])
 		box["ready_at"] = game_time + PD_COOLDOWN
+	# An Elite ATO adds one probable kill to point defense too (D1.143).
+	if _grade(ship, "ATO") == "ELITE" and not committed.is_empty():
+		power += 1.0
 	var kills := _active_kills(missiles_n, power, mql + _roll_2d10_minus())
 	if on_wedge:
 		# C5.141: point defense kills are halved against missiles on the wedge, rounded for the attacker.
@@ -3151,6 +3826,59 @@ func _fire_point_defense(ship: Dictionary, missiles_n: int, mql: int, on_wedge: 
 	return {"kills": kills, "boxes": committed.size(), "power": power}
 
 
+# ---------- escorts (C5.143) ----------
+
+# Start of each cycle: a ship set to escort its partner makes a crew check. On a pass it escorts
+# for the whole cycle (C5.143). A bridge down to its circles adds its penalty.
+func _escort_checks() -> void:
+	for s in _friendly_ships():
+		s["escort_ok"] = false
+		if not bool(s["alive"]) or not bool(s.get("escort_partner", false)):
+			continue
+		var partner: Dictionary = apollo if s == player else player
+		if not bool(partner["alive"]):
+			continue
+		var bridge := _bridge_state(s)
+		var penalty := 0 if bool(bridge["gone"]) else int(bridge["penalty"])
+		var need := _crew_number(s) + penalty
+		var roll := randi_range(1, 10)
+		s["escort_ok"] = roll <= need and not bool(bridge["gone"])
+		_record_event("escort_check", {"ship_id": str(s["id"]), "roll": roll, "need": need, "passed": bool(s["escort_ok"])})
+		_log("%s escort check for %s: rolled %d (needs %d or less), %s." % [s["name"], partner["name"], roll, need,
+			"escorting this cycle" if bool(s["escort_ok"]) else "[color=orange]failed, not escorting this cycle[/color]"])
+
+
+# Point defense an escort adds against a salvo hitting its partner. HOUSE (2D adaptation of
+# "adjacent to the Impact Window"): the escort must be within ESCORT_PD_RANGE of the target, on the
+# side the salvo comes from, and not have its own wedge in the way. It rolls its own kills.
+func _escort_point_defense(target: Dictionary, missiles_n: int, mql: int, from_point) -> int:
+	if from_point == null:
+		return 0
+	var total := 0
+	var left := missiles_n
+	for escort in _friendly_ships():
+		if left <= 0:
+			break
+		if escort == target or not bool(escort["alive"]) or not bool(escort.get("escort_ok", false)):
+			continue
+		var offset: Vector2 = Vector2(escort["pos"]) - Vector2(target["pos"])
+		if offset.length() > ESCORT_PD_RANGE:
+			continue
+		var incoming: Vector2 = Vector2(from_point) - Vector2(target["pos"])
+		if incoming.length() > 0.01 and offset.length() > 0.01 and offset.dot(incoming) < 0.0:
+			_log("%s cannot add point defense: it is on the far side of %s from the salvo." % [escort["name"], target["name"]])
+			continue
+		if DamageResolverType.is_wedge_hit(escort, Vector2(from_point)):
+			continue
+		var r := _fire_point_defense(escort, left, mql, false)
+		var kills := int(r["kills"])
+		if int(r["boxes"]) > 0:
+			_log("%s escorts %s: its point defense destroys %d more." % [escort["name"], target["name"], kills])
+		total += kills
+		left -= kills
+	return total
+
+
 func _ecm_of(ship: Dictionary) -> int:
 	var track: Array = ship["data"].get("defenses_ship", {}).get("ecm_track", [0]).duplicate()
 	var damage_state = DamageResolverType.ensure_state(ship)
@@ -3158,7 +3886,10 @@ func _ecm_of(ship: Dictionary) -> int:
 	while losses > 0 and not track.is_empty():
 		track.pop_front()
 		losses -= 1
-	return int(track[0]) if not track.is_empty() else 0
+	if track.is_empty():
+		return 0
+	# Electronic warfare officer (D1.142): Poor -1, Veteran +1, Elite +2, while the ECM track lasts.
+	return int(track[0]) + int({"POOR": -1, "VETERAN": 1, "ELITE": 2}.get(_grade(ship, "EWO"), 0))
 
 
 func _sum_track(ship: Dictionary, key: String) -> float:
@@ -3274,8 +4005,23 @@ func _ship_card_data(sh: Dictionary) -> Dictionary:
 # the current sidewall values and the wedge, since those decide how much damage gets through.
 func _ship_status_text(sh: Dictionary) -> String:
 	if not bool(sh["alive"]):
+		if bool(sh.get("struck", false)):
+			return "STRUCK COLORS"
 		return "EXPLODED" if bool(sh.get("exploded", false)) else "DESTROYED"
-	var parts := PackedStringArray(["OPERATIONAL"])
+	var disabled := _disabled_reason(sh)
+	var parts := PackedStringArray(["DISABLED" if disabled != "" else "OPERATIONAL"])
+	if sh != ai:
+		# Short tags for officers who are not Average, e.g. "EWO+ HELM-" (+ Veteran, ++ Elite, - Poor).
+		var tags := PackedStringArray()
+		for role in GRADE_ROLES:
+			var g := _grade(sh, role)
+			if g != "AVG":
+				tags.append(role + str({"POOR": "-", "VETERAN": "+", "ELITE": "++"}.get(g, "")))
+		if not tags.is_empty():
+			parts.append(" ".join(tags))
+	var bridge := _bridge_state(sh)
+	if not bool(bridge["gone"]) and bool(bridge["impaired"]):
+		parts.append("BRIDGE %+d" % int(bridge["penalty"]))
 	if DamageResolverType.uses_book_model(sh):
 		var si_track: Array = sh["data"].get("internals", {}).get("structural_integrity", [])
 		parts.append("SI %d/%d" % [maxi(0, si_track.size() - int(sh.get("si_hits", 0))), si_track.size()])
@@ -3283,6 +4029,8 @@ func _ship_status_text(sh: Dictionary) -> String:
 	var rolling: bool = float(sh.get("wedge_roll_left", 0.0)) > 0.0
 	if bool(sh.get("coast", false)):
 		parts.append("COASTING")
+	if bool(sh.get("escort_ok", false)):
+		parts.append("ESCORTING")
 	if rolling:
 		parts.append("ROLLING")
 	elif str(sh.get("wedge_side", "")) != "":
@@ -3427,6 +4175,8 @@ func _update_status() -> void:
 	off_bore_check.disabled = replay_mode
 	if broadside_btn != null:
 		broadside_btn.disabled = replay_mode or state != "plan" or not bool(_active_friendly()["alive"])
+	if strike_btn != null:
+		strike_btn.disabled = replay_mode or state != "plan" or not bool(_active_friendly()["alive"])
 	if maneuver_btn != null:
 		maneuver_btn.disabled = replay_mode or state != "plan" or not bool(_active_friendly()["alive"])
 		maneuver_option.disabled = replay_mode
@@ -3437,6 +4187,18 @@ func _update_status() -> void:
 	early_btn.disabled = replay_mode
 	middle_btn.disabled = replay_mode
 	late_btn.disabled = replay_mode
+	if cm_posture_option != null:
+		var pf := _active_friendly()
+		var want: int = ["manual", "light", "standard", "heavy"].find(str(pf.get("cm_posture", "manual")))
+		if want >= 0 and cm_posture_option.selected != want:
+			cm_posture_option.select(want)
+		cm_posture_option.disabled = replay_mode
+		cm_reserve_spin.set_value_no_signal(float(pf.get("cm_reserve", 0)))
+		cm_cover_check.set_pressed_no_signal(bool(pf.get("cm_cover", false)))
+		escort_check.set_pressed_no_signal(bool(pf.get("escort_partner", false)))
+		escort_check.disabled = replay_mode
+		cm_reserve_spin.editable = not replay_mode
+		cm_cover_check.disabled = replay_mode
 	if wedge_option != null:
 		var wf := _active_friendly()
 		wedge_option.disabled = replay_mode or not bool(wf.get("alive", false))
@@ -3506,7 +4268,12 @@ func _draw() -> void:
 
 	for cm in cms:
 		var cs: Vector2 = mid_screen + (cm["pos"] - mid_world) * px
-		draw_circle(cs, 2.0, Color(0.5, 0.8, 1.0))
+		# Glow, a short tail pointing back along its path, and a bright core.
+		draw_circle(cs, 7.0, Color(0.5, 0.8, 1.0, 0.18))
+		var cm_vel: Vector2 = cm["vel"]
+		if cm_vel.length() > 0.01:
+			draw_line(cs, cs - cm_vel.normalized() * 14.0, Color(0.5, 0.8, 1.0, 0.6), 2.0)
+		draw_circle(cs, 3.5, Color(0.6, 0.9, 1.0))
 
 	for m in missiles:
 		if m["dead"] or (m["owner"] == ai["name"] and not _detected(m)):
@@ -3876,7 +4643,7 @@ func _light(sh: Dictionary) -> Dictionary:
 		"pos": sh["pos"], "vel": sh["vel"], "facing": sh["facing"],
 		"plan_facing": sh["plan_facing"], "plan_thrust": sh["plan_thrust"], "coast": sh.get("coast", false),
 		"id": sh.get("id", ""), "launcher_boxes": sh.get("launcher_boxes", []), "wedge_side": sh.get("wedge_side", ""),
-		"max_accel": sh["max_accel"], "max_speed": sh["max_speed"],
+		"max_accel": sh["max_accel"], "max_speed": sh["max_speed"], "grades": sh.get("grades", {}),
 		"data": sh["data"], "damage_state": sh.get("damage_state"),
 	}
 
