@@ -9,7 +9,7 @@ Rule references (C5.13 etc.) are to the SITS 2.0 Core Rulebook.
 
 ## 1. Status
 
-- Latest build: 36. `BUILD_LABEL` in playtest.gd reads 36.
+- Latest build: 37. `BUILD_LABEL` in playtest.gd reads 37.
 - Scenario: Falcon + Apollo (player) vs Chanson (AI), 200 hexes apart.
 - playtest.gd is ~3,600 lines. Extracted so far: combat/missile_controller, ship_motion,
   control_groups, firing_arcs; damage_resolver, hit_location_grid, ship_damage_state;
@@ -48,6 +48,8 @@ Rule references (C5.13 etc.) are to the SITS 2.0 Core Rulebook.
   point costs (D1.112); enemy grades revealed after the battle.
 - Build 36: crew mistakes (orders delayed or lost, logged, counted per officer); helm grade speeds
   or slows the wedge roll.
+- Build 37: damage control (C7.1) at the end of each cycle, engineer bonus, drydock-only destroyed
+  systems, jury rigs that fail after 10 cycles; Mac trackpad pinch and two-finger scroll zoom.
 
 ## 2. House rules in effect (not in the book)
 
@@ -76,6 +78,20 @@ Missiles
   launchers that bear fire (C1.21, C3.144).
 - Wait until tubes bear (option, on by default): a due salvo order waits until enough ready tubes
   bear, then fires. At T+10 it fires with whatever bears. Linked orders wait for each other.
+
+Damage control (Build 37)
+
+- Parties: damage_control_parties from the ship data, else HOUSE 1 per 40 hull boxes, minimum 2
+  (Falcon/Apollo/Chanson about 3). Wrench icons are not in the data yet; parties are not lost to hull hits yet.
+- End of each cycle, every ship (enemy too): each party takes one damaged box, best first: impellers
+  and bridge, then tubes on the mount facing the enemy, other tubes, ECM/CM/PD, fire control and
+  CIC, pivot/roll, beams, sidewall generators. Spare parties double up (two rolls, C7.122).
+- Check: d10 <= crew number + engineer bonus (Poor -1, Veteran +1, Elite +2; HOUSE). A failed box
+  cannot be tried again this battle (C7.121). Repairs are jury rigs that fail 10 cycles later (C7.13).
+- HOUSE (requested): a system whose whole track is gone is destroyed and needs a drydock; it is
+  logged once and never repaired in battle. Hull, SI, hyper, sails are never repaired in battle (C7.15).
+- Not built: magazine repair restoring 3d10-low missiles (C7.14); player choice of repair order;
+  permanent repairs between battles (C7.16) and drydock, which need the campaign save.
 
 Crew mistakes (Build 36)
 
@@ -270,8 +286,13 @@ Rules
   negative traits over time (traits to be designed). Lives alongside crew XP in the campaign save.
 - Crew mistake demotion (requested 2026-12-03): crews that make more than one mistake per mission
   may be demoted (lose XP). The counting and log are built (Build 36); the XP loss needs the save.
-- Engineer uses (proposed): lead damage control and repairs between cycles (C7.1); recover from
+- Engineer uses: damage control built in Build 37 (all systems, not just propulsion). Still proposed: recover from
   impeller damage faster; emergency overthrust for a short burst at the risk of drive damage.
+- Officer roster management (requested 2026-12-03): the player customises officer rosters.
+  Underperforming officers can be transferred to BuPers for a replacement. Requisition points (won
+  for special mission objectives, completing missions, etc.) hire better officers. Officers gain
+  positive and negative traits over time (to be designed). Needs the campaign save and named
+  officers (each role an officer with a name, grade, XP and traits, rather than a grade on the ship).
 - Escape pods (low priority, visual; requested 2026-12-03): pods launch from ships that are
   disabled, struck, or about to take an overwhelming salvo. After the battle each pod has a chance of
   rescue (named characters too). Hooks: ship_struck / ship_destroyed events, crew counts in the ship
