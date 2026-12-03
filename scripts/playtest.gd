@@ -60,7 +60,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "27"
+const BUILD_LABEL := "29"
 const QUEUE_EPSILON := 0.001 # Floating-point tolerance for scheduled orders
 const WEDGE_ROLL_BASE := 12.0    # HOUSE: seconds to roll = this / roll rating (Chanson's 6 rolls in 2 s)
 const AI_WEDGE_RANGE := 30.0     # HOUSE: the AI considers rolling for salvos inside this range
@@ -120,6 +120,20 @@ var ballistic_check: CheckBox
 var off_bore_check: CheckBox
 var wait_arc_check: CheckBox
 var broadside_btn: Button
+var maneuver_option: OptionButton
+var maneuver_btn: Button
+
+# Maneuvers that can be queued on the time bar: [kind, menu text, short timeline tag].
+const MANEUVERS := [
+	["broadside", "Broadside (turn + cut drive)", "BRD"],
+	["turn", "Turn to planned heading", "TRN"],
+	["turn_back", "Turn back to start heading", "BACK"],
+	["coast", "Cut drive (coast)", "CST"],
+	["thrust", "Resume thrust", "THR"],
+	["wedge_port", "Wedge: port", "W-P"],
+	["wedge_starboard", "Wedge: stbd", "W-S"],
+	["wedge_level", "Wedge: level", "W-0"],
+]
 var activation_spin: SpinBox
 var sync_mode_option: OptionButton
 var wedge_option: OptionButton
@@ -602,6 +616,17 @@ func _build_ui() -> void:
 	time_label = Label.new()
 	row3.add_child(time_label)
 
+	maneuver_option = OptionButton.new()
+	for entry in MANEUVERS:
+		maneuver_option.add_item(str(entry[1]))
+	maneuver_option.tooltip_text = "A maneuver to queue on the time bar, at the time the slider shows. It applies to the selected ship, or to every ship in its formation."
+	row3.add_child(maneuver_option)
+	maneuver_btn = Button.new()
+	maneuver_btn.text = "Queue maneuver"
+	maneuver_btn.tooltip_text = "Add the chosen maneuver to the time bar at the slider time. Example: T+0 Broadside, T+4 salvo, T+6 Turn back, T+6 Resume thrust."
+	maneuver_btn.pressed.connect(_on_queue_maneuver)
+	row3.add_child(maneuver_btn)
+
 	var clear_btn := Button.new()
 	clear_btn.text = "Clear queue"
 	clear_btn.pressed.connect(_on_clear_queue)
@@ -975,6 +1000,7 @@ func _make_ship(path: String, pos: Vector2, facing: float) -> Dictionary:
 		"facing": facing,
 		"plan_facing": facing,
 		"plan_thrust": 0.0,
+		"coast": false,
 		"magazine": magazine,
 		"magazine_max": magazine,
 		"total_launchers": total_launchers,
@@ -1159,6 +1185,8 @@ func _on_thrust_changed(v: float) -> void:
 	for ship in _move_group():
 		# Everyone in the group gets the same target speed. It never exceeds the slowest ship's maximum.
 		ship["plan_thrust"] = (v / 100.0) * cap / maxf(0.001, float(ship["max_speed"]))
+		# Touching the throttle ends a coast started by Broadside.
+		ship["coast"] = false
 
 
 # Ships that share the throttle: the ctrl/cmd-linked group when the selected ship is part of it, otherwise just the active ship.
@@ -1183,6 +1211,8 @@ func _throttle_readout() -> String:
 	var active := _active_friendly()
 	var speed := float(active["plan_thrust"]) * float(active["max_speed"])
 	var group_note := "   group cap %.1f" % _group_slowest() if _move_group().size() > 1 else ""
+	if bool(active.get("coast", false)):
+		return "COAST  drive off, holding %.1f hex/s (move the throttle to resume)" % Vector2(active["vel"]).length()
 	return "%d%%  %.1f hex/s%s" % [int(round(thrust_slider.value)), speed, group_note]
 
 
@@ -1651,9 +1681,14 @@ func _best_broadside_heading(ship: Dictionary, target: Dictionary) -> Dictionary
 func _on_broadside() -> void:
 	if state != "plan" or not ai["alive"]:
 		return
+	# Every ship in the firing group or the formation turns, and all of them cut their drives.
 	var ships: Array = []
 	for entry in _launch_group_ships():
-		ships.append(entry["ship"])
+		if not ships.has(entry["ship"]):
+			ships.append(entry["ship"])
+	for ship in _move_group():
+		if not ships.has(ship):
+			ships.append(ship)
 	if ships.is_empty():
 		ships = [_active_friendly()]
 	for ship in ships:
@@ -1661,10 +1696,137 @@ func _on_broadside() -> void:
 			continue
 		var pick := _best_broadside_heading(ship, ai)
 		ship["plan_facing"] = float(pick["heading"])
-		_log("%s heading planned: %d deg, bringing %d of %d tubes to bear on %s." % [
-			ship["name"], int(round(rad_to_deg(wrapf(float(pick["heading"]), -PI, PI)))), int(pick["count"]), int(pick["total"]), ai["name"]])
+		# Cut the drive and coast: the ship keeps its current velocity while it turns, so ships
+		# flying together stay together. Moving the throttle again ends the coast.
+		ship["coast"] = true
+		_log("%s heading planned: %d deg, bringing %d of %d tubes to bear on %s. Drive off: coasting at %.1f hexes/s." % [
+			ship["name"], int(round(rad_to_deg(wrapf(float(pick["heading"]), -PI, PI)))), int(pick["count"]), int(pick["total"]), ai["name"],
+			Vector2(ship["vel"]).length()])
+	thrust_slider.set_value_no_signal(0.0)
 	_update_status()
 	queue_redraw()
+
+
+# ---------- maneuver orders on the time bar ----------
+
+func _maneuver_tag(kind: String) -> String:
+	for entry in MANEUVERS:
+		if str(entry[0]) == kind:
+			return str(entry[2])
+	return "MAN"
+
+
+func _maneuver_name(kind: String) -> String:
+	for entry in MANEUVERS:
+		if str(entry[0]) == kind:
+			return str(entry[1])
+	return kind
+
+
+# Seconds a ship needs to turn from one heading to another at its current speed and pivot damage.
+func _turn_seconds(ship: Dictionary, from_heading: float, to_heading: float) -> float:
+	var speed: float = Vector2(ship["vel"]).length()
+	var rate: float = (deg_to_rad(BASE_TURN_DEG) * _pivot_fraction(ship)) / (1.0 + speed / SPEED_KNEE)
+	return absf(wrapf(to_heading - from_heading, -PI, PI)) / maxf(0.0001, rate)
+
+
+# The heading a ship will be steering for at time t, from its current plan plus queued turns.
+func _planned_heading_at(ship: Dictionary, key: String, t: float) -> float:
+	var heading := float(ship.get("plan_facing", ship["facing"]))
+	var best_t := -1.0
+	for q in queue:
+		if str(q.get("kind", "")) != "maneuver" or str(q.get("shooter", "")) != key:
+			continue
+		if float(q["t"]) <= t + QUEUE_EPSILON and float(q["t"]) >= best_t and q.has("heading"):
+			best_t = float(q["t"])
+			heading = float(q["heading"])
+	return heading
+
+
+func _on_queue_maneuver() -> void:
+	if state != "plan" or replay_mode:
+		return
+	var kind := str(MANEUVERS[maneuver_option.selected][0])
+	var t := float(time_slider.value)
+	var keys: Array = []
+	if selected_ship in launch_group and launch_group.size() > 1:
+		for key in launch_group:
+			keys.append(str(key))
+	else:
+		keys.append("apollo" if selected_ship == "apollo" else "player")
+	for key in keys:
+		var ship: Dictionary = apollo if key == "apollo" else player
+		if not bool(ship["alive"]):
+			continue
+		var item := {"kind": "maneuver", "maneuver": kind, "t": t, "shooter": key, "ship_id": str(ship["id"])}
+		var before := _planned_heading_at(ship, key, t)
+		match kind:
+			"turn":
+				item["heading"] = float(ship["plan_facing"])
+				if t > QUEUE_EPSILON:
+					# The wheel set this heading; hold the current one until the order comes due.
+					ship["plan_facing"] = float(ship["facing"])
+					before = float(ship["facing"])
+			"turn_back":
+				item["heading"] = float(ship["facing"])
+			"thrust":
+				item["thrust"] = float(ship["plan_thrust"])
+		item["order_id"] = next_order_id
+		next_order_id += 1
+		queue.append(item)
+		var note := ""
+		var target_heading := before
+		if item.has("heading"):
+			target_heading = float(item["heading"])
+		elif kind == "broadside" and ai["alive"]:
+			target_heading = float(_best_broadside_heading(ship, ai)["heading"])
+		if kind in ["turn", "turn_back", "broadside"]:
+			var secs := _turn_seconds(ship, before, target_heading)
+			var done := t + secs
+			note = " Turn of %d deg takes about %.1f s, done by T+%.1f." % [
+				int(round(rad_to_deg(absf(wrapf(target_heading - before, -PI, PI))))), secs, done]
+			if done > CYCLE_SECONDS + QUEUE_EPSILON:
+				note += " [color=orange]That runs past the end of this cycle; the turn finishes next cycle.[/color]"
+		if kind == "thrust":
+			note = " Throttle %.1f hex/s." % (float(item["thrust"]) * float(ship["max_speed"]))
+		_log("Order #%d: %s for %s at T+%.1f.%s" % [int(item["order_id"]), _maneuver_name(kind), ship["name"], t, note])
+	predict_key = ""
+	_update_status()
+	queue_redraw()
+
+
+# Carries out a maneuver order. live is false when the path preview runs it on a copy.
+func _apply_maneuver(ship: Dictionary, q: Dictionary, live: bool) -> void:
+	var kind := str(q.get("maneuver", ""))
+	match kind:
+		"turn", "turn_back":
+			ship["plan_facing"] = float(q["heading"])
+		"broadside":
+			if bool(ai["alive"]):
+				var bs_target: Dictionary = ai
+				if not live and q.has("_preview_target"):
+					bs_target = q["_preview_target"]
+				ship["plan_facing"] = float(_best_broadside_heading(ship, bs_target)["heading"])
+			ship["coast"] = true
+		"coast":
+			ship["coast"] = true
+		"thrust":
+			ship["coast"] = false
+			ship["plan_thrust"] = float(q.get("thrust", ship["plan_thrust"]))
+		"wedge_port", "wedge_starboard", "wedge_level":
+			if live:
+				var wedge_side := ""
+				if kind == "wedge_port":
+					wedge_side = "port"
+				elif kind == "wedge_starboard":
+					wedge_side = "starboard"
+				_order_wedge(ship, wedge_side)
+	if live:
+		_record_event("maneuver", {"ship_id": str(ship["id"]), "maneuver": kind, "heading_deg": rad_to_deg(float(ship["plan_facing"]))})
+		var what := _maneuver_name(kind)
+		if kind in ["turn", "turn_back", "broadside"]:
+			what += ", heading %d deg" % int(round(rad_to_deg(wrapf(float(ship["plan_facing"]), -PI, PI))))
+		_log("%s: %s (order #%d)." % [ship["name"], what, int(q.get("order_id", 0))])
 
 
 # ---------- simulation ----------
@@ -1753,7 +1915,10 @@ func _refresh_timeline() -> void:
 	timeline_strip.visible = state == "plan"
 	var markers: Array = []
 	for item in queue:
-		markers.append({"t": float(item["t"]), "kind": str(item.get("kind", "")), "label": "#%d" % int(item.get("order_id", 0))})
+		var label := "#%d" % int(item.get("order_id", 0))
+		if str(item.get("kind", "")) == "maneuver":
+			label = "#%d %s" % [int(item.get("order_id", 0)), _maneuver_tag(str(item.get("maneuver", "")))]
+		markers.append({"t": float(item["t"]), "kind": str(item.get("kind", "")), "label": label})
 	timeline_strip.set_state(float(time_slider.value), markers)
 
 
@@ -2079,7 +2244,22 @@ func _run_queue() -> void:
 			firing.append(q)
 	queue = rest
 	due = firing
+	# Maneuvers due at the same moment as a salvo happen first, so a turn and a launch at T+4
+	# launch from the new heading's tubes where possible.
+	var maneuvers_first: Array = []
 	for q in due:
+		if q["kind"] == "maneuver":
+			maneuvers_first.append(q)
+	for q in due:
+		if q["kind"] != "maneuver":
+			maneuvers_first.append(q)
+	due = maneuvers_first
+	for q in due:
+		if q["kind"] == "maneuver":
+			var mship: Dictionary = apollo if str(q.get("shooter", "player")) == "apollo" else player
+			if bool(mship["alive"]):
+				_apply_maneuver(mship, q, true)
+			continue
 		if q["kind"] == "salvo":
 			var shooter: Dictionary = apollo if str(q.get("shooter", "player")) == "apollo" else player
 			_launch(shooter, ai, int(q["n"]), bool(q["probe"]), q.get("launcher_ids", []), bool(q.get("ballistic", false)), float(q.get("activation_delay", 0.0)), bool(q.get("off_bore", false)))
@@ -2121,7 +2301,8 @@ func _step_ship(s: Dictionary, dt: float) -> void:
 	# Throttle sets a target speed (plan_thrust x max_speed) along the facing. Acceleration limits how fast it is reached.
 	var drive_fraction := _remaining_impeller_fraction(s)
 	var target_speed: float = float(s["plan_thrust"]) * float(s["max_speed"])
-	s["vel"] = ShipMotionType.next_velocity(s["vel"], float(s["facing"]), target_speed, float(s["max_accel"]) * drive_fraction * dt)
+	if not bool(s.get("coast", false)):
+		s["vel"] = ShipMotionType.next_velocity(s["vel"], float(s["facing"]), target_speed, float(s["max_accel"]) * drive_fraction * dt)
 	s["pos"] += s["vel"] * dt
 	_step_wedge(s, dt)
 
@@ -3100,6 +3281,8 @@ func _ship_status_text(sh: Dictionary) -> String:
 		parts.append("SI %d/%d" % [maxi(0, si_track.size() - int(sh.get("si_hits", 0))), si_track.size()])
 		parts.append("SW P%+d S%+d" % [DamageResolverType.sidewall_value(sh, "port"), DamageResolverType.sidewall_value(sh, "starboard")])
 	var rolling: bool = float(sh.get("wedge_roll_left", 0.0)) > 0.0
+	if bool(sh.get("coast", false)):
+		parts.append("COASTING")
 	if rolling:
 		parts.append("ROLLING")
 	elif str(sh.get("wedge_side", "")) != "":
@@ -3244,6 +3427,9 @@ func _update_status() -> void:
 	off_bore_check.disabled = replay_mode
 	if broadside_btn != null:
 		broadside_btn.disabled = replay_mode or state != "plan" or not bool(_active_friendly()["alive"])
+	if maneuver_btn != null:
+		maneuver_btn.disabled = replay_mode or state != "plan" or not bool(_active_friendly()["alive"])
+		maneuver_option.disabled = replay_mode
 	wait_arc_check.disabled = replay_mode
 	activation_spin.editable = not replay_mode
 	sync_mode_option.disabled = replay_mode
@@ -3688,7 +3874,8 @@ func _light(sh: Dictionary) -> Dictionary:
 	# Only the fields the movement step reads. Copying the whole ship (with its grid) was the slowdown.
 	return {
 		"pos": sh["pos"], "vel": sh["vel"], "facing": sh["facing"],
-		"plan_facing": sh["plan_facing"], "plan_thrust": sh["plan_thrust"],
+		"plan_facing": sh["plan_facing"], "plan_thrust": sh["plan_thrust"], "coast": sh.get("coast", false),
+		"id": sh.get("id", ""), "launcher_boxes": sh.get("launcher_boxes", []), "wedge_side": sh.get("wedge_side", ""),
 		"max_accel": sh["max_accel"], "max_speed": sh["max_speed"],
 		"data": sh["data"], "damage_state": sh.get("damage_state"),
 	}
@@ -3703,7 +3890,20 @@ func _predict(t: float) -> Dictionary:
 	var ai_path := PackedVector2Array([ac["pos"]])
 	var n := maxi(1, int(t * 10.0))
 	var dt := t / float(n)
+	# Queued maneuvers change the friendly ships' plans part-way through, so the preview runs them too.
+	var pending: Array = []
+	for q in queue:
+		if str(q.get("kind", "")) == "maneuver":
+			pending.append(q)
+	pending.sort_custom(func(a, b) -> bool: return float(a["t"]) < float(b["t"]))
 	for i in range(n):
+		var elapsed := float(i) * dt
+		while not pending.is_empty() and float(pending[0]["t"]) <= elapsed + QUEUE_EPSILON:
+			var q: Dictionary = pending.pop_front()
+			var copy: Dictionary = apc if str(q.get("shooter", "player")) == "apollo" else pc
+			var preview_q := q.duplicate()
+			preview_q["_preview_target"] = ac
+			_apply_maneuver(copy, preview_q, false)
 		_step_ship(pc, dt)
 		_step_ship(apc, dt)
 		_step_ship(ac, dt)
@@ -3737,7 +3937,7 @@ var predict_val: Dictionary = {}
 
 func _draw_ghosts(mid_world: Vector2, mid_screen: Vector2, px: float, font: Font) -> void:
 	var t := time_slider.value
-	var key := "%.2f|%.3f|%.2f|%d|%d" % [t, _active_friendly()["plan_facing"], _active_friendly()["plan_thrust"], missiles.size(), int(ai["alive"])]
+	var key := "%.2f|%.3f|%.2f|%d|%d|%s|%d|%d" % [t, _active_friendly()["plan_facing"], _active_friendly()["plan_thrust"], missiles.size(), int(ai["alive"]), str(_active_friendly().get("coast", false)), queue.size(), next_order_id]
 	if key != predict_key:
 		predict_key = key
 		predict_val = _predict(t)

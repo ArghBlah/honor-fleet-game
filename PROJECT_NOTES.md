@@ -9,7 +9,7 @@ Rule references (C5.13 etc.) are to the SITS 2.0 Core Rulebook.
 
 ## 1. Status
 
-- Latest build: 27. `BUILD_LABEL` in playtest.gd reads 27.
+- Latest build: 29. `BUILD_LABEL` in playtest.gd reads 29.
 - Scenario: Falcon + Apollo (player) vs Chanson (AI), 200 hexes apart.
 - playtest.gd is ~3,600 lines. Extracted so far: combat/missile_controller, ship_motion,
   control_groups, firing_arcs; damage_resolver, hit_location_grid, ship_damage_state;
@@ -28,6 +28,11 @@ Rule references (C5.13 etc.) are to the SITS 2.0 Core Rulebook.
   the ship turned; TUBES BEAR planning tile; clearer arc messages; fixed a missed T+4 launch.
 - Build 27: Broadside button (plans the heading with the most tubes bearing); fire-when-ready holds
   queued salvos until tubes bear (linked salvos wait together); off-bore tube launch (house rule).
+- Build 28: Broadside also cuts the drive. Ships coast at their current velocity (status COASTING)
+  so formations stay together; moving the throttle resumes thrust.
+- Build 29: maneuver orders on the time bar (Broadside, Turn to planned heading, Turn back, Coast,
+  Resume thrust, Wedge port/stbd/level). Path preview follows queued maneuvers. Queuing a turn logs
+  how long it takes and warns if it runs past T+10.
 
 ## 2. House rules in effect (not in the book)
 
@@ -147,6 +152,9 @@ Rules
 - Damage leaking around the sidewall (C6.113) and the SI core cascade (C circles, C6.4211).
 - Escort sharing of CM/PD kills between Falcon and Apollo (C5.143).
 - Time-on-target sync mode.
+- Maneuver timeline: built in Build 29. Still to do: remove a single queued order (only "Clear
+  queue" today); show maneuver markers in their own colour on the time bar; let a maneuver order
+  carry into the next cycle instead of finishing late.
 - Ship automation, after playtest: auto-defense wedge roll with an Aggressive / Balanced / Cautious
   posture (reuse the AI wedge logic), then full standing orders ("Engage X, Balanced").
 - Godot warnings: integer division in ui/tube_grid.gd:39; "ready" shadowing in ui/ship_card.gd:123
