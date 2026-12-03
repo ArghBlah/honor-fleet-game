@@ -60,12 +60,13 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "24"
+const BUILD_LABEL := "27"
 const QUEUE_EPSILON := 0.001 # Floating-point tolerance for scheduled orders
 const WEDGE_ROLL_BASE := 12.0    # HOUSE: seconds to roll = this / roll rating (Chanson's 6 rolls in 2 s)
 const AI_WEDGE_RANGE := 30.0     # HOUSE: the AI considers rolling for salvos inside this range
 const AI_WEDGE_MIN_SALVO := 6    # HOUSE: ...that have at least this many missiles
 const DECOY_MIN_SALVO := 4       # HOUSE: decoys are spent automatically on salvos at least this big
+const OFF_BORE_MQL_PENALTY := 2  # HOUSE: powered missiles from tubes that do not bear must turn after launch
 
 var ecm_rows: Array = []
 var active_rows: Array = []
@@ -116,6 +117,9 @@ var last_mid_world := Vector2.ZERO
 var last_mid_screen := Vector2.ZERO
 var probe_check: CheckBox
 var ballistic_check: CheckBox
+var off_bore_check: CheckBox
+var wait_arc_check: CheckBox
+var broadside_btn: Button
 var activation_spin: SpinBox
 var sync_mode_option: OptionButton
 var wedge_option: OptionButton
@@ -335,6 +339,9 @@ func _new_game() -> void:
 	time_slider.value = 0.0
 	probe_check.button_pressed = false
 	ballistic_check.button_pressed = false
+	if off_bore_check != null:
+		off_bore_check.button_pressed = false
+		wait_arc_check.button_pressed = true
 	activation_spin.value = 10.0
 	if sync_mode_option != null:
 		sync_mode_option.select(0)
@@ -452,6 +459,17 @@ func _build_ui() -> void:
 	ballistic_check.tooltip_text = "Launch inert. The salvo inherits the ship's velocity and activates later."
 	advanced_row.add_child(ballistic_check)
 
+	off_bore_check = CheckBox.new()
+	off_bore_check.text = "Off-bore tubes"
+	off_bore_check.tooltip_text = "House rule: tubes that don't bear on the enemy fire too, as a separate salvo. Powered: +%d MQL while the missiles turn. With Ballistic coast: they drift out along their tubes and lie in wait, then set up their attack when they activate." % OFF_BORE_MQL_PENALTY
+	advanced_row.add_child(off_bore_check)
+
+	wait_arc_check = CheckBox.new()
+	wait_arc_check.text = "Wait until tubes bear"
+	wait_arc_check.button_pressed = true
+	wait_arc_check.tooltip_text = "A queued salvo holds until enough tubes bear on the enemy, then fires. It fires with whatever bears by the end of the cycle. Linked salvos wait for each other."
+	advanced_row.add_child(wait_arc_check)
+
 	var activation_label := Label.new()
 	activation_label.text = "Activate after:"
 	advanced_row.add_child(activation_label)
@@ -508,6 +526,12 @@ func _build_ui() -> void:
 		queue_redraw()
 	)
 	row.add_child(wedge_option)
+
+	broadside_btn = Button.new()
+	broadside_btn.text = "Broadside"
+	broadside_btn.tooltip_text = "Plan the heading that brings the most tubes to bear on the enemy, choosing the turn closest to your current plan. In a linked group, every ship in the group turns."
+	broadside_btn.pressed.connect(_on_broadside)
+	row.add_child(broadside_btn)
 
 	resume_btn = Button.new()
 	resume_btn.text = "Resume"
@@ -1254,7 +1278,7 @@ func _on_launch() -> void:
 			continue
 		var launch_time := float(launch_times[key])
 		var before := queue.size()
-		_queue_add({"t": launch_time, "kind": "salvo", "shooter": key, "n": count, "probe": probe_check.button_pressed, "ballistic": ballistic_check.button_pressed, "activation_delay": float(activation_spin.value), "sync_group": group_id, "sync_mode": "impact" if sync_mode_option.selected == 1 else "launch", "desired_impact_delay": float(impact_delay_spin.value)})
+		_queue_add({"t": launch_time, "kind": "salvo", "shooter": key, "n": count, "probe": probe_check.button_pressed, "ballistic": ballistic_check.button_pressed, "off_bore": off_bore_check.button_pressed, "wait_for_arc": wait_arc_check.button_pressed, "activation_delay": float(activation_spin.value), "sync_group": group_id, "sync_mode": "impact" if sync_mode_option.selected == 1 else "launch", "desired_impact_delay": float(impact_delay_spin.value)})
 		if queue.size() > before:
 			queued_total += count
 			parts.append("%s %d at T+%.1f" % [entry["ship"]["name"], count, launch_time])
@@ -1345,6 +1369,14 @@ func _on_clear_queue() -> void:
 	queue_redraw()
 
 
+# True if a still-queued salvo order for this ship has reserved the tube.
+func _launcher_held_by_queue(ship_id: String, launcher_id: String) -> bool:
+	for order in queue:
+		if order.get("kind") == "salvo" and str(order.get("ship_id", "")) == ship_id and launcher_id in order.get("launcher_ids", []):
+			return true
+	return false
+
+
 func _launcher_reserved_near(ship_id: String, launcher_id: String, launch_time: float) -> bool:
 	for order in queue:
 		if order.get("kind") != "salvo" or str(order.get("ship_id", "")) != ship_id:
@@ -1355,14 +1387,23 @@ func _launcher_reserved_near(ship_id: String, launcher_id: String, launch_time: 
 
 
 func _reserve_launchers(ship: Dictionary, requested: int, launch_time: float) -> Array[String]:
-	var chosen: Array[String] = []
+	# Reserve tubes that will bear on the enemy at the planned heading first, then the rest.
+	var bearing: Array[String] = []
+	var others: Array[String] = []
 	var absolute_launch_time := game_time + launch_time
+	var facing := float(ship.get("plan_facing", ship["facing"]))
 	for launcher in _effective_launcher_boxes(ship):
 		var launcher_id := str(launcher["id"])
-		if not _launcher_reserved_near(str(ship["id"]), launcher_id, launch_time) and float(launcher["ready_at"]) <= absolute_launch_time:
-			chosen.append(launcher_id)
-			if chosen.size() >= requested:
-				break
+		if not _launcher_reserved_near(str(ship["id"]), launcher_id, launch_time) and float(launcher["ready_at"]) <= absolute_launch_time + QUEUE_EPSILON:
+			if _mount_bears_at(ship, _mount_for_tube(ship, launcher_id), ai, facing):
+				bearing.append(launcher_id)
+			else:
+				others.append(launcher_id)
+	var chosen: Array[String] = []
+	for launcher_id in bearing + others:
+		if chosen.size() >= requested:
+			break
+		chosen.append(launcher_id)
 	return chosen
 
 
@@ -1430,6 +1471,13 @@ func _queue_add(item: Dictionary) -> void:
 		owner_note = " for %s" % queued_ship["name"]
 		reservation_note = " [%d tubes reserved]" % item.get("launcher_ids", []).size()
 	_log("Order #%d: queued %s%s at %.1f s (%s)%s." % [int(item["order_id"]), what, owner_note, float(item["t"]), MissileControllerType.timing_band(float(item["t"]), CYCLE_SECONDS), reservation_note])
+	if item["kind"] == "salvo":
+		var arc_ship: Dictionary = apollo if str(item.get("shooter", "player")) == "apollo" else player
+		var bear := _tubes_bearing(arc_ship, ai, float(arc_ship.get("plan_facing", arc_ship["facing"])))
+		if int(bear["count"]) < int(item["n"]) and not bool(item.get("off_bore", false)):
+			var where := "no mount" if (bear["mounts"] as PackedStringArray).is_empty() else ", ".join(bear["mounts"])
+			_log("  Warning: at %s's planned heading only %d of %d tubes bear on %s (%s). Turn (try Broadside), allow off-bore tubes, or the salvo will be smaller." % [
+				arc_ship["name"], int(bear["count"]), int(bear["total"]), ai["name"], where])
 	_update_status()
 	queue_redraw()
 
@@ -1580,6 +1628,43 @@ func _wheel_click(mouse: Vector2) -> bool:
 	_log("Heading planned: %d deg." % deg)
 	queue_redraw()
 	return true
+
+
+# The whole-degree heading that brings the most tubes to bear on the target. Ties go to the
+# heading closest to the current plan, so the ship turns as little as possible.
+func _best_broadside_heading(ship: Dictionary, target: Dictionary) -> Dictionary:
+	var current := float(ship.get("plan_facing", ship["facing"]))
+	var best_count := -1
+	var best_turn := INF
+	var best := current
+	for step in range(360):
+		var heading := deg_to_rad(float(step))
+		var count := int(_tubes_bearing(ship, target, heading)["count"])
+		var turn := absf(wrapf(heading - current, -PI, PI))
+		if count > best_count or (count == best_count and turn < best_turn):
+			best_count = count
+			best_turn = turn
+			best = heading
+	return {"heading": best, "count": best_count, "total": _effective_launcher_boxes(ship).size()}
+
+
+func _on_broadside() -> void:
+	if state != "plan" or not ai["alive"]:
+		return
+	var ships: Array = []
+	for entry in _launch_group_ships():
+		ships.append(entry["ship"])
+	if ships.is_empty():
+		ships = [_active_friendly()]
+	for ship in ships:
+		if not bool(ship["alive"]):
+			continue
+		var pick := _best_broadside_heading(ship, ai)
+		ship["plan_facing"] = float(pick["heading"])
+		_log("%s heading planned: %d deg, bringing %d of %d tubes to bear on %s." % [
+			ship["name"], int(round(rad_to_deg(wrapf(float(pick["heading"]), -PI, PI)))), int(pick["count"]), int(pick["total"]), ai["name"]])
+	_update_status()
+	queue_redraw()
 
 
 # ---------- simulation ----------
@@ -1938,6 +2023,27 @@ func _step(dt: float) -> void:
 		_finish_cycle()
 
 
+# True while a due salvo order should keep waiting: the option is on, it isn't an off-bore order,
+# and fewer ready tubes bear on the target than the order asks for (though some still could).
+func _order_should_wait(q: Dictionary) -> bool:
+	if not bool(q.get("wait_for_arc", false)) or bool(q.get("off_bore", false)):
+		return false
+	var shooter: Dictionary = apollo if str(q.get("shooter", "player")) == "apollo" else player
+	if not bool(shooter["alive"]) or not bool(ai["alive"]):
+		return false
+	var reserved: Array = q.get("launcher_ids", [])
+	var ready_bearing := 0
+	for launcher in _effective_launcher_boxes(shooter):
+		var lid := str(launcher["id"])
+		if float(launcher["ready_at"]) > game_time + QUEUE_EPSILON:
+			continue
+		if not (lid in reserved) and _launcher_held_by_queue(str(shooter["id"]), lid):
+			continue
+		if _mount_bears(shooter, _mount_for_tube(shooter, lid), ai):
+			ready_bearing += 1
+	return ready_bearing < int(q["n"])
+
+
 func _add_trail(who: String, pos: Vector2) -> void:
 	var t: Array = trails[who]
 	t.append(pos)
@@ -1953,11 +2059,30 @@ func _run_queue() -> void:
 			due.append(q)
 		else:
 			rest.append(q)
+	# Fire when ready: a salvo order whose tubes don't bear yet waits, up to the end of the cycle.
+	# Linked orders wait together so the group still launches as one.
+	var end_of_cycle := cycle_t >= CYCLE_SECONDS - QUEUE_EPSILON
+	var waiting_groups := {}
+	for q in due:
+		if q["kind"] == "salvo" and not end_of_cycle and _order_should_wait(q):
+			waiting_groups[int(q.get("sync_group", 0)) if int(q.get("sync_group", 0)) != 0 else -int(q.get("order_id", 0)) - 1] = true
+	var firing: Array = []
+	for q in due:
+		var group_key: int = int(q.get("sync_group", 0)) if int(q.get("sync_group", 0)) != 0 else -int(q.get("order_id", 0)) - 1
+		if q["kind"] == "salvo" and waiting_groups.has(group_key):
+			if not bool(q.get("holding", false)):
+				q["holding"] = true
+				var hold_ship: Dictionary = apollo if str(q.get("shooter", "player")) == "apollo" else player
+				_log("%s holds order #%d until its tubes bear on %s (fires by T+%.0f regardless)." % [hold_ship["name"], int(q.get("order_id", 0)), ai["name"], CYCLE_SECONDS])
+			rest.append(q)
+		else:
+			firing.append(q)
 	queue = rest
+	due = firing
 	for q in due:
 		if q["kind"] == "salvo":
 			var shooter: Dictionary = apollo if str(q.get("shooter", "player")) == "apollo" else player
-			_launch(shooter, ai, int(q["n"]), bool(q["probe"]), q.get("launcher_ids", []), bool(q.get("ballistic", false)), float(q.get("activation_delay", 0.0)))
+			_launch(shooter, ai, int(q["n"]), bool(q["probe"]), q.get("launcher_ids", []), bool(q.get("ballistic", false)), float(q.get("activation_delay", 0.0)), bool(q.get("off_bore", false)))
 		else:
 			var salvo: Dictionary = _find_salvo(int(q["salvo_id"]))
 			if salvo.is_empty():
@@ -2078,6 +2203,12 @@ func _step_missiles(dt: float) -> void:
 				m["powered"] = true
 				var activation_dir: Vector2 = (target["pos"] - m["pos"]).normalized()
 				m["vel"] = Vector2(m.get("drift_velocity", Vector2.ZERO)) + activation_dir * MISSILE_SPEED
+				if bool(m.get("retarget_mql", false)):
+					# An off-bore salvo lying in wait sets up its attack now, at the current range.
+					var src: Dictionary = m["shooter"]
+					var r_now := int(round(Vector2(m["pos"]).distance_to(target["pos"])))
+					m["mql"] = maxi(1, _launch_mql(src, r_now) - int(src["intel"]))
+					m["launch_r"] = r_now
 				_record_event("missile_activation", {"salvo_id": int(m["id"]), "target_id": str(target["id"]), "scheduled_time": float(m["activation_time"]), "actual_time": game_time})
 				_log("Salvo #%d activates at mission %.2f s (scheduled %.2f) and acquires %s." % [int(m["id"]), game_time, float(m["activation_time"]), target["name"]])
 			if bool(m.get("drive_exhausted", false)):
@@ -2391,42 +2522,85 @@ func _mount_for_tube(ship: Dictionary, tube_id: String) -> String:
 # Whether the shooter's mount bears on the target right now. Unknown mounts are not gated.
 # A broadside under the ship's own rolled wedge cannot fire.
 func _mount_bears(shooter: Dictionary, mount: String, target: Dictionary) -> bool:
+	return _mount_bears_at(shooter, mount, target, float(shooter["facing"]))
+
+
+# Same check for any heading, so planning can ask whether a mount will bear after the planned turn.
+func _mount_bears_at(shooter: Dictionary, mount: String, target: Dictionary, facing: float) -> bool:
 	if mount == "":
 		return true
 	var covered := str(shooter.get("wedge_side", ""))
 	if covered != "" and mount == str(DamageResolverType.MOUNT_FOR_SIDE.get(covered, "")):
 		return false
-	return FiringArcsType.mount_bears(float(shooter["facing"]), Vector2(shooter["pos"]), Vector2(target["pos"]), mount)
+	return FiringArcsType.mount_bears(facing, Vector2(shooter["pos"]), Vector2(target["pos"]), mount)
 
 
-func _launch(shooter: Dictionary, target: Dictionary, n_req: int, probe: bool = false, reserved_ids: Array = [], ballistic: bool = false, activation_delay: float = 0.0) -> void:
+# How many surviving tubes bear on the target at a heading, and which mounts they are on.
+func _tubes_bearing(shooter: Dictionary, target: Dictionary, facing: float) -> Dictionary:
+	var count := 0
+	var mounts := PackedStringArray()
+	for launcher in _effective_launcher_boxes(shooter):
+		var mount := _mount_for_tube(shooter, str(launcher["id"]))
+		if _mount_bears_at(shooter, mount, target, facing):
+			count += 1
+			var label := mount.replace("_", " ")
+			if mount != "" and not mounts.has(label):
+				mounts.append(label)
+	return {"count": count, "total": _effective_launcher_boxes(shooter).size(), "mounts": mounts}
+
+
+func _launch(shooter: Dictionary, target: Dictionary, n_req: int, probe: bool = false, reserved_ids: Array = [], ballistic: bool = false, activation_delay: float = 0.0, off_bore: bool = false) -> void:
 	# Each surviving launcher can fire once per launcher cycle.
 	var ready_launchers: Array = []
 	for launcher in _effective_launcher_boxes(shooter):
-		if float(launcher["ready_at"]) <= game_time and (reserved_ids.is_empty() or str(launcher["id"]) in reserved_ids):
+		if float(launcher["ready_at"]) <= game_time + QUEUE_EPSILON and (reserved_ids.is_empty() or str(launcher["id"]) in reserved_ids):
 			ready_launchers.append(launcher)
 	var in_arc: Array = []
 	for launcher in ready_launchers:
 		if _mount_bears(shooter, _mount_for_tube(shooter, str(launcher["id"])), target):
 			in_arc.append(launcher)
-	if in_arc.is_empty() and not ready_launchers.is_empty():
-		_log("%s: target is outside the arc of every ready tube." % shooter["name"])
+	# The ship may have turned since the order was queued. Swap in ready tubes that bear now and
+	# are not held for a later order.
+	if not reserved_ids.is_empty() and in_arc.size() < n_req:
+		for launcher in _effective_launcher_boxes(shooter):
+			if in_arc.size() >= n_req:
+				break
+			var lid := str(launcher["id"])
+			if lid in reserved_ids or float(launcher["ready_at"]) > game_time + QUEUE_EPSILON or _launcher_held_by_queue(str(shooter["id"]), lid):
+				continue
+			if _mount_bears(shooter, _mount_for_tube(shooter, lid), target):
+				in_arc.append(launcher)
+	if in_arc.is_empty() and not ready_launchers.is_empty() and not off_bore:
+		var bear := _tubes_bearing(shooter, target, float(shooter["facing"]))
+		_log("%s: no ready tube bears on %s at the current heading (%d of %d tubes can bear: %s)." % [
+			shooter["name"], target["name"], int(bear["count"]), int(bear["total"]),
+			"none" if (bear["mounts"] as PackedStringArray).is_empty() else ", ".join(bear["mounts"])])
 		return
+	# HOUSE RULE (off-bore launch): with the option on, tubes that do not bear may fire too.
+	# They go out as a separate salvo so the tubes that bear keep their normal MQL.
+	var off_arc: Array = []
+	if off_bore:
+		for launcher in ready_launchers:
+			if not in_arc.has(launcher):
+				off_arc.append(launcher)
+		if not reserved_ids.is_empty() and in_arc.size() + off_arc.size() < n_req:
+			for launcher in _effective_launcher_boxes(shooter):
+				if in_arc.size() + off_arc.size() >= n_req:
+					break
+				var lid2 := str(launcher["id"])
+				if in_arc.has(launcher) or off_arc.has(launcher) or float(launcher["ready_at"]) > game_time + QUEUE_EPSILON or _launcher_held_by_queue(str(shooter["id"]), lid2):
+					continue
+				off_arc.append(launcher)
 	# Each tube draws from its own mount's magazine.
-	var loaded: Array = []
 	var ammo_left := {}
-	for launcher in in_arc:
-		var mount := _mount_for_tube(shooter, str(launcher["id"]))
-		if not ammo_left.has(mount):
-			ammo_left[mount] = DamageResolverType.mount_ammo(shooter, mount)
-		if int(ammo_left[mount]) > 0:
-			loaded.append(launcher)
-			ammo_left[mount] = int(ammo_left[mount]) - 1
-	if loaded.is_empty() and not in_arc.is_empty():
-		_log("%s: the tubes that bear on the target have empty magazines." % shooter["name"])
+	var loaded_arc := _loaded_tubes(shooter, in_arc, ammo_left)
+	var loaded_off := _loaded_tubes(shooter, off_arc, ammo_left)
+	if loaded_arc.is_empty() and loaded_off.is_empty() and not (in_arc.is_empty() and off_arc.is_empty()):
+		_log("%s: the tubes that can fire have empty magazines." % shooter["name"])
 		return
-	ready_launchers = loaded
-	var n: int = mini(n_req, ready_launchers.size())
+	var n_arc: int = mini(n_req, loaded_arc.size())
+	var n_off: int = mini(n_req - n_arc, loaded_off.size())
+	var n: int = n_arc + n_off
 	if n <= 0:
 		var status := _launcher_status(shooter)
 		if int(shooter["magazine"]) <= 0:
@@ -2436,16 +2610,69 @@ func _launch(shooter: Dictionary, target: Dictionary, n_req: int, probe: bool = 
 				shooter["name"], int(status["total"]), float(status["next"])])
 		return
 	if n < n_req:
-		_log("%s requested %d missiles, but only %d launchers are ready." % [shooter["name"], n_req, n])
+		var bear_now := _tubes_bearing(shooter, target, float(shooter["facing"]))
+		if not off_bore and int(bear_now["count"]) < n_req:
+			_log("%s requested %d missiles, but only %d tubes bear on %s at this heading (%s). Turn to bring a broadside to bear, or allow off-bore launch." % [
+				shooter["name"], n_req, int(bear_now["count"]), target["name"],
+				"none" if (bear_now["mounts"] as PackedStringArray).is_empty() else ", ".join(bear_now["mounts"])])
+		else:
+			_log("%s requested %d missiles, but only %d tubes are loaded and ready." % [shooter["name"], n_req, n])
 	var r := int(round(shooter["pos"].distance_to(target["pos"])))
 	if probe and float(r) > SENSOR_RANGE:
 		_log("Probe refused: target is outside sensor range (%d hexes)." % int(SENSOR_RANGE))
 		return
 	var mql := maxi(1, _launch_mql(shooter, r) - int(shooter["intel"]))
-	for launcher_index in range(n):
-		DamageResolverType.take_ammo(shooter, _mount_for_tube(shooter, str(ready_launchers[launcher_index]["id"])), 1)
-		ready_launchers[launcher_index]["ready_at"] = game_time + LAUNCHER_COOLDOWN
+	if n_arc > 0:
+		_spawn_salvo(shooter, target, loaded_arc.slice(0, n_arc), probe, ballistic, activation_delay, mql, false)
+	if n_off > 0:
+		# Powered off-bore missiles must turn after launch: +OFF_BORE_MQL_PENALTY. Ballistic ones
+		# drift out along their tube and set up their attack at activation, so no penalty.
+		_spawn_salvo(shooter, target, loaded_off.slice(0, n_off), probe, ballistic, activation_delay,
+			mql if ballistic else mql + OFF_BORE_MQL_PENALTY, true)
+
+
+# The tubes in a list that still have a missile in their mount's magazine. ammo_left is shared
+# between calls so two lists drawing on the same mount do not over-count.
+func _loaded_tubes(shooter: Dictionary, tubes: Array, ammo_left: Dictionary) -> Array:
+	var loaded: Array = []
+	for launcher in tubes:
+		var mount := _mount_for_tube(shooter, str(launcher["id"]))
+		if not ammo_left.has(mount):
+			ammo_left[mount] = DamageResolverType.mount_ammo(shooter, mount)
+		if int(ammo_left[mount]) > 0:
+			loaded.append(launcher)
+			ammo_left[mount] = int(ammo_left[mount]) - 1
+	return loaded
+
+
+# Unit vector pointing out of a mount: ahead, astern, or out of a broadside.
+func _mount_direction(sh: Dictionary, mount: String) -> Vector2:
+	var f := float(sh["facing"])
+	match mount:
+		"forward_hammerhead":
+			return Vector2.from_angle(f)
+		"aft_hammerhead":
+			return Vector2.from_angle(f + PI)
+		"port_broadside":
+			return Vector2.from_angle(_broadside_angle(sh, "port"))
+		"starboard_broadside":
+			return Vector2.from_angle(_broadside_angle(sh, "starboard"))
+	return Vector2.from_angle(f)
+
+
+func _spawn_salvo(shooter: Dictionary, target: Dictionary, tubes: Array, probe: bool, ballistic: bool, activation_delay: float, mql: int, off_bore: bool) -> void:
+	var n := tubes.size()
+	var out_dir := Vector2.ZERO
+	for launcher in tubes:
+		var mount := _mount_for_tube(shooter, str(launcher["id"]))
+		DamageResolverType.take_ammo(shooter, mount, 1)
+		launcher["ready_at"] = game_time + LAUNCHER_COOLDOWN
+		out_dir += _mount_direction(shooter, mount)
+	var r := int(round(shooter["pos"].distance_to(target["pos"])))
 	var dir: Vector2 = (target["pos"] - shooter["pos"]).normalized()
+	# Off-bore ballistic missiles leave along their tubes and lie in wait.
+	if off_bore and ballistic and out_dir.length() > 0.01:
+		dir = out_dir.normalized()
 	var missile_size := int(shooter["missile_size"])
 	var powered_endurance := MissileControllerType.powered_endurance_for_size(missile_size)
 	var salvo := {
@@ -2457,6 +2684,8 @@ func _launch(shooter: Dictionary, target: Dictionary, n_req: int, probe: bool = 
 		"launch_time": game_time,
 		"activation_time": game_time + maxf(0.0, activation_delay),
 		"ballistic": ballistic,
+		"off_bore": off_bore,
+		"retarget_mql": off_bore and ballistic,
 		"n": n,
 		"n_initial": n,
 		"mql": mql,
@@ -2481,6 +2710,8 @@ func _launch(shooter: Dictionary, target: Dictionary, n_req: int, probe: bool = 
 		selected_ship = "apollo" if target == apollo else "player"
 		_log("[color=yellow]Enemy launches %d missiles (#%d) at range %d. Turn paused: launch countermissiles if you want, then press Resume.[/color]" % [n, salvo["id"], r])
 	var tag := " (probe)" if probe else ""
+	if off_bore:
+		tag += " (off-bore%s)" % ("" if ballistic else ", +%d MQL" % OFF_BORE_MQL_PENALTY)
 	if ballistic:
 		tag += " (ballistic; activates in %.1f s)" % activation_delay
 	var intel_note := " (intel -%d)" % int(shooter["intel"]) if int(shooter["intel"]) > 0 else ""
@@ -2492,11 +2723,20 @@ func _estimate(shooter: Dictionary, target: Dictionary, n: int) -> Dictionary:
 	# Planning aid: the expected result using the typical 2d10- roll (3).
 	var r := int(round(shooter["pos"].distance_to(target["pos"])))
 	var mql := maxi(1, _launch_mql(shooter, r) - int(shooter["intel"]))
+	var from_point := Vector2(shooter["pos"])
+	var on_wedge := DamageResolverType.is_wedge_hit(target, from_point)
 	var left := n
-	left -= _ecm_kills(left, mql + _ecm_of(target) + 3)
-	left -= _active_kills(left, _cm_probable(target, float(AI_CM_SHARE)), mql + 3)
-	left -= _active_kills(left, _sum_track(target, "pd_track"), mql + 3)
-	return {"range": r, "mql": mql, "hits": maxi(0, left), "boxes": maxi(0, left) * maxi(1, ceili(int(shooter["missile_size"]) / 4.0))}
+	left -= _ecm_kills(left, mql + 3 + (12 if on_wedge else _ecm_of(target)))
+	if not on_wedge:
+		left -= _active_kills(left, _cm_probable(target, float(AI_CM_SHARE)), mql + 3)
+	var pd_kills := _active_kills(left, _sum_track(target, "pd_track"), mql + 3)
+	left -= floori(float(pd_kills) / 2.0) if on_wedge else pd_kills
+	left = maxi(0, left)
+	# Of the missiles that hit, how many are likely to get through the sidewall or end armor.
+	var pen := DamageResolverType.expected_penetration(target, int(shooter["missile_size"]), from_point)
+	var through := int(round(float(left) * float(pen["chance"])))
+	return {"range": r, "mql": mql, "hits": left, "through": through, "side": str(pen["side"]),
+		"chance": float(pen["chance"]), "wedge": on_wedge}
 
 
 func _resolve_salvo(m: Dictionary) -> void:
@@ -2835,7 +3075,7 @@ func _ship_card_data(sh: Dictionary) -> Dictionary:
 		"name": str(sh["name"]),
 		"alive": bool(sh["alive"]),
 		"side": "hostile" if str(sh["id"]) == str(ai["id"]) else "friendly",
-		"status": "OPERATIONAL" if bool(sh["alive"]) else "DESTROYED",
+		"status": _ship_status_text(sh),
 		"groups": _group_badge(sh),
 		"navy_type": "%s  %s   %.2f hex/s" % [str(d.get("navy", "")), str(d.get("type", "")), float(sh["vel"].length())],
 		"hull": int(sh["hull"]), "hull_max": int(sh["hull_max"]),
@@ -2849,6 +3089,24 @@ func _ship_card_data(sh: Dictionary) -> Dictionary:
 	}
 
 
+# Short status line for the ship card. On the book damage model it also shows structure left,
+# the current sidewall values and the wedge, since those decide how much damage gets through.
+func _ship_status_text(sh: Dictionary) -> String:
+	if not bool(sh["alive"]):
+		return "EXPLODED" if bool(sh.get("exploded", false)) else "DESTROYED"
+	var parts := PackedStringArray(["OPERATIONAL"])
+	if DamageResolverType.uses_book_model(sh):
+		var si_track: Array = sh["data"].get("internals", {}).get("structural_integrity", [])
+		parts.append("SI %d/%d" % [maxi(0, si_track.size() - int(sh.get("si_hits", 0))), si_track.size()])
+		parts.append("SW P%+d S%+d" % [DamageResolverType.sidewall_value(sh, "port"), DamageResolverType.sidewall_value(sh, "starboard")])
+	var rolling: bool = float(sh.get("wedge_roll_left", 0.0)) > 0.0
+	if rolling:
+		parts.append("ROLLING")
+	elif str(sh.get("wedge_side", "")) != "":
+		parts.append("WEDGE %s" % ("PORT" if str(sh["wedge_side"]) == "port" else "STBD"))
+	return "  ".join(parts)
+
+
 # Snapshot for the salvo card: plain values only.
 func _salvo_card_data(m: Dictionary) -> Dictionary:
 	var target: Dictionary = m.get("target", {})
@@ -2859,7 +3117,7 @@ func _salvo_card_data(m: Dictionary) -> Dictionary:
 	var maximum := float(m.get("powered_seconds_max", 0.0))
 	var available := remaining if powered else maximum
 	var required := MissileControllerType.estimated_powered_time(distance, MISSILE_SPEED)
-	var state := "POWERED" if powered else ("DRIVE EXHAUSTED" if exhausted else "BALLISTIC COAST")
+	var flight_state := "POWERED" if powered else ("DRIVE EXHAUSTED" if exhausted else "BALLISTIC COAST")
 	var contact := "OWN SALVO"
 	if str(m.get("owner", "")) == str(ai["name"]):
 		contact = contact_manager.quality_name("friendly", "salvo-%d" % int(m["id"]))
@@ -2871,7 +3129,7 @@ func _salvo_card_data(m: Dictionary) -> Dictionary:
 		"owner": str(m.get("owner", "")),
 		"target": str(target.get("name", "Unknown")),
 		"side": "friendly" if str(m.get("owner", "")) != str(ai["name"]) else "hostile",
-		"state": state,
+		"state": flight_state,
 		"count": int(m.get("n", 0)), "count_initial": int(m.get("n_initial", m.get("n", 0))),
 		"endurance_remaining": remaining if powered else 0.0, "endurance_max": maximum,
 		"available": available, "required": required,
@@ -2932,7 +3190,8 @@ func _update_status() -> void:
 			group_capacity = _group_launch_capacity_at(float(time_slider.value))
 		launch_spin.max_value = maxi(1, group_capacity)
 		launch_spin.value = minf(float(launch_spin.value), float(launch_spin.max_value))
-		var e := _estimate(estimate_shooter, ai, int(launch_spin.value))
+		var bear_plan := _tubes_bearing(estimate_shooter, ai, float(estimate_shooter.get("plan_facing", estimate_shooter["facing"])))
+		var e := _estimate(estimate_shooter, ai, int(launch_spin.value) if off_bore_check.button_pressed else mini(int(launch_spin.value), int(bear_plan["count"])))
 		var cm_cost := _cm_cost(int(cm_spin.value))
 		var cm_reserved := _reserved_countermissiles(str(estimate_shooter["id"]))
 		var cm_available := maxi(0, int(estimate_shooter["cm_magazine"]) - cm_reserved)
@@ -2943,7 +3202,9 @@ func _update_status() -> void:
 			{"label": "READY", "value": "T+%.1f" % float(time_slider.value), "color": Color(0.35, 0.9, 1.0)},
 			{"label": "LINKED", "value": "%d missiles" % group_capacity},
 			{"label": "SALVO", "value": "%d  MQL %d" % [int(launch_spin.value), int(e["mql"])]},
+			{"label": "TUBES BEAR", "value": "%d of %d%s" % [int(bear_plan["count"]), int(bear_plan["total"]), "  +off-bore" if off_bore_check.button_pressed else ""], "warn": int(bear_plan["count"]) < int(launch_spin.value) and not off_bore_check.button_pressed},
 			{"label": "HITS", "value": "about %d" % int(e["hits"])},
+			{"label": "GET THROUGH", "value": "about %d  (%s %d%%%s)" % [int(e["through"]), str(e["side"]) if str(e["side"]) != "" else "?", int(round(float(e["chance"]) * 100.0)), ", wedge" if bool(e["wedge"]) else ""], "warn": int(e["through"]) == 0 and int(e["hits"]) > 0},
 			{"label": "COUNTERMISSILES", "value": "%d%%  uses %d  kills ~%.1f" % [int(cm_spin.value), cm_cost, _cm_probable(estimate_shooter, float(cm_spin.value))]},
 			{"label": "CM READY", "value": "%d free  %s" % [cm_available, "yes" if cm_ready_at_selected else "no"], "warn": not cm_ready_at_selected},
 		]
@@ -2980,6 +3241,10 @@ func _update_status() -> void:
 	time_slider.editable = not replay_mode
 	probe_check.disabled = replay_mode
 	ballistic_check.disabled = replay_mode
+	off_bore_check.disabled = replay_mode
+	if broadside_btn != null:
+		broadside_btn.disabled = replay_mode or state != "plan" or not bool(_active_friendly()["alive"])
+	wait_arc_check.disabled = replay_mode
 	activation_spin.editable = not replay_mode
 	sync_mode_option.disabled = replay_mode
 	impact_delay_spin.editable = not replay_mode

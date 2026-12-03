@@ -4,3 +4,4 @@ res://scripts/damage_resolver.gd
 res://scripts/tests/headless_tests.gd
 res://scripts/hit_location_grid.gd
 res://scripts/ship_damage_state.gd
+res://PROJECT_NOTES.md

@@ -248,6 +248,29 @@ static func penetration_depth(damage: int, scale: int, sidewall: int, roll: int)
 	return roll + damage - scale + sidewall
 
 
+# Chance that one hit penetrates (depth 1 or more), over all 100 equally likely 2d10- rolls.
+static func penetration_chance(damage: int, scale: int, sidewall: int) -> float:
+	var through := 0
+	for a in range(1, 11):
+		for b in range(1, 11):
+			if penetration_depth(damage, scale, sidewall, absi(a - b)) >= 1:
+				through += 1
+	return float(through) / 100.0
+
+
+# Planning aid: the side a hit from from_point lands on, and the chance a hit of this damage gets
+# through there. A hit on the wedge goes to the nearer end. Uses 1.0 for ships on the simple model.
+static func expected_penetration(ship: Dictionary, damage: int, from_point) -> Dictionary:
+	var side := incoming_side(ship, from_point)
+	if not uses_book_model(ship):
+		return {"side": side, "chance": 1.0, "sidewall": 0}
+	if side == "wedge" or side == "":
+		side = nearer_end(ship, from_point)
+	var scale := int(ship["data"]["hit_location"].get("scale", 0))
+	var sw := sidewall_value(ship, side)
+	return {"side": side, "chance": penetration_chance(damage, scale, sw), "sidewall": sw}
+
+
 # The cells a hit of `points` depth damages along a path (C6.24-25). Crossing the core armor belt,
 # in or out, costs core_armor points. can_take returns false for systems already used up, which are
 # skipped without spending damage (C6.413). Damage that runs off the path is lost.
@@ -470,6 +493,7 @@ static func _si_hit(ship: Dictionary, rng: RandomNumberGenerator, result: Dictio
 		ship["destroyed"] = true
 		result["destroyed"] = true
 		result["exploded"] = true
+		ship["exploded"] = true
 
 
 # ---------- simple house model (ships without book data, and the headless tests) ----------

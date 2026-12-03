@@ -138,6 +138,12 @@ func _test_penetration_depth() -> void:
 	_check(DamageResolverType.penetration_depth(4, 3, -4, 2) == -1, "a low roll on a fresh destroyer sidewall is deflected")
 	_check(DamageResolverType.penetration_depth(4, 3, -4, 4) == 1, "a roll of 4 just penetrates")
 	_check(DamageResolverType.penetration_depth(10, 3, 1, 0) == 8, "a 10-point beam on a +1 end reaches 8 deep")
+	# Rolls of 4-9 come up 42 times in 100, so a size-4 missile gets through a fresh -4 sidewall 42% of the time.
+	_check(is_equal_approx(DamageResolverType.penetration_chance(4, 3, -4), 0.42), "a size-4 missile penetrates a fresh destroyer sidewall 42% of the time")
+	_check(is_equal_approx(DamageResolverType.penetration_chance(30, 3, -4), 1.0), "a heavy hit always penetrates")
+	var ship: Dictionary = _book_ship()
+	var ahead: Dictionary = DamageResolverType.expected_penetration(ship, 4, Vector2(10.0, 0.0))
+	_check(str(ahead["side"]) == "forward" and int(ahead["sidewall"]) == 1, "the planning estimate uses the end armor for a shot from ahead")
 
 
 func _test_sidewall_values() -> void:
