@@ -1,4 +1,14 @@
-res://scripts/playtest.gd
 res://scripts/damage_resolver.gd
-res://scripts/replay/cycle_event_log.gd
+res://scripts/hit_location_grid.gd
+res://scripts/playtest.gd
+res://scripts/ship_damage_state.gd
 res://scripts/combat/missile_controller.gd
+res://scripts/replay/cycle_event_log.gd
+res://scripts/sensors/contact_manager.gd
+res://scripts/tests/headless_tests.gd
+res://scripts/ui/tube_status.gd
+res://scripts/ui/meter.gd
+res://scripts/ui/ship_card.gd
+res://scripts/ui/tube_grid.gd
+res://scripts/ui/salvo_card.gd
+res://scripts/combat/ship_motion.gd

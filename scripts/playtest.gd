@@ -4,6 +4,11 @@ const HitLocationGridType = preload("res://scripts/hit_location_grid.gd")
 const DamageResolverType = preload("res://scripts/damage_resolver.gd")
 const CycleEventLogType = preload("res://scripts/replay/cycle_event_log.gd")
 const MissileControllerType = preload("res://scripts/combat/missile_controller.gd")
+const TubeStatusType = preload("res://scripts/ui/tube_status.gd")
+const ShipMotionType = preload("res://scripts/combat/ship_motion.gd")
+const ControlGroupsType = preload("res://scripts/combat/control_groups.gd")
+const ShipCardType = preload("res://scripts/ui/ship_card.gd")
+const SalvoCardType = preload("res://scripts/ui/salvo_card.gd")
 const ContactManagerType = preload("res://scripts/sensors/contact_manager.gd")
 
 var damage_rng := RandomNumberGenerator.new()
@@ -50,6 +55,8 @@ const PD_COOLDOWN := 2.0       # HOUSE: seconds before a PD box can fire again
 const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
+const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
+const BUILD_LABEL := "22.1"
 const QUEUE_EPSILON := 0.001 # Floating-point tolerance for scheduled orders
 
 var ecm_rows: Array = []
@@ -65,13 +72,20 @@ var game_time := 0.0
 var ai_cooldown := 0.0
 var ai_fire_plan: Array[Dictionary] = []
 var banner := ""
+var _plain_regex: RegEx = null
 var last_player_screen := Vector2.ZERO
 var zoom := 1.0
 var estimate_label: Label
 var cms: Array = []
 var next_id := 1
 var next_order_id := 1
-var launch_group: Array[String] = []
+var launch_group: Array[String] = []      # the working selection: throttle, synchronized launch, and map links follow it
+var control_groups: Dictionary = {}       # group number -> ship keys, kept for the whole battle
+var group_chips: Array[Button] = []
+var box_pending := false                  # left button is down on empty ground
+var box_active := false                   # the press has moved far enough to be a box
+var box_start := Vector2.ZERO
+var box_end := Vector2.ZERO
 var sync_launch_enabled := true
 var status_refresh_accum := 0.0
 var ai_target_id := ""
@@ -81,6 +95,9 @@ var beam_effects: Array = []
 var ecm_effects: Array = []
 var pd_effects: Array = []
 var selected_id := -1
+# Which selection the info panel follows: the most recent click, "ship" or "salvo".
+# selected_id still drives countermissile targeting, so ship clicks do not clear it.
+var selection_focus := "ship"
 var last_px := 1.0
 var last_mid_world := Vector2.ZERO
 var last_mid_screen := Vector2.ZERO
@@ -95,6 +112,8 @@ var late_btn: Button
 var cm_spin: SpinBox
 var cm_btn: Button
 var selected_label: Label
+var ship_card: Control
+var salvo_card: Control
 var info_panel: RichTextLabel
 var time_slider: HSlider
 var time_label: Label
@@ -126,8 +145,11 @@ var replay_reset_camera_btn: Button
 
 var status_label: Label
 var thrust_slider: HSlider
+var throttle_label: Label
 var launch_spin: SpinBox
 var launch_btn: Button
+var advanced_row: HBoxContainer
+var advanced_panel: PanelContainer
 var commit_btn: Button
 var log_box: RichTextLabel
 
@@ -203,7 +225,7 @@ func _export_replay_debug(replay_record) -> void:
 	if replay_record == null:
 		return
 	var payload := {
-		"build": "17.2",
+		"build": BUILD_LABEL,
 		"cycle_number": replay_record.cycle_number,
 		"duration": replay_record.duration,
 		"start_game_time": replay_record.start_game_time,
@@ -268,6 +290,7 @@ func _new_game() -> void:
 	selected_id = -1
 	next_order_id = 1
 	launch_group = []
+	control_groups = {}
 	sync_launch_enabled = true
 	status_refresh_accum = 0.0
 	event_sample_accum = 0.0
@@ -310,7 +333,64 @@ func _new_game() -> void:
 
 # ---------- setup ----------
 
+# Dark track with a visible extent, and a lit fill up to the grabber.
+func _style_slider(slider: HSlider) -> void:
+	var track := StyleBoxFlat.new()
+	track.bg_color = Color(0.1, 0.15, 0.21)
+	track.border_color = Color(0.3, 0.42, 0.52)
+	track.set_border_width_all(1)
+	track.set_corner_radius_all(2)
+	track.content_margin_top = 5.0
+	track.content_margin_bottom = 5.0
+	var fill := StyleBoxFlat.new()
+	fill.bg_color = Color(0.35, 0.9, 1.0, 0.5)
+	fill.set_corner_radius_all(2)
+	fill.content_margin_top = 5.0
+	fill.content_margin_bottom = 5.0
+	slider.add_theme_stylebox_override("slider", track)
+	slider.add_theme_stylebox_override("grabber_area", fill)
+	slider.add_theme_stylebox_override("grabber_area_highlight", fill)
+
+
+# Wraps one command row in a tinted, bordered panel so each section reads as its own unit.
+func _section_panel(content: Control, tint: Color) -> PanelContainer:
+	var box := PanelContainer.new()
+	var style := StyleBoxFlat.new()
+	style.bg_color = tint
+	style.border_color = Color(0.2, 0.34, 0.45, 0.8)
+	style.set_border_width_all(1)
+	style.set_corner_radius_all(3)
+	style.content_margin_left = 8.0
+	style.content_margin_right = 8.0
+	style.content_margin_top = 4.0
+	style.content_margin_bottom = 4.0
+	box.add_theme_stylebox_override("panel", style)
+	box.add_child(content)
+	return box
+
+
 func _build_ui() -> void:
+	# Command bar backdrop with a cyan rule along its top edge.
+	var backdrop := ColorRect.new()
+	backdrop.color = Color(0.04, 0.06, 0.09, 0.94)
+	backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	backdrop.anchor_left = 0.0
+	backdrop.anchor_right = 1.0
+	backdrop.anchor_top = 1.0
+	backdrop.anchor_bottom = 1.0
+	backdrop.offset_top = -PANEL_H
+	backdrop.offset_bottom = 0.0
+	add_child(backdrop)
+	var rule := ColorRect.new()
+	rule.color = Color(0.35, 0.9, 1.0, 0.6)
+	rule.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	rule.anchor_left = 0.0
+	rule.anchor_right = 1.0
+	rule.anchor_top = 1.0
+	rule.anchor_bottom = 1.0
+	rule.offset_top = -PANEL_H
+	rule.offset_bottom = -PANEL_H + 2.0
+	add_child(rule)
 	var panel := VBoxContainer.new()
 	panel.anchor_left = 0.0
 	panel.anchor_right = 1.0
@@ -327,22 +407,26 @@ func _build_ui() -> void:
 	panel.add_child(estimate_label)
 
 	var row := HBoxContainer.new()
-	panel.add_child(row)
+	panel.add_child(_section_panel(row, Color(0.07, 0.11, 0.16, 0.92)))
+	# Options drawer: hidden until the Options button is pressed.
+	advanced_row = HBoxContainer.new()
+	advanced_panel = _section_panel(advanced_row, Color(0.1, 0.15, 0.22, 0.96))
+	advanced_panel.visible = false
+	panel.add_child(advanced_panel)
 
 	var t_label := Label.new()
-	t_label.text = "Thrust:"
-	row.add_child(t_label)
+	t_label.text = "Throttle:"
 
 	thrust_slider = HSlider.new()
 	thrust_slider.min_value = 0
 	thrust_slider.max_value = 100
-	thrust_slider.step = 10
+	thrust_slider.step = 1
 	thrust_slider.custom_minimum_size = Vector2(180, 0)
+	_style_slider(thrust_slider)
 	thrust_slider.value_changed.connect(_on_thrust_changed)
-	row.add_child(thrust_slider)
 
 	var l_label := Label.new()
-	l_label.text = "   Launchers:"
+	l_label.text = "   Salvo size:"
 	row.add_child(l_label)
 
 	launch_spin = SpinBox.new()
@@ -354,23 +438,23 @@ func _build_ui() -> void:
 
 	probe_check = CheckBox.new()
 	probe_check.text = "Probe"
-	row.add_child(probe_check)
+	advanced_row.add_child(probe_check)
 
 	ballistic_check = CheckBox.new()
 	ballistic_check.text = "Ballistic coast"
 	ballistic_check.tooltip_text = "Launch inert. The salvo inherits the ship's velocity and activates later."
-	row.add_child(ballistic_check)
+	advanced_row.add_child(ballistic_check)
 
 	var activation_label := Label.new()
 	activation_label.text = "Activate after:"
-	row.add_child(activation_label)
+	advanced_row.add_child(activation_label)
 	activation_spin = SpinBox.new()
 	activation_spin.min_value = 0.5
 	activation_spin.max_value = 60.0
 	activation_spin.step = 0.5
 	activation_spin.value = 10.0
 	activation_spin.suffix = " s"
-	row.add_child(activation_spin)
+	advanced_row.add_child(activation_spin)
 
 	sync_mode_option = OptionButton.new()
 	sync_mode_option.add_item("SYNC LAUNCH")
@@ -380,7 +464,7 @@ func _build_ui() -> void:
 	row.add_child(sync_mode_option)
 	var impact_label := Label.new()
 	impact_label.text = "Impact after:"
-	row.add_child(impact_label)
+	advanced_row.add_child(impact_label)
 	impact_delay_spin = SpinBox.new()
 	impact_delay_spin.min_value = 5.0
 	impact_delay_spin.max_value = 90.0
@@ -388,17 +472,29 @@ func _build_ui() -> void:
 	impact_delay_spin.value = 20.0
 	impact_delay_spin.suffix = " s"
 	impact_delay_spin.value_changed.connect(func(_value: float) -> void: _update_status())
-	row.add_child(impact_delay_spin)
+	advanced_row.add_child(impact_delay_spin)
 
 	launch_btn = Button.new()
 	launch_btn.text = "Queue salvo"
 	launch_btn.pressed.connect(_on_launch)
 	row.add_child(launch_btn)
 
+	var options_btn := Button.new()
+	options_btn.text = "Options  +"
+	options_btn.toggle_mode = true
+	options_btn.tooltip_text = "Probe, ballistic coast, activation and impact timing."
+	options_btn.toggled.connect(func(on: bool) -> void:
+		advanced_panel.visible = on
+		options_btn.text = "Options  -" if on else "Options  +"
+	)
+	row.add_child(VSeparator.new())
+	row.add_child(options_btn)
+
 	resume_btn = Button.new()
 	resume_btn.text = "Resume"
 	resume_btn.disabled = true
 	resume_btn.pressed.connect(_on_resume)
+	row.add_child(VSeparator.new())
 	row.add_child(resume_btn)
 
 	commit_btn = Button.new()
@@ -412,8 +508,26 @@ func _build_ui() -> void:
 	row.add_child(new_btn)
 
 	var row3 := HBoxContainer.new()
-	panel.add_child(row3)
+	var groups_row := HBoxContainer.new()
+	var groups_label := Label.new()
+	groups_label.text = "Groups:"
+	groups_label.tooltip_text = "Ctrl/Cmd+N assigns the selection. N recalls it. Alt+N or right-click a chip clears it."
+	groups_row.add_child(groups_label)
+	for n in range(1, 10):
+		var chip := Button.new()
+		chip.text = str(n)
+		chip.custom_minimum_size = Vector2(58, 0)
+		chip.pressed.connect(_recall_group.bind(n))
+		chip.gui_input.connect(_on_chip_input.bind(n))
+		groups_row.add_child(chip)
+		group_chips.append(chip)
+	panel.add_child(_section_panel(groups_row, Color(0.06, 0.1, 0.1, 0.92)))
+	panel.add_child(_section_panel(row3, Color(0.05, 0.08, 0.12, 0.92)))
 
+	row3.add_child(t_label)
+	row3.add_child(thrust_slider)
+	throttle_label = Label.new()
+	row3.add_child(throttle_label)
 	var tl := Label.new()
 	tl.text = "Time in turn:"
 	row3.add_child(tl)
@@ -424,6 +538,7 @@ func _build_ui() -> void:
 	time_slider.step = 0.5
 	time_slider.value = 5.0
 	time_slider.custom_minimum_size = Vector2(260, 0)
+	_style_slider(time_slider)
 	time_slider.value_changed.connect(_on_time_changed)
 	row3.add_child(time_slider)
 	early_btn = Button.new()
@@ -458,11 +573,29 @@ func _build_ui() -> void:
 	info_panel.offset_bottom = 470.0
 	info_panel.visible = false
 	add_child(info_panel)
+	ship_card = ShipCardType.new()
+	ship_card.anchor_left = 1.0
+	ship_card.anchor_right = 1.0
+	ship_card.offset_left = -350.0
+	ship_card.offset_right = -10.0
+	ship_card.offset_top = 10.0
+	ship_card.offset_bottom = 480.0
+	ship_card.visible = false
+	add_child(ship_card)
+	salvo_card = SalvoCardType.new()
+	salvo_card.anchor_left = 1.0
+	salvo_card.anchor_right = 1.0
+	salvo_card.offset_left = -350.0
+	salvo_card.offset_right = -10.0
+	salvo_card.offset_top = 10.0
+	salvo_card.offset_bottom = 480.0
+	salvo_card.visible = false
+	add_child(salvo_card)
 
 
 
 	var row2 := HBoxContainer.new()
-	panel.add_child(row2)
+	panel.add_child(_section_panel(row2, Color(0.12, 0.09, 0.05, 0.92)))
 	var cm_header := Label.new()
 	cm_header.text = "COUNTER-MISSILE DEFENSE  |"
 	row2.add_child(cm_header)
@@ -491,7 +624,7 @@ func _build_ui() -> void:
 	row2.add_child(cm_btn)
 
 	var replay_row := HBoxContainer.new()
-	panel.add_child(replay_row)
+	panel.add_child(_section_panel(replay_row, Color(0.05, 0.07, 0.06, 0.92)))
 	replay_review_btn = Button.new()
 	replay_review_btn.text = "Review battle cycle"
 	replay_review_btn.disabled = true
@@ -527,6 +660,7 @@ func _build_ui() -> void:
 	replay_slider.max_value = CYCLE_SECONDS
 	replay_slider.step = 0.05
 	replay_slider.custom_minimum_size = Vector2(260, 0)
+	_style_slider(replay_slider)
 	replay_slider.value_changed.connect(_on_replay_slider_changed)
 	replay_row.add_child(replay_slider)
 	replay_label = Label.new()
@@ -741,6 +875,7 @@ func _make_ship(path: String, pos: Vector2, facing: float) -> Dictionary:
 		"id": ship_id,
 		"intel": 0,
 		"cm_magazine": cm_count,
+		"cm_magazine_max": cm_count,
 		"name": data.get("name", path.get_file()),
 		"data": data,
 		"hull": int(data.get("hull_boxes", 100)),
@@ -923,8 +1058,37 @@ func _replay_ship(snapshot: Dictionary, ship_id: String) -> Dictionary:
 # ---------- player input ----------
 
 func _on_thrust_changed(v: float) -> void:
-	if state == "plan":
-		_active_friendly()["plan_thrust"] = v / 100.0
+	if state != "plan":
+		return
+	var cap := _group_slowest()
+	for ship in _move_group():
+		# Everyone in the group gets the same target speed. It never exceeds the slowest ship's maximum.
+		ship["plan_thrust"] = (v / 100.0) * cap / maxf(0.001, float(ship["max_speed"]))
+
+
+# Ships that share the throttle: the ctrl/cmd-linked group when the selected ship is part of it, otherwise just the active ship.
+func _move_group() -> Array:
+	var ships: Array = []
+	if selected_ship in launch_group and launch_group.size() > 1:
+		for key in launch_group:
+			ships.append(apollo if key == "apollo" else player)
+	else:
+		ships.append(_active_friendly())
+	return ships
+
+
+func _group_slowest() -> float:
+	var slowest := INF
+	for ship in _move_group():
+		slowest = minf(slowest, float(ship["max_speed"]))
+	return slowest
+
+
+func _throttle_readout() -> String:
+	var active := _active_friendly()
+	var speed := float(active["plan_thrust"]) * float(active["max_speed"])
+	var group_note := "   group cap %.1f" % _group_slowest() if _move_group().size() > 1 else ""
+	return "%d%%  %.1f hex/s%s" % [int(round(thrust_slider.value)), speed, group_note]
 
 
 func _launch_group_ships() -> Array:
@@ -1040,30 +1204,47 @@ func _try_select_ship(mouse: Vector2, toggle_group: bool = false) -> bool:
 		"apollo": last_mid_screen + (apollo["pos"] - last_mid_world) * last_px,
 		"ai": last_mid_screen + (ai["pos"] - last_mid_world) * last_px,
 	}
-	for key in ["player", "apollo", "ai"]:
-		var ship: Dictionary = player if key == "player" else (apollo if key == "apollo" else ai)
-		if key == "ai" and not contact_manager.is_currently_detected("friendly", str(ai["id"])):
+	# Nearest ship inside the click radius wins, so overlapping icons resolve to the one under the cursor.
+	var key := ""
+	var best := SHIP_CLICK_RADIUS
+	for candidate in ["player", "apollo", "ai"]:
+		var candidate_ship: Dictionary = player if candidate == "player" else (apollo if candidate == "apollo" else ai)
+		if candidate == "ai" and not contact_manager.is_currently_detected("friendly", str(ai["id"])):
 			continue
-		if ship["alive"] and mouse.distance_to(screens[key]) < 22.0:
-			if toggle_group and key in ["player", "apollo"]:
-				if key in launch_group:
-					launch_group.erase(key)
-					_log("%s removed from synchronized launch group." % ship["name"])
-				else:
-					launch_group.append(key)
-					_log("%s added to synchronized launch group." % ship["name"])
-				_update_status()
-				queue_redraw()
-				return true
-			selected_ship = key
-			if key != "ai":
-				thrust_slider.value = float(ship["plan_thrust"]) * 100.0
-				launch_spin.max_value = maxi(1, int(ship["total_launchers"]) - int(ship["launchers_lost"]))
-				launch_spin.value = minf(float(launch_spin.value), float(launch_spin.max_value))
-			_update_status()
-			queue_redraw()
-			return true
-	return false
+		if not bool(candidate_ship["alive"]):
+			continue
+		var d: float = mouse.distance_to(screens[candidate])
+		if d < best:
+			best = d
+			key = candidate
+	if key == "":
+		return false
+	var ship: Dictionary = player if key == "player" else (apollo if key == "apollo" else ai)
+	if toggle_group and key in ["player", "apollo"]:
+		# The ship you selected first joins the group, so the group always includes its anchor ship.
+		if launch_group.is_empty() and selected_ship in ["player", "apollo"] and selected_ship != key:
+			launch_group.append(selected_ship)
+		if key in launch_group:
+			launch_group.erase(key)
+			_log("%s removed from synchronized launch group." % ship["name"])
+		else:
+			launch_group.append(key)
+			_log("%s added to synchronized launch group." % ship["name"])
+		_on_thrust_changed(thrust_slider.value)
+		_update_status()
+		queue_redraw()
+		return true
+	selected_ship = key
+	selection_focus = "ship"
+	if key != "ai":
+		launch_group = [key]
+	if key != "ai":
+		thrust_slider.set_value_no_signal(clampf(float(ship["plan_thrust"]) * float(ship["max_speed"]) / maxf(0.001, _group_slowest()) * 100.0, 0.0, 100.0))
+		launch_spin.max_value = maxi(1, int(ship["total_launchers"]) - int(ship["launchers_lost"]))
+		launch_spin.value = minf(float(launch_spin.value), float(launch_spin.max_value))
+	_update_status()
+	queue_redraw()
+	return true
 
 
 func _select_next() -> void:
@@ -1080,6 +1261,7 @@ func _select_next() -> void:
 		if incoming[i]["id"] == selected_id:
 			idx = (i + 1) % incoming.size()
 	selected_id = incoming[idx]["id"]
+	selection_focus = "salvo"
 	_log("Selected detected incoming salvo #%d." % selected_id)
 	_update_status()
 	queue_redraw()
@@ -1176,7 +1358,7 @@ func _queue_add(item: Dictionary) -> void:
 		var queued_ship := apollo if str(item.get("shooter", "player")) == "apollo" else player
 		owner_note = " for %s" % queued_ship["name"]
 		reservation_note = " [%d tubes reserved]" % item.get("launcher_ids", []).size()
-	_log("Order #%d: queued %s%s at %.1f s%s." % [int(item["order_id"]), what, owner_note, float(item["t"]), reservation_note])
+	_log("Order #%d: queued %s%s at %.1f s (%s)%s." % [int(item["order_id"]), what, owner_note, float(item["t"]), MissileControllerType.timing_band(float(item["t"]), CYCLE_SECONDS), reservation_note])
 	_update_status()
 	queue_redraw()
 
@@ -1203,7 +1385,8 @@ func _on_launch_cm() -> void:
 		_log("Select an incoming salvo first (click its dot, or use Select next).")
 		return
 	if not _detected(salvo):
-		_log("Salvo #%d is not detected yet (sensor range %d)." % [salvo["id"], int(SENSOR_RANGE)])
+		var detect_range := SENSOR_RANGE if bool(salvo.get("powered", true)) else PASSIVE_BALLISTIC_MISSILE_RANGE
+		_log("Salvo #%d is not detected yet (detection range %d)." % [salvo["id"], int(detect_range)])
 		return
 	if state == "exec" or state == "pause":
 		# Reactive: the countermissiles go out now, while the turn is running or paused.
@@ -1245,6 +1428,13 @@ func _on_commit() -> void:
 
 func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion:
+		if box_pending and (event.button_mask & MOUSE_BUTTON_MASK_LEFT) != 0:
+			box_end = event.position
+			if box_start.distance_to(box_end) > 6.0:
+				box_active = true
+			queue_redraw()
+			accept_event()
+			return
 		if replay_mode and (event.button_mask & (MOUSE_BUTTON_MASK_LEFT | MOUSE_BUTTON_MASK_MIDDLE)) != 0:
 			replay_pan += event.relative
 			replay_dragging = true
@@ -1264,6 +1454,14 @@ func _gui_input(event: InputEvent) -> void:
 			replay_dragging = event.pressed
 			accept_event()
 		return
+	if not event.pressed and event.button_index == MOUSE_BUTTON_LEFT and box_pending:
+		box_pending = false
+		if box_active:
+			box_active = false
+			_box_select(event.shift_pressed)
+			queue_redraw()
+			accept_event()
+		return
 	if not event.pressed or event.button_index != MOUSE_BUTTON_LEFT:
 		return
 	# Cross-platform additive selection: Command on macOS, Control elsewhere,
@@ -1277,6 +1475,11 @@ func _gui_input(event: InputEvent) -> void:
 		return
 	if state == "plan" and player["alive"] and selected_ship in ["player", "apollo"] and _wheel_click(event.position):
 		accept_event()
+		return
+	if state == "plan" and event.position.y < size.y - PANEL_H:
+		box_pending = true
+		box_start = event.position
+		box_end = event.position
 
 
 func _try_select_missile(mouse: Vector2) -> bool:
@@ -1286,6 +1489,7 @@ func _try_select_missile(mouse: Vector2) -> bool:
 		var ms: Vector2 = last_mid_screen + (m["pos"] - last_mid_world) * last_px
 		if ms.distance_to(mouse) < 20.0:
 			selected_id = m["id"]
+			selection_focus = "salvo"
 			var det := " (detected)" if _detected(m) else ""
 			_log("Selected salvo #%d: %d missiles%s." % [m["id"], m["n"], det])
 			_update_status()
@@ -1309,10 +1513,122 @@ func _wheel_click(mouse: Vector2) -> bool:
 
 # ---------- simulation ----------
 
+func _alive_map() -> Dictionary:
+	return {"player": bool(player["alive"]), "apollo": bool(apollo["alive"])}
+
+
+func _group_names(keys: Array) -> String:
+	var names := PackedStringArray()
+	for key in keys:
+		var ship: Dictionary = player if str(key) == "player" else apollo
+		names.append(str(ship["name"]))
+	return ", ".join(names)
+
+
+func _assign_group(number: int) -> void:
+	if state != "plan":
+		return
+	var keys: Array[String] = ControlGroupsType.living_members(launch_group, _alive_map())
+	if keys.is_empty():
+		_log("Control group %d not set: select friendly ships first." % number)
+		return
+	control_groups[number] = keys
+	_log("Control group %d set: %s." % [number, _group_names(keys)])
+	_update_status()
+	queue_redraw()
+
+
+func _recall_group(number: int) -> void:
+	if state != "plan":
+		return
+	if not control_groups.has(number):
+		_log("Control group %d is empty." % number)
+		return
+	var keys: Array[String] = ControlGroupsType.living_members(control_groups[number], _alive_map())
+	if keys.is_empty():
+		_log("Control group %d has no surviving ships." % number)
+		return
+	launch_group = keys
+	selected_ship = keys[0]
+	selection_focus = "ship"
+	thrust_slider.set_value_no_signal(clampf(float(_active_friendly()["plan_thrust"]) * float(_active_friendly()["max_speed"]) / maxf(0.001, _group_slowest()) * 100.0, 0.0, 100.0))
+	_on_thrust_changed(thrust_slider.value)
+	_log("Control group %d selected: %s." % [number, _group_names(keys)])
+	_update_status()
+	queue_redraw()
+
+
+func _clear_group(number: int) -> void:
+	if control_groups.erase(number):
+		_log("Control group %d cleared." % number)
+	_update_status()
+
+
+func _on_chip_input(event: InputEvent, number: int) -> void:
+	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_RIGHT:
+		_clear_group(number)
+		accept_event()
+
+
+func _refresh_group_chips() -> void:
+	for i in range(group_chips.size()):
+		var number := i + 1
+		var chip: Button = group_chips[i]
+		if control_groups.has(number):
+			var total := (control_groups[number] as Array).size()
+			var living := ControlGroupsType.living_members(control_groups[number], _alive_map()).size()
+			chip.text = "%d  (%d)" % [number, living] if living == total else "%d  (%d/%d)" % [number, living, total]
+			chip.modulate = Color(1.0, 1.0, 1.0)
+		else:
+			chip.text = str(number)
+			chip.modulate = Color(0.55, 0.6, 0.66)
+
+
+# Box select: friendly ships whose icons fall inside the box become the working selection.
+func _box_select(additive: bool) -> void:
+	var rect := Rect2(box_start, box_end - box_start).abs()
+	var found: Array[String] = []
+	for key in ["player", "apollo"]:
+		var ship: Dictionary = player if key == "player" else apollo
+		if not bool(ship["alive"]):
+			continue
+		var sc: Vector2 = last_mid_screen + (ship["pos"] - last_mid_world) * last_px
+		if rect.has_point(sc):
+			found.append(key)
+	if found.is_empty():
+		if not additive:
+			launch_group = []
+		_log("Box selection found no friendly ships.")
+		return
+	var merged: Array[String] = []
+	if additive:
+		for key in launch_group:
+			merged.append(key)
+	for key in found:
+		if not merged.has(key):
+			merged.append(key)
+	launch_group = merged
+	selected_ship = found[0]
+	selection_focus = "ship"
+	thrust_slider.set_value_no_signal(clampf(float(_active_friendly()["plan_thrust"]) * float(_active_friendly()["max_speed"]) / maxf(0.001, _group_slowest()) * 100.0, 0.0, 100.0))
+	_on_thrust_changed(thrust_slider.value)
+	_log("Box selected: %s." % _group_names(merged))
+	_update_status()
+
+
 func _input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_F:
 		cam_follow = true
 		queue_redraw()
+	if event is InputEventKey and event.pressed and not event.echo and ControlGroupsType.digit_for_keycode(event.keycode) > 0:
+		var number: int = ControlGroupsType.digit_for_keycode(event.keycode)
+		if event.ctrl_pressed or event.meta_pressed:
+			_assign_group(number)
+		elif event.alt_pressed:
+			_clear_group(number)
+		else:
+			_recall_group(number)
+		get_viewport().set_input_as_handled()
 
 
 func _process(delta: float) -> void:
@@ -1357,7 +1673,6 @@ func _process(delta: float) -> void:
 		var dt := minf(SIM_STEP, remaining)
 		_step(dt)
 		remaining -= dt
-	_update_status()
 	queue_redraw()
 
 
@@ -1484,10 +1799,10 @@ func _step_ship(s: Dictionary, dt: float) -> void:
 	var diff: float = wrapf(s["plan_facing"] - s["facing"], -PI, PI)
 	var step_turn: float = turn_rate * dt
 	s["facing"] = wrapf(s["facing"] + clampf(diff, -step_turn, step_turn), -PI, PI)
-	# Thrust acts along the facing. Reversing means turning around first.
+	# Throttle sets a target speed (plan_thrust x max_speed) along the facing. Acceleration limits how fast it is reached.
 	var drive_fraction := _remaining_impeller_fraction(s)
-	var accel: Vector2 = Vector2.from_angle(s["facing"]) * (s["max_accel"] * drive_fraction * s["plan_thrust"])
-	s["vel"] += accel * dt
+	var target_speed: float = float(s["plan_thrust"]) * float(s["max_speed"])
+	s["vel"] = ShipMotionType.next_velocity(s["vel"], float(s["facing"]), target_speed, float(s["max_accel"]) * drive_fraction * dt)
 	s["pos"] += s["vel"] * dt
 
 
@@ -1507,6 +1822,15 @@ func _step_missiles(dt: float) -> void:
 				m["vel"] = Vector2(m.get("drift_velocity", Vector2.ZERO)) + activation_dir * MISSILE_SPEED
 				_record_event("missile_activation", {"salvo_id": int(m["id"]), "target_id": str(target["id"]), "scheduled_time": float(m["activation_time"]), "actual_time": game_time})
 				_log("Salvo #%d activates at mission %.2f s (scheduled %.2f) and acquires %s." % [int(m["id"]), game_time, float(m["activation_time"]), target["name"]])
+			if bool(m.get("drive_exhausted", false)):
+				# Ballistic drift can still reach the target; it impacts like any other salvo.
+				var drift_dist: float = m["pos"].distance_to(target["pos"])
+				if drift_dist < 0.6:
+					_resolve_salvo(m)
+					continue
+				if drift_dist > 2.0 * START_RANGE:
+					# Drifted clear of the engagement: drop it so it is no longer simulated.
+					continue
 			keep.append(m)
 			continue
 		var dist: float = m["pos"].distance_to(target["pos"])
@@ -1636,10 +1960,12 @@ func _step_cms(dt: float) -> void:
 			# The array's probable kills are looked up on the active defense table (C5.13).
 			var kills := _active_kills(int(salvo["n"]), float(cm["probable"]), int(salvo["mql"]) + randi_range(1, 10))
 			salvo["n"] = int(salvo["n"]) - kills
+			_record_event("countermissile_resolve", {"salvo_id": int(salvo["id"]), "owner": str(cm["owner"]), "kills": kills, "remaining": int(salvo["n"])})
 			_log("Countermissiles (%s) destroy %d missiles of salvo #%d; %d remain." % [
 				cm["owner"], kills, salvo["id"], salvo["n"]])
 			if int(salvo["n"]) <= 0:
 				salvo["dead"] = true
+				_record_event("salvo_destroyed", {"salvo_id": int(salvo["id"]), "stage": "countermissile"})
 				_log("Salvo #%d is destroyed before impact." % salvo["id"])
 			continue
 		cm["vel"] = (salvo["pos"] - cm["pos"]).normalized() * CM_SPEED
@@ -1654,6 +1980,14 @@ func _ai_respond() -> void:
 		if m["dead"] or not (m["owner"] in [player["name"], apollo["name"]]) or m["ai_responded"]:
 			continue
 		if m["pos"].distance_to(ai["pos"]) <= 40.0:
+			# Wait silently while the launchers cool down. The salvo stays eligible and is answered once they are ready.
+			if float(ai.get("cm_ready_at", 0.0)) > game_time:
+				continue
+			if int(ai["cm_magazine"]) < _cm_cost(AI_CM_SHARE):
+				if not bool(m.get("ai_cm_short_logged", false)):
+					m["ai_cm_short_logged"] = true
+					_log("Chanson has too few countermissiles for a %d%% array against salvo #%d." % [AI_CM_SHARE, m["id"]])
+				continue
 			if _launch_cm(ai, m, AI_CM_SHARE):
 				m["ai_responded"] = true
 
@@ -1722,7 +2056,15 @@ func _run_ai_fire_plan() -> void:
 			if alternatives.is_empty():
 				continue
 			target = alternatives[0]
-		_launch(ai, target, int(order["n"]), false, [], bool(order.get("ballistic", false)), float(order.get("activation_delay", 0.0)))
+		var ballistic := bool(order.get("ballistic", false))
+		var activation_delay := float(order.get("activation_delay", 0.0))
+		# The ballistic choice was made at cycle start. Re-check the range now that the salvo is fired.
+		var range_now := int(round(ai["pos"].distance_to(target["pos"])))
+		if ballistic and float(range_now) <= AI_BALLISTIC_MIN_RANGE:
+			ballistic = false
+			activation_delay = 0.0
+			_log("Chanson re-checks its salvo at range %d: too close for ballistic, launching powered." % range_now)
+		_launch(ai, target, int(order["n"]), false, [], ballistic, activation_delay)
 
 
 # ---------- combat ----------
@@ -1811,6 +2153,7 @@ func _launch(shooter: Dictionary, target: Dictionary, n_req: int, probe: bool = 
 		"activation_time": game_time + maxf(0.0, activation_delay),
 		"ballistic": ballistic,
 		"n": n,
+		"n_initial": n,
 		"mql": mql,
 		"size": missile_size,
 		"powered_seconds_max": powered_endurance,
@@ -1829,6 +2172,7 @@ func _launch(shooter: Dictionary, target: Dictionary, n_req: int, probe: bool = 
 	if shooter["name"] == ai["name"] and state == "exec":
 		state = "pause"
 		selected_id = salvo["id"]
+		selection_focus = "salvo"
 		selected_ship = "apollo" if target == apollo else "player"
 		_log("[color=yellow]Enemy launches %d missiles (#%d) at range %d. Turn paused: launch countermissiles if you want, then press Resume.[/color]" % [n, salvo["id"], r])
 	var tag := " (probe)" if probe else ""
@@ -2026,16 +2370,18 @@ func _fire_point_defense(ship: Dictionary, missiles_n: int, mql: int) -> Diction
 	if ready_boxes.is_empty():
 		_log("%s point defense is cooling down; no PD boxes can engage." % ship["name"])
 		return {"kills": 0, "boxes": 0, "power": 0.0}
+	# One box per incoming missile, so spare boxes stay ready for the next salvo (HOUSE).
+	var committed: Array = ready_boxes.slice(0, mini(missiles_n, ready_boxes.size()))
 	var power := 0.0
-	for box in ready_boxes:
+	for box in committed:
 		power += float(box["power"])
 		box["ready_at"] = game_time + PD_COOLDOWN
 	var kills := _active_kills(missiles_n, power, mql + randi_range(1, 10))
-	pd_effects.append({"ship": ship, "age": 0.0, "duration": 0.55, "shots": mini(12, ready_boxes.size())})
-	_record_event("point_defense_fire", {"ship_id": str(ship["id"]), "boxes": ready_boxes.size(), "power": power, "kills": kills})
+	pd_effects.append({"ship": ship, "age": 0.0, "duration": 0.55, "shots": committed.size()})
+	_record_event("point_defense_fire", {"ship_id": str(ship["id"]), "boxes": committed.size(), "power": power, "kills": kills})
 	_log("%s point defense fires %d/%d ready boxes (power %.2f); %d missiles destroyed. Cooldown %.1f s." % [
-		ship["name"], ready_boxes.size(), _effective_pd_boxes(ship).size(), power, kills, PD_COOLDOWN])
-	return {"kills": kills, "boxes": ready_boxes.size(), "power": power}
+		ship["name"], committed.size(), _effective_pd_boxes(ship).size(), power, kills, PD_COOLDOWN])
+	return {"kills": kills, "boxes": committed.size(), "power": power}
 
 
 func _ecm_of(ship: Dictionary) -> int:
@@ -2131,11 +2477,7 @@ func _info_text(sh: Dictionary) -> String:
 		lines.append("[b]Queued launch orders[/b]")
 		for order in queued_orders:
 			lines.append("#%d  T+%.1f s  %d missiles  %d tubes  target Chanson%s" % [int(order["order_id"]), float(order["t"]), int(order["n"]), order.get("launcher_ids", []).size(), ("  PROBE" if bool(order.get("probe", false)) else "") + ("  BALLISTIC %.1fs" % float(order.get("activation_delay", 0.0)) if bool(order.get("ballistic", false)) else "") + ("  IMPACT T+%.1f" % float(order.get("desired_impact_delay", 0.0)) if str(order.get("sync_mode", "launch")) == "impact" else "")])
-	var tube_parts := PackedStringArray()
-	for launcher in _effective_launcher_boxes(sh):
-		var remaining := maxf(0.0, float(launcher["ready_at"]) - game_time)
-		var tube_state := "READY" if remaining <= 0.0 else "%.1fs" % remaining
-		tube_parts.append("%s:%s" % [str(launcher["id"]).trim_prefix("tube-"), tube_state])
+	var tube_parts: PackedStringArray = TubeStatusType.tube_states(_effective_launcher_boxes(sh), queued_orders, game_time)
 	lines.append("Tubes: %s" % "  ".join(tube_parts))
 	var damage_state = DamageResolverType.ensure_state(sh)
 	lines.append("Systems: %s" % damage_state.summary())
@@ -2205,18 +2547,113 @@ func _missile_info_text(missile: Dictionary) -> String:
 	return "\n".join(lines)
 
 
+# Snapshot for the ship card: plain values only, so the card never reads live game state directly.
+func _ship_card_data(sh: Dictionary) -> Dictionary:
+	var d: Dictionary = sh["data"]
+	var ship_orders: Array = []
+	for order in queue:
+		if order.get("kind") == "salvo" and str(order.get("ship_id", "")) == str(sh["id"]):
+			ship_orders.append(order)
+	var tubes: Array = []
+	for launcher in sh.get("launcher_boxes", []):
+		var tube_id := str(launcher["id"])
+		var cell := {"label": tube_id.trim_prefix("tube-"), "state": "ready", "fraction": 0.0, "detail": ""}
+		if bool(launcher.get("destroyed", false)):
+			cell["state"] = "destroyed"
+		else:
+			var remaining := maxf(0.0, float(launcher["ready_at"]) - game_time)
+			var reserved := ""
+			for order in ship_orders:
+				if tube_id in order.get("launcher_ids", []):
+					reserved = "#%d" % int(order["order_id"])
+					break
+			if remaining > 0.0:
+				cell["state"] = "cooling"
+				cell["fraction"] = remaining / LAUNCHER_COOLDOWN
+				cell["detail"] = "%.1fs" % remaining
+			elif reserved != "":
+				cell["state"] = "reserved"
+				cell["detail"] = reserved
+		tubes.append(cell)
+	var pd: Array = []
+	for box in _effective_pd_boxes(sh):
+		var pd_remaining := maxf(0.0, float(box["ready_at"]) - game_time)
+		pd.append({"label": str(box["id"]).trim_prefix("pd-"), "state": "cooling" if pd_remaining > 0.0 else "ready", "fraction": pd_remaining / PD_COOLDOWN, "detail": ""})
+	var ecm := _ecm_status(sh)
+	var launcher_status := _launcher_status(sh)
+	var pd_status := _pd_status(sh)
+	var cm_remaining := maxf(0.0, float(sh.get("cm_ready_at", 0.0)) - game_time)
+	return {
+		"name": str(sh["name"]),
+		"alive": bool(sh["alive"]),
+		"side": "hostile" if str(sh["id"]) == str(ai["id"]) else "friendly",
+		"status": "OPERATIONAL" if bool(sh["alive"]) else "DESTROYED",
+		"navy_type": "%s  %s" % [str(d.get("navy", "")), str(d.get("type", ""))],
+		"hull": int(sh["hull"]), "hull_max": int(sh["hull_max"]),
+		"magazine": int(sh["magazine"]), "magazine_max": int(sh["magazine_max"]),
+		"cm": int(sh["cm_magazine"]), "cm_max": int(sh.get("cm_magazine_max", sh["cm_magazine"])),
+		"tubes": tubes,
+		"ready_launchers": int(launcher_status["ready"]), "total_launchers": tubes.size(),
+		"pd": pd, "ready_pd": int(pd_status["ready"]), "total_pd": pd.size(),
+		"ecm_ready": bool(ecm["ready"]), "ecm_remaining": float(ecm["remaining"]),
+		"cm_remaining": cm_remaining,
+	}
+
+
+# Snapshot for the salvo card: plain values only.
+func _salvo_card_data(m: Dictionary) -> Dictionary:
+	var target: Dictionary = m.get("target", {})
+	var distance := Vector2(m.get("pos", Vector2.ZERO)).distance_to(Vector2(target.get("pos", Vector2.ZERO)))
+	var powered := bool(m.get("powered", true))
+	var exhausted := bool(m.get("drive_exhausted", false))
+	var remaining := float(m.get("powered_seconds_remaining", 0.0))
+	var maximum := float(m.get("powered_seconds_max", 0.0))
+	var available := remaining if powered else maximum
+	var required := MissileControllerType.estimated_powered_time(distance, MISSILE_SPEED)
+	var state := "POWERED" if powered else ("DRIVE EXHAUSTED" if exhausted else "BALLISTIC COAST")
+	var contact := "OWN SALVO"
+	if str(m.get("owner", "")) == str(ai["name"]):
+		contact = contact_manager.quality_name("friendly", "salvo-%d" % int(m["id"]))
+	var activation_in := -1.0
+	if not powered and not exhausted:
+		activation_in = maxf(0.0, float(m.get("activation_time", 0.0)) - game_time)
+	return {
+		"id": int(m["id"]),
+		"owner": str(m.get("owner", "")),
+		"target": str(target.get("name", "Unknown")),
+		"side": "friendly" if str(m.get("owner", "")) != str(ai["name"]) else "hostile",
+		"state": state,
+		"count": int(m.get("n", 0)), "count_initial": int(m.get("n_initial", m.get("n", 0))),
+		"endurance_remaining": remaining if powered else 0.0, "endurance_max": maximum,
+		"available": available, "required": required,
+		"reachable": MissileControllerType.can_reach(distance, available, MISSILE_SPEED),
+		"distance": distance, "distance_max": START_RANGE,
+		"eta": distance / MISSILE_SPEED,
+		"activation_in": activation_in,
+		"probe": bool(m.get("probe", false)),
+		"ballistic": not powered and not exhausted,
+		"contact": contact,
+	}
+
+
 func _update_info() -> void:
 	var selected_salvo := _find_salvo(selected_id)
-	if not selected_salvo.is_empty() and not bool(selected_salvo.get("dead", false)):
-		info_panel.visible = true
-		info_panel.text = _missile_info_text(selected_salvo)
+	if selection_focus == "salvo" and not selected_salvo.is_empty() and not bool(selected_salvo.get("dead", false)):
+		info_panel.visible = false
+		ship_card.visible = false
+		salvo_card.visible = true
+		salvo_card.set_data(_salvo_card_data(selected_salvo))
 		return
 	if selected_ship == "":
 		info_panel.visible = false
+		ship_card.visible = false
+		salvo_card.visible = false
 		return
 	var sh: Dictionary = player if selected_ship == "player" else (apollo if selected_ship == "apollo" else ai)
-	info_panel.visible = true
-	info_panel.text = _info_text(sh)
+	info_panel.visible = false
+	salvo_card.visible = false
+	ship_card.visible = true
+	ship_card.set_data(_ship_card_data(sh))
 
 
 func _update_status() -> void:
@@ -2231,7 +2668,9 @@ func _update_status() -> void:
 		selected_label.text = "Selected #%d: %d missiles.%s" % [sel["id"], sel["n"], ("  Incoming:" + incoming_txt) if incoming_txt != "" else ""]
 	else:
 		selected_label.text = "Click a dot or use Select next." + (("  Incoming:" + incoming_txt) if incoming_txt != "" else "")
-	time_label.text = "t+%.1f s" % time_slider.value
+	time_label.text = "t+%.1f s (%s)" % [time_slider.value, MissileControllerType.timing_band(float(time_slider.value), CYCLE_SECONDS)]
+	throttle_label.text = _throttle_readout()
+	_refresh_group_chips()
 	if state == "plan" and _active_friendly()["alive"] and ai["alive"]:
 		var estimate_shooter := _active_friendly()
 		var group_capacity := 0
@@ -2302,9 +2741,10 @@ func _update_status() -> void:
 
 func _log(msg: String) -> void:
 	log_box.append_text(msg + "\n")
-	var plain := RegEx.new()
-	plain.compile("\\[[^\\]]*\\]")
-	banner += plain.sub(msg, "", true) + "\n"
+	if _plain_regex == null:
+		_plain_regex = RegEx.new()
+		_plain_regex.compile("\\[[^\\]]*\\]")
+	banner += _plain_regex.sub(msg, "", true) + "\n"
 
 
 func _draw() -> void:
@@ -2483,6 +2923,8 @@ func _update_replay_event_detail() -> void:
 		lines.append("No event within 0.6 seconds of the cursor.")
 	replay_event_detail.text = "
 ".join(lines)
+	if box_active:
+		draw_rect(Rect2(box_start, box_end - box_start).abs(), Color(0.35, 0.9, 1.0, 0.9), false, 1.5)
 
 
 func _draw_replay_snapshot(map_h: float, mid_screen: Vector2, _base_px: float, font: Font) -> void:

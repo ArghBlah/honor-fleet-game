@@ -8,6 +8,17 @@ const SECONDS_PER_SIZE := 2.5
 static func powered_endurance_for_size(missile_size: int) -> float:
 	return BASE_POWERED_SECONDS + maxf(0.0, float(missile_size)) * SECONDS_PER_SIZE
 
+# Named launch timing bands within a planning cycle: thirds of the cycle, so the
+# Early/Middle/Late presets (T+0, T+5, T+10 on a 10 s cycle) map to their own band.
+static func timing_band(t: float, cycle_seconds: float = 10.0) -> String:
+	var third := cycle_seconds / 3.0
+	if t < third:
+		return "Early"
+	if t < 2.0 * third:
+		return "Middle"
+	return "Late"
+
+
 static func powered_range(remaining_seconds: float, drive_speed: float) -> float:
 	return maxf(0.0, remaining_seconds) * drive_speed
 
