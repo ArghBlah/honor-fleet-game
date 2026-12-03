@@ -168,8 +168,33 @@ func _test_contact_quality_progression() -> void:
 const TubeStatusType = preload("res://scripts/ui/tube_status.gd")
 const ShipMeterType = preload("res://scripts/ui/meter.gd")
 const ShipMotionType = preload("res://scripts/combat/ship_motion.gd")
+const FiringArcsType = preload("res://scripts/combat/firing_arcs.gd")
 const ControlGroupsType = preload("res://scripts/combat/control_groups.gd")
 const TimelineStripType = preload("res://scripts/ui/timeline_strip.gd")
+
+
+func _test_firing_arcs() -> void:
+	var fwd := "forward_hammerhead"
+	var aft := "aft_hammerhead"
+	var stbd := "starboard_broadside"
+	var port := "port_broadside"
+	_check(FiringArcsType.mount_bears(0.0, Vector2.ZERO, Vector2(10.0, 0.0), fwd), "target dead ahead is in the forward arc")
+	_check(not FiringArcsType.mount_bears(0.0, Vector2.ZERO, Vector2(10.0, 0.0), aft), "target dead ahead is not in the aft arc")
+	_check(FiringArcsType.mount_bears(0.0, Vector2.ZERO, Vector2(-10.0, 0.0), aft), "target astern is in the aft arc")
+	_check(FiringArcsType.mount_bears(0.0, Vector2.ZERO, Vector2(0.0, 10.0), stbd), "target 90 degrees to starboard is in the starboard arc")
+	_check(not FiringArcsType.mount_bears(0.0, Vector2.ZERO, Vector2(0.0, 10.0), port), "target to starboard is not in the port arc")
+	_check(FiringArcsType.mount_bears(PI / 2.0, Vector2.ZERO, Vector2(-10.0, 0.0), fwd), "facing rotates the arcs with the ship")
+	var gaps := 0
+	for step in range(72):
+		var a := float(step) * TAU / 72.0
+		var target := Vector2.from_angle(a) * 10.0
+		var covered := false
+		for mname in FiringArcsType.MOUNT_SECTORS.keys():
+			if FiringArcsType.mount_bears(0.3, Vector2.ZERO, target, str(mname)):
+				covered = true
+		if not covered:
+			gaps += 1
+	_check(gaps == 0, "every bearing around the ship is covered by at least one mount")
 
 
 func _test_tube_status() -> void:

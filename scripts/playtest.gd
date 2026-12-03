@@ -7,6 +7,7 @@ const MissileControllerType = preload("res://scripts/combat/missile_controller.g
 const TubeStatusType = preload("res://scripts/ui/tube_status.gd")
 const ShipMotionType = preload("res://scripts/combat/ship_motion.gd")
 const ControlGroupsType = preload("res://scripts/combat/control_groups.gd")
+const FiringArcsType = preload("res://scripts/combat/firing_arcs.gd")
 const TimelineStripType = preload("res://scripts/ui/timeline_strip.gd")
 const ReadoutStripType = preload("res://scripts/ui/readout_strip.gd")
 const FleetRosterType = preload("res://scripts/ui/fleet_roster.gd")
@@ -2265,12 +2266,38 @@ func _launcher_status(ship: Dictionary) -> Dictionary:
 	return {"ready": ready_count, "total": boxes.size(), "next": next_ready}
 
 
+# Launcher tubes are numbered in mount order, so the mount is found from cumulative launcher counts.
+func _mount_for_tube(ship: Dictionary, tube_id: String) -> String:
+	var index := int(tube_id.trim_prefix("tube-")) - 1
+	var cumulative := 0
+	for mname in ship["data"].get("mounts", {}).keys():
+		cumulative += int(ship["data"]["mounts"][mname].get("missile_launchers", 0))
+		if index < cumulative:
+			return str(mname)
+	return ""
+
+
+# Whether the shooter's mount bears on the target right now. Unknown mounts are not gated.
+func _mount_bears(shooter: Dictionary, mount: String, target: Dictionary) -> bool:
+	if mount == "":
+		return true
+	return FiringArcsType.mount_bears(float(shooter["facing"]), Vector2(shooter["pos"]), Vector2(target["pos"]), mount)
+
+
 func _launch(shooter: Dictionary, target: Dictionary, n_req: int, probe: bool = false, reserved_ids: Array = [], ballistic: bool = false, activation_delay: float = 0.0) -> void:
 	# Each surviving launcher can fire once per launcher cycle.
 	var ready_launchers: Array = []
 	for launcher in _effective_launcher_boxes(shooter):
 		if float(launcher["ready_at"]) <= game_time and (reserved_ids.is_empty() or str(launcher["id"]) in reserved_ids):
 			ready_launchers.append(launcher)
+	var in_arc: Array = []
+	for launcher in ready_launchers:
+		if _mount_bears(shooter, _mount_for_tube(shooter, str(launcher["id"])), target):
+			in_arc.append(launcher)
+	if in_arc.is_empty() and not ready_launchers.is_empty():
+		_log("%s: target is outside the arc of every ready tube." % shooter["name"])
+		return
+	ready_launchers = in_arc
 	var n: int = mini(n_req, mini(ready_launchers.size(), int(shooter["magazine"])))
 	if n <= 0:
 		var status := _launcher_status(shooter)
@@ -2418,6 +2445,8 @@ func _fire_beams(shooter: Dictionary, target: Dictionary) -> void:
 	var total := 0
 	for mname in shooter["data"].get("mounts", {}).keys():
 		var m: Dictionary = shooter["data"]["mounts"][mname]
+		if not _mount_bears(shooter, str(mname), target):
+			continue
 		for key in ["laser_damage", "graser_damage"]:
 			if not m.has(key):
 				continue
@@ -3132,12 +3161,10 @@ func _draw_arcs(sh: Dictionary, sc: Vector2, px: float, col: Color) -> void:
 	# the broadsides cover 120 degrees to each side. Drawn to beam range (3 hexes).
 	var rad: float = maxf(3.0 * px, 36.0)
 	var f: float = float(sh["facing"])
-	var arcs := {
-		"forward_hammerhead": [f, 30.0],
-		"aft_hammerhead": [f + PI, 30.0],
-		"port_broadside": [f - PI / 2.0, 60.0],
-		"starboard_broadside": [f + PI / 2.0, 60.0],
-	}
+	var arcs := {}
+	for mname in FiringArcsType.MOUNT_SECTORS.keys():
+		var spec: Array = FiringArcsType.MOUNT_SECTORS[mname]
+		arcs[mname] = [f + float(spec[0]), float(spec[1])]
 	for mname in arcs.keys():
 		if not sh["data"].get("mounts", {}).has(mname):
 			continue
