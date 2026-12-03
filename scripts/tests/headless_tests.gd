@@ -9,6 +9,12 @@ const DamageResolverType = preload("res://scripts/damage_resolver.gd")
 const HitLocationGridType = preload("res://scripts/hit_location_grid.gd")
 const ShipDamageStateType = preload("res://scripts/ship_damage_state.gd")
 const ContactManagerType = preload("res://scripts/sensors/contact_manager.gd")
+const TubeStatusType = preload("res://scripts/ui/tube_status.gd")
+const ShipMeterType = preload("res://scripts/ui/meter.gd")
+const ShipMotionType = preload("res://scripts/combat/ship_motion.gd")
+const FiringArcsType = preload("res://scripts/combat/firing_arcs.gd")
+const ControlGroupsType = preload("res://scripts/combat/control_groups.gd")
+const TimelineStripType = preload("res://scripts/ui/timeline_strip.gd")
 
 # ContactManager.Quality values, copied so the test does not depend on enum access through preload.
 const Q_UNDETECTED := 0
@@ -26,6 +32,9 @@ func _initialize() -> void:
 	_test_launch_delay_for_impact()
 	_test_core_hits_double_damage()
 	_test_weapon_hits_destroy_tubes()
+	_test_weapon_hits_land_on_facing_mount()
+	_test_magazine_hits_roll_2d10_minus()
+	_test_2d10_minus_range()
 	_test_damage_is_deterministic_for_a_seed()
 	_test_hit_grid_validity()
 	_test_contact_quality_progression()
@@ -36,8 +45,154 @@ func _initialize() -> void:
 	_test_ship_motion()
 	_test_control_groups()
 	_test_timeline_mapping()
+	_test_firing_arcs()
+	_test_depth_grid_layout()
+	_test_depth_grid_paths()
+	_test_cells_reached()
+	_test_penetration_depth()
+	_test_sidewall_values()
+	_test_per_mount_magazines()
+	_test_wedge_side()
+	_test_book_model_resolves()
 	print("Headless tests: %d passed, %d failed." % [passes, failures])
 	quit(1 if failures > 0 else 0)
+
+
+# A small printed-style table: 11 rows with the book's 2d10+ bands. The top and bottom rows are
+# 9 cells wide (centred under columns 7-15), the rest are full 19-cell rows. The top row is all
+# "hull", the bottom row all "mag", the rest "hull" except row 6 (band 11), which has SI at
+# columns 10-12 as its core.
+func _depth_grid() -> HitLocationGrid:
+	var bands := [[2, 3], [4, 5], [6, 7], [8, 8], [9, 10], [11, 11], [12, 13], [14, 14], [15, 16], [17, 18], [19, 20]]
+	var rows: Array = []
+	for i in range(bands.size()):
+		var cells: Array[String] = []
+		if i == 0 or i == bands.size() - 1:
+			for c in range(9):
+				cells.append("hull" if i == 0 else "mag")
+		else:
+			for c in range(19):
+				cells.append("SI" if i == 5 and c >= 8 and c <= 10 else "hull")
+		rows.append({"low": bands[i][0], "high": bands[i][1], "locations": cells})
+	return _grid_with_rows(rows)
+
+
+# A Chanson-like ship with enough data for the book model.
+func _book_ship() -> Dictionary:
+	var ship: Dictionary = _chanson_like(_depth_grid())
+	ship["data"]["class_id"] = "chanson"
+	ship["data"]["hit_location"] = {"scale": 3, "core_armor": 1}
+	ship["data"]["internals"] = {"structural_integrity": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}
+	ship["sidewall_lost"] = {}
+	ship["wedge_side"] = ""
+	return ship
+
+
+func _test_depth_grid_layout() -> void:
+	var grid: HitLocationGrid = _depth_grid()
+	_check(grid.supports_depth(), "an 11-row table with full 19-cell rows supports the depth model")
+	_check(not _grid_with_rows([{"low": 2, "high": 20, "locations": ["SI"]}]).supports_depth(), "a one-cell table falls back to the simple model")
+	_check(grid.cell_at(0, 6) == "", "a short row has no cell left of its centred span")
+	_check(grid.cell_at(0, 7) == "hull" and grid.cell_at(0, 15) == "hull", "a 9-cell row is centred under columns 7-15")
+	_check(grid.cell_at(0, 16) == "", "a short row has no cell right of its centred span")
+	_check(grid.is_core(5, 11), "a cell between core systems is inside the core")
+	_check(not grid.is_core(5, 9), "a cell outside the core systems is not core")
+	_check(not grid.is_core(4, 11), "a row with no core systems has no core")
+
+
+func _test_depth_grid_paths() -> void:
+	var grid: HitLocationGrid = _depth_grid()
+	var stbd: Array = grid.path("starboard", 11)
+	var port: Array = grid.path("port", 11)
+	_check(stbd.size() == 11, "a centre column passes through all 11 rows")
+	_check(str(stbd[0]["code"]) == "hull", "a starboard hit enters at the top row")
+	_check(str(port[0]["code"]) == "mag", "a port hit enters at the bottom row")
+	_check(grid.path("starboard", 2).size() == 9, "an edge column misses the two short rows")
+	var fwd: Array = grid.path("forward", 11)
+	_check(fwd.size() == 19, "a hit from ahead on roll 11 runs the full row")
+	_check(not bool(fwd[0]["core"]) and bool(fwd[8]["core"]), "the end path crosses into the core at column 10")
+	_check(grid.path("forward", 11, 1).size() == 19, "a span shift moves to the next row")
+	_check(grid.path("starboard", 20, 1).is_empty(), "a span shift off the table hits nothing")
+
+
+func _test_cells_reached() -> void:
+	var path := [
+		{"code": "a", "core": false},
+		{"code": "b", "core": true},
+		{"code": "c", "core": true},
+		{"code": "d", "core": false},
+	]
+	var deep: Array[String] = DamageResolverType.cells_reached(path, 5, 1)
+	_check(deep.size() == 3 and deep[2] == "c", "5 points with core armor 1 reach a, b and c but cannot pay to exit")
+	var shallow: Array[String] = DamageResolverType.cells_reached(path, 3, 1)
+	_check(shallow.size() == 2 and shallow[1] == "b", "3 points reach a, pay 1 to enter the core, then reach b")
+	var blocked: Array[String] = DamageResolverType.cells_reached(path, 2, 2)
+	_check(blocked.size() == 1 and blocked[0] == "a", "core armor that costs all remaining points stops the hit")
+	var skip_a := func(code: String) -> bool: return code != "a"
+	var skipped: Array[String] = DamageResolverType.cells_reached(path, 3, 1, skip_a)
+	_check(skipped.size() == 2 and skipped[0] == "b" and skipped[1] == "c", "used-up systems are skipped without spending damage")
+
+
+func _test_penetration_depth() -> void:
+	# A size-4 missile on a Chanson's fresh -4 sidewall at scale 3.
+	_check(DamageResolverType.penetration_depth(4, 3, -4, 2) == -1, "a low roll on a fresh destroyer sidewall is deflected")
+	_check(DamageResolverType.penetration_depth(4, 3, -4, 4) == 1, "a roll of 4 just penetrates")
+	_check(DamageResolverType.penetration_depth(10, 3, 1, 0) == 8, "a 10-point beam on a +1 end reaches 8 deep")
+
+
+func _test_sidewall_values() -> void:
+	var ship: Dictionary = _book_ship()
+	_check(DamageResolverType.sidewall_value(ship, "port") == -4, "a fresh Chanson sidewall is -4")
+	ship["sidewall_lost"] = {"port": 1}
+	_check(DamageResolverType.sidewall_value(ship, "port") == -2, "one burned box moves to -2")
+	_check(DamageResolverType.sidewall_value(ship, "starboard") == -4, "the other sidewall is unaffected")
+	ship["sidewall_lost"] = {"port": 9}
+	_check(DamageResolverType.sidewall_value(ship, "port") == 3, "a destroyed track uses its last value")
+	_check(DamageResolverType.sidewall_value(ship, "forward") == 1, "ends use the hammerhead armor")
+	_check(DamageResolverType.uses_book_model(ship), "a ship with depth table, scale and sidewall uses the book model")
+
+
+func _test_per_mount_magazines() -> void:
+	var ship: Dictionary = _book_ship()
+	ship["mount_mags"] = {"port_broadside": 5, "starboard_broadside": 2}
+	ship["magazine"] = 7
+	_check(DamageResolverType.take_ammo(ship, "starboard_broadside", 3) == 2, "a mount gives only the missiles it has")
+	_check(DamageResolverType.mount_ammo(ship, "starboard_broadside") == 0, "that mount is now empty")
+	_check(DamageResolverType.mount_ammo(ship, "port_broadside") == 5, "other mounts keep their missiles")
+	_check(int(ship["magazine"]) == 5, "the ship total follows the mounts")
+
+
+func _test_wedge_side() -> void:
+	var ship: Dictionary = _book_ship()
+	_check(DamageResolverType.incoming_side(ship, Vector2(0.0, 10.0)) == "starboard", "an attack from +y hits the starboard side")
+	ship["wedge_side"] = "starboard"
+	_check(DamageResolverType.incoming_side(ship, Vector2(0.0, 10.0)) == "wedge", "a rolled wedge covers that side")
+	_check(DamageResolverType.incoming_side(ship, Vector2(0.0, -10.0)) == "port", "the far side is still open")
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 3
+	var beams: Array = [{"damage": 20, "span": 1}, {"damage": 20, "span": 3}]
+	var result: Dictionary = DamageResolverType.apply_beam_hits(ship, beams, rng, Vector2(0.0, 10.0))
+	_check(int(result["deflected"]) == 2 and int(result["hull_damage"]) == 0, "the wedge stops every beam")
+
+
+func _test_book_model_resolves() -> void:
+	var ship: Dictionary = _book_ship()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 17
+	# A 30-point hit from ahead cannot be deflected (30 - 3 + 1 > 0) and runs down one row.
+	var result: Dictionary = DamageResolverType.apply_beam_hits(ship, [{"damage": 30, "span": 1}], rng, Vector2(10.0, 0.0))
+	_check(str(result["model"]) == "book", "a ship with book data uses the book model")
+	_check(str(result["side"]) == "forward", "a hit from ahead lands on the forward end")
+	_check(int(result["penetrated"]) == 1, "a heavy hit penetrates")
+	_check((result["locations"] as PackedStringArray).size() > 0, "a penetrating hit damages cells")
+	# Ten SI boxes already gone and no hull left: the next SI hit is past the track and destroys the ship.
+	var doomed: Dictionary = _book_ship()
+	doomed["si_hits"] = 10
+	doomed["hull"] = 0
+	var r2 := RandomNumberGenerator.new()
+	r2.seed = 1
+	var dead: Dictionary = DamageResolverType.apply_beam_hits(doomed, [{"damage": 40, "span": 1}], r2, Vector2(10.0, 0.0))
+	_check(int(dead["si_hits"]) == 0 or bool(doomed["destroyed"]), "an SI hit past the last box destroys the ship")
 
 
 func _check(condition: bool, label: String) -> void:
@@ -60,6 +215,29 @@ func _ship(hull: int, grid: HitLocationGridType, tubes: int) -> Dictionary:
 	for i in range(tubes):
 		launchers.append({"id": "tube-%02d" % (i + 1), "ready_at": 0.0})
 	return {"hull": hull, "hit_grid": grid, "launcher_boxes": launchers, "magazine": 50}
+
+
+# A ship laid out like the Chanson: 2 forward, 2 aft, 3 port, 3 starboard tubes, in that order.
+# Tubes 01-02 forward, 03-04 aft, 05-07 port, 08-10 starboard. At the origin, facing +x.
+func _chanson_like(grid: HitLocationGridType) -> Dictionary:
+	var ship := _ship(500, grid, 10)
+	ship["pos"] = Vector2.ZERO
+	ship["facing"] = 0.0
+	ship["data"] = {"mounts": {
+		"forward_hammerhead": {"missile_launchers": 2},
+		"aft_hammerhead": {"missile_launchers": 2},
+		"port_broadside": {"missile_launchers": 3},
+		"starboard_broadside": {"missile_launchers": 3},
+	}}
+	return ship
+
+
+func _destroyed_ids(ship: Dictionary) -> PackedStringArray:
+	var ids := PackedStringArray()
+	for launcher in ship["launcher_boxes"]:
+		if bool(launcher.get("destroyed", false)):
+			ids.append(str(launcher["id"]))
+	return ids
 
 
 func _test_endurance() -> void:
@@ -102,18 +280,60 @@ func _test_core_hits_double_damage() -> void:
 
 
 func _test_weapon_hits_destroy_tubes() -> void:
+	# No attack direction given: each weapon hit falls back to the first surviving tube.
 	var grid := _grid_with_rows([{"low": 2, "high": 20, "locations": ["M"]}])
 	var ship := _ship(100, grid, 4)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 11
 	var result: Dictionary = DamageResolverType.apply_hits(ship, 2, 4, rng)
 	_check(int(result["weapon_hits"]) == 2, "two weapon hits recorded")
-	var destroyed := 0
-	for launcher in ship["launcher_boxes"]:
-		if bool(launcher.get("destroyed", false)):
-			destroyed += 1
-	_check(destroyed == 2, "each weapon hit destroys one tube")
+	_check(_destroyed_ids(ship).size() == 2, "each weapon hit destroys one tube")
 	_check(int(ship["launchers_lost"]) == 2, "launchers_lost counts destroyed tubes")
+
+
+func _test_weapon_hits_land_on_facing_mount() -> void:
+	var grid := _grid_with_rows([{"low": 2, "high": 20, "locations": ["M"]}])
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 5
+	# Attack from +y, which is 90 degrees to starboard of a ship facing +x.
+	var ship := _chanson_like(grid)
+	_check(DamageResolverType.facing_mount(ship, Vector2(0.0, 10.0)) == "starboard_broadside", "attack from +y faces the starboard broadside")
+	_check(DamageResolverType.facing_mount(ship, Vector2(10.0, 0.0)) == "forward_hammerhead", "attack from ahead faces the forward hammerhead")
+	var result: Dictionary = DamageResolverType.apply_hits(ship, 2, 4, rng, Vector2(0.0, 10.0))
+	var lost := _destroyed_ids(ship)
+	_check(lost.size() == 2 and lost[0] == "tube-08" and lost[1] == "tube-09", "starboard hits destroy starboard tubes 08 and 09")
+	# Five more starboard hits: only tube 10 is left on that side, so the rest are skipped (C6.413).
+	DamageResolverType.apply_hits(ship, 5, 4, rng, Vector2(0.0, 10.0))
+	_check(_destroyed_ids(ship).size() == 3, "a mount with no tubes left absorbs no further tube losses")
+	_check(str(result["facing_mount"]) == "starboard_broadside", "result reports the facing mount")
+
+
+func _test_magazine_hits_roll_2d10_minus() -> void:
+	var grid := _grid_with_rows([{"low": 2, "high": 20, "locations": ["mag"]}])
+	var ship := _ship(500, grid, 4)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 21
+	var result: Dictionary = DamageResolverType.apply_hits(ship, 3, 4, rng)
+	var lost := int(result["magazine_lost"])
+	_check(int(result["magazine_hits"]) == 3, "three magazine hits recorded")
+	_check(lost >= 0 and lost <= 27, "three 2d10- magazine hits lose 0 to 27 missiles")
+	_check(int(ship["magazine"]) == 50 - lost, "magazine reduced by the missiles lost")
+	var empty_ship := _ship(500, grid, 4)
+	empty_ship["magazine"] = 0
+	DamageResolverType.apply_hits(empty_ship, 3, 4, rng)
+	_check(int(empty_ship["magazine"]) == 0, "magazine never goes below zero")
+
+
+func _test_2d10_minus_range() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 99
+	var low := 99
+	var high := -1
+	for i in range(2000):
+		var roll := DamageResolverType.roll_2d10_minus(rng)
+		low = mini(low, roll)
+		high = maxi(high, roll)
+	_check(low == 0 and high == 9, "2d10- results run from 0 to 9")
 
 
 func _test_damage_is_deterministic_for_a_seed() -> void:
@@ -165,14 +385,6 @@ func _test_contact_quality_progression() -> void:
 	_check(cm.quality("hostile", "unknown") == Q_UNDETECTED, "unknown contacts read as UNDETECTED")
 
 
-const TubeStatusType = preload("res://scripts/ui/tube_status.gd")
-const ShipMeterType = preload("res://scripts/ui/meter.gd")
-const ShipMotionType = preload("res://scripts/combat/ship_motion.gd")
-const FiringArcsType = preload("res://scripts/combat/firing_arcs.gd")
-const ControlGroupsType = preload("res://scripts/combat/control_groups.gd")
-const TimelineStripType = preload("res://scripts/ui/timeline_strip.gd")
-
-
 func _test_firing_arcs() -> void:
 	var fwd := "forward_hammerhead"
 	var aft := "aft_hammerhead"
@@ -183,7 +395,9 @@ func _test_firing_arcs() -> void:
 	_check(FiringArcsType.mount_bears(0.0, Vector2.ZERO, Vector2(-10.0, 0.0), aft), "target astern is in the aft arc")
 	_check(FiringArcsType.mount_bears(0.0, Vector2.ZERO, Vector2(0.0, 10.0), stbd), "target 90 degrees to starboard is in the starboard arc")
 	_check(not FiringArcsType.mount_bears(0.0, Vector2.ZERO, Vector2(0.0, 10.0), port), "target to starboard is not in the port arc")
-	_check(FiringArcsType.mount_bears(PI / 2.0, Vector2.ZERO, Vector2(-10.0, 0.0), fwd), "facing rotates the arcs with the ship")
+	# A ship facing +y has +y dead ahead. (The old check used -x here, which is to port, not ahead.)
+	_check(FiringArcsType.mount_bears(PI / 2.0, Vector2.ZERO, Vector2(0.0, 10.0), fwd), "facing rotates the arcs with the ship")
+	_check(FiringArcsType.mount_bears(PI / 2.0, Vector2.ZERO, Vector2(-10.0, 0.0), stbd), "a ship facing +y has -x to starboard")
 	var gaps := 0
 	for step in range(72):
 		var a := float(step) * TAU / 72.0

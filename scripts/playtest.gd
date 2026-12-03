@@ -17,7 +17,7 @@ const ContactManagerType = preload("res://scripts/sensors/contact_manager.gd")
 
 var damage_rng := RandomNumberGenerator.new()
 
-# PLAYTEST BUILD 22.1: continuous flight, heading wheel, long-range salvos.
+# PLAYTEST BUILD 23: continuous flight, heading wheel, long-range salvos.
 # HOUSE RULES (not in the book) are marked HOUSE.
 
 const FALCON_PATH := "res://data/rmn/falcon_pilot.json"
@@ -60,8 +60,12 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "22.1"
+const BUILD_LABEL := "24"
 const QUEUE_EPSILON := 0.001 # Floating-point tolerance for scheduled orders
+const WEDGE_ROLL_BASE := 12.0    # HOUSE: seconds to roll = this / roll rating (Chanson's 6 rolls in 2 s)
+const AI_WEDGE_RANGE := 30.0     # HOUSE: the AI considers rolling for salvos inside this range
+const AI_WEDGE_MIN_SALVO := 6    # HOUSE: ...that have at least this many missiles
+const DECOY_MIN_SALVO := 4       # HOUSE: decoys are spent automatically on salvos at least this big
 
 var ecm_rows: Array = []
 var active_rows: Array = []
@@ -114,6 +118,7 @@ var probe_check: CheckBox
 var ballistic_check: CheckBox
 var activation_spin: SpinBox
 var sync_mode_option: OptionButton
+var wedge_option: OptionButton
 var impact_delay_spin: SpinBox
 var early_btn: Button
 var middle_btn: Button
@@ -492,6 +497,18 @@ func _build_ui() -> void:
 	row.add_child(VSeparator.new())
 	row.add_child(options_btn)
 
+	wedge_option = OptionButton.new()
+	wedge_option.add_item("Wedge: level", 0)
+	wedge_option.add_item("Wedge: port", 1)
+	wedge_option.add_item("Wedge: stbd", 2)
+	wedge_option.tooltip_text = "Roll the selected ship so its impeller wedge covers one broadside. Missiles hitting the wedge face a much harder ECM roll, but that broadside cannot fire or launch countermissiles."
+	wedge_option.item_selected.connect(func(index: int) -> void:
+		var side: String = ["", "port", "starboard"][index]
+		_order_wedge(_active_friendly(), side)
+		queue_redraw()
+	)
+	row.add_child(wedge_option)
+
 	resume_btn = Button.new()
 	resume_btn.text = "Resume"
 	resume_btn.disabled = true
@@ -635,9 +652,6 @@ func _build_ui() -> void:
 	row2.add_child(cm_btn)
 
 	var replay_row := HBoxContainer.new()
-	for amber_button in [replay_review_btn, replay_start_btn, replay_prev_btn, replay_play_btn, replay_next_btn, replay_end_btn, replay_reset_camera_btn, replay_exit_btn]:
-		amber_button.add_theme_color_override("font_color", Color(1.0, 0.8, 0.45))
-	replay_label.add_theme_color_override("font_color", Color(1.0, 0.8, 0.45))
 	replay_section_panel = _section_panel(replay_row, Color(0.05, 0.07, 0.06, 0.92))
 	panel.add_child(replay_section_panel)
 	replay_review_btn = Button.new()
@@ -697,6 +711,10 @@ func _build_ui() -> void:
 	replay_exit_btn.disabled = true
 	replay_exit_btn.pressed.connect(_exit_replay)
 	replay_row.add_child(replay_exit_btn)
+	# Amber replay controls. This must run after the buttons above exist.
+	for amber_button in [replay_review_btn, replay_start_btn, replay_prev_btn, replay_play_btn, replay_next_btn, replay_end_btn, replay_reset_camera_btn, replay_exit_btn]:
+		amber_button.add_theme_color_override("font_color", Color(1.0, 0.8, 0.45))
+	replay_label.add_theme_color_override("font_color", Color(1.0, 0.8, 0.45))
 	replay_event_detail = RichTextLabel.new()
 	replay_event_detail.bbcode_enabled = true
 	replay_event_detail.fit_content = false
@@ -897,8 +915,23 @@ func _make_ship(path: String, pos: Vector2, facing: float) -> Dictionary:
 		launcher_boxes.append({"id": "tube-%02d" % (launcher_index + 1), "ready_at": 0.0})
 	var cm_count := 100
 	var totals: Dictionary = data.get("magazines_total", {})
+	# Each mount keeps its own magazine (launchers x salvo dots), so one side can run dry first.
+	var mount_mags := {}
+	for mname in data.get("mounts", {}).keys():
+		var mount_launchers := int(data["mounts"][mname].get("missile_launchers", data["mounts"][mname].get("missile_box_launchers", 0)))
+		if mount_launchers > 0:
+			mount_mags[mname] = mount_launchers * int(ammo[mname])
 	if totals.has("anti_ship_missiles"):
-		magazine = int(totals["anti_ship_missiles"])
+		# An explicit ship total wins; spread it over the mounts in proportion to their size.
+		var explicit_total := int(totals["anti_ship_missiles"])
+		var derived := maxi(1, magazine)
+		var assigned := 0
+		var keys := mount_mags.keys()
+		for i in range(keys.size()):
+			var share := explicit_total - assigned if i == keys.size() - 1 else int(round(float(mount_mags[keys[i]]) * explicit_total / derived))
+			mount_mags[keys[i]] = maxi(0, share)
+			assigned += maxi(0, share)
+		magazine = explicit_total
 	if totals.has("countermissiles"):
 		cm_count = int(totals["countermissiles"])
 	var ship_id := path.get_file().trim_suffix("_pilot.json")
@@ -931,6 +964,13 @@ func _make_ship(path: String, pos: Vector2, facing: float) -> Dictionary:
 		"cm_ready_at": 0.0,
 		"beam_ready_at": 0.0,
 		"launcher_boxes": launcher_boxes,
+		"mount_mags": mount_mags,
+		"destroyed": false,
+		"si_hits": 0,
+		"sidewall_lost": {},
+		"wedge_side": "",        # broadside the wedge currently covers: "", "port" or "starboard"
+		"wedge_target": "",      # where the helm is rolling the wedge to
+		"wedge_roll_left": 0.0,  # game seconds until the roll completes
 	}
 	return ship
 
@@ -1880,10 +1920,13 @@ func _step(dt: float) -> void:
 		if s["alive"]:
 			_step_ship(s, dt)
 	_ai_respond()
+	_ai_wedge()
 	_step_cms(dt)
 	_step_missiles(dt)
 	for s in [player, apollo, ai]:
-		if s["alive"] and s["hull"] <= 0:
+		# Book damage kills through Structural Integrity (C6.421); the simple model still uses hull.
+		var lost: bool = bool(s.get("destroyed", false)) or (int(s["hull"]) <= 0 and not bool(s.get("book_damage", false)))
+		if s["alive"] and lost:
 			s["alive"] = false
 			battle_end_pending = (not player["alive"] and not apollo["alive"]) or not ai["alive"]
 			_record_event("ship_destroyed", {"ship_id": str(s["id"]), "name": str(s["name"]), "battle_end_pending": battle_end_pending})
@@ -1955,6 +1998,70 @@ func _step_ship(s: Dictionary, dt: float) -> void:
 	var target_speed: float = float(s["plan_thrust"]) * float(s["max_speed"])
 	s["vel"] = ShipMotionType.next_velocity(s["vel"], float(s["facing"]), target_speed, float(s["max_accel"]) * drive_fraction * dt)
 	s["pos"] += s["vel"] * dt
+	_step_wedge(s, dt)
+
+
+# HOUSE (2D adaptation of the rolling wedge, C5.122/C5.141/C6.111): a ship can roll so its wedge
+# covers one broadside. The roll takes WEDGE_ROLL_BASE / roll rating seconds and leaves the ship
+# uncovered while it turns over. While covered, that broadside cannot fire.
+func _roll_rating(s: Dictionary) -> int:
+	var track: Array = s["data"].get("movement", {}).get("roll", {}).get("track", [])
+	var lost := int(DamageResolverType.ensure_state(s).roll_hits())
+	if track.is_empty() or lost >= track.size():
+		return 0
+	return int(track[lost])
+
+
+func _order_wedge(s: Dictionary, side: String) -> void:
+	if str(s.get("wedge_target", "")) == side:
+		return
+	var rating := _roll_rating(s)
+	if rating <= 0:
+		_log("%s cannot roll: the roll track is destroyed." % s["name"])
+		return
+	s["wedge_target"] = side
+	s["wedge_side"] = ""
+	s["wedge_roll_left"] = WEDGE_ROLL_BASE / float(rating)
+	var where := "level (both sidewalls up)" if side == "" else "over its %s broadside" % side
+	_log("%s rolls to put its wedge %s; %.1f s." % [s["name"], where, float(s["wedge_roll_left"])])
+	_record_event("wedge_order", {"ship_id": str(s["id"]), "side": side})
+
+
+func _step_wedge(s: Dictionary, dt: float) -> void:
+	if float(s.get("wedge_roll_left", 0.0)) <= 0.0:
+		return
+	s["wedge_roll_left"] = float(s["wedge_roll_left"]) - dt
+	if float(s["wedge_roll_left"]) <= 0.0:
+		s["wedge_roll_left"] = 0.0
+		s["wedge_side"] = str(s.get("wedge_target", ""))
+		if s["wedge_side"] != "":
+			_log("%s has its wedge over the %s broadside." % [s["name"], s["wedge_side"]])
+
+
+# HOUSE: the AI rolls its wedge toward a large incoming salvo that will hit a broadside, and levels
+# out again once nothing big is inbound.
+func _ai_wedge() -> void:
+	if not bool(ai["alive"]) or float(ai.get("wedge_roll_left", 0.0)) > 0.0:
+		return
+	var threat_side := ""
+	var nearest := AI_WEDGE_RANGE
+	for m in missiles:
+		if m["dead"] or not (m["owner"] in [player["name"], apollo["name"]]) or int(m["n"]) < AI_WEDGE_MIN_SALVO:
+			continue
+		var d: float = m["pos"].distance_to(ai["pos"])
+		if d > nearest:
+			continue
+		var side := str(DamageResolverType.SIDE_FOR_MOUNT.get(DamageResolverType.facing_mount(ai, Vector2(m["pos"])), ""))
+		if side == "port" or side == "starboard":
+			nearest = d
+			threat_side = side
+	if threat_side == "" and str(ai.get("wedge_side", "")) != "":
+		# Keep the wedge up while anything at all is still inbound on that side.
+		for m in missiles:
+			if not m["dead"] and m["owner"] in [player["name"], apollo["name"]] and m["pos"].distance_to(ai["pos"]) <= AI_WEDGE_RANGE:
+				return
+	if threat_side != str(ai.get("wedge_target", "")):
+		_order_wedge(ai, threat_side)
 
 
 func _step_missiles(dt: float) -> void:
@@ -2055,6 +2162,10 @@ func _launch_cm(shooter: Dictionary, salvo: Dictionary, share_pct: int) -> bool:
 		_log("%s countermissile launchers are cycling; ready in %.1f s." % [shooter["name"], float(shooter["cm_ready_at"]) - game_time])
 		return false
 	var share := clampi(share_pct, 10, 100)
+	# C5.141: countermissiles cannot be fired through the ship's own wedge.
+	if DamageResolverType.is_wedge_hit(shooter, Vector2(salvo["pos"])):
+		_log("%s cannot launch countermissiles at salvo #%d: it is on the wedge side." % [shooter["name"], salvo["id"]])
+		return false
 	var used := _cm_cost(share)
 	if int(shooter["cm_magazine"]) < used:
 		_log("%s: not enough countermissiles for a %d%% array (needs %d)." % [shooter["name"], share, used])
@@ -2109,7 +2220,7 @@ func _step_cms(dt: float) -> void:
 		var dist: float = cm["pos"].distance_to(salvo["pos"])
 		if dist <= CM_INTERCEPT:
 			# The array's probable kills are looked up on the active defense table (C5.13).
-			var kills := _active_kills(int(salvo["n"]), float(cm["probable"]), int(salvo["mql"]) + randi_range(1, 10))
+			var kills := _active_kills(int(salvo["n"]), float(cm["probable"]), int(salvo["mql"]) + _roll_2d10_minus())
 			salvo["n"] = int(salvo["n"]) - kills
 			_record_event("countermissile_resolve", {"salvo_id": int(salvo["id"]), "owner": str(cm["owner"]), "kills": kills, "remaining": int(salvo["n"])})
 			_log("Countermissiles (%s) destroy %d missiles of salvo #%d; %d remain." % [
@@ -2278,9 +2389,13 @@ func _mount_for_tube(ship: Dictionary, tube_id: String) -> String:
 
 
 # Whether the shooter's mount bears on the target right now. Unknown mounts are not gated.
+# A broadside under the ship's own rolled wedge cannot fire.
 func _mount_bears(shooter: Dictionary, mount: String, target: Dictionary) -> bool:
 	if mount == "":
 		return true
+	var covered := str(shooter.get("wedge_side", ""))
+	if covered != "" and mount == str(DamageResolverType.MOUNT_FOR_SIDE.get(covered, "")):
+		return false
 	return FiringArcsType.mount_bears(float(shooter["facing"]), Vector2(shooter["pos"]), Vector2(target["pos"]), mount)
 
 
@@ -2297,8 +2412,21 @@ func _launch(shooter: Dictionary, target: Dictionary, n_req: int, probe: bool = 
 	if in_arc.is_empty() and not ready_launchers.is_empty():
 		_log("%s: target is outside the arc of every ready tube." % shooter["name"])
 		return
-	ready_launchers = in_arc
-	var n: int = mini(n_req, mini(ready_launchers.size(), int(shooter["magazine"])))
+	# Each tube draws from its own mount's magazine.
+	var loaded: Array = []
+	var ammo_left := {}
+	for launcher in in_arc:
+		var mount := _mount_for_tube(shooter, str(launcher["id"]))
+		if not ammo_left.has(mount):
+			ammo_left[mount] = DamageResolverType.mount_ammo(shooter, mount)
+		if int(ammo_left[mount]) > 0:
+			loaded.append(launcher)
+			ammo_left[mount] = int(ammo_left[mount]) - 1
+	if loaded.is_empty() and not in_arc.is_empty():
+		_log("%s: the tubes that bear on the target have empty magazines." % shooter["name"])
+		return
+	ready_launchers = loaded
+	var n: int = mini(n_req, ready_launchers.size())
 	if n <= 0:
 		var status := _launcher_status(shooter)
 		if int(shooter["magazine"]) <= 0:
@@ -2314,8 +2442,8 @@ func _launch(shooter: Dictionary, target: Dictionary, n_req: int, probe: bool = 
 		_log("Probe refused: target is outside sensor range (%d hexes)." % int(SENSOR_RANGE))
 		return
 	var mql := maxi(1, _launch_mql(shooter, r) - int(shooter["intel"]))
-	shooter["magazine"] -= n
 	for launcher_index in range(n):
+		DamageResolverType.take_ammo(shooter, _mount_for_tube(shooter, str(ready_launchers[launcher_index]["id"])), 1)
 		ready_launchers[launcher_index]["ready_at"] = game_time + LAUNCHER_COOLDOWN
 	var dir: Vector2 = (target["pos"] - shooter["pos"]).normalized()
 	var missile_size := int(shooter["missile_size"])
@@ -2361,13 +2489,13 @@ func _launch(shooter: Dictionary, target: Dictionary, n_req: int, probe: bool = 
 
 
 func _estimate(shooter: Dictionary, target: Dictionary, n: int) -> Dictionary:
-	# Planning aid: the expected result using a median (5) for the d10 roll.
+	# Planning aid: the expected result using the typical 2d10- roll (3).
 	var r := int(round(shooter["pos"].distance_to(target["pos"])))
 	var mql := maxi(1, _launch_mql(shooter, r) - int(shooter["intel"]))
 	var left := n
-	left -= _ecm_kills(left, mql + _ecm_of(target))
-	left -= _active_kills(left, _cm_probable(target, float(AI_CM_SHARE)), mql + 5)
-	left -= _active_kills(left, _sum_track(target, "pd_track"), mql + 5)
+	left -= _ecm_kills(left, mql + _ecm_of(target) + 3)
+	left -= _active_kills(left, _cm_probable(target, float(AI_CM_SHARE)), mql + 3)
+	left -= _active_kills(left, _sum_track(target, "pd_track"), mql + 3)
 	return {"range": r, "mql": mql, "hits": maxi(0, left), "boxes": maxi(0, left) * maxi(1, ceili(int(shooter["missile_size"]) / 4.0))}
 
 
@@ -2375,24 +2503,29 @@ func _resolve_salvo(m: Dictionary) -> void:
 	var target: Dictionary = m["target"]
 	var n: int = m["n"]
 	var mql: int = m["mql"]
-	var ecm_result := _fire_ecm(target, n, mql)
+	# The salvo arrives along its velocity, so it comes from a point behind it on that line.
+	var incoming_vel := Vector2(m.get("vel", Vector2.ZERO))
+	var from_point = Vector2(target["pos"]) - incoming_vel.normalized() * 10.0 if incoming_vel.length() > 0.001 else Vector2(m.get("pos", target["pos"]))
+	var on_wedge := DamageResolverType.is_wedge_hit(target, from_point)
+	var ecm_result := _fire_ecm(target, n, mql, from_point)
 	var ecm: int = int(ecm_result["kills"])
 	n -= ecm
 	# Countermissiles are resolved in flight by _step_cms(). Do not apply the
 	# target's CM track again at impact, or the same defense is counted twice.
 	var cm := 0
-	var pd_result := _fire_point_defense(target, n, mql)
+	var pd_result := _fire_point_defense(target, n, mql, on_wedge)
 	var pd: int = int(pd_result["kills"])
 	n -= pd
 	var hits := maxi(0, n)
-	var result := DamageResolverType.apply_hits(target, hits, int(m["size"]), damage_rng)
+	var result := DamageResolverType.apply_hits(target, hits, int(m["size"]), damage_rng, from_point)
 	_record_event("missile_impact", {"salvo_id": int(m["id"]), "target_id": str(target["id"]), "arrived": int(m["n"]), "ecm_kills": ecm, "pd_kills": pd, "hits": hits, "hull_damage": int(result["hull_damage"]), "locations": result["locations"]})
 	_flash(target, "-%d" % int(result["hull_damage"]))
 	var locations: PackedStringArray = result["locations"]
 	var location_text := ", ".join(locations) if not locations.is_empty() else "none"
-	_log("Impact on %s: %d missiles arrived. ECM %d, CM-at-impact %d, PD %d. %d hit: %d core, %d weapon, %d magazine. %d hull boxes. Locations: %s." % [
-		target["name"], m["n"], ecm, cm, pd, hits, result["core_hits"], result["weapon_hits"],
-		result["magazine_hits"], result["hull_damage"], location_text])
+	var wedge_note := " Wedge interposed." if on_wedge else ""
+	_log("Impact on %s (%s side): %d missiles arrived.%s ECM %d, PD %d. %d hit." % [
+		target["name"], str(result["side"]) if str(result["side"]) != "" else "unknown", m["n"], wedge_note, ecm, pd, hits])
+	_log_damage(target, result, location_text)
 	if m["probe"]:
 		var shooter: Dictionary = m["shooter"]
 		shooter["intel"] = mini(INTEL_CAP, int(shooter["intel"]) + 1)
@@ -2439,59 +2572,68 @@ func _try_fire_beams(shooter: Dictionary, target: Dictionary) -> void:
 
 
 func _fire_beams(shooter: Dictionary, target: Dictionary) -> void:
-	# Beams hit automatically inside their range. No active defenses apply.
+	# Beams hit automatically inside their range. No active defenses apply (C4.11).
 	var r := int(round(shooter["pos"].distance_to(target["pos"])))
-	var fired := 0
+	var side := DamageResolverType.incoming_side(target, Vector2(shooter["pos"]))
+	# C4.123: a target showing no sidewall (here, its hammerheads) halves the range, rounded for the attacker.
+	var damage_range := floori(float(r) / 2.0) if side == "forward" or side == "aft" else r
+	var hits: Array = []
 	var total := 0
 	for mname in shooter["data"].get("mounts", {}).keys():
 		var m: Dictionary = shooter["data"]["mounts"][mname]
 		if not _mount_bears(shooter, str(mname), target):
 			continue
-		for key in ["laser_damage", "graser_damage"]:
-			if not m.has(key):
+		for key in ["laser", "graser"]:
+			if not m.has(key + "_damage"):
 				continue
-			var boxes_key := "laser_boxes" if key == "laser_damage" else "graser_boxes"
-			var count := int(m.get(boxes_key, [1]).size())
-			var vals := _beam_values(str(m[key]))
-			var idx := 0 if r <= 1 else r - 1
+			var count := DamageResolverType.beams_left(shooter, str(mname), key)
+			var vals := _beam_values(str(m[key + "_damage"]))
+			var idx := 0 if damage_range <= 1 else damage_range - 1
 			if vals.is_empty() or idx >= vals.size():
 				continue
 			for i in range(count):
 				var dmg: int = vals[idx]
-				var loc := _roll_location(target)
-				fired += 1
+				# C6.33: lasers span 1 column, grasers 3.
+				hits.append({"damage": dmg, "span": 3 if key == "graser" else 1})
 				total += dmg
-				_beam_hit(target, dmg, loc)
-	if fired > 0:
-		beam_effects.append({"from": shooter, "to": target, "age": 0.0, "duration": 0.45, "count": fired})
-		_record_event("beam_fire", {"ship_id": str(shooter["id"]), "target_id": str(target["id"]), "beams": fired, "damage": total})
-		_log("%s beams fire on %s at range %d: %d beams, %d damage total." % [shooter["name"], target["name"], r, fired, total])
+	if not hits.is_empty():
+		beam_effects.append({"from": shooter, "to": target, "age": 0.0, "duration": 0.45, "count": hits.size()})
+		_record_event("beam_fire", {"ship_id": str(shooter["id"]), "target_id": str(target["id"]), "beams": hits.size(), "damage": total})
+		_log("%s beams fire on %s at range %d: %d beams, %d damage total." % [shooter["name"], target["name"], r, hits.size(), total])
+		var result := DamageResolverType.apply_beam_hits(target, hits, damage_rng, Vector2(shooter["pos"]))
+		if int(result["hull_damage"]) > 0:
+			_flash(target, "-%d" % int(result["hull_damage"]))
+		var locations: PackedStringArray = result["locations"]
+		_log_damage(target, result, ", ".join(locations) if not locations.is_empty() else "none")
 	elif _beam_reach(shooter) > 0:
 		_log("%s beams cannot reach %s at range %d (reach %d)." % [shooter["name"], target["name"], r, _beam_reach(shooter)])
 
 
-func _destroy_one_launcher(ship: Dictionary) -> String:
-	for launcher in ship.get("launcher_boxes", []):
-		if not bool(launcher.get("destroyed", false)):
-			launcher["destroyed"] = true
-			ship["launchers_lost"] = int(ship.get("launchers_lost", 0)) + 1
-			return str(launcher.get("id", "tube"))
-	return "none"
-
-
-func _beam_hit(target: Dictionary, dmg: int, loc: String) -> void:
-	# HOUSE: a beam box costs half its damage in hull boxes; core hits double.
-	var boxes: int = maxi(1, floori(float(dmg) / 2.0))
-	var damage_state = DamageResolverType.ensure_state(target)
-	if loc in ["SI", "brg", "com", "lif", "CIC", "hyp", "flg"]:
-		boxes *= 2
-		_log("  Beam hits core (%s) on %s." % [loc, target["name"]])
-	elif loc in ["M", "L", "G", "MB"]:
-		var destroyed_tube := _destroy_one_launcher(target)
-		_log("  Beam knocks out weapon %s (%s) on %s." % [destroyed_tube, loc, target["name"]])
-	damage_state.record_hit(loc, 0, boxes)
-	target["hull"] -= boxes
-	_flash(target, "-%d" % boxes)
+# One readable summary of a damage result from DamageResolver.
+func _log_damage(target: Dictionary, result: Dictionary, location_text: String) -> void:
+	if str(result["side"]) == "wedge":
+		_log("  The wedge stops every beam.")
+		return
+	if str(result.get("model", "")) == "book":
+		_log("  %d penetrated, %d deflected by the %s sidewall/armor. %d hull boxes, %d SI hits. Hit: %s." % [
+			int(result["penetrated"]), int(result["deflected"]), str(result["side"]),
+			int(result["hull_damage"]), int(result["si_hits"]), location_text])
+	else:
+		_log("  %d core, %d weapon, %d magazine hits. %d hull boxes. Hit: %s." % [
+			int(result["core_hits"]), int(result["weapon_hits"]), int(result["magazine_hits"]),
+			int(result["hull_damage"]), location_text])
+	var lost_tubes: PackedStringArray = result["tubes_destroyed"]
+	var lost_beams: PackedStringArray = result["beams_destroyed"]
+	if not lost_tubes.is_empty() or not lost_beams.is_empty() or int(result["magazine_lost"]) > 0 or int(result["sidewall_lost"]) > 0:
+		var mount := str(result["facing_mount"]) if str(result["facing_mount"]) != "" else "unknown mount"
+		_log("  %s: tubes lost %s; beams lost %s; magazine lost %d; sidewall boxes lost %d." % [
+			mount, ", ".join(lost_tubes) if not lost_tubes.is_empty() else "none",
+			", ".join(lost_beams) if not lost_beams.is_empty() else "none",
+			int(result["magazine_lost"]), int(result["sidewall_lost"])])
+	if bool(result["exploded"]):
+		_log("[color=red]  %s fails a structural integrity check and explodes![/color]" % target["name"])
+	elif bool(result["destroyed"]):
+		_log("[color=red]  %s's structure fails completely.[/color]" % target["name"])
 
 
 func _ecm_status(ship: Dictionary) -> Dictionary:
@@ -2499,7 +2641,7 @@ func _ecm_status(ship: Dictionary) -> Dictionary:
 	return {"ready": remaining <= 0.0, "remaining": remaining}
 
 
-func _fire_ecm(ship: Dictionary, missiles_n: int, mql: int) -> Dictionary:
+func _fire_ecm(ship: Dictionary, missiles_n: int, mql: int, from_point = null) -> Dictionary:
 	if missiles_n <= 0:
 		return {"kills": 0, "strength": 0, "fired": false}
 	var status := _ecm_status(ship)
@@ -2507,14 +2649,36 @@ func _fire_ecm(ship: Dictionary, missiles_n: int, mql: int) -> Dictionary:
 		_log("%s ECM is processing another salvo; %.1f s until ready." % [ship["name"], float(status["remaining"])])
 		return {"kills": 0, "strength": 0, "fired": false}
 	var strength := _ecm_of(ship)
-	if strength <= 0:
+	# C5.123: the roll needs at least one surviving ECM box, even a "0" box.
+	var ecm_boxes: int = ship["data"].get("defenses_ship", {}).get("ecm_track", []).size()
+	var ecm_lost: int = int(DamageResolverType.ensure_state(ship).defense_box_losses("ecm_track"))
+	if ecm_boxes - ecm_lost <= 0:
 		return {"kills": 0, "strength": 0, "fired": false}
-	var kills := _ecm_kills(missiles_n, mql + strength)
+	var side := DamageResolverType.incoming_side(ship, from_point)
+	# C5.122: missiles meeting the wedge use the +12 column and ignore the ship's ECM value.
+	var column := mql + _roll_2d10_minus() + (12 if side == "wedge" else strength)
+	var kills := _ecm_kills(missiles_n, column)
+	# C5.124: after the roll, a decoy from the facing mount shifts the column and always kills at
+	# least one more. Hits from ahead, astern or on the wedge can use either broadside's decoys.
+	var decoy_note := ""
+	if missiles_n >= DECOY_MIN_SALVO and kills < missiles_n:
+		var decoy_mounts: Array = []
+		if side == "port" or side == "starboard":
+			decoy_mounts = [DamageResolverType.MOUNT_FOR_SIDE[side]]
+		elif side != "":
+			decoy_mounts = ["port_broadside", "starboard_broadside"]
+		for dm in decoy_mounts:
+			var shift := DamageResolverType.spend_decoy(ship, str(dm))
+			if shift > 0:
+				kills = mini(missiles_n, maxi(_ecm_kills(missiles_n, column + shift), kills + 1))
+				decoy_note = " A %s decoy (+%d) is spent." % [str(dm).replace("_", " "), shift]
+				_record_event("decoy_spent", {"ship_id": str(ship["id"]), "mount": str(dm), "shift": shift})
+				break
 	ship["ecm_ready_at"] = game_time + ECM_COOLDOWN
 	ecm_effects.append({"ship": ship, "age": 0.0, "duration": 0.8, "strength": strength})
 	_record_event("ecm_fire", {"ship_id": str(ship["id"]), "strength": strength, "kills": kills})
-	_log("%s ECM engages at strength %d; %d missiles defeated. Processing window %.1f s." % [
-		ship["name"], strength, kills, ECM_COOLDOWN])
+	_log("%s ECM engages at %s; %d missiles defeated.%s Processing window %.1f s." % [
+		ship["name"], "the wedge (+12)" if side == "wedge" else "strength %d" % strength, kills, decoy_note, ECM_COOLDOWN])
 	return {"kills": kills, "strength": strength, "fired": true}
 
 
@@ -2539,7 +2703,7 @@ func _pd_status(ship: Dictionary) -> Dictionary:
 	return {"ready": ready_count, "total": boxes.size(), "next": next_ready}
 
 
-func _fire_point_defense(ship: Dictionary, missiles_n: int, mql: int) -> Dictionary:
+func _fire_point_defense(ship: Dictionary, missiles_n: int, mql: int, on_wedge: bool = false) -> Dictionary:
 	if missiles_n <= 0:
 		return {"kills": 0, "boxes": 0, "power": 0.0}
 	var ready_boxes: Array = []
@@ -2555,7 +2719,10 @@ func _fire_point_defense(ship: Dictionary, missiles_n: int, mql: int) -> Diction
 	for box in committed:
 		power += float(box["power"])
 		box["ready_at"] = game_time + PD_COOLDOWN
-	var kills := _active_kills(missiles_n, power, mql + randi_range(1, 10))
+	var kills := _active_kills(missiles_n, power, mql + _roll_2d10_minus())
+	if on_wedge:
+		# C5.141: point defense kills are halved against missiles on the wedge, rounded for the attacker.
+		kills = floori(float(kills) / 2.0)
 	pd_effects.append({"ship": ship, "age": 0.0, "duration": 0.55, "shots": committed.size()})
 	_record_event("point_defense_fire", {"ship_id": str(ship["id"]), "boxes": committed.size(), "power": power, "kills": kills})
 	_log("%s point defense fires %d/%d ready boxes (power %.2f); %d missiles destroyed. Cooldown %.1f s." % [
@@ -2592,15 +2759,28 @@ func _sum_track(ship: Dictionary, key: String) -> float:
 	return total
 
 
+# 2d10-: roll two d10, subtract the low die from the high (A1.2). Result 0-9, skewed low.
+func _roll_2d10_minus() -> int:
+	return absi(randi_range(0, 9) - randi_range(0, 9))
+
+
+# C5.125: salvo sizes without their own row are built from several rows (63 = row 60 + row 3).
 func _ecm_kills(missiles_n: int, quality: int) -> int:
 	if missiles_n <= 0 or ecm_rows.is_empty():
 		return 0
-	var best = ecm_rows[0]
-	for row in ecm_rows:
-		if abs(row["n"] - missiles_n) < abs(best["n"] - missiles_n):
-			best = row
 	var q := clampi(quality, 1, 25)
-	return mini(missiles_n, best["vals"][q - 1])
+	var left := missiles_n
+	var kills := 0
+	while left > 0:
+		var best = null
+		for row in ecm_rows:
+			if int(row["n"]) <= left and (best == null or int(row["n"]) > int(best["n"])):
+				best = row
+		if best == null:
+			break
+		kills += int(best["vals"][q - 1])
+		left -= int(best["n"])
+	return mini(missiles_n, kills)
 
 
 func _active_kills(missiles_n: int, probable: float, quality: int) -> int:
@@ -2806,7 +2986,12 @@ func _update_status() -> void:
 	early_btn.disabled = replay_mode
 	middle_btn.disabled = replay_mode
 	late_btn.disabled = replay_mode
-
+	if wedge_option != null:
+		var wf := _active_friendly()
+		wedge_option.disabled = replay_mode or not bool(wf.get("alive", false))
+		var wanted: int = ["", "port", "starboard"].find(str(wf.get("wedge_target", "")))
+		if wanted >= 0 and wedge_option.selected != wanted:
+			wedge_option.select(wanted)
 
 func _log(msg: String) -> void:
 	log_box.append_text(msg + "\n")
@@ -2937,6 +3122,9 @@ func _draw() -> void:
 		_draw_arcs(apollo, ap_screen, px, Color(0.4, 1.0, 0.7))
 	elif selected_ship == "ai":
 		_draw_arcs(ai, a_screen, px, Color(1.0, 0.5, 0.3))
+	_draw_wedge(player, p_screen)
+	_draw_wedge(apollo, ap_screen)
+	_draw_wedge(ai, a_screen)
 	if state == "plan" and _active_friendly()["alive"] and selected_ship in ["player", "apollo"]:
 		_draw_wheel(p_screen if selected_ship == "player" else ap_screen, font)
 	if state == "plan" and (player["alive"] or apollo["alive"]):
@@ -3179,6 +3367,36 @@ func _draw_arcs(sh: Dictionary, sc: Vector2, px: float, col: Color) -> void:
 			pts.append(sc + Vector2.from_angle(a) * rad)
 		draw_colored_polygon(pts, Color(col.r, col.g, col.b, 0.14))
 		draw_polyline(pts, Color(col.r, col.g, col.b, 0.6), 1.0)
+
+
+# Screen angle pointing out of one broadside, found by asking the damage code which mount
+# faces a test point, so it always agrees with how hits are resolved.
+func _broadside_angle(sh: Dictionary, side: String) -> float:
+	var f: float = float(sh["facing"])
+	for a in [f + PI / 2.0, f - PI / 2.0]:
+		var probe: Vector2 = Vector2(sh["pos"]) + Vector2.from_angle(float(a)) * 10.0
+		if str(DamageResolverType.SIDE_FOR_MOUNT.get(DamageResolverType.facing_mount(sh, probe), "")) == side:
+			return float(a)
+	return f + PI / 2.0
+
+
+# A bright band on the broadside the wedge covers; a faint dashed band while the ship is rolling.
+func _draw_wedge(sh: Dictionary, sc: Vector2) -> void:
+	if not bool(sh.get("alive", false)):
+		return
+	var covered := str(sh.get("wedge_side", ""))
+	var rolling: bool = float(sh.get("wedge_roll_left", 0.0)) > 0.0
+	var side := str(sh.get("wedge_target", "")) if rolling else covered
+	if side == "":
+		return
+	var centre := _broadside_angle(sh, side)
+	var half := deg_to_rad(60.0)
+	if rolling:
+		for i in range(6):
+			var a0: float = centre - half + (2.0 * half) * float(i) / 6.0
+			draw_arc(sc, 24.0, a0, a0 + half / 6.0, 4, Color(1.0, 0.95, 0.6, 0.45), 2.0)
+	else:
+		draw_arc(sc, 24.0, centre - half, centre + half, 24, Color(1.0, 0.95, 0.6, 0.9), 4.0)
 
 
 func _draw_range_ring(_s: Dictionary, radius: float, col: Color, label: String, c: Vector2, _mid_world: Vector2, _mid_screen: Vector2, px: float, font: Font) -> void:
