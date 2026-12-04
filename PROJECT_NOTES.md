@@ -59,6 +59,10 @@ Rule references (C5.13 etc.) are to the SITS 2.0 Core Rulebook.
 - Build 40: Wardroom (officer roster): BuPers transfers and requisitions. Arrow keys: they move the
   cursor while a box is being typed in, otherwise they only pan the camera and never move focus
   between buttons, sliders or dropdowns.
+- Build 41: crew alert levels and stamina; time bar resets to T+0 each turn; log scrolls (wheel and
+  trackpad), keeps your place when you scroll back, and lists officers one per line; UI declutter
+  (shorter labels, 3-4 readout tiles instead of 8, incoming row and replay controls appear only
+  when needed, Early/Middle/Late buttons hidden in favour of the time bar).
 
 ## 2. House rules in effect (not in the book)
 
@@ -87,6 +91,24 @@ Missiles
   launchers that bear fire (C1.21, C3.144).
 - Wait until tubes bear (option, on by default): a due salvo order waits until enough ready tubes
   bear, then fires. At T+10 it fires with whatever bears. Linked orders wait for each other.
+
+Crew alert levels and stamina (Build 41)
+
+- Alert dropdown in the command row, for the selected ship or formation. Every ship starts a battle
+  at High alert with 100% stamina. The thin bar under each friendly ship is stamina (cyan, amber
+  under 25%, red at 0); two ticks beside it = action stations, one = high alert, none = at ease.
+- Per 10 s cycle: action stations -3.3 (empty in 5 game minutes), high alert -1.7 (10 minutes),
+  at ease +6.7 (empty to full in 2.5 minutes). Every missile or beam hit that does damage takes
+  1.5 more (at most 12 per impact).
+- Modifier (_alert_mod): +1 at action stations while stamina lasts; -1 at action stations or high
+  alert once stamina is 0 ("WORN OUT"); 0 at ease. It applies to crew checks (+1 to the number
+  needed), crew mistake chance (3 points per step), automatic CM lock time (0.5 s per step), the
+  ECM value and the point defense column. Amber under 25% is a warning only.
+- Surprise attack: an enemy salvo first tracked within 100 hexes (SURPRISE_RANGE) of a ship at ease.
+  That ship's own ECM, point defense and countermissiles can't engage that salvo (escorts still
+  can); only the wedge and sidewalls protect it. The ship then goes to action stations. A salvo
+  first seen further out also calls an at-ease crew to action stations, with no penalty.
+- The enemy sits at high alert and tires the same way; it is never caught at ease (yet).
 
 Wardroom (Build 40)
 
@@ -300,7 +322,10 @@ Rules
   later or with a worse lock when sensors or crew are poor. Reuse the AI CM response (50% of the
   array per salvo) as the starting point. Manual CM orders stay available as an override; the pause
   prompt becomes optional.
-- Crew alert levels (requested 2026-12-03). Per ship, set during planning:
+- Crew alert levels: built in Build 41 (see section 2). Still to do: surprise from an enemy SHIP first
+  detected within 100 hexes (needs hidden ships; the enemy is tracked from the start now); the
+  automatic wedge roll on a surprise; enemy alert choices and surprise against the enemy; an
+  effect for amber (tired) stamina. Original request (2026-12-03):
   - Action stations: +1 to all crew actions (crew checks, ATO lock time, PD/ECM columns) until
 	tired, then -1. Tired after 5 game minutes (30 cycles). Responds automatically to a surprise
 	attack (ECM, decoys, CMs, PD, wedge).
@@ -373,6 +398,18 @@ Headless tests
 
 - `godot --headless --path . -s res://scripts/tests/headless_tests.gd` → "N passed, 0 failed".
   If it fails to compile, the bug may be in the test file.
+
+Alert levels, log and layout (Build 41)
+
+- Each turn starts with the time bar at T+0.
+- Messages: wheel or two-finger scroll goes back through the log; new lines don't jump you to the
+  bottom until you scroll back down. Each wardroom lists one officer per line.
+- With no enemy salvo tracked, the INCOMING row is hidden; the Replay row appears after cycle 1,
+  and its playback controls only while replaying.
+- Set Falcon to At ease and let a salvo appear within 100 hexes: red "Surprise attack!" line, the
+  impact shows ECM 0 and PD 0 from Falcon, and Falcon switches to Action stations.
+- Hold Action stations for 30 cycles: the bar empties, the log says the crew is worn out, and the
+  card shows WORN OUT.
 
 Wardroom and arrow keys (Build 40)
 
