@@ -9,3 +9,4 @@ res://scripts/ui/tube_grid.gd
 res://scripts/damage_resolver.gd
 res://scripts/tests/headless_tests.gd
 res://scripts/combat/fleet_commander.gd
+res://scripts/ui/timeline_strip.gd

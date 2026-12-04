@@ -54,6 +54,7 @@ func _initialize() -> void:
 	_test_sidewall_values()
 	_test_ship_book_tables()
 	_test_fleet_commander()
+	_test_timeline_markers()
 	_test_per_mount_magazines()
 	_test_wedge_side()
 	_test_book_model_resolves()
@@ -531,3 +532,17 @@ func _test_fleet_commander() -> void:
 	_check(bool(cover["withdraw"].get("b", false)), "a ship under 30% hull withdraws")
 	var none := FleetCommanderType.plan(ours, [], {})
 	_check(str(none["doctrine"]) == "none" and (none["assign"] as Dictionary).is_empty(), "no targets, no orders")
+
+
+func _test_timeline_markers() -> void:
+	var strip = TimelineStripType.new()
+	strip.size = Vector2(520.0, 70.0)
+	strip.set_state(2.0, [
+		{"t": 1.0, "kind": "salvo", "label": "#1"},
+		{"t": 1.0, "kind": "maneuver", "label": "#2 turn", "ship_color": Color.GREEN, "mine": false},
+		{"t": 1.0, "kind": "cm", "label": "#3"},
+		{"t": 1.0, "kind": "salvo", "label": "#4"},
+	])
+	_check(strip.markers.size() == 4, "timeline keeps every marker, including maneuvers and other ships' orders")
+	_check(strip._kind_color("maneuver") != strip._kind_color("salvo"), "maneuver markers have their own colour")
+	strip.free()

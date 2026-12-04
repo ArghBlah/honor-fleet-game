@@ -1,5 +1,8 @@
 # Timing strip for the planning cycle: named Early, Middle, and Late bands, queued orders as markers, and a playhead.
 # Click or drag to set the planned time. The scene owns the time and the queue; this control only draws and reports clicks.
+# Markers are shaped and coloured by kind (salvo diamond, countermissile square, maneuver triangle), underlined in
+# the colour of the ship that gives the order, and stacked in up to MAX_ROWS rows so a fleet's orders don't overlap.
+# Orders for the selected ship are bright; the rest of the fleet's are dimmed.
 class_name TimelineStrip
 extends Control
 
@@ -12,12 +15,20 @@ const BAND_NAMES := ["EARLY", "MIDDLE", "LATE"]
 const LABEL := Color(0.62, 0.72, 0.8)
 const SALVO_COLOR := Color(0.35, 0.9, 1.0)
 const CM_COLOR := Color(1.0, 0.72, 0.2)
+const MANEUVER_COLOR := Color(0.75, 0.55, 1.0)
 const PLAYHEAD_COLOR := Color(0.96, 0.96, 0.92)
 const FONT_SIZE := 12
+const SMALL_FONT := 10
+const MAX_ROWS := 3
+const ROW_TOP := 27.0
+const ROW_STEP := 13.0
+const DIM_ALPHA := 0.45
 
 var cycle_seconds := 10.0
 var playhead := 0.0
-var markers: Array = []   # each: {"t": float, "kind": "salvo" or "cm", "label": String}
+# each: {"t": float, "kind": "salvo" | "cm" | "maneuver", "label": String,
+#        optional "ship_color": Color (who gives the order), "mine": bool (belongs to the selected ship)}
+var markers: Array = []
 
 
 func _init() -> void:
@@ -48,6 +59,17 @@ func _gui_input(event: InputEvent) -> void:
 		accept_event()
 
 
+func _kind_color(kind: String) -> Color:
+	match kind:
+		"salvo":
+			return SALVO_COLOR
+		"cm":
+			return CM_COLOR
+		"maneuver":
+			return MANEUVER_COLOR
+	return LABEL
+
+
 func _draw() -> void:
 	var font := ThemeDB.fallback_font
 	var w := size.x
@@ -60,7 +82,7 @@ func _draw() -> void:
 		var x0 := time_to_x(third * float(i), cycle_seconds, w)
 		var x1 := time_to_x(third * float(i + 1), cycle_seconds, w)
 		draw_rect(Rect2(x0, 0.0, x1 - x0, track_y), BAND_TINTS[i])
-		draw_string(font, Vector2(x0 + 6.0, 16.0), BAND_NAMES[i], HORIZONTAL_ALIGNMENT_LEFT, x1 - x0 - 8.0, FONT_SIZE, LABEL)
+		draw_string(font, Vector2(x0 + 6.0, 14.0), BAND_NAMES[i], HORIZONTAL_ALIGNMENT_LEFT, x1 - x0 - 8.0, SMALL_FONT, LABEL)
 
 	draw_line(Vector2(0.0, track_y), Vector2(w, track_y), EDGE, 1.0)
 	for tick in [0.0, 5.0, 10.0]:
@@ -69,18 +91,61 @@ func _draw() -> void:
 		var label_x := clampf(tx, 12.0, w - 12.0)
 		draw_string(font, Vector2(label_x - 12.0, h - 2.0), "%d" % int(tick), HORIZONTAL_ALIGNMENT_CENTER, 24.0, FONT_SIZE, LABEL)
 
-	for m in markers:
+	# Dimmed orders first, so the selected ship's markers sit on top.
+	var ordered: Array = markers.duplicate()
+	ordered.sort_custom(func(a, b) -> bool: return float(a["t"]) < float(b["t"]))
+	var row_end: Array = []        # right edge of the last thing drawn in each row
+	for r in range(MAX_ROWS):
+		row_end.append(-INF)
+	var placed: Array = []
+	for m in ordered:
 		var mx := time_to_x(float(m["t"]), cycle_seconds, w)
-		var my := 34.0
-		var is_salvo := str(m["kind"]) == "salvo"
-		var color := SALVO_COLOR if is_salvo else CM_COLOR
-		draw_circle(Vector2(mx, my), 9.0, Color(color.r, color.g, color.b, 0.18))
-		if is_salvo:
-			draw_colored_polygon(PackedVector2Array([Vector2(mx, my - 6.0), Vector2(mx + 6.0, my), Vector2(mx, my + 6.0), Vector2(mx - 6.0, my)]), color)
-		else:
-			draw_rect(Rect2(mx - 5.0, my - 5.0, 10.0, 10.0), color)
-		draw_string(font, Vector2(mx + 9.0, my + 4.0), str(m["label"]), HORIZONTAL_ALIGNMENT_LEFT, -1.0, FONT_SIZE, color)
+		var text := str(m.get("label", ""))
+		var text_w := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, SMALL_FONT).x
+		# First row with room for marker and label; failing that, the row that frees up soonest, without a label.
+		var row := -1
+		for r in range(MAX_ROWS):
+			if float(row_end[r]) < mx - 7.0:
+				row = r
+				break
+		var show_label := true
+		if row < 0:
+			show_label = false
+			row = 0
+			for r in range(1, MAX_ROWS):
+				if float(row_end[r]) < float(row_end[row]):
+					row = r
+		row_end[row] = maxf(float(row_end[row]), mx + 7.0 + (text_w + 4.0 if show_label else 0.0))
+		placed.append({"m": m, "x": mx, "y": ROW_TOP + ROW_STEP * float(row), "label": show_label, "text": text})
+	for pass_mine in [false, true]:
+		for p in placed:
+			var m: Dictionary = p["m"]
+			if bool(m.get("mine", true)) != pass_mine:
+				continue
+			_draw_marker(font, m, float(p["x"]), float(p["y"]), bool(p["label"]), str(p["text"]))
 
 	var px := time_to_x(playhead, cycle_seconds, w)
 	draw_line(Vector2(px, 0.0), Vector2(px, track_y), PLAYHEAD_COLOR, 2.0)
 	draw_circle(Vector2(px, track_y), 4.0, PLAYHEAD_COLOR)
+
+
+func _draw_marker(font: Font, m: Dictionary, mx: float, my: float, show_label: bool, text: String) -> void:
+	var kind := str(m.get("kind", ""))
+	var color := _kind_color(kind)
+	var alpha := 1.0 if bool(m.get("mine", true)) else DIM_ALPHA
+	color.a = alpha
+	var r := 5.0
+	match kind:
+		"salvo":
+			draw_colored_polygon(PackedVector2Array([Vector2(mx, my - r), Vector2(mx + r, my), Vector2(mx, my + r), Vector2(mx - r, my)]), color)
+		"maneuver":
+			draw_colored_polygon(PackedVector2Array([Vector2(mx - r, my - r), Vector2(mx + r, my), Vector2(mx - r, my + r)]), color)
+		_:
+			draw_rect(Rect2(mx - 4.0, my - 4.0, 8.0, 8.0), color)
+	# Who gives the order: a short underline in that ship's colour.
+	if m.has("ship_color"):
+		var ship_color: Color = m["ship_color"]
+		ship_color.a = alpha
+		draw_line(Vector2(mx - r, my + r + 2.0), Vector2(mx + r, my + r + 2.0), ship_color, 2.0)
+	if show_label and text != "":
+		draw_string(font, Vector2(mx + 8.0, my + 4.0), text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, SMALL_FONT, color)

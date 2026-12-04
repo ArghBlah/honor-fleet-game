@@ -9,7 +9,7 @@ Rule references (C5.13 etc.) are to the SITS 2.0 Core Rulebook.
 
 ## 1. Status
 
-- Latest build: 47. `BUILD_LABEL` in playtest.gd reads 47.
+- Latest build: 49. `BUILD_LABEL` in playtest.gd reads 49.
 - Scenario: chosen on the deployment screen, 1-4 ships per side (default Falcon + Apollo vs Chanson, 200 hexes).
 - playtest.gd is ~3,600 lines. Extracted so far: combat/missile_controller, ship_motion,
   control_groups, firing_arcs; damage_resolver, hit_location_grid, ship_damage_state;
@@ -93,6 +93,20 @@ Rule references (C5.13 etc.) are to the SITS 2.0 Core Rulebook.
   turns badly hurt ships away. Enemy ships now ease off inside 50 hexes instead of charging
   straight through. Commander orders appear in the log in orange when they change; a visible
   enemy escort is joined to its ward by a dotted line; WITHDRAWING chip on the ship card.
+- Build 48: formations and group orders. New Formation menu and spacing box in the command row:
+  line abreast, line ahead, wedge, echelon, screen. The flagship guides; the others keep station
+  every tick (also in the prediction ghosts). Wheel, throttle and queued helm orders for any
+  formation member go to the guide; in a linked group without a formation the wheel turns every
+  ship. Clicking an enemy now targets it with the selected ship, group or formation;
+  Cmd/Ctrl/Shift-click gives the whole fleet that target. Faint station rings on the map and a
+  formation chip on the ship card.
+- Build 49: enemy crews and the time bar. Enemy officers can now fumble salvos and countermissiles
+  (same chances as yours); you see "fumbles a missile launch" only while your sensors hold the
+  ship. Each enemy ship picks its own alert level every cycle and may start a battle at ease, so a
+  dark (ballistic) salvo can catch it by surprise. Time bar (timeline_strip.gd): maneuvers have
+  their own violet triangle, each marker is underlined in its ship's colour, other ships' orders
+  are dimmed, and markers stack in up to three rows instead of overlapping.
+  Formations: user reported a ship misbehaving in Echelon; left as is pending more testing.
 
 ## 2. House rules in effect (not in the book)
 
@@ -171,7 +185,7 @@ Crew alert levels and stamina (Build 41)
   That ship's own ECM, point defense and countermissiles can't engage that salvo (escorts still
   can); only the wedge and sidewalls protect it. The ship then goes to action stations. A salvo
   first seen further out also calls an at-ease crew to action stations, with no penalty.
-- The enemy sits at high alert and tires the same way; it is never caught at ease (yet).
+- The enemy picks its own alert level and tires the same way; since Build 49 it can be caught at ease.
 
 Wardroom (Build 40)
 
@@ -226,7 +240,7 @@ Crew mistakes (Build 36)
   penalty. 70% of mistakes delay the order 1-3 s (lost if that runs past T+10); 30% lose it.
 - Each mistake is logged with the officer and grade. A second mistake by the same officer in a
   battle is flagged as a demotion candidate; the end-of-battle log lists every officer's count.
-  Demotion itself waits for XP and campaign saves. The enemy does not roll for mistakes yet.
+  Demotion itself waits for XP and campaign saves. The enemy rolls for mistakes too (Build 49).
 - Helm wedge roll time x1.3 Poor, x0.8 Veteran, x0.65 Elite, on top of the book's +-1 roll rating.
 
 Officer and crew grades (Build 35)
@@ -359,6 +373,47 @@ Enemy fleet commander (Build 47)
 - Movement: enemy ships close at full thrust, then drop to 25% thrust inside 50 hexes.
 - An enemy ship with no tube bearing on its target at a planned firing time skips that salvo.
 
+Formations and group orders (Build 48)
+
+- A formation is an ordered list of friendly ships. The guide is the first one still alive (the
+  flagship if it is in the formation); if the guide is lost the next ship takes over and the
+  stations close up.
+- Stations, in the guide's frame (ahead, to starboard), at the chosen spacing (default 6 hexes,
+  2-40): line abreast alternates either side of the guide; line ahead is a column astern; wedge
+  steps back and out on alternate sides; echelon steps back and to starboard; screen spaces the
+  others evenly on a circle round the guide.
+- Station keeping: desired velocity = guide velocity + 0.4 x (distance to station), capped at the
+  ship's top speed. The guide is held to 85% of the slowest member's top speed so the others can
+  catch up. A disabled ship drifts out of formation. When the guide cuts its drive (Broadside),
+  everyone takes the guide's heading and coasts.
+- Helm orders (wheel, throttle, queued turn/thrust/coast/broadside) for any member go to the guide.
+  Wedge orders stay with each ship.
+- Choosing a formation applies to the linked group if more than one ship is selected, otherwise to
+  the selected ship's formation, otherwise to every living friendly. "No formation" removes the
+  selected ship or group from its formation (a formation left with one ship dissolves).
+- Targets: a plain click on an enemy gives it to the selected ship, group or formation; a
+  Cmd/Ctrl/Shift-click (or a group that covers the whole fleet) makes it the fleet target and
+  clears group targets. A ship aims at its own target, then the fleet target, then the nearest
+  enemy its sensors hold. Clicking an enemy in the roster works like a plain click.
+
+Enemy crews (Build 49)
+
+- Enemy mistakes: the enemy's tactical officer rolls for each salvo and its assistant tactical
+  officer for each countermissile response, on the same FUMBLE_CHANCE table, alert modifier,
+  traits and bridge penalty as friendly ships. A delay of 1-3 s puts the salvo back on its plan
+  (lost if it would go past T+10); a botch loses it. You are told only "X fumbles a missile launch
+  (late)" and only while your sensors hold X; grades and officers stay hidden until the battle ends.
+- Enemy alert: chosen per ship at the start of each cycle. Action stations with any friendly salvo
+  on its sensors or a friendly ship seen within 120 hexes. At ease while nothing at all is on its
+  sensors and it is already at ease or its stamina is under 60. High alert otherwise. Its alert
+  changes are not logged.
+- Each enemy ship has a 50% chance to start at ease when the battle starts beyond passive sensor
+  range (140 hexes).
+- Surprise now works both ways: a friendly salvo first seen by the enemy within 100 hexes of an
+  enemy ship at ease catches it by surprise (no ECM, PD or countermissiles of its own against that
+  salvo). Powered salvos are seen at 120 hexes, so in practice this means coasting ballistic salvos
+  (seen at 40) or very close launches.
+
 ## 3. Decisions already made
 
 Control groups
@@ -413,8 +468,8 @@ Rules
 
 ## 6. Not yet built
 
-- Fleets, next steps: formations and per-group orders for the player; enemy formation keeping and
-  flanking; deployment beyond 4 per side once performance is checked with dozens of ships.
+- Fleets, next steps: formations for the enemy commander; saving formations with control groups;
+  deployment beyond 4 per side once performance is checked with dozens of ships.
 - Control groups: group badge on the ship card. (Double-tap focus appears built; verify.)
 - Delete the old `_info_text` builder once the ship card is confirmed in play.
 - Damage leaking around the sidewall (C6.113) and the SI core cascade (C circles, C6.4211).
@@ -423,7 +478,7 @@ Rules
   than one ship.
 - Time-on-target sync mode.
 - Maneuver timeline: built in Build 29; single-order removal in Build 31. Still to do:
-  show maneuver markers in their own colour on the time bar (needs ui/timeline_strip.gd); let a maneuver order
+  (maneuver markers got their own colour in Build 49); let a maneuver order
   carry into the next cycle instead of finishing late.
 - Automatic countermissiles: first version in Build 33 (see section 2). Still to do: crew grades in
   the data so crew quality matters; sensor-damage codes; a per-ship response table the player can
@@ -627,6 +682,24 @@ Enemy fleet commander (Build 47)
   it fires countermissiles at salvos aimed at the damaged ship.
 - Below 30%: "turns away to open the range", WITHDRAWING chip; the last enemy never runs.
 - Enemy ships slow down inside 50 hexes rather than flying through your formation.
+
+Formations and group orders (Build 48)
+
+- With 3-4 friendlies, pick Wedge: a log line, station rings appear, the ships move into them.
+- Turn the wheel and change the throttle: the guide turns and the others swing round with it.
+- Change the spacing box: the stations move at once.
+- Lose the guide: the next ship takes over and the formation closes up.
+- Broadside in formation: everyone turns to the guide's heading and coasts.
+- Select one ship, click an enemy: only that ship (or its formation) targets it. Cmd-click: all.
+- The prediction ghosts show the followers holding station.
+
+Enemy crews and time bar (Build 49)
+
+- Long-range start (200+): occasionally a dark ballistic salvo produces the green "Surprise!" line.
+- Over a long battle, an occasional green "X fumbles a missile launch" line for a visible enemy.
+- Time bar with 2+ ships: underline colours match the ships; the selected ship's orders are bright;
+  four orders at the same second stack instead of overlapping; maneuvers are violet triangles.
+- Headless: the two new "timeline" checks pass.
 
 ## 9. Review questions still open
 
