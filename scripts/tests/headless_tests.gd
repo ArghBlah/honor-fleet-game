@@ -15,6 +15,7 @@ const ShipMotionType = preload("res://scripts/combat/ship_motion.gd")
 const FiringArcsType = preload("res://scripts/combat/firing_arcs.gd")
 const ControlGroupsType = preload("res://scripts/combat/control_groups.gd")
 const TimelineStripType = preload("res://scripts/ui/timeline_strip.gd")
+const FleetCommanderType = preload("res://scripts/combat/fleet_commander.gd")
 
 # ContactManager.Quality values, copied so the test does not depend on enum access through preload.
 const Q_UNDETECTED := 0
@@ -52,6 +53,7 @@ func _initialize() -> void:
 	_test_penetration_depth()
 	_test_sidewall_values()
 	_test_ship_book_tables()
+	_test_fleet_commander()
 	_test_per_mount_magazines()
 	_test_wedge_side()
 	_test_book_model_resolves()
@@ -499,3 +501,33 @@ func _test_ship_book_tables() -> void:
 	_check(DamageResolverType.sidewall_value(station, "forward") == -2, "the station bubble covers the ends too")
 	station["sidewall_lost"] = {"port": 4}
 	_check(DamageResolverType.sidewall_value(station, "starboard") == 0, "burned bubble boxes count on every side")
+
+
+func _test_fleet_commander() -> void:
+	var ours := [
+		{"id": "a", "pos": Vector2(100, 0), "hull_frac": 1.0, "alive": true},
+		{"id": "b", "pos": Vector2(100, 12), "hull_frac": 1.0, "alive": true},
+	]
+	var healthy_targets := [
+		{"id": "x", "pos": Vector2(0, 0), "hull_frac": 1.0, "alive": true, "known": true, "threat": 10.0},
+		{"id": "y", "pos": Vector2(0, 12), "hull_frac": 1.0, "alive": true, "known": true, "threat": 10.0},
+	]
+	var split := FleetCommanderType.plan(ours, healthy_targets, {})
+	_check(str(split["doctrine"]) == "split", "two healthy targets: the enemy splits its fire")
+	_check(str(split["assign"]["a"]) != str(split["assign"]["b"]), "split fire puts the two ships on different targets")
+	var hurt_targets := healthy_targets.duplicate(true)
+	hurt_targets[1]["hull_frac"] = 0.4
+	var focus := FleetCommanderType.plan(ours, hurt_targets, split)
+	_check(str(focus["doctrine"]) == "focus" and str(focus["focus_id"]) == "y", "a badly hurt target draws focused fire")
+	_check(str(focus["assign"]["a"]) == "y" and str(focus["assign"]["b"]) == "y", "focused fire puts every ship on it")
+	var hidden := healthy_targets.duplicate(true)
+	hidden[0]["known"] = false
+	var seen_only := FleetCommanderType.plan(ours, hidden, {})
+	_check(str(seen_only["assign"]["a"]) == "y" and str(seen_only["assign"]["b"]) == "y", "the commander only targets ships its sensors hold")
+	var damaged := ours.duplicate(true)
+	damaged[1]["hull_frac"] = 0.25
+	var cover := FleetCommanderType.plan(damaged, healthy_targets, {})
+	_check(str(cover["escort"].get("a", "")) == "b", "a healthy ship escorts its damaged squadron mate")
+	_check(bool(cover["withdraw"].get("b", false)), "a ship under 30% hull withdraws")
+	var none := FleetCommanderType.plan(ours, [], {})
+	_check(str(none["doctrine"]) == "none" and (none["assign"] as Dictionary).is_empty(), "no targets, no orders")

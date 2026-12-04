@@ -8,3 +8,4 @@ res://scripts/ui/salvo_card.gd
 res://scripts/ui/tube_grid.gd
 res://scripts/damage_resolver.gd
 res://scripts/tests/headless_tests.gd
+res://scripts/combat/fleet_commander.gd

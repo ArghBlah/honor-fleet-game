@@ -15,6 +15,7 @@ const CampaignStateType = preload("res://scripts/campaign_state.gd")
 const ShipCardType = preload("res://scripts/ui/ship_card.gd")
 const SalvoCardType = preload("res://scripts/ui/salvo_card.gd")
 const ContactManagerType = preload("res://scripts/sensors/contact_manager.gd")
+const FleetCommanderType = preload("res://scripts/combat/fleet_commander.gd")
 
 var damage_rng := RandomNumberGenerator.new()
 
@@ -65,12 +66,16 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "46"
+const BUILD_LABEL := "47"
 const QUEUE_EPSILON := 0.001 # Floating-point tolerance for scheduled orders
 const WEDGE_ROLL_BASE := 12.0    # HOUSE: seconds to roll = this / roll rating (Chanson's 6 rolls in 2 s)
 const HELM_ROLL_TIME := {"POOR": 1.3, "AVG": 1.0, "VETERAN": 0.8, "ELITE": 0.65}  # HOUSE: wedge roll time by helm grade
 const AI_WEDGE_RANGE := 30.0     # HOUSE: the AI considers rolling for salvos inside this range
 const AI_WEDGE_MIN_SALVO := 6    # HOUSE: ...that have at least this many missiles
+const AI_HOLD_RANGE := 50.0      # HOUSE: inside this range an enemy ship eases off and lets the salvos work
+const AI_HOLD_THRUST := 0.25
+const AI_ESCORT_STATION := 2.0   # HOUSE: an enemy escort holds this many hexes off its ward (PD needs 3)
+const AI_ESCORT_GAIN := 0.5      # how hard an escort steers back to its station
 const DECOY_MIN_SALVO := 4       # HOUSE: decoys are spent automatically on salvos at least this big
 const OFF_BORE_MQL_PENALTY := 2  # HOUSE: powered missiles from tubes that do not bear must turn after launch
 
@@ -84,6 +89,7 @@ var friendlies: Array = []
 var hostiles: Array = []
 var ship_index: Dictionary = {}
 var player_target_id := ""      # the enemy ship friendly orders aim at (click an enemy to change it)
+var commander_plan := {}        # last enemy fleet commander decision (FleetCommander.plan)
 var missiles: Array = []
 var turn := 1
 var state := "plan"              # "plan", "exec", or "over"
@@ -395,6 +401,7 @@ func _new_game() -> void:
 		replay_cycle_option.disabled = true
 	selected_ship = str(_flagship()["id"])
 	player_target_id = str(hostiles[0]["id"]) if not hostiles.is_empty() else ""
+	commander_plan = {}
 	turn = 1
 	cycle_t = 0.0
 	game_time = 0.0
@@ -1329,6 +1336,10 @@ func _is_hostile(s: Dictionary) -> bool:
 
 func _is_hostile_salvo(m: Dictionary) -> bool:
 	return str(m.get("side", "")) == "hostile"
+
+
+func _allies_of(s: Dictionary) -> Array:
+	return hostiles if _is_hostile(s) else friendlies
 
 
 func _enemies_of(s: Dictionary) -> Array:
@@ -2701,6 +2712,7 @@ func _step(dt: float) -> void:
 	_run_queue()
 	for s in hostiles:
 		_run_ai_fire_plan(s)
+		_ai_steer(s)
 	for s in fleet:
 		if s["alive"]:
 			_step_ship(s, dt)
@@ -4806,8 +4818,11 @@ func _ai_respond(ai: Dictionary) -> void:
 	if not bool(ai["alive"]):
 		return
 	var my_id := str(ai["id"])
+	# An escort also answers salvos aimed at the ship it covers.
+	var ward_id := str(ai.get("ai_escort_of", ""))
 	for m in missiles:
-		if m["dead"] or _is_hostile_salvo(m) or str((m["target"] as Dictionary).get("id", "")) != my_id:
+		var aimed_at := str((m["target"] as Dictionary).get("id", ""))
+		if m["dead"] or _is_hostile_salvo(m) or (aimed_at != my_id and aimed_at != ward_id):
 			continue
 		var answered: Dictionary = m.get("ai_responded_by", {})
 		if answered.has(my_id):
@@ -4834,9 +4849,91 @@ func _ship_by_id(ship_id: String) -> Dictionary:
 	return _ship(ship_id)
 
 
+# How much fight a ship has left, 0..1: the lower of hull and (book damage) structural integrity.
+func _health_fraction(s: Dictionary) -> float:
+	var frac := clampf(float(s["hull"]) / maxf(1.0, float(s["hull_max"])), 0.0, 1.0)
+	var si_track: Array = s["data"].get("internals", {}).get("structural_integrity", [])
+	if not si_track.is_empty() and DamageResolverType.uses_book_model(s):
+		frac = minf(frac, clampf(float(si_track.size() - int(s.get("si_hits", 0))) / float(si_track.size()), 0.0, 1.0))
+	return frac
+
+
+# The enemy commander decides targets, escorts and withdrawals for the whole enemy fleet, then each
+# enemy ship plans its own movement and salvos. It only sees friendlies its sensors hold.
 func _ai_plan_all() -> void:
+	var hostile_views: Array = []
+	for s in hostiles:
+		hostile_views.append({"id": str(s["id"]), "pos": Vector2(s["pos"]), "alive": bool(s["alive"]),
+			"hull_frac": _health_fraction(s), "crippled": _disabled_reason(s) != ""})
+	var friendly_views: Array = []
+	for s in friendlies:
+		friendly_views.append({"id": str(s["id"]), "pos": Vector2(s["pos"]), "alive": bool(s["alive"]),
+			"hull_frac": _health_fraction(s), "known": contact_manager.is_currently_detected("hostile", str(s["id"])),
+			"threat": float(_effective_launcher_boxes(s).size())})
+	var previous := commander_plan
+	commander_plan = FleetCommanderType.plan(hostile_views, friendly_views, previous)
+	_log_commander(previous, commander_plan)
+	var assign: Dictionary = commander_plan["assign"]
+	var escort: Dictionary = commander_plan["escort"]
+	var withdraw: Dictionary = commander_plan["withdraw"]
+	for s in hostiles:
+		var sid := str(s["id"])
+		if assign.has(sid):
+			s["ai_target_id"] = str(assign[sid])
+		s["ai_escort_of"] = str(escort.get(sid, ""))
+		s["escort_partner"] = s["ai_escort_of"] != ""
+		s["ai_withdraw"] = withdraw.has(sid)
 	for s in hostiles:
 		_ai_plan(s)
+
+
+# Commander orders go in the log only when they change, so a long battle does not fill it up.
+func _log_commander(before: Dictionary, after: Dictionary) -> void:
+	var doctrine := str(after.get("doctrine", "none"))
+	var old_assign: Dictionary = before.get("assign", {})
+	var new_assign: Dictionary = after.get("assign", {})
+	if _living(hostiles).size() >= 2 and (doctrine != str(before.get("doctrine", "")) or str(after.get("focus_id", "")) != str(before.get("focus_id", "")) or (doctrine == "split" and old_assign != new_assign)):
+		if doctrine == "focus":
+			var focus := _ship(str(after["focus_id"]))
+			if not focus.is_empty():
+				_log("[color=#ff9070]Enemy commander: all ships concentrate fire on %s (%d%% left).[/color]" % [focus["name"], roundi(_health_fraction(focus) * 100.0)])
+		elif doctrine == "split":
+			var pairs := PackedStringArray()
+			for hid in new_assign.keys():
+				pairs.append("%s on %s" % [_ship(str(hid)).get("name", "?"), _ship(str(new_assign[hid])).get("name", "?")])
+			_log("[color=#ff9070]Enemy commander: splitting fire (%s).[/color]" % ", ".join(pairs))
+	var old_escort: Dictionary = before.get("escort", {})
+	var new_escort: Dictionary = after.get("escort", {})
+	for eid in new_escort.keys():
+		if str(old_escort.get(eid, "")) != str(new_escort[eid]):
+			_log("[color=#ff9070]%s closes up to cover the damaged %s.[/color]" % [_ship(str(eid)).get("name", "?"), _ship(str(new_escort[eid])).get("name", "?")])
+	var old_withdraw: Dictionary = before.get("withdraw", {})
+	for wid in (after.get("withdraw", {}) as Dictionary).keys():
+		if not old_withdraw.has(wid):
+			_log("[color=#ff9070]%s is badly hurt and turns away to open the range.[/color]" % _ship(str(wid)).get("name", "?"))
+
+
+# Per-tick steering for enemy escorts: hold station a couple of hexes off the ward, on the side
+# facing the nearest friendly, matching its velocity. Cheap enough to run for every ship every tick.
+func _ai_steer(s: Dictionary) -> void:
+	if not bool(s["alive"]) or str(s.get("ai_escort_of", "")) == "":
+		return
+	var ward := _ship(str(s["ai_escort_of"]))
+	if ward.is_empty() or not bool(ward["alive"]):
+		s["ai_escort_of"] = ""
+		s["escort_partner"] = false
+		return
+	var threat := _nearest_enemy(ward)
+	var toward := (Vector2(threat["pos"]) - Vector2(ward["pos"])).normalized() if not threat.is_empty() else Vector2.RIGHT.rotated(float(ward["facing"]))
+	var station: Vector2 = Vector2(ward["pos"]) + toward * AI_ESCORT_STATION
+	var desired: Vector2 = Vector2(ward["vel"]) + (station - Vector2(s["pos"])) * AI_ESCORT_GAIN
+	var top := float(s["max_speed"])
+	if desired.length() > top:
+		desired = desired.normalized() * top
+	if desired.length() > 0.05:
+		s["plan_facing"] = desired.angle()
+	s["plan_thrust"] = clampf(desired.length() / maxf(0.001, top), 0.0, 1.0)
+	s["coast"] = false
 
 
 func _ai_plan(ai: Dictionary) -> void:
@@ -4848,9 +4945,17 @@ func _ai_plan(ai: Dictionary) -> void:
 	if target.is_empty():
 		return
 	ai["ai_target_id"] = str(target["id"])
-	ai["plan_facing"] = (target["pos"] - ai["pos"]).angle()
-	ai["plan_thrust"] = 1.0
+	var range_to_target: float = Vector2(ai["pos"]).distance_to(Vector2(target["pos"]))
 	ai["coast"] = false
+	if bool(ai.get("ai_withdraw", false)):
+		# Badly hurt: turn away at full thrust; keep countermissiles for self-defence, fire no salvos.
+		ai["plan_facing"] = (Vector2(ai["pos"]) - Vector2(target["pos"])).angle()
+		ai["plan_thrust"] = 1.0
+		return
+	if str(ai.get("ai_escort_of", "")) == "":
+		# Escorts are steered every tick by _ai_steer; everyone else closes, then eases off inside hold range.
+		ai["plan_facing"] = (target["pos"] - ai["pos"]).angle()
+		ai["plan_thrust"] = 1.0 if range_to_target > AI_HOLD_RANGE else AI_HOLD_THRUST
 	if bool(_bridge_state(ai)["gone"]):
 		return
 	var range_now := int(round(ai["pos"].distance_to(target["pos"])))
@@ -4905,6 +5010,9 @@ func _run_ai_fire_plan(ai: Dictionary) -> void:
 			ballistic = false
 			activation_delay = 0.0
 			_log("%s re-checks its salvo at range %d: too close for ballistic, launching powered." % [ai["name"], range_now])
+		# An escort or a turning ship may have nothing bearing; it skips the salvo quietly.
+		if int(_tubes_bearing(ai, target, float(ai["facing"]))["count"]) == 0:
+			continue
 		_launch(ai, target, int(order["n"]), false, [], ballistic, activation_delay)
 
 
@@ -5459,6 +5567,8 @@ func _fire_point_defense(ship: Dictionary, missiles_n: int, mql: int, on_wedge: 
 # for the whole cycle (C5.143). A bridge down to its circles adds its penalty.
 # Who a ship escorts: the flagship, or (for the flagship itself) the nearest other living friendly.
 func _escort_partner(s: Dictionary) -> Dictionary:
+	if _is_hostile(s):
+		return _ship(str(s.get("ai_escort_of", "")))
 	var flag := _flagship()
 	if not flag.is_empty() and str(flag["id"]) != str(s["id"]):
 		return flag
@@ -5475,7 +5585,7 @@ func _escort_partner(s: Dictionary) -> Dictionary:
 
 
 func _escort_checks() -> void:
-	for s in _friendly_ships():
+	for s in fleet:
 		s["escort_ok"] = false
 		if not bool(s["alive"]) or not bool(s.get("escort_partner", false)):
 			continue
@@ -5502,7 +5612,7 @@ func _escort_point_defense(target: Dictionary, missiles_n: int, mql: int, from_p
 		return 0
 	var total := 0
 	var left := missiles_n
-	for escort in _friendly_ships():
+	for escort in _allies_of(target):
 		if left <= 0:
 			break
 		if str(escort["id"]) == str(target["id"]) or not bool(escort["alive"]) or not bool(escort.get("escort_ok", false)):
@@ -5678,6 +5788,8 @@ func _ship_chips(sh: Dictionary) -> Array:
 		chips.append({"text": "COAST", "kind": "info"})
 	if bool(sh.get("escort_ok", false)):
 		chips.append({"text": "ESCORT", "kind": "good"})
+	if bool(sh.get("ai_withdraw", false)):
+		chips.append({"text": "WITHDRAWING", "kind": "warn"})
 	var bridge := _bridge_state(sh)
 	if not bool(bridge["gone"]) and bool(bridge["impaired"]):
 		chips.append({"text": "BRIDGE %+d" % int(bridge["penalty"]), "kind": "warn"})
@@ -6078,6 +6190,12 @@ func _draw() -> void:
 			var uncertainty := maxf(10.0, float(e_contact.get("uncertainty", 0.0)) * px)
 			draw_arc(lost_screen, uncertainty, 0.0, TAU, 48, Color(1.0, 0.5, 0.3, 0.35), 2.0)
 			draw_string(font, lost_screen + Vector2(10, -10), "LOST: %s" % e["name"], HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(1.0, 0.65, 0.4, 0.7))
+
+	# An enemy escort you can see is joined to the ship it covers by a faint dotted line.
+	for e in hostiles:
+		var ward_key := str(e.get("ai_escort_of", ""))
+		if ward_key != "" and bool(e["alive"]) and screen.has(ward_key) and _detected_ship(e) and _detected_ship(_ship(ward_key)):
+			_draw_dotted_link(screen[str(e["id"])], screen[ward_key], Color(1.0, 0.55, 0.35, 0.55))
 
 	# Fleet target: a dashed red bracket round the enemy your orders aim at.
 	var aim := _target_of(active) if not active.is_empty() else {}

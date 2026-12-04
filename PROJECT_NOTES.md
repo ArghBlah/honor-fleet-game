@@ -9,7 +9,7 @@ Rule references (C5.13 etc.) are to the SITS 2.0 Core Rulebook.
 
 ## 1. Status
 
-- Latest build: 46. `BUILD_LABEL` in playtest.gd reads 46.
+- Latest build: 47. `BUILD_LABEL` in playtest.gd reads 47.
 - Scenario: chosen on the deployment screen, 1-4 ships per side (default Falcon + Apollo vs Chanson, 200 hexes).
 - playtest.gd is ~3,600 lines. Extracted so far: combat/missile_controller, ship_motion,
   control_groups, firing_arcs; damage_resolver, hit_location_grid, ship_damage_state;
@@ -87,6 +87,12 @@ Rule references (C5.13 etc.) are to the SITS 2.0 Core Rulebook.
   can be "none"; at least one per side). Each enemy ship runs its own AI. Click an enemy (map or
   roster) to make it the fleet target. The roster grows with the fleet and switches to one-line
   rows above 8 ships. Older deployment saves are converted automatically.
+- Build 47: enemy fleet commander (new scripts/combat/fleet_commander.gd, pure logic with headless
+  tests). Once per cycle it splits or concentrates the enemy's fire, sends a healthy ship to escort
+  a damaged one (escort station keeping, shared point defense, countermissiles for the ward) and
+  turns badly hurt ships away. Enemy ships now ease off inside 50 hexes instead of charging
+  straight through. Commander orders appear in the log in orange when they change; a visible
+  enemy escort is joined to its ward by a dotted line; WITHDRAWING chip on the ship card.
 
 ## 2. House rules in effect (not in the book)
 
@@ -138,15 +144,15 @@ Ship traits (Build 42)
   - Deadeye: 40 career missile hits. -1 MQL on its salvos.
   - Hawkeye: 60 career defensive kills. Automatic CMs lock on 0.5 s sooner.
   - Tight ship: a battle with no crew mistakes, after at least 2 battles. -2 to the mistake chance.
-	Lost after a battle with 3 or more mistakes.
+    Lost after a battle with 3 or more mistakes.
   - Iron crew: came through a battle after taking 25 or more hits. Hits drain half the stamina.
   - Handy engineers: 6 career repairs. +1 to damage control rolls.
 - Bad traits (each clears with a better showing):
   - Sloppy: 3+ crew mistakes in one battle. +3 to the mistake chance. Cleared by a battle with none.
   - Shaken: caught at ease by a surprise attack. Stamina drains 25% faster on alert. Cleared by a
-	win without being surprised.
+    win without being surprised.
   - Jinxed: ended a battle with systems needing a drydock. -1 to damage control rolls. Cleared by a
-	battle that ends with none.
+    battle that ends with none.
 - Thresholds are constants (TRAIT_*) near SHIP_TRAITS in playtest.gd.
 
 Crew alert levels and stamina (Build 41)
@@ -334,6 +340,25 @@ Fleets (Build 46)
 - Duplicate classes get a numeral (Falcon II) and their own id (falcon_2), so a second Falcon has
   its own campaign record.
 
+Enemy fleet commander (Build 47)
+
+- Runs at the start of each cycle and sees only friendly ships its sensors hold (if none, it
+  steers for the last known ones). Constants are at the top of fleet_commander.gd.
+- Target value: damage already done (finish hurt ships) x3, plus working tubes (biggest threat)
+  x1.5, minus distance from the enemy squadron.
+- Focus fire when the best target is at or under 55% health, when there are at least two enemy
+  ships per target, or when only one target is left. Otherwise split fire: each extra ship on a
+  target costs it 1.2 points. Ships keep last cycle's target unless another is clearly better.
+- Health = the lower of hull and structural integrity (book damage ships).
+- Under 50% health (or disabled): the nearest healthy enemy ship within 60 hexes becomes its
+  escort. The escort holds 2 hexes off the ward on the side facing the nearest friendly, matching
+  its velocity (steered every tick), makes the normal escort crew check, adds point defense and
+  answers salvos aimed at the ward with its own countermissiles.
+- Under 30% health: the ship turns away at full thrust and fires no salvos (countermissiles and
+  wedge still work). The last enemy ship never withdraws; it fights or strikes.
+- Movement: enemy ships close at full thrust, then drop to 25% thrust inside 50 hexes.
+- An enemy ship with no tube bearing on its target at a planned firing time skips that salvo.
+
 ## 3. Decisions already made
 
 Control groups
@@ -388,9 +413,8 @@ Rules
 
 ## 6. Not yet built
 
-- Fleets, next steps (Build 46 built the base): a fleet commander for the enemy (split or focus
-  fire, cover damaged ships with escorts, hold formation); formations and per-group orders for
-  the player; deployment beyond 4 per side once performance is checked with dozens of ships.
+- Fleets, next steps: formations and per-group orders for the player; enemy formation keeping and
+  flanking; deployment beyond 4 per side once performance is checked with dozens of ships.
 - Control groups: group badge on the ship card. (Double-tap focus appears built; verify.)
 - Delete the old `_info_text` builder once the ship card is confirmed in play.
 - Damage leaking around the sidewall (C6.113) and the SI core cascade (C circles, C6.4211).
@@ -593,6 +617,16 @@ Fleets (Build 46)
 - Each enemy logs its own plan and fires its own salvos; each answers salvos aimed at it.
 - Roster height fits the ship count; with 9+ ships rows go to one line.
 - An old save (Build 45 deployment) loads as Falcon + Apollo vs Chanson or whatever was saved.
+
+Enemy fleet commander (Build 47)
+
+- Headless tests: the seven "fleet commander" checks pass.
+- 2v2 with both friendlies healthy: orange "splitting fire" line, each enemy on a different ship.
+- Hurt one friendly below about half: "all ships concentrate fire on ..." and both enemies shoot it.
+- Hurt an enemy below half: another enemy "closes up to cover" it, a dotted line joins them, and
+  it fires countermissiles at salvos aimed at the damaged ship.
+- Below 30%: "turns away to open the range", WITHDRAWING chip; the last enemy never runs.
+- Enemy ships slow down inside 50 hexes rather than flying through your formation.
 
 ## 9. Review questions still open
 
