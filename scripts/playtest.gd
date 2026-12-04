@@ -52,7 +52,10 @@ const NEAR_RANGE := 28           # top of the book's missile range bands
 const PAN_PX_PER_S := 500.0      # arrow-key panning speed, screen pixels per second
 const ARROW_KEYS := [KEY_LEFT, KEY_RIGHT, KEY_UP, KEY_DOWN]
 const TRAIL_STEP := 0.5          # game seconds between trail dots
-const TRAIL_MAX := 140
+const TRAIL_MAX := 60           # 3 cycles of 10 s at one point every TRAIL_STEP; fades out toward the oldest
+const NEBULA_TEXTURE_SIZE := Vector2i(256, 144)
+const VIEW_MARGIN := 60.0        # pixels past the edge of the map still drawn (labels, glows)
+const MISSILE_LABEL_LIMIT := 12  # more salvos on screen than this: only label the ones that matter
 const BEAM_INTERVAL := 2.5       # HOUSE: game seconds between beam volleys while in range           # trail length in dots (about 70 game seconds)
 const SENSOR_RANGE := 120.0
 const PASSIVE_SHIP_RANGE := 140.0
@@ -67,7 +70,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "52"
+const BUILD_LABEL := "53"
 const QUEUE_EPSILON := 0.001 # Floating-point tolerance for scheduled orders
 const WEDGE_ROLL_BASE := 12.0    # HOUSE: seconds to roll = this / roll rating (Chanson's 6 rolls in 2 s)
 const HELM_ROLL_TIME := {"POOR": 1.3, "AVG": 1.0, "VETERAN": 0.8, "ELITE": 0.65}  # HOUSE: wedge roll time by helm grade
@@ -99,6 +102,11 @@ var player_target_id := ""      # the enemy ship friendly orders aim at (click a
 var commander_plan := {}        # last enemy fleet commander decision (FleetCommander.plan)
 var perf_sim_ms := 0.0          # smoothed cost of one simulation step (performance readout)
 var perf_predict_ms := 0.0      # cost of the last movement preview
+var nebula_texture: ImageTexture
+var last_roster_rows: Array = []
+var last_roster_footer := ""
+var last_ship_card_data := {}
+var last_salvo_card_data := {}
 var formations := {}            # formation id -> {"type", "spacing", "members": [ship ids, guide first]}
 var next_formation_id := 1
 var formation_option: OptionButton
@@ -2795,7 +2803,10 @@ func _refresh_roster() -> void:
 			"condition": _ship_condition(enemy), "stamina": -1.0})
 	var footer_text := "RANGE %d   CONTACT %s" % [_range(), contact_manager.quality_name("friendly", str(aim["id"])) if not aim.is_empty() else "-"]
 	_size_roster(rows.size())
-	fleet_roster.set_data(rows, footer_text)
+	if rows != last_roster_rows or footer_text != last_roster_footer:
+		last_roster_rows = rows
+		last_roster_footer = footer_text
+		fleet_roster.set_data(rows, footer_text)
 
 
 # The roster grows with the fleet; past COMPACT_AFTER ships it switches to compact one-line rows.
@@ -6600,7 +6611,10 @@ func _update_info() -> void:
 	if selection_focus == "salvo" and not selected_salvo.is_empty() and not bool(selected_salvo.get("dead", false)):
 		ship_card.visible = false
 		salvo_card.visible = true
-		salvo_card.set_data(_salvo_card_data(selected_salvo))
+		var salvo_snapshot := _salvo_card_data(selected_salvo)
+		if salvo_snapshot != last_salvo_card_data:
+			last_salvo_card_data = salvo_snapshot
+			salvo_card.set_data(salvo_snapshot)
 		return
 	if selected_ship == "":
 		ship_card.visible = false
@@ -6613,7 +6627,10 @@ func _update_info() -> void:
 		return
 	salvo_card.visible = false
 	ship_card.visible = true
-	ship_card.set_data(_ship_card_data(sh))
+	var card_snapshot := _ship_card_data(sh)
+	if card_snapshot != last_ship_card_data:
+		last_ship_card_data = card_snapshot
+		ship_card.set_data(card_snapshot)
 
 
 func _update_status() -> void:
@@ -6806,6 +6823,8 @@ func _draw() -> void:
 	var active := _active_friendly()
 	var active_screen: Vector2 = screen.get(str(active.get("id", "")), mid_screen)
 	last_player_screen = active_screen
+	# Only what can be seen is drawn: ships, trails, salvos and effects off the map are skipped.
+	var view := Rect2(-VIEW_MARGIN, -VIEW_MARGIN, size.x + 2.0 * VIEW_MARGIN, map_h + 2.0 * VIEW_MARGIN)
 
 	# Ships linked for a synchronized launch are joined by a dotted line to the first of them.
 	if launch_group.size() > 1 and screen.has(str(launch_group[0])):
@@ -6824,11 +6843,13 @@ func _draw() -> void:
 
 	for s in fleet:
 		if not _is_hostile(s) or _detected_ship(s):
-			_draw_trail(str(s["id"]), mid_world, mid_screen, px, _ship_color(s))
+			_draw_trail(str(s["id"]), mid_world, mid_screen, px, _ship_color(s), view)
 
 
 	for cm in cms:
 		var cs: Vector2 = mid_screen + (cm["pos"] - mid_world) * px
+		if not view.has_point(cs):
+			continue
 		# Glow, a short tail pointing back along its path, and a bright core.
 		draw_circle(cs, 7.0, Color(0.5, 0.8, 1.0, 0.18))
 		var cm_vel: Vector2 = cm["vel"]
@@ -6836,10 +6857,19 @@ func _draw() -> void:
 			draw_line(cs, cs - cm_vel.normalized() * 14.0, Color(0.5, 0.8, 1.0, 0.6), 2.0)
 		draw_circle(cs, 3.5, Color(0.6, 0.9, 1.0))
 
+	# With a crowd of salvos on screen, only the ones that matter get a count label: the selected
+	# salvo, the one under the mouse, and salvos aimed at or fired by the selected ship.
+	var salvos_in_view := 0
+	for m in missiles:
+		if not m["dead"] and view.has_point(mid_screen + (m["pos"] - mid_world) * px):
+			salvos_in_view += 1
+	var crowded := salvos_in_view > MISSILE_LABEL_LIMIT
 	for m in missiles:
 		if m["dead"] or (_is_hostile_salvo(m) and not _detected(m)):
 			continue
 		var ms: Vector2 = mid_screen + (m["pos"] - mid_world) * px
+		if not view.has_point(ms):
+			continue
 		if m["id"] == selected_id:
 			draw_arc(ms, 9.0, 0.0, TAU, 24, Color(1, 1, 1), 1.5)
 		var tgt: Dictionary = m["target"]
@@ -6854,7 +6884,7 @@ func _draw() -> void:
 		# Just the count on the map; range and time when the salvo is selected or under the mouse.
 		if m["id"] == selected_id or ms.distance_to(map_hover) <= 14.0:
 			draw_string(font, ms + Vector2(8, -6), "#%d  ×%d  %d hexes  %.0f s" % [m["id"], m["n"], int(round(d)), eta], HORIZONTAL_ALIGNMENT_LEFT, -1, 11, col)
-		else:
+		elif not crowded or str(tgt.get("id", "")) == selected_ship or str((m["shooter"] as Dictionary).get("id", "")) == selected_ship:
 			draw_string(font, ms + Vector2(8, -6), "×%d" % int(m["n"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, col)
 
 	for effect in beam_effects:
@@ -6862,6 +6892,8 @@ func _draw() -> void:
 		var to_ship: Dictionary = effect["to"]
 		var a: Vector2 = mid_screen + (Vector2(from_ship["pos"]) - mid_world) * px
 		var b: Vector2 = mid_screen + (Vector2(to_ship["pos"]) - mid_world) * px
+		if not view.intersects(Rect2(a, Vector2.ZERO).expand(b)):
+			continue
 		var alpha := 1.0 - float(effect["age"]) / float(effect["duration"])
 		for beam_index in range(mini(5, int(effect["count"]))):
 			var offset := Vector2(0, float(beam_index - 2) * 2.0)
@@ -6869,6 +6901,8 @@ func _draw() -> void:
 	for effect in ecm_effects:
 		var ship: Dictionary = effect["ship"]
 		var c: Vector2 = mid_screen + (Vector2(ship["pos"]) - mid_world) * px
+		if not view.has_point(c):
+			continue
 		var progress := float(effect["age"]) / float(effect["duration"])
 		for ring_index in range(3):
 			var radius := 14.0 + 24.0 * progress + ring_index * 9.0
@@ -6876,6 +6910,8 @@ func _draw() -> void:
 	for effect in pd_effects:
 		var ship: Dictionary = effect["ship"]
 		var c: Vector2 = mid_screen + (Vector2(ship["pos"]) - mid_world) * px
+		if not view.has_point(c):
+			continue
 		var alpha := 1.0 - float(effect["age"]) / float(effect["duration"])
 		for shot_index in range(int(effect["shots"])):
 			var angle := TAU * float(shot_index) / float(maxi(1, int(effect["shots"]))) + float(effect["age"]) * 5.0
@@ -6883,10 +6919,11 @@ func _draw() -> void:
 			draw_line(c, tracer_end, Color(1.0, 0.75, 0.2, alpha), 1.5)
 
 	for s in friendlies:
-		_draw_ship(s, screen[str(s["id"])], _ship_color(s), font)
+		if view.has_point(screen[str(s["id"])]):
+			_draw_ship(s, screen[str(s["id"])], _ship_color(s), font)
 	for e in hostiles:
 		var e_id := str(e["id"])
-		if _detected_ship(e):
+		if _detected_ship(e) and view.has_point(screen[e_id]):
 			_draw_ship(e, screen[e_id], _ship_color(e), font)
 		elif contact_manager.quality("friendly", e_id) == ContactManagerType.Quality.LOST:
 			var e_contact := contact_manager.get_contact("friendly", e_id)
@@ -7147,29 +7184,74 @@ func _draw_dotted_link(a: Vector2, b: Vector2, col: Color) -> void:
 
 func _draw_background(map_h: float, mid_world: Vector2, _px: float) -> void:
 	draw_rect(Rect2(0, 0, size.x, map_h), Color(0.012, 0.012, 0.03))
-	# Nebula: soft layered blobs, drifting slowly with the camera.
-	for n in nebulae:
-		var c := Vector2(n["x"] * size.x, n["y"] * map_h) - (mid_world * 0.0)
-		var rad: float = float(n["r"]) * maxf(size.x, map_h)
-		var col: Color = n["c"]
-		for layer in range(6):
-			draw_circle(c, rad * (1.0 - layer * 0.14), Color(col.r, col.g, col.b, 0.035))
-	# Stars: two depths, the nearer ones move faster as you pan.
+	# Nebula: painted once into a small texture and stretched over the map (it is soft, so the low
+	# resolution doesn't show). Was 36 big see-through circles every frame.
+	if nebula_texture == null:
+		nebula_texture = _paint_nebula()
+	draw_texture_rect(nebula_texture, Rect2(0, 0, size.x, map_h), false)
+	# Stars: two depths, the nearer ones move faster as you pan. Tiny squares draw far cheaper than circles.
 	for st in stars:
 		var x := fposmod(float(st["x"]) * size.x - mid_world.x * float(st["d"]) * 0.8, size.x)
 		var y := fposmod(float(st["y"]) * map_h - mid_world.y * float(st["d"]) * 0.8, map_h)
-		draw_circle(Vector2(x, y), float(st["r"]), Color(1, 1, 1, 0.3 + 0.6 * float(st["d"])))
+		var r := float(st["r"])
+		draw_rect(Rect2(x - r * 0.5, y - r * 0.5, r * 1.4, r * 1.4), Color(1, 1, 1, 0.3 + 0.6 * float(st["d"])))
 
 
-func _draw_trail(who: String, mid_world: Vector2, mid_screen: Vector2, px: float, col: Color) -> void:
+# The nebula layer, once: each blob is the same six stacked soft discs the old drawing used.
+func _paint_nebula() -> ImageTexture:
+	var w := NEBULA_TEXTURE_SIZE.x
+	var h := NEBULA_TEXTURE_SIZE.y
+	var img := Image.create_empty(w, h, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0, 0, 0, 0))
+	var aspect := 16.0 / 9.0
+	for n in nebulae:
+		var col: Color = n["c"]
+		var cx := float(n["x"]) * float(w)
+		var cy := float(n["y"]) * float(h)
+		var rad := float(n["r"]) * float(w)   # the old radius scaled with the wider side
+		var x0 := maxi(0, int(cx - rad))
+		var x1 := mini(w - 1, int(cx + rad))
+		var y0 := maxi(0, int(cy - rad / aspect))
+		var y1 := mini(h - 1, int(cy + rad / aspect))
+		for y in range(y0, y1 + 1):
+			for x in range(x0, x1 + 1):
+				var dist := Vector2(float(x) - cx, (float(y) - cy) * aspect).length() / maxf(1.0, rad)
+				var layers := 0
+				for layer in range(6):
+					if dist <= 1.0 - float(layer) * 0.14:
+						layers += 1
+				if layers == 0:
+					continue
+				var add := 1.0 - pow(1.0 - 0.035, float(layers))
+				var under := img.get_pixel(x, y)
+				var a := under.a + add * (1.0 - under.a)
+				var mix := add / maxf(0.0001, a)
+				img.set_pixel(x, y, Color(lerpf(under.r, col.r, mix), lerpf(under.g, col.g, mix), lerpf(under.b, col.b, mix), a))
+	return ImageTexture.create_from_image(img)
+
+
+func _draw_trail(who: String, mid_world: Vector2, mid_screen: Vector2, px: float, col: Color, view: Rect2) -> void:
 	if not trails.has(who):
 		trails[who] = []
 	var t: Array = trails[who]
 	var n := t.size()
+	if n < 2:
+		return
+	# One line per ship that fades out toward the oldest point (was one circle per dot). Skipped
+	# when the whole trail is off screen.
+	var points := PackedVector2Array()
+	points.resize(n)
+	var colors := PackedColorArray()
+	colors.resize(n)
+	var bounds := Rect2(mid_screen + (Vector2(t[0]) - mid_world) * px, Vector2.ZERO)
 	for i in range(n):
-		var sc: Vector2 = mid_screen + (t[i] - mid_world) * px
-		var alpha := 0.15 + 0.6 * float(i + 1) / float(n)
-		draw_circle(sc, 1.8, Color(col.r, col.g, col.b, alpha))
+		var sc: Vector2 = mid_screen + (Vector2(t[i]) - mid_world) * px
+		points[i] = sc
+		bounds = bounds.expand(sc)
+		colors[i] = Color(col.r, col.g, col.b, 0.7 * float(i) / float(n - 1))
+	if not view.intersects(bounds):
+		return
+	draw_polyline_colors(points, colors, 1.5)
 
 
 func _draw_arcs(sh: Dictionary, sc: Vector2, px: float, col: Color) -> void:

@@ -9,7 +9,7 @@ Rule references (C5.13 etc.) are to the SITS 2.0 Core Rulebook.
 
 ## 1. Status
 
-- Latest build: 52. `BUILD_LABEL` in playtest.gd reads 52.
+- Latest build: 53. `BUILD_LABEL` in playtest.gd reads 53.
 - Scenario: chosen on the deployment screen, 1-12 ships per side (default Falcon + Apollo vs Chanson, 200 hexes).
 - playtest.gd is ~3,600 lines. Extracted so far: combat/missile_controller, ship_motion,
   control_groups, firing_arcs; damage_resolver, hit_location_grid, ship_damage_state;
@@ -124,6 +124,13 @@ Rule references (C5.13 etc.) are to the SITS 2.0 Core Rulebook.
   line abreast beyond) and steers the formation as one body; ships it detaches to escort or pull
   back leave the formation. Performance readout at the bottom right of the map (fps, ms per sim
   step, ms per movement preview, ships in play). Eight colours per side.
+- Build 53: drawing speed-ups after a 12v12 ran at 15-20 fps zoomed in with many missiles (sim
+  step 1.0 ms, so the cost was drawing). Nebula painted once into a texture; stars drawn as tiny
+  squares; each ship trail is one fading line instead of up to 140 circles, and keeps 3 cycles
+  (60 points), fading out from the oldest (user request); ships, salvos, countermissiles, beams,
+  ECM and PD effects off the map are skipped; with more than 12 salvos on screen only the selected
+  ship's, the selected and the hovered salvo get labels; fleet list and cards only redraw when
+  their contents change.
 
 ## 2. House rules in effect (not in the book)
 
@@ -175,15 +182,15 @@ Ship traits (Build 42)
   - Deadeye: 40 career missile hits. -1 MQL on its salvos.
   - Hawkeye: 60 career defensive kills. Automatic CMs lock on 0.5 s sooner.
   - Tight ship: a battle with no crew mistakes, after at least 2 battles. -2 to the mistake chance.
-    Lost after a battle with 3 or more mistakes.
+	Lost after a battle with 3 or more mistakes.
   - Iron crew: came through a battle after taking 25 or more hits. Hits drain half the stamina.
   - Handy engineers: 6 career repairs. +1 to damage control rolls.
 - Bad traits (each clears with a better showing):
   - Sloppy: 3+ crew mistakes in one battle. +3 to the mistake chance. Cleared by a battle with none.
   - Shaken: caught at ease by a surprise attack. Stamina drains 25% faster on alert. Cleared by a
-    win without being surprised.
+	win without being surprised.
   - Jinxed: ended a battle with systems needing a drydock. -1 to damage control rolls. Cleared by a
-    battle that ends with none.
+	battle that ends with none.
 - Thresholds are constants (TRAIT_*) near SHIP_TRAITS in playtest.gd.
 
 Crew alert levels and stamina (Build 41)
@@ -511,9 +518,9 @@ Rules
   - Bow/stern armor is +1 on every sheet except Astra, Pegasus and Starhauler (+2/+2).
   - Mazur (LAC) has no hit location table (squadron damage track) and stays on the simple model.
   - Scale and core armor were already in the pilot JSONs; spot-checked Sword (5/1) and Pegasus
-	(1/0) against the sheets. Reliant and Mendelssohn sheets print SCALE 7.
+    (1/0) against the sheets. Reliant and Mendelssohn sheets print SCALE 7.
   - Whether a class gets the detailed model also needs its hit location CSV to have full-width
-	rows; the deployment list says "detailed damage" or "simple damage" for each class.
+    rows; the deployment list says "detailed damage" or "simple damage" for each class.
 - Hit table CSVs: the game assumes the top row is the starboard edge and rows are listed top to
   bottom as printed on the SSD. Check each ship's CSV against its SSD.
 - SI track in ship JSON: every number is treated as an octagon (explosion check, C6.4213). If the
@@ -551,19 +558,19 @@ Rules
   automatic wedge roll on a surprise; enemy alert choices and surprise against the enemy; an
   effect for amber (tired) stamina. Original request (2026-12-03):
   - Action stations: +1 to all crew actions (crew checks, ATO lock time, PD/ECM columns) until
-    tired, then -1. Tired after 5 game minutes (30 cycles). Responds automatically to a surprise
-    attack (ECM, decoys, CMs, PD, wedge).
+	tired, then -1. Tired after 5 game minutes (30 cycles). Responds automatically to a surprise
+	attack (ECM, decoys, CMs, PD, wedge).
   - High alert: no modifier. Tired after 10 game minutes (60 cycles). Also responds automatically.
   - At ease: no automatic response to a surprise attack (first salvo meets only passive
-    defenses). Recovers to fully rested in 2.5 game minutes (15 cycles).
+	defenses). Recovers to fully rested in 2.5 game minutes (15 cycles).
   - Design notes: track stamina as a 0-100 meter so going back to high alert from action stations
-    keeps partial fatigue; a battle from 200 hexes lasts roughly 3-5 game minutes, so 5 minutes at
-    action stations rarely bites in the current scenario but will in longer campaign engagements.
-    Ties into the planned crew grades (D1.1) and crew fatigue roadmap item. Surprise attack =
-    first salvo detected while the ship is not at action stations or high alert.
+	keeps partial fatigue; a battle from 200 hexes lasts roughly 3-5 game minutes, so 5 minutes at
+	action stations rarely bites in the current scenario but will in longer campaign engagements.
+	Ties into the planned crew grades (D1.1) and crew fatigue roadmap item. Surprise attack =
+	first salvo detected while the ship is not at action stations or high alert.
   - Additions (2026-12-03): taking and surviving hits drains stamina faster (crew killed and
-    injured). Surprise attack = an enemy ship or missile salvo first detected within 100 hexes of
-    the target ship.
+	injured). Surprise attack = an enemy ship or missile salvo first detected within 100 hexes of
+	the target ship.
 - Crew and character experience (requested 2026-12-03): crews and named officers earn XP over
   battles and level up. Builds on the Build 35 grades: XP could replace or speed up the book's
   yearly regrade roll (D1.131) and the victory re-roll (D1.135, +1 Overwhelming, +2 Legendary).
@@ -780,6 +787,13 @@ Bigger fleets (Build 52)
   during a cycle with lots of missiles in flight, and report them.
 - 3+ enemies start in a wedge (6+ in a line abreast) and move together; one detached to escort
   peels off.
+
+Drawing speed-ups (Build 53)
+
+- Same 12v12, zoomed in, lots of missiles: report fps (Build 52 was 15-20).
+- Trails: about 3 cycles long, fading out toward the tail.
+- With 13+ salvos on screen, unlabelled salvos still show their label on hover.
+- The background looks the same as before (nebula colours, stars drifting as you pan).
 
 ## 9. Review questions still open
 
