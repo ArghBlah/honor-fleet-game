@@ -16,6 +16,7 @@ const FiringArcsType = preload("res://scripts/combat/firing_arcs.gd")
 const ControlGroupsType = preload("res://scripts/combat/control_groups.gd")
 const TimelineStripType = preload("res://scripts/ui/timeline_strip.gd")
 const FleetCommanderType = preload("res://scripts/combat/fleet_commander.gd")
+const FormationPlannerType = preload("res://scripts/combat/formation_planner.gd")
 
 # ContactManager.Quality values, copied so the test does not depend on enum access through preload.
 const Q_UNDETECTED := 0
@@ -55,6 +56,7 @@ func _initialize() -> void:
 	_test_ship_book_tables()
 	_test_fleet_commander()
 	_test_timeline_markers()
+	_test_formation_planner()
 	_test_per_mount_magazines()
 	_test_wedge_side()
 	_test_book_model_resolves()
@@ -546,3 +548,33 @@ func _test_timeline_markers() -> void:
 	_check(strip.markers.size() == 4, "timeline keeps every marker, including maneuvers and other ships' orders")
 	_check(strip._kind_color("maneuver") != strip._kind_color("salvo"), "maneuver markers have their own colour")
 	strip.free()
+
+
+func _test_formation_planner() -> void:
+	# Hungarian: the cheap diagonal beats the obvious row-by-row picks.
+	var picks := FormationPlannerType.hungarian([[4.0, 1.0, 3.0], [2.0, 0.0, 5.0], [3.0, 2.0, 2.0]])
+	_check(picks == [1, 0, 2], "Hungarian finds the cheapest assignment (total 5)")
+	# The user's case: three ships in line abreast 12 apart, stopped, forming a wedge at 12.
+	var line := [Vector2(0, -12), Vector2(0, 0), Vector2(0, 12)]
+	var wedge := FormationPlannerType.plan(line, "wedge", 12.0, 0.0, false)
+	_check(int(wedge["slot_of"][1]) == 0, "the middle ship takes the point of the wedge")
+	_check(float(wedge["longest"]) <= 12.01 and float(wedge["cost"]) <= 144.01, "forming the wedge moves one ship 12 hexes forward and nobody else")
+	var backwards := false
+	for i in range(3):
+		var offsets := FormationPlannerType.slot_offsets("wedge", 3, 12.0)
+		var move: Vector2 = Vector2(wedge["anchor"]) + Vector2(offsets[int(wedge["slot_of"][i])]) - Vector2(line[i])
+		if move.x < -0.01:
+			backwards = true
+	_check(not backwards, "a stopped formation never asks a ship to back up")
+	# Already in formation: nobody moves.
+	var same := FormationPlannerType.plan(line, "abreast", 12.0, 0.0, false)
+	_check(float(same["longest"]) < 0.01, "ships already on station stay put")
+	# Scales: 30 ships plan without trouble and every station is used once.
+	var crowd: Array = []
+	for i in range(30):
+		crowd.append(Vector2(float(i % 6) * 10.0, float(int(float(i) / 6.0)) * 10.0))
+	var big := FormationPlannerType.plan(crowd, "screen", 15.0, 0.0, true)
+	var used := {}
+	for slot in big["slot_of"]:
+		used[int(slot)] = true
+	_check(used.size() == 30, "30 ships: every station gets exactly one ship")

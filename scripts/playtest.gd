@@ -16,6 +16,7 @@ const ShipCardType = preload("res://scripts/ui/ship_card.gd")
 const SalvoCardType = preload("res://scripts/ui/salvo_card.gd")
 const ContactManagerType = preload("res://scripts/sensors/contact_manager.gd")
 const FleetCommanderType = preload("res://scripts/combat/fleet_commander.gd")
+const FormationPlannerType = preload("res://scripts/combat/formation_planner.gd")
 
 var damage_rng := RandomNumberGenerator.new()
 
@@ -66,7 +67,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "49"
+const BUILD_LABEL := "51"
 const QUEUE_EPSILON := 0.001 # Floating-point tolerance for scheduled orders
 const WEDGE_ROLL_BASE := 12.0    # HOUSE: seconds to roll = this / roll rating (Chanson's 6 rolls in 2 s)
 const HELM_ROLL_TIME := {"POOR": 1.3, "AVG": 1.0, "VETERAN": 0.8, "ELITE": 0.65}  # HOUSE: wedge roll time by helm grade
@@ -118,6 +119,8 @@ var ship_catalog: Array = []      # every *_pilot.json under res://data, read on
 var deploy_popup: PopupPanel
 var deploy_options := {}          # "friendly"|"hostile" -> Array of OptionButton (one per slot)
 var deploy_range_spin: SpinBox
+var deploy_formation_option: OptionButton
+var deploy_formation_spacing: SpinBox
 var deploy_info: RichTextLabel
 var deploy_go_button: Button
 var map_hover := Vector2(-9999, -9999)   # mouse position over the map, for hover labels
@@ -421,6 +424,7 @@ func _new_game() -> void:
 	state = "plan"
 	banner = ""
 	log_box.clear()
+	_deploy_start_formation()
 	launch_spin.max_value = maxi(1, int(_flagship()["total_launchers"]))
 	launch_spin.value = mini(8, int(launch_spin.max_value))
 	thrust_slider.value = 0
@@ -1474,14 +1478,24 @@ func _friendly_ships() -> Array:
 
 # ---------- formations and group orders ----------
 
-# HOUSE: formations. A formation is a list of ships; the first one still alive is the guide. Every
-# other ship steers each tick for its station, a fixed offset in the guide's frame (x ahead,
-# y to starboard), matching the guide's velocity. The guide takes the helm and throttle orders.
+# HOUSE: formations (Build 51). A formation is steered as one body: an invisible formation centre
+# (the "anchor") takes the helm and throttle orders, and every member, the flagship included,
+# keeps station on it at a fixed offset in its frame (x ahead, y to starboard). When ships form up,
+# change formation or lose a member, FormationPlanner picks where the formation sits and which
+# ship takes which station so the total movement is as small as possible.
+const HELM_MANEUVERS := ["turn", "turn_back", "broadside", "coast", "thrust"]   # orders a formation carries out as one
 const FORMATION_TYPES := [["none", "No formation"], ["abreast", "Line abreast"], ["ahead", "Line ahead"], ["wedge", "Wedge"], ["echelon", "Echelon"], ["screen", "Screen"]]
-const FORMATION_DEFAULT_SPACING := 6.0
-const FORMATION_GAIN := 0.4          # how hard a ship steers back toward its station
-const FORMATION_SPEED_MARGIN := 0.85 # the guide is held to this share of the slowest ship's speed, so the others can keep up
-const FORMATION_SETTLE := 0.15       # below this desired speed a ship at its station just matches the guide's heading
+const FORMATION_DEFAULT_SPACING := 12.0   # same as the starting line, so forming line abreast at the start moves nobody
+const FORMATION_ARRIVE := 1.5        # hexes: inside this (and matching the formation's speed) a ship is on station
+const FORMATION_DRIFT := 3.0         # ...and it only starts correcting again once it drifts past this
+const FORMATION_MATCH := 0.4         # hex/s: how closely it must match the formation's velocity to count as on station
+const FORMATION_NUDGE := 0.15        # on station, speed added per hex of gap along the course
+const FORMATION_BRAKE_MARGIN := 0.6  # approach at this share of the speed it could just stop from
+const FORMATION_TURN_FIRST := 45.0   # degrees: further off course than this, turn before thrusting
+const FORMATION_SPEED_MARGIN := 0.85 # the formation is held to this share of the slowest ship's speed, so the others can keep up
+const FORMATION_ACCEL_MARGIN := 0.8  # ...and to this share of the weakest ship's acceleration
+const FORMATION_SETTLE := 0.15       # below this desired speed (formation stopped, ship nearly there) it just faces the formation's way
+const FORMATION_MOVING := 0.5        # hex/s: above this the formation counts as under way when planning
 
 
 func _formation_name(type: String) -> String:
@@ -1495,7 +1509,8 @@ func _formation_of(s: Dictionary) -> Dictionary:
 	return formations.get(int(s.get("formation_id", 0)), {})
 
 
-# Living members, guide first. lookup maps id -> ship (live ships or light prediction copies).
+# Living members in station order (member k holds station k). lookup maps id -> ship (live ships
+# or light prediction copies).
 func _formation_members(form: Dictionary, lookup: Dictionary) -> Array:
 	var out: Array = []
 	for id in form.get("members", []):
@@ -1505,121 +1520,241 @@ func _formation_members(form: Dictionary, lookup: Dictionary) -> Array:
 	return out
 
 
+# The formation's lead ship: the flagship if it is a member, otherwise the first living member.
+# Its bridge has to be working for helm orders, and the formation is named after it.
 func _formation_guide(s: Dictionary) -> Dictionary:
 	var form := _formation_of(s)
 	if form.is_empty():
 		return {}
+	var lead := _ship(str(form.get("lead_id", "")))
+	if not lead.is_empty() and bool(lead["alive"]) and int(lead.get("formation_id", 0)) == int(s.get("formation_id", 0)):
+		return lead
 	var members := _formation_members(form, ship_index)
 	return members[0] if not members.is_empty() else {}
 
 
-# Station for the index-th ship (1 = first after the guide), in the guide's frame.
-func _formation_offset(type: String, index: int, count: int, spacing: float) -> Vector2:
-	var rank := float(int(float(index + 1) / 2.0))
-	var side := 1.0 if index % 2 == 1 else -1.0
-	match type:
-		"abreast":
-			return Vector2(0.0, side * rank * spacing)
-		"ahead":
-			return Vector2(-float(index) * spacing, 0.0)
-		"wedge":
-			return Vector2(-rank * spacing, side * rank * spacing)
-		"echelon":
-			return Vector2(-float(index) * spacing, float(index) * spacing)
-		"screen":
-			var around := maxi(1, count - 1)
-			return Vector2.from_angle(TAU * float(index - 1) / float(around)) * spacing
-	return Vector2.ZERO
-
-
-# Where a follower should be right now (world position), or null if it has no station.
+# Where a member should be right now (world position), or null if it has no station.
 func _formation_station(s: Dictionary):
 	var form := _formation_of(s)
 	if form.is_empty():
 		return null
 	var members := _formation_members(form, ship_index)
-	var index := -1
-	for i in range(members.size()):
-		if str(members[i]["id"]) == str(s["id"]):
-			index = i
-	if index <= 0:
-		return null
-	var guide: Dictionary = members[0]
-	return Vector2(guide["pos"]) + _formation_offset(str(form["type"]), index, members.size(), float(form["spacing"])).rotated(float(guide["facing"]))
+	var offsets: Array = form.get("offsets", [])
+	for k in range(mini(members.size(), offsets.size())):
+		if str(members[k]["id"]) == str(s["id"]):
+			var anchor: Dictionary = form["anchor"]
+			return Vector2(anchor["pos"]) + (offsets[k] as Vector2).rotated(float(anchor["facing"]))
+	return null
 
 
-# Steers every follower in every formation toward its station. Works on live ships (live = true,
-# disabled ships drift) and on light copies for the prediction ghosts. Cost: one pass over the members.
-func _steer_formations(lookup: Dictionary, live: bool) -> void:
-	for fid in formations:
+# Steers every member of every formation toward its station. anchors maps formation id -> anchor
+# (the live ones, or copies for the prediction ghosts). Disabled live ships drift.
+# Three rules keep ships from orbiting: approach no faster than the ship can stop in the distance
+# left; turn toward the station before thrusting when far off course; and once on station, hold the
+# formation's heading and speed instead of chasing the exact point.
+func _steer_formations(lookup: Dictionary, live: bool, anchors: Dictionary) -> void:
+	for fid in formations.keys():
 		var form: Dictionary = formations[fid]
 		var members := _formation_members(form, lookup)
-		if members.size() < 2:
+		if live and members.size() != (form.get("offsets", []) as Array).size():
+			# Someone was lost: re-plan the stations for the ships that are left.
+			if members.size() < 2:
+				for s in members:
+					s["formation_id"] = 0
+				formations.erase(fid)
+				continue
+			_plan_formation(fid, members, true)
+			members = _formation_members(form, lookup)
+			anchors[fid] = form["anchor"]
+		var anchor: Dictionary = anchors.get(fid, {})
+		if anchor.is_empty():
 			continue
-		var guide: Dictionary = members[0]
-		for i in range(1, members.size()):
-			var s: Dictionary = members[i]
+		var offsets: Array = form["offsets"]
+		var form_vel := Vector2(anchor["vel"])
+		var form_heading := float(anchor["plan_facing"])
+		for k in range(mini(members.size(), offsets.size())):
+			var s: Dictionary = members[k]
 			if live and _disabled_reason(s) != "":
 				continue
-			# The guide cut its drive (Broadside): everyone turns with it and coasts.
-			if bool(guide.get("coast", false)):
-				s["plan_facing"] = float(guide["plan_facing"])
+			# The formation cut its drive (Broadside): everyone turns with it and coasts.
+			if bool(anchor.get("coast", false)):
+				s["plan_facing"] = form_heading
 				s["coast"] = true
 				continue
-			var station: Vector2 = Vector2(guide["pos"]) + _formation_offset(str(form["type"]), i, members.size(), float(form["spacing"])).rotated(float(guide["facing"]))
-			var desired: Vector2 = Vector2(guide["vel"]) + (station - Vector2(s["pos"])) * FORMATION_GAIN
-			var top := float(s["max_speed"])
+			s["coast"] = false
+			var station: Vector2 = Vector2(anchor["pos"]) + (offsets[k] as Vector2).rotated(float(anchor["facing"]))
+			var to_station: Vector2 = station - Vector2(s["pos"])
+			var d := to_station.length()
+			var top := maxf(0.001, float(s["max_speed"]))
+			var settled := bool(s.get("formation_settled", false))
+			if settled and d > FORMATION_DRIFT:
+				settled = false
+			elif not settled and d < FORMATION_ARRIVE and (Vector2(s["vel"]) - form_vel).length() < FORMATION_MATCH:
+				settled = true
+			s["formation_settled"] = settled
+			if settled:
+				var ahead := Vector2.from_angle(form_heading)
+				s["plan_facing"] = form_heading
+				s["plan_thrust"] = clampf((form_vel.length() + to_station.dot(ahead) * FORMATION_NUDGE) / top, 0.0, 1.0)
+				continue
+			# Getting there: close at a speed the drive can still stop from in the distance left.
+			var accel := maxf(0.001, float(s["max_accel"]) * _remaining_impeller_fraction(s))
+			var closing := minf(top, sqrt(2.0 * accel * d) * FORMATION_BRAKE_MARGIN)
+			var desired: Vector2 = form_vel + to_station.normalized() * closing
 			if desired.length() > top:
 				desired = desired.normalized() * top
-			s["coast"] = false
 			if desired.length() < FORMATION_SETTLE:
-				s["plan_facing"] = float(guide["plan_facing"])
+				s["plan_facing"] = form_heading
 				s["plan_thrust"] = 0.0
+				continue
+			s["plan_facing"] = desired.angle()
+			var off_course := absf(wrapf(desired.angle() - float(s["facing"]), -PI, PI))
+			if off_course > deg_to_rad(FORMATION_TURN_FIRST):
+				# Far off course: turn first, keeping only the share of the formation's speed that points the right way.
+				s["plan_thrust"] = clampf(form_vel.length() * maxf(0.0, cos(off_course)) / top, 0.0, 1.0)
 			else:
-				s["plan_facing"] = desired.angle()
-				s["plan_thrust"] = clampf(desired.length() / maxf(0.001, top), 0.0, 1.0)
+				s["plan_thrust"] = clampf(desired.length() / top, 0.0, 1.0)
+
+
+func _live_anchors() -> Dictionary:
+	var out := {}
+	for fid in formations:
+		out[fid] = formations[fid]["anchor"]
+	return out
+
+
+# How far each member is from its station, for the map ring and the cycle report.
+func _formation_gap(s: Dictionary) -> float:
+	var station = _formation_station(s)
+	if station == null:
+		return 0.0
+	return Vector2(s["pos"]).distance_to(Vector2(station))
+
+
+# One log line per formation per cycle while anyone is still forming up, so you can see it working.
+func _log_formation_status() -> void:
+	for fid in formations:
+		var members := _formation_members(formations[fid], ship_index)
+		if members.size() < 2:
+			continue
+		var parts := PackedStringArray()
+		var anyone_out := false
+		for s in members:
+			if bool(s.get("formation_settled", false)):
+				parts.append("%s on station" % s["name"])
+			else:
+				anyone_out = true
+				parts.append("%s %d hexes off" % [s["name"], roundi(_formation_gap(s))])
+		if anyone_out:
+			var lead := _formation_guide(members[0])
+			_log("[color=#9fd8ff]Formation on %s: %s.[/color]" % [lead.get("name", "?"), ", ".join(parts)])
 
 
 func _leave_formation(s: Dictionary) -> void:
 	var fid := int(s.get("formation_id", 0))
 	s["formation_id"] = 0
+	s["formation_settled"] = false
 	if not formations.has(fid):
 		return
 	var form: Dictionary = formations[fid]
 	(form["members"] as Array).erase(str(s["id"]))
-	if (form["members"] as Array).size() < 2:
-		for id in form["members"]:
-			_ship(str(id))["formation_id"] = 0
+	var left := _formation_members(form, ship_index)
+	if left.size() < 2:
+		for other in left:
+			other["formation_id"] = 0
 		formations.erase(fid)
+	else:
+		_plan_formation(fid, left, true)
 
 
-# Forms these ships up. The flagship guides if it is among them, otherwise the first in fleet order.
-func _form_up(ships: Array, type: String, spacing: float) -> void:
+# Decides where the formation sits and who takes which station (least total movement), then
+# (re)builds its anchor. keep_course: carry the old anchor's heading and orders over (in flight).
+func _plan_formation(fid: int, ships: Array, keep_course: bool) -> void:
+	var form: Dictionary = formations[fid]
+	var lead: Dictionary = {}
+	for s in ships:
+		if str(s["id"]) == str(form.get("lead_id", "")):
+			lead = s
+	if lead.is_empty():
+		lead = ships[0]
+		form["lead_id"] = str(lead["id"])
+	var old_anchor: Dictionary = form.get("anchor", {})
+	if old_anchor.is_empty():
+		keep_course = false
+	var heading := float(old_anchor.get("facing", 0.0)) if keep_course else float(lead["facing"])
+	var positions: Array = []
+	var mean_vel := Vector2.ZERO
+	for s in ships:
+		positions.append(Vector2(s["pos"]))
+		mean_vel += Vector2(s["vel"])
+	mean_vel /= float(ships.size())
+	var moving := mean_vel.length() > FORMATION_MOVING
+	var result := FormationPlannerType.plan(positions, str(form["type"]), float(form["spacing"]), heading, moving)
+	var slot_of: Array = result["slot_of"]
+	var ordered: Array = []
+	ordered.resize(ships.size())
+	for i in range(ships.size()):
+		ordered[int(slot_of[i])] = str(ships[i]["id"])
+	form["members"] = ordered
+	form["offsets"] = FormationPlannerType.slot_offsets(str(form["type"]), ships.size(), float(form["spacing"]))
+	form["longest_move"] = float(result["longest"])
+	# The anchor turns like the slowest-turning member and is held below the slowest ship's limits.
+	var slow_turner: Dictionary = ships[0]
+	var weakest_accel := INF
+	for s in ships:
+		if _pivot_fraction(s) < _pivot_fraction(slow_turner):
+			slow_turner = s
+		weakest_accel = minf(weakest_accel, float(s["max_accel"]) * _remaining_impeller_fraction(s))
+	var cap := _formation_speed_cap(ships)
+	var anchor := {
+		"id": "formation-%d" % fid, "name": "%s formation" % lead["name"], "alive": true,
+		"pos": Vector2(result["anchor"]), "vel": mean_vel, "facing": heading,
+		"plan_facing": float(lead["plan_facing"]), "plan_thrust": clampf(mean_vel.length() / maxf(0.001, cap), 0.0, 1.0),
+		"coast": bool(lead.get("coast", false)),
+		"max_speed": cap, "max_accel": maxf(0.001, weakest_accel * FORMATION_ACCEL_MARGIN),
+		"data": slow_turner["data"], "damage_state": slow_turner.get("damage_state"), "grades": slow_turner.get("grades", {}),
+	}
+	if keep_course:
+		anchor["plan_facing"] = float(old_anchor.get("plan_facing", anchor["plan_facing"]))
+		anchor["plan_thrust"] = float(old_anchor.get("plan_thrust", anchor["plan_thrust"]))
+		anchor["coast"] = bool(old_anchor.get("coast", false))
+	form["anchor"] = anchor
+	for s in ships:
+		s["formation_settled"] = false
+
+
+# Forms these ships up. The flagship leads if it is among them, otherwise the first in fleet order.
+func _form_up(ships: Array, type: String, spacing: float, quiet: bool = false) -> void:
 	var members: Array = ships.filter(func(s) -> bool: return bool(s["alive"]) and not _is_hostile(s))
+	# Re-forming exactly the same formation in flight keeps its course and orders.
+	var old_anchor := {}
+	if not members.is_empty():
+		var shared := _formation_of(members[0])
+		var same := not shared.is_empty() and _formation_members(shared, ship_index).size() == members.size()
+		for s in members:
+			if int(s.get("formation_id", 0)) != int(members[0].get("formation_id", 0)):
+				same = false
+		if same:
+			old_anchor = shared.get("anchor", {})
 	for s in members:
 		_leave_formation(s)
 	if type == "none" or members.size() < 2:
 		return
 	members.sort_custom(func(a, b) -> bool: return int(a["slot"]) < int(b["slot"]))
 	var flag := _flagship()
-	for i in range(members.size()):
-		if str(members[i]["id"]) == str(flag.get("id", "")):
-			var guide: Dictionary = members[i]
-			members.remove_at(i)
-			members.push_front(guide)
-			break
+	var lead: Dictionary = members[0]
+	for s in members:
+		if str(s["id"]) == str(flag.get("id", "")):
+			lead = s
 	var fid := next_formation_id
 	next_formation_id += 1
-	var ids: Array = []
 	for s in members:
-		ids.append(str(s["id"]))
 		s["formation_id"] = fid
-	formations[fid] = {"type": type, "spacing": spacing, "members": ids}
-	# Hold the guide to a speed the slowest member can match with something to spare.
-	var lead: Dictionary = members[0]
-	var cap := _formation_speed_cap(members)
-	lead["plan_thrust"] = minf(float(lead["plan_thrust"]), cap / maxf(0.001, float(lead["max_speed"])))
-	_log("[color=#9fd8ff]%s form %s on %s, %d hexes apart.[/color]" % [_ship_names(members), _formation_name(type).to_lower(), lead["name"], int(spacing)])
+	formations[fid] = {"type": type, "spacing": spacing, "members": [], "lead_id": str(lead["id"]), "anchor": old_anchor}
+	_plan_formation(fid, members, not old_anchor.is_empty())
+	if not quiet:
+		_log("[color=#9fd8ff]%s form %s, %d hexes apart, led by %s. Longest move %d hexes.[/color]" % [
+			_ship_names(members), _formation_name(type).to_lower(), int(spacing), lead["name"], roundi(float(formations[fid]["longest_move"]))])
 
 
 func _formation_speed_cap(members: Array) -> float:
@@ -1629,11 +1764,13 @@ func _formation_speed_cap(members: Array) -> float:
 	return slowest * FORMATION_SPEED_MARGIN
 
 
-# The ship that takes helm and throttle orders for the selected ship: its formation's guide, or itself.
+# What takes helm and throttle orders for the selected ship: its formation's anchor, or the ship.
 func _helm_ship() -> Dictionary:
 	var active := _active_friendly()
-	var guide := _formation_guide(active)
-	return guide if not guide.is_empty() else active
+	var form := _formation_of(active)
+	if not form.is_empty() and not (form.get("anchor", {}) as Dictionary).is_empty():
+		return form["anchor"]
+	return active
 
 
 # The ships a group order (target, formation) applies to: the working selection, or the selected
@@ -1697,9 +1834,12 @@ func _on_formation_selected(index: int) -> void:
 
 func _on_formation_spacing_changed(v: float) -> void:
 	var form := _formation_of(_active_friendly())
-	if form.is_empty():
+	if form.is_empty() or state != "plan":
 		return
 	form["spacing"] = v
+	# New spacing, new stations: re-plan so the change costs the least movement.
+	var fid := int(_active_friendly()["formation_id"])
+	_plan_formation(fid, _formation_members(form, ship_index), true)
 	queue_redraw()
 
 
@@ -1846,7 +1986,7 @@ func _group_slowest() -> float:
 
 
 func _throttle_readout() -> String:
-	var active := _active_friendly()
+	var active := _helm_ship()
 	var speed := float(active["plan_thrust"]) * float(active["max_speed"])
 	var group_note := "  (group %.1f)" % _group_slowest() if _move_group().size() > 1 else ""
 	if bool(active.get("coast", false)):
@@ -2001,7 +2141,7 @@ func _try_select_ship(mouse: Vector2, toggle_group: bool = false) -> bool:
 	selection_focus = "ship"
 	if friendly:
 		launch_group = [key]
-		thrust_slider.set_value_no_signal(clampf(float(ship["plan_thrust"]) * float(ship["max_speed"]) / maxf(0.001, _group_slowest()) * 100.0, 0.0, 100.0))
+		thrust_slider.set_value_no_signal(clampf(float(_helm_ship()["plan_thrust"]) * float(_helm_ship()["max_speed"]) / maxf(0.001, _group_slowest()) * 100.0, 0.0, 100.0))
 		launch_spin.max_value = maxi(1, int(ship["total_launchers"]) - int(ship["launchers_lost"]))
 		launch_spin.value = minf(float(launch_spin.value), float(launch_spin.max_value))
 	else:
@@ -2388,10 +2528,14 @@ func _on_broadside() -> void:
 	for ship in ships:
 		if not bool(ship["alive"]):
 			continue
-		var bs_aim := _target_of(ship)
+		# A formation turns as one: its anchor takes the lead ship's best broadside heading.
+		var bs_ship: Dictionary = ship
+		if str(ship.get("id", "")).begins_with("formation-"):
+			bs_ship = _formation_guide(_active_friendly())
+		var bs_aim := _target_of(bs_ship)
 		if bs_aim.is_empty():
 			continue
-		var pick := _best_broadside_heading(ship, bs_aim)
+		var pick := _best_broadside_heading(bs_ship, bs_aim)
 		ship["plan_facing"] = float(pick["heading"])
 		# Cut the drive and coast: the ship keeps its current velocity while it turns, so ships
 		# flying together stay together. Moving the throttle again ends the coast.
@@ -2451,23 +2595,34 @@ func _on_queue_maneuver() -> void:
 			keys.append(str(key))
 	else:
 		keys.append(str(_active_friendly()["id"]))
+	var formations_done := {}
 	for key in keys:
 		var ship: Dictionary = _ship(str(key))
 		if not bool(ship["alive"]):
 			continue
+		# In a formation a helm order is one order for the whole formation, given to its anchor.
+		var helm := ship
+		var fid := int(ship.get("formation_id", 0))
+		if kind in HELM_MANEUVERS and formations.has(fid):
+			if formations_done.has(fid):
+				continue
+			formations_done[fid] = true
+			helm = formations[fid]["anchor"]
 		var item := {"kind": "maneuver", "maneuver": kind, "t": t, "shooter": key, "ship_id": str(ship["id"])}
-		var before := _planned_heading_at(ship, key, t)
+		var before := _planned_heading_at(helm, key, t)
 		match kind:
 			"turn":
-				item["heading"] = float(ship["plan_facing"])
+				item["heading"] = float(helm["plan_facing"])
 				if t > QUEUE_EPSILON:
 					# The wheel set this heading; hold the current one until the order comes due.
-					ship["plan_facing"] = float(ship["facing"])
-					before = float(ship["facing"])
+					helm["plan_facing"] = float(helm["facing"])
+					before = float(helm["facing"])
 			"turn_back":
-				item["heading"] = float(ship["facing"])
+				item["heading"] = float(helm["facing"])
 			"thrust":
-				item["thrust"] = float(ship["plan_thrust"])
+				# Stored in hex/s, so it means the same whether a ship or a formation carries it out.
+				item["speed"] = float(helm["plan_thrust"]) * float(helm["max_speed"])
+				item["thrust"] = float(helm["plan_thrust"])
 		item["order_id"] = next_order_id
 		next_order_id += 1
 		queue.append(item)
@@ -2485,8 +2640,8 @@ func _on_queue_maneuver() -> void:
 			if done > CYCLE_SECONDS + QUEUE_EPSILON:
 				note += " [color=orange]That runs past the end of this cycle; the turn finishes next cycle.[/color]"
 		if kind == "thrust":
-			note = " Throttle %.1f hex/s." % (float(item["thrust"]) * float(ship["max_speed"]))
-		_log("Order #%d: %s for %s at T+%.1f.%s" % [int(item["order_id"]), _maneuver_name(kind), ship["name"], t, note])
+			note = " Throttle %.1f hex/s." % float(item["speed"])
+		_log("Order #%d: %s for %s at T+%.1f.%s" % [int(item["order_id"]), _maneuver_name(kind), helm["name"], t, note])
 	predict_key = ""
 	_update_status()
 	queue_redraw()
@@ -2495,19 +2650,52 @@ func _on_queue_maneuver() -> void:
 # Carries out a maneuver order. live is false when the path preview runs it on a copy.
 func _apply_maneuver(ship: Dictionary, q: Dictionary, live: bool) -> void:
 	var kind := str(q.get("maneuver", ""))
-	# In a formation, helm orders for any member go to the guide; the others keep station.
-	if live and kind in ["turn", "turn_back", "broadside", "coast", "thrust"]:
-		var guide := _formation_guide(ship)
-		if not guide.is_empty() and str(guide["id"]) != str(ship["id"]):
-			ship = guide
+	# In a formation, helm orders for any member go to the formation's anchor and every ship keeps
+	# station on it. The lead ship's bridge and crew carry the order out. (Prediction copies get
+	# their anchor copy in q["_preview_anchor"].)
+	var bridge_ship := ship
+	var helm := ship
+	var to_anchor := false
+	if kind in HELM_MANEUVERS:
+		var fid := int(ship.get("formation_id", 0))
+		if live and formations.has(fid):
+			helm = formations[fid]["anchor"]
+			to_anchor = true
+			var lead := _formation_guide(ship)
+			if not lead.is_empty():
+				bridge_ship = lead
+		elif not live and q.has("_preview_anchor"):
+			helm = q["_preview_anchor"]
+			to_anchor = true
 	# Turning and thrust need a working bridge (C6.441). Cutting the drive and the wedge do not.
 	if live and kind in ["turn", "turn_back", "broadside", "thrust"]:
-		var reason := _disabled_reason(ship)
+		var reason := _disabled_reason(bridge_ship)
 		if reason != "":
-			_log("%s cannot carry out order #%d: %s." % [ship["name"], int(q.get("order_id", 0)), reason])
+			_log("%s cannot carry out order #%d: %s." % [bridge_ship["name"], int(q.get("order_id", 0)), reason])
 			return
-		if not _command_ok(ship, "apply thrust" if kind == "thrust" else "turn"):
+		if not _command_ok(bridge_ship, "apply thrust" if kind == "thrust" else "turn"):
 			return
+	if to_anchor:
+		match kind:
+			"turn", "turn_back":
+				helm["plan_facing"] = float(q["heading"])
+			"broadside":
+				var bs_target: Dictionary = q["_preview_target"] if not live and q.has("_preview_target") else _target_of(bridge_ship)
+				if not bs_target.is_empty():
+					helm["plan_facing"] = float(_best_broadside_heading(bridge_ship, bs_target)["heading"])
+				helm["coast"] = true
+			"coast":
+				helm["coast"] = true
+			"thrust":
+				helm["coast"] = false
+				helm["plan_thrust"] = clampf(float(q.get("speed", float(q.get("thrust", 0.0)) * float(ship["max_speed"]))) / maxf(0.001, float(helm["max_speed"])), 0.0, 1.0)
+		if live:
+			var form_what := _maneuver_name(kind)
+			if kind in ["turn", "turn_back", "broadside"]:
+				form_what += ", heading %d deg" % int(round(rad_to_deg(wrapf(float(helm["plan_facing"]), -PI, PI))))
+			_record_event("maneuver", {"ship_id": str(bridge_ship["id"]), "maneuver": kind, "heading_deg": rad_to_deg(float(helm["plan_facing"]))})
+			_log("%s: %s (order #%d)." % [helm["name"], form_what, int(q.get("order_id", 0))])
+		return
 	match kind:
 		"turn", "turn_back":
 			ship["plan_facing"] = float(q["heading"])
@@ -2522,7 +2710,10 @@ func _apply_maneuver(ship: Dictionary, q: Dictionary, live: bool) -> void:
 			ship["coast"] = true
 		"thrust":
 			ship["coast"] = false
-			ship["plan_thrust"] = float(q.get("thrust", ship["plan_thrust"]))
+			if q.has("speed"):
+				ship["plan_thrust"] = clampf(float(q["speed"]) / maxf(0.001, float(ship["max_speed"])), 0.0, 1.0)
+			else:
+				ship["plan_thrust"] = float(q.get("thrust", ship["plan_thrust"]))
 		"wedge_port", "wedge_starboard", "wedge_level":
 			if live:
 				var wedge_side := ""
@@ -2620,7 +2811,7 @@ func _on_roster_picked(key: String) -> void:
 		launch_group = [key]
 		launch_spin.max_value = maxi(1, int(ship["total_launchers"]) - int(ship["launchers_lost"]))
 		launch_spin.value = minf(float(launch_spin.value), float(launch_spin.max_value))
-		thrust_slider.set_value_no_signal(clampf(float(ship["plan_thrust"]) * float(ship["max_speed"]) / maxf(0.001, _group_slowest()) * 100.0, 0.0, 100.0))
+		thrust_slider.set_value_no_signal(clampf(float(_helm_ship()["plan_thrust"]) * float(_helm_ship()["max_speed"]) / maxf(0.001, _group_slowest()) * 100.0, 0.0, 100.0))
 	_update_status()
 	queue_redraw()
 
@@ -2787,7 +2978,7 @@ func _recall_group(number: int) -> void:
 	launch_group = keys
 	selected_ship = keys[0]
 	selection_focus = "ship"
-	thrust_slider.set_value_no_signal(clampf(float(_active_friendly()["plan_thrust"]) * float(_active_friendly()["max_speed"]) / maxf(0.001, _group_slowest()) * 100.0, 0.0, 100.0))
+	thrust_slider.set_value_no_signal(clampf(float(_helm_ship()["plan_thrust"]) * float(_helm_ship()["max_speed"]) / maxf(0.001, _group_slowest()) * 100.0, 0.0, 100.0))
 	_on_thrust_changed(thrust_slider.value)
 	_log("Control group %d selected: %s." % [number, _group_names(keys)])
 	_update_status()
@@ -2846,7 +3037,7 @@ func _box_select(additive: bool) -> void:
 	launch_group = merged
 	selected_ship = found[0]
 	selection_focus = "ship"
-	thrust_slider.set_value_no_signal(clampf(float(_active_friendly()["plan_thrust"]) * float(_active_friendly()["max_speed"]) / maxf(0.001, _group_slowest()) * 100.0, 0.0, 100.0))
+	thrust_slider.set_value_no_signal(clampf(float(_helm_ship()["plan_thrust"]) * float(_helm_ship()["max_speed"]) / maxf(0.001, _group_slowest()) * 100.0, 0.0, 100.0))
 	_on_thrust_changed(thrust_slider.value)
 	_log("Box selected: %s." % _group_names(merged))
 	_update_status()
@@ -3006,10 +3197,12 @@ func _step(dt: float) -> void:
 	for s in hostiles:
 		_run_ai_fire_plan(s)
 		_ai_steer(s)
-	_steer_formations(ship_index, true)
+	_steer_formations(ship_index, true, _live_anchors())
 	for s in fleet:
 		if s["alive"]:
 			_step_ship(s, dt)
+	for fid in formations:
+		_step_ship(formations[fid]["anchor"], dt)
 	for s in hostiles:
 		_ai_respond(s)
 	_auto_cm_respond()
@@ -3589,6 +3782,8 @@ func _restore_deploy() -> void:
 		if not kept.is_empty():
 			deploy[side] = kept.slice(0, MAX_SHIPS_PER_SIDE)
 	deploy["range"] = clampf(float(saved.get("range", DEFAULT_START_RANGE)), DEPLOY_RANGE_MIN, DEPLOY_RANGE_MAX)
+	deploy["formation"] = str(saved.get("formation", "none"))
+	deploy["formation_spacing"] = clampf(float(saved.get("formation_spacing", FORMATION_DEFAULT_SPACING)), 2.0, 40.0)
 
 
 func _catalog_index(path: String) -> int:
@@ -3609,6 +3804,11 @@ func _on_deploy_pressed() -> void:
 			# Item 0 is "none"; catalog entry k is item k + 1.
 			option.select(_catalog_index(str(chosen[i])) + 1 if i < chosen.size() else 0)
 	deploy_range_spin.set_value_no_signal(float(deploy.get("range", DEFAULT_START_RANGE)))
+	var saved_form := str(deploy.get("formation", "none"))
+	for i in range(FORMATION_TYPES.size()):
+		if str(FORMATION_TYPES[i][0]) == saved_form:
+			deploy_formation_option.select(i)
+	deploy_formation_spacing.set_value_no_signal(float(deploy.get("formation_spacing", FORMATION_DEFAULT_SPACING)))
 	_refresh_deploy_info()
 	deploy_popup.popup_centered()
 
@@ -3660,6 +3860,24 @@ func _build_deploy_popup() -> void:
 	deploy_range_spin.tooltip_text = "Hexes between the two sides at the start. 200 is the old default; under 100 a ship at ease risks a surprise attack."
 	deploy_range_spin.value_changed.connect(func(_v: float) -> void: _refresh_deploy_info())
 	grid.add_child(deploy_range_spin)
+	var form_label := Label.new()
+	form_label.text = "Starting formation"
+	grid.add_child(form_label)
+	var form_row := HBoxContainer.new()
+	form_row.add_theme_constant_override("separation", 8)
+	deploy_formation_option = OptionButton.new()
+	for entry in FORMATION_TYPES:
+		deploy_formation_option.add_item(str(entry[1]))
+	deploy_formation_option.tooltip_text = "Your ships start already in this formation round the flagship (needs 2+ friendly ships)."
+	form_row.add_child(deploy_formation_option)
+	deploy_formation_spacing = SpinBox.new()
+	deploy_formation_spacing.min_value = 2.0
+	deploy_formation_spacing.max_value = 40.0
+	deploy_formation_spacing.step = 1.0
+	deploy_formation_spacing.suffix = " hx apart"
+	deploy_formation_spacing.value = FORMATION_DEFAULT_SPACING
+	form_row.add_child(deploy_formation_spacing)
+	grid.add_child(form_row)
 	deploy_info = RichTextLabel.new()
 	deploy_info.bbcode_enabled = true
 	deploy_info.fit_content = true
@@ -3725,6 +3943,28 @@ func _refresh_deploy_info() -> void:
 		warning, ours.size(), theirs.size(), friendly_points, enemy_points, balance, int(deploy_range_spin.value), crossing]
 
 
+# Starting formation chosen on the deployment screen: the friendly ships start already on station
+# around the flagship (which stays at the start point), so nobody has to move to form up.
+func _deploy_start_formation() -> void:
+	var type := str(deploy.get("formation", "none"))
+	var spacing := float(deploy.get("formation_spacing", FORMATION_DEFAULT_SPACING))
+	if type == "none" or friendlies.size() < 2:
+		return
+	var flag := _flagship()
+	var others: Array = friendlies.filter(func(s) -> bool: return str(s["id"]) != str(flag["id"]))
+	var ordered: Array = [flag] + others
+	var offsets := FormationPlannerType.slot_offsets(type, ordered.size(), spacing)
+	var origin := Vector2(flag["pos"])
+	for k in range(ordered.size()):
+		ordered[k]["pos"] = origin + (offsets[k] as Vector2).rotated(float(flag["facing"]))
+	_form_up(friendlies, type, spacing, true)
+	for s in friendlies:
+		s["formation_settled"] = true
+	if formation_spacing_spin != null:
+		formation_spacing_spin.set_value_no_signal(spacing)
+	_log("[color=#9fd8ff]Starting formation: %s, %d hexes apart, led by %s.[/color]" % [_formation_name(type).to_lower(), int(spacing), flag["name"]])
+
+
 func _on_deploy_confirmed() -> void:
 	var ours := _deploy_choice("friendly")
 	var theirs := _deploy_choice("hostile")
@@ -3733,6 +3973,8 @@ func _on_deploy_confirmed() -> void:
 	deploy["friendly"] = ours
 	deploy["hostile"] = theirs
 	deploy["range"] = float(deploy_range_spin.value)
+	deploy["formation"] = str(FORMATION_TYPES[maxi(0, deploy_formation_option.selected)][0])
+	deploy["formation_spacing"] = float(deploy_formation_spacing.value)
 	_remember_deploy()
 	deploy_popup.hide()
 	_new_game()
@@ -4777,6 +5019,7 @@ func _step_missiles(dt: float) -> void:
 
 
 func _finish_cycle() -> void:
+	_log_formation_status()
 	cycle_event_log.finish(_battle_snapshot())
 	replay_history.append(cycle_event_log)
 	if replay_cycle_option != null:
@@ -6149,7 +6392,7 @@ func _ship_chips(sh: Dictionary) -> Array:
 	if not form.is_empty():
 		var lead := _formation_guide(sh)
 		var is_guide := not lead.is_empty() and str(lead["id"]) == str(sh["id"])
-		chips.append({"text": "%s%s" % [_formation_name(str(form["type"])).to_upper(), "  GUIDE" if is_guide else ""], "kind": "info"})
+		chips.append({"text": "%s%s" % [_formation_name(str(form["type"])).to_upper(), "  LEAD" if is_guide else ""], "kind": "info"})
 	var bridge := _bridge_state(sh)
 	if not bool(bridge["gone"]) and bool(bridge["impaired"]):
 		chips.append({"text": "BRIDGE %+d" % int(bridge["penalty"]), "kind": "warn"})
@@ -6562,15 +6805,22 @@ func _draw() -> void:
 			draw_arc(lost_screen, uncertainty, 0.0, TAU, 48, Color(1.0, 0.5, 0.3, 0.35), 2.0)
 			draw_string(font, lost_screen + Vector2(10, -10), "LOST: %s" % e["name"], HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(1.0, 0.65, 0.4, 0.7))
 
-	# Formation stations: a faint ring where each follower should be, and a line while it is out of place.
+	# Formation centre: a small cross where the formation (and its heading wheel) is.
+	for fid in formations:
+		var centre: Vector2 = mid_screen + (Vector2(formations[fid]["anchor"]["pos"]) - mid_world) * px
+		draw_line(centre + Vector2(-5, 0), centre + Vector2(5, 0), Color(0.6, 0.85, 1.0, 0.5), 1.0)
+		draw_line(centre + Vector2(0, -5), centre + Vector2(0, 5), Color(0.6, 0.85, 1.0, 0.5), 1.0)
+	# Formation stations: a ring where each ship should be (amber while forming up), and a line while it is out of place.
 	for s in friendlies:
 		var station = _formation_station(s)
 		if station == null or not bool(s["alive"]):
 			continue
 		var station_screen: Vector2 = mid_screen + (Vector2(station) - mid_world) * px
-		draw_arc(station_screen, 5.0, 0.0, TAU, 16, Color(0.6, 0.85, 1.0, 0.35), 1.0)
+		var on_station := bool(s.get("formation_settled", false))
+		var ring_color := Color(0.6, 0.85, 1.0, 0.35) if on_station else Color(1.0, 0.72, 0.2, 0.7)
+		draw_arc(station_screen, 5.0, 0.0, TAU, 16, ring_color, 1.0 if on_station else 1.5)
 		if Vector2(s["pos"]).distance_to(Vector2(station)) > 1.5:
-			draw_line(screen[str(s["id"])], station_screen, Color(0.6, 0.85, 1.0, 0.25), 1.0)
+			draw_line(screen[str(s["id"])], station_screen, Color(ring_color.r, ring_color.g, ring_color.b, 0.3), 1.0)
 
 	# An enemy escort you can see is joined to the ship it covers by a faint dotted line.
 	for e in hostiles:
@@ -6596,7 +6846,7 @@ func _draw() -> void:
 		if not _is_hostile(s) or _detected_ship(s):
 			_draw_wedge(s, screen[str(s["id"])])
 	if state == "plan" and bool(active.get("alive", false)) and not ringed.is_empty() and not _is_hostile(ringed):
-		_draw_wheel(screen.get(str(_helm_ship().get("id", "")), active_screen), font)
+		_draw_wheel(mid_screen + (Vector2(_helm_ship()["pos"]) - mid_world) * px, font)
 	if state == "plan" and _any_alive(friendlies):
 		_draw_ghosts(mid_world, mid_screen, px, font)
 
@@ -6907,7 +7157,7 @@ func _light(sh: Dictionary) -> Dictionary:
 		"id": sh.get("id", ""), "launcher_boxes": sh.get("launcher_boxes", []), "wedge_side": sh.get("wedge_side", ""),
 		"max_accel": sh["max_accel"], "max_speed": sh["max_speed"], "grades": sh.get("grades", {}),
 		"data": sh["data"], "damage_state": sh.get("damage_state"),
-		"formation_id": sh.get("formation_id", 0),
+		"formation_id": sh.get("formation_id", 0), "formation_settled": sh.get("formation_settled", false),
 	}
 
 
@@ -6930,24 +7180,29 @@ func _predict(t: float) -> Dictionary:
 		if str(q.get("kind", "")) == "maneuver" and copies.has(str(q.get("shooter", ""))):
 			pending.append(q)
 	pending.sort_custom(func(a, b) -> bool: return float(a["t"]) < float(b["t"]))
+	# Each formation's anchor is copied too, so the preview shows ships keeping station.
+	var anchor_copies := {}
+	for fid in formations:
+		anchor_copies[fid] = (formations[fid]["anchor"] as Dictionary).duplicate()
 	var sample_step: int = maxi(1, floori(float(n) / 20.0))
 	for i in range(n):
 		var elapsed := float(i) * dt
 		while not pending.is_empty() and float(pending[0]["t"]) <= elapsed + QUEUE_EPSILON:
 			var q: Dictionary = pending.pop_front()
-			var mover := str(q.get("shooter", ""))
-			var mover_guide := _formation_guide(_ship(mover))
-			if not mover_guide.is_empty() and copies.has(str(mover_guide["id"])) and str(q.get("maneuver", "")) in ["turn", "turn_back", "broadside", "coast", "thrust"]:
-				mover = str(mover_guide["id"])
-			var copy: Dictionary = copies[mover]
+			var copy: Dictionary = copies[str(q.get("shooter", ""))]
 			var preview_q := q.duplicate()
 			var aim := _order_target(q)
 			if not aim.is_empty() and copies.has(str(aim["id"])):
 				preview_q["_preview_target"] = copies[str(aim["id"])]
+			var mover_fid := int(copy.get("formation_id", 0))
+			if anchor_copies.has(mover_fid):
+				preview_q["_preview_anchor"] = anchor_copies[mover_fid]
 			_apply_maneuver(copy, preview_q, false)
-		_steer_formations(copies, false)
+		_steer_formations(copies, false, anchor_copies)
 		for sid in copies:
 			_step_ship(copies[sid], dt)
+		for fid in anchor_copies:
+			_step_ship(anchor_copies[fid], dt)
 		if i % sample_step == 0 or i == n - 1:
 			for sid in copies:
 				(paths[sid] as PackedVector2Array).append(copies[sid]["pos"])
@@ -6982,6 +7237,9 @@ func _draw_ghosts(mid_world: Vector2, mid_screen: Vector2, px: float, font: Font
 	var plans := PackedStringArray()
 	for s in fleet:
 		plans.append("%d%.3f%.2f%s" % [int(s["alive"]), float(s["plan_facing"]), float(s["plan_thrust"]), str(s.get("coast", false))])
+	for fid in formations:
+		var fa: Dictionary = formations[fid]["anchor"]
+		plans.append("F%d:%.3f%.2f%s%.1f" % [fid, float(fa["plan_facing"]), float(fa["plan_thrust"]), str(fa.get("coast", false)), float(formations[fid]["spacing"])])
 	var key := "%.2f|%d|%d|%d|%d|%s" % [t, missiles.size(), queue.size(), next_order_id, next_formation_id * 100 + formations.size(), "".join(plans)]
 	if key != predict_key:
 		predict_key = key

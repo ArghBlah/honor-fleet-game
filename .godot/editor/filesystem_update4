@@ -10,3 +10,4 @@ res://scripts/damage_resolver.gd
 res://scripts/tests/headless_tests.gd
 res://scripts/combat/fleet_commander.gd
 res://scripts/ui/timeline_strip.gd
+res://scripts/combat/formation_planner.gd

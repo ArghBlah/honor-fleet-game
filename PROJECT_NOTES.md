@@ -9,7 +9,7 @@ Rule references (C5.13 etc.) are to the SITS 2.0 Core Rulebook.
 
 ## 1. Status
 
-- Latest build: 49. `BUILD_LABEL` in playtest.gd reads 49.
+- Latest build: 51. `BUILD_LABEL` in playtest.gd reads 51.
 - Scenario: chosen on the deployment screen, 1-4 ships per side (default Falcon + Apollo vs Chanson, 200 hexes).
 - playtest.gd is ~3,600 lines. Extracted so far: combat/missile_controller, ship_motion,
   control_groups, firing_arcs; damage_resolver, hit_location_grid, ship_damage_state;
@@ -107,6 +107,18 @@ Rule references (C5.13 etc.) are to the SITS 2.0 Core Rulebook.
   their own violet triangle, each marker is underlined in its ship's colour, other ships' orders
   are dimmed, and markers stack in up to three rows instead of overlapping.
   Formations: user reported a ship misbehaving in Echelon; left as is pending more testing.
+- Build 50: formation steering rewritten after the user's Wedge screenshot (Courageous stopped,
+  Apollo and Reliant circling). Cause: followers approached their stations faster than they could
+  brake, with an 8 deg/s turn rate, so they overshot and orbited. Now they approach at a speed they
+  can stop from, turn before thrusting when far off course, and once on station hold the guide's
+  heading and speed with a little slack. Amber station rings and a per-cycle "Formation on X" log
+  line while ships are forming up. Default spacing 12 (same as the starting line).
+- Build 51: least-movement formations (new scripts/combat/formation_planner.gd, with headless
+  tests). A formation is now steered as one body: an invisible formation centre takes the helm and
+  throttle, and every ship, the flagship included, keeps station on it. Forming up, changing
+  formation or spacing in flight, or losing a ship re-plans who goes where so the total movement is
+  smallest (user request 2026-12-04: "the flagship could easily have been the one to move").
+  Starting formation and spacing on the deployment screen. Small cross marks the formation centre.
 
 ## 2. House rules in effect (not in the book)
 
@@ -382,8 +394,13 @@ Formations and group orders (Build 48)
   2-40): line abreast alternates either side of the guide; line ahead is a column astern; wedge
   steps back and out on alternate sides; echelon steps back and to starboard; screen spaces the
   others evenly on a circle round the guide.
-- Station keeping: desired velocity = guide velocity + 0.4 x (distance to station), capped at the
-  ship's top speed. The guide is held to 85% of the slowest member's top speed so the others can
+- Station keeping (Build 50): approach speed = 0.6 x the speed the ship could just stop from in the
+  distance left (sqrt(2 x accel x distance)), on top of the guide's velocity, capped at top speed.
+  More than 45 deg off course: turn first, keeping only the part of the guide's speed that points
+  the right way. On station = within 1.5 hexes and within 0.4 hex/s of the guide's velocity; then it
+  holds the guide's heading and speed (plus 0.15 hex/s per hex of gap along the course) until it
+  drifts more than 3 hexes. (Build 48 used: desired velocity = guide velocity + 0.4 x distance, capped at the
+  ship's top speed; that orbited.) The guide is held to 85% of the slowest member's top speed so the others can
   catch up. A disabled ship drifts out of formation. When the guide cuts its drive (Broadside),
   everyone takes the guide's heading and coasts.
 - Helm orders (wheel, throttle, queued turn/thrust/coast/broadside) for any member go to the guide.
@@ -395,6 +412,26 @@ Formations and group orders (Build 48)
   Cmd/Ctrl/Shift-click (or a group that covers the whole fleet) makes it the fleet target and
   clears group targets. A ship aims at its own target, then the fleet target, then the nearest
   enemy its sensors hold. Clicking an enemy in the roster works like a plain click.
+
+Least-movement formations (Build 51)
+
+- Formation centre (anchor): an invisible point with the formation's heading and speed. Helm and
+  throttle orders (wheel, slider, queued turn/thrust/coast/broadside) go to it; the lead ship's
+  bridge and crew must be able to carry them out. It turns like the slowest-turning member and is
+  held to 85% of the slowest top speed and 80% of the weakest acceleration.
+- Planning (FormationPlanner): station assignment minimises the sum of squared distances
+  (Hungarian algorithm; squared distance also keeps the straight-line paths from crossing, after
+  Turpin, Michael and Kumar, CAPT, IJRR 2014). The formation is centred on its ships (least squares,
+  independent of the assignment). A stopped formation is then pushed forward just far enough that
+  no ship has to back up, since ships only thrust forward (HOUSE). Under way (average speed over
+  0.5 hex/s) ships can fall back by slowing, so there is no push.
+- Re-plans happen on: forming up, changing the formation or spacing (keeping heading and orders),
+  a member leaving, or a member being lost.
+- Not yet: minimum-time (bottleneck) assignment, which minimises the longest single move instead of
+  the total (Akella's "Assignment Algorithms for Variable Robot Formations"); choosing the heading
+  as well as the position; collision avoidance when paths come close.
+- Starting formation: chosen on the deployment screen with its spacing; the flagship stays at the
+  start point and the others start already on station.
 
 Enemy crews (Build 49)
 
@@ -457,9 +494,9 @@ Rules
   - Bow/stern armor is +1 on every sheet except Astra, Pegasus and Starhauler (+2/+2).
   - Mazur (LAC) has no hit location table (squadron damage track) and stays on the simple model.
   - Scale and core armor were already in the pilot JSONs; spot-checked Sword (5/1) and Pegasus
-	(1/0) against the sheets. Reliant and Mendelssohn sheets print SCALE 7.
+    (1/0) against the sheets. Reliant and Mendelssohn sheets print SCALE 7.
   - Whether a class gets the detailed model also needs its hit location CSV to have full-width
-	rows; the deployment list says "detailed damage" or "simple damage" for each class.
+    rows; the deployment list says "detailed damage" or "simple damage" for each class.
 - Hit table CSVs: the game assumes the top row is the starboard edge and rows are listed top to
   bottom as printed on the SSD. Check each ship's CSV against its SSD.
 - SI track in ship JSON: every number is treated as an octagon (explosion check, C6.4213). If the
@@ -496,19 +533,19 @@ Rules
   automatic wedge roll on a surprise; enemy alert choices and surprise against the enemy; an
   effect for amber (tired) stamina. Original request (2026-12-03):
   - Action stations: +1 to all crew actions (crew checks, ATO lock time, PD/ECM columns) until
-    tired, then -1. Tired after 5 game minutes (30 cycles). Responds automatically to a surprise
-    attack (ECM, decoys, CMs, PD, wedge).
+	tired, then -1. Tired after 5 game minutes (30 cycles). Responds automatically to a surprise
+	attack (ECM, decoys, CMs, PD, wedge).
   - High alert: no modifier. Tired after 10 game minutes (60 cycles). Also responds automatically.
   - At ease: no automatic response to a surprise attack (first salvo meets only passive
-    defenses). Recovers to fully rested in 2.5 game minutes (15 cycles).
+	defenses). Recovers to fully rested in 2.5 game minutes (15 cycles).
   - Design notes: track stamina as a 0-100 meter so going back to high alert from action stations
-    keeps partial fatigue; a battle from 200 hexes lasts roughly 3-5 game minutes, so 5 minutes at
-    action stations rarely bites in the current scenario but will in longer campaign engagements.
-    Ties into the planned crew grades (D1.1) and crew fatigue roadmap item. Surprise attack =
-    first salvo detected while the ship is not at action stations or high alert.
+	keeps partial fatigue; a battle from 200 hexes lasts roughly 3-5 game minutes, so 5 minutes at
+	action stations rarely bites in the current scenario but will in longer campaign engagements.
+	Ties into the planned crew grades (D1.1) and crew fatigue roadmap item. Surprise attack =
+	first salvo detected while the ship is not at action stations or high alert.
   - Additions (2026-12-03): taking and surviving hits drains stamina faster (crew killed and
-    injured). Surprise attack = an enemy ship or missile salvo first detected within 100 hexes of
-    the target ship.
+	injured). Surprise attack = an enemy ship or missile salvo first detected within 100 hexes of
+	the target ship.
 - Crew and character experience (requested 2026-12-03): crews and named officers earn XP over
   battles and level up. Builds on the Build 35 grades: XP could replace or speed up the book's
   yearly regrade roll (D1.131) and the victory re-roll (D1.135, +1 Overwhelming, +2 Legendary).
@@ -700,6 +737,23 @@ Enemy crews and time bar (Build 49)
 - Time bar with 2+ ships: underline colours match the ships; the selected ship's orders are bright;
   four orders at the same second stack instead of overlapping; maneuvers are violet triangles.
 - Headless: the two new "timeline" checks pass.
+
+Formation steering (Build 50)
+
+- Repeat the user's test: 3 ships, flagship stopped, Wedge at 12. Followers should turn, move to
+  the amber rings, slow down, stop, and turn to the flagship's heading; the rings go faint blue and
+  the "Formation on ..." log line stops. Expect 2-4 cycles (ships turn at most 8 deg/s).
+- Then 40% throttle and a 30 deg turn: followers keep station without circling.
+- Echelon at 12 while moving.
+
+Least-movement formations (Build 51)
+
+- Deploy 3 ships with Starting formation: Wedge. They start in a wedge; no "Formation on" line.
+- Deploy in line abreast, then pick Wedge at 12 while stopped: only the middle ship moves (12
+  hexes forward); the log says "Longest move 12 hexes".
+- Change Wedge to Line ahead at speed: ships swap to the nearest stations, no one loops round.
+- Lose a ship: the others re-plan and close up.
+- Headless: the five "formation planner" checks pass.
 
 ## 9. Review questions still open
 
