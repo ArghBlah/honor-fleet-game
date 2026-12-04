@@ -37,7 +37,7 @@ const BASE_TURN_DEG := 8.0       # HOUSE: turn rate at a standstill, degrees per
 const SPEED_KNEE := 2.0          # HOUSE: turn rate halves at this speed (hexes per second)
 const MISSILE_SPEED := 6.0
 const BALLISTIC_LAUNCH_SPEED := 3.0 # Ejection/coast speed relative to launching ship       # HOUSE: hexes per second (about 4x the fastest ship)
-const START_RANGE := 200.0       # hexes between the two ships at the start
+const DEFAULT_START_RANGE := 200.0   # hexes between the two sides at the start, unless the deployment screen sets another
 const ZOOM_MAX := 12.0
 const ZOOM_MIN := 0.5
 const AI_SALVO_TIMES := [0.0, 4.0, 8.0] # HOUSE: Chanson firing opportunities per cycle
@@ -65,7 +65,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "42"
+const BUILD_LABEL := "44"
 const QUEUE_EPSILON := 0.001 # Floating-point tolerance for scheduled orders
 const WEDGE_ROLL_BASE := 12.0    # HOUSE: seconds to roll = this / roll rating (Chanson's 6 rolls in 2 s)
 const HELM_ROLL_TIME := {"POOR": 1.3, "AVG": 1.0, "VETERAN": 0.8, "ELITE": 0.65}  # HOUSE: wedge roll time by helm grade
@@ -95,6 +95,13 @@ var cms: Array = []
 var next_id := 1
 var next_order_id := 1
 var launch_group: Array[String] = []      # the working selection: throttle, synchronized launch, and map links follow it
+var start_range := DEFAULT_START_RANGE
+var deploy := {"player": FALCON_PATH, "apollo": APOLLO_PATH, "ai": CHANSON_PATH, "range": DEFAULT_START_RANGE}
+var ship_catalog: Array = []      # every *_pilot.json under res://data, read once
+var deploy_popup: PopupPanel
+var deploy_options := {}          # slot -> OptionButton
+var deploy_range_spin: SpinBox
+var deploy_info: RichTextLabel
 var map_hover := Vector2(-9999, -9999)   # mouse position over the map, for hover labels
 var options_missile_row: HBoxContainer
 var options_defense_row: HBoxContainer
@@ -321,7 +328,12 @@ func _ready() -> void:
 	active_rows = _load_active()
 	_make_background()
 	_build_ui()
+	campaign = CampaignStateType.new()
+	campaign.load_from_disk()
+	_restore_deploy()
 	_new_game()
+	# The deployment screen opens over the map at start; "Keep current battle" plays the last setup.
+	call_deferred("_on_deploy_pressed")
 
 
 func _make_background() -> void:
@@ -335,9 +347,11 @@ func _make_background() -> void:
 
 
 func _new_game() -> void:
-	player = _make_ship(FALCON_PATH, Vector2(0, -6), 0.0)
-	apollo = _make_ship(APOLLO_PATH, Vector2(0, 6), 0.0)
-	ai = _make_ship(CHANSON_PATH, Vector2(START_RANGE, 0), PI)
+	start_range = float(deploy.get("range", DEFAULT_START_RANGE))
+	player = _make_ship(str(deploy.get("player", FALCON_PATH)), Vector2(0, -6), 0.0)
+	apollo = _make_ship(str(deploy.get("apollo", APOLLO_PATH)), Vector2(0, 6), 0.0)
+	ai = _make_ship(str(deploy.get("ai", CHANSON_PATH)), Vector2(start_range, 0), PI)
+	_make_names_unique()
 	battle_saved = false
 	if campaign == null:
 		campaign = CampaignStateType.new()
@@ -709,6 +723,11 @@ func _build_ui() -> void:
 	new_game_btn.text = "New game..."
 	new_game_btn.tooltip_text = "Ends this battle and starts a new one. Press again within 3 seconds to confirm."
 	new_game_btn.pressed.connect(_on_new_game_pressed)
+	var deploy_btn := Button.new()
+	deploy_btn.text = "Deploy..."
+	deploy_btn.tooltip_text = "Choose the ships for each side and the starting distance, then start a new battle."
+	deploy_btn.pressed.connect(_on_deploy_pressed)
+	campaign_row.add_child(deploy_btn)
 	campaign_row.add_child(new_game_btn)
 
 	strike_btn = Button.new()
@@ -837,7 +856,7 @@ func _build_ui() -> void:
 	ship_card.offset_left = -350.0
 	ship_card.offset_right = -10.0
 	ship_card.offset_top = 10.0
-	ship_card.offset_bottom = 480.0
+	ship_card.offset_bottom = 570.0
 	ship_card.visible = false
 	add_child(ship_card)
 	salvo_card = SalvoCardType.new()
@@ -2123,10 +2142,13 @@ func _refresh_roster() -> void:
 		var ship: Dictionary = player if key == "player" else apollo
 		rows.append({"key": key, "name": ship["name"], "hull": int(ship["hull"]), "hull_max": int(ship["hull_max"]),
 			"mag": int(ship["magazine"]), "mag_max": int(ship["magazine_max"]), "alive": bool(ship["alive"]),
-			"known": true, "hostile": false, "selected": selected_ship == key})
+			"known": true, "hostile": false, "selected": selected_ship == key,
+			"condition": _ship_condition(ship), "stamina": _stamina(ship),
+			"alert_ticks": int({"action": 2, "high": 1}.get(_alert(ship), 0))})
 	var enemy_known := contact_manager.is_currently_detected("friendly", str(ai["id"]))
 	rows.append({"key": "ai", "name": ai["name"], "hull": int(ai["hull"]), "hull_max": int(ai["hull_max"]),
-		"mag": -1, "mag_max": -1, "alive": bool(ai["alive"]), "known": enemy_known, "hostile": true, "selected": selected_ship == "ai"})
+		"mag": -1, "mag_max": -1, "alive": bool(ai["alive"]), "known": enemy_known, "hostile": true, "selected": selected_ship == "ai",
+		"condition": _ship_condition(ai), "stamina": -1.0})
 	var footer_text := "RANGE %d   CONTACT %s" % [_range(), contact_manager.quality_name("friendly", str(ai["id"]))]
 	fleet_roster.set_data(rows, footer_text)
 
@@ -2951,13 +2973,215 @@ func _crew_fumble(s: Dictionary, role: String, what: String) -> String:
 const ROLE_TITLES := {"TAC": "tactical officer", "EWO": "EW officer", "ATO": "assistant tactical officer", "HELM": "helmsman", "ENG": "engineer", "CREW": "crew"}
 
 
+# ---------- deployment: choose the ships and the starting distance ----------
+
+const DEPLOY_SLOTS := [["player", "Friendly 1 (flagship)"], ["apollo", "Friendly 2"], ["ai", "Enemy"]]
+const DEPLOY_RANGE_MIN := 20.0
+const DEPLOY_RANGE_MAX := 400.0
+
+
+# Every ship file the game can deploy: *_pilot.json anywhere under res://data. Placeholder files
+# (incomplete data) are left out. Each entry: {path, name, navy, type, points, launchers}.
+func _load_ship_catalog() -> void:
+	ship_catalog = []
+	var paths: Array = []
+	_collect_pilot_files("res://data", paths)
+	for path in paths:
+		var data := _load_json(str(path))
+		if data.is_empty() or not data.has("mounts"):
+			continue
+		var launchers := 0
+		for mname in data["mounts"].keys():
+			var m: Dictionary = data["mounts"][mname]
+			launchers += int(m.get("missile_launchers", m.get("missile_box_launchers", 0)))
+		ship_catalog.append({
+			"path": str(path),
+			"name": str(data.get("name", str(path).get_file())),
+			"navy": str(data.get("navy", str(path).get_base_dir().get_file().to_upper())),
+			"type": str(data.get("type", "")),
+			"points": int(data.get("point_value", 0)),
+			"launchers": launchers,
+			"hull": int(data.get("hull_boxes", 0)),
+		})
+	ship_catalog.sort_custom(func(a, b) -> bool:
+		if str(a["navy"]) != str(b["navy"]):
+			return str(a["navy"]) < str(b["navy"])
+		return str(a["name"]) < str(b["name"])
+	)
+
+
+func _collect_pilot_files(dir: String, out: Array) -> void:
+	var da := DirAccess.open(dir)
+	if da == null:
+		return
+	da.list_dir_begin()
+	var entry := da.get_next()
+	while entry != "":
+		if not entry.begins_with("."):
+			var full := dir.path_join(entry)
+			if da.current_is_dir():
+				_collect_pilot_files(full, out)
+			elif entry.ends_with("_pilot.json"):
+				out.append(full)
+		entry = da.get_next()
+	da.list_dir_end()
+
+
+# The same class can be deployed twice (or on both sides). Each ship needs its own id and name,
+# because orders, contacts and missiles are matched by them.
+func _make_names_unique() -> void:
+	var used_ids := {}
+	var used_names := {}
+	for s in [player, apollo, ai]:
+		var base_id := str(s["id"])
+		var base_name := str(s["name"])
+		# Damage tables look ships up by class, so keep the class even when the id gets a suffix.
+		if not (s["data"] as Dictionary).has("class_id"):
+			s["data"]["class_id"] = base_id
+		var n := 1
+		while used_ids.has(str(s["id"])) or used_names.has(str(s["name"])):
+			n += 1
+			s["id"] = "%s_%d" % [base_id, n]
+			s["name"] = "%s %s" % [base_name, ["", "", "II", "III", "IV"][mini(n, 4)]]
+		used_ids[str(s["id"])] = true
+		used_names[str(s["name"])] = true
+
+
+func _remember_deploy() -> void:
+	if campaign == null:
+		return
+	campaign.data["deploy"] = deploy.duplicate()
+	campaign.save()
+
+
+func _restore_deploy() -> void:
+	if campaign == null or not campaign.data.has("deploy"):
+		return
+	var saved: Dictionary = campaign.data["deploy"]
+	for slot in ["player", "apollo", "ai"]:
+		var path := str(saved.get(slot, ""))
+		if path != "" and FileAccess.file_exists(path):
+			deploy[slot] = path
+	deploy["range"] = clampf(float(saved.get("range", DEFAULT_START_RANGE)), DEPLOY_RANGE_MIN, DEPLOY_RANGE_MAX)
+
+
+func _on_deploy_pressed() -> void:
+	if deploy_popup == null:
+		_build_deploy_popup()
+	for slot in deploy_options:
+		var option: OptionButton = deploy_options[slot]
+		for i in range(ship_catalog.size()):
+			if str(ship_catalog[i]["path"]) == str(deploy.get(slot, "")):
+				option.select(i)
+	deploy_range_spin.set_value_no_signal(float(deploy.get("range", DEFAULT_START_RANGE)))
+	_refresh_deploy_info()
+	deploy_popup.popup_centered()
+
+
+func _build_deploy_popup() -> void:
+	if ship_catalog.is_empty():
+		_load_ship_catalog()
+	deploy_popup = PopupPanel.new()
+	var box := VBoxContainer.new()
+	box.custom_minimum_size = Vector2(640, 0)
+	box.add_theme_constant_override("separation", 10)
+	deploy_popup.add_child(box)
+	var title := Label.new()
+	title.text = "DEPLOYMENT"
+	title.add_theme_font_size_override("font_size", 20)
+	title.add_theme_color_override("font_color", Color(1.0, 0.85, 0.4))
+	box.add_child(title)
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation", 14)
+	grid.add_theme_constant_override("v_separation", 8)
+	box.add_child(grid)
+	for entry in DEPLOY_SLOTS:
+		var slot := str(entry[0])
+		var label := Label.new()
+		label.text = str(entry[1])
+		label.add_theme_color_override("font_color", Color(1.0, 0.5, 0.4) if slot == "ai" else Color(0.45, 0.85, 1.0))
+		grid.add_child(label)
+		var option := OptionButton.new()
+		option.custom_minimum_size = Vector2(460, 0)
+		for ship_entry in ship_catalog:
+			option.add_item("%s   %s  %s   %d tubes  %d hull  %d pts" % [ship_entry["navy"], ship_entry["name"], ship_entry["type"], int(ship_entry["launchers"]), int(ship_entry["hull"]), int(ship_entry["points"])])
+		option.item_selected.connect(func(_index: int) -> void: _refresh_deploy_info())
+		grid.add_child(option)
+		deploy_options[slot] = option
+	var range_label := Label.new()
+	range_label.text = "Starting distance"
+	grid.add_child(range_label)
+	deploy_range_spin = SpinBox.new()
+	deploy_range_spin.min_value = DEPLOY_RANGE_MIN
+	deploy_range_spin.max_value = DEPLOY_RANGE_MAX
+	deploy_range_spin.step = 10.0
+	deploy_range_spin.suffix = " hexes"
+	deploy_range_spin.tooltip_text = "Hexes between the two sides at the start. 200 is the old default; under 100 a ship at ease risks a surprise attack."
+	deploy_range_spin.value_changed.connect(func(_v: float) -> void: _refresh_deploy_info())
+	grid.add_child(deploy_range_spin)
+	deploy_info = RichTextLabel.new()
+	deploy_info.bbcode_enabled = true
+	deploy_info.fit_content = true
+	deploy_info.scroll_active = false
+	deploy_info.custom_minimum_size = Vector2(620, 0)
+	box.add_child(deploy_info)
+	var buttons := HBoxContainer.new()
+	buttons.alignment = BoxContainer.ALIGNMENT_END
+	var cancel := Button.new()
+	cancel.text = "Keep current battle"
+	cancel.pressed.connect(func() -> void: deploy_popup.hide())
+	buttons.add_child(cancel)
+	var go := Button.new()
+	go.text = "Deploy"
+	go.add_theme_color_override("font_color", Color(0.5, 1.0, 0.6))
+	go.pressed.connect(_on_deploy_confirmed)
+	buttons.add_child(go)
+	box.add_child(buttons)
+	add_child(deploy_popup)
+
+
+func _refresh_deploy_info() -> void:
+	if deploy_info == null or ship_catalog.is_empty():
+		return
+	var friendly_points := 0
+	for slot in ["player", "apollo"]:
+		friendly_points += int(ship_catalog[maxi(0, deploy_options[slot].selected)]["points"])
+	var enemy_points := int(ship_catalog[maxi(0, deploy_options["ai"].selected)]["points"])
+	var ratio := float(friendly_points) / maxf(1.0, float(enemy_points))
+	var balance := "even"
+	if ratio >= 1.5:
+		balance = "[color=#80ff99]you are much stronger[/color]"
+	elif ratio >= 1.15:
+		balance = "[color=#80ff99]you have the edge[/color]"
+	elif ratio <= 0.67:
+		balance = "[color=#ff8070]the enemy is much stronger[/color]"
+	elif ratio <= 0.87:
+		balance = "[color=#ffaa55]the enemy has the edge[/color]"
+	var crossing := float(deploy_range_spin.value) / MISSILE_SPEED
+	deploy_info.text = "Points: friendly [b]%d[/b] vs enemy [b]%d[/b] (%s).   A missile crosses %d hexes in about %.0f s.\n[color=gray]Each friendly class keeps its own officers, traits and drydock list in the campaign. Deploying restarts the battle.[/color]" % [
+		friendly_points, enemy_points, balance, int(deploy_range_spin.value), crossing]
+
+
+func _on_deploy_confirmed() -> void:
+	for slot in deploy_options:
+		var index: int = deploy_options[slot].selected
+		if index >= 0 and index < ship_catalog.size():
+			deploy[slot] = str(ship_catalog[index]["path"])
+	deploy["range"] = float(deploy_range_spin.value)
+	_remember_deploy()
+	deploy_popup.hide()
+	_new_game()
+	_log("[color=green]Deployed %s and %s against %s at %d hexes.[/color]" % [player["name"], apollo["name"], ai["name"], int(start_range)])
+
+
 # ---------- campaign: named officers, XP, drydock (saved between battles) ----------
 
+# Campaign records are kept per ship (its file name, e.g. "falcon"), so each class you deploy has
+# its own wardroom, traits and drydock list. Falcon and Apollo keep the records saved before Build 44.
 func _campaign_key(s: Dictionary) -> String:
-	if s == player:
-		return "falcon"
-	if s == apollo:
-		return "apollo"
+	if s == player or s == apollo:
+		return str(s["id"])
 	return ""
 
 
@@ -3443,7 +3667,7 @@ const FREE_TRANSFERS_PER_BATTLE := 1
 
 
 func _ship_for_key(key: String) -> Dictionary:
-	return player if key == "falcon" else apollo
+	return player if key == _campaign_key(player) else apollo
 
 
 # Roster changes are allowed before the first cycle (the battle restarts with the new wardroom)
@@ -3956,7 +4180,7 @@ func _step_missiles(dt: float) -> void:
 				if drift_dist < 0.6:
 					_resolve_salvo(m)
 					continue
-				if drift_dist > 2.0 * START_RANGE:
+				if drift_dist > 2.0 * start_range:
 					# Drifted clear of the engagement: drop it so it is no longer simulated.
 					continue
 			keep.append(m)
@@ -5115,6 +5339,9 @@ func _ship_card_data(sh: Dictionary) -> Dictionary:
 		"alive": bool(sh["alive"]),
 		"side": "hostile" if str(sh["id"]) == str(ai["id"]) else "friendly",
 		"status": _ship_status_text(sh),
+		"condition": _ship_condition(sh),
+		"chips": _ship_chips(sh),
+		"crew": _crew_card_data(sh),
 		"groups": _group_badge(sh),
 		"navy_type": "%s  %s   %.2f hex/s" % [str(d.get("navy", "")), str(d.get("type", "")), float(sh["vel"].length())],
 		"hull": int(sh["hull"]), "hull_max": int(sh["hull_max"]),
@@ -5130,6 +5357,71 @@ func _ship_card_data(sh: Dictionary) -> Dictionary:
 
 # Short status line for the ship card. On the book damage model it also shows structure left,
 # the current sidewall values and the wedge, since those decide how much damage gets through.
+# One word for the top-right of the ship card.
+func _ship_condition(sh: Dictionary) -> String:
+	if not bool(sh["alive"]):
+		if bool(sh.get("struck", false)):
+			return "STRUCK COLORS"
+		return "EXPLODED" if bool(sh.get("exploded", false)) else "DESTROYED"
+	return "DISABLED" if _disabled_reason(sh) != "" else "OPERATIONAL"
+
+
+# Status chips for the ship card: only what is true right now, coloured by how much it matters.
+func _ship_chips(sh: Dictionary) -> Array:
+	var chips: Array = []
+	if not bool(sh["alive"]):
+		return chips
+	var disabled := _disabled_reason(sh)
+	if disabled != "":
+		chips.append({"text": disabled.to_upper(), "kind": "bad"})
+	var rolling: bool = float(sh.get("wedge_roll_left", 0.0)) > 0.0
+	if rolling:
+		chips.append({"text": "ROLLING", "kind": "warn"})
+	elif str(sh.get("wedge_side", "")) != "":
+		chips.append({"text": "WEDGE %s" % ("PORT" if str(sh["wedge_side"]) == "port" else "STBD"), "kind": "info"})
+	if bool(sh.get("coast", false)):
+		chips.append({"text": "COAST", "kind": "info"})
+	if bool(sh.get("escort_ok", false)):
+		chips.append({"text": "ESCORT", "kind": "good"})
+	var bridge := _bridge_state(sh)
+	if not bool(bridge["gone"]) and bool(bridge["impaired"]):
+		chips.append({"text": "BRIDGE %+d" % int(bridge["penalty"]), "kind": "warn"})
+	if DamageResolverType.uses_book_model(sh):
+		var si_track: Array = sh["data"].get("internals", {}).get("structural_integrity", [])
+		var si_left := maxi(0, si_track.size() - int(sh.get("si_hits", 0)))
+		var si_kind := "info"
+		if si_left * 3 <= si_track.size():
+			si_kind = "bad"
+		elif si_left * 3 <= si_track.size() * 2:
+			si_kind = "warn"
+		chips.append({"text": "SI %d/%d" % [si_left, si_track.size()], "kind": si_kind})
+		var port := DamageResolverType.sidewall_value(sh, "port")
+		var stbd := DamageResolverType.sidewall_value(sh, "starboard")
+		chips.append({"text": "SW P%+d  S%+d" % [port, stbd], "kind": "warn" if mini(port, stbd) < 0 else "info"})
+	return chips
+
+
+# Crew section of the ship card. The enemy's crew stays unknown until the battle ends.
+func _crew_card_data(sh: Dictionary) -> Dictionary:
+	if sh == ai and state != "over":
+		return {"known": false}
+	var officers: Array = []
+	for role in GRADE_ROLES:
+		officers.append({"role": role, "grade": _grade(sh, role)})
+	var traits: Array = []
+	for trait_id in sh.get("traits", []):
+		if SHIP_TRAITS.has(str(trait_id)):
+			traits.append({"name": _trait_name(str(trait_id)), "good": bool(SHIP_TRAITS[str(trait_id)]["good"])})
+	return {
+		"known": true,
+		"alert": str(ALERT_TAGS.get(_alert(sh), "")),
+		"stamina": _stamina(sh),
+		"worn": _alert_mod(sh) < 0,
+		"officers": officers,
+		"traits": traits,
+	}
+
+
 func _ship_status_text(sh: Dictionary) -> String:
 	if not bool(sh["alive"]):
 		if bool(sh.get("struck", false)):
@@ -5193,7 +5485,7 @@ func _salvo_card_data(m: Dictionary) -> Dictionary:
 		"endurance_remaining": remaining if powered else 0.0, "endurance_max": maximum,
 		"available": available, "required": required,
 		"reachable": MissileControllerType.can_reach(distance, available, MISSILE_SPEED),
-		"distance": distance, "distance_max": START_RANGE,
+		"distance": distance, "distance_max": start_range,
 		"eta": distance / MISSILE_SPEED,
 		"activation_in": activation_in,
 		"probe": bool(m.get("probe", false)),
@@ -5582,7 +5874,7 @@ func _draw_replay_snapshot(map_h: float, mid_screen: Vector2, _base_px: float, f
 	var replay_px := minf(size.x, map_h) * 0.8 / max_span * zoom
 	for ship in replay_ships:
 		var ship_id := str(ship.get("id", ""))
-		var color := Color(0.3, 0.8, 1.0) if ship_id == "falcon" else (Color(0.4, 1.0, 0.7) if ship_id == "apollo" else Color(1.0, 0.5, 0.3))
+		var color := Color(0.3, 0.8, 1.0) if ship_id == str(player["id"]) else (Color(0.4, 1.0, 0.7) if ship_id == str(apollo["id"]) else Color(1.0, 0.5, 0.3))
 		var screen_pos: Vector2 = replay_mid_screen + (Vector2(ship.get("pos", Vector2.ZERO)) - replay_center) * replay_px
 		_draw_replay_ship(ship, screen_pos, color, font, replay_px)
 	for missile in replay_missiles:

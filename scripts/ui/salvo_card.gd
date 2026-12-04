@@ -138,8 +138,8 @@ func _badge(font: Font, x: float, y: float, text: String, color: Color) -> float
 	return x + width + 8.0
 
 
-func _lamp(font: Font, pos: Vector2, label: String, ready: bool, remaining: float) -> void:
-	var color := FRIENDLY_COLOR if ready else WARN_COLOR
+func _lamp(font: Font, pos: Vector2, label: String, is_ready: bool, remaining: float) -> void:
+	var color := FRIENDLY_COLOR if is_ready else WARN_COLOR
 	draw_circle(pos + Vector2(4.0, -5.0), 4.5, color)
-	var text := "%s  now" % label if ready else "%s  in %.1f s" % [label, remaining]
+	var text := "%s  now" % label if is_ready else "%s  in %.1f s" % [label, remaining]
 	draw_string(font, pos + Vector2(14.0, 0.0), text, HORIZONTAL_ALIGNMENT_LEFT, 200.0, SMALL_SIZE, TITLE_COLOR)

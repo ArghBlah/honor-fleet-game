@@ -36,7 +36,7 @@ func _draw() -> void:
 		var state := str(cell.get("state", "ready"))
 		var color: Color = STATE_COLORS.get(state, LABEL_COLOR)
 		var col := i % cols
-		var row := i / cols
+		var row := int(float(i) / float(cols))  # whole rows above this cell
 		var r := Rect2(float(col) * cell_w + 3.0, float(row) * cell_h + 3.0, cell_w - 6.0, cell_h - 6.0)
 		draw_rect(r, EMPTY_FILL)
 		if state == "cooling":

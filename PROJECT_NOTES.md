@@ -63,6 +63,20 @@ Rule references (C5.13 etc.) are to the SITS 2.0 Core Rulebook.
   trackpad), keeps your place when you scroll back, and lists officers one per line; UI declutter
   (shorter labels, 3-4 readout tiles instead of 8, incoming row and replay controls appear only
   when needed, Early/Middle/Late buttons hidden in favour of the time bar).
+- Build 42: ship traits; Options drawer split into MISSILES and DEFENSE rows; campaign buttons moved
+  to a Campaign menu; missile labels on the map show only the count (details on hover or select);
+  "SYNC LAUNCH" text removed from the map link line.
+- Build 43: ship card and fleet panel redrawn (ui/ship_card.gd, ui/fleet_roster.gd). Card: one
+  condition word with a dot, status chips (wedge, coast, escort, bridge, SI, sidewalls) coloured by
+  severity, and a CREW section (alert + stamina bar, one pip per post coloured by grade, trait
+  chips). Fleet panel: hull bar coloured by damage with a percentage, thin missile bar, a crew
+  stamina mark with alert ticks, and a word only when a ship is disabled, gone or undetected.
+  Fixed the "ready" shadow warning in ship_card.gd.
+- Build 44: deployment screen at start (and Campaign > Deploy...): pick the class for Friendly 1,
+  Friendly 2 and the Enemy from every *_pilot.json under data/, and the starting distance
+  (20-400 hexes). Campaign records are now kept per class (file name), so each class has its own
+  officers and traits; Falcon/Apollo saves carry over. Fixed the tube_grid.gd integer-division and
+  salvo_card.gd "ready" warnings.
 
 ## 2. House rules in effect (not in the book)
 
@@ -91,6 +105,39 @@ Missiles
   launchers that bear fire (C1.21, C3.144).
 - Wait until tubes bear (option, on by default): a due salvo order waits until enough ready tubes
   bear, then fires. At T+10 it fires with whatever bears. Linked orders wait for each other.
+
+Deployment (Build 44)
+
+- Opens over the map when the game starts; "Keep current battle" plays the last setup. The last
+  choice is saved in the campaign file ("deploy") and preselected next time.
+- Three slots, because the game is still built around two friendly ships and one enemy. Any class
+  can go in any slot, including the same class twice; duplicates get "II"/"III" added to the name
+  and "_2" to the id so orders, contacts and missiles stay apart.
+- The list shows navy, name, type, tubes, hull and point value; the screen compares point totals
+  (even / edge / much stronger) and shows how long a missile takes to cross the gap.
+- Only *_pilot.json files are listed; *_placeholder.json (Sultan, Fearless) are left out.
+- Campaign key is the ship's file name (falcon, apollo, reliant...). Changing classes brings in that
+  class's own wardroom, traits and drydock list.
+
+Ship traits (Build 42)
+
+- Each friendly ship keeps a career record in the campaign save (stats: hits scored, missiles
+  killed by its ECM/CMs/PD, repairs) and a trait list. Traits are checked after every battle and
+  shown in the opening log and the Wardroom. A lost or captured ship is replaced with a clean record.
+- Good traits:
+  - Deadeye: 40 career missile hits. -1 MQL on its salvos.
+  - Hawkeye: 60 career defensive kills. Automatic CMs lock on 0.5 s sooner.
+  - Tight ship: a battle with no crew mistakes, after at least 2 battles. -2 to the mistake chance.
+	Lost after a battle with 3 or more mistakes.
+  - Iron crew: came through a battle after taking 25 or more hits. Hits drain half the stamina.
+  - Handy engineers: 6 career repairs. +1 to damage control rolls.
+- Bad traits (each clears with a better showing):
+  - Sloppy: 3+ crew mistakes in one battle. +3 to the mistake chance. Cleared by a battle with none.
+  - Shaken: caught at ease by a surprise attack. Stamina drains 25% faster on alert. Cleared by a
+	win without being surprised.
+  - Jinxed: ended a battle with systems needing a drydock. -1 to damage control rolls. Cleared by a
+	battle that ends with none.
+- Thresholds are constants (TRAIT_*) near SHIP_TRAITS in playtest.gd.
 
 Crew alert levels and stamina (Build 41)
 
@@ -293,6 +340,10 @@ Rules
 
 ## 5. Data to verify
 
+- Sidewall data: only Falcon, Apollo and Chanson have sidewall values (in damage_resolver.gd's
+  SHIP_BOOK_SIDEWALLS). Every other class falls back to the simpler damage model (no penetration
+  roll, no SI/sidewall chips) until its pilot JSON gets a "hit_location.sidewall" entry or the table
+  gets a row. Other classes are untested in play; report anything odd.
 - Hit table CSVs: the game assumes the top row is the starboard edge and rows are listed top to
   bottom as printed on the SSD. Check each ship's CSV against its SSD.
 - SI track in ship JSON: every number is treated as an octagon (explosion check, C6.4213). If the
@@ -301,6 +352,9 @@ Rules
 
 ## 6. Not yet built
 
+- More ships per side (requested 2026-12-03 as "select the ships to deploy"): the code still has
+  exactly three ship slots (player, apollo, ai). Fleets of any size need the slot variables replaced
+  by ship lists throughout playtest.gd and an AI that commands several ships. Largest refactor yet.
 - Control groups: group badge on the ship card. (Double-tap focus appears built; verify.)
 - Delete the old `_info_text` builder once the ship card is confirmed in play.
 - Damage leaking around the sidewall (C6.113) and the SI core cascade (C circles, C6.4211).
@@ -327,19 +381,19 @@ Rules
   automatic wedge roll on a surprise; enemy alert choices and surprise against the enemy; an
   effect for amber (tired) stamina. Original request (2026-12-03):
   - Action stations: +1 to all crew actions (crew checks, ATO lock time, PD/ECM columns) until
-	tired, then -1. Tired after 5 game minutes (30 cycles). Responds automatically to a surprise
-	attack (ECM, decoys, CMs, PD, wedge).
+    tired, then -1. Tired after 5 game minutes (30 cycles). Responds automatically to a surprise
+    attack (ECM, decoys, CMs, PD, wedge).
   - High alert: no modifier. Tired after 10 game minutes (60 cycles). Also responds automatically.
   - At ease: no automatic response to a surprise attack (first salvo meets only passive
-	defenses). Recovers to fully rested in 2.5 game minutes (15 cycles).
+    defenses). Recovers to fully rested in 2.5 game minutes (15 cycles).
   - Design notes: track stamina as a 0-100 meter so going back to high alert from action stations
-	keeps partial fatigue; a battle from 200 hexes lasts roughly 3-5 game minutes, so 5 minutes at
-	action stations rarely bites in the current scenario but will in longer campaign engagements.
-	Ties into the planned crew grades (D1.1) and crew fatigue roadmap item. Surprise attack =
-	first salvo detected while the ship is not at action stations or high alert.
+    keeps partial fatigue; a battle from 200 hexes lasts roughly 3-5 game minutes, so 5 minutes at
+    action stations rarely bites in the current scenario but will in longer campaign engagements.
+    Ties into the planned crew grades (D1.1) and crew fatigue roadmap item. Surprise attack =
+    first salvo detected while the ship is not at action stations or high alert.
   - Additions (2026-12-03): taking and surviving hits drains stamina faster (crew killed and
-	injured). Surprise attack = an enemy ship or missile salvo first detected within 100 hexes of
-	the target ship.
+    injured). Surprise attack = an enemy ship or missile salvo first detected within 100 hexes of
+    the target ship.
 - Crew and character experience (requested 2026-12-03): crews and named officers earn XP over
   battles and level up. Builds on the Build 35 grades: XP could replace or speed up the book's
   yearly regrade roll (D1.131) and the victory re-roll (D1.135, +1 Overwhelming, +2 Legendary).
@@ -347,8 +401,9 @@ Rules
   one grade up (Poor > Average > Veteran > Elite); losses and casualties can cost XP or a grade.
   Note D1.134: book grades belong to the ship, not the officer. Named characters would carry their
   own grade and XP when they transfer. Needs campaign persistence (save between battles).
-- Ship experience and traits (requested 2026-12-03): ships level up too, gaining positive and
-  negative traits over time (traits to be designed). Lives alongside crew XP in the campaign save.
+- Ship traits: first set built in Build 42 (see section 2). Still to do: ship XP levels with their own
+  effects; more traits (e.g. fast in the turn, hard-luck magazine). Traits on the ship card: done
+  in Build 43.
 - Crew mistake demotion (requested 2026-12-03): crews that make more than one mistake per mission
   may be demoted (lose XP). The counting and log are built (Build 36); the XP loss needs the save.
 - Engineer uses: damage control built in Build 37 (all systems, not just propulsion). Still proposed: recover from
@@ -398,6 +453,29 @@ Headless tests
 
 - `godot --headless --path . -s res://scripts/tests/headless_tests.gd` → "N passed, 0 failed".
   If it fails to compile, the bug may be in the test file.
+
+Ship card and fleet panel (Build 43)
+
+- Ship card top right: a dot and OPERATIONAL / DISABLED / DESTROYED. Under the type line, chips for
+  what is true now (e.g. WEDGE PORT, COAST, SI 18/20, SW P+4 S+4); SI turns amber at two thirds and
+  red at one third.
+- CREW section at the bottom: alert and stamina bar, six pips (TAC EWO ATO HELM ENG CREW) coloured
+  red Poor, grey Average, green Veteran, gold Elite, and trait chips. The enemy's crew reads
+  "unknown" until the battle ends.
+- Fleet panel: hull bar turns amber then red as damage builds; thin yellow missile bar with "N msl";
+  a small stamina bar with alert ticks on Falcon and Apollo.
+- The Godot warning about "ready" in ship_card.gd is gone.
+
+Layout and traits (Build 42)
+
+- Options + opens two rows: MISSILES (probe, ballistic, off-bore, wait, activate after, impact after)
+  and DEFENSE (CM reserve, cover escorts, escort partner). Nothing is cut off at the right.
+- Campaign + (command row) opens a small panel on the right with New game, Strike colors, Drydock,
+  Wardroom and Reset campaign.
+- Missile labels read "×N"; hover over a salvo or select it for "#id ×N hexes s".
+- Linking ships shows the dotted gold line with no "SYNC LAUNCH" text.
+- After a battle with 3+ mistakes on one ship, the log says it earned Sloppy; the next battle's
+  opening log lists the trait under that ship's wardroom.
 
 Alert levels, log and layout (Build 41)
 
