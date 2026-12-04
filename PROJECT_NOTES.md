@@ -9,8 +9,8 @@ Rule references (C5.13 etc.) are to the SITS 2.0 Core Rulebook.
 
 ## 1. Status
 
-- Latest build: 51. `BUILD_LABEL` in playtest.gd reads 51.
-- Scenario: chosen on the deployment screen, 1-4 ships per side (default Falcon + Apollo vs Chanson, 200 hexes).
+- Latest build: 52. `BUILD_LABEL` in playtest.gd reads 52.
+- Scenario: chosen on the deployment screen, 1-12 ships per side (default Falcon + Apollo vs Chanson, 200 hexes).
 - playtest.gd is ~3,600 lines. Extracted so far: combat/missile_controller, ship_motion,
   control_groups, firing_arcs; damage_resolver, hit_location_grid, ship_damage_state;
   replay/cycle_event_log; sensors/contact_manager; ui/* cards and strips.
@@ -119,6 +119,11 @@ Rule references (C5.13 etc.) are to the SITS 2.0 Core Rulebook.
   formation or spacing in flight, or losing a ship re-plans who goes where so the total movement is
   smallest (user request 2026-12-04: "the flagship could easily have been the one to move").
   Starting formation and spacing on the deployment screen. Small cross marks the formation centre.
+- Build 52: bigger fleets. Deployment takes up to 12 ships a side, in two scrolling columns with
+  "Fill with slot 1" and "Clear" buttons. The enemy forms up when it has 3+ ships (wedge up to 5,
+  line abreast beyond) and steers the formation as one body; ships it detaches to escort or pull
+  back leave the formation. Performance readout at the bottom right of the map (fps, ms per sim
+  step, ms per movement preview, ships in play). Eight colours per side.
 
 ## 2. House rules in effect (not in the book)
 
@@ -433,6 +438,18 @@ Least-movement formations (Build 51)
 - Starting formation: chosen on the deployment screen with its spacing; the flagship stays at the
   start point and the others start already on station.
 
+Bigger fleets (Build 52)
+
+- Up to 12 ships a side on the deployment screen (MAX_SHIPS_PER_SIDE; nothing else in the code
+  has a limit). The starting line is still 12 hexes apart, so 12 ships span 132 hexes.
+- Enemy formations: with 3 or more enemy ships the enemy starts in formation, a wedge for up to
+  5 ships and a line abreast for more, 12 hexes apart. The formation heads for the lead ship's
+  target at full speed and drops to 25% thrust inside 50 hexes, like a single enemy ship. A ship
+  the commander sends to escort or to withdraw leaves the formation and does not rejoin (yet).
+  Enemy formation stations and centre are not drawn.
+- Performance readout: amber when a sim step costs 10 ms or more or the frame rate drops under 30.
+  The sim runs in 0.05 s steps, so a step must stay well under 50 ms or the game slows down.
+
 Enemy crews (Build 49)
 
 - Enemy mistakes: the enemy's tactical officer rolls for each salvo and its assistant tactical
@@ -494,9 +511,9 @@ Rules
   - Bow/stern armor is +1 on every sheet except Astra, Pegasus and Starhauler (+2/+2).
   - Mazur (LAC) has no hit location table (squadron damage track) and stays on the simple model.
   - Scale and core armor were already in the pilot JSONs; spot-checked Sword (5/1) and Pegasus
-    (1/0) against the sheets. Reliant and Mendelssohn sheets print SCALE 7.
+	(1/0) against the sheets. Reliant and Mendelssohn sheets print SCALE 7.
   - Whether a class gets the detailed model also needs its hit location CSV to have full-width
-    rows; the deployment list says "detailed damage" or "simple damage" for each class.
+	rows; the deployment list says "detailed damage" or "simple damage" for each class.
 - Hit table CSVs: the game assumes the top row is the starboard edge and rows are listed top to
   bottom as printed on the SSD. Check each ship's CSV against its SSD.
 - SI track in ship JSON: every number is treated as an octagon (explosion check, C6.4213). If the
@@ -505,8 +522,9 @@ Rules
 
 ## 6. Not yet built
 
-- Fleets, next steps: formations for the enemy commander; saving formations with control groups;
-  deployment beyond 4 per side once performance is checked with dozens of ships.
+- Fleets, next steps: enemy ships rejoining their formation; several enemy formations (squadrons)
+  for very large fleets; saving formations with control groups; speed-ups found with the new
+  performance readout.
 - Control groups: group badge on the ship card. (Double-tap focus appears built; verify.)
 - Delete the old `_info_text` builder once the ship card is confirmed in play.
 - Damage leaking around the sidewall (C6.113) and the SI core cascade (C circles, C6.4211).
@@ -533,19 +551,19 @@ Rules
   automatic wedge roll on a surprise; enemy alert choices and surprise against the enemy; an
   effect for amber (tired) stamina. Original request (2026-12-03):
   - Action stations: +1 to all crew actions (crew checks, ATO lock time, PD/ECM columns) until
-	tired, then -1. Tired after 5 game minutes (30 cycles). Responds automatically to a surprise
-	attack (ECM, decoys, CMs, PD, wedge).
+    tired, then -1. Tired after 5 game minutes (30 cycles). Responds automatically to a surprise
+    attack (ECM, decoys, CMs, PD, wedge).
   - High alert: no modifier. Tired after 10 game minutes (60 cycles). Also responds automatically.
   - At ease: no automatic response to a surprise attack (first salvo meets only passive
-	defenses). Recovers to fully rested in 2.5 game minutes (15 cycles).
+    defenses). Recovers to fully rested in 2.5 game minutes (15 cycles).
   - Design notes: track stamina as a 0-100 meter so going back to high alert from action stations
-	keeps partial fatigue; a battle from 200 hexes lasts roughly 3-5 game minutes, so 5 minutes at
-	action stations rarely bites in the current scenario but will in longer campaign engagements.
-	Ties into the planned crew grades (D1.1) and crew fatigue roadmap item. Surprise attack =
-	first salvo detected while the ship is not at action stations or high alert.
+    keeps partial fatigue; a battle from 200 hexes lasts roughly 3-5 game minutes, so 5 minutes at
+    action stations rarely bites in the current scenario but will in longer campaign engagements.
+    Ties into the planned crew grades (D1.1) and crew fatigue roadmap item. Surprise attack =
+    first salvo detected while the ship is not at action stations or high alert.
   - Additions (2026-12-03): taking and surviving hits drains stamina faster (crew killed and
-	injured). Surprise attack = an enemy ship or missile salvo first detected within 100 hexes of
-	the target ship.
+    injured). Surprise attack = an enemy ship or missile salvo first detected within 100 hexes of
+    the target ship.
 - Crew and character experience (requested 2026-12-03): crews and named officers earn XP over
   battles and level up. Builds on the Build 35 grades: XP could replace or speed up the book's
   yearly regrade roll (D1.131) and the victory re-roll (D1.135, +1 Overwhelming, +2 Legendary).
@@ -754,6 +772,14 @@ Least-movement formations (Build 51)
 - Change Wedge to Line ahead at speed: ships swap to the nearest stations, no one loops round.
 - Lose a ship: the others re-plan and close up.
 - Headless: the five "formation planner" checks pass.
+
+Bigger fleets (Build 52)
+
+- Deployment: 12 slots a side, both columns scroll; Fill with slot 1 and Clear work.
+- 8v8 and 12v12: note the fps / sim / preview numbers at the bottom right during planning and
+  during a cycle with lots of missiles in flight, and report them.
+- 3+ enemies start in a wedge (6+ in a line abreast) and move together; one detached to escort
+  peels off.
 
 ## 9. Review questions still open
 

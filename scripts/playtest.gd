@@ -67,7 +67,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "51"
+const BUILD_LABEL := "52"
 const QUEUE_EPSILON := 0.001 # Floating-point tolerance for scheduled orders
 const WEDGE_ROLL_BASE := 12.0    # HOUSE: seconds to roll = this / roll rating (Chanson's 6 rolls in 2 s)
 const HELM_ROLL_TIME := {"POOR": 1.3, "AVG": 1.0, "VETERAN": 0.8, "ELITE": 0.65}  # HOUSE: wedge roll time by helm grade
@@ -75,6 +75,9 @@ const AI_WEDGE_RANGE := 30.0     # HOUSE: the AI considers rolling for salvos in
 const AI_WEDGE_MIN_SALVO := 6    # HOUSE: ...that have at least this many missiles
 const AI_HOLD_RANGE := 50.0      # HOUSE: inside this range an enemy ship eases off and lets the salvos work
 const AI_HOLD_THRUST := 0.25
+const AI_FORMATION_MIN := 3       # HOUSE: the enemy forms up with at least this many ships
+const AI_WEDGE_MAX := 5           # ...in a wedge up to this many, a line abreast beyond
+const AI_FORMATION_SPACING := 12.0
 const AI_ACTION_RANGE := 120.0   # HOUSE: enemy goes to action stations with a friendly ship this close
 const AI_REST_BELOW := 60.0      # HOUSE: with nothing on sensors, a tired enemy crew (stamina under this) stands down
 const AI_START_EASE_CHANCE := 50 # HOUSE: % chance each enemy ship starts at ease when the sides begin out of sensor range
@@ -94,6 +97,8 @@ var hostiles: Array = []
 var ship_index: Dictionary = {}
 var player_target_id := ""      # the enemy ship friendly orders aim at (click an enemy to change it)
 var commander_plan := {}        # last enemy fleet commander decision (FleetCommander.plan)
+var perf_sim_ms := 0.0          # smoothed cost of one simulation step (performance readout)
+var perf_predict_ms := 0.0      # cost of the last movement preview
 var formations := {}            # formation id -> {"type", "spacing", "members": [ship ids, guide first]}
 var next_formation_id := 1
 var formation_option: OptionButton
@@ -425,6 +430,7 @@ func _new_game() -> void:
 	banner = ""
 	log_box.clear()
 	_deploy_start_formation()
+	_ai_form_up()
 	launch_spin.max_value = maxi(1, int(_flagship()["total_launchers"]))
 	launch_spin.value = mini(8, int(launch_spin.max_value))
 	thrust_slider.value = 0
@@ -1329,7 +1335,8 @@ func _roll_location(ship: Dictionary) -> String:
 
 # ---------- the fleet: every ship, both sides ----------
 
-const MAX_SHIPS_PER_SIDE := 4        # deployment screen limit; the rest of the code has no limit
+const MAX_SHIPS_PER_SIDE := 12       # deployment screen limit; the rest of the code has no limit
+const DEPLOY_LIST_HEIGHT := 300.0    # pixels of slot list per side before it scrolls
 const FORMATION_SPACING := 12.0      # hexes between ships in a starting line abreast
 
 
@@ -1456,8 +1463,8 @@ func _set_player_target(e: Dictionary) -> void:
 
 
 # Colour for a ship on the map and in the replay: friendlies cycle cool colours, hostiles warm ones.
-const FRIENDLY_COLORS := [Color(0.3, 0.8, 1.0), Color(0.4, 1.0, 0.7), Color(0.55, 0.65, 1.0), Color(0.75, 0.95, 0.45)]
-const HOSTILE_COLORS := [Color(1.0, 0.5, 0.3), Color(1.0, 0.35, 0.45), Color(1.0, 0.7, 0.25), Color(0.95, 0.4, 0.75)]
+const FRIENDLY_COLORS := [Color(0.3, 0.8, 1.0), Color(0.4, 1.0, 0.7), Color(0.55, 0.65, 1.0), Color(0.75, 0.95, 0.45), Color(0.3, 0.95, 0.95), Color(0.65, 0.85, 1.0), Color(0.45, 0.75, 0.6), Color(0.8, 0.8, 1.0)]
+const HOSTILE_COLORS := [Color(1.0, 0.5, 0.3), Color(1.0, 0.35, 0.45), Color(1.0, 0.7, 0.25), Color(0.95, 0.4, 0.75), Color(1.0, 0.6, 0.55), Color(0.9, 0.55, 0.2), Color(1.0, 0.45, 0.6), Color(0.85, 0.35, 0.3)]
 
 
 func _ship_color(s: Dictionary) -> Color:
@@ -1635,7 +1642,7 @@ func _formation_gap(s: Dictionary) -> float:
 func _log_formation_status() -> void:
 	for fid in formations:
 		var members := _formation_members(formations[fid], ship_index)
-		if members.size() < 2:
+		if members.size() < 2 or _is_hostile(members[0]):
 			continue
 		var parts := PackedStringArray()
 		var anyone_out := false
@@ -1725,7 +1732,8 @@ func _plan_formation(fid: int, ships: Array, keep_course: bool) -> void:
 
 # Forms these ships up. The flagship leads if it is among them, otherwise the first in fleet order.
 func _form_up(ships: Array, type: String, spacing: float, quiet: bool = false) -> void:
-	var members: Array = ships.filter(func(s) -> bool: return bool(s["alive"]) and not _is_hostile(s))
+	var side_of_first := _is_hostile(ships[0]) if not ships.is_empty() else false
+	var members: Array = ships.filter(func(s) -> bool: return bool(s["alive"]) and _is_hostile(s) == side_of_first)
 	# Re-forming exactly the same formation in flight keeps its course and orders.
 	var old_anchor := {}
 	if not members.is_empty():
@@ -3122,7 +3130,9 @@ func _process(delta: float) -> void:
 	var remaining := delta * TIME_SCALE
 	while remaining > 0.0 and state == "exec":
 		var dt := minf(SIM_STEP, remaining)
+		var step_start := Time.get_ticks_usec()
 		_step(dt)
+		perf_sim_ms = lerpf(perf_sim_ms, float(Time.get_ticks_usec() - step_start) / 1000.0, 0.1)
 		remaining -= dt
 	queue_redraw()
 
@@ -3818,7 +3828,7 @@ func _build_deploy_popup() -> void:
 		_load_ship_catalog()
 	deploy_popup = PopupPanel.new()
 	var box := VBoxContainer.new()
-	box.custom_minimum_size = Vector2(640, 0)
+	box.custom_minimum_size = Vector2(1040, 0)
 	box.add_theme_constant_override("separation", 10)
 	deploy_popup.add_child(box)
 	var title := Label.new()
@@ -3826,29 +3836,77 @@ func _build_deploy_popup() -> void:
 	title.add_theme_font_size_override("font_size", 20)
 	title.add_theme_color_override("font_color", Color(1.0, 0.85, 0.4))
 	box.add_child(title)
+	# One column per side, each a scrolling list of slots, so a dozen ships a side still fits.
+	var sides_row := HBoxContainer.new()
+	sides_row.add_theme_constant_override("separation", 18)
+	box.add_child(sides_row)
+	deploy_options = {}
+	for side_entry in DEPLOY_SIDES:
+		var side := str(side_entry[0])
+		var side_color := Color(1.0, 0.5, 0.4) if side == "hostile" else Color(0.45, 0.85, 1.0)
+		var column := VBoxContainer.new()
+		column.add_theme_constant_override("separation", 4)
+		sides_row.add_child(column)
+		var heading := Label.new()
+		heading.text = "%s (up to %d)" % [str(side_entry[1]).to_upper(), MAX_SHIPS_PER_SIDE]
+		heading.add_theme_color_override("font_color", side_color)
+		column.add_child(heading)
+		var scroll := ScrollContainer.new()
+		scroll.custom_minimum_size = Vector2(500, DEPLOY_LIST_HEIGHT)
+		scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		column.add_child(scroll)
+		var list := GridContainer.new()
+		list.columns = 2
+		list.add_theme_constant_override("h_separation", 8)
+		list.add_theme_constant_override("v_separation", 4)
+		scroll.add_child(list)
+		var options: Array = []
+		for i in range(MAX_SHIPS_PER_SIDE):
+			var label := Label.new()
+			label.text = "%d%s" % [i + 1, " flag" if side == "friendly" and i == 0 else ""]
+			label.custom_minimum_size = Vector2(34, 0)
+			label.add_theme_color_override("font_color", side_color)
+			list.add_child(label)
+			var option := OptionButton.new()
+			option.custom_minimum_size = Vector2(440, 0)
+			option.fit_to_longest_item = false
+			option.clip_text = true
+			option.add_item("— none —")
+			for ship_entry in ship_catalog:
+				option.add_item("%s  %s %s  %dt %dh %dp  %s" % [ship_entry["navy"], ship_entry["name"], ship_entry["type"], int(ship_entry["launchers"]), int(ship_entry["hull"]), int(ship_entry["points"]), "detailed" if bool(ship_entry["detailed"]) else "simple"])
+			option.tooltip_text = "Navy, class, type, missile tubes (t), hull boxes (h), points (p), damage model."
+			option.item_selected.connect(func(_index: int) -> void: _refresh_deploy_info())
+			list.add_child(option)
+			options.append(option)
+		deploy_options[side] = options
+		# Quick fill: copy slot 1 into every empty slot, or clear the side.
+		var tools := HBoxContainer.new()
+		tools.add_theme_constant_override("separation", 6)
+		var fill := Button.new()
+		fill.text = "Fill with slot 1"
+		fill.tooltip_text = "Put the ship in slot 1 into every empty slot on this side."
+		fill.pressed.connect(func() -> void:
+			var first: OptionButton = deploy_options[side][0]
+			for o in deploy_options[side]:
+				if (o as OptionButton).selected == 0:
+					(o as OptionButton).select(first.selected)
+			_refresh_deploy_info()
+		)
+		tools.add_child(fill)
+		var clear := Button.new()
+		clear.text = "Clear"
+		clear.pressed.connect(func() -> void:
+			for o in deploy_options[side]:
+				(o as OptionButton).select(0)
+			_refresh_deploy_info()
+		)
+		tools.add_child(clear)
+		column.add_child(tools)
 	var grid := GridContainer.new()
 	grid.columns = 2
 	grid.add_theme_constant_override("h_separation", 14)
 	grid.add_theme_constant_override("v_separation", 6)
 	box.add_child(grid)
-	deploy_options = {}
-	for side_entry in DEPLOY_SIDES:
-		var side := str(side_entry[0])
-		var options: Array = []
-		for i in range(MAX_SHIPS_PER_SIDE):
-			var label := Label.new()
-			label.text = "%s %d%s" % [side_entry[1], i + 1, " (flagship)" if side == "friendly" and i == 0 else ""]
-			label.add_theme_color_override("font_color", Color(1.0, 0.5, 0.4) if side == "hostile" else Color(0.45, 0.85, 1.0))
-			grid.add_child(label)
-			var option := OptionButton.new()
-			option.custom_minimum_size = Vector2(460, 0)
-			option.add_item("— none —")
-			for ship_entry in ship_catalog:
-				option.add_item("%s   %s  %s   %d tubes  %d hull  %d pts   %s" % [ship_entry["navy"], ship_entry["name"], ship_entry["type"], int(ship_entry["launchers"]), int(ship_entry["hull"]), int(ship_entry["points"]), "detailed damage" if bool(ship_entry["detailed"]) else "simple damage"])
-			option.item_selected.connect(func(_index: int) -> void: _refresh_deploy_info())
-			grid.add_child(option)
-			options.append(option)
-		deploy_options[side] = options
 	var range_label := Label.new()
 	range_label.text = "Starting distance"
 	grid.add_child(range_label)
@@ -3882,7 +3940,7 @@ func _build_deploy_popup() -> void:
 	deploy_info.bbcode_enabled = true
 	deploy_info.fit_content = true
 	deploy_info.scroll_active = false
-	deploy_info.custom_minimum_size = Vector2(620, 0)
+	deploy_info.custom_minimum_size = Vector2(1020, 0)
 	box.add_child(deploy_info)
 	var buttons := HBoxContainer.new()
 	buttons.alignment = BoxContainer.ALIGNMENT_END
@@ -5442,6 +5500,34 @@ func _ai_choose_alert(s: Dictionary) -> void:
 	_set_alert(s, level)
 
 
+# HOUSE: enemy formations. With three or more ships the enemy starts in formation (a wedge up to
+# five ships, a line abreast beyond that) and steers it as one body: the formation heads for the
+# lead ship's target, closing at full speed and easing off inside AI_HOLD_RANGE, exactly like a
+# single enemy ship. Ships the commander sends to escort or pull back leave the formation for good.
+func _ai_form_up() -> void:
+	var living := _living(hostiles)
+	if living.size() < AI_FORMATION_MIN:
+		return
+	_form_up(living, "wedge" if living.size() <= AI_WEDGE_MAX else "abreast", AI_FORMATION_SPACING, true)
+
+
+func _ai_steer_formations() -> void:
+	for fid in formations.keys():
+		var form: Dictionary = formations[fid]
+		var members := _formation_members(form, ship_index)
+		if members.is_empty() or not _is_hostile(members[0]):
+			continue
+		var anchor: Dictionary = form["anchor"]
+		var lead := _formation_guide(members[0])
+		var target := _target_of(lead)
+		if target.is_empty():
+			continue
+		var range_now: float = Vector2(anchor["pos"]).distance_to(Vector2(target["pos"]))
+		anchor["plan_facing"] = (Vector2(target["pos"]) - Vector2(anchor["pos"])).angle()
+		anchor["plan_thrust"] = 1.0 if range_now > AI_HOLD_RANGE else AI_HOLD_THRUST
+		anchor["coast"] = false
+
+
 # The enemy commander decides targets, escorts and withdrawals for the whole enemy fleet, then each
 # enemy ship plans its own movement and salvos. It only sees friendlies its sensors hold.
 func _ai_plan_all() -> void:
@@ -5469,6 +5555,11 @@ func _ai_plan_all() -> void:
 		s["ai_escort_of"] = str(escort.get(sid, ""))
 		s["escort_partner"] = s["ai_escort_of"] != ""
 		s["ai_withdraw"] = withdraw.has(sid)
+	# Enemy formation: ships detached to escort or withdraw leave it; the rest steer as one body.
+	for s in hostiles:
+		if not _formation_of(s).is_empty() and (bool(s.get("ai_withdraw", false)) or str(s.get("ai_escort_of", "")) != ""):
+			_leave_formation(s)
+	_ai_steer_formations()
 	for s in hostiles:
 		_ai_plan(s)
 
@@ -5538,7 +5629,7 @@ func _ai_plan(ai: Dictionary) -> void:
 		ai["plan_facing"] = (Vector2(ai["pos"]) - Vector2(target["pos"])).angle()
 		ai["plan_thrust"] = 1.0
 		return
-	if str(ai.get("ai_escort_of", "")) == "":
+	if str(ai.get("ai_escort_of", "")) == "" and _formation_of(ai).is_empty():
 		# Escorts are steered every tick by _ai_steer; everyone else closes, then eases off inside hold range.
 		ai["plan_facing"] = (target["pos"] - ai["pos"]).angle()
 		ai["plan_thrust"] = 1.0 if range_to_target > AI_HOLD_RANGE else AI_HOLD_THRUST
@@ -6807,6 +6898,8 @@ func _draw() -> void:
 
 	# Formation centre: a small cross where the formation (and its heading wheel) is.
 	for fid in formations:
+		if _is_hostile(_ship(str(formations[fid].get("lead_id", "")))):
+			continue
 		var centre: Vector2 = mid_screen + (Vector2(formations[fid]["anchor"]["pos"]) - mid_world) * px
 		draw_line(centre + Vector2(-5, 0), centre + Vector2(5, 0), Color(0.6, 0.85, 1.0, 0.5), 1.0)
 		draw_line(centre + Vector2(0, -5), centre + Vector2(0, 5), Color(0.6, 0.85, 1.0, 0.5), 1.0)
@@ -6849,6 +6942,11 @@ func _draw() -> void:
 		_draw_wheel(mid_screen + (Vector2(_helm_ship()["pos"]) - mid_world) * px, font)
 	if state == "plan" and _any_alive(friendlies):
 		_draw_ghosts(mid_world, mid_screen, px, font)
+	# Performance readout, bottom right of the map: frame rate, cost of one simulation step and of the
+	# movement preview, and ships in play. A step must stay well under 50 ms (one 0.05 s sim step).
+	var perf_text := "Build %s   %d fps   sim %.1f ms   preview %.1f ms   %d ships" % [BUILD_LABEL, Engine.get_frames_per_second(), perf_sim_ms, perf_predict_ms, _living(fleet).size()]
+	var perf_color := Color(0.62, 0.72, 0.8, 0.8) if perf_sim_ms < 10.0 and Engine.get_frames_per_second() >= 30 else Color(1.0, 0.72, 0.2, 0.9)
+	draw_string(font, Vector2(size.x - 470.0, map_h - 8.0), perf_text, HORIZONTAL_ALIGNMENT_RIGHT, 460.0, 11, perf_color)
 
 
 # True while friendly sensors hold this enemy ship (friendly ships are always "detected").
@@ -7243,7 +7341,9 @@ func _draw_ghosts(mid_world: Vector2, mid_screen: Vector2, px: float, font: Font
 	var key := "%.2f|%d|%d|%d|%d|%s" % [t, missiles.size(), queue.size(), next_order_id, next_formation_id * 100 + formations.size(), "".join(plans)]
 	if key != predict_key:
 		predict_key = key
+		var predict_start := Time.get_ticks_usec()
 		predict_val = _predict(t)
+		perf_predict_ms = float(Time.get_ticks_usec() - predict_start) / 1000.0
 	var pred := predict_val
 	var active_id := str(_active_friendly().get("id", ""))
 	for s in fleet:
