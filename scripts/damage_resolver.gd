@@ -21,12 +21,55 @@ const SIDE_FOR_MOUNT := {
 	"starboard_broadside": "starboard",
 }
 
-# Sidewall tracks from the Ship Book 1 SSDs, used when the pilot JSON has no
-# "hit_location.sidewall" entry. Port and starboard are the same on these classes.
+# Sidewall tracks read from the Ship Book 1 and Ship Book 2 ship sheets (1905 PD), used when the
+# pilot JSON has no "hit_location.sidewall" entry. Port and starboard are the same on every class.
+# Civilian ships (Pegasus, Starhauler) print no sidewall: [0] means no sidewall bonus at all.
+# The Schronienie station has one "bubble" sidewall covering every side (see BUBBLE_SIDEWALL).
+# The Mazur LAC is missing on purpose: LACs use a squadron damage track, not a hit location table.
 const SHIP_BOOK_SIDEWALLS := {
+	# Royal Manticoran Navy (Ship Book 1)
 	"falcon": [-3, -1, 1, 3],
-	"apollo": [-3, -1, 1, 3],
 	"chanson": [-4, -2, 1, 3],
+	"courageous": [-3, -1, 1, 3],
+	"apollo": [-3, -1, 1, 3],
+	"crusader": [-3, -1, 0, 2, 3],
+	"prince_consort": [-3, -1, 0, 2, 3],
+	"star_knight": [-4, -3, -1, 0, 2, 3],
+	"reliant": [-4, -3, -2, -1, 0, 1, 2, 3],
+	# People's Navy (Ship Book 1)
+	"bastogne": [-3, -1, 1, 3],
+	"brilliance": [-2, -1, 1, 3],
+	"conqueror": [-3, -2, 0, 1, 3],
+	"sword": [-3, -2, -1, 1, 2, 3],
+	"mars_b": [-3, -2, -1, 0, 1, 2, 3],
+	"astra": [-2, -1, -1, 0, 0, 1, 1, 2, 2, 3],
+	# Silesian Confederacy Navy (Ship Book 2)
+	"gryf": [-2, 0, 3],
+	"cheslav": [-3, -1, 1, 3],
+	"wroclaw": [-2, -1, 1, 3],
+	"telmach": [-3, -1, 0, 2, 3],
+	"jarmon": [-2, -1, 0, 2, 3],
+	"silesia": [-3, -2, -1, 0, 1, 2, 3],
+	# Imperial Andermani Navy (Ship Book 2)
+	"dolch": [-3, -1, 1, 3],
+	"nachtschatten": [-3, -1, 1, 3],
+	"emden": [-3, -2, 0, 1, 3],
+	"mendelssohn": [-3, -2, -1, 0, 1, 2, 3],
+	# Pirate and civilian (Ship Book 2)
+	"liberator": [-2, 0, 1, 3],
+	"pegasus": [0],
+	"starhauler": [0],
+	"schronienie": [-2, -2, -1, -1, 0, 0, 1, 1, 2, 2, 3, 3],
+}
+# Ships with one sidewall all round (a station's bubble): every side, ends included, uses and burns
+# the same track. It is stored under "port".
+const BUBBLE_SIDEWALL := ["schronienie"]
+# Bow and stern armor where the sheet prints something other than +1, as [forward, aft]. Used when
+# the pilot JSON has no bow_armor / stern_armor.
+const SHIP_BOOK_END_ARMOR := {
+	"astra": [2, 2],
+	"pegasus": [2, 2],
+	"starhauler": [2, 2],
 }
 # Hammerhead armor printed at the ends of the hit table ("+1 FORWARD", "AFT +1").
 const DEFAULT_END_ARMOR := 1
@@ -91,31 +134,45 @@ static func is_wedge_hit(ship: Dictionary, from_point) -> bool:
 
 # ---------- ship tracks ----------
 
+static func _class_id(ship: Dictionary) -> String:
+	return str(ship.get("data", {}).get("class_id", ship.get("id", "")))
+
+
+# The side whose track a hit uses: always "port" for a bubble sidewall.
+static func wall_side(ship: Dictionary, side: String) -> String:
+	return "port" if BUBBLE_SIDEWALL.has(_class_id(ship)) else side
+
+
 static func sidewall_track(ship: Dictionary, side: String) -> Array:
+	side = wall_side(ship, side)
 	var hl: Dictionary = ship.get("data", {}).get("hit_location", {})
 	if hl.has("sidewall"):
 		var entry = hl["sidewall"]
 		if entry is Dictionary:
 			return (entry as Dictionary).get(side, [])
 		return entry
-	return SHIP_BOOK_SIDEWALLS.get(str(ship.get("data", {}).get("class_id", ship.get("id", ""))), [])
+	return SHIP_BOOK_SIDEWALLS.get(_class_id(ship), [])
 
 
 static func sidewall_boxes_left(ship: Dictionary, side: String) -> int:
 	var lost: Dictionary = ship.get("sidewall_lost", {})
-	return maxi(0, sidewall_track(ship, side).size() - int(lost.get(side, 0)))
+	return maxi(0, sidewall_track(ship, side).size() - int(lost.get(wall_side(ship, side), 0)))
 
 
 # The sidewall modifier for a hit on this side: the leftmost unchecked box, or the last value once
-# the track is gone (C6.214). Ends use the hammerhead armor.
+# the track is gone (C6.214). Ends use the hammerhead armor (or the bubble, for a station).
 static func sidewall_value(ship: Dictionary, side: String) -> int:
-	if side == "forward" or side == "aft":
+	if (side == "forward" or side == "aft") and not BUBBLE_SIDEWALL.has(_class_id(ship)):
 		var hl: Dictionary = ship.get("data", {}).get("hit_location", {})
-		return int(hl.get("bow_armor" if side == "forward" else "stern_armor", DEFAULT_END_ARMOR))
+		var key := "bow_armor" if side == "forward" else "stern_armor"
+		if hl.has(key):
+			return int(hl[key])
+		var ends: Array = SHIP_BOOK_END_ARMOR.get(_class_id(ship), [DEFAULT_END_ARMOR, DEFAULT_END_ARMOR])
+		return int(ends[0 if side == "forward" else 1])
 	var track := sidewall_track(ship, side)
 	if track.is_empty():
 		return 0
-	var lost := int(ship.get("sidewall_lost", {}).get(side, 0))
+	var lost := int(ship.get("sidewall_lost", {}).get(wall_side(ship, side), 0))
 	return int(track[mini(lost, track.size() - 1)])
 
 
@@ -471,6 +528,7 @@ static func _apply_cell(ship: Dictionary, code: String, mount: String, side: Str
 static func _lose_sidewall(ship: Dictionary, side: String, n: int) -> void:
 	if not ship.has("sidewall_lost"):
 		ship["sidewall_lost"] = {}
+	side = wall_side(ship, side)
 	ship["sidewall_lost"][side] = mini(sidewall_track(ship, side).size(), int(ship["sidewall_lost"].get(side, 0)) + n)
 
 

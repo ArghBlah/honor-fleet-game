@@ -51,6 +51,7 @@ func _initialize() -> void:
 	_test_cells_reached()
 	_test_penetration_depth()
 	_test_sidewall_values()
+	_test_ship_book_tables()
 	_test_per_mount_magazines()
 	_test_wedge_side()
 	_test_book_model_resolves()
@@ -482,3 +483,19 @@ func _test_damage_state_counts() -> void:
 	_check(state.core_hits() == 1, "core_hits counts SI as a core location")
 	_check(state.launcher_losses() == 1, "launcher_losses counts weapon codes")
 	_check(state.fire_control_penalty() == 1, "fire-control hits feed the MQL penalty")
+
+
+# Ship Book values for the other classes: sidewalls by class, civilian end armor, the station bubble.
+func _test_ship_book_tables() -> void:
+	var reliant := {"id": "reliant", "data": {"class_id": "reliant", "hit_location": {}}, "sidewall_lost": {}}
+	_check(DamageResolverType.sidewall_track(reliant, "port").size() == 8, "the Reliant sidewall has eight boxes")
+	_check(DamageResolverType.sidewall_value(reliant, "starboard") == -4, "a fresh Reliant sidewall is -4")
+	var renamed := {"id": "sword_2", "data": {"class_id": "sword", "hit_location": {}}, "sidewall_lost": {}}
+	_check(DamageResolverType.sidewall_value(renamed, "port") == -3, "a second Sword finds its sidewall by class, not by id")
+	var liner := {"id": "pegasus", "data": {"class_id": "pegasus", "hit_location": {}}, "sidewall_lost": {}}
+	_check(DamageResolverType.sidewall_value(liner, "port") == 0, "a liner has no sidewall bonus")
+	_check(DamageResolverType.sidewall_value(liner, "forward") == 2, "a liner's bow armor is +2")
+	var station := {"id": "schronienie", "data": {"class_id": "schronienie", "hit_location": {}}, "sidewall_lost": {}}
+	_check(DamageResolverType.sidewall_value(station, "forward") == -2, "the station bubble covers the ends too")
+	station["sidewall_lost"] = {"port": 4}
+	_check(DamageResolverType.sidewall_value(station, "starboard") == 0, "burned bubble boxes count on every side")

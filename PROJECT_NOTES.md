@@ -9,8 +9,8 @@ Rule references (C5.13 etc.) are to the SITS 2.0 Core Rulebook.
 
 ## 1. Status
 
-- Latest build: 38. `BUILD_LABEL` in playtest.gd reads 38.
-- Scenario: Falcon + Apollo (player) vs Chanson (AI), 200 hexes apart.
+- Latest build: 46. `BUILD_LABEL` in playtest.gd reads 46.
+- Scenario: chosen on the deployment screen, 1-4 ships per side (default Falcon + Apollo vs Chanson, 200 hexes).
 - playtest.gd is ~3,600 lines. Extracted so far: combat/missile_controller, ship_motion,
   control_groups, firing_arcs; damage_resolver, hit_location_grid, ship_damage_state;
   replay/cycle_event_log; sensors/contact_manager; ui/* cards and strips.
@@ -77,6 +77,16 @@ Rule references (C5.13 etc.) are to the SITS 2.0 Core Rulebook.
   (20-400 hexes). Campaign records are now kept per class (file name), so each class has its own
   officers and traits; Falcon/Apollo saves carry over. Fixed the tube_grid.gd integer-division and
   salvo_card.gd "ready" warnings.
+- Build 45: sidewall tracks for every class from Ship Books 1 and 2 (damage_resolver.gd), plus
+  +2 end armor for Astra/Pegasus/Starhauler and the Schronienie bubble sidewall. Deployment list
+  shows "detailed damage" or "simple damage" per class. New headless test for the tables.
+- Build 46: fleets. The three fixed ship slots (player, apollo, ai) are gone; playtest.gd now keeps
+  `fleet` (every ship), `friendlies`, `hostiles` and `ship_index` (id -> ship), and every system loops
+  over them: sensors, beams, orders, countermissiles, wedges, damage control, stamina, campaign,
+  map, prediction ghosts, replay colours, roster. Deployment takes up to 4 ships per side (any slot
+  can be "none"; at least one per side). Each enemy ship runs its own AI. Click an enemy (map or
+  roster) to make it the fleet target. The roster grows with the fleet and switches to one-line
+  rows above 8 ships. Older deployment saves are converted automatically.
 
 ## 2. House rules in effect (not in the book)
 
@@ -305,6 +315,25 @@ Beams and AI
 - AI fires at T+0/4/8; goes powered if fire-time range < 35; all AI salvos in a cycle activate together
   after 12 s; answers each salvo with 50% of its CM array; beams the nearest in-range target.
 
+Fleets (Build 46)
+
+- Up to 4 ships per side on the deployment screen. The code itself has no limit
+  (`MAX_SHIPS_PER_SIDE` only sizes the screen); each side starts in a line abreast 12 hexes apart.
+- Each enemy ship plans for itself every cycle: it keeps its chosen target while that ship lives,
+  otherwise turns on the nearest friendly. It answers only salvos aimed at itself (50% CM array)
+  and rolls its wedge only against salvos aimed at itself. Each one weighs surrender on its own.
+- Fleet target: friendly salvo orders aim at the enemy you clicked last (map or roster, red
+  bracket on the map, red marker in the roster). If it dies or none is chosen, a ship aims at the
+  nearest enemy its sensors hold, then the nearest enemy at all. A queued order keeps the target
+  it was given while that target lives.
+- Beams: every ship fires at the nearest enemy inside its beam reach.
+- Sensors: a side holds an enemy ship while any of its living ships is within passive range.
+- Escort partner: the flagship (first living friendly); the flagship escorts the nearest other
+  living friendly.
+- Victory: no living enemy ships. Requisition capture bonus for each enemy that struck.
+- Duplicate classes get a numeral (Falcon II) and their own id (falcon_2), so a second Falcon has
+  its own campaign record.
+
 ## 3. Decisions already made
 
 Control groups
@@ -340,10 +369,17 @@ Rules
 
 ## 5. Data to verify
 
-- Sidewall data: only Falcon, Apollo and Chanson have sidewall values (in damage_resolver.gd's
-  SHIP_BOOK_SIDEWALLS). Every other class falls back to the simpler damage model (no penetration
-  roll, no SI/sidewall chips) until its pilot JSON gets a "hit_location.sidewall" entry or the table
-  gets a row. Other classes are untested in play; report anything odd.
+- Sidewalls (Build 45): every class with a hit location table now has its sidewall track, read
+  from the Ship Book 1 and 2 sheets, in damage_resolver.gd SHIP_BOOK_SIDEWALLS (a pilot JSON
+  "hit_location.sidewall" entry still takes priority). Assumptions to check:
+  - Pegasus and Starhauler print no sidewall; they get [0] (no sidewall bonus).
+  - Schronienie's "BUBBLE" sidewall covers every side including the ends, as one shared track.
+  - Bow/stern armor is +1 on every sheet except Astra, Pegasus and Starhauler (+2/+2).
+  - Mazur (LAC) has no hit location table (squadron damage track) and stays on the simple model.
+  - Scale and core armor were already in the pilot JSONs; spot-checked Sword (5/1) and Pegasus
+	(1/0) against the sheets. Reliant and Mendelssohn sheets print SCALE 7.
+  - Whether a class gets the detailed model also needs its hit location CSV to have full-width
+	rows; the deployment list says "detailed damage" or "simple damage" for each class.
 - Hit table CSVs: the game assumes the top row is the starboard edge and rows are listed top to
   bottom as printed on the SSD. Check each ship's CSV against its SSD.
 - SI track in ship JSON: every number is treated as an octagon (explosion check, C6.4213). If the
@@ -352,9 +388,9 @@ Rules
 
 ## 6. Not yet built
 
-- More ships per side (requested 2026-12-03 as "select the ships to deploy"): the code still has
-  exactly three ship slots (player, apollo, ai). Fleets of any size need the slot variables replaced
-  by ship lists throughout playtest.gd and an AI that commands several ships. Largest refactor yet.
+- Fleets, next steps (Build 46 built the base): a fleet commander for the enemy (split or focus
+  fire, cover damaged ships with escorts, hold formation); formations and per-group orders for
+  the player; deployment beyond 4 per side once performance is checked with dozens of ships.
 - Control groups: group badge on the ship card. (Double-tap focus appears built; verify.)
 - Delete the old `_info_text` builder once the ship card is confirmed in play.
 - Damage leaking around the sidewall (C6.113) and the SI core cascade (C circles, C6.4211).
@@ -547,6 +583,16 @@ UI
 - Ship card appears on ship click; magazine segments match the count; tube grid shows cooldown and
   reserved orders; clicks outside the card reach the map.
 - Zoomed-in visuals: ship silhouettes, arrowhead salvos, cyan beams, violet ECM rings, gold PD tracers.
+
+Fleets (Build 46)
+
+- Deployment: 4 slots per side, "none" works, Deploy is disabled until each side has a ship.
+- 1v1, 2v2, 4v4 and 1v4 battles start, run and end (victory and defeat).
+- Same class twice on one side: "Falcon" and "Falcon II", separate wardrooms.
+- Click an enemy: "Fleet target" log line, red bracket, roster marker; salvos go to it.
+- Each enemy logs its own plan and fires its own salvos; each answers salvos aimed at it.
+- Roster height fits the ship count; with 9+ ships rows go to one line.
+- An old save (Build 45 deployment) loads as Falcon + Apollo vs Chanson or whatever was saved.
 
 ## 9. Review questions still open
 

@@ -1,6 +1,8 @@
 # Fleet roster: one row per ship with a hull bar, a missile bar and (for friendly ships) a small crew
 # stamina mark; range and contact quality in the footer. Clicking a row selects that ship, so the
 # map icons are never the only way to pick one. Presentation and input only.
+# Any number of rows: the owner sizes the panel. With many ships (compact) each row is one line:
+# name, hull bar and status, no missile bar.
 class_name FleetRoster
 extends Control
 
@@ -8,6 +10,8 @@ signal picked(key: String)
 
 const HEADER_H := 26.0
 const ROW_H := 44.0
+const COMPACT_ROW_H := 22.0
+const COMPACT_AFTER := 8          # more rows than this switches to compact rows
 const FOOTER_H := 26.0
 const BG := Color(0.05, 0.08, 0.12, 0.92)
 const EDGE := Color(0.3, 0.55, 0.7, 0.8)
@@ -20,17 +24,20 @@ const DIM := Color(0.4, 0.46, 0.54)
 const BAR_TRACK := Color(0.1, 0.15, 0.21)
 const MISSILE_BAR := Color(0.85, 0.85, 0.55)
 const SELECT_BG := Color(0.12, 0.2, 0.28, 0.95)
+const SIDE_GAP := 6.0             # space between the friendly and enemy groups
 
 # Each row: {"key", "name", "hull", "hull_max", "mag", "mag_max" (-1 if unknown), "alive", "known",
-# "hostile", "selected", optional "condition" (word shown when not operational), "stamina" (-1 if
-# unknown) and "alert_ticks" (2 action stations, 1 high alert, 0 at ease)}
+# "hostile", "selected", optional "targeted" (the enemy your orders aim at), "condition" (word shown
+# when not operational), "stamina" (-1 if unknown) and "alert_ticks" (2 action stations, 1 high
+# alert, 0 at ease)}
 var rows: Array = []
 var footer: String = ""
+var compact := false
 
 
 func _init() -> void:
 	mouse_filter = Control.MOUSE_FILTER_STOP
-	custom_minimum_size = Vector2(300.0, HEADER_H + ROW_H * 3.0 + FOOTER_H)
+	custom_minimum_size = Vector2(300.0, HEADER_H + FOOTER_H)
 
 
 func set_data(new_rows: Array, new_footer: String) -> void:
@@ -39,16 +46,35 @@ func set_data(new_rows: Array, new_footer: String) -> void:
 	queue_redraw()
 
 
+func row_height() -> float:
+	return COMPACT_ROW_H if compact else ROW_H
+
+
+# Top of each row, leaving a small gap where the enemy rows start.
+func _row_top(index: int) -> float:
+	var y := HEADER_H + row_height() * float(index)
+	if index > 0 and _first_hostile() >= 0 and index >= _first_hostile():
+		y += SIDE_GAP
+	return y
+
+
+func _first_hostile() -> int:
+	for i in range(rows.size()):
+		if bool(rows[i].get("hostile", false)):
+			return i if i > 0 else -1
+	return -1
+
+
 func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
-		if event.position.y < HEADER_H:
-			return
-		var index: int = int((event.position.y - HEADER_H) / ROW_H)
-		if index >= 0 and index < rows.size():
-			var row: Dictionary = rows[index]
-			if bool(row.get("known", true)):
-				picked.emit(str(row["key"]))
-			accept_event()
+		for i in range(rows.size()):
+			var top := _row_top(i)
+			if event.position.y >= top and event.position.y < top + row_height():
+				var row: Dictionary = rows[i]
+				if bool(row.get("known", true)):
+					picked.emit(str(row["key"]))
+				accept_event()
+				return
 
 
 # Hull colour follows how much is left: side colour when healthy, amber under two thirds, red under a third.
@@ -64,20 +90,31 @@ func _draw() -> void:
 	var font := ThemeDB.fallback_font
 	draw_rect(Rect2(Vector2.ZERO, size), BG)
 	draw_rect(Rect2(Vector2.ZERO, size), EDGE, false, 1.5)
-	draw_string(font, Vector2(12.0, 18.0), "FLEET", HORIZONTAL_ALIGNMENT_LEFT, -1.0, 12, LABEL)
-	var y: float = HEADER_H
+	var friendly_count := 0
+	var hostile_count := 0
+	for row in rows:
+		if bool(row.get("hostile", false)):
+			hostile_count += 1
+		else:
+			friendly_count += 1
+	draw_string(font, Vector2(12.0, 18.0), "FLEET   %d vs %d" % [friendly_count, hostile_count], HORIZONTAL_ALIGNMENT_LEFT, -1.0, 12, LABEL)
+	var row_h := row_height()
+	var y := HEADER_H
 	for i in range(rows.size()):
 		var row: Dictionary = rows[i]
+		y = _row_top(i)
 		var accent: Color = HOSTILE if bool(row.get("hostile", false)) else FRIENDLY
 		var known: bool = bool(row.get("known", true))
 		var alive: bool = bool(row.get("alive", true))
 		if bool(row.get("selected", false)):
-			draw_rect(Rect2(0.0, y, size.x, ROW_H), SELECT_BG)
-		draw_rect(Rect2(0.0, y, 3.0, ROW_H), accent if alive else DIM)
+			draw_rect(Rect2(0.0, y, size.x, row_h), SELECT_BG)
+		draw_rect(Rect2(0.0, y, 3.0, row_h), accent if alive else DIM)
+		# The enemy your orders aim at gets a red marker at the left edge.
+		if bool(row.get("targeted", false)) and alive:
+			draw_colored_polygon(PackedVector2Array([Vector2(4.0, y + 4.0), Vector2(10.0, y + row_h * 0.5), Vector2(4.0, y + row_h - 4.0)]), HOSTILE)
 		var name_color: Color = TITLE if alive else DIM
-		draw_string(font, Vector2(12.0, y + 16.0), str(row.get("name", "")), HORIZONTAL_ALIGNMENT_LEFT, 150.0, 15, name_color)
 
-		# Right side of the name line: a word only when something is wrong or unknown.
+		# Status word: only when something is wrong or unknown.
 		var condition := str(row.get("condition", ""))
 		var status_text := ""
 		var status_color := LABEL
@@ -89,16 +126,32 @@ func _draw() -> void:
 		elif condition != "" and condition != "OPERATIONAL":
 			status_text = condition
 			status_color = WARN
-		if status_text != "":
-			draw_string(font, Vector2(size.x - 12.0 - 150.0, y + 16.0), status_text, HORIZONTAL_ALIGNMENT_RIGHT, 150.0, 11, status_color)
-		elif alive:
-			_stamina_mark(font, row, Vector2(size.x - 12.0, y + 11.0))
 
-		# Hull bar, with the number at its end.
 		var hull: float = float(row.get("hull", 0))
 		var hull_max: float = maxf(1.0, float(row.get("hull_max", 1)))
 		var fraction := clampf(hull / hull_max, 0.0, 1.0)
-		var bar := Rect2(12.0, y + 23.0, 200.0, 6.0)
+
+		if compact:
+			# One line: name, a short hull bar, then the status word or stamina mark.
+			draw_string(font, Vector2(14.0, y + 15.0), str(row.get("name", "")), HORIZONTAL_ALIGNMENT_LEFT, 120.0, 13, name_color)
+			var small_bar := Rect2(140.0, y + 8.0, 80.0, 5.0)
+			draw_rect(small_bar, BAR_TRACK)
+			if known and alive:
+				draw_rect(Rect2(small_bar.position, Vector2(small_bar.size.x * fraction, small_bar.size.y)), _hull_color(fraction, accent))
+			if status_text != "":
+				draw_string(font, Vector2(size.x - 12.0 - 70.0, y + 15.0), status_text, HORIZONTAL_ALIGNMENT_RIGHT, 70.0, 10, status_color)
+			elif alive:
+				_stamina_mark(row, Vector2(size.x - 12.0, y + 8.0), 24.0)
+			continue
+
+		draw_string(font, Vector2(14.0, y + 16.0), str(row.get("name", "")), HORIZONTAL_ALIGNMENT_LEFT, 150.0, 15, name_color)
+		if status_text != "":
+			draw_string(font, Vector2(size.x - 12.0 - 150.0, y + 16.0), status_text, HORIZONTAL_ALIGNMENT_RIGHT, 150.0, 11, status_color)
+		elif alive:
+			_stamina_mark(row, Vector2(size.x - 12.0, y + 11.0), 34.0)
+
+		# Hull bar, with the number at its end.
+		var bar := Rect2(14.0, y + 23.0, 198.0, 6.0)
 		draw_rect(bar, BAR_TRACK)
 		if known and alive:
 			draw_rect(Rect2(bar.position, Vector2(bar.size.x * fraction, bar.size.y)), _hull_color(fraction, accent))
@@ -108,18 +161,18 @@ func _draw() -> void:
 		# Missile bar underneath, thinner, only when the magazine is known.
 		if int(row.get("mag_max", -1)) > 0 and alive:
 			var mag_fraction := clampf(float(row.get("mag", 0)) / float(row["mag_max"]), 0.0, 1.0)
-			var mag_bar := Rect2(12.0, y + 33.0, 200.0, 3.0)
+			var mag_bar := Rect2(14.0, y + 33.0, 198.0, 3.0)
 			draw_rect(mag_bar, BAR_TRACK)
 			draw_rect(Rect2(mag_bar.position, Vector2(mag_bar.size.x * mag_fraction, mag_bar.size.y)), MISSILE_BAR)
 			draw_string(font, Vector2(mag_bar.end.x + 8.0, y + 40.0), "%d msl" % int(row.get("mag", 0)), HORIZONTAL_ALIGNMENT_LEFT, -1.0, 10, LABEL)
-		y += ROW_H
 
-	draw_line(Vector2(0.0, y), Vector2(size.x, y), EDGE, 1.0)
-	draw_string(font, Vector2(12.0, y + 18.0), footer, HORIZONTAL_ALIGNMENT_LEFT, size.x - 24.0, 12, LABEL)
+	var footer_y := (_row_top(rows.size() - 1) + row_h) if not rows.is_empty() else HEADER_H
+	draw_line(Vector2(0.0, footer_y), Vector2(size.x, footer_y), EDGE, 1.0)
+	draw_string(font, Vector2(12.0, footer_y + 18.0), footer, HORIZONTAL_ALIGNMENT_LEFT, size.x - 24.0, 12, LABEL)
 
 
 # Crew stamina for friendly rows: a short bar and alert ticks, ending at right_edge.
-func _stamina_mark(_font: Font, row: Dictionary, right_edge: Vector2) -> void:
+func _stamina_mark(row: Dictionary, right_edge: Vector2, width: float) -> void:
 	var stamina := float(row.get("stamina", -1.0))
 	if stamina < 0.0:
 		return
@@ -130,7 +183,6 @@ func _stamina_mark(_font: Font, row: Dictionary, right_edge: Vector2) -> void:
 		color = WARN
 	var ticks := int(row.get("alert_ticks", 0))
 	var tick_space := 5.0 * float(ticks)
-	var width := 34.0
 	var origin := right_edge - Vector2(width + tick_space + 2.0, 0.0)
 	draw_rect(Rect2(origin, Vector2(width, 4.0)), BAR_TRACK)
 	draw_rect(Rect2(origin, Vector2(maxf(1.0, width * stamina / 100.0), 4.0)), color)
