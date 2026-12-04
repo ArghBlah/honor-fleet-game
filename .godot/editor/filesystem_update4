@@ -1,3 +1,4 @@
 res://scenes/playtest.tscn
 res://scripts/playtest.gd
 res://PROJECT_NOTES.md
+res://scripts/campaign_state.gd

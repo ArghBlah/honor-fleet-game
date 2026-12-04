@@ -11,6 +11,7 @@ const FiringArcsType = preload("res://scripts/combat/firing_arcs.gd")
 const TimelineStripType = preload("res://scripts/ui/timeline_strip.gd")
 const ReadoutStripType = preload("res://scripts/ui/readout_strip.gd")
 const FleetRosterType = preload("res://scripts/ui/fleet_roster.gd")
+const CampaignStateType = preload("res://scripts/campaign_state.gd")
 const ShipCardType = preload("res://scripts/ui/ship_card.gd")
 const SalvoCardType = preload("res://scripts/ui/salvo_card.gd")
 const ContactManagerType = preload("res://scripts/sensors/contact_manager.gd")
@@ -47,6 +48,7 @@ const ESCORT_PD_RANGE := 3.0      # HOUSE: escorts share PD within this many hex
 const AI_SURRENDER_CRIPPLED := 3  # HOUSE: AI strikes on d10 <= this when its structure or missiles are nearly gone
 const NEAR_RANGE := 28           # top of the book's missile range bands
 const PAN_PX_PER_S := 500.0      # arrow-key panning speed, screen pixels per second
+const ARROW_KEYS := [KEY_LEFT, KEY_RIGHT, KEY_UP, KEY_DOWN]
 const TRAIL_STEP := 0.5          # game seconds between trail dots
 const TRAIL_MAX := 140
 const BEAM_INTERVAL := 2.5       # HOUSE: game seconds between beam volleys while in range           # trail length in dots (about 70 game seconds)
@@ -63,7 +65,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "37"
+const BUILD_LABEL := "40"
 const QUEUE_EPSILON := 0.001 # Floating-point tolerance for scheduled orders
 const WEDGE_ROLL_BASE := 12.0    # HOUSE: seconds to roll = this / roll rating (Chanson's 6 rolls in 2 s)
 const HELM_ROLL_TIME := {"POOR": 1.3, "AVG": 1.0, "VETERAN": 0.8, "ELITE": 0.65}  # HOUSE: wedge roll time by helm grade
@@ -99,6 +101,15 @@ var timeline_strip: Control
 var new_game_btn: Button
 var new_game_armed_until := 0   # ticks (ms) until a second press confirms New game; 0 means not armed
 var strike_btn: Button
+var campaign = null              # CampaignState: officers, XP, drydock list, requisition points
+var drydock_btn: Button
+var reset_campaign_btn: Button
+var wardroom_btn: Button
+var wardroom_popup: PopupPanel
+var wardroom_box: VBoxContainer
+var wardroom_changed := false
+var reset_campaign_armed_until := 0
+var battle_saved := false
 var strike_armed_until := 0
 var strike_armed_ship := ""
 var last_recall_number := 0              # for double-tap to focus a group
@@ -320,8 +331,12 @@ func _new_game() -> void:
 	player = _make_ship(FALCON_PATH, Vector2(0, -6), 0.0)
 	apollo = _make_ship(APOLLO_PATH, Vector2(0, 6), 0.0)
 	ai = _make_ship(CHANSON_PATH, Vector2(START_RANGE, 0), PI)
+	battle_saved = false
+	if campaign == null:
+		campaign = CampaignStateType.new()
+		campaign.load_from_disk()
 	for s in [player, apollo, ai]:
-		_roll_grades(s)
+		_roll_grades(s, _campaign_preset(s))
 	missiles = []
 	cms = []
 	queue = []
@@ -378,9 +393,11 @@ func _new_game() -> void:
 		sync_mode_option.select(0)
 	if impact_delay_spin != null:
 		impact_delay_spin.value = 20.0
+	_campaign_load_ships()
 	_log("[b]Planning.[/b] Range %d. Choose heading (click the wheel), thrust, and salvo, then commit 10 seconds." % _range())
 	for s in [player, apollo]:
-		_log("%s officers and crew (D1.12 rolls): %s. Adjusted cost %.0f points." % [s["name"], _grade_summary(s, false), _adjusted_cost(s)])
+		_log("%s wardroom: %s. Adjusted cost %.0f points." % [s["name"], _roster_text(s), _adjusted_cost(s)])
+	_log("Campaign: battle %d, %d requisition points." % [int(campaign.data.get("battles", 0)) + 1, int(campaign.data.get("requisition", 0))])
 	# Enemy grades stay hidden until the battle ends.
 	_log("%s: crew quality unknown." % ai["name"])
 	_update_contacts(0.01)
@@ -632,6 +649,22 @@ func _build_ui() -> void:
 	strike_btn.tooltip_text = "Surrender the selected ship. It leaves the battle, and the enemy scores fewer points than for destroying it (D2.224). Press again within 3 seconds to confirm."
 	strike_btn.pressed.connect(_on_strike_pressed)
 	advanced_row.add_child(strike_btn)
+
+	drydock_btn = Button.new()
+	drydock_btn.text = "Drydock"
+	drydock_btn.tooltip_text = "Repair systems destroyed in earlier battles, then restart this battle. Only before the first cycle."
+	drydock_btn.pressed.connect(_on_drydock_pressed)
+	advanced_row.add_child(drydock_btn)
+	wardroom_btn = Button.new()
+	wardroom_btn.text = "Wardroom"
+	wardroom_btn.tooltip_text = "Officer roster: transfer officers to BuPers or spend requisition points on better ones. Changes allowed before the first cycle or after the battle."
+	wardroom_btn.pressed.connect(_on_wardroom_pressed)
+	advanced_row.add_child(wardroom_btn)
+	reset_campaign_btn = Button.new()
+	reset_campaign_btn.text = "Reset campaign..."
+	reset_campaign_btn.tooltip_text = "Erase the saved campaign: officers, XP, drydock list and requisition points. Press again within 3 seconds to confirm."
+	reset_campaign_btn.pressed.connect(_on_reset_campaign_pressed)
+	advanced_row.add_child(reset_campaign_btn)
 
 	var row3 := HBoxContainer.new()
 	var groups_row := HBoxContainer.new()
@@ -1686,6 +1719,9 @@ func _gui_input(event: InputEvent) -> void:
 		return
 	if not (event is InputEventMouseButton):
 		return
+	# Clicking the map takes the keyboard back from any number box, so hotkeys work again.
+	if event.pressed and _typing_in_field():
+		get_viewport().gui_get_focus_owner().release_focus()
 	if event.button_index == MOUSE_BUTTON_WHEEL_UP or event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
 		if event.pressed:
 			var factor := 1.15 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0 / 1.15
@@ -1764,10 +1800,10 @@ func _best_broadside_heading(ship: Dictionary, target: Dictionary) -> Dictionary
 	for step in range(360):
 		var heading := deg_to_rad(float(step))
 		var count := int(_tubes_bearing(ship, target, heading)["count"])
-		var turn := absf(wrapf(heading - current, -PI, PI))
-		if count > best_count or (count == best_count and turn < best_turn):
+		var turn_amount := absf(wrapf(heading - current, -PI, PI))
+		if count > best_count or (count == best_count and turn_amount < best_turn):
 			best_count = count
-			best_turn = turn
+			best_turn = turn_amount
 			best = heading
 	return {"heading": best, "count": best_count, "total": _effective_launcher_boxes(ship).size()}
 
@@ -2218,6 +2254,22 @@ func _box_select(additive: bool) -> void:
 
 
 func _input(event: InputEvent) -> void:
+	# While a number or text box has focus, the keyboard belongs to it: no map hotkeys.
+	if event is InputEventKey and _typing_in_field():
+		if event.pressed and not event.echo and event.keycode in [KEY_ENTER, KEY_KP_ENTER, KEY_ESCAPE]:
+			# Enter (SpinBox applies the value first) or Escape: hand the keyboard back to the map.
+			var focused := get_viewport().gui_get_focus_owner()
+			if focused != null:
+				focused.call_deferred("release_focus")
+		return
+	# Arrow keys belong to the camera when no box is being typed in: take them away from the interface
+	# so they don't hop focus between buttons, change a slider or step a dropdown.
+	if event is InputEventKey and event.keycode in ARROW_KEYS and not (wardroom_popup != null and wardroom_popup.visible):
+		var holder := get_viewport().gui_get_focus_owner()
+		if holder != null:
+			holder.release_focus()
+		get_viewport().set_input_as_handled()
+		return
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_F:
 		cam_follow = true
 		queue_redraw()
@@ -2230,6 +2282,12 @@ func _input(event: InputEvent) -> void:
 		else:
 			_recall_group(number)
 		get_viewport().set_input_as_handled()
+
+
+# True while the keyboard focus is in a box you type into (a SpinBox's text field or a LineEdit).
+func _typing_in_field() -> bool:
+	var focused := get_viewport().gui_get_focus_owner()
+	return focused is LineEdit or focused is TextEdit
 
 
 func _process(delta: float) -> void:
@@ -2247,14 +2305,16 @@ func _process(delta: float) -> void:
 	ecm_effects = ecm_effects.filter(func(e) -> bool: return float(e["age"]) < float(e["duration"]))
 	pd_effects = pd_effects.filter(func(e) -> bool: return float(e["age"]) < float(e["duration"]))
 	var pan := Vector2.ZERO
-	if Input.is_key_pressed(KEY_LEFT):
-		pan.x -= 1.0
-	if Input.is_key_pressed(KEY_RIGHT):
-		pan.x += 1.0
-	if Input.is_key_pressed(KEY_UP):
-		pan.y -= 1.0
-	if Input.is_key_pressed(KEY_DOWN):
-		pan.y += 1.0
+	# While a box is being typed in, the arrow keys move its cursor, not the camera.
+	if not _typing_in_field() and not (wardroom_popup != null and wardroom_popup.visible):
+		if Input.is_key_pressed(KEY_LEFT):
+			pan.x -= 1.0
+		if Input.is_key_pressed(KEY_RIGHT):
+			pan.x += 1.0
+		if Input.is_key_pressed(KEY_UP):
+			pan.y -= 1.0
+		if Input.is_key_pressed(KEY_DOWN):
+			pan.y += 1.0
 	if pan != Vector2.ZERO and last_px > 0.0:
 		cam_follow = false
 		cam_pos += pan.normalized() * (PAN_PX_PER_S / last_px) * delta
@@ -2518,10 +2578,10 @@ func _system_capacity(s: Dictionary, code: String) -> int:
 
 # Boxes lost for a code, counting double impeller hits ("2fwd") as two.
 func _code_hits(s: Dictionary, code: String) -> int:
-	var state = DamageResolverType.ensure_state(s)
-	var hits := int(state.hit_count(code))
+	var dstate = DamageResolverType.ensure_state(s)
+	var hits := int(dstate.hit_count(code))
 	if code == "fwd" or code == "aft":
-		hits += 2 * int(state.hit_count("2" + code))
+		hits += 2 * int(dstate.hit_count("2" + code))
 	return hits
 
 
@@ -2530,7 +2590,7 @@ func _code_hits(s: Dictionary, code: String) -> int:
 func _repair_candidates(s: Dictionary) -> Array:
 	var out: Array = []
 	var failed: Dictionary = s.get("dc_failed", {})
-	var state = DamageResolverType.ensure_state(s)
+	var dstate = DamageResolverType.ensure_state(s)
 	# Launch tubes, by mount. A mount with every tube gone is destroyed.
 	var by_mount := {}
 	for launcher in s.get("launcher_boxes", []):
@@ -2565,7 +2625,7 @@ func _repair_candidates(s: Dictionary) -> Array:
 	var priority := {"fwd": 1, "aft": 1, "brg": 1, "ECM": 4, "CM": 4, "PD": 4, "fcon": 5, "CIC": 5, "piv": 6, "rol": 6}
 	var names := {"fwd": "forward impeller", "aft": "aft impeller", "brg": "bridge", "ECM": "ECM", "CM": "countermissile", "PD": "point defense",
 		"fcon": "fire control", "CIC": "CIC", "piv": "pivot thrusters", "rol": "roll thrusters", "com": "communications", "lif": "life support"}
-	for code in state.hits_by_code.keys():
+	for code in dstate.hits_by_code.keys():
 		var c := str(code)
 		if c in DC_EXCLUDED or c in ["M", "MB", "L", "G", "sdwl", "2fwd", "2aft", "fwd", "aft"] or c in ShipDamageState.WEAPON_CODES:
 			continue
@@ -2603,7 +2663,7 @@ func _repair_group(key: String) -> String:
 # Undo one box of damage. Returns true if something was repaired.
 func _apply_repair(s: Dictionary, key: String) -> bool:
 	var parts := key.split(":")
-	var state = DamageResolverType.ensure_state(s)
+	var dstate = DamageResolverType.ensure_state(s)
 	match parts[0]:
 		"tube":
 			for launcher in s.get("launcher_boxes", []):
@@ -2624,14 +2684,14 @@ func _apply_repair(s: Dictionary, key: String) -> bool:
 				return true
 		"code":
 			var code := parts[1]
-			if (code == "fwd" or code == "aft") and int(state.hit_count(code)) <= 0 and int(state.hit_count("2" + code)) > 0:
-				state.hits_by_code["2" + code] = int(state.hit_count("2" + code)) - 1
-				state.hits_by_code[code] = 1
+			if (code == "fwd" or code == "aft") and int(dstate.hit_count(code)) <= 0 and int(dstate.hit_count("2" + code)) > 0:
+				dstate.hits_by_code["2" + code] = int(dstate.hit_count("2" + code)) - 1
+				dstate.hits_by_code[code] = 1
 				return true
-			if int(state.hit_count(code)) > 0:
-				state.hits_by_code[code] = int(state.hit_count(code)) - 1
-				if int(state.hits_by_code[code]) <= 0:
-					state.hits_by_code.erase(code)
+			if int(dstate.hit_count(code)) > 0:
+				dstate.hits_by_code[code] = int(dstate.hit_count(code)) - 1
+				if int(dstate.hits_by_code[code]) <= 0:
+					dstate.hits_by_code.erase(code)
 				return true
 	return false
 
@@ -2639,7 +2699,7 @@ func _apply_repair(s: Dictionary, key: String) -> bool:
 # Put a jury rig's damage back when it fails (C7.13).
 func _undo_repair(s: Dictionary, key: String) -> void:
 	var parts := key.split(":")
-	var state = DamageResolverType.ensure_state(s)
+	var dstate = DamageResolverType.ensure_state(s)
 	match parts[0]:
 		"tube":
 			for launcher in s.get("launcher_boxes", []):
@@ -2653,7 +2713,7 @@ func _undo_repair(s: Dictionary, key: String) -> void:
 				s["sidewall_lost"] = {}
 			s["sidewall_lost"][parts[1]] = int(s["sidewall_lost"].get(parts[1], 0)) + 1
 		"code":
-			state.hits_by_code[parts[1]] = int(state.hit_count(parts[1])) + 1
+			dstate.hits_by_code[parts[1]] = int(dstate.hit_count(parts[1])) + 1
 
 
 # End of each cycle (C7.12): each damage control party gets one box. Spare parties double up on the
@@ -2715,6 +2775,7 @@ func _damage_control(s: Dictionary) -> void:
 			rigs_now.append({"key": str(item["key"]), "label": str(item["label"]), "fails_on": turn + DC_JURY_RIG_CYCLES})
 			s["jury_rigs"] = rigs_now
 			lines.append("%s repaired (rolled %s)" % [item["label"], ", ".join(rolls)])
+			_xp(s, "ENG", 2)
 		else:
 			var failed: Dictionary = s.get("dc_failed", {})
 			var group := _repair_group(str(item["key"]))
@@ -2776,6 +2837,409 @@ func _crew_fumble(s: Dictionary, role: String, what: String) -> String:
 const ROLE_TITLES := {"TAC": "tactical officer", "EWO": "EW officer", "ATO": "assistant tactical officer", "HELM": "helmsman", "ENG": "engineer", "CREW": "crew"}
 
 
+# ---------- campaign: named officers, XP, drydock (saved between battles) ----------
+
+func _campaign_key(s: Dictionary) -> String:
+	if s == player:
+		return "falcon"
+	if s == apollo:
+		return "apollo"
+	return ""
+
+
+# Saved officer grades for a friendly ship, used instead of rolling.
+func _campaign_preset(s: Dictionary) -> Dictionary:
+	var key := _campaign_key(s)
+	if key == "" or campaign == null or not campaign.has_ship(key):
+		return {}
+	var preset := {}
+	var officers: Dictionary = campaign.ship(key).get("officers", {})
+	for role in officers.keys():
+		preset[role] = str(officers[role].get("grade", "AVG"))
+	return preset
+
+
+# After grades are set: create officers for empty posts, put back systems still waiting for a
+# drydock, and log the roster.
+func _campaign_load_ships() -> void:
+	for s in [player, apollo]:
+		var key := _campaign_key(s)
+		var record: Dictionary = campaign.ship(key)
+		var officers: Dictionary = record.get("officers", {})
+		var new_posts := PackedStringArray()
+		for role in GRADE_ROLES:
+			if not officers.has(role):
+				officers[role] = CampaignStateType.new_officer(_grade(s, role))
+				new_posts.append(role)
+		record["officers"] = officers
+		s["battle_xp"] = {}
+		s["fumbles"] = {}
+		_apply_drydock_list(s, record.get("drydock", {}))
+		if not new_posts.is_empty() and new_posts.size() < GRADE_ROLES.size():
+			_log("%s: new officers report aboard for %s." % [s["name"], ", ".join(new_posts)])
+	campaign.save()
+
+
+func _officer(s: Dictionary, role: String) -> Dictionary:
+	var key := _campaign_key(s)
+	if key == "" or campaign == null:
+		return {}
+	return campaign.ship(key).get("officers", {}).get(role, {})
+
+
+func _roster_text(s: Dictionary) -> String:
+	var parts := PackedStringArray()
+	for role in GRADE_ROLES:
+		var o := _officer(s, role)
+		if o.is_empty():
+			continue
+		parts.append("%s %s (%s, %d XP)" % [role, str(o["name"]) if role != "CREW" else "crew", GRADE_NAMES.get(str(o["grade"]), "Average"), int(o.get("xp", 0))])
+	return ", ".join(parts)
+
+
+# XP earned this battle by one officer. Only friendly ships keep XP.
+func _xp(s: Dictionary, role: String, amount: int) -> void:
+	if amount == 0 or _campaign_key(s) == "":
+		return
+	var earned: Dictionary = s.get("battle_xp", {})
+	earned[role] = int(earned.get(role, 0)) + amount
+	s["battle_xp"] = earned
+
+
+# Systems destroyed in an earlier battle stay broken until the ship visits a drydock.
+func _apply_drydock_list(s: Dictionary, list: Dictionary) -> void:
+	if list.is_empty():
+		return
+	var dstate = DamageResolverType.ensure_state(s)
+	for tube_id in list.get("tubes", []):
+		for launcher in s.get("launcher_boxes", []):
+			if str(launcher["id"]) == str(tube_id) and not bool(launcher.get("destroyed", false)):
+				launcher["destroyed"] = true
+				s["launchers_lost"] = int(s.get("launchers_lost", 0)) + 1
+	var beams: Dictionary = list.get("beams", {})
+	for mount in beams.keys():
+		for kind in (beams[mount] as Dictionary).keys():
+			for i in range(int(beams[mount][kind])):
+				DamageResolverType.destroy_beam(s, str(mount), str(kind))
+	var codes: Dictionary = list.get("codes", {})
+	for code in codes.keys():
+		dstate.hits_by_code[str(code)] = int(dstate.hit_count(str(code))) + int(codes[code])
+	var walls: Dictionary = list.get("sidewalls", {})
+	if not walls.is_empty():
+		if not s.has("sidewall_lost"):
+			s["sidewall_lost"] = {}
+		for side in walls.keys():
+			s["sidewall_lost"][side] = int(s["sidewall_lost"].get(side, 0)) + int(walls[side])
+	_log("[color=orange]%s still has systems awaiting a drydock: %s.[/color]" % [s["name"], _drydock_summary(list)])
+
+
+func _drydock_summary(list: Dictionary) -> String:
+	var parts := PackedStringArray()
+	if not (list.get("tubes", []) as Array).is_empty():
+		parts.append("%d launch tubes" % (list["tubes"] as Array).size())
+	for mount in list.get("beams", {}).keys():
+		for kind in (list["beams"][mount] as Dictionary).keys():
+			parts.append("%d %s (%s)" % [int(list["beams"][mount][kind]), str(kind), str(mount).replace("_", " ")])
+	for code in list.get("codes", {}).keys():
+		parts.append("%s x%d" % [str(code), int(list["codes"][code])])
+	for side in list.get("sidewalls", {}).keys():
+		parts.append("%s sidewall x%d" % [str(side), int(list["sidewalls"][side])])
+	return ", ".join(parts) if not parts.is_empty() else "nothing"
+
+
+# Destroyed systems at the end of a battle (whole track gone). Everything else is repaired
+# permanently between battles (C7.16).
+func _destroyed_list(s: Dictionary) -> Dictionary:
+	var list := {"tubes": [], "beams": {}, "codes": {}, "sidewalls": {}}
+	for item in _repair_candidates_all(s):
+		if not bool(item["destroyed"]):
+			continue
+		var parts := str(item["key"]).split(":")
+		match parts[0]:
+			"tube":
+				(list["tubes"] as Array).append(parts[1])
+			"beam":
+				if not list["beams"].has(parts[1]):
+					list["beams"][parts[1]] = {}
+				list["beams"][parts[1]][parts[2]] = int(list["beams"][parts[1]].get(parts[2], 0)) + 1
+			"sdwl":
+				list["sidewalls"][parts[1]] = int(list["sidewalls"].get(parts[1], 0)) + 1
+			"code":
+				list["codes"][parts[1]] = int(list["codes"].get(parts[1], 0)) + 1
+	return list
+
+
+# Every damaged box, including ones whose repair already failed this battle.
+func _repair_candidates_all(s: Dictionary) -> Array:
+	var saved: Dictionary = s.get("dc_failed", {})
+	s["dc_failed"] = {}
+	var all := _repair_candidates(s)
+	s["dc_failed"] = saved
+	return all
+
+
+func _campaign_after_battle() -> void:
+	if campaign == null:
+		return
+	var won := not bool(ai["alive"])
+	campaign.data["battles"] = int(campaign.data.get("battles", 0)) + 1
+	var req := 0
+	if won:
+		req += CampaignStateType.REQ_VICTORY
+		if bool(ai.get("struck", false)):
+			req += CampaignStateType.REQ_CAPTURE
+	campaign.data["requisition"] = int(campaign.data.get("requisition", 0)) + req
+	for s in [player, apollo]:
+		var key := _campaign_key(s)
+		var record: Dictionary = campaign.ship(key)
+		if not bool(s["alive"]):
+			# Lost or surrendered: the officers are gone (escape pods may rescue them one day), and a
+			# replacement ship of the class arrives with a new wardroom.
+			var fate := "captured" if bool(s.get("struck", false)) else "lost with the ship"
+			_log("[color=orange]%s's officers are %s. A replacement %s and wardroom will report next battle.[/color]" % [s["name"], fate, s["name"]])
+			campaign.data["ships"][key] = {"officers": {}, "xp": 0, "battles": 0, "drydock": {}, "traits": []}
+			continue
+		var lines := PackedStringArray()
+		var ship_xp := 0
+		var fumbles: Dictionary = s.get("fumbles", {})
+		for role in GRADE_ROLES:
+			var o: Dictionary = record["officers"].get(role, {})
+			if o.is_empty():
+				continue
+			var gain := CampaignStateType.XP_BATTLE + (CampaignStateType.XP_VICTORY if won else 0)
+			gain += int(s.get("battle_xp", {}).get(role, 0))
+			var slips := int(fumbles.get(role, 0))
+			gain += slips * CampaignStateType.XP_FUMBLE
+			if slips > 1:
+				gain += (slips - 1) * CampaignStateType.XP_REPEAT_FUMBLE
+			o["battles"] = int(o.get("battles", 0)) + 1
+			var change := CampaignStateType.add_xp(o, gain)
+			ship_xp += maxi(0, gain)
+			var note := ""
+			if change == "promoted":
+				note = " [color=green]promoted to %s[/color]" % GRADE_NAMES.get(str(o["grade"]), "")
+			elif change == "demoted":
+				note = " [color=orange]demoted to %s[/color]" % GRADE_NAMES.get(str(o["grade"]), "")
+			lines.append("%s %s %+d XP%s" % [role, str(o["name"]) if role != "CREW" else "crew", gain, note])
+		record["xp"] = int(record.get("xp", 0)) + ship_xp
+		record["battles"] = int(record.get("battles", 0)) + 1
+		record["transfers_used"] = 0
+		var destroyed := _destroyed_list(s)
+		record["drydock"] = destroyed
+		_log("%s after action: %s. Ship XP %d." % [s["name"], "; ".join(lines), int(record["xp"])])
+		var dd := _drydock_summary(destroyed)
+		if dd != "nothing":
+			_log("[color=orange]%s needs a drydock for: %s. Everything else has been repaired.[/color]" % [s["name"], dd])
+	if req > 0:
+		_log("Requisition points earned: %d (total %d)." % [req, int(campaign.data["requisition"])])
+	if campaign.save():
+		_log("[color=gray]Campaign saved (battle %d).[/color]" % int(campaign.data["battles"]))
+	else:
+		_log("[color=red]Could not save the campaign file.[/color]")
+
+
+func _on_drydock_pressed() -> void:
+	if state != "plan" or turn > 1 or campaign == null:
+		_log("Drydock is only available before the first cycle of a battle.")
+		return
+	var fixed := PackedStringArray()
+	for s in [player, apollo]:
+		var record: Dictionary = campaign.ship(_campaign_key(s))
+		if _drydock_summary(record.get("drydock", {})) != "nothing":
+			fixed.append(str(s["name"]))
+			record["drydock"] = {}
+	if fixed.is_empty():
+		_log("Nothing is waiting for a drydock.")
+		return
+	campaign.save()
+	_new_game()
+	_log("[color=green]Drydock repairs complete for %s. The battle has restarted with the repaired ships.[/color]" % ", ".join(fixed))
+
+
+func _on_reset_campaign_pressed() -> void:
+	var now := Time.get_ticks_msec()
+	if now < reset_campaign_armed_until:
+		reset_campaign_armed_until = 0
+		reset_campaign_btn.text = "Reset campaign..."
+		campaign.reset()
+		_new_game()
+		_log("[color=yellow]Campaign reset: new officers, no XP, no requisition points.[/color]")
+		return
+	reset_campaign_armed_until = now + 3000
+	reset_campaign_btn.text = "Confirm reset"
+	_log("Press again within 3 seconds to erase the campaign (officers, XP, drydock list, requisition points).")
+
+
+# ---------- wardroom: officer roster, BuPers transfers, requisitions (house rules) ----------
+
+# HOUSE: requisition prices for a replacement of a guaranteed grade, and free BuPers transfers
+# per ship between battles (the replacement's grade is rolled the D1.12 way).
+const REQ_COST := {"AVG": 5, "VETERAN": 15, "ELITE": 30}
+const FREE_TRANSFERS_PER_BATTLE := 1
+
+
+func _ship_for_key(key: String) -> Dictionary:
+	return player if key == "falcon" else apollo
+
+
+# Roster changes are allowed before the first cycle (the battle restarts with the new wardroom)
+# or after the battle ends (they apply next battle).
+func _wardroom_can_edit() -> bool:
+	return state == "over" or (state == "plan" and turn <= 1)
+
+
+func _on_wardroom_pressed() -> void:
+	if campaign == null:
+		return
+	if wardroom_popup == null:
+		wardroom_popup = PopupPanel.new()
+		wardroom_popup.popup_hide.connect(_on_wardroom_closed)
+		var scroll := ScrollContainer.new()
+		scroll.custom_minimum_size = Vector2(820, 480)
+		wardroom_popup.add_child(scroll)
+		wardroom_box = VBoxContainer.new()
+		wardroom_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		wardroom_box.add_theme_constant_override("separation", 8)
+		scroll.add_child(wardroom_box)
+		add_child(wardroom_popup)
+	wardroom_changed = false
+	_refresh_wardroom()
+	wardroom_popup.popup_centered()
+
+
+func _wardroom_label(text: String, color: Color = Color(0.85, 0.88, 0.92)) -> Label:
+	var label := Label.new()
+	label.text = text
+	label.add_theme_color_override("font_color", color)
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	return label
+
+
+func _refresh_wardroom() -> void:
+	for child in wardroom_box.get_children():
+		wardroom_box.remove_child(child)
+		child.queue_free()
+	var editable := _wardroom_can_edit()
+	var req := int(campaign.data.get("requisition", 0))
+	var title := _wardroom_label("WARDROOM  ·  Requisition points: %d  ·  Battles fought: %d" % [req, int(campaign.data.get("battles", 0))], Color(1.0, 0.85, 0.4))
+	title.add_theme_font_size_override("font_size", 18)
+	wardroom_box.add_child(title)
+	wardroom_box.add_child(_wardroom_label("Transfer to BuPers: the officer leaves and BuPers sends a replacement whose grade is rolled the usual way (%d free transfer per ship between battles). Requisition: spend points on a replacement of a guaranteed grade. For the crew, a requisition is a training draft that raises the whole ship's company." % FREE_TRANSFERS_PER_BATTLE, Color(0.65, 0.7, 0.78)))
+	if not editable:
+		wardroom_box.add_child(_wardroom_label("View only: the roster can change before the first cycle of a battle or after it ends.", Color(1.0, 0.6, 0.3)))
+	for s in [player, apollo]:
+		var key := _campaign_key(s)
+		var record: Dictionary = campaign.ship(key)
+		var transfers_left := FREE_TRANSFERS_PER_BATTLE - int(record.get("transfers_used", 0))
+		wardroom_box.add_child(HSeparator.new())
+		var head := _wardroom_label("%s  ·  ship XP %d  ·  %d battles  ·  transfers left %d" % [s["name"], int(record.get("xp", 0)), int(record.get("battles", 0)), maxi(0, transfers_left)], Color(0.55, 0.85, 1.0))
+		head.add_theme_font_size_override("font_size", 16)
+		wardroom_box.add_child(head)
+		var grid := GridContainer.new()
+		grid.columns = 6
+		grid.add_theme_constant_override("h_separation", 14)
+		for heading in ["Post", "Name", "Grade", "XP", "Battles", ""]:
+			grid.add_child(_wardroom_label(heading, Color(0.6, 0.65, 0.72)))
+		var officers: Dictionary = record.get("officers", {})
+		for role in GRADE_ROLES:
+			var o: Dictionary = officers.get(role, {})
+			if o.is_empty():
+				continue
+			var grade := str(o.get("grade", "AVG"))
+			var grade_index: int = CampaignStateType.GRADE_ORDER.find(grade)
+			var post := str(ROLE_TITLES.get(role, role))
+			grid.add_child(_wardroom_label(post.substr(0, 1).to_upper() + post.substr(1)))
+			grid.add_child(_wardroom_label("ship's company" if role == "CREW" else str(o.get("name", ""))))
+			var grade_color := Color(1.0, 0.5, 0.4) if grade == "POOR" else (Color(0.5, 1.0, 0.6) if grade_index >= 2 else Color(0.85, 0.88, 0.92))
+			grid.add_child(_wardroom_label(str(GRADE_NAMES.get(grade, grade)), grade_color))
+			grid.add_child(_wardroom_label("%d / %d" % [int(o.get("xp", 0)), CampaignStateType.XP_PER_GRADE]))
+			grid.add_child(_wardroom_label(str(int(o.get("battles", 0)))))
+			var actions := HBoxContainer.new()
+			var transfer := Button.new()
+			transfer.text = "Transfer"
+			if role == "CREW":
+				transfer.disabled = true
+				transfer.tooltip_text = "The ship's company can't be transferred; requisition a training draft instead."
+			else:
+				transfer.disabled = not editable or transfers_left <= 0
+				transfer.tooltip_text = "Send %s to BuPers. The replacement's grade is rolled: usually Average, sometimes Poor, Veteran or Elite. Their XP is lost." % str(o.get("name", ""))
+				transfer.pressed.connect(_on_wardroom_transfer.bind(key, role))
+			actions.add_child(transfer)
+			for target in ["AVG", "VETERAN", "ELITE"]:
+				var cost := int(REQ_COST[target])
+				var buy := Button.new()
+				buy.text = "%s %d" % [GRADE_NAMES[target], cost]
+				var better: bool = CampaignStateType.GRADE_ORDER.find(target) > grade_index
+				buy.disabled = not editable or not better or req < cost
+				if not better:
+					buy.tooltip_text = "Already %s or better." % GRADE_NAMES[target]
+				elif req < cost:
+					buy.tooltip_text = "Needs %d requisition points (you have %d)." % [cost, req]
+				else:
+					buy.tooltip_text = "Spend %d requisition points for a %s %s." % [cost, GRADE_NAMES[target], "training draft" if role == "CREW" else str(ROLE_TITLES.get(role, role))]
+				buy.pressed.connect(_on_wardroom_requisition.bind(key, role, target))
+				actions.add_child(buy)
+			grid.add_child(actions)
+		wardroom_box.add_child(grid)
+	wardroom_box.add_child(HSeparator.new())
+	var close := Button.new()
+	close.text = "Close"
+	close.pressed.connect(func() -> void: wardroom_popup.hide())
+	wardroom_box.add_child(close)
+
+
+func _on_wardroom_transfer(key: String, role: String) -> void:
+	if not _wardroom_can_edit():
+		return
+	var record: Dictionary = campaign.ship(key)
+	if int(record.get("transfers_used", 0)) >= FREE_TRANSFERS_PER_BATTLE:
+		return
+	var old: Dictionary = record["officers"].get(role, {})
+	var fresh := CampaignStateType.new_officer(_roll_one_grade())
+	record["officers"][role] = fresh
+	record["transfers_used"] = int(record.get("transfers_used", 0)) + 1
+	_log("%s: %s %s transferred to BuPers. Replacement %s: %s (%s)." % [_ship_for_key(key)["name"], str(ROLE_TITLES.get(role, role)), str(old.get("name", "")), str(ROLE_TITLES.get(role, role)), str(fresh["name"]), GRADE_NAMES.get(str(fresh["grade"]), "")])
+	campaign.save()
+	wardroom_changed = true
+	_refresh_wardroom()
+
+
+func _on_wardroom_requisition(key: String, role: String, grade: String) -> void:
+	if not _wardroom_can_edit():
+		return
+	var cost := int(REQ_COST[grade])
+	var req := int(campaign.data.get("requisition", 0))
+	if req < cost:
+		return
+	var record: Dictionary = campaign.ship(key)
+	var old: Dictionary = record["officers"].get(role, {})
+	campaign.data["requisition"] = req - cost
+	var ship_name := str(_ship_for_key(key)["name"])
+	if role == "CREW":
+		old["grade"] = grade
+		old["xp"] = 0
+		record["officers"][role] = old
+		_log("%s: a training draft brings the crew up to %s (%d requisition points)." % [ship_name, GRADE_NAMES[grade], cost])
+	else:
+		var fresh := CampaignStateType.new_officer(grade)
+		record["officers"][role] = fresh
+		_log("%s: %s %s reassigned; %s %s %s reports aboard (%d requisition points)." % [ship_name, str(ROLE_TITLES.get(role, role)), str(old.get("name", "")), GRADE_NAMES[grade], str(ROLE_TITLES.get(role, role)), str(fresh["name"]), cost])
+	campaign.save()
+	wardroom_changed = true
+	_refresh_wardroom()
+
+
+func _on_wardroom_closed() -> void:
+	if not wardroom_changed:
+		return
+	wardroom_changed = false
+	if state == "plan" and turn <= 1:
+		_new_game()
+		_log("[color=green]Wardroom changes take effect: the battle has restarted with the new officers.[/color]")
+	else:
+		_log("Wardroom changes saved. They take effect next battle.")
+
+
 # ---------- officer and crew grades (D1.1) ----------
 
 const GRADE_ROLES := ["TAC", "EWO", "ATO", "HELM", "ENG", "CREW"]
@@ -2800,10 +3264,10 @@ func _roll_one_grade() -> String:
 	return "AVG"
 
 
-func _roll_grades(s: Dictionary) -> void:
+func _roll_grades(s: Dictionary, preset: Dictionary = {}) -> void:
 	var grades := {}
 	for role in GRADE_ROLES:
-		grades[role] = _roll_one_grade()
+		grades[role] = str(preset[role]) if preset.has(role) else _roll_one_grade()
 	s["grades"] = grades
 	s["crew_grade"] = str(grades["CREW"])
 	# Engineering officer (D1.145). HOUSE 2D stand-ins for the displacement rounding: Poor -10%
@@ -2868,6 +3332,8 @@ func _crew_check(s: Dictionary, penalty: int, what: String) -> bool:
 	var need := _crew_number(s) + penalty
 	var roll := randi_range(1, 10)
 	var passed := roll <= need
+	if passed:
+		_xp(s, "CREW", 1)
 	_record_event("crew_check", {"ship_id": str(s["id"]), "what": what, "roll": roll, "need": need, "passed": passed})
 	_log("%s bridge is down to its circled boxes: crew check to %s, rolled %d (needs %d or less), %s." % [
 		s["name"], what, roll, need, "passed" if passed else "[color=orange]failed, the order doesn't happen[/color]"])
@@ -3046,6 +3512,7 @@ func _order_wedge(s: Dictionary, side: String) -> void:
 	s["wedge_target"] = side
 	s["wedge_side"] = ""
 	s["wedge_roll_left"] = WEDGE_ROLL_BASE / float(rating) * float(HELM_ROLL_TIME.get(_grade(s, "HELM"), 1.0))
+	_xp(s, "HELM", 1)
 	var where := "level (both sidewalls up)" if side == "" else "over its %s broadside" % side
 	var helm := _grade(s, "HELM")
 	var helm_note := "" if helm == "AVG" else " (%s helm)" % GRADE_NAMES.get(helm, helm)
@@ -3169,6 +3636,9 @@ func _finish_cycle() -> void:
 
 
 func _end_game() -> void:
+	if not bool(battle_saved):
+		battle_saved = true
+		call_deferred("_campaign_after_battle")
 	state = "over"
 	commit_btn.disabled = true
 	launch_btn.disabled = true
@@ -3453,6 +3923,7 @@ func _step_cms(dt: float) -> void:
 			var kills := _active_kills(int(salvo["n"]), float(cm["probable"]), int(salvo["mql"]) + _roll_2d10_minus())
 			salvo["n"] = int(salvo["n"]) - kills
 			_record_event("countermissile_resolve", {"salvo_id": int(salvo["id"]), "owner": str(cm["owner"]), "kills": kills, "remaining": int(salvo["n"])})
+			_xp(player if str(cm["owner"]) == str(player["name"]) else (apollo if str(cm["owner"]) == str(apollo["name"]) else ai), "ATO", kills)
 			_log("Countermissiles (%s) destroy %d missiles of salvo #%d; %d remain." % [
 				cm["owner"], kills, salvo["id"], salvo["n"]])
 			if int(salvo["n"]) <= 0:
@@ -3874,6 +4345,10 @@ func _resolve_salvo(m: Dictionary) -> void:
 		n -= escort_pd
 		pd += escort_pd
 	var hits := maxi(0, n)
+	# XP: the shooter's tactical officer for hits; the target's EW officer for ECM kills and ATO for PD kills.
+	_xp(m["shooter"], "TAC", hits)
+	_xp(target, "EWO", ecm)
+	_xp(target, "ATO", pd)
 	var result := DamageResolverType.apply_hits(target, hits, int(m["size"]), damage_rng, from_point)
 	_record_event("missile_impact", {"salvo_id": int(m["id"]), "target_id": str(target["id"]), "arrived": int(m["n"]), "ecm_kills": ecm, "pd_kills": pd, "hits": hits, "hull_damage": int(result["hull_damage"]), "locations": result["locations"]})
 	_flash(target, "-%d" % int(result["hull_damage"]))
@@ -4107,6 +4582,8 @@ func _escort_checks() -> void:
 		var need := _crew_number(s) + penalty
 		var roll := randi_range(1, 10)
 		s["escort_ok"] = roll <= need and not bool(bridge["gone"])
+		if bool(s["escort_ok"]):
+			_xp(s, "CREW", 1)
 		_record_event("escort_check", {"ship_id": str(s["id"]), "roll": roll, "need": need, "passed": bool(s["escort_ok"])})
 		_log("%s escort check for %s: rolled %d (needs %d or less), %s." % [s["name"], partner["name"], roll, need,
 			"escorting this cycle" if bool(s["escort_ok"]) else "[color=orange]failed, not escorting this cycle[/color]"])

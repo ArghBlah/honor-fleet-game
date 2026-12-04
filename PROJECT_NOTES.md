@@ -9,7 +9,7 @@ Rule references (C5.13 etc.) are to the SITS 2.0 Core Rulebook.
 
 ## 1. Status
 
-- Latest build: 37. `BUILD_LABEL` in playtest.gd reads 37.
+- Latest build: 38. `BUILD_LABEL` in playtest.gd reads 38.
 - Scenario: Falcon + Apollo (player) vs Chanson (AI), 200 hexes apart.
 - playtest.gd is ~3,600 lines. Extracted so far: combat/missile_controller, ship_motion,
   control_groups, firing_arcs; damage_resolver, hit_location_grid, ship_damage_state;
@@ -50,6 +50,15 @@ Rule references (C5.13 etc.) are to the SITS 2.0 Core Rulebook.
   or slows the wedge roll.
 - Build 37: damage control (C7.1) at the end of each cycle, engineer bonus, drydock-only destroyed
   systems, jury rigs that fail after 10 cycles; Mac trackpad pinch and two-finger scroll zoom.
+- Build 38: campaign save (scripts/campaign_state.gd): named officers with grades and XP, promotion
+  and demotion, ship XP, drydock list carried between battles, requisition points. Typing in number
+  boxes no longer triggers map hotkeys.
+- Build 39: fix. campaign_state.gd no longer declares class_name (its self-reference failed to
+  compile); playtest.gd creates it with new() then load_from_disk(). Renamed locals that shadowed the
+  `state` and `turn` members. Delivery note: artifact Download buttons don't work for the user; use Copy.
+- Build 40: Wardroom (officer roster): BuPers transfers and requisitions. Arrow keys: they move the
+  cursor while a box is being typed in, otherwise they only pan the camera and never move focus
+  between buttons, sliders or dropdowns.
 
 ## 2. House rules in effect (not in the book)
 
@@ -78,6 +87,37 @@ Missiles
   launchers that bear fire (C1.21, C3.144).
 - Wait until tubes bear (option, on by default): a due salvo order waits until enough ready tubes
   bear, then fires. At T+10 it fires with whatever bears. Linked orders wait for each other.
+
+Wardroom (Build 40)
+
+- Wardroom button (advanced row) lists each friendly ship's officers: post, name, grade, XP toward the
+  next grade, battles.
+- Changes allowed before the first cycle (closing the window restarts the battle with the new
+  officers) or after the battle ends (they apply next battle). Otherwise view only.
+- Transfer to BuPers: free, 1 per ship between battles (FREE_TRANSFERS_PER_BATTLE). The replacement's
+  grade is rolled the D1.12 way, so it is a gamble; the old officer's XP is lost. The crew can't be
+  transferred.
+- Requisition (REQ_COST): Average 5, Veteran 15, Elite 30 points, only for a grade better than the
+  current one. For officers it brings in a new named officer with 0 XP; for the crew it is a
+  training draft that raises the ship's company to that grade.
+
+Campaign save (Build 38)
+
+- Saved to user://honor_fleet_campaign.json (same folder as the replay exports). Falcon and Apollo
+  only; the Chanson is a fresh enemy each battle.
+- Each post (TAC, EWO, ATO, HELM, ENG, CREW) has a named officer with grade and XP. New posts roll
+  their grade the book way (D1.12). The opening log lists the wardroom.
+- XP per battle (HOUSE): +10 for each surviving officer, +10 more on a win; TAC +1 per missile hit
+  scored; EWO +1 per missile ECM defeats; ATO +1 per missile CM or PD kills; HELM +1 per wedge roll;
+  ENG +2 per repair; CREW +1 per crew or escort check passed. Mistakes -5 each, and -15 more for
+  each one after the first in a battle (demotion pressure).
+- 100 XP moves an officer up a grade (Poor > Average > Veteran > Elite). XP below 0 drops a grade,
+  leaving 50 XP. Ship XP is the sum of its officers' gains (for ship traits later).
+- A ship lost or struck loses its wardroom; a replacement ship of the class arrives with new officers.
+- After a battle, everything except destroyed systems is repaired (C7.16). Destroyed systems are
+  saved and still broken next battle until Drydock (Options, before the first cycle; free for now).
+- Requisition points: +10 for a win, +5 more if the enemy struck. Nothing spends them yet.
+- Reset campaign (Options, press twice) erases the save.
 
 Damage control (Build 37)
 
@@ -262,19 +302,19 @@ Rules
   prompt becomes optional.
 - Crew alert levels (requested 2026-12-03). Per ship, set during planning:
   - Action stations: +1 to all crew actions (crew checks, ATO lock time, PD/ECM columns) until
-    tired, then -1. Tired after 5 game minutes (30 cycles). Responds automatically to a surprise
-    attack (ECM, decoys, CMs, PD, wedge).
+	tired, then -1. Tired after 5 game minutes (30 cycles). Responds automatically to a surprise
+	attack (ECM, decoys, CMs, PD, wedge).
   - High alert: no modifier. Tired after 10 game minutes (60 cycles). Also responds automatically.
   - At ease: no automatic response to a surprise attack (first salvo meets only passive
-    defenses). Recovers to fully rested in 2.5 game minutes (15 cycles).
+	defenses). Recovers to fully rested in 2.5 game minutes (15 cycles).
   - Design notes: track stamina as a 0-100 meter so going back to high alert from action stations
-    keeps partial fatigue; a battle from 200 hexes lasts roughly 3-5 game minutes, so 5 minutes at
-    action stations rarely bites in the current scenario but will in longer campaign engagements.
-    Ties into the planned crew grades (D1.1) and crew fatigue roadmap item. Surprise attack =
-    first salvo detected while the ship is not at action stations or high alert.
+	keeps partial fatigue; a battle from 200 hexes lasts roughly 3-5 game minutes, so 5 minutes at
+	action stations rarely bites in the current scenario but will in longer campaign engagements.
+	Ties into the planned crew grades (D1.1) and crew fatigue roadmap item. Surprise attack =
+	first salvo detected while the ship is not at action stations or high alert.
   - Additions (2026-12-03): taking and surviving hits drains stamina faster (crew killed and
-    injured). Surprise attack = an enemy ship or missile salvo first detected within 100 hexes of
-    the target ship.
+	injured). Surprise attack = an enemy ship or missile salvo first detected within 100 hexes of
+	the target ship.
 - Crew and character experience (requested 2026-12-03): crews and named officers earn XP over
   battles and level up. Builds on the Build 35 grades: XP could replace or speed up the book's
   yearly regrade roll (D1.131) and the victory re-roll (D1.135, +1 Overwhelming, +2 Legendary).
@@ -288,11 +328,10 @@ Rules
   may be demoted (lose XP). The counting and log are built (Build 36); the XP loss needs the save.
 - Engineer uses: damage control built in Build 37 (all systems, not just propulsion). Still proposed: recover from
   impeller damage faster; emergency overthrust for a short burst at the risk of drive damage.
-- Officer roster management (requested 2026-12-03): the player customises officer rosters.
-  Underperforming officers can be transferred to BuPers for a replacement. Requisition points (won
-  for special mission objectives, completing missions, etc.) hire better officers. Officers gain
-  positive and negative traits over time (to be designed). Needs the campaign save and named
-  officers (each role an officer with a name, grade, XP and traits, rather than a grade on the ship).
+- Officer roster management: transfers and requisitions built in Build 40 (Wardroom). Still to do:
+  requisition points for special mission objectives (only wins and captures earn them so far);
+  officer traits, positive and negative, earned over time (to be designed); officers transferring
+  between Falcon and Apollo.
 - Escape pods (low priority, visual; requested 2026-12-03): pods launch from ships that are
   disabled, struck, or about to take an overwhelming salvo. After the battle each pod has a chance of
   rescue (named characters too). Hooks: ship_struck / ship_destroyed events, crew counts in the ship
@@ -334,6 +373,14 @@ Headless tests
 
 - `godot --headless --path . -s res://scripts/tests/headless_tests.gd` → "N passed, 0 failed".
   If it fails to compile, the bug may be in the test file.
+
+Wardroom and arrow keys (Build 40)
+
+- Click into "Activate after" and use the arrow keys: the cursor moves and the camera stays put.
+- Click a button or dropdown, then press the arrows: the camera pans and nothing in the panel changes.
+- Wardroom before the first cycle: transfer one officer, close; the battle restarts and the log shows
+  the new officer in the wardroom line. A second transfer on the same ship is greyed out.
+- Requisition buttons are greyed out without enough points, or when the officer is already that good.
 
 Damage (builds 24-25)
 
