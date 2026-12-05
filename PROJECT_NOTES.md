@@ -88,9 +88,9 @@ Working with the owner
 
 ## 1. Status
 
-- Latest build: 65. `BUILD_LABEL` in playtest.gd reads 65.
+- Latest build: 66. `BUILD_LABEL` in playtest.gd reads 66.
 - Scenario: chosen on the deployment screen, 1-12 ships per side (default Falcon + Apollo vs Chanson, 200 hexes).
-- playtest.gd is ~9,300 lines (9,167 at Build 64; the "7,513" figure in older notes was out of date). Extracted so far:
+- playtest.gd is ~9,500 lines (9,534 at Build 66; 9,167 at Build 64). Extracted so far:
   combat/silent_running (Build 65),
   combat/missile_controller, combat/defense_resolver, ship_motion, control_groups, firing_arcs,
   fleet_commander, formation_planner; damage_resolver, hit_location_grid, ship_damage_state;
@@ -98,6 +98,13 @@ Working with the owner
   roster and timeline.
 - Extraction is behind. The big remaining blocks in playtest.gd are the UI build, the deployment
   screen, and the per-ship missile and beam resolution.
+- OPEN BUG (reported 2026-12-05, Build 65): after running silent and engaging the enemy, the ship
+  stayed on COAST; moving the throttle and a queued "Resume thrust" did not restart the drive. Not
+  reproduced yet; cause not found by reading. Things that set coast each cycle: _command_checks
+  (disabled ship, or an impaired bridge failing its "apply thrust" crew check; Build 65 made that
+  check harder while going loud), Broadside, formation members following a coasting anchor. The
+  throttle is ignored while the game is paused on an incoming-salvo prompt (state "pause"). Waiting
+  on the battle log to pin it down.
 
 ### Build history since the notes were consolidated
 
@@ -318,6 +325,16 @@ Working with the owner
   carried along its last course for up to 60 s once lost, and your fleet's starting centre if never
   seen. The enemy commander's target choice uses the same believed positions. The enemy does not run
   silent yet (owner: player only for now).
+- Build 66: missile retargeting and manual fire (section 6e items 3 and 4). A salvo whose target is
+  destroyed or strikes turns on the nearest enemy ship its remaining drive can reach, at +2 MQL; a
+  salvo with its drive spent, or with nothing in reach, cuts its drive and drifts on along its
+  course ("LOST, DRIFTING" on the salvo card) until it leaves the area or 120 s pass. A retargeted
+  salvo that runs dry before reaching its new target goes ballistic as before. Both sides' salvos
+  retarget. New Fire button after Run silent: press, right-click an enemy ship (or anywhere else for
+  each ship's own target), and the selected ship or linked group fires a full salvo at the commit
+  from every ready, loaded tube that bears (off-bore too if that option is ticked when you aim).
+  Tubes held for queued time-bar salvos are left alone. A dashed red line shows each queued manual
+  salvo. No change to silent running.
 
 ## 2. House rules in effect (not in the book)
 
@@ -397,6 +414,16 @@ Working with the owner
   once lost, the last seen position plus last seen velocity x time since, for at most 60 s
   (AI_DEAD_RECKON_S); never seen: the centre of your fleet at the first commit (it knows roughly where
   you started). Enemy escorts still use true positions to pick their screening side (small leak).
+- Missile retargeting (Build 66): when a salvo's target is gone, it takes the nearest living enemy of
+  the launching side that MissileController.can_reach says its remaining drive can reach (powered:
+  seconds left; ballistic not yet lit: full endurance; exhausted: none). MQL +2
+  (RETARGET_MQL_PENALTY) per retarget. No target in reach: drive off, drifting at its current
+  velocity, dropped after 120 s (LOST_SALVO_DROP_S) or once more than the starting range from every
+  living ship. Drifting salvos don't hit anything, aren't listed as incoming and don't raise enemy
+  alert. Seekers find the new target whether or not the launching side has it on sensors.
+- Manual fire (Build 66): the full salvo uses every free tube (ready, loaded, not held by a queued
+  order) that bears on the target; with off-bore ticked when aiming, the rest fire off-bore too.
+  Powered, launched at the start of the cycle, normal MQL for the range.
 
 Movement and timing
 
@@ -1057,6 +1084,53 @@ Still to confirm:
    before passing through it. Still to do: enemy-laid fields, fields kept between battles, sweeping,
    and your ships firing on enemy fields.
 
+## 6e. Requested 2026-12-05 (morning, after Build 65): fire control, missiles, strategic layer (not scheduled)
+
+Tactical (builds on code that exists now):
+1. Smarter countermissiles. Every ship assigns CMs to incoming salvos on its own judgement: bigger
+   volleys, closer volleys and volleys more likely to hit get more CMs first. Poor ATO crews, and
+   sensors fouled by ECM missiles (6d item 6, not built), make CMs more likely to miss or to fail to
+   reach every missile. Builds on: automatic CMs (Build 33, section 6 item), the CM postures and
+   reserve, ATO grades (Build 35), cm_lock_time in DefenseResolver. Overlaps the section 6
+   "automatic countermissiles, still to do" list; treat this as its next step.
+2. Fleet fire distribution. Ships firing together must not all pile onto one target. Each volley
+   spreads over just enough enemy ships to have a good chance of destroying a set share of the
+   enemy group (not the whole fleet). Builds on: fleet target (player_target_id), per-ship order
+   targets, launch groups, fleet_commander.gd (enemy side already picks targets there). Open: the
+   share to aim for (owner to set; suggest 30%), and whether the player sets it per control group.
+3. Missile retargeting. Today a salvo whose target dies is simply dropped (_step_missiles skips it).
+   New: it takes the nearest enemy still in reach of its remaining drive. A salvo that runs out of
+   drive before it gets there goes ballistic along its course (the exhausted-endurance ballistic
+   state already exists for live targets; reuse it). Open: whether the new target gets a fresh MQL
+   (suggest: the retargeted salvo is worse, e.g. MQL +2 like off-bore).
+   BUILT in Build 66 with MQL +2.
+4. Manual missile fire like probes. A Fire button (or queued order) that launches a salvo at the
+   commit, per ship or per control group, the same way probes are launched now
+   (_fire_queued_probes). The queued time-bar salvos stay as they are.
+   BUILT in Build 66 (Fire button, right-click target). Still open: a choice of missile count, and
+   ballistic manual salvos.
+5. Catastrophic explosions. A destroyed ship, or one whose reactor (power plant) takes enough
+   damage, has a chance to blow up, hitting everything within 28 hexes (the green ring). Sidewalls
+   and other defences facing the blast get their usual chance to stop it. Owner left damage and
+   chance to design. Starting proposal: 20% when destroyed, 10% per power plant hit beyond half the
+   track; damage scaled by the exploding ship's mass and falling off with range, resolved as a
+   beam-like hit from the blast centre (DamageResolver.incoming_side picks the side). Check the
+   rulebook first for a power plant or "ship explodes" rule; data has no reactor track yet in some
+   classes (data to verify).
+6. Marine boarding craft. Ships big enough launch boarding craft that fly to an enemy ship. Each
+   craft carries a small number of CMs and ECM, sized to the craft. People-level combat (what
+   happens once aboard) is a separate discussion. Extends 6d item 2 (boarding and capture).
+   Open: which hull sizes can carry craft, and how many.
+
+Strategic layer (not started; needs the campaign layer):
+7. Undirected research. The player sets what share of the budget goes to each research area
+   (for example propulsion, weapons and tech, communications, defences, sensors); each area pays out
+   a random technology from its own list when its investment comes due. Not "pick the tech you want".
+   Replaces "research unlocks" in the section 6 roadmap line.
+8. Messengers and radio. Messenger ships carry orders securely but slowly. Radio relayed through
+   satellites and stations is faster but can be intercepted or hijacked ("jacked"). Builds on:
+   satellites (Build 63-64), distance-based comms lag (roadmap), intelligence and dossiers (6a item 7).
+
 ## 6b. Future scenarios: officer casualties (noted 2026-12-04, not scheduled)
 
 - Officers and characters can die when the bridge they are on is struck. Use the bridge hit rules
@@ -1095,6 +1169,20 @@ Headless tests
 
 - `godot --headless --path . -s res://scripts/tests/headless_tests.gd` → "N passed, 0 failed".
   If it fails to compile, the bug may be in the test file.
+
+Missile retargeting and manual fire (Build 66)
+
+- Kill a ship with salvos still inbound: each gets "Salvo #N loses X and turns on Y" (MQL +2) if
+  another enemy is in its reach, or "loses X with nothing else in reach ... drifts on" otherwise.
+  The salvo card reads RETARGETED or LOST, DRIFTING. Drifting salvos fade out after 120 s.
+- Same from the enemy side: when one of your ships dies, its incoming enemy salvos turn on another
+  of your ships (yellow log line) and your auto countermissiles answer them as usual.
+- Fire button: press, right-click an enemy: button reads "Fire: <name>", a dashed red line to it.
+  Commit: a full salvo from every bearing tube. Right-click empty space: each ship uses its own
+  target. With a linked group selected, every ship in it fires.
+- Queue a time-bar salvo for later in the cycle, then a manual Fire: the manual salvo leaves the
+  held tubes for the queued one.
+- Fire when no tube bears: "no free tube bears ... not fired". Press Fire again to cancel.
 
 Silent running and enemy believed positions (Build 65)
 

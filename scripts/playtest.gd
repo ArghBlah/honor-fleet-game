@@ -77,7 +77,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "65"
+const BUILD_LABEL := "66"
 const QUEUE_EPSILON := 0.001 # Floating-point tolerance for scheduled orders
 const WEDGE_ROLL_BASE := 12.0    # HOUSE: seconds to roll = this / roll rating (Chanson's 6 rolls in 2 s)
 const HELM_ROLL_TIME := {"POOR": 1.3, "AVG": 1.0, "VETERAN": 0.8, "ELITE": 0.65}  # HOUSE: wedge roll time by helm grade
@@ -313,6 +313,8 @@ var pulse_btn: Button
 var probes: Array = []          # recon probes in flight, both sides (see _step_probes)
 var next_probe_id := 1
 var probe_aiming := false       # the next right-click aims a probe from the selected ship
+var fire_btn: Button
+var fire_aiming := false        # the next right-click picks the target for a manual salvo (Build 66)
 var probe_killers: Array = []   # countermissiles in flight at probes (see _step_probe_killers)
 var light_signals: Array = []   # your laser messages in flight, drawn moving at light speed (see _draw_light_signals)
 var ai_ping_answers: Array = [] # [due time, enemy ship id, where the heard ping came from]
@@ -473,6 +475,8 @@ func _new_game() -> void:
 		s["last_ping_t"] = -1000.0
 		s["probes_left"] = PROBES_PER_SHIP
 		s["probe_queued"] = false
+		s["fire_queued"] = false
+		s["fire_target_id"] = ""
 		s["sats_left"] = SATS_PER_SHIP
 		s["sat_queued"] = false
 		s["mines_left"] = MINES_PER_SHIP
@@ -499,6 +503,7 @@ func _new_game() -> void:
 	probes = []
 	next_probe_id = 1
 	probe_aiming = false
+	fire_aiming = false
 	probe_killers = []
 	light_signals = []
 	ai_ping_answers = []
@@ -860,6 +865,12 @@ func _build_ui() -> void:
 	silent_btn.tooltip_text = "Run silent: the selected ship or formation cuts its emissions. Enemy passive sensors find it only within %d hexes instead of %d.\nThe drive is held to %d%% of top thrust while silent.\nPress again to go loud: it takes %d s, and until then the drive stays low and the crew is at -1.\nFiring a missile salvo, firing beams or pinging ends silent running at once. A silent ship holds its beams until the enemy has found it.\nCountermissiles, point defense, probes, satellites and minefields stay quiet." % [int(SilentRunningType.detect_range(PASSIVE_SHIP_RANGE, {"silent": "silent"})), int(PASSIVE_SHIP_RANGE), int(round(SilentRunningType.DRIVE_FACTOR * 100.0)), int(SilentRunningType.WAKE_S)]
 	silent_btn.pressed.connect(_on_silent_pressed)
 	row.add_child(silent_btn)
+
+	fire_btn = Button.new()
+	fire_btn.text = "Fire"
+	fire_btn.tooltip_text = "Fire a full salvo at the commit from the selected ship, or from every ship in the linked group.\nPress, then right-click an enemy ship to choose the target. Right-click anywhere else and each ship fires at its own target.\nEvery ready, loaded tube that bears fires (off-bore too if that option is on). Tubes held for queued time-bar salvos are left alone.\nPress Fire again to cancel."
+	fire_btn.pressed.connect(_on_fire_pressed)
+	row.add_child(fire_btn)
 
 	probe_btn = Button.new()
 	probe_btn.text = "Probe"
@@ -1877,6 +1888,12 @@ func _move_click(event: InputEventMouseButton) -> void:
 		_update_status()
 		queue_redraw()
 		return
+	if fire_aiming:
+		fire_aiming = false
+		_aim_fire(move_end_screen if dragged else move_start_screen)
+		_update_status()
+		queue_redraw()
+		return
 	# A plain right-click on one of your own ships cancels the selection's move orders.
 	if not dragged and _friendly_at(move_start_screen) != "":
 		_cancel_move_orders()
@@ -2000,6 +2017,17 @@ func _draw_move_orders(mid_world: Vector2, mid_screen: Vector2, px: float, font:
 		if bool(s.get("probe_queued", false)) and bool(s["alive"]):
 			var from_s: Vector2 = mid_screen + (Vector2(s["pos"]) - mid_world) * px
 			draw_dashed_line(from_s, from_s + Vector2.from_angle(float(s.get("probe_aim", 0.0))) * 60.0, Color(0.4, 0.95, 1.0, 0.8), 1.5, 5.0)
+		# Queued manual salvos: a dashed red line to the chosen (or the ship's own) target.
+		if bool(s.get("fire_queued", false)) and bool(s["alive"]):
+			var aim_at := _manual_fire_target(s)
+			if not aim_at.is_empty():
+				var from_f: Vector2 = mid_screen + (Vector2(s["pos"]) - mid_world) * px
+				var to_f: Vector2 = mid_screen + (Vector2(aim_at["pos"]) - mid_world) * px
+				draw_dashed_line(from_f, to_f, Color(1.0, 0.35, 0.3, 0.75), 1.5, 6.0)
+	if fire_aiming and move_pending:
+		var fire_from: Vector2 = mid_screen + (Vector2(_active_friendly()["pos"]) - mid_world) * px
+		draw_dashed_line(fire_from, move_end_screen, Color(1.0, 0.35, 0.3, 0.9), 1.5, 6.0)
+		return
 	if probe_aiming and move_pending:
 		var ship_s: Vector2 = mid_screen + (Vector2(_active_friendly()["pos"]) - mid_world) * px
 		draw_dashed_line(ship_s, move_end_screen, Color(0.4, 0.95, 1.0, 0.9), 1.5, 5.0)
@@ -2577,7 +2605,7 @@ func _try_select_ship(mouse: Vector2, toggle_group: bool = false, just_one: bool
 func _select_next() -> void:
 	var incoming: Array = []
 	for m in missiles:
-		if not m["dead"] and _is_hostile_salvo(m) and _detected(m):
+		if not m["dead"] and not bool(m.get("lost", false)) and _is_hostile_salvo(m) and _detected(m):
 			incoming.append(m)
 	if incoming.is_empty():
 		_log("No detected incoming salvos.")
@@ -2803,6 +2831,7 @@ func _on_commit() -> void:
 	_send_queued_demand()
 	_ai_consider_satellite()
 	_fire_queued_probes()
+	_fire_manual_salvos()
 	_command_checks()
 	_escort_checks()
 	_update_status()
@@ -4407,6 +4436,7 @@ func _on_probe_pressed() -> void:
 		_log("%s has no probes left." % s["name"])
 	else:
 		probe_aiming = true
+		fire_aiming = false
 		_log("[color=cyan]Right-click the map to aim %s's probe (press Probe again to cancel).[/color]" % s["name"])
 	_update_status()
 
@@ -4419,6 +4449,111 @@ func _aim_probe(world: Vector2) -> void:
 	s["probe_queued"] = true
 	s["probe_aim"] = aim
 	_log("[color=cyan]%s will launch a probe at the commit, heading %d deg. It coasts at about %.1f hex/s on top of the ship's own speed.[/color]" % [s["name"], int(round(rad_to_deg(wrapf(aim, 0.0, TAU)))), PROBE_LAUNCH_SPEED])
+
+
+# ---------- manual fire (Build 66, section 6e item 4) ----------
+# Works like a probe launch: press Fire, right-click a target, and the salvo goes out at the commit.
+# Applies to the selected ship, or every ship in the linked group (_posture_ships).
+
+func _on_fire_pressed() -> void:
+	var s := _active_friendly()
+	if s.is_empty() or state != "plan" or replay_mode or not bool(s["alive"]):
+		return
+	if bool(s.get("fire_queued", false)):
+		var cancelled: Array = []
+		for ship in _posture_ships():
+			if not ship.is_empty() and bool(ship.get("fire_queued", false)):
+				ship["fire_queued"] = false
+				cancelled.append(ship)
+		fire_aiming = false
+		_log("Manual salvo cancelled for %s." % _ship_names(cancelled))
+	elif fire_aiming:
+		fire_aiming = false
+		_log("Fire targeting cancelled.")
+	else:
+		probe_aiming = false
+		fire_aiming = true
+		_log("[color=#ff8a80]Right-click an enemy ship to fire on it at the commit; right-click elsewhere and each ship fires at its own target (press Fire again to cancel).[/color]")
+	_update_status()
+
+
+# The detected enemy ship under the cursor, or {}.
+func _enemy_at(p: Vector2) -> Dictionary:
+	var best := SHIP_CLICK_RADIUS
+	var found := {}
+	for e in hostiles:
+		if not bool(e["alive"]) or not _detected_ship(e):
+			continue
+		var d := p.distance_to(last_mid_screen + (Vector2(e["pos"]) - last_mid_world) * last_px)
+		if d < best:
+			best = d
+			found = e
+	return found
+
+
+func _aim_fire(screen_pos: Vector2) -> void:
+	var picked := _enemy_at(screen_pos)
+	var queued: Array = []
+	for ship in _posture_ships():
+		if ship.is_empty() or not bool(ship["alive"]):
+			continue
+		if int(ship.get("magazine", 0)) <= 0:
+			_log("%s has no missiles left and won't fire." % ship["name"])
+			continue
+		ship["fire_queued"] = true
+		ship["fire_target_id"] = str(picked.get("id", ""))
+		ship["fire_off_bore"] = off_bore_check != null and off_bore_check.button_pressed
+		queued.append(ship)
+	if queued.is_empty():
+		return
+	if picked.is_empty():
+		_log("[color=#ff8a80]%s will each fire a full salvo at their own target at the commit.[/color]" % _ship_names(queued))
+	else:
+		_log("[color=#ff8a80]%s will fire a full salvo at %s at the commit.[/color]" % [_ship_names(queued), picked["name"]])
+
+
+# The ship a queued manual salvo aims at: the one picked while it lives, otherwise the ship's own target.
+func _manual_fire_target(s: Dictionary) -> Dictionary:
+	var picked := _ship(str(s.get("fire_target_id", "")))
+	if not picked.is_empty() and bool(picked["alive"]):
+		return picked
+	return _target_of(s)
+
+
+# At commit: every queued manual salvo goes out from all ready, loaded tubes that bear and are not
+# held for a queued time-bar salvo.
+func _fire_manual_salvos() -> void:
+	for s in friendlies:
+		if not bool(s.get("fire_queued", false)):
+			continue
+		s["fire_queued"] = false
+		if not bool(s["alive"]):
+			continue
+		var target := _manual_fire_target(s)
+		if target.is_empty():
+			_log("%s has no target to fire on." % s["name"])
+			continue
+		var free_tubes: Array = []
+		for launcher in _effective_launcher_boxes(s):
+			var lid := str(launcher["id"])
+			if float(launcher["ready_at"]) <= game_time + QUEUE_EPSILON and not _launcher_held_by_queue(str(s["id"]), lid):
+				free_tubes.append(lid)
+		if free_tubes.is_empty():
+			_log("%s: no free tube is ready for the manual salvo (all cycling or held for queued salvos)." % s["name"])
+			continue
+		var off_bore := bool(s.get("fire_off_bore", false))
+		var wanted := free_tubes.size()
+		if not off_bore:
+			# Ask only for the tubes that bear, so the log doesn't warn about the broadside facing away.
+			wanted = 0
+			for lid in free_tubes:
+				if _mount_bears(s, _mount_for_tube(s, str(lid)), target):
+					wanted += 1
+			if wanted == 0:
+				_log("%s: no free tube bears on %s at this heading; the manual salvo is not fired." % [s["name"], target["name"]])
+				continue
+		_record_event("manual_fire", {"ship_id": str(s["id"]), "target_id": str(target["id"]), "tubes": wanted})
+		_launch(s, target, wanted, false, free_tubes, false, 0.0, off_bore)
 
 
 func _on_pulse_pressed() -> void:
@@ -4739,6 +4874,15 @@ func _refresh_probe_buttons() -> void:
 	else:
 		probe_btn.text = "Probe (%d)" % left
 	probe_btn.disabled = replay_mode or state != "plan" or not alive or (left <= 0 and not bool(s.get("probe_queued", false)))
+	if fire_btn != null:
+		if bool(s.get("fire_queued", false)):
+			var fire_at := _manual_fire_target(s)
+			fire_btn.text = "Fire: %s" % str(fire_at.get("name", "queued"))
+		elif fire_aiming:
+			fire_btn.text = "Target: right-click"
+		else:
+			fire_btn.text = "Fire"
+		fire_btn.disabled = replay_mode or state != "plan" or not alive or (int(s.get("magazine", 0)) <= 0 and not bool(s.get("fire_queued", false)))
 	var cand := _pulse_candidate(s)
 	if cand.is_empty():
 		pulse_btn.text = "Pulse"
@@ -6995,7 +7139,13 @@ func _step_missiles(dt: float) -> void:
 			continue
 		var target: Dictionary = m["target"]
 		if not target["alive"]:
-			continue
+			# Build 66: the target is gone. Find another in reach, or drift on ballistically.
+			if not bool(m.get("lost", false)):
+				target = _retarget_salvo(m)
+			if bool(m.get("lost", false)):
+				if _drift_lost_salvo(m, dt):
+					keep.append(m)
+				continue
 		var step_result := MissileControllerType.step_salvo(
 			m, Vector2(target["pos"]), Vector2(target["vel"]), game_time, dt, MISSILE_SPEED, start_range)
 		if bool(step_result["activated"]):
@@ -7020,6 +7170,64 @@ func _step_missiles(dt: float) -> void:
 			continue
 		keep.append(m)
 	missiles = keep
+
+
+# ---------- missile retargeting (Build 66, section 6e item 3) ----------
+
+const RETARGET_MQL_PENALTY := 2   # HOUSE: a salvo that loses its target and finds another is worse at it (like off-bore)
+const LOST_SALVO_DROP_S := 120.0  # HOUSE: a salvo drifting with no target is dropped after this long
+
+# A salvo's target has died or struck. It turns on the nearest enemy of its launching side that its
+# remaining drive can reach. A salvo whose drive is spent, or that finds nothing in reach, cuts its
+# drive and drifts on along its course ("lost"). Returns the new target, or {} when lost.
+func _retarget_salvo(m: Dictionary) -> Dictionary:
+	var old: Dictionary = m["target"]
+	var shooter: Dictionary = m["shooter"]
+	var exhausted := bool(m.get("drive_exhausted", false))
+	var available := 0.0
+	if not exhausted:
+		available = float(m.get("powered_seconds_remaining", 0.0)) if bool(m.get("powered", true)) else float(m.get("powered_seconds_max", 0.0))
+	var best := {}
+	var best_d := INF
+	if available > 0.0:
+		for e in _enemies_of(shooter):
+			if not bool(e["alive"]):
+				continue
+			var d := Vector2(m["pos"]).distance_to(Vector2(e["pos"]))
+			if d < best_d and MissileControllerType.can_reach(d, available, MISSILE_SPEED):
+				best_d = d
+				best = e
+	if not best.is_empty():
+		m["target"] = best
+		m["mql"] = int(m["mql"]) + RETARGET_MQL_PENALTY
+		m["retargeted"] = int(m.get("retargeted", 0)) + 1
+		_record_event("missile_retarget", {"salvo_id": int(m["id"]), "old_target_id": str(old.get("id", "")), "target_id": str(best["id"]), "distance": best_d})
+		if _is_hostile_salvo(m):
+			_log("[color=yellow]Enemy salvo #%d (%d missiles) loses %s and turns on %s, %d hexes away (MQL %d).[/color]" % [int(m["id"]), int(m["n"]), old.get("name", "its target"), best["name"], int(round(best_d)), int(m["mql"])])
+		else:
+			_log("Salvo #%d (%d missiles) loses %s and turns on %s, %d hexes away (MQL %d, +%d for the new target)." % [int(m["id"]), int(m["n"]), old.get("name", "its target"), best["name"], int(round(best_d)), int(m["mql"]), RETARGET_MQL_PENALTY])
+		return best
+	m["lost"] = true
+	m["lost_at"] = game_time
+	if bool(m.get("powered", true)):
+		m["powered"] = false
+		m["drive_exhausted"] = true
+		m["powered_seconds_remaining"] = 0.0
+	_record_event("missile_lost", {"salvo_id": int(m["id"]), "old_target_id": str(old.get("id", ""))})
+	if not _is_hostile_salvo(m):
+		_log("[color=gray]Salvo #%d loses %s with nothing else in reach; it cuts its drive and drifts on ballistically.[/color]" % [int(m["id"]), old.get("name", "its target")])
+	return {}
+
+
+# A lost salvo coasts along its course. False once it should stop being simulated.
+func _drift_lost_salvo(m: Dictionary, dt: float) -> bool:
+	m["pos"] = Vector2(m["pos"]) + Vector2(m["vel"]) * dt
+	if game_time - float(m.get("lost_at", game_time)) > LOST_SALVO_DROP_S:
+		return false
+	for s in fleet:
+		if bool(s["alive"]) and Vector2(s["pos"]).distance_to(Vector2(m["pos"])) <= start_range:
+			return true
+	return false
 
 
 func _finish_cycle() -> void:
@@ -7376,7 +7584,7 @@ func _ai_choose_alert(s: Dictionary) -> void:
 			nearest = minf(nearest, Vector2(s["pos"]).distance_to(Vector2(fr["pos"])))
 	var inbound := false
 	for m in missiles:
-		if not m["dead"] and not _is_hostile_salvo(m) and not bool(m.get("probe", false)) and contact_manager.is_currently_detected("hostile", "salvo-%d" % int(m["id"])):
+		if not m["dead"] and not bool(m.get("lost", false)) and not _is_hostile_salvo(m) and not bool(m.get("probe", false)) and contact_manager.is_currently_detected("hostile", "salvo-%d" % int(m["id"])):
 			inbound = true
 			break
 	var level := "high"
@@ -8351,6 +8559,10 @@ func _salvo_card_data(m: Dictionary) -> Dictionary:
 	var available := remaining if powered else maximum
 	var required := MissileControllerType.estimated_powered_time(distance, MISSILE_SPEED)
 	var flight_state := "POWERED" if powered else ("DRIVE EXHAUSTED" if exhausted else "BALLISTIC COAST")
+	if bool(m.get("lost", false)):
+		flight_state = "LOST, DRIFTING"
+	elif int(m.get("retargeted", 0)) > 0:
+		flight_state += ", RETARGETED"
 	var contact := "OWN SALVO"
 	if _is_hostile_salvo(m):
 		contact = contact_manager.quality_name("friendly", "salvo-%d" % int(m["id"]))
@@ -8408,7 +8620,7 @@ func _update_status() -> void:
 	var sel: Dictionary = _find_salvo(selected_id)
 	var incoming := PackedStringArray()
 	for m in missiles:
-		if not m["dead"] and _is_hostile_salvo(m) and _detected(m):
+		if not m["dead"] and not bool(m.get("lost", false)) and _is_hostile_salvo(m) and _detected(m):
 			var eta: float = m["pos"].distance_to(m["target"]["pos"]) / MISSILE_SPEED
 			incoming.append("#%d  %d msl  %.0f s%s" % [m["id"], m["n"], eta, "  SURPRISE" if bool(m.get("surprise", false)) else ""])
 	if not sel.is_empty():
