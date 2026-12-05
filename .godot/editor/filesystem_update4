@@ -41,3 +41,4 @@ res://scripts/tests/fire_distribution_tests.gd
 res://scripts/ui/ship_silhouette.gd
 res://scripts/combat/cm_planner.gd
 res://scripts/combat/ship_explosion.gd
+res://scripts/ui/fleet_roster.gd

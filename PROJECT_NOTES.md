@@ -89,9 +89,9 @@ Working with the owner
 
 ## 1. Status
 
-- Latest build: 74. `BUILD_LABEL` in playtest.gd reads 74.
+- Latest build: 75. `BUILD_LABEL` in playtest.gd reads 75.
 - Scenario: chosen on the deployment screen, 1-12 ships per side (default Falcon + Apollo vs Chanson, 200 hexes).
-- playtest.gd is ~10,200 lines (10,317 at Build 74; 9,167 at Build 64). Extracted so far:
+- playtest.gd is ~10,500 lines (10,545 at Build 75; 10,317 at Build 74; 9,167 at Build 64). Extracted so far:
   combat/cm_planner and combat/ship_explosion (Build 70), ui/ship_silhouette (Build 69), combat/fire_distribution (Build 68), ui/command_icons (Build 67), combat/silent_running (Build 65),
   combat/missile_controller, combat/defense_resolver, ship_motion, control_groups, firing_arcs,
   fleet_commander, formation_planner; damage_resolver, hit_location_grid, ship_damage_state;
@@ -444,6 +444,31 @@ Working with the owner
   is identified at once. Not changed: the roster still shows an unidentified ship's hull numbers;
   the after-cycle replay and the saved replay file use real names; the enemy side has no
   identification limit. A backup of the Build 73 file is in work/tools (Dia's sandbox only).
+- Build 75: identification finished, and three battle map effects (section 6e item 10). The owner
+  attached ui/fleet_roster.gd, ui/ship_silhouette.gd and sensors/contact_manager.gd.
+  Identification: the roster hides an enemy's hull bar and percentage ("?") until the ship is
+  identified (decided: identified rather than classified, so both sides learn damage at the same
+  stage). The enemy now identifies your ships in the same stages (owner: yes). New
+  enemy_identified, _note_enemy_identification, _seen_stage, _apparent_health and _apparent_threat
+  in playtest.gd. The enemy commander, and fire spreading on both sides, judge each target by what
+  that side knows: unclassified = 6 tubes assumed (AI_UNKNOWN_THREAT) and undamaged; classified =
+  the class's full tube count, still undamaged; identified = real tubes and damage. Nothing is
+  logged about what the enemy knows. A ship that strikes is identified by both sides.
+  Name leaks fixed: about 25 more lines showed real enemy names before identification (enemy
+  commander orders, fire spread lines, retargeting, fumbles, wedge rolls, ECM and PD lines, damage
+  control, the manual Fire line, the enemy ping line, the salvo card's target). The opening log
+  lines now give the enemy's ship count instead of their names.
+  Map effects: a sidewall shimmer, a pale flickering band standing off the flank that takes a hit,
+  lifting away as it fades (0.7 s), or a flare over the whole wedge when the wedge takes it; none
+  for hits on the hammerheads. Missile drive trails: a fading 2 s line behind every powered salvo
+  that shrinks away once the drive is off. Beam muzzle flash: beams now leave from the side of the
+  hull facing the target (the hammerhead face if it is ahead or astern, otherwise the broadside),
+  with a short white-blue flash there. Decided: from the facing side rather than always the bow,
+  since most beams sit in the broadsides. All three also show in the replay (missiles there get a
+  short streak, as the replay has no trail history). Replay events missile_impact, beam_fire and
+  blast_damage now carry "side". New in ui/ship_silhouette.gd: sidewall_band, muzzle_point.
+  Not changed: the ship card still shows an enemy's hull, magazine and tubes before it is
+  identified (needs ui/ship_card.gd); the after-cycle replay labels still use real names.
 ## 2. House rules in effect (not in the book)
 
 - Identification (Build 74, replaces the Build 73 rule): follows the contact manager's stages for
@@ -451,6 +476,13 @@ Working with the owner
   (classified): silhouette, class and type, "<Class>-class contact N". From 5 s (identified): the
   ship's name. The best stage reached is kept for the battle. Striking her colours identifies a
   ship. The enemy side has no such limit yet.
+- Identification, both sides (Build 75): the enemy identifies your ships through the same stages,
+  kept once reached. What a side knows decides how it judges a target (enemy commander, and fire
+  spreading for either side): before classification 6 tubes (AI_UNKNOWN_THREAT) and no damage;
+  classified, the class's full tube count and no damage; identified, the real working tubes and
+  damage. Your roster shows an enemy's hull only once identified. Striking identifies a ship to
+  both sides. Known small leak: hits needed to destroy still use the class's hull size before
+  classification.
 - Active ping (Build 56): light 10 hexes/s, reach 180 hexes (LightSpeed). An enemy ship the pulse
   touches is tracked once its echo is home (out-and-back time) and held 20 s (PING_HOLD_S). The side
   that hears a ping holds the emitter for 20 s and its ships go to action stations. One ping per ship
@@ -1291,6 +1323,14 @@ Tactical (builds on code that exists now):
    craft carries a small number of CMs and ECM, sized to the craft. People-level combat (what
    happens once aboard) is a separate discussion. Extends 6d item 2 (boarding and capture).
    Open: which hull sizes can carry craft, and how many.
+   Owner's decisions (2026-12-05, before Build 75):
+   - Craft per ship scale with the Marines in the ship data; small ships (few Marines) carry none.
+     The exact ratio is still to set (proposal to come with the build).
+   - Boarding can be tried against any enemy ship, including mid-battle against one still
+     fighting ("however risky that may be"), and against a ship caught unaware.
+   - Boarders get a slight bonus when the target has struck, is disabled (bridge gone or no
+     impellers, as now), or is caught by surprise (at ease, as in the surprise-attack rule).
+   - Still open: what happens once aboard (people-level combat), and the craft's CM/ECM sizes.
 
 Strategic layer (not started; needs the campaign layer):
 7. Undirected research. The player sets what share of the budget goes to each research area
@@ -1332,6 +1372,9 @@ Battle map (requested 2026-12-05, "soon"):
    list: hide an unidentified ship's hull numbers in the roster; a sidewall shimmer
    along the flank that takes a hit; missile drive trails; a brief flash at the bow when a beam
    fires.
+   BUILT in Build 75: all four (hull numbers hidden until identified, sidewall shimmer, missile
+   drive trails, beam muzzle flash on the side facing the target). Further ideas: CM and PD tracer
+   polish, a debris drift after a ship is destroyed, escape pods (section 6) as small dots.
 ## 6b. Future scenarios: officer casualties (noted 2026-12-04, not scheduled)
 
 - Officers and characters can die when the bridge they are on is struck. Use the bridge hit rules
@@ -1370,6 +1413,29 @@ Headless tests (owner has stopped running these, Build 69; kept for reference)
 
 - `godot --headless --path . -s res://scripts/tests/headless_tests.gd` → "N passed, 0 failed".
   If it fails to compile, the bug may be in the test file.
+
+Identification for both sides, name leaks, map effects (Build 75)
+
+- Files changed: scripts/playtest.gd, scripts/ui/fleet_roster.gd, scripts/ui/ship_silhouette.gd
+  (and these notes). Replace ship_silhouette.gd before playtest.gd: playtest.gd calls its new
+  functions. No new files.
+- Roster: a newly seen enemy shows "?" instead of its hull percentage and no hull bar. Its
+  percentage and bar appear when the blue "identified" log line appears (about 5 s of tracking).
+- Opening log says "Enemy: N ships" instead of naming them.
+- Watch the log for any real enemy name before its "identified" line, especially the orange
+  enemy commander lines, fire spread lines and retargeting lines.
+- Enemy behaviour: early in a battle the enemy should spread its fire more evenly (it can't see
+  damage yet); once it has held your ships for a few seconds, a damaged ship of yours draws focus
+  fire as before.
+- Sidewall shimmer: a ship hit on a broadside gets a pale flickering band along that side that lifts
+  away and fades in under a second. A hit on the wedge flares the wedge instead. Hits on the ends:
+  no shimmer.
+- Missile trails: powered salvos have a fading pale line behind them, curving as they lead the
+  target. Ballistic salvos show none until they light their drives; a spent drive's trail shrinks away.
+- Beams: the beam line starts at the hull edge facing the target with a short white flash there
+  (broadside or hammerhead face), not at the ship's centre.
+- Replay: shimmers, muzzle flashes and a short streak behind powered missiles.
+- Performance: in a 12v12 with many salvos, compare fps with Build 74 (trails add one line per salvo).
 
 Identification stages (Build 74)
 

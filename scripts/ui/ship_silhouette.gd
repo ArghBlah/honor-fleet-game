@@ -113,3 +113,29 @@ static func diamond(centre: Vector2, r: float) -> PackedVector2Array:
 	return PackedVector2Array([
 		centre + Vector2(0, -r), centre + Vector2(r, 0), centre + Vector2(0, r), centre + Vector2(-r, 0),
 	])
+
+
+# Build 75: the sidewall on one flank, a gently bowed line standing off the hull from stern to bow.
+# side_sign: +1 starboard, -1 port. `lift` pushes it further out (0 = resting place); ship space.
+static func sidewall_band(tons: int, side_sign: float, lift: float = 0.0) -> PackedVector2Array:
+	var w := lerpf(0.26, 0.40, heft(tons))
+	var pts := PackedVector2Array()
+	var steps := 10
+	for i in range(steps + 1):
+		var x := lerpf(-1.15, 1.15, float(i) / float(steps))
+		var y := w * 1.3 + 0.12 * (1.0 - x * x / 1.3225) + lift
+		pts.append(Vector2(x, side_sign * y))
+	return pts
+
+
+# Build 75: where a beam volley leaves the hull, in ship space. `local_dir` is the direction to the
+# target in the ship's own frame (x forward, y starboard). Ahead or astern: the hammerhead face.
+# Otherwise: the flank of the spine, where the broadside beams sit.
+static func muzzle_point(tons: int, local_dir: Vector2) -> Vector2:
+	var a := absf(local_dir.angle())
+	if a < PI / 4.0:
+		return Vector2(1.02, 0.0)
+	if a > PI * 0.75:
+		return Vector2(-1.02, 0.0)
+	var waist := lerpf(0.08, 0.15, heft(tons))
+	return Vector2(clampf(local_dir.x * 0.3, -0.3, 0.3), signf(local_dir.y) * (waist + 0.02))

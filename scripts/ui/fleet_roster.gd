@@ -29,7 +29,8 @@ const SIDE_GAP := 6.0             # space between the friendly and enemy groups
 # Each row: {"key", "name", "hull", "hull_max", "mag", "mag_max" (-1 if unknown), "alive", "known",
 # "hostile", "selected", optional "targeted" (the enemy your orders aim at), "condition" (word shown
 # when not operational), "stamina" (-1 if unknown) and "alert_ticks" (2 action stations, 1 high
-# alert, 0 at ease)}
+# alert, 0 at ease), optional "hull_known" (Build 75: false hides the hull bar and percentage of an
+# enemy ship that isn't identified yet; default true)}
 var rows: Array = []
 var footer: String = ""
 var compact := false
@@ -130,14 +131,17 @@ func _draw() -> void:
 		var hull: float = float(row.get("hull", 0))
 		var hull_max: float = maxf(1.0, float(row.get("hull_max", 1)))
 		var fraction := clampf(hull / hull_max, 0.0, 1.0)
+		var hull_shown: bool = known and bool(row.get("hull_known", true))
 
 		if compact:
 			# One line: name, a short hull bar, then the status word or stamina mark.
 			draw_string(font, Vector2(14.0, y + 15.0), str(row.get("name", "")), HORIZONTAL_ALIGNMENT_LEFT, 120.0, 13, name_color)
 			var small_bar := Rect2(140.0, y + 8.0, 80.0, 5.0)
 			draw_rect(small_bar, BAR_TRACK)
-			if known and alive:
+			if hull_shown and alive:
 				draw_rect(Rect2(small_bar.position, Vector2(small_bar.size.x * fraction, small_bar.size.y)), _hull_color(fraction, accent))
+			elif known and alive:
+				draw_string(font, Vector2(small_bar.end.x + 4.0, y + 15.0), "?", HORIZONTAL_ALIGNMENT_LEFT, -1.0, 10, LABEL)
 			if status_text != "":
 				draw_string(font, Vector2(size.x - 12.0 - 70.0, y + 15.0), status_text, HORIZONTAL_ALIGNMENT_RIGHT, 70.0, 10, status_color)
 			elif alive:
@@ -153,10 +157,10 @@ func _draw() -> void:
 		# Hull bar, with the number at its end.
 		var bar := Rect2(14.0, y + 23.0, 198.0, 6.0)
 		draw_rect(bar, BAR_TRACK)
-		if known and alive:
+		if hull_shown and alive:
 			draw_rect(Rect2(bar.position, Vector2(bar.size.x * fraction, bar.size.y)), _hull_color(fraction, accent))
-		var hull_text: String = "%d%%" % roundi(fraction * 100.0) if known else "?"
-		draw_string(font, Vector2(bar.end.x + 8.0, y + 30.0), hull_text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 11, TITLE if known else LABEL)
+		var hull_text: String = "%d%%" % roundi(fraction * 100.0) if hull_shown else "?"
+		draw_string(font, Vector2(bar.end.x + 8.0, y + 30.0), hull_text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 11, TITLE if hull_shown else LABEL)
 
 		# Missile bar underneath, thinner, only when the magazine is known.
 		if int(row.get("mag_max", -1)) > 0 and alive:
