@@ -88,17 +88,18 @@ Working with the owner
 
 ## 1. Status
 
-- Latest build: 66. `BUILD_LABEL` in playtest.gd reads 66.
+- Latest build: 68. `BUILD_LABEL` in playtest.gd reads 68.
 - Scenario: chosen on the deployment screen, 1-12 ships per side (default Falcon + Apollo vs Chanson, 200 hexes).
-- playtest.gd is ~9,500 lines (9,534 at Build 66; 9,167 at Build 64). Extracted so far:
-  combat/silent_running (Build 65),
+- playtest.gd is ~9,900 lines (9,924 at Build 68; 9,167 at Build 64). Extracted so far:
+  combat/fire_distribution (Build 68), ui/command_icons (Build 67), combat/silent_running (Build 65),
   combat/missile_controller, combat/defense_resolver, ship_motion, control_groups, firing_arcs,
   fleet_commander, formation_planner; damage_resolver, hit_location_grid, ship_damage_state;
   replay/cycle_event_log; sensors/contact_manager; campaign_state (scripts/); ui/* cards, strips,
   roster and timeline.
 - Extraction is behind. The big remaining blocks in playtest.gd are the UI build, the deployment
   screen, and the per-ship missile and beam resolution.
-- OPEN BUG (reported 2026-12-05, Build 65): after running silent and engaging the enemy, the ship
+- OPEN BUG (reported 2026-12-05, Build 65; owner could not reproduce it in the Build 66 playtest,
+  keep on the list): after running silent and engaging the enemy, the ship
   stayed on COAST; moving the throttle and a queued "Resume thrust" did not restart the drive. Not
   reproduced yet; cause not found by reading. Things that set coast each cycle: _command_checks
   (disabled ship, or an impaired bridge failing its "apply thrust" crew check; Build 65 made that
@@ -335,6 +336,35 @@ Working with the owner
   from every ready, loaded tube that bears (off-bore too if that option is ticked when you aim).
   Tubes held for queued time-bar salvos are left alone. A dashed red line shows each queued manual
   salvo. No change to silent running.
+- Build 67: command bar polish (owner: it had run out of room; more show-don't-tell, icons, better
+  compartments) and the Pulse fix. The bar is now two lines of labelled compartments, each with a
+  coloured caption and left edge: WEAPONS (salvo size, sync, Fire for the time bar, Manual Fire,
+  options), SENSORS (Ping, Run silent, Probe, Pulse, Sat, Mines), TURN (Resume, Commit, campaign
+  menu) on the first line; GROUPS (chips with the lead button tucked against each), SHIP (wedge, CM
+  posture, alert) and FORMATION (formation, spacing, Broadside) on the second, where the groups row
+  used to be, so the bar is no taller. Every button and dropdown item has a drawn icon
+  (ui/command_icons.gd: thin glowing strokes, no image files). State is shown by colour, not words:
+  amber = set for the commit (queued probe, ping, pulse, satellite, minefield, manual salvo, or an
+  aim in progress), violet = running silent. Labels are short with counts ("Probe 3", "Sat 1",
+  "Mines 1", "Ping 12s", "Loud in 8s"); the full explanations stay in the tooltips. The second Fire
+  is relabelled "Manual Fire" (owner). Options and Campaign are icon-only toggles. Alert levels are
+  coloured lamps (red action, amber high, green ease). Pulse is now a menu listing every one of
+  your probes and satellites that can still pulse (the selected ship's first, then the rest), with
+  a check mark on each one set to pulse, its light lag or why it can't ("order on its way",
+  "recharging N s"), and "Pulse all ready" at the top. Before, Pulse only reached the selected
+  ship's newest probe. A probe set to pulse shows "PULSE SET" on the map.
+- Build 68: fleet fire distribution (section 6e item 2). Ships firing together spread their
+  missiles so each target gets about enough to destroy it, aiming to destroy at least 30% of the
+  enemy group (owner took the suggested 30%), instead of all piling onto one ship. Player: applies
+  when a linked group queues a salvo with Fire, and when several ships get the same Manual Fire
+  order; the chosen target is always engaged first; a log line shows the split ("Fire spread over 2
+  of 4 known enemy ships ... Falcon on X; Apollo, Nike on Y"). New Options setting "Spread fire"
+  (0-100%, default 30; 0 = everyone on the chosen target). A single ship firing alone is unchanged.
+  Enemy: after the commander chooses targets each cycle, its ships with missiles spread the same
+  way over the friendly ships it holds, the commander's focus target first; orange log line when
+  the split changes. New module combat/fire_distribution.gd and its test script
+  scripts/tests/fire_distribution_tests.gd. Also noted (owner, for soon): ship size on the map and
+  Honorverse "dumbbell" silhouettes (section 6e item 9).
 
 ## 2. House rules in effect (not in the book)
 
@@ -424,6 +454,28 @@ Working with the owner
 - Manual fire (Build 66): the full salvo uses every free tube (ready, loaded, not held by a queued
   order) that bears on the target; with off-bore ticked when aiming, the rest fire off-bore too.
   Powered, launched at the start of the cycle, normal MQL for the range.
+- Fire distribution (Build 68), in combat/fire_distribution.gd:
+  - Each target needs (health x hull boxes) / (hull damage per hit) hits, with a 25% margin
+    (OVERKILL 1.25). "Hit" = a missile past ECM, countermissiles and point defense; damage per hit
+    is learned from every impact this battle, both sides, sidewall stops included (after 3 hits);
+    before that, 1 box per point of missile size (FIRE_SEED_DAMAGE_PER_SIZE, a guess).
+  - Each shooter's share of hits on each target comes from the same estimate as the planning readout
+	(_estimate), and is 0 when the target is out of reach (player: powered endurance; enemy: its
+	90-hex firing range).
+  - Order: the chosen target (player: the selected ship's target; enemy: the commander's focus, or
+	the most common pick), then hurt ships x3, threat (working tubes) x1.5, nearer first.
+  - Targets are filled in that order, best-placed shooters first, until each has enough. The first
+	ceil(30% of the enemy ships held on sensors) targets are always engaged; further ones only if
+	the ships still free can destroy them alone. Leftover ships reinforce the least certain target;
+	a target the whole group can't destroy takes everyone.
+  - Player volley: the salvo sizes from the Fire allocation (Fire) or each ship's tubes and magazine
+	(Manual Fire). Enemy volley: the missiles its three salvos this cycle would use. Withdrawing,
+	bridgeless and empty ships are left out. Only applies with 2+ shooters and (enemy) 2+ targets
+	held. The chosen target is set for that salvo only; ship and fleet targets are unchanged.
+  - Known gaps: estimates use positions at the moment of planning; tubes for a queued salvo are
+	reserved for the ship's own target, so a spread salvo with "Wait until tubes bear" may wait for
+	the new target to bear; the enemy commander's "concentrate fire" log line can be followed by a
+	spread line the same cycle.
 
 Movement and timing
 
@@ -776,6 +828,12 @@ Control groups
 UI
 
 - Target 1920x1080 only; stretch mode canvas_items. No text-only mode; numbers sit beside meters.
+- Command bar (Build 67): labelled compartments, one colour each (weapons red-orange, sensors cyan,
+  turn green, groups teal, ship amber, formation violet). Icons are drawn in code at 40 px and shown
+  at 20 px (icon_max_width) so they stay sharp at 2x. Amber always means "happens at the commit";
+  violet means silent. New buttons go into a compartment, with an icon and a short label; long
+  explanations go in the tooltip. If a line overflows again, the next step is to move the less used
+  controls (sync mode, spacing) into the Options drawer.
 - Style: Vectrex-like thin luminous strokes on navy-charcoal; bone-white text, phosphor cyan friendly,
   amber warning, red-orange hostile, grey inactive. Every colour also has a shape or label.
 - Glow = wide low-alpha stroke under the sharp stroke (scene bloom untested on Compatibility renderer).
@@ -1098,6 +1156,8 @@ Tactical (builds on code that exists now):
    enemy group (not the whole fleet). Builds on: fleet target (player_target_id), per-ship order
    targets, launch groups, fleet_commander.gd (enemy side already picks targets there). Open: the
    share to aim for (owner to set; suggest 30%), and whether the player sets it per control group.
+   BUILT in Build 68 at 30% (owner: proceed with the suggestion). The share is one fleet-wide
+   setting in Options for now, not per control group.
 3. Missile retargeting. Today a salvo whose target dies is simply dropped (_step_missiles skips it).
    New: it takes the nearest enemy still in reach of its remaining drive. A salvo that runs out of
    drive before it gets there goes ballistic along its course (the exhausted-endurance ballistic
@@ -1130,6 +1190,19 @@ Strategic layer (not started; needs the campaign layer):
 8. Messengers and radio. Messenger ships carry orders securely but slowly. Radio relayed through
    satellites and stations is faster but can be intercepted or hijacked ("jacked"). Builds on:
    satellites (Build 63-64), distance-based comms lag (roadmap), intelligence and dossiers (6a item 7).
+
+Battle map (requested 2026-12-05, "soon"):
+9. Ship size and Honorverse silhouettes. Bigger ships must look bigger on the map: a battleship
+   clearly larger than a destroyer. And draw ships the way the Honor Harrington books show them,
+   roughly a dumbbell: a hammerhead at each end (where the impeller rings, beams and tubes sit)
+   joined by a narrower spine. The owner attached the Ship Books (SITS Ship Book One and Ship Book 2,
+   docs/); the PDFs we get are text only, so there are no pictures to trace and the shape will be
+   drawn in code. Plan: size from class mass (ship_mass.gd, data/class_mass.tsv) on a log scale so a
+   superdreadnought isn't 50x a destroyer; hammerhead length and waist width by type (destroyers
+   slimmer, wallers chunky); keep the facing obvious (forward hammerhead slightly larger, or a nose
+   tick), keep the white outline and selection rings; the hull still scales with zoom. Today
+   _draw_ship draws the same arrowhead for every ship at one size. Open: whether mass or ship type
+   (DD, CL, CA, BC, BB, DN, SD) drives the size the player sees.
 
 ## 6b. Future scenarios: officer casualties (noted 2026-12-04, not scheduled)
 
@@ -1169,6 +1242,40 @@ Headless tests
 
 - `godot --headless --path . -s res://scripts/tests/headless_tests.gd` → "N passed, 0 failed".
   If it fails to compile, the bug may be in the test file.
+
+Fleet fire distribution (Build 68)
+
+- New files first: scripts/combat/fire_distribution.gd (playtest.gd won't load without it) and
+  scripts/tests/fire_distribution_tests.gd.
+- `godot --headless --path . -s res://scripts/tests/fire_distribution_tests.gd` → "fire
+  distribution: N passed, 0 failed".
+- Options drawer, MISSILES row: "Spread fire 30%" after "Wait until tubes bear".
+- 3 or more friendlies vs 3 or more enemies, all held on sensors. Link the group, Fire: a salmon log
+  line "Fire spread over N of M known enemy ships ..." and the time bar shows salvos on different
+  targets. The chosen target always gets fire. Early in the battle (before 3 hits have landed) the
+  planner guesses damage low, so it tends to concentrate; after the first impacts it should spread.
+- Set Spread fire to 0% and fire again: everyone on the chosen target, no spread line.
+- Manual Fire with a linked group: the same spread at the commit.
+- Enemy with 2+ ships in range of 2+ of yours: orange "Enemy commander spreads fire: ..." when the
+  split changes; its salvos land on more than one of your ships.
+- One ship firing alone: unchanged.
+
+Command bar and Pulse menu (Build 67)
+
+- New file first: scripts/ui/command_icons.gd must exist before playtest.gd will load.
+- The bar fits on screen at 1920 wide with a 12-ship fleet selected: two lines of compartments
+  (WEAPONS, SENSORS, TURN; GROUPS, SHIP, FORMATION), every button with an icon. Nothing cut off.
+- Icons are sharp, not blurry or oversized (20 px). If they show at 40 px, icon_max_width is not
+  being applied; tell me.
+- Second Fire button reads "Manual Fire". Pressing it turns it amber ("Pick target..."), and it stays
+  amber once a target is set. Probe, Ping, Sat and Mines go amber when queued; Run silent goes violet
+  ("Go loud"), then amber "Loud in Ns".
+- Launch two probes from one ship (two cycles), then open Pulse: both are listed, oldest first.
+  Tick both: both get "PULSE SET" on the map and both pulse at the commit. "Pulse all ready" ticks
+  every ready probe and satellite, including other ships'.
+- A satellite that just pulsed shows "(recharging N s)" in the menu, greyed out.
+- Dropdowns: wedge (Level/Port/Stbd), CM posture and alert (coloured lamps) show their icons, and
+  picking an item still changes the ship as before.
 
 Missile retargeting and manual fire (Build 66)
 

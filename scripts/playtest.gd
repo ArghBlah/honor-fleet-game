@@ -23,6 +23,8 @@ const LightSpeedType = preload("res://scripts/combat/light_speed.gd")
 const OfficerPersonalityType = preload("res://scripts/combat/officer_personality.gd")
 const CommandChainType = preload("res://scripts/combat/command_chain.gd")
 const ShipMassType = preload("res://scripts/combat/ship_mass.gd")
+const CommandIconsType = preload("res://scripts/ui/command_icons.gd")
+const FireDistributionType = preload("res://scripts/combat/fire_distribution.gd")
 const SilentRunningType = preload("res://scripts/combat/silent_running.gd")
 
 var damage_rng := RandomNumberGenerator.new()
@@ -50,6 +52,9 @@ const DEFAULT_START_RANGE := 200.0   # hexes between the two sides at the start,
 const ZOOM_MAX := 12.0
 const ZOOM_MIN := 0.5
 const AI_SALVO_TIMES := [0.0, 4.0, 8.0] # HOUSE: Chanson firing opportunities per cycle
+const FIRE_SPREAD_SHARE := 0.3          # HOUSE (Build 68): a group volley aims to destroy at least 30% of the enemy group
+const FIRE_SEED_DAMAGE_PER_SIZE := 1.0  # HOUSE: hull boxes per penetrating hit per missile size, until real hits are seen
+const AI_FIRE_RANGE := 90.0             # the enemy fires missiles only inside this range (see _ai_plan)
 const AI_BALLISTIC_MIN_RANGE := 35.0
 const AI_COMMON_ACTIVATION_DELAY := 12.0 # All AI salvos in the cycle activate together
 const AI_SURRENDER_DISABLED := 6  # HOUSE: AI strikes on d10 <= this when disabled
@@ -77,7 +82,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "66"
+const BUILD_LABEL := "68"
 const QUEUE_EPSILON := 0.001 # Floating-point tolerance for scheduled orders
 const WEDGE_ROLL_BASE := 12.0    # HOUSE: seconds to roll = this / roll rating (Chanson's 6 rolls in 2 s)
 const HELM_ROLL_TIME := {"POOR": 1.3, "AVG": 1.0, "VETERAN": 0.8, "ELITE": 0.65}  # HOUSE: wedge roll time by helm grade
@@ -142,6 +147,10 @@ var hostiles: Array = []
 var ship_index: Dictionary = {}
 var player_target_id := ""      # the enemy ship friendly orders aim at (click an enemy to change it)
 var commander_plan := {}        # last enemy fleet commander decision (FleetCommander.plan)
+var spread_spin: SpinBox        # Build 68: share of the enemy group a group volley aims to destroy
+var hit_damage_sum := 0.0       # Build 68: hull damage done by penetrating missile hits so far...
+var hit_damage_count := 0       # ...and how many hits, so the fire planner learns what a hit is worth
+var ai_spread_note := ""        # last enemy fire spread logged (logged again only when it changes)
 var perf_sim_ms := 0.0          # smoothed cost of one simulation step (performance readout)
 var perf_predict_ms := 0.0      # cost of the last movement preview
 var nebula_texture: ImageTexture
@@ -310,6 +319,8 @@ var enemy_refusals := 0         # demands the enemy has refused this battle
 var class_masses := {}          # class id -> tons (data/class_mass.tsv), loaded on first use
 var probe_btn: Button
 var pulse_btn: Button
+var pulse_menu: PopupMenu      # Build 67: lists every probe and satellite that can pulse
+const PULSE_ALL_ID := 100000   # menu id for "all ready"; probes and satellites use their list index
 var probes: Array = []          # recon probes in flight, both sides (see _step_probes)
 var next_probe_id := 1
 var probe_aiming := false       # the next right-click aims a probe from the selected ship
@@ -484,6 +495,9 @@ func _new_game() -> void:
 		SilentRunningType.reset(s)
 	ai_last_seen = {}
 	ai_search_point = null
+	hit_damage_sum = 0.0
+	hit_damage_count = 0
+	ai_spread_note = ""
 	missiles = []
 	cms = []
 	queue = []
@@ -601,6 +615,77 @@ func _style_slider(slider: HSlider, fill_color: Color = Color(0.35, 0.9, 1.0, 0.
 
 # Wraps one command row in a tinted, bordered panel so each section reads as its own unit.
 # Command rows get a dark backing sized to their own contents, with a faint border. Set filled for a custom tint.
+# Command bar look (Build 67). Each compartment has its own colour; amber always means "set for the commit".
+const CMD_ICON_PX := 20
+const CMD_WEAPONS_COL := Color(1.0, 0.5, 0.42)
+const CMD_SENSORS_COL := Color(0.4, 0.95, 1.0)
+const CMD_TURN_COL := Color(0.55, 1.0, 0.62)
+const CMD_GROUPS_COL := Color(0.62, 0.86, 0.8)
+const CMD_SHIP_COL := Color(1.0, 0.78, 0.4)
+const CMD_FORM_COL := Color(0.8, 0.72, 1.0)
+const CMD_QUEUED_COL := Color(1.0, 0.76, 0.28)
+const CMD_SILENT_COL := Color(0.72, 0.62, 1.0)
+const ALERT_LAMP := {"action": Color(1.0, 0.38, 0.3), "high": Color(1.0, 0.76, 0.28), "ease": Color(0.5, 1.0, 0.6)}
+
+
+# Icons are drawn once in white and tinted per button, so a state change only swaps colours.
+var cmd_icon_cache := {}
+
+
+func _icon(icon_name: String) -> ImageTexture:
+	if not cmd_icon_cache.has(icon_name):
+		cmd_icon_cache[icon_name] = CommandIconsType.texture(icon_name, Color(1, 1, 1))
+	return cmd_icon_cache[icon_name]
+
+
+# One labelled compartment of the command bar: a small coloured caption, then its controls.
+func _compartment(parent: HBoxContainer, caption: String, color: Color) -> HBoxContainer:
+	var inner := HBoxContainer.new()
+	inner.add_theme_constant_override("separation", 4)
+	var cap := Label.new()
+	cap.text = caption
+	cap.add_theme_color_override("font_color", Color(color, 0.85))
+	cap.add_theme_font_size_override("font_size", 11)
+	cap.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	inner.add_child(cap)
+	var box := _section_panel(inner, Color(0, 0, 0, 0))
+	var style := box.get_theme_stylebox("panel") as StyleBoxFlat
+	if style != null:
+		style.border_color = Color(color, 0.4)
+		style.border_width_left = 3
+	parent.add_child(box)
+	return inner
+
+
+func _style_cmd(btn: Button, icon_name: String, color: Color) -> void:
+	btn.icon = _icon(icon_name)
+	btn.add_theme_constant_override("icon_max_width", CMD_ICON_PX)
+	btn.add_theme_constant_override("h_separation", 5)
+	btn.set_meta("cmd_color", color)
+	_tint_button(btn, Color(0, 0, 0, 0))
+
+
+func _style_option(opt: OptionButton, color: Color) -> void:
+	opt.add_theme_constant_override("icon_max_width", CMD_ICON_PX)
+	opt.add_theme_constant_override("h_separation", 5)
+	opt.get_popup().add_theme_constant_override("icon_max_width", CMD_ICON_PX)
+	for key in ["icon_normal_color", "icon_hover_color", "icon_focus_color", "icon_pressed_color"]:
+		opt.add_theme_color_override(key, color)
+
+
+# Show a button's state by colour: pass a tint (amber = queued, violet = silent), or alpha 0 for its
+# normal look (icon in its compartment colour, standard text).
+func _tint_button(btn: Button, tint: Color) -> void:
+	var base: Color = btn.get_meta("cmd_color", Color(1, 1, 1))
+	for key in ["icon_normal_color", "icon_hover_color", "icon_focus_color", "icon_pressed_color"]:
+		btn.add_theme_color_override(key, tint if tint.a > 0.0 else base)
+	for key in ["font_color", "font_hover_color", "font_focus_color", "font_pressed_color"]:
+		if tint.a > 0.0:
+			btn.add_theme_color_override(key, tint)
+		else:
+			btn.remove_theme_color_override(key)
+
+
 # A small coloured caption at the start of an options row.
 func _group_heading(text: String, color: Color) -> Label:
 	var label := Label.new()
@@ -649,7 +734,18 @@ func _build_ui() -> void:
 	panel.add_child(estimate_strip)
 
 	var row := HBoxContainer.new()
-	panel.add_child(_section_panel(row, Color(0.07, 0.11, 0.16, 0.92)))
+	row.add_theme_constant_override("separation", 6)
+	panel.add_child(row)
+	# Build 67: the command bar is split into labelled compartments with icons (section 3, UI).
+	# Line 1: weapons, sensors, turn. Line 2 (added further down): groups, ship, formation.
+	var weapons := _compartment(row, "WEAPONS", CMD_WEAPONS_COL)
+	var sensors := _compartment(row, "SENSORS", CMD_SENSORS_COL)
+	var turn_box := _compartment(row, "TURN", CMD_TURN_COL)
+	var line2 := HBoxContainer.new()
+	line2.add_theme_constant_override("separation", 6)
+	var groups_box := _compartment(line2, "GROUPS", CMD_GROUPS_COL)
+	var ship_box := _compartment(line2, "SHIP", CMD_SHIP_COL)
+	var form_box := _compartment(line2, "FORMATION", CMD_FORM_COL)
 	# Options drawer: hidden until the Options button is pressed. Two labelled rows: missile
 	# settings and defense settings. Campaign buttons live in their own small menu.
 	var options_box := VBoxContainer.new()
@@ -686,9 +782,14 @@ func _build_ui() -> void:
 	thrust_slider.value_changed.connect(_on_thrust_changed)
 	thrust_slider.tooltip_text = "Planned thrust. When the ship is coasting (after a broadside), moving this restarts the drive."
 
-	var l_label := Label.new()
-	l_label.text = "  Salvo"
-	row.add_child(l_label)
+	var salvo_icon := TextureRect.new()
+	salvo_icon.texture = _icon("salvo")
+	salvo_icon.modulate = CMD_WEAPONS_COL
+	salvo_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	salvo_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	salvo_icon.custom_minimum_size = Vector2(CMD_ICON_PX, CMD_ICON_PX)
+	salvo_icon.tooltip_text = "Missiles in the salvo, queued on the time bar with Fire."
+	weapons.add_child(salvo_icon)
 
 	launch_spin = SpinBox.new()
 	launch_spin.min_value = 1
@@ -696,7 +797,7 @@ func _build_ui() -> void:
 	launch_spin.value = 1
 	launch_spin.value_changed.connect(func(_v: float) -> void: _update_status())
 	launch_spin.tooltip_text = "Missiles in the salvo. The most the selected ship or linked group can fire at the marked time."
-	row.add_child(launch_spin)
+	weapons.add_child(launch_spin)
 
 	probe_check = CheckBox.new()
 	probe_check.text = "Probe salvo"
@@ -720,6 +821,18 @@ func _build_ui() -> void:
 	wait_arc_check.button_pressed = true
 	wait_arc_check.tooltip_text = "A queued salvo holds until enough tubes bear on the enemy, then fires. It fires with whatever bears by the end of the cycle. Linked salvos wait for each other."
 	advanced_row.add_child(wait_arc_check)
+
+	var spread_label := Label.new()
+	spread_label.text = "Spread fire"
+	advanced_row.add_child(spread_label)
+	spread_spin = SpinBox.new()
+	spread_spin.min_value = 0
+	spread_spin.max_value = 100
+	spread_spin.step = 10
+	spread_spin.value = round(FIRE_SPREAD_SHARE * 100.0)
+	spread_spin.suffix = "%"
+	spread_spin.tooltip_text = "When a linked group fires together (Fire or Manual Fire), it spreads its missiles so each target gets about enough to destroy it, aiming to destroy at least this share of the enemy ships it can see.\nYour chosen target is always engaged first. A target too tough for one ship takes as many ships as it needs; one the whole group can't destroy takes everyone.\n0% = everyone fires on the chosen target."
+	advanced_row.add_child(spread_spin)
 
 	var reserve_label := Label.new()
 	reserve_label.text = "CM reserve"
@@ -763,11 +876,12 @@ func _build_ui() -> void:
 	advanced_row.add_child(activation_spin)
 
 	sync_mode_option = OptionButton.new()
-	sync_mode_option.add_item("SYNC LAUNCH")
-	sync_mode_option.add_item("SYNC IMPACT")
+	sync_mode_option.add_icon_item(_icon("sync"), "Sync launch")
+	sync_mode_option.add_icon_item(_icon("salvo"), "Sync impact")
+	_style_option(sync_mode_option, CMD_WEAPONS_COL)
 	sync_mode_option.tooltip_text = "Launch together, or calculate separate launch times for a shared estimated impact time."
 	sync_mode_option.item_selected.connect(func(_index: int) -> void: _update_status())
-	row.add_child(sync_mode_option)
+	weapons.add_child(sync_mode_option)
 	var impact_label := Label.new()
 	impact_label.text = "Impact after"
 	advanced_row.add_child(impact_label)
@@ -782,20 +896,18 @@ func _build_ui() -> void:
 
 	launch_btn = Button.new()
 	launch_btn.text = "Fire"
+	_style_cmd(launch_btn, "salvo", CMD_WEAPONS_COL)
 	launch_btn.tooltip_text = "Queue this salvo on the time bar at the marked time."
 	launch_btn.pressed.connect(_on_launch)
-	row.add_child(launch_btn)
+	weapons.add_child(launch_btn)
 
 	var options_btn := Button.new()
-	options_btn.text = "Options  +"
 	options_btn.toggle_mode = true
-	options_btn.tooltip_text = "Missile settings (probe, ballistic coast, off-bore tubes, timing) and defense settings (CM reserve, escorts)."
+	_style_cmd(options_btn, "options", CMD_WEAPONS_COL)
+	options_btn.tooltip_text = "Missile and defense options: ballistic coast, off-bore tubes, waiting for tubes to bear, timing, CM reserve, escorts."
 	options_btn.toggled.connect(func(on: bool) -> void:
 		advanced_panel.visible = on
-		options_btn.text = "Options  -" if on else "Options  +"
 	)
-	row.add_child(VSeparator.new())
-	row.add_child(options_btn)
 
 	# Campaign menu: a small popover (above the command bar, on the right) for the battle and
 	# campaign buttons, so they don't crowd the Options drawer.
@@ -815,93 +927,112 @@ func _build_ui() -> void:
 	campaign_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	add_child(campaign_panel)
 	var campaign_btn := Button.new()
-	campaign_btn.text = "Campaign  +"
 	campaign_btn.toggle_mode = true
-	campaign_btn.tooltip_text = "New game, strike colors, drydock, wardroom and campaign reset."
+	_style_cmd(campaign_btn, "campaign", CMD_TURN_COL)
+	campaign_btn.tooltip_text = "Campaign: deploy, new game, strike colors, demand surrender, drydock, wardroom and campaign reset."
 	campaign_btn.toggled.connect(func(on: bool) -> void:
 		campaign_panel.visible = on
-		campaign_btn.text = "Campaign  -" if on else "Campaign  +"
 	)
-	row.add_child(campaign_btn)
 
 	wedge_option = OptionButton.new()
-	wedge_option.add_item("Wedge: level", 0)
-	wedge_option.add_item("Wedge: port", 1)
-	wedge_option.add_item("Wedge: stbd", 2)
-	wedge_option.tooltip_text = "Roll the selected ship so its impeller wedge covers one broadside. Missiles hitting the wedge face a much harder ECM roll, but that broadside cannot fire or launch countermissiles."
+	wedge_option.add_icon_item(_icon("wedge_level"), "Level", 0)
+	wedge_option.add_icon_item(_icon("wedge_port"), "Port", 1)
+	wedge_option.add_icon_item(_icon("wedge_starboard"), "Stbd", 2)
+	_style_option(wedge_option, CMD_SHIP_COL)
+	wedge_option.tooltip_text = "Wedge: roll the selected ship so its impeller wedge covers one broadside. Missiles hitting the wedge face a much harder ECM roll, but that broadside cannot fire or launch countermissiles."
 	wedge_option.item_selected.connect(func(index: int) -> void:
 		var side: String = ["", "port", "starboard"][index]
 		_order_wedge(_active_friendly(), side)
 		queue_redraw()
 	)
-	row.add_child(wedge_option)
+	ship_box.add_child(wedge_option)
 
 	cm_posture_option = OptionButton.new()
-	cm_posture_option.add_item("CM: manual", 0)
-	cm_posture_option.add_item("CM: light", 1)
-	cm_posture_option.add_item("CM: standard", 2)
-	cm_posture_option.add_item("CM: heavy", 3)
+	cm_posture_option.add_icon_item(_icon("cm_0"), "CM manual", 0)
+	cm_posture_option.add_icon_item(_icon("cm_1"), "CM light", 1)
+	cm_posture_option.add_icon_item(_icon("cm_2"), "CM standard", 2)
+	cm_posture_option.add_icon_item(_icon("cm_3"), "CM heavy", 3)
+	_style_option(cm_posture_option, CMD_SHIP_COL)
 	cm_posture_option.select(2)
 	cm_posture_option.tooltip_text = "Countermissile posture for the selected ship or formation. Manual: the game pauses and you launch. Light / standard / heavy: the ship launches by itself once it has a good track, committing more of its array against bigger salvos."
 	cm_posture_option.item_selected.connect(_on_cm_posture_selected)
-	row.add_child(cm_posture_option)
+	ship_box.add_child(cm_posture_option)
 
 	alert_option = OptionButton.new()
 	for level in ALERT_LEVELS:
-		alert_option.add_item(str(ALERT_NAMES[level]))
+		# The lamp's colour carries the level; the popup keeps the full names.
+		alert_option.add_icon_item(CommandIconsType.texture("alert", ALERT_LAMP.get(level, Color.WHITE)), str(ALERT_NAMES[level]))
+	alert_option.get_popup().add_theme_constant_override("icon_max_width", CMD_ICON_PX)
+	alert_option.add_theme_constant_override("icon_max_width", CMD_ICON_PX)
 	alert_option.select(1)
 	alert_option.tooltip_text = "Crew alert level for the selected ship or formation. The bar under the ship is crew stamina.\nAction stations: +1 to crew actions, tires out in 5 minutes (then -1).\nHigh alert: no bonus, tires out in 10 minutes (then -1).\nAt ease: rests fully in 2.5 minutes, but a salvo that appears within %d hexes is a surprise: no ECM, PD or CMs against it." % int(SURPRISE_RANGE)
 	alert_option.item_selected.connect(_on_alert_selected)
-	row.add_child(alert_option)
+	ship_box.add_child(alert_option)
 
 	ping_btn = Button.new()
 	ping_btn.text = "Ping"
+	_style_cmd(ping_btn, "ping", CMD_SENSORS_COL)
 	ping_btn.tooltip_text = "Full active ping from the selected ship at the start of the next cycle (press again to cancel).\nThe pulse spreads at light speed (%d hexes/s) out to %d hexes. Each enemy ship it touches shows up once its echo gets back, and stays tracked for %d s.\nEvery enemy ship the pulse reaches learns where your pinging ship is and goes to action stations. One ping per ship every %d s." % [int(LightSpeedType.LIGHT_HEXES_PER_S), int(LightSpeedType.PING_RADIUS_HEXES), int(PING_HOLD_S), int(PING_COOLDOWN_S)]
 	ping_btn.pressed.connect(_on_ping_pressed)
-	row.add_child(ping_btn)
+	sensors.add_child(ping_btn)
 
 	silent_btn = Button.new()
 	silent_btn.text = "Run silent"
+	_style_cmd(silent_btn, "silent", CMD_SENSORS_COL)
 	silent_btn.tooltip_text = "Run silent: the selected ship or formation cuts its emissions. Enemy passive sensors find it only within %d hexes instead of %d.\nThe drive is held to %d%% of top thrust while silent.\nPress again to go loud: it takes %d s, and until then the drive stays low and the crew is at -1.\nFiring a missile salvo, firing beams or pinging ends silent running at once. A silent ship holds its beams until the enemy has found it.\nCountermissiles, point defense, probes, satellites and minefields stay quiet." % [int(SilentRunningType.detect_range(PASSIVE_SHIP_RANGE, {"silent": "silent"})), int(PASSIVE_SHIP_RANGE), int(round(SilentRunningType.DRIVE_FACTOR * 100.0)), int(SilentRunningType.WAKE_S)]
 	silent_btn.pressed.connect(_on_silent_pressed)
-	row.add_child(silent_btn)
+	sensors.add_child(silent_btn)
 
 	fire_btn = Button.new()
-	fire_btn.text = "Fire"
-	fire_btn.tooltip_text = "Fire a full salvo at the commit from the selected ship, or from every ship in the linked group.\nPress, then right-click an enemy ship to choose the target. Right-click anywhere else and each ship fires at its own target.\nEvery ready, loaded tube that bears fires (off-bore too if that option is on). Tubes held for queued time-bar salvos are left alone.\nPress Fire again to cancel."
+	fire_btn.text = "Manual Fire"
+	_style_cmd(fire_btn, "manual_fire", CMD_WEAPONS_COL)
+	fire_btn.tooltip_text = "Manual Fire: a full salvo at the commit from the selected ship, or from every ship in the linked group.\nPress, then right-click an enemy ship to choose the target. Right-click anywhere else and each ship fires at its own target.\nEvery ready, loaded tube that bears fires (off-bore too if that option is on). Tubes held for queued time-bar salvos are left alone.\nAmber means a salvo is set for the commit; press again to cancel."
 	fire_btn.pressed.connect(_on_fire_pressed)
-	row.add_child(fire_btn)
+	weapons.add_child(fire_btn)
+	weapons.add_child(options_btn)
 
 	probe_btn = Button.new()
 	probe_btn.text = "Probe"
+	_style_cmd(probe_btn, "probe", CMD_SENSORS_COL)
 	probe_btn.tooltip_text = "Launch a recon probe from the selected ship. Press, then right-click the map to aim it; it launches at the next commit.\nThe probe coasts with no drive (the enemy only notices it within %d hexes) and watches %d hexes around it. Its reports reach your ship by laser at light speed, so distant probe data arrives late.\n%d probes per ship; a probe runs for %d minutes." % [int(PROBE_DETECT_RANGE), int(PROBE_SENSOR_RANGE), PROBES_PER_SHIP, int(PROBE_LIFE_S / 60.0)]
 	probe_btn.pressed.connect(_on_probe_pressed)
-	row.add_child(probe_btn)
+	sensors.add_child(probe_btn)
 
-	pulse_btn = Button.new()
+	# Pulse is a menu (Build 67): every one of your probes and satellites that can pulse is listed,
+	# not only the selected ship's newest.
+	var pulse_menu_btn := MenuButton.new()
+	pulse_btn = pulse_menu_btn
 	pulse_btn.text = "Pulse"
-	pulse_btn.tooltip_text = "Order the selected ship's newest probe to send an active pulse at the next commit (press again to cancel).\nThe order reaches the probe at light speed. The pulse works like a ping from the probe's position, and the echoes are relayed back to your ship.\nThe enemy learns where the probe is, not where your ship is. Each probe can pulse once."
-	pulse_btn.pressed.connect(_on_pulse_pressed)
-	row.add_child(pulse_btn)
+	_style_cmd(pulse_btn, "pulse", CMD_SENSORS_COL)
+	pulse_btn.tooltip_text = "Choose which of your probes or satellites sends an active pulse at the next commit (choose it again to cancel).\nThe order reaches it at light speed. The pulse works like a ping from its position, and the echoes are relayed back to your ships.\nThe enemy learns where the probe is, not where your ship is. A probe can pulse once; a satellite once a minute.\nAmber means pulses are set for the commit."
+	pulse_menu = pulse_menu_btn.get_popup()
+	pulse_menu.add_theme_constant_override("icon_max_width", CMD_ICON_PX)
+	pulse_menu.about_to_popup.connect(_fill_pulse_menu)
+	pulse_menu.id_pressed.connect(_on_pulse_menu_chosen)
+	pulse_menu.hide_on_checkable_item_selection = false
+	sensors.add_child(pulse_btn)
 
 	sat_btn = Button.new()
 	sat_btn.text = "Satellite"
+	_style_cmd(sat_btn, "satellite", CMD_SENSORS_COL)
 	sat_btn.tooltip_text = "Drop a recon satellite where the selected ship is at the next commit (press again to cancel).\nIt holds station, runs for the whole battle and is only noticed within %d hexes. It watches %d hexes and reports by laser at light speed.\nUse Pulse to make it ping (once a minute); each pulse gives its position away. %d per ship." % [int(SAT_DETECT_RANGE), int(PROBE_SENSOR_RANGE), SATS_PER_SHIP]
 	sat_btn.pressed.connect(_on_sat_pressed)
-	row.add_child(sat_btn)
+	sensors.add_child(sat_btn)
 
 	mine_btn = Button.new()
 	mine_btn.text = "Minefield"
+	_style_cmd(mine_btn, "mine", CMD_SENSORS_COL)
 	mine_btn.tooltip_text = "Lay a minefield where the selected ship is at the next commit (press again to cancel).\n%d pods of %d missiles. It identifies enemy ships within %d hexes (the red ring) and fires one pod at the nearest every %d s.\nPartly stealthy: the enemy only finds it within %d hexes, or once it fires. An enemy commander who knows of it may shoot at it before passing through. %d per ship." % [MINE_PODS, MINE_POD_MISSILES, int(MINE_SENSOR_RANGE), int(MINE_VOLLEY_GAP), int(MINE_DETECT_RANGE), MINES_PER_SHIP]
 	mine_btn.pressed.connect(_on_mine_pressed)
-	row.add_child(mine_btn)
+	sensors.add_child(mine_btn)
 
 	formation_option = OptionButton.new()
 	for entry in FORMATION_TYPES:
-		formation_option.add_item(str(entry[1]))
+		formation_option.add_icon_item(_icon("formation"), str(entry[1]))
+	_style_option(formation_option, CMD_FORM_COL)
 	formation_option.tooltip_text = "Formation for the selected group (Cmd-click or box-select ships first), or the whole fleet if one ship is selected.\nThe flagship guides: the wheel and throttle steer the guide and the others keep station on it.\nScreen at 3 hexes or less lets escorts share point defense."
 	formation_option.item_selected.connect(_on_formation_selected)
-	row.add_child(formation_option)
+	form_box.add_child(formation_option)
 	formation_spacing_spin = SpinBox.new()
 	formation_spacing_spin.min_value = 2.0
 	formation_spacing_spin.max_value = 40.0
@@ -910,25 +1041,30 @@ func _build_ui() -> void:
 	formation_spacing_spin.suffix = " hx"
 	formation_spacing_spin.tooltip_text = "Hexes between ships in the formation."
 	formation_spacing_spin.value_changed.connect(_on_formation_spacing_changed)
-	row.add_child(formation_spacing_spin)
+	form_box.add_child(formation_spacing_spin)
 
 	broadside_btn = Button.new()
 	broadside_btn.text = "Broadside"
+	_style_cmd(broadside_btn, "broadside", CMD_FORM_COL)
 	broadside_btn.tooltip_text = "Plan the heading that brings the most tubes to bear on the enemy, choosing the turn closest to your current plan. In a linked group, every ship in the group turns."
 	broadside_btn.pressed.connect(_on_broadside)
-	row.add_child(broadside_btn)
+	form_box.add_child(broadside_btn)
 
 	resume_btn = Button.new()
 	resume_btn.text = "Resume"
+	_style_cmd(resume_btn, "resume", CMD_TURN_COL)
+	resume_btn.tooltip_text = "Carry on with the cycle after a pause for an incoming salvo."
 	resume_btn.disabled = true
 	resume_btn.pressed.connect(_on_resume)
-	row.add_child(VSeparator.new())
-	row.add_child(resume_btn)
+	turn_box.add_child(resume_btn)
 
 	commit_btn = Button.new()
 	commit_btn.text = "Commit 10 s"
+	_style_cmd(commit_btn, "commit", CMD_TURN_COL)
+	commit_btn.tooltip_text = "Run the next 10 s with the orders you have set. Amber buttons are what happens at the commit."
 	commit_btn.pressed.connect(_on_commit)
-	row.add_child(commit_btn)
+	turn_box.add_child(commit_btn)
+	turn_box.add_child(campaign_btn)
 
 	new_game_btn = Button.new()
 	new_game_btn.text = "New game..."
@@ -970,26 +1106,28 @@ func _build_ui() -> void:
 	campaign_row.add_child(reset_campaign_btn)
 
 	var row3 := HBoxContainer.new()
-	var groups_row := HBoxContainer.new()
-	var groups_label := Label.new()
-	groups_label.text = "Groups:"
-	groups_label.tooltip_text = "Ctrl/Cmd+N assigns the selection. N recalls it. Alt+N or right-click a chip clears it."
-	groups_row.add_child(groups_label)
+	var groups_row := groups_box
 	for n in range(1, 10):
+		# Each group is a chip with its small lead button tucked against it.
+		var pair := HBoxContainer.new()
+		pair.add_theme_constant_override("separation", 0)
 		var chip := Button.new()
 		chip.text = str(n)
-		chip.custom_minimum_size = Vector2(36, 0)
+		chip.custom_minimum_size = Vector2(32, 0)
+		chip.tooltip_text = "Control group %d. Ctrl/Cmd+%d assigns the selection, %d recalls it, Alt+%d or right-click clears it." % [n, n, n, n]
 		chip.pressed.connect(_recall_group.bind(n))
 		chip.gui_input.connect(_on_chip_input.bind(n))
-		groups_row.add_child(chip)
+		pair.add_child(chip)
 		group_chips.append(chip)
 		var lead_btn := Button.new()
 		lead_btn.text = "L"
-		lead_btn.custom_minimum_size = Vector2(28, 0)
+		lead_btn.custom_minimum_size = Vector2(20, 0)
+		lead_btn.add_theme_font_size_override("font_size", 11)
 		lead_btn.tooltip_text = "Make the selected ship the lead of control group %d. Recalling the group selects its lead." % n
 		lead_btn.pressed.connect(_set_group_lead.bind(n))
-		groups_row.add_child(lead_btn)
-	panel.add_child(_section_panel(groups_row, Color(0.06, 0.1, 0.1, 0.92)))
+		pair.add_child(lead_btn)
+		groups_row.add_child(pair)
+	panel.add_child(line2)
 	panel.add_child(_section_panel(row3, Color(0.05, 0.08, 0.12, 0.92)))
 
 	row3.add_child(t_label)
@@ -2528,6 +2666,15 @@ func _on_launch() -> void:
 			break
 	var queued_total := 0
 	var parts := PackedStringArray()
+	# Build 68: a group volley spreads over the enemy (fire distribution); one ship fires on its target.
+	var spread := {}
+	if entries.size() > 1:
+		var volley: Array = []
+		for entry in entries:
+			var vkey := str(entry["key"])
+			if int(allocation.get(vkey, 0)) > 0 and launch_times.has(vkey):
+				volley.append({"ship": entry["ship"], "missiles": int(allocation[vkey])})
+		spread = _spread_player_fire(volley, _target_of(_active_friendly()))
 	for entry in entries:
 		var key := str(entry["key"])
 		var count := int(allocation.get(key, 0))
@@ -2535,10 +2682,11 @@ func _on_launch() -> void:
 			continue
 		var launch_time := float(launch_times[key])
 		var before := queue.size()
-		_queue_add({"t": launch_time, "kind": "salvo", "shooter": key, "target_id": str(_target_of(entry["ship"]).get("id", "")), "n": count, "probe": probe_check.button_pressed, "ballistic": ballistic_check.button_pressed, "off_bore": off_bore_check.button_pressed, "wait_for_arc": wait_arc_check.button_pressed, "activation_delay": float(activation_spin.value), "sync_group": group_id, "sync_mode": "impact" if sync_mode_option.selected == 1 else "launch", "desired_impact_delay": float(impact_delay_spin.value)})
+		var spread_target := str(spread.get(key, str(_target_of(entry["ship"]).get("id", ""))))
+		_queue_add({"t": launch_time, "kind": "salvo", "shooter": key, "target_id": spread_target, "n": count, "probe": probe_check.button_pressed, "ballistic": ballistic_check.button_pressed, "off_bore": off_bore_check.button_pressed, "wait_for_arc": wait_arc_check.button_pressed, "activation_delay": float(activation_spin.value), "sync_group": group_id, "sync_mode": "impact" if sync_mode_option.selected == 1 else "launch", "desired_impact_delay": float(impact_delay_spin.value)})
 		if queue.size() > before:
 			queued_total += count
-			parts.append("%s %d at T+%.1f" % [entry["ship"]["name"], count, launch_time])
+			parts.append("%s %d at T+%.1f%s" % [entry["ship"]["name"], count, launch_time, " on %s" % _ship(spread_target).get("name", "?") if not spread.is_empty() else ""])
 	var mode := "impact" if sync_mode_option.selected == 1 else "launch"
 	_log("Synchronized %s plan queues %d/%d missiles: %s." % [mode, queued_total, requested_total, ", ".join(parts)])
 
@@ -3693,7 +3841,7 @@ func _refresh_group_chips() -> void:
 		if control_groups.has(number):
 			var total := (control_groups[number] as Array).size()
 			var living := ControlGroupsType.living_members(control_groups[number], _alive_map()).size()
-			chip.text = "%d  (%d)" % [number, living] if living == total else "%d  (%d/%d)" % [number, living, total]
+			chip.text = "%d (%d)" % [number, living] if living == total else "%d (%d/%d)" % [number, living, total]
 			chip.modulate = Color(1.0, 1.0, 1.0)
 		else:
 			chip.text = str(number)
@@ -4412,13 +4560,84 @@ func _probe_receiver(pr: Dictionary) -> Dictionary:
 	return _side_decider(hostiles if str(pr["side"]) == "hostile" else friendlies)
 
 
-# The selected ship's newest probe that can still pulse ({} if none).
-func _pulse_candidate(s: Dictionary) -> Dictionary:
-	var pick := {}
+# Build 67: your probes and satellites that have not used up their pulse, the selected ship's first,
+# oldest first within each ship. (Before, Pulse only reached the selected ship's newest probe.)
+func _pulsable_devices() -> Array:
+	var own_id := str(_active_friendly().get("id", ""))
+	var mine: Array = []
+	var others: Array = []
 	for pr in probes:
-		if str(pr["parent_id"]) == str(s.get("id", "")) and not bool(pr["pulse_used"]) and game_time >= float(pr.get("next_pulse_t", -1.0)):
-			pick = pr
-	return pick
+		if str(pr["side"]) != "friendly" or bool(pr["pulse_used"]):
+			continue
+		if str(pr["parent_id"]) == own_id:
+			mine.append(pr)
+		else:
+			others.append(pr)
+	return mine + others
+
+
+# Can be told to pulse at this commit: no pulse order on its way and not recharging.
+func _pulse_ready(pr: Dictionary) -> bool:
+	return not bool(pr["pulse_used"]) and float(pr.get("pulse_at", -1.0)) < 0.0 and game_time >= float(pr.get("next_pulse_t", -1.0))
+
+
+func _fill_pulse_menu() -> void:
+	pulse_menu.clear()
+	var devices := _pulsable_devices()
+	var ready_n := 0
+	for pr in devices:
+		if _pulse_ready(pr) and not bool(pr["pulse_queued"]):
+			ready_n += 1
+	pulse_menu.add_icon_item(_icon("pulse"), "Pulse all ready (%d)" % ready_n, PULSE_ALL_ID)
+	pulse_menu.set_item_disabled(pulse_menu.get_item_index(PULSE_ALL_ID), ready_n == 0)
+	pulse_menu.add_separator()
+	for pr in devices:
+		var idx := probes.find(pr)
+		var is_sat := str(pr.get("kind", "probe")) == "sat"
+		var label := "%s  %s from %s" % [pr["id"], "satellite" if is_sat else "probe", pr.get("parent_name", "?")]
+		var lag_note := ""
+		var receiver := _probe_receiver(pr)
+		if not receiver.is_empty():
+			lag_note = "  %.1f s away" % LightSpeedType.lag_seconds(Vector2(receiver["pos"]).distance_to(Vector2(pr["pos"])))
+		if float(pr.get("pulse_at", -1.0)) >= 0.0:
+			label += "  (order on its way)"
+		elif game_time < float(pr.get("next_pulse_t", -1.0)):
+			label += "  (recharging %d s)" % int(ceil(float(pr["next_pulse_t"]) - game_time))
+		else:
+			label += lag_note
+		pulse_menu.add_icon_check_item(_icon("satellite" if is_sat else "probe"), label, idx)
+		var at := pulse_menu.get_item_index(idx)
+		pulse_menu.set_item_checked(at, bool(pr["pulse_queued"]))
+		pulse_menu.set_item_disabled(at, not _pulse_ready(pr) and not bool(pr["pulse_queued"]))
+	if devices.is_empty():
+		pulse_menu.add_item("No probes or satellites out that can pulse", -1)
+		pulse_menu.set_item_disabled(pulse_menu.get_item_count() - 1, true)
+
+
+func _on_pulse_menu_chosen(id: int) -> void:
+	if state != "plan" or replay_mode:
+		return
+	if id == PULSE_ALL_ID:
+		var named := PackedStringArray()
+		for pr in _pulsable_devices():
+			if _pulse_ready(pr) and not bool(pr["pulse_queued"]):
+				pr["pulse_queued"] = true
+				named.append(str(pr["id"]))
+		if not named.is_empty():
+			_log("[color=cyan]%s will be ordered to pulse at the commit.[/color]" % ", ".join(named))
+		pulse_menu.hide()
+	elif id >= 0 and id < probes.size():
+		var pr: Dictionary = probes[id]
+		if not bool(pr["pulse_queued"]) and not _pulse_ready(pr):
+			return
+		pr["pulse_queued"] = not bool(pr["pulse_queued"])
+		if bool(pr["pulse_queued"]):
+			_log("[color=cyan]%s %s will be ordered to pulse at the commit.[/color]" % [_probe_word(pr), pr["id"]])
+		else:
+			_log("%s %s's pulse order is cancelled." % [_probe_word(pr), pr["id"]])
+		_fill_pulse_menu()
+	_update_status()
+	queue_redraw()
 
 
 func _on_probe_pressed() -> void:
@@ -4523,6 +4742,24 @@ func _manual_fire_target(s: Dictionary) -> Dictionary:
 # At commit: every queued manual salvo goes out from all ready, loaded tubes that bear and are not
 # held for a queued time-bar salvo.
 func _fire_manual_salvos() -> void:
+	# Build 68: ships given the same Manual Fire order together spread their fire over the enemy.
+	var by_order := {}
+	for s in friendlies:
+		if bool(s.get("fire_queued", false)) and bool(s["alive"]):
+			var okey := str(s.get("fire_target_id", ""))
+			if not by_order.has(okey):
+				by_order[okey] = []
+			by_order[okey].append(s)
+	var spread := {}
+	for okey in by_order.keys():
+		var members: Array = by_order[okey]
+		if members.size() < 2:
+			continue
+		var volley: Array = []
+		for s in members:
+			volley.append({"ship": s, "missiles": mini(int(s["magazine"]), _effective_launcher_boxes(s).size())})
+		var chosen := _ship(str(okey))
+		spread.merge(_spread_player_fire(volley, chosen if not chosen.is_empty() and bool(chosen["alive"]) else _target_of(members[0])))
 	for s in friendlies:
 		if not bool(s.get("fire_queued", false)):
 			continue
@@ -4530,6 +4767,8 @@ func _fire_manual_salvos() -> void:
 		if not bool(s["alive"]):
 			continue
 		var target := _manual_fire_target(s)
+		if spread.has(str(s["id"])):
+			target = _ship(str(spread[str(s["id"])]))
 		if target.is_empty():
 			_log("%s has no target to fire on." % s["name"])
 			continue
@@ -4554,22 +4793,6 @@ func _fire_manual_salvos() -> void:
 				continue
 		_record_event("manual_fire", {"ship_id": str(s["id"]), "target_id": str(target["id"]), "tubes": wanted})
 		_launch(s, target, wanted, false, free_tubes, false, 0.0, off_bore)
-
-
-func _on_pulse_pressed() -> void:
-	var s := _active_friendly()
-	if s.is_empty() or state != "plan" or replay_mode:
-		return
-	var pr := _pulse_candidate(s)
-	if pr.is_empty():
-		_log("%s has no probe out that can pulse." % s.get("name", "This ship"))
-		return
-	pr["pulse_queued"] = not bool(pr["pulse_queued"])
-	if bool(pr["pulse_queued"]):
-		_log("[color=cyan]%s %s will be ordered to pulse at the commit.[/color]" % [_probe_word(pr), pr["id"]])
-	else:
-		_log("%s %s's pulse order is cancelled." % [_probe_word(pr), pr["id"]])
-	_update_status()
 
 
 # At commit: launch queued probes and send queued pulse orders (both sides).
@@ -4867,38 +5090,36 @@ func _refresh_probe_buttons() -> void:
 	var s := _active_friendly()
 	var alive := bool(s.get("alive", false))
 	var left := int(s.get("probes_left", 0))
-	if bool(s.get("probe_queued", false)):
-		probe_btn.text = "Probe: queued"
-	elif probe_aiming:
-		probe_btn.text = "Aim: right-click"
-	else:
-		probe_btn.text = "Probe (%d)" % left
-	probe_btn.disabled = replay_mode or state != "plan" or not alive or (left <= 0 and not bool(s.get("probe_queued", false)))
+	var probe_set := bool(s.get("probe_queued", false))
+	probe_btn.text = "Aim..." if probe_aiming else "Probe %d" % left
+	_tint_button(probe_btn, CMD_QUEUED_COL if probe_set or probe_aiming else Color(0, 0, 0, 0))
+	probe_btn.disabled = replay_mode or state != "plan" or not alive or (left <= 0 and not probe_set)
 	if fire_btn != null:
-		if bool(s.get("fire_queued", false)):
-			var fire_at := _manual_fire_target(s)
-			fire_btn.text = "Fire: %s" % str(fire_at.get("name", "queued"))
-		elif fire_aiming:
-			fire_btn.text = "Target: right-click"
-		else:
-			fire_btn.text = "Fire"
-		fire_btn.disabled = replay_mode or state != "plan" or not alive or (int(s.get("magazine", 0)) <= 0 and not bool(s.get("fire_queued", false)))
-	var cand := _pulse_candidate(s)
-	if cand.is_empty():
-		pulse_btn.text = "Pulse"
-	elif bool(cand["pulse_queued"]):
-		pulse_btn.text = "Pulse %s: queued" % cand["id"]
-	elif float(cand["pulse_at"]) >= 0.0:
-		pulse_btn.text = "Pulse %s: sent" % cand["id"]
-	else:
-		pulse_btn.text = "Pulse %s" % cand["id"]
-	pulse_btn.disabled = replay_mode or state != "plan" or cand.is_empty() or float(cand.get("pulse_at", -1.0)) >= 0.0
+		var fire_set := bool(s.get("fire_queued", false))
+		fire_btn.text = "Pick target..." if fire_aiming else "Manual Fire"
+		_tint_button(fire_btn, CMD_QUEUED_COL if fire_set or fire_aiming else Color(0, 0, 0, 0))
+		fire_btn.disabled = replay_mode or state != "plan" or not alive or (int(s.get("magazine", 0)) <= 0 and not fire_set)
+	# Pulse: how many of your probes and satellites could pulse now; amber while any are set.
+	var ready_n := 0
+	var set_n := 0
+	for pr in _pulsable_devices():
+		if _pulse_ready(pr):
+			ready_n += 1
+		if bool(pr["pulse_queued"]):
+			set_n += 1
+	pulse_btn.text = "Pulse %d" % ready_n
+	_tint_button(pulse_btn, CMD_QUEUED_COL if set_n > 0 else Color(0, 0, 0, 0))
+	pulse_btn.disabled = replay_mode or state != "plan" or (ready_n == 0 and set_n == 0)
 	var sats := int(s.get("sats_left", 0))
-	sat_btn.text = "Satellite: queued" if bool(s.get("sat_queued", false)) else "Satellite (%d)" % sats
-	sat_btn.disabled = replay_mode or state != "plan" or not alive or (sats <= 0 and not bool(s.get("sat_queued", false)))
+	var sat_set := bool(s.get("sat_queued", false))
+	sat_btn.text = "Sat %d" % sats
+	_tint_button(sat_btn, CMD_QUEUED_COL if sat_set else Color(0, 0, 0, 0))
+	sat_btn.disabled = replay_mode or state != "plan" or not alive or (sats <= 0 and not sat_set)
 	var mines := int(s.get("mines_left", 0))
-	mine_btn.text = "Minefield: queued" if bool(s.get("mine_queued", false)) else "Minefield (%d)" % mines
-	mine_btn.disabled = replay_mode or state != "plan" or not alive or (mines <= 0 and not bool(s.get("mine_queued", false)))
+	var mine_set := bool(s.get("mine_queued", false))
+	mine_btn.text = "Mines %d" % mines
+	_tint_button(mine_btn, CMD_QUEUED_COL if mine_set else Color(0, 0, 0, 0))
+	mine_btn.disabled = replay_mode or state != "plan" or not alive or (mines <= 0 and not mine_set)
 
 
 func _draw_probe(pr: Dictionary, mid_world: Vector2, mid_screen: Vector2, px: float, font: Font) -> void:
@@ -4921,7 +5142,9 @@ func _draw_probe(pr: Dictionary, mid_world: Vector2, mid_screen: Vector2, px: fl
 	shape.append(shape[0])
 	draw_polyline(shape, col, 1.5)
 	var tag := str(pr["id"])
-	if is_sat and game_time < float(pr.get("next_pulse_t", -1.0)):
+	if friendly and bool(pr.get("pulse_queued", false)):
+		tag += "  PULSE SET"
+	elif is_sat and game_time < float(pr.get("next_pulse_t", -1.0)):
 		tag += " (recharging %d s)" % int(ceil(float(pr["next_pulse_t"]) - game_time))
 	elif bool(pr["pulse_used"]):
 		tag += " (pulsed)"
@@ -7659,6 +7882,7 @@ func _ai_plan_all() -> void:
 		s["ai_escort_of"] = str(escort.get(sid, ""))
 		s["escort_partner"] = s["ai_escort_of"] != ""
 		s["ai_withdraw"] = withdraw.has(sid)
+	_ai_spread_fire()
 	# Enemy formation: ships detached to escort or withdraw leave it; the rest steer as one body.
 	for s in hostiles:
 		if not _formation_of(s).is_empty() and (bool(s.get("ai_withdraw", false)) or str(s.get("ai_escort_of", "")) != ""):
@@ -7666,6 +7890,165 @@ func _ai_plan_all() -> void:
 	_ai_steer_formations()
 	for s in hostiles:
 		_ai_plan(s)
+
+
+# ---------- fleet fire distribution (Build 68, section 6e item 2) ----------
+# The planning rule is in combat/fire_distribution.gd. Here: what each ship can deliver, what each
+# target needs, and who goes first.
+
+# Hull boxes a missile that gets past the active defences (ECM, countermissiles, point defense) is
+# expected to do, sidewalls and armour included. Learned from the hits seen this battle (both sides);
+# until a few have landed, FIRE_SEED_DAMAGE_PER_SIZE per point of missile size.
+func _damage_per_hit(missile_size: int) -> float:
+	if hit_damage_count >= 3:
+		return maxf(0.5, hit_damage_sum / float(hit_damage_count))
+	return maxf(0.5, FIRE_SEED_DAMAGE_PER_SIZE * float(maxi(1, missile_size)))
+
+
+# Hits expected to destroy a ship: what is left of it over what a hit does.
+func _hits_to_destroy(target: Dictionary, missile_size: int) -> float:
+	var left := _health_fraction(target) * float(target["hull_max"])
+	return maxf(1.0, left / _damage_per_hit(missile_size))
+
+
+# Share of this shooter's missiles expected to get past the target's active defences now, or 0 if
+# the target is out of its missiles' reach (enemy: out of its firing range).
+func _through_fraction(shooter: Dictionary, target: Dictionary, missiles: int) -> float:
+	var d := Vector2(shooter["pos"]).distance_to(Vector2(target["pos"]))
+	if _is_hostile(shooter):
+		if d > AI_FIRE_RANGE:
+			return 0.0
+	elif not MissileControllerType.can_reach(d, MissileControllerType.powered_endurance_for_size(int(shooter["missile_size"])), MISSILE_SPEED):
+		return 0.0
+	var n := maxi(1, missiles)
+	var e := _estimate(shooter, target, n)
+	return clampf(float(e["hits"]) / float(n), 0.0, 1.0)
+
+
+# Who is engaged first: the chosen target, then (like the enemy commander) hurt ships, then the
+# biggest threats, nearer ones breaking ties.
+func _fire_priority(target: Dictionary, chosen_id: String, centre: Vector2, most_tubes: int) -> float:
+	if str(target["id"]) == chosen_id:
+		return 1000.0
+	var hurt := 1.0 - _health_fraction(target)
+	var threat := float(_effective_launcher_boxes(target).size()) / float(maxi(1, most_tubes))
+	return hurt * 3.0 + threat * 1.5 - Vector2(target["pos"]).distance_to(centre) / 200.0
+
+
+# Spread a volley. volley: [{"ship": Dictionary, "missiles": int}]; candidates: enemy ships that may
+# be fired on. Returns {ship_id: target_id}; {} when there is nothing to spread.
+func _spread_fire(volley: Array, candidates: Array, chosen: Dictionary, share: float) -> Dictionary:
+	if volley.size() < 2 or candidates.is_empty():
+		return {}
+	var chosen_id := str(chosen.get("id", ""))
+	var listed := false
+	for t in candidates:
+		if str(t["id"]) == chosen_id:
+			listed = true
+	if not chosen.is_empty() and not listed:
+		candidates = candidates + [chosen]
+	var centre := Vector2.ZERO
+	var size_sum := 0
+	for v in volley:
+		centre += Vector2(v["ship"]["pos"])
+		size_sum += int(v["ship"]["missile_size"])
+	centre /= float(volley.size())
+	var size_avg := roundi(float(size_sum) / float(volley.size()))
+	var most_tubes := 1
+	for t in candidates:
+		most_tubes = maxi(most_tubes, _effective_launcher_boxes(t).size())
+	var shooters: Array = []
+	var through := {}
+	for v in volley:
+		var sh: Dictionary = v["ship"]
+		shooters.append({"id": str(sh["id"]), "missiles": int(v["missiles"])})
+		for t in candidates:
+			through["%s|%s" % [sh["id"], t["id"]]] = _through_fraction(sh, t, int(v["missiles"]))
+	var targets: Array = []
+	for t in candidates:
+		targets.append({"id": str(t["id"]), "need": _hits_to_destroy(t, size_avg), "priority": _fire_priority(t, chosen_id, centre, most_tubes)})
+	return FireDistributionType.plan(shooters, targets, through, share)
+
+
+# Player side: spreads over enemies your sensors hold, at the Spread fire share, and logs the split.
+func _spread_player_fire(volley: Array, chosen: Dictionary) -> Dictionary:
+	var share := float(spread_spin.value) / 100.0 if spread_spin != null else FIRE_SPREAD_SHARE
+	if share <= 0.0:
+		return {}
+	var known: Array = []
+	for e in hostiles:
+		if bool(e["alive"]) and contact_manager.is_currently_detected("friendly", str(e["id"])):
+			known.append(e)
+	var plan := _spread_fire(volley, known, chosen, share)
+	if FireDistributionType.targets_engaged(plan) > 1:
+		var by_target := {}
+		for sid in plan.keys():
+			var tname := str(_ship(str(plan[sid])).get("name", "?"))
+			if not by_target.has(tname):
+				by_target[tname] = PackedStringArray()
+			by_target[tname].append(str(_ship(str(sid)).get("name", "?")))
+		var parts := PackedStringArray()
+		for tname in by_target.keys():
+			parts.append("%s on %s" % [", ".join(by_target[tname]), tname])
+		_log("[color=#ff8a80]Fire spread over %d of %d known enemy ships (aiming to destroy at least %d%%): %s.[/color]" % [
+			FireDistributionType.targets_engaged(plan), known.size(), int(round(share * 100.0)), "; ".join(parts)])
+	return plan
+
+
+# Missiles an enemy ship would put out this cycle (as _ai_plan plans its salvos).
+func _ai_cycle_volley(s: Dictionary) -> int:
+	var tubes := _effective_launcher_boxes(s).size()
+	var ammo := int(s["magazine"])
+	var total := 0
+	for _t in AI_SALVO_TIMES:
+		var n := mini(10, mini(tubes, ammo))
+		if n <= 0:
+			break
+		total += n
+		ammo -= n
+	return total
+
+
+# Enemy side: after the commander picks targets, ships that can fire spread over the friendly ships
+# the enemy holds, the commander's focus (or the most common pick) first.
+func _ai_spread_fire() -> void:
+	var volley: Array = []
+	var picks := {}
+	for s in hostiles:
+		if not bool(s["alive"]) or bool(s.get("ai_withdraw", false)) or bool(_bridge_state(s)["gone"]):
+			continue
+		var n := _ai_cycle_volley(s)
+		if n <= 0:
+			continue
+		volley.append({"ship": s, "missiles": n})
+		var pick := str(s.get("ai_target_id", ""))
+		picks[pick] = int(picks.get(pick, 0)) + 1
+	var known: Array = []
+	for f in friendlies:
+		if bool(f["alive"]) and contact_manager.is_currently_detected("hostile", str(f["id"])):
+			known.append(f)
+	if volley.size() < 2 or known.size() < 2:
+		return
+	var chosen := _ship(str(commander_plan.get("focus_id", "")))
+	if chosen.is_empty() or not bool(chosen["alive"]):
+		var best_pick := ""
+		for pick in picks.keys():
+			if best_pick == "" or int(picks[pick]) > int(picks[best_pick]):
+				best_pick = str(pick)
+		chosen = _ship(best_pick)
+	var plan := _spread_fire(volley, known, chosen, FIRE_SPREAD_SHARE)
+	if plan.is_empty():
+		return
+	var pairs := PackedStringArray()
+	for v in volley:
+		var sh: Dictionary = v["ship"]
+		if plan.has(str(sh["id"])):
+			sh["ai_target_id"] = str(plan[str(sh["id"])])
+			pairs.append("%s on %s" % [sh["name"], _ship(str(sh["ai_target_id"])).get("name", "?")])
+	var note := ", ".join(pairs)
+	if FireDistributionType.targets_engaged(plan) > 1 and note != ai_spread_note:
+		_log("[color=#ff9070]Enemy commander spreads fire: %s.[/color]" % note)
+	ai_spread_note = note
 
 
 # Commander orders go in the log only when they change, so a long battle does not fill it up.
@@ -8142,6 +8525,11 @@ func _resolve_salvo(m: Dictionary) -> void:
 	_xp(target, "EWO", ecm)
 	_xp(target, "ATO", pd)
 	var result := DamageResolverType.apply_hits(target, hits, int(m["size"]), damage_rng, from_point)
+	# Build 68: teach the fire planner what a missile that gets past the active defences is worth
+	# (sidewalls and armour included, so hits that do nothing count too).
+	if hits > 0:
+		hit_damage_sum += float(result["hull_damage"])
+		hit_damage_count += hits
 	if int(result["hull_damage"]) > 0:
 		_stamina_hit(target, hits)
 	_record_event("missile_impact", {"salvo_id": int(m["id"]), "target_id": str(target["id"]), "arrived": int(m["n"]), "ecm_kills": ecm, "pd_kills": pd, "hits": hits, "hull_damage": int(result["hull_damage"]), "locations": result["locations"]})
@@ -8748,21 +9136,27 @@ func _update_status() -> void:
 		var pinger := _active_friendly()
 		var ping_queued := bool(pinger.get("ping_queued", false))
 		var ping_wait := _ping_wait(pinger)
-		if ping_queued:
-			ping_btn.text = "Ping: queued"
-		elif ping_wait > 0 and bool(pinger.get("alive", false)):
-			ping_btn.text = "Ping in %d s" % ping_wait
+		if ping_wait > 0 and bool(pinger.get("alive", false)) and not ping_queued:
+			ping_btn.text = "Ping %ds" % ping_wait
 		else:
 			ping_btn.text = "Ping"
+		_tint_button(ping_btn, CMD_QUEUED_COL if ping_queued else Color(0, 0, 0, 0))
 		ping_btn.disabled = replay_mode or state != "plan" or not bool(pinger.get("alive", false)) or (not ping_queued and ping_wait > 0)
 	if silent_btn != null:
 		var quiet := _active_friendly()
+		# Silent: violet "Go loud". Going loud: amber countdown. Loud: "Run silent".
 		if SilentRunningType.is_silent(quiet):
 			silent_btn.text = "Go loud"
+			silent_btn.icon = _icon("ping")
+			_tint_button(silent_btn, CMD_SILENT_COL)
 		elif SilentRunningType.is_waking(quiet):
-			silent_btn.text = "Going loud %d s" % int(ceil(SilentRunningType.wake_left(quiet, game_time)))
+			silent_btn.text = "Loud in %ds" % int(ceil(SilentRunningType.wake_left(quiet, game_time)))
+			silent_btn.icon = _icon("silent")
+			_tint_button(silent_btn, CMD_QUEUED_COL)
 		else:
 			silent_btn.text = "Run silent"
+			silent_btn.icon = _icon("silent")
+			_tint_button(silent_btn, Color(0, 0, 0, 0))
 		silent_btn.disabled = replay_mode or state != "plan" or not bool(quiet.get("alive", false))
 	if formation_option != null:
 		var form := _formation_of(_active_friendly())

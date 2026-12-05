@@ -35,3 +35,6 @@ res://PROJECT_NOTES.md
 res://scripts/playtest.gd
 res://scripts/combat/silent_running.gd
 res://scripts/tests/silent_running_tests.gd
+res://scripts/ui/command_icons.gd
+res://scripts/combat/fire_distribution.gd
+res://scripts/tests/fire_distribution_tests.gd
