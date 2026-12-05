@@ -43,7 +43,7 @@ Rule references (C5.13 etc.) are to the SITS 2.0 Core Rulebook.
 
 ## 1. Status
 
-- Latest build: 53. `BUILD_LABEL` in playtest.gd reads 53.
+- Latest build: 63. `BUILD_LABEL` in playtest.gd reads 63.
 - Scenario: chosen on the deployment screen, 1-12 ships per side (default Falcon + Apollo vs Chanson, 200 hexes).
 - playtest.gd is ~7,500 lines (7,513 after extracting DefenseResolver and missile stepping). Extracted so far:
   combat/missile_controller, combat/defense_resolver, ship_motion, control_groups, firing_arcs,
@@ -169,8 +169,133 @@ Rule references (C5.13 etc.) are to the SITS 2.0 Core Rulebook.
   ECM and PD effects off the map are skipped; with more than 12 salvos on screen only the selected
   ship's, the selected and the hovered salvo get labels; fleet list and cards only redraw when
   their contents change.
+- Builds 54-55: developed outside these notes' build log (placement step, deployment zone, command
+  chain, light speed, ship mass, defense_resolver and missile_controller extraction; see sections
+  0, 1 and 6a). BUILD_LABEL was left at 53 in those builds.
+- Build 56: full active ping (section 6a item B). New Ping button in the command row, beside the
+  alert menu: the selected ship pings at T+0 of the next cycle (press again to cancel). The pulse
+  spreads at light speed (10 hexes/s) out to 180 hexes, drawn as a cyan ring. Each enemy ship it
+  touches is tracked once the echo gets back (out and back: 36 s for the full 180 hexes) and stays
+  tracked for 20 s. Every enemy ship the pulse touches learns where the pinging ship is and goes to
+  action stations. One ping per ship per minute (button shows "Ping in N s"). The enemy pings too,
+  after 3 cycles in a row with nothing on its sensors; its ring (orange) shows once it reaches one
+  of your ships, and its echoes reveal your ships to it. New LightSpeed.front_radius and
+  echo_seconds with headless tests. Wardroom fix: the officer table no longer collapses into a
+  column of single letters (table cells don't wrap, and the roster no longer scrolls sideways).
+- Build 57: move orders and formation selection (section 6c). Right-click the map (two-finger click
+  on a trackpad) in planning to send the selection there; right-drag to also set the heading it
+  faces on arrival. A formation moves as one (the order goes to its anchor and every member keeps
+  station); other selected ships keep their spacing. The helm steers with the formation rules
+  (brake-limited approach, turn first beyond 45 deg), stops within 2 hexes and turns to the arrival
+  heading. Green dashed line, diamond marker, heading arrow and the members' arrival stations show
+  on the map; the prediction ghosts follow the order. The heading wheel or a queued helm order
+  replaces a move order; a plain right-click on one of your ships cancels it. Clicking (or boxing)
+  one member of a formation now selects the whole formation; Option-click picks a single ship.
+  Wardroom popup has a solid opaque background.
+- Build 58: commanding officers with personalities, and the demand to surrender (section 6a item C).
+  Every ship now has a commanding officer (name, rank, personality). Yours are saved in the campaign
+  and shown in the wardroom; the enemy's are rolled each battle and stay hidden until they answer
+  a demand or the battle ends. Six personalities (officer_personality.gd): Steady, Honourable,
+  Cautious, Compassionate, Hard-liner, Glory-seeker. New "Demand surrender" button (campaign row):
+  at the commit your flagship hails the enemy's senior officer (CommandChain: their flagship, then
+  heaviest ship); the message and the answer each travel at light speed. They decide on both fleets'
+  strength when the message arrives; on acceptance every enemy ship strikes (D2.224 points). Each
+  refusal makes the next demand harder; one demand per 30 s. Personality also shifts a single
+  enemy ship's own surrender roll. Headless tests: officer personality checks, and the command chain,
+  light speed, deployment zone and ship mass tests, which were defined but never called, now run.
+- Build 59: recon probes (section 6a item D). New Probe and Pulse buttons in the command row. Probe:
+  press, right-click the map to aim; the probe launches at the commit with the ship's velocity plus
+  2.5 hex/s along the aim and then coasts (no drive). The enemy only notices a probe within 10 hexes.
+  Its passive sensor (80 hexes, faint cyan circle) reports down a laser link (dashed line) to its
+  ship, or the senior surviving ship; each report arrives after the light lag for the current
+  distance. Pulse: the order reaches the probe at light speed, the probe pings from where it is
+  (same code as ship pings), the echoes are relayed back with the probe-to-ship lag, and the enemy
+  learns where the probe is, not the ship. Two probes per ship, one pulse each, ten minutes of power.
+  The enemy launches a probe at your fleet after two blind cycles and pulses it a minute later;
+  it pings only once its probes are used. The missile-row "Probe" checkbox is renamed "Probe salvo".
+- Build 60: fixes and probe defence (owner feedback on Build 59). The Pulse button (and the other
+  command-row buttons) now refresh when a new planning phase starts; before, they kept the state
+  they had during the cycle until something else refreshed them. Ships now shoot down probes they
+  detect: a probe spotted close (10 hexes) or revealed by its own pulse draws a countermissile
+  (one from the ship's CM magazine) from the nearest enemy ship within 60 hexes; 85% to destroy
+  it, and another goes out on a miss. Both sides do this automatically. The "Probe salvo" option
+  in the missile row is hidden; special missile types are now a planned feature (section 6d item 6).
+- Build 61: light-speed signals on the map, and enemy commanders who answer your pings (owner
+  requests). Your laser messages are drawn as a bright pulse travelling from sender to receiver at
+  light speed, with a countdown label: pulse orders to probes (PULSE), the surrender demand
+  (DEMAND) and its answer (REPLY), and probe sensor reports (small unlabelled dots down the link).
+  A message to or from an enemy ship you can't see is not drawn, so it doesn't give that ship away.
+  Enemy reaction: an enemy ship that hears one of your pings (or a probe pulse) has been found, so
+  it pings back at once (or another enemy ship does, if it can't). If that ping comes back empty,
+  the enemy sends a probe toward where your ping came from; the probe pulses once it is within 60
+  hexes of that point, or after two minutes.
+- Build 62: deployable recon satellites (first part of section 6d item 7) and a crew reaction delay
+  for enemy ping answers (owner: yes). New Satellite button in the command row: the selected ship
+  drops one at the commit, where it is then. It holds station (no drift), lasts the whole battle,
+  is only noticed within 3 hexes, watches 80 hexes and reports by laser like a probe (small cyan
+  square on the map). Pulse works on it too, once a minute ("recharging" on its label); each pulse
+  gives its position away and so draws countermissiles if an enemy ship is within 60 hexes. One per
+  ship. Enemy ships now answer a heard ping 4 s after it reaches them instead of instantly.
+- Build 63: satellites stay on the map (owner request), and the enemy uses satellites. Every
+  satellite still in place when a battle ends (yours and the enemy's) is saved in the campaign
+  under the battle map and put back where it was at the start of the next battle there. Yours report
+  to your flagship (log line at the start); the enemy's are hidden as usual, so an old enemy
+  satellite can be watching from the start. There is one battle map for now ("open_space"); named
+  maps come with set-piece missions. Enemy: its flagship drops a satellite at the first commit, and
+  when the enemy is blind it pulses a charged satellite before launching a probe.
 
 ## 2. House rules in effect (not in the book)
+
+- Active ping (Build 56): light 10 hexes/s, reach 180 hexes (LightSpeed). An enemy ship the pulse
+  touches is tracked once its echo is home (out-and-back time) and held 20 s (PING_HOLD_S). The side
+  that hears a ping holds the emitter for 20 s and its ships go to action stations. One ping per ship
+  per 60 s (PING_COOLDOWN_S). The enemy pings after 3 blind cycles in a row (AI_PING_AFTER_BLIND).
+  A ship that moves into the wavefront's sphere after the front passed still counts (simplification).
+
+- Move orders (Build 57): arrive within 2 hexes (MOVE_ARRIVE), done once under 0.3 hex/s
+  (MOVE_STOPPED); right-drag of 14+ pixels sets the arrival heading. A ship whose bridge is out (or
+  whose formation lead's bridge is out) can't take one. Several helms keep their offsets from the
+  group's centre; offsets are not rotated to the arrival heading.
+
+- Surrender demand (Build 58): strength = adjusted cost x health fraction, a crippled ship counts a
+  quarter. Nobody accepts at even odds or better. Base chance = (0.6 - their/your strength) x 125%,
+  plus 25% x the share of their ships that are crippled, plus personality (Steady 0, Honourable -10,
+  Cautious +10, Compassionate +20, Hard-liner -25, Glory-seeker -15), plus the demanding officer's
+  standing (Honourable +5, Hard-liner and Glory-seeker -5), minus 5% per earlier refusal (not for
+  Compassionate), capped at 95%. Single-ship surrender d10 target: Hard-liner -2, Honourable and
+  Glory-seeker -1, Cautious and Compassionate +1. Ranks: flagship of 3+ ships Commodore; 150,000 tons
+  and up Captain; smaller Commander; unknown tonnage Captain.
+
+- Recon probes (Build 59): 2 per ship (PROBES_PER_SHIP; per-class recon drone counts from B5.142 and
+  D4.13 still to verify), launch 2.5 hex/s on top of the ship's velocity, sensor 80 hexes, noticed
+  within 10 hexes (wedge-down 1/10, B5.145), 10 minutes of power, one pulse each. A report holds
+  contacts 1.5 s after it arrives and shows the target's position on arrival (simplification: not
+  the older position the probe saw). Enemy: probe after 2 blind cycles, aimed at your fleet's centre
+  +-15 deg, pulsed 60 s later. Probes are not in replays yet.
+
+- Probe defence (Build 60): a probe the other side knows about (spotted within 10 hexes, or for 20 s
+  after its pulse reaches one of their ships) draws one countermissile at a time from their nearest
+  able ship within 60 hexes (PROBE_KILL_RANGE) with countermissiles left; it flies at CM_SPEED and
+  destroys the probe on 85% (PROBE_KILL_CHANCE). So pulsing a probe near the enemy usually costs it.
+
+- Ping answer (Build 61): the first enemy ship your ping reaches triggers one answer ping, at the
+  moment the wavefront reaches it (no reaction delay), from that ship or the first enemy ship whose
+  ping cooldown allows; skipped if an enemy ping is already spreading. If its answer finds nothing,
+  the enemy ship with probes nearest your ping's origin launches one toward that point (one such
+  probe at a time); it pulses within 60 hexes of the point (AI_PROBE_SEEK_PULSE) or after 120 s.
+
+- Satellites (Build 62): 1 per ship (SATS_PER_SHIP), dropped with zero velocity on the map (the
+  system's frame), noticed within 3 hexes (SAT_DETECT_RANGE), sensor 80 hexes, no power limit,
+  pulse every 60 s (SAT_PULSE_COOLDOWN_S). The enemy doesn't deploy satellites yet.
+- Ping answer delay (Build 62): 4 s (AI_PING_ANSWER_DELAY) from the wavefront reaching the enemy
+  ship to its answer ping.
+
+- Map satellites (Build 63): saved at the end of a battle in campaign.data["maps"]["open_space"]
+  ["satellites"] as side and position; all battles share one map frame (your side starts at x = 0),
+  so positions carry over even when the starting distance changes. Reset campaign clears them.
+  Enemy: flagship drops one at the first commit; with 2+ blind cycles it pulses a charged satellite
+  first, then falls back to probes, then pings.
+
 
 Movement and timing
 
@@ -681,11 +806,11 @@ Not started. Listed here so they can be scheduled against the rest of section 6.
 - A. Deployment zone, lead ships per control group, and the scenario reveal flag (request 2).
   Builds on the deployment screen (Build 44) and control groups. Needs the hidden-enemy decision
   below, since hidden enemies touch the sensor model (section 4 surprise item).
-- B. Full ping on any ship (request 5). Small once the contact model supports a revealed emitter.
+- B. Full ping on any ship (request 5). BUILT in Build 56 (not yet run in Godot). Small once the contact model supports a revealed emitter.
   Enemy reaction goes into fleet_commander.gd. Ship and probe pings share one code path.
-- C. Officer personalities and the surrender demand (requests 6 and 1). Personality data first, then
+- C. BUILT in Build 58 (not yet run in Godot). Officer personalities and the surrender demand (requests 6 and 1). Personality data first, then
   the demand. Surrender uses the existing Strike colors path and fleet_commander.gd.
-- D. Probes (request 3). Large: ballistic flight, laser data link with light lag, the link
+- D. BUILT in Build 59 (not yet run in Godot). Probes (request 3). Large: ballistic flight, laser data link with light lag, the link
   surviving ship movement, and the probe pulse. Depends on the hex-scale decision below.
 - E. Scouts (request 4). Probes plus crew, officers, XP and manual control. Depends on D and on
   the crew and campaign systems already in place.
@@ -745,11 +870,81 @@ Still to confirm:
 
 - Placement: pressing on a member of a selected group keeps the group and drags it, the formation
   keeps its shape, and the zone is framed by the camera. Built (patch 34, not yet run in Godot).
-- Planning: a move order for a whole formation or group (a destination, the formation arrives as
+- Planning: BUILT in Build 57 (not yet run in Godot). A move order for a whole formation or group (a destination, the formation arrives as
   one), like Total War's move command. Builds on the formation steering already in the game.
-- Rotate a formation by dragging with the other mouse button, so it can face a new heading as it moves.
-- Selecting one member of a formation selects the whole formation (not yet built; needs the
+- Rotate a formation by dragging with the other mouse button, so it can face a new heading as it moves. BUILT in Build 57 as right-drag: the arrival heading.
+- Selecting one member of a formation selects the whole formation. BUILT in Build 57 (Option-click for one ship). (Was: needs the
   formation membership lookup).
+
+## 6d. Requested 2026-12-04 (evening): characters, boarding, emergent play, set pieces (not scheduled)
+
+1. Characters assigned to ships. A pool of named characters the player assigns to ships (captains
+   first, then other posts). Rare characters are excellent but come with significant drawbacks,
+   for example insisting on bringing their own hand-picked officers and crew, who are not as good.
+   Builds on: the commanding officers and personalities from Build 58 (each ship's captain is
+   already a saved character with a personality), the wardroom, transfers and requisition.
+   Next steps: a character roster in the campaign save, an assignment screen, rarity tiers, and
+   "conditions" (drawbacks) such as an entourage that replaces some posts with fixed-grade officers.
+2. Boarding and capture. Send boarding parties to take an enemy ship, then commandeer it, for
+   example to scout covertly under its own colours. Doing so costs your side on the strategic
+   screen (a diplomatic penalty: using a captured ship under false colours is a bad act).
+   Builds on: struck ships (Build 32) and the surrender demand (Build 58), Marines in the crew
+   data (D2.224 already counts them). Rulebook to check: boarding and Marine rules. Depends on the
+   strategic layer (not started) for the diplomatic cost; the tactical part can come first.
+3. Emergent gameplay. Systems that interact to make situations nobody scripted: personalities
+   that clash, crews that remember earlier battles, captured ships turning up later, pings and
+   probes that start chains of reactions. Treat as a design principle for every new system: give
+   it state that persists and a way to affect other systems.
+4. Set-piece missions. Hand-built scenarios with their own maps, forces, objectives and events
+   (for example: escort a convoy, hold a jump point, rescue a crippled ship, a duel with a named
+   enemy captain). Needs a scenario file format (forces, deployment zones, hidden-enemy flag,
+   objectives, scripted triggers) and a mission picker. The deployment screen and zone (Builds 44,
+   54-55) are the starting point.
+5. Run silent (requested 2026-12-04 night). A mode that cuts a ship's emissions so passive sensors
+   pick it up much later than usual, with a real drawback. Candidate drawbacks (owner to choose; a
+   mix of two or three probably works best):
+   - Low drive: impellers throttled down to stay quiet (e.g. top thrust capped at a quarter), so a
+	 silent ship is slow and can't run or chase.
+   - No sidewalls: sidewall generators are loud, so a silent ship fights with them down until it
+     goes loud. Very risky if caught.
+   - Blind defences: active radar and lidar are off, so point defense and countermissiles start
+     late (a lock delay) and ECM is off.
+   - No active sensors: no pings and no missile fire control without lighting up; firing a salvo
+     ends silent running at once (launch flare).
+   - Time to go loud: bringing everything back up takes a cycle (like the alert levels), so the
+     silent ship is half-ready in the first exchange.
+   - Crew strain: silent running is tense work; stamina drains faster.
+   Suggested default: low drive + time to go loud + firing ends it. Simple to read, and it rewards
+   patience. Builds on: passive detection (PASSIVE_SHIP_RANGE), alert levels and stamina, the
+   wedge-down 1/10 detection rule (B5.145) for the range reduction, and scouts (6a item E).
+6. Special missile types (requested 2026-12-04 night). Missiles that do different jobs, chosen per
+   salvo (the old "Probe salvo" checkbox, hidden in Build 60, was the first of these and comes back
+   as one of the types). Examples from the owner:
+   - Extended range: more endurance or a third drive stage; fewer per magazine or slower to load.
+   - Stealth: poor range, but run extra silent and are hard to detect (later and closer detection,
+     so defences get less time).
+   - Interference (EM burst): detonate early, ahead of the enemy's salvo or among their
+	 countermissiles, and jam them, so some of their missiles fail (like ECM in a bubble).
+   - Intelligence probe: the old probe salvo (one landed probe = +1 intel).
+   Builds on: per-mount magazines, ballistic and powered flight, detection ranges for
+   missiles, ECM resolution in defense_resolver.gd. Needs: a missile type table (range, speed,
+   detection, payload), a per-mount or per-salvo load-out, and a type menu on the launch row.
+7. Satellites (requested 2026-12-04 night).
+   - System satellites: owned by a system's owner and placed near planets, moons, space stations
+	 and space lanes. Their passive range is like a probe's, and their active pulse shows the owner
+	 who goes where within range. Satellites can be hacked (taken over or fed false data). Their
+	 data travels at light speed until the player researches gravitic pulse tech (strategic layer),
+	 after which it is real time.
+   - Ship-deployable satellites: dropped during a mission, very difficult to detect. First version
+	 BUILT in Build 62 (Satellite button); they stay on the map between battles and the enemy uses them
+	 (Build 63). Still to do: hacking, system
+	 satellites in scenarios (needs set pieces, item 4), and gravitic pulse (needs research).
+8. Deployable minefields (requested 2026-12-04 night). Missile pods as a dedicated unit: laid
+   during a mission (or set up in a scenario), it identifies enemy ships and launches its missiles
+   when they come within range. Builds on: missile pods and salvo launching (the pod would be a
+   launcher with its own sensor and a fire rule), the satellite object for placement and hiding,
+   and friend-or-foe identification (new). Open question: can a minefield be spotted and swept, and
+   how hard is it to find before it fires?
 
 ## 6b. Future scenarios: officer casualties (noted 2026-12-04, not scheduled)
 
@@ -789,6 +984,109 @@ Headless tests
 
 - `godot --headless --path . -s res://scripts/tests/headless_tests.gd` → "N passed, 0 failed".
   If it fails to compile, the bug may be in the test file.
+
+Satellites that stay on the map (Build 63)
+
+- Drop a satellite, win (or end) the battle: the log says it stays on this map. Start a new battle:
+  the log says it is still in place and reports to your flagship, and the cyan square is where you
+  left it.
+- Enemy ships passing near it in the new battle are reported from turn 1.
+- The enemy drops a satellite where its flagship starts. When it pulses (orange ring), it can be
+  shot down by your nearest ship within 60 hexes; one that survives is back in the next battle.
+- Campaign > Reset campaign clears all saved satellites.
+
+Satellites and ping answer delay (Build 62)
+
+- Command row: Satellite (1) after Pulse. Press it ("Satellite: queued"), commit: a small cyan
+  square S1 stays where the ship was, with the faint 80-hex circle and the dashed laser link.
+  The ship moves on; S1 does not move.
+- Enemy ships passing within 80 hexes of S1 are reported ("Satellite S1 reports ...") and shown.
+- Select the ship that dropped it; Pulse reads "Pulse S1". Pulse: the PULSE dot travels out, S1
+  pings, its label reads "recharging 60 s" and counts down; Pulse is lit again after a minute.
+- An enemy ship within 60 hexes when S1 pulses fires a countermissile at it.
+- Ping the enemy: their orange answer ring starts about 4 s after your ring reaches them.
+
+Light-speed signals and ping answers (Build 61)
+
+- Launch a probe far out, then Pulse it: at the commit a white dot with a cyan halo leaves your
+  ship and travels to the probe, labelled "PULSE 12.3s" counting down; the probe pulses when the
+  dot arrives.
+- While a probe sees an enemy ship, small cyan dots stream down the dashed link to your ship.
+- Demand surrender: a gold DEMAND dot travels to the enemy flagship (only drawn if you can see it),
+  then a gold REPLY dot comes back; the answer is logged as it arrives.
+- Ping while the enemy is within 180 hexes: as soon as your ring reaches them, an orange "ENEMY
+  PING" ring starts from that enemy ship.
+- Pulse a probe far from your ships, near an enemy: the enemy pings back; its ping misses your
+  ships, so some time later an enemy probe pulses (orange ring) near where your probe was.
+
+Probe fixes (Build 60)
+
+- Launch a probe; when the next planning phase starts, Pulse P1 is lit without clicking anything.
+- Pulse a probe within 60 hexes of an enemy ship: the log says the enemy fires a countermissile at
+  it, an orange streak flies at the probe (once it is within 140 hexes of one of your ships), and
+  "Probe P1 destroyed" (or "misses", then another one) follows. The Pulse button goes away.
+- A probe that pulses from more than 60 hexes away survives.
+- An enemy probe that pulses near your ships draws a cyan countermissile from your nearest ship.
+- The Options row no longer shows the Probe salvo checkbox.
+
+Recon probes (Build 59)
+
+- Command row: Probe (2) and Pulse buttons after Ping. Press Probe: "Aim: right-click". Right-click
+  the map: a short cyan line shows the aim and the button reads "Probe: queued". Commit: a cyan
+  diamond P1 leaves the ship with a faint 80-hex circle and a dashed line back to the ship.
+- Start 200+ hexes apart with the enemy undetected. Send a probe toward them: once it gets within
+  80 hexes of an enemy ship, the log says "Probe P1 reports 1 new enemy ship (the data took N s)"
+  and the ship appears; it stays visible while the probe can see it.
+- Press Pulse ("Pulse P1: queued"), commit: the log gives the order's travel time, then a cyan ring
+  from the probe. Echoes come back late (ring time plus relay). The enemy goes to action stations
+  but does not learn where your ship is.
+- Stay hidden for two cycles: an enemy probe launches (not shown); a minute later its orange pulse
+  ring appears and the probe's diamond shows for 20 s.
+- The Options row checkbox now reads "Probe salvo" and still works as before.
+
+Commanding officers and the surrender demand (Build 58)
+
+- Headless tests: the count goes up (personality checks plus four older tests that now run). If one
+  of the older ones (command chain, light speed, deployment zone, ship mass) fails, it is an old bug
+  the tests never caught, not a new one.
+- First battle on this build: the log says who takes command of each ship ("Commander X takes
+  command (Cautious)"). Campaign > Wardroom shows the commanding officer line under each ship.
+  Next battle: same captains (saved).
+- With no enemy on sensors, Demand surrender is greyed out. Once one is detected, press it ("Demand:
+  queued"), commit: the log gives the light-speed delay; the button reads "Awaiting reply".
+- Early in a battle, the answer is a refusal with "needed 0". Cripple or destroy most of the enemy
+  and demand again: a non-zero chance, the commander's personality is named, and on acceptance
+  every enemy ship strikes and the battle ends in victory with prizes.
+- After the battle, the log names each enemy ship's commander and personality.
+
+Move orders and formation selection (Build 57)
+
+- Form two or three ships up (wedge). Click one member: all of them highlight as the selection.
+  Option-click one member: only that ship.
+- In planning, right-click (two-finger click) empty space: a green dashed line to a diamond, small
+  circles where each member will sit, and "MOVE N hx". Log: "Move order: ... N hexes".
+- Right-drag instead: a yellow arrow while dragging, then the diamond gets a heading arrow and the
+  stations turn to match. Drag the time slider: the ghosts head for the point.
+- Commit and run cycles: the formation travels, slows, stops on the point and turns to the arrow;
+  the log says "has reached its move point". No orbiting or overshoot loops.
+- Click the heading wheel, or queue a Turn: the move order disappears. Right-click one of your own
+  ships: "Move order cancelled".
+- A ship with no formation moves on its own the same way. Two loose ships selected keep their spacing.
+- Campaign > Wardroom: solid dark background, text easy to read.
+
+Active ping and wardroom (Build 56)
+
+- Ping button sits right of the alert menu. Select a ship, press Ping: it reads "Ping: queued" and the
+  log says the ship will ping. Press again to cancel. Commit: a cyan ring grows from the ship to the
+  faint 180-hex circle in about 18 s.
+- Start a battle at 200+ hexes with the enemy undetected. Ping: enemy ships within 180 hexes appear
+  once their echo is back (a ship 100 hexes out appears 20 s after the ping), stay for about 20 s,
+  then go back to undetected or lost. The log reports "ping is back: N enemy ships found".
+- After pinging, the button reads "Ping in N s" and is greyed for a minute.
+- Wait 3 cycles out of sensor range: the enemy pings; an orange ring and "Enemy ping from ..." appear
+  once its pulse reaches one of your ships, and that enemy ship shows for about 20 s.
+- Campaign > Wardroom: the officer table shows Post / Name / Grade / XP / Battles in readable columns
+  with the buttons on the right; no column of single letters. Nothing is cut off on the right.
 
 Ship card and fleet panel (Build 43)
 

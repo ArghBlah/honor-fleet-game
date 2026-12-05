@@ -22,6 +22,7 @@ const TimelineStripType = preload("res://scripts/ui/timeline_strip.gd")
 const FleetCommanderType = preload("res://scripts/combat/fleet_commander.gd")
 const FormationPlannerType = preload("res://scripts/combat/formation_planner.gd")
 const DefenseResolverType = preload("res://scripts/combat/defense_resolver.gd")
+const OfficerPersonalityType = preload("res://scripts/combat/officer_personality.gd")
 
 # ContactManager.Quality values, copied so the test does not depend on enum access through preload.
 const Q_UNDETECTED := 0
@@ -68,6 +69,11 @@ func _initialize() -> void:
 	_test_defense_resolver()
 	_test_exhausted_salvo_impact()
 	_test_ai_fire_mode_recheck()
+	_test_command_chain()
+	_test_light_and_ping()
+	_test_deployment_zone()
+	_test_ship_mass()
+	_test_officer_personality()
 	print("Headless tests: %d passed, %d failed." % [passes, failures])
 	quit(1 if failures > 0 else 0)
 
@@ -425,6 +431,10 @@ func _test_light_and_ping() -> void:
 	_check(is_equal_approx(LightSpeedType.lag_seconds(200.0), 20.0), "200 hexes takes light 20 seconds")
 	_check(LightSpeedType.ping_reaches(180.0), "a ping reaches 180 hexes")
 	_check(not LightSpeedType.ping_reaches(181.0), "a ping does not reach beyond 180 hexes")
+	_check(is_equal_approx(LightSpeedType.front_radius(5.0), 50.0), "a ping front is 50 hexes out after 5 seconds")
+	_check(is_equal_approx(LightSpeedType.front_radius(60.0), 180.0), "a ping front stops at its 180-hex reach")
+	_check(is_equal_approx(LightSpeedType.front_radius(-1.0), 0.0), "a ping front is never negative")
+	_check(is_equal_approx(LightSpeedType.echo_seconds(90.0), 18.0), "the echo from 90 hexes is home 18 seconds after the ping")
 
 
 func _test_deployment_zone() -> void:
@@ -438,6 +448,25 @@ func _test_deployment_zone() -> void:
 	_check(inside.is_equal_approx(Vector2(-115.0, 10.0)), "a point inside the zone is unchanged by clamping")
 	var far := DeploymentZoneType.clamp_to(Vector2(-200.0, 200.0), start, enemy)
 	_check(far.is_equal_approx(Vector2(-160.0, 60.0)), "a point outside the zone is pulled to its nearest corner")
+
+
+func _test_officer_personality() -> void:
+	var total := OfficerPersonalityType.total_weight()
+	_check(total == 100, "personality weights add up to 100")
+	_check(OfficerPersonalityType.pick(1) == "steady", "the lowest roll picks the first personality")
+	_check(OfficerPersonalityType.pick(total) == "glory", "the highest roll picks the last personality")
+	_check(OfficerPersonalityType.pick(31) == "honourable", "a roll just past Steady's share picks Honourable")
+	_check(OfficerPersonalityType.surrender_chance(100.0, 100.0, 2, 2, "compassionate", 0) == 0, "nobody surrenders at even odds")
+	_check(OfficerPersonalityType.surrender_chance(70.0, 100.0, 2, 2, "steady", 0) == 0, "a fleet at 70% of yours with every ship able refuses")
+	_check(OfficerPersonalityType.surrender_chance(20.0, 100.0, 2, 2, "steady", 0) == 50, "a fleet at 20% of yours: 50% for a steady commander")
+	_check(OfficerPersonalityType.surrender_chance(20.0, 100.0, 2, 2, "hardline", 0) == 25, "a hard-liner is 25 points harder to persuade")
+	_check(OfficerPersonalityType.surrender_chance(20.0, 100.0, 2, 2, "compassionate", 0) == 70, "a compassionate commander is 20 points easier")
+	_check(OfficerPersonalityType.surrender_chance(20.0, 100.0, 0, 2, "steady", 0) == 75, "a fleet whose ships are all crippled is 25 points more likely to accept")
+	_check(OfficerPersonalityType.surrender_chance(20.0, 100.0, 2, 2, "steady", 2) == 40, "each earlier refusal hardens the commander")
+	_check(OfficerPersonalityType.surrender_chance(20.0, 100.0, 2, 2, "compassionate", 2) == 70, "refusals don't harden a compassionate commander")
+	_check(OfficerPersonalityType.surrender_chance(20.0, 100.0, 2, 2, "steady", 0, "honourable") == 55, "an honourable officer's demand carries more weight")
+	_check(OfficerPersonalityType.surrender_chance(0.0, 100.0, 0, 2, "compassionate", 0) == 95, "the chance never goes over 95%")
+	_check(OfficerPersonalityType.surrender_chance(20.0, 0.0, 2, 2, "steady", 0) == 0, "a fleet with no strength left can't demand anything")
 
 
 func _test_ship_mass() -> void:

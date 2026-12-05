@@ -19,6 +19,10 @@ const ContactManagerType = preload("res://scripts/sensors/contact_manager.gd")
 const FleetCommanderType = preload("res://scripts/combat/fleet_commander.gd")
 const FormationPlannerType = preload("res://scripts/combat/formation_planner.gd")
 const DefenseResolverType = preload("res://scripts/combat/defense_resolver.gd")
+const LightSpeedType = preload("res://scripts/combat/light_speed.gd")
+const OfficerPersonalityType = preload("res://scripts/combat/officer_personality.gd")
+const CommandChainType = preload("res://scripts/combat/command_chain.gd")
+const ShipMassType = preload("res://scripts/combat/ship_mass.gd")
 
 var damage_rng := RandomNumberGenerator.new()
 
@@ -72,7 +76,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "53"
+const BUILD_LABEL := "63"
 const QUEUE_EPSILON := 0.001 # Floating-point tolerance for scheduled orders
 const WEDGE_ROLL_BASE := 12.0    # HOUSE: seconds to roll = this / roll rating (Chanson's 6 rolls in 2 s)
 const HELM_ROLL_TIME := {"POOR": 1.3, "AVG": 1.0, "VETERAN": 0.8, "ELITE": 0.65}  # HOUSE: wedge roll time by helm grade
@@ -85,6 +89,28 @@ const AI_WEDGE_MAX := 5           # ...in a wedge up to this many, a line abreas
 const AI_FORMATION_SPACING := 12.0
 const AI_ACTION_RANGE := 120.0   # HOUSE: enemy goes to action stations with a friendly ship this close
 const AI_REST_BELOW := 60.0      # HOUSE: with nothing on sensors, a tired enemy crew (stamina under this) stands down
+const AI_PING_AFTER_BLIND := 3   # HOUSE: the enemy pings after this many cycles with nothing on its sensors
+const PING_HOLD_S := 20.0        # HOUSE: a ping echo (or hearing a ping) holds that contact for two cycles
+const PING_COOLDOWN_S := 60.0    # HOUSE: a ship can ping once a minute (six cycles)
+const DEMAND_COOLDOWN_S := 30.0  # HOUSE: one demand to surrender every three cycles
+const PROBES_PER_SHIP := 2        # HOUSE: recon probes per ship (B5.142 recon drones; per-class counts to verify)
+const PROBE_LAUNCH_SPEED := 2.5   # HOUSE: hex/s added along the aim (a scout's top speed)
+const PROBE_SENSOR_RANGE := 80.0  # HOUSE: a probe's passive sensor (section 6a decision)
+const PROBE_DETECT_RANGE := 10.0  # HOUSE: a coasting probe is only noticed this close (B5.145 wedge-down 1/10)
+const PROBE_LIFE_S := 600.0       # HOUSE: ten minutes of power, then the probe goes dead
+const PROBE_SAMPLE_S := 0.5       # how often a probe sends a sensor report down its laser link
+const PROBE_REPORT_HOLD := 1.5    # each report holds the contacts this long after it arrives
+const AI_PROBE_AFTER_BLIND := 2   # HOUSE: the enemy launches a probe after two blind cycles in a row...
+const AI_PROBE_PULSE_AFTER_S := 60.0  # ...and pulses it a minute later if still blind
+const PROBE_KILL_RANGE := 60.0    # HOUSE: a ship fires a countermissile at a probe it has detected within this range
+const PROBE_KILL_CHANCE := 85     # HOUSE: % chance the countermissile destroys the probe (it can fire again on a miss)
+const AI_PROBE_SEEK_PULSE := 60.0 # HOUSE: an enemy probe sent toward a heard ping pulses within this many hexes of it...
+const AI_PROBE_SEEK_MAX_S := 120.0 # ...or after two minutes out, whichever comes first
+const AI_PING_ANSWER_DELAY := 4.0 # HOUSE: seconds an enemy crew takes to answer a ping it has heard
+const SATS_PER_SHIP := 1          # HOUSE: deployable recon satellites per ship
+const SAT_DETECT_RANGE := 3.0     # HOUSE: a satellite is built to hide: only noticed this close
+const SAT_PULSE_COOLDOWN_S := 60.0 # HOUSE: a satellite recharges for a minute between pulses
+const CLASS_MASS_PATH := "res://data/class_mass.tsv"
 const AI_START_EASE_CHANCE := 50 # HOUSE: % chance each enemy ship starts at ease when the sides begin out of sensor range
 const AI_ESCORT_STATION := 2.0   # HOUSE: an enemy escort holds this many hexes off its ward (PD needs 3)
 const AI_ESCORT_GAIN := 0.5      # how hard an escort steers back to its station
@@ -258,6 +284,25 @@ var last_log_label: Label
 var replay_section_panel: PanelContainer
 var cm_section_panel: PanelContainer
 var alert_option: OptionButton
+var ping_btn: Button
+var pings: Array = []           # ping wavefronts in flight (see _step_pings)
+var ping_holds := {"friendly": {}, "hostile": {}}   # side -> {ship id: game time a ping track ends}
+var ai_blind_cycles := 0        # enemy cycles in a row with nothing on its sensors
+var demand_btn: Button
+var demand_queued := false      # a demand to surrender goes out at the next commit
+var pending_demand := {}        # a demand on its way (see _step_demand)
+var last_demand_t := -1000.0
+var enemy_refusals := 0         # demands the enemy has refused this battle
+var class_masses := {}          # class id -> tons (data/class_mass.tsv), loaded on first use
+var probe_btn: Button
+var pulse_btn: Button
+var probes: Array = []          # recon probes in flight, both sides (see _step_probes)
+var next_probe_id := 1
+var probe_aiming := false       # the next right-click aims a probe from the selected ship
+var probe_killers: Array = []   # countermissiles in flight at probes (see _step_probe_killers)
+var light_signals: Array = []   # your laser messages in flight, drawn moving at light speed (see _draw_light_signals)
+var ai_ping_answers: Array = [] # [due time, enemy ship id, where the heard ping came from]
+var sat_btn: Button
 var thrust_slider: HSlider
 var throttle_label: Label
 var launch_spin: SpinBox
@@ -403,6 +448,12 @@ func _new_game() -> void:
 		if _is_hostile(s) and start_range > PASSIVE_SHIP_RANGE and randi_range(1, 100) <= AI_START_EASE_CHANCE:
 			s["alert"] = "ease"
 		s["stamina"] = 100.0
+		s["ping_queued"] = false
+		s["last_ping_t"] = -1000.0
+		s["probes_left"] = PROBES_PER_SHIP
+		s["probe_queued"] = false
+		s["sats_left"] = SATS_PER_SHIP
+		s["sat_queued"] = false
 	missiles = []
 	cms = []
 	queue = []
@@ -412,6 +463,19 @@ func _new_game() -> void:
 	flash = []
 	battle_end_pending = false
 	contact_manager.reset()
+	pings = []
+	ping_holds = {"friendly": {}, "hostile": {}}
+	ai_blind_cycles = 0
+	demand_queued = false
+	pending_demand = {}
+	last_demand_t = -1000.0
+	enemy_refusals = 0
+	probes = []
+	next_probe_id = 1
+	probe_aiming = false
+	probe_killers = []
+	light_signals = []
+	ai_ping_answers = []
 	trails = {}
 	for s in fleet:
 		trails[str(s["id"])] = []
@@ -467,6 +531,8 @@ func _new_game() -> void:
 	if impact_delay_spin != null:
 		impact_delay_spin.value = 20.0
 	_campaign_load_ships()
+	_assign_captains()
+	_load_map_satellites()
 	_log("[b]Planning.[/b] Range %d. Choose heading (click the wheel), thrust, and salvo, then commit 10 seconds." % _range())
 	for s in friendlies:
 		_log("\n[b]%s wardroom[/b]  [color=gray](adjusted cost %.0f points)[/color]\n%s\n    Traits: %s" % [s["name"], _adjusted_cost(s), _roster_text(s), _traits_text(s.get("traits", []))])
@@ -599,7 +665,10 @@ func _build_ui() -> void:
 	row.add_child(launch_spin)
 
 	probe_check = CheckBox.new()
-	probe_check.text = "Probe"
+	probe_check.text = "Probe salvo"
+	probe_check.tooltip_text = "Fire this salvo as intelligence probes at the target (one landed probe = +1 intel)."
+	# Hidden for now (owner request, Build 60): special missile types will come back as their own feature.
+	probe_check.visible = false
 	advanced_row.add_child(probe_check)
 
 	ballistic_check = CheckBox.new()
@@ -751,6 +820,30 @@ func _build_ui() -> void:
 	alert_option.item_selected.connect(_on_alert_selected)
 	row.add_child(alert_option)
 
+	ping_btn = Button.new()
+	ping_btn.text = "Ping"
+	ping_btn.tooltip_text = "Full active ping from the selected ship at the start of the next cycle (press again to cancel).\nThe pulse spreads at light speed (%d hexes/s) out to %d hexes. Each enemy ship it touches shows up once its echo gets back, and stays tracked for %d s.\nEvery enemy ship the pulse reaches learns where your pinging ship is and goes to action stations. One ping per ship every %d s." % [int(LightSpeedType.LIGHT_HEXES_PER_S), int(LightSpeedType.PING_RADIUS_HEXES), int(PING_HOLD_S), int(PING_COOLDOWN_S)]
+	ping_btn.pressed.connect(_on_ping_pressed)
+	row.add_child(ping_btn)
+
+	probe_btn = Button.new()
+	probe_btn.text = "Probe"
+	probe_btn.tooltip_text = "Launch a recon probe from the selected ship. Press, then right-click the map to aim it; it launches at the next commit.\nThe probe coasts with no drive (the enemy only notices it within %d hexes) and watches %d hexes around it. Its reports reach your ship by laser at light speed, so distant probe data arrives late.\n%d probes per ship; a probe runs for %d minutes." % [int(PROBE_DETECT_RANGE), int(PROBE_SENSOR_RANGE), PROBES_PER_SHIP, int(PROBE_LIFE_S / 60.0)]
+	probe_btn.pressed.connect(_on_probe_pressed)
+	row.add_child(probe_btn)
+
+	pulse_btn = Button.new()
+	pulse_btn.text = "Pulse"
+	pulse_btn.tooltip_text = "Order the selected ship's newest probe to send an active pulse at the next commit (press again to cancel).\nThe order reaches the probe at light speed. The pulse works like a ping from the probe's position, and the echoes are relayed back to your ship.\nThe enemy learns where the probe is, not where your ship is. Each probe can pulse once."
+	pulse_btn.pressed.connect(_on_pulse_pressed)
+	row.add_child(pulse_btn)
+
+	sat_btn = Button.new()
+	sat_btn.text = "Satellite"
+	sat_btn.tooltip_text = "Drop a recon satellite where the selected ship is at the next commit (press again to cancel).\nIt holds station, runs for the whole battle and is only noticed within %d hexes. It watches %d hexes and reports by laser at light speed.\nUse Pulse to make it ping (once a minute); each pulse gives its position away. %d per ship." % [int(SAT_DETECT_RANGE), int(PROBE_SENSOR_RANGE), SATS_PER_SHIP]
+	sat_btn.pressed.connect(_on_sat_pressed)
+	row.add_child(sat_btn)
+
 	formation_option = OptionButton.new()
 	for entry in FORMATION_TYPES:
 		formation_option.add_item(str(entry[1]))
@@ -801,6 +894,12 @@ func _build_ui() -> void:
 	strike_btn.tooltip_text = "Surrender the selected ship. It leaves the battle, and the enemy scores fewer points than for destroying it (D2.224). Press again within 3 seconds to confirm."
 	strike_btn.pressed.connect(_on_strike_pressed)
 	campaign_row.add_child(strike_btn)
+
+	demand_btn = Button.new()
+	demand_btn.text = "Demand surrender"
+	demand_btn.tooltip_text = "Hail the enemy at the next commit and demand that their whole fleet strike.\nThe message goes from your flagship to the enemy's senior officer at light speed, and the answer comes back the same way.\nThey weigh the state of both fleets, and their commander's personality shifts the odds. Nobody surrenders at even odds.\nNeeds at least one enemy ship on your sensors. One demand every %d s; each refusal makes the next one harder." % int(DEMAND_COOLDOWN_S)
+	demand_btn.pressed.connect(_on_demand_pressed)
+	campaign_row.add_child(demand_btn)
 
 	drydock_btn = Button.new()
 	drydock_btn.text = "Drydock"
@@ -1533,6 +1632,12 @@ const FORMATION_SPEED_MARGIN := 0.85 # the formation is held to this share of th
 const FORMATION_ACCEL_MARGIN := 0.8  # ...and to this share of the weakest ship's acceleration
 const FORMATION_SETTLE := 0.15       # below this desired speed (formation stopped, ship nearly there) it just faces the formation's way
 const FORMATION_MOVING := 0.5        # hex/s: above this the formation counts as under way when planning
+const MOVE_ARRIVE := 2.0             # HOUSE: hexes: inside this a move order counts as there, and the helm stops
+const MOVE_STOPPED := 0.3            # hex/s: ...and once this slow the order is complete
+const MOVE_DRAG_MIN := 14.0          # pixels of right-drag that set an arrival heading
+var move_pending := false            # a right-click move order is being dragged out
+var move_start_screen := Vector2.ZERO
+var move_end_screen := Vector2.ZERO
 
 
 func _formation_name(type: String) -> String:
@@ -1660,6 +1765,230 @@ func _live_anchors() -> Dictionary:
 	return out
 
 
+# ---------- move orders (HOUSE; PROJECT_NOTES section 6c) ----------
+# Right-click the map to send the selection there; right-drag to also set the heading it faces on
+# arrival. The order goes to each helm in the selection: a formation's anchor (the formation moves
+# as one and every member keeps station) or a ship that is not in a formation. Each tick the helm
+# steers with the same rules that keep formations from orbiting (approach no faster than it can stop
+# from, turn first when far off course), stops on arrival and turns to the arrival heading.
+# Any helm order (the heading wheel, or a queued Turn, Broadside, Coast or Thrust) replaces it.
+
+# Ids of the ship and every living member of its formation, the ship first.
+func _formation_keys(s: Dictionary) -> Array[String]:
+	var keys: Array[String] = []
+	if s.is_empty():
+		return keys
+	keys.append(str(s["id"]))
+	for mate in _formation_members(_formation_of(s), ship_index):
+		if not keys.has(str(mate["id"])):
+			keys.append(str(mate["id"]))
+	return keys
+
+
+# The helms a move order goes to: one per formation in the selection, plus each ship not in one.
+# Ships whose bridge is out (or whose formation's lead's bridge is out) can't take the order.
+func _move_helms() -> Array:
+	var keys: Array = []
+	if selected_ship in launch_group and launch_group.size() > 1:
+		keys = launch_group.duplicate()
+	else:
+		keys = [str(_active_friendly().get("id", ""))]
+	var out: Array = []
+	var seen := {}
+	for key in keys:
+		var s := _ship(str(key))
+		if s.is_empty() or not bool(s["alive"]) or _is_hostile(s):
+			continue
+		var fid := int(s.get("formation_id", 0))
+		var bridge := s
+		if formations.has(fid):
+			if seen.has(fid):
+				continue
+			seen[fid] = true
+			bridge = _formation_guide(s)
+			if bridge.is_empty():
+				bridge = s
+		var reason := _disabled_reason(bridge)
+		if reason != "":
+			_log("%s cannot take a move order: %s." % [bridge["name"], reason])
+			continue
+		out.append(formations[fid]["anchor"] if formations.has(fid) else s)
+	return out
+
+
+func _move_click(event: InputEventMouseButton) -> void:
+	if event.pressed:
+		if state != "plan" or event.position.y > size.y - PANEL_H or not bool(_active_friendly().get("alive", false)):
+			return
+		move_pending = true
+		move_start_screen = event.position
+		move_end_screen = event.position
+		return
+	if not move_pending:
+		return
+	move_pending = false
+	move_end_screen = event.position
+	var drag := move_end_screen - move_start_screen
+	var dragged := drag.length() >= MOVE_DRAG_MIN
+	if probe_aiming:
+		probe_aiming = false
+		_aim_probe(_screen_to_world(move_end_screen if dragged else move_start_screen))
+		_update_status()
+		queue_redraw()
+		return
+	# A plain right-click on one of your own ships cancels the selection's move orders.
+	if not dragged and _friendly_at(move_start_screen) != "":
+		_cancel_move_orders()
+	else:
+		_issue_move_order(_screen_to_world(move_start_screen), dragged, drag.angle())
+	_update_status()
+	queue_redraw()
+
+
+func _issue_move_order(dest: Vector2, has_facing: bool, facing: float) -> void:
+	var helms := _move_helms()
+	if helms.is_empty():
+		return
+	# Several helms keep their spacing: each goes to the destination plus its offset from the group's centre.
+	var centre := Vector2.ZERO
+	for h in helms:
+		centre += Vector2(h["pos"])
+	centre /= float(helms.size())
+	var names := PackedStringArray()
+	var farthest := 0.0
+	for h in helms:
+		var spot: Vector2 = dest + (Vector2(h["pos"]) - centre)
+		h["dest"] = spot
+		h["dest_has_facing"] = has_facing
+		h["dest_facing"] = facing
+		h["coast"] = false
+		h.erase("move_arrived")
+		names.append(str(h["name"]))
+		farthest = maxf(farthest, Vector2(h["pos"]).distance_to(spot))
+	var heading_text := ", then face %d deg" % int(round(rad_to_deg(wrapf(facing, 0.0, TAU)))) if has_facing else ""
+	_log("[color=#8fffa0]Move order: %s to the marked point, %d hexes%s. Any helm order replaces it.[/color]" % [", ".join(names), roundi(farthest), heading_text])
+
+
+func _cancel_move_orders() -> void:
+	var cancelled := PackedStringArray()
+	for h in _move_helms():
+		if h.has("dest"):
+			h.erase("dest")
+			h["plan_thrust"] = 0.0
+			cancelled.append(str(h["name"]))
+	if cancelled.is_empty():
+		_log("No move order to cancel (right-click empty space to give one).")
+	else:
+		_log("Move order cancelled: %s (throttle to zero)." % ", ".join(cancelled))
+
+
+# Steers every helm that has a move order (live ships and anchors, or the prediction's copies).
+func _steer_destinations(lookup: Dictionary, live: bool, anchors: Dictionary) -> void:
+	for fid in anchors:
+		var anchor: Dictionary = anchors[fid]
+		if anchor.has("dest"):
+			_steer_to_destination(anchor, live)
+	for sid in lookup:
+		var s: Dictionary = lookup[sid]
+		if not s.has("dest") or not bool(s.get("alive", true)):
+			continue
+		if formations.has(int(s.get("formation_id", 0))):
+			continue
+		if live and _disabled_reason(s) != "":
+			continue
+		_steer_to_destination(s, live)
+
+
+func _steer_to_destination(h: Dictionary, live: bool) -> void:
+	var to_dest: Vector2 = Vector2(h["dest"]) - Vector2(h["pos"])
+	var d := to_dest.length()
+	var speed := Vector2(h["vel"]).length()
+	var top := maxf(0.001, float(h["max_speed"]))
+	h["coast"] = false
+	if d < MOVE_ARRIVE:
+		# There: cut the throttle, turn to the arrival heading, and finish once stopped.
+		h["plan_thrust"] = 0.0
+		if bool(h.get("dest_has_facing", false)):
+			h["plan_facing"] = float(h["dest_facing"])
+		if speed < MOVE_STOPPED:
+			h.erase("dest")
+			if live:
+				_log("[color=#8fffa0]%s has reached its move point.[/color]" % h.get("name", "ship"))
+		return
+	var accel := maxf(0.001, float(h["max_accel"]) * _remaining_impeller_fraction(h))
+	var closing := minf(top, sqrt(2.0 * accel * d) * FORMATION_BRAKE_MARGIN)
+	var heading := to_dest.angle()
+	h["plan_facing"] = heading
+	var off_course := absf(wrapf(heading - float(h["facing"]), -PI, PI))
+	if off_course > deg_to_rad(FORMATION_TURN_FIRST):
+		# Far off course: turn first, keeping only the share of the speed that already points the right way.
+		h["plan_thrust"] = clampf(speed * maxf(0.0, cos(off_course)) / top, 0.0, 1.0)
+	else:
+		h["plan_thrust"] = clampf(closing / top, 0.0, 1.0)
+
+
+# Your helms with a move order, as [helm, formation id or 0].
+func _friendly_move_orders() -> Array:
+	var out: Array = []
+	for fid in formations:
+		var anchor: Dictionary = formations[fid]["anchor"]
+		var lead := _ship(str(formations[fid].get("lead_id", "")))
+		if anchor.has("dest") and not lead.is_empty() and not _is_hostile(lead):
+			out.append([anchor, fid])
+	for s in friendlies:
+		if bool(s["alive"]) and s.has("dest") and not formations.has(int(s.get("formation_id", 0))):
+			out.append([s, 0])
+	return out
+
+
+func _draw_move_marker(at: Vector2, heading: float, show_heading: bool, col: Color) -> void:
+	var r := 7.0
+	draw_polyline(PackedVector2Array([at + Vector2(r, 0), at + Vector2(0, r), at + Vector2(-r, 0), at + Vector2(0, -r), at + Vector2(r, 0)]), col, 2.0)
+	if show_heading:
+		var tip := at + Vector2.from_angle(heading) * 26.0
+		draw_line(at, tip, col, 2.0)
+		draw_line(tip, tip + Vector2.from_angle(heading + 2.6) * 8.0, col, 2.0)
+		draw_line(tip, tip + Vector2.from_angle(heading - 2.6) * 8.0, col, 2.0)
+
+
+func _draw_move_orders(mid_world: Vector2, mid_screen: Vector2, px: float, font: Font) -> void:
+	if replay_mode:
+		return
+	# Queued probe launches: a short cyan line along the aim.
+	for s in friendlies:
+		if bool(s.get("probe_queued", false)) and bool(s["alive"]):
+			var from_s: Vector2 = mid_screen + (Vector2(s["pos"]) - mid_world) * px
+			draw_dashed_line(from_s, from_s + Vector2.from_angle(float(s.get("probe_aim", 0.0))) * 60.0, Color(0.4, 0.95, 1.0, 0.8), 1.5, 5.0)
+	if probe_aiming and move_pending:
+		var ship_s: Vector2 = mid_screen + (Vector2(_active_friendly()["pos"]) - mid_world) * px
+		draw_dashed_line(ship_s, move_end_screen, Color(0.4, 0.95, 1.0, 0.9), 1.5, 5.0)
+		return
+	var col := Color(0.55, 1.0, 0.62)
+	for entry in _friendly_move_orders():
+		var h: Dictionary = entry[0]
+		var fid := int(entry[1])
+		var dest := Vector2(h["dest"])
+		var from: Vector2 = mid_screen + (Vector2(h["pos"]) - mid_world) * px
+		var to: Vector2 = mid_screen + (dest - mid_world) * px
+		var has_facing := bool(h.get("dest_has_facing", false))
+		var heading := float(h["dest_facing"]) if has_facing else (dest - Vector2(h["pos"])).angle()
+		draw_dashed_line(from, to, Color(col, 0.6), 1.5, 8.0)
+		_draw_move_marker(to, heading, has_facing, col)
+		# Where each member will sit when the formation gets there.
+		if fid != 0:
+			for offset in formations[fid].get("offsets", []):
+				var station: Vector2 = mid_screen + (dest + (offset as Vector2).rotated(heading) - mid_world) * px
+				draw_arc(station, 5.0, 0.0, TAU, 16, Color(col, 0.55), 1.5)
+		draw_string(font, to + Vector2(10, -8), "MOVE %d hx" % roundi(Vector2(h["pos"]).distance_to(dest)), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(col, 0.85))
+	# The order being dragged out right now.
+	if move_pending:
+		var drag := move_end_screen - move_start_screen
+		var dragged := drag.length() >= MOVE_DRAG_MIN
+		_draw_move_marker(move_start_screen, drag.angle(), dragged, Color(1.0, 1.0, 0.6))
+		if dragged:
+			draw_dashed_line(move_start_screen, move_end_screen, Color(1.0, 1.0, 0.6, 0.6), 1.0, 5.0)
+
+
 # How far each member is from its station, for the map ring and the cycle report.
 func _formation_gap(s: Dictionary) -> float:
 	var station = _formation_station(s)
@@ -1755,6 +2084,11 @@ func _plan_formation(fid: int, ships: Array, keep_course: bool) -> void:
 		anchor["plan_facing"] = float(old_anchor.get("plan_facing", anchor["plan_facing"]))
 		anchor["plan_thrust"] = float(old_anchor.get("plan_thrust", anchor["plan_thrust"]))
 		anchor["coast"] = bool(old_anchor.get("coast", false))
+		# A move order carries over too (a ship lost or the formation re-planned on the way).
+		if old_anchor.has("dest"):
+			anchor["dest"] = Vector2(old_anchor["dest"])
+			anchor["dest_has_facing"] = bool(old_anchor.get("dest_has_facing", false))
+			anchor["dest_facing"] = float(old_anchor.get("dest_facing", 0.0))
 	form["anchor"] = anchor
 	for s in ships:
 		s["formation_settled"] = false
@@ -1776,6 +2110,8 @@ func _form_up(ships: Array, type: String, spacing: float, quiet: bool = false) -
 			old_anchor = shared.get("anchor", {})
 	for s in members:
 		_leave_formation(s)
+		# Joining (or leaving) a formation ends a ship's own move order: the formation moves as one.
+		s.erase("dest")
 	if type == "none" or members.size() < 2:
 		return
 	members.sort_custom(func(a, b) -> bool: return int(a["slot"]) < int(b["slot"]))
@@ -2140,7 +2476,7 @@ func _on_time_changed(_v: float) -> void:
 	queue_redraw()
 
 
-func _try_select_ship(mouse: Vector2, toggle_group: bool = false) -> bool:
+func _try_select_ship(mouse: Vector2, toggle_group: bool = false, just_one: bool = false) -> bool:
 	if mouse.y > size.y - PANEL_H:
 		return false
 	# Nearest ship inside the click radius wins, so overlapping icons resolve to the one under the cursor.
@@ -2178,7 +2514,11 @@ func _try_select_ship(mouse: Vector2, toggle_group: bool = false) -> bool:
 	selected_ship = key
 	selection_focus = "ship"
 	if friendly:
-		launch_group = [key]
+		# Clicking one member of a formation selects the whole formation; Option-click picks just that ship.
+		if just_one:
+			launch_group = [key]
+		else:
+			launch_group = _formation_keys(ship)
 		thrust_slider.set_value_no_signal(clampf(float(_helm_ship()["plan_thrust"]) * float(_helm_ship()["max_speed"]) / maxf(0.001, _group_slowest()) * 100.0, 0.0, 100.0))
 		launch_spin.max_value = maxi(1, int(ship["total_launchers"]) - int(ship["launchers_lost"]))
 		launch_spin.value = minf(float(launch_spin.value), float(launch_spin.max_value))
@@ -2415,6 +2755,10 @@ func _on_commit() -> void:
 	cycle_event_log.begin(turn, game_time, _battle_snapshot(), CYCLE_SECONDS)
 	_record_event("orders_committed", {"queued_orders": queue.size()})
 	_ai_plan_all()
+	_fire_queued_pings()
+	_send_queued_demand()
+	_ai_consider_satellite()
+	_fire_queued_probes()
 	_command_checks()
 	_escort_checks()
 	_update_status()
@@ -2429,6 +2773,11 @@ func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion:
 		if drag_key != "" and (event.button_mask & MOUSE_BUTTON_MASK_LEFT) != 0:
 			_drag_placed_ships(_screen_to_world(event.position))
+			accept_event()
+			return
+		if move_pending and (event.button_mask & MOUSE_BUTTON_MASK_RIGHT) != 0:
+			move_end_screen = event.position
+			queue_redraw()
 			accept_event()
 			return
 		if box_pending and (event.button_mask & MOUSE_BUTTON_MASK_LEFT) != 0:
@@ -2470,6 +2819,11 @@ func _gui_input(event: InputEvent) -> void:
 			replay_dragging = event.pressed
 			accept_event()
 		return
+	# Right button (two-finger click on a trackpad): move order.
+	if event.button_index == MOUSE_BUTTON_RIGHT:
+		_move_click(event as InputEventMouseButton)
+		accept_event()
+		return
 	if not event.pressed and event.button_index == MOUSE_BUTTON_LEFT and drag_key != "":
 		drag_key = ""
 		accept_event()
@@ -2494,13 +2848,13 @@ func _gui_input(event: InputEvent) -> void:
 			drag_last = _screen_to_world(event.position)
 			accept_event()
 			return
-	if state == "place" and _try_select_ship(event.position, group_modifier):
+	if state == "place" and _try_select_ship(event.position, group_modifier, bool(event.alt_pressed)):
 		if not _is_hostile(_ship(selected_ship)):
 			drag_key = selected_ship
 			drag_last = _screen_to_world(event.position)
 		accept_event()
 		return
-	if _try_select_ship(event.position, group_modifier):
+	if _try_select_ship(event.position, group_modifier, bool(event.alt_pressed)):
 		accept_event()
 		return
 	if _try_select_missile(event.position):
@@ -2734,6 +3088,8 @@ func _wheel_click(mouse: Vector2) -> bool:
 	var ships := _move_group()
 	for ship in ships:
 		ship["plan_facing"] = deg_to_rad(float(deg))
+		# Steering by hand cancels a move order.
+		ship.erase("dest")
 	if not _formation_of(helm).is_empty():
 		_log("Formation heading planned: %d deg (guide %s)." % [deg, helm["name"]])
 	elif ships.size() > 1:
@@ -2917,6 +3273,11 @@ func _apply_maneuver(ship: Dictionary, q: Dictionary, live: bool) -> void:
 		elif not live and q.has("_preview_anchor"):
 			helm = q["_preview_anchor"]
 			to_anchor = true
+		# A helm order takes over from a move order when it runs.
+		if helm.has("dest"):
+			helm.erase("dest")
+			if live:
+				_log("%s: move order replaced by order #%d." % [helm.get("name", "ship"), int(q.get("order_id", 0))])
 	# Turning and thrust need a working bridge (C6.441). Cutting the drive and the wedge do not.
 	if live and kind in ["turn", "turn_back", "broadside", "thrust"]:
 		var reason := _disabled_reason(bridge_ship)
@@ -3282,6 +3643,14 @@ func _box_select(additive: bool) -> void:
 			launch_group = []
 		_log("Box selection found no friendly ships.")
 		return
+	# A box that catches one member of a formation takes the whole formation (hold Option for just the box).
+	if not Input.is_key_pressed(KEY_ALT):
+		var grown: Array[String] = []
+		for key in found:
+			for mate in _formation_keys(_ship(key)):
+				if not grown.has(mate):
+					grown.append(mate)
+		found = grown
 	var merged: Array[String] = []
 	if additive:
 		for key in launch_group:
@@ -3384,6 +3753,914 @@ func _process(delta: float) -> void:
 	queue_redraw()
 
 
+# ---------- commanding officers and the demand to surrender (HOUSE; PROJECT_NOTES 6a, requests 1 and 6) ----------
+# Every ship has a commanding officer with a personality (OfficerPersonality). Yours are kept in the
+# campaign save with the rest of the wardroom; the enemy's are rolled each battle and stay hidden
+# until they answer a demand or the battle ends.
+
+# Tons for a ship's class, from data/class_mass.tsv (0 when the class or the file is missing).
+func _ship_tons(s: Dictionary) -> int:
+	if class_masses.is_empty() and FileAccess.file_exists(CLASS_MASS_PATH):
+		var f := FileAccess.open(CLASS_MASS_PATH, FileAccess.READ)
+		if f != null:
+			class_masses = ShipMassType.parse(f.get_as_text())
+	if class_masses.is_empty():
+		class_masses = {"": 0}   # remember that there is no table, so the file isn't read again
+	return int(class_masses.get(str(s["data"].get("class_id", "")), 0))
+
+
+# Command order for one side: the ship listed first (the flagship) then heaviest to lightest.
+func _command_order(side_ships: Array) -> Array[String]:
+	var rows: Array = []
+	for s in side_ships:
+		rows.append({"id": str(s["id"]), "tons": _ship_tons(s)})
+	var flag := str(side_ships[0]["id"]) if not side_ships.is_empty() else ""
+	return CommandChainType.order(rows, flag)
+
+
+# The ship whose commanding officer speaks for the side: the first ship still in the fight in command order.
+func _side_decider(side_ships: Array) -> Dictionary:
+	var alive := {}
+	for s in side_ships:
+		alive[str(s["id"])] = bool(s["alive"])
+	return _ship(CommandChainType.decider_ship(_command_order(side_ships), alive))
+
+
+# HOUSE rank by command: the flagship of three or more ships flies a commodore's pennant; otherwise
+# ships of 150,000 tons and up have a captain, smaller ones a commander (captain when the tonnage is unknown).
+func _captain_rank(s: Dictionary, side_ships: Array) -> String:
+	if side_ships.size() >= 3 and not side_ships.is_empty() and str(side_ships[0]["id"]) == str(s["id"]):
+		return "Commodore"
+	var tons := _ship_tons(s)
+	if tons > 0 and tons < 150000:
+		return "Commander"
+	return "Captain"
+
+
+func _assign_captains() -> void:
+	for s in friendlies:
+		var record: Dictionary = campaign.ship(_campaign_key(s))
+		var cap: Dictionary = record.get("captain", {})
+		if cap.is_empty():
+			cap = {"name": CampaignStateType.random_name(), "personality": OfficerPersonalityType.pick(randi_range(1, OfficerPersonalityType.total_weight())), "battles": 0}
+			record["captain"] = cap
+			_log("%s: %s %s takes command (%s)." % [s["name"], _captain_rank(s, friendlies), cap["name"], OfficerPersonalityType.display_name(str(cap["personality"]))])
+		s["captain"] = cap
+	campaign.save()
+	for s in hostiles:
+		s["captain"] = {"name": CampaignStateType.random_name(), "personality": OfficerPersonalityType.pick(randi_range(1, OfficerPersonalityType.total_weight())), "known": false}
+
+
+# Fighting strength: cost x remaining health; a crippled ship counts for a quarter.
+func _side_strength(side_ships: Array) -> float:
+	var total := 0.0
+	for s in side_ships:
+		if not bool(s["alive"]):
+			continue
+		var worth := _adjusted_cost(s) * _health_fraction(s)
+		if _disabled_reason(s) != "":
+			worth *= 0.25
+		total += worth
+	return total
+
+
+func _enemy_on_sensors() -> bool:
+	for e in hostiles:
+		if bool(e["alive"]) and contact_manager.is_currently_detected("friendly", str(e["id"])):
+			return true
+	return false
+
+
+func _demand_wait() -> int:
+	return int(ceil(maxf(0.0, DEMAND_COOLDOWN_S - (game_time - last_demand_t))))
+
+
+func _on_demand_pressed() -> void:
+	if state != "plan" or replay_mode or not pending_demand.is_empty():
+		return
+	if demand_queued:
+		demand_queued = false
+		_log("Demand to surrender cancelled.")
+	elif _demand_wait() > 0:
+		_log("You demanded surrender recently. You can try again in %d s." % _demand_wait())
+	elif not _enemy_on_sensors():
+		_log("No enemy ship is on your sensors, so there is nobody to hail.")
+	else:
+		demand_queued = true
+		_log("[color=#ffd27a]At the commit, your flagship will hail the enemy and demand their fleet's surrender.[/color]")
+	_update_status()
+
+
+func _send_queued_demand() -> void:
+	if not demand_queued:
+		return
+	demand_queued = false
+	var sender := _side_decider(friendlies)
+	var decider := _side_decider(hostiles)
+	if sender.is_empty() or decider.is_empty():
+		return
+	var lag := LightSpeedType.lag_seconds(Vector2(sender["pos"]).distance_to(Vector2(decider["pos"])))
+	last_demand_t = game_time
+	pending_demand = {"sender_id": str(sender["id"]), "deliver_t": game_time + lag, "reply_t": -1.0, "decided": false}
+	_add_light_signal(Vector2(sender["pos"]), str(decider["id"]), "", lag, Color(1.0, 0.82, 0.48), "DEMAND")
+	var cap: Dictionary = sender.get("captain", {})
+	_log("[color=#ffd27a]%s %s of %s demands the enemy's surrender. The message reaches them in %.1f s; their answer takes as long to come back.[/color]" % [_captain_rank(sender, friendlies), cap.get("name", "the captain"), sender["name"], lag])
+	_record_event("demand_surrender", {"ship_id": str(sender["id"])})
+
+
+# Delivers a demand when the light gets there, decides it on the state of the battle at that moment,
+# and acts on the answer when it reaches you.
+func _step_demand() -> void:
+	if pending_demand.is_empty():
+		return
+	if not bool(pending_demand["decided"]):
+		if game_time < float(pending_demand["deliver_t"]):
+			return
+		var decider := _side_decider(hostiles)
+		if decider.is_empty():
+			pending_demand = {}
+			return
+		var cap: Dictionary = decider.get("captain", {})
+		var personality := str(cap.get("personality", "steady"))
+		var sender := _ship(str(pending_demand["sender_id"]))
+		var demander := str(sender.get("captain", {}).get("personality", ""))
+		var able := 0
+		var total := 0
+		for e in hostiles:
+			if bool(e["alive"]):
+				total += 1
+				if _disabled_reason(e) == "":
+					able += 1
+		var chance := OfficerPersonalityType.surrender_chance(_side_strength(hostiles), _side_strength(friendlies), able, total, personality, enemy_refusals, demander)
+		var roll := randi_range(1, 100)
+		pending_demand["decided"] = true
+		pending_demand["accepted"] = roll <= chance
+		pending_demand["chance"] = chance
+		pending_demand["roll"] = roll
+		pending_demand["decider_id"] = str(decider["id"])
+		var back_from := Vector2(sender["pos"]) if not sender.is_empty() else Vector2(decider["pos"])
+		pending_demand["reply_t"] = game_time + LightSpeedType.lag_seconds(Vector2(decider["pos"]).distance_to(back_from))
+		_add_light_signal(Vector2(decider["pos"]), str(sender.get("id", "")), "", float(pending_demand["reply_t"]) - game_time, Color(1.0, 0.82, 0.48), "REPLY")
+		light_signals[light_signals.size() - 1]["src"] = str(decider["id"])
+		return
+	if game_time < float(pending_demand["reply_t"]):
+		return
+	var answer := pending_demand
+	pending_demand = {}
+	var decider_ship := _ship(str(answer["decider_id"]))
+	var dcap: Dictionary = decider_ship.get("captain", {})
+	var personality_id := str(dcap.get("personality", "steady"))
+	dcap["known"] = true
+	var who := "%s %s of %s" % [_captain_rank(decider_ship, hostiles), dcap.get("name", "the enemy commander"), decider_ship.get("name", "the enemy flagship")]
+	var odds := "(%s; needed %d or less on d100, rolled %d)" % [OfficerPersonalityType.display_name(personality_id), int(answer["chance"]), int(answer["roll"])]
+	if bool(answer["accepted"]):
+		_log("[color=#80ff99]%s answers: %s %s[/color]" % [who, OfficerPersonalityType.field(personality_id, "accept"), odds])
+		for e in hostiles:
+			if bool(e["alive"]):
+				_strike_colors(e, "fleet surrender to your demand")
+	else:
+		enemy_refusals += 1
+		_log("[color=#ffaa55]%s answers: %s %s[/color]" % [who, OfficerPersonalityType.field(personality_id, "refuse"), odds])
+		if int(answer["chance"]) == 0:
+			_log("[color=gray]They still think they can win. Weaken their fleet before you ask again.[/color]")
+	_update_status()
+
+
+# ---------- light-speed signals on the map (owner request) ----------
+# Your laser messages (pulse orders, the surrender demand and its answer, probe reports) are drawn as
+# a bright pulse travelling from sender to receiver at light speed, so the lag can be seen. Each one
+# leaves from where the sender was when it went out and heads for where the receiver is now.
+
+# dest_ship_id or dest_probe_id names the receiver (pass "" for the other). lag: seconds in flight.
+func _add_light_signal(origin: Vector2, dest_ship_id: String, dest_probe_id: String, lag: float, col: Color, label: String) -> void:
+	light_signals.append({"origin": origin, "ship": dest_ship_id, "probe": dest_probe_id, "t0": game_time, "t1": game_time + maxf(0.05, lag), "color": col, "label": label})
+
+
+func _signal_dest(sig: Dictionary) -> Vector2:
+	if str(sig["probe"]) != "":
+		var pr := _probe_by_id(str(sig["probe"]))
+		return Vector2(pr["pos"]) if not pr.is_empty() else Vector2(sig["origin"])
+	var s := _ship(str(sig["ship"]))
+	return Vector2(s["pos"]) if not s.is_empty() else Vector2(sig["origin"])
+
+
+func _draw_signal_dot(from_w: Vector2, to_w: Vector2, frac: float, col: Color, label: String, mid_world: Vector2, mid_screen: Vector2, px: float, font: Font) -> void:
+	var a: Vector2 = mid_screen + (from_w - mid_world) * px
+	var b: Vector2 = mid_screen + (to_w - mid_world) * px
+	var at := a.lerp(b, clampf(frac, 0.0, 1.0))
+	# Faint line for the whole path, bright for the part already covered, and the pulse itself.
+	draw_line(a, b, Color(col, 0.12), 1.0)
+	draw_line(a, at, Color(col, 0.45), 1.5)
+	draw_circle(at, 4.0, Color(col, 0.35))
+	draw_circle(at, 2.2, Color(1, 1, 1, 0.95))
+	if label != "":
+		draw_string(font, at + Vector2(6, -6), label, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(col, 0.9))
+
+
+func _draw_light_signals(mid_world: Vector2, mid_screen: Vector2, px: float, font: Font) -> void:
+	if replay_mode:
+		return
+	var live: Array = []
+	for sig in light_signals:
+		if game_time > float(sig["t1"]):
+			continue
+		live.append(sig)
+		# A message to an enemy ship you can't see doesn't give away where that ship is.
+		var dest_ship := _ship(str(sig["ship"]) if not sig.has("src") else str(sig["src"]))
+		if not dest_ship.is_empty() and _is_hostile(dest_ship) and not contact_manager.is_currently_detected("friendly", str(dest_ship["id"])):
+			continue
+		var frac := (game_time - float(sig["t0"])) / maxf(0.01, float(sig["t1"]) - float(sig["t0"]))
+		var label := "%s %.1fs" % [sig["label"], maxf(0.0, float(sig["t1"]) - game_time)]
+		_draw_signal_dot(Vector2(sig["origin"]), _signal_dest(sig), frac, sig["color"], label, mid_world, mid_screen, px, font)
+	light_signals = live
+	# Probe reports on their way down the laser link (no labels: there are a lot of them).
+	for pr in probes:
+		if str(pr["side"]) != "friendly":
+			continue
+		var receiver := _probe_receiver(pr)
+		if receiver.is_empty():
+			continue
+		for rep in pr["reports"]:
+			if (rep as Array).size() < 4:
+				continue
+			var lag := float(rep[2])
+			var frac := 1.0 - (float(rep[0]) - game_time) / maxf(0.01, lag)
+			_draw_signal_dot(Vector2(rep[3]), Vector2(receiver["pos"]), frac, Color(0.4, 0.95, 1.0, 0.7), "", mid_world, mid_screen, px, font)
+
+
+# ---------- satellites that stay on the map (HOUSE, owner request) ----------
+# Satellites still in place when a battle ends stay on that battle map and are there, where they
+# were left, the next time it is fought over: yours and the enemy's. They are kept in the campaign
+# save. There is one battle map for now (MAP_ID); named maps will come with set-piece missions.
+# Positions keep: every battle uses the same frame (your side starts at x = 0).
+const MAP_ID := "open_space"
+
+
+func _map_record() -> Dictionary:
+	if not campaign.data.has("maps"):
+		campaign.data["maps"] = {}
+	var maps: Dictionary = campaign.data["maps"]
+	if not maps.has(MAP_ID):
+		maps[MAP_ID] = {"satellites": []}
+	return maps[MAP_ID]
+
+
+# Called when the battle ends (before the campaign is saved).
+func _save_map_satellites() -> void:
+	var kept: Array = []
+	for pr in probes:
+		if str(pr.get("kind", "probe")) == "sat":
+			kept.append({"side": str(pr["side"]), "x": float(Vector2(pr["pos"]).x), "y": float(Vector2(pr["pos"]).y), "laid_by": str(pr.get("parent_name", ""))})
+	_map_record()["satellites"] = kept
+	var ours := kept.filter(func(k) -> bool: return str(k["side"]) == "friendly").size()
+	if ours > 0:
+		_log("[color=cyan]%d of your satellite%s stay%s on this map for the next battle here.[/color]" % [ours, "" if ours == 1 else "s", "s" if ours == 1 else ""])
+
+
+# Called at battle start: puts back the satellites left on this map. Yours report to your flagship;
+# the enemy's are hidden like any satellite.
+func _load_map_satellites() -> void:
+	var saved: Array = _map_record().get("satellites", [])
+	var ours := 0
+	for k in saved:
+		var side := str(k.get("side", "friendly"))
+		var owner_ship: Dictionary = _flagship() if side == "friendly" else (_side_decider(hostiles) if not hostiles.is_empty() else {})
+		if owner_ship.is_empty():
+			continue
+		probes.append({"id": "S%d" % next_probe_id, "kind": "sat", "side": side, "parent_id": str(owner_ship["id"]), "parent_name": str(owner_ship["name"]),
+			"pos": Vector2(float(k.get("x", 0.0)), float(k.get("y", 0.0))), "vel": Vector2.ZERO,
+			"t0": game_time, "sample_acc": 0.0, "reports": [], "known": {}, "pulse_used": false, "pulse_queued": false,
+			"pulse_at": -1.0, "revealed_until": -1.0, "spotted": false, "next_pulse_t": -1.0, "inherited": true})
+		next_probe_id += 1
+		if side == "friendly":
+			ours += 1
+	if ours > 0:
+		_log("[color=cyan]%d satellite%s left on this map in an earlier battle %s still in place and now report%s to %s.[/color]" % [ours, "" if ours == 1 else "s", "is" if ours == 1 else "are", "s" if ours == 1 else "", _flagship()["name"]])
+
+
+# HOUSE: the enemy flagship drops a satellite at the first commit of a battle, where it starts.
+func _ai_consider_satellite() -> void:
+	if turn > 1:
+		return
+	for s in hostiles:
+		if bool(s["alive"]) and int(s.get("sats_left", 0)) > 0:
+			s["sat_queued"] = true
+			return
+
+
+# ---------- recon probes (HOUSE; PROJECT_NOTES section 6a item D, request 3) ----------
+# A probe is launched from a ship at T+0 of a cycle along an aim the player picks with a right-click.
+# It coasts with no drive (ballistic), so the other side only notices it within PROBE_DETECT_RANGE.
+# Every PROBE_SAMPLE_S it sends what its passive sensor sees (PROBE_SENSOR_RANGE) down a laser link
+# to its ship, or to the side's senior surviving ship if its own is gone. The report arrives after
+# the light lag for the current distance, so the link follows the ship as it moves. On command (the
+# order also travels at light speed) the probe pulses once: a ping from the probe's position whose
+# echoes are relayed to the ship. The pulse reveals the probe, not the ship.
+# Simplification: a report shows where the enemy ship is when the report arrives, not where it was
+# when the probe saw it.
+
+func _probe_by_id(id: String) -> Dictionary:
+	if id == "":
+		return {}
+	for pr in probes:
+		if str(pr["id"]) == id:
+			return pr
+	return {}
+
+
+# The ship a probe reports to: its own ship, or the side's senior surviving ship.
+func _probe_receiver(pr: Dictionary) -> Dictionary:
+	var own := _ship(str(pr["parent_id"]))
+	if not own.is_empty() and bool(own["alive"]):
+		return own
+	return _side_decider(hostiles if str(pr["side"]) == "hostile" else friendlies)
+
+
+# The selected ship's newest probe that can still pulse ({} if none).
+func _pulse_candidate(s: Dictionary) -> Dictionary:
+	var pick := {}
+	for pr in probes:
+		if str(pr["parent_id"]) == str(s.get("id", "")) and not bool(pr["pulse_used"]) and game_time >= float(pr.get("next_pulse_t", -1.0)):
+			pick = pr
+	return pick
+
+
+func _on_probe_pressed() -> void:
+	var s := _active_friendly()
+	if s.is_empty() or state != "plan" or replay_mode or not bool(s["alive"]):
+		return
+	if bool(s.get("probe_queued", false)):
+		s["probe_queued"] = false
+		probe_aiming = false
+		_log("%s's probe launch is cancelled." % s["name"])
+	elif probe_aiming:
+		probe_aiming = false
+		_log("Probe aiming cancelled.")
+	elif int(s.get("probes_left", 0)) <= 0:
+		_log("%s has no probes left." % s["name"])
+	else:
+		probe_aiming = true
+		_log("[color=cyan]Right-click the map to aim %s's probe (press Probe again to cancel).[/color]" % s["name"])
+	_update_status()
+
+
+func _aim_probe(world: Vector2) -> void:
+	var s := _active_friendly()
+	if s.is_empty() or not bool(s["alive"]):
+		return
+	var aim := (world - Vector2(s["pos"])).angle()
+	s["probe_queued"] = true
+	s["probe_aim"] = aim
+	_log("[color=cyan]%s will launch a probe at the commit, heading %d deg. It coasts at about %.1f hex/s on top of the ship's own speed.[/color]" % [s["name"], int(round(rad_to_deg(wrapf(aim, 0.0, TAU)))), PROBE_LAUNCH_SPEED])
+
+
+func _on_pulse_pressed() -> void:
+	var s := _active_friendly()
+	if s.is_empty() or state != "plan" or replay_mode:
+		return
+	var pr := _pulse_candidate(s)
+	if pr.is_empty():
+		_log("%s has no probe out that can pulse." % s.get("name", "This ship"))
+		return
+	pr["pulse_queued"] = not bool(pr["pulse_queued"])
+	if bool(pr["pulse_queued"]):
+		_log("[color=cyan]%s %s will be ordered to pulse at the commit.[/color]" % [_probe_word(pr), pr["id"]])
+	else:
+		_log("%s %s's pulse order is cancelled." % [_probe_word(pr), pr["id"]])
+	_update_status()
+
+
+# At commit: launch queued probes and send queued pulse orders (both sides).
+func _fire_queued_probes() -> void:
+	for s in fleet:
+		if bool(s.get("sat_queued", false)):
+			s["sat_queued"] = false
+			if bool(s["alive"]) and int(s.get("sats_left", 0)) > 0:
+				_deploy_satellite(s)
+		if not bool(s.get("probe_queued", false)):
+			continue
+		s["probe_queued"] = false
+		if bool(s["alive"]) and int(s.get("probes_left", 0)) > 0:
+			_launch_probe(s, float(s.get("probe_aim", s["facing"])))
+	for pr in probes:
+		if not bool(pr["pulse_queued"]):
+			continue
+		pr["pulse_queued"] = false
+		_send_pulse_order(pr)
+
+
+# Launches one probe from a ship along an aim (radians). Returns the probe.
+func _launch_probe(s: Dictionary, aim: float) -> Dictionary:
+	s["probes_left"] = int(s["probes_left"]) - 1
+	var side := "hostile" if _is_hostile(s) else "friendly"
+	var launched := {"id": "P%d" % next_probe_id, "side": side, "parent_id": str(s["id"]), "parent_name": str(s["name"]),
+		"pos": Vector2(s["pos"]), "vel": Vector2(s["vel"]) + Vector2.from_angle(aim) * PROBE_LAUNCH_SPEED,
+		"t0": game_time, "sample_acc": 0.0, "reports": [], "known": {}, "pulse_used": false, "pulse_queued": false,
+		"pulse_at": -1.0, "revealed_until": -1.0, "spotted": false}
+	next_probe_id += 1
+	probes.append(launched)
+	_record_event("probe_launch", {"ship_id": str(s["id"]), "probe_id": launched["id"]})
+	if side == "friendly":
+		_log("[color=cyan]%s launches probe %s (%d left).[/color]" % [s["name"], launched["id"], int(s["probes_left"])])
+	return launched
+
+
+# "Probe" or "Satellite", for log lines.
+func _probe_word(pr: Dictionary) -> String:
+	return "Satellite" if str(pr.get("kind", "probe")) == "sat" else "Probe"
+
+
+# HOUSE (owner request): a recon satellite dropped at the ship's position. It holds station there
+# (no drift), runs for the whole battle, is only noticed within SAT_DETECT_RANGE, watches
+# PROBE_SENSOR_RANGE around it and reports by laser like a probe. It can pulse every
+# SAT_PULSE_COOLDOWN_S, and each pulse gives its position away (and so draws countermissiles).
+func _deploy_satellite(s: Dictionary) -> Dictionary:
+	s["sats_left"] = int(s["sats_left"]) - 1
+	var side := "hostile" if _is_hostile(s) else "friendly"
+	var sat := {"id": "S%d" % next_probe_id, "kind": "sat", "side": side, "parent_id": str(s["id"]), "parent_name": str(s["name"]),
+		"pos": Vector2(s["pos"]), "vel": Vector2.ZERO,
+		"t0": game_time, "sample_acc": 0.0, "reports": [], "known": {}, "pulse_used": false, "pulse_queued": false,
+		"pulse_at": -1.0, "revealed_until": -1.0, "spotted": false, "next_pulse_t": -1.0}
+	next_probe_id += 1
+	probes.append(sat)
+	_record_event("satellite_deploy", {"ship_id": str(s["id"]), "probe_id": sat["id"]})
+	if side == "friendly":
+		_log("[color=cyan]%s deploys satellite %s here. It holds station, watches %d hexes and is very hard to find.[/color]" % [s["name"], sat["id"], int(PROBE_SENSOR_RANGE)])
+	return sat
+
+
+func _on_sat_pressed() -> void:
+	var s := _active_friendly()
+	if s.is_empty() or state != "plan" or replay_mode or not bool(s["alive"]):
+		return
+	if bool(s.get("sat_queued", false)):
+		s["sat_queued"] = false
+		_log("%s's satellite deployment is cancelled." % s["name"])
+	elif int(s.get("sats_left", 0)) <= 0:
+		_log("%s has no satellites left." % s["name"])
+	else:
+		s["sat_queued"] = true
+		_log("[color=cyan]%s will drop a satellite at the commit, where it is then.[/color]" % s["name"])
+	_update_status()
+
+
+# Sends the pulse order from the probe's ship; it arrives after the light lag (shown on the map).
+func _send_pulse_order(pr: Dictionary) -> void:
+	var receiver := _probe_receiver(pr)
+	if receiver.is_empty():
+		return
+	var lag := LightSpeedType.lag_seconds(Vector2(receiver["pos"]).distance_to(Vector2(pr["pos"])))
+	pr["pulse_at"] = game_time + lag
+	if str(pr["side"]) == "friendly":
+		_add_light_signal(Vector2(receiver["pos"]), "", str(pr["id"]), lag, Color(0.4, 0.95, 1.0), "PULSE")
+		_log("[color=cyan]Pulse order sent to %s %s; it gets there in %.1f s.[/color]" % [_probe_word(pr).to_lower(), pr["id"], lag])
+
+
+# HOUSE (owner request): an enemy ship that hears one of your pings has been found, so going loud
+# costs it nothing. It pings back at once (any of its ships that can). If that ping comes back empty,
+# it sends a probe toward where your ping came from (_ai_probe_toward), which pulses once it gets close.
+func _ai_answer_ping(listener: Dictionary, heard_from: Vector2) -> void:
+	for q in pings:
+		if str(q["side"]) == "hostile" and not bool(q["done"]):
+			return   # already pinging
+	var pinger := {}
+	if _can_ping(listener):
+		pinger = listener
+	else:
+		for s in hostiles:
+			if _can_ping(s):
+				pinger = s
+				break
+	if pinger.is_empty():
+		_ai_probe_toward(heard_from)
+		return
+	_emit_ping(pinger)
+	pings[pings.size() - 1]["reply_to"] = heard_from
+
+
+func _ai_probe_toward(spot: Vector2) -> void:
+	for pr in probes:
+		if str(pr["side"]) == "hostile" and pr.has("seek") and not bool(pr["pulse_used"]):
+			return   # one is already on its way
+	var best := {}
+	var best_d := INF
+	for s in hostiles:
+		if not bool(s["alive"]) or int(s.get("probes_left", 0)) <= 0 or _disabled_reason(s) != "":
+			continue
+		var d := Vector2(s["pos"]).distance_to(spot)
+		if d < best_d:
+			best_d = d
+			best = s
+	if best.is_empty():
+		return
+	var launched := _launch_probe(best, (spot - Vector2(best["pos"])).angle())
+	launched["seek"] = spot
+
+
+func _step_probes(dt: float) -> void:
+	if probes.is_empty():
+		return
+	for pr in probes:
+		pr["pos"] = Vector2(pr["pos"]) + Vector2(pr["vel"]) * dt
+		var side := str(pr["side"])
+		var watched: Array = hostiles if side == "friendly" else friendlies
+		var holds: Dictionary = ping_holds[side]
+		var receiver := _probe_receiver(pr)
+		# Reports that have reached the ship.
+		var pending: Array = []
+		for rep in pr["reports"]:
+			if game_time < float(rep[0]):
+				pending.append(rep)
+				continue
+			var fresh := 0
+			for tid in rep[1]:
+				holds[tid] = maxf(float(holds.get(tid, -1.0)), game_time + PROBE_REPORT_HOLD)
+				if not (pr["known"] as Dictionary).has(tid):
+					pr["known"][tid] = true
+					fresh += 1
+			if fresh > 0 and side == "friendly":
+				_log("[color=cyan]%s %s reports %d new enemy ship%s (the data took %.1f s to reach %s).[/color]" % [_probe_word(pr), pr["id"], fresh, "" if fresh == 1 else "s", float(rep[2]), receiver.get("name", "your fleet")])
+		pr["reports"] = pending
+		# The other side notices a probe that drifts close to one of its ships.
+		if not bool(pr["spotted"]):
+			for w in watched:
+				if bool(w["alive"]) and Vector2(w["pos"]).distance_to(Vector2(pr["pos"])) <= (SAT_DETECT_RANGE if str(pr.get("kind", "probe")) == "sat" else PROBE_DETECT_RANGE):
+					pr["spotted"] = true
+					if side == "friendly":
+						_set_alert(w, "action")
+					else:
+						_log("[color=orange]%s has spotted an enemy probe drifting close by.[/color]" % w["name"])
+					break
+		# An enemy probe sent toward a heard ping pulses once it is close (or has been out a while).
+		if pr.has("seek") and not bool(pr["pulse_used"]) and float(pr["pulse_at"]) < 0.0:
+			if Vector2(pr["pos"]).distance_to(Vector2(pr["seek"])) <= AI_PROBE_SEEK_PULSE or game_time - float(pr["t0"]) >= AI_PROBE_SEEK_MAX_S:
+				_send_pulse_order(pr)
+		# Pulse when the order arrives.
+		if float(pr["pulse_at"]) >= 0.0 and game_time >= float(pr["pulse_at"]):
+			pr["pulse_at"] = -1.0
+			if str(pr.get("kind", "probe")) == "sat":
+				pr["next_pulse_t"] = game_time + SAT_PULSE_COOLDOWN_S
+			else:
+				pr["pulse_used"] = true
+			var relay := 0.0 if receiver.is_empty() else LightSpeedType.lag_seconds(Vector2(receiver["pos"]).distance_to(Vector2(pr["pos"])))
+			pings.append({"origin": Vector2(pr["pos"]), "t0": game_time, "side": side, "emitter_id": "", "probe_id": str(pr["id"]),
+				"emitter_name": "%s %s" % [_probe_word(pr), pr["id"]] if side == "friendly" else "an enemy probe", "relay_delay": relay,
+				"reached": {}, "returned": {}, "heard": false, "done": false})
+			_record_event("probe_pulse", {"probe_id": str(pr["id"])})
+			if side == "friendly":
+				_log("[color=cyan]%s %s pulses. Echoes are relayed to %s with a %.1f s delay.[/color]" % [_probe_word(pr), pr["id"], receiver.get("name", "your fleet"), relay])
+		# Sensor report down the laser link.
+		pr["sample_acc"] = float(pr["sample_acc"]) + dt
+		if float(pr["sample_acc"]) < PROBE_SAMPLE_S or receiver.is_empty():
+			continue
+		pr["sample_acc"] = 0.0
+		var seen_ids: Array = []
+		for t in watched:
+			if bool(t["alive"]) and Vector2(t["pos"]).distance_to(Vector2(pr["pos"])) <= PROBE_SENSOR_RANGE:
+				seen_ids.append(str(t["id"]))
+		if not seen_ids.is_empty():
+			var lag := LightSpeedType.lag_seconds(Vector2(receiver["pos"]).distance_to(Vector2(pr["pos"])))
+			pr["reports"].append([game_time + lag, seen_ids, lag, Vector2(pr["pos"])])
+	# Out of power.
+	var spent: Array = probes.filter(func(q) -> bool: return str(q.get("kind", "probe")) != "sat" and game_time - float(q["t0"]) >= PROBE_LIFE_S)
+	for pr in spent:
+		if str(pr["side"]) == "friendly":
+			_log("Probe %s has run out of power." % pr["id"])
+	probes = probes.filter(func(q) -> bool: return str(q.get("kind", "probe")) == "sat" or game_time - float(q["t0"]) < PROBE_LIFE_S)
+
+
+# Ships shoot down probes they have detected (HOUSE, owner request): a probe that has been spotted
+# drifting close, or that gave itself away with a pulse, draws a countermissile from the nearest
+# ship in range that has countermissiles left. One countermissile in flight per probe; on a miss
+# the next one goes out. Both sides do this automatically.
+func _probe_known_to_enemy(pr: Dictionary) -> bool:
+	return bool(pr["spotted"]) or float(pr["revealed_until"]) > game_time
+
+
+func _step_probe_killers(dt: float) -> void:
+	# Launch at any detected probe that has nothing on its way to it yet.
+	for pr in probes:
+		if bool(pr.get("killer_out", false)) or not _probe_known_to_enemy(pr):
+			continue
+		var shooters: Array = hostiles if str(pr["side"]) == "friendly" else friendlies
+		var best := {}
+		var best_d := PROBE_KILL_RANGE
+		for s in shooters:
+			if not bool(s["alive"]) or int(s.get("cm_magazine", 0)) <= 0 or _disabled_reason(s) != "":
+				continue
+			var d := Vector2(s["pos"]).distance_to(Vector2(pr["pos"]))
+			if d <= best_d:
+				best_d = d
+				best = s
+		if best.is_empty():
+			continue
+		best["cm_magazine"] = int(best["cm_magazine"]) - 1
+		pr["killer_out"] = true
+		probe_killers.append({"pos": Vector2(best["pos"]), "probe_id": str(pr["id"]), "shooter_name": str(best["name"]), "side": "hostile" if _is_hostile(best) else "friendly"})
+		if str(pr["side"]) == "friendly":
+			_log("[color=orange]%s fires a countermissile at your probe %s (%d hexes).[/color]" % [best["name"], pr["id"], roundi(best_d)])
+		else:
+			_log("[color=cyan]%s fires a countermissile at the enemy probe (%d hexes).[/color]" % [best["name"], roundi(best_d)])
+	if probe_killers.is_empty():
+		return
+	var keep: Array = []
+	var destroyed: Array = []
+	for k in probe_killers:
+		var pr := _probe_by_id(str(k["probe_id"]))
+		if pr.is_empty():
+			continue   # the probe ran out of power or was already destroyed
+		var to_probe: Vector2 = Vector2(pr["pos"]) - Vector2(k["pos"])
+		var step := CM_SPEED * dt
+		if to_probe.length() > CM_INTERCEPT + step:
+			k["pos"] = Vector2(k["pos"]) + to_probe.normalized() * step
+			keep.append(k)
+			continue
+		pr["killer_out"] = false
+		var mine := str(pr["side"]) == "friendly"
+		if randi_range(1, 100) <= PROBE_KILL_CHANCE:
+			destroyed.append(str(pr["id"]))
+			flash.append({"pos": Vector2(pr["pos"]), "text": "probe destroyed", "age": 0.0})
+			if mine:
+				_log("[color=orange]Probe %s destroyed by %s's countermissile.[/color]" % [pr["id"], k["shooter_name"]])
+			else:
+				_log("[color=cyan]%s's countermissile destroys the enemy probe.[/color]" % k["shooter_name"])
+			_record_event("probe_destroyed", {"probe_id": str(pr["id"])})
+		elif mine:
+			_log("%s's countermissile misses probe %s." % [k["shooter_name"], pr["id"]])
+		else:
+			_log("%s's countermissile misses the enemy probe." % k["shooter_name"])
+	probe_killers = keep
+	if not destroyed.is_empty():
+		probes = probes.filter(func(q) -> bool: return not destroyed.has(str(q["id"])))
+
+
+func _draw_probe_killers(mid_world: Vector2, mid_screen: Vector2, px: float) -> void:
+	for k in probe_killers:
+		var pr := _probe_by_id(str(k["probe_id"]))
+		if pr.is_empty():
+			continue
+		# Your own countermissiles always show; the enemy's show once they're within your passive range.
+		if str(k["side"]) == "hostile":
+			var visible_to_you := false
+			for f in friendlies:
+				if bool(f["alive"]) and Vector2(f["pos"]).distance_to(Vector2(k["pos"])) <= PASSIVE_SHIP_RANGE:
+					visible_to_you = true
+					break
+			if not visible_to_you:
+				continue
+		var at: Vector2 = mid_screen + (Vector2(k["pos"]) - mid_world) * px
+		var heading := (Vector2(pr["pos"]) - Vector2(k["pos"])).normalized()
+		var col := Color(0.4, 0.95, 1.0) if str(k["side"]) == "friendly" else Color(1.0, 0.55, 0.3)
+		draw_line(at - heading * 8.0, at, col, 2.0)
+		draw_circle(at, 2.0, col)
+
+
+func _refresh_probe_buttons() -> void:
+	if probe_btn == null:
+		return
+	var s := _active_friendly()
+	var alive := bool(s.get("alive", false))
+	var left := int(s.get("probes_left", 0))
+	if bool(s.get("probe_queued", false)):
+		probe_btn.text = "Probe: queued"
+	elif probe_aiming:
+		probe_btn.text = "Aim: right-click"
+	else:
+		probe_btn.text = "Probe (%d)" % left
+	probe_btn.disabled = replay_mode or state != "plan" or not alive or (left <= 0 and not bool(s.get("probe_queued", false)))
+	var cand := _pulse_candidate(s)
+	if cand.is_empty():
+		pulse_btn.text = "Pulse"
+	elif bool(cand["pulse_queued"]):
+		pulse_btn.text = "Pulse %s: queued" % cand["id"]
+	elif float(cand["pulse_at"]) >= 0.0:
+		pulse_btn.text = "Pulse %s: sent" % cand["id"]
+	else:
+		pulse_btn.text = "Pulse %s" % cand["id"]
+	pulse_btn.disabled = replay_mode or state != "plan" or cand.is_empty() or float(cand.get("pulse_at", -1.0)) >= 0.0
+	var sats := int(s.get("sats_left", 0))
+	sat_btn.text = "Satellite: queued" if bool(s.get("sat_queued", false)) else "Satellite (%d)" % sats
+	sat_btn.disabled = replay_mode or state != "plan" or not alive or (sats <= 0 and not bool(s.get("sat_queued", false)))
+
+
+func _draw_probe(pr: Dictionary, mid_world: Vector2, mid_screen: Vector2, px: float, font: Font) -> void:
+	var friendly := str(pr["side"]) == "friendly"
+	if not friendly and not bool(pr["spotted"]) and float(pr["revealed_until"]) <= game_time and state != "over":
+		return
+	var at: Vector2 = mid_screen + (Vector2(pr["pos"]) - mid_world) * px
+	var col := Color(0.4, 0.95, 1.0) if friendly else Color(1.0, 0.55, 0.3)
+	if friendly:
+		draw_arc(at, PROBE_SENSOR_RANGE * px, 0.0, TAU, 96, Color(col, 0.12), 1.0)
+		var receiver := _probe_receiver(pr)
+		if not receiver.is_empty():
+			var rs: Vector2 = mid_screen + (Vector2(receiver["pos"]) - mid_world) * px
+			draw_dashed_line(at, rs, Color(col, 0.25), 1.0, 6.0)
+	var r := 5.0
+	var is_sat := str(pr.get("kind", "probe")) == "sat"
+	# Probes are diamonds, satellites small squares.
+	var shape := PackedVector2Array([at + Vector2(-r, -r) * 0.8, at + Vector2(r, -r) * 0.8, at + Vector2(r, r) * 0.8, at + Vector2(-r, r) * 0.8]) if is_sat else PackedVector2Array([at + Vector2(0, -r), at + Vector2(r, 0), at + Vector2(0, r), at + Vector2(-r, 0)])
+	draw_colored_polygon(shape, Color(col, 0.35))
+	shape.append(shape[0])
+	draw_polyline(shape, col, 1.5)
+	var tag := str(pr["id"])
+	if is_sat and game_time < float(pr.get("next_pulse_t", -1.0)):
+		tag += " (recharging %d s)" % int(ceil(float(pr["next_pulse_t"]) - game_time))
+	elif bool(pr["pulse_used"]):
+		tag += " (pulsed)"
+	draw_string(font, at + Vector2(7, -6), tag, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(col, 0.9))
+
+
+# ---------- active ping (HOUSE, PROJECT_NOTES section 6a item B) ----------
+# A full ping goes out from one ship at light speed (LightSpeed) to PING_RADIUS_HEXES. Each enemy ship
+# the wavefront touches is tracked once its echo gets back to where the ping started, and stays tracked
+# for PING_HOLD_S. The moment the wavefront touches a ship, that ship's side learns where the pinging
+# ship is (held for PING_HOLD_S too), and an enemy ship that hears it goes to action stations.
+# Both sides use this one code path; probe pulses will too.
+
+func _can_ping(s: Dictionary) -> bool:
+	return bool(s.get("alive", false)) and game_time - float(s.get("last_ping_t", -1000.0)) >= PING_COOLDOWN_S
+
+
+# Whole seconds until this ship can ping again (0 when it can).
+func _ping_wait(s: Dictionary) -> int:
+	return int(ceil(maxf(0.0, PING_COOLDOWN_S - (game_time - float(s.get("last_ping_t", -1000.0))))))
+
+
+func _on_ping_pressed() -> void:
+	var s := _active_friendly()
+	if s.is_empty() or state != "plan" or replay_mode or not bool(s["alive"]):
+		return
+	if bool(s.get("ping_queued", false)):
+		s["ping_queued"] = false
+		_log("%s's ping is cancelled." % s["name"])
+	elif not _can_ping(s):
+		_log("%s pinged recently and can ping again in %d s." % [s["name"], _ping_wait(s)])
+	else:
+		s["ping_queued"] = true
+		_log("[color=cyan]%s will ping at the start of the cycle. The pulse reaches %d hexes in %d s, and every enemy ship it touches will know where %s is.[/color]" % [s["name"], int(LightSpeedType.PING_RADIUS_HEXES), int(LightSpeedType.lag_seconds(LightSpeedType.PING_RADIUS_HEXES)), s["name"]])
+	_update_status()
+
+
+# Called at commit, after the enemy has planned: every ship with a ping queued sends it at T+0.
+func _fire_queued_pings() -> void:
+	for s in fleet:
+		if bool(s.get("ping_queued", false)):
+			s["ping_queued"] = false
+			if _can_ping(s):
+				_emit_ping(s)
+
+
+func _emit_ping(s: Dictionary) -> void:
+	s["last_ping_t"] = game_time
+	pings.append({"origin": Vector2(s["pos"]), "t0": game_time, "side": "hostile" if _is_hostile(s) else "friendly",
+		"emitter_id": str(s["id"]), "emitter_name": str(s["name"]), "reached": {}, "returned": {}, "heard": false, "done": false})
+	_record_event("ping", {"ship_id": str(s["id"])})
+	if not _is_hostile(s):
+		_log("[color=cyan]%s pings.[/color]" % s["name"])
+
+
+# Moves every ping's wavefront on. Cost: pings x ships per tick, and there are rarely more than a few pings.
+func _step_pings() -> void:
+	# Enemy crews answering a heard ping once their reaction time is up.
+	if not ai_ping_answers.is_empty():
+		var due: Array = ai_ping_answers.filter(func(x) -> bool: return game_time >= float(x[0]))
+		ai_ping_answers = ai_ping_answers.filter(func(x) -> bool: return game_time < float(x[0]))
+		for x in due:
+			var heard_by := _ship(str(x[1]))
+			if not heard_by.is_empty() and bool(heard_by["alive"]):
+				_ai_answer_ping(heard_by, Vector2(x[2]))
+	if pings.is_empty():
+		return
+	var echo_all := LightSpeedType.echo_seconds(LightSpeedType.PING_RADIUS_HEXES)
+	var answers: Array = []   # enemy ships that just heard one of your pings (handled after the loop)
+	for p in pings:
+		if bool(p["done"]):
+			continue
+		var age := game_time - float(p["t0"])
+		var front := LightSpeedType.front_radius(age)
+		var origin: Vector2 = p["origin"]
+		var side := str(p["side"])
+		var listener_side := "hostile" if side == "friendly" else "friendly"
+		var reached: Dictionary = p["reached"]
+		var returned: Dictionary = p["returned"]
+		for t in (hostiles if side == "friendly" else friendlies):
+			var tid := str(t["id"])
+			if reached.has(tid) or not bool(t["alive"]):
+				continue
+			var d := origin.distance_to(Vector2(t["pos"]))
+			if d > front:
+				continue
+			# The echo gets back to the ping's origin after the same trip in reverse.
+			reached[tid] = game_time + LightSpeedType.lag_seconds(d)
+			_ping_heard(p, t, listener_side)
+			if listener_side == "hostile" and not bool(p.get("answered", false)):
+				p["answered"] = true
+				answers.append([t, Vector2(p["origin"])])
+		var holds: Dictionary = ping_holds[side]
+		for tid in reached.keys():
+			if not returned.has(tid) and game_time >= float(reached[tid]) + float(p.get("relay_delay", 0.0)):
+				returned[tid] = true
+				holds[tid] = maxf(float(holds.get(tid, -1.0)), game_time + PING_HOLD_S)
+		if age >= echo_all + float(p.get("relay_delay", 0.0)) and returned.size() == reached.size():
+			p["done"] = true
+			if side == "hostile" and returned.is_empty() and p.has("reply_to"):
+				_ai_probe_toward(Vector2(p["reply_to"]))
+			if side == "friendly":
+				if returned.is_empty():
+					_log("%s's ping is back: no enemy ships within %d hexes." % [p["emitter_name"], int(LightSpeedType.PING_RADIUS_HEXES)])
+				else:
+					_log("[color=cyan]%s's ping is back: %d enemy ship%s found, tracked for the next %d s.[/color]" % [p["emitter_name"], returned.size(), "" if returned.size() == 1 else "s", int(PING_HOLD_S)])
+	for answer in answers:
+		ai_ping_answers.append([game_time + AI_PING_ANSWER_DELAY, str(answer[0]["id"]), answer[1]])
+	# A finished ping is kept a few seconds so its ring can fade, then dropped.
+	pings = pings.filter(func(q) -> bool: return not bool(q["done"]) or game_time - float(q["t0"]) < echo_all + float(q.get("relay_delay", 0.0)) + 3.0)
+
+
+# The wavefront has just touched this ship: its side learns where the pinging ship (or probe) is.
+func _ping_heard(p: Dictionary, listener: Dictionary, listener_side: String) -> void:
+	var emitter := _ship(str(p["emitter_id"]))
+	if not emitter.is_empty() and bool(emitter["alive"]):
+		var holds: Dictionary = ping_holds[listener_side]
+		var eid := str(emitter["id"])
+		holds[eid] = maxf(float(holds.get(eid, -1.0)), game_time + PING_HOLD_S)
+	var probe := _probe_by_id(str(p.get("probe_id", "")))
+	if not probe.is_empty():
+		probe["revealed_until"] = maxf(float(probe.get("revealed_until", -1.0)), game_time + PING_HOLD_S)
+	if _is_hostile(listener):
+		_set_alert(listener, "action")
+	if not bool(p["heard"]):
+		p["heard"] = true
+		if listener_side == "friendly":
+			_log("[color=orange]Enemy ping from %s! It has reached %s, and its echoes will show the enemy where your ships are.[/color]" % [p["emitter_name"], listener["name"]])
+
+
+# HOUSE: an enemy fleet with nothing on its sensors for AI_PING_AFTER_BLIND cycles in a row pings from
+# its first ship that can (the flagship when it is able).
+func _ai_consider_ping() -> void:
+	if not bool(commander_plan.get("blind", false)):
+		ai_blind_cycles = 0
+		return
+	ai_blind_cycles += 1
+	# A satellite that is charged pulses first: it is already in place and costs nothing but its cover.
+	for pr in probes:
+		if str(pr["side"]) == "hostile" and str(pr.get("kind", "probe")) == "sat" and not bool(pr["pulse_queued"]) and float(pr["pulse_at"]) < 0.0 and game_time >= float(pr.get("next_pulse_t", -1.0)) and ai_blind_cycles >= AI_PROBE_AFTER_BLIND:
+			pr["pulse_queued"] = true
+			ai_blind_cycles = 0
+			return
+	# A probe out and not yet pulsed: wait for it, and pulse it once it has had time to get clear.
+	var out_probe := {}
+	for pr in probes:
+		if str(pr["side"]) == "hostile" and str(pr.get("kind", "probe")) != "sat" and not bool(pr["pulse_used"]) and not bool(pr["pulse_queued"]) and float(pr["pulse_at"]) < 0.0:
+			out_probe = pr
+	if not out_probe.is_empty():
+		if game_time - float(out_probe["t0"]) >= AI_PROBE_PULSE_AFTER_S:
+			out_probe["pulse_queued"] = true
+			ai_blind_cycles = 0
+		return
+	if ai_blind_cycles >= AI_PROBE_AFTER_BLIND:
+		for s in hostiles:
+			if bool(s["alive"]) and int(s.get("probes_left", 0)) > 0 and not bool(s.get("probe_queued", false)):
+				# HOUSE: the enemy aims its probe at your fleet's centre, give or take 15 degrees.
+				var centre := Vector2.ZERO
+				var count := 0
+				for f in friendlies:
+					if bool(f["alive"]):
+						centre += Vector2(f["pos"])
+						count += 1
+				if count == 0:
+					return
+				centre /= float(count)
+				s["probe_queued"] = true
+				s["probe_aim"] = (centre - Vector2(s["pos"])).angle() + deg_to_rad(randf_range(-15.0, 15.0))
+				return
+	if ai_blind_cycles < AI_PING_AFTER_BLIND:
+		return
+	for s in hostiles:
+		if _can_ping(s):
+			s["ping_queued"] = true
+			ai_blind_cycles = 0
+			return
+
+
+func _draw_ping(p: Dictionary, mid_world: Vector2, mid_screen: Vector2, px: float, font: Font) -> void:
+	var friendly := str(p["side"]) == "friendly"
+	# An enemy ping shows only once it has reached one of your ships.
+	if not friendly and not bool(p["heard"]):
+		return
+	var age := game_time - float(p["t0"])
+	var reach := LightSpeedType.PING_RADIUS_HEXES
+	var front := LightSpeedType.front_radius(age)
+	var centre: Vector2 = mid_screen + (Vector2(p["origin"]) - mid_world) * px
+	var base := Color(0.4, 0.95, 1.0) if friendly else Color(1.0, 0.55, 0.3)
+	var fade := clampf(1.0 - age / (LightSpeedType.echo_seconds(reach) + 3.0), 0.0, 1.0)
+	# The ping's full reach, faint, and the wavefront while it is still spreading.
+	draw_arc(centre, reach * px, 0.0, TAU, 128, Color(base, 0.15 * fade), 1.0)
+	if front < reach:
+		draw_arc(centre, maxf(1.0, front * px), 0.0, TAU, 128, Color(base, 0.9 - 0.5 * front / reach), 2.5)
+	var label := ("PING  " + str(p["emitter_name"])) if friendly else "ENEMY PING"
+	draw_string(font, centre + Vector2(8, 14), label, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(base, 0.9 * fade))
+
+
 func _update_contacts(dt: float) -> void:
 	# Each side tracks every enemy ship: held while any of its living ships is within passive range.
 	# Cost is ships x ships per tick, which stays small even with dozens per side.
@@ -3396,6 +4673,9 @@ func _update_contacts(dt: float) -> void:
 					if Vector2(observer["pos"]).distance_to(Vector2(target["pos"])) <= PASSIVE_SHIP_RANGE:
 						seen = true
 						break
+				# A ping echo (or the enemy hearing this ship's ping) holds the track for a while.
+				if not seen and float((ping_holds[side] as Dictionary).get(str(target["id"]), -1.0)) > game_time:
+					seen = true
 			contact_manager.update_contact(side, str(target["id"]), seen, Vector2(target["pos"]), Vector2(target["vel"]), game_time, dt)
 	# Missile contacts use existing powered/coast detection ranges.
 	var friendly_eyes := _living(friendlies)
@@ -3432,6 +4712,10 @@ func _update_contacts(dt: float) -> void:
 func _step(dt: float) -> void:
 	cycle_t += dt
 	game_time += dt
+	_step_probes(dt)
+	_step_probe_killers(dt)
+	_step_pings()
+	_step_demand()
 	_update_contacts(dt)
 	event_sample_accum += dt
 	if event_sample_accum >= 0.1:
@@ -3454,6 +4738,7 @@ func _step(dt: float) -> void:
 	for s in hostiles:
 		_run_ai_fire_plan(s)
 		_ai_steer(s)
+	_steer_destinations(ship_index, true, _live_anchors())
 	_steer_formations(ship_index, true, _live_anchors())
 	for s in fleet:
 		if s["alive"]:
@@ -4441,6 +5726,7 @@ func _repair_candidates_all(s: Dictionary) -> Array:
 func _campaign_after_battle() -> void:
 	if campaign == null:
 		return
+	_save_map_satellites()
 	var won := not _any_alive(hostiles)
 	campaign.data["battles"] = int(campaign.data.get("battles", 0)) + 1
 	var req := 0
@@ -4798,11 +6084,22 @@ func _on_wardroom_pressed() -> void:
 	if wardroom_popup == null:
 		wardroom_popup = PopupPanel.new()
 		wardroom_popup.popup_hide.connect(_on_wardroom_closed)
+		# A solid, opaque backing so the long roster text reads cleanly over the battle map.
+		var backing := StyleBoxFlat.new()
+		backing.bg_color = Color(0.07, 0.09, 0.12, 1.0)
+		backing.border_color = Color(0.32, 0.42, 0.55)
+		backing.set_border_width_all(1)
+		backing.set_corner_radius_all(6)
+		backing.set_content_margin_all(14.0)
+		wardroom_popup.add_theme_stylebox_override("panel", backing)
 		var scroll := ScrollContainer.new()
 		scroll.custom_minimum_size = Vector2(820, 480)
+		# No sideways scrolling: the roster is laid out to the popup's width, so wrapped text has room.
+		scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 		wardroom_popup.add_child(scroll)
 		wardroom_box = VBoxContainer.new()
 		wardroom_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		wardroom_box.custom_minimum_size = Vector2(800, 0)
 		wardroom_box.add_theme_constant_override("separation", 8)
 		scroll.add_child(wardroom_box)
 		add_child(wardroom_popup)
@@ -4816,6 +6113,14 @@ func _wardroom_label(text: String, color: Color = Color(0.85, 0.88, 0.92)) -> La
 	label.text = text
 	label.add_theme_color_override("font_color", color)
 	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	return label
+
+
+# A roster table cell. Table cells never wrap: inside a grid, a wrapping label lets its column shrink
+# to one letter wide, which stacked the headings and names letter by letter down the window.
+func _wardroom_cell(text: String, color: Color = Color(0.85, 0.88, 0.92)) -> Label:
+	var label := _wardroom_label(text, color)
+	label.autowrap_mode = TextServer.AUTOWRAP_OFF
 	return label
 
 
@@ -4839,6 +6144,10 @@ func _refresh_wardroom() -> void:
 		var head := _wardroom_label("%s  ·  ship XP %d  ·  %d battles  ·  transfers left %d" % [s["name"], int(record.get("xp", 0)), int(record.get("battles", 0)), maxi(0, transfers_left)], Color(0.55, 0.85, 1.0))
 		head.add_theme_font_size_override("font_size", 16)
 		wardroom_box.add_child(head)
+		var cap: Dictionary = record.get("captain", {})
+		if not cap.is_empty():
+			var personality := str(cap.get("personality", "steady"))
+			wardroom_box.add_child(_wardroom_label("Commanding officer: %s %s  ·  %s: %s" % [_captain_rank(s, friendlies), str(cap.get("name", "")), OfficerPersonalityType.display_name(personality), str(OfficerPersonalityType.field(personality, "blurb"))], Color(1.0, 0.92, 0.7)))
 		var trait_label := RichTextLabel.new()
 		trait_label.bbcode_enabled = true
 		trait_label.fit_content = true
@@ -4850,7 +6159,7 @@ func _refresh_wardroom() -> void:
 		grid.columns = 6
 		grid.add_theme_constant_override("h_separation", 14)
 		for heading in ["Post", "Name", "Grade", "XP", "Battles", ""]:
-			grid.add_child(_wardroom_label(heading, Color(0.6, 0.65, 0.72)))
+			grid.add_child(_wardroom_cell(heading, Color(0.6, 0.65, 0.72)))
 		var officers: Dictionary = record.get("officers", {})
 		for role in GRADE_ROLES:
 			var o: Dictionary = officers.get(role, {})
@@ -4859,12 +6168,12 @@ func _refresh_wardroom() -> void:
 			var grade := str(o.get("grade", "AVG"))
 			var grade_index: int = CampaignStateType.GRADE_ORDER.find(grade)
 			var post := str(ROLE_TITLES.get(role, role))
-			grid.add_child(_wardroom_label(post.substr(0, 1).to_upper() + post.substr(1)))
-			grid.add_child(_wardroom_label("ship's company" if role == "CREW" else str(o.get("name", ""))))
+			grid.add_child(_wardroom_cell(post.substr(0, 1).to_upper() + post.substr(1)))
+			grid.add_child(_wardroom_cell("ship's company" if role == "CREW" else str(o.get("name", ""))))
 			var grade_color := Color(1.0, 0.5, 0.4) if grade == "POOR" else (Color(0.5, 1.0, 0.6) if grade_index >= 2 else Color(0.85, 0.88, 0.92))
-			grid.add_child(_wardroom_label(str(GRADE_NAMES.get(grade, grade)), grade_color))
-			grid.add_child(_wardroom_label("%d / %d" % [int(o.get("xp", 0)), CampaignStateType.XP_PER_GRADE]))
-			grid.add_child(_wardroom_label(str(int(o.get("battles", 0)))))
+			grid.add_child(_wardroom_cell(str(GRADE_NAMES.get(grade, grade)), grade_color))
+			grid.add_child(_wardroom_cell("%d / %d" % [int(o.get("xp", 0)), CampaignStateType.XP_PER_GRADE]))
+			grid.add_child(_wardroom_cell(str(int(o.get("battles", 0)))))
 			var actions := HBoxContainer.new()
 			var transfer := Button.new()
 			transfer.text = "Transfer"
@@ -5140,6 +6449,9 @@ func _ai_consider_surrender(ai: Dictionary) -> void:
 		chance = maxi(chance, AI_SURRENDER_CRIPPLED)
 	if reasons.is_empty():
 		return
+	# The captain's personality moves the odds (HOUSE): a hard-liner holds on, a compassionate captain gives in sooner.
+	var personality := str(ai.get("captain", {}).get("personality", "steady"))
+	chance = clampi(chance + int(OfficerPersonalityType.field(personality, "strike")), 0, 10)
 	var roll := randi_range(1, 10)
 	_log("%s's captain weighs surrender (%s): rolled %d, strikes on %d or less." % [ai["name"], ", ".join(reasons), roll, chance])
 	if roll <= chance:
@@ -5326,6 +6638,8 @@ func _finish_cycle() -> void:
 		turn += 1
 		_log("[b]Turn %d: planning.[/b] Range %d." % [turn, _range()])
 		time_slider.value = 0.0
+		# Refresh the controls for the new planning phase (the Pulse button stayed greyed out without this).
+		_update_status()
 
 
 func _end_game() -> void:
@@ -5352,6 +6666,9 @@ func _end_game() -> void:
 	_log("Victory points (D2.223-224, damage to surviving ships not counted yet): you %.1f, enemy %.1f." % [ours, theirs])
 	for e in hostiles:
 		_log("%s's officers and crew were: %s." % [e["name"], _grade_summary(e, false)])
+		var ecap: Dictionary = e.get("captain", {})
+		if not ecap.is_empty():
+			_log("    Commanded by %s, %s." % [str(ecap.get("name", "")), OfficerPersonalityType.display_name(str(ecap.get("personality", "steady")))])
 	for s in friendlies:
 		var counts: Dictionary = s.get("fumbles", {})
 		if counts.is_empty():
@@ -5707,6 +7024,7 @@ func _ai_plan_all() -> void:
 	var previous := commander_plan
 	commander_plan = FleetCommanderType.plan(hostile_views, friendly_views, previous)
 	_log_commander(previous, commander_plan)
+	_ai_consider_ping()
 	var assign: Dictionary = commander_plan["assign"]
 	var escort: Dictionary = commander_plan["escort"]
 	var withdraw: Dictionary = commander_plan["withdraw"]
@@ -6744,6 +8062,17 @@ func _update_status() -> void:
 		broadside_btn.disabled = replay_mode or state != "plan" or not bool(_active_friendly()["alive"])
 	if strike_btn != null:
 		strike_btn.disabled = replay_mode or state != "plan" or not bool(_active_friendly()["alive"])
+	if demand_btn != null:
+		var demand_wait := _demand_wait()
+		if demand_queued:
+			demand_btn.text = "Demand: queued"
+		elif not pending_demand.is_empty():
+			demand_btn.text = "Awaiting reply"
+		elif demand_wait > 0:
+			demand_btn.text = "Demand in %d s" % demand_wait
+		else:
+			demand_btn.text = "Demand surrender"
+		demand_btn.disabled = replay_mode or state != "plan" or not pending_demand.is_empty() or (not demand_queued and (demand_wait > 0 or not _enemy_on_sensors()))
 	if maneuver_btn != null:
 		maneuver_btn.disabled = replay_mode or state != "plan" or not bool(_active_friendly()["alive"])
 		maneuver_option.disabled = replay_mode
@@ -6771,6 +8100,18 @@ func _update_status() -> void:
 		if alert_index >= 0 and alert_option.selected != alert_index:
 			alert_option.select(alert_index)
 		alert_option.disabled = replay_mode or not bool(_active_friendly()["alive"])
+	if ping_btn != null:
+		_refresh_probe_buttons()
+		var pinger := _active_friendly()
+		var ping_queued := bool(pinger.get("ping_queued", false))
+		var ping_wait := _ping_wait(pinger)
+		if ping_queued:
+			ping_btn.text = "Ping: queued"
+		elif ping_wait > 0 and bool(pinger.get("alive", false)):
+			ping_btn.text = "Ping in %d s" % ping_wait
+		else:
+			ping_btn.text = "Ping"
+		ping_btn.disabled = replay_mode or state != "plan" or not bool(pinger.get("alive", false)) or (not ping_queued and ping_wait > 0)
 	if formation_option != null:
 		var form := _formation_of(_active_friendly())
 		var form_index := 0
@@ -6867,6 +8208,14 @@ func _draw() -> void:
 		_draw_range_ring(ringed, 56.0, Color(1.0, 0.9, 0.3), "56", rc, mid_world, mid_screen, px, font)
 		_draw_range_ring(ringed, 90.0, Color(1.0, 0.4, 0.3), "90", rc, mid_world, mid_screen, px, font)
 		_draw_range_ring(ringed, float(_beam_reach(ringed)), Color(0.6, 0.9, 1.0), "beam reach %d" % _beam_reach(ringed), rc, mid_world, mid_screen, px, font)
+
+	for p in pings:
+		_draw_ping(p, mid_world, mid_screen, px, font)
+	for pr in probes:
+		_draw_probe(pr, mid_world, mid_screen, px, font)
+	_draw_probe_killers(mid_world, mid_screen, px)
+	_draw_light_signals(mid_world, mid_screen, px, font)
+	_draw_move_orders(mid_world, mid_screen, px, font)
 
 	for s in fleet:
 		if not _is_hostile(s) or _detected_ship(s):
@@ -7358,7 +8707,7 @@ func _zoom_at(mouse: Vector2, factor: float) -> void:
 
 func _light(sh: Dictionary) -> Dictionary:
 	# Only the fields the movement step reads. Copying the whole ship (with its grid) was the slowdown.
-	return {
+	var copy := {
 		"pos": sh["pos"], "vel": sh["vel"], "facing": sh["facing"],
 		"plan_facing": sh["plan_facing"], "plan_thrust": sh["plan_thrust"], "coast": sh.get("coast", false),
 		"id": sh.get("id", ""), "launcher_boxes": sh.get("launcher_boxes", []), "wedge_side": sh.get("wedge_side", ""),
@@ -7366,6 +8715,11 @@ func _light(sh: Dictionary) -> Dictionary:
 		"data": sh["data"], "damage_state": sh.get("damage_state"),
 		"formation_id": sh.get("formation_id", 0), "formation_settled": sh.get("formation_settled", false),
 	}
+	if sh.has("dest"):
+		copy["dest"] = sh["dest"]
+		copy["dest_has_facing"] = sh.get("dest_has_facing", false)
+		copy["dest_facing"] = sh.get("dest_facing", 0.0)
+	return copy
 
 
 # Runs a light copy of every living ship forward t seconds. Returns {"pos": {id: Vector2},
@@ -7405,6 +8759,7 @@ func _predict(t: float) -> Dictionary:
 			if anchor_copies.has(mover_fid):
 				preview_q["_preview_anchor"] = anchor_copies[mover_fid]
 			_apply_maneuver(copy, preview_q, false)
+		_steer_destinations(copies, false, anchor_copies)
 		_steer_formations(copies, false, anchor_copies)
 		for sid in copies:
 			_step_ship(copies[sid], dt)
@@ -7443,10 +8798,10 @@ func _draw_ghosts(mid_world: Vector2, mid_screen: Vector2, px: float, font: Font
 	var t := time_slider.value
 	var plans := PackedStringArray()
 	for s in fleet:
-		plans.append("%d%.3f%.2f%s" % [int(s["alive"]), float(s["plan_facing"]), float(s["plan_thrust"]), str(s.get("coast", false))])
+		plans.append("%d%.3f%.2f%s%s" % [int(s["alive"]), float(s["plan_facing"]), float(s["plan_thrust"]), str(s.get("coast", false)), str(s.get("dest", "")) + str(s.get("dest_facing", ""))])
 	for fid in formations:
 		var fa: Dictionary = formations[fid]["anchor"]
-		plans.append("F%d:%.3f%.2f%s%.1f" % [fid, float(fa["plan_facing"]), float(fa["plan_thrust"]), str(fa.get("coast", false)), float(formations[fid]["spacing"])])
+		plans.append("F%d:%.3f%.2f%s%.1f%s" % [fid, float(fa["plan_facing"]), float(fa["plan_thrust"]), str(fa.get("coast", false)), float(formations[fid]["spacing"]), str(fa.get("dest", "")) + str(fa.get("dest_facing", ""))])
 	var key := "%.2f|%d|%d|%d|%d|%s" % [t, missiles.size(), queue.size(), next_order_id, next_formation_id * 100 + formations.size(), "".join(plans)]
 	if key != predict_key:
 		predict_key = key
