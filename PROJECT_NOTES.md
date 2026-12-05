@@ -7,13 +7,50 @@ README_PLAYTEST, docs/flight_and_planning.md.
 
 Rule references (C5.13 etc.) are to the SITS 2.0 Core Rulebook.
 
+## 0. Repository
+
+- Placement step (patch 32, not yet run in Godot). After Deploy, the battle opens in a "place" state
+  where the clock does not run. Each side's zone (DeploymentZone: 60 hexes deep (doubled after playtest), 120 wide, behind its
+  start point) is outlined for the friendly side only (enemies stay hidden). Friendly ships are
+  clamped into their zone and can be dragged there (a selected group moves together). Ctrl/Cmd-click
+  selects several ships; the panel's Form up button places them in the chosen formation around the
+  first selected ship. An "L" button beside each control group makes the selected ship that group's
+  lead; recalling the group selects its lead. Start battle moves to planning. The flagship is the
+  first living friendly (the #1 entry in the deployment list), as decided.
+
+- Pure modules added with headless tests (not yet wired into the scene, not yet run in Godot):
+  combat/command_chain.gd (command order and decider), combat/light_speed.gd (light lag and ping
+  reach), combat/deployment_zone.gd (zone geometry), combat/ship_mass.gd (reads data/class_mass.tsv,
+  which holds class tonnage from the ship books).
+
+- Checked against the repository at build 53 (2026-12-04). Code claims were checked against the source.
+- `.gitignore` covers the Godot cache (`.godot/`), macOS and Windows system files (`.DS_Store`,
+  `Thumbs.db`, `desktop.ini`), editor and temporary files, and export folders.
+- Still tracked on purpose: `*.uid` files (Godot 4 needs them), `*.csv.import` and `*.col.translation`
+  (they hold import settings and the translation table for each hit-location sheet).
+- Before the .gitignore takes effect, files that git already tracks must be untracked once. This does
+  not delete anything on disk. Run these in Terminal, inside the project folder:
+
+      git rm -r --cached .godot
+      git ls-files | grep DS_Store | xargs git rm --cached
+      git add .gitignore PROJECT_NOTES.md
+      git commit -m "Add .gitignore; stop tracking Godot cache and .DS_Store"
+      git push
+
+  In GitHub Desktop, the commit and push can be done from the Changes tab once the `git rm --cached`
+  lines have run. After the commit, `.godot/` and `.DS_Store` should no longer appear as changes.
+- Do the `git rm --cached` step while nothing else is pending, so the commit contains only this change.
+
 ## 1. Status
 
 - Latest build: 53. `BUILD_LABEL` in playtest.gd reads 53.
 - Scenario: chosen on the deployment screen, 1-12 ships per side (default Falcon + Apollo vs Chanson, 200 hexes).
-- playtest.gd is ~3,600 lines. Extracted so far: combat/missile_controller, ship_motion,
-  control_groups, firing_arcs; damage_resolver, hit_location_grid, ship_damage_state;
-  replay/cycle_event_log; sensors/contact_manager; ui/* cards and strips.
+- playtest.gd is ~7,500 lines (7,486 at build 53). Extracted so far: combat/missile_controller,
+  ship_motion, control_groups, firing_arcs, fleet_commander, formation_planner; damage_resolver,
+  hit_location_grid, ship_damage_state; replay/cycle_event_log; sensors/contact_manager;
+  campaign_state (scripts/); ui/* cards, strips, roster and timeline.
+- Extraction is behind. The big remaining blocks in playtest.gd are the UI build, the deployment
+  screen, and the per-ship missile and beam resolution.
 
 ### Build history since the notes were consolidated
 
@@ -518,9 +555,9 @@ Rules
   - Bow/stern armor is +1 on every sheet except Astra, Pegasus and Starhauler (+2/+2).
   - Mazur (LAC) has no hit location table (squadron damage track) and stays on the simple model.
   - Scale and core armor were already in the pilot JSONs; spot-checked Sword (5/1) and Pegasus
-    (1/0) against the sheets. Reliant and Mendelssohn sheets print SCALE 7.
+	(1/0) against the sheets. Reliant and Mendelssohn sheets print SCALE 7.
   - Whether a class gets the detailed model also needs its hit location CSV to have full-width
-    rows; the deployment list says "detailed damage" or "simple damage" for each class.
+	rows; the deployment list says "detailed damage" or "simple damage" for each class.
 - Hit table CSVs: the game assumes the top row is the starboard edge and rows are listed top to
   bottom as printed on the SSD. Check each ship's CSV against its SSD.
 - SI track in ship JSON: every number is treated as an octagon (explosion check, C6.4213). If the
@@ -532,8 +569,9 @@ Rules
 - Fleets, next steps: enemy ships rejoining their formation; several enemy formations (squadrons)
   for very large fleets; saving formations with control groups; speed-ups found with the new
   performance readout.
-- Control groups: group badge on the ship card. (Double-tap focus appears built; verify.)
-- Delete the old `_info_text` builder once the ship card is confirmed in play.
+- Control groups: group badge on the ship card and double-tap camera focus are both built (group
+  badge: ship card header line; focus: `_focus_on_group`). Verify in Godot.
+- Old text panel and `_info_text` builder: removed in patch 26. Done.
 - Damage leaking around the sidewall (C6.113) and the SI core cascade (C circles, C6.4211).
 - Escorts: PD sharing built in Build 34. Still to do: let the escort hold back some PD for itself
   (C5.143 allows it); escort chooses how many kills to donate; the AI uses escorts once it has more
@@ -602,6 +640,124 @@ Rules
   boarding; damage control and repair assignments; crew fatigue/casualties; campaign layer
   (research unlocks, logistics, repairs, persistence).
 
+## 6a. Requested 2026-12-04: design notes and build order
+
+Not started. Listed here so they can be scheduled against the rest of section 6.
+
+### Requests
+
+1. Demand surrender. The demand goes to the ship with the most senior officer (or the most
+   influential character). The enemy commander accepts or refuses based on the state of their whole
+   fleet. Personality changes the odds: an uptight or hard-line commander refuses more often, a
+   compassionate one accepts earlier. Rulebook hook: D2.224 (a surrendering ship gives its full cost
+   to the enemy, minus 0.2 VP per officer and 0.01 per enlisted rating). Builds on Strike colors (Build 32).
+2. Pre-battle deployment and formation. Before the fight the player sees the battle map and deploys ships
+   inside a deployment zone. Control groups are set at this point, each with a designated lead ship.
+   The enemy is hidden unless the scenario reveals it.
+3. Probes. Fired from a ship, they travel ballistically, which is very hard to detect. They collect data
+   and send it to the firing ship by laser, so data arrives at light speed. The probe keeps the
+   link and compensates when its ship moves. On command, after light lag, the probe emits an active
+   pulse that detects nearby ships, and the pulse reveals the probe to the enemy. Enemy commanders react
+   to that information by readying crews and fleets. Rulebook hook: recon drones (B5.142, single-use
+   searches; D4.13, extra drones cost 2 points each). Probes can draw on the same recon drone counts.
+4. Scouts. Low-emission, fast, hard-to-detect ships that behave like probes, but carry a crew and
+   officers, can be assigned characters, level up, and are under direct player control. Stealth
+   hook: B5.141 (+1 to the detection roll per level of stealth disadvantage). Wedge-down detection
+   at a tenth of range (B5.145) is the closest existing model for low emissions.
+5. Active pings on every ship. The player selects any ship and emits a full ping. Pings reveal the
+   emitter. The enemy reacts the same way it reacts to a probe pulse.
+6. Officer personalities. Characters carry a personality trait that affects surrender, reaction to
+   pings, and crew decisions. Characters in the books already have personalities, so the data should
+   come from the books where they exist.
+7. Intelligence and dossiers (strategic layer). Before a battle the intelligence service presents a
+   dossier: who commands which ship. Intelligence may know nothing, so dossiers can be empty or wrong.
+   Belongs with the campaign strategic layer, which has not started.
+
+### Dependencies and order
+
+- Blocking first: the Godot playtest checklist (section 8). Nothing built after this should be
+  scheduled until the current code has run in the editor.
+- A. Deployment zone, lead ships per control group, and the scenario reveal flag (request 2).
+  Builds on the deployment screen (Build 44) and control groups. Needs the hidden-enemy decision
+  below, since hidden enemies touch the sensor model (section 4 surprise item).
+- B. Full ping on any ship (request 5). Small once the contact model supports a revealed emitter.
+  Enemy reaction goes into fleet_commander.gd. Ship and probe pings share one code path.
+- C. Officer personalities and the surrender demand (requests 6 and 1). Personality data first, then
+  the demand. Surrender uses the existing Strike colors path and fleet_commander.gd.
+- D. Probes (request 3). Large: ballistic flight, laser data link with light lag, the link
+  surviving ship movement, and the probe pulse. Depends on the hex-scale decision below.
+- E. Scouts (request 4). Probes plus crew, officers, XP and manual control. Depends on D and on
+  the crew and campaign systems already in place.
+- F. Intelligence dossiers (request 7). After the strategic layer starts. Not in the near term.
+
+Why this order: A and B use the most code that already exists and give visible playtest value soon.
+C adds personality, which the campaign and dossier work will need later. D and E are the largest
+and need the scale decision first.
+
+### Decisions (answered 2026-12-04)
+
+Settled by the owner:
+- Ping reach: 180 hexes (twice the radius of the 90-hex ring). Built as LightSpeed.PING_RADIUS_HEXES.
+- Havenite ranks: US-style names. Built as CommandChain.RANKS (Ensign to Admiral).
+- Flagship: the ship in position #1 of the deployment list at battle start (chosen by the player).
+- Command order: flagship, then the other ships by tonnage, heaviest first. Ties keep deployment order.
+- Deployment zone and hidden enemies: as proposed below (accepted).
+
+Decided by the assistant on the owner's delegation (iterate in play):
+- Light speed: 10 hexes per second (LightSpeed.LIGHT_HEXES_PER_S). A 200-hex link takes 20 seconds.
+- Search target: 5 to 10 minutes (30 to 60 turns of 10 seconds). Scouts use top thrust 5 (max speed
+  2.5 hex/s) and an 80-hex sensor. That sweeps the 200-hex battle disc in about 5 minutes, so one scout
+  is enough for the target. Probes use the same sensor value and rely on passive detection until pinged.
+- Command decision: the decider is the highest-ranking officer on the first surviving ship in command
+  order (CommandChain.decider_ship, decider_rank). This is a reading of the owner's wording; confirm
+  in play.
+
+Still to confirm:
+
+1. Search time and light lag. Target: a scout or probe finds the enemy in 5 to 10 minutes (30 to 60
+   ten-second turns; the request's "60 to 100 turns" is 10 to 17 minutes, so confirm which). A scout
+   at top thrust 5 has max speed 2.5 hex/s (house rule: max speed = top thrust x 0.5), so it covers
+   about 750 hexes in 5 minutes and about 1,500 in 10. A 200-hex battle disc at 80-hex detection
+   (B5 table) is fully swept in about 5 minutes; at 40-hex detection, two scouts are needed. Light lag:
+   the rulebook's tactical hex is 0.8 light-seconds, which makes light about 1.25 hex/s. That is slower
+   than our missiles (6 hex/s), so the book's scale can't be used literally. Proposed house rule: light
+   covers 10 hexes/s. A 200-hex link then takes about 20 seconds (two turns), enough to matter without
+   stalling play. Confirm the constant (or give another).
+2. Ping reach. "Twice the diameter" of the 90 ring is 360 hexes, which covers the whole map and more.
+   Twice the ring's radius (90 x 2 = 180 hexes, the ring's diameter) is the likely meaning. Proposed:
+   180 hexes, at light speed, so it reaches the far side about 18 seconds after emission at 10 hexes/s.
+   Confirm 180 or 360.
+3. Command hierarchy. Ranks are a new officer field, tied to the existing promotion system (Build 38).
+   The rulebook and ship books name these ranks: Ensign, Lieutenant, Lieutenant Commander, Commander,
+   Captain, Commodore, Rear Admiral, Admiral (Manticoran examples in the books), Flotillenadmiral
+   (Andermani). The Havenite (People's Navy) ranks are not in the two ship books or the rulebook.
+   Do not encode a Havenite rank table until it is confirmed from a source. Proposed order: the
+   flagship first, then the other ships by tonnage, heaviest first. The decider is the highest-ranking
+   officer on the first surviving ship in that order. Ties go to the earlier ship in the order, so no
+   vote is needed. Confirm: flagship is the heaviest ship by default, or a player choice.
+4. Deployment zone (accepted). Band 60 hexes deep (doubled after playtest) from each side's starting edge, 120 hexes wide, a
+   lead-ship marker for each control group.
+5. Hidden enemies (accepted). Each scenario sets whether the enemy starts hidden. A ping or probe pulse
+   reveals it.
+
+## 6c. Movement ideas from Total War (noted 2026-12-05, not scheduled)
+
+- Placement: pressing on a member of a selected group keeps the group and drags it, the formation
+  keeps its shape, and the zone is framed by the camera. Built (patch 34, not yet run in Godot).
+- Planning: a move order for a whole formation or group (a destination, the formation arrives as
+  one), like Total War's move command. Builds on the formation steering already in the game.
+- Rotate a formation by dragging with the other mouse button, so it can face a new heading as it moves.
+- Selecting one member of a formation selects the whole formation (not yet built; needs the
+  formation membership lookup).
+
+## 6b. Future scenarios: officer casualties (noted 2026-12-04, not scheduled)
+
+- Officers and characters can die when the bridge they are on is struck. Use the bridge hit rules
+  (C6.441, bridge damage and crew checks, already in the game) to decide when a bridge officer is
+  lost. Interesting for scripted scenarios: a commander killed in battle changes the command order.
+- Depends on: the officer roster (campaign), the bridge damage model, and the command order in
+  command_chain.gd. The command order already recomputes when a ship falls out of the line.
+
 ## 7. Rulebook answers for "deliberately provisional" items
 
 | Item | Rule | Summary |
@@ -625,6 +781,8 @@ max thrust down to circles (C6.465) risks SI hits; no life support (C6.423) forc
 surrender scores full points (D2.224). A state machine built on these tracks fits better than a hull %.
 
 ## 8. Playtest checklist (nothing below has been confirmed in Godot)
+
+Each item is a check for the next Godot session. Record a result only after running it in the editor.
 
 Headless tests
 

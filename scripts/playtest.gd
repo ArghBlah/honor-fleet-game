@@ -8,6 +8,7 @@ const TubeStatusType = preload("res://scripts/ui/tube_status.gd")
 const ShipMotionType = preload("res://scripts/combat/ship_motion.gd")
 const ControlGroupsType = preload("res://scripts/combat/control_groups.gd")
 const FiringArcsType = preload("res://scripts/combat/firing_arcs.gd")
+const DeploymentZoneType = preload("res://scripts/combat/deployment_zone.gd")
 const TimelineStripType = preload("res://scripts/ui/timeline_strip.gd")
 const ReadoutStripType = preload("res://scripts/ui/readout_strip.gd")
 const FleetRosterType = preload("res://scripts/ui/fleet_roster.gd")
@@ -145,6 +146,14 @@ var control_groups: Dictionary = {}       # group number -> ship keys, kept for 
 var group_chips: Array[Button] = []
 var timeline_strip: Control
 var new_game_btn: Button
+var place_panel: PanelContainer
+var place_formation_option: OptionButton
+var place_spacing_spin: SpinBox
+var place_anchor := Vector2.ZERO        # centre of the friendly deployment zone (set when placement begins)
+var place_enemy_anchor := Vector2.ZERO
+var drag_key := ""                      # ship being dragged during placement
+var drag_last := Vector2.ZERO
+var group_leads: Dictionary = {}        # control group number -> lead ship id
 var new_game_armed_until := 0   # ticks (ms) until a second press confirms New game; 0 means not armed
 var strike_btn: Button
 var campaign = null              # CampaignState: officers, XP, drydock list, requisition points
@@ -411,6 +420,7 @@ func _new_game() -> void:
 	next_order_id = 1
 	launch_group = []
 	control_groups = {}
+	group_leads = {}
 	sync_launch_enabled = true
 	status_refresh_accum = 0.0
 	event_sample_accum = 0.0
@@ -821,6 +831,12 @@ func _build_ui() -> void:
 		chip.gui_input.connect(_on_chip_input.bind(n))
 		groups_row.add_child(chip)
 		group_chips.append(chip)
+		var lead_btn := Button.new()
+		lead_btn.text = "L"
+		lead_btn.custom_minimum_size = Vector2(28, 0)
+		lead_btn.tooltip_text = "Make the selected ship the lead of control group %d. Recalling the group selects its lead." % n
+		lead_btn.pressed.connect(_set_group_lead.bind(n))
+		groups_row.add_child(lead_btn)
 	panel.add_child(_section_panel(groups_row, Color(0.06, 0.1, 0.1, 0.92)))
 	panel.add_child(_section_panel(row3, Color(0.05, 0.08, 0.12, 0.92)))
 
@@ -896,6 +912,36 @@ func _build_ui() -> void:
 	fleet_roster.offset_bottom = 46.0 + 26.0 + 44.0 * 3.0 + 6.0 + 26.0
 	fleet_roster.picked.connect(_on_roster_picked)
 	add_child(fleet_roster)
+	place_panel = PanelContainer.new()
+	place_panel.anchor_left = 0.5
+	place_panel.anchor_right = 0.5
+	place_panel.offset_left = -300.0
+	place_panel.offset_right = 300.0
+	place_panel.offset_top = 90.0
+	place_panel.offset_bottom = 140.0
+	place_panel.visible = false
+	var place_row := HBoxContainer.new()
+	place_panel.add_child(place_row)
+	place_formation_option = OptionButton.new()
+	for i in range(1, FORMATION_TYPES.size()):
+		place_formation_option.add_item(str(FORMATION_TYPES[i][1]), i)
+	place_row.add_child(place_formation_option)
+	place_spacing_spin = SpinBox.new()
+	place_spacing_spin.min_value = 4.0
+	place_spacing_spin.max_value = 60.0
+	place_spacing_spin.step = 1.0
+	place_spacing_spin.value = FORMATION_DEFAULT_SPACING
+	place_row.add_child(place_spacing_spin)
+	var form_btn := Button.new()
+	form_btn.text = "Form up selected"
+	form_btn.tooltip_text = "Ctrl/Cmd-click two or more ships, pick a formation, then press this."
+	form_btn.pressed.connect(_on_place_form_pressed)
+	place_row.add_child(form_btn)
+	var start_btn := Button.new()
+	start_btn.text = "Start battle"
+	start_btn.pressed.connect(_on_start_battle_pressed)
+	place_row.add_child(start_btn)
+	add_child(place_panel)
 	timeline_strip = TimelineStripType.new()
 	timeline_strip.anchor_left = 0.5
 	timeline_strip.anchor_right = 0.5
@@ -2405,6 +2451,10 @@ func _gui_input(event: InputEvent) -> void:
 			map_hover = moved_to
 			queue_redraw()
 	if event is InputEventMouseMotion:
+		if drag_key != "" and (event.button_mask & MOUSE_BUTTON_MASK_LEFT) != 0:
+			_drag_placed_ships(_screen_to_world(event.position))
+			accept_event()
+			return
 		if box_pending and (event.button_mask & MOUSE_BUTTON_MASK_LEFT) != 0:
 			box_end = event.position
 			if box_start.distance_to(box_end) > 6.0:
@@ -2444,6 +2494,10 @@ func _gui_input(event: InputEvent) -> void:
 			replay_dragging = event.pressed
 			accept_event()
 		return
+	if not event.pressed and event.button_index == MOUSE_BUTTON_LEFT and drag_key != "":
+		drag_key = ""
+		accept_event()
+		return
 	if not event.pressed and event.button_index == MOUSE_BUTTON_LEFT and box_pending:
 		box_pending = false
 		if box_active:
@@ -2457,6 +2511,19 @@ func _gui_input(event: InputEvent) -> void:
 	# Cross-platform additive selection: Command on macOS, Control elsewhere,
 	# with Shift as an accessibility fallback.
 	var group_modifier: bool = bool(event.ctrl_pressed) or bool(event.meta_pressed) or bool(event.shift_pressed)
+	if state == "place" and not group_modifier and launch_group.size() > 1:
+		var under := _friendly_at(event.position)
+		if under != "" and launch_group.has(under):
+			drag_key = under
+			drag_last = _screen_to_world(event.position)
+			accept_event()
+			return
+	if state == "place" and _try_select_ship(event.position, group_modifier):
+		if not _is_hostile(_ship(selected_ship)):
+			drag_key = selected_ship
+			drag_last = _screen_to_world(event.position)
+		accept_event()
+		return
 	if _try_select_ship(event.position, group_modifier):
 		accept_event()
 		return
@@ -2466,10 +2533,201 @@ func _gui_input(event: InputEvent) -> void:
 	if state == "plan" and _active_friendly()["alive"] and _wheel_click(event.position):
 		accept_event()
 		return
-	if state == "plan" and event.position.y < size.y - PANEL_H:
+	if (state == "plan" or state == "place") and event.position.y < size.y - PANEL_H:
 		box_pending = true
 		box_start = event.position
 		box_end = event.position
+
+
+# ---------- pre-battle placement ----------
+
+func _screen_to_world(p: Vector2) -> Vector2:
+	return last_mid_world + (p - last_mid_screen) / last_px
+
+
+# The friendly ship under the cursor (id), or "" if none.
+func _friendly_at(p: Vector2) -> String:
+	var best := SHIP_CLICK_RADIUS
+	var found := ""
+	for s in fleet:
+		if not bool(s["alive"]) or _is_hostile(s):
+			continue
+		var d := p.distance_to(last_mid_screen + (Vector2(s["pos"]) - last_mid_world) * last_px)
+		if d < best:
+			best = d
+			found = str(s["id"])
+	return found
+
+
+func _centroid(ships: Array) -> Vector2:
+	var sum := Vector2.ZERO
+	var n := 0
+	for s in ships:
+		if bool(s["alive"]):
+			sum += Vector2(s["pos"])
+			n += 1
+	return sum / float(maxi(1, n))
+
+
+# Opens the placement step: the clock stops, friendly ships are pulled into their zone, the panel opens.
+func _begin_placement() -> void:
+	state = "place"
+	drag_key = ""
+	place_anchor = _centroid(friendlies)
+	place_enemy_anchor = _centroid(hostiles)
+	cam_follow = true
+	for s in friendlies:
+		s["pos"] = DeploymentZoneType.clamp_to(Vector2(s["pos"]), place_anchor, place_enemy_anchor)
+	var corners := _zone_corners()
+	_log("[color=#aaaaaa]Zone debug: anchor %s, enemy %s, %d corners, first corner %s.[/color]" % [str(place_anchor.round()), str(place_enemy_anchor.round()), corners.size(), str(corners[0].round()) if not corners.is_empty() else "none"])
+	place_panel.visible = true
+	_log("[color=#9fd8ff]Placement: drag ships inside the zone. Ctrl/Cmd-click several ships, pick a formation and press Form up. The L button beside a group sets its lead. Start battle when ready.[/color]")
+	_update_status()
+	queue_redraw()
+
+
+# Moves the selected group (or just the dragged ship) with the cursor. A group moves as a unit: if any
+# member would leave the zone, the step is halved until everyone fits, so the formation keeps its shape.
+func _drag_placed_ships(world: Vector2) -> void:
+	var delta := world - drag_last
+	drag_last = world
+	var movers: Array = []
+	for key in launch_group:
+		var s := _ship(key)
+		if not s.is_empty() and not _is_hostile(s):
+			movers.append(s)
+	if movers.is_empty():
+		var single := _ship(drag_key)
+		if not single.is_empty() and not _is_hostile(single):
+			movers.append(single)
+	if movers.size() == 1:
+		var only: Dictionary = movers[0]
+		only["pos"] = DeploymentZoneType.clamp_to(Vector2(only["pos"]) + delta, place_anchor, place_enemy_anchor)
+	elif movers.size() > 1:
+		var step := delta
+		var fits := false
+		for _i in range(8):
+			fits = true
+			for s in movers:
+				if not DeploymentZoneType.contains(Vector2(s["pos"]) + step, place_anchor, place_enemy_anchor):
+					fits = false
+					break
+			if fits:
+				break
+			step *= 0.5
+		if not fits:
+			step = Vector2.ZERO
+		for s in movers:
+			s["pos"] = Vector2(s["pos"]) + step
+	queue_redraw()
+
+
+# Lays a formation out around origin. The shape is kept: the origin is moved inside the zone, then the
+# spacing is shrunk until every ship fits. Ships are never squashed onto the zone edge, so they cannot overlap.
+func _fit_formation(offsets: Array, origin: Vector2, facing: float) -> Array:
+	var spacing_scale := 1.0
+	for _attempt in range(20):
+		var pts: Array = []
+		var all_in := true
+		for o in offsets:
+			var p := origin + (o as Vector2).rotated(facing) * spacing_scale
+			pts.append(p)
+			if not DeploymentZoneType.contains(p, place_anchor, place_enemy_anchor):
+				all_in = false
+		if all_in:
+			return pts
+		spacing_scale *= 0.9
+	var fallback: Array = []
+	for o in offsets:
+		fallback.append(DeploymentZoneType.clamp_to(origin + (o as Vector2).rotated(facing) * spacing_scale, place_anchor, place_enemy_anchor))
+	return fallback
+
+
+# Places the selected ships in the chosen formation around the first selected ship (the guide).
+func _on_place_form_pressed() -> void:
+	if state != "place":
+		return
+	var members: Array = []
+	for key in launch_group:
+		var s := _ship(key)
+		if not s.is_empty() and bool(s["alive"]) and not _is_hostile(s):
+			members.append(s)
+	if members.size() < 2:
+		_log("Select at least two ships (Ctrl/Cmd-click) before forming up.")
+		return
+	var type := str(FORMATION_TYPES[place_formation_option.selected + 1][0])
+	var spacing := float(place_spacing_spin.value)
+	var guide: Dictionary = members[0]
+	var offsets := FormationPlannerType.slot_offsets(type, members.size(), spacing)
+	var origin := DeploymentZoneType.clamp_to(Vector2(guide["pos"]), place_anchor, place_enemy_anchor)
+	var placed := _fit_formation(offsets, origin, float(guide["facing"]))
+	for k in range(members.size()):
+		members[k]["pos"] = placed[k]
+	_form_up(members, type, spacing, true)
+	for s in members:
+		s["formation_settled"] = true
+	_log("Placed %d ships in %s, guided by %s." % [members.size(), _formation_name(type).to_lower(), guide["name"]])
+	queue_redraw()
+
+
+# Ends placement: the flagship is the ship at #1 in the deployment list (the first living friendly).
+func _on_start_battle_pressed() -> void:
+	if state != "place":
+		return
+	state = "plan"
+	drag_key = ""
+	place_panel.visible = false
+	_log("[color=green]Battle begins. Planning turn 1.[/color]")
+	_update_status()
+	queue_redraw()
+
+
+# The lead button beside a group: the selected ship, if it is in that group, becomes its lead.
+func _set_group_lead(number: int) -> void:
+	if not control_groups.has(number):
+		_log("Control group %d is empty." % number)
+		return
+	var key := selected_ship
+	var members: Array = control_groups[number]
+	if not members.has(key):
+		_log("Select a ship that belongs to control group %d to make it the lead." % number)
+		return
+	group_leads[number] = key
+	_log("%s leads control group %d." % [_ship(key)["name"], number])
+	_update_status()
+
+
+# Corners of the friendly deployment zone in world coordinates (empty before placement).
+func _zone_corners() -> Array:
+	if place_anchor.distance_to(place_enemy_anchor) < 0.001:
+		return []
+	var toward := (place_enemy_anchor - place_anchor).normalized()
+	var rear := -toward
+	var side := Vector2(-rear.y, rear.x)
+	var half := DeploymentZoneType.WIDTH / 2.0
+	var depth := DeploymentZoneType.DEPTH
+	return [
+		place_anchor + side * half,
+		place_anchor - side * half,
+		place_anchor - side * half + rear * depth,
+		place_anchor + side * half + rear * depth,
+	]
+
+
+# Friendly deployment zone, drawn as a glowing yellow outline. Enemy zones are not drawn: enemies stay hidden.
+func _draw_friendly_zones() -> void:
+	var world_corners := _zone_corners()
+	if world_corners.is_empty():
+		return
+	var corners := PackedVector2Array()
+	for p in world_corners:
+		corners.append(last_mid_screen + (p - last_mid_world) * last_px)
+	var fill := PackedVector2Array(corners)
+	draw_colored_polygon(fill, Color(1.0, 0.85, 0.2, 0.04))
+	corners.append(corners[0])
+	draw_polyline(corners, Color(1.0, 0.85, 0.2, 0.10), 10.0)
+	draw_polyline(corners, Color(1.0, 0.85, 0.2, 0.22), 5.0)
+	draw_polyline(corners, Color(1.0, 0.85, 0.2, 0.9), 1.5)
 
 
 func _try_select_missile(mouse: Vector2) -> bool:
@@ -2967,7 +3225,7 @@ func _focus_on_group(keys: Array[String]) -> void:
 
 
 func _assign_group(number: int) -> void:
-	if state != "plan":
+	if state != "plan" and state != "place":
 		return
 	var keys: Array[String] = ControlGroupsType.living_members(launch_group, _alive_map())
 	if keys.is_empty():
@@ -2980,7 +3238,7 @@ func _assign_group(number: int) -> void:
 
 
 func _recall_group(number: int) -> void:
-	if state != "plan":
+	if state != "plan" and state != "place":
 		return
 	if not control_groups.has(number):
 		_log("Control group %d is empty." % number)
@@ -2994,8 +3252,9 @@ func _recall_group(number: int) -> void:
 		_focus_on_group(keys)
 	last_recall_number = number
 	last_recall_msec = now
+	var lead := str(group_leads.get(number, ""))
 	launch_group = keys
-	selected_ship = keys[0]
+	selected_ship = lead if keys.has(lead) else keys[0]
 	selection_focus = "ship"
 	thrust_slider.set_value_no_signal(clampf(float(_helm_ship()["plan_thrust"]) * float(_helm_ship()["max_speed"]) / maxf(0.001, _group_slowest()) * 100.0, 0.0, 100.0))
 	_on_thrust_changed(thrust_slider.value)
@@ -3005,6 +3264,7 @@ func _recall_group(number: int) -> void:
 
 
 func _clear_group(number: int) -> void:
+	group_leads.erase(number)
 	if control_groups.erase(number):
 		_log("Control group %d cleared." % number)
 	_update_status()
@@ -4047,6 +4307,7 @@ func _on_deploy_confirmed() -> void:
 	_remember_deploy()
 	deploy_popup.hide()
 	_new_game()
+	_begin_placement()
 	_log("[color=green]Deployed %s against %s at %d hexes.[/color]" % [_ship_names(friendlies), _ship_names(hostiles), int(start_range)])
 
 
@@ -6799,6 +7060,9 @@ func _draw() -> void:
 	var bounds := Rect2(Vector2(framed[0]["pos"]), Vector2.ZERO) if not framed.is_empty() else Rect2()
 	for s in framed:
 		bounds = bounds.expand(Vector2(s["pos"]))
+	if state == "place":
+		for zp in _zone_corners():
+			bounds = bounds.expand(zp)
 	if cam_follow:
 		cam_pos = bounds.get_center()
 	var mid_world: Vector2 = cam_pos
@@ -6816,6 +7080,9 @@ func _draw() -> void:
 	last_px = px
 	last_mid_world = mid_world
 	last_mid_screen = mid_screen
+	# Drawn early, straight after the background, so a later error in the draw pass cannot hide it.
+	if state == "place":
+		_draw_friendly_zones()
 	# Screen position of every ship, computed once per frame.
 	var screen := {}
 	for s in fleet:

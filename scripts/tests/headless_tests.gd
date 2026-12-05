@@ -13,6 +13,10 @@ const TubeStatusType = preload("res://scripts/ui/tube_status.gd")
 const ShipMeterType = preload("res://scripts/ui/meter.gd")
 const ShipMotionType = preload("res://scripts/combat/ship_motion.gd")
 const FiringArcsType = preload("res://scripts/combat/firing_arcs.gd")
+const CommandChainType = preload("res://scripts/combat/command_chain.gd")
+const LightSpeedType = preload("res://scripts/combat/light_speed.gd")
+const DeploymentZoneType = preload("res://scripts/combat/deployment_zone.gd")
+const ShipMassType = preload("res://scripts/combat/ship_mass.gd")
 const ControlGroupsType = preload("res://scripts/combat/control_groups.gd")
 const TimelineStripType = preload("res://scripts/ui/timeline_strip.gd")
 const FleetCommanderType = preload("res://scripts/combat/fleet_commander.gd")
@@ -395,6 +399,48 @@ func _test_contact_quality_progression() -> void:
 	_check(cm.quality("hostile", "salvo-1") == Q_LOST, "losing the detection marks the contact LOST")
 	_check(not cm.is_currently_detected("hostile", "salvo-1"), "a LOST contact is not currently detected")
 	_check(cm.quality("hostile", "unknown") == Q_UNDETECTED, "unknown contacts read as UNDETECTED")
+
+
+func _test_command_chain() -> void:
+	var ships := [{"id": "falcon", "tons": 70500}, {"id": "reliant", "tons": 881250}, {"id": "apollo", "tons": 126000}, {"id": "chanson", "tons": 78000}]
+	var order: Array[String] = CommandChainType.order(ships, "falcon")
+	_check(order == ["falcon", "reliant", "apollo", "chanson"], "flagship first, then heaviest to lightest")
+	var no_flag: Array[String] = CommandChainType.order(ships, "")
+	_check(no_flag[0] == "reliant", "with no flagship picked, the heaviest ship leads")
+	var tie_ships := [{"id": "a", "tons": 100}, {"id": "b", "tons": 100}]
+	_check(CommandChainType.order(tie_ships, "")[0] == "a", "equal tonnage keeps deployment order")
+	var alive := {"falcon": false, "reliant": true, "apollo": true, "chanson": true}
+	_check(CommandChainType.decider_ship(order, alive) == "reliant", "the first surviving ship decides when the flagship is lost")
+	_check(CommandChainType.decider_ship(order, {}) == "", "no decider when no ship survives")
+	var ranks := {"reliant": [5, 3], "apollo": [7]}
+	_check(CommandChainType.decider_rank("reliant", ranks) == 5, "the highest-ranking officer on the decider ship is the decider")
+	_check(CommandChainType.RANKS[5] == "Captain", "rank tier 5 is Captain")
+
+
+func _test_light_and_ping() -> void:
+	_check(is_equal_approx(LightSpeedType.lag_seconds(200.0), 20.0), "200 hexes takes light 20 seconds")
+	_check(LightSpeedType.ping_reaches(180.0), "a ping reaches 180 hexes")
+	_check(not LightSpeedType.ping_reaches(181.0), "a ping does not reach beyond 180 hexes")
+
+
+func _test_deployment_zone() -> void:
+	var start := Vector2(-100.0, 0.0)
+	var enemy := Vector2(100.0, 0.0)
+	_check(DeploymentZoneType.contains(Vector2(-115.0, 10.0), start, enemy), "a point behind the start line is in the zone")
+	_check(not DeploymentZoneType.contains(Vector2(-90.0, 0.0), start, enemy), "a point in front of the start line is outside the zone")
+	_check(not DeploymentZoneType.contains(Vector2(-115.0, 70.0), start, enemy), "a point too far to the side is outside the zone")
+	_check(not DeploymentZoneType.contains(Vector2(-170.0, 0.0), start, enemy), "a point deeper than 60 hexes is outside the zone")
+	var inside := DeploymentZoneType.clamp_to(Vector2(-115.0, 10.0), start, enemy)
+	_check(inside.is_equal_approx(Vector2(-115.0, 10.0)), "a point inside the zone is unchanged by clamping")
+	var far := DeploymentZoneType.clamp_to(Vector2(-200.0, 200.0), start, enemy)
+	_check(far.is_equal_approx(Vector2(-160.0, 60.0)), "a point outside the zone is pulled to its nearest corner")
+
+
+func _test_ship_mass() -> void:
+	var masses: Dictionary = ShipMassType.parse("class_id\tmass_tons\tsource\nfalcon\t70500\tSB1\nbad line\nchanson\t78000\tSB1\n")
+	_check(int(masses["falcon"]) == 70500, "class mass is read from the TSV")
+	_check(int(masses["chanson"]) == 78000, "every valid row is read")
+	_check(not masses.has("bad line"), "malformed rows are skipped")
 
 
 func _test_firing_arcs() -> void:

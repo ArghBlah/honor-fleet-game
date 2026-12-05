@@ -1,0 +1,17 @@
+# Godot 4 editor cache. Godot rebuilds it when the project opens, so it never belongs in git.
+.godot/
+
+# macOS and Windows system files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Editor and temporary files
+*.tmp
+*~
+.vscode/
+.idea/
+
+# Export output is built, not source
+/export/
+/builds/
