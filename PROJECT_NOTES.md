@@ -89,9 +89,9 @@ Working with the owner
 
 ## 1. Status
 
-- Latest build: 76. `BUILD_LABEL` in playtest.gd reads 76.
+- Latest build: 79. `BUILD_LABEL` in playtest.gd reads 79.
 - Scenario: chosen on the deployment screen, 1-12 ships per side (default Falcon + Apollo vs Chanson, 200 hexes).
-- playtest.gd is ~11,100 lines (11,137 at Build 76; 10,545 at Build 75; 10,317 at Build 74; 9,167 at Build 64). Extracted so far:
+- playtest.gd is ~11,700 lines (11,661 at Build 79; 11,474 at Build 78; 11,375 at Build 77; 11,137 at Build 76; 10,545 at Build 75; 10,317 at Build 74; 9,167 at Build 64). Extracted so far:
   combat/boarding (Build 76, rules only), combat/cm_planner and combat/ship_explosion (Build 70), ui/ship_silhouette (Build 69), combat/fire_distribution (Build 68), ui/command_icons (Build 67), combat/silent_running (Build 65),
   combat/missile_controller, combat/defense_resolver, ship_motion, control_groups, firing_arcs,
   fleet_commander, formation_planner; damage_resolver, hit_location_grid, ship_damage_state;
@@ -249,7 +249,8 @@ Working with the owner
   (brake-limited approach, turn first beyond 45 deg), stops within 2 hexes and turns to the arrival
   heading. Green dashed line, diamond marker, heading arrow and the members' arrival stations show
   on the map; the prediction ghosts follow the order. The heading wheel or a queued helm order
-  replaces a move order; a plain right-click on one of your ships cancels it. Clicking (or boxing)
+  replaces a move order; a plain right-click on one of your ships cancels it (Build 77: it opens
+  the ship menu instead, which has "Cancel move orders"). Clicking (or boxing)
   one member of a formation now selects the whole formation; Option-click picks a single ship.
   Wardroom popup has a solid opaque background.
 - Build 58: commanding officers with personalities, and the demand to surrender (section 6a item C).
@@ -512,6 +513,82 @@ Working with the owner
   Unidentified enemy: hull, missiles, countermissiles "unknown", no tube or PD grid, ECM unknown.
   Classified: "? / <class hull>  damage unknown", class tube and PD-station counts, readiness
   unknown. Identified, or out of the fight: everything, as before.
+  Owner integrated the fix round (2026-12-05). silent_running.gd checked: it is not the cause of
+  disappearing ships (it only halves detection range for silent ships); the hulk fix covers it.
+- Build 77 (owner's ideas of 2026-12-05 afternoon; decisions via questions):
+  Strike notices (owner: redirect if possible). When a ship strikes (or is captured while still
+  fighting), a "STRUCK" laser message goes at light speed to the other side's flagship (the
+  decider). On arrival the flagship sends a "RETARGET" order at light speed to each of its salvos
+  still flying at her (drawn as pale yellow pulses; enemy messages only when their flagship is
+  detected). Until its order arrives a salvo keeps homing on the hulk and can hit it; a struck ship
+  doesn't defend (no ECM, PD or CMs). On the order: _retarget_salvo as before (nearest enemy in
+  drive reach, +2 MQL, else drifts). Destroyed targets still retarget at once. A hulk that is
+  finished off breaks up ("The struck hulk of ... breaks up"), leaves the map, and counts as
+  destroyed; craft flying to it turn back. Only salvos launched before she struck get orders.
+  Ship menu (owner: movement and formations, ship status). Right-click one of your ships (no drag)
+  for a menu: Cancel move orders, Broadside, formation type, spacing (3/5/8/12/20/30), wedge
+  level/port/starboard, CM posture, crew alert, run silent / go loud. Current choices are ticked.
+  It acts on the linked selection if the ship is in it, otherwise selects that ship first. The
+  SHIP and FORMATION compartments and the Run silent button are hidden from the bar (still built,
+  holding the choices). Right-click empty space still gives a move order; the throttle, time bar
+  and maneuver row are unchanged.
+  Engineering ships (owner: a new class, data drafted by Dia). Code side done: a class with
+  "engineering": true in its data carries the minefields and satellites ("mines" and "satellites"
+  in the data, defaults 3 and 4); every other ship carries none. Until a fleet has an engineering
+  ship, it keeps the old allowance (1 and 1 per ship), with a gray log line. The class file itself
+  is NOT written yet: needs one *_pilot.json from the owner as a template.
+  Enemy parity (owner: later, with the campaign): gaps recorded in section 6e item 11.
+- Build 78 (owner's report and request, 2026-12-05 afternoon):
+  FIX (not yet confirmed in Godot): at the start of a battle the fleet steered back to where it was
+  first deployed, and a new move order took a long time to get organised. Cause: a formation's
+  anchor (the point its stations hang from) was set when the formation was made, before or during
+  placement (_deploy_start_formation, Form up), and placement then moved the ships: clamped into
+  the zone at the start of placement, or dragged. Start battle never moved the anchor, so every
+  member steered back to its station around the old spot, and the anchor started any move order
+  from there. Now Start battle (_reanchor_formations) plans each of your formations again around
+  the ships as placed, facing the lead's heading, at rest, members on station. Gray-blue log line:
+  "N formations set up where you placed them."
+  Weapons Options drawer facelift: header (options icon, WEAPONS OPTIONS, a one-line hint, a close
+  ×), then labelled compartments with a coloured edge like the command bar. Missiles row (weapons
+  colour): LAUNCH (Ballistic coast, Off-bore tubes, Wait until tubes bear), TIMING (Activate after,
+  Impact after), FLEET FIRE (Spread fire). Defense row (amber, CMD_DEFENSE_COL): COUNTERMISSILES
+  (Reserve, Cover escorts), ESCORT (Escort partner). Every option has a tinted icon. New icons in
+  ui/command_icons.gd: ballistic, off_bore, wait_bear, timer, spread, reserve, escort. New helpers
+  _style_check and _option_caption. Behaviour of every option unchanged; Activate after and
+  Impact after gained tooltips.
+  Owner confirmed the anchor fix works (2026-12-05).
+- Build 79 (owner's playtest of battle 8, 12 v 12, and requests; decisions via questions):
+  Why your missiles dominated (from the owner's log): (1) the enemy never launched a missile in 8
+  cycles: it only fired inside AI_FIRE_RANGE (90), and you fired ballistic from 219 hexes; (2) the
+  fleets were unequal: Reliant (52 tubes, 1,560 missiles) and ten 14-18-tube ships against nine
+  Bastogne DDs, a Conqueror CL and an Astra AMC: 244 missiles at each launch time; (3) retargeting
+  never wasted an overkill: salvos turned on ships up to 125 hexes away for +2 MQL; (4) enemy CMs did
+  fire (9 times) but a DD's array kills about 3 missiles of a 22-missile salvo; (5) enemy ships never
+  covered each other.
+  Enemy fire judgement (owner: the commander should judge). _ai_fire_decision: inside 90 hexes as
+  before; beyond, a long ballistic shot timed to light the drives once the target is back inside
+  ~81 hexes, if the ship is closing at 1 hex/s or more, the drift is 60 s or less, and its magazine
+  is at least 40% full. Otherwise it holds and keeps closing. Hearing one of your pings puts the
+  whole enemy fleet at action stations (ai_fleet_alerted) and re-forms it if it has scattered.
+  Enemy cover: ships the enemy forms up set cm_cover, and the enemy's CM code now honours it, so
+  formation mates' CMs engage salvos aimed at each other (within AUTO_CM_RANGE).
+  Retargeting (owner: penalty grows with distance): +2 MQL plus 1 per 10 hexes to the new target
+  (_retarget_penalty; RETARGET_MQL_PER_HEXES). 6 hexes: +2; 40: +6; 114: +13.
+  Flagship strikes (owner: both sides). When a side's flagship strikes (not through a fleet
+  surrender, which already strikes everyone), a light-speed orange "STRIKE" order goes to each of its
+  other ships. On arrival each strikes, unless its captain is a Hard-liner or Glory-seeker, who
+  fights on. Your own fleet follows the same rule.
+  Control groups at deployment (owner): at Start battle, a formation whose ships belong to
+  different control groups is split; each group of 2+ ships becomes its own formation of the same
+  type and spacing, then every formation is re-anchored where it sits. Single ships sail alone;
+  ungrouped ships stay together. A ship in two groups goes with the lower number.
+  Movable panels (owner: roster, ship/salvo cards, weapons options). New ui/floating_panel.gd: a
+  frame with a title bar; drag it to move, corner grip to resize (content scrolls), "-" to
+  minimise, Lock to fix it, double-click the title to reset. Saved in user://honor_fleet_layout.cfg.
+  Until resized, a frame follows its content (roster up to 60% of the free height). The drawer's
+  own title moved to the frame's title bar.
+  Zoom: ZOOM_MAX 12 -> 60, and ships grow with the zoom past about 25 px per hex (_ship_scale; the
+  cap was 24 px, now 160).
 ## 2. House rules in effect (not in the book)
 
 - Identification (Build 74, replaces the Build 73 rule): follows the contact manager's stages for
@@ -1430,6 +1507,20 @@ Battle map (requested 2026-12-05, "soon"):
    BUILT in Build 75: all four (hull numbers hidden until identified, sidewall shimmer, missile
    drive trails, beam muzzle flash on the side facing the target). Further ideas: CM and PD tracer
    polish, a debris drift after a ship is destroyed, escape pods (section 6) as small dots.
+11. Enemy parity for the campaign layer (owner, 2026-12-05: equalize later, with the campaign).
+   From reading the code (Build 77). The enemy already: plans fire and spreads it, fires ballistic
+   salvos at long range, launches CMs by posture, rolls its wedge against big salvos, forms up and
+   escorts damaged ships, withdraws, pings and answers pings, launches probes toward contacts, shoots
+   down probes, picks alert levels, strikes its colours, strikes at minefields it knows of, deploys
+   one satellite on cycle 1 (from the first ship with one left; it is stealthy, so you may never
+   see it), boards your struck or disabled ships, sends strike notices.
+   The enemy never: lays minefields; runs silent; demands your surrender (it only answers yours);
+   pulses its probes or satellites; uses linked or impact-synchronised salvos (it uses one common
+   activation delay); uses off-bore tube settings or waiting for tubes to bear; boards healthy
+   ships; uses control groups or the time-bar maneuvers; earns or spends campaign XP, requisition
+   or the wardroom (its grades are rolled each battle); keeps prizes or intel; repairs between
+   battles (no drydock). Satellites: only one, only on cycle 1, and engineering ships aren't
+   preferred yet.
 ## 6b. Future scenarios: officer casualties (noted 2026-12-04, not scheduled)
 
 - Officers and characters can die when the bridge they are on is struck. Use the bridge hit rules
@@ -1468,6 +1559,54 @@ Headless tests (owner has stopped running these, Build 69; kept for reference)
 
 - `godot --headless --path . -s res://scripts/tests/headless_tests.gd` → "N passed, 0 failed".
   If it fails to compile, the bug may be in the test file.
+
+Enemy judgement, retargeting, flag strikes, groups, panels, zoom (Build 79)
+
+- Files: NEW scripts/ui/floating_panel.gd (install first: playtest.gd preloads it), then
+  scripts/playtest.gd, and these notes.
+- Replay the owner's battle setup. Expect enemy "plans N ballistic salvos" lines well before 90
+  hexes once it holds your ships (after your ping it pings back), and enemy salvos arriving.
+- Retargeting: "+N for the new target" now grows with distance (114 hexes: +13).
+- Enemy CMs: "Countermissiles (Bastogne ...)" lines against salvos aimed at a neighbour.
+- Flag strikes: get the enemy flagship to strike on its own. Orange STRIKE pulses to each enemy
+  ship; on arrival they strike, except "refuses the order to strike" for Hard-liners and
+  Glory-seekers.
+- Groups: in placement, set control groups 1 and 2 from the starting formation, Start battle. The
+  log says "Control groups now sail as separate formations"; a move order to group 1 moves only it.
+- Panels: drag each title bar, resize with the corner, minimise, Lock (no dragging), double-click
+  to reset. Quit and restart Godot: the layout is kept. Ship card and salvo card share a frame.
+- Zoom: wheel in well past the old limit; hulls get big.
+
+Formation start fix and options drawer (Build 78)
+
+- Files: scripts/ui/command_icons.gd (new icons; install first), scripts/playtest.gd, these notes.
+- Start fix: deploy with a starting formation, drag the fleet somewhere else in the zone, press
+  Start battle, commit with no orders. The ships should stay where you put them (no drift back).
+  Then give a move order: the formation should set off straight away, in shape.
+- Also try: Form up during placement, then drag the group; and a fleet with no formation (single
+  ships should behave exactly as before).
+- Options drawer: press Options. Header with a close ×, two rows of labelled compartments with
+  icons. Check each control still works (log lines and the queued salvo use the settings).
+- The × and the Options button both close it.
+
+Strike notices, ship menu, engineering rule (Build 77)
+
+- Files: scripts/playtest.gd and these notes only.
+- Ship menu: right-click one of your ships (don't drag). The menu shows the ship's name, then
+  movement, formation, spacing, wedge, CM posture, alert and silent running, with current choices
+  ticked. Try each one; the log should say the same thing the old bar control said. With a linked
+  group selected, right-click a member: the header says "(N ships)" and the choice applies to all.
+  The bottom bar no longer has the SHIP and FORMATION sections or Run silent.
+- Right-click empty space: still a move order. Right-click-drag: move with facing, as before.
+- Strike notices: get an enemy ship to strike while your salvos are inbound. A pale yellow
+  "STRUCK" pulse runs from it to your flagship, then "RETARGET" pulses run out to each salvo. A
+  salvo that arrives first still hits the hulk (no ECM/PD against it); later ones turn on another
+  enemy (yellow "loses ... and turns on" line) or drift. Enough damage: "The struck hulk of ...
+  breaks up" and it leaves the map.
+- Enemy salvos at your ship that strikes: they keep coming for a while, then turn away. You only
+  see the enemy's pulses if its flagship is on your sensors.
+- Engineering rule: with today's ships, a gray line says no fleet has an engineering ship and
+  every ship keeps its old minefield and satellite. Nothing else should change.
 
 Boarding craft (Build 76)
 

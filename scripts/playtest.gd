@@ -15,6 +15,7 @@ const FleetRosterType = preload("res://scripts/ui/fleet_roster.gd")
 const CampaignStateType = preload("res://scripts/campaign_state.gd")
 const ShipCardType = preload("res://scripts/ui/ship_card.gd")
 const SalvoCardType = preload("res://scripts/ui/salvo_card.gd")
+const FloatingPanelType = preload("res://scripts/ui/floating_panel.gd")   # Build 79: movable, resizable HUD panels
 const ContactManagerType = preload("res://scripts/sensors/contact_manager.gd")
 const FleetCommanderType = preload("res://scripts/combat/fleet_commander.gd")
 const FormationPlannerType = preload("res://scripts/combat/formation_planner.gd")
@@ -67,7 +68,7 @@ const SPEED_KNEE := 2.0          # HOUSE: turn rate halves at this speed (hexes 
 const MISSILE_SPEED := 6.0
 const BALLISTIC_LAUNCH_SPEED := 3.0 # Ejection/coast speed relative to launching ship       # HOUSE: hexes per second (about 4x the fastest ship)
 const DEFAULT_START_RANGE := 200.0   # hexes between the two sides at the start, unless the deployment screen sets another
-const ZOOM_MAX := 12.0
+const ZOOM_MAX := 60.0          # Build 79: was 12; zoom in close enough to see the hulls
 const ZOOM_MIN := 0.5
 const AI_SALVO_TIMES := [0.0, 4.0, 8.0] # HOUSE: Chanson firing opportunities per cycle
 const FIRE_SPREAD_SHARE := 0.3          # HOUSE (Build 68): a group volley aims to destroy at least 30% of the enemy group
@@ -101,7 +102,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "76"
+const BUILD_LABEL := "79"
 const QUEUE_EPSILON := 0.001 # Floating-point tolerance for scheduled orders
 const WEDGE_ROLL_BASE := 12.0    # HOUSE: seconds to roll = this / roll rating (Chanson's 6 rolls in 2 s)
 const HELM_ROLL_TIME := {"POOR": 1.3, "AVG": 1.0, "VETERAN": 0.8, "ELITE": 0.65}  # HOUSE: wedge roll time by helm grade
@@ -359,6 +360,7 @@ var craft_fire_acc := 0.0       # defensive fire at craft is rolled once a game 
 var fire_aiming := false        # the next right-click picks the target for a manual salvo (Build 66)
 var probe_killers: Array = []   # countermissiles in flight at probes (see _step_probe_killers)
 var light_signals: Array = []   # your laser messages in flight, drawn moving at light speed (see _draw_light_signals)
+var strike_notices: Array = []  # Build 77: "she has struck" messages on their way to the other side's flagship
 var ai_ping_answers: Array = [] # [due time, enemy ship id, where the heard ping came from]
 var sat_btn: Button
 var silent_btn: Button
@@ -554,6 +556,7 @@ func _new_game() -> void:
 		SilentRunningType.reset(s)
 	ai_last_seen = {}
 	ai_search_point = null
+	_assign_engineering_stores()
 	# Build 76: say which of your ships carry boarding craft.
 	var craft_parts := PackedStringArray()
 	for s in friendlies:
@@ -606,6 +609,9 @@ func _new_game() -> void:
 	board_aiming = false
 	craft_fire_acc = 0.0
 	light_signals = []
+	strike_notices = []
+	fleet_strike_orders = []
+	ai_fleet_alerted = false
 	ai_ping_answers = []
 	minefields = []
 	mine_strikes = []
@@ -711,6 +717,7 @@ const CMD_SHIP_COL := Color(1.0, 0.78, 0.4)
 const CMD_FORM_COL := Color(0.8, 0.72, 1.0)
 const CMD_QUEUED_COL := Color(1.0, 0.76, 0.28)
 const CMD_SILENT_COL := Color(0.72, 0.62, 1.0)
+const CMD_DEFENSE_COL := Color(1.0, 0.75, 0.35)   # Build 78: defense compartments of the options drawer
 const ALERT_LAMP := {"action": Color(1.0, 0.38, 0.3), "high": Color(1.0, 0.76, 0.28), "ease": Color(0.5, 1.0, 0.6)}
 
 
@@ -782,6 +789,37 @@ func _group_heading(text: String, color: Color) -> Label:
 	return label
 
 
+# Build 78: an options checkbox with a tinted icon beside its text, like the command bar buttons.
+func _style_check(cb: CheckBox, icon_name: String, color: Color) -> void:
+	cb.icon = _icon(icon_name)
+	cb.add_theme_constant_override("icon_max_width", CMD_ICON_PX)
+	cb.add_theme_constant_override("h_separation", 5)
+	for key in ["icon_normal_color", "icon_hover_color", "icon_focus_color", "icon_pressed_color", "icon_hover_pressed_color"]:
+		cb.add_theme_color_override(key, color)
+
+
+# Build 78: a small icon and caption in front of a number box in the options drawer.
+func _option_caption(parent: HBoxContainer, icon_name: String, text: String, color: Color, tip: String) -> void:
+	var pair := HBoxContainer.new()
+	pair.add_theme_constant_override("separation", 4)
+	pair.tooltip_text = tip
+	pair.mouse_filter = Control.MOUSE_FILTER_PASS
+	var pic := TextureRect.new()
+	pic.texture = _icon(icon_name)
+	pic.modulate = color
+	pic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	pic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	pic.custom_minimum_size = Vector2(CMD_ICON_PX, CMD_ICON_PX)
+	pic.mouse_filter = Control.MOUSE_FILTER_PASS
+	pair.add_child(pic)
+	var label := Label.new()
+	label.text = text
+	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	label.mouse_filter = Control.MOUSE_FILTER_PASS
+	pair.add_child(label)
+	parent.add_child(pair)
+
+
 func _section_panel(content: Control, tint: Color, filled: bool = false) -> PanelContainer:
 	var box := PanelContainer.new()
 	var style := StyleBoxFlat.new()
@@ -832,28 +870,60 @@ func _build_ui() -> void:
 	var groups_box := _compartment(line2, "GROUPS", CMD_GROUPS_COL)
 	var ship_box := _compartment(line2, "SHIP", CMD_SHIP_COL)
 	var form_box := _compartment(line2, "FORMATION", CMD_FORM_COL)
-	# Options drawer: hidden until the Options button is pressed. Two labelled rows: missile
-	# settings and defense settings. Campaign buttons live in their own small menu.
+	# Options drawer: hidden until the Options button is pressed. Build 78: the same look as the
+	# command bar: a header, then labelled compartments with icons (missiles in the weapons colour,
+	# defense in amber). Campaign buttons live in their own small menu.
 	var options_box := VBoxContainer.new()
-	options_box.add_theme_constant_override("separation", 4)
+	options_box.add_theme_constant_override("separation", 6)
+	var opt_header := HBoxContainer.new()
+	opt_header.add_theme_constant_override("separation", 8)
+	var opt_title_icon := TextureRect.new()
+	opt_title_icon.texture = _icon("options")
+	opt_title_icon.modulate = CMD_WEAPONS_COL
+	opt_title_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	opt_title_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	opt_title_icon.custom_minimum_size = Vector2(CMD_ICON_PX, CMD_ICON_PX)
+	opt_title_icon.queue_free()   # Build 79: the frame's title bar names the panel now
+	var opt_title := Label.new()
+	opt_title.text = "WEAPONS OPTIONS"
+	opt_title.add_theme_color_override("font_color", CMD_WEAPONS_COL)
+	opt_title.add_theme_font_size_override("font_size", 13)
+	opt_title.queue_free()
+	var opt_hint := Label.new()
+	opt_hint.text = "Missile settings apply to the next salvo you queue. Defense settings apply to the selected ship or formation."
+	opt_hint.add_theme_color_override("font_color", Color(0.62, 0.7, 0.78))
+	opt_hint.add_theme_font_size_override("font_size", 11)
+	opt_hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	opt_header.add_child(opt_hint)
+	var opt_close := Button.new()
+	opt_close.text = "×"
+	opt_close.flat = true
+	opt_close.tooltip_text = "Close the options (the Options button does the same)."
+	opt_header.add_child(opt_close)
+	options_box.add_child(opt_header)
 	options_missile_row = HBoxContainer.new()
+	options_missile_row.add_theme_constant_override("separation", 6)
 	options_defense_row = HBoxContainer.new()
+	options_defense_row.add_theme_constant_override("separation", 6)
 	options_box.add_child(options_missile_row)
 	options_box.add_child(options_defense_row)
-	options_missile_row.add_child(_group_heading("MISSILES", Color(0.45, 0.85, 1.0)))
-	options_defense_row.add_child(_group_heading("DEFENSE", Color(1.0, 0.75, 0.35)))
-	advanced_row = options_missile_row
-	advanced_panel = _section_panel(options_box, Color(0.1, 0.15, 0.22, 0.94), true)
+	var opt_launch := _compartment(options_missile_row, "LAUNCH", CMD_WEAPONS_COL)
+	var opt_timing := _compartment(options_missile_row, "TIMING", CMD_WEAPONS_COL)
+	var opt_fleet := _compartment(options_missile_row, "FLEET FIRE", CMD_WEAPONS_COL)
+	var opt_cms := _compartment(options_defense_row, "COUNTERMISSILES", CMD_DEFENSE_COL)
+	var opt_escort := _compartment(options_defense_row, "ESCORT", CMD_DEFENSE_COL)
+	advanced_row = opt_launch
+	advanced_panel = _section_panel(options_box, Color(0.04, 0.07, 0.11, 0.95), true)
+	var drawer_style := advanced_panel.get_theme_stylebox("panel") as StyleBoxFlat
+	if drawer_style != null:
+		drawer_style.border_color = Color(CMD_WEAPONS_COL, 0.55)
+		drawer_style.border_width_top = 2
+		drawer_style.content_margin_left = 10.0
+		drawer_style.content_margin_right = 10.0
+		drawer_style.content_margin_top = 6.0
+		drawer_style.content_margin_bottom = 6.0
 	advanced_panel.visible = false
-	# Popover above the command bar: it covers part of the map instead of pushing the bar off-screen.
-	advanced_panel.anchor_left = 0.0
-	advanced_panel.anchor_right = 0.0
-	advanced_panel.anchor_top = 1.0
-	advanced_panel.anchor_bottom = 1.0
-	advanced_panel.offset_left = 10.0
-	advanced_panel.offset_top = -PANEL_H - 6.0
-	advanced_panel.offset_bottom = -PANEL_H - 6.0
-	advanced_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	# Build 79: the drawer lives in a movable frame (see _build_panel_frames), not anchored here.
 	add_child(advanced_panel)
 
 	var t_label := Label.new()
@@ -895,22 +965,22 @@ func _build_ui() -> void:
 	ballistic_check = CheckBox.new()
 	ballistic_check.text = "Ballistic coast"
 	ballistic_check.tooltip_text = "Launch inert. The salvo inherits the ship's velocity and activates later."
+	_style_check(ballistic_check, "ballistic", CMD_WEAPONS_COL)
 	advanced_row.add_child(ballistic_check)
 
 	off_bore_check = CheckBox.new()
 	off_bore_check.text = "Off-bore tubes"
 	off_bore_check.tooltip_text = "House rule: tubes that don't bear on the enemy fire too, as a separate salvo. Powered: +%d MQL while the missiles turn. With Ballistic coast: they drift out along their tubes and lie in wait, then set up their attack when they activate." % OFF_BORE_MQL_PENALTY
+	_style_check(off_bore_check, "off_bore", CMD_WEAPONS_COL)
 	advanced_row.add_child(off_bore_check)
 
 	wait_arc_check = CheckBox.new()
 	wait_arc_check.text = "Wait until tubes bear"
 	wait_arc_check.button_pressed = true
 	wait_arc_check.tooltip_text = "A queued salvo holds until enough tubes bear on the enemy, then fires. It fires with whatever bears by the end of the cycle. Linked salvos wait for each other."
+	_style_check(wait_arc_check, "wait_bear", CMD_WEAPONS_COL)
 	advanced_row.add_child(wait_arc_check)
 
-	var spread_label := Label.new()
-	spread_label.text = "Spread fire"
-	advanced_row.add_child(spread_label)
 	spread_spin = SpinBox.new()
 	spread_spin.min_value = 0
 	spread_spin.max_value = 100
@@ -918,11 +988,9 @@ func _build_ui() -> void:
 	spread_spin.value = round(FIRE_SPREAD_SHARE * 100.0)
 	spread_spin.suffix = "%"
 	spread_spin.tooltip_text = "When a linked group fires together (Fire or Manual Fire), it spreads its missiles so each target gets about enough to destroy it, aiming to destroy at least this share of the enemy ships it can see.\nYour chosen target is always engaged first. A target too tough for one ship takes as many ships as it needs; one the whole group can't destroy takes everyone.\n0% = everyone fires on the chosen target."
-	advanced_row.add_child(spread_spin)
+	_option_caption(opt_fleet, "spread", "Spread fire", CMD_WEAPONS_COL, spread_spin.tooltip_text)
+	opt_fleet.add_child(spread_spin)
 
-	var reserve_label := Label.new()
-	reserve_label.text = "CM reserve"
-	options_defense_row.add_child(reserve_label)
 	cm_reserve_spin = SpinBox.new()
 	cm_reserve_spin.min_value = 0
 	cm_reserve_spin.max_value = 200
@@ -932,7 +1000,8 @@ func _build_ui() -> void:
 		for ship in _posture_ships():
 			ship["cm_reserve"] = int(v)
 	)
-	options_defense_row.add_child(cm_reserve_spin)
+	_option_caption(opt_cms, "reserve", "Reserve", CMD_DEFENSE_COL, cm_reserve_spin.tooltip_text)
+	opt_cms.add_child(cm_reserve_spin)
 	cm_cover_check = CheckBox.new()
 	cm_cover_check.text = "Cover escorts"
 	cm_cover_check.tooltip_text = "Automatic countermissiles also engage salvos aimed at the other friendly ship, not just this one."
@@ -940,7 +1009,8 @@ func _build_ui() -> void:
 		for ship in _posture_ships():
 			ship["cm_cover"] = on
 	)
-	options_defense_row.add_child(cm_cover_check)
+	_style_check(cm_cover_check, "cm_2", CMD_DEFENSE_COL)
+	opt_cms.add_child(cm_cover_check)
 	escort_check = CheckBox.new()
 	escort_check.text = "Escort partner"
 	escort_check.tooltip_text = "Each cycle this ship makes a crew check to escort the other friendly ship (C5.143). While escorting and within %d hexes, on the side a salvo comes from, its point defense also fires at salvos hitting its partner." % int(ESCORT_PD_RANGE)
@@ -948,18 +1018,18 @@ func _build_ui() -> void:
 		for ship in _posture_ships():
 			ship["escort_partner"] = on
 	)
-	options_defense_row.add_child(escort_check)
+	_style_check(escort_check, "escort", CMD_DEFENSE_COL)
+	opt_escort.add_child(escort_check)
 
-	var activation_label := Label.new()
-	activation_label.text = "Activate after"
-	advanced_row.add_child(activation_label)
 	activation_spin = SpinBox.new()
 	activation_spin.min_value = 0.5
 	activation_spin.max_value = 60.0
 	activation_spin.step = 0.5
 	activation_spin.value = 10.0
 	activation_spin.suffix = " s"
-	advanced_row.add_child(activation_spin)
+	activation_spin.tooltip_text = "Ballistic coast: how long the salvo drifts inert before its drive lights."
+	_option_caption(opt_timing, "timer", "Activate after", CMD_WEAPONS_COL, activation_spin.tooltip_text)
+	opt_timing.add_child(activation_spin)
 
 	sync_mode_option = OptionButton.new()
 	sync_mode_option.add_icon_item(_icon("sync"), "Sync launch")
@@ -968,17 +1038,16 @@ func _build_ui() -> void:
 	sync_mode_option.tooltip_text = "Launch together, or calculate separate launch times for a shared estimated impact time."
 	sync_mode_option.item_selected.connect(func(_index: int) -> void: _update_status())
 	weapons.add_child(sync_mode_option)
-	var impact_label := Label.new()
-	impact_label.text = "Impact after"
-	advanced_row.add_child(impact_label)
 	impact_delay_spin = SpinBox.new()
 	impact_delay_spin.min_value = 5.0
 	impact_delay_spin.max_value = 90.0
 	impact_delay_spin.step = 0.5
 	impact_delay_spin.value = 20.0
 	impact_delay_spin.suffix = " s"
+	impact_delay_spin.tooltip_text = "Sync impact: linked salvos time their launches to arrive together this long after the marked time."
 	impact_delay_spin.value_changed.connect(func(_value: float) -> void: _update_status())
-	advanced_row.add_child(impact_delay_spin)
+	_option_caption(opt_timing, "sync", "Impact after", CMD_WEAPONS_COL, impact_delay_spin.tooltip_text)
+	opt_timing.add_child(impact_delay_spin)
 
 	launch_btn = Button.new()
 	launch_btn.text = "Fire"
@@ -994,6 +1063,7 @@ func _build_ui() -> void:
 	options_btn.toggled.connect(func(on: bool) -> void:
 		advanced_panel.visible = on
 	)
+	opt_close.pressed.connect(func() -> void: options_btn.button_pressed = false)
 
 	# Campaign menu: a small popover (above the command bar, on the right) for the battle and
 	# campaign buttons, so they don't crowd the Options drawer.
@@ -1222,6 +1292,12 @@ func _build_ui() -> void:
 		groups_row.add_child(pair)
 	panel.add_child(line2)
 	panel.add_child(_section_panel(row3, Color(0.05, 0.08, 0.12, 0.92)))
+	# Build 77: wedge, CM posture, alert, formation, spacing, broadside and silent running moved to
+	# the ship menu (right-click one of your ships). The controls stay, hidden, holding the choices.
+	ship_box.get_parent().visible = false
+	form_box.get_parent().visible = false
+	silent_btn.visible = false
+	_build_ship_menu()
 
 	row3.add_child(t_label)
 	row3.add_child(thrust_slider)
@@ -1287,12 +1363,7 @@ func _build_ui() -> void:
 	row3.add_child(remove_order_btn)
 
 	fleet_roster = FleetRosterType.new()
-	fleet_roster.anchor_left = 0.0
-	fleet_roster.anchor_right = 0.0
-	fleet_roster.offset_left = 10.0
-	fleet_roster.offset_right = 310.0
-	fleet_roster.offset_top = 46.0
-	fleet_roster.offset_bottom = 46.0 + 26.0 + 44.0 * 3.0 + 6.0 + 26.0
+	fleet_roster.custom_minimum_size = Vector2(ROSTER_W, 26.0 + 44.0 * 3.0 + 6.0 + 26.0)
 	fleet_roster.picked.connect(_on_roster_picked)
 	add_child(fleet_roster)
 	place_panel = PanelContainer.new()
@@ -1335,23 +1406,14 @@ func _build_ui() -> void:
 	timeline_strip.scrubbed.connect(_on_timeline_scrubbed)
 	add_child(timeline_strip)
 	ship_card = ShipCardType.new()
-	ship_card.anchor_left = 1.0
-	ship_card.anchor_right = 1.0
-	ship_card.offset_left = -350.0
-	ship_card.offset_right = -10.0
-	ship_card.offset_top = 10.0
-	ship_card.offset_bottom = 570.0
+	ship_card.custom_minimum_size = Vector2(340.0, 560.0)
 	ship_card.visible = false
 	add_child(ship_card)
 	salvo_card = SalvoCardType.new()
-	salvo_card.anchor_left = 1.0
-	salvo_card.anchor_right = 1.0
-	salvo_card.offset_left = -350.0
-	salvo_card.offset_right = -10.0
-	salvo_card.offset_top = 10.0
-	salvo_card.offset_bottom = 480.0
+	salvo_card.custom_minimum_size = Vector2(340.0, 470.0)
 	salvo_card.visible = false
 	add_child(salvo_card)
+	_build_panel_frames()
 
 
 
@@ -2234,9 +2296,10 @@ func _move_click(event: InputEventMouseButton) -> void:
 		_update_status()
 		queue_redraw()
 		return
-	# A plain right-click on one of your own ships cancels the selection's move orders.
+	# Build 77: a plain right-click on one of your own ships opens the ship menu (movement,
+	# formation, wedge, countermissiles, alert, silent running). Empty space still gives a move order.
 	if not dragged and _friendly_at(move_start_screen) != "":
-		_cancel_move_orders()
+		_open_ship_menu(_friendly_at(move_start_screen), event.global_position)
 	else:
 		_issue_move_order(_screen_to_world(move_start_screen), dragged, drag.angle())
 	_update_status()
@@ -2278,6 +2341,111 @@ func _cancel_move_orders() -> void:
 		_log("No move order to cancel (right-click empty space to give one).")
 	else:
 		_log("Move order cancelled: %s (throttle to zero)." % ", ".join(cancelled))
+
+
+# ---------- ship menu (Build 77, owner's idea: fewer controls in the bottom bar) ----------
+# Right-click one of your ships. If it is part of the current linked selection the menu acts on the
+# whole selection (as the bar did); otherwise it selects that ship first. The old bar controls still
+# exist, hidden, and hold the current choices; the menu drives them through their own handlers.
+
+var ship_menu: PopupMenu
+const SPACING_CHOICES := [3, 5, 8, 12, 20, 30]
+const MENU_CANCEL_MOVE := 1
+const MENU_BROADSIDE := 2
+const MENU_FORMATION := 100      # + index into FORMATION_TYPES
+const MENU_SPACING := 200        # + index into SPACING_CHOICES
+const MENU_WEDGE := 300          # + 0 level, 1 port, 2 starboard
+const MENU_CM := 400             # + 0 manual .. 3 heavy
+const MENU_ALERT := 500          # + index into ALERT_LEVELS
+const MENU_SILENT := 600
+
+
+func _build_ship_menu() -> void:
+	ship_menu = PopupMenu.new()
+	ship_menu.add_theme_constant_override("icon_max_width", CMD_ICON_PX)
+	ship_menu.id_pressed.connect(_on_ship_menu)
+	add_child(ship_menu)
+
+
+func _open_ship_menu(key: String, at: Vector2) -> void:
+	if state != "plan" or replay_mode:
+		return
+	var s := _ship(key)
+	if s.is_empty() or not bool(s["alive"]):
+		return
+	if not (key in launch_group):
+		_on_roster_picked(key)
+	var active := _active_friendly()
+	var group_note := " (%d ships)" % launch_group.size() if launch_group.size() > 1 else ""
+	ship_menu.clear()
+	ship_menu.add_separator("%s%s" % [active["name"], group_note])
+	ship_menu.add_item("Cancel move orders", MENU_CANCEL_MOVE)
+	ship_menu.add_icon_item(_icon("broadside"), "Broadside to the enemy", MENU_BROADSIDE)
+	ship_menu.add_separator("Formation")
+	var form := _formation_of(active)
+	var current_type := str(form.get("type", "none")) if not form.is_empty() else "none"
+	for i in range(FORMATION_TYPES.size()):
+		ship_menu.add_radio_check_item(str(FORMATION_TYPES[i][1]), MENU_FORMATION + i)
+		ship_menu.set_item_checked(ship_menu.get_item_index(MENU_FORMATION + i), str(FORMATION_TYPES[i][0]) == current_type)
+	var spacing := float(form.get("spacing", formation_spacing_spin.value)) if not form.is_empty() else float(formation_spacing_spin.value)
+	for i in range(SPACING_CHOICES.size()):
+		var hx: int = SPACING_CHOICES[i]
+		ship_menu.add_radio_check_item("Spacing %d hexes%s" % [hx, " (screen: escorts share PD)" if hx <= 3 else ""], MENU_SPACING + i)
+		ship_menu.set_item_checked(ship_menu.get_item_index(MENU_SPACING + i), roundi(spacing) == hx)
+	ship_menu.add_separator("Wedge")
+	var wedge := str(active.get("wedge_side", ""))
+	var wedge_names := ["Level", "Wedge to port", "Wedge to starboard"]
+	var wedge_icons := ["wedge_level", "wedge_port", "wedge_starboard"]
+	for i in range(3):
+		ship_menu.add_icon_radio_check_item(_icon(wedge_icons[i]), wedge_names[i], MENU_WEDGE + i)
+		ship_menu.set_item_checked(ship_menu.get_item_index(MENU_WEDGE + i), wedge == ["", "port", "starboard"][i])
+	ship_menu.add_separator("Countermissiles")
+	var posture := str(active.get("cm_posture", "standard"))
+	var postures := ["manual", "light", "standard", "heavy"]
+	for i in range(4):
+		ship_menu.add_icon_radio_check_item(_icon("cm_%d" % i), "CM %s" % postures[i], MENU_CM + i)
+		ship_menu.set_item_checked(ship_menu.get_item_index(MENU_CM + i), posture == postures[i])
+	ship_menu.add_separator("Crew alert")
+	for i in range(ALERT_LEVELS.size()):
+		var level: String = ALERT_LEVELS[i]
+		ship_menu.add_icon_radio_check_item(CommandIconsType.texture("alert", ALERT_LAMP.get(level, Color.WHITE)), str(ALERT_NAMES[level]), MENU_ALERT + i)
+		ship_menu.set_item_checked(ship_menu.get_item_index(MENU_ALERT + i), _alert(active) == level)
+	ship_menu.add_separator("Emissions")
+	var silent_text := "Run silent"
+	if SilentRunningType.is_silent(active):
+		silent_text = "Go loud (%d s to full drive)" % int(SilentRunningType.WAKE_S)
+	elif SilentRunningType.is_waking(active):
+		silent_text = "Run silent again"
+	ship_menu.add_icon_item(_icon("silent"), silent_text, MENU_SILENT)
+	ship_menu.reset_size()
+	ship_menu.position = Vector2i(at)
+	ship_menu.popup()
+
+
+func _on_ship_menu(id: int) -> void:
+	if id == MENU_CANCEL_MOVE:
+		_cancel_move_orders()
+	elif id == MENU_BROADSIDE:
+		_on_broadside()
+	elif id >= MENU_SILENT:
+		_on_silent_pressed()
+	elif id >= MENU_ALERT:
+		alert_option.select(id - MENU_ALERT)
+		_on_alert_selected(id - MENU_ALERT)
+	elif id >= MENU_CM:
+		cm_posture_option.select(id - MENU_CM)
+		_on_cm_posture_selected(id - MENU_CM)
+	elif id >= MENU_WEDGE:
+		wedge_option.select(id - MENU_WEDGE)
+		_order_wedge(_active_friendly(), ["", "port", "starboard"][id - MENU_WEDGE])
+	elif id >= MENU_SPACING:
+		formation_spacing_spin.value = float(SPACING_CHOICES[id - MENU_SPACING])
+		_log("Formation spacing: %d hexes." % int(SPACING_CHOICES[id - MENU_SPACING]))
+	elif id >= MENU_FORMATION:
+		formation_option.select(id - MENU_FORMATION)
+		_on_formation_selected(id - MENU_FORMATION)
+	_update_status()
+	queue_redraw()
 
 
 # Steers every helm that has a move order (live ships and anchors, or the prediction's copies).
@@ -3432,9 +3600,81 @@ func _on_start_battle_pressed() -> void:
 	state = "plan"
 	drag_key = ""
 	place_panel.visible = false
+	_split_formations_by_groups()
+	_reanchor_formations()
 	_log("[color=green]Battle begins. Planning turn 1.[/color]")
 	_update_status()
 	queue_redraw()
+
+
+# Build 78 fix: formations made before or during placement kept their anchor (the point their
+# stations hang from) where they were formed, while placement moved the ships: clamped into the
+# zone, or dragged. At the start every member then steered back to its old station, and a new move
+# order started from there too. Now each of your formations is planned again around the ships as
+# placed, facing the way its lead faces, with no leftover course or move order.
+# Build 79 (owner): control groups made during placement are separate fleets. A formation whose
+# ships belong to different control groups (or partly to none) is split: each group with two or more
+# ships becomes its own formation of the same type and spacing; single ships and ungrouped ships
+# sail alone (ungrouped ships keep a formation together if two or more were in it). A ship in two
+# groups goes with the lower group number. _reanchor_formations then sets each one up where it is.
+func _split_formations_by_groups() -> void:
+	var claimed := {}
+	var numbers: Array = control_groups.keys()
+	numbers.sort()
+	for n in numbers:
+		for key in control_groups[n]:
+			if not claimed.has(str(key)):
+				claimed[str(key)] = int(n)
+	if claimed.is_empty():
+		return
+	var jobs: Array = []
+	for fid in formations.keys():
+		var form: Dictionary = formations[fid]
+		var members := _formation_members(form, ship_index)
+		if members.size() < 2 or _is_hostile(members[0]):
+			continue
+		var buckets := {}
+		for s in members:
+			var b := int(claimed.get(str(s["id"]), 0))
+			if not buckets.has(b):
+				buckets[b] = []
+			(buckets[b] as Array).append(s)
+		if buckets.size() < 2:
+			continue
+		jobs.append({"members": members, "buckets": buckets, "type": str(form["type"]), "spacing": float(form["spacing"])})
+	var made := PackedStringArray()
+	for job in jobs:
+		for s in job["members"]:
+			_leave_formation(s)
+		var buckets: Dictionary = job["buckets"]
+		for b in buckets.keys():
+			var ships: Array = buckets[b]
+			if ships.size() >= 2:
+				_form_up(ships, str(job["type"]), float(job["spacing"]), true)
+				made.append(("group %d" % int(b)) if int(b) > 0 else "ungrouped ships")
+	if not made.is_empty():
+		_log("[color=#9fd8ff]Control groups now sail as separate formations: %s.[/color]" % ", ".join(made))
+
+
+func _reanchor_formations() -> void:
+	var redo: Array = []
+	for fid in formations.keys():
+		var form: Dictionary = formations[fid]
+		var members := _formation_members(form, ship_index)
+		if members.size() < 2 or _is_hostile(members[0]):
+			continue
+		redo.append({"members": members, "type": str(form["type"]), "spacing": float(form["spacing"])})
+		form["anchor"] = {}
+	for r in redo:
+		var members: Array = r["members"]
+		for s in members:
+			s["vel"] = Vector2.ZERO
+			s["plan_thrust"] = 0.0
+		_form_up(members, str(r["type"]), float(r["spacing"]), true)
+		for s in members:
+			s["formation_settled"] = true
+	if not redo.is_empty():
+		_log("[color=#9fd8ff]%d formation%s set up where you placed %s.[/color]" % [redo.size(), "" if redo.size() == 1 else "s", "it" if redo.size() == 1 else "them"])
 
 
 # The lead button beside a group: the selected ship, if it is in that group, becomes its lead.
@@ -3836,7 +4076,42 @@ func _size_roster(count: int) -> void:
 	var compact := count > FleetRosterType.COMPACT_AFTER
 	var row_h: float = FleetRosterType.COMPACT_ROW_H if compact else FleetRosterType.ROW_H
 	fleet_roster.compact = compact
-	fleet_roster.offset_bottom = fleet_roster.offset_top + FleetRosterType.HEADER_H + row_h * float(count) + FleetRosterType.SIDE_GAP + FleetRosterType.FOOTER_H
+	fleet_roster.custom_minimum_size = Vector2(ROSTER_W, FleetRosterType.HEADER_H + row_h * float(count) + FleetRosterType.SIDE_GAP + FleetRosterType.FOOTER_H)
+
+
+# ---------- movable HUD panels (Build 79, owner request; ui/floating_panel.gd) ----------
+# The fleet roster, the selected ship/salvo card and the weapons options drawer each sit in a frame
+# with a title bar: drag to move, corner grip to resize, "-" to minimise, Lock to fix it in place,
+# double-click the title to reset it. Layouts are remembered between sessions.
+
+const ROSTER_W := 300.0
+var roster_frame: Control
+var card_frame: Control
+var options_frame: Control
+
+
+func _build_panel_frames() -> void:
+	var view := get_viewport_rect().size
+	var free_h := maxf(200.0, view.y - PANEL_H - 70.0)
+	roster_frame = FloatingPanelType.new()
+	add_child(roster_frame)
+	roster_frame.setup("roster", "FLEET", Color(0.62, 0.86, 0.8), fleet_roster, Vector2(10.0, 46.0), ROSTER_W)
+	roster_frame.max_auto_h = free_h * 0.6
+	var cards := VBoxContainer.new()
+	cards.add_theme_constant_override("separation", 0)
+	add_child(cards)
+	remove_child(ship_card)
+	remove_child(salvo_card)
+	cards.add_child(ship_card)
+	cards.add_child(salvo_card)
+	card_frame = FloatingPanelType.new()
+	add_child(card_frame)
+	card_frame.setup("cards", "SELECTED", Color(1.0, 0.78, 0.4), cards, Vector2(maxf(10.0, view.x - 354.0), 10.0), 344.0, [ship_card, salvo_card])
+	card_frame.max_auto_h = free_h
+	options_frame = FloatingPanelType.new()
+	add_child(options_frame)
+	options_frame.setup("weapons_options", "WEAPONS OPTIONS", CMD_WEAPONS_COL, advanced_panel, Vector2(10.0, maxf(10.0, view.y - PANEL_H - 200.0)), 600.0, [advanced_panel])
+	options_frame.max_auto_h = free_h
 
 
 # Clicking a roster row selects that ship, the same as clicking it on the map.
@@ -4354,7 +4629,7 @@ func _step_demand() -> void:
 		_log("[color=#80ff99]%s answers: %s %s[/color]" % [who, OfficerPersonalityType.field(personality_id, "accept"), odds])
 		for e in hostiles:
 			if bool(e["alive"]):
-				_strike_colors(e, "fleet surrender to your demand")
+				_strike_colors(e, "fleet surrender to your demand", false)
 	else:
 		enemy_refusals += 1
 		_log("[color=#ffaa55]%s answers: %s %s[/color]" % [who, OfficerPersonalityType.field(personality_id, "refuse"), odds])
@@ -4374,6 +4649,9 @@ func _add_light_signal(origin: Vector2, dest_ship_id: String, dest_probe_id: Str
 
 
 func _signal_dest(sig: Dictionary) -> Vector2:
+	if str(sig.get("salvo", "")) != "":
+		var m := _find_salvo(int(sig["salvo"]))
+		return Vector2(m["pos"]) if not m.is_empty() else Vector2(sig["origin"])
 	if str(sig["probe"]) != "":
 		var pr := _probe_by_id(str(sig["probe"]))
 		return Vector2(pr["pos"]) if not pr.is_empty() else Vector2(sig["origin"])
@@ -5108,6 +5386,20 @@ func _send_pulse_order(pr: Dictionary) -> void:
 # costs it nothing. It pings back at once (any of its ships that can). If that ping comes back empty,
 # it sends a probe toward where your ping came from (_ai_probe_toward), which pulses once it gets close.
 func _ai_answer_ping(listener: Dictionary, heard_from: Vector2) -> void:
+	# Build 79 (owner): a ping tells the enemy commander you are out there. The fleet goes to action
+	# stations, forms up again if it has scattered, and readies its salvos (_ai_fire_decision).
+	if not ai_fleet_alerted:
+		ai_fleet_alerted = true
+		for s in hostiles:
+			if bool(s["alive"]):
+				_set_alert(s, "action", " (your ping was heard)")
+		var in_formation := false
+		for s in hostiles:
+			if bool(s["alive"]) and not _formation_of(s).is_empty():
+				in_formation = true
+				break
+		if not in_formation:
+			_ai_form_up()
 	for q in pings:
 		if str(q["side"]) == "hostile" and not bool(q["done"]):
 			return   # already pinging
@@ -5318,6 +5610,47 @@ var battle_intel: Array = []  # intelligence from ships you captured this battle
 
 func _side_of(s: Dictionary) -> String:
 	return "hostile" if _is_hostile(s) else "friendly"
+
+
+# ---------- engineering ships (Build 77, owner's request 2026-12-05) ----------
+# Minefields and recon satellites are carried by engineering ships, not by the ships of the battle
+# line. A class is an engineering ship when its data has "engineering": true; it may set its own
+# "mines" and "satellites" counts (defaults ENG_MINES / ENG_SATS). Every other ship carries none.
+# Until a fleet has an engineering ship (the class file is still to be added), that fleet keeps the
+# old allowance of MINES_PER_SHIP / SATS_PER_SHIP on every ship, and the log says so.
+
+const ENG_MINES := 3
+const ENG_SATS := 4
+
+
+func _is_engineering(s: Dictionary) -> bool:
+	return bool(s["data"].get("engineering", false))
+
+
+func _assign_engineering_stores() -> void:
+	for side_ships in [friendlies, hostiles]:
+		var has_eng := false
+		for s in side_ships:
+			if _is_engineering(s):
+				has_eng = true
+				break
+		if not has_eng:
+			if side_ships == friendlies and not friendlies.is_empty():
+				_log("[color=gray]No engineering ship in your fleet: every ship carries its old %d minefield%s and %d satellite%s for now.[/color]" % [MINES_PER_SHIP, "" if MINES_PER_SHIP == 1 else "s", SATS_PER_SHIP, "" if SATS_PER_SHIP == 1 else "s"])
+			continue
+		for s in side_ships:
+			if _is_engineering(s):
+				s["mines_left"] = int(s["data"].get("mines", ENG_MINES))
+				s["sats_left"] = int(s["data"].get("satellites", ENG_SATS))
+			else:
+				s["mines_left"] = 0
+				s["sats_left"] = 0
+		if side_ships == friendlies:
+			var parts := PackedStringArray()
+			for s in side_ships:
+				if _is_engineering(s):
+					parts.append("%s (%d minefields, %d satellites)" % [s["name"], int(s["mines_left"]), int(s["sats_left"])])
+			_log("[color=gray]Engineering ships: %s. The battle line carries no mines or satellites.[/color]" % ", ".join(parts))
 
 
 # A struck or captured ship: out of the fight, but its hull is still there to be seen and boarded.
@@ -5635,6 +5968,7 @@ func _capture_ship(t: Dictionary, side: String, crew: float) -> void:
 	if bool(t["alive"]):
 		t["alive"] = false
 		t["struck"] = true
+		_send_strike_notice(t)
 	if _is_hostile(t):
 		identified_contacts[str(t["id"])] = ID_NAMED
 	else:
@@ -6194,6 +6528,8 @@ func _step(dt: float) -> void:
 	_step_minefields(dt)
 	_step_pings()
 	_step_demand()
+	_step_strike_notices()
+	_step_fleet_strike_orders()
 	_update_contacts(dt)
 	_step_silence()
 	event_sample_accum += dt
@@ -6244,6 +6580,13 @@ func _step(dt: float) -> void:
 			# killed by a blast doesn't explode itself (no chain reactions).
 			if ShipExplosionType.explodes_on_death(bool(s.get("blast_victim", false)), damage_rng) or bool(s.get("reactor_breach", false)):
 				_ship_explodes(s)
+		elif _is_hulk(s) and lost:
+			# Build 77: missiles still in flight when she struck have finished the hulk off.
+			s["struck"] = false
+			s["captured"] = false
+			s.erase("boarding")
+			_record_event("ship_destroyed", {"ship_id": str(s["id"]), "name": str(s["name"]), "battle_end_pending": battle_end_pending, "hulk": true})
+			_log("[color=red]The struck hulk of %s breaks up under fire that was already on its way.[/color]" % _shown_name(s))
 	if not pending_blasts.is_empty():
 		var blasts := pending_blasts
 		pending_blasts = []
@@ -7459,7 +7802,7 @@ func _draw_stamina(s: Dictionary, sc: Vector2) -> void:
 		return
 	var width := 28.0
 	# Below the hull, however big it is drawn (Build 69).
-	var below := maxf(16.0, _ship_half_length(_ship_tons(s), clampf(8.0 + last_px * 0.1, 8.0, 24.0)) * 0.5 + 8.0)
+	var below := maxf(16.0, _ship_half_length(_ship_tons(s), _ship_scale(last_px)) * 0.5 + 8.0)
 	var top_left := sc + Vector2(-width / 2.0, below)
 	var fraction := _stamina(s) / 100.0
 	draw_rect(Rect2(top_left, Vector2(width, 3.0)), Color(0, 0, 0, 0.55))
@@ -7953,9 +8296,11 @@ func _ship_victory_points(s: Dictionary) -> float:
 	return 0.0
 
 
-func _strike_colors(s: Dictionary, reason: String) -> void:
+func _strike_colors(s: Dictionary, reason: String, fleet_order: bool = true) -> void:
 	if not bool(s["alive"]):
 		return
+	var side_ships: Array = hostiles if _is_hostile(s) else friendlies
+	var was_flag := str(_side_decider(side_ships).get("id", "")) == str(s["id"])
 	s["alive"] = false
 	s["struck"] = true
 	_record_event("ship_struck", {"ship_id": str(s["id"]), "name": str(s["name"]), "reason": reason})
@@ -7965,7 +8310,63 @@ func _strike_colors(s: Dictionary, reason: String) -> void:
 	else:
 		enemy_identified[str(s["id"])] = ID_NAMED
 	_log("[color=yellow]%s strikes her colors (%s).[/color]" % [s["name"], reason])
+	_send_strike_notice(s)
+	if was_flag and fleet_order:
+		_order_fleet_strike(s, side_ships)
 	battle_end_pending = not _any_alive(friendlies) or not _any_alive(hostiles)
+
+
+# ---------- the flagship strikes (Build 79, owner 2026-12-05: both sides) ----------
+# When a side's flagship strikes, it orders the rest of its fleet to strike too. The order goes out
+# at light speed (an orange "STRIKE" pulse to each ship). On arrival each ship obeys, unless its
+# captain is rash: a Hard-liner or a Glory-seeker fights on. Everyone else (Honourable too) obeys.
+
+var fleet_strike_orders: Array = []
+var ai_fleet_alerted := false   # Build 79: the enemy commander has heard one of your pings
+
+
+func _order_fleet_strike(flag: Dictionary, side_ships: Array) -> void:
+	var sent := 0
+	for t in side_ships:
+		if str(t["id"]) == str(flag["id"]) or not bool(t["alive"]):
+			continue
+		var lag := LightSpeedType.lag_seconds(Vector2(flag["pos"]).distance_to(Vector2(t["pos"])))
+		fleet_strike_orders.append({"ship_id": str(t["id"]), "flag_name": str(flag["name"]), "arrive_t": game_time + lag})
+		_add_light_signal(Vector2(flag["pos"]), str(t["id"]), "", lag, Color(1.0, 0.6, 0.3), "STRIKE")
+		if _is_hostile(t):
+			light_signals[light_signals.size() - 1]["src"] = str(flag["id"])
+		sent += 1
+	if sent > 0:
+		if _is_hostile(flag):
+			_log("[color=#80ff99]%s orders the rest of her fleet (%d ship%s) to strike.[/color]" % [flag["name"], sent, "" if sent == 1 else "s"])
+		else:
+			_log("[color=orange]Your flagship %s orders the rest of the fleet (%d ship%s) to strike. Hard-line captains may fight on.[/color]" % [flag["name"], sent, "" if sent == 1 else "s"])
+
+
+func _step_fleet_strike_orders() -> void:
+	if fleet_strike_orders.is_empty():
+		return
+	var waiting: Array = []
+	for o in fleet_strike_orders:
+		if game_time < float(o["arrive_t"]):
+			waiting.append(o)
+			continue
+		var t := _ship(str(o["ship_id"]))
+		if t.is_empty() or not bool(t["alive"]):
+			continue
+		var cap: Dictionary = t.get("captain", {})
+		var personality := str(cap.get("personality", "steady"))
+		var pname: String = str(OfficerPersonalityType.display_name(personality)).to_lower()
+		if pname.begins_with("hard") or pname.begins_with("glory"):
+			var who := "%s %s" % [_captain_rank(t, hostiles if _is_hostile(t) else friendlies), str(cap.get("name", "her captain"))]
+			if _is_hostile(t):
+				cap["known"] = true
+				_log("[color=#ffaa55]%s refuses the order to strike: %s (%s) fights on.[/color]" % [_shown_name(t), who, OfficerPersonalityType.display_name(personality)])
+			else:
+				_log("[color=#80ff99]%s ignores the order to strike: %s (%s) fights on.[/color]" % [t["name"], who, OfficerPersonalityType.display_name(personality)])
+			continue
+		_strike_colors(t, "ordered by %s" % str(o["flag_name"]), false)
+	fleet_strike_orders = waiting
 
 
 # HOUSE: at the end of each cycle the AI captain judges whether the fight is hopeless, and may
@@ -8129,7 +8530,10 @@ func _step_missiles(dt: float) -> void:
 		if m["dead"]:
 			continue
 		var target: Dictionary = m["target"]
-		if not target["alive"]:
+		# Build 77: a target that struck stays a target until the recall order from this side's
+		# flagship reaches the salvo at light speed (see _step_strike_notices). Destroyed: at once.
+		var homing_on_hulk: bool = _is_hulk(target) and game_time < float(m.get("recall_t", INF))
+		if not target["alive"] and not homing_on_hulk:
 			# Build 66: the target is gone. Find another in reach, or drift on ballistically.
 			if not bool(m.get("lost", false)):
 				target = _retarget_salvo(m)
@@ -8163,10 +8567,81 @@ func _step_missiles(dt: float) -> void:
 	missiles = keep
 
 
+# ---------- strike notices (Build 77, HOUSE, owner's idea 2026-12-05) ----------
+# When a ship strikes, she signals it. The message reaches the other side's flagship at light speed;
+# the flagship then orders every salvo of its side still flying at her to find another target, and
+# that order also travels at light speed, to each salvo. Until its order arrives a salvo keeps
+# homing on the hulk, and can still hit it (a struck ship doesn't defend). On the order it turns on
+# the nearest enemy its drive can reach (+2 MQL), or cuts its drive and drifts (_retarget_salvo).
+
+const STRIKE_NOTICE_COL := Color(1.0, 0.95, 0.55)
+
+
+func _salvos_at(target_id: String, side: String) -> Array:
+	var out: Array = []
+	for m in missiles:
+		if m["dead"] or bool(m.get("lost", false)) or bool(m.get("probe", false)):
+			continue
+		if ("hostile" if _is_hostile_salvo(m) else "friendly") != side:
+			continue
+		if str((m["target"] as Dictionary).get("id", "")) == target_id and not m.has("recall_t"):
+			out.append(m)
+	return out
+
+
+func _send_strike_notice(s: Dictionary) -> void:
+	var other := "friendly" if _is_hostile(s) else "hostile"
+	if _salvos_at(str(s["id"]), other).is_empty():
+		return
+	var flag := _side_decider(friendlies if other == "friendly" else hostiles)
+	if flag.is_empty():
+		return
+	var lag := LightSpeedType.lag_seconds(Vector2(s["pos"]).distance_to(Vector2(flag["pos"])))
+	strike_notices.append({"struck_id": str(s["id"]), "side": other, "flag_id": str(flag["id"]), "arrive_t": game_time + lag})
+	_add_light_signal(Vector2(s["pos"]), str(flag["id"]), "", lag, STRIKE_NOTICE_COL, "STRUCK")
+	if other == "friendly":
+		_log("[color=#fff38c]%s's surrender signal reaches %s in %.1f s; your salvos already on their way keep coming until then.[/color]" % [_shown_name(s), flag["name"], lag])
+
+
+func _step_strike_notices() -> void:
+	if strike_notices.is_empty():
+		return
+	var waiting: Array = []
+	for n in strike_notices:
+		if game_time < float(n["arrive_t"]):
+			waiting.append(n)
+			continue
+		var side := str(n["side"])
+		var flag := _ship(str(n["flag_id"]))
+		if flag.is_empty() or not bool(flag["alive"]):
+			flag = _side_decider(friendlies if side == "friendly" else hostiles)
+		if flag.is_empty():
+			continue
+		var orders := 0
+		for m in _salvos_at(str(n["struck_id"]), side):
+			var lag := LightSpeedType.lag_seconds(Vector2(flag["pos"]).distance_to(Vector2(m["pos"])))
+			m["recall_t"] = game_time + lag
+			orders += 1
+			_add_light_signal(Vector2(flag["pos"]), "", "", lag, STRIKE_NOTICE_COL, "RETARGET")
+			var sig: Dictionary = light_signals[light_signals.size() - 1]
+			sig["salvo"] = str(int(m["id"]))
+			sig["src"] = str(flag["id"])
+		_record_event("strike_notice", {"ship_id": str(n["struck_id"]), "side": side, "flagship_id": str(flag["id"]), "salvos": orders})
+		if side == "friendly" and orders > 0:
+			_log("[color=#fff38c]%s hears that %s has struck and orders %d salvo%s onto other targets.[/color]" % [flag["name"], _shown_name(_ship(str(n["struck_id"]))), orders, "" if orders == 1 else "s"])
+	strike_notices = waiting
+
+
 # ---------- missile retargeting (Build 66, section 6e item 3) ----------
 
 const RETARGET_MQL_PENALTY := 2   # HOUSE: a salvo that loses its target and finds another is worse at it (like off-bore)
+const RETARGET_MQL_PER_HEXES := 10.0  # Build 79 (owner): plus 1 MQL for every this many hexes to the new target
 const LOST_SALVO_DROP_S := 120.0  # HOUSE: a salvo drifting with no target is dropped after this long
+
+
+# Build 79: the MQL penalty for turning on a new target this far away.
+func _retarget_penalty(distance: float) -> int:
+	return RETARGET_MQL_PENALTY + int(floor(distance / RETARGET_MQL_PER_HEXES))
 
 # A salvo's target has died or struck. It turns on the nearest enemy of its launching side that its
 # remaining drive can reach. A salvo whose drive is spent, or that finds nothing in reach, cuts its
@@ -8189,14 +8664,15 @@ func _retarget_salvo(m: Dictionary) -> Dictionary:
 				best_d = d
 				best = e
 	if not best.is_empty():
+		var penalty := _retarget_penalty(best_d)
 		m["target"] = best
-		m["mql"] = int(m["mql"]) + RETARGET_MQL_PENALTY
+		m["mql"] = int(m["mql"]) + penalty
 		m["retargeted"] = int(m.get("retargeted", 0)) + 1
 		_record_event("missile_retarget", {"salvo_id": int(m["id"]), "old_target_id": str(old.get("id", "")), "target_id": str(best["id"]), "distance": best_d})
 		if _is_hostile_salvo(m):
 			_log("[color=yellow]Enemy salvo #%d (%d missiles) loses %s and turns on %s, %d hexes away (MQL %d).[/color]" % [int(m["id"]), int(m["n"]), _shown_name(old), _shown_name(best), int(round(best_d)), int(m["mql"])])
 		else:
-			_log("Salvo #%d (%d missiles) loses %s and turns on %s, %d hexes away (MQL %d, +%d for the new target)." % [int(m["id"]), int(m["n"]), _shown_name(old), _shown_name(best), int(round(best_d)), int(m["mql"]), RETARGET_MQL_PENALTY])
+			_log("Salvo #%d (%d missiles) loses %s and turns on %s, %d hexes away (MQL %d, +%d for the new target)." % [int(m["id"]), int(m["n"]), _shown_name(old), _shown_name(best), int(round(best_d)), int(m["mql"]), penalty])
 		return best
 	m["lost"] = true
 	m["lost_at"] = game_time
@@ -8603,7 +9079,7 @@ func _ai_respond(ai: Dictionary) -> void:
 	if float(ai.get("cm_ready_at", 0.0)) > game_time:
 		return
 	var my_id := str(ai["id"])
-	var options := _cm_options(ai, false, str(ai.get("ai_escort_of", "")))
+	var options := _cm_options(ai, bool(ai.get("cm_cover", false)), str(ai.get("ai_escort_of", "")))   # Build 79: formation ships cover each other
 	if options.is_empty():
 		return
 	var cands: Array = []
@@ -8668,7 +9144,7 @@ func _ai_choose_alert(s: Dictionary) -> void:
 			inbound = true
 			break
 	var level := "high"
-	if inbound or nearest <= AI_ACTION_RANGE:
+	if inbound or nearest <= AI_ACTION_RANGE or ai_fleet_alerted:
 		level = "action"
 	elif nearest == INF and (_alert(s) == "ease" or _stamina(s) < AI_REST_BELOW):
 		level = "ease"
@@ -8684,6 +9160,9 @@ func _ai_form_up() -> void:
 	if living.size() < AI_FORMATION_MIN:
 		return
 	_form_up(living, "wedge" if living.size() <= AI_WEDGE_MAX else "abreast", AI_FORMATION_SPACING, true)
+	# Build 79: ships in formation cover each other with countermissiles (like "Cover escorts").
+	for s in living:
+		s["cm_cover"] = true
 
 
 func _ai_steer_formations() -> void:
@@ -8984,19 +9463,25 @@ func _ai_plan(ai: Dictionary) -> void:
 		return
 	var range_now := int(round(ai["pos"].distance_to(target["pos"])))
 	var target_contact := contact_manager.quality_name("hostile", str(target["id"]))
-	if range_now > 90:
-		return
 	if not contact_manager.can_target("hostile", str(target["id"])):
-		_log("%s holds missile fire: %s contact quality is %s, not TARGET QUALITY." % [_shown_name(ai), _shown_name(target), target_contact])
+		if range_now <= AI_FIRE_RANGE:
+			_log("%s holds missile fire: %s contact quality is %s, not TARGET QUALITY." % [_shown_name(ai), _shown_name(target), target_contact])
 		return
+	# Build 79: the captain judges whether and how to fire (_ai_fire_decision).
+	var decision := _ai_fire_decision(ai, target, float(range_now))
+	if not bool(decision["fire"]):
+		ai["ai_hold_reason"] = str(decision["why"])
+		return
+	ai["ai_hold_reason"] = ""
 	var surviving_launchers := _effective_launcher_boxes(ai).size()
 	var remaining_ammo := int(ai["magazine"])
-	var use_ballistic := float(range_now) > AI_BALLISTIC_MIN_RANGE
+	var use_ballistic := bool(decision["ballistic"])
+	var drift_s := float(decision["delay"])
 	for fire_time in AI_SALVO_TIMES:
 		var salvo_size := mini(10, mini(surviving_launchers, remaining_ammo))
 		if salvo_size <= 0:
 			break
-		var activation_delay := maxf(0.5, AI_COMMON_ACTIVATION_DELAY - float(fire_time)) if use_ballistic else 0.0
+		var activation_delay := maxf(0.5, drift_s - float(fire_time)) if use_ballistic else 0.0
 		plan.append({
 			"t": float(fire_time),
 			"target_id": str(target["id"]),
@@ -9004,14 +9489,42 @@ func _ai_plan(ai: Dictionary) -> void:
 			"fired": false,
 			"ballistic": use_ballistic,
 			"activation_delay": activation_delay,
-			"activation_time": game_time + AI_COMMON_ACTIVATION_DELAY if use_ballistic else game_time + float(fire_time),
+			"activation_time": game_time + drift_s if use_ballistic else game_time + float(fire_time),
 		})
 		remaining_ammo -= salvo_size
 	if not plan.is_empty():
 		if use_ballistic:
-			_log("%s plans %d ballistic salvos at %s at T+0, T+4, and T+8, synchronized to activate at mission %.1f s." % [_shown_name(ai), plan.size(), _shown_name(target), game_time + AI_COMMON_ACTIVATION_DELAY])
+			_log("%s plans %d ballistic salvos at %s at T+0, T+4, and T+8, synchronized to activate at mission %.1f s." % [_shown_name(ai), plan.size(), _shown_name(target), game_time + drift_s])
 		else:
 			_log("%s plans %d powered salvos at %s this cycle at T+0, T+4, and T+8." % [_shown_name(ai), plan.size(), _shown_name(target)])
+
+
+# Build 79 (owner: the enemy commander should use judgement about firing). Returns {"fire",
+# "ballistic", "delay" (seconds the salvos drift before their drives light), "why"}.
+# - Inside AI_FIRE_RANGE: fire, as before (ballistic beyond AI_BALLISTIC_MIN_RANGE, 12 s drift).
+# - Beyond it, a long ballistic shot: the salvos drift on the ship's own velocity and light their
+#   drives once the target is back inside AI_FIRE_RANGE. Only if the ship is closing fast enough
+#   that the drift is under AI_LONG_DRIFT_MAX, and its magazine is at least AI_LONG_SHOT_MAG full
+#   (a captain short of missiles waits for a surer shot). Otherwise it holds fire and keeps closing.
+const AI_LONG_DRIFT_MAX := 60.0     # seconds: the longest drift the enemy will plan
+const AI_LONG_MIN_CLOSING := 1.0    # hex/s: slower than this, a long shot never arrives
+const AI_LONG_SHOT_MAG := 0.4       # share of a full magazine needed before taking long shots
+
+
+func _ai_fire_decision(ai: Dictionary, target: Dictionary, range_now: float) -> Dictionary:
+	if range_now <= AI_FIRE_RANGE:
+		return {"fire": true, "ballistic": range_now > AI_BALLISTIC_MIN_RANGE, "delay": AI_COMMON_ACTIVATION_DELAY, "why": ""}
+	var to_target: Vector2 = (Vector2(target["pos"]) - Vector2(ai["pos"])).normalized()
+	var closing: float = (Vector2(ai["vel"]) - Vector2(target["vel"])).dot(to_target)
+	if closing < AI_LONG_MIN_CLOSING:
+		return {"fire": false, "ballistic": false, "delay": 0.0, "why": "not closing fast enough for a long shot"}
+	var drift := (range_now - AI_FIRE_RANGE * 0.9) / closing
+	if drift > AI_LONG_DRIFT_MAX:
+		return {"fire": false, "ballistic": false, "delay": 0.0, "why": "too far even for a ballistic shot (%.0f s drift)" % drift}
+	var full := float(maxi(1, int(ai.get("magazine_max", ai["magazine"]))))
+	if float(ai["magazine"]) / full < AI_LONG_SHOT_MAG:
+		return {"fire": false, "ballistic": false, "delay": 0.0, "why": "saving missiles for a closer shot"}
+	return {"fire": true, "ballistic": true, "delay": maxf(AI_COMMON_ACTIVATION_DELAY, drift), "why": ""}
 
 
 func _run_ai_fire_plan(ai: Dictionary) -> void:
@@ -9373,7 +9886,8 @@ func _resolve_salvo(m: Dictionary) -> void:
 	var from_point = Vector2(target["pos"]) - incoming_vel.normalized() * 10.0 if incoming_vel.length() > 0.001 else Vector2(m.get("pos", target["pos"]))
 	var on_wedge := DamageResolverType.is_wedge_hit(target, from_point)
 	# A ship caught at ease meets a surprise salvo with passive defenses only (its wedge and sidewalls).
-	var surprised := _caught_by_surprise(target, m)
+	# Build 77: a ship that has struck doesn't defend itself at all.
+	var surprised := _caught_by_surprise(target, m) or not bool(target["alive"])
 	var ecm_result := {"kills": 0} if surprised else _fire_ecm(target, n, mql, from_point)
 	var ecm: int = int(ecm_result["kills"])
 	n -= ecm
@@ -9629,7 +10143,7 @@ func _add_shimmer(target: Dictionary, side: String, hits: int) -> void:
 
 # Screen half-length of a ship's hull at the current zoom (the same sizing as _draw_ship).
 func _ship_screen_half_length(s: Dictionary, pixels: float) -> float:
-	return _ship_half_length(_ship_tons(s), clampf(8.0 + pixels * 0.1, 8.0, 24.0))
+	return _ship_half_length(_ship_tons(s), _ship_scale(pixels))
 
 
 # One shimmer drawn on a hull: a flickering pale band standing off the struck flank that lifts away
@@ -10505,7 +11019,7 @@ func _draw_replay_shimmer(snapshot: Dictionary, ship_id: String, side: String, h
 	if entry.is_empty() or live.is_empty() or not bool(entry.get("alive", true)):
 		return
 	var tons := _ship_tons(live)
-	var half_len := _ship_half_length(tons, clampf(8.0 + replay_px * 0.1, 8.0, 24.0))
+	var half_len := _ship_half_length(tons, _ship_scale(replay_px))
 	_draw_shimmer(side, tons, at, float(entry.get("facing", 0.0)), half_len, age / SHIMMER_S, clampf(float(hits) / 6.0, 0.35, 1.0))
 
 
@@ -10639,7 +11153,7 @@ func _draw_replay_snapshot(map_h: float, mid_screen: Vector2, _base_px: float, f
 				var shooter_half := 0.0
 				if not shooter_live.is_empty():
 					var shooter_tons := _ship_tons(shooter_live)
-					shooter_half = _ship_half_length(shooter_tons, clampf(8.0 + replay_px * 0.1, 8.0, 24.0))
+					shooter_half = _ship_half_length(shooter_tons, _ship_scale(replay_px))
 					var shooter_facing := float(shooter_entry.get("facing", 0.0))
 					var local := (to_pos - from_pos).rotated(-shooter_facing)
 					if local.length() > 0.001:
@@ -10711,7 +11225,7 @@ func _draw_replay_ship(ship: Dictionary, screen_pos: Vector2, color: Color, font
 		draw_circle(screen_pos, 8.0, Color(0.3, 0.3, 0.3))
 		draw_string(font, screen_pos + Vector2(12, 4), "%s (destroyed)" % str(ship.get("name", "Ship")), HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.6, 0.6, 0.6))
 		return
-	var ship_scale := clampf(8.0 + replay_px * 0.1, 8.0, 24.0)
+	var ship_scale := _ship_scale(replay_px)
 	var live := _ship(str(ship.get("id", "")))
 	var tons := _ship_tons(live) if not live.is_empty() else 0
 	var half_len := _ship_half_length(tons, ship_scale)
@@ -11026,7 +11540,7 @@ func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font) -> void:
 	# Build 76: struck and captured ships stay on the map as dimmed hulls (they can be boarded).
 	if _is_hulk(s):
 		var hulk_tons := _ship_tons(s)
-		var hulk_len := _ship_half_length(hulk_tons, clampf(8.0 + last_px * 0.1, 8.0, 24.0))
+		var hulk_len := _ship_half_length(hulk_tons, _ship_scale(last_px))
 		var dim := Color(col.r * 0.55 + 0.15, col.g * 0.55 + 0.15, col.b * 0.55 + 0.15, 0.75)
 		if _is_hostile(s) and _id_stage(s) == ID_NONE:
 			draw_colored_polygon(ShipSilhouetteType.diamond(sc, maxf(6.0, hulk_len * 0.7)), Color(dim, 0.4))
@@ -11042,7 +11556,7 @@ func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font) -> void:
 		draw_circle(sc, 8.0, Color(0.3, 0.3, 0.3))
 		draw_string(font, sc + Vector2(12, 4), "%s (destroyed)" % _shown_name(s), HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.6, 0.6, 0.6))
 		return
-	var ship_scale := clampf(8.0 + last_px * 0.1, 8.0, 24.0)
+	var ship_scale := _ship_scale(last_px)
 	var ship_key := str(s["id"])
 	# Build 73: an enemy ship you haven't identified yet is a plain diamond with no facing or size.
 	if _id_stage(s) == ID_NONE:
@@ -11078,6 +11592,16 @@ func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font) -> void:
 # Map pixels from a ship's centre to its nose: the zoom-driven base size times the mass scale.
 func _ship_half_length(tons: int, ship_scale: float) -> float:
 	return ship_scale * SHIP_HALF_LENGTH * ShipSilhouetteType.size_factor(tons)
+
+
+# Build 79: ship drawing scale for a zoom (pixels per hex). It grows as you zoom in; the cap was
+# 24 px, now SHIP_SCALE_MAX, so close zoom shows the hulls in detail.
+const SHIP_SCALE_MAX := 160.0
+
+
+func _ship_scale(pixels: float) -> float:
+	# Small zooms as before; from about 25 px per hex the hull grows in step with the map.
+	return clampf(maxf(8.0 + pixels * 0.1, pixels * 0.45), 8.0, SHIP_SCALE_MAX)
 
 
 # Filled hull in the ship's colour, a thin light outline, and a short nose tick so the facing reads

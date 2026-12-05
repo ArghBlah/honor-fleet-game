@@ -185,5 +185,33 @@ static func shapes_for(icon: String) -> Array:
 			# Build 76: a boarding craft (chevron) closing on a hull, with a grapple line.
 			return _polyline([Vector2(4, 32), Vector2(13, 27), Vector2(4, 22)]) + [["seg", Vector2(13, 27), Vector2(22, 22)]] + _polyline([
 				Vector2(22, 8), Vector2(36, 8), Vector2(36, 22), Vector2(22, 22)], true) + [["disc", Vector2(29, 15), 2.6]]
+		# Build 78: icons for the Weapons Options drawer.
+		"ballistic":
+			# A missile drifting with a dotted (unpowered) path behind it.
+			return [["seg", Vector2(24, 16), Vector2(34, 6)], ["seg", Vector2(34, 6), Vector2(28, 7)], ["seg", Vector2(34, 6), Vector2(33, 12)],
+				["disc", Vector2(18, 22), 1.6], ["disc", Vector2(12, 28), 1.6], ["disc", Vector2(6, 34), 1.6]]
+		"off_bore":
+			# A hull with a missile leaving at a right angle to its bore.
+			return _polyline([Vector2(6, 26), Vector2(30, 26), Vector2(34, 30), Vector2(30, 34), Vector2(6, 34)], true) + [
+				["seg", Vector2(18, 24), Vector2(18, 6)], ["seg", Vector2(18, 6), Vector2(14, 11)], ["seg", Vector2(18, 6), Vector2(22, 11)]]
+		"wait_bear":
+			# A firing arc with a target dot about to enter it.
+			return [["seg", c, Vector2(36, 8)], ["seg", c, Vector2(36, 32)], ["arc", c, 13.0, -0.55, 0.55], ["disc", Vector2(31, 4), 2.6],
+				["disc", c, 2.6]]
+		"timer":
+			# A stopwatch.
+			return [["ring", Vector2(20, 22), 13.0], ["seg", Vector2(20, 22), Vector2(20, 13)], ["seg", Vector2(20, 22), Vector2(26, 26)],
+				["seg", Vector2(17, 5), Vector2(23, 5)], ["seg", Vector2(20, 5), Vector2(20, 9)]]
+		"spread":
+			# One source fanning out to three targets.
+			return [["disc", Vector2(6, 20), 3.0], ["seg", Vector2(8, 20), Vector2(30, 7)], ["seg", Vector2(8, 20), Vector2(32, 20)],
+				["seg", Vector2(8, 20), Vector2(30, 33)], ["ring", Vector2(33, 6), 3.0], ["ring", Vector2(35, 20), 3.0], ["ring", Vector2(33, 34), 3.0]]
+		"reserve":
+			# Countermissiles held back behind a bar.
+			return [["disc", Vector2(10, 14), 3.2], ["disc", Vector2(20, 14), 3.2], ["disc", Vector2(30, 14), 3.2],
+				["seg", Vector2(4, 24), Vector2(36, 24)], ["disc", Vector2(15, 31), 3.2], ["disc", Vector2(25, 31), 3.2]]
+		"escort":
+			# A small ship's shield arc covering a larger one.
+			return [["disc", Vector2(26, 22), 5.0], ["disc", Vector2(10, 12), 2.8], ["arc", Vector2(26, 22), 11.0, PI * 0.75, PI * 1.6]]
 	# Unknown name: a plain ring, so a typo shows up without crashing.
 	return [["ring", c, 10.0]]
