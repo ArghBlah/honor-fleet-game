@@ -4,6 +4,7 @@ extends RefCounted
 # HOUSE prototype until authoritative endurance values are available.
 const BASE_POWERED_SECONDS := 20.0
 const SECONDS_PER_SIZE := 2.5
+const IMPACT_DISTANCE := 0.6
 
 static func powered_endurance_for_size(missile_size: int) -> float:
 	return BASE_POWERED_SECONDS + maxf(0.0, float(missile_size)) * SECONDS_PER_SIZE
@@ -63,3 +64,37 @@ static func launch_delay_for_impact(shooter_pos: Vector2, shooter_vel: Vector2, 
 		"powered_distance": float(estimate["powered_distance"]),
 		"feasible": feasible,
 	}
+
+
+# Advances one salvo by dt seconds toward target_pos / target_vel.
+# Returns {"outcome": "keep" | "impact" | "drop", "activated": bool, "exhausted": bool, "dist": float}.
+static func step_salvo(m: Dictionary, target_pos: Vector2, target_vel: Vector2, game_time: float, dt: float, drive_speed: float, start_range: float, impact_dist: float = IMPACT_DISTANCE) -> Dictionary:
+	var activated := false
+	if not bool(m.get("powered", true)):
+		m["pos"] = Vector2(m["pos"]) + Vector2(m["vel"]) * dt
+		if not bool(m.get("drive_exhausted", false)) and game_time >= float(m.get("activation_time", game_time)):
+			m["powered"] = true
+			var activation_dir: Vector2 = (target_pos - Vector2(m["pos"])).normalized()
+			m["vel"] = Vector2(m.get("drift_velocity", Vector2.ZERO)) + activation_dir * drive_speed
+			activated = true
+		if bool(m.get("drive_exhausted", false)):
+			var drift_dist: float = Vector2(m["pos"]).distance_to(target_pos)
+			if drift_dist < impact_dist:
+				return {"outcome": "impact", "activated": activated, "exhausted": false, "dist": drift_dist}
+			if drift_dist > 2.0 * start_range:
+				return {"outcome": "drop", "activated": activated, "exhausted": false, "dist": drift_dist}
+		return {"outcome": "keep", "activated": activated, "exhausted": false, "dist": Vector2(m["pos"]).distance_to(target_pos)}
+	var dist: float = Vector2(m["pos"]).distance_to(target_pos)
+	m["powered_seconds_remaining"] = maxf(0.0, float(m.get("powered_seconds_remaining", 0.0)) - dt)
+	if float(m["powered_seconds_remaining"]) <= 0.0 and dist >= impact_dist:
+		m["powered"] = false
+		m["drive_exhausted"] = true
+		m["vel"] = Vector2(m.get("drift_velocity", Vector2.ZERO))
+		return {"outcome": "keep", "activated": false, "exhausted": true, "dist": dist}
+	if dist < impact_dist:
+		return {"outcome": "impact", "activated": false, "exhausted": false, "dist": dist}
+	var t_go := dist / maxf(0.001, drive_speed)
+	var aim: Vector2 = target_pos + target_vel * t_go
+	m["vel"] = Vector2(m.get("drift_velocity", Vector2.ZERO)) + (aim - Vector2(m["pos"])).normalized() * drive_speed
+	m["pos"] = Vector2(m["pos"]) + Vector2(m["vel"]) * dt
+	return {"outcome": "keep", "activated": false, "exhausted": false, "dist": dist}

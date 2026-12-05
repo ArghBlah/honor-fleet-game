@@ -21,6 +21,7 @@ const ControlGroupsType = preload("res://scripts/combat/control_groups.gd")
 const TimelineStripType = preload("res://scripts/ui/timeline_strip.gd")
 const FleetCommanderType = preload("res://scripts/combat/fleet_commander.gd")
 const FormationPlannerType = preload("res://scripts/combat/formation_planner.gd")
+const DefenseResolverType = preload("res://scripts/combat/defense_resolver.gd")
 
 # ContactManager.Quality values, copied so the test does not depend on enum access through preload.
 const Q_UNDETECTED := 0
@@ -64,6 +65,9 @@ func _initialize() -> void:
 	_test_per_mount_magazines()
 	_test_wedge_side()
 	_test_book_model_resolves()
+	_test_defense_resolver()
+	_test_exhausted_salvo_impact()
+	_test_ai_fire_mode_recheck()
 	print("Headless tests: %d passed, %d failed." % [passes, failures])
 	quit(1 if failures > 0 else 0)
 
@@ -624,3 +628,112 @@ func _test_formation_planner() -> void:
 	for slot in big["slot_of"]:
 		used[int(slot)] = true
 	_check(used.size() == 30, "30 ships: every station gets exactly one ship")
+
+
+func _test_defense_resolver() -> void:
+	var pd_ship := {
+		"id": "escort",
+		"pos": Vector2(2.0, 0.0),
+		"facing": 0.0,
+		"alive": true,
+		"escort_ok": true,
+		"wedge_side": "",
+		"data": {"mounts": {}, "defenses_ship": {"ecm_track": [3, 2]}},
+		"pd_boxes": [
+			{"id": "pd-01", "power": 2.0, "ready_at": 0.0},
+			{"id": "pd-02", "power": 2.0, "ready_at": 0.0},
+			{"id": "pd-03", "power": 1.0, "ready_at": 0.0},
+			{"id": "pd-04", "power": 1.0, "ready_at": 0.0},
+		],
+	}
+	var committed: Array = DefenseResolverType.allocate_pd_boxes(pd_ship, 2, 0.0)
+	_check(committed.size() == 2, "PD allocation commits at most one box per incoming missile")
+	var vals := []
+	for _q in range(19):
+		vals.append(2)
+	var active_rows := [{"p": 4.0, "vals": vals}]
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 42
+	var pd_res: Dictionary = DefenseResolverType.resolve_point_defense(pd_ship, 2, 5, 1.0, active_rows, rng, false, 2.0, "AVG", 0)
+	_check(int(pd_res["boxes"]) == 2 and int(pd_res["kills"]) == 2, "PD resolves kills and caps at salvo size")
+	var status: Dictionary = DefenseResolverType.pd_status(pd_ship, 1.5)
+	_check(int(status["ready"]) == 2 and int(status["total"]) == 4, "two spare PD boxes stay ready for the next salvo")
+	var wedge_res: Dictionary = DefenseResolverType.resolve_point_defense(pd_ship, 2, 5, 1.5, active_rows, rng, true, 2.0, "AVG", 0)
+	_check(int(wedge_res["kills"]) == 1, "wedge halves PD kills, rounded down")
+	var dstate = DamageResolverType.ensure_state(pd_ship)
+	dstate.record_hit("PD", 2, 1)
+	_check(DefenseResolverType.effective_pd_boxes(pd_ship).size() == 3, "PD box loss trims the effective PD track")
+	# Escort PD eligibility: on incoming side, within range, and no wedge in the way.
+	var ward := {"id": "ward", "pos": Vector2.ZERO, "facing": 0.0}
+	_check(bool(DefenseResolverType.escort_eligible(pd_ship, ward, Vector2(20.0, 0.0), 3.0)["ok"]), "escort on incoming side within 3 hexes is eligible")
+	_check(str(DefenseResolverType.escort_eligible(pd_ship, ward, Vector2(-20.0, 0.0), 3.0)["reason"]) == "far_side", "escort on far side from salvo is rejected")
+	pd_ship["pos"] = Vector2(5.0, 0.0)
+	_check(str(DefenseResolverType.escort_eligible(pd_ship, ward, Vector2(20.0, 0.0), 3.0)["reason"]) == "range", "escort outside PD range is rejected")
+	# ECM + decoy resolution and cooldown.
+	var ecm_vals := []
+	for _q in range(25):
+		ecm_vals.append(1)
+	var ecm_rows := [{"n": 4, "vals": ecm_vals}]
+	var ecm_ship := {
+		"id": "ecm_ship",
+		"pos": Vector2.ZERO,
+		"facing": 0.0,
+		"wedge_side": "",
+		"data": {
+			"defenses_ship": {"ecm_track": [3, 2]},
+			"mounts": {"port_broadside": {"decoys": [2]}, "starboard_broadside": {"decoys": [2]}},
+		},
+	}
+	var ecm_res: Dictionary = DefenseResolverType.resolve_ecm(ecm_ship, 4, 6, 10.0, ecm_rows, rng, Vector2(0.0, 10.0), "VETERAN", 1)
+	_check(bool(ecm_res["fired"]) and int(ecm_res["strength"]) == 5, "ECM strength includes EWO Veteran (+1) and alert (+1)")
+	_check(int(ecm_res["decoy_shift"]) == 2 and int(ecm_res["kills"]) >= 2, "ECM spends a facing decoy on a 4+ salvo")
+	var ecm_busy: Dictionary = DefenseResolverType.resolve_ecm(ecm_ship, 4, 6, 10.4, ecm_rows, rng, Vector2(0.0, 10.0))
+	_check(not bool(ecm_busy["fired"]) and float(ecm_busy["busy_remaining"]) > 0.0, "ECM cannot engage again during its processing cooldown")
+
+
+func _test_exhausted_salvo_impact() -> void:
+	# Powered salvo runs out of endurance outside impact distance, then drifts onto the target.
+	var salvo := {
+		"pos": Vector2(-1.2, 0.0),
+		"vel": Vector2(6.0, 0.0),
+		"drift_velocity": Vector2(3.0, 0.0),
+		"powered": true,
+		"drive_exhausted": false,
+		"powered_seconds_remaining": 0.05,
+		"activation_time": 0.0,
+	}
+	var step1: Dictionary = MissileControllerType.step_salvo(salvo, Vector2.ZERO, Vector2.ZERO, 1.0, 0.1, 6.0, 200.0)
+	_check(str(step1["outcome"]) == "keep" and bool(step1["exhausted"]), "exhausted salvo transitions to ballistic drift outside impact radius")
+	_check(not bool(salvo["powered"]) and bool(salvo["drive_exhausted"]), "exhausted salvo marks powered=false and drive_exhausted=true")
+	var step2: Dictionary = MissileControllerType.step_salvo(salvo, Vector2.ZERO, Vector2.ZERO, 1.3, 0.3, 6.0, 200.0)
+	_check(str(step2["outcome"]) == "impact", "exhausted salvo still impacts when ballistic drift closes inside 0.6 hexes")
+	# Exhausted salvo drifting past 2x start_range is dropped.
+	var far_salvo := {
+		"pos": Vector2(405.0, 0.0),
+		"vel": Vector2(5.0, 0.0),
+		"drift_velocity": Vector2(5.0, 0.0),
+		"powered": false,
+		"drive_exhausted": true,
+	}
+	var drop_step: Dictionary = MissileControllerType.step_salvo(far_salvo, Vector2.ZERO, Vector2.ZERO, 2.0, 0.1, 6.0, 200.0)
+	_check(str(drop_step["outcome"]) == "drop", "exhausted salvo beyond 2x start_range is dropped")
+	# Ballistic salvo activates on schedule.
+	var coast := {
+		"pos": Vector2(10.0, 0.0),
+		"vel": Vector2(2.0, 0.0),
+		"drift_velocity": Vector2.ZERO,
+		"powered": false,
+		"drive_exhausted": false,
+		"activation_time": 5.0,
+	}
+	var act_step: Dictionary = MissileControllerType.step_salvo(coast, Vector2(30.0, 0.0), Vector2.ZERO, 5.0, 0.1, 6.0, 200.0)
+	_check(bool(act_step["activated"]) and bool(coast["powered"]), "ballistic salvo activates when game_time reaches activation_time")
+
+
+func _test_ai_fire_mode_recheck() -> void:
+	var switched: Dictionary = FleetCommanderType.resolve_fire_mode(true, 4.0, 30.0, 35.0)
+	_check(not bool(switched["ballistic"]) and is_equal_approx(float(switched["activation_delay"]), 0.0) and bool(switched["switched"]),
+		"AI salvo planned ballistic switches to powered when range closes to 35 or less")
+	var kept: Dictionary = FleetCommanderType.resolve_fire_mode(true, 4.0, 50.0, 35.0)
+	_check(bool(kept["ballistic"]) and is_equal_approx(float(kept["activation_delay"]), 4.0) and not bool(kept["switched"]),
+		"AI salvo planned ballistic stays ballistic outside 35 hexes")

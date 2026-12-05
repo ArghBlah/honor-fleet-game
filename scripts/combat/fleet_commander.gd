@@ -114,3 +114,11 @@ static func plan(hostile_views: Array, friendly_views: Array, previous: Dictiona
 			busy[chosen] = true
 			result["escort"][chosen] = wid
 	return result
+
+
+# Re-checks an AI salvo's ballistic mode at launch time: if the range closed inside the ballistic
+# floor since cycle start, switch to a powered launch with zero activation delay.
+static func resolve_fire_mode(planned_ballistic: bool, planned_activation_delay: float, range_now: float, min_ballistic_range: float) -> Dictionary:
+	if planned_ballistic and range_now <= min_ballistic_range:
+		return {"ballistic": false, "activation_delay": 0.0, "switched": true}
+	return {"ballistic": planned_ballistic, "activation_delay": planned_activation_delay, "switched": false}

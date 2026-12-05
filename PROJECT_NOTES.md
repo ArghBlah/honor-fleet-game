@@ -45,10 +45,11 @@ Rule references (C5.13 etc.) are to the SITS 2.0 Core Rulebook.
 
 - Latest build: 53. `BUILD_LABEL` in playtest.gd reads 53.
 - Scenario: chosen on the deployment screen, 1-12 ships per side (default Falcon + Apollo vs Chanson, 200 hexes).
-- playtest.gd is ~7,500 lines (7,486 at build 53). Extracted so far: combat/missile_controller,
-  ship_motion, control_groups, firing_arcs, fleet_commander, formation_planner; damage_resolver,
-  hit_location_grid, ship_damage_state; replay/cycle_event_log; sensors/contact_manager;
-  campaign_state (scripts/); ui/* cards, strips, roster and timeline.
+- playtest.gd is ~7,500 lines (7,513 after extracting DefenseResolver and missile stepping). Extracted so far:
+  combat/missile_controller, combat/defense_resolver, ship_motion, control_groups, firing_arcs,
+  fleet_commander, formation_planner; damage_resolver, hit_location_grid, ship_damage_state;
+  replay/cycle_event_log; sensors/contact_manager; campaign_state (scripts/); ui/* cards, strips,
+  roster and timeline.
 - Extraction is behind. The big remaining blocks in playtest.gd are the UI build, the deployment
   screen, and the per-ship missile and beam resolution.
 
@@ -633,8 +634,8 @@ Rules
   data (officers / enlisted / marines), D2.224 points for crew saved.
 - Ship automation, after playtest: auto-defense wedge roll with an Aggressive / Balanced / Cautious
   posture (reuse the AI wedge logic), then full standing orders ("Engage X, Balanced").
-- Godot warnings: integer division in ui/tube_grid.gd:39; "ready" shadowing in ui/ship_card.gd:123
-  and ui/salvo_card.gd:141.
+- Godot warnings (tube_grid.gd integer division, ship_card.gd and salvo_card.gd "ready" shadowing):
+  verified fixed in source (Builds 43-44).
 - Roadmap: fog of war for both sides; sensor buoys (passive, optional active pulse, hackable);
   active-search probes that can reveal the launcher; distance-based comms/order lag; disabled ships and
   boarding; damage control and repair assignments; crew fatigue/casualties; campaign layer
@@ -957,5 +958,7 @@ Drawing speed-ups (Build 53)
 
 1. Replay event schema that keeps random outcomes and trajectories immutable.
 1. Shared sensor contacts vs comms lag when task-force ships are far apart.
-1. Which combat code to move out of playtest.gd next so PD allocation, AI fire-time checks,
-   exhausted-salvo impact and replay events can get headless tests.
+1. Which combat code to move out of playtest.gd next: PD allocation (`combat/defense_resolver.gd`),
+   exhausted-salvo impact (`MissileController.step_salvo`), and AI fire-time checks
+   (`FleetCommander.resolve_fire_mode`) are now extracted and covered in `headless_tests.gd`;
+   remaining candidates are beams, deployment screen, UI setup, and replay events.

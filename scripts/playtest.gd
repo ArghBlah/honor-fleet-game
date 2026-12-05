@@ -18,6 +18,7 @@ const SalvoCardType = preload("res://scripts/ui/salvo_card.gd")
 const ContactManagerType = preload("res://scripts/sensors/contact_manager.gd")
 const FleetCommanderType = preload("res://scripts/combat/fleet_commander.gd")
 const FormationPlannerType = preload("res://scripts/combat/formation_planner.gd")
+const DefenseResolverType = preload("res://scripts/combat/defense_resolver.gd")
 
 var damage_rng := RandomNumberGenerator.new()
 
@@ -1217,36 +1218,11 @@ func _load_csv_rows(path: String) -> Array:
 
 
 func _load_ecm() -> Array:
-	var out: Array = []
-	for cells in _load_csv_rows(ECM_CSV):
-		var vals: Array = []
-		for i in range(1, 26):
-			vals.append(int(cells[i]))
-		out.append({"n": int(cells[0]), "vals": vals})
-	return out
+	return DefenseResolverType.parse_ecm_rows(_load_csv_rows(ECM_CSV))
 
 
 func _load_active() -> Array:
-	var out: Array = []
-	for cells in _load_csv_rows(ACTIVE_CSV):
-		var vals: Array = []
-		for i in range(1, 20):
-			vals.append(int(cells[i]))
-		out.append({"p": _frac(cells[0]), "vals": vals})
-	return out
-
-
-func _frac(s: String) -> float:
-	if "/" in s:
-		var parts := s.split("/")
-		return float(parts[0]) / float(parts[1])
-	return float(s)
-
-
-func _frac_any(x) -> float:
-	if typeof(x) == TYPE_STRING:
-		return _frac(x)
-	return float(x)
+	return DefenseResolverType.parse_active_rows(_load_csv_rows(ACTIVE_CSV))
 
 
 func _make_ship(path: String, pos: Vector2, facing: float) -> Dictionary:
@@ -1276,7 +1252,7 @@ func _make_ship(path: String, pos: Vector2, facing: float) -> Dictionary:
 	for mount_name in data.get("mounts", {}).keys():
 		var mount: Dictionary = data["mounts"][mount_name]
 		for pd_value in mount.get("pd_track", []):
-			pd_boxes.append({"id": "pd-%02d" % (pd_boxes.size() + 1), "power": _frac_any(pd_value), "ready_at": 0.0})
+			pd_boxes.append({"id": "pd-%02d" % (pd_boxes.size() + 1), "power": DefenseResolverType.parse_fraction_any(pd_value), "ready_at": 0.0})
 	pd_boxes.sort_custom(func(a, b) -> bool: return float(a["power"]) > float(b["power"]))
 	var launcher_boxes: Array = []
 	for launcher_index in range(total_launchers):
@@ -2289,7 +2265,7 @@ func _reserved_missiles(ship_id: String) -> int:
 
 
 func _cm_cost(share_pct: int) -> int:
-	return maxi(1, int(round(float(clampi(share_pct, 10, 100)) / 100.0 * CM_PER_ARRAY)))
+	return DefenseResolverType.cm_cost(share_pct, CM_PER_ARRAY)
 
 
 func _reserved_countermissiles(ship_id: String) -> int:
@@ -5300,50 +5276,28 @@ func _step_missiles(dt: float) -> void:
 		var target: Dictionary = m["target"]
 		if not target["alive"]:
 			continue
-		if not bool(m.get("powered", true)):
-			m["pos"] += Vector2(m["vel"]) * dt
-			if not bool(m.get("drive_exhausted", false)) and game_time >= float(m.get("activation_time", game_time)):
-				m["powered"] = true
-				var activation_dir: Vector2 = (target["pos"] - m["pos"]).normalized()
-				m["vel"] = Vector2(m.get("drift_velocity", Vector2.ZERO)) + activation_dir * MISSILE_SPEED
-				if bool(m.get("retarget_mql", false)):
-					# An off-bore salvo lying in wait sets up its attack now, at the current range.
-					var src: Dictionary = m["shooter"]
-					var r_now := int(round(Vector2(m["pos"]).distance_to(target["pos"])))
-					m["mql"] = maxi(1, _launch_mql(src, r_now) - int(src["intel"]))
-					m["launch_r"] = r_now
-				_record_event("missile_activation", {"salvo_id": int(m["id"]), "target_id": str(target["id"]), "scheduled_time": float(m["activation_time"]), "actual_time": game_time})
-				_log("Salvo #%d activates at mission %.2f s (scheduled %.2f) and acquires %s." % [int(m["id"]), game_time, float(m["activation_time"]), target["name"]])
-			if bool(m.get("drive_exhausted", false)):
-				# Ballistic drift can still reach the target; it impacts like any other salvo.
-				var drift_dist: float = m["pos"].distance_to(target["pos"])
-				if drift_dist < 0.6:
-					_resolve_salvo(m)
-					continue
-				if drift_dist > 2.0 * start_range:
-					# Drifted clear of the engagement: drop it so it is no longer simulated.
-					continue
-			keep.append(m)
-			continue
-		var dist: float = m["pos"].distance_to(target["pos"])
-		if bool(m.get("powered", true)):
-			m["powered_seconds_remaining"] = maxf(0.0, float(m.get("powered_seconds_remaining", 0.0)) - dt)
-			if float(m["powered_seconds_remaining"]) <= 0.0 and dist >= 0.6:
-				m["powered"] = false
-				m["drive_exhausted"] = true
-				m["vel"] = Vector2(m.get("drift_velocity", Vector2.ZERO))
-				_record_event("missile_drive_exhausted", {"salvo_id": int(m["id"]), "target_id": str(target["id"]), "distance": dist})
-				_log("[color=orange]Salvo #%d exhausts powered endurance %.1f units from %s and continues ballistically.[/color]" % [int(m["id"]), dist, target["name"]])
-				keep.append(m)
-				continue
-		if dist < 0.6:
+		var step_result := MissileControllerType.step_salvo(
+			m, Vector2(target["pos"]), Vector2(target["vel"]), game_time, dt, MISSILE_SPEED, start_range)
+		if bool(step_result["activated"]):
+			if bool(m.get("retarget_mql", false)):
+				# An off-bore salvo lying in wait sets up its attack now, at the current range.
+				var src: Dictionary = m["shooter"]
+				var r_now := int(round(Vector2(m["pos"]).distance_to(target["pos"])))
+				m["mql"] = maxi(1, _launch_mql(src, r_now) - int(src["intel"]))
+				m["launch_r"] = r_now
+			_record_event("missile_activation", {"salvo_id": int(m["id"]), "target_id": str(target["id"]), "scheduled_time": float(m["activation_time"]), "actual_time": game_time})
+			_log("Salvo #%d activates at mission %.2f s (scheduled %.2f) and acquires %s." % [int(m["id"]), game_time, float(m["activation_time"]), target["name"]])
+		if bool(step_result["exhausted"]):
+			var dist := float(step_result["dist"])
+			_record_event("missile_drive_exhausted", {"salvo_id": int(m["id"]), "target_id": str(target["id"]), "distance": dist})
+			_log("[color=orange]Salvo #%d exhausts powered endurance %.1f units from %s and continues ballistically.[/color]" % [int(m["id"]), dist, target["name"]])
+		var outcome := str(step_result["outcome"])
+		if outcome == "impact":
 			_resolve_salvo(m)
 			continue
-		# Lead the target: aim where it will be when the missile arrives.
-		var t_go := dist / MISSILE_SPEED
-		var aim: Vector2 = target["pos"] + target["vel"] * t_go
-		m["vel"] = Vector2(m.get("drift_velocity", Vector2.ZERO)) + (aim - m["pos"]).normalized() * MISSILE_SPEED
-		m["pos"] += m["vel"] * dt
+		if outcome == "drop":
+			# Drifted clear of the engagement: drop it so it is no longer simulated.
+			continue
 		keep.append(m)
 	missiles = keep
 
@@ -5440,46 +5394,8 @@ func _cm_blocker(ship: Dictionary, salvo: Dictionary) -> String:
 
 # ---------- automatic countermissiles ----------
 
-# Share of the array (%) a posture commits, by salvo size: [up to 4, 5-10, more than 10].
-const CM_POSTURES := {
-	"light": [20, 30, 50],
-	"standard": [30, 60, 100],
-	"heavy": [50, 100, 100],
-}
-const AUTO_CM_RANGE := 40.0        # HOUSE: auto CMs launch once a tracked salvo is this close
-const AUTO_CM_LOCK_BASE := 1.5     # HOUSE: seconds of tracking needed before an automatic launch
-const AUTO_CM_LOCK_PASSIVE := 1.5  # HOUSE: extra seconds when the salvo is coasting (passive track only)
-
-
-func _cm_posture_share(posture: String, salvo_size: int) -> int:
-	var row: Array = CM_POSTURES.get(posture, [0, 0, 0])
-	if salvo_size <= 4:
-		return int(row[0])
-	if salvo_size <= 10:
-		return int(row[1])
-	return int(row[2])
-
-
-# Seconds a ship must track a salvo before it trusts an automatic launch. Better crews (the ATO,
-# D1.143) settle a solution faster; a passive-only track of a coasting salvo takes longer; damaged
-# ECM, CIC or fire control slow it too.
-func _cm_lock_time(ship: Dictionary, salvo: Dictionary) -> float:
-	var t := AUTO_CM_LOCK_BASE
-	if not bool(salvo.get("powered", true)):
-		t += AUTO_CM_LOCK_PASSIVE
-	match _grade(ship, "ATO"):
-		"POOR":
-			t += 1.0
-		"VETERAN":
-			t -= 0.5
-		"ELITE":
-			t -= 1.0
-	var damage_state = DamageResolverType.ensure_state(ship)
-	t += 0.5 * float(int(damage_state.hit_count("ECM")) + int(damage_state.fire_control_penalty()))
-	t -= 0.5 * float(_alert_mod(ship))
-	if _has_trait(ship, "hawkeye"):
-		t -= 0.5
-	return maxf(0.5, t)
+const CM_POSTURES := DefenseResolverType.CM_POSTURES
+const AUTO_CM_RANGE := DefenseResolverType.AUTO_CM_RANGE
 
 
 # Each cycle step: friendly ships on an automatic posture answer enemy salvos aimed at them (and at
@@ -5499,7 +5415,7 @@ func _auto_cm_respond() -> void:
 				continue
 			if Vector2(m["pos"]).distance_to(Vector2(ship["pos"])) > AUTO_CM_RANGE:
 				continue
-			if tracked_for < _cm_lock_time(ship, m):
+			if tracked_for < DefenseResolverType.cm_lock_time(ship, bool(m.get("powered", true)), _grade(ship, "ATO"), _alert_mod(ship), _has_trait(ship, "hawkeye")):
 				continue
 			if game_time < float(m.get("auto_cm_wait_%s" % str(ship["id"]), 0.0)):
 				continue
@@ -5518,7 +5434,7 @@ func _auto_cm_respond() -> void:
 				if slip.begins_with("delay:"):
 					m["auto_cm_wait_%s" % str(ship["id"])] = game_time + float(slip.trim_prefix("delay:"))
 					continue
-			var share := _cm_posture_share(posture, int(m["n"]))
+			var share := DefenseResolverType.cm_posture_share(posture, int(m["n"]))
 			# Keep the reserve back; commit less if that is all the reserve allows.
 			var spare := int(ship["cm_magazine"]) - int(ship.get("cm_reserve", 0))
 			while share > 10 and _cm_cost(share) > spare:
@@ -5629,34 +5545,8 @@ func _launch_cm(shooter: Dictionary, salvo: Dictionary, share_pct: int) -> bool:
 	return true
 
 
-func _cm_boxes(ship: Dictionary) -> Array:
-	# Probable kills of each countermissile box, flattened across mounts, in data order.
-	if not ship.has("cm_boxes"):
-		var out: Array = []
-		for mname in ship["data"].get("mounts", {}).keys():
-			for v in ship["data"]["mounts"][mname].get("cm_track", []):
-				out.append(_frac_any(v))
-		ship["cm_boxes"] = out
-	return ship["cm_boxes"]
-
-
 func _cm_probable(ship: Dictionary, share_pct: float) -> float:
-	# Lost boxes are removed from the end, as point defense already does.
-	var boxes: Array = _cm_boxes(ship)
-	var damage_state = DamageResolverType.ensure_state(ship)
-	var losses: int = int(damage_state.defense_box_losses("cm_track"))
-	var usable := maxi(0, boxes.size() - losses)
-	var total := 0.0
-	for i in range(usable):
-		total += float(boxes[i])
-	var prob := total * share_pct / 100.0
-	# Assistant tactical officer (D1.143): Poor -1 (never below 1), Veteran and Elite +1.
-	match _grade(ship, "ATO"):
-		"POOR":
-			prob = maxf(minf(prob, 1.0), prob - 1.0)
-		"VETERAN", "ELITE":
-			prob += 1.0
-	return prob
+	return DefenseResolverType.cm_probable(ship, share_pct, _grade(ship, "ATO"))
 
 
 func _step_cms(dt: float) -> void:
@@ -5670,7 +5560,7 @@ func _step_cms(dt: float) -> void:
 		var dist: float = cm["pos"].distance_to(salvo["pos"])
 		if dist <= CM_INTERCEPT:
 			# The array's probable kills are looked up on the active defense table (C5.13).
-			var kills := _active_kills(int(salvo["n"]), float(cm["probable"]), int(salvo["mql"]) + _roll_2d10_minus())
+			var kills := DefenseResolverType.active_kills(active_rows, int(salvo["n"]), float(cm["probable"]), int(salvo["mql"]) + DamageResolverType.roll_2d10_minus(damage_rng))
 			salvo["n"] = int(salvo["n"]) - kills
 			_record_event("countermissile_resolve", {"salvo_id": int(salvo["id"]), "owner": str(cm["owner"]), "kills": kills, "remaining": int(salvo["n"])})
 			var cm_owner := _ship(str(cm.get("owner_id", "")))
@@ -5951,13 +5841,13 @@ func _run_ai_fire_plan(ai: Dictionary) -> void:
 			target = _nearest_enemy(ai)
 			if target.is_empty():
 				continue
-		var ballistic := bool(order.get("ballistic", false))
-		var activation_delay := float(order.get("activation_delay", 0.0))
 		# The ballistic choice was made at cycle start. Re-check the range now that the salvo is fired.
 		var range_now := int(round(ai["pos"].distance_to(target["pos"])))
-		if ballistic and float(range_now) <= AI_BALLISTIC_MIN_RANGE:
-			ballistic = false
-			activation_delay = 0.0
+		var mode := FleetCommanderType.resolve_fire_mode(
+			bool(order.get("ballistic", false)), float(order.get("activation_delay", 0.0)), float(range_now), AI_BALLISTIC_MIN_RANGE)
+		var ballistic := bool(mode["ballistic"])
+		var activation_delay := float(mode["activation_delay"])
+		if bool(mode["switched"]):
 			_log("%s re-checks its salvo at range %d: too close for ballistic, launching powered." % [ai["name"], range_now])
 		# An escort or a turning ship may have nothing bearing; it skips the salvo quietly.
 		if int(_tubes_bearing(ai, target, float(ai["facing"]))["count"]) == 0:
@@ -6261,10 +6151,11 @@ func _estimate(shooter: Dictionary, target: Dictionary, n: int) -> Dictionary:
 	var from_point := Vector2(shooter["pos"])
 	var on_wedge := DamageResolverType.is_wedge_hit(target, from_point)
 	var left := n
-	left -= _ecm_kills(left, mql + 3 + (12 if on_wedge else _ecm_of(target)))
+	var ecm_str := DefenseResolverType.ecm_strength(target, _grade(target, "EWO"), _alert_mod(target))
+	left -= DefenseResolverType.ecm_kills(ecm_rows, left, mql + 3 + (12 if on_wedge else ecm_str))
 	if not on_wedge:
-		left -= _active_kills(left, _cm_probable(target, float(AI_CM_SHARE)), mql + 3)
-	var pd_kills := _active_kills(left, _sum_track(target, "pd_track"), mql + 3)
+		left -= DefenseResolverType.active_kills(active_rows, left, _cm_probable(target, float(AI_CM_SHARE)), mql + 3)
+	var pd_kills := DefenseResolverType.active_kills(active_rows, left, DefenseResolverType.sum_mount_track(target, "pd_track"), mql + 3)
 	left -= floori(float(pd_kills) / 2.0) if on_wedge else pd_kills
 	left = maxi(0, left)
 	# Of the missiles that hit, how many are likely to get through the sidewall or end armor.
@@ -6425,101 +6316,43 @@ func _log_damage(target: Dictionary, result: Dictionary, location_text: String) 
 		_log("[color=red]  %s's structure fails completely.[/color]" % target["name"])
 
 
-func _ecm_status(ship: Dictionary) -> Dictionary:
-	var remaining := maxf(0.0, float(ship.get("ecm_ready_at", 0.0)) - game_time)
-	return {"ready": remaining <= 0.0, "remaining": remaining}
-
-
 func _fire_ecm(ship: Dictionary, missiles_n: int, mql: int, from_point = null) -> Dictionary:
-	if missiles_n <= 0:
+	var result := DefenseResolverType.resolve_ecm(ship, missiles_n, mql, game_time, ecm_rows, damage_rng, from_point, _grade(ship, "EWO"), _alert_mod(ship), ECM_COOLDOWN, DECOY_MIN_SALVO)
+	if float(result["busy_remaining"]) > 0.0:
+		_log("%s ECM is processing another salvo; %.1f s until ready." % [ship["name"], float(result["busy_remaining"])])
 		return {"kills": 0, "strength": 0, "fired": false}
-	var status := _ecm_status(ship)
-	if not bool(status["ready"]):
-		_log("%s ECM is processing another salvo; %.1f s until ready." % [ship["name"], float(status["remaining"])])
+	if not bool(result["fired"]):
 		return {"kills": 0, "strength": 0, "fired": false}
-	var strength := _ecm_of(ship)
-	# C5.123: the roll needs at least one surviving ECM box, even a "0" box.
-	var ecm_boxes: int = ship["data"].get("defenses_ship", {}).get("ecm_track", []).size()
-	var ecm_lost: int = int(DamageResolverType.ensure_state(ship).defense_box_losses("ecm_track"))
-	if ecm_boxes - ecm_lost <= 0:
-		return {"kills": 0, "strength": 0, "fired": false}
-	var side := DamageResolverType.incoming_side(ship, from_point)
-	# C5.122: missiles meeting the wedge use the +12 column and ignore the ship's ECM value.
-	var column := mql + _roll_2d10_minus() + (12 if side == "wedge" else strength)
-	var kills := _ecm_kills(missiles_n, column)
-	# C5.124: after the roll, a decoy from the facing mount shifts the column and always kills at
-	# least one more. Hits from ahead, astern or on the wedge can use either broadside's decoys.
+	var strength := int(result["strength"])
+	var kills := int(result["kills"])
 	var decoy_note := ""
-	if missiles_n >= DECOY_MIN_SALVO and kills < missiles_n:
-		var decoy_mounts: Array = []
-		if side == "port" or side == "starboard":
-			decoy_mounts = [DamageResolverType.MOUNT_FOR_SIDE[side]]
-		elif side != "":
-			decoy_mounts = ["port_broadside", "starboard_broadside"]
-		for dm in decoy_mounts:
-			var shift := DamageResolverType.spend_decoy(ship, str(dm))
-			if shift > 0:
-				kills = mini(missiles_n, maxi(_ecm_kills(missiles_n, column + shift), kills + 1))
-				decoy_note = " A %s decoy (+%d) is spent." % [str(dm).replace("_", " "), shift]
-				_record_event("decoy_spent", {"ship_id": str(ship["id"]), "mount": str(dm), "shift": shift})
-				break
-	ship["ecm_ready_at"] = game_time + ECM_COOLDOWN
+	if int(result["decoy_shift"]) > 0:
+		var dm := str(result["decoy_mount"])
+		var shift := int(result["decoy_shift"])
+		decoy_note = " A %s decoy (+%d) is spent." % [dm.replace("_", " "), shift]
+		_record_event("decoy_spent", {"ship_id": str(ship["id"]), "mount": dm, "shift": shift})
 	ecm_effects.append({"ship": ship, "age": 0.0, "duration": 0.8, "strength": strength})
 	_record_event("ecm_fire", {"ship_id": str(ship["id"]), "strength": strength, "kills": kills})
 	_log("%s ECM engages at %s; %d missiles defeated.%s Processing window %.1f s." % [
-		ship["name"], "the wedge (+12)" if side == "wedge" else "strength %d" % strength, kills, decoy_note, ECM_COOLDOWN])
+		ship["name"], "the wedge (+12)" if str(result["side"]) == "wedge" else "strength %d" % strength, kills, decoy_note, ECM_COOLDOWN])
 	return {"kills": kills, "strength": strength, "fired": true}
-
-
-func _effective_pd_boxes(ship: Dictionary) -> Array:
-	var boxes: Array = ship.get("pd_boxes", [])
-	var damage_state = DamageResolverType.ensure_state(ship)
-	var losses: int = int(damage_state.defense_box_losses("pd_track"))
-	var usable_count := maxi(0, boxes.size() - losses)
-	return boxes.slice(0, usable_count)
-
-
-func _pd_status(ship: Dictionary) -> Dictionary:
-	var boxes := _effective_pd_boxes(ship)
-	var ready_count := 0
-	var next_ready := 0.0
-	for box in boxes:
-		var remaining := maxf(0.0, float(box["ready_at"]) - game_time)
-		if remaining <= 0.0:
-			ready_count += 1
-		elif next_ready <= 0.0 or remaining < next_ready:
-			next_ready = remaining
-	return {"ready": ready_count, "total": boxes.size(), "next": next_ready}
 
 
 func _fire_point_defense(ship: Dictionary, missiles_n: int, mql: int, on_wedge: bool = false) -> Dictionary:
 	if missiles_n <= 0:
 		return {"kills": 0, "boxes": 0, "power": 0.0}
-	var ready_boxes: Array = []
-	for box in _effective_pd_boxes(ship):
-		if float(box["ready_at"]) <= game_time:
-			ready_boxes.append(box)
-	if ready_boxes.is_empty():
+	var result := DefenseResolverType.resolve_point_defense(ship, missiles_n, mql, game_time, active_rows, damage_rng, on_wedge, PD_COOLDOWN, _grade(ship, "ATO"), _alert_mod(ship))
+	var boxes := int(result["boxes"])
+	if boxes <= 0:
 		_log("%s point defense is cooling down; no PD boxes can engage." % ship["name"])
 		return {"kills": 0, "boxes": 0, "power": 0.0}
-	# One box per incoming missile, so spare boxes stay ready for the next salvo (HOUSE).
-	var committed: Array = ready_boxes.slice(0, mini(missiles_n, ready_boxes.size()))
-	var power := 0.0
-	for box in committed:
-		power += float(box["power"])
-		box["ready_at"] = game_time + PD_COOLDOWN
-	# An Elite ATO adds one probable kill to point defense too (D1.143).
-	if _grade(ship, "ATO") == "ELITE" and not committed.is_empty():
-		power += 1.0
-	var kills := _active_kills(missiles_n, power, mql + _roll_2d10_minus() + _alert_mod(ship))
-	if on_wedge:
-		# C5.141: point defense kills are halved against missiles on the wedge, rounded for the attacker.
-		kills = floori(float(kills) / 2.0)
-	pd_effects.append({"ship": ship, "age": 0.0, "duration": 0.55, "shots": committed.size()})
-	_record_event("point_defense_fire", {"ship_id": str(ship["id"]), "boxes": committed.size(), "power": power, "kills": kills})
+	var kills := int(result["kills"])
+	var power := float(result["power"])
+	pd_effects.append({"ship": ship, "age": 0.0, "duration": 0.55, "shots": boxes})
+	_record_event("point_defense_fire", {"ship_id": str(ship["id"]), "boxes": boxes, "power": power, "kills": kills})
 	_log("%s point defense fires %d/%d ready boxes (power %.2f); %d missiles destroyed. Cooldown %.1f s." % [
-		ship["name"], committed.size(), _effective_pd_boxes(ship).size(), power, kills, PD_COOLDOWN])
-	return {"kills": kills, "boxes": committed.size(), "power": power}
+		ship["name"], boxes, int(result["total_boxes"]), power, kills, PD_COOLDOWN])
+	return {"kills": kills, "boxes": boxes, "power": power}
 
 
 # ---------- escorts (C5.143) ----------
@@ -6576,16 +6409,10 @@ func _escort_point_defense(target: Dictionary, missiles_n: int, mql: int, from_p
 	for escort in _allies_of(target):
 		if left <= 0:
 			break
-		if str(escort["id"]) == str(target["id"]) or not bool(escort["alive"]) or not bool(escort.get("escort_ok", false)):
-			continue
-		var offset: Vector2 = Vector2(escort["pos"]) - Vector2(target["pos"])
-		if offset.length() > ESCORT_PD_RANGE:
-			continue
-		var incoming: Vector2 = Vector2(from_point) - Vector2(target["pos"])
-		if incoming.length() > 0.01 and offset.length() > 0.01 and offset.dot(incoming) < 0.0:
-			_log("%s cannot add point defense: it is on the far side of %s from the salvo." % [escort["name"], target["name"]])
-			continue
-		if DamageResolverType.is_wedge_hit(escort, Vector2(from_point)):
+		var check := DefenseResolverType.escort_eligible(escort, target, from_point, ESCORT_PD_RANGE)
+		if not bool(check["ok"]):
+			if str(check["reason"]) == "far_side":
+				_log("%s cannot add point defense: it is on the far side of %s from the salvo." % [escort["name"], target["name"]])
 			continue
 		var r := _fire_point_defense(escort, left, mql, false)
 		var kills := int(r["kills"])
@@ -6594,73 +6421,6 @@ func _escort_point_defense(target: Dictionary, missiles_n: int, mql: int, from_p
 		total += kills
 		left -= kills
 	return total
-
-
-func _ecm_of(ship: Dictionary) -> int:
-	var track: Array = ship["data"].get("defenses_ship", {}).get("ecm_track", [0]).duplicate()
-	var damage_state = DamageResolverType.ensure_state(ship)
-	var losses: int = int(damage_state.defense_box_losses("ecm_track"))
-	while losses > 0 and not track.is_empty():
-		track.pop_front()
-		losses -= 1
-	if track.is_empty():
-		return 0
-	# Electronic warfare officer (D1.142): Poor -1, Veteran +1, Elite +2, while the ECM track lasts.
-	return int(track[0]) + int({"POOR": -1, "VETERAN": 1, "ELITE": 2}.get(_grade(ship, "EWO"), 0)) + _alert_mod(ship)
-
-
-func _sum_track(ship: Dictionary, key: String) -> float:
-	var boxes: Array[float] = []
-	for mname in ship["data"].get("mounts", {}).keys():
-		var track = ship["data"]["mounts"][mname].get(key, [])
-		for value in track:
-			boxes.append(_frac_any(value))
-	boxes.sort()
-	boxes.reverse()
-	var damage_state = DamageResolverType.ensure_state(ship)
-	var losses: int = int(damage_state.defense_box_losses(key))
-	while losses > 0 and not boxes.is_empty():
-		boxes.pop_front()
-		losses -= 1
-	var total := 0.0
-	for value in boxes:
-		total += value
-	return total
-
-
-# 2d10-: roll two d10, subtract the low die from the high (A1.2). Result 0-9, skewed low.
-func _roll_2d10_minus() -> int:
-	return absi(randi_range(0, 9) - randi_range(0, 9))
-
-
-# C5.125: salvo sizes without their own row are built from several rows (63 = row 60 + row 3).
-func _ecm_kills(missiles_n: int, quality: int) -> int:
-	if missiles_n <= 0 or ecm_rows.is_empty():
-		return 0
-	var q := clampi(quality, 1, 25)
-	var left := missiles_n
-	var kills := 0
-	while left > 0:
-		var best = null
-		for row in ecm_rows:
-			if int(row["n"]) <= left and (best == null or int(row["n"]) > int(best["n"])):
-				best = row
-		if best == null:
-			break
-		kills += int(best["vals"][q - 1])
-		left -= int(best["n"])
-	return mini(missiles_n, kills)
-
-
-func _active_kills(missiles_n: int, probable: float, quality: int) -> int:
-	if missiles_n <= 0 or probable <= 0.0 or active_rows.is_empty():
-		return 0
-	var best = active_rows[0]
-	for row in active_rows:
-		if abs(row["p"] - probable) < abs(best["p"] - probable):
-			best = row
-	var q := clampi(quality, 1, 19)
-	return mini(missiles_n, best["vals"][q - 1])
 
 
 # ---------- display ----------
@@ -6693,12 +6453,12 @@ func _ship_card_data(sh: Dictionary) -> Dictionary:
 				cell["detail"] = reserved
 		tubes.append(cell)
 	var pd: Array = []
-	for box in _effective_pd_boxes(sh):
+	for box in DefenseResolverType.effective_pd_boxes(sh):
 		var pd_remaining := maxf(0.0, float(box["ready_at"]) - game_time)
 		pd.append({"label": str(box["id"]).trim_prefix("pd-"), "state": "cooling" if pd_remaining > 0.0 else "ready", "fraction": pd_remaining / PD_COOLDOWN, "detail": ""})
-	var ecm := _ecm_status(sh)
+	var ecm := DefenseResolverType.ecm_status(sh, game_time)
 	var launcher_status := _launcher_status(sh)
-	var pd_status := _pd_status(sh)
+	var pd_status := DefenseResolverType.pd_status(sh, game_time)
 	var cm_remaining := maxf(0.0, float(sh.get("cm_ready_at", 0.0)) - game_time)
 	return {
 		"name": str(sh["name"]),
