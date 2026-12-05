@@ -76,7 +76,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "63"
+const BUILD_LABEL := "64"
 const QUEUE_EPSILON := 0.001 # Floating-point tolerance for scheduled orders
 const WEDGE_ROLL_BASE := 12.0    # HOUSE: seconds to roll = this / roll rating (Chanson's 6 rolls in 2 s)
 const HELM_ROLL_TIME := {"POOR": 1.3, "AVG": 1.0, "VETERAN": 0.8, "ELITE": 0.65}  # HOUSE: wedge roll time by helm grade
@@ -110,6 +110,18 @@ const AI_PING_ANSWER_DELAY := 4.0 # HOUSE: seconds an enemy crew takes to answer
 const SATS_PER_SHIP := 1          # HOUSE: deployable recon satellites per ship
 const SAT_DETECT_RANGE := 3.0     # HOUSE: a satellite is built to hide: only noticed this close
 const SAT_PULSE_COOLDOWN_S := 60.0 # HOUSE: a satellite recharges for a minute between pulses
+const MINES_PER_SHIP := 1         # HOUSE: minefields each ship can lay
+const MINE_PODS := 4              # HOUSE: missile pods in a field...
+const MINE_POD_MISSILES := 6      # ...each firing this many normal missiles in one volley
+const MINE_SENSOR_RANGE := 90.0   # HOUSE (owner): a field identifies and fires at enemies within the red ring
+const MINE_DETECT_RANGE := 100.0  # HOUSE (owner: partly stealthed): found only this close (a ship: 140)
+const MINE_VOLLEY_GAP := 10.0     # seconds between pods firing
+const MINE_ARM_S := 10.0          # seconds after laying before the field can fire
+const MINE_BASE_MQL := 5          # MQL when the laying ship's range table is unavailable
+const MINE_STRIKE_MISSILES := 6   # HOUSE: missiles an enemy ship fires at a known minefield...
+const MINE_POD_KILL_CHANCE := 35  # ...each wrecks a pod on this % roll
+const AI_MINE_LOOKAHEAD_S := 60.0 # the enemy looks this far ahead on its course...
+const AI_MINE_MARGIN := 10.0      # ...and fires on a field it expects to pass within its range plus this
 const CLASS_MASS_PATH := "res://data/class_mass.tsv"
 const AI_START_EASE_CHANCE := 50 # HOUSE: % chance each enemy ship starts at ease when the sides begin out of sensor range
 const AI_ESCORT_STATION := 2.0   # HOUSE: an enemy escort holds this many hexes off its ward (PD needs 3)
@@ -303,6 +315,10 @@ var probe_killers: Array = []   # countermissiles in flight at probes (see _step
 var light_signals: Array = []   # your laser messages in flight, drawn moving at light speed (see _draw_light_signals)
 var ai_ping_answers: Array = [] # [due time, enemy ship id, where the heard ping came from]
 var sat_btn: Button
+var mine_btn: Button
+var minefields: Array = []      # minefields on the map, both sides (see _step_minefields)
+var mine_strikes: Array = []    # missiles in flight at minefields
+var next_mine_id := 1
 var thrust_slider: HSlider
 var throttle_label: Label
 var launch_spin: SpinBox
@@ -454,6 +470,8 @@ func _new_game() -> void:
 		s["probe_queued"] = false
 		s["sats_left"] = SATS_PER_SHIP
 		s["sat_queued"] = false
+		s["mines_left"] = MINES_PER_SHIP
+		s["mine_queued"] = false
 	missiles = []
 	cms = []
 	queue = []
@@ -476,6 +494,9 @@ func _new_game() -> void:
 	probe_killers = []
 	light_signals = []
 	ai_ping_answers = []
+	minefields = []
+	mine_strikes = []
+	next_mine_id = 1
 	trails = {}
 	for s in fleet:
 		trails[str(s["id"])] = []
@@ -843,6 +864,12 @@ func _build_ui() -> void:
 	sat_btn.tooltip_text = "Drop a recon satellite where the selected ship is at the next commit (press again to cancel).\nIt holds station, runs for the whole battle and is only noticed within %d hexes. It watches %d hexes and reports by laser at light speed.\nUse Pulse to make it ping (once a minute); each pulse gives its position away. %d per ship." % [int(SAT_DETECT_RANGE), int(PROBE_SENSOR_RANGE), SATS_PER_SHIP]
 	sat_btn.pressed.connect(_on_sat_pressed)
 	row.add_child(sat_btn)
+
+	mine_btn = Button.new()
+	mine_btn.text = "Minefield"
+	mine_btn.tooltip_text = "Lay a minefield where the selected ship is at the next commit (press again to cancel).\n%d pods of %d missiles. It identifies enemy ships within %d hexes (the red ring) and fires one pod at the nearest every %d s.\nPartly stealthy: the enemy only finds it within %d hexes, or once it fires. An enemy commander who knows of it may shoot at it before passing through. %d per ship." % [MINE_PODS, MINE_POD_MISSILES, int(MINE_SENSOR_RANGE), int(MINE_VOLLEY_GAP), int(MINE_DETECT_RANGE), MINES_PER_SHIP]
+	mine_btn.pressed.connect(_on_mine_pressed)
+	row.add_child(mine_btn)
 
 	formation_option = OptionButton.new()
 	for entry in FORMATION_TYPES:
@@ -4007,10 +4034,26 @@ func _map_record() -> Dictionary:
 
 # Called when the battle ends (before the campaign is saved).
 func _save_map_satellites() -> void:
+	# HOUSE (owner request): the side that wins the battle takes over the loser's satellites on this map.
+	var won := not _any_alive(hostiles) and _any_alive(friendlies)
+	var lost := not _any_alive(friendlies) and _any_alive(hostiles)
+	var taken := 0
 	var kept: Array = []
 	for pr in probes:
 		if str(pr.get("kind", "probe")) == "sat":
-			kept.append({"side": str(pr["side"]), "x": float(Vector2(pr["pos"]).x), "y": float(Vector2(pr["pos"]).y), "laid_by": str(pr.get("parent_name", ""))})
+			var side := str(pr["side"])
+			if won and side == "hostile":
+				side = "friendly"
+				taken += 1
+			elif lost and side == "friendly":
+				side = "hostile"
+				taken += 1
+			kept.append({"side": side, "x": float(Vector2(pr["pos"]).x), "y": float(Vector2(pr["pos"]).y), "laid_by": str(pr.get("parent_name", ""))})
+	if taken > 0:
+		if won:
+			_log("[color=#80ff99]Victory: you take over %d enemy satellite%s left on this map.[/color]" % [taken, "" if taken == 1 else "s"])
+		else:
+			_log("[color=orange]Defeat: the enemy takes over %d of your satellite%s on this map.[/color]" % [taken, "" if taken == 1 else "s"])
 	_map_record()["satellites"] = kept
 	var ours := kept.filter(func(k) -> bool: return str(k["side"]) == "friendly").size()
 	if ours > 0:
@@ -4046,6 +4089,253 @@ func _ai_consider_satellite() -> void:
 		if bool(s["alive"]) and int(s.get("sats_left", 0)) > 0:
 			s["sat_queued"] = true
 			return
+
+
+# ---------- minefields (HOUSE; PROJECT_NOTES section 6d item 8, owner spec 2026-12-04) ----------
+# A minefield is a cluster of missile pods laid by a ship. It sits where it was laid (no drift).
+# Its sensors (MINE_SENSOR_RANGE, the red 90-hex ring) identify enemy ships, and while it has pods
+# left it fires one pod (MINE_POD_MISSILES normal missiles of the laying ship's type) at the nearest
+# enemy ship in range, then MINE_VOLLEY_GAP seconds later the next. It is partly stealthy: the other
+# side only finds it within MINE_DETECT_RANGE, or once it has fired (the launches give it away).
+# What it sees within its sensor range is passed to its side.
+# Enemy commanders who know of a field, and expect one of their ships to come within its range in
+# the next minute, fire missiles at it (_ai_strike_minefields); each one that arrives may wreck a pod.
+
+func _minefield_by_id(id: String) -> Dictionary:
+	for f in minefields:
+		if str(f["id"]) == id:
+			return f
+	return {}
+
+
+func _on_mine_pressed() -> void:
+	var s := _active_friendly()
+	if s.is_empty() or state != "plan" or replay_mode or not bool(s["alive"]):
+		return
+	if bool(s.get("mine_queued", false)):
+		s["mine_queued"] = false
+		_log("%s's minefield is cancelled." % s["name"])
+	elif int(s.get("mines_left", 0)) <= 0:
+		_log("%s has no minefield left to lay." % s["name"])
+	else:
+		s["mine_queued"] = true
+		_log("[color=#9cff9c]%s will lay a minefield at the commit, where it is then: %d pods of %d missiles, firing at enemy ships within %d hexes.[/color]" % [s["name"], MINE_PODS, MINE_POD_MISSILES, int(MINE_SENSOR_RANGE)])
+	_update_status()
+
+
+func _lay_minefield(s: Dictionary) -> void:
+	s["mines_left"] = int(s.get("mines_left", 0)) - 1
+	var side := "hostile" if _is_hostile(s) else "friendly"
+	var field := {"id": "M%d" % next_mine_id, "side": side, "pos": Vector2(s["pos"]), "layer_id": str(s["id"]), "layer_name": str(s["name"]),
+		"pods": MINE_PODS, "next_volley_t": game_time + MINE_ARM_S, "known": false, "strike_out": false}
+	next_mine_id += 1
+	minefields.append(field)
+	_record_event("minefield_laid", {"ship_id": str(s["id"]), "mine_id": field["id"]})
+	if side == "friendly":
+		_log("[color=#9cff9c]%s lays minefield %s. It arms in %d s.[/color]" % [s["name"], field["id"], int(MINE_ARM_S)])
+
+
+# The field's stand-in for a ship when it launches: enough of a ship for the salvo code.
+func _mine_shooter(field: Dictionary) -> Dictionary:
+	var layer := _ship(str(field["layer_id"]))
+	return {"id": "mine-" + str(field["id"]), "name": "Minefield %s" % field["id"], "side": str(field["side"]),
+		"pos": Vector2(field["pos"]), "vel": Vector2.ZERO, "facing": 0.0, "intel": 0,
+		"missile_size": int(layer.get("missile_size", 1)) if not layer.is_empty() else 1,
+		"data": layer.get("data", {}) if not layer.is_empty() else {}}
+
+
+func _mine_mql(field: Dictionary, r: int) -> int:
+	var layer := _ship(str(field["layer_id"]))
+	var base := MINE_BASE_MQL
+	if not layer.is_empty():
+		var band := _band_for(layer, mini(r, NEAR_RANGE))
+		if not band.is_empty():
+			base = int(band["base_mql"])
+	return maxi(1, base + maxi(0, int(float(r - NEAR_RANGE) / 40.0)))
+
+
+func _mine_fire(field: Dictionary, target: Dictionary) -> void:
+	var shooter := _mine_shooter(field)
+	var r := int(round(Vector2(field["pos"]).distance_to(Vector2(target["pos"]))))
+	var dir: Vector2 = (Vector2(target["pos"]) - Vector2(field["pos"])).normalized()
+	var missile_size := int(shooter["missile_size"])
+	var endurance := MissileControllerType.powered_endurance_for_size(missile_size)
+	var salvo := {
+		"id": next_id, "pos": Vector2(field["pos"]), "vel": dir * MISSILE_SPEED, "drift_velocity": Vector2.ZERO,
+		"powered": true, "launch_time": game_time, "activation_time": game_time, "ballistic": false,
+		"off_bore": false, "retarget_mql": false, "n": MINE_POD_MISSILES, "n_initial": MINE_POD_MISSILES,
+		"mql": _mine_mql(field, r), "size": missile_size, "powered_seconds_max": endurance,
+		"powered_seconds_remaining": endurance, "drive_exhausted": false, "target": target,
+		"shooter": shooter, "owner": shooter["name"], "side": str(field["side"]), "launch_r": r,
+		"probe": false, "dead": false, "from_mine": str(field["id"]),
+	}
+	next_id += 1
+	missiles.append(salvo)
+	field["pods"] = int(field["pods"]) - 1
+	field["next_volley_t"] = game_time + MINE_VOLLEY_GAP
+	field["known"] = true   # the launches give the field away
+	_record_event("minefield_volley", {"mine_id": str(field["id"]), "salvo_id": int(salvo["id"]), "target_id": str(target["id"])})
+	if str(field["side"]) == "friendly":
+		_log("[color=#9cff9c]Minefield %s fires a pod: %d missiles at %s, range %d, MQL %d. %d pod%s left.[/color]" % [field["id"], MINE_POD_MISSILES, target["name"], r, int(salvo["mql"]), int(field["pods"]), "" if int(field["pods"]) == 1 else "s"])
+	else:
+		salvo["prompted"] = true
+		salvo["detected_at"] = game_time
+		_log("[color=yellow]A hidden enemy minefield fires %d missiles (#%d) at %s from %d hexes! Auto countermissiles will answer.[/color]" % [MINE_POD_MISSILES, int(salvo["id"]), target["name"], r])
+
+
+func _step_minefields(dt: float) -> void:
+	if minefields.is_empty() and mine_strikes.is_empty():
+		return
+	for field in minefields:
+		var side := str(field["side"])
+		var enemies: Array = hostiles if side == "friendly" else friendlies
+		var holds: Dictionary = ping_holds[side]
+		var nearest := {}
+		var nearest_d := MINE_SENSOR_RANGE
+		for e in enemies:
+			if not bool(e["alive"]):
+				continue
+			var d := Vector2(e["pos"]).distance_to(Vector2(field["pos"]))
+			# The field's sensors share what they see with their side.
+			if d <= MINE_SENSOR_RANGE:
+				holds[str(e["id"])] = maxf(float(holds.get(str(e["id"]), -1.0)), game_time + 1.0)
+				if d < nearest_d:
+					nearest_d = d
+					nearest = e
+			# Found when one of the other side's ships comes close enough.
+			if not bool(field["known"]) and d <= MINE_DETECT_RANGE:
+				field["known"] = true
+				if side == "friendly":
+					_log("[color=orange]The enemy has found minefield %s (%s came within %d hexes).[/color]" % [field["id"], e["name"], roundi(d)])
+				else:
+					_log("[color=orange]%s has found an enemy minefield %d hexes away.[/color]" % [e["name"], roundi(d)])
+		if not nearest.is_empty() and int(field["pods"]) > 0 and game_time >= float(field["next_volley_t"]):
+			_mine_fire(field, nearest)
+	_ai_strike_minefields()
+	_step_mine_strikes(dt)
+	minefields = minefields.filter(func(f) -> bool: return int(f["pods"]) > 0)
+
+
+# Closest a ship comes to a point over the next `horizon` seconds on its current course.
+func _closest_approach(s: Dictionary, point: Vector2, horizon: float) -> float:
+	var rel: Vector2 = Vector2(s["pos"]) - point
+	var v := Vector2(s["vel"])
+	var t := 0.0
+	if v.length_squared() > 0.0001:
+		t = clampf(-rel.dot(v) / v.length_squared(), 0.0, horizon)
+	return (rel + v * t).length()
+
+
+# HOUSE (owner spec): an enemy commander fires on a minefield it knows about when it expects one
+# of its ships to come within the field's range in the next minute (or one already is).
+func _ai_strike_minefields() -> void:
+	for field in minefields:
+		if str(field["side"]) != "friendly" or not bool(field["known"]) or bool(field["strike_out"]):
+			continue
+		var threatened := false
+		for s in hostiles:
+			if bool(s["alive"]) and _closest_approach(s, Vector2(field["pos"]), AI_MINE_LOOKAHEAD_S) <= MINE_SENSOR_RANGE + AI_MINE_MARGIN:
+				threatened = true
+				break
+		if not threatened:
+			continue
+		var best := {}
+		var best_d := INF
+		for s in hostiles:
+			if not bool(s["alive"]) or int(s.get("magazine", 0)) <= 0 or _disabled_reason(s) != "":
+				continue
+			var d := Vector2(s["pos"]).distance_to(Vector2(field["pos"]))
+			if d < best_d:
+				best_d = d
+				best = s
+		if best.is_empty():
+			continue
+		# Draw the missiles from the ship's tubes and magazines like a launch.
+		var fired := 0
+		for launcher in _effective_launcher_boxes(best):
+			if fired >= MINE_STRIKE_MISSILES:
+				break
+			if float(launcher["ready_at"]) > game_time:
+				continue
+			var mount := _mount_for_tube(best, str(launcher["id"]))
+			if DamageResolverType.mount_ammo(best, mount) <= 0:
+				continue
+			DamageResolverType.take_ammo(best, mount, 1)
+			launcher["ready_at"] = game_time + LAUNCHER_COOLDOWN
+			fired += 1
+		if fired == 0:
+			continue
+		field["strike_out"] = true
+		mine_strikes.append({"pos": Vector2(best["pos"]), "field_id": str(field["id"]), "n": fired, "shooter_name": str(best["name"]), "side": "hostile"})
+		_log("[color=orange]%s fires %d missiles at your minefield %s to clear the way (%d hexes).[/color]" % [best["name"], fired, field["id"], roundi(best_d)])
+
+
+func _step_mine_strikes(dt: float) -> void:
+	if mine_strikes.is_empty():
+		return
+	var keep: Array = []
+	for k in mine_strikes:
+		var field := _minefield_by_id(str(k["field_id"]))
+		if field.is_empty():
+			continue
+		var to_field: Vector2 = Vector2(field["pos"]) - Vector2(k["pos"])
+		var step := MISSILE_SPEED * dt
+		if to_field.length() > step:
+			k["pos"] = Vector2(k["pos"]) + to_field.normalized() * step
+			keep.append(k)
+			continue
+		field["strike_out"] = false
+		var wrecked := 0
+		for i in range(int(k["n"])):
+			if int(field["pods"]) - wrecked > 0 and randi_range(1, 100) <= MINE_POD_KILL_CHANCE:
+				wrecked += 1
+		field["pods"] = int(field["pods"]) - wrecked
+		_flash_at(Vector2(field["pos"]), "-%d pods" % wrecked if wrecked > 0 else "miss")
+		if str(field["side"]) == "friendly":
+			if int(field["pods"]) <= 0:
+				_log("[color=orange]%s's missiles destroy minefield %s.[/color]" % [k["shooter_name"], field["id"]])
+			else:
+				_log("[color=orange]%s's missiles hit minefield %s: %d pod%s wrecked, %d left.[/color]" % [k["shooter_name"], field["id"], wrecked, "" if wrecked == 1 else "s", int(field["pods"])])
+		_record_event("minefield_struck", {"mine_id": str(field["id"]), "pods_wrecked": wrecked})
+	mine_strikes = keep
+
+
+func _flash_at(pos: Vector2, text: String) -> void:
+	flash.append({"pos": pos, "text": text, "age": 0.0})
+
+
+func _draw_minefields(mid_world: Vector2, mid_screen: Vector2, px: float, font: Font) -> void:
+	for field in minefields:
+		var friendly := str(field["side"]) == "friendly"
+		if not friendly and not bool(field["known"]) and state != "over":
+			continue
+		var at: Vector2 = mid_screen + (Vector2(field["pos"]) - mid_world) * px
+		var col := Color(0.6, 1.0, 0.6) if friendly else Color(1.0, 0.5, 0.35)
+		if friendly:
+			draw_arc(at, MINE_SENSOR_RANGE * px, 0.0, TAU, 96, Color(1.0, 0.4, 0.3, 0.14), 1.0)
+			draw_arc(at, MINE_DETECT_RANGE * px, 0.0, TAU, 96, Color(col, 0.08), 1.0)
+		# One small hexagon per pod left, around the centre.
+		var pods := int(field["pods"])
+		for i in range(MINE_PODS):
+			var spot := at + Vector2.from_angle(TAU * float(i) / float(MINE_PODS)) * 7.0
+			var hexagon := PackedVector2Array()
+			for k in range(7):
+				hexagon.append(spot + Vector2.from_angle(TAU * float(k) / 6.0) * 3.0)
+			if i < pods:
+				draw_colored_polygon(hexagon, Color(col, 0.55))
+			draw_polyline(hexagon, Color(col, 0.9 if i < pods else 0.3), 1.0)
+		var tag := "%s  %d/%d pods" % [field["id"], pods, MINE_PODS]
+		if friendly and bool(field["known"]):
+			tag += "  (found)"
+		draw_string(font, at + Vector2(12, -8), tag, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(col, 0.9))
+	for k in mine_strikes:
+		var field := _minefield_by_id(str(k["field_id"]))
+		if field.is_empty():
+			continue
+		var at2: Vector2 = mid_screen + (Vector2(k["pos"]) - mid_world) * px
+		var heading := (Vector2(field["pos"]) - Vector2(k["pos"])).normalized()
+		draw_line(at2 - heading * 10.0, at2, Color(1.0, 0.55, 0.3), 2.5)
+		draw_string(font, at2 + Vector2(6, -4), "×%d" % int(k["n"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(1.0, 0.55, 0.3))
 
 
 # ---------- recon probes (HOUSE; PROJECT_NOTES section 6a item D, request 3) ----------
@@ -4133,6 +4423,10 @@ func _on_pulse_pressed() -> void:
 # At commit: launch queued probes and send queued pulse orders (both sides).
 func _fire_queued_probes() -> void:
 	for s in fleet:
+		if bool(s.get("mine_queued", false)):
+			s["mine_queued"] = false
+			if bool(s["alive"]) and int(s.get("mines_left", 0)) > 0:
+				_lay_minefield(s)
 		if bool(s.get("sat_queued", false)):
 			s["sat_queued"] = false
 			if bool(s["alive"]) and int(s.get("sats_left", 0)) > 0:
@@ -4441,6 +4735,9 @@ func _refresh_probe_buttons() -> void:
 	var sats := int(s.get("sats_left", 0))
 	sat_btn.text = "Satellite: queued" if bool(s.get("sat_queued", false)) else "Satellite (%d)" % sats
 	sat_btn.disabled = replay_mode or state != "plan" or not alive or (sats <= 0 and not bool(s.get("sat_queued", false)))
+	var mines := int(s.get("mines_left", 0))
+	mine_btn.text = "Minefield: queued" if bool(s.get("mine_queued", false)) else "Minefield (%d)" % mines
+	mine_btn.disabled = replay_mode or state != "plan" or not alive or (mines <= 0 and not bool(s.get("mine_queued", false)))
 
 
 func _draw_probe(pr: Dictionary, mid_world: Vector2, mid_screen: Vector2, px: float, font: Font) -> void:
@@ -4714,6 +5011,7 @@ func _step(dt: float) -> void:
 	game_time += dt
 	_step_probes(dt)
 	_step_probe_killers(dt)
+	_step_minefields(dt)
 	_step_pings()
 	_step_demand()
 	_update_contacts(dt)
@@ -8215,6 +8513,7 @@ func _draw() -> void:
 		_draw_probe(pr, mid_world, mid_screen, px, font)
 	_draw_probe_killers(mid_world, mid_screen, px)
 	_draw_light_signals(mid_world, mid_screen, px, font)
+	_draw_minefields(mid_world, mid_screen, px, font)
 	_draw_move_orders(mid_world, mid_screen, px, font)
 
 	for s in fleet:

@@ -43,7 +43,7 @@ Rule references (C5.13 etc.) are to the SITS 2.0 Core Rulebook.
 
 ## 1. Status
 
-- Latest build: 63. `BUILD_LABEL` in playtest.gd reads 63.
+- Latest build: 64. `BUILD_LABEL` in playtest.gd reads 64.
 - Scenario: chosen on the deployment screen, 1-12 ships per side (default Falcon + Apollo vs Chanson, 200 hexes).
 - playtest.gd is ~7,500 lines (7,513 after extracting DefenseResolver and missile stepping). Extracted so far:
   combat/missile_controller, combat/defense_resolver, ship_motion, control_groups, firing_arcs,
@@ -243,6 +243,17 @@ Rule references (C5.13 etc.) are to the SITS 2.0 Core Rulebook.
   satellite can be watching from the start. There is one battle map for now ("open_space"); named
   maps come with set-piece missions. Enemy: its flagship drops a satellite at the first commit, and
   when the enemy is blind it pulses a charged satellite before launching a probe.
+- Build 64: minefields (section 6d item 8, owner spec) and satellite takeover on victory. New
+  Minefield button in the command row: the selected ship lays a field at the commit where it is.
+  A field is 4 missile pods of 6 normal missiles (the laying ship's missile type and range table).
+  It arms after 10 s, identifies enemy ships within 90 hexes (the red ring) and fires one pod at
+  the nearest every 10 s; what it sees is shared with your side. Partly stealthy: the enemy finds
+  it only within 100 hexes (a ship is found at 140) or once it fires. An enemy commander who knows
+  of a field and expects one of its ships to pass within its range in the next minute fires 6
+  missiles at it from the nearest able ship; each wrecks a pod on 35%. A field with no pods left
+  is gone. On the map: small hexagons (one per pod), the red 90-hex ring, the 100-hex detection
+  ring, and "found" once the enemy knows. Satellites: the side that wins a battle takes over the
+  loser's satellites on that map.
 
 ## 2. House rules in effect (not in the book)
 
@@ -295,6 +306,18 @@ Rule references (C5.13 etc.) are to the SITS 2.0 Core Rulebook.
   so positions carry over even when the starting distance changes. Reset campaign clears them.
   Enemy: flagship drops one at the first commit; with 2+ blind cycles it pulses a charged satellite
   first, then falls back to probes, then pings.
+
+- Minefields (Build 64): 1 per ship (MINES_PER_SHIP), 4 pods (MINE_PODS) x 6 missiles
+  (MINE_POD_MISSILES), sensor and fire range 90 (MINE_SENSOR_RANGE), found within 100
+  (MINE_DETECT_RANGE) or once it fires, 10 s between volleys and 10 s to arm. MQL: the laying
+  ship's range-band base MQL plus 1 per 40 hexes beyond 28 (no officer grades or damage), 5 if the
+  table is missing. Enemy strike: closest approach on the current course within the next 60 s at
+  or under 90 + 10 hexes; 6 missiles from ready loaded tubes (they cycle as for a launch); 35% per
+  missile to wreck a pod; no point defense from the field. Minefields are not kept between
+  battles yet, and the enemy doesn't lay them yet.
+- Satellite takeover (Build 64): at the end of a battle, if every enemy ship is gone (destroyed,
+  struck or fled) and you have a ship left, the enemy's satellites on the map become yours; the
+  reverse if you lose.
 
 
 Movement and timing
@@ -906,13 +929,13 @@ Still to confirm:
    - Low drive: impellers throttled down to stay quiet (e.g. top thrust capped at a quarter), so a
 	 silent ship is slow and can't run or chase.
    - No sidewalls: sidewall generators are loud, so a silent ship fights with them down until it
-     goes loud. Very risky if caught.
+	 goes loud. Very risky if caught.
    - Blind defences: active radar and lidar are off, so point defense and countermissiles start
-     late (a lock delay) and ECM is off.
+	 late (a lock delay) and ECM is off.
    - No active sensors: no pings and no missile fire control without lighting up; firing a salvo
-     ends silent running at once (launch flare).
+	 ends silent running at once (launch flare).
    - Time to go loud: bringing everything back up takes a cycle (like the alert levels), so the
-     silent ship is half-ready in the first exchange.
+	 silent ship is half-ready in the first exchange.
    - Crew strain: silent running is tense work; stamina drains faster.
    Suggested default: low drive + time to go loud + firing ends it. Simple to read, and it rewards
    patience. Builds on: passive detection (PASSIVE_SHIP_RANGE), alert levels and stamina, the
@@ -922,9 +945,9 @@ Still to confirm:
    as one of the types). Examples from the owner:
    - Extended range: more endurance or a third drive stage; fewer per magazine or slower to load.
    - Stealth: poor range, but run extra silent and are hard to detect (later and closer detection,
-     so defences get less time).
+	 so defences get less time).
    - Interference (EM burst): detonate early, ahead of the enemy's salvo or among their
-	 countermissiles, and jam them, so some of their missiles fail (like ECM in a bubble).
+     countermissiles, and jam them, so some of their missiles fail (like ECM in a bubble).
    - Intelligence probe: the old probe salvo (one landed probe = +1 intel).
    Builds on: per-mount magazines, ballistic and powered flight, detection ranges for
    missiles, ECM resolution in defense_resolver.gd. Needs: a missile type table (range, speed,
@@ -932,12 +955,13 @@ Still to confirm:
 7. Satellites (requested 2026-12-04 night).
    - System satellites: owned by a system's owner and placed near planets, moons, space stations
 	 and space lanes. Their passive range is like a probe's, and their active pulse shows the owner
-	 who goes where within range. Satellites can be hacked (taken over or fed false data). Their
-	 data travels at light speed until the player researches gravitic pulse tech (strategic layer),
-	 after which it is real time.
+     who goes where within range. Satellites can be hacked (taken over or fed false data). Their
+     data travels at light speed until the player researches gravitic pulse tech (strategic layer),
+     after which it is real time.
    - Ship-deployable satellites: dropped during a mission, very difficult to detect. First version
-	 BUILT in Build 62 (Satellite button); they stay on the map between battles and the enemy uses them
-	 (Build 63). Still to do: hacking, system
+     BUILT in Build 62 (Satellite button); they stay on the map between battles and the enemy uses them
+	 (Build 63); the winner of a battle takes over the loser's satellites (owner request, Build 64).
+	 Still to do: hacking, system
 	 satellites in scenarios (needs set pieces, item 4), and gravitic pulse (needs research).
 8. Deployable minefields (requested 2026-12-04 night). Missile pods as a dedicated unit: laid
    during a mission (or set up in a scenario), it identifies enemy ships and launches its missiles
@@ -945,6 +969,10 @@ Still to confirm:
    launcher with its own sensor and a fire rule), the satellite object for placement and hiding,
    and friend-or-foe identification (new). Open question: can a minefield be spotted and swept, and
    how hard is it to find before it fires?
+   BUILT in Build 64 to the owner's answer: partly stealthed (found within 100 hexes), sensor = the
+   red 90-hex ring, normal missiles in the pods, and an enemy commander may fire on a known field
+   before passing through it. Still to do: enemy-laid fields, fields kept between battles, sweeping,
+   and your ships firing on enemy fields.
 
 ## 6b. Future scenarios: officer casualties (noted 2026-12-04, not scheduled)
 
@@ -984,6 +1012,19 @@ Headless tests
 
 - `godot --headless --path . -s res://scripts/tests/headless_tests.gd` → "N passed, 0 failed".
   If it fails to compile, the bug may be in the test file.
+
+Minefields and satellite takeover (Build 64)
+
+- Command row: Minefield (1) after Satellite. Press it, commit: a cluster of four green hexagons
+  M1 stays where the ship was, with a faint red 90-hex ring and a fainter 100-hex ring.
+- Lure an enemy ship within 90 hexes: after the 10 s arming time the log says "Minefield M1 fires
+  a pod: 6 missiles at ..." and a salvo leaves the field; another follows every 10 s until the four
+  pods are used or the enemy leaves the ring. The pod count on the label drops.
+- When an enemy ship comes within 100 hexes (or after the first volley) the label adds "(found)".
+  If the enemy is heading into the ring, the log says "... fires 6 missiles at your minefield M1",
+  an orange streak flies to it, and "-N pods" or "miss" shows on arrival.
+- Win a battle with an enemy satellite on the map: the log says you take it over, and next battle
+  it is a cyan square reporting to your flagship.
 
 Satellites that stay on the map (Build 63)
 
