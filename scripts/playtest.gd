@@ -25,6 +25,13 @@ const CommandChainType = preload("res://scripts/combat/command_chain.gd")
 const ShipMassType = preload("res://scripts/combat/ship_mass.gd")
 const CommandIconsType = preload("res://scripts/ui/command_icons.gd")
 const FireDistributionType = preload("res://scripts/combat/fire_distribution.gd")
+const ShipSilhouetteType = preload("res://scripts/ui/ship_silhouette.gd")
+const CmPlannerType = preload("res://scripts/combat/cm_planner.gd")
+const ShipExplosionType = preload("res://scripts/combat/ship_explosion.gd")
+const SHIP_HALF_LENGTH := 1.15   # Build 69: nose-to-centre length per unit of the zoom-driven ship scale (mass scale x1)
+const IMPELLER_MARK_MIN_PX := 9.0   # Build 73: hulls shorter than this (half-length, px) skip the impeller ring marks
+const WEDGE_GLOW_COL := Color(0.55, 0.8, 1.0)  # Build 73: impeller wedge glow
+const WEDGE_GLOW_ALPHA := 0.22
 const SilentRunningType = preload("res://scripts/combat/silent_running.gd")
 
 var damage_rng := RandomNumberGenerator.new()
@@ -76,13 +83,14 @@ const CM_SPEED := 10.0           # HOUSE: countermissile speed, hexes per second
 const CM_INTERCEPT := 0.8        # HOUSE: distance at which a countermissile engages its salvo
 const CM_PER_ARRAY := 20         # HOUSE: countermissiles used by a full (100%) array per salvo
 const AI_CM_SHARE := 50           # HOUSE: the AI answers each salvo with half its array
+const AI_CM_POSTURE := "standard" # Build 70: enemy ships size their arrays like a friendly ship on standard
 const INTEL_CAP := 2
 const PD_COOLDOWN := 2.0       # HOUSE: seconds before a PD box can fire again
 const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "68"
+const BUILD_LABEL := "73"
 const QUEUE_EPSILON := 0.001 # Floating-point tolerance for scheduled orders
 const WEDGE_ROLL_BASE := 12.0    # HOUSE: seconds to roll = this / roll rating (Chanson's 6 rolls in 2 s)
 const HELM_ROLL_TIME := {"POOR": 1.3, "AVG": 1.0, "VETERAN": 0.8, "ELITE": 0.65}  # HOUSE: wedge roll time by helm grade
@@ -228,6 +236,9 @@ var status_refresh_accum := 0.0
 var battle_end_pending := false
 var contact_manager = ContactManagerType.new()
 var beam_effects: Array = []
+var explosion_effects: Array = []   # Build 70: ship explosions being drawn
+var pending_blasts: Array = []      # Build 70: blasts to resolve after this step's destruction loop
+var identified_contacts: Dictionary = {}  # Build 73: enemy ship ids your sensors have identified (kept once set)
 var ecm_effects: Array = []
 var pd_effects: Array = []
 var selected_id := -1
@@ -399,8 +410,11 @@ func _record_event(event_type: String, payload: Dictionary = {}) -> void:
 
 
 func _json_safe(value: Variant) -> Variant:
+	# Build 71: numbers are rounded to 2 decimals so replay files stay small.
+	if value is float:
+		return snappedf(value, 0.01)
 	if value is Vector2:
-		return {"x": value.x, "y": value.y}
+		return {"x": snappedf(value.x, 0.01), "y": snappedf(value.y, 0.01)}
 	if value is Dictionary:
 		var result := {}
 		for key in value.keys():
@@ -414,9 +428,20 @@ func _json_safe(value: Variant) -> Variant:
 	return value
 
 
+# Build 71: the exported replay keeps one sample in REPLAY_EXPORT_EVERY (every 0.5 s instead of every
+# 0.1 s), is written without indentation, and only the latest cycle is kept on disk. The in-game
+# replay still uses every sample. A busy cycle was about 15 MB (Build 70 playtest); expect roughly 1-2 MB.
+const REPLAY_EXPORT_EVERY := 5
+var replay_cleanup_done := false
+
 func _export_replay_debug(replay_record) -> void:
 	if replay_record == null:
 		return
+	var thinned: Array = []
+	var samples: Array = replay_record.samples
+	for i in range(samples.size()):
+		if i % REPLAY_EXPORT_EVERY == 0 or i == samples.size() - 1:
+			thinned.append(samples[i])
 	var payload := {
 		"build": BUILD_LABEL,
 		"cycle_number": replay_record.cycle_number,
@@ -425,21 +450,26 @@ func _export_replay_debug(replay_record) -> void:
 		"start_snapshot": replay_record.start_snapshot,
 		"end_snapshot": replay_record.end_snapshot,
 		"events": replay_record.events,
-		"samples": replay_record.samples,
+		"samples": thinned,
+		"sample_every_s": 0.1 * REPLAY_EXPORT_EVERY,
 	}
-	var path := "user://honor_fleet_cycle_%03d_replay.json" % int(replay_record.cycle_number)
-	var file := FileAccess.open(path, FileAccess.WRITE)
-	if file == null:
+	var json_text := JSON.stringify(_json_safe(payload))
+	var path := "user://honor_fleet_last_replay.json"
+	var latest := FileAccess.open(path, FileAccess.WRITE)
+	if latest == null:
 		_log("[color=red]Could not export replay debug file.[/color]")
 		return
-	var json_text := JSON.stringify(_json_safe(payload), "  ")
-	file.store_string(json_text)
-	file.close()
-	var latest := FileAccess.open("user://honor_fleet_last_replay.json", FileAccess.WRITE)
-	if latest != null:
-		latest.store_string(json_text)
-		latest.close()
-	_log("[color=gray]Replay debug exported to %s[/color]" % ProjectSettings.globalize_path(path))
+	latest.store_string(json_text)
+	latest.close()
+	# Older builds also wrote one big file per cycle (honor_fleet_cycle_NNN_replay.json); clear them once.
+	if not replay_cleanup_done:
+		replay_cleanup_done = true
+		var dir := DirAccess.open("user://")
+		if dir != null:
+			for fname in dir.get_files():
+				if fname.begins_with("honor_fleet_cycle_") and fname.ends_with("_replay.json"):
+					dir.remove(fname)
+	_log("[color=gray]Replay debug exported to %s (%d KB)[/color]" % [ProjectSettings.globalize_path(path), int(json_text.length() / 1024)])
 
 
 func _ready() -> void:
@@ -495,6 +525,15 @@ func _new_game() -> void:
 		SilentRunningType.reset(s)
 	ai_last_seen = {}
 	ai_search_point = null
+	# Build 71: a class with no missile range bands fires at MQL 99 (can't hit). Say so up front.
+	var no_bands := PackedStringArray()
+	for s in fleet:
+		if (s["data"].get("range_bands", []) as Array).is_empty() and int(s.get("magazine", 0)) > 0:
+			var cname := str(s["data"].get("class_id", s["name"]))
+			if not no_bands.has(cname):
+				no_bands.append(cname)
+	if not no_bands.is_empty():
+		call_deferred("_log", "[color=orange]Data warning: %s ha%s no missile range bands (range_bands) in the ship data, so their missiles launch at MQL 99 and can't hit.[/color]" % [", ".join(no_bands), "s" if no_bands.size() == 1 else "ve"])
 	hit_damage_sum = 0.0
 	hit_damage_count = 0
 	ai_spread_note = ""
@@ -502,6 +541,9 @@ func _new_game() -> void:
 	cms = []
 	queue = []
 	beam_effects = []
+	explosion_effects = []
+	pending_blasts = []
+	identified_contacts = {}
 	ecm_effects = []
 	pd_effects = []
 	flash = []
@@ -3936,6 +3978,11 @@ func _process(delta: float) -> void:
 		effect["age"] = float(effect["age"]) + delta
 	for effect in pd_effects:
 		effect["age"] = float(effect["age"]) + delta
+	for effect in explosion_effects:
+		effect["age"] = float(effect["age"]) + delta
+	if not explosion_effects.is_empty():
+		explosion_effects = explosion_effects.filter(func(e) -> bool: return float(e["age"]) < float(e["duration"]))
+		queue_redraw()
 	beam_effects = beam_effects.filter(func(e) -> bool: return float(e["age"]) < float(e["duration"]))
 	ecm_effects = ecm_effects.filter(func(e) -> bool: return float(e["age"]) < float(e["duration"]))
 	pd_effects = pd_effects.filter(func(e) -> bool: return float(e["age"]) < float(e["duration"]))
@@ -4341,11 +4388,13 @@ func _mine_shooter(field: Dictionary) -> Dictionary:
 func _mine_mql(field: Dictionary, r: int) -> int:
 	var layer := _ship(str(field["layer_id"]))
 	var base := MINE_BASE_MQL
+	var top := NEAR_RANGE
 	if not layer.is_empty():
-		var band := _band_for(layer, mini(r, NEAR_RANGE))
+		top = _band_top(layer)
+		var band := _band_for(layer, mini(r, top))
 		if not band.is_empty():
 			base = int(band["base_mql"])
-	return maxi(1, base + maxi(0, int(float(r - NEAR_RANGE) / 40.0)))
+	return maxi(1, base + maxi(0, int(float(r - top) / 40.0)))
 
 
 func _mine_fire(field: Dictionary, target: Dictionary) -> void:
@@ -5440,6 +5489,10 @@ func _update_contacts(dt: float) -> void:
 				if not seen and float((ping_holds[side] as Dictionary).get(str(target["id"]), -1.0)) > game_time:
 					seen = true
 			contact_manager.update_contact(side, str(target["id"]), seen, Vector2(target["pos"]), Vector2(target["vel"]), game_time, dt)
+			# Build 73: once your track on an enemy ship reaches target quality, you know its class and
+			# the map draws its silhouette from then on (even after the track is lost).
+			if side == "friendly" and not identified_contacts.has(str(target["id"])) and contact_manager.can_target("friendly", str(target["id"])):
+				identified_contacts[str(target["id"])] = true
 			# What the enemy last saw of each of your ships: it steers for that once it loses you.
 			if seen and side == "hostile":
 				ai_last_seen[str(target["id"])] = [Vector2(target["pos"]), Vector2(target["vel"]), game_time]
@@ -5528,6 +5581,15 @@ func _step(dt: float) -> void:
 			battle_end_pending = not _any_alive(friendlies) or not _any_alive(hostiles)
 			_record_event("ship_destroyed", {"ship_id": str(s["id"]), "name": str(s["name"]), "battle_end_pending": battle_end_pending})
 			_log("[color=red]%s is destroyed at T+%.2f. The committed cycle will continue to T+10.00.[/color]" % [s["name"], cycle_t])
+			# Build 70/71: the wreck may blow up and damage everything within the green ring. A ship
+			# killed by a blast doesn't explode itself (no chain reactions).
+			if ShipExplosionType.explodes_on_death(bool(s.get("blast_victim", false)), damage_rng) or bool(s.get("reactor_breach", false)):
+				_ship_explodes(s)
+	if not pending_blasts.is_empty():
+		var blasts := pending_blasts
+		pending_blasts = []
+		for b in blasts:
+			_resolve_blast(b)
 	if cycle_t >= CYCLE_SECONDS:
 		cycle_t = CYCLE_SECONDS
 		_run_queue()
@@ -6700,7 +6762,9 @@ func _draw_stamina(s: Dictionary, sc: Vector2) -> void:
 	if _is_hostile(s) or not bool(s["alive"]):
 		return
 	var width := 28.0
-	var top_left := sc + Vector2(-width / 2.0, 16.0)
+	# Below the hull, however big it is drawn (Build 69).
+	var below := maxf(16.0, _ship_half_length(_ship_tons(s), clampf(8.0 + last_px * 0.1, 8.0, 24.0)) * 0.5 + 8.0)
+	var top_left := sc + Vector2(-width / 2.0, below)
 	var fraction := _stamina(s) / 100.0
 	draw_rect(Rect2(top_left, Vector2(width, 3.0)), Color(0, 0, 0, 0.55))
 	var fill := Color(0.35, 0.9, 1.0) if _stamina(s) >= STAMINA_TIRED else (Color(1.0, 0.7, 0.2) if _stamina(s) > 0.0 else Color(1.0, 0.3, 0.25))
@@ -7554,58 +7618,139 @@ const CM_POSTURES := DefenseResolverType.CM_POSTURES
 const AUTO_CM_RANGE := DefenseResolverType.AUTO_CM_RANGE
 
 
-# Each cycle step: friendly ships on an automatic posture answer enemy salvos aimed at them (and at
-# the rest of their formation, if they cover escorts) once the track is good enough.
+# Each cycle step (Build 70): every friendly ship on an automatic posture whose launchers are ready
+# picks the most threatening salvo it may engage (combat/cm_planner.gd) and sizes its array to it.
+# A salvo may be engaged by several ships, and by the same ship again later if missiles still leak.
 func _auto_cm_respond() -> void:
-	for m in missiles:
-		if m["dead"] or not _is_hostile_salvo(m) or not m.has("detected_at") or bool(m.get("probe", false)):
+	for ship in _friendly_ships():
+		var posture := str(ship.get("cm_posture", "manual"))
+		if posture == "manual" or not bool(ship["alive"]):
 			continue
-		var tracked_for := game_time - float(m["detected_at"])
-		var answered: Dictionary = m.get("auto_cm_by", {})
-		for ship in _friendly_ships():
-			var posture := str(ship.get("cm_posture", "manual"))
-			if posture == "manual" or not bool(ship["alive"]) or answered.has(str(ship["id"])) or _caught_by_surprise(ship, m):
+		if float(ship.get("cm_ready_at", 0.0)) > game_time:
+			continue
+		var options := _cm_options(ship, bool(ship.get("cm_cover", false)), "")
+		if options.is_empty():
+			continue
+		var cands: Array = []
+		for opt in options:
+			cands.append({"leakers": opt["leakers"], "eta": opt["eta"], "self": opt["self"]})
+		var pick := CmPlannerType.pick(cands)
+		if pick < 0:
+			continue
+		var o: Dictionary = options[pick]
+		var m: Dictionary = o["salvo"]
+		var sid := str(ship["id"])
+		if _manual_cm_queued(ship, int(m["id"])):
+			continue
+		if not bool(m.get("auto_cm_checked_%s" % sid, false)):
+			m["auto_cm_checked_%s" % sid] = true
+			var slip := _crew_fumble(ship, "ATO", "the countermissile launch against salvo #%d" % int(m["id"]))
+			if slip == "fail":
+				m["auto_cm_skip_%s" % sid] = true
 				continue
-			var target: Dictionary = m["target"]
-			if target != ship and not bool(ship.get("cm_cover", false)):
+			if slip.begins_with("delay:"):
+				ship["cm_ready_at"] = maxf(float(ship.get("cm_ready_at", 0.0)), game_time + float(slip.trim_prefix("delay:")))
 				continue
-			if Vector2(m["pos"]).distance_to(Vector2(ship["pos"])) > AUTO_CM_RANGE:
+		var share := _cm_share_for(ship, m, posture, float(o["leakers"]))
+		if share <= 0:
+			if not bool(m.get("auto_cm_short_%s" % sid, false)):
+				m["auto_cm_short_%s" % sid] = true
+				_log("%s holds its last %d countermissiles in reserve against salvo #%d." % [ship["name"], int(ship["cm_magazine"]), int(m["id"])])
+			continue
+		_log("%s (auto CM, %s): engages salvo #%d at %s, about %.0f of %d missiles expected to leak past ECM and PD, %d hexes and %.0f s out." % [
+			ship["name"], posture, int(m["id"]), (m["target"] as Dictionary).get("name", "?"), float(o["leakers"]), int(m["n"]),
+			int(round(Vector2(m["pos"]).distance_to(Vector2(ship["pos"])))), float(o["eta"])])
+		_launch_cm(ship, m, share)
+
+
+# Incoming salvos a ship may engage now, with the numbers the planner needs. With cover (or for an
+# enemy escort, its ward_id) it also considers salvos aimed at the ships it protects.
+func _cm_options(ship: Dictionary, cover: bool, ward_id: String) -> Array:
+	var out: Array = []
+	var sid := str(ship["id"])
+	var hostile_ship := _is_hostile(ship)
+	for m in missiles:
+		if m["dead"] or bool(m.get("lost", false)) or bool(m.get("probe", false)):
+			continue
+		if _is_hostile_salvo(m) == hostile_ship:
+			continue   # our own side's salvo
+		if bool(m.get("auto_cm_skip_%s" % sid, false)):
+			continue
+		var target: Dictionary = m["target"]
+		var tid := str(target.get("id", ""))
+		var aimed_self := tid == sid
+		if not aimed_self and not cover and tid != ward_id:
+			continue
+		if not bool(target.get("alive", false)):
+			continue
+		if Vector2(m["pos"]).distance_to(Vector2(ship["pos"])) > AUTO_CM_RANGE:
+			continue
+		if not hostile_ship:
+			if not m.has("detected_at"):
 				continue
-			if tracked_for < DefenseResolverType.cm_lock_time(ship, bool(m.get("powered", true)), _grade(ship, "ATO"), _alert_mod(ship), _has_trait(ship, "hawkeye")):
+			if game_time - float(m["detected_at"]) < DefenseResolverType.cm_lock_time(ship, bool(m.get("powered", true)), _grade(ship, "ATO"), _alert_mod(ship), _has_trait(ship, "hawkeye")):
 				continue
-			if game_time < float(m.get("auto_cm_wait_%s" % str(ship["id"]), 0.0)):
+			if game_time < float(m.get("auto_cm_wait_%s" % sid, 0.0)):
 				continue
-			if _manual_cm_queued(ship, int(m["id"])):
-				answered[str(ship["id"])] = true
-				continue
-			var why := _cm_blocker_auto(ship, m)
-			if why != "":
-				continue
-			if not bool(m.get("auto_cm_checked_%s" % str(ship["id"]), false)):
-				m["auto_cm_checked_%s" % str(ship["id"])] = true
-				var slip := _crew_fumble(ship, "ATO", "the countermissile launch against salvo #%d" % int(m["id"]))
-				if slip == "fail":
-					answered[str(ship["id"])] = true
-					continue
-				if slip.begins_with("delay:"):
-					m["auto_cm_wait_%s" % str(ship["id"])] = game_time + float(slip.trim_prefix("delay:"))
-					continue
-			var share := DefenseResolverType.cm_posture_share(posture, int(m["n"]))
-			# Keep the reserve back; commit less if that is all the reserve allows.
-			var spare := int(ship["cm_magazine"]) - int(ship.get("cm_reserve", 0))
-			while share > 10 and _cm_cost(share) > spare:
-				share -= 10
-			if _cm_cost(share) > spare:
-				if not bool(m.get("auto_cm_short_%s" % str(ship["id"]), false)):
-					m["auto_cm_short_%s" % str(ship["id"])] = true
-					_log("%s holds its last %d countermissiles in reserve against salvo #%d." % [ship["name"], int(ship["cm_magazine"]), int(m["id"])])
-				answered[str(ship["id"])] = true
-				continue
-			_log("%s (auto CM, %s): salvo #%d of %d missiles tracked %.1f s, %d hexes out." % [
-				ship["name"], posture, int(m["id"]), int(m["n"]), tracked_for, int(round(Vector2(m["pos"]).distance_to(Vector2(ship["pos"]))))])
-			if _launch_cm(ship, m, share):
-				answered[str(ship["id"])] = true
-		m["auto_cm_by"] = answered
+		if _caught_by_surprise(ship, m) or DamageResolverType.is_wedge_hit(ship, Vector2(m["pos"])):
+			continue
+		var left := maxf(0.0, float(m["n"]) - _cm_in_flight_kills(int(m["id"])))
+		var leakers := _terminal_leakers(m, target, left)
+		if leakers <= 0.0:
+			continue
+		var speed := maxf(1.0, Vector2(m.get("vel", Vector2.ZERO)).length())
+		var eta := Vector2(m["pos"]).distance_to(Vector2(target["pos"])) / speed
+		out.append({"salvo": m, "leakers": leakers, "eta": eta, "self": aimed_self})
+	return out
+
+
+# Missiles of a salvo (with `left` still flying) expected to get past the target's ECM and point
+# defense at the typical 2d10- roll (3), as in the planning estimate.
+func _terminal_leakers(m: Dictionary, target: Dictionary, left: float) -> float:
+	var n := int(round(left))
+	if n <= 0:
+		return 0.0
+	var mql := int(m["mql"])
+	var from_point := Vector2(m["pos"])
+	var on_wedge := DamageResolverType.is_wedge_hit(target, from_point)
+	var ecm_str := DefenseResolverType.ecm_strength(target, _grade(target, "EWO"), _alert_mod(target))
+	n -= DefenseResolverType.ecm_kills(ecm_rows, n, mql + 3 + (12 if on_wedge else ecm_str))
+	var pd_kills := DefenseResolverType.active_kills(active_rows, n, DefenseResolverType.sum_mount_track(target, "pd_track"), mql + 3)
+	n -= floori(float(pd_kills) / 2.0) if on_wedge else pd_kills
+	return float(maxi(0, n))
+
+
+# Expected kills of the countermissiles already on their way to a salvo.
+func _cm_in_flight_kills(salvo_id: int) -> float:
+	var total := 0.0
+	for cm in cms:
+		if bool(cm["alive"]) and int(cm["salvo_id"]) == salvo_id:
+			total += float(cm.get("expected", 0.0))
+	return total
+
+
+func _sensors_fouled(ship: Dictionary) -> bool:
+	return float(ship.get("sensors_fouled_until", -1.0)) > game_time
+
+
+# Expected kills of this ship's array at a share against a salvo with `left` missiles.
+func _cm_expected_kills(ship: Dictionary, m: Dictionary, share: int, left: int) -> float:
+	var probable := _cm_probable(ship, float(share)) * CmPlannerType.expected_lock(_grade(ship, "ATO"), _sensors_fouled(ship))
+	return float(DefenseResolverType.active_kills(active_rows, left, probable, int(m["mql"]) + 3))
+
+
+# The share of the array to commit against a salvo: enough for the posture's goal, within the
+# posture's cap and the countermissiles above the reserve. 0 = hold.
+func _cm_share_for(ship: Dictionary, m: Dictionary, posture: String, leakers: float) -> int:
+	var left := int(round(maxf(0.0, float(m["n"]) - _cm_in_flight_kills(int(m["id"])))))
+	var kills: Array = []
+	var costs: Array = []
+	for i in range(10):
+		var share := (i + 1) * 10
+		kills.append(_cm_expected_kills(ship, m, share, left))
+		costs.append(_cm_cost(share))
+	var spare := int(ship["cm_magazine"]) - int(ship.get("cm_reserve", 0))
+	return CmPlannerType.choose_share(posture, leakers, kills, costs, spare)
 
 
 # Same checks as the manual blocker, without the size of the manual array setting.
@@ -7695,7 +7840,10 @@ func _launch_cm(shooter: Dictionary, salvo: Dictionary, share_pct: int) -> bool:
 	shooter["cm_magazine"] -= used
 	shooter["cm_ready_at"] = game_time + CM_COOLDOWN
 	var probable := _cm_probable(shooter, float(share))
-	cms.append({"pos": shooter["pos"], "vel": Vector2.ZERO, "n": used, "probable": probable, "salvo_id": salvo["id"], "owner": shooter["name"], "owner_id": str(shooter["id"]), "alive": true})
+	# What this array should kill, so other ships don't double up on a salvo already covered (Build 70).
+	var left := int(round(maxf(0.0, float(salvo["n"]) - _cm_in_flight_kills(int(salvo["id"])))))
+	var expected := _cm_expected_kills(shooter, salvo, share, left)
+	cms.append({"pos": shooter["pos"], "vel": Vector2.ZERO, "n": used, "probable": probable, "expected": expected, "ato": _grade(shooter, "ATO"), "salvo_id": salvo["id"], "owner": shooter["name"], "owner_id": str(shooter["id"]), "alive": true})
 	_record_event("countermissile_launch", {"ship_id": str(shooter["id"]), "salvo_id": int(salvo["id"]), "share": share, "cm_count": used, "probable": probable})
 	_log("%s commits %d%% of its countermissile array (%d CMs, %.1f probable kills) against salvo #%d." % [shooter["name"], share, used, probable, salvo["id"]])
 	return true
@@ -7715,15 +7863,21 @@ func _step_cms(dt: float) -> void:
 			continue
 		var dist: float = cm["pos"].distance_to(salvo["pos"])
 		if dist <= CM_INTERCEPT:
-			# The array's probable kills are looked up on the active defense table (C5.13).
-			var kills := DefenseResolverType.active_kills(active_rows, int(salvo["n"]), float(cm["probable"]), int(salvo["mql"]) + DamageResolverType.roll_2d10_minus(damage_rng))
-			salvo["n"] = int(salvo["n"]) - kills
-			_record_event("countermissile_resolve", {"salvo_id": int(salvo["id"]), "owner": str(cm["owner"]), "kills": kills, "remaining": int(salvo["n"])})
+			# Build 70: the array may lose lock on the way in (poor crew, fouled sensors), and only
+			# part of it reaches the salvo.
 			var cm_owner := _ship(str(cm.get("owner_id", "")))
+			var fouled := not cm_owner.is_empty() and _sensors_fouled(cm_owner)
+			var lock := CmPlannerType.roll_lock(str(cm.get("ato", "AVG")), fouled, damage_rng)
+			var probable := float(cm["probable"]) * lock
+			# The array's probable kills are looked up on the active defense table (C5.13).
+			var kills := DefenseResolverType.active_kills(active_rows, int(salvo["n"]), probable, int(salvo["mql"]) + DamageResolverType.roll_2d10_minus(damage_rng))
+			salvo["n"] = int(salvo["n"]) - kills
+			_record_event("countermissile_resolve", {"salvo_id": int(salvo["id"]), "owner": str(cm["owner"]), "kills": kills, "remaining": int(salvo["n"]), "lock": lock})
 			if not cm_owner.is_empty():
 				_xp(cm_owner, "ATO", kills)
-			_log("Countermissiles (%s) destroy %d missiles of salvo #%d; %d remain." % [
-				cm["owner"], kills, salvo["id"], salvo["n"]])
+			var lock_note := "" if lock >= 1.0 else " (the array lost lock%s; only about %d%% reached the salvo)" % [" through fouled sensors" if fouled else "", int(round(lock * 100.0))]
+			_log("Countermissiles (%s) destroy %d missiles of salvo #%d%s; %d remain." % [
+				cm["owner"], kills, salvo["id"], lock_note, salvo["n"]])
 			if int(salvo["n"]) <= 0:
 				salvo["dead"] = true
 				_record_event("salvo_destroyed", {"salvo_id": int(salvo["id"]), "stage": "countermissile"})
@@ -7737,46 +7891,44 @@ func _step_cms(dt: float) -> void:
 
 # Each enemy ship runs this for itself. "ai" here is the enemy ship doing the thinking.
 func _ai_respond(ai: Dictionary) -> void:
-	# HOUSE: an AI ship answers each salvo aimed at it that gets within 40 hexes, once, with half its
-	# countermissile array.
+	# Build 70: an enemy ship picks the most threatening salvo aimed at it (or at the ship it escorts)
+	# within 40 hexes and sizes its array like a friendly ship on the standard posture.
 	if not bool(ai["alive"]):
 		return
+	if float(ai.get("cm_ready_at", 0.0)) > game_time:
+		return
 	var my_id := str(ai["id"])
-	# An escort also answers salvos aimed at the ship it covers.
-	var ward_id := str(ai.get("ai_escort_of", ""))
-	for m in missiles:
-		var aimed_at := str((m["target"] as Dictionary).get("id", ""))
-		if m["dead"] or _is_hostile_salvo(m) or (aimed_at != my_id and aimed_at != ward_id):
-			continue
-		var answered: Dictionary = m.get("ai_responded_by", {})
-		if answered.has(my_id):
-			continue
-		if m["pos"].distance_to(ai["pos"]) <= 40.0:
-			# Wait silently while the launchers cool down. The salvo stays eligible and is answered once they are ready.
-			if float(ai.get("cm_ready_at", 0.0)) > game_time:
-				continue
-			if int(ai["cm_magazine"]) < _cm_cost(AI_CM_SHARE):
-				var short_logged: Dictionary = m.get("ai_cm_short_logged_by", {})
-				if not short_logged.has(my_id):
-					short_logged[my_id] = true
-					m["ai_cm_short_logged_by"] = short_logged
-					_log("%s has too few countermissiles for a %d%% array against salvo #%d." % [ai["name"], AI_CM_SHARE, m["id"]])
-				continue
-			if _caught_by_surprise(ai, m):
-				continue
-			if not answered.has("checked_" + my_id):
-				answered["checked_" + my_id] = true
-				m["ai_responded_by"] = answered
-				var cm_slip := _crew_fumble(ai, "ATO", "countermissiles")
-				if cm_slip == "fail":
-					answered[my_id] = true
-					continue
-				if cm_slip.begins_with("delay:"):
-					ai["cm_ready_at"] = maxf(float(ai.get("cm_ready_at", 0.0)), game_time + float(cm_slip.trim_prefix("delay:")))
-					continue
-			if _launch_cm(ai, m, AI_CM_SHARE):
-				answered[my_id] = true
-				m["ai_responded_by"] = answered
+	var options := _cm_options(ai, false, str(ai.get("ai_escort_of", "")))
+	if options.is_empty():
+		return
+	var cands: Array = []
+	for o in options:
+		cands.append({"leakers": o["leakers"], "eta": o["eta"], "self": o["self"]})
+	var pick := CmPlannerType.pick(cands)
+	if pick < 0:
+		return
+	var m: Dictionary = options[pick]["salvo"]
+	var answered: Dictionary = m.get("ai_responded_by", {})
+	if not answered.has("checked_" + my_id):
+		answered["checked_" + my_id] = true
+		m["ai_responded_by"] = answered
+		var cm_slip := _crew_fumble(ai, "ATO", "countermissiles")
+		if cm_slip == "fail":
+			m["auto_cm_skip_%s" % my_id] = true
+			return
+		if cm_slip.begins_with("delay:"):
+			ai["cm_ready_at"] = maxf(float(ai.get("cm_ready_at", 0.0)), game_time + float(cm_slip.trim_prefix("delay:")))
+			return
+	var share := _cm_share_for(ai, m, AI_CM_POSTURE, float(options[pick]["leakers"]))
+	if share <= 0:
+		var short_logged: Dictionary = m.get("ai_cm_short_logged_by", {})
+		if not short_logged.has(my_id):
+			short_logged[my_id] = true
+			m["ai_cm_short_logged_by"] = short_logged
+			_log("%s has too few countermissiles left to answer salvo #%d." % [ai["name"], m["id"]])
+		m["auto_cm_skip_%s" % my_id] = true
+		return
+	_launch_cm(ai, m, share)
 
 
 # ---------- AI ----------
@@ -8212,15 +8364,26 @@ func _band_for(ship: Dictionary, r: int) -> Dictionary:
 	return {}
 
 
+# Top of a ship's own missile range bands. Size-4 missiles stop at 28 in the book, size-3 at 26
+# (Courageous), so this must come from the ship data, not NEAR_RANGE. Build 72: capping every ship
+# at 28 left Courageous with no band from 27 hexes out, so its missiles launched at MQL 99.
+func _band_top(ship: Dictionary) -> int:
+	var top := -1
+	for band in ship.get("data", {}).get("range_bands", []):
+		top = maxi(top, int(band["max"]))
+	return top if top >= 0 else NEAR_RANGE
+
+
 func _launch_mql(shooter: Dictionary, r: int) -> int:
-	# The book's bands stop at 28. HOUSE: beyond that, MQL worsens by 1 per 40 hexes.
-	var base_r := mini(r, NEAR_RANGE)
-	var band := _band_for(shooter, base_r)
+	# The book's bands stop at the ship's top band (26 or 28). HOUSE: beyond that, MQL worsens by
+	# 1 per 40 hexes.
+	var top := _band_top(shooter)
+	var band := _band_for(shooter, mini(r, top))
 	if band.is_empty():
 		return 99
 	var mql := int(band["base_mql"])
-	if r > NEAR_RANGE:
-		mql += int(float(r - NEAR_RANGE) / 40.0)
+	if r > top:
+		mql += int(float(r - top) / 40.0)
 	var damage_state = DamageResolverType.ensure_state(shooter)
 	mql += int(damage_state.fire_control_penalty())
 	# Tactical officer (D1.141): Poor +1, Veteran -1, Elite -2 MQL.
@@ -8652,9 +8815,88 @@ func _log_damage(target: Dictionary, result: Dictionary, location_text: String) 
 			", ".join(lost_beams) if not lost_beams.is_empty() else "none",
 			int(result["magazine_lost"]), int(result["sidewall_lost"])])
 	if bool(result["exploded"]):
-		_log("[color=red]  %s fails a structural integrity check and explodes![/color]" % target["name"])
+		# The book's SI "explodes" result destroys the ship; whether the wreck blows up is the
+		# separate explosion roll (Build 71), so the card and log only say EXPLODED for a real blast.
+		target["exploded"] = false
+		_log("[color=red]  %s fails a structural integrity check and breaks up![/color]" % target["name"])
 	elif bool(result["destroyed"]):
 		_log("[color=red]  %s's structure fails completely.[/color]" % target["name"])
+	elif bool(target.get("alive", false)) and ShipExplosionType.reactor_breach(_health_fraction(target), int(result["core_hits"]), damage_rng):
+		# Build 70: a badly hurt ship hit in its core can lose its fusion plant.
+		target["destroyed"] = true
+		target["reactor_breach"] = true
+		_record_event("reactor_breach", {"ship_id": str(target["id"])})
+		_log("[color=red]  %s's fusion plant breaches![/color]" % target["name"])
+
+
+# ---------- catastrophic explosions (Build 70, retuned Build 71, section 6e item 5) ----------
+# Rules in combat/ship_explosion.gd. The blast is resolved after the destruction loop. Ships it
+# destroys don't explode in turn.
+
+func _ship_explodes(s: Dictionary) -> void:
+	s["exploded"] = true
+	var tons := _ship_tons(s)
+	var heft := ShipSilhouetteType.heft(tons)
+	var why := "its fusion plant breaches" if bool(s.get("reactor_breach", false)) else "the wreck"
+	_record_event("ship_exploded", {"ship_id": str(s["id"]), "name": str(s["name"]), "radius": ShipExplosionType.BLAST_RADIUS})
+	_log("[color=#ff5a3c]%s explodes (%s)! Everything within %d hexes is hit by the blast.[/color]" % [s["name"], why, int(ShipExplosionType.BLAST_RADIUS)])
+	pending_blasts.append({"pos": Vector2(s["pos"]), "heft": heft, "source": s})
+	explosion_effects.append({"pos": Vector2(s["pos"]), "age": 0.0, "duration": 1.8, "heft": heft})
+
+
+func _resolve_blast(b: Dictionary) -> void:
+	var centre := Vector2(b["pos"])
+	var heft := float(b["heft"])
+	var dmg := ShipExplosionType.damage_per_hit(heft)
+	for t in fleet:
+		if not bool(t["alive"]) or t == b["source"]:
+			continue
+		var d := Vector2(t["pos"]).distance_to(centre)
+		var n := ShipExplosionType.hits_at(heft, d)
+		if n <= 0:
+			continue
+		var hits: Array = []
+		for _i in range(n):
+			hits.append({"damage": dmg, "span": 1})
+		_log("  The blast reaches %s, %d hexes away: %d hits of %d." % [t["name"], int(round(d)), n, dmg])
+		var result := DamageResolverType.apply_beam_hits(t, hits, damage_rng, centre)
+		_record_event("blast_damage", {"ship_id": str(t["id"]), "hits": n, "damage": dmg, "hull_damage": int(result["hull_damage"])})
+		if int(result["hull_damage"]) > 0:
+			_flash(t, "-%d" % int(result["hull_damage"]))
+			_stamina_hit(t, n)
+		var locations: PackedStringArray = result["locations"]
+		_log_damage(t, result, ", ".join(locations) if not locations.is_empty() else "none")
+		# Destroyed by the blast: it won't explode in turn (Build 71, no chains).
+		if bool(t.get("destroyed", false)) or (int(t["hull"]) <= 0 and not bool(t.get("book_damage", false))):
+			t["blast_victim"] = true
+			t["reactor_breach"] = false
+	# The blast also wrecks missiles and countermissiles caught close in.
+	var missile_reach := ShipExplosionType.BLAST_RADIUS * ShipExplosionType.MISSILE_KILL_SHARE
+	for m in missiles:
+		if not m["dead"] and Vector2(m["pos"]).distance_to(centre) <= missile_reach:
+			m["dead"] = true
+			_record_event("salvo_destroyed", {"salvo_id": int(m["id"]), "stage": "blast"})
+			_log("  Salvo #%d is caught in the blast and destroyed." % int(m["id"]))
+	for cm in cms:
+		if bool(cm["alive"]) and Vector2(cm["pos"]).distance_to(centre) <= missile_reach:
+			cm["alive"] = false
+	queue_redraw()
+
+
+# A white flash, then an orange fireball and a shock ring that runs out to the 28-hex blast edge.
+func _draw_explosions(mid_world: Vector2, mid_screen: Vector2, px: float) -> void:
+	for fx in explosion_effects:
+		var c: Vector2 = mid_screen + (Vector2(fx["pos"]) - mid_world) * px
+		var t := clampf(float(fx["age"]) / float(fx["duration"]), 0.0, 1.0)
+		var edge := ShipExplosionType.BLAST_RADIUS * px
+		var grow := 1.0 - pow(1.0 - t, 3.0)
+		if t < 0.12:
+			draw_circle(c, lerpf(6.0, 26.0, t / 0.12) * (1.0 + float(fx["heft"])), Color(1.0, 1.0, 0.9, 1.0 - t / 0.12 * 0.4))
+		var core := maxf(4.0, edge * 0.35 * grow)
+		draw_circle(c, core, Color(1.0, 0.55, 0.15, 0.55 * (1.0 - t)))
+		draw_circle(c, core * 0.55, Color(1.0, 0.85, 0.4, 0.6 * (1.0 - t)))
+		draw_arc(c, maxf(6.0, edge * grow), 0.0, TAU, 96, Color(1.0, 0.45, 0.2, 0.85 * (1.0 - t)), 2.5, true)
+		draw_arc(c, edge, 0.0, TAU, 96, Color(1.0, 0.45, 0.2, 0.25 * (1.0 - t)), 1.0, true)
 
 
 func _fire_ecm(ship: Dictionary, missiles_n: int, mql: int, from_point = null) -> Dictionary:
@@ -9330,6 +9572,7 @@ func _draw() -> void:
 		for ring_index in range(3):
 			var radius := 14.0 + 24.0 * progress + ring_index * 9.0
 			draw_arc(c, radius, 0.0, TAU, 48, Color(0.75, 0.3, 1.0, 0.7 * (1.0 - progress)), 2.0)
+	_draw_explosions(mid_world, mid_screen, px)
 	for effect in pd_effects:
 		var ship: Dictionary = effect["ship"]
 		var c: Vector2 = mid_screen + (Vector2(ship["pos"]) - mid_world) * px
@@ -9443,6 +9686,9 @@ func _event_description(event: Dictionary) -> String:
 		"beam_fire": return "%s fired %d beams at %s for %d damage" % [str(payload.get("ship_id", "ship")), int(payload.get("beams", 0)), str(payload.get("target_id", "target")), int(payload.get("damage", 0))]
 		"missile_impact": return "Salvo #%d impacted %s: %d hits, %d hull damage, locations %s" % [int(payload.get("salvo_id", -1)), str(payload.get("target_id", "target")), int(payload.get("hits", 0)), int(payload.get("hull_damage", 0)), str(payload.get("locations", []))]
 		"ship_destroyed": return "%s was destroyed; committed cycle continues to T+10" % str(payload.get("name", payload.get("ship_id", "ship")))
+		"ship_exploded": return "%s exploded; the blast reaches %d hexes" % [str(payload.get("name", payload.get("ship_id", "ship"))), int(payload.get("radius", 28))]
+		"reactor_breach": return "%s's fusion plant breached" % str(payload.get("ship_id", "ship"))
+		"blast_damage": return "Blast hit %s: %d hits, %d hull damage" % [str(payload.get("ship_id", "ship")), int(payload.get("hits", 0)), int(payload.get("hull_damage", 0))]
 		"cycle_start": return "Cycle started"
 		"orders_committed": return "%d orders committed" % int(payload.get("queued_orders", 0))
 		"cycle_end": return "Cycle ended"
@@ -9561,6 +9807,13 @@ func _draw_replay_snapshot(map_h: float, mid_screen: Vector2, _base_px: float, f
 				draw_circle(target_pos, 8.0 + age * 24.0, Color(1.0, 0.35, 0.1, fade * 0.55))
 				draw_string(font, target_pos + Vector2(12, -14), "-%d HULL" % int(payload.get("hull_damage", 0)), HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(1.0, 0.7, 0.3, fade))
 
+		elif event_type == "ship_exploded":
+			var blast_pos := _replay_ship_screen(snapshot, str(payload.get("ship_id", "")), replay_center, replay_px, replay_mid_screen)
+			if blast_pos.x > -9000:
+				var reach := float(payload.get("radius", 28.0)) * replay_px
+				draw_circle(blast_pos, maxf(4.0, reach * 0.35 * minf(1.0, age * 2.0)), Color(1.0, 0.55, 0.15, fade * 0.5))
+				draw_arc(blast_pos, maxf(6.0, reach * minf(1.0, age * 1.5)), 0.0, TAU, 96, Color(1.0, 0.45, 0.2, fade * 0.85), 2.5)
+
 		elif event_type == "ship_destroyed":
 			var target_pos := _replay_ship_screen(snapshot, str(payload.get("ship_id", "")), replay_center, replay_px, replay_mid_screen)
 			if target_pos.x > -9000:
@@ -9583,13 +9836,12 @@ func _draw_replay_ship(ship: Dictionary, screen_pos: Vector2, color: Color, font
 		draw_circle(screen_pos, 8.0, Color(0.3, 0.3, 0.3))
 		draw_string(font, screen_pos + Vector2(12, 4), "%s (destroyed)" % str(ship.get("name", "Ship")), HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.6, 0.6, 0.6))
 		return
-	var forward := Vector2.from_angle(float(ship.get("facing", 0.0)))
-	var side := forward.rotated(PI / 2.0)
 	var ship_scale := clampf(8.0 + replay_px * 0.1, 8.0, 24.0)
-	var hull := PackedVector2Array([screen_pos + forward * ship_scale * 1.3, screen_pos - forward * ship_scale + side * ship_scale * 0.55, screen_pos - forward * ship_scale * 0.65, screen_pos - forward * ship_scale - side * ship_scale * 0.55])
-	draw_colored_polygon(hull, Color(color.r, color.g, color.b, 0.9))
-	draw_polyline(PackedVector2Array([hull[0], hull[1], hull[2], hull[3], hull[0]]), Color(1, 1, 1, 0.65), 1.0)
-	draw_string(font, screen_pos + Vector2(12, 4), "%s H:%d M:%d" % [str(ship.get("name", "Ship")), int(ship.get("hull", 0)), int(ship.get("magazine", 0))], HORIZONTAL_ALIGNMENT_LEFT, -1, 13, color)
+	var live := _ship(str(ship.get("id", "")))
+	var tons := _ship_tons(live) if not live.is_empty() else 0
+	var half_len := _ship_half_length(tons, ship_scale)
+	_draw_silhouette(tons, screen_pos, float(ship.get("facing", 0.0)), half_len, color)
+	draw_string(font, screen_pos + Vector2(maxf(12.0, half_len * 0.6 + 6.0), 4), "%s H:%d M:%d" % [str(ship.get("name", "Ship")), int(ship.get("hull", 0)), int(ship.get("magazine", 0))], HORIZONTAL_ALIGNMENT_LEFT, -1, 13, color)
 
 
 func _draw_dotted_link(a: Vector2, b: Vector2, col: Color) -> void:
@@ -9900,20 +10152,87 @@ func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font) -> void:
 		draw_circle(sc, 8.0, Color(0.3, 0.3, 0.3))
 		draw_string(font, sc + Vector2(12, 4), "%s (destroyed)" % s["name"], HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.6, 0.6, 0.6))
 		return
-	var forward := Vector2.from_angle(float(s["facing"]))
-	var side := forward.rotated(PI / 2.0)
 	var ship_scale := clampf(8.0 + last_px * 0.1, 8.0, 24.0)
-	var hull_poly := PackedVector2Array([sc + forward * ship_scale * 1.3, sc - forward * ship_scale + side * ship_scale * 0.55, sc - forward * ship_scale * 0.65, sc - forward * ship_scale - side * ship_scale * 0.55])
-	draw_colored_polygon(hull_poly, Color(col.r, col.g, col.b, 0.9))
-	draw_polyline(PackedVector2Array([hull_poly[0], hull_poly[1], hull_poly[2], hull_poly[3], hull_poly[0]]), Color(1, 1, 1, 0.65), 1.0)
 	var ship_key := str(s["id"])
+	# Build 73: an enemy ship you haven't identified yet is a plain diamond with no facing or size.
+	if _is_hostile(s) and not identified_contacts.has(ship_key):
+		var r := ship_scale * 0.7
+		var mark := ShipSilhouetteType.diamond(sc, r)
+		draw_colored_polygon(mark, Color(col.r, col.g, col.b, 0.35))
+		var mark_closed := mark.duplicate()
+		mark_closed.append(mark[0])
+		draw_polyline(mark_closed, Color(col, 0.95), 1.5, true)
+		var mark_ring := maxf(14.0, r + 4.0)
+		if selected_ship == ship_key:
+			draw_arc(sc, mark_ring, 0.0, TAU, 40, Color(1, 1, 1), 1.5)
+		if ship_key in launch_group:
+			draw_arc(sc, mark_ring + 4.0, 0.0, TAU, 40, Color(1.0, 0.8, 0.2), 2.0)
+		draw_string(font, sc + Vector2(maxf(12.0, r + 6.0), 4), "Unidentified", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, col)
+		return
+	# Build 69: an Honorverse dumbbell, sized by class mass (ui/ship_silhouette.gd).
+	var tons := _ship_tons(s)
+	var half_len := _ship_half_length(tons, ship_scale)
+	_draw_wedge_glow(s, tons, sc, half_len)
+	_draw_silhouette(tons, sc, float(s["facing"]), half_len, col)
+	var ring := maxf(14.0, half_len + 4.0)
 	if selected_ship == ship_key:
-		draw_arc(sc, 14.0, 0.0, TAU, 32, Color(1, 1, 1), 1.5)
+		draw_arc(sc, ring, 0.0, TAU, 40, Color(1, 1, 1), 1.5)
 	if ship_key in launch_group:
-		draw_arc(sc, 18.0, 0.0, TAU, 32, Color(1.0, 0.8, 0.2), 2.0)
-	draw_string(font, sc + Vector2(12, 4), s["name"], HORIZONTAL_ALIGNMENT_LEFT, -1, 14, col)
+		draw_arc(sc, ring + 4.0, 0.0, TAU, 40, Color(1.0, 0.8, 0.2), 2.0)
+	var label_dx := maxf(12.0, half_len * 0.6 + 6.0)
+	draw_string(font, sc + Vector2(label_dx, 4), s["name"], HORIZONTAL_ALIGNMENT_LEFT, -1, 14, col)
 	_draw_stamina(s, sc)
 	_draw_silence(s, sc, font)
+
+
+# Map pixels from a ship's centre to its nose: the zoom-driven base size times the mass scale.
+func _ship_half_length(tons: int, ship_scale: float) -> float:
+	return ship_scale * SHIP_HALF_LENGTH * ShipSilhouetteType.size_factor(tons)
+
+
+# Filled hull in the ship's colour, a thin light outline, and a short nose tick so the facing reads
+# even when the two hammerheads look alike at small sizes.
+func _draw_silhouette(tons: int, centre: Vector2, facing: float, half_len: float, col: Color) -> void:
+	var hull := ShipSilhouetteType.placed(tons, centre, facing, half_len)
+	draw_colored_polygon(hull, Color(col.r, col.g, col.b, 0.9))
+	var closed := hull.duplicate()
+	closed.append(hull[0])
+	draw_polyline(closed, Color(1, 1, 1, 0.65), 1.0, true)
+	# Build 73: impeller ring marks across each hammerhead, once the hull is big enough to show them.
+	if half_len >= IMPELLER_MARK_MIN_PX:
+		var bars := ShipSilhouetteType.place_points(ShipSilhouetteType.impeller_bars(tons), centre, facing, half_len)
+		var bar_col := col.darkened(0.5)
+		for i in range(0, bars.size() - 1, 2):
+			draw_line(bars[i], bars[i + 1], Color(bar_col, 0.9), maxf(1.0, half_len * 0.07), true)
+	var fwd := Vector2.from_angle(facing)
+	draw_line(centre + fwd * half_len, centre + fwd * (half_len + maxf(3.0, half_len * 0.25)), Color(1, 1, 1, 0.75), 1.5, true)
+
+
+# Build 73: how bright a ship's impeller wedge glow is. 0 when coasting, silent or going loud;
+# otherwise it follows the throttle, with a floor so a wedge at low thrust still shows.
+func _wedge_strength(s: Dictionary) -> float:
+	if not bool(s.get("alive", false)) or bool(s.get("coast", false)):
+		return 0.0
+	if SilentRunningType.mode(s) != "loud":
+		return 0.0
+	var thrust := clampf(float(s.get("plan_thrust", 0.0)), 0.0, 1.0)
+	if thrust <= 0.0:
+		return 0.0
+	return lerpf(0.35, 1.0, thrust)
+
+
+# Build 73: a soft blue band over the hull, flaring at the bow, while the drive is on. It pulses
+# slowly so it reads as a live field rather than part of the hull.
+func _draw_wedge_glow(s: Dictionary, tons: int, centre: Vector2, half_len: float) -> void:
+	var strength := _wedge_strength(s)
+	if strength <= 0.0:
+		return
+	var pulse := 0.85 + 0.15 * sin(float(Time.get_ticks_msec()) / 450.0)
+	var facing := float(s["facing"])
+	var outer := ShipSilhouetteType.place_points(ShipSilhouetteType.wedge(tons), centre, facing, half_len * 1.1)
+	var inner := ShipSilhouetteType.place_points(ShipSilhouetteType.wedge(tons), centre, facing, half_len * 0.9)
+	draw_colored_polygon(outer, Color(WEDGE_GLOW_COL, WEDGE_GLOW_ALPHA * 0.5 * strength * pulse))
+	draw_colored_polygon(inner, Color(WEDGE_GLOW_COL, WEDGE_GLOW_ALPHA * strength * pulse))
 
 
 # Your silent ships: a faint violet ring at the range enemy sensors would find them, and a tag.

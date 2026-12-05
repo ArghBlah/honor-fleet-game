@@ -33,8 +33,9 @@ Every build
   section 2, a checklist block in section 8 (newest first), and mark planned items BUILT.
 - Record the owner's new ideas in section 6 (6d for recent requests) when they ask, even if they
   aren't built yet.
-- Add headless tests for any pure logic module, and make sure each new test function is also called
-  from _initialize() (four tests sat unused until Build 58).
+- No new headless tests (owner, 2026-12-05: "let's stop building the headless tests, I can never
+  seem to get them to work"). Keep pure logic in its own module so it stays testable, but don't write
+  test scripts or list test runs in the checklist. The existing test files stay as they are.
 - Nothing is confirmed until the owner runs it. Say so, and give a short "what to check" list.
 
 GDScript rules learned the hard way (Godot 4.7)
@@ -76,11 +77,11 @@ Working with the owner
 - Before the .gitignore takes effect, files that git already tracks must be untracked once. This does
   not delete anything on disk. Run these in Terminal, inside the project folder:
 
-      git rm -r --cached .godot
-      git ls-files | grep DS_Store | xargs git rm --cached
-      git add .gitignore PROJECT_NOTES.md
-      git commit -m "Add .gitignore; stop tracking Godot cache and .DS_Store"
-      git push
+	  git rm -r --cached .godot
+	  git ls-files | grep DS_Store | xargs git rm --cached
+	  git add .gitignore PROJECT_NOTES.md
+	  git commit -m "Add .gitignore; stop tracking Godot cache and .DS_Store"
+	  git push
 
   In GitHub Desktop, the commit and push can be done from the Changes tab once the `git rm --cached`
   lines have run. After the commit, `.godot/` and `.DS_Store` should no longer appear as changes.
@@ -88,16 +89,21 @@ Working with the owner
 
 ## 1. Status
 
-- Latest build: 68. `BUILD_LABEL` in playtest.gd reads 68.
+- Latest build: 73. `BUILD_LABEL` in playtest.gd reads 73.
 - Scenario: chosen on the deployment screen, 1-12 ships per side (default Falcon + Apollo vs Chanson, 200 hexes).
-- playtest.gd is ~9,900 lines (9,924 at Build 68; 9,167 at Build 64). Extracted so far:
-  combat/fire_distribution (Build 68), ui/command_icons (Build 67), combat/silent_running (Build 65),
+- playtest.gd is ~10,200 lines (10,247 at Build 73; 9,167 at Build 64). Extracted so far:
+  combat/cm_planner and combat/ship_explosion (Build 70), ui/ship_silhouette (Build 69), combat/fire_distribution (Build 68), ui/command_icons (Build 67), combat/silent_running (Build 65),
   combat/missile_controller, combat/defense_resolver, ship_motion, control_groups, firing_arcs,
   fleet_commander, formation_planner; damage_resolver, hit_location_grid, ship_damage_state;
   replay/cycle_event_log; sensors/contact_manager; campaign_state (scripts/); ui/* cards, strips,
   roster and timeline.
 - Extraction is behind. The big remaining blocks in playtest.gd are the UI build, the deployment
   screen, and the per-ship missile and beam resolution.
+- FIXED in Build 72 (not yet confirmed in Godot): Courageous fired at MQL 99. It wasn't a data
+  bug. courageous_pilot.json is correct: its size-3 missiles' bands stop at 23-26, as in the book.
+  The code capped every ship's range at 28 (NEAR_RANGE, the size-4 top band), so Courageous had no
+  band from 27 hexes out. Now each ship is capped at its own top band (`_band_top`). The 3 Bastogne
+  launches at MQL 99 in the Build 70 log are probably the same cause (unchecked).
 - OPEN BUG (reported 2026-12-05, Build 65; owner could not reproduce it in the Build 66 playtest,
   keep on the list): after running silent and engaging the enemy, the ship
   stayed on COAST; moving the throttle and a queued "Resume thrust" did not restart the drive. Not
@@ -365,9 +371,73 @@ Working with the owner
   the split changes. New module combat/fire_distribution.gd and its test script
   scripts/tests/fire_distribution_tests.gd. Also noted (owner, for soon): ship size on the map and
   Honorverse "dumbbell" silhouettes (section 6e item 9).
+- Build 69: ship silhouettes by mass (section 6e item 9). Every ship on the battle map and in the
+  replay is now a dumbbell: a hammerhead at each end, a narrow spine, a short nose tick. Size comes
+  from class mass (data/class_mass.tsv) on a log scale: about x0.8 at 70,000 t, x1.4 at 900,000 t,
+  x1.9 at 7.5 million t, against the old size; heavier ships are also drawn
+  chunkier. Rings, name label and stamina bar move out with the hull. New module
+  ui/ship_silhouette.gd. Owner asked to stop writing headless tests; none added from this build on.
+- Build 70: smarter countermissiles and catastrophic explosions (section 6e items 1 and 5).
+  Countermissiles: each ship (both sides) on an automatic posture, whenever its launchers are
+  ready, looks at every incoming salvo it may engage and picks the one most likely to hurt: the
+  missiles expected to get past ECM and point defense, minus what countermissiles already in flight
+  should kill, counted up to double as the salvo nears impact and half again if aimed at itself.
+  It commits just enough of its array to kill the posture's share of those (light 50%, standard
+  80%, heavy all), up to the posture's cap (light 50% of the array, standard and heavy 100%), and
+  never into the reserve. Ships no longer double up on a salvo already covered, and may engage the
+  same salvo again if it still leaks. An array can lose lock on the way in (12% for an average ATO,
+  25% poor, 6% veteran, 3% elite; +25% with fouled sensors, for the ECM missiles to come); a lost
+  lock leaves 35-75% of the array effective, and the log says so. The enemy now uses the same
+  choice on the standard posture instead of a flat 50% array. Explosions: a destroyed ship
+  explodes if the book's SI roll says so, otherwise 25% of the time; a ship at 25% health or less
+  that takes a core hit has a 10% chance per core hit of a fusion plant breach, which destroys it
+  and blows it up. The blast hits every other ship within 28 hexes (the green ring), friend or foe,
+  as beam hits from the wreck: 3 hits of 8 at the centre for a light ship up to 10 hits of 18 for a
+  superdreadnought, thinning to 0 at the edge (at least 1 inside 14 hexes). Sidewalls and armour
+  facing the blast get their usual chance to stop each hit; a wedge facing it stops them all.
+  Salvos and countermissiles within 14 hexes are destroyed. Blasts can chain. On the map: a white
+  flash, an orange fireball and a shock ring running out to 28 hexes; also in the replay. New
+  modules combat/cm_planner.gd and combat/ship_explosion.gd.
+- Build 71: explosion fix, smaller replay files, and a data warning. Owner's Build 70 playtest: one
+  explosion took out several ships in line abreast, and it happened again the next turn. The log
+  showed why: every book-damage kill counted as an explosion, and blast hits on already damaged
+  ships set off their SI rolls, so ships 11-24 hexes apart went up one after another (8 ships in
+  two chains, turns 10-11). Now 10% of kills explode, breaches 5% per core hit, no chains, and the
+  blast is weaker and falls off faster (section 2). Replay export: only
+  user://honor_fleet_last_replay.json is written (no more one file per cycle; old ones are deleted
+  once), without indentation, numbers rounded to 2 decimals, one sample every 0.5 s instead of
+  0.1 s (the in-game replay still uses them all); the log line gives the size. The Build 70 file
+  was about 15 MB for one cycle. Not compressed on purpose: a .gz file couldn't be read when
+  attached here. Data warning: the Build 70 log shows 105 Courageous launches at MQL 99, meaning
+  that class has no range_bands in its ship data, so its missiles could never hit (also 3 from a
+  Bastogne). The game now logs a warning at battle start naming any class with missiles but no
+  range bands. Not fixed: the data itself (open data bug in section 1).
+- Build 72: Courageous MQL 99 fix. The owner attached the Courageous and Falcon files. The data was
+  fine; the Build 71 diagnosis was wrong. Courageous's size-3 missile bands end at 26 (book: 15-17,
+  18-22, 23-26), Falcon's size-4 bands at 28. `_launch_mql` and `_mine_mql` capped the range at
+  NEAR_RANGE (28) before looking up the band, so any Courageous shot at 27 hexes or more found no
+  band and returned 99. Both now cap at the ship's own top band (new `_band_top`), and the
+  far-range penalty (+1 MQL per 40 hexes) counts from that band. No data files changed. The Build
+  71 warning stays; it only names classes with no bands at all, so it should now stay quiet.
+- Build 73: battle map effects, first pass of 6e item 10 (owner: "proceed with further
+  development"). Impeller ring marks: two dark bars across each hammerhead, on hulls drawn at least
+  9 px half-length (IMPELLER_MARK_MIN_PX), also in the replay. Wedge glow: a soft blue band over the
+  hull, wider at the bow, drawn under the silhouette while the drive is on; brightness follows the
+  throttle (35% to 100%), none when coasting, silent or going loud; pulses slowly while the battle
+  runs (still while paused, since the map only redraws then). Unidentified contacts: an enemy ship
+  you detect but haven't identified is a plain diamond of one size labelled "Unidentified", with no
+  facing tick or glow. It becomes its silhouette and name once your track reaches target quality
+  (the same test that lets you fire at it), and stays identified after that. New in
+  ui/ship_silhouette.gd: place_points, impeller_bars, wedge, diamond. Not changed: the enemy's name
+  still shows in the log, target lists and cards, and the after-cycle replay draws every ship's
+  silhouette.
 
 ## 2. House rules in effect (not in the book)
 
+- Identification (Build 73): an enemy ship counts as identified (silhouette and name on the map) once
+  your contact on it first reaches target quality (contact_manager.can_target); it stays identified
+  for the rest of the battle. Before that it is a plain "Unidentified" diamond. The enemy side has
+  no such limit yet.
 - Active ping (Build 56): light 10 hexes/s, reach 180 hexes (LightSpeed). An enemy ship the pulse
   touches is tracked once its echo is home (out-and-back time) and held 20 s (PING_HOLD_S). The side
   that hears a ping holds the emitter for 20 s and its ships go to action stations. One ping per ship
@@ -421,7 +491,7 @@ Working with the owner
 - Minefields (Build 64): 1 per ship (MINES_PER_SHIP), 4 pods (MINE_PODS) x 6 missiles
   (MINE_POD_MISSILES), sensor and fire range 90 (MINE_SENSOR_RANGE), found within 100
   (MINE_DETECT_RANGE) or once it fires, 10 s between volleys and 10 s to arm. MQL: the laying
-  ship's range-band base MQL plus 1 per 40 hexes beyond 28 (no officer grades or damage), 5 if the
+  ship's range-band base MQL plus 1 per 40 hexes beyond its top band (no officer grades or damage), 5 if the
   table is missing. Enemy strike: closest approach on the current course within the next 60 s at
   or under 90 + 10 hexes; 6 missiles from ready loaded tubes (they cycle as for a launch); 35% per
   missile to wreck a pod; no point defense from the field. Minefields are not kept between
@@ -456,26 +526,46 @@ Working with the owner
   Powered, launched at the start of the cycle, normal MQL for the range.
 - Fire distribution (Build 68), in combat/fire_distribution.gd:
   - Each target needs (health x hull boxes) / (hull damage per hit) hits, with a 25% margin
-    (OVERKILL 1.25). "Hit" = a missile past ECM, countermissiles and point defense; damage per hit
-    is learned from every impact this battle, both sides, sidewall stops included (after 3 hits);
-    before that, 1 box per point of missile size (FIRE_SEED_DAMAGE_PER_SIZE, a guess).
+	(OVERKILL 1.25). "Hit" = a missile past ECM, countermissiles and point defense; damage per hit
+	is learned from every impact this battle, both sides, sidewall stops included (after 3 hits);
+	before that, 1 box per point of missile size (FIRE_SEED_DAMAGE_PER_SIZE, a guess).
   - Each shooter's share of hits on each target comes from the same estimate as the planning readout
-	(_estimate), and is 0 when the target is out of reach (player: powered endurance; enemy: its
-	90-hex firing range).
+    (_estimate), and is 0 when the target is out of reach (player: powered endurance; enemy: its
+    90-hex firing range).
   - Order: the chosen target (player: the selected ship's target; enemy: the commander's focus, or
-	the most common pick), then hurt ships x3, threat (working tubes) x1.5, nearer first.
+    the most common pick), then hurt ships x3, threat (working tubes) x1.5, nearer first.
   - Targets are filled in that order, best-placed shooters first, until each has enough. The first
-	ceil(30% of the enemy ships held on sensors) targets are always engaged; further ones only if
-	the ships still free can destroy them alone. Leftover ships reinforce the least certain target;
+    ceil(30% of the enemy ships held on sensors) targets are always engaged; further ones only if
+    the ships still free can destroy them alone. Leftover ships reinforce the least certain target;
 	a target the whole group can't destroy takes everyone.
   - Player volley: the salvo sizes from the Fire allocation (Fire) or each ship's tubes and magazine
-	(Manual Fire). Enemy volley: the missiles its three salvos this cycle would use. Withdrawing,
-	bridgeless and empty ships are left out. Only applies with 2+ shooters and (enemy) 2+ targets
-	held. The chosen target is set for that salvo only; ship and fleet targets are unchanged.
+    (Manual Fire). Enemy volley: the missiles its three salvos this cycle would use. Withdrawing,
+    bridgeless and empty ships are left out. Only applies with 2+ shooters and (enemy) 2+ targets
+    held. The chosen target is set for that salvo only; ship and fleet targets are unchanged.
   - Known gaps: estimates use positions at the moment of planning; tubes for a queued salvo are
 	reserved for the ship's own target, so a spread salvo with "Wait until tubes bear" may wait for
 	the new target to bear; the enemy commander's "concentrate fire" log line can be followed by a
-	spread line the same cycle.
+    spread line the same cycle.
+- Countermissile targeting (Build 70), combat/cm_planner.gd: threat = expected leakers past ECM and
+  PD (typical roll 3) minus in-flight CM expected kills, x (2 - ETA/10 s, floor 1), x1.5 if aimed at
+  the ship itself. Goal / cap by posture: light 50% / 50% of array, standard 80% / 100%, heavy 100% /
+  100%. The smallest 10% step that meets the goal is used; if none does, the largest affordable.
+  Lose-lock chance by ATO: POOR 25, AVG 12, VETERAN 6, ELITE 3 (+25 fouled); a lost lock leaves
+  35-75% of the array's probable kills. Enemy ships use "standard" (AI_CM_POSTURE). AI_CM_SHARE (50%)
+  is still what the planning estimate assumes the target will throw.
+- Explosions (Build 70, retuned Build 71), combat/ship_explosion.gd: blast radius 28 hexes. 10% on
+  any destruction (Build 70: 25%, and certain whenever the book's SI roll said "explodes", which
+  under book damage is how nearly every ship dies). Reactor breach 5% per core hit at or below 25%
+  health (was 10%); a breach always blows up. A ship destroyed by a blast never explodes itself (no
+  chains). Hits at the centre 2 (lightest) to 6 (heaviest) (was 3 to 10), damage per hit 8 to 16
+  (was 18), by the same mass "heft" as the silhouettes; hits fall off with the square of the
+  distance (was linear), minimum 1 inside 7 hexes (was 14). Resolved as beam hits from the wreck
+  (sidewall and armour chances apply, the wedge stops it). Salvos and CMs within 7 hexes destroyed
+  (was 14). Struck ships don't explode. The SI roll's own "explodes" result now logs as "breaks up"
+  and the card says DESTROYED; EXPLODED means a real blast.
+  Worked examples at the new values: a ~120,000 t destroyer's blast does 1 hit of 10 to a ship 12
+  hexes away and nothing at 24 (Build 70: 2 hits and 1); a 7.6 million t ship's blast does 4 hits
+  of 16 at 5 hexes and 1 at 17 (Build 70: 8 of 18 and 4).
 
 Movement and timing
 
@@ -491,7 +581,7 @@ Missiles
 - Powered endurance = 20 + missile size x 2.5 seconds. Coasting uses none. At zero the salvo logs
   `missile_drive_exhausted`, goes ballistic, never reactivates, and can still hit on contact; it is dropped
   beyond 2 x START_RANGE.
-- Long-range MQL: +1 per 8 hexes beyond 28 (book bands stop at 28). Launch range sets MQL.
+- Long-range MQL: +1 per 40 hexes beyond the ship's own top band (book: 28 for size-4 missiles, 26 for size-3 such as Courageous; Build 72, was a fixed 28, and the old "per 8" here was stale). Launch range sets MQL.
 - Launcher cycle 4 s (decided: keep, even though it is faster than the book's rate).
 - Each mount has its own magazine: launchers x salvo dots on that mount. If the ship data gives a
   total, it is spread across mounts in proportion. Only tubes that bear on the target can fire, and
@@ -1151,6 +1241,9 @@ Tactical (builds on code that exists now):
    reach every missile. Builds on: automatic CMs (Build 33, section 6 item), the CM postures and
    reserve, ATO grades (Build 35), cm_lock_time in DefenseResolver. Overlaps the section 6
    "automatic countermissiles, still to do" list; treat this as its next step.
+   BUILT in Build 70 (combat/cm_planner.gd), both sides. Still open: the planner doesn't yet hold
+   CMs back for a bigger salvo it can see coming behind a small one; ECM missiles that foul sensors
+   (6d item 6) only have the hook (ship["sensors_fouled_until"]), nothing sets it yet.
 2. Fleet fire distribution. Ships firing together must not all pile onto one target. Each volley
    spreads over just enough enemy ships to have a good chance of destroying a set share of the
    enemy group (not the whole fleet). Builds on: fleet target (player_target_id), per-ship order
@@ -1177,6 +1270,10 @@ Tactical (builds on code that exists now):
    beam-like hit from the blast centre (DamageResolver.incoming_side picks the side). Check the
    rulebook first for a power plant or "ship explodes" rule; data has no reactor track yet in some
    classes (data to verify).
+   BUILT in Build 70 (combat/ship_explosion.gd), with the values in section 2. Checked: the green
+   ring is the 28-hex "book band limit" range ring. The rulebook's only explosion rule is the SI
+   octagon roll (C6.4213), which already destroys the ship; there is no blast rule and no power
+   plant track in the ship data we read, so the blast and the reactor breach are house rules.
 6. Marine boarding craft. Ships big enough launch boarding craft that fly to an enemy ship. Each
    craft carries a small number of CMs and ECM, sized to the craft. People-level combat (what
    happens once aboard) is a separate discussion. Extends 6d item 2 (boarding and capture).
@@ -1203,7 +1300,24 @@ Battle map (requested 2026-12-05, "soon"):
    tick), keep the white outline and selection rings; the hull still scales with zoom. Today
    _draw_ship draws the same arrowhead for every ship at one size. Open: whether mass or ship type
    (DD, CL, CA, BC, BB, DN, SD) drives the size the player sees.
-
+   BUILT in Build 69 by mass (owner: "go with mass and see how it looks, we can iterate"). Next
+   passes, when the owner has seen it: tune size and spread; per-type details (e.g. impeller ring
+   marks on the hammerheads, a wedge glow when the drive is on); draw enemy contacts that aren't
+   identified yet as a plain marker so their size doesn't give their class away.
+   Owner after Build 69 (2026-12-05): "Excellent work, no edits." Liked the later ideas and wants
+   them on the list; "little graphical effects like these are wonderful." So, queued as 6e item 10.
+10. Battle map effects (owner: wants more small graphical touches). Not scheduled; take one or two at
+   a time between bigger builds:
+   - Impeller ring marks on each hammerhead (two short bars across each end).
+   - A faint wedge glow above and below the hull while the drive is on (brighter with thrust, gone
+	 when coasting or silent).
+   - Unidentified enemy contacts drawn as a plain diamond, so their size doesn't give their class
+     away; the silhouette appears once the contact is identified.
+   - Ship explosions (Build 70) are the first of these; their look can be tuned too.
+   BUILT in Build 73: impeller ring marks, wedge glow, unidentified diamonds. Next ideas for this
+   list: hide the enemy's name in the log and target lists until identified; a sidewall shimmer
+   along the flank that takes a hit; missile drive trails; a brief flash at the bow when a beam
+   fires.
 ## 6b. Future scenarios: officer casualties (noted 2026-12-04, not scheduled)
 
 - Officers and characters can die when the bridge they are on is struck. Use the bridge hit rules
@@ -1238,10 +1352,78 @@ surrender scores full points (D2.224). A state machine built on these tracks fit
 
 Each item is a check for the next Godot session. Record a result only after running it in the editor.
 
-Headless tests
+Headless tests (owner has stopped running these, Build 69; kept for reference)
 
 - `godot --headless --path . -s res://scripts/tests/headless_tests.gd` → "N passed, 0 failed".
   If it fails to compile, the bug may be in the test file.
+
+Battle map effects (Build 73)
+
+- Replace ship_silhouette.gd before playtest.gd: playtest.gd calls its new functions.
+- Zoom in on one of your ships: two dark bars cross each hammerhead. Zoomed far out they disappear
+  rather than clutter.
+- With the throttle up, a faint blue band lies over the hull, wider at the bow, slowly pulsing while
+  the battle runs. Lower throttle dims it; Coast or Silent removes it.
+- A newly detected enemy is a diamond labelled "Unidentified", the same size for every class. Once
+  your contact on it reaches target quality, it turns into its silhouette with its name, and stays
+  that way even if you lose and regain the track.
+- Selection and launch-group rings still work on the diamond.
+- The replay shows the impeller marks too.
+
+Courageous missile range (Build 72)
+
+- Only playtest.gd changed; no ship data files need replacing.
+- Put a Courageous in the fleet and launch at an enemy beyond 26 hexes (e.g. 60-150). The launch
+  line shows a real MQL (about 12-15 plus officer and damage modifiers), not 99, and some salvos hit.
+- No orange "Data warning" at battle start for the standard classes.
+- Falcon and Apollo launches show the same MQLs as before (their bands reach 28, so nothing changes).
+- Minefields laid by a Courageous also launch at a normal MQL.
+- Watch any Bastogne launches: the Build 70 log had 3 at MQL 99. They should now be normal too.
+
+Explosion retune, replay size, range-band warning (Build 71)
+
+- Explosions should be rare: about 1 kill in 10. A line abreast at 12 hexes loses at most the
+  ship that blew up plus some damage on its neighbours; no "X explodes" lines following one blast.
+- SI kills now read "fails a structural integrity check and breaks up!"; the card says DESTROYED.
+- After a cycle, the gray log line shows the replay export size in KB (expect roughly 1-2 MB for a
+  busy cycle, against about 15 MB before). Only honor_fleet_last_replay.json remains in the
+  Godot user folder; the old honor_fleet_cycle_NNN files are gone after the first export.
+- At battle start, an orange "Data warning" appears only for a class with missiles and no range
+  bands at all. (Build 71 expected it to name Courageous. That was a wrong diagnosis; see Build 72.)
+
+Countermissile targeting and explosions (Build 70)
+
+- New files first: scripts/combat/cm_planner.gd and scripts/combat/ship_explosion.gd. playtest.gd
+  won't load without both.
+- Two enemy salvos inbound at once, ships on standard: each ship's log line names the salvo it
+  engages and "about N of M missiles expected to leak past ECM and PD". The nearer or bigger threat
+  goes first; a second ship picks the other salvo rather than doubling up.
+- Light posture commits smaller arrays than before against big salvos; heavy can commit the whole
+  array. The reserve is still respected.
+- Now and then (about 1 in 8 for an average crew): "the array lost lock; only about N% reached the
+  salvo". More often with a poor ATO.
+- Enemy countermissiles vary in size with the threat instead of always 50%.
+- Destroy a ship: sometimes "X explodes (the wreck)!" with a flash and an orange ring out to 28
+  hexes; ships inside take "The blast reaches ..." hits, fewer further out. A ship whose wedge faces
+  the blast takes nothing. Your own ships near an exploding friend are hit too.
+- A badly hurt ship hit in the core may get "fusion plant breaches!" and blow up.
+- Salvos close to an explosion are destroyed. Chain explosions are possible in tight formations.
+- Replay: the blast ring shows there too.
+
+Ship silhouettes by mass (Build 69)
+
+- New file first: scripts/ui/ship_silhouette.gd must exist before playtest.gd will load.
+- Ships are dumbbells: a hammerhead at each end, a narrow spine between, a short white nose tick.
+  The forward hammerhead is slightly wider than the aft one.
+- Size follows class mass: in a mixed scenario a destroyer is clearly smaller than a light cruiser,
+  and a battlecruiser or bigger clearly larger again. Bigger ships also look chunkier (wider
+  hammerheads and spine).
+- A ship with no row in data/class_mass.tsv draws at the old middle size. If every ship is the same
+  size, the table isn't loading or the class ids don't match; tell me.
+- Selection and group rings, the name label and the stamina bar sit outside the hull at every size.
+- Replay draws the same shapes.
+- Things to judge for the next pass: overall size at your usual zoom, how big the size gap feels,
+  and whether the shape reads as a ship.
 
 Fleet fire distribution (Build 68)
 

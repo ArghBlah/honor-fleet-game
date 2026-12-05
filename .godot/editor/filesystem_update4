@@ -38,3 +38,6 @@ res://scripts/tests/silent_running_tests.gd
 res://scripts/ui/command_icons.gd
 res://scripts/combat/fire_distribution.gd
 res://scripts/tests/fire_distribution_tests.gd
+res://scripts/ui/ship_silhouette.gd
+res://scripts/combat/cm_planner.gd
+res://scripts/combat/ship_explosion.gd
