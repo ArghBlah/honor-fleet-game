@@ -89,9 +89,9 @@ Working with the owner
 
 ## 1. Status
 
-- Latest build: 73. `BUILD_LABEL` in playtest.gd reads 73.
+- Latest build: 74. `BUILD_LABEL` in playtest.gd reads 74.
 - Scenario: chosen on the deployment screen, 1-12 ships per side (default Falcon + Apollo vs Chanson, 200 hexes).
-- playtest.gd is ~10,200 lines (10,247 at Build 73; 9,167 at Build 64). Extracted so far:
+- playtest.gd is ~10,200 lines (10,317 at Build 74; 9,167 at Build 64). Extracted so far:
   combat/cm_planner and combat/ship_explosion (Build 70), ui/ship_silhouette (Build 69), combat/fire_distribution (Build 68), ui/command_icons (Build 67), combat/silent_running (Build 65),
   combat/missile_controller, combat/defense_resolver, ship_motion, control_groups, firing_arcs,
   fleet_commander, formation_planner; damage_resolver, hit_location_grid, ship_damage_state;
@@ -431,13 +431,26 @@ Working with the owner
   ui/ship_silhouette.gd: place_points, impeller_bars, wedge, diamond. Not changed: the enemy's name
   still shows in the log, target lists and cards, and the after-cycle replay draws every ship's
   silhouette.
-
+- Build 74: identification in stages, and enemy names hidden until identified. The owner attached
+  sensors/contact_manager.gd. Its tracks already climb through stages by seconds of tracking
+  (cumulative, kept through losses): 1 s detected, 3 s classified, 5 s identified, 8 s target
+  quality. Build 73 waited for target quality; Build 74 uses the earlier stages. Before classified,
+  the ship is a diamond named "Contact N" (numbered in the order first seen). At classified it gets
+  its silhouette and the name "Courageous-class contact 3". At identified it gets its own name. A
+  blue log line announces each step. New helpers in playtest.gd: _id_stage, _contact_number,
+  _note_identification, _class_label, _shown_name (ID_NONE / ID_CLASSED / ID_NAMED). _shown_name
+  replaces the enemy's name in about 50 log lines, the map label, the LOST marker, the roster and
+  the ship card (which says "class unknown" before classification). A ship that strikes her colours
+  is identified at once. Not changed: the roster still shows an unidentified ship's hull numbers;
+  the after-cycle replay and the saved replay file use real names; the enemy side has no
+  identification limit. A backup of the Build 73 file is in work/tools (Dia's sandbox only).
 ## 2. House rules in effect (not in the book)
 
-- Identification (Build 73): an enemy ship counts as identified (silhouette and name on the map) once
-  your contact on it first reaches target quality (contact_manager.can_target); it stays identified
-  for the rest of the battle. Before that it is a plain "Unidentified" diamond. The enemy side has
-  no such limit yet.
+- Identification (Build 74, replaces the Build 73 rule): follows the contact manager's stages for
+  your contact on each enemy ship. Under 3 s of tracking: "Contact N", a diamond. From 3 s
+  (classified): silhouette, class and type, "<Class>-class contact N". From 5 s (identified): the
+  ship's name. The best stage reached is kept for the battle. Striking her colours identifies a
+  ship. The enemy side has no such limit yet.
 - Active ping (Build 56): light 10 hexes/s, reach 180 hexes (LightSpeed). An enemy ship the pulse
   touches is tracked once its echo is home (out-and-back time) and held 20 s (PING_HOLD_S). The side
   that hears a ping holds the emitter for 20 s and its ships go to action stations. One ping per ship
@@ -526,26 +539,26 @@ Working with the owner
   Powered, launched at the start of the cycle, normal MQL for the range.
 - Fire distribution (Build 68), in combat/fire_distribution.gd:
   - Each target needs (health x hull boxes) / (hull damage per hit) hits, with a 25% margin
-	(OVERKILL 1.25). "Hit" = a missile past ECM, countermissiles and point defense; damage per hit
-	is learned from every impact this battle, both sides, sidewall stops included (after 3 hits);
-	before that, 1 box per point of missile size (FIRE_SEED_DAMAGE_PER_SIZE, a guess).
+    (OVERKILL 1.25). "Hit" = a missile past ECM, countermissiles and point defense; damage per hit
+    is learned from every impact this battle, both sides, sidewall stops included (after 3 hits);
+    before that, 1 box per point of missile size (FIRE_SEED_DAMAGE_PER_SIZE, a guess).
   - Each shooter's share of hits on each target comes from the same estimate as the planning readout
-    (_estimate), and is 0 when the target is out of reach (player: powered endurance; enemy: its
-    90-hex firing range).
+	(_estimate), and is 0 when the target is out of reach (player: powered endurance; enemy: its
+	90-hex firing range).
   - Order: the chosen target (player: the selected ship's target; enemy: the commander's focus, or
-    the most common pick), then hurt ships x3, threat (working tubes) x1.5, nearer first.
+	the most common pick), then hurt ships x3, threat (working tubes) x1.5, nearer first.
   - Targets are filled in that order, best-placed shooters first, until each has enough. The first
-    ceil(30% of the enemy ships held on sensors) targets are always engaged; further ones only if
-    the ships still free can destroy them alone. Leftover ships reinforce the least certain target;
+	ceil(30% of the enemy ships held on sensors) targets are always engaged; further ones only if
+	the ships still free can destroy them alone. Leftover ships reinforce the least certain target;
 	a target the whole group can't destroy takes everyone.
   - Player volley: the salvo sizes from the Fire allocation (Fire) or each ship's tubes and magazine
-    (Manual Fire). Enemy volley: the missiles its three salvos this cycle would use. Withdrawing,
-    bridgeless and empty ships are left out. Only applies with 2+ shooters and (enemy) 2+ targets
-    held. The chosen target is set for that salvo only; ship and fleet targets are unchanged.
+	(Manual Fire). Enemy volley: the missiles its three salvos this cycle would use. Withdrawing,
+	bridgeless and empty ships are left out. Only applies with 2+ shooters and (enemy) 2+ targets
+	held. The chosen target is set for that salvo only; ship and fleet targets are unchanged.
   - Known gaps: estimates use positions at the moment of planning; tubes for a queued salvo are
 	reserved for the ship's own target, so a spread salvo with "Wait until tubes bear" may wait for
 	the new target to bear; the enemy commander's "concentrate fire" log line can be followed by a
-    spread line the same cycle.
+	spread line the same cycle.
 - Countermissile targeting (Build 70), combat/cm_planner.gd: threat = expected leakers past ECM and
   PD (typical roll 3) minus in-flight CM expected kills, x (2 - ETA/10 s, floor 1), x1.5 if aimed at
   the ship itself. Goal / cap by posture: light 50% / 50% of array, standard 80% / 100%, heavy 100% /
@@ -1205,7 +1218,7 @@ Still to confirm:
    - Stealth: poor range, but run extra silent and are hard to detect (later and closer detection,
 	 so defences get less time).
    - Interference (EM burst): detonate early, ahead of the enemy's salvo or among their
-	 countermissiles, and jam them, so some of their missiles fail (like ECM in a bubble).
+     countermissiles, and jam them, so some of their missiles fail (like ECM in a bubble).
    - Intelligence probe: the old probe salvo (one landed probe = +1 intel).
    Builds on: per-mount magazines, ballistic and powered flight, detection ranges for
    missiles, ECM resolution in defense_resolver.gd. Needs: a missile type table (range, speed,
@@ -1213,11 +1226,11 @@ Still to confirm:
 7. Satellites (requested 2026-12-04 night).
    - System satellites: owned by a system's owner and placed near planets, moons, space stations
 	 and space lanes. Their passive range is like a probe's, and their active pulse shows the owner
-	 who goes where within range. Satellites can be hacked (taken over or fed false data). Their
-	 data travels at light speed until the player researches gravitic pulse tech (strategic layer),
-	 after which it is real time.
+     who goes where within range. Satellites can be hacked (taken over or fed false data). Their
+     data travels at light speed until the player researches gravitic pulse tech (strategic layer),
+     after which it is real time.
    - Ship-deployable satellites: dropped during a mission, very difficult to detect. First version
-	 BUILT in Build 62 (Satellite button); they stay on the map between battles and the enemy uses them
+     BUILT in Build 62 (Satellite button); they stay on the map between battles and the enemy uses them
 	 (Build 63); the winner of a battle takes over the loser's satellites (owner request, Build 64).
 	 Still to do: hacking, system
 	 satellites in scenarios (needs set pieces, item 4), and gravitic pulse (needs research).
@@ -1310,12 +1323,13 @@ Battle map (requested 2026-12-05, "soon"):
    a time between bigger builds:
    - Impeller ring marks on each hammerhead (two short bars across each end).
    - A faint wedge glow above and below the hull while the drive is on (brighter with thrust, gone
-	 when coasting or silent).
+     when coasting or silent).
    - Unidentified enemy contacts drawn as a plain diamond, so their size doesn't give their class
-     away; the silhouette appears once the contact is identified.
+	 away; the silhouette appears once the contact is identified.
    - Ship explosions (Build 70) are the first of these; their look can be tuned too.
-   BUILT in Build 73: impeller ring marks, wedge glow, unidentified diamonds. Next ideas for this
-   list: hide the enemy's name in the log and target lists until identified; a sidewall shimmer
+   BUILT in Build 73: impeller ring marks, wedge glow, unidentified diamonds. BUILT in Build 74:
+   enemy names hidden in the log, roster and card until identified (staged). Next ideas for this
+   list: hide an unidentified ship's hull numbers in the roster; a sidewall shimmer
    along the flank that takes a hit; missile drive trails; a brief flash at the bow when a beam
    fires.
 ## 6b. Future scenarios: officer casualties (noted 2026-12-04, not scheduled)
@@ -1357,8 +1371,24 @@ Headless tests (owner has stopped running these, Build 69; kept for reference)
 - `godot --headless --path . -s res://scripts/tests/headless_tests.gd` → "N passed, 0 failed".
   If it fails to compile, the bug may be in the test file.
 
+Identification stages (Build 74)
+
+- Only playtest.gd changed (and these notes). Build 73's ship_silhouette.gd must already be in.
+- A new enemy contact appears as a diamond named "Contact 1" (2, 3 ... in the order first seen),
+  and the log and roster use that name too.
+- About 3 s of tracking later, a blue log line reads "Contact 1 classified: <Class>-class <type>",
+  and the map shows its silhouette as "<Class>-class contact 1".
+- About 2 s after that: "Contact 1 identified: <name>, ...", and the real name appears everywhere.
+- Lose the track and regain it: the ship stays at the stage it reached; no new log lines.
+- Select an unidentified enemy: the card's name is "Contact N" and its type line says "class unknown".
+- An enemy that strikes shows its real name in the strike line.
+- Watch for any log line that still shows a real enemy name too early (I changed about 50; some
+  rarely used lines may have been missed), and for any script error mentioning _shown_name.
+
 Battle map effects (Build 73)
 
+- Build 74 changes the diamond rule below: diamonds now last 3 s of tracking, not 8, and are named
+  "Contact N" rather than "Unidentified".
 - Replace ship_silhouette.gd before playtest.gd: playtest.gd calls its new functions.
 - Zoom in on one of your ships: two dark bars cross each hammerhead. Zoomed far out they disappear
   rather than clutter.

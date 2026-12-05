@@ -32,6 +32,9 @@ const SHIP_HALF_LENGTH := 1.15   # Build 69: nose-to-centre length per unit of t
 const IMPELLER_MARK_MIN_PX := 9.0   # Build 73: hulls shorter than this (half-length, px) skip the impeller ring marks
 const WEDGE_GLOW_COL := Color(0.55, 0.8, 1.0)  # Build 73: impeller wedge glow
 const WEDGE_GLOW_ALPHA := 0.22
+const ID_NONE := 0      # Build 74: identification stages, see _id_stage
+const ID_CLASSED := 1
+const ID_NAMED := 2
 const SilentRunningType = preload("res://scripts/combat/silent_running.gd")
 
 var damage_rng := RandomNumberGenerator.new()
@@ -90,7 +93,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "73"
+const BUILD_LABEL := "74"
 const QUEUE_EPSILON := 0.001 # Floating-point tolerance for scheduled orders
 const WEDGE_ROLL_BASE := 12.0    # HOUSE: seconds to roll = this / roll rating (Chanson's 6 rolls in 2 s)
 const HELM_ROLL_TIME := {"POOR": 1.3, "AVG": 1.0, "VETERAN": 0.8, "ELITE": 0.65}  # HOUSE: wedge roll time by helm grade
@@ -238,7 +241,8 @@ var contact_manager = ContactManagerType.new()
 var beam_effects: Array = []
 var explosion_effects: Array = []   # Build 70: ship explosions being drawn
 var pending_blasts: Array = []      # Build 70: blasts to resolve after this step's destruction loop
-var identified_contacts: Dictionary = {}  # Build 73: enemy ship ids your sensors have identified (kept once set)
+var identified_contacts: Dictionary = {}  # Build 74: enemy ship id -> best ID_* stage your sensors reached (never goes down)
+var contact_numbers: Dictionary = {}      # Build 74: enemy ship id -> "Contact N" number, in order first seen
 var ecm_effects: Array = []
 var pd_effects: Array = []
 var selected_id := -1
@@ -544,6 +548,7 @@ func _new_game() -> void:
 	explosion_effects = []
 	pending_blasts = []
 	identified_contacts = {}
+	contact_numbers = {}
 	ecm_effects = []
 	pd_effects = []
 	flash = []
@@ -1734,6 +1739,67 @@ func _is_hostile(s: Dictionary) -> bool:
 	return str(s.get("side", "")) == "hostile"
 
 
+# Build 74: how much you know about a ship. Your own ships are always ID_NAMED.
+#   ID_NONE    a contact: plain diamond, "Contact N"
+#   ID_CLASSED classified: silhouette and class, "Courageous-class contact 3"
+#   ID_NAMED   identified: the ship's own name
+func _id_stage(s: Dictionary) -> int:
+	if not _is_hostile(s):
+		return ID_NAMED
+	return int(identified_contacts.get(str(s.get("id", "")), ID_NONE))
+
+
+func _contact_number(ship_id: String) -> int:
+	if not contact_numbers.has(ship_id):
+		contact_numbers[ship_id] = contact_numbers.size() + 1
+	return int(contact_numbers[ship_id])
+
+
+func _note_identification(ship_id: String) -> void:
+	_contact_number(ship_id)
+	var q: int = int(contact_manager.quality("friendly", ship_id))
+	if q == ContactManagerType.Quality.LOST:
+		return
+	var stage := ID_NONE
+	if q >= ContactManagerType.Quality.IDENTIFIED:
+		stage = ID_NAMED
+	elif q >= ContactManagerType.Quality.CLASSIFIED:
+		stage = ID_CLASSED
+	var old := int(identified_contacts.get(ship_id, ID_NONE))
+	if stage <= old:
+		return
+	identified_contacts[ship_id] = stage
+	var s := _ship(ship_id)
+	if s.is_empty():
+		return
+	if stage == ID_NAMED:
+		_log("[color=#9cd0ff]Contact %d identified: %s, %s.[/color]" % [_contact_number(ship_id), s["name"], _class_label(s)])
+	elif stage == ID_CLASSED:
+		_log("[color=#9cd0ff]Contact %d classified: %s.[/color]" % [_contact_number(ship_id), _class_label(s)])
+
+
+# "Courageous-class CL" style label from the ship data (class name and type code).
+func _class_label(s: Dictionary) -> String:
+	var d: Dictionary = s.get("data", {})
+	var cls := str(d.get("name", ""))
+	var kind := str(d.get("type", ""))
+	if cls == "":
+		return kind if kind != "" else "unknown class"
+	return ("%s-class %s" % [cls, kind]).strip_edges()
+
+
+# The name the player sees for a ship anywhere in the interface: map, log, roster, card.
+func _shown_name(s: Dictionary) -> String:
+	if s.is_empty():
+		return "Unknown"
+	match _id_stage(s):
+		ID_NAMED:
+			return str(s.get("name", "Unknown"))
+		ID_CLASSED:
+			return "%s-class contact %d" % [str(s.get("data", {}).get("name", "unknown")), _contact_number(str(s["id"]))]
+	return "Contact %d" % _contact_number(str(s.get("id", "")))
+
+
 func _is_hostile_salvo(m: Dictionary) -> bool:
 	return str(m.get("side", "")) == "hostile"
 
@@ -1820,7 +1886,7 @@ func _set_player_target(e: Dictionary) -> void:
 	if e.is_empty() or not _is_hostile(e) or str(e["id"]) == player_target_id:
 		return
 	player_target_id = str(e["id"])
-	_log("Fleet target: %s." % e["name"])
+	_log("Fleet target: %s." % _shown_name(e))
 
 
 # Colour for a ship on the map and in the replay: friendlies cycle cool colours, hostiles warm ones.
@@ -2421,11 +2487,11 @@ func _assign_target(e: Dictionary, whole_fleet: bool) -> void:
 		player_target_id = str(e["id"])
 		for s in friendlies:
 			s.erase("order_target_id")
-		_log("Fleet target: %s (every ship)." % e["name"])
+		_log("Fleet target: %s (every ship)." % _shown_name(e))
 		return
 	for s in group:
 		s["order_target_id"] = str(e["id"])
-	_log("%s now target %s. Cmd-click an enemy to give the whole fleet one target." % [_ship_names(group), e["name"]])
+	_log("%s now target %s. Cmd-click an enemy to give the whole fleet one target." % [_ship_names(group), _shown_name(e)])
 
 
 func _on_formation_selected(index: int) -> void:
@@ -2933,7 +2999,7 @@ func _queue_add(item: Dictionary) -> void:
 		if int(bear["count"]) < int(item["n"]) and not bool(item.get("off_bore", false)):
 			var where := "no mount" if (bear["mounts"] as PackedStringArray).is_empty() else ", ".join(bear["mounts"])
 			_log("  Warning: at %s's planned heading only %d of %d tubes bear on %s (%s). Turn (try Broadside), allow off-bore tubes, or the salvo will be smaller." % [
-				arc_ship["name"], int(bear["count"]), int(bear["total"]), arc_target["name"], where])
+				_shown_name(arc_ship), int(bear["count"]), int(bear["total"]), _shown_name(arc_target), where])
 	_update_status()
 	queue_redraw()
 
@@ -3410,7 +3476,7 @@ func _on_broadside() -> void:
 		# flying together stay together. Moving the throttle again ends the coast.
 		ship["coast"] = true
 		_log("%s heading planned: %d deg, bringing %d of %d tubes to bear on %s. Drive off: coasting at %.1f hexes/s." % [
-			ship["name"], int(round(rad_to_deg(wrapf(float(pick["heading"]), -PI, PI)))), int(pick["count"]), int(pick["total"]), bs_aim["name"],
+			ship["name"], int(round(rad_to_deg(wrapf(float(pick["heading"]), -PI, PI)))), int(pick["count"]), int(pick["total"]), _shown_name(bs_aim),
 			Vector2(ship["vel"]).length()])
 	thrust_slider.set_value_no_signal(0.0)
 	_update_status()
@@ -3655,7 +3721,7 @@ func _refresh_roster() -> void:
 	for enemy in hostiles:
 		var enemy_key := str(enemy["id"])
 		var enemy_known := contact_manager.is_currently_detected("friendly", enemy_key)
-		rows.append({"key": enemy_key, "name": enemy["name"], "hull": int(enemy["hull"]), "hull_max": int(enemy["hull_max"]),
+		rows.append({"key": enemy_key, "name": _shown_name(enemy), "hull": int(enemy["hull"]), "hull_max": int(enemy["hull_max"]),
 			"mag": -1, "mag_max": -1, "alive": bool(enemy["alive"]), "known": enemy_known, "hostile": true, "selected": selected_ship == enemy_key,
 			"targeted": enemy_key == aim_id,
 			"condition": _ship_condition(enemy), "stamina": -1.0})
@@ -4419,11 +4485,11 @@ func _mine_fire(field: Dictionary, target: Dictionary) -> void:
 	field["known"] = true   # the launches give the field away
 	_record_event("minefield_volley", {"mine_id": str(field["id"]), "salvo_id": int(salvo["id"]), "target_id": str(target["id"])})
 	if str(field["side"]) == "friendly":
-		_log("[color=#9cff9c]Minefield %s fires a pod: %d missiles at %s, range %d, MQL %d. %d pod%s left.[/color]" % [field["id"], MINE_POD_MISSILES, target["name"], r, int(salvo["mql"]), int(field["pods"]), "" if int(field["pods"]) == 1 else "s"])
+		_log("[color=#9cff9c]Minefield %s fires a pod: %d missiles at %s, range %d, MQL %d. %d pod%s left.[/color]" % [field["id"], MINE_POD_MISSILES, _shown_name(target), r, int(salvo["mql"]), int(field["pods"]), "" if int(field["pods"]) == 1 else "s"])
 	else:
 		salvo["prompted"] = true
 		salvo["detected_at"] = game_time
-		_log("[color=yellow]A hidden enemy minefield fires %d missiles (#%d) at %s from %d hexes! Auto countermissiles will answer.[/color]" % [MINE_POD_MISSILES, int(salvo["id"]), target["name"], r])
+		_log("[color=yellow]A hidden enemy minefield fires %d missiles (#%d) at %s from %d hexes! Auto countermissiles will answer.[/color]" % [MINE_POD_MISSILES, int(salvo["id"]), _shown_name(target), r])
 
 
 func _step_minefields(dt: float) -> void:
@@ -4449,9 +4515,9 @@ func _step_minefields(dt: float) -> void:
 			if not bool(field["known"]) and d <= MINE_DETECT_RANGE:
 				field["known"] = true
 				if side == "friendly":
-					_log("[color=orange]The enemy has found minefield %s (%s came within %d hexes).[/color]" % [field["id"], e["name"], roundi(d)])
+					_log("[color=orange]The enemy has found minefield %s (%s came within %d hexes).[/color]" % [field["id"], _shown_name(e), roundi(d)])
 				else:
-					_log("[color=orange]%s has found an enemy minefield %d hexes away.[/color]" % [e["name"], roundi(d)])
+					_log("[color=orange]%s has found an enemy minefield %d hexes away.[/color]" % [_shown_name(e), roundi(d)])
 		if not nearest.is_empty() and int(field["pods"]) > 0 and game_time >= float(field["next_volley_t"]):
 			_mine_fire(field, nearest)
 	_ai_strike_minefields()
@@ -4509,8 +4575,8 @@ func _ai_strike_minefields() -> void:
 		if fired == 0:
 			continue
 		field["strike_out"] = true
-		mine_strikes.append({"pos": Vector2(best["pos"]), "field_id": str(field["id"]), "n": fired, "shooter_name": str(best["name"]), "side": "hostile"})
-		_log("[color=orange]%s fires %d missiles at your minefield %s to clear the way (%d hexes).[/color]" % [best["name"], fired, field["id"], roundi(best_d)])
+		mine_strikes.append({"pos": Vector2(best["pos"]), "field_id": str(field["id"]), "n": fired, "shooter_name": _shown_name(best), "side": "hostile"})
+		_log("[color=orange]%s fires %d missiles at your minefield %s to clear the way (%d hexes).[/color]" % [_shown_name(best), fired, field["id"], roundi(best_d)])
 
 
 func _step_mine_strikes(dt: float) -> void:
@@ -4838,7 +4904,7 @@ func _fire_manual_salvos() -> void:
 				if _mount_bears(s, _mount_for_tube(s, str(lid)), target):
 					wanted += 1
 			if wanted == 0:
-				_log("%s: no free tube bears on %s at this heading; the manual salvo is not fired." % [s["name"], target["name"]])
+				_log("%s: no free tube bears on %s at this heading; the manual salvo is not fired." % [s["name"], _shown_name(target)])
 				continue
 		_record_event("manual_fire", {"ship_id": str(s["id"]), "target_id": str(target["id"]), "tubes": wanted})
 		_launch(s, target, wanted, false, free_tubes, false, 0.0, off_bore)
@@ -5074,11 +5140,11 @@ func _step_probe_killers(dt: float) -> void:
 			continue
 		best["cm_magazine"] = int(best["cm_magazine"]) - 1
 		pr["killer_out"] = true
-		probe_killers.append({"pos": Vector2(best["pos"]), "probe_id": str(pr["id"]), "shooter_name": str(best["name"]), "side": "hostile" if _is_hostile(best) else "friendly"})
+		probe_killers.append({"pos": Vector2(best["pos"]), "probe_id": str(pr["id"]), "shooter_name": _shown_name(best), "side": "hostile" if _is_hostile(best) else "friendly"})
 		if str(pr["side"]) == "friendly":
-			_log("[color=orange]%s fires a countermissile at your probe %s (%d hexes).[/color]" % [best["name"], pr["id"], roundi(best_d)])
+			_log("[color=orange]%s fires a countermissile at your probe %s (%d hexes).[/color]" % [_shown_name(best), pr["id"], roundi(best_d)])
 		else:
-			_log("[color=cyan]%s fires a countermissile at the enemy probe (%d hexes).[/color]" % [best["name"], roundi(best_d)])
+			_log("[color=cyan]%s fires a countermissile at the enemy probe (%d hexes).[/color]" % [_shown_name(best), roundi(best_d)])
 	if probe_killers.is_empty():
 		return
 	var keep: Array = []
@@ -5489,10 +5555,11 @@ func _update_contacts(dt: float) -> void:
 				if not seen and float((ping_holds[side] as Dictionary).get(str(target["id"]), -1.0)) > game_time:
 					seen = true
 			contact_manager.update_contact(side, str(target["id"]), seen, Vector2(target["pos"]), Vector2(target["vel"]), game_time, dt)
-			# Build 73: once your track on an enemy ship reaches target quality, you know its class and
-			# the map draws its silhouette from then on (even after the track is lost).
-			if side == "friendly" and not identified_contacts.has(str(target["id"])) and contact_manager.can_target("friendly", str(target["id"])):
-				identified_contacts[str(target["id"])] = true
+			# Build 74: what your sensors learn about an enemy ship follows the contact manager's own
+			# stages (3 s of track: classified, 5 s: identified). Kept once reached, even if the
+			# track is lost later.
+			if side == "friendly" and seen:
+				_note_identification(str(target["id"]))
 			# What the enemy last saw of each of your ships: it steers for that once it loses you.
 			if seen and side == "hostile":
 				ai_last_seen[str(target["id"])] = [Vector2(target["pos"]), Vector2(target["vel"]), game_time]
@@ -5580,7 +5647,7 @@ func _step(dt: float) -> void:
 			s["alive"] = false
 			battle_end_pending = not _any_alive(friendlies) or not _any_alive(hostiles)
 			_record_event("ship_destroyed", {"ship_id": str(s["id"]), "name": str(s["name"]), "battle_end_pending": battle_end_pending})
-			_log("[color=red]%s is destroyed at T+%.2f. The committed cycle will continue to T+10.00.[/color]" % [s["name"], cycle_t])
+			_log("[color=red]%s is destroyed at T+%.2f. The committed cycle will continue to T+10.00.[/color]" % [_shown_name(s), cycle_t])
 			# Build 70/71: the wreck may blow up and damage everything within the green ring. A ship
 			# killed by a blast doesn't explode itself (no chain reactions).
 			if ShipExplosionType.explodes_on_death(bool(s.get("blast_victim", false)), damage_rng) or bool(s.get("reactor_breach", false)):
@@ -6737,9 +6804,9 @@ func _check_surprise(salvo: Dictionary) -> void:
 		salvo["surprise"] = true
 		target["surprised"] = true
 		if _is_hostile(target):
-			_log("[color=#80ff99]Surprise! %s was standing down when your salvo #%d appeared %d hexes out. It can't answer that salvo with its own ECM, point defense or countermissiles.[/color]" % [target["name"], int(salvo["id"]), int(round(distance))])
+			_log("[color=#80ff99]Surprise! %s was standing down when your salvo #%d appeared %d hexes out. It can't answer that salvo with its own ECM, point defense or countermissiles.[/color]" % [_shown_name(target), int(salvo["id"]), int(round(distance))])
 		else:
-			_log("[color=red]Surprise attack! %s was at ease when salvo #%d appeared %d hexes out. Its own ECM, point defense and countermissiles can't answer this salvo.[/color]" % [target["name"], int(salvo["id"]), int(round(distance))])
+			_log("[color=red]Surprise attack! %s was at ease when salvo #%d appeared %d hexes out. Its own ECM, point defense and countermissiles can't answer this salvo.[/color]" % [_shown_name(target), int(salvo["id"]), int(round(distance))])
 		_set_alert(target, "action", ": general quarters")
 	else:
 		_set_alert(target, "action", ": salvo #%d detected %d hexes out, crew called to stations" % [int(salvo["id"]), int(round(distance))])
@@ -7260,6 +7327,9 @@ func _strike_colors(s: Dictionary, reason: String) -> void:
 	s["alive"] = false
 	s["struck"] = true
 	_record_event("ship_struck", {"ship_id": str(s["id"]), "name": str(s["name"]), "reason": reason})
+	# Build 74: a ship that strikes answers your hail, so you learn who she is.
+	if _is_hostile(s):
+		identified_contacts[str(s["id"])] = ID_NAMED
 	_log("[color=yellow]%s strikes her colors (%s).[/color]" % [s["name"], reason])
 	battle_end_pending = not _any_alive(friendlies) or not _any_alive(hostiles)
 
@@ -7290,7 +7360,7 @@ func _ai_consider_surrender(ai: Dictionary) -> void:
 	var personality := str(ai.get("captain", {}).get("personality", "steady"))
 	chance = clampi(chance + int(OfficerPersonalityType.field(personality, "strike")), 0, 10)
 	var roll := randi_range(1, 10)
-	_log("%s's captain weighs surrender (%s): rolled %d, strikes on %d or less." % [ai["name"], ", ".join(reasons), roll, chance])
+	_log("%s's captain weighs surrender (%s): rolled %d, strikes on %d or less." % [_shown_name(ai), ", ".join(reasons), roll, chance])
 	if roll <= chance:
 		_strike_colors(ai, ", ".join(reasons))
 
@@ -7443,11 +7513,11 @@ func _step_missiles(dt: float) -> void:
 				m["mql"] = maxi(1, _launch_mql(src, r_now) - int(src["intel"]))
 				m["launch_r"] = r_now
 			_record_event("missile_activation", {"salvo_id": int(m["id"]), "target_id": str(target["id"]), "scheduled_time": float(m["activation_time"]), "actual_time": game_time})
-			_log("Salvo #%d activates at mission %.2f s (scheduled %.2f) and acquires %s." % [int(m["id"]), game_time, float(m["activation_time"]), target["name"]])
+			_log("Salvo #%d activates at mission %.2f s (scheduled %.2f) and acquires %s." % [int(m["id"]), game_time, float(m["activation_time"]), _shown_name(target)])
 		if bool(step_result["exhausted"]):
 			var dist := float(step_result["dist"])
 			_record_event("missile_drive_exhausted", {"salvo_id": int(m["id"]), "target_id": str(target["id"]), "distance": dist})
-			_log("[color=orange]Salvo #%d exhausts powered endurance %.1f units from %s and continues ballistically.[/color]" % [int(m["id"]), dist, target["name"]])
+			_log("[color=orange]Salvo #%d exhausts powered endurance %.1f units from %s and continues ballistically.[/color]" % [int(m["id"]), dist, _shown_name(target)])
 		var outcome := str(step_result["outcome"])
 		if outcome == "impact":
 			_resolve_salvo(m)
@@ -7490,9 +7560,9 @@ func _retarget_salvo(m: Dictionary) -> Dictionary:
 		m["retargeted"] = int(m.get("retargeted", 0)) + 1
 		_record_event("missile_retarget", {"salvo_id": int(m["id"]), "old_target_id": str(old.get("id", "")), "target_id": str(best["id"]), "distance": best_d})
 		if _is_hostile_salvo(m):
-			_log("[color=yellow]Enemy salvo #%d (%d missiles) loses %s and turns on %s, %d hexes away (MQL %d).[/color]" % [int(m["id"]), int(m["n"]), old.get("name", "its target"), best["name"], int(round(best_d)), int(m["mql"])])
+			_log("[color=yellow]Enemy salvo #%d (%d missiles) loses %s and turns on %s, %d hexes away (MQL %d).[/color]" % [int(m["id"]), int(m["n"]), old.get("name", "its target"), _shown_name(best), int(round(best_d)), int(m["mql"])])
 		else:
-			_log("Salvo #%d (%d missiles) loses %s and turns on %s, %d hexes away (MQL %d, +%d for the new target)." % [int(m["id"]), int(m["n"]), old.get("name", "its target"), best["name"], int(round(best_d)), int(m["mql"]), RETARGET_MQL_PENALTY])
+			_log("Salvo #%d (%d missiles) loses %s and turns on %s, %d hexes away (MQL %d, +%d for the new target)." % [int(m["id"]), int(m["n"]), old.get("name", "its target"), _shown_name(best), int(round(best_d)), int(m["mql"]), RETARGET_MQL_PENALTY])
 		return best
 	m["lost"] = true
 	m["lost_at"] = game_time
@@ -7568,7 +7638,7 @@ func _end_game() -> void:
 		theirs += _ship_victory_points(s)
 	_log("Victory points (D2.223-224, damage to surviving ships not counted yet): you %.1f, enemy %.1f." % [ours, theirs])
 	for e in hostiles:
-		_log("%s's officers and crew were: %s." % [e["name"], _grade_summary(e, false)])
+		_log("%s's officers and crew were: %s." % [_shown_name(e), _grade_summary(e, false)])
 		var ecap: Dictionary = e.get("captain", {})
 		if not ecap.is_empty():
 			_log("    Commanded by %s, %s." % [str(ecap.get("name", "")), OfficerPersonalityType.display_name(str(ecap.get("personality", "steady")))])
@@ -7819,23 +7889,23 @@ func _prompt_incoming(salvo: Dictionary, how: String) -> void:
 	var r := int(round(Vector2(salvo["pos"]).distance_to(Vector2(target["pos"]))))
 	var verb := "launches" if how == "launch" else "salvo picked up:"
 	_log("[color=yellow]Enemy %s %d missiles (#%d) at %s, %d hexes out. Turn paused. Countermissiles: %s. %s selected; press Launch CM, then Resume.[/color]" % [
-		verb, int(salvo["n"]), int(salvo["id"]), target["name"], r, "; ".join(notes), pick["name"]])
+		verb, int(salvo["n"]), int(salvo["id"]), _shown_name(target), r, "; ".join(notes), pick["name"]])
 	_update_status()
 	queue_redraw()
 
 
 func _launch_cm(shooter: Dictionary, salvo: Dictionary, share_pct: int) -> bool:
 	if float(shooter.get("cm_ready_at", 0.0)) > game_time:
-		_log("%s countermissile launchers are cycling; ready in %.1f s." % [shooter["name"], float(shooter["cm_ready_at"]) - game_time])
+		_log("%s countermissile launchers are cycling; ready in %.1f s." % [_shown_name(shooter), float(shooter["cm_ready_at"]) - game_time])
 		return false
 	var share := clampi(share_pct, 10, 100)
 	# C5.141: countermissiles cannot be fired through the ship's own wedge.
 	if DamageResolverType.is_wedge_hit(shooter, Vector2(salvo["pos"])):
-		_log("%s cannot launch countermissiles at salvo #%d: it is on the wedge side." % [shooter["name"], salvo["id"]])
+		_log("%s cannot launch countermissiles at salvo #%d: it is on the wedge side." % [_shown_name(shooter), salvo["id"]])
 		return false
 	var used := _cm_cost(share)
 	if int(shooter["cm_magazine"]) < used:
-		_log("%s: not enough countermissiles for a %d%% array (needs %d)." % [shooter["name"], share, used])
+		_log("%s: not enough countermissiles for a %d%% array (needs %d)." % [_shown_name(shooter), share, used])
 		return false
 	shooter["cm_magazine"] -= used
 	shooter["cm_ready_at"] = game_time + CM_COOLDOWN
@@ -7845,7 +7915,7 @@ func _launch_cm(shooter: Dictionary, salvo: Dictionary, share_pct: int) -> bool:
 	var expected := _cm_expected_kills(shooter, salvo, share, left)
 	cms.append({"pos": shooter["pos"], "vel": Vector2.ZERO, "n": used, "probable": probable, "expected": expected, "ato": _grade(shooter, "ATO"), "salvo_id": salvo["id"], "owner": shooter["name"], "owner_id": str(shooter["id"]), "alive": true})
 	_record_event("countermissile_launch", {"ship_id": str(shooter["id"]), "salvo_id": int(salvo["id"]), "share": share, "cm_count": used, "probable": probable})
-	_log("%s commits %d%% of its countermissile array (%d CMs, %.1f probable kills) against salvo #%d." % [shooter["name"], share, used, probable, salvo["id"]])
+	_log("%s commits %d%% of its countermissile array (%d CMs, %.1f probable kills) against salvo #%d." % [_shown_name(shooter), share, used, probable, salvo["id"]])
 	return true
 
 
@@ -7925,7 +7995,7 @@ func _ai_respond(ai: Dictionary) -> void:
 		if not short_logged.has(my_id):
 			short_logged[my_id] = true
 			m["ai_cm_short_logged_by"] = short_logged
-			_log("%s has too few countermissiles left to answer salvo #%d." % [ai["name"], m["id"]])
+			_log("%s has too few countermissiles left to answer salvo #%d." % [_shown_name(ai), m["id"]])
 		m["auto_cm_skip_%s" % my_id] = true
 		return
 	_launch_cm(ai, m, share)
@@ -8281,7 +8351,7 @@ func _ai_plan(ai: Dictionary) -> void:
 	if range_now > 90:
 		return
 	if not contact_manager.can_target("hostile", str(target["id"])):
-		_log("%s holds missile fire: %s contact quality is %s, not TARGET QUALITY." % [ai["name"], target["name"], target_contact])
+		_log("%s holds missile fire: %s contact quality is %s, not TARGET QUALITY." % [_shown_name(ai), _shown_name(target), target_contact])
 		return
 	var surviving_launchers := _effective_launcher_boxes(ai).size()
 	var remaining_ammo := int(ai["magazine"])
@@ -8303,9 +8373,9 @@ func _ai_plan(ai: Dictionary) -> void:
 		remaining_ammo -= salvo_size
 	if not plan.is_empty():
 		if use_ballistic:
-			_log("%s plans %d ballistic salvos at %s at T+0, T+4, and T+8, synchronized to activate at mission %.1f s." % [ai["name"], plan.size(), target["name"], game_time + AI_COMMON_ACTIVATION_DELAY])
+			_log("%s plans %d ballistic salvos at %s at T+0, T+4, and T+8, synchronized to activate at mission %.1f s." % [_shown_name(ai), plan.size(), _shown_name(target), game_time + AI_COMMON_ACTIVATION_DELAY])
 		else:
-			_log("%s plans %d powered salvos at %s this cycle at T+0, T+4, and T+8." % [ai["name"], plan.size(), target["name"]])
+			_log("%s plans %d powered salvos at %s this cycle at T+0, T+4, and T+8." % [_shown_name(ai), plan.size(), _shown_name(target)])
 
 
 func _run_ai_fire_plan(ai: Dictionary) -> void:
@@ -8327,7 +8397,7 @@ func _run_ai_fire_plan(ai: Dictionary) -> void:
 		var ballistic := bool(mode["ballistic"])
 		var activation_delay := float(mode["activation_delay"])
 		if bool(mode["switched"]):
-			_log("%s re-checks its salvo at range %d: too close for ballistic, launching powered." % [ai["name"], range_now])
+			_log("%s re-checks its salvo at range %d: too close for ballistic, launching powered." % [_shown_name(ai), range_now])
 		# An escort or a turning ship may have nothing bearing; it skips the salvo quietly.
 		if int(_tubes_bearing(ai, target, float(ai["facing"]))["count"]) == 0:
 			continue
@@ -8481,7 +8551,7 @@ func _launch(shooter: Dictionary, target: Dictionary, n_req: int, probe: bool = 
 	if in_arc.is_empty() and not ready_launchers.is_empty() and not off_bore:
 		var bear := _tubes_bearing(shooter, target, float(shooter["facing"]))
 		_log("%s: no ready tube bears on %s at the current heading (%d of %d tubes can bear: %s)." % [
-			shooter["name"], target["name"], int(bear["count"]), int(bear["total"]),
+			_shown_name(shooter), _shown_name(target), int(bear["count"]), int(bear["total"]),
 			"none" if (bear["mounts"] as PackedStringArray).is_empty() else ", ".join(bear["mounts"])])
 		return
 	# HOUSE RULE (off-bore launch): with the option on, tubes that do not bear may fire too.
@@ -8504,7 +8574,7 @@ func _launch(shooter: Dictionary, target: Dictionary, n_req: int, probe: bool = 
 	var loaded_arc := _loaded_tubes(shooter, in_arc, ammo_left)
 	var loaded_off := _loaded_tubes(shooter, off_arc, ammo_left)
 	if loaded_arc.is_empty() and loaded_off.is_empty() and not (in_arc.is_empty() and off_arc.is_empty()):
-		_log("%s: the tubes that can fire have empty magazines." % shooter["name"])
+		_log("%s: the tubes that can fire have empty magazines." % _shown_name(shooter))
 		return
 	var n_arc: int = mini(n_req, loaded_arc.size())
 	var n_off: int = mini(n_req - n_arc, loaded_off.size())
@@ -8512,19 +8582,19 @@ func _launch(shooter: Dictionary, target: Dictionary, n_req: int, probe: bool = 
 	if n <= 0:
 		var status := _launcher_status(shooter)
 		if int(shooter["magazine"]) <= 0:
-			_log("%s: no missiles remain in the magazine." % shooter["name"])
+			_log("%s: no missiles remain in the magazine." % _shown_name(shooter))
 		else:
 			_log("%s: all %d surviving launchers are cycling; next ready in %.1f s." % [
-				shooter["name"], int(status["total"]), float(status["next"])])
+				_shown_name(shooter), int(status["total"]), float(status["next"])])
 		return
 	if n < n_req:
 		var bear_now := _tubes_bearing(shooter, target, float(shooter["facing"]))
 		if not off_bore and int(bear_now["count"]) < n_req:
 			_log("%s requested %d missiles, but only %d tubes bear on %s at this heading (%s). Turn to bring a broadside to bear, or allow off-bore launch." % [
-				shooter["name"], n_req, int(bear_now["count"]), target["name"],
+				_shown_name(shooter), n_req, int(bear_now["count"]), _shown_name(target),
 				"none" if (bear_now["mounts"] as PackedStringArray).is_empty() else ", ".join(bear_now["mounts"])])
 		else:
-			_log("%s requested %d missiles, but only %d tubes are loaded and ready." % [shooter["name"], n_req, n])
+			_log("%s requested %d missiles, but only %d tubes are loaded and ready." % [_shown_name(shooter), n_req, n])
 	var r := int(round(shooter["pos"].distance_to(target["pos"])))
 	if probe and float(r) > SENSOR_RANGE:
 		_log("Probe refused: target is outside sensor range (%d hexes)." % int(SENSOR_RANGE))
@@ -8623,10 +8693,10 @@ func _spawn_salvo(shooter: Dictionary, target: Dictionary, tubes: Array, probe: 
 			if _needs_manual_prompt(salvo):
 				_prompt_incoming(salvo, "launch")
 			else:
-				_log("[color=yellow]Enemy launches %d missiles (#%d) at %s. Auto countermissiles will answer.[/color]" % [n, int(salvo["id"]), target["name"]])
+				_log("[color=yellow]Enemy launches %d missiles (#%d) at %s. Auto countermissiles will answer.[/color]" % [n, int(salvo["id"]), _shown_name(target)])
 		else:
 			_log("Sensors saw %s launch, but salvo #%d is coasting with its drive off and can't be tracked yet. You'll get a prompt when it's picked up (inside %d hexes, or when its drive lights)." % [
-				shooter["name"], int(salvo["id"]), int(PASSIVE_BALLISTIC_MISSILE_RANGE)])
+				_shown_name(shooter), int(salvo["id"]), int(PASSIVE_BALLISTIC_MISSILE_RANGE)])
 	var tag := " (probe)" if probe else ""
 	if off_bore:
 		tag += " (off-bore%s)" % ("" if ballistic else ", +%d MQL" % OFF_BORE_MQL_PENALTY)
@@ -8634,7 +8704,7 @@ func _spawn_salvo(shooter: Dictionary, target: Dictionary, tubes: Array, probe: 
 		tag += " (ballistic; activates in %.1f s)" % activation_delay
 	var intel_note := " (intel -%d)" % int(shooter["intel"]) if int(shooter["intel"]) > 0 else ""
 	_log("%s launches %d missiles%s at range %d, MQL %d%s. Magazine: %d/%d." % [
-		shooter["name"], n, tag, r, mql, intel_note, int(shooter["magazine"]), int(shooter["magazine_max"])])
+		_shown_name(shooter), n, tag, r, mql, intel_note, int(shooter["magazine"]), int(shooter["magazine_max"])])
 
 
 func _estimate(shooter: Dictionary, target: Dictionary, n: int) -> Dictionary:
@@ -8701,7 +8771,7 @@ func _resolve_salvo(m: Dictionary) -> void:
 	var location_text := ", ".join(locations) if not locations.is_empty() else "none"
 	var wedge_note := " Wedge interposed." if on_wedge else ""
 	_log("Impact on %s (%s side): %d missiles arrived.%s ECM %d, PD %d. %d hit." % [
-		target["name"], str(result["side"]) if str(result["side"]) != "" else "unknown", m["n"], wedge_note, ecm, pd, hits])
+		_shown_name(target), str(result["side"]) if str(result["side"]) != "" else "unknown", m["n"], wedge_note, ecm, pd, hits])
 	_log_damage(target, result, location_text)
 	if m["probe"]:
 		var shooter: Dictionary = m["shooter"]
@@ -8782,7 +8852,7 @@ func _fire_beams(shooter: Dictionary, target: Dictionary) -> void:
 	if not hits.is_empty():
 		beam_effects.append({"from": shooter, "to": target, "age": 0.0, "duration": 0.45, "count": hits.size()})
 		_record_event("beam_fire", {"ship_id": str(shooter["id"]), "target_id": str(target["id"]), "beams": hits.size(), "damage": total})
-		_log("%s beams fire on %s at range %d: %d beams, %d damage total." % [shooter["name"], target["name"], r, hits.size(), total])
+		_log("%s beams fire on %s at range %d: %d beams, %d damage total." % [_shown_name(shooter), _shown_name(target), r, hits.size(), total])
 		var result := DamageResolverType.apply_beam_hits(target, hits, damage_rng, Vector2(shooter["pos"]))
 		if int(result["hull_damage"]) > 0:
 			_flash(target, "-%d" % int(result["hull_damage"]))
@@ -8790,7 +8860,7 @@ func _fire_beams(shooter: Dictionary, target: Dictionary) -> void:
 		var locations: PackedStringArray = result["locations"]
 		_log_damage(target, result, ", ".join(locations) if not locations.is_empty() else "none")
 	elif _beam_reach(shooter) > 0:
-		_log("%s beams cannot reach %s at range %d (reach %d)." % [shooter["name"], target["name"], r, _beam_reach(shooter)])
+		_log("%s beams cannot reach %s at range %d (reach %d)." % [_shown_name(shooter), _shown_name(target), r, _beam_reach(shooter)])
 
 
 # One readable summary of a damage result from DamageResolver.
@@ -8818,15 +8888,15 @@ func _log_damage(target: Dictionary, result: Dictionary, location_text: String) 
 		# The book's SI "explodes" result destroys the ship; whether the wreck blows up is the
 		# separate explosion roll (Build 71), so the card and log only say EXPLODED for a real blast.
 		target["exploded"] = false
-		_log("[color=red]  %s fails a structural integrity check and breaks up![/color]" % target["name"])
+		_log("[color=red]  %s fails a structural integrity check and breaks up![/color]" % _shown_name(target))
 	elif bool(result["destroyed"]):
-		_log("[color=red]  %s's structure fails completely.[/color]" % target["name"])
+		_log("[color=red]  %s's structure fails completely.[/color]" % _shown_name(target))
 	elif bool(target.get("alive", false)) and ShipExplosionType.reactor_breach(_health_fraction(target), int(result["core_hits"]), damage_rng):
 		# Build 70: a badly hurt ship hit in its core can lose its fusion plant.
 		target["destroyed"] = true
 		target["reactor_breach"] = true
 		_record_event("reactor_breach", {"ship_id": str(target["id"])})
-		_log("[color=red]  %s's fusion plant breaches![/color]" % target["name"])
+		_log("[color=red]  %s's fusion plant breaches![/color]" % _shown_name(target))
 
 
 # ---------- catastrophic explosions (Build 70, retuned Build 71, section 6e item 5) ----------
@@ -8839,7 +8909,7 @@ func _ship_explodes(s: Dictionary) -> void:
 	var heft := ShipSilhouetteType.heft(tons)
 	var why := "its fusion plant breaches" if bool(s.get("reactor_breach", false)) else "the wreck"
 	_record_event("ship_exploded", {"ship_id": str(s["id"]), "name": str(s["name"]), "radius": ShipExplosionType.BLAST_RADIUS})
-	_log("[color=#ff5a3c]%s explodes (%s)! Everything within %d hexes is hit by the blast.[/color]" % [s["name"], why, int(ShipExplosionType.BLAST_RADIUS)])
+	_log("[color=#ff5a3c]%s explodes (%s)! Everything within %d hexes is hit by the blast.[/color]" % [_shown_name(s), why, int(ShipExplosionType.BLAST_RADIUS)])
 	pending_blasts.append({"pos": Vector2(s["pos"]), "heft": heft, "source": s})
 	explosion_effects.append({"pos": Vector2(s["pos"]), "age": 0.0, "duration": 1.8, "heft": heft})
 
@@ -8858,7 +8928,7 @@ func _resolve_blast(b: Dictionary) -> void:
 		var hits: Array = []
 		for _i in range(n):
 			hits.append({"damage": dmg, "span": 1})
-		_log("  The blast reaches %s, %d hexes away: %d hits of %d." % [t["name"], int(round(d)), n, dmg])
+		_log("  The blast reaches %s, %d hexes away: %d hits of %d." % [_shown_name(t), int(round(d)), n, dmg])
 		var result := DamageResolverType.apply_beam_hits(t, hits, damage_rng, centre)
 		_record_event("blast_damage", {"ship_id": str(t["id"]), "hits": n, "damage": dmg, "hull_damage": int(result["hull_damage"])})
 		if int(result["hull_damage"]) > 0:
@@ -8995,12 +9065,12 @@ func _escort_point_defense(target: Dictionary, missiles_n: int, mql: int, from_p
 		var check := DefenseResolverType.escort_eligible(escort, target, from_point, ESCORT_PD_RANGE)
 		if not bool(check["ok"]):
 			if str(check["reason"]) == "far_side":
-				_log("%s cannot add point defense: it is on the far side of %s from the salvo." % [escort["name"], target["name"]])
+				_log("%s cannot add point defense: it is on the far side of %s from the salvo." % [_shown_name(escort), _shown_name(target)])
 			continue
 		var r := _fire_point_defense(escort, left, mql, false)
 		var kills := int(r["kills"])
 		if int(r["boxes"]) > 0:
-			_log("%s escorts %s: its point defense destroys %d more." % [escort["name"], target["name"], kills])
+			_log("%s escorts %s: its point defense destroys %d more." % [_shown_name(escort), _shown_name(target), kills])
 		total += kills
 		left -= kills
 	return total
@@ -9044,7 +9114,7 @@ func _ship_card_data(sh: Dictionary) -> Dictionary:
 	var pd_status := DefenseResolverType.pd_status(sh, game_time)
 	var cm_remaining := maxf(0.0, float(sh.get("cm_ready_at", 0.0)) - game_time)
 	return {
-		"name": str(sh["name"]),
+		"name": _shown_name(sh),
 		"alive": bool(sh["alive"]),
 		"side": str(sh.get("side", "friendly")),
 		"status": _ship_status_text(sh),
@@ -9052,7 +9122,7 @@ func _ship_card_data(sh: Dictionary) -> Dictionary:
 		"chips": _ship_chips(sh),
 		"crew": _crew_card_data(sh),
 		"groups": _group_badge(sh),
-		"navy_type": "%s  %s   %.2f hex/s" % [str(d.get("navy", "")), str(d.get("type", "")), float(sh["vel"].length())],
+		"navy_type": "%s  %s   %.2f hex/s" % [str(d.get("navy", "")) if _id_stage(sh) != ID_NONE else "", str(d.get("type", "")) if _id_stage(sh) != ID_NONE else "class unknown", float(sh["vel"].length())],
 		"hull": int(sh["hull"]), "hull_max": int(sh["hull_max"]),
 		"magazine": int(sh["magazine"]), "magazine_max": int(sh["magazine_max"]),
 		"cm": int(sh["cm_magazine"]), "cm_max": int(sh.get("cm_magazine_max", sh["cm_magazine"])),
@@ -9597,7 +9667,7 @@ func _draw() -> void:
 			var lost_screen := mid_screen + (estimated - mid_world) * px
 			var uncertainty := maxf(10.0, float(e_contact.get("uncertainty", 0.0)) * px)
 			draw_arc(lost_screen, uncertainty, 0.0, TAU, 48, Color(1.0, 0.5, 0.3, 0.35), 2.0)
-			draw_string(font, lost_screen + Vector2(10, -10), "LOST: %s" % e["name"], HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(1.0, 0.65, 0.4, 0.7))
+			draw_string(font, lost_screen + Vector2(10, -10), "LOST: %s" % _shown_name(e), HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(1.0, 0.65, 0.4, 0.7))
 
 	# Formation centre: a small cross where the formation (and its heading wheel) is.
 	for fid in formations:
@@ -10150,12 +10220,12 @@ func _draw_wheel(sc: Vector2, font: Font) -> void:
 func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font) -> void:
 	if not s["alive"]:
 		draw_circle(sc, 8.0, Color(0.3, 0.3, 0.3))
-		draw_string(font, sc + Vector2(12, 4), "%s (destroyed)" % s["name"], HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.6, 0.6, 0.6))
+		draw_string(font, sc + Vector2(12, 4), "%s (destroyed)" % _shown_name(s), HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.6, 0.6, 0.6))
 		return
 	var ship_scale := clampf(8.0 + last_px * 0.1, 8.0, 24.0)
 	var ship_key := str(s["id"])
 	# Build 73: an enemy ship you haven't identified yet is a plain diamond with no facing or size.
-	if _is_hostile(s) and not identified_contacts.has(ship_key):
+	if _id_stage(s) == ID_NONE:
 		var r := ship_scale * 0.7
 		var mark := ShipSilhouetteType.diamond(sc, r)
 		draw_colored_polygon(mark, Color(col.r, col.g, col.b, 0.35))
@@ -10167,7 +10237,7 @@ func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font) -> void:
 			draw_arc(sc, mark_ring, 0.0, TAU, 40, Color(1, 1, 1), 1.5)
 		if ship_key in launch_group:
 			draw_arc(sc, mark_ring + 4.0, 0.0, TAU, 40, Color(1.0, 0.8, 0.2), 2.0)
-		draw_string(font, sc + Vector2(maxf(12.0, r + 6.0), 4), "Unidentified", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, col)
+		draw_string(font, sc + Vector2(maxf(12.0, r + 6.0), 4), _shown_name(s), HORIZONTAL_ALIGNMENT_LEFT, -1, 14, col)
 		return
 	# Build 69: an Honorverse dumbbell, sized by class mass (ui/ship_silhouette.gd).
 	var tons := _ship_tons(s)
@@ -10180,7 +10250,7 @@ func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font) -> void:
 	if ship_key in launch_group:
 		draw_arc(sc, ring + 4.0, 0.0, TAU, 40, Color(1.0, 0.8, 0.2), 2.0)
 	var label_dx := maxf(12.0, half_len * 0.6 + 6.0)
-	draw_string(font, sc + Vector2(label_dx, 4), s["name"], HORIZONTAL_ALIGNMENT_LEFT, -1, 14, col)
+	draw_string(font, sc + Vector2(label_dx, 4), _shown_name(s), HORIZONTAL_ALIGNMENT_LEFT, -1, 14, col)
 	_draw_stamina(s, sc)
 	_draw_silence(s, sc, font)
 
