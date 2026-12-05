@@ -7,6 +7,51 @@ README_PLAYTEST, docs/flight_and_planning.md.
 
 Rule references (C5.13 etc.) are to the SITS 2.0 Core Rulebook.
 
+## How we work (read first in every new chat)
+
+The owner builds this game with AI assistants and has little Godot knowledge. Work this way:
+
+Delivery
+- Always deliver whole replacement files, never snippets or diffs. The owner installs a .gd file
+  by opening it in Godot, then Cmd+A, Cmd+V, Cmd+S.
+- Deliver on a page with a Copy button per file. Download buttons don't work for the owner.
+- A new file needs install steps: which folder, and "right-click the folder > New Script > name it".
+  Say when a file must be created before another file will load.
+- Say which files changed and which to keep from the previous build.
+
+Getting the code
+- Ask the owner to attach the current files; don't rely on GitHub. GitHub strips the tab
+  indentation from .gd files. Usually needed: scripts/playtest.gd and PROJECT_NOTES.md, plus any
+  module the work touches (scripts/combat/*.gd, scripts/ui/*.gd, scripts/tests/headless_tests.gd).
+- The repo is eriksr/honor-fleet-game (private), at ~/Documents/GitHub/honor-fleet-game.
+- The owner may also work with other assistants (for example Google Antigravity), so files can change
+  between chats. Use what is attached as the truth.
+
+Every build
+- Bump BUILD_LABEL in playtest.gd (it shows in the readout at the bottom right of the map).
+- Update this file: the "Latest build" line in section 1, a build history entry, new house rules in
+  section 2, a checklist block in section 8 (newest first), and mark planned items BUILT.
+- Record the owner's new ideas in section 6 (6d for recent requests) when they ask, even if they
+  aren't built yet.
+- Add headless tests for any pure logic module, and make sure each new test function is also called
+  from _initialize() (four tests sat unused until Build 58).
+- Nothing is confirmed until the owner runs it. Say so, and give a short "what to check" list.
+
+GDScript rules learned the hard way (Godot 4.7)
+- Indent with tabs only. Never spaces, never CRLF line endings.
+- No class_name self-reference inside a script. Preload modules as constants
+  (const FooType = preload("res://...")) and call their static functions.
+- Don't give locals or loop variables the same name as a member variable (warnings, and once a bug).
+- String.join needs a PackedStringArray. Comparing dictionaries with == is deep, so compare ids.
+- Image.create_empty (not Image.create). Ternaries are lazy.
+
+Working with the owner
+- Fix errors as they come: the owner pastes Godot error text; reply with the cause and the fix.
+- Keep explanations plain and short. Ask before big design choices, decide small ones and say so
+  (then record them as HOUSE rules here).
+- The owner likes features that interact and leave lasting state (emergent play, section 6d item 3).
+- Performance matters: fleets up to 12 a side, aim for dozens. Watch the readout's fps and ms.
+
 ## 0. Repository
 
 - Placement step (patch 32, not yet run in Godot). After Deploy, the battle opens in a "place" state
@@ -43,9 +88,10 @@ Rule references (C5.13 etc.) are to the SITS 2.0 Core Rulebook.
 
 ## 1. Status
 
-- Latest build: 64. `BUILD_LABEL` in playtest.gd reads 64.
+- Latest build: 65. `BUILD_LABEL` in playtest.gd reads 65.
 - Scenario: chosen on the deployment screen, 1-12 ships per side (default Falcon + Apollo vs Chanson, 200 hexes).
-- playtest.gd is ~7,500 lines (7,513 after extracting DefenseResolver and missile stepping). Extracted so far:
+- playtest.gd is ~9,300 lines (9,167 at Build 64; the "7,513" figure in older notes was out of date). Extracted so far:
+  combat/silent_running (Build 65),
   combat/missile_controller, combat/defense_resolver, ship_motion, control_groups, firing_arcs,
   fleet_commander, formation_planner; damage_resolver, hit_location_grid, ship_damage_state;
   replay/cycle_event_log; sensors/contact_manager; campaign_state (scripts/); ui/* cards, strips,
@@ -254,6 +300,24 @@ Rule references (C5.13 etc.) are to the SITS 2.0 Core Rulebook.
   is gone. On the map: small hexagons (one per pod), the red 90-hex ring, the 100-hex detection
   ring, and "found" once the enemy knows. Satellites: the side that wins a battle takes over the
   loser's satellites on that map.
+- Build 65: run silent (section 6d item 5, owner's choice of drawbacks: low drive, time to go loud,
+  firing gives you away). New Run silent button in the command row after Ping, for the selected
+  ship or linked group. A silent ship is found by enemy passive sensors only within 70 hexes (half
+  of 140), and by enemy probes and satellites within 40 (half of 80); pings still find it. Its drive
+  is held to a quarter of top speed and acceleration; a formation with a silent member slows to
+  match. Go loud takes 10 s: the ship can be seen at full range at once, but the drive stays low and
+  the crew is at -1 (ECM, point defense, CM lock time, crew checks) until it is done. Firing a
+  missile salvo, firing beams or pinging ends silent running at once and starts the 10 s. A silent
+  ship holds its automatic beams until the enemy has found it. Countermissiles, point defense,
+  probes, satellites, minefields and the surrender demand stay quiet. Map: a faint violet ring at
+  70 hexes round each silent ship and a SILENT tag (GOING LOUD N s while waking); ship card chip;
+  throttle readout says SILENT DRIVE. New module combat/silent_running.gd with its own headless test
+  script (scripts/tests/silent_running_tests.gd), because headless_tests.gd was not attached.
+  Enemy change needed for this to work: enemy ships no longer steer for your ships' true positions.
+  They steer for where they believe you are: the real position while held, the last position seen
+  carried along its last course for up to 60 s once lost, and your fleet's starting centre if never
+  seen. The enemy commander's target choice uses the same believed positions. The enemy does not run
+  silent yet (owner: player only for now).
 
 ## 2. House rules in effect (not in the book)
 
@@ -319,6 +383,20 @@ Rule references (C5.13 etc.) are to the SITS 2.0 Core Rulebook.
   struck or fled) and you have a ship left, the enemy's satellites on the map become yours; the
   reverse if you lose.
 
+- Silent running (Build 65): detection range x0.5 against a silent ship (SilentRunning.DETECT_FACTOR:
+  ships 140 -> 70, probes and satellites 80 -> 40); drive x0.25 for speed and acceleration
+  (DRIVE_FACTOR), also while going loud; going loud takes 10 s (WAKE_S) with the alert modifier
+  capped at -1 (WAKE_MOD), and emissions are back to normal from the first moment. Ends at once on a
+  missile launch, a beam volley or a ping. Silent ships hold automatic beams until the enemy holds
+  them on sensors. A formation centre is held to the slowest member after the limit (x0.85 margin as
+  usual). The throttle keeps its normal scale; the drive applies the limit, so a ship that goes loud
+  picks its planned speed back up. Going silent is immediate and can be ordered during planning only.
+  Player only: the enemy does not run silent yet.
+- Enemy believed positions (Build 65): the enemy steers (single ships, formations, withdrawals) and
+  its commander chooses targets on where it believes each of your ships is: true position while held;
+  once lost, the last seen position plus last seen velocity x time since, for at most 60 s
+  (AI_DEAD_RECKON_S); never seen: the centre of your fleet at the first commit (it knows roughly where
+  you started). Enemy escorts still use true positions to pick their screening side (small leak).
 
 Movement and timing
 
@@ -940,6 +1018,11 @@ Still to confirm:
    Suggested default: low drive + time to go loud + firing ends it. Simple to read, and it rewards
    patience. Builds on: passive detection (PASSIVE_SHIP_RANGE), alert levels and stamina, the
    wedge-down 1/10 detection rule (B5.145) for the range reduction, and scouts (6a item E).
+   BUILT in Build 65 to the owner's answers (2026-12-05): low drive (a quarter), time to go loud
+   (10 s), firing salvos or beams or pinging ends it; found at half range (70 hexes); player only.
+   Still to do: the enemy running silent (e.g. ships that start out of range, ambushes); surprise
+   from a silent ship first detected within 100 hexes (section 6 crew alert item); scouts (6a E)
+   that are silent by default; whether a coasting (drive-off) silent ship should be quieter still.
 6. Special missile types (requested 2026-12-04 night). Missiles that do different jobs, chosen per
    salvo (the old "Probe salvo" checkbox, hidden in Build 60, was the first of these and comes back
    as one of the types). Examples from the owner:
@@ -947,7 +1030,7 @@ Still to confirm:
    - Stealth: poor range, but run extra silent and are hard to detect (later and closer detection,
 	 so defences get less time).
    - Interference (EM burst): detonate early, ahead of the enemy's salvo or among their
-     countermissiles, and jam them, so some of their missiles fail (like ECM in a bubble).
+	 countermissiles, and jam them, so some of their missiles fail (like ECM in a bubble).
    - Intelligence probe: the old probe salvo (one landed probe = +1 intel).
    Builds on: per-mount magazines, ballistic and powered flight, detection ranges for
    missiles, ECM resolution in defense_resolver.gd. Needs: a missile type table (range, speed,
@@ -955,11 +1038,11 @@ Still to confirm:
 7. Satellites (requested 2026-12-04 night).
    - System satellites: owned by a system's owner and placed near planets, moons, space stations
 	 and space lanes. Their passive range is like a probe's, and their active pulse shows the owner
-     who goes where within range. Satellites can be hacked (taken over or fed false data). Their
-     data travels at light speed until the player researches gravitic pulse tech (strategic layer),
-     after which it is real time.
+	 who goes where within range. Satellites can be hacked (taken over or fed false data). Their
+	 data travels at light speed until the player researches gravitic pulse tech (strategic layer),
+	 after which it is real time.
    - Ship-deployable satellites: dropped during a mission, very difficult to detect. First version
-     BUILT in Build 62 (Satellite button); they stay on the map between battles and the enemy uses them
+	 BUILT in Build 62 (Satellite button); they stay on the map between battles and the enemy uses them
 	 (Build 63); the winner of a battle takes over the loser's satellites (owner request, Build 64).
 	 Still to do: hacking, system
 	 satellites in scenarios (needs set pieces, item 4), and gravitic pulse (needs research).
@@ -1012,6 +1095,29 @@ Headless tests
 
 - `godot --headless --path . -s res://scripts/tests/headless_tests.gd` → "N passed, 0 failed".
   If it fails to compile, the bug may be in the test file.
+
+Silent running and enemy believed positions (Build 65)
+
+- New file first: scripts/combat/silent_running.gd must exist before playtest.gd will load.
+- `godot --headless --path . -s res://scripts/tests/silent_running_tests.gd` → "silent running:
+  N passed, 0 failed". The main headless_tests.gd run should be unchanged.
+- Command row: Run silent after Ping. Press it: log line in violet, the button reads Go loud, a faint
+  violet ring (70 hexes) and SILENT tag on the map, SILENT chip on the card, throttle readout says
+  SILENT DRIVE and the speed tops out at a quarter.
+- Start at 200 hexes, go silent at once and hold course: enemy ships that pass within 140 but beyond
+  70 do not find you (they don't turn toward your ship, plan no salvos at it, and the enemy keeps
+  pinging and probing as if blind). Inside 70 they find you.
+- Queue a salvo from a silent ship: at launch an orange "gives itself away with a missile launch"
+  line, GOING LOUD 10 s, then "fully loud again" after 10 s; speed picks up by itself.
+- Go loud by the button: the button reads Going loud 10 s for that planning phase; during the next
+  cycle the ship's crew works at -1, so ECM, point defense and countermissile lock are a little worse.
+- Ping from a silent ship: it goes loud. An enemy ping still finds a silent ship.
+- A silent ship with an enemy inside beam range that has not found it holds its beams; once found,
+  it fires and goes loud.
+- Formation with one silent ship: the whole formation slows to the silent ship's quarter speed.
+- Enemy behaviour change: an enemy that loses you steers for where it last saw you, then loiters
+  there and falls back on pings and probes after its blind cycles. Starting beyond 140 hexes, it
+  heads for where your fleet began. Check that ordinary (loud) battles still close as before.
 
 Minefields and satellite takeover (Build 64)
 

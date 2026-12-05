@@ -23,6 +23,7 @@ const LightSpeedType = preload("res://scripts/combat/light_speed.gd")
 const OfficerPersonalityType = preload("res://scripts/combat/officer_personality.gd")
 const CommandChainType = preload("res://scripts/combat/command_chain.gd")
 const ShipMassType = preload("res://scripts/combat/ship_mass.gd")
+const SilentRunningType = preload("res://scripts/combat/silent_running.gd")
 
 var damage_rng := RandomNumberGenerator.new()
 
@@ -76,7 +77,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "64"
+const BUILD_LABEL := "65"
 const QUEUE_EPSILON := 0.001 # Floating-point tolerance for scheduled orders
 const WEDGE_ROLL_BASE := 12.0    # HOUSE: seconds to roll = this / roll rating (Chanson's 6 rolls in 2 s)
 const HELM_ROLL_TIME := {"POOR": 1.3, "AVG": 1.0, "VETERAN": 0.8, "ELITE": 0.65}  # HOUSE: wedge roll time by helm grade
@@ -122,6 +123,7 @@ const MINE_STRIKE_MISSILES := 6   # HOUSE: missiles an enemy ship fires at a kno
 const MINE_POD_KILL_CHANCE := 35  # ...each wrecks a pod on this % roll
 const AI_MINE_LOOKAHEAD_S := 60.0 # the enemy looks this far ahead on its course...
 const AI_MINE_MARGIN := 10.0      # ...and fires on a field it expects to pass within its range plus this
+const AI_DEAD_RECKON_S := 60.0    # HOUSE: the enemy projects a lost contact along its last course for at most this long
 const CLASS_MASS_PATH := "res://data/class_mass.tsv"
 const AI_START_EASE_CHANCE := 50 # HOUSE: % chance each enemy ship starts at ease when the sides begin out of sensor range
 const AI_ESCORT_STATION := 2.0   # HOUSE: an enemy escort holds this many hexes off its ward (PD needs 3)
@@ -315,6 +317,9 @@ var probe_killers: Array = []   # countermissiles in flight at probes (see _step
 var light_signals: Array = []   # your laser messages in flight, drawn moving at light speed (see _draw_light_signals)
 var ai_ping_answers: Array = [] # [due time, enemy ship id, where the heard ping came from]
 var sat_btn: Button
+var silent_btn: Button
+var ai_last_seen := {}          # friendly ship id -> [position, velocity, game time] when the enemy last held it
+var ai_search_point = null      # where the enemy expects your fleet before it has ever seen it (Vector2 or null)
 var mine_btn: Button
 var minefields: Array = []      # minefields on the map, both sides (see _step_minefields)
 var mine_strikes: Array = []    # missiles in flight at minefields
@@ -472,6 +477,9 @@ func _new_game() -> void:
 		s["sat_queued"] = false
 		s["mines_left"] = MINES_PER_SHIP
 		s["mine_queued"] = false
+		SilentRunningType.reset(s)
+	ai_last_seen = {}
+	ai_search_point = null
 	missiles = []
 	cms = []
 	queue = []
@@ -846,6 +854,12 @@ func _build_ui() -> void:
 	ping_btn.tooltip_text = "Full active ping from the selected ship at the start of the next cycle (press again to cancel).\nThe pulse spreads at light speed (%d hexes/s) out to %d hexes. Each enemy ship it touches shows up once its echo gets back, and stays tracked for %d s.\nEvery enemy ship the pulse reaches learns where your pinging ship is and goes to action stations. One ping per ship every %d s." % [int(LightSpeedType.LIGHT_HEXES_PER_S), int(LightSpeedType.PING_RADIUS_HEXES), int(PING_HOLD_S), int(PING_COOLDOWN_S)]
 	ping_btn.pressed.connect(_on_ping_pressed)
 	row.add_child(ping_btn)
+
+	silent_btn = Button.new()
+	silent_btn.text = "Run silent"
+	silent_btn.tooltip_text = "Run silent: the selected ship or formation cuts its emissions. Enemy passive sensors find it only within %d hexes instead of %d.\nThe drive is held to %d%% of top thrust while silent.\nPress again to go loud: it takes %d s, and until then the drive stays low and the crew is at -1.\nFiring a missile salvo, firing beams or pinging ends silent running at once. A silent ship holds its beams until the enemy has found it.\nCountermissiles, point defense, probes, satellites and minefields stay quiet." % [int(SilentRunningType.detect_range(PASSIVE_SHIP_RANGE, {"silent": "silent"})), int(PASSIVE_SHIP_RANGE), int(round(SilentRunningType.DRIVE_FACTOR * 100.0)), int(SilentRunningType.WAKE_S)]
+	silent_btn.pressed.connect(_on_silent_pressed)
+	row.add_child(silent_btn)
 
 	probe_btn = Button.new()
 	probe_btn.text = "Probe"
@@ -1767,8 +1781,8 @@ func _steer_formations(lookup: Dictionary, live: bool, anchors: Dictionary) -> v
 				s["plan_thrust"] = clampf((form_vel.length() + to_station.dot(ahead) * FORMATION_NUDGE) / top, 0.0, 1.0)
 				continue
 			# Getting there: close at a speed the drive can still stop from in the distance left.
-			var accel := maxf(0.001, float(s["max_accel"]) * _remaining_impeller_fraction(s))
-			var closing := minf(top, sqrt(2.0 * accel * d) * FORMATION_BRAKE_MARGIN)
+			var accel := maxf(0.001, float(s["max_accel"]) * _remaining_impeller_fraction(s) * _drive_factor(s))
+			var closing := minf(top * _drive_factor(s), sqrt(2.0 * accel * d) * FORMATION_BRAKE_MARGIN)
 			var desired: Vector2 = form_vel + to_station.normalized() * closing
 			if desired.length() > top:
 				desired = desired.normalized() * top
@@ -1942,8 +1956,8 @@ func _steer_to_destination(h: Dictionary, live: bool) -> void:
 			if live:
 				_log("[color=#8fffa0]%s has reached its move point.[/color]" % h.get("name", "ship"))
 		return
-	var accel := maxf(0.001, float(h["max_accel"]) * _remaining_impeller_fraction(h))
-	var closing := minf(top, sqrt(2.0 * accel * d) * FORMATION_BRAKE_MARGIN)
+	var accel := maxf(0.001, float(h["max_accel"]) * _remaining_impeller_fraction(h) * _drive_factor(h))
+	var closing := minf(top * _drive_factor(h), sqrt(2.0 * accel * d) * FORMATION_BRAKE_MARGIN)
 	var heading := to_dest.angle()
 	h["plan_facing"] = heading
 	var off_course := absf(wrapf(heading - float(h["facing"]), -PI, PI))
@@ -2377,6 +2391,8 @@ func _move_group() -> Array:
 
 
 func _group_slowest() -> float:
+	# Top speeds without the silent-running limit: the throttle keeps its scale, and the drive
+	# applies the limit (_step_ship), so a ship that goes loud picks its old speed back up.
 	var form := _formation_of(_active_friendly())
 	if not form.is_empty():
 		return _formation_speed_cap(_formation_members(form, ship_index))
@@ -2388,11 +2404,12 @@ func _group_slowest() -> float:
 
 func _throttle_readout() -> String:
 	var active := _helm_ship()
-	var speed := float(active["plan_thrust"]) * float(active["max_speed"])
+	var speed := minf(float(active["plan_thrust"]), _drive_factor(active)) * float(active["max_speed"])
 	var group_note := "  (group %.1f)" % _group_slowest() if _move_group().size() > 1 else ""
+	var quiet_note := "  SILENT DRIVE" if _drive_factor(active) < 1.0 else ""
 	if bool(active.get("coast", false)):
-		return "COAST  %.1f hex/s" % Vector2(active["vel"]).length()
-	return "%d%%  %.1f hex/s%s" % [int(round(thrust_slider.value)), speed, group_note]
+		return "COAST  %.1f hex/s%s" % [Vector2(active["vel"]).length(), quiet_note]
+	return "%d%%  %.1f hex/s%s%s" % [int(round(thrust_slider.value)), speed, group_note, quiet_note]
 
 
 func _launch_group_ships() -> Array:
@@ -4610,7 +4627,7 @@ func _step_probes(dt: float) -> void:
 		pr["sample_acc"] = 0.0
 		var seen_ids: Array = []
 		for t in watched:
-			if bool(t["alive"]) and Vector2(t["pos"]).distance_to(Vector2(pr["pos"])) <= PROBE_SENSOR_RANGE:
+			if bool(t["alive"]) and Vector2(t["pos"]).distance_to(Vector2(pr["pos"])) <= SilentRunningType.detect_range(PROBE_SENSOR_RANGE, t):
 				seen_ids.append(str(t["id"]))
 		if not seen_ids.is_empty():
 			var lag := LightSpeedType.lag_seconds(Vector2(receiver["pos"]).distance_to(Vector2(pr["pos"])))
@@ -4778,6 +4795,85 @@ func _can_ping(s: Dictionary) -> bool:
 	return bool(s.get("alive", false)) and game_time - float(s.get("last_ping_t", -1000.0)) >= PING_COOLDOWN_S
 
 
+# ---------- silent running (Build 65, section 6d item 5) ----------
+# Rules live in combat/silent_running.gd. Here: the button, the launch flare, the per-tick wake-up,
+# and the drive limit for ships and formation centres.
+
+func _on_silent_pressed() -> void:
+	var active := _active_friendly()
+	if active.is_empty() or state != "plan" or replay_mode or not bool(active["alive"]):
+		return
+	var to_silent := not SilentRunningType.is_silent(active)
+	var changed: Array = []
+	for ship in _posture_ships():
+		if ship.is_empty() or not bool(ship["alive"]):
+			continue
+		var did: bool = SilentRunningType.go_silent(ship) if to_silent else SilentRunningType.go_loud(ship, game_time)
+		if did:
+			changed.append(ship)
+			_record_event("silent_running", {"ship_id": str(ship["id"]), "mode": SilentRunningType.mode(ship)})
+	if not changed.is_empty():
+		if to_silent:
+			_log("[color=#b8a8ff]%s run%s silent: enemy passive sensors now find %s only within %d hexes. Drive held to %d%%.[/color]" % [
+				_ship_names(changed), "s" if changed.size() == 1 else "", "it" if changed.size() == 1 else "them",
+				int(SilentRunningType.detect_range(PASSIVE_SHIP_RANGE, changed[0])), int(round(SilentRunningType.DRIVE_FACTOR * 100.0))])
+		else:
+			_log("[color=#b8a8ff]%s go%s loud. Full drive and a ready crew in %d s; %s can be seen at the full %d hexes from now.[/color]" % [
+				_ship_names(changed), "es" if changed.size() == 1 else "", int(SilentRunningType.WAKE_S), "it" if changed.size() == 1 else "they", int(PASSIVE_SHIP_RANGE)])
+	_update_status()
+	queue_redraw()
+
+
+# A salvo, a beam volley or a ping lights a silent ship up: it starts going loud at once.
+func _break_silence(s: Dictionary, why: String) -> void:
+	if not SilentRunningType.go_loud(s, game_time):
+		return
+	_record_event("silent_running", {"ship_id": str(s["id"]), "mode": "waking", "why": why})
+	if not _is_hostile(s):
+		_log("[color=orange]%s gives itself away with %s and is no longer running silent. Full drive and a ready crew in %d s.[/color]" % [s["name"], why, int(SilentRunningType.WAKE_S)])
+
+
+# Each tick: ships that have finished going loud.
+func _step_silence() -> void:
+	for s in fleet:
+		if SilentRunningType.step(s, game_time) and bool(s["alive"]) and not _is_hostile(s):
+			_log("%s is fully loud again: full drive, crew ready." % s["name"])
+
+
+# Share of top speed and acceleration a ship (or a formation centre) may use right now.
+# A formation is held back to its slowest member, so one silent ship slows the whole formation.
+func _drive_factor(s: Dictionary) -> float:
+	var sid := str(s.get("id", ""))
+	if not sid.begins_with("formation-"):
+		return SilentRunningType.drive_factor(s)
+	var form: Dictionary = formations.get(int(sid.trim_prefix("formation-")), {})
+	if form.is_empty():
+		return 1.0
+	var members := _formation_members(form, ship_index)
+	var raw := _formation_speed_cap(members)
+	if members.is_empty() or raw <= 0.0:
+		return 1.0
+	var limited := INF
+	for m in members:
+		limited = minf(limited, float(m["max_speed"]) * SilentRunningType.drive_factor(m))
+	return clampf(limited * FORMATION_SPEED_MARGIN / raw, 0.0, 1.0)
+
+
+# HOUSE (Build 65): the enemy steers for where it believes a friendly ship is, not where it really
+# is. Held on its sensors: the real position. Lost: the last position it saw, carried along the last
+# course it saw for up to AI_DEAD_RECKON_S. Never seen: where your fleet was when the battle began.
+func _ai_believed_pos(target: Dictionary) -> Vector2:
+	var tid := str(target.get("id", ""))
+	if contact_manager.is_currently_detected("hostile", tid):
+		return Vector2(target["pos"])
+	if ai_last_seen.has(tid):
+		var rec: Array = ai_last_seen[tid]
+		return Vector2(rec[0]) + Vector2(rec[1]) * minf(AI_DEAD_RECKON_S, game_time - float(rec[2]))
+	if ai_search_point != null:
+		return Vector2(ai_search_point)
+	return Vector2(target["pos"])
+
+
 # Whole seconds until this ship can ping again (0 when it can).
 func _ping_wait(s: Dictionary) -> int:
 	return int(ceil(maxf(0.0, PING_COOLDOWN_S - (game_time - float(s.get("last_ping_t", -1000.0))))))
@@ -4808,6 +4904,7 @@ func _fire_queued_pings() -> void:
 
 
 func _emit_ping(s: Dictionary) -> void:
+	_break_silence(s, "its ping")
 	s["last_ping_t"] = game_time
 	pings.append({"origin": Vector2(s["pos"]), "t0": game_time, "side": "hostile" if _is_hostile(s) else "friendly",
 		"emitter_id": str(s["id"]), "emitter_name": str(s["name"]), "reached": {}, "returned": {}, "heard": false, "done": false})
@@ -4966,14 +5063,19 @@ func _update_contacts(dt: float) -> void:
 		for target in (hostiles if side == "friendly" else friendlies):
 			var seen := false
 			if bool(target["alive"]):
+				# A silent ship is only found at part of the usual passive range (combat/silent_running.gd).
+				var passive_range := SilentRunningType.detect_range(PASSIVE_SHIP_RANGE, target)
 				for observer in watchers:
-					if Vector2(observer["pos"]).distance_to(Vector2(target["pos"])) <= PASSIVE_SHIP_RANGE:
+					if Vector2(observer["pos"]).distance_to(Vector2(target["pos"])) <= passive_range:
 						seen = true
 						break
 				# A ping echo (or the enemy hearing this ship's ping) holds the track for a while.
 				if not seen and float((ping_holds[side] as Dictionary).get(str(target["id"]), -1.0)) > game_time:
 					seen = true
 			contact_manager.update_contact(side, str(target["id"]), seen, Vector2(target["pos"]), Vector2(target["vel"]), game_time, dt)
+			# What the enemy last saw of each of your ships: it steers for that once it loses you.
+			if seen and side == "hostile":
+				ai_last_seen[str(target["id"])] = [Vector2(target["pos"]), Vector2(target["vel"]), game_time]
 	# Missile contacts use existing powered/coast detection ranges.
 	var friendly_eyes := _living(friendlies)
 	var hostile_eyes := _living(hostiles)
@@ -5015,6 +5117,7 @@ func _step(dt: float) -> void:
 	_step_pings()
 	_step_demand()
 	_update_contacts(dt)
+	_step_silence()
 	event_sample_accum += dt
 	if event_sample_accum >= 0.1:
 		event_sample_accum = 0.0
@@ -6143,6 +6246,11 @@ func _stamina(s: Dictionary) -> float:
 # +1 at action stations while the crew has stamina left; -1 once action stations or high alert has
 # worn them out; 0 otherwise. Applies to crew checks, mistakes, CM lock time, ECM and PD columns.
 func _alert_mod(s: Dictionary) -> int:
+	# A ship going loud after silent running is only half ready: never better than -1 (Build 65).
+	return SilentRunningType.alert_mod(_alert_level_mod(s), s)
+
+
+func _alert_level_mod(s: Dictionary) -> int:
 	var level := _alert(s)
 	if level == "ease":
 		return 0
@@ -6797,8 +6905,10 @@ func _step_ship(s: Dictionary, dt: float) -> void:
 	var step_turn: float = turn_rate * dt
 	s["facing"] = wrapf(s["facing"] + clampf(diff, -step_turn, step_turn), -PI, PI)
 	# Throttle sets a target speed (plan_thrust x max_speed) along the facing. Acceleration limits how fast it is reached.
-	var drive_fraction := _remaining_impeller_fraction(s)
-	var target_speed: float = float(s["plan_thrust"]) * float(s["max_speed"])
+	# Silent running (and going loud) holds the drive to a share of top speed and acceleration.
+	var quiet_factor := _drive_factor(s)
+	var drive_fraction := _remaining_impeller_fraction(s) * quiet_factor
+	var target_speed: float = minf(float(s["plan_thrust"]), quiet_factor) * float(s["max_speed"])
 	if not bool(s.get("coast", false)):
 		s["vel"] = ShipMotionType.next_velocity(s["vel"], float(s["facing"]), target_speed, float(s["max_accel"]) * drive_fraction * dt)
 	s["pos"] += s["vel"] * dt
@@ -7299,8 +7409,8 @@ func _ai_steer_formations() -> void:
 		var target := _target_of(lead)
 		if target.is_empty():
 			continue
-		var range_now: float = Vector2(anchor["pos"]).distance_to(Vector2(target["pos"]))
-		anchor["plan_facing"] = (Vector2(target["pos"]) - Vector2(anchor["pos"])).angle()
+		var range_now: float = Vector2(anchor["pos"]).distance_to(_ai_believed_pos(target))
+		anchor["plan_facing"] = (_ai_believed_pos(target) - Vector2(anchor["pos"])).angle()
 		anchor["plan_thrust"] = 1.0 if range_now > AI_HOLD_RANGE else AI_HOLD_THRUST
 		anchor["coast"] = false
 
@@ -7308,6 +7418,14 @@ func _ai_steer_formations() -> void:
 # The enemy commander decides targets, escorts and withdrawals for the whole enemy fleet, then each
 # enemy ship plans its own movement and salvos. It only sees friendlies its sensors hold.
 func _ai_plan_all() -> void:
+	# Before the enemy has seen anything, it expects your fleet where it was when the battle began.
+	if ai_search_point == null:
+		var living_friends := _living(friendlies)
+		if not living_friends.is_empty():
+			var centre := Vector2.ZERO
+			for fr in living_friends:
+				centre += Vector2(fr["pos"])
+			ai_search_point = centre / float(living_friends.size())
 	for s in hostiles:
 		_ai_choose_alert(s)
 	var hostile_views: Array = []
@@ -7316,7 +7434,7 @@ func _ai_plan_all() -> void:
 			"hull_frac": _health_fraction(s), "crippled": _disabled_reason(s) != ""})
 	var friendly_views: Array = []
 	for s in friendlies:
-		friendly_views.append({"id": str(s["id"]), "pos": Vector2(s["pos"]), "alive": bool(s["alive"]),
+		friendly_views.append({"id": str(s["id"]), "pos": _ai_believed_pos(s), "alive": bool(s["alive"]),
 			"hull_frac": _health_fraction(s), "known": contact_manager.is_currently_detected("hostile", str(s["id"])),
 			"threat": float(_effective_launcher_boxes(s).size())})
 	var previous := commander_plan
@@ -7400,16 +7518,18 @@ func _ai_plan(ai: Dictionary) -> void:
 	if target.is_empty():
 		return
 	ai["ai_target_id"] = str(target["id"])
-	var range_to_target: float = Vector2(ai["pos"]).distance_to(Vector2(target["pos"]))
+	# Steering goes for where the enemy believes the target is (it may be hiding or lost).
+	var believed := _ai_believed_pos(target)
+	var range_to_target: float = Vector2(ai["pos"]).distance_to(believed)
 	ai["coast"] = false
 	if bool(ai.get("ai_withdraw", false)):
 		# Badly hurt: turn away at full thrust; keep countermissiles for self-defence, fire no salvos.
-		ai["plan_facing"] = (Vector2(ai["pos"]) - Vector2(target["pos"])).angle()
+		ai["plan_facing"] = (Vector2(ai["pos"]) - believed).angle()
 		ai["plan_thrust"] = 1.0
 		return
 	if str(ai.get("ai_escort_of", "")) == "" and _formation_of(ai).is_empty():
 		# Escorts are steered every tick by _ai_steer; everyone else closes, then eases off inside hold range.
-		ai["plan_facing"] = (target["pos"] - ai["pos"]).angle()
+		ai["plan_facing"] = (believed - Vector2(ai["pos"])).angle()
 		ai["plan_thrust"] = 1.0 if range_to_target > AI_HOLD_RANGE else AI_HOLD_THRUST
 	if bool(_bridge_state(ai)["gone"]):
 		return
@@ -7695,6 +7815,9 @@ func _mount_direction(sh: Dictionary, mount: String) -> Vector2:
 
 
 func _spawn_salvo(shooter: Dictionary, target: Dictionary, tubes: Array, probe: bool, ballistic: bool, activation_delay: float, mql: int, off_bore: bool) -> void:
+	# The launch flare ends silent running (Build 65).
+	if not tubes.is_empty():
+		_break_silence(shooter, "a missile launch")
 	var n := tubes.size()
 	var out_dir := Vector2.ZERO
 	for launcher in tubes:
@@ -7862,6 +7985,12 @@ func _try_fire_beams(shooter: Dictionary, target: Dictionary) -> void:
 		return
 	if float(shooter.get("beam_ready_at", 0.0)) > game_time:
 		return
+	# A silent ship holds its beams while the enemy hasn't found it; once found, firing costs nothing more.
+	if SilentRunningType.is_silent(shooter):
+		var finder_side := "friendly" if _is_hostile(shooter) else "hostile"
+		if not contact_manager.is_currently_detected(finder_side, str(shooter["id"])):
+			return
+		_break_silence(shooter, "beam fire")
 	shooter["beam_ready_at"] = game_time + BEAM_INTERVAL
 	_fire_beams(shooter, target)
 
@@ -8123,6 +8252,10 @@ func _ship_chips(sh: Dictionary) -> Array:
 		chips.append({"text": "WEDGE %s" % ("PORT" if str(sh["wedge_side"]) == "port" else "STBD"), "kind": "info"})
 	if bool(sh.get("coast", false)):
 		chips.append({"text": "COAST", "kind": "info"})
+	if SilentRunningType.is_silent(sh):
+		chips.append({"text": "SILENT", "kind": "info"})
+	elif SilentRunningType.is_waking(sh):
+		chips.append({"text": "GOING LOUD %ds" % int(ceil(SilentRunningType.wake_left(sh, game_time))), "kind": "warn"})
 	if bool(sh.get("escort_ok", false)):
 		chips.append({"text": "ESCORT", "kind": "good"})
 	if bool(sh.get("ai_withdraw", false)):
@@ -8165,7 +8298,7 @@ func _crew_card_data(sh: Dictionary) -> Dictionary:
 		"known": true,
 		"alert": str(ALERT_TAGS.get(_alert(sh), "")),
 		"stamina": _stamina(sh),
-		"worn": _alert_mod(sh) < 0,
+		"worn": _alert_level_mod(sh) < 0,
 		"officers": officers,
 		"traits": traits,
 	}
@@ -8187,7 +8320,7 @@ func _ship_status_text(sh: Dictionary) -> String:
 				tags.append(role + str({"POOR": "-", "VETERAN": "+", "ELITE": "++"}.get(g, "")))
 		if not tags.is_empty():
 			parts.append(" ".join(tags))
-		parts.append("%s %d%%%s" % [str(ALERT_TAGS.get(_alert(sh), "")), int(round(_stamina(sh))), "  WORN OUT" if _alert_mod(sh) < 0 else ""])
+		parts.append("%s %d%%%s" % [str(ALERT_TAGS.get(_alert(sh), "")), int(round(_stamina(sh))), "  WORN OUT" if _alert_level_mod(sh) < 0 else ""])
 	var bridge := _bridge_state(sh)
 	if not bool(bridge["gone"]) and bool(bridge["impaired"]):
 		parts.append("BRIDGE %+d" % int(bridge["penalty"]))
@@ -8410,6 +8543,15 @@ func _update_status() -> void:
 		else:
 			ping_btn.text = "Ping"
 		ping_btn.disabled = replay_mode or state != "plan" or not bool(pinger.get("alive", false)) or (not ping_queued and ping_wait > 0)
+	if silent_btn != null:
+		var quiet := _active_friendly()
+		if SilentRunningType.is_silent(quiet):
+			silent_btn.text = "Go loud"
+		elif SilentRunningType.is_waking(quiet):
+			silent_btn.text = "Going loud %d s" % int(ceil(SilentRunningType.wake_left(quiet, game_time)))
+		else:
+			silent_btn.text = "Run silent"
+		silent_btn.disabled = replay_mode or state != "plan" or not bool(quiet.get("alive", false))
 	if formation_option != null:
 		var form := _formation_of(_active_friendly())
 		var form_index := 0
@@ -9165,3 +9307,16 @@ func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font) -> void:
 		draw_arc(sc, 18.0, 0.0, TAU, 32, Color(1.0, 0.8, 0.2), 2.0)
 	draw_string(font, sc + Vector2(12, 4), s["name"], HORIZONTAL_ALIGNMENT_LEFT, -1, 14, col)
 	_draw_stamina(s, sc)
+	_draw_silence(s, sc, font)
+
+
+# Your silent ships: a faint violet ring at the range enemy sensors would find them, and a tag.
+func _draw_silence(s: Dictionary, sc: Vector2, font: Font) -> void:
+	if _is_hostile(s) or SilentRunningType.mode(s) == "loud":
+		return
+	var violet := Color(0.72, 0.62, 1.0)
+	if SilentRunningType.is_silent(s):
+		draw_arc(sc, SilentRunningType.detect_range(PASSIVE_SHIP_RANGE, s) * last_px, 0.0, TAU, 96, Color(violet, 0.18), 1.0)
+		draw_string(font, sc + Vector2(12, 32), "SILENT", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(violet, 0.9))
+	else:
+		draw_string(font, sc + Vector2(12, 32), "GOING LOUD %d s" % int(ceil(SilentRunningType.wake_left(s, game_time))), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(1.0, 0.72, 0.2, 0.9))
