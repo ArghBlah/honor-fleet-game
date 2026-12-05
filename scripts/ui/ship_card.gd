@@ -89,6 +89,15 @@ func set_data(snapshot: Dictionary) -> void:
 	tube_grid.columns = 7
 	pd_grid.cells = data.get("pd", [])
 	pd_grid.columns = maxi(1, (data.get("pd", []) as Array).size())
+	# Build 76: an enemy ship not yet identified shows only what its class tells you.
+	var intel := str(data.get("intel", "full"))
+	if intel != "full":
+		hull_meter.value = hull_meter.max_value if intel == "class" else 0.0
+		hull_meter.value_text = "? / %d   damage unknown" % int(data.get("hull_max", 0)) if intel == "class" else "unknown"
+		magazine_meter.value = 0.0
+		magazine_meter.value_text = "unknown"
+		cm_meter.value = 0.0
+		cm_meter.value_text = "unknown"
 	# Children only redraw when asked. Without this, the meters keep showing whatever they last drew.
 	for child in get_children():
 		child.queue_redraw()
@@ -115,11 +124,22 @@ func _draw() -> void:
 	if groups_text != "":
 		_right(font, size.x - 12.0, 46.0, "GROUP " + groups_text, 130.0, SMALL_SIZE, FRIENDLY_COLOR)
 	_chips(font, data.get("chips", []), Vector2(14.0, 58.0), size.x - 26.0)
-	_section(font, 226.0, 238.0, "LAUNCHERS", "ready %d / %d" % [int(data.get("ready_launchers", 0)), int(data.get("total_launchers", 0))])
-	_section(font, 354.0, 362.0, "POINT DEFENSE", "ready %d / %d" % [int(data.get("ready_pd", 0)), int(data.get("total_pd", 0))])
-	draw_line(Vector2(12.0, 420.0), Vector2(size.x - 12.0, 420.0), DIVIDER, 1.0)
-	_lamp(font, Vector2(16.0, 442.0), "ECM", bool(data.get("ecm_ready", true)), float(data.get("ecm_remaining", 0.0)))
-	_lamp(font, Vector2(170.0, 442.0), "CM LAUNCHERS", float(data.get("cm_remaining", 0.0)) <= 0.0, float(data.get("cm_remaining", 0.0)))
+	var intel := str(data.get("intel", "full"))
+	if intel == "full":
+		_section(font, 226.0, 238.0, "LAUNCHERS", "ready %d / %d" % [int(data.get("ready_launchers", 0)), int(data.get("total_launchers", 0))])
+		_section(font, 354.0, 362.0, "POINT DEFENSE", "ready %d / %d" % [int(data.get("ready_pd", 0)), int(data.get("total_pd", 0))])
+		draw_line(Vector2(12.0, 420.0), Vector2(size.x - 12.0, 420.0), DIVIDER, 1.0)
+		_lamp(font, Vector2(16.0, 442.0), "ECM", bool(data.get("ecm_ready", true)), float(data.get("ecm_remaining", 0.0)))
+		_lamp(font, Vector2(170.0, 442.0), "CM LAUNCHERS", float(data.get("cm_remaining", 0.0)) <= 0.0, float(data.get("cm_remaining", 0.0)))
+	else:
+		# Build 76: not identified yet. Classified: the class's counts; otherwise nothing.
+		var tubes_text: String = "class: %d tubes" % int(data.get("class_tubes", 0)) if intel == "class" else "unknown"
+		var pd_text: String = "class: %d stations" % int(data.get("class_pd", 0)) if intel == "class" else "unknown"
+		_section(font, 226.0, 238.0, "LAUNCHERS", tubes_text)
+		draw_string(font, Vector2(14.0, 270.0), "Readiness unknown until identified", HORIZONTAL_ALIGNMENT_LEFT, -1.0, CHIP_SIZE, DIM_COLOR)
+		_section(font, 354.0, 362.0, "POINT DEFENSE", pd_text)
+		draw_line(Vector2(12.0, 420.0), Vector2(size.x - 12.0, 420.0), DIVIDER, 1.0)
+		draw_string(font, Vector2(16.0, 442.0), "ECM and CM launchers unknown", HORIZONTAL_ALIGNMENT_LEFT, -1.0, SMALL_SIZE, DIM_COLOR)
 	_crew(font, data.get("crew", {}), 458.0)
 
 
@@ -128,7 +148,7 @@ func _condition(font: Font, condition: String, side_color: Color) -> void:
 	var color := side_color
 	if condition == "DISABLED":
 		color = WARN_COLOR
-	elif condition in ["DESTROYED", "EXPLODED", "STRUCK COLORS"]:
+	elif condition in ["DESTROYED", "EXPLODED", "STRUCK COLORS", "CAPTURED"]:
 		color = HOSTILE_COLOR
 	var width := font.get_string_size(condition, HORIZONTAL_ALIGNMENT_LEFT, -1.0, SMALL_SIZE).x
 	var x := size.x - 12.0 - width

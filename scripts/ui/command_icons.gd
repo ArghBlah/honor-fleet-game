@@ -181,5 +181,9 @@ static func shapes_for(icon: String) -> Array:
 			brackets += _polyline([Vector2(6, 28), Vector2(6, 34), Vector2(12, 34)])
 			brackets += _polyline([Vector2(28, 34), Vector2(34, 34), Vector2(34, 28)])
 			return brackets
+		"board":
+			# Build 76: a boarding craft (chevron) closing on a hull, with a grapple line.
+			return _polyline([Vector2(4, 32), Vector2(13, 27), Vector2(4, 22)]) + [["seg", Vector2(13, 27), Vector2(22, 22)]] + _polyline([
+				Vector2(22, 8), Vector2(36, 8), Vector2(36, 22), Vector2(22, 22)], true) + [["disc", Vector2(29, 15), 2.6]]
 	# Unknown name: a plain ring, so a typo shows up without crashing.
 	return [["ring", c, 10.0]]

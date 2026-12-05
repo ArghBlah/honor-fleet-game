@@ -89,10 +89,10 @@ Working with the owner
 
 ## 1. Status
 
-- Latest build: 75. `BUILD_LABEL` in playtest.gd reads 75.
+- Latest build: 76. `BUILD_LABEL` in playtest.gd reads 76.
 - Scenario: chosen on the deployment screen, 1-12 ships per side (default Falcon + Apollo vs Chanson, 200 hexes).
-- playtest.gd is ~10,500 lines (10,545 at Build 75; 10,317 at Build 74; 9,167 at Build 64). Extracted so far:
-  combat/cm_planner and combat/ship_explosion (Build 70), ui/ship_silhouette (Build 69), combat/fire_distribution (Build 68), ui/command_icons (Build 67), combat/silent_running (Build 65),
+- playtest.gd is ~11,100 lines (11,137 at Build 76; 10,545 at Build 75; 10,317 at Build 74; 9,167 at Build 64). Extracted so far:
+  combat/boarding (Build 76, rules only), combat/cm_planner and combat/ship_explosion (Build 70), ui/ship_silhouette (Build 69), combat/fire_distribution (Build 68), ui/command_icons (Build 67), combat/silent_running (Build 65),
   combat/missile_controller, combat/defense_resolver, ship_motion, control_groups, firing_arcs,
   fleet_commander, formation_planner; damage_resolver, hit_location_grid, ship_damage_state;
   replay/cycle_event_log; sensors/contact_manager; campaign_state (scripts/); ui/* cards, strips,
@@ -469,6 +469,49 @@ Working with the owner
   blast_damage now carry "side". New in ui/ship_silhouette.gd: sidewall_band, muzzle_point.
   Not changed: the ship card still shows an enemy's hull, magazine and tubes before it is
   identified (needs ui/ship_card.gd); the after-cycle replay labels still use real names.
+  Confirmed by the owner in Godot (2026-12-05): "looks great and works well".
+- Build 76: Marine boarding craft and the fight aboard (section 6e item 6), with the owner's
+  decisions of 2026-12-05. New scripts/combat/boarding.gd (rules and numbers only); everything else
+  is in playtest.gd ("Marine boarding craft" section). Board button in the Weapons compartment
+  (uses the probe icon until ui/command_icons.gd gets a "board" icon). Press Board, right-click an
+  enemy ship (struck ones count); at the commit every craft of the selected ship launches if the
+  target is within 60 hexes. Craft fly to the target, get shot at by nearby point defence, dock,
+  and the Marines fight the crew in rounds every 5 s. Owner's choices: running fight with
+  counterattacks; a captured ship is out of the battle, kept as a prize after it, and gives intel on
+  enemy locations (in battle now, strategic layer later); point defence fires at craft.
+  Decided here (all tunable in boarding.gd): craft per ship = Marines / 40, at most 6; craft speed
+  3 hex/s on top of the target's velocity, 90 s of reaction mass; 2 decoy CMs (50% to spoil a
+  killing hit) and ECM (x0.7 to hit). Defence: each ship within 25 hexes of a craft that is not at
+  ease, not struck and not disabled rolls once a second, 1.5% per working PD box, at most 18%.
+  The fight: ratings count as 0.2 of a Marine; each round each side loses 12% of the other's
+  strength (x0.75-1.25 random); control (share of the ship held, starts at 15%) swings by up to 30
+  points a round toward the stronger side. At 50% the boarders hold the bridge (a new disabled
+  reason: the ship drifts, and the AI may strike); at 100%, or no defenders left, the ship is
+  captured; at 0%, or no Marines left, they are thrown off. Bonus x1.2 (not stacking) if the target
+  has struck, is disabled (bridge gone or no impellers), or was at ease when the craft launched.
+  After a capture, half the remaining defenders hide as holdouts; for 40 s they may rise (25% each
+  round) and fight the prize crew to the end; if they win, the ship goes back to its side (and back
+  into the battle if it was fighting when taken). A capture shows the capturing side every ship of
+  the other fleet, identified, for 60 s (the captured tactical plot). Your captures are written to
+  the campaign file as "prizes" and "intel" (for the strategic layer). At the end of a battle, the
+  side holding the field takes any struck ship its Marines are aboard or flying to. The enemy sends
+  craft (50% a cycle) at your struck or disabled ships within 60 hexes. Craft show in the replay.
+  Ship card chips: BOARDERS n%, CRAFT n. Roster condition: CAPTURED.
+  Not built: people-level combat detail, the enemy boarding healthy ships, prizes joining your
+  fleet in later battles, a "board" icon, victory points for a capture (counts as struck).
+  Build 76 fix round (2026-12-05, same build number): Godot error "Cannot infer the type of
+  fighting" fixed (explicit types). Warnings fixed: integer division in the replay export size,
+  "tr" shadowing Object.tr (now "history"), "missiles" parameter in _through_fraction (now
+  "salvo_size"). Owner's bug: struck ships vanished (enemy) or turned into a gray "destroyed" dot
+  (yours), because sensors only tracked living ships. Now struck and captured ships are hulks
+  (_is_hulk): tracked within passive range (140) without the silent-running reduction, drawn as a
+  dimmed silhouette labelled "(struck)" or "(captured)", and drifting on their last velocity
+  (_drift_hulks; before, they stopped dead). Destroyed ships still drop off. The owner attached
+  ui/command_icons.gd and ui/ship_card.gd: new "board" icon (a craft chevron with a grapple line to
+  a hull), now on the Board button. Ship card: a new "intel" field ("none" / "class" / "full").
+  Unidentified enemy: hull, missiles, countermissiles "unknown", no tube or PD grid, ECM unknown.
+  Classified: "? / <class hull>  damage unknown", class tube and PD-station counts, readiness
+  unknown. Identified, or out of the fight: everything, as before.
 ## 2. House rules in effect (not in the book)
 
 - Identification (Build 74, replaces the Build 73 rule): follows the contact manager's stages for
@@ -483,6 +526,14 @@ Working with the owner
   damage. Your roster shows an enemy's hull only once identified. Striking identifies a ship to
   both sides. Known small leak: hits needed to destroy still use the class's hull size before
   classification.
+- Boarding (Build 76, combat/boarding.gd): one craft per 40 Marines (max 6), 40 Marines each,
+  60-hex launch range, 3 hex/s, 90 s endurance, 2 decoys (50%), ECM x0.7. Point defence within 25
+  hexes: 1.5%/s per working PD box, max 18%/s, none from ships at ease, struck or disabled. Fight
+  rounds every 5 s: losses 12% of the other side's strength; ratings 0.2 of a Marine; control
+  starts 15%, swings up to 30 a round; 50% = bridge held (disabled); 100% = captured; 0% =
+  repelled. Bonus x1.2 if struck, disabled or caught at ease (no stacking). Holdouts: half the
+  remaining defenders, 40 s, 25% a round. Captured plot: the other fleet located and identified for
+  60 s. Enemy boards your struck or disabled ships (50% a cycle).
 - Active ping (Build 56): light 10 hexes/s, reach 180 hexes (LightSpeed). An enemy ship the pulse
   touches is tracked once its echo is home (out-and-back time) and held 20 s (PING_HOLD_S). The side
   that hears a ping holds the emitter for 20 s and its ships go to action stations. One ping per ship
@@ -1331,6 +1382,10 @@ Tactical (builds on code that exists now):
    - Boarders get a slight bonus when the target has struck, is disabled (bridge gone or no
      impellers, as now), or is caught by surprise (at ease, as in the surprise-attack rule).
    - Still open: what happens once aboard (people-level combat), and the craft's CM/ECM sizes.
+   Owner's decisions (2026-12-05, before Build 76): running fight with counterattacks (the crew can
+   retake its ship); a taken ship is out of the battle, kept after it, and gives intel on enemy
+   locations in the battle and later in the strategic layer; point defence fires at craft.
+   BUILT in Build 76 (combat/boarding.gd); values in section 2 and the Build 76 status entry.
 
 Strategic layer (not started; needs the campaign layer):
 7. Undirected research. The player sets what share of the budget goes to each research area
@@ -1363,7 +1418,7 @@ Battle map (requested 2026-12-05, "soon"):
    a time between bigger builds:
    - Impeller ring marks on each hammerhead (two short bars across each end).
    - A faint wedge glow above and below the hull while the drive is on (brighter with thrust, gone
-     when coasting or silent).
+	 when coasting or silent).
    - Unidentified enemy contacts drawn as a plain diamond, so their size doesn't give their class
 	 away; the silhouette appears once the contact is identified.
    - Ship explosions (Build 70) are the first of these; their look can be tuned too.
@@ -1413,6 +1468,36 @@ Headless tests (owner has stopped running these, Build 69; kept for reference)
 
 - `godot --headless --path . -s res://scripts/tests/headless_tests.gd` → "N passed, 0 failed".
   If it fails to compile, the bug may be in the test file.
+
+Boarding craft (Build 76)
+
+- Files: NEW scripts/combat/boarding.gd (install first: playtest.gd preloads it), then
+  scripts/playtest.gd, and these notes. Nothing else changes.
+- Deployment log: a gray "Boarding craft (one per 40 Marines): ..." line lists each of your ships.
+  If every ship shows 0 craft, the ship data has no Marines under crew; tell me the numbers.
+- Board button (Weapons, probe icon) reads "Board N". Press, right-click an enemy ship: green line
+  says the craft will launch at the commit. Too far (over 60 hexes): it says so at the commit.
+- Craft: green chevrons with their Marine count, a faint dashed line to the target. Near the target
+  its point defence shoots: gray "decoy spoils" lines, orange "destroys boarding craft" lines.
+- Docking: green "Marines ... dock with ... and fight their way aboard". A green ring around the
+  target fills with your share of the ship; gray progress lines every 5 s.
+- At 50%: the target is disabled ("boarders hold the bridge"), drifts, and may strike.
+- Capture: bold green "Your Marines take ...!", a "CAPTURED" flash, "PRIZE" under the ship, then a
+  cyan line: the captured plot shows every enemy ship, identified, for 60 s (they appear on the map
+  even out of sensor range).
+- Holdouts: within 40 s you may see "Holdouts ... rise" (beaten, or the ship is lost again).
+- Thrown off: orange "The boarders aboard ... are thrown back".
+- Best first test: board a struck enemy ship (no point defence, bonus). Then a disabled one. Then a
+  healthy one at close range, and expect to lose craft.
+- Enemy: disable or strike one of your ships near an enemy ship with Marines; orange "launches N
+  boarding craft" lines, an orange ring on your ship, and your crew fighting back.
+- After the battle: green "taken into your service as a prize" and a cyan intelligence line. The
+  campaign file gains "prizes" and "intel" lists.
+- Replay: craft show as chevrons.
+- Fix round: Godot opens with no errors and no warnings from lines 493, 6281, 8754. A ship that
+  strikes stays on the map, dimmed, "(struck)", drifting; it can be picked with Board. The Board
+  button has its own icon. Select an enemy as soon as it appears: the card says "unknown"; at
+  "classified" it shows class counts only; at "identified" everything.
 
 Identification for both sides, name leaks, map effects (Build 75)
 
