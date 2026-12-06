@@ -112,7 +112,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "82"
+const BUILD_LABEL := "84"
 # Build 81: each ship's own sensor picture, and blind fire (HOUSE; owner 2026-12-06).
 const SIGHT_KEEP_S := 60.0        # seconds of sighting history kept (light crosses 600 hexes in that time)
 const SIGHT_JOIN_S := 0.5         # gaps shorter than this between sightings count as one unbroken track
@@ -1323,7 +1323,7 @@ func _build_ui() -> void:
 
 	drydock_btn = Button.new()
 	drydock_btn.text = "Drydock"
-	drydock_btn.tooltip_text = "Repair systems destroyed in earlier battles, then restart this battle. Only before the first cycle."
+	drydock_btn.tooltip_text = "Repair systems destroyed in earlier battles, then restart this battle. Only before the first cycle. (Build 83: repairs are free between battles, so there is normally nothing to do here.)"
 	drydock_btn.pressed.connect(_on_drydock_pressed)
 	campaign_row.add_child(drydock_btn)
 	wardroom_btn = Button.new()
@@ -2068,7 +2068,20 @@ func _allies_of(s: Dictionary) -> Array:
 
 
 func _enemies_of(s: Dictionary) -> Array:
-	return friendlies if _is_hostile(s) else hostiles
+	# Build 84: a ship with your own boarders aboard is off every target list.
+	var side := "hostile" if _is_hostile(s) else "friendly"
+	var all: Array = friendlies if _is_hostile(s) else hostiles
+	return all.filter(func(e) -> bool: return not _boarders_aboard(e, side))
+
+
+# Build 84 (owner 2026-12-06): true when this side's Marines are aboard the ship (fighting for her,
+# or holding her as a prize). Nobody fires on a ship their own Marines are aboard.
+func _boarders_aboard(t: Dictionary, side: String) -> bool:
+	if t.is_empty():
+		return false
+	if t.has("boarding") and str((t["boarding"] as Dictionary).get("side", "")) == side:
+		return true
+	return bool(t.get("captured", false)) and str(t.get("captured_by", "")) == side
 
 
 func _living(list: Array) -> Array:
@@ -2119,14 +2132,14 @@ func _nearest_enemy(s: Dictionary, only_known: bool = false) -> Dictionary:
 func _target_of(s: Dictionary) -> Dictionary:
 	if _is_hostile(s):
 		var picked := _ship(str(s.get("ai_target_id", "")))
-		if not picked.is_empty() and bool(picked["alive"]):
+		if not picked.is_empty() and bool(picked["alive"]) and not _boarders_aboard(picked, "hostile"):
 			return picked
 		return _nearest_enemy(s)
 	var own := _ship(str(s.get("order_target_id", "")))
-	if not own.is_empty() and bool(own["alive"]) and _ship_holds(s, own):
+	if not own.is_empty() and bool(own["alive"]) and _ship_holds(s, own) and not _boarders_aboard(own, "friendly"):
 		return own
 	var fleet_target := _ship(player_target_id)
-	if not fleet_target.is_empty() and bool(fleet_target["alive"]) and _ship_holds(s, fleet_target):
+	if not fleet_target.is_empty() and bool(fleet_target["alive"]) and _ship_holds(s, fleet_target) and not _boarders_aboard(fleet_target, "friendly"):
 		return fleet_target
 	return _nearest_held(s)
 
@@ -2139,7 +2152,7 @@ func _order_target(q: Dictionary) -> Dictionary:
 			q["_blind_target"] = _blind_point(Vector2(q["blind_point"]))
 		return q["_blind_target"]
 	var chosen := _ship(str(q.get("target_id", "")))
-	if not chosen.is_empty() and bool(chosen["alive"]):
+	if not chosen.is_empty() and bool(chosen["alive"]) and not _boarders_aboard(chosen, "friendly"):
 		return chosen
 	var shooter := _ship(str(q.get("shooter", "")))
 	return {} if shooter.is_empty() else _target_of(shooter)
@@ -2147,6 +2160,9 @@ func _order_target(q: Dictionary) -> Dictionary:
 
 func _set_player_target(e: Dictionary) -> void:
 	if e.is_empty() or not _is_hostile(e) or str(e["id"]) == player_target_id:
+		return
+	if _boarders_aboard(e, "friendly"):
+		_log("[color=#80ff99]Your Marines are aboard %s. She cannot be made a fleet target.[/color]" % _shown_name(e))
 		return
 	player_target_id = str(e["id"])
 	_log("Fleet target: %s." % _shown_name(e))
@@ -4771,6 +4787,14 @@ func _draw_light_signals(mid_world: Vector2, mid_screen: Vector2, px: float, fon
 		if game_time > float(sig["t1"]):
 			continue
 		live.append(sig)
+		if bool(sig.get("craft_hostile", false)):
+			var seen_craft := false
+			for fr in friendlies:
+				if bool(fr["alive"]) and Vector2(fr["pos"]).distance_to(Vector2(sig["origin"])) <= SENSOR_RANGE:
+					seen_craft = true
+					break
+			if not seen_craft:
+				continue
 		# A message to an enemy ship you can't see doesn't give away where that ship is.
 		var dest_ship := _ship(str(sig["ship"]) if not sig.has("src") else str(sig["src"]))
 		if not dest_ship.is_empty() and _is_hostile(dest_ship) and not contact_manager.is_currently_detected("friendly", str(dest_ship["id"])):
@@ -4980,7 +5004,7 @@ func _step_minefields(dt: float) -> void:
 			# The field's sensors share what they see with their side.
 			if d <= MINE_SENSOR_RANGE:
 				holds[str(e["id"])] = maxf(float(holds.get(str(e["id"]), -1.0)), game_time + 1.0)
-				if d < nearest_d:
+				if d < nearest_d and not _boarders_aboard(e, side):
 					nearest_d = d
 					nearest = e
 			# Found when one of the other side's ships comes close enough.
@@ -5329,7 +5353,7 @@ func _aim_fire(screen_pos: Vector2) -> void:
 # Build 81: only ships the firing ship holds a track on; with none, a blind point where you clicked.
 func _manual_fire_target(s: Dictionary) -> Dictionary:
 	var picked := _ship(str(s.get("fire_target_id", "")))
-	if not picked.is_empty() and bool(picked["alive"]) and _ship_holds(s, picked):
+	if not picked.is_empty() and bool(picked["alive"]) and _ship_holds(s, picked) and not _boarders_aboard(picked, "friendly"):
 		return picked
 	var own := _target_of(s)
 	if not own.is_empty():
@@ -5821,6 +5845,8 @@ func _draw_probe(pr: Dictionary, mid_world: Vector2, mid_screen: Vector2, px: fl
 	var tag := str(pr["id"])
 	if friendly and bool(pr.get("pulse_queued", false)):
 		tag += "  PULSE SET"
+	elif is_sat and bool(pr.get("inherited", false)):
+		tag += "  left from an earlier battle"
 	elif is_sat and game_time < float(pr.get("next_pulse_t", -1.0)):
 		tag += " (recharging %d s)" % int(ceil(float(pr["next_pulse_t"]) - game_time))
 	elif bool(pr["pulse_used"]):
@@ -7264,6 +7290,15 @@ func _campaign_load_ships() -> void:
 		s["traits"] = Array(record.get("traits", [])).duplicate()
 		s["hits_taken"] = 0
 		s["surprised"] = false
+		if CampaignStateType.FREE_REPAIRS and not Dictionary(record.get("drydock", {})).is_empty():
+			# A save from before Build 83 still lists broken systems: the dockyard fixes them now.
+			_log("[color=#80ff99]%s: the dockyard repairs %s from the last battle. The ship starts whole.[/color]" % [s["name"], _drydock_summary(record["drydock"])])
+			record["drydock"] = {}
+			if Array(record.get("traits", [])).has("jinxed"):
+				var kept_traits: Array = Array(record["traits"]).duplicate()
+				kept_traits.erase("jinxed")
+				record["traits"] = kept_traits
+				s["traits"] = kept_traits.duplicate()
 		_apply_drydock_list(s, record.get("drydock", {}))
 		if not new_posts.is_empty() and new_posts.size() < GRADE_ROLES.size():
 			_log("%s: new officers report aboard for %s." % [s["name"], ", ".join(new_posts)])
@@ -7424,13 +7459,17 @@ func _campaign_after_battle() -> void:
 		record["battles"] = int(record.get("battles", 0)) + 1
 		record["transfers_used"] = 0
 		var destroyed := _destroyed_list(s)
-		record["drydock"] = destroyed
+		# Build 83: repairs are free between battles for now (CampaignState.FREE_REPAIRS).
+		record["drydock"] = {} if CampaignStateType.FREE_REPAIRS else destroyed
 		for trait_line in _update_ship_traits(s, record):
 			_log(trait_line)
 		_log("%s after action: %s. Ship XP %d." % [s["name"], "; ".join(lines), int(record["xp"])])
 		var dd := _drydock_summary(destroyed)
 		if dd != "nothing":
-			_log("[color=orange]%s needs a drydock for: %s. Everything else has been repaired.[/color]" % [s["name"], dd])
+			if CampaignStateType.FREE_REPAIRS:
+				_log("[color=#80ff99]%s lost %s this battle. Repairs are free between battles: the ship will start the next one whole.[/color]" % [s["name"], dd])
+			else:
+				_log("[color=orange]%s needs a drydock for: %s. Everything else has been repaired.[/color]" % [s["name"], dd])
 	# Build 76: ships your Marines took join your prizes, and their tactical plots are filed as
 	# intelligence for the strategic layer (not built yet). Both are kept in the campaign file.
 	var prize_list: Array = campaign.data.get("prizes", [])
@@ -7633,7 +7672,7 @@ const SHIP_TRAITS := {
 	"handy_engineers": {"name": "Handy engineers", "good": true, "effect": "+1 to damage control rolls", "how": "%d repairs over its career"},
 	"sloppy": {"name": "Sloppy", "good": false, "effect": "+3 to the crew mistake chance", "how": "%d or more crew mistakes in one battle; cleared by a battle with none"},
 	"shaken": {"name": "Shaken", "good": false, "effect": "stamina drains 25% faster on alert", "how": "caught at ease by a surprise attack; cleared by a win without being surprised"},
-	"jinxed": {"name": "Jinxed", "good": false, "effect": "-1 to damage control rolls", "how": "ended a battle with systems needing a drydock; cleared by a battle with none"},
+	"jinxed": {"name": "Jinxed", "good": false, "effect": "-1 to damage control rolls", "how": "ended a battle with systems needing a drydock (not earned while repairs are free); cleared by a battle with none"},
 }
 const TRAIT_DEADEYE_HITS := 40
 const TRAIT_HAWKEYE_KILLS := 60
@@ -8233,6 +8272,17 @@ func _step_missiles(dt: float) -> void:
 					_blind_lost(m)
 				elif at_point and bool(m.get("powered", true)) and not m.has("blind_loiter_until"):
 					_blind_loiter(m)
+			if bool(m.get("lost", false)):
+				if _drift_lost_salvo(m, dt):
+					keep.append(m)
+				continue
+		# Build 84: the turn-away order from a boarding craft has reached this salvo: it leaves the ship
+		# whose Marines are aboard and finds another target (_retarget_salvo skips that ship), or drifts.
+		if m.has("turn_away_t") and game_time >= float(m["turn_away_t"]) and not bool(m.get("lost", false)) \
+				and _boarders_aboard(target, "hostile" if _is_hostile_salvo(m) else "friendly"):
+			m.erase("turn_away_t")
+			_record_event("salvo_turned_away", {"salvo_id": int(m["id"]), "ship_id": str(target.get("id", ""))})
+			target = _retarget_salvo(m)
 			if bool(m.get("lost", false)):
 				if _drift_lost_salvo(m, dt):
 					keep.append(m)
@@ -8851,6 +8901,12 @@ func _ai_steer_formations() -> void:
 		anchor["plan_facing"] = (_ai_believed_pos(target) - Vector2(anchor["pos"])).angle()
 		anchor["plan_thrust"] = 1.0 if range_now > AI_HOLD_RANGE else AI_HOLD_THRUST
 		anchor["coast"] = false
+		# Build 83: in firing range the lead ship's best broadside heading is the whole formation's.
+		var setup: Dictionary = enemy_fire_ops._ai_broadside_setup(lead, target, range_now)
+		if bool(setup["active"]):
+			anchor["plan_facing"] = float(setup["heading"])
+			anchor["coast"] = true
+			enemy_fire_ops._note_broadside(lead, target, setup)
 
 
 # ---------- fleet fire distribution (Build 68, section 6e item 2) ----------
@@ -8938,7 +8994,7 @@ func _spread_player_fire(volley: Array, chosen: Dictionary) -> Dictionary:
 		return {}
 	var known: Array = []
 	for e in hostiles:
-		if bool(e["alive"]) and contact_manager.is_currently_detected("friendly", str(e["id"])):
+		if bool(e["alive"]) and contact_manager.is_currently_detected("friendly", str(e["id"])) and not _boarders_aboard(e, "friendly"):
 			known.append(e)
 	var plan := _spread_fire(volley, known, chosen, share)
 	if FireDistributionType.targets_engaged(plan) > 1:
@@ -9127,6 +9183,11 @@ func _tubes_bearing(shooter: Dictionary, target: Dictionary, facing: float) -> D
 
 
 func _launch(shooter: Dictionary, target: Dictionary, n_req: int, probe: bool = false, reserved_ids: Array = [], ballistic: bool = false, activation_delay: float = 0.0, off_bore: bool = false) -> void:
+	# Build 84: no salvo is fired at a ship the shooter's own Marines are aboard.
+	if not probe and not _is_blind_point(target) and _boarders_aboard(target, _side_of(shooter)):
+		if not _is_hostile(shooter):
+			_log("[color=#80ff99]%s holds fire: our Marines are aboard %s.[/color]" % [_shown_name(shooter), _shown_name(target)])
+		return
 	# Build 81: missiles only home on a ship the firing ship holds a track on itself. Without one the
 	# enemy holds its fire; your queued salvo flies blind to the last reported position.
 	if not probe and not _is_blind_point(target) and not _ship_holds(shooter, target):
@@ -9443,6 +9504,8 @@ func _try_fire_beams(shooter: Dictionary, target: Dictionary) -> void:
 
 
 func _fire_beams(shooter: Dictionary, target: Dictionary) -> void:
+	if _boarders_aboard(target, _side_of(shooter)):
+		return   # Build 84: our Marines are aboard
 	# Beams hit automatically inside their range. No active defenses apply (C4.11).
 	var r := int(round(shooter["pos"].distance_to(target["pos"])))
 	var side := DamageResolverType.incoming_side(target, Vector2(shooter["pos"]))

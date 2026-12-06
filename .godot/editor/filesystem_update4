@@ -1,4 +1,5 @@
-res://scenes/playtest.tscn
-res://data/rmn/daedalus_pilot.json
-res://scripts/playtest.gd
 res://PROJECT_NOTES.md
+res://scripts/campaign_state.gd
+res://scripts/playtest.gd
+res://scripts/combat/enemy_fire_ops.gd
+res://scripts/combat/boarding_ops.gd

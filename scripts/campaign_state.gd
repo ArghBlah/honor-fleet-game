@@ -18,6 +18,10 @@ const XP_REPEAT_FUMBLE := -15  # extra for each mistake after the first in one b
 const XP_DEMOTED_TO := 50      # XP after dropping a grade
 const REQ_VICTORY := 10        # requisition points for a win
 const REQ_CAPTURE := 5         # extra when the enemy strikes rather than being destroyed
+# HOUSE (owner 2026-12-06, Build 83): until the campaign layer exists, every ship is fully repaired
+# between battles, destroyed systems included. The drydock list stays in the save for later; set this
+# to false to bring the old rule back (destroyed systems wait for the Drydock button).
+const FREE_REPAIRS := true
 
 const FIRST_NAMES := ["Alys", "Bryce", "Cyrus", "Delia", "Emrys", "Fenna", "Garrick", "Hollis", "Ines", "Jonah",
 	"Kestrel", "Linnea", "Marek", "Nadia", "Orrin", "Petra", "Quill", "Rosalind", "Soren", "Tamsin",

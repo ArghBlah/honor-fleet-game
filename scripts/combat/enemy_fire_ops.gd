@@ -42,7 +42,7 @@ func _ai_spread_fire() -> void:
 		picks[pick] = int(picks.get(pick, 0)) + 1
 	var known: Array = []
 	for f in g.friendlies:
-		if bool(f["alive"]) and g.contact_manager.is_currently_detected("hostile", str(f["id"])):
+		if bool(f["alive"]) and g.contact_manager.is_currently_detected("hostile", str(f["id"])) and not g._boarders_aboard(f, "hostile"):
 			known.append(f)
 	if volley.size() < 2 or known.size() < 2:
 		return
@@ -67,6 +67,74 @@ func _ai_spread_fire() -> void:
 		g._log("[color=#ff9070]Enemy commander spreads fire: %s.[/color]" % note)
 	g.ai_spread_note = note
 
+# Build 83 (owner playtest 2026-12-06): an enemy that closes bow-on has only one to three tubes
+# bearing and fired anyway. Now the captain turns broadside first, and fires when the tubes bear.
+const BROADSIDE_SETUP_MARGIN := 45.0   # hexes beyond AI_FIRE_RANGE where the captain starts turning
+const BROADSIDE_STEP_DEG := 5          # coarse search for the best heading (cheap, once per cycle)
+const BROADSIDE_READY_SHARE := 0.6     # fire when at least this share of the best tube count bears
+const BROADSIDE_MAX_WAIT_CYCLES := 3   # a ship that cannot get there (damaged helm) fires anyway
+const BROADSIDE_WAIT_S := 2.0          # a salvo held for the turn is tried again this much later
+const LONG_SHOT_MIN_THROUGH := 0.25    # a long ballistic shot needs this share expected to get through
+
+# The heading (5 degree steps, nearest the current facing on ties) that brings the most surviving
+# tubes to bear on a point. Tubes are counted per mount, so this costs a handful of checks a step.
+func _ai_best_heading(ship: Dictionary, at: Vector2) -> Dictionary:
+	var per_mount := {}
+	var total := 0
+	for launcher in g._effective_launcher_boxes(ship):
+		var mount: String = g._mount_for_tube(ship, str(launcher["id"]))
+		per_mount[mount] = int(per_mount.get(mount, 0)) + 1
+		total += 1
+	var dummy := {"pos": at}
+	var current := float(ship["facing"])
+	var best_count := -1
+	var best_turn := INF
+	var best := current
+	for step in range(0, 360, BROADSIDE_STEP_DEG):
+		var heading := deg_to_rad(float(step))
+		var count := 0
+		for mount in per_mount.keys():
+			if g._mount_bears_at(ship, str(mount), dummy, heading):
+				count += int(per_mount[mount])
+		var turn_amount := absf(wrapf(heading - current, -PI, PI))
+		if count > best_count or (count == best_count and turn_amount < best_turn):
+			best_count = count
+			best_turn = turn_amount
+			best = heading
+	return {"heading": best, "count": best_count, "total": total}
+
+
+# Should this ship (or a formation's lead) swing broadside now? Returns {"active", "heading", "count",
+# "total", "now"}: "now" is how many tubes bear on the present course (bow-on, toward the target).
+# It turns inside firing range plus a margin, but only when that gains tubes, and only while it is
+# closing fast enough to keep coming on the drift (otherwise it keeps the drive on and closes).
+func _ai_broadside_setup(ship: Dictionary, target: Dictionary, range_now: float) -> Dictionary:
+	var none := {"active": false, "heading": float(ship["facing"]), "count": 0, "total": 0, "now": 0}
+	if range_now > g.AI_FIRE_RANGE + BROADSIDE_SETUP_MARGIN or int(ship["magazine"]) <= 0:
+		return none
+	var believed: Vector2 = g._ai_believed_pos(target)
+	var bow_heading := (believed - Vector2(ship["pos"])).angle()
+	var best := _ai_best_heading(ship, believed)
+	var now := int(g._tubes_bearing(ship, {"pos": believed}, bow_heading)["count"])
+	if int(best["count"]) <= now:
+		return none
+	if range_now > g.AI_FIRE_RANGE:
+		var to_target: Vector2 = (believed - Vector2(ship["pos"])).normalized()
+		var closing: float = (Vector2(ship["vel"]) - Vector2(target["vel"])).dot(to_target)
+		if closing < g.AI_LONG_MIN_CLOSING:
+			return none
+	return {"active": true, "heading": float(best["heading"]), "count": int(best["count"]), "total": int(best["total"]), "now": now}
+
+
+# One log line when a ship starts turning broadside, and a count of cycles it has waited for the turn.
+func _note_broadside(ai: Dictionary, target: Dictionary, setup: Dictionary) -> void:
+	var key := "%s:%d" % [str(target["id"]), int(setup["count"])]
+	if str(ai.get("ai_bs_logged", "")) != key:
+		ai["ai_bs_logged"] = key
+		g._log("[color=#ff9070]%s turns broadside to bring %d of %d tubes to bear on %s (%d bear bow-on).[/color]" % [
+			g._shown_name(ai), int(setup["count"]), int(setup["total"]), g._shown_name(target), int(setup["now"])])
+
+
 func _ai_plan(ai: Dictionary) -> void:
 	var plan: Array = []
 	ai["ai_fire_plan"] = plan
@@ -85,10 +153,28 @@ func _ai_plan(ai: Dictionary) -> void:
 		ai["plan_facing"] = (Vector2(ai["pos"]) - believed).angle()
 		ai["plan_thrust"] = 1.0
 		return
+	ai["ai_bs_count"] = 0
 	if str(ai.get("ai_escort_of", "")) == "" and g._formation_of(ai).is_empty():
 		# Escorts are steered every tick by _ai_steer; everyone else closes, then eases off inside hold range.
 		ai["plan_facing"] = (believed - Vector2(ai["pos"])).angle()
 		ai["plan_thrust"] = 1.0 if range_to_target > g.AI_HOLD_RANGE else g.AI_HOLD_THRUST
+		# Build 83: close enough to shoot, the captain turns broadside and coasts (as the player's Broadside does).
+		var setup := _ai_broadside_setup(ai, target, range_to_target)
+		if bool(setup["active"]):
+			ai["plan_facing"] = float(setup["heading"])
+			ai["coast"] = true
+			ai["ai_bs_count"] = int(setup["count"])
+			_note_broadside(ai, target, setup)
+	elif not g._formation_of(ai).is_empty():
+		# A formation member follows its anchor's heading; it knows how many tubes the turn should give it.
+		var member_setup := _ai_broadside_setup(ai, target, range_to_target)
+		if bool(member_setup["active"]):
+			ai["ai_bs_count"] = int(member_setup["count"])
+	# Cycles in a row this ship has still had too few tubes bearing for its broadside (a cripple stops waiting).
+	if int(ai["ai_bs_count"]) > 0 and float(g._tubes_bearing(ai, target, float(ai["facing"]))["count"]) < float(ai["ai_bs_count"]) * BROADSIDE_READY_SHARE:
+		ai["ai_bs_waited"] = int(ai.get("ai_bs_waited", 0)) + 1
+	else:
+		ai["ai_bs_waited"] = 0
 	if bool(g._bridge_state(ai)["gone"]):
 		return
 	var range_now = int(round(ai["pos"].distance_to(target["pos"])))
@@ -141,6 +227,12 @@ func _ai_fire_decision(ai: Dictionary, target: Dictionary, range_now: float) -> 
 	var full = float(maxi(1, int(ai.get("magazine_max", ai["magazine"]))))
 	if float(ai["magazine"]) / full < g.AI_LONG_SHOT_MAG:
 		return {"fire": false, "ballistic": false, "delay": 0.0, "why": "saving missiles for a closer shot"}
+	# Build 83: a salvo launched this far out is poor quality (MQL worsens with range). If the target's
+	# ECM, decoys and point defense would stop nearly all of it, the captain keeps the missiles.
+	var salvo := mini(10, g._effective_launcher_boxes(ai).size())
+	var through := float(g._estimate(ai, target, maxi(1, salvo))["hits"]) / float(maxi(1, salvo))
+	if through < LONG_SHOT_MIN_THROUGH:
+		return {"fire": false, "ballistic": false, "delay": 0.0, "why": "a long shot would mostly be stopped (about %d%% expected to get through)" % int(round(through * 100.0))}
 	return {"fire": true, "ballistic": true, "delay": maxf(g.AI_COMMON_ACTIVATION_DELAY, drift), "why": ""}
 
 func _run_ai_fire_plan(ai: Dictionary) -> void:
@@ -163,8 +255,20 @@ func _run_ai_fire_plan(ai: Dictionary) -> void:
 		var activation_delay = float(mode["activation_delay"])
 		if bool(mode["switched"]):
 			g._log("%s re-checks its salvo at range %d: too close for ballistic, launching powered." % [g._shown_name(ai), range_now])
+		# Build 83: a ship still swinging broadside holds the salvo until enough tubes bear, then fires.
+		var bearing := int(g._tubes_bearing(ai, target, float(ai["facing"]))["count"])
+		var wanted := int(ai.get("ai_bs_count", 0))
+		if wanted > 0 and float(bearing) < float(wanted) * BROADSIDE_READY_SHARE and float(range_now) > g.AI_BALLISTIC_MIN_RANGE:
+			var turning := absf(wrapf(float(ai["plan_facing"]) - float(ai["facing"]), -PI, PI)) > deg_to_rad(3.0)
+			if turning and int(ai.get("ai_bs_waited", 0)) <= BROADSIDE_MAX_WAIT_CYCLES:
+				var later: float = g.cycle_t + BROADSIDE_WAIT_S
+				if later < g.CYCLE_SECONDS - g.QUEUE_EPSILON:
+					order["t"] = later
+					order["fired"] = false
+					order["activation_delay"] = maxf(0.5, float(order.get("activation_delay", 0.0)) - BROADSIDE_WAIT_S)
+				continue
 		# An escort or a turning ship may have nothing bearing; it skips the salvo quietly.
-		if int(g._tubes_bearing(ai, target, float(ai["facing"]))["count"]) == 0:
+		if bearing == 0:
 			continue
 		# The enemy crew can fumble too: a late salvo goes back on the plan, a botched one is lost.
 		if not bool(order.get("fumble_checked", false)):

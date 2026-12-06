@@ -6,6 +6,7 @@ extends RefCounted
 
 const BoardingType = preload("res://scripts/combat/boarding.gd")
 const DefenseResolverType = preload("res://scripts/combat/defense_resolver.gd")
+const LightSpeedType = preload("res://scripts/combat/light_speed.gd")
 
 var g
 
@@ -218,6 +219,41 @@ func _craft_shot_down(c: Dictionary) -> bool:
 		return true
 	return false
 
+# Build 84 (owner 2026-12-06): the moment boarders are aboard, the craft signals every salvo of its
+# side still homing on the ship to turn away. The order travels at light speed from the craft to
+# each salvo, so a salvo that is too close can still hit the ship before it hears. Reuses the
+# strike-notice pattern: a light signal per salvo, and the salvo acts when its signal arrives.
+func _send_turn_away(c: Dictionary, t: Dictionary) -> void:
+	var side = str(c["side"])
+	var mine = side == "friendly"
+	var origin = Vector2(c["pos"])
+	var sent = 0
+	var soonest = INF
+	for m in g.missiles:
+		if m["dead"] or bool(m.get("lost", false)) or bool(m.get("probe", false)) or m.has("turn_away_t"):
+			continue
+		if ("hostile" if g._is_hostile_salvo(m) else "friendly") != side:
+			continue
+		if str((m["target"] as Dictionary).get("id", "")) != str(t["id"]):
+			continue
+		var lag = LightSpeedType.lag_seconds(origin.distance_to(Vector2(m["pos"])))
+		m["turn_away_t"] = g.game_time + lag
+		g._add_light_signal(origin, "", "", lag, Color(0.45, 1.0, 0.6), "TURN AWAY")
+		var sig: Dictionary = g.light_signals[g.light_signals.size() - 1]
+		sig["salvo"] = str(int(m["id"]))
+		if not mine:
+			sig["craft_hostile"] = true
+		soonest = minf(soonest, lag)
+		sent += 1
+	if sent == 0:
+		return
+	g.flash.append({"pos": origin, "text": "TURN AWAY", "age": 0.0})
+	g._record_event("turn_away_order", {"craft_id": str(c["id"]), "ship_id": str(t["id"]), "salvos": sent})
+	if mine:
+		g._log("[color=#80ff99]Marines aboard %s: craft %s orders %d salvo%s to turn away. The order reaches the nearest in %.1f s; any salvo too close to hear it in time still hits.[/color]" % [g._shown_name(t), c["id"], sent, "" if sent == 1 else "s", soonest])
+	else:
+		g._log("[color=orange]Enemy boarders are aboard %s; their craft signals the enemy salvos aimed at her to turn away.[/color]" % t["name"])
+
 func _craft_dock(c: Dictionary, t: Dictionary) -> void:
 	var side = str(c["side"])
 	var mine = side == "friendly"
@@ -246,6 +282,7 @@ func _craft_dock(c: Dictionary, t: Dictionary) -> void:
 		f["surprised"] = true
 	if bool(t["alive"]):
 		g._set_alert(t, "action", " (boarders aboard)")
+	_send_turn_away(c, t)
 	if mine:
 		g._log("[color=#80ff99]%d Marines from craft %s dock with %s and fight their way aboard (%d Marines aboard, about %d defenders).[/color]" % [marines, c["id"], g._shown_name(t), roundi(float(f["marines"])), roundi(float(t["defenders_left"]))])
 	else:

@@ -116,6 +116,43 @@ Working with the owner
 
 ### Build history since the notes were consolidated
 
+- Build 84 (item 2 of the owner's 2026-12-06 list: the Marines rule; not yet run in Godot):
+  A ship with your Marines aboard (a boarding fight under way, or taken as a prize) is off every
+  target list for your side, and the same holds for the enemy: _enemies_of() filters her out (so
+  nearest-enemy, held contacts, blind-salvo seekers and retargeting skip her), _target_of / fleet
+  target / manual fire targets skip her, both spread-fire lists leave her out, minefields skip her,
+  and _launch() and _fire_beams() refuse as a last check ("X holds fire: our Marines are aboard Y").
+  Helper: _boarders_aboard(ship, side). If the boarders are repelled the protection ends.
+  Turn-away order: when a craft docks (boarding_ops._send_turn_away) it signals every salvo of its
+  side still homing on that ship. The signal leaves the craft's position at light speed (10 hexes/s,
+  faster than missiles at 6) to each salvo, drawn as a green "TURN AWAY" pulse, with a flash at the
+  craft. A salvo that hears it retargets (the usual retarget MQL penalty) or drifts if nothing is in
+  reach; one too close to hear it in time still hits, risk to your own Marines included. Enemy
+  craft do the same for enemy salvos; their pulses draw only within sensor range of your ships.
+  Check in Godot: dock a craft while salvos are inbound; pulses fan out; salvos turn onto other
+  ships; no new salvo or beam fires at the boarded ship; Marines repelled, she is a target again.
+
+- Build 83 (item 1 of the owner's 2026-12-06 list: fixes; not yet run in Godot):
+  Free repairs (owner answer 4): CampaignState.FREE_REPAIRS = true. A battle no longer saves destroyed
+  systems to the drydock list, so no ship starts damaged or Jinxed. A save from before Build 83 that
+  still lists broken systems is repaired at the next deployment (log line; Jinxed removed). The
+  Drydock button stays, and the old rule comes back by setting the constant to false. To revisit
+  when the campaign mode exists.
+  Carried-over satellites: one left from an earlier battle now reads "left from an earlier battle"
+  beside its id (it was only "S1"). Red = enemy-owned, as before.
+  Enemy turns broadside (combat/enemy_fire_ops.gd): inside AI_FIRE_RANGE + 45 hexes a ship checks
+  every 5 degrees for the heading that brings the most tubes to bear; if that beats bow-on it turns
+  to it and coasts (a formation's anchor takes the lead ship's heading). Beyond firing range it only
+  does so while closing at 1 hex/s or more. A salvo planned for the cycle waits (retried every 2 s)
+  until 60% of those tubes bear, then fires; a ship that cannot get there (3 cycles) fires with what
+  bears. Log: "X turns broadside to bring N of M tubes to bear on Y".
+  Hopeless long shots: a long ballistic shot (beyond 90 hexes) is held unless at least 25% of a
+  10-missile salvo is expected to get past the target's ECM, decoys and point defense at launch
+  range (the Build 81 replay: 9 of 10 stopped at 110-130 hexes, MQL 14-16). Hold reason says why.
+  New constants at the top of enemy_fire_ops.gd (BROADSIDE_*, LONG_SHOT_MIN_THROUGH).
+  Check in Godot: enemy log line "turns broadside"; salvos start about one cycle later than before,
+  from a side-on ship; no long salvos at a Falcon behind full ECM; Crusader starts whole; "S1" label.
+
 - Build 82 (bug fixes from the owner's Build 81 playtest, 2026-12-06; no new features):
   Daedalus showed "simple damage": the hand-made CSV wasn't being found or read. Pilot JSON can now
   carry its hit table inline (hit_location.rows: [{"roll": "2-3", "cells": [...]}, ...], cells
