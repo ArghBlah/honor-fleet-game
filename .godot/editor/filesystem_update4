@@ -50,3 +50,4 @@ res://scripts/combat/enemy_fire_ops.gd
 res://scripts/combat/engineering_ops.gd
 res://scripts/combat/ship_menu_ops.gd
 res://scripts/combat/strike_ops.gd
+res://data/rmn/daedalus_pilot.json

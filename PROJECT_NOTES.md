@@ -116,7 +116,8 @@ Working with the owner
 
 ### Build history since the notes were consolidated
 
-- Build 80: refactor only. Five blocks moved out of playtest.gd into combat/*_ops.gd: boarding_ops (boarding
+- Build 80 (+ data): added the Daedalus engineering class (data/rmn/daedalus_pilot.json, class_mass.tsv row).
+  Otherwise refactor only. Five blocks moved out of playtest.gd into combat/*_ops.gd: boarding_ops (boarding
   craft, fights, captures, AI boarding, boarding drawing), strike_ops (strike colours, fleet strikes, strike
   notices, demands, AI surrender), ship_menu_ops (right-click menu), enemy_fire_ops (_ai_plan_all, _ai_plan,
   cycle volley, fire spreading, fire decision, fire plan), engineering_ops (engineering stores). Pattern: each
@@ -547,8 +548,10 @@ Working with the owner
   Engineering ships (owner: a new class, data drafted by Dia). Code side done: a class with
   "engineering": true in its data carries the minefields and satellites ("mines" and "satellites"
   in the data, defaults 3 and 4); every other ship carries none. Until a fleet has an engineering
-  ship, it keeps the old allowance (1 and 1 per ship), with a gray log line. The class file itself
-  is NOT written yet: needs one *_pilot.json from the owner as a template.
+  ship, it keeps the old allowance (1 and 1 per ship), with a gray log line. The class file is
+  data/rmn/daedalus_pilot.json (Build 80+, HOUSE: an Apollo hull copy with engineering true, 3 mines, 4
+  satellites, class_mass row added). Not yet confirmed in Godot. Lighter armament and its own hit table
+  are still to do if wanted.
   Enemy parity (owner: later, with the campaign): gaps recorded in section 6e item 11.
 - Build 78 (owner's report and request, 2026-12-05 afternoon):
   FIX (not yet confirmed in Godot): at the start of a battle the fleet steered back to where it was
