@@ -44,9 +44,19 @@ const MUZZLE_FLASH_S := 0.25     # Build 75: beam muzzle flash on the firing shi
 const MISSILE_TRAIL_STEP := 0.2  # Build 75: game seconds between missile drive trail points
 const MISSILE_TRAIL_MAX := 10    # 2 s of trail; it shrinks away once the drive is off
 const MISSILE_TRAIL_COL := Color(1.0, 0.92, 0.7)
+const EngineeringOpsType = preload("res://scripts/combat/engineering_ops.gd")
+const BoardingOpsType = preload("res://scripts/combat/boarding_ops.gd")
+const StrikeOpsType = preload("res://scripts/combat/strike_ops.gd")
+const ShipMenuOpsType = preload("res://scripts/combat/ship_menu_ops.gd")
+const EnemyFireOpsType = preload("res://scripts/combat/enemy_fire_ops.gd")
 const SilentRunningType = preload("res://scripts/combat/silent_running.gd")
 
 var damage_rng := RandomNumberGenerator.new()
+var engineering_ops: EngineeringOpsType
+var boarding_ops: BoardingOpsType
+var strike_ops: StrikeOpsType
+var ship_menu_ops: ShipMenuOpsType
+var enemy_fire_ops: EnemyFireOpsType
 
 # PLAYTEST BUILD 23: continuous flight, heading wheel, long-range salvos.
 # HOUSE RULES (not in the book) are marked HOUSE.
@@ -102,7 +112,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "79"
+const BUILD_LABEL := "80"
 const QUEUE_EPSILON := 0.001 # Floating-point tolerance for scheduled orders
 const WEDGE_ROLL_BASE := 12.0    # HOUSE: seconds to roll = this / roll rating (Chanson's 6 rolls in 2 s)
 const HELM_ROLL_TIME := {"POOR": 1.3, "AVG": 1.0, "VETERAN": 0.8, "ELITE": 0.65}  # HOUSE: wedge roll time by helm grade
@@ -496,6 +506,11 @@ func _export_replay_debug(replay_record) -> void:
 
 
 func _ready() -> void:
+	engineering_ops = EngineeringOpsType.new(self)
+	boarding_ops = BoardingOpsType.new(self)
+	strike_ops = StrikeOpsType.new(self)
+	ship_menu_ops = ShipMenuOpsType.new(self)
+	enemy_fire_ops = EnemyFireOpsType.new(self)
 	damage_rng.randomize()
 	randomize()
 	set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -556,7 +571,7 @@ func _new_game() -> void:
 		SilentRunningType.reset(s)
 	ai_last_seen = {}
 	ai_search_point = null
-	_assign_engineering_stores()
+	engineering_ops._assign_engineering_stores()
 	# Build 76: say which of your ships carry boarding craft.
 	var craft_parts := PackedStringArray()
 	for s in friendlies:
@@ -1150,7 +1165,7 @@ func _build_ui() -> void:
 	board_btn.text = "Board"
 	_style_cmd(board_btn, "board", CMD_WEAPONS_COL)
 	board_btn.tooltip_text = "Board: send every boarding craft of the selected ship at an enemy ship at the commit.\nPress, then right-click an enemy ship (one that has struck its colours counts). It must be within %d hexes.\nEach craft carries %d Marines, %d decoy countermissiles and ECM. Ships within %d hexes of a craft shoot at it with their point defence; a ship at ease or one that has struck does not.\nBoarders get a slight bonus against a ship that has struck, is disabled, or was at ease when they launched.\nAboard, Marines and crew fight in rounds every %d s. Holding half the ship takes its bridge; holding all of it takes the ship. The crew fights back, and holdouts can rise even after a capture.\nA captured ship is out of the battle, joins your prizes, and its tactical plot shows you the enemy fleet for %d s.\nAmber means craft are set to launch; press again to cancel." % [int(BoardingType.LAUNCH_RANGE), BoardingType.MARINES_PER_CRAFT, BoardingType.CRAFT_CMS, int(BoardingType.DEFENSE_RANGE), int(BoardingType.ROUND_S), int(BoardingType.INTEL_HOLD_S)]
-	board_btn.pressed.connect(_on_board_pressed)
+	board_btn.pressed.connect(boarding_ops._on_board_pressed)
 	weapons.add_child(board_btn)
 	weapons.add_child(options_btn)
 
@@ -1243,13 +1258,13 @@ func _build_ui() -> void:
 	strike_btn = Button.new()
 	strike_btn.text = "Strike colors..."
 	strike_btn.tooltip_text = "Surrender the selected ship. It leaves the battle, and the enemy scores fewer points than for destroying it (D2.224). Press again within 3 seconds to confirm."
-	strike_btn.pressed.connect(_on_strike_pressed)
+	strike_btn.pressed.connect(strike_ops._on_strike_pressed)
 	campaign_row.add_child(strike_btn)
 
 	demand_btn = Button.new()
 	demand_btn.text = "Demand surrender"
 	demand_btn.tooltip_text = "Hail the enemy at the next commit and demand that their whole fleet strike.\nThe message goes from your flagship to the enemy's senior officer at light speed, and the answer comes back the same way.\nThey weigh the state of both fleets, and their commander's personality shifts the odds. Nobody surrenders at even odds.\nNeeds at least one enemy ship on your sensors. One demand every %d s; each refusal makes the next one harder." % int(DEMAND_COOLDOWN_S)
-	demand_btn.pressed.connect(_on_demand_pressed)
+	demand_btn.pressed.connect(strike_ops._on_demand_pressed)
 	campaign_row.add_child(demand_btn)
 
 	drydock_btn = Button.new()
@@ -1297,7 +1312,7 @@ func _build_ui() -> void:
 	ship_box.get_parent().visible = false
 	form_box.get_parent().visible = false
 	silent_btn.visible = false
-	_build_ship_menu()
+	ship_menu_ops._build_ship_menu()
 
 	row3.add_child(t_label)
 	row3.add_child(thrust_slider)
@@ -1414,7 +1429,6 @@ func _build_ui() -> void:
 	salvo_card.visible = false
 	add_child(salvo_card)
 	_build_panel_frames()
-
 
 
 	var row2 := HBoxContainer.new()
@@ -1804,7 +1818,6 @@ func _roll_location(ship: Dictionary) -> String:
 	if grid == null:
 		return "hull"
 	return str(grid.roll_location(damage_rng)["code"])
-
 
 
 # ---------- the fleet: every ship, both sides ----------
@@ -2292,14 +2305,14 @@ func _move_click(event: InputEventMouseButton) -> void:
 		return
 	if board_aiming:
 		board_aiming = false
-		_aim_board(move_end_screen if dragged else move_start_screen)
+		boarding_ops._aim_board(move_end_screen if dragged else move_start_screen)
 		_update_status()
 		queue_redraw()
 		return
 	# Build 77: a plain right-click on one of your own ships opens the ship menu (movement,
 	# formation, wedge, countermissiles, alert, silent running). Empty space still gives a move order.
 	if not dragged and _friendly_at(move_start_screen) != "":
-		_open_ship_menu(_friendly_at(move_start_screen), event.global_position)
+		ship_menu_ops._open_ship_menu(_friendly_at(move_start_screen), event.global_position)
 	else:
 		_issue_move_order(_screen_to_world(move_start_screen), dragged, drag.angle())
 	_update_status()
@@ -2358,94 +2371,6 @@ const MENU_WEDGE := 300          # + 0 level, 1 port, 2 starboard
 const MENU_CM := 400             # + 0 manual .. 3 heavy
 const MENU_ALERT := 500          # + index into ALERT_LEVELS
 const MENU_SILENT := 600
-
-
-func _build_ship_menu() -> void:
-	ship_menu = PopupMenu.new()
-	ship_menu.add_theme_constant_override("icon_max_width", CMD_ICON_PX)
-	ship_menu.id_pressed.connect(_on_ship_menu)
-	add_child(ship_menu)
-
-
-func _open_ship_menu(key: String, at: Vector2) -> void:
-	if state != "plan" or replay_mode:
-		return
-	var s := _ship(key)
-	if s.is_empty() or not bool(s["alive"]):
-		return
-	if not (key in launch_group):
-		_on_roster_picked(key)
-	var active := _active_friendly()
-	var group_note := " (%d ships)" % launch_group.size() if launch_group.size() > 1 else ""
-	ship_menu.clear()
-	ship_menu.add_separator("%s%s" % [active["name"], group_note])
-	ship_menu.add_item("Cancel move orders", MENU_CANCEL_MOVE)
-	ship_menu.add_icon_item(_icon("broadside"), "Broadside to the enemy", MENU_BROADSIDE)
-	ship_menu.add_separator("Formation")
-	var form := _formation_of(active)
-	var current_type := str(form.get("type", "none")) if not form.is_empty() else "none"
-	for i in range(FORMATION_TYPES.size()):
-		ship_menu.add_radio_check_item(str(FORMATION_TYPES[i][1]), MENU_FORMATION + i)
-		ship_menu.set_item_checked(ship_menu.get_item_index(MENU_FORMATION + i), str(FORMATION_TYPES[i][0]) == current_type)
-	var spacing := float(form.get("spacing", formation_spacing_spin.value)) if not form.is_empty() else float(formation_spacing_spin.value)
-	for i in range(SPACING_CHOICES.size()):
-		var hx: int = SPACING_CHOICES[i]
-		ship_menu.add_radio_check_item("Spacing %d hexes%s" % [hx, " (screen: escorts share PD)" if hx <= 3 else ""], MENU_SPACING + i)
-		ship_menu.set_item_checked(ship_menu.get_item_index(MENU_SPACING + i), roundi(spacing) == hx)
-	ship_menu.add_separator("Wedge")
-	var wedge := str(active.get("wedge_side", ""))
-	var wedge_names := ["Level", "Wedge to port", "Wedge to starboard"]
-	var wedge_icons := ["wedge_level", "wedge_port", "wedge_starboard"]
-	for i in range(3):
-		ship_menu.add_icon_radio_check_item(_icon(wedge_icons[i]), wedge_names[i], MENU_WEDGE + i)
-		ship_menu.set_item_checked(ship_menu.get_item_index(MENU_WEDGE + i), wedge == ["", "port", "starboard"][i])
-	ship_menu.add_separator("Countermissiles")
-	var posture := str(active.get("cm_posture", "standard"))
-	var postures := ["manual", "light", "standard", "heavy"]
-	for i in range(4):
-		ship_menu.add_icon_radio_check_item(_icon("cm_%d" % i), "CM %s" % postures[i], MENU_CM + i)
-		ship_menu.set_item_checked(ship_menu.get_item_index(MENU_CM + i), posture == postures[i])
-	ship_menu.add_separator("Crew alert")
-	for i in range(ALERT_LEVELS.size()):
-		var level: String = ALERT_LEVELS[i]
-		ship_menu.add_icon_radio_check_item(CommandIconsType.texture("alert", ALERT_LAMP.get(level, Color.WHITE)), str(ALERT_NAMES[level]), MENU_ALERT + i)
-		ship_menu.set_item_checked(ship_menu.get_item_index(MENU_ALERT + i), _alert(active) == level)
-	ship_menu.add_separator("Emissions")
-	var silent_text := "Run silent"
-	if SilentRunningType.is_silent(active):
-		silent_text = "Go loud (%d s to full drive)" % int(SilentRunningType.WAKE_S)
-	elif SilentRunningType.is_waking(active):
-		silent_text = "Run silent again"
-	ship_menu.add_icon_item(_icon("silent"), silent_text, MENU_SILENT)
-	ship_menu.reset_size()
-	ship_menu.position = Vector2i(at)
-	ship_menu.popup()
-
-
-func _on_ship_menu(id: int) -> void:
-	if id == MENU_CANCEL_MOVE:
-		_cancel_move_orders()
-	elif id == MENU_BROADSIDE:
-		_on_broadside()
-	elif id >= MENU_SILENT:
-		_on_silent_pressed()
-	elif id >= MENU_ALERT:
-		alert_option.select(id - MENU_ALERT)
-		_on_alert_selected(id - MENU_ALERT)
-	elif id >= MENU_CM:
-		cm_posture_option.select(id - MENU_CM)
-		_on_cm_posture_selected(id - MENU_CM)
-	elif id >= MENU_WEDGE:
-		wedge_option.select(id - MENU_WEDGE)
-		_order_wedge(_active_friendly(), ["", "port", "starboard"][id - MENU_WEDGE])
-	elif id >= MENU_SPACING:
-		formation_spacing_spin.value = float(SPACING_CHOICES[id - MENU_SPACING])
-		_log("Formation spacing: %d hexes." % int(SPACING_CHOICES[id - MENU_SPACING]))
-	elif id >= MENU_FORMATION:
-		formation_option.select(id - MENU_FORMATION)
-		_on_formation_selected(id - MENU_FORMATION)
-	_update_status()
-	queue_redraw()
 
 
 # Steers every helm that has a move order (live ships and anchors, or the prediction's copies).
@@ -3344,14 +3269,14 @@ func _on_commit() -> void:
 	cycle_event_log = CycleEventLogType.new()
 	cycle_event_log.begin(turn, game_time, _battle_snapshot(), CYCLE_SECONDS)
 	_record_event("orders_committed", {"queued_orders": queue.size()})
-	_ai_plan_all()
+	enemy_fire_ops._ai_plan_all()
 	_fire_queued_pings()
-	_send_queued_demand()
+	strike_ops._send_queued_demand()
 	_ai_consider_satellite()
 	_fire_queued_probes()
 	_fire_manual_salvos()
-	_launch_queued_boarding()
-	_ai_consider_boarding()
+	boarding_ops._launch_queued_boarding()
+	boarding_ops._ai_consider_boarding()
 	_command_checks()
 	_escort_checks()
 	_update_status()
@@ -4543,101 +4468,6 @@ func _enemy_on_sensors() -> bool:
 	return false
 
 
-func _demand_wait() -> int:
-	return int(ceil(maxf(0.0, DEMAND_COOLDOWN_S - (game_time - last_demand_t))))
-
-
-func _on_demand_pressed() -> void:
-	if state != "plan" or replay_mode or not pending_demand.is_empty():
-		return
-	if demand_queued:
-		demand_queued = false
-		_log("Demand to surrender cancelled.")
-	elif _demand_wait() > 0:
-		_log("You demanded surrender recently. You can try again in %d s." % _demand_wait())
-	elif not _enemy_on_sensors():
-		_log("No enemy ship is on your sensors, so there is nobody to hail.")
-	else:
-		demand_queued = true
-		_log("[color=#ffd27a]At the commit, your flagship will hail the enemy and demand their fleet's surrender.[/color]")
-	_update_status()
-
-
-func _send_queued_demand() -> void:
-	if not demand_queued:
-		return
-	demand_queued = false
-	var sender := _side_decider(friendlies)
-	var decider := _side_decider(hostiles)
-	if sender.is_empty() or decider.is_empty():
-		return
-	var lag := LightSpeedType.lag_seconds(Vector2(sender["pos"]).distance_to(Vector2(decider["pos"])))
-	last_demand_t = game_time
-	pending_demand = {"sender_id": str(sender["id"]), "deliver_t": game_time + lag, "reply_t": -1.0, "decided": false}
-	_add_light_signal(Vector2(sender["pos"]), str(decider["id"]), "", lag, Color(1.0, 0.82, 0.48), "DEMAND")
-	var cap: Dictionary = sender.get("captain", {})
-	_log("[color=#ffd27a]%s %s of %s demands the enemy's surrender. The message reaches them in %.1f s; their answer takes as long to come back.[/color]" % [_captain_rank(sender, friendlies), cap.get("name", "the captain"), sender["name"], lag])
-	_record_event("demand_surrender", {"ship_id": str(sender["id"])})
-
-
-# Delivers a demand when the light gets there, decides it on the state of the battle at that moment,
-# and acts on the answer when it reaches you.
-func _step_demand() -> void:
-	if pending_demand.is_empty():
-		return
-	if not bool(pending_demand["decided"]):
-		if game_time < float(pending_demand["deliver_t"]):
-			return
-		var decider := _side_decider(hostiles)
-		if decider.is_empty():
-			pending_demand = {}
-			return
-		var cap: Dictionary = decider.get("captain", {})
-		var personality := str(cap.get("personality", "steady"))
-		var sender := _ship(str(pending_demand["sender_id"]))
-		var demander := str(sender.get("captain", {}).get("personality", ""))
-		var able := 0
-		var total := 0
-		for e in hostiles:
-			if bool(e["alive"]):
-				total += 1
-				if _disabled_reason(e) == "":
-					able += 1
-		var chance := OfficerPersonalityType.surrender_chance(_side_strength(hostiles), _side_strength(friendlies), able, total, personality, enemy_refusals, demander)
-		var roll := randi_range(1, 100)
-		pending_demand["decided"] = true
-		pending_demand["accepted"] = roll <= chance
-		pending_demand["chance"] = chance
-		pending_demand["roll"] = roll
-		pending_demand["decider_id"] = str(decider["id"])
-		var back_from := Vector2(sender["pos"]) if not sender.is_empty() else Vector2(decider["pos"])
-		pending_demand["reply_t"] = game_time + LightSpeedType.lag_seconds(Vector2(decider["pos"]).distance_to(back_from))
-		_add_light_signal(Vector2(decider["pos"]), str(sender.get("id", "")), "", float(pending_demand["reply_t"]) - game_time, Color(1.0, 0.82, 0.48), "REPLY")
-		light_signals[light_signals.size() - 1]["src"] = str(decider["id"])
-		return
-	if game_time < float(pending_demand["reply_t"]):
-		return
-	var answer := pending_demand
-	pending_demand = {}
-	var decider_ship := _ship(str(answer["decider_id"]))
-	var dcap: Dictionary = decider_ship.get("captain", {})
-	var personality_id := str(dcap.get("personality", "steady"))
-	dcap["known"] = true
-	var who := "%s %s of %s" % [_captain_rank(decider_ship, hostiles), dcap.get("name", "the enemy commander"), decider_ship.get("name", "the enemy flagship")]
-	var odds := "(%s; needed %d or less on d100, rolled %d)" % [OfficerPersonalityType.display_name(personality_id), int(answer["chance"]), int(answer["roll"])]
-	if bool(answer["accepted"]):
-		_log("[color=#80ff99]%s answers: %s %s[/color]" % [who, OfficerPersonalityType.field(personality_id, "accept"), odds])
-		for e in hostiles:
-			if bool(e["alive"]):
-				_strike_colors(e, "fleet surrender to your demand", false)
-	else:
-		enemy_refusals += 1
-		_log("[color=#ffaa55]%s answers: %s %s[/color]" % [who, OfficerPersonalityType.field(personality_id, "refuse"), odds])
-		if int(answer["chance"]) == 0:
-			_log("[color=gray]They still think they can win. Weaken their fleet before you ask again.[/color]")
-	_update_status()
-
-
 # ---------- light-speed signals on the map (owner request) ----------
 # Your laser messages (pulse orders, the surrender demand and its answer, probe reports) are drawn as
 # a bright pulse travelling from sender to receiver at light speed, so the lag can be seen. Each one
@@ -5623,36 +5453,6 @@ const ENG_MINES := 3
 const ENG_SATS := 4
 
 
-func _is_engineering(s: Dictionary) -> bool:
-	return bool(s["data"].get("engineering", false))
-
-
-func _assign_engineering_stores() -> void:
-	for side_ships in [friendlies, hostiles]:
-		var has_eng := false
-		for s in side_ships:
-			if _is_engineering(s):
-				has_eng = true
-				break
-		if not has_eng:
-			if side_ships == friendlies and not friendlies.is_empty():
-				_log("[color=gray]No engineering ship in your fleet: every ship carries its old %d minefield%s and %d satellite%s for now.[/color]" % [MINES_PER_SHIP, "" if MINES_PER_SHIP == 1 else "s", SATS_PER_SHIP, "" if SATS_PER_SHIP == 1 else "s"])
-			continue
-		for s in side_ships:
-			if _is_engineering(s):
-				s["mines_left"] = int(s["data"].get("mines", ENG_MINES))
-				s["sats_left"] = int(s["data"].get("satellites", ENG_SATS))
-			else:
-				s["mines_left"] = 0
-				s["sats_left"] = 0
-		if side_ships == friendlies:
-			var parts := PackedStringArray()
-			for s in side_ships:
-				if _is_engineering(s):
-					parts.append("%s (%d minefields, %d satellites)" % [s["name"], int(s["mines_left"]), int(s["sats_left"])])
-			_log("[color=gray]Engineering ships: %s. The battle line carries no mines or satellites.[/color]" % ", ".join(parts))
-
-
 # A struck or captured ship: out of the fight, but its hull is still there to be seen and boarded.
 func _is_hulk(s: Dictionary) -> bool:
 	return not bool(s.get("alive", false)) and (bool(s.get("struck", false)) or bool(s.get("captured", false))) and not bool(s.get("exploded", false))
@@ -5663,447 +5463,6 @@ func _drift_hulks(dt: float) -> void:
 	for s in fleet:
 		if _is_hulk(s):
 			s["pos"] = Vector2(s["pos"]) + Vector2(s["vel"]) * dt
-
-
-# A ship the given side can send craft at: an enemy ship that is fighting (and, for you, detected)
-# or has struck, and has not been captured.
-func _boardable(t: Dictionary, side: String) -> bool:
-	if t.is_empty() or _side_of(t) == side or bool(t.get("captured", false)):
-		return false
-	if bool(t["alive"]):
-		return side == "hostile" or _detected_ship(t)
-	return bool(t.get("struck", false))
-
-
-func _on_board_pressed() -> void:
-	var s := _active_friendly()
-	if s.is_empty() or state != "plan" or replay_mode or not bool(s["alive"]):
-		return
-	if bool(s.get("board_queued", false)):
-		s["board_queued"] = false
-		board_aiming = false
-		_log("%s's boarding craft launch is cancelled." % s["name"])
-	elif board_aiming:
-		board_aiming = false
-		_log("Boarding cancelled.")
-	elif int(s.get("craft_left", 0)) <= 0:
-		_log("%s has no boarding craft aboard (%d Marines; a craft carries %d)." % [s["name"], int(s.get("marines_aboard", 0)), BoardingType.MARINES_PER_CRAFT])
-	else:
-		probe_aiming = false
-		fire_aiming = false
-		board_aiming = true
-		_log("[color=#80ff99]Right-click an enemy ship for %s's Marines to board (press Board again to cancel).[/color]" % s["name"])
-	_update_status()
-
-
-func _board_target_at(p: Vector2) -> Dictionary:
-	var best := SHIP_CLICK_RADIUS
-	var found := {}
-	for e in hostiles:
-		if not _boardable(e, "friendly"):
-			continue
-		var d := p.distance_to(last_mid_screen + (Vector2(e["pos"]) - last_mid_world) * last_px)
-		if d < best:
-			best = d
-			found = e
-	return found
-
-
-func _aim_board(screen_pos: Vector2) -> void:
-	var s := _active_friendly()
-	if s.is_empty() or not bool(s["alive"]):
-		return
-	var t := _board_target_at(screen_pos)
-	if t.is_empty():
-		_log("No enemy ship there to board; boarding not set.")
-		return
-	s["board_queued"] = true
-	s["board_target_id"] = str(t["id"])
-	var d := Vector2(s["pos"]).distance_to(Vector2(t["pos"]))
-	var note: String = "" if d <= BoardingType.LAUNCH_RANGE else " It is %d hexes away now; the craft launch only if it is within %d at the commit." % [roundi(d), int(BoardingType.LAUNCH_RANGE)]
-	_log("[color=#80ff99]%s will launch %d boarding craft at %s at the commit.%s[/color]" % [s["name"], int(s["craft_left"]), _shown_name(t), note])
-
-
-# Launches all of a ship's craft at a target. Returns {"craft": n, "marines": m}.
-func _launch_craft(s: Dictionary, t: Dictionary) -> Dictionary:
-	var n := 0
-	var total := 0
-	var count := int(s.get("craft_left", 0))
-	var surprise := bool(t["alive"]) and _alert(t) == "ease"
-	for i in range(count):
-		var cargo := mini(BoardingType.MARINES_PER_CRAFT, int(s.get("marines_aboard", 0)))
-		if cargo <= 0:
-			break
-		s["marines_aboard"] = int(s["marines_aboard"]) - cargo
-		s["craft_left"] = int(s["craft_left"]) - 1
-		var spread := Vector2.from_angle(TAU * float(i) / float(maxi(1, count))) * 0.4
-		boarding_craft.append({"id": "B%d" % next_craft_id, "side": _side_of(s), "from_id": str(s["id"]),
-			"target_id": str(t["id"]), "pos": Vector2(s["pos"]) + spread, "vel": Vector2(s["vel"]),
-			"marines": cargo, "cms": BoardingType.CRAFT_CMS, "t0": game_time, "mode": "attack", "surprise": surprise})
-		_record_event("craft_launch", {"craft_id": "B%d" % next_craft_id, "ship_id": str(s["id"]), "target_id": str(t["id"]), "marines": cargo})
-		next_craft_id += 1
-		n += 1
-		total += cargo
-	return {"craft": n, "marines": total}
-
-
-# At commit: your queued boarding launches.
-func _launch_queued_boarding() -> void:
-	for s in friendlies:
-		if not bool(s.get("board_queued", false)):
-			continue
-		s["board_queued"] = false
-		if not bool(s["alive"]):
-			continue
-		var t := _ship(str(s.get("board_target_id", "")))
-		if not _boardable(t, "friendly"):
-			_log("%s's boarding target is gone; the craft stay aboard." % s["name"])
-			continue
-		var d := Vector2(s["pos"]).distance_to(Vector2(t["pos"]))
-		if d > BoardingType.LAUNCH_RANGE:
-			_log("%s: %s is %d hexes away, beyond the craft's %d. The craft stay aboard." % [s["name"], _shown_name(t), roundi(d), int(BoardingType.LAUNCH_RANGE)])
-			continue
-		var sent := _launch_craft(s, t)
-		if int(sent["craft"]) > 0:
-			_log("[color=#80ff99]%s launches %d boarding craft with %d Marines at %s, %d hexes away.[/color]" % [s["name"], int(sent["craft"]), int(sent["marines"]), _shown_name(t), roundi(d)])
-
-
-func _craft_out_from(s: Dictionary) -> bool:
-	for c in boarding_craft:
-		if str(c["from_id"]) == str(s["id"]):
-			return true
-	return false
-
-
-# At commit: an enemy ship with craft may board one of your struck or disabled ships in range.
-func _ai_consider_boarding() -> void:
-	for s in hostiles:
-		if not bool(s["alive"]) or int(s.get("craft_left", 0)) <= 0 or _disabled_reason(s) != "" or _craft_out_from(s):
-			continue
-		var best := {}
-		var best_d := BoardingType.LAUNCH_RANGE
-		for f in friendlies:
-			if not _boardable(f, "hostile"):
-				continue
-			var helpless: bool = not bool(f["alive"]) or _disabled_reason(f) != ""
-			if not helpless:
-				continue
-			if bool(f["alive"]) and not contact_manager.is_currently_detected("hostile", str(f["id"])):
-				continue
-			var d := Vector2(s["pos"]).distance_to(Vector2(f["pos"]))
-			if d <= best_d:
-				best_d = d
-				best = f
-		if best.is_empty() or damage_rng.randi_range(1, 100) > AI_BOARD_CHANCE:
-			continue
-		var sent := _launch_craft(s, best)
-		if int(sent["craft"]) > 0 and _detected_ship(s):
-			_log("[color=orange]%s launches %d boarding craft at %s![/color]" % [_shown_name(s), int(sent["craft"]), best["name"]])
-
-
-# The craft's target is still worth flying to: alive, or struck and not taken by the other side.
-func _craft_target_ok(c: Dictionary, t: Dictionary) -> bool:
-	if t.is_empty():
-		return false
-	if bool(t.get("captured", false)):
-		return str(t.get("captured_by", "")) == str(c["side"])
-	return bool(t["alive"]) or bool(t.get("struck", false))
-
-
-func _step_boarding_craft(dt: float) -> void:
-	if boarding_craft.is_empty():
-		return
-	craft_fire_acc += dt
-	var roll := craft_fire_acc >= 1.0
-	if roll:
-		craft_fire_acc -= 1.0
-	var keep: Array = []
-	for c in boarding_craft:
-		var mine := str(c["side"]) == "friendly"
-		var target := _ship(str(c["target_id"]))
-		if str(c["mode"]) == "attack" and not _craft_target_ok(c, target):
-			var home := _ship(str(c["from_id"]))
-			if not home.is_empty() and bool(home["alive"]):
-				c["mode"] = "return"
-				c["target_id"] = str(home["id"])
-				target = home
-				if mine:
-					_log("[color=gray]Boarding craft %s turns back to %s: its target is gone.[/color]" % [c["id"], home["name"]])
-			else:
-				if mine:
-					_log("[color=orange]Boarding craft %s has no target and no ship to return to; its %d Marines are out of the battle.[/color]" % [c["id"], int(c["marines"])])
-				continue
-		if str(c["mode"]) == "return" and (target.is_empty() or not bool(target["alive"])):
-			if mine:
-				_log("[color=orange]Boarding craft %s has no ship to return to; its %d Marines are out of the battle.[/color]" % [c["id"], int(c["marines"])])
-			continue
-		if game_time - float(c["t0"]) > BoardingType.CRAFT_LIFE_S:
-			if mine:
-				_log("[color=orange]Boarding craft %s runs out of reaction mass short of %s; its %d Marines are out of the battle.[/color]" % [c["id"], _shown_name(target), int(c["marines"])])
-			_record_event("craft_lost", {"craft_id": str(c["id"])})
-			continue
-		var to: Vector2 = Vector2(target["pos"]) - Vector2(c["pos"])
-		if to.length() <= BoardingType.DOCK_RANGE + BoardingType.CRAFT_SPEED * dt:
-			_craft_dock(c, target)
-			continue
-		c["vel"] = Vector2(target["vel"]) + to.normalized() * BoardingType.CRAFT_SPEED
-		c["pos"] = Vector2(c["pos"]) + Vector2(c["vel"]) * dt
-		if roll and _craft_shot_down(c):
-			continue
-		keep.append(c)
-	boarding_craft = keep
-
-
-# Once a second: every ship of the other side close to the craft shoots at it with point defence.
-func _craft_shot_down(c: Dictionary) -> bool:
-	var mine := str(c["side"]) == "friendly"
-	for d in (hostiles if mine else friendlies):
-		if not bool(d["alive"]) or _disabled_reason(d) != "":
-			continue
-		if Vector2(d["pos"]).distance_to(Vector2(c["pos"])) > BoardingType.DEFENSE_RANGE:
-			continue
-		var chance := BoardingType.kill_chance(DefenseResolverType.effective_pd_boxes(d).size(), _alert(d) == "ease", false) * BoardingType.CRAFT_ECM
-		if chance <= 0.0 or damage_rng.randf() * 100.0 >= chance:
-			continue
-		if int(c["cms"]) > 0:
-			c["cms"] = int(c["cms"]) - 1
-			if damage_rng.randi_range(1, 100) <= BoardingType.CM_SAVE_CHANCE:
-				if mine:
-					_log("[color=gray]Boarding craft %s's decoy spoils %s's point defence (%d decoys left).[/color]" % [c["id"], _shown_name(d), int(c["cms"])])
-				continue
-		flash.append({"pos": Vector2(c["pos"]), "text": "craft destroyed", "age": 0.0})
-		_record_event("craft_destroyed", {"craft_id": str(c["id"]), "by": str(d["id"])})
-		if mine:
-			_log("[color=orange]%s's point defence destroys boarding craft %s: %d Marines lost.[/color]" % [_shown_name(d), c["id"], int(c["marines"])])
-		else:
-			_log("[color=#80ff99]%s's point defence destroys an enemy boarding craft (%d Marines).[/color]" % [d["name"], int(c["marines"])])
-		return true
-	return false
-
-
-func _craft_dock(c: Dictionary, t: Dictionary) -> void:
-	var side := str(c["side"])
-	var mine := side == "friendly"
-	var marines := int(c["marines"])
-	if str(c["mode"]) == "return":
-		t["craft_left"] = int(t.get("craft_left", 0)) + 1
-		t["marines_aboard"] = int(t.get("marines_aboard", 0)) + marines
-		if mine:
-			_log("[color=gray]Boarding craft %s is back aboard %s.[/color]" % [c["id"], t["name"]])
-		return
-	_record_event("craft_docked", {"craft_id": str(c["id"]), "target_id": str(t["id"]), "marines": marines})
-	if bool(t.get("captured", false)):
-		t["prize_crew"] = float(t.get("prize_crew", 0.0)) + float(marines)
-		if mine:
-			_log("[color=#80ff99]%d more Marines join the prize crew aboard %s.[/color]" % [marines, t["name"]])
-		return
-	if float(t.get("defenders_left", -1.0)) < 0.0:
-		var crew: Dictionary = t["data"].get("crew", {})
-		t["defenders_left"] = BoardingType.defender_strength(int(t.get("marines_aboard", 0)), int(crew.get("enlisted", 0)))
-	if not t.has("boarding"):
-		t["boarding"] = {"side": side, "marines": 0.0, "control": BoardingType.START_CONTROL, "surprised": false,
-			"next_t": game_time + BoardingType.ROUND_S}
-	var f: Dictionary = t["boarding"]
-	f["marines"] = float(f["marines"]) + float(marines)
-	if bool(c.get("surprise", false)):
-		f["surprised"] = true
-	if bool(t["alive"]):
-		_set_alert(t, "action", " (boarders aboard)")
-	if mine:
-		_log("[color=#80ff99]%d Marines from craft %s dock with %s and fight their way aboard (%d Marines aboard, about %d defenders).[/color]" % [marines, c["id"], _shown_name(t), roundi(float(f["marines"])), roundi(float(t["defenders_left"]))])
-	else:
-		_log("[color=orange]Enemy boarders dock with %s: %d Marines (%d aboard). The crew fights back.[/color]" % [t["name"], marines, roundi(float(f["marines"]))])
-
-
-# Rounds of fighting aboard, and holdouts rising on captured ships.
-func _step_boarding_fights() -> void:
-	for t in fleet:
-		if t.has("boarding"):
-			var f: Dictionary = t["boarding"]
-			if game_time < float(f["next_t"]):
-				continue
-			f["next_t"] = game_time + BoardingType.ROUND_S
-			if not bool(t["alive"]) and not bool(t.get("struck", false)):
-				t.erase("boarding")   # the ship was destroyed with everyone aboard
-				continue
-			var crippled := bool(t["alive"]) and (bool(_bridge_state(t)["gone"]) or _remaining_impeller_fraction(t) <= 0.0)
-			var reason := BoardingType.bonus_reason(bool(t.get("struck", false)), crippled, bool(f["surprised"]))
-			var fight := {"marines": float(f["marines"]), "defenders": float(t["defenders_left"]), "control": float(f["control"]), "bonus": reason}
-			var r := BoardingType.fight_round(fight, damage_rng)
-			f["marines"] = float(fight["marines"])
-			t["defenders_left"] = float(fight["defenders"])
-			f["control"] = float(fight["control"])
-			var side := str(f["side"])
-			_record_event("boarding_round", {"ship_id": str(t["id"]), "side": side, "control": float(f["control"]), "marines": float(f["marines"]), "defenders": float(t["defenders_left"])})
-			match str(r["result"]):
-				"captured":
-					_capture_ship(t, side, float(f["marines"]))
-				"repelled":
-					t.erase("boarding")
-					_record_event("boarders_repelled", {"ship_id": str(t["id"]), "side": side})
-					if side == "friendly":
-						_log("[color=orange]The boarders aboard %s are thrown back; the survivors are taken prisoner.[/color]" % _shown_name(t))
-					else:
-						_log("[color=#80ff99]%s's crew throws the enemy boarders off the ship (%d defenders left).[/color]" % [t["name"], roundi(float(t["defenders_left"]))])
-				_:
-					var bonus_note: String = "" if reason == "" else ", bonus: %s" % reason
-					if side == "friendly":
-						_log("[color=gray]Aboard %s: your Marines hold %d%% of the ship (%d Marines, about %d defenders%s).[/color]" % [_shown_name(t), roundi(float(f["control"])), roundi(float(f["marines"])), roundi(float(t["defenders_left"])), bonus_note])
-					else:
-						_log("[color=orange]Aboard %s: enemy boarders hold %d%% of the ship (%d boarders, %d of your people%s).[/color]" % [t["name"], roundi(float(f["control"])), roundi(float(f["marines"])), roundi(float(t["defenders_left"])), bonus_note])
-		elif bool(t.get("captured", false)) and game_time < float(t.get("holdout_until", 0.0)) and game_time >= float(t.get("holdout_next", 0.0)):
-			_holdout_check(t)
-
-
-func _capture_ship(t: Dictionary, side: String, crew: float) -> void:
-	t.erase("boarding")
-	t["captured"] = true
-	t["captured_by"] = side
-	t["prize_crew"] = crew
-	t["holdouts"] = float(t.get("defenders_left", 0.0)) * BoardingType.HOLDOUT_SHARE
-	t["defenders_left"] = 0.0
-	t["holdout_until"] = game_time + BoardingType.HOLDOUT_S
-	t["holdout_next"] = game_time + BoardingType.ROUND_S
-	t["was_alive"] = bool(t["alive"])
-	if bool(t["alive"]):
-		t["alive"] = false
-		t["struck"] = true
-		_send_strike_notice(t)
-	if _is_hostile(t):
-		identified_contacts[str(t["id"])] = ID_NAMED
-	else:
-		enemy_identified[str(t["id"])] = ID_NAMED
-	_record_event("ship_captured", {"ship_id": str(t["id"]), "side": side, "crew": crew})
-	flash.append({"pos": Vector2(t["pos"]), "text": "CAPTURED", "age": 0.0})
-	if side == "friendly":
-		_log("[color=#80ff99][b]Your Marines take %s![/b] Prize crew: %d Marines. Some of her crew may still be hiding aboard.[/color]" % [t["name"], roundi(crew)])
-	else:
-		_log("[color=red][b]%s is taken by enemy boarders.[/b][/color]" % t["name"])
-	_share_captured_plot(t, side)
-	battle_end_pending = not _any_alive(friendlies) or not _any_alive(hostiles)
-
-
-# A captured ship's tactical plot: the capturing side sees and identifies the other fleet for a minute.
-func _share_captured_plot(t: Dictionary, side: String) -> void:
-	var holds: Dictionary = ping_holds[side]
-	var report: Array = []
-	for e in (hostiles if side == "friendly" else friendlies):
-		if str(e["id"]) == str(t["id"]) or not bool(e["alive"]):
-			continue
-		var eid := str(e["id"])
-		holds[eid] = maxf(float(holds.get(eid, -1.0)), game_time + BoardingType.INTEL_HOLD_S)
-		if side == "friendly":
-			identified_contacts[eid] = ID_NAMED
-		else:
-			enemy_identified[eid] = ID_NAMED
-		var p := Vector2(e["pos"])
-		report.append({"name": str(e["name"]), "type": str(e["data"].get("type", "")), "pos": [snappedf(p.x, 0.1), snappedf(p.y, 0.1)]})
-	if side == "friendly":
-		battle_intel.append({"from": str(t["name"]), "type": str(t["data"].get("type", "")), "game_time": snappedf(game_time, 0.1), "ships": report})
-		_log("[color=cyan]%s's tactical plot is ours: %d enemy ship%s located and identified for the next %d s.[/color]" % [t["name"], report.size(), "" if report.size() == 1 else "s", int(BoardingType.INTEL_HOLD_S)])
-	elif not report.is_empty():
-		_log("[color=orange]The enemy has %s's tactical plot: it knows where your fleet is.[/color]" % t["name"])
-
-
-func _holdout_check(t: Dictionary) -> void:
-	t["holdout_next"] = game_time + BoardingType.ROUND_S
-	if not BoardingType.holdouts_rise(float(t.get("holdouts", 0.0)), damage_rng):
-		return
-	var side := str(t["captured_by"])
-	var fight := {"marines": float(t["holdouts"]), "defenders": float(t.get("prize_crew", 0.0)), "control": BoardingType.START_CONTROL, "bonus": ""}
-	var result := ""
-	for _round in range(40):
-		result = str(BoardingType.fight_round(fight, damage_rng)["result"])
-		if result != "":
-			break
-	if result == "captured":
-		t["captured"] = false
-		t.erase("captured_by")
-		t["prize_crew"] = 0.0
-		t["holdouts"] = 0.0
-		t["defenders_left"] = float(fight["marines"])
-		if bool(t.get("was_alive", false)):
-			t["alive"] = true
-			t["struck"] = false
-		_record_event("ship_retaken", {"ship_id": str(t["id"]), "side": _side_of(t)})
-		if side == "friendly":
-			_log("[color=red]Holdouts aboard %s rise and overwhelm the prize crew. She is back in enemy hands%s.[/color]" % [t["name"], " and rejoins the fight" if bool(t["alive"]) else ""])
-		else:
-			_log("[color=#80ff99]%s's hidden crew rise and retake the ship from the enemy%s![/color]" % [t["name"], " and she rejoins the fight" if bool(t["alive"]) else ""])
-		battle_end_pending = not _any_alive(friendlies) or not _any_alive(hostiles)
-	else:
-		t["prize_crew"] = float(fight["defenders"])
-		t["holdouts"] = float(fight["marines"]) if result == "" else 0.0
-		if side == "friendly":
-			_log("[color=#80ff99]Holdouts aboard %s rise and are beaten down (prize crew %d).[/color]" % [t["name"], roundi(float(t["prize_crew"]))])
-		else:
-			_log("[color=orange]Your people still hiding aboard %s rise, but the enemy prize crew holds.[/color]" % t["name"])
-
-
-# End of battle: the side holding the field secures the struck ships its Marines are aboard or
-# flying to.
-func _secure_boardings() -> void:
-	var winner := ""
-	if not _any_alive(hostiles) and _any_alive(friendlies):
-		winner = "friendly"
-	elif not _any_alive(friendlies) and _any_alive(hostiles):
-		winner = "hostile"
-	if winner == "":
-		return
-	for t in fleet:
-		if bool(t["alive"]) or bool(t.get("captured", false)) or not bool(t.get("struck", false)):
-			continue
-		var crew := 0.0
-		var f: Dictionary = t.get("boarding", {})
-		if str(f.get("side", "")) == winner:
-			crew += float(f.get("marines", 0.0))
-		for c in boarding_craft:
-			if str(c["target_id"]) == str(t["id"]) and str(c["side"]) == winner and str(c["mode"]) == "attack":
-				crew += float(c["marines"])
-		if crew >= 1.0:
-			_capture_ship(t, winner, crew)
-
-
-func _draw_boarding(mid_world: Vector2, mid_screen: Vector2, px: float, font: Font) -> void:
-	for c in boarding_craft:
-		var mine := str(c["side"]) == "friendly"
-		if not mine:
-			var seen := false
-			for f in friendlies:
-				if bool(f["alive"]) and Vector2(f["pos"]).distance_to(Vector2(c["pos"])) <= SENSOR_RANGE:
-					seen = true
-					break
-			if not seen:
-				continue
-		var at: Vector2 = mid_screen + (Vector2(c["pos"]) - mid_world) * px
-		var dir := Vector2(c["vel"]).normalized() if Vector2(c["vel"]).length() > 0.001 else Vector2.RIGHT
-		var perp := dir.orthogonal()
-		var col := Color(0.45, 1.0, 0.6) if mine else Color(1.0, 0.55, 0.3)
-		draw_colored_polygon(PackedVector2Array([at + dir * 6.0, at - dir * 4.0 + perp * 4.0, at - dir * 4.0 - perp * 4.0]), col)
-		if mine:
-			var target := _ship(str(c["target_id"]))
-			if not target.is_empty():
-				var ts: Vector2 = mid_screen + (Vector2(target["pos"]) - mid_world) * px
-				draw_dashed_line(at, ts, Color(col, 0.3), 1.0, 4.0)
-		draw_string(font, at + Vector2(6, -6), str(int(c["marines"])), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(col, 0.85))
-	# Ships with a fight aboard: a ring filled to the boarders' share of the ship. Prizes are labelled.
-	for t in fleet:
-		var fighting: bool = t.has("boarding")
-		var prize := bool(t.get("captured", false))
-		if not fighting and not prize:
-			continue
-		if _is_hostile(t) and bool(t["alive"]) and not _detected_ship(t):
-			continue
-		var c_screen: Vector2 = mid_screen + (Vector2(t["pos"]) - mid_world) * px
-		var r := maxf(12.0, _ship_screen_half_length(t, px) * 1.5)
-		if fighting:
-			var f: Dictionary = t["boarding"]
-			var col := Color(0.45, 1.0, 0.6) if str(f["side"]) == "friendly" else Color(1.0, 0.45, 0.3)
-			draw_arc(c_screen, r, 0.0, TAU, 40, Color(col, 0.25), 2.0, true)
-			draw_arc(c_screen, r, -PI / 2.0, -PI / 2.0 + TAU * clampf(float(f["control"]) / 100.0, 0.0, 1.0), 40, Color(col, 0.9), 3.0, true)
-		else:
-			var ours := str(t.get("captured_by", "")) == "friendly"
-			draw_string(font, c_screen + Vector2(-16, r + 12), "PRIZE" if ours else "TAKEN", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.45, 1.0, 0.6) if ours else Color(1.0, 0.45, 0.3))
 
 
 func _refresh_probe_buttons() -> void:
@@ -6523,13 +5882,13 @@ func _step(dt: float) -> void:
 	_step_probes(dt)
 	_step_probe_killers(dt)
 	_drift_hulks(dt)
-	_step_boarding_craft(dt)
-	_step_boarding_fights()
+	boarding_ops._step_boarding_craft(dt)
+	boarding_ops._step_boarding_fights()
 	_step_minefields(dt)
 	_step_pings()
-	_step_demand()
-	_step_strike_notices()
-	_step_fleet_strike_orders()
+	strike_ops._step_demand()
+	strike_ops._step_strike_notices()
+	strike_ops._step_fleet_strike_orders()
 	_update_contacts(dt)
 	_step_silence()
 	event_sample_accum += dt
@@ -6552,7 +5911,7 @@ func _step(dt: float) -> void:
 	_sample_missile_trails(dt)
 	_run_queue()
 	for s in hostiles:
-		_run_ai_fire_plan(s)
+		enemy_fire_ops._run_ai_fire_plan(s)
 		_ai_steer(s)
 	_steer_destinations(ship_index, true, _live_anchors())
 	_steer_formations(ship_index, true, _live_anchors())
@@ -6596,7 +5955,7 @@ func _step(dt: float) -> void:
 		cycle_t = CYCLE_SECONDS
 		_run_queue()
 		for s in hostiles:
-			_run_ai_fire_plan(s)
+			enemy_fire_ops._run_ai_fire_plan(s)
 		_finish_cycle()
 
 
@@ -8296,26 +7655,6 @@ func _ship_victory_points(s: Dictionary) -> float:
 	return 0.0
 
 
-func _strike_colors(s: Dictionary, reason: String, fleet_order: bool = true) -> void:
-	if not bool(s["alive"]):
-		return
-	var side_ships: Array = hostiles if _is_hostile(s) else friendlies
-	var was_flag := str(_side_decider(side_ships).get("id", "")) == str(s["id"])
-	s["alive"] = false
-	s["struck"] = true
-	_record_event("ship_struck", {"ship_id": str(s["id"]), "name": str(s["name"]), "reason": reason})
-	# Build 74: a ship that strikes answers your hail, so you learn who she is.
-	if _is_hostile(s):
-		identified_contacts[str(s["id"])] = ID_NAMED
-	else:
-		enemy_identified[str(s["id"])] = ID_NAMED
-	_log("[color=yellow]%s strikes her colors (%s).[/color]" % [s["name"], reason])
-	_send_strike_notice(s)
-	if was_flag and fleet_order:
-		_order_fleet_strike(s, side_ships)
-	battle_end_pending = not _any_alive(friendlies) or not _any_alive(hostiles)
-
-
 # ---------- the flagship strikes (Build 79, owner 2026-12-05: both sides) ----------
 # When a side's flagship strikes, it orders the rest of its fleet to strike too. The order goes out
 # at light speed (an orange "STRIKE" pulse to each ship). On arrival each ship obeys, unless its
@@ -8323,103 +7662,6 @@ func _strike_colors(s: Dictionary, reason: String, fleet_order: bool = true) -> 
 
 var fleet_strike_orders: Array = []
 var ai_fleet_alerted := false   # Build 79: the enemy commander has heard one of your pings
-
-
-func _order_fleet_strike(flag: Dictionary, side_ships: Array) -> void:
-	var sent := 0
-	for t in side_ships:
-		if str(t["id"]) == str(flag["id"]) or not bool(t["alive"]):
-			continue
-		var lag := LightSpeedType.lag_seconds(Vector2(flag["pos"]).distance_to(Vector2(t["pos"])))
-		fleet_strike_orders.append({"ship_id": str(t["id"]), "flag_name": str(flag["name"]), "arrive_t": game_time + lag})
-		_add_light_signal(Vector2(flag["pos"]), str(t["id"]), "", lag, Color(1.0, 0.6, 0.3), "STRIKE")
-		if _is_hostile(t):
-			light_signals[light_signals.size() - 1]["src"] = str(flag["id"])
-		sent += 1
-	if sent > 0:
-		if _is_hostile(flag):
-			_log("[color=#80ff99]%s orders the rest of her fleet (%d ship%s) to strike.[/color]" % [flag["name"], sent, "" if sent == 1 else "s"])
-		else:
-			_log("[color=orange]Your flagship %s orders the rest of the fleet (%d ship%s) to strike. Hard-line captains may fight on.[/color]" % [flag["name"], sent, "" if sent == 1 else "s"])
-
-
-func _step_fleet_strike_orders() -> void:
-	if fleet_strike_orders.is_empty():
-		return
-	var waiting: Array = []
-	for o in fleet_strike_orders:
-		if game_time < float(o["arrive_t"]):
-			waiting.append(o)
-			continue
-		var t := _ship(str(o["ship_id"]))
-		if t.is_empty() or not bool(t["alive"]):
-			continue
-		var cap: Dictionary = t.get("captain", {})
-		var personality := str(cap.get("personality", "steady"))
-		var pname: String = str(OfficerPersonalityType.display_name(personality)).to_lower()
-		if pname.begins_with("hard") or pname.begins_with("glory"):
-			var who := "%s %s" % [_captain_rank(t, hostiles if _is_hostile(t) else friendlies), str(cap.get("name", "her captain"))]
-			if _is_hostile(t):
-				cap["known"] = true
-				_log("[color=#ffaa55]%s refuses the order to strike: %s (%s) fights on.[/color]" % [_shown_name(t), who, OfficerPersonalityType.display_name(personality)])
-			else:
-				_log("[color=#80ff99]%s ignores the order to strike: %s (%s) fights on.[/color]" % [t["name"], who, OfficerPersonalityType.display_name(personality)])
-			continue
-		_strike_colors(t, "ordered by %s" % str(o["flag_name"]), false)
-	fleet_strike_orders = waiting
-
-
-# HOUSE: at the end of each cycle the AI captain judges whether the fight is hopeless, and may
-# surrender rather than be destroyed (D2.224 makes surrender worth fewer points to the enemy).
-func _ai_consider_surrender(ai: Dictionary) -> void:
-	if not bool(ai["alive"]):
-		return
-	var reasons := PackedStringArray()
-	var chance := 0
-	var disabled := _disabled_reason(ai)
-	if disabled != "":
-		reasons.append(disabled)
-		chance = maxi(chance, AI_SURRENDER_DISABLED)
-	var si_track: Array = ai["data"].get("internals", {}).get("structural_integrity", [])
-	if not si_track.is_empty() and DamageResolverType.uses_book_model(ai):
-		var si_left := si_track.size() - int(ai.get("si_hits", 0))
-		if si_left * 3 <= si_track.size():
-			reasons.append("structure failing, %d of %d left" % [si_left, si_track.size()])
-			chance = maxi(chance, AI_SURRENDER_CRIPPLED)
-	if int(ai["magazine"]) <= 0 and _effective_launcher_boxes(ai).is_empty():
-		reasons.append("no missiles left")
-		chance = maxi(chance, AI_SURRENDER_CRIPPLED)
-	if reasons.is_empty():
-		return
-	# The captain's personality moves the odds (HOUSE): a hard-liner holds on, a compassionate captain gives in sooner.
-	var personality := str(ai.get("captain", {}).get("personality", "steady"))
-	chance = clampi(chance + int(OfficerPersonalityType.field(personality, "strike")), 0, 10)
-	var roll := randi_range(1, 10)
-	_log("%s's captain weighs surrender (%s): rolled %d, strikes on %d or less." % [_shown_name(ai), ", ".join(reasons), roll, chance])
-	if roll <= chance:
-		_strike_colors(ai, ", ".join(reasons))
-
-
-func _on_strike_pressed() -> void:
-	if state != "plan" or replay_mode:
-		return
-	var ship := _active_friendly()
-	if not bool(ship["alive"]):
-		return
-	var now := Time.get_ticks_msec()
-	if now < strike_armed_until and strike_armed_ship == str(ship["id"]):
-		strike_armed_until = 0
-		strike_btn.text = "Strike colors..."
-		_strike_colors(ship, "ordered by you")
-		if battle_end_pending:
-			_end_game()
-		_update_status()
-		queue_redraw()
-		return
-	strike_armed_until = now + 3000
-	strike_armed_ship = str(ship["id"])
-	strike_btn.text = "Confirm: strike %s" % ship["name"]
-	_log("Press again within 3 seconds to surrender %s. A surrendered ship gives the enemy fewer points than one destroyed (D2.224)." % ship["name"])
 
 
 func _pivot_fraction(s: Dictionary) -> float:
@@ -8589,49 +7831,6 @@ func _salvos_at(target_id: String, side: String) -> Array:
 	return out
 
 
-func _send_strike_notice(s: Dictionary) -> void:
-	var other := "friendly" if _is_hostile(s) else "hostile"
-	if _salvos_at(str(s["id"]), other).is_empty():
-		return
-	var flag := _side_decider(friendlies if other == "friendly" else hostiles)
-	if flag.is_empty():
-		return
-	var lag := LightSpeedType.lag_seconds(Vector2(s["pos"]).distance_to(Vector2(flag["pos"])))
-	strike_notices.append({"struck_id": str(s["id"]), "side": other, "flag_id": str(flag["id"]), "arrive_t": game_time + lag})
-	_add_light_signal(Vector2(s["pos"]), str(flag["id"]), "", lag, STRIKE_NOTICE_COL, "STRUCK")
-	if other == "friendly":
-		_log("[color=#fff38c]%s's surrender signal reaches %s in %.1f s; your salvos already on their way keep coming until then.[/color]" % [_shown_name(s), flag["name"], lag])
-
-
-func _step_strike_notices() -> void:
-	if strike_notices.is_empty():
-		return
-	var waiting: Array = []
-	for n in strike_notices:
-		if game_time < float(n["arrive_t"]):
-			waiting.append(n)
-			continue
-		var side := str(n["side"])
-		var flag := _ship(str(n["flag_id"]))
-		if flag.is_empty() or not bool(flag["alive"]):
-			flag = _side_decider(friendlies if side == "friendly" else hostiles)
-		if flag.is_empty():
-			continue
-		var orders := 0
-		for m in _salvos_at(str(n["struck_id"]), side):
-			var lag := LightSpeedType.lag_seconds(Vector2(flag["pos"]).distance_to(Vector2(m["pos"])))
-			m["recall_t"] = game_time + lag
-			orders += 1
-			_add_light_signal(Vector2(flag["pos"]), "", "", lag, STRIKE_NOTICE_COL, "RETARGET")
-			var sig: Dictionary = light_signals[light_signals.size() - 1]
-			sig["salvo"] = str(int(m["id"]))
-			sig["src"] = str(flag["id"])
-		_record_event("strike_notice", {"ship_id": str(n["struck_id"]), "side": side, "flagship_id": str(flag["id"]), "salvos": orders})
-		if side == "friendly" and orders > 0:
-			_log("[color=#fff38c]%s hears that %s has struck and orders %d salvo%s onto other targets.[/color]" % [flag["name"], _shown_name(_ship(str(n["struck_id"]))), orders, "" if orders == 1 else "s"])
-	strike_notices = waiting
-
-
 # ---------- missile retargeting (Build 66, section 6e item 3) ----------
 
 const RETARGET_MQL_PENALTY := 2   # HOUSE: a salvo that loses its target and finds another is worse at it (like off-bore)
@@ -8713,7 +7912,7 @@ func _finish_cycle() -> void:
 		_damage_control(s)
 		_update_stamina(s)
 	for s in hostiles:
-		_ai_consider_surrender(s)
+		strike_ops._ai_consider_surrender(s)
 	if battle_end_pending:
 		_end_game()
 	else:
@@ -8732,7 +7931,7 @@ func _end_game() -> void:
 	state = "over"
 	commit_btn.disabled = true
 	launch_btn.disabled = true
-	_secure_boardings()
+	boarding_ops._secure_boardings()
 	if not _any_alive(hostiles):
 		var prizes: Array = hostiles.filter(func(e) -> bool: return bool(e.get("struck", false)))
 		if not prizes.is_empty():
@@ -9182,53 +8381,6 @@ func _ai_steer_formations() -> void:
 		anchor["coast"] = false
 
 
-# The enemy commander decides targets, escorts and withdrawals for the whole enemy fleet, then each
-# enemy ship plans its own movement and salvos. It only sees friendlies its sensors hold.
-func _ai_plan_all() -> void:
-	# Before the enemy has seen anything, it expects your fleet where it was when the battle began.
-	if ai_search_point == null:
-		var living_friends := _living(friendlies)
-		if not living_friends.is_empty():
-			var centre := Vector2.ZERO
-			for fr in living_friends:
-				centre += Vector2(fr["pos"])
-			ai_search_point = centre / float(living_friends.size())
-	for s in hostiles:
-		_ai_choose_alert(s)
-	var hostile_views: Array = []
-	for s in hostiles:
-		hostile_views.append({"id": str(s["id"]), "pos": Vector2(s["pos"]), "alive": bool(s["alive"]),
-			"hull_frac": _health_fraction(s), "crippled": _disabled_reason(s) != ""})
-	var friendly_views: Array = []
-	for s in friendlies:
-		# Build 75: the commander judges damage and tubes only as far as it has identified each ship.
-		friendly_views.append({"id": str(s["id"]), "pos": _ai_believed_pos(s), "alive": bool(s["alive"]),
-			"hull_frac": _apparent_health(s), "known": contact_manager.is_currently_detected("hostile", str(s["id"])),
-			"threat": _apparent_threat(s)})
-	var previous := commander_plan
-	commander_plan = FleetCommanderType.plan(hostile_views, friendly_views, previous)
-	_log_commander(previous, commander_plan)
-	_ai_consider_ping()
-	var assign: Dictionary = commander_plan["assign"]
-	var escort: Dictionary = commander_plan["escort"]
-	var withdraw: Dictionary = commander_plan["withdraw"]
-	for s in hostiles:
-		var sid := str(s["id"])
-		if assign.has(sid):
-			s["ai_target_id"] = str(assign[sid])
-		s["ai_escort_of"] = str(escort.get(sid, ""))
-		s["escort_partner"] = s["ai_escort_of"] != ""
-		s["ai_withdraw"] = withdraw.has(sid)
-	_ai_spread_fire()
-	# Enemy formation: ships detached to escort or withdraw leave it; the rest steer as one body.
-	for s in hostiles:
-		if not _formation_of(s).is_empty() and (bool(s.get("ai_withdraw", false)) or str(s.get("ai_escort_of", "")) != ""):
-			_leave_formation(s)
-	_ai_steer_formations()
-	for s in hostiles:
-		_ai_plan(s)
-
-
 # ---------- fleet fire distribution (Build 68, section 6e item 2) ----------
 # The planning rule is in combat/fire_distribution.gd. Here: what each ship can deliver, what each
 # target needs, and who goes first.
@@ -9332,62 +8484,6 @@ func _spread_player_fire(volley: Array, chosen: Dictionary) -> Dictionary:
 	return plan
 
 
-# Missiles an enemy ship would put out this cycle (as _ai_plan plans its salvos).
-func _ai_cycle_volley(s: Dictionary) -> int:
-	var tubes := _effective_launcher_boxes(s).size()
-	var ammo := int(s["magazine"])
-	var total := 0
-	for _t in AI_SALVO_TIMES:
-		var n := mini(10, mini(tubes, ammo))
-		if n <= 0:
-			break
-		total += n
-		ammo -= n
-	return total
-
-
-# Enemy side: after the commander picks targets, ships that can fire spread over the friendly ships
-# the enemy holds, the commander's focus (or the most common pick) first.
-func _ai_spread_fire() -> void:
-	var volley: Array = []
-	var picks := {}
-	for s in hostiles:
-		if not bool(s["alive"]) or bool(s.get("ai_withdraw", false)) or bool(_bridge_state(s)["gone"]):
-			continue
-		var n := _ai_cycle_volley(s)
-		if n <= 0:
-			continue
-		volley.append({"ship": s, "missiles": n})
-		var pick := str(s.get("ai_target_id", ""))
-		picks[pick] = int(picks.get(pick, 0)) + 1
-	var known: Array = []
-	for f in friendlies:
-		if bool(f["alive"]) and contact_manager.is_currently_detected("hostile", str(f["id"])):
-			known.append(f)
-	if volley.size() < 2 or known.size() < 2:
-		return
-	var chosen := _ship(str(commander_plan.get("focus_id", "")))
-	if chosen.is_empty() or not bool(chosen["alive"]):
-		var best_pick := ""
-		for pick in picks.keys():
-			if best_pick == "" or int(picks[pick]) > int(picks[best_pick]):
-				best_pick = str(pick)
-		chosen = _ship(best_pick)
-	var plan := _spread_fire(volley, known, chosen, FIRE_SPREAD_SHARE)
-	if plan.is_empty():
-		return
-	var pairs := PackedStringArray()
-	for v in volley:
-		var sh: Dictionary = v["ship"]
-		if plan.has(str(sh["id"])):
-			sh["ai_target_id"] = str(plan[str(sh["id"])])
-			pairs.append("%s on %s" % [_shown_name(sh), _ship(str(sh["ai_target_id"])).get("name", "?")])
-	var note := ", ".join(pairs)
-	if FireDistributionType.targets_engaged(plan) > 1 and note != ai_spread_note:
-		_log("[color=#ff9070]Enemy commander spreads fire: %s.[/color]" % note)
-	ai_spread_note = note
-
-
 # Commander orders go in the log only when they change, so a long battle does not fill it up.
 func _log_commander(before: Dictionary, after: Dictionary) -> void:
 	var doctrine := str(after.get("doctrine", "none"))
@@ -9437,68 +8533,6 @@ func _ai_steer(s: Dictionary) -> void:
 	s["coast"] = false
 
 
-func _ai_plan(ai: Dictionary) -> void:
-	var plan: Array = []
-	ai["ai_fire_plan"] = plan
-	if not bool(ai["alive"]):
-		return
-	var target := _target_of(ai)
-	if target.is_empty():
-		return
-	ai["ai_target_id"] = str(target["id"])
-	# Steering goes for where the enemy believes the target is (it may be hiding or lost).
-	var believed := _ai_believed_pos(target)
-	var range_to_target: float = Vector2(ai["pos"]).distance_to(believed)
-	ai["coast"] = false
-	if bool(ai.get("ai_withdraw", false)):
-		# Badly hurt: turn away at full thrust; keep countermissiles for self-defence, fire no salvos.
-		ai["plan_facing"] = (Vector2(ai["pos"]) - believed).angle()
-		ai["plan_thrust"] = 1.0
-		return
-	if str(ai.get("ai_escort_of", "")) == "" and _formation_of(ai).is_empty():
-		# Escorts are steered every tick by _ai_steer; everyone else closes, then eases off inside hold range.
-		ai["plan_facing"] = (believed - Vector2(ai["pos"])).angle()
-		ai["plan_thrust"] = 1.0 if range_to_target > AI_HOLD_RANGE else AI_HOLD_THRUST
-	if bool(_bridge_state(ai)["gone"]):
-		return
-	var range_now := int(round(ai["pos"].distance_to(target["pos"])))
-	var target_contact := contact_manager.quality_name("hostile", str(target["id"]))
-	if not contact_manager.can_target("hostile", str(target["id"])):
-		if range_now <= AI_FIRE_RANGE:
-			_log("%s holds missile fire: %s contact quality is %s, not TARGET QUALITY." % [_shown_name(ai), _shown_name(target), target_contact])
-		return
-	# Build 79: the captain judges whether and how to fire (_ai_fire_decision).
-	var decision := _ai_fire_decision(ai, target, float(range_now))
-	if not bool(decision["fire"]):
-		ai["ai_hold_reason"] = str(decision["why"])
-		return
-	ai["ai_hold_reason"] = ""
-	var surviving_launchers := _effective_launcher_boxes(ai).size()
-	var remaining_ammo := int(ai["magazine"])
-	var use_ballistic := bool(decision["ballistic"])
-	var drift_s := float(decision["delay"])
-	for fire_time in AI_SALVO_TIMES:
-		var salvo_size := mini(10, mini(surviving_launchers, remaining_ammo))
-		if salvo_size <= 0:
-			break
-		var activation_delay := maxf(0.5, drift_s - float(fire_time)) if use_ballistic else 0.0
-		plan.append({
-			"t": float(fire_time),
-			"target_id": str(target["id"]),
-			"n": salvo_size,
-			"fired": false,
-			"ballistic": use_ballistic,
-			"activation_delay": activation_delay,
-			"activation_time": game_time + drift_s if use_ballistic else game_time + float(fire_time),
-		})
-		remaining_ammo -= salvo_size
-	if not plan.is_empty():
-		if use_ballistic:
-			_log("%s plans %d ballistic salvos at %s at T+0, T+4, and T+8, synchronized to activate at mission %.1f s." % [_shown_name(ai), plan.size(), _shown_name(target), game_time + drift_s])
-		else:
-			_log("%s plans %d powered salvos at %s this cycle at T+0, T+4, and T+8." % [_shown_name(ai), plan.size(), _shown_name(target)])
-
-
 # Build 79 (owner: the enemy commander should use judgement about firing). Returns {"fire",
 # "ballistic", "delay" (seconds the salvos drift before their drives light), "why"}.
 # - Inside AI_FIRE_RANGE: fire, as before (ballistic beyond AI_BALLISTIC_MIN_RANGE, 12 s drift).
@@ -9509,60 +8543,6 @@ func _ai_plan(ai: Dictionary) -> void:
 const AI_LONG_DRIFT_MAX := 60.0     # seconds: the longest drift the enemy will plan
 const AI_LONG_MIN_CLOSING := 1.0    # hex/s: slower than this, a long shot never arrives
 const AI_LONG_SHOT_MAG := 0.4       # share of a full magazine needed before taking long shots
-
-
-func _ai_fire_decision(ai: Dictionary, target: Dictionary, range_now: float) -> Dictionary:
-	if range_now <= AI_FIRE_RANGE:
-		return {"fire": true, "ballistic": range_now > AI_BALLISTIC_MIN_RANGE, "delay": AI_COMMON_ACTIVATION_DELAY, "why": ""}
-	var to_target: Vector2 = (Vector2(target["pos"]) - Vector2(ai["pos"])).normalized()
-	var closing: float = (Vector2(ai["vel"]) - Vector2(target["vel"])).dot(to_target)
-	if closing < AI_LONG_MIN_CLOSING:
-		return {"fire": false, "ballistic": false, "delay": 0.0, "why": "not closing fast enough for a long shot"}
-	var drift := (range_now - AI_FIRE_RANGE * 0.9) / closing
-	if drift > AI_LONG_DRIFT_MAX:
-		return {"fire": false, "ballistic": false, "delay": 0.0, "why": "too far even for a ballistic shot (%.0f s drift)" % drift}
-	var full := float(maxi(1, int(ai.get("magazine_max", ai["magazine"]))))
-	if float(ai["magazine"]) / full < AI_LONG_SHOT_MAG:
-		return {"fire": false, "ballistic": false, "delay": 0.0, "why": "saving missiles for a closer shot"}
-	return {"fire": true, "ballistic": true, "delay": maxf(AI_COMMON_ACTIVATION_DELAY, drift), "why": ""}
-
-
-func _run_ai_fire_plan(ai: Dictionary) -> void:
-	if not bool(ai["alive"]):
-		return
-	for order in ai.get("ai_fire_plan", []):
-		if bool(order["fired"]) or cycle_t + QUEUE_EPSILON < float(order["t"]):
-			continue
-		order["fired"] = true
-		var target := _ship(str(order["target_id"]))
-		if target.is_empty() or not bool(target.get("alive", false)):
-			target = _nearest_enemy(ai)
-			if target.is_empty():
-				continue
-		# The ballistic choice was made at cycle start. Re-check the range now that the salvo is fired.
-		var range_now := int(round(ai["pos"].distance_to(target["pos"])))
-		var mode := FleetCommanderType.resolve_fire_mode(
-			bool(order.get("ballistic", false)), float(order.get("activation_delay", 0.0)), float(range_now), AI_BALLISTIC_MIN_RANGE)
-		var ballistic := bool(mode["ballistic"])
-		var activation_delay := float(mode["activation_delay"])
-		if bool(mode["switched"]):
-			_log("%s re-checks its salvo at range %d: too close for ballistic, launching powered." % [_shown_name(ai), range_now])
-		# An escort or a turning ship may have nothing bearing; it skips the salvo quietly.
-		if int(_tubes_bearing(ai, target, float(ai["facing"]))["count"]) == 0:
-			continue
-		# The enemy crew can fumble too: a late salvo goes back on the plan, a botched one is lost.
-		if not bool(order.get("fumble_checked", false)):
-			order["fumble_checked"] = true
-			var slip := _crew_fumble(ai, "TAC", "a salvo")
-			if slip == "fail":
-				continue
-			if slip.begins_with("delay:"):
-				var late := cycle_t + float(slip.trim_prefix("delay:"))
-				if late < CYCLE_SECONDS - QUEUE_EPSILON:
-					order["t"] = late
-					order["fired"] = false
-				continue
-		_launch(ai, target, int(order["n"]), false, [], ballistic, activation_delay)
 
 
 # ---------- combat ----------
@@ -10644,7 +9624,7 @@ func _update_status() -> void:
 	if strike_btn != null:
 		strike_btn.disabled = replay_mode or state != "plan" or not bool(_active_friendly()["alive"])
 	if demand_btn != null:
-		var demand_wait := _demand_wait()
+		var demand_wait := strike_ops._demand_wait()
 		if demand_queued:
 			demand_btn.text = "Demand: queued"
 		elif not pending_demand.is_empty():
@@ -10933,7 +9913,7 @@ func _draw() -> void:
 			continue
 		_draw_shimmer(str(fx["side"]), _ship_tons(hit_ship), hit_screen, float(hit_ship["facing"]), _ship_screen_half_length(hit_ship, px),
 			clampf(float(fx["age"]) / float(fx["duration"]), 0.0, 1.0), float(fx["strength"]))
-	_draw_boarding(mid_world, mid_screen, px, font)
+	boarding_ops._draw_boarding(mid_world, mid_screen, px, font)
 
 	# Formation centre: a small cross where the formation (and its heading wheel) is.
 	for fid in formations:
@@ -11377,8 +10357,6 @@ func _draw_range_ring(_s: Dictionary, radius: float, col: Color, label: String, 
 	draw_arc(c, radius * px, 0.0, TAU, 96, Color(col.r, col.g, col.b, 0.5), 1.5)
 	if label != "":
 		draw_string(font, c + Vector2(0, -radius * px - 4), label, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, col)
-
-
 
 
 func _zoom_at(mouse: Vector2, factor: float) -> void:

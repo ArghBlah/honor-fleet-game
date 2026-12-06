@@ -1,0 +1,99 @@
+extends RefCounted
+
+# The right-click ship menu.
+# Moved out of playtest.gd (Build 80). Same rules, same code; the only change is that it reaches
+# the battle state through `g` (the playtest scene). Calls and variables of playtest.gd read as g.something.
+
+const CommandIconsType = preload("res://scripts/ui/command_icons.gd")
+const SilentRunningType = preload("res://scripts/combat/silent_running.gd")
+
+var g
+
+
+func _init(host) -> void:
+	g = host
+
+func _build_ship_menu() -> void:
+	g.ship_menu = PopupMenu.new()
+	g.ship_menu.add_theme_constant_override("icon_max_width", g.CMD_ICON_PX)
+	g.ship_menu.id_pressed.connect(_on_ship_menu)
+	g.add_child(g.ship_menu)
+
+func _open_ship_menu(key: String, at: Vector2) -> void:
+	if g.state != "plan" or g.replay_mode:
+		return
+	var s = g._ship(key)
+	if s.is_empty() or not bool(s["alive"]):
+		return
+	if not (key in g.launch_group):
+		g._on_roster_picked(key)
+	var active = g._active_friendly()
+	var group_note = " (%d ships)" % g.launch_group.size() if g.launch_group.size() > 1 else ""
+	g.ship_menu.clear()
+	g.ship_menu.add_separator("%s%s" % [active["name"], group_note])
+	g.ship_menu.add_item("Cancel move orders", g.MENU_CANCEL_MOVE)
+	g.ship_menu.add_icon_item(g._icon("broadside"), "Broadside to the enemy", g.MENU_BROADSIDE)
+	g.ship_menu.add_separator("Formation")
+	var form = g._formation_of(active)
+	var current_type = str(form.get("type", "none")) if not form.is_empty() else "none"
+	for i in range(g.FORMATION_TYPES.size()):
+		g.ship_menu.add_radio_check_item(str(g.FORMATION_TYPES[i][1]), g.MENU_FORMATION + i)
+		g.ship_menu.set_item_checked(g.ship_menu.get_item_index(g.MENU_FORMATION + i), str(g.FORMATION_TYPES[i][0]) == current_type)
+	var spacing = float(form.get("spacing", g.formation_spacing_spin.value)) if not form.is_empty() else float(g.formation_spacing_spin.value)
+	for i in range(g.SPACING_CHOICES.size()):
+		var hx: int = g.SPACING_CHOICES[i]
+		g.ship_menu.add_radio_check_item("Spacing %d hexes%s" % [hx, " (screen: escorts share PD)" if hx <= 3 else ""], g.MENU_SPACING + i)
+		g.ship_menu.set_item_checked(g.ship_menu.get_item_index(g.MENU_SPACING + i), roundi(spacing) == hx)
+	g.ship_menu.add_separator("Wedge")
+	var wedge = str(active.get("wedge_side", ""))
+	var wedge_names = ["Level", "Wedge to port", "Wedge to starboard"]
+	var wedge_icons = ["wedge_level", "wedge_port", "wedge_starboard"]
+	for i in range(3):
+		g.ship_menu.add_icon_radio_check_item(g._icon(wedge_icons[i]), wedge_names[i], g.MENU_WEDGE + i)
+		g.ship_menu.set_item_checked(g.ship_menu.get_item_index(g.MENU_WEDGE + i), wedge == ["", "port", "starboard"][i])
+	g.ship_menu.add_separator("Countermissiles")
+	var posture = str(active.get("cm_posture", "standard"))
+	var postures = ["manual", "light", "standard", "heavy"]
+	for i in range(4):
+		g.ship_menu.add_icon_radio_check_item(g._icon("cm_%d" % i), "CM %s" % postures[i], g.MENU_CM + i)
+		g.ship_menu.set_item_checked(g.ship_menu.get_item_index(g.MENU_CM + i), posture == postures[i])
+	g.ship_menu.add_separator("Crew alert")
+	for i in range(g.ALERT_LEVELS.size()):
+		var level: String = g.ALERT_LEVELS[i]
+		g.ship_menu.add_icon_radio_check_item(CommandIconsType.texture("alert", g.ALERT_LAMP.get(level, Color.WHITE)), str(g.ALERT_NAMES[level]), g.MENU_ALERT + i)
+		g.ship_menu.set_item_checked(g.ship_menu.get_item_index(g.MENU_ALERT + i), g._alert(active) == level)
+	g.ship_menu.add_separator("Emissions")
+	var silent_text = "Run silent"
+	if SilentRunningType.is_silent(active):
+		silent_text = "Go loud (%d s to full drive)" % int(SilentRunningType.WAKE_S)
+	elif SilentRunningType.is_waking(active):
+		silent_text = "Run silent again"
+	g.ship_menu.add_icon_item(g._icon("silent"), silent_text, g.MENU_SILENT)
+	g.ship_menu.reset_size()
+	g.ship_menu.position = Vector2i(at)
+	g.ship_menu.popup()
+
+func _on_ship_menu(id: int) -> void:
+	if id == g.MENU_CANCEL_MOVE:
+		g._cancel_move_orders()
+	elif id == g.MENU_BROADSIDE:
+		g._on_broadside()
+	elif id >= g.MENU_SILENT:
+		g._on_silent_pressed()
+	elif id >= g.MENU_ALERT:
+		g.alert_option.select(id - g.MENU_ALERT)
+		g._on_alert_selected(id - g.MENU_ALERT)
+	elif id >= g.MENU_CM:
+		g.cm_posture_option.select(id - g.MENU_CM)
+		g._on_cm_posture_selected(id - g.MENU_CM)
+	elif id >= g.MENU_WEDGE:
+		g.wedge_option.select(id - g.MENU_WEDGE)
+		g._order_wedge(g._active_friendly(), ["", "port", "starboard"][id - g.MENU_WEDGE])
+	elif id >= g.MENU_SPACING:
+		g.formation_spacing_spin.value = float(g.SPACING_CHOICES[id - g.MENU_SPACING])
+		g._log("Formation spacing: %d hexes." % int(g.SPACING_CHOICES[id - g.MENU_SPACING]))
+	elif id >= g.MENU_FORMATION:
+		g.formation_option.select(id - g.MENU_FORMATION)
+		g._on_formation_selected(id - g.MENU_FORMATION)
+	g._update_status()
+	g.queue_redraw()

@@ -89,9 +89,10 @@ Working with the owner
 
 ## 1. Status
 
-- Latest build: 79. `BUILD_LABEL` in playtest.gd reads 79.
+- Latest build: 80 (refactor only, no rule changes; not yet confirmed in Godot). `BUILD_LABEL` in playtest.gd reads 80.
 - Scenario: chosen on the deployment screen, 1-12 ships per side (default Falcon + Apollo vs Chanson, 200 hexes).
-- playtest.gd is ~11,700 lines (11,661 at Build 79; 11,474 at Build 78; 11,375 at Build 77; 11,137 at Build 76; 10,545 at Build 75; 10,317 at Build 74; 9,167 at Build 64). Extracted so far:
+- playtest.gd is ~10,640 lines (10,639 at Build 80; 11,661 at Build 79; 11,474 at Build 78; 11,375 at Build 77; 11,137 at Build 76; 10,545 at Build 75; 10,317 at Build 74; 9,167 at Build 64). Extracted so far:
+  Build 80 (host-reference modules, see "Build 80" below): combat/boarding_ops, strike_ops, ship_menu_ops, enemy_fire_ops, engineering_ops;
   combat/boarding (Build 76, rules only), combat/cm_planner and combat/ship_explosion (Build 70), ui/ship_silhouette (Build 69), combat/fire_distribution (Build 68), ui/command_icons (Build 67), combat/silent_running (Build 65),
   combat/missile_controller, combat/defense_resolver, ship_motion, control_groups, firing_arcs,
   fleet_commander, formation_planner; damage_resolver, hit_location_grid, ship_damage_state;
@@ -115,6 +116,17 @@ Working with the owner
 
 ### Build history since the notes were consolidated
 
+- Build 80: refactor only. Five blocks moved out of playtest.gd into combat/*_ops.gd: boarding_ops (boarding
+  craft, fights, captures, AI boarding, boarding drawing), strike_ops (strike colours, fleet strikes, strike
+  notices, demands, AI surrender), ship_menu_ops (right-click menu), enemy_fire_ops (_ai_plan_all, _ai_plan,
+  cycle volley, fire spreading, fire decision, fire plan), engineering_ops (engineering stores). Pattern: each
+  is a RefCounted with `var g` (the playtest scene); code reads `g.some_var` / `g._some_func()`. State and
+  constants stay in playtest.gd. Playtest holds one typed instance per module (`boarding_ops` etc., made at the
+  top of `_ready`) and calls `boarding_ops._launch_queued_boarding()`. Inside the modules, `var x := ...` became
+  `var x = ...` (calls through `g` return Variant, which `:=` rejects). To move another block the same way: the
+  script is scratch work, not kept in the repo; ask for it again, or do it by hand following this pattern.
+  Playtest 11,661 -> 10,639 lines. If a module function fails at run time with "Invalid access to property or
+  key" it is a missed `g.` prefix: add it.
 - Build 23: replay crash fix; all rolls use 2d10- (A1.2); ECM table rows combined for odd salvo sizes
   (C5.125); weapon hits land on the mount facing the attacker (C6.412-413); magazine hits lose 2d10-
   missiles (C6.433); firing-arc tests run.

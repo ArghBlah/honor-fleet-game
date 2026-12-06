@@ -1,0 +1,259 @@
+extends RefCounted
+
+# Striking colours: strike orders, fleet strikes, strike notices, demands to surrender and the AI's surrender choice.
+# Moved out of playtest.gd (Build 80). Same rules, same code; the only change is that it reaches
+# the battle state through `g` (the playtest scene). Calls and variables of playtest.gd read as g.something.
+
+const DamageResolverType = preload("res://scripts/damage_resolver.gd")
+const LightSpeedType = preload("res://scripts/combat/light_speed.gd")
+const OfficerPersonalityType = preload("res://scripts/combat/officer_personality.gd")
+
+var g
+
+
+func _init(host) -> void:
+	g = host
+
+func _strike_colors(s: Dictionary, reason: String, fleet_order: bool = true) -> void:
+	if not bool(s["alive"]):
+		return
+	var side_ships: Array = g.hostiles if g._is_hostile(s) else g.friendlies
+	var was_flag = str(g._side_decider(side_ships).get("id", "")) == str(s["id"])
+	s["alive"] = false
+	s["struck"] = true
+	g._record_event("ship_struck", {"ship_id": str(s["id"]), "name": str(s["name"]), "reason": reason})
+	# Build 74: a ship that strikes answers your hail, so you learn who she is.
+	if g._is_hostile(s):
+		g.identified_contacts[str(s["id"])] = g.ID_NAMED
+	else:
+		g.enemy_identified[str(s["id"])] = g.ID_NAMED
+	g._log("[color=yellow]%s strikes her colors (%s).[/color]" % [s["name"], reason])
+	_send_strike_notice(s)
+	if was_flag and fleet_order:
+		_order_fleet_strike(s, side_ships)
+	g.battle_end_pending = not g._any_alive(g.friendlies) or not g._any_alive(g.hostiles)
+
+func _order_fleet_strike(flag: Dictionary, side_ships: Array) -> void:
+	var sent = 0
+	for t in side_ships:
+		if str(t["id"]) == str(flag["id"]) or not bool(t["alive"]):
+			continue
+		var lag = LightSpeedType.lag_seconds(Vector2(flag["pos"]).distance_to(Vector2(t["pos"])))
+		g.fleet_strike_orders.append({"ship_id": str(t["id"]), "flag_name": str(flag["name"]), "arrive_t": g.game_time + lag})
+		g._add_light_signal(Vector2(flag["pos"]), str(t["id"]), "", lag, Color(1.0, 0.6, 0.3), "STRIKE")
+		if g._is_hostile(t):
+			g.light_signals[g.light_signals.size() - 1]["src"] = str(flag["id"])
+		sent += 1
+	if sent > 0:
+		if g._is_hostile(flag):
+			g._log("[color=#80ff99]%s orders the rest of her fleet (%d ship%s) to strike.[/color]" % [flag["name"], sent, "" if sent == 1 else "s"])
+		else:
+			g._log("[color=orange]Your flagship %s orders the rest of the fleet (%d ship%s) to strike. Hard-line captains may fight on.[/color]" % [flag["name"], sent, "" if sent == 1 else "s"])
+
+func _step_fleet_strike_orders() -> void:
+	if g.fleet_strike_orders.is_empty():
+		return
+	var waiting: Array = []
+	for o in g.fleet_strike_orders:
+		if g.game_time < float(o["arrive_t"]):
+			waiting.append(o)
+			continue
+		var t = g._ship(str(o["ship_id"]))
+		if t.is_empty() or not bool(t["alive"]):
+			continue
+		var cap: Dictionary = t.get("captain", {})
+		var personality = str(cap.get("personality", "steady"))
+		var pname: String = str(OfficerPersonalityType.display_name(personality)).to_lower()
+		if pname.begins_with("hard") or pname.begins_with("glory"):
+			var who = "%s %s" % [g._captain_rank(t, g.hostiles if g._is_hostile(t) else g.friendlies), str(cap.get("name", "her captain"))]
+			if g._is_hostile(t):
+				cap["known"] = true
+				g._log("[color=#ffaa55]%s refuses the order to strike: %s (%s) fights on.[/color]" % [g._shown_name(t), who, OfficerPersonalityType.display_name(personality)])
+			else:
+				g._log("[color=#80ff99]%s ignores the order to strike: %s (%s) fights on.[/color]" % [t["name"], who, OfficerPersonalityType.display_name(personality)])
+			continue
+		_strike_colors(t, "ordered by %s" % str(o["flag_name"]), false)
+	g.fleet_strike_orders = waiting
+
+# HOUSE: at the end of each cycle the AI captain judges whether the fight is hopeless, and may
+# surrender rather than be destroyed (D2.224 makes surrender worth fewer points to the enemy).
+func _ai_consider_surrender(ai: Dictionary) -> void:
+	if not bool(ai["alive"]):
+		return
+	var reasons = PackedStringArray()
+	var chance = 0
+	var disabled = g._disabled_reason(ai)
+	if disabled != "":
+		reasons.append(disabled)
+		chance = maxi(chance, g.AI_SURRENDER_DISABLED)
+	var si_track: Array = ai["data"].get("internals", {}).get("structural_integrity", [])
+	if not si_track.is_empty() and DamageResolverType.uses_book_model(ai):
+		var si_left = si_track.size() - int(ai.get("si_hits", 0))
+		if si_left * 3 <= si_track.size():
+			reasons.append("structure failing, %d of %d left" % [si_left, si_track.size()])
+			chance = maxi(chance, g.AI_SURRENDER_CRIPPLED)
+	if int(ai["magazine"]) <= 0 and g._effective_launcher_boxes(ai).is_empty():
+		reasons.append("no missiles left")
+		chance = maxi(chance, g.AI_SURRENDER_CRIPPLED)
+	if reasons.is_empty():
+		return
+	# The captain's personality moves the odds (HOUSE): a hard-liner holds on, a compassionate captain gives in sooner.
+	var personality = str(ai.get("captain", {}).get("personality", "steady"))
+	chance = clampi(chance + int(OfficerPersonalityType.field(personality, "strike")), 0, 10)
+	var roll = randi_range(1, 10)
+	g._log("%s's captain weighs surrender (%s): rolled %d, strikes on %d or less." % [g._shown_name(ai), ", ".join(reasons), roll, chance])
+	if roll <= chance:
+		_strike_colors(ai, ", ".join(reasons))
+
+func _on_strike_pressed() -> void:
+	if g.state != "plan" or g.replay_mode:
+		return
+	var ship = g._active_friendly()
+	if not bool(ship["alive"]):
+		return
+	var now = Time.get_ticks_msec()
+	if now < g.strike_armed_until and g.strike_armed_ship == str(ship["id"]):
+		g.strike_armed_until = 0
+		g.strike_btn.text = "Strike colors..."
+		_strike_colors(ship, "ordered by you")
+		if g.battle_end_pending:
+			g._end_game()
+		g._update_status()
+		g.queue_redraw()
+		return
+	g.strike_armed_until = now + 3000
+	g.strike_armed_ship = str(ship["id"])
+	g.strike_btn.text = "Confirm: strike %s" % ship["name"]
+	g._log("Press again within 3 seconds to surrender %s. A surrendered ship gives the enemy fewer points than one destroyed (D2.224)." % ship["name"])
+
+func _send_strike_notice(s: Dictionary) -> void:
+	var other = "friendly" if g._is_hostile(s) else "hostile"
+	if g._salvos_at(str(s["id"]), other).is_empty():
+		return
+	var flag = g._side_decider(g.friendlies if other == "friendly" else g.hostiles)
+	if flag.is_empty():
+		return
+	var lag = LightSpeedType.lag_seconds(Vector2(s["pos"]).distance_to(Vector2(flag["pos"])))
+	g.strike_notices.append({"struck_id": str(s["id"]), "side": other, "flag_id": str(flag["id"]), "arrive_t": g.game_time + lag})
+	g._add_light_signal(Vector2(s["pos"]), str(flag["id"]), "", lag, g.STRIKE_NOTICE_COL, "STRUCK")
+	if other == "friendly":
+		g._log("[color=#fff38c]%s's surrender signal reaches %s in %.1f s; your salvos already on their way keep coming until then.[/color]" % [g._shown_name(s), flag["name"], lag])
+
+func _step_strike_notices() -> void:
+	if g.strike_notices.is_empty():
+		return
+	var waiting: Array = []
+	for n in g.strike_notices:
+		if g.game_time < float(n["arrive_t"]):
+			waiting.append(n)
+			continue
+		var side = str(n["side"])
+		var flag = g._ship(str(n["flag_id"]))
+		if flag.is_empty() or not bool(flag["alive"]):
+			flag = g._side_decider(g.friendlies if side == "friendly" else g.hostiles)
+		if flag.is_empty():
+			continue
+		var orders = 0
+		for m in g._salvos_at(str(n["struck_id"]), side):
+			var lag = LightSpeedType.lag_seconds(Vector2(flag["pos"]).distance_to(Vector2(m["pos"])))
+			m["recall_t"] = g.game_time + lag
+			orders += 1
+			g._add_light_signal(Vector2(flag["pos"]), "", "", lag, g.STRIKE_NOTICE_COL, "RETARGET")
+			var sig: Dictionary = g.light_signals[g.light_signals.size() - 1]
+			sig["salvo"] = str(int(m["id"]))
+			sig["src"] = str(flag["id"])
+		g._record_event("strike_notice", {"ship_id": str(n["struck_id"]), "side": side, "flagship_id": str(flag["id"]), "salvos": orders})
+		if side == "friendly" and orders > 0:
+			g._log("[color=#fff38c]%s hears that %s has struck and orders %d salvo%s onto other targets.[/color]" % [flag["name"], g._shown_name(g._ship(str(n["struck_id"]))), orders, "" if orders == 1 else "s"])
+	g.strike_notices = waiting
+
+func _demand_wait() -> int:
+	return int(ceil(maxf(0.0, g.DEMAND_COOLDOWN_S - (g.game_time - g.last_demand_t))))
+
+func _on_demand_pressed() -> void:
+	if g.state != "plan" or g.replay_mode or not g.pending_demand.is_empty():
+		return
+	if g.demand_queued:
+		g.demand_queued = false
+		g._log("Demand to surrender cancelled.")
+	elif _demand_wait() > 0:
+		g._log("You demanded surrender recently. You can try again in %d s." % _demand_wait())
+	elif not g._enemy_on_sensors():
+		g._log("No enemy ship is on your sensors, so there is nobody to hail.")
+	else:
+		g.demand_queued = true
+		g._log("[color=#ffd27a]At the commit, your flagship will hail the enemy and demand their fleet's surrender.[/color]")
+	g._update_status()
+
+func _send_queued_demand() -> void:
+	if not g.demand_queued:
+		return
+	g.demand_queued = false
+	var sender = g._side_decider(g.friendlies)
+	var decider = g._side_decider(g.hostiles)
+	if sender.is_empty() or decider.is_empty():
+		return
+	var lag = LightSpeedType.lag_seconds(Vector2(sender["pos"]).distance_to(Vector2(decider["pos"])))
+	g.last_demand_t = g.game_time
+	g.pending_demand = {"sender_id": str(sender["id"]), "deliver_t": g.game_time + lag, "reply_t": -1.0, "decided": false}
+	g._add_light_signal(Vector2(sender["pos"]), str(decider["id"]), "", lag, Color(1.0, 0.82, 0.48), "DEMAND")
+	var cap: Dictionary = sender.get("captain", {})
+	g._log("[color=#ffd27a]%s %s of %s demands the enemy's surrender. The message reaches them in %.1f s; their answer takes as long to come back.[/color]" % [g._captain_rank(sender, g.friendlies), cap.get("name", "the captain"), sender["name"], lag])
+	g._record_event("demand_surrender", {"ship_id": str(sender["id"])})
+
+# Delivers a demand when the light gets there, decides it on the state of the battle at that moment,
+# and acts on the answer when it reaches you.
+func _step_demand() -> void:
+	if g.pending_demand.is_empty():
+		return
+	if not bool(g.pending_demand["decided"]):
+		if g.game_time < float(g.pending_demand["deliver_t"]):
+			return
+		var decider = g._side_decider(g.hostiles)
+		if decider.is_empty():
+			g.pending_demand = {}
+			return
+		var cap: Dictionary = decider.get("captain", {})
+		var personality = str(cap.get("personality", "steady"))
+		var sender = g._ship(str(g.pending_demand["sender_id"]))
+		var demander = str(sender.get("captain", {}).get("personality", ""))
+		var able = 0
+		var total = 0
+		for e in g.hostiles:
+			if bool(e["alive"]):
+				total += 1
+				if g._disabled_reason(e) == "":
+					able += 1
+		var chance = OfficerPersonalityType.surrender_chance(g._side_strength(g.hostiles), g._side_strength(g.friendlies), able, total, personality, g.enemy_refusals, demander)
+		var roll = randi_range(1, 100)
+		g.pending_demand["decided"] = true
+		g.pending_demand["accepted"] = roll <= chance
+		g.pending_demand["chance"] = chance
+		g.pending_demand["roll"] = roll
+		g.pending_demand["decider_id"] = str(decider["id"])
+		var back_from = Vector2(sender["pos"]) if not sender.is_empty() else Vector2(decider["pos"])
+		g.pending_demand["reply_t"] = g.game_time + LightSpeedType.lag_seconds(Vector2(decider["pos"]).distance_to(back_from))
+		g._add_light_signal(Vector2(decider["pos"]), str(sender.get("id", "")), "", float(g.pending_demand["reply_t"]) - g.game_time, Color(1.0, 0.82, 0.48), "REPLY")
+		g.light_signals[g.light_signals.size() - 1]["src"] = str(decider["id"])
+		return
+	if g.game_time < float(g.pending_demand["reply_t"]):
+		return
+	var answer = g.pending_demand
+	g.pending_demand = {}
+	var decider_ship = g._ship(str(answer["decider_id"]))
+	var dcap: Dictionary = decider_ship.get("captain", {})
+	var personality_id = str(dcap.get("personality", "steady"))
+	dcap["known"] = true
+	var who = "%s %s of %s" % [g._captain_rank(decider_ship, g.hostiles), dcap.get("name", "the enemy commander"), decider_ship.get("name", "the enemy flagship")]
+	var odds = "(%s; needed %d or less on d100, rolled %d)" % [OfficerPersonalityType.display_name(personality_id), int(answer["chance"]), int(answer["roll"])]
+	if bool(answer["accepted"]):
+		g._log("[color=#80ff99]%s answers: %s %s[/color]" % [who, OfficerPersonalityType.field(personality_id, "accept"), odds])
+		for e in g.hostiles:
+			if bool(e["alive"]):
+				_strike_colors(e, "fleet surrender to your demand", false)
+	else:
+		g.enemy_refusals += 1
+		g._log("[color=#ffaa55]%s answers: %s %s[/color]" % [who, OfficerPersonalityType.field(personality_id, "refuse"), odds])
+		if int(answer["chance"]) == 0:
+			g._log("[color=gray]They still think they can win. Weaken their fleet before you ask again.[/color]")
+	g._update_status()
