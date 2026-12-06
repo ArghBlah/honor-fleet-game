@@ -112,7 +112,14 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "80"
+const BUILD_LABEL := "81"
+# Build 81: each ship's own sensor picture, and blind fire (HOUSE; owner 2026-12-06).
+const SIGHT_KEEP_S := 60.0        # seconds of sighting history kept (light crosses 600 hexes in that time)
+const SIGHT_JOIN_S := 0.5         # gaps shorter than this between sightings count as one unbroken track
+const BLIND_SEEKER_RANGE := 30.0  # hexes: a blind salvo's own seekers find an enemy ship this close
+const BLIND_ARRIVE := 3.0         # hexes: a blind salvo this close to its aim point has arrived
+const BLIND_ACQUIRE_MQL := 2      # a blind salvo that finds a ship on its own is worse at it (like a retarget)
+const BLIND_AIM_COL := Color(1.0, 0.62, 0.3)
 const QUEUE_EPSILON := 0.001 # Floating-point tolerance for scheduled orders
 const WEDGE_ROLL_BASE := 12.0    # HOUSE: seconds to roll = this / roll rating (Chanson's 6 rolls in 2 s)
 const HELM_ROLL_TIME := {"POOR": 1.3, "AVG": 1.0, "VETERAN": 0.8, "ELITE": 0.65}  # HOUSE: wedge roll time by helm grade
@@ -348,6 +355,10 @@ var ping_btn: Button
 var pings: Array = []           # ping wavefronts in flight (see _step_pings)
 var ping_holds := {"friendly": {}, "hostile": {}}   # side -> {ship id: game time a ping track ends}
 var ai_blind_cycles := 0        # enemy cycles in a row with nothing on its sensors
+# Build 81: sightings[side][target id][observer id] = [[start, end], ...] game times the observer saw it.
+var sightings := {"friendly": {}, "hostile": {}}
+var blind_aiming := false       # the next right-click sets the aim point of a blind time-bar salvo
+var next_aim_point_id := 1
 var demand_btn: Button
 var demand_queued := false      # a demand to surrender goes out at the next commit
 var pending_demand := {}        # a demand on its way (see _step_demand)
@@ -609,6 +620,8 @@ func _new_game() -> void:
 	pings = []
 	ping_holds = {"friendly": {}, "hostile": {}}
 	ai_blind_cycles = 0
+	sightings = {"friendly": {}, "hostile": {}}
+	blind_aiming = false
 	demand_queued = false
 	pending_demand = {}
 	last_demand_t = -1000.0
@@ -1913,6 +1926,8 @@ func _class_label(s: Dictionary) -> String:
 func _shown_name(s: Dictionary) -> String:
 	if s.is_empty():
 		return "Unknown"
+	if _is_blind_point(s):
+		return "the aim point"
 	match _id_stage(s):
 		ID_NAMED:
 			return str(s.get("name", "Unknown"))
@@ -2018,7 +2033,8 @@ func _nearest_enemy(s: Dictionary, only_known: bool = false) -> Dictionary:
 
 
 # The enemy a friendly ship's orders aim at: the fleet target while it lives, otherwise the nearest
-# enemy (known first). Never empty while any enemy is alive.
+# enemy. Build 81: a friendly ship only aims at enemies it holds a track on itself (own sensors, or a
+# report that has reached it at light speed); with none it returns {} and must fire blind.
 func _target_of(s: Dictionary) -> Dictionary:
 	if _is_hostile(s):
 		var picked := _ship(str(s.get("ai_target_id", "")))
@@ -2026,18 +2042,21 @@ func _target_of(s: Dictionary) -> Dictionary:
 			return picked
 		return _nearest_enemy(s)
 	var own := _ship(str(s.get("order_target_id", "")))
-	if not own.is_empty() and bool(own["alive"]):
+	if not own.is_empty() and bool(own["alive"]) and _ship_holds(s, own):
 		return own
 	var fleet_target := _ship(player_target_id)
-	if not fleet_target.is_empty() and bool(fleet_target["alive"]):
+	if not fleet_target.is_empty() and bool(fleet_target["alive"]) and _ship_holds(s, fleet_target):
 		return fleet_target
-	var known := _nearest_enemy(s, true)
-	return known if not known.is_empty() else _nearest_enemy(s)
+	return _nearest_held(s)
 
 
 # The enemy a queued order aims at: the one chosen when it was queued while that ship lives,
-# otherwise whatever its ship would target now.
+# otherwise whatever its ship would target now. Build 81: a blind order aims at its point.
 func _order_target(q: Dictionary) -> Dictionary:
+	if q.has("blind_point"):
+		if not q.has("_blind_target"):
+			q["_blind_target"] = _blind_point(Vector2(q["blind_point"]))
+		return q["_blind_target"]
 	var chosen := _ship(str(q.get("target_id", "")))
 	if not chosen.is_empty() and bool(chosen["alive"]):
 		return chosen
@@ -2297,6 +2316,12 @@ func _move_click(event: InputEventMouseButton) -> void:
 		_update_status()
 		queue_redraw()
 		return
+	if blind_aiming:
+		blind_aiming = false
+		_on_launch(_screen_to_world(move_end_screen if dragged else move_start_screen))
+		_update_status()
+		queue_redraw()
+		return
 	if fire_aiming:
 		fire_aiming = false
 		_aim_fire(move_end_screen if dragged else move_start_screen)
@@ -2442,6 +2467,15 @@ func _draw_move_marker(at: Vector2, heading: float, show_heading: bool, col: Col
 		draw_line(tip, tip + Vector2.from_angle(heading - 2.6) * 8.0, col, 2.0)
 
 
+# Build 81: a small crosshair marking an aim point on the map.
+func _draw_aim_cross(at: Vector2, col: Color) -> void:
+	draw_arc(at, 7.0, 0.0, TAU, 20, col, 1.5)
+	draw_line(at + Vector2(-11, 0), at + Vector2(-4, 0), col, 1.5)
+	draw_line(at + Vector2(4, 0), at + Vector2(11, 0), col, 1.5)
+	draw_line(at + Vector2(0, -11), at + Vector2(0, -4), col, 1.5)
+	draw_line(at + Vector2(0, 4), at + Vector2(0, 11), col, 1.5)
+
+
 func _draw_move_orders(mid_world: Vector2, mid_screen: Vector2, px: float, font: Font) -> void:
 	if replay_mode:
 		return
@@ -2457,10 +2491,42 @@ func _draw_move_orders(mid_world: Vector2, mid_screen: Vector2, px: float, font:
 				var from_f: Vector2 = mid_screen + (Vector2(s["pos"]) - mid_world) * px
 				var to_f: Vector2 = mid_screen + (Vector2(aim_at["pos"]) - mid_world) * px
 				draw_dashed_line(from_f, to_f, Color(1.0, 0.35, 0.3, 0.75), 1.5, 6.0)
-	if fire_aiming and move_pending:
-		var fire_from: Vector2 = mid_screen + (Vector2(_active_friendly()["pos"]) - mid_world) * px
-		draw_dashed_line(fire_from, move_end_screen, Color(1.0, 0.35, 0.3, 0.9), 1.5, 6.0)
-		return
+				if _is_blind_point(aim_at):
+					_draw_aim_cross(to_f, Color(BLIND_AIM_COL, 0.75))
+	# Build 81: queued blind time-bar salvos, a dashed orange line to their aim point.
+	for q in queue:
+		if q.get("kind") != "salvo" or not q.has("blind_point"):
+			continue
+		var blind_ship := _ship(str(q.get("shooter", "")))
+		if blind_ship.is_empty() or not bool(blind_ship["alive"]):
+			continue
+		var blind_from: Vector2 = mid_screen + (Vector2(blind_ship["pos"]) - mid_world) * px
+		var blind_to: Vector2 = mid_screen + (Vector2(q["blind_point"]) - mid_world) * px
+		draw_dashed_line(blind_from, blind_to, Color(BLIND_AIM_COL, 0.6), 1.5, 6.0)
+		_draw_aim_cross(blind_to, Color(BLIND_AIM_COL, 0.7))
+	# Build 81: while aiming (Manual Fire, or blind Fire), a line from every firing ship to the cursor.
+	if fire_aiming or blind_aiming:
+		var aim_screen: Vector2 = move_end_screen if move_pending else map_hover
+		var aim_col: Color = BLIND_AIM_COL if blind_aiming else Color(1.0, 0.35, 0.3)
+		var aimers: Array = []
+		if blind_aiming:
+			for entry in _launch_group_ships():
+				aimers.append(entry["ship"])
+		else:
+			aimers = _posture_ships()
+		for aimer in aimers:
+			if aimer.is_empty() or not bool(aimer["alive"]):
+				continue
+			var aim_from: Vector2 = mid_screen + (Vector2(aimer["pos"]) - mid_world) * px
+			draw_dashed_line(aim_from, aim_screen, Color(aim_col, 0.9), 1.5, 6.0)
+		_draw_aim_cross(aim_screen, aim_col)
+		var aim_world := _screen_to_world(aim_screen)
+		var aim_lead: Dictionary = aimers[0] if not aimers.is_empty() else {}
+		if not aim_lead.is_empty():
+			var aim_range := Vector2(aim_lead["pos"]).distance_to(aim_world)
+			draw_string(font, aim_screen + Vector2(10, -8), "%s%d hexes" % ["BLIND  " if blind_aiming or not _held_any(aim_lead) else "", int(round(aim_range))], HORIZONTAL_ALIGNMENT_LEFT, -1, 12, aim_col)
+		if move_pending:
+			return
 	if probe_aiming and move_pending:
 		var ship_s: Vector2 = mid_screen + (Vector2(_active_friendly()["pos"]) - mid_world) * px
 		draw_dashed_line(ship_s, move_end_screen, Color(0.4, 0.95, 1.0, 0.9), 1.5, 5.0)
@@ -2924,18 +2990,41 @@ func _impact_plan_summary() -> String:
 	return ", ".join(parts)
 
 
-func _on_launch() -> void:
+func _on_launch(blind_at = null) -> void:
 	if state != "plan" or not _active_friendly()["alive"]:
 		return
 	var entries := _launch_group_ships()
 	if entries.is_empty():
 		return
+	# Build 81: with no ship of the group holding a contact, the salvo must be aimed by hand at a
+	# point on the map (blind fire). Pressing Fire starts aiming; the next right-click fires.
+	var blind: bool = typeof(blind_at) == TYPE_VECTOR2
+	if not blind:
+		var any_contact := false
+		for entry in entries:
+			if _held_any(entry["ship"]):
+				any_contact = true
+				break
+		if not any_contact:
+			blind_aiming = not blind_aiming
+			if blind_aiming:
+				probe_aiming = false
+				fire_aiming = false
+				board_aiming = false
+				_log("[color=#ffb070]No contact on your sensors: right-click a point on the map to fire blind there. Count, launch time, ballistic and activation settings apply (press Fire again to cancel).[/color]")
+			else:
+				_log("Blind fire cancelled.")
+			_update_status()
+			queue_redraw()
+			return
 	var requested_total := int(launch_spin.value)
 	var group_id := next_order_id if entries.size() > 1 else 0
 	var launch_times: Dictionary = {}
+	if blind and sync_mode_option.selected == 1:
+		_log("Sync impact needs a target; the blind salvo launches together at T+%.1f instead." % float(time_slider.value))
 	for entry in entries:
 		var key := str(entry["key"])
-		if sync_mode_option.selected == 1:
+		if sync_mode_option.selected == 1 and not blind:
 			var plan := _impact_plan_for_ship(entry["ship"])
 			if not bool(plan["feasible"]) or not bool(plan["within_cycle"]) or not bool(plan["within_endurance"]):
 				_log("%s cannot meet synchronized impact: launch T+%.1f, powered need %.1fs / %.1fs available." % [entry["ship"]["name"], float(plan["launch_delay"]), float(plan["powered_time"]), float(plan["endurance"])])
@@ -2963,7 +3052,7 @@ func _on_launch() -> void:
 	var parts := PackedStringArray()
 	# Build 68: a group volley spreads over the enemy (fire distribution); one ship fires on its target.
 	var spread := {}
-	if entries.size() > 1:
+	if entries.size() > 1 and not blind:
 		var volley: Array = []
 		for entry in entries:
 			var vkey := str(entry["key"])
@@ -2977,13 +3066,27 @@ func _on_launch() -> void:
 			continue
 		var launch_time := float(launch_times[key])
 		var before := queue.size()
-		var spread_target := str(spread.get(key, str(_target_of(entry["ship"]).get("id", ""))))
-		_queue_add({"t": launch_time, "kind": "salvo", "shooter": key, "target_id": spread_target, "n": count, "probe": probe_check.button_pressed, "ballistic": ballistic_check.button_pressed, "off_bore": off_bore_check.button_pressed, "wait_for_arc": wait_arc_check.button_pressed, "activation_delay": float(activation_spin.value), "sync_group": group_id, "sync_mode": "impact" if sync_mode_option.selected == 1 else "launch", "desired_impact_delay": float(impact_delay_spin.value)})
+		var order := {"t": launch_time, "kind": "salvo", "shooter": key, "n": count, "probe": probe_check.button_pressed, "ballistic": ballistic_check.button_pressed, "off_bore": off_bore_check.button_pressed, "wait_for_arc": wait_arc_check.button_pressed, "activation_delay": float(activation_spin.value), "sync_group": group_id, "sync_mode": "impact" if sync_mode_option.selected == 1 and not blind else "launch", "desired_impact_delay": float(impact_delay_spin.value)}
+		var spread_target := ""
+		if blind:
+			order["blind_point"] = Vector2(blind_at)
+			order["target_id"] = ""
+			order["wait_for_arc"] = false
+		else:
+			# Build 81: each ship fires only on a contact it holds itself.
+			spread_target = str(spread.get(key, ""))
+			if spread_target == "" or not _ship_holds(entry["ship"], _ship(spread_target)):
+				spread_target = str(_target_of(entry["ship"]).get("id", ""))
+			if spread_target == "":
+				_log("%s holds no contact of its own yet (reports travel at light speed), so it is left out of this salvo." % entry["ship"]["name"])
+				continue
+			order["target_id"] = spread_target
+		_queue_add(order)
 		if queue.size() > before:
 			queued_total += count
-			parts.append("%s %d at T+%.1f%s" % [entry["ship"]["name"], count, launch_time, " on %s" % _ship(spread_target).get("name", "?") if not spread.is_empty() else ""])
-	var mode := "impact" if sync_mode_option.selected == 1 else "launch"
-	_log("Synchronized %s plan queues %d/%d missiles: %s." % [mode, queued_total, requested_total, ", ".join(parts)])
+			parts.append("%s %d at T+%.1f%s" % [entry["ship"]["name"], count, launch_time, " on %s" % _shown_name(_ship(spread_target)) if not spread.is_empty() and spread_target != "" else ""])
+	var mode := "impact" if sync_mode_option.selected == 1 and not blind else "launch"
+	_log("Synchronized %s plan queues %d/%d missiles%s: %s." % [mode, queued_total, requested_total, " (blind)" if blind else "", ", ".join(parts)])
 
 
 func _on_time_changed(_v: float) -> void:
@@ -3001,7 +3104,7 @@ func _try_select_ship(mouse: Vector2, toggle_group: bool = false, just_one: bool
 	for candidate in fleet:
 		if not bool(candidate["alive"]):
 			continue
-		if _is_hostile(candidate) and not contact_manager.is_currently_detected("friendly", str(candidate["id"])):
+		if _is_hostile(candidate) and not _detected_ship(candidate):
 			continue
 		var d: float = mouse.distance_to(last_mid_screen + (Vector2(candidate["pos"]) - last_mid_world) * last_px)
 		if d < best:
@@ -3089,13 +3192,13 @@ func _launcher_reserved_near(ship_id: String, launcher_id: String, launch_time: 
 	return false
 
 
-func _reserve_launchers(ship: Dictionary, requested: int, launch_time: float) -> Array[String]:
+func _reserve_launchers(ship: Dictionary, requested: int, launch_time: float, aim_override: Dictionary = {}) -> Array[String]:
 	# Reserve tubes that will bear on the enemy at the planned heading first, then the rest.
 	var bearing: Array[String] = []
 	var others: Array[String] = []
 	var absolute_launch_time := game_time + launch_time
 	var facing := float(ship.get("plan_facing", ship["facing"]))
-	var aim := _target_of(ship)
+	var aim := aim_override if not aim_override.is_empty() else _target_of(ship)
 	for launcher in _effective_launcher_boxes(ship):
 		var launcher_id := str(launcher["id"])
 		if not _launcher_reserved_near(str(ship["id"]), launcher_id, launch_time) and float(launcher["ready_at"]) <= absolute_launch_time + QUEUE_EPSILON:
@@ -3144,7 +3247,7 @@ func _queue_add(item: Dictionary) -> void:
 	if item["kind"] == "salvo":
 		var queued_ship := _ship(str(item.get("shooter", "")))
 		item["ship_id"] = queued_ship["id"]
-		item["launcher_ids"] = _reserve_launchers(queued_ship, int(item["n"]), float(item["t"]))
+		item["launcher_ids"] = _reserve_launchers(queued_ship, int(item["n"]), float(item["t"]), _order_target(item) if item.has("blind_point") else {})
 		var ammo_available := maxi(0, int(queued_ship["magazine"]) - _reserved_missiles(str(queued_ship["id"])))
 		item["n"] = mini(int(item["n"]), mini(item["launcher_ids"].size(), ammo_available))
 		if item["launcher_ids"].size() > int(item["n"]):
@@ -3173,6 +3276,8 @@ func _queue_add(item: Dictionary) -> void:
 	if item["kind"] == "salvo":
 		var queued_ship := _ship(str(item.get("shooter", "")))
 		owner_note = " for %s" % queued_ship["name"]
+		if item.has("blind_point"):
+			owner_note += " (blind, at the aim point)"
 		reservation_note = " [%d tubes reserved]" % item.get("launcher_ids", []).size()
 	_log("Order #%d: queued %s%s at %.1f s (%s)%s." % [int(item["order_id"]), what, owner_note, float(item["t"]), MissileControllerType.timing_band(float(item["t"]), CYCLE_SECONDS), reservation_note])
 	if item["kind"] == "salvo":
@@ -3264,6 +3369,7 @@ func _on_commit() -> void:
 	if state != "plan":
 		return
 	state = "exec"
+	blind_aiming = false
 	cycle_t = 0.0
 	event_sample_accum = 0.0
 	cycle_event_log = CycleEventLogType.new()
@@ -3981,7 +4087,7 @@ func _refresh_roster() -> void:
 	var aim_id := str(aim.get("id", ""))
 	for enemy in hostiles:
 		var enemy_key := str(enemy["id"])
-		var enemy_known := contact_manager.is_currently_detected("friendly", enemy_key)
+		var enemy_known := _detected_ship(enemy)
 		rows.append({"key": enemy_key, "name": _shown_name(enemy), "hull": int(enemy["hull"]), "hull_max": int(enemy["hull_max"]),
 			"mag": -1, "mag_max": -1, "alive": bool(enemy["alive"]), "known": enemy_known, "hostile": true, "selected": selected_ship == enemy_key,
 			"targeted": enemy_key == aim_id,
@@ -4982,6 +5088,7 @@ func _on_probe_pressed() -> void:
 	else:
 		probe_aiming = true
 		fire_aiming = false
+		blind_aiming = false
 		_log("[color=cyan]Right-click the map to aim %s's probe (press Probe again to cancel).[/color]" % s["name"])
 	_update_status()
 
@@ -5018,8 +5125,12 @@ func _on_fire_pressed() -> void:
 	else:
 		probe_aiming = false
 		board_aiming = false
+		blind_aiming = false
 		fire_aiming = true
-		_log("[color=#ff8a80]Right-click an enemy ship to fire on it at the commit; right-click elsewhere and each ship fires at its own target (press Fire again to cancel).[/color]")
+		if _held_any(s):
+			_log("[color=#ff8a80]Right-click an enemy ship to fire on it at the commit; right-click elsewhere and each ship fires at its own target (press Fire again to cancel).[/color]")
+		else:
+			_log("[color=#ffb070]No contact on your sensors: right-click a point to fire blind there at the commit (press Manual Fire again to cancel).[/color]")
 	_update_status()
 
 
@@ -5048,22 +5159,31 @@ func _aim_fire(screen_pos: Vector2) -> void:
 			continue
 		ship["fire_queued"] = true
 		ship["fire_target_id"] = str(picked.get("id", ""))
+		ship["fire_point"] = _screen_to_world(screen_pos)   # Build 81: where a ship with no contact fires blind
 		ship["fire_off_bore"] = off_bore_check != null and off_bore_check.button_pressed
 		queued.append(ship)
 	if queued.is_empty():
 		return
 	if picked.is_empty():
-		_log("[color=#ff8a80]%s will each fire a full salvo at their own target at the commit.[/color]" % _ship_names(queued))
+		_log("[color=#ff8a80]%s will each fire a full salvo at their own target at the commit; a ship with no contact of its own fires blind at the point you clicked.[/color]" % _ship_names(queued))
 	else:
 		_log("[color=#ff8a80]%s will fire a full salvo at %s at the commit.[/color]" % [_ship_names(queued), _shown_name(picked)])
 
 
 # The ship a queued manual salvo aims at: the one picked while it lives, otherwise the ship's own target.
+# Build 81: only ships the firing ship holds a track on; with none, a blind point where you clicked.
 func _manual_fire_target(s: Dictionary) -> Dictionary:
 	var picked := _ship(str(s.get("fire_target_id", "")))
-	if not picked.is_empty() and bool(picked["alive"]):
+	if not picked.is_empty() and bool(picked["alive"]) and _ship_holds(s, picked):
 		return picked
-	return _target_of(s)
+	var own := _target_of(s)
+	if not own.is_empty():
+		return own
+	if s.has("fire_point"):
+		if not s.has("_fire_blind_target") or Vector2((s["_fire_blind_target"] as Dictionary)["pos"]) != Vector2(s["fire_point"]):
+			s["_fire_blind_target"] = _blind_point(Vector2(s["fire_point"]))
+		return s["_fire_blind_target"]
+	return {}
 
 
 # At commit: every queued manual salvo goes out from all ready, loaded tubes that bear and are not
@@ -5086,7 +5206,10 @@ func _fire_manual_salvos() -> void:
 		for s in members:
 			volley.append({"ship": s, "missiles": mini(int(s["magazine"]), _effective_launcher_boxes(s).size())})
 		var chosen := _ship(str(okey))
-		spread.merge(_spread_player_fire(volley, chosen if not chosen.is_empty() and bool(chosen["alive"]) else _target_of(members[0])))
+		var spread_on: Dictionary = chosen if not chosen.is_empty() and bool(chosen["alive"]) else _target_of(members[0])
+		if spread_on.is_empty():
+			continue   # Build 81: no contact to spread over; each ship fires on its own (or blind)
+		spread.merge(_spread_player_fire(volley, spread_on))
 	for s in friendlies:
 		if not bool(s.get("fire_queued", false)):
 			continue
@@ -5094,7 +5217,7 @@ func _fire_manual_salvos() -> void:
 		if not bool(s["alive"]):
 			continue
 		var target := _manual_fire_target(s)
-		if spread.has(str(s["id"])):
+		if spread.has(str(s["id"])) and _ship_holds(s, _ship(str(spread[str(s["id"])]))):
 			target = _ship(str(spread[str(s["id"])]))
 		if target.is_empty():
 			_log("%s has no target to fire on." % s["name"])
@@ -5477,7 +5600,7 @@ func _refresh_probe_buttons() -> void:
 	probe_btn.disabled = replay_mode or state != "plan" or not alive or (left <= 0 and not probe_set)
 	if fire_btn != null:
 		var fire_set := bool(s.get("fire_queued", false))
-		fire_btn.text = "Pick target..." if fire_aiming else "Manual Fire"
+		fire_btn.text = ("Pick target..." if _held_any(s) else "Aim blind...") if fire_aiming else "Manual Fire"
 		_tint_button(fire_btn, CMD_QUEUED_COL if fire_set or fire_aiming else Color(0, 0, 0, 0))
 		fire_btn.disabled = replay_mode or state != "plan" or not alive or (int(s.get("magazine", 0)) <= 0 and not fire_set)
 	if board_btn != null:
@@ -5816,13 +5939,15 @@ func _update_contacts(dt: float) -> void:
 		var watchers: Array = _living(friendlies if side == "friendly" else hostiles)
 		for target in (hostiles if side == "friendly" else friendlies):
 			var seen := false
+			var sight_id := str(target["id"])
 			if bool(target["alive"]):
 				# A silent ship is only found at part of the usual passive range (combat/silent_running.gd).
 				var passive_range := SilentRunningType.detect_range(PASSIVE_SHIP_RANGE, target)
+				# Build 81: every observer that sees it is noted, so each ship's picture can follow light lag.
 				for observer in watchers:
 					if Vector2(observer["pos"]).distance_to(Vector2(target["pos"])) <= passive_range:
 						seen = true
-						break
+						_note_sighting(side, sight_id, str(observer["id"]))
 				# A ping echo (or the enemy hearing this ship's ping) holds the track for a while.
 				if not seen and float((ping_holds[side] as Dictionary).get(str(target["id"]), -1.0)) > game_time:
 					seen = true
@@ -5832,7 +5957,7 @@ func _update_contacts(dt: float) -> void:
 				for observer in watchers:
 					if Vector2(observer["pos"]).distance_to(Vector2(target["pos"])) <= PASSIVE_SHIP_RANGE:
 						seen = true
-						break
+						_note_sighting(side, sight_id, str(observer["id"]))
 			contact_manager.update_contact(side, str(target["id"]), seen, Vector2(target["pos"]), Vector2(target["vel"]), game_time, dt)
 			# Build 74: what your sensors learn about an enemy ship follows the contact manager's own
 			# stages (3 s of track: classified, 5 s: identified). Kept once reached, even if the
@@ -5874,6 +5999,136 @@ func _update_contacts(dt: float) -> void:
 			else:
 				_log("[color=yellow]Salvo #%d (%d missiles) picked up, %d hexes from %s. Auto countermissiles will answer.[/color]" % [
 					int(missile["id"]), int(missile["n"]), int(round(Vector2(missile["pos"]).distance_to(Vector2(missile["target"]["pos"])))), missile["target"]["name"]])
+
+
+# ---------- each ship's own sensor picture (Build 81, HOUSE; owner 2026-12-06) ----------
+# A ship knows an enemy when its own sensors see it, or when the report of a ship that saw it has had
+# time to reach it at light speed (LightSpeed, 10 hexes/s). The map shows what the selected ship (or
+# the selected linked group) knows; with nothing selected, what the flagship knows. Ping echoes,
+# probe and satellite pulses still count for the whole side at once (as before).
+
+# One observer saw one target this tick: extend its current sighting, or start a new one.
+func _note_sighting(side: String, target_id: String, observer_id: String) -> void:
+	var by_target: Dictionary = sightings[side]
+	if not by_target.has(target_id):
+		by_target[target_id] = {}
+	var per_target: Dictionary = by_target[target_id]
+	if not per_target.has(observer_id):
+		per_target[observer_id] = []
+	var spans: Array = per_target[observer_id]
+	if not spans.is_empty():
+		var last_span: Array = spans[spans.size() - 1]
+		if game_time - float(last_span[1]) <= SIGHT_JOIN_S:
+			last_span[1] = game_time
+			return
+	spans.append([game_time, game_time])
+	while spans.size() > 1 and float((spans[0] as Array)[1]) < game_time - SIGHT_KEEP_S:
+		spans.pop_front()
+
+
+# True when this ship holds a track on the target now: its own sensors, or a sighting report from
+# another ship of its side that has had time to arrive.
+func _ship_holds(ship: Dictionary, target: Dictionary) -> bool:
+	if ship.is_empty() or target.is_empty() or _is_blind_point(target):
+		return false
+	var side := "hostile" if _is_hostile(ship) else "friendly"
+	var target_id := str(target.get("id", ""))
+	if float((ping_holds[side] as Dictionary).get(target_id, -1.0)) > game_time:
+		return true
+	var per_target: Dictionary = (sightings[side] as Dictionary).get(target_id, {})
+	if per_target.is_empty():
+		return false
+	var here := Vector2(ship["pos"])
+	var own_id := str(ship["id"])
+	for observer_id in per_target.keys():
+		var lag := 0.0
+		if str(observer_id) != own_id:
+			var observer := _ship(str(observer_id))
+			if not observer.is_empty():
+				lag = LightSpeedType.lag_seconds(here.distance_to(Vector2(observer["pos"])))
+		var news_from := game_time - lag
+		for span in per_target[observer_id]:
+			if news_from >= float(span[0]) - QUEUE_EPSILON and news_from <= float(span[1]) + SIGHT_JOIN_S:
+				return true
+	return false
+
+
+# Whether the ships you are looking through (the selected ship or linked group, else the flagship) know it.
+func _viewer_holds(e: Dictionary) -> bool:
+	for viewer in _posture_ships():
+		if not viewer.is_empty() and _ship_holds(viewer, e):
+			return true
+	return false
+
+
+# Nearest living enemy this ship holds a track on, or {}.
+func _nearest_held(s: Dictionary) -> Dictionary:
+	var best := {}
+	var best_d := INF
+	for e in _enemies_of(s):
+		if not bool(e["alive"]) or not _ship_holds(s, e):
+			continue
+		var d: float = Vector2(s["pos"]).distance_to(Vector2(e["pos"]))
+		if d < best_d:
+			best_d = d
+			best = e
+	return best
+
+
+func _held_any(s: Dictionary) -> bool:
+	return not _nearest_held(s).is_empty()
+
+
+# A blind salvo aims at a point in space, not at a ship. It stands in for the target so the
+# launch and flight code can treat it like one; it never takes damage (see _step_missiles).
+func _blind_point(pos: Vector2) -> Dictionary:
+	var point := {"id": "aim-%d" % next_aim_point_id, "name": "the aim point", "pos": pos, "vel": Vector2.ZERO,
+		"alive": true, "blind_point": true, "side": "none", "data": {}}
+	next_aim_point_id += 1
+	return point
+
+
+func _is_blind_point(t: Dictionary) -> bool:
+	return bool(t.get("blind_point", false))
+
+
+# A blind salvo in flight: once its drive is lit its seekers look for an enemy ship within
+# BLIND_SEEKER_RANGE. Returns the ship it locks on to, or {}.
+func _blind_seek(m: Dictionary) -> Dictionary:
+	if not bool(m.get("powered", true)) or bool(m.get("lost", false)):
+		return {}
+	var shooter: Dictionary = m["shooter"]
+	var best := {}
+	var best_d := BLIND_SEEKER_RANGE
+	for e in _enemies_of(shooter):
+		if not bool(e["alive"]):
+			continue
+		var d := Vector2(m["pos"]).distance_to(Vector2(e["pos"]))
+		if d <= best_d:
+			best_d = d
+			best = e
+	if best.is_empty():
+		return {}
+	m["target"] = best
+	m["mql"] = int(m["mql"]) + BLIND_ACQUIRE_MQL
+	m["blind_acquired"] = true
+	_record_event("missile_blind_acquire", {"salvo_id": int(m["id"]), "target_id": str(best["id"]), "distance": best_d})
+	if not _is_hostile_salvo(m):
+		_log("[color=#ffb070]Blind salvo #%d (%d missiles): its seekers find %s, %d hexes away (MQL %d, +%d for finding it alone).[/color]" % [int(m["id"]), int(m["n"]), _shown_name(best), int(round(best_d)), int(m["mql"]), BLIND_ACQUIRE_MQL])
+	return best
+
+
+# A blind salvo that reached its aim point (or ran out of drive) without finding anything.
+func _blind_lost(m: Dictionary) -> void:
+	m["lost"] = true
+	m["lost_at"] = game_time
+	if bool(m.get("powered", true)):
+		m["powered"] = false
+		m["drive_exhausted"] = true
+		m["powered_seconds_remaining"] = 0.0
+	_record_event("missile_lost", {"salvo_id": int(m["id"]), "old_target_id": ""})
+	if not _is_hostile_salvo(m):
+		_log("[color=gray]Blind salvo #%d reaches its aim point and its seekers find nothing; it cuts its drive and drifts on.[/color]" % int(m["id"]))
 
 
 func _step(dt: float) -> void:
@@ -7128,6 +7383,8 @@ func _stamina_hit(s: Dictionary, hits: int) -> void:
 # that salvo. Either way the crew is called to action stations. Works for both sides.
 func _check_surprise(salvo: Dictionary) -> void:
 	var target: Dictionary = salvo["target"]
+	if _is_blind_point(target):
+		return   # Build 81: a blind salvo has no ship to surprise yet
 	if not bool(target["alive"]) or _alert(target) != "ease":
 		return
 	var distance := Vector2(salvo["pos"]).distance_to(Vector2(target["pos"]))
@@ -7772,6 +8029,18 @@ func _step_missiles(dt: float) -> void:
 		if m["dead"]:
 			continue
 		var target: Dictionary = m["target"]
+		# Build 81: a blind salvo flies to its aim point. Once its drive is lit its own seekers look for
+		# a ship; at the point (or out of drive) with nothing found, it drifts on like a lost salvo.
+		if _is_blind_point(target):
+			var found := _blind_seek(m)
+			if not found.is_empty():
+				target = found
+			elif not bool(m.get("lost", false)) and ((bool(m.get("powered", true)) and Vector2(m["pos"]).distance_to(Vector2(target["pos"])) <= BLIND_ARRIVE) or bool(m.get("drive_exhausted", false))):
+				_blind_lost(m)
+			if bool(m.get("lost", false)):
+				if _drift_lost_salvo(m, dt):
+					keep.append(m)
+				continue
 		# Build 77: a target that struck stays a target until the recall order from this side's
 		# flagship reaches the salvo at light speed (see _step_strike_notices). Destroyed: at once.
 		var homing_on_hulk: bool = _is_hulk(target) and game_time < float(m.get("recall_t", INF))
@@ -7799,6 +8068,11 @@ func _step_missiles(dt: float) -> void:
 			_record_event("missile_drive_exhausted", {"salvo_id": int(m["id"]), "target_id": str(target["id"]), "distance": dist})
 			_log("[color=orange]Salvo #%d exhausts powered endurance %.1f units from %s and continues ballistically.[/color]" % [int(m["id"]), dist, _shown_name(target)])
 		var outcome := str(step_result["outcome"])
+		if outcome == "impact" and _is_blind_point(target):
+			# A coasting blind salvo drifted through its aim point: there is nothing there to hit.
+			_blind_lost(m)
+			keep.append(m)
+			continue
 		if outcome == "impact":
 			_resolve_salvo(m)
 			continue
@@ -8057,6 +8331,8 @@ func _cm_options(ship: Dictionary, cover: bool, ward_id: String) -> Array:
 		if bool(m.get("auto_cm_skip_%s" % sid, false)):
 			continue
 		var target: Dictionary = m["target"]
+		if _is_blind_point(target):
+			continue   # Build 81: a blind salvo threatens no ship until its seekers find one
 		var tid := str(target.get("id", ""))
 		var aimed_self := tid == sid
 		if not aimed_self and not cover and tid != ward_id:
@@ -8655,7 +8931,19 @@ func _tubes_bearing(shooter: Dictionary, target: Dictionary, facing: float) -> D
 
 
 func _launch(shooter: Dictionary, target: Dictionary, n_req: int, probe: bool = false, reserved_ids: Array = [], ballistic: bool = false, activation_delay: float = 0.0, off_bore: bool = false) -> void:
-	if not _command_ok(shooter, "launch missiles at %s" % target["name"]):
+	# Build 81: missiles only home on a ship the firing ship holds a track on itself. Without one the
+	# enemy holds its fire; your queued salvo flies blind to the last reported position.
+	if not probe and not _is_blind_point(target) and not _ship_holds(shooter, target):
+		if _is_hostile(shooter):
+			return
+		var last_report: Dictionary = contact_manager.get_contact("friendly", str(target.get("id", "")))
+		if last_report.is_empty():
+			_log("%s has no track on %s; the salvo is not fired. With no contact, aim a blind salvo at a point." % [_shown_name(shooter), _shown_name(target)])
+			return
+		var guess := Vector2(last_report.get("estimated_position", last_report.get("last_position", Vector2(target["pos"]))))
+		_log("[color=#ffb070]%s has no track of its own on %s at launch; the salvo flies blind to the last reported position.[/color]" % [_shown_name(shooter), _shown_name(target)])
+		target = _blind_point(guess)
+	if not _command_ok(shooter, "launch missiles at %s" % _shown_name(target)):
 		return
 	# Each surviving launcher can fire once per launcher cycle.
 	var ready_launchers: Array = []
@@ -8827,6 +9115,8 @@ func _spawn_salvo(shooter: Dictionary, target: Dictionary, tubes: Array, probe: 
 			_log("Sensors saw %s launch, but salvo #%d is coasting with its drive off and can't be tracked yet. You'll get a prompt when it's picked up (inside %d hexes, or when its drive lights)." % [
 				_shown_name(shooter), int(salvo["id"]), int(PASSIVE_BALLISTIC_MISSILE_RANGE)])
 	var tag := " (probe)" if probe else ""
+	if _is_blind_point(target):
+		tag += " (blind, toward the aim point)"
 	if off_bore:
 		tag += " (off-bore%s)" % ("" if ballistic else ", +%d MQL" % OFF_BORE_MQL_PENALTY)
 	if ballistic:
@@ -9610,6 +9900,14 @@ func _update_status() -> void:
 	replay_end_btn.disabled = not replay_mode
 	commit_btn.disabled = state != "plan" or replay_mode
 	launch_btn.disabled = state != "plan" or replay_mode
+	# Build 81: with no contact held by the firing ship(s), Fire aims a blind salvo at a point.
+	var blind_now := true
+	for blind_entry in _launch_group_ships():
+		if not (blind_entry["ship"] as Dictionary).is_empty() and _held_any(blind_entry["ship"]):
+			blind_now = false
+			break
+	launch_btn.text = "Aim blind..." if blind_aiming else ("Fire blind" if blind_now else "Fire")
+	_tint_button(launch_btn, BLIND_AIM_COL if blind_aiming else Color(0, 0, 0, 0))
 	cm_btn.text = "Launch CM" if state != "plan" else "Queue CM"
 	cm_btn.disabled = replay_mode
 	resume_btn.disabled = state != "pause" or replay_mode
@@ -9972,7 +10270,8 @@ func _draw() -> void:
 func _detected_ship(s: Dictionary) -> bool:
 	if not _is_hostile(s):
 		return true
-	return contact_manager.is_currently_detected("friendly", str(s["id"]))
+	# Build 81: what the selected ship (or linked group, else the flagship) knows, after light lag.
+	return _viewer_holds(s)
 
 
 func _replay_ship_screen(snapshot: Dictionary, ship_id: String, center: Vector2, pixels: float, mid_screen: Vector2) -> Vector2:

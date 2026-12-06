@@ -2,421 +2,125 @@
   "class_id": "daedalus",
   "name": "Daedalus",
   "navy": "RMN",
-  "type": "CL",
-  "source": "HOUSE: engineering ship, drafted on the Apollo hull (Ship Book 1 p.9) until a real SSD is chosen",
+  "type": "AUX",
+  "source": "HOUSE (Build 81): fleet support and logistics ship. Starhauler-size hull (1.9M t, Ship Book 2 p.29) rebuilt to RMN standards of 1905 PD; defensive fit after the Reliant (Ship Book 1 p.17).",
   "engineering": true,
-  "mines": 3,
-  "satellites": 4,
-  "point_value": 39,
-  "hull_boxes": 149,
+  "mines": 6,
+  "satellites": 8,
+  "point_value": 140,
+  "hull_boxes": 360,
+  "strategic_endurance_weeks": 40,
   "crew": {
-	"total": 493,
-	"officers": 35,
-	"enlisted": 315,
-	"marines": 143
+	"total": 1180,
+	"officers": 72,
+	"enlisted": 950,
+	"marines": 158
   },
+  "cargo_tons": 1200000,
+  "cargo_note": "HOUSE: fleet stores, missiles, spares and the minefield and satellite holds. Resupply rules are not built yet.",
   "range_bands": [
-	{
-	  "band": 1,
-	  "range": "0-1",
-	  "min": 0,
-	  "max": 1,
-	  "base_mql": 7,
-	  "salvos": [
-		"early",
-		"middle",
-        "late"
-	  ]
-	},
-	{
-	  "band": 2,
-	  "range": "2-4",
-	  "min": 2,
-	  "max": 4,
-	  "base_mql": 5,
-	  "salvos": [
-		"early",
-		"middle",
-        "late"
-	  ]
-	},
-	{
-	  "band": 3,
-	  "range": "5-6",
-	  "min": 5,
-	  "max": 6,
-	  "base_mql": 6,
-	  "salvos": [
-		"early",
-		"middle",
-        "late"
-	  ]
-	},
-	{
-	  "band": 4,
-	  "range": "7-10",
-	  "min": 7,
-	  "max": 10,
-	  "base_mql": 7,
-	  "salvos": [
-		"middle",
-        "late"
-	  ]
-	},
-	{
-	  "band": 5,
-	  "range": "11-14",
-	  "min": 11,
-	  "max": 14,
-	  "base_mql": 8,
-	  "salvos": [
-		"middle",
-        "late"
-	  ]
-	},
-	{
-	  "band": 6,
-	  "range": "15-18",
-	  "min": 15,
-	  "max": 18,
-	  "base_mql": 9,
-	  "salvos": [
-		"middle",
-        "late"
-	  ]
-	},
-	{
-	  "band": 7,
-	  "range": "19-23",
-	  "min": 19,
-	  "max": 23,
-	  "base_mql": 10,
-	  "salvos": [
-        "late"
-	  ]
-	},
-	{
-	  "band": 8,
-	  "range": "24-28",
-	  "min": 24,
-	  "max": 28,
-	  "base_mql": 11,
-	  "salvos": [
-        "late"
-	  ]
-	}
+	{"band": 1, "range": "0-1", "min": 0, "max": 1, "base_mql": 6, "salvos": ["early", "middle", "late"]},
+	{"band": 2, "range": "2-4", "min": 2, "max": 4, "base_mql": 4, "salvos": ["early", "middle", "late"]},
+	{"band": 3, "range": "5-6", "min": 5, "max": 6, "base_mql": 5, "salvos": ["early", "middle", "late"]},
+	{"band": 4, "range": "7-10", "min": 7, "max": 10, "base_mql": 6, "salvos": ["middle", "late"]},
+	{"band": 5, "range": "11-14", "min": 11, "max": 14, "base_mql": 7, "salvos": ["middle", "late"]},
+	{"band": 6, "range": "15-19", "min": 15, "max": 19, "base_mql": 8, "salvos": ["middle", "late"]},
+	{"band": 7, "range": "20-24", "min": 20, "max": 24, "base_mql": 9, "salvos": ["late"]},
+	{"band": 8, "range": "25-29", "min": 25, "max": 29, "base_mql": 10, "salvos": ["late"]}
   ],
   "mounts": {
 	"forward_hammerhead": {
 	  "missile_launchers": 2,
-	  "lasers": 1,
-	  "fire_control_track": [
-		0,
-		2,
-		3
-	  ],
-	  "magazine": {
-		"missile_size": 4,
-		"dots": 20,
-		"missile_boxes": [
-		  2,
-		  1
-		]
-	  },
-	  "laser_damage": "8/5L",
-	  "laser_boxes": [
-		1
-	  ],
-	  "cm_track": [
-		2,
-		1,
-        "2/3"
-	  ],
-	  "pd_track": [
-		1,
-		"2/3",
-        "1/3"
-	  ]
+	  "lasers": 2,
+	  "fire_control_track": [0, 1, 2, 4],
+	  "magazine": {"missile_size": 7, "dots": 40, "missile_boxes": [2, 1]},
+	  "laser_damage": "11/7/5L",
+	  "laser_boxes": [2, 1],
+	  "cm_track": [5, 4, 3, 3, 2, 1, "2/3"],
+	  "pd_track": [4, 3, 3, 2, 2, 1, "1/3"]
 	},
 	"aft_hammerhead": {
 	  "missile_launchers": 2,
-	  "lasers": 1,
-	  "fire_control_track": [
-		0,
-		2,
-		3
-	  ],
-	  "magazine": {
-		"missile_size": 4,
-		"dots": 20,
-		"missile_boxes": [
-		  2,
-		  1
-		]
-	  },
-	  "laser_damage": "8/5L",
-	  "laser_boxes": [
-		1
-	  ],
-	  "cm_track": [
-		2,
-		1,
-        "2/3"
-	  ],
-	  "pd_track": [
-		1,
-		"2/3",
-        "1/3"
-	  ]
+	  "lasers": 2,
+	  "fire_control_track": [0, 1, 2, 4],
+	  "magazine": {"missile_size": 7, "dots": 40, "missile_boxes": [2, 1]},
+	  "laser_damage": "11/7/5L",
+	  "laser_boxes": [2, 1],
+	  "cm_track": [5, 4, 3, 3, 2, 1, "2/3"],
+	  "pd_track": [4, 3, 3, 2, 2, 1, "1/3"]
 	},
 	"port_broadside": {
-	  "missile_launchers": 5,
-	  "lasers": 6,
-	  "fire_control_track": [
-		0,
-		1,
-		2,
-		3
-	  ],
-	  "magazine": {
-		"missile_size": 4,
-		"dots": 16,
-		"missile_boxes": [
-		  5,
-		  4,
-		  3,
-		  2,
-		  1
-		]
-	  },
-	  "laser_damage": "7/5L",
-	  "laser_boxes": [
-		6,
-		5,
-		4,
-		3,
-		2,
-		1
-	  ],
-	  "cm_track": [
-		2,
-		1,
-		1,
-        "1/3"
-	  ],
-	  "pd_track": [
-		2,
-		1,
-		"2/3",
-        "1/3"
-	  ],
-	  "decoys": [
-		2,
-		2,
-		2,
-		2
-	  ]
+	  "missile_launchers": 6,
+	  "lasers": 4,
+	  "fire_control_track": [0, 0, 1, 2, 2, 3],
+	  "magazine": {"missile_size": 7, "dots": 60, "missile_boxes": [6, 5, 4, 3, 2, 1]},
+	  "laser_damage": "10/7/5L",
+	  "laser_boxes": [4, 3, 2, 1],
+	  "cm_track": [6, 5, 5, 4, 4, 3, 3, 2, 2, 1, 1, "1/3"],
+	  "pd_track": [5, 5, 4, 4, 3, 3, 2, 2, 1, 1, "2/3", "1/3"],
+	  "decoys": [3, 3, 3, 3, 3, 3, 3, 3]
 	},
 	"starboard_broadside": {
-	  "missile_launchers": 5,
-	  "lasers": 6,
-	  "fire_control_track": [
-		0,
-		1,
-		2,
-		3
-	  ],
-	  "magazine": {
-		"missile_size": 4,
-		"dots": 16,
-		"missile_boxes": [
-		  5,
-		  4,
-		  3,
-		  2,
-		  1
-		]
-	  },
-	  "laser_damage": "7/5L",
-	  "laser_boxes": [
-		6,
-		5,
-		4,
-		3,
-		2,
-		1
-	  ],
-	  "cm_track": [
-		2,
-		1,
-		1,
-        "1/3"
-	  ],
-	  "pd_track": [
-		2,
-		1,
-		"2/3",
-        "1/3"
-	  ],
-	  "decoys": [
-		2,
-		2,
-		2,
-		2
-	  ]
+	  "missile_launchers": 6,
+	  "lasers": 4,
+	  "fire_control_track": [0, 0, 1, 2, 2, 3],
+	  "magazine": {"missile_size": 7, "dots": 60, "missile_boxes": [6, 5, 4, 3, 2, 1]},
+	  "laser_damage": "10/7/5L",
+	  "laser_boxes": [4, 3, 2, 1],
+	  "cm_track": [6, 5, 5, 4, 4, 3, 3, 2, 2, 1, 1, "1/3"],
+	  "pd_track": [5, 5, 4, 4, 3, 3, 2, 2, 1, 1, "2/3", "1/3"],
+	  "decoys": [3, 3, 3, 3, 3, 3, 3, 3]
 	}
   },
   "defenses_ship": {
-	"ecm_track": [
-	  2,
-	  0
-	]
+	"ecm_track": [4, 3, 2, 1, 0]
   },
   "movement": {
 	"pivot": {
-	  "track": [
-		6,
-		4,
-		2
-	  ],
-	  "second_row": [
-		2,
-		3,
-		6
-	  ]
+	  "track": [3, 2, 2, 1],
+	  "second_row": [4, 6, 6, 12]
 	},
 	"roll": {
-	  "track": [
-		6,
-		4,
-		2
-	  ]
+	  "track": [3, 2, 2, 1]
 	},
-	"forward_impeller": {
-	  "boxes": 5,
-	  "W_marker": true
-	},
-	"aft_impeller": {
-	  "boxes": 5,
-	  "W_marker": true
-	},
-	"max_thrust_track": [
-	  3,
-	  3,
-	  3,
-	  2,
-	  2,
-	  2,
-	  2,
-	  1,
-	  1,
-	  1
-	]
+	"forward_impeller": {"boxes": 5, "W_marker": true},
+	"aft_impeller": {"boxes": 5, "W_marker": true},
+	"max_thrust_track": [3, 3, 3, 2, 2, 2, 2, 2, 1, 1, 1, 1]
   },
   "internals": {
-	"bridge": [
-	  0,
-	  -1,
-	  -2
-	],
-	"structural_integrity": [
-	  4,
-	  5,
-	  6,
-	  7,
-	  8,
-	  9,
-	  10
-	],
+	"bridge": [0, -1, -2],
+	"structural_integrity": ["C", "C", 4, 5, 6, 7, 8, 9, 10],
 	"life_support": 1,
 	"communications": 1,
 	"hyper_generator": 1
   },
   "hit_location": {
-	"scale": 3,
-	"core_armor": 1,
-	"file": "apollo_hit_location.csv"
+	"scale": 5,
+	"core_armor": 2,
+	"sidewall": [-6, -4, -3, -1, 1, 3],
+	"file": "daedalus_hit_location.csv"
   },
   "officers_and_crew": {
 	"game_effect": {
-	  "TAC": {
-		"POOR": "+1 MQL",
-		"AVG": "-",
-		"VETERAN": "-1 MQL",
-		"ELITE": "-2 MQL"
-	  },
-	  "EWO": {
-		"POOR": "-1 ECM",
-		"AVG": "-",
-		"VETERAN": "+1 ECM",
-		"ELITE": "+2 ECM"
-	  },
-	  "ATO": {
-		"POOR": "-1 CM",
-		"AVG": "-",
-		"VETERAN": "+1 CM",
-		"ELITE": "+1 CM & PD"
-	  },
-	  "HELM": {
-		"POOR": "-1 Piv & Rol",
-		"AVG": "-",
-		"VETERAN": "+1 Rol",
-		"ELITE": "+1 Piv or Rol"
-	  },
-	  "ENG": {
-		"POOR": "round down",
-		"AVG": "-",
-		"VETERAN": "round up",
-		"ELITE": "+1 thrust"
-	  },
-	  "CREW_check": {
-		"POOR": "<=2",
-		"AVG": "<=5",
-		"VETERAN": "<=7",
-		"ELITE": "<=9"
-	  }
+	  "TAC": {"POOR": "+1 MQL", "AVG": "-", "VETERAN": "-1 MQL", "ELITE": "-2 MQL"},
+	  "EWO": {"POOR": "-1 ECM", "AVG": "-", "VETERAN": "+1 ECM", "ELITE": "+2 ECM"},
+	  "ATO": {"POOR": "-1 CM", "AVG": "-", "VETERAN": "+1 CM", "ELITE": "+1 CM & PD"},
+	  "HELM": {"POOR": "-1 Piv & Rol", "AVG": "-", "VETERAN": "+1 Rol", "ELITE": "+1 Piv or Rol"},
+	  "ENG": {"POOR": "round down", "AVG": "-", "VETERAN": "round up", "ELITE": "+1 thrust"},
+	  "CREW_check": {"POOR": "<=2", "AVG": "<=5", "VETERAN": "<=7", "ELITE": "<=9"}
 	},
 	"cost_by_grade_P_A_V_E": {
-	  "TAC": [
-		-1,
-		0,
-		1,
-		2
-	  ],
-	  "EWO": [
-		-1,
-		0,
-		1,
-		2
-	  ],
-	  "ATO": [
-		-1,
-		0,
-		1,
-		2
-	  ],
-	  "HELM": [
-		-3,
-		0,
-		2,
-		5
-	  ],
-	  "ENG": [
-		-7,
-		0,
-		7,
-		20
-	  ],
-	  "CREW": [
-		-1,
-		0,
-		1,
-		1
-	  ]
+	  "TAC": [-1, 0, 1, 2],
+	  "EWO": [-1, 0, 1, 2],
+	  "ATO": [-1, 0, 1, 2],
+	  "HELM": [-3, 0, 2, 5],
+	  "ENG": [-7, 0, 7, 20],
+	  "CREW": [-1, 0, 1, 1]
 	}
   },
   "notes": [
-	"HOUSE: same hull, weapons, crew and hit-location table as the Apollo. Only the class id, name and the engineering stores (3 minefields, 4 satellites) differ.",
-    "To make it a lighter ship, edit mounts, hull_boxes and point_value here; to give it its own damage table, copy apollo_hit_location.csv, rename it and change hit_location.file."
+	"HOUSE (Build 81): a big, lightly armed support ship. 16 tubes (Reliant has 52) with size-7 missiles and deep magazines; countermissile, point defense, decoy and ECM tracks heavier than the Reliant's; scale 5, core armor 2.",
+	"Carries the fleet's minefields (6) and recon satellites (8). Thrust 3 when undamaged, like the Reliant, so she can keep up with the battle line.",
+    "Hit table: daedalus_hit_location.csv, the Starhauler grid with weapons, defenses, magazines and sidewall generators on the outer rows. Sidewall track is a house value (no SSD exists)."
   ]
 }

@@ -89,9 +89,9 @@ Working with the owner
 
 ## 1. Status
 
-- Latest build: 80 (refactor only, no rule changes; not yet confirmed in Godot). `BUILD_LABEL` in playtest.gd reads 80.
+- Latest build: 81 (not yet confirmed in Godot). `BUILD_LABEL` in playtest.gd reads 81. Build 80 was confirmed by the owner (2026-12-06: "works a charm").
 - Scenario: chosen on the deployment screen, 1-12 ships per side (default Falcon + Apollo vs Chanson, 200 hexes).
-- playtest.gd is ~10,640 lines (10,639 at Build 80; 11,661 at Build 79; 11,474 at Build 78; 11,375 at Build 77; 11,137 at Build 76; 10,545 at Build 75; 10,317 at Build 74; 9,167 at Build 64). Extracted so far:
+- playtest.gd is ~10,940 lines (10,935 at Build 81; 10,639 at Build 80; 11,661 at Build 79; 11,474 at Build 78; 11,375 at Build 77; 11,137 at Build 76; 10,545 at Build 75; 10,317 at Build 74; 9,167 at Build 64). Extracted so far:
   Build 80 (host-reference modules, see "Build 80" below): combat/boarding_ops, strike_ops, ship_menu_ops, enemy_fire_ops, engineering_ops;
   combat/boarding (Build 76, rules only), combat/cm_planner and combat/ship_explosion (Build 70), ui/ship_silhouette (Build 69), combat/fire_distribution (Build 68), ui/command_icons (Build 67), combat/silent_running (Build 65),
   combat/missile_controller, combat/defense_resolver, ship_motion, control_groups, firing_arcs,
@@ -116,6 +116,39 @@ Working with the owner
 
 ### Build history since the notes were consolidated
 
+- Build 81 (owner's requests and answers of 2026-12-06):
+  Each ship's own sensor picture. Every tick the game notes which of a side's ships sees each enemy
+  (sightings). A ship knows an enemy when its own sensors see it, or when a sighting report from
+  another ship of its side has had time to reach it at light speed (10 hexes/s: news from a ship
+  140 hexes away is 14 s old). The map, roster and click-selection show what the selected ship (or
+  the selected linked group) knows; with nothing selected, the flagship. Select a ship that hasn't
+  had the report yet and the contact disappears (owner's rule). Ping echoes and probe or satellite
+  pulses still count for the whole side at once.
+  Blind fire (owner: with no contact, firing must be done by hand). A friendly ship now only aims at
+  enemies it holds itself (_target_of, _ship_holds). With no contact in the firing group the Fire
+  button reads "Fire blind": press it, a dashed orange line runs from each firing ship to the cursor
+  with a crosshair and the range, and a right-click queues the salvo at that point with the usual
+  missile count, launch time, ballistic and activation settings (sync impact falls back to a common
+  launch time). Manual Fire with no contact does the same at the commit (powered, full salvo). A
+  blind salvo flies to its point; once its drive is lit its seekers lock on to any enemy ship within
+  30 hexes (+2 MQL); at the point, or out of drive, with nothing found, it cuts its drive and drifts
+  like a lost salvo. Queued blind salvos show a dashed orange line and crosshair. A queued salvo
+  whose target the ship no longer holds at launch flies blind to the last reported position.
+  The enemy: an enemy ship only launches at a ship it holds itself (same light-lag rule); otherwise
+  it holds its fire. It never fires blind (added to the parity gaps, 6e item 11).
+  Daedalus rebuilt as a fleet support and logistics ship (owner: light, mostly defensive armament,
+  large, modern): 1.9M t on a Starhauler-size hull, 16 size-7 tubes and deep magazines, heavier CM,
+  PD, decoy and ECM tracks than the Reliant, scale 5, core armor 2, thrust 3, 6 minefields and 8
+  satellites, 140 points. Its own hit table: data/rmn/daedalus_hit_location.csv (the Starhauler grid
+  with weapons, defenses, magazines and sidewall generators on the outer rows). class_mass.tsv row:
+  1,900,000 t.
+  Answers recorded (section 4 and 6a): coasting-missile detection stays 40 hexes; PD strength stays;
+  synchronized launches become one linked salvo (Build 82 plan, section 6d item 9); AI surrender to
+  value lives over victory unless the battle must be won (Build 83 plan, section 6d item 10); fight
+  length: keep the book numbers; scout search: 5-10 game minutes; replay format question closed.
+  Found while reading the data: the code reads a ship's bridge from internals.bridge, but
+  reliant_pilot.json has it under command.bridge, so Reliant's bridge may never take damage
+  (section 5).
 - Build 80 (+ data): added the Daedalus engineering class (data/rmn/daedalus_pilot.json, class_mass.tsv row).
   Otherwise refactor only. Five blocks moved out of playtest.gd into combat/*_ops.gd: boarding_ops (boarding
   craft, fights, captures, AI boarding, boarding drawing), strike_ops (strike colours, fleet strikes, strike
@@ -605,6 +638,17 @@ Working with the owner
   Zoom: ZOOM_MAX 12 -> 60, and ships grow with the zoom past about 25 px per hex (_ship_scale; the
   cap was 24 px, now 160).
 ## 2. House rules in effect (not in the book)
+
+- Ship sensor pictures (Build 81): a ship holds an enemy when its own passive sensors see it, or
+  when another ship of its side saw it and that report has had time to cross the distance at light
+  speed (LightSpeed, 10 hexes/s). Gaps under 0.5 s count as one track (SIGHT_JOIN_S); 60 s of
+  history is kept (SIGHT_KEEP_S). Ping echoes, probe and satellite pulses are side-wide. The map
+  shows the selected ship's or linked group's picture; with nothing selected, the flagship's.
+- Blind fire (Build 81): with no contact, a salvo is aimed at a map point by hand. Seekers lock on
+  to the nearest enemy ship within 30 hexes once the drive is lit (BLIND_SEEKER_RANGE), at +2 MQL
+  (BLIND_ACQUIRE_MQL). Within 3 hexes of the point (BLIND_ARRIVE), or out of drive, with nothing
+  found: lost and drifting (dropped after LOST_SALVO_DROP_S). The launch MQL uses the range to the
+  point. Missiles only home on a ship the firing ship holds; the enemy holds fire without one.
 
 - Identification (Build 74, replaces the Build 73 rule): follows the contact manager's stages for
   your contact on each enemy ship. Under 3 s of tracking: "Contact N", a diamond. From 3 s
@@ -1125,15 +1169,16 @@ Rules
 
 ## 4. Open: needs a rules or design decision
 
-1. Coasting-missile detection: set to 40 hexes in Build 30 and the prompt now waits for detection.
-   Still open: is 40 right, and should a seen launch give a rough track before the salvo is picked up?
-1. PD one-box-per-missile may make PD too weak against big salvos. Tune after playtest.
-1. Synchronized launch: should it become a linked salvo (C3.17: one salvo for ECM and active defense,
-   needs comms + crew check), or stay separate salvos with a shared departure time?
-1. Disabled ships and surrender: first version in Build 32 (house rules in section 2). Tune the
-   AI surrender odds after playtest.
-1. Fight length: with the book model, destroyer missiles get through a fresh destroyer sidewall about
-   42% of the time (size 4 vs scale 3, sidewall -4). Fights may be much longer. Decide after playtest.
+Answered by the owner 2026-12-06 (kept for the record):
+- Coasting-missile detection: 40 hexes is right. (Still open: whether a seen launch should give a
+  rough track before the salvo is picked up.)
+- PD one-box-per-missile: seems right for now.
+- Synchronized launch: yes, one linked salvo, with rendezvous (section 6d item 9).
+- AI surrender: lives before victory, unless victory must be had at all costs (section 6d item 10).
+- Fight length: keep the book numbers; judge after balanced battles.
+
+Still open:
+1. AI surrender odds: tune after the Build 83 surrender rework has been played.
 
 ## 5. Data to verify
 
@@ -1153,6 +1198,11 @@ Rules
 - SI track in ship JSON: every number is treated as an octagon (explosion check, C6.4213). If the
   SSD has plain boxes or C circles, the JSON needs a way to mark them, or ships explode too often.
 - Decoy values per mount, and bow/stern armor values, against the ship book.
+- Bridge location (found Build 81): the code reads internals.bridge. reliant_pilot.json has its
+  bridge (and flag_bridge) under "command", and starhauler_pilot.json too, so their bridges may
+  never be hit or checked. Check every pilot JSON and move "bridge" into "internals" where needed.
+- Daedalus (Build 81) is a house design with no SSD. If the deployment list shows "simple damage"
+  for it, the hit_location.sidewall format is wrong: check damage_resolver.gd.
 
 ## 6. Not yet built
 
@@ -1304,6 +1354,8 @@ Decided by the assistant on the owner's delegation (iterate in play):
 
 Still to confirm:
 
+Answered 2026-12-06: search time is 5 to 10 game minutes (30 to 60 ten-second turns), as proposed.
+
 1. Search time and light lag. Target: a scout or probe finds the enemy in 5 to 10 minutes (30 to 60
    ten-second turns; the request's "60 to 100 turns" is 10 to 17 minutes, so confirm which). A scout
    at top thrust 5 has max speed 2.5 hex/s (house rule: max speed = top thrust x 0.5), so it covers
@@ -1419,6 +1471,18 @@ Still to confirm:
    red 90-hex ring, normal missiles in the pods, and an enemy commander may fire on a known field
    before passing through it. Still to do: enemy-laid fields, fields kept between battles, sweeping,
    and your ships firing on enemy fields.
+9. Linked salvos with rendezvous (owner, 2026-12-06; planned as Build 82). Synchronized launches
+   become one linked salvo (C3.17: one salvo for ECM and active defense). Missiles from ships closer
+   to the enemy slow down or wait for those from ships further back; they meet, combine into one
+   salvo and go on together. Only ships that can coordinate in time (light-speed comms) take part.
+10. AI surrender rework (owner, 2026-12-06; planned as Build 83). Officers value their people's lives
+   more than winning, unless victory must be had at all costs (defence of a homeworld, innocent lives
+   at stake). Exceptions: Hard-liners ("die-hards") and Glory-seekers ("glory hounds"). Plan: a
+   battle stakes setting (Ordinary / Must hold) on the deployment screen; Must hold makes striking
+   rare; Hard-liners and Glory-seekers rarely strike whatever the stakes.
+11. Fleet logistics (owner, 2026-12-06: Daedalus "doubles as a fleet logistics and supply vessel").
+   Daedalus has cargo_tons in its data but nothing uses it yet. Ideas: resupply missiles and
+   countermissiles to ships alongside, spares for damage control, carried between battles.
 
 ## 6e. Requested 2026-12-05 (morning, after Build 65): fire control, missiles, strategic layer (not scheduled)
 
@@ -1468,11 +1532,11 @@ Tactical (builds on code that exists now):
    Open: which hull sizes can carry craft, and how many.
    Owner's decisions (2026-12-05, before Build 75):
    - Craft per ship scale with the Marines in the ship data; small ships (few Marines) carry none.
-     The exact ratio is still to set (proposal to come with the build).
+	 The exact ratio is still to set (proposal to come with the build).
    - Boarding can be tried against any enemy ship, including mid-battle against one still
-     fighting ("however risky that may be"), and against a ship caught unaware.
+	 fighting ("however risky that may be"), and against a ship caught unaware.
    - Boarders get a slight bonus when the target has struck, is disabled (bridge gone or no
-     impellers, as now), or is caught by surprise (at ease, as in the surprise-attack rule).
+	 impellers, as now), or is caught by surprise (at ease, as in the surprise-attack rule).
    - Still open: what happens once aboard (people-level combat), and the craft's CM/ECM sizes.
    Owner's decisions (2026-12-05, before Build 76): running fight with counterattacks (the crew can
    retake its ship); a taken ship is out of the battle, kept after it, and gives intel on enemy
@@ -1535,7 +1599,7 @@ Battle map (requested 2026-12-05, "soon"):
    ships; uses control groups or the time-bar maneuvers; earns or spends campaign XP, requisition
    or the wardroom (its grades are rolled each battle); keeps prizes or intel; repairs between
    battles (no drydock). Satellites: only one, only on cycle 1, and engineering ships aren't
-   preferred yet.
+   preferred yet. Build 81: it never fires blind (with no track of its own it holds fire).
 ## 6b. Future scenarios: officer casualties (noted 2026-12-04, not scheduled)
 
 - Officers and characters can die when the bridge they are on is struck. Use the bridge hit rules
@@ -1574,6 +1638,23 @@ Headless tests (owner has stopped running these, Build 69; kept for reference)
 
 - `godot --headless --path . -s res://scripts/tests/headless_tests.gd` → "N passed, 0 failed".
   If it fails to compile, the bug may be in the test file.
+
+Sensor pictures, blind fire, Daedalus support ship (Build 81)
+
+- Files: scripts/playtest.gd; data/rmn/daedalus_pilot.json; NEW data/rmn/daedalus_hit_location.csv
+  (create before starting the game); data/class_mass.tsv; these notes.
+- Deployment list: Daedalus shows as RMN AUX, 16 tubes, "detailed damage". If it says "simple
+  damage", the sidewall format in its JSON is wrong (send damage_resolver.gd).
+- Start a battle at 200 hexes. Before contact the Fire button reads "Fire blind". Press it: a dashed
+  orange line follows the cursor from each ship in the linked group, with a crosshair and the range.
+  Right-click: the log says the blind salvo is queued; an orange line marks the aim point.
+- Try ballistic with an activation delay, and powered. A blind salvo that comes within 30 hexes of
+  an enemy logs "its seekers find ..."; one that finds nothing logs "reaches its aim point ... drifts".
+- Manual Fire with no contact: "Aim blind...", right-click a point, commit.
+- Sensor pictures: once one ship sees an enemy, select a ship far behind it. The contact should
+  appear on that ship's map a few seconds later (10 hexes of distance per second).
+- The enemy should no longer hit you from far outside its own sensor range.
+- Daedalus: 6 minefields and 8 satellites; slow to turn, thrust 3; heavy CM and PD answer.
 
 Enemy judgement, retargeting, flag strikes, groups, panels, zoom (Build 79)
 
@@ -2113,8 +2194,10 @@ Drawing speed-ups (Build 53)
 
 ## 9. Review questions still open
 
-1. Replay event schema that keeps random outcomes and trajectories immutable.
-1. Shared sensor contacts vs comms lag when task-force ships are far apart.
+1. Replay event schema: closed 2026-12-06. The replay records positions every 0.1 s and every
+   outcome as it happened; nothing is re-rolled. Only the last cycle is saved to a file; ask the
+   owner before saving whole battles.
+1. Shared sensor contacts vs comms lag: BUILT in Build 81 (each ship's own picture, light lag).
 1. Which combat code to move out of playtest.gd next: PD allocation (`combat/defense_resolver.gd`),
    exhausted-salvo impact (`MissileController.step_salvo`), and AI fire-time checks
    (`FleetCommander.resolve_fire_mode`) are now extracted and covered in `headless_tests.gd`;

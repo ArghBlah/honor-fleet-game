@@ -1,0 +1,16 @@
+[remap]
+
+importer="csv_translation"
+type="Translation"
+uid="uid://b7b8836qnxoah"
+
+[deps]
+
+source_file="res://data/rmn/daedalus_hit_location.csv"
+
+[params]
+
+compress=1
+delimiter=0
+unescape_keys=false
+unescape_translations=true
