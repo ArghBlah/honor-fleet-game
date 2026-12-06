@@ -112,11 +112,12 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "81"
+const BUILD_LABEL := "82"
 # Build 81: each ship's own sensor picture, and blind fire (HOUSE; owner 2026-12-06).
 const SIGHT_KEEP_S := 60.0        # seconds of sighting history kept (light crosses 600 hexes in that time)
 const SIGHT_JOIN_S := 0.5         # gaps shorter than this between sightings count as one unbroken track
-const BLIND_SEEKER_RANGE := 30.0  # hexes: a blind salvo's own seekers find an enemy ship this close
+const BLIND_SEEKER_RANGE := 30.0  # hexes: a blind salvo's own seekers find an enemy ship this close (ships see 140, probes 80)
+const BLIND_LOITER_S := 30.0      # seconds a blind salvo waits at its aim point, seekers on, before it is lost
 const BLIND_ARRIVE := 3.0         # hexes: a blind salvo this close to its aim point has arrived
 const BLIND_ACQUIRE_MQL := 2      # a blind salvo that finds a ship on its own is worse at it (like a retarget)
 const BLIND_AIM_COL := Color(1.0, 0.62, 0.3)
@@ -358,6 +359,8 @@ var ai_blind_cycles := 0        # enemy cycles in a row with nothing on its sens
 # Build 81: sightings[side][target id][observer id] = [[start, end], ...] game times the observer saw it.
 var sightings := {"friendly": {}, "hostile": {}}
 var blind_aiming := false       # the next right-click sets the aim point of a blind time-bar salvo
+var solo_pick := ""             # Build 82: a formation ship Option-clicked on its own (leaves at its next helm order)
+var cmd_panel: VBoxContainer    # Build 82: the bottom command panel (its visible rows block map clicks)
 var next_aim_point_id := 1
 var demand_btn: Button
 var demand_queued := false      # a demand to surrender goes out at the next commit
@@ -529,12 +532,46 @@ func _ready() -> void:
 	active_rows = _load_active()
 	_make_background()
 	_build_ui()
+	_style_checkboxes(self)
 	campaign = CampaignStateType.new()
 	campaign.load_from_disk()
 	_restore_deploy()
 	_new_game()
 	# The deployment screen opens over the map at start; "Keep current battle" plays the last setup.
 	call_deferred("_on_deploy_pressed")
+
+
+# Build 82: every checkbox gets a white outlined box (the default dark one was hard to see).
+func _checkbox_icon(checked: bool, alpha: float) -> ImageTexture:
+	var n := 18
+	var img := Image.create(n, n, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0, 0, 0, 0))
+	var edge := Color(1, 1, 1, alpha)
+	var fill := Color(0.45, 0.85, 1.0, alpha)
+	for i in range(n):
+		for w in range(2):
+			img.set_pixel(i, w, edge)
+			img.set_pixel(i, n - 1 - w, edge)
+			img.set_pixel(w, i, edge)
+			img.set_pixel(n - 1 - w, i, edge)
+	if checked:
+		for x in range(5, n - 5):
+			for y in range(5, n - 5):
+				img.set_pixel(x, y, fill)
+	return ImageTexture.create_from_image(img)
+
+
+func _style_checkboxes(node: Node) -> void:
+	var icons := {
+		"unchecked": _checkbox_icon(false, 0.95), "checked": _checkbox_icon(true, 1.0),
+		"unchecked_disabled": _checkbox_icon(false, 0.35), "checked_disabled": _checkbox_icon(true, 0.4)}
+	var stack: Array = [node]
+	while not stack.is_empty():
+		var n: Node = stack.pop_back()
+		if n is CheckBox:
+			for key in icons.keys():
+				(n as CheckBox).add_theme_icon_override(key, icons[key])
+		stack.append_array(n.get_children())
 
 
 func _make_background() -> void:
@@ -622,6 +659,7 @@ func _new_game() -> void:
 	ai_blind_cycles = 0
 	sightings = {"friendly": {}, "hostile": {}}
 	blind_aiming = false
+	solo_pick = ""
 	demand_queued = false
 	pending_demand = {}
 	last_demand_t = -1000.0
@@ -879,6 +917,9 @@ func _build_ui() -> void:
 	panel.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	# Rows sit on the bottom edge, so rows that hide (incoming, replay) leave no gap.
 	panel.alignment = BoxContainer.ALIGNMENT_END
+	# Build 82: the panel's own box (PANEL_H tall) no longer catches clicks; only its visible rows do.
+	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	cmd_panel = panel
 	add_child(panel)
 
 
@@ -1221,7 +1262,7 @@ func _build_ui() -> void:
 	for entry in FORMATION_TYPES:
 		formation_option.add_icon_item(_icon("formation"), str(entry[1]))
 	_style_option(formation_option, CMD_FORM_COL)
-	formation_option.tooltip_text = "Formation for the selected group (Cmd-click or box-select ships first), or the whole fleet if one ship is selected.\nThe flagship guides: the wheel and throttle steer the guide and the others keep station on it.\nScreen at 3 hexes or less lets escorts share point defense."
+	formation_option.tooltip_text = "Formation for the selected group (Cmd-click or box-select ships first), or the whole fleet if one ship is selected.\nThe flagship guides: the wheel and throttle steer the guide and the others keep station on it.\nTo take one ship out: Option-click it, then give it a move, heading or throttle order.\nScreen at 3 hexes or less lets escorts share point defense."
 	formation_option.item_selected.connect(_on_formation_selected)
 	form_box.add_child(formation_option)
 	formation_spacing_spin = SpinBox.new()
@@ -1798,10 +1839,17 @@ func _make_ship(path: String, pos: Vector2, facing: float) -> Dictionary:
 
 func _load_hit_grid_object(data: Dictionary):
 	var hl: Dictionary = data.get("hit_location", {})
+	# Build 82: a table written straight into the pilot JSON ("rows": [{"roll": "2-3", "cells": [...]}])
+	# needs no separate CSV file.
+	if hl.has("rows"):
+		return _hit_grid_from_rows(hl["rows"], str(data.get("class_id", "?")))
 	var configured := str(hl.get("file", ""))
 	if configured.is_empty():
 		return null
 	var path := _resolve(configured)
+	if path == "":
+		push_warning("Hit-location table %s not found for %s; it uses simple damage." % [configured, str(data.get("name", "?"))])
+		return null
 	var grid = HitLocationGridType.load_from_csv(path)
 	for warning in grid.warnings:
 		push_warning(warning)
@@ -1810,8 +1858,41 @@ func _load_hit_grid_object(data: Dictionary):
 	return grid
 
 
+# Build 82: a hit-location grid from rows in the pilot JSON. Row cells run forward to aft; empty
+# strings are skipped, as in the CSV.
+func _hit_grid_from_rows(rows: Array, class_id: String):
+	var grid = HitLocationGridType.new()
+	grid.source_path = "%s (pilot JSON rows)" % class_id
+	for row in rows:
+		var label := str((row as Dictionary).get("roll", ""))
+		var bounds := label.split("-")
+		var low := int(bounds[0])
+		var high := int(bounds[bounds.size() - 1])
+		var locations: Array[String] = []
+		for cell in (row as Dictionary).get("cells", []):
+			var code := str(cell).strip_edges()
+			if code != "":
+				locations.append(code)
+		if label == "" or locations.is_empty():
+			grid.warnings.append("Row '%s' skipped in %s" % [label, grid.source_path])
+			continue
+		grid.rows.append({"low": low, "high": high, "locations": locations})
+	if not grid.is_valid():
+		push_warning("Hit-location rows are incomplete for %s" % class_id)
+	return grid
+
+
 func _load_hit_grid(data: Dictionary) -> Array:
 	var hl: Dictionary = data.get("hit_location", {})
+	if hl.has("rows"):
+		var inline_rows: Array = []
+		for row in hl["rows"]:
+			var cells: Array = []
+			for cell in (row as Dictionary).get("cells", []):
+				if str(cell).strip_edges() != "":
+					cells.append(str(cell).strip_edges())
+			inline_rows.append({"label": str((row as Dictionary).get("roll", "")), "cells": cells})
+		return inline_rows
 	var fname: String = str(hl.get("file", ""))
 	if fname == "":
 		return []
@@ -2298,7 +2379,7 @@ func _move_helms() -> Array:
 
 func _move_click(event: InputEventMouseButton) -> void:
 	if event.pressed:
-		if state != "plan" or event.position.y > size.y - PANEL_H or not bool(_active_friendly().get("alive", false)):
+		if state != "plan" or _over_cmd_panel(event.position) or not bool(_active_friendly().get("alive", false)):
 			return
 		move_pending = true
 		move_start_screen = event.position
@@ -2345,6 +2426,7 @@ func _move_click(event: InputEventMouseButton) -> void:
 
 
 func _issue_move_order(dest: Vector2, has_facing: bool, facing: float) -> void:
+	_detach_solo()
 	var helms := _move_helms()
 	if helms.is_empty():
 		return
@@ -2505,7 +2587,7 @@ func _draw_move_orders(mid_world: Vector2, mid_screen: Vector2, px: float, font:
 		draw_dashed_line(blind_from, blind_to, Color(BLIND_AIM_COL, 0.6), 1.5, 6.0)
 		_draw_aim_cross(blind_to, Color(BLIND_AIM_COL, 0.7))
 	# Build 81: while aiming (Manual Fire, or blind Fire), a line from every firing ship to the cursor.
-	if fire_aiming or blind_aiming:
+	if (fire_aiming or blind_aiming) and state == "plan":
 		var aim_screen: Vector2 = move_end_screen if move_pending else map_hover
 		var aim_col: Color = BLIND_AIM_COL if blind_aiming else Color(1.0, 0.35, 0.3)
 		var aimers: Array = []
@@ -2707,12 +2789,33 @@ func _formation_speed_cap(members: Array) -> float:
 
 
 # What takes helm and throttle orders for the selected ship: its formation's anchor, or the ship.
+# Build 82: a ship picked on its own (Option-click) takes its own helm orders.
 func _helm_ship() -> Dictionary:
 	var active := _active_friendly()
+	if _is_solo():
+		return active
 	var form := _formation_of(active)
 	if not form.is_empty() and not (form.get("anchor", {}) as Dictionary).is_empty():
 		return form["anchor"]
 	return active
+
+
+# Build 82: true when one formation ship was picked on its own with Option-click.
+func _is_solo() -> bool:
+	return solo_pick != "" and solo_pick == selected_ship and launch_group.size() == 1 and str(launch_group[0]) == solo_pick \
+		and not _formation_of(_active_friendly()).is_empty()
+
+
+# Build 82: a ship picked on its own leaves its formation when you give it a helm order
+# (move, heading, throttle, maneuver, broadside), so it can act alone.
+func _detach_solo() -> void:
+	if not _is_solo():
+		return
+	var s := _active_friendly()
+	_leave_formation(s)
+	s.erase("dest")
+	solo_pick = ""
+	_log("[color=#9fd8ff]%s leaves its formation to act on its own. To rejoin, select it with the formation and pick a formation again.[/color]" % s["name"])
 
 
 # The ships a group order (target, formation) applies to: the working selection, or the selected
@@ -2895,6 +2998,7 @@ func _replay_ship(snapshot: Dictionary, ship_id: String) -> Dictionary:
 func _on_thrust_changed(v: float) -> void:
 	if state != "plan":
 		return
+	_detach_solo()
 	var cap := _group_slowest()
 	for ship in _move_group():
 		# Everyone in the group gets the same target speed. It never exceeds the slowest ship's maximum.
@@ -2907,7 +3011,9 @@ func _on_thrust_changed(v: float) -> void:
 # ctrl/cmd-linked group when the selected ship is part of it, otherwise just the active ship.
 func _move_group() -> Array:
 	var ships: Array = []
-	if not _formation_of(_active_friendly()).is_empty():
+	if _is_solo():
+		ships.append(_active_friendly())
+	elif not _formation_of(_active_friendly()).is_empty():
 		ships.append(_helm_ship())
 	elif selected_ship in launch_group and launch_group.size() > 1:
 		for key in launch_group:
@@ -3094,8 +3200,26 @@ func _on_time_changed(_v: float) -> void:
 	queue_redraw()
 
 
+# Build 82: height of the visible part of the bottom command panel (its rows, not its PANEL_H box).
+func _cmd_panel_h() -> float:
+	if cmd_panel == null:
+		return PANEL_H
+	return clampf(cmd_panel.get_combined_minimum_size().y, 40.0, size.y * 0.6)
+
+
+# Build 82: true when a map point is over one of the command panel's visible rows.
+func _over_cmd_panel(p: Vector2) -> bool:
+	if cmd_panel == null:
+		return p.y > size.y - PANEL_H
+	var global_p: Vector2 = get_global_transform() * p
+	for child in cmd_panel.get_children():
+		if child is Control and (child as Control).is_visible_in_tree() and (child as Control).get_global_rect().has_point(global_p):
+			return true
+	return false
+
+
 func _try_select_ship(mouse: Vector2, toggle_group: bool = false, just_one: bool = false) -> bool:
-	if mouse.y > size.y - PANEL_H:
+	if _over_cmd_panel(mouse):
 		return false
 	# Nearest ship inside the click radius wins, so overlapping icons resolve to the one under the cursor.
 	# Enemies count only while sensors hold them.
@@ -3121,10 +3245,10 @@ func _try_select_ship(mouse: Vector2, toggle_group: bool = false, just_one: bool
 			launch_group.append(selected_ship)
 		if key in launch_group:
 			launch_group.erase(key)
-			_log("%s removed from synchronized launch group." % ship["name"])
+			_log("%s removed from the selection. It stays in its formation; Option-click it to give it orders on its own." % ship["name"] if not _formation_of(ship).is_empty() else "%s removed from the selection." % ship["name"])
 		else:
 			launch_group.append(key)
-			_log("%s added to synchronized launch group." % ship["name"])
+			_log("%s added to the selection (linked: throttle, synchronized launch and targets follow it)." % ship["name"])
 		_on_thrust_changed(thrust_slider.value)
 		_update_status()
 		queue_redraw()
@@ -3135,8 +3259,12 @@ func _try_select_ship(mouse: Vector2, toggle_group: bool = false, just_one: bool
 		# Clicking one member of a formation selects the whole formation; Option-click picks just that ship.
 		if just_one:
 			launch_group = [key]
+			solo_pick = key
+			if not _formation_of(ship).is_empty():
+				_log("[color=#9fd8ff]%s selected on its own. Give it a move, heading or throttle order and it leaves its formation.[/color]" % ship["name"])
 		else:
 			launch_group = _formation_keys(ship)
+			solo_pick = ""
 		thrust_slider.set_value_no_signal(clampf(float(_helm_ship()["plan_thrust"]) * float(_helm_ship()["max_speed"]) / maxf(0.001, _group_slowest()) * 100.0, 0.0, 100.0))
 		launch_spin.max_value = maxi(1, int(ship["total_launchers"]) - int(ship["launchers_lost"]))
 		launch_spin.value = minf(float(launch_spin.value), float(launch_spin.max_value))
@@ -3369,7 +3497,12 @@ func _on_commit() -> void:
 	if state != "plan":
 		return
 	state = "exec"
+	# Build 82: every aiming mode ends at the commit (the aiming line used to stay on screen).
 	blind_aiming = false
+	fire_aiming = false
+	probe_aiming = false
+	board_aiming = false
+	move_pending = false
 	cycle_t = 0.0
 	event_sample_accum = 0.0
 	cycle_event_log = CycleEventLogType.new()
@@ -3487,7 +3620,7 @@ func _gui_input(event: InputEvent) -> void:
 	if state == "plan" and _active_friendly()["alive"] and _wheel_click(event.position):
 		accept_event()
 		return
-	if (state == "plan" or state == "place") and event.position.y < size.y - PANEL_H:
+	if (state == "plan" or state == "place") and not _over_cmd_panel(event.position):
 		box_pending = true
 		box_start = event.position
 		box_end = event.position
@@ -3778,6 +3911,8 @@ func _wheel_click(mouse: Vector2) -> bool:
 	var d: Vector2 = mouse - ship_screen
 	if d.length() <= 10.0 or d.length() >= WHEEL_R + 25.0:
 		return false
+	_detach_solo()
+	helm = _helm_ship()
 	var deg := roundi(rad_to_deg(d.angle()))
 	# Group order: the heading goes to the formation guide (the others keep station), or to every
 	# ship in a linked group, or to the selected ship.
@@ -3817,6 +3952,7 @@ func _best_broadside_heading(ship: Dictionary, target: Dictionary) -> Dictionary
 func _on_broadside() -> void:
 	if state != "plan" or not _any_alive(hostiles):
 		return
+	_detach_solo()
 	# Every ship in the firing group or the formation turns, and all of them cut their drives.
 	var ships: Array = []
 	for entry in _launch_group_ships():
@@ -3827,6 +3963,7 @@ func _on_broadside() -> void:
 			ships.append(ship)
 	if ships.is_empty():
 		ships = [_active_friendly()]
+	var turned := 0
 	for ship in ships:
 		if not bool(ship["alive"]):
 			continue
@@ -3837,6 +3974,7 @@ func _on_broadside() -> void:
 		var bs_aim := _target_of(bs_ship)
 		if bs_aim.is_empty():
 			continue
+		turned += 1
 		var pick := _best_broadside_heading(bs_ship, bs_aim)
 		ship["plan_facing"] = float(pick["heading"])
 		# Cut the drive and coast: the ship keeps its current velocity while it turns, so ships
@@ -3845,6 +3983,9 @@ func _on_broadside() -> void:
 		_log("%s heading planned: %d deg, bringing %d of %d tubes to bear on %s. Drive off: coasting at %.1f hexes/s." % [
 			ship["name"], int(round(rad_to_deg(wrapf(float(pick["heading"]), -PI, PI)))), int(pick["count"]), int(pick["total"]), _shown_name(bs_aim),
 			Vector2(ship["vel"]).length()])
+	if turned == 0:
+		_log("Broadside needs a contact: none of the selected ships holds an enemy on its sensors yet.")
+		return
 	thrust_slider.set_value_no_signal(0.0)
 	_update_status()
 	queue_redraw()
@@ -3889,6 +4030,7 @@ func _planned_heading_at(ship: Dictionary, key: String, t: float) -> float:
 func _on_queue_maneuver() -> void:
 	if state != "plan" or replay_mode:
 		return
+	_detach_solo()
 	var kind := str(MANEUVERS[maneuver_option.selected][0])
 	var t := float(time_slider.value)
 	var keys: Array = []
@@ -4420,6 +4562,19 @@ func _input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_F:
 		cam_follow = true
 		queue_redraw()
+	# Build 82: Escape cancels any aiming mode (blind fire, manual fire, probe, boarding).
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
+		if blind_aiming or fire_aiming or probe_aiming or board_aiming:
+			blind_aiming = false
+			fire_aiming = false
+			probe_aiming = false
+			board_aiming = false
+			move_pending = false
+			_log("Aiming cancelled.")
+			_update_status()
+			queue_redraw()
+			get_viewport().set_input_as_handled()
+			return
 	if event is InputEventKey and event.pressed and not event.echo and ControlGroupsType.digit_for_keycode(event.keycode) > 0:
 		var number: int = ControlGroupsType.digit_for_keycode(event.keycode)
 		if event.ctrl_pressed or event.meta_pressed:
@@ -5524,6 +5679,18 @@ func _step_probe_killers(dt: float) -> void:
 			_log("%s's countermissile misses the enemy probe." % k["shooter_name"])
 	probe_killers = keep
 	if not destroyed.is_empty():
+		# Build 82: a satellite left from an earlier battle that is shot down leaves the map record at
+		# once, so restarting the battle doesn't bring it back.
+		for pid in destroyed:
+			var gone := _probe_by_id(str(pid))
+			if not gone.is_empty() and bool(gone.get("inherited", false)):
+				var saved: Array = _map_record().get("satellites", [])
+				for i in range(saved.size() - 1, -1, -1):
+					var entry: Dictionary = saved[i]
+					if Vector2(float(entry.get("x", 0.0)), float(entry.get("y", 0.0))).distance_to(Vector2(gone["pos"])) < 0.5:
+						saved.remove_at(i)
+						break
+				campaign.save()
 		probes = probes.filter(func(q) -> bool: return not destroyed.has(str(q["id"])))
 
 
@@ -6092,10 +6259,11 @@ func _is_blind_point(t: Dictionary) -> bool:
 	return bool(t.get("blind_point", false))
 
 
-# A blind salvo in flight: once its drive is lit its seekers look for an enemy ship within
-# BLIND_SEEKER_RANGE. Returns the ship it locks on to, or {}.
+# A blind salvo in flight: its own seekers (much shorter-ranged than a ship's sensors) look for an
+# enemy ship within BLIND_SEEKER_RANGE, passively while it coasts. Returns the ship it locks on to, or {}.
+# A coasting salvo that finds one lights its drive at once (if it has any left) and homes.
 func _blind_seek(m: Dictionary) -> Dictionary:
-	if not bool(m.get("powered", true)) or bool(m.get("lost", false)):
+	if bool(m.get("lost", false)) or bool(m.get("drive_exhausted", false)):
 		return {}
 	var shooter: Dictionary = m["shooter"]
 	var best := {}
@@ -6112,10 +6280,27 @@ func _blind_seek(m: Dictionary) -> Dictionary:
 	m["target"] = best
 	m["mql"] = int(m["mql"]) + BLIND_ACQUIRE_MQL
 	m["blind_acquired"] = true
+	m.erase("blind_loiter_until")
+	var lit := ""
+	if not bool(m.get("powered", true)):
+		m["powered"] = true
+		m["activation_time"] = game_time
+		lit = " and lights its drive"
 	_record_event("missile_blind_acquire", {"salvo_id": int(m["id"]), "target_id": str(best["id"]), "distance": best_d})
 	if not _is_hostile_salvo(m):
-		_log("[color=#ffb070]Blind salvo #%d (%d missiles): its seekers find %s, %d hexes away (MQL %d, +%d for finding it alone).[/color]" % [int(m["id"]), int(m["n"]), _shown_name(best), int(round(best_d)), int(m["mql"]), BLIND_ACQUIRE_MQL])
+		_log("[color=#ffb070]Blind salvo #%d (%d missiles): its seekers find %s, %d hexes away%s (MQL %d, +%d for finding it alone).[/color]" % [int(m["id"]), int(m["n"]), _shown_name(best), int(round(best_d)), lit, int(m["mql"]), BLIND_ACQUIRE_MQL])
 	return best
+
+
+# Build 82: a blind salvo at its aim point with nothing found cuts its drive (keeping what is left)
+# and waits there, seekers on.
+func _blind_loiter(m: Dictionary) -> void:
+	m["powered"] = false
+	m["vel"] = Vector2(m.get("drift_velocity", Vector2.ZERO))
+	m["blind_loiter_until"] = game_time + BLIND_LOITER_S
+	m["activation_time"] = game_time + BLIND_LOITER_S + 1.0   # don't relight on its own
+	if not _is_hostile_salvo(m):
+		_log("[color=gray]Blind salvo #%d reaches its aim point with nothing in sight; it cuts its drive and waits %d s, seekers on.[/color]" % [int(m["id"]), int(BLIND_LOITER_S)])
 
 
 # A blind salvo that reached its aim point (or ran out of drive) without finding anything.
@@ -7294,8 +7479,14 @@ func _on_reset_campaign_pressed() -> void:
 		reset_campaign_armed_until = 0
 		reset_campaign_btn.text = "Reset campaign..."
 		campaign.reset()
+		# Build 82: make sure every saved ship record (drydock list, traits) and every map's
+		# satellites are gone too, whatever the campaign file held.
+		campaign.data["ships"] = {}
+		campaign.data["maps"] = {}
+		campaign.data["prizes"] = []
+		campaign.save()
 		_new_game()
-		_log("[color=yellow]Campaign reset: new officers, no XP, no requisition points.[/color]")
+		_log("[color=yellow]Campaign reset: new officers, no XP, no requisition points, no drydock list, no satellites left on maps.[/color]")
 		return
 	reset_campaign_armed_until = now + 3000
 	reset_campaign_btn.text = "Confirm reset"
@@ -8029,14 +8220,19 @@ func _step_missiles(dt: float) -> void:
 		if m["dead"]:
 			continue
 		var target: Dictionary = m["target"]
-		# Build 81: a blind salvo flies to its aim point. Once its drive is lit its own seekers look for
-		# a ship; at the point (or out of drive) with nothing found, it drifts on like a lost salvo.
+		# Build 81/82: a blind salvo flies to its aim point with its own seekers looking for a ship the
+		# whole way (passively while it coasts). At the point it cuts its drive and waits, still looking,
+		# for BLIND_LOITER_S; if it finds a ship it lights its drive and homes. Otherwise it is lost.
 		if _is_blind_point(target):
 			var found := _blind_seek(m)
 			if not found.is_empty():
 				target = found
-			elif not bool(m.get("lost", false)) and ((bool(m.get("powered", true)) and Vector2(m["pos"]).distance_to(Vector2(target["pos"])) <= BLIND_ARRIVE) or bool(m.get("drive_exhausted", false))):
-				_blind_lost(m)
+			elif not bool(m.get("lost", false)):
+				var at_point := Vector2(m["pos"]).distance_to(Vector2(target["pos"])) <= BLIND_ARRIVE
+				if bool(m.get("drive_exhausted", false)) or (m.has("blind_loiter_until") and game_time >= float(m["blind_loiter_until"])):
+					_blind_lost(m)
+				elif at_point and bool(m.get("powered", true)) and not m.has("blind_loiter_until"):
+					_blind_loiter(m)
 			if bool(m.get("lost", false)):
 				if _drift_lost_salvo(m, dt):
 					keep.append(m)
@@ -9881,6 +10077,25 @@ func _update_status() -> void:
 			var impact_summary := _impact_plan_summary()
 			estimate_tiles.append({"label": "SYNC IMPACT", "value": impact_summary, "warn": "UNAVAILABLE" in impact_summary})
 		estimate_strip.set_tiles(_phase_tiles() + estimate_tiles)
+	elif state == "plan" and _active_friendly()["alive"]:
+		# Build 82: no contact (blind fire): still show how many tubes are ready and the salvo size.
+		var blind_capacity := _group_launch_capacity_at(float(time_slider.value))
+		launch_spin.max_value = maxi(1, blind_capacity)
+		launch_spin.value = minf(float(launch_spin.value), float(launch_spin.max_value))
+		var tubes_ready := 0
+		var tubes_total := 0
+		var ammo_left := 0
+		for entry in _launch_group_ships():
+			var tube_ship: Dictionary = entry["ship"]
+			tubes_ready += _reserve_launchers(tube_ship, 999, float(time_slider.value)).size()
+			tubes_total += maxi(0, int(tube_ship["total_launchers"]) - int(tube_ship["launchers_lost"]))
+			ammo_left += maxi(0, int(tube_ship["magazine"]) - _reserved_missiles(str(tube_ship["id"])))
+		var blind_tiles: Array = [
+			{"label": "SALVO", "value": "%d / %d   no contact" % [int(launch_spin.value), blind_capacity]},
+			{"label": "TUBES READY", "value": "%d / %d" % [tubes_ready, tubes_total], "warn": tubes_ready == 0},
+			{"label": "MISSILES", "value": "%d left" % ammo_left, "warn": ammo_left == 0},
+		]
+		estimate_strip.set_tiles(_phase_tiles() + blind_tiles)
 	else:
 		estimate_strip.set_tiles(_phase_tiles())
 	_refresh_roster()
@@ -10027,7 +10242,7 @@ func _log(msg: String) -> void:
 
 
 func _draw() -> void:
-	var map_h: float = size.y - PANEL_H
+	var map_h: float = size.y - _cmd_panel_h()
 	# Frame every ship still fighting (or all of them once the battle is over).
 	var framed: Array = _living(fleet)
 	if framed.is_empty():
@@ -10066,7 +10281,9 @@ func _draw() -> void:
 	var active_screen: Vector2 = screen.get(str(active.get("id", "")), mid_screen)
 	last_player_screen = active_screen
 	# Only what can be seen is drawn: ships, trails, salvos and effects off the map are skipped.
-	var view := Rect2(-VIEW_MARGIN, -VIEW_MARGIN, size.x + 2.0 * VIEW_MARGIN, map_h + 2.0 * VIEW_MARGIN)
+	# Build 82: ships behind the command panel are still drawn (the panel covers them); the old cut-off at
+	# PANEL_H skipped their hulls and left only a trail dot.
+	var view := Rect2(-VIEW_MARGIN, -VIEW_MARGIN, size.x + 2.0 * VIEW_MARGIN, size.y + 2.0 * VIEW_MARGIN)
 
 	# Ships linked for a synchronized launch are joined by a dotted line to the first of them.
 	if launch_group.size() > 1 and screen.has(str(launch_group[0])):

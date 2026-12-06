@@ -89,9 +89,9 @@ Working with the owner
 
 ## 1. Status
 
-- Latest build: 81 (not yet confirmed in Godot). `BUILD_LABEL` in playtest.gd reads 81. Build 80 was confirmed by the owner (2026-12-06: "works a charm").
+- Latest build: 82 (bug fixes; not yet confirmed in Godot). `BUILD_LABEL` in playtest.gd reads 82. Build 81 was played 2026-12-06 (bugs below fixed in 82). Build 80 was confirmed by the owner (2026-12-06: "works a charm").
 - Scenario: chosen on the deployment screen, 1-12 ships per side (default Falcon + Apollo vs Chanson, 200 hexes).
-- playtest.gd is ~10,940 lines (10,935 at Build 81; 10,639 at Build 80; 11,661 at Build 79; 11,474 at Build 78; 11,375 at Build 77; 11,137 at Build 76; 10,545 at Build 75; 10,317 at Build 74; 9,167 at Build 64). Extracted so far:
+- playtest.gd is ~11,160 lines (11,155 at Build 82; 10,935 at Build 81; 10,639 at Build 80; 11,661 at Build 79; 11,474 at Build 78; 11,375 at Build 77; 11,137 at Build 76; 10,545 at Build 75; 10,317 at Build 74; 9,167 at Build 64). Extracted so far:
   Build 80 (host-reference modules, see "Build 80" below): combat/boarding_ops, strike_ops, ship_menu_ops, enemy_fire_ops, engineering_ops;
   combat/boarding (Build 76, rules only), combat/cm_planner and combat/ship_explosion (Build 70), ui/ship_silhouette (Build 69), combat/fire_distribution (Build 68), ui/command_icons (Build 67), combat/silent_running (Build 65),
   combat/missile_controller, combat/defense_resolver, ship_motion, control_groups, firing_arcs,
@@ -116,6 +116,35 @@ Working with the owner
 
 ### Build history since the notes were consolidated
 
+- Build 82 (bug fixes from the owner's Build 81 playtest, 2026-12-06; no new features):
+  Daedalus showed "simple damage": the hand-made CSV wasn't being found or read. Pilot JSON can now
+  carry its hit table inline (hit_location.rows: [{"roll": "2-3", "cells": [...]}, ...], cells
+  forward to aft, as in the CSV); Daedalus uses that. A missing CSV now gives a Godot warning.
+  Clicks and drawing near the bottom: the code treated the bottom PANEL_H (330 px) as the command
+  panel, but the visible rows are shorter, so on a 1041 px window about a third of the map ignored
+  clicks, and ships there were skipped by the draw cut-off (only their trail dot showed). Now only
+  the visible rows block clicks (_over_cmd_panel), the map is framed above the rows' real height
+  (_cmd_panel_h), and ships behind the panel are still drawn under it.
+  One ship acting alone: Option-click picks one formation ship (it already did), and now its helm
+  orders go to that ship, not the formation guide; at its first move, heading, throttle, maneuver
+  or broadside order it leaves the formation (_is_solo, _detach_solo). Shift/Cmd-click messages now
+  say "added to / removed from the selection" (they said "synchronized launch group").
+  No-contact readout: SALVO / TUBES READY / MISSILES tiles, and the salvo count limit keeps
+  updating (Build 81 skipped the whole strip without a target).
+  Aiming line stuck after Commit (a Build 81 bug): Manual Fire aiming wasn't cleared at the commit
+  and the line drew outside the plan phase. Commit now clears every aiming mode; Esc cancels them.
+  Blind salvos (owner: missiles have their own, weaker sensors): seekers (30 hexes; ships 140,
+  probes 80) work the whole flight, also passively while coasting (a coasting salvo that finds a
+  ship lights its drive). At the aim point with nothing found it cuts its drive, keeps what is left,
+  and waits 30 s (BLIND_LOITER_S) with seekers on before it is lost.
+  Checkboxes: white outlined boxes (generated icons) on every checkbox.
+  Crusader starting damaged and the probe destroyed at the start (not confirmed from code):
+  likely saved campaign state, a drydock list on the first Crusader's record and a satellite left
+  on this map in an earlier battle that the enemy fleet starts on top of. Reset campaign now also
+  clears every ship record and map record explicitly; an inherited satellite that is shot down is
+  removed from the map record at once (so a restart doesn't bring it back). Campaign > Drydock
+  (before the first cycle) also clears a drydock list.
+  Broadside with no contact now says so and leaves heading and throttle alone.
 - Build 81 (owner's requests and answers of 2026-12-06):
   Each ship's own sensor picture. Every tick the game notes which of a side's ships sees each enemy
   (sightings). A ship knows an enemy when its own sensors see it, or when a sighting report from
@@ -143,8 +172,8 @@ Working with the owner
   with weapons, defenses, magazines and sidewall generators on the outer rows). class_mass.tsv row:
   1,900,000 t.
   Answers recorded (section 4 and 6a): coasting-missile detection stays 40 hexes; PD strength stays;
-  synchronized launches become one linked salvo (Build 82 plan, section 6d item 9); AI surrender to
-  value lives over victory unless the battle must be won (Build 83 plan, section 6d item 10); fight
+  synchronized launches become one linked salvo (now planned after the Build 82 fixes, section 6d item 9); AI surrender to
+  value lives over victory unless the battle must be won (planned after that, section 6d item 10); fight
   length: keep the book numbers; scout search: 5-10 game minutes; replay format question closed.
   Found while reading the data: the code reads a ship's bridge from internals.bridge, but
   reliant_pilot.json has it under command.bridge, so Reliant's bridge may never take damage
@@ -1471,11 +1500,11 @@ Answered 2026-12-06: search time is 5 to 10 game minutes (30 to 60 ten-second tu
    red 90-hex ring, normal missiles in the pods, and an enemy commander may fire on a known field
    before passing through it. Still to do: enemy-laid fields, fields kept between battles, sweeping,
    and your ships firing on enemy fields.
-9. Linked salvos with rendezvous (owner, 2026-12-06; planned as Build 82). Synchronized launches
+9. Linked salvos with rendezvous (owner, 2026-12-06; next feature once fixes settle). Synchronized launches
    become one linked salvo (C3.17: one salvo for ECM and active defense). Missiles from ships closer
    to the enemy slow down or wait for those from ships further back; they meet, combine into one
    salvo and go on together. Only ships that can coordinate in time (light-speed comms) take part.
-10. AI surrender rework (owner, 2026-12-06; planned as Build 83). Officers value their people's lives
+10. AI surrender rework (owner, 2026-12-06; after linked salvos). Officers value their people's lives
    more than winning, unless victory must be had at all costs (defence of a homeworld, innocent lives
    at stake). Exceptions: Hard-liners ("die-hards") and Glory-seekers ("glory hounds"). Plan: a
    battle stakes setting (Ordinary / Must hold) on the deployment screen; Must hold makes striking
@@ -1639,10 +1668,30 @@ Headless tests (owner has stopped running these, Build 69; kept for reference)
 - `godot --headless --path . -s res://scripts/tests/headless_tests.gd` → "N passed, 0 failed".
   If it fails to compile, the bug may be in the test file.
 
+Bug fixes from the Build 81 playtest (Build 82)
+
+- Files: scripts/playtest.gd; data/rmn/daedalus_pilot.json; these notes. The separate
+  daedalus_hit_location.csv is no longer used (delete it if you made it).
+- Deployment list: Daedalus now says "detailed damage".
+- Map clicks: ships low on the screen (above the command buttons) can be clicked, box-selected and
+  given orders, and are drawn as ships, not dots.
+- Option-click one ship of a formation, then right-click a destination (or turn the wheel, move the
+  throttle, add a maneuver): the log says it leaves its formation and only that ship moves.
+  Shift-click and Cmd-click still add/remove ships from the selection.
+- With no contact the readout strip shows SALVO, TUBES READY and MISSILES for the selected ships.
+- Fire blind (or Manual Fire with no contact), then Commit: the aiming line is gone. Esc cancels any
+  aiming mode.
+- Blind salvo: watch for "its seekers find ..." (it homes) or "reaches its aim point ... waits 30 s"
+  then, if nothing comes within 30 hexes, it is lost. A ballistic blind salvo that passes within 30
+  hexes of an enemy while coasting lights its drive.
+- Weapons options: every checkbox has a white outlined box.
+- Reset campaign, then New game: no ship starts damaged and no old satellite appears.
+- Broadside with no contact: log says it needs a contact; heading and throttle are unchanged.
+
 Sensor pictures, blind fire, Daedalus support ship (Build 81)
 
 - Files: scripts/playtest.gd; data/rmn/daedalus_pilot.json; NEW data/rmn/daedalus_hit_location.csv
-  (create before starting the game); data/class_mass.tsv; these notes.
+  (create before starting the game; replaced in Build 82 by rows in the JSON); data/class_mass.tsv; these notes.
 - Deployment list: Daedalus shows as RMN AUX, 16 tubes, "detailed damage". If it says "simple
   damage", the sidewall format in its JSON is wrong (send damage_resolver.gd).
 - Start a battle at 200 hexes. Before contact the Fire button reads "Fire blind". Press it: a dashed

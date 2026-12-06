@@ -98,7 +98,19 @@
 	"scale": 5,
 	"core_armor": 2,
 	"sidewall": [-6, -4, -3, -1, 1, 3],
-	"file": "daedalus_hit_location.csv"
+	"rows": [
+	  {"roll": "2-3", "cells": ["sdwl", "M", "PD", "L", "CM", "M", "sdwl"]},
+	  {"roll": "4-5", "cells": ["hull", "ECM", "M", "hull", "mag", "hull", "mag", "hull", "M", "dcy", "hull"]},
+	  {"roll": "6-7", "cells": ["fwd", "fwd", "L", "hull", "PD", "hull", "hull", "fcon", "hull", "hull", "CM", "hull", "L", "aft", "aft"]},
+	  {"roll": "8", "cells": ["M", "PD", "hull", "hull", "fwd", "hull", "hull", "hull", "hull", "hull", "hull", "hull", "hull", "hull", "aft", "hull", "hull", "PD", "M"]},
+	  {"roll": "9-10", "cells": ["CM", "hull", "piv", "rol", "SI", "hull", "brg", "hull", "SI", "hull", "SI", "hull", "brg", "hull", "SI", "rol", "piv", "hull", "CM"]},
+	  {"roll": "11", "cells": ["M", "L", "2fwd", "SI", "com", "lif", "SI", "CIC", "brg", "hyp", "brg", "CIC", "SI", "lif", "com", "SI", "2aft", "L", "M"]},
+	  {"roll": "12-13", "cells": ["PD", "hull", "piv", "rol", "SI", "hull", "brg", "hull", "SI", "hull", "SI", "hull", "brg", "hull", "SI", "rol", "piv", "hull", "PD"]},
+	  {"roll": "14", "cells": ["M", "hull", "hull", "hull", "fwd", "hull", "hull", "ECM", "hull", "hull", "hull", "hull", "hull", "hull", "aft", "hull", "hull", "hull", "M"]},
+	  {"roll": "15-16", "cells": ["fwd", "fwd", "L", "hull", "PD", "hull", "hull", "fcon", "hull", "hull", "CM", "hull", "L", "aft", "aft"]},
+	  {"roll": "17-18", "cells": ["hull", "dcy", "M", "hull", "mag", "hull", "mag", "hull", "M", "ECM", "hull"]},
+	  {"roll": "19-20", "cells": ["sdwl", "M", "CM", "L", "PD", "M", "sdwl"]}
+	]
   },
   "officers_and_crew": {
 	"game_effect": {
@@ -121,6 +133,6 @@
   "notes": [
 	"HOUSE (Build 81): a big, lightly armed support ship. 16 tubes (Reliant has 52) with size-7 missiles and deep magazines; countermissile, point defense, decoy and ECM tracks heavier than the Reliant's; scale 5, core armor 2.",
 	"Carries the fleet's minefields (6) and recon satellites (8). Thrust 3 when undamaged, like the Reliant, so she can keep up with the battle line.",
-    "Hit table: daedalus_hit_location.csv, the Starhauler grid with weapons, defenses, magazines and sidewall generators on the outer rows. Sidewall track is a house value (no SSD exists)."
+    "Hit table: written into this file (hit_location.rows), the Starhauler grid with weapons, defenses, magazines and sidewall generators on the outer rows. Sidewall track is a house value (no SSD exists)."
   ]
 }
