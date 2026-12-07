@@ -140,6 +140,8 @@ func _ai_plan(ai: Dictionary) -> void:
 	ai["ai_fire_plan"] = plan
 	if not bool(ai["alive"]):
 		return
+	if bool(ai.get("withdrawing", false)):
+		return   # Build 85: the fleet is withdrawing: no salvos, and the helm stays set for the map edge
 	var target = g._target_of(ai)
 	if target.is_empty():
 		return

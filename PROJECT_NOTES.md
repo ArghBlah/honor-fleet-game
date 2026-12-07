@@ -116,6 +116,56 @@ Working with the owner
 
 ### Build history since the notes were consolidated
 
+- Build 87 (not yet run in Godot): map edge 25% smaller (HALF_FACTOR 12 -> 9, so 18 x the starting
+  distance across, 3600 hexes at 200). Countermissile fix (owner playtest 2026-12-07, "hardly any
+  countermissiles fired"): the auto-CM planner judged each inbound salvo alone against the ship's whole
+  ECM and PD, so Reliant (32 PD boxes) saw every salvo as harmless; but ECM handles one salvo per 1 s
+  window and a PD box needs 2 s to fire again, so salvos arriving together ran both dry (the log shows
+  10 missiles hitting at "ECM 0, PD 0" after earlier salvos used them). New _queued_leakers(target):
+  walks every salvo aimed at the ship in arrival order, spending the ECM window and the ready PD boxes
+  (best first, one per missile) exactly as the real resolution does, minus countermissiles already in
+  flight, and returns expected leakers per salvo. _cm_options uses it (cached per target per call);
+  _terminal_leakers is no longer called. The enemy's escort CMs use the same options, so they also fire
+  more often. Check in Godot: log lines "(auto CM, standard): engages salvo" appear when several salvos
+  arrive close together, and Reliant takes fewer saturation hits.
+
+- Build 86 (owner changes after the Build 85 playtest, 2026-12-06; not yet run in Godot):
+  Map edge 8 times larger: HALF_FACTOR 1.5 -> 12 in withdraw_ops.gd, so the square is 24 x the
+  starting distance across (4800 hexes at 200). ZOOM_MIN 0.5 -> 0.03 so the whole map can be seen.
+  Withdrawn ships now score the other side a quarter of their points, half if they left disabled
+  (_ship_victory_points; withdrawn_disabled is recorded when the ship leaves).
+  Speed by tonnage (HOUSE): book thrust is 3 for almost every warship, so all moved alike
+  (max_speed = thrust x 0.5 hex/s, accel = thrust x 0.05). Now both are multiplied by
+  clamp((250,000 / tons)^0.25, 0.7, 1.5) using data/class_mass.tsv: Falcon 2.06 hex/s, Chanson
+  2.01, Courageous 1.95, Apollo 1.78, Crusader 1.51, Star Knight 1.43, Mars-B 1.28, Reliant 1.09.
+  Unknown mass keeps the book speed. Constants SPEED_* above _ship_tons in playtest.gd. Formations
+  still move at their slowest ship's speed.
+
+- Build 85 (item 3 of the owner's 2026-12-06 list: map edge and withdrawal; not yet run in Godot):
+  New combat/withdraw_ops.gd. Map edge: a white square, 3 x the starting distance across (600 at
+  the usual 200), centred between the sides. A ship touching it (within 1 hex) leaves as withdrawn:
+  alive = false and withdrawn = true, out of formations, drawn nowhere, roster says WITHDRAWN. The
+  other side scores 0 for it (_ship_victory_points), salvos aimed at it retarget, and a friendly
+  withdrawn ship keeps its officers (campaign treats it as a survivor). End of battle: all enemy
+  gone or withdrawn is a Victory with a note; whole friendly fleet withdrawn logs "Withdrawn", not
+  Defeat (the enemy holds the field, and takes hulks and satellites as before).
+  Withdraw order: the "Withdraw fleet" button (campaign row; reads "Cancel withdrawal" while
+  active). The flagship sends it to each ship at light speed (a WITHDRAW pulse, like STRIKE). On
+  arrival a ship goes full burn to the closest edge that does not face the enemy (an edge is
+  excluded when its direction is within 60 degrees of the enemy's: dot > 0.5). Enemy position:
+  contacts you hold, else where it started. A formation shares one edge, chosen from its anchor, so
+  it stays together. Cancel travels the same way; ships then coast. New helm orders on a ship end its
+  withdrawal at the next commit. Dashed line to the edge point for withdrawing friendlies.
+  Enemy commander (_ai_consider_withdraw, each commit from turn 3): needs fleet strength under 0.5 of
+  yours AND under 75% of its starting strength; chance = (0.5 - ratio) x 150 + up to 25 for
+  crippled ships + personality (cautious +20, compassionate +15, honourable -10, hard-liner and
+  glory-seeker never), logged like the surrender weigh-up. Withdrawing enemies fire nothing and
+  skip AI planning/steering. Constants at the top of withdraw_ops.gd.
+  Note: ships that run from damage (ai_withdraw) can now reach the edge and leave too.
+  Check in Godot: white square; press Withdraw, pulses go out, formations leave together and not
+  toward the enemy; ships vanish at the edge and are listed WITHDRAWN; Cancel works; enemy log
+  "weighs withdrawing" once it is losing.
+
 - Build 84 (item 2 of the owner's 2026-12-06 list: the Marines rule; not yet run in Godot):
   A ship with your Marines aboard (a boarding fight under way, or taken as a prize) is off every
   target list for your side, and the same holds for the enemy: _enemies_of() filters her out (so

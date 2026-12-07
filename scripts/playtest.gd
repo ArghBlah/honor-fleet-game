@@ -48,6 +48,7 @@ const EngineeringOpsType = preload("res://scripts/combat/engineering_ops.gd")
 const BoardingOpsType = preload("res://scripts/combat/boarding_ops.gd")
 const StrikeOpsType = preload("res://scripts/combat/strike_ops.gd")
 const ShipMenuOpsType = preload("res://scripts/combat/ship_menu_ops.gd")
+const WithdrawOpsType = preload("res://scripts/combat/withdraw_ops.gd")
 const EnemyFireOpsType = preload("res://scripts/combat/enemy_fire_ops.gd")
 const SilentRunningType = preload("res://scripts/combat/silent_running.gd")
 
@@ -55,6 +56,8 @@ var damage_rng := RandomNumberGenerator.new()
 var engineering_ops: EngineeringOpsType
 var boarding_ops: BoardingOpsType
 var strike_ops: StrikeOpsType
+var withdraw_ops: WithdrawOpsType
+var withdraw_orders: Array = []   # Build 85: withdrawal (and cancel) orders in flight at light speed
 var ship_menu_ops: ShipMenuOpsType
 var enemy_fire_ops: EnemyFireOpsType
 
@@ -79,7 +82,7 @@ const MISSILE_SPEED := 6.0
 const BALLISTIC_LAUNCH_SPEED := 3.0 # Ejection/coast speed relative to launching ship       # HOUSE: hexes per second (about 4x the fastest ship)
 const DEFAULT_START_RANGE := 200.0   # hexes between the two sides at the start, unless the deployment screen sets another
 const ZOOM_MAX := 60.0          # Build 79: was 12; zoom in close enough to see the hulls
-const ZOOM_MIN := 0.5
+const ZOOM_MIN := 0.03   # Build 86: the map edge is 24 starting distances across; zoom out far enough to see it all
 const AI_SALVO_TIMES := [0.0, 4.0, 8.0] # HOUSE: Chanson firing opportunities per cycle
 const FIRE_SPREAD_SHARE := 0.3          # HOUSE (Build 68): a group volley aims to destroy at least 30% of the enemy group
 const FIRE_SEED_DAMAGE_PER_SIZE := 1.0  # HOUSE: hull boxes per penetrating hit per missile size, until real hits are seen
@@ -112,7 +115,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "84"
+const BUILD_LABEL := "87"
 # Build 81: each ship's own sensor picture, and blind fire (HOUSE; owner 2026-12-06).
 const SIGHT_KEEP_S := 60.0        # seconds of sighting history kept (light crosses 600 hexes in that time)
 const SIGHT_JOIN_S := 0.5         # gaps shorter than this between sightings count as one unbroken track
@@ -244,6 +247,7 @@ var drag_last := Vector2.ZERO
 var group_leads: Dictionary = {}        # control group number -> lead ship id
 var new_game_armed_until := 0   # ticks (ms) until a second press confirms New game; 0 means not armed
 var strike_btn: Button
+var withdraw_btn: Button
 var campaign = null              # CampaignState: officers, XP, drydock list, requisition points
 var drydock_btn: Button
 var reset_campaign_btn: Button
@@ -523,6 +527,7 @@ func _ready() -> void:
 	engineering_ops = EngineeringOpsType.new(self)
 	boarding_ops = BoardingOpsType.new(self)
 	strike_ops = StrikeOpsType.new(self)
+	withdraw_ops = WithdrawOpsType.new(self)
 	ship_menu_ops = ShipMenuOpsType.new(self)
 	enemy_fire_ops = EnemyFireOpsType.new(self)
 	damage_rng.randomize()
@@ -675,6 +680,8 @@ func _new_game() -> void:
 	board_aiming = false
 	craft_fire_acc = 0.0
 	light_signals = []
+	withdraw_orders = []
+	withdraw_ops.ai_start_strength = -1.0
 	strike_notices = []
 	fleet_strike_orders = []
 	ai_fleet_alerted = false
@@ -1321,6 +1328,12 @@ func _build_ui() -> void:
 	demand_btn.pressed.connect(strike_ops._on_demand_pressed)
 	campaign_row.add_child(demand_btn)
 
+	withdraw_btn = Button.new()
+	withdraw_btn.text = "Withdraw fleet"
+	withdraw_btn.tooltip_text = "Your flagship orders every ship to withdraw. The order reaches each ship at light speed; it then makes at full burn for the closest map edge that is not toward the enemy (ships of a formation go together). A ship that touches the white edge leaves the battle: safe, and worth a quarter of its points to the enemy (half if it left disabled).\nPress again (it reads Cancel withdrawal) to call it off; ships then coast until you give new orders. Giving a ship new helm orders also ends its withdrawal."
+	withdraw_btn.pressed.connect(withdraw_ops._on_withdraw_pressed)
+	campaign_row.add_child(withdraw_btn)
+
 	drydock_btn = Button.new()
 	drydock_btn.text = "Drydock"
 	drydock_btn.tooltip_text = "Repair systems destroyed in earlier battles, then restart this battle. Only before the first cycle. (Build 83: repairs are free between battles, so there is normally nothing to do here.)"
@@ -1757,6 +1770,7 @@ func _make_ship(path: String, pos: Vector2, facing: float) -> Dictionary:
 		total_launchers += launchers
 		magazine += launchers * dots
 	var top_thrust := 1
+	var speed_factor := _tonnage_speed_factor(_ship_tons({"data": data}))
 	var track = data.get("movement", {}).get("max_thrust_track", [1])
 	if track.size() > 0:
 		top_thrust = int(track[0])
@@ -1800,8 +1814,8 @@ func _make_ship(path: String, pos: Vector2, facing: float) -> Dictionary:
 		"data": data,
 		"hull": int(data.get("hull_boxes", 100)),
 		"hull_max": int(data.get("hull_boxes", 100)),
-		"max_accel": top_thrust * 0.05,        # HOUSE: hexes per second squared
-		"max_speed": top_thrust * 0.5,         # HOUSE: hexes per second
+		"max_accel": top_thrust * 0.05 * speed_factor,        # HOUSE: hexes per second squared
+		"max_speed": top_thrust * 0.5 * speed_factor,         # HOUSE: hexes per second
 		"pos": pos,
 		"vel": Vector2.ZERO,
 		"facing": facing,
@@ -3524,6 +3538,8 @@ func _on_commit() -> void:
 	cycle_event_log = CycleEventLogType.new()
 	cycle_event_log.begin(turn, game_time, _battle_snapshot(), CYCLE_SECONDS)
 	_record_event("orders_committed", {"queued_orders": queue.size()})
+	withdraw_ops._check_player_changes()
+	withdraw_ops._ai_consider_withdraw()
 	enemy_fire_ops._ai_plan_all()
 	_fire_queued_pings()
 	strike_ops._send_queued_demand()
@@ -4673,6 +4689,21 @@ func _process(delta: float) -> void:
 # until they answer a demand or the battle ends.
 
 # Tons for a ship's class, from data/class_mass.tsv (0 when the class or the file is missing).
+# Build 86 (owner): the book gives nearly every warship the same thrust, so they all moved alike.
+# HOUSE: lighter ships are faster and heavier ones slower, by (reference tons / tons) ^ exponent,
+# held between a floor and a ceiling. A ship with no known mass keeps the book speed.
+const SPEED_REF_TONS := 250000.0
+const SPEED_EXPONENT := 0.25
+const SPEED_FACTOR_MIN := 0.7
+const SPEED_FACTOR_MAX := 1.5
+
+
+func _tonnage_speed_factor(tons: int) -> float:
+	if tons <= 0:
+		return 1.0
+	return clampf(pow(SPEED_REF_TONS / float(tons), SPEED_EXPONENT), SPEED_FACTOR_MIN, SPEED_FACTOR_MAX)
+
+
 func _ship_tons(s: Dictionary) -> int:
 	if class_masses.is_empty() and FileAccess.file_exists(CLASS_MASS_PATH):
 		var f := FileAccess.open(CLASS_MASS_PATH, FileAccess.READ)
@@ -6355,6 +6386,7 @@ func _step(dt: float) -> void:
 	strike_ops._step_demand()
 	strike_ops._step_strike_notices()
 	strike_ops._step_fleet_strike_orders()
+	withdraw_ops._step_orders()
 	_update_contacts(dt)
 	_step_silence()
 	event_sample_accum += dt
@@ -6386,6 +6418,7 @@ func _step(dt: float) -> void:
 			_step_ship(s, dt)
 	for fid in formations:
 		_step_ship(formations[fid]["anchor"], dt)
+	withdraw_ops._check_edges()
 	for s in hostiles:
 		_ai_respond(s)
 	_auto_cm_respond()
@@ -7426,7 +7459,7 @@ func _campaign_after_battle() -> void:
 	for s in friendlies:
 		var key := _campaign_key(s)
 		var record: Dictionary = campaign.ship(key)
-		if not bool(s["alive"]):
+		if not bool(s["alive"]) and not bool(s.get("withdrawn", false)):
 			# Lost or surrendered: the officers are gone (escape pods may rescue them one day), and a
 			# replacement ship of the class arrives with a new wardroom.
 			var fate := "captured" if bool(s.get("struck", false)) else "lost with the ship"
@@ -8132,6 +8165,9 @@ func _command_checks() -> void:
 # cost less 0.2 per officer and 0.01 per enlisted rating or Marine. Damage fractions not yet counted.
 func _ship_victory_points(s: Dictionary) -> float:
 	var cost := _adjusted_cost(s)
+	if bool(s.get("withdrawn", false)):
+		# Build 86 (owner): a ship that withdrew scores the other side a quarter of its points, half if it left disabled.
+		return cost * (0.5 if bool(s.get("withdrawn_disabled", false)) else 0.25)
 	if bool(s.get("struck", false)):
 		var crew: Dictionary = s["data"].get("crew", {})
 		var officers := float(crew.get("officers", 0))
@@ -8457,9 +8493,18 @@ func _end_game() -> void:
 		if not prizes.is_empty():
 			_log("[color=green]Victory. %s struck colors; %s hold the field.[/color]" % [_ship_names(prizes), _ship_names(_living(friendlies))])
 		else:
-			_log("[color=green]Victory. %s hold the field.[/color]" % _ship_names(_living(friendlies)))
+			var fled: Array = hostiles.filter(func(e) -> bool: return bool(e.get("withdrawn", false)))
+			var fled_note := "" if fled.is_empty() else " %d enemy ship%s withdrew and score a quarter of their points (half if they left disabled)." % [fled.size(), "" if fled.size() == 1 else "s"]
+			_log("[color=green]Victory. %s hold the field.%s[/color]" % [_ship_names(_living(friendlies)), fled_note])
 	else:
-		_log("[color=red]Defeat. Every friendly ship is out of the fight.[/color]")
+		var any_lost := false
+		for f in friendlies:
+			if not bool(f.get("withdrawn", false)):
+				any_lost = true
+		if any_lost:
+			_log("[color=red]Defeat. Every friendly ship is out of the fight.[/color]")
+		else:
+			_log("[color=yellow]Withdrawn. Your whole fleet has left the field. The enemy holds it, and takes any hulks and satellites.[/color]")
 	var ours := 0.0
 	for e in hostiles:
 		ours += _ship_victory_points(e)
@@ -8567,6 +8612,7 @@ func _auto_cm_respond() -> void:
 # enemy escort, its ward_id) it also considers salvos aimed at the ships it protects.
 func _cm_options(ship: Dictionary, cover: bool, ward_id: String) -> Array:
 	var out: Array = []
+	var queue_leakers := {}
 	var sid := str(ship["id"])
 	var hostile_ship := _is_hostile(ship)
 	for m in missiles:
@@ -8596,8 +8642,11 @@ func _cm_options(ship: Dictionary, cover: bool, ward_id: String) -> Array:
 				continue
 		if _caught_by_surprise(ship, m) or DamageResolverType.is_wedge_hit(ship, Vector2(m["pos"])):
 			continue
-		var left := maxf(0.0, float(m["n"]) - _cm_in_flight_kills(int(m["id"])))
-		var leakers := _terminal_leakers(m, target, left)
+		# Build 87: leakers are judged with every salvo aimed at the ship in arrival order, so the ECM
+		# window and the PD boxes used up by earlier arrivals are not counted twice.
+		if not queue_leakers.has(tid):
+			queue_leakers[tid] = _queued_leakers(target)
+		var leakers := float((queue_leakers[tid] as Dictionary).get(int(m["id"]), 0.0))
 		if leakers <= 0.0:
 			continue
 		var speed := maxf(1.0, Vector2(m.get("vel", Vector2.ZERO)).length())
@@ -8620,6 +8669,61 @@ func _terminal_leakers(m: Dictionary, target: Dictionary, left: float) -> float:
 	var pd_kills := DefenseResolverType.active_kills(active_rows, n, DefenseResolverType.sum_mount_track(target, "pd_track"), mql + 3)
 	n -= floori(float(pd_kills) / 2.0) if on_wedge else pd_kills
 	return float(maxi(0, n))
+
+
+# Build 87 (owner playtest 2026-12-07: "hardly any countermissiles fired"). Each salvo used to be judged
+# alone against the ship's whole ECM and point defense, so a ship with 32 PD boxes saw every salvo as
+# harmless. But ECM handles one salvo per ECM_COOLDOWN and a PD box needs PD_COOLDOWN before it fires
+# again, so salvos that arrive together run the defenses dry (Reliant took 10 hits at ECM 0, PD 0).
+# This walks every salvo aimed at `target` in arrival order, spending the ECM window and the PD boxes
+# as the real resolution does, and returns {salvo id: expected leakers}.
+func _queued_leakers(target: Dictionary) -> Dictionary:
+	var inbound: Array = []
+	for m in missiles:
+		if m["dead"] or bool(m.get("lost", false)) or bool(m.get("probe", false)):
+			continue
+		if _is_hostile_salvo(m) == _is_hostile(target):
+			continue
+		if str((m["target"] as Dictionary).get("id", "")) != str(target["id"]):
+			continue
+		var left := int(round(maxf(0.0, float(m["n"]) - _cm_in_flight_kills(int(m["id"])))))
+		if left <= 0:
+			continue
+		var speed := maxf(1.0, Vector2(m.get("vel", Vector2.ZERO)).length())
+		inbound.append({"m": m, "left": left, "eta": Vector2(m["pos"]).distance_to(Vector2(target["pos"])) / speed})
+	inbound.sort_custom(func(a, b) -> bool: return float(a["eta"]) < float(b["eta"]))
+	var ecm_free := maxf(0.0, float(target.get("ecm_ready_at", 0.0)) - game_time)
+	var ecm_str := DefenseResolverType.ecm_strength(target, _grade(target, "EWO"), _alert_mod(target))
+	var boxes: Array = DefenseResolverType.effective_pd_boxes(target)
+	var ready: Array = []
+	for b in boxes:
+		ready.append(maxf(0.0, float(b["ready_at"]) - game_time))
+	var out := {}
+	for item in inbound:
+		var m: Dictionary = item["m"]
+		var n := int(item["left"])
+		var eta := float(item["eta"])
+		var mql := int(m["mql"])
+		var on_wedge := DamageResolverType.is_wedge_hit(target, Vector2(m["pos"]))
+		if ecm_free <= eta:
+			n -= DefenseResolverType.ecm_kills(ecm_rows, n, mql + 3 + (12 if on_wedge else ecm_str))
+			ecm_free = eta + DefenseResolverType.ECM_COOLDOWN
+		if n > 0:
+			var power := 0.0
+			var used: Array = []
+			for i in range(ready.size()):
+				if used.size() >= n:
+					break
+				if float(ready[i]) <= eta:
+					power += float(boxes[i]["power"])
+					used.append(i)
+			if not used.is_empty():
+				var kills := DefenseResolverType.active_kills(active_rows, n, power, mql + 3)
+				n -= floori(float(kills) / 2.0) if on_wedge else kills
+				for i in used:
+					ready[i] = eta + DefenseResolverType.PD_COOLDOWN
+		out[int(m["id"])] = float(maxi(0, n))
+	return out
 
 
 # Expected kills of the countermissiles already on their way to a salvo.
@@ -8894,6 +8998,8 @@ func _ai_steer_formations() -> void:
 			continue
 		var anchor: Dictionary = form["anchor"]
 		var lead := _formation_guide(members[0])
+		if bool(lead.get("withdrawing", false)):
+			continue   # Build 85: a withdrawing formation keeps its course for the edge
 		var target := _target_of(lead)
 		if target.is_empty():
 			continue
@@ -9041,7 +9147,7 @@ func _log_commander(before: Dictionary, after: Dictionary) -> void:
 # Per-tick steering for enemy escorts: hold station a couple of hexes off the ward, on the side
 # facing the nearest friendly, matching its velocity. Cheap enough to run for every ship every tick.
 func _ai_steer(s: Dictionary) -> void:
-	if not bool(s["alive"]) or str(s.get("ai_escort_of", "")) == "":
+	if not bool(s["alive"]) or str(s.get("ai_escort_of", "")) == "" or bool(s.get("withdrawing", false)):
 		return
 	var ward := _ship(str(s["ai_escort_of"]))
 	if ward.is_empty() or not bool(ward["alive"]):
@@ -9900,6 +10006,8 @@ func _ship_card_data(sh: Dictionary) -> Dictionary:
 # One word for the top-right of the ship card.
 func _ship_condition(sh: Dictionary) -> String:
 	if not bool(sh["alive"]):
+		if bool(sh.get("withdrawn", false)):
+			return "WITHDRAWN"
 		if bool(sh.get("captured", false)):
 			return "CAPTURED"
 		if bool(sh.get("struck", false)):
@@ -10199,6 +10307,10 @@ func _update_status() -> void:
 		broadside_btn.disabled = replay_mode or state != "plan" or not bool(_active_friendly()["alive"])
 	if strike_btn != null:
 		strike_btn.disabled = replay_mode or state != "plan" or not bool(_active_friendly()["alive"])
+	if withdraw_btn != null:
+		var flag_ship := _side_decider(friendlies)
+		withdraw_btn.text = "Cancel withdrawal" if withdraw_ops._any_withdrawing("friendly") else "Withdraw fleet"
+		withdraw_btn.disabled = replay_mode or state != "plan" or flag_ship.is_empty() or not bool(flag_ship["alive"])
 	if demand_btn != null:
 		var demand_wait := strike_ops._demand_wait()
 		if demand_queued:
@@ -10368,6 +10480,7 @@ func _draw() -> void:
 	for pr in probes:
 		_draw_probe(pr, mid_world, mid_screen, px, font)
 	_draw_probe_killers(mid_world, mid_screen, px)
+	withdraw_ops._draw_edge(mid_world, mid_screen, px, font)
 	_draw_light_signals(mid_world, mid_screen, px, font)
 	_draw_minefields(mid_world, mid_screen, px, font)
 	_draw_move_orders(mid_world, mid_screen, px, font)
@@ -11094,6 +11207,8 @@ func _draw_wheel(sc: Vector2, font: Font) -> void:
 
 
 func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font) -> void:
+	if bool(s.get("withdrawn", false)):
+		return   # Build 85: gone from the map
 	# Build 76: struck and captured ships stay on the map as dimmed hulls (they can be boarded).
 	if _is_hulk(s):
 		var hulk_tons := _ship_tons(s)
