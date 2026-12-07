@@ -36,6 +36,8 @@ func _on_board_pressed() -> void:
 		g._log("Boarding cancelled.")
 	elif int(s.get("craft_left", 0)) <= 0:
 		g._log("%s has no boarding craft aboard (%d Marines; a craft carries %d)." % [s["name"], int(s.get("marines_aboard", 0)), BoardingType.MARINES_PER_CRAFT])
+	elif not g._stealth_weapons_on(s):
+		g._log("[color=#9fb4c8]%s is running dark; boarding craft can launch once it is fully awake (%d s).[/color]" % [s["name"], int(ceil(g._stealth_ready_left(s)))])
 	else:
 		g.probe_aiming = false
 		g.fire_aiming = false
@@ -98,6 +100,10 @@ func _launch_queued_boarding() -> void:
 			continue
 		s["board_queued"] = false
 		if not bool(s["alive"]):
+			continue
+		# Build 89: no craft leave a ship that is dark or still waking up.
+		if not g._stealth_weapons_on(s):
+			g._log("[color=#9fb4c8]%s is not fully awake from stealth; its boarding craft stay aboard.[/color]" % s["name"])
 			continue
 		var t = g._ship(str(s.get("board_target_id", "")))
 		if not _boardable(t, "friendly"):
@@ -198,6 +204,9 @@ func _craft_shot_down(c: Dictionary) -> bool:
 	var mine = str(c["side"]) == "friendly"
 	for d in (g.hostiles if mine else g.friendlies):
 		if not bool(d["alive"]) or g._disabled_reason(d) != "":
+			continue
+		# Build 89: a dark ship's point defence is off until its defenses are back up.
+		if not g._stealth_defenses_on(d):
 			continue
 		if Vector2(d["pos"]).distance_to(Vector2(c["pos"])) > BoardingType.DEFENSE_RANGE:
 			continue

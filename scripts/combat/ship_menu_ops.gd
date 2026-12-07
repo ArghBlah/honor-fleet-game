@@ -6,6 +6,7 @@ extends RefCounted
 
 const CommandIconsType = preload("res://scripts/ui/command_icons.gd")
 const SilentRunningType = preload("res://scripts/combat/silent_running.gd")
+const StealthType = preload("res://scripts/combat/stealth.gd")   # Build 89
 
 var g
 
@@ -69,6 +70,15 @@ func _open_ship_menu(key: String, at: Vector2) -> void:
 	elif SilentRunningType.is_waking(active):
 		silent_text = "Run silent again"
 	g.ship_menu.add_icon_item(g._icon("silent"), silent_text, g.MENU_SILENT)
+	# Build 89: stealth. Silent running can't be changed while the ship is dark or waking.
+	var dark = StealthType.active(active)
+	g.ship_menu.set_item_disabled(g.ship_menu.get_item_index(g.MENU_SILENT), dark)
+	var stealth_text = "Go dark (stealth: coast, found at %d hexes)" % int(round(g.PASSIVE_SHIP_RANGE * StealthType.DETECT_FACTOR))
+	if StealthType.is_dark(active):
+		stealth_text = "Wake up (%d s to full readiness)" % int(StealthType.READY_AT_S)
+	elif StealthType.is_waking(active):
+		stealth_text = "Go dark again"
+	g.ship_menu.add_icon_item(g._icon("silent"), stealth_text, g.MENU_STEALTH)
 	g.ship_menu.reset_size()
 	g.ship_menu.position = Vector2i(at)
 	g.ship_menu.popup()
@@ -78,6 +88,8 @@ func _on_ship_menu(id: int) -> void:
 		g._cancel_move_orders()
 	elif id == g.MENU_BROADSIDE:
 		g._on_broadside()
+	elif id >= g.MENU_STEALTH:
+		g._on_stealth_pressed()
 	elif id >= g.MENU_SILENT:
 		g._on_silent_pressed()
 	elif id >= g.MENU_ALERT:

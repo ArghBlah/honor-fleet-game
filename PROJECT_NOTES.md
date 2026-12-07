@@ -89,9 +89,11 @@ Working with the owner
 
 ## 1. Status
 
-- Latest build: 82 (bug fixes; not yet confirmed in Godot). `BUILD_LABEL` in playtest.gd reads 82. Build 81 was played 2026-12-06 (bugs below fixed in 82). Build 80 was confirmed by the owner (2026-12-06: "works a charm").
+- Latest build: 89 (stealth and the ECM / countermeasure light show; not yet run in Godot). `BUILD_LABEL` in playtest.gd reads 89. Build 88 was confirmed by the owner (2026-12-07: "looks great"). Build 80 was confirmed by the owner (2026-12-06: "works a charm").
+- Next on the owner's 2026-12-06 list: item 6, Engage orders (right-click an enemy, the captain chooses how to attack), then linked salvos and the surrender rework.
 - Scenario: chosen on the deployment screen, 1-12 ships per side (default Falcon + Apollo vs Chanson, 200 hexes).
-- playtest.gd is ~11,160 lines (11,155 at Build 82; 10,935 at Build 81; 10,639 at Build 80; 11,661 at Build 79; 11,474 at Build 78; 11,375 at Build 77; 11,137 at Build 76; 10,545 at Build 75; 10,317 at Build 74; 9,167 at Build 64). Extracted so far:
+- playtest.gd is ~11,770 lines (11,768 at Build 89; 11,404 at Build 88; 11,155 at Build 82; 10,935 at Build 81; 10,639 at Build 80; 11,661 at Build 79; 11,474 at Build 78; 11,375 at Build 77; 11,137 at Build 76; 10,545 at Build 75; 10,317 at Build 74; 9,167 at Build 64). Owner (2026-12-07): consolidate playtest.gd at a later date; features first for now. Extracted so far:
+  Build 89: combat/stealth (rules only);
   Build 80 (host-reference modules, see "Build 80" below): combat/boarding_ops, strike_ops, ship_menu_ops, enemy_fire_ops, engineering_ops;
   combat/boarding (Build 76, rules only), combat/cm_planner and combat/ship_explosion (Build 70), ui/ship_silhouette (Build 69), combat/fire_distribution (Build 68), ui/command_icons (Build 67), combat/silent_running (Build 65),
   combat/missile_controller, combat/defense_resolver, ship_motion, control_groups, firing_arcs,
@@ -115,6 +117,37 @@ Working with the owner
   on the battle log to pin it down.
 
 ### Build history since the notes were consolidated
+
+- Build 89 (item 5 of the owner's 2026-12-06 list: stealth, plus the owner's ECM / countermeasure
+  light show; owner approved the plan 2026-12-07; not yet run in Godot):
+  Stealth (new combat/stealth.gd, rules only; hooks in playtest.gd). Ship menu > Emissions > "Go
+  dark" (planning only, acts on the selection like Run silent). A dark ship: drive and wedge off,
+  coasts on its velocity with its heading held (no turning), wedge roll cancelled, move order
+  cancelled; sidewalls down (DamageResolver.sidewall_value returns the track's last value, natural 0s
+  burn no generator, beams get the C4.123 half range on every side); no ECM, decoys, point defense
+  (own or as an escort, nor against boarding craft) or countermissiles; no missiles, beams, pings,
+  probes or boarding craft. Enemy passive sensors find it at a tenth of range (14 hexes; probes and
+  satellites 8). Pings still find it. Its passive sensors keep working and it still shares contacts.
+  Satellites, minefields, pulses of probes already out and the surrender demand still work.
+  "Wake up" takes 30 s in steps: 0-10 s reactors (found at 70 hexes), 10 s drive and wedge (full 140;
+  the ship still coasts until the throttle moves), 20 s sidewalls and active defences, 30 s weapons,
+  pings, probes and craft. Firing never ends stealth; it can't be done until fully awake (owner).
+  "Go dark again" works part-way through waking. Silent running can't be changed while dark or
+  waking (going dark clears it). Map: pale steel ring at the current detection range and a DARK or
+  "WAKING: drive in N s" tag; card chip DARK / WAKING; throttle readout DARK: NO DRIVE. The escorts'
+  countermissile planner expects everything aimed at a dark ship to leak. Player only. Known small
+  gap: the planning preview ghosts use the current time, so a waking ship's ghost keeps coasting.
+  Light show (playtest.gd, "light show" section at the end; Geometry Wars inspiration): ECM spins out
+  three neon polygons (hexagon, square, triangle) with a spray of sparks, and a small burst on the
+  threat side for each missile it defeats (blue-white when the wedge takes it); a decoy is a comet
+  streaking off its mount with a flare at the end; point defense streams gold tracers toward the
+  threat with a burst per kill; countermissile kills are an ice-blue starburst at the salvo (a grey
+  fizzle on a miss). Friendly palette cyan/magenta/green/blue, enemy orange/rose/yellow/pink. Shown
+  for your ships, and for enemy ships and salvos only while you can see them (the old ECM rings were
+  drawn even for unseen enemies). Not in replay review (the replay keeps its old effects). Constants
+  FX_* at the top of the section; at most 700 sparks.
+  Files: NEW scripts/combat/stealth.gd; scripts/playtest.gd, scripts/damage_resolver.gd,
+  scripts/combat/ship_menu_ops.gd, scripts/combat/boarding_ops.gd; these notes.
 
 - Build 88 (item 4 of the owner's 2026-12-06 list: contact-sharing pulses; not yet run in Godot):
   When a ship's own sensors see an enemy for the first time, or again after losing it (a new sighting
@@ -769,6 +802,15 @@ Working with the owner
   cap was 24 px, now 160).
 ## 2. House rules in effect (not in the book)
 
+- Stealth (Build 89, combat/stealth.gd): found at x0.1 passive range (DETECT_FACTOR, B5.145 wedge-down:
+  ships 14 hexes, probes and satellites 8); waking x0.5 until the drive is lit (WAKE_DETECT_FACTOR).
+  Drive and wedge at 10 s (DRIVE_AT_S), sidewalls and active defences at 20 s (DEFENSES_AT_S),
+  weapons and active sensors at 30 s (READY_AT_S). Dark: no thrust, no turning, wedge down,
+  sidewalls at the track's last value. Allowed while dark: satellites, minefields, pulsing probes
+  already out, the surrender demand, passive sensors and contact sharing. Pings find a dark ship.
+  Player only.
+- Light show (Build 89): purely visual, global random numbers (never the battle dice), shown only
+  for your ships and for enemies you can see; capped at FX_SPARK_MAX sparks.
 - Ship sensor pictures (Build 81): a ship holds an enemy when its own passive sensors see it, or
   when another ship of its side saw it and that report has had time to cross the distance at light
   speed (LightSpeed, 10 hexes/s). Gaps under 0.5 s count as one track (SIGHT_JOIN_S); 60 s of
@@ -888,9 +930,9 @@ Working with the owner
   Powered, launched at the start of the cycle, normal MQL for the range.
 - Fire distribution (Build 68), in combat/fire_distribution.gd:
   - Each target needs (health x hull boxes) / (hull damage per hit) hits, with a 25% margin
-    (OVERKILL 1.25). "Hit" = a missile past ECM, countermissiles and point defense; damage per hit
-    is learned from every impact this battle, both sides, sidewall stops included (after 3 hits);
-    before that, 1 box per point of missile size (FIRE_SEED_DAMAGE_PER_SIZE, a guess).
+	(OVERKILL 1.25). "Hit" = a missile past ECM, countermissiles and point defense; damage per hit
+	is learned from every impact this battle, both sides, sidewall stops included (after 3 hits);
+	before that, 1 box per point of missile size (FIRE_SEED_DAMAGE_PER_SIZE, a guess).
   - Each shooter's share of hits on each target comes from the same estimate as the planning readout
 	(_estimate), and is 0 when the target is out of reach (player: powered endurance; enemy: its
 	90-hex firing range).
@@ -1568,6 +1610,8 @@ Answered 2026-12-06: search time is 5 to 10 game minutes (30 to 60 ten-second tu
    Still to do: the enemy running silent (e.g. ships that start out of range, ambushes); surprise
    from a silent ship first detected within 100 hexes (section 6 crew alert item); scouts (6a E)
    that are silent by default; whether a coasting (drive-off) silent ship should be quieter still.
+   The quieter coasting mode is BUILT as stealth in Build 89 (owner, 2026-12-06): drive and wedge
+   off, found at 14 hexes, 30 s to wake in steps. Still to do: the enemy going dark (ambushes).
 6. Special missile types (requested 2026-12-04 night). Missiles that do different jobs, chosen per
    salvo (the old "Probe salvo" checkbox, hidden in Build 60, was the first of these and comes back
    as one of the types). Examples from the owner:
@@ -1575,7 +1619,7 @@ Answered 2026-12-06: search time is 5 to 10 game minutes (30 to 60 ten-second tu
    - Stealth: poor range, but run extra silent and are hard to detect (later and closer detection,
 	 so defences get less time).
    - Interference (EM burst): detonate early, ahead of the enemy's salvo or among their
-     countermissiles, and jam them, so some of their missiles fail (like ECM in a bubble).
+	 countermissiles, and jam them, so some of their missiles fail (like ECM in a bubble).
    - Intelligence probe: the old probe salvo (one landed probe = +1 intel).
    Builds on: per-mount magazines, ballistic and powered flight, detection ranges for
    missiles, ECM resolution in defense_resolver.gd. Needs: a missile type table (range, speed,
@@ -1583,11 +1627,11 @@ Answered 2026-12-06: search time is 5 to 10 game minutes (30 to 60 ten-second tu
 7. Satellites (requested 2026-12-04 night).
    - System satellites: owned by a system's owner and placed near planets, moons, space stations
 	 and space lanes. Their passive range is like a probe's, and their active pulse shows the owner
-     who goes where within range. Satellites can be hacked (taken over or fed false data). Their
-     data travels at light speed until the player researches gravitic pulse tech (strategic layer),
-     after which it is real time.
+	 who goes where within range. Satellites can be hacked (taken over or fed false data). Their
+	 data travels at light speed until the player researches gravitic pulse tech (strategic layer),
+	 after which it is real time.
    - Ship-deployable satellites: dropped during a mission, very difficult to detect. First version
-     BUILT in Build 62 (Satellite button); they stay on the map between battles and the enemy uses them
+	 BUILT in Build 62 (Satellite button); they stay on the map between battles and the enemy uses them
 	 (Build 63); the winner of a battle takes over the loser's satellites (owner request, Build 64).
 	 Still to do: hacking, system
 	 satellites in scenarios (needs set pieces, item 4), and gravitic pulse (needs research).
@@ -1768,6 +1812,26 @@ Headless tests (owner has stopped running these, Build 69; kept for reference)
 
 - `godot --headless --path . -s res://scripts/tests/headless_tests.gd` → "N passed, 0 failed".
   If it fails to compile, the bug may be in the test file.
+
+Stealth and the light show (Build 89)
+
+- Files: NEW scripts/combat/stealth.gd (create it first: playtest.gd and ship_menu_ops.gd preload
+  it), then scripts/damage_resolver.gd, scripts/combat/ship_menu_ops.gd,
+  scripts/combat/boarding_ops.gd, scripts/playtest.gd, and these notes.
+- Readout says Build 89. Right-click one of your ships: Emissions has "Go dark (stealth ...)" under
+  Run silent. Pick it: a steel-blue log line, a pale ring at 14 hexes and a DARK tag, card chip DARK,
+  throttle readout DARK: NO DRIVE. The ship coasts straight on; the wheel and throttle do nothing.
+- Let an enemy pass 20-140 hexes away: it doesn't find the dark ship. Inside 14 it does.
+- Fire, Manual Fire, Ping, Probe and Board from a dark ship: each says it holds or waits. Beams
+  stay quiet. A satellite or minefield still drops.
+- Get a dark ship shot at: impact lines show ECM 0, PD 0, no countermissiles, and the card's SW
+  values read the worst sidewall value.
+- Wake up: log lines at 10 s (drive lit; raise the throttle to move), 20 s (defences back) and 30 s
+  (fully awake). The tag counts down each step.
+- Light show: ECM throws spinning neon shapes and sparks; decoys streak off with a flare; point
+  defense fires gold tracers toward the salvo with bursts; countermissile kills burst ice-blue at
+  the salvo. Enemy shows are orange/pink, and only while you can see that ship.
+- Performance: in a 12 v 12 missile exchange, compare fps with Build 88.
 
 Bug fixes from the Build 81 playtest (Build 82)
 

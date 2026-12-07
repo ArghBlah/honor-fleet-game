@@ -172,8 +172,17 @@ static func sidewall_value(ship: Dictionary, side: String) -> int:
 	var track := sidewall_track(ship, side)
 	if track.is_empty():
 		return 0
+	# Build 89: a dark (stealthed) ship has its sidewall generators off. It counts as having no
+	# sidewall left, the track's last value (C6.214), until its defenses are back up.
+	if sidewalls_down(ship):
+		return int(track[track.size() - 1])
 	var lost := int(ship.get("sidewall_lost", {}).get(wall_side(ship, side), 0))
 	return int(track[mini(lost, track.size() - 1)])
+
+
+# Build 89: set by playtest.gd while a ship is dark or waking up from stealth.
+static func sidewalls_down(ship: Dictionary) -> bool:
+	return bool(ship.get("sidewalls_down", false))
 
 
 static func uses_book_model(ship: Dictionary) -> bool:
@@ -423,7 +432,7 @@ static func _resolve_book(ship: Dictionary, hits: Array, rng: RandomNumberGenera
 		var roll := roll_2d10_minus(rng)
 		if roll == 0:
 			# C6.213: a natural 0 also burns out a sidewall box, or does an SI hit with no sidewall.
-			if broadside and sidewall_boxes_left(ship, side) - pending_burns > 0:
+			if broadside and not sidewalls_down(ship) and sidewall_boxes_left(ship, side) - pending_burns > 0:
 				pending_burns += 1
 			else:
 				_si_hit(ship, rng, result)

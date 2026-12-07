@@ -51,6 +51,7 @@ const ShipMenuOpsType = preload("res://scripts/combat/ship_menu_ops.gd")
 const WithdrawOpsType = preload("res://scripts/combat/withdraw_ops.gd")
 const EnemyFireOpsType = preload("res://scripts/combat/enemy_fire_ops.gd")
 const SilentRunningType = preload("res://scripts/combat/silent_running.gd")
+const StealthType = preload("res://scripts/combat/stealth.gd")   # Build 89: running dark
 
 var damage_rng := RandomNumberGenerator.new()
 var engineering_ops: EngineeringOpsType
@@ -115,7 +116,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "88"
+const BUILD_LABEL := "89"
 # Build 81: each ship's own sensor picture, and blind fire (HOUSE; owner 2026-12-06).
 const SIGHT_KEEP_S := 60.0        # seconds of sighting history kept (light crosses 600 hexes in that time)
 const SIGHT_JOIN_S := 0.5         # gaps shorter than this between sightings count as one unbroken track
@@ -279,6 +280,8 @@ var shimmer_effects: Array = []           # Build 75: sidewall / wedge shimmers 
 var missile_trail_timer := 0.0
 var ecm_effects: Array = []
 var pd_effects: Array = []
+var fx_sparks: Array = []                # Build 89: light-show sparks (ECM, decoys, PD, CM kills)
+var fx_rings: Array = []                 # Build 89: light-show spinning neon rings
 var selected_id := -1
 # Which selection the info panel follows: the most recent click, "ship" or "salvo".
 # selected_id still drives countermissile targeting, so ship clicks do not clear it.
@@ -624,6 +627,8 @@ func _new_game() -> void:
 		s.erase("boarding")
 		s["captured"] = false
 		SilentRunningType.reset(s)
+		StealthType.reset(s)
+		s["sidewalls_down"] = false
 	ai_last_seen = {}
 	ai_search_point = null
 	engineering_ops._assign_engineering_stores()
@@ -658,6 +663,8 @@ func _new_game() -> void:
 	missile_trail_timer = 0.0
 	ecm_effects = []
 	pd_effects = []
+	fx_sparks = []
+	fx_rings = []
 	flash = []
 	battle_end_pending = false
 	contact_manager.reset()
@@ -2512,6 +2519,7 @@ const MENU_WEDGE := 300          # + 0 level, 1 port, 2 starboard
 const MENU_CM := 400             # + 0 manual .. 3 heavy
 const MENU_ALERT := 500          # + index into ALERT_LEVELS
 const MENU_SILENT := 600
+const MENU_STEALTH := 700        # Build 89: go dark / wake up
 
 
 # Steers every helm that has a move order (live ships and anchors, or the prediction's copies).
@@ -3074,6 +3082,10 @@ func _throttle_readout() -> String:
 	var speed := minf(float(active["plan_thrust"]), _drive_factor(active)) * float(active["max_speed"])
 	var group_note := "  (group %.1f)" % _group_slowest() if _move_group().size() > 1 else ""
 	var quiet_note := "  SILENT DRIVE" if _drive_factor(active) < 1.0 else ""
+	if StealthType.is_dark(active):
+		quiet_note = "  DARK: NO DRIVE"
+	elif not StealthType.drive_on(active, game_time):
+		quiet_note = "  WAKING: DRIVE IN %d s" % int(ceil(float(StealthType.next_step(active, game_time).get("left", 0.0))))
 	if bool(active.get("coast", false)):
 		return "COAST  %.1f hex/s%s" % [Vector2(active["vel"]).length(), quiet_note]
 	return "%d%%  %.1f hex/s%s%s" % [int(round(thrust_slider.value)), speed, group_note, quiet_note]
@@ -4652,6 +4664,7 @@ func _process(delta: float) -> void:
 	beam_effects = beam_effects.filter(func(e) -> bool: return float(e["age"]) < float(e["duration"]))
 	ecm_effects = ecm_effects.filter(func(e) -> bool: return float(e["age"]) < float(e["duration"]))
 	pd_effects = pd_effects.filter(func(e) -> bool: return float(e["age"]) < float(e["duration"]))
+	_fx_step(delta)
 	var pan := Vector2.ZERO
 	# While a box is being typed in, the arrow keys move its cursor, not the camera.
 	if not _typing_in_field() and not (wardroom_popup != null and wardroom_popup.visible):
@@ -5480,6 +5493,9 @@ func _fire_queued_probes() -> void:
 			continue
 		s["probe_queued"] = false
 		if bool(s["alive"]) and int(s.get("probes_left", 0)) > 0:
+			if not StealthType.weapons_on(s):
+				_log("[color=#9fb4c8]%s is not fully awake from stealth; its probe stays aboard.[/color]" % s["name"])
+				continue
 			_launch_probe(s, float(s.get("probe_aim", s["facing"])))
 	for pr in probes:
 		if not bool(pr["pulse_queued"]):
@@ -5669,7 +5685,7 @@ func _step_probes(dt: float) -> void:
 		pr["sample_acc"] = 0.0
 		var seen_ids: Array = []
 		for t in watched:
-			if bool(t["alive"]) and Vector2(t["pos"]).distance_to(Vector2(pr["pos"])) <= SilentRunningType.detect_range(PROBE_SENSOR_RANGE, t):
+			if bool(t["alive"]) and Vector2(t["pos"]).distance_to(Vector2(pr["pos"])) <= _detect_range(PROBE_SENSOR_RANGE, t):
 				seen_ids.append(str(t["id"]))
 		if not seen_ids.is_empty():
 			var lag := LightSpeedType.lag_seconds(Vector2(receiver["pos"]).distance_to(Vector2(pr["pos"])))
@@ -5903,6 +5919,8 @@ func _draw_probe(pr: Dictionary, mid_world: Vector2, mid_screen: Vector2, px: fl
 # Both sides use this one code path; probe pulses will too.
 
 func _can_ping(s: Dictionary) -> bool:
+	if not StealthType.weapons_on(s):
+		return false   # Build 89: no active sensors until fully awake from stealth
 	return bool(s.get("alive", false)) and game_time - float(s.get("last_ping_t", -1000.0)) >= PING_COOLDOWN_S
 
 
@@ -5913,6 +5931,9 @@ func _can_ping(s: Dictionary) -> bool:
 func _on_silent_pressed() -> void:
 	var active := _active_friendly()
 	if active.is_empty() or state != "plan" or replay_mode or not bool(active["alive"]):
+		return
+	if StealthType.active(active):
+		_log("[color=#9fb4c8]%s is running dark; silent running can't be changed until it is fully awake.[/color]" % active["name"])
 		return
 	var to_silent := not SilentRunningType.is_silent(active)
 	var changed: Array = []
@@ -5951,12 +5972,115 @@ func _step_silence() -> void:
 			_log("%s is fully loud again: full drive, crew ready." % s["name"])
 
 
+# ---------- stealth (Build 89, item 5 of the owner's 2026-12-06 list) ----------
+# Rules live in combat/stealth.gd. A dark ship coasts with its drive, wedge, sidewalls and active
+# defences off and is found at a tenth of the usual range. Waking takes 30 s in steps (drive 10 s,
+# defences 20 s, weapons 30 s). Ordered from the ship menu during planning. Player only for now.
+
+func _on_stealth_pressed() -> void:
+	var active := _active_friendly()
+	if active.is_empty() or state != "plan" or replay_mode or not bool(active["alive"]):
+		return
+	var to_dark := not StealthType.is_dark(active)
+	var changed: Array = []
+	for ship in _posture_ships():
+		if ship.is_empty() or not bool(ship["alive"]):
+			continue
+		var did: bool = StealthType.go_dark(ship) if to_dark else StealthType.wake(ship, game_time)
+		if not did:
+			continue
+		changed.append(ship)
+		if to_dark:
+			_apply_dark(ship)
+		_record_event("stealth", {"ship_id": str(ship["id"]), "mode": StealthType.mode(ship)})
+	if not changed.is_empty():
+		var one := changed.size() == 1
+		if to_dark:
+			_log("[color=#9fb4c8]%s go%s dark: drive, wedge, sidewalls and active defences off, coasting at %.1f hex/s. Enemy sensors find %s only within %d hexes. No firing until fully awake again.[/color]" % [
+				_ship_names(changed), "es" if one else "", Vector2(changed[0]["vel"]).length(), "it" if one else "them",
+				int(round(PASSIVE_SHIP_RANGE * StealthType.DETECT_FACTOR))])
+		else:
+			_log("[color=#9fb4c8]%s begin%s waking up: drive and wedge in %d s, defences in %d s, weapons in %d s. Until the drive is lit %s can be found at %d hexes.[/color]" % [
+				_ship_names(changed), "s" if one else "", int(StealthType.DRIVE_AT_S), int(StealthType.DEFENSES_AT_S), int(StealthType.READY_AT_S),
+				"it" if one else "they", int(round(PASSIVE_SHIP_RANGE * StealthType.WAKE_DETECT_FACTOR))])
+	_update_status()
+	queue_redraw()
+
+
+# Everything that switches off at once when a ship goes dark.
+func _apply_dark(s: Dictionary) -> void:
+	SilentRunningType.reset(s)
+	s["coast"] = true
+	s["sidewalls_down"] = true
+	s["wedge_side"] = ""
+	s["wedge_target"] = ""
+	s["wedge_roll_left"] = 0.0
+	s.erase("dest")
+	s.erase("move_arrived")
+	s["ping_queued"] = false
+	s["probe_queued"] = false
+	s["board_queued"] = false
+
+
+# Each tick: ships waking up from stealth reach their next step.
+func _step_stealth() -> void:
+	for s in fleet:
+		if not StealthType.active(s):
+			continue
+		s["sidewalls_down"] = not StealthType.defenses_on(s, game_time)
+		var reached := StealthType.step(s, game_time)
+		if reached == "":
+			continue
+		if reached == "ready":
+			s["sidewalls_down"] = false
+		_record_event("stealth", {"ship_id": str(s["id"]), "mode": StealthType.mode(s), "step": reached})
+		if _is_hostile(s) or not bool(s["alive"]):
+			continue
+		match reached:
+			"drive":
+				_log("[color=#9fb4c8]%s lights its drive and wedge; it can be seen at the full %d hexes again. Helm answers (throttle to resume thrust).[/color]" % [s["name"], int(PASSIVE_SHIP_RANGE)])
+			"defenses":
+				_log("[color=#9fb4c8]%s has its sidewalls, ECM, point defense and countermissiles back.[/color]" % s["name"])
+			"ready":
+				_log("[color=#9fb4c8]%s is fully awake: weapons, pings, probes and boarding craft ready.[/color]" % s["name"])
+
+
+func _stealth_drive_on(s: Dictionary) -> bool:
+	return StealthType.drive_on(s, game_time)
+
+
+func _stealth_defenses_on(s: Dictionary) -> bool:
+	return StealthType.defenses_on(s, game_time)
+
+
+func _stealth_weapons_on(s: Dictionary) -> bool:
+	return StealthType.weapons_on(s)
+
+
+func _stealth_ready_left(s: Dictionary) -> float:
+	return StealthType.ready_left(s, game_time)
+
+
+# Passive range at which the other side finds ship t (silent running or stealth applied).
+func _detect_range(base: float, t: Dictionary) -> float:
+	if StealthType.active(t):
+		return StealthType.detect_range(base, t, game_time)
+	return SilentRunningType.detect_range(base, t)
+
+
+# One ship's drive limit: silent running's share, and nothing at all while dark (Build 89).
+func _ship_drive_factor(s: Dictionary) -> float:
+	if not StealthType.drive_on(s, game_time):
+		return 0.0
+	return SilentRunningType.drive_factor(s)
+
+
 # Share of top speed and acceleration a ship (or a formation centre) may use right now.
 # A formation is held back to its slowest member, so one silent ship slows the whole formation.
 func _drive_factor(s: Dictionary) -> float:
 	var sid := str(s.get("id", ""))
 	if not sid.begins_with("formation-"):
-		return SilentRunningType.drive_factor(s)
+		return _ship_drive_factor(s)
 	var form: Dictionary = formations.get(int(sid.trim_prefix("formation-")), {})
 	if form.is_empty():
 		return 1.0
@@ -5966,7 +6090,7 @@ func _drive_factor(s: Dictionary) -> float:
 		return 1.0
 	var limited := INF
 	for m in members:
-		limited = minf(limited, float(m["max_speed"]) * SilentRunningType.drive_factor(m))
+		limited = minf(limited, float(m["max_speed"]) * _ship_drive_factor(m))
 	return clampf(limited * FORMATION_SPEED_MARGIN / raw, 0.0, 1.0)
 
 
@@ -5997,6 +6121,8 @@ func _on_ping_pressed() -> void:
 	if bool(s.get("ping_queued", false)):
 		s["ping_queued"] = false
 		_log("%s's ping is cancelled." % s["name"])
+	elif not StealthType.weapons_on(s):
+		_log("[color=#9fb4c8]%s is running dark; it can ping once it is fully awake.[/color]" % s["name"])
 	elif not _can_ping(s):
 		_log("%s pinged recently and can ping again in %d s." % [s["name"], _ping_wait(s)])
 	else:
@@ -6176,7 +6302,7 @@ func _update_contacts(dt: float) -> void:
 			var sight_id := str(target["id"])
 			if bool(target["alive"]):
 				# A silent ship is only found at part of the usual passive range (combat/silent_running.gd).
-				var passive_range := SilentRunningType.detect_range(PASSIVE_SHIP_RANGE, target)
+				var passive_range := _detect_range(PASSIVE_SHIP_RANGE, target)
 				# Build 81: every observer that sees it is noted, so each ship's picture can follow light lag.
 				for observer in watchers:
 					if Vector2(observer["pos"]).distance_to(Vector2(target["pos"])) <= passive_range:
@@ -6460,6 +6586,7 @@ func _step(dt: float) -> void:
 	withdraw_ops._step_orders()
 	_update_contacts(dt)
 	_step_silence()
+	_step_stealth()
 	event_sample_accum += dt
 	if event_sample_accum >= 0.1:
 		event_sample_accum = 0.0
@@ -8275,13 +8402,16 @@ func _step_ship(s: Dictionary, dt: float) -> void:
 	var turn_rate: float = (deg_to_rad(BASE_TURN_DEG) * _pivot_fraction(s)) / (1.0 + speed / SPEED_KNEE)
 	var diff: float = wrapf(s["plan_facing"] - s["facing"], -PI, PI)
 	var step_turn: float = turn_rate * dt
+	# Build 89: a dark ship has no drive to turn with; it holds its heading until the drive is lit.
+	if not StealthType.drive_on(s, game_time):
+		step_turn = 0.0
 	s["facing"] = wrapf(s["facing"] + clampf(diff, -step_turn, step_turn), -PI, PI)
 	# Throttle sets a target speed (plan_thrust x max_speed) along the facing. Acceleration limits how fast it is reached.
 	# Silent running (and going loud) holds the drive to a share of top speed and acceleration.
 	var quiet_factor := _drive_factor(s)
 	var drive_fraction := _remaining_impeller_fraction(s) * quiet_factor
 	var target_speed: float = minf(float(s["plan_thrust"]), quiet_factor) * float(s["max_speed"])
-	if not bool(s.get("coast", false)):
+	if not bool(s.get("coast", false)) and quiet_factor > 0.0:
 		s["vel"] = ShipMotionType.next_velocity(s["vel"], float(s["facing"]), target_speed, float(s["max_accel"]) * drive_fraction * dt)
 	s["pos"] += s["vel"] * dt
 	_step_wedge(s, dt)
@@ -8307,6 +8437,9 @@ func _roll_rating(s: Dictionary) -> int:
 
 func _order_wedge(s: Dictionary, side: String) -> void:
 	if str(s.get("wedge_target", "")) == side:
+		return
+	if not StealthType.drive_on(s, game_time):
+		_log("[color=#9fb4c8]%s has its wedge down (stealth); it can't roll until its drive is lit.[/color]" % _shown_name(s))
 		return
 	var rating := _roll_rating(s)
 	if rating <= 0:
@@ -8642,6 +8775,8 @@ func _auto_cm_respond() -> void:
 		var posture := str(ship.get("cm_posture", "manual"))
 		if posture == "manual" or not bool(ship["alive"]):
 			continue
+		if not StealthType.defenses_on(ship, game_time):
+			continue   # Build 89: dark or still waking, its countermissiles are off
 		if float(ship.get("cm_ready_at", 0.0)) > game_time:
 			continue
 		var options := _cm_options(ship, bool(ship.get("cm_cover", false)), "")
@@ -8769,6 +8904,10 @@ func _queued_leakers(target: Dictionary) -> Dictionary:
 	var ready: Array = []
 	for b in boxes:
 		ready.append(maxf(0.0, float(b["ready_at"]) - game_time))
+	# Build 89: a dark ship has no ECM or point defense of its own, so escorts should expect it all to leak.
+	if not StealthType.defenses_on(target, game_time):
+		ecm_free = INF
+		ready.clear()
 	var out := {}
 	for item in inbound:
 		var m: Dictionary = item["m"]
@@ -8902,6 +9041,9 @@ func _prompt_incoming(salvo: Dictionary, how: String) -> void:
 
 
 func _launch_cm(shooter: Dictionary, salvo: Dictionary, share_pct: int) -> bool:
+	if not StealthType.defenses_on(shooter, game_time):
+		_log("[color=#9fb4c8]%s has its countermissile fire control down (stealth); no launch until its defences are back.[/color]" % _shown_name(shooter))
+		return false
 	if float(shooter.get("cm_ready_at", 0.0)) > game_time:
 		_log("%s countermissile launchers are cycling; ready in %.1f s." % [_shown_name(shooter), float(shooter["cm_ready_at"]) - game_time])
 		return false
@@ -8949,6 +9091,7 @@ func _step_cms(dt: float) -> void:
 			# The array's probable kills are looked up on the active defense table (C5.13).
 			var kills := DefenseResolverType.active_kills(active_rows, int(salvo["n"]), probable, int(salvo["mql"]) + DamageResolverType.roll_2d10_minus(damage_rng))
 			salvo["n"] = int(salvo["n"]) - kills
+			_fx_cm_burst(salvo, kills, lock)
 			_record_event("countermissile_resolve", {"salvo_id": int(salvo["id"]), "owner": str(cm["owner"]), "kills": kills, "remaining": int(salvo["n"]), "lock": lock})
 			if not cm_owner.is_empty():
 				_xp(cm_owner, "ATO", kills)
@@ -9360,6 +9503,11 @@ func _tubes_bearing(shooter: Dictionary, target: Dictionary, facing: float) -> D
 
 
 func _launch(shooter: Dictionary, target: Dictionary, n_req: int, probe: bool = false, reserved_ids: Array = [], ballistic: bool = false, activation_delay: float = 0.0, off_bore: bool = false) -> void:
+	# Build 89 (owner): a ship that is dark or still waking up can't fire. Stealth never ends by firing.
+	if not StealthType.weapons_on(shooter):
+		if not _is_hostile(shooter):
+			_log("[color=#9fb4c8]%s holds fire: it is not fully awake from stealth (weapons in %d s).[/color]" % [_shown_name(shooter), int(ceil(StealthType.ready_left(shooter, game_time)))])
+		return
 	# Build 84: no salvo is fired at a ship the shooter's own Marines are aboard.
 	if not probe and not _is_blind_point(target) and _boarders_aboard(target, _side_of(shooter)):
 		if not _is_hostile(shooter):
@@ -9592,13 +9740,16 @@ func _resolve_salvo(m: Dictionary) -> void:
 	# A ship caught at ease meets a surprise salvo with passive defenses only (its wedge and sidewalls).
 	# Build 77: a ship that has struck doesn't defend itself at all.
 	var surprised := _caught_by_surprise(target, m) or not bool(target["alive"])
+	# Build 89: a dark ship (or one whose defences aren't back yet) has no ECM, decoys or point defense.
+	if not StealthType.defenses_on(target, game_time):
+		surprised = true
 	var ecm_result := {"kills": 0} if surprised else _fire_ecm(target, n, mql, from_point)
 	var ecm: int = int(ecm_result["kills"])
 	n -= ecm
 	# Countermissiles are resolved in flight by _step_cms(). Do not apply the
 	# target's CM track again at impact, or the same defense is counted twice.
 	var cm := 0
-	var pd_result := {"kills": 0} if surprised else _fire_point_defense(target, n, mql, on_wedge)
+	var pd_result := {"kills": 0} if surprised else _fire_point_defense(target, n, mql, on_wedge, from_point)
 	var pd: int = int(pd_result["kills"])
 	n -= pd
 	var escort_pd := 0
@@ -9666,6 +9817,8 @@ func _flash(target: Dictionary, text: String) -> void:
 func _try_fire_beams(shooter: Dictionary, target: Dictionary) -> void:
 	if _beam_reach(shooter) <= 0:
 		return
+	if not StealthType.weapons_on(shooter):
+		return   # Build 89: no beams until fully awake from stealth
 	if shooter["pos"].distance_to(target["pos"]) > float(_beam_reach(shooter)) + 0.5:
 		return
 	if float(shooter.get("beam_ready_at", 0.0)) > game_time:
@@ -9687,7 +9840,8 @@ func _fire_beams(shooter: Dictionary, target: Dictionary) -> void:
 	var r := int(round(shooter["pos"].distance_to(target["pos"])))
 	var side := DamageResolverType.incoming_side(target, Vector2(shooter["pos"]))
 	# C4.123: a target showing no sidewall (here, its hammerheads) halves the range, rounded for the attacker.
-	var damage_range := floori(float(r) / 2.0) if side == "forward" or side == "aft" else r
+	# Build 89: a dark ship shows no sidewall anywhere.
+	var damage_range := floori(float(r) / 2.0) if side == "forward" or side == "aft" or DamageResolverType.sidewalls_down(target) else r
 	var hits: Array = []
 	var total := 0
 	for mname in shooter["data"].get("mounts", {}).keys():
@@ -9902,19 +10056,22 @@ func _fire_ecm(ship: Dictionary, missiles_n: int, mql: int, from_point = null) -
 	var strength := int(result["strength"])
 	var kills := int(result["kills"])
 	var decoy_note := ""
+	var decoy_mount := ""
 	if int(result["decoy_shift"]) > 0:
 		var dm := str(result["decoy_mount"])
 		var shift := int(result["decoy_shift"])
 		decoy_note = " A %s decoy (+%d) is spent." % [dm.replace("_", " "), shift]
+		decoy_mount = dm
 		_record_event("decoy_spent", {"ship_id": str(ship["id"]), "mount": dm, "shift": shift})
 	ecm_effects.append({"ship": ship, "age": 0.0, "duration": 0.8, "strength": strength})
+	_fx_ecm_show(ship, strength, kills, from_point, str(result["side"]) == "wedge", decoy_mount)
 	_record_event("ecm_fire", {"ship_id": str(ship["id"]), "strength": strength, "kills": kills})
 	_log("%s ECM engages at %s; %d missiles defeated.%s Processing window %.1f s." % [
 		_shown_name(ship), "the wedge (+12)" if str(result["side"]) == "wedge" else "strength %d" % strength, kills, decoy_note, ECM_COOLDOWN])
 	return {"kills": kills, "strength": strength, "fired": true}
 
 
-func _fire_point_defense(ship: Dictionary, missiles_n: int, mql: int, on_wedge: bool = false) -> Dictionary:
+func _fire_point_defense(ship: Dictionary, missiles_n: int, mql: int, on_wedge: bool = false, from_point = null) -> Dictionary:
 	if missiles_n <= 0:
 		return {"kills": 0, "boxes": 0, "power": 0.0}
 	var result := DefenseResolverType.resolve_point_defense(ship, missiles_n, mql, game_time, active_rows, damage_rng, on_wedge, PD_COOLDOWN, _grade(ship, "ATO"), _alert_mod(ship))
@@ -9925,6 +10082,7 @@ func _fire_point_defense(ship: Dictionary, missiles_n: int, mql: int, on_wedge: 
 	var kills := int(result["kills"])
 	var power := float(result["power"])
 	pd_effects.append({"ship": ship, "age": 0.0, "duration": 0.55, "shots": boxes})
+	_fx_pd_show(ship, boxes, kills, from_point)
 	_record_event("point_defense_fire", {"ship_id": str(ship["id"]), "boxes": boxes, "power": power, "kills": kills})
 	_log("%s point defense fires %d/%d ready boxes (power %.2f); %d missiles destroyed. Cooldown %.1f s." % [
 		ship["name"], boxes, int(result["total_boxes"]), power, kills, PD_COOLDOWN])
@@ -9985,12 +10143,14 @@ func _escort_point_defense(target: Dictionary, missiles_n: int, mql: int, from_p
 	for escort in _allies_of(target):
 		if left <= 0:
 			break
+		if not StealthType.defenses_on(escort, game_time):
+			continue   # Build 89: a dark escort's point defense is off
 		var check := DefenseResolverType.escort_eligible(escort, target, from_point, ESCORT_PD_RANGE)
 		if not bool(check["ok"]):
 			if str(check["reason"]) == "far_side":
 				_log("%s cannot add point defense: it is on the far side of %s from the salvo." % [_shown_name(escort), _shown_name(target)])
 			continue
-		var r := _fire_point_defense(escort, left, mql, false)
+		var r := _fire_point_defense(escort, left, mql, false, from_point)
 		var kills := int(r["kills"])
 		if int(r["boxes"]) > 0:
 			_log("%s escorts %s: its point defense destroys %d more." % [_shown_name(escort), _shown_name(target), kills])
@@ -10110,6 +10270,11 @@ func _ship_chips(sh: Dictionary) -> Array:
 		chips.append({"text": "SILENT", "kind": "info"})
 	elif SilentRunningType.is_waking(sh):
 		chips.append({"text": "GOING LOUD %ds" % int(ceil(SilentRunningType.wake_left(sh, game_time))), "kind": "warn"})
+	if StealthType.is_dark(sh) and not _is_hostile(sh):
+		chips.append({"text": "DARK", "kind": "info"})
+	elif StealthType.is_waking(sh) and not _is_hostile(sh):
+		var wake_step := StealthType.next_step(sh, game_time)
+		chips.append({"text": "WAKING: %s %ds" % [str(wake_step.get("what", "")).to_upper(), int(ceil(float(wake_step.get("left", 0.0))))], "kind": "warn"})
 	if bool(sh.get("escort_ok", false)):
 		chips.append({"text": "ESCORT", "kind": "good"})
 	if bool(sh.get("ai_withdraw", false)):
@@ -10185,6 +10350,10 @@ func _ship_status_text(sh: Dictionary) -> String:
 	var rolling: bool = float(sh.get("wedge_roll_left", 0.0)) > 0.0
 	if bool(sh.get("coast", false)):
 		parts.append("COASTING")
+	if StealthType.is_dark(sh) and not _is_hostile(sh):
+		parts.append("DARK")
+	elif StealthType.is_waking(sh) and not _is_hostile(sh):
+		parts.append("WAKING %ds" % int(ceil(StealthType.ready_left(sh, game_time))))
 	if bool(sh.get("escort_ok", false)):
 		parts.append("ESCORTING")
 	if rolling:
@@ -10630,26 +10799,9 @@ func _draw() -> void:
 			draw_line(a + offset, b + offset, Color(0.3, 0.85, 1.0, alpha), 2.0)
 		if not _is_hostile(from_ship) or _detected_ship(from_ship):
 			_draw_muzzle_flash(a, float(effect["age"]), shooter_half)
-	for effect in ecm_effects:
-		var ship: Dictionary = effect["ship"]
-		var c: Vector2 = mid_screen + (Vector2(ship["pos"]) - mid_world) * px
-		if not view.has_point(c):
-			continue
-		var progress := float(effect["age"]) / float(effect["duration"])
-		for ring_index in range(3):
-			var radius := 14.0 + 24.0 * progress + ring_index * 9.0
-			draw_arc(c, radius, 0.0, TAU, 48, Color(0.75, 0.3, 1.0, 0.7 * (1.0 - progress)), 2.0)
+	# Build 89: the ECM and point defense rings and tracers are replaced by the light show, drawn over
+	# the hulls further down (_draw_light_show). ecm_effects / pd_effects are still kept for timing.
 	_draw_explosions(mid_world, mid_screen, px)
-	for effect in pd_effects:
-		var ship: Dictionary = effect["ship"]
-		var c: Vector2 = mid_screen + (Vector2(ship["pos"]) - mid_world) * px
-		if not view.has_point(c):
-			continue
-		var alpha := 1.0 - float(effect["age"]) / float(effect["duration"])
-		for shot_index in range(int(effect["shots"])):
-			var angle := TAU * float(shot_index) / float(maxi(1, int(effect["shots"]))) + float(effect["age"]) * 5.0
-			var tracer_end: Vector2 = c + Vector2.from_angle(angle) * clampf(18.0 + px * 0.35, 18.0, 75.0)
-			draw_line(c, tracer_end, Color(1.0, 0.75, 0.2, alpha), 1.5)
 
 	for s in friendlies:
 		if view.has_point(screen[str(s["id"])]):
@@ -10675,6 +10827,7 @@ func _draw() -> void:
 			continue
 		_draw_shimmer(str(fx["side"]), _ship_tons(hit_ship), hit_screen, float(hit_ship["facing"]), _ship_screen_half_length(hit_ship, px),
 			clampf(float(fx["age"]) / float(fx["duration"]), 0.0, 1.0), float(fx["strength"]))
+	_draw_light_show(mid_world, mid_screen, px)
 	boarding_ops._draw_boarding(mid_world, mid_screen, px, font)
 
 	# Formation centre: a small cross where the formation (and its heading wheel) is.
@@ -11372,6 +11525,8 @@ func _wedge_strength(s: Dictionary) -> float:
 		return 0.0
 	if SilentRunningType.mode(s) != "loud":
 		return 0.0
+	if not StealthType.drive_on(s, game_time):
+		return 0.0
 	var thrust := clampf(float(s.get("plan_thrust", 0.0)), 0.0, 1.0)
 	if thrust <= 0.0:
 		return 0.0
@@ -11393,8 +11548,21 @@ func _draw_wedge_glow(s: Dictionary, tons: int, centre: Vector2, half_len: float
 
 
 # Your silent ships: a faint violet ring at the range enemy sensors would find them, and a tag.
+# Build 89: dark ships get a pale steel ring at their stealth detection range and a DARK tag;
+# waking ships say what comes back next.
 func _draw_silence(s: Dictionary, sc: Vector2, font: Font) -> void:
-	if _is_hostile(s) or SilentRunningType.mode(s) == "loud":
+	if _is_hostile(s):
+		return
+	if StealthType.active(s):
+		var steel := Color(0.62, 0.74, 0.86)
+		draw_arc(sc, _detect_range(PASSIVE_SHIP_RANGE, s) * last_px, 0.0, TAU, 96, Color(steel, 0.28), 1.0)
+		if StealthType.is_dark(s):
+			draw_string(font, sc + Vector2(12, 32), "DARK", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(steel, 0.95))
+		else:
+			var wake_step := StealthType.next_step(s, game_time)
+			draw_string(font, sc + Vector2(12, 32), "WAKING: %s in %d s" % [str(wake_step.get("what", "")), int(ceil(float(wake_step.get("left", 0.0))))], HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(1.0, 0.72, 0.2, 0.9))
+		return
+	if SilentRunningType.mode(s) == "loud":
 		return
 	var violet := Color(0.72, 0.62, 1.0)
 	if SilentRunningType.is_silent(s):
@@ -11402,3 +11570,199 @@ func _draw_silence(s: Dictionary, sc: Vector2, font: Font) -> void:
 		draw_string(font, sc + Vector2(12, 32), "SILENT", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(violet, 0.9))
 	else:
 		draw_string(font, sc + Vector2(12, 32), "GOING LOUD %d s" % int(ceil(SilentRunningType.wake_left(s, game_time))), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(1.0, 0.72, 0.2, 0.9))
+
+
+# ---------- light show (Build 89, owner: "a coloured light show around the ship", Geometry Wars) ----------
+# Neon sparks and spinning polygon rings for ECM, decoys, point defense and countermissile kills.
+# Sparks live in screen pixels around an anchor (a ship, or a fixed map point), so they read the same
+# at every zoom and grow a little when you zoom in. They slow down as they fly (FX_DRAG) and fade.
+# Purely visual: they use the global random numbers, never the battle dice. Shown for your ships, and
+# for enemy ships and salvos only while you can see them. Not in the replay review.
+
+const FX_SPARK_MAX := 700       # oldest sparks are dropped beyond this, so a 12 v 12 stays fast
+const FX_DRAG := 2.6            # per second: how fast sparks slow down
+const FX_FRIENDLY_NEON := [Color(0.25, 0.95, 1.0), Color(1.0, 0.3, 0.9), Color(0.45, 1.0, 0.4), Color(0.55, 0.6, 1.0)]
+const FX_HOSTILE_NEON := [Color(1.0, 0.45, 0.15), Color(1.0, 0.25, 0.55), Color(1.0, 0.9, 0.25), Color(1.0, 0.6, 0.85)]
+const FX_WEDGE_NEON := [Color(0.7, 0.85, 1.0), Color(0.35, 0.7, 1.0), Color(1.0, 1.0, 1.0)]
+const FX_PD_NEON := [Color(1.0, 0.85, 0.3), Color(1.0, 0.6, 0.15), Color(1.0, 1.0, 0.85)]
+const FX_CM_NEON := [Color(0.35, 0.9, 1.0), Color(0.8, 0.95, 1.0), Color(0.6, 0.5, 1.0), Color(1.0, 1.0, 1.0)]
+
+
+func _fx_visible_ship(ship: Dictionary) -> bool:
+	return not ship.is_empty() and (not _is_hostile(ship) or _detected_ship(ship))
+
+
+func _fx_palette(ship: Dictionary) -> Array:
+	return FX_HOSTILE_NEON if _is_hostile(ship) else FX_FRIENDLY_NEON
+
+
+# Direction (map frame) from a ship toward where the threat comes from, or ZERO if unknown.
+func _fx_threat_dir(ship: Dictionary, from_point) -> Vector2:
+	if from_point == null:
+		return Vector2.ZERO
+	var d: Vector2 = Vector2(from_point) - Vector2(ship["pos"])
+	return d.normalized() if d.length() > 0.001 else Vector2.ZERO
+
+
+func _fx_pick_angle(dir: Vector2, spread: float) -> float:
+	if dir == Vector2.ZERO:
+		return randf() * TAU
+	return dir.angle() + randf_range(-spread, spread)
+
+
+func _fx_spark(ship: Dictionary, anchor: Vector2, off: Vector2, vel: Vector2, col: Color, life: float, width: float, delay: float = 0.0) -> void:
+	if fx_sparks.size() >= FX_SPARK_MAX:
+		fx_sparks.pop_front()
+	fx_sparks.append({"ship": ship, "anchor": anchor, "off": off, "vel": vel, "col": col, "life": life, "width": width, "age": -delay})
+
+
+func _fx_burst(ship: Dictionary, anchor: Vector2, off: Vector2, count: int, speed_lo: float, speed_hi: float, cols: Array, life: float, width: float, dir: Vector2 = Vector2.ZERO, spread: float = PI, delay: float = 0.0) -> void:
+	for i in range(count):
+		var a := _fx_pick_angle(dir, spread)
+		var v := Vector2.from_angle(a) * randf_range(speed_lo, speed_hi)
+		_fx_spark(ship, anchor, off, v, cols[randi() % cols.size()], life * randf_range(0.7, 1.15), width, delay)
+
+
+func _fx_ring(ship: Dictionary, anchor: Vector2, off: Vector2, col: Color, sides: int, r0: float, r1: float, life: float, spin: float, delay: float, width: float) -> void:
+	fx_rings.append({"ship": ship, "anchor": anchor, "off": off, "col": col, "sides": sides, "r0": r0, "r1": r1,
+		"life": life, "spin": spin, "rot0": randf() * TAU, "width": width, "age": -delay})
+
+
+# ECM: three neon polygons spin out from the hull, sparks spray all round, and each missile the
+# jamming defeats pops in a small burst on the side the salvo comes from. Over the wedge: blue-white.
+func _fx_ecm_show(ship: Dictionary, strength: int, kills: int, from_point, wedge: bool, decoy_mount: String) -> void:
+	if not _fx_visible_ship(ship):
+		return
+	var cols: Array = FX_WEDGE_NEON if wedge else _fx_palette(ship)
+	var spin_dir := 1.0 if randf() < 0.5 else -1.0
+	_fx_ring(ship, Vector2.ZERO, Vector2.ZERO, cols[0], 6, 10.0, 46.0, 0.85, 2.2 * spin_dir, 0.0, 2.0)
+	_fx_ring(ship, Vector2.ZERO, Vector2.ZERO, cols[1 % cols.size()], 4, 14.0, 56.0, 0.9, -3.2 * spin_dir, 0.08, 1.6)
+	_fx_ring(ship, Vector2.ZERO, Vector2.ZERO, cols[2 % cols.size()], 3, 18.0, 66.0, 0.95, 4.4 * spin_dir, 0.16, 1.4)
+	_fx_burst(ship, Vector2.ZERO, Vector2.ZERO, clampi(14 + strength * 2, 14, 44), 70.0, 230.0, cols, 0.75, 1.6)
+	var dir := _fx_threat_dir(ship, from_point)
+	for k in range(mini(kills, 12)):
+		var spot := Vector2.from_angle(_fx_pick_angle(dir, 0.6)) * randf_range(34.0, 60.0)
+		var c: Color = cols[k % cols.size()]
+		_fx_burst(ship, Vector2.ZERO, spot, 7, 40.0, 140.0, [Color.WHITE, c], 0.5, 1.3, Vector2.ZERO, PI, 0.1 + 0.04 * k)
+		_fx_ring(ship, Vector2.ZERO, spot, c, 8, 2.0, 12.0, 0.4, 0.0, 0.1 + 0.04 * k, 1.2)
+	if decoy_mount != "":
+		_fx_decoy(ship, decoy_mount, cols)
+
+
+# Decoy: a bright comet streaks off from the mount that launched it and flares where it settles.
+func _fx_decoy(ship: Dictionary, mount: String, cols: Array) -> void:
+	var facing := float(ship.get("facing", 0.0))
+	var a := facing
+	if mount.begins_with("port"):
+		a = facing - PI / 2.0
+	elif mount.begins_with("starboard"):
+		a = facing + PI / 2.0
+	elif mount.begins_with("aft"):
+		a = facing + PI
+	var dir := Vector2.from_angle(a)
+	var start := dir * 10.0
+	for i in range(16):
+		var speed := lerpf(40.0, 320.0, float(i) / 15.0)
+		var jitter := dir.rotated(PI / 2.0) * randf_range(-12.0, 12.0)
+		_fx_spark(ship, Vector2.ZERO, start, dir * speed + jitter, Color.WHITE if i > 12 else cols[i % cols.size()], 0.8, 1.8 if i > 12 else 1.2)
+	_fx_ring(ship, Vector2.ZERO, dir * 80.0, Color.WHITE, 12, 3.0, 22.0, 0.45, 0.0, 0.38, 1.6)
+	_fx_burst(ship, Vector2.ZERO, dir * 80.0, 10, 30.0, 120.0, cols, 0.5, 1.2, Vector2.ZERO, PI, 0.38)
+
+
+# Point defense: gold tracers stream toward the threat; each kill is a white-gold burst out there.
+func _fx_pd_show(ship: Dictionary, boxes: int, kills: int, from_point) -> void:
+	if not _fx_visible_ship(ship):
+		return
+	var dir := _fx_threat_dir(ship, from_point)
+	for i in range(mini(boxes, 18)):
+		var a := _fx_pick_angle(dir, 0.5)
+		_fx_spark(ship, Vector2.ZERO, Vector2.from_angle(a) * 12.0, Vector2.from_angle(a) * randf_range(520.0, 700.0),
+			FX_PD_NEON[i % FX_PD_NEON.size()], 0.28, 1.4, 0.02 * float(i % 6))
+	for k in range(mini(kills, 12)):
+		var spot := Vector2.from_angle(_fx_pick_angle(dir, 0.45)) * randf_range(45.0, 85.0)
+		_fx_burst(ship, Vector2.ZERO, spot, 9, 50.0, 170.0, FX_PD_NEON, 0.55, 1.5, Vector2.ZERO, PI, 0.1 + 0.03 * k)
+		_fx_ring(ship, Vector2.ZERO, spot, FX_PD_NEON[0], 6, 2.0, 14.0, 0.4, 3.0, 0.1 + 0.03 * k, 1.2)
+
+
+# Countermissiles meeting a salvo: an ice-blue starburst where they meet, bigger with more kills.
+# A miss (or an array that lost lock) only fizzles.
+func _fx_cm_burst(salvo: Dictionary, kills: int, lock: float) -> void:
+	if _is_hostile_salvo(salvo) and not _detected(salvo):
+		return
+	var at := Vector2(salvo["pos"])
+	if kills <= 0:
+		_fx_burst({}, at, Vector2.ZERO, 6, 20.0, 80.0, [Color(0.6, 0.65, 0.75)], 0.4, 1.0)
+		return
+	_fx_burst({}, at, Vector2.ZERO, clampi(6 + kills * 4, 6, 40), 60.0, 260.0, FX_CM_NEON, 0.7, 1.6)
+	_fx_ring({}, at, Vector2.ZERO, FX_CM_NEON[0], 12, 4.0, minf(30.0 + kills * 3.0, 60.0), 0.6, 1.5, 0.0, 1.6)
+	_fx_ring({}, at, Vector2.ZERO, FX_CM_NEON[2], 5, 2.0, minf(18.0 + kills * 2.0, 40.0), 0.5, -4.0, 0.06, 1.2)
+	if lock < 1.0:
+		_fx_burst({}, at, Vector2.ZERO, 5, 15.0, 60.0, [Color(0.6, 0.65, 0.75)], 0.4, 1.0)
+
+
+# Real time, like the other effects: the show plays out even while the battle is paused.
+func _fx_step(delta: float) -> void:
+	if fx_sparks.is_empty() and fx_rings.is_empty():
+		return
+	var damp := exp(-FX_DRAG * delta)
+	for p in fx_sparks:
+		p["age"] = float(p["age"]) + delta
+		if float(p["age"]) < 0.0:
+			continue
+		p["off"] = Vector2(p["off"]) + Vector2(p["vel"]) * delta
+		p["vel"] = Vector2(p["vel"]) * damp
+	for r in fx_rings:
+		r["age"] = float(r["age"]) + delta
+	fx_sparks = fx_sparks.filter(func(p) -> bool: return float(p["age"]) < float(p["life"]))
+	fx_rings = fx_rings.filter(func(r) -> bool: return float(r["age"]) < float(r["life"]))
+	queue_redraw()
+
+
+func _fx_centre(item: Dictionary, mid_world: Vector2, mid_screen: Vector2, px: float) -> Vector2:
+	var ship: Dictionary = item["ship"]
+	var world: Vector2 = Vector2(ship["pos"]) if not ship.is_empty() else Vector2(item["anchor"])
+	return mid_screen + (world - mid_world) * px
+
+
+func _draw_light_show(mid_world: Vector2, mid_screen: Vector2, px: float) -> void:
+	if fx_sparks.is_empty() and fx_rings.is_empty():
+		return
+	var grow := clampf(px / 25.0, 1.0, 3.0)
+	var view := Rect2(Vector2.ZERO, size).grow(120.0)
+	for r in fx_rings:
+		var age := float(r["age"])
+		if age < 0.0:
+			continue
+		var t := clampf(age / float(r["life"]), 0.0, 1.0)
+		var c: Vector2 = _fx_centre(r, mid_world, mid_screen, px) + Vector2(r["off"]) * grow
+		if not view.has_point(c):
+			continue
+		var radius := lerpf(float(r["r0"]), float(r["r1"]), 1.0 - pow(1.0 - t, 2.0)) * grow
+		var col: Color = r["col"]
+		var alpha := 1.0 - t
+		var sides := int(r["sides"])
+		var width := float(r["width"])
+		if sides >= 10:
+			draw_arc(c, radius, 0.0, TAU, 32, Color(col, 0.2 * alpha), width * 4.0)
+			draw_arc(c, radius, 0.0, TAU, 32, Color(col.lightened(0.3), 0.9 * alpha), width, true)
+			continue
+		var rot := float(r["rot0"]) + float(r["spin"]) * age
+		var pts := PackedVector2Array()
+		for i in range(sides + 1):
+			pts.append(c + Vector2.from_angle(rot + TAU * float(i) / float(sides)) * radius)
+		draw_polyline(pts, Color(col, 0.2 * alpha), width * 4.0)
+		draw_polyline(pts, Color(col.lightened(0.3), 0.9 * alpha), width, true)
+	for p in fx_sparks:
+		var age := float(p["age"])
+		if age < 0.0:
+			continue
+		var c: Vector2 = _fx_centre(p, mid_world, mid_screen, px) + Vector2(p["off"]) * grow
+		if not view.has_point(c):
+			continue
+		var alpha := 1.0 - clampf(age / float(p["life"]), 0.0, 1.0)
+		var vel: Vector2 = Vector2(p["vel"]) * grow
+		var tail: Vector2 = c - (vel * 0.035 if vel.length() > 45.0 else vel.normalized() * 1.5)
+		var col: Color = p["col"]
+		var width := float(p["width"])
+		draw_line(c, tail, Color(col, 0.22 * alpha), width * 3.5)
+		draw_line(c, tail, Color(col.lightened(0.35), alpha), width, true)
