@@ -148,6 +148,11 @@ Working with the owner
   FX_* at the top of the section; at most 700 sparks.
   Files: NEW scripts/combat/stealth.gd; scripts/playtest.gd, scripts/damage_resolver.gd,
   scripts/combat/ship_menu_ops.gd, scripts/combat/boarding_ops.gd; these notes.
+  Fix (2026-12-07, owner's crash on a boarding capture): boarding_ops._capture_ship called
+  g._send_strike_notice, which had moved to strike_ops.gd in the playtest.gd split; it now calls
+  g.strike_ops._send_strike_notice (with a warning if missing). Also renamed the local "ready" in
+  _queued_leakers to pd_ready (shadowed Node's ready signal). The "path" shadow warning in
+  hit_location_grid.gd:18 is harmless and left for the playtest.gd consolidation pass.
 
 - Build 88 (item 4 of the owner's 2026-12-06 list: contact-sharing pulses; not yet run in Godot):
   When a ship's own sensors see an enemy for the first time, or again after losing it (a new sighting

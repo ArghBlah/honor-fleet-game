@@ -8901,13 +8901,13 @@ func _queued_leakers(target: Dictionary) -> Dictionary:
 	var ecm_free := maxf(0.0, float(target.get("ecm_ready_at", 0.0)) - game_time)
 	var ecm_str := DefenseResolverType.ecm_strength(target, _grade(target, "EWO"), _alert_mod(target))
 	var boxes: Array = DefenseResolverType.effective_pd_boxes(target)
-	var ready: Array = []
+	var pd_ready: Array = []
 	for b in boxes:
-		ready.append(maxf(0.0, float(b["ready_at"]) - game_time))
+		pd_ready.append(maxf(0.0, float(b["ready_at"]) - game_time))
 	# Build 89: a dark ship has no ECM or point defense of its own, so escorts should expect it all to leak.
 	if not StealthType.defenses_on(target, game_time):
 		ecm_free = INF
-		ready.clear()
+		pd_ready.clear()
 	var out := {}
 	for item in inbound:
 		var m: Dictionary = item["m"]
@@ -8921,17 +8921,17 @@ func _queued_leakers(target: Dictionary) -> Dictionary:
 		if n > 0:
 			var power := 0.0
 			var used: Array = []
-			for i in range(ready.size()):
+			for i in range(pd_ready.size()):
 				if used.size() >= n:
 					break
-				if float(ready[i]) <= eta:
+				if float(pd_ready[i]) <= eta:
 					power += float(boxes[i]["power"])
 					used.append(i)
 			if not used.is_empty():
 				var kills := DefenseResolverType.active_kills(active_rows, n, power, mql + 3)
 				n -= floori(float(kills) / 2.0) if on_wedge else kills
 				for i in used:
-					ready[i] = eta + DefenseResolverType.PD_COOLDOWN
+					pd_ready[i] = eta + DefenseResolverType.PD_COOLDOWN
 		out[int(m["id"])] = float(maxi(0, n))
 	return out
 

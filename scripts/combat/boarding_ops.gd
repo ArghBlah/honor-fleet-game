@@ -349,7 +349,11 @@ func _capture_ship(t: Dictionary, side: String, crew: float) -> void:
 	if bool(t["alive"]):
 		t["alive"] = false
 		t["struck"] = true
-		g._send_strike_notice(t)
+		# Build 89 fix: the strike notice moved to combat/strike_ops.gd when playtest.gd was split.
+		if g.strike_ops != null and g.strike_ops.has_method("_send_strike_notice"):
+			g.strike_ops._send_strike_notice(t)
+		else:
+			push_warning("boarding_ops: strike_ops._send_strike_notice not found; no strike notice sent for %s" % t["name"])
 	if g._is_hostile(t):
 		g.identified_contacts[str(t["id"])] = g.ID_NAMED
 	else:
