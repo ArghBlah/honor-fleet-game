@@ -479,7 +479,12 @@
     ],
     "hyper_generator": 1,
     "life_support": 1,
-    "communications": 1
+    "communications": 1,
+    "bridge": [
+      0,
+      -1,
+      -2
+    ]
   },
   "hit_location": {
     "scale": 7,
@@ -578,5 +583,10 @@
   "decisions": [
     "Magazine counts follow the printed display (decision made by the designer). Spec totals are noted but not used.",
     "Energy torpedoes follow the display: 2 per broadside (4 total). The summary's 2 is noted but not used."
-  ]
+  ],
+  "magazines_total": {
+    "anti_ship_missiles": 1352,
+    "countermissiles": 9632,
+    "ew_drones": 10
+  }
 }

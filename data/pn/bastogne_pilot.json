@@ -9,7 +9,8 @@
   "crew": {
     "total": 417,
     "officers": 63,
-    "enlisted": 354
+    "enlisted": 354,
+    "marines": 0
   },
   "range_bands": [
     {
@@ -302,7 +303,14 @@
       9,
       10
     ],
-    "hyper_generator": 1
+    "hyper_generator": 1,
+    "bridge": [
+      0,
+      -1,
+      -2
+    ],
+    "life_support": 1,
+    "communications": 1
   },
   "hit_location": {
     "scale": 3,
@@ -393,5 +401,9 @@
     "magazine_dots": "9 per mount; matches spec total of 162 missiles",
     "range_bands": "high (values match rulebook text); salvo availability verified on the contact sheet (same pattern as the Falcon)"
   },
-  "open_items": []
+  "open_items": [],
+  "magazines_total": {
+    "anti_ship_missiles": 162,
+    "countermissiles": 216
+  }
 }

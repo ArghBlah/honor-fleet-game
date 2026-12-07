@@ -9,7 +9,8 @@
   "crew": {
     "total": 121,
     "officers": 15,
-    "enlisted": 106
+    "enlisted": 106,
+    "marines": 0
   },
   "range_bands": [
     {
@@ -294,7 +295,13 @@
       10
     ],
     "hyper_generator": 1,
-    "life_support": 1
+    "life_support": 1,
+    "bridge": [
+      0,
+      -1,
+      -2
+    ],
+    "communications": 1
   },
   "hit_location": {
     "scale": 3,
@@ -391,5 +398,9 @@
   ],
   "open_items": [
     "Verify hammerhead CM and PD and the hammerhead dot count with a zoom."
-  ]
+  ],
+  "magazines_total": {
+    "anti_ship_missiles": 136,
+    "countermissiles": 120
+  }
 }

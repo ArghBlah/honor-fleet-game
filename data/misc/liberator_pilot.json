@@ -9,7 +9,8 @@
   "crew": {
     "total": 425,
     "officers": 64,
-    "enlisted": 361
+    "enlisted": 361,
+    "marines": 0
   },
   "range_bands": [
     {
@@ -114,7 +115,9 @@
       "magazine": {
         "note": "box launchers, 6 missiles per box; no dot ladder",
         "missile_per_box": 6,
-        "missile_type": "Type 52 mod IV"
+        "missile_type": "Type 52 mod IV",
+        "missile_size": 3,
+        "dots": 6
       },
       "laser_boxes": [
         2,
@@ -124,7 +127,9 @@
       "pd_track": [
         "2/3",
         "1/3"
-      ]
+      ],
+      "missile_launchers": 2,
+      "cm_track": []
     },
     "aft_hammerhead": {
       "missile_box_launchers": 2,
@@ -137,7 +142,9 @@
       "magazine": {
         "note": "box launchers, 6 missiles per box; no dot ladder",
         "missile_per_box": 6,
-        "missile_type": "Type 52 mod IV"
+        "missile_type": "Type 52 mod IV",
+        "missile_size": 3,
+        "dots": 6
       },
       "laser_boxes": [
         2,
@@ -147,7 +154,9 @@
       "pd_track": [
         "2/3",
         "1/3"
-      ]
+      ],
+      "missile_launchers": 2,
+      "cm_track": []
     },
     "port_broadside": {
       "missile_box_launchers": 12,
@@ -160,7 +169,9 @@
       "magazine": {
         "note": "box launchers, 6 missiles per box; no dot ladder",
         "missile_per_box": 6,
-        "missile_type": "Type 52 mod IV"
+        "missile_type": "Type 52 mod IV",
+        "missile_size": 3,
+        "dots": 6
       },
       "laser_damage": "5L",
       "laser_boxes": [
@@ -182,7 +193,9 @@
       "decoys": [
         1,
         1
-      ]
+      ],
+      "missile_launchers": 12,
+      "cm_track": []
     },
     "starboard_broadside": {
       "missile_box_launchers": 12,
@@ -195,7 +208,9 @@
       "magazine": {
         "note": "box launchers, 6 missiles per box; no dot ladder",
         "missile_per_box": 6,
-        "missile_type": "Type 52 mod IV"
+        "missile_type": "Type 52 mod IV",
+        "missile_size": 3,
+        "dots": 6
       },
       "laser_damage": "5L",
       "laser_boxes": [
@@ -217,7 +232,9 @@
       "decoys": [
         1,
         1
-      ]
+      ],
+      "missile_launchers": 12,
+      "cm_track": []
     }
   },
   "defenses_ship": {
@@ -283,7 +300,14 @@
       9,
       10
     ],
-    "life_support": 1
+    "life_support": 1,
+    "bridge": [
+      0,
+      -1,
+      -2
+    ],
+    "communications": 1,
+    "hyper_generator": 1
   },
   "hit_location": {
     "scale": 3,
@@ -380,5 +404,9 @@
   "open_items": [],
   "corrections": [
     "Port/starboard CM/PD tracks re-checked against a corrected contact sheet and updated."
-  ]
+  ],
+  "magazines_total": {
+    "anti_ship_missiles": 168,
+    "countermissiles": 0
+  }
 }

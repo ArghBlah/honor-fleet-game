@@ -420,5 +420,11 @@
   },
   "open_items": [
     "Confirm broadside dot count (16) with a full-height zoom."
-  ]
+  ],
+  "magazines_total": {
+    "anti_ship_missiles": 240,
+    "countermissiles": 756,
+    "recon_drones": 8,
+    "ew_drones": 6
+  }
 }

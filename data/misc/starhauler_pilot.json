@@ -10,7 +10,8 @@
   "crew": {
     "total": 25,
     "officers": 13,
-    "enlisted": 12
+    "enlisted": 12,
+    "marines": 0
   },
   "cargo_tons": 1799750,
   "cargo_note": "modular; standard 25,000-ton containers",
@@ -57,7 +58,15 @@
       1,
       1,
       1
-    ]
+    ],
+    "forward_impeller": {
+      "boxes": 5,
+      "W_marker": true
+    },
+    "aft_impeller": {
+      "boxes": 5,
+      "W_marker": true
+    }
   },
   "internals": {
     "structural_integrity": [
@@ -72,7 +81,12 @@
     ],
     "life_support": 1,
     "communications": 1,
-    "hyper_generator": 1
+    "hyper_generator": 1,
+    "bridge": [
+      0,
+      -1,
+      -2
+    ]
   },
   "hit_location": {
     "scale": 2,
@@ -85,5 +99,87 @@
   },
   "open_items": [
     "Verify the SI track and max thrust with a zoom."
-  ]
+  ],
+  "magazines_total": {
+    "anti_ship_missiles": 0,
+    "countermissiles": 0
+  },
+  "officers_and_crew": {
+    "game_effect": {
+      "TAC": {
+        "POOR": "+1 MQL",
+        "AVG": "-",
+        "VETERAN": "-1 MQL",
+        "ELITE": "-2 MQL"
+      },
+      "EWO": {
+        "POOR": "-1 ECM",
+        "AVG": "-",
+        "VETERAN": "+1 ECM",
+        "ELITE": "+2 ECM"
+      },
+      "ATO": {
+        "POOR": "-1 CM",
+        "AVG": "-",
+        "VETERAN": "+1 CM",
+        "ELITE": "+1 CM & PD"
+      },
+      "HELM": {
+        "POOR": "-1 Piv & Rol",
+        "AVG": "-",
+        "VETERAN": "+1 Rol",
+        "ELITE": "+1 Piv or Rol"
+      },
+      "ENG": {
+        "POOR": "round down",
+        "AVG": "-",
+        "VETERAN": "round up",
+        "ELITE": "+1 thrust"
+      },
+      "CREW_check": {
+        "POOR": "<=2",
+        "AVG": "<=5",
+        "VETERAN": "<=7",
+        "ELITE": "<=9"
+      }
+    },
+    "cost_by_grade_P_A_V_E": {
+      "TAC": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "EWO": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "ATO": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "HELM": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "ENG": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "CREW": [
+        -1,
+        0,
+        1,
+        2
+      ]
+    }
+  }
 }

@@ -9,7 +9,8 @@
   "crew": {
     "total": 1498,
     "officers": 225,
-    "enlisted": 1273
+    "enlisted": 1273,
+    "marines": 0
   },
   "range_bands": [
     {
@@ -444,7 +445,13 @@
       10
     ],
     "hyper_generator": 1,
-    "life_support": 1
+    "life_support": 1,
+    "bridge": [
+      0,
+      -1,
+      -2
+    ],
+    "communications": 1
   },
   "hit_location": {
     "scale": 7,
@@ -544,5 +551,9 @@
   ],
   "corrections": [
     "Hammerhead CM/PD tracks re-checked against a corrected contact sheet and updated."
-  ]
+  ],
+  "magazines_total": {
+    "anti_ship_missiles": 6240,
+    "countermissiles": 12960
+  }
 }

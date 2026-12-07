@@ -7,9 +7,10 @@
   "point_value": 82,
   "hull_boxes": 147,
   "crew": {
-    "total": 658,
-    "officers": 79,
-    "enlisted": 579
+    "total": 758,
+    "officers": 107,
+    "enlisted": 524,
+    "marines": 127
   },
   "range_bands": [
     {
@@ -325,7 +326,14 @@
       9,
       10
     ],
-    "life_support": 2
+    "life_support": 2,
+    "bridge": [
+      0,
+      -1,
+      -2
+    ],
+    "communications": 1,
+    "hyper_generator": 1
   },
   "hit_location": {
     "scale": 4,
@@ -421,5 +429,9 @@
   ],
   "corrections": [
     "Port/starboard CM/PD tracks re-checked against a corrected contact sheet and updated."
-  ]
+  ],
+  "magazines_total": {
+    "anti_ship_missiles": 408,
+    "countermissiles": 342
+  }
 }

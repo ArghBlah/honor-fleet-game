@@ -79,9 +79,23 @@ func _open_ship_menu(key: String, at: Vector2) -> void:
 	elif StealthType.is_waking(active):
 		stealth_text = "Go dark again"
 	g.ship_menu.add_icon_item(g._icon("silent"), stealth_text, g.MENU_STEALTH)
+	# Build 90: clamp the menu inside the visible viewport so it moves up rather than clipping off the bottom.
+	var vp = g.get_viewport_rect().size
+	var margin = 8.0
+	g.ship_menu.max_size = Vector2i(maxi(200, int(vp.x - margin * 2.0)), maxi(200, int(vp.y - margin * 2.0)))
 	g.ship_menu.reset_size()
-	g.ship_menu.position = Vector2i(at)
+	var cur_msz = Vector2(g.ship_menu.size)
+	var min_msz = Vector2(g.ship_menu.get_contents_minimum_size())
+	var est_sz = Vector2(maxf(cur_msz.x, min_msz.x), minf(maxf(cur_msz.y, min_msz.y), vp.y - margin * 2.0))
+	var px = clampf(at.x, margin, maxf(margin, vp.x - est_sz.x - margin))
+	var py = clampf(at.y, margin, maxf(margin, vp.y - est_sz.y - margin))
+	g.ship_menu.position = Vector2i(roundi(px), roundi(py))
 	g.ship_menu.popup()
+	# Re-clamp after popup() finishes laying out icons and separators.
+	var real_sz = Vector2(g.ship_menu.size)
+	var px2 = clampf(float(g.ship_menu.position.x), margin, maxf(margin, vp.x - real_sz.x - margin))
+	var py2 = clampf(float(g.ship_menu.position.y), margin, maxf(margin, vp.y - real_sz.y - margin))
+	g.ship_menu.position = Vector2i(roundi(px2), roundi(py2))
 
 func _on_ship_menu(id: int) -> void:
 	if id == g.MENU_CANCEL_MOVE:

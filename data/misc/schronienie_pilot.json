@@ -11,7 +11,8 @@
     "total": 624,
     "officers": 94,
     "enlisted": 530,
-    "passengers": 3000
+    "passengers": 3000,
+    "marines": 0
   },
   "small_craft": {
     "cutters": 8,
@@ -32,7 +33,33 @@
       ],
       "magazine": {
         "missile_size": 7,
-        "dots": "see SSD (single ladder)"
+        "dots": 18,
+        "missile_boxes": [
+          24,
+          23,
+          22,
+          21,
+          20,
+          19,
+          18,
+          17,
+          16,
+          15,
+          14,
+          13,
+          12,
+          11,
+          10,
+          9,
+          8,
+          7,
+          6,
+          5,
+          4,
+          3,
+          2,
+          1
+        ]
       },
       "laser_damage": "8/5L",
       "laser_boxes": [
@@ -122,7 +149,10 @@
         1
       ]
     },
-    "note": "no impellers; station is fixed in place"
+    "note": "no impellers; station is fixed in place",
+    "max_thrust_track": [
+      0
+    ]
   },
   "internals": {
     "structural_integrity": [
@@ -135,7 +165,12 @@
       10
     ],
     "life_support": 1,
-    "communications": 1
+    "communications": 1,
+    "bridge": [
+      0,
+      -1,
+      -2
+    ]
   },
   "hit_location": {
     "scale": 8,
@@ -144,7 +179,83 @@
     "layout_note": "Bubble grid: rows 2-20 are the vertical axis (aft to fore), columns 2-20 are port to starboard. Grey cells form the core. Blanks are outside the hull."
   },
   "officers_and_crew": {
-    "note": "crew check and cost rows as printed"
+    "note": "crew check and cost rows as printed",
+    "game_effect": {
+      "TAC": {
+        "POOR": "+1 MQL",
+        "AVG": "-",
+        "VETERAN": "-1 MQL",
+        "ELITE": "-2 MQL"
+      },
+      "EWO": {
+        "POOR": "-1 ECM",
+        "AVG": "-",
+        "VETERAN": "+1 ECM",
+        "ELITE": "+2 ECM"
+      },
+      "ATO": {
+        "POOR": "-1 CM",
+        "AVG": "-",
+        "VETERAN": "+1 CM",
+        "ELITE": "+1 CM & PD"
+      },
+      "HELM": {
+        "POOR": "-1 Piv & Rol",
+        "AVG": "-",
+        "VETERAN": "+1 Rol",
+        "ELITE": "+1 Piv or Rol"
+      },
+      "ENG": {
+        "POOR": "round down",
+        "AVG": "-",
+        "VETERAN": "round up",
+        "ELITE": "+1 thrust"
+      },
+      "CREW_check": {
+        "POOR": "<=2",
+        "AVG": "<=5",
+        "VETERAN": "<=7",
+        "ELITE": "<=9"
+      }
+    },
+    "cost_by_grade_P_A_V_E": {
+      "TAC": [
+        -8,
+        0,
+        8,
+        16
+      ],
+      "EWO": [
+        -3,
+        0,
+        3,
+        6
+      ],
+      "ATO": [
+        -4,
+        0,
+        4,
+        8
+      ],
+      "HELM": [
+        -2,
+        0,
+        2,
+        4
+      ],
+      "ENG": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "CREW": [
+        -2,
+        0,
+        2,
+        4
+      ]
+    }
   },
   "confidence": {
     "mount": "high (launcher count matches spec of 24; lasers match spec of 6)",
@@ -154,5 +265,100 @@
   "open_items": [
     "Verify CM and PD tracks and the magazine dot count with a zoom.",
     "Spot-check a few rows of the bubble grid."
+  ],
+  "magazines_total": {
+    "anti_ship_missiles": 432,
+    "countermissiles": 2592
+  },
+  "range_bands": [
+    {
+      "band": 1,
+      "range": "0-1",
+      "min": 0,
+      "max": 1,
+      "base_mql": 7,
+      "salvos": [
+        "early",
+        "middle",
+        "late"
+      ]
+    },
+    {
+      "band": 2,
+      "range": "2-4",
+      "min": 2,
+      "max": 4,
+      "base_mql": 5,
+      "salvos": [
+        "early",
+        "middle",
+        "late"
+      ]
+    },
+    {
+      "band": 3,
+      "range": "5-6",
+      "min": 5,
+      "max": 6,
+      "base_mql": 6,
+      "salvos": [
+        "early",
+        "middle",
+        "late"
+      ]
+    },
+    {
+      "band": 4,
+      "range": "7-10",
+      "min": 7,
+      "max": 10,
+      "base_mql": 7,
+      "salvos": [
+        "middle",
+        "late"
+      ]
+    },
+    {
+      "band": 5,
+      "range": "11-14",
+      "min": 11,
+      "max": 14,
+      "base_mql": 8,
+      "salvos": [
+        "middle",
+        "late"
+      ]
+    },
+    {
+      "band": 6,
+      "range": "15-18",
+      "min": 15,
+      "max": 18,
+      "base_mql": 9,
+      "salvos": [
+        "middle",
+        "late"
+      ]
+    },
+    {
+      "band": 7,
+      "range": "19-23",
+      "min": 19,
+      "max": 23,
+      "base_mql": 10,
+      "salvos": [
+        "late"
+      ]
+    },
+    {
+      "band": 8,
+      "range": "24-27",
+      "min": 24,
+      "max": 27,
+      "base_mql": 11,
+      "salvos": [
+        "late"
+      ]
+    }
   ]
 }

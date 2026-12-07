@@ -401,5 +401,10 @@
   },
   "open_items": [
     "Verify the pivot second row (2 3 6) with a zoom."
-  ]
+  ],
+  "magazines_total": {
+    "anti_ship_missiles": 160,
+    "countermissiles": 444,
+    "ew_drones": 6
+  }
 }

@@ -350,7 +350,13 @@
       10
     ],
     "hyper_generator": 1,
-    "life_support": 1
+    "life_support": 1,
+    "bridge": [
+      0,
+      -1,
+      -2
+    ],
+    "communications": 1
   },
   "hit_location": {
     "scale": 5,
@@ -442,5 +448,9 @@
     "hammerhead_cm_pd": "medium (read from overview)",
     "range_bands": "high (values match rulebook text); salvo availability verified on the contact sheet (same pattern as the Falcon)"
   },
-  "open_items": []
+  "open_items": [],
+  "magazines_total": {
+    "anti_ship_missiles": 324,
+    "countermissiles": 360
+  }
 }

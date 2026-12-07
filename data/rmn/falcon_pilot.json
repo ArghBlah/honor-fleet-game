@@ -309,7 +309,8 @@
       10
     ],
     "hyper_generator": 1,
-    "life_support": 1
+    "life_support": 1,
+    "communications": 1
   },
   "magazines_total": {
     "anti_ship_missiles": 96,

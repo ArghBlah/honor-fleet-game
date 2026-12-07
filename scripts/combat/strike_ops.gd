@@ -231,9 +231,11 @@ func _step_demand() -> void:
 		g.pending_demand["chance"] = chance
 		g.pending_demand["roll"] = roll
 		g.pending_demand["decider_id"] = str(decider["id"])
-		var back_from = Vector2(sender["pos"]) if not sender.is_empty() else Vector2(decider["pos"])
+		# Build 90: if the hailing ship was lost while the demand was in flight, route the reply to the surviving flagship.
+		var reply_to = sender if (not sender.is_empty() and bool(sender.get("alive", false))) else g._side_decider(g.friendlies)
+		var back_from = Vector2(reply_to["pos"]) if not reply_to.is_empty() else (Vector2(sender["pos"]) if not sender.is_empty() else Vector2(decider["pos"]))
 		g.pending_demand["reply_t"] = g.game_time + LightSpeedType.lag_seconds(Vector2(decider["pos"]).distance_to(back_from))
-		g._add_light_signal(Vector2(decider["pos"]), str(sender.get("id", "")), "", float(g.pending_demand["reply_t"]) - g.game_time, Color(1.0, 0.82, 0.48), "REPLY")
+		g._add_light_signal(Vector2(decider["pos"]), str(reply_to.get("id", "")), "", float(g.pending_demand["reply_t"]) - g.game_time, Color(1.0, 0.82, 0.48), "REPLY")
 		g.light_signals[g.light_signals.size() - 1]["src"] = str(decider["id"])
 		return
 	if g.game_time < float(g.pending_demand["reply_t"]):

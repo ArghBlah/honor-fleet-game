@@ -421,5 +421,10 @@
   ],
   "notes": [
     "Broadside missile size: magazine label reads 3M (missile size 3), not 4M."
-  ]
+  ],
+  "magazines_total": {
+    "anti_ship_missiles": 360,
+    "countermissiles": 430,
+    "ew_drones": 6
+  }
 }

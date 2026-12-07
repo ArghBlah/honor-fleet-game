@@ -329,7 +329,12 @@
     ],
     "hyper_generator": 1,
     "life_support": 1,
-    "communications": 1
+    "communications": 1,
+    "bridge": [
+      0,
+      -1,
+      -2
+    ]
   },
   "hit_location": {
     "scale": 4,
@@ -420,5 +425,9 @@
     "magazine_dots": "13 per mount; matches spec total of 156 missiles",
     "range_bands": "high (values match rulebook text); salvo availability verified on the contact sheet (same pattern as the Falcon)"
   },
-  "open_items": []
+  "open_items": [],
+  "magazines_total": {
+    "anti_ship_missiles": 156,
+    "countermissiles": 408
+  }
 }

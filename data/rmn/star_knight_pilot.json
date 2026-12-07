@@ -386,7 +386,12 @@
     ],
     "hyper_generator": 1,
     "life_support": 1,
-    "communications": 1
+    "communications": 1,
+    "bridge": [
+      0,
+      -1,
+      -2
+    ]
   },
   "hit_location": {
     "scale": 5,
@@ -484,5 +489,11 @@
   ],
   "corrections": [
     "Hammerhead CM/PD tracks re-checked against a corrected contact sheet and updated."
-  ]
+  ],
+  "magazines_total": {
+    "anti_ship_missiles": 400,
+    "countermissiles": 1534,
+    "recon_drones": 8,
+    "ew_drones": 6
+  }
 }

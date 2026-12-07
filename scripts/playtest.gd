@@ -116,7 +116,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "89"
+const BUILD_LABEL := "90"
 # Build 81: each ship's own sensor picture, and blind fire (HOUSE; owner 2026-12-06).
 const SIGHT_KEEP_S := 60.0        # seconds of sighting history kept (light crosses 600 hexes in that time)
 const SIGHT_JOIN_S := 0.5         # gaps shorter than this between sightings count as one unbroken track
@@ -382,6 +382,8 @@ var pulse_btn: Button
 var pulse_menu: PopupMenu      # Build 67: lists every probe and satellite that can pulse
 const PULSE_ALL_ID := 100000   # menu id for "all ready"; probes and satellites use their list index
 var probes: Array = []          # recon probes in flight, both sides (see _step_probes)
+var probe_reports: Array = []   # Build 90: in-flight laser packets from probes/satellites (survive source destruction)
+var probe_known := {}           # Build 90: probe_id -> {target_id: true} so arriving packets know what is new
 var next_probe_id := 1
 var probe_aiming := false       # the next right-click aims a probe from the selected ship
 var fire_btn: Button
@@ -547,8 +549,38 @@ func _ready() -> void:
 	campaign.load_from_disk()
 	_restore_deploy()
 	_new_game()
+	# Build 90: keep the OS window inside the usable desktop area so the bottom rows and Messages never clip off-screen.
+	call_deferred("_fit_window_to_screen")
 	# The deployment screen opens over the map at start; "Keep current battle" plays the last setup.
 	call_deferred("_on_deploy_pressed")
+
+
+# Build 90: when the 1920x1080 window opens on a screen with a menu bar, dock or taskbar, fit it inside
+# the usable desktop rect so the bottom command rows (Thrust, Maneuvers, Replay) and Messages stay visible.
+func _fit_window_to_screen() -> void:
+	var win := get_window()
+	if win == null or win.mode != Window.MODE_WINDOWED:
+		return
+	var usable := DisplayServer.screen_get_usable_rect(win.current_screen)
+	if usable.size.x <= 0 or usable.size.y <= 0:
+		return
+	var deco := win.get_size_with_decorations() - win.size
+	var pad_x := maxi(0, deco.x)
+	var pad_y := maxi(0, deco.y)
+	var max_w := maxi(800, usable.size.x - pad_x)
+	var max_h := maxi(540, usable.size.y - pad_y)
+	var cur_sz := win.size
+	if cur_sz.x > max_w or cur_sz.y > max_h:
+		win.size = Vector2i(mini(cur_sz.x, max_w), mini(cur_sz.y, max_h))
+	var fit_sz := win.size
+	var cur_pos := win.position
+	var min_x := usable.position.x
+	var min_y := usable.position.y + pad_y
+	var max_pos_x := maxi(min_x, usable.end.x - fit_sz.x)
+	var max_pos_y := maxi(min_y, usable.end.y - fit_sz.y)
+	var clamped := Vector2i(clampi(cur_pos.x, min_x, max_pos_x), clampi(cur_pos.y, min_y, max_pos_y))
+	if clamped != cur_pos:
+		win.position = clamped
 
 
 # Build 82: every checkbox gets a white outlined box (the default dark one was hard to see).
@@ -681,6 +713,8 @@ func _new_game() -> void:
 	last_demand_t = -1000.0
 	enemy_refusals = 0
 	probes = []
+	probe_reports = []
+	probe_known = {}
 	next_probe_id = 1
 	probe_aiming = false
 	fire_aiming = false
@@ -930,8 +964,8 @@ func _build_ui() -> void:
 	panel.anchor_bottom = 1.0
 	panel.offset_left = 0.0
 	panel.offset_right = 0.0
-	panel.offset_top = -PANEL_H
-	panel.offset_bottom = 0.0
+	panel.offset_top = -PANEL_H - 6.0
+	panel.offset_bottom = -6.0
 	panel.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	# Rows sit on the bottom edge, so rows that hide (incoming, replay) leave no gap.
 	panel.alignment = BoxContainer.ALIGNMENT_END
@@ -4800,18 +4834,30 @@ func _enemy_on_sensors() -> bool:
 
 # dest_ship_id or dest_probe_id names the receiver (pass "" for the other). lag: seconds in flight.
 func _add_light_signal(origin: Vector2, dest_ship_id: String, dest_probe_id: String, lag: float, col: Color, label: String) -> void:
-	light_signals.append({"origin": origin, "ship": dest_ship_id, "probe": dest_probe_id, "t0": game_time, "t1": game_time + maxf(0.05, lag), "color": col, "label": label})
+	var sig := {"origin": origin, "ship": dest_ship_id, "probe": dest_probe_id, "dest_pos": origin, "t0": game_time, "t1": game_time + maxf(0.05, lag), "color": col, "label": label}
+	sig["dest_pos"] = _signal_dest(sig)
+	light_signals.append(sig)
 
 
 func _signal_dest(sig: Dictionary) -> Vector2:
+	var fallback := Vector2(sig.get("dest_pos", sig["origin"]))
 	if str(sig.get("salvo", "")) != "":
 		var m := _find_salvo(int(sig["salvo"]))
-		return Vector2(m["pos"]) if not m.is_empty() else Vector2(sig["origin"])
+		if not m.is_empty():
+			sig["dest_pos"] = Vector2(m["pos"])
+			return Vector2(m["pos"])
+		return fallback
 	if str(sig["probe"]) != "":
 		var pr := _probe_by_id(str(sig["probe"]))
-		return Vector2(pr["pos"]) if not pr.is_empty() else Vector2(sig["origin"])
+		if not pr.is_empty():
+			sig["dest_pos"] = Vector2(pr["pos"])
+			return Vector2(pr["pos"])
+		return fallback
 	var s := _ship(str(sig["ship"]))
-	return Vector2(s["pos"]) if not s.is_empty() else Vector2(sig["origin"])
+	if not s.is_empty():
+		sig["dest_pos"] = Vector2(s["pos"])
+		return Vector2(s["pos"])
+	return fallback
 
 
 func _draw_signal_dot(from_w: Vector2, to_w: Vector2, frac: float, col: Color, label: String, mid_world: Vector2, mid_screen: Vector2, px: float, font: Font, faint: bool = false) -> void:
@@ -4857,19 +4903,16 @@ func _draw_light_signals(mid_world: Vector2, mid_screen: Vector2, px: float, fon
 		var label := "%s %.1fs" % [sig["label"], maxf(0.0, float(sig["t1"]) - game_time)]
 		_draw_signal_dot(Vector2(sig["origin"]), _signal_dest(sig), frac, sig["color"], label, mid_world, mid_screen, px, font, bool(sig.get("faint", false)))
 	light_signals = live
-	# Probe reports on their way down the laser link (no labels: there are a lot of them).
-	for pr in probes:
-		if str(pr["side"]) != "friendly":
+	# Build 90: probe and satellite reports live in probe_reports so packets already sent keep flying even if the source is destroyed.
+	for rep in probe_reports:
+		if str(rep.get("side", "")) != "friendly":
 			continue
-		var receiver := _probe_receiver(pr)
+		var receiver := _report_receiver(rep)
 		if receiver.is_empty():
 			continue
-		for rep in pr["reports"]:
-			if (rep as Array).size() < 4:
-				continue
-			var lag := float(rep[2])
-			var frac := 1.0 - (float(rep[0]) - game_time) / maxf(0.01, lag)
-			_draw_signal_dot(Vector2(rep[3]), Vector2(receiver["pos"]), frac, Color(0.4, 0.95, 1.0, 0.7), "", mid_world, mid_screen, px, font)
+		var lag := float(rep["lag"])
+		var frac := 1.0 - (float(rep["arrive_t"]) - game_time) / maxf(0.01, lag)
+		_draw_signal_dot(Vector2(rep["origin"]), Vector2(receiver["pos"]), frac, Color(0.4, 0.95, 1.0, 0.7), "", mid_world, mid_screen, px, font)
 
 
 # ---------- satellites that stay on the map (HOUSE, owner request) ----------
@@ -5626,30 +5669,54 @@ func _ai_probe_toward(spot: Vector2) -> void:
 	launched["seek"] = spot
 
 
+# Build 90: receiver for an in-flight probe/satellite packet (falls back to the surviving flagship if the original ship is lost).
+func _report_receiver(rep: Dictionary) -> Dictionary:
+	var own := _ship(str(rep.get("dest_id", "")))
+	if not own.is_empty() and bool(own["alive"]):
+		return own
+	var parent_ship := _ship(str(rep.get("parent_id", "")))
+	if not parent_ship.is_empty() and bool(parent_ship["alive"]):
+		return parent_ship
+	return _side_decider(hostiles if str(rep.get("side", "")) == "hostile" else friendlies)
+
+
+# Build 90: deliver in-flight probe/satellite laser packets independently of whether the sender still exists.
+func _step_probe_reports() -> void:
+	if probe_reports.is_empty():
+		return
+	var pending: Array = []
+	for rep in probe_reports:
+		if game_time < float(rep["arrive_t"]):
+			pending.append(rep)
+			continue
+		var side := str(rep["side"])
+		var holds: Dictionary = ping_holds[side]
+		var pid := str(rep["probe_id"])
+		if not probe_known.has(pid):
+			probe_known[pid] = {}
+		var known_map: Dictionary = probe_known[pid]
+		var fresh := 0
+		for tid in rep["seen_ids"]:
+			holds[tid] = maxf(float(holds.get(tid, -1.0)), game_time + PROBE_REPORT_HOLD)
+			if not known_map.has(tid):
+				known_map[tid] = true
+				fresh += 1
+		if fresh > 0 and side == "friendly":
+			var receiver := _report_receiver(rep)
+			var lost_note := " (final transmission)" if _probe_by_id(pid).is_empty() else ""
+			_log("[color=cyan]%s %s reports %d new enemy ship%s%s (the data took %.1f s to reach %s).[/color]" % [str(rep["probe_word"]), pid, fresh, "" if fresh == 1 else "s", lost_note, float(rep["lag"]), receiver.get("name", "your fleet")])
+	probe_reports = pending
+
+
 func _step_probes(dt: float) -> void:
+	_step_probe_reports()
 	if probes.is_empty():
 		return
 	for pr in probes:
 		pr["pos"] = Vector2(pr["pos"]) + Vector2(pr["vel"]) * dt
 		var side := str(pr["side"])
 		var watched: Array = hostiles if side == "friendly" else friendlies
-		var holds: Dictionary = ping_holds[side]
 		var receiver := _probe_receiver(pr)
-		# Reports that have reached the ship.
-		var pending: Array = []
-		for rep in pr["reports"]:
-			if game_time < float(rep[0]):
-				pending.append(rep)
-				continue
-			var fresh := 0
-			for tid in rep[1]:
-				holds[tid] = maxf(float(holds.get(tid, -1.0)), game_time + PROBE_REPORT_HOLD)
-				if not (pr["known"] as Dictionary).has(tid):
-					pr["known"][tid] = true
-					fresh += 1
-			if fresh > 0 and side == "friendly":
-				_log("[color=cyan]%s %s reports %d new enemy ship%s (the data took %.1f s to reach %s).[/color]" % [_probe_word(pr), pr["id"], fresh, "" if fresh == 1 else "s", float(rep[2]), receiver.get("name", "your fleet")])
-		pr["reports"] = pending
 		# The other side notices a probe that drifts close to one of its ships.
 		if not bool(pr["spotted"]):
 			for w in watched:
@@ -5689,7 +5756,17 @@ func _step_probes(dt: float) -> void:
 				seen_ids.append(str(t["id"]))
 		if not seen_ids.is_empty():
 			var lag := LightSpeedType.lag_seconds(Vector2(receiver["pos"]).distance_to(Vector2(pr["pos"])))
-			pr["reports"].append([game_time + lag, seen_ids, lag, Vector2(pr["pos"])])
+			probe_reports.append({
+				"arrive_t": game_time + lag,
+				"seen_ids": seen_ids,
+				"lag": lag,
+				"origin": Vector2(pr["pos"]),
+				"side": side,
+				"probe_id": str(pr["id"]),
+				"probe_word": _probe_word(pr),
+				"parent_id": str(pr["parent_id"]),
+				"dest_id": str(receiver["id"]),
+			})
 	# Out of power.
 	var spent: Array = probes.filter(func(q) -> bool: return str(q.get("kind", "probe")) != "sat" and game_time - float(q["t0"]) >= PROBE_LIFE_S)
 	for pr in spent:
@@ -6318,6 +6395,12 @@ func _update_contacts(dt: float) -> void:
 					if Vector2(observer["pos"]).distance_to(Vector2(target["pos"])) <= PASSIVE_SHIP_RANGE:
 						seen = true
 						_note_sighting(side, sight_id, str(observer["id"]))
+			# Build 90: if a delayed light-speed sighting from a distant or destroyed scout is arriving at any living ship now, keep the track live.
+			if not seen and (bool(target["alive"]) or _is_hulk(target)):
+				for watcher in watchers:
+					if _ship_holds(watcher, target):
+						seen = true
+						break
 			contact_manager.update_contact(side, str(target["id"]), seen, Vector2(target["pos"]), Vector2(target["vel"]), game_time, dt)
 			# Build 74: what your sensors learn about an enemy ship follows the contact manager's own
 			# stages (3 s of track: classified, 5 s: identified). Kept once reached, even if the
@@ -6376,13 +6459,17 @@ func _note_sighting(side: String, target_id: String, observer_id: String) -> voi
 	var per_target: Dictionary = by_target[target_id]
 	if not per_target.has(observer_id):
 		per_target[observer_id] = []
+	var obs := _ship(observer_id)
+	var obs_pos := Vector2(obs["pos"]) if not obs.is_empty() else Vector2.ZERO
 	var spans: Array = per_target[observer_id]
 	if not spans.is_empty():
 		var last_span: Array = spans[spans.size() - 1]
 		if game_time - float(last_span[1]) <= SIGHT_JOIN_S:
 			last_span[1] = game_time
+			if last_span.size() >= 3:
+				last_span[2] = obs_pos
 			return
-	spans.append([game_time, game_time])
+	spans.append([game_time, game_time, obs_pos])
 	sighting_events.append([side, target_id, observer_id])   # Build 88: first seen, or seen again after a gap
 	while spans.size() > 1 and float((spans[0] as Array)[1]) < game_time - SIGHT_KEEP_S:
 		spans.pop_front()
@@ -6462,13 +6549,16 @@ func _ship_holds(ship: Dictionary, target: Dictionary) -> bool:
 	var here := Vector2(ship["pos"])
 	var own_id := str(ship["id"])
 	for observer_id in per_target.keys():
-		var lag := 0.0
-		if str(observer_id) != own_id:
+		var same_ship := str(observer_id) == own_id
+		var fallback_pos := here
+		if not same_ship:
 			var observer := _ship(str(observer_id))
 			if not observer.is_empty():
-				lag = LightSpeedType.lag_seconds(here.distance_to(Vector2(observer["pos"])))
-		var news_from := game_time - lag
+				fallback_pos = Vector2(observer["pos"])
 		for span in per_target[observer_id]:
+			var tx_pos := fallback_pos if (same_ship or (span as Array).size() < 3) else Vector2(span[2])
+			var lag := 0.0 if same_ship else LightSpeedType.lag_seconds(here.distance_to(tx_pos))
+			var news_from := game_time - lag
 			if news_from >= float(span[0]) - QUEUE_EPSILON and news_from <= float(span[1]) + SIGHT_JOIN_S:
 				return true
 	return false
@@ -8284,7 +8374,8 @@ func _adjusted_cost(s: Dictionary) -> float:
 # Bridge track (C6.441). Plain boxes are 0; circled boxes hold their crew-check penalty (C6.4411).
 # Returns gone (no bridge left), impaired (only circles left) and the current penalty.
 func _bridge_state(s: Dictionary) -> Dictionary:
-	var track: Array = s["data"].get("internals", {}).get("bridge", [0])
+	var internals_data: Dictionary = s["data"].get("internals", {})
+	var track: Array = internals_data.get("bridge", s["data"].get("command", {}).get("bridge", [0]))
 	var hits := int(DamageResolverType.ensure_state(s).hit_count("brg"))
 	if track.is_empty() or hits >= track.size():
 		return {"gone": true, "impaired": true, "penalty": 0, "hits": hits, "boxes": track.size()}
@@ -9466,7 +9557,7 @@ func _mount_for_tube(ship: Dictionary, tube_id: String) -> String:
 	var index := int(tube_id.trim_prefix("tube-")) - 1
 	var cumulative := 0
 	for mname in ship["data"].get("mounts", {}).keys():
-		cumulative += int(ship["data"]["mounts"][mname].get("missile_launchers", 0))
+		cumulative += int(ship["data"]["mounts"][mname].get("missile_launchers", ship["data"]["mounts"][mname].get("missile_box_launchers", 0)))
 		if index < cumulative:
 			return str(mname)
 	return ""
@@ -9553,8 +9644,8 @@ func _launch(shooter: Dictionary, target: Dictionary, n_req: int, probe: bool = 
 			_shown_name(shooter), _shown_name(target), int(bear["count"]), int(bear["total"]),
 			"none" if (bear["mounts"] as PackedStringArray).is_empty() else ", ".join(bear["mounts"])])
 		return
-	# HOUSE RULE (off-bore launch): with the option on, tubes that do not bear may fire too.
-	# They go out as a separate salvo so the tubes that bear keep their normal MQL.
+	# HOUSE RULE (off-bore launch, Build 90 Option 1): with the option on, tubes that do not bear
+	# join the same salvo so the ship puts out one larger wave instead of splitting into small packets.
 	var off_arc: Array = []
 	if off_bore:
 		for launcher in ready_launchers:
@@ -9599,13 +9690,15 @@ func _launch(shooter: Dictionary, target: Dictionary, n_req: int, probe: bool = 
 		_log("Probe refused: target is outside sensor range (%d hexes)." % int(SENSOR_RANGE))
 		return
 	var mql := maxi(1, _launch_mql(shooter, r) - int(shooter["intel"]))
+	# Build 90 (Option 1): combine bearing and off-bore tubes into one larger salvo instead of splitting them.
+	var combined_tubes: Array = []
 	if n_arc > 0:
-		_spawn_salvo(shooter, target, loaded_arc.slice(0, n_arc), probe, ballistic, activation_delay, mql, false)
+		combined_tubes.append_array(loaded_arc.slice(0, n_arc))
 	if n_off > 0:
-		# Powered off-bore missiles must turn after launch: +OFF_BORE_MQL_PENALTY. Ballistic ones
-		# drift out along their tube and set up their attack at activation, so no penalty.
-		_spawn_salvo(shooter, target, loaded_off.slice(0, n_off), probe, ballistic, activation_delay,
-			mql if ballistic else mql + OFF_BORE_MQL_PENALTY, true)
+		combined_tubes.append_array(loaded_off.slice(0, n_off))
+	var off_penalty := 0 if (ballistic or n_off <= 0) else roundi(float(OFF_BORE_MQL_PENALTY) * float(n_off) / float(maxi(1, n)))
+	var off_only := n_arc == 0 and n_off > 0
+	_spawn_salvo(shooter, target, combined_tubes, probe, ballistic, activation_delay, mql + off_penalty, off_only)
 
 
 # The tubes in a list that still have a missile in their mount's magazine. ammo_left is shared

@@ -14,7 +14,7 @@ The owner builds this game with AI assistants and has little Godot knowledge. Wo
 Delivery
 - Always deliver whole replacement files, never snippets or diffs. The owner installs a .gd file
   by opening it in Godot, then Cmd+A, Cmd+V, Cmd+S.
-- Deliver on a page with a Copy button per file. Download buttons don't work for the owner.
+- Owner (2026-12-07): prefers changed/new files bundled into a `.zip` matching the repo folder structure (`scripts/`, `data/`, `PROJECT_NOTES.md`) for drag-and-drop into Godot and committing via GitHub Desktop (do not edit files directly in Google Drive). Keep whole replacement files; never snippets or diffs.
 - A new file needs install steps: which folder, and "right-click the folder > New Script > name it".
   Say when a file must be created before another file will load.
 - Say which files changed and which to keep from the previous build.
@@ -89,10 +89,10 @@ Working with the owner
 
 ## 1. Status
 
-- Latest build: 89 (stealth and the ECM / countermeasure light show; not yet run in Godot). `BUILD_LABEL` in playtest.gd reads 89. Build 88 was confirmed by the owner (2026-12-07: "looks great"). Build 80 was confirmed by the owner (2026-12-06: "works a charm").
+- Latest build: 90 (bottom HUD fit, ship menu clamping, persistent in-flight light-speed packets, Option 1 missile volume / AI salvo cap removal, and full 30-class ship data spec alignment; not yet run in Godot). `BUILD_LABEL` in playtest.gd reads 90. Build 89 was playtested on 2026-12-07 (feedback folded into Build 90). Build 88 was confirmed by the owner (2026-12-07: "looks great").
 - Next on the owner's 2026-12-06 list: item 6, Engage orders (right-click an enemy, the captain chooses how to attack), then linked salvos and the surrender rework.
 - Scenario: chosen on the deployment screen, 1-12 ships per side (default Falcon + Apollo vs Chanson, 200 hexes).
-- playtest.gd is ~11,770 lines (11,768 at Build 89; 11,404 at Build 88; 11,155 at Build 82; 10,935 at Build 81; 10,639 at Build 80; 11,661 at Build 79; 11,474 at Build 78; 11,375 at Build 77; 11,137 at Build 76; 10,545 at Build 75; 10,317 at Build 74; 9,167 at Build 64). Owner (2026-12-07): consolidate playtest.gd at a later date; features first for now. Extracted so far:
+- playtest.gd is ~11,862 lines (11,862 at Build 90; 11,768 at Build 89; 11,404 at Build 88; 11,155 at Build 82; 10,935 at Build 81; 10,639 at Build 80; 11,661 at Build 79; 11,474 at Build 78; 11,375 at Build 77; 11,137 at Build 76; 10,545 at Build 75; 10,317 at Build 74; 9,167 at Build 64). Owner (2026-12-07): consolidate playtest.gd at a later date; features first for now. Extracted so far:
   Build 89: combat/stealth (rules only);
   Build 80 (host-reference modules, see "Build 80" below): combat/boarding_ops, strike_ops, ship_menu_ops, enemy_fire_ops, engineering_ops;
   combat/boarding (Build 76, rules only), combat/cm_planner and combat/ship_explosion (Build 70), ui/ship_silhouette (Build 69), combat/fire_distribution (Build 68), ui/command_icons (Build 67), combat/silent_running (Build 65),
@@ -117,6 +117,43 @@ Working with the owner
   on the battle log to pin it down.
 
 ### Build history since the notes were consolidated
+
+- Build 90 (owner playtest fixes, light-speed packet persistence, Option 1 missile volume, and full
+  ship-data spec alignment; 2026-12-07; not yet run in Godot):
+  Bottom HUD fit (playtest.gd): added `_fit_window_to_screen()` in `_ready()` so the 1920x1080
+  window clamps to the usable desktop rect (accounting for title bar/menu bar/dock) and gave the
+  bottom command bar a 6 px bottom margin. Fixes `row3` (Thrust / Maneuvers / Remove) and Messages
+  being clipped below the window edge on Turn 1 until the Replay row pushed `row3` upward.
+  Right-click ship menu clamp (combat/ship_menu_ops.gd): clamps `ship_menu` inside the viewport
+  (8 px margin, `max_size` capped to viewport height) before and after `popup()`, so Emissions /
+  Go dark never clip off the bottom of the screen.
+  In-flight light-speed packets survive source destruction (playtest.gd, combat/strike_ops.gd):
+  probe and satellite reports now travel in a battle-level `probe_reports` queue (with `probe_known`
+  tracking and `_report_receiver` fallback to the surviving flagship) instead of living inside each
+  probe dictionary, so destroying or exhausting a probe never deletes packets already in transit
+  (logged with "(final transmission)" when the source is gone). Ship-to-ship sighting spans now
+  snapshot the transmitter's position (`_note_sighting` / `_ship_holds`) and keep `contact_manager`
+  live while delayed packets from a lost scout are still arriving. `light_signals` retain their last
+  known `dest_pos` instead of snapping back to origin, and in-flight surrender replies re-route to
+  the surviving flagship if the hailing ship is lost.
+  Missile volume — Option 1 (combat/enemy_fire_ops.gd, playtest.gd): removed the AI's hardcoded
+  10-missile salvo cap in `_ai_plan`, `_ai_cycle_volley`, and `_ai_fire_decision` (new
+  `_ai_salvo_cap` uses the ship's best bearing broadside, e.g. Astra 20, Mars-B 11, Reliant 22).
+  Player Off-bore launches now merge bearing and off-bore tubes into ONE combined salvo (powered MQL
+  penalty scaled by off-bore share; ballistic +0) instead of splitting into two smaller salvos.
+  Options 2 (full-hull fire ignoring arcs) and 3 (hybrid off-bore combined by default) recorded in
+  section 6d for future consideration.
+  Ship data spec alignment (all 30 `data/*/*_pilot.json` files + `_bridge_state` / `_mount_for_tube`
+  fallbacks in playtest.gd): normalized `internals.bridge` across all 30 classes (25 previously
+  stored it under `command`); added missing `life_support`, `communications`, and `hyper_generator`
+  fields; added missing impeller tracks to Pegasus, Starhauler, and Mazur (`max_thrust_track: [0]`
+  for stationary Schronienie); populated exact Ship Book 1 & 2 `magazines_total` (including
+  countermissiles: Reliant 9632, Star Knight 1534, Astra 12960, Mars-B 1568, Mendelssohn 4160, etc.)
+  and Telmach's 127 Marines; added standard `officers_and_crew` tables where omitted; fixed mount
+  and range-band schemas on Liberator, Schronienie, and Mazur. Preserves each empire's canonical
+  1905 PD tech differences.
+  Files: scripts/playtest.gd, scripts/combat/ship_menu_ops.gd, scripts/combat/enemy_fire_ops.gd,
+  scripts/combat/strike_ops.gd, all 30 `data/*/*_pilot.json` files, and these notes.
 
 - Build 89 (item 5 of the owner's 2026-12-06 list: stealth, plus the owner's ECM / countermeasure
   light show; owner approved the plan 2026-12-07; not yet run in Godot):
@@ -995,10 +1032,11 @@ Missiles
 - Each mount has its own magazine: launchers x salvo dots on that mount. If the ship data gives a
   total, it is spread across mounts in proportion. Only tubes that bear on the target can fire, and
   they draw from their own mount.
-- Off-bore launch (option): tubes that do not bear also fire, as a separate salvo. Powered: +2 MQL
-  (OFF_BORE_MQL_PENALTY). Ballistic: the missiles drift out along their tubes, then at activation
-  turn on the target with MQL set by the range at that moment. Not in SITS; the book only lets
-  launchers that bear fire (C1.21, C3.144).
+- Off-bore launch (option, updated Build 90 Option 1): tubes that do not bear combine into the
+  same salvo as bearing tubes so ships throw larger saturation waves instead of splitting into small
+  packets. Powered: +OFF_BORE_MQL_PENALTY (+2) scaled by the off-bore share of the salvo. Ballistic:
+  no penalty (if off-bore only, drifts out along tubes and sets MQL at activation). Not in SITS; the
+  book only lets launchers that bear fire (C1.21, C3.144).
 - Wait until tubes bear (option, on by default): a due salvo order waits until enough ready tubes
   bear, then fires. At T+10 it fires with whatever bears. Linked orders wait for each other.
 
@@ -1375,9 +1413,8 @@ Still open:
 - SI track in ship JSON: every number is treated as an octagon (explosion check, C6.4213). If the
   SSD has plain boxes or C circles, the JSON needs a way to mark them, or ships explode too often.
 - Decoy values per mount, and bow/stern armor values, against the ship book.
-- Bridge location (found Build 81): the code reads internals.bridge. reliant_pilot.json has its
-  bridge (and flag_bridge) under "command", and starhauler_pilot.json too, so their bridges may
-  never be hit or checked. Check every pilot JSON and move "bridge" into "internals" where needed.
+- Bridge location (FIXED Build 90): all 30 `*_pilot.json` files now define `internals.bridge`, and
+  `_bridge_state` also falls back to `command.bridge`.
 - Daedalus (Build 81) is a house design with no SSD. If the deployment list shows "simple damage"
   for it, the hit_location.sidewall format is wrong: check damage_resolver.gd.
 
@@ -1662,6 +1699,16 @@ Answered 2026-12-06: search time is 5 to 10 game minutes (30 to 60 ten-second tu
 11. Fleet logistics (owner, 2026-12-06: Daedalus "doubles as a fleet logistics and supply vessel").
    Daedalus has cargo_tons in its data but nothing uses it yet. Ideas: resupply missiles and
    countermissiles to ships alongside, spares for damage control, carried between battles.
+12. Adjustable game speed (owner, 2026-12-07). Speed multiplier (e.g. 1x / 2x / 4x / 8x) during
+   cycle execution so quiet stretches like scouting and long approaches pass quickly without
+   changing the underlying 0.05 s physics step; optional auto-drop to 1x on new contact or incoming
+   salvos.
+13. Alternative missile-volume rules (owner, 2026-12-07; saved in case Option 1 + linked salvos
+   still under-saturates defenses):
+   - Option 2 (full-hull fire): remove missile firing-arc restrictions so ships fire all surviving
+     tubes at their target regardless of facing into one large salvo.
+   - Option 3 (hybrid): allow off-bore tubes into the same combined salvo by default (with or
+     without an MQL penalty), keeping ship orientation relevant for beams, sidewalls, and the wedge.
 
 ## 6e. Requested 2026-12-05 (morning, after Build 65): fire control, missiles, strategic layer (not scheduled)
 
@@ -1817,6 +1864,26 @@ Headless tests (owner has stopped running these, Build 69; kept for reference)
 
 - `godot --headless --path . -s res://scripts/tests/headless_tests.gd` → "N passed, 0 failed".
   If it fails to compile, the bug may be in the test file.
+
+Build 90 fixes, light-speed packets, Option 1 missile volume, ship data spec (Build 90)
+
+- Files: delivered in `honor_fleet_build_90.zip` matching the repo folders (`PROJECT_NOTES.md`,
+  `scripts/playtest.gd`, `scripts/combat/ship_menu_ops.gd`, `scripts/combat/enemy_fire_ops.gd`,
+  `scripts/combat/strike_ops.gd`, and all 30 `data/*/*_pilot.json` files). Drag and drop into the
+  project folder and replace existing files.
+- Readout says Build 90. On Turn 1 (before committing a cycle), verify the Thrust slider, Maneuvers
+  dropdown, Remove button, and bottom-right Messages button are all visible inside the window.
+- Right-click a friendly ship near the bottom of the screen: the ship menu shifts upward so
+  Emissions ("Run silent" and "Go dark") are completely visible and clickable.
+- Launch a probe far toward the enemy, pulse or let it spot ships, and let an enemy countermissile
+  destroy it while blue report dots are still traveling back: the dots continue to your ship and
+  deliver the contact ("(final transmission)" in the log).
+- Start a battle with heavy ships on both sides (e.g. Reliant / Star Knight vs Astra / Mars-B /
+  Mendelssohn): verify Reliant shows 9,632 CMs (not 100), enemy broadside salvos exceed 10 missiles,
+  your ships fire auto-CMs against threatening salvos, and player Off-bore launches combine into a
+  single salvo rather than two separate salvos.
+- Check Deployment list: all 30 classes load cleanly without JSON warnings, and previously un-hittable
+  bridges (e.g. Reliant, Star Knight, Mars-B) can take bridge hits and trigger crew checks.
 
 Stealth and the light show (Build 89)
 

@@ -13,13 +13,25 @@ var g
 func _init(host) -> void:
 	g = host
 
+# Best single-salvo tube count an enemy ship can bring to bear (Build 90, Option 1: no artificial 10-missile cap).
+func _ai_salvo_cap(s: Dictionary, target_pos: Vector2 = Vector2.INF) -> int:
+	var surviving = int(g._effective_launcher_boxes(s).size())
+	if surviving <= 0:
+		return 0
+	var aim_pos = target_pos
+	if not aim_pos.is_finite():
+		var t = g._ship(str(s.get("ai_target_id", "")))
+		aim_pos = Vector2(t["pos"]) if not t.is_empty() else Vector2(s["pos"]) + Vector2.RIGHT
+	var best_n = int(_ai_best_heading(s, aim_pos)["count"])
+	return maxi(1, best_n) if best_n > 0 else surviving
+
 # Missiles an enemy ship would put out this cycle (as _ai_plan plans its salvos).
 func _ai_cycle_volley(s: Dictionary) -> int:
-	var tubes = g._effective_launcher_boxes(s).size()
+	var per_salvo = _ai_salvo_cap(s)
 	var ammo = int(s["magazine"])
 	var total = 0
 	for _t in g.AI_SALVO_TIMES:
-		var n = mini(10, mini(tubes, ammo))
+		var n = mini(per_salvo, ammo)
 		if n <= 0:
 			break
 		total += n
@@ -191,12 +203,12 @@ func _ai_plan(ai: Dictionary) -> void:
 		ai["ai_hold_reason"] = str(decision["why"])
 		return
 	ai["ai_hold_reason"] = ""
-	var surviving_launchers = g._effective_launcher_boxes(ai).size()
+	var salvo_cap = _ai_salvo_cap(ai, Vector2(target["pos"]))
 	var remaining_ammo = int(ai["magazine"])
 	var use_ballistic = bool(decision["ballistic"])
 	var drift_s = float(decision["delay"])
 	for fire_time in g.AI_SALVO_TIMES:
-		var salvo_size = mini(10, mini(surviving_launchers, remaining_ammo))
+		var salvo_size = mini(salvo_cap, remaining_ammo)
 		if salvo_size <= 0:
 			break
 		var activation_delay = maxf(0.5, drift_s - float(fire_time)) if use_ballistic else 0.0
@@ -231,7 +243,7 @@ func _ai_fire_decision(ai: Dictionary, target: Dictionary, range_now: float) -> 
 		return {"fire": false, "ballistic": false, "delay": 0.0, "why": "saving missiles for a closer shot"}
 	# Build 83: a salvo launched this far out is poor quality (MQL worsens with range). If the target's
 	# ECM, decoys and point defense would stop nearly all of it, the captain keeps the missiles.
-	var salvo := mini(10, g._effective_launcher_boxes(ai).size())
+	var salvo = _ai_salvo_cap(ai, Vector2(target["pos"]))
 	var through := float(g._estimate(ai, target, maxi(1, salvo))["hits"]) / float(maxi(1, salvo))
 	if through < LONG_SHOT_MIN_THROUGH:
 		return {"fire": false, "ballistic": false, "delay": 0.0, "why": "a long shot would mostly be stopped (about %d%% expected to get through)" % int(round(through * 100.0))}
