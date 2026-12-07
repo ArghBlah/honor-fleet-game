@@ -115,7 +115,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "87"
+const BUILD_LABEL := "88"
 # Build 81: each ship's own sensor picture, and blind fire (HOUSE; owner 2026-12-06).
 const SIGHT_KEEP_S := 60.0        # seconds of sighting history kept (light crosses 600 hexes in that time)
 const SIGHT_JOIN_S := 0.5         # gaps shorter than this between sightings count as one unbroken track
@@ -362,6 +362,8 @@ var ping_holds := {"friendly": {}, "hostile": {}}   # side -> {ship id: game tim
 var ai_blind_cycles := 0        # enemy cycles in a row with nothing on its sensors
 # Build 81: sightings[side][target id][observer id] = [[start, end], ...] game times the observer saw it.
 var sightings := {"friendly": {}, "hostile": {}}
+var sighting_events: Array = []     # Build 88: [side, target id, observer id] for each sighting that began this tick
+var contact_pulse_until := {}       # Build 88: "side|target|receiver" -> game time before which no new pulse is sent
 var blind_aiming := false       # the next right-click sets the aim point of a blind time-bar salvo
 var solo_pick := ""             # Build 82: a formation ship Option-clicked on its own (leaves at its next helm order)
 var cmd_panel: VBoxContainer    # Build 82: the bottom command panel (its visible rows block map clicks)
@@ -663,6 +665,8 @@ func _new_game() -> void:
 	ping_holds = {"friendly": {}, "hostile": {}}
 	ai_blind_cycles = 0
 	sightings = {"friendly": {}, "hostile": {}}
+	sighting_events = []
+	contact_pulse_until = {}
 	blind_aiming = false
 	solo_pick = ""
 	demand_queued = false
@@ -4797,10 +4801,16 @@ func _signal_dest(sig: Dictionary) -> Vector2:
 	return Vector2(s["pos"]) if not s.is_empty() else Vector2(sig["origin"])
 
 
-func _draw_signal_dot(from_w: Vector2, to_w: Vector2, frac: float, col: Color, label: String, mid_world: Vector2, mid_screen: Vector2, px: float, font: Font) -> void:
+func _draw_signal_dot(from_w: Vector2, to_w: Vector2, frac: float, col: Color, label: String, mid_world: Vector2, mid_screen: Vector2, px: float, font: Font, faint: bool = false) -> void:
 	var a: Vector2 = mid_screen + (from_w - mid_world) * px
 	var b: Vector2 = mid_screen + (to_w - mid_world) * px
 	var at := a.lerp(b, clampf(frac, 0.0, 1.0))
+	if faint:
+		# Build 88: a shared-contact pulse: a thin trail and a small soft dot, no label.
+		draw_line(a, at, Color(col, 0.22), 1.0)
+		draw_circle(at, 3.5, Color(col, 0.18))
+		draw_circle(at, 1.8, Color(col, 0.75))
+		return
 	# Faint line for the whole path, bright for the part already covered, and the pulse itself.
 	draw_line(a, b, Color(col, 0.12), 1.0)
 	draw_line(a, at, Color(col, 0.45), 1.5)
@@ -4832,7 +4842,7 @@ func _draw_light_signals(mid_world: Vector2, mid_screen: Vector2, px: float, fon
 			continue
 		var frac := (game_time - float(sig["t0"])) / maxf(0.01, float(sig["t1"]) - float(sig["t0"]))
 		var label := "%s %.1fs" % [sig["label"], maxf(0.0, float(sig["t1"]) - game_time)]
-		_draw_signal_dot(Vector2(sig["origin"]), _signal_dest(sig), frac, sig["color"], label, mid_world, mid_screen, px, font)
+		_draw_signal_dot(Vector2(sig["origin"]), _signal_dest(sig), frac, sig["color"], label, mid_world, mid_screen, px, font, bool(sig.get("faint", false)))
 	light_signals = live
 	# Probe reports on their way down the laser link (no labels: there are a lot of them).
 	for pr in probes:
@@ -6193,6 +6203,7 @@ func _update_contacts(dt: float) -> void:
 			# What the enemy last saw of each of your ships: it steers for that once it loses you.
 			if seen and side == "hostile":
 				ai_last_seen[str(target["id"])] = [Vector2(target["pos"]), Vector2(target["vel"]), game_time]
+	_spawn_contact_pulses()
 	# Missile contacts use existing powered/coast detection ranges.
 	var friendly_eyes := _living(friendlies)
 	var hostile_eyes := _living(hostiles)
@@ -6246,8 +6257,68 @@ func _note_sighting(side: String, target_id: String, observer_id: String) -> voi
 			last_span[1] = game_time
 			return
 	spans.append([game_time, game_time])
+	sighting_events.append([side, target_id, observer_id])   # Build 88: first seen, or seen again after a gap
 	while spans.size() > 1 and float((spans[0] as Array)[1]) < game_time - SIGHT_KEEP_S:
 		spans.pop_front()
+
+
+# Build 88 (owner 2026-12-06): when a ship sees an enemy for the first time, or sees it again after
+# losing it, a faint light-speed pulse leaves the detecting ship for each ship of its side that does not
+# yet hold the contact. The delay is the same one _ship_holds uses (10 hexes/s), so the pulse shows
+# exactly when each ship learns of it. Each receiver gets one pulse per contact (from the nearest
+# ship that saw it), and not again for CONTACT_PULSE_GAP_S, so a big fleet doesn't turn into a tangle.
+const CONTACT_PULSE_GAP_S := 6.0
+const CONTACT_PULSE_COL_FRIENDLY := Color(0.55, 0.85, 1.0)
+const CONTACT_PULSE_COL_HOSTILE := Color(1.0, 0.55, 0.4)
+
+
+func _spawn_contact_pulses() -> void:
+	if sighting_events.is_empty():
+		return
+	var events := sighting_events
+	sighting_events = []
+	if replay_mode:
+		return
+	# Group the observers that began a sighting this tick by side and target.
+	var groups := {}
+	for ev in events:
+		var key := "%s|%s" % [ev[0], ev[1]]
+		if not groups.has(key):
+			groups[key] = {"side": str(ev[0]), "target": str(ev[1]), "observers": []}
+		(groups[key]["observers"] as Array).append(str(ev[2]))
+	for key in groups.keys():
+		var grp: Dictionary = groups[key]
+		var side: String = grp["side"]
+		var target := _ship(str(grp["target"]))
+		if target.is_empty():
+			continue
+		var observers: Array = grp["observers"]
+		for receiver in _living(friendlies if side == "friendly" else hostiles):
+			var rid := str(receiver["id"])
+			if rid in observers or _ship_holds(receiver, target):
+				continue
+			var pair := "%s|%s|%s" % [side, str(grp["target"]), rid]
+			if game_time < float(contact_pulse_until.get(pair, -1.0)):
+				continue
+			var nearest := {}
+			var nearest_d := INF
+			for oid in observers:
+				var o := _ship(str(oid))
+				if o.is_empty():
+					continue
+				var d := Vector2(o["pos"]).distance_to(Vector2(receiver["pos"]))
+				if d < nearest_d:
+					nearest_d = d
+					nearest = o
+			if nearest.is_empty():
+				continue
+			var lag := LightSpeedType.lag_seconds(nearest_d)
+			contact_pulse_until[pair] = game_time + maxf(lag, CONTACT_PULSE_GAP_S)
+			_add_light_signal(Vector2(nearest["pos"]), rid, "", lag, CONTACT_PULSE_COL_FRIENDLY if side == "friendly" else CONTACT_PULSE_COL_HOSTILE, "")
+			var sig: Dictionary = light_signals[light_signals.size() - 1]
+			sig["faint"] = true
+			if side == "hostile":
+				sig["src"] = str(nearest["id"])   # drawn only while you can see the ship that sent it
 
 
 # True when this ship holds a track on the target now: its own sensors, or a sighting report from

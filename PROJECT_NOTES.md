@@ -116,6 +116,20 @@ Working with the owner
 
 ### Build history since the notes were consolidated
 
+- Build 88 (item 4 of the owner's 2026-12-06 list: contact-sharing pulses; not yet run in Godot):
+  When a ship's own sensors see an enemy for the first time, or again after losing it (a new sighting
+  span in _note_sighting, gaps over SIGHT_JOIN_S = 0.5 s), a faint pulse leaves the detecting ship for
+  every ship of its side that does not yet hold the contact (_spawn_contact_pulses, run at the end of
+  the ship part of _update_contacts). It uses the same 10 hexes/s lag as _ship_holds, so it arrives
+  exactly when that ship learns of the contact. Each receiver gets one pulse per contact from the
+  nearest ship that saw it, and none again for CONTACT_PULSE_GAP_S = 6 s (so a flickering edge-of-range
+  contact or a 12 v 12 fleet does not become a tangle). Drawn as a thin trail and a small soft dot with
+  no label (light signal flag "faint"): blue-white for your side; orange for the enemy's, shown only
+  while you can see the enemy ship that sent it. Ping echoes and probe/satellite reports are not pulsed
+  (they reach the whole side at once). Not shown in replay review.
+  Check in Godot: send the Falcon out to detect the enemy; pulses fan back to the other ships and each
+  ship's picture updates as its pulse lands.
+
 - Build 87 (not yet run in Godot): map edge 25% smaller (HALF_FACTOR 12 -> 9, so 18 x the starting
   distance across, 3600 hexes at 200). Countermissile fix (owner playtest 2026-12-07, "hardly any
   countermissiles fired"): the auto-CM planner judged each inbound salvo alone against the ship's whole
