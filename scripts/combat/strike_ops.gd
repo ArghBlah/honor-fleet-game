@@ -75,84 +75,35 @@ func _step_fleet_strike_orders() -> void:
 		_strike_colors(t, "ordered by %s" % str(o["flag_name"]), false)
 	g.fleet_strike_orders = waiting
 
-# Build 93 (section 6d item 10 + Mars-B II flagship fix):
-# Individual crippled AI ships weigh striking ONLY for themselves (`fleet_order = false`), handing
-# fleet command to the next senior healthy ship instead of surrendering undamaged consorts.
+# HOUSE: at the end of each cycle the AI captain judges whether the fight is hopeless, and may
+# surrender rather than be destroyed (D2.224 makes surrender worth fewer points to the enemy).
 func _ai_consider_surrender(ai: Dictionary) -> void:
 	if not bool(ai["alive"]):
 		return
 	var reasons = PackedStringArray()
-	var base_chance = 0
+	var chance = 0
 	var disabled = g._disabled_reason(ai)
 	if disabled != "":
 		reasons.append(disabled)
-		base_chance = maxi(base_chance, g.AI_SURRENDER_DISABLED)
+		chance = maxi(chance, g.AI_SURRENDER_DISABLED)
 	var si_track: Array = ai["data"].get("internals", {}).get("structural_integrity", [])
 	if not si_track.is_empty() and DamageResolverType.uses_book_model(ai):
 		var si_left = si_track.size() - int(ai.get("si_hits", 0))
 		if si_left * 3 <= si_track.size():
 			reasons.append("structure failing, %d of %d left" % [si_left, si_track.size()])
-			base_chance = maxi(base_chance, g.AI_SURRENDER_CRIPPLED)
+			chance = maxi(chance, g.AI_SURRENDER_CRIPPLED)
 	if int(ai["magazine"]) <= 0 and g._effective_launcher_boxes(ai).is_empty():
 		reasons.append("no missiles left")
-		base_chance = maxi(base_chance, g.AI_SURRENDER_CRIPPLED)
+		chance = maxi(chance, g.AI_SURRENDER_CRIPPLED)
 	if reasons.is_empty():
 		return
+	# The captain's personality moves the odds (HOUSE): a hard-liner holds on, a compassionate captain gives in sooner.
 	var personality = str(ai.get("captain", {}).get("personality", "steady"))
-	var stakes = str(g.battle_stakes)
-	var chance = OfficerPersonalityType.individual_strike_chance(base_chance, personality, stakes)
-	if chance <= 0:
-		return
+	chance = clampi(chance + int(OfficerPersonalityType.field(personality, "strike")), 0, 10)
 	var roll = randi_range(1, 10)
-	var stakes_note = " [%s]" % ("must hold" if stakes == "must_hold" else "ordinary")
-	g._log("%s's captain weighs striking (%s%s): rolled %d, strikes on %d or less." % [g._shown_name(ai), ", ".join(reasons), stakes_note, roll, chance])
+	g._log("%s's captain weighs surrender (%s): rolled %d, strikes on %d or less." % [g._shown_name(ai), ", ".join(reasons), roll, chance])
 	if roll <= chance:
-		_strike_colors(ai, ", ".join(reasons), false)
-
-
-# Build 93: fleet-wide AI surrender check at end of cycle. The senior living officer only orders
-# the whole fleet to strike when the FLEET as a whole is genuinely beaten (not just because one
-# flagship took damage while healthy cruisers remain). Respects battle stakes and personality.
-func _ai_consider_fleet_surrender() -> void:
-	var flag = g._side_decider(g.hostiles)
-	if flag.is_empty() or not bool(flag.get("alive", false)):
-		return
-	var total = 0
-	var able = 0
-	var unhurt = 0
-	for e in g.hostiles:
-		if bool(e["alive"]):
-			total += 1
-			if g._disabled_reason(e) == "":
-				able += 1
-			if float(g._health_fraction(e)) >= 0.95 and g._disabled_reason(e) == "":
-				unhurt += 1
-	if total <= 1:
-		return   # a lone surviving ship uses _ai_consider_surrender instead
-	var their_str = float(g._side_strength(g.hostiles))
-	var our_str = float(g._side_strength(g.friendlies))
-	if our_str <= 0.0:
-		return
-	var ratio = their_str / our_str
-	var start_n = maxi(1, g.hostiles.size())
-	var lost_or_crippled = start_n - able
-	# Don't surrender a largely intact fleet: must be heavily outmatched AND have taken real fleet losses.
-	if ratio >= 0.35 or (lost_or_crippled * 2 < start_n and unhurt > 0):
-		return
-	var personality = str(flag.get("captain", {}).get("personality", "steady"))
-	var stakes = str(g.battle_stakes)
-	if stakes == "must_hold" and OfficerPersonalityType.is_diehard(personality):
-		return
-	var chance = OfficerPersonalityType.surrender_chance(their_str, our_str, able, total, personality, g.enemy_refusals, "", stakes)
-	# Voluntary fleet surrender (without a player demand) happens at half the demand chance per cycle.
-	var cycle_chance = int(round(float(chance) * 0.5))
-	if cycle_chance <= 0:
-		return
-	var roll = randi_range(1, 100)
-	if roll <= cycle_chance:
-		g._log("[color=#80ff99]Enemy commander aboard %s judges the fleet beaten (%d/%d able, %s): orders a general surrender (rolled %d <= %d).[/color]" % [
-			g._shown_name(flag), able, start_n, "must hold" if stakes == "must_hold" else "ordinary stakes", roll, cycle_chance])
-		_strike_colors(flag, "fleet beaten", true)
+		_strike_colors(ai, ", ".join(reasons))
 
 func _on_strike_pressed() -> void:
 	if g.state != "plan" or g.replay_mode:
@@ -273,7 +224,7 @@ func _step_demand() -> void:
 				total += 1
 				if g._disabled_reason(e) == "":
 					able += 1
-		var chance = OfficerPersonalityType.surrender_chance(g._side_strength(g.hostiles), g._side_strength(g.friendlies), able, total, personality, g.enemy_refusals, demander, str(g.battle_stakes))
+		var chance = OfficerPersonalityType.surrender_chance(g._side_strength(g.hostiles), g._side_strength(g.friendlies), able, total, personality, g.enemy_refusals, demander)
 		var roll = randi_range(1, 100)
 		g.pending_demand["decided"] = true
 		g.pending_demand["accepted"] = roll <= chance
