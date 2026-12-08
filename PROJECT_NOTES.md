@@ -89,10 +89,10 @@ Working with the owner
 
 ## 1. Status
 
-- Latest build: 102 (Pre-defined curated fleets for all 10 set-piece scenarios with Deployment `Override scenario fleets` toggle, distinct per-scenario deployment zone layouts across all 10 missions, formation re-anchoring & custom-zone camera framing during placement; not yet run in Godot). `BUILD_LABEL` in playtest.gd reads 102.
+- Latest build: 104 (Vector Glow, Geometry Wars Flair & Visible Hull Destruction: native GPU HDR 2D Bloom via `WorldEnvironment` + `use_hdr_2d`, additive `BLEND_MODE_ADD` neon VFX layer behind UI, reactive space-time warp grid, persistent jagged hull breaches with cooling molten rims, active hull fires/arcs/trailing embers, close-zoom atmosphere venting & tumbling crew/EVA silhouettes, and 3-4 piece drifting ship breakups with secondary explosions; not yet run in Godot). `BUILD_LABEL` in playtest.gd reads 104.
 - Next on the owner's 2026-12-06 list: item 6, Engage orders (right-click an enemy, the captain chooses how to attack), then linked salvos and the surrender rework.
 - Scenario: chosen on the deployment screen, 1-12 ships per side (default Falcon + Apollo vs Chanson, 200 hexes).
-- playtest.gd is ~14,011 lines (14,011 at Build 102; 13,939 at Build 101; 13,842 at Build 100; 13,707 at Build 99; 13,392 at Build 98; 13,357 at Build 97; 13,050 at Build 96; 12,799 at Build 95; 12,477 at Build 94; 12,320 at Build 93; 11,983 at Build 92; 11,946 at Build 91; 11,862 at Build 90; 11,768 at Build 89; 11,404 at Build 88; 11,155 at Build 82; 10,935 at Build 81; 10,639 at Build 80; 11,661 at Build 79; 11,474 at Build 78; 11,375 at Build 77; 11,137 at Build 76; 10,545 at Build 75; 10,317 at Build 74; 9,167 at Build 64). Owner (2026-12-07): consolidate playtest.gd at a later date; features first for now. Extracted so far:
+- playtest.gd is ~14,182 lines (14,182 at Build 104; 14,129 at Build 103; 14,011 at Build 102; 13,939 at Build 101; 13,842 at Build 100; 13,707 at Build 99; 13,392 at Build 98; 13,357 at Build 97; 13,050 at Build 96; 12,799 at Build 95; 12,477 at Build 94; 12,320 at Build 93; 11,983 at Build 92; 11,946 at Build 91; 11,862 at Build 90; 11,768 at Build 89; 11,404 at Build 88; 11,155 at Build 82; 10,935 at Build 81; 10,639 at Build 80; 11,661 at Build 79; 11,474 at Build 78; 11,375 at Build 77; 11,137 at Build 76; 10,545 at Build 75; 10,317 at Build 74; 9,167 at Build 64). Owner (2026-12-07): consolidate playtest.gd at a later date; features first for now. Extracted so far:
   Build 89: combat/stealth (rules only);
   Build 80 (host-reference modules, see "Build 80" below): combat/boarding_ops, strike_ops, ship_menu_ops, enemy_fire_ops, engineering_ops;
   combat/boarding (Build 76, rules only), combat/cm_planner and combat/ship_explosion (Build 70), ui/ship_silhouette (Build 69), combat/fire_distribution (Build 68), ui/command_icons (Build 67), combat/silent_running (Build 65),
@@ -117,6 +117,49 @@ Working with the owner
   on the battle log to pin it down.
 
 ### Build history since the notes were consolidated
+
+- Build 104 (Vector Glow, Geometry Wars Flair & Visible Hull Destruction; 2026-12-08; not yet run
+  in Godot):
+  GPU HDR 2D Bloom & Additive Neon Layer (scripts/ui/vector_vfx.gd [NEW], scripts/playtest.gd):
+  enables `get_viewport().use_hdr_2d = true` paired with a `WorldEnvironment` (`BG_CANVAS`,
+  `GLOW_BLEND_MODE_ADDITIVE`, `glow_hdr_threshold = 1.05`) so UI text and panels stay razor-sharp
+  while HDR vector effects (>1.05) emit true GPU bloom. Added a dedicated `BLEND_MODE_ADD` child
+  `NeonCanvas` node placed behind all UI controls (`move_child(neon_canvas, 0)`) rendering HDR
+  beams, missile drive flares, Overthrust impeller surges, and the batched Geometry Wars neon
+  light show. Added `Neon Glow` and `Warp Grid` toggles in Options.
+  Reactive Space-Time Warp Grid (scripts/ui/vector_vfx.gd): subtle batched tactical vector grid
+  that ripples outward on penetrating hits, EW bursts, ship destruction, and reactor explosions.
+  Visible Hull Damage & Multi-Piece Breakup (scripts/ui/vector_vfx.gd, scripts/playtest.gd):
+  - Penetrating missile, beam, and blast hits carve persistent jagged dark void craters into the
+    struck broadside/end of the ship's vector silhouette, ringed by an incandescent molten rim
+    that cools to scorched steel over 18 s.
+  - Damaged hulls burn with flickering vector flames, intermittent electrical arcs, and trailing
+    fire embers swept along ship velocity; when zoomed in close (`px >= 32`), fresh breaches vent
+    white atmosphere frost and tiny tumbling EVA/crew silhouettes.
+  - Destroyed ships split along 3-4 jagged fracture planes (forward hammerhead, central spine,
+    aft hammerhead, plus a sheared armor slab on explosions) into independent drifting, spinning
+    vector hull pieces with active compartment fires and staggered secondary cook-off explosions.
+  Headless tests (scripts/tests/headless_tests.gd): added `_test_build_104_vector_vfx()`.
+  Files: scripts/ui/vector_vfx.gd (NEW), scripts/playtest.gd, scripts/tests/headless_tests.gd,
+  and these notes.
+
+- Build 103 (Close-In Combat Rendering & Stutter Fix Pass; 2026-12-08; not yet run in Godot):
+  Batched 2D vector drawing (scripts/playtest.gd): collapsed `_draw_light_show()` sparks & rings
+  (previously up to 1,500+ individual `draw_line`/`draw_arc`/`draw_polyline` calls per frame) into
+  4 batched `draw_multiline_colors()` calls; batched all countermissile trails, halos & crosshairs
+  and all tumbling wreckage debris lines into `draw_multiline_colors()` calls.
+  Capped O(1) FX ring buffers & overdraw clamps (scripts/playtest.gd): capped `fx_rings` at
+  `FX_RING_MAX = 120`, replaced `fx_sparks.pop_front()` array shifts with O(1) ring-buffer
+  overwrites (`fx_spark_cursor`, `fx_ring_cursor`), and clamped zoomed-in explosion/EW/ring fill
+  radii to stop zoomed-in alpha overdraw from choking GPU fill rate.
+  Baked parallax starfield (scripts/playtest.gd): replaced the 420-star per-frame GDScript
+  `draw_rect()` loop with two baked RGBA8 GPU textures (`star_tex_far`, `star_tex_near`) scrolled
+  with 8 wrapped `draw_texture_rect()` quads.
+  Frame-batched combat log & `draw ms` readout (scripts/playtest.gd): `_log()` now buffers into
+  `pending_log_lines` and `_flush_log()` pushes one batch per frame to `RichTextLabel` (running
+  the BBCode strip regex once per batch instead of twice per line). Added smoothed `draw %.1f ms`
+  next to `sim %.1f ms` in the bottom-right performance readout.
+  Files: scripts/playtest.gd and these notes.
 
 - Build 102 (Pre-defined Scenario Fleets + Override Toggle & Distinct Deployment Layouts; 2026-12-08;
   not yet run in Godot):
@@ -2203,6 +2246,30 @@ Headless tests (owner has stopped running these, Build 69; kept for reference)
 
 - `godot --headless --path . -s res://scripts/tests/headless_tests.gd` → "N passed, 0 failed".
   If it fails to compile, the bug may be in the test file.
+
+Vector Glow, Geometry Wars Flair & Visible Hull Destruction (Build 104)
+
+- Files: delivered in `honor_fleet_build_104.zip` (`PROJECT_NOTES.md`,
+  `scripts/ui/vector_vfx.gd` [NEW], `scripts/playtest.gd`, `scripts/tests/headless_tests.gd`).
+  Merge cleanly on macOS with `ditto <unzipped-folder> <honor-fleet-game-folder>`.
+- Readout says Build 104 and headless tests (`_test_build_104_vector_vfx`) pass.
+- Neon Bloom & Warp Grid: confirm beams, missile drives, PD/ECM/CM light shows, and Overthrust
+  impellers glow crisply while UI text remains sharp; test toggling `Neon Glow` and `Warp Grid`
+  under Options and watch the grid ripple on heavy impacts and ship explosions.
+- Visible Hull Damage & Multi-Piece Breakup: zoom in on a ship taking penetrating hits to see
+  jagged blown-out chunks with cooling molten rims, active flames/arcs/trailing embers, and
+  close-zoom atmosphere venting + tumbling EVA figures (`px >= 32`); destroy a ship to watch its
+  hull shear into 3-4 drifting, spinning burning sections with staggered secondary explosions.
+
+Close-In Combat Rendering & Stutter Fix Pass (Build 103)
+
+- Files: delivered in `honor_fleet_build_103.zip` (`PROJECT_NOTES.md`, `scripts/playtest.gd`).
+  Merge cleanly on macOS with `ditto <unzipped-folder> <honor-fleet-game-folder>` (or copy both
+  files into their matching folders).
+- Readout says Build 103 and now includes `draw X.X ms` next to `sim X.X ms`.
+- Zoom all the way in during a heavy close-in salvo exchange with CMs, ECM, and PD firing: verify
+  stuttering is gone and `draw ms` stays well below 12 ms while the neon light show, stars, CMs,
+  and combat log all render identically.
 
 Pre-defined Scenario Fleets, Override Toggle & Distinct Deployment Zones (Build 102)
 

@@ -28,6 +28,7 @@ const EscapePodsType = preload("res://scripts/combat/escape_pods.gd")       # Bu
 const ScenarioDataType = preload("res://scripts/scenarios/scenario_data.gd") # Build 100
 const ScenarioRuntimeType = preload("res://scripts/scenarios/scenario_runtime.gd") # Build 100
 const ScenarioEditorOpsType = preload("res://scripts/scenarios/scenario_editor_ops.gd") # Build 100
+const VectorVfxType = preload("res://scripts/ui/vector_vfx.gd")            # Build 104
 const CommandChainType = preload("res://scripts/combat/command_chain.gd")
 const ShipMassType = preload("res://scripts/combat/ship_mass.gd")
 const CommandIconsType = preload("res://scripts/ui/command_icons.gd")
@@ -79,6 +80,9 @@ var ship_menu_ops: ShipMenuOpsType
 var enemy_fire_ops: EnemyFireOpsType
 var scenario_rt: ScenarioRuntimeType
 var scenario_editor: ScenarioEditorOpsType
+var vector_vfx: VectorVfxType
+var bloom_check: CheckBox
+var warp_grid_check: CheckBox
 var selected_scenario: Dictionary = {}
 var deploy_scenario_option: OptionButton
 var deploy_scenario_desc: Label
@@ -123,6 +127,7 @@ const ARROW_KEYS := [KEY_LEFT, KEY_RIGHT, KEY_UP, KEY_DOWN]
 const TRAIL_STEP := 0.5          # game seconds between trail dots
 const TRAIL_MAX := 60           # 3 cycles of 10 s at one point every TRAIL_STEP; fades out toward the oldest
 const NEBULA_TEXTURE_SIZE := Vector2i(256, 144)
+const STAR_TEXTURE_SIZE := Vector2i(512, 288)   # Build 103: baked parallax starfield textures
 const VIEW_MARGIN := 60.0        # pixels past the edge of the map still drawn (labels, glows)
 const MISSILE_LABEL_LIMIT := 12  # more salvos on screen than this: only label the ones that matter
 const BEAM_INTERVAL := 2.5       # HOUSE: game seconds between beam volleys while in range           # trail length in dots (about 70 game seconds)
@@ -140,7 +145,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "102"
+const BUILD_LABEL := "104"
 const SPEED_CHOICES := [1.0, 2.0, 4.0, 8.0]  # Build 93: execution speed multipliers
 const LINK_MAX_COORD_S := 8.0                # Build 93: light-speed comms limit (80 hexes) to join a linked salvo
 const LINK_RV_LEAD := 12.0                   # Build 93: rendezvous point distance ahead of frontmost ship
@@ -228,8 +233,14 @@ var hit_damage_sum := 0.0       # Build 68: hull damage done by penetrating miss
 var hit_damage_count := 0       # ...and how many hits, so the fire planner learns what a hit is worth
 var ai_spread_note := ""        # last enemy fire spread logged (logged again only when it changes)
 var perf_sim_ms := 0.0          # smoothed cost of one simulation step (performance readout)
+var perf_draw_ms := 0.0         # Build 103: smoothed cost of one _draw() frame
 var perf_predict_ms := 0.0      # cost of the last movement preview
 var nebula_texture: ImageTexture
+var star_tex_far: ImageTexture  # Build 103: baked far parallax starfield
+var star_tex_near: ImageTexture # Build 103: baked near parallax starfield
+var pending_log_lines := PackedStringArray()   # Build 103: frame-batched combat log buffer
+var fx_spark_cursor := 0        # Build 103: O(1) ring-buffer overwrite index for fx_sparks
+var fx_ring_cursor := 0         # Build 103: O(1) ring-buffer overwrite index for fx_rings
 var last_roster_rows: Array = []
 var last_roster_footer := ""
 var last_ship_card_data := {}
@@ -634,6 +645,7 @@ func _ready() -> void:
 	enemy_fire_ops = EnemyFireOpsType.new(self)
 	scenario_rt = ScenarioRuntimeType.new(self)
 	scenario_editor = ScenarioEditorOpsType.new(self)
+	vector_vfx = VectorVfxType.new(self)
 	damage_rng.randomize()
 	randomize()
 	set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -641,6 +653,7 @@ func _ready() -> void:
 	active_rows = _load_active()
 	_make_background()
 	_build_ui()
+	vector_vfx.setup_gpu_bloom()
 	_style_checkboxes(self)
 	campaign = CampaignStateType.new()
 	campaign.load_from_disk()
@@ -798,6 +811,10 @@ func _new_game() -> void:
 	pd_effects = []
 	fx_sparks = []
 	fx_rings = []
+	fx_spark_cursor = 0
+	fx_ring_cursor = 0
+	if vector_vfx != null:
+		vector_vfx.reset()
 	flash = []
 	battle_end_pending = false
 	contact_manager.reset()
@@ -879,6 +896,7 @@ func _new_game() -> void:
 	ai_cooldown = 0.0
 	state = "plan"
 	banner = ""
+	pending_log_lines.clear()
 	log_box.clear()
 	_deploy_start_formation()
 	_ai_form_up(true)
@@ -1351,6 +1369,26 @@ func _build_ui() -> void:
 	)
 	_style_check(drive_prio_check, "reserve", CMD_DEFENSE_COL)
 	opt_auto.add_child(drive_prio_check)
+	bloom_check = CheckBox.new()
+	bloom_check.text = "Neon Glow"
+	bloom_check.button_pressed = true
+	bloom_check.tooltip_text = "Enable GPU HDR 2D Bloom & additive neon vector lighting (Geometry Wars style)."
+	bloom_check.toggled.connect(func(on: bool) -> void:
+		if vector_vfx != null:
+			vector_vfx.set_bloom_enabled(on)
+	)
+	_style_check(bloom_check, "broadside", CMD_DEFENSE_COL)
+	opt_auto.add_child(bloom_check)
+	warp_grid_check = CheckBox.new()
+	warp_grid_check.text = "Warp Grid"
+	warp_grid_check.button_pressed = true
+	warp_grid_check.tooltip_text = "Show the reactive space-time grid that ripples on impacts and ship explosions."
+	warp_grid_check.toggled.connect(func(on: bool) -> void:
+		if vector_vfx != null:
+			vector_vfx.set_warp_grid_enabled(on)
+	)
+	_style_check(warp_grid_check, "reserve", CMD_DEFENSE_COL)
+	opt_auto.add_child(warp_grid_check)
 
 	activation_spin = SpinBox.new()
 	activation_spin.min_value = 0.5
@@ -3924,6 +3962,7 @@ func _on_log_input(event: InputEvent) -> void:
 
 func _on_copy_messages() -> void:
 	# Copies the whole log, plain text, to the clipboard.
+	_flush_log()
 	DisplayServer.clipboard_set(log_box.get_parsed_text())
 	_log("Messages copied to the clipboard.")
 
@@ -5158,6 +5197,8 @@ func _process(delta: float) -> void:
 	ecm_effects = ecm_effects.filter(func(e) -> bool: return float(e["age"]) < float(e["duration"]))
 	pd_effects = pd_effects.filter(func(e) -> bool: return float(e["age"]) < float(e["duration"]))
 	_fx_step(delta)
+	if vector_vfx != null:
+		vector_vfx.step(delta, state == "exec")
 	var pan := Vector2.ZERO
 	# While a box is being typed in, the arrow keys move its cursor, not the camera.
 	if not _typing_in_field() and not (wardroom_popup != null and wardroom_popup.visible):
@@ -5173,6 +5214,7 @@ func _process(delta: float) -> void:
 		cam_follow = false
 		cam_pos += pan.normalized() * (PAN_PX_PER_S / last_px) * delta
 		queue_redraw()
+	_flush_log()
 	if replay_mode:
 		if replay_playing:
 			_set_replay_time(replay_time + delta * replay_speed)
@@ -5191,6 +5233,7 @@ func _process(delta: float) -> void:
 		_step(dt)
 		perf_sim_ms = lerpf(perf_sim_ms, float(Time.get_ticks_usec() - step_start) / 1000.0, 0.1)
 		remaining -= dt
+	_flush_log()
 	queue_redraw()
 
 
@@ -11452,6 +11495,8 @@ func _detonate_ew_salvo(m: Dictionary) -> void:
 				cm["alive"] = false
 				disrupted_cms += 1
 	ew_burst_effects.append({"pos": burst_pos, "age": 0.0, "duration": 2.4, "radius": MissileTypesType.EW_FOUL_RADIUS, "hostile": shooter_hostile})
+	if vector_vfx != null:
+		vector_vfx.add_warp_impulse(burst_pos, 22.0, MissileTypesType.EW_FOUL_RADIUS * 1.4, Color(0.8, 0.45, 1.0))
 	_record_event("ew_burst", {"salvo_id": int(m["id"]), "ships_fouled": fouled_names.size(), "cms_disrupted": disrupted_cms, "side": "hostile" if shooter_hostile else "friendly"})
 	var cm_note := " (%d CM array%s disrupted!)" % [disrupted_cms, "" if disrupted_cms == 1 else "s"] if disrupted_cms > 0 else ""
 	var who_txt := ", ".join(fouled_names) if not fouled_names.is_empty() else "empty space"
@@ -11499,6 +11544,8 @@ func _resolve_salvo(m: Dictionary) -> void:
 		hit_damage_count += hits
 	if int(result["hull_damage"]) > 0:
 		_stamina_hit(target, hits)
+		if vector_vfx != null:
+			vector_vfx.record_hull_breach(target, str(result["side"]), int(result["hull_damage"]), hits)
 	if hits > 0:
 		_add_shimmer(target, str(result["side"]), hits)
 	_record_event("missile_impact", {"salvo_id": int(m["id"]), "target_id": str(target["id"]), "arrived": int(m["n"]), "ecm_kills": ecm, "pd_kills": pd, "hits": hits, "hull_damage": int(result["hull_damage"]), "locations": result["locations"], "side": str(result["side"])})
@@ -11599,6 +11646,8 @@ func _fire_beams(shooter: Dictionary, target: Dictionary) -> void:
 		if int(result["hull_damage"]) > 0:
 			_flash(target, "-%d" % int(result["hull_damage"]))
 			_stamina_hit(target, hits.size())
+			if vector_vfx != null:
+				vector_vfx.record_hull_breach(target, str(result["side"]), int(result["hull_damage"]), hits.size())
 		var locations: PackedStringArray = result["locations"]
 		_log_damage(target, result, ", ".join(locations) if not locations.is_empty() else "none")
 	elif _beam_reach(shooter) > 0:
@@ -11716,6 +11765,8 @@ func _spawn_escape_pods_and_debris(s: Dictionary, exploded: bool) -> void:
 	var side_s := "hostile" if _is_hostile(s) else "friendly"
 	var cluster := EscapePodsType.make_pod_cluster(str(s["id"]), str(s["name"]), side_s, Vector2(s["pos"]), Vector2(s["vel"]), tons, exploded, damage_rng)
 	escape_pods.append(cluster)
+	if vector_vfx != null:
+		vector_vfx.spawn_ship_breakup(s, _ship_color(s), exploded)
 	var new_debris := EscapePodsType.make_debris(Vector2(s["pos"]), Vector2(s["vel"]), ShipSilhouetteType.heft(tons), exploded, damage_rng)
 	debris_pieces.append_array(new_debris)
 	if debris_pieces.size() > EscapePodsType.DEBRIS_CAP:
@@ -11759,6 +11810,8 @@ func _resolve_blast(b: Dictionary) -> void:
 		if int(result["hull_damage"]) > 0:
 			_flash(t, "-%d" % int(result["hull_damage"]))
 			_stamina_hit(t, n)
+			if vector_vfx != null:
+				vector_vfx.record_hull_breach(t, str(result["side"]), int(result["hull_damage"]), n)
 		var locations: PackedStringArray = result["locations"]
 		_log_damage(t, result, ", ".join(locations) if not locations.is_empty() else "none")
 		# Destroyed by the blast: it won't explode in turn (Build 71, no chains).
@@ -11780,18 +11833,19 @@ func _resolve_blast(b: Dictionary) -> void:
 
 # A white flash, then an orange fireball and a shock ring that runs out to the 28-hex blast edge.
 func _draw_explosions(mid_world: Vector2, mid_screen: Vector2, px: float) -> void:
+	var max_fill_r := minf(size.x, size.y) * 0.45
 	for fx in explosion_effects:
 		var c: Vector2 = mid_screen + (Vector2(fx["pos"]) - mid_world) * px
 		var t := clampf(float(fx["age"]) / float(fx["duration"]), 0.0, 1.0)
 		var edge := ShipExplosionType.BLAST_RADIUS * px
 		var grow := 1.0 - pow(1.0 - t, 3.0)
 		if t < 0.12:
-			draw_circle(c, lerpf(6.0, 26.0, t / 0.12) * (1.0 + float(fx["heft"])), Color(1.0, 1.0, 0.9, 1.0 - t / 0.12 * 0.4))
-		var core := maxf(4.0, edge * 0.35 * grow)
+			draw_circle(c, minf(max_fill_r, lerpf(6.0, 26.0, t / 0.12) * (1.0 + float(fx["heft"]))), Color(1.0, 1.0, 0.9, 1.0 - t / 0.12 * 0.4))
+		var core := clampf(edge * 0.35 * grow, 4.0, max_fill_r)
 		draw_circle(c, core, Color(1.0, 0.55, 0.15, 0.55 * (1.0 - t)))
 		draw_circle(c, core * 0.55, Color(1.0, 0.85, 0.4, 0.6 * (1.0 - t)))
-		draw_arc(c, maxf(6.0, edge * grow), 0.0, TAU, 96, Color(1.0, 0.45, 0.2, 0.85 * (1.0 - t)), 2.5, true)
-		draw_arc(c, edge, 0.0, TAU, 96, Color(1.0, 0.45, 0.2, 0.25 * (1.0 - t)), 1.0, true)
+		draw_arc(c, maxf(6.0, edge * grow), 0.0, TAU, 64, Color(1.0, 0.45, 0.2, 0.85 * (1.0 - t)), 2.5)
+		draw_arc(c, edge, 0.0, TAU, 64, Color(1.0, 0.45, 0.2, 0.25 * (1.0 - t)), 1.0)
 
 
 # ---------- sidewall shimmer and beam muzzle flash (Build 75, section 6e item 10) ----------
@@ -11801,24 +11855,32 @@ func _draw_explosions(mid_world: Vector2, mid_screen: Vector2, px: float) -> voi
 # Build 99 (Options A & B): draw expanding violet EW interference bursts, tumbling hull debris,
 # and blinking escape pod lifeboats on the battle map.
 func _draw_ew_bursts_pods_and_debris(mid_world: Vector2, mid_screen: Vector2, px: float, view: Rect2, font: Font) -> void:
+	var max_ew_r := minf(size.x, size.y) * 0.45
 	for ewf in ew_burst_effects:
 		var c: Vector2 = mid_screen + (Vector2(ewf["pos"]) - mid_world) * px
 		var t := clampf(float(ewf["age"]) / float(ewf["duration"]), 0.0, 1.0)
 		var r_full := float(ewf["radius"]) * px
 		var grow := 1.0 - pow(1.0 - t, 2.5)
 		var col := Color(0.78, 0.45, 1.0)
-		draw_circle(c, maxf(6.0, r_full * grow), Color(col, 0.12 * (1.0 - t)))
-		draw_arc(c, maxf(6.0, r_full * grow), 0.0, TAU, 72, Color(col, 0.85 * (1.0 - t)), 2.0, true)
-		draw_arc(c, r_full, 0.0, TAU, 72, Color(col, 0.25 * (1.0 - t)), 1.0, true)
-	for dp in debris_pieces:
-		var ds: Vector2 = mid_screen + (Vector2(dp["pos"]) - mid_world) * px
-		if not view.has_point(ds):
-			continue
-		var fade := clampf(1.0 - float(dp["age"]) / float(dp["duration"]), 0.0, 1.0)
-		var sz := float(dp["size"])
-		var dir := Vector2.from_angle(float(dp["angle"])) * sz
-		var dcol := Color(1.0, 0.65, 0.35, 0.75 * fade) if (bool(dp["hot"]) and float(dp["age"]) < 6.0) else Color(0.62, 0.68, 0.76, 0.55 * fade)
-		draw_line(ds - dir, ds + dir, dcol, 1.4, true)
+		draw_circle(c, clampf(r_full * grow, 6.0, max_ew_r), Color(col, 0.10 * (1.0 - t)))
+		draw_arc(c, maxf(6.0, r_full * grow), 0.0, TAU, 56, Color(col, 0.85 * (1.0 - t)), 2.0)
+		draw_arc(c, r_full, 0.0, TAU, 56, Color(col, 0.25 * (1.0 - t)), 1.0)
+	if not debris_pieces.is_empty():
+		var deb_pts := PackedVector2Array()
+		var deb_cols := PackedColorArray()
+		for dp in debris_pieces:
+			var ds: Vector2 = mid_screen + (Vector2(dp["pos"]) - mid_world) * px
+			if not view.has_point(ds):
+				continue
+			var fade := clampf(1.0 - float(dp["age"]) / float(dp["duration"]), 0.0, 1.0)
+			var sz := float(dp["size"])
+			var dir := Vector2.from_angle(float(dp["angle"])) * sz
+			var dcol := Color(1.0, 0.65, 0.35, 0.75 * fade) if (bool(dp["hot"]) and float(dp["age"]) < 6.0) else Color(0.62, 0.68, 0.76, 0.55 * fade)
+			deb_pts.append(ds - dir)
+			deb_pts.append(ds + dir)
+			deb_cols.append(dcol)
+		if not deb_pts.is_empty():
+			draw_multiline_colors(deb_pts, deb_cols, 1.5)
 	var pulse := 0.55 + 0.45 * sin(Time.get_ticks_msec() * 0.006)
 	for cl in escape_pods:
 		var is_h := str(cl["side"]) == "hostile"
@@ -12778,21 +12840,30 @@ func _update_status() -> void:
 			wedge_option.select(wanted)
 
 func _log(msg: String) -> void:
-	# Keep following new lines only while the reader is at the bottom; if they've scrolled back
-	# to read something, new messages don't yank them away.
+	# Build 103: buffer lines and flush once per frame so big salvo impacts don't stall RichTextLabel.
+	pending_log_lines.append(msg)
+
+
+func _flush_log() -> void:
+	if pending_log_lines.is_empty() or log_box == null:
+		return
+	var batch := "\n".join(pending_log_lines) + "\n"
+	var last_raw: String = str(pending_log_lines[pending_log_lines.size() - 1])
+	pending_log_lines.clear()
 	var bar := log_box.get_v_scroll_bar()
 	log_box.scroll_following = bar == null or bar.value + bar.page >= bar.max_value - 4.0
-	log_box.append_text(msg + "\n")
+	log_box.append_text(batch)
 	if _plain_regex == null:
 		_plain_regex = RegEx.new()
 		_plain_regex.compile("\\[[^\\]]*\\]")
-	banner += _plain_regex.sub(msg, "", true) + "\n"
+	banner += _plain_regex.sub(batch, "", true)
 	if last_log_label != null:
-		var plain_lines := _plain_regex.sub(msg, "", true).strip_edges().split("\n")
-		last_log_label.text = plain_lines[0] if plain_lines.size() == 1 else "%s ..." % plain_lines[0]
+		var plain_last := _plain_regex.sub(last_raw, "", true).strip_edges().split("\n")
+		last_log_label.text = plain_last[0] if plain_last.size() == 1 else "%s ..." % plain_last[0]
 
 
 func _draw() -> void:
+	var draw_start_us := Time.get_ticks_usec()
 	var map_h: float = size.y - _cmd_panel_h()
 	# Frame every ship still fighting (or all of them once the battle is over).
 	var framed: Array = _living(fleet)
@@ -12818,6 +12889,8 @@ func _draw() -> void:
 
 	# Space runs under the command bar too, so the bottom of the screen is never unpainted grey.
 	_draw_background(size.y, mid_world, px)
+	if vector_vfx != null and not replay_mode and state != "edit_scenario":
+		vector_vfx.draw_warp_grid(self, mid_world, mid_screen, px, map_h)
 	if replay_mode and replay_log != null:
 		_draw_replay_snapshot(map_h, mid_screen, px, font)
 		return
@@ -12880,24 +12953,46 @@ func _draw() -> void:
 			_draw_trail(str(s["id"]), mid_world, mid_screen, px, _ship_color(s), view)
 
 
-	# Build 95: Countermissiles drawn as distinct interceptor diamonds + crisp crosshairs:
-	# mint-emerald for friendly CMs, violet-magenta for enemy CMs (never confused with cyan/crimson missiles).
-	for cm in cms:
-		var cs: Vector2 = mid_screen + (cm["pos"] - mid_world) * px
-		if not view.has_point(cs):
-			continue
-		var cm_hostile := str(cm.get("side", "friendly")) == "hostile"
-		var cm_col := HOSTILE_CM_COL if cm_hostile else FRIENDLY_CM_COL
-		draw_circle(cs, 6.0, Color(cm_col, 0.16))
-		var cm_vel: Vector2 = cm["vel"]
-		if cm_vel.length() > 0.01:
-			var cm_back := cs - cm_vel.normalized() * 12.0
-			draw_line(cs, cm_back, Color(cm_col, 0.65), 1.5)
+	# Build 95 / Build 103: Countermissiles with batched trails & crosshairs (draw_multiline_colors)
+	# so heavy close-in CM intercepts stay fast without breaking 2D batching.
+	if not cms.is_empty():
+		var cm_trail_pts := PackedVector2Array()
+		var cm_trail_cols := PackedColorArray()
+		var cm_cross_pts := PackedVector2Array()
+		var cm_cross_cols := PackedColorArray()
+		var cm_halo_pts := PackedVector2Array()
+		var cm_halo_cols := PackedColorArray()
 		var cm_r := 3.5
-		var cm_diamond := PackedVector2Array([cs + Vector2(0, -cm_r), cs + Vector2(cm_r, 0), cs + Vector2(0, cm_r), cs + Vector2(-cm_r, 0)])
-		draw_colored_polygon(cm_diamond, cm_col)
-		draw_line(cs + Vector2(-5.0, 0), cs + Vector2(5.0, 0), Color(1.0, 1.0, 1.0, 0.6), 1.0)
-		draw_line(cs + Vector2(0, -5.0), cs + Vector2(0, 5.0), Color(1.0, 1.0, 1.0, 0.6), 1.0)
+		var cm_cross_col := Color(1.0, 1.0, 1.0, 0.6)
+		for cm in cms:
+			var cs: Vector2 = mid_screen + (cm["pos"] - mid_world) * px
+			if not view.has_point(cs):
+				continue
+			var cm_hostile := str(cm.get("side", "friendly")) == "hostile"
+			var cm_col := HOSTILE_CM_COL if cm_hostile else FRIENDLY_CM_COL
+			var cm_vel: Vector2 = cm["vel"]
+			if cm_vel.length_squared() > 0.0001:
+				var cm_back := cs - cm_vel.normalized() * 12.0
+				cm_trail_pts.append(cs)
+				cm_trail_pts.append(cm_back)
+				cm_trail_cols.append(Color(cm_col, 0.65))
+			cm_halo_pts.append(cs + Vector2(-5.5, 0.0))
+			cm_halo_pts.append(cs + Vector2(5.5, 0.0))
+			cm_halo_cols.append(Color(cm_col, 0.22))
+			var cm_diamond := PackedVector2Array([cs + Vector2(0, -cm_r), cs + Vector2(cm_r, 0), cs + Vector2(0, cm_r), cs + Vector2(-cm_r, 0)])
+			draw_colored_polygon(cm_diamond, cm_col)
+			cm_cross_pts.append(cs + Vector2(-5.0, 0.0))
+			cm_cross_pts.append(cs + Vector2(5.0, 0.0))
+			cm_cross_cols.append(cm_cross_col)
+			cm_cross_pts.append(cs + Vector2(0.0, -5.0))
+			cm_cross_pts.append(cs + Vector2(0.0, 5.0))
+			cm_cross_cols.append(cm_cross_col)
+		if not cm_halo_pts.is_empty():
+			draw_multiline_colors(cm_halo_pts, cm_halo_cols, 10.0)
+		if not cm_trail_pts.is_empty():
+			draw_multiline_colors(cm_trail_pts, cm_trail_cols, 1.5)
+		if not cm_cross_pts.is_empty():
+			draw_multiline_colors(cm_cross_pts, cm_cross_cols, 1.0)
 
 	# With a crowd of salvos on screen, only the ones that matter get a count label: the selected
 	# salvo, the one under the mouse, and salvos aimed at or fired by the selected ship.
@@ -13012,6 +13107,8 @@ func _draw() -> void:
 	# the hulls further down (_draw_light_show). ecm_effects / pd_effects are still kept for timing.
 	_draw_explosions(mid_world, mid_screen, px)
 	_draw_ew_bursts_pods_and_debris(mid_world, mid_screen, px, view, font)
+	if vector_vfx != null:
+		vector_vfx.draw_wreck_chunks(self, mid_world, mid_screen, px, view, font)
 
 	for s in friendlies:
 		if view.has_point(screen[str(s["id"])]):
@@ -13040,7 +13137,8 @@ func _draw() -> void:
 			continue
 		_draw_shimmer(str(fx["side"]), _ship_tons(hit_ship), hit_screen, float(hit_ship["facing"]), _ship_screen_half_length(hit_ship, px),
 			clampf(float(fx["age"]) / float(fx["duration"]), 0.0, 1.0), float(fx["strength"]))
-	_draw_light_show(mid_world, mid_screen, px)
+	if vector_vfx == null or vector_vfx.neon_canvas == null:
+		_draw_light_show(mid_world, mid_screen, px)
 	boarding_ops._draw_boarding(mid_world, mid_screen, px, font)
 	if scenario_editor != null:
 		scenario_editor.draw_editor(mid_world, mid_screen, px, font)
@@ -13095,10 +13193,13 @@ func _draw() -> void:
 		_draw_ghosts(mid_world, mid_screen, px, font)
 	# Performance readout, bottom right of the map: frame rate, cost of one simulation step and of the
 	# movement preview, and ships in play. A step must stay well under 50 ms (one 0.05 s sim step).
+	perf_draw_ms = lerpf(perf_draw_ms, float(Time.get_ticks_usec() - draw_start_us) / 1000.0, 0.15)
 	var spd_tag := "   %dx" % int(sim_speed) if sim_speed > 1.0 else ""
-	var perf_text := "Build %s%s   %d fps   sim %.1f ms   preview %.1f ms   %d ships" % [BUILD_LABEL, spd_tag, Engine.get_frames_per_second(), perf_sim_ms, perf_predict_ms, _living(fleet).size()]
-	var perf_color := Color(0.62, 0.72, 0.8, 0.8) if perf_sim_ms < 10.0 and Engine.get_frames_per_second() >= 30 else Color(1.0, 0.72, 0.2, 0.9)
-	draw_string(font, Vector2(size.x - 470.0, map_h - 8.0), perf_text, HORIZONTAL_ALIGNMENT_RIGHT, 460.0, 11, perf_color)
+	var perf_text := "Build %s%s   %d fps   sim %.1f ms   draw %.1f ms   preview %.1f ms   %d ships" % [BUILD_LABEL, spd_tag, Engine.get_frames_per_second(), perf_sim_ms, perf_draw_ms, perf_predict_ms, _living(fleet).size()]
+	var perf_color := Color(0.62, 0.72, 0.8, 0.8) if perf_sim_ms < 10.0 and perf_draw_ms < 12.0 and Engine.get_frames_per_second() >= 30 else Color(1.0, 0.72, 0.2, 0.9)
+	draw_string(font, Vector2(size.x - 560.0, map_h - 8.0), perf_text, HORIZONTAL_ALIGNMENT_RIGHT, 550.0, 11, perf_color)
+	if vector_vfx != null:
+		vector_vfx.sync_overlay(mid_world, mid_screen, px, map_h)
 
 
 # True while friendly sensors hold this enemy ship (friendly ships are always "detected").
@@ -13383,12 +13484,48 @@ func _draw_background(map_h: float, mid_world: Vector2, _px: float) -> void:
 	if nebula_texture == null:
 		nebula_texture = _paint_nebula()
 	draw_texture_rect(nebula_texture, Rect2(0, 0, size.x, map_h), false)
-	# Stars: two depths, the nearer ones move faster as you pan. Tiny squares draw far cheaper than circles.
+	# Build 103: Stars baked once into 2 parallax GPU textures (far + near) and tiled across the map
+	# (replaces 420 GDScript draw_rect() calls every frame with 8 GPU-batched textured quads).
+	if star_tex_far == null or star_tex_near == null:
+		_paint_star_textures()
+	_draw_scrolling_star_layer(star_tex_far, map_h, mid_world * 0.30)
+	_draw_scrolling_star_layer(star_tex_near, map_h, mid_world * 0.75)
+
+
+# Build 103: bake the 420 stars once onto two RGBA8 textures (far & near parallax layers).
+func _paint_star_textures() -> void:
+	var w := STAR_TEXTURE_SIZE.x
+	var h := STAR_TEXTURE_SIZE.y
+	var img_far := Image.create_empty(w, h, false, Image.FORMAT_RGBA8)
+	var img_near := Image.create_empty(w, h, false, Image.FORMAT_RGBA8)
+	img_far.fill(Color(0, 0, 0, 0))
+	img_near.fill(Color(0, 0, 0, 0))
 	for st in stars:
-		var x := fposmod(float(st["x"]) * size.x - mid_world.x * float(st["d"]) * 0.8, size.x)
-		var y := fposmod(float(st["y"]) * map_h - mid_world.y * float(st["d"]) * 0.8, map_h)
-		var r := float(st["r"])
-		draw_rect(Rect2(x - r * 0.5, y - r * 0.5, r * 1.4, r * 1.4), Color(1, 1, 1, 0.3 + 0.6 * float(st["d"])))
+		var depth := float(st["d"])
+		var img := img_near if depth >= 0.6 else img_far
+		var cx := clampi(int(float(st["x"]) * float(w)), 0, w - 1)
+		var cy := clampi(int(float(st["y"]) * float(h)), 0, h - 1)
+		var a := clampf(0.3 + 0.6 * depth, 0.25, 0.95)
+		var col := Color(1.0, 1.0, 1.0, a)
+		var span := 1 if float(st["r"]) >= 1.05 else 0
+		for dy in range(span + 1):
+			for dx in range(span + 1):
+				var px_i := (cx + dx) % w
+				var py_i := (cy + dy) % h
+				img.set_pixel(px_i, py_i, col)
+	star_tex_far = ImageTexture.create_from_image(img_far)
+	star_tex_near = ImageTexture.create_from_image(img_near)
+
+
+func _draw_scrolling_star_layer(tex: ImageTexture, map_h: float, scroll: Vector2) -> void:
+	if tex == null or size.x <= 1.0 or map_h <= 1.0:
+		return
+	var ox := fposmod(-scroll.x, size.x)
+	var oy := fposmod(-scroll.y, map_h)
+	draw_texture_rect(tex, Rect2(ox - size.x, oy - map_h, size.x, map_h), false)
+	draw_texture_rect(tex, Rect2(ox, oy - map_h, size.x, map_h), false)
+	draw_texture_rect(tex, Rect2(ox - size.x, oy, size.x, map_h), false)
+	draw_texture_rect(tex, Rect2(ox, oy, size.x, map_h), false)
 
 
 # The nebula layer, once: each blob is the same six stacked soft discs the old drawing used.
@@ -13678,6 +13815,8 @@ func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font, lag_s: float
 			draw_colored_polygon(ShipSilhouetteType.diamond(sc, maxf(6.0, hulk_len * 0.7)), Color(dim, 0.4))
 		else:
 			_draw_silhouette(hulk_tons, sc, use_facing, hulk_len, dim)
+			if vector_vfx != null:
+				vector_vfx.draw_hull_breaches(self, s, sc, use_facing, hulk_len)
 		var hulk_ring := maxf(14.0, hulk_len + 4.0)
 		if selected_ship == str(s["id"]):
 			draw_arc(sc, hulk_ring, 0.0, TAU, 40, Color(1, 1, 1), 1.5)
@@ -13685,6 +13824,8 @@ func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font, lag_s: float
 		draw_string(font, sc + Vector2(hulk_ring + 2.0, 4), "%s (%s)%s" % [_shown_name(s), tag, lag_note], HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(dim, 0.9))
 		return
 	if not s["alive"]:
+		if vector_vfx != null and vector_vfx.has_wreck(str(s["id"])):
+			return
 		draw_circle(sc, 8.0, Color(0.3, 0.3, 0.3))
 		draw_string(font, sc + Vector2(12, 4), "%s (destroyed)" % _shown_name(s), HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.6, 0.6, 0.6))
 		return
@@ -13712,6 +13853,8 @@ func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font, lag_s: float
 	var half_len := _ship_half_length(tons, ship_scale)
 	_draw_wedge_glow(s, tons, sc, half_len)
 	_draw_silhouette(tons, sc, use_facing, half_len, col)
+	if vector_vfx != null:
+		vector_vfx.draw_hull_breaches(self, s, sc, use_facing, half_len)
 	var ring := maxf(14.0, half_len + 4.0)
 	if lag_s >= 1.0:
 		# Build 95: faint cyan relay halo shows this enemy position is light-delayed intel from another fleet.
@@ -13821,7 +13964,8 @@ func _draw_silence(s: Dictionary, sc: Vector2, font: Font) -> void:
 # Purely visual: they use the global random numbers, never the battle dice. Shown for your ships, and
 # for enemy ships and salvos only while you can see them. Not in the replay review.
 
-const FX_SPARK_MAX := 700       # oldest sparks are dropped beyond this, so a 12 v 12 stays fast
+const FX_SPARK_MAX := 700       # oldest sparks are overwritten in O(1), so a 12 v 12 stays fast
+const FX_RING_MAX := 120        # Build 103: cap active light-show rings so close-in brawls never spike
 const FX_DRAG := 2.6            # per second: how fast sparks slow down
 const FX_FRIENDLY_NEON := [Color(0.25, 0.95, 1.0), Color(1.0, 0.3, 0.9), Color(0.45, 1.0, 0.4), Color(0.55, 0.6, 1.0)]
 const FX_HOSTILE_NEON := [Color(1.0, 0.45, 0.15), Color(1.0, 0.25, 0.55), Color(1.0, 0.9, 0.25), Color(1.0, 0.6, 0.85)]
@@ -13853,9 +13997,12 @@ func _fx_pick_angle(dir: Vector2, spread: float) -> float:
 
 
 func _fx_spark(ship: Dictionary, anchor: Vector2, off: Vector2, vel: Vector2, col: Color, life: float, width: float, delay: float = 0.0) -> void:
+	var entry := {"ship": ship, "anchor": anchor, "off": off, "vel": vel, "col": col, "life": life, "width": width, "age": -delay}
 	if fx_sparks.size() >= FX_SPARK_MAX:
-		fx_sparks.pop_front()
-	fx_sparks.append({"ship": ship, "anchor": anchor, "off": off, "vel": vel, "col": col, "life": life, "width": width, "age": -delay})
+		fx_sparks[fx_spark_cursor % FX_SPARK_MAX] = entry
+		fx_spark_cursor = (fx_spark_cursor + 1) % FX_SPARK_MAX
+	else:
+		fx_sparks.append(entry)
 
 
 func _fx_burst(ship: Dictionary, anchor: Vector2, off: Vector2, count: int, speed_lo: float, speed_hi: float, cols: Array, life: float, width: float, dir: Vector2 = Vector2.ZERO, spread: float = PI, delay: float = 0.0) -> void:
@@ -13866,8 +14013,13 @@ func _fx_burst(ship: Dictionary, anchor: Vector2, off: Vector2, count: int, spee
 
 
 func _fx_ring(ship: Dictionary, anchor: Vector2, off: Vector2, col: Color, sides: int, r0: float, r1: float, life: float, spin: float, delay: float, width: float) -> void:
-	fx_rings.append({"ship": ship, "anchor": anchor, "off": off, "col": col, "sides": sides, "r0": r0, "r1": r1,
-		"life": life, "spin": spin, "rot0": randf() * TAU, "width": width, "age": -delay})
+	var entry := {"ship": ship, "anchor": anchor, "off": off, "col": col, "sides": sides, "r0": r0, "r1": r1,
+		"life": life, "spin": spin, "rot0": randf() * TAU, "width": width, "age": -delay}
+	if fx_rings.size() >= FX_RING_MAX:
+		fx_rings[fx_ring_cursor % FX_RING_MAX] = entry
+		fx_ring_cursor = (fx_ring_cursor + 1) % FX_RING_MAX
+	else:
+		fx_rings.append(entry)
 
 
 # ECM: three neon polygons spin out from the hull, sparks spray all round, and each missile the
@@ -13966,45 +14118,64 @@ func _fx_centre(item: Dictionary, mid_world: Vector2, mid_screen: Vector2, px: f
 	return mid_screen + (world - mid_world) * px
 
 
+# Build 103: batch ALL light-show rings and sparks into just 4 draw_multiline_colors() calls
+# (replaces up to 1,500+ individual draw_line/draw_arc/draw_polyline calls per frame during close-in brawls).
 func _draw_light_show(mid_world: Vector2, mid_screen: Vector2, px: float) -> void:
 	if fx_sparks.is_empty() and fx_rings.is_empty():
 		return
-	var grow := clampf(px / 25.0, 1.0, 3.0)
+	var grow := clampf(px / 28.0, 1.0, 2.2)
+	var max_ring_r := minf(size.x, size.y) * 0.35
 	var view := Rect2(Vector2.ZERO, size).grow(120.0)
-	for r in fx_rings:
-		var age := float(r["age"])
-		if age < 0.0:
-			continue
-		var t := clampf(age / float(r["life"]), 0.0, 1.0)
-		var c: Vector2 = _fx_centre(r, mid_world, mid_screen, px) + Vector2(r["off"]) * grow
-		if not view.has_point(c):
-			continue
-		var radius := lerpf(float(r["r0"]), float(r["r1"]), 1.0 - pow(1.0 - t, 2.0)) * grow
-		var col: Color = r["col"]
-		var alpha := 1.0 - t
-		var sides := int(r["sides"])
-		var width := float(r["width"])
-		if sides >= 10:
-			draw_arc(c, radius, 0.0, TAU, 32, Color(col, 0.2 * alpha), width * 4.0)
-			draw_arc(c, radius, 0.0, TAU, 32, Color(col.lightened(0.3), 0.9 * alpha), width, true)
-			continue
-		var rot := float(r["rot0"]) + float(r["spin"]) * age
-		var pts := PackedVector2Array()
-		for i in range(sides + 1):
-			pts.append(c + Vector2.from_angle(rot + TAU * float(i) / float(sides)) * radius)
-		draw_polyline(pts, Color(col, 0.2 * alpha), width * 4.0)
-		draw_polyline(pts, Color(col.lightened(0.3), 0.9 * alpha), width, true)
-	for p in fx_sparks:
-		var age := float(p["age"])
-		if age < 0.0:
-			continue
-		var c: Vector2 = _fx_centre(p, mid_world, mid_screen, px) + Vector2(p["off"]) * grow
-		if not view.has_point(c):
-			continue
-		var alpha := 1.0 - clampf(age / float(p["life"]), 0.0, 1.0)
-		var vel: Vector2 = Vector2(p["vel"]) * grow
-		var tail: Vector2 = c - (vel * 0.035 if vel.length() > 45.0 else vel.normalized() * 1.5)
-		var col: Color = p["col"]
-		var width := float(p["width"])
-		draw_line(c, tail, Color(col, 0.22 * alpha), width * 3.5)
-		draw_line(c, tail, Color(col.lightened(0.35), alpha), width, true)
+	if not fx_rings.is_empty():
+		var ring_pts := PackedVector2Array()
+		var ring_glow_cols := PackedColorArray()
+		var ring_core_cols := PackedColorArray()
+		for r in fx_rings:
+			var age := float(r["age"])
+			if age < 0.0:
+				continue
+			var t := clampf(age / float(r["life"]), 0.0, 1.0)
+			var c: Vector2 = _fx_centre(r, mid_world, mid_screen, px) + Vector2(r["off"]) * grow
+			if not view.has_point(c):
+				continue
+			var radius := minf(max_ring_r, lerpf(float(r["r0"]), float(r["r1"]), 1.0 - pow(1.0 - t, 2.0)) * grow)
+			var col: Color = r["col"]
+			var alpha := 1.0 - t
+			var segs := 20 if int(r["sides"]) >= 10 else int(r["sides"])
+			var rot := 0.0 if int(r["sides"]) >= 10 else float(r["rot0"]) + float(r["spin"]) * age
+			var glow_c := Color(col, 0.22 * alpha)
+			var core_c := Color(col.lightened(0.32), 0.92 * alpha)
+			var prev := c + Vector2.from_angle(rot) * radius
+			for i in range(1, segs + 1):
+				var nxt := c + Vector2.from_angle(rot + TAU * float(i) / float(segs)) * radius
+				ring_pts.append(prev)
+				ring_pts.append(nxt)
+				ring_glow_cols.append(glow_c)
+				ring_core_cols.append(core_c)
+				prev = nxt
+		if not ring_pts.is_empty():
+			draw_multiline_colors(ring_pts, ring_glow_cols, 5.5)
+			draw_multiline_colors(ring_pts, ring_core_cols, 1.5)
+	if not fx_sparks.is_empty():
+		var spark_pts := PackedVector2Array()
+		var spark_glow_cols := PackedColorArray()
+		var spark_core_cols := PackedColorArray()
+		for p in fx_sparks:
+			var age := float(p["age"])
+			if age < 0.0:
+				continue
+			var c: Vector2 = _fx_centre(p, mid_world, mid_screen, px) + Vector2(p["off"]) * grow
+			if not view.has_point(c):
+				continue
+			var alpha := 1.0 - clampf(age / float(p["life"]), 0.0, 1.0)
+			var vel: Vector2 = Vector2(p["vel"]) * grow
+			var vlen_sq := vel.length_squared()
+			var tail: Vector2 = c - (vel * 0.035 if vlen_sq > 2025.0 else (vel.normalized() * 1.5 if vlen_sq > 0.001 else Vector2(1.5, 0.0)))
+			var col: Color = p["col"]
+			spark_pts.append(c)
+			spark_pts.append(tail)
+			spark_glow_cols.append(Color(col, 0.24 * alpha))
+			spark_core_cols.append(Color(col.lightened(0.35), alpha))
+		if not spark_pts.is_empty():
+			draw_multiline_colors(spark_pts, spark_glow_cols, 4.5)
+			draw_multiline_colors(spark_pts, spark_core_cols, 1.4)

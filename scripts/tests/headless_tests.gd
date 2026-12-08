@@ -28,6 +28,7 @@ const MissileTypesType = preload("res://scripts/combat/missile_types.gd")
 const EscapePodsType = preload("res://scripts/combat/escape_pods.gd")
 const EngineeringOpsType = preload("res://scripts/combat/engineering_ops.gd")
 const ScenarioDataType = preload("res://scripts/scenarios/scenario_data.gd")
+const VectorVfxType = preload("res://scripts/ui/vector_vfx.gd")
 
 # ContactManager.Quality values, copied so the test does not depend on enum access through preload.
 const Q_UNDETECTED := 0
@@ -86,6 +87,7 @@ func _initialize() -> void:
 	_test_build_100_scenarios()
 	_test_build_101_editor_and_scenarios()
 	_test_build_102_scenario_fleets_and_zones()
+	_test_build_104_vector_vfx()
 	print("Headless tests: %d passed, %d failed." % [passes, failures])
 	quit(1 if failures > 0 else 0)
 
@@ -944,4 +946,22 @@ func _test_build_102_scenario_fleets_and_zones() -> void:
 	_check(f_centers.size() >= 8, "Build 102: built-in scenarios use distinct deployment zone positions across the map (%d unique)" % f_centers.size())
 	var bas: Dictionary = builtins[0]
 	_check(str(bas["id"]) == "basilisk_station_sweep" and (bas["friendly_fleet"] as Array).size() == 3 and str((bas["friendly_fleet"] as Array)[0]) == "courageous", "Build 102: Basilisk Station Sweep starts with small light-cruiser picket force")
+
+func _test_build_104_vector_vfx() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 104
+	var crater := VectorVfxType.make_jagged_crater(0.15, rng)
+	_check(crater.size() == 9, "Build 104: hull breach crater builds 9-vertex jagged cutout")
+	var port_pt := VectorVfxType.breach_local_anchor("port", 0.5, rng)
+	var stbd_pt := VectorVfxType.breach_local_anchor("starboard", 0.5, rng)
+	_check(port_pt.y < 0.0 and stbd_pt.y > 0.0, "Build 104: port/starboard breaches anchor to the struck broadside")
+	var norm_pieces := VectorVfxType.make_wreck_polygons(305250, false, rng)
+	var boom_pieces := VectorVfxType.make_wreck_polygons(7579500, true, rng)
+	_check(norm_pieces.size() == 3, "Build 104: destroyed ship breaks into 3 vector hull sections")
+	_check(boom_pieces.size() == 4, "Build 104: exploding ship breaks into 4 vector hull sections")
+	var vfx := VectorVfxType.new(null)
+	vfx.record_hull_breach({"id": "test_ship", "pos": Vector2.ZERO, "vel": Vector2(1, 0), "facing": 0.0}, "port", 24, 3)
+	_check((vfx.breaches_by_ship.get("test_ship", []) as Array).size() >= 2, "Build 104: penetrating damage records persistent hull breaches")
+	vfx.spawn_ship_breakup({"id": "test_ship", "name": "Test", "pos": Vector2.ZERO, "vel": Vector2.RIGHT, "facing": 0.0}, Color.CYAN, true)
+	_check(vfx.has_wreck("test_ship") and vfx.wreck_chunks.size() == 4, "Build 104: ship destruction spawns multi-piece drifting wreck chunks")
 
