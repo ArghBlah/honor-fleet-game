@@ -89,10 +89,10 @@ Working with the owner
 
 ## 1. Status
 
-- Latest build: 92 (continuous ECM with soft saturation, plain SI boxes + natural-0 bow guard, -1 missile penetration depth, enemy counter-fire, and randomized enemy starting formations; not yet run in Godot). `BUILD_LABEL` in playtest.gd reads 92. Build 91 right-click menu and Turn 1 bottom HUD confirmed by owner (2026-12-07).
+- Latest build: 94 (one-click fleet firing fix + clickable struck/captured hulks with full boarding status on the ship card; not yet run in Godot). `BUILD_LABEL` in playtest.gd reads 94. Build 93 playtested and confirmed working by owner on 2026-12-07 (linked salvos and combat intensity praised; double-click Fire bug and hulk inspection requested).
 - Next on the owner's 2026-12-06 list: item 6, Engage orders (right-click an enemy, the captain chooses how to attack), then linked salvos and the surrender rework.
 - Scenario: chosen on the deployment screen, 1-12 ships per side (default Falcon + Apollo vs Chanson, 200 hexes).
-- playtest.gd is ~11,983 lines (11,983 at Build 92; 11,946 at Build 91; 11,862 at Build 90; 11,768 at Build 89; 11,404 at Build 88; 11,155 at Build 82; 10,935 at Build 81; 10,639 at Build 80; 11,661 at Build 79; 11,474 at Build 78; 11,375 at Build 77; 11,137 at Build 76; 10,545 at Build 75; 10,317 at Build 74; 9,167 at Build 64). Owner (2026-12-07): consolidate playtest.gd at a later date; features first for now. Extracted so far:
+- playtest.gd is ~12,477 lines (12,477 at Build 94; 12,320 at Build 93; 11,983 at Build 92; 11,946 at Build 91; 11,862 at Build 90; 11,768 at Build 89; 11,404 at Build 88; 11,155 at Build 82; 10,935 at Build 81; 10,639 at Build 80; 11,661 at Build 79; 11,474 at Build 78; 11,375 at Build 77; 11,137 at Build 76; 10,545 at Build 75; 10,317 at Build 74; 9,167 at Build 64). Owner (2026-12-07): consolidate playtest.gd at a later date; features first for now. Extracted so far:
   Build 89: combat/stealth (rules only);
   Build 80 (host-reference modules, see "Build 80" below): combat/boarding_ops, strike_ops, ship_menu_ops, enemy_fire_ops, engineering_ops;
   combat/boarding (Build 76, rules only), combat/cm_planner and combat/ship_explosion (Build 70), ui/ship_silhouette (Build 69), combat/fire_distribution (Build 68), ui/command_icons (Build 67), combat/silent_running (Build 65),
@@ -117,6 +117,62 @@ Working with the owner
   on the battle log to pin it down.
 
 ### Build history since the notes were consolidated
+
+- Build 94 (one-click fleet firing fix + clickable struck/captured hulks with boarding readout;
+  2026-12-07; not yet run in Godot):
+  One-click fleet firing (playtest.gd): fixed the bug from Build 93 replay where queuing a fleet
+  salvo (both Sync launch and Linked salvo) required clicking Fire twice. Added `launch_spin.apply()`
+  (and `activation_spin`/`impact_delay_spin`) at the start of `_on_launch()` so typed counts commit
+  immediately on click; replaced destructive clamping in `_update_status()`, `_try_select_ship()`,
+  and `_on_roster_picked()` with `_sync_launch_spin()` (`launch_spin_auto_full` / `launch_spin_user_val`
+  with `set_value_no_signal()`). Selecting a formation, control group, or box selection now sets the
+  salvo spinner to the **group's** full ready capacity instead of clamping to a single ship's tubes,
+  never fights focus while typing, and stops snapping the spinner permanently to `1` after queuing a
+  full volley.
+  Clickable struck/captured hulks & boarding status card (playtest.gd, ui/ship_card.gd):
+  `_try_select_ship()` now picks struck and captured hulks on the map (with a 4 px tie-breaker
+  preferring living ships when overlapping), opening them on the Ship Card without changing your
+  missile targets or active launch group; `_active_friendly()` guards `alive` so inspecting a
+  friendly hulk never breaks helm/weapons controls; `_detected_ship()` keeps any ship with your
+  Marines aboard or captured by you visible on the plot. `_ship_chips()` now keeps status chips on
+  hulks (`STRUCK COLORS`, `PRIZE CREW`, `HOLDOUTS`, `BOARDERS %`, `BRIDGE TAKEN`, `INBOUND CRAFT`,
+  disabled reason, `SI`), and `ShipCard` adds a dedicated **BOARDING** section with a 0–100% control
+  bar (with 50% bridge tick), Marines vs. Defenders (or Prize Crew vs. Holdouts), inbound craft,
+  boarding bonus, and next-round timer.
+  Files: scripts/playtest.gd, scripts/ui/ship_card.gd, and these notes.
+
+- Build 93 (ballistic inertia for exhausted missiles, linked salvos with rendezvous, AI surrender
+  rework + Battle Stakes + flagship strike fix, and adjustable game speed; 2026-12-07; not yet run
+  in Godot):
+  Ballistic inertia for exhausted missiles (combat/missile_controller.gd, playtest.gd): when a
+  salvo runs out of powered endurance, it no longer snaps to the launcher's slow drift velocity; it
+  keeps its current flight velocity and heading (`powered = false`, `drive_exhausted = true`),
+  checks segment collision against any ship in its path (`_ballistic_hit_ship`), and continues
+  ballistically until it hits a ship or crosses the map edge (`withdraw_ops.edge_margin < 0`).
+  Linked salvos with rendezvous (C3.17, section 6d item 9; playtest.gd): added `Linked salvo` as a
+  3rd option on `sync_mode_option` (`Sync launch` / `Sync impact` / `Linked salvo`). Ships in the
+  selected group within light-speed coordination range (`LINK_MAX_COORD_S = 8 s` / 80 hexes of the
+  lead ship) launch on the same target toward a shared rendezvous point (`RV` ring on map). Closer
+  sub-salvos arrive and wait without burning drive endurance; once siblings arrive (or after
+  `LINK_RV_TIMEOUT = 14 s`), they merge into ONE combined salvo (`salvo_linked` event, `LINK`
+  marker) with summed missile count and weighted MQL/warhead size that meets ECM, CMs, and PD as a
+  single salvo.
+  AI surrender rework & flagship fleet-strike fix (section 6d item 10; combat/officer_personality.gd,
+  combat/strike_ops.gd, playtest.gd): fixed the Build 92 replay bug where crippled `Mars-B II`
+  automatically surrendered 9 undamaged cruisers when it struck. Individual crippled AI ships now
+  strike only themselves (`fleet_order = false`) and hand command to the next senior healthy ship;
+  a separate `_ai_consider_fleet_surrender()` check orders a fleet-wide strike only when the whole
+  fleet is beaten (`ratio < 0.35` with real fleet losses). Added a **Battle stakes** selector
+  (`Ordinary` vs `Must hold`) on the Deployment screen (saved with deployment): under `Ordinary`,
+  regular officers value their people's lives; under `Must hold`, striking is rare (`-4` on d10
+  individual strike, `-35%` on fleet surrender); Hard-liners and Glory-seekers rarely strike under
+  either setting.
+  Adjustable game speed (section 6d item 12; playtest.gd): added a `1x / 2x / 4x / 8x` dropdown and
+  `Auto 1x` checkbox next to `Commit 10 s` (plus `[` and `]` hotkeys), running the same `0.05 s`
+  physics step faster during quiet approaches and automatically dropping back to `1x` on new enemy
+  ship detections or incoming salvos within 40 hexes.
+  Files: scripts/combat/missile_controller.gd, scripts/combat/officer_personality.gd,
+  scripts/combat/strike_ops.gd, scripts/playtest.gd, and these notes.
 
 - Build 92 (combat durability & long-range balance tuning + randomized enemy starting formations;
   2026-12-07; not yet run in Godot):
@@ -1752,11 +1808,11 @@ Answered 2026-12-06: search time is 5 to 10 game minutes (30 to 60 ten-second tu
    red 90-hex ring, normal missiles in the pods, and an enemy commander may fire on a known field
    before passing through it. Still to do: enemy-laid fields, fields kept between battles, sweeping,
    and your ships firing on enemy fields.
-9. Linked salvos with rendezvous (owner, 2026-12-06; next feature once fixes settle). Synchronized launches
+9. Linked salvos with rendezvous (owner, 2026-12-06; BUILT in Build 93 — verify in Godot). Synchronized launches
    become one linked salvo (C3.17: one salvo for ECM and active defense). Missiles from ships closer
    to the enemy slow down or wait for those from ships further back; they meet, combine into one
    salvo and go on together. Only ships that can coordinate in time (light-speed comms) take part.
-10. AI surrender rework (owner, 2026-12-06; after linked salvos). Officers value their people's lives
+10. AI surrender rework (owner, 2026-12-06; BUILT in Build 93 with Battle Stakes — verify in Godot). Officers value their people's lives
    more than winning, unless victory must be had at all costs (defence of a homeworld, innocent lives
    at stake). Exceptions: Hard-liners ("die-hards") and Glory-seekers ("glory hounds"). Plan: a
    battle stakes setting (Ordinary / Must hold) on the deployment screen; Must hold makes striking
@@ -1764,7 +1820,7 @@ Answered 2026-12-06: search time is 5 to 10 game minutes (30 to 60 ten-second tu
 11. Fleet logistics (owner, 2026-12-06: Daedalus "doubles as a fleet logistics and supply vessel").
    Daedalus has cargo_tons in its data but nothing uses it yet. Ideas: resupply missiles and
    countermissiles to ships alongside, spares for damage control, carried between battles.
-12. Adjustable game speed (owner, 2026-12-07). Speed multiplier (e.g. 1x / 2x / 4x / 8x) during
+12. Adjustable game speed (owner, 2026-12-07; BUILT in Build 93 — verify in Godot). Speed multiplier (e.g. 1x / 2x / 4x / 8x) during
    cycle execution so quiet stretches like scouting and long approaches pass quickly without
    changing the underlying 0.05 s physics step; optional auto-drop to 1x on new contact or incoming
    salvos.
@@ -1929,6 +1985,42 @@ Headless tests (owner has stopped running these, Build 69; kept for reference)
 
 - `godot --headless --path . -s res://scripts/tests/headless_tests.gd` → "N passed, 0 failed".
   If it fails to compile, the bug may be in the test file.
+
+One-click fleet firing & clickable struck/captured hulks with boarding card (Build 94)
+
+- Files: delivered in `honor_fleet_build_94.zip` (`PROJECT_NOTES.md`, `scripts/playtest.gd`,
+  `scripts/ui/ship_card.gd`). Copy the 3 individual files into their matching folders (on macOS,
+  avoid replacing the whole `scripts/` folder—drag each file into its folder, or use `ditto`).
+- Readout says Build 94.
+- One-click fleet Fire: select a formation or control group, verify the salvo count box automatically
+  fills to the group's full ready tube count, and click **Fire** once (test both `Sync launch` and
+  `Linked salvo`, plus typing a custom count and clicking **Fire** directly without pressing Enter).
+  Confirm every ship queues on the first click and the next turn starts ready at full fleet capacity.
+- Clickable struck/captured hulks: click a struck enemy ship (like *Astra*) on the map or in the
+  Fleet Roster while boarding is underway. Confirm the Ship Card opens without reassigning your
+  fleet's missile target, displays status chips (`STRUCK COLORS`, `BOARDERS XX%`, `SI`), and shows
+  the new **BOARDING** section (control bar with 50% bridge tick, Marines vs. Defenders, bonus,
+  next-round timer, and Prize Crew / Holdouts once captured).
+
+Ballistic inertia, linked salvos, AI surrender rework + Battle Stakes, adjustable speed (Build 93)
+
+- Files: delivered in `honor_fleet_build_93.zip` (`PROJECT_NOTES.md`,
+  `scripts/combat/missile_controller.gd`, `scripts/combat/officer_personality.gd`,
+  `scripts/combat/strike_ops.gd`, `scripts/playtest.gd`). Drag and drop into the project folder and
+  replace those 5 files (keep everything else from Build 92).
+- Readout says Build 93. On the Deployment screen, verify the new **Battle stakes** dropdown
+  (`Ordinary` / `Must hold`).
+- Adjustable game speed: next to `Commit 10 s`, switch speed to `4x` or `8x` (or press `]` / `[`)
+  with `Auto 1x` ticked. Quiet approach cycles run fast; confirm it drops back to `1x` when a new
+  enemy ship is spotted or an enemy salvo appears within 40 hexes.
+- Linked salvos: select 2+ friendly ships, switch `Sync launch` to **`Linked salvo`**, and queue
+  **Fire**. Watch the cyan `RV #1` marker appear ahead of your ships: sub-salvos fly to the
+  rendezvous, wait for slower siblings, and merge into ONE `LINK` salvo (check the log for
+  `Linked salvo #... formed at rendezvous`).
+- Exhausted missiles: fire a long powered shot that runs out of drive endurance. Confirm the salvo
+  keeps flying straight along its heading at speed until it hits a ship or leaves the map.
+- AI surrender fix: damage the enemy flagship while other enemy ships are healthy—when the flagship
+  strikes on its own, its undamaged consorts now keep fighting instead of surrendering the fleet.
 
 ECM soft saturation, SI durability, -1 missile depth, enemy counter-fire & random formations (Build 92)
 

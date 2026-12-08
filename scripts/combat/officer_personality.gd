@@ -42,6 +42,10 @@ const RATIO_SLOPE := 125.0       # % chance per unit of strength ratio below NO_
 const DISABLED_WEIGHT := 25.0    # % added when every ship in its fleet is crippled
 const REFUSAL_STIFFEN := 5       # % lost per earlier refusal this battle (pride), except Compassionate
 const MAX_CHANCE := 95
+# Build 93 (section 6d item 10): battle stakes ("ordinary" vs "must_hold").
+const MUST_HOLD_DEMAND_PENALTY := 35
+const MUST_HOLD_STRIKE_PENALTY := 4
+const ORDINARY_CREW_LIFE_BONUS := 10   # ordinary officers value their people's lives once the fight is lost
 
 
 # Picks a personality from a roll of 1..total weight (pass randi_range(1, total_weight())).
@@ -69,12 +73,34 @@ static func field(id: String, key: String):
 	return PERSONALITIES.get(id, PERSONALITIES["steady"])[key]
 
 
-# % chance (0..MAX_CHANCE) that a commander accepts a demand to surrender for their whole fleet.
+# Build 93: true for die-hards and glory hounds, who rarely strike whatever the stakes.
+static func is_diehard(personality: String) -> bool:
+	return personality == "hardline" or personality == "glory"
+
+
+# Build 93: d10 target (0..10) for an individual crippled/hopeless ship striking on its own.
+# Under Ordinary stakes, regular officers value crew lives (+1); under Must hold, striking is rare (-4).
+# Hard-liners and Glory-seekers rarely strike regardless of stakes.
+static func individual_strike_chance(base_chance: int, personality: String, stakes: String = "ordinary") -> int:
+	if base_chance <= 0:
+		return 0
+	var chance := base_chance + int(field(personality, "strike"))
+	if stakes == "must_hold":
+		chance -= MUST_HOLD_STRIKE_PENALTY
+	elif not is_diehard(personality):
+		chance += 1
+	if is_diehard(personality):
+		return clampi(chance, 0, 0 if stakes == "must_hold" else 1)
+	return clampi(chance, 0, 10)
+
+
+# % chance (0..MAX_CHANCE) that a commander accepts a demand to surrender (or orders a fleet strike).
 # their_strength / our_strength: fighting strength of the defender's and the demander's fleets.
 # able / total: the defender's ships still able to fight, and all its ships still in the battle.
 # refusals: how many demands this commander has already refused this battle.
 # demander: the personality of the officer making the demand ("" if none).
-static func surrender_chance(their_strength: float, our_strength: float, able: int, total: int, personality: String, refusals: int, demander: String = "") -> int:
+# stakes: "ordinary" (officers value crew lives) or "must_hold" (victory at all costs; striking is rare).
+static func surrender_chance(their_strength: float, our_strength: float, able: int, total: int, personality: String, refusals: int, demander: String = "", stakes: String = "ordinary") -> int:
 	if our_strength <= 0.0 or total <= 0:
 		return 0
 	var ratio := their_strength / our_strength
@@ -85,8 +111,15 @@ static func surrender_chance(their_strength: float, our_strength: float, able: i
 	if chance <= 0.0:
 		return 0
 	chance += float(field(personality, "surrender"))
+	if stakes == "must_hold":
+		chance -= float(MUST_HOLD_DEMAND_PENALTY)
+	elif not is_diehard(personality):
+		chance += float(ORDINARY_CREW_LIFE_BONUS)
+	if is_diehard(personality):
+		chance -= 10.0
 	if demander != "":
 		chance += float(field(demander, "demand"))
 	if personality != "compassionate":
 		chance -= float(REFUSAL_STIFFEN * refusals)
-	return clampi(roundi(chance), 0, MAX_CHANCE)
+	var cap := 25 if (stakes == "must_hold" and is_diehard(personality)) else MAX_CHANCE
+	return clampi(roundi(chance), 0, cap)

@@ -67,8 +67,10 @@ static func launch_delay_for_impact(shooter_pos: Vector2, shooter_vel: Vector2, 
 
 
 # Advances one salvo by dt seconds toward target_pos / target_vel.
+# Build 93: when powered endurance runs out, the salvo keeps its current flight velocity and heading
+# (turning ballistic under inertia) until it hits a ship or leaves the battle map (checked in playtest.gd).
 # Returns {"outcome": "keep" | "impact" | "drop", "activated": bool, "exhausted": bool, "dist": float}.
-static func step_salvo(m: Dictionary, target_pos: Vector2, target_vel: Vector2, game_time: float, dt: float, drive_speed: float, start_range: float, impact_dist: float = IMPACT_DISTANCE) -> Dictionary:
+static func step_salvo(m: Dictionary, target_pos: Vector2, target_vel: Vector2, game_time: float, dt: float, drive_speed: float, _start_range: float, impact_dist: float = IMPACT_DISTANCE) -> Dictionary:
 	var activated := false
 	if not bool(m.get("powered", true)):
 		m["pos"] = Vector2(m["pos"]) + Vector2(m["vel"]) * dt
@@ -81,15 +83,14 @@ static func step_salvo(m: Dictionary, target_pos: Vector2, target_vel: Vector2, 
 			var drift_dist: float = Vector2(m["pos"]).distance_to(target_pos)
 			if drift_dist < impact_dist:
 				return {"outcome": "impact", "activated": activated, "exhausted": false, "dist": drift_dist}
-			if drift_dist > 2.0 * start_range:
-				return {"outcome": "drop", "activated": activated, "exhausted": false, "dist": drift_dist}
 		return {"outcome": "keep", "activated": activated, "exhausted": false, "dist": Vector2(m["pos"]).distance_to(target_pos)}
 	var dist: float = Vector2(m["pos"]).distance_to(target_pos)
 	m["powered_seconds_remaining"] = maxf(0.0, float(m.get("powered_seconds_remaining", 0.0)) - dt)
 	if float(m["powered_seconds_remaining"]) <= 0.0 and dist >= impact_dist:
 		m["powered"] = false
 		m["drive_exhausted"] = true
-		m["vel"] = Vector2(m.get("drift_velocity", Vector2.ZERO))
+		# Build 93: keep current flight velocity (heading & speed) instead of snapping to launcher drift.
+		m["pos"] = Vector2(m["pos"]) + Vector2(m["vel"]) * dt
 		return {"outcome": "keep", "activated": false, "exhausted": true, "dist": dist}
 	if dist < impact_dist:
 		return {"outcome": "impact", "activated": false, "exhausted": false, "dist": dist}

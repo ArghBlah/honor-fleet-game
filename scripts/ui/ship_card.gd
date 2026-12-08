@@ -25,6 +25,7 @@ const SMALL_SIZE := 13
 const CHIP_SIZE := 11
 const CHIP_H := 18.0
 const CARD_H := 560.0
+const BOARDING_H := 92.0
 
 # Chip kinds -> colours. "info" for neutral state, "good", "warn" and "bad" for the obvious.
 const CHIP_COLORS := {"info": Color(0.35, 0.9, 1.0), "good": Color(0.5, 1.0, 0.6), "warn": Color(1.0, 0.72, 0.2), "bad": Color(1.0, 0.35, 0.3)}
@@ -98,6 +99,13 @@ func set_data(snapshot: Dictionary) -> void:
 		magazine_meter.value_text = "unknown"
 		cm_meter.value = 0.0
 		cm_meter.value_text = "unknown"
+	# Build 94: extend card height cleanly when active boarding, inbound craft, or prize crew info is shown.
+	var binfo: Dictionary = data.get("boarding", {})
+	var crew_known := bool((data.get("crew", {}) as Dictionary).get("known", true))
+	var want_h := CARD_H
+	if not binfo.is_empty():
+		want_h = (552.0 if crew_known else 492.0) + BOARDING_H
+	custom_minimum_size = Vector2(340.0, want_h)
 	# Children only redraw when asked. Without this, the meters keep showing whatever they last drew.
 	for child in get_children():
 		child.queue_redraw()
@@ -140,15 +148,23 @@ func _draw() -> void:
 		_section(font, 354.0, 362.0, "POINT DEFENSE", pd_text)
 		draw_line(Vector2(12.0, 420.0), Vector2(size.x - 12.0, 420.0), DIVIDER, 1.0)
 		draw_string(font, Vector2(16.0, 442.0), "ECM and CM launchers unknown", HORIZONTAL_ALIGNMENT_LEFT, -1.0, SMALL_SIZE, DIM_COLOR)
-	_crew(font, data.get("crew", {}), 458.0)
+	var crew_dict: Dictionary = data.get("crew", {})
+	_crew(font, crew_dict, 458.0)
+	var binfo: Dictionary = data.get("boarding", {})
+	if not binfo.is_empty():
+		var b_top := 552.0 if bool(crew_dict.get("known", true)) else 492.0
+		_boarding(font, binfo, b_top)
 
 
 # Top-right: a coloured dot and one word. Green-blue when fighting fit, amber when disabled, red when gone.
 func _condition(font: Font, condition: String, side_color: Color) -> void:
 	var color := side_color
-	if condition == "DISABLED":
+	if condition in ["DISABLED", "STRUCK COLORS"]:
 		color = WARN_COLOR
-	elif condition in ["DESTROYED", "EXPLODED", "STRUCK COLORS", "CAPTURED"]:
+	elif condition == "CAPTURED":
+		var cap_by := str((data.get("boarding", {}) as Dictionary).get("captured_by", ""))
+		color = GOOD_COLOR if cap_by == "friendly" else HOSTILE_COLOR
+	elif condition in ["DESTROYED", "EXPLODED"]:
 		color = HOSTILE_COLOR
 	var width := font.get_string_size(condition, HORIZONTAL_ALIGNMENT_LEFT, -1.0, SMALL_SIZE).x
 	var x := size.x - 12.0 - width
@@ -238,3 +254,58 @@ func _lamp(font: Font, pos: Vector2, label: String, is_ready: bool, remaining: f
 	draw_circle(pos + Vector2(4.0, -5.0), 4.5, color)
 	var text := "%s  ready" % label if is_ready else "%s  %.1f s" % [label, remaining]
 	draw_string(font, pos + Vector2(14.0, 0.0), text, HORIZONTAL_ALIGNMENT_LEFT, 150.0, SMALL_SIZE, TITLE_COLOR)
+
+# Build 94: BOARDING section — shows active boarding progress (control bar, Marines vs defenders,
+# bridge status, bonus, next round timer), inbound craft, or prize crew vs holdouts on captured ships.
+func _boarding(font: Font, binfo: Dictionary, top: float) -> void:
+	draw_line(Vector2(12.0, top), Vector2(size.x - 12.0, top), DIVIDER, 1.0)
+	draw_string(font, Vector2(12.0, top + 18.0), "BOARDING", HORIZONTAL_ALIGNMENT_LEFT, -1.0, SMALL_SIZE, LABEL_COLOR)
+	var mode := str(binfo.get("mode", ""))
+	var bside := str(binfo.get("side", "friendly"))
+	var bar_col := GOOD_COLOR if bside == "friendly" else HOSTILE_COLOR
+	if mode == "active":
+		var pct := clampf(float(binfo.get("control", 0.0)), 0.0, 100.0)
+		var who := "YOUR MARINES" if bside == "friendly" else "ENEMY BOARDERS"
+		var bridge_tag := "  BRIDGE" if pct >= 50.0 else ""
+		_right(font, size.x - 12.0, top + 18.0, "%s  %d%%%s" % [who, roundi(pct), bridge_tag], 220.0, SMALL_SIZE, bar_col)
+		var track := Rect2(14.0, top + 27.0, size.x - 28.0, 9.0)
+		draw_rect(track, BAR_TRACK)
+		draw_rect(Rect2(track.position, Vector2(track.size.x * pct / 100.0, track.size.y)), bar_col)
+		# 50% bridge-control tick
+		var mid_x := track.position.x + track.size.x * 0.5
+		draw_line(Vector2(mid_x, track.position.y - 2.0), Vector2(mid_x, track.position.y + track.size.y + 2.0), TITLE_COLOR, 1.0)
+		var inbound_n := int(binfo.get("inbound_craft", 0))
+		var inbound_txt := "   (+%d craft en route)" % inbound_n if inbound_n > 0 else ""
+		var counts_txt := "Marines: %d   Defenders: ~%d%s" % [int(binfo.get("marines", 0)), int(binfo.get("defenders", 0)), inbound_txt]
+		draw_string(font, Vector2(14.0, top + 52.0), counts_txt, HORIZONTAL_ALIGNMENT_LEFT, size.x - 28.0, SMALL_SIZE, TITLE_COLOR)
+		var bonus_txt := str(binfo.get("bonus", ""))
+		var next_s := int(ceil(maxf(0.0, float(binfo.get("next_s", 0.0)))))
+		var sub_parts := PackedStringArray()
+		if bonus_txt != "":
+			sub_parts.append("Bonus: %s" % bonus_txt)
+		sub_parts.append("Next round in %ds" % next_s)
+		if pct >= 50.0:
+			sub_parts.append("Bridge held")
+		draw_string(font, Vector2(14.0, top + 72.0), "   ·   ".join(sub_parts), HORIZONTAL_ALIGNMENT_LEFT, size.x - 28.0, CHIP_SIZE, LABEL_COLOR)
+	elif mode == "captured":
+		var cap_by := str(binfo.get("captured_by", "friendly"))
+		var cap_col := GOOD_COLOR if cap_by == "friendly" else HOSTILE_COLOR
+		_right(font, size.x - 12.0, top + 18.0, "YOUR PRIZE" if cap_by == "friendly" else "ENEMY PRIZE", 200.0, SMALL_SIZE, cap_col)
+		var track := Rect2(14.0, top + 27.0, size.x - 28.0, 9.0)
+		draw_rect(track, cap_col)
+		var holdouts := int(binfo.get("holdouts", 0))
+		var hold_txt := "Holdouts: ~%d" % holdouts if holdouts > 0 else "No holdouts"
+		var counts_txt := "Prize crew: %d Marines   %s" % [int(binfo.get("prize_crew", 0)), hold_txt]
+		draw_string(font, Vector2(14.0, top + 52.0), counts_txt, HORIZONTAL_ALIGNMENT_LEFT, size.x - 28.0, SMALL_SIZE, TITLE_COLOR)
+		var watch_s := int(ceil(maxf(0.0, float(binfo.get("holdout_left", 0.0)))))
+		var sub_txt := "Holdout watch: %ds remaining" % watch_s if (watch_s > 0 and holdouts > 0) else "Ship secured"
+		draw_string(font, Vector2(14.0, top + 72.0), sub_txt, HORIZONTAL_ALIGNMENT_LEFT, size.x - 28.0, CHIP_SIZE, LABEL_COLOR)
+	elif mode == "inbound":
+		var inbound_n := int(binfo.get("inbound_craft", 0))
+		var inbound_m := int(binfo.get("inbound_marines", 0))
+		var eta_s := int(ceil(maxf(0.0, float(binfo.get("inbound_eta", 0.0)))))
+		var who_in := "FRIENDLY CRAFT" if bside == "friendly" else "ENEMY CRAFT"
+		_right(font, size.x - 12.0, top + 18.0, "%s  %d EN ROUTE" % [who_in, inbound_n], 220.0, SMALL_SIZE, bar_col)
+		draw_string(font, Vector2(14.0, top + 46.0), "%d boarding craft (%d Marines) approaching" % [inbound_n, inbound_m], HORIZONTAL_ALIGNMENT_LEFT, size.x - 28.0, SMALL_SIZE, TITLE_COLOR)
+		draw_string(font, Vector2(14.0, top + 66.0), "Closest craft arrives in ~%ds" % eta_s, HORIZONTAL_ALIGNMENT_LEFT, size.x - 28.0, CHIP_SIZE, LABEL_COLOR)
+
