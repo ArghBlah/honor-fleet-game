@@ -116,7 +116,9 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "90"
+const BUILD_LABEL := "91"
+const SCREEN_PD_RANGE := 5.0          # Build 91: unthreatened allies fire PD at passing salvos within this range
+const SCREEN_SELF_THREAT_RANGE := 25.0 # Build 91: an enemy salvo aimed at this ship inside this range reserves its PD for self-defense
 # Build 81: each ship's own sensor picture, and blind fire (HOUSE; owner 2026-12-06).
 const SIGHT_KEEP_S := 60.0        # seconds of sighting history kept (light crosses 600 hexes in that time)
 const SIGHT_JOIN_S := 0.5         # gaps shorter than this between sightings count as one unbroken track
@@ -549,14 +551,15 @@ func _ready() -> void:
 	campaign.load_from_disk()
 	_restore_deploy()
 	_new_game()
-	# Build 90: keep the OS window inside the usable desktop area so the bottom rows and Messages never clip off-screen.
+	# Build 91: fit/maximize inside the usable desktop rect (checked immediately and after OS decorations settle).
 	call_deferred("_fit_window_to_screen")
+	get_tree().create_timer(0.2).timeout.connect(_fit_window_to_screen)
 	# The deployment screen opens over the map at start; "Keep current battle" plays the last setup.
 	call_deferred("_on_deploy_pressed")
 
 
-# Build 90: when the 1920x1080 window opens on a screen with a menu bar, dock or taskbar, fit it inside
-# the usable desktop rect so the bottom command rows (Thrust, Maneuvers, Replay) and Messages stay visible.
+# Build 91: ensure the entire 1080p viewport sits inside the OS usable desktop rect so Turn 1 movement
+# controls (Thrust, Maneuvers, Remove), Replay, and Messages are never clipped off the bottom edge.
 func _fit_window_to_screen() -> void:
 	var win := get_window()
 	if win == null or win.mode != Window.MODE_WINDOWED:
@@ -566,16 +569,15 @@ func _fit_window_to_screen() -> void:
 		return
 	var deco := win.get_size_with_decorations() - win.size
 	var pad_x := maxi(0, deco.x)
-	var pad_y := maxi(0, deco.y)
-	var max_w := maxi(800, usable.size.x - pad_x)
-	var max_h := maxi(540, usable.size.y - pad_y)
+	var pad_y := maxi(64, deco.y)
 	var cur_sz := win.size
-	if cur_sz.x > max_w or cur_sz.y > max_h:
-		win.size = Vector2i(mini(cur_sz.x, max_w), mini(cur_sz.y, max_h))
+	if cur_sz.y + pad_y > usable.size.y or cur_sz.x + pad_x > usable.size.x:
+		win.mode = Window.MODE_MAXIMIZED
+		return
 	var fit_sz := win.size
 	var cur_pos := win.position
 	var min_x := usable.position.x
-	var min_y := usable.position.y + pad_y
+	var min_y := usable.position.y + maxi(0, deco.y)
 	var max_pos_x := maxi(min_x, usable.end.x - fit_sz.x)
 	var max_pos_y := maxi(min_y, usable.end.y - fit_sz.y)
 	var clamped := Vector2i(clampi(cur_pos.x, min_x, max_pos_x), clampi(cur_pos.y, min_y, max_pos_y))
@@ -1823,7 +1825,7 @@ func _make_ship(path: String, pos: Vector2, facing: float) -> Dictionary:
 	for mount_name in data.get("mounts", {}).keys():
 		var mount: Dictionary = data["mounts"][mount_name]
 		for pd_value in mount.get("pd_track", []):
-			pd_boxes.append({"id": "pd-%02d" % (pd_boxes.size() + 1), "power": DefenseResolverType.parse_fraction_any(pd_value), "ready_at": 0.0})
+			pd_boxes.append({"id": "pd-%02d" % (pd_boxes.size() + 1), "mount": str(mount_name), "power": DefenseResolverType.parse_fraction_any(pd_value), "ready_at": 0.0})
 	pd_boxes.sort_custom(func(a, b) -> bool: return float(a["power"]) > float(b["power"]))
 	var launcher_boxes: Array = []
 	for launcher_index in range(total_launchers):
@@ -1881,6 +1883,8 @@ func _make_ship(path: String, pos: Vector2, facing: float) -> Dictionary:
 		"damage_state": null,
 		"launchers_lost": 0,
 		"pd_boxes": pd_boxes,
+		"pd_lost": {},
+		"pd_mount_ready": {},
 		"ecm_ready_at": 0.0,
 		"cm_ready_at": 0.0,
 		"beam_ready_at": 0.0,
@@ -7047,6 +7051,12 @@ func _apply_repair(s: Dictionary, key: String) -> bool:
 				dstate.hits_by_code[code] = int(dstate.hit_count(code)) - 1
 				if int(dstate.hits_by_code[code]) <= 0:
 					dstate.hits_by_code.erase(code)
+				if code == "PD" and s.has("pd_lost"):
+					var pd_map: Dictionary = s["pd_lost"]
+					for pm in pd_map.keys():
+						if int(pd_map[pm]) > 0:
+							pd_map[pm] = int(pd_map[pm]) - 1
+							break
 				return true
 	return false
 
@@ -7069,6 +7079,8 @@ func _undo_repair(s: Dictionary, key: String) -> void:
 			s["sidewall_lost"][parts[1]] = int(s["sidewall_lost"].get(parts[1], 0)) + 1
 		"code":
 			dstate.hits_by_code[parts[1]] = int(dstate.hit_count(parts[1])) + 1
+			if parts[1] == "PD":
+				DamageResolverType._lose_pd(s, "")
 
 
 # End of each cycle (C7.12): each damage control party gets one box. Spare parties double up on the
@@ -8656,6 +8668,11 @@ func _step_missiles(dt: float) -> void:
 		if outcome == "drop":
 			# Drifted clear of the engagement: drop it so it is no longer simulated.
 			continue
+		# Build 91: unthreatened allied ships fire point defense at enemy salvos passing within reach.
+		if not bool(m.get("probe", false)) and not bool(m.get("lost", false)) and not _is_blind_point(target):
+			_screen_passing_salvo(m)
+			if bool(m["dead"]):
+				continue
 		keep.append(m)
 	missiles = keep
 
@@ -8899,19 +8916,41 @@ func _auto_cm_respond() -> void:
 				m["auto_cm_short_%s" % sid] = true
 				_log("%s holds its last %d countermissiles in reserve against salvo #%d." % [_shown_name(ship), int(ship["cm_magazine"]), int(m["id"])])
 			continue
-		_log("%s (auto CM, %s): engages salvo #%d at %s, about %.0f of %d missiles expected to leak past ECM and PD, %d hexes and %.0f s out." % [
-			ship["name"], posture, int(m["id"]), (m["target"] as Dictionary).get("name", "?"), float(o["leakers"]), int(m["n"]),
+		var cm_mode := "screen CM" if bool(o.get("screen", false)) else "auto CM"
+		_log("%s (%s, %s): engages salvo #%d at %s, about %.0f of %d missiles expected to leak past ECM and PD, %d hexes and %.0f s out." % [
+			ship["name"], cm_mode, posture, int(m["id"]), (m["target"] as Dictionary).get("name", "?"), float(o["leakers"]), int(m["n"]),
 			int(round(Vector2(m["pos"]).distance_to(Vector2(ship["pos"])))), float(o["eta"])])
 		_launch_cm(ship, m, share)
 
 
-# Incoming salvos a ship may engage now, with the numbers the planner needs. With cover (or for an
-# enemy escort, its ward_id) it also considers salvos aimed at the ships it protects.
+# Build 91: true when any tracked enemy salvo is aimed directly at `ship` within `max_range` hexes.
+func _ship_under_threat(ship: Dictionary, max_range: float) -> bool:
+	var sid := str(ship.get("id", ""))
+	var hostile_ship := _is_hostile(ship)
+	for m in missiles:
+		if m["dead"] or bool(m.get("lost", false)) or bool(m.get("probe", false)):
+			continue
+		if _is_hostile_salvo(m) == hostile_ship:
+			continue
+		var target: Dictionary = m["target"]
+		if _is_blind_point(target) or str(target.get("id", "")) != sid:
+			continue
+		if not hostile_ship and not m.has("detected_at"):
+			continue
+		if Vector2(m["pos"]).distance_to(Vector2(ship["pos"])) <= max_range:
+			return true
+	return false
+
+
+# Incoming salvos a ship may engage now, with the numbers the planner needs.
+# Build 91 (owner): a ship not under threat itself also screens nearby allies by engaging enemy
+# salvos aimed at allies that pass within AUTO_CM_RANGE, even without "Cover escorts" ticked.
 func _cm_options(ship: Dictionary, cover: bool, ward_id: String) -> Array:
 	var out: Array = []
 	var queue_leakers := {}
 	var sid := str(ship["id"])
 	var hostile_ship := _is_hostile(ship)
+	var self_threatened := _ship_under_threat(ship, AUTO_CM_RANGE)
 	for m in missiles:
 		if m["dead"] or bool(m.get("lost", false)) or bool(m.get("probe", false)):
 			continue
@@ -8924,7 +8963,8 @@ func _cm_options(ship: Dictionary, cover: bool, ward_id: String) -> Array:
 			continue   # Build 81: a blind salvo threatens no ship until its seekers find one
 		var tid := str(target.get("id", ""))
 		var aimed_self := tid == sid
-		if not aimed_self and not cover and tid != ward_id:
+		var screening := (not aimed_self) and (not cover) and (tid != ward_id) and (not self_threatened)
+		if not aimed_self and not cover and tid != ward_id and not screening:
 			continue
 		if not bool(target.get("alive", false)):
 			continue
@@ -8939,8 +8979,8 @@ func _cm_options(ship: Dictionary, cover: bool, ward_id: String) -> Array:
 				continue
 		if _caught_by_surprise(ship, m) or DamageResolverType.is_wedge_hit(ship, Vector2(m["pos"])):
 			continue
-		# Build 87: leakers are judged with every salvo aimed at the ship in arrival order, so the ECM
-		# window and the PD boxes used up by earlier arrivals are not counted twice.
+		# Build 87/91: leakers are judged with every salvo aimed at the ship in arrival order, using
+		# the facing mount's SITS pd_track value and per-mount PD cooldown.
 		if not queue_leakers.has(tid):
 			queue_leakers[tid] = _queued_leakers(target)
 		var leakers := float((queue_leakers[tid] as Dictionary).get(int(m["id"]), 0.0))
@@ -8948,12 +8988,12 @@ func _cm_options(ship: Dictionary, cover: bool, ward_id: String) -> Array:
 			continue
 		var speed := maxf(1.0, Vector2(m.get("vel", Vector2.ZERO)).length())
 		var eta := Vector2(m["pos"]).distance_to(Vector2(target["pos"])) / speed
-		out.append({"salvo": m, "leakers": leakers, "eta": eta, "self": aimed_self})
+		out.append({"salvo": m, "leakers": leakers, "eta": eta, "self": aimed_self, "screen": screening})
 	return out
 
 
-# Missiles of a salvo (with `left` still flying) expected to get past the target's ECM and point
-# defense at the typical 2d10- roll (3), as in the planning estimate.
+# Missiles of a salvo (with `left` still flying) expected to get past the target's ECM and facing
+# mount point defense at the typical 2d10- roll (3), as in the planning estimate.
 func _terminal_leakers(m: Dictionary, target: Dictionary, left: float) -> float:
 	var n := int(round(left))
 	if n <= 0:
@@ -8963,17 +9003,15 @@ func _terminal_leakers(m: Dictionary, target: Dictionary, left: float) -> float:
 	var on_wedge := DamageResolverType.is_wedge_hit(target, from_point)
 	var ecm_str := DefenseResolverType.ecm_strength(target, _grade(target, "EWO"), _alert_mod(target))
 	n -= DefenseResolverType.ecm_kills(ecm_rows, n, mql + 3 + (12 if on_wedge else ecm_str))
-	var pd_kills := DefenseResolverType.active_kills(active_rows, n, DefenseResolverType.sum_mount_track(target, "pd_track"), mql + 3)
+	var pd_mount := DefenseResolverType.pd_mount_for(target, from_point, on_wedge)
+	var pd_power := DefenseResolverType.mount_pd_power(target, pd_mount, _grade(target, "ATO"))
+	var pd_kills := DefenseResolverType.active_kills(active_rows, n, pd_power, mql + 3 + _alert_mod(target))
 	n -= floori(float(pd_kills) / 2.0) if on_wedge else pd_kills
 	return float(maxi(0, n))
 
 
-# Build 87 (owner playtest 2026-12-07: "hardly any countermissiles fired"). Each salvo used to be judged
-# alone against the ship's whole ECM and point defense, so a ship with 32 PD boxes saw every salvo as
-# harmless. But ECM handles one salvo per ECM_COOLDOWN and a PD box needs PD_COOLDOWN before it fires
-# again, so salvos that arrive together run the defenses dry (Reliant took 10 hits at ECM 0, PD 0).
-# This walks every salvo aimed at `target` in arrival order, spending the ECM window and the PD boxes
-# as the real resolution does, and returns {salvo id: expected leakers}.
+# Build 87/91: walks every salvo aimed at `target` in arrival order, spending the ship's ECM window
+# and each facing mount's SITS pd_track cooldown as the real resolution does, returning {salvo id: leakers}.
 func _queued_leakers(target: Dictionary) -> Dictionary:
 	var inbound: Array = []
 	for m in missiles:
@@ -8991,38 +9029,33 @@ func _queued_leakers(target: Dictionary) -> Dictionary:
 	inbound.sort_custom(func(a, b) -> bool: return float(a["eta"]) < float(b["eta"]))
 	var ecm_free := maxf(0.0, float(target.get("ecm_ready_at", 0.0)) - game_time)
 	var ecm_str := DefenseResolverType.ecm_strength(target, _grade(target, "EWO"), _alert_mod(target))
-	var boxes: Array = DefenseResolverType.effective_pd_boxes(target)
-	var pd_ready: Array = []
-	for b in boxes:
-		pd_ready.append(maxf(0.0, float(b["ready_at"]) - game_time))
+	var ato_grade := _grade(target, "ATO")
+	var alert_m := _alert_mod(target)
+	var mount_free := {}
+	for mname in target.get("data", {}).get("mounts", {}).keys():
+		mount_free[str(mname)] = maxf(0.0, DefenseResolverType.mount_pd_ready_at(target, str(mname)) - game_time)
 	# Build 89: a dark ship has no ECM or point defense of its own, so escorts should expect it all to leak.
-	if not StealthType.defenses_on(target, game_time):
+	var def_on := StealthType.defenses_on(target, game_time)
+	if not def_on:
 		ecm_free = INF
-		pd_ready.clear()
 	var out := {}
 	for item in inbound:
 		var m: Dictionary = item["m"]
 		var n := int(item["left"])
 		var eta := float(item["eta"])
 		var mql := int(m["mql"])
-		var on_wedge := DamageResolverType.is_wedge_hit(target, Vector2(m["pos"]))
+		var from_pt := Vector2(m["pos"])
+		var on_wedge := DamageResolverType.is_wedge_hit(target, from_pt)
 		if ecm_free <= eta:
 			n -= DefenseResolverType.ecm_kills(ecm_rows, n, mql + 3 + (12 if on_wedge else ecm_str))
 			ecm_free = eta + DefenseResolverType.ECM_COOLDOWN
-		if n > 0:
-			var power := 0.0
-			var used: Array = []
-			for i in range(pd_ready.size()):
-				if used.size() >= n:
-					break
-				if float(pd_ready[i]) <= eta:
-					power += float(boxes[i]["power"])
-					used.append(i)
-			if not used.is_empty():
-				var kills := DefenseResolverType.active_kills(active_rows, n, power, mql + 3)
+		if n > 0 and def_on:
+			var pd_mount := DefenseResolverType.pd_mount_for(target, from_pt, on_wedge)
+			var pd_power := DefenseResolverType.mount_pd_power(target, pd_mount, ato_grade)
+			if pd_mount != "" and pd_power > 0.0 and float(mount_free.get(pd_mount, 0.0)) <= eta:
+				var kills := DefenseResolverType.active_kills(active_rows, n, pd_power, mql + 3 + alert_m)
 				n -= floori(float(kills) / 2.0) if on_wedge else kills
-				for i in used:
-					pd_ready[i] = eta + DefenseResolverType.PD_COOLDOWN
+				mount_free[pd_mount] = eta + DefenseResolverType.PD_COOLDOWN
 		out[int(m["id"])] = float(maxi(0, n))
 	return out
 
@@ -9812,7 +9845,9 @@ func _estimate(shooter: Dictionary, target: Dictionary, n: int) -> Dictionary:
 	left -= DefenseResolverType.ecm_kills(ecm_rows, left, mql + 3 + (12 if on_wedge else ecm_str))
 	if not on_wedge:
 		left -= DefenseResolverType.active_kills(active_rows, left, _cm_probable(target, float(AI_CM_SHARE)), mql + 3)
-	var pd_kills := DefenseResolverType.active_kills(active_rows, left, DefenseResolverType.sum_mount_track(target, "pd_track"), mql + 3)
+	var est_pd_mount := DefenseResolverType.pd_mount_for(target, from_point, on_wedge)
+	var est_pd_power := DefenseResolverType.mount_pd_power(target, est_pd_mount, _grade(target, "ATO"))
+	var pd_kills := DefenseResolverType.active_kills(active_rows, left, est_pd_power, mql + 3 + _alert_mod(target))
 	left -= floori(float(pd_kills) / 2.0) if on_wedge else pd_kills
 	left = maxi(0, left)
 	# Of the missiles that hit, how many are likely to get through the sidewall or end armor.
@@ -10164,22 +10199,71 @@ func _fire_ecm(ship: Dictionary, missiles_n: int, mql: int, from_point = null) -
 	return {"kills": kills, "strength": strength, "fired": true}
 
 
-func _fire_point_defense(ship: Dictionary, missiles_n: int, mql: int, on_wedge: bool = false, from_point = null) -> Dictionary:
+func _fire_point_defense(ship: Dictionary, missiles_n: int, mql: int, on_wedge: bool = false, from_point = null, silent_if_busy: bool = false) -> Dictionary:
 	if missiles_n <= 0:
-		return {"kills": 0, "boxes": 0, "power": 0.0}
-	var result := DefenseResolverType.resolve_point_defense(ship, missiles_n, mql, game_time, active_rows, damage_rng, on_wedge, PD_COOLDOWN, _grade(ship, "ATO"), _alert_mod(ship))
+		return {"kills": 0, "boxes": 0, "power": 0.0, "mount": ""}
+	var result := DefenseResolverType.resolve_point_defense(ship, missiles_n, mql, game_time, active_rows, damage_rng, on_wedge, PD_COOLDOWN, _grade(ship, "ATO"), _alert_mod(ship), from_point)
 	var boxes := int(result["boxes"])
+	var mount := str(result.get("mount", ""))
 	if boxes <= 0:
-		_log("%s point defense is cooling down; no PD boxes can engage." % _shown_name(ship))
-		return {"kills": 0, "boxes": 0, "power": 0.0}
+		if not silent_if_busy:
+			var mlabel := mount.replace("_", " ") if mount != "" else "facing"
+			_log("%s %s point defense cannot engage (cooling down or destroyed)." % [_shown_name(ship), mlabel])
+		return {"kills": 0, "boxes": 0, "power": 0.0, "mount": mount}
 	var kills := int(result["kills"])
 	var power := float(result["power"])
 	pd_effects.append({"ship": ship, "age": 0.0, "duration": 0.55, "shots": boxes})
 	_fx_pd_show(ship, boxes, kills, from_point)
-	_record_event("point_defense_fire", {"ship_id": str(ship["id"]), "boxes": boxes, "power": power, "kills": kills})
-	_log("%s point defense fires %d/%d ready boxes (power %.2f); %d missiles destroyed. Cooldown %.1f s." % [
-		ship["name"], boxes, int(result["total_boxes"]), power, kills, PD_COOLDOWN])
-	return {"kills": kills, "boxes": boxes, "power": power}
+	_record_event("point_defense_fire", {"ship_id": str(ship["id"]), "boxes": boxes, "power": power, "kills": kills, "mount": mount})
+	if not silent_if_busy:
+		_log("%s %s point defense fires (power %.2f); %d missiles destroyed. Cooldown %.1f s." % [
+			_shown_name(ship), mount.replace("_", " "), power, kills, PD_COOLDOWN])
+	return {"kills": kills, "boxes": boxes, "power": power, "mount": mount}
+
+
+# Build 91 (owner): allied ships that are not the target of a salvo and not under immediate threat
+# themselves fire point defense at enemy salvos passing within SCREEN_PD_RANGE hexes.
+func _screen_passing_salvo(m: Dictionary) -> void:
+	if bool(m["dead"]) or int(m["n"]) <= 0:
+		return
+	var target: Dictionary = m["target"]
+	var tid := str(target.get("id", ""))
+	var target_hostile := _is_hostile(target)
+	if not target_hostile and not m.has("detected_at"):
+		return
+	var mpos := Vector2(m["pos"])
+	var screened_by: Dictionary = m.get("screen_pd_by", {})
+	for ally in _allies_of(target):
+		if bool(m["dead"]) or int(m["n"]) <= 0:
+			break
+		var aid := str(ally["id"])
+		if aid == tid or not bool(ally["alive"]) or screened_by.has(aid):
+			continue
+		if not StealthType.defenses_on(ally, game_time) or _alert(ally) == "ease":
+			continue
+		var dist := mpos.distance_to(Vector2(ally["pos"]))
+		if dist > SCREEN_PD_RANGE:
+			continue
+		if DamageResolverType.is_wedge_hit(ally, mpos):
+			continue
+		if _ship_under_threat(ally, SCREEN_SELF_THREAT_RANGE):
+			continue
+		var r := _fire_point_defense(ally, int(m["n"]), int(m["mql"]), false, mpos, true)
+		if int(r["boxes"]) <= 0:
+			continue
+		screened_by[aid] = true
+		m["screen_pd_by"] = screened_by
+		var kills := int(r["kills"])
+		m["n"] = maxi(0, int(m["n"]) - kills)
+		_xp(ally, "ATO", kills)
+		var mlabel := str(r.get("mount", "")).replace("_", " ")
+		_log("[color=#9fd8ff]%s screens %s: %s PD engages passing salvo #%d (%.1f hexes, power %.2f); %d destroyed (%d left).[/color]" % [
+			_shown_name(ally), _shown_name(target), mlabel, int(m["id"]), dist, float(r["power"]), kills, int(m["n"])])
+		if int(m["n"]) <= 0:
+			m["dead"] = true
+			_record_event("salvo_destroyed", {"salvo_id": int(m["id"]), "stage": "screen_pd"})
+			flash.append({"pos": mpos, "text": "screened!", "age": 0.0})
+			_log("[color=#80ff99]Salvo #%d destroyed by %s's screening point defense![/color]" % [int(m["id"]), _shown_name(ally)])
 
 
 # ---------- escorts (C5.143) ----------

@@ -157,25 +157,97 @@ static func allocate_pd_boxes(ship: Dictionary, missiles_n: int, game_time: floa
 	return ready_boxes.slice(0, mini(missiles_n, ready_boxes.size()))
 
 
-static func resolve_point_defense(ship: Dictionary, missiles_n: int, mql: int, game_time: float, active_rows: Array, rng: RandomNumberGenerator, on_wedge: bool = false, pd_cooldown: float = PD_COOLDOWN, ato_grade: String = "AVG", alert_mod: int = 0) -> Dictionary:
+# Build 91 (SITS C5.14): which mount's point defense faces an incoming salvo.
+# On a wedge hit the rolled broadside is blocked, so the nearer hammerhead defends (at half kills).
+static func pd_mount_for(ship: Dictionary, from_point = null, on_wedge: bool = false) -> String:
+	var mounts: Dictionary = ship.get("data", {}).get("mounts", {})
+	if mounts.is_empty():
+		return ""
+	var chosen := ""
+	if from_point != null:
+		if on_wedge:
+			var end_side := DamageResolverType.nearer_end(ship, from_point)
+			chosen = str(DamageResolverType.MOUNT_FOR_SIDE.get(end_side, ""))
+		else:
+			chosen = DamageResolverType.facing_mount(ship, from_point)
+	if chosen != "" and mounts.has(chosen) and not (mounts[chosen].get("pd_track", []) as Array).is_empty():
+		return chosen
+	for mname in mounts.keys():
+		if not (mounts[mname].get("pd_track", []) as Array).is_empty():
+			return str(mname)
+	return ""
+
+
+# Surviving PD box losses on one mount, reconciled with total ship PD losses (so repairs count).
+static func mount_pd_losses(ship: Dictionary, mount: String) -> int:
+	var mounts: Dictionary = ship.get("data", {}).get("mounts", {})
+	if not mounts.has(mount):
+		return 0
+	var track: Array = mounts[mount].get("pd_track", [])
+	var total_lost := int(DamageResolverType.ensure_state(ship).defense_box_losses("pd_track"))
+	if total_lost <= 0:
+		return 0
+	var pd_lost: Dictionary = ship.get("pd_lost", {})
+	if not pd_lost.is_empty():
+		return mini(track.size(), mini(total_lost, int(pd_lost.get(mount, 0))))
+	# Fallback when PD hits were recorded without per-mount tracking: share proportionally across mounts.
+	var all_boxes := 0
+	for mname in mounts.keys():
+		all_boxes += (mounts[mname].get("pd_track", []) as Array).size()
+	if all_boxes <= 0:
+		return 0
+	return mini(track.size(), int(round(float(total_lost) * float(track.size()) / float(all_boxes))))
+
+
+# Leftmost unchecked value on the facing mount's pd_track (SITS C5.14), plus Elite ATO (+1, D1.143).
+static func mount_pd_power(ship: Dictionary, mount: String, ato_grade: String = "AVG") -> float:
+	var mounts: Dictionary = ship.get("data", {}).get("mounts", {})
+	if mount == "" or not mounts.has(mount):
+		return 0.0
+	var track: Array = mounts[mount].get("pd_track", [])
+	if track.is_empty():
+		return 0.0
+	var lost := mount_pd_losses(ship, mount)
+	if lost >= track.size():
+		return 0.0
+	var base := parse_fraction_any(track[lost])
+	if ato_grade == "ELITE" and base > 0.0:
+		base += 1.0
+	return base
+
+
+static func mount_pd_ready_at(ship: Dictionary, mount: String) -> float:
+	if mount == "":
+		return 0.0
+	return float(ship.get("pd_mount_ready", {}).get(mount, 0.0))
+
+
+# Build 91 (SITS C5.14): only the facing mount defends a salvo, rolling once at its leftmost
+# surviving pd_track value on a per-mount PD_COOLDOWN (instead of summing every PD box on the ship).
+static func resolve_point_defense(ship: Dictionary, missiles_n: int, mql: int, game_time: float, active_rows: Array, rng: RandomNumberGenerator, on_wedge: bool = false, pd_cooldown: float = PD_COOLDOWN, ato_grade: String = "AVG", alert_mod: int = 0, from_point = null) -> Dictionary:
 	var total_boxes := effective_pd_boxes(ship).size()
-	if missiles_n <= 0:
-		return {"kills": 0, "boxes": 0, "power": 0.0, "total_boxes": total_boxes}
-	var committed := allocate_pd_boxes(ship, missiles_n, game_time)
-	if committed.is_empty():
-		return {"kills": 0, "boxes": 0, "power": 0.0, "total_boxes": total_boxes}
-	var power := 0.0
-	for box in committed:
-		power += float(box["power"])
-		box["ready_at"] = game_time + pd_cooldown
-	# An Elite ATO adds one probable kill to point defense too (D1.143).
-	if ato_grade == "ELITE":
-		power += 1.0
+	var mount := pd_mount_for(ship, from_point, on_wedge)
+	if missiles_n <= 0 or mount == "":
+		return {"kills": 0, "boxes": 0, "power": 0.0, "total_boxes": total_boxes, "mount": mount}
+	var power := mount_pd_power(ship, mount, ato_grade)
+	if power <= 0.0:
+		return {"kills": 0, "boxes": 0, "power": 0.0, "total_boxes": total_boxes, "mount": mount}
+	if mount_pd_ready_at(ship, mount) > game_time:
+		return {"kills": 0, "boxes": 0, "power": 0.0, "total_boxes": total_boxes, "mount": mount}
+	if not ship.has("pd_mount_ready"):
+		ship["pd_mount_ready"] = {}
+	ship["pd_mount_ready"][mount] = game_time + pd_cooldown
+	# Sync the ship card's PD box grid for this mount so cooldowns display accurately.
+	var track_size := (ship.get("data", {}).get("mounts", {}).get(mount, {}).get("pd_track", []) as Array).size()
+	var mount_alive := maxi(1, track_size - mount_pd_losses(ship, mount))
+	for box in ship.get("pd_boxes", []):
+		if str(box.get("mount", "")) == mount:
+			box["ready_at"] = game_time + pd_cooldown
 	var kills := active_kills(active_rows, missiles_n, power, mql + DamageResolverType.roll_2d10_minus(rng) + alert_mod)
 	if on_wedge:
 		# C5.141: point defense kills are halved against missiles on the wedge, rounded for the attacker.
 		kills = floori(float(kills) / 2.0)
-	return {"kills": kills, "boxes": committed.size(), "power": power, "total_boxes": total_boxes}
+	return {"kills": kills, "boxes": mount_alive, "power": power, "total_boxes": total_boxes, "mount": mount}
 
 
 # HOUSE (2D adaptation of C5.143 "adjacent to the Impact Window"): escort must be within max_range,

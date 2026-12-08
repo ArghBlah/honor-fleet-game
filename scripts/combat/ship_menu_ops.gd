@@ -1,24 +1,46 @@
 extends RefCounted
 
 # The right-click ship menu.
-# Moved out of playtest.gd (Build 80). Same rules, same code; the only change is that it reaches
-# the battle state through `g` (the playtest scene). Calls and variables of playtest.gd read as g.something.
+# Moved out of playtest.gd (Build 80). Build 91: collapsed long option groups into submenus that
+# show the current setting right in the top-level label, and added proper screen-space + deferred
+# clamping so the menu never clips off the bottom or right edge of the window.
 
 const CommandIconsType = preload("res://scripts/ui/command_icons.gd")
 const SilentRunningType = preload("res://scripts/combat/silent_running.gd")
 const StealthType = preload("res://scripts/combat/stealth.gd")   # Build 89
 
 var g
+var form_sub: PopupMenu
+var spacing_sub: PopupMenu
+var wedge_sub: PopupMenu
+var cm_sub: PopupMenu
+var alert_sub: PopupMenu
 
 
 func _init(host) -> void:
 	g = host
+
+
+func _make_submenu(sub_name: String) -> PopupMenu:
+	var sub := PopupMenu.new()
+	sub.name = sub_name
+	sub.add_theme_constant_override("icon_max_width", g.CMD_ICON_PX)
+	sub.id_pressed.connect(_on_ship_menu)
+	g.ship_menu.add_child(sub)
+	return sub
+
 
 func _build_ship_menu() -> void:
 	g.ship_menu = PopupMenu.new()
 	g.ship_menu.add_theme_constant_override("icon_max_width", g.CMD_ICON_PX)
 	g.ship_menu.id_pressed.connect(_on_ship_menu)
 	g.add_child(g.ship_menu)
+	form_sub = _make_submenu("FormationSub")
+	spacing_sub = _make_submenu("SpacingSub")
+	wedge_sub = _make_submenu("WedgeSub")
+	cm_sub = _make_submenu("CmSub")
+	alert_sub = _make_submenu("AlertSub")
+
 
 func _open_ship_menu(key: String, at: Vector2) -> void:
 	if g.state != "plan" or g.replay_mode:
@@ -31,38 +53,64 @@ func _open_ship_menu(key: String, at: Vector2) -> void:
 	var active = g._active_friendly()
 	var group_note = " (%d ships)" % g.launch_group.size() if g.launch_group.size() > 1 else ""
 	g.ship_menu.clear()
+	form_sub.clear()
+	spacing_sub.clear()
+	wedge_sub.clear()
+	cm_sub.clear()
+	alert_sub.clear()
+
 	g.ship_menu.add_separator("%s%s" % [active["name"], group_note])
 	g.ship_menu.add_item("Cancel move orders", g.MENU_CANCEL_MOVE)
 	g.ship_menu.add_icon_item(g._icon("broadside"), "Broadside to the enemy", g.MENU_BROADSIDE)
-	g.ship_menu.add_separator("Formation")
+
+	# Build 91: submenus keep the main menu compact (~9 rows) while showing current choices at a glance.
+	g.ship_menu.add_separator("Ship & formation")
 	var form = g._formation_of(active)
 	var current_type = str(form.get("type", "none")) if not form.is_empty() else "none"
+	var current_form_label = "None"
 	for i in range(g.FORMATION_TYPES.size()):
-		g.ship_menu.add_radio_check_item(str(g.FORMATION_TYPES[i][1]), g.MENU_FORMATION + i)
-		g.ship_menu.set_item_checked(g.ship_menu.get_item_index(g.MENU_FORMATION + i), str(g.FORMATION_TYPES[i][0]) == current_type)
+		var flabel = str(g.FORMATION_TYPES[i][1])
+		form_sub.add_radio_check_item(flabel, g.MENU_FORMATION + i)
+		var is_cur = str(g.FORMATION_TYPES[i][0]) == current_type
+		form_sub.set_item_checked(form_sub.get_item_index(g.MENU_FORMATION + i), is_cur)
+		if is_cur:
+			current_form_label = flabel
+	g.ship_menu.add_submenu_node_item("Formation: %s" % current_form_label, form_sub)
+
 	var spacing = float(form.get("spacing", g.formation_spacing_spin.value)) if not form.is_empty() else float(g.formation_spacing_spin.value)
 	for i in range(g.SPACING_CHOICES.size()):
 		var hx: int = g.SPACING_CHOICES[i]
-		g.ship_menu.add_radio_check_item("Spacing %d hexes%s" % [hx, " (screen: escorts share PD)" if hx <= 3 else ""], g.MENU_SPACING + i)
-		g.ship_menu.set_item_checked(g.ship_menu.get_item_index(g.MENU_SPACING + i), roundi(spacing) == hx)
-	g.ship_menu.add_separator("Wedge")
+		spacing_sub.add_radio_check_item("%d hexes%s" % [hx, " (screen: escorts share PD)" if hx <= 3 else ""], g.MENU_SPACING + i)
+		spacing_sub.set_item_checked(spacing_sub.get_item_index(g.MENU_SPACING + i), roundi(spacing) == hx)
+	g.ship_menu.add_submenu_node_item("Spacing: %d hexes" % roundi(spacing), spacing_sub)
+
 	var wedge = str(active.get("wedge_side", ""))
-	var wedge_names = ["Level", "Wedge to port", "Wedge to starboard"]
+	var wedge_names = ["Level", "Port", "Starboard"]
 	var wedge_icons = ["wedge_level", "wedge_port", "wedge_starboard"]
+	var current_wedge_label = "Level"
 	for i in range(3):
-		g.ship_menu.add_icon_radio_check_item(g._icon(wedge_icons[i]), wedge_names[i], g.MENU_WEDGE + i)
-		g.ship_menu.set_item_checked(g.ship_menu.get_item_index(g.MENU_WEDGE + i), wedge == ["", "port", "starboard"][i])
-	g.ship_menu.add_separator("Countermissiles")
+		wedge_sub.add_icon_radio_check_item(g._icon(wedge_icons[i]), "Wedge: %s" % wedge_names[i], g.MENU_WEDGE + i)
+		var is_w = wedge == ["", "port", "starboard"][i]
+		wedge_sub.set_item_checked(wedge_sub.get_item_index(g.MENU_WEDGE + i), is_w)
+		if is_w:
+			current_wedge_label = wedge_names[i]
+	g.ship_menu.add_submenu_node_item("Wedge: %s" % current_wedge_label, wedge_sub)
+
 	var posture = str(active.get("cm_posture", "standard"))
 	var postures = ["manual", "light", "standard", "heavy"]
 	for i in range(4):
-		g.ship_menu.add_icon_radio_check_item(g._icon("cm_%d" % i), "CM %s" % postures[i], g.MENU_CM + i)
-		g.ship_menu.set_item_checked(g.ship_menu.get_item_index(g.MENU_CM + i), posture == postures[i])
-	g.ship_menu.add_separator("Crew alert")
+		cm_sub.add_icon_radio_check_item(g._icon("cm_%d" % i), "CM %s" % postures[i], g.MENU_CM + i)
+		cm_sub.set_item_checked(cm_sub.get_item_index(g.MENU_CM + i), posture == postures[i])
+	g.ship_menu.add_submenu_node_item("Countermissiles: %s" % posture.capitalize(), cm_sub)
+
+	var cur_alert = g._alert(active)
+	var current_alert_label = str(g.ALERT_NAMES.get(cur_alert, cur_alert))
 	for i in range(g.ALERT_LEVELS.size()):
 		var level: String = g.ALERT_LEVELS[i]
-		g.ship_menu.add_icon_radio_check_item(CommandIconsType.texture("alert", g.ALERT_LAMP.get(level, Color.WHITE)), str(g.ALERT_NAMES[level]), g.MENU_ALERT + i)
-		g.ship_menu.set_item_checked(g.ship_menu.get_item_index(g.MENU_ALERT + i), g._alert(active) == level)
+		alert_sub.add_icon_radio_check_item(CommandIconsType.texture("alert", g.ALERT_LAMP.get(level, Color.WHITE)), str(g.ALERT_NAMES[level]), g.MENU_ALERT + i)
+		alert_sub.set_item_checked(alert_sub.get_item_index(g.MENU_ALERT + i), cur_alert == level)
+	g.ship_menu.add_submenu_node_item("Crew alert: %s" % current_alert_label, alert_sub)
+
 	g.ship_menu.add_separator("Emissions")
 	var silent_text = "Run silent"
 	if SilentRunningType.is_silent(active):
@@ -79,23 +127,59 @@ func _open_ship_menu(key: String, at: Vector2) -> void:
 	elif StealthType.is_waking(active):
 		stealth_text = "Go dark again"
 	g.ship_menu.add_icon_item(g._icon("silent"), stealth_text, g.MENU_STEALTH)
-	# Build 90: clamp the menu inside the visible viewport so it moves up rather than clipping off the bottom.
-	var vp = g.get_viewport_rect().size
-	var margin = 8.0
-	g.ship_menu.max_size = Vector2i(maxi(200, int(vp.x - margin * 2.0)), maxi(200, int(vp.y - margin * 2.0)))
+
+	_popup_clamped(at)
+
+
+# Build 91: convert canvas click coordinates into the popup's actual coordinate space (embedded
+# viewport vs native OS screen pixels) and clamp both before and after popup() lays out its size.
+func _popup_clamped(at: Vector2) -> void:
+	var margin := 10
+	var bounds := _menu_bounds()
+	var origin := _canvas_to_menu_pos(at)
+	g.ship_menu.max_size = Vector2i(maxi(220, bounds.size.x - margin * 2), maxi(220, bounds.size.y - margin * 2))
 	g.ship_menu.reset_size()
-	var cur_msz = Vector2(g.ship_menu.size)
-	var min_msz = Vector2(g.ship_menu.get_contents_minimum_size())
-	var est_sz = Vector2(maxf(cur_msz.x, min_msz.x), minf(maxf(cur_msz.y, min_msz.y), vp.y - margin * 2.0))
-	var px = clampf(at.x, margin, maxf(margin, vp.x - est_sz.x - margin))
-	var py = clampf(at.y, margin, maxf(margin, vp.y - est_sz.y - margin))
-	g.ship_menu.position = Vector2i(roundi(px), roundi(py))
+	var est = g.ship_menu.get_contents_minimum_size()
+	var w = maxi(int(g.ship_menu.size.x), int(est.x))
+	var h = mini(maxi(int(g.ship_menu.size.y), int(est.y)), bounds.size.y - margin * 2)
+	var px = clampi(origin.x, bounds.position.x + margin, maxi(bounds.position.x + margin, bounds.end.x - w - margin))
+	var py = clampi(origin.y, bounds.position.y + margin, maxi(bounds.position.y + margin, bounds.end.y - h - margin))
+	g.ship_menu.position = Vector2i(px, py)
 	g.ship_menu.popup()
-	# Re-clamp after popup() finishes laying out icons and separators.
-	var real_sz = Vector2(g.ship_menu.size)
-	var px2 = clampf(float(g.ship_menu.position.x), margin, maxf(margin, vp.x - real_sz.x - margin))
-	var py2 = clampf(float(g.ship_menu.position.y), margin, maxf(margin, vp.y - real_sz.y - margin))
-	g.ship_menu.position = Vector2i(roundi(px2), roundi(py2))
+	_reclamp_menu.call_deferred()
+
+
+func _reclamp_menu() -> void:
+	if g.ship_menu == null or not g.ship_menu.visible:
+		return
+	var margin := 10
+	var bounds := _menu_bounds()
+	var sz: Vector2i = g.ship_menu.size
+	var px = clampi(g.ship_menu.position.x, bounds.position.x + margin, maxi(bounds.position.x + margin, bounds.end.x - sz.x - margin))
+	var py = clampi(g.ship_menu.position.y, bounds.position.y + margin, maxi(bounds.position.y + margin, bounds.end.y - sz.y - margin))
+	g.ship_menu.position = Vector2i(px, py)
+
+
+func _menu_bounds() -> Rect2i:
+	var win = g.get_window()
+	if g.ship_menu.is_embedded() or win == null:
+		var vp_sz = Vector2i(g.get_viewport_rect().size)
+		return Rect2i(Vector2i.ZERO, vp_sz)
+	var usable: Rect2i = DisplayServer.screen_get_usable_rect(win.current_screen)
+	var win_rect := Rect2i(win.position, win.size)
+	var inter := usable.intersection(win_rect)
+	if inter.size.x > 200 and inter.size.y > 200:
+		return inter
+	return usable if usable.size.x > 0 and usable.size.y > 0 else win_rect
+
+
+func _canvas_to_menu_pos(at: Vector2) -> Vector2i:
+	var win = g.get_window()
+	if g.ship_menu.is_embedded() or win == null:
+		return Vector2i(roundi(at.x), roundi(at.y))
+	var sx = g.get_viewport().get_screen_transform() * at
+	return win.position + Vector2i(roundi(sx.x), roundi(sx.y))
+
 
 func _on_ship_menu(id: int) -> void:
 	if id == g.MENU_CANCEL_MOVE:

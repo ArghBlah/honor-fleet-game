@@ -529,6 +529,8 @@ static func _apply_cell(ship: Dictionary, code: String, mount: String, side: Str
 				wside = "port" if sidewall_boxes_left(ship, "port") >= sidewall_boxes_left(ship, "starboard") else "starboard"
 			_lose_sidewall(ship, wside, 1)
 			result["sidewall_lost"] += 1
+		"PD":
+			_lose_pd(ship, mount)
 	if code in ShipDamageStateType.CORE_CODES:
 		result["core_hits"] += 1
 	state.record_hit(code, 0, 0)
@@ -539,6 +541,27 @@ static func _lose_sidewall(ship: Dictionary, side: String, n: int) -> void:
 		ship["sidewall_lost"] = {}
 	side = wall_side(ship, side)
 	ship["sidewall_lost"][side] = mini(sidewall_track(ship, side).size(), int(ship["sidewall_lost"].get(side, 0)) + n)
+
+
+# Build 91: record a PD box loss against the facing mount (falling back to any mount with PD left).
+static func _lose_pd(ship: Dictionary, mount: String) -> void:
+	var mounts: Dictionary = ship.get("data", {}).get("mounts", {})
+	if mounts.is_empty():
+		return
+	if not ship.has("pd_lost"):
+		ship["pd_lost"] = {}
+	var pd_lost: Dictionary = ship["pd_lost"]
+	var chosen := mount
+	if chosen == "" or not mounts.has(chosen) or int(pd_lost.get(chosen, 0)) >= (mounts[chosen].get("pd_track", []) as Array).size():
+		chosen = ""
+		for mname in mounts.keys():
+			var track: Array = mounts[mname].get("pd_track", [])
+			if int(pd_lost.get(mname, 0)) < track.size():
+				chosen = str(mname)
+				break
+	if chosen != "":
+		var cap := (mounts[chosen].get("pd_track", []) as Array).size()
+		pd_lost[chosen] = mini(cap, int(pd_lost.get(chosen, 0)) + 1)
 
 
 # C6.421: Structural Integrity is how ships die. Numbered boxes are octagons: roll that number or

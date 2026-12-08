@@ -89,10 +89,10 @@ Working with the owner
 
 ## 1. Status
 
-- Latest build: 90 (bottom HUD fit, ship menu clamping, persistent in-flight light-speed packets, Option 1 missile volume / AI salvo cap removal, and full 30-class ship data spec alignment; not yet run in Godot). `BUILD_LABEL` in playtest.gd reads 90. Build 89 was playtested on 2026-12-07 (feedback folded into Build 90). Build 88 was confirmed by the owner (2026-12-07: "looks great").
+- Latest build: 91 (SITS per-mount point defense fix, unthreatened allied screening CMs & passing-salvo PD, maximized window launch for Turn 1 bottom HUD, and compact submenu right-click ship menu; not yet run in Godot). `BUILD_LABEL` in playtest.gd reads 91. Build 90 probe final-transmission fix confirmed by owner (2026-12-07).
 - Next on the owner's 2026-12-06 list: item 6, Engage orders (right-click an enemy, the captain chooses how to attack), then linked salvos and the surrender rework.
 - Scenario: chosen on the deployment screen, 1-12 ships per side (default Falcon + Apollo vs Chanson, 200 hexes).
-- playtest.gd is ~11,862 lines (11,862 at Build 90; 11,768 at Build 89; 11,404 at Build 88; 11,155 at Build 82; 10,935 at Build 81; 10,639 at Build 80; 11,661 at Build 79; 11,474 at Build 78; 11,375 at Build 77; 11,137 at Build 76; 10,545 at Build 75; 10,317 at Build 74; 9,167 at Build 64). Owner (2026-12-07): consolidate playtest.gd at a later date; features first for now. Extracted so far:
+- playtest.gd is ~11,946 lines (11,946 at Build 91; 11,862 at Build 90; 11,768 at Build 89; 11,404 at Build 88; 11,155 at Build 82; 10,935 at Build 81; 10,639 at Build 80; 11,661 at Build 79; 11,474 at Build 78; 11,375 at Build 77; 11,137 at Build 76; 10,545 at Build 75; 10,317 at Build 74; 9,167 at Build 64). Owner (2026-12-07): consolidate playtest.gd at a later date; features first for now. Extracted so far:
   Build 89: combat/stealth (rules only);
   Build 80 (host-reference modules, see "Build 80" below): combat/boarding_ops, strike_ops, ship_menu_ops, enemy_fire_ops, engineering_ops;
   combat/boarding (Build 76, rules only), combat/cm_planner and combat/ship_explosion (Build 70), ui/ship_silhouette (Build 69), combat/fire_distribution (Build 68), ui/command_icons (Build 67), combat/silent_running (Build 65),
@@ -117,6 +117,35 @@ Working with the owner
   on the battle log to pin it down.
 
 ### Build history since the notes were consolidated
+
+- Build 91 (SITS per-mount point defense fix, allied screening against passing salvos, maximized
+  window fit for Turn 1 bottom HUD, and compact submenu ship menu; 2026-12-07; not yet run in Godot):
+  SITS Point Defense fix (combat/defense_resolver.gd, damage_resolver.gd, playtest.gd): the old PD
+  code summed every box across every mount on the ship (giving Reliant 32 boxes / 62.67 power—~15x
+  the rulebook—which let PD solo 11-missile salvos and starved countermissiles of leakers). Now
+  only the facing mount (`pd_mount_for`, or nearer hammerhead on a wedge hit) defends, rolling once
+  at its leftmost surviving `pd_track` value (Reliant broadside 4, Star Knight 3, Falcon/Chanson 1;
+  +1 Elite ATO) on a per-mount 2 s cooldown. `DamageResolver._lose_pd` tracks PD hits per mount
+  (synced with damage-control repairs), and `_queued_leakers` / `_estimate` use the same per-mount
+  math so countermissiles fire whenever waves actually threaten to leak.
+  Allied screening (owner request, 2026-12-07; playtest.gd): ships not aimed at and not under threat
+  themselves automatically screen allies. (1) Screening CMs (`_cm_options`): unthreatened ships
+  engage enemy salvos aimed at allies that come within `AUTO_CM_RANGE` (40 hexes) even without
+  "Cover escorts" ticked (logged as "screen CM"). (2) Passing-salvo PD (`_screen_passing_salvo` in
+  `_step_missiles`): unthreatened allies (no salvo aimed at them within `SCREEN_SELF_THREAT_RANGE`
+  = 25 hexes, defenses on, not at ease, wedge clear) fire their facing mount's PD at enemy salvos
+  flying within `SCREEN_PD_RANGE` (5 hexes) on the way to another friendly ship.
+  Bottom HUD Turn 1 fix (project.godot, playtest.gd): Build 90's screenshots proved the bottom ~50
+  virtual pixels of the 1920x1080 window were hanging off the bottom of the screen (hiding `row3`
+  and Messages on Turn 1 until `replay_section_panel` pushed `row3` up). `project.godot` now sets
+  `window/size/mode=2` (Maximized), and `_fit_window_to_screen()` re-checks after 0.2 s and switches
+  oversized windowed frames to Maximized so the full 1080p canvas fits inside the visible desktop.
+  Right-click ship menu fix (combat/ship_menu_ops.gd): collapsed the 32-row flat menu (~800 px tall)
+  into 9 compact top-level rows (~290 px) with hover submenus (`Formation`, `Spacing`, `Wedge`,
+  `Countermissiles`, `Crew alert`) showing the current choice right in each submenu title, plus
+  true OS screen-space coordinate conversion and deferred post-`popup()` clamping.
+  Files: project.godot, scripts/playtest.gd, scripts/damage_resolver.gd,
+  scripts/combat/defense_resolver.gd, scripts/combat/ship_menu_ops.gd, and these notes.
 
 - Build 90 (owner playtest fixes, light-speed packet persistence, Option 1 missile volume, and full
   ship-data spec alignment; 2026-12-07; not yet run in Godot):
@@ -1208,7 +1237,13 @@ Defenses
 - CM: speed 10 hexes/s, engage at 0.8 hexes, 2 s cycle. Kills come from the array's probable kills on
   the Active Defense Table (C5.13), reduced by lost CM boxes and adjusted for ATO grade (D1.143).
   Player commits 10-100% of the array per salvo; a full array uses 20 CMs.
-- ECM: 1 s terminal window. PD: 2 s per box; one box committed per incoming missile.
+- ECM: 1 s terminal window. PD (fixed Build 91, SITS C5.14): facing mount only (nearer hammerhead on
+  a wedge hit at half kills), rolling once at its leftmost surviving `pd_track` value on a per-mount
+  2 s cooldown (`pd_mount_ready`). PD hits mark off boxes on the facing mount (`pd_lost`).
+- Allied screening (Build 91, HOUSE): ships not under threat themselves (`_ship_under_threat`) engage
+  enemy salvos aimed at allies within `AUTO_CM_RANGE` (40 hexes) with countermissiles (even without
+  Cover escorts), and fire facing-mount PD at enemy salvos passing within `SCREEN_PD_RANGE` (5 hexes)
+  provided no salvo is aimed at the screener itself within `SCREEN_SELF_THREAT_RANGE` (25 hexes).
 - Decoys: used automatically, one per salvo of 4 or more missiles, from the mount facing the salvo
   (either broadside for hits from ahead, astern or on the wedge).
 - Crews default to Average (no grades in data).
@@ -1864,6 +1899,27 @@ Headless tests (owner has stopped running these, Build 69; kept for reference)
 
 - `godot --headless --path . -s res://scripts/tests/headless_tests.gd` → "N passed, 0 failed".
   If it fails to compile, the bug may be in the test file.
+
+SITS PD fix, allied screening, Turn 1 HUD fit, compact ship menu (Build 91)
+
+- Files: delivered in `honor_fleet_build_91.zip` (`project.godot`, `PROJECT_NOTES.md`,
+  `scripts/playtest.gd`, `scripts/damage_resolver.gd`, `scripts/combat/defense_resolver.gd`,
+  `scripts/combat/ship_menu_ops.gd`). Drag and drop into the project folder and replace existing
+  files (keep Build 90's updated `data/*/*_pilot.json` and all other scripts).
+- Readout says Build 91. The game launches maximized inside the screen; on Turn 1 BEFORE committing,
+  verify the Thrust slider, Maneuvers dropdown, Remove button, and bottom-right Messages button are
+  all visible.
+- Right-click any friendly ship (including near the bottom edge of the screen): the menu is compact
+  with submenus showing current values (`Formation: ...`, `Spacing: ...`, `Wedge: ...`,
+  `Countermissiles: ...`, `Crew alert: ...`) plus `Run silent` and `Go dark` fully visible.
+- Run a battle where enemy cruisers/destroyers launch a wave at Reliant in a Screen formation:
+  - Reliant's port/stbd PD now fires at power ~4.0 (not 25.0) on a 2 s mount cooldown.
+  - Reliant and unthreatened screening ships fire auto/screen countermissiles (`(screen CM, standard)`)
+    when waves exceed ECM + facing-mount PD.
+  - Enemy salvos flying within 5 hexes of unthreatened screening Falcons/cruisers draw gold PD
+    tracers and log `screens ...: ... PD engages passing salvo`.
+- Remember to tick `Off-bore` in Weapons Options (or turn broadside) if you want bow-on friendly
+  ships to throw full-hull salvos!
 
 Build 90 fixes, light-speed packets, Option 1 missile volume, ship data spec (Build 90)
 
