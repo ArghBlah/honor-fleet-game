@@ -89,10 +89,10 @@ Working with the owner
 
 ## 1. Status
 
-- Latest build: 94 (one-click fleet firing fix + clickable struck/captured hulks with full boarding status on the ship card; not yet run in Godot). `BUILD_LABEL` in playtest.gd reads 94. Build 93 playtested and confirmed working by owner on 2026-12-07 (linked salvos and combat intensity praised; double-click Fire bug and hulk inspection requested).
+- Latest build: 95 (deployment drag fix, distinct friendly/enemy missiles & countermissiles, and continuous light-speed fleet intel with light-lagged enemy plots; not yet run in Godot). `BUILD_LABEL` in playtest.gd reads 95. Build 94 tested and confirmed good by owner on 2026-12-07.
 - Next on the owner's 2026-12-06 list: item 6, Engage orders (right-click an enemy, the captain chooses how to attack), then linked salvos and the surrender rework.
 - Scenario: chosen on the deployment screen, 1-12 ships per side (default Falcon + Apollo vs Chanson, 200 hexes).
-- playtest.gd is ~12,477 lines (12,477 at Build 94; 12,320 at Build 93; 11,983 at Build 92; 11,946 at Build 91; 11,862 at Build 90; 11,768 at Build 89; 11,404 at Build 88; 11,155 at Build 82; 10,935 at Build 81; 10,639 at Build 80; 11,661 at Build 79; 11,474 at Build 78; 11,375 at Build 77; 11,137 at Build 76; 10,545 at Build 75; 10,317 at Build 74; 9,167 at Build 64). Owner (2026-12-07): consolidate playtest.gd at a later date; features first for now. Extracted so far:
+- playtest.gd is ~12,799 lines (12,799 at Build 95; 12,477 at Build 94; 12,320 at Build 93; 11,983 at Build 92; 11,946 at Build 91; 11,862 at Build 90; 11,768 at Build 89; 11,404 at Build 88; 11,155 at Build 82; 10,935 at Build 81; 10,639 at Build 80; 11,661 at Build 79; 11,474 at Build 78; 11,375 at Build 77; 11,137 at Build 76; 10,545 at Build 75; 10,317 at Build 74; 9,167 at Build 64). Owner (2026-12-07): consolidate playtest.gd at a later date; features first for now. Extracted so far:
   Build 89: combat/stealth (rules only);
   Build 80 (host-reference modules, see "Build 80" below): combat/boarding_ops, strike_ops, ship_menu_ops, enemy_fire_ops, engineering_ops;
   combat/boarding (Build 76, rules only), combat/cm_planner and combat/ship_explosion (Build 70), ui/ship_silhouette (Build 69), combat/fire_distribution (Build 68), ui/command_icons (Build 67), combat/silent_running (Build 65),
@@ -117,6 +117,29 @@ Working with the owner
   on the battle log to pin it down.
 
 ### Build history since the notes were consolidated
+
+- Build 95 (deployment drag fix, distinct missiles & countermissiles, and continuous light-speed
+  fleet intel; 2026-12-07; not yet run in Godot):
+  Deployment drag fix (playtest.gd): dragging a whole starting formation during placement now shifts
+  its formation anchor with the ships (no tether lines back to the start position), and dragging a
+  single ship or subset out of a starting formation cleanly detaches it (`_leave_formation`) so it
+  stays where dropped instead of trying to fly back. `_begin_placement()` also reanchors formations
+  if zone clamping nudged any starting ship.
+  Distinct ordnance visuals (playtest.gd): friendly offensive salvos render as sleek **cyan swept
+  darts** with cyan-blue drive trails; enemy offensive salvos render as broader **crimson/orange
+  barbed spearheads** with fiery orange-red drive trails and a hot warning outline inside 28 hexes
+  (both live and in replays); countermissiles now render as distinct **small interceptor diamonds
+  with crosshairs** in **mint-emerald** (friendly CMs) and **violet-magenta** (enemy CMs), so CMs
+  never blend into friendly cyan missiles or enemy crimson missiles.
+  Continuous light-speed fleet intel (playtest.gd): added `target_history` (`0.5 s` samples up to
+  120 s / 1,200 hexes), `sensor_holds` (origin-tagged holds for pings, probes, satellites, and
+  minefields so distant fleets learn of them at light speed too), `_step_continuous_intel_pulses()`
+  (streams periodic light-speed `INTEL` pulses every 8 s from spotting ships to distant friendly
+  formations/ships > 40 hexes away), and `_viewer_sighting_info()` / `_displayed_ship_pos()`.
+  Friendly ships always show live positions; when viewing through a distant fleet that relies on
+  light-speed intel from another fleet across the map, enemy contacts plot at their **light-lagged
+  reported position and heading** with a subtle cyan relay halo and `(-Xs)` lag tag.
+  Files: scripts/playtest.gd and these notes.
 
 - Build 94 (one-click fleet firing fix + clickable struck/captured hulks with boarding readout;
   2026-12-07; not yet run in Godot):
@@ -1985,6 +2008,26 @@ Headless tests (owner has stopped running these, Build 69; kept for reference)
 
 - `godot --headless --path . -s res://scripts/tests/headless_tests.gd` → "N passed, 0 failed".
   If it fails to compile, the bug may be in the test file.
+
+Deployment drag fix, distinct missiles/CMs & continuous light-speed fleet intel (Build 95)
+
+- Files: delivered in `honor_fleet_build_95.zip` (`PROJECT_NOTES.md`, `scripts/playtest.gd`). Copy
+  the 2 individual files into their matching folders (`honor-fleet-game/` and `honor-fleet-game/scripts/`)
+  or merge with `ditto`.
+- Readout says Build 95.
+- Deployment drag fix: deploy with a starting formation, then drag the whole formation—verify zero
+  lines back to the start position. Option-click (or box-select a subset) and drag a few ships away;
+  verify they detach cleanly with no lines pulling them back to start.
+- Distinct missiles & countermissiles: fire salvos and watch enemy return fire + CMs:
+  - Friendly missiles = **cyan swept darts** with cyan-blue trails.
+  - Enemy missiles = **crimson/orange barbed spearheads** with fiery trails (+ bright warning
+    outline inside 28 hexes).
+  - Countermissiles = **small diamonds with crosshairs** (**mint-emerald** for friendly CMs,
+    **violet-magenta** for enemy CMs).
+- Continuous light-speed fleet intel: split your fleet into two distant groups on a large map. Once
+  Fleet A spots an enemy, watch periodic light-speed `INTEL` pulses stream to Fleet B every 8 s;
+  select Fleet B and verify enemies on Fleet A's side stay hidden until the first light pulse
+  arrives, then appear at their light-lagged positions with a cyan halo and `(-Xs)` lag tag.
 
 One-click fleet firing & clickable struck/captured hulks with boarding card (Build 94)
 

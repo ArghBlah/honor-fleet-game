@@ -44,6 +44,16 @@ const MUZZLE_FLASH_S := 0.25     # Build 75: beam muzzle flash on the firing shi
 const MISSILE_TRAIL_STEP := 0.2  # Build 75: game seconds between missile drive trail points
 const MISSILE_TRAIL_MAX := 10    # 2 s of trail; it shrinks away once the drive is off
 const MISSILE_TRAIL_COL := Color(1.0, 0.92, 0.7)
+const FRIENDLY_MSL_COL := Color(0.28, 0.92, 1.0)         # Build 95: cyan swept darts for friendly missiles
+const FRIENDLY_MSL_COAST_COL := Color(0.45, 0.72, 0.88)
+const FRIENDLY_MSL_TRAIL_COL := Color(0.32, 0.86, 1.0)
+const HOSTILE_MSL_CLOSE_COL := Color(1.0, 0.22, 0.22)    # Build 95: crimson spearheads for enemy missiles
+const HOSTILE_MSL_MID_COL := Color(1.0, 0.44, 0.22)
+const HOSTILE_MSL_FAR_COL := Color(0.95, 0.34, 0.28)
+const HOSTILE_MSL_COAST_COL := Color(0.82, 0.45, 0.38)
+const HOSTILE_MSL_TRAIL_COL := Color(1.0, 0.46, 0.22)
+const FRIENDLY_CM_COL := Color(0.65, 1.0, 0.5)           # Build 95: mint-emerald diamond interceptors (distinct from cyan missiles)
+const HOSTILE_CM_COL := Color(0.95, 0.5, 1.0)            # Build 95: violet-magenta diamond interceptors
 const EngineeringOpsType = preload("res://scripts/combat/engineering_ops.gd")
 const BoardingOpsType = preload("res://scripts/combat/boarding_ops.gd")
 const StrikeOpsType = preload("res://scripts/combat/strike_ops.gd")
@@ -116,7 +126,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "94"
+const BUILD_LABEL := "95"
 const SPEED_CHOICES := [1.0, 2.0, 4.0, 8.0]  # Build 93: execution speed multipliers
 const LINK_MAX_COORD_S := 8.0                # Build 93: light-speed comms limit (80 hexes) to join a linked salvo
 const LINK_RV_LEAD := 12.0                   # Build 93: rendezvous point distance ahead of frontmost ship
@@ -125,7 +135,10 @@ const LINK_RV_TIMEOUT := 14.0                # Build 93: max wait at RV before m
 const SCREEN_PD_RANGE := 5.0          # Build 91: unthreatened allies fire PD at passing salvos within this range
 const SCREEN_SELF_THREAT_RANGE := 25.0 # Build 91: an enemy salvo aimed at this ship inside this range reserves its PD for self-defense
 # Build 81: each ship's own sensor picture, and blind fire (HOUSE; owner 2026-12-06).
-const SIGHT_KEEP_S := 60.0        # seconds of sighting history kept (light crosses 600 hexes in that time)
+const SIGHT_KEEP_S := 120.0       # Build 95: seconds of sighting & position history kept (light crosses 1,200 hexes)
+const TARGET_HIST_STEP := 0.5     # Build 95: interval between saved ship position samples for light-lagged plots
+const INTEL_PULSE_INTERVAL_S := 8.0   # Build 95: continuous light-speed intel stream cadence between distant fleets
+const INTEL_RELAY_MIN_DIST := 40.0    # Build 95: min hexes between spotting ship and distant fleet to stream intel pulses
 const SIGHT_JOIN_S := 0.5         # gaps shorter than this between sightings count as one unbroken track
 const BLIND_SEEKER_RANGE := 30.0  # hexes: a blind salvo's own seekers find an enemy ship this close (ships see 140, probes 80)
 const BLIND_LOITER_S := 30.0      # seconds a blind salvo waits at its aim point, seekers on, before it is lost
@@ -378,6 +391,10 @@ var alert_option: OptionButton
 var ping_btn: Button
 var pings: Array = []           # ping wavefronts in flight (see _step_pings)
 var ping_holds := {"friendly": {}, "hostile": {}}   # side -> {ship id: game time a ping track ends}
+var sensor_holds := {"friendly": {}, "hostile": {}} # Build 95: side -> {ship id: [{origin, t0, t1}]} for light-speed relay
+var target_history := {}                            # Build 95: ship id -> [{t, pos, facing}] for light-lagged enemy plots
+var target_hist_accum := 0.0
+var intel_relay_until := {}                         # Build 95: receiver key -> game time before next continuous INTEL pulse
 var ai_blind_cycles := 0        # enemy cycles in a row with nothing on its sensors
 # Build 81: sightings[side][target id][observer id] = [[start, end], ...] game times the observer saw it.
 var sightings := {"friendly": {}, "hostile": {}}
@@ -458,6 +475,7 @@ func _battle_snapshot() -> Dictionary:
 				"n": int(missile.get("n", 0)),
 				"powered": bool(missile.get("powered", true)),
 				"owner": str(missile.get("owner", "")),
+				"side": str(missile.get("side", "friendly")),
 				"ballistic": bool(missile.get("ballistic", false)),
 				"launch_time": float(missile.get("launch_time", 0.0)),
 				"activation_time": float(missile.get("activation_time", 0.0)),
@@ -720,6 +738,10 @@ func _new_game() -> void:
 	contact_manager.reset()
 	pings = []
 	ping_holds = {"friendly": {}, "hostile": {}}
+	sensor_holds = {"friendly": {}, "hostile": {}}
+	target_history = {}
+	target_hist_accum = 0.0
+	intel_relay_until = {}
 	ai_blind_cycles = 0
 	sightings = {"friendly": {}, "hostile": {}}
 	sighting_events = []
@@ -3466,7 +3488,7 @@ func _try_select_ship(mouse: Vector2, toggle_group: bool = false, just_one: bool
 			continue
 		if _is_hostile(candidate) and not _detected_ship(candidate):
 			continue
-		var d: float = mouse.distance_to(last_mid_screen + (Vector2(candidate["pos"]) - last_mid_world) * last_px)
+		var d: float = mouse.distance_to(last_mid_screen + (_displayed_ship_pos(candidate) - last_mid_world) * last_px)
 		var score := d + (0.0 if alive_cand else 4.0)
 		if d < SHIP_CLICK_RADIUS and score < best:
 			best = score
@@ -3910,8 +3932,15 @@ func _begin_placement() -> void:
 	place_anchor = _centroid(friendlies)
 	place_enemy_anchor = _centroid(hostiles)
 	cam_follow = true
+	var any_clamped := false
 	for s in friendlies:
-		s["pos"] = DeploymentZoneType.clamp_to(Vector2(s["pos"]), place_anchor, place_enemy_anchor)
+		var before_c := Vector2(s["pos"])
+		var after_c := DeploymentZoneType.clamp_to(before_c, place_anchor, place_enemy_anchor)
+		if before_c.distance_squared_to(after_c) > 0.01:
+			any_clamped = true
+		s["pos"] = after_c
+	if any_clamped:
+		_reanchor_formations()
 	var corners := _zone_corners()
 	_log("[color=#aaaaaa]Zone debug: anchor %s, enemy %s, %d corners, first corner %s.[/color]" % [str(place_anchor.round()), str(place_enemy_anchor.round()), corners.size(), str(corners[0].round()) if not corners.is_empty() else "none"])
 	place_panel.visible = true
@@ -3934,9 +3963,13 @@ func _drag_placed_ships(world: Vector2) -> void:
 		var single := _ship(drag_key)
 		if not single.is_empty() and not _is_hostile(single):
 			movers.append(single)
+	var applied_step := Vector2.ZERO
 	if movers.size() == 1:
 		var only: Dictionary = movers[0]
-		only["pos"] = DeploymentZoneType.clamp_to(Vector2(only["pos"]) + delta, place_anchor, place_enemy_anchor)
+		var old_p := Vector2(only["pos"])
+		var new_p := DeploymentZoneType.clamp_to(old_p + delta, place_anchor, place_enemy_anchor)
+		only["pos"] = new_p
+		applied_step = new_p - old_p
 	elif movers.size() > 1:
 		var step := delta
 		var fits := false
@@ -3953,6 +3986,36 @@ func _drag_placed_ships(world: Vector2) -> void:
 			step = Vector2.ZERO
 		for s in movers:
 			s["pos"] = Vector2(s["pos"]) + step
+		applied_step = step
+	# Build 95: keep formation anchors in sync when dragging during placement so ships never show
+	# tether lines back to their start positions or try to fly back when battle begins.
+	if applied_step.length_squared() > 0.000001:
+		var moved_ids := {}
+		var touched_fids := {}
+		for s in movers:
+			moved_ids[str(s["id"])] = true
+			var mf := int(s.get("formation_id", 0))
+			if mf > 0:
+				touched_fids[mf] = true
+		for tfid in touched_fids.keys():
+			if not formations.has(tfid):
+				continue
+			var form: Dictionary = formations[tfid]
+			var f_members := _formation_members(form, ship_index)
+			var all_moved := not f_members.is_empty()
+			for fm in f_members:
+				if not moved_ids.has(str(fm["id"])):
+					all_moved = false
+					break
+			if all_moved:
+				var anc: Dictionary = form.get("anchor", {})
+				if not anc.is_empty():
+					anc["pos"] = Vector2(anc["pos"]) + applied_step
+			else:
+				# Dragging a single ship or subset away detaches it from the old starting formation.
+				for fm in f_members:
+					if moved_ids.has(str(fm["id"])):
+						_leave_formation(fm)
 	queue_redraw()
 
 
@@ -5298,7 +5361,7 @@ func _step_minefields(dt: float) -> void:
 			var d := Vector2(e["pos"]).distance_to(Vector2(field["pos"]))
 			# The field's sensors share what they see with their side.
 			if d <= MINE_SENSOR_RANGE:
-				holds[str(e["id"])] = maxf(float(holds.get(str(e["id"]), -1.0)), game_time + 1.0)
+				_record_sensor_hold(side, str(e["id"]), Vector2(field["pos"]), game_time + 1.0)
 				if d < nearest_d and not _boarders_aboard(e, side):
 					nearest_d = d
 					nearest = e
@@ -5894,8 +5957,10 @@ func _step_probe_reports() -> void:
 			probe_known[pid] = {}
 		var known_map: Dictionary = probe_known[pid]
 		var fresh := 0
+		var rep_rx := _report_receiver(rep)
+		var rep_origin := Vector2(rep_rx["pos"]) if not rep_rx.is_empty() else Vector2(rep["origin"])
 		for tid in rep["seen_ids"]:
-			holds[tid] = maxf(float(holds.get(tid, -1.0)), game_time + PROBE_REPORT_HOLD)
+			_record_sensor_hold(side, str(tid), rep_origin, game_time + PROBE_REPORT_HOLD)
 			if not known_map.has(tid):
 				known_map[tid] = true
 				fresh += 1
@@ -6463,10 +6528,12 @@ func _step_pings() -> void:
 				p["answered"] = true
 				answers.append([t, Vector2(p["origin"])])
 		var holds: Dictionary = ping_holds[side]
+		var ping_rx := _ship(str(p.get("emitter_id", "")))
+		var ping_origin := Vector2(ping_rx["pos"]) if not ping_rx.is_empty() else Vector2(p["origin"])
 		for tid in reached.keys():
 			if not returned.has(tid) and game_time >= float(reached[tid]) + float(p.get("relay_delay", 0.0)):
 				returned[tid] = true
-				holds[tid] = maxf(float(holds.get(tid, -1.0)), game_time + PING_HOLD_S)
+				_record_sensor_hold(side, str(tid), ping_origin, game_time + PING_HOLD_S)
 		if age >= echo_all + float(p.get("relay_delay", 0.0)) and returned.size() == reached.size():
 			p["done"] = true
 			if side == "hostile" and returned.is_empty() and p.has("reply_to"):
@@ -6488,7 +6555,7 @@ func _ping_heard(p: Dictionary, listener: Dictionary, listener_side: String) -> 
 	if not emitter.is_empty() and bool(emitter["alive"]):
 		var holds: Dictionary = ping_holds[listener_side]
 		var eid := str(emitter["id"])
-		holds[eid] = maxf(float(holds.get(eid, -1.0)), game_time + PING_HOLD_S)
+		_record_sensor_hold(listener_side, eid, Vector2(listener["pos"]), game_time + PING_HOLD_S)
 	var probe := _probe_by_id(str(p.get("probe_id", "")))
 	if not probe.is_empty():
 		probe["revealed_until"] = maxf(float(probe.get("revealed_until", -1.0)), game_time + PING_HOLD_S)
@@ -6568,6 +6635,7 @@ func _draw_ping(p: Dictionary, mid_world: Vector2, mid_screen: Vector2, px: floa
 
 
 func _update_contacts(dt: float) -> void:
+	_sample_target_history(dt)
 	# Each side tracks every enemy ship: held while any of its living ships is within passive range.
 	# Cost is ships x ships per tick, which stays small even with dozens per side.
 	for side in ["friendly", "hostile"]:
@@ -6614,6 +6682,7 @@ func _update_contacts(dt: float) -> void:
 			if seen and side == "hostile":
 				ai_last_seen[str(target["id"])] = [Vector2(target["pos"]), Vector2(target["vel"]), game_time]
 	_spawn_contact_pulses()
+	_step_continuous_intel_pulses()
 	# Missile contacts use existing powered/coast detection ranges.
 	var friendly_eyes := _living(friendlies)
 	var hostile_eyes := _living(hostiles)
@@ -6738,20 +6807,155 @@ func _spawn_contact_pulses() -> void:
 				sig["src"] = str(nearest["id"])   # drawn only while you can see the ship that sent it
 
 
-# True when this ship holds a track on the target now: its own sensors, or a sighting report from
-# another ship of its side that has had time to arrive.
-func _ship_holds(ship: Dictionary, target: Dictionary) -> bool:
+# Build 95: record a timestamped ship-position history so distant fleets plot light-lagged enemy positions.
+func _sample_target_history(dt: float) -> void:
+	target_hist_accum += dt
+	var need_init := target_history.is_empty()
+	if not need_init and target_hist_accum < TARGET_HIST_STEP:
+		return
+	target_hist_accum = 0.0
+	var cutoff := game_time - (SIGHT_KEEP_S + 10.0)
+	for s in fleet:
+		var tid := str(s["id"])
+		if not target_history.has(tid):
+			target_history[tid] = []
+		var arr: Array = target_history[tid]
+		arr.append({"t": game_time, "pos": Vector2(s["pos"]), "facing": float(s["facing"])})
+		while arr.size() > 2 and float((arr[0] as Dictionary)["t"]) < cutoff:
+			arr.pop_front()
+
+
+# Build 95: interpolate where a ship actually was at an earlier mission time `at_t`.
+func _enemy_state_at(target: Dictionary, at_t: float) -> Dictionary:
+	var tid := str(target.get("id", ""))
+	var arr: Array = target_history.get(tid, [])
+	if arr.is_empty() or at_t >= game_time - 0.05:
+		return {"pos": Vector2(target["pos"]), "facing": float(target["facing"])}
+	if at_t <= float((arr[0] as Dictionary)["t"]):
+		var first: Dictionary = arr[0]
+		return {"pos": Vector2(first["pos"]), "facing": float(first["facing"])}
+	for i in range(arr.size() - 1, 0, -1):
+		var hi: Dictionary = arr[i]
+		var lo: Dictionary = arr[i - 1]
+		if at_t >= float(lo["t"]):
+			var span_t := maxf(0.001, float(hi["t"]) - float(lo["t"]))
+			var w := clampf((at_t - float(lo["t"])) / span_t, 0.0, 1.0)
+			return {
+				"pos": Vector2(lo["pos"]).lerp(Vector2(hi["pos"]), w),
+				"facing": lerp_angle(float(lo["facing"]), float(hi["facing"]), w),
+			}
+	return {"pos": Vector2(target["pos"]), "facing": float(target["facing"])}
+
+
+# Build 95: record a sensor hold from a ping, probe, satellite, or minefield with its origin position
+# so distant friendly fleets learn about the track at light speed instead of instantaneously.
+func _record_sensor_hold(side: String, target_id: String, origin_pos: Vector2, expire_t: float) -> void:
+	var p_holds: Dictionary = ping_holds[side]
+	p_holds[target_id] = maxf(float(p_holds.get(target_id, -1.0)), expire_t)
+	var s_holds: Dictionary = sensor_holds[side]
+	if not s_holds.has(target_id):
+		s_holds[target_id] = []
+	var list: Array = s_holds[target_id]
+	# Merge with an existing recent hold from nearby origin to keep the array small.
+	if not list.is_empty():
+		var last_h: Dictionary = list[list.size() - 1]
+		if Vector2(last_h["origin"]).distance_to(origin_pos) <= 10.0 and game_time - float(last_h["t1"]) <= 2.0:
+			last_h["t1"] = maxf(float(last_h["t1"]), expire_t)
+			last_h["origin"] = origin_pos
+			return
+	list.append({"origin": origin_pos, "t0": game_time, "t1": expire_t})
+	var drop_before := game_time - (SIGHT_KEEP_S + 10.0)
+	while list.size() > 1 and float((list[0] as Dictionary)["t1"]) < drop_before:
+		list.pop_front()
+
+
+# Build 95: continuous light-speed intel stream between separated friendly fleets.
+# While one fleet directly observes enemy ships, it periodically transmits light-speed INTEL pulses
+# across the map to distant friendly formations/ships (> INTEL_RELAY_MIN_DIST away) that cannot see them.
+func _step_continuous_intel_pulses() -> void:
+	if replay_mode or state != "exec":
+		return
+	var live_f := _living(friendlies)
+	if live_f.size() < 2:
+		return
+	# Find all enemies currently directly observed by at least one friendly ship (or active sensor hold).
+	var spotters_by_enemy := {}
+	var by_target: Dictionary = sightings["friendly"]
+	for e in hostiles:
+		if not bool(e["alive"]) and not _is_hulk(e):
+			continue
+		var eid := str(e["id"])
+		var per_t: Dictionary = by_target.get(eid, {})
+		var active_obs: Array = []
+		for oid in per_t.keys():
+			var spans: Array = per_t[oid]
+			if not spans.is_empty() and game_time - float((spans[spans.size() - 1] as Array)[1]) <= SIGHT_JOIN_S:
+				var obs_ship := _ship(str(oid))
+				if not obs_ship.is_empty() and bool(obs_ship["alive"]):
+					active_obs.append(obs_ship)
+		if not active_obs.is_empty():
+			spotters_by_enemy[eid] = active_obs
+	if spotters_by_enemy.is_empty():
+		return
+	# Group distant friendly receivers by formation guide (plus unformed lone ships) so a 10-ship distant
+	# fleet gets one clean continuous intel stream rather than 10 overlapping lines.
+	var receivers: Array = []
+	var seen_fids := {}
+	for fr in live_f:
+		var fid := int(fr.get("formation_id", 0))
+		if fid > 0 and formations.has(fid):
+			if seen_fids.has(fid):
+				continue
+			seen_fids[fid] = true
+			var guide := _formation_guide(fr)
+			receivers.append(guide if not guide.is_empty() else fr)
+		else:
+			receivers.append(fr)
+	for rx in receivers:
+		var rx_id := str(rx["id"])
+		if game_time < float(intel_relay_until.get(rx_id, -1.0)):
+			continue
+		var best_src := {}
+		var best_d := INF
+		var any_unseen := false
+		var any_new_intel := false
+		for eid in spotters_by_enemy.keys():
+			var e_ship := _ship(str(eid))
+			if e_ship.is_empty():
+				continue
+			var rx_info := _ship_sighting_info(rx, e_ship)
+			if bool(rx_info["direct"]):
+				continue   # this distant ship already sees that enemy on its own sensors
+			any_unseen = true
+			if not bool(rx_info["held"]):
+				any_new_intel = true
+			for obs_s in (spotters_by_enemy[eid] as Array):
+				var d := Vector2(obs_s["pos"]).distance_to(Vector2(rx["pos"]))
+				if d < best_d:
+					best_d = d
+					best_src = obs_s
+		if not any_unseen or best_src.is_empty() or best_d < INTEL_RELAY_MIN_DIST:
+			continue
+		var lag := LightSpeedType.lag_seconds(best_d)
+		intel_relay_until[rx_id] = game_time + INTEL_PULSE_INTERVAL_S
+		var lbl := "INTEL" if any_new_intel else ""
+		_add_light_signal(Vector2(best_src["pos"]), rx_id, "", lag, CONTACT_PULSE_COL_FRIENDLY, lbl)
+		var sig: Dictionary = light_signals[light_signals.size() - 1]
+		sig["faint"] = not any_new_intel
+
+
+# Build 95: full sighting info for `ship` looking at `target`:
+# {"held": bool, "lag": float, "pos": Vector2, "facing": float, "direct": bool}.
+func _ship_sighting_info(ship: Dictionary, target: Dictionary) -> Dictionary:
 	if ship.is_empty() or target.is_empty() or _is_blind_point(target):
-		return false
+		return {"held": false, "lag": INF, "pos": Vector2.ZERO, "facing": 0.0, "direct": false}
 	var side := "hostile" if _is_hostile(ship) else "friendly"
 	var target_id := str(target.get("id", ""))
-	if float((ping_holds[side] as Dictionary).get(target_id, -1.0)) > game_time:
-		return true
-	var per_target: Dictionary = (sightings[side] as Dictionary).get(target_id, {})
-	if per_target.is_empty():
-		return false
 	var here := Vector2(ship["pos"])
 	var own_id := str(ship["id"])
+	var best_lag := INF
+	var is_direct := false
+	var per_target: Dictionary = (sightings[side] as Dictionary).get(target_id, {})
 	for observer_id in per_target.keys():
 		var same_ship := str(observer_id) == own_id
 		var fallback_pos := here
@@ -6764,16 +6968,67 @@ func _ship_holds(ship: Dictionary, target: Dictionary) -> bool:
 			var lag := 0.0 if same_ship else LightSpeedType.lag_seconds(here.distance_to(tx_pos))
 			var news_from := game_time - lag
 			if news_from >= float(span[0]) - QUEUE_EPSILON and news_from <= float(span[1]) + SIGHT_JOIN_S:
-				return true
-	return false
+				if lag < best_lag:
+					best_lag = lag
+					is_direct = same_ship
+	# Light-speed relayed sensor holds (pings, probes, satellites, minefields).
+	var s_list: Array = (sensor_holds[side] as Dictionary).get(target_id, [])
+	var max_sensor_t1 := -1.0
+	for hold in s_list:
+		max_sensor_t1 = maxf(max_sensor_t1, float(hold["t1"]))
+		var h_lag := LightSpeedType.lag_seconds(here.distance_to(Vector2(hold["origin"])))
+		var h_news := game_time - h_lag
+		if h_news >= float(hold["t0"]) - QUEUE_EPSILON and h_news <= float(hold["t1"]):
+			if h_lag < best_lag:
+				best_lag = h_lag
+				is_direct = h_lag < 0.5
+	# Captured tactical plots (written directly to ping_holds by boarding_ops) bypass sensor_holds.
+	var raw_ping_t1 := float((ping_holds[side] as Dictionary).get(target_id, -1.0))
+	if raw_ping_t1 > game_time and raw_ping_t1 > max_sensor_t1 + 0.05:
+		best_lag = 0.0
+		is_direct = true
+	if best_lag == INF:
+		return {"held": false, "lag": INF, "pos": Vector2(target["pos"]), "facing": float(target["facing"]), "direct": false}
+	var reported := _enemy_state_at(target, game_time - best_lag)
+	return {"held": true, "lag": best_lag, "pos": reported["pos"], "facing": reported["facing"], "direct": is_direct}
+
+
+# True when this ship holds a track on the target now: its own sensors, or a sighting report from
+# another ship of its side that has had time to arrive at light speed.
+func _ship_holds(ship: Dictionary, target: Dictionary) -> bool:
+	return bool(_ship_sighting_info(ship, target)["held"])
+
+
+# Build 95: freshest sighting info held by the currently selected ship/group (or flagship).
+func _viewer_sighting_info(e: Dictionary) -> Dictionary:
+	if not _is_hostile(e):
+		return {"held": true, "lag": 0.0, "pos": Vector2(e["pos"]), "facing": float(e["facing"]), "direct": true}
+	if (e.has("boarding") and str((e["boarding"] as Dictionary).get("side", "")) == "friendly") or (bool(e.get("captured", false)) and str(e.get("captured_by", "")) == "friendly"):
+		return {"held": true, "lag": 0.0, "pos": Vector2(e["pos"]), "facing": float(e["facing"]), "direct": true}
+	var best := {"held": false, "lag": INF, "pos": Vector2(e["pos"]), "facing": float(e["facing"]), "direct": false}
+	for viewer in _posture_ships():
+		if viewer.is_empty():
+			continue
+		var info := _ship_sighting_info(viewer, e)
+		if bool(info["held"]) and float(info["lag"]) < float(best["lag"]):
+			best = info
+	return best
+
+
+# Build 95: world position where a ship is currently drawn on the player's map (live for friendlies,
+# light-lagged reported position for enemies seen only through a distant friendly fleet).
+func _displayed_ship_pos(s: Dictionary) -> Vector2:
+	if not _is_hostile(s):
+		return Vector2(s["pos"])
+	var info := _viewer_sighting_info(s)
+	if bool(info["held"]) and float(info["lag"]) >= 1.0:
+		return Vector2(info["pos"])
+	return Vector2(s["pos"])
 
 
 # Whether the ships you are looking through (the selected ship or linked group, else the flagship) know it.
 func _viewer_holds(e: Dictionary) -> bool:
-	for viewer in _posture_ships():
-		if not viewer.is_empty() and _ship_holds(viewer, e):
-			return true
-	return false
+	return bool(_viewer_sighting_info(e)["held"])
 
 
 # Nearest living enemy this ship holds a track on, or {}.
@@ -9570,7 +9825,7 @@ func _launch_cm(shooter: Dictionary, salvo: Dictionary, share_pct: int) -> bool:
 	# What this array should kill, so other ships don't double up on a salvo already covered (Build 70).
 	var left := int(round(maxf(0.0, float(salvo["n"]) - _cm_in_flight_kills(int(salvo["id"])))))
 	var expected := _cm_expected_kills(shooter, salvo, share, left)
-	cms.append({"pos": shooter["pos"], "vel": Vector2.ZERO, "n": used, "probable": probable, "expected": expected, "ato": _grade(shooter, "ATO"), "salvo_id": salvo["id"], "owner": shooter["name"], "owner_id": str(shooter["id"]), "alive": true})
+	cms.append({"pos": shooter["pos"], "vel": Vector2.ZERO, "n": used, "probable": probable, "expected": expected, "ato": _grade(shooter, "ATO"), "salvo_id": salvo["id"], "owner": shooter["name"], "owner_id": str(shooter["id"]), "side": "hostile" if _is_hostile(shooter) else "friendly", "alive": true})
 	_record_event("countermissile_launch", {"ship_id": str(shooter["id"]), "salvo_id": int(salvo["id"]), "share": share, "cm_count": used, "probable": probable})
 	_log("%s commits %d%% of its countermissile array (%d CMs, %.1f probable kills) against salvo #%d." % [_shown_name(shooter), share, used, probable, salvo["id"]])
 	return true
@@ -11379,10 +11634,18 @@ func _draw() -> void:
 	# Drawn early, straight after the background, so a later error in the draw pass cannot hide it.
 	if state == "place":
 		_draw_friendly_zones()
-	# Screen position of every ship, computed once per frame.
+	# Screen position of every ship, computed once per frame (Build 95: distant-relayed enemies use light-lagged pos).
 	var screen := {}
+	var enemy_intel_map := {}
 	for s in fleet:
-		screen[str(s["id"])] = mid_screen + (Vector2(s["pos"]) - mid_world) * px
+		var sid_k := str(s["id"])
+		if _is_hostile(s):
+			var einfo := _viewer_sighting_info(s)
+			enemy_intel_map[sid_k] = einfo
+			var e_wpos := Vector2(einfo["pos"]) if (bool(einfo["held"]) and float(einfo["lag"]) >= 1.0) else Vector2(s["pos"])
+			screen[sid_k] = mid_screen + (e_wpos - mid_world) * px
+		else:
+			screen[sid_k] = mid_screen + (Vector2(s["pos"]) - mid_world) * px
 	var active := _active_friendly()
 	var active_screen: Vector2 = screen.get(str(active.get("id", "")), mid_screen)
 	last_player_screen = active_screen
@@ -11421,16 +11684,24 @@ func _draw() -> void:
 			_draw_trail(str(s["id"]), mid_world, mid_screen, px, _ship_color(s), view)
 
 
+	# Build 95: Countermissiles drawn as distinct interceptor diamonds + crisp crosshairs:
+	# mint-emerald for friendly CMs, violet-magenta for enemy CMs (never confused with cyan/crimson missiles).
 	for cm in cms:
 		var cs: Vector2 = mid_screen + (cm["pos"] - mid_world) * px
 		if not view.has_point(cs):
 			continue
-		# Glow, a short tail pointing back along its path, and a bright core.
-		draw_circle(cs, 7.0, Color(0.5, 0.8, 1.0, 0.18))
+		var cm_hostile := str(cm.get("side", "friendly")) == "hostile"
+		var cm_col := HOSTILE_CM_COL if cm_hostile else FRIENDLY_CM_COL
+		draw_circle(cs, 6.0, Color(cm_col, 0.16))
 		var cm_vel: Vector2 = cm["vel"]
 		if cm_vel.length() > 0.01:
-			draw_line(cs, cs - cm_vel.normalized() * 14.0, Color(0.5, 0.8, 1.0, 0.6), 2.0)
-		draw_circle(cs, 3.5, Color(0.6, 0.9, 1.0))
+			var cm_back := cs - cm_vel.normalized() * 12.0
+			draw_line(cs, cm_back, Color(cm_col, 0.65), 1.5)
+		var cm_r := 3.5
+		var cm_diamond := PackedVector2Array([cs + Vector2(0, -cm_r), cs + Vector2(cm_r, 0), cs + Vector2(0, cm_r), cs + Vector2(-cm_r, 0)])
+		draw_colored_polygon(cm_diamond, cm_col)
+		draw_line(cs + Vector2(-5.0, 0), cs + Vector2(5.0, 0), Color(1.0, 1.0, 1.0, 0.6), 1.0)
+		draw_line(cs + Vector2(0, -5.0), cs + Vector2(0, 5.0), Color(1.0, 1.0, 1.0, 0.6), 1.0)
 
 	# With a crowd of salvos on screen, only the ones that matter get a count label: the selected
 	# salvo, the one under the mouse, and salvos aimed at or fired by the selected ship.
@@ -11446,12 +11717,28 @@ func _draw() -> void:
 		if not view.has_point(ms):
 			continue
 		if m["id"] == selected_id:
-			draw_arc(ms, 9.0, 0.0, TAU, 24, Color(1, 1, 1), 1.5)
+			draw_arc(ms, 9.5, 0.0, TAU, 24, Color(1, 1, 1), 1.5)
 		var tgt: Dictionary = m["target"]
 		var d: float = m["pos"].distance_to(tgt["pos"])
-		var col := Color(0.3, 1.0, 0.3) if d <= 28.0 else (Color(1.0, 0.9, 0.3) if d <= 56.0 else Color(1.0, 0.4, 0.3))
-		var missile_dir: Vector2 = m["vel"].normalized()
-		# Build 75: a fading drive trail behind a powered salvo (it shrinks away once the drive is off).
+		var hostile_msl := _is_hostile_salvo(m)
+		var m_powered := bool(m.get("powered", true))
+		var col := FRIENDLY_MSL_COL
+		if hostile_msl:
+			if not m_powered:
+				col = HOSTILE_MSL_COAST_COL
+			elif d <= 28.0:
+				col = HOSTILE_MSL_CLOSE_COL
+			elif d <= 56.0:
+				col = HOSTILE_MSL_MID_COL
+			else:
+				col = HOSTILE_MSL_FAR_COL
+		else:
+			col = FRIENDLY_MSL_COL if m_powered else FRIENDLY_MSL_COAST_COL
+		var trail_base_col := HOSTILE_MSL_TRAIL_COL if hostile_msl else FRIENDLY_MSL_TRAIL_COL
+		var m_vel: Vector2 = m["vel"]
+		var missile_dir: Vector2 = m_vel.normalized() if m_vel.length() > 0.001 else Vector2.RIGHT
+		var missile_perp := missile_dir.rotated(PI / 2.0)
+		# Build 75 / Build 95: side-colored fading drive trail behind a powered salvo.
 		var trail: Array = m.get("trail", [])
 		if not trail.is_empty():
 			var trail_pts := PackedVector2Array()
@@ -11459,14 +11746,34 @@ func _draw() -> void:
 			var count := trail.size() + 1
 			for i in range(trail.size()):
 				trail_pts.append(mid_screen + (Vector2(trail[i]) - mid_world) * px)
-				trail_cols.append(Color(MISSILE_TRAIL_COL, 0.5 * float(i) / float(count - 1)))
+				trail_cols.append(Color(trail_base_col, 0.55 * float(i) / float(count - 1)))
 			trail_pts.append(ms)
-			trail_cols.append(Color(MISSILE_TRAIL_COL, 0.5))
-			draw_polyline_colors(trail_pts, trail_cols, clampf(1.0 + px * 0.02, 1.0, 3.0), true)
-		var missile_len := clampf(4.0 + px * 0.12, 4.0, 18.0)
-		var missile_w := clampf(2.0 + px * 0.04, 2.0, 7.0)
-		var missile_poly := PackedVector2Array([ms + missile_dir * missile_len, ms - missile_dir * missile_len * 0.55 + missile_dir.rotated(PI / 2.0) * missile_w, ms - missile_dir * missile_len * 0.55 - missile_dir.rotated(PI / 2.0) * missile_w])
-		draw_colored_polygon(missile_poly, col)
+			trail_cols.append(Color(trail_base_col, 0.55))
+			draw_polyline_colors(trail_pts, trail_cols, clampf(1.2 + px * 0.02, 1.2, 3.0), true)
+		var missile_len := clampf(5.0 + px * 0.13, 5.0, 19.0)
+		var missile_w := clampf(2.4 + px * 0.045, 2.4, 7.5)
+		if hostile_msl:
+			# Build 95: enemy salvos draw as broader crimson barbed spearheads (with hot outline inside 28 hexes).
+			var e_w := missile_w * 1.25
+			var enemy_poly := PackedVector2Array([
+				ms + missile_dir * (missile_len * 1.1),
+				ms - missile_dir * (missile_len * 0.65) + missile_perp * e_w,
+				ms - missile_dir * (missile_len * 0.25),
+				ms - missile_dir * (missile_len * 0.65) - missile_perp * e_w,
+			])
+			draw_colored_polygon(enemy_poly, col)
+			var e_ring := enemy_poly.duplicate()
+			e_ring.append(enemy_poly[0])
+			draw_polyline(e_ring, Color(1.0, 0.92, 0.45, 0.95) if d <= 28.0 else Color(1.0, 0.72, 0.55, 0.65), 1.4 if d <= 28.0 else 1.0, true)
+		else:
+			# Build 95: friendly salvos draw as sleek cyan swept darts.
+			var f_poly := PackedVector2Array([
+				ms + missile_dir * missile_len,
+				ms - missile_dir * (missile_len * 0.55) + missile_perp * missile_w,
+				ms - missile_dir * (missile_len * 0.35),
+				ms - missile_dir * (missile_len * 0.55) - missile_perp * missile_w,
+			])
+			draw_colored_polygon(f_poly, col)
 		var eta: float = d / MISSILE_SPEED
 		# Just the count on the map; range and time when the salvo is selected or under the mouse.
 		var ltag := "LINK " if bool(m.get("linked", false)) else ("RV " if (int(m.get("link_id", 0)) > 0 and not bool(m.get("link_merged", false))) else "")
@@ -11512,7 +11819,10 @@ func _draw() -> void:
 	for e in hostiles:
 		var e_id := str(e["id"])
 		if _detected_ship(e) and view.has_point(screen[e_id]):
-			_draw_ship(e, screen[e_id], _ship_color(e), font)
+			var einfo: Dictionary = enemy_intel_map.get(e_id, {})
+			var e_lag := float(einfo.get("lag", 0.0)) if bool(einfo.get("held", false)) else 0.0
+			var e_face := float(einfo.get("facing", float(e["facing"]))) if e_lag >= 1.0 else NAN
+			_draw_ship(e, screen[e_id], _ship_color(e), font, e_lag, e_face)
 		elif contact_manager.quality("friendly", e_id) == ContactManagerType.Quality.LOST:
 			var e_contact := contact_manager.get_contact("friendly", e_id)
 			var estimated := Vector2(e_contact.get("estimated_position", e["pos"]))
@@ -11722,14 +12032,19 @@ func _draw_replay_snapshot(map_h: float, mid_screen: Vector2, _base_px: float, f
 		var screen_pos: Vector2 = replay_mid_screen + (Vector2(missile.get("pos", Vector2.ZERO)) - replay_center) * replay_px
 		var velocity := Vector2(missile.get("vel", Vector2.RIGHT))
 		var direction := velocity.normalized() if velocity.length() > 0.001 else Vector2.RIGHT
-		var color := Color(0.55, 0.55, 0.62) if not bool(missile.get("powered", true)) else Color(1.0, 0.85, 0.25)
-		var length := clampf(4.0 + replay_px * 0.12, 4.0, 18.0)
-		var width := clampf(2.0 + replay_px * 0.04, 2.0, 7.0)
-		# Build 75: a powered salvo trails a short fading streak (about 1 s of flight).
-		if bool(missile.get("powered", true)) and not bool(missile.get("drive_exhausted", false)):
+		var r_perp := direction.rotated(PI / 2.0)
+		var r_hostile := str(missile.get("side", "friendly")) == "hostile"
+		var r_powered := bool(missile.get("powered", true))
+		var color := (HOSTILE_MSL_MID_COL if r_powered else HOSTILE_MSL_COAST_COL) if r_hostile else (FRIENDLY_MSL_COL if r_powered else FRIENDLY_MSL_COAST_COL)
+		var r_trail := HOSTILE_MSL_TRAIL_COL if r_hostile else FRIENDLY_MSL_TRAIL_COL
+		var length := clampf(5.0 + replay_px * 0.13, 5.0, 19.0)
+		var width := clampf(2.4 + replay_px * 0.045, 2.4, 7.5)
+		# Build 75 / Build 95: side-colored fading drive streak in replay too.
+		if r_powered and not bool(missile.get("drive_exhausted", false)):
 			var streak_end := screen_pos - direction * clampf(MISSILE_SPEED * replay_px, 10.0, 70.0)
-			draw_polyline_colors(PackedVector2Array([streak_end, screen_pos]), PackedColorArray([Color(MISSILE_TRAIL_COL, 0.0), Color(MISSILE_TRAIL_COL, 0.5)]), clampf(1.0 + replay_px * 0.02, 1.0, 3.0), true)
-		var poly := PackedVector2Array([screen_pos + direction * length, screen_pos - direction * length * 0.55 + direction.rotated(PI / 2.0) * width, screen_pos - direction * length * 0.55 - direction.rotated(PI / 2.0) * width])
+			draw_polyline_colors(PackedVector2Array([streak_end, screen_pos]), PackedColorArray([Color(r_trail, 0.0), Color(r_trail, 0.55)]), clampf(1.2 + replay_px * 0.02, 1.2, 3.0), true)
+		var w_eff := width * (1.25 if r_hostile else 1.0)
+		var poly := PackedVector2Array([screen_pos + direction * length, screen_pos - direction * length * 0.6 + r_perp * w_eff, screen_pos - direction * length * 0.3, screen_pos - direction * length * 0.6 - r_perp * w_eff])
 		draw_colored_polygon(poly, color)
 		var replay_missile_note := " PWR %.1fs" % float(missile.get("powered_seconds_remaining", 0.0))
 		if bool(missile.get("drive_exhausted", false)):
@@ -12138,9 +12453,11 @@ func _draw_wheel(sc: Vector2, font: Font) -> void:
 	draw_line(sc, sc + Vector2.from_angle(_helm_ship()["plan_facing"]) * (WHEEL_R - 8.0), Color(1, 0.9, 0.2), 2.0)
 
 
-func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font) -> void:
+func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font, lag_s: float = 0.0, facing_override: float = NAN) -> void:
 	if bool(s.get("withdrawn", false)):
 		return   # Build 85: gone from the map
+	var use_facing := float(s["facing"]) if is_nan(facing_override) else facing_override
+	var lag_note := " (-%ds)" % roundi(lag_s) if lag_s >= 1.0 else ""
 	# Build 76: struck and captured ships stay on the map as dimmed hulls (they can be boarded).
 	if _is_hulk(s):
 		var hulk_tons := _ship_tons(s)
@@ -12149,12 +12466,12 @@ func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font) -> void:
 		if _is_hostile(s) and _id_stage(s) == ID_NONE:
 			draw_colored_polygon(ShipSilhouetteType.diamond(sc, maxf(6.0, hulk_len * 0.7)), Color(dim, 0.4))
 		else:
-			_draw_silhouette(hulk_tons, sc, float(s["facing"]), hulk_len, dim)
+			_draw_silhouette(hulk_tons, sc, use_facing, hulk_len, dim)
 		var hulk_ring := maxf(14.0, hulk_len + 4.0)
 		if selected_ship == str(s["id"]):
 			draw_arc(sc, hulk_ring, 0.0, TAU, 40, Color(1, 1, 1), 1.5)
 		var tag := "captured" if bool(s.get("captured", false)) else "struck"
-		draw_string(font, sc + Vector2(hulk_ring + 2.0, 4), "%s (%s)" % [_shown_name(s), tag], HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(dim, 0.9))
+		draw_string(font, sc + Vector2(hulk_ring + 2.0, 4), "%s (%s)%s" % [_shown_name(s), tag, lag_note], HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(dim, 0.9))
 		return
 	if not s["alive"]:
 		draw_circle(sc, 8.0, Color(0.3, 0.3, 0.3))
@@ -12171,24 +12488,29 @@ func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font) -> void:
 		mark_closed.append(mark[0])
 		draw_polyline(mark_closed, Color(col, 0.95), 1.5, true)
 		var mark_ring := maxf(14.0, r + 4.0)
+		if lag_s >= 1.0:
+			draw_arc(sc, mark_ring + 2.0, 0.0, TAU, 24, Color(CONTACT_PULSE_COL_FRIENDLY, 0.55), 1.0)
 		if selected_ship == ship_key:
 			draw_arc(sc, mark_ring, 0.0, TAU, 40, Color(1, 1, 1), 1.5)
 		if ship_key in launch_group:
 			draw_arc(sc, mark_ring + 4.0, 0.0, TAU, 40, Color(1.0, 0.8, 0.2), 2.0)
-		draw_string(font, sc + Vector2(maxf(12.0, r + 6.0), 4), _shown_name(s), HORIZONTAL_ALIGNMENT_LEFT, -1, 14, col)
+		draw_string(font, sc + Vector2(maxf(12.0, r + 6.0), 4), _shown_name(s) + lag_note, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, col)
 		return
 	# Build 69: an Honorverse dumbbell, sized by class mass (ui/ship_silhouette.gd).
 	var tons := _ship_tons(s)
 	var half_len := _ship_half_length(tons, ship_scale)
 	_draw_wedge_glow(s, tons, sc, half_len)
-	_draw_silhouette(tons, sc, float(s["facing"]), half_len, col)
+	_draw_silhouette(tons, sc, use_facing, half_len, col)
 	var ring := maxf(14.0, half_len + 4.0)
+	if lag_s >= 1.0:
+		# Build 95: faint cyan relay halo shows this enemy position is light-delayed intel from another fleet.
+		draw_arc(sc, ring + 2.0, 0.0, TAU, 24, Color(CONTACT_PULSE_COL_FRIENDLY, 0.55), 1.0)
 	if selected_ship == ship_key:
 		draw_arc(sc, ring, 0.0, TAU, 40, Color(1, 1, 1), 1.5)
 	if ship_key in launch_group:
 		draw_arc(sc, ring + 4.0, 0.0, TAU, 40, Color(1.0, 0.8, 0.2), 2.0)
 	var label_dx := maxf(12.0, half_len * 0.6 + 6.0)
-	draw_string(font, sc + Vector2(label_dx, 4), _shown_name(s), HORIZONTAL_ALIGNMENT_LEFT, -1, 14, col)
+	draw_string(font, sc + Vector2(label_dx, 4), _shown_name(s) + lag_note, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, col)
 	_draw_stamina(s, sc)
 	_draw_silence(s, sc, font)
 
