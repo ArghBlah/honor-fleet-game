@@ -8,6 +8,7 @@ const FireDistributionType = preload("res://scripts/combat/fire_distribution.gd"
 const FleetCommanderType = preload("res://scripts/combat/fleet_commander.gd")
 const LightSpeedType = preload("res://scripts/combat/light_speed.gd")
 const SilentRunningType = preload("res://scripts/combat/silent_running.gd")
+const MissileTypesType = preload("res://scripts/combat/missile_types.gd")
 
 var g
 
@@ -314,7 +315,8 @@ func _run_ai_fire_plan(ai: Dictionary) -> void:
 					order["t"] = late
 					order["fired"] = false
 				continue
-		g._launch(ai, target, int(order["n"]), false, [], ballistic, activation_delay, use_off_bore, link_id)
+		var m_type: String = str(order.get("missile_type", "standard"))
+		g._launch(ai, target, int(order["n"]), m_type == "probe", [], ballistic, activation_delay, use_off_bore, link_id, m_type)
 
 # The enemy commander decides targets, escorts and withdrawals for the whole enemy fleet, then each
 # enemy ship plans its own movement and salvos. It only sees friendlies its sensors hold.
@@ -360,9 +362,35 @@ func _ai_plan_all() -> void:
 			g._leave_formation(s)
 	g._ai_steer_formations()
 	_ai_manage_stealth_and_escorts()
+	g.engineering_ops._ai_manage_engineering()
 	for s in g.hostiles:
 		_ai_plan(s)
+	_ai_assign_special_missiles()
 	_ai_coordinate_linked_salvos()
+
+
+# Build 99 enemy parity: pick special missile loadouts (Extended-Range, EW / Jammer, Stealth) for AI salvos.
+func _ai_assign_special_missiles() -> void:
+	var ew_sent_for := {}
+	for s in g.hostiles:
+		if not bool(s["alive"]):
+			continue
+		var std_range: float = float(g.MissileControllerType.powered_range(g.MissileControllerType.powered_endurance_for_size(int(s["missile_size"])), g.MISSILE_SPEED))
+		var mag_frac: float = float(s["magazine"]) / float(maxi(1, int(s.get("magazine_max", s["magazine"]))))
+		var is_light: bool = int(s.get("hull_max", 200)) <= 160
+		for order in s.get("ai_fire_plan", []):
+			var tid: String = str(order.get("target_id", ""))
+			var tgt = g._ship(tid)
+			if tgt.is_empty():
+				continue
+			var r_now: float = Vector2(s["pos"]).distance_to(Vector2(tgt["pos"]))
+			var lead_ok: bool = float(order["t"]) < 1.0 and not ew_sent_for.has(tid)
+			var fouled_now: bool = bool(g._sensors_fouled(tgt))
+			var pick: String = MissileTypesType.choose_ai_type(r_now, std_range, mag_frac, lead_ok, is_light, fouled_now, g.damage_rng)
+			order["missile_type"] = pick
+			if pick == "ew":
+				ew_sent_for[tid] = true
+				order["n"] = mini(int(order["n"]), 6)
 
 
 # Build 97 enemy parity: enemy ships in formations share CM cover, escorts adapt PD reserves,
@@ -403,7 +431,7 @@ func _ai_coordinate_linked_salvos() -> void:
 			continue
 		for order in s.get("ai_fire_plan", []):
 			var t_slot: float = float(order["t"])
-			if t_slot > 4.5:
+			if t_slot > 4.5 or str(order.get("missile_type", "standard")) in ["ew", "stealth", "probe"]:
 				continue
 			var tid: String = str(order["target_id"])
 			if tid == "":

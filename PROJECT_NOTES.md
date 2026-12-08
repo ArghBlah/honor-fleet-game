@@ -89,10 +89,10 @@ Working with the owner
 
 ## 1. Status
 
-- Latest build: 98 (full-battle multi-cycle replay export `honor_fleet_battle_replay.json`, explicit ship `side` in snapshots, and dead/merged salvo contact pruning in `ContactManager`; paired with standalone Replay Viewer v2; not yet run in Godot). `BUILD_LABEL` in playtest.gd reads 98. Build 97 playtested and praised by owner on 2026-12-08 (hard-fought 16-cycle defeat analyzed).
+- Latest build: 99 (Options A, B, and C: Escape Pods & officer rescue + wreckage debris, Special Missile Types for both sides including EW jammers, Engineer Overthrust/Drive DC, Alert & Surprise polish, Maneuver Timeline Carryover, plus cleanup of the 4 unused `holds` warnings; not yet run in Godot). `BUILD_LABEL` in playtest.gd reads 99.
 - Next on the owner's 2026-12-06 list: item 6, Engage orders (right-click an enemy, the captain chooses how to attack), then linked salvos and the surrender rework.
 - Scenario: chosen on the deployment screen, 1-12 ships per side (default Falcon + Apollo vs Chanson, 200 hexes).
-- playtest.gd is ~13,392 lines (13,392 at Build 98; 13,357 at Build 97; 13,050 at Build 96; 12,799 at Build 95; 12,477 at Build 94; 12,320 at Build 93; 11,983 at Build 92; 11,946 at Build 91; 11,862 at Build 90; 11,768 at Build 89; 11,404 at Build 88; 11,155 at Build 82; 10,935 at Build 81; 10,639 at Build 80; 11,661 at Build 79; 11,474 at Build 78; 11,375 at Build 77; 11,137 at Build 76; 10,545 at Build 75; 10,317 at Build 74; 9,167 at Build 64). Owner (2026-12-07): consolidate playtest.gd at a later date; features first for now. Extracted so far:
+- playtest.gd is ~13,707 lines (13,707 at Build 99; 13,392 at Build 98; 13,357 at Build 97; 13,050 at Build 96; 12,799 at Build 95; 12,477 at Build 94; 12,320 at Build 93; 11,983 at Build 92; 11,946 at Build 91; 11,862 at Build 90; 11,768 at Build 89; 11,404 at Build 88; 11,155 at Build 82; 10,935 at Build 81; 10,639 at Build 80; 11,661 at Build 79; 11,474 at Build 78; 11,375 at Build 77; 11,137 at Build 76; 10,545 at Build 75; 10,317 at Build 74; 9,167 at Build 64). Owner (2026-12-07): consolidate playtest.gd at a later date; features first for now. Extracted so far:
   Build 89: combat/stealth (rules only);
   Build 80 (host-reference modules, see "Build 80" below): combat/boarding_ops, strike_ops, ship_menu_ops, enemy_fire_ops, engineering_ops;
   combat/boarding (Build 76, rules only), combat/cm_planner and combat/ship_explosion (Build 70), ui/ship_silhouette (Build 69), combat/fire_distribution (Build 68), ui/command_icons (Build 67), combat/silent_running (Build 65),
@@ -117,6 +117,38 @@ Working with the owner
   on the battle log to pin it down.
 
 ### Build history since the notes were consolidated
+
+- Build 99 (Options A, B, and C — Escape Pods & Officer Rescue + Wreckage Debris, Special Missile
+  Types for both sides, Engineer Abilities, Alert & Surprise Polish, and Maneuver Carryover;
+  2026-12-08; not yet run in Godot):
+  Option A — Escape Pods, Officer Rescue & Drifting Debris (combat/escape_pods.gd [NEW], playtest.gd):
+  destroyed ships now launch 4-10 visible blinking escape pods (scaled by tonnage, halved if the
+  wreck exploded) and scatter 8-20 tumbling hull debris fragments that drift and cool over 45 s.
+  In `_campaign_after_battle()`, surviving (non-KIA) named officers and COs (including Rare
+  Commanders) on lost friendly ships roll for rescue (85% / 60% exploded when holding the field;
+  25% / 10% when defeated), preserving their grades, XP, and officer traits onto the replacement
+  hull (+2 requisition per rescued crew when holding the field).
+  Option B — Special Missile Types, Both Sides (combat/missile_types.gd [NEW], combat/enemy_fire_ops.gd,
+  playtest.gd): added a loadout selector on the Weapons bar (`Standard`, `Extended-Range` +60%
+  endurance / 2 mag per tube / +1 MQL / +25% reload, `Stealth` 30% detection range / -35%
+  endurance, `EW / Jammer` detonating at 14 hexes to foul sensors for 15 s and disrupt enemy CMs
+  inside an 18-hex violet EM bubble, and `Intel Probe`). Enemy AI uses Extended-Range at long reach,
+  leads waves with unlinked EW jammer packets, and slips Stealth salvos in from light ships.
+  Option C — Tactical Mechanics Polish (combat/engineering_ops.gd, combat/ship_menu_ops.gd,
+  playtest.gd): added Engineer Abilities (`Emergency Overthrust` +25%-+50% drive by ENG grade with
+  5%-30% end-of-cycle impeller burnout risk; `Priority Impeller Repair` sorting drive nodes first
+  at +2 DC roll / -1 non-drive), available via right-click Engineering submenu, Options checkboxes,
+  and enemy AI. Polished Alert & Surprise: first spotting an enemy ship within 100 hexes while At
+  Ease triggers a 10 s surprise vulnerability window and automatic wedge roll toward the threat;
+  Tired amber stamina (<25%) drops Action Stations +1 to 0, adds +2 fumble chance, and slows wedge
+  rolls 1.15x. Added Maneuver Timeline Carryover (`+10s Next` toggle + automatic carryover of
+  fumble-delayed maneuvers into next turn's timeline). Also cleaned up the 4 unused `holds` local
+  variable warnings in `playtest.gd`.
+  Headless tests (scripts/tests/headless_tests.gd): added `_test_build_99_options_abc()`.
+  Files: scripts/combat/missile_types.gd (NEW), scripts/combat/escape_pods.gd (NEW),
+  scripts/combat/engineering_ops.gd, scripts/combat/enemy_fire_ops.gd,
+  scripts/combat/ship_menu_ops.gd, scripts/playtest.gd, scripts/tests/headless_tests.gd,
+  and these notes.
 
 - Build 98 (full-battle multi-cycle replay export & salvo contact pruning; 2026-12-08; not yet run
   in Godot):
@@ -2091,6 +2123,25 @@ Headless tests (owner has stopped running these, Build 69; kept for reference)
 
 - `godot --headless --path . -s res://scripts/tests/headless_tests.gd` → "N passed, 0 failed".
   If it fails to compile, the bug may be in the test file.
+
+Escape pods & debris, Special missile types, Engineer abilities, Surprise polish & Carryover (Build 99)
+
+- Files: delivered in `honor_fleet_build_99.zip` (`PROJECT_NOTES.md`,
+  `scripts/combat/missile_types.gd` [NEW], `scripts/combat/escape_pods.gd` [NEW],
+  `scripts/combat/engineering_ops.gd`, `scripts/combat/enemy_fire_ops.gd`,
+  `scripts/combat/ship_menu_ops.gd`, `scripts/playtest.gd`, `scripts/tests/headless_tests.gd`).
+  Merge cleanly on macOS with `ditto <unzipped-folder> <honor-fleet-game-folder>` (or copy each file
+  into its matching folder).
+- Readout says Build 99 (and zero UNUSED_VARIABLE warnings for `holds` in Godot).
+- Option A (Escape Pods & Debris): when any ship is destroyed, verify blinking escape pods and
+  tumbling hull debris scatter from the wreck; finish a battle where a friendly ship was lost to
+  see `ESCAPE POD RESCUE` log lines preserving surviving officers/COs onto the replacement hull.
+- Option B (Special Missiles): pick `Extended-Range`, `Stealth`, `EW / Jammer`, or `Intel Probe` on
+  the Weapons bar; watch `EW` salvos burst 14 hexes out in a violet EM ring (fouling enemy sensors
+  and disrupting CMs), and verify enemy salvos also mix `EXT`, `EW`, and `STL` types.
+- Option C (Engineering, Surprise & Carryover): right-click a friendly ship -> `Engineering` to
+  toggle `Emergency Overthrust` or `Priority Impeller Repair`; test `+10s Next` maneuver carryover
+  across cycle boundaries; check `TIRED` chip when stamina dips under 25%.
 
 Full-battle replay export & salvo contact pruning (Build 98)
 

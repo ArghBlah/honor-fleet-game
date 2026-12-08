@@ -24,6 +24,9 @@ const FormationPlannerType = preload("res://scripts/combat/formation_planner.gd"
 const DefenseResolverType = preload("res://scripts/combat/defense_resolver.gd")
 const OfficerPersonalityType = preload("res://scripts/combat/officer_personality.gd")
 const OfficerTraitsType = preload("res://scripts/combat/officer_traits.gd")
+const MissileTypesType = preload("res://scripts/combat/missile_types.gd")
+const EscapePodsType = preload("res://scripts/combat/escape_pods.gd")
+const EngineeringOpsType = preload("res://scripts/combat/engineering_ops.gd")
 
 # ContactManager.Quality values, copied so the test does not depend on enum access through preload.
 const Q_UNDETECTED := 0
@@ -78,6 +81,7 @@ func _initialize() -> void:
 	_test_build_96_rulebook()
 	_test_build_97_officers_and_parity()
 	_test_build_98_salvo_pruning()
+	_test_build_99_options_abc()
 	print("Headless tests: %d passed, %d failed." % [passes, failures])
 	quit(1 if failures > 0 else 0)
 
@@ -853,4 +857,34 @@ func _test_build_98_salvo_pruning() -> void:
 	_check(snap.has("astra"), "Build 98: prune_salvos keeps ship contacts intact")
 	_check(snap.has("salvo-1"), "Build 98: prune_salvos keeps live salvos")
 	_check(not snap.has("salvo-2"), "Build 98: prune_salvos removes dead/merged salvos")
+
+func _test_build_99_options_abc() -> void:
+	# Option A: Escape Pods, Officer Rescue & Debris
+	_check(EscapePodsType.pod_count_for_ship(7500000, false) == 10, "Build 99: superdreadnought launches 10 escape pods")
+	_check(EscapePodsType.pod_count_for_ship(7500000, true) == 5, "Build 99: catastrophic explosion halves escape pods")
+	_check(EscapePodsType.rescue_chance_pct(true, false) == 85, "Build 99: holding field gives 85% rescue chance")
+	_check(EscapePodsType.rescue_chance_pct(false, true) == 10, "Build 99: losing field after explosion gives 10% rescue chance")
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 99
+	var sample_officers := {
+		"TAC": {"name": "Alys Vance", "grade": "ELITE", "xp": 50, "traits": ["sharp_salvo"], "casualty": ""},
+		"EWO": {"name": "Marek Thorne", "grade": "VETERAN", "xp": 20, "traits": [], "casualty": "kia"},
+	}
+	var sample_cap := {"name": "Alistair Mercer", "personality": "honourable", "character_id": "iron_duke", "casualty": ""}
+	var r_res := EscapePodsType.resolve_rescue(sample_officers, sample_cap, true, false, rng)
+	_check(not (r_res["officers"] as Dictionary).has("EWO"), "Build 99: KIA officer is never rescued from escape pods")
+	var deb := EscapePodsType.make_debris(Vector2.ZERO, Vector2(1, 0), 0.8, true, rng)
+	_check(deb.size() >= 14, "Build 99: exploding ship generates debris fragments")
+
+	# Option B: Special Missile Types
+	_check(is_equal_approx(MissileTypesType.endurance_mult("extended"), 1.60), "Build 99: extended-range missiles get 1.6x endurance")
+	_check(MissileTypesType.mag_cost("extended") == 2, "Build 99: extended-range missiles cost 2 magazine rounds")
+	_check(is_equal_approx(MissileTypesType.detect_mult("stealth"), 0.30), "Build 99: stealth missiles detected at 30% range")
+	_check(MissileTypesType.choose_ai_type(260.0, 200.0, 0.6, false, false, false, rng) == "extended", "Build 99: AI picks extended-range beyond standard reach")
+
+	# Option C: Engineer Abilities
+	_check(is_equal_approx(EngineeringOpsType.overthrust_factor({"overthrust": true}, "ELITE"), 1.50), "Build 99: Elite ENG Overthrust grants 1.50x drive")
+	_check(EngineeringOpsType.overthrust_burnout_chance("ELITE") == 5, "Build 99: Elite ENG has 5% overthrust burnout risk")
+	_check(EngineeringOpsType.impeller_dc_mod({"eng_priority_drive": true}, "code:fwd") == 2, "Build 99: Priority Impeller Repair gives +2 on fwd impeller")
+	_check(EngineeringOpsType.impeller_dc_mod({"eng_priority_drive": true}, "tube:L1") == -1, "Build 99: Priority Impeller Repair gives -1 on non-drive systems")
 

@@ -23,6 +23,8 @@ const DefenseResolverType = preload("res://scripts/combat/defense_resolver.gd")
 const LightSpeedType = preload("res://scripts/combat/light_speed.gd")
 const OfficerPersonalityType = preload("res://scripts/combat/officer_personality.gd")
 const OfficerTraitsType = preload("res://scripts/combat/officer_traits.gd")   # Build 97
+const MissileTypesType = preload("res://scripts/combat/missile_types.gd")   # Build 99
+const EscapePodsType = preload("res://scripts/combat/escape_pods.gd")       # Build 99
 const CommandChainType = preload("res://scripts/combat/command_chain.gd")
 const ShipMassType = preload("res://scripts/combat/ship_mass.gd")
 const CommandIconsType = preload("res://scripts/ui/command_icons.gd")
@@ -127,7 +129,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "98"
+const BUILD_LABEL := "99"
 const SPEED_CHOICES := [1.0, 2.0, 4.0, 8.0]  # Build 93: execution speed multipliers
 const LINK_MAX_COORD_S := 8.0                # Build 93: light-speed comms limit (80 hexes) to join a linked salvo
 const LINK_RV_LEAD := 12.0                   # Build 93: rendezvous point distance ahead of frontmost ship
@@ -301,7 +303,11 @@ var status_refresh_accum := 0.0
 var battle_end_pending := false
 var contact_manager = ContactManagerType.new()
 var beam_effects: Array = []
-var explosion_effects: Array = []   # Build 70: ship explosions being drawn
+var explosion_effects: Array = []
+var ew_burst_effects: Array = []     # Build 99 (Option B): expanding violet EM interference bubbles
+var escape_pods: Array = []          # Build 99 (Option A): drifting escape pod clusters from destroyed ships
+var debris_pieces: Array = []        # Build 99 (Option A): tumbling wreckage debris fragments
+var spotted_ship_ids := {"friendly": {}, "hostile": {}}   # Build 99 (Option C): first-contact surprise tracking   # Build 70: ship explosions being drawn
 var pending_blasts: Array = []      # Build 70: blasts to resolve after this step's destruction loop
 var identified_contacts: Dictionary = {}  # Build 74: enemy ship id -> best ID_* stage your sensors reached (never goes down)
 var contact_numbers: Dictionary = {}      # Build 74: enemy ship id -> "Contact N" number, in order first seen
@@ -320,6 +326,10 @@ var last_px := 1.0
 var last_mid_world := Vector2.ZERO
 var last_mid_screen := Vector2.ZERO
 var probe_check: CheckBox
+var missile_type_option: OptionButton   # Build 99 (Option B): Standard / Extended / Stealth / EW / Probe
+var overthrust_check: CheckBox          # Build 99 (Option C): Engineer Emergency Overthrust
+var drive_prio_check: CheckBox          # Build 99 (Option C): Engineer Priority Impeller Repair
+var carryover_check: CheckBox           # Build 99 (Option C): Queue maneuver for next cycle (+10s)
 var ballistic_check: CheckBox
 var off_bore_check: CheckBox
 var wait_arc_check: CheckBox
@@ -761,6 +771,10 @@ func _new_game() -> void:
 	queue = []
 	beam_effects = []
 	explosion_effects = []
+	ew_burst_effects = []
+	escape_pods = []
+	debris_pieces = []
+	spotted_ship_ids = {"friendly": {}, "hostile": {}}
 	pending_blasts = []
 	identified_contacts = {}
 	contact_numbers = {}
@@ -1165,6 +1179,20 @@ func _build_ui() -> void:
 	launch_spin.tooltip_text = "Missiles in the salvo. The most the selected ship or linked group can fire at the marked time."
 	weapons.add_child(launch_spin)
 
+	# Build 99 (Option B): Special missile type selector on the launch bar.
+	missile_type_option = OptionButton.new()
+	for mt_id in MissileTypesType.ORDER:
+		missile_type_option.add_item(MissileTypesType.display_name(mt_id))
+	_style_option(missile_type_option, CMD_WEAPONS_COL)
+	missile_type_option.tooltip_text = "Missile loadout for queued & manual salvos:\nStandard: balanced.\nExtended-Range: +60%% endurance (2 mag/tube, +1 MQL, +25%% reload).\nStealth: detected at 30%% range (-35%% endurance).\nEW / Jammer: EM burst at 14 hx fouls enemy sensors 15 s & disrupts CMs.\nIntel Probe: +1 intel on hit (inside sensor range)."
+	missile_type_option.item_selected.connect(func(idx: int) -> void:
+		var sel_t: String = str(MissileTypesType.ORDER[clampi(idx, 0, MissileTypesType.ORDER.size() - 1)])
+		if probe_check != null:
+			probe_check.set_pressed_no_signal(sel_t == "probe")
+		_update_status()
+	)
+	weapons.add_child(missile_type_option)
+
 	probe_check = CheckBox.new()
 	probe_check.text = "Probe salvo"
 	probe_check.tooltip_text = "Fire this salvo as intelligence probes at the target (one landed probe = +1 intel)."
@@ -1287,6 +1315,26 @@ func _build_ui() -> void:
 		_update_info()
 	)
 	opt_auto.add_child(standing_posture_option)
+	overthrust_check = CheckBox.new()
+	overthrust_check.text = "Overthrust"
+	overthrust_check.tooltip_text = "Engineer ability: +25%%..+50%% top speed & accel for this cycle (by ENG grade), with a 5%%..30%% impeller burnout check at cycle end."
+	overthrust_check.toggled.connect(func(on: bool) -> void:
+		for ship in _posture_ships():
+			ship["overthrust"] = on
+		_update_status()
+	)
+	_style_check(overthrust_check, "broadside", CMD_DEFENSE_COL)
+	opt_auto.add_child(overthrust_check)
+	drive_prio_check = CheckBox.new()
+	drive_prio_check.text = "Drive DC"
+	drive_prio_check.tooltip_text = "Engineer ability: prioritize impeller nodes in damage control (+2 to drive repair rolls, -1 to other repairs)."
+	drive_prio_check.toggled.connect(func(on: bool) -> void:
+		for ship in _posture_ships():
+			ship["eng_priority_drive"] = on
+		_update_status()
+	)
+	_style_check(drive_prio_check, "reserve", CMD_DEFENSE_COL)
+	opt_auto.add_child(drive_prio_check)
 
 	activation_spin = SpinBox.new()
 	activation_spin.min_value = 0.5
@@ -1639,6 +1687,10 @@ func _build_ui() -> void:
 	maneuver_btn.tooltip_text = "Add the chosen maneuver to the time bar at the slider time. Example: T+0 Broadside, T+4 salvo, T+6 Turn back, T+6 Resume thrust."
 	maneuver_btn.pressed.connect(_on_queue_maneuver)
 	row3.add_child(maneuver_btn)
+	carryover_check = CheckBox.new()
+	carryover_check.text = "+10s Next"
+	carryover_check.tooltip_text = "Carryover: schedule this maneuver for the next cycle (T+10..T+20 s); it automatically shifts into next turn's timeline."
+	row3.add_child(carryover_check)
 
 	var clear_btn := Button.new()
 	clear_btn.text = "Clear"
@@ -2732,6 +2784,8 @@ const MENU_SILENT := 600
 const MENU_STEALTH := 700        # Build 89: go dark / wake up
 const MENU_AUTO_WEDGE := 800     # Build 96: + 0 manual, 1 aggressive, 2 balanced, 3 cautious
 const MENU_STANDING_ORDER := 900 # Build 96: + 0 none, 1 engage, 2 screen, 3 standoff
+const MENU_ENG_OVERTHRUST := 950 # Build 99: Engineer Emergency Overthrust
+const MENU_ENG_DRIVE_PRIO := 951 # Build 99: Engineer Priority Impeller Repair
 
 
 # Steers every helm that has a move order (live ships and anchors, or the prediction's copies).
@@ -3426,7 +3480,8 @@ func _on_launch(blind_at = null) -> void:
 			return
 	var requested_total := int(launch_spin.value)
 	var group_id := next_order_id if entries.size() > 1 else 0
-	var link_requested := sync_mode_option.selected == 2 and not blind and not probe_check.button_pressed and entries.size() > 1
+	var chosen_mtype := _selected_missile_type()
+	var link_requested := sync_mode_option.selected == 2 and not blind and chosen_mtype in ["standard", "extended"] and entries.size() > 1
 	var launch_times: Dictionary = {}
 	if blind and sync_mode_option.selected in [1, 2]:
 		_log("%s needs a target; the blind salvo launches together at T+%.1f instead." % ["Linked salvo" if sync_mode_option.selected == 2 else "Sync impact", float(time_slider.value)])
@@ -3523,7 +3578,7 @@ func _on_launch(blind_at = null) -> void:
 		var launch_time := float(launch_times[key])
 		var before := queue.size()
 		var mode_str := "linked" if active_link_id > 0 else ("impact" if sync_mode_option.selected == 1 and not blind else "launch")
-		var order := {"t": launch_time, "kind": "salvo", "shooter": key, "n": count, "probe": probe_check.button_pressed, "ballistic": ballistic_check.button_pressed, "off_bore": off_bore_check.button_pressed, "wait_for_arc": wait_arc_check.button_pressed, "activation_delay": float(activation_spin.value), "sync_group": group_id, "sync_mode": mode_str, "desired_impact_delay": float(impact_delay_spin.value), "link_id": active_link_id}
+		var order := {"t": launch_time, "kind": "salvo", "shooter": key, "n": count, "probe": chosen_mtype == "probe", "missile_type": chosen_mtype, "ballistic": ballistic_check.button_pressed, "off_bore": off_bore_check.button_pressed, "wait_for_arc": wait_arc_check.button_pressed, "activation_delay": float(activation_spin.value), "sync_group": group_id, "sync_mode": mode_str, "desired_impact_delay": float(impact_delay_spin.value), "link_id": active_link_id}
 		var spread_target := ""
 		if blind:
 			order["blind_point"] = Vector2(blind_at)
@@ -4446,7 +4501,7 @@ func _on_queue_maneuver() -> void:
 		return
 	_detach_solo()
 	var kind := str(MANEUVERS[maneuver_option.selected][0])
-	var t := float(time_slider.value)
+	var t := float(time_slider.value) + (CYCLE_SECONDS if (carryover_check != null and carryover_check.button_pressed) else 0.0)
 	var keys: Array = []
 	if selected_ship in launch_group and launch_group.size() > 1:
 		for key in launch_group:
@@ -4765,7 +4820,8 @@ func _order_text(item: Dictionary) -> String:
 	var what := ""
 	match str(item.get("kind", "")):
 		"salvo":
-			what = "salvo of %d" % int(item.get("n", 0))
+			var mt_tag := MissileTypesType.short_tag(str(item.get("missile_type", "standard")))
+			what = "%ssalvo of %d" % [mt_tag + " " if mt_tag != "" else "", int(item.get("n", 0))]
 			if bool(item.get("off_bore", false)):
 				what += " off-bore"
 			if bool(item.get("ballistic", false)):
@@ -5035,6 +5091,11 @@ func _process(delta: float) -> void:
 		effect["age"] = float(effect["age"]) + delta
 	for effect in explosion_effects:
 		effect["age"] = float(effect["age"]) + delta
+	for ewf in ew_burst_effects:
+		ewf["age"] = float(ewf["age"]) + delta
+	if not ew_burst_effects.is_empty():
+		ew_burst_effects = ew_burst_effects.filter(func(e) -> bool: return float(e["age"]) < float(e["duration"]))
+		queue_redraw()
 	for effect in shimmer_effects:
 		effect["age"] = float(effect["age"]) + delta
 	if not shimmer_effects.is_empty():
@@ -5467,7 +5528,6 @@ func _step_minefields(dt: float) -> void:
 	for field in minefields:
 		var side := str(field["side"])
 		var enemies: Array = hostiles if side == "friendly" else friendlies
-		var holds: Dictionary = ping_holds[side]
 		var nearest := {}
 		var nearest_d := MINE_SENSOR_RANGE
 		for e in enemies:
@@ -5894,7 +5954,8 @@ func _fire_manual_salvos() -> void:
 				_log("%s: no free tube bears on %s at this heading; the manual salvo is not fired." % [s["name"], _shown_name(target)])
 				continue
 		_record_event("manual_fire", {"ship_id": str(s["id"]), "target_id": str(target["id"]), "tubes": wanted})
-		_launch(s, target, wanted, false, free_tubes, false, 0.0, off_bore)
+		var man_mtype := _selected_missile_type()
+		_launch(s, target, wanted, man_mtype == "probe", free_tubes, false, 0.0, off_bore, 0, man_mtype)
 
 
 # At commit: launch queued probes and send queued pulse orders (both sides).
@@ -6066,7 +6127,6 @@ func _step_probe_reports() -> void:
 			pending.append(rep)
 			continue
 		var side := str(rep["side"])
-		var holds: Dictionary = ping_holds[side]
 		var pid := str(rep["probe_id"])
 		if not probe_known.has(pid):
 			probe_known[pid] = {}
@@ -6642,7 +6702,6 @@ func _step_pings() -> void:
 			if listener_side == "hostile" and not bool(p.get("answered", false)):
 				p["answered"] = true
 				answers.append([t, Vector2(p["origin"])])
-		var holds: Dictionary = ping_holds[side]
 		var ping_rx := _ship(str(p.get("emitter_id", "")))
 		var ping_origin := Vector2(ping_rx["pos"]) if not ping_rx.is_empty() else Vector2(p["origin"])
 		for tid in reached.keys():
@@ -6668,7 +6727,6 @@ func _step_pings() -> void:
 func _ping_heard(p: Dictionary, listener: Dictionary, listener_side: String) -> void:
 	var emitter := _ship(str(p["emitter_id"]))
 	if not emitter.is_empty() and bool(emitter["alive"]):
-		var holds: Dictionary = ping_holds[listener_side]
 		var eid := str(emitter["id"])
 		_record_sensor_hold(listener_side, eid, Vector2(listener["pos"]), game_time + PING_HOLD_S)
 	var probe := _probe_by_id(str(p.get("probe_id", "")))
@@ -6783,6 +6841,16 @@ func _update_contacts(dt: float) -> void:
 						seen = true
 						break
 			contact_manager.update_contact(side, str(target["id"]), seen, Vector2(target["pos"]), Vector2(target["vel"]), game_time, dt)
+			# Build 99 (Option C): spotting an enemy ship for the first time inside SURPRISE_RANGE catches ships at ease.
+			if seen and bool(target["alive"]) and not (spotted_ship_ids[side] as Dictionary).has(sight_id):
+				(spotted_ship_ids[side] as Dictionary)[sight_id] = true
+				for watcher in watchers:
+					if _alert(watcher) == "ease":
+						var s_dist := Vector2(watcher["pos"]).distance_to(Vector2(target["pos"]))
+						if s_dist <= SURPRISE_RANGE:
+							_trigger_ship_surprise(watcher, target, s_dist)
+						else:
+							_set_alert(watcher, "action", ": enemy contact %s spotted at %d hexes" % [_shown_name(target), roundi(s_dist)])
 			# Build 74: what your sensors learn about an enemy ship follows the contact manager's own
 			# stages (3 s of track: classified, 5 s: identified). Kept once reached, even if the
 			# track is lost later.
@@ -6808,7 +6876,8 @@ func _update_contacts(dt: float) -> void:
 		active_salvo_ids["salvo-%d" % int(missile["id"])] = true
 		var side := "friendly" if _is_hostile_salvo(missile) else "hostile"
 		var observers: Array = friendly_eyes if side == "friendly" else hostile_eyes
-		var detection_range := SENSOR_RANGE if bool(missile.get("powered", true)) else PASSIVE_BALLISTIC_MISSILE_RANGE
+		var base_det := SENSOR_RANGE if bool(missile.get("powered", true)) else PASSIVE_BALLISTIC_MISSILE_RANGE
+		var detection_range := base_det * MissileTypesType.detect_mult(str(missile.get("missile_type", "standard")))
 		var detected := false
 		for observer in observers:
 			if missile["pos"].distance_to(observer["pos"]) <= detection_range:
@@ -7295,6 +7364,18 @@ func _step(dt: float) -> void:
 			_auto_wedge_ship(s, str(s["auto_wedge"]))
 	_step_cms(dt)
 	_step_missiles(dt)
+	for cl in escape_pods:
+		for pod in cl["pods"]:
+			pod["pos"] = Vector2(pod["pos"]) + Vector2(pod["vel"]) * dt
+	if not debris_pieces.is_empty():
+		var keep_deb: Array = []
+		for dp in debris_pieces:
+			dp["age"] = float(dp["age"]) + dt
+			if float(dp["age"]) < float(dp["duration"]):
+				dp["pos"] = Vector2(dp["pos"]) + Vector2(dp["vel"]) * dt
+				dp["angle"] = float(dp["angle"]) + float(dp["spin"]) * dt
+				keep_deb.append(dp)
+		debris_pieces = keep_deb
 	for s in fleet:
 		# Book damage kills through Structural Integrity (C6.421); the simple model still uses hull.
 		var lost: bool = bool(s.get("destroyed", false)) or (int(s["hull"]) <= 0 and not bool(s.get("book_damage", false)))
@@ -7305,8 +7386,10 @@ func _step(dt: float) -> void:
 			_log("[color=red]%s is destroyed at T+%.2f. The committed cycle will continue to T+10.00.[/color]" % [_shown_name(s), cycle_t])
 			# Build 70/71: the wreck may blow up and damage everything within the green ring. A ship
 			# killed by a blast doesn't explode itself (no chain reactions).
-			if ShipExplosionType.explodes_on_death(bool(s.get("blast_victim", false)), damage_rng) or bool(s.get("reactor_breach", false)):
+			var did_explode := ShipExplosionType.explodes_on_death(bool(s.get("blast_victim", false)), damage_rng) or bool(s.get("reactor_breach", false))
+			if did_explode:
 				_ship_explodes(s)
+			_spawn_escape_pods_and_debris(s, did_explode)
 		elif _is_hulk(s) and lost:
 			# Build 77: missiles still in flight when she struck have finished the hulk off.
 			s["struck"] = false
@@ -7432,7 +7515,13 @@ func _run_queue() -> void:
 			checked.append(q)
 		elif outcome.begins_with("delay:"):
 			var delay := float(outcome.trim_prefix("delay:"))
-			if cycle_t + delay >= CYCLE_SECONDS - QUEUE_EPSILON:
+			if q["kind"] == "maneuver":
+				# Build 99 (Option C): delayed maneuvers carry over cleanly into next cycle instead of dropping.
+				q["t"] = cycle_t + delay
+				queue.append(q)
+				if cycle_t + delay >= CYCLE_SECONDS - QUEUE_EPSILON:
+					_log("  ...carried over into next cycle at T+%.1f." % (cycle_t + delay - CYCLE_SECONDS))
+			elif cycle_t + delay >= CYCLE_SECONDS - QUEUE_EPSILON:
 				_log("  ...and it is too late to carry out this cycle; the order is lost.")
 			else:
 				q["t"] = cycle_t + delay
@@ -7449,7 +7538,7 @@ func _run_queue() -> void:
 			var salvo_target := _order_target(q)
 			if salvo_target.is_empty() or not bool(shooter["alive"]):
 				continue
-			_launch(shooter, salvo_target, int(q["n"]), bool(q["probe"]), q.get("launcher_ids", []), bool(q.get("ballistic", false)), float(q.get("activation_delay", 0.0)), bool(q.get("off_bore", false)), int(q.get("link_id", 0)))
+			_launch(shooter, salvo_target, int(q["n"]), bool(q["probe"]), q.get("launcher_ids", []), bool(q.get("ballistic", false)), float(q.get("activation_delay", 0.0)), bool(q.get("off_bore", false)), int(q.get("link_id", 0)), str(q.get("missile_type", "probe" if bool(q["probe"]) else "standard")))
 		else:
 			var salvo: Dictionary = _find_salvo(int(q["salvo_id"]))
 			if salvo.is_empty():
@@ -7690,6 +7779,16 @@ func _damage_control(s: Dictionary) -> void:
 		_log("%s: destroyed, needs a drydock: %s." % [_shown_name(s), ", ".join(drydock)])
 	if fixable.is_empty():
 		return
+	if bool(s.get("eng_priority_drive", false)):
+		var imp_first: Array = []
+		var other_items: Array = []
+		for item in fixable:
+			if EngineeringOpsType.is_impeller_repair(str(item["key"])):
+				imp_first.append(item)
+			else:
+				other_items.append(item)
+		fixable = imp_first
+		fixable.append_array(other_items)
 	var parties := _dc_parties(s)
 	var assignments: Array = []
 	for item in fixable:
@@ -7708,10 +7807,11 @@ func _damage_control(s: Dictionary) -> void:
 		var item: Dictionary = a["item"]
 		var success := false
 		var rolls := PackedStringArray()
+		var item_need := need + EngineeringOpsType.impeller_dc_mod(s, str(item["key"]))
 		for i in range(int(a["tries"])):
 			var roll := randi_range(1, 10)
 			rolls.append(str(roll))
-			if roll <= need:
+			if roll <= item_need:
 				success = true
 				break
 		if success and _apply_repair(s, str(item["key"])):
@@ -7753,7 +7853,8 @@ func _order_role(q: Dictionary) -> String:
 # Rolls for a mistake. Returns "" (no mistake), "delay:<seconds>" or "fail", and logs what went wrong.
 # Each officer's mistakes are counted for the battle; repeat offenders are flagged for demotion.
 func _crew_fumble(s: Dictionary, role: String, what: String) -> String:
-	var chance := maxi(0, int(FUMBLE_CHANCE.get(_grade(s, role), 5)) - ALERT_FUMBLE_STEP * _alert_mod(s) + _trait_mistake_mod(s) + OfficerTraitsType.mistake_mod(s, role))
+	var tired_pen := 2 if _is_tired(s) else 0
+	var chance := maxi(0, int(FUMBLE_CHANCE.get(_grade(s, role), 5)) - ALERT_FUMBLE_STEP * _alert_mod(s) + _trait_mistake_mod(s) + OfficerTraitsType.mistake_mod(s, role) + tired_pen)
 	var bridge := _bridge_state(s)
 	if bool(bridge["impaired"]) and not bool(bridge["gone"]):
 		chance += 5 * absi(int(bridge["penalty"]))
@@ -8380,11 +8481,24 @@ func _campaign_after_battle() -> void:
 		var key := _campaign_key(s)
 		var record: Dictionary = campaign.ship(key)
 		if not bool(s["alive"]) and not bool(s.get("withdrawn", false)):
-			# Lost or surrendered: the officers are gone (escape pods may rescue them one day), and a
-			# replacement ship of the class arrives with a new wardroom.
-			var fate := "captured" if bool(s.get("struck", false)) else "lost with the ship"
-			_log("[color=orange]%s's officers are %s. A replacement %s and wardroom will report next battle.[/color]" % [s["name"], fate, s["name"]])
-			campaign.data["ships"][key] = {"officers": {}, "xp": 0, "battles": 0, "drydock": {}, "traits": []}
+			# Build 99 (Option A): roll escape-pod rescues for officers & CO (including Rare Commanders).
+			if bool(s.get("struck", false)):
+				_log("[color=orange]%s's officers are captured. A replacement %s and wardroom will report next battle.[/color]" % [s["name"], s["name"]])
+				campaign.data["ships"][key] = {"officers": {}, "xp": 0, "battles": 0, "drydock": {}, "traits": []}
+			else:
+				var rescued := EscapePodsType.resolve_rescue(record.get("officers", {}), s.get("captain", record.get("captain", {})), won, bool(s.get("exploded", false)), damage_rng)
+				var new_rec := {"officers": rescued["officers"], "xp": 0, "battles": 0, "drydock": {}, "traits": []}
+				if not (rescued["captain"] as Dictionary).is_empty():
+					new_rec["captain"] = rescued["captain"]
+				campaign.data["ships"][key] = new_rec
+				var r_names: PackedStringArray = rescued["rescued_names"]
+				if not r_names.is_empty():
+					if won:
+						campaign.data["requisition"] = int(campaign.data.get("requisition", 0)) + EscapePodsType.REQ_PER_RESCUED_CREW
+					_log("[color=#80ff99]ESCAPE POD RESCUE (%s, %d%% chance): recovered %s! They transfer to the replacement %s.[/color]" % [
+						s["name"], int(rescued["chance"]), ", ".join(r_names), s["name"]])
+				else:
+					_log("[color=orange]%s's escape pods could not be recovered (%d%% chance). A fresh wardroom will report next battle.[/color]" % [s["name"], int(rescued["chance"])])
 			continue
 		var lines := PackedStringArray()
 		var ship_xp := 0
@@ -8529,12 +8643,21 @@ func _alert_mod(s: Dictionary) -> int:
 	return SilentRunningType.alert_mod(_alert_level_mod(s), s)
 
 
+func _is_tired(s: Dictionary) -> bool:
+	var st := _stamina(s)
+	return st > 0.0 and st < 25.0 and _alert(s) != "ease"
+
+
 func _alert_level_mod(s: Dictionary) -> int:
 	var level := _alert(s)
 	if level == "ease":
 		return 0
-	if _stamina(s) <= 0.0:
+	var st := _stamina(s)
+	if st <= 0.0:
 		return -1
+	# Build 99 (Option C): Tired (<25% amber stamina) loses the Action Stations +1 edge before hitting Worn Out.
+	if st < 25.0:
+		return 0
 	return 1 if level == "action" else 0
 
 
@@ -8596,11 +8719,34 @@ func _check_surprise(salvo: Dictionary) -> void:
 		else:
 			_log("[color=red]Surprise attack! %s was at ease when salvo #%d appeared %d hexes out. Its own ECM, point defense and countermissiles can't answer this salvo.[/color]" % [_shown_name(target), int(salvo["id"]), int(round(distance))])
 		_set_alert(target, "action", ": general quarters")
+		_auto_wedge_on_surprise(target, Vector2(salvo["pos"]))
 	else:
 		_set_alert(target, "action", ": salvo #%d detected %d hexes out, crew called to stations" % [int(salvo["id"]), int(round(distance))])
 
 
+# Build 99 (Option C): roll wedge reflexively toward a surprise threat if the drive is on.
+func _auto_wedge_on_surprise(ship: Dictionary, threat_pos: Vector2) -> void:
+	if not bool(ship.get("alive", false)) or not StealthType.drive_on(ship, game_time):
+		return
+	var side := str(DamageResolverType.SIDE_FOR_MOUNT.get(DamageResolverType.facing_mount(ship, threat_pos), ""))
+	if side in ["port", "starboard"] and str(ship.get("wedge_target", "")) != side:
+		_order_wedge(ship, side)
+
+
+func _trigger_ship_surprise(victim: Dictionary, spotter: Dictionary, dist: float) -> void:
+	victim["surprised"] = true
+	victim["surprise_until"] = maxf(float(victim.get("surprise_until", -1.0)), game_time + 10.0)
+	if _is_hostile(victim):
+		_log("[color=#80ff99]Surprise contact! %s was at ease when %s appeared %d hexes out — caught off-guard for 10 s and rolling wedge![/color]" % [_shown_name(victim), _shown_name(spotter), roundi(dist)])
+	else:
+		_log("[color=red]Surprise contact! %s was at ease when %s appeared %d hexes out — caught off-guard for 10 s and rolling wedge![/color]" % [victim["name"], _shown_name(spotter), roundi(dist)])
+	_set_alert(victim, "action", ": surprise contact — general quarters")
+	_auto_wedge_on_surprise(victim, Vector2(spotter["pos"]))
+
+
 func _caught_by_surprise(ship: Dictionary, salvo: Dictionary) -> bool:
+	if float(ship.get("surprise_until", -1.0)) > game_time:
+		return true
 	return bool(salvo.get("surprise", false)) and salvo.get("target") == ship
 
 
@@ -9243,8 +9389,9 @@ func _step_ship(s: Dictionary, dt: float) -> void:
 	# Throttle sets a target speed (plan_thrust x max_speed) along the facing. Acceleration limits how fast it is reached.
 	# Silent running (and going loud) holds the drive to a share of top speed and acceleration.
 	var quiet_factor := _drive_factor(s)
-	var drive_fraction := _remaining_impeller_fraction(s) * quiet_factor
-	var target_speed: float = minf(float(s["plan_thrust"]), quiet_factor) * float(s["max_speed"])
+	var ot_factor := EngineeringOpsType.overthrust_factor(s, _grade(s, "ENG")) if quiet_factor >= 0.99 else 1.0
+	var drive_fraction := _remaining_impeller_fraction(s) * quiet_factor * ot_factor
+	var target_speed: float = minf(float(s["plan_thrust"]), quiet_factor) * float(s["max_speed"]) * ot_factor
 	if not bool(s.get("coast", false)) and quiet_factor > 0.0:
 		s["vel"] = ShipMotionType.next_velocity(s["vel"], float(s["facing"]), target_speed, float(s["max_accel"]) * drive_fraction * dt)
 	s["pos"] += s["vel"] * dt
@@ -9281,7 +9428,7 @@ func _order_wedge(s: Dictionary, side: String) -> void:
 		return
 	s["wedge_target"] = side
 	s["wedge_side"] = ""
-	s["wedge_roll_left"] = WEDGE_ROLL_BASE / float(rating) * float(HELM_ROLL_TIME.get(_grade(s, "HELM"), 1.0)) * OfficerTraitsType.helm_roll_mult(s)
+	s["wedge_roll_left"] = WEDGE_ROLL_BASE / float(rating) * float(HELM_ROLL_TIME.get(_grade(s, "HELM"), 1.0)) * OfficerTraitsType.helm_roll_mult(s) * (1.15 if _is_tired(s) else 1.0)
 	_xp(s, "HELM", 1)
 	var where := "level (both sidewalls up)" if side == "" else "over its %s broadside" % side
 	var helm := _grade(s, "HELM")
@@ -9311,6 +9458,39 @@ func _set_auto_wedge(posture: String) -> void:
 
 
 # Build 96: set standing order ("none", "engage", "screen", "standoff") on the selected ship or group.
+func _selected_missile_type() -> String:
+	if missile_type_option != null and missile_type_option.selected >= 0 and missile_type_option.selected < MissileTypesType.ORDER.size():
+		return str(MissileTypesType.ORDER[missile_type_option.selected])
+	return "probe" if (probe_check != null and probe_check.button_pressed) else "standard"
+
+
+func _toggle_overthrust() -> void:
+	var ships := _posture_ships()
+	if ships.is_empty():
+		return
+	var on := not bool(ships[0].get("overthrust", false))
+	for ship in ships:
+		ship["overthrust"] = on
+	_log("[color=#ffd27a]%s: Emergency Overthrust %s (+%d%% drive, %d%% burnout risk at cycle end).[/color]" % [
+		_ship_names(ships), "ENGAGED" if on else "cancelled",
+		roundi((EngineeringOpsType.overthrust_factor(ships[0], _grade(ships[0], "ENG")) - 1.0) * 100.0) if on else 0,
+		EngineeringOpsType.overthrust_burnout_chance(_grade(ships[0], "ENG"))])
+	_update_status()
+	queue_redraw()
+
+
+func _toggle_drive_priority() -> void:
+	var ships := _posture_ships()
+	if ships.is_empty():
+		return
+	var on := not bool(ships[0].get("eng_priority_drive", false))
+	for ship in ships:
+		ship["eng_priority_drive"] = on
+	_log("[color=#9fd8ff]%s: Priority Impeller Repair %s (+2 drive DC rolls, -1 other systems).[/color]" % [_ship_names(ships), "ON" if on else "OFF"])
+	_update_status()
+	queue_redraw()
+
+
 func _set_standing_order(order_kind: String) -> void:
 	var ships := _posture_ships()
 	for ship in ships:
@@ -9685,6 +9865,10 @@ func _step_missiles(dt: float) -> void:
 			var dist := float(step_result["dist"])
 			_record_event("missile_drive_exhausted", {"salvo_id": int(m["id"]), "target_id": str(target["id"]), "distance": dist})
 			_log("[color=orange]Salvo #%d exhausts powered endurance %.1f units from %s and continues ballistically on its course.[/color]" % [int(m["id"]), dist, _shown_name(target)])
+		# Build 99 (Option B): EW / Jammer salvos detonate their EM interference warhead 14 hexes from target.
+		if str(m.get("missile_type", "standard")) == "ew" and bool(m.get("powered", true)) and not _is_blind_point(target) and float(step_result["dist"]) <= MissileTypesType.EW_BURST_RANGE:
+			_detonate_ew_salvo(m)
+			continue
 		var outcome := str(step_result["outcome"])
 		if outcome == "impact" and _is_blind_point(target):
 			# A coasting blind salvo drifted through its aim point: there is nothing there to hit.
@@ -9811,8 +9995,19 @@ func _finish_cycle() -> void:
 	_export_replay_debug(cycle_event_log)
 	_log("[color=gray]Recorded %s.[/color]" % cycle_event_log.summary())
 	for s in fleet:
+		engineering_ops._resolve_overthrust_burnout(s)
 		_damage_control(s)
 		_update_stamina(s)
+	# Build 99 (Option C): shift any remaining carryover orders (t > CYCLE_SECONDS) onto next turn's timeline.
+	var carry: Array = []
+	for q in queue:
+		var qt := float(q.get("t", 0.0))
+		if qt > CYCLE_SECONDS - QUEUE_EPSILON:
+			q["t"] = maxf(0.0, qt - CYCLE_SECONDS)
+			carry.append(q)
+	queue = carry
+	if not carry.is_empty():
+		_log("[color=#9fd8ff]%d maneuver order%s carried over into Turn %d.[/color]" % [carry.size(), "" if carry.size() == 1 else "s", turn + 1])
 	for s in hostiles:
 		strike_ops._ai_consider_surrender(s)
 	strike_ops._ai_consider_fleet_surrender()
@@ -10695,7 +10890,11 @@ func _tubes_bearing(shooter: Dictionary, target: Dictionary, facing: float) -> D
 	return {"count": count, "total": _effective_launcher_boxes(shooter).size(), "mounts": mounts}
 
 
-func _launch(shooter: Dictionary, target: Dictionary, n_req: int, probe: bool = false, reserved_ids: Array = [], ballistic: bool = false, activation_delay: float = 0.0, off_bore: bool = false, link_id: int = 0) -> void:
+func _launch(shooter: Dictionary, target: Dictionary, n_req: int, probe: bool = false, reserved_ids: Array = [], ballistic: bool = false, activation_delay: float = 0.0, off_bore: bool = false, link_id: int = 0, missile_type: String = "standard") -> void:
+	if probe and missile_type == "standard":
+		missile_type = "probe"
+	elif missile_type == "probe":
+		probe = true
 	# Build 89 (owner): a ship that is dark or still waking up can't fire. Stealth never ends by firing.
 	if not StealthType.weapons_on(shooter):
 		if not _is_hostile(shooter):
@@ -10800,7 +10999,8 @@ func _launch(shooter: Dictionary, target: Dictionary, n_req: int, probe: bool = 
 		combined_tubes.append_array(loaded_off.slice(0, n_off))
 	var off_penalty := 0 if (ballistic or n_off <= 0) else roundi(float(OFF_BORE_MQL_PENALTY) * float(n_off) / float(maxi(1, n)))
 	var off_only := n_arc == 0 and n_off > 0
-	_spawn_salvo(shooter, target, combined_tubes, probe, ballistic, activation_delay, mql + off_penalty, off_only, link_id)
+	var type_mql := MissileTypesType.mql_mod(missile_type)
+	_spawn_salvo(shooter, target, combined_tubes, probe, ballistic, activation_delay, maxi(1, mql + off_penalty + type_mql), off_only, link_id, missile_type)
 
 
 # The tubes in a list that still have a missile in their mount's magazine. ammo_left is shared
@@ -10832,16 +11032,18 @@ func _mount_direction(sh: Dictionary, mount: String) -> Vector2:
 	return Vector2.from_angle(f)
 
 
-func _spawn_salvo(shooter: Dictionary, target: Dictionary, tubes: Array, probe: bool, ballistic: bool, activation_delay: float, mql: int, off_bore: bool, link_id: int = 0) -> void:
+func _spawn_salvo(shooter: Dictionary, target: Dictionary, tubes: Array, probe: bool, ballistic: bool, activation_delay: float, mql: int, off_bore: bool, link_id: int = 0, missile_type: String = "standard") -> void:
 	# The launch flare ends silent running (Build 65).
 	if not tubes.is_empty():
 		_break_silence(shooter, "a missile launch")
 	var n := tubes.size()
 	var out_dir := Vector2.ZERO
+	var m_cost := MissileTypesType.mag_cost(missile_type)
+	var cd_mult := MissileTypesType.cooldown_mult(missile_type)
 	for launcher in tubes:
 		var mount := _mount_for_tube(shooter, str(launcher["id"]))
-		DamageResolverType.take_ammo(shooter, mount, 1)
-		launcher["ready_at"] = game_time + LAUNCHER_COOLDOWN
+		DamageResolverType.take_ammo(shooter, mount, m_cost)
+		launcher["ready_at"] = game_time + LAUNCHER_COOLDOWN * cd_mult
 		out_dir += _mount_direction(shooter, mount)
 	var r := int(round(shooter["pos"].distance_to(target["pos"])))
 	var dir: Vector2 = (target["pos"] - shooter["pos"]).normalized()
@@ -10849,7 +11051,7 @@ func _spawn_salvo(shooter: Dictionary, target: Dictionary, tubes: Array, probe: 
 	if off_bore and ballistic and out_dir.length() > 0.01:
 		dir = out_dir.normalized()
 	var missile_size := int(shooter["missile_size"])
-	var powered_endurance := MissileControllerType.powered_endurance_for_size(missile_size)
+	var powered_endurance := MissileControllerType.powered_endurance_for_size(missile_size) * MissileTypesType.endurance_mult(missile_type)
 	var salvo := {
 		"id": next_id,
 		"pos": shooter["pos"],
@@ -10874,6 +11076,7 @@ func _spawn_salvo(shooter: Dictionary, target: Dictionary, tubes: Array, probe: 
 		"side": str(shooter.get("side", "friendly")),
 		"launch_r": r,
 		"probe": probe,
+		"missile_type": missile_type,
 		"dead": false,
 		"link_id": link_id,
 		"link_merged": link_id == 0,
@@ -10896,7 +11099,8 @@ func _spawn_salvo(shooter: Dictionary, target: Dictionary, tubes: Array, probe: 
 		else:
 			_log("Sensors saw %s launch, but salvo #%d is coasting with its drive off and can't be tracked yet. You'll get a prompt when it's picked up (inside %d hexes, or when its drive lights)." % [
 				_shown_name(shooter), int(salvo["id"]), int(PASSIVE_BALLISTIC_MISSILE_RANGE)])
-	var tag := " (probe)" if probe else ""
+	var mtype_lbl := MissileTypesType.display_name(missile_type)
+	var tag := " (%s)" % mtype_lbl if missile_type != "standard" else ""
 	if _is_blind_point(target):
 		tag += " (blind, toward the aim point)"
 	if off_bore:
@@ -10929,6 +11133,38 @@ func _estimate(shooter: Dictionary, target: Dictionary, n: int) -> Dictionary:
 	var through := int(round(float(left) * float(pen["chance"])))
 	return {"range": r, "mql": mql, "hits": left, "through": through, "side": str(pen["side"]),
 		"chance": float(pen["chance"]), "wedge": on_wedge}
+
+
+# Build 99 (Option B): EW / Jammer salvo bursts at 14 hexes, fouling enemy sensors for 15 s
+# (+25% CM lock loss via CmPlanner) and immediately disrupting enemy CM arrays inside the bubble.
+func _detonate_ew_salvo(m: Dictionary) -> void:
+	m["dead"] = true
+	var burst_pos := Vector2(m["pos"])
+	var shooter_hostile := _is_hostile_salvo(m)
+	var enemies: Array = friendlies if shooter_hostile else hostiles
+	var fouled_names := PackedStringArray()
+	for e in enemies:
+		if not bool(e["alive"]):
+			continue
+		if Vector2(e["pos"]).distance_to(burst_pos) <= MissileTypesType.EW_FOUL_RADIUS:
+			e["sensors_fouled_until"] = maxf(float(e.get("sensors_fouled_until", -1.0)), game_time + MissileTypesType.EW_FOUL_DURATION)
+			fouled_names.append(_shown_name(e))
+	var disrupted_cms := 0
+	for cm in cms:
+		if not bool(cm.get("alive", false)):
+			continue
+		var cm_hostile := str(cm.get("side", "friendly")) == "hostile"
+		if cm_hostile == shooter_hostile:
+			continue
+		if Vector2(cm.get("pos", Vector2.ZERO)).distance_to(burst_pos) <= MissileTypesType.EW_FOUL_RADIUS:
+			if damage_rng.randi_range(1, 100) <= MissileTypesType.EW_CM_DISRUPT_PCT:
+				cm["alive"] = false
+				disrupted_cms += 1
+	ew_burst_effects.append({"pos": burst_pos, "age": 0.0, "duration": 2.4, "radius": MissileTypesType.EW_FOUL_RADIUS, "hostile": shooter_hostile})
+	_record_event("ew_burst", {"salvo_id": int(m["id"]), "ships_fouled": fouled_names.size(), "cms_disrupted": disrupted_cms, "side": "hostile" if shooter_hostile else "friendly"})
+	var cm_note := " (%d CM array%s disrupted!)" % [disrupted_cms, "" if disrupted_cms == 1 else "s"] if disrupted_cms > 0 else ""
+	var who_txt := ", ".join(fouled_names) if not fouled_names.is_empty() else "empty space"
+	_log("[color=#d488ff]EW Jammer salvo #%d bursts! Sensors fouled for %.0f s on %s%s.[/color]" % [int(m["id"]), MissileTypesType.EW_FOUL_DURATION, who_txt, cm_note])
 
 
 func _resolve_salvo(m: Dictionary) -> void:
@@ -11183,6 +11419,23 @@ func _check_bridge_casualties(ship: Dictionary, brg_hits: int, flg_hits: int) ->
 # Rules in combat/ship_explosion.gd. The blast is resolved after the destruction loop. Ships it
 # destroys don't explode in turn.
 
+# Build 99 (Option A): launch drifting escape pods & wreckage debris fragments from a destroyed ship.
+func _spawn_escape_pods_and_debris(s: Dictionary, exploded: bool) -> void:
+	var tons := _ship_tons(s)
+	var side_s := "hostile" if _is_hostile(s) else "friendly"
+	var cluster := EscapePodsType.make_pod_cluster(str(s["id"]), str(s["name"]), side_s, Vector2(s["pos"]), Vector2(s["vel"]), tons, exploded, damage_rng)
+	escape_pods.append(cluster)
+	var new_debris := EscapePodsType.make_debris(Vector2(s["pos"]), Vector2(s["vel"]), ShipSilhouetteType.heft(tons), exploded, damage_rng)
+	debris_pieces.append_array(new_debris)
+	if debris_pieces.size() > EscapePodsType.DEBRIS_CAP:
+		debris_pieces = debris_pieces.slice(debris_pieces.size() - EscapePodsType.DEBRIS_CAP)
+	_record_event("escape_pods", {"ship_id": str(s["id"]), "count": (cluster["pods"] as Array).size(), "exploded": exploded})
+	if not _is_hostile(s) or _detected_ship(s):
+		_log("[color=#ffd27a]%s launches %d escape pod%s into the void%s.[/color]" % [
+			_shown_name(s), (cluster["pods"] as Array).size(), "" if (cluster["pods"] as Array).size() == 1 else "s",
+			" before the wreck blows" if exploded else ""])
+
+
 func _ship_explodes(s: Dictionary) -> void:
 	s["exploded"] = true
 	var tons := _ship_tons(s)
@@ -11254,6 +11507,44 @@ func _draw_explosions(mid_world: Vector2, mid_screen: Vector2, px: float) -> voi
 
 # A hit on a broadside lights that sidewall; a hit on the wedge lights the wedge. Hits on the
 # hammerheads (no sidewall there) show nothing extra. More hits, a brighter shimmer.
+# Build 99 (Options A & B): draw expanding violet EW interference bursts, tumbling hull debris,
+# and blinking escape pod lifeboats on the battle map.
+func _draw_ew_bursts_pods_and_debris(mid_world: Vector2, mid_screen: Vector2, px: float, view: Rect2, font: Font) -> void:
+	for ewf in ew_burst_effects:
+		var c: Vector2 = mid_screen + (Vector2(ewf["pos"]) - mid_world) * px
+		var t := clampf(float(ewf["age"]) / float(ewf["duration"]), 0.0, 1.0)
+		var r_full := float(ewf["radius"]) * px
+		var grow := 1.0 - pow(1.0 - t, 2.5)
+		var col := Color(0.78, 0.45, 1.0)
+		draw_circle(c, maxf(6.0, r_full * grow), Color(col, 0.12 * (1.0 - t)))
+		draw_arc(c, maxf(6.0, r_full * grow), 0.0, TAU, 72, Color(col, 0.85 * (1.0 - t)), 2.0, true)
+		draw_arc(c, r_full, 0.0, TAU, 72, Color(col, 0.25 * (1.0 - t)), 1.0, true)
+	for dp in debris_pieces:
+		var ds: Vector2 = mid_screen + (Vector2(dp["pos"]) - mid_world) * px
+		if not view.has_point(ds):
+			continue
+		var fade := clampf(1.0 - float(dp["age"]) / float(dp["duration"]), 0.0, 1.0)
+		var sz := float(dp["size"])
+		var dir := Vector2.from_angle(float(dp["angle"])) * sz
+		var dcol := Color(1.0, 0.65, 0.35, 0.75 * fade) if (bool(dp["hot"]) and float(dp["age"]) < 6.0) else Color(0.62, 0.68, 0.76, 0.55 * fade)
+		draw_line(ds - dir, ds + dir, dcol, 1.4, true)
+	var pulse := 0.55 + 0.45 * sin(Time.get_ticks_msec() * 0.006)
+	for cl in escape_pods:
+		var is_h := str(cl["side"]) == "hostile"
+		var pcol := Color(1.0, 0.62, 0.45) if is_h else Color(0.55, 1.0, 0.78)
+		var first_s := Vector2.INF
+		for pod in cl["pods"]:
+			var ps: Vector2 = mid_screen + (Vector2(pod["pos"]) - mid_world) * px
+			if not view.has_point(ps):
+				continue
+			if not first_s.is_finite():
+				first_s = ps
+			draw_circle(ps, 2.2, Color(pcol, 0.9))
+			draw_arc(ps, 4.2, 0.0, TAU, 10, Color(pcol, 0.45 * pulse), 1.0)
+		if first_s.is_finite() and not is_h:
+			draw_string(font, first_s + Vector2(6, -5), "PODS (%s)" % str(cl["ship_name"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(pcol, 0.75))
+
+
 func _add_shimmer(target: Dictionary, side: String, hits: int) -> void:
 	if hits <= 0 or not (side in ["port", "starboard", "wedge"]):
 		return
@@ -11642,6 +11933,14 @@ func _ship_chips(sh: Dictionary) -> Array:
 	if bool(sh.get("escort_ok", false)):
 		var e_res := int(sh.get("escort_pd_reserve", 0))
 		chips.append({"text": "ESCORT" if e_res <= 0 else "ESCORT (HOLD %d%%)" % e_res, "kind": "good"})
+	if bool(sh.get("overthrust", false)):
+		chips.append({"text": "OVERTHRUST", "kind": "warn"})
+	if bool(sh.get("eng_priority_drive", false)):
+		chips.append({"text": "DRIVE DC", "kind": "info"})
+	if _sensors_fouled(sh):
+		chips.append({"text": "FOULED %ds" % int(ceil(float(sh["sensors_fouled_until"]) - game_time)), "kind": "bad"})
+	if _is_tired(sh) and not _is_hostile(sh):
+		chips.append({"text": "TIRED", "kind": "warn"})
 	var aw_chip := str(sh.get("auto_wedge", "manual"))
 	if aw_chip != "manual" and not _is_hostile(sh):
 		chips.append({"text": "AUTO-WEDGE %s" % aw_chip.substr(0, 3).to_upper(), "kind": "info"})
@@ -12118,6 +12417,16 @@ func _update_status() -> void:
 			if sp_i >= 0 and standing_posture_option.selected != sp_i:
 				standing_posture_option.select(sp_i)
 			standing_posture_option.disabled = replay_mode
+		if overthrust_check != null:
+			overthrust_check.set_pressed_no_signal(bool(pf.get("overthrust", false)))
+			overthrust_check.disabled = replay_mode
+		if drive_prio_check != null:
+			drive_prio_check.set_pressed_no_signal(bool(pf.get("eng_priority_drive", false)))
+			drive_prio_check.disabled = replay_mode
+		if missile_type_option != null:
+			missile_type_option.disabled = replay_mode
+		if carryover_check != null:
+			carryover_check.disabled = replay_mode or state != "plan"
 		cm_reserve_spin.editable = not replay_mode
 		cm_cover_check.disabled = replay_mode
 	if alert_option != null:
@@ -12366,7 +12675,9 @@ func _draw() -> void:
 			draw_colored_polygon(f_poly, col)
 		var eta: float = d / MISSILE_SPEED
 		# Just the count on the map; range and time when the salvo is selected or under the mouse.
-		var ltag := "LINK " if bool(m.get("linked", false)) else ("RV " if (int(m.get("link_id", 0)) > 0 and not bool(m.get("link_merged", false))) else "")
+		var mt_t := MissileTypesType.short_tag(str(m.get("missile_type", "standard")))
+		var m_pfx := (mt_t + " ") if mt_t != "" else ""
+		var ltag := m_pfx + ("LINK " if bool(m.get("linked", false)) else ("RV " if (int(m.get("link_id", 0)) > 0 and not bool(m.get("link_merged", false))) else ""))
 		if bool(m.get("linked", false)):
 			var link_ring_col := Color(1.0, 0.42, 0.3, 0.9) if hostile_msl else Color(0.5, 0.94, 1.0, 0.85)
 			draw_arc(ms, 7.5, 0.0, TAU, 16, link_ring_col, 1.5)
@@ -12403,6 +12714,7 @@ func _draw() -> void:
 	# Build 89: the ECM and point defense rings and tracers are replaced by the light show, drawn over
 	# the hulls further down (_draw_light_show). ecm_effects / pd_effects are still kept for timing.
 	_draw_explosions(mid_world, mid_screen, px)
+	_draw_ew_bursts_pods_and_debris(mid_world, mid_screen, px, view, font)
 
 	for s in friendlies:
 		if view.has_point(screen[str(s["id"])]):
@@ -12543,6 +12855,9 @@ func _event_description(event: Dictionary) -> String:
 		"missile_drive_exhausted": return "Salvo #%d exhausted its drive %.1f units from %s" % [int(payload.get("salvo_id", -1)), float(payload.get("distance", 0.0)), str(payload.get("target_id", "target"))]
 		"salvo_linked": return "Linked salvo #%d formed (%d missiles from %d ships) on %s" % [int(payload.get("salvo_id", -1)), int(payload.get("count", 0)), int(payload.get("ships", 1)), str(payload.get("target_id", "target"))]
 		"officer_casualty": return "Bridge casualty on %s: %s (%s) %s" % [str(payload.get("ship_id", "ship")), str(payload.get("role", "CO")), str(payload.get("name", "")), str(payload.get("status", "wia")).to_upper()]
+		"ew_burst": return "EW jammer #%d bursts (%d ships fouled, %d CMs disrupted)" % [int(payload.get("salvo_id", -1)), int(payload.get("ships_fouled", 0)), int(payload.get("cms_disrupted", 0))]
+		"escape_pods": return "%s launches %d escape pods" % [str(payload.get("ship_id", "ship")), int(payload.get("count", 0))]
+		"overthrust_burnout": return "%s %s impeller node burns out under Overthrust" % [str(payload.get("ship_id", "ship")), str(payload.get("node", "fwd"))]
 		"countermissile_launch": return "%s launched %d CMs against salvo #%d" % [str(payload.get("ship_id", "ship")), int(payload.get("cm_count", 0)), int(payload.get("salvo_id", -1))]
 		"ecm_fire": return "%s ECM defeated %d missiles" % [str(payload.get("ship_id", "ship")), int(payload.get("kills", 0))]
 		"point_defense_fire": return "%s PD fired %d boxes and defeated %d missiles" % [str(payload.get("ship_id", "ship")), int(payload.get("boxes", 0)), int(payload.get("kills", 0))]

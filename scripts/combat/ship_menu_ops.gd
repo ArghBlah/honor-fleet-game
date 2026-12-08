@@ -17,6 +17,7 @@ var auto_wedge_sub: PopupMenu
 var order_sub: PopupMenu
 var cm_sub: PopupMenu
 var alert_sub: PopupMenu
+var eng_sub: PopupMenu
 
 
 func _init(host) -> void:
@@ -44,6 +45,7 @@ func _build_ship_menu() -> void:
 	order_sub = _make_submenu("OrderSub")
 	cm_sub = _make_submenu("CmSub")
 	alert_sub = _make_submenu("AlertSub")
+	eng_sub = _make_submenu("EngSub")
 
 
 func _open_ship_menu(key: String, at: Vector2) -> void:
@@ -64,6 +66,7 @@ func _open_ship_menu(key: String, at: Vector2) -> void:
 	order_sub.clear()
 	cm_sub.clear()
 	alert_sub.clear()
+	eng_sub.clear()
 
 	g.ship_menu.add_separator("%s%s" % [active["name"], group_note])
 	g.ship_menu.add_item("Cancel move orders", g.MENU_CANCEL_MOVE)
@@ -141,6 +144,15 @@ func _open_ship_menu(key: String, at: Vector2) -> void:
 		alert_sub.set_item_checked(alert_sub.get_item_index(g.MENU_ALERT + i), cur_alert == level)
 	g.ship_menu.add_submenu_node_item("Crew alert: %s" % current_alert_label, alert_sub)
 
+	var ot_on = bool(active.get("overthrust", false))
+	var dp_on = bool(active.get("eng_priority_drive", false))
+	eng_sub.add_check_item("Emergency Overthrust (+35%% drive, burnout risk)", g.MENU_ENG_OVERTHRUST)
+	eng_sub.set_item_checked(eng_sub.get_item_index(g.MENU_ENG_OVERTHRUST), ot_on)
+	eng_sub.add_check_item("Priority Impeller Repair (+2 drive DC, -1 other)", g.MENU_ENG_DRIVE_PRIO)
+	eng_sub.set_item_checked(eng_sub.get_item_index(g.MENU_ENG_DRIVE_PRIO), dp_on)
+	var eng_summary = "Overthrust" if ot_on else ("Drive DC" if dp_on else "Normal")
+	g.ship_menu.add_submenu_node_item("Engineering: %s" % eng_summary, eng_sub)
+
 	g.ship_menu.add_separator("Emissions")
 	var silent_text = "Run silent"
 	if SilentRunningType.is_silent(active):
@@ -216,6 +228,10 @@ func _on_ship_menu(id: int) -> void:
 		g._cancel_move_orders()
 	elif id == g.MENU_BROADSIDE:
 		g._on_broadside()
+	elif id == g.MENU_ENG_DRIVE_PRIO:
+		g._toggle_drive_priority()
+	elif id == g.MENU_ENG_OVERTHRUST:
+		g._toggle_overthrust()
 	elif id >= g.MENU_STANDING_ORDER:
 		g._set_standing_order(["none", "engage", "screen", "standoff"][id - g.MENU_STANDING_ORDER])
 	elif id >= g.MENU_AUTO_WEDGE:
