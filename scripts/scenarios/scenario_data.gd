@@ -1,9 +1,12 @@
-# Build 100: Set-piece scenario data, JSON save/load (user://scenarios/), built-in scenarios,
-# and pure multi-zone deployment geometry helpers. No scene dependencies so it tests headlessly.
+# Build 101: Set-piece scenario data, JSON save/load (user://scenarios/), 10 built-in scenarios,
+# rotated elliptical/circular terrain geometry, density modifiers, reinforcements, per-ship overrides,
+# and pure multi-zone deployment helpers. No scene dependencies so it tests headlessly.
 class_name ScenarioData
 extends RefCounted
 
 const USER_DIR := "user://scenarios"
+const TERRAIN_MAX_RADIUS := 250.0
+const TERRAIN_MIN_RADIUS := 8.0
 
 const OBJECTIVE_KINDS := [
 	["defeat_enemies", "Defeat Enemy Fleet"],
@@ -12,10 +15,14 @@ const OBJECTIVE_KINDS := [
 	["rescue_extract", "Rescue Crippled Crew & Extract"],
 	["duel_commander", "Duel Named Enemy Commander"],
 	["investigate_neutral", "Investigate Suspicious Neutral Ship"],
+	["capture_ship", "Capture Enemy Flagship Intact"],
 ]
 
 const TRADER_ROLES := ["neutral", "vip", "suspicious"]
 const SUSPICIOUS_TRUTHS := ["random", "smuggler", "pirate", "innocent"]
+const DENSITY_LEVELS := ["light", "standard", "dense"]
+const REINF_TRIGGERS := ["turn", "first_contact", "vip_halfway"]
+const START_MODES := ["normal", "silent", "dark"]
 
 
 static func objective_label(kind: String) -> String:
@@ -48,10 +55,12 @@ static func blank_scenario(title: String = "New Custom Scenario") -> Dictionary:
 		"hidden_enemies": false,
 		"friendly_fleet": [],
 		"hostile_fleet": [],
+		"ship_overrides": {"friendly": [], "hostile": []},
 		"zones": [
-			{"id": "fz1", "side": "friendly", "name": "Friendly Zone 1", "rect": {"x": -40.0, "y": -55.0, "w": 60.0, "h": 110.0}},
-			{"id": "hz1", "side": "hostile", "name": "Hostile Zone 1", "rect": {"x": 180.0, "y": -55.0, "w": 60.0, "h": 110.0}},
+			{"id": "fz1", "side": "friendly", "name": "Friendly Zone 1", "facing_deg": "auto", "rect": {"x": -40.0, "y": -55.0, "w": 60.0, "h": 110.0}},
+			{"id": "hz1", "side": "hostile", "name": "Hostile Zone 1", "facing_deg": "auto", "rect": {"x": 180.0, "y": -55.0, "w": 60.0, "h": 110.0}},
 		],
+		"reinforcements": [],
 		"terrain": [],
 		"traders": [],
 		"crippled_ships": [],
@@ -66,40 +75,89 @@ static func blank_scenario(title: String = "New Custom Scenario") -> Dictionary:
 	}
 
 
-# ---------- Built-in Starter Set-Piece Scenarios ----------
+# ---------- 10 Built-in Set-Piece Scenarios (4 Build 100 + 6 Build 101) ----------
 
 static func builtin_scenarios() -> Array:
 	return [
 		{
-			"id": "convoy_meridian",
-			"name": "Convoy Run to Station Meridian",
-			"description": "Escort VIP freighter MS Meridian Star through a contested asteroid belt to Neutral Station Meridian. Optional: investigate a suspicious neutral vessel operating near the gas pocket.",
+			"id": "basilisk_station_sweep",
+			"name": "The Basilisk Station Sweep",
+			"description": "Inspired by On Basilisk Station: a lone RMN light cruiser and two fast picket destroyers patrol Basilisk Terminus while three suspicious merchants weave through the belts and a Havenite cruiser ambush lurks to the northeast.",
 			"builtin": true,
 			"stakes": "ordinary",
 			"hidden_enemies": false,
-			"friendly_fleet": [],
-			"hostile_fleet": [],
+			"friendly_fleet": ["courageous", "falcon", "falcon"],
+			"hostile_fleet": ["conqueror", "bastogne"],
+			"ship_overrides": {"friendly": [], "hostile": []},
 			"zones": [
-				{"id": "fz1", "side": "friendly", "name": "Escort Vanguard", "rect": {"x": -35.0, "y": -55.0, "w": 55.0, "h": 110.0}},
-				{"id": "hz1", "side": "hostile", "name": "Raider Ambush North", "rect": {"x": 140.0, "y": -105.0, "w": 65.0, "h": 65.0}},
-				{"id": "hz2", "side": "hostile", "name": "Raider Ambush South", "rect": {"x": 155.0, "y": 40.0, "w": 65.0, "h": 65.0}},
+				{"id": "fz1", "side": "friendly", "name": "Basilisk Orbit Picket", "facing_deg": -70.0, "rect": {"x": -30.0, "y": 35.0, "w": 65.0, "h": 55.0}},
+				{"id": "fz2", "side": "friendly", "name": "Northwest Recon Screen", "facing_deg": 20.0, "rect": {"x": -115.0, "y": -85.0, "w": 55.0, "h": 55.0}},
+				{"id": "hz1", "side": "hostile", "name": "Havenite Northeast Ambush", "facing_deg": 140.0, "rect": {"x": 145.0, "y": -150.0, "w": 65.0, "h": 65.0}},
 			],
+			"reinforcements": [],
 			"terrain": [
-				{"id": "ast1", "kind": "asteroid", "name": "Meridian Shoals", "pos": {"x": 95.0, "y": -25.0}, "radius": 26.0},
-				{"id": "neb1", "kind": "nebula", "name": "Amber Dust Pocket", "pos": {"x": 115.0, "y": 55.0}, "radius": 32.0},
-				{"id": "st1", "kind": "station", "name": "Station Meridian", "pos": {"x": 225.0, "y": -10.0}, "radius": 14.0},
-				{"id": "mf1", "kind": "minefield", "side": "hostile", "pos": {"x": 150.0, "y": -12.0}, "pods": 6},
+				{"id": "st_bas", "kind": "station", "name": "Basilisk Terminus", "pos": {"x": 0.0, "y": 5.0}, "radius": 16.0},
+				{"id": "ast_n", "kind": "asteroid", "name": "North Belt", "shape": "ellipse", "density": "standard", "pos": {"x": 55.0, "y": -75.0}, "radius": 52.0, "radius_x": 70.0, "radius_y": 20.0, "rotation_deg": -20.0},
+				{"id": "ast_s", "kind": "asteroid", "name": "Outer Shoals", "shape": "ellipse", "density": "standard", "pos": {"x": 95.0, "y": 65.0}, "radius": 48.0, "radius_x": 62.0, "radius_y": 20.0, "rotation_deg": 25.0},
+			],
+			"traders": [
+				{
+					"id": "tr_b1", "name": "MV Medusa Star", "role": "suspicious", "suspicious_truth": "innocent",
+					"speed": 0.65,
+					"waypoints": [{"x": -55.0, "y": -30.0}, {"x": 35.0, "y": -15.0}, {"x": -20.0, "y": -65.0}],
+				},
+				{
+					"id": "tr_b2", "name": "MV Red Comet", "role": "suspicious", "suspicious_truth": "smuggler",
+					"speed": 0.72,
+					"waypoints": [{"x": 45.0, "y": 55.0}, {"x": 90.0, "y": 15.0}, {"x": 65.0, "y": 85.0}],
+				},
+				{
+					"id": "tr_b3", "name": "MV Iron Swan", "role": "suspicious", "suspicious_truth": "pirate",
+					"speed": 0.70,
+					"waypoints": [{"x": 85.0, "y": -45.0}, {"x": 120.0, "y": 30.0}, {"x": 55.0, "y": -10.0}],
+				},
+			],
+			"crippled_ships": [],
+			"primary_objective": {
+				"kind": "investigate_neutral", "target_id": "", "turns_needed": 1, "commander_id": "",
+				"label": "Board & inspect all 3 suspicious merchants",
+			},
+			"optional_objectives": [
+				{"kind": "defeat_enemies", "target_id": "", "reward_req": 15, "label": "Drive off or destroy the Havenite ambush ships"},
+			],
+		},
+		{
+			"id": "convoy_meridian",
+			"name": "Convoy Run to Station Meridian",
+			"description": "Escort VIP freighter MS Meridian Star diagonally northeast from the outer jump rim to Neutral Station Meridian while Havenite raiders spring a north/south pincer.",
+			"builtin": true,
+			"stakes": "ordinary",
+			"hidden_enemies": false,
+			"friendly_fleet": ["apollo", "chanson", "falcon", "falcon"],
+			"hostile_fleet": ["conqueror", "brilliance", "bastogne", "bastogne"],
+			"ship_overrides": {"friendly": [], "hostile": []},
+			"zones": [
+				{"id": "fz1", "side": "friendly", "name": "Southwest Convoy Entry", "facing_deg": -35.0, "rect": {"x": -145.0, "y": 55.0, "w": 65.0, "h": 65.0}},
+				{"id": "hz1", "side": "hostile", "name": "North Ridge Raiders", "facing_deg": 115.0, "rect": {"x": -15.0, "y": -155.0, "w": 70.0, "h": 55.0}},
+				{"id": "hz2", "side": "hostile", "name": "Southeast Flankers", "facing_deg": -135.0, "rect": {"x": 110.0, "y": 65.0, "w": 65.0, "h": 60.0}},
+			],
+			"reinforcements": [],
+			"terrain": [
+				{"id": "ast1", "kind": "asteroid", "name": "Meridian Shoals", "shape": "ellipse", "density": "standard", "pos": {"x": 20.0, "y": -15.0}, "radius": 38.0, "radius_x": 52.0, "radius_y": 20.0, "rotation_deg": -30.0},
+				{"id": "neb1", "kind": "nebula", "name": "Amber Dust Pocket", "shape": "circle", "density": "standard", "pos": {"x": 85.0, "y": 35.0}, "radius": 36.0, "radius_x": 36.0, "radius_y": 36.0, "rotation_deg": 0.0},
+				{"id": "st1", "kind": "station", "name": "Station Meridian", "pos": {"x": 165.0, "y": -115.0}, "radius": 16.0},
+				{"id": "mf1", "kind": "minefield", "side": "hostile", "pos": {"x": 85.0, "y": -55.0}, "pods": 6, "known": false},
 			],
 			"traders": [
 				{
 					"id": "tr_vip", "name": "MS Meridian Star (VIP)", "role": "vip", "suspicious_truth": "innocent",
-					"speed": 1.05,
-					"waypoints": [{"x": 5.0, "y": -5.0}, {"x": 115.0, "y": -8.0}, {"x": 225.0, "y": -10.0}],
+					"speed": 1.10,
+					"waypoints": [{"x": -95.0, "y": 70.0}, {"x": 45.0, "y": -35.0}, {"x": 165.0, "y": -115.0}],
 				},
 				{
 					"id": "tr_sus", "name": "MV Kestrel Drift", "role": "suspicious", "suspicious_truth": "random",
 					"speed": 0.65,
-					"waypoints": [{"x": 85.0, "y": 60.0}, {"x": 140.0, "y": 45.0}, {"x": 95.0, "y": 25.0}],
+					"waypoints": [{"x": 55.0, "y": 45.0}, {"x": 115.0, "y": 15.0}, {"x": 75.0, "y": 65.0}],
 				},
 			],
 			"crippled_ships": [],
@@ -114,28 +172,30 @@ static func builtin_scenarios() -> Array:
 		{
 			"id": "hold_silesia_jump",
 			"name": "Hold the Silesia Jump Point",
-			"description": "Defend Hyper Limit Alpha for 5 consecutive turns against a two-pronged Havenite assault. Friendly forces can deploy across two flanking picket zones with pre-laid defensive mines.",
+			"description": "Defend Hyper Limit Alpha at the center of the map for 5 consecutive turns against a two-pronged Havenite assault. Friendly forces hold inner north & south pickets supported by a Daedalus minelayer.",
 			"builtin": true,
 			"stakes": "must_hold",
 			"hidden_enemies": false,
-			"friendly_fleet": [],
-			"hostile_fleet": [],
+			"friendly_fleet": ["crusader", "apollo", "courageous", "daedalus"],
+			"hostile_fleet": ["mars_b", "sword", "conqueror", "brilliance", "bastogne"],
+			"ship_overrides": {"friendly": [], "hostile": []},
 			"zones": [
-				{"id": "fz1", "side": "friendly", "name": "Jump Picket North", "rect": {"x": -10.0, "y": -75.0, "w": 55.0, "h": 55.0}},
-				{"id": "fz2", "side": "friendly", "name": "Jump Picket South", "rect": {"x": -10.0, "y": 20.0, "w": 55.0, "h": 55.0}},
-				{"id": "hz1", "side": "hostile", "name": "Assault Wing Alpha", "rect": {"x": 175.0, "y": -90.0, "w": 60.0, "h": 70.0}},
-				{"id": "hz2", "side": "hostile", "name": "Assault Wing Beta", "rect": {"x": 175.0, "y": 20.0, "w": 60.0, "h": 70.0}},
+				{"id": "fz1", "side": "friendly", "name": "Inner Picket North", "facing_deg": 20.0, "rect": {"x": -40.0, "y": -85.0, "w": 75.0, "h": 45.0}},
+				{"id": "fz2", "side": "friendly", "name": "Inner Picket South", "facing_deg": -20.0, "rect": {"x": -40.0, "y": 40.0, "w": 75.0, "h": 45.0}},
+				{"id": "hz1", "side": "hostile", "name": "Assault Wing Northeast", "facing_deg": 150.0, "rect": {"x": 145.0, "y": -135.0, "w": 65.0, "h": 65.0}},
+				{"id": "hz2", "side": "hostile", "name": "Assault Wing Southeast", "facing_deg": -150.0, "rect": {"x": 145.0, "y": 70.0, "w": 65.0, "h": 65.0}},
 			],
+			"reinforcements": [],
 			"terrain": [
-				{"id": "jp1", "kind": "jump_point", "name": "Hyper Limit Alpha", "pos": {"x": 65.0, "y": 0.0}, "radius": 28.0},
-				{"id": "ast1", "kind": "asteroid", "name": "Inner Belt", "pos": {"x": 115.0, "y": -45.0}, "radius": 22.0},
-				{"id": "mf1", "kind": "minefield", "side": "friendly", "pos": {"x": 100.0, "y": 22.0}, "pods": 6},
+				{"id": "jp1", "kind": "jump_point", "name": "Hyper Limit Alpha", "pos": {"x": 0.0, "y": 0.0}, "radius": 30.0},
+				{"id": "ast1", "kind": "asteroid", "name": "Inner Belt", "shape": "circle", "density": "standard", "pos": {"x": 75.0, "y": -45.0}, "radius": 24.0, "radius_x": 24.0, "radius_y": 24.0, "rotation_deg": 0.0},
+				{"id": "mf1", "kind": "minefield", "side": "friendly", "pos": {"x": 60.0, "y": 24.0}, "pods": 6, "known": true},
 			],
 			"traders": [
 				{
 					"id": "tr_neut", "name": "MV Free Trader", "role": "neutral", "suspicious_truth": "innocent",
 					"speed": 0.75,
-					"waypoints": [{"x": 55.0, "y": -95.0}, {"x": 65.0, "y": 0.0}, {"x": 55.0, "y": 95.0}],
+					"waypoints": [{"x": -10.0, "y": -110.0}, {"x": 0.0, "y": 0.0}, {"x": -10.0, "y": 110.0}],
 				},
 			],
 			"crippled_ships": [],
@@ -150,23 +210,26 @@ static func builtin_scenarios() -> Array:
 		{
 			"id": "operation_lifeboat",
 			"name": "Operation Lifeboat",
-			"description": "HMS Valiant lies crippled near an asteroid shoal. Close within 20 hexes to board and evacuate her surviving crew, then withdraw the rescuing ship safely off the battle map!",
+			"description": "HMS Valiant lies crippled in the southeast quadrant. Sprint down from the northwest with a fast cruiser division to board and evacuate her crew, then withdraw the rescuing ship safely off the map!",
 			"builtin": true,
 			"stakes": "ordinary",
 			"hidden_enemies": false,
-			"friendly_fleet": [],
-			"hostile_fleet": [],
+			"friendly_fleet": ["star_knight", "courageous", "chanson", "falcon"],
+			"hostile_fleet": ["sword", "conqueror", "brilliance", "bastogne"],
+			"ship_overrides": {"friendly": [], "hostile": []},
 			"zones": [
-				{"id": "fz1", "side": "friendly", "name": "Rescue Task Force", "rect": {"x": -45.0, "y": -50.0, "w": 55.0, "h": 100.0}},
-				{"id": "hz1", "side": "hostile", "name": "Enemy Blockade", "rect": {"x": 165.0, "y": -60.0, "w": 60.0, "h": 120.0}},
+				{"id": "fz1", "side": "friendly", "name": "Northwest Rescue Force", "facing_deg": 40.0, "rect": {"x": -145.0, "y": -135.0, "w": 65.0, "h": 65.0}},
+				{"id": "hz1", "side": "hostile", "name": "East Blockade", "facing_deg": 180.0, "rect": {"x": 135.0, "y": -30.0, "w": 60.0, "h": 75.0}},
+				{"id": "hz2", "side": "hostile", "name": "South Blockade", "facing_deg": -105.0, "rect": {"x": 20.0, "y": 120.0, "w": 75.0, "h": 55.0}},
 			],
+			"reinforcements": [],
 			"terrain": [
-				{"id": "ast1", "kind": "asteroid", "name": "Valiant Shoal", "pos": {"x": 75.0, "y": -15.0}, "radius": 24.0},
-				{"id": "neb1", "kind": "nebula", "name": "Ion Veil", "pos": {"x": 120.0, "y": 35.0}, "radius": 30.0},
+				{"id": "ast1", "kind": "asteroid", "name": "Valiant Shoal", "shape": "ellipse", "density": "standard", "pos": {"x": -15.0, "y": -15.0}, "radius": 34.0, "radius_x": 44.0, "radius_y": 20.0, "rotation_deg": 45.0},
+				{"id": "neb1", "kind": "nebula", "name": "Ion Veil", "shape": "circle", "density": "standard", "pos": {"x": 85.0, "y": 75.0}, "radius": 32.0, "radius_x": 32.0, "radius_y": 32.0, "rotation_deg": 0.0},
 			],
 			"traders": [],
 			"crippled_ships": [
-				{"id": "crp1", "name": "HMS Valiant (Crippled)", "pos": {"x": 92.0, "y": 14.0}, "crew_count": 145},
+				{"id": "crp1", "name": "HMS Valiant (Crippled)", "pos": {"x": 45.0, "y": 35.0}, "crew_count": 145},
 			],
 			"primary_objective": {
 				"kind": "rescue_extract", "target_id": "crp1", "turns_needed": 1, "commander_id": "",
@@ -179,19 +242,21 @@ static func builtin_scenarios() -> Array:
 		{
 			"id": "duel_iron_duke",
 			"name": "Duel of the Iron Duke",
-			"description": "Legendary commander Alistair Mercer commands the enemy flagship hidden behind the Veil Nebula. Hunt down and destroy or force the surrender of his flagship.",
+			"description": "North-vs-South clash: Legendary commander Alistair Mercer prowls the northern rim behind an east-west Veil Nebula. Hunt north with your Reliant battlecruiser group and defeat his flagship.",
 			"builtin": true,
 			"stakes": "ordinary",
 			"hidden_enemies": true,
-			"friendly_fleet": [],
-			"hostile_fleet": [],
+			"friendly_fleet": ["reliant", "star_knight", "crusader", "apollo", "falcon"],
+			"hostile_fleet": ["mars_b", "sword", "sword", "conqueror", "brilliance"],
+			"ship_overrides": {"friendly": [], "hostile": []},
 			"zones": [
-				{"id": "fz1", "side": "friendly", "name": "Hunter-Killer West", "rect": {"x": -40.0, "y": -60.0, "w": 55.0, "h": 120.0}},
-				{"id": "hz1", "side": "hostile", "name": "Mercer's Flag Group", "rect": {"x": 165.0, "y": -55.0, "w": 60.0, "h": 110.0}},
+				{"id": "fz1", "side": "friendly", "name": "Southern Hunter-Killers", "facing_deg": -90.0, "rect": {"x": -65.0, "y": 115.0, "w": 130.0, "h": 55.0}},
+				{"id": "hz1", "side": "hostile", "name": "Mercer's Northern Flag Group", "facing_deg": 90.0, "rect": {"x": -60.0, "y": -175.0, "w": 130.0, "h": 55.0}},
 			],
+			"reinforcements": [],
 			"terrain": [
-				{"id": "neb1", "kind": "nebula", "name": "The Veil Nebula", "pos": {"x": 95.0, "y": 0.0}, "radius": 44.0},
-				{"id": "st1", "kind": "station", "name": "Listening Post Nine", "pos": {"x": 45.0, "y": -75.0}, "radius": 12.0},
+				{"id": "neb1", "kind": "nebula", "name": "The Veil Nebula", "shape": "ellipse", "density": "dense", "pos": {"x": 0.0, "y": -25.0}, "radius": 68.0, "radius_x": 92.0, "radius_y": 36.0, "rotation_deg": 0.0},
+				{"id": "st1", "kind": "station", "name": "Listening Post Nine", "pos": {"x": -110.0, "y": -20.0}, "radius": 14.0},
 			],
 			"traders": [],
 			"crippled_ships": [],
@@ -201,10 +266,193 @@ static func builtin_scenarios() -> Array:
 			},
 			"optional_objectives": [],
 		},
+		{
+			"id": "double_blind_dust",
+			"name": "Double-Blind in the Dust",
+			"description": "A colossal dense dust divide splits the map vertically. Your cruiser pickets deploy at opposite far-west corners (heavy light-speed intel lag), while Ghost Captain Linnea Solberg's squadron lurks Dark inside the cloud.",
+			"builtin": true,
+			"stakes": "ordinary",
+			"hidden_enemies": true,
+			"friendly_fleet": ["prince_consort", "courageous", "courageous", "chanson", "falcon"],
+			"hostile_fleet": ["sword", "conqueror", "brilliance", "bastogne"],
+			"ship_overrides": {
+				"friendly": [],
+				"hostile": [
+					{"hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "dark", "commander_id": "ghost_captain"},
+					{"hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "dark", "commander_id": ""},
+					{"hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "silent", "commander_id": ""},
+					{"hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "silent", "commander_id": ""},
+				],
+			},
+			"zones": [
+				{"id": "fz1", "side": "friendly", "name": "Far Northwest Picket", "facing_deg": 30.0, "rect": {"x": -155.0, "y": -145.0, "w": 60.0, "h": 60.0}},
+				{"id": "fz2", "side": "friendly", "name": "Far Southwest Picket", "facing_deg": -30.0, "rect": {"x": -155.0, "y": 85.0, "w": 60.0, "h": 60.0}},
+				{"id": "hz1", "side": "hostile", "name": "Central Cloud Ambush", "facing_deg": 180.0, "rect": {"x": -10.0, "y": -55.0, "w": 65.0, "h": 110.0}},
+			],
+			"reinforcements": [],
+			"terrain": [
+				{"id": "neb_wall", "kind": "nebula", "name": "The Great Dust Divide", "shape": "ellipse", "density": "dense", "pos": {"x": 20.0, "y": 0.0}, "radius": 92.0, "radius_x": 50.0, "radius_y": 155.0, "rotation_deg": 0.0},
+			],
+			"traders": [],
+			"crippled_ships": [],
+			"primary_objective": {
+				"kind": "defeat_enemies", "target_id": "", "turns_needed": 1, "commander_id": "",
+				"label": "Locate and defeat the hidden ambush squadron",
+			},
+			"optional_objectives": [
+				{"kind": "duel_commander", "target_id": "", "reward_req": 12, "commander_id": "ghost_captain", "label": "Defeat Ghost Captain Linnea Solberg"},
+			],
+		},
+		{
+			"id": "silesian_escort_gauntlet",
+			"name": "The Silesian Escort Gauntlet",
+			"description": "North-to-South convoy gauntlet: two VIP freighters run hostile minefields straight south toward Station Silesia while raiders strike from east & west flanks and reinforcements drop at the halfway mark.",
+			"builtin": true,
+			"stakes": "ordinary",
+			"hidden_enemies": false,
+			"friendly_fleet": ["star_knight", "apollo", "courageous", "falcon", "falcon"],
+			"hostile_fleet": ["conqueror", "brilliance", "bastogne", "bastogne"],
+			"ship_overrides": {"friendly": [], "hostile": []},
+			"zones": [
+				{"id": "fz1", "side": "friendly", "name": "North Convoy Entry", "facing_deg": 90.0, "rect": {"x": -65.0, "y": -175.0, "w": 130.0, "h": 50.0}},
+				{"id": "hz1", "side": "hostile", "name": "West Flank Raiders", "facing_deg": 15.0, "rect": {"x": -170.0, "y": -45.0, "w": 55.0, "h": 75.0}},
+				{"id": "hz2", "side": "hostile", "name": "East Flank Raiders", "facing_deg": 165.0, "rect": {"x": 115.0, "y": 5.0, "w": 55.0, "h": 75.0}},
+			],
+			"reinforcements": [
+				{"id": "rf_s1", "side": "hostile", "name": "Intercept Cruisers", "pos": {"x": 135.0, "y": 115.0}, "trigger": "vip_halfway", "trigger_turn": 5, "ships": ["sword", "brilliance"]},
+			],
+			"terrain": [
+				{"id": "st_sil", "kind": "station", "name": "Station Silesia", "pos": {"x": 0.0, "y": 170.0}, "radius": 18.0},
+				{"id": "ast_g1", "kind": "asteroid", "name": "Gauntlet Rocks", "shape": "ellipse", "density": "dense", "pos": {"x": -48.0, "y": 15.0}, "radius": 40.0, "radius_x": 22.0, "radius_y": 56.0, "rotation_deg": 15.0},
+				{"id": "mf_g1", "kind": "minefield", "side": "hostile", "pos": {"x": 28.0, "y": 15.0}, "pods": 6, "known": false},
+				{"id": "mf_g2", "kind": "minefield", "side": "hostile", "pos": {"x": -22.0, "y": 85.0}, "pods": 6, "known": false},
+			],
+			"traders": [
+				{
+					"id": "tr_vip1", "name": "MS Golden Fleece (VIP 1)", "role": "vip", "suspicious_truth": "innocent",
+					"speed": 1.05,
+					"waypoints": [{"x": -18.0, "y": -135.0}, {"x": -6.0, "y": 15.0}, {"x": 0.0, "y": 170.0}],
+				},
+				{
+					"id": "tr_vip2", "name": "MS Silver Arrow (VIP 2)", "role": "vip", "suspicious_truth": "innocent",
+					"speed": 0.92,
+					"waypoints": [{"x": 22.0, "y": -150.0}, {"x": 18.0, "y": 35.0}, {"x": 0.0, "y": 170.0}],
+				},
+			],
+			"crippled_ships": [],
+			"primary_objective": {
+				"kind": "escort_vip", "target_id": "st_sil", "vip_id": "", "turns_needed": 1, "commander_id": "",
+				"label": "Escort at least one VIP freighter to Station Silesia",
+			},
+			"optional_objectives": [
+				{"kind": "defeat_enemies", "target_id": "", "reward_req": 14, "label": "Destroy or drive off the raider squadrons"},
+			],
+		},
+		{
+			"id": "operation_broken_spear",
+			"name": "Operation Broken Spear",
+			"description": "HMS Broken Spear lies crippled in the northeast behind a diagonal asteroid screen. Sprint from the southwest on Emergency Overthrust before Havenite reinforcements hyper-translate from the north on Turn 4!",
+			"builtin": true,
+			"stakes": "ordinary",
+			"hidden_enemies": false,
+			"friendly_fleet": ["reliant", "courageous", "falcon", "falcon"],
+			"hostile_fleet": ["sword", "conqueror", "bastogne"],
+			"ship_overrides": {"friendly": [], "hostile": []},
+			"zones": [
+				{"id": "fz1", "side": "friendly", "name": "Southwest Extraction Force", "facing_deg": -30.0, "rect": {"x": -150.0, "y": 65.0, "w": 65.0, "h": 65.0}},
+				{"id": "hz1", "side": "hostile", "name": "Eastern Guard Picket", "facing_deg": 170.0, "rect": {"x": 145.0, "y": -65.0, "w": 60.0, "h": 85.0}},
+			],
+			"reinforcements": [
+				{"id": "rf_bs1", "side": "hostile", "name": "Northern Hunter Wave", "pos": {"x": 35.0, "y": -160.0}, "trigger": "turn", "trigger_turn": 4, "ships": ["mars_b", "brilliance"]},
+			],
+			"terrain": [
+				{"id": "ast_bs", "kind": "asteroid", "name": "Broken Spear Screen", "shape": "ellipse", "density": "standard", "pos": {"x": 0.0, "y": 5.0}, "radius": 52.0, "radius_x": 22.0, "radius_y": 72.0, "rotation_deg": -35.0},
+				{"id": "neb_bs", "kind": "nebula", "name": "Refuge Cloud", "shape": "circle", "density": "light", "pos": {"x": -65.0, "y": -65.0}, "radius": 36.0, "radius_x": 36.0, "radius_y": 36.0, "rotation_deg": 0.0},
+			],
+			"traders": [],
+			"crippled_ships": [
+				{"id": "crp_bs", "name": "HMS Broken Spear (Crippled)", "pos": {"x": 85.0, "y": -55.0}, "crew_count": 210},
+			],
+			"primary_objective": {
+				"kind": "rescue_extract", "target_id": "crp_bs", "turns_needed": 1, "commander_id": "",
+				"label": "Evacuate HMS Broken Spear & withdraw off map",
+			},
+			"optional_objectives": [
+				{"kind": "defeat_enemies", "target_id": "", "reward_req": 15, "label": "Defeat all hostile forces including reinforcements"},
+			],
+		},
+		{
+			"id": "admirals_trap",
+			"name": "The Admiral's Trap",
+			"description": "Legendary Commander Alistair Mercer's Astra-class Superdreadnought holds the east under Must Hold stakes, with a hidden flanking wing in the southern shroud ready to spring on first contact. Optional: capture the flagship intact with Marines!",
+			"builtin": true,
+			"stakes": "must_hold",
+			"hidden_enemies": false,
+			"friendly_fleet": ["reliant", "star_knight", "prince_consort", "crusader", "apollo", "courageous"],
+			"hostile_fleet": ["astra", "mars_b", "sword", "conqueror"],
+			"ship_overrides": {
+				"friendly": [],
+				"hostile": [
+					{"hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": "iron_duke"},
+				],
+			},
+			"zones": [
+				{"id": "fz1", "side": "friendly", "name": "Western Strike Wall", "facing_deg": 0.0, "rect": {"x": -155.0, "y": -60.0, "w": 60.0, "h": 120.0}},
+				{"id": "hz1", "side": "hostile", "name": "Mercer's Battle Line", "facing_deg": 180.0, "rect": {"x": 105.0, "y": -60.0, "w": 65.0, "h": 120.0}},
+			],
+			"reinforcements": [
+				{"id": "rf_at1", "side": "hostile", "name": "Southern Shroud Ambush", "pos": {"x": 0.0, "y": 145.0}, "trigger": "first_contact", "trigger_turn": 3, "ships": ["sword", "brilliance", "bastogne"]},
+			],
+			"terrain": [
+				{"id": "neb_at", "kind": "nebula", "name": "Southern Shroud", "shape": "ellipse", "density": "dense", "pos": {"x": 0.0, "y": 125.0}, "radius": 52.0, "radius_x": 72.0, "radius_y": 32.0, "rotation_deg": 0.0},
+			],
+			"traders": [],
+			"crippled_ships": [],
+			"primary_objective": {
+				"kind": "duel_commander", "target_id": "", "turns_needed": 1, "commander_id": "iron_duke",
+				"label": "Defeat Legendary Commander Alistair Mercer",
+			},
+			"optional_objectives": [
+				{"kind": "capture_ship", "target_id": "", "reward_req": 20, "label": "Capture enemy flagship intact with Marines"},
+			],
+		},
+		{
+			"id": "wormhole_junction_attrition",
+			"name": "Wormhole Junction Attrition",
+			"description": "Garrison the central Wormhole Junction for 8 turns with a compact RMN division and pre-laid minefields against Wave 1 from the east and a Turn-4 flanking wave hyper-translating from the northwest!",
+			"builtin": true,
+			"stakes": "must_hold",
+			"hidden_enemies": false,
+			"friendly_fleet": ["reliant", "crusader", "apollo", "daedalus", "falcon"],
+			"hostile_fleet": ["mars_b", "sword", "conqueror", "bastogne"],
+			"ship_overrides": {"friendly": [], "hostile": []},
+			"zones": [
+				{"id": "fz1", "side": "friendly", "name": "Central Junction Garrison", "facing_deg": 0.0, "rect": {"x": -35.0, "y": -45.0, "w": 70.0, "h": 90.0}},
+				{"id": "hz1", "side": "hostile", "name": "Eastern Assault Wave", "facing_deg": 180.0, "rect": {"x": 165.0, "y": -65.0, "w": 60.0, "h": 130.0}},
+			],
+			"reinforcements": [
+				{"id": "rf_wj1", "side": "hostile", "name": "Northwest Flanking Wave", "pos": {"x": -155.0, "y": -130.0}, "trigger": "turn", "trigger_turn": 4, "ships": ["mars_b", "conqueror", "brilliance"]},
+			],
+			"terrain": [
+				{"id": "jp_wj", "kind": "jump_point", "name": "Wormhole Junction Alpha", "pos": {"x": 0.0, "y": 0.0}, "radius": 34.0},
+				{"id": "mf_wj1", "kind": "minefield", "side": "friendly", "pos": {"x": 65.0, "y": -28.0}, "pods": 6, "known": true},
+				{"id": "mf_wj2", "kind": "minefield", "side": "friendly", "pos": {"x": 65.0, "y": 28.0}, "pods": 6, "known": true},
+				{"id": "ast_wj", "kind": "asteroid", "name": "Junction Debris Field", "shape": "ellipse", "density": "light", "pos": {"x": -35.0, "y": 75.0}, "radius": 38.0, "radius_x": 54.0, "radius_y": 22.0, "rotation_deg": -20.0},
+			],
+			"traders": [],
+			"crippled_ships": [],
+			"primary_objective": {
+				"kind": "hold_zone", "target_id": "jp_wj", "turns_needed": 8, "commander_id": "",
+				"label": "Hold Wormhole Junction Alpha for 8 turns",
+			},
+			"optional_objectives": [
+				{"kind": "defeat_enemies", "target_id": "", "reward_req": 18, "label": "Annihilate both enemy waves"},
+			],
+		},
 	]
 
 
-# ---------- Save / Load User Scenarios (user://scenarios/*.json) ----------
+# ---------- Save / Load / Delete User Scenarios (user://scenarios/*.json) ----------
 
 static func save_scenario(sc: Dictionary) -> String:
 	var copy: Dictionary = sc.duplicate(true)
@@ -222,9 +470,13 @@ static func save_scenario(sc: Dictionary) -> String:
 
 
 static func delete_user_scenario(sid: String) -> bool:
-	var path := "%s/%s.json" % [USER_DIR, sid]
+	var clean_id := slugify(sid)
+	var path := "%s/%s.json" % [USER_DIR, clean_id]
 	if FileAccess.file_exists(path):
 		return DirAccess.remove_absolute(ProjectSettings.globalize_path(path)) == OK
+	var raw_path := "%s/%s.json" % [USER_DIR, sid]
+	if FileAccess.file_exists(raw_path):
+		return DirAccess.remove_absolute(ProjectSettings.globalize_path(raw_path)) == OK
 	return false
 
 
@@ -260,7 +512,7 @@ static func load_all_scenarios() -> Array:
 	return out
 
 
-# ---------- Pure Multi-Zone Deployment Geometry Helpers ----------
+# ---------- Pure Multi-Zone Deployment & Elliptical Terrain Geometry ----------
 
 static func zone_rect(z: Dictionary) -> Rect2:
 	var r: Dictionary = z.get("rect", {})
@@ -297,8 +549,6 @@ static func clamp_to_nearest_zone(point: Vector2, zones: Array) -> Vector2:
 	return best_p
 
 
-# Distribute `count` ships evenly across all zones for a side (avoiding clumping into one spot).
-# Returns Array of {"pos": Vector2, "zone_idx": int}.
 static func distribute_positions(count: int, zones: Array, spacing: float = 8.0) -> Array:
 	var out: Array = []
 	if count <= 0 or zones.is_empty():
@@ -321,6 +571,38 @@ static func distribute_positions(count: int, zones: Array, spacing: float = 8.0)
 	return out
 
 
+static func terrain_radii(t_item: Dictionary) -> Vector2:
+	var base_r := clampf(float(t_item.get("radius", 24.0)), TERRAIN_MIN_RADIUS, TERRAIN_MAX_RADIUS)
+	if str(t_item.get("shape", "circle")) == "ellipse":
+		var rx := clampf(float(t_item.get("radius_x", base_r * 1.6)), TERRAIN_MIN_RADIUS, TERRAIN_MAX_RADIUS)
+		var ry := clampf(float(t_item.get("radius_y", base_r * 0.65)), TERRAIN_MIN_RADIUS, TERRAIN_MAX_RADIUS)
+		return Vector2(rx, ry)
+	return Vector2(base_r, base_r)
+
+
+static func terrain_sensor_mult(kind: String, density: String) -> float:
+	if kind == "nebula":
+		match density:
+			"light": return 0.60
+			"dense": return 0.25
+		return 0.40
+	if kind == "asteroid":
+		match density:
+			"light": return 0.72
+			"dense": return 0.38
+		return 0.55
+	return 1.0
+
+
+static func terrain_mql_penalty(kind: String, density: String) -> int:
+	if kind != "asteroid":
+		return 0
+	match density:
+		"light": return 1
+		"dense": return 3
+	return 2
+
+
 static func point_in_circle(pt: Vector2, center: Vector2, radius: float) -> bool:
 	return pt.distance_squared_to(center) <= radius * radius
 
@@ -333,3 +615,30 @@ static func segment_hits_circle(a: Vector2, b: Vector2, center: Vector2, radius:
 	var t := clampf((center - a).dot(ab) / len_sq, 0.0, 1.0)
 	var closest := a + ab * t
 	return closest.distance_squared_to(center) <= radius * radius
+
+
+# Transform point/segment into unit-circle space of a rotated ellipse (works identically for circles!).
+static func point_in_terrain(pt: Vector2, center: Vector2, radii: Vector2, rot_deg: float) -> bool:
+	var local := (pt - center).rotated(-deg_to_rad(rot_deg))
+	var nx := local.x / maxf(1.0, radii.x)
+	var ny := local.y / maxf(1.0, radii.y)
+	return nx * nx + ny * ny <= 1.0
+
+
+static func segment_hits_terrain(a: Vector2, b: Vector2, center: Vector2, radii: Vector2, rot_deg: float) -> bool:
+	var rad_rot := -deg_to_rad(rot_deg)
+	var la := (a - center).rotated(rad_rot)
+	var lb := (b - center).rotated(rad_rot)
+	var ua := Vector2(la.x / maxf(1.0, radii.x), la.y / maxf(1.0, radii.y))
+	var ub := Vector2(lb.x / maxf(1.0, radii.x), lb.y / maxf(1.0, radii.y))
+	return segment_hits_circle(ua, ub, Vector2.ZERO, 1.0)
+
+
+static func ellipse_points(center: Vector2, radii_px: Vector2, rot_deg: float, segments: int = 56) -> PackedVector2Array:
+	var pts := PackedVector2Array()
+	var rot := deg_to_rad(rot_deg)
+	for i in range(segments):
+		var ang := TAU * float(i) / float(segments)
+		var local := Vector2(cos(ang) * radii_px.x, sin(ang) * radii_px.y).rotated(rot)
+		pts.append(center + local)
+	return pts

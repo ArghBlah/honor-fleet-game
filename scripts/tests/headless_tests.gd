@@ -84,6 +84,8 @@ func _initialize() -> void:
 	_test_build_98_salvo_pruning()
 	_test_build_99_options_abc()
 	_test_build_100_scenarios()
+	_test_build_101_editor_and_scenarios()
+	_test_build_102_scenario_fleets_and_zones()
 	print("Headless tests: %d passed, %d failed." % [passes, failures])
 	quit(1 if failures > 0 else 0)
 
@@ -892,7 +894,7 @@ func _test_build_99_options_abc() -> void:
 
 func _test_build_100_scenarios() -> void:
 	var builtins := ScenarioDataType.builtin_scenarios()
-	_check(builtins.size() == 4, "Build 100: 4 built-in set-piece scenarios available")
+	_check(builtins.size() == 10, "Build 100/101: 10 built-in set-piece scenarios available")
 	_check(ScenarioDataType.slugify("Hold the Silesia Jump Point!") == "hold_the_silesia_jump_point", "Build 100: slugify produces clean scenario filename")
 	var zones := [
 		{"id": "fz1", "side": "friendly", "rect": {"x": -40.0, "y": -80.0, "w": 40.0, "h": 40.0}},
@@ -907,4 +909,39 @@ func _test_build_100_scenarios() -> void:
 	_check(dist.size() == 4 and int(dist[0]["zone_idx"]) == 0 and int(dist[1]["zone_idx"]) == 1, "Build 100: ships distribute evenly across multiple deployment zones")
 	_check(ScenarioDataType.segment_hits_circle(Vector2(0.0, 0.0), Vector2(100.0, 0.0), Vector2(50.0, 5.0), 15.0), "Build 100: asteroid/nebula line-of-sight intersection works")
 	_check(not ScenarioDataType.segment_hits_circle(Vector2(0.0, 0.0), Vector2(100.0, 0.0), Vector2(50.0, 40.0), 15.0), "Build 100: clear line-of-sight misses distant terrain")
+
+func _test_build_101_editor_and_scenarios() -> void:
+	# Rotated elliptical terrain geometry (150 x 40 hx belt rotated 90 deg -> vertical belt)
+	var center := Vector2(100.0, 0.0)
+	var radii := Vector2(120.0, 30.0)
+	_check(ScenarioDataType.point_in_terrain(Vector2(100.0, 95.0), center, radii, 90.0), "Build 101: point inside rotated vertical ellipse detected")
+	_check(not ScenarioDataType.point_in_terrain(Vector2(160.0, 0.0), center, radii, 90.0), "Build 101: point outside narrow axis of rotated ellipse rejected")
+	_check(ScenarioDataType.segment_hits_terrain(Vector2(0.0, 80.0), Vector2(200.0, 80.0), center, radii, 90.0), "Build 101: shot across vertical nebula/asteroid ellipse hits")
+	# Density modifiers
+	_check(ScenarioDataType.terrain_sensor_mult("nebula", "dense") < ScenarioDataType.terrain_sensor_mult("nebula", "light"), "Build 101: dense nebula masks sensors more strongly than light nebula")
+	_check(ScenarioDataType.terrain_mql_penalty("asteroid", "dense") == 3, "Build 101: dense asteroid belt adds +3 MQL")
+	_check(ScenarioDataType.terrain_mql_penalty("asteroid", "light") == 1, "Build 101: light asteroid belt adds +1 MQL")
+	# Verify all 6 new set-piece scenario IDs exist
+	var ids: Array[String] = []
+	for sc in ScenarioDataType.builtin_scenarios():
+		ids.append(str(sc["id"]))
+	for req_id in ["basilisk_station_sweep", "double_blind_dust", "silesian_escort_gauntlet", "operation_broken_spear", "admirals_trap", "wormhole_junction_attrition"]:
+		_check(ids.has(req_id), "Build 101: built-in scenario %s present" % req_id)
+
+func _test_build_102_scenario_fleets_and_zones() -> void:
+	var builtins := ScenarioDataType.builtin_scenarios()
+	var f_centers := {}
+	for sc in builtins:
+		var sid := str(sc["id"])
+		var ff: Array = sc.get("friendly_fleet", [])
+		var hf: Array = sc.get("hostile_fleet", [])
+		_check(not ff.is_empty() and not hf.is_empty(), "Build 102: scenario %s defines pre-set fleets for both sides" % sid)
+		var fz := ScenarioDataType.zones_for_side(sc, "friendly")
+		var hz := ScenarioDataType.zones_for_side(sc, "hostile")
+		_check(not fz.is_empty() and not hz.is_empty(), "Build 102: scenario %s has friendly and hostile zones" % sid)
+		var c_key := str(ScenarioDataType.zone_rect(fz[0]).get_center().round())
+		f_centers[c_key] = true
+	_check(f_centers.size() >= 8, "Build 102: built-in scenarios use distinct deployment zone positions across the map (%d unique)" % f_centers.size())
+	var bas: Dictionary = builtins[0]
+	_check(str(bas["id"]) == "basilisk_station_sweep" and (bas["friendly_fleet"] as Array).size() == 3 and str((bas["friendly_fleet"] as Array)[0]) == "courageous", "Build 102: Basilisk Station Sweep starts with small light-cruiser picket force")
 

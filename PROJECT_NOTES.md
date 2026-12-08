@@ -89,10 +89,10 @@ Working with the owner
 
 ## 1. Status
 
-- Latest build: 100 (Set-Piece Scenarios & Visual In-Map Scenario Editor: multi-zone deployment for both sides, placeable space terrain & trader routes, Primary + Optional objectives with custom win conditions & Captain's inspection dialog, 4 built-in scenarios, and persistent user://scenarios/*.json save/load; not yet run in Godot). `BUILD_LABEL` in playtest.gd reads 100. Build 99 playtested and confirmed working cleanly by owner on 2026-12-08.
+- Latest build: 102 (Pre-defined curated fleets for all 10 set-piece scenarios with Deployment `Override scenario fleets` toggle, distinct per-scenario deployment zone layouts across all 10 missions, formation re-anchoring & custom-zone camera framing during placement; not yet run in Godot). `BUILD_LABEL` in playtest.gd reads 102.
 - Next on the owner's 2026-12-06 list: item 6, Engage orders (right-click an enemy, the captain chooses how to attack), then linked salvos and the surrender rework.
 - Scenario: chosen on the deployment screen, 1-12 ships per side (default Falcon + Apollo vs Chanson, 200 hexes).
-- playtest.gd is ~13,842 lines (13,842 at Build 100; 13,707 at Build 99; 13,392 at Build 98; 13,357 at Build 97; 13,050 at Build 96; 12,799 at Build 95; 12,477 at Build 94; 12,320 at Build 93; 11,983 at Build 92; 11,946 at Build 91; 11,862 at Build 90; 11,768 at Build 89; 11,404 at Build 88; 11,155 at Build 82; 10,935 at Build 81; 10,639 at Build 80; 11,661 at Build 79; 11,474 at Build 78; 11,375 at Build 77; 11,137 at Build 76; 10,545 at Build 75; 10,317 at Build 74; 9,167 at Build 64). Owner (2026-12-07): consolidate playtest.gd at a later date; features first for now. Extracted so far:
+- playtest.gd is ~14,011 lines (14,011 at Build 102; 13,939 at Build 101; 13,842 at Build 100; 13,707 at Build 99; 13,392 at Build 98; 13,357 at Build 97; 13,050 at Build 96; 12,799 at Build 95; 12,477 at Build 94; 12,320 at Build 93; 11,983 at Build 92; 11,946 at Build 91; 11,862 at Build 90; 11,768 at Build 89; 11,404 at Build 88; 11,155 at Build 82; 10,935 at Build 81; 10,639 at Build 80; 11,661 at Build 79; 11,474 at Build 78; 11,375 at Build 77; 11,137 at Build 76; 10,545 at Build 75; 10,317 at Build 74; 9,167 at Build 64). Owner (2026-12-07): consolidate playtest.gd at a later date; features first for now. Extracted so far:
   Build 89: combat/stealth (rules only);
   Build 80 (host-reference modules, see "Build 80" below): combat/boarding_ops, strike_ops, ship_menu_ops, enemy_fire_ops, engineering_ops;
   combat/boarding (Build 76, rules only), combat/cm_planner and combat/ship_explosion (Build 70), ui/ship_silhouette (Build 69), combat/fire_distribution (Build 68), ui/command_icons (Build 67), combat/silent_running (Build 65),
@@ -117,6 +117,55 @@ Working with the owner
   on the battle log to pin it down.
 
 ### Build history since the notes were consolidated
+
+- Build 102 (Pre-defined Scenario Fleets + Override Toggle & Distinct Deployment Layouts; 2026-12-08;
+  not yet run in Godot):
+  Pre-defined fleets for all 10 built-in scenarios (scripts/scenarios/scenario_data.gd, playtest.gd):
+  every built-in set-piece scenario now starts with curated, lore-appropriate fleets for both sides
+  (e.g., *The Basilisk Station Sweep* starts with 1x Courageous CL + 2x Falcon DD pickets vs. 1x
+  Conqueror CA + 1x Bastogne DD; *The Admiral's Trap* pits a 6-ship RMN strike wall against
+  Mercer's Astra SD + escorts + First-Contact reinforcements). Enhanced `_catalog_index()` and
+  added `_resolve_ship_path()` so scenarios can reference clean class IDs or full paths cleanly.
+  Added an `Override scenario fleets` checkbox on the Deployment screen (unchecked by default so
+  selecting a scenario uses its curated fleets; check it to unlock all fleet pickers and customize).
+  Distinct deployment zone layouts & placement fixes (scenario_data.gd, scenario_runtime.gd,
+  scenario_editor_ops.gd, playtest.gd): redesigned all 10 built-in scenarios with varied tactical
+  geometries (North-vs-South, SW-to-NE diagonal convoy, central garrison vs. 2-axis assault,
+  split far-west pickets vs. central dust ambush, Basilisk station orbit vs. NE ambush, etc.);
+  fixed `_draw()` placement camera framing, `_fit_formation()`, `_on_place_form_pressed()`, and
+  formation re-anchoring after `apply_after_fleet_build()` so custom deployment zones always
+  display in their exact world locations and never snap back to the old default box.
+  Headless tests (scripts/tests/headless_tests.gd): added `_test_build_102_scenario_fleets_and_zones()`.
+  Files: scripts/scenarios/scenario_data.gd, scripts/scenarios/scenario_runtime.gd,
+  scripts/scenarios/scenario_editor_ops.gd, scripts/playtest.gd, scripts/tests/headless_tests.gd,
+  and these notes.
+
+- Build 101 (Scenario Editor Overhaul & 6 New Set-Piece Missions; 2026-12-08; not yet run in Godot):
+  Right-click context menus & customizable terrain (scripts/scenarios/scenario_editor_ops.gd,
+  scenario_data.gd, scenario_runtime.gd): right-clicking any placed object in the Scenario Editor
+  now opens a tailored context menu (Rename, Duplicate, Delete, plus type-specific options:
+  Circle/Ellipse shape toggle, rotation, size presets up to 220 hx, Light/Standard/Dense density
+  for nebulae & asteroids; Flip Side & Starting Facing for zones; Flip Owner, Pod Count 3/6/12,
+  and Known/Hidden for minefields; Role/Truth/Speed for traders; Trigger config for reinforcements;
+  Survivor count for crippled ships; Set Primary / Optional Objective Target right from the map).
+  Asteroid belts and gas nebulae support click-and-drag sizing up to 250 hexes, rotated elliptical
+  geometry, and live drag-edge resize handles under the new `Select / Move / Resize` tool.
+  Editor QoL & deep customization (scenario_editor_ops.gd, scenario_runtime.gd, playtest.gd):
+  added 30-step Undo (`Cmd+Z` / `Ctrl+Z` + Undo button), middle-mouse / `Space+Left-drag` camera
+  panning, toggleable tactical measurement rings (`28 / 90 / 140 / 180 hx`), Delete custom scenario
+  buttons (in both Deployment and Scenario Editor), **Timed Reinforcements & Triggers** (`Turn X`,
+  `On First Contact`, `VIP Halfway`) with live hyper-translation spawning (`_spawn_scenario_reinforcement`),
+  **Fleets & Per-Ship Starting Overrides** popup (Hull %, Impeller damage, Mag %, Loud/Silent/Dark
+  start, and assigning any Rare Commander to any ship), and a **Quick-Test Loop** (`Test Scenario`
+  + in-battle `Back to Scenario Editor` HUD button preserving your draft).
+  6 New Set-Piece Scenarios (10 total built-in; scenario_data.gd, scenario_runtime.gd): added
+  *The Basilisk Station Sweep*, *Double-Blind in the Dust*, *The Silesian Escort Gauntlet*,
+  *Operation Broken Spear*, *The Admiral's Trap* (with new `capture_ship` boarding-capture objective),
+  and *Wormhole Junction Attrition*.
+  Headless tests (scripts/tests/headless_tests.gd): added `_test_build_101_editor_and_scenarios()`.
+  Files: scripts/scenarios/scenario_data.gd, scripts/scenarios/scenario_runtime.gd,
+  scripts/scenarios/scenario_editor_ops.gd, scripts/playtest.gd, scripts/tests/headless_tests.gd,
+  and these notes.
 
 - Build 100 (Set-Piece Scenarios & Visual In-Map Scenario Editor, section 6d item 4; 2026-12-08;
   not yet run in Godot):
@@ -2154,6 +2203,44 @@ Headless tests (owner has stopped running these, Build 69; kept for reference)
 
 - `godot --headless --path . -s res://scripts/tests/headless_tests.gd` → "N passed, 0 failed".
   If it fails to compile, the bug may be in the test file.
+
+Pre-defined Scenario Fleets, Override Toggle & Distinct Deployment Zones (Build 102)
+
+- Files: delivered in `honor_fleet_build_102.zip` (`PROJECT_NOTES.md`,
+  `scripts/scenarios/scenario_data.gd`, `scripts/scenarios/scenario_runtime.gd`,
+  `scripts/scenarios/scenario_editor_ops.gd`, `scripts/playtest.gd`,
+  `scripts/tests/headless_tests.gd`). Merge cleanly on macOS with
+  `ditto <unzipped-folder> <honor-fleet-game-folder>`.
+- Readout says Build 102 and headless tests pass.
+- Pre-defined fleets & override: open Deployment, select *The Basilisk Station Sweep*, verify the
+  slot pickers automatically populate with Courageous + 2x Falcon vs. Conqueror + Bastogne and stay
+  locked until you check `Override scenario fleets`.
+- Distinct deployment zones: deploy *Duel of the Iron Duke* (South vs. North), *The Silesian
+  Escort Gauntlet* (North-to-South convoy), *The Basilisk Station Sweep* (central orbit + NW
+  picket), and *Convoy Run to Station Meridian* (SW-to-NE diagonal) and verify each frames its
+  distinct yellow deployment zones cleanly.
+
+Scenario Editor Overhaul & 6 New Set-Piece Scenarios (Build 101)
+
+- Files: delivered in `honor_fleet_build_101.zip` (`PROJECT_NOTES.md`,
+  `scripts/scenarios/scenario_data.gd`, `scripts/scenarios/scenario_runtime.gd`,
+  `scripts/scenarios/scenario_editor_ops.gd`, `scripts/playtest.gd`,
+  `scripts/tests/headless_tests.gd`). Merge cleanly on macOS with
+  `ditto <unzipped-folder> <honor-fleet-game-folder>`.
+- Readout says Build 101 and headless tests pass.
+- Right-click context menus: open `Scenario Editor...`, right-click a deployment zone, nebula,
+  asteroid belt, minefield, trader, or station to verify tailored options (Rename, Duplicate,
+  Circle/Ellipse, Rotate, Density, Flip Side/Owner, Delete).
+- Resizable terrain & drag handles: click-drag a Gas Nebula or Asteroid Belt up to 250 hx; switch
+  to `Select / Move / Resize`, click any zone or terrain, and drag the cyan edge handle to resize
+  or drag its body to move. Test `Cmd+Z` Undo, `Space+drag` pan, and `Measure Rings`.
+- Delete custom scenarios: save a test scenario, then verify `Delete` works in both the Editor and
+  Deployment (and stays greyed out for built-in set-piece missions).
+- Fleets, Reinforcements & Quick-Test: open `Fleets & Staff...` to set a Dark start or Rare CO,
+  click `Test Scenario`, and verify `Back to Scenario Editor` returns with your draft intact.
+- 6 new set-piece missions: try *The Basilisk Station Sweep*, *Double-Blind in the Dust*, *The
+  Silesian Escort Gauntlet*, *Operation Broken Spear*, *The Admiral's Trap*, and *Wormhole
+  Junction Attrition* from the Deployment `Scenario:` dropdown.
 
 Set-Piece Scenarios & Visual Scenario Editor (Build 100)
 

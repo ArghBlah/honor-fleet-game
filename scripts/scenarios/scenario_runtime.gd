@@ -1,32 +1,37 @@
-# Build 100: Live scenario runtime for set-piece & user-created scenarios.
-# Handles terrain physics/sensors, neutral/VIP/suspicious traders on waypoint routes,
-# crippled-ship crew rescue, captain inspection dialog, primary/optional win conditions, and map drawing.
+# Build 101: Live scenario runtime for set-piece & user-created scenarios.
+# Handles rotated elliptical/circular terrain physics & density, timed reinforcements,
+# per-ship starting overrides, neutral/VIP/suspicious traders, crippled-ship rescue,
+# captain inspection dialog, primary/optional win conditions, and Quick-Test return.
 extends RefCounted
 
 const ScenarioDataType = preload("res://scripts/scenarios/scenario_data.gd")
 const OfficerTraitsType = preload("res://scripts/combat/officer_traits.gd")
+const SilentRunningType = preload("res://scripts/combat/silent_running.gd")
+const StealthType = preload("res://scripts/combat/stealth.gd")
 
-const NEBULA_SENSOR_MULT := 0.40
-const ASTEROID_SENSOR_MULT := 0.55
-const ASTEROID_MQL_PENALTY := 2
 const INTERACT_RANGE := 22.0
 const STATION_DOCK_RANGE := 16.0
 const RESCUE_TRANSFER_S := 4.0
 
 var g
 var active: Dictionary = {}
-var terrain: Array = []          # live copies of asteroid/nebula/station/jump_point
-var traders: Array = []          # live moving neutral/vip/suspicious craft
-var crippled_ships: Array = []   # live crippled hulks awaiting crew rescue
-var objectives: Array = []       # [0] = primary, [1..] = optional
-var primary_status := "active"   # "active" | "won" | "lost"
+var terrain: Array = []
+var traders: Array = []
+var crippled_ships: Array = []
+var reinforcements: Array = []
+var reinf_flashes: Array = []       # {"pos": Vector2, "age": float, "duration": float, "side": String}
+var objectives: Array = []
+var primary_status := "active"      # "active" | "won" | "lost"
 var scenario_end_reason := ""
-var active_transfers: Array = [] # {"kind": "rescue"|"inspect", "ship_id", "target_id", "left": float}
+var active_transfers: Array = []
+var first_contact_happened := false
 var inspect_popup: PopupPanel
 var inspect_target_id := ""
 var inspect_ship_id := ""
 var action_btn_rect := Rect2()
 var action_btn_info := {}
+var back_editor_rect := Rect2()
+var test_mode_active := false
 
 
 func _init(host) -> void:
@@ -42,12 +47,16 @@ func clear() -> void:
 	terrain = []
 	traders = []
 	crippled_ships = []
+	reinforcements = []
+	reinf_flashes = []
 	objectives = []
 	primary_status = "active"
 	scenario_end_reason = ""
 	active_transfers = []
+	first_contact_happened = false
 	action_btn_rect = Rect2()
 	action_btn_info = {}
+	back_editor_rect = Rect2()
 
 
 func load_scenario(sc: Dictionary) -> void:
@@ -58,24 +67,32 @@ func load_scenario(sc: Dictionary) -> void:
 	for t_item in active.get("terrain", []):
 		var kind := str(t_item.get("kind", ""))
 		if kind == "minefield":
-			continue   # spawned into g.minefields in spawn_minefields()
+			continue
 		var pdict: Dictionary = t_item.get("pos", {})
+		var radii := ScenarioDataType.terrain_radii(t_item)
+		var rot_deg := float(t_item.get("rotation_deg", 0.0))
 		var entry := {
 			"id": str(t_item.get("id", "t_%d" % terrain.size())),
 			"kind": kind,
 			"name": str(t_item.get("name", kind.capitalize())),
+			"shape": str(t_item.get("shape", "circle")),
+			"density": str(t_item.get("density", "standard")),
 			"pos": Vector2(float(pdict.get("x", 0.0)), float(pdict.get("y", 0.0))),
-			"radius": float(t_item.get("radius", 20.0)),
+			"radius": maxf(radii.x, radii.y),
+			"radii": radii,
+			"rotation_deg": rot_deg,
 		}
 		if kind == "asteroid":
-			# Deterministic rock offsets for crisp visuals
 			var rocks: Array = []
 			var r_rng := RandomNumberGenerator.new()
 			r_rng.seed = hash(entry["id"])
-			for _i in range(14):
+			var rock_n := 22 if str(entry["density"]) == "dense" else (10 if str(entry["density"]) == "light" else 15)
+			var rot_r := deg_to_rad(rot_deg)
+			for _i in range(rock_n):
 				var ang := r_rng.randf_range(0.0, TAU)
-				var rad := sqrt(r_rng.randf()) * float(entry["radius"]) * 0.88
-				rocks.append({"off": Vector2.from_angle(ang) * rad, "sz": r_rng.randf_range(2.2, 5.2)})
+				var rr := sqrt(r_rng.randf()) * 0.88
+				var local_off := Vector2(cos(ang) * radii.x * rr, sin(ang) * radii.y * rr).rotated(rot_r)
+				rocks.append({"off": local_off, "sz": r_rng.randf_range(2.2, 5.2)})
 			entry["rocks"] = rocks
 		terrain.append(entry)
 	for trader in active.get("traders", []):
@@ -90,6 +107,9 @@ func load_scenario(sc: Dictionary) -> void:
 			truth = str(pool[g.damage_rng.randi_range(0, pool.size() - 1)])
 		var start_p: Vector2 = wps[0]
 		var face := (Vector2(wps[1]) - start_p).angle() if wps.size() >= 2 else 0.0
+		var total_len := 0.0
+		for wi in range(wps.size() - 1):
+			total_len += Vector2(wps[wi]).distance_to(Vector2(wps[wi + 1]))
 		traders.append({
 			"id": str(trader.get("id", "tr_%d" % traders.size())),
 			"name": str(trader.get("name", "Merchant Vessel")),
@@ -101,6 +121,9 @@ func load_scenario(sc: Dictionary) -> void:
 			"pos": start_p,
 			"vel": Vector2.ZERO,
 			"facing": face,
+			"start_pos": start_p,
+			"route_len": maxf(1.0, total_len),
+			"dist_traveled": 0.0,
 			"alive": true,
 			"docked": false,
 			"detained": false,
@@ -121,7 +144,18 @@ func load_scenario(sc: Dictionary) -> void:
 			"extracted": false,
 			"alive": true,
 		})
-	# Build live objective trackers (index 0 = Primary, 1.. = Optional).
+	for rf in active.get("reinforcements", []):
+		var rp: Dictionary = rf.get("pos", {})
+		reinforcements.append({
+			"id": str(rf.get("id", "rf_%d" % reinforcements.size())),
+			"side": str(rf.get("side", "hostile")),
+			"name": str(rf.get("name", "Reinforcement Wave")),
+			"pos": Vector2(float(rp.get("x", 180.0)), float(rp.get("y", -80.0))),
+			"trigger": str(rf.get("trigger", "turn")),
+			"trigger_turn": maxi(1, int(rf.get("trigger_turn", 4))),
+			"ships": Array(rf.get("ships", [])).duplicate(),
+			"spawned": false,
+		})
 	var prim: Dictionary = active.get("primary_objective", {"kind": "defeat_enemies", "label": "Defeat Enemy Fleet"})
 	objectives.append(_make_obj(prim, true))
 	for opt in active.get("optional_objectives", []):
@@ -143,12 +177,12 @@ func _make_obj(src: Dictionary, is_primary: bool) -> Dictionary:
 		"turns_held": 0,
 		"commander_id": str(src.get("commander_id", "iron_duke")),
 		"reward_req": int(src.get("reward_req", 10)),
-		"status": "active",   # "active" | "completed" | "failed"
+		"status": "active",
 		"detail": "",
 	}
 
 
-# Spawn scenario minefields (friendly or hostile!) and apply duel named commander after fleet build.
+# Spawn scenario minefields, distribute fleets across custom zones (with facing), and apply per-ship overrides.
 func apply_after_fleet_build() -> void:
 	if not is_active():
 		return
@@ -157,6 +191,7 @@ func apply_after_fleet_build() -> void:
 			continue
 		var pdict: Dictionary = t_item.get("pos", {})
 		var m_side := str(t_item.get("side", "hostile"))
+		var default_known := m_side == "friendly"
 		var field := {
 			"id": "SM%d" % g.next_mine_id,
 			"side": m_side,
@@ -164,12 +199,13 @@ func apply_after_fleet_build() -> void:
 			"layer_id": "",
 			"layer_name": "Scenario",
 			"pods": int(t_item.get("pods", g.MINE_PODS)),
-			"next_volley_t": g.game_time,   # pre-armed at battle start
-			"known": m_side == "friendly",
+			"next_volley_t": g.game_time,
+			"known": bool(t_item.get("known", default_known)),
 			"strike_out": false,
 		}
 		g.next_mine_id += 1
 		g.minefields.append(field)
+
 	# Apply named enemy commander for Duel objectives.
 	for obj in objectives:
 		if str(obj["kind"]) == "duel_commander" and not g.hostiles.is_empty():
@@ -187,32 +223,129 @@ func apply_after_fleet_build() -> void:
 				obj["target_id"] = str(flag["id"])
 				g._log("[color=#ffd27a]Intelligence alert: %s Commander %s is aboard enemy flagship %s![/color]" % [
 					str(rchar["rarity"]), str(rchar["name"]), str(flag["name"])])
-	# Distribute fleets across custom scenario deployment zones (both sides!).
+
+	# Distribute fleets across custom scenario deployment zones (with optional per-zone facing)
+	# and rebuild starting formations per zone so multi-zone fleets never pull toward a shared
+	# mid-map centroid anchor (Build 102 fix).
 	var f_zones := ScenarioDataType.zones_for_side(active, "friendly")
 	var h_zones := ScenarioDataType.zones_for_side(active, "hostile")
 	var f_center := _zones_centroid(f_zones, Vector2.ZERO)
 	var h_center := _zones_centroid(h_zones, Vector2(float(g.start_range), 0.0))
 	if not f_zones.is_empty():
-		var f_dist := ScenarioDataType.distribute_positions(g.friendlies.size(), f_zones, g.FORMATION_SPACING)
-		var f_face := (h_center - f_center).angle()
-		for i in range(g.friendlies.size()):
-			var fs: Dictionary = g.friendlies[i]
-			fs["pos"] = Vector2(f_dist[i]["pos"])
-			fs["facing"] = f_face
-			fs["plan_facing"] = f_face
+		_place_side_in_zones(g.friendlies, f_zones, (h_center - f_center).angle(), false)
 	if not h_zones.is_empty():
-		var h_dist := ScenarioDataType.distribute_positions(g.hostiles.size(), h_zones, g.FORMATION_SPACING)
-		var h_face := (f_center - h_center).angle()
-		for i in range(g.hostiles.size()):
-			var hs: Dictionary = g.hostiles[i]
-			hs["pos"] = Vector2(h_dist[i]["pos"])
-			hs["facing"] = h_face
-			hs["plan_facing"] = h_face
-	# Hidden enemy option: put enemies into silent/ease if out of sensor range.
+		_place_side_in_zones(g.hostiles, h_zones, (f_center - h_center).angle(), true)
+
+	# Apply per-ship starting overrides (hull%, impeller damage, mag%, silent/dark start, Rare CO).
+	var overrides: Dictionary = active.get("ship_overrides", {})
+	_apply_side_overrides(g.friendlies, overrides.get("friendly", []))
+	_apply_side_overrides(g.hostiles, overrides.get("hostile", []))
+
 	if bool(active.get("hidden_enemies", false)):
 		for hs in g.hostiles:
 			hs["alert"] = "ease"
 	g._log("[color=#80f0ff]Scenario loaded: %s — Primary: %s.[/color]" % [str(active.get("name", "")), str(objectives[0]["label"])])
+
+
+# Build 102 fix: place a side's ships across its scenario zones and split any starting formation
+# by zone so ships in separate zones never share one cross-map formation anchor.
+func _place_side_in_zones(ships: Array, zones: Array, auto_face: float, is_hostile: bool) -> void:
+	if ships.is_empty() or zones.is_empty():
+		return
+	# Capture starting formation type & spacing (if any) before dissolving cross-zone formations.
+	var form_type := "none"
+	var form_spacing: float = float(g.FORMATION_SPACING)
+	for s in ships:
+		var f_dict: Dictionary = g._formation_of(s)
+		if not f_dict.is_empty():
+			form_type = str(f_dict.get("type", "none"))
+			form_spacing = float(f_dict.get("spacing", form_spacing))
+			break
+	for s in ships:
+		g._leave_formation(s)
+		s["vel"] = Vector2.ZERO
+		s["plan_thrust"] = 0.0
+		s.erase("dest")
+	var dist := ScenarioDataType.distribute_positions(ships.size(), zones, float(g.FORMATION_SPACING))
+	var buckets: Array = []
+	for _zi in range(zones.size()):
+		buckets.append([])
+	for i in range(ships.size()):
+		var s: Dictionary = ships[i]
+		var zi := int(dist[i]["zone_idx"])
+		var face := _zone_facing(zones[zi], auto_face)
+		s["pos"] = Vector2(dist[i]["pos"])
+		s["facing"] = face
+		s["plan_facing"] = face
+		(buckets[zi] as Array).append(s)
+	# Rebuild formations locally inside each zone that holds 2+ ships (solo zone ships stay free).
+	if form_type != "none":
+		for zi in range(buckets.size()):
+			var grp: Array = buckets[zi]
+			if grp.size() < 2:
+				continue
+			var rect := ScenarioDataType.zone_rect(zones[zi])
+			var origin := rect.get_center()
+			var face := _zone_facing(zones[zi], auto_face)
+			var offsets: Array = g.FormationPlannerType.slot_offsets(form_type, grp.size(), form_spacing)
+			for k in range(mini(grp.size(), offsets.size())):
+				var raw_p: Vector2 = origin + (offsets[k] as Vector2).rotated(face)
+				grp[k]["pos"] = Vector2(clampf(raw_p.x, rect.position.x + 3.0, rect.end.x - 3.0), clampf(raw_p.y, rect.position.y + 3.0, rect.end.y - 3.0))
+			g._form_up(grp, form_type, form_spacing, true)
+			for ms in grp:
+				ms["formation_settled"] = true
+				if is_hostile:
+					ms["cm_cover"] = true
+
+
+func _zone_facing(z: Dictionary, fallback_rad: float) -> float:
+	var f_val = z.get("facing_deg", "auto")
+	if typeof(f_val) == TYPE_STRING and str(f_val) == "auto":
+		return fallback_rad
+	return deg_to_rad(float(f_val))
+
+
+func _apply_side_overrides(ships: Array, ov_list: Array) -> void:
+	for i in range(mini(ships.size(), ov_list.size())):
+		var ov: Dictionary = ov_list[i]
+		if ov.is_empty():
+			continue
+		var s: Dictionary = ships[i]
+		var hull_pct := clampi(int(ov.get("hull_pct", 100)), 20, 100)
+		if hull_pct < 100:
+			var hmax := int(s.get("hull_max", s.get("hull", 100)))
+			s["hull"] = maxi(1, roundi(float(hmax) * float(hull_pct) / 100.0))
+		var imp_dmg := clampi(int(ov.get("impeller_damage", 0)), 0, 4)
+		if imp_dmg > 0:
+			var dstate = g.DamageResolverType.ensure_state(s)
+			for k in range(imp_dmg):
+				dstate.record_hit("fwd" if k % 2 == 0 else "aft", 0, 0)
+		var mag_pct := clampi(int(ov.get("mag_pct", 100)), 0, 100)
+		if mag_pct < 100:
+			var factor := float(mag_pct) / 100.0
+			var new_tot := 0
+			var mm: Dictionary = s.get("mount_magazines", {})
+			for mk in mm.keys():
+				var scaled := roundi(float(mm[mk]) * factor)
+				mm[mk] = scaled
+				new_tot += scaled
+			s["magazine"] = new_tot
+		var smode := str(ov.get("start_mode", "normal"))
+		if smode == "silent":
+			SilentRunningType.go_silent(s)
+		elif smode == "dark":
+			StealthType.go_dark(s)
+		var cid := str(ov.get("commander_id", ""))
+		if cid != "":
+			var rchar: Dictionary = OfficerTraitsType.character_info(cid)
+			if not rchar.is_empty():
+				s["captain"] = {
+					"name": str(rchar["name"]),
+					"personality": str(rchar["personality"]),
+					"character_id": cid,
+					"known": not g._is_hostile(s),
+					"casualty": "",
+				}
 
 
 func _zones_centroid(zones: Array, fallback: Vector2) -> Vector2:
@@ -232,7 +365,21 @@ func hostile_zones() -> Array:
 	return ScenarioDataType.zones_for_side(active, "hostile") if is_active() else []
 
 
-# ---------- Terrain Combat & Sensor Modifiers (Symmetrical for Both Sides) ----------
+func all_zone_and_terrain_points() -> Array[Vector2]:
+	var pts: Array[Vector2] = []
+	for z in friendly_zones():
+		var zr := ScenarioDataType.zone_rect(z)
+		pts.append(zr.position)
+		pts.append(zr.end)
+	for t_item in terrain:
+		var p := Vector2(t_item["pos"])
+		var rad := Vector2(t_item.get("radii", Vector2(20.0, 20.0)))
+		pts.append(p - rad * 0.5)
+		pts.append(p + rad * 0.5)
+	return pts
+
+
+# ---------- Terrain Combat & Sensor Modifiers (Supports Rotated Ellipses & Density) ----------
 
 func sensor_range_mult(observer_pos: Vector2, target_pos: Vector2) -> float:
 	if terrain.is_empty():
@@ -240,33 +387,38 @@ func sensor_range_mult(observer_pos: Vector2, target_pos: Vector2) -> float:
 	var mult := 1.0
 	for t_item in terrain:
 		var kind := str(t_item["kind"])
+		if kind != "nebula" and kind != "asteroid":
+			continue
 		var pos := Vector2(t_item["pos"])
-		var rad := float(t_item["radius"])
-		if kind == "nebula":
-			if ScenarioDataType.point_in_circle(target_pos, pos, rad) or ScenarioDataType.segment_hits_circle(observer_pos, target_pos, pos, rad * 0.85):
-				mult = minf(mult, NEBULA_SENSOR_MULT)
-		elif kind == "asteroid":
-			if ScenarioDataType.point_in_circle(target_pos, pos, rad) or ScenarioDataType.segment_hits_circle(observer_pos, target_pos, pos, rad):
-				mult = minf(mult, ASTEROID_SENSOR_MULT)
+		var radii := Vector2(t_item["radii"])
+		var rot := float(t_item.get("rotation_deg", 0.0))
+		var eff_radii := radii * 0.90 if kind == "nebula" else radii
+		if ScenarioDataType.point_in_terrain(target_pos, pos, radii, rot) or ScenarioDataType.segment_hits_terrain(observer_pos, target_pos, pos, eff_radii, rot):
+			mult = minf(mult, ScenarioDataType.terrain_sensor_mult(kind, str(t_item.get("density", "standard"))))
 	return mult
 
 
 func missile_mql_mod(shooter_pos: Vector2, target_pos: Vector2) -> int:
 	if terrain.is_empty():
 		return 0
+	var worst := 0
 	for t_item in terrain:
 		if str(t_item["kind"]) == "asteroid":
-			if ScenarioDataType.segment_hits_circle(shooter_pos, target_pos, Vector2(t_item["pos"]), float(t_item["radius"])):
-				return ASTEROID_MQL_PENALTY
-	return 0
+			if ScenarioDataType.segment_hits_terrain(shooter_pos, target_pos, Vector2(t_item["pos"]), Vector2(t_item["radii"]), float(t_item.get("rotation_deg", 0.0))):
+				worst = maxi(worst, ScenarioDataType.terrain_mql_penalty("asteroid", str(t_item.get("density", "standard"))))
+	return worst
 
 
-# ---------- Per-Tick Step (Traders, Transfers, Objective Live Checks) ----------
+# ---------- Per-Tick Step (Traders, Reinforcements, Transfers, Objectives) ----------
 
 func step(dt: float) -> void:
 	if not is_active():
 		return
-	# Move neutral / VIP / suspicious traders along their waypoint routes.
+	for rf_fx in reinf_flashes:
+		rf_fx["age"] = float(rf_fx["age"]) + dt
+	if not reinf_flashes.is_empty():
+		reinf_flashes = reinf_flashes.filter(func(e) -> bool: return float(e["age"]) < float(e["duration"]))
+
 	for trader in traders:
 		if not bool(trader["alive"]) or bool(trader["docked"]) or bool(trader["detained"]):
 			trader["vel"] = Vector2.ZERO
@@ -279,6 +431,7 @@ func step(dt: float) -> void:
 			var d := to_d.length()
 			var spd := float(trader["speed"])
 			if d <= maxf(1.0, spd * dt * 1.5):
+				trader["dist_traveled"] = float(trader["dist_traveled"]) + d
 				trader["pos"] = dest
 				if idx + 1 < wps.size():
 					trader["wp_idx"] = idx + 1
@@ -286,13 +439,13 @@ func step(dt: float) -> void:
 					trader["docked"] = true
 					trader["vel"] = Vector2.ZERO
 				else:
-					trader["wp_idx"] = 0   # neutral / suspicious traders patrol their loop
+					trader["wp_idx"] = 0
 			else:
 				var v := to_d.normalized() * spd
 				trader["vel"] = v
 				trader["facing"] = v.angle()
 				trader["pos"] = Vector2(trader["pos"]) + v * dt
-		# Spot suspicious/neutral traders when a friendly ship enters passive range.
+				trader["dist_traveled"] = float(trader["dist_traveled"]) + spd * dt
 		if not bool(trader["spotted"]):
 			for fs in g.friendlies:
 				if bool(fs["alive"]):
@@ -300,9 +453,8 @@ func step(dt: float) -> void:
 					if Vector2(fs["pos"]).distance_to(Vector2(trader["pos"])) <= det_r:
 						trader["spotted"] = true
 						if str(trader["role"]) == "suspicious":
-							g._log("[color=#ffd27a]Suspicious contact spotted: %s! Close within %d hexes and click 'Board & Inspect' to investigate.[/color]" % [str(trader["name"]), int(INTERACT_RANGE)])
+							g._log("[color=#ffd27a]Suspicious contact spotted: %s! Close within %d hexes and click 'Board & Inspect'.[/color]" % [str(trader["name"]), int(INTERACT_RANGE)])
 						break
-		# Check if VIP reached its destination station.
 		if str(trader["role"]) == "vip" and not bool(trader["docked"]):
 			var st := _terrain_by_id(_vip_station_id())
 			if not st.is_empty() and Vector2(trader["pos"]).distance_to(Vector2(st["pos"])) <= STATION_DOCK_RANGE:
@@ -310,7 +462,15 @@ func step(dt: float) -> void:
 				trader["vel"] = Vector2.ZERO
 				g._log("[color=#80ff99]%s has safely docked at %s![/color]" % [str(trader["name"]), str(st["name"])])
 
-	# Step active shuttle transfers (crew rescue / suspicious ship boarding inspection).
+	# Detect first contact for "first_contact" reinforcement triggers.
+	if not first_contact_happened:
+		for hs in g.hostiles:
+			if bool(hs["alive"]) and g.contact_manager.is_currently_detected("friendly", str(hs["id"])):
+				first_contact_happened = true
+				break
+
+	_check_reinforcements()
+
 	var keep_tx: Array = []
 	for tx in active_transfers:
 		var sh: Dictionary = g._ship(str(tx["ship_id"]))
@@ -328,7 +488,29 @@ func step(dt: float) -> void:
 func on_cycle_end() -> void:
 	if not is_active():
 		return
+	_check_reinforcements()
 	_evaluate_objectives(true)
+
+
+func _check_reinforcements() -> void:
+	for wave in reinforcements:
+		if bool(wave["spawned"]):
+			continue
+		var trig := str(wave["trigger"])
+		var fire := false
+		if trig == "turn" and int(g.turn) >= int(wave["trigger_turn"]):
+			fire = true
+		elif trig == "first_contact" and first_contact_happened:
+			fire = true
+		elif trig == "vip_halfway":
+			for trader in traders:
+				if str(trader["role"]) == "vip" and float(trader["dist_traveled"]) >= float(trader["route_len"]) * 0.45:
+					fire = true
+					break
+		if fire:
+			wave["spawned"] = true
+			reinf_flashes.append({"pos": Vector2(wave["pos"]), "age": 0.0, "duration": 3.0, "side": str(wave["side"])})
+			g._spawn_scenario_reinforcement(wave)
 
 
 func _terrain_by_id(tid: String) -> Dictionary:
@@ -362,7 +544,7 @@ func _vip_station_id() -> String:
 	return ""
 
 
-# ---------- Boarding Interactions (Rescue Crippled Crew & Inspect Suspicious Trader) ----------
+# ---------- Boarding Interactions ----------
 
 func available_interaction() -> Dictionary:
 	if not is_active() or g.state not in ["plan", "exec"]:
@@ -525,11 +707,19 @@ func _resolve_inspect_decision(choice: String) -> void:
 
 # ---------- Objective Evaluation & Custom Win Conditions ----------
 
+func has_pending_hostile_reinforcements() -> bool:
+	for wave in reinforcements:
+		if str(wave["side"]) == "hostile" and not bool(wave["spawned"]):
+			return true
+	return false
+
+
 func should_suppress_default_battle_end() -> bool:
 	if not is_active() or objectives.is_empty():
 		return false
+	if has_pending_hostile_reinforcements() and g._any_alive(g.friendlies):
+		return true
 	var prim_kind := str(objectives[0]["kind"])
-	# If enemies are all dead, still keep the battle running until rescue/VIP/hold/inspect finishes!
 	if prim_kind in ["escort_vip", "hold_zone", "rescue_extract", "investigate_neutral"]:
 		return g._any_alive(g.friendlies) and primary_status == "active"
 	return false
@@ -543,27 +733,42 @@ func _evaluate_objectives(end_of_cycle: bool) -> void:
 		match kind:
 			"defeat_enemies":
 				var h_alive: int = (g._living(g.hostiles) as Array).size()
-				obj["detail"] = "%d enemy ship%s remaining" % [h_alive, "" if h_alive == 1 else "s"]
-				if h_alive == 0:
+				var pend := has_pending_hostile_reinforcements()
+				obj["detail"] = "%d enemy ship%s remaining%s" % [h_alive, "" if h_alive == 1 else "s", " (+incoming wave)" if pend else ""]
+				if h_alive == 0 and not pend:
 					_complete_obj(obj)
 			"escort_vip":
-				var vip := _trader_by_id(str(obj.get("vip_id", "")))
-				if vip.is_empty() and not traders.is_empty():
+				var vips: Array = []
+				var specific := str(obj.get("vip_id", ""))
+				if specific != "":
+					var one := _trader_by_id(specific)
+					if not one.is_empty():
+						vips.append(one)
+				else:
 					for trader in traders:
 						if str(trader["role"]) == "vip":
-							vip = trader
-							break
+							vips.append(trader)
 				var st := _terrain_by_id(str(obj["target_id"]))
-				if vip.is_empty():
+				if vips.is_empty():
 					obj["detail"] = "No VIP assigned"
-				elif not bool(vip["alive"]):
-					_fail_obj(obj, "%s was destroyed!" % str(vip["name"]))
-				elif bool(vip["docked"]):
-					obj["detail"] = "Docked safely!"
-					_complete_obj(obj)
-				elif not st.is_empty():
-					var dist := Vector2(vip["pos"]).distance_to(Vector2(st["pos"]))
-					obj["detail"] = "%d hx to %s" % [roundi(dist), str(st["name"])]
+				else:
+					var alive_v := 0
+					var docked_v := 0
+					var best_d := INF
+					for v in vips:
+						if bool(v["alive"]):
+							alive_v += 1
+						if bool(v["docked"]):
+							docked_v += 1
+						elif not st.is_empty():
+							best_d = minf(best_d, Vector2(v["pos"]).distance_to(Vector2(st["pos"])))
+					if docked_v >= 1:
+						obj["detail"] = "%d/%d VIP docked safely!" % [docked_v, vips.size()]
+						_complete_obj(obj)
+					elif alive_v == 0:
+						_fail_obj(obj, "All VIP freighters were destroyed!")
+					elif not st.is_empty():
+						obj["detail"] = "%d/%d alive · %d hx to %s" % [alive_v, vips.size(), roundi(best_d), str(st["name"])]
 			"hold_zone":
 				var jp := _terrain_by_id(str(obj["target_id"]))
 				if jp.is_empty():
@@ -621,22 +826,45 @@ func _evaluate_objectives(end_of_cycle: bool) -> void:
 				else:
 					var cname := str(target_flag.get("captain", {}).get("name", "Commander"))
 					obj["detail"] = "%s aboard %s" % [cname, g._shown_name(target_flag)]
+			"capture_ship":
+				var cap_tgt: Dictionary = g._ship(str(obj["target_id"]))
+				if cap_tgt.is_empty() and not g.hostiles.is_empty():
+					cap_tgt = g.hostiles[0]
+				if cap_tgt.is_empty():
+					obj["detail"] = "No target ship"
+				elif bool(cap_tgt.get("captured", false)) and str(cap_tgt.get("captured_by", "")) == "friendly":
+					obj["detail"] = "%s captured intact!" % str(cap_tgt["name"])
+					_complete_obj(obj)
+				elif not bool(cap_tgt["alive"]) and not bool(cap_tgt.get("struck", false)):
+					_fail_obj(obj, "%s was destroyed instead of captured" % str(cap_tgt["name"]))
+				else:
+					obj["detail"] = "Board & capture %s" % g._shown_name(cap_tgt)
 			"investigate_neutral":
-				var sus := _trader_by_id(str(obj["target_id"]))
-				if sus.is_empty():
+				var targets_s: Array = []
+				var specific_s := str(obj["target_id"])
+				if specific_s != "":
+					var one_s := _trader_by_id(specific_s)
+					if not one_s.is_empty():
+						targets_s.append(one_s)
+				else:
 					for trader in traders:
 						if str(trader["role"]) == "suspicious":
-							sus = trader
-							break
-				if sus.is_empty():
-					obj["detail"] = "No neutral target"
-				elif bool(sus["inspected"]):
-					obj["detail"] = "Inspected (%s)" % str(sus["truth"])
-					_complete_obj(obj)
-				elif bool(sus["spotted"]):
-					obj["detail"] = "Spotted — board within %d hx" % int(INTERACT_RANGE)
+							targets_s.append(trader)
+				if targets_s.is_empty():
+					obj["detail"] = "No suspicious target"
 				else:
-					obj["detail"] = "Search & locate contact"
+					var done_s := 0
+					var spotted_s := 0
+					for s_tr in targets_s:
+						if bool(s_tr["inspected"]):
+							done_s += 1
+						if bool(s_tr["spotted"]):
+							spotted_s += 1
+					if done_s >= targets_s.size():
+						obj["detail"] = "%d/%d inspected!" % [done_s, targets_s.size()]
+						_complete_obj(obj)
+					else:
+						obj["detail"] = "%d/%d inspected (%d spotted)" % [done_s, targets_s.size(), spotted_s]
 	if not objectives.is_empty():
 		var p_st := str(objectives[0]["status"])
 		if p_st == "completed" and primary_status == "active":
@@ -668,30 +896,44 @@ func _fail_obj(obj: Dictionary, reason: String) -> void:
 	g._log("[color=red]Objective failed: %s (%s)[/color]" % [str(obj["label"]), reason])
 
 
-# ---------- Map Drawing (Terrain, Traders, Crippled Ships, Custom Zones, Objectives HUD) ----------
+# ---------- Map Drawing (Elliptical Terrain, Reinforcements, Traders, Objectives HUD) ----------
 
 func draw_terrain_and_entities(mid_world: Vector2, mid_screen: Vector2, px: float, font: Font) -> void:
 	if not is_active():
 		return
 	for t_item in terrain:
 		var c: Vector2 = mid_screen + (Vector2(t_item["pos"]) - mid_world) * px
-		var r: float = float(t_item["radius"]) * px
+		var radii := Vector2(t_item["radii"])
+		var r_px := radii * px
+		var rot := float(t_item.get("rotation_deg", 0.0))
 		var kind := str(t_item["kind"])
+		var dens := str(t_item.get("density", "standard"))
+		var max_r_px := maxf(r_px.x, r_px.y)
 		match kind:
 			"nebula":
-				g.draw_circle(c, r, Color(0.55, 0.28, 0.78, 0.14))
-				g.draw_circle(c, r * 0.65, Color(0.68, 0.35, 0.92, 0.12))
-				g.draw_arc(c, r, 0.0, TAU, 64, Color(0.76, 0.50, 1.0, 0.45), 1.4, true)
-				g.draw_string(font, c + Vector2(-r * 0.4, -r - 5), "%s (Nebula: 40%% sensors)" % str(t_item["name"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.82, 0.65, 1.0, 0.85))
+				var outer := ScenarioDataType.ellipse_points(c, r_px, rot, 56)
+				var inner := ScenarioDataType.ellipse_points(c, r_px * 0.65, rot, 48)
+				var alpha_m := 0.20 if dens == "dense" else (0.09 if dens == "light" else 0.14)
+				g.draw_colored_polygon(outer, Color(0.55, 0.28, 0.78, alpha_m))
+				g.draw_colored_polygon(inner, Color(0.70, 0.36, 0.94, alpha_m * 0.9))
+				var ring := outer.duplicate()
+				ring.append(outer[0])
+				g.draw_polyline(ring, Color(0.78, 0.52, 1.0, 0.48), 1.4, true)
+				var smult := roundi(ScenarioDataType.terrain_sensor_mult("nebula", dens) * 100.0)
+				g.draw_string(font, c + Vector2(-42.0, -r_px.y - 6.0), "%s (%s Nebula · %d%% sens)" % [str(t_item["name"]), dens.capitalize(), smult], HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.84, 0.68, 1.0, 0.88))
 			"asteroid":
-				g.draw_circle(c, r, Color(0.52, 0.46, 0.40, 0.10))
-				g.draw_arc(c, r, 0.0, TAU, 48, Color(0.75, 0.66, 0.54, 0.45), 1.4, true)
+				var a_outer := ScenarioDataType.ellipse_points(c, r_px, rot, 48)
+				g.draw_colored_polygon(a_outer, Color(0.52, 0.46, 0.40, 0.11))
+				var a_ring := a_outer.duplicate()
+				a_ring.append(a_outer[0])
+				g.draw_polyline(a_ring, Color(0.75, 0.66, 0.54, 0.48), 1.4, true)
 				for rk in t_item.get("rocks", []):
 					var rp: Vector2 = mid_screen + (Vector2(t_item["pos"]) + Vector2(rk["off"]) - mid_world) * px
-					g.draw_circle(rp, clampf(float(rk["sz"]) * (0.4 + px * 0.04), 1.5, 6.0), Color(0.72, 0.66, 0.58, 0.8))
-				g.draw_string(font, c + Vector2(-r * 0.4, -r - 5), "%s (Asteroids: +2 MQL)" % str(t_item["name"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.85, 0.78, 0.68, 0.85))
+					g.draw_circle(rp, clampf(float(rk["sz"]) * (0.4 + px * 0.04), 1.5, 6.0), Color(0.74, 0.68, 0.60, 0.82))
+				var mql_p := ScenarioDataType.terrain_mql_penalty("asteroid", dens)
+				g.draw_string(font, c + Vector2(-42.0, -r_px.y - 6.0), "%s (%s Asteroids · +%d MQL)" % [str(t_item["name"]), dens.capitalize(), mql_p], HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.88, 0.80, 0.70, 0.88))
 			"station":
-				var sr := maxf(8.0, minf(22.0, r * 0.45))
+				var sr := maxf(8.0, minf(22.0, max_r_px * 0.45))
 				var pts := PackedVector2Array()
 				for k in range(8):
 					pts.append(c + Vector2.from_angle(TAU * float(k) / 8.0) * sr)
@@ -701,11 +943,18 @@ func draw_terrain_and_entities(mid_world: Vector2, mid_screen: Vector2, px: floa
 				g.draw_arc(c, STATION_DOCK_RANGE * px, 0.0, TAU, 48, Color(0.55, 0.95, 0.85, 0.30), 1.0, true)
 				g.draw_string(font, c + Vector2(sr + 6, 4), "STATION: %s" % str(t_item["name"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.72, 0.96, 1.0, 0.95))
 			"jump_point":
-				g.draw_circle(c, r, Color(0.25, 0.85, 1.0, 0.08))
-				g.draw_arc(c, r, 0.0, TAU, 64, Color(0.45, 0.95, 1.0, 0.72), 2.0, true)
-				g.draw_arc(c, maxf(6.0, r * 0.35), 0.0, TAU, 32, Color(1.0, 0.88, 0.42, 0.85), 1.5, true)
-				g.draw_string(font, c + Vector2(-36, -r - 6), "JUMP POINT: %s" % str(t_item["name"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.55, 0.96, 1.0, 0.95))
-	# Draw crippled ships
+				g.draw_circle(c, max_r_px, Color(0.25, 0.85, 1.0, 0.08))
+				g.draw_arc(c, max_r_px, 0.0, TAU, 64, Color(0.45, 0.95, 1.0, 0.72), 2.0, true)
+				g.draw_arc(c, maxf(6.0, max_r_px * 0.35), 0.0, TAU, 32, Color(1.0, 0.88, 0.42, 0.85), 1.5, true)
+				g.draw_string(font, c + Vector2(-36, -max_r_px - 6), "JUMP POINT: %s" % str(t_item["name"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.55, 0.96, 1.0, 0.95))
+	# Hyper-translation reinforcement flashes
+	for rf_fx in reinf_flashes:
+		var rc: Vector2 = mid_screen + (Vector2(rf_fx["pos"]) - mid_world) * px
+		var t_f := clampf(float(rf_fx["age"]) / float(rf_fx["duration"]), 0.0, 1.0)
+		var fcol := Color(0.45, 0.92, 1.0) if str(rf_fx["side"]) == "friendly" else Color(1.0, 0.48, 0.35)
+		g.draw_arc(rc, lerpf(6.0, 48.0, t_f), 0.0, TAU, 48, Color(fcol, 1.0 - t_f), 2.5, true)
+		g.draw_string(font, rc + Vector2(12, -8), "HYPER TRANSLATION!", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(fcol, 1.0 - t_f))
+	# Crippled ships
 	for crp in crippled_ships:
 		if not bool(crp["alive"]):
 			continue
@@ -716,7 +965,7 @@ func draw_terrain_and_entities(mid_world: Vector2, mid_screen: Vector2, px: floa
 		g.draw_line(cs + Vector2(5, -5), cs + Vector2(-5, 5), ccol, 1.6)
 		var tag := "%s [EVACUATED]" % str(crp["name"]) if bool(crp["rescued"]) else "%s (SOS · %d crew)" % [str(crp["name"]), int(crp["crew_count"])]
 		g.draw_string(font, cs + Vector2(12, 4), tag, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, ccol)
-	# Draw neutral / VIP / suspicious traders & their routes
+	# Neutral / VIP / Suspicious traders
 	for trader in traders:
 		if not bool(trader["alive"]):
 			continue
@@ -742,16 +991,18 @@ func draw_terrain_and_entities(mid_world: Vector2, mid_screen: Vector2, px: floa
 func draw_objectives_hud(font: Font) -> void:
 	action_btn_rect = Rect2()
 	action_btn_info = {}
+	back_editor_rect = Rect2()
 	if not is_active() or g.state == "edit_scenario":
 		return
 	var panel_x := 14.0
 	var panel_y := 54.0
-	var panel_w := 355.0
+	var panel_w := 360.0
 	var interact := available_interaction()
 	var line_h := 20.0
-	var panel_h := 34.0 + float(objectives.size()) * (line_h + 14.0) + (34.0 if not interact.is_empty() else 6.0)
+	var extra_h := (32.0 if not interact.is_empty() else 0.0) + (32.0 if test_mode_active else 0.0)
+	var panel_h := 36.0 + float(objectives.size()) * (line_h + 14.0) + extra_h + 6.0
 	var rect := Rect2(panel_x, panel_y, panel_w, panel_h)
-	g.draw_rect(rect, Color(0.05, 0.09, 0.16, 0.86))
+	g.draw_rect(rect, Color(0.05, 0.09, 0.16, 0.88))
 	g.draw_rect(rect, Color(0.28, 0.55, 0.82, 0.72), false, 1.2)
 	g.draw_string(font, Vector2(panel_x + 10.0, panel_y + 20.0), "SCENARIO: %s" % str(active.get("name", "")).to_upper(), HORIZONTAL_ALIGNMENT_LEFT, panel_w - 20.0, 12, Color(0.55, 0.88, 1.0))
 	var y := panel_y + 38.0
@@ -770,11 +1021,21 @@ func draw_objectives_hud(font: Font) -> void:
 		g.draw_rect(action_btn_rect, Color(0.14, 0.36, 0.54, 0.92))
 		g.draw_rect(action_btn_rect, Color(0.48, 0.88, 1.0, 0.95), false, 1.4)
 		g.draw_string(font, Vector2(action_btn_rect.position.x + 8.0, action_btn_rect.position.y + 17.0), str(interact["label"]), HORIZONTAL_ALIGNMENT_LEFT, action_btn_rect.size.x - 16.0, 11, Color(0.95, 0.98, 1.0))
+		y += 32.0
+	if test_mode_active:
+		back_editor_rect = Rect2(panel_x + 10.0, y - 4.0, panel_w - 20.0, 26.0)
+		g.draw_rect(back_editor_rect, Color(0.28, 0.22, 0.08, 0.92))
+		g.draw_rect(back_editor_rect, Color(1.0, 0.82, 0.35, 0.92), false, 1.4)
+		g.draw_string(font, Vector2(back_editor_rect.position.x + 8.0, back_editor_rect.position.y + 17.0), "Back to Scenario Editor (keep draft)", HORIZONTAL_ALIGNMENT_LEFT, back_editor_rect.size.x - 16.0, 11, Color(1.0, 0.92, 0.65))
 
 
 func handle_hud_click(screen_pos: Vector2) -> bool:
 	if action_btn_rect.size.x > 0.0 and action_btn_rect.has_point(screen_pos):
 		trigger_interaction(action_btn_info)
 		g.queue_redraw()
+		return true
+	if back_editor_rect.size.x > 0.0 and back_editor_rect.has_point(screen_pos):
+		test_mode_active = false
+		g.scenario_editor.return_from_test()
 		return true
 	return false
