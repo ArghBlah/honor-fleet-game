@@ -3,3 +3,5 @@ res://scripts/playtest.gd
 res://scripts/combat/enemy_fire_ops.gd
 res://scripts/combat/engineering_ops.gd
 res://scripts/combat/ship_menu_ops.gd
+res://scripts/scenarios/scenario_editor_ops.gd
+res://scripts/scenarios/scenario_runtime.gd

@@ -25,6 +25,9 @@ const OfficerPersonalityType = preload("res://scripts/combat/officer_personality
 const OfficerTraitsType = preload("res://scripts/combat/officer_traits.gd")   # Build 97
 const MissileTypesType = preload("res://scripts/combat/missile_types.gd")   # Build 99
 const EscapePodsType = preload("res://scripts/combat/escape_pods.gd")       # Build 99
+const ScenarioDataType = preload("res://scripts/scenarios/scenario_data.gd") # Build 100
+const ScenarioRuntimeType = preload("res://scripts/scenarios/scenario_runtime.gd") # Build 100
+const ScenarioEditorOpsType = preload("res://scripts/scenarios/scenario_editor_ops.gd") # Build 100
 const CommandChainType = preload("res://scripts/combat/command_chain.gd")
 const ShipMassType = preload("res://scripts/combat/ship_mass.gd")
 const CommandIconsType = preload("res://scripts/ui/command_icons.gd")
@@ -74,6 +77,11 @@ var withdraw_ops: WithdrawOpsType
 var withdraw_orders: Array = []   # Build 85: withdrawal (and cancel) orders in flight at light speed
 var ship_menu_ops: ShipMenuOpsType
 var enemy_fire_ops: EnemyFireOpsType
+var scenario_rt: ScenarioRuntimeType
+var scenario_editor: ScenarioEditorOpsType
+var selected_scenario: Dictionary = {}
+var deploy_scenario_option: OptionButton
+var deploy_scenario_desc: Label
 
 # PLAYTEST BUILD 23: continuous flight, heading wheel, long-range salvos.
 # HOUSE RULES (not in the book) are marked HOUSE.
@@ -129,7 +137,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "99"
+const BUILD_LABEL := "100"
 const SPEED_CHOICES := [1.0, 2.0, 4.0, 8.0]  # Build 93: execution speed multipliers
 const LINK_MAX_COORD_S := 8.0                # Build 93: light-speed comms limit (80 hexes) to join a linked salvo
 const LINK_RV_LEAD := 12.0                   # Build 93: rendezvous point distance ahead of frontmost ship
@@ -621,6 +629,8 @@ func _ready() -> void:
 	withdraw_ops = WithdrawOpsType.new(self)
 	ship_menu_ops = ShipMenuOpsType.new(self)
 	enemy_fire_ops = EnemyFireOpsType.new(self)
+	scenario_rt = ScenarioRuntimeType.new(self)
+	scenario_editor = ScenarioEditorOpsType.new(self)
 	damage_rng.randomize()
 	randomize()
 	set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -888,6 +898,9 @@ func _new_game() -> void:
 		impact_delay_spin.value = 20.0
 	_campaign_load_ships()
 	_assign_captains()
+	if scenario_rt != null:
+		scenario_rt.load_scenario(selected_scenario)
+		scenario_rt.apply_after_fleet_build()
 	_load_map_satellites()
 	_log("[b]Planning.[/b] Range %d. Choose heading (click the wheel), thrust, and salvo, then commit 10 seconds." % _range())
 	for s in friendlies:
@@ -3950,6 +3963,13 @@ func _on_commit() -> void:
 
 
 func _gui_input(event: InputEvent) -> void:
+	if scenario_editor != null and scenario_editor.handle_gui_input(event):
+		accept_event()
+		return
+	if event is InputEventMouseButton and (event as InputEventMouseButton).pressed and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
+		if scenario_rt != null and scenario_rt.handle_hud_click((event as InputEventMouseButton).position):
+			accept_event()
+			return
 	if event is InputEventMouseMotion:
 		var moved_to: Vector2 = event.position
 		if moved_to.distance_to(map_hover) > 2.0:
@@ -4092,9 +4112,10 @@ func _begin_placement() -> void:
 	place_enemy_anchor = _centroid(hostiles)
 	cam_follow = true
 	var any_clamped := false
+	var custom_f_zones: Array = scenario_rt.friendly_zones() if scenario_rt != null else []
 	for s in friendlies:
 		var before_c := Vector2(s["pos"])
-		var after_c := DeploymentZoneType.clamp_to(before_c, place_anchor, place_enemy_anchor)
+		var after_c := ScenarioDataType.clamp_to_nearest_zone(before_c, custom_f_zones) if not custom_f_zones.is_empty() else DeploymentZoneType.clamp_to(before_c, place_anchor, place_enemy_anchor)
 		if before_c.distance_squared_to(after_c) > 0.01:
 			any_clamped = true
 		s["pos"] = after_c
@@ -4123,10 +4144,11 @@ func _drag_placed_ships(world: Vector2) -> void:
 		if not single.is_empty() and not _is_hostile(single):
 			movers.append(single)
 	var applied_step := Vector2.ZERO
+	var custom_drag_zones: Array = scenario_rt.friendly_zones() if scenario_rt != null else []
 	if movers.size() == 1:
 		var only: Dictionary = movers[0]
 		var old_p := Vector2(only["pos"])
-		var new_p := DeploymentZoneType.clamp_to(old_p + delta, place_anchor, place_enemy_anchor)
+		var new_p := ScenarioDataType.clamp_to_nearest_zone(old_p + delta, custom_drag_zones) if not custom_drag_zones.is_empty() else DeploymentZoneType.clamp_to(old_p + delta, place_anchor, place_enemy_anchor)
 		only["pos"] = new_p
 		applied_step = new_p - old_p
 	elif movers.size() > 1:
@@ -4135,7 +4157,9 @@ func _drag_placed_ships(world: Vector2) -> void:
 		for _i in range(8):
 			fits = true
 			for s in movers:
-				if not DeploymentZoneType.contains(Vector2(s["pos"]) + step, place_anchor, place_enemy_anchor):
+				var cand_p := Vector2(s["pos"]) + step
+				var inside := ScenarioDataType.contains_any_zone(cand_p, custom_drag_zones) if not custom_drag_zones.is_empty() else DeploymentZoneType.contains(cand_p, place_anchor, place_enemy_anchor)
+				if not inside:
 					fits = false
 					break
 			if fits:
@@ -4342,8 +4366,21 @@ func _zone_corners() -> Array:
 	]
 
 
-# Friendly deployment zone, drawn as a glowing yellow outline. Enemy zones are not drawn: enemies stay hidden.
+# Friendly deployment zone(s), drawn as glowing yellow outlines. Supports multi-zone scenarios.
 func _draw_friendly_zones() -> void:
+	var custom_zones: Array = scenario_rt.friendly_zones() if scenario_rt != null else []
+	if not custom_zones.is_empty():
+		var zfont := ThemeDB.fallback_font
+		for z in custom_zones:
+			var zr := ScenarioDataType.zone_rect(z)
+			var tl := last_mid_screen + (zr.position - last_mid_world) * last_px
+			var br := last_mid_screen + (zr.end - last_mid_world) * last_px
+			var sr := Rect2(tl, br - tl)
+			draw_rect(sr, Color(1.0, 0.85, 0.2, 0.05))
+			draw_rect(sr, Color(1.0, 0.85, 0.2, 0.22), false, 4.0)
+			draw_rect(sr, Color(1.0, 0.85, 0.2, 0.9), false, 1.5)
+			draw_string(zfont, tl + Vector2(6, 15), str(z.get("name", "Deploy Zone")), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(1.0, 0.88, 0.35))
+		return
 	var world_corners := _zone_corners()
 	if world_corners.is_empty():
 		return
@@ -6821,7 +6858,8 @@ func _update_contacts(dt: float) -> void:
 				var passive_range := _detect_range(PASSIVE_SHIP_RANGE, target)
 				# Build 81: every observer that sees it is noted, so each ship's picture can follow light lag.
 				for observer in watchers:
-					if Vector2(observer["pos"]).distance_to(Vector2(target["pos"])) <= passive_range:
+					var eff_passive := passive_range * (scenario_rt.sensor_range_mult(Vector2(observer["pos"]), Vector2(target["pos"])) if scenario_rt != null else 1.0)
+					if Vector2(observer["pos"]).distance_to(Vector2(target["pos"])) <= eff_passive:
 						seen = true
 						_note_sighting(side, sight_id, str(observer["id"]))
 				# A ping echo (or the enemy hearing this ship's ping) holds the track for a while.
@@ -7354,6 +7392,8 @@ func _step(dt: float) -> void:
 	for fid in formations:
 		_step_ship(formations[fid]["anchor"], dt)
 	withdraw_ops._check_edges()
+	if scenario_rt != null:
+		scenario_rt.step(dt)
 	for s in hostiles:
 		_ai_respond(s)
 	_auto_cm_respond()
@@ -7381,7 +7421,7 @@ func _step(dt: float) -> void:
 		var lost: bool = bool(s.get("destroyed", false)) or (int(s["hull"]) <= 0 and not bool(s.get("book_damage", false)))
 		if s["alive"] and lost:
 			s["alive"] = false
-			battle_end_pending = not _any_alive(friendlies) or not _any_alive(hostiles)
+			battle_end_pending = not _any_alive(friendlies) or (not _any_alive(hostiles) and (scenario_rt == null or not scenario_rt.should_suppress_default_battle_end()))
 			_record_event("ship_destroyed", {"ship_id": str(s["id"]), "name": str(s["name"]), "battle_end_pending": battle_end_pending})
 			_log("[color=red]%s is destroyed at T+%.2f. The committed cycle will continue to T+10.00.[/color]" % [_shown_name(s), cycle_t])
 			# Build 70/71: the wreck may blow up and damage everything within the green ring. A ship
@@ -8044,6 +8084,7 @@ func _on_deploy_pressed() -> void:
 	deploy_formation_spacing.set_value_no_signal(float(deploy.get("formation_spacing", FORMATION_DEFAULT_SPACING)))
 	if deploy_stakes_option != null:
 		deploy_stakes_option.select(1 if str(deploy.get("stakes", "ordinary")) == "must_hold" else 0)
+	_refresh_scenario_picker()
 	_refresh_deploy_info()
 	deploy_popup.popup_centered()
 
@@ -8061,6 +8102,31 @@ func _build_deploy_popup() -> void:
 	title.add_theme_font_size_override("font_size", 20)
 	title.add_theme_color_override("font_color", Color(1.0, 0.85, 0.4))
 	box.add_child(title)
+	# Build 100: Scenario pick list + Scenario Editor button right at the top of pre-battle deployment.
+	var scen_row := HBoxContainer.new()
+	scen_row.add_theme_constant_override("separation", 8)
+	var scen_lbl := Label.new()
+	scen_lbl.text = "Scenario:"
+	scen_lbl.add_theme_color_override("font_color", Color(0.55, 0.88, 1.0))
+	scen_row.add_child(scen_lbl)
+	deploy_scenario_option = OptionButton.new()
+	deploy_scenario_option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	deploy_scenario_option.item_selected.connect(_on_deploy_scenario_selected)
+	scen_row.add_child(deploy_scenario_option)
+	var edit_scen_btn := Button.new()
+	edit_scen_btn.text = "Scenario Editor..."
+	edit_scen_btn.tooltip_text = "Open the visual Scenario Editor to draw custom deployment zones, place terrain/traders/minefields, set objectives, and save new scenarios."
+	edit_scen_btn.pressed.connect(func() -> void:
+		if scenario_editor != null:
+			scenario_editor.open(selected_scenario)
+	)
+	scen_row.add_child(edit_scen_btn)
+	box.add_child(scen_row)
+	deploy_scenario_desc = Label.new()
+	deploy_scenario_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	deploy_scenario_desc.add_theme_color_override("font_color", Color(0.74, 0.82, 0.90))
+	box.add_child(deploy_scenario_desc)
+	_refresh_scenario_picker()
 	# One column per side, each a scrolling list of slots, so a dozen ships a side still fits.
 	var sides_row := HBoxContainer.new()
 	sides_row.add_theme_constant_override("separation", 18)
@@ -8254,6 +8320,61 @@ func _deploy_start_formation() -> void:
 	if formation_spacing_spin != null:
 		formation_spacing_spin.set_value_no_signal(spacing)
 	_log("[color=#9fd8ff]Starting formation: %s, %d hexes apart, led by %s.[/color]" % [_formation_name(type).to_lower(), int(spacing), flag["name"]])
+
+
+func _refresh_scenario_picker() -> void:
+	if deploy_scenario_option == null:
+		return
+	var keep_id := str(selected_scenario.get("id", ""))
+	deploy_scenario_option.clear()
+	deploy_scenario_option.add_item("Custom Skirmish (No Scenario — standard battle)")
+	var all_sc := ScenarioDataType.load_all_scenarios()
+	var pick_idx := 0
+	for i in range(all_sc.size()):
+		var sc: Dictionary = all_sc[i]
+		var tag := "[Set-Piece] " if bool(sc.get("builtin", false)) else "[Custom] "
+		deploy_scenario_option.add_item(tag + str(sc.get("name", "Scenario")))
+		if str(sc.get("id", "")) == keep_id:
+			pick_idx = i + 1
+	deploy_scenario_option.select(pick_idx)
+	_on_deploy_scenario_selected(pick_idx)
+
+
+func _on_deploy_scenario_selected(idx: int) -> void:
+	if idx <= 0:
+		selected_scenario = {}
+		if deploy_scenario_desc != null:
+			deploy_scenario_desc.text = "Standard open-space engagement with your chosen fleets and starting range."
+		return
+	var all_sc := ScenarioDataType.load_all_scenarios()
+	if idx - 1 < all_sc.size():
+		selected_scenario = (all_sc[idx - 1] as Dictionary).duplicate(true)
+		if deploy_stakes_option != null:
+			deploy_stakes_option.select(1 if str(selected_scenario.get("stakes", "ordinary")) == "must_hold" else 0)
+		if deploy_scenario_desc != null:
+			var prim: Dictionary = selected_scenario.get("primary_objective", {})
+			deploy_scenario_desc.text = "%s  |  Primary: %s" % [str(selected_scenario.get("description", "")), str(prim.get("label", ScenarioDataType.objective_label(str(prim.get("kind", "defeat_enemies")))))]
+		# If scenario saved default fleets, load them into the slot pickers.
+		for side_k in ["friendly", "hostile"]:
+			var saved_f: Array = selected_scenario.get(side_k + "_fleet", [])
+			if not saved_f.is_empty() and deploy_options.has(side_k):
+				var opts: Array = deploy_options[side_k]
+				for i in range(opts.size()):
+					(opts[i] as OptionButton).select(_catalog_index(str(saved_f[i])) + 1 if i < saved_f.size() else 0)
+		_refresh_deploy_info()
+
+
+func _start_scenario_battle(sc: Dictionary) -> void:
+	selected_scenario = sc.duplicate(true)
+	deploy["stakes"] = str(selected_scenario.get("stakes", "ordinary"))
+	var sf: Array = selected_scenario.get("friendly_fleet", [])
+	var sh: Array = selected_scenario.get("hostile_fleet", [])
+	if not sf.is_empty():
+		deploy["friendly"] = sf
+	if not sh.is_empty():
+		deploy["hostile"] = sh
+	_new_game()
+	_begin_placement()
 
 
 func _on_deploy_confirmed() -> void:
@@ -10011,6 +10132,8 @@ func _finish_cycle() -> void:
 	for s in hostiles:
 		strike_ops._ai_consider_surrender(s)
 	strike_ops._ai_consider_fleet_surrender()
+	if scenario_rt != null:
+		scenario_rt.on_cycle_end()
 	if battle_end_pending:
 		_end_game()
 	else:
@@ -10031,7 +10154,11 @@ func _end_game() -> void:
 	commit_btn.disabled = true
 	launch_btn.disabled = true
 	boarding_ops._secure_boardings()
-	if not _any_alive(hostiles):
+	if scenario_rt != null and scenario_rt.is_active() and scenario_rt.primary_status == "won":
+		_log("[color=green]Scenario Victory! %s[/color]" % scenario_rt.scenario_end_reason)
+	elif scenario_rt != null and scenario_rt.is_active() and scenario_rt.primary_status == "lost":
+		_log("[color=red]Scenario Defeat. %s[/color]" % scenario_rt.scenario_end_reason)
+	elif not _any_alive(hostiles):
 		var prizes: Array = hostiles.filter(func(e) -> bool: return bool(e.get("struck", false)))
 		if not prizes.is_empty():
 			_log("[color=green]Victory. %s struck colors; %s hold the field.[/color]" % [_ship_names(prizes), _ship_names(_living(friendlies))])
@@ -10999,7 +11126,7 @@ func _launch(shooter: Dictionary, target: Dictionary, n_req: int, probe: bool = 
 		combined_tubes.append_array(loaded_off.slice(0, n_off))
 	var off_penalty := 0 if (ballistic or n_off <= 0) else roundi(float(OFF_BORE_MQL_PENALTY) * float(n_off) / float(maxi(1, n)))
 	var off_only := n_arc == 0 and n_off > 0
-	var type_mql := MissileTypesType.mql_mod(missile_type)
+	var type_mql := MissileTypesType.mql_mod(missile_type) + (scenario_rt.missile_mql_mod(Vector2(shooter["pos"]), Vector2(target["pos"])) if scenario_rt != null else 0)
 	_spawn_salvo(shooter, target, combined_tubes, probe, ballistic, activation_delay, maxi(1, mql + off_penalty + type_mql), off_only, link_id, missile_type)
 
 
@@ -12575,6 +12702,8 @@ func _draw() -> void:
 	_draw_probe_killers(mid_world, mid_screen, px)
 	withdraw_ops._draw_edge(mid_world, mid_screen, px, font)
 	_draw_light_signals(mid_world, mid_screen, px, font)
+	if scenario_rt != null:
+		scenario_rt.draw_terrain_and_entities(mid_world, mid_screen, px, font)
 	_draw_minefields(mid_world, mid_screen, px, font)
 	_draw_move_orders(mid_world, mid_screen, px, font)
 
@@ -12745,6 +12874,10 @@ func _draw() -> void:
 			clampf(float(fx["age"]) / float(fx["duration"]), 0.0, 1.0), float(fx["strength"]))
 	_draw_light_show(mid_world, mid_screen, px)
 	boarding_ops._draw_boarding(mid_world, mid_screen, px, font)
+	if scenario_editor != null:
+		scenario_editor.draw_editor(mid_world, mid_screen, px, font)
+	if scenario_rt != null:
+		scenario_rt.draw_objectives_hud(font)
 
 	# Formation centre: a small cross where the formation (and its heading wheel) is.
 	for fid in formations:
@@ -12858,6 +12991,8 @@ func _event_description(event: Dictionary) -> String:
 		"ew_burst": return "EW jammer #%d bursts (%d ships fouled, %d CMs disrupted)" % [int(payload.get("salvo_id", -1)), int(payload.get("ships_fouled", 0)), int(payload.get("cms_disrupted", 0))]
 		"escape_pods": return "%s launches %d escape pods" % [str(payload.get("ship_id", "ship")), int(payload.get("count", 0))]
 		"overthrust_burnout": return "%s %s impeller node burns out under Overthrust" % [str(payload.get("ship_id", "ship")), str(payload.get("node", "fwd"))]
+		"scenario_crew_rescued": return "%s evacuates %d survivors from crippled ship" % [str(payload.get("ship_id", "ship")), int(payload.get("crew", 0))]
+		"scenario_inspect": return "Inspection of %s (%s): Captain chose %s" % [str(payload.get("trader_id", "ship")), str(payload.get("truth", "")), str(payload.get("decision", ""))]
 		"countermissile_launch": return "%s launched %d CMs against salvo #%d" % [str(payload.get("ship_id", "ship")), int(payload.get("cm_count", 0)), int(payload.get("salvo_id", -1))]
 		"ecm_fire": return "%s ECM defeated %d missiles" % [str(payload.get("ship_id", "ship")), int(payload.get("kills", 0))]
 		"point_defense_fire": return "%s PD fired %d boxes and defeated %d missiles" % [str(payload.get("ship_id", "ship")), int(payload.get("boxes", 0)), int(payload.get("kills", 0))]

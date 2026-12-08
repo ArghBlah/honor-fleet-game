@@ -27,6 +27,7 @@ const OfficerTraitsType = preload("res://scripts/combat/officer_traits.gd")
 const MissileTypesType = preload("res://scripts/combat/missile_types.gd")
 const EscapePodsType = preload("res://scripts/combat/escape_pods.gd")
 const EngineeringOpsType = preload("res://scripts/combat/engineering_ops.gd")
+const ScenarioDataType = preload("res://scripts/scenarios/scenario_data.gd")
 
 # ContactManager.Quality values, copied so the test does not depend on enum access through preload.
 const Q_UNDETECTED := 0
@@ -82,6 +83,7 @@ func _initialize() -> void:
 	_test_build_97_officers_and_parity()
 	_test_build_98_salvo_pruning()
 	_test_build_99_options_abc()
+	_test_build_100_scenarios()
 	print("Headless tests: %d passed, %d failed." % [passes, failures])
 	quit(1 if failures > 0 else 0)
 
@@ -887,4 +889,22 @@ func _test_build_99_options_abc() -> void:
 	_check(EngineeringOpsType.overthrust_burnout_chance("ELITE") == 5, "Build 99: Elite ENG has 5% overthrust burnout risk")
 	_check(EngineeringOpsType.impeller_dc_mod({"eng_priority_drive": true}, "code:fwd") == 2, "Build 99: Priority Impeller Repair gives +2 on fwd impeller")
 	_check(EngineeringOpsType.impeller_dc_mod({"eng_priority_drive": true}, "tube:L1") == -1, "Build 99: Priority Impeller Repair gives -1 on non-drive systems")
+
+func _test_build_100_scenarios() -> void:
+	var builtins := ScenarioDataType.builtin_scenarios()
+	_check(builtins.size() == 4, "Build 100: 4 built-in set-piece scenarios available")
+	_check(ScenarioDataType.slugify("Hold the Silesia Jump Point!") == "hold_the_silesia_jump_point", "Build 100: slugify produces clean scenario filename")
+	var zones := [
+		{"id": "fz1", "side": "friendly", "rect": {"x": -40.0, "y": -80.0, "w": 40.0, "h": 40.0}},
+		{"id": "fz2", "side": "friendly", "rect": {"x": -40.0, "y": 40.0, "w": 40.0, "h": 40.0}},
+	]
+	_check(ScenarioDataType.contains_any_zone(Vector2(-20.0, -60.0), zones), "Build 100: point inside zone 1 detected")
+	_check(ScenarioDataType.contains_any_zone(Vector2(-20.0, 60.0), zones), "Build 100: point inside zone 2 detected")
+	_check(not ScenarioDataType.contains_any_zone(Vector2(50.0, 0.0), zones), "Build 100: point outside zones rejected")
+	var clamped := ScenarioDataType.clamp_to_nearest_zone(Vector2(10.0, 60.0), zones)
+	_check(ScenarioDataType.contains_any_zone(clamped, zones), "Build 100: clamp_to_nearest_zone snaps into closest zone")
+	var dist := ScenarioDataType.distribute_positions(4, zones, 8.0)
+	_check(dist.size() == 4 and int(dist[0]["zone_idx"]) == 0 and int(dist[1]["zone_idx"]) == 1, "Build 100: ships distribute evenly across multiple deployment zones")
+	_check(ScenarioDataType.segment_hits_circle(Vector2(0.0, 0.0), Vector2(100.0, 0.0), Vector2(50.0, 5.0), 15.0), "Build 100: asteroid/nebula line-of-sight intersection works")
+	_check(not ScenarioDataType.segment_hits_circle(Vector2(0.0, 0.0), Vector2(100.0, 0.0), Vector2(50.0, 40.0), 15.0), "Build 100: clear line-of-sight misses distant terrain")
 

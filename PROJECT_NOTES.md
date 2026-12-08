@@ -89,10 +89,10 @@ Working with the owner
 
 ## 1. Status
 
-- Latest build: 99 (Options A, B, and C: Escape Pods & officer rescue + wreckage debris, Special Missile Types for both sides including EW jammers, Engineer Overthrust/Drive DC, Alert & Surprise polish, Maneuver Timeline Carryover, plus cleanup of the 4 unused `holds` warnings; not yet run in Godot). `BUILD_LABEL` in playtest.gd reads 99.
+- Latest build: 100 (Set-Piece Scenarios & Visual In-Map Scenario Editor: multi-zone deployment for both sides, placeable space terrain & trader routes, Primary + Optional objectives with custom win conditions & Captain's inspection dialog, 4 built-in scenarios, and persistent user://scenarios/*.json save/load; not yet run in Godot). `BUILD_LABEL` in playtest.gd reads 100. Build 99 playtested and confirmed working cleanly by owner on 2026-12-08.
 - Next on the owner's 2026-12-06 list: item 6, Engage orders (right-click an enemy, the captain chooses how to attack), then linked salvos and the surrender rework.
 - Scenario: chosen on the deployment screen, 1-12 ships per side (default Falcon + Apollo vs Chanson, 200 hexes).
-- playtest.gd is ~13,707 lines (13,707 at Build 99; 13,392 at Build 98; 13,357 at Build 97; 13,050 at Build 96; 12,799 at Build 95; 12,477 at Build 94; 12,320 at Build 93; 11,983 at Build 92; 11,946 at Build 91; 11,862 at Build 90; 11,768 at Build 89; 11,404 at Build 88; 11,155 at Build 82; 10,935 at Build 81; 10,639 at Build 80; 11,661 at Build 79; 11,474 at Build 78; 11,375 at Build 77; 11,137 at Build 76; 10,545 at Build 75; 10,317 at Build 74; 9,167 at Build 64). Owner (2026-12-07): consolidate playtest.gd at a later date; features first for now. Extracted so far:
+- playtest.gd is ~13,842 lines (13,842 at Build 100; 13,707 at Build 99; 13,392 at Build 98; 13,357 at Build 97; 13,050 at Build 96; 12,799 at Build 95; 12,477 at Build 94; 12,320 at Build 93; 11,983 at Build 92; 11,946 at Build 91; 11,862 at Build 90; 11,768 at Build 89; 11,404 at Build 88; 11,155 at Build 82; 10,935 at Build 81; 10,639 at Build 80; 11,661 at Build 79; 11,474 at Build 78; 11,375 at Build 77; 11,137 at Build 76; 10,545 at Build 75; 10,317 at Build 74; 9,167 at Build 64). Owner (2026-12-07): consolidate playtest.gd at a later date; features first for now. Extracted so far:
   Build 89: combat/stealth (rules only);
   Build 80 (host-reference modules, see "Build 80" below): combat/boarding_ops, strike_ops, ship_menu_ops, enemy_fire_ops, engineering_ops;
   combat/boarding (Build 76, rules only), combat/cm_planner and combat/ship_explosion (Build 70), ui/ship_silhouette (Build 69), combat/fire_distribution (Build 68), ui/command_icons (Build 67), combat/silent_running (Build 65),
@@ -117,6 +117,37 @@ Working with the owner
   on the battle log to pin it down.
 
 ### Build history since the notes were consolidated
+
+- Build 100 (Set-Piece Scenarios & Visual In-Map Scenario Editor, section 6d item 4; 2026-12-08;
+  not yet run in Godot):
+  Scenario data & persistence (scripts/scenarios/scenario_data.gd [NEW]): added a complete JSON
+  scenario format saved in `user://scenarios/*.json`, 4 built-in starter set-piece scenarios
+  (`Convoy Run to Station Meridian`, `Hold the Silesia Jump Point`, `Operation Lifeboat`, and
+  `Duel of the Iron Duke`), and pure multi-zone deployment geometry helpers (`contains_any_zone`,
+  `clamp_to_nearest_zone`, `distribute_positions`).
+  Visual In-Map Scenario Editor (scripts/scenarios/scenario_editor_ops.gd [NEW]): accessible via
+  the `Scenario Editor...` button on the pre-battle Deployment screen. Lets the player click-drag
+  multiple Friendly (yellow) and Hostile (red) deployment zones, place Asteroid Fields, Gas
+  Nebulae, Neutral Space Stations, Jump Points, Minefields (toggleable Friendly or Hostile owner),
+  Crippled Ships, and multi-waypoint Neutral / VIP / Suspicious Trading Craft routes, configure
+  Primary & Optional objectives + Requisition rewards, optionally lock default fleets, and save
+  scenarios straight into the pre-battle Scenario pick list.
+  Scenario runtime & objectives (scripts/scenarios/scenario_runtime.gd [NEW], playtest.gd):
+  - Multi-zone deployment: both friendly and enemy fleets distribute evenly across all custom
+    deployment zones for their side, and friendly ships can be dragged freely between friendly zones.
+  - Space terrain: Gas Nebulae cut passive sensor range to 40%, Asteroid Fields cut passive sensor
+    range to 55% and add +2 MQL on shots through/into them, Neutral Stations provide docking rings,
+    Jump Points track uncontested turn control, and scenario minefields spawn pre-armed for either side.
+  - Primary & Optional objectives + live Objectives HUD: supports Defeat Enemy Fleet, Escort VIP
+    to Station, Hold Jump Point for X Turns, Rescue Crippled Crew & Extract (board crippled ship
+    within 22 hexes, then withdraw rescuing ship off the map edge—battle stays open until extracted),
+    Duel Named Enemy Commander, and Investigate Suspicious Neutral Ship (board & inspect reveals
+    Smuggler / Pirate Q-Ship / Innocent Merchant with a Captain's Decision popup: Release, Detain,
+    or Destroy).
+  Headless tests (scripts/tests/headless_tests.gd): added `_test_build_100_scenarios()`.
+  Files: scripts/scenarios/scenario_data.gd (NEW), scripts/scenarios/scenario_runtime.gd (NEW),
+  scripts/scenarios/scenario_editor_ops.gd (NEW), scripts/playtest.gd,
+  scripts/tests/headless_tests.gd, and these notes.
 
 - Build 99 (Options A, B, and C — Escape Pods & Officer Rescue + Wreckage Debris, Special Missile
   Types for both sides, Engineer Abilities, Alert & Surprise Polish, and Maneuver Carryover;
@@ -2123,6 +2154,26 @@ Headless tests (owner has stopped running these, Build 69; kept for reference)
 
 - `godot --headless --path . -s res://scripts/tests/headless_tests.gd` → "N passed, 0 failed".
   If it fails to compile, the bug may be in the test file.
+
+Set-Piece Scenarios & Visual Scenario Editor (Build 100)
+
+- Files: delivered in `honor_fleet_build_100.zip` (`PROJECT_NOTES.md`,
+  `scripts/scenarios/scenario_data.gd` [NEW], `scripts/scenarios/scenario_runtime.gd` [NEW],
+  `scripts/scenarios/scenario_editor_ops.gd` [NEW], `scripts/playtest.gd`,
+  `scripts/tests/headless_tests.gd`). Merge cleanly on macOS with
+  `ditto <unzipped-folder> <honor-fleet-game-folder>` (creates `scripts/scenarios/`).
+- Readout says Build 100.
+- Scenario Picker: open Deployment and check the `Scenario:` dropdown at the top—try any of the
+  4 built-in set-piece missions (e.g. `Convoy Run to Station Meridian` or `Operation Lifeboat`).
+- Multi-zone placement: in `Hold the Silesia Jump Point`, verify your ships start distributed across
+  both yellow deployment zones and can be dragged freely between them.
+- Visual Scenario Editor: click `Scenario Editor...` from Deployment, drag new Friendly/Hostile
+  zones, place an Asteroid Field, Nebula, Station, Jump Point, Friendly/Hostile Minefield, Crippled
+  Ship, and a multi-waypoint Trader route (right-click to finish), open `Objectives...` to set a
+  Primary + Optional objective, click `Save Scenario`, and verify it appears in the Deployment
+  `Scenario:` pick list.
+- Live Objectives HUD: fly within 22 hexes of a crippled ship or suspicious neutral freighter and
+  click the `Board & Rescue` / `Board & Inspect` button on the top-left Objectives HUD.
 
 Escape pods & debris, Special missile types, Engineer abilities, Surprise polish & Carryover (Build 99)
 
