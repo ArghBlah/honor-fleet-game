@@ -89,10 +89,10 @@ Working with the owner
 
 ## 1. Status
 
-- Latest build: 97 (Ship Card tooltips & 4-tier trait UI, officer traits, bridge-hit officer casualties, Wardroom rare commanders, and full enemy offense/defense system parity; not yet run in Godot). `BUILD_LABEL` in playtest.gd reads 97. Build 96 playtested and confirmed very good by owner on 2026-12-08 (12-0 victory replay analyzed).
+- Latest build: 98 (full-battle multi-cycle replay export `honor_fleet_battle_replay.json`, explicit ship `side` in snapshots, and dead/merged salvo contact pruning in `ContactManager`; paired with standalone Replay Viewer v2; not yet run in Godot). `BUILD_LABEL` in playtest.gd reads 98. Build 97 playtested and praised by owner on 2026-12-08 (hard-fought 16-cycle defeat analyzed).
 - Next on the owner's 2026-12-06 list: item 6, Engage orders (right-click an enemy, the captain chooses how to attack), then linked salvos and the surrender rework.
 - Scenario: chosen on the deployment screen, 1-12 ships per side (default Falcon + Apollo vs Chanson, 200 hexes).
-- playtest.gd is ~13,357 lines (13,357 at Build 97; 13,050 at Build 96; 12,799 at Build 95; 12,477 at Build 94; 12,320 at Build 93; 11,983 at Build 92; 11,946 at Build 91; 11,862 at Build 90; 11,768 at Build 89; 11,404 at Build 88; 11,155 at Build 82; 10,935 at Build 81; 10,639 at Build 80; 11,661 at Build 79; 11,474 at Build 78; 11,375 at Build 77; 11,137 at Build 76; 10,545 at Build 75; 10,317 at Build 74; 9,167 at Build 64). Owner (2026-12-07): consolidate playtest.gd at a later date; features first for now. Extracted so far:
+- playtest.gd is ~13,392 lines (13,392 at Build 98; 13,357 at Build 97; 13,050 at Build 96; 12,799 at Build 95; 12,477 at Build 94; 12,320 at Build 93; 11,983 at Build 92; 11,946 at Build 91; 11,862 at Build 90; 11,768 at Build 89; 11,404 at Build 88; 11,155 at Build 82; 10,935 at Build 81; 10,639 at Build 80; 11,661 at Build 79; 11,474 at Build 78; 11,375 at Build 77; 11,137 at Build 76; 10,545 at Build 75; 10,317 at Build 74; 9,167 at Build 64). Owner (2026-12-07): consolidate playtest.gd at a later date; features first for now. Extracted so far:
   Build 89: combat/stealth (rules only);
   Build 80 (host-reference modules, see "Build 80" below): combat/boarding_ops, strike_ops, ship_menu_ops, enemy_fire_ops, engineering_ops;
   combat/boarding (Build 76, rules only), combat/cm_planner and combat/ship_explosion (Build 70), ui/ship_silhouette (Build 69), combat/fire_distribution (Build 68), ui/command_icons (Build 67), combat/silent_running (Build 65),
@@ -117,6 +117,23 @@ Working with the owner
   on the battle log to pin it down.
 
 ### Build history since the notes were consolidated
+
+- Build 98 (full-battle multi-cycle replay export & salvo contact pruning; 2026-12-08; not yet run
+  in Godot):
+  Full-battle replay export (scripts/playtest.gd): `_export_replay_debug()` now writes both
+  `user://honor_fleet_last_replay.json` (single most recent cycle) and
+  `user://honor_fleet_battle_replay.json` (`format: "full_battle"`, containing every cycle in
+  `replay_history` from Turn 1 through the latest turn) so the standalone replay viewer (v2) can
+  play an entire engagement continuously from start to finish. `_ship_snapshot()` now also includes
+  an explicit `"side"` field (`"friendly"` / `"hostile"`).
+  Salvo contact pruning (scripts/sensors/contact_manager.gd, scripts/playtest.gd): added
+  `ContactManager.prune_salvos(active_salvo_ids)` and called it each tick in `_update_contacts()` so
+  dead and merged salvos no longer accumulate in `contacts_by_side` (eliminating ~250 stale salvo
+  entries per 12v12 battle and keeping full-battle replay exports compact). Also prevented
+  never-seen contacts (`last_seen < 0`) from dead-reckoning off-map.
+  Headless tests (scripts/tests/headless_tests.gd): added `_test_build_98_salvo_pruning()`.
+  Files: scripts/sensors/contact_manager.gd, scripts/playtest.gd, scripts/tests/headless_tests.gd,
+  and these notes.
 
 - Build 97 (Ship Card tooltips & 4-tier trait UI, officer traits, bridge-hit officer casualties,
   Wardroom rare commanders, and full enemy offense/defense system parity; 2026-12-08; not yet run
@@ -2074,6 +2091,19 @@ Headless tests (owner has stopped running these, Build 69; kept for reference)
 
 - `godot --headless --path . -s res://scripts/tests/headless_tests.gd` → "N passed, 0 failed".
   If it fails to compile, the bug may be in the test file.
+
+Full-battle replay export & salvo contact pruning (Build 98)
+
+- Files: delivered in `honor_fleet_build_98.zip` (`PROJECT_NOTES.md`,
+  `scripts/sensors/contact_manager.gd`, `scripts/playtest.gd`, `scripts/tests/headless_tests.gd`).
+  Merge cleanly on macOS with `ditto <unzipped-folder> <honor-fleet-game-folder>` (or copy each file
+  into its matching folder).
+- Readout says Build 98.
+- Play 2+ cycles and check the log: verify it reports exporting `honor_fleet_battle_replay.json`
+  with all cycles (`2 cycles`, `3 cycles`, etc.) at a compact file size.
+- Drag `honor_fleet_battle_replay.json` into `honor_fleet_replay_viewer-v2.html` and verify the
+  entire battle plays continuously from Cycle 1 through the final turn with cycle markers on the
+  timeline and a cumulative Full-Battle AAR.
 
 Ship Card tooltips, 4-tier traits, officer casualties, rare COs & enemy parity (Build 97)
 

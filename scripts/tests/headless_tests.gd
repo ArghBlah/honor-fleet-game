@@ -77,6 +77,7 @@ func _initialize() -> void:
 	_test_officer_personality()
 	_test_build_96_rulebook()
 	_test_build_97_officers_and_parity()
+	_test_build_98_salvo_pruning()
 	print("Headless tests: %d passed, %d failed." % [passes, failures])
 	quit(1 if failures > 0 else 0)
 
@@ -841,4 +842,15 @@ func _test_build_97_officers_and_parity() -> void:
 	_check(OfficerTraitsType.demote_one_step("ELITE") == "VETERAN", "Build 97: deputy steps in one grade lower")
 	_check(OfficerTraitsType.demote_one_step("POOR") == "POOR", "Build 97: deputy grade floors at POOR")
 	_check(OfficerTraitsType.role_grade_effect("EWO", "VETERAN").contains("+1 ECM"), "Build 97: station tooltip explains grade effect")
+
+func _test_build_98_salvo_pruning() -> void:
+	var cm := ContactManagerType.new()
+	cm.update_contact("friendly", "astra", true, Vector2(100, 0), Vector2(-1, 0), 10.0, 0.5, true)
+	cm.update_contact("friendly", "salvo-1", true, Vector2(50, 0), Vector2(-6, 0), 10.0, 0.5, true)
+	cm.update_contact("friendly", "salvo-2", false, Vector2(80, 0), Vector2(-3, 0), 10.0, 0.5, false)
+	cm.prune_salvos({"salvo-1": true})
+	var snap := cm.side_snapshot("friendly")
+	_check(snap.has("astra"), "Build 98: prune_salvos keeps ship contacts intact")
+	_check(snap.has("salvo-1"), "Build 98: prune_salvos keeps live salvos")
+	_check(not snap.has("salvo-2"), "Build 98: prune_salvos removes dead/merged salvos")
 

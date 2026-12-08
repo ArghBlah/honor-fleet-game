@@ -9,3 +9,5 @@ res://scripts/hit_location_grid.gd
 res://scripts/combat/defense_resolver.gd
 res://scripts/combat/ship_menu_ops.gd
 res://scripts/tests/headless_tests.gd
+res://scripts/combat/enemy_fire_ops.gd
+res://scripts/sensors/contact_manager.gd

@@ -127,7 +127,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "97"
+const BUILD_LABEL := "98"
 const SPEED_CHOICES := [1.0, 2.0, 4.0, 8.0]  # Build 93: execution speed multipliers
 const LINK_MAX_COORD_S := 8.0                # Build 93: light-speed comms limit (80 hexes) to join a linked salvo
 const LINK_RV_LEAD := 12.0                   # Build 93: rendezvous point distance ahead of frontmost ship
@@ -460,6 +460,7 @@ func _ship_snapshot(ship: Dictionary) -> Dictionary:
 	return {
 		"id": str(ship.get("id", "unknown")),
 		"name": str(ship.get("name", "Unknown")),
+		"side": "hostile" if _is_hostile(ship) else "friendly",
 		"pos": Vector2(ship.get("pos", Vector2.ZERO)),
 		"vel": Vector2(ship.get("vel", Vector2.ZERO)),
 		"facing": float(ship.get("facing", 0.0)),
@@ -534,15 +535,14 @@ func _json_safe(value: Variant) -> Variant:
 const REPLAY_EXPORT_EVERY := 5
 var replay_cleanup_done := false
 
-func _export_replay_debug(replay_record) -> void:
-	if replay_record == null:
-		return
+# Build 98: pack one recorded cycle into a compact JSON-ready dictionary (thinned to 0.5 s samples).
+func _pack_replay_cycle(replay_record) -> Dictionary:
 	var thinned: Array = []
 	var samples: Array = replay_record.samples
 	for i in range(samples.size()):
 		if i % REPLAY_EXPORT_EVERY == 0 or i == samples.size() - 1:
 			thinned.append(samples[i])
-	var payload := {
+	return {
 		"build": BUILD_LABEL,
 		"cycle_number": replay_record.cycle_number,
 		"duration": replay_record.duration,
@@ -553,6 +553,12 @@ func _export_replay_debug(replay_record) -> void:
 		"samples": thinned,
 		"sample_every_s": 0.1 * REPLAY_EXPORT_EVERY,
 	}
+
+
+func _export_replay_debug(replay_record) -> void:
+	if replay_record == null:
+		return
+	var payload := _pack_replay_cycle(replay_record)
 	var json_text := JSON.stringify(_json_safe(payload))
 	var path := "user://honor_fleet_last_replay.json"
 	var latest := FileAccess.open(path, FileAccess.WRITE)
@@ -561,6 +567,31 @@ func _export_replay_debug(replay_record) -> void:
 		return
 	latest.store_string(json_text)
 	latest.close()
+	# Build 98 (owner request): also export the entire battle (all cycles in replay_history) to one
+	# continuous replay file so the standalone viewer can play from Turn 1 to the end.
+	var battle_cycles: Array = []
+	var total_dur := 0.0
+	for rec in replay_history:
+		if rec != null:
+			battle_cycles.append(_pack_replay_cycle(rec))
+			total_dur += float(rec.duration)
+	var battle_path := "user://honor_fleet_battle_replay.json"
+	var battle_kb := 0
+	if not battle_cycles.is_empty():
+		var battle_payload := {
+			"format": "full_battle",
+			"build": BUILD_LABEL,
+			"cycle_count": battle_cycles.size(),
+			"total_duration": total_dur,
+			"sample_every_s": 0.1 * REPLAY_EXPORT_EVERY,
+			"cycles": battle_cycles,
+		}
+		var battle_json := JSON.stringify(_json_safe(battle_payload))
+		var bf := FileAccess.open(battle_path, FileAccess.WRITE)
+		if bf != null:
+			bf.store_string(battle_json)
+			bf.close()
+			battle_kb = roundi(battle_json.length() / 1024.0)
 	# Older builds also wrote one big file per cycle (honor_fleet_cycle_NNN_replay.json); clear them once.
 	if not replay_cleanup_done:
 		replay_cleanup_done = true
@@ -569,7 +600,8 @@ func _export_replay_debug(replay_record) -> void:
 			for fname in dir.get_files():
 				if fname.begins_with("honor_fleet_cycle_") and fname.ends_with("_replay.json"):
 					dir.remove(fname)
-	_log("[color=gray]Replay debug exported to %s (%d KB)[/color]" % [ProjectSettings.globalize_path(path), roundi(json_text.length() / 1024.0)])
+	_log("[color=gray]Replay exported: last cycle %d KB; full battle (%d cycles) -> %s (%d KB)[/color]" % [
+		roundi(json_text.length() / 1024.0), battle_cycles.size(), ProjectSettings.globalize_path(battle_path), battle_kb])
 
 
 func _ready() -> void:
@@ -6769,9 +6801,11 @@ func _update_contacts(dt: float) -> void:
 	# Missile contacts use existing powered/coast detection ranges.
 	var friendly_eyes := _living(friendlies)
 	var hostile_eyes := _living(hostiles)
+	var active_salvo_ids := {}
 	for missile in missiles:
 		if missile["dead"]:
 			continue
+		active_salvo_ids["salvo-%d" % int(missile["id"])] = true
 		var side := "friendly" if _is_hostile_salvo(missile) else "hostile"
 		var observers: Array = friendly_eyes if side == "friendly" else hostile_eyes
 		var detection_range := SENSOR_RANGE if bool(missile.get("powered", true)) else PASSIVE_BALLISTIC_MISSILE_RANGE
@@ -6799,6 +6833,7 @@ func _update_contacts(dt: float) -> void:
 			else:
 				_log("[color=yellow]Salvo #%d (%d missiles) picked up, %d hexes from %s. Auto countermissiles will answer.[/color]" % [
 					int(missile["id"]), int(missile["n"]), int(round(Vector2(missile["pos"]).distance_to(Vector2(missile["target"]["pos"])))), missile["target"]["name"]])
+	contact_manager.prune_salvos(active_salvo_ids)
 
 
 # ---------- each ship's own sensor picture (Build 81, HOUSE; owner 2026-12-06) ----------

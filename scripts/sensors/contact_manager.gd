@@ -39,7 +39,10 @@ func update_contact(side: String, contact_id: String, detected: bool, position: 
 		if int(contact.get("quality", Quality.UNDETECTED)) > Quality.UNDETECTED and int(contact.get("quality", Quality.UNDETECTED)) != Quality.LOST:
 			contact["quality"] = Quality.LOST
 		contact["uncertainty"] = float(contact.get("uncertainty", 0.0)) + velocity.length() * dt * 0.25 + dt * 0.5
-	contact["estimated_position"] = Vector2(contact["last_position"]) + Vector2(contact["last_velocity"]) * maxf(0.0, game_time - float(contact["last_seen"]))
+	if float(contact["last_seen"]) >= 0.0:
+		contact["estimated_position"] = Vector2(contact["last_position"]) + Vector2(contact["last_velocity"]) * maxf(0.0, game_time - float(contact["last_seen"]))
+	else:
+		contact["estimated_position"] = Vector2(contact["last_position"])
 	side_contacts[contact_id] = contact
 	contacts_by_side[side] = side_contacts
 	return contact
@@ -59,6 +62,19 @@ func can_target(side: String, contact_id: String) -> bool:
 
 func quality_name(side: String, contact_id: String) -> String:
 	return QUALITY_NAMES[clampi(quality(side, contact_id), 0, QUALITY_NAMES.size() - 1)]
+
+# Build 98: remove dead or merged salvo contacts so long battles and full-battle replays stay lean.
+func prune_salvos(active_salvo_ids: Dictionary) -> void:
+	for side in ["friendly", "hostile"]:
+		var side_contacts: Dictionary = contacts_by_side.get(side, {})
+		var drop: Array[String] = []
+		for cid in side_contacts.keys():
+			var k := str(cid)
+			if k.begins_with("salvo-") and not active_salvo_ids.has(k):
+				drop.append(k)
+		for k in drop:
+			side_contacts.erase(k)
+
 
 func side_snapshot(side: String) -> Dictionary:
 	return contacts_by_side.get(side, {}).duplicate(true)
