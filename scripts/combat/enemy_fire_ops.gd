@@ -6,6 +6,8 @@ extends RefCounted
 
 const FireDistributionType = preload("res://scripts/combat/fire_distribution.gd")
 const FleetCommanderType = preload("res://scripts/combat/fleet_commander.gd")
+const LightSpeedType = preload("res://scripts/combat/light_speed.gd")
+const SilentRunningType = preload("res://scripts/combat/silent_running.gd")
 
 var g
 
@@ -294,8 +296,11 @@ func _run_ai_fire_plan(ai: Dictionary) -> void:
 					order["fired"] = false
 					order["activation_delay"] = maxf(0.5, float(order.get("activation_delay", 0.0)) - BROADSIDE_WAIT_S)
 				continue
-		# An escort or a turning ship may have nothing bearing; it skips the salvo quietly.
-		if bearing == 0:
+		# Build 97 enemy parity: use off-bore combined tubes (Build 90 Option 1) when ballistic,
+		# participating in a linked salvo, or when fewer than half the ship's planned tubes bear.
+		var link_id: int = int(order.get("link_id", 0))
+		var use_off_bore: bool = ballistic or link_id > 0 or bearing == 0 or (wanted > 0 and bearing * 2 < wanted)
+		if bearing == 0 and not use_off_bore:
 			continue
 		# The enemy crew can fumble too: a late salvo goes back on the plan, a botched one is lost.
 		if not bool(order.get("fumble_checked", false)):
@@ -309,7 +314,7 @@ func _run_ai_fire_plan(ai: Dictionary) -> void:
 					order["t"] = late
 					order["fired"] = false
 				continue
-		g._launch(ai, target, int(order["n"]), false, [], ballistic, activation_delay)
+		g._launch(ai, target, int(order["n"]), false, [], ballistic, activation_delay, use_off_bore, link_id)
 
 # The enemy commander decides targets, escorts and withdrawals for the whole enemy fleet, then each
 # enemy ship plans its own movement and salvos. It only sees friendlies its sensors hold.
@@ -354,5 +359,103 @@ func _ai_plan_all() -> void:
 		if not g._formation_of(s).is_empty() and (bool(s.get("ai_withdraw", false)) or str(s.get("ai_escort_of", "")) != ""):
 			g._leave_formation(s)
 	g._ai_steer_formations()
+	_ai_manage_stealth_and_escorts()
 	for s in g.hostiles:
 		_ai_plan(s)
+	_ai_coordinate_linked_salvos()
+
+
+# Build 97 enemy parity: enemy ships in formations share CM cover, escorts adapt PD reserves,
+# and undetected light enemy ships can run silent while closing from long range.
+func _ai_manage_stealth_and_escorts() -> void:
+	var any_seen: bool = false
+	for s in g.hostiles:
+		if bool(s["alive"]) and g.contact_manager.is_currently_detected("friendly", str(s["id"])):
+			any_seen = true
+			break
+	for s in g.hostiles:
+		if not bool(s["alive"]):
+			continue
+		var in_form: bool = not g._formation_of(s).is_empty()
+		var is_esc: bool = str(s.get("ai_escort_of", "")) != ""
+		s["cm_cover"] = in_form or is_esc
+		var self_threat: bool = g._ship_under_threat(s, g.SCREEN_SELF_THREAT_RANGE)
+		s["escort_pd_reserve"] = 50 if (is_esc and self_threat) else (25 if self_threat else 0)
+		# Light enemy ships starting far out and undetected may run silent until closing inside firing range.
+		var target = g._target_of(s)
+		var dist_t: float = Vector2(s["pos"]).distance_to(g._ai_believed_pos(target)) if not target.is_empty() else 999.0
+		var pers: String = str(s.get("captain", {}).get("personality", "steady"))
+		var light_hull: bool = int(s.get("hull_max", 200)) <= 160
+		if not any_seen and light_hull and dist_t > g.AI_FIRE_RANGE + 20.0 and pers in ["cautious", "steady", "compassionate"] and not _ai_under_fire(s):
+			if SilentRunningType.mode(s) == "loud":
+				SilentRunningType.go_silent(s)
+		elif SilentRunningType.is_silent(s) and (dist_t <= g.AI_FIRE_RANGE or any_seen or _ai_under_fire(s)):
+			SilentRunningType.go_loud(s, g.game_time)
+
+
+# Build 97 enemy parity (C3.17): when 2+ enemy ships in light-speed comms range plan to fire on the
+# same target at the same launch slot (T+0 or T+4), link their salvos via a rendezvous point so
+# their missiles arrive as ONE combined wave against player ECM, CMs, and PD.
+func _ai_coordinate_linked_salvos() -> void:
+	var by_slot_target := {}
+	for s in g.hostiles:
+		if not bool(s["alive"]):
+			continue
+		for order in s.get("ai_fire_plan", []):
+			var t_slot: float = float(order["t"])
+			if t_slot > 4.5:
+				continue
+			var tid: String = str(order["target_id"])
+			if tid == "":
+				continue
+			var k: String = "%.1f|%s" % [t_slot, tid]
+			if not by_slot_target.has(k):
+				by_slot_target[k] = []
+			(by_slot_target[k] as Array).append({"ship": s, "order": order})
+	for k in by_slot_target.keys():
+		var entries: Array = by_slot_target[k]
+		if entries.size() < 2:
+			continue
+		var lead_ship: Dictionary = entries[0]["ship"]
+		var target = g._ship(str(entries[0]["order"]["target_id"]))
+		if target.is_empty() or not bool(target.get("alive", false)):
+			continue
+		var joined: Array = []
+		var centroid := Vector2.ZERO
+		for entry in entries:
+			var sh: Dictionary = entry["ship"]
+			var lag: float = LightSpeedType.lag_seconds(Vector2(sh["pos"]).distance_to(Vector2(lead_ship["pos"])))
+			if lag <= g.LINK_MAX_COORD_S:
+				joined.append(entry)
+				centroid += Vector2(sh["pos"])
+		if joined.size() < 2:
+			continue
+		centroid /= float(joined.size())
+		var to_tgt: Vector2 = Vector2(target["pos"]) - centroid
+		var tgt_dist: float = to_tgt.length()
+		if tgt_dist < 22.0:
+			continue
+		var to_dir: Vector2 = to_tgt.normalized()
+		var max_proj: float = 0.0
+		for entry in joined:
+			max_proj = maxf(max_proj, (Vector2(entry["ship"]["pos"]) - centroid).dot(to_dir))
+		var rv_dist: float = minf(max_proj + g.LINK_RV_LEAD, maxf(4.0, tgt_dist * 0.42))
+		var rv: Vector2 = centroid + to_dir * rv_dist
+		var lid: int = int(g.next_link_id)
+		g.next_link_id = lid + 1
+		var any_ball: bool = bool(joined[0]["order"].get("ballistic", false))
+		var act_d: float = float(joined[0]["order"].get("activation_delay", 0.0))
+		g.link_groups[lid] = {
+			"rv": rv,
+			"target_id": str(target["id"]),
+			"expected": joined.size(),
+			"arrived_at": -1.0,
+			"merged": false,
+			"ballistic": any_ball,
+			"activation_delay": act_d,
+			"side": "hostile",
+		}
+		for entry in joined:
+			entry["order"]["link_id"] = lid
+			entry["order"]["ballistic"] = any_ball
+			entry["order"]["activation_delay"] = act_d

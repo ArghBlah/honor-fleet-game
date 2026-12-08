@@ -7,6 +7,7 @@ extends RefCounted
 const DamageResolverType = preload("res://scripts/damage_resolver.gd")
 const LightSpeedType = preload("res://scripts/combat/light_speed.gd")
 const OfficerPersonalityType = preload("res://scripts/combat/officer_personality.gd")
+const OfficerTraitsType = preload("res://scripts/combat/officer_traits.gd")
 
 var g
 
@@ -64,7 +65,7 @@ func _step_fleet_strike_orders() -> void:
 		var cap: Dictionary = t.get("captain", {})
 		var personality = str(cap.get("personality", "steady"))
 		var pname: String = str(OfficerPersonalityType.display_name(personality)).to_lower()
-		if pname.begins_with("hard") or pname.begins_with("glory"):
+		if pname.begins_with("hard") or pname.begins_with("glory") or OfficerTraitsType.refuses_strike_order(t):
 			var who = "%s %s" % [g._captain_rank(t, g.hostiles if g._is_hostile(t) else g.friendlies), str(cap.get("name", "her captain"))]
 			if g._is_hostile(t):
 				cap["known"] = true

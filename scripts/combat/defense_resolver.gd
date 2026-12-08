@@ -21,6 +21,13 @@ const CM_POSTURES := {
 const AUTO_CM_RANGE := 40.0         # HOUSE: auto CMs launch once a tracked salvo is this close
 const AUTO_CM_LOCK_BASE := 1.5      # HOUSE: seconds of tracking needed before an automatic launch
 const AUTO_CM_LOCK_PASSIVE := 1.5   # HOUSE: extra seconds when the salvo is coasting (passive track only)
+# Build 96: Auto-defense wedge roll postures (reused by both player automation and AI).
+const WEDGE_POSTURES := {
+	"manual": {"enabled": false, "range": 0.0, "min_salvo": 999},
+	"aggressive": {"enabled": true, "range": 24.0, "min_salvo": 10},
+	"balanced": {"enabled": true, "range": 30.0, "min_salvo": 6},
+	"cautious": {"enabled": true, "range": 40.0, "min_salvo": 3},
+}
 
 
 static func parse_fraction(s: String) -> float:
@@ -222,32 +229,81 @@ static func mount_pd_ready_at(ship: Dictionary, mount: String) -> float:
 	return float(ship.get("pd_mount_ready", {}).get(mount, 0.0))
 
 
-# Build 91 (SITS C5.14): only the facing mount defends a salvo, rolling once at its leftmost
-# surviving pd_track value on a per-mount PD_COOLDOWN (instead of summing every PD box on the ship).
-static func resolve_point_defense(ship: Dictionary, missiles_n: int, mql: int, game_time: float, active_rows: Array, rng: RandomNumberGenerator, on_wedge: bool = false, pd_cooldown: float = PD_COOLDOWN, ato_grade: String = "AVG", alert_mod: int = 0, from_point = null) -> Dictionary:
+# Build 96 (SITS C5.143): remaining unused PD fraction (0..1) on a mount within its current cooldown window.
+# Allows an escort to donate part of its PD to a partner while keeping the held-back share ready for itself.
+static func mount_pd_remaining_fraction(ship: Dictionary, mount: String, game_time: float) -> float:
+	if mount == "":
+		return 0.0
+	var budget_map: Dictionary = ship.get("pd_mount_budget", {})
+	if budget_map.has(mount):
+		var entry: Dictionary = budget_map[mount]
+		if game_time < float(entry.get("until", 0.0)):
+			return maxf(0.0, 1.0 - float(entry.get("used", 0.0)))
+		return 1.0
+	if mount_pd_ready_at(ship, mount) > game_time:
+		return 0.0
+	return 1.0
+
+
+# Build 96 (SITS C5.143): share (0..1) of an escort's PD mount it donates to a partner.
+# hold_self_pct (0..100) is the reserve kept back for self-defense.
+static func escort_pd_donation_fraction(hold_self_pct: int, under_self_threat: bool = false) -> float:
+	var reserve := clampi(hold_self_pct, 0, 100)
+	if under_self_threat and reserve < 25:
+		reserve = 25
+	return clampf(1.0 - float(reserve) / 100.0, 0.0, 1.0)
+
+
+# Build 96: Auto-defense wedge roll thresholds for a posture ("manual", "aggressive", "balanced", "cautious").
+static func wedge_thresholds(posture: String) -> Dictionary:
+	return WEDGE_POSTURES.get(posture, WEDGE_POSTURES["manual"])
+
+
+# Build 91/96 (SITS C5.14 & C5.143): only the facing mount defends a salvo, rolling once at its
+# leftmost surviving pd_track value on a per-mount PD_COOLDOWN. `power_fraction` (< 1.0) lets an
+# escort commit part of its mount to a ward and keep the remainder ready for self-defense.
+static func resolve_point_defense(ship: Dictionary, missiles_n: int, mql: int, game_time: float, active_rows: Array, rng: RandomNumberGenerator, on_wedge: bool = false, pd_cooldown: float = PD_COOLDOWN, ato_grade: String = "AVG", alert_mod: int = 0, from_point = null, power_fraction: float = 1.0, extra_pd_power: float = 0.0) -> Dictionary:
 	var total_boxes := effective_pd_boxes(ship).size()
 	var mount := pd_mount_for(ship, from_point, on_wedge)
-	if missiles_n <= 0 or mount == "":
-		return {"kills": 0, "boxes": 0, "power": 0.0, "total_boxes": total_boxes, "mount": mount}
-	var power := mount_pd_power(ship, mount, ato_grade)
-	if power <= 0.0:
-		return {"kills": 0, "boxes": 0, "power": 0.0, "total_boxes": total_boxes, "mount": mount}
-	if mount_pd_ready_at(ship, mount) > game_time:
-		return {"kills": 0, "boxes": 0, "power": 0.0, "total_boxes": total_boxes, "mount": mount}
+	if missiles_n <= 0 or mount == "" or power_fraction <= 0.0:
+		return {"kills": 0, "boxes": 0, "power": 0.0, "total_boxes": total_boxes, "mount": mount, "fraction": 0.0}
+	var full_power := mount_pd_power(ship, mount, ato_grade)
+	if full_power <= 0.0:
+		return {"kills": 0, "boxes": 0, "power": 0.0, "total_boxes": total_boxes, "mount": mount, "fraction": 0.0}
+	full_power = maxf(0.1, full_power + extra_pd_power)
+	var avail_frac := mount_pd_remaining_fraction(ship, mount, game_time)
+	if avail_frac <= 0.01:
+		return {"kills": 0, "boxes": 0, "power": 0.0, "total_boxes": total_boxes, "mount": mount, "fraction": 0.0}
+	var commit_frac := minf(avail_frac, clampf(power_fraction, 0.05, 1.0))
+	var power := full_power * commit_frac
 	if not ship.has("pd_mount_ready"):
 		ship["pd_mount_ready"] = {}
-	ship["pd_mount_ready"][mount] = game_time + pd_cooldown
-	# Sync the ship card's PD box grid for this mount so cooldowns display accurately.
+	if not ship.has("pd_mount_budget"):
+		ship["pd_mount_budget"] = {}
+	var budget_map: Dictionary = ship["pd_mount_budget"]
+	var cur_entry: Dictionary = budget_map.get(mount, {})
+	var until_t := float(cur_entry.get("until", 0.0))
+	var prev_used := float(cur_entry.get("used", 0.0)) if game_time < until_t else 0.0
+	if game_time >= until_t:
+		until_t = game_time + pd_cooldown
+	var new_used := minf(1.0, prev_used + commit_frac)
+	budget_map[mount] = {"until": until_t, "used": new_used}
+	if new_used >= 0.99:
+		ship["pd_mount_ready"][mount] = until_t
+	# Sync the ship card's PD box grid proportionally to how much of this mount is spent.
 	var track_size := (ship.get("data", {}).get("mounts", {}).get(mount, {}).get("pd_track", []) as Array).size()
 	var mount_alive := maxi(1, track_size - mount_pd_losses(ship, mount))
+	var spent_boxes := maxi(1, roundi(float(mount_alive) * new_used))
+	var marked := 0
 	for box in ship.get("pd_boxes", []):
-		if str(box.get("mount", "")) == mount:
-			box["ready_at"] = game_time + pd_cooldown
+		if str(box.get("mount", "")) == mount and marked < spent_boxes:
+			box["ready_at"] = until_t
+			marked += 1
 	var kills := active_kills(active_rows, missiles_n, power, mql + DamageResolverType.roll_2d10_minus(rng) + alert_mod)
 	if on_wedge:
 		# C5.141: point defense kills are halved against missiles on the wedge, rounded for the attacker.
 		kills = floori(float(kills) / 2.0)
-	return {"kills": kills, "boxes": mount_alive, "power": power, "total_boxes": total_boxes, "mount": mount}
+	return {"kills": kills, "boxes": maxi(1, roundi(float(mount_alive) * commit_frac)), "power": power, "total_boxes": total_boxes, "mount": mount, "fraction": commit_frac}
 
 
 # HOUSE (2D adaptation of C5.143 "adjacent to the Impact Window"): escort must be within max_range,
@@ -271,7 +327,7 @@ static func escort_eligible(escort: Dictionary, target: Dictionary, from_point, 
 # Build 92: continuous ECM with soft saturation. Every salvo faces ECM (so high-MQL long-range
 # salvos never bypass jamming), but each extra salvo arriving inside the same `ecm_cooldown` window
 # reduces effective ECM strength by 1 (floor 0). The wedge (+12) is unaffected by saturation.
-static func resolve_ecm(ship: Dictionary, missiles_n: int, mql: int, game_time: float, ecm_rows: Array, rng: RandomNumberGenerator, from_point = null, ewo_grade: String = "AVG", alert_mod: int = 0, ecm_cooldown: float = ECM_COOLDOWN, decoy_min_salvo: int = DECOY_MIN_SALVO) -> Dictionary:
+static func resolve_ecm(ship: Dictionary, missiles_n: int, mql: int, game_time: float, ecm_rows: Array, rng: RandomNumberGenerator, from_point = null, ewo_grade: String = "AVG", alert_mod: int = 0, ecm_cooldown: float = ECM_COOLDOWN, decoy_min_salvo: int = DECOY_MIN_SALVO, extra_ecm_mod: int = 0) -> Dictionary:
 	if missiles_n <= 0:
 		return {"kills": 0, "strength": 0, "saturated": 0, "fired": false, "side": "", "decoy_mount": "", "decoy_shift": 0, "busy_remaining": 0.0}
 	# C5.123: the roll needs at least one surviving ECM box, even a "0" box.
@@ -284,7 +340,7 @@ static func resolve_ecm(ship: Dictionary, missiles_n: int, mql: int, game_time: 
 		if float(t) > game_time - ecm_cooldown:
 			recent.append(float(t))
 	var sat_penalty := recent.size()
-	var base_strength := ecm_strength(ship, ewo_grade, alert_mod)
+	var base_strength := maxi(0, ecm_strength(ship, ewo_grade, alert_mod) + extra_ecm_mod)
 	var eff_strength := maxi(0, base_strength - sat_penalty)
 	var side := DamageResolverType.incoming_side(ship, from_point)
 	# C5.122: missiles meeting the wedge use the +12 column and ignore the ship's ECM value.
@@ -356,7 +412,7 @@ static func cm_posture_share(posture: String, salvo_size: int) -> int:
 	return int(row[2])
 
 
-static func cm_lock_time(ship: Dictionary, salvo_powered: bool, ato_grade: String = "AVG", alert_mod: int = 0, has_hawkeye: bool = false) -> float:
+static func cm_lock_time(ship: Dictionary, salvo_powered: bool, ato_grade: String = "AVG", alert_mod: int = 0, has_hawkeye: bool = false, extra_lock_mod: float = 0.0) -> float:
 	var t := AUTO_CM_LOCK_BASE
 	if not salvo_powered:
 		t += AUTO_CM_LOCK_PASSIVE
@@ -372,4 +428,5 @@ static func cm_lock_time(ship: Dictionary, salvo_powered: bool, ato_grade: Strin
 	t -= 0.5 * float(alert_mod)
 	if has_hawkeye:
 		t -= 0.5
+	t += extra_lock_mod
 	return maxf(0.5, t)

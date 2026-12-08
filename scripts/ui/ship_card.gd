@@ -24,8 +24,10 @@ const HEADER_SIZE := 20
 const SMALL_SIZE := 13
 const CHIP_SIZE := 11
 const CHIP_H := 18.0
-const CARD_H := 560.0
+const CARD_H := 592.0
 const BOARDING_H := 92.0
+const SHIP_TRAIT_COL := Color(0.42, 0.84, 1.0)
+const BAD_TRAIT_COL := Color(1.0, 0.52, 0.32)
 
 # Chip kinds -> colours. "info" for neutral state, "good", "warn" and "bad" for the obvious.
 const CHIP_COLORS := {"info": Color(0.35, 0.9, 1.0), "good": Color(0.5, 1.0, 0.6), "warn": Color(1.0, 0.72, 0.2), "bad": Color(1.0, 0.35, 0.3)}
@@ -37,11 +39,20 @@ var magazine_meter: Control
 var cm_meter: Control
 var tube_grid: Control
 var pd_grid: Control
+var _tooltips: Array = []          # Build 97: [{"rect": Rect2, "text": String}] hit regions for hover tooltips
 
 
 func _init() -> void:
-	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	# Build 97: PASS lets Godot deliver native hover tooltips for CO, station pips, and trait chips.
+	mouse_filter = Control.MOUSE_FILTER_PASS
 	custom_minimum_size = Vector2(340.0, CARD_H)
+
+
+func _get_tooltip(at_position: Vector2) -> String:
+	for item in _tooltips:
+		if (item["rect"] as Rect2).has_point(at_position):
+			return str(item["text"])
+	return ""
 
 
 func _ready() -> void:
@@ -104,7 +115,7 @@ func set_data(snapshot: Dictionary) -> void:
 	var crew_known := bool((data.get("crew", {}) as Dictionary).get("known", true))
 	var want_h := CARD_H
 	if not binfo.is_empty():
-		want_h = (552.0 if crew_known else 492.0) + BOARDING_H
+		want_h = (584.0 if crew_known else 492.0) + BOARDING_H
 	custom_minimum_size = Vector2(340.0, want_h)
 	# Children only redraw when asked. Without this, the meters keep showing whatever they last drew.
 	for child in get_children():
@@ -117,6 +128,7 @@ func _percent(current, maximum) -> int:
 
 
 func _draw() -> void:
+	_tooltips = []
 	var font := ThemeDB.fallback_font
 	draw_rect(Rect2(Vector2.ZERO, size), CARD_BG)
 	draw_rect(Rect2(Vector2.ZERO, size), EDGE, false, 1.5)
@@ -152,7 +164,7 @@ func _draw() -> void:
 	_crew(font, crew_dict, 458.0)
 	var binfo: Dictionary = data.get("boarding", {})
 	if not binfo.is_empty():
-		var b_top := 552.0 if bool(crew_dict.get("known", true)) else 492.0
+		var b_top := 584.0 if bool(crew_dict.get("known", true)) else 492.0
 		_boarding(font, binfo, b_top)
 
 
@@ -172,7 +184,7 @@ func _condition(font: Font, condition: String, side_color: Color) -> void:
 	draw_string(font, Vector2(x, 28.0), condition, HORIZONTAL_ALIGNMENT_LEFT, -1.0, SMALL_SIZE, color)
 
 
-# A wrapping row of rounded chips. Each chip: {"text", "kind"}.
+# A wrapping row of rounded chips. Each chip: {"text", "kind", optional "tooltip"}.
 func _chips(font: Font, chips: Array, origin: Vector2, max_width: float) -> void:
 	var x := origin.x
 	var y := origin.y
@@ -184,20 +196,33 @@ func _chips(font: Font, chips: Array, origin: Vector2, max_width: float) -> void
 			x = origin.x
 			y += CHIP_H + 3.0
 			if y > origin.y + CHIP_H + 3.0:
-				return  # two rows at most; the rest would run into the hull meter
+				return  # two rows at most; the rest would run into the next section
 		var rect := Rect2(x, y, w, CHIP_H)
 		draw_rect(rect, Color(color.r, color.g, color.b, 0.16))
 		draw_rect(rect, Color(color.r, color.g, color.b, 0.7), false, 1.0)
 		draw_string(font, Vector2(x + 6.0, y + 13.0), text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, CHIP_SIZE, color)
+		var tip := str(chip.get("tooltip", ""))
+		if tip != "":
+			_tooltips.append({"rect": rect, "text": tip})
 		x += w + 4.0
 
 
-# CREW section: alert level and a stamina bar, one pip per post coloured by grade, then traits.
+# Build 97 CREW section: alert & stamina, Commanding Officer (Character) line with tooltip,
+# 6 station pips (with Officer trait dot & casualty badges + hover tooltips), and Crew/Ship trait chips.
 func _crew(font: Font, crew: Dictionary, top: float) -> void:
 	draw_line(Vector2(12.0, top), Vector2(size.x - 12.0, top), DIVIDER, 1.0)
 	draw_string(font, Vector2(12.0, top + 18.0), "CREW", HORIZONTAL_ALIGNMENT_LEFT, -1.0, SMALL_SIZE, LABEL_COLOR)
 	if crew.is_empty() or not bool(crew.get("known", true)):
-		_right(font, size.x - 12.0, top + 18.0, "unknown", 160.0, SMALL_SIZE, DIM_COLOR)
+		var co_unknown: Dictionary = crew.get("co", {})
+		if not co_unknown.is_empty() and bool(co_unknown.get("known", false)):
+			_right(font, size.x - 12.0, top + 18.0, "CO known · stations unknown", 210.0, CHIP_SIZE, ELITE_COLOR)
+			var co_u_line := "CO: %s · %s" % [str(co_unknown.get("label", "")), str(co_unknown.get("personality", ""))]
+			draw_string(font, Vector2(14.0, top + 36.0), co_u_line, HORIZONTAL_ALIGNMENT_LEFT, size.x - 28.0, CHIP_SIZE, ELITE_COLOR)
+			var co_u_tip := str(co_unknown.get("tooltip", ""))
+			if co_u_tip != "":
+				_tooltips.append({"rect": Rect2(12.0, top + 22.0, size.x - 24.0, 20.0), "text": co_u_tip})
+		else:
+			_right(font, size.x - 12.0, top + 18.0, "unknown", 160.0, SMALL_SIZE, DIM_COLOR)
 		return
 	# Alert and stamina.
 	var stamina := clampf(float(crew.get("stamina", 100.0)), 0.0, 100.0)
@@ -213,29 +238,62 @@ func _crew(font: Font, crew: Dictionary, top: float) -> void:
 	var bar := Rect2(60.0, top + 10.0, 90.0, 7.0)
 	draw_rect(bar, BAR_TRACK)
 	draw_rect(Rect2(bar.position, Vector2(bar.size.x * stamina / 100.0, bar.size.y)), bar_color)
-	# Officer pips: a coloured square and the post name under it.
+	# Character / Commanding Officer row (gold accent; hover for personality + rare perks/drawbacks).
+	var co: Dictionary = crew.get("co", {})
+	var co_y := top + 36.0
+	if not co.is_empty():
+		var is_rare := bool(co.get("rare", false))
+		var co_cas := str(co.get("casualty", ""))
+		var prefix := "* " if is_rare else ""
+		var co_col := HOSTILE_COLOR if co_cas != "" else (ELITE_COLOR if is_rare else TITLE_COLOR)
+		var co_text := "%sCO: %s · %s" % [prefix, str(co.get("label", "")), str(co.get("personality", ""))]
+		if co_cas != "":
+			co_text += " (%s)" % co_cas.to_upper()
+		draw_string(font, Vector2(14.0, co_y), co_text, HORIZONTAL_ALIGNMENT_LEFT, size.x - 28.0, CHIP_SIZE, co_col)
+		var co_tip := str(co.get("tooltip", ""))
+		if co_tip != "":
+			_tooltips.append({"rect": Rect2(12.0, top + 22.0, size.x - 24.0, 20.0), "text": co_tip})
+	# Officer station pips (with Officer trait dot badge + casualty marker + hover tooltip).
 	var officers: Array = crew.get("officers", [])
 	var pip_x := 14.0
 	var pip_step := (size.x - 28.0) / maxf(1.0, float(officers.size()))
+	var pip_top := top + 46.0
 	for officer in officers:
 		var grade := str(officer.get("grade", "AVG"))
 		var color: Color = GRADE_COLORS.get(grade, GRADE_COLORS["AVG"])
 		var centre := pip_x + pip_step / 2.0
-		var pip := Rect2(centre - 14.0, top + 28.0, 28.0, 10.0)
+		var pip := Rect2(centre - 14.0, pip_top, 28.0, 10.0)
 		draw_rect(pip, Color(color.r, color.g, color.b, 0.85))
+		var cas := str(officer.get("casualty", ""))
+		if cas != "":
+			draw_line(pip.position, pip.end, HOSTILE_COLOR, 2.0)
+			draw_rect(pip, HOSTILE_COLOR, false, 1.0)
+		var has_good_t := bool(officer.get("has_good_trait", false))
+		var has_bad_t := bool(officer.get("has_bad_trait", false))
+		if has_good_t:
+			draw_circle(Vector2(pip.end.x + 2.0, pip.position.y + 1.0), 3.0, ELITE_COLOR)
+		elif has_bad_t:
+			draw_circle(Vector2(pip.end.x + 2.0, pip.position.y + 1.0), 3.0, HOSTILE_COLOR)
 		var mark := str({"POOR": "-", "VETERAN": "+", "ELITE": "++"}.get(grade, ""))
 		var role_text := str(officer.get("role", "")) + mark
 		var tw := font.get_string_size(role_text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, CHIP_SIZE).x
-		draw_string(font, Vector2(centre - tw / 2.0, top + 52.0), role_text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, CHIP_SIZE, color)
+		draw_string(font, Vector2(centre - tw / 2.0, pip_top + 23.0), role_text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, CHIP_SIZE, HOSTILE_COLOR if cas != "" else color)
+		var otip := str(officer.get("tooltip", ""))
+		if otip != "":
+			_tooltips.append({"rect": Rect2(pip_x, pip_top - 4.0, pip_step, 34.0), "text": otip})
 		pip_x += pip_step
-	# Traits as chips, green good and amber bad.
+	# Crew (C·) and Ship Hull (H·) traits as distinct tagged chips with full hover tooltips.
 	var trait_chips: Array = []
 	for t in crew.get("traits", []):
-		trait_chips.append({"text": str(t.get("name", "")), "kind": "good" if bool(t.get("good", true)) else "warn"})
+		var scope := str(t.get("scope", "crew"))
+		var good := bool(t.get("good", true))
+		var tag_prefix := "H· " if scope == "ship" else "C· "
+		var chip_kind := ("info" if good else "warn") if scope == "ship" else ("good" if good else "warn")
+		trait_chips.append({"text": tag_prefix + str(t.get("name", "")), "kind": chip_kind, "tooltip": str(t.get("tooltip", ""))})
 	if trait_chips.is_empty():
-		draw_string(font, Vector2(14.0, top + 74.0), "no traits yet", HORIZONTAL_ALIGNMENT_LEFT, -1.0, CHIP_SIZE, DIM_COLOR)
+		draw_string(font, Vector2(14.0, top + 96.0), "no crew or hull traits yet  (hover stations for details)", HORIZONTAL_ALIGNMENT_LEFT, -1.0, CHIP_SIZE, DIM_COLOR)
 	else:
-		_chips(font, trait_chips, Vector2(14.0, top + 60.0), size.x - 26.0)
+		_chips(font, trait_chips, Vector2(14.0, top + 82.0), size.x - 26.0)
 
 
 # Draws text ending at right_edge. Right alignment needs an explicit width; with -1 it just starts at the anchor.

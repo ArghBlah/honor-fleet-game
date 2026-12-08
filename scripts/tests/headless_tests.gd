@@ -23,6 +23,7 @@ const FleetCommanderType = preload("res://scripts/combat/fleet_commander.gd")
 const FormationPlannerType = preload("res://scripts/combat/formation_planner.gd")
 const DefenseResolverType = preload("res://scripts/combat/defense_resolver.gd")
 const OfficerPersonalityType = preload("res://scripts/combat/officer_personality.gd")
+const OfficerTraitsType = preload("res://scripts/combat/officer_traits.gd")
 
 # ContactManager.Quality values, copied so the test does not depend on enum access through preload.
 const Q_UNDETECTED := 0
@@ -74,6 +75,8 @@ func _initialize() -> void:
 	_test_deployment_zone()
 	_test_ship_mass()
 	_test_officer_personality()
+	_test_build_96_rulebook()
+	_test_build_97_officers_and_parity()
 	print("Headless tests: %d passed, %d failed." % [passes, failures])
 	quit(1 if failures > 0 else 0)
 
@@ -766,3 +769,76 @@ func _test_ai_fire_mode_recheck() -> void:
 	var kept: Dictionary = FleetCommanderType.resolve_fire_mode(true, 4.0, 50.0, 35.0)
 	_check(bool(kept["ballistic"]) and is_equal_approx(float(kept["activation_delay"]), 4.0) and not bool(kept["switched"]),
 		"AI salvo planned ballistic stays ballistic outside 35 hexes")
+
+func _test_build_96_rulebook() -> void:
+	# C6.113 sidewall leakage shift geometry (ship facing +X / 0 rad).
+	var geom_ship := {"pos": Vector2.ZERO, "facing": 0.0, "wedge_side": "", "data": {"mounts": {"forward_hammerhead": {}, "aft_hammerhead": {}, "port_broadside": {}, "starboard_broadside": {}}}}
+	_check(DamageResolverType.sidewall_leak_shift(geom_ship, Vector2(10.0, 10.0)) == -10, "C6.113: forward-starboard oblique shot shifts -10")
+	_check(DamageResolverType.sidewall_leak_shift(geom_ship, Vector2(-10.0, 10.0)) == 10, "C6.113: aft-starboard oblique shot shifts +10")
+	_check(DamageResolverType.sidewall_leak_shift(geom_ship, Vector2(0.0, 10.0)) == 0, "C6.113: pure broadside shot has 0 shift")
+	_check(DamageResolverType.sidewall_leak_shift(geom_ship, Vector2(10.0, 0.0)) == 0, "C6.113: dead-ahead shot has 0 shift")
+
+	# C6.4212 SI Core Cascade: columns 2, 3, 19, 20 yield no core codes; middle columns yield unique non-SI core hits.
+	var grid := HitLocationGridType.load_from_csv("res://data/rmn/reliant_hit_location.csv")
+	_check(grid.core_cascade_codes(2).is_empty() and grid.core_cascade_codes(3).is_empty(), "C6.4212: columns 2 and 3 have no core cascade")
+	_check(grid.core_cascade_codes(19).is_empty() and grid.core_cascade_codes(20).is_empty(), "C6.4212: columns 19 and 20 have no core cascade")
+	var mid_codes: Array[String] = grid.core_cascade_codes(11)
+	_check(not mid_codes.is_empty() and not ("SI" in mid_codes), "C6.4212: mid-hull column returns unique non-SI core codes")
+
+	# C5.143 Escort PD reserve keeps held-back share ready within the same cooldown window.
+	_check(is_equal_approx(DefenseResolverType.escort_pd_donation_fraction(50, false), 0.5), "C5.143: 50% PD reserve donates 50%")
+	_check(is_equal_approx(DefenseResolverType.escort_pd_donation_fraction(0, true), 0.75), "C5.143: threatened escort automatically holds at least 25%")
+	var pd_ship := {
+		"pos": Vector2.ZERO, "facing": 0.0, "wedge_side": "",
+		"data": {"mounts": {"starboard_broadside": {"pd_track": ["4", "3", "2"]}}},
+		"pd_boxes": [{"id": "pd-1", "mount": "starboard_broadside", "ready_at": 0.0}, {"id": "pd-2", "mount": "starboard_broadside", "ready_at": 0.0}, {"id": "pd-3", "mount": "starboard_broadside", "ready_at": 0.0}],
+	}
+	var active_rows := DefenseResolverType.parse_active_rows([["2", "2", "2", "1", "1", "1", "1", "1", "1", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0"]])
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 96
+	var r_donate := DefenseResolverType.resolve_point_defense(pd_ship, 4, 4, 10.0, active_rows, rng, false, 2.0, "AVG", 0, Vector2(0.0, 10.0), 0.5)
+	_check(is_equal_approx(float(r_donate["fraction"]), 0.5), "C5.143: escort donates 50% of facing PD mount")
+	_check(is_equal_approx(DefenseResolverType.mount_pd_remaining_fraction(pd_ship, "starboard_broadside", 10.5), 0.5), "C5.143: remaining 50% stays ready for self-defense")
+	var r_self := DefenseResolverType.resolve_point_defense(pd_ship, 4, 4, 10.5, active_rows, rng, false, 2.0, "AVG", 0, Vector2(0.0, 10.0), 1.0)
+	_check(is_equal_approx(float(r_self["fraction"]), 0.5), "C5.143: self-defense uses the held-back 50% share immediately")
+	_check(DefenseResolverType.mount_pd_remaining_fraction(pd_ship, "starboard_broadside", 10.6) <= 0.01, "C5.143: mount is spent once both halves fire")
+
+	# Auto-wedge posture thresholds.
+	_check(not bool(DefenseResolverType.wedge_thresholds("manual")["enabled"]), "auto-wedge manual is disabled")
+	_check(int(DefenseResolverType.wedge_thresholds("cautious")["min_salvo"]) < int(DefenseResolverType.wedge_thresholds("aggressive")["min_salvo"]), "cautious rolls on smaller salvos than aggressive")
+
+func _test_build_97_officers_and_parity() -> void:
+	# Officer & Character trait modifiers work symmetrically on any ship dictionary.
+	var ship := {
+		"captain": {"name": "Alistair Mercer", "personality": "honourable", "character_id": "iron_duke", "casualty": ""},
+		"officers": {
+			"TAC": {"name": "Test Tac", "grade": "AVG", "traits": ["sharp_salvo"], "casualty": ""},
+			"EWO": {"name": "Test Ewo", "grade": "AVG", "traits": ["ghost_weaver"], "casualty": ""},
+			"ATO": {"name": "Test Ato", "grade": "AVG", "traits": ["quick_lock", "steady_track"], "casualty": ""},
+			"HELM": {"name": "Test Helm", "grade": "AVG", "traits": ["born_helmsman"], "casualty": ""},
+			"ENG": {"name": "Test Eng", "grade": "AVG", "traits": ["miracle_worker"], "casualty": ""},
+		},
+		"traits": ["nimble_hull"],
+	}
+	_check(OfficerTraitsType.tac_mql_mod(ship, 50) == -2, "Build 97: Sharp Salvo + Iron Duke stack to -2 MQL")
+	_check(OfficerTraitsType.ewo_ecm_mod(ship) == 2, "Build 97: Ghost Weaver + Iron Duke stack to +2 ECM")
+	_check(is_equal_approx(OfficerTraitsType.ato_pd_mod(ship), 0.5), "Build 97: Steady Track adds +0.5 PD power")
+	_check(is_equal_approx(OfficerTraitsType.ato_lock_mod(ship), -0.5), "Build 97: Quick Lock reduces CM lock time by 0.5 s")
+	_check(OfficerTraitsType.helm_roll_mult(ship) < 0.80, "Build 97: Born Helmsman + Nimble Hull speed up wedge roll")
+	_check(OfficerTraitsType.eng_dc_mod(ship) == 1, "Build 97: Miracle Worker adds +1 DC roll")
+	(ship["officers"]["TAC"] as Dictionary)["casualty"] = "wia"
+	_check(OfficerTraitsType.tac_mql_mod(ship, 50) == -1, "Build 97: wounded TAC officer loses Sharp Salvo bonus while CO perk stays active")
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 97
+	var cas_found := false
+	for _try in range(20):
+		var res := OfficerTraitsType.roll_bridge_casualties(2, 1, rng)
+		if not res.is_empty():
+			cas_found = true
+			_check(str(res[0]["status"]) in ["wia", "kia"], "Build 97: bridge casualty status is wia or kia")
+			break
+	_check(cas_found, "Build 97: repeated bridge hits produce officer casualties")
+	_check(OfficerTraitsType.demote_one_step("ELITE") == "VETERAN", "Build 97: deputy steps in one grade lower")
+	_check(OfficerTraitsType.demote_one_step("POOR") == "POOR", "Build 97: deputy grade floors at POOR")
+	_check(OfficerTraitsType.role_grade_effect("EWO", "VETERAN").contains("+1 ECM"), "Build 97: station tooltip explains grade effect")
+

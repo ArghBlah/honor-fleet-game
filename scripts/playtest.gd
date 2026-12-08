@@ -22,6 +22,7 @@ const FormationPlannerType = preload("res://scripts/combat/formation_planner.gd"
 const DefenseResolverType = preload("res://scripts/combat/defense_resolver.gd")
 const LightSpeedType = preload("res://scripts/combat/light_speed.gd")
 const OfficerPersonalityType = preload("res://scripts/combat/officer_personality.gd")
+const OfficerTraitsType = preload("res://scripts/combat/officer_traits.gd")   # Build 97
 const CommandChainType = preload("res://scripts/combat/command_chain.gd")
 const ShipMassType = preload("res://scripts/combat/ship_mass.gd")
 const CommandIconsType = preload("res://scripts/ui/command_icons.gd")
@@ -126,7 +127,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "95"
+const BUILD_LABEL := "97"
 const SPEED_CHOICES := [1.0, 2.0, 4.0, 8.0]  # Build 93: execution speed multipliers
 const LINK_MAX_COORD_S := 8.0                # Build 93: light-speed comms limit (80 hexes) to join a linked salvo
 const LINK_RV_LEAD := 12.0                   # Build 93: rendezvous point distance ahead of frontmost ship
@@ -331,6 +332,11 @@ var cm_posture_option: OptionButton
 var cm_reserve_spin: SpinBox
 var cm_cover_check: CheckBox
 var escort_check: CheckBox
+var escort_pd_reserve_spin: SpinBox   # Build 96 (C5.143): % of PD held back for escort's own defense
+var escort_pd_cap_spin: SpinBox       # Build 96 (C5.143): max PD kills donated per salvo (0 = all)
+var auto_wedge_option: OptionButton   # Build 96: auto-defense wedge posture (Manual/Aggressive/Balanced/Cautious)
+var standing_order_option: OptionButton   # Build 96: standing order (Manual/Engage/Screen/Stand off)
+var standing_posture_option: OptionButton # Build 96: standing order posture (Aggressive/Balanced/Cautious)
 
 # Maneuvers that can be queued on the time bar: [kind, menu text, short timeline tag].
 const MANEUVERS := [
@@ -1079,6 +1085,7 @@ func _build_ui() -> void:
 	var opt_fleet := _compartment(options_missile_row, "FLEET FIRE", CMD_WEAPONS_COL)
 	var opt_cms := _compartment(options_defense_row, "COUNTERMISSILES", CMD_DEFENSE_COL)
 	var opt_escort := _compartment(options_defense_row, "ESCORT", CMD_DEFENSE_COL)
+	var opt_auto := _compartment(options_defense_row, "AUTOMATION", CMD_DEFENSE_COL)
 	advanced_row = opt_launch
 	advanced_panel = _section_panel(options_box, Color(0.04, 0.07, 0.11, 0.95), true)
 	var drawer_style := advanced_panel.get_theme_stylebox("panel") as StyleBoxFlat
@@ -1191,6 +1198,63 @@ func _build_ui() -> void:
 	)
 	_style_check(escort_check, "escort", CMD_DEFENSE_COL)
 	opt_escort.add_child(escort_check)
+	escort_pd_reserve_spin = SpinBox.new()
+	escort_pd_reserve_spin.min_value = 0
+	escort_pd_reserve_spin.max_value = 75
+	escort_pd_reserve_spin.step = 25
+	escort_pd_reserve_spin.suffix = "%"
+	escort_pd_reserve_spin.tooltip_text = "C5.143: share of this escort's facing point defense held back for its own defense (never donated to the ward)."
+	escort_pd_reserve_spin.value_changed.connect(func(v: float) -> void:
+		for ship in _posture_ships():
+			ship["escort_pd_reserve"] = int(v)
+		_update_info()
+	)
+	_option_caption(opt_escort, "reserve", "Hold PD", CMD_DEFENSE_COL, escort_pd_reserve_spin.tooltip_text)
+	opt_escort.add_child(escort_pd_reserve_spin)
+	escort_pd_cap_spin = SpinBox.new()
+	escort_pd_cap_spin.min_value = 0
+	escort_pd_cap_spin.max_value = 20
+	escort_pd_cap_spin.step = 1
+	escort_pd_cap_spin.tooltip_text = "C5.143: maximum PD kills this escort will donate to one salvo (0 = donate all kills rolled)."
+	escort_pd_cap_spin.value_changed.connect(func(v: float) -> void:
+		for ship in _posture_ships():
+			ship["escort_pd_cap"] = int(v)
+	)
+	_option_caption(opt_escort, "escort", "Max donate", CMD_DEFENSE_COL, escort_pd_cap_spin.tooltip_text)
+	opt_escort.add_child(escort_pd_cap_spin)
+	auto_wedge_option = OptionButton.new()
+	for aw_lbl in ["Manual", "Aggressive", "Balanced", "Cautious"]:
+		auto_wedge_option.add_item(aw_lbl)
+	_style_option(auto_wedge_option, CMD_DEFENSE_COL)
+	auto_wedge_option.tooltip_text = "Auto-defense wedge roll posture for the selected ship or group.\nAggressive: rolls only on 10+ missiles inside 24 hx.\nBalanced: 6+ missiles inside 30 hx.\nCautious: 3+ missiles inside 40 hx."
+	auto_wedge_option.item_selected.connect(func(idx: int) -> void:
+		_set_auto_wedge(str(["manual", "aggressive", "balanced", "cautious"][clampi(idx, 0, 3)]))
+	)
+	_option_caption(opt_auto, "wedge_level", "Auto-wedge", CMD_DEFENSE_COL, auto_wedge_option.tooltip_text)
+	opt_auto.add_child(auto_wedge_option)
+	standing_order_option = OptionButton.new()
+	for so_lbl in ["Manual", "Engage", "Screen flag", "Stand off"]:
+		standing_order_option.add_item(so_lbl)
+	_style_option(standing_order_option, CMD_DEFENSE_COL)
+	standing_order_option.tooltip_text = "Standing orders for the selected ship or group (manual move/fire orders always take priority):\nEngage: hold combat range, turn broadside and fire automatically.\nScreen flag: escort flagship within 3 hx with PD + CMs.\nStand off: kite at long range and fire."
+	standing_order_option.item_selected.connect(func(idx: int) -> void:
+		_set_standing_order(str(["none", "engage", "screen", "standoff"][clampi(idx, 0, 3)]))
+	)
+	_option_caption(opt_auto, "broadside", "Order", CMD_DEFENSE_COL, standing_order_option.tooltip_text)
+	opt_auto.add_child(standing_order_option)
+	standing_posture_option = OptionButton.new()
+	for sp_lbl in ["Aggressive", "Balanced", "Cautious"]:
+		standing_posture_option.add_item(sp_lbl)
+	standing_posture_option.select(1)
+	_style_option(standing_posture_option, CMD_DEFENSE_COL)
+	standing_posture_option.tooltip_text = "Posture for Engage / Stand off orders (sets preferred range: Aggressive 35 hx, Balanced 65 hx, Cautious 95 hx)."
+	standing_posture_option.item_selected.connect(func(idx: int) -> void:
+		var p: String = str(["aggressive", "balanced", "cautious"][clampi(idx, 0, 2)])
+		for ship in _posture_ships():
+			ship["standing_posture"] = p
+		_update_info()
+	)
+	opt_auto.add_child(standing_posture_option)
 
 	activation_spin = SpinBox.new()
 	activation_spin.min_value = 0.5
@@ -1943,6 +2007,12 @@ func _make_ship(path: String, pos: Vector2, facing: float) -> Dictionary:
 		"cm_cover": false,
 		"escort_partner": false,
 		"escort_ok": false,
+		"escort_pd_reserve": 0,
+		"escort_pd_cap": 0,
+		"auto_wedge": "manual",
+		"standing_order": "none",
+		"standing_posture": "balanced",
+		"standing_fired_cycle": -1,
 		"magazine": magazine,
 		"magazine_max": magazine,
 		"total_launchers": total_launchers,
@@ -2628,6 +2698,8 @@ const MENU_CM := 400             # + 0 manual .. 3 heavy
 const MENU_ALERT := 500          # + index into ALERT_LEVELS
 const MENU_SILENT := 600
 const MENU_STEALTH := 700        # Build 89: go dark / wake up
+const MENU_AUTO_WEDGE := 800     # Build 96: + 0 manual, 1 aggressive, 2 balanced, 3 cautious
+const MENU_STANDING_ORDER := 900 # Build 96: + 0 none, 1 engage, 2 screen, 3 standoff
 
 
 # Steers every helm that has a move order (live ships and anchors, or the prediction's copies).
@@ -5062,10 +5134,21 @@ func _assign_captains() -> void:
 			cap = {"name": CampaignStateType.random_name(), "personality": OfficerPersonalityType.pick(randi_range(1, OfficerPersonalityType.total_weight())), "battles": 0}
 			record["captain"] = cap
 			_log("%s: %s %s takes command (%s)." % [s["name"], _captain_rank(s, friendlies), cap["name"], OfficerPersonalityType.display_name(str(cap["personality"]))])
+		cap["casualty"] = ""
 		s["captain"] = cap
 	campaign.save()
+	var enemy_flag := _side_decider(hostiles)
+	var enemy_flag_id := str(enemy_flag.get("id", ""))
 	for s in hostiles:
-		s["captain"] = {"name": CampaignStateType.random_name(), "personality": OfficerPersonalityType.pick(randi_range(1, OfficerPersonalityType.total_weight())), "known": false}
+		var cap_h: Dictionary = {"name": CampaignStateType.random_name(), "personality": OfficerPersonalityType.pick(randi_range(1, OfficerPersonalityType.total_weight())), "known": false, "casualty": ""}
+		# Build 97 enemy parity: 35% chance the enemy flagship is led by a named rare commander.
+		if str(s["id"]) == enemy_flag_id and randi_range(1, 100) <= 35:
+			var pick_cid: String = str(OfficerTraitsType.RARE_ORDER[randi_range(0, OfficerTraitsType.RARE_ORDER.size() - 1)])
+			var rchar: Dictionary = OfficerTraitsType.character_info(pick_cid)
+			cap_h["name"] = str(rchar["name"])
+			cap_h["personality"] = str(rchar["personality"])
+			cap_h["character_id"] = pick_cid
+		s["captain"] = cap_h
 
 
 # Fighting strength: cost x remaining health; a crippled ship counts for a quarter.
@@ -7158,6 +7241,7 @@ func _step(dt: float) -> void:
 	for s in hostiles:
 		enemy_fire_ops._run_ai_fire_plan(s)
 		_ai_steer(s)
+	_step_standing_orders()
 	_steer_destinations(ship_index, true, _live_anchors())
 	_steer_formations(ship_index, true, _live_anchors())
 	for s in fleet:
@@ -7171,6 +7255,9 @@ func _step(dt: float) -> void:
 	_auto_cm_respond()
 	for s in hostiles:
 		_ai_wedge(s)
+	for s in friendlies:
+		if str(s.get("auto_wedge", "manual")) != "manual":
+			_auto_wedge_ship(s, str(s["auto_wedge"]))
 	_step_cms(dt)
 	_step_missiles(dt)
 	for s in fleet:
@@ -7580,7 +7667,7 @@ func _damage_control(s: Dictionary) -> void:
 			break
 		a["tries"] = 2
 		spare -= 1
-	var need := _crew_number(s) + int(ENG_REPAIR_BONUS.get(_grade(s, "ENG"), 0)) + _trait_repair_mod(s)
+	var need := _crew_number(s) + int(ENG_REPAIR_BONUS.get(_grade(s, "ENG"), 0)) + _trait_repair_mod(s) + OfficerTraitsType.eng_dc_mod(s)
 	var lines := PackedStringArray()
 	for a in assignments:
 		var item: Dictionary = a["item"]
@@ -7631,7 +7718,7 @@ func _order_role(q: Dictionary) -> String:
 # Rolls for a mistake. Returns "" (no mistake), "delay:<seconds>" or "fail", and logs what went wrong.
 # Each officer's mistakes are counted for the battle; repeat offenders are flagged for demotion.
 func _crew_fumble(s: Dictionary, role: String, what: String) -> String:
-	var chance := maxi(0, int(FUMBLE_CHANCE.get(_grade(s, role), 5)) - ALERT_FUMBLE_STEP * _alert_mod(s) + _trait_mistake_mod(s))
+	var chance := maxi(0, int(FUMBLE_CHANCE.get(_grade(s, role), 5)) - ALERT_FUMBLE_STEP * _alert_mod(s) + _trait_mistake_mod(s) + OfficerTraitsType.mistake_mod(s, role))
 	var bridge := _bridge_state(s)
 	if bool(bridge["impaired"]) and not bool(bridge["gone"]):
 		chance += 5 * absi(int(bridge["penalty"]))
@@ -8101,12 +8188,42 @@ func _campaign_load_ships() -> void:
 				record["traits"] = kept_traits
 				s["traits"] = kept_traits.duplicate()
 		_apply_drydock_list(s, record.get("drydock", {}))
+		for role in GRADE_ROLES:
+			var off_r: Dictionary = officers.get(role, {})
+			if off_r.is_empty():
+				continue
+			off_r["casualty"] = ""
+			if role != "CREW" and not off_r.has("traits_rolled"):
+				if Array(off_r.get("traits", [])).is_empty():
+					off_r["traits"] = OfficerTraitsType.roll_starting_traits(role, str(off_r.get("grade", "AVG")), damage_rng)
+				off_r["traits_rolled"] = true
+		s["officers"] = officers
+		s["max_accel"] = float(s["max_accel"]) * OfficerTraitsType.accel_mult(s)
 		if not new_posts.is_empty() and new_posts.size() < GRADE_ROLES.size():
 			_log("%s: new officers report aboard for %s." % [s["name"], ", ".join(new_posts)])
+	# Build 97 enemy parity: roll enemy station officers (with officer traits) and occasional crew/ship traits.
+	for e in hostiles:
+		var e_offs := {}
+		for role in GRADE_ROLES:
+			var e_grade := _grade(e, role)
+			var eo := CampaignStateType.new_officer(e_grade)
+			eo["casualty"] = ""
+			if role != "CREW":
+				eo["traits"] = OfficerTraitsType.roll_starting_traits(role, e_grade, damage_rng)
+			e_offs[role] = eo
+		e["officers"] = e_offs
+		var e_traits: Array = []
+		if damage_rng.randi_range(1, 100) <= 22:
+			var pool_et := ["deadeye", "hawkeye", "tight_ship", "iron_crew", "handy_engineers", "nimble_hull"]
+			e_traits.append(str(pool_et[damage_rng.randi_range(0, pool_et.size() - 1)]))
+		e["traits"] = e_traits
+		e["max_accel"] = float(e["max_accel"]) * OfficerTraitsType.accel_mult(e)
 	campaign.save()
 
 
 func _officer(s: Dictionary, role: String) -> Dictionary:
+	if s.has("officers") and (s["officers"] as Dictionary).has(role):
+		return (s["officers"] as Dictionary)[role]
 	var key := _campaign_key(s)
 	if key == "" or campaign == null:
 		return {}
@@ -8237,10 +8354,24 @@ func _campaign_after_battle() -> void:
 		var lines := PackedStringArray()
 		var ship_xp := 0
 		var fumbles: Dictionary = s.get("fumbles", {})
+		# Build 97: if a ship's CO was KIA on a bridge hit, save the acting replacement CO.
+		var battle_cap: Dictionary = s.get("captain", {})
+		if not battle_cap.is_empty():
+			var clean_cap := battle_cap.duplicate()
+			clean_cap["casualty"] = ""
+			record["captain"] = clean_cap
 		for role in GRADE_ROLES:
 			var o: Dictionary = record["officers"].get(role, {})
 			if o.is_empty():
 				continue
+			if str(o.get("casualty", "")) == "kia" and role != "CREW":
+				var repl := CampaignStateType.new_officer(_roll_one_grade())
+				repl["traits"] = OfficerTraitsType.roll_starting_traits(role, str(repl["grade"]), damage_rng)
+				repl["traits_rolled"] = true
+				record["officers"][role] = repl
+				lines.append("%s KIA -> %s (%s) reports aboard" % [role, str(repl["name"]), GRADE_NAMES.get(str(repl["grade"]), "")])
+				continue
+			o["casualty"] = ""
 			var gain := CampaignStateType.XP_BATTLE + (CampaignStateType.XP_VICTORY if won else 0)
 			gain += int(s.get("battle_xp", {}).get(role, 0))
 			var slips := int(fumbles.get(role, 0))
@@ -8387,8 +8518,10 @@ func _update_stamina(s: Dictionary) -> void:
 		return
 	var before := _stamina(s)
 	var change := float(STAMINA_PER_CYCLE.get(_alert(s), 0.0))
-	if change < 0.0 and _has_trait(s, "shaken"):
-		change *= 1.25
+	if change < 0.0:
+		if _has_trait(s, "shaken"):
+			change *= 1.25
+		change *= OfficerTraitsType.stamina_drain_mult(s)
 	var after := clampf(before + change, 0.0, 100.0)
 	s["stamina"] = after
 	if _is_hostile(s):
@@ -8406,6 +8539,7 @@ func _stamina_hit(s: Dictionary, hits: int) -> void:
 	var drain := minf(STAMINA_HIT_CAP, STAMINA_PER_HIT * float(hits))
 	if _has_trait(s, "iron_crew"):
 		drain *= 0.5
+	drain *= OfficerTraitsType.stamina_hit_mult(s)
 	s["stamina"] = maxf(0.0, _stamina(s) - drain)
 
 
@@ -8466,14 +8600,16 @@ func _draw_stamina(s: Dictionary, sc: Vector2) -> void:
 # Ships earn traits from their running record and lose the bad ones by doing better. A ship
 # that is lost or captured is replaced by a new one with a clean record.
 const SHIP_TRAITS := {
-	"deadeye": {"name": "Deadeye", "good": true, "effect": "-1 MQL on its salvos", "how": "%d missile hits scored over its career"},
-	"hawkeye": {"name": "Hawkeye", "good": true, "effect": "automatic CMs lock on 0.5 s sooner", "how": "%d missiles killed by its ECM, CMs and point defense over its career"},
-	"tight_ship": {"name": "Tight ship", "good": true, "effect": "-2 to the crew mistake chance", "how": "a battle with no crew mistakes, after at least 2 battles"},
-	"iron_crew": {"name": "Iron crew", "good": true, "effect": "hits drain half as much stamina", "how": "came through a battle after taking %d or more hits"},
-	"handy_engineers": {"name": "Handy engineers", "good": true, "effect": "+1 to damage control rolls", "how": "%d repairs over its career"},
-	"sloppy": {"name": "Sloppy", "good": false, "effect": "+3 to the crew mistake chance", "how": "%d or more crew mistakes in one battle; cleared by a battle with none"},
-	"shaken": {"name": "Shaken", "good": false, "effect": "stamina drains 25% faster on alert", "how": "caught at ease by a surprise attack; cleared by a win without being surprised"},
-	"jinxed": {"name": "Jinxed", "good": false, "effect": "-1 to damage control rolls", "how": "ended a battle with systems needing a drydock (not earned while repairs are free); cleared by a battle with none"},
+	"deadeye": {"name": "Deadeye", "scope": "crew", "good": true, "effect": "-1 MQL on its salvos", "how": "%d missile hits scored over its career"},
+	"hawkeye": {"name": "Hawkeye", "scope": "crew", "good": true, "effect": "automatic CMs lock on 0.5 s sooner", "how": "%d missiles killed by its ECM, CMs and point defense over its career"},
+	"tight_ship": {"name": "Tight ship", "scope": "crew", "good": true, "effect": "-2 to the crew mistake chance", "how": "a battle with no crew mistakes, after at least 2 battles"},
+	"iron_crew": {"name": "Iron crew", "scope": "crew", "good": true, "effect": "hits drain half as much stamina", "how": "came through a battle after taking %d or more hits"},
+	"handy_engineers": {"name": "Handy engineers", "scope": "crew", "good": true, "effect": "+1 to damage control rolls", "how": "%d repairs over its career"},
+	"sloppy": {"name": "Sloppy", "scope": "crew", "good": false, "effect": "+3 to the crew mistake chance", "how": "%d or more crew mistakes in one battle; cleared by a battle with none"},
+	"shaken": {"name": "Shaken", "scope": "crew", "good": false, "effect": "stamina drains 25% faster on alert", "how": "caught at ease by a surprise attack; cleared by a win without being surprised"},
+	"jinxed": {"name": "Jinxed", "scope": "ship", "good": false, "effect": "-1 to damage control rolls", "how": "ended a battle with systems needing a drydock (not earned while repairs are free); cleared by a battle with none"},
+	"nimble_hull": {"name": "Nimble hull", "scope": "ship", "good": true, "effect": "-10% wedge roll time", "how": "well-balanced impeller nodes (earned after 3 battles survived)"},
+	"hard_luck_mag": {"name": "Hard-luck mag", "scope": "ship", "good": false, "effect": "+1 extra missile lost on magazine hits", "how": "fragile feed chutes (cleared after a battle with zero magazine hits)"},
 }
 const TRAIT_DEADEYE_HITS := 40
 const TRAIT_HAWKEYE_KILLS := 60
@@ -8555,6 +8691,7 @@ func _update_ship_traits(s: Dictionary, record: Dictionary) -> PackedStringArray
 		"sloppy": mistakes >= TRAIT_SLOPPY_MISTAKES,
 		"shaken": surprised,
 		"jinxed": needs_drydock,
+		"nimble_hull": int(record.get("battles", 0)) >= 3 and not traits.has("jinxed"),
 	}
 	for trait_id in wants:
 		if bool(wants[trait_id]) and not traits.has(trait_id):
@@ -8670,7 +8807,10 @@ func _refresh_wardroom() -> void:
 		var cap: Dictionary = record.get("captain", {})
 		if not cap.is_empty():
 			var personality := str(cap.get("personality", "steady"))
-			wardroom_box.add_child(_wardroom_label("Commanding officer: %s %s  ·  %s: %s" % [_captain_rank(s, friendlies), str(cap.get("name", "")), OfficerPersonalityType.display_name(personality), str(OfficerPersonalityType.field(personality, "blurb"))], Color(1.0, 0.92, 0.7)))
+			var co_cid := str(cap.get("character_id", ""))
+			var co_rc: Dictionary = OfficerTraitsType.character_info(co_cid)
+			var co_extra := "" if co_rc.is_empty() else "  |  [%s] Perk: %s · Drawback: %s" % [str(co_rc["rarity"]), str(co_rc["perk"]), str(co_rc["drawback"])]
+			wardroom_box.add_child(_wardroom_label("Commanding officer: %s %s  ·  %s: %s%s" % [_captain_rank(s, friendlies), str(cap.get("name", "")), OfficerPersonalityType.display_name(personality), str(OfficerPersonalityType.field(personality, "blurb")), co_extra], Color(1.0, 0.92, 0.7)))
 		var trait_label := RichTextLabel.new()
 		trait_label.bbcode_enabled = true
 		trait_label.fit_content = true
@@ -8692,7 +8832,15 @@ func _refresh_wardroom() -> void:
 			var grade_index: int = CampaignStateType.GRADE_ORDER.find(grade)
 			var post := str(ROLE_TITLES.get(role, role))
 			grid.add_child(_wardroom_cell(post.substr(0, 1).to_upper() + post.substr(1)))
-			grid.add_child(_wardroom_cell("ship's company" if role == "CREW" else str(o.get("name", ""))))
+			var o_t_names := PackedStringArray()
+			for otid in Array(o.get("traits", [])):
+				var oti: Dictionary = OfficerTraitsType.trait_info(str(otid))
+				if not oti.is_empty():
+					o_t_names.append(str(oti["name"]))
+			var name_txt := "ship's company" if role == "CREW" else str(o.get("name", ""))
+			if not o_t_names.is_empty():
+				name_txt += " [%s]" % ", ".join(o_t_names)
+			grid.add_child(_wardroom_cell(name_txt))
 			var grade_color := Color(1.0, 0.5, 0.4) if grade == "POOR" else (Color(0.5, 1.0, 0.6) if grade_index >= 2 else Color(0.85, 0.88, 0.92))
 			grid.add_child(_wardroom_cell(str(GRADE_NAMES.get(grade, grade)), grade_color))
 			grid.add_child(_wardroom_cell("%d / %d" % [int(o.get("xp", 0)), CampaignStateType.XP_PER_GRADE]))
@@ -8724,6 +8872,44 @@ func _refresh_wardroom() -> void:
 				actions.add_child(buy)
 			grid.add_child(actions)
 		wardroom_box.add_child(grid)
+	# Build 97: Named Rare / Legendary Commanders available for Requisition & appointment.
+	wardroom_box.add_child(HSeparator.new())
+	var rare_head := _wardroom_label("NAMED COMMANDERS (RARE / LEGENDARY)  ·  Each brings a signature perk and a drawback", Color(1.0, 0.84, 0.35))
+	rare_head.add_theme_font_size_override("font_size", 15)
+	wardroom_box.add_child(rare_head)
+	var appointed_cids := {}
+	for s_chk in friendlies:
+		var rec_chk: Dictionary = campaign.ship(_campaign_key(s_chk))
+		var cap_chk: Dictionary = rec_chk.get("captain", {})
+		var cid_chk := str(cap_chk.get("character_id", ""))
+		if cid_chk != "":
+			appointed_cids[cid_chk] = str(s_chk["name"])
+	for cid_opt in OfficerTraitsType.RARE_ORDER:
+		var rdef: Dictionary = OfficerTraitsType.character_info(str(cid_opt))
+		var row_c := HBoxContainer.new()
+		row_c.add_theme_constant_override("separation", 8)
+		var desc_lbl := _wardroom_label("[%s] %s (%s) — Perk: %s | Drawback: %s" % [
+			str(rdef["rarity"]), str(rdef["name"]), OfficerPersonalityType.display_name(str(rdef["personality"])), str(rdef["perk"]), str(rdef["drawback"])], Color(0.92, 0.88, 0.74))
+		desc_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row_c.add_child(desc_lbl)
+		var already_on := str(appointed_cids.get(str(cid_opt), ""))
+		if already_on != "":
+			row_c.add_child(_wardroom_cell("Commands %s" % already_on, Color(0.5, 1.0, 0.6)))
+		else:
+			var ship_pick := OptionButton.new()
+			for fs in friendlies:
+				ship_pick.add_item(str(fs["name"]))
+			row_c.add_child(ship_pick)
+			var rcost := int(rdef["cost"])
+			var hire_btn := Button.new()
+			hire_btn.text = "Appoint (%d)" % rcost
+			hire_btn.disabled = not editable or req < rcost or friendlies.is_empty()
+			hire_btn.pressed.connect(func() -> void:
+				var s_idx := clampi(ship_pick.selected, 0, friendlies.size() - 1)
+				_on_wardroom_appoint_character(_campaign_key(friendlies[s_idx]), str(cid_opt))
+			)
+			row_c.add_child(hire_btn)
+		wardroom_box.add_child(row_c)
 	wardroom_box.add_child(HSeparator.new())
 	var close := Button.new()
 	close.text = "Close"
@@ -8739,6 +8925,8 @@ func _on_wardroom_transfer(key: String, role: String) -> void:
 		return
 	var old: Dictionary = record["officers"].get(role, {})
 	var fresh := CampaignStateType.new_officer(_roll_one_grade())
+	fresh["traits"] = OfficerTraitsType.roll_starting_traits(role, str(fresh["grade"]), damage_rng)
+	fresh["traits_rolled"] = true
 	record["officers"][role] = fresh
 	record["transfers_used"] = int(record.get("transfers_used", 0)) + 1
 	_log("%s: %s %s transferred to BuPers. Replacement %s: %s (%s)." % [_ship_for_key(key)["name"], str(ROLE_TITLES.get(role, role)), str(old.get("name", "")), str(ROLE_TITLES.get(role, role)), str(fresh["name"]), GRADE_NAMES.get(str(fresh["grade"]), "")])
@@ -8765,8 +8953,47 @@ func _on_wardroom_requisition(key: String, role: String, grade: String) -> void:
 		_log("%s: a training draft brings the crew up to %s (%d requisition points)." % [ship_name, GRADE_NAMES[grade], cost])
 	else:
 		var fresh := CampaignStateType.new_officer(grade)
+		fresh["traits"] = OfficerTraitsType.roll_starting_traits(role, grade, damage_rng)
+		fresh["traits_rolled"] = true
 		record["officers"][role] = fresh
 		_log("%s: %s %s reassigned; %s %s %s reports aboard (%d requisition points)." % [ship_name, str(ROLE_TITLES.get(role, role)), str(old.get("name", "")), GRADE_NAMES[grade], str(ROLE_TITLES.get(role, role)), str(fresh["name"]), cost])
+	campaign.save()
+	wardroom_changed = true
+	_refresh_wardroom()
+
+
+func _on_wardroom_appoint_character(key: String, char_id: String) -> void:
+	if not _wardroom_can_edit():
+		return
+	var rdef: Dictionary = OfficerTraitsType.character_info(char_id)
+	if rdef.is_empty():
+		return
+	var cost := int(rdef["cost"])
+	var req := int(campaign.data.get("requisition", 0))
+	if req < cost:
+		return
+	campaign.data["requisition"] = req - cost
+	var record: Dictionary = campaign.ship(key)
+	record["captain"] = {
+		"name": str(rdef["name"]),
+		"personality": str(rdef["personality"]),
+		"character_id": char_id,
+		"battles": 0,
+		"casualty": "",
+	}
+	var entourage: Dictionary = rdef.get("entourage", {})
+	if not entourage.is_empty():
+		var officers: Dictionary = record.get("officers", {})
+		for e_role in entourage.keys():
+			var eg := str(entourage[e_role])
+			var staff := CampaignStateType.new_officer(eg)
+			staff["traits"] = OfficerTraitsType.roll_starting_traits(str(e_role), eg, damage_rng)
+			staff["traits_rolled"] = true
+			officers[str(e_role)] = staff
+		record["officers"] = officers
+	var s_obj := _ship_for_key(key)
+	_log("[color=#ffd27a]%s %s appointed to command %s (%d req). Perk: %s.[/color]" % [
+		_captain_rank(s_obj, friendlies), str(rdef["name"]), str(s_obj.get("name", key)), cost, str(rdef["perk"])])
 	campaign.save()
 	wardroom_changed = true
 	_refresh_wardroom()
@@ -9019,7 +9246,7 @@ func _order_wedge(s: Dictionary, side: String) -> void:
 		return
 	s["wedge_target"] = side
 	s["wedge_side"] = ""
-	s["wedge_roll_left"] = WEDGE_ROLL_BASE / float(rating) * float(HELM_ROLL_TIME.get(_grade(s, "HELM"), 1.0))
+	s["wedge_roll_left"] = WEDGE_ROLL_BASE / float(rating) * float(HELM_ROLL_TIME.get(_grade(s, "HELM"), 1.0)) * OfficerTraitsType.helm_roll_mult(s)
 	_xp(s, "HELM", 1)
 	var where := "level (both sidewalls up)" if side == "" else "over its %s broadside" % side
 	var helm := _grade(s, "HELM")
@@ -9039,30 +9266,160 @@ func _step_wedge(s: Dictionary, dt: float) -> void:
 			_log("%s has its wedge over the %s broadside." % [_shown_name(s), s["wedge_side"]])
 
 
-# HOUSE: the AI rolls its wedge toward a large incoming salvo that will hit a broadside, and levels
-# out again once nothing big is inbound.
-func _ai_wedge(ai: Dictionary) -> void:
-	if not bool(ai["alive"]) or float(ai.get("wedge_roll_left", 0.0)) > 0.0:
+# Build 96: set auto-defense wedge posture on the selected ship or group.
+func _set_auto_wedge(posture: String) -> void:
+	var ships := _posture_ships()
+	for ship in ships:
+		ship["auto_wedge"] = posture
+	_log("[color=#9fd8ff]%s auto-wedge set to %s.[/color]" % [_ship_names(ships), posture.capitalize()])
+	_update_status()
+
+
+# Build 96: set standing order ("none", "engage", "screen", "standoff") on the selected ship or group.
+func _set_standing_order(order_kind: String) -> void:
+	var ships := _posture_ships()
+	for ship in ships:
+		ship["standing_order"] = order_kind
+		if order_kind == "screen":
+			ship["escort_partner"] = true
+			ship["cm_cover"] = true
+			if str(ship.get("auto_wedge", "manual")) == "manual":
+				ship["auto_wedge"] = "balanced"
+		elif order_kind != "none" and str(ship.get("auto_wedge", "manual")) == "manual":
+			ship["auto_wedge"] = str(ship.get("standing_posture", "balanced"))
+	var label := str({"none": "Manual", "engage": "Engage target", "screen": "Screen flagship", "standoff": "Stand off"}.get(order_kind, order_kind))
+	_log("[color=#9fd8ff]%s standing order: %s.[/color]" % [_ship_names(ships), label])
+	_update_status()
+
+
+# Build 96: unified auto-defense wedge roll logic shared by AI ships and player ships with an auto-wedge posture.
+func _auto_wedge_ship(ship: Dictionary, posture: String) -> void:
+	if not bool(ship["alive"]) or float(ship.get("wedge_roll_left", 0.0)) > 0.0 or StealthType.active(ship):
 		return
+	var spec := DefenseResolverType.wedge_thresholds(posture)
+	if not bool(spec.get("enabled", false)):
+		return
+	var max_r := float(spec["range"])
+	var min_n := int(spec["min_salvo"])
+	var ship_hostile := _is_hostile(ship)
+	var sid := str(ship["id"])
 	var threat_side := ""
-	var nearest := AI_WEDGE_RANGE
+	var nearest := max_r
 	for m in missiles:
-		if m["dead"] or _is_hostile_salvo(m) or str((m["target"] as Dictionary).get("id", "")) != str(ai["id"]) or int(m["n"]) < AI_WEDGE_MIN_SALVO:
+		if m["dead"] or bool(m.get("lost", false)) or (_is_hostile_salvo(m) == ship_hostile):
 			continue
-		var d: float = m["pos"].distance_to(ai["pos"])
+		if not ship_hostile and not _detected(m):
+			continue
+		if str((m["target"] as Dictionary).get("id", "")) != sid or int(m["n"]) < min_n:
+			continue
+		var d: float = Vector2(m["pos"]).distance_to(Vector2(ship["pos"]))
 		if d > nearest:
 			continue
-		var side := str(DamageResolverType.SIDE_FOR_MOUNT.get(DamageResolverType.facing_mount(ai, Vector2(m["pos"])), ""))
+		var side := str(DamageResolverType.SIDE_FOR_MOUNT.get(DamageResolverType.facing_mount(ship, Vector2(m["pos"])), ""))
 		if side == "port" or side == "starboard":
 			nearest = d
 			threat_side = side
-	if threat_side == "" and str(ai.get("wedge_side", "")) != "":
-		# Keep the wedge up while anything at all is still inbound on that side.
+	if threat_side == "" and str(ship.get("wedge_side", "")) != "":
+		# Keep the wedge up while any threat salvo is still inbound inside range.
 		for m in missiles:
-			if not m["dead"] and not _is_hostile_salvo(m) and str((m["target"] as Dictionary).get("id", "")) == str(ai["id"]) and m["pos"].distance_to(ai["pos"]) <= AI_WEDGE_RANGE:
+			if m["dead"] or bool(m.get("lost", false)) or (_is_hostile_salvo(m) == ship_hostile):
+				continue
+			if not ship_hostile and not _detected(m):
+				continue
+			if str((m["target"] as Dictionary).get("id", "")) == sid and Vector2(m["pos"]).distance_to(Vector2(ship["pos"])) <= max_r:
 				return
-	if threat_side != str(ai.get("wedge_target", "")):
-		_order_wedge(ai, threat_side)
+	if threat_side != str(ship.get("wedge_target", "")):
+		_order_wedge(ship, threat_side)
+
+
+# HOUSE: the AI rolls its wedge using the same posture model, shaped by captain personality.
+func _ai_wedge(ai: Dictionary) -> void:
+	var pers := str(ai.get("captain", {}).get("personality", "steady"))
+	var ai_posture := "balanced"
+	if pers == "cautious" or pers == "compassionate":
+		ai_posture = "cautious"
+	elif pers == "hardline" or pers == "glory":
+		ai_posture = "aggressive"
+	_auto_wedge_ship(ai, ai_posture)
+
+
+# Build 96: standing orders ("engage", "screen", "standoff") for friendly ships.
+# Manual destinations and queued salvos always take priority.
+func _step_standing_orders() -> void:
+	for s in friendlies:
+		if not bool(s["alive"]) or bool(s.get("withdrawing", false)) or StealthType.active(s):
+			continue
+		var order_kind := str(s.get("standing_order", "none"))
+		if order_kind == "none":
+			continue
+		var target := _target_of(s)
+		var posture := str(s.get("standing_posture", "balanced"))
+		var in_form := not _formation_of(s).is_empty()
+		var is_guide := in_form and str(_formation_guide(s).get("id", "")) == str(s["id"])
+		var free_helm: bool = not s.has("dest") and (not in_form or is_guide)
+		if order_kind == "screen":
+			var ward := _escort_partner(s)
+			if not ward.is_empty() and bool(ward["alive"]) and not s.has("dest"):
+				if in_form:
+					_leave_formation(s)
+				var threat := _nearest_held(ward)
+				var toward := (Vector2(threat["pos"]) - Vector2(ward["pos"])).normalized() if not threat.is_empty() else Vector2.RIGHT.rotated(float(ward["facing"]))
+				var station: Vector2 = Vector2(ward["pos"]) + toward * 2.4
+				var desired: Vector2 = Vector2(ward["vel"]) + (station - Vector2(s["pos"])) * AI_ESCORT_GAIN
+				var top := float(s["max_speed"])
+				if desired.length() > top:
+					desired = desired.normalized() * top
+				if desired.length() > 0.05:
+					s["plan_facing"] = desired.angle()
+				s["plan_thrust"] = clampf(desired.length() / maxf(0.001, top), 0.0, 1.0)
+				s["coast"] = false
+		elif free_helm and not target.is_empty() and _ship_holds(s, target):
+			var to_e := Vector2(target["pos"]) - Vector2(s["pos"])
+			var dist := to_e.length()
+			var pref_r := 65.0
+			if order_kind == "standoff":
+				pref_r = 95.0 if posture == "aggressive" else (110.0 if posture == "balanced" else 130.0)
+			else:
+				pref_r = 35.0 if posture == "aggressive" else (65.0 if posture == "balanced" else 95.0)
+			var helm_target: Dictionary = _formation_of(s)["anchor"] if (in_form and is_guide) else s
+			if dist > pref_r + 12.0:
+				helm_target["plan_facing"] = to_e.angle()
+				helm_target["plan_thrust"] = 0.85
+				helm_target["coast"] = false
+			elif dist < pref_r - 12.0:
+				helm_target["plan_facing"] = (-to_e).angle()
+				helm_target["plan_thrust"] = 0.85
+				helm_target["coast"] = false
+			else:
+				var bs := _best_broadside_heading(s, target)
+				helm_target["plan_facing"] = float(bs["heading"])
+				helm_target["plan_thrust"] = 0.35
+				helm_target["coast"] = false
+		# Automatic fire (once per cycle when tubes bear and no manual salvo is queued for this ship).
+		if cycle_t < 1.0 or int(s.get("standing_fired_cycle", -1)) == turn:
+			continue
+		if target.is_empty() or not _ship_holds(s, target) or _boarders_aboard(target, "friendly"):
+			continue
+		var sid := str(s["id"])
+		var has_manual_q := false
+		for q in queue:
+			if str(q.get("kind", "")) == "salvo" and str(q.get("ship_id", "")) == sid:
+				has_manual_q = true
+				break
+		if has_manual_q or int(s["magazine"]) <= 0:
+			continue
+		var dist_f := Vector2(s["pos"]).distance_to(Vector2(target["pos"]))
+		var max_pwr := MissileControllerType.powered_range(MissileControllerType.powered_endurance_for_size(int(s["missile_size"])), MISSILE_SPEED)
+		if dist_f > max_pwr + 45.0:
+			continue
+		var bear := _tubes_bearing(s, target, float(s["facing"]))
+		var n_fire := int(bear["count"])
+		if n_fire <= 0:
+			continue
+		var use_ball := dist_f > max_pwr * 0.85
+		var act_d := 10.0 if use_ball else 0.0
+		s["standing_fired_cycle"] = turn
+		_launch(s, target, n_fire, false, [], use_ball, act_d, false, 0)
 
 
 # Build 93: shortest distance from point p to segment [a, b]. Prevents fast ballistic salvos tunneling past ships.
@@ -9139,9 +9496,17 @@ func _step_linked_rendezvous(dt: float) -> void:
 		var arrived_at := float(grp.get("arrived_at", -1.0))
 		var timed_out := arrived_at >= 0.0 and (game_time - arrived_at >= LINK_RV_TIMEOUT)
 		var pending_queued := 0
-		for q in queue:
-			if int(q.get("link_id", 0)) == int(lid):
-				pending_queued += 1
+		if str(grp.get("side", "friendly")) == "hostile":
+			for h_ship in hostiles:
+				if not bool(h_ship["alive"]):
+					continue
+				for h_ord in h_ship.get("ai_fire_plan", []):
+					if not bool(h_ord.get("fired", false)) and int(h_ord.get("link_id", 0)) == int(lid):
+						pending_queued += 1
+		else:
+			for q in queue:
+				if int(q.get("link_id", 0)) == int(lid):
+					pending_queued += 1
 		var ready_to_merge := (waiting_count >= expected and expected > 0) or (waiting_count >= members.size() and pending_queued == 0) or (timed_out and waiting_count > 0)
 		if not ready_to_merge:
 			continue
@@ -9191,9 +9556,14 @@ func _step_linked_rendezvous(dt: float) -> void:
 		else:
 			master["powered"] = true
 			master["vel"] = Vector2(master.get("drift_velocity", Vector2.ZERO)) + dir_to_tgt * MISSILE_SPEED
-		_record_event("salvo_linked", {"salvo_id": int(master["id"]), "count": int(master["n"]), "ships": ship_names.size(), "target_id": str(tgt.get("id", ""))})
-		_log("[color=#80f0ff]Linked salvo #%d formed at rendezvous: %d missiles from %d ship%s (%s) heading for %s (MQL %d).[/color]" % [
-			int(master["id"]), int(master["n"]), ship_names.size(), "" if ship_names.size() == 1 else "s", ", ".join(ship_names), _shown_name(tgt), int(master["mql"])])
+		var is_hostile_link := _is_hostile_salvo(master)
+		_record_event("salvo_linked", {"salvo_id": int(master["id"]), "count": int(master["n"]), "ships": ship_names.size(), "target_id": str(tgt.get("id", "")), "side": "hostile" if is_hostile_link else "friendly"})
+		if not is_hostile_link:
+			_log("[color=#80f0ff]Linked salvo #%d formed at rendezvous: %d missiles from %d ship%s (%s) heading for %s (MQL %d).[/color]" % [
+				int(master["id"]), int(master["n"]), ship_names.size(), "" if ship_names.size() == 1 else "s", ", ".join(ship_names), _shown_name(tgt), int(master["mql"])])
+		elif _detected(master):
+			_log("[color=#ff9070]Enemy linked salvo #%d merges at rendezvous: %d missiles from %d ships bearing down on %s![/color]" % [
+				int(master["id"]), int(master["n"]), ship_names.size(), _shown_name(tgt)])
 
 
 func _step_missiles(dt: float) -> void:
@@ -9604,7 +9974,7 @@ func _cm_options(ship: Dictionary, cover: bool, ward_id: String) -> Array:
 		if not hostile_ship:
 			if not m.has("detected_at"):
 				continue
-			if game_time - float(m["detected_at"]) < DefenseResolverType.cm_lock_time(ship, bool(m.get("powered", true)), _grade(ship, "ATO"), _alert_mod(ship), _has_trait(ship, "hawkeye")):
+			if game_time - float(m["detected_at"]) < DefenseResolverType.cm_lock_time(ship, bool(m.get("powered", true)), _grade(ship, "ATO"), _alert_mod(ship), _has_trait(ship, "hawkeye"), OfficerTraitsType.ato_lock_mod(ship)):
 				continue
 			if game_time < float(m.get("auto_cm_wait_%s" % sid, 0.0)):
 				continue
@@ -10224,6 +10594,7 @@ func _launch_mql(shooter: Dictionary, r: int) -> int:
 	mql += int({"POOR": 1, "VETERAN": -1, "ELITE": -2}.get(_grade(shooter, "TAC"), 0))
 	if _has_trait(shooter, "deadeye"):
 		mql -= 1
+	mql += OfficerTraitsType.tac_mql_mod(shooter, r)
 	return maxi(1, mql)
 
 
@@ -10678,9 +11049,16 @@ func _log_damage(target: Dictionary, result: Dictionary, location_text: String) 
 		_log("  The wedge stops every beam.")
 		return
 	if str(result.get("model", "")) == "book":
-		_log("  %d penetrated, %d deflected by the %s sidewall/armor. %d hull boxes, %d SI hits. Hit: %s." % [
-			int(result["penetrated"]), int(result["deflected"]), str(result["side"]),
+		var leak_n := int(result.get("leaked", 0))
+		var leak_note := " (%d leaked around sidewall!)" % leak_n if leak_n > 0 else ""
+		_log("  %d penetrated, %d deflected by the %s sidewall/armor%s. %d hull boxes, %d SI hits. Hit: %s." % [
+			int(result["penetrated"]), int(result["deflected"]), str(result["side"]), leak_note,
 			int(result["hull_damage"]), int(result["si_hits"]), location_text])
+		var cascades := int(result.get("core_cascades", 0))
+		if cascades > 0:
+			var c_locs: PackedStringArray = result.get("cascade_locations", PackedStringArray())
+			var c_txt := ", ".join(c_locs) if not c_locs.is_empty() else "no core systems in rolled column"
+			_log("[color=#ffaa55]  SI Core Cascade (C6.4212, x%d): %s.[/color]" % [cascades, c_txt])
 	else:
 		_log("  %d core, %d weapon, %d magazine hits. %d hull boxes. Hit: %s." % [
 			int(result["core_hits"]), int(result["weapon_hits"]), int(result["magazine_hits"]),
@@ -10706,6 +11084,64 @@ func _log_damage(target: Dictionary, result: Dictionary, location_text: String) 
 		target["reactor_breach"] = true
 		_record_event("reactor_breach", {"ship_id": str(target["id"])})
 		_log("[color=red]  %s's fusion plant breaches![/color]" % _shown_name(target))
+	# Build 97: Bridge & Flag Bridge hits can wound or kill commanding and station officers (both sides).
+	if bool(target.get("alive", false)) and not bool(result.get("destroyed", false)):
+		var brg_n := 0
+		var flg_n := 0
+		for loc_code in result.get("locations", PackedStringArray()):
+			if str(loc_code) == "brg":
+				brg_n += 1
+			elif str(loc_code) == "flg":
+				flg_n += 1
+		if brg_n > 0 or flg_n > 0:
+			_check_bridge_casualties(target, brg_n, flg_n)
+
+
+# Build 97: resolve bridge-hit officer casualties and live command-chain succession.
+func _check_bridge_casualties(ship: Dictionary, brg_hits: int, flg_hits: int) -> void:
+	var hits := OfficerTraitsType.roll_bridge_casualties(brg_hits, flg_hits, damage_rng)
+	if hits.is_empty():
+		return
+	var hostile_s := _is_hostile(ship)
+	var side_ships: Array = hostiles if hostile_s else friendlies
+	for hit in hits:
+		var role: String = str(hit["role"])
+		var status: String = str(hit["status"])
+		var verb := "killed on the bridge" if status == "kia" else "wounded on the bridge"
+		if role == "CO":
+			var cap: Dictionary = ship.get("captain", {})
+			if cap.is_empty() or str(cap.get("casualty", "")) == "kia":
+				continue
+			var old_name := str(cap.get("name", "the commanding officer"))
+			var old_rank := _captain_rank(ship, side_ships)
+			var was_flag := str(_side_decider(side_ships).get("id", "")) == str(ship["id"])
+			_record_event("officer_casualty", {"ship_id": str(ship["id"]), "role": "CO", "name": old_name, "status": status})
+			if status == "kia":
+				var xo_name := CampaignStateType.random_name()
+				var xo_pers := OfficerPersonalityType.pick(randi_range(1, OfficerPersonalityType.total_weight()))
+				ship["captain"] = {"name": xo_name, "personality": xo_pers, "casualty": "acting", "known": bool(cap.get("known", false))}
+				if not hostile_s:
+					var flag_note := " Flag command shifts to the acting commander." if was_flag else ""
+					_log("[color=red]BRIDGE CASUALTY: %s %s aboard %s is %s! Acting CO %s (%s) takes the conn.%s[/color]" % [
+						old_rank, old_name, ship["name"], verb, xo_name, OfficerPersonalityType.display_name(xo_pers), flag_note])
+				elif contact_manager.is_currently_detected("friendly", str(ship["id"])):
+					_log("[color=#80ff99]Bridge hit on %s: enemy command traffic briefly disrupts![/color]" % _shown_name(ship))
+			else:
+				cap["casualty"] = "wia"
+				if not hostile_s:
+					_log("[color=orange]BRIDGE CASUALTY: %s %s aboard %s is %s (command perk offline for this battle).[/color]" % [old_rank, old_name, ship["name"], verb])
+		else:
+			var off: Dictionary = _officer(ship, role)
+			if off.is_empty() or str(off.get("casualty", "")) != "":
+				continue
+			off["casualty"] = status
+			var old_g := _grade(ship, role)
+			var new_g := OfficerTraitsType.demote_one_step(old_g)
+			(ship["grades"] as Dictionary)[role] = new_g
+			_record_event("officer_casualty", {"ship_id": str(ship["id"]), "role": role, "name": str(off.get("name", role)), "status": status})
+			if not hostile_s:
+				_log("[color=%s]BRIDGE CASUALTY: %s's %s (%s) is %s! Deputy assumes post (effective grade: %s).[/color]" % [
+					"red" if status == "kia" else "orange", ship["name"], OfficerTraitsType.role_title(role), str(off.get("name", "")), verb, GRADE_NAMES.get(new_g, new_g)])
 
 
 # ---------- catastrophic explosions (Build 70, retuned Build 71, section 6e item 5) ----------
@@ -10843,7 +11279,7 @@ func _draw_muzzle_flash(at: Vector2, age: float, half_len: float) -> void:
 
 
 func _fire_ecm(ship: Dictionary, missiles_n: int, mql: int, from_point = null) -> Dictionary:
-	var result := DefenseResolverType.resolve_ecm(ship, missiles_n, mql, game_time, ecm_rows, damage_rng, from_point, _grade(ship, "EWO"), _alert_mod(ship), ECM_COOLDOWN, DECOY_MIN_SALVO)
+	var result := DefenseResolverType.resolve_ecm(ship, missiles_n, mql, game_time, ecm_rows, damage_rng, from_point, _grade(ship, "EWO"), _alert_mod(ship), ECM_COOLDOWN, DECOY_MIN_SALVO, OfficerTraitsType.ewo_ecm_mod(ship))
 	if float(result["busy_remaining"]) > 0.0:
 		_log("%s ECM is processing another salvo; %.1f s until ready." % [_shown_name(ship), float(result["busy_remaining"])])
 		return {"kills": 0, "strength": 0, "fired": false}
@@ -10869,26 +11305,28 @@ func _fire_ecm(ship: Dictionary, missiles_n: int, mql: int, from_point = null) -
 	return {"kills": kills, "strength": strength, "fired": true}
 
 
-func _fire_point_defense(ship: Dictionary, missiles_n: int, mql: int, on_wedge: bool = false, from_point = null, silent_if_busy: bool = false) -> Dictionary:
-	if missiles_n <= 0:
-		return {"kills": 0, "boxes": 0, "power": 0.0, "mount": ""}
-	var result := DefenseResolverType.resolve_point_defense(ship, missiles_n, mql, game_time, active_rows, damage_rng, on_wedge, PD_COOLDOWN, _grade(ship, "ATO"), _alert_mod(ship), from_point)
+func _fire_point_defense(ship: Dictionary, missiles_n: int, mql: int, on_wedge: bool = false, from_point = null, silent_if_busy: bool = false, power_fraction: float = 1.0) -> Dictionary:
+	if missiles_n <= 0 or power_fraction <= 0.0:
+		return {"kills": 0, "boxes": 0, "power": 0.0, "mount": "", "fraction": 0.0}
+	var result := DefenseResolverType.resolve_point_defense(ship, missiles_n, mql, game_time, active_rows, damage_rng, on_wedge, PD_COOLDOWN, _grade(ship, "ATO"), _alert_mod(ship), from_point, power_fraction, OfficerTraitsType.ato_pd_mod(ship))
 	var boxes := int(result["boxes"])
 	var mount := str(result.get("mount", ""))
 	if boxes <= 0:
 		if not silent_if_busy:
 			var mlabel := mount.replace("_", " ") if mount != "" else "facing"
 			_log("%s %s point defense cannot engage (cooling down or destroyed)." % [_shown_name(ship), mlabel])
-		return {"kills": 0, "boxes": 0, "power": 0.0, "mount": mount}
+		return {"kills": 0, "boxes": 0, "power": 0.0, "mount": mount, "fraction": 0.0}
 	var kills := int(result["kills"])
 	var power := float(result["power"])
+	var frac := float(result.get("fraction", 1.0))
 	pd_effects.append({"ship": ship, "age": 0.0, "duration": 0.55, "shots": boxes})
 	_fx_pd_show(ship, boxes, kills, from_point)
-	_record_event("point_defense_fire", {"ship_id": str(ship["id"]), "boxes": boxes, "power": power, "kills": kills, "mount": mount})
+	_record_event("point_defense_fire", {"ship_id": str(ship["id"]), "boxes": boxes, "power": power, "kills": kills, "mount": mount, "share": roundi(frac * 100.0)})
 	if not silent_if_busy:
-		_log("%s %s point defense fires (power %.2f); %d missiles destroyed. Cooldown %.1f s." % [
-			_shown_name(ship), mount.replace("_", " "), power, kills, PD_COOLDOWN])
-	return {"kills": kills, "boxes": boxes, "power": power, "mount": mount}
+		var share_note := " (%d%% array)" % roundi(frac * 100.0) if frac < 0.99 else ""
+		_log("%s %s point defense fires%s (power %.2f); %d missiles destroyed. Cooldown %.1f s." % [
+			_shown_name(ship), mount.replace("_", " "), share_note, power, kills, PD_COOLDOWN])
+	return {"kills": kills, "boxes": boxes, "power": power, "mount": mount, "fraction": frac}
 
 
 # Build 91 (owner): allied ships that are not the target of a salvo and not under immediate threat
@@ -10997,10 +11435,19 @@ func _escort_point_defense(target: Dictionary, missiles_n: int, mql: int, from_p
 			if str(check["reason"]) == "far_side":
 				_log("%s cannot add point defense: it is on the far side of %s from the salvo." % [_shown_name(escort), _shown_name(target)])
 			continue
-		var r := _fire_point_defense(escort, left, mql, false, from_point)
-		var kills := int(r["kills"])
+		# Build 96 (SITS C5.143): escort holds back its self-defense PD reserve and honors any kill donation cap.
+		var self_threat := _ship_under_threat(escort, SCREEN_SELF_THREAT_RANGE)
+		var hold_pct := int(escort.get("escort_pd_reserve", 25 if (_is_hostile(escort) and self_threat) else 0))
+		var donate_frac := DefenseResolverType.escort_pd_donation_fraction(hold_pct, self_threat)
+		if donate_frac <= 0.0:
+			continue
+		var cap := int(escort.get("escort_pd_cap", 0))
+		var ask_n := mini(left, cap) if cap > 0 else left
+		var r := _fire_point_defense(escort, ask_n, mql, false, from_point, false, donate_frac)
+		var kills := mini(ask_n, int(r["kills"]))
 		if int(r["boxes"]) > 0:
-			_log("%s escorts %s: its point defense destroys %d more." % [_shown_name(escort), _shown_name(target), kills])
+			var held_note := " (held %d%% for self)" % roundi((1.0 - float(r.get("fraction", 1.0))) * 100.0) if float(r.get("fraction", 1.0)) < 0.99 else ""
+			_log("%s escorts %s: its point defense donates %d kill%s%s." % [_shown_name(escort), _shown_name(target), kills, "" if kills == 1 else "s", held_note])
 		total += kills
 		left -= kills
 	return total
@@ -11158,7 +11605,14 @@ func _ship_chips(sh: Dictionary) -> Array:
 		var wake_step := StealthType.next_step(sh, game_time)
 		chips.append({"text": "WAKING: %s %ds" % [str(wake_step.get("what", "")).to_upper(), int(ceil(float(wake_step.get("left", 0.0))))], "kind": "warn"})
 	if bool(sh.get("escort_ok", false)):
-		chips.append({"text": "ESCORT", "kind": "good"})
+		var e_res := int(sh.get("escort_pd_reserve", 0))
+		chips.append({"text": "ESCORT" if e_res <= 0 else "ESCORT (HOLD %d%%)" % e_res, "kind": "good"})
+	var aw_chip := str(sh.get("auto_wedge", "manual"))
+	if aw_chip != "manual" and not _is_hostile(sh):
+		chips.append({"text": "AUTO-WEDGE %s" % aw_chip.substr(0, 3).to_upper(), "kind": "info"})
+	var so_chip := str(sh.get("standing_order", "none"))
+	if so_chip != "none" and not _is_hostile(sh):
+		chips.append({"text": "ORDER: %s" % so_chip.to_upper(), "kind": "good"})
 	if bool(sh.get("ai_withdraw", false)):
 		chips.append({"text": "WITHDRAWING", "kind": "warn"})
 	var form := _formation_of(sh)
@@ -11184,19 +11638,99 @@ func _ship_chips(sh: Dictionary) -> Array:
 	return chips
 
 
-# Crew section of the ship card. The enemy's crew stays unknown until the battle ends.
-func _crew_card_data(sh: Dictionary) -> Dictionary:
-	if _is_hostile(sh) and state != "over":
-		return {"known": false}
-	var officers: Array = []
-	for role in GRADE_ROLES:
-		officers.append({"role": role, "grade": _grade(sh, role)})
-	var traits: Array = []
-	for trait_id in sh.get("traits", []):
-		if SHIP_TRAITS.has(str(trait_id)):
-			traits.append({"name": _trait_name(str(trait_id)), "good": bool(SHIP_TRAITS[str(trait_id)]["good"])})
+# Build 97: Crew section of the ship card with full 4-tier tooltips (CO/Character, Officer, Crew, Ship).
+func _co_card_data(sh: Dictionary) -> Dictionary:
+	var cap: Dictionary = sh.get("captain", {})
+	if cap.is_empty():
+		return {}
+	var hostile_sh := _is_hostile(sh)
+	var co_known := (not hostile_sh) or state == "over" or bool(cap.get("known", false))
+	if not co_known:
+		return {}
+	var side_ships: Array = hostiles if hostile_sh else friendlies
+	var rank_str := _captain_rank(sh, side_ships)
+	var pname_id := str(cap.get("personality", "steady"))
+	var pname := OfficerPersonalityType.display_name(pname_id)
+	var blurb := str(OfficerPersonalityType.field(pname_id, "blurb"))
+	var cid := str(cap.get("character_id", ""))
+	var rchar: Dictionary = OfficerTraitsType.character_info(cid)
+	var is_rare := not rchar.is_empty()
+	var cas := str(cap.get("casualty", ""))
+	var tip_lines := PackedStringArray()
+	tip_lines.append("[CHARACTER / CO] %s %s" % [rank_str, str(cap.get("name", ""))])
+	tip_lines.append("Personality: %s — %s" % [pname, blurb])
+	if is_rare:
+		tip_lines.append("Rarity: %s" % str(rchar.get("rarity", "Rare")))
+		tip_lines.append("Perk: %s" % str(rchar.get("perk", "")))
+		tip_lines.append("Drawback: %s" % str(rchar.get("drawback", "")))
+	if cas == "wia":
+		tip_lines.append("Status: Wounded on the bridge (character perk offline this battle).")
+	elif cas == "acting":
+		tip_lines.append("Status: Acting CO (assumed command after CO fell on the bridge).")
 	return {
 		"known": true,
+		"label": "%s %s" % [rank_str, str(cap.get("name", ""))],
+		"personality": pname,
+		"rare": is_rare,
+		"casualty": cas,
+		"tooltip": "\n".join(tip_lines),
+	}
+
+
+func _crew_card_data(sh: Dictionary) -> Dictionary:
+	var co_data := _co_card_data(sh)
+	if _is_hostile(sh) and state != "over":
+		return {"known": false, "co": co_data}
+	var officers: Array = []
+	for role in GRADE_ROLES:
+		var eff_grade := _grade(sh, role)
+		var off: Dictionary = _officer(sh, role)
+		var oname := "Ship's Company" if role == "CREW" else str(off.get("name", "Assigned Officer"))
+		var cas := str(off.get("casualty", ""))
+		var o_traits: Array = Array(off.get("traits", []))
+		var has_good := false
+		var has_bad := false
+		var tip_lines := PackedStringArray()
+		tip_lines.append("[%s] %s — %s" % [role, OfficerTraitsType.role_title(role), oname])
+		tip_lines.append("Grade: %s (%s)" % [GRADE_NAMES.get(eff_grade, eff_grade), OfficerTraitsType.role_grade_effect(role, eff_grade)])
+		if not _is_hostile(sh) and not off.is_empty():
+			tip_lines.append("Career: %d / %d XP · %d battles" % [int(off.get("xp", 0)), CampaignStateType.XP_PER_GRADE, int(off.get("battles", 0))])
+		if cas != "":
+			tip_lines.append("Status: %s on the bridge (deputy at -1 grade; officer traits offline)" % ("KIA" if cas == "kia" else "WIA"))
+		for tid in o_traits:
+			var tinfo: Dictionary = OfficerTraitsType.trait_info(str(tid))
+			if tinfo.is_empty():
+				continue
+			if bool(tinfo["good"]):
+				has_good = true
+			else:
+				has_bad = true
+			tip_lines.append("Officer Trait — %s: %s" % [str(tinfo["name"]), str(tinfo["effect"])])
+		officers.append({
+			"role": role,
+			"grade": eff_grade,
+			"casualty": cas,
+			"has_good_trait": has_good and cas == "",
+			"has_bad_trait": has_bad and cas == "",
+			"tooltip": "\n".join(tip_lines),
+		})
+	var traits: Array = []
+	for trait_id in sh.get("traits", []):
+		var tid_s := str(trait_id)
+		if SHIP_TRAITS.has(tid_s):
+			var tdef: Dictionary = SHIP_TRAITS[tid_s]
+			var scope_s := str(tdef.get("scope", "crew"))
+			var scope_hdr := "SHIP HULL TRAIT" if scope_s == "ship" else "CREW TRAIT"
+			var tip_s := "[%s] %s\nEffect: %s\nHow: %s" % [scope_hdr, str(tdef["name"]), str(tdef["effect"]), _trait_how(tid_s)]
+			traits.append({
+				"name": str(tdef["name"]),
+				"scope": scope_s,
+				"good": bool(tdef["good"]),
+				"tooltip": tip_s,
+			})
+	return {
+		"known": true,
+		"co": co_data,
 		"alert": str(ALERT_TAGS.get(_alert(sh), "")),
 		"stamina": _stamina(sh),
 		"worn": _alert_level_mod(sh) < 0,
@@ -11528,6 +12062,27 @@ func _update_status() -> void:
 		cm_cover_check.set_pressed_no_signal(bool(pf.get("cm_cover", false)))
 		escort_check.set_pressed_no_signal(bool(pf.get("escort_partner", false)))
 		escort_check.disabled = replay_mode
+		if escort_pd_reserve_spin != null:
+			escort_pd_reserve_spin.set_value_no_signal(float(pf.get("escort_pd_reserve", 0)))
+			escort_pd_reserve_spin.editable = not replay_mode
+		if escort_pd_cap_spin != null:
+			escort_pd_cap_spin.set_value_no_signal(float(pf.get("escort_pd_cap", 0)))
+			escort_pd_cap_spin.editable = not replay_mode
+		if auto_wedge_option != null:
+			var aw_i: int = ["manual", "aggressive", "balanced", "cautious"].find(str(pf.get("auto_wedge", "manual")))
+			if aw_i >= 0 and auto_wedge_option.selected != aw_i:
+				auto_wedge_option.select(aw_i)
+			auto_wedge_option.disabled = replay_mode
+		if standing_order_option != null:
+			var so_i: int = ["none", "engage", "screen", "standoff"].find(str(pf.get("standing_order", "none")))
+			if so_i >= 0 and standing_order_option.selected != so_i:
+				standing_order_option.select(so_i)
+			standing_order_option.disabled = replay_mode
+		if standing_posture_option != null:
+			var sp_i: int = ["aggressive", "balanced", "cautious"].find(str(pf.get("standing_posture", "balanced")))
+			if sp_i >= 0 and standing_posture_option.selected != sp_i:
+				standing_posture_option.select(sp_i)
+			standing_posture_option.disabled = replay_mode
 		cm_reserve_spin.editable = not replay_mode
 		cm_cover_check.disabled = replay_mode
 	if alert_option != null:
@@ -11778,7 +12333,8 @@ func _draw() -> void:
 		# Just the count on the map; range and time when the salvo is selected or under the mouse.
 		var ltag := "LINK " if bool(m.get("linked", false)) else ("RV " if (int(m.get("link_id", 0)) > 0 and not bool(m.get("link_merged", false))) else "")
 		if bool(m.get("linked", false)):
-			draw_arc(ms, 7.5, 0.0, TAU, 16, Color(0.5, 0.94, 1.0, 0.85), 1.5)
+			var link_ring_col := Color(1.0, 0.42, 0.3, 0.9) if hostile_msl else Color(0.5, 0.94, 1.0, 0.85)
+			draw_arc(ms, 7.5, 0.0, TAU, 16, link_ring_col, 1.5)
 		if m["id"] == selected_id or ms.distance_to(map_hover) <= 14.0:
 			draw_string(font, ms + Vector2(8, -6), "%s#%d  ×%d  %d hexes  %.0f s" % [ltag, m["id"], m["n"], int(round(d)), eta], HORIZONTAL_ALIGNMENT_LEFT, -1, 11, col)
 		elif not crowded or bool(m.get("linked", false)) or str(tgt.get("id", "")) == selected_ship or str((m["shooter"] as Dictionary).get("id", "")) == selected_ship:
@@ -11787,7 +12343,7 @@ func _draw() -> void:
 	# Build 93: draw active linked-salvo rendezvous markers.
 	for lid in link_groups.keys():
 		var lgrp: Dictionary = link_groups[lid]
-		if bool(lgrp.get("merged", false)):
+		if bool(lgrp.get("merged", false)) or str(lgrp.get("side", "friendly")) == "hostile":
 			continue
 		var rv_s: Vector2 = mid_screen + (Vector2(lgrp["rv"]) - mid_world) * px
 		if view.has_point(rv_s):
@@ -11951,6 +12507,7 @@ func _event_description(event: Dictionary) -> String:
 		"missile_activation": return "Salvo #%d activated and acquired %s" % [int(payload.get("salvo_id", -1)), str(payload.get("target_id", "target"))]
 		"missile_drive_exhausted": return "Salvo #%d exhausted its drive %.1f units from %s" % [int(payload.get("salvo_id", -1)), float(payload.get("distance", 0.0)), str(payload.get("target_id", "target"))]
 		"salvo_linked": return "Linked salvo #%d formed (%d missiles from %d ships) on %s" % [int(payload.get("salvo_id", -1)), int(payload.get("count", 0)), int(payload.get("ships", 1)), str(payload.get("target_id", "target"))]
+		"officer_casualty": return "Bridge casualty on %s: %s (%s) %s" % [str(payload.get("ship_id", "ship")), str(payload.get("role", "CO")), str(payload.get("name", "")), str(payload.get("status", "wia")).to_upper()]
 		"countermissile_launch": return "%s launched %d CMs against salvo #%d" % [str(payload.get("ship_id", "ship")), int(payload.get("cm_count", 0)), int(payload.get("salvo_id", -1))]
 		"ecm_fire": return "%s ECM defeated %d missiles" % [str(payload.get("ship_id", "ship")), int(payload.get("kills", 0))]
 		"point_defense_fire": return "%s PD fired %d boxes and defeated %d missiles" % [str(payload.get("ship_id", "ship")), int(payload.get("boxes", 0)), int(payload.get("kills", 0))]
@@ -12596,7 +13153,8 @@ func _draw_silence(s: Dictionary, sc: Vector2, font: Font) -> void:
 		return
 	var violet := Color(0.72, 0.62, 1.0)
 	if SilentRunningType.is_silent(s):
-		draw_arc(sc, SilentRunningType.detect_range(PASSIVE_SHIP_RANGE, s) * last_px, 0.0, TAU, 96, Color(violet, 0.18), 1.0)
+		if not _is_hostile(s):
+			draw_arc(sc, SilentRunningType.detect_range(PASSIVE_SHIP_RANGE, s) * last_px, 0.0, TAU, 96, Color(violet, 0.18), 1.0)
 		draw_string(font, sc + Vector2(12, 32), "SILENT", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(violet, 0.9))
 	else:
 		draw_string(font, sc + Vector2(12, 32), "GOING LOUD %d s" % int(ceil(SilentRunningType.wake_left(s, game_time))), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(1.0, 0.72, 0.2, 0.9))

@@ -150,6 +150,21 @@ func path(side: String, lane: int, lane_shift: int = 0) -> Array[Dictionary]:
 	return out
 
 
+# Build 96 (SITS C6.4212): unique non-SI cells inside the core belt of a broadside column.
+# Columns 2, 3, 19 and 20 have no core hits and return an empty array.
+func core_cascade_codes(column: int) -> Array[String]:
+	var out: Array[String] = []
+	if column <= 3 or column >= 19:
+		return out
+	for r in range(rows.size()):
+		if not is_core(r, column):
+			continue
+		var code := cell_at(r, column)
+		if code != "" and code != "SI" and not (code in out):
+			out.append(code)
+	return out
+
+
 static func _parse_bounds(label: String) -> Array[int]:
 	var parts := label.split("-", false)
 	if parts.is_empty() or not parts[0].is_valid_int():

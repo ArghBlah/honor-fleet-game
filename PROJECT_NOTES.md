@@ -89,10 +89,10 @@ Working with the owner
 
 ## 1. Status
 
-- Latest build: 95 (deployment drag fix, distinct friendly/enemy missiles & countermissiles, and continuous light-speed fleet intel with light-lagged enemy plots; not yet run in Godot). `BUILD_LABEL` in playtest.gd reads 95. Build 94 tested and confirmed good by owner on 2026-12-07.
+- Latest build: 97 (Ship Card tooltips & 4-tier trait UI, officer traits, bridge-hit officer casualties, Wardroom rare commanders, and full enemy offense/defense system parity; not yet run in Godot). `BUILD_LABEL` in playtest.gd reads 97. Build 96 playtested and confirmed very good by owner on 2026-12-08 (12-0 victory replay analyzed).
 - Next on the owner's 2026-12-06 list: item 6, Engage orders (right-click an enemy, the captain chooses how to attack), then linked salvos and the surrender rework.
 - Scenario: chosen on the deployment screen, 1-12 ships per side (default Falcon + Apollo vs Chanson, 200 hexes).
-- playtest.gd is ~12,799 lines (12,799 at Build 95; 12,477 at Build 94; 12,320 at Build 93; 11,983 at Build 92; 11,946 at Build 91; 11,862 at Build 90; 11,768 at Build 89; 11,404 at Build 88; 11,155 at Build 82; 10,935 at Build 81; 10,639 at Build 80; 11,661 at Build 79; 11,474 at Build 78; 11,375 at Build 77; 11,137 at Build 76; 10,545 at Build 75; 10,317 at Build 74; 9,167 at Build 64). Owner (2026-12-07): consolidate playtest.gd at a later date; features first for now. Extracted so far:
+- playtest.gd is ~13,357 lines (13,357 at Build 97; 13,050 at Build 96; 12,799 at Build 95; 12,477 at Build 94; 12,320 at Build 93; 11,983 at Build 92; 11,946 at Build 91; 11,862 at Build 90; 11,768 at Build 89; 11,404 at Build 88; 11,155 at Build 82; 10,935 at Build 81; 10,639 at Build 80; 11,661 at Build 79; 11,474 at Build 78; 11,375 at Build 77; 11,137 at Build 76; 10,545 at Build 75; 10,317 at Build 74; 9,167 at Build 64). Owner (2026-12-07): consolidate playtest.gd at a later date; features first for now. Extracted so far:
   Build 89: combat/stealth (rules only);
   Build 80 (host-reference modules, see "Build 80" below): combat/boarding_ops, strike_ops, ship_menu_ops, enemy_fire_ops, engineering_ops;
   combat/boarding (Build 76, rules only), combat/cm_planner and combat/ship_explosion (Build 70), ui/ship_silhouette (Build 69), combat/fire_distribution (Build 68), ui/command_icons (Build 67), combat/silent_running (Build 65),
@@ -117,6 +117,72 @@ Working with the owner
   on the battle log to pin it down.
 
 ### Build history since the notes were consolidated
+
+- Build 97 (Ship Card tooltips & 4-tier trait UI, officer traits, bridge-hit officer casualties,
+  Wardroom rare commanders, and full enemy offense/defense system parity; 2026-12-08; not yet run
+  in Godot):
+  Ship Card tooltips & 4-tier trait separation (ui/ship_card.gd, playtest.gd, combat/officer_traits.gd):
+  switched `ShipCard` to `MOUSE_FILTER_PASS` with native `_get_tooltip()` hit-boxes across the
+  **CO / Character** row (gold accent), all 6 **station pips** (`TAC`, `EWO`, `ATO`, `HELM`, `ENG`,
+  `CREW` — showing officer name, grade, XP, exact mechanical effect, officer traits, and casualty
+  status), and all **Crew (`C·`)** and **Ship Hull (`H·`)** trait chips (distinct colors + full
+  effect and earn/clear tooltips).
+  Officer traits & hull quirks (combat/officer_traits.gd, damage_resolver.gd, combat/defense_resolver.gd,
+  playtest.gd): added 11 per-post officer traits (`Sharp Salvo`, `Ghost Weaver`, `Quick Lock`,
+  `Steady Track`, `Born Helmsman`, `Miracle Worker`, plus negative quirks) rolled for both friendly
+  and enemy officers and displayed as gold/red corner dots on station pips + in the Wardroom. Added
+  2 physical hull traits (`Nimble hull` -10% wedge roll time; `Hard-luck mag` +1 missile lost on
+  magazine hits) separated from crew traits via `scope`.
+  Bridge-hit officer casualties (combat/officer_traits.gd, playtest.gd): `brg` and `flg` hits on
+  either side now roll for officer casualties (35% per hit; 25% KIA, 75% WIA). A fallen CO promotes
+  an acting CO (XO) and recomputes command succession; a wounded/killed station officer drops that
+  post by 1 effective grade for the battle (with KIA friendly officers replaced after battle).
+  Named Rare / Legendary Commanders (combat/officer_traits.gd, combat/strike_ops.gd, playtest.gd):
+  added 6 named rare/legendary COs (each with a strong perk and a real drawback such as `Entourage`,
+  `Strict Taskmaster`, `Die-Hard`, or `Overprotective`), recruitable for Requisition in the Wardroom
+  and occasionally commanding enemy flagships (35% chance).
+  Enemy system parity — offense & defense (combat/enemy_fire_ops.gd, playtest.gd): enemy fleets now
+  coordinate **Linked Salvos with Rendezvous** (C3.17, obeying light-speed comms range), use
+  **off-bore combined tubes** (Build 90 Option 1) when turning or linking, roll **officer/crew/hull
+  traits** and **rare enemy flag commanders** using identical combat modifiers, dynamically share
+  **formation CM cover** and **C5.143 escort PD reserves**, and let undetected light ships **run
+  silent** on long-range approach.
+  Headless tests (scripts/tests/headless_tests.gd): added `_test_build_97_officers_and_parity()`.
+  Files: scripts/combat/officer_traits.gd (NEW), scripts/damage_resolver.gd,
+  scripts/combat/defense_resolver.gd, scripts/combat/strike_ops.gd,
+  scripts/combat/enemy_fire_ops.gd, scripts/ui/ship_card.gd, scripts/playtest.gd,
+  scripts/tests/headless_tests.gd, and these notes.
+
+- Build 96 (tactical depth & rulebook completion: C6.113 sidewall leakage, C6.4212 SI core
+  cascades, C5.143 escort PD reserves & donation caps, auto-wedge postures, and standing orders;
+  2026-12-07; not yet run in Godot):
+  Sidewall leakage (C6.113; damage_resolver.gd, playtest.gd): oblique broadside shots on the forward
+  or aft shoulders (30–60° or 120–150° off bow) shift the 2d10+ hit location roll by -10 (forward)
+  or +10 (aft); rolls < 2 or > 20 leak around the sidewall and re-roll onto the Forward or Aft end
+  of the hit location table, noted in `_log_damage()`.
+  SI Core Cascade (C6.4212; hit_location_grid.gd, damage_resolver.gd, playtest.gd): hitting a
+  circular `'C'` box on a ship's Structural Integrity track rolls 2d10+ on the broadside table and
+  applies every unique non-SI Core hit in that column (`core_cascade_codes()`; columns 2, 3, 19 and
+  20 produce no cascade), logged clearly in amber.
+  Escort PD reserve & kill donation cap (C5.143; combat/defense_resolver.gd, playtest.gd): added
+  per-mount PD power budgeting (`pd_mount_budget`, `mount_pd_remaining_fraction()`,
+  `escort_pd_donation_fraction()`). Escorts can now hold back 0–75% of their facing PD mount for
+  self-defense (remaining share stays ready within the same 2 s cooldown window) and cap donated
+  kills per salvo (`Hold PD` and `Max donate` controls in Defense Options). Threatened AI escorts
+  automatically hold back 25%.
+  Auto-defense wedge postures & standing orders (combat/defense_resolver.gd, combat/ship_menu_ops.gd,
+  playtest.gd): unified AI and player auto-wedge logic (`Manual`, `Aggressive` 10+ msl / 24 hx,
+  `Balanced` 6+ / 30 hx, `Cautious` 3+ / 40 hx; AI picks posture from captain personality) and added
+  friendly Standing Orders (`Manual`, `Engage`, `Screen flagship`, `Stand off`) with `Aggressive /
+  Balanced / Cautious` range postures in both the right-click ship menu and the new `AUTOMATION`
+  compartment in Defense Options. Added Ship Card chips (`AUTO-WEDGE ...`, `ORDER: ...`,
+  `ESCORT (HOLD XX%)`).
+  Headless tests (scripts/tests/headless_tests.gd): added `_test_build_96_rulebook()` covering
+  C6.113 leakage geometry, C6.4212 core cascade columns, C5.143 partial PD budgets, and auto-wedge
+  postures.
+  Files: scripts/hit_location_grid.gd, scripts/damage_resolver.gd, scripts/combat/defense_resolver.gd,
+  scripts/combat/ship_menu_ops.gd, scripts/playtest.gd, scripts/tests/headless_tests.gd, and these
+  notes.
 
 - Build 95 (deployment drag fix, distinct missiles & countermissiles, and continuous light-speed
   fleet intel; 2026-12-07; not yet run in Godot):
@@ -1570,10 +1636,9 @@ Still open:
 - Control groups: group badge on the ship card and double-tap camera focus are both built (group
   badge: ship card header line; focus: `_focus_on_group`). Verify in Godot.
 - Old text panel and `_info_text` builder: removed in patch 26. Done.
-- Damage leaking around the sidewall (C6.113) and the SI core cascade (C circles, C6.4211).
-- Escorts: PD sharing built in Build 34. Still to do: let the escort hold back some PD for itself
-  (C5.143 allows it); escort chooses how many kills to donate; the AI uses escorts once it has more
-  than one ship.
+- Damage leaking around the sidewall (C6.113) and the SI core cascade (C circles, C6.4212): BUILT in Build 96 — verify in Godot.
+- Escorts: PD sharing built in Build 34; AI escorts built in Build 79; PD self-defense reserve and
+  per-salvo kill donation cap (C5.143) BUILT in Build 96 — verify in Godot.
 - Time-on-target sync mode.
 - Maneuver timeline: built in Build 29; single-order removal in Build 31. Still to do:
   (maneuver markers got their own colour in Build 49); let a maneuver order
@@ -1629,8 +1694,9 @@ Still open:
   disabled, struck, or about to take an overwhelming salvo. After the battle each pod has a chance of
   rescue (named characters too). Hooks: ship_struck / ship_destroyed events, crew counts in the ship
   data (officers / enlisted / marines), D2.224 points for crew saved.
-- Ship automation, after playtest: auto-defense wedge roll with an Aggressive / Balanced / Cautious
-  posture (reuse the AI wedge logic), then full standing orders ("Engage X, Balanced").
+- Ship automation: auto-defense wedge roll postures (Manual / Aggressive / Balanced / Cautious) and
+  standing orders (Engage / Screen flagship / Stand off with Aggressive / Balanced / Cautious range
+  postures) BUILT in Build 96 — verify in Godot.
 - Godot warnings (tube_grid.gd integer division, ship_card.gd and salvo_card.gd "ready" shadowing):
   verified fixed in source (Builds 43-44).
 - Roadmap: fog of war for both sides; sensor buoys (passive, optional active pulse, hackable);
@@ -2008,6 +2074,45 @@ Headless tests (owner has stopped running these, Build 69; kept for reference)
 
 - `godot --headless --path . -s res://scripts/tests/headless_tests.gd` → "N passed, 0 failed".
   If it fails to compile, the bug may be in the test file.
+
+Ship Card tooltips, 4-tier traits, officer casualties, rare COs & enemy parity (Build 97)
+
+- Files: delivered in `honor_fleet_build_97.zip` (`PROJECT_NOTES.md`,
+  `scripts/combat/officer_traits.gd` [NEW], `scripts/combat/defense_resolver.gd`,
+  `scripts/combat/enemy_fire_ops.gd`, `scripts/combat/strike_ops.gd`,
+  `scripts/damage_resolver.gd`, `scripts/playtest.gd`, `scripts/ui/ship_card.gd`,
+  `scripts/tests/headless_tests.gd`). Merge cleanly on macOS with
+  `ditto <unzipped-folder> <honor-fleet-game-folder>` (or copy each file into its matching folder).
+- Readout says Build 97.
+- Ship Card tooltips & 4-tier traits: click a friendly ship and hover over the **CO** line, each of
+  the 6 station pips (`TAC`, `EWO`, `ATO`, `HELM`, `ENG`, `CREW`), and any `C·` (crew) or `H·`
+  (hull) trait chip. Verify native tooltips appear with exact mechanical effects and officer traits
+  (gold/red corner dots on pips).
+- Wardroom rare commanders: open **Wardroom** before Turn 1 (or after a battle), check Officer
+  Traits beside officer names, and verify the new **NAMED COMMANDERS** section at the bottom.
+- Bridge casualties: when a `brg` or `flg` hit lands in combat, watch for `BRIDGE CASUALTY:` log
+  lines and the red slash on the affected station pip / CO row.
+- Enemy parity: watch enemy groups coordinate crimson **`LINK`** salvos at rendezvous, fire off-bore
+  combined waves when turning, run silent on long-range light approaches, and share CM/PD escorts.
+
+Tactical depth & rulebook completion: C6.113, C6.4212, C5.143, Auto-wedge & Standing Orders (Build 96)
+
+- Files: delivered in `honor_fleet_build_96.zip` (`PROJECT_NOTES.md`, `scripts/hit_location_grid.gd`,
+  `scripts/damage_resolver.gd`, `scripts/combat/defense_resolver.gd`, `scripts/combat/ship_menu_ops.gd`,
+  `scripts/playtest.gd`, `scripts/tests/headless_tests.gd`). Copy each file into its matching folder
+  (or merge cleanly on macOS with `ditto <unzipped-folder> <honor-fleet-game-folder>`).
+- Readout says Build 96.
+- Sidewall leakage (C6.113) & SI Core Cascade (C6.4212): fire oblique broadside shots on a capital
+  ship (e.g. *Astra* or *Mars-B*) and watch the combat log for `(%d leaked around sidewall!)` and,
+  once hits reach the `'C'` boxes on the SI track, `SI Core Cascade (C6.4212, x1): ...`.
+- Escort PD reserve & kill donation cap (C5.143): open Options -> `ESCORT`, tick `Escort partner`,
+  set `Hold PD` to `50%` (and optionally a `Max donate` cap). Verify the Ship Card shows
+  `ESCORT (HOLD 50%)` and that the escort donates half its PD while keeping the other half ready
+  within the same 2 s window.
+- Auto-wedge & Standing Orders: right-click a friendly ship (or open Options -> `AUTOMATION`), set
+  `Auto-wedge` to `Balanced` or `Cautious` and `Standing order` to `Engage`, `Screen flagship`, or
+  `Stand off`. Verify Ship Card chips (`AUTO-WEDGE BAL`, `ORDER: ENGAGE`), automatic wedge rolls
+  against incoming salvos, and autonomous maneuvering/firing when no manual orders are queued.
 
 Deployment drag fix, distinct missiles/CMs & continuous light-speed fleet intel (Build 95)
 

@@ -135,6 +135,27 @@ static func is_wedge_hit(ship: Dictionary, from_point) -> bool:
 	return incoming_side(ship, from_point) == "wedge"
 
 
+# Build 96 (SITS C6.113): oblique broadside shots ("one window adjacent to Forward or Aft")
+# shift the broadside hit location roll by -10 (forward shoulder) or +10 (aft shoulder).
+# Pure broadside shots (60..120 deg off bow) and end shots return 0.
+static func sidewall_leak_shift(ship: Dictionary, from_point) -> int:
+	if from_point == null or not ship.has("pos") or not ship.has("facing"):
+		return 0
+	var side := incoming_side(ship, from_point)
+	if side != "port" and side != "starboard":
+		return 0
+	var origin := Vector2(ship["pos"])
+	var source := Vector2(from_point)
+	if origin.is_equal_approx(source):
+		return 0
+	var abs_rel := absf(wrapf((source - origin).angle() - float(ship["facing"]), -PI, PI))
+	if abs_rel < deg_to_rad(60.0):
+		return -10
+	if abs_rel > deg_to_rad(120.0):
+		return 10
+	return 0
+
+
 # ---------- ship tracks ----------
 
 static func _class_id(ship: Dictionary) -> String:
@@ -396,6 +417,9 @@ static func _new_result(hit_count: int, model: String) -> Dictionary:
 		"magazine_lost": 0,
 		"si_hits": 0,
 		"sidewall_lost": 0,
+		"leaked": 0,
+		"core_cascades": 0,
+		"cascade_locations": PackedStringArray(),
 		"facing_mount": "",
 		"side": "",
 		"destroyed": false,
@@ -453,15 +477,34 @@ static func _resolve_book(ship: Dictionary, hits: Array, rng: RandomNumberGenera
 		penetrating.append({"depth": depth, "span": maxi(1, int(hit.get("span", 1)))})
 	# C6.22: resolve the deepest hits first.
 	penetrating.sort_custom(func(a, b) -> bool: return int(a["depth"]) > int(b["depth"]))
-	var can_take := func(code: String) -> bool: return _can_take(ship, code, mount, side)
+	var leak_shift := sidewall_leak_shift(ship, from_point) if broadside else 0
 	for hit in penetrating:
 		result["penetrated"] += 1
+		var eff_side := side
+		var eff_mount := mount
 		var lane := roll_2d10_plus(rng)
+		if leak_shift != 0:
+			# Build 96 (SITS C6.113): shift forward (-10) or aft (+10); rolls < 2 or > 20 leak around
+			# the sidewall and re-roll onto the Forward or Aft end of the hit location table.
+			var shifted := lane + leak_shift
+			if shifted < 2:
+				eff_side = "forward"
+				eff_mount = MOUNT_FOR_SIDE["forward"]
+				lane = roll_2d10_plus(rng)
+				result["leaked"] += 1
+			elif shifted > 20:
+				eff_side = "aft"
+				eff_mount = MOUNT_FOR_SIDE["aft"]
+				lane = roll_2d10_plus(rng)
+				result["leaked"] += 1
+			else:
+				lane = shifted
+		var can_take := func(code: String) -> bool: return _can_take(ship, code, eff_mount, eff_side)
 		var reach := floori(float(int(hit["span"])) / 2.0)
 		for shift in range(-reach, reach + 1):
-			var cells := cells_reached(grid.path(side, lane, shift), int(hit["depth"]), core_armor, can_take)
+			var cells := cells_reached(grid.path(eff_side, lane, shift), int(hit["depth"]), core_armor, can_take)
 			for code in cells:
-				_apply_cell(ship, code, mount, side, rng, result, state)
+				_apply_cell(ship, code, eff_mount, eff_side, rng, result, state)
 				if bool(result["destroyed"]):
 					break
 			if bool(result["destroyed"]):
@@ -497,7 +540,7 @@ static func _can_take(ship: Dictionary, code: String, mount: String, side: Strin
 	return true
 
 
-static func _apply_cell(ship: Dictionary, code: String, mount: String, side: String, rng: RandomNumberGenerator, result: Dictionary, state: ShipDamageState) -> void:
+static func _apply_cell(ship: Dictionary, code: String, mount: String, side: String, rng: RandomNumberGenerator, result: Dictionary, state: ShipDamageState, allow_cascade: bool = true) -> void:
 	result["locations"].append(code)
 	match code:
 		"hull":
@@ -508,11 +551,11 @@ static func _apply_cell(ship: Dictionary, code: String, mount: String, side: Str
 			result["hull_damage"] += lost
 			state.record_hit(code, wanted, lost)
 			if wanted > lost:
-				_si_hit(ship, rng, result)
+				_si_hit(ship, rng, result, allow_cascade)
 			return
 		"SI":
 			result["core_hits"] += 1
-			_si_hit(ship, rng, result)
+			_si_hit(ship, rng, result, allow_cascade)
 			return
 		"M", "MB":
 			result["weapon_hits"] += 1
@@ -525,8 +568,12 @@ static func _apply_cell(ship: Dictionary, code: String, mount: String, side: Str
 				result["beams_destroyed"].append("%s %s" % [mount, beam_key(code)])
 		"mag":
 			# C6.433: a magazine hit loses 2d10- missiles from that mount. A 0 roll loses nothing.
+			# Build 97: "hard_luck_mag" ship hull quirk adds +1 missile lost when ammo cooks off.
 			result["magazine_hits"] += 1
-			result["magazine_lost"] += take_ammo(ship, mount, roll_2d10_minus(rng))
+			var mag_roll := roll_2d10_minus(rng)
+			if mag_roll > 0 and Array(ship.get("traits", [])).has("hard_luck_mag"):
+				mag_roll += 1
+			result["magazine_lost"] += take_ammo(ship, mount, mag_roll)
 		"dcy":
 			# C6.434: from fore or aft, the defender chooses which side loses a decoy.
 			var dmount := mount
@@ -574,12 +621,17 @@ static func _lose_pd(ship: Dictionary, mount: String) -> void:
 		pd_lost[chosen] = mini(cap, int(pd_lost.get(chosen, 0)) + 1)
 
 
-# C6.421: Structural Integrity is how ships die. Numbered boxes are octagons: roll that number or
-# higher on a d10 or the ship explodes (C6.4213). A hit past the last box destroys the ship (C6.4214).
-static func _si_hit(ship: Dictionary, rng: RandomNumberGenerator, result: Dictionary) -> void:
+# C6.421: Structural Integrity is how ships die.
+# C6.4211: plain square (0) has no penalty.
+# C6.4212 (Build 96): circular "C" triggers a Core Cascade — roll 2d10+ on the broadside and apply
+# every unique non-SI Core hit in that column (columns 2, 3, 19 and 20 have no effect).
+# C6.4213: numbered octagon rolls that number or higher on d10 or the ship explodes.
+# C6.4214: a hit past the last box destroys the ship.
+static func _si_hit(ship: Dictionary, rng: RandomNumberGenerator, result: Dictionary, allow_cascade: bool = true) -> void:
 	if bool(ship.get("destroyed", false)):
 		return
-	ensure_state(ship).record_hit("SI", 0, 0)
+	var state: ShipDamageState = ensure_state(ship)
+	state.record_hit("SI", 0, 0)
 	result["si_hits"] += 1
 	var index := int(ship.get("si_hits", 0))
 	ship["si_hits"] = index + 1
@@ -588,8 +640,20 @@ static func _si_hit(ship: Dictionary, rng: RandomNumberGenerator, result: Dictio
 		ship["destroyed"] = true
 		result["destroyed"] = true
 		return
-	# Build 92: leading plain square boxes (0) and "C" boxes carry no octagon explosion check.
 	var box_val = track[index]
+	if typeof(box_val) == TYPE_STRING and str(box_val).strip_edges().to_upper() == "C":
+		if allow_cascade:
+			result["core_cascades"] += 1
+			var grid = ship.get("hit_grid")
+			if grid != null and grid.has_method("core_cascade_codes"):
+				var col := roll_2d10_plus(rng)
+				var codes: Array[String] = grid.core_cascade_codes(col)
+				for c_code in codes:
+					result["cascade_locations"].append(c_code)
+					_apply_cell(ship, c_code, "starboard_broadside", "starboard", rng, result, state, false)
+					if bool(result["destroyed"]):
+						break
+		return
 	var threshold := int(box_val) if (typeof(box_val) == TYPE_INT or typeof(box_val) == TYPE_FLOAT) else 0
 	if threshold > 0 and rng.randi_range(1, 10) < threshold:
 		ship["destroyed"] = true

@@ -4,3 +4,8 @@ res://scripts/combat/missile_controller.gd
 res://scripts/combat/officer_personality.gd
 res://scripts/combat/strike_ops.gd
 res://scripts/ui/ship_card.gd
+res://scripts/damage_resolver.gd
+res://scripts/hit_location_grid.gd
+res://scripts/combat/defense_resolver.gd
+res://scripts/combat/ship_menu_ops.gd
+res://scripts/tests/headless_tests.gd

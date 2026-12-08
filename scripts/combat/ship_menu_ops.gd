@@ -13,6 +13,8 @@ var g
 var form_sub: PopupMenu
 var spacing_sub: PopupMenu
 var wedge_sub: PopupMenu
+var auto_wedge_sub: PopupMenu
+var order_sub: PopupMenu
 var cm_sub: PopupMenu
 var alert_sub: PopupMenu
 
@@ -38,6 +40,8 @@ func _build_ship_menu() -> void:
 	form_sub = _make_submenu("FormationSub")
 	spacing_sub = _make_submenu("SpacingSub")
 	wedge_sub = _make_submenu("WedgeSub")
+	auto_wedge_sub = _make_submenu("AutoWedgeSub")
+	order_sub = _make_submenu("OrderSub")
 	cm_sub = _make_submenu("CmSub")
 	alert_sub = _make_submenu("AlertSub")
 
@@ -56,6 +60,8 @@ func _open_ship_menu(key: String, at: Vector2) -> void:
 	form_sub.clear()
 	spacing_sub.clear()
 	wedge_sub.clear()
+	auto_wedge_sub.clear()
+	order_sub.clear()
 	cm_sub.clear()
 	alert_sub.clear()
 
@@ -95,6 +101,30 @@ func _open_ship_menu(key: String, at: Vector2) -> void:
 		if is_w:
 			current_wedge_label = wedge_names[i]
 	g.ship_menu.add_submenu_node_item("Wedge: %s" % current_wedge_label, wedge_sub)
+
+	var aw_cur = str(active.get("auto_wedge", "manual"))
+	var aw_ids = ["manual", "aggressive", "balanced", "cautious"]
+	var aw_labels = ["Manual", "Aggressive (10+ msl)", "Balanced (6+ msl)", "Cautious (3+ msl)"]
+	var aw_short = "Manual"
+	for i in range(aw_ids.size()):
+		auto_wedge_sub.add_radio_check_item(aw_labels[i], g.MENU_AUTO_WEDGE + i)
+		var is_aw = aw_cur == aw_ids[i]
+		auto_wedge_sub.set_item_checked(auto_wedge_sub.get_item_index(g.MENU_AUTO_WEDGE + i), is_aw)
+		if is_aw:
+			aw_short = str(aw_ids[i]).capitalize()
+	g.ship_menu.add_submenu_node_item("Auto-wedge: %s" % aw_short, auto_wedge_sub)
+
+	var so_cur = str(active.get("standing_order", "none"))
+	var so_ids = ["none", "engage", "screen", "standoff"]
+	var so_labels = ["Manual (none)", "Engage target (auto-maneuver & fire)", "Screen flagship (escort & PD)", "Stand off (long-range kite & fire)"]
+	var so_short = "Manual"
+	for i in range(so_ids.size()):
+		order_sub.add_radio_check_item(so_labels[i], g.MENU_STANDING_ORDER + i)
+		var is_so = so_cur == so_ids[i]
+		order_sub.set_item_checked(order_sub.get_item_index(g.MENU_STANDING_ORDER + i), is_so)
+		if is_so:
+			so_short = ["Manual", "Engage", "Screen", "Stand off"][i]
+	g.ship_menu.add_submenu_node_item("Standing order: %s" % so_short, order_sub)
 
 	var posture = str(active.get("cm_posture", "standard"))
 	var postures = ["manual", "light", "standard", "heavy"]
@@ -186,6 +216,10 @@ func _on_ship_menu(id: int) -> void:
 		g._cancel_move_orders()
 	elif id == g.MENU_BROADSIDE:
 		g._on_broadside()
+	elif id >= g.MENU_STANDING_ORDER:
+		g._set_standing_order(["none", "engage", "screen", "standoff"][id - g.MENU_STANDING_ORDER])
+	elif id >= g.MENU_AUTO_WEDGE:
+		g._set_auto_wedge(["manual", "aggressive", "balanced", "cautious"][id - g.MENU_AUTO_WEDGE])
 	elif id >= g.MENU_STEALTH:
 		g._on_stealth_pressed()
 	elif id >= g.MENU_SILENT:
