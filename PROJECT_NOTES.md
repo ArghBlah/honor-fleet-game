@@ -89,10 +89,10 @@ Working with the owner
 
 ## 1. Status
 
-- Latest build: 91 (SITS per-mount point defense fix, unthreatened allied screening CMs & passing-salvo PD, maximized window launch for Turn 1 bottom HUD, and compact submenu right-click ship menu; not yet run in Godot). `BUILD_LABEL` in playtest.gd reads 91. Build 90 probe final-transmission fix confirmed by owner (2026-12-07).
+- Latest build: 92 (continuous ECM with soft saturation, plain SI boxes + natural-0 bow guard, -1 missile penetration depth, enemy counter-fire, and randomized enemy starting formations; not yet run in Godot). `BUILD_LABEL` in playtest.gd reads 92. Build 91 right-click menu and Turn 1 bottom HUD confirmed by owner (2026-12-07).
 - Next on the owner's 2026-12-06 list: item 6, Engage orders (right-click an enemy, the captain chooses how to attack), then linked salvos and the surrender rework.
 - Scenario: chosen on the deployment screen, 1-12 ships per side (default Falcon + Apollo vs Chanson, 200 hexes).
-- playtest.gd is ~11,946 lines (11,946 at Build 91; 11,862 at Build 90; 11,768 at Build 89; 11,404 at Build 88; 11,155 at Build 82; 10,935 at Build 81; 10,639 at Build 80; 11,661 at Build 79; 11,474 at Build 78; 11,375 at Build 77; 11,137 at Build 76; 10,545 at Build 75; 10,317 at Build 74; 9,167 at Build 64). Owner (2026-12-07): consolidate playtest.gd at a later date; features first for now. Extracted so far:
+- playtest.gd is ~11,983 lines (11,983 at Build 92; 11,946 at Build 91; 11,862 at Build 90; 11,768 at Build 89; 11,404 at Build 88; 11,155 at Build 82; 10,935 at Build 81; 10,639 at Build 80; 11,661 at Build 79; 11,474 at Build 78; 11,375 at Build 77; 11,137 at Build 76; 10,545 at Build 75; 10,317 at Build 74; 9,167 at Build 64). Owner (2026-12-07): consolidate playtest.gd at a later date; features first for now. Extracted so far:
   Build 89: combat/stealth (rules only);
   Build 80 (host-reference modules, see "Build 80" below): combat/boarding_ops, strike_ops, ship_menu_ops, enemy_fire_ops, engineering_ops;
   combat/boarding (Build 76, rules only), combat/cm_planner and combat/ship_explosion (Build 70), ui/ship_silhouette (Build 69), combat/fire_distribution (Build 68), ui/command_icons (Build 67), combat/silent_running (Build 65),
@@ -117,6 +117,31 @@ Working with the owner
   on the battle log to pin it down.
 
 ### Build history since the notes were consolidated
+
+- Build 92 (combat durability & long-range balance tuning + randomized enemy starting formations;
+  2026-12-07; not yet run in Godot):
+  Continuous ECM with soft saturation (combat/defense_resolver.gd, playtest.gd): replaced the hard
+  1 s ECM blackout (which let synchronized high-MQL ballistic waves hit at ECM 0) with continuous
+  ECM that engages every incoming salvo, losing -1 ECM strength per extra salvo arriving inside the
+  same 1.0 s window (floor 0; wedge +12 unaffected). `_queued_leakers` uses the same saturation
+  model so countermissile planning matches resolution.
+  Plain SI boxes & natural-0 bow/stern guard (damage_resolver.gd, 14 heavy/capital `*_pilot.json`
+  files): restored leading plain square SI boxes (`0`, no explosion check per C6.4211) on CAs (+1),
+  BCs/AUX (+2), and AMC/SB (+4), and guarded natural-0 penetration rolls on bow/stern/sidewall-down
+  hits so heavily out-scaled missiles (`damage < scale - 1`) damage outer hull instead of scoring
+  free direct SI hits.
+  Missile penetration dial (damage_resolver.gd): added `MISSILE_DEPTH_MOD = -1` on missile warhead
+  penetration depth (also reflected in `expected_penetration`) so ships take heavier exterior
+  sidewall/weapon/hull battering before core SI kills break them up.
+  Enemy counter-fire & randomized starting formations (combat/enemy_fire_ops.gd, playtest.gd):
+  lowered `LONG_SHOT_MIN_THROUGH` (0.25 -> 0.10), `AI_LONG_MIN_CLOSING` (1.0 -> 0.5 hex/s so slow
+  capital ships like Astra can fire back), and raised `AI_LONG_DRIFT_MAX` (60 -> 85 s); enemies
+  under fire always return ballistic fire and stay at full burn until inside `AI_FIRE_RANGE` instead
+  of coasting broadside out of range. `_ai_form_up(true)` now randomly picks from all 5 fleet
+  formations (`abreast`, `ahead`, `wedge`, `echelon`, `screen`) at battle start and spawns enemy
+  ships directly on station (spacing 8 hexes for `screen`, 10 for others; `AI_FORMATION_MIN = 2`).
+  Files: scripts/playtest.gd, scripts/damage_resolver.gd, scripts/combat/defense_resolver.gd,
+  scripts/combat/enemy_fire_ops.gd, 14 CA/BC/AUX/AMC/SB `data/*/*_pilot.json` files, and these notes.
 
 - Build 91 (SITS per-mount point defense fix, allied screening against passing salvos, maximized
   window fit for Turn 1 bottom HUD, and compact submenu ship menu; 2026-12-07; not yet run in Godot):
@@ -1237,7 +1262,12 @@ Defenses
 - CM: speed 10 hexes/s, engage at 0.8 hexes, 2 s cycle. Kills come from the array's probable kills on
   the Active Defense Table (C5.13), reduced by lost CM boxes and adjusted for ATO grade (D1.143).
   Player commits 10-100% of the array per salvo; a full array uses 20 CMs.
-- ECM: 1 s terminal window. PD (fixed Build 91, SITS C5.14): facing mount only (nearer hammerhead on
+- ECM (updated Build 92): continuous jamming against every salvo, with soft saturation (-1 ECM
+  strength per extra salvo arriving inside the same 1.0 s window, floor 0; wedge +12 unaffected).
+- Missile penetration & SI durability (Build 92, HOUSE): -1 depth modifier (`MISSILE_DEPTH_MOD`) on
+  missile hits; leading plain SI boxes (`0`) on CAs/BCs/AUX/AMC/SB; natural-0 rolls without a
+  sidewall only score direct SI hits when `damage >= scale - 1` (else outer hull).
+- PD (fixed Build 91, SITS C5.14): facing mount only (nearer hammerhead on
   a wedge hit at half kills), rolling once at its leftmost surviving `pd_track` value on a per-mount
   2 s cooldown (`pd_mount_ready`). PD hits mark off boxes on the facing mount (`pd_lost`).
 - Allied screening (Build 91, HOUSE): ships not under threat themselves (`_ship_under_threat`) engage
@@ -1899,6 +1929,22 @@ Headless tests (owner has stopped running these, Build 69; kept for reference)
 
 - `godot --headless --path . -s res://scripts/tests/headless_tests.gd` → "N passed, 0 failed".
   If it fails to compile, the bug may be in the test file.
+
+ECM soft saturation, SI durability, -1 missile depth, enemy counter-fire & random formations (Build 92)
+
+- Files: delivered in `honor_fleet_build_92.zip` (`PROJECT_NOTES.md`, `scripts/playtest.gd`,
+  `scripts/damage_resolver.gd`, `scripts/combat/defense_resolver.gd`,
+  `scripts/combat/enemy_fire_ops.gd`, and 14 CA/BC/AUX/AMC/SB `data/*/*_pilot.json` files). Drag
+  and drop into the project folder and replace existing files (keep everything else from Build 91).
+- Readout says Build 92. Start a couple of battles with 2+ enemy ships: once detected, verify the
+  enemy fleet spawned in varied formations (line abreast, line ahead, wedge, echelon, or screen)
+  rather than always line abreast/wedge.
+- Fire a synchronized long-range ballistic wave (MQL 18–25+): every salvo now meets ECM (with
+  `(-N sat)` in the log for tight waves) instead of later salvos bypassing ECM at `ECM 0`.
+- Watch heavy ships (Astra, Mars-B, Reliant, Star Knight) under fire: they should absorb exterior
+  sidewall/weapon/hull damage rather than popping at 95% hull from bow natural-0 SI crits.
+- Enemy fleet under long-range bombardment should now answer with ballistic counter-fire and close
+  at full burn instead of sitting passively with full magazines.
 
 SITS PD fix, allied screening, Turn 1 HUD fit, compact ship menu (Build 91)
 

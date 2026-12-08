@@ -467,6 +467,8 @@
   },
   "internals": {
     "structural_integrity": [
+      0,
+      0,
       "C",
       "C",
       4,

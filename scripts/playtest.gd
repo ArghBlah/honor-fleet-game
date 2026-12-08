@@ -116,7 +116,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "91"
+const BUILD_LABEL := "92"
 const SCREEN_PD_RANGE := 5.0          # Build 91: unthreatened allies fire PD at passing salvos within this range
 const SCREEN_SELF_THREAT_RANGE := 25.0 # Build 91: an enemy salvo aimed at this ship inside this range reserves its PD for self-defense
 # Build 81: each ship's own sensor picture, and blind fire (HOUSE; owner 2026-12-06).
@@ -134,9 +134,9 @@ const AI_WEDGE_RANGE := 30.0     # HOUSE: the AI considers rolling for salvos in
 const AI_WEDGE_MIN_SALVO := 6    # HOUSE: ...that have at least this many missiles
 const AI_HOLD_RANGE := 50.0      # HOUSE: inside this range an enemy ship eases off and lets the salvos work
 const AI_HOLD_THRUST := 0.25
-const AI_FORMATION_MIN := 3       # HOUSE: the enemy forms up with at least this many ships
-const AI_WEDGE_MAX := 5           # ...in a wedge up to this many, a line abreast beyond
-const AI_FORMATION_SPACING := 12.0
+const AI_FORMATION_MIN := 2       # Build 92: enemy forms up with 2+ ships in a randomized starting formation
+const AI_WEDGE_MAX := 5           # kept for reference
+const AI_FORMATION_SPACING := 10.0 # Build 92: slightly tighter (was 12) so screening ships cover each other better
 const AI_ACTION_RANGE := 120.0   # HOUSE: enemy goes to action stations with a friendly ship this close
 const AI_REST_BELOW := 60.0      # HOUSE: with nothing on sensors, a tired enemy crew (stamina under this) stands down
 const AI_PING_AFTER_BLIND := 3   # HOUSE: the enemy pings after this many cycles with nothing on its sensors
@@ -732,6 +732,7 @@ func _new_game() -> void:
 	strike_notices = []
 	fleet_strike_orders = []
 	ai_fleet_alerted = false
+	ai_start_formation = ""
 	ai_ping_answers = []
 	minefields = []
 	mine_strikes = []
@@ -773,7 +774,7 @@ func _new_game() -> void:
 	banner = ""
 	log_box.clear()
 	_deploy_start_formation()
-	_ai_form_up()
+	_ai_form_up(true)
 	launch_spin.max_value = maxi(1, int(_flagship()["total_launchers"]))
 	launch_spin.value = mini(8, int(launch_spin.max_value))
 	thrust_slider.value = 0
@@ -1886,6 +1887,7 @@ func _make_ship(path: String, pos: Vector2, facing: float) -> Dictionary:
 		"pd_lost": {},
 		"pd_mount_ready": {},
 		"ecm_ready_at": 0.0,
+		"ecm_recent": [],
 		"cm_ready_at": 0.0,
 		"beam_ready_at": 0.0,
 		"launcher_boxes": launcher_boxes,
@@ -8485,7 +8487,8 @@ func _ship_victory_points(s: Dictionary) -> float:
 # captain is rash: a Hard-liner or a Glory-seeker fights on. Everyone else (Honourable too) obeys.
 
 var fleet_strike_orders: Array = []
-var ai_fleet_alerted := false   # Build 79: the enemy commander has heard one of your pings
+var ai_fleet_alerted := false
+var ai_start_formation := ""        # Build 92: randomized enemy starting formation for this battle   # Build 79: the enemy commander has heard one of your pings
 
 
 func _pivot_fraction(s: Dictionary) -> float:
@@ -9027,8 +9030,13 @@ func _queued_leakers(target: Dictionary) -> Dictionary:
 		var speed := maxf(1.0, Vector2(m.get("vel", Vector2.ZERO)).length())
 		inbound.append({"m": m, "left": left, "eta": Vector2(m["pos"]).distance_to(Vector2(target["pos"])) / speed})
 	inbound.sort_custom(func(a, b) -> bool: return float(a["eta"]) < float(b["eta"]))
-	var ecm_free := maxf(0.0, float(target.get("ecm_ready_at", 0.0)) - game_time)
+	var ecm_boxes_left: int = (target.get("data", {}).get("defenses_ship", {}).get("ecm_track", []) as Array).size() - int(DamageResolverType.ensure_state(target).defense_box_losses("ecm_track"))
 	var ecm_str := DefenseResolverType.ecm_strength(target, _grade(target, "EWO"), _alert_mod(target))
+	var ecm_hits_t: Array = []
+	for rec_t in target.get("ecm_recent", []):
+		var rel_t := float(rec_t) - game_time
+		if rel_t > -DefenseResolverType.ECM_COOLDOWN:
+			ecm_hits_t.append(rel_t)
 	var ato_grade := _grade(target, "ATO")
 	var alert_m := _alert_mod(target)
 	var mount_free := {}
@@ -9036,8 +9044,6 @@ func _queued_leakers(target: Dictionary) -> Dictionary:
 		mount_free[str(mname)] = maxf(0.0, DefenseResolverType.mount_pd_ready_at(target, str(mname)) - game_time)
 	# Build 89: a dark ship has no ECM or point defense of its own, so escorts should expect it all to leak.
 	var def_on := StealthType.defenses_on(target, game_time)
-	if not def_on:
-		ecm_free = INF
 	var out := {}
 	for item in inbound:
 		var m: Dictionary = item["m"]
@@ -9046,9 +9052,14 @@ func _queued_leakers(target: Dictionary) -> Dictionary:
 		var mql := int(m["mql"])
 		var from_pt := Vector2(m["pos"])
 		var on_wedge := DamageResolverType.is_wedge_hit(target, from_pt)
-		if ecm_free <= eta:
-			n -= DefenseResolverType.ecm_kills(ecm_rows, n, mql + 3 + (12 if on_wedge else ecm_str))
-			ecm_free = eta + DefenseResolverType.ECM_COOLDOWN
+		if def_on and ecm_boxes_left > 0:
+			var sat := 0
+			for ht in ecm_hits_t:
+				if float(ht) > eta - DefenseResolverType.ECM_COOLDOWN:
+					sat += 1
+			var eff_ecm := maxi(0, ecm_str - sat)
+			n -= DefenseResolverType.ecm_kills(ecm_rows, n, mql + 3 + (12 if on_wedge else eff_ecm))
+			ecm_hits_t.append(eta)
 		if n > 0 and def_on:
 			var pd_mount := DefenseResolverType.pd_mount_for(target, from_pt, on_wedge)
 			var pd_power := DefenseResolverType.mount_pd_power(target, pd_mount, ato_grade)
@@ -9318,11 +9329,35 @@ func _ai_choose_alert(s: Dictionary) -> void:
 # five ships, a line abreast beyond that) and steers it as one body: the formation heads for the
 # lead ship's target, closing at full speed and easing off inside AI_HOLD_RANGE, exactly like a
 # single enemy ship. Ships the commander sends to escort or pull back leave the formation for good.
-func _ai_form_up() -> void:
+# Build 92 (owner): enemy commander randomly picks one of the fleet formations at battle start
+# (line abreast, line ahead, wedge, echelon, or screen) and starts with its ships already on station.
+func _ai_form_up(place_on_stations: bool = false) -> void:
 	var living := _living(hostiles)
 	if living.size() < AI_FORMATION_MIN:
 		return
-	_form_up(living, "wedge" if living.size() <= AI_WEDGE_MAX else "abreast", AI_FORMATION_SPACING, true)
+	if ai_start_formation == "":
+		var choices: Array = []
+		for i in range(1, FORMATION_TYPES.size()):
+			choices.append(str(FORMATION_TYPES[i][0]))
+		ai_start_formation = str(choices[randi() % choices.size()])
+	var form_type := ai_start_formation
+	var spacing := 8.0 if form_type == "screen" else AI_FORMATION_SPACING
+	if place_on_stations:
+		var lead := _side_decider(living)
+		if lead.is_empty():
+			lead = living[0]
+		var others: Array = living.filter(func(s) -> bool: return str(s["id"]) != str(lead["id"]))
+		var ordered: Array = [lead] + others
+		var offsets := FormationPlannerType.slot_offsets(form_type, ordered.size(), spacing)
+		var origin := Vector2(start_range, 0.0)
+		var face := float(lead["facing"])
+		for k in range(ordered.size()):
+			ordered[k]["pos"] = origin + (offsets[k] as Vector2).rotated(face)
+		_form_up(ordered, form_type, spacing, true)
+		for s in ordered:
+			s["formation_settled"] = true
+	else:
+		_form_up(living, form_type, spacing, true)
 	# Build 79: ships in formation cover each other with countermissiles (like "Cover escorts").
 	for s in living:
 		s["cm_cover"] = true
@@ -9512,8 +9547,8 @@ func _ai_steer(s: Dictionary) -> void:
 #   drives once the target is back inside AI_FIRE_RANGE. Only if the ship is closing fast enough
 #   that the drift is under AI_LONG_DRIFT_MAX, and its magazine is at least AI_LONG_SHOT_MAG full
 #   (a captain short of missiles waits for a surer shot). Otherwise it holds fire and keeps closing.
-const AI_LONG_DRIFT_MAX := 60.0     # seconds: the longest drift the enemy will plan
-const AI_LONG_MIN_CLOSING := 1.0    # hex/s: slower than this, a long shot never arrives
+const AI_LONG_DRIFT_MAX := 85.0     # Build 92: was 60 s; lets enemy answer long-range ballistic attacks
+const AI_LONG_MIN_CLOSING := 0.5    # Build 92: was 1.0 hex/s; slow capital ships (Astra ~0.7 hex/s) can now fire back
 const AI_LONG_SHOT_MAG := 0.4       # share of a full magazine needed before taking long shots
 
 
@@ -10194,8 +10229,10 @@ func _fire_ecm(ship: Dictionary, missiles_n: int, mql: int, from_point = null) -
 	ecm_effects.append({"ship": ship, "age": 0.0, "duration": 0.8, "strength": strength})
 	_fx_ecm_show(ship, strength, kills, from_point, str(result["side"]) == "wedge", decoy_mount)
 	_record_event("ecm_fire", {"ship_id": str(ship["id"]), "strength": strength, "kills": kills})
-	_log("%s ECM engages at %s; %d missiles defeated.%s Processing window %.1f s." % [
-		_shown_name(ship), "the wedge (+12)" if str(result["side"]) == "wedge" else "strength %d" % strength, kills, decoy_note, ECM_COOLDOWN])
+	var sat_n := int(result.get("saturated", 0))
+	var sat_note := " (-%d sat)" % sat_n if sat_n > 0 else ""
+	_log("%s ECM engages at %s; %d missiles defeated.%s" % [
+		_shown_name(ship), "the wedge (+12)" if str(result["side"]) == "wedge" else "strength %d%s" % [strength, sat_note], kills, decoy_note])
 	return {"kills": kills, "strength": strength, "fired": true}
 
 

@@ -73,6 +73,9 @@ const SHIP_BOOK_END_ARMOR := {
 }
 # Hammerhead armor printed at the ends of the hit table ("+1 FORWARD", "AFT +1").
 const DEFAULT_END_ARMOR := 1
+# Build 92 (HOUSE): -1 penetration depth on missile warheads so exteriors, weapons and hull get
+# chewed up before core SI kills destroy nearly-intact ships.
+const MISSILE_DEPTH_MOD := -1
 
 
 static func ensure_state(ship: Dictionary):
@@ -326,7 +329,7 @@ static func penetration_chance(damage: int, scale: int, sidewall: int) -> float:
 
 # Planning aid: the side a hit from from_point lands on, and the chance a hit of this damage gets
 # through there. A hit on the wedge goes to the nearer end. Uses 1.0 for ships on the simple model.
-static func expected_penetration(ship: Dictionary, damage: int, from_point) -> Dictionary:
+static func expected_penetration(ship: Dictionary, damage: int, from_point, is_missile: bool = true) -> Dictionary:
 	var side := incoming_side(ship, from_point)
 	if not uses_book_model(ship):
 		return {"side": side, "chance": 1.0, "sidewall": 0}
@@ -334,7 +337,8 @@ static func expected_penetration(ship: Dictionary, damage: int, from_point) -> D
 		side = nearer_end(ship, from_point)
 	var scale := int(ship["data"]["hit_location"].get("scale", 0))
 	var sw := sidewall_value(ship, side)
-	return {"side": side, "chance": penetration_chance(damage, scale, sw), "sidewall": sw}
+	var eff_damage := damage + (MISSILE_DEPTH_MOD if is_missile else 0)
+	return {"side": side, "chance": penetration_chance(eff_damage, scale, sw), "sidewall": sw}
 
 
 # The cells a hit of `points` depth damages along a path (C6.24-25). Crossing the core armor belt,
@@ -428,15 +432,21 @@ static func _resolve_book(ship: Dictionary, hits: Array, rng: RandomNumberGenera
 	var broadside := side == "port" or side == "starboard"
 	var pending_burns := 0
 	var penetrating: Array = []
+	var depth_mod := MISSILE_DEPTH_MOD if kind == "missile" else 0
 	for hit in hits:
 		var roll := roll_2d10_minus(rng)
+		var base_dmg := int(hit["damage"])
 		if roll == 0:
-			# C6.213: a natural 0 also burns out a sidewall box, or does an SI hit with no sidewall.
+			# C6.213 + Build 92 guard: a natural 0 burns a sidewall box on an active broadside; on
+			# bow/stern or sidewall-down it only scores a direct SI hit when the warhead isn't heavily
+			# out-scaled (damage >= scale - 1), otherwise it chews outer hull instead.
 			if broadside and not sidewalls_down(ship) and sidewall_boxes_left(ship, side) - pending_burns > 0:
 				pending_burns += 1
-			else:
+			elif base_dmg >= scale - 1:
 				_si_hit(ship, rng, result)
-		var depth := penetration_depth(int(hit["damage"]), scale, sidewall, roll)
+			else:
+				_apply_cell(ship, "hull", mount, side, rng, result, state)
+		var depth := penetration_depth(base_dmg + depth_mod, scale, sidewall, roll)
 		if depth < 1:
 			result["deflected"] += 1
 			continue
@@ -578,7 +588,9 @@ static func _si_hit(ship: Dictionary, rng: RandomNumberGenerator, result: Dictio
 		ship["destroyed"] = true
 		result["destroyed"] = true
 		return
-	var threshold := int(track[index])
+	# Build 92: leading plain square boxes (0) and "C" boxes carry no octagon explosion check.
+	var box_val = track[index]
+	var threshold := int(box_val) if (typeof(box_val) == TYPE_INT or typeof(box_val) == TYPE_FLOAT) else 0
 	if threshold > 0 and rng.randi_range(1, 10) < threshold:
 		ship["destroyed"] = true
 		result["destroyed"] = true

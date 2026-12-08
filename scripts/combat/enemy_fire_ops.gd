@@ -86,7 +86,7 @@ const BROADSIDE_STEP_DEG := 5          # coarse search for the best heading (che
 const BROADSIDE_READY_SHARE := 0.6     # fire when at least this share of the best tube count bears
 const BROADSIDE_MAX_WAIT_CYCLES := 3   # a ship that cannot get there (damaged helm) fires anyway
 const BROADSIDE_WAIT_S := 2.0          # a salvo held for the turn is tried again this much later
-const LONG_SHOT_MIN_THROUGH := 0.25    # a long ballistic shot needs this share expected to get through
+const LONG_SHOT_MIN_THROUGH := 0.10    # Build 92: lowered from 0.25 so enemy ships answer long-range duels (and always return fire when under attack)
 
 # The heading (5 degree steps, nearest the current facing on ties) that brings the most surviving
 # tubes to bear on a point. Tubes are counted per mount, so this costs a handful of checks a step.
@@ -133,7 +133,8 @@ func _ai_broadside_setup(ship: Dictionary, target: Dictionary, range_now: float)
 	if range_now > g.AI_FIRE_RANGE:
 		var to_target: Vector2 = (believed - Vector2(ship["pos"])).normalized()
 		var closing: float = (Vector2(ship["vel"]) - Vector2(target["vel"])).dot(to_target)
-		if closing < g.AI_LONG_MIN_CLOSING:
+		# Build 92: don't cut engines out of firing range if under missile attack or closing slowly; close at full burn first.
+		if closing < 1.2 or _ai_under_fire(ship):
 			return none
 	return {"active": true, "heading": float(best["heading"]), "count": int(best["count"]), "total": int(best["total"]), "now": now}
 
@@ -228,24 +229,36 @@ func _ai_plan(ai: Dictionary) -> void:
 		else:
 			g._log("%s plans %d powered salvos at %s this cycle at T+0, T+4, and T+8." % [g._shown_name(ai), plan.size(), g._shown_name(target)])
 
+# Build 92: true when enemy fleet is taking missile fire (in-flight friendly salvos or battle damage).
+func _ai_under_fire(ai: Dictionary) -> bool:
+	if float(g._health_fraction(ai)) < 0.99:
+		return true
+	for m in g.missiles:
+		if not bool(m["dead"]) and not bool(m.get("lost", false)) and not bool(m.get("probe", false)) and not g._is_hostile_salvo(m):
+			return true
+	return false
+
 func _ai_fire_decision(ai: Dictionary, target: Dictionary, range_now: float) -> Dictionary:
 	if range_now <= g.AI_FIRE_RANGE:
 		return {"fire": true, "ballistic": range_now > g.AI_BALLISTIC_MIN_RANGE, "delay": g.AI_COMMON_ACTIVATION_DELAY, "why": ""}
 	var to_target: Vector2 = (Vector2(target["pos"]) - Vector2(ai["pos"])).normalized()
 	var closing: float = (Vector2(ai["vel"]) - Vector2(target["vel"])).dot(to_target)
-	if closing < g.AI_LONG_MIN_CLOSING:
+	var under_fire: bool = _ai_under_fire(ai)
+	# Build 92: missiles eject at BALLISTIC_LAUNCH_SPEED (~3 hex/s) on top of ship velocity, so even a
+	# slow capital ship closing slowly can lob ballistic salvos once the enemy opens fire.
+	var eff_closing: float = closing + (g.BALLISTIC_LAUNCH_SPEED if under_fire else 0.0)
+	if eff_closing < g.AI_LONG_MIN_CLOSING:
 		return {"fire": false, "ballistic": false, "delay": 0.0, "why": "not closing fast enough for a long shot"}
-	var drift = (range_now - g.AI_FIRE_RANGE * 0.9) / closing
+	var drift: float = (range_now - g.AI_FIRE_RANGE * 0.9) / maxf(0.5, closing + g.BALLISTIC_LAUNCH_SPEED * 0.5)
 	if drift > g.AI_LONG_DRIFT_MAX:
 		return {"fire": false, "ballistic": false, "delay": 0.0, "why": "too far even for a ballistic shot (%.0f s drift)" % drift}
 	var full = float(maxi(1, int(ai.get("magazine_max", ai["magazine"]))))
 	if float(ai["magazine"]) / full < g.AI_LONG_SHOT_MAG:
 		return {"fire": false, "ballistic": false, "delay": 0.0, "why": "saving missiles for a closer shot"}
-	# Build 83: a salvo launched this far out is poor quality (MQL worsens with range). If the target's
-	# ECM, decoys and point defense would stop nearly all of it, the captain keeps the missiles.
 	var salvo = _ai_salvo_cap(ai, Vector2(target["pos"]))
-	var through := float(g._estimate(ai, target, maxi(1, salvo))["hits"]) / float(maxi(1, salvo))
-	if through < LONG_SHOT_MIN_THROUGH:
+	var est_hits: int = int(g._estimate(ai, target, maxi(1, salvo))["hits"])
+	var through: float = float(est_hits) / float(maxi(1, salvo))
+	if not under_fire and through < LONG_SHOT_MIN_THROUGH:
 		return {"fire": false, "ballistic": false, "delay": 0.0, "why": "a long shot would mostly be stopped (about %d%% expected to get through)" % int(round(through * 100.0))}
 	return {"fire": true, "ballistic": true, "delay": maxf(g.AI_COMMON_ACTIVATION_DELAY, drift), "why": ""}
 

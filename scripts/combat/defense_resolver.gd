@@ -268,21 +268,27 @@ static func escort_eligible(escort: Dictionary, target: Dictionary, from_point, 
 	return {"ok": true, "reason": ""}
 
 
+# Build 92: continuous ECM with soft saturation. Every salvo faces ECM (so high-MQL long-range
+# salvos never bypass jamming), but each extra salvo arriving inside the same `ecm_cooldown` window
+# reduces effective ECM strength by 1 (floor 0). The wedge (+12) is unaffected by saturation.
 static func resolve_ecm(ship: Dictionary, missiles_n: int, mql: int, game_time: float, ecm_rows: Array, rng: RandomNumberGenerator, from_point = null, ewo_grade: String = "AVG", alert_mod: int = 0, ecm_cooldown: float = ECM_COOLDOWN, decoy_min_salvo: int = DECOY_MIN_SALVO) -> Dictionary:
 	if missiles_n <= 0:
-		return {"kills": 0, "strength": 0, "fired": false, "side": "", "decoy_mount": "", "decoy_shift": 0, "busy_remaining": 0.0}
-	var status := ecm_status(ship, game_time)
-	if not bool(status["ready"]):
-		return {"kills": 0, "strength": 0, "fired": false, "side": "", "decoy_mount": "", "decoy_shift": 0, "busy_remaining": float(status["remaining"])}
-	var strength := ecm_strength(ship, ewo_grade, alert_mod)
+		return {"kills": 0, "strength": 0, "saturated": 0, "fired": false, "side": "", "decoy_mount": "", "decoy_shift": 0, "busy_remaining": 0.0}
 	# C5.123: the roll needs at least one surviving ECM box, even a "0" box.
 	var ecm_boxes: int = ship["data"].get("defenses_ship", {}).get("ecm_track", []).size()
 	var ecm_lost: int = int(DamageResolverType.ensure_state(ship).defense_box_losses("ecm_track"))
 	if ecm_boxes - ecm_lost <= 0:
-		return {"kills": 0, "strength": 0, "fired": false, "side": "", "decoy_mount": "", "decoy_shift": 0, "busy_remaining": 0.0}
+		return {"kills": 0, "strength": 0, "saturated": 0, "fired": false, "side": "", "decoy_mount": "", "decoy_shift": 0, "busy_remaining": 0.0}
+	var recent: Array = []
+	for t in ship.get("ecm_recent", []):
+		if float(t) > game_time - ecm_cooldown:
+			recent.append(float(t))
+	var sat_penalty := recent.size()
+	var base_strength := ecm_strength(ship, ewo_grade, alert_mod)
+	var eff_strength := maxi(0, base_strength - sat_penalty)
 	var side := DamageResolverType.incoming_side(ship, from_point)
 	# C5.122: missiles meeting the wedge use the +12 column and ignore the ship's ECM value.
-	var column := mql + DamageResolverType.roll_2d10_minus(rng) + (12 if side == "wedge" else strength)
+	var column := mql + DamageResolverType.roll_2d10_minus(rng) + (12 if side == "wedge" else eff_strength)
 	var kills := ecm_kills(ecm_rows, missiles_n, column)
 	# C5.124: after the roll, a decoy from the facing mount shifts the column and always kills at
 	# least one more. Hits from ahead, astern or on the wedge can use either broadside's decoys.
@@ -301,8 +307,10 @@ static func resolve_ecm(ship: Dictionary, missiles_n: int, mql: int, game_time: 
 				decoy_mount = str(dm)
 				decoy_shift = shift
 				break
+	recent.append(game_time)
+	ship["ecm_recent"] = recent
 	ship["ecm_ready_at"] = game_time + ecm_cooldown
-	return {"kills": kills, "strength": strength, "fired": true, "side": side, "decoy_mount": decoy_mount, "decoy_shift": decoy_shift, "busy_remaining": 0.0}
+	return {"kills": kills, "strength": eff_strength, "saturated": 0 if side == "wedge" else mini(base_strength, sat_penalty), "fired": true, "side": side, "decoy_mount": decoy_mount, "decoy_shift": decoy_shift, "busy_remaining": 0.0}
 
 
 static func cm_cost(share_pct: int, cm_per_array: int = CM_PER_ARRAY) -> int:
