@@ -24,41 +24,45 @@ const OP_DEFS := {
 		"label": "Sabotage Enemy Munitions Depot",
 		"base_success": 48,
 		"base_risk": 38,
+		"exec_days": 32.0,
 		"quest_kind": "trojan_capture",
 		"quest_bonus": 28,
 		"quest_risk_reduce": 24,
 		"needs_system": true,
-		"desc": "Plant covert charges inside a target enemy system's missile bunkers (-200..360 enemy missiles & -50% local output for 4 mo).",
+		"desc": "Plant covert charges inside a target enemy system's missile bunkers (-200..360 enemy missiles & -50% local output for 4 mo; 32d op).",
 	},
 	"sabotage_spares": {
 		"label": "Sabotage Enemy Spares & Yard Complex",
 		"base_success": 45,
 		"base_risk": 42,
+		"exec_days": 38.0,
 		"quest_kind": "trojan_capture",
 		"quest_bonus": 28,
 		"quest_risk_reduce": 24,
 		"needs_system": true,
-		"desc": "Sabotage drydock gantries & supply depots (-55..100 enemy spares, -50% spares & -35% shipyard speed for 4 mo).",
+		"desc": "Sabotage drydock gantries & supply depots (-55..100 enemy spares, -50% spares & -35% shipyard speed for 4 mo; 38d op).",
 	},
 	"steal_research": {
 		"label": "Industrial R&D Espionage",
 		"base_success": 44,
 		"base_risk": 36,
+		"exec_days": 25.0,
 		"quest_kind": "recon_loiter",
 		"quest_bonus": 26,
 		"quest_risk_reduce": 20,
 		"needs_system": false,
-		"desc": "Exfiltrate rival Bureau of Research telemetry into your BuRes breakthrough pool.",
+		"desc": "Exfiltrate rival Bureau of Research telemetry into your BuRes breakthrough pool (25d op).",
 	},
 	"syndicate_sweep": {
 		"label": "Deep-Space Syndicate Sweep",
 		"base_success": 58,
 		"base_risk": 18,
+		"exec_days": 15.0,
 		"quest_kind": "courier_drop",
 		"quest_bonus": 24,
 		"quest_risk_reduce": 14,
 		"needs_system": false,
-		"desc": "Infiltrate frontier smuggling rings to unmask hidden Pirate Bases and locate enemy logistics networks.",
+		"desc": "Infiltrate frontier smuggling rings to unmask hidden Pirate Bases and locate enemy logistics networks (15d op).",
 	},
 }
 
@@ -70,6 +74,7 @@ static func ensure_oni(state) -> Dictionary:
 			"staged_ops": [],
 			"dossiers": {},
 			"history": [],
+			"dossier_unread": false,
 		}
 	var o: Dictionary = state.oni
 	o["next_op_id"] = maxi(1, int(o.get("next_op_id", 1)))
@@ -79,7 +84,13 @@ static func ensure_oni(state) -> Dictionary:
 		o["dossiers"] = {}
 	if not o.has("history") or typeof(o["history"]) != TYPE_ARRAY:
 		o["history"] = []
+	o["dossier_unread"] = bool(o.get("dossier_unread", false))
 	return o
+
+
+static func mark_dossiers_read(state) -> void:
+	var o := ensure_oni(state)
+	o["dossier_unread"] = false
 
 
 static func init_oni(state) -> void:
@@ -161,6 +172,7 @@ static func generate_monthly_dossiers(state) -> Dictionary:
 			"updated_date": str(state.date_string()),
 		}
 	o["dossiers"] = dos
+	o["dossier_unread"] = true
 	return dos
 
 
@@ -303,6 +315,11 @@ static func stage_operation(state, faction_id: String, op_kind: String, target_f
 		"quest_deadline_day": float(state.day_float) + QUEST_DEADLINE_DAYS,
 		"quest_completed": false,
 		"quest_expired": false,
+		"status": "staged", # "staged" | "executing"
+		"exec_days_total": float(op_def.get("exec_days", 25.0)),
+		"exec_days_left": float(op_def.get("exec_days", 25.0)),
+		"force_succ_roll": -1,
+		"force_risk_roll": -1,
 	}
 	staged.append(op)
 	state.add_log("ONI OPERATION STAGED: %s (%s). %s (Deadline: %dd)" % [
@@ -329,6 +346,8 @@ static func notify_trojan_capture(state, victim_faction: String) -> void:
 	var o := ensure_oni(state)
 	for item in (o["staged_ops"] as Array):
 		var op: Dictionary = item
+		if str(op.get("status", "staged")) == "executing":
+			continue
 		if bool(op.get("quest_completed", false)) or bool(op.get("quest_expired", false)):
 			continue
 		if str(op.get("quest_kind", "")) == "trojan_capture" and str(op.get("target_faction", "")) == victim_faction:
@@ -343,8 +362,14 @@ static func step_days(state, dt_days: float) -> void:
 		return
 	var o := ensure_oni(state)
 	var pf := str(state.player_faction)
+	var completed_exec_ids: Array = []
 	for item in (o["staged_ops"] as Array):
 		var op: Dictionary = item
+		if str(op.get("status", "staged")) == "executing":
+			op["exec_days_left"] = float(op.get("exec_days_left", 0.0)) - dt_days
+			if float(op["exec_days_left"]) <= 0.0:
+				completed_exec_ids.append(str(op["id"]))
+			continue
 		if bool(op.get("quest_completed", false)) or bool(op.get("quest_expired", false)):
 			continue
 		if float(state.day_float) > float(op.get("quest_deadline_day", 0.0)):
@@ -370,9 +395,33 @@ static func step_days(state, dt_days: float) -> void:
 					op["quest_completed"] = true
 					state.add_log("ONI QUEST COMPLETE: Electronic recon sweep of %s finished! Bonus locked in for %s!" % [
 						str((state.systems[q_sys] as Dictionary)["name"]), str(op["label"])], "econ")
+	for cid_e in completed_exec_ids:
+		_finish_executing_operation(state, str(cid_e))
 
 
+# Launch live covert infiltration phase (takes exec_days scaled by operation complexity!)
 static func execute_operation(state, op_id: String, force_succ_roll: int = -1, force_risk_roll: int = -1) -> Dictionary:
+	var o := ensure_oni(state)
+	var staged: Array = o["staged_ops"]
+	for item in staged:
+		var op: Dictionary = item
+		if str(op.get("id", "")) == op_id:
+			if str(op.get("status", "staged")) == "executing":
+				return {"ok": false, "msg": "Operation is already infiltrating target (%dd remaining)." % ceili(maxf(0.1, float(op.get("exec_days_left", 1.0))))}
+			var odef: Dictionary = OP_DEFS.get(str(op.get("op_kind", "")), OP_DEFS["sabotage_munitions"])
+			var dur := float(odef.get("exec_days", 25.0))
+			op["status"] = "executing"
+			op["exec_days_total"] = dur
+			op["exec_days_left"] = dur
+			op["force_succ_roll"] = force_succ_roll
+			op["force_risk_roll"] = force_risk_roll
+			var odds := compute_op_odds(state, op)
+			state.add_log("ONI LAUNCHED: %s is underway (~%dd infiltration · %d%% odds)." % [str(op["label"]), roundi(dur), int(odds["success_pct"])], "info")
+			return {"ok": true, "executing": true, "days": dur, "msg": "Launched %s (~%dd infiltration at %d%% odds)!" % [str(op["label"]), roundi(dur), int(odds["success_pct"])]}
+	return {"ok": false, "msg": "Staged ONI operation not found."}
+
+
+static func _finish_executing_operation(state, op_id: String) -> Dictionary:
 	var o := ensure_oni(state)
 	var staged: Array = o["staged_ops"]
 	var idx := -1
@@ -389,8 +438,10 @@ static func execute_operation(state, op_id: String, force_succ_roll: int = -1, f
 	var odds := compute_op_odds(state, op)
 	var succ_pct := int(odds["success_pct"])
 	var risk_pct := int(odds["risk_pct"])
-	var s_roll := force_succ_roll if force_succ_roll >= 0 else int(state.rng.randi_range(1, 100))
-	var r_roll := force_risk_roll if force_risk_roll >= 0 else int(state.rng.randi_range(1, 100))
+	var f_sr := int(op.get("force_succ_roll", -1))
+	var f_rr := int(op.get("force_risk_roll", -1))
+	var s_roll := f_sr if f_sr >= 0 else int(state.rng.randi_range(1, 100))
+	var r_roll := f_rr if f_rr >= 0 else int(state.rng.randi_range(1, 100))
 	var succeeded := s_roll <= succ_pct
 	var blown := r_roll <= risk_pct
 	var pf := str(op["faction"])

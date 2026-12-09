@@ -229,10 +229,19 @@ func refresh(st: StrategicStateType) -> void:
 		act_hb.add_theme_constant_override("separation", 5)
 		vb.add_child(act_hb)
 		var cap_fid := fid
+		var pend_env := DiplomacyType.pending_envoy_for(state, pf, fid)
+		var env_busy := not pend_env.is_empty()
+		if env_busy:
+			var elbl := Label.new()
+			elbl.text = "ENVOY IN TALKS: %s (%dd remaining)" % [str(pend_env["label"]), ceili(maxf(0.1, float(pend_env["days_left"])))]
+			elbl.add_theme_font_size_override("font_size", 11)
+			elbl.add_theme_color_override("font_color", Color(1.0, 0.88, 0.42))
+			vb.add_child(elbl)
 		if tr_s == "war":
 			var pbtn := Button.new()
-			pbtn.text = "Propose Peace Treaty"
-			pbtn.tooltip_text = "Offer a 6-month Peace Truce (AI accepts if your fleet strength is competitive)."
+			pbtn.text = "Propose Peace (~%dd)" % int(DiplomacyType.ENVOY_DAYS["peace"])
+			pbtn.disabled = env_busy
+			pbtn.tooltip_text = "Dispatch an armistice envoy for a 6-month Peace Truce (~35 days transit & negotiations)."
 			pbtn.pressed.connect(func() -> void:
 				var res := DiplomacyType.propose_peace(state, state.player_faction, cap_fid)
 				changed.emit(str(res.get("msg", "")))
@@ -241,8 +250,9 @@ func refresh(st: StrategicStateType) -> void:
 		else:
 			if tr_s != "trade":
 				var tbtn := Button.new()
-				tbtn.text = "Trade Pact (+12%)"
-				tbtn.tooltip_text = "Propose a mutual Trade Pact (+12% monthly trade income; requires Relations >= +10)."
+				tbtn.text = "Trade Pact (~%dd)" % int(DiplomacyType.ENVOY_DAYS["trade"])
+				tbtn.disabled = env_busy
+				tbtn.tooltip_text = "Send trade envoys to negotiate a mutual Trade Pact (+12% monthly trade income; ~28 days; requires Relations >= +10)."
 				tbtn.pressed.connect(func() -> void:
 					var res := DiplomacyType.propose_trade_pact(state, state.player_faction, cap_fid)
 					changed.emit(str(res.get("msg", "")))
@@ -250,16 +260,18 @@ func refresh(st: StrategicStateType) -> void:
 				act_hb.add_child(tbtn)
 			if tr_s != "nap" and tr_s != "trade":
 				var nbtn := Button.new()
-				nbtn.text = "Non-Aggression"
-				nbtn.tooltip_text = "Sign a Non-Aggression Pact (+15 Relations; requires Relations >= -10)."
+				nbtn.text = "NAP (~%dd)" % int(DiplomacyType.ENVOY_DAYS["nap"])
+				nbtn.disabled = env_busy
+				nbtn.tooltip_text = "Send envoys to negotiate a Non-Aggression Pact (+15 Relations; ~18 days; requires Relations >= -10)."
 				nbtn.pressed.connect(func() -> void:
 					var res := DiplomacyType.propose_nap(state, state.player_faction, cap_fid)
 					changed.emit(str(res.get("msg", "")))
 				)
 				act_hb.add_child(nbtn)
 			var dbtn := Button.new()
-			dbtn.text = "Threat / Demand"
-			dbtn.tooltip_text = "Leverage naval superiority to extract Credit concessions (-22 Relations; risks war if defied!)."
+			dbtn.text = "Threat (~%dd)" % int(DiplomacyType.ENVOY_DAYS["threat"])
+			dbtn.disabled = env_busy
+			dbtn.tooltip_text = "Dispatch a border ultimatum leveraging naval superiority to extract Credit concessions (~10 days; -22 Relations; risks war!)."
 			dbtn.pressed.connect(func() -> void:
 				var res := DiplomacyType.issue_threat_demand(state, state.player_faction, cap_fid)
 				changed.emit(str(res.get("msg", "")))
@@ -318,15 +330,20 @@ func refresh(st: StrategicStateType) -> void:
 		var ol := Label.new()
 		ol.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		ol.add_theme_font_size_override("font_size", 11)
+		var delib_d := roundi(float(pdef.get("deliberation_days", 25.0)))
+		var is_debating := str(est["reason"]).begins_with("Under debate")
 		if bool(est["ok"]):
-			ol.text = "Est. %s Approval Chance: %d%% (%s)" % [gov_n, int(est["chance"]), str(est["reason"])]
+			ol.text = "Est. %s Approval: %d%% · Debate Time: ~%dd (%s)" % [gov_n, int(est["chance"]), delib_d, str(est["reason"])]
 			ol.add_theme_color_override("font_color", Color(1.0, 0.90, 0.45))
+		elif is_debating:
+			ol.text = "IN DEBATE: %s (%d%% est. approval)" % [str(est["reason"]), int(est["chance"])]
+			ol.add_theme_color_override("font_color", Color(0.55, 0.92, 1.0))
 		else:
 			ol.text = str(est["reason"])
 			ol.add_theme_color_override("font_color", Color(0.76, 0.64, 0.62))
 		fhb.add_child(ol)
 		var sbtn := Button.new()
-		sbtn.text = "Submit Petition"
+		sbtn.text = "In Debate..." if is_debating else "Petition (~%dd)" % delib_d
 		sbtn.disabled = not bool(est["ok"])
 		var cap_pet := pid
 		sbtn.pressed.connect(func() -> void:

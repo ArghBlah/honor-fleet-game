@@ -140,6 +140,12 @@ func open_bupers_ship(ship_uid: String, st: StrategicStateType = null) -> void:
 	open_tab("bupers", st)
 
 
+func open_oni_dossiers(st: StrategicStateType = null) -> void:
+	if panels.has("oni"):
+		(panels["oni"] as OniPanelType).active_mode = "dossiers"
+	open_tab("oni", st)
+
+
 func close_drawer() -> void:
 	visible = false
 	closed.emit()

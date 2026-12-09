@@ -55,6 +55,7 @@ var approval_icon: TextureRect
 var approval_lbl: Label
 var diplo_btn: Button
 var oni_btn: Button
+var oni_dossier_cue_btn: Button
 var speed_btns: Dictionary = {}
 var sync_banner: PanelContainer
 var sync_banner_lbl: Label
@@ -401,7 +402,27 @@ func _build_hud() -> void:
 	floating_layer.add_child(log_fp)
 	log_fp.setup("strat_log", "ADMIRALTY DISPATCHES", Color(0.58, 0.78, 0.92), log_v, Vector2(12.0, maxf(420.0, vp_h - 210.0)), 490.0, [], 195.0)
 
-	# Status toast banner (center-top)
+	# Clickable Visual Cue when fresh Monthly ONI Intelligence Dossiers are ready
+	oni_dossier_cue_btn = Button.new()
+	oni_dossier_cue_btn.anchor_left = 0.5
+	oni_dossier_cue_btn.anchor_right = 0.5
+	oni_dossier_cue_btn.anchor_top = 0.0
+	oni_dossier_cue_btn.anchor_bottom = 0.0
+	oni_dossier_cue_btn.offset_left = -195.0
+	oni_dossier_cue_btn.offset_right = 195.0
+	oni_dossier_cue_btn.offset_top = 60.0
+	oni_dossier_cue_btn.offset_bottom = 94.0
+	oni_dossier_cue_btn.text = "NEW ONI INTEL DOSSIERS READY — Click to Review"
+	oni_dossier_cue_btn.icon = StrategicIconsType.get_icon("oni", Color(0.95, 0.62, 1.0))
+	oni_dossier_cue_btn.tooltip_text = "Fresh monthly Office of Naval Intelligence dossiers have arrived. Click to open ONI Dossiers."
+	oni_dossier_cue_btn.add_theme_stylebox_override("normal", _panel_style(Color(0.11, 0.05, 0.19, 0.94), Color(0.88, 0.48, 1.0, 0.95)))
+	oni_dossier_cue_btn.add_theme_stylebox_override("hover", _panel_style(Color(0.18, 0.08, 0.28, 0.98), Color(1.0, 0.72, 1.0, 1.0)))
+	oni_dossier_cue_btn.add_theme_color_override("font_color", Color(0.96, 0.80, 1.0))
+	oni_dossier_cue_btn.visible = false
+	oni_dossier_cue_btn.pressed.connect(_open_oni_dossiers)
+	add_child(oni_dossier_cue_btn)
+
+	# Status toast banner (center-top, below ONI cue)
 	status_toast_lbl = Label.new()
 	status_toast_lbl.anchor_left = 0.5
 	status_toast_lbl.anchor_right = 0.5
@@ -409,8 +430,8 @@ func _build_hud() -> void:
 	status_toast_lbl.anchor_bottom = 0.0
 	status_toast_lbl.offset_left = -280.0
 	status_toast_lbl.offset_right = 280.0
-	status_toast_lbl.offset_top = 62.0
-	status_toast_lbl.offset_bottom = 88.0
+	status_toast_lbl.offset_top = 98.0
+	status_toast_lbl.offset_bottom = 124.0
 	status_toast_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	status_toast_lbl.add_theme_color_override("font_color", Color(1.0, 0.90, 0.45))
 	status_toast_lbl.visible = false
@@ -510,6 +531,16 @@ func _open_bureau(tab_id: String) -> void:
 	sim_paused = true
 	_update_speed_buttons()
 	bureau_drawer.open_tab(tab_id, state)
+	_refresh_all()
+
+
+func _open_oni_dossiers() -> void:
+	if state == null or bureau_drawer == null or encounter_panel.visible:
+		return
+	sim_paused = true
+	_update_speed_buttons()
+	bureau_drawer.open_oni_dossiers(state)
+	_refresh_all()
 
 
 func _show_toast(msg: String) -> void:
@@ -631,6 +662,9 @@ func _process(delta: float) -> void:
 		toast_timer -= delta
 		if toast_timer <= 0.0 and status_toast_lbl != null:
 			status_toast_lbl.visible = false
+	if oni_dossier_cue_btn != null and oni_dossier_cue_btn.visible:
+		var cue_pulse := 0.84 + 0.16 * sin(anim_t * 4.5)
+		oni_dossier_cue_btn.modulate = Color(1.0, cue_pulse, 1.0, 1.0)
 	if (bureau_drawer != null and bureau_drawer.visible) or (ship_dossier != null and ship_dossier.visible):
 		return
 	var pan := Vector2.ZERO
@@ -835,12 +869,16 @@ func _refresh_all() -> void:
 		var q_act := 0
 		for op_i in (o_dict["staged_ops"] as Array):
 			var op_d: Dictionary = op_i
-			if bool(op_d.get("quest_completed", false)):
+			if bool(op_d.get("quest_completed", false)) and str(op_d.get("status", "staged")) != "executing":
 				q_ready += 1
 			elif not bool(op_d.get("quest_expired", false)):
 				q_act += 1
-		oni_btn.text = "ONI (!)" if q_ready > 0 else ("ONI (%d)" % q_act if q_act > 0 else "ONI")
-		oni_btn.modulate = Color(0.50, 1.0, 0.78) if q_ready > 0 else Color.WHITE
+		var unread_dos := bool(o_dict.get("dossier_unread", false))
+		oni_btn.text = "ONI (!)" if (q_ready > 0 or unread_dos) else ("ONI (%d)" % q_act if q_act > 0 else "ONI")
+		oni_btn.modulate = Color(0.50, 1.0, 0.78) if q_ready > 0 else (Color(0.95, 0.65, 1.0) if unread_dos else Color.WHITE)
+		if oni_dossier_cue_btn != null:
+			var drawer_open := (bureau_drawer != null and bureau_drawer.visible) or (encounter_panel != null and encounter_panel.visible)
+			oni_dossier_cue_btn.visible = unread_dos and not drawer_open
 	_update_speed_buttons()
 	_refresh_fleet_list()
 	_refresh_inspector()
@@ -1247,7 +1285,7 @@ func _draw() -> void:
 	var oni_d := OniSystemType.ensure_oni(state)
 	for op_i in (oni_d["staged_ops"] as Array):
 		var op_d: Dictionary = op_i
-		if bool(op_d.get("quest_completed", false)) or bool(op_d.get("quest_expired", false)):
+		if str(op_d.get("status", "staged")) == "executing" or bool(op_d.get("quest_completed", false)) or bool(op_d.get("quest_expired", false)):
 			continue
 		var q_sid := str(op_d.get("quest_sys_id", ""))
 		if q_sid != "" and state.systems.has(q_sid):

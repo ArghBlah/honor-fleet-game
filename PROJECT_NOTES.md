@@ -89,10 +89,10 @@ Working with the owner
 
 ## 1. Status
 
-- Latest build: 113 (Strategic 4X Slice 5 COMPLETE: Inter-Empire Diplomacy with Approval-Gated War & Active AI Statecraft, Internal Politics & Admiralty-to-Government Petitions including Wartime Accelerated Naval Academy, and Office of Naval Intelligence [ONI] with Monthly/Pre-Battle Dossiers, High-Stakes Funded Covert Ops, Timed Naval Prep Quests & Counter-Intel Retaliation + ShipCard/SalvoCard tooltip PopupPanel crash fix; verified headlessly at 412/412 + 15/15 + 26/26, not yet run visually in Godot). `BUILD_LABEL` in playtest.gd reads 113.
+- Latest build: 114 (Slice 5 Timing & Polish: Realistic Complexity-Scaled Durations for Government Petitions [14-45d], Foreign Diplomatic Envoys [10-35d] & ONI Covert Operations [15-38d], plus Pulsing Clickable 'NEW ONI INTEL DOSSIERS READY' Star Map Cue; verified headlessly at 421/421 + 15/15 + 26/26, not yet run visually in Godot). `BUILD_LABEL` in playtest.gd reads 114.
 - Next on the owner's 2026-12-06 list: item 6, Engage orders (right-click an enemy, the captain chooses how to attack), then linked salvos and the surrender rework.
 - Scenario: chosen on the deployment screen, 1-12 ships per side (default Falcon + Apollo vs Chanson, 200 hexes).
-- playtest.gd is ~14,804 lines (14,804 at Build 113; 14,804 at Build 112; 14,784 at Build 111; 14,751 at Build 110; 14,696 at Build 109; 14,522 at Build 108; 14,327 at Build 107; 14,329 at Build 106; 14,254 at Build 105; 14,182 at Build 104; 14,129 at Build 103; 14,011 at Build 102; 13,939 at Build 101; 13,842 at Build 100; 13,707 at Build 99; 13,392 at Build 98; 13,357 at Build 97; 13,050 at Build 96; 12,799 at Build 95; 12,477 at Build 94; 12,320 at Build 93; 11,983 at Build 92; 11,946 at Build 91; 11,862 at Build 90; 11,768 at Build 89; 11,404 at Build 88; 11,155 at Build 82; 10,935 at Build 81; 10,639 at Build 80; 11,661 at Build 79; 11,474 at Build 78; 11,375 at Build 77; 11,137 at Build 76; 10,545 at Build 75; 10,317 at Build 74; 9,167 at Build 64). Owner (2026-12-07): consolidate playtest.gd at a later date; features first for now. Extracted so far:
+- playtest.gd is ~14,804 lines (14,804 at Build 114; 14,804 at Build 113; 14,804 at Build 112; 14,784 at Build 111; 14,751 at Build 110; 14,696 at Build 109; 14,522 at Build 108; 14,327 at Build 107; 14,329 at Build 106; 14,254 at Build 105; 14,182 at Build 104; 14,129 at Build 103; 14,011 at Build 102; 13,939 at Build 101; 13,842 at Build 100; 13,707 at Build 99; 13,392 at Build 98; 13,357 at Build 97; 13,050 at Build 96; 12,799 at Build 95; 12,477 at Build 94; 12,320 at Build 93; 11,983 at Build 92; 11,946 at Build 91; 11,862 at Build 90; 11,768 at Build 89; 11,404 at Build 88; 11,155 at Build 82; 10,935 at Build 81; 10,639 at Build 80; 11,661 at Build 79; 11,474 at Build 78; 11,375 at Build 77; 11,137 at Build 76; 10,545 at Build 75; 10,317 at Build 74; 9,167 at Build 64). Owner (2026-12-07): consolidate playtest.gd at a later date; features first for now. Extracted so far:
   Build 89: combat/stealth (rules only);
   Build 80 (host-reference modules, see "Build 80" below): combat/boarding_ops, strike_ops, ship_menu_ops, enemy_fire_ops, engineering_ops;
   combat/boarding (Build 76, rules only), combat/cm_planner and combat/ship_explosion (Build 70), ui/ship_silhouette (Build 69), combat/fire_distribution (Build 68), ui/command_icons (Build 67), combat/silent_running (Build 65),
@@ -117,6 +117,31 @@ Working with the owner
   on the battle log to pin it down.
 
 ### Build history since the notes were consolidated
+
+- Build 114 (Slice 5 Timing Realism & ONI Dossier Notification Cue; 2026-12-09; verified headlessly,
+  not yet run visually in Godot):
+  - **Timed Government Petitions** (`scripts/strategic/politics_system.gd`,
+    `scripts/strategic/ui/diplomacy_panel.gd`): Admiralty petitions now enter legislative
+    deliberation scaled by the size of the ask (`Naval Triumph` 14d, `Maritime Trade Protection Act`
+    25d, `Emergency War Bonds` 35d, `Wartime Accelerated Naval Academy` 45d) with live countdowns
+    and automatic refund/shelving if denied or if peace arrives mid-debate.
+  - **Timed Diplomatic Envoys** (`scripts/strategic/diplomacy_system.gd`,
+    `scripts/strategic/ui/diplomacy_panel.gd`): Sending entreaties to rival empires dispatches
+    envoys taking realistic transit & negotiation time scaled by treaty weight (`Border Ultimatum`
+    10d, `Non-Aggression Pact` 18d, `Trade Pact` 28d, `Peace Summit` 35d), persisted in
+    `pending_diplomacy` with live "ENVOY IN TALKS" countdown badges.
+  - **Timed ONI Covert Execution** (`scripts/strategic/oni_system.gd`,
+    `scripts/strategic/ui/oni_panel.gd`): Launching a staged covert op begins an infiltration timer
+    scaled by complexity (`Syndicate Sweep` 15d, `Industrial R&D Espionage` 25d, `Munitions Depot
+    Sabotage` 32d, `Spares & Yard Sabotage` 38d) with live infiltration progress before results land.
+  - **Clickable ONI Dossiers Visual Cue** (`scripts/strategic/strategic_map_ui.gd`,
+    `scripts/strategic/ui/bureau_drawer.gd`): When fresh Monthly ONI Intelligence Dossiers are
+    published, a pulsing purple **`NEW ONI INTEL DOSSIERS READY — Click to Review`** banner appears
+    below the top bar; clicking jumps straight to `ONI · Intel -> Monthly Intel Dossiers` and clears
+    the unread flag.
+  - Headless verification: `headless_tests.gd` 421/421 (+9 new Build 114 checks),
+    `fire_distribution_tests.gd` 15/15, `silent_running_tests.gd` 26/26, `playtest.gd --check-only`
+    0 errors.
 
 - Build 113 (Strategic 4X Slice 5: Inter-Empire Diplomacy, Internal Politics & Admiralty Petitions,
   and Office of Naval Intelligence [ONI] with Monthly/Pre-Battle Dossiers, Funded Covert Ops &

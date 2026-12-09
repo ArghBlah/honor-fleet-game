@@ -313,6 +313,7 @@ func _refresh_dossiers() -> void:
 	var dos: Dictionary = o["dossiers"]
 	if dos.is_empty():
 		dos = OniType.generate_monthly_dossiers(state)
+	OniType.mark_dossiers_read(state)
 	for ch in dos_list_box.get_children():
 		ch.queue_free()
 	for fid in dos.keys():
@@ -388,9 +389,10 @@ func _refresh_ops(pf: String) -> void:
 		for item in staged:
 			var op: Dictionary = item
 			var odds := OniType.compute_op_odds(state, op)
+			var is_exec := str(op.get("status", "staged")) == "executing"
 			var q_done := bool(op.get("quest_completed", false))
 			var q_exp := bool(op.get("quest_expired", false))
-			var bcol := Color(0.42, 1.0, 0.72, 0.90) if q_done else (Color(0.65, 0.45, 0.50, 0.75) if q_exp else Color(1.0, 0.82, 0.36, 0.88))
+			var bcol := Color(0.68, 0.56, 1.0, 0.95) if is_exec else (Color(0.42, 1.0, 0.72, 0.90) if q_done else (Color(0.65, 0.45, 0.50, 0.75) if q_exp else Color(1.0, 0.82, 0.36, 0.88)))
 			var pc := PanelContainer.new()
 			pc.add_theme_stylebox_override("panel", _card_style(bcol))
 			staged_ops_box.add_child(pc)
@@ -406,11 +408,16 @@ func _refresh_ops(pf: String) -> void:
 			var q_lbl := Label.new()
 			q_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			q_lbl.add_theme_font_size_override("font_size", 11)
-			if q_done:
-				q_lbl.text = "PREP QUEST COMPLETE! Massive ONI stealth & success bonus locked in — ready to execute!"
+			if is_exec:
+				var e_rem := ceili(maxf(0.1, float(op.get("exec_days_left", 1.0))))
+				var e_tot := roundi(float(op.get("exec_days_total", 25.0)))
+				q_lbl.text = "OPERATION UNDERWAY — ONI operatives infiltrating target (%d of %d days remaining)..." % [e_rem, e_tot]
+				q_lbl.add_theme_color_override("font_color", Color(0.76, 0.68, 1.0))
+			elif q_done:
+				q_lbl.text = "PREP QUEST COMPLETE! Massive ONI stealth & success bonus locked in — ready to launch!"
 				q_lbl.add_theme_color_override("font_color", Color(0.45, 1.0, 0.72))
 			elif q_exp:
-				q_lbl.text = "PREP QUEST EXPIRED — operation can still execute at base funded odds."
+				q_lbl.text = "PREP QUEST EXPIRED — operation can still launch at base funded odds."
 				q_lbl.add_theme_color_override("font_color", Color(1.0, 0.58, 0.52))
 			else:
 				var rem_d := ceili(maxf(0.0, float(op["quest_deadline_day"]) - float(state.day_float)))
@@ -423,7 +430,9 @@ func _refresh_ops(pf: String) -> void:
 			vb.add_child(bhb)
 			var cap_oid := str(op["id"])
 			var ex_b := Button.new()
-			ex_b.text = "Execute Operation Now (%d%%)" % int(odds["success_pct"])
+			var exec_d := roundi(float(op.get("exec_days_total", 25.0)))
+			ex_b.text = "Infiltrating (%dd left)..." % ceili(maxf(0.1, float(op.get("exec_days_left", 1.0)))) if is_exec else "Launch Operation (~%dd · %d%%)" % [exec_d, int(odds["success_pct"])]
+			ex_b.disabled = is_exec
 			ex_b.modulate = Color(0.48, 1.0, 0.72) if q_done else Color(1.0, 0.86, 0.48)
 			ex_b.pressed.connect(func() -> void:
 				var res := OniType.execute_operation(state, cap_oid)

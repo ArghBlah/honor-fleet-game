@@ -186,6 +186,7 @@ var relations: Dictionary = {}     # Build 113: "f1|f2" -> int (-100..+100)
 var treaties: Dictionary = {}      # Build 113: "f1|f2" -> "peace"|"trade"|"nap"|"truce"|"war"
 var truce_until_day: Dictionary = {} # Build 113: "f1|f2" -> float day
 var diplomatic_inbox: Array = []   # Build 113: incoming AI diplomatic offers/demands
+var pending_diplomacy: Array = []  # Build 114: outbound diplomatic envoys currently negotiating
 var oni: Dictionary = {}           # Build 113: ONI dossiers, staged ops & timed naval quests
 var claimed_characters: Dictionary = {} # character_id -> faction_id (galaxy-wide unique Rare COs)
 var custom_designs: Dictionary = {}     # design_id -> Dictionary (player-designed warship classes)
@@ -306,6 +307,7 @@ func new_campaign(chosen_faction: String = "manticore", seed_val: int = 0) -> vo
 	treaties.clear()
 	truce_until_day.clear()
 	diplomatic_inbox.clear()
+	pending_diplomacy.clear()
 	oni.clear()
 	claimed_characters.clear()
 	custom_designs.clear()
@@ -734,6 +736,8 @@ func step_days(dt_days: float) -> Dictionary:
 	if not c_enc.is_empty():
 		return c_enc
 	FrontierOpsType.step_days(self, dt_days)
+	DiplomacySystemType.step_days(self, dt_days)
+	PoliticsSystemType.step_days(self, dt_days)
 	OniSystemType.step_days(self, dt_days)
 	# 2. Monthly economy, production, BuPers, BuRes, and field rearming ticks
 	var cur_month := int(floor(day_float / float(DAYS_PER_MONTH)))
@@ -1245,6 +1249,7 @@ func to_dict() -> Dictionary:
 		"treaties": treaties,
 		"truce_until_day": truce_until_day,
 		"diplomatic_inbox": diplomatic_inbox,
+		"pending_diplomacy": pending_diplomacy,
 		"oni": oni,
 		"claimed_characters": claimed_characters,
 		"custom_designs": custom_designs,

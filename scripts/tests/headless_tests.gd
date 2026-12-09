@@ -1585,9 +1585,14 @@ func _test_build_113_statecraft_and_oni_slice5() -> void:
 	m_emp["approval"] = 72.0
 	var base_cr := float(BuLogType.projected_monthly_output(st, "manticore")["econ_cr"])
 	var tp_res := DiplomacySystemType.propose_trade_pact(st, "manticore", "silesia")
+	_check(bool(tp_res["ok"]) and bool(tp_res.get("pending", false)) and DiplomacySystemType.get_treaty(st, "manticore", "silesia") != "trade",
+		"Build 114 Diplomacy Timing: Trade Pact envoy takes negotiation time rather than resolving instantly")
+	DiplomacySystemType.step_days(st, 30.0)
 	var boosted_cr := float(BuLogType.projected_monthly_output(st, "manticore")["econ_cr"])
-	_check(bool(tp_res["ok"]) and DiplomacySystemType.get_treaty(st, "manticore", "silesia") == "trade" and boosted_cr > base_cr * 1.10,
+	_check(DiplomacySystemType.get_treaty(st, "manticore", "silesia") == "trade" and boosted_cr > base_cr * 1.10,
 		"Build 113 Diplomacy: Trade Pact boosts empire monthly trade revenue by +12%")
+	_check(float(DiplomacySystemType.ENVOY_DAYS["peace"]) > float(DiplomacySystemType.ENVOY_DAYS["trade"]) and float(DiplomacySystemType.ENVOY_DAYS["trade"]) > float(DiplomacySystemType.ENVOY_DAYS["nap"]) and float(DiplomacySystemType.ENVOY_DAYS["nap"]) > float(DiplomacySystemType.ENVOY_DAYS["threat"]),
+		"Build 114 Diplomacy Timing: larger diplomatic asks take proportionally longer than smaller ones")
 	# AI Peace Offer inbox -> Accept creates 6-month Truce blocking immediate re-declaration
 	DiplomacySystemType.push_inbox_proposal(st, "haven", "peace_offer", "Haven Offers Peace", "6-month truce")
 	_check((st.diplomatic_inbox as Array).size() == 1, "Build 113 Diplomacy: incoming AI proposal queued in diplomatic_inbox")
@@ -1596,21 +1601,28 @@ func _test_build_113_statecraft_and_oni_slice5() -> void:
 	_check(bool(acc["ok"]) and DiplomacySystemType.get_treaty(st, "manticore", "haven") == "truce" and not bool(DiplomacySystemType.can_declare_war(st, "manticore", "haven")["ok"]),
 		"Build 113 Diplomacy: accepting AI peace offer establishes 6-month Truce blocking immediate war")
 
-	# 2. Admiralty-to-Government Petitions + Wartime Accelerated Naval Academy
+	# 2. Admiralty-to-Government Petitions + Wartime Accelerated Naval Academy (with deliberation time!)
 	var pet_peace := PoliticsSystemType.submit_petition(st, "manticore", "accelerated_academy", 1)
 	_check(not bool(pet_peace["ok"]), "Build 113 Politics: Accelerated Wartime Academy petition is unavailable during peacetime")
 	# Start war with Andermani (>35% Approval) so wartime petitions unlock
 	var war_ok := DiplomacySystemType.declare_war(st, "manticore", "andermani")
 	_check(bool(war_ok["ok"]) and DiplomacySystemType.get_treaty(st, "manticore", "andermani") == "war",
 		"Build 113 Diplomacy: offensive war declaration succeeds above 35% Approval")
-	# Test Government Denial (force_roll = 100) then Approval (force_roll = 1 after clearing cooldown)
+	_check(float((PoliticsSystemType.PETITION_DEFS["accelerated_academy"] as Dictionary)["deliberation_days"]) > float((PoliticsSystemType.PETITION_DEFS["war_bonds"] as Dictionary)["deliberation_days"]) and float((PoliticsSystemType.PETITION_DEFS["war_bonds"] as Dictionary)["deliberation_days"]) > float((PoliticsSystemType.PETITION_DEFS["naval_triumph"] as Dictionary)["deliberation_days"]),
+		"Build 114 Politics Timing: bigger Government petitions take longer to debate than smaller asks")
+	# Test Government Denial (force_roll = 100) after deliberation finishes
 	var denied := PoliticsSystemType.submit_petition(st, "manticore", "accelerated_academy", 100)
-	_check(bool(denied["ok"]) and not bool(denied["approved"]) and not bool((m_emp["politics"] as Dictionary)["accelerated_academy"]),
-		"Build 113 Politics: Government can deny Admiralty's petition when roll fails")
+	_check(bool(denied["ok"]) and bool(denied.get("pending", false)) and not bool((m_emp["politics"] as Dictionary)["accelerated_academy"]),
+		"Build 114 Politics Timing: Government petition enters deliberation instead of resolving immediately")
+	PoliticsSystemType.step_days(st, 50.0)
+	_check(not bool((m_emp["politics"] as Dictionary)["accelerated_academy"]) and ((m_emp["politics"] as Dictionary)["pending_petitions"] as Array).is_empty(),
+		"Build 113 Politics: Government can deny Admiralty's petition when deliberation vote fails")
 	((m_emp["politics"] as Dictionary)["petition_cooldowns"] as Dictionary).clear()
 	var approved := PoliticsSystemType.submit_petition(st, "manticore", "accelerated_academy", 1)
-	_check(bool(approved["ok"]) and bool(approved["approved"]) and bool((m_emp["politics"] as Dictionary)["accelerated_academy"]),
-		"Build 113 Politics: Government approval activates Wartime Accelerated Naval Academy")
+	_check(bool(approved["ok"]) and bool(approved.get("pending", false)), "Build 114 Politics Timing: re-submitted petition enters deliberation")
+	PoliticsSystemType.step_days(st, 50.0)
+	_check(bool((m_emp["politics"] as Dictionary)["accelerated_academy"]),
+		"Build 113 Politics: Government approval activates Wartime Accelerated Naval Academy after deliberation")
 	var bp: Dictionary = BuPersType.ensure_empire_bupers(st, "manticore")
 	var crew_pre := int(bp["crew_pool"])
 	BuPersType.semi_annual_accelerated_tick(st, 1905)
@@ -1627,13 +1639,15 @@ func _test_build_113_statecraft_and_oni_slice5() -> void:
 	((m_emp["bures"] as Dictionary)["levels"] as Dictionary)["sensors"] = 4
 	var err_lv4 := OniSystemType.intel_error_band_pct(st, "manticore")
 	var dos := OniSystemType.generate_monthly_dossiers(st)
-	_check(err_lv4 < err_lv0 and dos.has("haven") and int((dos["haven"] as Dictionary)["error_pct"]) == err_lv4,
-		"Build 113 ONI: higher BuRes Sensors level tightens monthly Intelligence Dossier error bounds")
+	_check(err_lv4 < err_lv0 and dos.has("haven") and int((dos["haven"] as Dictionary)["error_pct"]) == err_lv4 and bool(st.oni.get("dossier_unread", false)),
+		"Build 113/114 ONI: higher BuRes Sensors level tightens monthly Intelligence Dossier error bounds & sets unread cue")
 	var pb_txt := OniSystemType.build_pre_battle_dossier(st, {"encounter_kind": "pirate_base", "hostile_fleet_ids": []})
 	_check(pb_txt.contains("ONI PRE-BATTLE BRIEF") and pb_txt.contains("Schronienie"),
 		"Build 113 ONI: Pre-Battle ONI Dossier builds tailored tactical intelligence briefing")
 
-	# 4. High-Stakes Funded Covert Op + Timed Naval Prep Quest + Execution + Retaliation
+	# 4. High-Stakes Funded Covert Op + Timed Naval Prep Quest + Timed Execution + Retaliation
+	_check(float((OniSystemType.OP_DEFS["sabotage_spares"] as Dictionary)["exec_days"]) > float((OniSystemType.OP_DEFS["sabotage_munitions"] as Dictionary)["exec_days"]) and float((OniSystemType.OP_DEFS["steal_research"] as Dictionary)["exec_days"]) > float((OniSystemType.OP_DEFS["syndicate_sweep"] as Dictionary)["exec_days"]),
+		"Build 114 ONI Timing: complex covert operations take longer to execute than simpler sweeps")
 	var cr_b4 := float(m_emp["treasury"])
 	var stg := OniSystemType.stage_operation(st, "manticore", "sabotage_munitions", "haven", "lovat", "heavy")
 	_check(bool(stg["ok"]) and is_equal_approx(float(m_emp["treasury"]), cr_b4 - 240.0),
@@ -1648,12 +1662,30 @@ func _test_build_113_statecraft_and_oni_slice5() -> void:
 	var h_msl_b4 := int(h_emp["missiles"])
 	var m_msl_b4 := int(m_emp["missiles"])
 	var rel_b4 := DiplomacySystemType.get_relation(st, "manticore", "haven")
-	# Force both success (roll=1) and blown cover (roll=1) to verify both sabotage effect AND counter-intel retaliation!
+	# Launch live infiltration phase (32 days) with forced success (1) and blown cover (1)
 	var exec_res := OniSystemType.execute_operation(st, op_id, 1, 1)
-	_check(bool(exec_res["success"]) and bool(exec_res["blown"]) and int(h_emp["missiles"]) < h_msl_b4 and int((st.systems["lovat"] as Dictionary)["raid_msl_months"]) == 4,
-		"Build 113 ONI: successful Munitions Sabotage destroys enemy missiles and halves local missile output for 4 months")
+	_check(bool(exec_res["ok"]) and bool(exec_res.get("executing", false)) and int(h_emp["missiles"]) == h_msl_b4,
+		"Build 114 ONI Timing: launching covert op enters infiltration timer rather than resolving instantly")
+	OniSystemType.step_days(st, 35.0)
+	_check(int(h_emp["missiles"]) < h_msl_b4 and int((st.systems["lovat"] as Dictionary)["raid_msl_months"]) == 4,
+		"Build 113 ONI: completed Munitions Sabotage destroys enemy missiles and halves local missile output for 4 months")
 	_check(DiplomacySystemType.get_relation(st, "manticore", "haven") < rel_b4 and int(m_emp["missiles"]) < m_msl_b4,
 		"Build 113 ONI: blown cover drops bilateral relations and triggers enemy counter-intel depot retaliation")
+
+	# 5. Clickable ONI Dossier Ready Visual Cue on Star Map
+	OniSystemType.generate_monthly_dossiers(st)
+	var smap_cue := StrategicMapUIType.new()
+	smap_cue._ready()
+	smap_cue.bureau_drawer._ready()
+	for pn_k2 in smap_cue.bureau_drawer.panels.keys():
+		(smap_cue.bureau_drawer.panels[pn_k2] as Control)._ready()
+	smap_cue.bind_state(st)
+	_check(smap_cue.oni_dossier_cue_btn != null and smap_cue.oni_dossier_cue_btn.visible,
+		"Build 114 UI Cue: clickable 'NEW ONI INTEL DOSSIERS READY' cue appears when fresh dossiers arrive")
+	smap_cue._open_oni_dossiers()
+	_check(smap_cue.bureau_drawer.visible and smap_cue.bureau_drawer.active_tab == "oni" and not bool(st.oni.get("dossier_unread", true)) and not smap_cue.oni_dossier_cue_btn.visible,
+		"Build 114 UI Cue: clicking ONI Dossier cue jumps straight to ONI Dossiers and clears unread badge")
+	smap_cue.free()
 
 	# 5. v5 Save/Load round-trip + UI Smoke Tests (DiplomacyPanel, OniPanel, BureauDrawer 7 tabs)
 	OniSystemType.stage_operation(st, "manticore", "syndicate_sweep", "haven", "", "standard")
