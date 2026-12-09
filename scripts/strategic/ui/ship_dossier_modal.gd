@@ -1,0 +1,309 @@
+# Build 111 (Slice 3): Detailed Ship Status Dossier Modal — Crew, Weapons, Ammo, Damage, Grid & Drydock Refit.
+class_name ShipDossierModal
+extends Control
+
+const StrategicStateType = preload("res://scripts/strategic/strategic_state.gd")
+const ShipDesignerType = preload("res://scripts/strategic/ship_designer.gd")
+const BuShipsType = preload("res://scripts/strategic/buships_system.gd")
+const BuPersType = preload("res://scripts/strategic/bupers_system.gd")
+const OfficerTraitsType = preload("res://scripts/combat/officer_traits.gd")
+const OfficerPersonalityType = preload("res://scripts/combat/officer_personality.gd")
+const HitGridPreviewType = preload("res://scripts/strategic/ui/hit_grid_preview.gd")
+const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
+
+signal open_bupers_requested(ship_uid: String)
+signal state_changed(msg: String)
+signal closed()
+
+var state: StrategicStateType
+var ship_uid := ""
+
+var title_lbl: Label
+var bars_box: VBoxContainer
+var tech_box: RichTextLabel
+var grid_preview: HitGridPreviewType
+var crew_box: RichTextLabel
+var refit_row: HBoxContainer
+var refit_opt: OptionButton
+var refit_btn: Button
+var refit_note: Label
+
+
+func _init() -> void:
+	visible = false
+	mouse_filter = Control.MOUSE_FILTER_STOP
+	set_anchors_preset(Control.PRESET_FULL_RECT)
+
+
+func _ready() -> void:
+	_build_ui()
+
+
+func _style_box(bg: Color, border: Color) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = bg
+	sb.border_color = border
+	sb.set_border_width_all(2)
+	sb.set_corner_radius_all(6)
+	sb.content_margin_left = 14.0
+	sb.content_margin_right = 14.0
+	sb.content_margin_top = 12.0
+	sb.content_margin_bottom = 12.0
+	return sb
+
+
+func _build_ui() -> void:
+	var dim := ColorRect.new()
+	dim.color = Color(0.01, 0.015, 0.03, 0.70)
+	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	add_child(dim)
+
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	add_child(center)
+
+	var card := PanelContainer.new()
+	card.custom_minimum_size = Vector2(820.0, 560.0)
+	card.add_theme_stylebox_override("panel", _style_box(Color(0.03, 0.05, 0.095, 0.98), Color(0.36, 0.76, 0.98, 0.92)))
+	center.add_child(card)
+
+	var root := VBoxContainer.new()
+	root.add_theme_constant_override("separation", 10)
+	card.add_child(root)
+
+	var hdr := HBoxContainer.new()
+	root.add_child(hdr)
+	title_lbl = Label.new()
+	title_lbl.text = "SHIP STATUS DOSSIER"
+	title_lbl.add_theme_font_size_override("font_size", 18)
+	title_lbl.add_theme_color_override("font_color", Color(0.55, 0.92, 1.0))
+	title_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hdr.add_child(title_lbl)
+	var bup_btn := Button.new()
+	bup_btn.text = "Manage Wardroom (BuPers)"
+	bup_btn.pressed.connect(func() -> void:
+		var uid_c := ship_uid
+		close_modal()
+		open_bupers_requested.emit(uid_c)
+	)
+	hdr.add_child(bup_btn)
+	var close_b := Button.new()
+	close_b.text = "Close (Esc)"
+	close_b.pressed.connect(close_modal)
+	hdr.add_child(close_b)
+
+	root.add_child(HSeparator.new())
+
+	bars_box = VBoxContainer.new()
+	bars_box.add_theme_constant_override("separation", 4)
+	root.add_child(bars_box)
+
+	var cols := HBoxContainer.new()
+	cols.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	cols.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	cols.add_theme_constant_override("separation", 12)
+	root.add_child(cols)
+
+	# Left: Armament, Defenses & 11x19 Hit-Location Grid
+	var lv := VBoxContainer.new()
+	lv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	lv.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	lv.add_theme_constant_override("separation", 6)
+	cols.add_child(lv)
+	tech_box = RichTextLabel.new()
+	tech_box.bbcode_enabled = true
+	tech_box.fit_content = true
+	tech_box.scroll_active = false
+	tech_box.add_theme_font_size_override("normal_font_size", 12)
+	lv.add_child(tech_box)
+	var gl := Label.new()
+	gl.text = "INTERNAL HIT-LOCATION LAYOUT"
+	gl.add_theme_font_size_override("font_size", 11)
+	gl.add_theme_color_override("font_color", Color(0.62, 0.88, 1.0))
+	lv.add_child(gl)
+	grid_preview = HitGridPreviewType.new()
+	lv.add_child(grid_preview)
+
+	# Right: Bridge Officers & Crew
+	var rv := VBoxContainer.new()
+	rv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rv.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	rv.add_theme_constant_override("separation", 6)
+	cols.add_child(rv)
+	var rl := Label.new()
+	rl.text = "BRIDGE WARDROOM & SHIP'S COMPANY"
+	rl.add_theme_color_override("font_color", Color(1.0, 0.88, 0.45))
+	rv.add_child(rl)
+	crew_box = RichTextLabel.new()
+	crew_box.bbcode_enabled = true
+	crew_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	crew_box.add_theme_font_size_override("normal_font_size", 12)
+	rv.add_child(crew_box)
+
+	root.add_child(HSeparator.new())
+
+	# Bottom: Drydock Refit Bar
+	refit_row = HBoxContainer.new()
+	refit_row.add_theme_constant_override("separation", 8)
+	root.add_child(refit_row)
+	var rfl := Label.new()
+	rfl.text = "Drydock Refit:"
+	rfl.add_theme_color_override("font_color", Color(0.50, 1.0, 0.72))
+	refit_row.add_child(rfl)
+	refit_opt = OptionButton.new()
+	refit_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	refit_row.add_child(refit_opt)
+	refit_btn = Button.new()
+	refit_btn.text = "Queue Drydock Refit"
+	refit_btn.add_theme_color_override("font_color", Color(0.45, 1.0, 0.68))
+	refit_btn.pressed.connect(_on_refit_pressed)
+	refit_row.add_child(refit_btn)
+
+	refit_note = Label.new()
+	refit_note.add_theme_font_size_override("font_size", 11)
+	refit_note.add_theme_color_override("font_color", Color(0.72, 0.82, 0.90))
+	root.add_child(refit_note)
+
+
+func open_for_ship(st: StrategicStateType, uid: String) -> void:
+	state = st
+	ship_uid = uid
+	visible = true
+	refresh()
+
+
+func close_modal() -> void:
+	visible = false
+	closed.emit()
+
+
+func _add_bar(label_txt: String, pct: float, bar_col: Color) -> void:
+	var hb := HBoxContainer.new()
+	hb.add_theme_constant_override("separation", 8)
+	bars_box.add_child(hb)
+	var l := Label.new()
+	l.text = label_txt
+	l.custom_minimum_size = Vector2(280.0, 0.0)
+	l.add_theme_color_override("font_color", bar_col)
+	hb.add_child(l)
+	var pb := ProgressBar.new()
+	pb.min_value = 0.0
+	pb.max_value = 100.0
+	pb.value = clampf(pct, 0.0, 100.0)
+	pb.show_percentage = false
+	pb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	pb.custom_minimum_size = Vector2(0.0, 12.0)
+	hb.add_child(pb)
+
+
+func refresh() -> void:
+	if state == null or ship_uid == "" or bars_box == null:
+		return
+	var loc := BuPersType.find_ship_by_uid(state, state.player_faction, ship_uid)
+	if loc.is_empty():
+		close_modal()
+		return
+	var flt: Dictionary = loc["fleet"]
+	var ship: Dictionary = loc["ship"]
+	var cid := str(ship["class_id"])
+	var emp: Dictionary = state.empires[state.player_faction]
+	var prof := ShipDesignerType.ship_technical_profile(cid, state.custom_designs, emp)
+	var badges := ""
+	if bool(prof["custom"]):
+		badges += " [CUSTOM]"
+	if bool(ship.get("refitting", false)):
+		badges += " [REFITTING]"
+	var sys_name := str((state.systems.get(str(flt["system_id"]), {}) as Dictionary).get("name", "?"))
+	title_lbl.text = "%s — %s%s  (%s @ %s)" % [str(ship["name"]), state.class_label_for(cid), badges, str(flt["name"]), sys_name]
+
+	for ch in bars_box.get_children():
+		ch.queue_free()
+	var hull_p := float(ship.get("hull_pct", 100.0))
+	var mag_p := float(ship.get("mag_pct", 100.0))
+	var cm_p := float(ship.get("cm_pct", 100.0))
+	var crew_p := float(ship.get("crew_pct", 100.0))
+	var m_max := int(prof["missiles_max"])
+	var c_max := int(prof["cms_max"])
+	_add_bar("Hull Integrity: %d%% (%d / %d boxes)" % [roundi(hull_p), roundi(float(prof["hull_boxes"]) * hull_p / 100.0), int(prof["hull_boxes"])], hull_p, Color(0.45, 1.0, 0.65) if hull_p >= 70.0 else Color(1.0, 0.55, 0.38))
+	_add_bar("Missile Magazines: %d%% (%d / %d msl)" % [roundi(mag_p), roundi(float(m_max) * mag_p / 100.0), m_max], mag_p, Color(0.55, 0.90, 1.0))
+	_add_bar("Countermissiles: %d%% (%d / %d CMs)" % [roundi(cm_p), roundi(float(c_max) * cm_p / 100.0), c_max], cm_p, Color(0.68, 0.84, 1.0))
+	_add_bar("Ship's Company: %d%% (%s)" % [roundi(crew_p), str(ship.get("crew_grade", "AVG"))], crew_p, Color(1.0, 0.88, 0.45))
+
+	tech_box.text = "\n".join(PackedStringArray([
+		"[b]Hull Frame:[/b] %s (%d kt · %s architecture)" % [str(prof["role"]), roundi(float(prof["tons"]) / 1000.0), str(prof["architecture"]).capitalize()],
+		"[b]Broadside Armament:[/b] %s   |   [b]Chase:[/b] %s" % [str(prof["broadside"]), str(prof["chase"])],
+		"[b]Defenses:[/b] Sidewall %d · Core Armor %d · PD %d · CM %d · ECM %d" % [
+			int(prof["sidewall_start"]), int(prof["core_armor"]), int(prof["pd_count"]), int(prof["cm_count"]), int(prof["ecm"])],
+		"[b]Propulsion:[/b] Max Thrust %d" % int(prof["max_thrust"]),
+	]))
+	grid_preview.set_rows(prof["rows"] as Array)
+
+	# Wardroom summary
+	var wlines := PackedStringArray()
+	var cap: Dictionary = ship.get("captain", {})
+	if not cap.is_empty():
+		var cstat := " [color=#ff5555][%s][/color]" % str(cap["casualty"]).to_upper() if str(cap.get("casualty", "")) != "" else ""
+		var rare := " [color=#ffe066](%s: %s)[/color]" % [str(cap.get("rarity", "Rare")), str(cap.get("perk", ""))] if str(cap.get("character_id", "")) != "" else ""
+		wlines.append("[b]CO:[/b] %s (%s · %s)%s%s" % [
+			str(cap.get("name", "?")), str(cap.get("grade", "AVG")),
+			OfficerPersonalityType.display_name(str(cap.get("personality", "steady"))), rare, cstat])
+	var offs: Dictionary = ship.get("officers", {})
+	for r in BuPersType.STATION_ROLES:
+		var od: Dictionary = offs.get(r, {})
+		if od.is_empty():
+			continue
+		var tr_txt := ""
+		for tid in (od.get("traits", []) as Array):
+			var ti: Dictionary = OfficerTraitsType.trait_info(str(tid))
+			if not ti.is_empty():
+				tr_txt += " [%s]" % str(ti["name"])
+		var ostat := " [color=#ff5555][%s][/color]" % str(od["casualty"]).to_upper() if str(od.get("casualty", "")) != "" else ""
+		wlines.append("[b]%s:[/b] %s (%s)%s%s" % [r, str(od.get("name", "?")), str(od.get("grade", "AVG")), tr_txt, ostat])
+	crew_box.text = "\n".join(wlines)
+
+	# Drydock refit availability
+	refit_opt.clear()
+	var sys: Dictionary = state.systems.get(str(flt["system_id"]), {})
+	var at_yard := (str(flt.get("transit_to", "")) == "" and str(sys.get("owner", "")) == state.player_faction and bool(sys.get("shipyard", false)))
+	var compat_cnt := 0
+	if at_yard and not bool(ship.get("refitting", false)):
+		for did in state.custom_designs.keys():
+			var cd: Dictionary = state.custom_designs[did]
+			if str(cd.get("faction", "")) != state.player_faction:
+				continue
+			var chk := ShipDesignerType.can_refit_ship(ship, cd, state.custom_designs, emp)
+			if bool(chk["ok"]):
+				refit_opt.add_item("%s — %d Cr, %d Spr, %dd" % [state.class_label_for(str(did)), int(chk["cost_cr"]), int(chk["cost_spares"]), roundi(float(chk["refit_days"]))])
+				refit_opt.set_item_metadata(compat_cnt, str(did))
+				compat_cnt += 1
+	refit_row.visible = (compat_cnt > 0)
+	if bool(ship.get("refitting", false)):
+		refit_note.text = "Currently in drydock refit — fleet cannot depart until refit completes."
+	elif not at_yard:
+		refit_note.text = "Move this fleet to a friendly Shipyard to refit into a newer custom design of the same hull frame."
+	elif compat_cnt == 0:
+		refit_note.text = "No compatible custom %s designs saved yet. Open BuShips -> Ship Designer to create a refit variant!" % str(prof["role"])
+	else:
+		refit_note.text = "Refits preserve this ship's name, veteran crew, and BuPers officers (conventional hulls cannot refit into future pod-layers)."
+	GameSettingsType.apply_scale_to_tree(self)
+
+
+func _on_refit_pressed() -> void:
+	if state == null or ship_uid == "" or refit_opt.item_count == 0:
+		return
+	var loc := BuPersType.find_ship_by_uid(state, state.player_faction, ship_uid)
+	if loc.is_empty():
+		return
+	var flt: Dictionary = loc["fleet"]
+	var tgt_id := str(refit_opt.get_item_metadata(refit_opt.selected))
+	var res := BuShipsType.queue_refit(state, state.player_faction, str(flt["system_id"]), str(flt["id"]), ship_uid, tgt_id)
+	refresh()
+	state_changed.emit(str(res.get("msg", "")))
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not visible:
+		return
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
+		close_modal()
+		get_viewport().set_input_as_handled()

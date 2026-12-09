@@ -9,6 +9,7 @@ const BuLogType = preload("res://scripts/strategic/bulog_system.gd")
 const BuResType = preload("res://scripts/strategic/bures_system.gd")
 const BudgetLedgerType = preload("res://scripts/strategic/budget_ledger.gd")
 const FleetSyncType = preload("res://scripts/strategic/fleet_sync.gd")
+const ShipDesignerType = preload("res://scripts/strategic/ship_designer.gd")
 
 const SAVE_PATH := "user://strategic_campaign.json"
 const START_YEAR := 1905
@@ -165,12 +166,14 @@ var last_year_tick := 0
 var next_fleet_id := 1
 var next_ship_uid := 1
 var next_sync_op_id := 1
+var next_design_id := 1
 var systems: Dictionary = {}       # sys_id -> Dictionary
 var hyper_lanes: Array = []        # [{"a": sys_id, "b": sys_id, "wormhole": bool, "dist": float}]
 var empires: Dictionary = {}       # faction_id -> Dictionary
 var fleets: Dictionary = {}        # fleet_id -> Dictionary
 var diplomacy: Dictionary = {}     # "f1|f2" -> "peace" | "war" | "truce"
 var claimed_characters: Dictionary = {} # character_id -> faction_id (galaxy-wide unique Rare COs)
+var custom_designs: Dictionary = {}     # design_id -> Dictionary (player-designed warship classes)
 var events_log: Array = []         # [{"day": int, "text": String, "kind": String}]
 var pending_encounter: Dictionary = {}
 var rng := RandomNumberGenerator.new()
@@ -224,6 +227,33 @@ static func class_label(cid: String) -> String:
 	return str(CLASS_LABELS.get(cid, cid.capitalize()))
 
 
+func class_label_for(cid: String) -> String:
+	if custom_designs.has(cid):
+		var cd: Dictionary = custom_designs[cid]
+		var fdef: Dictionary = ShipDesignerType.HULL_FRAMES.get(str(cd.get("hull_frame", "cl")), {})
+		return "%s %s" % [str(cd.get("name", cid)), str(fdef.get("role", "CL"))]
+	return class_label(cid)
+
+
+func register_custom_design(raw_design: Dictionary) -> Dictionary:
+	var fid := str(raw_design.get("faction", player_faction))
+	var emp: Dictionary = empires.get(fid, {})
+	var ev := ShipDesignerType.evaluate_design(raw_design, emp)
+	if not bool(ev["valid"]):
+		return {"ok": false, "msg": str(ev["error"])}
+	var clean: Dictionary = (ev["design"] as Dictionary).duplicate(true)
+	var did := str(clean.get("id", ""))
+	if did == "" or not did.begins_with("custom_"):
+		did = "custom_%d" % next_design_id
+		next_design_id += 1
+		clean["id"] = did
+	custom_designs[did] = clean
+	if fid == player_faction:
+		add_log("BuShips DESIGN APPROVED: %s (%s, %d kt, %d Cr, %dd build) added to shipyard catalog." % [
+			class_label_for(did), str(ev["frame_label"]), roundi(float(ev["tons"]) / 1000.0), int(ev["cost_cr"]), roundi(float(ev["build_days"]))], "info")
+	return {"ok": true, "design": clean, "id": did, "msg": "Saved %s to BuShips catalog!" % class_label_for(did)}
+
+
 func date_string() -> String:
 	return format_day(int(floor(day_float)))
 
@@ -246,12 +276,14 @@ func new_campaign(chosen_faction: String = "manticore", seed_val: int = 0) -> vo
 	next_fleet_id = 1
 	next_ship_uid = 1
 	next_sync_op_id = 1
+	next_design_id = 1
 	systems.clear()
 	hyper_lanes.clear()
 	empires.clear()
 	fleets.clear()
 	diplomacy.clear()
 	claimed_characters.clear()
+	custom_designs.clear()
 	events_log.clear()
 	pending_encounter.clear()
 	_init_empires()
@@ -496,7 +528,11 @@ func fleet_power(flt: Dictionary) -> float:
 	var total := 0.0
 	for sh in (flt.get("ships", []) as Array):
 		var sh_d: Dictionary = sh
-		var base_p := float(CLASS_POWER.get(str(sh_d["class_id"]), 25.0))
+		var cid := str(sh_d["class_id"])
+		var base_p := float(CLASS_POWER.get(cid, 25.0))
+		if custom_designs.has(cid):
+			var ev := ShipDesignerType.evaluate_design(custom_designs[cid] as Dictionary, emp)
+			base_p = float(ev["combat_power"])
 		var hp_m := clampf(float(sh_d.get("hull_pct", 100.0)) / 100.0, 0.15, 1.0)
 		var ammo_m := 0.45 + 0.55 * clampf(float(sh_d.get("mag_pct", 100.0)) / 100.0, 0.0, 1.0)
 		var staff_m := BuPersType.ship_crew_power_mult(sh_d)
@@ -568,6 +604,11 @@ func order_fleet_move(fleet_id: String, target_sys_id: String) -> bool:
 	if not fleets.has(fleet_id) or not systems.has(target_sys_id):
 		return false
 	var flt: Dictionary = fleets[fleet_id]
+	for sh in (flt.get("ships", []) as Array):
+		if bool((sh as Dictionary).get("refitting", false)):
+			if str(flt.get("faction", "")) == player_faction:
+				add_log("%s cannot depart while %s is undergoing drydock refit." % [str(flt["name"]), str((sh as Dictionary)["name"])], "alert")
+			return false
 	FleetSyncType.cancel_fleet_sync(flt)
 	var start_sys := str(flt["transit_to"]) if str(flt["transit_to"]) != "" else str(flt["system_id"])
 	if start_sys == target_sys_id:
@@ -624,6 +665,7 @@ func step_days(dt_days: float) -> Dictionary:
 			flt["world_pos"] = p0.lerp(p1, frac)
 			if frac >= 1.0:
 				var arrived_id := str(flt["transit_to"])
+				flt["last_from_sys"] = str(flt["transit_from"])
 				flt["system_id"] = arrived_id
 				flt["transit_from"] = ""
 				flt["transit_to"] = ""
@@ -1075,7 +1117,7 @@ func to_dict() -> Dictionary:
 		flt["world_pos"] = {"x": wp.x, "y": wp.y}
 		flt_out[fid] = flt
 	return {
-		"version": 2,
+		"version": 3,
 		"galaxy_seed": galaxy_seed,
 		"player_faction": player_faction,
 		"day_float": day_float,
@@ -1084,12 +1126,14 @@ func to_dict() -> Dictionary:
 		"next_fleet_id": next_fleet_id,
 		"next_ship_uid": next_ship_uid,
 		"next_sync_op_id": next_sync_op_id,
+		"next_design_id": next_design_id,
 		"systems": sys_out,
 		"hyper_lanes": hyper_lanes,
 		"empires": empires,
 		"fleets": flt_out,
 		"diplomacy": diplomacy,
 		"claimed_characters": claimed_characters,
+		"custom_designs": custom_designs,
 		"events_log": events_log,
 	}
 
@@ -1109,6 +1153,7 @@ func from_dict(d: Dictionary) -> bool:
 	next_fleet_id = maxi(1, int(d.get("next_fleet_id", 1)))
 	next_ship_uid = maxi(1, int(d.get("next_ship_uid", 1)))
 	next_sync_op_id = maxi(1, int(d.get("next_sync_op_id", 1)))
+	next_design_id = maxi(1, int(d.get("next_design_id", 1)))
 	systems.clear()
 	var raw_sys: Dictionary = d["systems"]
 	for sid in raw_sys.keys():
@@ -1137,6 +1182,12 @@ func from_dict(d: Dictionary) -> bool:
 		fleets[str(fid)] = flt
 	diplomacy = (d.get("diplomacy", {}) as Dictionary).duplicate(true)
 	claimed_characters = (d.get("claimed_characters", {}) as Dictionary).duplicate(true)
+	custom_designs.clear()
+	var raw_cd = d.get("custom_designs", {})
+	if typeof(raw_cd) == TYPE_DICTIONARY:
+		for did in (raw_cd as Dictionary).keys():
+			if typeof((raw_cd as Dictionary)[did]) == TYPE_DICTIONARY:
+				custom_designs[str(did)] = ShipDesignerType.sanitize_design((raw_cd as Dictionary)[did] as Dictionary)
 	events_log = Array(d.get("events_log", [])).duplicate(true)
 	pending_encounter.clear()
 	# Idempotently initialize / migrate Build 108 (v1) saves to Slice 2 (v2) schemas

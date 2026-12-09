@@ -34,6 +34,8 @@ const BeamOpsType = preload("res://scripts/combat/beam_ops.gd")            # Bui
 const StrategicStateType = preload("res://scripts/strategic/strategic_state.gd")   # Build 108/109
 const StrategicMapUIType = preload("res://scripts/strategic/strategic_map_ui.gd")  # Build 108/109
 const BuResType = preload("res://scripts/strategic/bures_system.gd")               # Build 109
+const FleetSyncType = preload("res://scripts/strategic/fleet_sync.gd")             # Build 111
+const ShipDesignerType = preload("res://scripts/strategic/ship_designer.gd")       # Build 111
 const MainMenuOverlayType = preload("res://scripts/ui/main_menu_overlay.gd")       # Build 108
 const GameSettingsType = preload("res://scripts/ui/game_settings.gd")              # Build 110
 const SettingsOverlayType = preload("res://scripts/ui/settings_overlay.gd")        # Build 110
@@ -166,7 +168,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "110"
+const BUILD_LABEL := "111"
 const SPEED_CHOICES := [1.0, 2.0, 4.0, 8.0]  # Build 93: execution speed multipliers
 const LINK_MAX_COORD_S := 8.0                # Build 93: light-speed comms limit (80 hexes) to join a linked salvo
 const LINK_RV_LEAD := 12.0                   # Build 93: rendezvous point distance ahead of frontmost ship
@@ -2177,6 +2179,12 @@ func _build_ui() -> void:
 
 
 func _load_json(path: String) -> Dictionary:
+	if path.begins_with("custom:") and strategic_state != null:
+		var did := path.trim_prefix("custom:")
+		if strategic_state.custom_designs.has(did):
+			var cd: Dictionary = strategic_state.custom_designs[did]
+			var emp: Dictionary = strategic_state.empires.get(str(cd.get("faction", strategic_state.player_faction)), {})
+			return ShipDesignerType.build_tactical_data(cd, emp)
 	var real := _resolve(path)
 	var f: FileAccess = null
 	if real != "":
@@ -5476,6 +5484,9 @@ func _tonnage_speed_factor(tons: int) -> float:
 
 
 func _ship_tons(s: Dictionary) -> int:
+	var d_ref: Dictionary = s.get("data", {})
+	if d_ref.has("mass_tons"):
+		return int(d_ref["mass_tons"])
 	if class_masses.is_empty() and FileAccess.file_exists(CLASS_MASS_PATH):
 		var f := FileAccess.open(CLASS_MASS_PATH, FileAccess.READ)
 		if f != null:
@@ -8362,6 +8373,10 @@ func _catalog_index(path_or_id: String) -> int:
 
 
 func _resolve_ship_path(path_or_id: String) -> String:
+	if path_or_id.begins_with("custom:"):
+		return path_or_id
+	if strategic_state != null and strategic_state.custom_designs.has(path_or_id):
+		return "custom:" + path_or_id
 	var idx := _catalog_index(path_or_id)
 	if idx >= 0 and idx < ship_catalog.size():
 		return str(ship_catalog[idx]["path"])
@@ -8783,10 +8798,11 @@ func _start_strategic_battle(enc: Dictionary) -> void:
 	var pf_ids := strategic_state._encounter_fleet_ids(enc, "player_fleet_ids", "player_fleet_id")
 	var hf_ids := strategic_state._encounter_fleet_ids(enc, "hostile_fleet_ids", "hostile_fleet_id")
 	var p_ships_all: Array = []
+	var p_ship_fleet_idx: Array = []
 	var p_names := PackedStringArray()
 	var p_faction := strategic_state.player_faction
-	for fid in pf_ids:
-		var pf: Dictionary = strategic_state.fleets.get(str(fid), {})
+	for f_idx in range(pf_ids.size()):
+		var pf: Dictionary = strategic_state.fleets.get(str(pf_ids[f_idx]), {})
 		if pf.is_empty():
 			continue
 		p_faction = str(pf["faction"])
@@ -8794,6 +8810,7 @@ func _start_strategic_battle(enc: Dictionary) -> void:
 		for sh in (pf["ships"] as Array):
 			if p_ships_all.size() < 12:
 				p_ships_all.append(sh)
+				p_ship_fleet_idx.append(f_idx)
 	var h_ships_all: Array = []
 	var h_names := PackedStringArray()
 	var h_faction := str(enc.get("hostile_faction", "pirates"))
@@ -8830,6 +8847,7 @@ func _start_strategic_battle(enc: Dictionary) -> void:
 		sc_terrain.append({"id": "sys_st", "kind": "station", "name": st_name, "pos": {"x": -22.0 if str(sys_d.get("owner", "")) == strategic_state.player_faction else 26.0, "y": 0.0}, "radius": 14.0})
 	if bool(sys_d.get("wormhole_hub", false)):
 		sc_terrain.append({"id": "wh_jp", "kind": "jump_point", "name": "%s Junction" % str(enc["system_name"]), "pos": {"x": 0.0, "y": -58.0}, "radius": 18.0})
+	var dir_plan := FleetSyncType.compute_directional_zones(strategic_state, str(enc["system_id"]), pf_ids)
 	var sc := {
 		"id": "strat_%s" % str(enc["system_id"]),
 		"name": "Battle of %s" % str(enc["system_name"]),
@@ -8839,10 +8857,7 @@ func _start_strategic_battle(enc: Dictionary) -> void:
 		"friendly_fleet": p_classes,
 		"hostile_fleet": h_classes,
 		"ship_overrides": {"friendly": [], "hostile": []},
-		"zones": [
-			{"id": "fz1", "side": "friendly", "name": "Friendly Approach", "facing_deg": 0.0, "rect": {"x": -115.0, "y": -55.0, "w": 65.0, "h": 110.0}},
-			{"id": "hz1", "side": "hostile", "name": "Hostile Approach", "facing_deg": 180.0, "rect": {"x": 55.0, "y": -55.0, "w": 65.0, "h": 110.0}},
-		],
+		"zones": dir_plan["zones"],
 		"reinforcements": [],
 		"terrain": sc_terrain,
 		"traders": [],
@@ -8854,6 +8869,24 @@ func _start_strategic_battle(enc: Dictionary) -> void:
 	if strategic_result_panel != null:
 		strategic_result_panel.visible = false
 	_start_scenario_battle(sc)
+	# If 2+ coordinated fleets arrived from different systems, place each fleet in its own approach zone!
+	if bool(dir_plan.get("multi_vector", false)):
+		var f_zones: Array = dir_plan["fleet_zones"]
+		var per_zone_count := {}
+		for i in range(mini(friendlies.size(), p_ship_fleet_idx.size())):
+			var zi := clampi(int(p_ship_fleet_idx[i]), 0, f_zones.size() - 1)
+			var z: Dictionary = f_zones[zi]
+			var zr := ScenarioDataType.zone_rect(z)
+			var slot_k := int(per_zone_count.get(zi, 0))
+			per_zone_count[zi] = slot_k + 1
+			var f_rad := deg_to_rad(float(z.get("facing_deg", 0.0)))
+			var perp := Vector2.from_angle(f_rad + PI * 0.5)
+			var off := (float(slot_k) - 1.5) * 9.0
+			var raw_p := zr.get_center() + perp * off
+			var s_ref: Dictionary = friendlies[i]
+			s_ref["pos"] = ScenarioDataType.clamp_to_nearest_zone(raw_p, [z])
+			s_ref["facing"] = f_rad
+			s_ref["plan_facing"] = f_rad
 	# Stamp exact strategic UIDs, ship names, persistent hull/ammo, BuPers officers & BuRes tech onto spawned ships
 	_apply_strategic_fleet_state(friendlies, p_ships_all, p_faction)
 	_apply_strategic_fleet_state(hostiles, h_ships_all, h_faction)

@@ -42,6 +42,9 @@ const StrategicMapUIType = preload("res://scripts/strategic/strategic_map_ui.gd"
 const FleetSyncType = preload("res://scripts/strategic/fleet_sync.gd")
 const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
 const SettingsOverlayType = preload("res://scripts/ui/settings_overlay.gd")
+const ShipDesignerType = preload("res://scripts/strategic/ship_designer.gd")
+const ShipDesignerPanelType = preload("res://scripts/strategic/ui/ship_designer_panel.gd")
+const ShipDossierModalType = preload("res://scripts/strategic/ui/ship_dossier_modal.gd")
 
 # ContactManager.Quality values, copied so the test does not depend on enum access through preload.
 const Q_UNDETECTED := 0
@@ -107,6 +110,7 @@ func _initialize() -> void:
 	_test_build_108_strategic_slice1()
 	_test_build_109_strategic_slice2()
 	_test_build_110_settings_and_fleet_sync()
+	_test_build_111_ship_designer_and_polish()
 	print("Headless tests: %d passed, %d failed." % [passes, failures])
 	quit(1 if failures > 0 else 0)
 
@@ -1267,6 +1271,120 @@ func _test_build_110_settings_and_fleet_sync() -> void:
 	_check(not st.fleets.has("flt_16"), "Build 110 FleetSync: enemy fleet destroyed in combined battle disappears from Star Map")
 	_check(is_equal_approx(float(((f1["ships"] as Array)[0] as Dictionary)["hull_pct"]), 75.0) and is_equal_approx(float(((f3["ships"] as Array)[0] as Dictionary)["hull_pct"]), 88.0),
 		"Build 110 FleetSync: post-battle hull damage persists cleanly onto ships in both participating fleets")
+
+
+func _test_build_111_ship_designer_and_polish() -> void:
+	# 1. All 6 hull frames produce valid designs + valid depth-supported 11x19 SITS hit-location grids
+	var all_frames_ok := true
+	for hf in ShipDesignerType.FRAME_ORDER:
+		var d := ShipDesignerType.make_default_design(str(hf), "manticore")
+		var ev := ShipDesignerType.evaluate_design(d)
+		var td := ShipDesignerType.build_tactical_data(d)
+		var hl: Dictionary = td["hit_location"]
+		var grid := HitLocationGridType.new()
+		for r in (hl["rows"] as Array):
+			var rd: Dictionary = r
+			var b := str(rd["roll"]).split("-")
+			var lo := int(b[0])
+			var hi := int(b[1]) if b.size() > 1 else lo
+			var locs: Array[String] = []
+			for c in (rd["cells"] as Array):
+				locs.append(str(c))
+			grid.rows.append({"low": lo, "high": hi, "locations": locs})
+		var mock_ship := {"id": "custom_test", "pos": Vector2.ZERO, "facing": 0.0, "hull": int(td["hull_boxes"]), "data": td, "hit_grid": grid, "launcher_boxes": [], "magazine": 100, "sidewall_lost": {}, "wedge_side": ""}
+		if not bool(ev["valid"]) or not grid.is_valid() or not grid.supports_depth() or not DamageResolverType.uses_book_model(mock_ship):
+			all_frames_ok = false
+			break
+	_check(all_frames_ok, "Build 111 Designer: all 6 hull frames build valid depth-supported SITS book-model ships")
+
+	# 2. Overloaded design rejected; deeper magazines add mag boxes to generated hit-location grid
+	var over := ShipDesignerType.make_default_design("dd", "manticore")
+	over["broadside_missiles"] = 8
+	over["broadside_lasers"] = 6
+	over["broadside_grasers"] = 2
+	over["sidewall_tier"] = 3
+	over["core_armor"] = 1
+	over["salvo_depth"] = 30
+	_check(not bool(ShipDesignerType.evaluate_design(over)["valid"]), "Build 111 Designer: over-space design is cleanly rejected")
+	var shallow := ShipDesignerType.clone_from_book_class("star_knight", "manticore")
+	shallow["salvo_depth"] = 10
+	var deep := shallow.duplicate(true)
+	deep["salvo_depth"] = 28
+	var count_mags := func(rows_a: Array) -> int:
+		var tot := 0
+		for row in rows_a:
+			for c in ((row as Dictionary)["cells"] as Array):
+				if str(c) == "mag":
+					tot += 1
+		return tot
+	_check(int(count_mags.call(ShipDesignerType.generate_hit_location_rows(deep))) > int(count_mags.call(ShipDesignerType.generate_hit_location_rows(shallow))),
+		"Build 111 Designer: deeper missile magazines add more 'mag' cells to the hit-location grid")
+
+	# 3. Register custom CA design, build in BuShips, and test Drydock Refit + Pod-Layer lock
+	var st := StrategicStateType.new()
+	st.new_campaign("manticore", 1905)
+	(st.empires["manticore"] as Dictionary)["treasury"] = 4000.0
+	(st.empires["manticore"] as Dictionary)["spares"] = 1200
+	var custom_ca := ShipDesignerType.make_default_design("ca", "manticore")
+	custom_ca["name"] = "Saganami-B"
+	var reg := st.register_custom_design(custom_ca)
+	var cid := str(reg.get("id", ""))
+	_check(bool(reg["ok"]) and st.custom_designs.has(cid), "Build 111 Designer: custom design registers into StrategicState.custom_designs")
+	var q_custom := BuShipsType.queue_ship(st, "manticore", "manticore", cid, "flt_1")
+	_check(bool(q_custom["ok"]), "Build 111 Designer: custom warship queues cleanly in shipyard")
+
+	# Refit Star Knight CA (ship #2 in Home Fleet flt_1) -> Saganami-B CA; verify CO/name kept!
+	var home_flt: Dictionary = st.fleets["flt_1"]
+	var sk_ship: Dictionary = (home_flt["ships"] as Array)[1]   # star_knight CA
+	var orig_name := str(sk_ship["name"])
+	var orig_co_name := str((sk_ship["captain"] as Dictionary)["name"])
+	var ref_ok := BuShipsType.queue_refit(st, "manticore", "manticore", "flt_1", str(sk_ship["uid"]), cid)
+	_check(bool(ref_ok["ok"]) and bool(sk_ship.get("refitting", false)), "Build 111 Refit: compatible CA enters drydock refit")
+	_check(not st.order_fleet_move("flt_1", "sphinx"), "Build 111 Refit: fleet cannot depart while a ship is in drydock refit")
+	BuShipsType.step_days(st, 220.0)
+	_check(str(sk_ship["class_id"]) == cid and not bool(sk_ship.get("refitting", false)) and str(sk_ship["name"]) == orig_name and str((sk_ship["captain"] as Dictionary)["name"]) == orig_co_name,
+		"Build 111 Refit: completed refit updates class_id while preserving ship name and BuPers CO")
+
+	# Refit mismatch checks: wrong hull frame (DD -> CA) AND conventional -> pod_layer architecture lock
+	var dd_ship: Dictionary = (home_flt["ships"] as Array)[3]   # falcon DD
+	_check(not bool(ShipDesignerType.can_refit_ship(dd_ship, st.custom_designs[cid] as Dictionary, st.custom_designs)["ok"]),
+		"Build 111 Refit: hull frame mismatch (DD -> CA) is rejected")
+	var pod_ca := custom_ca.duplicate(true)
+	pod_ca["id"] = "custom_pod_test"
+	pod_ca["architecture"] = ShipDesignerType.ARCH_POD_LAYER
+	_check(not bool(ShipDesignerType.can_refit_ship(sk_ship, pod_ca, st.custom_designs)["ok"]),
+		"Build 111 Refit: conventional hull is strictly blocked from refitting into pod_layer architecture")
+
+	# 4. Directional multi-fleet deployment zones from distinct arrival vectors
+	var f1: Dictionary = st.fleets["flt_1"]
+	var f3: Dictionary = st.fleets["flt_3"]
+	f1["last_from_sys"] = "manticore"
+	f3["last_from_sys"] = "grayson"
+	var dz := FleetSyncType.compute_directional_zones(st, "hancock", ["flt_1", "flt_3"])
+	var fz_list: Array = dz["fleet_zones"]
+	_check(bool(dz["multi_vector"]) and fz_list.size() == 2 and not is_equal_approx(float((fz_list[0] as Dictionary)["facing_deg"]), float((fz_list[1] as Dictionary)["facing_deg"])),
+		"Build 111 Multi-Vector: coordinated fleets from different systems get distinct directional deployment zones")
+
+	# 5. v3 Save/Load round-trip + UI smoke tests (Designer, Dossier, FloatingPanel Star Map)
+	var ser := st.to_dict()
+	var st_re := StrategicStateType.new()
+	_check(st_re.from_dict(ser) and st_re.custom_designs.has(cid), "Build 111 Save: v3 campaign save preserves custom ship designs")
+	var d_pan := ShipDesignerPanelType.new()
+	d_pan._ready()
+	d_pan.refresh(st)
+	_check(d_pan.specs_box.text.length() > 20, "Build 111 UI: ShipDesignerPanel builds and renders live specs cleanly")
+	d_pan.free()
+	var dos := ShipDossierModalType.new()
+	dos._ready()
+	dos.open_for_ship(st, str(sk_ship["uid"]))
+	_check(dos.visible and dos.crew_box.text.length() > 10, "Build 111 UI: ShipDossierModal builds and inspects ship cleanly")
+	dos.free()
+	var smap := StrategicMapUIType.new()
+	smap._ready()
+	smap.bind_state(st)
+	_check(smap.floating_layer != null and smap.floating_layer.get_child_count() == 3, "Build 111 UI: Star Map mounts all 3 movable/resizable FloatingPanels cleanly")
+	smap.free()
+
 
 
 

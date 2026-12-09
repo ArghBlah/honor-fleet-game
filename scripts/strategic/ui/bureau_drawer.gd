@@ -11,6 +11,7 @@ const BuResPanelType = preload("res://scripts/strategic/ui/bures_panel.gd")
 const BudgetPanelType = preload("res://scripts/strategic/ui/budget_panel.gd")
 
 signal state_changed(msg: String)
+signal inspect_ship_requested(ship_uid: String)
 signal closed()
 
 const TAB_ORDER := ["bupers", "buships", "bulog", "bures", "budget"]
@@ -96,6 +97,7 @@ func _build_ui() -> void:
 
 	var p_pers := BuPersPanelType.new()
 	var p_ships := BuShipsPanelType.new()
+	p_ships.inspect_ship_requested.connect(func(uid: String) -> void: inspect_ship_requested.emit(uid))
 	var p_log := BuLogPanelType.new()
 	var p_res := BuResPanelType.new()
 	var p_bud := BudgetPanelType.new()
@@ -122,6 +124,12 @@ func open_tab(tab_id: String, st: StrategicStateType = null) -> void:
 	visible = true
 	feedback_lbl.text = ""
 	refresh_active()
+
+
+func open_bupers_ship(ship_uid: String, st: StrategicStateType = null) -> void:
+	if panels.has("bupers"):
+		(panels["bupers"] as BuPersPanelType).selected_ship_uid = ship_uid
+	open_tab("bupers", st)
 
 
 func close_drawer() -> void:

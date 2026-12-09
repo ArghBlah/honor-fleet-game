@@ -22,6 +22,7 @@ var body: Control
 var follow: Array = []
 var default_pos := Vector2.ZERO
 var default_w := 300.0
+var default_h := 0.0
 var max_auto_h := 600.0
 var locked := false
 var minimized := false
@@ -39,13 +40,14 @@ var _pos_from := Vector2.ZERO
 var _size_from := Vector2.ZERO
 
 
-func setup(id: String, title_text: String, color: Color, content: Control, pos: Vector2, width: float, follow_controls: Array = []) -> void:
+func setup(id: String, title_text: String, color: Color, content: Control, pos: Vector2, width: float, follow_controls: Array = [], init_h: float = 0.0) -> void:
 	panel_id = id
 	accent = color
 	body = content
 	follow = follow_controls
 	default_pos = pos
 	default_w = width
+	default_h = init_h
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	set_anchors_preset(Control.PRESET_TOP_LEFT)
 
@@ -107,7 +109,9 @@ func setup(id: String, title_text: String, color: Color, content: Control, pos: 
 	add_child(_grip)
 
 	position = default_pos
-	size = Vector2(default_w, 200.0)
+	size = Vector2(default_w, default_h if default_h > 0.0 else 200.0)
+	if default_h > 0.0:
+		user_sized = true
 	_load()
 	_apply()
 
@@ -232,10 +236,10 @@ func _on_grip_input(event: InputEvent) -> void:
 
 func reset_layout() -> void:
 	position = default_pos
-	user_sized = false
+	user_sized = default_h > 0.0
 	minimized = false
 	locked = false
-	size = Vector2(default_w, size.y)
+	size = Vector2(default_w, default_h if default_h > 0.0 else size.y)
 	_apply()
 	_save()
 

@@ -5,13 +5,20 @@ extends VBoxContainer
 const StrategicStateType = preload("res://scripts/strategic/strategic_state.gd")
 const BuShipsType = preload("res://scripts/strategic/buships_system.gd")
 const BuPersType = preload("res://scripts/strategic/bupers_system.gd")
+const ShipDesignerPanelType = preload("res://scripts/strategic/ui/ship_designer_panel.gd")
 
 signal changed(msg: String)
+signal inspect_ship_requested(ship_uid: String)
 
 var state: StrategicStateType
 var selected_yard_sys := ""
 var selected_target_fleet := ""
+var mode := "yards"   # "yards" | "designer"
 
+var mode_yards_btn: Button
+var mode_designer_btn: Button
+var yards_view: VBoxContainer
+var designer_panel: ShipDesignerPanelType
 var yard_selector_row: HBoxContainer
 var yard_info_lbl: Label
 var expand_btn: Button
@@ -46,9 +53,40 @@ func _card_style(border: Color = Color(0.24, 0.48, 0.68, 0.7)) -> StyleBoxFlat:
 
 
 func _build_ui() -> void:
+	var mode_bar := HBoxContainer.new()
+	mode_bar.add_theme_constant_override("separation", 8)
+	add_child(mode_bar)
+	mode_yards_btn = Button.new()
+	mode_yards_btn.text = "Shipyards & Drydock"
+	mode_yards_btn.pressed.connect(func() -> void:
+		mode = "yards"
+		refresh(state)
+	)
+	mode_bar.add_child(mode_yards_btn)
+	mode_designer_btn = Button.new()
+	mode_designer_btn.text = "Modular Ship Designer"
+	mode_designer_btn.pressed.connect(func() -> void:
+		mode = "designer"
+		refresh(state)
+	)
+	mode_bar.add_child(mode_designer_btn)
+
+	yards_view = VBoxContainer.new()
+	yards_view.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	yards_view.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	yards_view.add_theme_constant_override("separation", 8)
+	add_child(yards_view)
+
+	designer_panel = ShipDesignerPanelType.new()
+	designer_panel.visible = false
+	designer_panel.design_saved.connect(func(msg: String) -> void:
+		changed.emit(msg)
+	)
+	add_child(designer_panel)
+
 	var top := HBoxContainer.new()
 	top.add_theme_constant_override("separation", 10)
-	add_child(top)
+	yards_view.add_child(top)
 	yard_selector_row = HBoxContainer.new()
 	yard_selector_row.add_theme_constant_override("separation", 6)
 	top.add_child(yard_selector_row)
@@ -83,7 +121,7 @@ func _build_ui() -> void:
 	cols.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	cols.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	cols.add_theme_constant_override("separation", 10)
-	add_child(cols)
+	yards_view.add_child(cols)
 
 	# Left: Hull Construction Catalog
 	var left_p := PanelContainer.new()
@@ -166,6 +204,14 @@ func _build_ui() -> void:
 func refresh(st: StrategicStateType) -> void:
 	state = st
 	if state == null or yard_selector_row == null:
+		return
+	var in_des := (mode == "designer")
+	yards_view.visible = not in_des
+	designer_panel.visible = in_des
+	mode_yards_btn.modulate = Color(0.45, 1.0, 0.72) if not in_des else Color(0.78, 0.84, 0.92)
+	mode_designer_btn.modulate = Color(0.45, 1.0, 0.72) if in_des else Color(0.78, 0.84, 0.92)
+	if in_des:
+		designer_panel.refresh(state)
 		return
 	var pf := state.player_faction
 	for ch in yard_selector_row.get_children():
@@ -252,11 +298,19 @@ func _refresh_catalog(sys: Dictionary, emp: Dictionary, bp: Dictionary, spd: flo
 	for ch in catalog_box.get_children():
 		ch.queue_free()
 	var fdef: Dictionary = StrategicStateType.FACTION_DEFS[state.player_faction]
-	var pool: Array = fdef.get("ship_pool", [])
+	var pool: Array = []
+	# Show player-designed custom warship classes first!
+	for did in state.custom_designs.keys():
+		var cd: Dictionary = state.custom_designs[did]
+		if str(cd.get("faction", "")) == state.player_faction:
+			pool.append(str(did))
+	for raw_cid in (fdef.get("ship_pool", []) as Array):
+		pool.append(str(raw_cid))
 	var yard_t := int(sys.get("yard_tier", 1))
 	for raw_cid in pool:
 		var cid := str(raw_cid)
-		var spec := BuShipsType.class_spec(cid)
+		var is_custom := state.custom_designs.has(cid)
+		var spec := BuShipsType.class_spec_for_state(state, cid, state.player_faction)
 		var req_t := int(spec["min_yard_tier"])
 		var cr_c := int(spec["cost_cr"])
 		var sp_c := int(spec["cost_spares"])
@@ -264,18 +318,19 @@ func _refresh_catalog(sys: Dictionary, emp: Dictionary, bp: Dictionary, spd: flo
 		var eff_days := roundi(float(spec["build_days"]) / maxf(0.25, spd))
 		var slip_w := int(spec["slip_weight"])
 		var pc := PanelContainer.new()
-		pc.add_theme_stylebox_override("panel", _card_style(Color(0.22, 0.42, 0.58, 0.72)))
+		pc.add_theme_stylebox_override("panel", _card_style(Color(0.85, 0.72, 0.30, 0.82) if is_custom else Color(0.22, 0.42, 0.58, 0.72)))
 		catalog_box.add_child(pc)
 		var hb := HBoxContainer.new()
 		pc.add_child(hb)
 		var vb := VBoxContainer.new()
 		vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		hb.add_child(vb)
+		var ctag := " [CUSTOM]" if is_custom else ""
 		var l1 := Label.new()
-		l1.text = "%s  (%d kt · %d slip%s · %dd)" % [
-			StrategicStateType.class_label(cid), roundi(float(spec["tons"]) / 1000.0),
+		l1.text = "%s%s  (%d kt · %d slip%s · %dd)" % [
+			state.class_label_for(cid), ctag, roundi(float(spec["tons"]) / 1000.0),
 			slip_w, "" if slip_w == 1 else "s", eff_days]
-		l1.add_theme_color_override("font_color", Color(0.88, 0.95, 1.0))
+		l1.add_theme_color_override("font_color", Color(1.0, 0.90, 0.45) if is_custom else Color(0.88, 0.95, 1.0))
 		vb.add_child(l1)
 		var l2 := Label.new()
 		l2.text = "Cost: %d Cr · %d Spares · %d Crew   |   Upkeep: %d Cr/yr%s" % [
@@ -330,7 +385,7 @@ func _refresh_queue(sys: Dictionary, spd: float) -> void:
 		hb.add_child(vb)
 		var st_tag := "BUILDING (%d%% · %dd left)" % [roundi(pct), eta] if active else "WAITING FOR SLIPWAY"
 		var l1 := Label.new()
-		l1.text = "#%d  %s  —  %s" % [i + 1, StrategicStateType.class_label(str(job["class_id"])), st_tag]
+		l1.text = "#%d  %s  —  %s" % [i + 1, state.class_label_for(str(job["class_id"])), st_tag]
 		l1.add_theme_color_override("font_color", Color(0.50, 1.0, 0.72) if active else Color(0.80, 0.84, 0.90))
 		vb.add_child(l1)
 		var pb := ProgressBar.new()
@@ -370,40 +425,78 @@ func _refresh_queue(sys: Dictionary, spd: float) -> void:
 func _refresh_drydock(sys: Dictionary, spd: float) -> void:
 	for ch in drydock_box.get_children():
 		ch.queue_free()
+	# 1. Active Drydock Refits
+	var rq: Array = sys.get("refit_queue", [])
+	for ri in range(rq.size()):
+		var rjob: Dictionary = rq[ri]
+		var done := float(rjob.get("days_done", 0.0))
+		var tot := maxf(1.0, float(rjob.get("days_total", 45.0)))
+		var pct := clampf(100.0 * done / tot, 0.0, 100.0)
+		var eta := roundi(maxf(0.0, tot - done) / maxf(0.25, spd))
+		var rhb := HBoxContainer.new()
+		rhb.add_theme_constant_override("separation", 6)
+		drydock_box.add_child(rhb)
+		var rl := Label.new()
+		rl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		rl.text = "REFIT: %s -> %s (%d%% · %dd left)" % [
+			str(rjob["ship_name"]), state.class_label_for(str(rjob["target_class"])), roundi(pct), eta]
+		rl.add_theme_color_override("font_color", Color(0.55, 0.92, 1.0))
+		rhb.add_child(rl)
+		var cbtn := Button.new()
+		cbtn.text = "Cancel"
+		var cap_rid := str(rjob["id"])
+		cbtn.pressed.connect(func() -> void:
+			var res := BuShipsType.cancel_refit(state, state.player_faction, selected_yard_sys, cap_rid)
+			changed.emit(str(res.get("msg", "")))
+		)
+		rhb.add_child(cbtn)
+	# 2. Orbiting friendly ships (repairs + quick Inspect/Refit button)
 	var prio: Array = sys.get("repair_priority_uids", [])
-	var any_dmg := false
+	var any_ship := false
 	for flt in state.fleets_in_system(selected_yard_sys):
 		if str(flt.get("faction", "")) != state.player_faction:
 			continue
 		for sh in (flt["ships"] as Array):
+			any_ship = true
 			var sd: Dictionary = sh
 			var hp := float(sd.get("hull_pct", 100.0))
-			if hp >= 99.5:
-				continue
-			any_dmg = true
 			var uid := str(sd["uid"])
 			var is_p := prio.has(uid)
-			var rate := (2.6 if is_p else 1.2) * spd
-			var eta := maxi(1, roundi((100.0 - hp) / maxf(0.1, rate)))
+			var is_ref := bool(sd.get("refitting", false))
 			var hb := HBoxContainer.new()
+			hb.add_theme_constant_override("separation", 6)
 			drydock_box.add_child(hb)
 			var lbl := Label.new()
 			lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			lbl.text = "%s (%s) — %d%% hull · ETA %dd%s" % [
-				str(sd["name"]), str(flt["name"]), roundi(hp), eta, " [PRIORITY 2x]" if is_p else ""]
-			lbl.add_theme_color_override("font_color", Color(1.0, 0.85, 0.42) if is_p else Color(0.86, 0.90, 0.95))
+			if is_ref:
+				lbl.text = "%s (%s) — [IN REFIT DRYDOCK]" % [str(sd["name"]), state.class_label_for(str(sd["class_id"]))]
+				lbl.add_theme_color_override("font_color", Color(0.55, 0.92, 1.0))
+			elif hp < 99.5:
+				var rate := (2.6 if is_p else 1.2) * spd
+				var eta := maxi(1, roundi((100.0 - hp) / maxf(0.1, rate)))
+				lbl.text = "%s — %d%% hull · ETA %dd%s" % [str(sd["name"]), roundi(hp), eta, " [PRIORITY 2x]" if is_p else ""]
+				lbl.add_theme_color_override("font_color", Color(1.0, 0.85, 0.42) if is_p else Color(0.95, 0.72, 0.55))
+			else:
+				lbl.text = "%s (%s) — 100%% hull (Ready for Refit)" % [str(sd["name"]), state.class_label_for(str(sd["class_id"]))]
+				lbl.add_theme_color_override("font_color", Color(0.72, 0.86, 0.78))
 			hb.add_child(lbl)
-			var pbtn := Button.new()
-			pbtn.text = "Normal" if is_p else "Prioritize"
-			var cap_uid := uid
-			pbtn.pressed.connect(func() -> void:
-				var now_p := BuShipsType.toggle_repair_priority(state, selected_yard_sys, cap_uid)
-				changed.emit("Drydock priority %s." % ("enabled" if now_p else "cleared"))
-			)
-			hb.add_child(pbtn)
-	if not any_dmg:
+			if hp < 99.5 and not is_ref:
+				var pbtn := Button.new()
+				pbtn.text = "Normal" if is_p else "Prioritize"
+				var cap_uid := uid
+				pbtn.pressed.connect(func() -> void:
+					var now_p := BuShipsType.toggle_repair_priority(state, selected_yard_sys, cap_uid)
+					changed.emit("Drydock priority %s." % ("enabled" if now_p else "cleared"))
+				)
+				hb.add_child(pbtn)
+			var ibtn := Button.new()
+			ibtn.text = "Inspect / Refit"
+			var cap_iuid := uid
+			ibtn.pressed.connect(func() -> void: inspect_ship_requested.emit(cap_iuid))
+			hb.add_child(ibtn)
+	if not any_ship and rq.is_empty():
 		var ok_l := Label.new()
-		ok_l.text = "All friendly warships orbiting %s are at 100%% hull integrity." % str(sys["name"])
+		ok_l.text = "No friendly warships orbiting %s." % str(sys["name"])
 		ok_l.add_theme_font_size_override("font_size", 11)
 		ok_l.add_theme_color_override("font_color", Color(0.58, 0.86, 0.70))
 		drydock_box.add_child(ok_l)

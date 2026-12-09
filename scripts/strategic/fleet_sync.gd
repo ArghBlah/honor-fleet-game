@@ -40,6 +40,13 @@ static func preview_coordinated_arrival(state, fleet_ids: Array, target_sys_id: 
 		var flt: Dictionary = state.fleets[fid]
 		if (flt.get("ships", []) as Array).is_empty():
 			continue
+		var has_refit := false
+		for sh in (flt.get("ships", []) as Array):
+			if bool((sh as Dictionary).get("refitting", false)):
+				has_refit = true
+				break
+		if has_refit:
+			continue
 		var fac := str(flt.get("faction", ""))
 		var in_transit := str(flt.get("transit_to", "")) != ""
 		var start_sys := str(flt["transit_to"]) if in_transit else str(flt["system_id"])
@@ -211,3 +218,59 @@ static func _estimated_remaining_to_target(state, flt: Dictionary, target_sys_id
 		else:
 			return INF
 	return rem
+
+
+# Build 111: Compute directional tactical deployment zones when 2+ friendly fleets arrive
+# from different star systems into a battle (true multi-axis pincer deployment!).
+static func compute_directional_zones(state, sys_id: String, player_fleet_ids: Array) -> Dictionary:
+	var default_fz := {"id": "fz1", "side": "friendly", "name": "Friendly Approach", "facing_deg": 0.0, "rect": {"x": -115.0, "y": -55.0, "w": 65.0, "h": 110.0}}
+	var default_hz := {"id": "hz1", "side": "hostile", "name": "Hostile Approach", "facing_deg": 180.0, "rect": {"x": 55.0, "y": -55.0, "w": 65.0, "h": 110.0}}
+	if player_fleet_ids.size() < 2 or not state.systems.has(sys_id):
+		return {"multi_vector": false, "zones": [default_fz, default_hz], "fleet_zones": [default_fz]}
+	var tgt_pos := Vector2((state.systems[sys_id] as Dictionary)["pos"])
+	var f_zones: Array = []
+	var used_angles: Array = []
+	var avg_dir := Vector2.ZERO
+	for idx in range(player_fleet_ids.size()):
+		var fid := str(player_fleet_ids[idx])
+		var flt: Dictionary = state.fleets.get(fid, {})
+		var from_id := str(flt.get("last_from_sys", ""))
+		var dir := Vector2.LEFT
+		if from_id != "" and state.systems.has(from_id):
+			var dvec := Vector2((state.systems[from_id] as Dictionary)["pos"]) - tgt_pos
+			if dvec.length() > 1.0:
+				dir = dvec.normalized()
+		else:
+			dir = Vector2.from_angle(PI + (float(idx) - 0.5) * 1.1)
+		# Keep distinct deployment sectors if two fleets came down the same hyper-lane
+		var ang := dir.angle()
+		for prev_a in used_angles:
+			if absf(angle_difference(ang, float(prev_a))) < 0.55:
+				ang += 0.85
+				dir = Vector2.from_angle(ang)
+		used_angles.append(ang)
+		avg_dir += dir
+		var z_center := dir * 112.0
+		var facing_in := rad_to_deg((-dir).angle())
+		var flt_name := str(flt.get("name", "Task Force %d" % (idx + 1)))
+		f_zones.append({
+			"id": "fz%d" % (idx + 1),
+			"side": "friendly",
+			"name": "%s Approach" % flt_name,
+			"facing_deg": facing_in,
+			"rect": {"x": z_center.x - 32.0, "y": z_center.y - 32.0, "w": 64.0, "h": 64.0},
+			"fleet_id": fid,
+		})
+	# Place hostile defender/patrol near system center (slightly shifted away from average approach)
+	var h_center := (-avg_dir.normalized() * 24.0) if avg_dir.length() > 0.2 else Vector2.ZERO
+	var h_facing := rad_to_deg(avg_dir.angle()) if avg_dir.length() > 0.2 else 180.0
+	var hz := {
+		"id": "hz1",
+		"side": "hostile",
+		"name": "System Defense Sector",
+		"facing_deg": h_facing,
+		"rect": {"x": h_center.x - 35.0, "y": h_center.y - 35.0, "w": 70.0, "h": 70.0},
+	}
+	var all_zones: Array = f_zones.duplicate(true)
+	all_zones.append(hz)
+	return {"multi_vector": true, "zones": all_zones, "fleet_zones": f_zones}

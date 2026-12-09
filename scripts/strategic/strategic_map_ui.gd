@@ -13,6 +13,8 @@ const BuLogType = preload("res://scripts/strategic/bulog_system.gd")
 const BudgetLedgerType = preload("res://scripts/strategic/budget_ledger.gd")
 const FleetSyncType = preload("res://scripts/strategic/fleet_sync.gd")
 const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
+const FloatingPanelType = preload("res://scripts/ui/floating_panel.gd")
+const ShipDossierModalType = preload("res://scripts/strategic/ui/ship_dossier_modal.gd")
 
 signal command_battle_requested(encounter: Dictionary)
 signal main_menu_requested()
@@ -54,8 +56,10 @@ var sync_banner_lbl: Label
 var fleet_list_box: VBoxContainer
 var inspector_title: Label
 var inspector_body: RichTextLabel
+var inspector_ships_box: VBoxContainer
 var cancel_route_btn: Button
 var log_box: RichTextLabel
+var floating_layer: Control
 var encounter_panel: PanelContainer
 var encounter_body: RichTextLabel
 var encounter_cmd_btn: Button
@@ -63,6 +67,7 @@ var encounter_auto_btn: Button
 var status_toast_lbl: Label
 var toast_timer := 0.0
 var bureau_drawer: BureauDrawerType
+var ship_dossier: ShipDossierModalType
 
 
 func _init() -> void:
@@ -277,25 +282,15 @@ func _build_hud() -> void:
 	)
 	top_row.add_child(menu_btn)
 
-	# Left panel: Fleet Outliner
-	var left_p := PanelContainer.new()
-	left_p.anchor_left = 0.0
-	left_p.anchor_right = 0.0
-	left_p.anchor_top = 0.0
-	left_p.anchor_bottom = 0.0
-	left_p.offset_left = 10.0
-	left_p.offset_right = 260.0
-	left_p.offset_top = 64.0
-	left_p.offset_bottom = 390.0
-	left_p.add_theme_stylebox_override("panel", _panel_style())
-	add_child(left_p)
+	# Dedicated layer for movable & resizable FloatingPanels (always stays under modals/BureauDrawer)
+	floating_layer = Control.new()
+	floating_layer.set_anchors_preset(Control.PRESET_FULL_RECT)
+	floating_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(floating_layer)
 
+	# Upper-left FloatingPanel: Active Fleets Outliner (movable, resizable, minimizable, auto-saved!)
 	var left_v := VBoxContainer.new()
-	left_p.add_child(left_v)
-	var flt_hdr := Label.new()
-	flt_hdr.text = "ACTIVE FLEETS"
-	flt_hdr.add_theme_color_override("font_color", Color(0.55, 0.88, 1.0))
-	left_v.add_child(flt_hdr)
+	left_v.add_theme_constant_override("separation", 6)
 	var hint_lbl := Label.new()
 	hint_lbl.text = "Click fleet -> Right-click star | Check 2+ to Sync Arrival"
 	hint_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -325,28 +320,18 @@ func _build_hud() -> void:
 	)
 	sb_hb.add_child(sb_clr)
 
-	var scroll_f := ScrollContainer.new()
-	scroll_f.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	left_v.add_child(scroll_f)
 	fleet_list_box = VBoxContainer.new()
 	fleet_list_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	scroll_f.add_child(fleet_list_box)
+	fleet_list_box.add_theme_constant_override("separation", 4)
+	left_v.add_child(fleet_list_box)
 
-	# Right panel: System / Fleet Inspector
-	var right_p := PanelContainer.new()
-	right_p.anchor_left = 1.0
-	right_p.anchor_right = 1.0
-	right_p.anchor_top = 0.0
-	right_p.anchor_bottom = 0.0
-	right_p.offset_left = -315.0
-	right_p.offset_right = -10.0
-	right_p.offset_top = 64.0
-	right_p.offset_bottom = 470.0
-	right_p.add_theme_stylebox_override("panel", _panel_style())
-	add_child(right_p)
+	var flt_fp := FloatingPanelType.new()
+	floating_layer.add_child(flt_fp)
+	flt_fp.setup("strat_fleets", "ACTIVE FLEETS", Color(0.55, 0.88, 1.0), left_v, Vector2(12.0, 64.0), 300.0, [], 340.0)
 
+	# Upper-right FloatingPanel: System / Fleet Inspector + Clickable Ship Status Buttons
 	var right_v := VBoxContainer.new()
-	right_p.add_child(right_v)
+	right_v.add_theme_constant_override("separation", 6)
 	inspector_title = Label.new()
 	inspector_title.text = "SYSTEM / FLEET INSPECTOR"
 	inspector_title.add_theme_font_size_override("font_size", 14)
@@ -354,9 +339,14 @@ func _build_hud() -> void:
 	right_v.add_child(inspector_title)
 	inspector_body = RichTextLabel.new()
 	inspector_body.bbcode_enabled = true
-	inspector_body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	inspector_body.fit_content = true
+	inspector_body.scroll_active = false
 	inspector_body.add_theme_font_size_override("normal_font_size", 12)
 	right_v.add_child(inspector_body)
+	inspector_ships_box = VBoxContainer.new()
+	inspector_ships_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	inspector_ships_box.add_theme_constant_override("separation", 3)
+	right_v.add_child(inspector_ships_box)
 	cancel_route_btn = Button.new()
 	cancel_route_btn.text = "Hold / Cancel Route"
 	cancel_route_btn.visible = false
@@ -368,30 +358,30 @@ func _build_hud() -> void:
 	)
 	right_v.add_child(cancel_route_btn)
 
-	# Bottom-left: Strategic Event Log
-	var log_p := PanelContainer.new()
-	log_p.anchor_left = 0.0
-	log_p.anchor_right = 0.0
-	log_p.anchor_top = 1.0
-	log_p.anchor_bottom = 1.0
-	log_p.offset_left = 10.0
-	log_p.offset_right = 470.0
-	log_p.offset_top = -175.0
-	log_p.offset_bottom = -10.0
-	log_p.add_theme_stylebox_override("panel", _panel_style(Color(0.03, 0.05, 0.08, 0.86)))
-	add_child(log_p)
+	var vp_w := get_viewport_rect().size.x if get_viewport() != null and get_viewport_rect().size.x > 640.0 else 1920.0
+	var vp_h := get_viewport_rect().size.y if get_viewport() != null and get_viewport_rect().size.y > 480.0 else 1080.0
+	var insp_fp := FloatingPanelType.new()
+	floating_layer.add_child(insp_fp)
+	insp_fp.setup("strat_inspector", "SYSTEM / FLEET INSPECTOR", Color(0.60, 0.92, 1.0), right_v, Vector2(maxf(340.0, vp_w - 372.0), 64.0), 360.0, [], 440.0)
+
+	# Lower-left FloatingPanel: Admiralty Dispatches Log
 	var log_v := VBoxContainer.new()
-	log_p.add_child(log_v)
+	log_v.add_theme_constant_override("separation", 4)
 	var log_hdr := Label.new()
-	log_hdr.text = "ADMIRALTY DISPATCHES  (Space: Pause · Scroll: Zoom · Drag: Pan · C: Center)"
+	log_hdr.text = "Space: Pause · Scroll: Zoom · Drag: Pan · C: Center"
 	log_hdr.add_theme_font_size_override("font_size", 11)
 	log_hdr.add_theme_color_override("font_color", Color(0.58, 0.78, 0.92))
 	log_v.add_child(log_hdr)
 	log_box = RichTextLabel.new()
 	log_box.bbcode_enabled = true
-	log_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	log_box.fit_content = true
+	log_box.scroll_active = false
 	log_box.add_theme_font_size_override("normal_font_size", 11)
 	log_v.add_child(log_box)
+
+	var log_fp := FloatingPanelType.new()
+	floating_layer.add_child(log_fp)
+	log_fp.setup("strat_log", "ADMIRALTY DISPATCHES", Color(0.58, 0.78, 0.92), log_v, Vector2(12.0, maxf(420.0, vp_h - 210.0)), 490.0, [], 195.0)
 
 	# Status toast banner (center-top)
 	status_toast_lbl = Label.new()
@@ -460,13 +450,40 @@ func _build_hud() -> void:
 		_refresh_all()
 		queue_redraw()
 	)
+	bureau_drawer.inspect_ship_requested.connect(_open_ship_dossier)
 	bureau_drawer.closed.connect(func() -> void:
 		_refresh_all()
 		queue_redraw()
 	)
 	add_child(bureau_drawer)
-	# Keep encounter modal above bureau drawer when a battle triggers
+
+	ship_dossier = ShipDossierModalType.new()
+	ship_dossier.open_bupers_requested.connect(func(uid: String) -> void:
+		if state != null and bureau_drawer != null:
+			sim_paused = true
+			_update_speed_buttons()
+			bureau_drawer.open_bupers_ship(uid, state)
+	)
+	ship_dossier.state_changed.connect(func(msg: String) -> void:
+		if msg != "":
+			_show_toast(msg)
+		_refresh_all()
+		if bureau_drawer != null and bureau_drawer.visible:
+			bureau_drawer.refresh_active(state)
+		queue_redraw()
+	)
+	add_child(ship_dossier)
+	# Keep encounter modal & ship dossier above bureau drawer & floating panels
 	move_child(encounter_panel, get_child_count() - 1)
+
+
+func _open_ship_dossier(uid: String) -> void:
+	if state == null or ship_dossier == null or uid == "":
+		return
+	sim_paused = true
+	_update_speed_buttons()
+	ship_dossier.open_for_ship(state, uid)
+	move_child(ship_dossier, get_child_count() - 1)
 
 
 func _open_bureau(tab_id: String) -> void:
@@ -532,7 +549,7 @@ func _show_encounter_modal(enc: Dictionary) -> void:
 			continue
 		p_names.append(str(pf["name"]))
 		for sh in (pf.get("ships", []) as Array):
-			p_lines.append("  • %s (%s) — %d%% hull, %d%% ammo" % [str(sh["name"]), StrategicStateType.class_label(str(sh["class_id"])), roundi(float(sh["hull_pct"])), roundi(float(sh["mag_pct"]))])
+			p_lines.append("  • %s (%s) — %d%% hull, %d%% ammo" % [str(sh["name"]), state.class_label_for(str(sh["class_id"])), roundi(float(sh["hull_pct"])), roundi(float(sh["mag_pct"]))])
 	var h_names := PackedStringArray()
 	var h_lines := PackedStringArray()
 	for fid in hf_ids:
@@ -541,7 +558,7 @@ func _show_encounter_modal(enc: Dictionary) -> void:
 			continue
 		h_names.append(str(hf["name"]))
 		for sh in (hf.get("ships", []) as Array):
-			h_lines.append("  • %s (%s) — %d%% hull" % [str(sh["name"]), StrategicStateType.class_label(str(sh["class_id"])), roundi(float(sh["hull_pct"]))])
+			h_lines.append("  • %s (%s) — %d%% hull" % [str(sh["name"]), state.class_label_for(str(sh["class_id"])), roundi(float(sh["hull_pct"]))])
 	var hf_name := str((StrategicStateType.FACTION_DEFS.get(str(enc["hostile_faction"]), {}) as Dictionary).get("name", "Hostiles"))
 	var pp := float(enc.get("player_power", 1.0))
 	var hp := float(enc.get("hostile_power", 1.0))
@@ -564,7 +581,7 @@ func _process(delta: float) -> void:
 		toast_timer -= delta
 		if toast_timer <= 0.0 and status_toast_lbl != null:
 			status_toast_lbl.visible = false
-	if bureau_drawer != null and bureau_drawer.visible:
+	if (bureau_drawer != null and bureau_drawer.visible) or (ship_dossier != null and ship_dossier.visible):
 		return
 	var pan := Vector2.ZERO
 	if Input.is_key_pressed(KEY_LEFT) or Input.is_key_pressed(KEY_A):
@@ -607,7 +624,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _gui_input(event: InputEvent) -> void:
-	if not visible or state == null or encounter_panel.visible or (bureau_drawer != null and bureau_drawer.visible):
+	if not visible or state == null or encounter_panel.visible or (bureau_drawer != null and bureau_drawer.visible) or (ship_dossier != null and ship_dossier.visible):
 		return
 	if event is InputEventMouseButton:
 		var mb: InputEventMouseButton = event
@@ -827,6 +844,8 @@ func _refresh_inspector() -> void:
 		return
 	var parts := PackedStringArray()
 	cancel_route_btn.visible = false
+	for ch in inspector_ships_box.get_children():
+		ch.queue_free()
 	if selected_fleet_id != "" and state.fleets.has(selected_fleet_id):
 		var flt: Dictionary = state.fleets[selected_fleet_id]
 		var is_mine := str(flt["faction"]) == state.player_faction
@@ -847,19 +866,31 @@ func _refresh_inspector() -> void:
 				cancel_route_btn.visible = true
 		else:
 			parts.append("[b]Stationed:[/b] %s" % str((state.systems[str(flt["system_id"])] as Dictionary)["name"]))
-		parts.append("
-[b]Ships (%d):[/b]" % (flt["ships"] as Array).size())
-		for sh in (flt["ships"] as Array):
-			var sd: Dictionary = sh
-			var cap: Dictionary = sd.get("captain", {})
-			var co_tag := " · CO: %s" % str(cap["name"]) if not cap.is_empty() else ""
-			var cg := str(sd.get("crew_grade", "AVG"))
-			parts.append("• %s [color=#9ab4cc](%s · %s)[/color] — %d%% hull, %d%% msl%s" % [
-				str(sd["name"]), StrategicStateType.class_label(str(sd["class_id"])), cg,
-				roundi(float(sd["hull_pct"])), roundi(float(sd["mag_pct"])), co_tag])
 		if is_mine:
-			parts.append("
-[color=#ffd27a]Right-click any star system to plot a hyper/wormhole route.[/color]")
+			var sh_hdr := Label.new()
+			sh_hdr.text = "SHIPS (%d) — Click any ship for full Dossier:" % (flt["ships"] as Array).size()
+			sh_hdr.add_theme_font_size_override("font_size", 11)
+			sh_hdr.add_theme_color_override("font_color", Color(0.62, 0.88, 1.0))
+			inspector_ships_box.add_child(sh_hdr)
+			for sh in (flt["ships"] as Array):
+				var sd: Dictionary = sh
+				var ref_tag := " [REFIT]" if bool(sd.get("refitting", false)) else ""
+				var sbtn := Button.new()
+				sbtn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+				sbtn.text = "%s (%s) · %d%%H %d%%M%s" % [
+					str(sd["name"]), state.class_label_for(str(sd["class_id"])),
+					roundi(float(sd["hull_pct"])), roundi(float(sd["mag_pct"])), ref_tag]
+				sbtn.tooltip_text = "Open full Ship Status Dossier (crew, weapons, ammo, damage, hit-location grid & drydock refit)"
+				var cap_uid := str(sd["uid"])
+				sbtn.pressed.connect(func() -> void: _open_ship_dossier(cap_uid))
+				inspector_ships_box.add_child(sbtn)
+			parts.append("[color=#ffd27a]Right-click any star system to plot a hyper/wormhole route.[/color]")
+		else:
+			parts.append("\n[b]Ships (%d):[/b]" % (flt["ships"] as Array).size())
+			for sh in (flt["ships"] as Array):
+				var sd: Dictionary = sh
+				parts.append("• %s [color=#9ab4cc](%s)[/color] — %d%% hull" % [
+					str(sd["name"]), state.class_label_for(str(sd["class_id"])), roundi(float(sd["hull_pct"]))])
 		parts.append("")
 	if selected_sys_id != "" and state.systems.has(selected_sys_id):
 		var s: Dictionary = state.systems[selected_sys_id]

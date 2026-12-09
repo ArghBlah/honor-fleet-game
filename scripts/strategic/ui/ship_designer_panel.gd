@@ -1,0 +1,380 @@
+# Build 111 (Slice 3): Modular Ship Designer UI Panel (hosted inside BuShips).
+class_name ShipDesignerPanel
+extends VBoxContainer
+
+const StrategicStateType = preload("res://scripts/strategic/strategic_state.gd")
+const ShipDesignerType = preload("res://scripts/strategic/ship_designer.gd")
+const HitGridPreviewType = preload("res://scripts/strategic/ui/hit_grid_preview.gd")
+const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
+
+signal design_saved(msg: String)
+
+var state: StrategicStateType
+var working_design: Dictionary = {}
+
+var saved_list_box: VBoxContainer
+var clone_opt: OptionButton
+var name_edit: LineEdit
+var arch_lbl: Label
+var space_lbl: Label
+var space_bar: ProgressBar
+var slots_box: VBoxContainer
+var specs_box: RichTextLabel
+var grid_preview: HitGridPreviewType
+var err_lbl: Label
+var save_btn: Button
+
+
+func _init() -> void:
+	size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	size_flags_vertical = Control.SIZE_EXPAND_FILL
+	add_theme_constant_override("separation", 8)
+
+
+func _ready() -> void:
+	_build_ui()
+
+
+func _card_style(border: Color = Color(0.24, 0.48, 0.68, 0.72)) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.03, 0.05, 0.09, 0.92)
+	sb.border_color = border
+	sb.set_border_width_all(1)
+	sb.set_corner_radius_all(4)
+	sb.content_margin_left = 8.0
+	sb.content_margin_right = 8.0
+	sb.content_margin_top = 6.0
+	sb.content_margin_bottom = 6.0
+	return sb
+
+
+func _build_ui() -> void:
+	var cols := HBoxContainer.new()
+	cols.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	cols.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	cols.add_theme_constant_override("separation", 10)
+	add_child(cols)
+
+	# Left Column: New Hull Frames, Clone Existing, Saved Custom Designs
+	var lp := PanelContainer.new()
+	lp.custom_minimum_size = Vector2(240.0, 0.0)
+	lp.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	lp.add_theme_stylebox_override("panel", _card_style())
+	cols.add_child(lp)
+	var lv := VBoxContainer.new()
+	lv.add_theme_constant_override("separation", 6)
+	lp.add_child(lv)
+	var lh1 := Label.new()
+	lh1.text = "NEW HULL FRAME"
+	lh1.add_theme_color_override("font_color", Color(0.55, 0.90, 1.0))
+	lv.add_child(lh1)
+	var fg := GridContainer.new()
+	fg.columns = 3
+	fg.add_theme_constant_override("h_separation", 4)
+	fg.add_theme_constant_override("v_separation", 4)
+	lv.add_child(fg)
+	for hf in ShipDesignerType.FRAME_ORDER:
+		var fdef: Dictionary = ShipDesignerType.HULL_FRAMES[hf]
+		var fb := Button.new()
+		fb.text = str(fdef["role"])
+		fb.tooltip_text = "Start a fresh %s design (%d Space, Tier %d Yard)" % [str(fdef["label"]), int(fdef["space_max"]), int(fdef["min_yard_tier"])]
+		var cap_hf := str(hf)
+		fb.pressed.connect(func() -> void:
+			var fac := state.player_faction if state != null else "manticore"
+			working_design = ShipDesignerType.make_default_design(cap_hf, fac)
+			_refresh_editor()
+		)
+		fg.add_child(fb)
+
+	var lh2 := Label.new()
+	lh2.text = "CLONE HISTORICAL CLASS"
+	lh2.add_theme_font_size_override("font_size", 11)
+	lh2.add_theme_color_override("font_color", Color(0.76, 0.86, 0.95))
+	lv.add_child(lh2)
+	var cl_row := HBoxContainer.new()
+	cl_row.add_theme_constant_override("separation", 4)
+	lv.add_child(cl_row)
+	clone_opt = OptionButton.new()
+	clone_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	cl_row.add_child(clone_opt)
+	var cl_btn := Button.new()
+	cl_btn.text = "Clone"
+	cl_btn.pressed.connect(func() -> void:
+		if state == null or clone_opt.item_count == 0:
+			return
+		var cid := str(clone_opt.get_item_metadata(clone_opt.selected))
+		working_design = ShipDesignerType.clone_from_book_class(cid, state.player_faction)
+		_refresh_editor()
+	)
+	cl_row.add_child(cl_btn)
+
+	lv.add_child(HSeparator.new())
+	var lh3 := Label.new()
+	lh3.text = "SAVED EMPIRE DESIGNS"
+	lh3.add_theme_color_override("font_color", Color(0.50, 1.0, 0.72))
+	lv.add_child(lh3)
+	var sc_saved := ScrollContainer.new()
+	sc_saved.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	lv.add_child(sc_saved)
+	saved_list_box = VBoxContainer.new()
+	saved_list_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	saved_list_box.add_theme_constant_override("separation", 4)
+	sc_saved.add_child(saved_list_box)
+
+	# Center Column: Name, Space Budget & Modular Slot Counters
+	var cp := PanelContainer.new()
+	cp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	cp.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	cp.add_theme_stylebox_override("panel", _card_style(Color(0.30, 0.62, 0.84, 0.80)))
+	cols.add_child(cp)
+	var cv := VBoxContainer.new()
+	cv.add_theme_constant_override("separation", 6)
+	cp.add_child(cv)
+
+	var nh := HBoxContainer.new()
+	nh.add_theme_constant_override("separation", 8)
+	cv.add_child(nh)
+	var nl := Label.new()
+	nl.text = "Class Name:"
+	nh.add_child(nl)
+	name_edit = LineEdit.new()
+	name_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	name_edit.placeholder_text = "e.g. Saganami-B"
+	name_edit.text_changed.connect(func(nt: String) -> void:
+		working_design["name"] = nt
+	)
+	nh.add_child(name_edit)
+
+	arch_lbl = Label.new()
+	arch_lbl.add_theme_font_size_override("font_size", 11)
+	arch_lbl.add_theme_color_override("font_color", Color(0.75, 0.85, 0.94))
+	cv.add_child(arch_lbl)
+
+	var sp_row := HBoxContainer.new()
+	sp_row.add_theme_constant_override("separation", 8)
+	cv.add_child(sp_row)
+	space_lbl = Label.new()
+	space_lbl.text = "Internal Space: 0 / 260"
+	sp_row.add_child(space_lbl)
+	space_bar = ProgressBar.new()
+	space_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	space_bar.show_percentage = false
+	space_bar.custom_minimum_size = Vector2(0.0, 12.0)
+	sp_row.add_child(space_bar)
+
+	var sc_slots := ScrollContainer.new()
+	sc_slots.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	cv.add_child(sc_slots)
+	slots_box = VBoxContainer.new()
+	slots_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	slots_box.add_theme_constant_override("separation", 4)
+	sc_slots.add_child(slots_box)
+
+	# Right Column: Live Specs, 11x19 Hit-Location Grid Preview & Save Button
+	var rp := PanelContainer.new()
+	rp.custom_minimum_size = Vector2(350.0, 0.0)
+	rp.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	rp.add_theme_stylebox_override("panel", _card_style(Color(0.78, 0.62, 0.28, 0.80)))
+	cols.add_child(rp)
+	var rv := VBoxContainer.new()
+	rv.add_theme_constant_override("separation", 6)
+	rp.add_child(rv)
+	var rh := Label.new()
+	rh.text = "PROJECTED WARSHIP SPECS"
+	rh.add_theme_color_override("font_color", Color(1.0, 0.88, 0.45))
+	rv.add_child(rh)
+	specs_box = RichTextLabel.new()
+	specs_box.bbcode_enabled = true
+	specs_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	specs_box.add_theme_font_size_override("normal_font_size", 12)
+	rv.add_child(specs_box)
+
+	var gh := Label.new()
+	gh.text = "GENERATED 11x19 SITS HIT-LOCATION GRID"
+	gh.add_theme_font_size_override("font_size", 11)
+	gh.add_theme_color_override("font_color", Color(0.58, 0.90, 1.0))
+	rv.add_child(gh)
+	grid_preview = HitGridPreviewType.new()
+	rv.add_child(grid_preview)
+
+	err_lbl = Label.new()
+	err_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	err_lbl.add_theme_color_override("font_color", Color(1.0, 0.42, 0.36))
+	err_lbl.visible = false
+	rv.add_child(err_lbl)
+
+	save_btn = Button.new()
+	save_btn.text = "Save Class to BuShips Catalog"
+	save_btn.custom_minimum_size = Vector2(0.0, 36.0)
+	save_btn.add_theme_color_override("font_color", Color(0.45, 1.0, 0.68))
+	save_btn.pressed.connect(_on_save_pressed)
+	rv.add_child(save_btn)
+
+
+func refresh(st: StrategicStateType) -> void:
+	state = st
+	if state == null or saved_list_box == null:
+		return
+	if working_design.is_empty():
+		working_design = ShipDesignerType.make_default_design("ca", state.player_faction)
+	# Populate clone dropdown with faction's historical classes
+	clone_opt.clear()
+	var fdef: Dictionary = StrategicStateType.FACTION_DEFS[state.player_faction]
+	var pool: Array = fdef.get("ship_pool", [])
+	for i in range(pool.size()):
+		var cid := str(pool[i])
+		clone_opt.add_item(StrategicStateType.class_label(cid))
+		clone_opt.set_item_metadata(i, cid)
+	_refresh_saved_list()
+	_refresh_editor()
+
+
+func _refresh_saved_list() -> void:
+	for ch in saved_list_box.get_children():
+		ch.queue_free()
+	var any := false
+	for did in state.custom_designs.keys():
+		var cd: Dictionary = state.custom_designs[did]
+		if str(cd.get("faction", "")) != state.player_faction:
+			continue
+		any = true
+		var b := Button.new()
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		b.text = state.class_label_for(str(did))
+		var cap_d := cd.duplicate(true)
+		b.pressed.connect(func() -> void:
+			working_design = cap_d.duplicate(true)
+			_refresh_editor()
+		)
+		saved_list_box.add_child(b)
+	if not any:
+		var e := Label.new()
+		e.text = "No custom classes yet. Design one and click Save!"
+		e.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		e.add_theme_font_size_override("font_size", 11)
+		e.add_theme_color_override("font_color", Color(0.66, 0.76, 0.86))
+		saved_list_box.add_child(e)
+
+
+func _refresh_editor() -> void:
+	if state == null or slots_box == null:
+		return
+	var emp: Dictionary = state.empires.get(state.player_faction, {})
+	var ev := ShipDesignerType.evaluate_design(working_design, emp)
+	var d: Dictionary = ev["design"]
+	working_design = d
+	if name_edit.text != str(d["name"]):
+		name_edit.text = str(d["name"])
+	var hf := str(d["hull_frame"])
+	var fdef: Dictionary = ShipDesignerType.HULL_FRAMES[hf]
+	arch_lbl.text = "%s Frame (%s) · Conventional Architecture (Pod-Layer requires future new-keel hull)" % [
+		str(fdef["label"]), str(fdef["role"])]
+
+	var s_used := int(ev["space_used"])
+	var s_max := int(ev["space_max"])
+	space_lbl.text = "Internal Space: %d / %d" % [s_used, s_max]
+	space_lbl.add_theme_color_override("font_color", Color(1.0, 0.42, 0.36) if s_used > s_max else Color(0.50, 1.0, 0.72))
+	space_bar.max_value = float(s_max)
+	space_bar.value = float(mini(s_used, s_max))
+
+	for ch in slots_box.get_children():
+		ch.queue_free()
+	var slot_specs := [
+		["broadside_missiles", "Broadside Missiles (per side)", 0, int(fdef["max_bm"]), 1, "Missile launchers on Port & Starboard broadsides. Sets main volley size."],
+		["broadside_lasers", "Broadside Lasers (per side)", 0, int(fdef["max_bl"]), 1, "Close-in laser mounts (1-column beam span)."],
+		["broadside_grasers", "Broadside Grasers (per side)", 0, int(fdef["max_bg"]), 1, "Heavy capital grasers (3-column beam span). BuRes Energy Lv 2+ trims space cost 10%."],
+		["chase_missiles", "Chase Missiles (Fwd & Aft)", 0, int(fdef["max_cm_w"]), 1, "Hammerhead missile launchers for pursuit and stern defense."],
+		["chase_lasers", "Chase Lasers (Fwd & Aft)", 0, int(fdef["max_cl_w"]), 1, "Hammerhead laser mounts."],
+		["chase_grasers", "Chase Grasers (Fwd & Aft)", 0, int(fdef["max_cg_w"]), 1, "Heavy hammerhead grasers (CA+ hulls)."],
+		["salvo_depth", "Magazine Depth (salvos/tube)", 10, 30, 2, "Total salvos per launcher. Deeper magazines carry more missiles but add more volatile 'mag' boxes to your hit-location grid!"],
+		["cm_depth", "Countermissile Storage Tier", 1, 4, 1, "Size of onboard countermissile magazines for long engagements."],
+		["pd_clusters", "Point Defense Clusters", 1, int(fdef["max_pd"]), 1, "Close-in laser clusters per broadside that shoot down incoming missiles."],
+		["cm_launchers", "Countermissile Launchers", 1, int(fdef["max_cml"]), 1, "Active countermissile launchers per broadside."],
+		["ecm_suite", "ECM Jamming Suite", 1, int(fdef["max_ecm"]), 1, "Electronic warfare track strength against hostile missile guidance."],
+		["decoys", "Decoy Racks (per broadside)", 0, int(fdef["max_decoys"]), 1, "Expendable missile decoys that shift ECM columns on large salvos."],
+		["sidewall_tier", "Sidewall Generator Tier", 1, int(fdef["max_sidewall"]), 1, "Deflects incoming hits. Tier 5 unlocks at BuRes Defenses Lv 2."],
+		["core_armor", "Core Armor Thickness", 0, int(fdef["max_armor"]), 1, "Extra damage points required to pierce into or out of the inner core (SI/Bridge/CIC)."],
+		["drive_tier", "Impeller Drive Rating", 1, 3, 1, "1=Standard, 2=High-Output (+1 thrust), 3=Overdrive (+2 thrust, unlocks at BuRes Propulsion Lv 2)."],
+	]
+	for sp in slot_specs:
+		var key := str(sp[0])
+		var lbl_txt := str(sp[1])
+		var min_v := int(sp[2])
+		var max_v := int(sp[3])
+		var step_v := int(sp[4])
+		var tip := str(sp[5])
+		if max_v <= 0 and min_v == 0:
+			continue
+		var cur_v := int(d[key])
+		var hb := HBoxContainer.new()
+		hb.add_theme_constant_override("separation", 6)
+		slots_box.add_child(hb)
+		var l := Label.new()
+		l.text = lbl_txt
+		l.tooltip_text = tip
+		l.mouse_filter = Control.MOUSE_FILTER_STOP
+		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		hb.add_child(l)
+		var minus_b := Button.new()
+		minus_b.text = "-"
+		minus_b.custom_minimum_size = Vector2(30.0, 0.0)
+		minus_b.disabled = cur_v <= min_v
+		var cap_k := key
+		var cap_step := step_v
+		minus_b.pressed.connect(func() -> void:
+			working_design[cap_k] = int(working_design[cap_k]) - cap_step
+			_refresh_editor()
+		)
+		hb.add_child(minus_b)
+		var vl := Label.new()
+		vl.text = "%d" % cur_v
+		vl.custom_minimum_size = Vector2(36.0, 0.0)
+		vl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		vl.add_theme_color_override("font_color", Color(1.0, 0.90, 0.45))
+		hb.add_child(vl)
+		var plus_b := Button.new()
+		plus_b.text = "+"
+		plus_b.custom_minimum_size = Vector2(30.0, 0.0)
+		plus_b.disabled = cur_v >= max_v
+		plus_b.pressed.connect(func() -> void:
+			working_design[cap_k] = int(working_design[cap_k]) + cap_step
+			_refresh_editor()
+		)
+		hb.add_child(plus_b)
+
+	specs_box.text = "\n".join(PackedStringArray([
+		"[b]Displacement:[/b] %d kt  (Scale %d · %d Hull Boxes)" % [roundi(float(ev["tons"]) / 1000.0), int(ev["scale"]), int(ev["hull_boxes"])],
+		"[b]Broadside:[/b] %dM · %dL · %dG   |   [b]Chase:[/b] %dM · %dL · %dG" % [
+			int(d["broadside_missiles"]), int(d["broadside_lasers"]), int(d["broadside_grasers"]),
+			int(d["chase_missiles"]), int(d["chase_lasers"]), int(d["chase_grasers"])],
+		"[b]Magazines:[/b] %d Missiles (Size %d) · %d Countermissiles" % [int(ev["total_missiles"]), int(ev["missile_size"]), int(ev["total_cms"])],
+		"[b]Defenses:[/b] Sidewall %d · Core Armor %d · PD %d · CM %d · ECM %d" % [
+			int(ev["sidewall_start"]), int(ev["core_armor"]), int(d["pd_clusters"]), int(d["cm_launchers"]), int(d["ecm_suite"])],
+		"[b]Propulsion:[/b] Max Thrust %d   |   [b]Combat Rating:[/b] %.0f" % [int(ev["max_thrust"]), float(ev["combat_power"])],
+		"",
+		"[color=#ffe066][b]SHIPYARD BUILD REQUIREMENTS[/b][/color]",
+		"  Cost: [b]%d Cr[/b] · [b]%d Spares[/b] · [b]%d Crew[/b]" % [int(ev["cost_cr"]), int(ev["cost_spares"]), int(ev["crew_req"])],
+		"  Build Time: [b]%d days[/b] (Tier %d Yard · %d slip%s)" % [
+			roundi(float(ev["build_days"])), int(ev["min_yard_tier"]), int(ev["slip_weight"]), "" if int(ev["slip_weight"]) == 1 else "s"],
+		"  Annual Hull Upkeep: [color=#ff9a76]-%d Cr/yr[/color]" % int(ev["upkeep_cr"]),
+	]))
+
+	grid_preview.set_rows(ShipDesignerType.generate_hit_location_rows(d))
+	var ok := bool(ev["valid"])
+	err_lbl.visible = not ok
+	err_lbl.text = str(ev["error"])
+	save_btn.disabled = not ok
+	GameSettingsType.apply_scale_to_tree(self)
+
+
+func _on_save_pressed() -> void:
+	if state == null:
+		return
+	working_design["name"] = name_edit.text
+	working_design["faction"] = state.player_faction
+	var res := state.register_custom_design(working_design)
+	if bool(res.get("ok", false)):
+		working_design = (res["design"] as Dictionary).duplicate(true)
+		_refresh_saved_list()
+		_refresh_editor()
+	design_saved.emit(str(res.get("msg", "")))
