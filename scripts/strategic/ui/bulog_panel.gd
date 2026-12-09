@@ -1,19 +1,42 @@
-# Build 109 (Slice 2): BuLog UI Panel — World Production Focuses, Naval Depots & Fleet Resupply.
+# Build 109/112 (Slices 2 & 4): BuLog UI Panel — World Production Focuses, Naval Depots, Fleet Resupply & Physical Military Supply Convoys.
 class_name BuLogPanel
 extends VBoxContainer
 
 const StrategicStateType = preload("res://scripts/strategic/strategic_state.gd")
 const BuLogType = preload("res://scripts/strategic/bulog_system.gd")
+const LogisticsConvoysType = preload("res://scripts/strategic/logistics_convoys.gd")
 
 signal changed(msg: String)
 
 var state: StrategicStateType
+var active_mode := "production" # "production" | "convoys"
 
+var mode_prod_btn: Button
+var mode_conv_btn: Button
 var summary_lbl: Label
 var buy_msl_btn: Button
 var buy_spr_btn: Button
+
+# Mode 1: Production & Depots
+var prod_root: VBoxContainer
 var sys_list_box: VBoxContainer
 var resupply_box: VBoxContainer
+
+# Mode 2: Military Supply Convoys
+var convoy_root: VBoxContainer
+var origin_opt: OptionButton
+var cargo_opt: OptionButton
+var dest_opt: OptionButton
+var escort_opt: OptionButton
+var repeat_chk: CheckBox
+var cargo_desc_lbl: Label
+var dispatch_btn: Button
+var active_convoys_box: VBoxContainer
+var civ_summary_lbl: Label
+
+var _origin_ids: Array = []
+var _dest_specs: Array = [] # [{"kind": "fleet"|"sys", "id": String}]
+var _escort_ids: Array = []
 
 
 func _init() -> void:
@@ -40,40 +63,70 @@ func _card_style(border: Color = Color(0.24, 0.48, 0.68, 0.7)) -> StyleBoxFlat:
 
 
 func _build_ui() -> void:
-	var top := HBoxContainer.new()
-	top.add_theme_constant_override("separation", 10)
-	add_child(top)
+	# Top mode bar + monthly yield + emergency procurement
+	var mode_row := HBoxContainer.new()
+	mode_row.add_theme_constant_override("separation", 8)
+	add_child(mode_row)
+	mode_prod_btn = Button.new()
+	mode_prod_btn.text = "World Production & Depots"
+	mode_prod_btn.pressed.connect(func() -> void:
+		active_mode = "production"
+		_sync_mode_visibility()
+		if state != null:
+			refresh(state)
+	)
+	mode_row.add_child(mode_prod_btn)
+	mode_conv_btn = Button.new()
+	mode_conv_btn.text = "Military Supply Convoys"
+	mode_conv_btn.tooltip_text = "Dispatch physical Missiles, Spares & Personnel supply convoys (escortable & raidable) to deployed fleets or forward systems."
+	mode_conv_btn.pressed.connect(func() -> void:
+		active_mode = "convoys"
+		_sync_mode_visibility()
+		if state != null:
+			refresh(state)
+	)
+	mode_row.add_child(mode_conv_btn)
+
 	summary_lbl = Label.new()
 	summary_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	summary_lbl.add_theme_font_size_override("font_size", 14)
+	summary_lbl.add_theme_font_size_override("font_size", 13)
 	summary_lbl.add_theme_color_override("font_color", Color(0.62, 0.92, 1.0))
-	top.add_child(summary_lbl)
+	mode_row.add_child(summary_lbl)
 
 	buy_msl_btn = Button.new()
-	buy_msl_btn.text = "Buy +%d Missiles (%d Cr)" % [BuLogType.EMERGENCY_MISSILES_QTY, BuLogType.EMERGENCY_MISSILES_CR]
+	buy_msl_btn.text = "Buy +%d Msl (%d Cr)" % [BuLogType.EMERGENCY_MISSILES_QTY, BuLogType.EMERGENCY_MISSILES_CR]
+	buy_msl_btn.tooltip_text = "Emergency civilian contract: instantly purchase +%d Missiles for %d Cr." % [BuLogType.EMERGENCY_MISSILES_QTY, BuLogType.EMERGENCY_MISSILES_CR]
 	buy_msl_btn.pressed.connect(func() -> void:
 		if state == null:
 			return
 		var res := BuLogType.emergency_procurement(state, state.player_faction, "missiles")
 		changed.emit(str(res.get("msg", "")))
 	)
-	top.add_child(buy_msl_btn)
+	mode_row.add_child(buy_msl_btn)
 
 	buy_spr_btn = Button.new()
-	buy_spr_btn.text = "Buy +%d Spares (%d Cr)" % [BuLogType.EMERGENCY_SPARES_QTY, BuLogType.EMERGENCY_SPARES_CR]
+	buy_spr_btn.text = "Buy +%d Spr (%d Cr)" % [BuLogType.EMERGENCY_SPARES_QTY, BuLogType.EMERGENCY_SPARES_CR]
+	buy_spr_btn.tooltip_text = "Emergency civilian contract: instantly purchase +%d Spares for %d Cr." % [BuLogType.EMERGENCY_SPARES_QTY, BuLogType.EMERGENCY_SPARES_CR]
 	buy_spr_btn.pressed.connect(func() -> void:
 		if state == null:
 			return
 		var res := BuLogType.emergency_procurement(state, state.player_faction, "spares")
 		changed.emit(str(res.get("msg", "")))
 	)
-	top.add_child(buy_spr_btn)
+	mode_row.add_child(buy_spr_btn)
+
+	# --- MODE 1: WORLD PRODUCTION & DEPOTS ---
+	prod_root = VBoxContainer.new()
+	prod_root.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	prod_root.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	prod_root.add_theme_constant_override("separation", 8)
+	add_child(prod_root)
 
 	var sys_panel := PanelContainer.new()
 	sys_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	sys_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	sys_panel.add_theme_stylebox_override("panel", _card_style(Color(0.28, 0.56, 0.78, 0.78)))
-	add_child(sys_panel)
+	prod_root.add_child(sys_panel)
 	var sv := VBoxContainer.new()
 	sys_panel.add_child(sv)
 	var sl := Label.new()
@@ -89,9 +142,9 @@ func _build_ui() -> void:
 	sc.add_child(sys_list_box)
 
 	var res_panel := PanelContainer.new()
-	res_panel.custom_minimum_size = Vector2(0.0, 130.0)
+	res_panel.custom_minimum_size = Vector2(0.0, 125.0)
 	res_panel.add_theme_stylebox_override("panel", _card_style(Color(0.35, 0.72, 0.55, 0.78)))
-	add_child(res_panel)
+	prod_root.add_child(res_panel)
 	var rv := VBoxContainer.new()
 	res_panel.add_child(rv)
 	var rl := Label.new()
@@ -106,19 +159,184 @@ func _build_ui() -> void:
 	resupply_box.add_theme_constant_override("separation", 4)
 	rsc.add_child(resupply_box)
 
+	# --- MODE 2: PHYSICAL MILITARY SUPPLY CONVOYS ---
+	convoy_root = VBoxContainer.new()
+	convoy_root.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	convoy_root.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	convoy_root.add_theme_constant_override("separation", 8)
+	convoy_root.visible = false
+	add_child(convoy_root)
+
+	var disp_panel := PanelContainer.new()
+	disp_panel.add_theme_stylebox_override("panel", _card_style(Color(0.95, 0.74, 0.32, 0.82)))
+	convoy_root.add_child(disp_panel)
+	var dv := VBoxContainer.new()
+	dv.add_theme_constant_override("separation", 6)
+	disp_panel.add_child(dv)
+	var dl := Label.new()
+	dl.text = "DISPATCH PHYSICAL MILITARY LOGISTICS CONVOY (Resupply Deployed Fleets & Forward Systems)"
+	dl.add_theme_color_override("font_color", Color(1.0, 0.86, 0.44))
+	dv.add_child(dl)
+
+	var grid := GridContainer.new()
+	grid.columns = 4
+	grid.add_theme_constant_override("h_separation", 10)
+	grid.add_theme_constant_override("v_separation", 6)
+	dv.add_child(grid)
+
+	var l_orig := Label.new()
+	l_orig.text = "Origin System:"
+	grid.add_child(l_orig)
+	origin_opt = OptionButton.new()
+	origin_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	origin_opt.item_selected.connect(func(_idx: int) -> void: _refresh_escort_picker())
+	grid.add_child(origin_opt)
+
+	var l_cargo := Label.new()
+	l_cargo.text = "Cargo Package:"
+	grid.add_child(l_cargo)
+	cargo_opt = OptionButton.new()
+	cargo_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	for ck in LogisticsConvoysType.CARGO_ORDER:
+		var pk: Dictionary = LogisticsConvoysType.CARGO_PACKAGES[ck]
+		cargo_opt.add_item(str(pk["label"]))
+	cargo_opt.item_selected.connect(func(_idx: int) -> void: _update_cargo_desc())
+	grid.add_child(cargo_opt)
+
+	var l_dest := Label.new()
+	l_dest.text = "Destination:"
+	grid.add_child(l_dest)
+	dest_opt = OptionButton.new()
+	dest_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	grid.add_child(dest_opt)
+
+	var l_esc := Label.new()
+	l_esc.text = "Escort Fleet:"
+	grid.add_child(l_esc)
+	escort_opt = OptionButton.new()
+	escort_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	grid.add_child(escort_opt)
+
+	var foot_hb := HBoxContainer.new()
+	foot_hb.add_theme_constant_override("separation", 12)
+	dv.add_child(foot_hb)
+	cargo_desc_lbl = Label.new()
+	cargo_desc_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	cargo_desc_lbl.add_theme_font_size_override("font_size", 11)
+	cargo_desc_lbl.add_theme_color_override("font_color", Color(0.80, 0.90, 0.98))
+	foot_hb.add_child(cargo_desc_lbl)
+	repeat_chk = CheckBox.new()
+	repeat_chk.text = "Auto-Repeat"
+	repeat_chk.tooltip_text = "Automatically launch another convoy along the same route when this delivery completes."
+	foot_hb.add_child(repeat_chk)
+	dispatch_btn = Button.new()
+	dispatch_btn.text = "Dispatch Supply Convoy"
+	dispatch_btn.add_theme_color_override("font_color", Color(0.48, 1.0, 0.72))
+	dispatch_btn.pressed.connect(_on_dispatch_pressed)
+	foot_hb.add_child(dispatch_btn)
+
+	var act_panel := PanelContainer.new()
+	act_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	act_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	act_panel.add_theme_stylebox_override("panel", _card_style(Color(0.32, 0.62, 0.85, 0.78)))
+	convoy_root.add_child(act_panel)
+	var av := VBoxContainer.new()
+	act_panel.add_child(av)
+	var al := Label.new()
+	al.text = "ACTIVE MILITARY SUPPLY CONVOYS IN TRANSIT"
+	al.add_theme_color_override("font_color", Color(0.58, 0.92, 1.0))
+	av.add_child(al)
+	var asc := ScrollContainer.new()
+	asc.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	av.add_child(asc)
+	active_convoys_box = VBoxContainer.new()
+	active_convoys_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	active_convoys_box.add_theme_constant_override("separation", 5)
+	asc.add_child(active_convoys_box)
+
+	var civ_panel := PanelContainer.new()
+	civ_panel.add_theme_stylebox_override("panel", _card_style(Color(0.32, 0.68, 0.64, 0.72)))
+	convoy_root.add_child(civ_panel)
+	civ_summary_lbl = Label.new()
+	civ_summary_lbl.add_theme_font_size_override("font_size", 12)
+	civ_summary_lbl.add_theme_color_override("font_color", Color(0.76, 0.95, 0.92))
+	civ_panel.add_child(civ_summary_lbl)
+
+	_sync_mode_visibility()
+
+
+func _sync_mode_visibility() -> void:
+	if prod_root == null or convoy_root == null:
+		return
+	prod_root.visible = (active_mode == "production")
+	convoy_root.visible = (active_mode == "convoys")
+	mode_prod_btn.modulate = Color(0.45, 1.0, 0.72) if active_mode == "production" else Color(0.78, 0.84, 0.90)
+	mode_conv_btn.modulate = Color(1.0, 0.88, 0.42) if active_mode == "convoys" else Color(0.78, 0.84, 0.90)
+
+
+func _update_cargo_desc() -> void:
+	if cargo_opt == null or cargo_desc_lbl == null:
+		return
+	var idx := clampi(cargo_opt.selected, 0, LogisticsConvoysType.CARGO_ORDER.size() - 1)
+	var ck := str(LogisticsConvoysType.CARGO_ORDER[idx])
+	var pk: Dictionary = LogisticsConvoysType.CARGO_PACKAGES[ck]
+	cargo_desc_lbl.text = str(pk["desc"])
+
+
+func _refresh_escort_picker() -> void:
+	if escort_opt == null or state == null:
+		return
+	escort_opt.clear()
+	_escort_ids.clear()
+	escort_opt.add_item("None (Unescorted — Vulnerable to Raiders)")
+	_escort_ids.append("")
+	if origin_opt.selected < 0 or origin_opt.selected >= _origin_ids.size():
+		return
+	var orig_sid := str(_origin_ids[origin_opt.selected])
+	for flt_item in state.fleets_in_system(orig_sid):
+		var flt: Dictionary = flt_item
+		if str(flt.get("faction", "")) == state.player_faction:
+			escort_opt.add_item("%s (%d ships)" % [str(flt["name"]), (flt["ships"] as Array).size()])
+			_escort_ids.append(str(flt["id"]))
+
+
+func _on_dispatch_pressed() -> void:
+	if state == null or _origin_ids.is_empty() or _dest_specs.is_empty():
+		return
+	var o_idx := clampi(origin_opt.selected, 0, _origin_ids.size() - 1)
+	var c_idx := clampi(cargo_opt.selected, 0, LogisticsConvoysType.CARGO_ORDER.size() - 1)
+	var d_idx := clampi(dest_opt.selected, 0, _dest_specs.size() - 1)
+	var e_idx := clampi(escort_opt.selected, 0, maxi(0, _escort_ids.size() - 1))
+	var orig_sid := str(_origin_ids[o_idx])
+	var cargo_k := str(LogisticsConvoysType.CARGO_ORDER[c_idx])
+	var dspec: Dictionary = _dest_specs[d_idx]
+	var tfid := str(dspec["id"]) if str(dspec["kind"]) == "fleet" else ""
+	var tsid := str(dspec["id"]) if str(dspec["kind"]) == "sys" else ""
+	var efid := str(_escort_ids[e_idx]) if e_idx < _escort_ids.size() else ""
+	var res := LogisticsConvoysType.dispatch_convoy(state, state.player_faction, orig_sid, cargo_k, tfid, tsid, efid, repeat_chk.button_pressed)
+	changed.emit(str(res.get("msg", "")))
+
 
 func refresh(st: StrategicStateType) -> void:
 	state = st
 	if state == null or sys_list_box == null:
 		return
+	_sync_mode_visibility()
 	var pf := state.player_faction
 	var emp: Dictionary = state.empires[pf]
 	var proj := BuLogType.projected_monthly_output(state, pf)
-	summary_lbl.text = "Monthly Empire Yield:  +%d Cr Trade  ·  +%d Missiles/mo  ·  +%d Spares/mo" % [
+	summary_lbl.text = "Yield: +%d Cr · +%d Msl · +%d Spr /mo" % [
 		roundi(float(proj["econ_cr"])), int(proj["missiles"]), int(proj["spares"])]
 	buy_msl_btn.disabled = float(emp["treasury"]) < float(BuLogType.EMERGENCY_MISSILES_CR)
 	buy_spr_btn.disabled = float(emp["treasury"]) < float(BuLogType.EMERGENCY_SPARES_CR)
 
+	if active_mode == "production":
+		_refresh_production(pf, emp, proj)
+	else:
+		_refresh_convoys(pf)
+
+
+func _refresh_production(pf: String, emp: Dictionary, proj: Dictionary) -> void:
 	for ch in sys_list_box.get_children():
 		ch.queue_free()
 	for row_item in (proj["by_system"] as Array):
@@ -127,15 +345,18 @@ func refresh(st: StrategicStateType) -> void:
 		var sys: Dictionary = state.systems[sid]
 		var cur_foc := str(r["focus"])
 		var depot_lv := int(r["depot_level"])
+		var raid_m := int(r.get("raid_msl_months", 0))
+		var raid_s := int(r.get("raid_spr_months", 0))
 		var pc := PanelContainer.new()
-		pc.add_theme_stylebox_override("panel", _card_style(Color(0.24, 0.44, 0.62, 0.72)))
+		var b_col := Color(0.95, 0.36, 0.32, 0.85) if (raid_m > 0 or raid_s > 0) else Color(0.24, 0.44, 0.62, 0.72)
+		pc.add_theme_stylebox_override("panel", _card_style(b_col))
 		sys_list_box.add_child(pc)
 		var hb := HBoxContainer.new()
 		hb.add_theme_constant_override("separation", 8)
 		pc.add_child(hb)
 
 		var vb := VBoxContainer.new()
-		vb.custom_minimum_size = Vector2(240.0, 0.0)
+		vb.custom_minimum_size = Vector2(248.0, 0.0)
 		hb.add_child(vb)
 		var yard_tag := " [YARD]" if bool(sys.get("shipyard", false)) else ""
 		var l1 := Label.new()
@@ -147,6 +368,17 @@ func refresh(st: StrategicStateType) -> void:
 		l2.add_theme_font_size_override("font_size", 11)
 		l2.add_theme_color_override("font_color", Color(0.95, 0.86, 0.48))
 		vb.add_child(l2)
+		if raid_m > 0 or raid_s > 0:
+			var r_bits := PackedStringArray()
+			if raid_m > 0:
+				r_bits.append("Munitions Raided -50%% (%d mo)" % raid_m)
+			if raid_s > 0:
+				r_bits.append("Spares/Yard Raided (%d mo)" % raid_s)
+			var l_raid := Label.new()
+			l_raid.text = "RAID DAMAGE: " + ", ".join(r_bits)
+			l_raid.add_theme_font_size_override("font_size", 10)
+			l_raid.add_theme_color_override("font_color", Color(1.0, 0.48, 0.42))
+			vb.add_child(l_raid)
 
 		var f_row := HBoxContainer.new()
 		f_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -227,3 +459,105 @@ func refresh(st: StrategicStateType) -> void:
 		ok.add_theme_font_size_override("font_size", 11)
 		ok.add_theme_color_override("font_color", Color(0.58, 0.86, 0.70))
 		resupply_box.add_child(ok)
+
+
+func _refresh_convoys(pf: String) -> void:
+	var prev_orig := str(_origin_ids[origin_opt.selected]) if (origin_opt.selected >= 0 and origin_opt.selected < _origin_ids.size()) else ""
+	origin_opt.clear()
+	_origin_ids.clear()
+	for sid in state.systems.keys():
+		var s: Dictionary = state.systems[sid]
+		if str(s.get("owner", "")) == pf:
+			origin_opt.add_item(str(s["name"]))
+			_origin_ids.append(str(sid))
+	if prev_orig != "" and _origin_ids.has(prev_orig):
+		origin_opt.select(_origin_ids.find(prev_orig))
+	elif not _origin_ids.is_empty():
+		origin_opt.select(0)
+
+	dest_opt.clear()
+	_dest_specs.clear()
+	for fid in state.fleets.keys():
+		var flt: Dictionary = state.fleets[fid]
+		if str(flt.get("faction", "")) != pf:
+			continue
+		var loc_n := str((state.systems.get(str(flt["system_id"]), {}) as Dictionary).get("name", "?"))
+		dest_opt.add_item("[Fleet] %s (@ %s)" % [str(flt["name"]), loc_n])
+		_dest_specs.append({"kind": "fleet", "id": str(fid)})
+	for sid in state.systems.keys():
+		var s: Dictionary = state.systems[sid]
+		var ow := str(s.get("owner", ""))
+		if ow == pf or ow == "" or ow == "neutral":
+			var tag := "Home" if ow == pf else ("Frontier" if ow == "" else "Neutral")
+			dest_opt.add_item("[%s] %s" % [tag, str(s["name"])])
+			_dest_specs.append({"kind": "sys", "id": str(sid)})
+	if not _dest_specs.is_empty():
+		dest_opt.select(0)
+
+	_refresh_escort_picker()
+	_update_cargo_desc()
+	dispatch_btn.disabled = _origin_ids.is_empty() or _dest_specs.is_empty()
+
+	# Active friendly convoys list
+	for ch in active_convoys_box.get_children():
+		ch.queue_free()
+	var my_count := 0
+	for cid in state.convoys.keys():
+		var cnv: Dictionary = state.convoys[cid]
+		if str(cnv.get("faction", "")) != pf:
+			continue
+		my_count += 1
+		var pc := PanelContainer.new()
+		pc.add_theme_stylebox_override("panel", _card_style(Color(0.32, 0.56, 0.78, 0.75)))
+		active_convoys_box.add_child(pc)
+		var hb := HBoxContainer.new()
+		hb.add_theme_constant_override("separation", 8)
+		pc.add_child(hb)
+		var info := Label.new()
+		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var tgt_n := str((state.systems.get(str(cnv.get("target_sys_id", "")), {}) as Dictionary).get("name", "?"))
+		var leg_txt := ""
+		if str(cnv.get("transit_to", "")) != "":
+			var rem := maxf(0.1, float(cnv.get("transit_days", 1.0)) - float(cnv.get("transit_progress", 0.0)))
+			var next_n := str((state.systems.get(str(cnv["transit_to"]), {}) as Dictionary).get("name", "?"))
+			leg_txt = "-> %s (%.1fd) -> Final: %s" % [next_n, rem, tgt_n]
+		else:
+			leg_txt = "@ %s" % tgt_n
+		var esc_id := str(cnv.get("escort_fleet_id", ""))
+		var esc_lbl := "Escort: %s" % str((state.fleets[esc_id] as Dictionary)["name"]) if (esc_id != "" and state.fleets.has(esc_id)) else "UNESCORTED"
+		var rep_tag := " [AUTO-REPEAT]" if bool(cnv.get("auto_repeat", false)) else ""
+		info.text = "%s [%s]  %s  ·  %s%s" % [str(cnv["name"]), LogisticsConvoysType.cargo_summary(cnv), leg_txt, esc_lbl, rep_tag]
+		info.add_theme_color_override("font_color", Color(0.92, 0.96, 1.0) if esc_id != "" else Color(1.0, 0.84, 0.45))
+		hb.add_child(info)
+		var rbtn := Button.new()
+		rbtn.text = "Recall"
+		rbtn.tooltip_text = "Recall convoy and return 80% of loaded Missiles/Spares (and 100% Crew) to stockpiles."
+		var cap_cid := str(cid)
+		rbtn.pressed.connect(func() -> void:
+			var res := LogisticsConvoysType.cancel_convoy(state, state.player_faction, cap_cid)
+			changed.emit(str(res.get("msg", "")))
+		)
+		hb.add_child(rbtn)
+	if my_count == 0:
+		var none_l := Label.new()
+		none_l.text = "No active military supply convoys. Dispatch one above to rearm, repair, or reinforce deployed forward fleets!"
+		none_l.add_theme_font_size_override("font_size", 11)
+		none_l.add_theme_color_override("font_color", Color(0.68, 0.82, 0.92))
+		active_convoys_box.add_child(none_l)
+
+	# Civilian traffic overview
+	var my_traders := 0
+	var tot_traders := 0
+	var prospectors := 0
+	for item in state.civilian_ships:
+		if typeof(item) != TYPE_DICTIONARY:
+			continue
+		var cd: Dictionary = item
+		if str(cd.get("kind", "trader")) == "prospector":
+			prospectors += 1
+		else:
+			tot_traders += 1
+			if str(cd.get("faction", "")) == pf:
+				my_traders += 1
+	civ_summary_lbl.text = "Autonomous Galaxy Shipping:  %d Friendly Merchants (%d Total Traders)  ·  %d Frontier Prospectors surveying unclaimed systems  ·  Keep patrol fleets on key lanes to deter pirates!" % [
+		my_traders, tot_traders, prospectors]

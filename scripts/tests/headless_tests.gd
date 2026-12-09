@@ -45,6 +45,10 @@ const SettingsOverlayType = preload("res://scripts/ui/settings_overlay.gd")
 const ShipDesignerType = preload("res://scripts/strategic/ship_designer.gd")
 const ShipDesignerPanelType = preload("res://scripts/strategic/ui/ship_designer_panel.gd")
 const ShipDossierModalType = preload("res://scripts/strategic/ui/ship_dossier_modal.gd")
+const CivilianTrafficType = preload("res://scripts/strategic/civilian_traffic.gd")
+const LogisticsConvoysType = preload("res://scripts/strategic/logistics_convoys.gd")
+const FrontierOpsType = preload("res://scripts/strategic/frontier_ops.gd")
+const BuLogPanelType = preload("res://scripts/strategic/ui/bulog_panel.gd")
 
 # ContactManager.Quality values, copied so the test does not depend on enum access through preload.
 const Q_UNDETECTED := 0
@@ -111,6 +115,7 @@ func _initialize() -> void:
 	_test_build_109_strategic_slice2()
 	_test_build_110_settings_and_fleet_sync()
 	_test_build_111_ship_designer_and_polish()
+	_test_build_112_living_galaxy_slice4()
 	print("Headless tests: %d passed, %d failed." % [passes, failures])
 	quit(1 if failures > 0 else 0)
 
@@ -1384,6 +1389,175 @@ func _test_build_111_ship_designer_and_polish() -> void:
 	smap.bind_state(st)
 	_check(smap.floating_layer != null and smap.floating_layer.get_child_count() == 3, "Build 111 UI: Star Map mounts all 3 movable/resizable FloatingPanels cleanly")
 	smap.free()
+
+
+func _test_build_112_living_galaxy_slice4() -> void:
+	var st := StrategicStateType.new()
+	st.new_campaign("manticore", 1905)
+	var m_emp: Dictionary = st.empires["manticore"]
+	var h_emp: Dictionary = st.empires["haven"]
+	m_emp["treasury"] = 4000.0
+	m_emp["spares"] = 1200
+	m_emp["missiles"] = 3000
+
+	# 1. Autonomous Civilian Traders & Frontier Prospectors
+	var tr_cnt := 0
+	var pr_cnt := 0
+	for item in st.civilian_ships:
+		if str((item as Dictionary).get("kind", "")) == "prospector":
+			pr_cnt += 1
+		else:
+			tr_cnt += 1
+	_check(tr_cnt >= 6 and pr_cnt >= 2, "Build 112 Traffic: campaign initializes autonomous Civilian Traders and Frontier Prospectors")
+
+	# Direct survey test: Prospector completes survey of Endicott Belt (mineral/econ vein) and Marsh Drift (Pirate Base)
+	var end_s: Dictionary = st.systems["endicott"]
+	var old_econ := int(end_s["econ"])
+	var old_spr := int(end_s["spares_prod"])
+	CivilianTrafficType._complete_frontier_survey(st, {"name": "SV Test"}, "endicott")
+	_check(bool(end_s.get("surveyed", false)) and (int(end_s["econ"]) > old_econ or int(end_s["spares_prod"]) > old_spr),
+		"Build 112 Traffic: Frontier Prospector survey discovers permanent mineral or trade bonus on unclaimed star")
+	var marsh_s: Dictionary = st.systems["marsh"]
+	marsh_s["den_discovered"] = false
+	CivilianTrafficType._complete_frontier_survey(st, {"name": "SV Test"}, "marsh")
+	_check(bool(marsh_s.get("den_discovered", false)),
+		"Build 112 Traffic: Frontier Prospector unmasks hidden Pirate Base on Marsh Drift")
+
+	# 2. Physical Military Logistics Convoy + Escort lockstep + Field Resupply
+	var target_flt: Dictionary = st.fleets["flt_2"] # Basilisk Picket @ basilisk
+	var dmg_ship: Dictionary = (target_flt["ships"] as Array)[0]
+	dmg_ship["hull_pct"] = 55.0
+	dmg_ship["mag_pct"] = 30.0
+	dmg_ship["cm_pct"] = 40.0
+	dmg_ship["crew_pct"] = 65.0
+	var msl_before := int(m_emp["missiles"])
+	var spr_before := int(m_emp["spares"])
+	var disp := LogisticsConvoysType.dispatch_convoy(st, "manticore", "manticore", "mixed", "flt_2", "", "flt_1", false)
+	_check(bool(disp["ok"]) and int(m_emp["missiles"]) < msl_before and int(m_emp["spares"]) < spr_before,
+		"Build 112 Convoy: dispatching Mixed Supply Convoy deducts stockpile and launches convoy")
+	var c_id := str(disp["convoy_id"])
+	var esc_flt: Dictionary = st.fleets["flt_1"]
+	_check(str(esc_flt["transit_to"]) == str((st.convoys[c_id] as Dictionary)["transit_to"]),
+		"Build 112 Convoy: attached Escort Fleet departs in lockstep with supply convoy")
+	# Advance 1.0 day (Manticore <-> Basilisk wormhole is 0.25d!) so convoy arrives & resupplies Basilisk Picket
+	st.step_days(1.0)
+	_check(not st.convoys.has(c_id) and float(dmg_ship["hull_pct"]) > 80.0 and float(dmg_ship["mag_pct"]) > 95.0 and float(dmg_ship["crew_pct"]) > 95.0,
+		"Build 112 Convoy: delivered Mixed Convoy repairs hull and restores ammo & crew of forward fleet")
+
+	# 3. Convoy Ambush Interception + Cargo Capture Loot
+	h_emp["missiles"] = 2000
+	h_emp["spares"] = 500
+	# Clear Haven fleets out of Lovat and move RMN Trevor's Gate Patrol (flt_3) to Lovat to ambush a Haven convoy
+	for fid in st.fleets.keys():
+		var f: Dictionary = st.fleets[fid]
+		if str(f["faction"]) == "haven" and str(f["system_id"]) == "lovat":
+			f["system_id"] = "haven"
+			f["world_pos"] = Vector2((st.systems["haven"] as Dictionary)["pos"])
+	var rmn_raider: Dictionary = st.fleets["flt_3"]
+	rmn_raider["system_id"] = "lovat"
+	rmn_raider["world_pos"] = Vector2((st.systems["lovat"] as Dictionary)["pos"])
+	var h_conv := LogisticsConvoysType.dispatch_convoy(st, "haven", "haven", "missiles", "", "lovat", "", false)
+	_check(bool(h_conv["ok"]), "Build 112 Ambush: AI empire dispatches physical military supply convoy")
+	var h_cid := str(h_conv["convoy_id"])
+	var h_cnv: Dictionary = st.convoys[h_cid]
+	h_cnv["system_id"] = "lovat"
+	h_cnv["transit_to"] = ""
+	var amb_enc := LogisticsConvoysType.check_convoy_interception_for(st, h_cid, "lovat")
+	_check(str(amb_enc.get("encounter_kind", "")) == "convoy_ambush" and str(amb_enc.get("convoy_side", "")) == "hostile",
+		"Build 112 Ambush: friendly fleet in enemy convoy's system triggers convoy_ambush encounter")
+	var msl_pre_loot := int(m_emp["missiles"])
+	var c_uid := str(((amb_enc["convoy_ships"] as Array)[0] as Dictionary)["uid"])
+	st.apply_tactical_result(amb_enc, {
+		"outcome": "won",
+		"friendly_status": {},
+		"hostile_status": {c_uid: {"alive": false, "withdrawn": false, "hull_pct": 0.0, "mag_pct": 0.0, "cm_pct": 0.0}},
+	})
+	_check(not st.convoys.has(h_cid) and int(m_emp["missiles"]) >= msl_pre_loot + 150,
+		"Build 112 Ambush: destroying intercepted enemy convoy awards 60% captured cargo loot")
+
+	# 4. Targeted Enemy Depot Raiding (Munitions & Spares + Shipyard Slowdown + Cooldown)
+	var lovat_s: Dictionary = st.systems["lovat"]
+	var base_out := BuLogType.system_monthly_output(st, lovat_s, "haven")
+	var h_msl_pre := int(h_emp["missiles"])
+	var raid_m := FrontierOpsType.raid_enemy_depot(st, "manticore", "lovat", "munitions")
+	var after_m_out := BuLogType.system_monthly_output(st, lovat_s, "haven")
+	_check(bool(raid_m["ok"]) and int(h_emp["missiles"]) < h_msl_pre and int(lovat_s["raid_msl_months"]) == FrontierOpsType.RAID_PENALTY_MONTHS and int(after_m_out["missiles"]) < int(base_out["missiles"]),
+		"Build 112 Depot Raid: Munitions raid destroys enemy missiles and halves local missile output for 4 months")
+	var raid_cd := FrontierOpsType.raid_enemy_depot(st, "manticore", "lovat", "spares")
+	_check(not bool(raid_cd["ok"]), "Build 112 Depot Raid: 30-day cooldown blocks immediate repeat raid")
+	lovat_s["raid_cooldown_day"] = -999.0
+	var base_yard_spd := BuShipsType.yard_speed_mult(st, lovat_s, "haven")
+	var h_spr_pre := int(h_emp["spares"])
+	var raid_s := FrontierOpsType.raid_enemy_depot(st, "manticore", "lovat", "spares")
+	var after_yard_spd := BuShipsType.yard_speed_mult(st, lovat_s, "haven")
+	_check(bool(raid_s["ok"]) and int(h_emp["spares"]) < h_spr_pre and int(lovat_s["raid_spr_months"]) == FrontierOpsType.RAID_PENALTY_MONTHS and after_yard_spd < base_yard_spd * 0.70,
+		"Build 112 Depot Raid: Spares raid destroys enemy spares and slows local shipyard speed by 35%")
+
+	# 5. Hidden Pirate Base Assault (Schronienie) -> Destroying unlocks Claim Space Station!
+	# Clear roving pirate fleet out of Marsh Drift and move RMN fleet into Marsh Drift
+	for fid in st.fleets.keys():
+		var f: Dictionary = st.fleets[fid]
+		if str(f["faction"]) == "pirates" and str(f["system_id"]) == "marsh":
+			f["system_id"] = "talbott"
+			f["world_pos"] = Vector2((st.systems["talbott"] as Dictionary)["pos"])
+	rmn_raider["system_id"] = "marsh"
+	rmn_raider["world_pos"] = Vector2(marsh_s["pos"])
+	_check(not bool(FrontierOpsType.can_start_claim_station(st, "manticore", "marsh")["ok"]),
+		"Build 112 Frontier: cannot build Claim Space Station while Pirate Base is still alive")
+	var p_assault := FrontierOpsType.start_pirate_base_assault(st, "manticore", "marsh")
+	_check(bool(p_assault["ok"]) and str((p_assault["encounter"] as Dictionary)["encounter_kind"]) == "pirate_base",
+		"Build 112 Pirate Base: discovered Pirate Base triggers pirate_base assault with armed Schronienie station")
+	var p_enc: Dictionary = p_assault["encounter"]
+	var cr_pre := float(m_emp["treasury"])
+	var appr_pre := float(m_emp["approval"])
+	st.apply_tactical_result(p_enc, {
+		"outcome": "won",
+		"friendly_status": {},
+		"hostile_status": {str(p_enc["station_uid"]): {"alive": false, "withdrawn": false, "hull_pct": 0.0, "mag_pct": 0.0, "cm_pct": 0.0}},
+	})
+	_check(not bool(marsh_s["pirate_base_alive"]) and float(m_emp["treasury"]) >= cr_pre + float(FrontierOpsType.PIRATE_BASE_LOOT_CR) and float(m_emp["approval"]) > appr_pre,
+		"Build 112 Pirate Base: destroying Schronienie station clears Pirate Base and grants loot + Gov Approval")
+
+	# 6. Expensive Claim Space Station (950 Cr + 220 Spares + 180 days with guard fleet on station)
+	var cr_b4_clm := float(m_emp["treasury"])
+	var sp_b4_clm := int(m_emp["spares"])
+	var clm_res := FrontierOpsType.start_claim_station(st, "manticore", "marsh")
+	_check(bool(clm_res["ok"]) and is_equal_approx(float(m_emp["treasury"]), cr_b4_clm - float(FrontierOpsType.CLAIM_COST_CR)) and int(m_emp["spares"]) == sp_b4_clm - FrontierOpsType.CLAIM_COST_SPARES,
+		"Build 112 Claim Station: deducts 950 Cr + 220 Spares and starts 180-day construction on pacified star")
+	# Move guard fleet away -> construction pauses
+	rmn_raider["system_id"] = "manticore"
+	FrontierOpsType.step_days(st, 30.0)
+	_check(bool((st.claim_projects["marsh"] as Dictionary)["paused"]) and float((st.claim_projects["marsh"] as Dictionary)["days_done"]) < 0.1,
+		"Build 112 Claim Station: construction pauses when guard fleet leaves orbit")
+	# Return guard fleet & advance 185 days -> Marsh Drift flips to Manticore!
+	rmn_raider["system_id"] = "marsh"
+	FrontierOpsType.step_days(st, 185.0)
+	_check(not st.claim_projects.has("marsh") and str(marsh_s["owner"]) == "manticore" and bool(marsh_s["station"]),
+		"Build 112 Claim Station: completes after 180 guarded days, flipping system ownership & adding space station")
+
+	# 7. v4 Save/Load round-trip + BuLog & Map UI smoke tests
+	LogisticsConvoysType.dispatch_convoy(st, "manticore", "manticore", "spares", "", "sphinx", "", false)
+	var saved_v4 := st.to_dict()
+	var st_loaded := StrategicStateType.new()
+	_check(int(saved_v4["version"]) == 4 and st_loaded.from_dict(saved_v4) and st_loaded.convoys.size() == st.convoys.size() and st_loaded.civilian_ships.size() == st.civilian_ships.size(),
+		"Build 112 Save: v4 save/load round-trip preserves civilian traffic, active convoys, and frontier state")
+	var bl_ui := BuLogPanelType.new()
+	bl_ui._ready()
+	bl_ui.refresh(st_loaded)
+	bl_ui.active_mode = "convoys"
+	bl_ui.refresh(st_loaded)
+	_check(bl_ui.civ_summary_lbl.text.contains("Traders") and bl_ui.active_convoys_box.get_child_count() >= 1,
+		"Build 112 UI: BuLogPanel renders Production and Military Supply Convoys modes cleanly")
+	bl_ui.free()
+	var smap2 := StrategicMapUIType.new()
+	smap2._ready()
+	smap2.bind_state(st_loaded)
+	smap2.selected_sys_id = "endicott"
+	smap2._refresh_inspector()
+	_check(smap2.inspector_actions_box.get_child_count() >= 1,
+		"Build 112 UI: StrategicMapUI renders contextual Claim Station / Frontier Inspector actions cleanly")
+	smap2.free()
+
 
 
 

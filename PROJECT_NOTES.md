@@ -89,10 +89,10 @@ Working with the owner
 
 ## 1. Status
 
-- Latest build: 111 (Strategic 4X Slice 3: Modular Ship Designer in BuShips with Procedural 11x19 SITS Hit-Location Grids, Drydock Refits with Pod-Layer Architecture Lock, Detailed Ship Status Dossier Modal, Movable/Resizable Star Map FloatingPanels, and Directional Multi-Vector Tactical Deployment; verified headlessly at 370/370 + 15/15 + 26/26, not yet run visually in Godot). `BUILD_LABEL` in playtest.gd reads 111.
+- Latest build: 112 (Strategic 4X Slice 4: Living Galaxy — Autonomous Civilian Traders & Frontier Prospectors, Physical Escortable/Raidable Military Logistics Convoys with Tactical Ambushes, Targeted Enemy Depot Raiding, Expensive Claim Space Stations & Hidden Schronienie Pirate Bases; verified headlessly at 391/391 + 15/15 + 26/26, not yet run visually in Godot). `BUILD_LABEL` in playtest.gd reads 112.
 - Next on the owner's 2026-12-06 list: item 6, Engage orders (right-click an enemy, the captain chooses how to attack), then linked salvos and the surrender rework.
 - Scenario: chosen on the deployment screen, 1-12 ships per side (default Falcon + Apollo vs Chanson, 200 hexes).
-- playtest.gd is ~14,784 lines (14,784 at Build 111; 14,751 at Build 110; 14,696 at Build 109; 14,522 at Build 108; 14,327 at Build 107; 14,329 at Build 106; 14,254 at Build 105; 14,182 at Build 104; 14,129 at Build 103; 14,011 at Build 102; 13,939 at Build 101; 13,842 at Build 100; 13,707 at Build 99; 13,392 at Build 98; 13,357 at Build 97; 13,050 at Build 96; 12,799 at Build 95; 12,477 at Build 94; 12,320 at Build 93; 11,983 at Build 92; 11,946 at Build 91; 11,862 at Build 90; 11,768 at Build 89; 11,404 at Build 88; 11,155 at Build 82; 10,935 at Build 81; 10,639 at Build 80; 11,661 at Build 79; 11,474 at Build 78; 11,375 at Build 77; 11,137 at Build 76; 10,545 at Build 75; 10,317 at Build 74; 9,167 at Build 64). Owner (2026-12-07): consolidate playtest.gd at a later date; features first for now. Extracted so far:
+- playtest.gd is ~14,804 lines (14,804 at Build 112; 14,784 at Build 111; 14,751 at Build 110; 14,696 at Build 109; 14,522 at Build 108; 14,327 at Build 107; 14,329 at Build 106; 14,254 at Build 105; 14,182 at Build 104; 14,129 at Build 103; 14,011 at Build 102; 13,939 at Build 101; 13,842 at Build 100; 13,707 at Build 99; 13,392 at Build 98; 13,357 at Build 97; 13,050 at Build 96; 12,799 at Build 95; 12,477 at Build 94; 12,320 at Build 93; 11,983 at Build 92; 11,946 at Build 91; 11,862 at Build 90; 11,768 at Build 89; 11,404 at Build 88; 11,155 at Build 82; 10,935 at Build 81; 10,639 at Build 80; 11,661 at Build 79; 11,474 at Build 78; 11,375 at Build 77; 11,137 at Build 76; 10,545 at Build 75; 10,317 at Build 74; 9,167 at Build 64). Owner (2026-12-07): consolidate playtest.gd at a later date; features first for now. Extracted so far:
   Build 89: combat/stealth (rules only);
   Build 80 (host-reference modules, see "Build 80" below): combat/boarding_ops, strike_ops, ship_menu_ops, enemy_fire_ops, engineering_ops;
   combat/boarding (Build 76, rules only), combat/cm_planner and combat/ship_explosion (Build 70), ui/ship_silhouette (Build 69), combat/fire_distribution (Build 68), ui/command_icons (Build 67), combat/silent_running (Build 65),
@@ -117,6 +117,49 @@ Working with the owner
   on the battle log to pin it down.
 
 ### Build history since the notes were consolidated
+
+- Build 112 (Strategic 4X Slice 4: Living Galaxy — Autonomous Civilian Traders & Prospectors,
+  Physical Military Logistics Convoys, Targeted Depot Raiding, Claim Space Stations & Hidden
+  Pirate Bases; 2026-12-09; verified headlessly, not yet run visually in Godot):
+  Pure Simulation Modules (`scripts/strategic/civilian_traffic.gd` [NEW],
+  `scripts/strategic/logistics_convoys.gd` [NEW], `scripts/strategic/frontier_ops.gd` [NEW],
+  `scripts/strategic/bulog_system.gd`, `scripts/strategic/strategic_state.gd`):
+  - **Autonomous Civilian Traders & Frontier Prospectors** (`CivilianTraffic`): 7 autonomous
+    *Starhauler*/*Pegasus* merchants traverse hyper-lanes & Wormhole Junction earning bonus trade Cr
+    (raidable by pirates/hostiles if unguarded), while 3 Frontier Prospectors survey unclaimed
+    frontier systems to discover permanent Spares/Econ veins or unmask hidden Pirate Bases.
+  - **Physical Military Logistics Convoys** (`LogisticsConvoys`): BuLog now dispatches physical
+    *Starhauler*/*Pegasus*/*Daedalus* supply convoys (Missiles, Spares, Personnel, or Mixed
+    Resupply) to forward fleets or depots with optional lockstep **Escort Fleets** and
+    **Auto-Repeat**. AI empires also run supply convoys; intercepting a convoy triggers a real
+    `convoy_ambush` **Command Battle (Tactical) vs. Auto-Resolve** encounter with 60% cargo loot!
+  - **Targeted Enemy Depot Raiding** (`FrontierOps` + `BuLogSystem`): fleets controlling orbit over
+    an undefended hostile system can raid **Munitions** (`-180..320` enemy missiles, `-50%` local
+    missile output for 4 mo) or **Spares** (`-45..85` enemy spares, `-50%` local spares & `-35%`
+    local shipyard speed for 4 mo), with 30-day cooldown and reciprocal AI border raids.
+  - **Claim Space Stations & Hidden Pirate Bases** (`FrontierOps`): claiming an unclaimed frontier
+    system costs `950 Cr + 220 Spares + 180 days` with a friendly guard fleet on station (pauses if
+    unguarded, flips ownership + adds station & `+4%` Approval on completion). Hidden Pirate Bases
+    periodically spawn Corsair packs until scouted and assaulted (`pirate_base` encounter featuring
+    the armed **`Schronienie`** Pirate Transfer Station + Corsair escorts), yielding `+350 Cr`,
+    `+90 Spares`, `+250 Missiles`, `+6%` Approval, and clearing the system to claim.
+  - Upgraded `StrategicState` saves to `version: 4` with seamless `v1/v2/v3 -> v4` migration.
+  UI & Tactical Integration (`scripts/strategic/strategic_map_ui.gd`,
+  `scripts/strategic/ui/bulog_panel.gd`, `scripts/playtest.gd`):
+  - Star Map renders amber Civilian Traders, teal Frontier Prospectors (with survey pulses),
+    faction Military Convoys with dotted routes, Claim Station progress arcs, pulsing Pirate Base
+    markers, contextual System Inspector action buttons, and tailored Convoy Ambush / Pirate Base
+    Encounter modals.
+  - **BuLog** adds a `World Production & Depots` | `Military Supply Convoys` toggle with full
+    Convoy Dispatch form, Active Convoys list, Recall (80% refund), Raid Damage badges, and
+    Civilian Traffic summary.
+  - `playtest.gd` (+20 lines): spawns real *Starhauler*/*Pegasus*/*Daedalus* convoy freighters and
+    armed *Schronienie* Pirate Base stations in tactical strategic battles, and fixed
+    `_resolve_fleet_list()` so Build 111 `custom:` player designs also spawn cleanly in tactical
+    strategic engagements.
+  - Headless verification: `headless_tests.gd` 391/391 (+21 new Slice 4 checks),
+    `fire_distribution_tests.gd` 15/15, `silent_running_tests.gd` 26/26, `playtest.gd --check-only`
+    0 errors.
 
 - Build 111 (Strategic 4X Slice 3: Modular Ship Designer, Drydock Refits, Ship Status Dossier,
   Movable Star Map Panels & Directional Multi-Vector Deployment; 2026-12-09; verified headlessly,
@@ -2365,9 +2408,9 @@ Answered 2026-12-06: search time is 5 to 10 game minutes (30 to 60 ten-second tu
 15. Wartime Accelerated Naval Academy Graduation (owner, 2026-12-09; ties into Slice 5 Internal Politics):
     a political decision unlockable during wartime that graduates Naval Academy classes faster / in larger
     numbers to replace heavy losses, at the cost of lower starting crew/officer quality.
-16. Depot Raiding & ONI Espionage Sabotage (owner, 2026-12-09; ties into Slices 4-5):
-    allow fleets to raid enemy system Naval Depots specifically targeting munitions (missiles) or spares,
-    and allow ONI espionage missions where spies sabotage enemy stockpiles and depots.
+16. Depot Raiding & ONI Espionage Sabotage (owner, 2026-12-09; Depot Raiding BUILT in Build 112 — verify in Godot; ONI Espionage Sabotage scheduled for Slice 5 / Build 113):
+    fleets can now raid undefended enemy system Naval Depots specifically targeting munitions (missiles)
+    or spares (halving local output & slowing yards for 4 months). ONI spy sabotage missions remain for Slice 5.
 17. Coordinated Multi-Fleet Simultaneous Arrival (owner, 2026-12-09; BUILT in Build 110 — verify in Godot):
     allow selecting 2+ friendly fleets in different star systems and plotting a synchronized arrival
 	("Time-on-Target") so faster/closer fleets hold or pace themselves to arrive simultaneously and

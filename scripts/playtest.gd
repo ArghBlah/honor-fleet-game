@@ -168,7 +168,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "111"
+const BUILD_LABEL := "112"
 const SPEED_CHOICES := [1.0, 2.0, 4.0, 8.0]  # Build 93: execution speed multipliers
 const LINK_MAX_COORD_S := 8.0                # Build 93: light-speed comms limit (80 hexes) to join a linked salvo
 const LINK_RV_LEAD := 12.0                   # Build 93: rendezvous point distance ahead of frontmost ship
@@ -8738,7 +8738,7 @@ func _resolve_fleet_list(raw_list: Array) -> Array:
 	var out: Array = []
 	for entry in raw_list:
 		var p := _resolve_ship_path(str(entry))
-		if FileAccess.file_exists(p):
+		if p.begins_with("custom:") or FileAccess.file_exists(p):
 			out.append(p)
 	return out
 
@@ -8823,6 +8823,26 @@ func _start_strategic_battle(enc: Dictionary) -> void:
 		for sh in (hf["ships"] as Array):
 			if h_ships_all.size() < 12:
 				h_ships_all.append(sh)
+	# Build 112: Include physical Convoy Freighters or armed Pirate Base station in tactical battles
+	var enc_kind := str(enc.get("encounter_kind", "fleet"))
+	if enc_kind == "convoy_ambush":
+		var c_ships: Array = enc.get("convoy_ships", [])
+		if str(enc.get("convoy_side", "hostile")) == "friendly":
+			p_names.append(str(enc.get("convoy_name", "Supply Convoy")))
+			for csh in c_ships:
+				if p_ships_all.size() < 12:
+					p_ships_all.append(csh)
+					p_ship_fleet_idx.append(0)
+		else:
+			h_names.append(str(enc.get("convoy_name", "Supply Convoy")))
+			for csh in c_ships:
+				if h_ships_all.size() < 12:
+					h_ships_all.append(csh)
+	elif enc_kind == "pirate_base":
+		h_names.append("%s Pirate Base" % str(enc.get("system_name", "Frontier")))
+		for bsh in (enc.get("base_ships", []) as Array):
+			if h_ships_all.size() < 12:
+				h_ships_all.append(bsh)
 	if p_ships_all.is_empty() or h_ships_all.is_empty():
 		active_strategic_encounter.clear()
 		return

@@ -12,6 +12,8 @@ const BuPersType = preload("res://scripts/strategic/bupers_system.gd")
 const BuLogType = preload("res://scripts/strategic/bulog_system.gd")
 const BudgetLedgerType = preload("res://scripts/strategic/budget_ledger.gd")
 const FleetSyncType = preload("res://scripts/strategic/fleet_sync.gd")
+const FrontierOpsType = preload("res://scripts/strategic/frontier_ops.gd")
+const LogisticsConvoysType = preload("res://scripts/strategic/logistics_convoys.gd")
 const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
 const FloatingPanelType = preload("res://scripts/ui/floating_panel.gd")
 const ShipDossierModalType = preload("res://scripts/strategic/ui/ship_dossier_modal.gd")
@@ -57,10 +59,12 @@ var fleet_list_box: VBoxContainer
 var inspector_title: Label
 var inspector_body: RichTextLabel
 var inspector_ships_box: VBoxContainer
+var inspector_actions_box: VBoxContainer
 var cancel_route_btn: Button
 var log_box: RichTextLabel
 var floating_layer: Control
 var encounter_panel: PanelContainer
+var encounter_hdr: Label
 var encounter_body: RichTextLabel
 var encounter_cmd_btn: Button
 var encounter_auto_btn: Button
@@ -222,8 +226,8 @@ func _build_hud() -> void:
 	var oni_btn := Button.new()
 	oni_btn.text = "ONI"
 	oni_btn.icon = StrategicIconsType.get_icon("oni", Color(0.95, 0.55, 0.85))
-	oni_btn.tooltip_text = "Office of Naval Intelligence — Monthly Dossiers & Espionage (Slice 5 · Build 112)"
-	oni_btn.pressed.connect(func() -> void: _show_toast("Office of Naval Intelligence — Monthly Dossiers (Slice 5 · Build 112)"))
+	oni_btn.tooltip_text = "Office of Naval Intelligence — Monthly Dossiers & Espionage (Slice 5 · Build 113)"
+	oni_btn.pressed.connect(func() -> void: _show_toast("Office of Naval Intelligence — Monthly Dossiers & Espionage (Slice 5 · Build 113)"))
 	top_row.add_child(oni_btn)
 
 	var sep_v := VSeparator.new()
@@ -347,6 +351,10 @@ func _build_hud() -> void:
 	inspector_ships_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	inspector_ships_box.add_theme_constant_override("separation", 3)
 	right_v.add_child(inspector_ships_box)
+	inspector_actions_box = VBoxContainer.new()
+	inspector_actions_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	inspector_actions_box.add_theme_constant_override("separation", 4)
+	right_v.add_child(inspector_actions_box)
 	cancel_route_btn = Button.new()
 	cancel_route_btn.text = "Hold / Cancel Route"
 	cancel_route_btn.visible = false
@@ -415,12 +423,12 @@ func _build_hud() -> void:
 	var enc_v := VBoxContainer.new()
 	enc_v.add_theme_constant_override("separation", 10)
 	encounter_panel.add_child(enc_v)
-	var enc_hdr := Label.new()
-	enc_hdr.text = "HOSTILE FLEET ENGAGEMENT"
-	enc_hdr.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	enc_hdr.add_theme_font_size_override("font_size", 17)
-	enc_hdr.add_theme_color_override("font_color", Color(1.0, 0.45, 0.35))
-	enc_v.add_child(enc_hdr)
+	encounter_hdr = Label.new()
+	encounter_hdr.text = "HOSTILE FLEET ENGAGEMENT"
+	encounter_hdr.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	encounter_hdr.add_theme_font_size_override("font_size", 17)
+	encounter_hdr.add_theme_color_override("font_color", Color(1.0, 0.45, 0.35))
+	enc_v.add_child(encounter_hdr)
 	encounter_body = RichTextLabel.new()
 	encounter_body.bbcode_enabled = true
 	encounter_body.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -539,6 +547,17 @@ func _on_auto_resolve_pressed() -> void:
 func _show_encounter_modal(enc: Dictionary) -> void:
 	sim_paused = true
 	_update_speed_buttons()
+	var enc_kind := str(enc.get("encounter_kind", "fleet"))
+	if encounter_hdr != null:
+		if enc_kind == "convoy_ambush":
+			encounter_hdr.text = "CONVOY AMBUSH — INTERCEPT!"
+			encounter_hdr.add_theme_color_override("font_color", Color(1.0, 0.80, 0.32))
+		elif enc_kind == "pirate_base":
+			encounter_hdr.text = "PIRATE BASE ASSAULT"
+			encounter_hdr.add_theme_color_override("font_color", Color(1.0, 0.40, 0.88))
+		else:
+			encounter_hdr.text = "HOSTILE FLEET ENGAGEMENT"
+			encounter_hdr.add_theme_color_override("font_color", Color(1.0, 0.45, 0.35))
 	var pf_ids := state._encounter_fleet_ids(enc, "player_fleet_ids", "player_fleet_id")
 	var hf_ids := state._encounter_fleet_ids(enc, "hostile_fleet_ids", "hostile_fleet_id")
 	var p_names := PackedStringArray()
@@ -559,16 +578,36 @@ func _show_encounter_modal(enc: Dictionary) -> void:
 		h_names.append(str(hf["name"]))
 		for sh in (hf.get("ships", []) as Array):
 			h_lines.append("  • %s (%s) — %d%% hull" % [str(sh["name"]), state.class_label_for(str(sh["class_id"])), roundi(float(sh["hull_pct"]))])
+	var extra_brief := ""
+	if enc_kind == "convoy_ambush":
+		var c_side := str(enc.get("convoy_side", "hostile"))
+		var c_line := "  • [CARGO] %s (%s)" % [str(enc.get("convoy_name", "Supply Convoy")), str(enc.get("convoy_cargo", ""))]
+		if c_side == "friendly":
+			p_lines.append(c_line)
+			p_names.append(str(enc.get("convoy_name", "Supply Convoy")))
+			extra_brief = "\n[color=#ffd266][b]Mission:[/b] Defend our supply convoy [%s] from enemy raiders![/color]" % str(enc.get("convoy_cargo", ""))
+		else:
+			h_lines.append(c_line)
+			h_names.append(str(enc.get("convoy_name", "Supply Convoy")))
+			extra_brief = "\n[color=#66ffaa][b]Raiding Opportunity:[/b] Destroy the enemy convoy to seize 60%% of its cargo (%s)![/color]" % str(enc.get("convoy_cargo", ""))
+	elif enc_kind == "pirate_base":
+		h_names.append("Pirate Base Garrison")
+		for bsh in (enc.get("base_ships", []) as Array):
+			var bd: Dictionary = bsh
+			h_lines.append("  • %s (%s)" % [str(bd["name"]), state.class_label_for(str(bd["class_id"]))])
+		extra_brief = "\n[color=#ff88ee][b]Bounty:[/b] Destroying the Pirate Base yields +%d Cr, +%d Spares, +%d Missiles & +%.0f%% Gov Approval — and opens %s to claim![/color]" % [
+			FrontierOpsType.PIRATE_BASE_LOOT_CR, FrontierOpsType.PIRATE_BASE_LOOT_SPARES, FrontierOpsType.PIRATE_BASE_LOOT_MISSILES,
+			FrontierOpsType.PIRATE_BASE_APPROVAL_BONUS, str(enc["system_name"])]
 	var hf_name := str((StrategicStateType.FACTION_DEFS.get(str(enc["hostile_faction"]), {}) as Dictionary).get("name", "Hostiles"))
 	var pp := float(enc.get("player_power", 1.0))
 	var hp := float(enc.get("hostile_power", 1.0))
 	var odds_pct := roundi(100.0 * pp / maxf(1.0, pp + hp))
-	var p_hdr := ", ".join(p_names) if not p_names.is_empty() else "Your Fleet"
+	var p_hdr := ", ".join(p_names) if not p_names.is_empty() else "Your Force"
 	if p_names.size() >= 2:
-		p_hdr = "COMBINED FORCE (%d Fleets: %s)" % [p_names.size(), p_hdr]
-	var h_hdr := ", ".join(h_names) if not h_names.is_empty() else "Hostile Fleet"
-	encounter_body.text = "[b]System:[/b] %s\n[b]Estimated Balance:[/b] %d%% friendly advantage\n\n[color=#66e0ff][b]%s[/b][/color]\n%s\n\n[color=#ff7a6b][b]%s (%s)[/b][/color]\n%s" % [
-		str(enc["system_name"]), odds_pct, p_hdr, "\n".join(p_lines),
+		p_hdr = "COMBINED FORCE (%d Groups: %s)" % [p_names.size(), p_hdr]
+	var h_hdr := ", ".join(h_names) if not h_names.is_empty() else "Hostile Force"
+	encounter_body.text = "[b]System:[/b] %s\n[b]Estimated Balance:[/b] %d%% friendly advantage%s\n\n[color=#66e0ff][b]%s[/b][/color]\n%s\n\n[color=#ff7a6b][b]%s (%s)[/b][/color]\n%s" % [
+		str(enc["system_name"]), odds_pct, extra_brief, p_hdr, "\n".join(p_lines),
 		h_hdr, hf_name, "\n".join(h_lines)]
 	encounter_panel.visible = true
 
@@ -846,6 +885,9 @@ func _refresh_inspector() -> void:
 	cancel_route_btn.visible = false
 	for ch in inspector_ships_box.get_children():
 		ch.queue_free()
+	if inspector_actions_box != null:
+		for ch in inspector_actions_box.get_children():
+			ch.queue_free()
 	if selected_fleet_id != "" and state.fleets.has(selected_fleet_id):
 		var flt: Dictionary = state.fleets[selected_fleet_id]
 		var is_mine := str(flt["faction"]) == state.player_faction
@@ -908,10 +950,21 @@ func _refresh_inspector() -> void:
 			parts.append("[color=#7aff9a][b]SHIPYARD:[/b] %s (Drydock & Rearm)[/color]" % str(s["yard_name"]))
 		if bool(s["wormhole_hub"]):
 			parts.append("[color=#ffe066][b]WORMHOLE JUNCTION HUB[/b] (+Transit Commerce)[/color]")
-		if bool(s.get("pirate_den", false)) and bool(s.get("den_discovered", false)):
-			parts.append("[color=#ff66dd][b]PIRATE HIDEOUT DETECTED![/b][/color]")
+		if bool(s.get("pirate_base_alive", false)) and bool(s.get("den_discovered", false)):
+			parts.append("[color=#ff66dd][b]PIRATE BASE DETECTED![/b] (Armed Schronienie Station)[/color]")
+		if state.claim_projects.has(selected_sys_id):
+			var cp: Dictionary = state.claim_projects[selected_sys_id]
+			var cp_pct := roundi(100.0 * float(cp["days_done"]) / maxf(1.0, float(cp["days_total"])))
+			var rem_d := ceili(maxf(0.0, float(cp["days_total"]) - float(cp["days_done"])))
+			var pause_tag := " [PAUSED — GUARD NEEDED!]" if bool(cp.get("paused", false)) else ""
+			parts.append("[color=#66ffe0][b]CLAIM STATION:[/b] %d%% (%dd left)%s[/color]" % [cp_pct, rem_d, pause_tag])
+		var r_msl := int(s.get("raid_msl_months", 0))
+		var r_spr := int(s.get("raid_spr_months", 0))
+		if r_msl > 0 or r_spr > 0:
+			parts.append("[color=#ff7a6b][b]DEPOT RAID DAMAGE:[/b] Msl -50%% (%dmo) · Spr/Yard (%dmo)[/color]" % [r_msl, r_spr])
 		parts.append("[b]Output/mo:[/b] %d Econ · %d Missiles · %d Spares" % [int(s["econ"]), int(s["msl_prod"]), int(s["spares_prod"])])
 		parts.append("[b]Terrain:[/b] %s" % str(s["terrain"]).capitalize())
+		_populate_system_actions(selected_sys_id, s)
 		var orbit := state.fleets_in_system(selected_sys_id)
 		if not orbit.is_empty():
 			parts.append("
@@ -919,8 +972,78 @@ func _refresh_inspector() -> void:
 			for oflt in orbit:
 				var fshort := str((StrategicStateType.FACTION_DEFS.get(str(oflt["faction"]), {}) as Dictionary).get("short", "?"))
 				parts.append("• [%s] %s (%d ships)" % [fshort, str(oflt["name"]), (oflt["ships"] as Array).size()])
-	inspector_body.text = "
-".join(parts)
+	inspector_body.text = "\n".join(parts)
+
+
+func _populate_system_actions(sys_id: String, s: Dictionary) -> void:
+	if inspector_actions_box == null or state == null:
+		return
+	var pf := state.player_faction
+	var owner_id := str(s.get("owner", ""))
+	var cap_sid := sys_id
+	if bool(s.get("pirate_base_alive", false)) and bool(s.get("den_discovered", false)):
+		var chk_p := FrontierOpsType.can_assault_pirate_base(state, pf, sys_id)
+		var abtn := Button.new()
+		abtn.text = "Assault Pirate Base (Schronienie)"
+		abtn.modulate = Color(1.0, 0.48, 0.92)
+		abtn.disabled = not bool(chk_p["ok"])
+		abtn.tooltip_text = str(chk_p["msg"]) + "\nDestroying the armed Pirate Base awards +%d Cr, +%d Spares, +%d Missiles & +%.0f%% Gov Approval." % [
+			FrontierOpsType.PIRATE_BASE_LOOT_CR, FrontierOpsType.PIRATE_BASE_LOOT_SPARES, FrontierOpsType.PIRATE_BASE_LOOT_MISSILES, FrontierOpsType.PIRATE_BASE_APPROVAL_BONUS]
+		abtn.pressed.connect(func() -> void:
+			var res := FrontierOpsType.start_pirate_base_assault(state, state.player_faction, cap_sid)
+			if bool(res.get("ok", false)) and res.has("encounter"):
+				_show_encounter_modal(res["encounter"] as Dictionary)
+			else:
+				_show_toast(str(res.get("msg", "")))
+			_refresh_all()
+			queue_redraw()
+		)
+		inspector_actions_box.add_child(abtn)
+	if owner_id == "" and not bool(s.get("pirate_base_alive", false)) and not state.claim_projects.has(sys_id):
+		var chk_c := FrontierOpsType.can_start_claim_station(state, pf, sys_id)
+		var cbtn := Button.new()
+		cbtn.text = "Build Claim Station (%dCr · %dSpr · %dd)" % [FrontierOpsType.CLAIM_COST_CR, FrontierOpsType.CLAIM_COST_SPARES, int(FrontierOpsType.CLAIM_BUILD_DAYS)]
+		cbtn.modulate = Color(0.45, 1.0, 0.82)
+		cbtn.disabled = not bool(chk_c["ok"])
+		cbtn.tooltip_text = str(chk_c["msg"]) + "\nRequires a friendly fleet on guard in orbit while building. Flips the frontier star to your empire!"
+		cbtn.pressed.connect(func() -> void:
+			var res := FrontierOpsType.start_claim_station(state, state.player_faction, cap_sid)
+			_show_toast(str(res.get("msg", "")))
+			_refresh_all()
+			queue_redraw()
+		)
+		inspector_actions_box.add_child(cbtn)
+	if owner_id != "" and state.is_hostile(pf, owner_id):
+		var chk_r := FrontierOpsType.can_raid_depot(state, pf, sys_id)
+		var r_row := HBoxContainer.new()
+		r_row.add_theme_constant_override("separation", 4)
+		inspector_actions_box.add_child(r_row)
+		var m_btn := Button.new()
+		m_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		m_btn.text = "Raid Depot: Munitions"
+		m_btn.modulate = Color(1.0, 0.72, 0.36)
+		m_btn.disabled = not bool(chk_r["ok"])
+		m_btn.tooltip_text = str(chk_r["msg"]) + "\nDestroys 180-320 enemy Missiles and halves local missile production for 4 months."
+		m_btn.pressed.connect(func() -> void:
+			var res := FrontierOpsType.raid_enemy_depot(state, state.player_faction, cap_sid, "munitions")
+			_show_toast(str(res.get("msg", "")))
+			_refresh_all()
+			queue_redraw()
+		)
+		r_row.add_child(m_btn)
+		var s_btn := Button.new()
+		s_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		s_btn.text = "Raid Depot: Spares"
+		s_btn.modulate = Color(1.0, 0.54, 0.42)
+		s_btn.disabled = not bool(chk_r["ok"])
+		s_btn.tooltip_text = str(chk_r["msg"]) + "\nDestroys 45-85 enemy Spares, halves local spares output & slows local shipyards -35% for 4 months."
+		s_btn.pressed.connect(func() -> void:
+			var res := FrontierOpsType.raid_enemy_depot(state, state.player_faction, cap_sid, "spares")
+			_show_toast(str(res.get("msg", "")))
+			_refresh_all()
+			queue_redraw()
+		)
+		r_row.add_child(s_btn)
 
 
 func _refresh_log() -> void:
@@ -1048,10 +1171,51 @@ func _draw() -> void:
 			draw_polyline(d_poly, Color(0.55, 1.0, 0.72, 0.95), 1.6)
 		if bool(s["wormhole_hub"]):
 			draw_arc(sp, base_r + 9.0, 0.0, TAU, 24, Color(1.0, 0.88, 0.40, 0.85), 1.5)
-		if bool(s.get("pirate_den", false)) and bool(s.get("den_discovered", false)):
-			draw_arc(sp, base_r + 6.0, 0.0, TAU, 16, Color(1.0, 0.35, 0.85, 0.95), 1.8)
+		if state.claim_projects.has(str(sid)):
+			var cp: Dictionary = state.claim_projects[str(sid)]
+			var c_frac := clampf(float(cp["days_done"]) / maxf(1.0, float(cp["days_total"])), 0.02, 1.0)
+			var c_col := Color(1.0, 0.65, 0.25, 0.92) if bool(cp.get("paused", false)) else Color(0.40, 1.0, 0.82, 0.95)
+			draw_arc(sp, base_r + 10.5, -PI * 0.5, -PI * 0.5 + TAU * c_frac, 24, c_col, 2.4)
+			draw_string(font, sp + Vector2(-36.0, -base_r - 12.0), "CLAIM %d%%" % roundi(c_frac * 100.0), HORIZONTAL_ALIGNMENT_CENTER, 72.0, GameSettingsType.scaled_px(9), c_col)
+		if bool(s.get("pirate_base_alive", false)) and bool(s.get("den_discovered", false)):
+			var p_pulse := 0.65 + 0.35 * sin(anim_t * 4.5)
+			var pr := base_r + 7.5 + 2.0 * sin(anim_t * 4.5)
+			var pcol := Color(1.0, 0.32, 0.86, 0.95 * p_pulse)
+			draw_arc(sp, pr, 0.0, TAU, 20, pcol, 2.0)
+			draw_line(sp + Vector2(-pr - 3.0, 0.0), sp + Vector2(-pr + 3.0, 0.0), pcol, 1.5)
+			draw_line(sp + Vector2(pr - 3.0, 0.0), sp + Vector2(pr + 3.0, 0.0), pcol, 1.5)
+			draw_string(font, sp + Vector2(-42.0, -base_r - 12.0), "PIRATE BASE", HORIZONTAL_ALIGNMENT_CENTER, 84.0, GameSettingsType.scaled_px(9), Color(1.0, 0.48, 0.92, 0.95))
 		var lbl := str(s["name"])
 		draw_string(font, sp + Vector2(-42.0, base_r + 14.0), lbl, HORIZONTAL_ALIGNMENT_CENTER, 84.0, GameSettingsType.scaled_px(11), Color(0.92, 0.96, 1.0, 0.92))
+	# Build 112: Autonomous Civilian Traders (amber diamonds) & Frontier Prospectors (teal survey pips)
+	for civ_item in state.civilian_ships:
+		if typeof(civ_item) != TYPE_DICTIONARY:
+			continue
+		var cd: Dictionary = civ_item
+		var cp_sc := _world_to_screen(Vector2(cd.get("world_pos", Vector2.ZERO)))
+		var is_prosp := str(cd.get("kind", "trader")) == "prospector"
+		var c_col := Color(0.38, 0.95, 0.88, 0.88) if is_prosp else Color(1.0, 0.78, 0.34, 0.82)
+		var cr := 3.6 if is_prosp else 3.1
+		var c_poly := PackedVector2Array([cp_sc + Vector2(0, -cr), cp_sc + Vector2(cr, 0), cp_sc + Vector2(0, cr), cp_sc + Vector2(-cr, 0)])
+		draw_colored_polygon(c_poly, c_col)
+		if is_prosp and float(cd.get("survey_days", 0.0)) > 0.0:
+			var sr_r := 6.0 + 4.5 * fmod(anim_t * 0.9, 1.0)
+			draw_arc(cp_sc, sr_r, 0.0, TAU, 14, Color(0.38, 0.95, 0.88, 0.55), 1.2)
+	# Build 112: Physical Military Logistics Convoys (faction cargo-square badges + dotted route)
+	for cid in state.convoys.keys():
+		var cnv: Dictionary = state.convoys[cid]
+		var c_fac := str(cnv.get("faction", ""))
+		var c_col := StrategicStateType.faction_color(c_fac)
+		var cp_s := _world_to_screen(Vector2(cnv.get("world_pos", Vector2.ZERO)))
+		if str(cnv.get("transit_to", "")) == "":
+			cp_s += Vector2(0.0, 14.0)
+		if c_fac == state.player_faction and str(cnv.get("target_sys_id", "")) != "" and state.systems.has(str(cnv["target_sys_id"])):
+			var dst_p := _world_to_screen(Vector2((state.systems[str(cnv["target_sys_id"])] as Dictionary)["pos"]))
+			draw_dashed_line(cp_s, dst_p, Color(c_col.r, c_col.g, c_col.b, 0.38), 1.4, 5.0, false)
+		var box_r := Rect2(cp_s - Vector2(4.5, 4.5), Vector2(9.0, 9.0))
+		draw_rect(box_r, Color(0.05, 0.08, 0.14, 0.92), true)
+		draw_rect(box_r, c_col, false, 1.8)
+		draw_string(font, cp_s + Vector2(7.0, 3.0), "CNV", HORIZONTAL_ALIGNMENT_LEFT, -1, GameSettingsType.scaled_px(8), c_col)
 	# Fleets (orbiting & in transit)
 	for fid in state.fleets.keys():
 		var flt: Dictionary = state.fleets[fid]

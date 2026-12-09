@@ -1,0 +1,406 @@
+# Build 112 (Slice 4): Autonomous Civilian Traders & Frontier Prospectors.
+# Pure RefCounted simulation module — zero SceneTree/Control dependencies.
+class_name CivilianTraffic
+extends RefCounted
+
+const TARGET_TRADER_COUNT := 7
+const TARGET_PROSPECTOR_COUNT := 3
+const TRADER_SPEED_MULT := 0.82
+const PROSPECTOR_SPEED_MULT := 0.90
+const SURVEY_DAYS := 24.0
+const TRADER_NAMES := [
+	"MV Starhauler", "MV Golden Hind", "MV Silverbird", "MV Manticore Dawn",
+	"MV Silesian Venture", "MV Pegasus Belle", "MV Grayson Pride", "MV Erewhon Star",
+	"MV Junction Runner", "MV Solarian Queen", "MV Basilisk Crown", "MV Alizon Trader",
+]
+const PROSPECTOR_NAMES := [
+	"SV Horizon Seeker", "SV Frontier Probe", "SV Deep Survey",
+	"SV Belt Runner", "SV Starfarer", "SV Rift Scout",
+]
+
+
+static func init_traffic(state) -> void:
+	if typeof(state.civilian_ships) != TYPE_ARRAY:
+		state.civilian_ships = []
+	var traders := 0
+	var prospectors := 0
+	for item in (state.civilian_ships as Array):
+		if typeof(item) != TYPE_DICTIONARY:
+			continue
+		var kind := str((item as Dictionary).get("kind", "trader"))
+		if kind == "prospector":
+			prospectors += 1
+		else:
+			traders += 1
+	var tries := 0
+	while traders < TARGET_TRADER_COUNT and tries < 24:
+		tries += 1
+		if _spawn_trader(state):
+			traders += 1
+	tries = 0
+	while prospectors < TARGET_PROSPECTOR_COUNT and tries < 16:
+		tries += 1
+		if _spawn_prospector(state):
+			prospectors += 1
+
+
+static func _pick_commercial_systems(state, faction_id: String = "") -> Array:
+	var out: Array = []
+	for sid in state.systems.keys():
+		var s: Dictionary = state.systems[sid]
+		var ow := str(s.get("owner", ""))
+		if ow == "":
+			continue
+		if faction_id == "" or ow == faction_id or ow == "neutral":
+			out.append(str(sid))
+	return out
+
+
+static func _pick_unclaimed_systems(state) -> Array:
+	var out: Array = []
+	for sid in state.systems.keys():
+		var s: Dictionary = state.systems[sid]
+		if str(s.get("owner", "")) == "":
+			out.append(str(sid))
+	return out
+
+
+static func _spawn_trader(state) -> bool:
+	var playable: Array = state.PLAYABLE_FACTIONS
+	var sponsor := str(playable[int(state.rng.randi_range(0, playable.size() - 1))])
+	# Give the player's empire slightly higher visible merchant representation
+	if float(state.rng.randf()) < 0.42:
+		sponsor = str(state.player_faction)
+	var home_cands: Array = []
+	var dst_cands: Array = []
+	for sid in state.systems.keys():
+		var s: Dictionary = state.systems[sid]
+		var ow := str(s.get("owner", ""))
+		if ow == sponsor:
+			home_cands.append(str(sid))
+		elif ow == "neutral" or (ow != "" and not state.is_hostile(sponsor, ow)):
+			dst_cands.append(str(sid))
+	if home_cands.is_empty():
+		return false
+	if dst_cands.is_empty():
+		dst_cands = home_cands.duplicate()
+	var origin := str(home_cands[int(state.rng.randi_range(0, home_cands.size() - 1))])
+	var dest := str(dst_cands[int(state.rng.randi_range(0, dst_cands.size() - 1))])
+	if dest == origin and dst_cands.size() > 1:
+		dest = str(dst_cands[(dst_cands.find(origin) + 1) % dst_cands.size()])
+	if dest == origin:
+		return false
+	var path: Array = state.shortest_path(origin, dest, "")
+	if path.is_empty():
+		return false
+	var cid_num := int(state.next_civ_id)
+	state.next_civ_id = cid_num + 1
+	var ship_class := "pegasus" if (cid_num % 3 == 0) else "starhauler"
+	var base_n := str(TRADER_NAMES[cid_num % TRADER_NAMES.size()])
+	var origin_pos := Vector2((state.systems[origin] as Dictionary)["pos"])
+	var trade_val := int(state.rng.randi_range(20, 44))
+	if bool((state.systems[origin] as Dictionary).get("wormhole_hub", false)) or bool((state.systems[dest] as Dictionary).get("wormhole_hub", false)):
+		trade_val += 12
+	var rec := {
+		"id": "civ_%d" % cid_num,
+		"kind": "trader",
+		"name": "%s #%d" % [base_n, cid_num],
+		"class_id": ship_class,
+		"faction": sponsor,
+		"system_id": origin,
+		"home_sys_id": origin,
+		"dest_sys_id": dest,
+		"route": path,
+		"transit_from": "",
+		"transit_to": "",
+		"transit_progress": 0.0,
+		"transit_days": 0.0,
+		"transit_wormhole": false,
+		"world_pos": origin_pos,
+		"trade_cr": trade_val,
+		"survey_days": 0.0,
+		"wait_days": float(state.rng.randf_range(0.5, 4.0)),
+	}
+	_begin_civ_leg(state, rec, TRADER_SPEED_MULT)
+	(state.civilian_ships as Array).append(rec)
+	return true
+
+
+static func _spawn_prospector(state) -> bool:
+	var unclaimed := _pick_unclaimed_systems(state)
+	if unclaimed.is_empty():
+		return false
+	var home_cands: Array = []
+	for sid in state.systems.keys():
+		var s: Dictionary = state.systems[sid]
+		if str(s.get("owner", "")) == str(state.player_faction) or str(s.get("owner", "")) == "neutral":
+			home_cands.append(str(sid))
+	if home_cands.is_empty():
+		return false
+	var origin := str(home_cands[int(state.rng.randi_range(0, home_cands.size() - 1))])
+	var target := _pick_best_survey_target(state, unclaimed)
+	var path: Array = state.shortest_path(origin, target, "")
+	if path.is_empty():
+		return false
+	var cid_num := int(state.next_civ_id)
+	state.next_civ_id = cid_num + 1
+	var base_n := str(PROSPECTOR_NAMES[cid_num % PROSPECTOR_NAMES.size()])
+	var origin_pos := Vector2((state.systems[origin] as Dictionary)["pos"])
+	var rec := {
+		"id": "civ_%d" % cid_num,
+		"kind": "prospector",
+		"name": "%s #%d" % [base_n, cid_num],
+		"class_id": "pegasus",
+		"faction": str(state.player_faction),
+		"system_id": origin,
+		"home_sys_id": origin,
+		"dest_sys_id": target,
+		"route": path,
+		"transit_from": "",
+		"transit_to": "",
+		"transit_progress": 0.0,
+		"transit_days": 0.0,
+		"transit_wormhole": false,
+		"world_pos": origin_pos,
+		"trade_cr": 0,
+		"survey_days": 0.0,
+		"wait_days": float(state.rng.randf_range(0.5, 3.0)),
+	}
+	_begin_civ_leg(state, rec, PROSPECTOR_SPEED_MULT)
+	(state.civilian_ships as Array).append(rec)
+	return true
+
+
+static func _pick_best_survey_target(state, unclaimed: Array) -> String:
+	var unsurveyed: Array = []
+	for sid in unclaimed:
+		var s: Dictionary = state.systems[str(sid)]
+		if not bool(s.get("surveyed", false)):
+			unsurveyed.append(str(sid))
+	var pool: Array = unsurveyed if not unsurveyed.is_empty() else unclaimed
+	return str(pool[int(state.rng.randi_range(0, pool.size() - 1))])
+
+
+static func _begin_civ_leg(state, rec: Dictionary, speed_mult: float) -> void:
+	var route: Array = rec.get("route", [])
+	if route.is_empty():
+		return
+	var from_s := str(rec.get("system_id", ""))
+	var next_s := str(route.pop_front())
+	if not state.systems.has(from_s) or not state.systems.has(next_s):
+		rec["route"] = []
+		return
+	var leg: Dictionary = state.leg_travel_days(from_s, next_s, "")
+	if float(leg["days"]) == INF:
+		rec["route"] = []
+		return
+	rec["transit_from"] = from_s
+	rec["transit_to"] = next_s
+	rec["transit_wormhole"] = bool(leg["wormhole"])
+	rec["transit_progress"] = 0.0
+	var base_days := float(leg["days"])
+	rec["transit_days"] = base_days if bool(leg["wormhole"]) else maxf(1.5, base_days / maxf(0.4, speed_mult))
+
+
+static func step_days(state, dt_days: float) -> void:
+	if dt_days <= 0.0:
+		return
+	if typeof(state.civilian_ships) != TYPE_ARRAY:
+		state.civilian_ships = []
+	var survivors: Array = []
+	for item in (state.civilian_ships as Array):
+		if typeof(item) != TYPE_DICTIONARY:
+			continue
+		var rec: Dictionary = item
+		var kind := str(rec.get("kind", "trader"))
+		var spd := PROSPECTOR_SPEED_MULT if kind == "prospector" else TRADER_SPEED_MULT
+		var destroyed := false
+		if str(rec.get("transit_to", "")) != "":
+			rec["transit_progress"] = float(rec.get("transit_progress", 0.0)) + dt_days
+			var frac := clampf(float(rec["transit_progress"]) / maxf(0.05, float(rec.get("transit_days", 1.0))), 0.0, 1.0)
+			var p0 := Vector2((state.systems[str(rec["transit_from"])] as Dictionary)["pos"])
+			var p1 := Vector2((state.systems[str(rec["transit_to"])] as Dictionary)["pos"])
+			rec["world_pos"] = p0.lerp(p1, frac)
+			if frac >= 1.0:
+				var arr_id := str(rec["transit_to"])
+				rec["system_id"] = arr_id
+				rec["transit_from"] = ""
+				rec["transit_to"] = ""
+				rec["transit_progress"] = 0.0
+				rec["transit_days"] = 0.0
+				rec["world_pos"] = p1
+				if _check_raided_in_system(state, rec, arr_id):
+					destroyed = true
+				elif not (rec.get("route", []) as Array).is_empty():
+					_begin_civ_leg(state, rec, spd)
+				else:
+					if kind == "trader":
+						_complete_trade_run(state, rec, arr_id)
+					else:
+						rec["survey_days"] = SURVEY_DAYS
+		else:
+			var cur_id := str(rec.get("system_id", ""))
+			if kind == "prospector" and float(rec.get("survey_days", 0.0)) > 0.0:
+				rec["survey_days"] = float(rec["survey_days"]) - dt_days
+				if float(rec["survey_days"]) <= 0.0:
+					rec["survey_days"] = 0.0
+					_complete_frontier_survey(state, rec, cur_id)
+					_assign_next_prospector_target(state, rec)
+			else:
+				rec["wait_days"] = float(rec.get("wait_days", 0.0)) - dt_days
+				if float(rec["wait_days"]) <= 0.0:
+					if kind == "trader":
+						_assign_next_trade_route(state, rec)
+					else:
+						_assign_next_prospector_target(state, rec)
+		if not destroyed:
+			survivors.append(rec)
+	state.civilian_ships = survivors
+
+
+static func _check_raided_in_system(state, rec: Dictionary, sys_id: String) -> bool:
+	var sponsor := str(rec.get("faction", ""))
+	var orbiting: Array = state.fleets_in_system(sys_id)
+	if orbiting.is_empty():
+		return false
+	var has_protector := false
+	var raider_flt: Dictionary = {}
+	for flt_item in orbiting:
+		var flt: Dictionary = flt_item
+		var ff := str(flt.get("faction", ""))
+		if ff == sponsor:
+			has_protector = true
+		elif state.is_hostile(sponsor, ff):
+			raider_flt = flt
+	if has_protector or raider_flt.is_empty():
+		return false
+	# Raider intercepts unprotected merchant or prospector!
+	var sys_name := str((state.systems[sys_id] as Dictionary).get("name", sys_id))
+	var r_fac := str(raider_flt.get("faction", "pirates"))
+	if sponsor == str(state.player_faction):
+		var emp: Dictionary = state.empires[sponsor]
+		emp["approval"] = clampf(float(emp["approval"]) - 1.5, 5.0, 100.0)
+		var kind_lbl := "Frontier Prospector" if str(rec.get("kind", "trader")) == "prospector" else "Civilian Trader"
+		state.add_log("PIRACY / RAIDER ALERT: %s (%s) raided by %s in %s! (-1.5%% Gov Approval)" % [
+			str(rec["name"]), kind_lbl, str(raider_flt["name"]), sys_name], "alert")
+	elif r_fac == str(state.player_faction) and str(rec.get("kind", "trader")) == "trader":
+		var prize := maxi(15, roundi(float(rec.get("trade_cr", 24)) * 0.75))
+		var p_emp: Dictionary = state.empires[r_fac]
+		p_emp["treasury"] = float(p_emp["treasury"]) + float(prize)
+		state.add_log("COMMERCE RAIDING: %s captured enemy merchant %s in %s (+%d Cr prize)." % [
+			str(raider_flt["name"]), str(rec["name"]), sys_name, prize], "econ")
+	return true
+
+
+static func _complete_trade_run(state, rec: Dictionary, arr_id: String) -> void:
+	var sponsor := str(rec.get("faction", ""))
+	if state.empires.has(sponsor):
+		var emp: Dictionary = state.empires[sponsor]
+		var fdef: Dictionary = state.FACTION_DEFS.get(sponsor, state.FACTION_DEFS["neutral"])
+		var cr_gain := roundi(float(rec.get("trade_cr", 24)) * float(fdef.get("trade_mult", 1.0)))
+		emp["treasury"] = float(emp["treasury"]) + float(cr_gain)
+		if sponsor == str(state.player_faction):
+			var sys_name := str((state.systems[arr_id] as Dictionary).get("name", arr_id))
+			state.add_log("Trade Arrival: %s docked at %s (+%d Cr customs & trade)." % [str(rec["name"]), sys_name, cr_gain], "econ")
+	rec["wait_days"] = float(state.rng.randf_range(3.0, 7.0))
+
+
+static func _assign_next_trade_route(state, rec: Dictionary) -> void:
+	var cur := str(rec.get("system_id", ""))
+	var sponsor := str(rec.get("faction", ""))
+	var home_s := str(rec.get("home_sys_id", cur))
+	var next_dest := home_s
+	if cur == home_s or not state.systems.has(home_s):
+		var cands: Array = []
+		for sid in state.systems.keys():
+			var s: Dictionary = state.systems[sid]
+			var ow := str(s.get("owner", ""))
+			if str(sid) != cur and ow != "" and not state.is_hostile(sponsor, ow):
+				cands.append(str(sid))
+		if cands.is_empty():
+			rec["wait_days"] = 8.0
+			return
+		next_dest = str(cands[int(state.rng.randi_range(0, cands.size() - 1))])
+	var path: Array = state.shortest_path(cur, next_dest, "")
+	if path.is_empty():
+		rec["wait_days"] = 8.0
+		return
+	rec["dest_sys_id"] = next_dest
+	rec["route"] = path
+	_begin_civ_leg(state, rec, TRADER_SPEED_MULT)
+
+
+static func _complete_frontier_survey(state, rec: Dictionary, sys_id: String) -> void:
+	if not state.systems.has(sys_id):
+		return
+	var sys: Dictionary = state.systems[sys_id]
+	var sys_name := str(sys.get("name", sys_id))
+	# Unmask hidden Pirate Base first if present!
+	if bool(sys.get("pirate_den", false)) and bool(sys.get("pirate_base_alive", true)) and not bool(sys.get("den_discovered", false)):
+		sys["den_discovered"] = true
+		sys["surveyed"] = true
+		state.add_log("PROSPECTOR ALERT: %s unmasked a hidden Pirate Base in %s! Send a fleet to assault it." % [str(rec["name"]), sys_name], "alert")
+		return
+	if not bool(sys.get("surveyed", false)) and str(sys.get("owner", "")) == "":
+		sys["surveyed"] = true
+		if float(state.rng.randf()) < 0.55:
+			var bonus_spr := int(state.rng.randi_range(12, 20))
+			sys["spares_prod"] = int(sys.get("spares_prod", 15)) + bonus_spr
+			state.add_log("FRONTIER SURVEY: %s found rich asteroid ore veins in %s (+%d Spares/mo once claimed)." % [str(rec["name"]), sys_name, bonus_spr], "econ")
+		else:
+			var bonus_econ := int(state.rng.randi_range(16, 26))
+			sys["econ"] = int(sys.get("econ", 40)) + bonus_econ
+			state.add_log("FRONTIER SURVEY: %s charted prime hyper-trade relays in %s (+%d Econ once claimed)." % [str(rec["name"]), sys_name, bonus_econ], "econ")
+
+
+static func _assign_next_prospector_target(state, rec: Dictionary) -> void:
+	var cur := str(rec.get("system_id", ""))
+	var unclaimed := _pick_unclaimed_systems(state)
+	var pool: Array = []
+	for sid in unclaimed:
+		if str(sid) != cur:
+			pool.append(str(sid))
+	if pool.is_empty():
+		# All frontier claimed — patrol neutral border worlds
+		for sid in state.systems.keys():
+			if str(sid) != cur and str((state.systems[sid] as Dictionary).get("owner", "")) == "neutral":
+				pool.append(str(sid))
+	if pool.is_empty():
+		rec["wait_days"] = 12.0
+		return
+	var target := _pick_best_survey_target(state, pool)
+	var path: Array = state.shortest_path(cur, target, "")
+	if path.is_empty():
+		rec["wait_days"] = 10.0
+		return
+	rec["dest_sys_id"] = target
+	rec["route"] = path
+	_begin_civ_leg(state, rec, PROSPECTOR_SPEED_MULT)
+
+
+static func monthly_replenish(state) -> void:
+	init_traffic(state)
+
+
+static func sanitize_list(state, raw_list: Array) -> Array:
+	var out: Array = []
+	for item in raw_list:
+		if typeof(item) != TYPE_DICTIONARY:
+			continue
+		var d: Dictionary = (item as Dictionary).duplicate(true)
+		var sid := str(d.get("system_id", ""))
+		if not state.systems.has(sid):
+			continue
+		var wp_raw = d.get("world_pos", null)
+		if typeof(wp_raw) == TYPE_DICTIONARY:
+			var wpd: Dictionary = wp_raw
+			d["world_pos"] = Vector2(float(wpd.get("x", 0.0)), float(wpd.get("y", 0.0)))
+		elif typeof(wp_raw) != TYPE_VECTOR2:
+			d["world_pos"] = Vector2((state.systems[sid] as Dictionary)["pos"])
+		d["transit_progress"] = maxf(0.0, float(d.get("transit_progress", 0.0)))
+		d["transit_days"] = maxf(0.0, float(d.get("transit_days", 0.0)))
+		d["survey_days"] = clampf(float(d.get("survey_days", 0.0)), 0.0, 60.0)
+		d["wait_days"] = clampf(float(d.get("wait_days", 0.0)), 0.0, 60.0)
+		d["trade_cr"] = clampi(int(d.get("trade_cr", 24)), 0, 200)
+		out.append(d)
+	return out

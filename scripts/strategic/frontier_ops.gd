@@ -1,0 +1,365 @@
+# Build 112 (Slice 4): Frontier Operations — Targeted Depot Raiding, Claim Space Stations & Hidden Pirate Bases.
+# Pure RefCounted simulation module — zero SceneTree/Control dependencies.
+class_name FrontierOps
+extends RefCounted
+
+const CLAIM_COST_CR := 950
+const CLAIM_COST_SPARES := 220
+const CLAIM_BUILD_DAYS := 180.0
+const RAID_COOLDOWN_DAYS := 30.0
+const RAID_PENALTY_MONTHS := 4
+const MAX_ACTIVE_PIRATE_FLEETS := 4
+const PIRATE_SPAWN_INTERVAL_DAYS := 75.0
+const PIRATE_BASE_LOOT_CR := 350
+const PIRATE_BASE_LOOT_SPARES := 90
+const PIRATE_BASE_LOOT_MISSILES := 250
+const PIRATE_BASE_APPROVAL_BONUS := 6.0
+
+
+static func init_frontier(state) -> void:
+	if typeof(state.claim_projects) != TYPE_DICTIONARY:
+		state.claim_projects = {}
+	for sid in state.systems.keys():
+		var s: Dictionary = state.systems[sid]
+		if not s.has("raid_msl_months"):
+			s["raid_msl_months"] = 0
+		else:
+			s["raid_msl_months"] = clampi(int(s["raid_msl_months"]), 0, 12)
+		if not s.has("raid_spr_months"):
+			s["raid_spr_months"] = 0
+		else:
+			s["raid_spr_months"] = clampi(int(s["raid_spr_months"]), 0, 12)
+		if not s.has("raid_cooldown_day"):
+			s["raid_cooldown_day"] = -999.0
+		if not s.has("surveyed"):
+			s["surveyed"] = (str(s.get("owner", "")) != "")
+		if bool(s.get("pirate_den", false)):
+			if not s.has("pirate_base_alive"):
+				s["pirate_base_alive"] = true
+			if not s.has("pirate_spawn_timer"):
+				s["pirate_spawn_timer"] = float(state.rng.randf_range(40.0, PIRATE_SPAWN_INTERVAL_DAYS))
+		else:
+			s["pirate_base_alive"] = false
+
+
+static func can_raid_depot(state, faction_id: String, sys_id: String) -> Dictionary:
+	if not state.systems.has(sys_id):
+		return {"ok": false, "msg": "Unknown star system."}
+	var s: Dictionary = state.systems[sys_id]
+	var owner_id := str(s.get("owner", ""))
+	if owner_id == "" or owner_id == faction_id or not state.is_hostile(faction_id, owner_id):
+		return {"ok": false, "msg": "System is not controlled by a hostile empire."}
+	var has_friendly := false
+	for flt_item in state.fleets_in_system(sys_id):
+		var flt: Dictionary = flt_item
+		var ff := str(flt.get("faction", ""))
+		if ff == faction_id:
+			has_friendly = true
+		elif ff == owner_id or state.is_hostile(faction_id, ff):
+			return {"ok": false, "msg": "Clear defending warships from orbit before raiding depots."}
+	if not has_friendly:
+		return {"ok": false, "msg": "Station a friendly fleet in orbit to raid enemy depots."}
+	var last_day := float(s.get("raid_cooldown_day", -999.0))
+	var rem := RAID_COOLDOWN_DAYS - (float(state.day_float) - last_day)
+	if rem > 0.1:
+		return {"ok": false, "msg": "Depots recently hit — next raid ready in %d days." % ceili(rem)}
+	return {"ok": true, "msg": "Ready to raid %s depots." % str(s["name"])}
+
+
+static func raid_enemy_depot(state, faction_id: String, sys_id: String, target_kind: String) -> Dictionary:
+	var chk := can_raid_depot(state, faction_id, sys_id)
+	if not bool(chk["ok"]):
+		return chk
+	if target_kind != "munitions" and target_kind != "spares":
+		return {"ok": false, "msg": "Choose either 'munitions' or 'spares' as the depot raid target."}
+	var s: Dictionary = state.systems[sys_id]
+	var victim_id := str(s["owner"])
+	var v_emp: Dictionary = state.empires.get(victim_id, {})
+	var a_emp: Dictionary = state.empires.get(faction_id, {})
+	s["raid_cooldown_day"] = float(state.day_float)
+	var destroyed := 0
+	var sys_name := str(s["name"])
+	if target_kind == "munitions":
+		var raw_dmg := int(state.rng.randi_range(180, 320))
+		if not v_emp.is_empty():
+			destroyed = mini(int(v_emp["missiles"]), raw_dmg)
+			v_emp["missiles"] = maxi(0, int(v_emp["missiles"]) - raw_dmg)
+		else:
+			destroyed = raw_dmg
+		s["raid_msl_months"] = RAID_PENALTY_MONTHS
+		if not a_emp.is_empty():
+			a_emp["approval"] = clampf(float(a_emp["approval"]) + 1.5, 5.0, 100.0)
+		if faction_id == str(state.player_faction):
+			state.add_log("DEPOT RAID (MUNITIONS): Struck %s ordnance bunkers — destroyed %d enemy missiles & halved local missile output for %d mo!" % [
+				sys_name, destroyed, RAID_PENALTY_MONTHS], "battle")
+		elif victim_id == str(state.player_faction):
+			state.add_log("ENEMY RAID ALERT: Hostile raiders bombed our %s munitions depot (-%d missiles, -50%% local output for %d mo)!" % [
+				sys_name, destroyed, RAID_PENALTY_MONTHS], "alert")
+		return {"ok": true, "destroyed": destroyed, "msg": "Raided %s Munitions Depot (-%d enemy missiles, 4 mo output halved)." % [sys_name, destroyed]}
+	else:
+		var raw_spr := int(state.rng.randi_range(45, 85))
+		if not v_emp.is_empty():
+			destroyed = mini(int(v_emp["spares"]), raw_spr)
+			v_emp["spares"] = maxi(0, int(v_emp["spares"]) - raw_spr)
+		else:
+			destroyed = raw_spr
+		s["raid_spr_months"] = RAID_PENALTY_MONTHS
+		if not a_emp.is_empty():
+			a_emp["approval"] = clampf(float(a_emp["approval"]) + 1.5, 5.0, 100.0)
+		if faction_id == str(state.player_faction):
+			state.add_log("DEPOT RAID (SPARES): Hit %s supply yards — destroyed %d enemy spares & slowed local spares/yard work for %d mo!" % [
+				sys_name, destroyed, RAID_PENALTY_MONTHS], "battle")
+		elif victim_id == str(state.player_faction):
+			state.add_log("ENEMY RAID ALERT: Hostile raiders struck our %s spares depot (-%d spares, -50%% spares & -35%% yard speed for %d mo)!" % [
+				sys_name, destroyed, RAID_PENALTY_MONTHS], "alert")
+		return {"ok": true, "destroyed": destroyed, "msg": "Raided %s Spares Depot (-%d enemy spares, 4 mo yard/spares penalty)." % [sys_name, destroyed]}
+
+
+static func can_start_claim_station(state, faction_id: String, sys_id: String) -> Dictionary:
+	if not state.systems.has(sys_id) or not state.empires.has(faction_id):
+		return {"ok": false, "msg": "Invalid star system."}
+	var s: Dictionary = state.systems[sys_id]
+	if str(s.get("owner", "")) != "":
+		return {"ok": false, "msg": "%s is already claimed." % str(s["name"])}
+	if bool(s.get("pirate_base_alive", false)):
+		return {"ok": false, "msg": "Destroy the Pirate Base in %s before constructing a Claim Station." % str(s["name"])}
+	if state.claim_projects.has(sys_id):
+		var cp: Dictionary = state.claim_projects[sys_id]
+		return {"ok": false, "msg": "Claim Station already under construction (%d%%)." % roundi(100.0 * float(cp["days_done"]) / maxf(1.0, float(cp["days_total"])))}
+	var has_guard := false
+	for flt_item in state.fleets_in_system(sys_id):
+		var flt: Dictionary = flt_item
+		var ff := str(flt.get("faction", ""))
+		if ff == faction_id:
+			has_guard = true
+		elif state.is_hostile(faction_id, ff):
+			return {"ok": false, "msg": "Clear hostile fleets from %s before starting construction." % str(s["name"])}
+	if not has_guard:
+		return {"ok": false, "msg": "Station a friendly fleet in %s orbit to guard construction." % str(s["name"])}
+	var emp: Dictionary = state.empires[faction_id]
+	if float(emp["treasury"]) < float(CLAIM_COST_CR):
+		return {"ok": false, "msg": "Need %d Cr to commission a Claim Space Station." % CLAIM_COST_CR}
+	if int(emp["spares"]) < CLAIM_COST_SPARES:
+		return {"ok": false, "msg": "Need %d Spares to fabricate a Claim Space Station." % CLAIM_COST_SPARES}
+	return {"ok": true, "msg": "Ready to construct Claim Space Station (%d Cr, %d Spares, %dd)." % [CLAIM_COST_CR, CLAIM_COST_SPARES, int(CLAIM_BUILD_DAYS)]}
+
+
+static func start_claim_station(state, faction_id: String, sys_id: String) -> Dictionary:
+	var chk := can_start_claim_station(state, faction_id, sys_id)
+	if not bool(chk["ok"]):
+		return chk
+	var emp: Dictionary = state.empires[faction_id]
+	emp["treasury"] = float(emp["treasury"]) - float(CLAIM_COST_CR)
+	emp["spares"] = int(emp["spares"]) - CLAIM_COST_SPARES
+	var s: Dictionary = state.systems[sys_id]
+	state.claim_projects[sys_id] = {
+		"sys_id": sys_id,
+		"faction": faction_id,
+		"days_done": 0.0,
+		"days_total": CLAIM_BUILD_DAYS,
+		"paused": false,
+	}
+	if faction_id == str(state.player_faction):
+		state.add_log("FRONTIER EXPANSION: Began Claim Space Station in %s (%d Cr, %d Spares, %dd — keep a guard fleet in orbit!)." % [
+			str(s["name"]), CLAIM_COST_CR, CLAIM_COST_SPARES, int(CLAIM_BUILD_DAYS)], "econ")
+	return {"ok": true, "msg": "Claim Space Station begun in %s (%dd, keep guard fleet in orbit)." % [str(s["name"]), int(CLAIM_BUILD_DAYS)]}
+
+
+static func can_assault_pirate_base(state, faction_id: String, sys_id: String) -> Dictionary:
+	if not state.systems.has(sys_id):
+		return {"ok": false, "msg": "Unknown system."}
+	var s: Dictionary = state.systems[sys_id]
+	if not bool(s.get("pirate_base_alive", false)) or not bool(s.get("den_discovered", false)):
+		return {"ok": false, "msg": "No discovered Pirate Base in this system."}
+	var friendly_here: Array = []
+	for flt_item in state.fleets_in_system(sys_id):
+		if str((flt_item as Dictionary).get("faction", "")) == faction_id:
+			friendly_here.append(flt_item)
+	if friendly_here.is_empty():
+		return {"ok": false, "msg": "Move a friendly fleet into %s orbit to assault the Pirate Base." % str(s["name"])}
+	return {"ok": true, "fleets": friendly_here, "msg": "Ready to assault the Pirate Base in %s." % str(s["name"])}
+
+
+static func start_pirate_base_assault(state, faction_id: String, sys_id: String) -> Dictionary:
+	var chk := can_assault_pirate_base(state, faction_id, sys_id)
+	if not bool(chk["ok"]):
+		return chk
+	if not state.pending_encounter.is_empty():
+		return {"ok": false, "msg": "Resolve the current battle first."}
+	var s: Dictionary = state.systems[sys_id]
+	var pf_ids: Array = []
+	var pp := 0.0
+	for flt_item in (chk["fleets"] as Array):
+		var flt: Dictionary = flt_item
+		pf_ids.append(str(flt["id"]))
+		pp += float(state.fleet_power(flt))
+	var hf_ids: Array = []
+	var hp := 92.0 # Armed Schronienie Pirate Transfer Station + garrison
+	for flt_item in state.fleets_in_system(sys_id):
+		var flt: Dictionary = flt_item
+		if str(flt.get("faction", "")) == "pirates":
+			hf_ids.append(str(flt["id"]))
+			hp += float(state.fleet_power(flt))
+	var st_uid := "pbase_%s" % sys_id
+	var base_ships := [
+		{
+			"uid": st_uid,
+			"name": "%s Pirate Base" % str(s["name"]),
+			"class_id": "schronienie",
+			"hull_pct": 100.0,
+			"mag_pct": 100.0,
+			"cm_pct": 100.0,
+			"impeller_damage": 0,
+			"kills": 0,
+		},
+	]
+	if hf_ids.is_empty():
+		# Always pair the station with a local Corsair defense picket so the battle feels authentic
+		base_ships.append({
+			"uid": "pguard_%s_1" % sys_id,
+			"name": "CRS Base Defender",
+			"class_id": "liberator",
+			"hull_pct": 100.0,
+			"mag_pct": 100.0,
+			"cm_pct": 100.0,
+			"impeller_damage": 0,
+			"kills": 0,
+		})
+		hp += 20.0
+	var enc := {
+		"encounter_kind": "pirate_base",
+		"station_uid": st_uid,
+		"base_ships": base_ships,
+		"system_id": sys_id,
+		"system_name": str(s["name"]),
+		"player_fleet_id": str(pf_ids[0]),
+		"player_fleet_ids": pf_ids,
+		"hostile_fleet_id": str(hf_ids[0]) if not hf_ids.is_empty() else "",
+		"hostile_fleet_ids": hf_ids,
+		"hostile_faction": "pirates",
+		"player_power": pp,
+		"hostile_power": hp,
+	}
+	state.pending_encounter = enc
+	return {"ok": true, "encounter": enc, "msg": "Launching assault on %s Pirate Base!" % str(s["name"])}
+
+
+static func resolve_pirate_base_destroyed(state, sys_id: String, victor_faction: String) -> String:
+	if not state.systems.has(sys_id):
+		return ""
+	var s: Dictionary = state.systems[sys_id]
+	s["pirate_den"] = false
+	s["pirate_base_alive"] = false
+	s["den_discovered"] = false
+	if state.empires.has(victor_faction):
+		var emp: Dictionary = state.empires[victor_faction]
+		emp["treasury"] = float(emp["treasury"]) + float(PIRATE_BASE_LOOT_CR)
+		emp["spares"] = int(emp["spares"]) + PIRATE_BASE_LOOT_SPARES
+		emp["missiles"] = int(emp["missiles"]) + PIRATE_BASE_LOOT_MISSILES
+		emp["approval"] = clampf(float(emp["approval"]) + PIRATE_BASE_APPROVAL_BONUS, 5.0, 100.0)
+	var note := " %s Pirate Base DESTROYED! Seized +%d Cr, +%d Spares, +%d Missiles (+%.0f%% Gov Approval) — system now clear to claim!" % [
+		str(s["name"]), PIRATE_BASE_LOOT_CR, PIRATE_BASE_LOOT_SPARES, PIRATE_BASE_LOOT_MISSILES, PIRATE_BASE_APPROVAL_BONUS]
+	return note
+
+
+static func step_days(state, dt_days: float) -> void:
+	if dt_days <= 0.0:
+		return
+	# 1. Step active Claim Space Station construction projects
+	var done_ids: Array = []
+	var aborted_ids: Array = []
+	for sid in state.claim_projects.keys():
+		var cp: Dictionary = state.claim_projects[sid]
+		if not state.systems.has(sid):
+			aborted_ids.append(str(sid))
+			continue
+		var s: Dictionary = state.systems[sid]
+		var fac := str(cp["faction"])
+		var has_guard := false
+		var has_hostile := false
+		for flt_item in state.fleets_in_system(str(sid)):
+			var ff := str((flt_item as Dictionary).get("faction", ""))
+			if ff == fac:
+				has_guard = true
+			elif state.is_hostile(fac, ff):
+				has_hostile = true
+		if has_hostile and not has_guard:
+			aborted_ids.append(str(sid))
+			if fac == str(state.player_faction):
+				state.add_log("CLAIM STATION LOST: Hostile forces destroyed our unguarded Claim Station site in %s!" % str(s["name"]), "alert")
+			continue
+		cp["paused"] = not has_guard
+		if has_guard:
+			cp["days_done"] = float(cp.get("days_done", 0.0)) + dt_days
+			if float(cp["days_done"]) >= float(cp.get("days_total", CLAIM_BUILD_DAYS)):
+				done_ids.append(str(sid))
+	for aid in aborted_ids:
+		state.claim_projects.erase(str(aid))
+	for dsid in done_ids:
+		var cp: Dictionary = state.claim_projects[dsid]
+		var fac := str(cp["faction"])
+		var s: Dictionary = state.systems[dsid]
+		s["owner"] = fac
+		s["station"] = true
+		s["depot_level"] = maxi(1, int(s.get("depot_level", 1)))
+		s["prod_focus"] = str(s.get("prod_focus", "balanced"))
+		if state.empires.has(fac):
+			var emp: Dictionary = state.empires[fac]
+			emp["approval"] = clampf(float(emp["approval"]) + 4.0, 5.0, 100.0)
+		if fac == str(state.player_faction):
+			state.add_log("SYSTEM CLAIMED: Claim Space Station completed in %s! System joined your empire (+4%% Gov Approval)." % str(s["name"]), "econ")
+		state.claim_projects.erase(dsid)
+
+	# 2. Periodic Pirate Base raider pack spawning
+	var pirate_count := 0
+	for fid in state.fleets.keys():
+		if str((state.fleets[fid] as Dictionary).get("faction", "")) == "pirates":
+			pirate_count += 1
+	if pirate_count < MAX_ACTIVE_PIRATE_FLEETS:
+		for sid in state.systems.keys():
+			var s: Dictionary = state.systems[sid]
+			if not bool(s.get("pirate_base_alive", false)):
+				continue
+			s["pirate_spawn_timer"] = float(s.get("pirate_spawn_timer", PIRATE_SPAWN_INTERVAL_DAYS)) - dt_days
+			if float(s["pirate_spawn_timer"]) <= 0.0 and pirate_count < MAX_ACTIVE_PIRATE_FLEETS:
+				s["pirate_spawn_timer"] = PIRATE_SPAWN_INTERVAL_DAYS + float(state.rng.randf_range(-10.0, 20.0))
+				var pack_n := "Corsair Pack %d" % int(state.next_fleet_id)
+				state._create_fleet("pirates", pack_n, str(sid), "raider", ["liberator", "gryf", "cheslav"])
+				pirate_count += 1
+				if bool(s.get("den_discovered", false)):
+					state.add_log("PIRATE ALERT: %s Pirate Base launched fresh raider squadron (%s)!" % [str(s["name"]), pack_n], "alert")
+
+
+static func monthly_tick(state) -> void:
+	# 1. Tick down depot raid recovery timers
+	for sid in state.systems.keys():
+		var s: Dictionary = state.systems[sid]
+		if int(s.get("raid_msl_months", 0)) > 0:
+			s["raid_msl_months"] = maxi(0, int(s["raid_msl_months"]) - 1)
+		if int(s.get("raid_spr_months", 0)) > 0:
+			s["raid_spr_months"] = maxi(0, int(s["raid_spr_months"]) - 1)
+	# 2. AI raiders occasionally hit undefended hostile border worlds
+	for flt_id in state.fleets.keys():
+		var flt: Dictionary = state.fleets[flt_id]
+		var ff := str(flt.get("faction", ""))
+		if ff == str(state.player_faction) or str(flt.get("transit_to", "")) != "":
+			continue
+		var sid := str(flt.get("system_id", ""))
+		var chk := can_raid_depot(state, ff, sid)
+		if bool(chk["ok"]) and float(state.rng.randf()) < 0.45:
+			var kind := "munitions" if float(state.rng.randf()) < 0.55 else "spares"
+			raid_enemy_depot(state, ff, sid, kind)
+
+
+static func sanitize_claims(state, raw_dict: Dictionary) -> Dictionary:
+	var out := {}
+	for sid in raw_dict.keys():
+		if typeof(raw_dict[sid]) != TYPE_DICTIONARY or not state.systems.has(str(sid)):
+			continue
+		var d: Dictionary = (raw_dict[sid] as Dictionary).duplicate(true)
+		d["sys_id"] = str(sid)
+		d["days_done"] = clampf(float(d.get("days_done", 0.0)), 0.0, 500.0)
+		d["days_total"] = clampf(float(d.get("days_total", CLAIM_BUILD_DAYS)), 10.0, 500.0)
+		d["paused"] = bool(d.get("paused", false))
+		out[str(sid)] = d
+	return out

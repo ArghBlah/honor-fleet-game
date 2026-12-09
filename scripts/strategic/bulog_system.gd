@@ -188,9 +188,14 @@ static func system_monthly_output(state, sys: Dictionary, faction_id: String) ->
 	var depot_lv := clampi(int(sys.get("depot_level", 1)), 1, MAX_DEPOT_LEVEL)
 	var depot_mult := 1.0 + 0.25 * float(depot_lv - 1)
 	var tech_yield := BuResType.logistics_yield_mult(emp)
+	var raid_msl_mo := clampi(int(sys.get("raid_msl_months", 0)), 0, 12)
+	var raid_spr_mo := clampi(int(sys.get("raid_spr_months", 0)), 0, 12)
+	var raid_msl_mult := 0.50 if raid_msl_mo > 0 else 1.0
+	var raid_spr_mult := 0.50 if raid_spr_mo > 0 else 1.0
+	var raid_yard_mult := 0.65 if raid_spr_mo > 0 else 1.0
 	var econ_cr := float(sys.get("econ", 0)) * float(fdef.get("trade_mult", 1.0)) * 0.25 * float(f_spec["econ_mult"])
-	var msl := roundi(float(sys.get("msl_prod", 0)) * float(f_spec["msl_mult"]) * depot_mult * tech_yield)
-	var spr := roundi(float(sys.get("spares_prod", 0)) * float(f_spec["spares_mult"]) * depot_mult * tech_yield)
+	var msl := roundi(float(sys.get("msl_prod", 0)) * float(f_spec["msl_mult"]) * depot_mult * tech_yield * raid_msl_mult)
+	var spr := roundi(float(sys.get("spares_prod", 0)) * float(f_spec["spares_mult"]) * depot_mult * tech_yield * raid_spr_mult)
 	return {
 		"sys_id": str(sys.get("id", "")),
 		"name": str(sys.get("name", "")),
@@ -199,7 +204,9 @@ static func system_monthly_output(state, sys: Dictionary, faction_id: String) ->
 		"econ_cr": econ_cr,
 		"missiles": msl,
 		"spares": spr,
-		"yard_mult": float(f_spec["yard_mult"]),
+		"yard_mult": float(f_spec["yard_mult"]) * raid_yard_mult,
+		"raid_msl_months": raid_msl_mo,
+		"raid_spr_months": raid_spr_mo,
 	}
 
 
