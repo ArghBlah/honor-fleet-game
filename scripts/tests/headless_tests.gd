@@ -29,6 +29,8 @@ const EscapePodsType = preload("res://scripts/combat/escape_pods.gd")
 const EngineeringOpsType = preload("res://scripts/combat/engineering_ops.gd")
 const ScenarioDataType = preload("res://scripts/scenarios/scenario_data.gd")
 const VectorVfxType = preload("res://scripts/ui/vector_vfx.gd")
+const TacticalAudioType = preload("res://scripts/audio/tactical_audio.gd")
+const BeamOpsType = preload("res://scripts/combat/beam_ops.gd")
 
 # ContactManager.Quality values, copied so the test does not depend on enum access through preload.
 const Q_UNDETECTED := 0
@@ -90,6 +92,7 @@ func _initialize() -> void:
 	_test_build_104_vector_vfx()
 	_test_build_105_perf_caches()
 	_test_build_106_draw_cull()
+	_test_build_107_audio_and_beams()
 	print("Headless tests: %d passed, %d failed." % [passes, failures])
 	quit(1 if failures > 0 else 0)
 
@@ -996,4 +999,19 @@ func _test_build_106_draw_cull() -> void:
 		"Build 106: zoomed-in range ring whose perimeter surrounds entire viewport is culled")
 	_check(VectorVfxType.circle_perimeter_intersects_rect(Vector2(50.0, 50.0), 40.0, rect),
 		"Build 106: visible range ring inside viewport still renders")
+
+func _test_build_107_audio_and_beams() -> void:
+	var ok_all := true
+	for kind in TacticalAudioType.SOUND_KINDS:
+		var wav := TacticalAudioType.synth_clip(str(kind))
+		if wav == null or wav.data.size() < 128 or wav.format != AudioStreamWAV.FORMAT_16_BITS:
+			ok_all = false
+			break
+	_check(ok_all and TacticalAudioType.SOUND_KINDS.size() == 14, "Build 107: all 14 procedural 16-bit PCM AudioStreamWAV clips synthesize cleanly")
+	_check(BeamOpsType.beam_values("10/7/5L") == [10, 7, 5], "Build 107: BeamOps.beam_values parses laser range tracks")
+	_check(BeamOpsType.beam_values("16/12/8/4G") == [16, 12, 8, 4], "Build 107: BeamOps.beam_values parses graser range tracks")
+	var mock_ship := {"data": {"mounts": {"port_broadside": {"graser_damage": "16/12/8/4G"}, "forward_hammerhead": {"laser_damage": "8/4L"}}}}
+	_check(BeamOpsType.beam_reach(mock_ship) == 4, "Build 107: BeamOps.beam_reach returns longest beam range across mounts")
+	_check(BeamOpsType.effective_damage_range(3, "forward", false) == 1 and BeamOpsType.effective_damage_range(3, "port", false) == 3 and BeamOpsType.effective_damage_range(3, "port", true) == 1,
+		"Build 107: BeamOps.effective_damage_range halves range on hammerheads or downed sidewalls (C4.123)")
 

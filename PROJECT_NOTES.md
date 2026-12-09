@@ -89,10 +89,10 @@ Working with the owner
 
 ## 1. Status
 
-- Latest build: 106 (Zoomed-In Close-Combat Draw & Sim Optimization Pass driven by Build 105 23-cycle replay profiling: Liang-Barsky viewport-clipped `draw_dashed_line()` dotted links, short-circuited zero-lag `_ship_sighting_info()`/`_viewer_sighting_info()` + per-frame `_detected_ship()` cache, batched ship trails & escape pods, perimeter-culled range/probe rings, O(1) `salvo_index`, 5 Hz continuous intel pulse scan with `distance_squared_to()`, and 4 Hz exec HUD refresh; not yet run in Godot). `BUILD_LABEL` in playtest.gd reads 106.
+- Latest build: 107 (Procedural Tactical Audio Engine & Beam Combat Subsystem Refactor: 14 pure-GDScript 16-bit PCM `AudioStreamWAV` combat/UI effects with 14-voice pooling, per-kind cooldowns, viewport/zoom spatial attenuation, Options `SFX` + `Vol` controls & `M` mute hotkey, golden-white HDR graser beam distinction, and `scripts/combat/beam_ops.gd` extraction; not yet run in Godot). `BUILD_LABEL` in playtest.gd reads 107.
 - Next on the owner's 2026-12-06 list: item 6, Engage orders (right-click an enemy, the captain chooses how to attack), then linked salvos and the surrender rework.
 - Scenario: chosen on the deployment screen, 1-12 ships per side (default Falcon + Apollo vs Chanson, 200 hexes).
-- playtest.gd is ~14,329 lines (14,329 at Build 106; 14,254 at Build 105; 14,182 at Build 104; 14,129 at Build 103; 14,011 at Build 102; 13,939 at Build 101; 13,842 at Build 100; 13,707 at Build 99; 13,392 at Build 98; 13,357 at Build 97; 13,050 at Build 96; 12,799 at Build 95; 12,477 at Build 94; 12,320 at Build 93; 11,983 at Build 92; 11,946 at Build 91; 11,862 at Build 90; 11,768 at Build 89; 11,404 at Build 88; 11,155 at Build 82; 10,935 at Build 81; 10,639 at Build 80; 11,661 at Build 79; 11,474 at Build 78; 11,375 at Build 77; 11,137 at Build 76; 10,545 at Build 75; 10,317 at Build 74; 9,167 at Build 64). Owner (2026-12-07): consolidate playtest.gd at a later date; features first for now. Extracted so far:
+- playtest.gd is ~14,327 lines (14,327 at Build 107; 14,329 at Build 106; 14,254 at Build 105; 14,182 at Build 104; 14,129 at Build 103; 14,011 at Build 102; 13,939 at Build 101; 13,842 at Build 100; 13,707 at Build 99; 13,392 at Build 98; 13,357 at Build 97; 13,050 at Build 96; 12,799 at Build 95; 12,477 at Build 94; 12,320 at Build 93; 11,983 at Build 92; 11,946 at Build 91; 11,862 at Build 90; 11,768 at Build 89; 11,404 at Build 88; 11,155 at Build 82; 10,935 at Build 81; 10,639 at Build 80; 11,661 at Build 79; 11,474 at Build 78; 11,375 at Build 77; 11,137 at Build 76; 10,545 at Build 75; 10,317 at Build 74; 9,167 at Build 64). Owner (2026-12-07): consolidate playtest.gd at a later date; features first for now. Extracted so far:
   Build 89: combat/stealth (rules only);
   Build 80 (host-reference modules, see "Build 80" below): combat/boarding_ops, strike_ops, ship_menu_ops, enemy_fire_ops, engineering_ops;
   combat/boarding (Build 76, rules only), combat/cm_planner and combat/ship_explosion (Build 70), ui/ship_silhouette (Build 69), combat/fire_distribution (Build 68), ui/command_icons (Build 67), combat/silent_running (Build 65),
@@ -117,6 +117,31 @@ Working with the owner
   on the battle log to pin it down.
 
 ### Build history since the notes were consolidated
+
+- Build 107 (Procedural Tactical Audio Engine & Beam Combat Refactor; 2026-12-08; not yet run in
+  Godot):
+  Procedural Tactical Audio (scripts/audio/tactical_audio.gd [NEW], scripts/ui/vector_vfx.gd,
+  scripts/playtest.gd):
+  - Synthesizes 14 distinct 22,050 Hz 16-bit PCM `AudioStreamWAV` clips once at startup in pure
+    GDScript (zero external assets): `missile_launch`, `cm_launch`, `cm_intercept`, `pd_chatter`,
+    `ecm_hum`, `ew_burst`, `beam_laser`, `beam_graser`, `sidewall_hit`, `hull_impact`,
+    `ship_breakup`, `ship_explode`, `sensor_ping`, and `ui_commit`.
+  - Plays through a fixed 14-voice `AudioStreamPlayer` pool with per-effect cooldown throttling
+    (65-200 ms), pitch micro-variation, and viewport/zoom spatial attenuation (fuller presence
+    when zoomed in on the fight; gentle roll-off for distant off-screen skirmishes; zero sound
+    spam in 12v12 brawls). Also triggers muffled `hull_impact` pops on secondary wreck cook-offs.
+  - Added `SFX` mute checkbox and `Vol` (0-100%) slider in Options alongside `Neon Glow` and
+    `Warp Grid`, plus `M` keyboard mute toggle (disabled while typing in text fields).
+  Beam Combat Subsystem Extraction (scripts/combat/beam_ops.gd [NEW], scripts/playtest.gd,
+  scripts/ui/vector_vfx.gd):
+  - Extracted `_beam_values()`, `_beam_reach()`, `_try_fire_beams()`, and `_fire_beams()` out of
+    `playtest.gd` into `BeamOps` (`scripts/combat/beam_ops.gd`, Section 9 refactor candidate) with
+    pure static helpers (`beam_values`, `beam_reach`, `effective_damage_range`).
+  - Distinguished grasers vs. lasers both sonically (`beam_graser` vs. `beam_laser`) and visually
+    in `VectorVfx.draw_neon_layer()` (thicker golden-white HDR graser beams vs. cyan lasers).
+  Headless tests (scripts/tests/headless_tests.gd): added `_test_build_107_audio_and_beams()`.
+  Files: scripts/audio/tactical_audio.gd (NEW), scripts/combat/beam_ops.gd (NEW),
+  scripts/ui/vector_vfx.gd, scripts/playtest.gd, scripts/tests/headless_tests.gd, and these notes.
 
 - Build 106 (Zoomed-In Close-Combat Draw & Sim Optimization Pass; 2026-12-08; not yet run in
   Godot; profiled from owner's Build 105 23-cycle replay where Cycle 20 spiked `draw` to ~60 ms
@@ -2306,6 +2331,17 @@ Headless tests (owner has stopped running these, Build 69; kept for reference)
 
 - `godot --headless --path . -s res://scripts/tests/headless_tests.gd` → "N passed, 0 failed".
   If it fails to compile, the bug may be in the test file.
+
+Procedural Tactical Audio Engine & Beam Combat Refactor (Build 107)
+
+- Files: delivered in `honor_fleet_build_107.zip` (`PROJECT_NOTES.md`,
+  `scripts/audio/tactical_audio.gd` [NEW], `scripts/combat/beam_ops.gd` [NEW],
+  `scripts/ui/vector_vfx.gd`, `scripts/playtest.gd`, `scripts/tests/headless_tests.gd`).
+  Merge cleanly on macOS with `ditto <unzipped-folder> <honor-fleet-game-folder>`.
+- Readout says Build 107 and headless tests (`_test_build_107_audio_and_beams`) pass.
+- Commit a turn (bridge chime), fire an active Ping (gravitic sonar ring), launch salvos and CMs,
+  watch close-in ECM/PD/beam/explosion exchanges, and verify crisp layered audio with zero
+  clipping or fps drops; test the Options `SFX` checkbox, `Vol` slider, and `M` mute hotkey.
 
 Zoomed-In Close-Combat Draw & Sim Optimization Pass (Build 106)
 

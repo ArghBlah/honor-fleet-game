@@ -428,6 +428,8 @@ func step(delta: float, sim_running: bool) -> void:
 				if float(ch["age"]) >= float(st):
 					ch["sec_flash"] = 1.0
 					add_warp_impulse(Vector2(ch["pos"]), 14.0, 18.0, Color(1.0, 0.55, 0.2))
+					if g != null and g.tactical_audio != null:
+						g.tactical_audio.play("hull_impact", Vector2(ch["pos"]), 0.72)
 					for _k in range(7):
 						var a := vfx_rng.randf_range(0.0, TAU)
 						_add_ember(Vector2(ch["pos"]), Vector2(ch["vel"]) * 0.5 + Vector2.from_angle(a) * vfx_rng.randf_range(0.5, 1.9), Color(2.8, 1.4, 0.3), vfx_rng.randf_range(0.6, 1.4))
@@ -642,12 +644,15 @@ func draw_neon_layer(canvas: CanvasItem) -> void:
 		var shooter_half: float = float(g._ship_screen_half_length(from_ship, px))
 		a = g._muzzle_screen(from_ship, Vector2(to_ship["pos"]), a, float(from_ship["facing"]), shooter_half, int(g._ship_tons(from_ship)))
 		var alpha := 1.0 - float(effect["age"]) / float(effect["duration"])
-		var core_col := Color(0.75 * hdr_boost, 1.55 * hdr_boost, 2.2 * hdr_boost, alpha)
-		var halo_col := Color(0.22 * hdr_boost, 0.85 * hdr_boost, 1.65 * hdr_boost, 0.45 * alpha)
+		var is_graser := bool(effect.get("graser", false))
+		var core_col := Color(2.1 * hdr_boost, 1.85 * hdr_boost, 0.95 * hdr_boost, alpha) if is_graser else Color(0.75 * hdr_boost, 1.55 * hdr_boost, 2.2 * hdr_boost, alpha)
+		var halo_col := Color(1.65 * hdr_boost, 0.95 * hdr_boost, 0.25 * hdr_boost, 0.48 * alpha) if is_graser else Color(0.22 * hdr_boost, 0.85 * hdr_boost, 1.65 * hdr_boost, 0.45 * alpha)
+		var beam_w := 2.4 if is_graser else 1.8
+		var halo_w := 7.5 if is_graser else 6.0
 		for bi in range(mini(5, int(effect["count"]))):
 			var off := Vector2(0.0, float(bi - 2) * 2.0)
-			canvas.draw_line(a + off, b + off, halo_col, 6.0)
-			canvas.draw_line(a + off, b + off, core_col, 1.8)
+			canvas.draw_line(a + off, b + off, halo_col, halo_w)
+			canvas.draw_line(a + off, b + off, core_col, beam_w)
 		canvas.draw_circle(b, 5.5 * alpha, core_col)
 
 	# B. Additive HDR Missile Drive Flares & Overthrust Impeller Surges

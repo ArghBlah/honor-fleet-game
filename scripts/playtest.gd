@@ -29,6 +29,8 @@ const ScenarioDataType = preload("res://scripts/scenarios/scenario_data.gd") # B
 const ScenarioRuntimeType = preload("res://scripts/scenarios/scenario_runtime.gd") # Build 100
 const ScenarioEditorOpsType = preload("res://scripts/scenarios/scenario_editor_ops.gd") # Build 100
 const VectorVfxType = preload("res://scripts/ui/vector_vfx.gd")            # Build 104
+const TacticalAudioType = preload("res://scripts/audio/tactical_audio.gd") # Build 107
+const BeamOpsType = preload("res://scripts/combat/beam_ops.gd")            # Build 107
 const CommandChainType = preload("res://scripts/combat/command_chain.gd")
 const ShipMassType = preload("res://scripts/combat/ship_mass.gd")
 const CommandIconsType = preload("res://scripts/ui/command_icons.gd")
@@ -81,8 +83,12 @@ var enemy_fire_ops: EnemyFireOpsType
 var scenario_rt: ScenarioRuntimeType
 var scenario_editor: ScenarioEditorOpsType
 var vector_vfx: VectorVfxType
+var tactical_audio: TacticalAudioType
+var beam_ops: BeamOpsType
 var bloom_check: CheckBox
 var warp_grid_check: CheckBox
+var audio_check: CheckBox
+var audio_vol_slider: HSlider
 var selected_scenario: Dictionary = {}
 var deploy_scenario_option: OptionButton
 var deploy_scenario_desc: Label
@@ -145,7 +151,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "106"
+const BUILD_LABEL := "107"
 const SPEED_CHOICES := [1.0, 2.0, 4.0, 8.0]  # Build 93: execution speed multipliers
 const LINK_MAX_COORD_S := 8.0                # Build 93: light-speed comms limit (80 hexes) to join a linked salvo
 const LINK_RV_LEAD := 12.0                   # Build 93: rendezvous point distance ahead of frontmost ship
@@ -655,6 +661,8 @@ func _ready() -> void:
 	scenario_rt = ScenarioRuntimeType.new(self)
 	scenario_editor = ScenarioEditorOpsType.new(self)
 	vector_vfx = VectorVfxType.new(self)
+	tactical_audio = TacticalAudioType.new(self)
+	beam_ops = BeamOpsType.new(self)
 	damage_rng.randomize()
 	randomize()
 	set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -663,6 +671,7 @@ func _ready() -> void:
 	_make_background()
 	_build_ui()
 	vector_vfx.setup_gpu_bloom()
+	tactical_audio.setup()
 	_style_checkboxes(self)
 	campaign = CampaignStateType.new()
 	campaign.load_from_disk()
@@ -1405,6 +1414,29 @@ func _build_ui() -> void:
 	)
 	_style_check(warp_grid_check, "reserve", CMD_DEFENSE_COL)
 	opt_auto.add_child(warp_grid_check)
+	audio_check = CheckBox.new()
+	audio_check.text = "SFX"
+	audio_check.button_pressed = true
+	audio_check.tooltip_text = "Enable procedural tactical sound effects (hotkey: M to mute/unmute)."
+	audio_check.toggled.connect(func(on: bool) -> void:
+		if tactical_audio != null:
+			tactical_audio.set_enabled(on)
+	)
+	_style_check(audio_check, "broadside", CMD_DEFENSE_COL)
+	opt_auto.add_child(audio_check)
+	audio_vol_slider = HSlider.new()
+	audio_vol_slider.min_value = 0.0
+	audio_vol_slider.max_value = 100.0
+	audio_vol_slider.step = 5.0
+	audio_vol_slider.value = 70.0
+	audio_vol_slider.custom_minimum_size = Vector2(72.0, 0.0)
+	audio_vol_slider.tooltip_text = "Master SFX volume (0-100%)."
+	_style_slider(audio_vol_slider)
+	audio_vol_slider.value_changed.connect(func(v: float) -> void:
+		if tactical_audio != null:
+			tactical_audio.set_master_volume(v / 100.0)
+	)
+	opt_auto.add_child(audio_vol_slider)
 
 	activation_spin = SpinBox.new()
 	activation_spin.min_value = 0.5
@@ -4004,6 +4036,8 @@ func _on_commit() -> void:
 	event_sample_accum = 0.0
 	cm_decision_accum = CM_DECISION_INTERVAL
 	intel_pulse_accum = INTEL_PULSE_SCAN_INTERVAL
+	if tactical_audio != null:
+		tactical_audio.play("ui_commit")
 	cycle_event_log = CycleEventLogType.new()
 	cycle_event_log.begin(turn, game_time, _battle_snapshot(), CYCLE_SECONDS)
 	_record_event("orders_committed", {"queued_orders": queue.size()})
@@ -5145,6 +5179,15 @@ func _input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_F:
 		cam_follow = true
 		queue_redraw()
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_M and not _typing_in_field():
+		if tactical_audio != null:
+			var next_sfx := not tactical_audio.enabled
+			tactical_audio.set_enabled(next_sfx)
+			if audio_check != null:
+				audio_check.set_pressed_no_signal(next_sfx)
+			_log("[color=#9fd8ff]Tactical SFX %s.[/color]" % ("unmuted" if next_sfx else "muted"))
+		get_viewport().set_input_as_handled()
+		return
 	# Build 93: [ and ] step game execution speed down/up (1x / 2x / 4x / 8x).
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode in [KEY_BRACKETLEFT, KEY_BRACKETRIGHT]:
 		var cur_i := SPEED_CHOICES.find(sim_speed)
@@ -6783,6 +6826,8 @@ func _emit_ping(s: Dictionary) -> void:
 	pings.append({"origin": Vector2(s["pos"]), "t0": game_time, "side": "hostile" if _is_hostile(s) else "friendly",
 		"emitter_id": str(s["id"]), "emitter_name": str(s["name"]), "reached": {}, "returned": {}, "heard": false, "done": false})
 	_record_event("ping", {"ship_id": str(s["id"])})
+	if tactical_audio != null and (not _is_hostile(s) or _detected_ship(s)):
+		tactical_audio.play("sensor_ping", Vector2(s["pos"]))
 	if not _is_hostile(s):
 		_log("[color=cyan]%s pings.[/color]" % s["name"])
 
@@ -10867,6 +10912,8 @@ func _launch_cm(shooter: Dictionary, salvo: Dictionary, share_pct: int) -> bool:
 		if not l_tgt.is_empty():
 			tick_queued_leakers.erase(str(l_tgt.get("id", "")))
 	_record_event("countermissile_launch", {"ship_id": str(shooter["id"]), "salvo_id": int(salvo["id"]), "share": share, "cm_count": used, "probable": probable})
+	if tactical_audio != null and (not _is_hostile(shooter) or _detected_ship(shooter)):
+		tactical_audio.play("cm_launch", Vector2(shooter["pos"]), clampf(0.75 + float(share) * 0.004, 0.75, 1.15))
 	_log("%s commits %d%% of its countermissile array (%d CMs, %.1f probable kills) against salvo #%d." % [_shown_name(shooter), share, used, probable, salvo["id"]])
 	return true
 
@@ -11526,6 +11573,8 @@ func _spawn_salvo(shooter: Dictionary, target: Dictionary, tubes: Array, probe: 
 	next_id += 1
 	missiles.append(salvo)
 	salvo_index[int(salvo["id"])] = salvo
+	if tactical_audio != null and (not _is_hostile(shooter) or _detected(salvo)):
+		tactical_audio.play("missile_launch", Vector2(shooter["pos"]), clampf(0.75 + float(n) * 0.03, 0.75, 1.25))
 	if _is_hostile(shooter) and state == "exec":
 		if _detected(salvo):
 			salvo["prompted"] = true
@@ -11604,6 +11653,8 @@ func _detonate_ew_salvo(m: Dictionary) -> void:
 	ew_burst_effects.append({"pos": burst_pos, "age": 0.0, "duration": 2.4, "radius": MissileTypesType.EW_FOUL_RADIUS, "hostile": shooter_hostile})
 	if vector_vfx != null:
 		vector_vfx.add_warp_impulse(burst_pos, 22.0, MissileTypesType.EW_FOUL_RADIUS * 1.4, Color(0.8, 0.45, 1.0))
+	if tactical_audio != null:
+		tactical_audio.play("ew_burst", burst_pos, 1.05)
 	_record_event("ew_burst", {"salvo_id": int(m["id"]), "ships_fouled": fouled_names.size(), "cms_disrupted": disrupted_cms, "side": "hostile" if shooter_hostile else "friendly"})
 	var cm_note := " (%d CM array%s disrupted!)" % [disrupted_cms, "" if disrupted_cms == 1 else "s"] if disrupted_cms > 0 else ""
 	var who_txt := ", ".join(fouled_names) if not fouled_names.is_empty() else "empty space"
@@ -11653,6 +11704,10 @@ func _resolve_salvo(m: Dictionary) -> void:
 		_stamina_hit(target, hits)
 		if vector_vfx != null:
 			vector_vfx.record_hull_breach(target, str(result["side"]), int(result["hull_damage"]), hits)
+		if tactical_audio != null and (not _is_hostile(target) or _detected_ship(target)):
+			tactical_audio.play("hull_impact", Vector2(target["pos"]), clampf(0.8 + float(result["hull_damage"]) * 0.018, 0.8, 1.35))
+	elif hits > 0 and tactical_audio != null and (not _is_hostile(target) or _detected_ship(target)):
+		tactical_audio.play("sidewall_hit", Vector2(target["pos"]), 0.95)
 	if hits > 0:
 		_add_shimmer(target, str(result["side"]), hits)
 	_record_event("missile_impact", {"salvo_id": int(m["id"]), "target_id": str(target["id"]), "arrived": int(m["n"]), "ecm_kills": ecm, "pd_kills": pd, "hits": hits, "hull_damage": int(result["hull_damage"]), "locations": result["locations"], "side": str(result["side"])})
@@ -11671,26 +11726,13 @@ func _resolve_salvo(m: Dictionary) -> void:
 	m["dead"] = true
 
 
+# Build 107: beam combat logic extracted to scripts/combat/beam_ops.gd.
 func _beam_values(text: String) -> Array:
-	# "10/7/5L" -> [10, 7, 5]: damage at range 0-1, then range 2, then range 3.
-	var out: Array = []
-	var core := text.strip_edges()
-	core = core.trim_suffix("L").trim_suffix("G").trim_suffix("ET")
-	for part in core.split("/"):
-		if part.strip_edges().is_valid_int():
-			out.append(int(part))
-	return out
+	return BeamOpsType.beam_values(text)
 
 
 func _beam_reach(sh: Dictionary) -> int:
-	# The longest range at which any of this ship's beams still does damage.
-	var best := 0
-	for mname in sh["data"].get("mounts", {}).keys():
-		var m: Dictionary = sh["data"]["mounts"][mname]
-		for key in ["laser_damage", "graser_damage"]:
-			if m.has(key):
-				best = maxi(best, _beam_values(str(m[key])).size())
-	return best
+	return BeamOpsType.beam_reach(sh)
 
 
 func _flash(target: Dictionary, text: String) -> void:
@@ -11698,67 +11740,13 @@ func _flash(target: Dictionary, text: String) -> void:
 
 
 func _try_fire_beams(shooter: Dictionary, target: Dictionary) -> void:
-	if _beam_reach(shooter) <= 0:
-		return
-	if not StealthType.weapons_on(shooter):
-		return   # Build 89: no beams until fully awake from stealth
-	if shooter["pos"].distance_to(target["pos"]) > float(_beam_reach(shooter)) + 0.5:
-		return
-	if float(shooter.get("beam_ready_at", 0.0)) > game_time:
-		return
-	# A silent ship holds its beams while the enemy hasn't found it; once found, firing costs nothing more.
-	if SilentRunningType.is_silent(shooter):
-		var finder_side := "friendly" if _is_hostile(shooter) else "hostile"
-		if not contact_manager.is_currently_detected(finder_side, str(shooter["id"])):
-			return
-		_break_silence(shooter, "beam fire")
-	shooter["beam_ready_at"] = game_time + BEAM_INTERVAL
-	_fire_beams(shooter, target)
+	if beam_ops != null:
+		beam_ops.try_fire_beams(shooter, target)
 
 
 func _fire_beams(shooter: Dictionary, target: Dictionary) -> void:
-	if _boarders_aboard(target, _side_of(shooter)):
-		return   # Build 84: our Marines are aboard
-	# Beams hit automatically inside their range. No active defenses apply (C4.11).
-	var r := int(round(shooter["pos"].distance_to(target["pos"])))
-	var side := DamageResolverType.incoming_side(target, Vector2(shooter["pos"]))
-	# C4.123: a target showing no sidewall (here, its hammerheads) halves the range, rounded for the attacker.
-	# Build 89: a dark ship shows no sidewall anywhere.
-	var damage_range := floori(float(r) / 2.0) if side == "forward" or side == "aft" or DamageResolverType.sidewalls_down(target) else r
-	var hits: Array = []
-	var total := 0
-	for mname in shooter["data"].get("mounts", {}).keys():
-		var m: Dictionary = shooter["data"]["mounts"][mname]
-		if not _mount_bears(shooter, str(mname), target):
-			continue
-		for key in ["laser", "graser"]:
-			if not m.has(key + "_damage"):
-				continue
-			var count := DamageResolverType.beams_left(shooter, str(mname), key)
-			var vals := _beam_values(str(m[key + "_damage"]))
-			var idx := 0 if damage_range <= 1 else damage_range - 1
-			if vals.is_empty() or idx >= vals.size():
-				continue
-			for i in range(count):
-				var dmg: int = vals[idx]
-				# C6.33: lasers span 1 column, grasers 3.
-				hits.append({"damage": dmg, "span": 3 if key == "graser" else 1})
-				total += dmg
-	if not hits.is_empty():
-		beam_effects.append({"from": shooter, "to": target, "age": 0.0, "duration": 0.45, "count": hits.size()})
-		_record_event("beam_fire", {"ship_id": str(shooter["id"]), "target_id": str(target["id"]), "beams": hits.size(), "damage": total, "side": side})
-		_log("%s beams fire on %s at range %d: %d beams, %d damage total." % [_shown_name(shooter), _shown_name(target), r, hits.size(), total])
-		var result := DamageResolverType.apply_beam_hits(target, hits, damage_rng, Vector2(shooter["pos"]))
-		_add_shimmer(target, str(result["side"]), hits.size())
-		if int(result["hull_damage"]) > 0:
-			_flash(target, "-%d" % int(result["hull_damage"]))
-			_stamina_hit(target, hits.size())
-			if vector_vfx != null:
-				vector_vfx.record_hull_breach(target, str(result["side"]), int(result["hull_damage"]), hits.size())
-		var locations: PackedStringArray = result["locations"]
-		_log_damage(target, result, ", ".join(locations) if not locations.is_empty() else "none")
-	elif _beam_reach(shooter) > 0:
-		_log("%s beams cannot reach %s at range %d (reach %d)." % [_shown_name(shooter), _shown_name(target), r, _beam_reach(shooter)])
+	if beam_ops != null:
+		beam_ops.fire_beams(shooter, target)
 
 
 # One readable summary of a damage result from DamageResolver.
@@ -11874,6 +11862,8 @@ func _spawn_escape_pods_and_debris(s: Dictionary, exploded: bool) -> void:
 	escape_pods.append(cluster)
 	if vector_vfx != null:
 		vector_vfx.spawn_ship_breakup(s, _ship_color(s), exploded)
+	if tactical_audio != null and not exploded and (not _is_hostile(s) or _detected_ship(s)):
+		tactical_audio.play("ship_breakup", Vector2(s["pos"]), 1.1)
 	var new_debris := EscapePodsType.make_debris(Vector2(s["pos"]), Vector2(s["vel"]), ShipSilhouetteType.heft(tons), exploded, damage_rng)
 	debris_pieces.append_array(new_debris)
 	if debris_pieces.size() > EscapePodsType.DEBRIS_CAP:
@@ -11894,6 +11884,8 @@ func _ship_explodes(s: Dictionary) -> void:
 	_log("[color=#ff5a3c]%s explodes (%s)! Everything within %d hexes is hit by the blast.[/color]" % [_shown_name(s), why, int(ShipExplosionType.BLAST_RADIUS)])
 	pending_blasts.append({"pos": Vector2(s["pos"]), "heft": heft, "source": s})
 	explosion_effects.append({"pos": Vector2(s["pos"]), "age": 0.0, "duration": 1.8, "heft": heft})
+	if tactical_audio != null:
+		tactical_audio.play("ship_explode", Vector2(s["pos"]), clampf(0.95 + heft * 0.45, 0.95, 1.4))
 
 
 func _resolve_blast(b: Dictionary) -> void:
@@ -14174,6 +14166,8 @@ func _fx_ring(ship: Dictionary, anchor: Vector2, off: Vector2, col: Color, sides
 func _fx_ecm_show(ship: Dictionary, strength: int, kills: int, from_point, wedge: bool, decoy_mount: String) -> void:
 	if not _fx_visible_ship(ship):
 		return
+	if tactical_audio != null:
+		tactical_audio.play("ecm_hum", Vector2(ship["pos"]), 1.0)
 	var cols: Array = FX_WEDGE_NEON if wedge else _fx_palette(ship)
 	var spin_dir := 1.0 if randf() < 0.5 else -1.0
 	_fx_ring(ship, Vector2.ZERO, Vector2.ZERO, cols[0], 6, 10.0, 46.0, 0.85, 2.2 * spin_dir, 0.0, 2.0)
@@ -14214,6 +14208,8 @@ func _fx_decoy(ship: Dictionary, mount: String, cols: Array) -> void:
 func _fx_pd_show(ship: Dictionary, boxes: int, kills: int, from_point) -> void:
 	if not _fx_visible_ship(ship):
 		return
+	if tactical_audio != null:
+		tactical_audio.play("pd_chatter", Vector2(ship["pos"]), clampf(0.8 + float(boxes) * 0.03, 0.8, 1.2))
 	var dir := _fx_threat_dir(ship, from_point)
 	for i in range(mini(boxes, 18)):
 		var a := _fx_pick_angle(dir, 0.5)
@@ -14230,6 +14226,8 @@ func _fx_pd_show(ship: Dictionary, boxes: int, kills: int, from_point) -> void:
 func _fx_cm_burst(salvo: Dictionary, kills: int, lock: float) -> void:
 	if _is_hostile_salvo(salvo) and not _detected(salvo):
 		return
+	if tactical_audio != null and kills > 0:
+		tactical_audio.play("cm_intercept", Vector2(salvo["pos"]), clampf(0.8 + float(kills) * 0.05, 0.8, 1.25))
 	var at := Vector2(salvo["pos"])
 	if kills <= 0:
 		_fx_burst({}, at, Vector2.ZERO, 6, 20.0, 80.0, [Color(0.6, 0.65, 0.75)], 0.4, 1.0)
