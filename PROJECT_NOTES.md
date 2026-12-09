@@ -89,10 +89,10 @@ Working with the owner
 
 ## 1. Status
 
-- Latest build: 104 (Vector Glow, Geometry Wars Flair & Visible Hull Destruction: native GPU HDR 2D Bloom via `WorldEnvironment` + `use_hdr_2d`, additive `BLEND_MODE_ADD` neon VFX layer behind UI, reactive space-time warp grid, persistent jagged hull breaches with cooling molten rims, active hull fires/arcs/trailing embers, close-zoom atmosphere venting & tumbling crew/EVA silhouettes, and 3-4 piece drifting ship breakups with secondary explosions; not yet run in Godot). `BUILD_LABEL` in playtest.gd reads 104.
+- Latest build: 106 (Zoomed-In Close-Combat Draw & Sim Optimization Pass driven by Build 105 23-cycle replay profiling: Liang-Barsky viewport-clipped `draw_dashed_line()` dotted links, short-circuited zero-lag `_ship_sighting_info()`/`_viewer_sighting_info()` + per-frame `_detected_ship()` cache, batched ship trails & escape pods, perimeter-culled range/probe rings, O(1) `salvo_index`, 5 Hz continuous intel pulse scan with `distance_squared_to()`, and 4 Hz exec HUD refresh; not yet run in Godot). `BUILD_LABEL` in playtest.gd reads 106.
 - Next on the owner's 2026-12-06 list: item 6, Engage orders (right-click an enemy, the captain chooses how to attack), then linked salvos and the surrender rework.
 - Scenario: chosen on the deployment screen, 1-12 ships per side (default Falcon + Apollo vs Chanson, 200 hexes).
-- playtest.gd is ~14,182 lines (14,182 at Build 104; 14,129 at Build 103; 14,011 at Build 102; 13,939 at Build 101; 13,842 at Build 100; 13,707 at Build 99; 13,392 at Build 98; 13,357 at Build 97; 13,050 at Build 96; 12,799 at Build 95; 12,477 at Build 94; 12,320 at Build 93; 11,983 at Build 92; 11,946 at Build 91; 11,862 at Build 90; 11,768 at Build 89; 11,404 at Build 88; 11,155 at Build 82; 10,935 at Build 81; 10,639 at Build 80; 11,661 at Build 79; 11,474 at Build 78; 11,375 at Build 77; 11,137 at Build 76; 10,545 at Build 75; 10,317 at Build 74; 9,167 at Build 64). Owner (2026-12-07): consolidate playtest.gd at a later date; features first for now. Extracted so far:
+- playtest.gd is ~14,329 lines (14,329 at Build 106; 14,254 at Build 105; 14,182 at Build 104; 14,129 at Build 103; 14,011 at Build 102; 13,939 at Build 101; 13,842 at Build 100; 13,707 at Build 99; 13,392 at Build 98; 13,357 at Build 97; 13,050 at Build 96; 12,799 at Build 95; 12,477 at Build 94; 12,320 at Build 93; 11,983 at Build 92; 11,946 at Build 91; 11,862 at Build 90; 11,768 at Build 89; 11,404 at Build 88; 11,155 at Build 82; 10,935 at Build 81; 10,639 at Build 80; 11,661 at Build 79; 11,474 at Build 78; 11,375 at Build 77; 11,137 at Build 76; 10,545 at Build 75; 10,317 at Build 74; 9,167 at Build 64). Owner (2026-12-07): consolidate playtest.gd at a later date; features first for now. Extracted so far:
   Build 89: combat/stealth (rules only);
   Build 80 (host-reference modules, see "Build 80" below): combat/boarding_ops, strike_ops, ship_menu_ops, enemy_fire_ops, engineering_ops;
   combat/boarding (Build 76, rules only), combat/cm_planner and combat/ship_explosion (Build 70), ui/ship_silhouette (Build 69), combat/fire_distribution (Build 68), ui/command_icons (Build 67), combat/silent_running (Build 65),
@@ -117,6 +117,66 @@ Working with the owner
   on the battle log to pin it down.
 
 ### Build history since the notes were consolidated
+
+- Build 106 (Zoomed-In Close-Combat Draw & Sim Optimization Pass; 2026-12-08; not yet run in
+  Godot; profiled from owner's Build 105 23-cycle replay where Cycle 20 spiked `draw` to ~60 ms
+  and `sim` to 15-20 ms at 31 hx range):
+  Drawing optimizations (scripts/ui/vector_vfx.gd, scripts/playtest.gd):
+  - Replaced `_draw_dotted_link()`'s unclipped 12 px `while` loop of `draw_line()` calls (up to
+    2,500-5,000+ calls/frame when zoomed in with 12-ship launch groups and enemy escort links)
+    with Liang-Barsky viewport clipping (`VectorVfx.clip_segment_to_rect()`) + a single native
+    `draw_dashed_line()` call.
+  - Short-circuited `_ship_sighting_info()` on direct self-sighting (`lag == 0.0`) and
+    `_viewer_sighting_info()` on `lag <= 0.0`, and added an auto-invalidating per-frame
+    `frame_detected_cache` in `_draw()` so `_detected_ship()` is O(1) across all draw sub-passes
+    and `NeonCanvas`.
+  - Batched all 24 ship motion trails (`_append_trail_batch()`) and all escape pod blips into
+    single `draw_multiline_colors()` calls, and culled zoomed-in range/probe circles whose
+    perimeter lies completely off-screen (`VectorVfx.circle_perimeter_intersects_rect()`).
+  Simulation & UI optimizations (scripts/playtest.gd):
+  - Added O(1) `salvo_index` Dictionary for `_find_salvo()` (replacing O(C * M) linear scans
+    inside `_step_cms()` during heavy 69-CM turns).
+  - Throttled `_step_continuous_intel_pulses()` to 5 Hz (`INTEL_PULSE_SCAN_INTERVAL = 0.20 s`)
+    and replaced `distance_to()` with `distance_squared_to()` in `_update_contacts()`.
+  - Reduced `_update_status()` cadence during `exec` from 10 Hz to 4 Hz (`0.25 s`) and skipped
+    rebuilding static group chips / button styles while a cycle is executing.
+  Headless tests (scripts/tests/headless_tests.gd): added `_test_build_106_draw_cull()`.
+  Files: scripts/ui/vector_vfx.gd, scripts/playtest.gd, scripts/tests/headless_tests.gd, and
+  these notes.
+
+- Build 105 (12v12 Simulation, Rendering & Replay-Export Optimization Pass; 2026-12-08; not yet
+  run in Godot; profiled from owner's 25-cycle 12v12 Build 104 replay where 100+ active salvos
+  dropped framerate to 2 fps):
+  Simulation CPU optimizations (scripts/combat/defense_resolver.gd, scripts/playtest.gd):
+  - Added per-tick O(M + C) defense caches (`_refresh_tick_defense_caches()`): precomputes
+    in-flight CM expected kills (`tick_cm_kills_by_salvo`), ship threat flags
+    (`tick_threat_auto_cm`, `tick_threat_screen_pd`), and shares `_queued_leakers(target)` across
+    all ships (`tick_queued_leakers`, invalidated incrementally in `_launch_cm()`), eliminating
+    the O(S^2 * M^2) bottleneck in `_cm_options()` and `_screen_passing_salvo()`.
+  - Throttled AI/auto CM and auto-wedge decision scans to `CM_DECISION_INTERVAL = 0.20 s` (5 Hz
+    instead of 20 Hz, firing immediately at T+0 of every cycle).
+  - Added O(1) signature-safe memoization caches to `DefenseResolver.ecm_kills()` and
+    `active_kills()`, and replaced `ecm_track.duplicate()` + `pop_front()` in `ecm_strength()`
+    with direct indexing.
+  - Added a `FRAME_SIM_BUDGET_US = 25000` (25 ms) frame-budget guard in `_process()` so extreme
+    12v12 bursts gracefully slow sim speed instead of locking the game into a 2 fps catch-up loop.
+  Rendering & GPU optimizations (scripts/playtest.gd, scripts/ui/vector_vfx.gd):
+  - Batched all missile drive trails in `_draw()` into a single `draw_multiline_colors()` call
+    (replacing 100+ per-missile antialiased `draw_polyline_colors()` allocations) and removed AA
+    from hostile missile outlines.
+  - Optimized `VectorVfx.draw_warp_grid()`: draws ~30 full-span static lines when no shockwaves
+    are active, and uses a coarsened 20x14 grid with precomputed wave bounds & AABB rejection
+    when ripples are active. Trimmed HDR 2D glow from 4 mip levels down to 2 (levels 0 & 1) and
+    throttled idle planning-phase ember redraws to ~20 Hz.
+  Replay sampling & export (scripts/playtest.gd):
+  - Reduced in-battle snapshot frequency from 10 Hz (`0.1 s`) to 4 Hz (`REPLAY_SAMPLE_STEP = 0.25 s`,
+    `REPLAY_EXPORT_EVERY = 2` keeping identical `0.5 s` export spacing) to cut deep-copy churn.
+  - Added `replay_cycle_json_cache` so each finished cycle is stringified ONCE and concatenated
+    incrementally into `honor_fleet_battle_replay.json`, eliminating multi-second end-of-turn
+    freezes on 20+ cycle battles.
+  Headless tests (scripts/tests/headless_tests.gd): added `_test_build_105_perf_caches()`.
+  Files: scripts/combat/defense_resolver.gd, scripts/ui/vector_vfx.gd, scripts/playtest.gd,
+  scripts/tests/headless_tests.gd, and these notes.
 
 - Build 104 (Vector Glow, Geometry Wars Flair & Visible Hull Destruction; 2026-12-08; not yet run
   in Godot):
@@ -2246,6 +2306,27 @@ Headless tests (owner has stopped running these, Build 69; kept for reference)
 
 - `godot --headless --path . -s res://scripts/tests/headless_tests.gd` → "N passed, 0 failed".
   If it fails to compile, the bug may be in the test file.
+
+Zoomed-In Close-Combat Draw & Sim Optimization Pass (Build 106)
+
+- Files: delivered in `honor_fleet_build_106.zip` (`PROJECT_NOTES.md`,
+  `scripts/ui/vector_vfx.gd`, `scripts/playtest.gd`, `scripts/tests/headless_tests.gd`).
+  Merge cleanly on macOS with `ditto <unzipped-folder> <honor-fleet-game-folder>`.
+- Readout says Build 106 and headless tests (`_test_build_106_draw_cull`) pass.
+- Zoom in tightly during a 12v12 close-range brawl (under 40 hx with 12-ship launch groups,
+  enemy escorts, escape pods, and 60+ CMs flying): verify `draw ms` drops well below 15 ms (no
+  more 60 ms spikes) and `sim ms` drops into single digits.
+
+12v12 Simulation, Rendering & Export Optimization Pass (Build 105)
+
+- Files: delivered in `honor_fleet_build_105.zip` (`PROJECT_NOTES.md`,
+  `scripts/combat/defense_resolver.gd`, `scripts/ui/vector_vfx.gd`, `scripts/playtest.gd`,
+  `scripts/tests/headless_tests.gd`). Merge cleanly on macOS with
+  `ditto <unzipped-folder> <honor-fleet-game-folder>`.
+- Readout says Build 105 and headless tests (`_test_build_105_perf_caches`) pass.
+- Run a heavy 12v12 engagement into cycles 17-20 (100+ salvos in flight) zoomed in: verify
+  `sim ms` and `draw ms` stay low, the 2 fps slideshow is gone, and turn-end replay export
+  completes almost instantaneously even on Turn 20+.
 
 Vector Glow, Geometry Wars Flair & Visible Hull Destruction (Build 104)
 

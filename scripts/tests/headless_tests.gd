@@ -88,6 +88,8 @@ func _initialize() -> void:
 	_test_build_101_editor_and_scenarios()
 	_test_build_102_scenario_fleets_and_zones()
 	_test_build_104_vector_vfx()
+	_test_build_105_perf_caches()
+	_test_build_106_draw_cull()
 	print("Headless tests: %d passed, %d failed." % [passes, failures])
 	quit(1 if failures > 0 else 0)
 
@@ -964,4 +966,34 @@ func _test_build_104_vector_vfx() -> void:
 	_check((vfx.breaches_by_ship.get("test_ship", []) as Array).size() >= 2, "Build 104: penetrating damage records persistent hull breaches")
 	vfx.spawn_ship_breakup({"id": "test_ship", "name": "Test", "pos": Vector2.ZERO, "vel": Vector2.RIGHT, "facing": 0.0}, Color.CYAN, true)
 	_check(vfx.has_wreck("test_ship") and vfx.wreck_chunks.size() == 4, "Build 104: ship destruction spawns multi-piece drifting wreck chunks")
+
+func _test_build_105_perf_caches() -> void:
+	var mock_ecm := [
+		{"n": 1, "vals": [0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]},
+		{"n": 10, "vals": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10]},
+	]
+	var k1 := DefenseResolverType.ecm_kills(mock_ecm, 12, 3)
+	var k2 := DefenseResolverType.ecm_kills(mock_ecm, 12, 3)
+	_check(k1 == 5 and k2 == 5, "Build 105: cached ecm_kills returns exact compound row sum (3 + 1 + 1 = 5)")
+	var mock_act := [
+		{"p": 1.0, "vals": [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]},
+		{"p": 5.0, "vals": [5, 5, 4, 4, 3, 3, 2, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]},
+	]
+	var a1 := DefenseResolverType.active_kills(mock_act, 10, 4.8, 3)
+	var a2 := DefenseResolverType.active_kills(mock_act, 10, 4.8, 3)
+	_check(a1 == 4 and a2 == 4, "Build 105: cached active_kills matches nearest probable row accurately")
+	var dummy_ship := {"data": {"defenses_ship": {"ecm_track": [4, 3, 2, 1]}}}
+	_check(DefenseResolverType.ecm_strength(dummy_ship, "VETERAN", 1) == 6, "Build 105: zero-alloc ecm_strength matches track + grade + alert")
+
+func _test_build_106_draw_cull() -> void:
+	var rect := Rect2(0.0, 0.0, 100.0, 100.0)
+	var seg_in := VectorVfxType.clip_segment_to_rect(Vector2(-50.0, 50.0), Vector2(150.0, 50.0), rect)
+	_check(seg_in.size() == 2 and Vector2(seg_in[0]).is_equal_approx(Vector2(0.0, 50.0)) and Vector2(seg_in[1]).is_equal_approx(Vector2(100.0, 50.0)),
+		"Build 106: Liang-Barsky clips horizontal link cleanly to viewport edges")
+	var seg_out := VectorVfxType.clip_segment_to_rect(Vector2(-50.0, -20.0), Vector2(150.0, -20.0), rect)
+	_check(seg_out.is_empty(), "Build 106: off-screen dotted link is culled completely")
+	_check(not VectorVfxType.circle_perimeter_intersects_rect(Vector2(50.0, 50.0), 500.0, rect),
+		"Build 106: zoomed-in range ring whose perimeter surrounds entire viewport is culled")
+	_check(VectorVfxType.circle_perimeter_intersects_rect(Vector2(50.0, 50.0), 40.0, rect),
+		"Build 106: visible range ring inside viewport still renders")
 

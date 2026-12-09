@@ -35,6 +35,7 @@ var cam_mid_screen := Vector2.ZERO
 var cam_px := 10.0
 var cam_map_h := 600.0
 var visual_time := 0.0
+var idle_redraw_accum := 0.0
 
 # Persistent hull damage & breakup state (reset each battle)
 var breaches_by_ship: Dictionary = {}   # ship_id -> Array of breach dicts
@@ -79,13 +80,14 @@ func setup_gpu_bloom() -> void:
 		env.glow_enabled = bloom_enabled
 		env.glow_blend_mode = Environment.GLOW_BLEND_MODE_ADDITIVE
 		env.glow_hdr_threshold = 1.05
-		env.glow_intensity = 0.65
-		env.glow_strength = 0.85
-		env.glow_bloom = 0.16
-		env.set_glow_level(0, 0.45)
-		env.set_glow_level(1, 0.85)
-		env.set_glow_level(2, 0.70)
-		env.set_glow_level(3, 0.35)
+		env.glow_intensity = 0.62
+		env.glow_strength = 0.82
+		env.glow_bloom = 0.12
+		# Build 105: 2 glow mip levels instead of 4 cuts GPU bloom downsample/blur cost nearly in half.
+		env.set_glow_level(0, 0.55)
+		env.set_glow_level(1, 0.90)
+		env.set_glow_level(2, 0.0)
+		env.set_glow_level(3, 0.0)
 		world_env.environment = env
 		g.add_child(world_env)
 	if neon_canvas == null:
@@ -133,6 +135,54 @@ func has_wreck(ship_id: String) -> bool:
 
 
 # ---------- Pure Geometry & Breach Builders (Headlessly Testable) ----------
+
+# Build 106: Liang-Barsky 2D segment-to-rect clipper so zoomed-in dashed links never emit
+# thousands of off-screen dashes. Returns [p0, p1] if visible, or [] if completely outside rect.
+static func clip_segment_to_rect(a: Vector2, b: Vector2, rect: Rect2) -> Array:
+	var dx := b.x - a.x
+	var dy := b.y - a.y
+	var t0 := 0.0
+	var t1 := 1.0
+	var p_arr := PackedFloat32Array([-dx, dx, -dy, dy])
+	var q_arr := PackedFloat32Array([a.x - rect.position.x, rect.end.x - a.x, a.y - rect.position.y, rect.end.y - a.y])
+	for i in range(4):
+		var p: float = p_arr[i]
+		var q: float = q_arr[i]
+		if absf(p) < 0.00001:
+			if q < 0.0:
+				return []
+		else:
+			var r := q / p
+			if p < 0.0:
+				if r > t1:
+					return []
+				if r > t0:
+					t0 = r
+			else:
+				if r < t0:
+					return []
+				if r < t1:
+					t1 = r
+	return [a + Vector2(dx, dy) * t0, a + Vector2(dx, dy) * t1]
+
+
+# Build 106: true only if a circle's perimeter can intersect `rect` (skips huge zoomed-in arcs
+# whose center is inside the screen and whose perimeter lies completely outside all 4 corners).
+static func circle_perimeter_intersects_rect(center: Vector2, radius: float, rect: Rect2) -> bool:
+	if radius <= 0.5:
+		return false
+	var near_x := clampf(center.x, rect.position.x, rect.end.x)
+	var near_y := clampf(center.y, rect.position.y, rect.end.y)
+	var near_dx := center.x - near_x
+	var near_dy := center.y - near_y
+	if near_dx * near_dx + near_dy * near_dy > radius * radius:
+		return false
+	var far_x := maxf(absf(center.x - rect.position.x), absf(center.x - rect.end.x))
+	var far_y := maxf(absf(center.y - rect.position.y), absf(center.y - rect.end.y))
+	if far_x * far_x + far_y * far_y < radius * radius:
+		return false
+	return true
+
 
 static func make_jagged_crater(radius_frac: float, rng: RandomNumberGenerator) -> PackedVector2Array:
 	var pts := PackedVector2Array()
@@ -408,53 +458,99 @@ func step(delta: float, sim_running: bool) -> void:
 				keep_v.append(vb)
 		vent_bodies = keep_v
 	if g != null and (not warp_waves.is_empty() or not embers.is_empty() or not wreck_chunks.is_empty()):
-		g.queue_redraw()
+		if sim_running or not warp_waves.is_empty():
+			g.queue_redraw()
+		else:
+			# Build 105: throttle idle ember/wreck redraws during planning to ~20 Hz.
+			idle_redraw_accum += delta
+			if idle_redraw_accum >= 0.05:
+				idle_redraw_accum = 0.0
+				g.queue_redraw()
 
 
 # ---------- 1. Reactive Geometry Wars Space-Time Warp Grid ----------
 
+# Build 105: fast warp grid — draws ~30 full-span static lines when calm, and uses a coarsened
+# 20x14 mesh with precomputed wave parameters & AABB rejection when shockwaves are active.
 func draw_warp_grid(canvas: CanvasItem, mid_world: Vector2, mid_screen: Vector2, px: float, map_h: float) -> void:
 	if not warp_grid_enabled or px <= 0.01:
 		return
 	var sz: Vector2 = g.size
-	var spacing_px := 64.0
-	var cols := clampi(int(ceil(sz.x / spacing_px)) + 2, 8, 30)
-	var rows := clampi(int(ceil(map_h / spacing_px)) + 2, 6, 20)
+	var base_col := Color(0.14, 0.32, 0.58, 0.11)
+	if warp_waves.is_empty():
+		var spacing_idle := 80.0
+		var step_idle := spacing_idle / px
+		var tl_idle := mid_world - mid_screen / px
+		var x_start := (floorf(tl_idle.x / step_idle) * step_idle - mid_world.x) * px + mid_screen.x
+		var y_start := (floorf(tl_idle.y / step_idle) * step_idle - mid_world.y) * px + mid_screen.y
+		var flat_pts := PackedVector2Array()
+		var x_cur := x_start
+		while x_cur <= sz.x + spacing_idle:
+			flat_pts.append(Vector2(x_cur, 0.0))
+			flat_pts.append(Vector2(x_cur, map_h))
+			x_cur += spacing_idle
+		var y_cur := y_start
+		while y_cur <= map_h + spacing_idle:
+			flat_pts.append(Vector2(0.0, y_cur))
+			flat_pts.append(Vector2(sz.x, y_cur))
+			y_cur += spacing_idle
+		if not flat_pts.is_empty():
+			canvas.draw_multiline(flat_pts, base_col, 1.0)
+		return
+	var spacing_px := 88.0
+	var cols := clampi(int(ceil(sz.x / spacing_px)) + 2, 8, 20)
+	var rows := clampi(int(ceil(map_h / spacing_px)) + 2, 6, 14)
 	var step_w := spacing_px / px
 	var world_tl := mid_world - mid_screen / px
 	var gx0 := floorf(world_tl.x / step_w) * step_w
 	var gy0 := floorf(world_tl.y / step_w) * step_w
-	var has_waves := not warp_waves.is_empty()
+	var pre_waves: Array = []
+	for w in warp_waves:
+		var t := float(w["age"]) / float(w["duration"])
+		var rad := float(w["radius"])
+		var ring_r := rad * (0.2 + 1.3 * t)
+		var band := maxf(8.0, rad * 0.35)
+		pre_waves.append({
+			"pos": Vector2(w["pos"]),
+			"ring_r": ring_r,
+			"band": band,
+			"outer": ring_r + band,
+			"inv_band": 1.0 / band,
+			"fade": 1.0 - t,
+			"strength": float(w["strength"]),
+		})
 	var grid_pts := PackedVector2Array()
 	grid_pts.resize(cols * rows)
 	var grid_heat := PackedFloat32Array()
 	grid_heat.resize(cols * rows)
 	for r in range(rows):
 		var wy := gy0 + float(r) * step_w
+		var sy := mid_screen.y + (wy - mid_world.y) * px
 		for c in range(cols):
 			var wx := gx0 + float(c) * step_w
-			var sp := mid_screen + (Vector2(wx, wy) - mid_world) * px
+			var sx := mid_screen.x + (wx - mid_world.x) * px
+			var sp := Vector2(sx, sy)
 			var heat := 0.0
-			if has_waves:
-				var wpt := Vector2(wx, wy)
-				for w in warp_waves:
-					var d_vec := wpt - Vector2(w["pos"])
-					var d := d_vec.length()
-					var t := float(w["age"]) / float(w["duration"])
-					var ring_r := float(w["radius"]) * (0.2 + 1.3 * t)
-					var band := maxf(8.0, float(w["radius"]) * 0.35)
-					var diff := absf(d - ring_r)
-					if diff < band and d > 0.05:
-						var fall := (1.0 - diff / band) * (1.0 - t)
-						var push := fall * float(w["strength"])
-						sp += (d_vec / d) * push
-						heat = maxf(heat, fall)
+			for pw in pre_waves:
+				var wp: Vector2 = pw["pos"]
+				var dx := wx - wp.x
+				var dy := wy - wp.y
+				var outer_r := float(pw["outer"])
+				if absf(dx) > outer_r or absf(dy) > outer_r:
+					continue
+				var d := sqrt(dx * dx + dy * dy)
+				var diff := absf(d - float(pw["ring_r"]))
+				if diff < float(pw["band"]) and d > 0.05:
+					var fall := (1.0 - diff * float(pw["inv_band"])) * float(pw["fade"])
+					var inv_d := fall * float(pw["strength"]) / d
+					sp.x += dx * inv_d
+					sp.y += dy * inv_d
+					heat = maxf(heat, fall)
 			var idx := r * cols + c
 			grid_pts[idx] = sp
 			grid_heat[idx] = heat
 	var seg_pts := PackedVector2Array()
 	var seg_cols := PackedColorArray()
-	var base_col := Color(0.14, 0.32, 0.58, 0.11)
 	var hot_col := Color(0.45, 1.35, 1.85, 0.42)
 	for r in range(rows):
 		for c in range(cols):

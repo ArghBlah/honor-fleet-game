@@ -6,3 +6,5 @@ res://scripts/combat/ship_menu_ops.gd
 res://scripts/scenarios/scenario_editor_ops.gd
 res://scripts/scenarios/scenario_runtime.gd
 res://scripts/scenarios/scenario_data.gd
+res://scripts/combat/defense_resolver.gd
+res://scripts/ui/vector_vfx.gd

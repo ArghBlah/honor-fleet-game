@@ -63,11 +63,34 @@ static func parse_active_rows(csv_rows: Array) -> Array:
 	return out
 
 
+# Build 105: O(1) memoization caches for ecm_kills() and active_kills() so 12v12 CM/PD planning
+# never repeats thousands of linear table scans per tick. Keyed by a fast table signature so unit
+# tests passing custom mock tables stay 100% isolated.
+static var _ecm_cache_sig := ""
+static var _ecm_cache: Dictionary = {}
+static var _active_cache_sig := ""
+static var _active_row_cache: Dictionary = {}
+
+
+static func _table_sig(rows: Array, key: String) -> String:
+	var n := rows.size()
+	var first_row: Dictionary = rows[0]
+	var last_row: Dictionary = rows[n - 1]
+	return "%d|%s|%s|%s" % [n, str(first_row.get(key, "")), str(last_row.get(key, "")), str((first_row.get("vals", [0]) as Array)[0])]
+
+
 # C5.125: salvo sizes without their own row are built from several rows (63 = row 60 + row 3).
 static func ecm_kills(ecm_rows: Array, missiles_n: int, quality: int) -> int:
 	if missiles_n <= 0 or ecm_rows.is_empty():
 		return 0
 	var q := clampi(quality, 1, 25)
+	var sig := _table_sig(ecm_rows, "n")
+	if sig != _ecm_cache_sig:
+		_ecm_cache_sig = sig
+		_ecm_cache.clear()
+	var cache_key := (missiles_n << 5) | q
+	if _ecm_cache.has(cache_key):
+		return int(_ecm_cache[cache_key])
 	var left := missiles_n
 	var kills := 0
 	while left > 0:
@@ -79,31 +102,46 @@ static func ecm_kills(ecm_rows: Array, missiles_n: int, quality: int) -> int:
 			break
 		kills += int(best["vals"][q - 1])
 		left -= int(best["n"])
-	return mini(missiles_n, kills)
+	var res := mini(missiles_n, kills)
+	if _ecm_cache.size() < 4096:
+		_ecm_cache[cache_key] = res
+	return res
 
 
 static func active_kills(active_rows: Array, missiles_n: int, probable: float, quality: int) -> int:
 	if missiles_n <= 0 or probable <= 0.0 or active_rows.is_empty():
 		return 0
-	var best = active_rows[0]
-	for row in active_rows:
-		if absf(float(row["p"]) - probable) < absf(float(best["p"]) - probable):
-			best = row
+	var sig := _table_sig(active_rows, "p")
+	if sig != _active_cache_sig:
+		_active_cache_sig = sig
+		_active_row_cache.clear()
+	var p_key := roundi(probable * 1000.0)
+	var best_idx := 0
+	if _active_row_cache.has(p_key):
+		best_idx = int(_active_row_cache[p_key])
+	else:
+		var best_diff := absf(float((active_rows[0] as Dictionary)["p"]) - probable)
+		for i in range(1, active_rows.size()):
+			var diff := absf(float((active_rows[i] as Dictionary)["p"]) - probable)
+			if diff < best_diff:
+				best_diff = diff
+				best_idx = i
+		if _active_row_cache.size() < 2048:
+			_active_row_cache[p_key] = best_idx
 	var q := clampi(quality, 1, 19)
-	return mini(missiles_n, int(best["vals"][q - 1]))
+	var vals: Array = (active_rows[best_idx] as Dictionary)["vals"]
+	return mini(missiles_n, int(vals[q - 1]))
 
 
 static func ecm_strength(ship: Dictionary, ewo_grade: String = "AVG", alert_mod: int = 0) -> int:
-	var track: Array = ship["data"].get("defenses_ship", {}).get("ecm_track", [0]).duplicate()
+	# Build 105: index ecm_track directly instead of duplicating & pop_front()ing on every call.
+	var track: Array = ship["data"].get("defenses_ship", {}).get("ecm_track", [0])
 	var damage_state = DamageResolverType.ensure_state(ship)
 	var losses: int = int(damage_state.defense_box_losses("ecm_track"))
-	while losses > 0 and not track.is_empty():
-		track.pop_front()
-		losses -= 1
-	if track.is_empty():
+	if losses >= track.size():
 		return 0
 	# Electronic warfare officer (D1.142): Poor -1, Veteran +1, Elite +2, while the ECM track lasts.
-	return int(track[0]) + int({"POOR": -1, "VETERAN": 1, "ELITE": 2}.get(ewo_grade, 0)) + alert_mod
+	return int(track[losses]) + int({"POOR": -1, "VETERAN": 1, "ELITE": 2}.get(ewo_grade, 0)) + alert_mod
 
 
 static func ecm_status(ship: Dictionary, game_time: float) -> Dictionary:
