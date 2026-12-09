@@ -89,10 +89,10 @@ Working with the owner
 
 ## 1. Status
 
-- Latest build: 107 (Procedural Tactical Audio Engine & Beam Combat Subsystem Refactor: 14 pure-GDScript 16-bit PCM `AudioStreamWAV` combat/UI effects with 14-voice pooling, per-kind cooldowns, viewport/zoom spatial attenuation, Options `SFX` + `Vol` controls & `M` mute hotkey, golden-white HDR graser beam distinction, and `scripts/combat/beam_ops.gd` extraction; not yet run in Godot). `BUILD_LABEL` in playtest.gd reads 107.
+- Latest build: 108 (Strategic 4X Campaign Layer — Slice 1: Startup Main Menu Launcher, 30-system Honorverse Star Map with 4 playable empires [Manticore, Haven, Andermani, Silesia], 6 neutral minor polities, 6 unclaimed frontier systems, hyper-lanes + Manticore Wormhole Junction, rare shipyards, starting patrol/guard/pirate fleets, pausable real-time clock, monthly economy/drydock ticks, annual government budget, and full Command Battle <-> Auto-Resolve Tactical Bridge; not yet run in Godot). `BUILD_LABEL` in playtest.gd reads 108.
 - Next on the owner's 2026-12-06 list: item 6, Engage orders (right-click an enemy, the captain chooses how to attack), then linked salvos and the surrender rework.
 - Scenario: chosen on the deployment screen, 1-12 ships per side (default Falcon + Apollo vs Chanson, 200 hexes).
-- playtest.gd is ~14,327 lines (14,327 at Build 107; 14,329 at Build 106; 14,254 at Build 105; 14,182 at Build 104; 14,129 at Build 103; 14,011 at Build 102; 13,939 at Build 101; 13,842 at Build 100; 13,707 at Build 99; 13,392 at Build 98; 13,357 at Build 97; 13,050 at Build 96; 12,799 at Build 95; 12,477 at Build 94; 12,320 at Build 93; 11,983 at Build 92; 11,946 at Build 91; 11,862 at Build 90; 11,768 at Build 89; 11,404 at Build 88; 11,155 at Build 82; 10,935 at Build 81; 10,639 at Build 80; 11,661 at Build 79; 11,474 at Build 78; 11,375 at Build 77; 11,137 at Build 76; 10,545 at Build 75; 10,317 at Build 74; 9,167 at Build 64). Owner (2026-12-07): consolidate playtest.gd at a later date; features first for now. Extracted so far:
+- playtest.gd is ~14,522 lines (14,522 at Build 108; 14,327 at Build 107; 14,329 at Build 106; 14,254 at Build 105; 14,182 at Build 104; 14,129 at Build 103; 14,011 at Build 102; 13,939 at Build 101; 13,842 at Build 100; 13,707 at Build 99; 13,392 at Build 98; 13,357 at Build 97; 13,050 at Build 96; 12,799 at Build 95; 12,477 at Build 94; 12,320 at Build 93; 11,983 at Build 92; 11,946 at Build 91; 11,862 at Build 90; 11,768 at Build 89; 11,404 at Build 88; 11,155 at Build 82; 10,935 at Build 81; 10,639 at Build 80; 11,661 at Build 79; 11,474 at Build 78; 11,375 at Build 77; 11,137 at Build 76; 10,545 at Build 75; 10,317 at Build 74; 9,167 at Build 64). Owner (2026-12-07): consolidate playtest.gd at a later date; features first for now. Extracted so far:
   Build 89: combat/stealth (rules only);
   Build 80 (host-reference modules, see "Build 80" below): combat/boarding_ops, strike_ops, ship_menu_ops, enemy_fire_ops, engineering_ops;
   combat/boarding (Build 76, rules only), combat/cm_planner and combat/ship_explosion (Build 70), ui/ship_silhouette (Build 69), combat/fire_distribution (Build 68), ui/command_icons (Build 67), combat/silent_running (Build 65),
@@ -117,6 +117,45 @@ Working with the owner
   on the battle log to pin it down.
 
 ### Build history since the notes were consolidated
+
+- Build 108 (Strategic 4X Campaign Layer — Slice 1: Main Menu Launcher, Living Star Map &
+  Tactical Battle Bridge; 2026-12-08; not yet run in Godot):
+  Startup Main Menu Launcher (scripts/ui/main_menu_overlay.gd [NEW], scripts/playtest.gd):
+  - Game now opens to a sleek launcher letting players jump straight into **Continue Strategic
+    Campaign**, **New 4X Strategic Campaign** (with an inline 4-empire picker displaying pros,
+    cons, annual budget, missiles, and approval for Manticore, Haven, Andermani, and Silesia),
+    **Quick Tactical Battle / Scenarios** (1-click access to Deployment for tactical testing),
+    or the **Scenario Editor**.
+  Pure 4X Strategic State (scripts/strategic/strategic_state.gd [NEW]):
+  - Procedurally seeds a **30-system Honorverse galaxy**: 4-5 core systems per major empire
+    with 1-2 rare, high-value Shipyards per empire, 6 independent neutral minor polities
+    (Grayson, Erewhon, Zanzibar, Alizon, Trevor's Star, Torch), and 6 unclaimed frontier
+    systems (including 2 hidden pirate hideouts).
+  - Interconnects systems via **Hyper-Lanes** (distance-weighted multi-day transit) and the
+    **Manticore Wormhole Junction** (near-instantaneous `0.25 day` golden-cyan transit links),
+    with Dijkstra shortest-time multi-hop pathfinding (`shortest_path()`).
+  - Spawns starting Shipyard Guard, Border Patrol, Trade Escort, and roving Pirate Raider
+    fleets with per-ship persistent `uid`, `name`, `class_id`, `hull_pct`, `mag_pct`, `cm_pct`.
+  - Pausable real-time simulation (`step_days()`): advances fleets, runs monthly economy/missile/
+    spare production and shipyard drydock repairs/rearming, processes the **Annual Government
+    Budget** scaled by Political Approval, drives AI patrol/raider movement, and detects hostile
+    system encounters. Persists to `user://strategic_campaign.json`.
+  Interactive Vector Galaxy Map & Battle Bridge (scripts/strategic/strategic_map_ui.gd [NEW],
+  scripts/playtest.gd):
+  - Full-screen dark-space vector star map with territory halos, hyper-lanes, pulsing wormhole
+    junctions, shipyard diamonds, pan/zoom camera, Fleet Outliner, System/Fleet Inspector,
+    right-click multi-hop fleet dispatch with dashed route previews, pausable real-time speed
+    bar (`|| / 1x / 2x / 4x / 8x` + `Space`), Admiralty Dispatches log, and upcoming Bureau
+    tab bar (`BuPers`, `BuShips`, `BuLog`, `BuRes`, `ONI`).
+  - **Encounter Modal & Tactical Bridge**: meeting hostile or pirate fleets pauses the galaxy
+    and offers **Command Battle (Tactical)** (launches a system-matched tactical scenario with
+    exact ship names, persistent hull %, and magazine %, returning surviving ships & battle
+    results back to the star map via the top-right `Return to Strategic Map` button) or
+    **Auto-Resolve**.
+  Headless tests (scripts/tests/headless_tests.gd): added `_test_build_108_strategic_slice1()`.
+  Files: scripts/strategic/strategic_state.gd (NEW), scripts/strategic/strategic_map_ui.gd
+  (NEW), scripts/ui/main_menu_overlay.gd (NEW), scripts/playtest.gd,
+  scripts/tests/headless_tests.gd, and these notes.
 
 - Build 107 (Procedural Tactical Audio Engine & Beam Combat Refactor; 2026-12-08; not yet run in
   Godot):
@@ -2331,6 +2370,21 @@ Headless tests (owner has stopped running these, Build 69; kept for reference)
 
 - `godot --headless --path . -s res://scripts/tests/headless_tests.gd` → "N passed, 0 failed".
   If it fails to compile, the bug may be in the test file.
+
+Strategic 4X Campaign Layer — Slice 1 (Build 108)
+
+- Files: delivered in `honor_fleet_build_108.zip` (`PROJECT_NOTES.md`,
+  `scripts/strategic/strategic_state.gd` [NEW], `scripts/strategic/strategic_map_ui.gd` [NEW],
+  `scripts/ui/main_menu_overlay.gd` [NEW], `scripts/playtest.gd`,
+  `scripts/tests/headless_tests.gd`). Merge cleanly on macOS with
+  `ditto <unzipped-folder> <honor-fleet-game-folder>`.
+- Readout says Build 108 and headless tests (`_test_build_108_strategic_slice1`) pass.
+- Launch game -> Main Menu appears: verify **Quick Tactical Battle / Scenarios** opens the
+  Deployment screen in 1 click, and **New 4X Strategic Campaign** lets you choose Manticore,
+  Haven, Andermani, or Silesia and launches the 30-system vector Star Map.
+- On the Star Map: unpause (`1x`/`4x`), select a friendly fleet, right-click a system with
+  pirates (e.g., Marsh Drift or Hancock Station) or Haven ships, intercept them, and test both
+  **Auto-Resolve** and **Command Battle (Tactical)** -> **Return to Star Map**.
 
 Procedural Tactical Audio Engine & Beam Combat Refactor (Build 107)
 

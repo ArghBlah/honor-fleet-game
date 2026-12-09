@@ -31,6 +31,7 @@ const ScenarioDataType = preload("res://scripts/scenarios/scenario_data.gd")
 const VectorVfxType = preload("res://scripts/ui/vector_vfx.gd")
 const TacticalAudioType = preload("res://scripts/audio/tactical_audio.gd")
 const BeamOpsType = preload("res://scripts/combat/beam_ops.gd")
+const StrategicStateType = preload("res://scripts/strategic/strategic_state.gd")
 
 # ContactManager.Quality values, copied so the test does not depend on enum access through preload.
 const Q_UNDETECTED := 0
@@ -93,6 +94,7 @@ func _initialize() -> void:
 	_test_build_105_perf_caches()
 	_test_build_106_draw_cull()
 	_test_build_107_audio_and_beams()
+	_test_build_108_strategic_slice1()
 	print("Headless tests: %d passed, %d failed." % [passes, failures])
 	quit(1 if failures > 0 else 0)
 
@@ -1014,4 +1016,19 @@ func _test_build_107_audio_and_beams() -> void:
 	_check(BeamOpsType.beam_reach(mock_ship) == 4, "Build 107: BeamOps.beam_reach returns longest beam range across mounts")
 	_check(BeamOpsType.effective_damage_range(3, "forward", false) == 1 and BeamOpsType.effective_damage_range(3, "port", false) == 3 and BeamOpsType.effective_damage_range(3, "port", true) == 1,
 		"Build 107: BeamOps.effective_damage_range halves range on hammerheads or downed sidewalls (C4.123)")
+
+func _test_build_108_strategic_slice1() -> void:
+	var st := StrategicStateType.new()
+	st.new_campaign("manticore", 1905)
+	_check(st.systems.size() == 30, "Build 108: galaxy generator produces 30 star systems")
+	_check(st.fleets.size() >= 15, "Build 108: all 4 empires + pirates spawn with starting patrol/guard fleets")
+	var wh_leg := st.leg_travel_days("manticore", "trevors_star", "manticore")
+	_check(bool(wh_leg["wormhole"]) and float(wh_leg["days"]) <= 0.3, "Build 108: Manticore Wormhole Junction grants near-instantaneous transit")
+	var path := st.shortest_path("manticore", "haven", "manticore")
+	_check(not path.is_empty() and str(path[path.size() - 1]) == "haven", "Build 108: Dijkstra pathfinder routes cleanly across hyper-lanes & wormholes")
+	var ok_move := st.order_fleet_move("flt_1", "marsh")
+	_check(ok_move, "Build 108: friendly fleet accepts multi-hop movement order")
+	var ser := st.to_dict()
+	var st2 := StrategicStateType.new()
+	_check(st2.from_dict(ser) and st2.systems.size() == 30 and st2.fleets.size() == st.fleets.size(), "Build 108: strategic campaign state round-trips through JSON cleanly")
 

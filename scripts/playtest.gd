@@ -31,6 +31,9 @@ const ScenarioEditorOpsType = preload("res://scripts/scenarios/scenario_editor_o
 const VectorVfxType = preload("res://scripts/ui/vector_vfx.gd")            # Build 104
 const TacticalAudioType = preload("res://scripts/audio/tactical_audio.gd") # Build 107
 const BeamOpsType = preload("res://scripts/combat/beam_ops.gd")            # Build 107
+const StrategicStateType = preload("res://scripts/strategic/strategic_state.gd")   # Build 108
+const StrategicMapUIType = preload("res://scripts/strategic/strategic_map_ui.gd")  # Build 108
+const MainMenuOverlayType = preload("res://scripts/ui/main_menu_overlay.gd")       # Build 108
 const CommandChainType = preload("res://scripts/combat/command_chain.gd")
 const ShipMassType = preload("res://scripts/combat/ship_mass.gd")
 const CommandIconsType = preload("res://scripts/ui/command_icons.gd")
@@ -89,6 +92,11 @@ var bloom_check: CheckBox
 var warp_grid_check: CheckBox
 var audio_check: CheckBox
 var audio_vol_slider: HSlider
+var strategic_state: StrategicStateType
+var strategic_ui: StrategicMapUIType
+var main_menu_ui: MainMenuOverlayType
+var active_strategic_encounter: Dictionary = {}
+var strategic_return_btn: Button
 var selected_scenario: Dictionary = {}
 var deploy_scenario_option: OptionButton
 var deploy_scenario_desc: Label
@@ -151,7 +159,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "107"
+const BUILD_LABEL := "108"
 const SPEED_CHOICES := [1.0, 2.0, 4.0, 8.0]  # Build 93: execution speed multipliers
 const LINK_MAX_COORD_S := 8.0                # Build 93: light-speed comms limit (80 hexes) to join a linked salvo
 const LINK_RV_LEAD := 12.0                   # Build 93: rendezvous point distance ahead of frontmost ship
@@ -680,8 +688,37 @@ func _ready() -> void:
 	# Build 91: fit/maximize inside the usable desktop rect (checked immediately and after OS decorations settle).
 	call_deferred("_fit_window_to_screen")
 	get_tree().create_timer(0.2).timeout.connect(_fit_window_to_screen)
-	# The deployment screen opens over the map at start; "Keep current battle" plays the last setup.
-	call_deferred("_on_deploy_pressed")
+	# Build 108: boot into the Main Menu Launcher (4X Strategic Campaign / Quick Tactical / Scenario Editor).
+	strategic_state = StrategicStateType.new()
+	strategic_ui = StrategicMapUIType.new()
+	strategic_ui.command_battle_requested.connect(_start_strategic_battle)
+	strategic_ui.main_menu_requested.connect(_open_main_menu)
+	strategic_ui.quick_tactical_requested.connect(func() -> void:
+		strategic_ui.visible = false
+		active_strategic_encounter.clear()
+		if strategic_return_btn != null:
+			strategic_return_btn.visible = false
+		_on_deploy_pressed()
+	)
+	add_child(strategic_ui)
+	main_menu_ui = MainMenuOverlayType.new(BUILD_LABEL)
+	main_menu_ui.new_campaign_requested.connect(_on_menu_new_strategic_campaign)
+	main_menu_ui.continue_campaign_requested.connect(_on_menu_continue_strategic_campaign)
+	main_menu_ui.quick_tactical_requested.connect(func() -> void:
+		main_menu_ui.visible = false
+		active_strategic_encounter.clear()
+		if strategic_return_btn != null:
+			strategic_return_btn.visible = false
+		_on_deploy_pressed()
+	)
+	main_menu_ui.scenario_editor_requested.connect(func() -> void:
+		main_menu_ui.visible = false
+		active_strategic_encounter.clear()
+		if scenario_editor != null:
+			scenario_editor.enter_editor({})
+	)
+	add_child(main_menu_ui)
+	call_deferred("_open_main_menu")
 
 
 # Build 91: ensure the entire 1080p viewport sits inside the OS usable desktop rect so Turn 1 movement
@@ -1711,6 +1748,26 @@ func _build_ui() -> void:
 	reset_campaign_btn.tooltip_text = "Erase the saved campaign: officers, XP, drydock list and requisition points. Press again within 3 seconds to confirm."
 	reset_campaign_btn.pressed.connect(_on_reset_campaign_pressed)
 	campaign_row.add_child(reset_campaign_btn)
+	var main_menu_btn := Button.new()
+	main_menu_btn.text = "Main Menu"
+	main_menu_btn.tooltip_text = "Return to the startup launcher (4X Strategic Campaign / Quick Tactical / Scenario Editor)."
+	main_menu_btn.pressed.connect(_open_main_menu)
+	campaign_row.add_child(main_menu_btn)
+
+	strategic_return_btn = Button.new()
+	strategic_return_btn.text = "Return to Strategic Map ->"
+	strategic_return_btn.anchor_left = 1.0
+	strategic_return_btn.anchor_right = 1.0
+	strategic_return_btn.anchor_top = 0.0
+	strategic_return_btn.anchor_bottom = 0.0
+	strategic_return_btn.offset_left = -230.0
+	strategic_return_btn.offset_right = -14.0
+	strategic_return_btn.offset_top = 12.0
+	strategic_return_btn.offset_bottom = 48.0
+	strategic_return_btn.add_theme_color_override("font_color", Color(0.45, 1.0, 0.68))
+	strategic_return_btn.visible = false
+	strategic_return_btn.pressed.connect(_finish_strategic_battle)
+	add_child(strategic_return_btn)
 
 	var row3 := HBoxContainer.new()
 	var groups_row := groups_box
@@ -5229,6 +5286,8 @@ func _typing_in_field() -> bool:
 
 
 func _process(delta: float) -> void:
+	if (main_menu_ui != null and main_menu_ui.visible) or (strategic_ui != null and strategic_ui.visible):
+		return
 	status_refresh_accum += delta
 	var status_interval := 0.25 if state == "exec" else 0.10
 	if status_refresh_accum >= status_interval:
@@ -8593,6 +8652,138 @@ func _resolve_fleet_list(raw_list: Array) -> Array:
 	return out
 
 
+# ---------- Build 108: Main Menu & 4X Strategic Campaign Battle Bridge ----------
+
+func _open_main_menu() -> void:
+	if deploy_popup != null and deploy_popup.visible:
+		deploy_popup.hide()
+	if strategic_ui != null:
+		strategic_ui.sim_paused = true
+		strategic_ui.visible = false
+	if main_menu_ui != null:
+		main_menu_ui.refresh_continue_state()
+		main_menu_ui.visible = true
+		move_child(main_menu_ui, get_child_count() - 1)
+
+
+func _on_menu_new_strategic_campaign(faction_id: String) -> void:
+	strategic_state.new_campaign(faction_id)
+	strategic_state.save_to_disk()
+	main_menu_ui.visible = false
+	strategic_ui.bind_state(strategic_state)
+	strategic_ui.visible = true
+	move_child(strategic_ui, get_child_count() - 1)
+
+
+func _on_menu_continue_strategic_campaign() -> void:
+	if not strategic_state.load_from_disk():
+		strategic_state.new_campaign("manticore")
+	main_menu_ui.visible = false
+	strategic_ui.bind_state(strategic_state)
+	strategic_ui.visible = true
+	move_child(strategic_ui, get_child_count() - 1)
+
+
+func _start_strategic_battle(enc: Dictionary) -> void:
+	active_strategic_encounter = enc.duplicate(true)
+	var pf: Dictionary = strategic_state.fleets.get(str(enc["player_fleet_id"]), {})
+	var hf: Dictionary = strategic_state.fleets.get(str(enc["hostile_fleet_id"]), {})
+	if pf.is_empty() or hf.is_empty():
+		active_strategic_encounter.clear()
+		return
+	var sys_d: Dictionary = strategic_state.systems.get(str(enc["system_id"]), {})
+	var p_classes: Array = []
+	for sh in (pf["ships"] as Array):
+		p_classes.append(str(sh["class_id"]))
+	var h_classes: Array = []
+	for sh in (hf["ships"] as Array):
+		h_classes.append(str(sh["class_id"]))
+	# Build a tailored tactical system scenario reflecting this star system's terrain & assets
+	var sc := {
+		"id": "strat_%s" % str(enc["system_id"]),
+		"name": "Battle of %s" % str(enc["system_name"]),
+		"description": "Strategic engagement between %s and %s in %s." % [str(pf["name"]), str(hf["name"]), str(enc["system_name"])],
+		"stakes": "must_hold" if bool(sys_d.get("shipyard", false)) else "ordinary",
+		"start_range": 170.0,
+		"friendly_fleet": p_classes,
+		"hostile_fleet": h_classes,
+		"friendly_zones": [{"x": -110.0, "y": -55.0, "w": 65.0, "h": 110.0}],
+		"hostile_zones": [{"x": 55.0, "y": -55.0, "w": 65.0, "h": 110.0}],
+		"asteroids": [{"x": 0.0, "y": -10.0, "rx": 36.0, "ry": 24.0, "rot": 0.2, "density": "standard"}] if str(sys_d.get("terrain", "")) == "asteroid" else [],
+		"nebulae": [{"x": 0.0, "y": 5.0, "rx": 52.0, "ry": 36.0, "rot": -0.15, "density": "standard"}] if str(sys_d.get("terrain", "")) == "nebula" else [],
+		"stations": [{"id": "sys_st", "name": str(sys_d.get("yard_name", "")) if str(sys_d.get("yard_name", "")) != "" else "%s Orbital" % str(enc["system_name"]), "x": -15.0 if str(sys_d.get("owner", "")) == strategic_state.player_faction else 25.0, "y": 0.0, "radius": 12.0}] if bool(sys_d.get("station", false)) else [],
+		"jump_points": [{"id": "wh_jp", "name": "%s Terminus" % str(enc["system_name"]), "x": 0.0, "y": -55.0, "radius": 14.0}] if bool(sys_d.get("wormhole_hub", false)) else [],
+		"primary_objective": {"kind": "defeat_enemies", "label": "Defeat %s" % str(hf["name"])},
+	}
+	strategic_ui.visible = false
+	_start_scenario_battle(sc)
+	# Stamp exact strategic UIDs, ship names, persistent hull damage, and magazine levels onto the spawned ships!
+	_apply_strategic_fleet_state(friendlies, pf["ships"] as Array)
+	_apply_strategic_fleet_state(hostiles, hf["ships"] as Array)
+	if strategic_return_btn != null:
+		strategic_return_btn.text = "Retreat to Star Map"
+		strategic_return_btn.visible = true
+	_log("[color=#66e0ff][b]Strategic Battle: %s vs %s in %s.[/b][/color]" % [str(pf["name"]), str(hf["name"]), str(enc["system_name"])])
+	_update_status()
+	queue_redraw()
+
+
+func _apply_strategic_fleet_state(tac_ships: Array, strat_ships: Array) -> void:
+	for i in range(mini(tac_ships.size(), strat_ships.size())):
+		var ts: Dictionary = tac_ships[i]
+		var ss: Dictionary = strat_ships[i]
+		ts["strategic_uid"] = str(ss["uid"])
+		ts["name"] = str(ss["name"])
+		var hp_pct := clampf(float(ss.get("hull_pct", 100.0)), 10.0, 100.0) / 100.0
+		ts["hull"] = maxi(1, roundi(float(ts["hull_max"]) * hp_pct))
+		var m_pct := clampf(float(ss.get("mag_pct", 100.0)), 0.0, 100.0) / 100.0
+		ts["magazine"] = roundi(float(ts["magazine_max"]) * m_pct)
+		var c_pct := clampf(float(ss.get("cm_pct", 100.0)), 0.0, 100.0) / 100.0
+		ts["cm_magazine"] = roundi(float(ts["cm_magazine_max"]) * c_pct)
+
+
+func _finish_strategic_battle() -> void:
+	if active_strategic_encounter.is_empty():
+		return
+	var f_stat := {}
+	for s in friendlies:
+		var uid := str(s.get("strategic_uid", ""))
+		if uid != "":
+			f_stat[uid] = {
+				"alive": bool(s["alive"]),
+				"withdrawn": bool(s.get("withdrawn", false)),
+				"hull_pct": 100.0 * float(s["hull"]) / maxf(1.0, float(s["hull_max"])),
+				"mag_pct": 100.0 * float(s["magazine"]) / maxf(1.0, float(s["magazine_max"])),
+				"cm_pct": 100.0 * float(s["cm_magazine"]) / maxf(1.0, float(s["cm_magazine_max"])),
+			}
+	var h_stat := {}
+	for e in hostiles:
+		var uid := str(e.get("strategic_uid", ""))
+		if uid != "":
+			h_stat[uid] = {
+				"alive": bool(e["alive"]),
+				"withdrawn": bool(e.get("withdrawn", false)),
+				"hull_pct": 100.0 * float(e["hull"]) / maxf(1.0, float(e["hull_max"])),
+				"mag_pct": 100.0 * float(e["magazine"]) / maxf(1.0, float(e["magazine_max"])),
+				"cm_pct": 100.0 * float(e["cm_magazine"]) / maxf(1.0, float(e["cm_magazine_max"])),
+			}
+	var won := state == "over" and (not _any_alive(hostiles)) and _any_alive(friendlies)
+	var summary := strategic_state.apply_tactical_result(active_strategic_encounter, {
+		"outcome": "won" if won else "lost",
+		"friendly_status": f_stat,
+		"hostile_status": h_stat,
+	})
+	active_strategic_encounter.clear()
+	if strategic_return_btn != null:
+		strategic_return_btn.visible = false
+	strategic_ui.visible = true
+	strategic_ui.sim_paused = true
+	strategic_ui._show_toast(summary)
+	strategic_ui._refresh_all()
+	strategic_ui.queue_redraw()
+	move_child(strategic_ui, get_child_count() - 1)
+
+
 func _start_scenario_battle(sc: Dictionary) -> void:
 	selected_scenario = sc.duplicate(true)
 	deploy["stakes"] = str(selected_scenario.get("stakes", "ordinary"))
@@ -10502,6 +10693,10 @@ func _end_game() -> void:
 		for role in counts.keys():
 			parts.append("%s %d%s" % [ROLE_TITLES.get(role, role), int(counts[role]), " (demotion candidate)" if int(counts[role]) > 1 else ""])
 		_log("%s crew mistakes this battle: %s." % [s["name"], ", ".join(parts)])
+	if not active_strategic_encounter.is_empty() and strategic_return_btn != null:
+		strategic_return_btn.text = "Conclude & Return to Star Map ->"
+		strategic_return_btn.visible = true
+		_log("[color=#66ff99][b]Strategic engagement complete! Click Return to Star Map (top-right) to apply battle outcomes.[/b][/color]")
 	_log("[color=yellow]Battle complete. Select any recorded cycle and choose Review battle cycle.[/color]")
 	_update_status()
 	queue_redraw()

@@ -1,0 +1,996 @@
+# Build 108 (Slice 1): Pure 4X Strategic Campaign Simulation & Galaxy State.
+# No scene dependencies — fully testable headlessly and cleanly persisted to JSON.
+class_name StrategicState
+extends RefCounted
+
+const SAVE_PATH := "user://strategic_campaign.json"
+const START_YEAR := 1905
+const DAYS_PER_MONTH := 30
+const DAYS_PER_YEAR := 360
+const WORMHOLE_TRANSIT_DAYS := 0.25
+const HYPER_UNITS_PER_DAY := 32.0
+
+const PLAYABLE_FACTIONS := ["manticore", "haven", "andermani", "silesia"]
+
+const FACTION_DEFS := {
+	"manticore": {
+		"name": "Star Kingdom of Manticore",
+		"short": "RMN",
+		"prefix": "HMS",
+		"color": Color(0.28, 0.86, 1.0),
+		"pros": "Wormhole Junction Trade (+35% income)  ·  Elite Naval Academy (+1 crew quality)  ·  Advanced Missiles",
+		"cons": "Small starting fleet  ·  Expensive hulls  ·  Sensitive Parliamentary oversight",
+		"annual_budget": 1450,
+		"start_treasury": 900,
+		"start_missiles": 2400,
+		"start_spares": 420,
+		"start_approval": 72.0,
+		"trade_mult": 1.35,
+		"yard_mult": 1.0,
+		"upkeep_mult": 1.05,
+		"crew_bonus": 1.15,
+		"ship_pool": ["reliant", "star_knight", "prince_consort", "crusader", "apollo", "courageous", "falcon"],
+	},
+	"haven": {
+		"name": "People's Republic of Haven",
+		"short": "PN",
+		"prefix": "PNS",
+		"color": Color(1.0, 0.34, 0.30),
+		"pros": "Massive Shipyard Throughput (+35% build/repair)  ·  Largest starting fleet  ·  Heavy Wallers",
+		"cons": "Strained economy (-15% trade)  ·  High fleet upkeep  ·  Restless domestic politics",
+		"annual_budget": 1650,
+		"start_treasury": 750,
+		"start_missiles": 3200,
+		"start_spares": 520,
+		"start_approval": 58.0,
+		"trade_mult": 0.85,
+		"yard_mult": 1.35,
+		"upkeep_mult": 1.15,
+		"crew_bonus": 0.95,
+		"ship_pool": ["astra", "mars_b", "sword", "conqueror", "brilliance", "bastogne"],
+	},
+	"andermani": {
+		"name": "Andermani Empire",
+		"short": "IAN",
+		"prefix": "SMS",
+		"color": Color(0.96, 0.74, 0.26),
+		"pros": "Disciplined Cruiser Doctrine (+15% patrol speed)  ·  Steady Imperial budget  ·  Balanced industry",
+		"cons": "No native Wormhole Junction  ·  Moderate capital ship tonnage",
+		"annual_budget": 1350,
+		"start_treasury": 850,
+		"start_missiles": 2200,
+		"start_spares": 440,
+		"start_approval": 68.0,
+		"trade_mult": 1.05,
+		"yard_mult": 1.10,
+		"upkeep_mult": 0.95,
+		"crew_bonus": 1.05,
+		"ship_pool": ["mendelssohn", "emden", "nachtschatten", "dolch"],
+	},
+	"silesia": {
+		"name": "Silesian Confederacy",
+		"short": "SCN",
+		"prefix": "SCS",
+		"color": Color(0.38, 0.88, 0.54),
+		"pros": "Sprawling commercial trade lanes  ·  Low upkeep  ·  Central galactic position",
+		"cons": "Heavy pirate infestation  ·  Decentralized government  ·  Lighter ship classes",
+		"annual_budget": 1150,
+		"start_treasury": 820,
+		"start_missiles": 1900,
+		"start_spares": 380,
+		"start_approval": 54.0,
+		"trade_mult": 1.20,
+		"yard_mult": 0.95,
+		"upkeep_mult": 0.85,
+		"crew_bonus": 0.92,
+		"ship_pool": ["silesia", "jarmon", "telmach", "wroclaw", "cheslav", "gryf"],
+	},
+	"neutral": {
+		"name": "Independent Star Polities",
+		"short": "IND",
+		"prefix": "INS",
+		"color": Color(0.72, 0.76, 0.84),
+		"pros": "Local system defense forces",
+		"cons": "Single-system reach",
+		"annual_budget": 400,
+		"start_treasury": 300,
+		"start_missiles": 600,
+		"start_spares": 150,
+		"start_approval": 70.0,
+		"trade_mult": 1.0,
+		"yard_mult": 0.8,
+		"upkeep_mult": 1.0,
+		"crew_bonus": 1.0,
+		"ship_pool": ["courageous", "falcon", "liberator"],
+	},
+	"pirates": {
+		"name": "Silesian Corsairs",
+		"short": "PIR",
+		"prefix": "CRS",
+		"color": Color(0.95, 0.42, 0.85),
+		"pros": "Hidden frontier bases & hit-and-run raiders",
+		"cons": "No formal shipyards",
+		"annual_budget": 0,
+		"start_treasury": 0,
+		"start_missiles": 1200,
+		"start_spares": 200,
+		"start_approval": 50.0,
+		"trade_mult": 1.0,
+		"yard_mult": 0.5,
+		"upkeep_mult": 0.5,
+		"crew_bonus": 0.88,
+		"ship_pool": ["liberator", "gryf", "cheslav", "bastogne"],
+	},
+}
+
+const CLASS_POWER := {
+	"falcon": 18.0, "bastogne": 19.0, "dolch": 19.0, "gryf": 17.0, "liberator": 20.0,
+	"courageous": 28.0, "brilliance": 28.0, "nachtschatten": 29.0, "cheslav": 26.0, "wroclaw": 28.0,
+	"apollo": 36.0, "crusader": 42.0, "prince_consort": 44.0, "conqueror": 40.0, "telmach": 38.0, "emden": 42.0,
+	"star_knight": 62.0, "sword": 58.0, "jarmon": 55.0,
+	"reliant": 88.0, "mars_b": 84.0, "mendelssohn": 86.0, "silesia": 80.0,
+	"astra": 130.0,
+}
+
+const CLASS_LABELS := {
+	"falcon": "Falcon DD", "bastogne": "Bastogne DD", "dolch": "Dolch DD", "gryf": "Gryf DD", "liberator": "Liberator Q-Ship",
+	"courageous": "Courageous CL", "brilliance": "Brilliance CL", "nachtschatten": "Nachtschatten CL", "cheslav": "Cheslav CL", "wroclaw": "Wroclaw CL",
+	"apollo": "Apollo CL", "crusader": "Crusader CA", "prince_consort": "Prince Consort CA", "conqueror": "Conqueror CA", "telmach": "Telmach CA", "emden": "Emden CA",
+	"star_knight": "Star Knight BC", "sword": "Sword BC", "jarmon": "Jarmon BC",
+	"reliant": "Reliant BB", "mars_b": "Mars-B BB", "mendelssohn": "Mendelssohn BB", "silesia": "Silesia BB",
+	"astra": "Astra SD",
+}
+
+const SHIP_NAMES := {
+	"manticore": ["Fearless", "Nike", "Hexapuma", "Valkyrie", "Gryphon", "Manticore", "Reliant", "Minotaur", "Intrepid", "Havoc", "Troubadour", "Hawkwing", "Broadsword", "Vigilant", "Pegasus", "Apollo", "Crusader"],
+	"haven": ["Saladin", "Tepes", "Sovereign", "DuQuesne", "Robespierre", "Conqueror", "Sword", "Mars", "Thunderer", "Bastogne", "Brilliance", "Vauban", "Danton", "Marat", "Vengeance", "Lorraine", "Austerlitz"],
+	"andermani": ["Derfflinger", "Prinz Adalbert", "Scharnhorst", "Gneisenau", "Blucher", "Emden", "Mendelssohn", "Potsdam", "Valkyr", "Breslau", "Nachtschatten", "Dolch", "Bismarck", "Lutzow"],
+	"silesia": ["Silesia", "Jarmon", "Telmach", "Wroclaw", "Cheslav", "Gryf", "Sidmore", "Breslau", "Saks", "Krakow", "Vistula", "Gdansk", "Pomerania"],
+	"pirates": ["Black Star", "Reaver", "Red Jack", "Viper", "Corsair", "Shadowblade", "Iron Fang", "Banshee", "Scythe", "Riptide"],
+	"neutral": ["Grayson's Hammer", "Defender", "Vanguard", "Sovereign Shield", "Sentinel", "Protector"],
+}
+
+var galaxy_seed := 1905
+var player_faction := "manticore"
+var day_float := 0.0
+var last_month_tick := 0
+var last_year_tick := 0
+var next_fleet_id := 1
+var next_ship_uid := 1
+var systems: Dictionary = {}       # sys_id -> Dictionary
+var hyper_lanes: Array = []        # [{"a": sys_id, "b": sys_id, "wormhole": bool, "dist": float}]
+var empires: Dictionary = {}       # faction_id -> Dictionary
+var fleets: Dictionary = {}        # fleet_id -> Dictionary
+var diplomacy: Dictionary = {}     # "f1|f2" -> "peace" | "war" | "truce"
+var events_log: Array = []         # [{"day": int, "text": String, "kind": String}]
+var pending_encounter: Dictionary = {}
+var rng := RandomNumberGenerator.new()
+
+
+static func has_save() -> bool:
+	return FileAccess.file_exists(SAVE_PATH)
+
+
+static func save_summary() -> Dictionary:
+	if not FileAccess.file_exists(SAVE_PATH):
+		return {}
+	var f := FileAccess.open(SAVE_PATH, FileAccess.READ)
+	if f == null:
+		return {}
+	var parsed = JSON.parse_string(f.get_as_text())
+	f.close()
+	if typeof(parsed) != TYPE_DICTIONARY:
+		return {}
+	var d: Dictionary = parsed
+	var pf := str(d.get("player_faction", "manticore"))
+	var fdef: Dictionary = FACTION_DEFS.get(pf, FACTION_DEFS["manticore"])
+	var day_i := int(floor(float(d.get("day_float", 0.0))))
+	return {
+		"faction_id": pf,
+		"faction_name": str(fdef["name"]),
+		"date": format_day(day_i),
+		"systems": (d.get("systems", {}) as Dictionary).size(),
+		"fleets": (d.get("fleets", {}) as Dictionary).size(),
+	}
+
+
+static func format_day(day_int: int) -> String:
+	var yr := START_YEAR + int(day_int / DAYS_PER_YEAR)
+	var rem := day_int % DAYS_PER_YEAR
+	var mo := 1 + int(rem / DAYS_PER_MONTH)
+	var da := 1 + (rem % DAYS_PER_MONTH)
+	return "%d PD · M%02d D%02d" % [yr, mo, da]
+
+
+static func diplo_key(f1: String, f2: String) -> String:
+	return "%s|%s" % ([f1, f2] if f1 < f2 else [f2, f1])
+
+
+static func faction_color(fid: String) -> Color:
+	var fdef: Dictionary = FACTION_DEFS.get(fid, FACTION_DEFS["neutral"])
+	return Color(fdef["color"])
+
+
+static func class_label(cid: String) -> String:
+	return str(CLASS_LABELS.get(cid, cid.capitalize()))
+
+
+func date_string() -> String:
+	return format_day(int(floor(day_float)))
+
+
+func is_hostile(f1: String, f2: String) -> bool:
+	if f1 == f2 or f1 == "" or f2 == "":
+		return false
+	if f1 == "pirates" or f2 == "pirates":
+		return true
+	return str(diplomacy.get(diplo_key(f1, f2), "peace")) == "war"
+
+
+func new_campaign(chosen_faction: String = "manticore", seed_val: int = 0) -> void:
+	player_faction = chosen_faction if FACTION_DEFS.has(chosen_faction) else "manticore"
+	galaxy_seed = seed_val if seed_val > 0 else int(Time.get_unix_time_from_system()) % 999999
+	rng.seed = galaxy_seed
+	day_float = 0.0
+	last_month_tick = 0
+	last_year_tick = 0
+	next_fleet_id = 1
+	next_ship_uid = 1
+	systems.clear()
+	hyper_lanes.clear()
+	empires.clear()
+	fleets.clear()
+	diplomacy.clear()
+	events_log.clear()
+	pending_encounter.clear()
+	_init_empires()
+	_generate_galaxy()
+	_init_diplomacy()
+	_spawn_starting_fleets()
+	var pf_name := str((FACTION_DEFS[player_faction] as Dictionary)["name"])
+	add_log("Command assumed over the %s. Protect trade lanes, guard your shipyards, and expand into the frontier." % pf_name, "info")
+
+
+func _init_empires() -> void:
+	for fid in FACTION_DEFS.keys():
+		var fd: Dictionary = FACTION_DEFS[fid]
+		empires[fid] = {
+			"id": fid,
+			"name": str(fd["name"]),
+			"short": str(fd["short"]),
+			"treasury": float(fd["start_treasury"]),
+			"annual_budget": float(fd["annual_budget"]),
+			"missiles": int(fd["start_missiles"]),
+			"spares": int(fd["start_spares"]),
+			"approval": float(fd["start_approval"]),
+			"name_cursor": 0,
+		}
+
+
+func _init_diplomacy() -> void:
+	# Manticore and Haven start on a tense cold-war footing (or open war for immediate action if desired);
+	# start in tense peace with Pirates hostile to all, plus Haven-Silesia border skirmishes.
+	for i in range(PLAYABLE_FACTIONS.size()):
+		for j in range(i + 1, PLAYABLE_FACTIONS.size()):
+			diplomacy[diplo_key(PLAYABLE_FACTIONS[i], PLAYABLE_FACTIONS[j])] = "peace"
+	# Haven & Manticore start in active hostilities so major fleet battles are immediately reachable!
+	diplomacy[diplo_key("manticore", "haven")] = "war"
+
+
+func _generate_galaxy() -> void:
+	# 30 curated Honorverse + generated neutral/frontier star systems with slight procedural jitter.
+	var blueprint := [
+		# Manticore (4 systems, NW cluster, 1 primary shipyard + Wormhole Junction)
+		{"id": "manticore", "name": "Manticore", "owner": "manticore", "pos": Vector2(-320, -145), "shipyard": true, "yard_name": "HMSS Hephaestus", "wormhole_hub": true, "econ": 140, "msl_prod": 220, "spares_prod": 48, "terrain": "station"},
+		{"id": "sphinx", "name": "Sphinx-Gryphon", "owner": "manticore", "pos": Vector2(-435, -210), "shipyard": false, "econ": 75, "msl_prod": 110, "spares_prod": 28, "terrain": "open"},
+		{"id": "basilisk", "name": "Basilisk", "owner": "manticore", "pos": Vector2(-175, -235), "shipyard": false, "econ": 55, "msl_prod": 60, "spares_prod": 18, "terrain": "station"},
+		{"id": "san_martin", "name": "Trevor's Gate", "owner": "manticore", "pos": Vector2(-215, -55), "shipyard": false, "econ": 65, "msl_prod": 75, "spares_prod": 20, "terrain": "open"},
+		# Haven (5 systems, SW cluster, 2 major shipyards)
+		{"id": "haven", "name": "Haven", "owner": "haven", "pos": Vector2(-345, 190), "shipyard": true, "yard_name": "Nouveau Paris Yards", "econ": 130, "msl_prod": 280, "spares_prod": 62, "terrain": "station"},
+		{"id": "bolthole", "name": "Bolthole", "owner": "haven", "pos": Vector2(-470, 240), "shipyard": true, "yard_name": "Bolthole Deep Yards", "econ": 60, "msl_prod": 240, "spares_prod": 55, "terrain": "nebula"},
+		{"id": "barnett", "name": "Barnett", "owner": "haven", "pos": Vector2(-220, 235), "shipyard": false, "econ": 70, "msl_prod": 110, "spares_prod": 26, "terrain": "open"},
+		{"id": "lovat", "name": "Lovat", "owner": "haven", "pos": Vector2(-240, 110), "shipyard": false, "econ": 65, "msl_prod": 95, "spares_prod": 22, "terrain": "asteroid"},
+		{"id": "seaford", "name": "Seaford Nine", "owner": "haven", "pos": Vector2(-415, 70), "shipyard": false, "econ": 58, "msl_prod": 85, "spares_prod": 20, "terrain": "open"},
+		# Andermani Empire (4 systems, NE cluster, 2 shipyards)
+		{"id": "new_berlin", "name": "New Berlin", "owner": "andermani", "pos": Vector2(315, -185), "shipyard": true, "yard_name": "Kaiserswerft Yards", "econ": 125, "msl_prod": 230, "spares_prod": 52, "terrain": "station"},
+		{"id": "potsdam", "name": "Potsdam", "owner": "andermani", "pos": Vector2(445, -225), "shipyard": true, "yard_name": "Potsdam Fleet Works", "econ": 80, "msl_prod": 160, "spares_prod": 38, "terrain": "open"},
+		{"id": "gregor", "name": "Gregor", "owner": "andermani", "pos": Vector2(180, -225), "shipyard": false, "econ": 68, "msl_prod": 90, "spares_prod": 24, "terrain": "station"},
+		{"id": "dresden", "name": "Dresden", "owner": "andermani", "pos": Vector2(365, -70), "shipyard": false, "econ": 72, "msl_prod": 105, "spares_prod": 26, "terrain": "asteroid"},
+		# Silesian Confederacy (5 systems, SE cluster, 1 primary shipyard)
+		{"id": "silesia", "name": "Silesia", "owner": "silesia", "pos": Vector2(325, 165), "shipyard": true, "yard_name": "Confederacy Orbital", "econ": 115, "msl_prod": 195, "spares_prod": 44, "terrain": "station"},
+		{"id": "sidmore", "name": "Sidmore", "owner": "silesia", "pos": Vector2(185, 125), "shipyard": false, "econ": 64, "msl_prod": 85, "spares_prod": 22, "terrain": "station"},
+		{"id": "breslau", "name": "Breslau", "owner": "silesia", "pos": Vector2(455, 110), "shipyard": false, "econ": 58, "msl_prod": 75, "spares_prod": 18, "terrain": "nebula"},
+		{"id": "saks", "name": "Saks", "owner": "silesia", "pos": Vector2(215, 240), "shipyard": false, "econ": 52, "msl_prod": 65, "spares_prod": 18, "terrain": "asteroid"},
+		{"id": "schronienie", "name": "Schronienie", "owner": "silesia", "pos": Vector2(440, 245), "shipyard": false, "econ": 62, "msl_prod": 80, "spares_prod": 22, "terrain": "station"},
+		# 6 Independent Minor Polities (city-state equivalents)
+		{"id": "grayson", "name": "Grayson", "owner": "neutral", "polity": "Protectorate of Grayson", "pos": Vector2(-85, -140), "shipyard": false, "econ": 85, "msl_prod": 120, "spares_prod": 30, "terrain": "station"},
+		{"id": "erewhon", "name": "Erewhon", "owner": "neutral", "polity": "Republic of Erewhon", "pos": Vector2(-55, 185), "shipyard": false, "econ": 95, "msl_prod": 110, "spares_prod": 26, "terrain": "station"},
+		{"id": "zanzibar", "name": "Zanzibar", "owner": "neutral", "polity": "Zanzibar League", "pos": Vector2(40, -195), "shipyard": false, "econ": 78, "msl_prod": 80, "spares_prod": 20, "terrain": "open"},
+		{"id": "alizon", "name": "Alizon", "owner": "neutral", "polity": "Alizon System Union", "pos": Vector2(85, -70), "shipyard": false, "econ": 70, "msl_prod": 75, "spares_prod": 20, "terrain": "open"},
+		{"id": "trevors_star", "name": "Trevor's Star", "owner": "neutral", "polity": "Free Havenite Remnant", "pos": Vector2(-75, 45), "shipyard": false, "econ": 92, "msl_prod": 100, "spares_prod": 25, "terrain": "station"},
+		{"id": "torch", "name": "Torch", "owner": "neutral", "polity": "Kingdom of Torch", "pos": Vector2(105, 210), "shipyard": false, "econ": 66, "msl_prod": 70, "spares_prod": 18, "terrain": "nebula"},
+		# 6 Unclaimed Frontier Systems (open for survey & claim stations; some harbor pirates!)
+		{"id": "hancock", "name": "Hancock Station", "owner": "", "pos": Vector2(-115, -35), "shipyard": false, "econ": 42, "msl_prod": 40, "spares_prod": 15, "terrain": "asteroid", "pirate_den": false},
+		{"id": "marsh", "name": "Marsh Drift", "owner": "", "pos": Vector2(-335, -20), "shipyard": false, "econ": 38, "msl_prod": 35, "spares_prod": 14, "terrain": "nebula", "pirate_den": true},
+		{"id": "endicott", "name": "Endicott Belt", "owner": "", "pos": Vector2(20, 45), "shipyard": false, "econ": 48, "msl_prod": 45, "spares_prod": 18, "terrain": "asteroid", "pirate_den": false},
+		{"id": "lynx", "name": "Lynx Terminus", "owner": "", "pos": Vector2(225, -45), "shipyard": false, "econ": 55, "msl_prod": 50, "spares_prod": 20, "terrain": "open", "pirate_den": false},
+		{"id": "talbott", "name": "Talbott Fringe", "owner": "", "pos": Vector2(315, 35), "shipyard": false, "econ": 46, "msl_prod": 40, "spares_prod": 16, "terrain": "nebula", "pirate_den": true},
+		{"id": "sigma_draconis", "name": "Sigma Reach", "owner": "", "pos": Vector2(55, 130), "shipyard": false, "econ": 40, "msl_prod": 35, "spares_prod": 14, "terrain": "asteroid", "pirate_den": false},
+	]
+	for bp in blueprint:
+		var base_p: Vector2 = bp["pos"]
+		var jx := rng.randf_range(-14.0, 14.0)
+		var jy := rng.randf_range(-10.0, 10.0)
+		var sid := str(bp["id"])
+		systems[sid] = {
+			"id": sid,
+			"name": str(bp["name"]),
+			"owner": str(bp["owner"]),
+			"polity": str(bp.get("polity", "")),
+			"pos": Vector2(roundf(base_p.x + jx), roundf(base_p.y + jy)),
+			"shipyard": bool(bp.get("shipyard", false)),
+			"yard_name": str(bp.get("yard_name", "")),
+			"wormhole_hub": bool(bp.get("wormhole_hub", false)),
+			"econ": int(bp["econ"]),
+			"msl_prod": int(bp["msl_prod"]),
+			"spares_prod": int(bp["spares_prod"]),
+			"terrain": str(bp.get("terrain", "open")),
+			"pirate_den": bool(bp.get("pirate_den", false)),
+			"den_discovered": false,
+			"station": bool(bp.get("shipyard", false)) or str(bp.get("terrain", "")) == "station",
+		}
+	# Connect natural hyper-lane graph
+	var lane_pairs := [
+		# Manticore core & borders
+		["manticore", "sphinx"], ["manticore", "basilisk"], ["manticore", "san_martin"], ["manticore", "marsh"],
+		["basilisk", "grayson"], ["san_martin", "hancock"], ["san_martin", "grayson"],
+		# Haven core & borders
+		["haven", "bolthole"], ["haven", "barnett"], ["haven", "lovat"], ["haven", "seaford"],
+		["seaford", "marsh"], ["lovat", "trevors_star"], ["lovat", "hancock"], ["barnett", "erewhon"],
+		# Center / neutral corridor
+		["grayson", "zanzibar"], ["grayson", "hancock"], ["hancock", "trevors_star"], ["hancock", "endicott"],
+		["trevors_star", "erewhon"], ["trevors_star", "endicott"], ["erewhon", "torch"], ["erewhon", "sigma_draconis"],
+		["zanzibar", "alizon"], ["zanzibar", "gregor"], ["alizon", "endicott"], ["alizon", "lynx"],
+		["endicott", "sigma_draconis"], ["endicott", "sidmore"], ["sigma_draconis", "torch"], ["sigma_draconis", "sidmore"],
+		# Andermani core & borders
+		["new_berlin", "potsdam"], ["new_berlin", "gregor"], ["new_berlin", "dresden"], ["gregor", "lynx"],
+		["dresden", "lynx"], ["dresden", "talbott"],
+		# Silesia core & borders
+		["silesia", "sidmore"], ["silesia", "breslau"], ["silesia", "saks"], ["silesia", "schronienie"],
+		["sidmore", "talbott"], ["sidmore", "saks"], ["breslau", "talbott"], ["breslau", "schronienie"],
+		["saks", "torch"],
+	]
+	for pair in lane_pairs:
+		_add_lane(str(pair[0]), str(pair[1]), false)
+	# Manticore Wormhole Junction & secondary termini (near-instantaneous transit!)
+	var wh_pairs := [
+		["manticore", "basilisk"],
+		["manticore", "trevors_star"],
+		["manticore", "lynx"],
+		["silesia", "gregor"],
+	]
+	for wp in wh_pairs:
+		_add_lane(str(wp[0]), str(wp[1]), true)
+
+
+func _add_lane(a: String, b: String, is_wormhole: bool) -> void:
+	if not systems.has(a) or not systems.has(b):
+		return
+	var pa := Vector2((systems[a] as Dictionary)["pos"])
+	var pb := Vector2((systems[b] as Dictionary)["pos"])
+	hyper_lanes.append({"a": a, "b": b, "wormhole": is_wormhole, "dist": pa.distance_to(pb)})
+
+
+func _spawn_starting_fleets() -> void:
+	# Every major empire begins with Home/Shipyard Guard + Border & Trade Patrol squadrons
+	_create_fleet("manticore", "Home Fleet", "manticore", "guard", ["reliant", "star_knight", "apollo", "falcon"])
+	_create_fleet("manticore", "Basilisk Picket", "basilisk", "patrol", ["courageous", "falcon", "falcon"])
+	_create_fleet("manticore", "Trevor's Gate Patrol", "san_martin", "patrol", ["prince_consort", "crusader", "apollo"])
+
+	_create_fleet("haven", "Capital Defense Fleet", "haven", "guard", ["astra", "mars_b", "conqueror", "bastogne"])
+	_create_fleet("haven", "Bolthole Yard Guard", "bolthole", "guard", ["mars_b", "sword", "brilliance", "bastogne"])
+	_create_fleet("haven", "Lovat Strike Wing", "lovat", "patrol", ["sword", "conqueror", "brilliance", "bastogne"])
+	_create_fleet("haven", "Seaford Frontier Patrol", "seaford", "patrol", ["conqueror", "brilliance", "bastogne"])
+
+	_create_fleet("andermani", "Imperial Home Squadron", "new_berlin", "guard", ["mendelssohn", "emden", "nachtschatten", "dolch"])
+	_create_fleet("andermani", "Potsdam Yard Guard", "potsdam", "guard", ["emden", "nachtschatten", "dolch"])
+	_create_fleet("andermani", "Gregor Border Patrol", "gregor", "patrol", ["emden", "nachtschatten", "dolch", "dolch"])
+
+	_create_fleet("silesia", "Confederacy Guard", "silesia", "guard", ["silesia", "jarmon", "telmach", "gryf"])
+	_create_fleet("silesia", "Sidmore Trade Patrol", "sidmore", "patrol", ["telmach", "wroclaw", "cheslav", "gryf"])
+	_create_fleet("silesia", "Saks Anti-Piracy Wing", "saks", "patrol", ["wroclaw", "cheslav", "gryf"])
+
+	# Roving Pirate Raider Squadrons threatening frontier & trade routes!
+	_create_fleet("pirates", "Corsair Pack Alpha", "marsh", "raider", ["liberator", "gryf", "cheslav"])
+	_create_fleet("pirates", "Silesian Raiders", "talbott", "raider", ["liberator", "bastogne", "gryf"])
+	_create_fleet("pirates", "Hancock Freebooters", "hancock", "raider", ["cheslav", "gryf", "gryf"])
+
+
+func _make_ship_record(faction_id: String, cid: String) -> Dictionary:
+	var emp: Dictionary = empires.get(faction_id, {})
+	var fdef: Dictionary = FACTION_DEFS.get(faction_id, FACTION_DEFS["neutral"])
+	var names_arr: Array = SHIP_NAMES.get(faction_id, SHIP_NAMES["neutral"])
+	var idx := int(emp.get("name_cursor", 0))
+	var base_n := str(names_arr[idx % names_arr.size()])
+	var suffix := "" if idx < names_arr.size() else " %d" % (1 + int(idx / names_arr.size()))
+	emp["name_cursor"] = idx + 1
+	var uid := "ship_%d" % next_ship_uid
+	next_ship_uid += 1
+	return {
+		"uid": uid,
+		"name": "%s %s%s" % [str(fdef["prefix"]), base_n, suffix],
+		"class_id": cid,
+		"hull_pct": 100.0,
+		"mag_pct": 100.0,
+		"cm_pct": 100.0,
+		"impeller_damage": 0,
+		"kills": 0,
+	}
+
+
+func _create_fleet(faction_id: String, fleet_name: String, sys_id: String, role: String, class_ids: Array) -> Dictionary:
+	var fid := "flt_%d" % next_fleet_id
+	next_fleet_id += 1
+	var ships_arr: Array = []
+	for cid in class_ids:
+		ships_arr.append(_make_ship_record(faction_id, str(cid)))
+	var sys_pos := Vector2((systems[sys_id] as Dictionary)["pos"])
+	var flt := {
+		"id": fid,
+		"name": fleet_name,
+		"faction": faction_id,
+		"system_id": sys_id,
+		"role": role,
+		"ships": ships_arr,
+		"route": [],
+		"transit_from": "",
+		"transit_to": "",
+		"transit_wormhole": false,
+		"transit_progress": 0.0,
+		"transit_days": 0.0,
+		"world_pos": sys_pos,
+		"ai_wait": rng.randf_range(6.0, 18.0),
+	}
+	fleets[fid] = flt
+	return flt
+
+
+func fleet_power(flt: Dictionary) -> float:
+	var fdef: Dictionary = FACTION_DEFS.get(str(flt.get("faction", "neutral")), FACTION_DEFS["neutral"])
+	var crew_m := float(fdef.get("crew_bonus", 1.0))
+	var total := 0.0
+	for sh in (flt.get("ships", []) as Array):
+		var base_p := float(CLASS_POWER.get(str(sh["class_id"]), 25.0))
+		var hp_m := clampf(float(sh.get("hull_pct", 100.0)) / 100.0, 0.15, 1.0)
+		var ammo_m := 0.45 + 0.55 * clampf(float(sh.get("mag_pct", 100.0)) / 100.0, 0.0, 1.0)
+		total += base_p * hp_m * ammo_m * crew_m
+	return total
+
+
+func neighbors_of(sys_id: String) -> Array:
+	var out: Array = []
+	for lane in hyper_lanes:
+		if str(lane["a"]) == sys_id:
+			out.append({"to": str(lane["b"]), "wormhole": bool(lane["wormhole"]), "dist": float(lane["dist"])})
+		elif str(lane["b"]) == sys_id:
+			out.append({"to": str(lane["a"]), "wormhole": bool(lane["wormhole"]), "dist": float(lane["dist"])})
+	return out
+
+
+func leg_travel_days(from_id: String, to_id: String, faction_id: String = "") -> Dictionary:
+	var best_days := INF
+	var best_wh := false
+	var speed_mult := 1.15 if faction_id == "andermani" else 1.0
+	for nb in neighbors_of(from_id):
+		if str(nb["to"]) == to_id:
+			var d := WORMHOLE_TRANSIT_DAYS if bool(nb["wormhole"]) else maxf(1.2, float(nb["dist"]) / (HYPER_UNITS_PER_DAY * speed_mult))
+			if d < best_days:
+				best_days = d
+				best_wh = bool(nb["wormhole"])
+	return {"days": best_days, "wormhole": best_wh}
+
+
+# Dijkstra shortest-time path across both hyper-lanes and wormhole termini.
+func shortest_path(from_id: String, to_id: String, faction_id: String = "") -> Array:
+	if from_id == to_id or not systems.has(from_id) or not systems.has(to_id):
+		return []
+	var dist_map := {from_id: 0.0}
+	var prev_map := {}
+	var unvisited: Array = systems.keys()
+	while not unvisited.is_empty():
+		var cur := ""
+		var cur_d := INF
+		for u in unvisited:
+			var d := float(dist_map.get(u, INF))
+			if d < cur_d:
+				cur_d = d
+				cur = str(u)
+		if cur == "" or cur == to_id or cur_d == INF:
+			break
+		unvisited.erase(cur)
+		for nb in neighbors_of(cur):
+			var nxt := str(nb["to"])
+			var leg := leg_travel_days(cur, nxt, faction_id)
+			var alt := cur_d + float(leg["days"])
+			if alt < float(dist_map.get(nxt, INF)):
+				dist_map[nxt] = alt
+				prev_map[nxt] = cur
+	if not prev_map.has(to_id):
+		return []
+	var path: Array = []
+	var step_id := to_id
+	while step_id != from_id:
+		path.push_front(step_id)
+		step_id = str(prev_map[step_id])
+	return path
+
+
+func order_fleet_move(fleet_id: String, target_sys_id: String) -> bool:
+	if not fleets.has(fleet_id) or not systems.has(target_sys_id):
+		return false
+	var flt: Dictionary = fleets[fleet_id]
+	var start_sys := str(flt["transit_to"]) if str(flt["transit_to"]) != "" else str(flt["system_id"])
+	if start_sys == target_sys_id:
+		flt["route"] = []
+		return true
+	var path := shortest_path(start_sys, target_sys_id, str(flt["faction"]))
+	if path.is_empty():
+		return false
+	flt["route"] = path
+	if str(flt["transit_to"]) == "":
+		_begin_next_leg(flt)
+	return true
+
+
+func cancel_fleet_route(fleet_id: String) -> void:
+	if fleets.has(fleet_id):
+		(fleets[fleet_id] as Dictionary)["route"] = []
+
+
+func _begin_next_leg(flt: Dictionary) -> void:
+	var route: Array = flt["route"]
+	if route.is_empty():
+		return
+	var from_s := str(flt["system_id"])
+	var next_s := str(route.pop_front())
+	var leg := leg_travel_days(from_s, next_s, str(flt["faction"]))
+	if float(leg["days"]) == INF:
+		flt["route"] = []
+		return
+	flt["transit_from"] = from_s
+	flt["transit_to"] = next_s
+	flt["transit_wormhole"] = bool(leg["wormhole"])
+	flt["transit_progress"] = 0.0
+	flt["transit_days"] = float(leg["days"])
+
+
+func step_days(dt_days: float) -> Dictionary:
+	if dt_days <= 0.0 or not pending_encounter.is_empty():
+		return pending_encounter
+	day_float += dt_days
+	# 1. Advance all fleets in transit
+	for fid in fleets.keys():
+		var flt: Dictionary = fleets[fid]
+		if str(flt["transit_to"]) != "":
+			flt["transit_progress"] = float(flt["transit_progress"]) + dt_days
+			var frac := clampf(float(flt["transit_progress"]) / maxf(0.01, float(flt["transit_days"])), 0.0, 1.0)
+			var p0 := Vector2((systems[str(flt["transit_from"])] as Dictionary)["pos"])
+			var p1 := Vector2((systems[str(flt["transit_to"])] as Dictionary)["pos"])
+			flt["world_pos"] = p0.lerp(p1, frac)
+			if frac >= 1.0:
+				var arrived_id := str(flt["transit_to"])
+				flt["system_id"] = arrived_id
+				flt["transit_from"] = ""
+				flt["transit_to"] = ""
+				flt["transit_progress"] = 0.0
+				flt["transit_days"] = 0.0
+				flt["world_pos"] = p1
+				if str(flt["faction"]) == player_faction:
+					var s_name := str((systems[arrived_id] as Dictionary)["name"])
+					add_log("%s arrived in %s." % [str(flt["name"]), s_name], "move")
+					if bool((systems[arrived_id] as Dictionary).get("pirate_den", false)) and not bool((systems[arrived_id] as Dictionary).get("den_discovered", false)):
+						(systems[arrived_id] as Dictionary)["den_discovered"] = true
+						add_log("SCOUTING ALERT: %s discovered a hidden Pirate Base in %s!" % [str(flt["name"]), s_name], "alert")
+				# Check encounters upon arrival before starting the next leg!
+				var enc := _check_system_encounter(arrived_id)
+				if not enc.is_empty():
+					return enc
+				if not (flt["route"] as Array).is_empty():
+					_begin_next_leg(flt)
+		else:
+			# Simple strategic AI patrol / raid movement
+			if str(flt["faction"]) != player_faction:
+				flt["ai_wait"] = float(flt.get("ai_wait", 10.0)) - dt_days
+				if float(flt["ai_wait"]) <= 0.0:
+					_ai_pick_next_move(flt)
+	# 2. Monthly economy, production, and shipyard repair/rearm ticks
+	var cur_month := int(floor(day_float / float(DAYS_PER_MONTH)))
+	while last_month_tick < cur_month:
+		last_month_tick += 1
+		_run_monthly_tick()
+	# 3. Annual Government Budget cycle
+	var cur_year := int(floor(day_float / float(DAYS_PER_YEAR)))
+	while last_year_tick < cur_year:
+		last_year_tick += 1
+		_run_annual_budget_tick()
+	# 4. Also check if any stationary fleets now share a system with hostiles
+	for sid in systems.keys():
+		var enc2 := _check_system_encounter(str(sid))
+		if not enc2.is_empty():
+			return enc2
+	return {}
+
+
+func _ai_pick_next_move(flt: Dictionary) -> void:
+	var role := str(flt.get("role", "patrol"))
+	var fid := str(flt["faction"])
+	if role == "guard":
+		flt["ai_wait"] = 25.0
+		return
+	var cur_s := str(flt["system_id"])
+	var nbs := neighbors_of(cur_s)
+	if nbs.is_empty():
+		flt["ai_wait"] = 15.0
+		return
+	var candidates: Array = []
+	for nb in nbs:
+		var tid := str(nb["to"])
+		var ts: Dictionary = systems[tid]
+		var towner := str(ts["owner"])
+		if fid == "pirates":
+			# Pirates avoid fortified major shipyards, preferring frontier, Silesia, and border trade systems
+			if not bool(ts["shipyard"]):
+				candidates.append(tid)
+		else:
+			if towner == fid or towner == "" or is_hostile(fid, towner):
+				candidates.append(tid)
+	if candidates.is_empty():
+		for nb in nbs:
+			candidates.append(str(nb["to"]))
+	var pick := str(candidates[rng.randi_range(0, candidates.size() - 1)])
+	order_fleet_move(str(flt["id"]), pick)
+	flt["ai_wait"] = rng.randf_range(12.0, 24.0)
+
+
+func _run_monthly_tick() -> void:
+	for fid in PLAYABLE_FACTIONS:
+		var emp: Dictionary = empires[fid]
+		var fdef: Dictionary = FACTION_DEFS[fid]
+		var m_econ := 0.0
+		var m_msl := 0
+		var m_spr := 0
+		for sid in systems.keys():
+			var s: Dictionary = systems[sid]
+			if str(s["owner"]) == fid:
+				m_econ += float(s["econ"]) * float(fdef["trade_mult"]) * 0.25
+				m_msl += int(s["msl_prod"])
+				m_spr += int(s["spares_prod"])
+		emp["treasury"] = float(emp["treasury"]) + m_econ
+		emp["missiles"] = int(emp["missiles"]) + m_msl
+		emp["spares"] = int(emp["spares"]) + m_spr
+		if fid == player_faction:
+			add_log("Monthly BuLog report: +%d Cr trade, +%d missiles, +%d spares." % [roundi(m_econ), m_msl, m_spr], "econ")
+	# Drydock repairs & rearming for fleets stationed at friendly shipyards or stations
+	for flt_id in fleets.keys():
+		var flt: Dictionary = fleets[flt_id]
+		if str(flt["transit_to"]) != "":
+			continue
+		var sys: Dictionary = systems.get(str(flt["system_id"]), {})
+		if sys.is_empty() or str(sys["owner"]) != str(flt["faction"]):
+			continue
+		var emp: Dictionary = empires.get(str(flt["faction"]), {})
+		if emp.is_empty():
+			continue
+		var is_yard := bool(sys.get("shipyard", false))
+		var repair_rate := 28.0 if is_yard else 8.0
+		var rearm_rate := 60.0 if is_yard else 35.0
+		for sh in (flt["ships"] as Array):
+			if float(sh["hull_pct"]) < 100.0 and int(emp["spares"]) >= 5:
+				sh["hull_pct"] = minf(100.0, float(sh["hull_pct"]) + repair_rate)
+				emp["spares"] = maxi(0, int(emp["spares"]) - 5)
+			if float(sh["mag_pct"]) < 100.0 and int(emp["missiles"]) >= 40:
+				sh["mag_pct"] = minf(100.0, float(sh["mag_pct"]) + rearm_rate)
+				sh["cm_pct"] = minf(100.0, float(sh["cm_pct"]) + rearm_rate)
+				emp["missiles"] = maxi(0, int(emp["missiles"]) - 40)
+
+
+func _run_annual_budget_tick() -> void:
+	for fid in PLAYABLE_FACTIONS:
+		var emp: Dictionary = empires[fid]
+		var fdef: Dictionary = FACTION_DEFS[fid]
+		var appr := float(emp["approval"])
+		var appr_mult := clampf(0.60 + (appr / 100.0) * 0.80, 0.55, 1.45)
+		var ship_count := 0
+		for flt_id in fleets.keys():
+			var flt: Dictionary = fleets[flt_id]
+			if str(flt["faction"]) == fid:
+				ship_count += (flt["ships"] as Array).size()
+		var grant := float(emp["annual_budget"]) * appr_mult
+		var upkeep := float(ship_count) * 45.0 * float(fdef["upkeep_mult"])
+		var net := grant - upkeep
+		emp["treasury"] = maxf(0.0, float(emp["treasury"]) + net)
+		if fid == player_faction:
+			add_log("ANNUAL BUDGET (%d PD): Parliament approves %d Cr (Approval %d%%) minus %d Cr upkeep -> %+d Cr." % [
+				START_YEAR + last_year_tick, roundi(grant), roundi(appr), roundi(upkeep), roundi(net)], "econ")
+
+
+func fleets_in_system(sys_id: String) -> Array:
+	var out: Array = []
+	for fid in fleets.keys():
+		var flt: Dictionary = fleets[fid]
+		if str(flt["transit_to"]) == "" and str(flt["system_id"]) == sys_id and not (flt["ships"] as Array).is_empty():
+			out.append(flt)
+	return out
+
+
+func _check_system_encounter(sys_id: String) -> Dictionary:
+	var here := fleets_in_system(sys_id)
+	if here.size() < 2:
+		return {}
+	var player_flts: Array = []
+	var hostile_flts: Array = []
+	for flt in here:
+		var ff := str(flt["faction"])
+		if ff == player_faction:
+			player_flts.append(flt)
+		elif is_hostile(player_faction, ff):
+			hostile_flts.append(flt)
+	if not player_flts.is_empty() and not hostile_flts.is_empty():
+		var pf: Dictionary = player_flts[0]
+		var hf: Dictionary = hostile_flts[0]
+		pending_encounter = {
+			"system_id": sys_id,
+			"system_name": str((systems[sys_id] as Dictionary)["name"]),
+			"player_fleet_id": str(pf["id"]),
+			"hostile_fleet_id": str(hf["id"]),
+			"hostile_faction": str(hf["faction"]),
+			"player_power": fleet_power(pf),
+			"hostile_power": fleet_power(hf),
+		}
+		return pending_encounter
+	# AI vs AI / AI vs Pirate instant auto-resolve so the galaxy stays alive
+	for i in range(here.size()):
+		for j in range(i + 1, here.size()):
+			var a: Dictionary = here[i]
+			var b: Dictionary = here[j]
+			if is_hostile(str(a["faction"]), str(b["faction"])):
+				_resolve_ai_skirmish(a, b, sys_id)
+				return {}
+	return {}
+
+
+func _resolve_ai_skirmish(a: Dictionary, b: Dictionary, sys_id: String) -> void:
+	var pa := fleet_power(a)
+	var pb := fleet_power(b)
+	var ratio := pa / maxf(1.0, pb)
+	var winner: Dictionary = a if ratio * rng.randf_range(0.85, 1.15) >= 1.0 else b
+	var loser: Dictionary = b if winner == a else a
+	_damage_fleet_auto(winner, clampf(0.22 / maxf(0.5, ratio if winner == a else 1.0 / maxf(0.1, ratio)), 0.06, 0.38), false)
+	_damage_fleet_auto(loser, 0.65, true)
+	if (loser["ships"] as Array).is_empty():
+		fleets.erase(str(loser["id"]))
+	else:
+		_retreat_fleet(loser, sys_id)
+
+
+func _damage_fleet_auto(flt: Dictionary, severity: float, allow_losses: bool) -> Dictionary:
+	var kept: Array = []
+	var lost_names: Array = []
+	for sh in (flt["ships"] as Array):
+		var dmg := rng.randf_range(severity * 45.0, severity * 105.0)
+		var new_hp := float(sh["hull_pct"]) - dmg
+		sh["mag_pct"] = maxf(10.0, float(sh["mag_pct"]) - rng.randf_range(15.0, 40.0))
+		sh["cm_pct"] = maxf(10.0, float(sh["cm_pct"]) - rng.randf_range(15.0, 45.0))
+		if new_hp <= 0.0 and allow_losses:
+			lost_names.append(str(sh["name"]))
+		else:
+			sh["hull_pct"] = maxf(12.0, new_hp)
+			kept.append(sh)
+	flt["ships"] = kept
+	return {"lost": lost_names, "survivors": kept.size()}
+
+
+func _retreat_fleet(flt: Dictionary, from_sys: String) -> void:
+	var nbs := neighbors_of(from_sys)
+	if nbs.is_empty():
+		return
+	var best_sys := str(nbs[0]["to"])
+	for nb in nbs:
+		var tid := str(nb["to"])
+		if str((systems[tid] as Dictionary)["owner"]) == str(flt["faction"]):
+			best_sys = tid
+			break
+	order_fleet_move(str(flt["id"]), best_sys)
+
+
+func auto_resolve_pending() -> Dictionary:
+	if pending_encounter.is_empty():
+		return {}
+	var enc := pending_encounter.duplicate(true)
+	pending_encounter.clear()
+	var pf: Dictionary = fleets.get(str(enc["player_fleet_id"]), {})
+	var hf: Dictionary = fleets.get(str(enc["hostile_fleet_id"]), {})
+	if pf.is_empty() or hf.is_empty():
+		return {"outcome": "aborted", "summary": "Contact lost before engagement."}
+	var pp := fleet_power(pf)
+	var hp := fleet_power(hf)
+	var roll := (pp / maxf(1.0, hp)) * rng.randf_range(0.85, 1.15)
+	var won := roll >= 1.0
+	var p_sev := clampf(0.32 / maxf(0.4, roll), 0.08, 0.55) if won else clampf(0.55 + 0.25 / maxf(0.2, roll), 0.55, 0.95)
+	var h_sev := clampf(0.60 + 0.25 * minf(2.0, roll), 0.55, 1.15) if won else clampf(0.28 * roll, 0.08, 0.48)
+	var p_res := _damage_fleet_auto(pf, p_sev, true)
+	var h_res := _damage_fleet_auto(hf, h_sev, true)
+	var p_lost: Array = p_res["lost"]
+	var h_lost: Array = h_res["lost"]
+	if (pf["ships"] as Array).is_empty():
+		fleets.erase(str(pf["id"]))
+		won = false
+	if (hf["ships"] as Array).is_empty():
+		fleets.erase(str(hf["id"]))
+		won = true
+	elif won:
+		_retreat_fleet(hf, str(enc["system_id"]))
+	else:
+		_retreat_fleet(pf, str(enc["system_id"]))
+	var emp: Dictionary = empires[player_faction]
+	var appr_delta := (3.5 if str(enc["hostile_faction"]) == "pirates" else 4.0) if won else -6.0
+	appr_delta -= float(p_lost.size()) * 2.5
+	emp["approval"] = clampf(float(emp["approval"]) + appr_delta, 5.0, 100.0)
+	var outcome_txt := "VICTORY" if won else "DEFEAT"
+	var summary := "Battle of %s (Auto-Resolve): %s! Friendly lost %d, Enemy lost %d (Gov Approval %+.0f%%)." % [
+		str(enc["system_name"]), outcome_txt, p_lost.size(), h_lost.size(), appr_delta]
+	add_log(summary, "battle")
+	save_to_disk()
+	return {"outcome": "won" if won else "lost", "summary": summary, "p_lost": p_lost, "h_lost": h_lost}
+
+
+# Apply real tactical battle outcome back into the living strategic fleets!
+func apply_tactical_result(enc: Dictionary, result: Dictionary) -> String:
+	pending_encounter.clear()
+	var pf: Dictionary = fleets.get(str(enc.get("player_fleet_id", "")), {})
+	var hf: Dictionary = fleets.get(str(enc.get("hostile_fleet_id", "")), {})
+	var p_lost := 0
+	var h_lost := 0
+	if not pf.is_empty():
+		var updated_p: Array = []
+		var p_status: Dictionary = result.get("friendly_status", {})
+		for sh in (pf["ships"] as Array):
+			var uid := str(sh["uid"])
+			if p_status.has(uid):
+				var st: Dictionary = p_status[uid]
+				if bool(st.get("alive", false)) or bool(st.get("withdrawn", false)):
+					sh["hull_pct"] = clampf(float(st.get("hull_pct", 100.0)), 5.0, 100.0)
+					sh["mag_pct"] = clampf(float(st.get("mag_pct", 100.0)), 0.0, 100.0)
+					sh["cm_pct"] = clampf(float(st.get("cm_pct", 100.0)), 0.0, 100.0)
+					updated_p.append(sh)
+				else:
+					p_lost += 1
+			else:
+				updated_p.append(sh)
+		pf["ships"] = updated_p
+		if updated_p.is_empty():
+			fleets.erase(str(pf["id"]))
+	if not hf.is_empty():
+		var updated_h: Array = []
+		var h_status: Dictionary = result.get("hostile_status", {})
+		for sh in (hf["ships"] as Array):
+			var uid := str(sh["uid"])
+			if h_status.has(uid):
+				var st: Dictionary = h_status[uid]
+				if bool(st.get("alive", false)) or bool(st.get("withdrawn", false)):
+					sh["hull_pct"] = clampf(float(st.get("hull_pct", 100.0)), 5.0, 100.0)
+					sh["mag_pct"] = clampf(float(st.get("mag_pct", 100.0)), 0.0, 100.0)
+					sh["cm_pct"] = clampf(float(st.get("cm_pct", 100.0)), 0.0, 100.0)
+					updated_h.append(sh)
+				else:
+					h_lost += 1
+			else:
+				updated_h.append(sh)
+		hf["ships"] = updated_h
+		if updated_h.is_empty():
+			fleets.erase(str(hf["id"]))
+	var won := str(result.get("outcome", "lost")) == "won"
+	if won and fleets.has(str(enc.get("hostile_fleet_id", ""))):
+		_retreat_fleet(fleets[str(enc["hostile_fleet_id"])], str(enc["system_id"]))
+	elif not won and fleets.has(str(enc.get("player_fleet_id", ""))):
+		_retreat_fleet(fleets[str(enc["player_fleet_id"])], str(enc["system_id"]))
+	var emp: Dictionary = empires[player_faction]
+	var appr_delta := (5.0 if won else -6.5) - float(p_lost) * 2.5
+	emp["approval"] = clampf(float(emp["approval"]) + appr_delta, 5.0, 100.0)
+	var msg := "Battle of %s (Commanded): %s! Friendly lost %d, Enemy lost %d (Gov Approval %+.0f%%)." % [
+		str(enc.get("system_name", "?")), "VICTORY" if won else "DEFEAT", p_lost, h_lost, appr_delta]
+	add_log(msg, "battle")
+	save_to_disk()
+	return msg
+
+
+func add_log(text: String, kind: String = "info") -> void:
+	events_log.push_front({"day": int(floor(day_float)), "date": date_string(), "text": text, "kind": kind})
+	if events_log.size() > 80:
+		events_log.resize(80)
+
+
+func to_dict() -> Dictionary:
+	var sys_out := {}
+	for sid in systems.keys():
+		var s: Dictionary = (systems[sid] as Dictionary).duplicate(true)
+		var sp: Vector2 = s["pos"]
+		s["pos"] = {"x": sp.x, "y": sp.y}
+		sys_out[sid] = s
+	var flt_out := {}
+	for fid in fleets.keys():
+		var flt: Dictionary = (fleets[fid] as Dictionary).duplicate(true)
+		var wp: Vector2 = flt["world_pos"]
+		flt["world_pos"] = {"x": wp.x, "y": wp.y}
+		flt_out[fid] = flt
+	return {
+		"version": 1,
+		"galaxy_seed": galaxy_seed,
+		"player_faction": player_faction,
+		"day_float": day_float,
+		"last_month_tick": last_month_tick,
+		"last_year_tick": last_year_tick,
+		"next_fleet_id": next_fleet_id,
+		"next_ship_uid": next_ship_uid,
+		"systems": sys_out,
+		"hyper_lanes": hyper_lanes,
+		"empires": empires,
+		"fleets": flt_out,
+		"diplomacy": diplomacy,
+		"events_log": events_log,
+	}
+
+
+func from_dict(d: Dictionary) -> bool:
+	if d.is_empty() or not d.has("systems") or not d.has("fleets"):
+		return false
+	galaxy_seed = int(d.get("galaxy_seed", 1905))
+	rng.seed = galaxy_seed
+	player_faction = str(d.get("player_faction", "manticore"))
+	day_float = float(d.get("day_float", 0.0))
+	last_month_tick = int(d.get("last_month_tick", 0))
+	last_year_tick = int(d.get("last_year_tick", 0))
+	next_fleet_id = int(d.get("next_fleet_id", 1))
+	next_ship_uid = int(d.get("next_ship_uid", 1))
+	systems.clear()
+	var raw_sys: Dictionary = d["systems"]
+	for sid in raw_sys.keys():
+		var s: Dictionary = (raw_sys[sid] as Dictionary).duplicate(true)
+		var sp: Dictionary = s["pos"]
+		s["pos"] = Vector2(float(sp["x"]), float(sp["y"]))
+		systems[str(sid)] = s
+	hyper_lanes = Array(d.get("hyper_lanes", [])).duplicate(true)
+	empires = (d.get("empires", {}) as Dictionary).duplicate(true)
+	fleets.clear()
+	var raw_flt: Dictionary = d["fleets"]
+	for fid in raw_flt.keys():
+		var flt: Dictionary = (raw_flt[fid] as Dictionary).duplicate(true)
+		var wp: Dictionary = flt["world_pos"]
+		flt["world_pos"] = Vector2(float(wp["x"]), float(wp["y"]))
+		fleets[str(fid)] = flt
+	diplomacy = (d.get("diplomacy", {}) as Dictionary).duplicate(true)
+	events_log = Array(d.get("events_log", [])).duplicate(true)
+	pending_encounter.clear()
+	return true
+
+
+func save_to_disk() -> bool:
+	var f := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
+	if f == null:
+		return false
+	f.store_string(JSON.stringify(to_dict()))
+	f.close()
+	return true
+
+
+func load_from_disk() -> bool:
+	if not FileAccess.file_exists(SAVE_PATH):
+		return false
+	var f := FileAccess.open(SAVE_PATH, FileAccess.READ)
+	if f == null:
+		return false
+	var parsed = JSON.parse_string(f.get_as_text())
+	f.close()
+	if typeof(parsed) != TYPE_DICTIONARY:
+		return false
+	return from_dict(parsed)
