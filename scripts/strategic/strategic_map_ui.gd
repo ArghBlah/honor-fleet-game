@@ -1284,10 +1284,11 @@ func _draw() -> void:
 		if c_fac == state.player_faction and str(cnv.get("target_sys_id", "")) != "" and state.systems.has(str(cnv["target_sys_id"])):
 			var dst_p := _world_to_screen(Vector2((state.systems[str(cnv["target_sys_id"])] as Dictionary)["pos"]))
 			draw_dashed_line(cp_s, dst_p, Color(c_col.r, c_col.g, c_col.b, 0.38), 1.4, 5.0, false)
+		var is_load_c := str(cnv.get("status", "transit")) == "loading"
 		var box_r := Rect2(cp_s - Vector2(4.5, 4.5), Vector2(9.0, 9.0))
 		draw_rect(box_r, Color(0.05, 0.08, 0.14, 0.92), true)
-		draw_rect(box_r, c_col, false, 1.8)
-		draw_string(font, cp_s + Vector2(7.0, 3.0), "CNV", HORIZONTAL_ALIGNMENT_LEFT, -1, GameSettingsType.scaled_px(8), c_col)
+		draw_rect(box_r, Color(1.0, 0.85, 0.36) if is_load_c else c_col, false, 1.8)
+		draw_string(font, cp_s + Vector2(7.0, 3.0), "LOAD" if is_load_c else "CNV", HORIZONTAL_ALIGNMENT_LEFT, -1, GameSettingsType.scaled_px(8), Color(1.0, 0.85, 0.36) if is_load_c else c_col)
 	# Build 113: Active ONI Naval Prep Quest target reticles on the Star Map
 	var oni_d := OniSystemType.ensure_oni(state)
 	for op_i in (oni_d["staged_ops"] as Array):

@@ -11,6 +11,7 @@ signal changed(msg: String)
 
 var state: StrategicStateType
 var active_mode := "production" # "production" | "convoys"
+var updating_ui := false
 
 var mode_prod_btn: Button
 var mode_conv_btn: Button
@@ -31,6 +32,7 @@ var cargo_opt: OptionButton
 var dest_opt: OptionButton
 var escort_opt: OptionButton
 var custom_ord_box: HBoxContainer
+var custom_ord_labels: Dictionary = {}
 var custom_ord_spins: Dictionary = {}
 var custom_ord_tot_lbl: Label
 var repeat_chk: CheckBox
@@ -231,26 +233,33 @@ func _build_ui() -> void:
 	escort_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	grid.add_child(escort_opt)
 
-	# Build 115: Custom Per-Missile-Type Convoy Manifest Row (shown when Custom Specialty Ordnance selected)
+	# Build 115/116: Custom Per-Missile-Type Convoy Manifest Row with rich working mouseover tooltips
 	custom_ord_box = HBoxContainer.new()
 	custom_ord_box.add_theme_constant_override("separation", 8)
 	custom_ord_box.visible = false
 	dv.add_child(custom_ord_box)
 	for mt in MissileTypesType.ORDER:
+		var m_spec: Dictionary = MissileTypesType.SPECS[mt]
+		var tip_txt := "%s (%s)\n%s" % [str(m_spec["name"]), "STD" if mt == "standard" else str(m_spec["tag"]), str(m_spec["desc"])]
 		var ml := Label.new()
 		ml.text = "Std:" if mt == "standard" else "%s:" % MissileTypesType.short_tag(mt)
-		ml.tooltip_text = str((MissileTypesType.SPECS[mt] as Dictionary)["desc"])
+		ml.mouse_filter = Control.MOUSE_FILTER_STOP
+		ml.tooltip_text = tip_txt
 		custom_ord_box.add_child(ml)
+		custom_ord_labels[mt] = ml
 		var sp := SpinBox.new()
 		sp.min_value = 0
 		sp.max_value = LogisticsConvoysType.CUSTOM_ORDNANCE_CAP
 		sp.step = 10
 		sp.value = 100 if mt == "standard" else (40 if mt == "stealth" else 0)
 		sp.custom_minimum_size = Vector2(74.0, 0.0)
+		sp.tooltip_text = tip_txt
+		sp.get_line_edit().tooltip_text = tip_txt
 		sp.value_changed.connect(func(_v: float) -> void: _update_custom_ord_total())
 		custom_ord_box.add_child(sp)
 		custom_ord_spins[mt] = sp
 	custom_ord_tot_lbl = Label.new()
+	custom_ord_tot_lbl.mouse_filter = Control.MOUSE_FILTER_STOP
 	custom_ord_tot_lbl.add_theme_font_size_override("font_size", 11)
 	custom_ord_tot_lbl.add_theme_color_override("font_color", Color(1.0, 0.90, 0.45))
 	custom_ord_box.add_child(custom_ord_tot_lbl)
@@ -318,7 +327,15 @@ func _update_cargo_desc() -> void:
 	var idx := clampi(cargo_opt.selected, 0, LogisticsConvoysType.CARGO_ORDER.size() - 1)
 	var ck := str(LogisticsConvoysType.CARGO_ORDER[idx])
 	var pk: Dictionary = LogisticsConvoysType.CARGO_PACKAGES[ck]
-	cargo_desc_lbl.text = str(pk["desc"])
+	var man_p := {}
+	if ck == "custom_ordnance":
+		for mt in MissileTypesType.ORDER:
+			if custom_ord_spins.has(mt):
+				man_p[mt] = int((custom_ord_spins[mt] as SpinBox).value)
+	var load_d := LogisticsConvoysType.compute_load_days(ck, man_p)
+	cargo_desc_lbl.text = "%s  (Cargo loading time at dock: %.1f days)" % [str(pk["desc"]), load_d]
+	if dispatch_btn != null:
+		dispatch_btn.text = "Load & Dispatch (%.1fd)" % load_d
 	if custom_ord_box != null:
 		custom_ord_box.visible = (ck == "custom_ordnance")
 		if custom_ord_box.visible:
@@ -329,12 +346,19 @@ func _update_custom_ord_total() -> void:
 	if custom_ord_tot_lbl == null:
 		return
 	var tot := 0
+	var man_c := {}
 	for mt in MissileTypesType.ORDER:
 		if custom_ord_spins.has(mt):
-			tot += int((custom_ord_spins[mt] as SpinBox).value)
+			var q := int((custom_ord_spins[mt] as SpinBox).value)
+			tot += q
+			man_c[mt] = q
 	var cap := LogisticsConvoysType.CUSTOM_ORDNANCE_CAP
-	custom_ord_tot_lbl.text = "Manifest: %d / %d" % [tot, cap]
+	var load_d := LogisticsConvoysType.compute_load_days("custom_ordnance", man_c)
+	custom_ord_tot_lbl.text = "Manifest: %d / %d (%.1fd load)" % [tot, cap, load_d]
+	custom_ord_tot_lbl.tooltip_text = "Total missiles loaded onto this Starhauler freighter (max %d). Larger or specialty-heavy manifests take longer to safely load before departure." % cap
 	custom_ord_tot_lbl.add_theme_color_override("font_color", Color(1.0, 0.45, 0.40) if tot > cap else Color(0.55, 1.0, 0.76))
+	if dispatch_btn != null and cargo_opt != null and str(LogisticsConvoysType.CARGO_ORDER[clampi(cargo_opt.selected, 0, LogisticsConvoysType.CARGO_ORDER.size() - 1)]) == "custom_ordnance":
+		dispatch_btn.text = "Load & Dispatch (%.1fd)" % load_d
 
 
 func _refresh_escort_picker() -> void:
@@ -419,9 +443,12 @@ func _refresh_production(pf: String, emp: Dictionary, proj: Dictionary) -> void:
 		var b_col := Color(0.95, 0.36, 0.32, 0.85) if (raid_m > 0 or raid_s > 0) else Color(0.24, 0.44, 0.62, 0.72)
 		pc.add_theme_stylebox_override("panel", _card_style(b_col))
 		sys_list_box.add_child(pc)
+		var card_v := VBoxContainer.new()
+		card_v.add_theme_constant_override("separation", 5)
+		pc.add_child(card_v)
 		var hb := HBoxContainer.new()
 		hb.add_theme_constant_override("separation", 8)
-		pc.add_child(hb)
+		card_v.add_child(hb)
 
 		var vb := VBoxContainer.new()
 		vb.custom_minimum_size = Vector2(248.0, 0.0)
@@ -469,23 +496,6 @@ func _refresh_production(pf: String, emp: Dictionary, proj: Dictionary) -> void:
 			)
 			f_row.add_child(fb)
 
-		# Build 115: Per-system Specialty Ordnance Line selector
-		var ol_opt := OptionButton.new()
-		ol_opt.tooltip_text = "Choose which missile type(s) this star system's munitions factories manufacture each month.\nSpecialty missiles produce more slowly (EXT 0.55x, Stealth 0.40x, EW 0.45x, Probe 0.60x)."
-		var cur_ol := str(r.get("ordnance_line", "standard"))
-		for oi in range(BuLogType.ORDNANCE_LINE_ORDER.size()):
-			var ol_k := str(BuLogType.ORDNANCE_LINE_ORDER[oi])
-			ol_opt.add_item(str((BuLogType.ORDNANCE_LINE_DEFS[ol_k] as Dictionary)["label"]))
-			if ol_k == cur_ol:
-				ol_opt.select(oi)
-		var cap_osid := sid
-		ol_opt.item_selected.connect(func(sel_i: int) -> void:
-			var picked_ol := str(BuLogType.ORDNANCE_LINE_ORDER[clampi(sel_i, 0, BuLogType.ORDNANCE_LINE_ORDER.size() - 1)])
-			var res := BuLogType.set_system_ordnance_line(state, state.player_faction, cap_osid, picked_ol)
-			changed.emit(str(res.get("msg", "")))
-		)
-		hb.add_child(ol_opt)
-
 		var ubtn := Button.new()
 		if depot_lv >= BuLogType.MAX_DEPOT_LEVEL:
 			ubtn.text = "Depot Max"
@@ -505,6 +515,70 @@ func _refresh_production(pf: String, emp: Dictionary, proj: Dictionary) -> void:
 				changed.emit(str(res.get("msg", "")))
 			)
 		hb.add_child(ubtn)
+
+		# Build 116: Per-System Missile Production % Sliders (auto-normalizing to 100%, just like BuRes!)
+		var ord_row := HBoxContainer.new()
+		ord_row.add_theme_constant_override("separation", 6)
+		card_v.add_child(ord_row)
+		var o_alloc: Dictionary = r.get("ordnance_alloc", BuLogType.ensure_system_ordnance_alloc(sys))
+		var o_bd: Dictionary = r.get("missile_breakdown", {})
+		var cap_osid := sid
+		for mt in MissileTypesType.ORDER:
+			var m_sp: Dictionary = MissileTypesType.SPECS[mt]
+			var pct_v := float(o_alloc.get(mt, 0.0))
+			var mo_y := int(o_bd.get(mt, 0))
+			var rate_x := MissileTypesType.prod_mult(mt)
+			var tip_o := "%s (%s) — Production Speed: %.2fx\n%s\nDrag slider to allocate %s's missile factory output (all 5 types auto-balance to 100%%)." % [
+				str(m_sp["name"]), "STD" if mt == "standard" else str(m_sp["tag"]), rate_x, str(m_sp["desc"]), str(r["name"])]
+			var cell := HBoxContainer.new()
+			cell.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			cell.add_theme_constant_override("separation", 3)
+			ord_row.add_child(cell)
+			var ml_o := Label.new()
+			ml_o.text = "%s %d%%" % ["Std" if mt == "standard" else MissileTypesType.short_tag(mt), roundi(pct_v)]
+			ml_o.custom_minimum_size = Vector2(56.0, 0.0)
+			ml_o.mouse_filter = Control.MOUSE_FILTER_STOP
+			ml_o.tooltip_text = tip_o
+			ml_o.add_theme_font_size_override("font_size", 10)
+			ml_o.add_theme_color_override("font_color", Color(0.68, 0.92, 1.0) if pct_v > 0.5 else Color(0.55, 0.62, 0.70))
+			cell.add_child(ml_o)
+			var sl_o := HSlider.new()
+			sl_o.min_value = 0.0
+			sl_o.max_value = 100.0
+			sl_o.step = 5.0
+			sl_o.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			sl_o.custom_minimum_size = Vector2(56.0, 14.0)
+			sl_o.tooltip_text = tip_o
+			sl_o.set_value_no_signal(pct_v)
+			var cap_mt := str(mt)
+			sl_o.drag_ended.connect(func(val_changed: bool) -> void:
+				if not val_changed or updating_ui or state == null:
+					return
+				updating_ui = true
+				var res := BuLogType.set_system_ordnance_pct(state, state.player_faction, cap_osid, cap_mt, float(sl_o.value))
+				updating_ui = false
+				changed.emit(str(res.get("msg", "")))
+			)
+			cell.add_child(sl_o)
+			var yl_o := Label.new()
+			yl_o.text = "+%d" % mo_y
+			yl_o.custom_minimum_size = Vector2(28.0, 0.0)
+			yl_o.mouse_filter = Control.MOUSE_FILTER_STOP
+			yl_o.tooltip_text = tip_o
+			yl_o.add_theme_font_size_override("font_size", 10)
+			yl_o.add_theme_color_override("font_color", Color(0.95, 0.88, 0.48) if mo_y > 0 else Color(0.46, 0.52, 0.60))
+			cell.add_child(yl_o)
+		for p_spec in [["Std", "standard", "100% Standard Missiles"], ["Mix", "mixed", "Balanced 60% Std / 40% Specialty Mix"]]:
+			var pbtn := Button.new()
+			pbtn.text = str(p_spec[0])
+			pbtn.tooltip_text = str(p_spec[2])
+			pbtn.add_theme_font_size_override("font_size", 10)
+			var cap_pr := str(p_spec[1])
+			pbtn.pressed.connect(func() -> void:
+				var res := BuLogType.set_system_ordnance_line(state, state.player_faction, cap_osid, cap_pr)
+				changed.emit(str(res.get("msg", "")))
+			)
+			ord_row.add_child(pbtn)
 
 	# Orbiting fleet resupply list
 	for ch in resupply_box.get_children():
@@ -580,6 +654,19 @@ func _refresh_convoys(pf: String) -> void:
 		dest_opt.select(0)
 
 	_refresh_escort_picker()
+	# Refresh live stockpile numbers inside Custom Specialty Ordnance tooltips
+	var emp_st2 := BuLogType.ensure_missile_stocks(state.empires[pf] as Dictionary)
+	for mt in MissileTypesType.ORDER:
+		var m_sp2: Dictionary = MissileTypesType.SPECS[mt]
+		var avail_q := int(emp_st2.get(mt, 0))
+		var full_tip := "%s (%s) — Available in Stockpile: %d\n%s" % [
+			str(m_sp2["name"]), "STD" if mt == "standard" else str(m_sp2["tag"]), avail_q, str(m_sp2["desc"])]
+		if custom_ord_labels.has(mt):
+			(custom_ord_labels[mt] as Label).tooltip_text = full_tip
+		if custom_ord_spins.has(mt):
+			var sp_t: SpinBox = custom_ord_spins[mt]
+			sp_t.tooltip_text = full_tip
+			sp_t.get_line_edit().tooltip_text = full_tip
 	_update_cargo_desc()
 	dispatch_btn.disabled = _origin_ids.is_empty() or _dest_specs.is_empty()
 
@@ -601,8 +688,13 @@ func _refresh_convoys(pf: String) -> void:
 		var info := Label.new()
 		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		var tgt_n := str((state.systems.get(str(cnv.get("target_sys_id", "")), {}) as Dictionary).get("name", "?"))
+		var is_loading := str(cnv.get("status", "transit")) == "loading"
 		var leg_txt := ""
-		if str(cnv.get("transit_to", "")) != "":
+		if is_loading:
+			var l_rem := maxf(0.1, float(cnv.get("load_days_left", 1.0)))
+			var orig_n := str((state.systems.get(str(cnv.get("system_id", "")), {}) as Dictionary).get("name", "?"))
+			leg_txt = "LOADING AT %s (%.1fd left) -> Final: %s" % [orig_n, l_rem, tgt_n]
+		elif str(cnv.get("transit_to", "")) != "":
 			var rem := maxf(0.1, float(cnv.get("transit_days", 1.0)) - float(cnv.get("transit_progress", 0.0)))
 			var next_n := str((state.systems.get(str(cnv["transit_to"]), {}) as Dictionary).get("name", "?"))
 			leg_txt = "-> %s (%.1fd) -> Final: %s" % [next_n, rem, tgt_n]
@@ -612,11 +704,11 @@ func _refresh_convoys(pf: String) -> void:
 		var esc_lbl := "Escort: %s" % str((state.fleets[esc_id] as Dictionary)["name"]) if (esc_id != "" and state.fleets.has(esc_id)) else "UNESCORTED"
 		var rep_tag := " [AUTO-REPEAT]" if bool(cnv.get("auto_repeat", false)) else ""
 		info.text = "%s [%s]  %s  ·  %s%s" % [str(cnv["name"]), LogisticsConvoysType.cargo_summary(cnv), leg_txt, esc_lbl, rep_tag]
-		info.add_theme_color_override("font_color", Color(0.92, 0.96, 1.0) if esc_id != "" else Color(1.0, 0.84, 0.45))
+		info.add_theme_color_override("font_color", Color(0.62, 0.94, 1.0) if is_loading else (Color(0.92, 0.96, 1.0) if esc_id != "" else Color(1.0, 0.84, 0.45)))
 		hb.add_child(info)
 		var rbtn := Button.new()
-		rbtn.text = "Recall"
-		rbtn.tooltip_text = "Recall convoy and return 80% of loaded Missiles/Spares (and 100% Crew) to stockpiles."
+		rbtn.text = "Cancel (100%)" if is_loading else "Recall (80%)"
+		rbtn.tooltip_text = "Cancel loading and return 100% of cargo to stockpiles." if is_loading else "Recall convoy and return 80% of loaded Missiles/Spares (and 100% Crew) to stockpiles."
 		var cap_cid := str(cid)
 		rbtn.pressed.connect(func() -> void:
 			var res := LogisticsConvoysType.cancel_convoy(state, state.player_faction, cap_cid)

@@ -345,7 +345,8 @@ func _init_slice2_systems() -> void:
 		for sh_i in (flt.get("ships", []) as Array):
 			BuLogType.ensure_ship_ordnance(self, sh_i as Dictionary)
 	FrontierOpsType.init_frontier(self)
-	CivilianTrafficType.init_traffic(self)
+	if civilian_ships.is_empty():
+		CivilianTrafficType.init_traffic(self)
 	DiplomacySystemType.init_diplomacy(self)
 	PoliticsSystemType.init_all(self)
 	OniSystemType.init_oni(self)

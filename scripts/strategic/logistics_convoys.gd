@@ -12,6 +12,23 @@ const CONVOY_SPEED_MULT := 0.85
 const CUSTOM_ORDNANCE_CAP := 400
 const CARGO_ORDER := ["missiles", "custom_ordnance", "spares", "personnel", "mixed"]
 
+const CARGO_LOAD_DAYS := {
+	"personnel": 3.0,
+	"spares": 4.0,
+	"missiles": 5.0,
+	"mixed": 6.0,
+	"custom_ordnance": 5.0,
+}
+
+
+static func compute_load_days(cargo_kind: String, manifest: Dictionary = {}) -> float:
+	if cargo_kind == "custom_ordnance":
+		var tot := MissileTypesType.total_stocks(manifest)
+		var spec_cnt := int(manifest.get("stealth", 0)) + int(manifest.get("ew", 0)) + int(manifest.get("extended", 0))
+		# Scale 3.0..8.0 days by total volume & delicate specialty warhead handling
+		return snappedf(clampf(2.5 + float(tot) * 0.011 + (1.5 if spec_cnt > 0 else 0.0), 3.0, 8.0), 0.5)
+	return float(CARGO_LOAD_DAYS.get(cargo_kind, 4.0))
+
 const CARGO_PACKAGES := {
 	"missiles": {
 		"label": "Standard Munitions Convoy",
@@ -185,6 +202,9 @@ static func dispatch_convoy(state, faction_id: String, origin_sys_id: String, ca
 		"kills": 0,
 	}
 	var origin_pos := Vector2(orig_sys["pos"])
+	var load_d := compute_load_days(cargo_kind, manifest)
+	if dest_sys == origin_sys_id and target_fleet_id != "":
+		load_d = minf(load_d, 2.0) # Short in-system orbital tender transfer
 	var convoy := {
 		"id": cid,
 		"name": "%s Convoy #%d" % [short_tag, cid_num],
@@ -200,6 +220,9 @@ static func dispatch_convoy(state, faction_id: String, origin_sys_id: String, ca
 		"target_sys_id": dest_sys,
 		"escort_fleet_id": clean_escort,
 		"auto_repeat": auto_repeat,
+		"status": "loading", # "loading" | "transit"
+		"load_days_total": load_d,
+		"load_days_left": load_d,
 		"route": path,
 		"transit_from": "",
 		"transit_to": "",
@@ -210,19 +233,14 @@ static func dispatch_convoy(state, faction_id: String, origin_sys_id: String, ca
 		"ships": [freighter],
 	}
 	state.convoys[cid] = convoy
-	if dest_sys == origin_sys_id and target_fleet_id != "":
-		# Same-system instant tender delivery
-		_deliver_convoy(state, convoy)
-		state.convoys.erase(cid)
-		return {"ok": true, "convoy_id": cid, "msg": "Tender resupplied %s in %s orbit!" % [dest_label, str(orig_sys["name"])]}
-	_begin_convoy_leg(state, convoy)
 	if dest_label == "":
 		dest_label = str((state.systems[dest_sys] as Dictionary)["name"])
 	if faction_id == str(state.player_faction):
 		var esc_txt := " (Escort: %s)" % str((state.fleets[clean_escort] as Dictionary)["name"]) if clean_escort != "" else " (Unescorted)"
-		state.add_log("BuLog CONVOY: Dispatched %s [%s] from %s -> %s%s." % [
-			str(convoy["name"]), cargo_summary(convoy), str(orig_sys["name"]), dest_label, esc_txt], "econ")
-	return {"ok": true, "convoy": convoy, "convoy_id": cid, "msg": "Dispatched %s -> %s." % [str(convoy["name"]), dest_label]}
+		state.add_log("BuLog CONVOY LOADING: %s taking on [%s] at %s (%.1fd to load -> %s)%s." % [
+			str(convoy["name"]), cargo_summary(convoy), str(orig_sys["name"]), load_d, dest_label, esc_txt], "econ")
+	return {"ok": true, "convoy": convoy, "convoy_id": cid, "load_days": load_d, "msg": "%s loading cargo at %s (%.1fd before departure -> %s)." % [
+		str(convoy["name"]), str(orig_sys["name"]), load_d, dest_label]}
 
 
 static func cancel_convoy(state, faction_id: String, convoy_id: String) -> Dictionary:
@@ -233,19 +251,21 @@ static func cancel_convoy(state, faction_id: String, convoy_id: String) -> Dicti
 		return {"ok": false, "msg": "Not your convoy."}
 	var emp: Dictionary = state.empires[faction_id]
 	var bp: Dictionary = BuPersType.ensure_empire_bupers(state, faction_id)
-	# Refund 80% of loaded cargo on recall back to each individual missile stockpile
+	# Refund 100% if still loading in dock; 80% if already underway in hyperspace!
+	var still_loading := str(cnv.get("status", "transit")) == "loading"
+	var ref_rate := 1.0 if still_loading else 0.80
 	var ref_m := 0
 	var man: Dictionary = cnv.get("missile_manifest", {})
 	if not man.is_empty():
 		for mt in MissileTypesType.ORDER:
-			var rm := roundi(float(man.get(mt, 0)) * 0.80)
+			var rm := roundi(float(man.get(mt, 0)) * ref_rate)
 			if rm > 0:
 				BuLogType.add_empire_missiles(emp, mt, rm)
 				ref_m += rm
 	else:
-		ref_m = roundi(float(cnv.get("missiles", 0)) * 0.80)
+		ref_m = roundi(float(cnv.get("missiles", 0)) * ref_rate)
 		BuLogType.add_empire_missiles(emp, "standard", ref_m)
-	var ref_s := roundi(float(cnv.get("spares", 0)) * 0.80)
+	var ref_s := roundi(float(cnv.get("spares", 0)) * ref_rate)
 	var ref_c := int(cnv.get("crew", 0))
 	emp["spares"] = int(emp["spares"]) + ref_s
 	bp["crew_pool"] = int(bp["crew_pool"]) + ref_c
@@ -296,6 +316,29 @@ static func step_days(state, dt_days: float) -> Dictionary:
 	var check_systems: Array = []
 	for cid in state.convoys.keys():
 		var cnv: Dictionary = state.convoys[cid]
+		if str(cnv.get("status", "transit")) == "loading":
+			cnv["load_days_left"] = float(cnv.get("load_days_left", 0.0)) - dt_days
+			if float(cnv["load_days_left"]) <= 0.0:
+				cnv["load_days_left"] = 0.0
+				cnv["status"] = "transit"
+				# Recompute route in case target fleet moved while loading
+				var cur_s := str(cnv.get("system_id", ""))
+				var tfid_l := str(cnv.get("target_fleet_id", ""))
+				if tfid_l != "" and state.fleets.has(tfid_l):
+					var tflt_l: Dictionary = state.fleets[tfid_l]
+					var t_sys_l := str(tflt_l["transit_to"]) if str(tflt_l.get("transit_to", "")) != "" else str(tflt_l.get("system_id", ""))
+					if state.systems.has(t_sys_l):
+						cnv["target_sys_id"] = t_sys_l
+						cnv["route"] = [] if t_sys_l == cur_s else state.shortest_path(cur_s, t_sys_l, str(cnv["faction"]))
+				if not (cnv.get("route", []) as Array).is_empty():
+					_begin_convoy_leg(state, cnv)
+					if str(cnv["faction"]) == str(state.player_faction):
+						var dst_n := str((state.systems.get(str(cnv["target_sys_id"]), {}) as Dictionary).get("name", "?"))
+						state.add_log("BuLog CONVOY DEPARTED: %s finished loading and broke orbit for %s." % [str(cnv["name"]), dst_n], "move")
+				else:
+					_deliver_convoy(state, cnv)
+					finished_ids.append(str(cid))
+			continue
 		if str(cnv.get("transit_to", "")) != "":
 			cnv["transit_progress"] = float(cnv.get("transit_progress", 0.0)) + dt_days
 			var frac := clampf(float(cnv["transit_progress"]) / maxf(0.05, float(cnv.get("transit_days", 1.0))), 0.0, 1.0)
@@ -617,5 +660,10 @@ static func sanitize_dict(state, raw_dict: Dictionary) -> Dictionary:
 		d["crew"] = clampi(int(d.get("crew", 0)), 0, 500)
 		d["transit_progress"] = maxf(0.0, float(d.get("transit_progress", 0.0)))
 		d["transit_days"] = maxf(0.0, float(d.get("transit_days", 0.0)))
+		d["status"] = str(d.get("status", "transit"))
+		if d["status"] != "loading" and d["status"] != "transit":
+			d["status"] = "transit"
+		d["load_days_total"] = clampf(float(d.get("load_days_total", 4.0)), 0.0, 30.0)
+		d["load_days_left"] = clampf(float(d.get("load_days_left", 0.0)), 0.0, 30.0)
 		out[str(cid)] = d
 	return out

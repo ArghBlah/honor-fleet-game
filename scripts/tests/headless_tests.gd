@@ -1446,8 +1446,13 @@ func _test_build_112_living_galaxy_slice4() -> void:
 		"Build 112 Convoy: dispatching Mixed Supply Convoy deducts stockpile and launches convoy")
 	var c_id := str(disp["convoy_id"])
 	var esc_flt: Dictionary = st.fleets["flt_1"]
-	_check(str(esc_flt["transit_to"]) == str((st.convoys[c_id] as Dictionary)["transit_to"]),
-		"Build 112 Convoy: attached Escort Fleet departs in lockstep with supply convoy")
+	# Build 116: Convoy loads cargo in dock (6.0d for Mixed) before breaking orbit with its escort!
+	_check(str((st.convoys[c_id] as Dictionary)["status"]) == "loading" and str(esc_flt["transit_to"]) == "",
+		"Build 116 Convoy Loading: dispatched convoy loads cargo in orbit before departing with escort")
+	# Advance past loading (6.0d) so convoy + escort break orbit in lockstep!
+	st.step_days(6.05)
+	_check(str((st.convoys[c_id] as Dictionary)["status"]) == "transit" and str(esc_flt["transit_to"]) == str((st.convoys[c_id] as Dictionary)["transit_to"]),
+		"Build 112/116 Convoy: attached Escort Fleet departs in lockstep once cargo loading finishes")
 	# Advance 1.0 day (Manticore <-> Basilisk wormhole is 0.25d!) so convoy arrives & resupplies Basilisk Picket
 	st.step_days(1.0)
 	_check(not st.convoys.has(c_id) and float(dmg_ship["hull_pct"]) > 80.0 and float(dmg_ship["mag_pct"]) > 95.0 and float(dmg_ship["crew_pct"]) > 95.0,
@@ -1787,6 +1792,7 @@ func _test_build_115_engage_prizes_and_specialty_ordnance() -> void:
 	var c_disp := LogisticsConvoysType.dispatch_convoy(st, "manticore", "manticore", "custom_ordnance", "flt_2", "", "", false, c_manifest)
 	_check(bool(c_disp["ok"]) and int((m_emp["missile_stocks"] as Dictionary)["ew"]) == emp_ew_b4 - 40,
 		"Build 115 Convoy: Custom Specialty Ordnance convoy deducts exact per-type quantities from empire stockpiles")
+	st.step_days(6.0) # Finish cargo loading (~5.0d)
 	st.step_days(1.0) # Wormhole Manticore -> Basilisk is 0.25d
 	_check(int((bas_sh0["ordnance"] as Dictionary).get("ew", 0)) > ew_before,
 		"Build 115 Convoy: Custom Specialty Ordnance convoy delivers specialty EW/Stealth rounds into forward fleet")
@@ -1836,6 +1842,25 @@ func _test_build_115_engage_prizes_and_specialty_ordnance() -> void:
 	blp.refresh(st_re)
 	_check(blp.stocks_lbl.text.contains("Stealth") and blp.custom_ord_spins.size() == 5,
 		"Build 115 UI: BuLogPanel displays all 5 missile stockpiles and Custom Convoy Manifest spinners cleanly")
+	# Build 116: Verify % ordnance sliders auto-normalize to 100%, 100% cancel refund while loading, and full hover tooltips!
+	var pct_res := BuLogType.set_system_ordnance_pct(st_re, "manticore", "manticore", "stealth", 40.0)
+	var alloc_m: Dictionary = (st_re.systems["manticore"] as Dictionary)["ordnance_alloc"]
+	var alloc_sum := 0.0
+	for mt_s in MissileTypesType.ORDER:
+		alloc_sum += float(alloc_m.get(mt_s, 0.0))
+	_check(bool(pct_res["ok"]) and is_equal_approx(float(alloc_m["stealth"]), 40.0) and absf(alloc_sum - 100.0) < 0.2,
+		"Build 116 BuLog Sliders: setting Stealth production to 40% auto-normalizes all 5 missile types to 100%")
+	var emp_re: Dictionary = st_re.empires["manticore"]
+	var std_pre_cancel := int((emp_re["missile_stocks"] as Dictionary)["standard"])
+	var c_ld := LogisticsConvoysType.dispatch_convoy(st_re, "manticore", "manticore", "missiles", "", "sphinx", "", false)
+	var c_ld_id := str(c_ld.get("convoy_id", ""))
+	LogisticsConvoysType.cancel_convoy(st_re, "manticore", c_ld_id)
+	_check(int((emp_re["missile_stocks"] as Dictionary)["standard"]) == std_pre_cancel,
+		"Build 116 Convoy Loading: cancelling a convoy while still loading in dock refunds 100% of cargo")
+	var stl_lbl: Label = blp.custom_ord_labels["stealth"]
+	var stl_spin: SpinBox = blp.custom_ord_spins["stealth"]
+	_check(stl_lbl.mouse_filter == Control.MOUSE_FILTER_STOP and stl_lbl.tooltip_text.contains("Stealth") and stl_spin.get_line_edit().tooltip_text.contains("Stealth"),
+		"Build 116 Tooltips: Custom Specialty Convoy labels & SpinBox inputs expose rich hover tooltips")
 	blp.free()
 	var sdm := ShipDossierModalType.new()
 	sdm._ready()

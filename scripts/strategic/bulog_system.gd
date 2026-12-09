@@ -38,6 +38,15 @@ const ORDNANCE_LINE_DEFS := {
 	"probe": {"label": "Intel Probes", "desc": "100% Telemetry Intel Probe missiles (0.60x volume)."},
 }
 
+const ORDNANCE_PRESETS := {
+	"standard": {"standard": 100.0, "extended": 0.0, "stealth": 0.0, "ew": 0.0, "probe": 0.0},
+	"mixed": {"standard": 60.0, "extended": 12.0, "stealth": 11.0, "ew": 10.0, "probe": 7.0},
+	"extended": {"standard": 0.0, "extended": 100.0, "stealth": 0.0, "ew": 0.0, "probe": 0.0},
+	"stealth": {"standard": 0.0, "extended": 0.0, "stealth": 100.0, "ew": 0.0, "probe": 0.0},
+	"ew": {"standard": 0.0, "extended": 0.0, "stealth": 0.0, "ew": 100.0, "probe": 0.0},
+	"probe": {"standard": 0.0, "extended": 0.0, "stealth": 0.0, "ew": 0.0, "probe": 100.0},
+}
+
 const FOCUS_DEFS := {
 	"balanced": {
 		"label": "Balanced",
@@ -94,7 +103,66 @@ static func init_systems(state) -> void:
 			# Capital/shipyard worlds default to Balanced Mix; secondary worlds default to Standard
 			oline = "mixed" if bool(s.get("shipyard", false)) else "standard"
 		s["ordnance_line"] = oline
+		ensure_system_ordnance_alloc(s)
 		s["depot_level"] = clampi(int(s.get("depot_level", 1)), 1, MAX_DEPOT_LEVEL)
+
+
+static func ensure_system_ordnance_alloc(sys: Dictionary) -> Dictionary:
+	if not sys.has("ordnance_alloc") or typeof(sys["ordnance_alloc"]) != TYPE_DICTIONARY or (sys["ordnance_alloc"] as Dictionary).is_empty():
+		var oline := str(sys.get("ordnance_line", "mixed" if bool(sys.get("shipyard", false)) else "standard"))
+		var preset: Dictionary = ORDNANCE_PRESETS.get(oline, ORDNANCE_PRESETS["standard"])
+		sys["ordnance_alloc"] = preset.duplicate(true)
+	var alloc: Dictionary = sys["ordnance_alloc"]
+	_normalize_ordnance_alloc(alloc, "")
+	return alloc
+
+
+static func _normalize_ordnance_alloc(alloc: Dictionary, anchor_key: String) -> void:
+	for mt in MissileTypesType.ORDER:
+		alloc[mt] = clampf(float(alloc.get(mt, 0.0)), 0.0, 100.0)
+	var anchor_val := float(alloc.get(anchor_key, 0.0)) if anchor_key != "" else 0.0
+	var target_rem := maxf(0.0, 100.0 - anchor_val)
+	var others: Array = []
+	var other_sum := 0.0
+	for mt in MissileTypesType.ORDER:
+		if mt != anchor_key:
+			others.append(mt)
+			other_sum += float(alloc[mt])
+	if others.is_empty():
+		return
+	if other_sum <= 0.001:
+		var share := target_rem / float(others.size())
+		for o_mt in others:
+			alloc[str(o_mt)] = share
+	else:
+		var factor := target_rem / other_sum
+		for o_mt in others:
+			alloc[str(o_mt)] = float(alloc[str(o_mt)]) * factor
+	# Clamp rounding drift onto the largest non-anchor entry so sum is exact 100.0
+	var total_now := 0.0
+	for mt in MissileTypesType.ORDER:
+		alloc[mt] = snappedf(clampf(float(alloc[mt]), 0.0, 100.0), 0.1)
+		total_now += float(alloc[mt])
+	var drift := 100.0 - total_now
+	if absf(drift) > 0.01:
+		var fix_k := str(others[0])
+		for o_mt in others:
+			if float(alloc[str(o_mt)]) > float(alloc[fix_k]):
+				fix_k = str(o_mt)
+		alloc[fix_k] = clampf(float(alloc[fix_k]) + drift, 0.0, 100.0)
+
+
+static func set_system_ordnance_pct(state, faction_id: String, sys_id: String, missile_type: String, new_pct: float) -> Dictionary:
+	if not MissileTypesType.SPECS.has(missile_type) or not state.systems.has(sys_id):
+		return {"ok": false, "msg": "Invalid system or missile type."}
+	var s: Dictionary = state.systems[sys_id]
+	if str(s.get("owner", "")) != faction_id:
+		return {"ok": false, "msg": "System is not controlled by your empire."}
+	var alloc := ensure_system_ordnance_alloc(s)
+	alloc[missile_type] = clampf(new_pct, 0.0, 100.0)
+	_normalize_ordnance_alloc(alloc, missile_type)
+	s["ordnance_line"] = "custom"
+	return {"ok": true, "alloc": alloc, "msg": "%s %s production set to %d%%." % [str(s["name"]), MissileTypesType.display_name(missile_type), roundi(float(alloc[missile_type]))]}
 
 
 static func ensure_missile_stocks(emp: Dictionary) -> Dictionary:
@@ -265,6 +333,8 @@ static func set_system_ordnance_line(state, faction_id: String, sys_id: String, 
 	if str(s.get("owner", "")) != faction_id:
 		return {"ok": false, "msg": "System is not controlled by your empire."}
 	s["ordnance_line"] = line_id
+	var preset: Dictionary = ORDNANCE_PRESETS.get(line_id, ORDNANCE_PRESETS["standard"])
+	s["ordnance_alloc"] = preset.duplicate(true)
 	var lbl := str((ORDNANCE_LINE_DEFS[line_id] as Dictionary)["label"])
 	return {"ok": true, "msg": "%s ordnance factories retooled to %s." % [str(s["name"]), lbl]}
 
@@ -392,8 +462,7 @@ static func system_monthly_output(state, sys: Dictionary, faction_id: String) ->
 	var foc_id := str(sys.get("prod_focus", "balanced"))
 	var f_spec: Dictionary = FOCUS_DEFS.get(foc_id, FOCUS_DEFS["balanced"])
 	var oline := str(sys.get("ordnance_line", "standard"))
-	if not ORDNANCE_LINE_DEFS.has(oline):
-		oline = "standard"
+	var alloc := ensure_system_ordnance_alloc(sys)
 	var depot_lv := clampi(int(sys.get("depot_level", 1)), 1, MAX_DEPOT_LEVEL)
 	var depot_mult := 1.0 + 0.25 * float(depot_lv - 1)
 	var tech_yield := BuResType.logistics_yield_mult(emp)
@@ -405,14 +474,9 @@ static func system_monthly_output(state, sys: Dictionary, faction_id: String) ->
 	var econ_cr := float(sys.get("econ", 0)) * float(fdef.get("trade_mult", 1.0)) * 0.25 * float(f_spec["econ_mult"])
 	var base_msl := float(sys.get("msl_prod", 0)) * float(f_spec["msl_mult"]) * depot_mult * tech_yield * raid_msl_mult
 	var bd := MissileTypesType.empty_stocks()
-	if oline == "mixed":
-		bd["standard"] = roundi(base_msl * 0.60)
-		bd["extended"] = roundi(base_msl * 0.12 * MissileTypesType.prod_mult("extended"))
-		bd["stealth"] = roundi(base_msl * 0.11 * MissileTypesType.prod_mult("stealth"))
-		bd["ew"] = roundi(base_msl * 0.10 * MissileTypesType.prod_mult("ew"))
-		bd["probe"] = roundi(base_msl * 0.07 * MissileTypesType.prod_mult("probe"))
-	else:
-		bd[oline] = roundi(base_msl * MissileTypesType.prod_mult(oline))
+	for mt in MissileTypesType.ORDER:
+		var pct := clampf(float(alloc.get(mt, 0.0)), 0.0, 100.0) / 100.0
+		bd[mt] = roundi(base_msl * pct * MissileTypesType.prod_mult(mt))
 	var msl := MissileTypesType.total_stocks(bd)
 	var spr := roundi(float(sys.get("spares_prod", 0)) * float(f_spec["spares_mult"]) * depot_mult * tech_yield * raid_spr_mult)
 	return {
@@ -420,6 +484,7 @@ static func system_monthly_output(state, sys: Dictionary, faction_id: String) ->
 		"name": str(sys.get("name", "")),
 		"focus": foc_id,
 		"ordnance_line": oline,
+		"ordnance_alloc": alloc.duplicate(true),
 		"depot_level": depot_lv,
 		"econ_cr": econ_cr,
 		"missiles": msl,

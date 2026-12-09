@@ -158,19 +158,23 @@ func _build_ui() -> void:
 	ord_grid.add_theme_constant_override("v_separation", 4)
 	rv.add_child(ord_grid)
 	for mt in MissileTypesType.ORDER:
+		var m_sp_d: Dictionary = MissileTypesType.SPECS[mt]
+		var tip_d := "%s (%s)\n%s" % [str(m_sp_d["name"]), "STD" if mt == "standard" else str(m_sp_d["tag"]), str(m_sp_d["desc"])]
 		var vb_m := VBoxContainer.new()
 		ord_grid.add_child(vb_m)
 		var l_m := Label.new()
 		l_m.text = "Std" if mt == "standard" else MissileTypesType.short_tag(mt)
+		l_m.mouse_filter = Control.MOUSE_FILTER_STOP
 		l_m.add_theme_font_size_override("font_size", 11)
-		l_m.tooltip_text = str((MissileTypesType.SPECS[mt] as Dictionary)["desc"])
+		l_m.tooltip_text = tip_d
 		vb_m.add_child(l_m)
 		var sp_m := SpinBox.new()
 		sp_m.min_value = 0
 		sp_m.max_value = 900
 		sp_m.step = 5
 		sp_m.custom_minimum_size = Vector2(68.0, 0.0)
-		sp_m.tooltip_text = str((MissileTypesType.SPECS[mt] as Dictionary)["desc"])
+		sp_m.tooltip_text = tip_d
+		sp_m.get_line_edit().tooltip_text = tip_d
 		vb_m.add_child(sp_m)
 		ord_spins[mt] = sp_m
 	var ord_foot := HBoxContainer.new()
@@ -322,7 +326,9 @@ func refresh() -> void:
 			sp.max_value = float(m_max)
 			sp.set_value_no_signal(float(ord_now.get(mt, 0)))
 			sp.editable = at_friendly and m_max > 0
-			sp.tooltip_text = "%s — Empire Stockpile: %d available" % [MissileTypesType.display_name(mt), int(emp_msl.get(mt, 0))]
+			var tip_r := "%s — Empire Stockpile: %d available\n%s" % [MissileTypesType.display_name(mt), int(emp_msl.get(mt, 0)), str((MissileTypesType.SPECS[mt] as Dictionary)["desc"])]
+			sp.tooltip_text = tip_r
+			sp.get_line_edit().tooltip_text = tip_r
 	if ord_status_lbl != null:
 		ord_status_lbl.text = "Cap: %d/%d · Emp Std:%d EXT:%d STL:%d EW:%d PRB:%d" % [
 			ord_tot, m_max, int(emp_msl["standard"]), int(emp_msl["extended"]), int(emp_msl["stealth"]), int(emp_msl["ew"]), int(emp_msl["probe"])]
