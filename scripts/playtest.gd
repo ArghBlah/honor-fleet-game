@@ -168,7 +168,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "114"
+const BUILD_LABEL := "115"
 const SPEED_CHOICES := [1.0, 2.0, 4.0, 8.0]  # Build 93: execution speed multipliers
 const LINK_MAX_COORD_S := 8.0                # Build 93: light-speed comms limit (80 hexes) to join a linked salvo
 const LINK_RV_LEAD := 12.0                   # Build 93: rendezvous point distance ahead of frontmost ship
@@ -2960,10 +2960,12 @@ func _move_click(event: InputEventMouseButton) -> void:
 		_update_status()
 		queue_redraw()
 		return
-	# Build 77: a plain right-click on one of your own ships opens the ship menu (movement,
-	# formation, wedge, countermissiles, alert, silent running). Empty space still gives a move order.
+	# Build 77/115: a plain right-click on your own ship opens the Ship Menu; a plain right-click on
+	# a detected (or struck/boardable) enemy ship opens the Enemy Target Command Menu (Engage, Kite, Fire, Board, Surrender)!
 	if not dragged and _friendly_at(move_start_screen) != "":
 		ship_menu_ops._open_ship_menu(_friendly_at(move_start_screen), event.global_position)
+	elif not dragged and not _enemy_at_for_menu(move_start_screen).is_empty():
+		ship_menu_ops._open_enemy_target_menu(_enemy_at_for_menu(move_start_screen), move_start_screen, event.global_position)
 	else:
 		_issue_move_order(_screen_to_world(move_start_screen), dragged, drag.angle())
 	_update_status()
@@ -6166,6 +6168,23 @@ func _enemy_at(p: Vector2) -> Dictionary:
 	return found
 
 
+# Build 115: Enemy under cursor for right-click Target Command Menu (includes struck/boardable hulks).
+func _enemy_at_for_menu(p: Vector2) -> Dictionary:
+	var live := _enemy_at(p)
+	if not live.is_empty():
+		return live
+	var best := SHIP_CLICK_RADIUS
+	var found := {}
+	for e in hostiles:
+		if not bool(e.get("struck", false)) or bool(e.get("captured", false)):
+			continue
+		var d := p.distance_to(last_mid_screen + (Vector2(e["pos"]) - last_mid_world) * last_px)
+		if d < best:
+			best = d
+			found = e
+	return found
+
+
 func _aim_fire(screen_pos: Vector2) -> void:
 	var picked := _enemy_at(screen_pos)
 	var queued: Array = []
@@ -8931,6 +8950,20 @@ func _apply_strategic_fleet_state(tac_ships: Array, strat_ships: Array, faction_
 		ts["hull"] = maxi(1, roundi(float(ts["hull_max"]) * hp_pct))
 		var m_pct := clampf(float(ss.get("mag_pct", 100.0)), 0.0, 100.0) / 100.0
 		ts["magazine"] = roundi(float(ts["magazine_max"]) * m_pct)
+		if ss.has("ordnance") and typeof(ss["ordnance"]) == TYPE_DICTIONARY and not (ss["ordnance"] as Dictionary).is_empty():
+			var s_ord: Dictionary = ss["ordnance"]
+			var s_tot := MissileTypesType.total_stocks(s_ord)
+			var t_mag := int(ts["magazine"])
+			if s_tot > 0 and t_mag > 0:
+				var scaled := MissileTypesType.empty_stocks()
+				var ratio := float(t_mag) / float(s_tot)
+				for mt in MissileTypesType.ORDER:
+					scaled[mt] = roundi(float(s_ord.get(mt, 0)) * ratio)
+				ts["missile_stocks"] = MissileTypesType.sanitize_stocks(scaled, int(ts["magazine_max"]))
+			else:
+				ts["missile_stocks"] = MissileTypesType.default_ship_stocks(t_mag)
+		else:
+			ts["missile_stocks"] = MissileTypesType.default_ship_stocks(int(ts["magazine"]))
 		var c_pct := clampf(float(ss.get("cm_pct", 100.0)), 0.0, 100.0) / 100.0
 		ts["cm_magazine"] = roundi(float(ts["cm_magazine_max"]) * c_pct)
 		ts["strategic_tech"] = tmods.duplicate()
@@ -8986,10 +9019,11 @@ func _show_strategic_after_action_modal() -> void:
 	var h_surv := 0
 	var h_lines := PackedStringArray()
 	for e in hostiles:
-		var kept := bool(e["alive"]) or bool(e.get("withdrawn", false))
+		var is_prize := bool(e.get("captured", false)) and str(e.get("captured_by", "")) == "friendly"
+		var kept := (bool(e["alive"]) or bool(e.get("withdrawn", false))) and not is_prize
 		if kept:
 			h_surv += 1
-		var st_e := "WITHDRAWN" if bool(e.get("withdrawn", false)) else ("SURVIVED" if bool(e["alive"]) else ("STRUCK COLORS" if bool(e.get("struck", false)) else "DESTROYED"))
+		var st_e := "[color=#80ff99]CAPTURED PRIZE! (Joins your fleet)[/color]" if is_prize else ("WITHDRAWN" if bool(e.get("withdrawn", false)) else ("SURVIVED" if bool(e["alive"]) else ("STRUCK COLORS" if bool(e.get("struck", false)) else "DESTROYED")))
 		h_lines.append("  • %s — %s" % [str(e["name"]), st_e])
 	var h_fate := "[color=#66ff99]ENEMY FLEET WIPED OUT (Removed from Star Map)[/color]" if h_surv == 0 else ("Enemy survivors retreating from system." if won else "Enemy holds the system.")
 	strategic_result_body.text = "\n".join(PackedStringArray([
@@ -9020,9 +9054,12 @@ func _pack_tactical_ship_status(s: Dictionary) -> Dictionary:
 		"alive": bool(s["alive"]),
 		"withdrawn": bool(s.get("withdrawn", false)),
 		"struck": bool(s.get("struck", false)),
+		"captured": bool(s.get("captured", false)),
+		"captured_by": str(s.get("captured_by", "")),
 		"hull_pct": hp_pct,
 		"mag_pct": 100.0 * float(s["magazine"]) / maxf(1.0, float(s["magazine_max"])),
 		"cm_pct": 100.0 * float(s["cm_magazine"]) / maxf(1.0, float(s["cm_magazine_max"])),
+		"missile_stocks": MissileTypesType.ensure_ship_stocks(s).duplicate(true),
 		"crew_pct": clampf(40.0 + hp_pct * 0.6, 20.0, 100.0),
 		"crew_grade": crew_g,
 		"captain_casualty": str(cap.get("casualty", "")),
@@ -11930,8 +11967,17 @@ func _launch(shooter: Dictionary, target: Dictionary, n_req: int, probe: bool = 
 	if loaded_arc.is_empty() and loaded_off.is_empty() and not (in_arc.is_empty() and off_arc.is_empty()):
 		_log("%s: the tubes that can fire have empty magazines." % _shown_name(shooter))
 		return
-	var n_arc: int = mini(n_req, loaded_arc.size())
-	var n_off: int = mini(n_req - n_arc, loaded_off.size())
+	# Build 115: Enforce finite per-ship stocks for every missile type (Standard, EXT, Stealth, EW, Probe)!
+	var m_cost_chk := MissileTypesType.mag_cost(missile_type)
+	var type_avail := MissileTypesType.stock_of(shooter, missile_type)
+	var max_tubes_by_type := int(type_avail / maxi(1, m_cost_chk))
+	if max_tubes_by_type <= 0:
+		if not _is_hostile(shooter):
+			_log("[color=#ffb070]%s has no %s missiles remaining aboard! Switch missile type or reload in BuLog.[/color]" % [_shown_name(shooter), MissileTypesType.display_name(missile_type)])
+		return
+	var n_cap: int = mini(n_req, max_tubes_by_type)
+	var n_arc: int = mini(n_cap, loaded_arc.size())
+	var n_off: int = mini(n_cap - n_arc, loaded_off.size())
 	var n: int = n_arc + n_off
 	if n <= 0:
 		var status := _launcher_status(shooter)
@@ -12003,6 +12049,7 @@ func _spawn_salvo(shooter: Dictionary, target: Dictionary, tubes: Array, probe: 
 	var out_dir := Vector2.ZERO
 	var m_cost := MissileTypesType.mag_cost(missile_type)
 	var cd_mult := MissileTypesType.cooldown_mult(missile_type)
+	MissileTypesType.consume_stock(shooter, missile_type, n * m_cost)
 	for launcher in tubes:
 		var mount := _mount_for_tube(shooter, str(launcher["id"]))
 		DamageResolverType.take_ammo(shooter, mount, m_cost)
@@ -13203,6 +13250,13 @@ func _update_status() -> void:
 		cm_section_panel.visible = not incoming.is_empty() or not sel.is_empty() or state == "pause"
 	time_label.text = "T+%.1f" % float(time_slider.value)
 	throttle_label.text = _throttle_readout()
+	if missile_type_option != null:
+		var act_f := _active_friendly()
+		if not act_f.is_empty():
+			for mi in range(MissileTypesType.ORDER.size()):
+				var mt_id := str(MissileTypesType.ORDER[mi])
+				var cnt_m := MissileTypesType.stock_of(act_f, mt_id)
+				missile_type_option.set_item_text(mi, "%s (%d)" % [MissileTypesType.display_name(mt_id), cnt_m])
 	if state != "exec":
 		_refresh_group_chips()
 		_refresh_new_game_button()

@@ -5,6 +5,7 @@ class_name OniSystem
 extends RefCounted
 
 const BuResType = preload("res://scripts/strategic/bures_system.gd")
+const BuLogType = preload("res://scripts/strategic/bulog_system.gd")
 const DiplomacyType = preload("res://scripts/strategic/diplomacy_system.gd")
 
 const MAX_STAGED_OPS := 2
@@ -455,9 +456,16 @@ static func _finish_executing_operation(state, op_id: String) -> Dictionary:
 			var ts: Dictionary = state.systems[t_sys_id]
 			var v_emp: Dictionary = state.empires.get(tf, {})
 			var raw := int(state.rng.randi_range(200, 360))
-			var hit := mini(int(v_emp.get("missiles", raw)), raw)
+			var hit := 0
 			if not v_emp.is_empty():
-				v_emp["missiles"] = maxi(0, int(v_emp["missiles"]) - raw)
+				hit = BuLogType.take_empire_missiles(v_emp, "standard", raw)
+				if hit < raw:
+					for mt_o in ["extended", "stealth", "ew", "probe"]:
+						if hit >= raw:
+							break
+						hit += BuLogType.take_empire_missiles(v_emp, mt_o, raw - hit)
+			else:
+				hit = raw
 			ts["raid_msl_months"] = 4
 			outcome_txt = "SUCCESS: ONI saboteurs detonated %s munitions bunkers (-%d enemy missiles, -50%% output for 4 mo)!" % [str(ts["name"]), hit]
 		elif kind == "sabotage_spares" and state.systems.has(t_sys_id):
@@ -507,8 +515,13 @@ static func _finish_executing_operation(state, op_id: String) -> Dictionary:
 			var hit_sid := str(p_systems[int(state.rng.randi_range(0, p_systems.size() - 1))])
 			var hs: Dictionary = state.systems[hit_sid]
 			var p_emp4: Dictionary = state.empires[pf]
-			var lost_m := mini(int(p_emp4["missiles"]), int(state.rng.randi_range(120, 220)))
-			p_emp4["missiles"] = maxi(0, int(p_emp4["missiles"]) - lost_m)
+			var raw_ret := int(state.rng.randi_range(120, 220))
+			var lost_m := BuLogType.take_empire_missiles(p_emp4, "standard", raw_ret)
+			if lost_m < raw_ret:
+				for mt_c in ["extended", "stealth", "ew", "probe"]:
+					if lost_m >= raw_ret:
+						break
+					lost_m += BuLogType.take_empire_missiles(p_emp4, mt_c, raw_ret - lost_m)
 			hs["raid_msl_months"] = maxi(int(hs.get("raid_msl_months", 0)), 2)
 			retaliation_txt += " Enemy counter-intel retaliated at %s (-%d missiles, 2 mo output hit)!" % [str(hs["name"]), lost_m]
 

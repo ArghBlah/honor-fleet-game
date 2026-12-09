@@ -5,6 +5,7 @@ extends VBoxContainer
 const StrategicStateType = preload("res://scripts/strategic/strategic_state.gd")
 const BuLogType = preload("res://scripts/strategic/bulog_system.gd")
 const LogisticsConvoysType = preload("res://scripts/strategic/logistics_convoys.gd")
+const MissileTypesType = preload("res://scripts/combat/missile_types.gd")
 
 signal changed(msg: String)
 
@@ -14,6 +15,7 @@ var active_mode := "production" # "production" | "convoys"
 var mode_prod_btn: Button
 var mode_conv_btn: Button
 var summary_lbl: Label
+var stocks_lbl: Label
 var buy_msl_btn: Button
 var buy_spr_btn: Button
 
@@ -28,6 +30,9 @@ var origin_opt: OptionButton
 var cargo_opt: OptionButton
 var dest_opt: OptionButton
 var escort_opt: OptionButton
+var custom_ord_box: HBoxContainer
+var custom_ord_spins: Dictionary = {}
+var custom_ord_tot_lbl: Label
 var repeat_chk: CheckBox
 var cargo_desc_lbl: Label
 var dispatch_btn: Button
@@ -114,6 +119,15 @@ func _build_ui() -> void:
 		changed.emit(str(res.get("msg", "")))
 	)
 	mode_row.add_child(buy_spr_btn)
+
+	# Build 115: 5 Individual Empire Missile Stockpiles Strip
+	var st_panel := PanelContainer.new()
+	st_panel.add_theme_stylebox_override("panel", _card_style(Color(0.28, 0.56, 0.80, 0.72)))
+	add_child(st_panel)
+	stocks_lbl = Label.new()
+	stocks_lbl.add_theme_font_size_override("font_size", 12)
+	stocks_lbl.add_theme_color_override("font_color", Color(0.76, 0.94, 1.0))
+	st_panel.add_child(stocks_lbl)
 
 	# --- MODE 1: WORLD PRODUCTION & DEPOTS ---
 	prod_root = VBoxContainer.new()
@@ -217,6 +231,30 @@ func _build_ui() -> void:
 	escort_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	grid.add_child(escort_opt)
 
+	# Build 115: Custom Per-Missile-Type Convoy Manifest Row (shown when Custom Specialty Ordnance selected)
+	custom_ord_box = HBoxContainer.new()
+	custom_ord_box.add_theme_constant_override("separation", 8)
+	custom_ord_box.visible = false
+	dv.add_child(custom_ord_box)
+	for mt in MissileTypesType.ORDER:
+		var ml := Label.new()
+		ml.text = "Std:" if mt == "standard" else "%s:" % MissileTypesType.short_tag(mt)
+		ml.tooltip_text = str((MissileTypesType.SPECS[mt] as Dictionary)["desc"])
+		custom_ord_box.add_child(ml)
+		var sp := SpinBox.new()
+		sp.min_value = 0
+		sp.max_value = LogisticsConvoysType.CUSTOM_ORDNANCE_CAP
+		sp.step = 10
+		sp.value = 100 if mt == "standard" else (40 if mt == "stealth" else 0)
+		sp.custom_minimum_size = Vector2(74.0, 0.0)
+		sp.value_changed.connect(func(_v: float) -> void: _update_custom_ord_total())
+		custom_ord_box.add_child(sp)
+		custom_ord_spins[mt] = sp
+	custom_ord_tot_lbl = Label.new()
+	custom_ord_tot_lbl.add_theme_font_size_override("font_size", 11)
+	custom_ord_tot_lbl.add_theme_color_override("font_color", Color(1.0, 0.90, 0.45))
+	custom_ord_box.add_child(custom_ord_tot_lbl)
+
 	var foot_hb := HBoxContainer.new()
 	foot_hb.add_theme_constant_override("separation", 12)
 	dv.add_child(foot_hb)
@@ -281,6 +319,22 @@ func _update_cargo_desc() -> void:
 	var ck := str(LogisticsConvoysType.CARGO_ORDER[idx])
 	var pk: Dictionary = LogisticsConvoysType.CARGO_PACKAGES[ck]
 	cargo_desc_lbl.text = str(pk["desc"])
+	if custom_ord_box != null:
+		custom_ord_box.visible = (ck == "custom_ordnance")
+		if custom_ord_box.visible:
+			_update_custom_ord_total()
+
+
+func _update_custom_ord_total() -> void:
+	if custom_ord_tot_lbl == null:
+		return
+	var tot := 0
+	for mt in MissileTypesType.ORDER:
+		if custom_ord_spins.has(mt):
+			tot += int((custom_ord_spins[mt] as SpinBox).value)
+	var cap := LogisticsConvoysType.CUSTOM_ORDNANCE_CAP
+	custom_ord_tot_lbl.text = "Manifest: %d / %d" % [tot, cap]
+	custom_ord_tot_lbl.add_theme_color_override("font_color", Color(1.0, 0.45, 0.40) if tot > cap else Color(0.55, 1.0, 0.76))
 
 
 func _refresh_escort_picker() -> void:
@@ -313,7 +367,12 @@ func _on_dispatch_pressed() -> void:
 	var tfid := str(dspec["id"]) if str(dspec["kind"]) == "fleet" else ""
 	var tsid := str(dspec["id"]) if str(dspec["kind"]) == "sys" else ""
 	var efid := str(_escort_ids[e_idx]) if e_idx < _escort_ids.size() else ""
-	var res := LogisticsConvoysType.dispatch_convoy(state, state.player_faction, orig_sid, cargo_k, tfid, tsid, efid, repeat_chk.button_pressed)
+	var custom_m := {}
+	if cargo_k == "custom_ordnance":
+		for mt in MissileTypesType.ORDER:
+			if custom_ord_spins.has(mt):
+				custom_m[mt] = int((custom_ord_spins[mt] as SpinBox).value)
+	var res := LogisticsConvoysType.dispatch_convoy(state, state.player_faction, orig_sid, cargo_k, tfid, tsid, efid, repeat_chk.button_pressed, custom_m)
 	changed.emit(str(res.get("msg", "")))
 
 
@@ -324,9 +383,18 @@ func refresh(st: StrategicStateType) -> void:
 	_sync_mode_visibility()
 	var pf := state.player_faction
 	var emp: Dictionary = state.empires[pf]
+	var emp_st := BuLogType.ensure_missile_stocks(emp)
 	var proj := BuLogType.projected_monthly_output(state, pf)
+	var pbd: Dictionary = proj.get("missile_breakdown", {})
 	summary_lbl.text = "Yield: +%d Cr · +%d Msl · +%d Spr /mo" % [
 		roundi(float(proj["econ_cr"])), int(proj["missiles"]), int(proj["spares"])]
+	if stocks_lbl != null:
+		stocks_lbl.text = "ORDNANCE STOCKPILES:  Standard %d (+%d/mo)  ·  EXT %d (+%d)  ·  Stealth %d (+%d)  ·  EW %d (+%d)  ·  Probe %d (+%d)" % [
+			int(emp_st["standard"]), int(pbd.get("standard", 0)),
+			int(emp_st["extended"]), int(pbd.get("extended", 0)),
+			int(emp_st["stealth"]), int(pbd.get("stealth", 0)),
+			int(emp_st["ew"]), int(pbd.get("ew", 0)),
+			int(emp_st["probe"]), int(pbd.get("probe", 0))]
 	buy_msl_btn.disabled = float(emp["treasury"]) < float(BuLogType.EMERGENCY_MISSILES_CR)
 	buy_spr_btn.disabled = float(emp["treasury"]) < float(BuLogType.EMERGENCY_SPARES_CR)
 
@@ -400,6 +468,23 @@ func _refresh_production(pf: String, emp: Dictionary, proj: Dictionary) -> void:
 				changed.emit(str(res.get("msg", "")))
 			)
 			f_row.add_child(fb)
+
+		# Build 115: Per-system Specialty Ordnance Line selector
+		var ol_opt := OptionButton.new()
+		ol_opt.tooltip_text = "Choose which missile type(s) this star system's munitions factories manufacture each month.\nSpecialty missiles produce more slowly (EXT 0.55x, Stealth 0.40x, EW 0.45x, Probe 0.60x)."
+		var cur_ol := str(r.get("ordnance_line", "standard"))
+		for oi in range(BuLogType.ORDNANCE_LINE_ORDER.size()):
+			var ol_k := str(BuLogType.ORDNANCE_LINE_ORDER[oi])
+			ol_opt.add_item(str((BuLogType.ORDNANCE_LINE_DEFS[ol_k] as Dictionary)["label"]))
+			if ol_k == cur_ol:
+				ol_opt.select(oi)
+		var cap_osid := sid
+		ol_opt.item_selected.connect(func(sel_i: int) -> void:
+			var picked_ol := str(BuLogType.ORDNANCE_LINE_ORDER[clampi(sel_i, 0, BuLogType.ORDNANCE_LINE_ORDER.size() - 1)])
+			var res := BuLogType.set_system_ordnance_line(state, state.player_faction, cap_osid, picked_ol)
+			changed.emit(str(res.get("msg", "")))
+		)
+		hb.add_child(ol_opt)
 
 		var ubtn := Button.new()
 		if depot_lv >= BuLogType.MAX_DEPOT_LEVEL:

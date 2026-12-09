@@ -4,19 +4,30 @@ class_name LogisticsConvoys
 extends RefCounted
 
 const BuPersType = preload("res://scripts/strategic/bupers_system.gd")
+const BuLogType = preload("res://scripts/strategic/bulog_system.gd")
 const OniSystemType = preload("res://scripts/strategic/oni_system.gd")
+const MissileTypesType = preload("res://scripts/combat/missile_types.gd")
 
 const CONVOY_SPEED_MULT := 0.85
-const CARGO_ORDER := ["missiles", "spares", "personnel", "mixed"]
+const CUSTOM_ORDNANCE_CAP := 400
+const CARGO_ORDER := ["missiles", "custom_ordnance", "spares", "personnel", "mixed"]
 
 const CARGO_PACKAGES := {
 	"missiles": {
-		"label": "Munitions Convoy",
+		"label": "Standard Munitions Convoy",
 		"ship_class": "starhauler",
 		"missiles": 300,
 		"spares": 0,
 		"crew": 0,
-		"desc": "300 Missiles carried by a Starhauler freighter (rearms magazines & countermissiles).",
+		"desc": "300 Standard Missiles carried by a Starhauler freighter (rearms magazines & countermissiles).",
+	},
+	"custom_ordnance": {
+		"label": "Custom Specialty Ordnance Manifest",
+		"ship_class": "starhauler",
+		"missiles": 0,
+		"spares": 0,
+		"crew": 0,
+		"desc": "Load exact quantities of Standard, Extended, Stealth, EW & Probe missiles (up to 400 rounds) for precision front-line delivery!",
 	},
 	"spares": {
 		"label": "Spares & Repair Convoy",
@@ -40,18 +51,29 @@ const CARGO_PACKAGES := {
 		"missiles": 200,
 		"spares": 45,
 		"crew": 30,
-		"desc": "200 Missiles + 45 Spares + 30 Ratings aboard a Daedalus Tender.",
+		"desc": "200 Standard Missiles + 45 Spares + 30 Ratings aboard a Daedalus Tender.",
 	},
 }
 
 
 static func cargo_summary(convoy: Dictionary) -> String:
 	var bits := PackedStringArray()
-	var m := int(convoy.get("missiles", 0))
+	var man: Dictionary = convoy.get("missile_manifest", {})
+	if not man.is_empty():
+		var m_bits := PackedStringArray()
+		for mt in MissileTypesType.ORDER:
+			var cnt := int(man.get(mt, 0))
+			if cnt > 0:
+				var tag := "Std" if mt == "standard" else MissileTypesType.short_tag(mt)
+				m_bits.append("%d %s" % [cnt, tag])
+		if not m_bits.is_empty():
+			bits.append(" ".join(m_bits))
+	else:
+		var m := int(convoy.get("missiles", 0))
+		if m > 0:
+			bits.append("%d Msl" % m)
 	var s := int(convoy.get("spares", 0))
 	var c := int(convoy.get("crew", 0))
-	if m > 0:
-		bits.append("%d Msl" % m)
 	if s > 0:
 		bits.append("%d Spr" % s)
 	if c > 0:
@@ -59,7 +81,7 @@ static func cargo_summary(convoy: Dictionary) -> String:
 	return " · ".join(bits) if not bits.is_empty() else "Empty"
 
 
-static func dispatch_convoy(state, faction_id: String, origin_sys_id: String, cargo_kind: String, target_fleet_id: String = "", target_sys_id: String = "", escort_fleet_id: String = "", auto_repeat: bool = false) -> Dictionary:
+static func dispatch_convoy(state, faction_id: String, origin_sys_id: String, cargo_kind: String, target_fleet_id: String = "", target_sys_id: String = "", escort_fleet_id: String = "", auto_repeat: bool = false, custom_missiles: Dictionary = {}) -> Dictionary:
 	if not state.empires.has(faction_id) or not state.systems.has(origin_sys_id):
 		return {"ok": false, "msg": "Invalid origin system or faction."}
 	var orig_sys: Dictionary = state.systems[origin_sys_id]
@@ -100,17 +122,48 @@ static func dispatch_convoy(state, faction_id: String, origin_sys_id: String, ca
 		clean_escort = escort_fleet_id
 	var pkg: Dictionary = CARGO_PACKAGES[cargo_kind]
 	var emp: Dictionary = state.empires[faction_id]
+	var emp_stocks := BuLogType.ensure_missile_stocks(emp)
 	var bp: Dictionary = BuPersType.ensure_empire_bupers(state, faction_id)
-	var req_m := int(pkg["missiles"])
+	var manifest := MissileTypesType.empty_stocks()
+	if cargo_kind == "custom_ordnance":
+		var custom_tot := 0
+		for mt in MissileTypesType.ORDER:
+			var q := maxi(0, int(custom_missiles.get(mt, 0)))
+			manifest[mt] = q
+			custom_tot += q
+		if custom_tot <= 0:
+			return {"ok": false, "msg": "Load at least 1 missile onto the Custom Ordnance Convoy."}
+		if custom_tot > CUSTOM_ORDNANCE_CAP:
+			return {"ok": false, "msg": "Freighter ordnance manifest exceeds %d-missile capacity." % CUSTOM_ORDNANCE_CAP}
+		for mt in MissileTypesType.ORDER:
+			var q2 := int(manifest[mt])
+			if q2 > int(emp_stocks.get(mt, 0)):
+				return {"ok": false, "msg": "Need %d %s missiles in empire stockpile (have %d)." % [
+					q2, MissileTypesType.display_name(mt), int(emp_stocks.get(mt, 0))]}
+	else:
+		manifest["standard"] = int(pkg["missiles"])
+	var req_m := MissileTypesType.total_stocks(manifest)
 	var req_s := int(pkg["spares"])
 	var req_c := int(pkg["crew"])
-	if int(emp["missiles"]) < req_m:
+	if cargo_kind != "custom_ordnance" and req_m > 0 and int(emp["missiles"]) < req_m:
 		return {"ok": false, "msg": "Need %d Missiles in stockpile to load this convoy." % req_m}
 	if int(emp["spares"]) < req_s:
 		return {"ok": false, "msg": "Need %d Spares in stockpile to load this convoy." % req_s}
 	if int(bp["crew_pool"]) < req_c:
 		return {"ok": false, "msg": "Need %d trained Crew Ratings in BuPers pool." % req_c}
-	emp["missiles"] = int(emp["missiles"]) - req_m
+	if cargo_kind == "custom_ordnance":
+		for mt in MissileTypesType.ORDER:
+			BuLogType.take_empire_missiles(emp, mt, int(manifest[mt]))
+	elif req_m > 0:
+		# Draw Standard first, spilling over to other stocks only if Standard is short
+		var rem_m := req_m
+		manifest = MissileTypesType.empty_stocks()
+		for mt in MissileTypesType.ORDER:
+			if rem_m <= 0:
+				break
+			var tk := BuLogType.take_empire_missiles(emp, mt, rem_m)
+			manifest[mt] = tk
+			rem_m -= tk
 	emp["spares"] = int(emp["spares"]) - req_s
 	bp["crew_pool"] = int(bp["crew_pool"]) - req_c
 
@@ -138,6 +191,7 @@ static func dispatch_convoy(state, faction_id: String, origin_sys_id: String, ca
 		"faction": faction_id,
 		"cargo_kind": cargo_kind,
 		"missiles": req_m,
+		"missile_manifest": manifest,
 		"spares": req_s,
 		"crew": req_c,
 		"origin_sys_id": origin_sys_id,
@@ -179,11 +233,20 @@ static func cancel_convoy(state, faction_id: String, convoy_id: String) -> Dicti
 		return {"ok": false, "msg": "Not your convoy."}
 	var emp: Dictionary = state.empires[faction_id]
 	var bp: Dictionary = BuPersType.ensure_empire_bupers(state, faction_id)
-	# Refund 80% of loaded cargo on recall
-	var ref_m := roundi(float(cnv.get("missiles", 0)) * 0.80)
+	# Refund 80% of loaded cargo on recall back to each individual missile stockpile
+	var ref_m := 0
+	var man: Dictionary = cnv.get("missile_manifest", {})
+	if not man.is_empty():
+		for mt in MissileTypesType.ORDER:
+			var rm := roundi(float(man.get(mt, 0)) * 0.80)
+			if rm > 0:
+				BuLogType.add_empire_missiles(emp, mt, rm)
+				ref_m += rm
+	else:
+		ref_m = roundi(float(cnv.get("missiles", 0)) * 0.80)
+		BuLogType.add_empire_missiles(emp, "standard", ref_m)
 	var ref_s := roundi(float(cnv.get("spares", 0)) * 0.80)
 	var ref_c := int(cnv.get("crew", 0))
-	emp["missiles"] = int(emp["missiles"]) + ref_m
 	emp["spares"] = int(emp["spares"]) + ref_s
 	bp["crew_pool"] = int(bp["crew_pool"]) + ref_c
 	var esc_id := str(cnv.get("escort_fleet_id", ""))
@@ -278,12 +341,13 @@ static func step_days(state, dt_days: float) -> Dictionary:
 								"cargo": str(cnv["cargo_kind"]),
 								"fleet_id": str(cnv["target_fleet_id"]),
 								"sys_id": str(cnv["target_sys_id"]),
+								"manifest": (cnv.get("missile_manifest", {}) as Dictionary).duplicate(true),
 							})
 	for fid_rm in finished_ids:
 		state.convoys.erase(str(fid_rm))
 	for rspec in repeat_specs:
 		var rd: Dictionary = rspec
-		dispatch_convoy(state, str(rd["faction"]), str(rd["origin"]), str(rd["cargo"]), str(rd["fleet_id"]), str(rd["sys_id"]), "", true)
+		dispatch_convoy(state, str(rd["faction"]), str(rd["origin"]), str(rd["cargo"]), str(rd["fleet_id"]), str(rd["sys_id"]), "", true, rd.get("manifest", {}) as Dictionary)
 	# Also check mid-route system interceptions (including when a fleet arrives on a stationary/passing convoy)
 	for cid2 in state.convoys.keys():
 		var c2: Dictionary = state.convoys[cid2]
@@ -302,9 +366,13 @@ static func _deliver_convoy(state, cnv: Dictionary) -> void:
 	if emp.is_empty():
 		return
 	var bp: Dictionary = BuPersType.ensure_empire_bupers(state, fid)
-	var m_left := int(cnv.get("missiles", 0))
+	var man_left: Dictionary = (cnv.get("missile_manifest", {}) as Dictionary).duplicate(true)
+	if man_left.is_empty() and int(cnv.get("missiles", 0)) > 0:
+		man_left = MissileTypesType.empty_stocks()
+		man_left["standard"] = int(cnv.get("missiles", 0))
 	var s_left := int(cnv.get("spares", 0))
 	var c_left := int(cnv.get("crew", 0))
+	var is_custom_ord := str(cnv.get("cargo_kind", "")) == "custom_ordnance"
 	var targets: Array = []
 	var tfid := str(cnv.get("target_fleet_id", ""))
 	if tfid != "" and state.fleets.has(tfid):
@@ -321,14 +389,30 @@ static func _deliver_convoy(state, cnv: Dictionary) -> void:
 		for sh_item in (flt.get("ships", []) as Array):
 			var sh: Dictionary = sh_item
 			var touched := false
-			if m_left > 0 and (float(sh.get("mag_pct", 100.0)) < 99.5 or float(sh.get("cm_pct", 100.0)) < 99.5):
-				var need_m := maxi(15, roundi((200.0 - float(sh.get("mag_pct", 100.0)) - float(sh.get("cm_pct", 100.0))) * 0.6))
-				var used_m := mini(m_left, need_m)
-				var ratio_m := float(used_m) / float(maxi(1, need_m))
-				sh["mag_pct"] = minf(100.0, float(sh.get("mag_pct", 100.0)) + (100.0 - float(sh.get("mag_pct", 100.0))) * ratio_m)
-				sh["cm_pct"] = minf(100.0, float(sh.get("cm_pct", 100.0)) + (100.0 - float(sh.get("cm_pct", 100.0))) * ratio_m)
-				m_left -= used_m
-				touched = true
+			var cap := BuLogType.ship_magazine_capacity(state, sh)
+			var ord := BuLogType.ensure_ship_ordnance(state, sh)
+			if MissileTypesType.total_stocks(man_left) > 0 and cap > 0:
+				var empty_slots := maxi(0, cap - MissileTypesType.total_stocks(ord))
+				# For Custom Specialty Convoys, if a ship is already full of Standard rounds, swap Standard out so specialty missiles load aboard!
+				for mt in ["stealth", "ew", "extended", "probe", "standard"]:
+					var avail_mt := int(man_left.get(mt, 0))
+					if avail_mt <= 0:
+						continue
+					var load_n := mini(avail_mt, empty_slots)
+					if load_n <= 0 and is_custom_ord and mt != "standard" and int(ord.get("standard", 0)) > 0:
+						var swap_n := mini(avail_mt, int(ord["standard"]))
+						ord["standard"] = int(ord["standard"]) - swap_n
+						BuLogType.add_empire_missiles(emp, "standard", swap_n)
+						load_n = swap_n
+					if load_n > 0:
+						ord[mt] = int(ord.get(mt, 0)) + load_n
+						man_left[mt] = avail_mt - load_n
+						empty_slots = maxi(0, cap - MissileTypesType.total_stocks(ord))
+						touched = true
+				if touched:
+					sh["ordnance"] = ord
+					sh["mag_pct"] = clampf(100.0 * float(MissileTypesType.total_stocks(ord)) / float(maxi(1, cap)), 0.0, 100.0)
+					sh["cm_pct"] = minf(100.0, float(sh.get("cm_pct", 100.0)) + 45.0)
 			if s_left > 0 and float(sh.get("hull_pct", 100.0)) < 99.5:
 				var repair_cap := minf(35.0, 100.0 - float(sh.get("hull_pct", 100.0)))
 				var need_s := maxi(5, roundi(repair_cap * 0.5))
@@ -347,9 +431,11 @@ static func _deliver_convoy(state, cnv: Dictionary) -> void:
 				touched = true
 			if touched:
 				ships_helped += 1
-	# Return unused surplus safely to empire pool
-	if m_left > 0:
-		emp["missiles"] = int(emp["missiles"]) + m_left
+	# Return unused surplus safely to each matching empire stockpile
+	for mt in MissileTypesType.ORDER:
+		var rem_mt := int(man_left.get(mt, 0))
+		if rem_mt > 0:
+			BuLogType.add_empire_missiles(emp, mt, rem_mt)
 	if s_left > 0:
 		emp["spares"] = int(emp["spares"]) + s_left
 	if c_left > 0:
@@ -461,9 +547,19 @@ static func resolve_convoy_after_battle(state, enc_d: Dictionary, convoy_survive
 	var note := ""
 	if c_side == "hostile":
 		var p_emp: Dictionary = state.empires[str(state.player_faction)]
-		p_emp["missiles"] = int(p_emp["missiles"]) + loot_m
+		var man_l: Dictionary = cnv.get("missile_manifest", {})
+		var loot_m_tot := 0
+		if not man_l.is_empty():
+			for mt in MissileTypesType.ORDER:
+				var lm := roundi(float(man_l.get(mt, 0)) * 0.60)
+				if lm > 0:
+					BuLogType.add_empire_missiles(p_emp, mt, lm)
+					loot_m_tot += lm
+		else:
+			loot_m_tot = loot_m
+			BuLogType.add_empire_missiles(p_emp, "standard", loot_m_tot)
 		p_emp["spares"] = int(p_emp["spares"]) + loot_s
-		note = " Enemy %s destroyed (+%d Msl, +%d Spr captured)!" % [str(cnv["name"]), loot_m, loot_s]
+		note = " Enemy %s destroyed (+%d Msl, +%d Spr captured)!" % [str(cnv["name"]), loot_m_tot, loot_s]
 		OniSystemType.notify_trojan_capture(state, str(cnv.get("faction", "")))
 	else:
 		note = " Our supply convoy %s was lost with all cargo!" % str(cnv["name"])

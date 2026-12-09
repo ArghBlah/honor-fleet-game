@@ -89,10 +89,10 @@ Working with the owner
 
 ## 1. Status
 
-- Latest build: 114 (Slice 5 Timing & Polish: Realistic Complexity-Scaled Durations for Government Petitions [14-45d], Foreign Diplomatic Envoys [10-35d] & ONI Covert Operations [15-38d], plus Pulsing Clickable 'NEW ONI INTEL DOSSIERS READY' Star Map Cue; verified headlessly at 421/421 + 15/15 + 26/26, not yet run visually in Godot). `BUILD_LABEL` in playtest.gd reads 114.
+- Latest build: 115 (Right-Click Enemy Target Command Menu [Engage / Kite / Fire / EW / Board / Surrender], Captured Enemy Prize Ships Flowing Into 4X Fleets, and 5 Individual Specialty Missile Stockpiles with Per-World BuLog Ordnance Lines, Custom Specialty Convoy Manifests & Customizable Finite Per-Ship Magazines; verified headlessly at 434/434 + 15/15 + 26/26, not yet run visually in Godot). `BUILD_LABEL` in playtest.gd reads 115.
 - Next on the owner's 2026-12-06 list: item 6, Engage orders (right-click an enemy, the captain chooses how to attack), then linked salvos and the surrender rework.
 - Scenario: chosen on the deployment screen, 1-12 ships per side (default Falcon + Apollo vs Chanson, 200 hexes).
-- playtest.gd is ~14,804 lines (14,804 at Build 114; 14,804 at Build 113; 14,804 at Build 112; 14,784 at Build 111; 14,751 at Build 110; 14,696 at Build 109; 14,522 at Build 108; 14,327 at Build 107; 14,329 at Build 106; 14,254 at Build 105; 14,182 at Build 104; 14,129 at Build 103; 14,011 at Build 102; 13,939 at Build 101; 13,842 at Build 100; 13,707 at Build 99; 13,392 at Build 98; 13,357 at Build 97; 13,050 at Build 96; 12,799 at Build 95; 12,477 at Build 94; 12,320 at Build 93; 11,983 at Build 92; 11,946 at Build 91; 11,862 at Build 90; 11,768 at Build 89; 11,404 at Build 88; 11,155 at Build 82; 10,935 at Build 81; 10,639 at Build 80; 11,661 at Build 79; 11,474 at Build 78; 11,375 at Build 77; 11,137 at Build 76; 10,545 at Build 75; 10,317 at Build 74; 9,167 at Build 64). Owner (2026-12-07): consolidate playtest.gd at a later date; features first for now. Extracted so far:
+- playtest.gd is ~14,858 lines (14,858 at Build 115; 14,804 at Build 114; 14,804 at Build 113; 14,804 at Build 112; 14,784 at Build 111; 14,751 at Build 110; 14,696 at Build 109; 14,522 at Build 108; 14,327 at Build 107; 14,329 at Build 106; 14,254 at Build 105; 14,182 at Build 104; 14,129 at Build 103; 14,011 at Build 102; 13,939 at Build 101; 13,842 at Build 100; 13,707 at Build 99; 13,392 at Build 98; 13,357 at Build 97; 13,050 at Build 96; 12,799 at Build 95; 12,477 at Build 94; 12,320 at Build 93; 11,983 at Build 92; 11,946 at Build 91; 11,862 at Build 90; 11,768 at Build 89; 11,404 at Build 88; 11,155 at Build 82; 10,935 at Build 81; 10,639 at Build 80; 11,661 at Build 79; 11,474 at Build 78; 11,375 at Build 77; 11,137 at Build 76; 10,545 at Build 75; 10,317 at Build 74; 9,167 at Build 64). Owner (2026-12-07): consolidate playtest.gd at a later date; features first for now. Extracted so far:
   Build 89: combat/stealth (rules only);
   Build 80 (host-reference modules, see "Build 80" below): combat/boarding_ops, strike_ops, ship_menu_ops, enemy_fire_ops, engineering_ops;
   combat/boarding (Build 76, rules only), combat/cm_planner and combat/ship_explosion (Build 70), ui/ship_silhouette (Build 69), combat/fire_distribution (Build 68), ui/command_icons (Build 67), combat/silent_running (Build 65),
@@ -117,6 +117,36 @@ Working with the owner
   on the battle log to pin it down.
 
 ### Build history since the notes were consolidated
+
+- Build 115 (Right-Click Enemy Engage Orders, 4X Captured Prize Ships & Individual Specialty Missile
+  Stockpiles / Production / Custom Convoys; 2026-12-09; verified headlessly, not yet run visually in
+  Godot):
+  - **Right-Click Enemy Target Command Menu** (`scripts/combat/ship_menu_ops.gd`,
+    `scripts/playtest.gd`): selecting 1+ friendly warships and right-clicking any detected (or struck/
+    boardable) enemy ship opens a dedicated Target Command Menu: `Attack / Engage Target`,
+    `Stand-Off Attack (Kite)`, `Fire Missile Salvo Now`, `Launch EW / Jammer Salvo`, `Board with
+    Marines`, `Demand Surrender`, `Active Ping / Illuminate`, and `Clear Standing Orders`.
+  - **Captured Prize Ships Join 4X Strategic Fleets** (`scripts/strategic/strategic_state.gd`,
+    `scripts/playtest.gd`): enemy warships captured by Marines during a strategic battle transfer
+    into the player's victorious fleet as real `[Prize]` warships (keeping true `class_id`, damage,
+    remaining ordnance, and receiving BuPers prize crew staffing + `+3.5%` Gov Approval).
+  - **5 Individual Empire Missile Stockpiles & BuLog Specialty Production**
+    (`scripts/combat/missile_types.gd`, `scripts/strategic/bulog_system.gd`,
+    `scripts/strategic/ui/bulog_panel.gd`, `scripts/strategic/strategic_map_ui.gd`): empires track
+    separate inventories for `Standard`, `Extended-Range (EXT)`, `Stealth (STL)`, `EW / Jammer`, and
+    `Intel Probe`. Every owned star system has a selectable **Ordnance Line** manufacturing specialty
+    rounds at slower realistic rates (`EXT 0.55x`, `STL 0.40x`, `EW 0.45x`, `PRB 0.60x`).
+  - **Custom Per-Missile-Type Convoys & Finite Per-Ship Loadouts**
+    (`scripts/strategic/logistics_convoys.gd`, `scripts/strategic/ui/ship_dossier_modal.gd`,
+    `scripts/playtest.gd`, `scripts/combat/enemy_fire_ops.gd`): BuLog Military Convoys now offer a
+    **Custom Specialty Ordnance Manifest** (exact `Std / EXT / STL / EW / PRB` quantities up to 400);
+    warships carry finite per-type magazines (default ~75% Standard / ~25% specialty, customizable
+    up to 100% Stealth in Ship Status Dossier when orbiting a friendly system, enforced & shown live
+    in the tactical missile dropdown for both player and AI).
+  - Upgraded `StrategicState` saves to `version: 6` with seamless `v1-v5 -> v6` migration.
+  - Headless verification: `headless_tests.gd` 434/434 (+13 new Build 115 checks),
+    `fire_distribution_tests.gd` 15/15, `silent_running_tests.gd` 26/26, `playtest.gd --check-only`
+    0 errors.
 
 - Build 114 (Slice 5 Timing Realism & ONI Dossier Notification Cue; 2026-12-09; verified headlessly,
   not yet run visually in Godot):
@@ -2499,10 +2529,10 @@ Answered 2026-12-06: search time is 5 to 10 game minutes (30 to 60 ten-second tu
     provide an easy, scannable ship status panel showing crew & officer grades/traits, weapons
     loadout, remaining missiles & CMs, and hull/subsystem damage at a glance (great synergy with
     Slice 3's Modular Ship Designer).
-21. Specialty Missile Per-Ship Loadout Limits & Production (owner, 2026-12-09; future backlog):
-    cap the number of specialty missiles (EW/ECM, decoy, recon, penetrator, etc.) carried aboard
-    each warship rather than unlimited swapping, and add specialty missile production/allocation
-    at strategic BuLog production sites (plus convoy resupply of specialty ordnance).
+21. Specialty Missile Per-Ship Loadout Limits & Production (owner, 2026-12-09; BUILT in Build 115 — verify in Godot):
+    individual empire stockpiles for Standard, EXT, Stealth, EW & Probe missiles; per-world BuLog
+    Ordnance Line manufacturing (slower specialty rates); Custom Specialty Ordnance Convoys; and
+    customizable finite per-ship magazines (default ~75/25, up to 100% Stealth if manufactured!).
 
 ## 6e. Requested 2026-12-05 (morning, after Build 65): fire control, missiles, strategic layer (not scheduled)
 

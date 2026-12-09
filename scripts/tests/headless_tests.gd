@@ -124,6 +124,7 @@ func _initialize() -> void:
 	_test_build_111_ship_designer_and_polish()
 	_test_build_112_living_galaxy_slice4()
 	_test_build_113_statecraft_and_oni_slice5()
+	_test_build_115_engage_prizes_and_specialty_ordnance()
 	print("Headless tests: %d passed, %d failed." % [passes, failures])
 	quit(1 if failures > 0 else 0)
 
@@ -1691,8 +1692,9 @@ func _test_build_113_statecraft_and_oni_slice5() -> void:
 	OniSystemType.stage_operation(st, "manticore", "syndicate_sweep", "haven", "", "standard")
 	var saved_v5 := st.to_dict()
 	var st_re := StrategicStateType.new()
-	_check(int(saved_v5["version"]) == 5 and st_re.from_dict(saved_v5) and DiplomacySystemType.get_treaty(st_re, "manticore", "silesia") == "trade" and ((st_re.oni["staged_ops"] as Array).size() == 1),
-		"Build 113 Save: v5 campaign save preserves relations, treaties, politics, and active ONI ops/quests")
+	var re_ok5 := st_re.from_dict(saved_v5)
+	_check(int(saved_v5["version"]) >= 5 and re_ok5 and DiplomacySystemType.get_treaty(st_re, "manticore", "silesia") == "trade" and ((st_re.oni["staged_ops"] as Array).size() == 1),
+		"Build 113 Save: v5+ campaign save preserves relations, treaties, politics, and active ONI ops/quests")
 	var dp := DiplomacyPanelType.new()
 	dp._ready()
 	dp.refresh(st_re)
@@ -1729,6 +1731,119 @@ func _test_build_113_statecraft_and_oni_slice5() -> void:
 		"Build 113 Crash Fix: ShipCard & SalvoCard safely skip PopupPanel tooltip children during queue_redraw()")
 	sc_test.free()
 	sv_test.free()
+
+
+func _test_build_115_engage_prizes_and_specialty_ordnance() -> void:
+	# 1. Per-ship finite specialty stocks (~75% Standard / ~25% specialty) & AI fallback when depleted
+	var def_st := MissileTypesType.default_ship_stocks(200)
+	var tot_st := MissileTypesType.total_stocks(def_st)
+	_check(tot_st == 200 and int(def_st["standard"]) >= 140 and int(def_st["stealth"]) > 0 and int(def_st["ew"]) > 0 and int(def_st["extended"]) > 0,
+		"Build 115 Ordnance: default ship magazine allocates ~75% Standard and ~25% mixed specialty missiles")
+	var mock_sh := {"magazine": 200, "magazine_max": 200, "missile_stocks": def_st.duplicate()}
+	var pre_stl := MissileTypesType.stock_of(mock_sh, "stealth")
+	var used_stl := MissileTypesType.consume_stock(mock_sh, "stealth", 5)
+	_check(used_stl == 5 and MissileTypesType.stock_of(mock_sh, "stealth") == pre_stl - 5,
+		"Build 115 Ordnance: consuming specialty rounds decrements exact per-type magazine stock")
+	var ai_rng := RandomNumberGenerator.new()
+	ai_rng.seed = 42
+	var no_ext_stocks := {"standard": 100, "extended": 0, "stealth": 0, "ew": 0, "probe": 0}
+	_check(MissileTypesType.choose_ai_type(260.0, 200.0, 0.8, true, true, false, ai_rng, no_ext_stocks) == "standard",
+		"Build 115 Ordnance: AI falls back to Standard when finite specialty missile stocks are depleted")
+
+	# 2. Individual 5 Empire Stockpiles + Per-System Ordnance Line Production (Stealth 0.40x rate!)
+	var st := StrategicStateType.new()
+	st.new_campaign("manticore", 1905)
+	var m_emp: Dictionary = st.empires["manticore"]
+	var emp_ms := BuLogType.ensure_missile_stocks(m_emp)
+	_check(int(emp_ms["standard"]) > 0 and int(emp_ms["stealth"]) > 0 and int(emp_ms["ew"]) > 0 and int(m_emp["missiles"]) == MissileTypesType.total_stocks(emp_ms),
+		"Build 115 BuLog: empire maintains 5 individual missile stockpiles synced to total missiles")
+	var sph_s: Dictionary = st.systems["sphinx"]
+	var std_out := int(BuLogType.system_monthly_output(st, sph_s, "manticore")["missiles"])
+	var set_stl := BuLogType.set_system_ordnance_line(st, "manticore", "sphinx", "stealth")
+	var stl_row := BuLogType.system_monthly_output(st, sph_s, "manticore")
+	var stl_bd: Dictionary = stl_row["missile_breakdown"]
+	_check(bool(set_stl["ok"]) and int(stl_bd["stealth"]) > 0 and int(stl_bd["standard"]) == 0 and int(stl_bd["stealth"]) < roundi(float(std_out) * 0.50),
+		"Build 115 BuLog: retooling a star system to Stealth produces Stealth missiles at slower 0.40x rate")
+
+	# 3. Loading a Capital Ship with 100% Stealth Missiles (expensive, requires stockpile!)
+	var home_flt: Dictionary = st.fleets["flt_1"]
+	var reliant_sh: Dictionary = (home_flt["ships"] as Array)[0] # Reliant BB (520 cap)
+	var cap_r := BuLogType.ship_magazine_capacity(st, reliant_sh)
+	var all_stealth := {"standard": 0, "extended": 0, "stealth": cap_r, "ew": 0, "probe": 0}
+	var fail_load := BuLogType.load_ship_ordnance(st, "manticore", "flt_1", str(reliant_sh["uid"]), all_stealth)
+	_check(not bool(fail_load["ok"]), "Build 115 Loadout: cannot load 100% Stealth without enough Stealth missiles in empire stockpile")
+	BuLogType.add_empire_missiles(m_emp, "stealth", cap_r + 100)
+	var ok_load := BuLogType.load_ship_ordnance(st, "manticore", "flt_1", str(reliant_sh["uid"]), all_stealth)
+	_check(bool(ok_load["ok"]) and int((reliant_sh["ordnance"] as Dictionary)["stealth"]) == cap_r and int((reliant_sh["ordnance"] as Dictionary)["standard"]) == 0,
+		"Build 115 Loadout: capital ship can be loaded 100% with Stealth missiles once empire manufactures enough")
+
+	# 4. Custom Per-Missile-Type Military Supply Convoy Delivery to Forward Fleet
+	BuLogType.add_empire_missiles(m_emp, "ew", 200)
+	var bas_flt: Dictionary = st.fleets["flt_2"] # Basilisk Picket @ basilisk
+	var bas_sh0: Dictionary = (bas_flt["ships"] as Array)[0]
+	var ew_before := int((bas_sh0["ordnance"] as Dictionary).get("ew", 0))
+	var emp_ew_b4 := int((m_emp["missile_stocks"] as Dictionary)["ew"])
+	var c_manifest := {"standard": 20, "extended": 0, "stealth": 30, "ew": 40, "probe": 0}
+	var c_disp := LogisticsConvoysType.dispatch_convoy(st, "manticore", "manticore", "custom_ordnance", "flt_2", "", "", false, c_manifest)
+	_check(bool(c_disp["ok"]) and int((m_emp["missile_stocks"] as Dictionary)["ew"]) == emp_ew_b4 - 40,
+		"Build 115 Convoy: Custom Specialty Ordnance convoy deducts exact per-type quantities from empire stockpiles")
+	st.step_days(1.0) # Wormhole Manticore -> Basilisk is 0.25d
+	_check(int((bas_sh0["ordnance"] as Dictionary).get("ew", 0)) > ew_before,
+		"Build 115 Convoy: Custom Specialty Ordnance convoy delivers specialty EW/Stealth rounds into forward fleet")
+
+	# 5. Captured Enemy Prize Ship Transfers Into Player's 4X Strategic Fleet!
+	var hav_flt: Dictionary = st.fleets["flt_6"] # Lovat Strike Wing (Haven)
+	var hav_sh0: Dictionary = (hav_flt["ships"] as Array)[0]
+	var hav_uid := str(hav_sh0["uid"])
+	var hav_cid := str(hav_sh0["class_id"])
+	var pre_home_cnt := (home_flt["ships"] as Array).size()
+	var pre_appr := float(m_emp["approval"])
+	var enc_prize := {
+		"system_id": "lovat",
+		"system_name": "Lovat",
+		"player_fleet_id": "flt_1",
+		"player_fleet_ids": ["flt_1"],
+		"hostile_fleet_id": "flt_6",
+		"hostile_fleet_ids": ["flt_6"],
+		"hostile_faction": "haven",
+	}
+	st.apply_tactical_result(enc_prize, {
+		"outcome": "won",
+		"friendly_status": {},
+		"hostile_status": {
+			hav_uid: {"alive": false, "withdrawn": false, "struck": true, "captured": true, "captured_by": "friendly", "hull_pct": 42.0, "mag_pct": 30.0, "cm_pct": 20.0},
+		},
+	})
+	var prize_found := false
+	for psh_i in (home_flt["ships"] as Array):
+		var psh: Dictionary = psh_i
+		if bool(psh.get("prize", false)) and str(psh["class_id"]) == hav_cid:
+			prize_found = true
+			break
+	_check((home_flt["ships"] as Array).size() == pre_home_cnt + 1 and prize_found and float(m_emp["approval"]) > pre_appr,
+		"Build 115 Prize Capture: enemy warship captured by Marines joins player's strategic fleet as a real Prize!")
+
+	# 6. v6 Save/Load round-trip + UI smoke tests (BuLogPanel Custom Manifest & ShipDossierModal Loadout)
+	var sv6 := st.to_dict()
+	var st_re := StrategicStateType.new()
+	var ok_re := st_re.from_dict(sv6)
+	_check(int(sv6["version"]) == 6 and ok_re and (st_re.empires["manticore"] as Dictionary).has("missile_stocks"),
+		"Build 115 Save: v6 save/load round-trip preserves 5 individual missile stockpiles & ship ordnance")
+	var blp := BuLogPanelType.new()
+	blp._ready()
+	blp.refresh(st_re)
+	blp.active_mode = "convoys"
+	blp.refresh(st_re)
+	_check(blp.stocks_lbl.text.contains("Stealth") and blp.custom_ord_spins.size() == 5,
+		"Build 115 UI: BuLogPanel displays all 5 missile stockpiles and Custom Convoy Manifest spinners cleanly")
+	blp.free()
+	var sdm := ShipDossierModalType.new()
+	sdm._ready()
+	sdm.open_for_ship(st_re, str(reliant_sh["uid"]))
+	_check(sdm.ord_spins.size() == 5 and int((sdm.ord_spins["stealth"] as SpinBox).value) == cap_r,
+		"Build 115 UI: ShipDossierModal displays & edits per-ship specialty missile loadout cleanly")
+	sdm.free()
+
 
 
 

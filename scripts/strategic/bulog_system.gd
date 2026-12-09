@@ -1,11 +1,15 @@
-# Build 109 (Slice 2): Bureau of Logistics (BuLog) — World Production Focuses, Depots & Fleet Resupply.
+# Build 109/115 (Slices 2 & Specialty Ordnance): Bureau of Logistics (BuLog) —
+# World Production Focuses, Per-System Ordnance Lines, 5 Individual Missile Stockpiles,
+# Naval Depots, Ship Magazine Loading & Fleet Resupply.
 # Pure simulation logic with no SceneTree/Control dependencies.
 class_name BuLogSystem
 extends RefCounted
 
 const BuResType = preload("res://scripts/strategic/bures_system.gd")
+const MissileTypesType = preload("res://scripts/combat/missile_types.gd")
 
 const FOCUS_ORDER := ["balanced", "munitions", "spares", "commerce", "hull_parts"]
+const ORDNANCE_LINE_ORDER := ["standard", "mixed", "extended", "stealth", "ew", "probe"]
 const MAX_DEPOT_LEVEL := 3
 const DEPOT_UPGRADE_COSTS := {
 	2: {"cr": 280, "spares": 60},
@@ -16,6 +20,23 @@ const EMERGENCY_MISSILES_QTY := 250
 const EMERGENCY_MISSILES_CR := 140
 const EMERGENCY_SPARES_QTY := 60
 const EMERGENCY_SPARES_CR := 160
+
+const CLASS_MAG_CAPACITY := {
+	"gryf": 96, "falcon": 120, "bastogne": 128, "dolch": 128, "liberator": 110, "cheslav": 128,
+	"courageous": 160, "brilliance": 170, "nachtschatten": 180, "wroclaw": 175, "apollo": 190, "conqueror": 200,
+	"telmach": 250, "crusader": 270, "prince_consort": 280, "emden": 290, "jarmon": 280, "sword": 320, "star_knight": 340,
+	"mars_b": 420, "silesia": 440, "reliant": 520, "mendelssohn": 520, "astra": 760,
+	"starhauler": 0, "pegasus": 0, "daedalus": 80, "schronienie": 432,
+}
+
+const ORDNANCE_LINE_DEFS := {
+	"standard": {"label": "Standard Only", "desc": "100% Standard anti-ship missiles (full production volume)."},
+	"mixed": {"label": "Balanced Mix", "desc": "60% Standard + 40% split across EXT, Stealth, EW & Probe (slower specialty output)."},
+	"extended": {"label": "Extended-Range", "desc": "100% Extended-Range multi-stage missiles (0.55x volume)."},
+	"stealth": {"label": "Stealth Missiles", "desc": "100% Low-emission Stealth missiles (0.40x volume — slow & specialized)."},
+	"ew": {"label": "EW / Jammers", "desc": "100% EM-interference EW warheads (0.45x volume)."},
+	"probe": {"label": "Intel Probes", "desc": "100% Telemetry Intel Probe missiles (0.60x volume)."},
+}
 
 const FOCUS_DEFS := {
 	"balanced": {
@@ -68,7 +89,160 @@ static func init_systems(state) -> void:
 		if not FOCUS_DEFS.has(foc):
 			foc = "balanced"
 		s["prod_focus"] = foc
+		var oline := str(s.get("ordnance_line", ""))
+		if not ORDNANCE_LINE_DEFS.has(oline):
+			# Capital/shipyard worlds default to Balanced Mix; secondary worlds default to Standard
+			oline = "mixed" if bool(s.get("shipyard", false)) else "standard"
+		s["ordnance_line"] = oline
 		s["depot_level"] = clampi(int(s.get("depot_level", 1)), 1, MAX_DEPOT_LEVEL)
+
+
+static func ensure_missile_stocks(emp: Dictionary) -> Dictionary:
+	if emp.is_empty():
+		return MissileTypesType.empty_stocks()
+	if not emp.has("missile_stocks") or typeof(emp["missile_stocks"]) != TYPE_DICTIONARY or (emp["missile_stocks"] as Dictionary).is_empty():
+		var legacy_tot := maxi(0, int(emp.get("missiles", 1500)))
+		var ext_n := roundi(float(legacy_tot) * 0.10)
+		var stl_n := roundi(float(legacy_tot) * 0.07)
+		var ew_n := roundi(float(legacy_tot) * 0.06)
+		var prb_n := roundi(float(legacy_tot) * 0.05)
+		var std_n := maxi(0, legacy_tot - ext_n - stl_n - ew_n - prb_n)
+		emp["missile_stocks"] = {
+			"standard": std_n,
+			"extended": ext_n,
+			"stealth": stl_n,
+			"ew": ew_n,
+			"probe": prb_n,
+		}
+	else:
+		emp["missile_stocks"] = MissileTypesType.sanitize_stocks(emp["missile_stocks"] as Dictionary, 999999)
+		if emp.has("missiles"):
+			var raw_m := maxi(0, int(emp["missiles"]))
+			var cur_t := MissileTypesType.total_stocks(emp["missile_stocks"] as Dictionary)
+			if raw_m != cur_t:
+				var st_d: Dictionary = emp["missile_stocks"]
+				if raw_m > cur_t:
+					st_d["standard"] = int(st_d["standard"]) + (raw_m - cur_t)
+				elif cur_t > 0:
+					var scale := float(raw_m) / float(cur_t)
+					for mt in MissileTypesType.ORDER:
+						st_d[mt] = roundi(float(st_d[mt]) * scale)
+					var fix_d := raw_m - MissileTypesType.total_stocks(st_d)
+					st_d["standard"] = maxi(0, int(st_d["standard"]) + fix_d)
+	sync_empire_missile_total(emp)
+	return emp["missile_stocks"] as Dictionary
+
+
+static func sync_empire_missile_total(emp: Dictionary) -> int:
+	if emp.is_empty() or not emp.has("missile_stocks"):
+		return 0
+	var tot := MissileTypesType.total_stocks(emp["missile_stocks"] as Dictionary)
+	emp["missiles"] = tot
+	return tot
+
+
+static func add_empire_missiles(emp: Dictionary, type_id: String, qty: int) -> void:
+	if emp.is_empty() or qty == 0:
+		return
+	var stocks := ensure_missile_stocks(emp)
+	var k := type_id if MissileTypesType.SPECS.has(type_id) else "standard"
+	stocks[k] = maxi(0, int(stocks.get(k, 0)) + qty)
+	sync_empire_missile_total(emp)
+
+
+static func take_empire_missiles(emp: Dictionary, type_id: String, qty: int) -> int:
+	if emp.is_empty() or qty <= 0:
+		return 0
+	var stocks := ensure_missile_stocks(emp)
+	var k := type_id if MissileTypesType.SPECS.has(type_id) else "standard"
+	var avail := maxi(0, int(stocks.get(k, 0)))
+	var taken := mini(avail, qty)
+	stocks[k] = avail - taken
+	sync_empire_missile_total(emp)
+	return taken
+
+
+static func ship_magazine_capacity(state, ship: Dictionary) -> int:
+	var cid := str(ship.get("class_id", "falcon"))
+	if state != null and state.custom_designs.has(cid):
+		var cd: Dictionary = state.custom_designs[cid]
+		var tubes := int(cd.get("broadside_missiles", 4)) * 2 + int(cd.get("chase_missiles", 0)) * 2
+		var depth := int(cd.get("salvo_depth", 16))
+		return maxi(32, tubes * depth)
+	return int(CLASS_MAG_CAPACITY.get(cid, 180))
+
+
+static func ensure_ship_ordnance(state, ship: Dictionary) -> Dictionary:
+	var cap := ship_magazine_capacity(state, ship)
+	if cap <= 0:
+		ship["ordnance"] = MissileTypesType.empty_stocks()
+		return ship["ordnance"] as Dictionary
+	if not ship.has("ordnance") or typeof(ship["ordnance"]) != TYPE_DICTIONARY or (ship["ordnance"] as Dictionary).is_empty():
+		var fill := roundi(float(cap) * clampf(float(ship.get("mag_pct", 100.0)), 0.0, 100.0) / 100.0)
+		ship["ordnance"] = MissileTypesType.default_ship_stocks(fill)
+	else:
+		ship["ordnance"] = MissileTypesType.sanitize_stocks(ship["ordnance"] as Dictionary, cap)
+		var expected_m := roundi(float(cap) * clampf(float(ship.get("mag_pct", 100.0)), 0.0, 100.0) / 100.0)
+		var cur_ord: Dictionary = ship["ordnance"]
+		var cur_tot := MissileTypesType.total_stocks(cur_ord)
+		if absi(cur_tot - expected_m) > 2:
+			if expected_m <= 0:
+				ship["ordnance"] = MissileTypesType.empty_stocks()
+			elif cur_tot <= 0:
+				ship["ordnance"] = MissileTypesType.default_ship_stocks(expected_m)
+			else:
+				var sc := float(expected_m) / float(cur_tot)
+				for mt in MissileTypesType.ORDER:
+					cur_ord[mt] = roundi(float(cur_ord[mt]) * sc)
+				var diff := expected_m - MissileTypesType.total_stocks(cur_ord)
+				cur_ord["standard"] = maxi(0, int(cur_ord["standard"]) + diff)
+				ship["ordnance"] = MissileTypesType.sanitize_stocks(cur_ord, cap)
+	return ship["ordnance"] as Dictionary
+
+
+static func load_ship_ordnance(state, faction_id: String, fleet_id: String, ship_uid: String, desired: Dictionary) -> Dictionary:
+	if not state.empires.has(faction_id) or not state.fleets.has(fleet_id):
+		return {"ok": false, "msg": "Invalid fleet or empire."}
+	var flt: Dictionary = state.fleets[fleet_id]
+	if str(flt.get("faction", "")) != faction_id or str(flt.get("transit_to", "")) != "":
+		return {"ok": false, "msg": "Ship must be stationed at a friendly star system to change missile loadout."}
+	var sys: Dictionary = state.systems.get(str(flt.get("system_id", "")), {})
+	if sys.is_empty() or str(sys.get("owner", "")) != faction_id:
+		return {"ok": false, "msg": "Ship must orbit a friendly star system to reload magazines."}
+	var ship: Dictionary = {}
+	for sh in (flt.get("ships", []) as Array):
+		if str((sh as Dictionary).get("uid", "")) == ship_uid:
+			ship = sh
+			break
+	if ship.is_empty():
+		return {"ok": false, "msg": "Warship not found in fleet."}
+	var cap := ship_magazine_capacity(state, ship)
+	var clean_des := MissileTypesType.empty_stocks()
+	var req_total := 0
+	for mt in MissileTypesType.ORDER:
+		var v := maxi(0, int(desired.get(mt, 0)))
+		clean_des[mt] = v
+		req_total += v
+	if req_total > cap:
+		return {"ok": false, "msg": "Requested %d missiles exceeds %s magazine capacity (%d)." % [req_total, str(ship["name"]), cap]}
+	var emp: Dictionary = state.empires[faction_id]
+	var emp_stocks := ensure_missile_stocks(emp)
+	var cur_ord := ensure_ship_ordnance(state, ship)
+	# First validate every missile type has enough empire stockpile for any net increase!
+	for mt in MissileTypesType.ORDER:
+		var delta := int(clean_des[mt]) - int(cur_ord.get(mt, 0))
+		if delta > 0 and int(emp_stocks.get(mt, 0)) < delta:
+			return {"ok": false, "msg": "Need %d more %s missiles in empire stockpile (have %d)." % [
+				delta, MissileTypesType.display_name(mt), int(emp_stocks.get(mt, 0))]}
+	# Apply exact swap (returning unloaded rounds back into empire stockpiles!)
+	for mt in MissileTypesType.ORDER:
+		var delta2 := int(clean_des[mt]) - int(cur_ord.get(mt, 0))
+		emp_stocks[mt] = maxi(0, int(emp_stocks.get(mt, 0)) - delta2)
+		cur_ord[mt] = int(clean_des[mt])
+	ship["ordnance"] = cur_ord
+	ship["mag_pct"] = clampf(100.0 * float(req_total) / float(maxi(1, cap)), 0.0, 100.0)
+	sync_empire_missile_total(emp)
+	return {"ok": true, "msg": "Updated %s magazine loadout (%d / %d missiles loaded)." % [str(ship["name"]), req_total, cap]}
 
 
 static func set_system_focus(state, faction_id: String, sys_id: String, focus_id: String) -> Dictionary:
@@ -82,6 +256,17 @@ static func set_system_focus(state, faction_id: String, sys_id: String, focus_id
 	s["prod_focus"] = focus_id
 	var flbl := str((FOCUS_DEFS[focus_id] as Dictionary)["label"])
 	return {"ok": true, "msg": "%s switched to %s focus." % [str(s["name"]), flbl]}
+
+
+static func set_system_ordnance_line(state, faction_id: String, sys_id: String, line_id: String) -> Dictionary:
+	if not ORDNANCE_LINE_DEFS.has(line_id) or not state.systems.has(sys_id):
+		return {"ok": false, "msg": "Invalid system or ordnance line."}
+	var s: Dictionary = state.systems[sys_id]
+	if str(s.get("owner", "")) != faction_id:
+		return {"ok": false, "msg": "System is not controlled by your empire."}
+	s["ordnance_line"] = line_id
+	var lbl := str((ORDNANCE_LINE_DEFS[line_id] as Dictionary)["label"])
+	return {"ok": true, "msg": "%s ordnance factories retooled to %s." % [str(s["name"]), lbl]}
 
 
 static func depot_upgrade_cost(cur_level: int) -> Dictionary:
@@ -118,14 +303,6 @@ static func emergency_procurement(state, faction_id: String, kind: String) -> Di
 	if not state.empires.has(faction_id):
 		return {"ok": false, "msg": "Unknown empire."}
 	var emp: Dictionary = state.empires[faction_id]
-	if kind == "missiles":
-		if float(emp["treasury"]) < float(EMERGENCY_MISSILES_CR):
-			return {"ok": false, "msg": "Need %d Cr for emergency missile contract." % EMERGENCY_MISSILES_CR}
-		emp["treasury"] = float(emp["treasury"]) - float(EMERGENCY_MISSILES_CR)
-		emp["missiles"] = int(emp["missiles"]) + EMERGENCY_MISSILES_QTY
-		if faction_id == state.player_faction:
-			state.add_log("BuLog: Emergency procurement delivered +%d missiles (%d Cr)." % [EMERGENCY_MISSILES_QTY, EMERGENCY_MISSILES_CR], "econ")
-		return {"ok": true, "msg": "Purchased +%d Missiles for %d Cr." % [EMERGENCY_MISSILES_QTY, EMERGENCY_MISSILES_CR]}
 	if kind == "spares":
 		if float(emp["treasury"]) < float(EMERGENCY_SPARES_CR):
 			return {"ok": false, "msg": "Need %d Cr for emergency spares contract." % EMERGENCY_SPARES_CR}
@@ -134,6 +311,18 @@ static func emergency_procurement(state, faction_id: String, kind: String) -> Di
 		if faction_id == state.player_faction:
 			state.add_log("BuLog: Emergency procurement delivered +%d spares (%d Cr)." % [EMERGENCY_SPARES_QTY, EMERGENCY_SPARES_CR], "econ")
 		return {"ok": true, "msg": "Purchased +%d Spares for %d Cr." % [EMERGENCY_SPARES_QTY, EMERGENCY_SPARES_CR]}
+	var m_type := "standard" if kind == "missiles" else kind
+	if MissileTypesType.SPECS.has(m_type):
+		var sp: Dictionary = MissileTypesType.SPECS[m_type]
+		var qty := int(sp["emerg_qty"])
+		var cr := int(sp["emerg_cr"])
+		if float(emp["treasury"]) < float(cr):
+			return {"ok": false, "msg": "Need %d Cr for emergency %s missile contract." % [cr, str(sp["name"])]}
+		emp["treasury"] = float(emp["treasury"]) - float(cr)
+		add_empire_missiles(emp, m_type, qty)
+		if faction_id == state.player_faction:
+			state.add_log("BuLog: Emergency contract delivered +%d %s missiles (%d Cr)." % [qty, str(sp["name"]), cr], "econ")
+		return {"ok": true, "msg": "Purchased +%d %s Missiles for %d Cr." % [qty, str(sp["name"]), cr]}
 	return {"ok": false, "msg": "Unknown supply type."}
 
 
@@ -149,34 +338,51 @@ static func resupply_fleet_now(state, faction_id: String, fleet_id: String) -> D
 	if sys.is_empty() or str(sys.get("owner", "")) != faction_id:
 		return {"ok": false, "msg": "Fleet must orbit a friendly star system to rearm."}
 	var emp: Dictionary = state.empires[faction_id]
+	var emp_stocks := ensure_missile_stocks(emp)
 	var total_used := 0
 	var ships_rearmed := 0
 	for sh in (flt.get("ships", []) as Array):
 		var s_dict: Dictionary = sh
-		var m_def := maxf(0.0, 100.0 - float(s_dict.get("mag_pct", 100.0)))
+		var cap := ship_magazine_capacity(state, s_dict)
+		var ord := ensure_ship_ordnance(state, s_dict)
+		var cur_tot := MissileTypesType.total_stocks(ord)
+		var m_def := maxi(0, cap - cur_tot)
 		var c_def := maxf(0.0, 100.0 - float(s_dict.get("cm_pct", 100.0)))
-		if m_def <= 0.5 and c_def <= 0.5:
+		if m_def <= 0 and c_def <= 0.5:
 			continue
-		var need := maxi(10, roundi((m_def + c_def * 0.5) * 0.8))
-		var avail := int(emp["missiles"])
-		if avail <= 0:
-			break
-		if avail >= need:
-			emp["missiles"] = avail - need
-			s_dict["mag_pct"] = 100.0
-			s_dict["cm_pct"] = 100.0
-			total_used += need
+		var target_mix := MissileTypesType.default_ship_stocks(cap)
+		var loaded_this := 0
+		for mt in MissileTypesType.ORDER:
+			var want := maxi(0, int(target_mix[mt]) - int(ord.get(mt, 0)))
+			if want <= 0:
+				continue
+			var take := mini(want, int(emp_stocks.get(mt, 0)))
+			if take > 0:
+				emp_stocks[mt] = int(emp_stocks[mt]) - take
+				ord[mt] = int(ord[mt]) + take
+				loaded_this += take
+		# Fill any remaining empty magazine slots with Standard rounds if available
+		var still_empty := maxi(0, cap - MissileTypesType.total_stocks(ord))
+		if still_empty > 0 and int(emp_stocks.get("standard", 0)) > 0:
+			var fill_s := mini(still_empty, int(emp_stocks["standard"]))
+			emp_stocks["standard"] = int(emp_stocks["standard"]) - fill_s
+			ord["standard"] = int(ord["standard"]) + fill_s
+			loaded_this += fill_s
+		if c_def > 0.5:
+			var cm_need := maxi(5, roundi(c_def * 0.35))
+			var cm_take := mini(cm_need, int(emp_stocks.get("standard", 0)))
+			if cm_take > 0:
+				emp_stocks["standard"] = int(emp_stocks["standard"]) - cm_take
+				s_dict["cm_pct"] = minf(100.0, float(s_dict.get("cm_pct", 100.0)) + c_def * (float(cm_take) / float(cm_need)))
+				loaded_this += cm_take
+		if loaded_this > 0:
+			s_dict["ordnance"] = ord
+			s_dict["mag_pct"] = clampf(100.0 * float(MissileTypesType.total_stocks(ord)) / float(maxi(1, cap)), 0.0, 100.0)
+			total_used += loaded_this
 			ships_rearmed += 1
-		else:
-			var frac := float(avail) / float(need)
-			s_dict["mag_pct"] = minf(100.0, float(s_dict.get("mag_pct", 100.0)) + m_def * frac)
-			s_dict["cm_pct"] = minf(100.0, float(s_dict.get("cm_pct", 100.0)) + c_def * frac)
-			emp["missiles"] = 0
-			total_used += avail
-			ships_rearmed += 1
-			break
+	sync_empire_missile_total(emp)
 	if ships_rearmed == 0:
-		return {"ok": false, "msg": "%s magazines are already full (or missile stockpile is empty)." % str(flt["name"])}
+		return {"ok": false, "msg": "%s magazines are already full (or missile stockpiles are empty)." % str(flt["name"])}
 	return {"ok": true, "msg": "Rearmed %d ship(s) in %s using %d missiles." % [ships_rearmed, str(flt["name"]), total_used]}
 
 
@@ -185,6 +391,9 @@ static func system_monthly_output(state, sys: Dictionary, faction_id: String) ->
 	var emp: Dictionary = state.empires.get(faction_id, {})
 	var foc_id := str(sys.get("prod_focus", "balanced"))
 	var f_spec: Dictionary = FOCUS_DEFS.get(foc_id, FOCUS_DEFS["balanced"])
+	var oline := str(sys.get("ordnance_line", "standard"))
+	if not ORDNANCE_LINE_DEFS.has(oline):
+		oline = "standard"
 	var depot_lv := clampi(int(sys.get("depot_level", 1)), 1, MAX_DEPOT_LEVEL)
 	var depot_mult := 1.0 + 0.25 * float(depot_lv - 1)
 	var tech_yield := BuResType.logistics_yield_mult(emp)
@@ -194,15 +403,27 @@ static func system_monthly_output(state, sys: Dictionary, faction_id: String) ->
 	var raid_spr_mult := 0.50 if raid_spr_mo > 0 else 1.0
 	var raid_yard_mult := 0.65 if raid_spr_mo > 0 else 1.0
 	var econ_cr := float(sys.get("econ", 0)) * float(fdef.get("trade_mult", 1.0)) * 0.25 * float(f_spec["econ_mult"])
-	var msl := roundi(float(sys.get("msl_prod", 0)) * float(f_spec["msl_mult"]) * depot_mult * tech_yield * raid_msl_mult)
+	var base_msl := float(sys.get("msl_prod", 0)) * float(f_spec["msl_mult"]) * depot_mult * tech_yield * raid_msl_mult
+	var bd := MissileTypesType.empty_stocks()
+	if oline == "mixed":
+		bd["standard"] = roundi(base_msl * 0.60)
+		bd["extended"] = roundi(base_msl * 0.12 * MissileTypesType.prod_mult("extended"))
+		bd["stealth"] = roundi(base_msl * 0.11 * MissileTypesType.prod_mult("stealth"))
+		bd["ew"] = roundi(base_msl * 0.10 * MissileTypesType.prod_mult("ew"))
+		bd["probe"] = roundi(base_msl * 0.07 * MissileTypesType.prod_mult("probe"))
+	else:
+		bd[oline] = roundi(base_msl * MissileTypesType.prod_mult(oline))
+	var msl := MissileTypesType.total_stocks(bd)
 	var spr := roundi(float(sys.get("spares_prod", 0)) * float(f_spec["spares_mult"]) * depot_mult * tech_yield * raid_spr_mult)
 	return {
 		"sys_id": str(sys.get("id", "")),
 		"name": str(sys.get("name", "")),
 		"focus": foc_id,
+		"ordnance_line": oline,
 		"depot_level": depot_lv,
 		"econ_cr": econ_cr,
 		"missiles": msl,
+		"missile_breakdown": bd,
 		"spares": spr,
 		"yard_mult": float(f_spec["yard_mult"]) * raid_yard_mult,
 		"raid_msl_months": raid_msl_mo,
@@ -214,6 +435,7 @@ static func projected_monthly_output(state, faction_id: String) -> Dictionary:
 	var total_cr := 0.0
 	var total_msl := 0
 	var total_spr := 0
+	var total_bd := MissileTypesType.empty_stocks()
 	var rows: Array = []
 	for sid in state.systems.keys():
 		var sys: Dictionary = state.systems[sid]
@@ -223,6 +445,9 @@ static func projected_monthly_output(state, faction_id: String) -> Dictionary:
 		total_cr += float(row["econ_cr"])
 		total_msl += int(row["missiles"])
 		total_spr += int(row["spares"])
+		var rbd: Dictionary = row["missile_breakdown"]
+		for mt in MissileTypesType.ORDER:
+			total_bd[mt] = int(total_bd[mt]) + int(rbd.get(mt, 0))
 		rows.append(row)
 	var trade_bonus_mult := 1.0
 	var pacts := 0
@@ -241,6 +466,7 @@ static func projected_monthly_output(state, faction_id: String) -> Dictionary:
 	return {
 		"econ_cr": total_cr,
 		"missiles": total_msl,
+		"missile_breakdown": total_bd,
 		"spares": total_spr,
 		"trade_bonus_mult": trade_bonus_mult,
 		"by_system": rows,

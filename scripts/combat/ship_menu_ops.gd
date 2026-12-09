@@ -8,8 +8,21 @@ extends RefCounted
 const CommandIconsType = preload("res://scripts/ui/command_icons.gd")
 const SilentRunningType = preload("res://scripts/combat/silent_running.gd")
 const StealthType = preload("res://scripts/combat/stealth.gd")   # Build 89
+const MissileTypesType = preload("res://scripts/combat/missile_types.gd") # Build 115
+
+const EMENU_ENGAGE := 1
+const EMENU_STANDOFF := 2
+const EMENU_FIRE_NOW := 3
+const EMENU_FIRE_EW := 4
+const EMENU_BOARD := 5
+const EMENU_DEMAND := 6
+const EMENU_PING := 7
+const EMENU_CLEAR := 8
 
 var g
+var enemy_menu: PopupMenu
+var enemy_menu_target_id := ""
+var enemy_menu_screen_pos := Vector2.ZERO
 var form_sub: PopupMenu
 var spacing_sub: PopupMenu
 var wedge_sub: PopupMenu
@@ -38,6 +51,10 @@ func _build_ship_menu() -> void:
 	g.ship_menu.add_theme_constant_override("icon_max_width", g.CMD_ICON_PX)
 	g.ship_menu.id_pressed.connect(_on_ship_menu)
 	g.add_child(g.ship_menu)
+	enemy_menu = PopupMenu.new()
+	enemy_menu.add_theme_constant_override("icon_max_width", g.CMD_ICON_PX)
+	enemy_menu.id_pressed.connect(_on_enemy_menu)
+	g.add_child(enemy_menu)
 	form_sub = _make_submenu("FormationSub")
 	spacing_sub = _make_submenu("SpacingSub")
 	wedge_sub = _make_submenu("WedgeSub")
@@ -171,6 +188,117 @@ func _open_ship_menu(key: String, at: Vector2) -> void:
 	g.ship_menu.add_icon_item(g._icon("silent"), stealth_text, g.MENU_STEALTH)
 
 	_popup_clamped(at)
+
+
+# Build 115: Right-clicking any detected (or struck/boardable) enemy ship opens a direct Target Command Menu
+# for the currently selected friendly ship(s)!
+func _open_enemy_target_menu(enemy: Dictionary, screen_pos: Vector2, global_at: Vector2) -> void:
+	if g.state != "plan" or g.replay_mode or enemy.is_empty():
+		return
+	var active: Dictionary = g._active_friendly()
+	if active.is_empty() or not bool(active.get("alive", false)):
+		return
+	enemy_menu_target_id = str(enemy.get("id", ""))
+	enemy_menu_screen_pos = screen_pos
+	enemy_menu.clear()
+
+	var grp: Array = g._posture_ships()
+	var grp_tag := " (%d ships)" % grp.size() if grp.size() > 1 else ""
+	var e_name := str(g._display_name(enemy)) if g.has_method("_display_name") else str(enemy.get("name", "Enemy"))
+	var is_alive := bool(enemy.get("alive", false))
+	var is_struck := bool(enemy.get("struck", false))
+	var is_captured := bool(enemy.get("captured", false))
+	var status_tag := " [STRUCK]" if (is_struck and not is_captured) else (" [CAPTURED]" if is_captured else "")
+	enemy_menu.add_separator("TARGET: %s%s — Orders for %s%s" % [e_name, status_tag, str(active["name"]), grp_tag])
+
+	if is_alive and not is_captured:
+		enemy_menu.add_icon_item(g._icon("broadside"), "Attack / Engage Target (auto-maneuver & fire)", EMENU_ENGAGE)
+		enemy_menu.add_icon_item(g._icon("broadside"), "Stand-Off Attack (long-range kite & fire)", EMENU_STANDOFF)
+		var cur_mt := str(g._selected_missile_type())
+		var mt_lbl := MissileTypesType.display_name(cur_mt)
+		var total_cur_mt := 0
+		var total_ew := 0
+		for sh_i in grp:
+			total_cur_mt += MissileTypesType.stock_of(sh_i as Dictionary, cur_mt)
+			total_ew += MissileTypesType.stock_of(sh_i as Dictionary, "ew")
+		enemy_menu.add_item("Fire %s Missile Salvo Now (%d aboard)" % [mt_lbl, total_cur_mt], EMENU_FIRE_NOW)
+		enemy_menu.set_item_disabled(enemy_menu.get_item_index(EMENU_FIRE_NOW), total_cur_mt <= 0)
+		enemy_menu.add_item("Launch EW / Jammer Salvo (%d aboard)" % total_ew, EMENU_FIRE_EW)
+		enemy_menu.set_item_disabled(enemy_menu.get_item_index(EMENU_FIRE_EW), total_ew <= 0)
+		enemy_menu.add_separator("Tactical Actions")
+		enemy_menu.add_item("Demand Surrender (light-speed ultimatum)", EMENU_DEMAND)
+		enemy_menu.add_item("Active Ping / Illuminate Target", EMENU_PING)
+
+	if not is_captured and (is_alive or is_struck):
+		var b_lbl := "Board with Marines (Capture Prize!)" if is_struck else "Board with Marines (assault craft)"
+		enemy_menu.add_item(b_lbl, EMENU_BOARD)
+
+	enemy_menu.add_separator("Helm")
+	enemy_menu.add_item("Clear Standing Orders (Return to Manual)", EMENU_CLEAR)
+	_popup_menu_clamped(enemy_menu, global_at)
+
+
+func _on_enemy_menu(id: int) -> void:
+	var enemy: Dictionary = g._ship(enemy_menu_target_id)
+	if enemy.is_empty():
+		return
+	var grp: Array = g._posture_ships()
+	var e_id := str(enemy["id"])
+	if id == EMENU_ENGAGE:
+		g.player_target_id = e_id
+		for sh_i in grp:
+			(sh_i as Dictionary)["order_target_id"] = e_id
+		g._set_standing_order("engage")
+	elif id == EMENU_STANDOFF:
+		g.player_target_id = e_id
+		for sh_i in grp:
+			(sh_i as Dictionary)["order_target_id"] = e_id
+		g._set_standing_order("standoff")
+	elif id == EMENU_FIRE_NOW:
+		g.player_target_id = e_id
+		for sh_i in grp:
+			(sh_i as Dictionary)["order_target_id"] = e_id
+		g._on_launch()
+	elif id == EMENU_FIRE_EW:
+		g.player_target_id = e_id
+		for sh_i in grp:
+			(sh_i as Dictionary)["order_target_id"] = e_id
+		var ew_idx: int = MissileTypesType.ORDER.find("ew")
+		var prev_idx: int = int(g.missile_type_option.selected) if g.missile_type_option != null else 0
+		if g.missile_type_option != null and ew_idx >= 0:
+			g.missile_type_option.select(ew_idx)
+		g._on_launch()
+		if g.missile_type_option != null:
+			g.missile_type_option.select(prev_idx)
+	elif id == EMENU_BOARD:
+		g.player_target_id = e_id
+		g.boarding_ops._aim_board(enemy_menu_screen_pos)
+	elif id == EMENU_DEMAND:
+		g.player_target_id = e_id
+		g.strike_ops._on_demand_pressed()
+	elif id == EMENU_PING:
+		g._on_ping_pressed()
+	elif id == EMENU_CLEAR:
+		for sh_i in grp:
+			(sh_i as Dictionary).erase("order_target_id")
+		g._set_standing_order("none")
+	g._update_status()
+	g.queue_redraw()
+
+
+func _popup_menu_clamped(menu: PopupMenu, at: Vector2) -> void:
+	var margin := 10
+	var bounds := _menu_bounds()
+	var origin := _canvas_to_menu_pos(at)
+	menu.max_size = Vector2i(maxi(240, bounds.size.x - margin * 2), maxi(220, bounds.size.y - margin * 2))
+	menu.reset_size()
+	var est := menu.get_contents_minimum_size()
+	var w := maxi(int(menu.size.x), int(est.x))
+	var h := mini(maxi(int(menu.size.y), int(est.y)), bounds.size.y - margin * 2)
+	var px := clampi(origin.x, bounds.position.x + margin, maxi(bounds.position.x + margin, bounds.end.x - w - margin))
+	var py := clampi(origin.y, bounds.position.y + margin, maxi(bounds.position.y + margin, bounds.end.y - h - margin))
+	menu.position = Vector2i(px, py)
+	menu.popup()
 
 
 # Build 91: convert canvas click coordinates into the popup's actual coordinate space (embedded

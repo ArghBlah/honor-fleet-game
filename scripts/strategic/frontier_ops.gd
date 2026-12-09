@@ -3,6 +3,8 @@
 class_name FrontierOps
 extends RefCounted
 
+const BuLogType = preload("res://scripts/strategic/bulog_system.gd")
+
 const CLAIM_COST_CR := 950
 const CLAIM_COST_SPARES := 220
 const CLAIM_BUILD_DAYS := 180.0
@@ -82,8 +84,12 @@ static func raid_enemy_depot(state, faction_id: String, sys_id: String, target_k
 	if target_kind == "munitions":
 		var raw_dmg := int(state.rng.randi_range(180, 320))
 		if not v_emp.is_empty():
-			destroyed = mini(int(v_emp["missiles"]), raw_dmg)
-			v_emp["missiles"] = maxi(0, int(v_emp["missiles"]) - raw_dmg)
+			destroyed = BuLogType.take_empire_missiles(v_emp, "standard", raw_dmg)
+			if destroyed < raw_dmg:
+				for mt_r in ["extended", "stealth", "ew", "probe"]:
+					if destroyed >= raw_dmg:
+						break
+					destroyed += BuLogType.take_empire_missiles(v_emp, mt_r, raw_dmg - destroyed)
 		else:
 			destroyed = raw_dmg
 		s["raid_msl_months"] = RAID_PENALTY_MONTHS
@@ -255,7 +261,7 @@ static func resolve_pirate_base_destroyed(state, sys_id: String, victor_faction:
 		var emp: Dictionary = state.empires[victor_faction]
 		emp["treasury"] = float(emp["treasury"]) + float(PIRATE_BASE_LOOT_CR)
 		emp["spares"] = int(emp["spares"]) + PIRATE_BASE_LOOT_SPARES
-		emp["missiles"] = int(emp["missiles"]) + PIRATE_BASE_LOOT_MISSILES
+		BuLogType.add_empire_missiles(emp, "standard", PIRATE_BASE_LOOT_MISSILES)
 		emp["approval"] = clampf(float(emp["approval"]) + PIRATE_BASE_APPROVAL_BONUS, 5.0, 100.0)
 	var note := " %s Pirate Base DESTROYED! Seized +%d Cr, +%d Spares, +%d Missiles (+%.0f%% Gov Approval) — system now clear to claim!" % [
 		str(s["name"]), PIRATE_BASE_LOOT_CR, PIRATE_BASE_LOOT_SPARES, PIRATE_BASE_LOOT_MISSILES, PIRATE_BASE_APPROVAL_BONUS]

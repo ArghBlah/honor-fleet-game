@@ -386,7 +386,7 @@ func _ai_assign_special_missiles() -> void:
 			var r_now: float = Vector2(s["pos"]).distance_to(Vector2(tgt["pos"]))
 			var lead_ok: bool = float(order["t"]) < 1.0 and not ew_sent_for.has(tid)
 			var fouled_now: bool = bool(g._sensors_fouled(tgt))
-			var pick: String = MissileTypesType.choose_ai_type(r_now, std_range, mag_frac, lead_ok, is_light, fouled_now, g.damage_rng)
+			var pick: String = MissileTypesType.choose_ai_type(r_now, std_range, mag_frac, lead_ok, is_light, fouled_now, g.damage_rng, MissileTypesType.ensure_ship_stocks(s))
 			order["missile_type"] = pick
 			if pick == "ew":
 				ew_sent_for[tid] = true

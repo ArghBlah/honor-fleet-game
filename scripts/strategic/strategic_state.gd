@@ -16,6 +16,7 @@ const FrontierOpsType = preload("res://scripts/strategic/frontier_ops.gd")
 const DiplomacySystemType = preload("res://scripts/strategic/diplomacy_system.gd")
 const PoliticsSystemType = preload("res://scripts/strategic/politics_system.gd")
 const OniSystemType = preload("res://scripts/strategic/oni_system.gd")
+const MissileTypesType = preload("res://scripts/combat/missile_types.gd")
 
 const SAVE_PATH := "user://strategic_campaign.json"
 const START_YEAR := 1905
@@ -333,11 +334,16 @@ func _init_slice2_systems() -> void:
 		var emp: Dictionary = empires[f_str]
 		emp["treasury"] = maxf(0.0, float(emp.get("treasury", 0.0)))
 		emp["missiles"] = maxi(0, int(emp.get("missiles", 0)))
+		BuLogType.ensure_missile_stocks(emp)
 		emp["spares"] = maxi(0, int(emp.get("spares", 0)))
 		emp["approval"] = clampf(float(emp.get("approval", 60.0)), 5.0, 100.0)
 		BuResType.ensure_empire_bures(emp, f_str)
 		BudgetLedgerType.ensure_empire_ledger(emp)
 	BuPersType.init_all_empires(self)
+	for flt_id in fleets.keys():
+		var flt: Dictionary = fleets[flt_id]
+		for sh_i in (flt.get("ships", []) as Array):
+			BuLogType.ensure_ship_ordnance(self, sh_i as Dictionary)
 	FrontierOpsType.init_frontier(self)
 	CivilianTrafficType.init_traffic(self)
 	DiplomacySystemType.init_diplomacy(self)
@@ -794,12 +800,18 @@ func _run_monthly_tick() -> void:
 		var proj := BuLogType.projected_monthly_output(self, fid)
 		var m_econ := float(proj["econ_cr"])
 		var m_msl := int(proj["missiles"])
+		var m_bd: Dictionary = proj.get("missile_breakdown", {})
 		var m_spr := int(proj["spares"])
 		emp["treasury"] = float(emp["treasury"]) + m_econ
-		emp["missiles"] = int(emp["missiles"]) + m_msl
+		for mt in MissileTypesType.ORDER:
+			var add_q := int(m_bd.get(mt, 0))
+			if add_q > 0:
+				BuLogType.add_empire_missiles(emp, mt, add_q)
 		emp["spares"] = int(emp["spares"]) + m_spr
 		if fid == player_faction:
-			add_log("Monthly BuLog report: +%d Cr trade, +%d missiles, +%d spares." % [roundi(m_econ), m_msl, m_spr], "econ")
+			add_log("Monthly BuLog report: +%d Cr trade, +%d missiles (Std %d / EXT %d / STL %d / EW %d / PRB %d), +%d spares." % [
+				roundi(m_econ), m_msl, int(m_bd.get("standard", 0)), int(m_bd.get("extended", 0)),
+				int(m_bd.get("stealth", 0)), int(m_bd.get("ew", 0)), int(m_bd.get("probe", 0)), m_spr], "econ")
 	# Monthly BuPers crew intake/WIA recovery, BuRes undirected R&D, and AI yard builds
 	BuPersType.monthly_tick(self)
 	BuResType.monthly_tick(self)
@@ -832,10 +844,15 @@ func _run_monthly_tick() -> void:
 			if not is_yard and float(sh_d["hull_pct"]) < 100.0 and int(emp["spares"]) >= 5:
 				sh_d["hull_pct"] = minf(100.0, float(sh_d["hull_pct"]) + 8.0)
 				emp["spares"] = maxi(0, int(emp["spares"]) - 5)
-			if float(sh_d["mag_pct"]) < 100.0 and int(emp["missiles"]) >= 40:
-				sh_d["mag_pct"] = minf(100.0, float(sh_d["mag_pct"]) + rearm_rate)
-				sh_d["cm_pct"] = minf(100.0, float(sh_d["cm_pct"]) + rearm_rate)
-				emp["missiles"] = maxi(0, int(emp["missiles"]) - 40)
+			if float(sh_d["mag_pct"]) < 100.0 and int(emp["missiles"]) >= 20:
+				var tk_m := BuLogType.take_empire_missiles(emp, "standard", 40)
+				if tk_m > 0:
+					sh_d["mag_pct"] = minf(100.0, float(sh_d["mag_pct"]) + rearm_rate)
+					sh_d["cm_pct"] = minf(100.0, float(sh_d["cm_pct"]) + rearm_rate)
+					var ord := BuLogType.ensure_ship_ordnance(self, sh_d)
+					var cap_s := BuLogType.ship_magazine_capacity(self, sh_d)
+					ord["standard"] = mini(cap_s, int(ord.get("standard", 0)) + tk_m)
+					sh_d["ordnance"] = ord
 
 
 func _run_annual_budget_tick() -> void:
@@ -1079,6 +1096,9 @@ func apply_tactical_result(enc: Dictionary, result: Dictionary) -> String:
 					sh["hull_pct"] = clampf(float(st.get("hull_pct", 100.0)), 5.0, 100.0)
 					sh["mag_pct"] = clampf(float(st.get("mag_pct", 100.0)), 0.0, 100.0)
 					sh["cm_pct"] = clampf(float(st.get("cm_pct", 100.0)), 0.0, 100.0)
+					if st.has("missile_stocks") and typeof(st["missile_stocks"]) == TYPE_DICTIONARY:
+						var cap_f := BuLogType.ship_magazine_capacity(self, sh)
+						sh["ordnance"] = MissileTypesType.sanitize_stocks(st["missile_stocks"] as Dictionary, cap_f)
 					_sync_post_battle_staff(sh, st, true)
 					updated_p.append(sh)
 				else:
@@ -1090,6 +1110,7 @@ func apply_tactical_result(enc: Dictionary, result: Dictionary) -> String:
 			fleets.erase(pf_id)
 	var enemy_fleets_left := 0
 	var wiped_names := PackedStringArray()
+	var captured_prizes: Array = []
 	for hf_id in hf_ids:
 		var hf: Dictionary = fleets.get(hf_id, {})
 		if hf.is_empty():
@@ -1100,10 +1121,36 @@ func apply_tactical_result(enc: Dictionary, result: Dictionary) -> String:
 			var uid := str(sh["uid"])
 			if h_status.has(uid):
 				var st: Dictionary = h_status[uid]
-				if bool(st.get("alive", false)) or bool(st.get("withdrawn", false)):
+				if bool(st.get("captured", false)) and str(st.get("captured_by", "")) == "friendly":
+					# Build 115: Captured Prize Ship transfers into the player's victorious fleet!
+					var p_pref := str((FACTION_DEFS.get(player_faction, FACTION_DEFS["manticore"]) as Dictionary)["prefix"])
+					var prize_rec := {
+						"uid": "ship_%d" % next_ship_uid,
+						"name": "%s %s [Prize]" % [p_pref, str(sh["name"]).replace("PNS ", "").replace("SMS ", "").replace("SCS ", "").replace("CRS ", "").replace("HMS ", "")],
+						"class_id": str(sh["class_id"]),
+						"hull_pct": clampf(float(st.get("hull_pct", 30.0)), 10.0, 100.0),
+						"mag_pct": clampf(float(st.get("mag_pct", 25.0)), 0.0, 100.0),
+						"cm_pct": clampf(float(st.get("cm_pct", 25.0)), 0.0, 100.0),
+						"impeller_damage": 0,
+						"kills": 0,
+						"prize": true,
+					}
+					next_ship_uid += 1
+					if st.has("missile_stocks") and typeof(st["missile_stocks"]) == TYPE_DICTIONARY:
+						var cap_pr := BuLogType.ship_magazine_capacity(self, prize_rec)
+						prize_rec["ordnance"] = MissileTypesType.sanitize_stocks(st["missile_stocks"] as Dictionary, cap_pr)
+					else:
+						BuLogType.ensure_ship_ordnance(self, prize_rec)
+					BuPersType.ensure_ship_staffing(self, prize_rec, player_faction)
+					captured_prizes.append(prize_rec)
+					h_lost += 1
+				elif bool(st.get("alive", false)) or bool(st.get("withdrawn", false)):
 					sh["hull_pct"] = clampf(float(st.get("hull_pct", 100.0)), 5.0, 100.0)
 					sh["mag_pct"] = clampf(float(st.get("mag_pct", 100.0)), 0.0, 100.0)
 					sh["cm_pct"] = clampf(float(st.get("cm_pct", 100.0)), 0.0, 100.0)
+					if st.has("missile_stocks") and typeof(st["missile_stocks"]) == TYPE_DICTIONARY:
+						var cap_h := BuLogType.ship_magazine_capacity(self, sh)
+						sh["ordnance"] = MissileTypesType.sanitize_stocks(st["missile_stocks"] as Dictionary, cap_h)
 					_sync_post_battle_staff(sh, st, false)
 					updated_h.append(sh)
 				else:
@@ -1116,6 +1163,23 @@ func apply_tactical_result(enc: Dictionary, result: Dictionary) -> String:
 			wiped_names.append(hf_name)
 		else:
 			enemy_fleets_left += 1
+	var prize_note := ""
+	if not captured_prizes.is_empty():
+		var dest_pf: Dictionary = {}
+		for pf_id2 in pf_ids:
+			if fleets.has(pf_id2):
+				dest_pf = fleets[pf_id2]
+				break
+		if not dest_pf.is_empty():
+			var p_arr: Array = dest_pf["ships"]
+			var p_n_list := PackedStringArray()
+			for pr in captured_prizes:
+				p_arr.append(pr)
+				p_n_list.append(str((pr as Dictionary)["name"]))
+			dest_pf["ships"] = p_arr
+			prize_note = " CAPTURED PRIZE(S): %s joined %s!" % [", ".join(p_n_list), str(dest_pf["name"])]
+			add_log("PRIZE CAPTURED: Marines seized %s — escorted into %s (+%.1f%% Gov Approval)!" % [
+				", ".join(p_n_list), str(dest_pf["name"]), float(captured_prizes.size()) * 3.5], "econ")
 	var won := str(result.get("outcome", "lost")) == "won"
 	if won:
 		for hf_id in hf_ids:
@@ -1151,13 +1215,13 @@ func apply_tactical_result(enc: Dictionary, result: Dictionary) -> String:
 		if sys_ow2 == str(enc_d.get("hostile_faction", "")):
 			OniSystemType.notify_trojan_capture(self, sys_ow2)
 	var emp: Dictionary = empires[player_faction]
-	var appr_delta := (5.0 if won else -6.5) - float(p_lost) * 2.5
+	var appr_delta := (5.0 if won else -6.5) - float(p_lost) * 2.5 + float(captured_prizes.size()) * 3.5
 	emp["approval"] = clampf(float(emp["approval"]) + appr_delta, 5.0, 100.0)
 	var wipe_note := ""
 	if not wiped_names.is_empty():
 		wipe_note = " %s wiped out!" % ", ".join(wiped_names)
-	var msg := "Battle of %s (Commanded): %s! Friendly lost %d, Enemy lost %d.%s%s (Gov Approval %+.0f%%)" % [
-		str(enc_d.get("system_name", "?")), "VICTORY" if won else "DEFEAT", p_lost, h_lost, wipe_note, special_note, appr_delta]
+	var msg := "Battle of %s (Commanded): %s! Friendly lost %d, Enemy lost %d.%s%s%s (Gov Approval %+.0f%%)" % [
+		str(enc_d.get("system_name", "?")), "VICTORY" if won else "DEFEAT", p_lost, h_lost, wipe_note, prize_note, special_note, appr_delta]
 	add_log(msg, "battle")
 	save_to_disk()
 	return msg
@@ -1228,7 +1292,7 @@ func to_dict() -> Dictionary:
 		cnv["world_pos"] = {"x": nwp.x, "y": nwp.y}
 		cnv_out[cid] = cnv
 	return {
-		"version": 5,
+		"version": 6,
 		"galaxy_seed": galaxy_seed,
 		"player_faction": player_faction,
 		"day_float": day_float,

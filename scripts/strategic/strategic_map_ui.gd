@@ -843,9 +843,16 @@ func _refresh_all() -> void:
 	treasury_lbl.text = "%d" % roundi(float(emp["treasury"]))
 	treasury_pill.tooltip_text = "Treasury: %d Cr\nBase Annual Budget: %d Cr/yr\nProjected Full-Year Net: %+d Cr/yr\n(Click to open Budget Ledger)" % [
 		roundi(float(emp["treasury"])), roundi(float(emp["annual_budget"])), roundi(float(b_proj["full_year_net_est"]))]
+	var emp_ms := BuLogType.ensure_missile_stocks(emp)
+	var mbd: Dictionary = m_out.get("missile_breakdown", {})
 	missiles_lbl.text = "%d" % int(emp["missiles"])
-	missiles_pill.tooltip_text = "Missile Stockpile: %d (+%d/mo)\nUsed to rearm warships & countermissiles at friendly systems.\n(Click to open BuLog)" % [
-		int(emp["missiles"]), int(m_out["missiles"])]
+	missiles_pill.tooltip_text = "Total Missile Stockpile: %d (+%d/mo)\n• Standard: %d (+%d/mo)\n• Extended-Range (EXT): %d (+%d/mo)\n• Stealth (STL): %d (+%d/mo)\n• EW / Jammer (EW): %d (+%d/mo)\n• Intel Probe (PRB): %d (+%d/mo)\n(Click to open BuLog & set per-world Ordnance Lines)" % [
+		int(emp["missiles"]), int(m_out["missiles"]),
+		int(emp_ms["standard"]), int(mbd.get("standard", 0)),
+		int(emp_ms["extended"]), int(mbd.get("extended", 0)),
+		int(emp_ms["stealth"]), int(mbd.get("stealth", 0)),
+		int(emp_ms["ew"]), int(mbd.get("ew", 0)),
+		int(emp_ms["probe"]), int(mbd.get("probe", 0))]
 	spares_lbl.text = "%d" % int(emp["spares"])
 	spares_pill.tooltip_text = "Spares Stockpile: %d (+%d/mo)\nUsed for ship construction, drydock/field repairs, slipway expansion & depot upgrades.\n(Click to open BuLog)" % [
 		int(emp["spares"]), int(m_out["spares"])]

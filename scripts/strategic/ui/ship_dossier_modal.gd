@@ -6,6 +6,8 @@ const StrategicStateType = preload("res://scripts/strategic/strategic_state.gd")
 const ShipDesignerType = preload("res://scripts/strategic/ship_designer.gd")
 const BuShipsType = preload("res://scripts/strategic/buships_system.gd")
 const BuPersType = preload("res://scripts/strategic/bupers_system.gd")
+const BuLogType = preload("res://scripts/strategic/bulog_system.gd")
+const MissileTypesType = preload("res://scripts/combat/missile_types.gd")
 const OfficerTraitsType = preload("res://scripts/combat/officer_traits.gd")
 const OfficerPersonalityType = preload("res://scripts/combat/officer_personality.gd")
 const HitGridPreviewType = preload("res://scripts/strategic/ui/hit_grid_preview.gd")
@@ -23,6 +25,9 @@ var bars_box: VBoxContainer
 var tech_box: RichTextLabel
 var grid_preview: HitGridPreviewType
 var crew_box: RichTextLabel
+var ord_spins: Dictionary = {}
+var ord_status_lbl: Label
+var ord_apply_btn: Button
 var refit_row: HBoxContainer
 var refit_opt: OptionButton
 var refit_btn: Button
@@ -140,6 +145,48 @@ func _build_ui() -> void:
 	crew_box.add_theme_font_size_override("normal_font_size", 12)
 	rv.add_child(crew_box)
 
+	# Build 115: Per-Ship Specialty Missile Magazine Loadout Editor
+	rv.add_child(HSeparator.new())
+	var ol_hdr := Label.new()
+	ol_hdr.text = "MISSILE MAGAZINE LOADOUT (Customizable at Friendly Systems)"
+	ol_hdr.add_theme_font_size_override("font_size", 11)
+	ol_hdr.add_theme_color_override("font_color", Color(0.58, 0.92, 1.0))
+	rv.add_child(ol_hdr)
+	var ord_grid := GridContainer.new()
+	ord_grid.columns = 5
+	ord_grid.add_theme_constant_override("h_separation", 6)
+	ord_grid.add_theme_constant_override("v_separation", 4)
+	rv.add_child(ord_grid)
+	for mt in MissileTypesType.ORDER:
+		var vb_m := VBoxContainer.new()
+		ord_grid.add_child(vb_m)
+		var l_m := Label.new()
+		l_m.text = "Std" if mt == "standard" else MissileTypesType.short_tag(mt)
+		l_m.add_theme_font_size_override("font_size", 11)
+		l_m.tooltip_text = str((MissileTypesType.SPECS[mt] as Dictionary)["desc"])
+		vb_m.add_child(l_m)
+		var sp_m := SpinBox.new()
+		sp_m.min_value = 0
+		sp_m.max_value = 900
+		sp_m.step = 5
+		sp_m.custom_minimum_size = Vector2(68.0, 0.0)
+		sp_m.tooltip_text = str((MissileTypesType.SPECS[mt] as Dictionary)["desc"])
+		vb_m.add_child(sp_m)
+		ord_spins[mt] = sp_m
+	var ord_foot := HBoxContainer.new()
+	ord_foot.add_theme_constant_override("separation", 8)
+	rv.add_child(ord_foot)
+	ord_status_lbl = Label.new()
+	ord_status_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ord_status_lbl.add_theme_font_size_override("font_size", 11)
+	ord_status_lbl.add_theme_color_override("font_color", Color(0.84, 0.92, 0.98))
+	ord_foot.add_child(ord_status_lbl)
+	ord_apply_btn = Button.new()
+	ord_apply_btn.text = "Apply Loadout"
+	ord_apply_btn.modulate = Color(0.55, 1.0, 0.78)
+	ord_apply_btn.pressed.connect(_on_apply_ordnance_pressed)
+	ord_foot.add_child(ord_apply_btn)
+
 	root.add_child(HSeparator.new())
 
 	# Bottom: Drydock Refit Bar
@@ -213,6 +260,8 @@ func refresh() -> void:
 		badges += " [CUSTOM]"
 	if bool(ship.get("refitting", false)):
 		badges += " [REFITTING]"
+	if bool(ship.get("prize", false)):
+		badges += " [PRIZE]"
 	var sys_name := str((state.systems.get(str(flt["system_id"]), {}) as Dictionary).get("name", "?"))
 	title_lbl.text = "%s — %s%s  (%s @ %s)" % [str(ship["name"]), state.class_label_for(cid), badges, str(flt["name"]), sys_name]
 
@@ -222,10 +271,12 @@ func refresh() -> void:
 	var mag_p := float(ship.get("mag_pct", 100.0))
 	var cm_p := float(ship.get("cm_pct", 100.0))
 	var crew_p := float(ship.get("crew_pct", 100.0))
-	var m_max := int(prof["missiles_max"])
+	var m_max := BuLogType.ship_magazine_capacity(state, ship)
+	var ord_now := BuLogType.ensure_ship_ordnance(state, ship)
+	var ord_tot := MissileTypesType.total_stocks(ord_now)
 	var c_max := int(prof["cms_max"])
 	_add_bar("Hull Integrity: %d%% (%d / %d boxes)" % [roundi(hull_p), roundi(float(prof["hull_boxes"]) * hull_p / 100.0), int(prof["hull_boxes"])], hull_p, Color(0.45, 1.0, 0.65) if hull_p >= 70.0 else Color(1.0, 0.55, 0.38))
-	_add_bar("Missile Magazines: %d%% (%d / %d msl)" % [roundi(mag_p), roundi(float(m_max) * mag_p / 100.0), m_max], mag_p, Color(0.55, 0.90, 1.0))
+	_add_bar("Missile Magazines: %d%% (%d / %d msl)" % [roundi(mag_p), ord_tot, m_max], mag_p, Color(0.55, 0.90, 1.0))
 	_add_bar("Countermissiles: %d%% (%d / %d CMs)" % [roundi(cm_p), roundi(float(c_max) * cm_p / 100.0), c_max], cm_p, Color(0.68, 0.84, 1.0))
 	_add_bar("Ship's Company: %d%% (%s)" % [roundi(crew_p), str(ship.get("crew_grade", "AVG"))], crew_p, Color(1.0, 0.88, 0.45))
 
@@ -261,6 +312,24 @@ func refresh() -> void:
 		wlines.append("[b]%s:[/b] %s (%s)%s%s" % [r, str(od.get("name", "?")), str(od.get("grade", "AVG")), tr_txt, ostat])
 	crew_box.text = "\n".join(wlines)
 
+	# Build 115: Populate Per-Ship Ordnance Spinners
+	var sys_o: Dictionary = state.systems.get(str(flt["system_id"]), {})
+	var at_friendly := str(flt.get("transit_to", "")) == "" and str(sys_o.get("owner", "")) == state.player_faction
+	var emp_msl := BuLogType.ensure_missile_stocks(emp)
+	for mt in MissileTypesType.ORDER:
+		if ord_spins.has(mt):
+			var sp: SpinBox = ord_spins[mt]
+			sp.max_value = float(m_max)
+			sp.set_value_no_signal(float(ord_now.get(mt, 0)))
+			sp.editable = at_friendly and m_max > 0
+			sp.tooltip_text = "%s — Empire Stockpile: %d available" % [MissileTypesType.display_name(mt), int(emp_msl.get(mt, 0))]
+	if ord_status_lbl != null:
+		ord_status_lbl.text = "Cap: %d/%d · Emp Std:%d EXT:%d STL:%d EW:%d PRB:%d" % [
+			ord_tot, m_max, int(emp_msl["standard"]), int(emp_msl["extended"]), int(emp_msl["stealth"]), int(emp_msl["ew"]), int(emp_msl["probe"])]
+	if ord_apply_btn != null:
+		ord_apply_btn.disabled = (not at_friendly) or m_max <= 0
+		ord_apply_btn.tooltip_text = "Load custom missile quantities from your empire's individual stockpiles." if at_friendly else "Orbit a friendly star system to change onboard missile loadout."
+
 	# Drydock refit availability
 	refit_opt.clear()
 	var sys: Dictionary = state.systems.get(str(flt["system_id"]), {})
@@ -286,6 +355,22 @@ func refresh() -> void:
 	else:
 		refit_note.text = "Refits preserve this ship's name, veteran crew, and BuPers officers (conventional hulls cannot refit into future pod-layers)."
 	GameSettingsType.apply_scale_to_tree(self)
+
+
+func _on_apply_ordnance_pressed() -> void:
+	if state == null or ship_uid == "":
+		return
+	var loc := BuPersType.find_ship_by_uid(state, state.player_faction, ship_uid)
+	if loc.is_empty():
+		return
+	var flt: Dictionary = loc["fleet"]
+	var desired := {}
+	for mt in MissileTypesType.ORDER:
+		if ord_spins.has(mt):
+			desired[mt] = int((ord_spins[mt] as SpinBox).value)
+	var res := BuLogType.load_ship_ordnance(state, state.player_faction, str(flt["id"]), ship_uid, desired)
+	refresh()
+	state_changed.emit(str(res.get("msg", "")))
 
 
 func _on_refit_pressed() -> void:
