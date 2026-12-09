@@ -1,0 +1,410 @@
+# Build 109 (Slice 2): Bureau of Ships (BuShips) — Shipyards, Slipway Expansion, Build Queues & Drydock.
+# Pure simulation logic with no SceneTree/Control dependencies.
+class_name BuShipsSystem
+extends RefCounted
+
+const BuPersType = preload("res://scripts/strategic/bupers_system.gd")
+const BuLogType = preload("res://scripts/strategic/bulog_system.gd")
+const BuResType = preload("res://scripts/strategic/bures_system.gd")
+
+const MAX_SLIPS_PER_YARD := 6
+const UPGRADE_TIER2_CR := 650
+const UPGRADE_TIER2_SPARES := 160
+const YARD_BASE_ANNUAL_UPKEEP := 85
+const YARD_SLIP_ANNUAL_UPKEEP := 35
+const YARD_TIER2_ANNUAL_BONUS := 45
+
+# Catalog derived from data/ships.tsv & data/class_mass.tsv for all playable/pirate warship classes.
+# Build 109b: Longer build times (~7-8 mo DD, ~1 yr CL, ~1.4 yr CA, ~2 yr BC/BB, ~2.5 yr SD) so every
+# warship is a prized strategic asset worth crewing carefully and withdrawing rather than losing.
+const SHIP_CATALOG := {
+	"falcon": {"role": "DD", "tons": 70500, "cost_cr": 150, "cost_spares": 30, "crew_req": 45, "build_days": 225.0, "upkeep_cr": 28, "min_yard_tier": 1, "slip_weight": 1},
+	"bastogne": {"role": "DD", "tons": 88500, "cost_cr": 145, "cost_spares": 30, "crew_req": 45, "build_days": 220.0, "upkeep_cr": 27, "min_yard_tier": 1, "slip_weight": 1},
+	"dolch": {"role": "DD", "tons": 92750, "cost_cr": 160, "cost_spares": 32, "crew_req": 48, "build_days": 230.0, "upkeep_cr": 29, "min_yard_tier": 1, "slip_weight": 1},
+	"gryf": {"role": "FG", "tons": 53500, "cost_cr": 130, "cost_spares": 26, "crew_req": 38, "build_days": 195.0, "upkeep_cr": 24, "min_yard_tier": 1, "slip_weight": 1},
+	"cheslav": {"role": "DD", "tons": 95750, "cost_cr": 150, "cost_spares": 32, "crew_req": 46, "build_days": 225.0, "upkeep_cr": 28, "min_yard_tier": 1, "slip_weight": 1},
+	"liberator": {"role": "CL", "tons": 96750, "cost_cr": 175, "cost_spares": 36, "crew_req": 55, "build_days": 250.0, "upkeep_cr": 30, "min_yard_tier": 1, "slip_weight": 1},
+	"courageous": {"role": "CL", "tons": 88250, "cost_cr": 225, "cost_spares": 45, "crew_req": 75, "build_days": 325.0, "upkeep_cr": 38, "min_yard_tier": 1, "slip_weight": 1},
+	"brilliance": {"role": "CL", "tons": 120000, "cost_cr": 220, "cost_spares": 46, "crew_req": 78, "build_days": 325.0, "upkeep_cr": 38, "min_yard_tier": 1, "slip_weight": 1},
+	"nachtschatten": {"role": "CL", "tons": 135750, "cost_cr": 240, "cost_spares": 50, "crew_req": 82, "build_days": 340.0, "upkeep_cr": 41, "min_yard_tier": 1, "slip_weight": 1},
+	"wroclaw": {"role": "CL", "tons": 140250, "cost_cr": 230, "cost_spares": 48, "crew_req": 80, "build_days": 330.0, "upkeep_cr": 39, "min_yard_tier": 1, "slip_weight": 1},
+	"apollo": {"role": "CL", "tons": 126000, "cost_cr": 265, "cost_spares": 54, "crew_req": 88, "build_days": 355.0, "upkeep_cr": 44, "min_yard_tier": 1, "slip_weight": 1},
+	"conqueror": {"role": "CL", "tons": 145000, "cost_cr": 275, "cost_spares": 58, "crew_req": 92, "build_days": 365.0, "upkeep_cr": 46, "min_yard_tier": 1, "slip_weight": 1},
+	"crusader": {"role": "CA", "tons": 246500, "cost_cr": 355, "cost_spares": 72, "crew_req": 125, "build_days": 455.0, "upkeep_cr": 58, "min_yard_tier": 1, "slip_weight": 1},
+	"prince_consort": {"role": "CA", "tons": 246500, "cost_cr": 375, "cost_spares": 76, "crew_req": 130, "build_days": 475.0, "upkeep_cr": 60, "min_yard_tier": 1, "slip_weight": 1},
+	"telmach": {"role": "CA", "tons": 225750, "cost_cr": 340, "cost_spares": 70, "crew_req": 120, "build_days": 445.0, "upkeep_cr": 55, "min_yard_tier": 1, "slip_weight": 1},
+	"emden": {"role": "CA", "tons": 284750, "cost_cr": 390, "cost_spares": 80, "crew_req": 135, "build_days": 490.0, "upkeep_cr": 62, "min_yard_tier": 1, "slip_weight": 1},
+	"star_knight": {"role": "CA", "tons": 305250, "cost_cr": 465, "cost_spares": 96, "crew_req": 155, "build_days": 540.0, "upkeep_cr": 72, "min_yard_tier": 1, "slip_weight": 1},
+	"sword": {"role": "CA", "tons": 286250, "cost_cr": 430, "cost_spares": 88, "crew_req": 145, "build_days": 515.0, "upkeep_cr": 68, "min_yard_tier": 1, "slip_weight": 1},
+	"jarmon": {"role": "CA", "tons": 268250, "cost_cr": 410, "cost_spares": 84, "crew_req": 140, "build_days": 500.0, "upkeep_cr": 65, "min_yard_tier": 1, "slip_weight": 1},
+	"mars_b": {"role": "BB", "tons": 477250, "cost_cr": 620, "cost_spares": 130, "crew_req": 210, "build_days": 665.0, "upkeep_cr": 92, "min_yard_tier": 2, "slip_weight": 2},
+	"silesia": {"role": "BC", "tons": 613750, "cost_cr": 640, "cost_spares": 135, "crew_req": 215, "build_days": 690.0, "upkeep_cr": 95, "min_yard_tier": 2, "slip_weight": 2},
+	"reliant": {"role": "BC", "tons": 881250, "cost_cr": 710, "cost_spares": 150, "crew_req": 235, "build_days": 740.0, "upkeep_cr": 105, "min_yard_tier": 2, "slip_weight": 2},
+	"mendelssohn": {"role": "BC", "tons": 896250, "cost_cr": 700, "cost_spares": 148, "crew_req": 230, "build_days": 725.0, "upkeep_cr": 102, "min_yard_tier": 2, "slip_weight": 2},
+	"astra": {"role": "SD", "tons": 7579500, "cost_cr": 1050, "cost_spares": 240, "crew_req": 380, "build_days": 900.0, "upkeep_cr": 145, "min_yard_tier": 2, "slip_weight": 2},
+}
+
+
+static func class_spec(class_id: String) -> Dictionary:
+	return SHIP_CATALOG.get(class_id, {
+		"role": "CL", "tons": 120000, "cost_cr": 250, "cost_spares": 50,
+		"crew_req": 80, "build_days": 140.0, "upkeep_cr": 42, "min_yard_tier": 1, "slip_weight": 1,
+	})
+
+
+static func init_shipyards(state) -> void:
+	for sid in state.systems.keys():
+		var s: Dictionary = state.systems[sid]
+		if not bool(s.get("shipyard", false)):
+			continue
+		if not s.has("yard_tier"):
+			# Secondary yards start Tier 1 (Cruiser Yard); major capital yards start Tier 2 (Capital Yard)
+			s["yard_tier"] = 1 if str(sid) == "potsdam" else 2
+		else:
+			s["yard_tier"] = clampi(int(s["yard_tier"]), 1, 2)
+		if not s.has("build_slips"):
+			var base_slips := 4 if str(sid) == "haven" else (3 if int(s["yard_tier"]) >= 2 else 2)
+			s["build_slips"] = base_slips
+		else:
+			s["build_slips"] = clampi(int(s["build_slips"]), 1, MAX_SLIPS_PER_YARD)
+		if not s.has("build_queue") or typeof(s["build_queue"]) != TYPE_ARRAY:
+			s["build_queue"] = []
+		if not s.has("repair_priority_uids") or typeof(s["repair_priority_uids"]) != TYPE_ARRAY:
+			s["repair_priority_uids"] = []
+		if not s.has("next_job_id"):
+			s["next_job_id"] = 1
+
+
+static func expand_slip_cost(current_slips: int) -> Dictionary:
+	return {
+		"cr": 320 + current_slips * 90,
+		"spares": 75 + current_slips * 20,
+	}
+
+
+static func expand_shipyard_slips(state, faction_id: String, sys_id: String) -> Dictionary:
+	if not state.systems.has(sys_id) or not state.empires.has(faction_id):
+		return {"ok": false, "msg": "Invalid shipyard."}
+	var s: Dictionary = state.systems[sys_id]
+	if str(s.get("owner", "")) != faction_id or not bool(s.get("shipyard", false)):
+		return {"ok": false, "msg": "No friendly shipyard in this system."}
+	var cur := clampi(int(s.get("build_slips", 2)), 1, MAX_SLIPS_PER_YARD)
+	if cur >= MAX_SLIPS_PER_YARD:
+		return {"ok": false, "msg": "%s is already at maximum capacity (%d slipways)." % [str(s["yard_name"]), MAX_SLIPS_PER_YARD]}
+	var cost := expand_slip_cost(cur)
+	var cr_c := float(cost["cr"])
+	var sp_c := int(cost["spares"])
+	var emp: Dictionary = state.empires[faction_id]
+	if float(emp["treasury"]) < cr_c:
+		return {"ok": false, "msg": "Need %d Cr to construct an additional slipway." % roundi(cr_c)}
+	if int(emp["spares"]) < sp_c:
+		return {"ok": false, "msg": "Need %d Spares to construct an additional slipway." % sp_c}
+	emp["treasury"] = float(emp["treasury"]) - cr_c
+	emp["spares"] = int(emp["spares"]) - sp_c
+	s["build_slips"] = cur + 1
+	if faction_id == state.player_faction:
+		state.add_log("BuShips: Expanded %s to %d concurrent construction slipways!" % [str(s["yard_name"]), cur + 1], "econ")
+	return {"ok": true, "msg": "%s expanded to %d slipways." % [str(s["yard_name"]), cur + 1]}
+
+
+static func upgrade_shipyard_tier(state, faction_id: String, sys_id: String) -> Dictionary:
+	if not state.systems.has(sys_id) or not state.empires.has(faction_id):
+		return {"ok": false, "msg": "Invalid shipyard."}
+	var s: Dictionary = state.systems[sys_id]
+	if str(s.get("owner", "")) != faction_id or not bool(s.get("shipyard", false)):
+		return {"ok": false, "msg": "No friendly shipyard in this system."}
+	var cur_t := clampi(int(s.get("yard_tier", 1)), 1, 2)
+	if cur_t >= 2:
+		return {"ok": false, "msg": "%s is already a Tier 2 Capital Shipyard." % str(s["yard_name"])}
+	var emp: Dictionary = state.empires[faction_id]
+	if float(emp["treasury"]) < float(UPGRADE_TIER2_CR):
+		return {"ok": false, "msg": "Need %d Cr to upgrade to a Capital Yard." % UPGRADE_TIER2_CR}
+	if int(emp["spares"]) < UPGRADE_TIER2_SPARES:
+		return {"ok": false, "msg": "Need %d Spares to upgrade to a Capital Yard." % UPGRADE_TIER2_SPARES}
+	emp["treasury"] = float(emp["treasury"]) - float(UPGRADE_TIER2_CR)
+	emp["spares"] = int(emp["spares"]) - UPGRADE_TIER2_SPARES
+	s["yard_tier"] = 2
+	s["build_slips"] = mini(MAX_SLIPS_PER_YARD, int(s.get("build_slips", 2)) + 1)
+	if faction_id == state.player_faction:
+		state.add_log("BuShips: %s upgraded to Tier 2 Capital Yard (+1 slipway, unlocks Wallers/BC/BB/SD)!" % str(s["yard_name"]), "econ")
+	return {"ok": true, "msg": "%s upgraded to Tier 2 Capital Yard." % str(s["yard_name"])}
+
+
+static func yard_speed_mult(state, sys: Dictionary, faction_id: String) -> float:
+	var fdef: Dictionary = state.FACTION_DEFS.get(faction_id, state.FACTION_DEFS["neutral"])
+	var emp: Dictionary = state.empires.get(faction_id, {})
+	var f_out := BuLogType.system_monthly_output(state, sys, faction_id)
+	return float(fdef.get("yard_mult", 1.0)) * float(f_out["yard_mult"]) * BuResType.yard_speed_mult(emp)
+
+
+static func queue_ship(state, faction_id: String, sys_id: String, class_id: String, target_fleet_id: String = "") -> Dictionary:
+	if not state.systems.has(sys_id) or not state.empires.has(faction_id):
+		return {"ok": false, "msg": "Invalid shipyard."}
+	var s: Dictionary = state.systems[sys_id]
+	if str(s.get("owner", "")) != faction_id or not bool(s.get("shipyard", false)):
+		return {"ok": false, "msg": "Selected system does not have a friendly shipyard."}
+	var spec := class_spec(class_id)
+	var yard_t := clampi(int(s.get("yard_tier", 1)), 1, 2)
+	if yard_t < int(spec["min_yard_tier"]):
+		return {"ok": false, "msg": "%s requires a Tier %d Capital Shipyard." % [state.class_label(class_id), int(spec["min_yard_tier"])]}
+	var emp: Dictionary = state.empires[faction_id]
+	var bp := BuPersType.ensure_empire_bupers(state, faction_id)
+	var cr_c := float(spec["cost_cr"])
+	var sp_c := int(spec["cost_spares"])
+	var crew_c := int(spec["crew_req"])
+	if float(emp["treasury"]) < cr_c:
+		return {"ok": false, "msg": "Insufficient Treasury (%d Cr needed)." % roundi(cr_c)}
+	if int(emp["spares"]) < sp_c:
+		return {"ok": false, "msg": "Insufficient Spares (%d needed)." % sp_c}
+	if int(bp["crew_pool"]) < crew_c:
+		return {"ok": false, "msg": "Insufficient BuPers Crew Pool (%d ratings needed)." % crew_c}
+	emp["treasury"] = float(emp["treasury"]) - cr_c
+	emp["spares"] = int(emp["spares"]) - sp_c
+	bp["crew_pool"] = int(bp["crew_pool"]) - crew_c
+	var jn := int(s.get("next_job_id", 1))
+	s["next_job_id"] = jn + 1
+	var job_id := "job_%s_%d" % [sys_id, jn]
+	var job := {
+		"id": job_id,
+		"class_id": class_id,
+		"target_fleet_id": target_fleet_id,
+		"days_total": float(spec["build_days"]),
+		"days_done": 0.0,
+		"cost_cr": cr_c,
+		"cost_spares": sp_c,
+		"crew_req": crew_c,
+		"slip_weight": int(spec["slip_weight"]),
+	}
+	var q: Array = s.get("build_queue", [])
+	q.append(job)
+	s["build_queue"] = q
+	if faction_id == state.player_faction:
+		state.add_log("BuShips: Laid keel for %s at %s (%d Cr, %d spares, %d ratings)." % [
+			state.class_label(class_id), str(s["yard_name"]), roundi(cr_c), sp_c, crew_c], "econ")
+	return {"ok": true, "job": job, "msg": "Queued %s at %s." % [state.class_label(class_id), str(s["yard_name"])]}
+
+
+static func cancel_build(state, faction_id: String, sys_id: String, job_id: String) -> Dictionary:
+	if not state.systems.has(sys_id) or not state.empires.has(faction_id):
+		return {"ok": false, "msg": "Invalid shipyard."}
+	var s: Dictionary = state.systems[sys_id]
+	if str(s.get("owner", "")) != faction_id:
+		return {"ok": false, "msg": "Not your shipyard."}
+	var q: Array = s.get("build_queue", [])
+	var idx := -1
+	for i in range(q.size()):
+		if str((q[i] as Dictionary).get("id", "")) == job_id:
+			idx = i
+			break
+	if idx < 0:
+		return {"ok": false, "msg": "Build order not found."}
+	var job: Dictionary = q[idx]
+	q.remove_at(idx)
+	var refund_rate := 1.0 if float(job.get("days_done", 0.0)) <= 0.01 else 0.75
+	var emp: Dictionary = state.empires[faction_id]
+	var bp := BuPersType.ensure_empire_bupers(state, faction_id)
+	var ref_cr := float(job.get("cost_cr", 0.0)) * refund_rate
+	var ref_sp := roundi(float(job.get("cost_spares", 0)) * refund_rate)
+	var ref_crew := int(job.get("crew_req", 0))
+	emp["treasury"] = float(emp["treasury"]) + ref_cr
+	emp["spares"] = int(emp["spares"]) + ref_sp
+	bp["crew_pool"] = int(bp["crew_pool"]) + ref_crew
+	return {"ok": true, "msg": "Cancelled %s (+%d Cr, +%d spares, +%d crew refunded)." % [
+		state.class_label(str(job["class_id"])), roundi(ref_cr), ref_sp, ref_crew]}
+
+
+static func reorder_build(state, sys_id: String, job_id: String, delta_idx: int) -> bool:
+	if not state.systems.has(sys_id):
+		return false
+	var q: Array = (state.systems[sys_id] as Dictionary).get("build_queue", [])
+	var idx := -1
+	for i in range(q.size()):
+		if str((q[i] as Dictionary).get("id", "")) == job_id:
+			idx = i
+			break
+	if idx < 0:
+		return false
+	var target := clampi(idx + delta_idx, 0, q.size() - 1)
+	if target == idx:
+		return false
+	var item: Dictionary = q[idx]
+	q.remove_at(idx)
+	q.insert(target, item)
+	return true
+
+
+static func toggle_repair_priority(state, sys_id: String, ship_uid: String) -> bool:
+	if not state.systems.has(sys_id):
+		return false
+	var s: Dictionary = state.systems[sys_id]
+	var prio: Array = s.get("repair_priority_uids", [])
+	if prio.has(ship_uid):
+		prio.erase(ship_uid)
+		return false
+	prio.append(ship_uid)
+	s["repair_priority_uids"] = prio
+	return true
+
+
+static func active_slips_used(sys: Dictionary) -> int:
+	var max_s := clampi(int(sys.get("build_slips", 2)), 1, MAX_SLIPS_PER_YARD)
+	var used := 0
+	for job in (sys.get("build_queue", []) as Array):
+		var w := clampi(int((job as Dictionary).get("slip_weight", 1)), 1, 2)
+		if used + w <= max_s or used == 0:
+			used += mini(w, max_s - used)
+		if used >= max_s:
+			break
+	return used
+
+
+static func step_days(state, dt_days: float) -> void:
+	if dt_days <= 0.0:
+		return
+	for sid in state.systems.keys():
+		var s: Dictionary = state.systems[sid]
+		if not bool(s.get("shipyard", false)):
+			continue
+		var owner_id := str(s.get("owner", ""))
+		if owner_id == "" or not state.empires.has(owner_id):
+			continue
+		var emp: Dictionary = state.empires[owner_id]
+		var spd := yard_speed_mult(state, s, owner_id)
+		# 1. Advance concurrent slipway jobs up to build_slips capacity
+		var q: Array = s.get("build_queue", [])
+		if not q.is_empty():
+			var max_slips := clampi(int(s.get("build_slips", 2)), 1, MAX_SLIPS_PER_YARD)
+			var used_slips := 0
+			var completed_indices: Array = []
+			for i in range(q.size()):
+				var job: Dictionary = q[i]
+				var w := clampi(int(job.get("slip_weight", 1)), 1, 2)
+				# Always allow the very first job in queue to build even if slip_weight > remaining
+				if used_slips > 0 and used_slips + w > max_slips:
+					continue
+				used_slips += w
+				job["days_done"] = float(job.get("days_done", 0.0)) + dt_days * spd
+				if float(job["days_done"]) >= float(job.get("days_total", 90.0)):
+					completed_indices.append(i)
+				if used_slips >= max_slips:
+					break
+			# Commission finished hulls (iterate backwards so removal indices stay valid)
+			for k in range(completed_indices.size() - 1, -1, -1):
+				var ci := int(completed_indices[k])
+				var done_job: Dictionary = q[ci]
+				q.remove_at(ci)
+				_commission_ship(state, owner_id, str(sid), done_job)
+		# 2. Smooth daily drydock hull repairs for friendly fleets stationed at this shipyard
+		var prio: Array = s.get("repair_priority_uids", [])
+		for flt in state.fleets_in_system(str(sid)):
+			if str(flt.get("faction", "")) != owner_id:
+				continue
+			for sh in (flt.get("ships", []) as Array):
+				var sh_d: Dictionary = sh
+				var hp := float(sh_d.get("hull_pct", 100.0))
+				if hp >= 99.95:
+					if prio.has(str(sh_d["uid"])):
+						prio.erase(str(sh_d["uid"]))
+					continue
+				if int(emp["spares"]) <= 0:
+					continue
+				var is_prio := prio.has(str(sh_d["uid"]))
+				var rate := (2.6 if is_prio else 1.2) * spd
+				var gain := minf(100.0 - hp, rate * dt_days)
+				sh_d["hull_pct"] = minf(100.0, hp + gain)
+				# Accumulate fractional spare spend (~1 spare per 4% hull repaired)
+				var acc := float(sh_d.get("_repair_spare_acc", 0.0)) + gain * 0.25
+				var whole := int(floor(acc))
+				if whole > 0:
+					emp["spares"] = maxi(0, int(emp["spares"]) - whole)
+					acc -= float(whole)
+				sh_d["_repair_spare_acc"] = acc
+
+
+static func _commission_ship(state, faction_id: String, sys_id: String, job: Dictionary) -> void:
+	var cid := str(job.get("class_id", "falcon"))
+	var new_ship: Dictionary = state._make_ship_record(faction_id, cid)
+	BuPersType.ensure_ship_staffing(state, new_ship, faction_id)
+	var target_fid := str(job.get("target_fleet_id", ""))
+	var dest_flt: Dictionary = {}
+	if target_fid != "" and state.fleets.has(target_fid):
+		var cand: Dictionary = state.fleets[target_fid]
+		if str(cand.get("faction", "")) == faction_id and str(cand.get("transit_to", "")) == "" and str(cand.get("system_id", "")) == sys_id:
+			dest_flt = cand
+	if dest_flt.is_empty():
+		# Join first friendly orbiting fleet at this shipyard if under 12 ships
+		for flt in state.fleets_in_system(sys_id):
+			if str(flt.get("faction", "")) == faction_id and (flt["ships"] as Array).size() < 12:
+				dest_flt = flt
+				break
+	if dest_flt.is_empty():
+		var sys_name := str((state.systems[sys_id] as Dictionary)["name"])
+		dest_flt = state._create_fleet(faction_id, "%s Reserve Squadron" % sys_name, sys_id, "guard", [])
+	(dest_flt["ships"] as Array).append(new_ship)
+	if faction_id == state.player_faction:
+		var yname := str((state.systems[sys_id] as Dictionary).get("yard_name", "Shipyard"))
+		state.add_log("BuShips COMMISSIONING: %s (%s) launched from %s into %s!" % [
+			str(new_ship["name"]), state.class_label(cid), yname, str(dest_flt["name"])], "info")
+
+
+static func monthly_ai_production(state) -> void:
+	for fid in state.PLAYABLE_FACTIONS:
+		if fid == state.player_faction or not state.empires.has(fid):
+			continue
+		var emp: Dictionary = state.empires[fid]
+		if float(emp.get("treasury", 0.0)) < 600.0 or int(emp.get("spares", 0)) < 140:
+			continue
+		var ship_total := 0
+		for flt_id in state.fleets.keys():
+			var flt: Dictionary = state.fleets[flt_id]
+			if str(flt.get("faction", "")) == fid:
+				ship_total += (flt["ships"] as Array).size()
+		if ship_total >= 18:
+			continue
+		var pool: Array = (state.FACTION_DEFS[fid] as Dictionary).get("ship_pool", [])
+		if pool.is_empty():
+			continue
+		for sid in state.systems.keys():
+			var s: Dictionary = state.systems[sid]
+			if str(s.get("owner", "")) == fid and bool(s.get("shipyard", false)):
+				if (s.get("build_queue", []) as Array).size() < 2:
+					var pick_cid := str(pool[state.rng.randi_range(0, pool.size() - 1)])
+					queue_ship(state, fid, str(sid), pick_cid, "")
+					break
+
+
+static func annual_yard_upkeep(state, faction_id: String) -> int:
+	var total := 0
+	for sid in state.systems.keys():
+		var s: Dictionary = state.systems[sid]
+		if str(s.get("owner", "")) == faction_id and bool(s.get("shipyard", false)):
+			var slips := clampi(int(s.get("build_slips", 2)), 1, MAX_SLIPS_PER_YARD)
+			var tier := clampi(int(s.get("yard_tier", 1)), 1, 2)
+			total += YARD_BASE_ANNUAL_UPKEEP + maxi(0, slips - 2) * YARD_SLIP_ANNUAL_UPKEEP + (YARD_TIER2_ANNUAL_BONUS if tier >= 2 else 0)
+	return total
+
+
+static func annual_hull_upkeep(state, faction_id: String) -> Dictionary:
+	var fdef: Dictionary = state.FACTION_DEFS.get(faction_id, state.FACTION_DEFS["neutral"])
+	var umult := float(fdef.get("upkeep_mult", 1.0))
+	var total := 0.0
+	var ship_count := 0
+	var by_fleet: Array = []
+	for flt_id in state.fleets.keys():
+		var flt: Dictionary = state.fleets[flt_id]
+		if str(flt.get("faction", "")) != faction_id:
+			continue
+		var flt_cost := 0.0
+		var ships: Array = flt.get("ships", [])
+		for sh in ships:
+			var spec := class_spec(str((sh as Dictionary).get("class_id", "falcon")))
+			flt_cost += float(spec["upkeep_cr"]) * umult
+		total += flt_cost
+		ship_count += ships.size()
+		by_fleet.append({
+			"fleet_id": str(flt_id),
+			"name": str(flt.get("name", "Fleet")),
+			"ships": ships.size(),
+			"upkeep_cr": flt_cost,
+		})
+	return {"total_cr": total, "ship_count": ship_count, "by_fleet": by_fleet}

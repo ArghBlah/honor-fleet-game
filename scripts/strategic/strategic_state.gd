@@ -1,7 +1,13 @@
-# Build 108 (Slice 1): Pure 4X Strategic Campaign Simulation & Galaxy State.
+# Build 108/109 (Slices 1-2): Pure 4X Strategic Campaign Simulation & Galaxy State.
 # No scene dependencies — fully testable headlessly and cleanly persisted to JSON.
 class_name StrategicState
 extends RefCounted
+
+const BuPersType = preload("res://scripts/strategic/bupers_system.gd")
+const BuShipsType = preload("res://scripts/strategic/buships_system.gd")
+const BuLogType = preload("res://scripts/strategic/bulog_system.gd")
+const BuResType = preload("res://scripts/strategic/bures_system.gd")
+const BudgetLedgerType = preload("res://scripts/strategic/budget_ledger.gd")
 
 const SAVE_PATH := "user://strategic_campaign.json"
 const START_YEAR := 1905
@@ -162,6 +168,7 @@ var hyper_lanes: Array = []        # [{"a": sys_id, "b": sys_id, "wormhole": boo
 var empires: Dictionary = {}       # faction_id -> Dictionary
 var fleets: Dictionary = {}        # fleet_id -> Dictionary
 var diplomacy: Dictionary = {}     # "f1|f2" -> "peace" | "war" | "truce"
+var claimed_characters: Dictionary = {} # character_id -> faction_id (galaxy-wide unique Rare COs)
 var events_log: Array = []         # [{"day": int, "text": String, "kind": String}]
 var pending_encounter: Dictionary = {}
 var rng := RandomNumberGenerator.new()
@@ -241,14 +248,31 @@ func new_campaign(chosen_faction: String = "manticore", seed_val: int = 0) -> vo
 	empires.clear()
 	fleets.clear()
 	diplomacy.clear()
+	claimed_characters.clear()
 	events_log.clear()
 	pending_encounter.clear()
 	_init_empires()
 	_generate_galaxy()
 	_init_diplomacy()
 	_spawn_starting_fleets()
+	_init_slice2_systems()
 	var pf_name := str((FACTION_DEFS[player_faction] as Dictionary)["name"])
 	add_log("Command assumed over the %s. Protect trade lanes, guard your shipyards, and expand into the frontier." % pf_name, "info")
+
+
+func _init_slice2_systems() -> void:
+	BuLogType.init_systems(self)
+	BuShipsType.init_shipyards(self)
+	for fid in empires.keys():
+		var f_str := str(fid)
+		var emp: Dictionary = empires[f_str]
+		emp["treasury"] = maxf(0.0, float(emp.get("treasury", 0.0)))
+		emp["missiles"] = maxi(0, int(emp.get("missiles", 0)))
+		emp["spares"] = maxi(0, int(emp.get("spares", 0)))
+		emp["approval"] = clampf(float(emp.get("approval", 60.0)), 5.0, 100.0)
+		BuResType.ensure_empire_bures(emp, f_str)
+		BudgetLedgerType.ensure_empire_ledger(emp)
+	BuPersType.init_all_empires(self)
 
 
 func _init_empires() -> void:
@@ -456,14 +480,19 @@ func _create_fleet(faction_id: String, fleet_name: String, sys_id: String, role:
 
 
 func fleet_power(flt: Dictionary) -> float:
-	var fdef: Dictionary = FACTION_DEFS.get(str(flt.get("faction", "neutral")), FACTION_DEFS["neutral"])
+	var fid := str(flt.get("faction", "neutral"))
+	var fdef: Dictionary = FACTION_DEFS.get(fid, FACTION_DEFS["neutral"])
+	var emp: Dictionary = empires.get(fid, {})
 	var crew_m := float(fdef.get("crew_bonus", 1.0))
+	var tech_m := BuResType.fleet_combat_mult(emp)
 	var total := 0.0
 	for sh in (flt.get("ships", []) as Array):
-		var base_p := float(CLASS_POWER.get(str(sh["class_id"]), 25.0))
-		var hp_m := clampf(float(sh.get("hull_pct", 100.0)) / 100.0, 0.15, 1.0)
-		var ammo_m := 0.45 + 0.55 * clampf(float(sh.get("mag_pct", 100.0)) / 100.0, 0.0, 1.0)
-		total += base_p * hp_m * ammo_m * crew_m
+		var sh_d: Dictionary = sh
+		var base_p := float(CLASS_POWER.get(str(sh_d["class_id"]), 25.0))
+		var hp_m := clampf(float(sh_d.get("hull_pct", 100.0)) / 100.0, 0.15, 1.0)
+		var ammo_m := 0.45 + 0.55 * clampf(float(sh_d.get("mag_pct", 100.0)) / 100.0, 0.0, 1.0)
+		var staff_m := BuPersType.ship_crew_power_mult(sh_d)
+		total += base_p * hp_m * ammo_m * crew_m * staff_m * tech_m
 	return total
 
 
@@ -481,6 +510,8 @@ func leg_travel_days(from_id: String, to_id: String, faction_id: String = "") ->
 	var best_days := INF
 	var best_wh := false
 	var speed_mult := 1.15 if faction_id == "andermani" else 1.0
+	if faction_id != "" and empires.has(faction_id):
+		speed_mult *= BuResType.transit_speed_mult(empires[faction_id] as Dictionary)
 	for nb in neighbors_of(from_id):
 		if str(nb["to"]) == to_id:
 			var d := WORMHOLE_TRANSIT_DAYS if bool(nb["wormhole"]) else maxf(1.2, float(nb["dist"]) / (HYPER_UNITS_PER_DAY * speed_mult))
@@ -603,7 +634,9 @@ func step_days(dt_days: float) -> Dictionary:
 				flt["ai_wait"] = float(flt.get("ai_wait", 10.0)) - dt_days
 				if float(flt["ai_wait"]) <= 0.0:
 					_ai_pick_next_move(flt)
-	# 2. Monthly economy, production, and shipyard repair/rearm ticks
+	# 1b. Daily shipyard construction slipways & drydock hull repairs (BuShips)
+	BuShipsType.step_days(self, dt_days)
+	# 2. Monthly economy, production, BuPers, BuRes, and field rearming ticks
 	var cur_month := int(floor(day_float / float(DAYS_PER_MONTH)))
 	while last_month_tick < cur_month:
 		last_month_tick += 1
@@ -655,22 +688,20 @@ func _ai_pick_next_move(flt: Dictionary) -> void:
 func _run_monthly_tick() -> void:
 	for fid in PLAYABLE_FACTIONS:
 		var emp: Dictionary = empires[fid]
-		var fdef: Dictionary = FACTION_DEFS[fid]
-		var m_econ := 0.0
-		var m_msl := 0
-		var m_spr := 0
-		for sid in systems.keys():
-			var s: Dictionary = systems[sid]
-			if str(s["owner"]) == fid:
-				m_econ += float(s["econ"]) * float(fdef["trade_mult"]) * 0.25
-				m_msl += int(s["msl_prod"])
-				m_spr += int(s["spares_prod"])
+		var proj := BuLogType.projected_monthly_output(self, fid)
+		var m_econ := float(proj["econ_cr"])
+		var m_msl := int(proj["missiles"])
+		var m_spr := int(proj["spares"])
 		emp["treasury"] = float(emp["treasury"]) + m_econ
 		emp["missiles"] = int(emp["missiles"]) + m_msl
 		emp["spares"] = int(emp["spares"]) + m_spr
 		if fid == player_faction:
 			add_log("Monthly BuLog report: +%d Cr trade, +%d missiles, +%d spares." % [roundi(m_econ), m_msl, m_spr], "econ")
-	# Drydock repairs & rearming for fleets stationed at friendly shipyards or stations
+	# Monthly BuPers crew intake/WIA recovery, BuRes undirected R&D, and AI yard builds
+	BuPersType.monthly_tick(self)
+	BuResType.monthly_tick(self)
+	BuShipsType.monthly_ai_production(self)
+	# Field repairs (non-shipyard friendly stations) & monthly automatic rearming
 	for flt_id in fleets.keys():
 		var flt: Dictionary = fleets[flt_id]
 		if str(flt["transit_to"]) != "":
@@ -682,36 +713,24 @@ func _run_monthly_tick() -> void:
 		if emp.is_empty():
 			continue
 		var is_yard := bool(sys.get("shipyard", false))
-		var repair_rate := 28.0 if is_yard else 8.0
 		var rearm_rate := 60.0 if is_yard else 35.0
 		for sh in (flt["ships"] as Array):
-			if float(sh["hull_pct"]) < 100.0 and int(emp["spares"]) >= 5:
-				sh["hull_pct"] = minf(100.0, float(sh["hull_pct"]) + repair_rate)
+			var sh_d: Dictionary = sh
+			# Shipyards perform continuous daily drydock repairs in BuShipsType.step_days();
+			# non-shipyard friendly stations still perform slow 8%/mo field patches.
+			if not is_yard and float(sh_d["hull_pct"]) < 100.0 and int(emp["spares"]) >= 5:
+				sh_d["hull_pct"] = minf(100.0, float(sh_d["hull_pct"]) + 8.0)
 				emp["spares"] = maxi(0, int(emp["spares"]) - 5)
-			if float(sh["mag_pct"]) < 100.0 and int(emp["missiles"]) >= 40:
-				sh["mag_pct"] = minf(100.0, float(sh["mag_pct"]) + rearm_rate)
-				sh["cm_pct"] = minf(100.0, float(sh["cm_pct"]) + rearm_rate)
+			if float(sh_d["mag_pct"]) < 100.0 and int(emp["missiles"]) >= 40:
+				sh_d["mag_pct"] = minf(100.0, float(sh_d["mag_pct"]) + rearm_rate)
+				sh_d["cm_pct"] = minf(100.0, float(sh_d["cm_pct"]) + rearm_rate)
 				emp["missiles"] = maxi(0, int(emp["missiles"]) - 40)
 
 
 func _run_annual_budget_tick() -> void:
-	for fid in PLAYABLE_FACTIONS:
-		var emp: Dictionary = empires[fid]
-		var fdef: Dictionary = FACTION_DEFS[fid]
-		var appr := float(emp["approval"])
-		var appr_mult := clampf(0.60 + (appr / 100.0) * 0.80, 0.55, 1.45)
-		var ship_count := 0
-		for flt_id in fleets.keys():
-			var flt: Dictionary = fleets[flt_id]
-			if str(flt["faction"]) == fid:
-				ship_count += (flt["ships"] as Array).size()
-		var grant := float(emp["annual_budget"]) * appr_mult
-		var upkeep := float(ship_count) * 45.0 * float(fdef["upkeep_mult"])
-		var net := grant - upkeep
-		emp["treasury"] = maxf(0.0, float(emp["treasury"]) + net)
-		if fid == player_faction:
-			add_log("ANNUAL BUDGET (%d PD): Parliament approves %d Cr (Approval %d%%) minus %d Cr upkeep -> %+d Cr." % [
-				START_YEAR + last_year_tick, roundi(grant), roundi(appr), roundi(upkeep), roundi(net)], "econ")
+	var yr := START_YEAR + last_year_tick
+	BudgetLedgerType.run_annual_tick(self, yr)
+	BuPersType.annual_graduation_tick(self, yr)
 
 
 func fleets_in_system(sys_id: String) -> Array:
@@ -862,6 +881,7 @@ func apply_tactical_result(enc: Dictionary, result: Dictionary) -> String:
 					sh["hull_pct"] = clampf(float(st.get("hull_pct", 100.0)), 5.0, 100.0)
 					sh["mag_pct"] = clampf(float(st.get("mag_pct", 100.0)), 0.0, 100.0)
 					sh["cm_pct"] = clampf(float(st.get("cm_pct", 100.0)), 0.0, 100.0)
+					_sync_post_battle_staff(sh, st, true)
 					updated_p.append(sh)
 				else:
 					p_lost += 1
@@ -870,6 +890,8 @@ func apply_tactical_result(enc: Dictionary, result: Dictionary) -> String:
 		pf["ships"] = updated_p
 		if updated_p.is_empty():
 			fleets.erase(str(pf["id"]))
+	var enemy_wiped := false
+	var hf_name := str(hf.get("name", "Hostile Fleet"))
 	if not hf.is_empty():
 		var updated_h: Array = []
 		var h_status: Dictionary = result.get("hostile_status", {})
@@ -881,6 +903,7 @@ func apply_tactical_result(enc: Dictionary, result: Dictionary) -> String:
 					sh["hull_pct"] = clampf(float(st.get("hull_pct", 100.0)), 5.0, 100.0)
 					sh["mag_pct"] = clampf(float(st.get("mag_pct", 100.0)), 0.0, 100.0)
 					sh["cm_pct"] = clampf(float(st.get("cm_pct", 100.0)), 0.0, 100.0)
+					_sync_post_battle_staff(sh, st, false)
 					updated_h.append(sh)
 				else:
 					h_lost += 1
@@ -889,6 +912,7 @@ func apply_tactical_result(enc: Dictionary, result: Dictionary) -> String:
 		hf["ships"] = updated_h
 		if updated_h.is_empty():
 			fleets.erase(str(hf["id"]))
+			enemy_wiped = true
 	var won := str(result.get("outcome", "lost")) == "won"
 	if won and fleets.has(str(enc.get("hostile_fleet_id", ""))):
 		_retreat_fleet(fleets[str(enc["hostile_fleet_id"])], str(enc["system_id"]))
@@ -897,11 +921,43 @@ func apply_tactical_result(enc: Dictionary, result: Dictionary) -> String:
 	var emp: Dictionary = empires[player_faction]
 	var appr_delta := (5.0 if won else -6.5) - float(p_lost) * 2.5
 	emp["approval"] = clampf(float(emp["approval"]) + appr_delta, 5.0, 100.0)
-	var msg := "Battle of %s (Commanded): %s! Friendly lost %d, Enemy lost %d (Gov Approval %+.0f%%)." % [
-		str(enc.get("system_name", "?")), "VICTORY" if won else "DEFEAT", p_lost, h_lost, appr_delta]
+	var wipe_note := " %s wiped out!" % hf_name if enemy_wiped else ""
+	var msg := "Battle of %s (Commanded): %s! Friendly lost %d, Enemy lost %d.%s (Gov Approval %+.0f%%)" % [
+		str(enc.get("system_name", "?")), "VICTORY" if won else "DEFEAT", p_lost, h_lost, wipe_note, appr_delta]
 	add_log(msg, "battle")
 	save_to_disk()
 	return msg
+
+
+func _sync_post_battle_staff(strat_ship: Dictionary, tac_st: Dictionary, is_player_ship: bool) -> void:
+	if tac_st.has("crew_pct"):
+		strat_ship["crew_pct"] = clampf(float(tac_st["crew_pct"]), 15.0, 100.0)
+	if tac_st.has("crew_grade") and BuPersType.GRADE_ORDER.has(str(tac_st["crew_grade"])):
+		strat_ship["crew_grade"] = str(tac_st["crew_grade"])
+	if tac_st.has("captain_casualty") and strat_ship.has("captain"):
+		var cap: Dictionary = strat_ship["captain"]
+		var cstat := str(tac_st["captain_casualty"])
+		if cstat == "wia" and str(cap.get("casualty", "")) == "":
+			cap["casualty"] = "wia"
+			cap["wia_months"] = 2
+			if is_player_ship:
+				add_log("BuPers Casualty: %s (CO of %s) was wounded in action (2 mo recovery)." % [str(cap.get("name", "CO")), str(strat_ship["name"])], "alert")
+		elif cstat == "kia":
+			cap["casualty"] = "kia"
+			if is_player_ship:
+				add_log("BuPers Casualty: %s (CO of %s) was killed in action!" % [str(cap.get("name", "CO")), str(strat_ship["name"])], "alert")
+	if tac_st.has("officer_casualties") and typeof(tac_st["officer_casualties"]) == TYPE_DICTIONARY and strat_ship.has("officers"):
+		var cas_map: Dictionary = tac_st["officer_casualties"]
+		var offs: Dictionary = strat_ship["officers"]
+		for r in cas_map.keys():
+			if offs.has(r):
+				var od: Dictionary = offs[r]
+				var st_s := str(cas_map[r])
+				if st_s == "wia" and str(od.get("casualty", "")) == "":
+					od["casualty"] = "wia"
+					od["wia_months"] = 2
+				elif st_s == "kia":
+					od["casualty"] = "kia"
 
 
 func add_log(text: String, kind: String = "info") -> void:
@@ -924,7 +980,7 @@ func to_dict() -> Dictionary:
 		flt["world_pos"] = {"x": wp.x, "y": wp.y}
 		flt_out[fid] = flt
 	return {
-		"version": 1,
+		"version": 2,
 		"galaxy_seed": galaxy_seed,
 		"player_faction": player_faction,
 		"day_float": day_float,
@@ -937,6 +993,7 @@ func to_dict() -> Dictionary:
 		"empires": empires,
 		"fleets": flt_out,
 		"diplomacy": diplomacy,
+		"claimed_characters": claimed_characters,
 		"events_log": events_log,
 	}
 
@@ -944,33 +1001,49 @@ func to_dict() -> Dictionary:
 func from_dict(d: Dictionary) -> bool:
 	if d.is_empty() or not d.has("systems") or not d.has("fleets"):
 		return false
-	galaxy_seed = int(d.get("galaxy_seed", 1905))
+	if typeof(d["systems"]) != TYPE_DICTIONARY or typeof(d["fleets"]) != TYPE_DICTIONARY:
+		return false
+	galaxy_seed = maxi(1, int(d.get("galaxy_seed", 1905)))
 	rng.seed = galaxy_seed
-	player_faction = str(d.get("player_faction", "manticore"))
-	day_float = float(d.get("day_float", 0.0))
-	last_month_tick = int(d.get("last_month_tick", 0))
-	last_year_tick = int(d.get("last_year_tick", 0))
-	next_fleet_id = int(d.get("next_fleet_id", 1))
-	next_ship_uid = int(d.get("next_ship_uid", 1))
+	var pf_raw := str(d.get("player_faction", "manticore"))
+	player_faction = pf_raw if FACTION_DEFS.has(pf_raw) else "manticore"
+	day_float = maxf(0.0, float(d.get("day_float", 0.0)))
+	last_month_tick = maxi(0, int(d.get("last_month_tick", 0)))
+	last_year_tick = maxi(0, int(d.get("last_year_tick", 0)))
+	next_fleet_id = maxi(1, int(d.get("next_fleet_id", 1)))
+	next_ship_uid = maxi(1, int(d.get("next_ship_uid", 1)))
 	systems.clear()
 	var raw_sys: Dictionary = d["systems"]
 	for sid in raw_sys.keys():
+		if typeof(raw_sys[sid]) != TYPE_DICTIONARY:
+			continue
 		var s: Dictionary = (raw_sys[sid] as Dictionary).duplicate(true)
-		var sp: Dictionary = s["pos"]
-		s["pos"] = Vector2(float(sp["x"]), float(sp["y"]))
+		var sp: Dictionary = s.get("pos", {"x": 0.0, "y": 0.0})
+		s["pos"] = Vector2(float(sp.get("x", 0.0)), float(sp.get("y", 0.0)))
 		systems[str(sid)] = s
 	hyper_lanes = Array(d.get("hyper_lanes", [])).duplicate(true)
 	empires = (d.get("empires", {}) as Dictionary).duplicate(true)
 	fleets.clear()
 	var raw_flt: Dictionary = d["fleets"]
 	for fid in raw_flt.keys():
+		if typeof(raw_flt[fid]) != TYPE_DICTIONARY:
+			continue
 		var flt: Dictionary = (raw_flt[fid] as Dictionary).duplicate(true)
-		var wp: Dictionary = flt["world_pos"]
-		flt["world_pos"] = Vector2(float(wp["x"]), float(wp["y"]))
+		var wp: Dictionary = flt.get("world_pos", {"x": 0.0, "y": 0.0})
+		flt["world_pos"] = Vector2(float(wp.get("x", 0.0)), float(wp.get("y", 0.0)))
+		for sh in (flt.get("ships", []) as Array):
+			if typeof(sh) == TYPE_DICTIONARY:
+				var sd: Dictionary = sh
+				sd["hull_pct"] = clampf(float(sd.get("hull_pct", 100.0)), 5.0, 100.0)
+				sd["mag_pct"] = clampf(float(sd.get("mag_pct", 100.0)), 0.0, 100.0)
+				sd["cm_pct"] = clampf(float(sd.get("cm_pct", 100.0)), 0.0, 100.0)
 		fleets[str(fid)] = flt
 	diplomacy = (d.get("diplomacy", {}) as Dictionary).duplicate(true)
+	claimed_characters = (d.get("claimed_characters", {}) as Dictionary).duplicate(true)
 	events_log = Array(d.get("events_log", [])).duplicate(true)
 	pending_encounter.clear()
+	# Idempotently initialize / migrate Build 108 (v1) saves to Slice 2 (v2) schemas
+	_init_slice2_systems()
 	return true
 
 

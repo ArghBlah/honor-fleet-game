@@ -32,6 +32,13 @@ const VectorVfxType = preload("res://scripts/ui/vector_vfx.gd")
 const TacticalAudioType = preload("res://scripts/audio/tactical_audio.gd")
 const BeamOpsType = preload("res://scripts/combat/beam_ops.gd")
 const StrategicStateType = preload("res://scripts/strategic/strategic_state.gd")
+const BuPersType = preload("res://scripts/strategic/bupers_system.gd")
+const BuShipsType = preload("res://scripts/strategic/buships_system.gd")
+const BuLogType = preload("res://scripts/strategic/bulog_system.gd")
+const BuResType = preload("res://scripts/strategic/bures_system.gd")
+const BudgetLedgerType = preload("res://scripts/strategic/budget_ledger.gd")
+const BureauDrawerType = preload("res://scripts/strategic/ui/bureau_drawer.gd")
+const StrategicMapUIType = preload("res://scripts/strategic/strategic_map_ui.gd")
 
 # ContactManager.Quality values, copied so the test does not depend on enum access through preload.
 const Q_UNDETECTED := 0
@@ -95,6 +102,7 @@ func _initialize() -> void:
 	_test_build_106_draw_cull()
 	_test_build_107_audio_and_beams()
 	_test_build_108_strategic_slice1()
+	_test_build_109_strategic_slice2()
 	print("Headless tests: %d passed, %d failed." % [passes, failures])
 	quit(1 if failures > 0 else 0)
 
@@ -479,13 +487,14 @@ func _test_officer_personality() -> void:
 	_check(OfficerPersonalityType.pick(31) == "honourable", "a roll just past Steady's share picks Honourable")
 	_check(OfficerPersonalityType.surrender_chance(100.0, 100.0, 2, 2, "compassionate", 0) == 0, "nobody surrenders at even odds")
 	_check(OfficerPersonalityType.surrender_chance(70.0, 100.0, 2, 2, "steady", 0) == 0, "a fleet at 70% of yours with every ship able refuses")
-	_check(OfficerPersonalityType.surrender_chance(20.0, 100.0, 2, 2, "steady", 0) == 50, "a fleet at 20% of yours: 50% for a steady commander")
-	_check(OfficerPersonalityType.surrender_chance(20.0, 100.0, 2, 2, "hardline", 0) == 25, "a hard-liner is 25 points harder to persuade")
-	_check(OfficerPersonalityType.surrender_chance(20.0, 100.0, 2, 2, "compassionate", 0) == 70, "a compassionate commander is 20 points easier")
-	_check(OfficerPersonalityType.surrender_chance(20.0, 100.0, 0, 2, "steady", 0) == 75, "a fleet whose ships are all crippled is 25 points more likely to accept")
-	_check(OfficerPersonalityType.surrender_chance(20.0, 100.0, 2, 2, "steady", 2) == 40, "each earlier refusal hardens the commander")
-	_check(OfficerPersonalityType.surrender_chance(20.0, 100.0, 2, 2, "compassionate", 2) == 70, "refusals don't harden a compassionate commander")
-	_check(OfficerPersonalityType.surrender_chance(20.0, 100.0, 2, 2, "steady", 0, "honourable") == 55, "an honourable officer's demand carries more weight")
+	_check(OfficerPersonalityType.surrender_chance(20.0, 100.0, 2, 2, "steady", 0) == 60, "a fleet at 20% of yours: 60% for a steady commander under ordinary stakes")
+	_check(OfficerPersonalityType.surrender_chance(20.0, 100.0, 2, 2, "hardline", 0) == 15, "a hard-liner is much harder to persuade (ordinary stakes)")
+	_check(OfficerPersonalityType.surrender_chance(20.0, 100.0, 2, 2, "compassionate", 0) == 80, "a compassionate commander is 20 points easier")
+	_check(OfficerPersonalityType.surrender_chance(20.0, 100.0, 0, 2, "steady", 0) == 85, "a fleet whose ships are all crippled is 25 points more likely to accept")
+	_check(OfficerPersonalityType.surrender_chance(20.0, 100.0, 2, 2, "steady", 2) == 50, "each earlier refusal hardens the commander")
+	_check(OfficerPersonalityType.surrender_chance(20.0, 100.0, 2, 2, "compassionate", 2) == 80, "refusals don't harden a compassionate commander")
+	_check(OfficerPersonalityType.surrender_chance(20.0, 100.0, 2, 2, "steady", 0, "honourable") == 65, "an honourable officer's demand carries more weight")
+	_check(OfficerPersonalityType.surrender_chance(20.0, 100.0, 2, 2, "steady", 0, "", "must_hold") == 15, "must_hold stakes sharply lower surrender chance")
 	_check(OfficerPersonalityType.surrender_chance(0.0, 100.0, 0, 2, "compassionate", 0) == 95, "the chance never goes over 95%")
 	_check(OfficerPersonalityType.surrender_chance(20.0, 0.0, 2, 2, "steady", 0) == 0, "a fleet with no strength left can't demand anything")
 
@@ -688,12 +697,12 @@ func _test_defense_resolver() -> void:
 		"alive": true,
 		"escort_ok": true,
 		"wedge_side": "",
-		"data": {"mounts": {}, "defenses_ship": {"ecm_track": [3, 2]}},
+		"data": {"mounts": {"forward_hammerhead": {"pd_track": ["4", "3", "2", "1"]}}, "defenses_ship": {"ecm_track": [3, 2]}},
 		"pd_boxes": [
-			{"id": "pd-01", "power": 2.0, "ready_at": 0.0},
-			{"id": "pd-02", "power": 2.0, "ready_at": 0.0},
-			{"id": "pd-03", "power": 1.0, "ready_at": 0.0},
-			{"id": "pd-04", "power": 1.0, "ready_at": 0.0},
+			{"id": "pd-01", "mount": "forward_hammerhead", "power": 2.0, "ready_at": 0.0},
+			{"id": "pd-02", "mount": "forward_hammerhead", "power": 2.0, "ready_at": 0.0},
+			{"id": "pd-03", "mount": "forward_hammerhead", "power": 1.0, "ready_at": 0.0},
+			{"id": "pd-04", "mount": "forward_hammerhead", "power": 1.0, "ready_at": 0.0},
 		],
 	}
 	var committed: Array = DefenseResolverType.allocate_pd_boxes(pd_ship, 2, 0.0)
@@ -704,11 +713,11 @@ func _test_defense_resolver() -> void:
 	var active_rows := [{"p": 4.0, "vals": vals}]
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 42
-	var pd_res: Dictionary = DefenseResolverType.resolve_point_defense(pd_ship, 2, 5, 1.0, active_rows, rng, false, 2.0, "AVG", 0)
+	var pd_res: Dictionary = DefenseResolverType.resolve_point_defense(pd_ship, 2, 5, 1.0, active_rows, rng, false, 2.0, "AVG", 0, Vector2(20.0, 0.0), 0.5)
 	_check(int(pd_res["boxes"]) == 2 and int(pd_res["kills"]) == 2, "PD resolves kills and caps at salvo size")
 	var status: Dictionary = DefenseResolverType.pd_status(pd_ship, 1.5)
 	_check(int(status["ready"]) == 2 and int(status["total"]) == 4, "two spare PD boxes stay ready for the next salvo")
-	var wedge_res: Dictionary = DefenseResolverType.resolve_point_defense(pd_ship, 2, 5, 1.5, active_rows, rng, true, 2.0, "AVG", 0)
+	var wedge_res: Dictionary = DefenseResolverType.resolve_point_defense(pd_ship, 2, 5, 1.5, active_rows, rng, true, 2.0, "AVG", 0, Vector2(20.0, 0.0), 0.5)
 	_check(int(wedge_res["kills"]) == 1, "wedge halves PD kills, rounded down")
 	var dstate = DamageResolverType.ensure_state(pd_ship)
 	dstate.record_hit("PD", 2, 1)
@@ -737,8 +746,8 @@ func _test_defense_resolver() -> void:
 	var ecm_res: Dictionary = DefenseResolverType.resolve_ecm(ecm_ship, 4, 6, 10.0, ecm_rows, rng, Vector2(0.0, 10.0), "VETERAN", 1)
 	_check(bool(ecm_res["fired"]) and int(ecm_res["strength"]) == 5, "ECM strength includes EWO Veteran (+1) and alert (+1)")
 	_check(int(ecm_res["decoy_shift"]) == 2 and int(ecm_res["kills"]) >= 2, "ECM spends a facing decoy on a 4+ salvo")
-	var ecm_busy: Dictionary = DefenseResolverType.resolve_ecm(ecm_ship, 4, 6, 10.4, ecm_rows, rng, Vector2(0.0, 10.0))
-	_check(not bool(ecm_busy["fired"]) and float(ecm_busy["busy_remaining"]) > 0.0, "ECM cannot engage again during its processing cooldown")
+	var ecm_sat: Dictionary = DefenseResolverType.resolve_ecm(ecm_ship, 4, 6, 10.4, ecm_rows, rng, Vector2(0.0, 10.0), "VETERAN", 1)
+	_check(bool(ecm_sat["fired"]) and int(ecm_sat["saturated"]) == 1 and int(ecm_sat["strength"]) == 4, "Build 92 continuous ECM engages with -1 soft saturation during cooldown window")
 
 
 func _test_exhausted_salvo_impact() -> void:
@@ -755,9 +764,9 @@ func _test_exhausted_salvo_impact() -> void:
 	var step1: Dictionary = MissileControllerType.step_salvo(salvo, Vector2.ZERO, Vector2.ZERO, 1.0, 0.1, 6.0, 200.0)
 	_check(str(step1["outcome"]) == "keep" and bool(step1["exhausted"]), "exhausted salvo transitions to ballistic drift outside impact radius")
 	_check(not bool(salvo["powered"]) and bool(salvo["drive_exhausted"]), "exhausted salvo marks powered=false and drive_exhausted=true")
-	var step2: Dictionary = MissileControllerType.step_salvo(salvo, Vector2.ZERO, Vector2.ZERO, 1.3, 0.3, 6.0, 200.0)
-	_check(str(step2["outcome"]) == "impact", "exhausted salvo still impacts when ballistic drift closes inside 0.6 hexes")
-	# Exhausted salvo drifting past 2x start_range is dropped.
+	var step2: Dictionary = MissileControllerType.step_salvo(salvo, Vector2.ZERO, Vector2.ZERO, 1.15, 0.1, 6.0, 200.0)
+	_check(str(step2["outcome"]) == "impact", "exhausted salvo keeps inertia velocity and impacts when closing inside 0.6 hexes")
+	# Build 93: exhausted salvo keeps drifting (battle-map edge culling happens in playtest.gd).
 	var far_salvo := {
 		"pos": Vector2(405.0, 0.0),
 		"vel": Vector2(5.0, 0.0),
@@ -765,8 +774,8 @@ func _test_exhausted_salvo_impact() -> void:
 		"powered": false,
 		"drive_exhausted": true,
 	}
-	var drop_step: Dictionary = MissileControllerType.step_salvo(far_salvo, Vector2.ZERO, Vector2.ZERO, 2.0, 0.1, 6.0, 200.0)
-	_check(str(drop_step["outcome"]) == "drop", "exhausted salvo beyond 2x start_range is dropped")
+	var drift_step: Dictionary = MissileControllerType.step_salvo(far_salvo, Vector2.ZERO, Vector2.ZERO, 2.0, 0.1, 6.0, 200.0)
+	_check(str(drift_step["outcome"]) == "keep" and Vector2(far_salvo["pos"]).x > 405.0, "Build 93 exhausted salvo continues inertial drift until off-map cull")
 	# Ballistic salvo activates on schedule.
 	var coast := {
 		"pos": Vector2(10.0, 0.0),
@@ -1031,4 +1040,170 @@ func _test_build_108_strategic_slice1() -> void:
 	var ser := st.to_dict()
 	var st2 := StrategicStateType.new()
 	_check(st2.from_dict(ser) and st2.systems.size() == 30 and st2.fleets.size() == st.fleets.size(), "Build 108: strategic campaign state round-trips through JSON cleanly")
+
+
+func _test_build_109_strategic_slice2() -> void:
+	var st := StrategicStateType.new()
+	st.new_campaign("manticore", 1905)
+	var emp: Dictionary = st.empires["manticore"]
+	var home_flt: Dictionary = st.fleets["flt_1"]
+	var first_ship: Dictionary = (home_flt["ships"] as Array)[0]
+	var ship_uid := str(first_ship["uid"])
+
+	# 1. BuPers: initial staffing, Rare CO uniqueness + entourage, crew drill, WIA recovery
+	_check(first_ship.has("captain") and (first_ship["officers"] as Dictionary).size() == 5, "Build 109 BuPers: starting ships have CO and 5 station officers")
+	var bp := BuPersType.ensure_empire_bupers(st, "manticore")
+	var cand_pool: Array = bp["candidate_pool"]
+	_check(cand_pool.size() == BuPersType.CANDIDATE_POOL_SIZE, "Build 109 BuPers: recruitment desk populated with 5 candidates")
+	var iron_cand := BuPersType._make_officer(st, "manticore", "CO", "ELITE", "iron_duke")
+	cand_pool.append(iron_cand)
+	var treas_before := float(emp["treasury"])
+	var rec_ok := BuPersType.recruit_candidate(st, "manticore", str(iron_cand["id"]))
+	_check(bool(rec_ok["ok"]) and float(emp["treasury"]) < treas_before and st.claimed_characters.has("iron_duke"), "Build 109 BuPers: recruiting Rare CO deducts Credits and claims character globally")
+	# Duplicate Rare CO attempt by Haven must fail
+	var haven_bp := BuPersType.ensure_empire_bupers(st, "haven")
+	var dup_cand := BuPersType._make_officer(st, "haven", "CO", "ELITE", "iron_duke")
+	(haven_bp["candidate_pool"] as Array).append(dup_cand)
+	var dup_res := BuPersType.recruit_candidate(st, "haven", str(dup_cand["id"]))
+	_check(not bool(dup_res["ok"]), "Build 109 BuPers: galaxy-wide Rare CO uniqueness blocks duplicate recruitment")
+	var asgn_res := BuPersType.assign_officer_to_ship(st, "manticore", str(iron_cand["id"]), ship_uid)
+	_check(bool(asgn_res["ok"]) and str((first_ship["captain"] as Dictionary)["character_id"]) == "iron_duke", "Build 109 BuPers: Rare CO assigns onto flagship")
+	_check(str(((first_ship["officers"] as Dictionary)["HELM"] as Dictionary)["grade"]) == "POOR" and str(((first_ship["officers"] as Dictionary)["ATO"] as Dictionary)["grade"]) == "POOR",
+		"Build 109 BuPers: Iron Duke entourage sets HELM and ATO to POOR")
+	first_ship["crew_grade"] = "POOR"
+	var drill1 := BuPersType.train_or_replenish_crew(st, "manticore", ship_uid, "drill")
+	_check(bool(drill1["ok"]) and str(first_ship["crew_grade"]) == "AVG", "Build 109 BuPers: crew drill upgrades POOR -> AVG")
+	first_ship["crew_grade"] = "VETERAN"
+	var drill_cap := BuPersType.train_or_replenish_crew(st, "manticore", ship_uid, "drill")
+	_check(not bool(drill_cap["ok"]), "Build 109 BuPers: drills cap at VETERAN (ELITE earned in combat)")
+	((first_ship["officers"] as Dictionary)["TAC"] as Dictionary)["casualty"] = "wia"
+	((first_ship["officers"] as Dictionary)["TAC"] as Dictionary)["wia_months"] = 1
+	BuPersType.monthly_tick(st)
+	_check(str(((first_ship["officers"] as Dictionary)["TAC"] as Dictionary)["casualty"]) == "", "Build 109 BuPers: WIA officer recovers after monthly medical tick")
+	var crew_pre_grad := int(bp["crew_pool"])
+	BuPersType.annual_graduation_tick(st, 1906)
+	_check(int(bp["crew_pool"]) > crew_pre_grad and (bp["candidate_pool"] as Array).size() == BuPersType.CANDIDATE_POOL_SIZE, "Build 109 BuPers: annual Naval Academy graduation adds crew and refreshes recruitment desk")
+
+	# 2. BuShips: Tier gating, slipway expansion, concurrent parallel builds, cancel refund & drydock
+	var st_and := StrategicStateType.new()
+	st_and.new_campaign("andermani", 1905)
+	(st_and.empires["andermani"] as Dictionary)["treasury"] = 3000.0
+	(st_and.empires["andermani"] as Dictionary)["spares"] = 800
+	var pots_reject := BuShipsType.queue_ship(st_and, "andermani", "potsdam", "mendelssohn")
+	_check(not bool(pots_reject["ok"]), "Build 109 BuShips: Tier 1 Cruiser Yard rejects Tier 2 Capital ship")
+	var pots_upg := BuShipsType.upgrade_shipyard_tier(st_and, "andermani", "potsdam")
+	_check(bool(pots_upg["ok"]) and int((st_and.systems["potsdam"] as Dictionary)["yard_tier"]) == 2, "Build 109 BuShips: Tier 1 yard upgrades cleanly to Tier 2 Capital Yard")
+	var slips_before := int((st_and.systems["new_berlin"] as Dictionary)["build_slips"])
+	var exp_ok := BuShipsType.expand_shipyard_slips(st_and, "andermani", "new_berlin")
+	_check(bool(exp_ok["ok"]) and int((st_and.systems["new_berlin"] as Dictionary)["build_slips"]) == slips_before + 1, "Build 109 BuShips: shipyard expands concurrent slipways (+1)")
+	var q1 := BuShipsType.queue_ship(st_and, "andermani", "new_berlin", "dolch")
+	var q2 := BuShipsType.queue_ship(st_and, "andermani", "new_berlin", "dolch")
+	_check(bool(q1["ok"]) and bool(q2["ok"]), "Build 109 BuShips: two hulls queued on expanded slipways")
+	BuShipsType.step_days(st_and, 20.0)
+	var nb_q: Array = (st_and.systems["new_berlin"] as Dictionary)["build_queue"]
+	_check(float((nb_q[0] as Dictionary)["days_done"]) > 15.0 and float((nb_q[1] as Dictionary)["days_done"]) > 15.0, "Build 109 BuShips: both hulls progress concurrently on parallel slipways")
+	var pre_ships := 0
+	for fid in st_and.fleets.keys():
+		if str((st_and.fleets[fid] as Dictionary)["faction"]) == "andermani":
+			pre_ships += ((st_and.fleets[fid] as Dictionary)["ships"] as Array).size()
+	BuShipsType.step_days(st_and, 260.0)
+	var post_ships := 0
+	for fid in st_and.fleets.keys():
+		if str((st_and.fleets[fid] as Dictionary)["faction"]) == "andermani":
+			post_ships += ((st_and.fleets[fid] as Dictionary)["ships"] as Array).size()
+	_check(post_ships == pre_ships + 2 and (st_and.systems["new_berlin"] as Dictionary)["build_queue"].is_empty(), "Build 109 BuShips: finished hulls commission into active fleet")
+	var q3 := BuShipsType.queue_ship(st_and, "andermani", "new_berlin", "dolch")
+	var t_after_q3 := float((st_and.empires["andermani"] as Dictionary)["treasury"])
+	var c_res := BuShipsType.cancel_build(st_and, "andermani", "new_berlin", str((q3["job"] as Dictionary)["id"]))
+	_check(bool(c_res["ok"]) and float((st_and.empires["andermani"] as Dictionary)["treasury"]) > t_after_q3 + 150.0, "Build 109 BuShips: cancelling unstarted hull refunds 100% Credits")
+	# Drydock daily repair test
+	var dmg_ship: Dictionary = ((st_and.fleets["flt_8"] as Dictionary)["ships"] as Array)[0]
+	dmg_ship["hull_pct"] = 50.0
+	BuShipsType.step_days(st_and, 20.0)
+	_check(float(dmg_ship["hull_pct"]) > 70.0, "Build 109 BuShips: shipyard drydock repairs orbiting damaged hull smoothly")
+
+	# 3. BuLog: focus switching, shipyard-only Hull Foundry guard, depot upgrade, emergency procurement & fleet rearm
+	var base_out := BuLogType.projected_monthly_output(st, "manticore")
+	var bad_hf := BuLogType.set_system_focus(st, "manticore", "sphinx", "hull_parts")
+	_check(not bool(bad_hf["ok"]), "Build 109 BuLog: Hull Foundry focus is rejected on systems without a shipyard")
+	BuLogType.set_system_focus(st, "manticore", "manticore", "munitions")
+	var msl_out := BuLogType.projected_monthly_output(st, "manticore")
+	_check(int(msl_out["missiles"]) > int(base_out["missiles"]) and float(msl_out["econ_cr"]) < float(base_out["econ_cr"]), "Build 109 BuLog: Munitions focus boosts missile yield and trims commerce")
+	emp["treasury"] = 2000.0
+	emp["spares"] = 500
+	var dep_ok := BuLogType.upgrade_depot(st, "manticore", "manticore")
+	var dep_out := BuLogType.projected_monthly_output(st, "manticore")
+	_check(bool(dep_ok["ok"]) and int(dep_out["missiles"]) > int(msl_out["missiles"]), "Build 109 BuLog: Depot Tier 2 upgrade boosts local munitions & spares")
+	var pre_m := int(emp["missiles"])
+	var buy_m := BuLogType.emergency_procurement(st, "manticore", "missiles")
+	_check(bool(buy_m["ok"]) and int(emp["missiles"]) == pre_m + BuLogType.EMERGENCY_MISSILES_QTY, "Build 109 BuLog: emergency procurement buys missiles for Credits")
+	first_ship["mag_pct"] = 40.0
+	var rearm := BuLogType.resupply_fleet_now(st, "manticore", "flt_1")
+	_check(bool(rearm["ok"]) and float(first_ship["mag_pct"]) >= 99.9, "Build 109 BuLog: instant fleet resupply tops off stationed magazines")
+
+	# 4. BuRes: slider auto-normalization (with lock), stochastic breakthroughs & speed/power effects
+	BuResType.set_field_lock(st, "manticore", "missiles", true)
+	var alloc := BuResType.set_field_alloc(st, "manticore", "propulsion", 45.0)
+	var a_sum := 0.0
+	for f in BuResType.FIELD_ORDER:
+		a_sum += float(alloc[f])
+	_check(is_equal_approx(a_sum, 100.0), "Build 109 BuRes: slider auto-normalization with locked field sums exactly to 100%")
+	var base_leg := float(st.leg_travel_days("manticore", "sphinx", "manticore")["days"])
+	BuResType.set_rd_budget_pct(st, "manticore", 35.0)
+	BuResType.set_field_lock(st, "manticore", "missiles", false)
+	BuResType.set_field_alloc(st, "manticore", "propulsion", 100.0)
+	emp["treasury"] = 9000.0
+	for _mo in range(18):
+		BuResType.monthly_tick(st)
+	_check(BuResType.field_level(emp, "propulsion") >= 1 and not ((emp["bures"] as Dictionary)["discoveries"] as Array).is_empty(), "Build 109 BuRes: sustained undirected R&D triggers named Honorverse breakthrough")
+	var fast_leg := float(st.leg_travel_days("manticore", "sphinx", "manticore")["days"])
+	_check(fast_leg < base_leg, "Build 109 BuRes: Propulsion breakthrough speeds up hyper-lane transit")
+	var tmods := BuResType.tactical_mods(emp)
+	_check(tmods.has("accel_mult") and tmods.has("beam_bonus") and tmods.has("sensor_mult"), "Build 109 BuRes: tactical_mods exposes in-battle research modifiers")
+
+	# 5. BudgetLedger, Battle Fleet Wipeout & v1->v2 Save Migration
+	var proj := BudgetLedgerType.compute_projection(st, "manticore")
+	_check(float(proj["grant_cr"]) > 0.0 and float(proj["hull_upkeep_cr"]) > 0.0 and float(proj["bupers_cr"]) > 0.0, "Build 109 Budget: itemized annual projection computes grant, hull upkeep, and BuPers payroll")
+	BudgetLedgerType.run_annual_tick(st, 1906)
+	_check((emp["ledger_history"] as Array).size() == 1, "Build 109 Budget: annual settlement records multi-year ledger history")
+	# Deficit penalty check
+	emp["treasury"] = 0.0
+	emp["annual_budget"] = 100.0
+	var appr_before := float(emp["approval"])
+	BudgetLedgerType.run_annual_tick(st, 1907)
+	_check(float(emp["treasury"]) == 0.0 and float(emp["approval"]) < appr_before, "Build 109 Budget: annual fiscal shortfall floors treasury at 0 and lowers approval")
+	# Battle wipeout cleanup check (destroyed enemy fleet must vanish from state.fleets!)
+	var pir_flt: Dictionary = st.fleets["flt_14"]
+	var h_stat := {}
+	for psh in (pir_flt["ships"] as Array):
+		h_stat[str((psh as Dictionary)["uid"])] = {"alive": false, "withdrawn": false, "hull_pct": 0.0, "mag_pct": 0.0, "cm_pct": 0.0}
+	var f_stat := {}
+	f_stat[ship_uid] = {"alive": true, "withdrawn": false, "hull_pct": 82.0, "mag_pct": 60.0, "cm_pct": 70.0, "captain_casualty": "wia", "officer_casualties": {}}
+	st.apply_tactical_result({"system_id": "marsh", "system_name": "Marsh Drift", "player_fleet_id": "flt_1", "hostile_fleet_id": "flt_14"}, {"outcome": "won", "friendly_status": f_stat, "hostile_status": h_stat})
+	_check(not st.fleets.has("flt_14"), "Build 109 Battle Return: wiped-out enemy fleet is removed from StrategicState.fleets")
+	_check(str((first_ship["captain"] as Dictionary)["casualty"]) == "wia", "Build 109 Battle Return: bridge casualty syncs WIA status back to BuPers CO")
+	# v1 -> v2 migration check
+	var v1_dict := st.to_dict()
+	v1_dict["version"] = 1
+	v1_dict.erase("claimed_characters")
+	(v1_dict["empires"]["manticore"] as Dictionary).erase("bupers")
+	(v1_dict["empires"]["manticore"] as Dictionary).erase("bures")
+	var migrated := StrategicStateType.new()
+	_check(migrated.from_dict(v1_dict) and (migrated.empires["manticore"] as Dictionary).has("bupers") and (migrated.empires["manticore"] as Dictionary).has("bures"),
+		"Build 109 Save Migration: Build 108 v1 save migrates cleanly to Slice 2 v2 schema")
+	# Verify Bureau UI drawer & all 5 Bureau panels build & refresh cleanly with zero runtime errors
+	var drawer := BureauDrawerType.new()
+	drawer._ready()
+	for pn_k in drawer.panels.keys():
+		(drawer.panels[pn_k] as Control)._ready()
+	for tab_id in BureauDrawerType.TAB_ORDER:
+		drawer.open_tab(str(tab_id), st)
+	_check(drawer.visible and drawer.active_tab == "budget", "Build 109 UI: BureauDrawer & all 5 Bureau panels build and refresh cleanly")
+	drawer.free()
+	var smap := StrategicMapUIType.new()
+	smap._ready()
+	smap.bind_state(st)
+	_check(smap.state == st and smap.bureau_drawer != null, "Build 109 UI: StrategicMapUI builds HUD, binds state, and wires BureauDrawer cleanly")
+	smap.free()
+
 

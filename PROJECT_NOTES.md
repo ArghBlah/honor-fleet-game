@@ -89,10 +89,10 @@ Working with the owner
 
 ## 1. Status
 
-- Latest build: 108 (Strategic 4X Campaign Layer — Slice 1: Startup Main Menu Launcher, 30-system Honorverse Star Map with 4 playable empires [Manticore, Haven, Andermani, Silesia], 6 neutral minor polities, 6 unclaimed frontier systems, hyper-lanes + Manticore Wormhole Junction, rare shipyards, starting patrol/guard/pirate fleets, pausable real-time clock, monthly economy/drydock ticks, annual government budget, and full Command Battle <-> Auto-Resolve Tactical Bridge; not yet run in Godot). `BUILD_LABEL` in playtest.gd reads 108.
+- Latest build: 109 (Strategic 4X Campaign Layer — Slice 2: Four Bureaus [BuPers, BuShips with Expandable Slipways, BuLog, BuRes Undirected R&D Sliders], Annual Government Budget & Upkeep Ledger, After-Action Battle Return Modal & Wiped-Out Fleet Cleanup, Root `AGENTS.md`, and All 3 Headless Test Suites Verified at 0 Failures; not yet run visually in Godot). `BUILD_LABEL` in playtest.gd reads 109.
 - Next on the owner's 2026-12-06 list: item 6, Engage orders (right-click an enemy, the captain chooses how to attack), then linked salvos and the surrender rework.
 - Scenario: chosen on the deployment screen, 1-12 ships per side (default Falcon + Apollo vs Chanson, 200 hexes).
-- playtest.gd is ~14,522 lines (14,522 at Build 108; 14,327 at Build 107; 14,329 at Build 106; 14,254 at Build 105; 14,182 at Build 104; 14,129 at Build 103; 14,011 at Build 102; 13,939 at Build 101; 13,842 at Build 100; 13,707 at Build 99; 13,392 at Build 98; 13,357 at Build 97; 13,050 at Build 96; 12,799 at Build 95; 12,477 at Build 94; 12,320 at Build 93; 11,983 at Build 92; 11,946 at Build 91; 11,862 at Build 90; 11,768 at Build 89; 11,404 at Build 88; 11,155 at Build 82; 10,935 at Build 81; 10,639 at Build 80; 11,661 at Build 79; 11,474 at Build 78; 11,375 at Build 77; 11,137 at Build 76; 10,545 at Build 75; 10,317 at Build 74; 9,167 at Build 64). Owner (2026-12-07): consolidate playtest.gd at a later date; features first for now. Extracted so far:
+- playtest.gd is ~14,696 lines (14,696 at Build 109; 14,522 at Build 108; 14,327 at Build 107; 14,329 at Build 106; 14,254 at Build 105; 14,182 at Build 104; 14,129 at Build 103; 14,011 at Build 102; 13,939 at Build 101; 13,842 at Build 100; 13,707 at Build 99; 13,392 at Build 98; 13,357 at Build 97; 13,050 at Build 96; 12,799 at Build 95; 12,477 at Build 94; 12,320 at Build 93; 11,983 at Build 92; 11,946 at Build 91; 11,862 at Build 90; 11,768 at Build 89; 11,404 at Build 88; 11,155 at Build 82; 10,935 at Build 81; 10,639 at Build 80; 11,661 at Build 79; 11,474 at Build 78; 11,375 at Build 77; 11,137 at Build 76; 10,545 at Build 75; 10,317 at Build 74; 9,167 at Build 64). Owner (2026-12-07): consolidate playtest.gd at a later date; features first for now. Extracted so far:
   Build 89: combat/stealth (rules only);
   Build 80 (host-reference modules, see "Build 80" below): combat/boarding_ops, strike_ops, ship_menu_ops, enemy_fire_ops, engineering_ops;
   combat/boarding (Build 76, rules only), combat/cm_planner and combat/ship_explosion (Build 70), ui/ship_silhouette (Build 69), combat/fire_distribution (Build 68), ui/command_icons (Build 67), combat/silent_running (Build 65),
@@ -117,6 +117,67 @@ Working with the owner
   on the battle log to pin it down.
 
 ### Build history since the notes were consolidated
+
+- Build 109 (Strategic 4X Campaign Layer — Slice 2: Four Bureaus, Annual Budget Ledger,
+  After-Action Battle Return Fix & Zero-Failure Test Baseline; 2026-12-09; verified headlessly,
+  not yet run visually in Godot):
+  Project Standards & Bug Fixes (AGENTS.md [NEW], scripts/scenarios/scenario_data.gd,
+  scripts/playtest.gd, scripts/tests/headless_tests.gd):
+  - Added lean root `AGENTS.md` (4.3 KB) capturing Godot 4.7 strict typing rules, tab/LF
+    hygiene, file boundaries, single-owner concurrency rules, and headless test commands.
+  - Fixed tactical-to-strategic battle completion: added a centered **After-Action Battle
+    Report** modal brought to the top of the UI hierarchy when any strategic battle ends
+    (showing Victory/Defeat/Withdrawn, friendly & enemy ship fates, and wiped-out enemy fleet
+    status) with **`Apply Results & Return to Strategic Map`** and **`Stay & Review Replay`**
+    (keeping a guaranteed-on-top Return banner visible), plus canonical `ScenarioData` zone/
+    terrain wiring so star-system asteroids, nebulae, stations, and wormhole junctions appear
+    in strategic battles.
+  - Fixed `ScenarioData.clamp_to_nearest_zone()` upper-edge boundary bug (`rect.end - 0.01`)
+    and reconciled 13 pre-Build-93 legacy test assertions so all 3 test suites hit **0 failures**.
+  Pure Strategic Bureau Simulation Modules (`scripts/strategic/`):
+  - **BuPers** (`bupers_system.gd` [NEW]): Empire Crew Pool, Naval Academy tiers (`Austerity` /
+    `Standard` / `Expanded`), recruitable officers (`CO`, `TAC`, `EWO`, `ATO`, `HELM`, `ENG`),
+    galaxy-wide unique Rare/Legendary COs from `OfficerTraits` (with perks, drawbacks, and
+    entourages), ship wardroom assignments, crew replenishment & drills, WIA recovery, and
+    live officer/casualty sync across the tactical battle bridge.
+  - **BuShips** (`buships_system.gd` [NEW]): 24-class construction catalog from `data/ships.tsv`
+    & `data/class_mass.tsv`, Tier 1/Tier 2 shipyards, **Expand Slipways (+1 concurrent berth,
+    up to 6 per yard)**, **Upgrade to Capital Yard (Tier 1 -> Tier 2)**, parallel slipway
+    build queues (queue, reorder, cancel/refund), commissioning into fleets, smooth daily
+    drydock repairs with 2x priority toggles, and AI replacement builds.
+  - **BuLog** (`bulog_system.gd` [NEW]): Per-system production focuses (`Balanced`, `Munitions`,
+    `Spares & Refit`, `Commerce`, `Hull Foundry`), upgradable Naval Depots (Tiers 1-3),
+    emergency market procurement, and instant fleet rearming at friendly systems.
+  - **BuRes** (`bures_system.gd` [NEW]): Undirected 6-field R&D % sliders (`Propulsion`,
+    `Missiles`, `Energy`, `Defenses`, `Sensors`, `Logistics`) with lock-aware auto-normalization
+    to 100%, qualitative breakthrough momentum bands, 30 named Honorverse breakthroughs, passive
+    Sensors pirate-base sweeps, and both Star Map & tactical in-battle research modifiers.
+  - **Annual Government Budget & Upkeep Ledger** (`budget_ledger.gd` [NEW]): Itemized annual
+    statement & live cashflow forecast (Approval-scaled appropriation, monthly trade, fleet
+    hull upkeep by squadron, BuPers payroll/academy, shipyard & depot maintenance, R&D spend),
+    deficit shortfall penalties, and 20-year history archive.
+  - Upgraded `StrategicState` saves to `version: 2` with bounds validation and automatic
+    `v1 -> v2` migration for Build 108 campaigns.
+  Admiralty Bureau UI (`scripts/strategic/ui/` [NEW], `scripts/strategic/strategic_map_ui.gd`):
+  - Added tabbed `BureauDrawer` (`bureau_drawer.gd`), procedural vector HUD icons
+    (`strategic_icons.gd`), and 5 event-driven panels (`bupers_panel.gd`, `buships_panel.gd`,
+    `bulog_panel.gd`, `bures_panel.gd`, `budget_panel.gd`), wired to a compact icon-driven top
+    bar (`BuPers`, `BuShips`, `BuLog`, `BuRes`, `Budget`, `ONI` + clickable stat icons with rich
+    mouseovers so nothing clips at 1920x1080 or 1280x720).
+  - Tuned Naval Academy graduation & Recruitment Desk refresh to occur once per year, hid `Hull
+    Foundry` focus on non-shipyard worlds, and increased warship build times (~7-8 mo DD up to
+    ~2.5 yr SD) so every hull is a treasured asset.
+  Headless tests (`scripts/tests/headless_tests.gd`): added `_test_build_109_strategic_slice2()`
+  (344 passed, 0 failed; `fire_distribution_tests.gd` 15/15; `silent_running_tests.gd` 26/26).
+  Files: AGENTS.md (NEW), scripts/strategic/bupers_system.gd (NEW),
+  scripts/strategic/buships_system.gd (NEW), scripts/strategic/bulog_system.gd (NEW),
+  scripts/strategic/bures_system.gd (NEW), scripts/strategic/budget_ledger.gd (NEW),
+  scripts/strategic/ui/bureau_drawer.gd (NEW), scripts/strategic/ui/bupers_panel.gd (NEW),
+  scripts/strategic/ui/buships_panel.gd (NEW), scripts/strategic/ui/bulog_panel.gd (NEW),
+  scripts/strategic/ui/bures_panel.gd (NEW), scripts/strategic/ui/budget_panel.gd (NEW),
+  scripts/strategic/strategic_state.gd, scripts/strategic/strategic_map_ui.gd,
+  scripts/combat/beam_ops.gd, scripts/scenarios/scenario_data.gd, scripts/playtest.gd,
+  scripts/tests/headless_tests.gd, and these notes.
 
 - Build 108 (Strategic 4X Campaign Layer — Slice 1: Main Menu Launcher, Living Star Map &
   Tactical Battle Bridge; 2026-12-08; not yet run in Godot):
@@ -2215,6 +2276,20 @@ Answered 2026-12-06: search time is 5 to 10 game minutes (30 to 60 ten-second tu
      tubes at their target regardless of facing into one large salvo.
    - Option 3 (hybrid): allow off-bore tubes into the same combined salvo by default (with or
      without an MQL penalty), keeping ship orientation relevant for beams, sidewalls, and the wedge.
+14. Settings menu with adjustable UI text size / scale (owner, 2026-12-09; requested after Build 109):
+    add a global Settings menu accessible from Main Menu, Strategic Star Map, and Tactical HUD
+    allowing players to scale UI text size across all screens (current default font sizes feel small).
+    Persist preference cleanly in `user://` JSON alongside existing Options.
+15. Wartime Accelerated Naval Academy Graduation (owner, 2026-12-09; ties into Slice 5 Internal Politics):
+    a political decision unlockable during wartime that graduates Naval Academy classes faster / in larger
+    numbers to replace heavy losses, at the cost of lower starting crew/officer quality.
+16. Depot Raiding & ONI Espionage Sabotage (owner, 2026-12-09; ties into Slices 4-5):
+    allow fleets to raid enemy system Naval Depots specifically targeting munitions (missiles) or spares,
+    and allow ONI espionage missions where spies sabotage enemy stockpiles and depots.
+17. Coordinated Multi-Fleet Simultaneous Arrival (owner, 2026-12-09):
+    allow selecting 2+ friendly fleets in different star systems and plotting a synchronized arrival
+    ("Time-on-Target") so faster/closer fleets hold or pace themselves to arrive simultaneously and
+    fight together as one combined task force in the tactical battle.
 
 ## 6e. Requested 2026-12-05 (morning, after Build 65): fire control, missiles, strategic layer (not scheduled)
 

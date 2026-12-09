@@ -1,11 +1,16 @@
-# Build 108 (Slice 1): Interactive 2D Vector Galaxy Map & Strategic Command HUD.
+# Build 108/109 (Slices 1-2): Interactive 2D Vector Galaxy Map & Strategic Command HUD.
 # Renders the 30-system Honorverse star map, wormhole junction, hyper-lanes, shipyards,
-# moving task forces, multi-hop route plotting, pausable real-time clock, and the
-# Command Battle vs. Auto-Resolve encounter bridge.
+# moving task forces, multi-hop route plotting, pausable real-time clock, Bureau Drawer
+# (BuPers, BuShips, BuLog, BuRes, Budget), and Command Battle vs. Auto-Resolve bridge.
 class_name StrategicMapUI
 extends Control
 
 const StrategicStateType = preload("res://scripts/strategic/strategic_state.gd")
+const BureauDrawerType = preload("res://scripts/strategic/ui/bureau_drawer.gd")
+const StrategicIconsType = preload("res://scripts/strategic/ui/strategic_icons.gd")
+const BuPersType = preload("res://scripts/strategic/bupers_system.gd")
+const BuLogType = preload("res://scripts/strategic/bulog_system.gd")
+const BudgetLedgerType = preload("res://scripts/strategic/budget_ledger.gd")
 
 signal command_battle_requested(encounter: Dictionary)
 signal main_menu_requested()
@@ -28,8 +33,16 @@ var star_dots: Array = []
 # HUD Nodes
 var empire_lbl: Label
 var date_lbl: Label
+var treasury_pill: HBoxContainer
 var treasury_lbl: Label
-var stocks_lbl: Label
+var missiles_pill: HBoxContainer
+var missiles_lbl: Label
+var spares_pill: HBoxContainer
+var spares_lbl: Label
+var crew_pill: HBoxContainer
+var crew_lbl: Label
+var approval_pill: HBoxContainer
+var approval_icon: TextureRect
 var approval_lbl: Label
 var speed_btns: Dictionary = {}
 var fleet_list_box: VBoxContainer
@@ -43,6 +56,7 @@ var encounter_cmd_btn: Button
 var encounter_auto_btn: Button
 var status_toast_lbl: Label
 var toast_timer := 0.0
+var bureau_drawer: BureauDrawerType
 
 
 func _init() -> void:
@@ -99,8 +113,33 @@ func _panel_style(bg: Color = Color(0.04, 0.06, 0.10, 0.90), border: Color = Col
 	return sb
 
 
+func _make_stat_pill(icon_kind: String, col: Color, click_tab: String = "") -> Dictionary:
+	var hb := HBoxContainer.new()
+	hb.add_theme_constant_override("separation", 5)
+	hb.mouse_filter = Control.MOUSE_FILTER_STOP
+	var tr_ic := TextureRect.new()
+	tr_ic.texture = StrategicIconsType.get_icon(icon_kind, col)
+	tr_ic.custom_minimum_size = Vector2(18.0, 18.0)
+	tr_ic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	tr_ic.mouse_filter = Control.MOUSE_FILTER_PASS
+	hb.add_child(tr_ic)
+	var lbl := Label.new()
+	lbl.text = "0"
+	lbl.add_theme_font_size_override("font_size", 13)
+	lbl.add_theme_color_override("font_color", col)
+	lbl.mouse_filter = Control.MOUSE_FILTER_PASS
+	hb.add_child(lbl)
+	if click_tab != "":
+		var cap_tab := click_tab
+		hb.gui_input.connect(func(ev: InputEvent) -> void:
+			if ev is InputEventMouseButton and (ev as InputEventMouseButton).pressed and (ev as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
+				_open_bureau(cap_tab)
+		)
+	return {"box": hb, "icon": tr_ic, "label": lbl}
+
+
 func _build_hud() -> void:
-	# Top strategic bar
+	# Top strategic bar — compact icon-driven layout with rich tooltips (clean fit at 1920x1080 & 1280x720)
 	var top_bar := PanelContainer.new()
 	top_bar.anchor_left = 0.0
 	top_bar.anchor_right = 1.0
@@ -114,49 +153,74 @@ func _build_hud() -> void:
 	add_child(top_bar)
 
 	var top_row := HBoxContainer.new()
-	top_row.add_theme_constant_override("separation", 14)
+	top_row.add_theme_constant_override("separation", 10)
 	top_bar.add_child(top_row)
 
 	empire_lbl = Label.new()
-	empire_lbl.text = "STAR KINGDOM OF MANTICORE"
+	empire_lbl.text = "RMN"
 	empire_lbl.add_theme_font_size_override("font_size", 15)
+	empire_lbl.mouse_filter = Control.MOUSE_FILTER_STOP
 	top_row.add_child(empire_lbl)
 
-	treasury_lbl = Label.new()
-	treasury_lbl.add_theme_color_override("font_color", Color(0.95, 0.85, 0.45))
-	top_row.add_child(treasury_lbl)
+	var p_cr := _make_stat_pill("credits", Color(0.98, 0.86, 0.40), "budget")
+	treasury_pill = p_cr["box"]
+	treasury_lbl = p_cr["label"]
+	top_row.add_child(treasury_pill)
 
-	stocks_lbl = Label.new()
-	stocks_lbl.add_theme_color_override("font_color", Color(0.68, 0.88, 1.0))
-	top_row.add_child(stocks_lbl)
+	var p_msl := _make_stat_pill("missiles", Color(0.55, 0.90, 1.0), "bulog")
+	missiles_pill = p_msl["box"]
+	missiles_lbl = p_msl["label"]
+	top_row.add_child(missiles_pill)
 
-	approval_lbl = Label.new()
-	top_row.add_child(approval_lbl)
+	var p_spr := _make_stat_pill("spares", Color(1.0, 0.74, 0.36), "bulog")
+	spares_pill = p_spr["box"]
+	spares_lbl = p_spr["label"]
+	top_row.add_child(spares_pill)
+
+	var p_crew := _make_stat_pill("crew", Color(0.68, 0.88, 1.0), "bupers")
+	crew_pill = p_crew["box"]
+	crew_lbl = p_crew["label"]
+	top_row.add_child(crew_pill)
+
+	var p_appr := _make_stat_pill("approval", Color(0.45, 1.0, 0.60), "budget")
+	approval_pill = p_appr["box"]
+	approval_icon = p_appr["icon"]
+	approval_lbl = p_appr["label"]
+	top_row.add_child(approval_pill)
 
 	var spacer := Control.new()
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top_row.add_child(spacer)
 
-	# Upcoming Bureau tabs preview (Slices 2-5)
+	# Admiralty Bureau buttons with crisp vector icons & mouseover tooltips
 	for b_spec in [
-		["BuPers", "Bureau of Personnel — Officer & Crew Roster (Slice 2 · Build 109)"],
-		["BuShips", "Bureau of Ships — Shipyards & Modular Designer (Slices 2-3 · Builds 109-110)"],
-		["BuLog", "Bureau of Logistics — Worlds & Military Convoys (Slices 2 & 4 · Builds 109 & 111)"],
-		["BuRes", "Bureau of Research — Undirected R&D Sliders (Slice 2 · Build 109)"],
-		["ONI", "Office of Naval Intelligence — Monthly Dossiers (Slice 5 · Build 112)"],
+		["BuPers", "bupers", "bupers", Color(0.60, 0.92, 1.0), "Bureau of Personnel — Crew Pool, Officers & Rare COs"],
+		["BuShips", "buships", "buships", Color(0.52, 1.0, 0.72), "Bureau of Ships — Shipyards, Slipway Expansion & Drydock"],
+		["BuLog", "bulog", "bulog", Color(1.0, 0.80, 0.42), "Bureau of Logistics — World Production, Depots & Fleet Rearm"],
+		["BuRes", "bures", "bures", Color(0.75, 0.72, 1.0), "Bureau of Research — Undirected R&D Budget Sliders"],
+		["Budget", "budget", "budget", Color(1.0, 0.88, 0.42), "Annual Government Budget & Upkeep Ledger"],
 	]:
 		var bb := Button.new()
 		bb.text = str(b_spec[0])
-		bb.tooltip_text = str(b_spec[1])
-		var b_tip := str(b_spec[1])
-		bb.pressed.connect(func() -> void: _show_toast(b_tip))
+		bb.icon = StrategicIconsType.get_icon(str(b_spec[2]), Color(b_spec[3]))
+		bb.tooltip_text = str(b_spec[4])
+		var cap_tab := str(b_spec[1])
+		bb.pressed.connect(func() -> void: _open_bureau(cap_tab))
 		top_row.add_child(bb)
+
+	var oni_btn := Button.new()
+	oni_btn.text = "ONI"
+	oni_btn.icon = StrategicIconsType.get_icon("oni", Color(0.95, 0.55, 0.85))
+	oni_btn.tooltip_text = "Office of Naval Intelligence — Monthly Dossiers & Espionage (Slice 5 · Build 112)"
+	oni_btn.pressed.connect(func() -> void: _show_toast("Office of Naval Intelligence — Monthly Dossiers (Slice 5 · Build 112)"))
+	top_row.add_child(oni_btn)
 
 	var sep_v := VSeparator.new()
 	top_row.add_child(sep_v)
 
 	date_lbl = Label.new()
 	date_lbl.text = "1905 PD · M01 D01"
+	date_lbl.add_theme_font_size_override("font_size", 13)
 	date_lbl.add_theme_color_override("font_color", Color(0.90, 0.96, 1.0))
 	top_row.add_child(date_lbl)
 
@@ -169,7 +233,8 @@ func _build_hud() -> void:
 		speed_btns[sp_val] = sb_btn
 
 	var save_btn := Button.new()
-	save_btn.text = "Save"
+	save_btn.icon = StrategicIconsType.get_icon("save", Color(0.55, 1.0, 0.72))
+	save_btn.tooltip_text = "Save Strategic Campaign"
 	save_btn.pressed.connect(func() -> void:
 		if state != null and state.save_to_disk():
 			_show_toast("Strategic campaign saved.")
@@ -177,8 +242,8 @@ func _build_hud() -> void:
 	top_row.add_child(save_btn)
 
 	var skirm_btn := Button.new()
-	skirm_btn.text = "Skirmish"
-	skirm_btn.tooltip_text = "Jump straight to the Tactical Deployment / Scenario Picker for quick playtesting."
+	skirm_btn.icon = StrategicIconsType.get_icon("skirmish", Color(1.0, 0.86, 0.42))
+	skirm_btn.tooltip_text = "Quick Tactical Skirmish / Scenario Picker"
 	skirm_btn.pressed.connect(func() -> void:
 		sim_paused = true
 		quick_tactical_requested.emit()
@@ -186,7 +251,8 @@ func _build_hud() -> void:
 	top_row.add_child(skirm_btn)
 
 	var menu_btn := Button.new()
-	menu_btn.text = "Main Menu"
+	menu_btn.icon = StrategicIconsType.get_icon("menu", Color(0.84, 0.90, 0.96))
+	menu_btn.tooltip_text = "Save & Return to Main Menu"
 	menu_btn.pressed.connect(func() -> void:
 		sim_paused = true
 		if state != null:
@@ -346,6 +412,30 @@ func _build_hud() -> void:
 	encounter_auto_btn.pressed.connect(_on_auto_resolve_pressed)
 	enc_btns.add_child(encounter_auto_btn)
 
+	# Admiralty Bureau Command Drawer (BuPers, BuShips, BuLog, BuRes, Budget)
+	bureau_drawer = BureauDrawerType.new()
+	bureau_drawer.state_changed.connect(func(msg: String) -> void:
+		if msg != "":
+			_show_toast(msg)
+		_refresh_all()
+		queue_redraw()
+	)
+	bureau_drawer.closed.connect(func() -> void:
+		_refresh_all()
+		queue_redraw()
+	)
+	add_child(bureau_drawer)
+	# Keep encounter modal above bureau drawer when a battle triggers
+	move_child(encounter_panel, get_child_count() - 1)
+
+
+func _open_bureau(tab_id: String) -> void:
+	if state == null or bureau_drawer == null or encounter_panel.visible:
+		return
+	sim_paused = true
+	_update_speed_buttons()
+	bureau_drawer.open_tab(tab_id, state)
+
 
 func _show_toast(msg: String) -> void:
 	if status_toast_lbl == null:
@@ -427,6 +517,8 @@ func _process(delta: float) -> void:
 		toast_timer -= delta
 		if toast_timer <= 0.0 and status_toast_lbl != null:
 			status_toast_lbl.visible = false
+	if bureau_drawer != null and bureau_drawer.visible:
+		return
 	var pan := Vector2.ZERO
 	if Input.is_key_pressed(KEY_LEFT) or Input.is_key_pressed(KEY_A):
 		pan.x -= 1.0
@@ -454,18 +546,21 @@ func _unhandled_input(event: InputEvent) -> void:
 	if not visible or state == null:
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
-		if event.keycode == KEY_SPACE and not encounter_panel.visible:
+		if event.keycode == KEY_ESCAPE and bureau_drawer != null and bureau_drawer.visible:
+			bureau_drawer.close_drawer()
+			get_viewport().set_input_as_handled()
+		elif event.keycode == KEY_SPACE and not encounter_panel.visible and (bureau_drawer == null or not bureau_drawer.visible):
 			sim_paused = not sim_paused
 			_update_speed_buttons()
 			get_viewport().set_input_as_handled()
-		elif event.keycode == KEY_C:
+		elif event.keycode == KEY_C and (bureau_drawer == null or not bureau_drawer.visible):
 			_center_on_capital()
 			queue_redraw()
 			get_viewport().set_input_as_handled()
 
 
 func _gui_input(event: InputEvent) -> void:
-	if not visible or state == null or encounter_panel.visible:
+	if not visible or state == null or encounter_panel.visible or (bureau_drawer != null and bureau_drawer.visible):
 		return
 	if event is InputEventMouseButton:
 		var mb: InputEventMouseButton = event
@@ -570,16 +665,39 @@ func _fleet_screen_pos(flt: Dictionary) -> Vector2:
 func _refresh_all() -> void:
 	if state == null:
 		return
+	# Clear stale fleet selection if a fleet was wiped out in battle
+	if selected_fleet_id != "" and not state.fleets.has(selected_fleet_id):
+		selected_fleet_id = ""
 	var emp: Dictionary = state.empires[state.player_faction]
+	var fdef: Dictionary = StrategicStateType.FACTION_DEFS[state.player_faction]
 	var fcol := StrategicStateType.faction_color(state.player_faction)
-	empire_lbl.text = "%s (%s)" % [str(emp["name"]).to_upper(), str(emp["short"])]
+	var m_out := BuLogType.projected_monthly_output(state, state.player_faction)
+	var bp := BuPersType.ensure_empire_bupers(state, state.player_faction)
+	var ann_grads := BuPersType.annual_crew_graduation(state, state.player_faction)
+	var b_proj := BudgetLedgerType.compute_projection(state, state.player_faction)
+	empire_lbl.text = "%s (%s)" % [state.player_faction.to_upper(), str(emp["short"])]
+	empire_lbl.tooltip_text = "%s (%s)\nPros: %s\nCons: %s" % [str(emp["name"]), str(emp["short"]), str(fdef["pros"]), str(fdef["cons"])]
 	empire_lbl.add_theme_color_override("font_color", fcol)
 	date_lbl.text = state.date_string()
-	treasury_lbl.text = "Treasury: %d Cr  (Budget: %d/yr)" % [roundi(float(emp["treasury"])), roundi(float(emp["annual_budget"]))]
-	stocks_lbl.text = "Missiles: %d   Spares: %d" % [int(emp["missiles"]), int(emp["spares"])]
+	treasury_lbl.text = "%d" % roundi(float(emp["treasury"]))
+	treasury_pill.tooltip_text = "Treasury: %d Cr\nBase Annual Budget: %d Cr/yr\nProjected Full-Year Net: %+d Cr/yr\n(Click to open Budget Ledger)" % [
+		roundi(float(emp["treasury"])), roundi(float(emp["annual_budget"])), roundi(float(b_proj["full_year_net_est"]))]
+	missiles_lbl.text = "%d" % int(emp["missiles"])
+	missiles_pill.tooltip_text = "Missile Stockpile: %d (+%d/mo)\nUsed to rearm warships & countermissiles at friendly systems.\n(Click to open BuLog)" % [
+		int(emp["missiles"]), int(m_out["missiles"])]
+	spares_lbl.text = "%d" % int(emp["spares"])
+	spares_pill.tooltip_text = "Spares Stockpile: %d (+%d/mo)\nUsed for ship construction, drydock/field repairs, slipway expansion & depot upgrades.\n(Click to open BuLog)" % [
+		int(emp["spares"]), int(m_out["spares"])]
+	crew_lbl.text = "%d" % int(bp["crew_pool"])
+	crew_pill.tooltip_text = "BuPers Crew Pool: %d trained ratings\nAnnual Naval Academy Graduation: +%d/yr\nUsed to crew newly built ships & replenish battle losses.\n(Click to open BuPers)" % [
+		int(bp["crew_pool"]), ann_grads]
 	var appr := roundi(float(emp["approval"]))
-	approval_lbl.text = "Gov Approval: %d%%" % appr
-	approval_lbl.add_theme_color_override("font_color", Color(0.45, 1.0, 0.60) if appr >= 60 else (Color(1.0, 0.78, 0.30) if appr >= 40 else Color(1.0, 0.38, 0.32)))
+	var appr_col := Color(0.45, 1.0, 0.60) if appr >= 60 else (Color(1.0, 0.78, 0.30) if appr >= 40 else Color(1.0, 0.38, 0.32))
+	approval_lbl.text = "%d%%" % appr
+	approval_lbl.add_theme_color_override("font_color", appr_col)
+	approval_icon.texture = StrategicIconsType.get_icon("approval", appr_col)
+	approval_pill.tooltip_text = "Government Political Approval: %d%%\nScales Annual Naval Budget by %.2fx (Projected Grant: %d Cr).\nVictories raise approval; defeats, ship losses & deficits lower it.\n(Click to open Budget Ledger)" % [
+		appr, float(b_proj["approval_mult"]), roundi(float(b_proj["grant_cr"]))]
 	_update_speed_buttons()
 	_refresh_fleet_list()
 	_refresh_inspector()
@@ -639,9 +757,13 @@ func _refresh_inspector() -> void:
 		parts.append("
 [b]Ships (%d):[/b]" % (flt["ships"] as Array).size())
 		for sh in (flt["ships"] as Array):
-			parts.append("• %s [color=#9ab4cc](%s)[/color] — %d%% hull, %d%% msl" % [
-				str(sh["name"]), StrategicStateType.class_label(str(sh["class_id"])),
-				roundi(float(sh["hull_pct"])), roundi(float(sh["mag_pct"]))])
+			var sd: Dictionary = sh
+			var cap: Dictionary = sd.get("captain", {})
+			var co_tag := " · CO: %s" % str(cap["name"]) if not cap.is_empty() else ""
+			var cg := str(sd.get("crew_grade", "AVG"))
+			parts.append("• %s [color=#9ab4cc](%s · %s)[/color] — %d%% hull, %d%% msl%s" % [
+				str(sd["name"]), StrategicStateType.class_label(str(sd["class_id"])), cg,
+				roundi(float(sd["hull_pct"])), roundi(float(sd["mag_pct"])), co_tag])
 		if is_mine:
 			parts.append("
 [color=#ffd27a]Right-click any star system to plot a hyper/wormhole route.[/color]")

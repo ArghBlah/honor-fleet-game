@@ -90,8 +90,9 @@ func fire_beams(shooter: Dictionary, target: Dictionary) -> void:
 				continue
 			if key == "graser" and count > 0:
 				has_graser = true
+			var tech_beam_bonus := int((shooter.get("strategic_tech", {}) as Dictionary).get("beam_bonus", 0))
 			for _i in range(count):
-				var dmg: int = int(vals[idx])
+				var dmg: int = int(vals[idx]) + tech_beam_bonus
 				# C6.33: lasers span 1 column, grasers 3.
 				hits.append({"damage": dmg, "span": 3 if key == "graser" else 1})
 				total += dmg

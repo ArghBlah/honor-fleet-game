@@ -541,7 +541,9 @@ static func clamp_to_nearest_zone(point: Vector2, zones: Array) -> Vector2:
 	var best_d := INF
 	for z in zones:
 		var rect := zone_rect(z)
-		var clamped := Vector2(clampf(point.x, rect.position.x, rect.end.x), clampf(point.y, rect.position.y, rect.end.y))
+		var max_x := maxf(rect.position.x, rect.end.x - 0.01)
+		var max_y := maxf(rect.position.y, rect.end.y - 0.01)
+		var clamped := Vector2(clampf(point.x, rect.position.x, max_x), clampf(point.y, rect.position.y, max_y))
 		var d := point.distance_squared_to(clamped)
 		if d < best_d:
 			best_d = d
