@@ -73,6 +73,11 @@ static func get_icon(kind: String, tint: Color = Color.WHITE) -> ImageTexture:
 			_draw_line(img, 16, 9, 9, 14, tint, 2)
 			_draw_line(img, 9, 14, 2, 9, tint, 2)
 			_draw_disc(img, 9, 9, 2, tint)
+		"diplomacy":
+			_draw_ring(img, 9, 9, 7, 1, tint)
+			_draw_line(img, 4, 9, 14, 9, tint, 2)
+			_draw_line(img, 9, 3, 9, 15, tint, 1)
+			_draw_disc(img, 9, 9, 2, tint)
 		"save":
 			_draw_rect(img, 3, 2, 12, 14, tint)
 			_draw_rect(img, 5, 3, 8, 4, Color(0.03, 0.05, 0.09, 1.0))

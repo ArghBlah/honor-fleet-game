@@ -1,0 +1,458 @@
+# Build 113 (Slice 5): Office of Naval Intelligence (ONI) UI Panel — Monthly Dossiers,
+# High-Stakes Funded Covert Operations & Timed Naval Prep Quests.
+class_name OniPanel
+extends VBoxContainer
+
+const StrategicStateType = preload("res://scripts/strategic/strategic_state.gd")
+const OniType = preload("res://scripts/strategic/oni_system.gd")
+
+signal changed(msg: String)
+
+var state: StrategicStateType
+var active_mode := "dossiers" # "dossiers" | "ops"
+
+var mode_dos_btn: Button
+var mode_ops_btn: Button
+var sensor_lbl: Label
+
+# Mode 1: Monthly Intelligence Dossiers
+var dos_root: VBoxContainer
+var dos_list_box: VBoxContainer
+var pirate_summary_lbl: Label
+
+# Mode 2: Covert Operations & Timed Naval Prep Quests
+var ops_root: VBoxContainer
+var op_kind_opt: OptionButton
+var tgt_emp_opt: OptionButton
+var tgt_sys_opt: OptionButton
+var fund_opt: OptionButton
+var op_preview_lbl: Label
+var stage_btn: Button
+var staged_ops_box: VBoxContainer
+var history_box: VBoxContainer
+
+var _tgt_emp_ids: Array = []
+var _tgt_sys_ids: Array = []
+
+
+func _init() -> void:
+	size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	size_flags_vertical = Control.SIZE_EXPAND_FILL
+	add_theme_constant_override("separation", 8)
+
+
+func _ready() -> void:
+	_build_ui()
+
+
+func _card_style(border: Color = Color(0.62, 0.38, 0.85, 0.78)) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.03, 0.045, 0.085, 0.94)
+	sb.border_color = border
+	sb.set_border_width_all(1)
+	sb.set_corner_radius_all(4)
+	sb.content_margin_left = 8.0
+	sb.content_margin_right = 8.0
+	sb.content_margin_top = 6.0
+	sb.content_margin_bottom = 6.0
+	return sb
+
+
+func _build_ui() -> void:
+	var top := HBoxContainer.new()
+	top.add_theme_constant_override("separation", 8)
+	add_child(top)
+	mode_dos_btn = Button.new()
+	mode_dos_btn.text = "Monthly Intel Dossiers"
+	mode_dos_btn.pressed.connect(func() -> void:
+		active_mode = "dossiers"
+		_sync_mode()
+		if state != null:
+			refresh(state)
+	)
+	top.add_child(mode_dos_btn)
+	mode_ops_btn = Button.new()
+	mode_ops_btn.text = "Covert Ops & Naval Quests"
+	mode_ops_btn.tooltip_text = "Fund ONI espionage & depot sabotage operations, complete timed Naval Prep Quests for huge odds bonuses, and execute strikes."
+	mode_ops_btn.pressed.connect(func() -> void:
+		active_mode = "ops"
+		_sync_mode()
+		if state != null:
+			refresh(state)
+	)
+	top.add_child(mode_ops_btn)
+
+	sensor_lbl = Label.new()
+	sensor_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sensor_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	sensor_lbl.add_theme_font_size_override("font_size", 12)
+	sensor_lbl.add_theme_color_override("font_color", Color(0.84, 0.68, 1.0))
+	top.add_child(sensor_lbl)
+
+	# --- MODE 1: MONTHLY INTEL DOSSIERS ---
+	dos_root = VBoxContainer.new()
+	dos_root.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	dos_root.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	dos_root.add_theme_constant_override("separation", 8)
+	add_child(dos_root)
+
+	var dsc := ScrollContainer.new()
+	dsc.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	dos_root.add_child(dsc)
+	dos_list_box = VBoxContainer.new()
+	dos_list_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	dos_list_box.add_theme_constant_override("separation", 8)
+	dsc.add_child(dos_list_box)
+
+	var pir_p := PanelContainer.new()
+	pir_p.add_theme_stylebox_override("panel", _card_style(Color(0.95, 0.42, 0.85, 0.78)))
+	dos_root.add_child(pir_p)
+	pirate_summary_lbl = Label.new()
+	pirate_summary_lbl.add_theme_font_size_override("font_size", 12)
+	pirate_summary_lbl.add_theme_color_override("font_color", Color(1.0, 0.68, 0.94))
+	pir_p.add_child(pirate_summary_lbl)
+
+	# --- MODE 2: COVERT OPS & TIMED NAVAL PREP QUESTS ---
+	ops_root = VBoxContainer.new()
+	ops_root.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ops_root.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	ops_root.add_theme_constant_override("separation", 8)
+	ops_root.visible = false
+	add_child(ops_root)
+
+	var stage_p := PanelContainer.new()
+	stage_p.add_theme_stylebox_override("panel", _card_style(Color(0.82, 0.46, 1.0, 0.85)))
+	ops_root.add_child(stage_p)
+	var sv := VBoxContainer.new()
+	sv.add_theme_constant_override("separation", 6)
+	stage_p.add_child(sv)
+	var sh := Label.new()
+	sh.text = "STAGE HIGH-STAKES ONI COVERT OPERATION (Optional Timed Naval Prep Quest Massively Boosts Success!)"
+	sh.add_theme_color_override("font_color", Color(0.88, 0.68, 1.0))
+	sv.add_child(sh)
+
+	var g := GridContainer.new()
+	g.columns = 4
+	g.add_theme_constant_override("h_separation", 8)
+	g.add_theme_constant_override("v_separation", 6)
+	sv.add_child(g)
+
+	var l1 := Label.new()
+	l1.text = "Operation:"
+	g.add_child(l1)
+	op_kind_opt = OptionButton.new()
+	op_kind_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	for ok in OniType.OP_ORDER:
+		op_kind_opt.add_item(str((OniType.OP_DEFS[ok] as Dictionary)["label"]))
+	op_kind_opt.item_selected.connect(func(_i: int) -> void: _update_stage_preview())
+	g.add_child(op_kind_opt)
+
+	var l2 := Label.new()
+	l2.text = "Target Empire:"
+	g.add_child(l2)
+	tgt_emp_opt = OptionButton.new()
+	tgt_emp_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tgt_emp_opt.item_selected.connect(func(_i: int) -> void:
+		_refresh_target_systems()
+		_update_stage_preview()
+	)
+	g.add_child(tgt_emp_opt)
+
+	var l3 := Label.new()
+	l3.text = "Target System:"
+	g.add_child(l3)
+	tgt_sys_opt = OptionButton.new()
+	tgt_sys_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	g.add_child(tgt_sys_opt)
+
+	var l4 := Label.new()
+	l4.text = "Funding Tier:"
+	g.add_child(l4)
+	fund_opt = OptionButton.new()
+	fund_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	for fk in OniType.FUNDING_ORDER:
+		fund_opt.add_item(str((OniType.FUNDING_TIERS[fk] as Dictionary)["label"]))
+	fund_opt.item_selected.connect(func(_i: int) -> void: _update_stage_preview())
+	g.add_child(fund_opt)
+
+	var fhb := HBoxContainer.new()
+	fhb.add_theme_constant_override("separation", 10)
+	sv.add_child(fhb)
+	op_preview_lbl = Label.new()
+	op_preview_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	op_preview_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	op_preview_lbl.add_theme_font_size_override("font_size", 11)
+	op_preview_lbl.add_theme_color_override("font_color", Color(0.84, 0.90, 0.98))
+	fhb.add_child(op_preview_lbl)
+
+	stage_btn = Button.new()
+	stage_btn.text = "Stage Operation & Issue Quest"
+	stage_btn.modulate = Color(0.75, 1.0, 0.72)
+	stage_btn.pressed.connect(_on_stage_pressed)
+	fhb.add_child(stage_btn)
+
+	# Bottom split: Active Staged Ops + Recent ONI Reports
+	var bot := HBoxContainer.new()
+	bot.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bot.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	bot.add_theme_constant_override("separation", 8)
+	ops_root.add_child(bot)
+
+	var st_p := PanelContainer.new()
+	st_p.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	st_p.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	st_p.add_theme_stylebox_override("panel", _card_style(Color(0.45, 0.85, 0.95, 0.80)))
+	bot.add_child(st_p)
+	var stv := VBoxContainer.new()
+	stv.add_theme_constant_override("separation", 5)
+	st_p.add_child(stv)
+	var stl := Label.new()
+	stl.text = "ACTIVE STAGED OPERATIONS & NAVAL PREP QUESTS"
+	stl.add_theme_color_override("font_color", Color(0.58, 0.92, 1.0))
+	stv.add_child(stl)
+	var st_sc := ScrollContainer.new()
+	st_sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	stv.add_child(st_sc)
+	staged_ops_box = VBoxContainer.new()
+	staged_ops_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	staged_ops_box.add_theme_constant_override("separation", 6)
+	st_sc.add_child(staged_ops_box)
+
+	var h_p := PanelContainer.new()
+	h_p.custom_minimum_size = Vector2(340.0, 0.0)
+	h_p.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	h_p.add_theme_stylebox_override("panel", _card_style(Color(0.55, 0.45, 0.72, 0.72)))
+	bot.add_child(h_p)
+	var hv := VBoxContainer.new()
+	hv.add_theme_constant_override("separation", 4)
+	h_p.add_child(hv)
+	var hl := Label.new()
+	hl.text = "RECENT ONI AFTER-ACTION REPORTS"
+	hl.add_theme_color_override("font_color", Color(0.84, 0.72, 1.0))
+	hv.add_child(hl)
+	var h_sc := ScrollContainer.new()
+	h_sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	hv.add_child(h_sc)
+	history_box = VBoxContainer.new()
+	history_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	history_box.add_theme_constant_override("separation", 4)
+	h_sc.add_child(history_box)
+
+	_sync_mode()
+
+
+func _sync_mode() -> void:
+	if dos_root == null or ops_root == null:
+		return
+	dos_root.visible = (active_mode == "dossiers")
+	ops_root.visible = (active_mode == "ops")
+	mode_dos_btn.modulate = Color(0.85, 0.65, 1.0) if active_mode == "dossiers" else Color(0.78, 0.84, 0.90)
+	mode_ops_btn.modulate = Color(0.45, 1.0, 0.78) if active_mode == "ops" else Color(0.78, 0.84, 0.90)
+
+
+func _refresh_target_systems() -> void:
+	if tgt_sys_opt == null or state == null:
+		return
+	tgt_sys_opt.clear()
+	_tgt_sys_ids.clear()
+	if tgt_emp_opt.selected < 0 or tgt_emp_opt.selected >= _tgt_emp_ids.size():
+		return
+	var tf := str(_tgt_emp_ids[tgt_emp_opt.selected])
+	for sid in state.systems.keys():
+		var s: Dictionary = state.systems[sid]
+		if str(s.get("owner", "")) == tf:
+			var y_tag := " [YARD]" if bool(s.get("shipyard", false)) else ""
+			tgt_sys_opt.add_item("%s%s" % [str(s["name"]), y_tag])
+			_tgt_sys_ids.append(str(sid))
+
+
+func _update_stage_preview() -> void:
+	if state == null or op_preview_lbl == null:
+		return
+	var ok_idx := clampi(op_kind_opt.selected, 0, OniType.OP_ORDER.size() - 1)
+	var fk_idx := clampi(fund_opt.selected, 0, OniType.FUNDING_ORDER.size() - 1)
+	var ok := str(OniType.OP_ORDER[ok_idx])
+	var fk := str(OniType.FUNDING_ORDER[fk_idx])
+	var odef: Dictionary = OniType.OP_DEFS[ok]
+	var base_odds := OniType.compute_op_odds(state, {"op_kind": ok, "funding_tier": fk, "quest_completed": false})
+	var q_odds := OniType.compute_op_odds(state, {"op_kind": ok, "funding_tier": fk, "quest_completed": true})
+	tgt_sys_opt.disabled = not bool(odef["needs_system"])
+	op_preview_lbl.text = "%s\nBase Odds: %d%% Success / %d%% Blown-Cover Risk  ->  With Naval Prep Quest: %d%% Success / %d%% Risk!" % [
+		str(odef["desc"]), int(base_odds["success_pct"]), int(base_odds["risk_pct"]), int(q_odds["success_pct"]), int(q_odds["risk_pct"])]
+
+
+func _on_stage_pressed() -> void:
+	if state == null or _tgt_emp_ids.is_empty():
+		return
+	var ok := str(OniType.OP_ORDER[clampi(op_kind_opt.selected, 0, OniType.OP_ORDER.size() - 1)])
+	var fk := str(OniType.FUNDING_ORDER[clampi(fund_opt.selected, 0, OniType.FUNDING_ORDER.size() - 1)])
+	var tf := str(_tgt_emp_ids[clampi(tgt_emp_opt.selected, 0, _tgt_emp_ids.size() - 1)])
+	var tsid := str(_tgt_sys_ids[tgt_sys_opt.selected]) if (tgt_sys_opt.selected >= 0 and tgt_sys_opt.selected < _tgt_sys_ids.size()) else ""
+	var res := OniType.stage_operation(state, state.player_faction, ok, tf, tsid, fk)
+	changed.emit(str(res.get("msg", "")))
+
+
+func refresh(st: StrategicStateType) -> void:
+	state = st
+	if state == null or dos_list_box == null:
+		return
+	_sync_mode()
+	var pf := state.player_faction
+	var slv := OniType.sensors_level(state, pf)
+	var err_p := OniType.intel_error_band_pct(state, pf)
+	sensor_lbl.text = "BuRes Sensors Lv %d  ·  Intel Accuracy: +/-%d%%  ·  Covert Ops Bonus: +%d%%" % [slv, err_p, slv * 4]
+
+	if active_mode == "dossiers":
+		_refresh_dossiers()
+	else:
+		_refresh_ops(pf)
+
+
+func _refresh_dossiers() -> void:
+	var o := OniType.ensure_oni(state)
+	var dos: Dictionary = o["dossiers"]
+	if dos.is_empty():
+		dos = OniType.generate_monthly_dossiers(state)
+	for ch in dos_list_box.get_children():
+		ch.queue_free()
+	for fid in dos.keys():
+		var d: Dictionary = dos[fid]
+		var fcol := StrategicStateType.faction_color(str(fid))
+		var pc := PanelContainer.new()
+		pc.add_theme_stylebox_override("panel", _card_style(Color(fcol.r, fcol.g, fcol.b, 0.78)))
+		dos_list_box.add_child(pc)
+		var vb := VBoxContainer.new()
+		vb.add_theme_constant_override("separation", 4)
+		pc.add_child(vb)
+		var h1 := Label.new()
+		h1.text = "%s (%s)  —  %s  [Updated %s]" % [str(d["name"]), str(d["short"]), str(d["intent"]), str(d["updated_date"])]
+		h1.add_theme_color_override("font_color", fcol)
+		vb.add_child(h1)
+		var h2 := Label.new()
+		h2.text = "Systems: %d (%d Shipyards)  ·  Active Fleets: %d (~%d Warships)  ·  Est. Naval Power: ~%d (+/-%d%%)" % [
+			int(d["systems"]), int(d["shipyards"]), int(d["est_fleets"]), int(d["est_ships"]), int(d["est_power"]), int(d["error_pct"])]
+		h2.add_theme_font_size_override("font_size", 12)
+		vb.add_child(h2)
+		var h3 := Label.new()
+		h3.text = "Treasury Health: %s  ·  Suspected BuRes Focus: %s" % [str(d["treasury_health"]), str(d["suspected_rd"])]
+		h3.add_theme_font_size_override("font_size", 11)
+		h3.add_theme_color_override("font_color", Color(0.82, 0.88, 0.96))
+		vb.add_child(h3)
+
+	var disc_bases := 0
+	var hidden_bases := 0
+	var pir_fleets := 0
+	for sid in state.systems.keys():
+		var s: Dictionary = state.systems[sid]
+		if bool(s.get("pirate_base_alive", false)):
+			if bool(s.get("den_discovered", false)):
+				disc_bases += 1
+			else:
+				hidden_bases += 1
+	for flt_id in state.fleets.keys():
+		if str((state.fleets[flt_id] as Dictionary).get("faction", "")) == "pirates":
+			pir_fleets += 1
+	pirate_summary_lbl.text = "Frontier Corsair Threat: %d Active Raider Pack(s)  ·  %d Confirmed Pirate Base(s)  ·  %d Suspected Uncharted Hideout(s)" % [
+		pir_fleets, disc_bases, hidden_bases]
+
+
+func _refresh_ops(pf: String) -> void:
+	var prev_e := str(_tgt_emp_ids[tgt_emp_opt.selected]) if (tgt_emp_opt.selected >= 0 and tgt_emp_opt.selected < _tgt_emp_ids.size()) else ""
+	tgt_emp_opt.clear()
+	_tgt_emp_ids.clear()
+	for other in state.PLAYABLE_FACTIONS:
+		var fid := str(other)
+		if fid != pf and state.empires.has(fid):
+			tgt_emp_opt.add_item(str((state.empires[fid] as Dictionary)["name"]))
+			_tgt_emp_ids.append(fid)
+	if prev_e != "" and _tgt_emp_ids.has(prev_e):
+		tgt_emp_opt.select(_tgt_emp_ids.find(prev_e))
+	elif not _tgt_emp_ids.is_empty():
+		tgt_emp_opt.select(0)
+	_refresh_target_systems()
+	_update_stage_preview()
+
+	var o := OniType.ensure_oni(state)
+	var staged: Array = o["staged_ops"]
+	stage_btn.disabled = staged.size() >= OniType.MAX_STAGED_OPS
+	for ch in staged_ops_box.get_children():
+		ch.queue_free()
+	if staged.is_empty():
+		var nl := Label.new()
+		nl.text = "No staged ONI operations. Stage one above to launch covert sabotage or espionage — complete its optional Naval Prep Quest before the deadline for a huge odds boost!"
+		nl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		nl.add_theme_font_size_override("font_size", 11)
+		nl.add_theme_color_override("font_color", Color(0.68, 0.80, 0.90))
+		staged_ops_box.add_child(nl)
+	else:
+		for item in staged:
+			var op: Dictionary = item
+			var odds := OniType.compute_op_odds(state, op)
+			var q_done := bool(op.get("quest_completed", false))
+			var q_exp := bool(op.get("quest_expired", false))
+			var bcol := Color(0.42, 1.0, 0.72, 0.90) if q_done else (Color(0.65, 0.45, 0.50, 0.75) if q_exp else Color(1.0, 0.82, 0.36, 0.88))
+			var pc := PanelContainer.new()
+			pc.add_theme_stylebox_override("panel", _card_style(bcol))
+			staged_ops_box.add_child(pc)
+			var vb := VBoxContainer.new()
+			vb.add_theme_constant_override("separation", 4)
+			pc.add_child(vb)
+			var tgt_lbl := str((state.systems.get(str(op["target_sys_id"]), {}) as Dictionary).get("name", str(op["target_faction"]).capitalize()))
+			var h1 := Label.new()
+			h1.text = "%s (%s)  —  Odds: %d%% Success / %d%% Blown-Cover Risk" % [
+				str(op["label"]), tgt_lbl, int(odds["success_pct"]), int(odds["risk_pct"])]
+			h1.add_theme_color_override("font_color", Color(0.94, 0.96, 1.0))
+			vb.add_child(h1)
+			var q_lbl := Label.new()
+			q_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			q_lbl.add_theme_font_size_override("font_size", 11)
+			if q_done:
+				q_lbl.text = "PREP QUEST COMPLETE! Massive ONI stealth & success bonus locked in — ready to execute!"
+				q_lbl.add_theme_color_override("font_color", Color(0.45, 1.0, 0.72))
+			elif q_exp:
+				q_lbl.text = "PREP QUEST EXPIRED — operation can still execute at base funded odds."
+				q_lbl.add_theme_color_override("font_color", Color(1.0, 0.58, 0.52))
+			else:
+				var rem_d := ceili(maxf(0.0, float(op["quest_deadline_day"]) - float(state.day_float)))
+				var prog_txt := " (%.1f/%.0fd on station)" % [float(op["quest_progress"]), float(op["quest_target"])] if str(op["quest_kind"]) == "recon_loiter" else ""
+				q_lbl.text = "%s%s  [Deadline: %dd left]" % [str(op["quest_desc"]), prog_txt, rem_d]
+				q_lbl.add_theme_color_override("font_color", Color(1.0, 0.88, 0.45))
+			vb.add_child(q_lbl)
+			var bhb := HBoxContainer.new()
+			bhb.add_theme_constant_override("separation", 8)
+			vb.add_child(bhb)
+			var cap_oid := str(op["id"])
+			var ex_b := Button.new()
+			ex_b.text = "Execute Operation Now (%d%%)" % int(odds["success_pct"])
+			ex_b.modulate = Color(0.48, 1.0, 0.72) if q_done else Color(1.0, 0.86, 0.48)
+			ex_b.pressed.connect(func() -> void:
+				var res := OniType.execute_operation(state, cap_oid)
+				changed.emit(str(res.get("msg", "")))
+			)
+			bhb.add_child(ex_b)
+			var ab_b := Button.new()
+			ab_b.text = "Abort (50% Refund)"
+			ab_b.pressed.connect(func() -> void:
+				var res := OniType.abort_operation(state, cap_oid)
+				changed.emit(str(res.get("msg", "")))
+			)
+			bhb.add_child(ab_b)
+
+	for ch in history_box.get_children():
+		ch.queue_free()
+	var hist: Array = o["history"]
+	if hist.is_empty():
+		var hl := Label.new()
+		hl.text = "No completed ONI operations yet."
+		hl.add_theme_font_size_override("font_size", 11)
+		hl.add_theme_color_override("font_color", Color(0.66, 0.74, 0.84))
+		history_box.add_child(hl)
+	else:
+		for h_item in hist:
+			var hd: Dictionary = h_item
+			var l := Label.new()
+			l.text = "[%s] %s" % [str(hd["date"]), str(hd["text"])]
+			l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			l.add_theme_font_size_override("font_size", 11)
+			l.add_theme_color_override("font_color", Color(1.0, 0.52, 0.48) if bool(hd["blown"]) else (Color(0.55, 1.0, 0.76) if bool(hd["success"]) else Color(0.84, 0.84, 0.90)))
+			history_box.add_child(l)

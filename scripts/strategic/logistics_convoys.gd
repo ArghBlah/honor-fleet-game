@@ -4,6 +4,7 @@ class_name LogisticsConvoys
 extends RefCounted
 
 const BuPersType = preload("res://scripts/strategic/bupers_system.gd")
+const OniSystemType = preload("res://scripts/strategic/oni_system.gd")
 
 const CONVOY_SPEED_MULT := 0.85
 const CARGO_ORDER := ["missiles", "spares", "personnel", "mixed"]
@@ -463,6 +464,7 @@ static func resolve_convoy_after_battle(state, enc_d: Dictionary, convoy_survive
 		p_emp["missiles"] = int(p_emp["missiles"]) + loot_m
 		p_emp["spares"] = int(p_emp["spares"]) + loot_s
 		note = " Enemy %s destroyed (+%d Msl, +%d Spr captured)!" % [str(cnv["name"]), loot_m, loot_s]
+		OniSystemType.notify_trojan_capture(state, str(cnv.get("faction", "")))
 	else:
 		note = " Our supply convoy %s was lost with all cargo!" % str(cnv["name"])
 	state.convoys.erase(cid)

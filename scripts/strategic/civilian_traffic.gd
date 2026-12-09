@@ -3,6 +3,8 @@
 class_name CivilianTraffic
 extends RefCounted
 
+const OniSystemType = preload("res://scripts/strategic/oni_system.gd")
+
 const TARGET_TRADER_COUNT := 7
 const TARGET_PROSPECTOR_COUNT := 3
 const TRADER_SPEED_MULT := 0.82
@@ -289,6 +291,7 @@ static func _check_raided_in_system(state, rec: Dictionary, sys_id: String) -> b
 		p_emp["treasury"] = float(p_emp["treasury"]) + float(prize)
 		state.add_log("COMMERCE RAIDING: %s captured enemy merchant %s in %s (+%d Cr prize)." % [
 			str(raider_flt["name"]), str(rec["name"]), sys_name, prize], "econ")
+		OniSystemType.notify_trojan_capture(state, sponsor)
 	return true
 
 

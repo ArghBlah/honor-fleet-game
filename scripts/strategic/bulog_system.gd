@@ -224,10 +224,25 @@ static func projected_monthly_output(state, faction_id: String) -> Dictionary:
 		total_msl += int(row["missiles"])
 		total_spr += int(row["spares"])
 		rows.append(row)
+	var trade_bonus_mult := 1.0
+	var pacts := 0
+	for other in state.PLAYABLE_FACTIONS:
+		var o_str := str(other)
+		if o_str != faction_id:
+			var dk: String = str(state.diplo_key(faction_id, o_str))
+			if str(state.treaties.get(dk, "")) == "trade":
+				pacts += 1
+	trade_bonus_mult += float(pacts) * 0.12
+	var emp: Dictionary = state.empires.get(faction_id, {})
+	var pol: Dictionary = emp.get("politics", {})
+	if int(pol.get("trade_subsidy_months", 0)) > 0:
+		trade_bonus_mult += 0.20
+	total_cr *= trade_bonus_mult
 	return {
 		"econ_cr": total_cr,
 		"missiles": total_msl,
 		"spares": total_spr,
+		"trade_bonus_mult": trade_bonus_mult,
 		"by_system": rows,
 	}
 

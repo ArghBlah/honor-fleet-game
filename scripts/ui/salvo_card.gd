@@ -84,7 +84,8 @@ func set_data(snapshot: Dictionary) -> void:
 	distance_meter.value_text = "%d hexes   ETA %.1f s" % [int(round(float(data.get("distance", 0.0)))), float(data.get("eta", 0.0))]
 
 	for child in get_children():
-		child.queue_redraw()
+		if child is CanvasItem:
+			(child as CanvasItem).queue_redraw()
 	queue_redraw()
 
 

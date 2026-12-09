@@ -49,6 +49,13 @@ const CivilianTrafficType = preload("res://scripts/strategic/civilian_traffic.gd
 const LogisticsConvoysType = preload("res://scripts/strategic/logistics_convoys.gd")
 const FrontierOpsType = preload("res://scripts/strategic/frontier_ops.gd")
 const BuLogPanelType = preload("res://scripts/strategic/ui/bulog_panel.gd")
+const DiplomacySystemType = preload("res://scripts/strategic/diplomacy_system.gd")
+const PoliticsSystemType = preload("res://scripts/strategic/politics_system.gd")
+const OniSystemType = preload("res://scripts/strategic/oni_system.gd")
+const DiplomacyPanelType = preload("res://scripts/strategic/ui/diplomacy_panel.gd")
+const OniPanelType = preload("res://scripts/strategic/ui/oni_panel.gd")
+const ShipCardType = preload("res://scripts/ui/ship_card.gd")
+const SalvoCardType = preload("res://scripts/ui/salvo_card.gd")
 
 # ContactManager.Quality values, copied so the test does not depend on enum access through preload.
 const Q_UNDETECTED := 0
@@ -116,6 +123,7 @@ func _initialize() -> void:
 	_test_build_110_settings_and_fleet_sync()
 	_test_build_111_ship_designer_and_polish()
 	_test_build_112_living_galaxy_slice4()
+	_test_build_113_statecraft_and_oni_slice5()
 	print("Headless tests: %d passed, %d failed." % [passes, failures])
 	quit(1 if failures > 0 else 0)
 
@@ -1211,7 +1219,7 @@ func _test_build_109_strategic_slice2() -> void:
 		(drawer.panels[pn_k] as Control)._ready()
 	for tab_id in BureauDrawerType.TAB_ORDER:
 		drawer.open_tab(str(tab_id), st)
-	_check(drawer.visible and drawer.active_tab == "budget", "Build 109 UI: BureauDrawer & all 5 Bureau panels build and refresh cleanly")
+	_check(drawer.visible and drawer.active_tab == str(BureauDrawerType.TAB_ORDER.back()), "Build 109 UI: BureauDrawer & all Bureau panels build and refresh cleanly")
 	drawer.free()
 	var smap := StrategicMapUIType.new()
 	smap._ready()
@@ -1539,8 +1547,9 @@ func _test_build_112_living_galaxy_slice4() -> void:
 	LogisticsConvoysType.dispatch_convoy(st, "manticore", "manticore", "spares", "", "sphinx", "", false)
 	var saved_v4 := st.to_dict()
 	var st_loaded := StrategicStateType.new()
-	_check(int(saved_v4["version"]) == 4 and st_loaded.from_dict(saved_v4) and st_loaded.convoys.size() == st.convoys.size() and st_loaded.civilian_ships.size() == st.civilian_ships.size(),
-		"Build 112 Save: v4 save/load round-trip preserves civilian traffic, active convoys, and frontier state")
+	var loaded_ok := st_loaded.from_dict(saved_v4)
+	_check(int(saved_v4["version"]) >= 4 and loaded_ok and st_loaded.convoys.size() == st.convoys.size() and st_loaded.civilian_ships.size() == st.civilian_ships.size(),
+		"Build 112 Save: v4+ save/load round-trip preserves civilian traffic, active convoys, and frontier state")
 	var bl_ui := BuLogPanelType.new()
 	bl_ui._ready()
 	bl_ui.refresh(st_loaded)
@@ -1557,6 +1566,138 @@ func _test_build_112_living_galaxy_slice4() -> void:
 	_check(smap2.inspector_actions_box.get_child_count() >= 1,
 		"Build 112 UI: StrategicMapUI renders contextual Claim Station / Frontier Inspector actions cleanly")
 	smap2.free()
+
+
+func _test_build_113_statecraft_and_oni_slice5() -> void:
+	var st := StrategicStateType.new()
+	st.new_campaign("manticore", 1905)
+	var m_emp: Dictionary = st.empires["manticore"]
+	var h_emp: Dictionary = st.empires["haven"]
+	m_emp["treasury"] = 2500.0
+	h_emp["missiles"] = 2500
+	h_emp["spares"] = 600
+
+	# 1. Approval-Gated War Declaration + Trade Pact Bonus + AI Inbox Proposals + Truce
+	m_emp["approval"] = 28.0
+	var war_blocked := DiplomacySystemType.declare_war(st, "manticore", "andermani")
+	_check(not bool(war_blocked["ok"]) and DiplomacySystemType.get_treaty(st, "manticore", "andermani") != "war",
+		"Build 113 Diplomacy: Government blocks offensive war declaration below 35% Approval")
+	m_emp["approval"] = 72.0
+	var base_cr := float(BuLogType.projected_monthly_output(st, "manticore")["econ_cr"])
+	var tp_res := DiplomacySystemType.propose_trade_pact(st, "manticore", "silesia")
+	var boosted_cr := float(BuLogType.projected_monthly_output(st, "manticore")["econ_cr"])
+	_check(bool(tp_res["ok"]) and DiplomacySystemType.get_treaty(st, "manticore", "silesia") == "trade" and boosted_cr > base_cr * 1.10,
+		"Build 113 Diplomacy: Trade Pact boosts empire monthly trade revenue by +12%")
+	# AI Peace Offer inbox -> Accept creates 6-month Truce blocking immediate re-declaration
+	DiplomacySystemType.push_inbox_proposal(st, "haven", "peace_offer", "Haven Offers Peace", "6-month truce")
+	_check((st.diplomatic_inbox as Array).size() == 1, "Build 113 Diplomacy: incoming AI proposal queued in diplomatic_inbox")
+	var prop_id := str(((st.diplomatic_inbox as Array)[0] as Dictionary)["id"])
+	var acc := DiplomacySystemType.respond_to_proposal(st, prop_id, true)
+	_check(bool(acc["ok"]) and DiplomacySystemType.get_treaty(st, "manticore", "haven") == "truce" and not bool(DiplomacySystemType.can_declare_war(st, "manticore", "haven")["ok"]),
+		"Build 113 Diplomacy: accepting AI peace offer establishes 6-month Truce blocking immediate war")
+
+	# 2. Admiralty-to-Government Petitions + Wartime Accelerated Naval Academy
+	var pet_peace := PoliticsSystemType.submit_petition(st, "manticore", "accelerated_academy", 1)
+	_check(not bool(pet_peace["ok"]), "Build 113 Politics: Accelerated Wartime Academy petition is unavailable during peacetime")
+	# Start war with Andermani (>35% Approval) so wartime petitions unlock
+	var war_ok := DiplomacySystemType.declare_war(st, "manticore", "andermani")
+	_check(bool(war_ok["ok"]) and DiplomacySystemType.get_treaty(st, "manticore", "andermani") == "war",
+		"Build 113 Diplomacy: offensive war declaration succeeds above 35% Approval")
+	# Test Government Denial (force_roll = 100) then Approval (force_roll = 1 after clearing cooldown)
+	var denied := PoliticsSystemType.submit_petition(st, "manticore", "accelerated_academy", 100)
+	_check(bool(denied["ok"]) and not bool(denied["approved"]) and not bool((m_emp["politics"] as Dictionary)["accelerated_academy"]),
+		"Build 113 Politics: Government can deny Admiralty's petition when roll fails")
+	((m_emp["politics"] as Dictionary)["petition_cooldowns"] as Dictionary).clear()
+	var approved := PoliticsSystemType.submit_petition(st, "manticore", "accelerated_academy", 1)
+	_check(bool(approved["ok"]) and bool(approved["approved"]) and bool((m_emp["politics"] as Dictionary)["accelerated_academy"]),
+		"Build 113 Politics: Government approval activates Wartime Accelerated Naval Academy")
+	var bp: Dictionary = BuPersType.ensure_empire_bupers(st, "manticore")
+	var crew_pre := int(bp["crew_pool"])
+	BuPersType.semi_annual_accelerated_tick(st, 1905)
+	_check(int(bp["crew_pool"]) > crew_pre,
+		"Build 113 Politics: Wartime Accelerated Academy graduates a mid-year class into BuPers Crew Pool")
+	# Peace auto-reverts Accelerated Academy on monthly tick
+	DiplomacySystemType.set_treaty(st, "manticore", "andermani", "peace")
+	PoliticsSystemType.monthly_tick(st)
+	_check(not bool((m_emp["politics"] as Dictionary)["accelerated_academy"]),
+		"Build 113 Politics: Wartime Accelerated Academy automatically reverts to peacetime standards when war ends")
+
+	# 3. ONI Monthly Intelligence Dossiers (Sensors Lv tightens error) & Pre-Battle Brief
+	var err_lv0 := OniSystemType.intel_error_band_pct(st, "manticore")
+	((m_emp["bures"] as Dictionary)["levels"] as Dictionary)["sensors"] = 4
+	var err_lv4 := OniSystemType.intel_error_band_pct(st, "manticore")
+	var dos := OniSystemType.generate_monthly_dossiers(st)
+	_check(err_lv4 < err_lv0 and dos.has("haven") and int((dos["haven"] as Dictionary)["error_pct"]) == err_lv4,
+		"Build 113 ONI: higher BuRes Sensors level tightens monthly Intelligence Dossier error bounds")
+	var pb_txt := OniSystemType.build_pre_battle_dossier(st, {"encounter_kind": "pirate_base", "hostile_fleet_ids": []})
+	_check(pb_txt.contains("ONI PRE-BATTLE BRIEF") and pb_txt.contains("Schronienie"),
+		"Build 113 ONI: Pre-Battle ONI Dossier builds tailored tactical intelligence briefing")
+
+	# 4. High-Stakes Funded Covert Op + Timed Naval Prep Quest + Execution + Retaliation
+	var cr_b4 := float(m_emp["treasury"])
+	var stg := OniSystemType.stage_operation(st, "manticore", "sabotage_munitions", "haven", "lovat", "heavy")
+	_check(bool(stg["ok"]) and is_equal_approx(float(m_emp["treasury"]), cr_b4 - 240.0),
+		"Build 113 ONI: staging Heavy-funded Munitions Sabotage deducts 240 Cr and issues timed Naval Prep Quest")
+	var op: Dictionary = stg["op"]
+	var op_id := str(op["id"])
+	var odds_before := OniSystemType.compute_op_odds(st, op)
+	OniSystemType.notify_trojan_capture(st, "haven")
+	var odds_after := OniSystemType.compute_op_odds(st, op)
+	_check(bool(op["quest_completed"]) and int(odds_after["success_pct"]) > int(odds_before["success_pct"]) and int(odds_after["risk_pct"]) < int(odds_before["risk_pct"]),
+		"Build 113 ONI: completing Trojan Horse Naval Prep Quest massively boosts success % and slashes blown-cover risk")
+	var h_msl_b4 := int(h_emp["missiles"])
+	var m_msl_b4 := int(m_emp["missiles"])
+	var rel_b4 := DiplomacySystemType.get_relation(st, "manticore", "haven")
+	# Force both success (roll=1) and blown cover (roll=1) to verify both sabotage effect AND counter-intel retaliation!
+	var exec_res := OniSystemType.execute_operation(st, op_id, 1, 1)
+	_check(bool(exec_res["success"]) and bool(exec_res["blown"]) and int(h_emp["missiles"]) < h_msl_b4 and int((st.systems["lovat"] as Dictionary)["raid_msl_months"]) == 4,
+		"Build 113 ONI: successful Munitions Sabotage destroys enemy missiles and halves local missile output for 4 months")
+	_check(DiplomacySystemType.get_relation(st, "manticore", "haven") < rel_b4 and int(m_emp["missiles"]) < m_msl_b4,
+		"Build 113 ONI: blown cover drops bilateral relations and triggers enemy counter-intel depot retaliation")
+
+	# 5. v5 Save/Load round-trip + UI Smoke Tests (DiplomacyPanel, OniPanel, BureauDrawer 7 tabs)
+	OniSystemType.stage_operation(st, "manticore", "syndicate_sweep", "haven", "", "standard")
+	var saved_v5 := st.to_dict()
+	var st_re := StrategicStateType.new()
+	_check(int(saved_v5["version"]) == 5 and st_re.from_dict(saved_v5) and DiplomacySystemType.get_treaty(st_re, "manticore", "silesia") == "trade" and ((st_re.oni["staged_ops"] as Array).size() == 1),
+		"Build 113 Save: v5 campaign save preserves relations, treaties, politics, and active ONI ops/quests")
+	var dp := DiplomacyPanelType.new()
+	dp._ready()
+	dp.refresh(st_re)
+	_check(dp.empires_box.get_child_count() >= 3 and dp.petitions_box.get_child_count() == 4,
+		"Build 113 UI: DiplomacyPanel renders rival empire cards and all 4 Government Petitions cleanly")
+	dp.free()
+	var opan := OniPanelType.new()
+	opan._ready()
+	opan.refresh(st_re)
+	opan.active_mode = "ops"
+	opan.refresh(st_re)
+	_check(opan.dos_list_box.get_child_count() >= 3 and opan.staged_ops_box.get_child_count() == 1,
+		"Build 113 UI: OniPanel renders Monthly Intel Dossiers and Active Covert Ops/Quests cleanly")
+	opan.free()
+	var bd := BureauDrawerType.new()
+	bd._ready()
+	bd.open_tab("diplomacy", st_re)
+	bd.open_tab("oni", st_re)
+	_check(bd.panels.size() == 7 and bd.active_tab == "oni",
+		"Build 113 UI: BureauDrawer hosts all 7 tabs including Diplo · Politics and ONI · Intel")
+	bd.free()
+	# Regression test: ShipCard & SalvoCard must ignore non-CanvasItem children (like Godot 4 tooltip PopupPanels!)
+	var sc_test := ShipCardType.new()
+	sc_test._ready()
+	var pp_s := PopupPanel.new()
+	sc_test.add_child(pp_s)
+	sc_test.set_data({"name": "HMS Test", "hull": 20, "hull_max": 20, "magazine": 40, "magazine_max": 40, "cm_magazine": 20, "cm_magazine_max": 20})
+	var sv_test := SalvoCardType.new()
+	sv_test._ready()
+	var pp_v := PopupPanel.new()
+	sv_test.add_child(pp_v)
+	sv_test.set_data({"id": 1, "side": "friendly", "endurance_available": 10.0, "endurance_required": 5.0, "distance": 40.0, "distance_max": 200.0, "eta": 8.0})
+	_check(sc_test.get_child_count() >= 1 and sv_test.get_child_count() >= 1,
+		"Build 113 Crash Fix: ShipCard & SalvoCard safely skip PopupPanel tooltip children during queue_redraw()")
+	sc_test.free()
+	sv_test.free()
+
 
 
 

@@ -117,9 +117,10 @@ func set_data(snapshot: Dictionary) -> void:
 	if not binfo.is_empty():
 		want_h = (584.0 if crew_known else 492.0) + BOARDING_H
 	custom_minimum_size = Vector2(340.0, want_h)
-	# Children only redraw when asked. Without this, the meters keep showing whatever they last drew.
+	# Children only redraw when asked. Guard with CanvasItem because Godot 4 attaches tooltip PopupPanels (Window) as children.
 	for child in get_children():
-		child.queue_redraw()
+		if child is CanvasItem:
+			(child as CanvasItem).queue_redraw()
 	queue_redraw()
 
 

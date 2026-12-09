@@ -14,6 +14,7 @@ const BudgetLedgerType = preload("res://scripts/strategic/budget_ledger.gd")
 const FleetSyncType = preload("res://scripts/strategic/fleet_sync.gd")
 const FrontierOpsType = preload("res://scripts/strategic/frontier_ops.gd")
 const LogisticsConvoysType = preload("res://scripts/strategic/logistics_convoys.gd")
+const OniSystemType = preload("res://scripts/strategic/oni_system.gd")
 const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
 const FloatingPanelType = preload("res://scripts/ui/floating_panel.gd")
 const ShipDossierModalType = preload("res://scripts/strategic/ui/ship_dossier_modal.gd")
@@ -52,6 +53,8 @@ var crew_lbl: Label
 var approval_pill: HBoxContainer
 var approval_icon: TextureRect
 var approval_lbl: Label
+var diplo_btn: Button
+var oni_btn: Button
 var speed_btns: Dictionary = {}
 var sync_banner: PanelContainer
 var sync_banner_lbl: Label
@@ -223,11 +226,18 @@ func _build_hud() -> void:
 		bb.pressed.connect(func() -> void: _open_bureau(cap_tab))
 		top_row.add_child(bb)
 
-	var oni_btn := Button.new()
+	diplo_btn = Button.new()
+	diplo_btn.text = "Diplo"
+	diplo_btn.icon = StrategicIconsType.get_icon("diplomacy", Color(0.55, 0.94, 0.78))
+	diplo_btn.tooltip_text = "Statecraft — Inter-Empire Diplomacy, Treaties & Admiralty Petitions to Government"
+	diplo_btn.pressed.connect(func() -> void: _open_bureau("diplomacy"))
+	top_row.add_child(diplo_btn)
+
+	oni_btn = Button.new()
 	oni_btn.text = "ONI"
 	oni_btn.icon = StrategicIconsType.get_icon("oni", Color(0.95, 0.55, 0.85))
-	oni_btn.tooltip_text = "Office of Naval Intelligence — Monthly Dossiers & Espionage (Slice 5 · Build 113)"
-	oni_btn.pressed.connect(func() -> void: _show_toast("Office of Naval Intelligence — Monthly Dossiers & Espionage (Slice 5 · Build 113)"))
+	oni_btn.tooltip_text = "Office of Naval Intelligence — Monthly Dossiers, Covert Ops & Timed Naval Prep Quests"
+	oni_btn.pressed.connect(func() -> void: _open_bureau("oni"))
 	top_row.add_child(oni_btn)
 
 	var sep_v := VSeparator.new()
@@ -606,8 +616,9 @@ func _show_encounter_modal(enc: Dictionary) -> void:
 	if p_names.size() >= 2:
 		p_hdr = "COMBINED FORCE (%d Groups: %s)" % [p_names.size(), p_hdr]
 	var h_hdr := ", ".join(h_names) if not h_names.is_empty() else "Hostile Force"
-	encounter_body.text = "[b]System:[/b] %s\n[b]Estimated Balance:[/b] %d%% friendly advantage%s\n\n[color=#66e0ff][b]%s[/b][/color]\n%s\n\n[color=#ff7a6b][b]%s (%s)[/b][/color]\n%s" % [
-		str(enc["system_name"]), odds_pct, extra_brief, p_hdr, "\n".join(p_lines),
+	var oni_brief := OniSystemType.build_pre_battle_dossier(state, enc)
+	encounter_body.text = "[b]System:[/b] %s\n[b]Estimated Balance:[/b] %d%% friendly advantage%s\n%s\n\n[color=#66e0ff][b]%s[/b][/color]\n%s\n\n[color=#ff7a6b][b]%s (%s)[/b][/color]\n%s" % [
+		str(enc["system_name"]), odds_pct, extra_brief, oni_brief, p_hdr, "\n".join(p_lines),
 		h_hdr, hf_name, "\n".join(h_lines)]
 	encounter_panel.visible = true
 
@@ -814,6 +825,22 @@ func _refresh_all() -> void:
 	approval_icon.texture = StrategicIconsType.get_icon("approval", appr_col)
 	approval_pill.tooltip_text = "Government Political Approval: %d%%\nScales Annual Naval Budget by %.2fx (Projected Grant: %d Cr).\nVictories raise approval; defeats, ship losses & deficits lower it.\n(Click to open Budget Ledger)" % [
 		appr, float(b_proj["approval_mult"]), roundi(float(b_proj["grant_cr"]))]
+	if diplo_btn != null:
+		var in_cnt := (state.diplomatic_inbox as Array).size()
+		diplo_btn.text = "Diplo (%d)" % in_cnt if in_cnt > 0 else "Diplo"
+		diplo_btn.modulate = Color(1.0, 0.88, 0.42) if in_cnt > 0 else Color.WHITE
+	if oni_btn != null:
+		var o_dict := OniSystemType.ensure_oni(state)
+		var q_ready := 0
+		var q_act := 0
+		for op_i in (o_dict["staged_ops"] as Array):
+			var op_d: Dictionary = op_i
+			if bool(op_d.get("quest_completed", false)):
+				q_ready += 1
+			elif not bool(op_d.get("quest_expired", false)):
+				q_act += 1
+		oni_btn.text = "ONI (!)" if q_ready > 0 else ("ONI (%d)" % q_act if q_act > 0 else "ONI")
+		oni_btn.modulate = Color(0.50, 1.0, 0.78) if q_ready > 0 else Color.WHITE
 	_update_speed_buttons()
 	_refresh_fleet_list()
 	_refresh_inspector()
@@ -1216,6 +1243,19 @@ func _draw() -> void:
 		draw_rect(box_r, Color(0.05, 0.08, 0.14, 0.92), true)
 		draw_rect(box_r, c_col, false, 1.8)
 		draw_string(font, cp_s + Vector2(7.0, 3.0), "CNV", HORIZONTAL_ALIGNMENT_LEFT, -1, GameSettingsType.scaled_px(8), c_col)
+	# Build 113: Active ONI Naval Prep Quest target reticles on the Star Map
+	var oni_d := OniSystemType.ensure_oni(state)
+	for op_i in (oni_d["staged_ops"] as Array):
+		var op_d: Dictionary = op_i
+		if bool(op_d.get("quest_completed", false)) or bool(op_d.get("quest_expired", false)):
+			continue
+		var q_sid := str(op_d.get("quest_sys_id", ""))
+		if q_sid != "" and state.systems.has(q_sid):
+			var qsp := _world_to_screen(Vector2((state.systems[q_sid] as Dictionary)["pos"]))
+			var qr := 15.0 + 3.0 * sin(anim_t * 5.0)
+			var qcol := Color(0.78, 0.52, 1.0, 0.92)
+			draw_arc(qsp, qr, 0.0, TAU, 24, qcol, 1.8)
+			draw_string(font, qsp + Vector2(-42.0, -qr - 5.0), "ONI QUEST", HORIZONTAL_ALIGNMENT_CENTER, 84.0, GameSettingsType.scaled_px(9), qcol)
 	# Fleets (orbiting & in transit)
 	for fid in state.fleets.keys():
 		var flt: Dictionary = state.fleets[fid]

@@ -13,6 +13,9 @@ const ShipDesignerType = preload("res://scripts/strategic/ship_designer.gd")
 const CivilianTrafficType = preload("res://scripts/strategic/civilian_traffic.gd")
 const LogisticsConvoysType = preload("res://scripts/strategic/logistics_convoys.gd")
 const FrontierOpsType = preload("res://scripts/strategic/frontier_ops.gd")
+const DiplomacySystemType = preload("res://scripts/strategic/diplomacy_system.gd")
+const PoliticsSystemType = preload("res://scripts/strategic/politics_system.gd")
+const OniSystemType = preload("res://scripts/strategic/oni_system.gd")
 
 const SAVE_PATH := "user://strategic_campaign.json"
 const START_YEAR := 1905
@@ -179,6 +182,11 @@ var hyper_lanes: Array = []        # [{"a": sys_id, "b": sys_id, "wormhole": boo
 var empires: Dictionary = {}       # faction_id -> Dictionary
 var fleets: Dictionary = {}        # fleet_id -> Dictionary
 var diplomacy: Dictionary = {}     # "f1|f2" -> "peace" | "war" | "truce"
+var relations: Dictionary = {}     # Build 113: "f1|f2" -> int (-100..+100)
+var treaties: Dictionary = {}      # Build 113: "f1|f2" -> "peace"|"trade"|"nap"|"truce"|"war"
+var truce_until_day: Dictionary = {} # Build 113: "f1|f2" -> float day
+var diplomatic_inbox: Array = []   # Build 113: incoming AI diplomatic offers/demands
+var oni: Dictionary = {}           # Build 113: ONI dossiers, staged ops & timed naval quests
 var claimed_characters: Dictionary = {} # character_id -> faction_id (galaxy-wide unique Rare COs)
 var custom_designs: Dictionary = {}     # design_id -> Dictionary (player-designed warship classes)
 var civilian_ships: Array = []          # Build 112: Autonomous civilian traders & frontier prospectors
@@ -294,6 +302,11 @@ func new_campaign(chosen_faction: String = "manticore", seed_val: int = 0) -> vo
 	empires.clear()
 	fleets.clear()
 	diplomacy.clear()
+	relations.clear()
+	treaties.clear()
+	truce_until_day.clear()
+	diplomatic_inbox.clear()
+	oni.clear()
 	claimed_characters.clear()
 	custom_designs.clear()
 	civilian_ships.clear()
@@ -325,6 +338,9 @@ func _init_slice2_systems() -> void:
 	BuPersType.init_all_empires(self)
 	FrontierOpsType.init_frontier(self)
 	CivilianTrafficType.init_traffic(self)
+	DiplomacySystemType.init_diplomacy(self)
+	PoliticsSystemType.init_all(self)
+	OniSystemType.init_oni(self)
 
 
 func _init_empires() -> void:
@@ -718,6 +734,7 @@ func step_days(dt_days: float) -> Dictionary:
 	if not c_enc.is_empty():
 		return c_enc
 	FrontierOpsType.step_days(self, dt_days)
+	OniSystemType.step_days(self, dt_days)
 	# 2. Monthly economy, production, BuPers, BuRes, and field rearming ticks
 	var cur_month := int(floor(day_float / float(DAYS_PER_MONTH)))
 	while last_month_tick < cur_month:
@@ -786,6 +803,11 @@ func _run_monthly_tick() -> void:
 	FrontierOpsType.monthly_tick(self)
 	CivilianTrafficType.monthly_replenish(self)
 	LogisticsConvoysType.monthly_ai_convoys(self)
+	DiplomacySystemType.monthly_tick(self)
+	PoliticsSystemType.monthly_tick(self)
+	OniSystemType.monthly_tick(self)
+	if last_month_tick > 0 and (last_month_tick % 12) == 6:
+		BuPersType.semi_annual_accelerated_tick(self, START_YEAR + last_year_tick)
 	# Field repairs (non-shipyard friendly stations) & monthly automatic rearming
 	for flt_id in fleets.keys():
 		var flt: Dictionary = fleets[flt_id]
@@ -1013,6 +1035,10 @@ func auto_resolve_pending() -> Dictionary:
 		extra_note = LogisticsConvoysType.resolve_convoy_after_battle(self, enc, c_surv)
 	elif enc_kind == "pirate_base" and won:
 		extra_note = FrontierOpsType.resolve_pirate_base_destroyed(self, str(enc["system_id"]), player_faction)
+	elif won:
+		var sys_ow := str((systems.get(str(enc["system_id"]), {}) as Dictionary).get("owner", ""))
+		if sys_ow == str(enc.get("hostile_faction", "")):
+			OniSystemType.notify_trojan_capture(self, sys_ow)
 	var emp: Dictionary = empires[player_faction]
 	var appr_delta := (3.5 if str(enc["hostile_faction"]) == "pirates" else 4.0) if won else -6.0
 	appr_delta -= float(p_lost.size()) * 2.5
@@ -1116,6 +1142,10 @@ func apply_tactical_result(enc: Dictionary, result: Dictionary) -> String:
 			base_killed = (not bool(bst.get("alive", false))) and (not bool(bst.get("withdrawn", false)))
 		if base_killed:
 			special_note = FrontierOpsType.resolve_pirate_base_destroyed(self, str(enc_d["system_id"]), player_faction)
+	elif won:
+		var sys_ow2 := str((systems.get(str(enc_d["system_id"]), {}) as Dictionary).get("owner", ""))
+		if sys_ow2 == str(enc_d.get("hostile_faction", "")):
+			OniSystemType.notify_trojan_capture(self, sys_ow2)
 	var emp: Dictionary = empires[player_faction]
 	var appr_delta := (5.0 if won else -6.5) - float(p_lost) * 2.5
 	emp["approval"] = clampf(float(emp["approval"]) + appr_delta, 5.0, 100.0)
@@ -1194,7 +1224,7 @@ func to_dict() -> Dictionary:
 		cnv["world_pos"] = {"x": nwp.x, "y": nwp.y}
 		cnv_out[cid] = cnv
 	return {
-		"version": 4,
+		"version": 5,
 		"galaxy_seed": galaxy_seed,
 		"player_faction": player_faction,
 		"day_float": day_float,
@@ -1211,6 +1241,11 @@ func to_dict() -> Dictionary:
 		"empires": empires,
 		"fleets": flt_out,
 		"diplomacy": diplomacy,
+		"relations": relations,
+		"treaties": treaties,
+		"truce_until_day": truce_until_day,
+		"diplomatic_inbox": diplomatic_inbox,
+		"oni": oni,
 		"claimed_characters": claimed_characters,
 		"custom_designs": custom_designs,
 		"civilian_ships": civ_out,
@@ -1278,8 +1313,10 @@ func from_dict(d: Dictionary) -> bool:
 	convoys = LogisticsConvoysType.sanitize_dict(self, raw_cnv as Dictionary) if typeof(raw_cnv) == TYPE_DICTIONARY else {}
 	var raw_clm = d.get("claim_projects", {})
 	claim_projects = FrontierOpsType.sanitize_claims(self, raw_clm as Dictionary) if typeof(raw_clm) == TYPE_DICTIONARY else {}
+	DiplomacySystemType.sanitize_state(self, d)
+	OniSystemType.sanitize_state(self, d)
 	pending_encounter.clear()
-	# Idempotently initialize / migrate Build 108–111 (v1–v3) saves to Slice 4 (v4) schemas
+	# Idempotently initialize / migrate Build 108–112 (v1–v4) saves to Slice 5 (v5) schemas
 	_init_slice2_systems()
 	return true
 

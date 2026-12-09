@@ -9,18 +9,22 @@ const BuShipsPanelType = preload("res://scripts/strategic/ui/buships_panel.gd")
 const BuLogPanelType = preload("res://scripts/strategic/ui/bulog_panel.gd")
 const BuResPanelType = preload("res://scripts/strategic/ui/bures_panel.gd")
 const BudgetPanelType = preload("res://scripts/strategic/ui/budget_panel.gd")
+const DiplomacyPanelType = preload("res://scripts/strategic/ui/diplomacy_panel.gd")
+const OniPanelType = preload("res://scripts/strategic/ui/oni_panel.gd")
 
 signal state_changed(msg: String)
 signal inspect_ship_requested(ship_uid: String)
 signal closed()
 
-const TAB_ORDER := ["bupers", "buships", "bulog", "bures", "budget"]
+const TAB_ORDER := ["bupers", "buships", "bulog", "bures", "budget", "diplomacy", "oni"]
 const TAB_LABELS := {
-	"bupers": "BuPers · Personnel",
-	"buships": "BuShips · Shipyards",
-	"bulog": "BuLog · Logistics",
-	"bures": "BuRes · Research",
-	"budget": "Budget · Ledger",
+	"bupers": "BuPers",
+	"buships": "BuShips",
+	"bulog": "BuLog",
+	"bures": "BuRes",
+	"budget": "Budget",
+	"diplomacy": "Diplo · Politics",
+	"oni": "ONI · Intel",
 }
 
 var state: StrategicStateType
@@ -69,7 +73,7 @@ func _build_ui() -> void:
 	for tid in TAB_ORDER:
 		var tb := Button.new()
 		tb.text = str(TAB_LABELS[tid])
-		tb.custom_minimum_size = Vector2(148.0, 32.0)
+		tb.custom_minimum_size = Vector2(108.0, 32.0)
 		var cap_t := str(tid)
 		tb.pressed.connect(func() -> void: open_tab(cap_t))
 		bar.add_child(tb)
@@ -101,12 +105,16 @@ func _build_ui() -> void:
 	var p_log := BuLogPanelType.new()
 	var p_res := BuResPanelType.new()
 	var p_bud := BudgetPanelType.new()
+	var p_dip := DiplomacyPanelType.new()
+	var p_oni := OniPanelType.new()
 	panels = {
 		"bupers": p_pers,
 		"buships": p_ships,
 		"bulog": p_log,
 		"bures": p_res,
 		"budget": p_bud,
+		"diplomacy": p_dip,
+		"oni": p_oni,
 	}
 	for tid in TAB_ORDER:
 		var pn: Control = panels[tid]

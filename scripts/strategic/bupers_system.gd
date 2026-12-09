@@ -104,7 +104,10 @@ static func _roll_name(rng: RandomNumberGenerator) -> String:
 static func _roll_grade(state, faction_id: String, officer_bias: bool) -> String:
 	var fdef: Dictionary = state.FACTION_DEFS.get(faction_id, state.FACTION_DEFS["neutral"])
 	var cbonus := float(fdef.get("crew_bonus", 1.0))
-	var r: int = int(state.rng.randi_range(1, 100)) + roundi((cbonus - 1.0) * 90.0) + (8 if officer_bias else 0)
+	var emp: Dictionary = state.empires.get(faction_id, {})
+	var pol: Dictionary = emp.get("politics", {})
+	var accel_pen := -18 if bool(pol.get("accelerated_academy", false)) else 0
+	var r: int = int(state.rng.randi_range(1, 100)) + roundi((cbonus - 1.0) * 90.0) + (8 if officer_bias else 0) + accel_pen
 	if r >= 94:
 		return "ELITE"
 	if r >= 68:
@@ -435,6 +438,23 @@ static func annual_graduation_tick(state, year_num: int) -> void:
 		_generate_candidates(state, fid, false)
 		if fid == state.player_faction:
 			state.add_log("NAVAL ACADEMY GRADUATION (%d PD): +%d newly trained ratings joined Crew Pool and a fresh graduating class reported to the BuPers Recruitment Desk." % [year_num, grads], "info")
+
+
+# Build 113: Mid-year (Month 6) accelerated wartime graduation when authorized by the Government!
+static func semi_annual_accelerated_tick(state, year_num: int) -> void:
+	for fid in state.PLAYABLE_FACTIONS:
+		if not state.empires.has(fid):
+			continue
+		var emp: Dictionary = state.empires[fid]
+		var pol: Dictionary = emp.get("politics", {})
+		if not bool(pol.get("accelerated_academy", false)):
+			continue
+		var bp := ensure_empire_bupers(state, fid)
+		var grads := annual_crew_graduation(state, fid)
+		bp["crew_pool"] = mini(9999, int(bp["crew_pool"]) + grads)
+		_generate_candidates(state, fid, false)
+		if fid == state.player_faction:
+			state.add_log("ACCELERATED WARTIME GRADUATION (%d PD · Mid-Year): +%d green ratings graduated into Crew Pool & fresh officer candidates reported to BuPers." % [year_num, grads], "info")
 
 
 static func _tick_wia_array(arr: Array, state, faction_id: String) -> void:
