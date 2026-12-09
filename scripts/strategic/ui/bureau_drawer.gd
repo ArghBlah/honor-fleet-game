@@ -3,6 +3,7 @@ class_name BureauDrawer
 extends PanelContainer
 
 const StrategicStateType = preload("res://scripts/strategic/strategic_state.gd")
+const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
 const BuPersPanelType = preload("res://scripts/strategic/ui/bupers_panel.gd")
 const BuShipsPanelType = preload("res://scripts/strategic/ui/buships_panel.gd")
 const BuLogPanelType = preload("res://scripts/strategic/ui/bulog_panel.gd")
@@ -140,6 +141,7 @@ func refresh_active(st: StrategicStateType = null) -> void:
 	var cur_panel = panels[active_tab]
 	if cur_panel != null and cur_panel.has_method("refresh"):
 		cur_panel.refresh(state)
+	GameSettingsType.apply_scale_to_tree(self)
 
 
 func _on_panel_changed(msg: String) -> void:

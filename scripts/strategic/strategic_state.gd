@@ -8,6 +8,7 @@ const BuShipsType = preload("res://scripts/strategic/buships_system.gd")
 const BuLogType = preload("res://scripts/strategic/bulog_system.gd")
 const BuResType = preload("res://scripts/strategic/bures_system.gd")
 const BudgetLedgerType = preload("res://scripts/strategic/budget_ledger.gd")
+const FleetSyncType = preload("res://scripts/strategic/fleet_sync.gd")
 
 const SAVE_PATH := "user://strategic_campaign.json"
 const START_YEAR := 1905
@@ -163,6 +164,7 @@ var last_month_tick := 0
 var last_year_tick := 0
 var next_fleet_id := 1
 var next_ship_uid := 1
+var next_sync_op_id := 1
 var systems: Dictionary = {}       # sys_id -> Dictionary
 var hyper_lanes: Array = []        # [{"a": sys_id, "b": sys_id, "wormhole": bool, "dist": float}]
 var empires: Dictionary = {}       # faction_id -> Dictionary
@@ -243,6 +245,7 @@ func new_campaign(chosen_faction: String = "manticore", seed_val: int = 0) -> vo
 	last_year_tick = 0
 	next_fleet_id = 1
 	next_ship_uid = 1
+	next_sync_op_id = 1
 	systems.clear()
 	hyper_lanes.clear()
 	empires.clear()
@@ -474,6 +477,11 @@ func _create_fleet(faction_id: String, fleet_name: String, sys_id: String, role:
 		"transit_days": 0.0,
 		"world_pos": sys_pos,
 		"ai_wait": rng.randf_range(6.0, 18.0),
+		"sync_op_id": "",
+		"sync_target": "",
+		"sync_arrival_day": 0.0,
+		"sync_hold_days": 0.0,
+		"sync_route": [],
 	}
 	fleets[fid] = flt
 	return flt
@@ -560,6 +568,7 @@ func order_fleet_move(fleet_id: String, target_sys_id: String) -> bool:
 	if not fleets.has(fleet_id) or not systems.has(target_sys_id):
 		return false
 	var flt: Dictionary = fleets[fleet_id]
+	FleetSyncType.cancel_fleet_sync(flt)
 	var start_sys := str(flt["transit_to"]) if str(flt["transit_to"]) != "" else str(flt["system_id"])
 	if start_sys == target_sys_id:
 		flt["route"] = []
@@ -575,7 +584,9 @@ func order_fleet_move(fleet_id: String, target_sys_id: String) -> bool:
 
 func cancel_fleet_route(fleet_id: String) -> void:
 	if fleets.has(fleet_id):
-		(fleets[fleet_id] as Dictionary)["route"] = []
+		var flt: Dictionary = fleets[fleet_id]
+		flt["route"] = []
+		FleetSyncType.cancel_fleet_sync(flt)
 
 
 func _begin_next_leg(flt: Dictionary) -> void:
@@ -599,7 +610,10 @@ func step_days(dt_days: float) -> Dictionary:
 	if dt_days <= 0.0 or not pending_encounter.is_empty():
 		return pending_encounter
 	day_float += dt_days
+	# 0. Tick coordinated fleet launch holds so synchronized task forces depart on schedule
+	FleetSyncType.step_holds(self, dt_days)
 	# 1. Advance all fleets in transit
+	var arrived_systems: Array = []
 	for fid in fleets.keys():
 		var flt: Dictionary = fleets[fid]
 		if str(flt["transit_to"]) != "":
@@ -622,10 +636,8 @@ func step_days(dt_days: float) -> Dictionary:
 					if bool((systems[arrived_id] as Dictionary).get("pirate_den", false)) and not bool((systems[arrived_id] as Dictionary).get("den_discovered", false)):
 						(systems[arrived_id] as Dictionary)["den_discovered"] = true
 						add_log("SCOUTING ALERT: %s discovered a hidden Pirate Base in %s!" % [str(flt["name"]), s_name], "alert")
-				# Check encounters upon arrival before starting the next leg!
-				var enc := _check_system_encounter(arrived_id)
-				if not enc.is_empty():
-					return enc
+				if not arrived_systems.has(arrived_id):
+					arrived_systems.append(arrived_id)
 				if not (flt["route"] as Array).is_empty():
 					_begin_next_leg(flt)
 		else:
@@ -634,6 +646,11 @@ func step_days(dt_days: float) -> Dictionary:
 				flt["ai_wait"] = float(flt.get("ai_wait", 10.0)) - dt_days
 				if float(flt["ai_wait"]) <= 0.0:
 					_ai_pick_next_move(flt)
+	# Check encounters on all systems that received arrivals this tick (after ALL fleets finished stepping!)
+	for arr_sid in arrived_systems:
+		var enc := _check_system_encounter(str(arr_sid))
+		if not enc.is_empty():
+			return enc
 	# 1b. Daily shipyard construction slipways & drydock hull repairs (BuShips)
 	BuShipsType.step_days(self, dt_days)
 	# 2. Monthly economy, production, BuPers, BuRes, and field rearming ticks
@@ -755,16 +772,33 @@ func _check_system_encounter(sys_id: String) -> Dictionary:
 		elif is_hostile(player_faction, ff):
 			hostile_flts.append(flt)
 	if not player_flts.is_empty() and not hostile_flts.is_empty():
+		# If this is a synchronized multi-fleet strike and a sibling is right on final approach, wait briefly
+		if FleetSyncType.should_wait_for_sync_siblings(self, sys_id, player_flts):
+			return {}
+		var pf_ids: Array = []
+		var total_pp := 0.0
+		for pf_item in player_flts:
+			var pfd: Dictionary = pf_item
+			pf_ids.append(str(pfd["id"]))
+			total_pp += fleet_power(pfd)
+		var hf_ids: Array = []
+		var total_hp := 0.0
+		for hf_item in hostile_flts:
+			var hfd: Dictionary = hf_item
+			hf_ids.append(str(hfd["id"]))
+			total_hp += fleet_power(hfd)
 		var pf: Dictionary = player_flts[0]
 		var hf: Dictionary = hostile_flts[0]
 		pending_encounter = {
 			"system_id": sys_id,
 			"system_name": str((systems[sys_id] as Dictionary)["name"]),
 			"player_fleet_id": str(pf["id"]),
+			"player_fleet_ids": pf_ids,
 			"hostile_fleet_id": str(hf["id"]),
+			"hostile_fleet_ids": hf_ids,
 			"hostile_faction": str(hf["faction"]),
-			"player_power": fleet_power(pf),
-			"hostile_power": fleet_power(hf),
+			"player_power": total_pp,
+			"hostile_power": total_hp,
 		}
 		return pending_encounter
 	# AI vs AI / AI vs Pirate instant auto-resolve so the galaxy stays alive
@@ -822,35 +856,79 @@ func _retreat_fleet(flt: Dictionary, from_sys: String) -> void:
 	order_fleet_move(str(flt["id"]), best_sys)
 
 
+func _encounter_fleet_ids(enc: Dictionary, list_key: String, single_key: String) -> Array:
+	var ids: Array = []
+	if enc.has(list_key) and typeof(enc[list_key]) == TYPE_ARRAY and not (enc[list_key] as Array).is_empty():
+		for item in (enc[list_key] as Array):
+			var s := str(item)
+			if s != "" and not ids.has(s):
+				ids.append(s)
+	else:
+		var single := str(enc.get(single_key, ""))
+		if single != "":
+			ids.append(single)
+	return ids
+
+
 func auto_resolve_pending() -> Dictionary:
 	if pending_encounter.is_empty():
 		return {}
 	var enc := pending_encounter.duplicate(true)
 	pending_encounter.clear()
-	var pf: Dictionary = fleets.get(str(enc["player_fleet_id"]), {})
-	var hf: Dictionary = fleets.get(str(enc["hostile_fleet_id"]), {})
-	if pf.is_empty() or hf.is_empty():
+	var pf_ids := _encounter_fleet_ids(enc, "player_fleet_ids", "player_fleet_id")
+	var hf_ids := _encounter_fleet_ids(enc, "hostile_fleet_ids", "hostile_fleet_id")
+	var p_flts: Array = []
+	var h_flts: Array = []
+	var pp := 0.0
+	var hp := 0.0
+	for fid in pf_ids:
+		if fleets.has(fid):
+			var pf: Dictionary = fleets[fid]
+			p_flts.append(pf)
+			pp += fleet_power(pf)
+	for fid in hf_ids:
+		if fleets.has(fid):
+			var hf: Dictionary = fleets[fid]
+			h_flts.append(hf)
+			hp += fleet_power(hf)
+	if p_flts.is_empty() or h_flts.is_empty():
 		return {"outcome": "aborted", "summary": "Contact lost before engagement."}
-	var pp := fleet_power(pf)
-	var hp := fleet_power(hf)
 	var roll := (pp / maxf(1.0, hp)) * rng.randf_range(0.85, 1.15)
 	var won := roll >= 1.0
 	var p_sev := clampf(0.32 / maxf(0.4, roll), 0.08, 0.55) if won else clampf(0.55 + 0.25 / maxf(0.2, roll), 0.55, 0.95)
 	var h_sev := clampf(0.60 + 0.25 * minf(2.0, roll), 0.55, 1.15) if won else clampf(0.28 * roll, 0.08, 0.48)
-	var p_res := _damage_fleet_auto(pf, p_sev, true)
-	var h_res := _damage_fleet_auto(hf, h_sev, true)
-	var p_lost: Array = p_res["lost"]
-	var h_lost: Array = h_res["lost"]
-	if (pf["ships"] as Array).is_empty():
-		fleets.erase(str(pf["id"]))
+	var p_lost: Array = []
+	var h_lost: Array = []
+	var p_surv := 0
+	var h_surv := 0
+	for pf_item in p_flts:
+		var pf: Dictionary = pf_item
+		var p_res := _damage_fleet_auto(pf, p_sev, true)
+		p_lost.append_array(p_res["lost"] as Array)
+		if (pf["ships"] as Array).is_empty():
+			fleets.erase(str(pf["id"]))
+		else:
+			p_surv += (pf["ships"] as Array).size()
+	for hf_item in h_flts:
+		var hf: Dictionary = hf_item
+		var h_res := _damage_fleet_auto(hf, h_sev, true)
+		h_lost.append_array(h_res["lost"] as Array)
+		if (hf["ships"] as Array).is_empty():
+			fleets.erase(str(hf["id"]))
+		else:
+			h_surv += (hf["ships"] as Array).size()
+	if p_surv == 0:
 		won = false
-	if (hf["ships"] as Array).is_empty():
-		fleets.erase(str(hf["id"]))
+	elif h_surv == 0:
 		won = true
-	elif won:
-		_retreat_fleet(hf, str(enc["system_id"]))
+	if won:
+		for fid in hf_ids:
+			if fleets.has(fid):
+				_retreat_fleet(fleets[fid], str(enc["system_id"]))
 	else:
-		_retreat_fleet(pf, str(enc["system_id"]))
+		for fid in pf_ids:
+			if fleets.has(fid):
+				_retreat_fleet(fleets[fid], str(enc["system_id"]))
 	var emp: Dictionary = empires[player_faction]
 	var appr_delta := (3.5 if str(enc["hostile_faction"]) == "pirates" else 4.0) if won else -6.0
 	appr_delta -= float(p_lost.size()) * 2.5
@@ -863,16 +941,22 @@ func auto_resolve_pending() -> Dictionary:
 	return {"outcome": "won" if won else "lost", "summary": summary, "p_lost": p_lost, "h_lost": h_lost}
 
 
-# Apply real tactical battle outcome back into the living strategic fleets!
+# Apply real tactical battle outcome back into the living strategic fleets (supports multi-fleet battles)!
 func apply_tactical_result(enc: Dictionary, result: Dictionary) -> String:
+	var enc_d := enc.duplicate(true)
 	pending_encounter.clear()
-	var pf: Dictionary = fleets.get(str(enc.get("player_fleet_id", "")), {})
-	var hf: Dictionary = fleets.get(str(enc.get("hostile_fleet_id", "")), {})
+	var pf_ids := _encounter_fleet_ids(enc_d, "player_fleet_ids", "player_fleet_id")
+	var hf_ids := _encounter_fleet_ids(enc_d, "hostile_fleet_ids", "hostile_fleet_id")
+	var p_status: Dictionary = result.get("friendly_status", {})
+	var h_status: Dictionary = result.get("hostile_status", {})
 	var p_lost := 0
 	var h_lost := 0
-	if not pf.is_empty():
+	for pf_id in pf_ids:
+		var pf: Dictionary = fleets.get(pf_id, {})
+		if pf.is_empty():
+			continue
+		FleetSyncType.cancel_fleet_sync(pf)
 		var updated_p: Array = []
-		var p_status: Dictionary = result.get("friendly_status", {})
 		for sh in (pf["ships"] as Array):
 			var uid := str(sh["uid"])
 			if p_status.has(uid):
@@ -889,12 +973,15 @@ func apply_tactical_result(enc: Dictionary, result: Dictionary) -> String:
 				updated_p.append(sh)
 		pf["ships"] = updated_p
 		if updated_p.is_empty():
-			fleets.erase(str(pf["id"]))
-	var enemy_wiped := false
-	var hf_name := str(hf.get("name", "Hostile Fleet"))
-	if not hf.is_empty():
+			fleets.erase(pf_id)
+	var enemy_fleets_left := 0
+	var wiped_names := PackedStringArray()
+	for hf_id in hf_ids:
+		var hf: Dictionary = fleets.get(hf_id, {})
+		if hf.is_empty():
+			continue
+		var hf_name := str(hf.get("name", "Hostile Fleet"))
 		var updated_h: Array = []
-		var h_status: Dictionary = result.get("hostile_status", {})
 		for sh in (hf["ships"] as Array):
 			var uid := str(sh["uid"])
 			if h_status.has(uid):
@@ -911,19 +998,27 @@ func apply_tactical_result(enc: Dictionary, result: Dictionary) -> String:
 				updated_h.append(sh)
 		hf["ships"] = updated_h
 		if updated_h.is_empty():
-			fleets.erase(str(hf["id"]))
-			enemy_wiped = true
+			fleets.erase(hf_id)
+			wiped_names.append(hf_name)
+		else:
+			enemy_fleets_left += 1
 	var won := str(result.get("outcome", "lost")) == "won"
-	if won and fleets.has(str(enc.get("hostile_fleet_id", ""))):
-		_retreat_fleet(fleets[str(enc["hostile_fleet_id"])], str(enc["system_id"]))
-	elif not won and fleets.has(str(enc.get("player_fleet_id", ""))):
-		_retreat_fleet(fleets[str(enc["player_fleet_id"])], str(enc["system_id"]))
+	if won:
+		for hf_id in hf_ids:
+			if fleets.has(hf_id):
+				_retreat_fleet(fleets[hf_id], str(enc_d["system_id"]))
+	else:
+		for pf_id in pf_ids:
+			if fleets.has(pf_id):
+				_retreat_fleet(fleets[pf_id], str(enc_d["system_id"]))
 	var emp: Dictionary = empires[player_faction]
 	var appr_delta := (5.0 if won else -6.5) - float(p_lost) * 2.5
 	emp["approval"] = clampf(float(emp["approval"]) + appr_delta, 5.0, 100.0)
-	var wipe_note := " %s wiped out!" % hf_name if enemy_wiped else ""
+	var wipe_note := ""
+	if not wiped_names.is_empty():
+		wipe_note = " %s wiped out!" % ", ".join(wiped_names)
 	var msg := "Battle of %s (Commanded): %s! Friendly lost %d, Enemy lost %d.%s (Gov Approval %+.0f%%)" % [
-		str(enc.get("system_name", "?")), "VICTORY" if won else "DEFEAT", p_lost, h_lost, wipe_note, appr_delta]
+		str(enc_d.get("system_name", "?")), "VICTORY" if won else "DEFEAT", p_lost, h_lost, wipe_note, appr_delta]
 	add_log(msg, "battle")
 	save_to_disk()
 	return msg
@@ -988,6 +1083,7 @@ func to_dict() -> Dictionary:
 		"last_year_tick": last_year_tick,
 		"next_fleet_id": next_fleet_id,
 		"next_ship_uid": next_ship_uid,
+		"next_sync_op_id": next_sync_op_id,
 		"systems": sys_out,
 		"hyper_lanes": hyper_lanes,
 		"empires": empires,
@@ -1012,6 +1108,7 @@ func from_dict(d: Dictionary) -> bool:
 	last_year_tick = maxi(0, int(d.get("last_year_tick", 0)))
 	next_fleet_id = maxi(1, int(d.get("next_fleet_id", 1)))
 	next_ship_uid = maxi(1, int(d.get("next_ship_uid", 1)))
+	next_sync_op_id = maxi(1, int(d.get("next_sync_op_id", 1)))
 	systems.clear()
 	var raw_sys: Dictionary = d["systems"]
 	for sid in raw_sys.keys():

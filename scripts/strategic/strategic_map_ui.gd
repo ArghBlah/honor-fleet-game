@@ -11,10 +11,13 @@ const StrategicIconsType = preload("res://scripts/strategic/ui/strategic_icons.g
 const BuPersType = preload("res://scripts/strategic/bupers_system.gd")
 const BuLogType = preload("res://scripts/strategic/bulog_system.gd")
 const BudgetLedgerType = preload("res://scripts/strategic/budget_ledger.gd")
+const FleetSyncType = preload("res://scripts/strategic/fleet_sync.gd")
+const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
 
 signal command_battle_requested(encounter: Dictionary)
 signal main_menu_requested()
 signal quick_tactical_requested()
+signal settings_requested()
 
 var state: StrategicStateType
 var cam_world := Vector2.ZERO
@@ -25,6 +28,7 @@ var drag_start_cam := Vector2.ZERO
 var hover_sys_id := ""
 var selected_sys_id := ""
 var selected_fleet_id := ""
+var sync_selected_ids: Array = []
 var sim_paused := true
 var sim_speed := 1.0          # 1x = 1.5 game days / real second
 var anim_t := 0.0
@@ -45,6 +49,8 @@ var approval_pill: HBoxContainer
 var approval_icon: TextureRect
 var approval_lbl: Label
 var speed_btns: Dictionary = {}
+var sync_banner: PanelContainer
+var sync_banner_lbl: Label
 var fleet_list_box: VBoxContainer
 var inspector_title: Label
 var inspector_body: RichTextLabel
@@ -250,6 +256,16 @@ func _build_hud() -> void:
 	)
 	top_row.add_child(skirm_btn)
 
+	var settings_btn := Button.new()
+	settings_btn.icon = StrategicIconsType.get_icon("settings", Color(0.68, 0.90, 1.0))
+	settings_btn.tooltip_text = "Display & UI Settings (Adjust Text Size)"
+	settings_btn.pressed.connect(func() -> void:
+		sim_paused = true
+		_update_speed_buttons()
+		settings_requested.emit()
+	)
+	top_row.add_child(settings_btn)
+
 	var menu_btn := Button.new()
 	menu_btn.icon = StrategicIconsType.get_icon("menu", Color(0.84, 0.90, 0.96))
 	menu_btn.tooltip_text = "Save & Return to Main Menu"
@@ -281,10 +297,34 @@ func _build_hud() -> void:
 	flt_hdr.add_theme_color_override("font_color", Color(0.55, 0.88, 1.0))
 	left_v.add_child(flt_hdr)
 	var hint_lbl := Label.new()
-	hint_lbl.text = "Select fleet -> Right-click star to move"
+	hint_lbl.text = "Click fleet -> Right-click star | Check 2+ to Sync Arrival"
+	hint_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	hint_lbl.add_theme_font_size_override("font_size", 11)
 	hint_lbl.add_theme_color_override("font_color", Color(0.65, 0.74, 0.84))
 	left_v.add_child(hint_lbl)
+
+	sync_banner = PanelContainer.new()
+	sync_banner.add_theme_stylebox_override("panel", _panel_style(Color(0.06, 0.14, 0.20, 0.94), Color(1.0, 0.86, 0.36, 0.85)))
+	sync_banner.visible = false
+	left_v.add_child(sync_banner)
+	var sb_hb := HBoxContainer.new()
+	sb_hb.add_theme_constant_override("separation", 6)
+	sync_banner.add_child(sb_hb)
+	sync_banner_lbl = Label.new()
+	sync_banner_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sync_banner_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	sync_banner_lbl.add_theme_font_size_override("font_size", 11)
+	sync_banner_lbl.add_theme_color_override("font_color", Color(1.0, 0.90, 0.48))
+	sb_hb.add_child(sync_banner_lbl)
+	var sb_clr := Button.new()
+	sb_clr.text = "Clear"
+	sb_clr.pressed.connect(func() -> void:
+		sync_selected_ids.clear()
+		_refresh_fleet_list()
+		queue_redraw()
+	)
+	sb_hb.add_child(sb_clr)
+
 	var scroll_f := ScrollContainer.new()
 	scroll_f.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	left_v.add_child(scroll_f)
@@ -482,30 +522,37 @@ func _on_auto_resolve_pressed() -> void:
 func _show_encounter_modal(enc: Dictionary) -> void:
 	sim_paused = true
 	_update_speed_buttons()
-	var pf: Dictionary = state.fleets.get(str(enc["player_fleet_id"]), {})
-	var hf: Dictionary = state.fleets.get(str(enc["hostile_fleet_id"]), {})
+	var pf_ids := state._encounter_fleet_ids(enc, "player_fleet_ids", "player_fleet_id")
+	var hf_ids := state._encounter_fleet_ids(enc, "hostile_fleet_ids", "hostile_fleet_id")
+	var p_names := PackedStringArray()
 	var p_lines := PackedStringArray()
-	for sh in (pf.get("ships", []) as Array):
-		p_lines.append("  • %s (%s) — %d%% hull, %d%% ammo" % [str(sh["name"]), StrategicStateType.class_label(str(sh["class_id"])), roundi(float(sh["hull_pct"])), roundi(float(sh["mag_pct"]))])
+	for fid in pf_ids:
+		var pf: Dictionary = state.fleets.get(str(fid), {})
+		if pf.is_empty():
+			continue
+		p_names.append(str(pf["name"]))
+		for sh in (pf.get("ships", []) as Array):
+			p_lines.append("  • %s (%s) — %d%% hull, %d%% ammo" % [str(sh["name"]), StrategicStateType.class_label(str(sh["class_id"])), roundi(float(sh["hull_pct"])), roundi(float(sh["mag_pct"]))])
+	var h_names := PackedStringArray()
 	var h_lines := PackedStringArray()
-	for sh in (hf.get("ships", []) as Array):
-		h_lines.append("  • %s (%s) — %d%% hull" % [str(sh["name"]), StrategicStateType.class_label(str(sh["class_id"])), roundi(float(sh["hull_pct"]))])
+	for fid in hf_ids:
+		var hf: Dictionary = state.fleets.get(str(fid), {})
+		if hf.is_empty():
+			continue
+		h_names.append(str(hf["name"]))
+		for sh in (hf.get("ships", []) as Array):
+			h_lines.append("  • %s (%s) — %d%% hull" % [str(sh["name"]), StrategicStateType.class_label(str(sh["class_id"])), roundi(float(sh["hull_pct"]))])
 	var hf_name := str((StrategicStateType.FACTION_DEFS.get(str(enc["hostile_faction"]), {}) as Dictionary).get("name", "Hostiles"))
 	var pp := float(enc.get("player_power", 1.0))
 	var hp := float(enc.get("hostile_power", 1.0))
 	var odds_pct := roundi(100.0 * pp / maxf(1.0, pp + hp))
-	encounter_body.text = "[b]System:[/b] %s
-[b]Estimated Balance:[/b] %d%% friendly advantage
-
-[color=#66e0ff][b]%s[/b][/color]
-%s
-
-[color=#ff7a6b][b]%s (%s)[/b][/color]
-%s" % [
-		str(enc["system_name"]), odds_pct, str(pf.get("name", "Your Fleet")), "
-".join(p_lines),
-		str(hf.get("name", "Hostile Fleet")), hf_name, "
-".join(h_lines)]
+	var p_hdr := ", ".join(p_names) if not p_names.is_empty() else "Your Fleet"
+	if p_names.size() >= 2:
+		p_hdr = "COMBINED FORCE (%d Fleets: %s)" % [p_names.size(), p_hdr]
+	var h_hdr := ", ".join(h_names) if not h_names.is_empty() else "Hostile Fleet"
+	encounter_body.text = "[b]System:[/b] %s\n[b]Estimated Balance:[/b] %d%% friendly advantage\n\n[color=#66e0ff][b]%s[/b][/color]\n%s\n\n[color=#ff7a6b][b]%s (%s)[/b][/color]\n%s" % [
+		str(enc["system_name"]), odds_pct, p_hdr, "\n".join(p_lines),
+		h_hdr, hf_name, "\n".join(h_lines)]
 	encounter_panel.visible = true
 
 
@@ -601,13 +648,21 @@ func _gui_input(event: InputEvent) -> void:
 				drag_panning = false
 		elif mb.button_index == MOUSE_BUTTON_RIGHT and mb.pressed:
 			var target_sys := _pick_system_at(mb.position)
-			if target_sys != "" and selected_fleet_id != "" and state.fleets.has(selected_fleet_id):
-				var flt: Dictionary = state.fleets[selected_fleet_id]
-				if str(flt["faction"]) == state.player_faction:
-					if state.order_fleet_move(selected_fleet_id, target_sys):
-						_show_toast("%s dispatched to %s." % [str(flt["name"]), str((state.systems[target_sys] as Dictionary)["name"])])
-						_refresh_all()
-						queue_redraw()
+			if target_sys != "":
+				if sync_selected_ids.size() >= 2:
+					var res := FleetSyncType.plan_coordinated_arrival(state, sync_selected_ids, target_sys)
+					_show_toast(str(res.get("msg", "Coordinated strike plotted.")))
+					if bool(res.get("ok", false)):
+						sync_selected_ids.clear()
+					_refresh_all()
+					queue_redraw()
+				elif selected_fleet_id != "" and state.fleets.has(selected_fleet_id):
+					var flt: Dictionary = state.fleets[selected_fleet_id]
+					if str(flt["faction"]) == state.player_faction:
+						if state.order_fleet_move(selected_fleet_id, target_sys):
+							_show_toast("%s dispatched to %s." % [str(flt["name"]), str((state.systems[target_sys] as Dictionary)["name"])])
+							_refresh_all()
+							queue_redraw()
 	elif event is InputEventMouseMotion:
 		var mm: InputEventMouseMotion = event
 		if drag_panning:
@@ -665,9 +720,14 @@ func _fleet_screen_pos(flt: Dictionary) -> Vector2:
 func _refresh_all() -> void:
 	if state == null:
 		return
-	# Clear stale fleet selection if a fleet was wiped out in battle
+	# Clear stale fleet selection & sync ids if a fleet was wiped out in battle
 	if selected_fleet_id != "" and not state.fleets.has(selected_fleet_id):
 		selected_fleet_id = ""
+	var valid_sync: Array = []
+	for sid_f in sync_selected_ids:
+		if state.fleets.has(str(sid_f)):
+			valid_sync.append(str(sid_f))
+	sync_selected_ids = valid_sync
 	var emp: Dictionary = state.empires[state.player_faction]
 	var fdef: Dictionary = StrategicStateType.FACTION_DEFS[state.player_faction]
 	var fcol := StrategicStateType.faction_color(state.player_faction)
@@ -702,27 +762,55 @@ func _refresh_all() -> void:
 	_refresh_fleet_list()
 	_refresh_inspector()
 	_refresh_log()
+	GameSettingsType.apply_scale_to_tree(self)
 
 
 func _refresh_fleet_list() -> void:
 	for ch in fleet_list_box.get_children():
 		ch.queue_free()
+	if sync_banner != null:
+		sync_banner.visible = sync_selected_ids.size() >= 2
+		if sync_banner.visible:
+			sync_banner_lbl.text = "SYNC (%d fleets): Right-click target star!" % sync_selected_ids.size()
 	for fid in state.fleets.keys():
 		var flt: Dictionary = state.fleets[fid]
 		if str(flt["faction"]) != state.player_faction:
 			continue
+		var cap_fid := str(fid)
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 4)
+		fleet_list_box.add_child(row)
+		var cb := CheckBox.new()
+		cb.button_pressed = sync_selected_ids.has(cap_fid)
+		cb.tooltip_text = "Select 2+ fleets, then right-click a star system to synchronize their simultaneous arrival."
+		cb.toggled.connect(func(on: bool) -> void:
+			if on:
+				if not sync_selected_ids.has(cap_fid):
+					sync_selected_ids.append(cap_fid)
+			else:
+				sync_selected_ids.erase(cap_fid)
+			_refresh_fleet_list()
+			queue_redraw()
+		)
+		row.add_child(cb)
 		var btn := Button.new()
 		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		var loc := ""
+		var hold_d := float(flt.get("sync_hold_days", 0.0))
 		if str(flt["transit_to"]) != "":
 			var rem := maxf(0.1, float(flt["transit_days"]) - float(flt["transit_progress"]))
-			loc = "-> %s (%.1fd)" % [str((state.systems[str(flt["transit_to"])] as Dictionary)["name"]), rem]
+			var s_tag := " [SYNC]" if str(flt.get("sync_op_id", "")) != "" else ""
+			loc = "-> %s (%.1fd)%s" % [str((state.systems[str(flt["transit_to"])] as Dictionary)["name"]), rem, s_tag]
+		elif hold_d > 0.01 and str(flt.get("sync_target", "")) != "":
+			loc = "HOLD %.1fd -> %s" % [hold_d, str((state.systems[str(flt["sync_target"])] as Dictionary)["name"])]
 		else:
 			loc = "@ %s" % str((state.systems[str(flt["system_id"])] as Dictionary)["name"])
-		btn.text = "%s (%d)  %s" % [str(flt["name"]), (flt["ships"] as Array).size(), loc]
+		btn.text = "%s (%d) %s" % [str(flt["name"]), (flt["ships"] as Array).size(), loc]
 		if str(fid) == selected_fleet_id:
 			btn.modulate = Color(0.55, 1.0, 0.82)
-		var cap_fid := str(fid)
+		elif str(flt.get("sync_op_id", "")) != "":
+			btn.modulate = Color(1.0, 0.88, 0.45)
 		btn.pressed.connect(func() -> void:
 			selected_fleet_id = cap_fid
 			selected_sys_id = str((state.fleets[cap_fid] as Dictionary)["system_id"])
@@ -731,7 +819,7 @@ func _refresh_fleet_list() -> void:
 			_refresh_inspector()
 			queue_redraw()
 		)
-		fleet_list_box.add_child(btn)
+		row.add_child(btn)
 
 
 func _refresh_inspector() -> void:
@@ -750,6 +838,11 @@ func _refresh_inspector() -> void:
 			parts.append("[color=#7fe8ff][b]In Transit:[/b] -> %s (%.1f days%s)[/color]" % [
 				str((state.systems[str(flt["transit_to"])] as Dictionary)["name"]), rem,
 				", Wormhole" if bool(flt["transit_wormhole"]) else ""])
+			if is_mine:
+				cancel_route_btn.visible = true
+		elif float(flt.get("sync_hold_days", 0.0)) > 0.01 and str(flt.get("sync_target", "")) != "":
+			parts.append("[color=#ffe066][b]Coordinated Launch Hold:[/b] Departing in %.1f days -> %s[/color]" % [
+				float(flt["sync_hold_days"]), str((state.systems[str(flt["sync_target"])] as Dictionary)["name"])])
 			if is_mine:
 				cancel_route_btn.visible = true
 		else:
@@ -855,6 +948,36 @@ func _draw() -> void:
 		var wh_pulse := 0.55 + 0.35 * sin(anim_t * 3.0)
 		draw_multiline(wh_pts, Color(0.35, 0.92, 1.0, 0.25 * wh_pulse), 6.0)
 		draw_multiline(wh_pts, Color(1.0, 0.88, 0.42, 0.85), 2.0)
+	# Active synchronized fleet holding routes + multi-fleet hover preview
+	for fid_s in state.fleets.keys():
+		var flt_s: Dictionary = state.fleets[fid_s]
+		if str(flt_s.get("sync_op_id", "")) == "" or str(flt_s["faction"]) != state.player_faction:
+			continue
+		var s_route: Array = flt_s.get("sync_route", []) if float(flt_s.get("sync_hold_days", 0.0)) > 0.01 else flt_s.get("route", [])
+		if not s_route.is_empty():
+			var prev_p := _world_to_screen(Vector2(flt_s["world_pos"]))
+			if str(flt_s["transit_to"]) != "":
+				var mid_p := _world_to_screen(Vector2((state.systems[str(flt_s["transit_to"])] as Dictionary)["pos"]))
+				draw_dashed_line(prev_p, mid_p, Color(1.0, 0.88, 0.38, 0.65), 2.0, 5.0, false)
+				prev_p = mid_p
+			for hop_s in s_route:
+				var hp_s := _world_to_screen(Vector2((state.systems[str(hop_s)] as Dictionary)["pos"]))
+				draw_dashed_line(prev_p, hp_s, Color(1.0, 0.88, 0.38, 0.65), 2.0, 5.0, false)
+				prev_p = hp_s
+	if sync_selected_ids.size() >= 2 and hover_sys_id != "":
+		var sprev := FleetSyncType.preview_coordinated_arrival(state, sync_selected_ids, hover_sys_id)
+		if bool(sprev.get("ok", false)):
+			for item_e in (sprev["entries"] as Array):
+				var e: Dictionary = item_e
+				var eflt: Dictionary = state.fleets[str(e["fleet_id"])]
+				var p_cur := _world_to_screen(Vector2(eflt["world_pos"]))
+				for hop_e in (e["path"] as Array):
+					var p_nxt := _world_to_screen(Vector2((state.systems[str(hop_e)] as Dictionary)["pos"]))
+					draw_dashed_line(p_cur, p_nxt, Color(0.45, 1.0, 0.82, 0.85), 2.4, 6.0, false)
+					p_cur = p_nxt
+			var tgt_sc := _world_to_screen(Vector2((state.systems[hover_sys_id] as Dictionary)["pos"]))
+			var sync_txt := "SYNC ARRIVAL (%d fleets): %.1fd" % [(sprev["entries"] as Array).size(), float(sprev["max_days"])]
+			draw_string(font, tgt_sc + Vector2(-95.0, -22.0), sync_txt, HORIZONTAL_ALIGNMENT_CENTER, 190.0, GameSettingsType.scaled_px(11), Color(1.0, 0.92, 0.45, 0.98))
 	# Selected fleet's queued route + hover preview route
 	if selected_fleet_id != "" and state.fleets.has(selected_fleet_id):
 		var sflt: Dictionary = state.fleets[selected_fleet_id]
@@ -865,7 +988,7 @@ func _draw() -> void:
 			r_pts.append(_world_to_screen(Vector2((state.systems[str(hop)] as Dictionary)["pos"])))
 		if r_pts.size() >= 2:
 			draw_polyline(r_pts, Color(0.42, 1.0, 0.72, 0.85), 2.5)
-		if hover_sys_id != "" and str(sflt["faction"]) == state.player_faction:
+		if sync_selected_ids.size() < 2 and hover_sys_id != "" and str(sflt["faction"]) == state.player_faction:
 			var from_h := str(sflt["transit_to"]) if str(sflt["transit_to"]) != "" else str(sflt["system_id"])
 			var p_path := state.shortest_path(from_h, hover_sys_id, state.player_faction)
 			if not p_path.is_empty():
@@ -897,7 +1020,7 @@ func _draw() -> void:
 		if bool(s.get("pirate_den", false)) and bool(s.get("den_discovered", false)):
 			draw_arc(sp, base_r + 6.0, 0.0, TAU, 16, Color(1.0, 0.35, 0.85, 0.95), 1.8)
 		var lbl := str(s["name"])
-		draw_string(font, sp + Vector2(-34.0, base_r + 14.0), lbl, HORIZONTAL_ALIGNMENT_CENTER, 68.0, 11, Color(0.92, 0.96, 1.0, 0.92))
+		draw_string(font, sp + Vector2(-42.0, base_r + 14.0), lbl, HORIZONTAL_ALIGNMENT_CENTER, 84.0, GameSettingsType.scaled_px(11), Color(0.92, 0.96, 1.0, 0.92))
 	# Fleets (orbiting & in transit)
 	for fid in state.fleets.keys():
 		var flt: Dictionary = state.fleets[fid]
@@ -915,4 +1038,6 @@ func _draw() -> void:
 		draw_colored_polygon(tri, fcol)
 		if str(fid) == selected_fleet_id:
 			draw_arc(fp, 11.5, 0.0, TAU, 20, Color(1.0, 1.0, 1.0, 0.95), 1.6)
-		draw_string(font, fp + Vector2(9.0, 4.0), "%d" % (flt["ships"] as Array).size(), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, fcol)
+		elif str(flt.get("sync_op_id", "")) != "" or sync_selected_ids.has(str(fid)):
+			draw_arc(fp, 12.0, 0.0, TAU, 20, Color(1.0, 0.88, 0.38, 0.90), 1.5)
+		draw_string(font, fp + Vector2(9.0, 4.0), "%d" % (flt["ships"] as Array).size(), HORIZONTAL_ALIGNMENT_LEFT, -1, GameSettingsType.scaled_px(10), fcol)

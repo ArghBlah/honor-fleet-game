@@ -89,10 +89,10 @@ Working with the owner
 
 ## 1. Status
 
-- Latest build: 109 (Strategic 4X Campaign Layer — Slice 2: Four Bureaus [BuPers, BuShips with Expandable Slipways, BuLog, BuRes Undirected R&D Sliders], Annual Government Budget & Upkeep Ledger, After-Action Battle Return Modal & Wiped-Out Fleet Cleanup, Root `AGENTS.md`, and All 3 Headless Test Suites Verified at 0 Failures; not yet run visually in Godot). `BUILD_LABEL` in playtest.gd reads 109.
+- Latest build: 110 (Global Settings Menu with Live UI Text Size Scaling & Coordinated Multi-Fleet Simultaneous Arrival ["Time-on-Target" Fleet Sync] + Combined Multi-Fleet Tactical Battles; verified headlessly at 355/355 + 15/15 + 26/26, not yet run visually in Godot). `BUILD_LABEL` in playtest.gd reads 110.
 - Next on the owner's 2026-12-06 list: item 6, Engage orders (right-click an enemy, the captain chooses how to attack), then linked salvos and the surrender rework.
 - Scenario: chosen on the deployment screen, 1-12 ships per side (default Falcon + Apollo vs Chanson, 200 hexes).
-- playtest.gd is ~14,696 lines (14,696 at Build 109; 14,522 at Build 108; 14,327 at Build 107; 14,329 at Build 106; 14,254 at Build 105; 14,182 at Build 104; 14,129 at Build 103; 14,011 at Build 102; 13,939 at Build 101; 13,842 at Build 100; 13,707 at Build 99; 13,392 at Build 98; 13,357 at Build 97; 13,050 at Build 96; 12,799 at Build 95; 12,477 at Build 94; 12,320 at Build 93; 11,983 at Build 92; 11,946 at Build 91; 11,862 at Build 90; 11,768 at Build 89; 11,404 at Build 88; 11,155 at Build 82; 10,935 at Build 81; 10,639 at Build 80; 11,661 at Build 79; 11,474 at Build 78; 11,375 at Build 77; 11,137 at Build 76; 10,545 at Build 75; 10,317 at Build 74; 9,167 at Build 64). Owner (2026-12-07): consolidate playtest.gd at a later date; features first for now. Extracted so far:
+- playtest.gd is ~14,751 lines (14,751 at Build 110; 14,696 at Build 109; 14,522 at Build 108; 14,327 at Build 107; 14,329 at Build 106; 14,254 at Build 105; 14,182 at Build 104; 14,129 at Build 103; 14,011 at Build 102; 13,939 at Build 101; 13,842 at Build 100; 13,707 at Build 99; 13,392 at Build 98; 13,357 at Build 97; 13,050 at Build 96; 12,799 at Build 95; 12,477 at Build 94; 12,320 at Build 93; 11,983 at Build 92; 11,946 at Build 91; 11,862 at Build 90; 11,768 at Build 89; 11,404 at Build 88; 11,155 at Build 82; 10,935 at Build 81; 10,639 at Build 80; 11,661 at Build 79; 11,474 at Build 78; 11,375 at Build 77; 11,137 at Build 76; 10,545 at Build 75; 10,317 at Build 74; 9,167 at Build 64). Owner (2026-12-07): consolidate playtest.gd at a later date; features first for now. Extracted so far:
   Build 89: combat/stealth (rules only);
   Build 80 (host-reference modules, see "Build 80" below): combat/boarding_ops, strike_ops, ship_menu_ops, enemy_fire_ops, engineering_ops;
   combat/boarding (Build 76, rules only), combat/cm_planner and combat/ship_explosion (Build 70), ui/ship_silhouette (Build 69), combat/fire_distribution (Build 68), ui/command_icons (Build 67), combat/silent_running (Build 65),
@@ -117,6 +117,43 @@ Working with the owner
   on the battle log to pin it down.
 
 ### Build history since the notes were consolidated
+
+- Build 110 (Global Settings Menu [UI Text Size Scale] & Coordinated Multi-Fleet Simultaneous
+  Arrival; 2026-12-09; verified headlessly, not yet run visually in Godot):
+  Global Display & UI Text-Size Settings (`scripts/ui/game_settings.gd` [NEW],
+  `scripts/ui/settings_overlay.gd` [NEW], `scripts/ui/main_menu_overlay.gd`,
+  `scripts/strategic/strategic_map_ui.gd`, `scripts/strategic/ui/bureau_drawer.gd`,
+  `scripts/playtest.gd`):
+  - Added pure `GameSettings` persistence (`user://honor_fleet_settings.json`, strictly clamped
+    `0.85..1.60`, comfortable `115%` default for 1920x1080) with non-drifting baseline metadata
+    so scaling both the root `Theme` and per-control `font_size` overrides resizes every menu,
+    Star Map label, Bureau panel, tooltip, and Tactical readout cleanly with zero per-frame cost.
+  - Added `SettingsOverlay` modal with 5 one-click presets (`Small 95%`, `Standard 100%`,
+    `Comfortable 115%`, `Large 130%`, `Extra Large 145%`), a fine-tune `85%-160%` slider, and
+    a live text preview—accessible from the Main Menu, the Star Map top bar (new `settings`
+    icon), and the Tactical HUD.
+  Coordinated Multi-Fleet Simultaneous Arrival & Combined Battles (`scripts/strategic/fleet_sync.gd`
+  [NEW], `scripts/strategic/strategic_state.gd`, `scripts/strategic/strategic_map_ui.gd`,
+  `scripts/playtest.gd`):
+  - Added pure `FleetSync` simulation: check 2 or more friendly fleets in the Fleet Outliner and
+    right-click any target star system to plot a synchronized Time-on-Target strike. Closer/faster
+    fleets automatically hold in orbit (`HOLD X.Xd -> Target`) and launch on the exact sub-day
+    window so all participating fleets drop into the target system together.
+  - Upgraded Star Map rendering to preview multi-fleet synchronized dashed routes + arrival ETA
+    on hover, highlight holding fleets with golden-cyan rings, and display combined forces in the
+    Encounter Modal.
+  - Upgraded `StrategicState` (`pending_encounter`, `auto_resolve_pending`, `apply_tactical_result`
+    — also fixing a subtle reference-aliasing bug when clearing `pending_encounter`) and
+    `playtest.gd` (`_start_strategic_battle`) so ALL friendly (and hostile) fleets in the system
+    fight together in one combined tactical battle (up to 12 ships per side) and return exact
+    post-battle damage, ammo, losses, and officer casualties to each ship's parent fleet.
+  Headless tests (`scripts/tests/headless_tests.gd`): added `_test_build_110_settings_and_fleet_sync()`
+  (355 passed, 0 failed; `fire_distribution_tests.gd` 15/15; `silent_running_tests.gd` 26/26).
+  Files: scripts/ui/game_settings.gd (NEW), scripts/ui/settings_overlay.gd (NEW),
+  scripts/strategic/fleet_sync.gd (NEW), scripts/ui/main_menu_overlay.gd,
+  scripts/strategic/ui/strategic_icons.gd, scripts/strategic/ui/bureau_drawer.gd,
+  scripts/strategic/strategic_map_ui.gd, scripts/strategic/strategic_state.gd,
+  scripts/playtest.gd, scripts/tests/headless_tests.gd, and these notes.
 
 - Build 109 (Strategic 4X Campaign Layer — Slice 2: Four Bureaus, Annual Budget Ledger,
   After-Action Battle Return Fix & Zero-Failure Test Baseline; 2026-12-09; verified headlessly,
@@ -2276,7 +2313,7 @@ Answered 2026-12-06: search time is 5 to 10 game minutes (30 to 60 ten-second tu
      tubes at their target regardless of facing into one large salvo.
    - Option 3 (hybrid): allow off-bore tubes into the same combined salvo by default (with or
      without an MQL penalty), keeping ship orientation relevant for beams, sidewalls, and the wedge.
-14. Settings menu with adjustable UI text size / scale (owner, 2026-12-09; requested after Build 109):
+14. Settings menu with adjustable UI text size / scale (owner, 2026-12-09; BUILT in Build 110 — verify in Godot):
     add a global Settings menu accessible from Main Menu, Strategic Star Map, and Tactical HUD
     allowing players to scale UI text size across all screens (current default font sizes feel small).
     Persist preference cleanly in `user://` JSON alongside existing Options.
@@ -2286,10 +2323,21 @@ Answered 2026-12-06: search time is 5 to 10 game minutes (30 to 60 ten-second tu
 16. Depot Raiding & ONI Espionage Sabotage (owner, 2026-12-09; ties into Slices 4-5):
     allow fleets to raid enemy system Naval Depots specifically targeting munitions (missiles) or spares,
     and allow ONI espionage missions where spies sabotage enemy stockpiles and depots.
-17. Coordinated Multi-Fleet Simultaneous Arrival (owner, 2026-12-09):
+17. Coordinated Multi-Fleet Simultaneous Arrival (owner, 2026-12-09; BUILT in Build 110 — verify in Godot):
     allow selecting 2+ friendly fleets in different star systems and plotting a synchronized arrival
-    ("Time-on-Target") so faster/closer fleets hold or pace themselves to arrive simultaneously and
+	("Time-on-Target") so faster/closer fleets hold or pace themselves to arrive simultaneously and
     fight together as one combined task force in the tactical battle.
+18. Movable & Resizable Strategic Map HUD Panels (owner, 2026-12-09):
+    make Star Map overlays (Active Fleets outliner, System/Fleet Inspector, Admiralty Dispatches)
+    draggable and resizable (reusing `FloatingPanel` drag-and-drop style) with saved layout.
+19. Directional Multi-Vector Tactical Deployment for Coordinated Arrivals (owner, 2026-12-09):
+    when 2+ coordinated fleets arrive from different hyper-lanes into a battle, spawn each fleet in
+    its own deployment zone positioned along the true compass bearing it arrived from (enabling
+    real multi-axis pincer attacks on the tactical hex map).
+20. Detailed Ship Status View / Dossier (owner, 2026-12-09):
+    provide an easy, scannable ship status panel showing crew & officer grades/traits, weapons
+    loadout, remaining missiles & CMs, and hull/subsystem damage at a glance (great synergy with
+    Slice 3's Modular Ship Designer).
 
 ## 6e. Requested 2026-12-05 (morning, after Build 65): fire control, missiles, strategic layer (not scheduled)
 

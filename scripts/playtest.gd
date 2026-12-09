@@ -35,6 +35,8 @@ const StrategicStateType = preload("res://scripts/strategic/strategic_state.gd")
 const StrategicMapUIType = preload("res://scripts/strategic/strategic_map_ui.gd")  # Build 108/109
 const BuResType = preload("res://scripts/strategic/bures_system.gd")               # Build 109
 const MainMenuOverlayType = preload("res://scripts/ui/main_menu_overlay.gd")       # Build 108
+const GameSettingsType = preload("res://scripts/ui/game_settings.gd")              # Build 110
+const SettingsOverlayType = preload("res://scripts/ui/settings_overlay.gd")        # Build 110
 const CommandChainType = preload("res://scripts/combat/command_chain.gd")
 const ShipMassType = preload("res://scripts/combat/ship_mass.gd")
 const CommandIconsType = preload("res://scripts/ui/command_icons.gd")
@@ -96,6 +98,7 @@ var audio_vol_slider: HSlider
 var strategic_state: StrategicStateType
 var strategic_ui: StrategicMapUIType
 var main_menu_ui: MainMenuOverlayType
+var settings_ui: SettingsOverlayType
 var active_strategic_encounter: Dictionary = {}
 var strategic_return_btn: Button
 var strategic_result_panel: PanelContainer
@@ -163,7 +166,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "109"
+const BUILD_LABEL := "110"
 const SPEED_CHOICES := [1.0, 2.0, 4.0, 8.0]  # Build 93: execution speed multipliers
 const LINK_MAX_COORD_S := 8.0                # Build 93: light-speed comms limit (80 hexes) to join a linked salvo
 const LINK_RV_LEAD := 12.0                   # Build 93: rendezvous point distance ahead of frontmost ship
@@ -692,11 +695,13 @@ func _ready() -> void:
 	# Build 91: fit/maximize inside the usable desktop rect (checked immediately and after OS decorations settle).
 	call_deferred("_fit_window_to_screen")
 	get_tree().create_timer(0.2).timeout.connect(_fit_window_to_screen)
-	# Build 108: boot into the Main Menu Launcher (4X Strategic Campaign / Quick Tactical / Scenario Editor).
+	# Build 108/110: boot into the Main Menu Launcher & load persisted UI text-scale settings.
+	GameSettingsType.load_settings()
 	strategic_state = StrategicStateType.new()
 	strategic_ui = StrategicMapUIType.new()
 	strategic_ui.command_battle_requested.connect(_start_strategic_battle)
 	strategic_ui.main_menu_requested.connect(_open_main_menu)
+	strategic_ui.settings_requested.connect(_open_settings)
 	strategic_ui.quick_tactical_requested.connect(func() -> void:
 		strategic_ui.visible = false
 		active_strategic_encounter.clear()
@@ -708,6 +713,7 @@ func _ready() -> void:
 	main_menu_ui = MainMenuOverlayType.new(BUILD_LABEL)
 	main_menu_ui.new_campaign_requested.connect(_on_menu_new_strategic_campaign)
 	main_menu_ui.continue_campaign_requested.connect(_on_menu_continue_strategic_campaign)
+	main_menu_ui.settings_requested.connect(_open_settings)
 	main_menu_ui.quick_tactical_requested.connect(func() -> void:
 		main_menu_ui.visible = false
 		active_strategic_encounter.clear()
@@ -722,6 +728,10 @@ func _ready() -> void:
 			scenario_editor.enter_editor({})
 	)
 	add_child(main_menu_ui)
+	settings_ui = SettingsOverlayType.new()
+	settings_ui.scale_changed.connect(func(_s: float) -> void: _apply_ui_text_scale())
+	add_child(settings_ui)
+	call_deferred("_apply_ui_text_scale")
 	call_deferred("_open_main_menu")
 
 
@@ -1752,6 +1762,11 @@ func _build_ui() -> void:
 	reset_campaign_btn.tooltip_text = "Erase the saved campaign: officers, XP, drydock list and requisition points. Press again within 3 seconds to confirm."
 	reset_campaign_btn.pressed.connect(_on_reset_campaign_pressed)
 	campaign_row.add_child(reset_campaign_btn)
+	var tac_settings_btn := Button.new()
+	tac_settings_btn.text = "Settings"
+	tac_settings_btn.tooltip_text = "Display & UI Settings (adjust text size across all screens)."
+	tac_settings_btn.pressed.connect(_open_settings)
+	campaign_row.add_child(tac_settings_btn)
 	var main_menu_btn := Button.new()
 	main_menu_btn.text = "Main Menu"
 	main_menu_btn.tooltip_text = "Return to the startup launcher (4X Strategic Campaign / Quick Tactical / Scenario Editor)."
@@ -8749,20 +8764,60 @@ func _on_menu_continue_strategic_campaign() -> void:
 	move_child(strategic_ui, get_child_count() - 1)
 
 
+func _open_settings() -> void:
+	if settings_ui == null:
+		return
+	settings_ui.open_modal()
+	move_child(settings_ui, get_child_count() - 1)
+
+
+func _apply_ui_text_scale() -> void:
+	GameSettingsType.apply_scale_to_tree(self, true)
+	if strategic_ui != null:
+		strategic_ui.queue_redraw()
+	queue_redraw()
+
+
 func _start_strategic_battle(enc: Dictionary) -> void:
 	active_strategic_encounter = enc.duplicate(true)
-	var pf: Dictionary = strategic_state.fleets.get(str(enc["player_fleet_id"]), {})
-	var hf: Dictionary = strategic_state.fleets.get(str(enc["hostile_fleet_id"]), {})
-	if pf.is_empty() or hf.is_empty():
+	var pf_ids := strategic_state._encounter_fleet_ids(enc, "player_fleet_ids", "player_fleet_id")
+	var hf_ids := strategic_state._encounter_fleet_ids(enc, "hostile_fleet_ids", "hostile_fleet_id")
+	var p_ships_all: Array = []
+	var p_names := PackedStringArray()
+	var p_faction := strategic_state.player_faction
+	for fid in pf_ids:
+		var pf: Dictionary = strategic_state.fleets.get(str(fid), {})
+		if pf.is_empty():
+			continue
+		p_faction = str(pf["faction"])
+		p_names.append(str(pf["name"]))
+		for sh in (pf["ships"] as Array):
+			if p_ships_all.size() < 12:
+				p_ships_all.append(sh)
+	var h_ships_all: Array = []
+	var h_names := PackedStringArray()
+	var h_faction := str(enc.get("hostile_faction", "pirates"))
+	for fid in hf_ids:
+		var hf: Dictionary = strategic_state.fleets.get(str(fid), {})
+		if hf.is_empty():
+			continue
+		h_faction = str(hf["faction"])
+		h_names.append(str(hf["name"]))
+		for sh in (hf["ships"] as Array):
+			if h_ships_all.size() < 12:
+				h_ships_all.append(sh)
+	if p_ships_all.is_empty() or h_ships_all.is_empty():
 		active_strategic_encounter.clear()
 		return
 	var sys_d: Dictionary = strategic_state.systems.get(str(enc["system_id"]), {})
 	var p_classes: Array = []
-	for sh in (pf["ships"] as Array):
-		p_classes.append(str(sh["class_id"]))
+	for sh in p_ships_all:
+		p_classes.append(str((sh as Dictionary)["class_id"]))
 	var h_classes: Array = []
-	for sh in (hf["ships"] as Array):
-		h_classes.append(str(sh["class_id"]))
+	for sh in h_ships_all:
+		h_classes.append(str((sh as Dictionary)["class_id"]))
+	var p_label := ", ".join(p_names)
+	var h_label := ", ".join(h_names)
 	# Build a tailored tactical system scenario using ScenarioData's canonical zones & terrain schema
 	var sc_terrain: Array = []
 	var t_kind := str(sys_d.get("terrain", "open"))
@@ -8778,7 +8833,7 @@ func _start_strategic_battle(enc: Dictionary) -> void:
 	var sc := {
 		"id": "strat_%s" % str(enc["system_id"]),
 		"name": "Battle of %s" % str(enc["system_name"]),
-		"description": "Strategic engagement between %s and %s in %s." % [str(pf["name"]), str(hf["name"]), str(enc["system_name"])],
+		"description": "Strategic engagement between %s and %s in %s." % [p_label, h_label, str(enc["system_name"])],
 		"stakes": "must_hold" if bool(sys_d.get("shipyard", false)) else "ordinary",
 		"hidden_enemies": false,
 		"friendly_fleet": p_classes,
@@ -8792,7 +8847,7 @@ func _start_strategic_battle(enc: Dictionary) -> void:
 		"terrain": sc_terrain,
 		"traders": [],
 		"crippled_ships": [],
-		"primary_objective": {"kind": "defeat_enemies", "target_id": "", "label": "Defeat %s" % str(hf["name"])},
+		"primary_objective": {"kind": "defeat_enemies", "target_id": "", "label": "Defeat %s" % h_label},
 		"optional_objectives": [],
 	}
 	strategic_ui.visible = false
@@ -8800,13 +8855,13 @@ func _start_strategic_battle(enc: Dictionary) -> void:
 		strategic_result_panel.visible = false
 	_start_scenario_battle(sc)
 	# Stamp exact strategic UIDs, ship names, persistent hull/ammo, BuPers officers & BuRes tech onto spawned ships
-	_apply_strategic_fleet_state(friendlies, pf["ships"] as Array, str(pf["faction"]))
-	_apply_strategic_fleet_state(hostiles, hf["ships"] as Array, str(hf["faction"]))
+	_apply_strategic_fleet_state(friendlies, p_ships_all, p_faction)
+	_apply_strategic_fleet_state(hostiles, h_ships_all, h_faction)
 	if strategic_return_btn != null:
 		strategic_return_btn.text = "Retreat to Star Map"
 		strategic_return_btn.visible = true
 		move_child(strategic_return_btn, get_child_count() - 1)
-	_log("[color=#66e0ff][b]Strategic Battle: %s vs %s in %s.[/b][/color]" % [str(pf["name"]), str(hf["name"]), str(enc["system_name"])])
+	_log("[color=#66e0ff][b]Strategic Battle: %s vs %s in %s.[/b][/color]" % [p_label, h_label, str(enc["system_name"])])
 	_update_status()
 	queue_redraw()
 

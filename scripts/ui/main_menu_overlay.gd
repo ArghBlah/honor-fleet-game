@@ -9,6 +9,7 @@ signal new_campaign_requested(faction_id: String)
 signal continue_campaign_requested()
 signal quick_tactical_requested()
 signal scenario_editor_requested()
+signal settings_requested()
 
 var build_tag := "108"
 var continue_btn: Button
@@ -150,6 +151,13 @@ func _build_menu() -> void:
 	ed_btn.custom_minimum_size = Vector2(0.0, 42.0)
 	ed_btn.pressed.connect(func() -> void: scenario_editor_requested.emit())
 	tac_row.add_child(ed_btn)
+
+	var set_btn := Button.new()
+	set_btn.text = "Settings (UI Text Size)"
+	set_btn.custom_minimum_size = Vector2(0.0, 36.0)
+	set_btn.add_theme_color_override("font_color", Color(0.74, 0.88, 1.0))
+	set_btn.pressed.connect(func() -> void: settings_requested.emit())
+	vbox.add_child(set_btn)
 
 
 func _select_faction(fid: String) -> void:

@@ -39,6 +39,9 @@ const BuResType = preload("res://scripts/strategic/bures_system.gd")
 const BudgetLedgerType = preload("res://scripts/strategic/budget_ledger.gd")
 const BureauDrawerType = preload("res://scripts/strategic/ui/bureau_drawer.gd")
 const StrategicMapUIType = preload("res://scripts/strategic/strategic_map_ui.gd")
+const FleetSyncType = preload("res://scripts/strategic/fleet_sync.gd")
+const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
+const SettingsOverlayType = preload("res://scripts/ui/settings_overlay.gd")
 
 # ContactManager.Quality values, copied so the test does not depend on enum access through preload.
 const Q_UNDETECTED := 0
@@ -103,6 +106,7 @@ func _initialize() -> void:
 	_test_build_107_audio_and_beams()
 	_test_build_108_strategic_slice1()
 	_test_build_109_strategic_slice2()
+	_test_build_110_settings_and_fleet_sync()
 	print("Headless tests: %d passed, %d failed." % [passes, failures])
 	quit(1 if failures > 0 else 0)
 
@@ -1205,5 +1209,64 @@ func _test_build_109_strategic_slice2() -> void:
 	smap.bind_state(st)
 	_check(smap.state == st and smap.bureau_drawer != null, "Build 109 UI: StrategicMapUI builds HUD, binds state, and wires BureauDrawer cleanly")
 	smap.free()
+
+
+func _test_build_110_settings_and_fleet_sync() -> void:
+	# 1. GameSettings clamping & non-drifting recursive font scaling
+	_check(is_equal_approx(GameSettingsType.set_text_scale(2.5, false), GameSettingsType.MAX_TEXT_SCALE), "Build 110 Settings: text_scale clamps upper bound safely")
+	_check(is_equal_approx(GameSettingsType.set_text_scale(0.2, false), GameSettingsType.MIN_TEXT_SCALE), "Build 110 Settings: text_scale clamps lower bound safely")
+	var root_ctrl := Control.new()
+	var test_lbl := Label.new()
+	test_lbl.add_theme_font_size_override("font_size", 12)
+	root_ctrl.add_child(test_lbl)
+	GameSettingsType.set_text_scale(1.30, false)
+	GameSettingsType.apply_scale_to_tree(root_ctrl, true)
+	_check(test_lbl.get_theme_font_size("font_size") == 16, "Build 110 Settings: 12px override scales to 16px at 130%")
+	GameSettingsType.set_text_scale(1.00, false)
+	GameSettingsType.apply_scale_to_tree(root_ctrl, true)
+	_check(test_lbl.get_theme_font_size("font_size") == 12, "Build 110 Settings: repeated rescaling returns cleanly to original 12px without drift")
+	GameSettingsType.set_text_scale(GameSettingsType.DEFAULT_TEXT_SCALE, false)
+	root_ctrl.free()
+	var s_ui := SettingsOverlayType.new()
+	s_ui._ready()
+	s_ui.open_modal()
+	_check(s_ui.visible and s_ui.scale_slider != null, "Build 110 Settings: SettingsOverlay builds and opens cleanly")
+	s_ui.free()
+
+	# 2. FleetSync: two fleets from different star systems coordinate simultaneous arrival at Hancock
+	var st := StrategicStateType.new()
+	st.new_campaign("manticore", 1905)
+	# Pin Hancock pirates in place so we test exact synchronized arrival into battle
+	var pir_hancock: Dictionary = st.fleets["flt_16"]
+	pir_hancock["ai_wait"] = 999.0
+	var plan := FleetSyncType.plan_coordinated_arrival(st, ["flt_1", "flt_3"], "hancock")
+	_check(bool(plan["ok"]) and str(plan["op_id"]) != "", "Build 110 FleetSync: coordinates two fleets from different systems")
+	var f1: Dictionary = st.fleets["flt_1"]
+	var f3: Dictionary = st.fleets["flt_3"]
+	var one_holds := (float(f1.get("sync_hold_days", 0.0)) > 0.05) != (float(f3.get("sync_hold_days", 0.0)) > 0.05)
+	_check(one_holds, "Build 110 FleetSync: closer fleet holds launch while farther fleet departs immediately")
+	var enc := {}
+	for _step in range(120):
+		enc = st.step_days(0.25)
+		if not enc.is_empty():
+			break
+	var pf_ids: Array = enc.get("player_fleet_ids", [])
+	_check(not enc.is_empty() and str(enc.get("system_id", "")) == "hancock", "Build 110 FleetSync: synchronized fleets trigger engagement at target system")
+	_check(pf_ids.size() == 2 and pf_ids.has("flt_1") and pf_ids.has("flt_3"), "Build 110 FleetSync: BOTH coordinated fleets arrive together and join the same battle")
+	# Multi-fleet battle outcome syncs back to both fleets and wipes out enemy fleet
+	var f1_uid := str(((f1["ships"] as Array)[0] as Dictionary)["uid"])
+	var f3_uid := str(((f3["ships"] as Array)[0] as Dictionary)["uid"])
+	var h_stat := {}
+	for psh in (pir_hancock["ships"] as Array):
+		h_stat[str((psh as Dictionary)["uid"])] = {"alive": false, "withdrawn": false, "hull_pct": 0.0, "mag_pct": 0.0, "cm_pct": 0.0}
+	var f_stat := {
+		f1_uid: {"alive": true, "withdrawn": false, "hull_pct": 75.0, "mag_pct": 55.0, "cm_pct": 60.0},
+		f3_uid: {"alive": true, "withdrawn": false, "hull_pct": 88.0, "mag_pct": 70.0, "cm_pct": 80.0},
+	}
+	st.apply_tactical_result(enc, {"outcome": "won", "friendly_status": f_stat, "hostile_status": h_stat})
+	_check(not st.fleets.has("flt_16"), "Build 110 FleetSync: enemy fleet destroyed in combined battle disappears from Star Map")
+	_check(is_equal_approx(float(((f1["ships"] as Array)[0] as Dictionary)["hull_pct"]), 75.0) and is_equal_approx(float(((f3["ships"] as Array)[0] as Dictionary)["hull_pct"]), 88.0),
+		"Build 110 FleetSync: post-battle hull damage persists cleanly onto ships in both participating fleets")
+
 
 

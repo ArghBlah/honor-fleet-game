@@ -1,0 +1,115 @@
+# Build 110: Global User Settings Manager (UI Text Size Scale & Display Preferences).
+# Pure data persistence to hardcoded user://honor_fleet_settings.json with strict clamping
+# and recursive Godot Control font-size scaling (zero per-frame cost).
+class_name GameSettings
+extends RefCounted
+
+const SETTINGS_PATH := "user://honor_fleet_settings.json"
+const MIN_TEXT_SCALE := 0.85
+const MAX_TEXT_SCALE := 1.60
+const DEFAULT_TEXT_SCALE := 1.15   # Comfortable default for 1920x1080 monitors
+const BASE_THEME_FONT_SIZE := 14
+
+const PRESETS := [
+	{"id": "small", "label": "Small (95%)", "scale": 0.95},
+	{"id": "standard", "label": "Standard (100%)", "scale": 1.00},
+	{"id": "comfortable", "label": "Comfortable (115%)", "scale": 1.15},
+	{"id": "large", "label": "Large (130%)", "scale": 1.30},
+	{"id": "xl", "label": "Extra Large (145%)", "scale": 1.45},
+]
+
+static var _loaded := false
+static var _text_scale := DEFAULT_TEXT_SCALE
+
+
+static func load_settings() -> void:
+	_loaded = true
+	_text_scale = DEFAULT_TEXT_SCALE
+	if not FileAccess.file_exists(SETTINGS_PATH):
+		return
+	var f := FileAccess.open(SETTINGS_PATH, FileAccess.READ)
+	if f == null:
+		return
+	var parsed = JSON.parse_string(f.get_as_text())
+	f.close()
+	if typeof(parsed) != TYPE_DICTIONARY:
+		return
+	var d: Dictionary = parsed
+	_text_scale = clampf(float(d.get("text_scale", DEFAULT_TEXT_SCALE)), MIN_TEXT_SCALE, MAX_TEXT_SCALE)
+
+
+static func save_settings() -> bool:
+	var f := FileAccess.open(SETTINGS_PATH, FileAccess.WRITE)
+	if f == null:
+		return false
+	f.store_string(JSON.stringify({"version": 1, "text_scale": _text_scale}))
+	f.close()
+	return true
+
+
+static func text_scale() -> float:
+	if not _loaded:
+		load_settings()
+	return _text_scale
+
+
+static func set_text_scale(val: float, persist: bool = true) -> float:
+	_loaded = true
+	_text_scale = clampf(val, MIN_TEXT_SCALE, MAX_TEXT_SCALE)
+	if persist:
+		save_settings()
+	return _text_scale
+
+
+static func scaled_px(base_px: int) -> int:
+	return maxi(9, roundi(float(base_px) * text_scale()))
+
+
+static func build_root_theme() -> Theme:
+	var th := Theme.new()
+	var s := text_scale()
+	var base_sz := maxi(10, roundi(float(BASE_THEME_FONT_SIZE) * s))
+	th.default_font_size = base_sz
+	th.set_font_size("font_size", "Label", base_sz)
+	th.set_font_size("font_size", "Button", base_sz)
+	th.set_font_size("font_size", "OptionButton", base_sz)
+	th.set_font_size("font_size", "CheckBox", base_sz)
+	th.set_font_size("font_size", "LineEdit", base_sz)
+	th.set_font_size("normal_font_size", "RichTextLabel", maxi(10, roundi(13.0 * s)))
+	th.set_font_size("bold_font_size", "RichTextLabel", maxi(10, roundi(13.0 * s)))
+	th.set_font_size("italics_font_size", "RichTextLabel", maxi(10, roundi(13.0 * s)))
+	th.set_font_size("font_size", "TooltipLabel", maxi(11, roundi(13.0 * s)))
+	return th
+
+
+# Apply current text_scale cleanly across a Control root and all descendants.
+# Preserves each control's original baseline override in metadata so repeated adjustments never drift.
+static func apply_scale_to_tree(root: Node, apply_root_theme: bool = false) -> void:
+	if root == null:
+		return
+	var s := text_scale()
+	if apply_root_theme and root is Control:
+		(root as Control).theme = build_root_theme()
+	_scale_node_recursive(root, s)
+
+
+static func _scale_node_recursive(node: Node, s: float) -> void:
+	if node is Control:
+		var ctrl: Control = node
+		_scale_override(ctrl, "font_size", "_hf_base_fs", s)
+		if ctrl is RichTextLabel:
+			_scale_override(ctrl, "normal_font_size", "_hf_base_nfs", s)
+			_scale_override(ctrl, "bold_font_size", "_hf_base_bfs", s)
+			_scale_override(ctrl, "italics_font_size", "_hf_base_ifs", s)
+	for child in node.get_children():
+		_scale_node_recursive(child, s)
+
+
+static func _scale_override(ctrl: Control, prop: String, meta_key: String, s: float) -> void:
+	if ctrl.has_meta(meta_key):
+		var base_v := int(ctrl.get_meta(meta_key))
+		ctrl.add_theme_font_size_override(prop, maxi(9, roundi(float(base_v) * s)))
+	elif ctrl.has_theme_font_size_override(prop):
+		var orig := ctrl.get_theme_font_size(prop)
+		ctrl.set_meta(meta_key, orig)
+		ctrl.add_theme_font_size_override(prop, maxi(9, roundi(float(orig) * s)))

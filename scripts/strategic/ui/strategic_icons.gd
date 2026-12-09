@@ -85,6 +85,11 @@ static func get_icon(kind: String, tint: Color = Color.WHITE) -> ImageTexture:
 			_draw_rect(img, 3, 4, 12, 2, tint)
 			_draw_rect(img, 3, 8, 12, 2, tint)
 			_draw_rect(img, 3, 12, 12, 2, tint)
+		"settings":
+			_draw_rect(img, 2, 4, 14, 2, tint)
+			_draw_rect(img, 5, 2, 3, 6, tint)
+			_draw_rect(img, 2, 12, 14, 2, tint)
+			_draw_rect(img, 10, 10, 3, 6, tint)
 		_:
 			_draw_disc(img, 9, 9, 5, tint)
 	var tex := ImageTexture.create_from_image(img)
