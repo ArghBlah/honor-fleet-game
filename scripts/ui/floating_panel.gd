@@ -9,6 +9,8 @@ extends Control
 # - Until you resize it, the frame follows its content's size (up to max_auto_h).
 # - follow: the frame shows only while one of these controls is visible (empty = always shown).
 
+const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
+
 const TITLE_H := 24.0
 const GRIP := 16.0
 const MIN_SIZE := Vector2(180.0, 70.0)
@@ -38,6 +40,16 @@ var _drag := ""
 var _drag_from := Vector2.ZERO
 var _pos_from := Vector2.ZERO
 var _size_from := Vector2.ZERO
+var _last_title_h := 0.0
+
+
+func _title_h() -> float:
+	return maxf(TITLE_H, roundf(TITLE_H * GameSettingsType.text_scale()))
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_VISIBILITY_CHANGED and not visible:
+		_drag = ""
 
 
 func setup(id: String, title_text: String, color: Color, content: Control, pos: Vector2, width: float, follow_controls: Array = [], init_h: float = 0.0) -> void:
@@ -80,7 +92,7 @@ func setup(id: String, title_text: String, color: Color, content: Control, pos: 
 	)
 
 	_scroll = ScrollContainer.new()
-	_scroll.position = Vector2(0.0, TITLE_H)
+	_scroll.position = Vector2(0.0, _title_h())
 	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	add_child(_scroll)
@@ -117,11 +129,12 @@ func setup(id: String, title_text: String, color: Color, content: Control, pos: 
 
 
 func _header_button(text: String, tip: String) -> Button:
+	var th := _title_h()
 	var b := Button.new()
 	b.text = text
 	b.flat = true
 	b.tooltip_text = tip
-	b.custom_minimum_size = Vector2(TITLE_H, TITLE_H)
+	b.custom_minimum_size = Vector2(th, th)
 	b.add_theme_font_size_override("font_size", 12)
 	b.focus_mode = Control.FOCUS_NONE
 	_header.add_child(b)
@@ -145,37 +158,51 @@ func _process(_delta: float) -> void:
 			visible = any_shown
 	if not visible:
 		return
+	if _drag != "" and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+		_drag = ""
+		_save()
+	var th := _title_h()
+	if not is_equal_approx(th, _last_title_h):
+		_last_title_h = th
+		if _min_btn != null:
+			_min_btn.custom_minimum_size = Vector2(th, th)
+		if _lock_btn != null:
+			_lock_btn.custom_minimum_size = Vector2(th, th)
+		queue_redraw()
 	var want := size
 	if minimized:
-		want.y = TITLE_H
+		want.y = th
 	elif not user_sized:
 		var c := _content_size()
 		want.x = maxf(default_w, c.x + 4.0)
-		want.y = minf(TITLE_H + c.y + 4.0, max_auto_h)
+		want.y = minf(th + c.y + 4.0, max_auto_h)
 	_fit(want)
 
 
 # Applies a size and keeps the frame on screen (its title bar at least).
 func _fit(want: Vector2) -> void:
+	var th := _title_h()
 	var view := get_viewport_rect().size
 	want.x = minf(maxf(want.x, MIN_SIZE.x), view.x)
 	if not minimized:
-		want.y = minf(maxf(want.y, MIN_SIZE.y), view.y)
+		want.y = minf(maxf(want.y, maxf(MIN_SIZE.y, th + 24.0)), view.y)
 	if want != size:
 		size = want
 		queue_redraw()
 	var p := position
 	p.x = clampf(p.x, 0.0, maxf(0.0, view.x - size.x))
-	p.y = clampf(p.y, 0.0, maxf(0.0, view.y - TITLE_H))
+	p.y = clampf(p.y, 0.0, maxf(0.0, view.y - th))
 	if p != position:
 		position = p
 	_layout_children()
 
 
 func _layout_children() -> void:
-	_header.size = Vector2(size.x, TITLE_H)
+	var th := _title_h()
+	_header.size = Vector2(size.x, th)
 	_scroll.visible = not minimized
-	_scroll.size = Vector2(size.x, maxf(0.0, size.y - TITLE_H))
+	_scroll.position = Vector2(0.0, th)
+	_scroll.size = Vector2(size.x, maxf(0.0, size.y - th))
 	_grip.visible = not minimized and not locked
 	_grip.position = size - Vector2(GRIP, GRIP)
 
@@ -191,11 +218,12 @@ func _apply() -> void:
 
 
 func _draw() -> void:
+	var th := _title_h()
 	if not minimized:
 		draw_rect(Rect2(Vector2.ZERO, size), BG)
-	draw_rect(Rect2(Vector2.ZERO, Vector2(size.x, TITLE_H)), TITLE_BG)
-	draw_rect(Rect2(Vector2.ZERO, Vector2(3.0, TITLE_H)), accent)
-	draw_rect(Rect2(Vector2.ZERO, size if not minimized else Vector2(size.x, TITLE_H)), Color(accent, 0.35), false, 1.0)
+	draw_rect(Rect2(Vector2.ZERO, Vector2(size.x, th)), TITLE_BG)
+	draw_rect(Rect2(Vector2.ZERO, Vector2(3.0, th)), accent)
+	draw_rect(Rect2(Vector2.ZERO, size if not minimized else Vector2(size.x, th)), Color(accent, 0.35), false, 1.0)
 
 
 func _on_header_input(event: InputEvent) -> void:
@@ -259,8 +287,22 @@ func _load() -> void:
 	var cfg := ConfigFile.new()
 	if cfg.load(LAYOUT_PATH) != OK or not cfg.has_section(panel_id):
 		return
-	position = cfg.get_value(panel_id, "pos", default_pos)
-	size = cfg.get_value(panel_id, "size", size)
-	user_sized = bool(cfg.get_value(panel_id, "user_sized", false))
-	minimized = bool(cfg.get_value(panel_id, "minimized", false))
-	locked = bool(cfg.get_value(panel_id, "locked", false))
+	var raw_pos: Variant = cfg.get_value(panel_id, "pos", default_pos)
+	if raw_pos is Vector2:
+		var vp: Vector2 = raw_pos
+		if is_finite(vp.x) and is_finite(vp.y):
+			position = vp
+	var raw_size: Variant = cfg.get_value(panel_id, "size", size)
+	if raw_size is Vector2:
+		var vs: Vector2 = raw_size
+		if is_finite(vs.x) and is_finite(vs.y) and vs.x >= MIN_SIZE.x and vs.y >= MIN_SIZE.y:
+			size = vs
+	var raw_us: Variant = cfg.get_value(panel_id, "user_sized", false)
+	if raw_us is bool:
+		user_sized = raw_us
+	var raw_min: Variant = cfg.get_value(panel_id, "minimized", false)
+	if raw_min is bool:
+		minimized = raw_min
+	var raw_lck: Variant = cfg.get_value(panel_id, "locked", false)
+	if raw_lck is bool:
+		locked = raw_lck

@@ -48,6 +48,23 @@ var wrecked_ship_ids: Dictionary = {}   # ship_id -> true (suppresses legacy gre
 var warp_waves: Array = []              # Geometry Wars space-time ripple impulses
 var vfx_rng := RandomNumberGenerator.new()
 
+static var _unit_circle_cache: Dictionary = {}
+
+
+static func unit_circle(segs: int) -> PackedVector2Array:
+	var n := maxi(3, segs)
+	if _unit_circle_cache.has(n):
+		return _unit_circle_cache[n] as PackedVector2Array
+	var pts := PackedVector2Array()
+	pts.resize(n + 1)
+	var step := TAU / float(n)
+	for i in range(n):
+		var a := step * float(i)
+		pts[i] = Vector2(cos(a), sin(a))
+	pts[n] = pts[0]
+	_unit_circle_cache[n] = pts
+	return pts
+
 
 func _init(host = null) -> void:
 	g = host
@@ -294,10 +311,17 @@ func record_hull_breach(ship: Dictionary, side: String, hull_damage: int, hits: 
 	for _i in range(add_count):
 		var rad_frac := clampf(0.09 + float(hull_damage) * 0.0028, 0.09, 0.23)
 		var lpos := breach_local_anchor(side, heft, vfx_rng)
+		var crater_pts := make_jagged_crater(rad_frac, vfx_rng)
+		var crater_combined := PackedVector2Array()
+		crater_combined.resize(crater_pts.size())
+		for ci in range(crater_pts.size()):
+			crater_combined[ci] = lpos + crater_pts[ci]
 		var breach := {
 			"local": lpos,
+			"local_dir": lpos.normalized() if lpos.length_squared() > 0.0001 else Vector2.RIGHT,
 			"radius": rad_frac,
-			"crater": make_jagged_crater(rad_frac, vfx_rng),
+			"crater": crater_pts,
+			"crater_combined": crater_combined,
 			"heat": 1.0,
 			"fire": clampf(0.45 + float(hull_damage) * 0.015, 0.45, 1.0),
 			"phase": vfx_rng.randf_range(0.0, TAU),
@@ -582,21 +606,45 @@ func draw_hull_breaches(canvas: CanvasItem, ship: Dictionary, sc: Vector2, facin
 	if not breaches_by_ship.has(sid):
 		return
 	var list: Array = breaches_by_ship[sid]
+	if list.is_empty():
+		return
+	# Build 117: compute ship rotation basis ONCE per ship and use precomputed crater offsets (0 trig per breach).
+	var cos_s := cos(facing) * half_len
+	var sin_s := sin(facing) * half_len
+	var rim_w := maxf(1.2, half_len * 0.045)
+	var void_col := Color(0.015, 0.018, 0.032, 0.96)
+	var cool_rim := Color(0.28, 0.24, 0.24, 0.85)
+	var hot_rim := Color(1.9, 0.72, 0.18, 0.98)
 	for b in list:
-		var lpos := Vector2(b["local"])
-		var crater_local: PackedVector2Array = b["crater"]
+		var combined_arr: PackedVector2Array
+		if b.has("crater_combined"):
+			combined_arr = b["crater_combined"]
+		else:
+			var lpos := Vector2(b["local"])
+			var crater_local: PackedVector2Array = b["crater"]
+			combined_arr = PackedVector2Array()
+			combined_arr.resize(crater_local.size())
+			for ci in range(crater_local.size()):
+				combined_arr[ci] = lpos + crater_local[ci]
+			b["crater_combined"] = combined_arr
+		var n := combined_arr.size()
+		if n < 3:
+			continue
 		var pts := PackedVector2Array()
-		for cp in crater_local:
-			var combined := lpos + cp
-			pts.append(sc + combined.rotated(facing) * half_len)
-		if pts.size() >= 3:
-			# Deep dark void cutout makes a visible chunk look blown straight out of the hull
-			canvas.draw_colored_polygon(pts, Color(0.015, 0.018, 0.032, 0.96))
-			var heat := float(b["heat"])
-			var rim_col := Color(0.28, 0.24, 0.24, 0.85).lerp(Color(1.9, 0.72, 0.18, 0.98), heat)
-			var ring := pts.duplicate()
-			ring.append(pts[0])
-			canvas.draw_polyline(ring, rim_col, maxf(1.2, half_len * 0.045))
+		pts.resize(n)
+		var ring := PackedVector2Array()
+		ring.resize(n + 1)
+		for i in range(n):
+			var v: Vector2 = combined_arr[i]
+			var sp := Vector2(sc.x + v.x * cos_s - v.y * sin_s, sc.y + v.x * sin_s + v.y * cos_s)
+			pts[i] = sp
+			ring[i] = sp
+		ring[n] = pts[0]
+		# Deep dark void cutout makes a visible chunk look blown straight out of the hull
+		canvas.draw_colored_polygon(pts, void_col)
+		var heat := float(b["heat"])
+		var rim_col := cool_rim.lerp(hot_rim, heat)
+		canvas.draw_polyline(ring, rim_col, rim_w)
 
 
 # ---------- 3. Multi-Piece Broken Wreck Chunks (Base Layer) ----------
@@ -712,14 +760,30 @@ func draw_neon_layer(canvas: CanvasItem) -> void:
 			var rot := 0.0 if int(r["sides"]) >= 10 else float(r["rot0"]) + float(r["spin"]) * age
 			var glow_c := Color(col.r * hdr_boost, col.g * hdr_boost, col.b * hdr_boost, 0.25 * alpha)
 			var core_c := Color(minf(3.0, col.r * hdr_boost * 1.15 + 0.25), minf(3.0, col.g * hdr_boost * 1.15 + 0.25), minf(3.0, col.b * hdr_boost * 1.15 + 0.25), 0.95 * alpha)
-			var prev := c + Vector2.from_angle(rot) * radius
-			for i in range(1, segs + 1):
-				var nxt := c + Vector2.from_angle(rot + TAU * float(i) / float(segs)) * radius
-				ring_pts.append(prev)
-				ring_pts.append(nxt)
-				ring_glow_cols.append(glow_c)
-				ring_core_cols.append(core_c)
-				prev = nxt
+			# Build 117: transform cached unit-circle table instead of calling Vector2.from_angle() per segment.
+			var unit_pts := unit_circle(segs)
+			if absf(rot) < 0.0001:
+				var prev := c + unit_pts[0] * radius
+				for i in range(1, segs + 1):
+					var nxt := c + unit_pts[i] * radius
+					ring_pts.append(prev)
+					ring_pts.append(nxt)
+					ring_glow_cols.append(glow_c)
+					ring_core_cols.append(core_c)
+					prev = nxt
+			else:
+				var cr := cos(rot) * radius
+				var sr := sin(rot) * radius
+				var u0: Vector2 = unit_pts[0]
+				var prev := Vector2(c.x + u0.x * cr - u0.y * sr, c.y + u0.x * sr + u0.y * cr)
+				for i in range(1, segs + 1):
+					var ui: Vector2 = unit_pts[i]
+					var nxt := Vector2(c.x + ui.x * cr - ui.y * sr, c.y + ui.x * sr + ui.y * cr)
+					ring_pts.append(prev)
+					ring_pts.append(nxt)
+					ring_glow_cols.append(glow_c)
+					ring_core_cols.append(core_c)
+					prev = nxt
 		if not ring_pts.is_empty():
 			canvas.draw_multiline_colors(ring_pts, ring_glow_cols, 5.0)
 			canvas.draw_multiline_colors(ring_pts, ring_core_cols, 1.6)
@@ -760,13 +824,18 @@ func draw_neon_layer(canvas: CanvasItem) -> void:
 		if hl < 6.0:
 			continue
 		var facing := float(ship["facing"])
+		var cos_f := cos(facing)
+		var sin_f := sin(facing)
 		var svel := Vector2(ship["vel"])
-		var sweep := -svel.normalized() if svel.length_squared() > 0.01 else Vector2.from_angle(facing + PI)
+		var sweep := -svel.normalized() if svel.length_squared() > 0.01 else Vector2(-cos_f, -sin_f)
 		for b in breaches_by_ship[sid]:
-			var bp := sc + Vector2(b["local"]).rotated(facing) * hl
+			var lpos := Vector2(b["local"])
+			var rot_l := Vector2(lpos.x * cos_f - lpos.y * sin_f, lpos.x * sin_f + lpos.y * cos_f)
+			var bp := sc + rot_l * hl
 			var flick := 0.65 + 0.35 * sin(visual_time * 24.0 + float(b["phase"]))
 			var flen := clampf(hl * 0.24 * float(b["fire"]) * flick, 3.0, 22.0)
-			var fdir := (sweep * 0.7 + Vector2(b["local"]).rotated(facing).normalized() * 0.5).normalized()
+			var ldir: Vector2 = rot_l.normalized() if rot_l.length_squared() > 0.0001 else Vector2(cos_f, sin_f)
+			var fdir := (sweep * 0.7 + ldir * 0.5).normalized()
 			flame_pts.append(bp)
 			flame_pts.append(bp + fdir * flen)
 			flame_cols.append(Color(2.2 * hdr_boost, 0.95 * hdr_boost, 0.22 * hdr_boost, 0.85 * flick))

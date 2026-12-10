@@ -35,7 +35,11 @@ static func load_settings() -> void:
 	if typeof(parsed) != TYPE_DICTIONARY:
 		return
 	var d: Dictionary = parsed
-	_text_scale = clampf(float(d.get("text_scale", DEFAULT_TEXT_SCALE)), MIN_TEXT_SCALE, MAX_TEXT_SCALE)
+	var raw_scale := float(d.get("text_scale", DEFAULT_TEXT_SCALE))
+	if is_finite(raw_scale):
+		_text_scale = clampf(raw_scale, MIN_TEXT_SCALE, MAX_TEXT_SCALE)
+	else:
+		_text_scale = DEFAULT_TEXT_SCALE
 
 
 static func save_settings() -> bool:
@@ -75,6 +79,10 @@ static func build_root_theme() -> Theme:
 	th.set_font_size("font_size", "OptionButton", base_sz)
 	th.set_font_size("font_size", "CheckBox", base_sz)
 	th.set_font_size("font_size", "LineEdit", base_sz)
+	th.set_font_size("font_size", "PopupMenu", base_sz)
+	th.set_font_size("font_separator_size", "PopupMenu", maxi(10, roundi(12.0 * s)))
+	th.set_font_size("font_size", "SpinBox", base_sz)
+	th.set_font_size("font_size", "TextEdit", base_sz)
 	th.set_font_size("normal_font_size", "RichTextLabel", maxi(10, roundi(13.0 * s)))
 	th.set_font_size("bold_font_size", "RichTextLabel", maxi(10, roundi(13.0 * s)))
 	th.set_font_size("italics_font_size", "RichTextLabel", maxi(10, roundi(13.0 * s)))

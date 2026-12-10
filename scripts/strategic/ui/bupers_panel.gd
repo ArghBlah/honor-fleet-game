@@ -6,10 +6,12 @@ const StrategicStateType = preload("res://scripts/strategic/strategic_state.gd")
 const BuPersType = preload("res://scripts/strategic/bupers_system.gd")
 const OfficerTraitsType = preload("res://scripts/combat/officer_traits.gd")
 const OfficerPersonalityType = preload("res://scripts/combat/officer_personality.gd")
+const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
 
 signal changed(msg: String)
 
 var state: StrategicStateType
+var _bound_state_id := 0
 var selected_ship_uid := ""
 
 var header_lbl: Label
@@ -168,7 +170,21 @@ func _build_ui() -> void:
 	sc3b.add_child(cand_box)
 
 
+func reset_for_state(st: StrategicStateType) -> void:
+	state = st
+	_bound_state_id = st.get_instance_id() if st != null else 0
+	selected_ship_uid = ""
+
+
 func refresh(st: StrategicStateType) -> void:
+	if st != null:
+		var inst_id := st.get_instance_id()
+		if _bound_state_id != 0 and inst_id != _bound_state_id:
+			selected_ship_uid = ""
+		_bound_state_id = inst_id
+	else:
+		_bound_state_id = 0
+		selected_ship_uid = ""
 	state = st
 	if state == null or ship_list_box == null:
 		return
@@ -230,7 +246,7 @@ func refresh(st: StrategicStateType) -> void:
 			var rare_star := " *" if str(cap.get("character_id", "")) != "" else ""
 			var btn := Button.new()
 			btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
-			btn.text = "%s%s (%s · %s %d%%)" % [str(sd["name"]), rare_star, StrategicStateType.class_label(str(sd["class_id"])), str(sd.get("crew_grade", "AVG")), roundi(float(sd.get("crew_pct", 100.0)))]
+			btn.text = "%s%s (%s · %s %d%%)" % [str(sd["name"]), rare_star, state.class_label_for(str(sd["class_id"])), str(sd.get("crew_grade", "AVG")), roundi(float(sd.get("crew_pct", 100.0)))]
 			if uid == selected_ship_uid:
 				btn.modulate = Color(0.55, 1.0, 0.82)
 			var cap_uid := uid
@@ -250,6 +266,7 @@ func refresh(st: StrategicStateType) -> void:
 	_refresh_wardroom(selected_ship, selected_fleet_name)
 	_refresh_reserve(bp)
 	_refresh_candidates(bp)
+	GameSettingsType.apply_scale_to_tree(self)
 
 
 func _refresh_wardroom(ship: Dictionary, fleet_name: String) -> void:
@@ -259,7 +276,7 @@ func _refresh_wardroom(ship: Dictionary, fleet_name: String) -> void:
 		wardroom_title.text = "SHIP WARDROOM (No Ship Selected)"
 		return
 	var uid := str(ship["uid"])
-	wardroom_title.text = "%s  —  %s (%s)" % [str(ship["name"]), StrategicStateType.class_label(str(ship["class_id"])), fleet_name]
+	wardroom_title.text = "%s  —  %s (%s)" % [str(ship["name"]), state.class_label_for(str(ship["class_id"])), fleet_name]
 	var cap: Dictionary = ship.get("captain", {})
 	_add_billet_row(uid, "CO", cap)
 	var offs: Dictionary = ship.get("officers", {})

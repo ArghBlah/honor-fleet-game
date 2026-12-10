@@ -168,7 +168,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "116"
+const BUILD_LABEL := "117"
 const SPEED_CHOICES := [1.0, 2.0, 4.0, 8.0]  # Build 93: execution speed multipliers
 const LINK_MAX_COORD_S := 8.0                # Build 93: light-speed comms limit (80 hexes) to join a linked salvo
 const LINK_RV_LEAD := 12.0                   # Build 93: rendezvous point distance ahead of frontmost ship
@@ -283,8 +283,12 @@ var frame_detected_sel := ""
 var frame_detected_lg_size := -1
 var last_roster_rows: Array = []
 var last_roster_footer := ""
-var last_ship_card_data := {}
-var last_salvo_card_data := {}
+var last_ship_card_sig := ""
+var last_salvo_card_sig := ""
+# Build 117: reusable triangle-array batch buffers for CMs and missiles (zero per-entity Packed*Array allocs).
+var _batch_tri_pts := PackedVector2Array()
+var _batch_tri_cols := PackedColorArray()
+var _batch_tri_idx := PackedInt32Array()
 var formations := {}            # formation id -> {"type", "spacing", "members": [ship ids, guide first]}
 var next_formation_id := 1
 var formation_option: OptionButton
@@ -867,6 +871,8 @@ func _new_game() -> void:
 	salvo_index.clear()
 	frame_detected_cache.clear()
 	frame_detected_frame = -1
+	last_ship_card_sig = ""
+	last_salvo_card_sig = ""
 	intel_pulse_accum = INTEL_PULSE_SCAN_INTERVAL
 	cms = []
 	queue = []
@@ -2178,6 +2184,17 @@ func _build_ui() -> void:
 	add_child(copy_btn)
 
 
+func _is_safe_data_path(path: String, expected_suffix: String = "") -> bool:
+	var p := path.strip_edges()
+	if p == "" or p.contains("..") or p.contains("\\"):
+		return false
+	if not p.begins_with("res://data/"):
+		return false
+	if expected_suffix != "":
+		return p.ends_with(expected_suffix)
+	return p.ends_with("_pilot.json") or p.ends_with(".csv")
+
+
 func _load_json(path: String) -> Dictionary:
 	if path.begins_with("custom:") and strategic_state != null:
 		var did := path.trim_prefix("custom:")
@@ -2185,9 +2202,11 @@ func _load_json(path: String) -> Dictionary:
 			var cd: Dictionary = strategic_state.custom_designs[did]
 			var emp: Dictionary = strategic_state.empires.get(str(cd.get("faction", strategic_state.player_faction)), {})
 			return ShipDesignerType.build_tactical_data(cd, emp)
-	var real := _resolve(path)
+		_log("[color=orange]Custom design '%s' missing; falling back to Apollo-class CL hull.[/color]" % did)
+		path = APOLLO_PATH
+	var real := _resolve(path, "_pilot.json")
 	var f: FileAccess = null
-	if real != "":
+	if real != "" and _is_safe_data_path(real, "_pilot.json"):
 		f = FileAccess.open(real, FileAccess.READ)
 	if f == null:
 		_log("[color=red]Could not find %s in the project.[/color]" % path.get_file())
@@ -2199,7 +2218,9 @@ func _load_json(path: String) -> Dictionary:
 	return parsed
 
 
-func _find_file(fname: String, dir: String = "res://") -> String:
+func _find_file(fname: String, dir: String = "res://data") -> String:
+	if fname == "" or fname.contains("..") or fname.contains("/") or fname.contains("\\"):
+		return ""
 	var da := DirAccess.open(dir)
 	if da == null:
 		return ""
@@ -2221,17 +2242,29 @@ func _find_file(fname: String, dir: String = "res://") -> String:
 	return ""
 
 
-func _resolve(path: String) -> String:
-	if FileAccess.file_exists(path):
-		return path
-	return _find_file(path.get_file())
+func _resolve(path: String, expected_suffix: String = "") -> String:
+	var p := path.strip_edges()
+	if p == "" or p.contains("..") or p.contains("\\"):
+		return ""
+	if p.begins_with("res://data/"):
+		if not _is_safe_data_path(p, expected_suffix):
+			return ""
+		if FileAccess.file_exists(p):
+			return p
+		var found_moved := _find_file(p.get_file(), "res://data")
+		return found_moved if _is_safe_data_path(found_moved, expected_suffix) else ""
+	# Bare filenames (e.g. hit_location.file = "pegasus_hit_location.csv") are searched strictly inside res://data/.
+	if p.contains("/") or p.contains(":"):
+		return ""
+	var found := _find_file(p, "res://data")
+	return found if _is_safe_data_path(found, expected_suffix) else ""
 
 
 func _load_csv_rows(path: String) -> Array:
 	var rows: Array = []
-	var real := _resolve(path)
+	var real := _resolve(path, ".csv")
 	var f: FileAccess = null
-	if real != "":
+	if real != "" and _is_safe_data_path(real, ".csv"):
 		f = FileAccess.open(real, FileAccess.READ)
 	if f == null:
 		push_error("Missing table: " + path)
@@ -2375,9 +2408,9 @@ func _load_hit_grid_object(data: Dictionary):
 	var configured := str(hl.get("file", ""))
 	if configured.is_empty():
 		return null
-	var path := _resolve(configured)
-	if path == "":
-		push_warning("Hit-location table %s not found for %s; it uses simple damage." % [configured, str(data.get("name", "?"))])
+	var path := _resolve(configured, ".csv")
+	if path == "" or not _is_safe_data_path(path, ".csv"):
+		push_warning("Hit-location table %s not found or invalid for %s; it uses simple damage." % [configured, str(data.get("name", "?"))])
 		return null
 	var grid = HitLocationGridType.load_from_csv(path)
 	for warning in grid.warnings:
@@ -2387,25 +2420,11 @@ func _load_hit_grid_object(data: Dictionary):
 	return grid
 
 
-# Build 82: a hit-location grid from rows in the pilot JSON. Row cells run forward to aft; empty
-# strings are skipped, as in the CSV.
+# Build 82/117: validated hit-location grid from inline pilot JSON rows (bounds clamped to 2..20).
 func _hit_grid_from_rows(rows: Array, class_id: String):
-	var grid = HitLocationGridType.new()
-	grid.source_path = "%s (pilot JSON rows)" % class_id
-	for row in rows:
-		var label := str((row as Dictionary).get("roll", ""))
-		var bounds := label.split("-")
-		var low := int(bounds[0])
-		var high := int(bounds[bounds.size() - 1])
-		var locations: Array[String] = []
-		for cell in (row as Dictionary).get("cells", []):
-			var code := str(cell).strip_edges()
-			if code != "":
-				locations.append(code)
-		if label == "" or locations.is_empty():
-			grid.warnings.append("Row '%s' skipped in %s" % [label, grid.source_path])
-			continue
-		grid.rows.append({"low": low, "high": high, "locations": locations})
+	var grid = HitLocationGridType.from_rows(rows, class_id)
+	for warning in grid.warnings:
+		push_warning(warning)
 	if not grid.is_valid():
 		push_warning("Hit-location rows are incomplete for %s" % class_id)
 	return grid
@@ -2600,7 +2619,11 @@ func _enemies_of(s: Dictionary) -> Array:
 	# Build 84: a ship with your own boarders aboard is off every target list.
 	var side := "hostile" if _is_hostile(s) else "friendly"
 	var all: Array = friendlies if _is_hostile(s) else hostiles
-	return all.filter(func(e) -> bool: return not _boarders_aboard(e, side))
+	var out: Array = []
+	for e in all:
+		if not _boarders_aboard(e as Dictionary, side):
+			out.append(e)
+	return out
 
 
 # Build 84 (owner 2026-12-06): true when this side's Marines are aboard the ship (fighting for her,
@@ -2614,7 +2637,11 @@ func _boarders_aboard(t: Dictionary, side: String) -> bool:
 
 
 func _living(list: Array) -> Array:
-	return list.filter(func(s) -> bool: return bool(s["alive"]))
+	var out: Array = []
+	for s in list:
+		if bool((s as Dictionary)["alive"]):
+			out.append(s)
+	return out
 
 
 func _any_alive(list: Array) -> bool:
@@ -3614,10 +3641,15 @@ func _launch_group_ships() -> Array:
 	return ships
 
 
-func _ship_launch_capacity_at(ship: Dictionary, launch_time: float) -> int:
+func _ship_launch_capacity_at(ship: Dictionary, launch_time: float, missile_type: String = "") -> int:
+	var mtype := missile_type if missile_type != "" else _selected_missile_type()
+	var m_cost := maxi(1, MissileTypesType.mag_cost(mtype))
 	var tube_count := _reserve_launchers(ship, 999, launch_time).size()
-	var ammo_count := maxi(0, int(ship["magazine"]) - _reserved_missiles(str(ship["id"])))
-	return mini(tube_count, ammo_count)
+	var sid := str(ship["id"])
+	var mag_avail := maxi(0, int(ship["magazine"]) - _reserved_missiles(sid))
+	var stock_avail := maxi(0, MissileTypesType.stock_of(ship, mtype) - _reserved_missiles_of_type(sid, mtype))
+	var ammo_tubes := mini(int(mag_avail / m_cost), int(stock_avail / m_cost))
+	return mini(tube_count, ammo_tubes)
 
 
 func _group_launch_capacity_at(launch_time: float) -> int:
@@ -3688,7 +3720,7 @@ func _impact_plan_summary() -> String:
 	return ", ".join(parts)
 
 
-func _on_launch(blind_at = null) -> void:
+func _on_launch(blind_at = null, focus_target_id: String = "") -> void:
 	if state != "plan" or not _active_friendly()["alive"]:
 		return
 	# Build 94: commit any typed numbers in SpinBoxes immediately so Fire works on the first click.
@@ -3730,7 +3762,8 @@ func _on_launch(blind_at = null) -> void:
 	if blind and sync_mode_option.selected in [1, 2]:
 		_log("%s needs a target; the blind salvo launches together at T+%.1f instead." % ["Linked salvo" if sync_mode_option.selected == 2 else "Sync impact", float(time_slider.value)])
 	var link_lead := _active_friendly()
-	var link_target := _target_of(link_lead)
+	var focus_target: Dictionary = _ship(focus_target_id) if focus_target_id != "" else {}
+	var link_target := focus_target if (not focus_target.is_empty() and bool(focus_target.get("alive", false))) else _target_of(link_lead)
 	if link_requested and link_target.is_empty():
 		link_requested = false
 	for entry in entries:
@@ -3760,7 +3793,7 @@ func _on_launch(blind_at = null) -> void:
 			var key := str(entry["key"])
 			if not launch_times.has(key):
 				continue
-			var capacity := _ship_launch_capacity_at(entry["ship"], float(launch_times[key]))
+			var capacity := _ship_launch_capacity_at(entry["ship"], float(launch_times[key]), chosen_mtype)
 			var already := int(allocation.get(key, 0))
 			if already < capacity and remaining > 0:
 				allocation[key] = already + 1
@@ -3804,9 +3837,10 @@ func _on_launch(blind_at = null) -> void:
 			}
 	var queued_total := 0
 	var parts := PackedStringArray()
-	# Build 68: a group volley spreads over the enemy (fire distribution); linked salvos concentrate on one target.
+	# Build 68: a group volley spreads over the enemy (fire distribution); linked salvos and explicit
+	# enemy-menu focus orders concentrate all selected ships on the chosen target.
 	var spread := {}
-	if entries.size() > 1 and not blind and active_link_id == 0:
+	if entries.size() > 1 and not blind and active_link_id == 0 and focus_target_id == "":
 		var volley: Array = []
 		for entry in entries:
 			var vkey := str(entry["key"])
@@ -3830,6 +3864,13 @@ func _on_launch(blind_at = null) -> void:
 			order["wait_for_arc"] = false
 		elif active_link_id > 0:
 			spread_target = str(link_target["id"])
+			order["target_id"] = spread_target
+		elif focus_target_id != "":
+			if not focus_target.is_empty() and bool(focus_target.get("alive", false)) and _ship_holds(entry["ship"], focus_target):
+				spread_target = focus_target_id
+			else:
+				_log("%s does not hold a track on %s yet (light lag), so it is left out of this focus salvo." % [entry["ship"]["name"], _shown_name(focus_target)])
+				continue
 			order["target_id"] = spread_target
 		else:
 			# Build 81: each ship fires only on a contact it holds itself.
@@ -4016,7 +4057,18 @@ func _reserved_missiles(ship_id: String) -> int:
 	var total := 0
 	for order in queue:
 		if order.get("kind") == "salvo" and str(order.get("ship_id", "")) == ship_id:
-			total += int(order.get("n", 0))
+			var omtype := str(order.get("missile_type", "probe" if bool(order.get("probe", false)) else "standard"))
+			total += int(order.get("n", 0)) * maxi(1, MissileTypesType.mag_cost(omtype))
+	return total
+
+
+func _reserved_missiles_of_type(ship_id: String, missile_type: String) -> int:
+	var total := 0
+	for order in queue:
+		if order.get("kind") == "salvo" and str(order.get("ship_id", "")) == ship_id:
+			var omtype := str(order.get("missile_type", "probe" if bool(order.get("probe", false)) else "standard"))
+			if omtype == missile_type:
+				total += int(order.get("n", 0)) * maxi(1, MissileTypesType.mag_cost(omtype))
 	return total
 
 
@@ -4045,13 +4097,20 @@ func _queue_add(item: Dictionary) -> void:
 	if item["kind"] == "salvo":
 		var queued_ship := _ship(str(item.get("shooter", "")))
 		item["ship_id"] = queued_ship["id"]
+		var q_mtype := str(item.get("missile_type", "probe" if bool(item.get("probe", false)) else "standard"))
+		var q_cost := maxi(1, MissileTypesType.mag_cost(q_mtype))
 		item["launcher_ids"] = _reserve_launchers(queued_ship, int(item["n"]), float(item["t"]), _order_target(item) if item.has("blind_point") else {})
-		var ammo_available := maxi(0, int(queued_ship["magazine"]) - _reserved_missiles(str(queued_ship["id"])))
-		item["n"] = mini(int(item["n"]), mini(item["launcher_ids"].size(), ammo_available))
+		var sid_q := str(queued_ship["id"])
+		var mag_available := maxi(0, int(queued_ship["magazine"]) - _reserved_missiles(sid_q))
+		var type_available := maxi(0, MissileTypesType.stock_of(queued_ship, q_mtype) - _reserved_missiles_of_type(sid_q, q_mtype))
+		var max_tubes_ammo := mini(int(mag_available / q_cost), int(type_available / q_cost))
+		item["n"] = mini(int(item["n"]), mini(item["launcher_ids"].size(), max_tubes_ammo))
 		if item["launcher_ids"].size() > int(item["n"]):
 			item["launcher_ids"] = item["launcher_ids"].slice(0, int(item["n"]))
 		if int(item["n"]) <= 0:
-			if ammo_available <= 0:
+			if type_available < q_cost:
+				_log("%s: no unreserved %s missiles remain for another queued order." % [queued_ship["name"], MissileTypesType.display_name(q_mtype)])
+			elif mag_available < q_cost:
 				_log("%s: no unreserved missiles remain for another queued order." % queued_ship["name"])
 			else:
 				_log("%s: no unreserved launchers will be ready at T+%.1f s." % [queued_ship["name"], float(item["t"])])
@@ -4100,8 +4159,9 @@ func _detected(salvo: Dictionary) -> bool:
 	var contact_id := "salvo-%d" % int(salvo["id"])
 	if contact_manager.is_currently_detected("friendly", contact_id):
 		return true
-	# Immediate geometry fallback before the next simulation contact update.
-	var detection_range := SENSOR_RANGE if bool(salvo.get("powered", true)) else PASSIVE_BALLISTIC_MISSILE_RANGE
+	# Immediate geometry fallback before the next simulation contact update (respects Stealth detect_mult).
+	var base_range := SENSOR_RANGE if bool(salvo.get("powered", true)) else PASSIVE_BALLISTIC_MISSILE_RANGE
+	var detection_range := base_range * MissileTypesType.detect_mult(str(salvo.get("missile_type", "standard")))
 	for observer in _friendly_ships():
 		if observer["alive"] and salvo["pos"].distance_to(observer["pos"]) <= detection_range:
 			return true
@@ -4116,7 +4176,8 @@ func _on_launch_cm() -> void:
 		_log("Select an incoming salvo first (click its dot, or use Select next).")
 		return
 	if not _detected(salvo):
-		var detect_range := SENSOR_RANGE if bool(salvo.get("powered", true)) else PASSIVE_BALLISTIC_MISSILE_RANGE
+		var base_det_r := SENSOR_RANGE if bool(salvo.get("powered", true)) else PASSIVE_BALLISTIC_MISSILE_RANGE
+		var detect_range := base_det_r * MissileTypesType.detect_mult(str(salvo.get("missile_type", "standard")))
 		_log("Salvo #%d is not detected yet (detection range %d)." % [salvo["id"], int(detect_range)])
 		return
 	if state == "exec" or state == "pause":
@@ -5370,6 +5431,24 @@ func _typing_in_field() -> bool:
 	return focused is LineEdit or focused is TextEdit
 
 
+func _step_timed_effects(arr: Array, dt: float, max_age: float = -1.0) -> bool:
+	if arr.is_empty():
+		return false
+	var write := 0
+	for i in range(arr.size()):
+		var e: Dictionary = arr[i]
+		var age := float(e["age"]) + dt
+		e["age"] = age
+		var limit := max_age if max_age > 0.0 else float(e["duration"])
+		if age < limit:
+			if write != i:
+				arr[write] = e
+			write += 1
+	if write < arr.size():
+		arr.resize(write)
+	return true
+
+
 func _process(delta: float) -> void:
 	if (main_menu_ui != null and main_menu_ui.visible) or (strategic_ui != null and strategic_ui.visible):
 		return
@@ -5378,30 +5457,18 @@ func _process(delta: float) -> void:
 	if status_refresh_accum >= status_interval:
 		status_refresh_accum = 0.0
 		_update_status()
-	for effect in beam_effects:
-		effect["age"] = float(effect["age"]) + delta
-	for effect in ecm_effects:
-		effect["age"] = float(effect["age"]) + delta
-	for effect in pd_effects:
-		effect["age"] = float(effect["age"]) + delta
-	for effect in explosion_effects:
-		effect["age"] = float(effect["age"]) + delta
-	for ewf in ew_burst_effects:
-		ewf["age"] = float(ewf["age"]) + delta
-	if not ew_burst_effects.is_empty():
-		ew_burst_effects = ew_burst_effects.filter(func(e) -> bool: return float(e["age"]) < float(e["duration"]))
+	var need_fx_redraw := false
+	if _step_timed_effects(ew_burst_effects, delta):
+		need_fx_redraw = true
+	if _step_timed_effects(shimmer_effects, delta):
+		need_fx_redraw = true
+	if _step_timed_effects(explosion_effects, delta):
+		need_fx_redraw = true
+	_step_timed_effects(beam_effects, delta)
+	_step_timed_effects(ecm_effects, delta)
+	_step_timed_effects(pd_effects, delta)
+	if need_fx_redraw:
 		queue_redraw()
-	for effect in shimmer_effects:
-		effect["age"] = float(effect["age"]) + delta
-	if not shimmer_effects.is_empty():
-		shimmer_effects = shimmer_effects.filter(func(e) -> bool: return float(e["age"]) < float(e["duration"]))
-		queue_redraw()
-	if not explosion_effects.is_empty():
-		explosion_effects = explosion_effects.filter(func(e) -> bool: return float(e["age"]) < float(e["duration"]))
-		queue_redraw()
-	beam_effects = beam_effects.filter(func(e) -> bool: return float(e["age"]) < float(e["duration"]))
-	ecm_effects = ecm_effects.filter(func(e) -> bool: return float(e["age"]) < float(e["duration"]))
-	pd_effects = pd_effects.filter(func(e) -> bool: return float(e["age"]) < float(e["duration"]))
 	_fx_step(delta)
 	if vector_vfx != null:
 		vector_vfx.step(delta, state == "exec")
@@ -5429,9 +5496,7 @@ func _process(delta: float) -> void:
 	if state != "exec":
 		return
 	var exec_dt := minf(delta, 0.1) * TIME_SCALE * sim_speed
-	for f in flash:
-		f["age"] = float(f["age"]) + exec_dt
-	flash = flash.filter(func(f) -> bool: return float(f["age"]) < 2.5)
+	_step_timed_effects(flash, exec_dt, 2.5)
 	var remaining := exec_dt
 	var frame_sim_start := Time.get_ticks_usec()
 	var steps_run := 0
@@ -5859,7 +5924,11 @@ func _step_minefields(dt: float) -> void:
 			_mine_fire(field, nearest)
 	_ai_strike_minefields()
 	_step_mine_strikes(dt)
-	minefields = minefields.filter(func(f) -> bool: return int(f["pods"]) > 0)
+	var mf_keep: Array = []
+	for mf in minefields:
+		if int((mf as Dictionary)["pods"]) > 0:
+			mf_keep.append(mf)
+	minefields = mf_keep
 
 
 # Closest a ship comes to a point over the next `horizon` seconds on its current course.
@@ -5951,6 +6020,7 @@ func _flash_at(pos: Vector2, text: String) -> void:
 
 
 func _draw_minefields(mid_world: Vector2, mid_screen: Vector2, px: float, font: Font) -> void:
+	var m_clip := Rect2(-VIEW_MARGIN, -VIEW_MARGIN, size.x + 2.0 * VIEW_MARGIN, size.y + 2.0 * VIEW_MARGIN)
 	for field in minefields:
 		var friendly := str(field["side"]) == "friendly"
 		if not friendly and not bool(field["known"]) and state != "over":
@@ -5958,8 +6028,12 @@ func _draw_minefields(mid_world: Vector2, mid_screen: Vector2, px: float, font: 
 		var at: Vector2 = mid_screen + (Vector2(field["pos"]) - mid_world) * px
 		var col := Color(0.6, 1.0, 0.6) if friendly else Color(1.0, 0.5, 0.35)
 		if friendly:
-			draw_arc(at, MINE_SENSOR_RANGE * px, 0.0, TAU, 96, Color(1.0, 0.4, 0.3, 0.14), 1.0)
-			draw_arc(at, MINE_DETECT_RANGE * px, 0.0, TAU, 96, Color(col, 0.08), 1.0)
+			var r_sens := MINE_SENSOR_RANGE * px
+			if VectorVfxType.circle_perimeter_intersects_rect(at, r_sens, m_clip):
+				draw_arc(at, r_sens, 0.0, TAU, 96, Color(1.0, 0.4, 0.3, 0.14), 1.0)
+			var r_det := MINE_DETECT_RANGE * px
+			if VectorVfxType.circle_perimeter_intersects_rect(at, r_det, m_clip):
+				draw_arc(at, r_det, 0.0, TAU, 96, Color(col, 0.08), 1.0)
 		# One small hexagon per pod left, around the centre.
 		var pods := int(field["pods"])
 		for i in range(MINE_PODS):
@@ -6531,11 +6605,15 @@ func _step_probes(dt: float) -> void:
 				"dest_id": str(receiver["id"]),
 			})
 	# Out of power.
-	var spent: Array = probes.filter(func(q) -> bool: return str(q.get("kind", "probe")) != "sat" and game_time - float(q["t0"]) >= PROBE_LIFE_S)
-	for pr in spent:
-		if str(pr["side"]) == "friendly":
-			_log("Probe %s has run out of power." % pr["id"])
-	probes = probes.filter(func(q) -> bool: return str(q.get("kind", "probe")) == "sat" or game_time - float(q["t0"]) < PROBE_LIFE_S)
+	var keep_probes: Array = []
+	for q_item in probes:
+		var pr: Dictionary = q_item
+		if str(pr.get("kind", "probe")) != "sat" and game_time - float(pr["t0"]) >= PROBE_LIFE_S:
+			if str(pr["side"]) == "friendly":
+				_log("Probe %s has run out of power." % pr["id"])
+		else:
+			keep_probes.append(pr)
+	probes = keep_probes
 
 
 # Ships shoot down probes they have detected (HOUSE, owner request): a probe that has been spotted
@@ -6612,7 +6690,11 @@ func _step_probe_killers(dt: float) -> void:
 						saved.remove_at(i)
 						break
 				campaign.save()
-		probes = probes.filter(func(q) -> bool: return not destroyed.has(str(q["id"])))
+		var surviving_probes: Array = []
+		for q_item in probes:
+			if not destroyed.has(str((q_item as Dictionary)["id"])):
+				surviving_probes.append(q_item)
+		probes = surviving_probes
 
 
 func _draw_probe_killers(mid_world: Vector2, mid_screen: Vector2, px: float) -> void:
@@ -7000,8 +7082,15 @@ func _emit_ping(s: Dictionary) -> void:
 func _step_pings() -> void:
 	# Enemy crews answering a heard ping once their reaction time is up.
 	if not ai_ping_answers.is_empty():
-		var due: Array = ai_ping_answers.filter(func(x) -> bool: return game_time >= float(x[0]))
-		ai_ping_answers = ai_ping_answers.filter(func(x) -> bool: return game_time < float(x[0]))
+		var due: Array = []
+		var pending_ans: Array = []
+		for x_item in ai_ping_answers:
+			var x_arr: Array = x_item
+			if game_time >= float(x_arr[0]):
+				due.append(x_arr)
+			else:
+				pending_ans.append(x_arr)
+		ai_ping_answers = pending_ans
 		for x in due:
 			var heard_by := _ship(str(x[1]))
 			if not heard_by.is_empty() and bool(heard_by["alive"]):
@@ -7051,7 +7140,12 @@ func _step_pings() -> void:
 	for answer in answers:
 		ai_ping_answers.append([game_time + AI_PING_ANSWER_DELAY, str(answer[0]["id"]), answer[1]])
 	# A finished ping is kept a few seconds so its ring can fade, then dropped.
-	pings = pings.filter(func(q) -> bool: return not bool(q["done"]) or game_time - float(q["t0"]) < echo_all + float(q.get("relay_delay", 0.0)) + 3.0)
+	var keep_pings: Array = []
+	for q_item in pings:
+		var q: Dictionary = q_item
+		if not bool(q["done"]) or game_time - float(q["t0"]) < echo_all + float(q.get("relay_delay", 0.0)) + 3.0:
+			keep_pings.append(q)
+	pings = keep_pings
 
 
 # The wavefront has just touched this ship: its side learns where the pinging ship (or probe) is.
@@ -7130,12 +7224,18 @@ func _draw_ping(p: Dictionary, mid_world: Vector2, mid_screen: Vector2, px: floa
 	var centre: Vector2 = mid_screen + (Vector2(p["origin"]) - mid_world) * px
 	var base := Color(0.4, 0.95, 1.0) if friendly else Color(1.0, 0.55, 0.3)
 	var fade := clampf(1.0 - age / (LightSpeedType.echo_seconds(reach) + 3.0), 0.0, 1.0)
-	# The ping's full reach, faint, and the wavefront while it is still spreading.
-	draw_arc(centre, reach * px, 0.0, TAU, 128, Color(base, 0.15 * fade), 1.0)
+	# The ping's full reach, faint, and the wavefront while it is still spreading (culled to viewport).
+	var ping_clip := Rect2(-VIEW_MARGIN, -VIEW_MARGIN, size.x + 2.0 * VIEW_MARGIN, size.y + 2.0 * VIEW_MARGIN)
+	var reach_px := reach * px
+	if VectorVfxType.circle_perimeter_intersects_rect(centre, reach_px, ping_clip):
+		draw_arc(centre, reach_px, 0.0, TAU, 128, Color(base, 0.15 * fade), 1.0)
 	if front < reach:
-		draw_arc(centre, maxf(1.0, front * px), 0.0, TAU, 128, Color(base, 0.9 - 0.5 * front / reach), 2.5)
+		var front_px := maxf(1.0, front * px)
+		if VectorVfxType.circle_perimeter_intersects_rect(centre, front_px, ping_clip):
+			draw_arc(centre, front_px, 0.0, TAU, 128, Color(base, 0.9 - 0.5 * front / reach), 2.5)
 	var label := ("PING  " + str(p["emitter_name"])) if friendly else "ENEMY PING"
-	draw_string(font, centre + Vector2(8, 14), label, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(base, 0.9 * fade))
+	if ping_clip.has_point(centre):
+		draw_string(font, centre + Vector2(8, 14), label, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(base, 0.9 * fade))
 
 
 func _update_contacts(dt: float) -> void:
@@ -8366,7 +8466,11 @@ func _restore_deploy() -> void:
 		if saved.has("ai"):
 			sides["hostile"].append(str(saved["ai"]))
 	for side in sides.keys():
-		var kept: Array = (sides[side] as Array).filter(func(p) -> bool: return FileAccess.file_exists(str(p)))
+		var kept: Array = []
+		for p_item in (sides[side] as Array):
+			var ps := str(p_item)
+			if _is_safe_data_path(ps, "_pilot.json") and FileAccess.file_exists(ps):
+				kept.append(ps)
 		if not kept.is_empty():
 			deploy[side] = kept.slice(0, MAX_SHIPS_PER_SIDE)
 	deploy["range"] = clampf(float(saved.get("range", DEFAULT_START_RANGE)), DEPLOY_RANGE_MIN, DEPLOY_RANGE_MAX)
@@ -8812,6 +8916,32 @@ func _apply_ui_text_scale() -> void:
 	queue_redraw()
 
 
+func _fallback_class_for_ship(ss: Dictionary) -> String:
+	var cid := str(ss.get("class_id", ""))
+	if cid.begins_with("custom:"):
+		var did := cid.trim_prefix("custom:")
+		if strategic_state != null and strategic_state.custom_designs.has(did):
+			return cid
+	elif strategic_state != null and strategic_state.custom_designs.has(cid):
+		return "custom:" + cid
+	else:
+		var resolved := _resolve_ship_path(cid)
+		if resolved != "" and _is_safe_data_path(resolved, "_pilot.json") and FileAccess.file_exists(resolved):
+			return cid
+	# Missing custom:<id> or unrecognized class: pick a valid standard hull matching class/mass without dropping the ship.
+	var htype := str(ss.get("hull_class", ss.get("type", ""))).strip_edges().to_lower()
+	var tons := int(ss.get("tonnage", ss.get("mass", 0)))
+	var fb := "apollo"
+	if htype in ["dd", "ff", "lac"] or (tons > 0 and tons < 120000):
+		fb = "chanson"
+	elif htype == "ca" or (tons >= 250000 and tons < 500000):
+		fb = "star_knight"
+	elif htype in ["bc", "dn", "bb", "sd"] or tons >= 500000:
+		fb = "reliant"
+	_log("[color=orange]Design '%s' for %s not found; falling back to %s hull.[/color]" % [cid, str(ss.get("name", "Ship")), fb])
+	return fb
+
+
 func _start_strategic_battle(enc: Dictionary) -> void:
 	active_strategic_encounter = enc.duplicate(true)
 	var pf_ids := strategic_state._encounter_fleet_ids(enc, "player_fleet_ids", "player_fleet_id")
@@ -8820,29 +8950,11 @@ func _start_strategic_battle(enc: Dictionary) -> void:
 	var p_ship_fleet_idx: Array = []
 	var p_names := PackedStringArray()
 	var p_faction := strategic_state.player_faction
-	for f_idx in range(pf_ids.size()):
-		var pf: Dictionary = strategic_state.fleets.get(str(pf_ids[f_idx]), {})
-		if pf.is_empty():
-			continue
-		p_faction = str(pf["faction"])
-		p_names.append(str(pf["name"]))
-		for sh in (pf["ships"] as Array):
-			if p_ships_all.size() < 12:
-				p_ships_all.append(sh)
-				p_ship_fleet_idx.append(f_idx)
 	var h_ships_all: Array = []
 	var h_names := PackedStringArray()
 	var h_faction := str(enc.get("hostile_faction", "pirates"))
-	for fid in hf_ids:
-		var hf: Dictionary = strategic_state.fleets.get(str(fid), {})
-		if hf.is_empty():
-			continue
-		h_faction = str(hf["faction"])
-		h_names.append(str(hf["name"]))
-		for sh in (hf["ships"] as Array):
-			if h_ships_all.size() < 12:
-				h_ships_all.append(sh)
-	# Build 112: Include physical Convoy Freighters or armed Pirate Base station in tactical battles
+	# Build 112/117: Insert objective Convoy Freighters or Pirate Base BEFORE filling up to the 12-ship cap
+	# with escort/garrison ships so mission-critical units are never silently dropped.
 	var enc_kind := str(enc.get("encounter_kind", "fleet"))
 	if enc_kind == "convoy_ambush":
 		var c_ships: Array = enc.get("convoy_ships", [])
@@ -8862,16 +8974,35 @@ func _start_strategic_battle(enc: Dictionary) -> void:
 		for bsh in (enc.get("base_ships", []) as Array):
 			if h_ships_all.size() < 12:
 				h_ships_all.append(bsh)
+	for f_idx in range(pf_ids.size()):
+		var pf: Dictionary = strategic_state.fleets.get(str(pf_ids[f_idx]), {})
+		if pf.is_empty():
+			continue
+		p_faction = str(pf["faction"])
+		p_names.append(str(pf["name"]))
+		for sh in (pf["ships"] as Array):
+			if p_ships_all.size() < 12:
+				p_ships_all.append(sh)
+				p_ship_fleet_idx.append(f_idx)
+	for fid in hf_ids:
+		var hf: Dictionary = strategic_state.fleets.get(str(fid), {})
+		if hf.is_empty():
+			continue
+		h_faction = str(hf["faction"])
+		h_names.append(str(hf["name"]))
+		for sh in (hf["ships"] as Array):
+			if h_ships_all.size() < 12:
+				h_ships_all.append(sh)
 	if p_ships_all.is_empty() or h_ships_all.is_empty():
 		active_strategic_encounter.clear()
 		return
 	var sys_d: Dictionary = strategic_state.systems.get(str(enc["system_id"]), {})
 	var p_classes: Array = []
 	for sh in p_ships_all:
-		p_classes.append(str((sh as Dictionary)["class_id"]))
+		p_classes.append(_fallback_class_for_ship(sh as Dictionary))
 	var h_classes: Array = []
 	for sh in h_ships_all:
-		h_classes.append(str((sh as Dictionary)["class_id"]))
+		h_classes.append(_fallback_class_for_ship(sh as Dictionary))
 	var p_label := ", ".join(p_names)
 	var h_label := ", ".join(h_names)
 	# Build a tailored tactical system scenario using ScenarioData's canonical zones & terrain schema
@@ -8908,24 +9039,47 @@ func _start_strategic_battle(enc: Dictionary) -> void:
 	if strategic_result_panel != null:
 		strategic_result_panel.visible = false
 	_start_scenario_battle(sc)
-	# If 2+ coordinated fleets arrived from different systems, place each fleet in its own approach zone!
+	# If 2+ coordinated fleets arrived from different systems, place each fleet in its own approach zone
+	# while preserving saved relative formation offsets around each arrival vector anchor!
 	if bool(dir_plan.get("multi_vector", false)):
 		var f_zones: Array = dir_plan["fleet_zones"]
-		var per_zone_count := {}
+		var saved_form_type := str(deploy.get("formation", "none"))
+		var saved_spacing := float(deploy.get("formation_spacing", FORMATION_DEFAULT_SPACING))
+		for s_clr in friendlies:
+			_leave_formation(s_clr)
+		var zone_groups: Dictionary = {}
 		for i in range(mini(friendlies.size(), p_ship_fleet_idx.size())):
 			var zi := clampi(int(p_ship_fleet_idx[i]), 0, f_zones.size() - 1)
+			if not zone_groups.has(zi):
+				zone_groups[zi] = []
+			(zone_groups[zi] as Array).append(friendlies[i])
+		for zi_key in zone_groups.keys():
+			var zi := int(zi_key)
 			var z: Dictionary = f_zones[zi]
 			var zr := ScenarioDataType.zone_rect(z)
-			var slot_k := int(per_zone_count.get(zi, 0))
-			per_zone_count[zi] = slot_k + 1
+			var z_center := zr.get_center()
 			var f_rad := deg_to_rad(float(z.get("facing_deg", 0.0)))
-			var perp := Vector2.from_angle(f_rad + PI * 0.5)
-			var off := (float(slot_k) - 1.5) * 9.0
-			var raw_p := zr.get_center() + perp * off
-			var s_ref: Dictionary = friendlies[i]
-			s_ref["pos"] = ScenarioDataType.clamp_to_nearest_zone(raw_p, [z])
-			s_ref["facing"] = f_rad
-			s_ref["plan_facing"] = f_rad
+			var z_list: Array = zone_groups[zi_key]
+			if saved_form_type != "none" and z_list.size() >= 2:
+				var offsets := FormationPlannerType.slot_offsets(saved_form_type, z_list.size(), saved_spacing)
+				for k in range(z_list.size()):
+					var s_ref: Dictionary = z_list[k]
+					var raw_p := z_center + (offsets[k] as Vector2).rotated(f_rad)
+					s_ref["pos"] = ScenarioDataType.clamp_to_nearest_zone(raw_p, [z])
+					s_ref["facing"] = f_rad
+					s_ref["plan_facing"] = f_rad
+				_form_up(z_list, saved_form_type, saved_spacing, true)
+				for s_ref2 in z_list:
+					(s_ref2 as Dictionary)["formation_settled"] = true
+			else:
+				var perp := Vector2.from_angle(f_rad + PI * 0.5)
+				for k in range(z_list.size()):
+					var s_ref: Dictionary = z_list[k]
+					var off := (float(k) - float(z_list.size() - 1) * 0.5) * 9.0
+					var raw_p := z_center + perp * off
+					s_ref["pos"] = ScenarioDataType.clamp_to_nearest_zone(raw_p, [z])
+					s_ref["facing"] = f_rad
+					s_ref["plan_facing"] = f_rad
 	# Stamp exact strategic UIDs, ship names, persistent hull/ammo, BuPers officers & BuRes tech onto spawned ships
 	_apply_strategic_fleet_state(friendlies, p_ships_all, p_faction)
 	_apply_strategic_fleet_state(hostiles, h_ships_all, h_faction)
@@ -8941,9 +9095,26 @@ func _start_strategic_battle(enc: Dictionary) -> void:
 func _apply_strategic_fleet_state(tac_ships: Array, strat_ships: Array, faction_id: String = "") -> void:
 	var emp: Dictionary = strategic_state.empires.get(faction_id, {}) if strategic_state != null else {}
 	var tmods := BuResType.tactical_mods(emp)
-	for i in range(mini(tac_ships.size(), strat_ships.size())):
+	var strat_by_uid: Dictionary = {}
+	for ss_item in strat_ships:
+		var ss_d: Dictionary = ss_item
+		var suid := str(ss_d.get("uid", ""))
+		if suid != "":
+			strat_by_uid[suid] = ss_d
+	for i in range(tac_ships.size()):
 		var ts: Dictionary = tac_ships[i]
-		var ss: Dictionary = strat_ships[i]
+		var ss: Dictionary = {}
+		var existing_uid := str(ts.get("strategic_uid", ""))
+		if existing_uid != "" and strat_by_uid.has(existing_uid):
+			ss = strat_by_uid[existing_uid]
+		else:
+			var slot_i := int(ts.get("slot", i))
+			if slot_i >= 0 and slot_i < strat_ships.size():
+				ss = strat_ships[slot_i]
+			elif i < strat_ships.size():
+				ss = strat_ships[i]
+		if ss.is_empty():
+			continue
 		ts["strategic_uid"] = str(ss["uid"])
 		ts["name"] = str(ss["name"])
 		var hp_pct := clampf(float(ss.get("hull_pct", 100.0)), 10.0, 100.0) / 100.0
@@ -8959,11 +9130,33 @@ func _apply_strategic_fleet_state(tac_ships: Array, strat_ships: Array, faction_
 				var ratio := float(t_mag) / float(s_tot)
 				for mt in MissileTypesType.ORDER:
 					scaled[mt] = roundi(float(s_ord.get(mt, 0)) * ratio)
-				ts["missile_stocks"] = MissileTypesType.sanitize_stocks(scaled, int(ts["magazine_max"]))
+				ts["missile_stocks"] = MissileTypesType.sanitize_stocks(scaled, t_mag)
 			else:
 				ts["missile_stocks"] = MissileTypesType.default_ship_stocks(t_mag)
 		else:
 			ts["missile_stocks"] = MissileTypesType.default_ship_stocks(int(ts["magazine"]))
+		# Build 117: Scale per-mount magazines proportionally so sum(mount_mags) matches ts["magazine"]
+		# and DamageResolver.take_ammo() never refills a partially loaded ship back to ~100% on first salvo!
+		var mm: Dictionary = ts.get("mount_mags", {})
+		if not mm.is_empty():
+			var orig_mm_tot := 0
+			var mm_keys: Array = mm.keys()
+			for mk in mm_keys:
+				orig_mm_tot += maxi(0, int(mm[mk]))
+			var target_mag := maxi(0, int(ts["magazine"]))
+			if target_mag <= 0 or orig_mm_tot <= 0:
+				for mk in mm_keys:
+					mm[mk] = 0
+				ts["magazine"] = 0
+			else:
+				var assigned_mm := 0
+				for mi in range(mm_keys.size()):
+					var mk = mm_keys[mi]
+					var share_mm := target_mag - assigned_mm if mi == mm_keys.size() - 1 else int(round(float(int(mm[mk])) * float(target_mag) / float(orig_mm_tot)))
+					share_mm = clampi(share_mm, 0, target_mag - assigned_mm)
+					mm[mk] = share_mm
+					assigned_mm += share_mm
+				ts["magazine"] = assigned_mm
 		var c_pct := clampf(float(ss.get("cm_pct", 100.0)), 0.0, 100.0) / 100.0
 		ts["cm_magazine"] = roundi(float(ts["cm_magazine_max"]) * c_pct)
 		ts["strategic_tech"] = tmods.duplicate()
@@ -9070,6 +9263,10 @@ func _pack_tactical_ship_status(s: Dictionary) -> Dictionary:
 func _finish_strategic_battle() -> void:
 	if active_strategic_encounter.is_empty():
 		return
+	if tactical_audio != null:
+		tactical_audio.stop_all()
+	if boarding_ops != null:
+		boarding_ops._secure_boardings()
 	var f_stat := {}
 	for s in friendlies:
 		var uid := str(s.get("strategic_uid", ""))
@@ -10553,8 +10750,15 @@ func _step_standing_orders() -> void:
 				break
 		if has_manual_q or int(s["magazine"]) <= 0:
 			continue
+		var chosen_so_mt := ""
+		for cand_mt in ["standard", "extended", "stealth", "ew"]:
+			if MissileTypesType.stock_of(s, cand_mt) >= MissileTypesType.mag_cost(cand_mt):
+				chosen_so_mt = cand_mt
+				break
+		if chosen_so_mt == "":
+			continue
 		var dist_f := Vector2(s["pos"]).distance_to(Vector2(target["pos"]))
-		var max_pwr := MissileControllerType.powered_range(MissileControllerType.powered_endurance_for_size(int(s["missile_size"])), MISSILE_SPEED)
+		var max_pwr := MissileControllerType.powered_range(MissileControllerType.powered_endurance_for_size(int(s["missile_size"])) * MissileTypesType.endurance_mult(chosen_so_mt), MISSILE_SPEED)
 		if dist_f > max_pwr + 45.0:
 			continue
 		var bear := _tubes_bearing(s, target, float(s["facing"]))
@@ -10564,7 +10768,7 @@ func _step_standing_orders() -> void:
 		var use_ball := dist_f > max_pwr * 0.85
 		var act_d := 10.0 if use_ball else 0.0
 		s["standing_fired_cycle"] = turn
-		_launch(s, target, n_fire, false, [], use_ball, act_d, false, 0)
+		_launch(s, target, n_fire, false, [], use_ball, act_d, false, 0, chosen_so_mt)
 
 
 # Build 93: shortest distance from point p to segment [a, b]. Prevents fast ballistic salvos tunneling past ships.
@@ -11960,17 +12164,17 @@ func _launch(shooter: Dictionary, target: Dictionary, n_req: int, probe: bool = 
 				if in_arc.has(launcher) or off_arc.has(launcher) or float(launcher["ready_at"]) > game_time + QUEUE_EPSILON or _launcher_held_by_queue(str(shooter["id"]), lid2):
 					continue
 				off_arc.append(launcher)
-	# Each tube draws from its own mount's magazine.
+	# Each tube draws from its own mount's magazine (accounting for mag_cost, e.g. 2 for Extended-Range).
+	var m_cost_chk := maxi(1, MissileTypesType.mag_cost(missile_type))
 	var ammo_left := {}
-	var loaded_arc := _loaded_tubes(shooter, in_arc, ammo_left)
-	var loaded_off := _loaded_tubes(shooter, off_arc, ammo_left)
+	var loaded_arc := _loaded_tubes(shooter, in_arc, ammo_left, m_cost_chk)
+	var loaded_off := _loaded_tubes(shooter, off_arc, ammo_left, m_cost_chk)
 	if loaded_arc.is_empty() and loaded_off.is_empty() and not (in_arc.is_empty() and off_arc.is_empty()):
 		_log("%s: the tubes that can fire have empty magazines." % _shown_name(shooter))
 		return
 	# Build 115: Enforce finite per-ship stocks for every missile type (Standard, EXT, Stealth, EW, Probe)!
-	var m_cost_chk := MissileTypesType.mag_cost(missile_type)
 	var type_avail := MissileTypesType.stock_of(shooter, missile_type)
-	var max_tubes_by_type := int(type_avail / maxi(1, m_cost_chk))
+	var max_tubes_by_type := int(type_avail / m_cost_chk)
 	if max_tubes_by_type <= 0:
 		if not _is_hostile(shooter):
 			_log("[color=#ffb070]%s has no %s missiles remaining aboard! Switch missile type or reload in BuLog.[/color]" % [_shown_name(shooter), MissileTypesType.display_name(missile_type)])
@@ -12012,21 +12216,22 @@ func _launch(shooter: Dictionary, target: Dictionary, n_req: int, probe: bool = 
 	_spawn_salvo(shooter, target, combined_tubes, probe, ballistic, activation_delay, maxi(1, mql + off_penalty + type_mql), off_only, link_id, missile_type)
 
 
-# The tubes in a list that still have a missile in their mount's magazine. ammo_left is shared
-# between calls so two lists drawing on the same mount do not over-count.
-func _loaded_tubes(shooter: Dictionary, tubes: Array, ammo_left: Dictionary) -> Array:
+# The tubes in a list that still have enough ammo in their mount's magazine for m_cost rounds per tube.
+# ammo_left is shared between calls so two lists drawing on the same mount do not over-count.
+func _loaded_tubes(shooter: Dictionary, tubes: Array, ammo_left: Dictionary, m_cost: int = 1) -> Array:
+	var cost := maxi(1, m_cost)
 	var loaded: Array = []
 	for launcher in tubes:
 		var mount := _mount_for_tube(shooter, str(launcher["id"]))
 		if not ammo_left.has(mount):
 			ammo_left[mount] = DamageResolverType.mount_ammo(shooter, mount)
-		if int(ammo_left[mount]) > 0:
+		if int(ammo_left[mount]) >= cost:
 			loaded.append(launcher)
-			ammo_left[mount] = int(ammo_left[mount]) - 1
+			ammo_left[mount] = int(ammo_left[mount]) - cost
 	return loaded
 
 
-# Unit vector pointing out of a mount: ahead, astern, or out of a broadside.
+# Unit vector pointing out of a mount: ahead, astern, out of a broadside, or omnidirectional station mount.
 func _mount_direction(sh: Dictionary, mount: String) -> Vector2:
 	var f := float(sh["facing"])
 	match mount:
@@ -12038,6 +12243,8 @@ func _mount_direction(sh: Dictionary, mount: String) -> Vector2:
 			return Vector2.from_angle(_broadside_angle(sh, "port"))
 		"starboard_broadside":
 			return Vector2.from_angle(_broadside_angle(sh, "starboard"))
+		"weapon_mount":
+			return Vector2.from_angle(f)
 	return Vector2.from_angle(f)
 
 
@@ -13201,9 +13408,68 @@ func _salvo_card_data(m: Dictionary) -> Dictionary:
 		"eta": distance / MISSILE_SPEED,
 		"activation_in": activation_in,
 		"probe": bool(m.get("probe", false)),
+		"missile_type": str(m.get("missile_type", "standard")),
 		"ballistic": not powered and not exhausted,
 		"contact": contact,
 	}
+
+
+func _salvo_card_sig(m: Dictionary) -> String:
+	var target: Dictionary = m.get("target", {})
+	var dist := Vector2(m.get("pos", Vector2.ZERO)).distance_to(Vector2(target.get("pos", Vector2.ZERO)))
+	var powered := bool(m.get("powered", true))
+	var exhausted := bool(m.get("drive_exhausted", false))
+	var act_in := maxf(0.0, float(m.get("activation_time", 0.0)) - game_time) if (not powered and not exhausted) else -1.0
+	var cq := int(contact_manager.quality("friendly", "salvo-%d" % int(m["id"]))) if _is_hostile_salvo(m) else -1
+	return "%d|%d|%d|%s|%s|%s|%d|%d|%s|%s|%s|%s|%d|%.1f|%.1f|%.1f|%s" % [
+		int(m["id"]), int(m.get("n", 0)), int(m.get("n_initial", 0)),
+		"1" if powered else "0", "1" if exhausted else "0", "1" if bool(m.get("lost", false)) else "0",
+		int(m.get("retargeted", 0)), int(m.get("link_id", 0)),
+		"1" if bool(m.get("link_merged", false)) else "0", "1" if bool(m.get("rv_waiting", false)) else "0",
+		"1" if bool(m.get("linked", false)) else "0", str(m.get("missile_type", "standard")),
+		cq, snappedf(float(m.get("powered_seconds_remaining", 0.0)), 0.1),
+		snappedf(dist, 0.2), snappedf(act_in, 0.1), _shown_name(target),
+	]
+
+
+func _ship_card_sig(sh: Dictionary) -> String:
+	var ticking := float(sh.get("cm_ready_at", 0.0)) > game_time or float(sh.get("ecm_ready_at", 0.0)) > game_time or _sensors_fouled(sh) or SilentRunningType.is_waking(sh) or StealthType.is_waking(sh) or float(sh.get("wedge_roll_left", 0.0)) > 0.0 or sh.has("boarding") or (bool(sh.get("captured", false)) and game_time < float(sh.get("holdout_until", 0.0)))
+	if not ticking:
+		for launcher in sh.get("launcher_boxes", []):
+			if float((launcher as Dictionary)["ready_at"]) > game_time:
+				ticking = true
+				break
+	if not ticking:
+		for box in sh.get("pd_boxes", []):
+			if float((box as Dictionary)["ready_at"]) > game_time:
+				ticking = true
+				break
+	var sw_lost: Dictionary = sh.get("sidewall_lost", {})
+	var pd_lost_tot := 0
+	for pv in (sh.get("pd_lost", {}) as Dictionary).values():
+		pd_lost_tot += int(pv)
+	var b_sig := ""
+	if sh.has("boarding"):
+		var bf: Dictionary = sh["boarding"]
+		b_sig = "%s:%.0f:%.0f:%.0f" % [str(bf.get("side", "")), float(bf.get("control", 0.0)), float(bf.get("marines", 0.0)), float(sh.get("defenders_left", 0.0))]
+	return "%s|%s|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%.2f|%d|%d|%s|%d|%s|%s|%s|%s|%d|%d|%d|%d|%s|%s|%d|%d|%d|%d|%d|%s|%s|%d" % [
+		str(sh["id"]), state, _id_stage(sh),
+		1 if bool(sh["alive"]) else 0, 1 if bool(sh.get("struck", false)) else 0,
+		1 if bool(sh.get("captured", false)) else 0, 1 if bool(sh.get("withdrawn", false)) else 0,
+		1 if bool(sh.get("exploded", false)) else 0,
+		int(sh["hull"]), int(sh["magazine"]), int(sh["cm_magazine"]),
+		int(sh.get("launchers_lost", 0)), int(sh.get("si_hits", 0)),
+		snappedf(Vector2(sh["vel"]).length(), 0.01),
+		queue.size(), next_order_id, str(sh.get("alert", "")), roundi(float(sh.get("stamina", 100.0))),
+		str(sh.get("wedge_side", "")), str(sh.get("standing_order", "none")),
+		str(sh.get("auto_wedge", "manual")), _group_badge(sh),
+		1 if bool(sh.get("coast", false)) else 0, 1 if bool(sh.get("overthrust", false)) else 0,
+		1 if bool(sh.get("eng_priority_drive", false)) else 0, int(sh.get("formation_id", 0)),
+		SilentRunningType.mode(sh), StealthType.mode(sh),
+		int(sh.get("craft_left", 0)), boarding_craft.size(),
+		int(sw_lost.get("port", 0)), int(sw_lost.get("starboard", 0)), pd_lost_tot,
+		_disabled_reason(sh), b_sig, int(floor(game_time * 10.0)) if ticking else 0,
+	]
 
 
 func _update_info() -> void:
@@ -13211,10 +13477,10 @@ func _update_info() -> void:
 	if selection_focus == "salvo" and not selected_salvo.is_empty() and not bool(selected_salvo.get("dead", false)):
 		ship_card.visible = false
 		salvo_card.visible = true
-		var salvo_snapshot := _salvo_card_data(selected_salvo)
-		if salvo_snapshot != last_salvo_card_data:
-			last_salvo_card_data = salvo_snapshot
-			salvo_card.set_data(salvo_snapshot)
+		var s_sig := _salvo_card_sig(selected_salvo)
+		if s_sig != last_salvo_card_sig:
+			last_salvo_card_sig = s_sig
+			salvo_card.set_data(_salvo_card_data(selected_salvo))
 		return
 	if selected_ship == "":
 		ship_card.visible = false
@@ -13227,10 +13493,10 @@ func _update_info() -> void:
 		return
 	salvo_card.visible = false
 	ship_card.visible = true
-	var card_snapshot := _ship_card_data(sh)
-	if card_snapshot != last_ship_card_data:
-		last_ship_card_data = card_snapshot
-		ship_card.set_data(card_snapshot)
+	var c_sig := _ship_card_sig(sh)
+	if c_sig != last_ship_card_sig:
+		last_ship_card_sig = c_sig
+		ship_card.set_data(_ship_card_data(sh))
 
 
 func _update_status() -> void:
@@ -13613,8 +13879,8 @@ func _draw() -> void:
 		draw_multiline_colors(ship_trail_pts, ship_trail_cols, 1.5)
 
 
-	# Build 95 / Build 103: Countermissiles with batched trails & crosshairs (draw_multiline_colors)
-	# so heavy close-in CM intercepts stay fast without breaking 2D batching.
+	# Build 95 / Build 103 / Build 117: Countermissiles with batched trails, crosshairs, and ONE
+	# indexed triangle-array call for all CM diamonds (zero per-CM PackedVector2Array allocations).
 	if not cms.is_empty():
 		var cm_trail_pts := PackedVector2Array()
 		var cm_trail_cols := PackedColorArray()
@@ -13622,6 +13888,9 @@ func _draw() -> void:
 		var cm_cross_cols := PackedColorArray()
 		var cm_halo_pts := PackedVector2Array()
 		var cm_halo_cols := PackedColorArray()
+		_batch_tri_pts.clear()
+		_batch_tri_cols.clear()
+		_batch_tri_idx.clear()
 		var cm_r := 3.5
 		var cm_cross_col := Color(1.0, 1.0, 1.0, 0.6)
 		for cm in cms:
@@ -13639,8 +13908,7 @@ func _draw() -> void:
 			cm_halo_pts.append(cs + Vector2(-5.5, 0.0))
 			cm_halo_pts.append(cs + Vector2(5.5, 0.0))
 			cm_halo_cols.append(Color(cm_col, 0.22))
-			var cm_diamond := PackedVector2Array([cs + Vector2(0, -cm_r), cs + Vector2(cm_r, 0), cs + Vector2(0, cm_r), cs + Vector2(-cm_r, 0)])
-			draw_colored_polygon(cm_diamond, cm_col)
+			_append_quad_tri(cs + Vector2(0.0, -cm_r), cs + Vector2(cm_r, 0.0), cs + Vector2(0.0, cm_r), cs + Vector2(-cm_r, 0.0), cm_col)
 			cm_cross_pts.append(cs + Vector2(-5.0, 0.0))
 			cm_cross_pts.append(cs + Vector2(5.0, 0.0))
 			cm_cross_cols.append(cm_cross_col)
@@ -13651,6 +13919,8 @@ func _draw() -> void:
 			draw_multiline_colors(cm_halo_pts, cm_halo_cols, 10.0)
 		if not cm_trail_pts.is_empty():
 			draw_multiline_colors(cm_trail_pts, cm_trail_cols, 1.5)
+		if not _batch_tri_idx.is_empty():
+			RenderingServer.canvas_item_add_triangle_array(get_canvas_item(), _batch_tri_idx, _batch_tri_pts, _batch_tri_cols)
 		if not cm_cross_pts.is_empty():
 			draw_multiline_colors(cm_cross_pts, cm_cross_cols, 1.0)
 
@@ -13661,9 +13931,18 @@ func _draw() -> void:
 		if not m["dead"] and view.has_point(mid_screen + (m["pos"] - mid_world) * px):
 			salvos_in_view += 1
 	var crowded := salvos_in_view > MISSILE_LABEL_LIMIT
-	# Build 105: batch all missile drive trails into ONE draw_multiline_colors() call instead of 100+ antialiased polylines.
+	# Build 105 / Build 117: batch ALL missile drive trails, missile bodies (indexed triangle array),
+	# and enemy barbed outlines into single GPU draw calls instead of per-salvo polygon allocations!
 	var msl_trail_pts := PackedVector2Array()
 	var msl_trail_cols := PackedColorArray()
+	var msl_outline_pts := PackedVector2Array()
+	var msl_outline_cols := PackedColorArray()
+	_batch_tri_pts.clear()
+	_batch_tri_cols.clear()
+	_batch_tri_idx.clear()
+	var missile_len := clampf(5.0 + px * 0.13, 5.0, 19.0)
+	var missile_w := clampf(2.4 + px * 0.045, 2.4, 7.5)
+	var msl_labels: Array = []
 	for m in missiles:
 		if m["dead"] or (_is_hostile_salvo(m) and not _detected(m)):
 			continue
@@ -13690,8 +13969,8 @@ func _draw() -> void:
 			col = FRIENDLY_MSL_COL if m_powered else FRIENDLY_MSL_COAST_COL
 		var trail_base_col := HOSTILE_MSL_TRAIL_COL if hostile_msl else FRIENDLY_MSL_TRAIL_COL
 		var m_vel: Vector2 = m["vel"]
-		var missile_dir: Vector2 = m_vel.normalized() if m_vel.length() > 0.001 else Vector2.RIGHT
-		var missile_perp := missile_dir.rotated(PI / 2.0)
+		var missile_dir: Vector2 = m_vel.normalized() if m_vel.length_squared() > 0.000001 else Vector2.RIGHT
+		var missile_perp := Vector2(-missile_dir.y, missile_dir.x)
 		# Build 75 / Build 95 / Build 105: append trail segments to one batched multiline array.
 		var trail: Array = m.get("trail", [])
 		if not trail.is_empty():
@@ -13706,32 +13985,35 @@ func _draw() -> void:
 			msl_trail_pts.append(prev_tp)
 			msl_trail_pts.append(ms)
 			msl_trail_cols.append(Color(trail_base_col, 0.55))
-		var missile_len := clampf(5.0 + px * 0.13, 5.0, 19.0)
-		var missile_w := clampf(2.4 + px * 0.045, 2.4, 7.5)
 		if hostile_msl:
-			# Build 95: enemy salvos draw as broader crimson barbed spearheads (with hot outline inside 28 hexes).
+			# Build 95/117: enemy salvos draw as broader crimson barbed spearheads (batched triangles + outline).
 			var e_w := missile_w * 1.25
-			var enemy_poly := PackedVector2Array([
-				ms + missile_dir * (missile_len * 1.1),
-				ms - missile_dir * (missile_len * 0.65) + missile_perp * e_w,
-				ms - missile_dir * (missile_len * 0.25),
-				ms - missile_dir * (missile_len * 0.65) - missile_perp * e_w,
-			])
-			draw_colored_polygon(enemy_poly, col)
-			var e_ring := enemy_poly.duplicate()
-			e_ring.append(enemy_poly[0])
-			draw_polyline(e_ring, Color(1.0, 0.92, 0.45, 0.95) if d <= 28.0 else Color(1.0, 0.72, 0.55, 0.65), 1.4 if d <= 28.0 else 1.0)
+			var v0 := ms + missile_dir * (missile_len * 1.1)
+			var v1 := ms - missile_dir * (missile_len * 0.65) + missile_perp * e_w
+			var v2 := ms - missile_dir * (missile_len * 0.25)
+			var v3 := ms - missile_dir * (missile_len * 0.65) - missile_perp * e_w
+			_append_quad_tri(v0, v1, v2, v3, col)
+			var ocol := Color(1.0, 0.92, 0.45, 0.95) if d <= 28.0 else Color(1.0, 0.72, 0.55, 0.65)
+			msl_outline_pts.append(v0)
+			msl_outline_pts.append(v1)
+			msl_outline_cols.append(ocol)
+			msl_outline_pts.append(v1)
+			msl_outline_pts.append(v2)
+			msl_outline_cols.append(ocol)
+			msl_outline_pts.append(v2)
+			msl_outline_pts.append(v3)
+			msl_outline_cols.append(ocol)
+			msl_outline_pts.append(v3)
+			msl_outline_pts.append(v0)
+			msl_outline_cols.append(ocol)
 		else:
-			# Build 95: friendly salvos draw as sleek cyan swept darts.
-			var f_poly := PackedVector2Array([
-				ms + missile_dir * missile_len,
-				ms - missile_dir * (missile_len * 0.55) + missile_perp * missile_w,
-				ms - missile_dir * (missile_len * 0.35),
-				ms - missile_dir * (missile_len * 0.55) - missile_perp * missile_w,
-			])
-			draw_colored_polygon(f_poly, col)
+			# Build 95/117: friendly salvos draw as sleek cyan swept darts (batched triangles).
+			var f0 := ms + missile_dir * missile_len
+			var f1 := ms - missile_dir * (missile_len * 0.55) + missile_perp * missile_w
+			var f2 := ms - missile_dir * (missile_len * 0.35)
+			var f3 := ms - missile_dir * (missile_len * 0.55) - missile_perp * missile_w
+			_append_quad_tri(f0, f1, f2, f3, col)
 		var eta: float = d / MISSILE_SPEED
-		# Just the count on the map; range and time when the salvo is selected or under the mouse.
 		var mt_t := MissileTypesType.short_tag(str(m.get("missile_type", "standard")))
 		var m_pfx := (mt_t + " ") if mt_t != "" else ""
 		var ltag := m_pfx + ("LINK " if bool(m.get("linked", false)) else ("RV " if (int(m.get("link_id", 0)) > 0 and not bool(m.get("link_merged", false))) else ""))
@@ -13739,12 +14021,19 @@ func _draw() -> void:
 			var link_ring_col := Color(1.0, 0.42, 0.3, 0.9) if hostile_msl else Color(0.5, 0.94, 1.0, 0.85)
 			draw_arc(ms, 7.5, 0.0, TAU, 16, link_ring_col, 1.5)
 		if m["id"] == selected_id or ms.distance_to(map_hover) <= 14.0:
-			draw_string(font, ms + Vector2(8, -6), "%s#%d  ×%d  %d hexes  %.0f s" % [ltag, m["id"], m["n"], int(round(d)), eta], HORIZONTAL_ALIGNMENT_LEFT, -1, 11, col)
+			msl_labels.append([ms + Vector2(8, -6), "%s#%d  ×%d  %d hexes  %.0f s" % [ltag, m["id"], m["n"], int(round(d)), eta], col])
 		elif not crowded or bool(m.get("linked", false)) or str(tgt.get("id", "")) == selected_ship or str((m["shooter"] as Dictionary).get("id", "")) == selected_ship:
-			draw_string(font, ms + Vector2(8, -6), "%s×%d" % [ltag, int(m["n"])], HORIZONTAL_ALIGNMENT_LEFT, -1, 11, col)
+			msl_labels.append([ms + Vector2(8, -6), "%s×%d" % [ltag, int(m["n"])], col])
 
 	if not msl_trail_pts.is_empty():
 		draw_multiline_colors(msl_trail_pts, msl_trail_cols, clampf(1.2 + px * 0.02, 1.2, 2.6))
+	if not _batch_tri_idx.is_empty():
+		RenderingServer.canvas_item_add_triangle_array(get_canvas_item(), _batch_tri_idx, _batch_tri_pts, _batch_tri_cols)
+	if not msl_outline_pts.is_empty():
+		draw_multiline_colors(msl_outline_pts, msl_outline_cols, 1.2)
+	for lbl_item in msl_labels:
+		var lbl_arr: Array = lbl_item
+		draw_string(font, lbl_arr[0] as Vector2, str(lbl_arr[1]), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, lbl_arr[2] as Color)
 
 	# Build 93: draw active linked-salvo rendezvous markers.
 	for lid in link_groups.keys():
@@ -13755,6 +14044,9 @@ func _draw() -> void:
 		if view.has_point(rv_s):
 			draw_arc(rv_s, 10.0, 0.0, TAU, 24, Color(0.5, 0.94, 1.0, 0.65), 1.5)
 			draw_string(font, rv_s + Vector2(12, 4), "RV #%d" % int(lid), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.5, 0.94, 1.0, 0.85))
+	# Build 117: Avoid duplicate mismatched cyan-over-gold beam pass when VectorVfx's HDR NeonCanvas
+	# is rendering beams; draw fallback colored beams only when neon_canvas is absent/inactive.
+	var neon_beams_active := vector_vfx != null and vector_vfx.neon_canvas != null and vector_vfx.neon_canvas.visible
 	for effect in beam_effects:
 		var from_ship: Dictionary = effect["from"]
 		var to_ship: Dictionary = effect["to"]
@@ -13762,13 +14054,15 @@ func _draw() -> void:
 		var b: Vector2 = mid_screen + (Vector2(to_ship["pos"]) - mid_world) * px
 		if not view.intersects(Rect2(a, Vector2.ZERO).expand(b)):
 			continue
-		# Build 75: the beams leave from the side of the hull that faces the target, with a muzzle flash.
 		var shooter_half := _ship_screen_half_length(from_ship, px)
 		a = _muzzle_screen(from_ship, Vector2(to_ship["pos"]), a, float(from_ship["facing"]), shooter_half, _ship_tons(from_ship))
-		var alpha := 1.0 - float(effect["age"]) / float(effect["duration"])
-		for beam_index in range(mini(5, int(effect["count"]))):
-			var offset := Vector2(0, float(beam_index - 2) * 2.0)
-			draw_line(a + offset, b + offset, Color(0.3, 0.85, 1.0, alpha), 2.0)
+		if not neon_beams_active:
+			var alpha := 1.0 - float(effect["age"]) / float(effect["duration"])
+			var is_graser := bool(effect.get("graser", false))
+			var beam_col := Color(1.0, 0.86, 0.35, alpha) if is_graser else Color(0.3, 0.85, 1.0, alpha)
+			for beam_index in range(mini(5, int(effect["count"]))):
+				var offset := Vector2(0, float(beam_index - 2) * 2.0)
+				draw_line(a + offset, b + offset, beam_col, 2.4 if is_graser else 2.0)
 		if not _is_hostile(from_ship) or _detected_ship(from_ship):
 			_draw_muzzle_flash(a, float(effect["age"]), shooter_half)
 	# Build 89: the ECM and point defense rings and tracers are replaced by the light show, drawn over
@@ -13793,8 +14087,10 @@ func _draw() -> void:
 			var estimated := Vector2(e_contact.get("estimated_position", e["pos"]))
 			var lost_screen := mid_screen + (estimated - mid_world) * px
 			var uncertainty := maxf(10.0, float(e_contact.get("uncertainty", 0.0)) * px)
-			draw_arc(lost_screen, uncertainty, 0.0, TAU, 48, Color(1.0, 0.5, 0.3, 0.35), 2.0)
-			draw_string(font, lost_screen + Vector2(10, -10), "LOST: %s" % _shown_name(e), HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(1.0, 0.65, 0.4, 0.7))
+			if VectorVfxType.circle_perimeter_intersects_rect(lost_screen, uncertainty, view):
+				draw_arc(lost_screen, uncertainty, 0.0, TAU, 48, Color(1.0, 0.5, 0.3, 0.35), 2.0)
+			if view.has_point(lost_screen):
+				draw_string(font, lost_screen + Vector2(10, -10), "LOST: %s" % _shown_name(e), HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(1.0, 0.65, 0.4, 0.7))
 	# Build 75: sidewall and wedge shimmers, over the hulls. Not on a contact still drawn as a diamond.
 	for fx in shimmer_effects:
 		var hit_ship: Dictionary = fx["ship"]
@@ -14250,9 +14546,27 @@ func _append_trail_batch(who: String, mid_world: Vector2, mid_screen: Vector2, p
 		prev_s = cur_s
 
 
+func _append_quad_tri(v0: Vector2, v1: Vector2, v2: Vector2, v3: Vector2, col: Color) -> void:
+	var base := _batch_tri_pts.size()
+	_batch_tri_pts.append(v0)
+	_batch_tri_pts.append(v1)
+	_batch_tri_pts.append(v2)
+	_batch_tri_pts.append(v3)
+	_batch_tri_cols.append(col)
+	_batch_tri_cols.append(col)
+	_batch_tri_cols.append(col)
+	_batch_tri_cols.append(col)
+	_batch_tri_idx.append(base)
+	_batch_tri_idx.append(base + 1)
+	_batch_tri_idx.append(base + 2)
+	_batch_tri_idx.append(base)
+	_batch_tri_idx.append(base + 2)
+	_batch_tri_idx.append(base + 3)
+
+
 func _draw_arcs(sh: Dictionary, sc: Vector2, px: float, col: Color) -> void:
 	# Beam firing arcs: the forward and aft hammerheads cover 60 degrees ahead and astern,
-	# the broadsides cover 120 degrees to each side. Drawn to beam range (3 hexes).
+	# the broadsides cover 120 degrees to each side, and station weapon_mount covers 360 degrees.
 	var rad: float = maxf(3.0 * px, 36.0)
 	var f: float = float(sh["facing"])
 	var arcs := {}
@@ -14265,8 +14579,13 @@ func _draw_arcs(sh: Dictionary, sc: Vector2, px: float, col: Color) -> void:
 		var m: Dictionary = sh["data"]["mounts"][mname]
 		if not (m.has("laser_damage") or m.has("graser_damage")):
 			continue
+		var half_deg: float = float(arcs[mname][1])
+		if half_deg >= 180.0:
+			draw_circle(sc, rad, Color(col.r, col.g, col.b, 0.14))
+			draw_arc(sc, rad, 0.0, TAU, 36, Color(col.r, col.g, col.b, 0.6), 1.0)
+			continue
 		var centre: float = float(arcs[mname][0])
-		var half: float = deg_to_rad(float(arcs[mname][1]))
+		var half: float = deg_to_rad(half_deg)
 		var pts := PackedVector2Array([sc])
 		for i in range(25):
 			var a: float = centre - half + (2.0 * half) * float(i) / 24.0
@@ -14608,9 +14927,12 @@ func _draw_wedge_glow(s: Dictionary, tons: int, centre: Vector2, half_len: float
 func _draw_silence(s: Dictionary, sc: Vector2, font: Font) -> void:
 	if _is_hostile(s):
 		return
+	var s_clip := Rect2(-VIEW_MARGIN, -VIEW_MARGIN, size.x + 2.0 * VIEW_MARGIN, size.y + 2.0 * VIEW_MARGIN)
 	if StealthType.active(s):
 		var steel := Color(0.62, 0.74, 0.86)
-		draw_arc(sc, _detect_range(PASSIVE_SHIP_RANGE, s) * last_px, 0.0, TAU, 96, Color(steel, 0.28), 1.0)
+		var dark_r := _detect_range(PASSIVE_SHIP_RANGE, s) * last_px
+		if VectorVfxType.circle_perimeter_intersects_rect(sc, dark_r, s_clip):
+			draw_arc(sc, dark_r, 0.0, TAU, 96, Color(steel, 0.28), 1.0)
 		if StealthType.is_dark(s):
 			draw_string(font, sc + Vector2(12, 32), "DARK", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(steel, 0.95))
 		else:
@@ -14622,7 +14944,9 @@ func _draw_silence(s: Dictionary, sc: Vector2, font: Font) -> void:
 	var violet := Color(0.72, 0.62, 1.0)
 	if SilentRunningType.is_silent(s):
 		if not _is_hostile(s):
-			draw_arc(sc, SilentRunningType.detect_range(PASSIVE_SHIP_RANGE, s) * last_px, 0.0, TAU, 96, Color(violet, 0.18), 1.0)
+			var sil_r := SilentRunningType.detect_range(PASSIVE_SHIP_RANGE, s) * last_px
+			if VectorVfxType.circle_perimeter_intersects_rect(sc, sil_r, s_clip):
+				draw_arc(sc, sil_r, 0.0, TAU, 96, Color(violet, 0.18), 1.0)
 		draw_string(font, sc + Vector2(12, 32), "SILENT", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(violet, 0.9))
 	else:
 		draw_string(font, sc + Vector2(12, 32), "GOING LOUD %d s" % int(ceil(SilentRunningType.wake_left(s, game_time))), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(1.0, 0.72, 0.2, 0.9))
@@ -14776,16 +15100,32 @@ func _fx_step(delta: float) -> void:
 	if fx_sparks.is_empty() and fx_rings.is_empty():
 		return
 	var damp := exp(-FX_DRAG * delta)
-	for p in fx_sparks:
-		p["age"] = float(p["age"]) + delta
-		if float(p["age"]) < 0.0:
-			continue
-		p["off"] = Vector2(p["off"]) + Vector2(p["vel"]) * delta
-		p["vel"] = Vector2(p["vel"]) * damp
-	for r in fx_rings:
-		r["age"] = float(r["age"]) + delta
-	fx_sparks = fx_sparks.filter(func(p) -> bool: return float(p["age"]) < float(p["life"]))
-	fx_rings = fx_rings.filter(func(r) -> bool: return float(r["age"]) < float(r["life"]))
+	var sw := 0
+	for i in range(fx_sparks.size()):
+		var p: Dictionary = fx_sparks[i]
+		var age := float(p["age"]) + delta
+		p["age"] = age
+		if age >= 0.0:
+			var vel := Vector2(p["vel"])
+			p["off"] = Vector2(p["off"]) + vel * delta
+			p["vel"] = vel * damp
+		if age < float(p["life"]):
+			if sw != i:
+				fx_sparks[sw] = p
+			sw += 1
+	if sw < fx_sparks.size():
+		fx_sparks.resize(sw)
+	var rw := 0
+	for i in range(fx_rings.size()):
+		var r: Dictionary = fx_rings[i]
+		var age := float(r["age"]) + delta
+		r["age"] = age
+		if age < float(r["life"]):
+			if rw != i:
+				fx_rings[rw] = r
+			rw += 1
+	if rw < fx_rings.size():
+		fx_rings.resize(rw)
 	queue_redraw()
 
 
@@ -14822,14 +15162,29 @@ func _draw_light_show(mid_world: Vector2, mid_screen: Vector2, px: float) -> voi
 			var rot := 0.0 if int(r["sides"]) >= 10 else float(r["rot0"]) + float(r["spin"]) * age
 			var glow_c := Color(col, 0.22 * alpha)
 			var core_c := Color(col.lightened(0.32), 0.92 * alpha)
-			var prev := c + Vector2.from_angle(rot) * radius
-			for i in range(1, segs + 1):
-				var nxt := c + Vector2.from_angle(rot + TAU * float(i) / float(segs)) * radius
-				ring_pts.append(prev)
-				ring_pts.append(nxt)
-				ring_glow_cols.append(glow_c)
-				ring_core_cols.append(core_c)
-				prev = nxt
+			var unit_pts := VectorVfxType.unit_circle(segs)
+			if absf(rot) < 0.0001:
+				var prev := c + unit_pts[0] * radius
+				for i in range(1, segs + 1):
+					var nxt := c + unit_pts[i] * radius
+					ring_pts.append(prev)
+					ring_pts.append(nxt)
+					ring_glow_cols.append(glow_c)
+					ring_core_cols.append(core_c)
+					prev = nxt
+			else:
+				var cr := cos(rot) * radius
+				var sr := sin(rot) * radius
+				var u0: Vector2 = unit_pts[0]
+				var prev := Vector2(c.x + u0.x * cr - u0.y * sr, c.y + u0.x * sr + u0.y * cr)
+				for i in range(1, segs + 1):
+					var ui: Vector2 = unit_pts[i]
+					var nxt := Vector2(c.x + ui.x * cr - ui.y * sr, c.y + ui.x * sr + ui.y * cr)
+					ring_pts.append(prev)
+					ring_pts.append(nxt)
+					ring_glow_cols.append(glow_c)
+					ring_core_cols.append(core_c)
+					prev = nxt
 		if not ring_pts.is_empty():
 			draw_multiline_colors(ring_pts, ring_glow_cols, 5.5)
 			draw_multiline_colors(ring_pts, ring_core_cols, 1.5)

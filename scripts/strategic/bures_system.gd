@@ -162,6 +162,12 @@ static func _normalize_alloc_dict(alloc: Dictionary, locks: Dictionary, fixed_fi
 		var other_locked := locked_sum - float(alloc.get(fixed_field, 0.0))
 		alloc[fixed_field] = maxf(0.0, 100.0 - other_locked)
 		locked_sum = other_locked + float(alloc[fixed_field])
+	elif fixed_field == "" and locked_sum > 100.0:
+		var l_scale := 100.0 / locked_sum
+		for f in FIELD_ORDER:
+			if bool(locks.get(f, false)):
+				alloc[f] = float(alloc[f]) * l_scale
+		locked_sum = 100.0
 	var target_free := maxf(0.0, 100.0 - locked_sum)
 	if free_fields.is_empty():
 		var total_all := 0.0
@@ -293,55 +299,64 @@ static func monthly_tick(state) -> void:
 			continue
 		var emp: Dictionary = state.empires[fid]
 		var br := ensure_empire_bures(emp, fid)
-		var m_cost := monthly_rd_cost(emp, fid)
-		if m_cost <= 0.05:
-			br["stalled"] = false
-			continue
-		var treas := float(emp.get("treasury", 0.0))
-		if treas < m_cost:
-			if not bool(br.get("stalled", false)) and fid == state.player_faction:
-				state.add_log("BuRes ALERT: Insufficient Treasury (%d Cr) to fund monthly R&D (%d Cr). Labs stalled!" % [roundi(treas), roundi(m_cost)], "alert")
-			br["stalled"] = true
-			continue
-		br["stalled"] = false
-		emp["treasury"] = maxf(0.0, treas - m_cost)
 		var alloc: Dictionary = br["alloc"]
 		var levels: Dictionary = br["levels"]
 		var invested: Dictionary = br["invested"]
 		var discoveries: Array = br["discoveries"]
-		var rp_mult := 1.12 if fid == "manticore" else (1.05 if fid == "andermani" else 1.0)
-		for f in FIELD_ORDER:
-			var lv := int(levels[f])
-			if lv >= MAX_LEVEL:
-				continue
-			var pct := float(alloc[f])
-			if pct <= 0.01:
-				continue
-			var gained_rp := m_cost * (pct / 100.0) * rp_mult
-			var new_inv := float(invested[f]) + gained_rp
-			invested[f] = new_inv
-			var prob := monthly_breakthrough_chance(new_inv, lv)
-			if prob > 0.0 and state.rng.randf() <= prob:
-				var next_lv := lv + 1
-				levels[f] = next_lv
-				var thresh := next_level_threshold(lv)
-				invested[f] = maxf(0.0, (new_inv - thresh) * 0.25)
-				var bt_list: Array = BREAKTHROUGHS.get(f, [])
-				var bt_info: Dictionary = bt_list[mini(lv, bt_list.size() - 1)] if not bt_list.is_empty() else {"name": "Breakthrough Mk.%d" % next_lv, "effect": "+1 tier"}
-				var rec := {
-					"day": int(floor(state.day_float)),
-					"date": state.date_string(),
-					"field": f,
-					"level": next_lv,
-					"name": str(bt_info["name"]),
-					"effect": str(bt_info["effect"]),
-				}
-				discoveries.push_front(rec)
-				if discoveries.size() > 30:
-					discoveries.resize(30)
-				if fid == state.player_faction:
-					var flbl := str((FIELD_DEFS[f] as Dictionary)["short"])
-					state.add_log("BuRes BREAKTHROUGH [%s Lv.%d]: %s — %s!" % [flbl, next_lv, str(bt_info["name"]), str(bt_info["effect"])], "alert")
+		var active_pct := 0.0
+		for f_a in FIELD_ORDER:
+			if int(levels[f_a]) < MAX_LEVEL:
+				active_pct += maxf(0.0, float(alloc[f_a]))
+		var m_cost := monthly_rd_cost(emp, fid)
+		var eff_cost := m_cost * (active_pct / 100.0)
+		var funded := false
+		if eff_cost <= 0.05:
+			br["stalled"] = false
+		else:
+			var treas := float(emp.get("treasury", 0.0))
+			if treas < eff_cost:
+				if not bool(br.get("stalled", false)) and fid == state.player_faction:
+					state.add_log("BuRes ALERT: Insufficient Treasury (%d Cr) to fund monthly R&D (%d Cr). Labs stalled!" % [roundi(treas), roundi(eff_cost)], "alert")
+				br["stalled"] = true
+			else:
+				br["stalled"] = false
+				emp["treasury"] = maxf(0.0, treas - eff_cost)
+				funded = true
+		if not bool(br["stalled"]):
+			var rp_mult := 1.12 if fid == "manticore" else (1.05 if fid == "andermani" else 1.0)
+			for f in FIELD_ORDER:
+				var lv := int(levels[f])
+				if lv >= MAX_LEVEL:
+					continue
+				var pct := float(alloc[f])
+				if funded and pct > 0.01:
+					var gained_rp := m_cost * (pct / 100.0) * rp_mult
+					invested[f] = float(invested[f]) + gained_rp
+				var cur_inv := float(invested[f])
+				if cur_inv <= 0.0:
+					continue
+				var prob := monthly_breakthrough_chance(cur_inv, lv)
+				if prob > 0.0 and state.rng.randf() <= prob:
+					var next_lv := lv + 1
+					levels[f] = next_lv
+					var thresh := next_level_threshold(lv)
+					invested[f] = maxf(0.0, (cur_inv - thresh) * 0.25)
+					var bt_list: Array = BREAKTHROUGHS.get(f, [])
+					var bt_info: Dictionary = bt_list[mini(lv, bt_list.size() - 1)] if not bt_list.is_empty() else {"name": "Breakthrough Mk.%d" % next_lv, "effect": "+1 tier"}
+					var rec := {
+						"day": int(floor(state.day_float)),
+						"date": state.date_string(),
+						"field": f,
+						"level": next_lv,
+						"name": str(bt_info["name"]),
+						"effect": str(bt_info["effect"]),
+					}
+					discoveries.push_front(rec)
+					if discoveries.size() > 30:
+						discoveries.resize(30)
+					if fid == state.player_faction:
+						var flbl := str((FIELD_DEFS[f] as Dictionary)["short"])
+						state.add_log("BuRes BREAKTHROUGH [%s Lv.%d]: %s — %s!" % [flbl, next_lv, str(bt_info["name"]), str(bt_info["effect"])], "alert")
 		# Passive Sensors & Comms sweep can uncover hidden Pirate Bases near owned systems/fleets
 		var sensor_lv := int(levels.get("sensors", 0))
 		if sensor_lv > 0 and fid == state.player_faction:
@@ -349,25 +364,40 @@ static func monthly_tick(state) -> void:
 
 
 static func _run_sensor_pirate_sweep(state, faction_id: String, sensor_lv: int) -> void:
+	var max_hops := 3 if sensor_lv >= 5 else (2 if sensor_lv >= 3 else 1)
 	var detect_chance := 0.14 * float(sensor_lv)
+	var reachable: Dictionary = {}
+	var queue: Array = []
 	for sid in state.systems.keys():
-		var sys: Dictionary = state.systems[sid]
+		var s_str := str(sid)
+		var s_d: Dictionary = state.systems[s_str]
+		var has_presence := (str(s_d.get("owner", "")) == faction_id)
+		if not has_presence:
+			for flt in state.fleets_in_system(s_str):
+				if str((flt as Dictionary).get("faction", "")) == faction_id:
+					has_presence = true
+					break
+		if has_presence:
+			reachable[s_str] = 0
+			queue.append(s_str)
+	var head := 0
+	while head < queue.size():
+		var cur := str(queue[head])
+		head += 1
+		var depth := int(reachable[cur])
+		if depth >= max_hops:
+			continue
+		for nb in state.neighbors_of(cur):
+			var nsid := str(nb["to"])
+			if not reachable.has(nsid):
+				reachable[nsid] = depth + 1
+				queue.append(nsid)
+	for sid in state.systems.keys():
+		var s_str := str(sid)
+		var sys: Dictionary = state.systems[s_str]
 		if not bool(sys.get("pirate_den", false)) or bool(sys.get("den_discovered", false)):
 			continue
-		var near := false
-		for nb in state.neighbors_of(str(sid)):
-			var nsid := str(nb["to"])
-			var nsys: Dictionary = state.systems.get(nsid, {})
-			if str(nsys.get("owner", "")) == faction_id:
-				near = true
-				break
-			for flt in state.fleets_in_system(nsid):
-				if str(flt.get("faction", "")) == faction_id:
-					near = true
-					break
-			if near:
-				break
-		if near and state.rng.randf() <= detect_chance:
+		if reachable.has(s_str) and state.rng.randf() <= detect_chance:
 			sys["den_discovered"] = true
 			state.add_log("BuRes GRAVITIC SWEEP: Long-range sensors unmasked a hidden Pirate Base in %s!" % str(sys["name"]), "alert")
 

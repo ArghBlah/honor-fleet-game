@@ -5,6 +5,7 @@ extends VBoxContainer
 
 const StrategicStateType = preload("res://scripts/strategic/strategic_state.gd")
 const OniType = preload("res://scripts/strategic/oni_system.gd")
+const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
 
 signal changed(msg: String)
 
@@ -23,7 +24,9 @@ var pirate_summary_lbl: Label
 # Mode 2: Covert Operations & Timed Naval Prep Quests
 var ops_root: VBoxContainer
 var op_kind_opt: OptionButton
+var tgt_emp_lbl: Label
 var tgt_emp_opt: OptionButton
+var tgt_sys_lbl: Label
 var tgt_sys_opt: OptionButton
 var fund_opt: OptionButton
 var op_preview_lbl: Label
@@ -147,9 +150,9 @@ func _build_ui() -> void:
 	op_kind_opt.item_selected.connect(func(_i: int) -> void: _update_stage_preview())
 	g.add_child(op_kind_opt)
 
-	var l2 := Label.new()
-	l2.text = "Target Empire:"
-	g.add_child(l2)
+	tgt_emp_lbl = Label.new()
+	tgt_emp_lbl.text = "Target Empire:"
+	g.add_child(tgt_emp_lbl)
 	tgt_emp_opt = OptionButton.new()
 	tgt_emp_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	tgt_emp_opt.item_selected.connect(func(_i: int) -> void:
@@ -158,9 +161,9 @@ func _build_ui() -> void:
 	)
 	g.add_child(tgt_emp_opt)
 
-	var l3 := Label.new()
-	l3.text = "Target System:"
-	g.add_child(l3)
+	tgt_sys_lbl = Label.new()
+	tgt_sys_lbl.text = "Target System:"
+	g.add_child(tgt_sys_lbl)
 	tgt_sys_opt = OptionButton.new()
 	tgt_sys_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	g.add_child(tgt_sys_opt)
@@ -253,6 +256,7 @@ func _sync_mode() -> void:
 func _refresh_target_systems() -> void:
 	if tgt_sys_opt == null or state == null:
 		return
+	var prev_sys := str(_tgt_sys_ids[tgt_sys_opt.selected]) if (tgt_sys_opt.selected >= 0 and tgt_sys_opt.selected < _tgt_sys_ids.size()) else ""
 	tgt_sys_opt.clear()
 	_tgt_sys_ids.clear()
 	if tgt_emp_opt.selected < 0 or tgt_emp_opt.selected >= _tgt_emp_ids.size():
@@ -264,6 +268,10 @@ func _refresh_target_systems() -> void:
 			var y_tag := " [YARD]" if bool(s.get("shipyard", false)) else ""
 			tgt_sys_opt.add_item("%s%s" % [str(s["name"]), y_tag])
 			_tgt_sys_ids.append(str(sid))
+	if prev_sys != "" and _tgt_sys_ids.has(prev_sys):
+		tgt_sys_opt.select(_tgt_sys_ids.find(prev_sys))
+	elif not _tgt_sys_ids.is_empty():
+		tgt_sys_opt.select(0)
 
 
 func _update_stage_preview() -> void:
@@ -276,7 +284,19 @@ func _update_stage_preview() -> void:
 	var odef: Dictionary = OniType.OP_DEFS[ok]
 	var base_odds := OniType.compute_op_odds(state, {"op_kind": ok, "funding_tier": fk, "quest_completed": false})
 	var q_odds := OniType.compute_op_odds(state, {"op_kind": ok, "funding_tier": fk, "quest_completed": true})
-	tgt_sys_opt.disabled = not bool(odef["needs_system"])
+	var is_sweep := (ok == "syndicate_sweep")
+	var dim_col := Color(0.55, 0.58, 0.64, 0.72)
+	tgt_emp_opt.disabled = is_sweep
+	tgt_emp_opt.modulate = dim_col if is_sweep else Color.WHITE
+	tgt_emp_opt.tooltip_text = "Syndicate Sweep targets hidden frontier Pirate Bases rather than a major empire." if is_sweep else "Select rival empire to target."
+	if tgt_emp_lbl != null:
+		tgt_emp_lbl.modulate = dim_col if is_sweep else Color.WHITE
+	var sys_dis := is_sweep or not bool(odef["needs_system"])
+	tgt_sys_opt.disabled = sys_dis
+	tgt_sys_opt.modulate = dim_col if sys_dis else Color.WHITE
+	tgt_sys_opt.tooltip_text = "Syndicate Sweep searches frontier pirate dens automatically — no target system needed." if is_sweep else ("Not required for empire-wide R&D espionage." if sys_dis else "Select target enemy star system.")
+	if tgt_sys_lbl != null:
+		tgt_sys_lbl.modulate = dim_col if sys_dis else Color.WHITE
 	op_preview_lbl.text = "%s\nBase Odds: %d%% Success / %d%% Blown-Cover Risk  ->  With Naval Prep Quest: %d%% Success / %d%% Risk!" % [
 		str(odef["desc"]), int(base_odds["success_pct"]), int(base_odds["risk_pct"]), int(q_odds["success_pct"]), int(q_odds["risk_pct"])]
 
@@ -304,8 +324,10 @@ func refresh(st: StrategicStateType) -> void:
 
 	if active_mode == "dossiers":
 		_refresh_dossiers()
+		GameSettingsType.apply_scale_to_tree(dos_root)
 	else:
 		_refresh_ops(pf)
+		GameSettingsType.apply_scale_to_tree(ops_root)
 
 
 func _refresh_dossiers() -> void:

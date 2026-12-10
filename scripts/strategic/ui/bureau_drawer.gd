@@ -31,7 +31,9 @@ var state: StrategicStateType
 var active_tab := "bupers"
 var tab_btns: Dictionary = {}
 var panels: Dictionary = {}
+var header_bar: HBoxContainer
 var feedback_lbl: Label
+var _last_header_scale := -1.0
 
 
 func _init() -> void:
@@ -69,11 +71,12 @@ func _build_ui() -> void:
 	var bar := HBoxContainer.new()
 	bar.add_theme_constant_override("separation", 8)
 	root.add_child(bar)
+	header_bar = bar
 
 	for tid in TAB_ORDER:
 		var tb := Button.new()
 		tb.text = str(TAB_LABELS[tid])
-		tb.custom_minimum_size = Vector2(108.0, 32.0)
+		tb.custom_minimum_size = Vector2(96.0, 32.0)
 		var cap_t := str(tid)
 		tb.pressed.connect(func() -> void: open_tab(cap_t))
 		bar.add_child(tb)
@@ -81,7 +84,11 @@ func _build_ui() -> void:
 
 	feedback_lbl = Label.new()
 	feedback_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	feedback_lbl.custom_minimum_size = Vector2(40.0, 0.0)
+	feedback_lbl.clip_text = true
+	feedback_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	feedback_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	feedback_lbl.mouse_filter = Control.MOUSE_FILTER_STOP
 	feedback_lbl.add_theme_color_override("font_color", Color(1.0, 0.90, 0.45))
 	bar.add_child(feedback_lbl)
 
@@ -124,6 +131,19 @@ func _build_ui() -> void:
 		content.add_child(pn)
 
 
+func reset_for_state(st: StrategicStateType) -> void:
+	state = st
+	visible = false
+	if feedback_lbl != null:
+		feedback_lbl.text = ""
+		feedback_lbl.tooltip_text = ""
+	for tid in TAB_ORDER:
+		if panels.has(tid):
+			var pn: Control = panels[tid]
+			if pn != null and pn.has_method("reset_for_state"):
+				pn.call("reset_for_state", st)
+
+
 func open_tab(tab_id: String, st: StrategicStateType = null) -> void:
 	if st != null:
 		state = st
@@ -131,6 +151,7 @@ func open_tab(tab_id: String, st: StrategicStateType = null) -> void:
 		active_tab = tab_id
 	visible = true
 	feedback_lbl.text = ""
+	feedback_lbl.tooltip_text = ""
 	refresh_active()
 
 
@@ -151,23 +172,36 @@ func close_drawer() -> void:
 	closed.emit()
 
 
+func refresh(st: StrategicStateType = null) -> void:
+	if not visible:
+		if st != null:
+			state = st
+		return
+	refresh_active(st)
+
+
 func refresh_active(st: StrategicStateType = null) -> void:
 	if st != null:
 		state = st
-	if state == null:
+	if state == null or not visible:
 		return
 	for tid in TAB_ORDER:
 		var is_cur: bool = (str(tid) == active_tab)
 		(panels[tid] as Control).visible = is_cur
 		(tab_btns[tid] as Button).modulate = Color(0.45, 1.0, 0.72) if is_cur else Color(0.78, 0.84, 0.92)
-	var cur_panel = panels[active_tab]
+	var cur_panel: Control = panels.get(active_tab, null)
 	if cur_panel != null and cur_panel.has_method("refresh"):
-		cur_panel.refresh(state)
-	GameSettingsType.apply_scale_to_tree(self)
+		cur_panel.call("refresh", state)
+		GameSettingsType.apply_scale_to_tree(cur_panel)
+	var sc := GameSettingsType.text_scale()
+	if header_bar != null and not is_equal_approx(sc, _last_header_scale):
+		_last_header_scale = sc
+		GameSettingsType.apply_scale_to_tree(header_bar)
 
 
 func _on_panel_changed(msg: String) -> void:
 	if msg != "":
 		feedback_lbl.text = msg
+		feedback_lbl.tooltip_text = msg
 	refresh_active()
 	state_changed.emit(msg)

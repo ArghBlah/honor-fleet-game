@@ -11,6 +11,7 @@ signal changed(msg: String)
 
 var state: StrategicStateType
 var updating_ui := false
+var _dragging_rd := false
 
 var stmt_box: RichTextLabel
 var rd_slider: HSlider
@@ -81,11 +82,21 @@ func _build_ui() -> void:
 	rd_slider.max_value = BuResType.MAX_RD_BUDGET_PCT
 	rd_slider.step = 1.0
 	rd_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rd_slider.drag_started.connect(func() -> void:
+		_dragging_rd = true
+	)
 	rd_slider.value_changed.connect(func(v: float) -> void:
 		if updating_ui or state == null:
 			return
 		BuResType.set_rd_budget_pct(state, state.player_faction, v)
-		changed.emit("")
+		_refresh_statement_and_rd()
+		if not _dragging_rd:
+			changed.emit("")
+	)
+	rd_slider.drag_ended.connect(func(val_changed: bool) -> void:
+		_dragging_rd = false
+		if val_changed and state != null:
+			changed.emit("")
 	)
 	rd_row.add_child(rd_slider)
 	rd_val_lbl = Label.new()
@@ -136,10 +147,7 @@ func _build_ui() -> void:
 	hv.add_child(history_box)
 
 
-func refresh(st: StrategicStateType) -> void:
-	state = st
-	if state == null or stmt_box == null:
-		return
+func _refresh_statement_and_rd() -> Dictionary:
 	updating_ui = true
 	var pf := state.player_faction
 	var emp: Dictionary = state.empires[pf]
@@ -169,8 +177,21 @@ func refresh(st: StrategicStateType) -> void:
 	]))
 
 	var br := BuResType.ensure_empire_bures(emp, pf)
-	rd_slider.value = float(br["rd_budget_pct"])
+	if not _dragging_rd:
+		rd_slider.value = float(br["rd_budget_pct"])
 	rd_val_lbl.text = "%d%% (%d/yr)" % [roundi(float(br["rd_budget_pct"])), roundi(float(p["rd_annual_cr"]))]
+	updating_ui = false
+	return p
+
+
+func refresh(st: StrategicStateType) -> void:
+	state = st
+	if state == null or stmt_box == null:
+		return
+	var pf := state.player_faction
+	var emp: Dictionary = state.empires[pf]
+	var p := _refresh_statement_and_rd()
+	updating_ui = true
 
 	for ch in acad_row.get_children():
 		ch.queue_free()

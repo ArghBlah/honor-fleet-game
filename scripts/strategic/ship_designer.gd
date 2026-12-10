@@ -130,6 +130,9 @@ const ROW_BANDS := [
 	{"roll": "19-20", "width": 9},
 ]
 
+static var _pilot_json_cache: Dictionary = {}
+static var _eval_cache: Dictionary = {}
+
 
 static func hull_frame_of(class_id: String, custom_designs: Dictionary = {}) -> String:
 	if custom_designs.has(class_id):
@@ -182,15 +185,20 @@ static func make_default_design(hull_frame: String, faction_id: String = "mantic
 
 
 static func load_book_pilot_json(class_id: String) -> Dictionary:
+	if _pilot_json_cache.has(class_id):
+		return (_pilot_json_cache[class_id] as Dictionary).duplicate(true)
 	var path := str(BOOK_CLASS_PILOT_PATHS.get(class_id, ""))
 	if path == "" or not FileAccess.file_exists(path):
+		_pilot_json_cache[class_id] = {}
 		return {}
 	var f := FileAccess.open(path, FileAccess.READ)
 	if f == null:
 		return {}
 	var parsed = JSON.parse_string(f.get_as_text())
 	f.close()
-	return parsed if typeof(parsed) == TYPE_DICTIONARY else {}
+	var res: Dictionary = parsed if typeof(parsed) == TYPE_DICTIONARY else {}
+	_pilot_json_cache[class_id] = res.duplicate(true)
+	return res
 
 
 static func clone_from_book_class(class_id: String, faction_id: String = "manticore") -> Dictionary:
@@ -271,6 +279,23 @@ static func sanitize_design(raw: Dictionary, emp: Dictionary = {}) -> Dictionary
 
 
 static func evaluate_design(design: Dictionary, emp: Dictionary = {}) -> Dictionary:
+	var def_t := 1 if BuResType.field_level(emp, "defenses") >= 2 else 0
+	var prop_t := 1 if BuResType.field_level(emp, "propulsion") >= 2 else 0
+	var eng_t := 1 if BuResType.field_level(emp, "energy") >= 2 else 0
+	var msl_t := 1 if BuResType.field_level(emp, "missiles") >= 2 else 0
+	var ck := "%s|%s|%s|%s|%s|%d,%d,%d,%d,%d,%d|%d,%d,%d,%d,%d,%d,%d,%d,%d|%d%d%d%d" % [
+		str(design.get("id", "")), str(design.get("name", "")), str(design.get("faction", "")),
+		str(design.get("hull_frame", "")), str(design.get("architecture", "")),
+		int(design.get("broadside_missiles", 4)), int(design.get("broadside_lasers", 2)), int(design.get("broadside_grasers", 0)),
+		int(design.get("chase_missiles", 1)), int(design.get("chase_lasers", 1)), int(design.get("chase_grasers", 0)),
+		int(design.get("salvo_depth", 18)), int(design.get("cm_depth", 2)),
+		int(design.get("pd_clusters", 3)), int(design.get("cm_launchers", 3)),
+		int(design.get("ecm_suite", 2)), int(design.get("decoys", 2)),
+		int(design.get("sidewall_tier", 2)), int(design.get("core_armor", 1)), int(design.get("drive_tier", 1)),
+		def_t, prop_t, eng_t, msl_t,
+	]
+	if _eval_cache.has(ck):
+		return (_eval_cache[ck] as Dictionary).duplicate(true)
 	var d := sanitize_design(design, emp)
 	var hf := str(d["hull_frame"])
 	var fdef: Dictionary = HULL_FRAMES[hf]
@@ -331,7 +356,7 @@ static func evaluate_design(design: Dictionary, emp: Dictionary = {}) -> Diction
 	elif total_launchers + 2 * (bl + bg + clw + cgw) <= 0:
 		err_msg = "Warship must carry at least one offensive weapon mount."
 
-	return {
+	var res := {
 		"valid": valid,
 		"error": err_msg,
 		"design": d,
@@ -360,6 +385,10 @@ static func evaluate_design(design: Dictionary, emp: Dictionary = {}) -> Diction
 		"min_yard_tier": int(fdef["min_yard_tier"]),
 		"slip_weight": int(fdef["slip_weight"]),
 	}
+	if _eval_cache.size() >= 256:
+		_eval_cache.clear()
+	_eval_cache[ck] = res.duplicate(true)
+	return res
 
 
 # Procedurally generates an authentic, symmetrical 11-row x 19-column SITS hit-location table.
@@ -481,15 +510,20 @@ static func _desc_track(start_val: int, count: int) -> Array:
 
 static func _range_bands_for_missile_size(msize: int) -> Array:
 	var scale_ext := 0 if msize <= 4 else (3 if msize <= 6 else (6 if msize <= 7 else 9))
+	var b6_max := 20 + int(scale_ext / 2)
+	var b7_min := 21 + int(scale_ext / 2)
+	var b7_max := 26 + scale_ext
+	var b8_min := 27 + scale_ext
+	var b8_max := 32 + scale_ext
 	return [
 		{"band": 1, "range": "0-1", "min": 0, "max": 1, "base_mql": 6, "salvos": ["early", "middle", "late"]},
 		{"band": 2, "range": "2-4", "min": 2, "max": 4, "base_mql": 4, "salvos": ["early", "middle", "late"]},
 		{"band": 3, "range": "5-6", "min": 5, "max": 6, "base_mql": 5, "salvos": ["early", "middle", "late"]},
 		{"band": 4, "range": "7-10", "min": 7, "max": 10, "base_mql": 6, "salvos": ["middle", "late"]},
 		{"band": 5, "range": "11-15", "min": 11, "max": 15, "base_mql": 7, "salvos": ["middle", "late"]},
-		{"band": 6, "range": "16-20", "min": 16, "max": 20 + int(scale_ext / 2), "base_mql": 8, "salvos": ["middle", "late"]},
-		{"band": 7, "range": "21-26", "min": 21 + int(scale_ext / 2), "max": 26 + scale_ext, "base_mql": 9, "salvos": ["late"]},
-		{"band": 8, "range": "27-32", "min": 27 + scale_ext, "max": 32 + scale_ext, "base_mql": 10, "salvos": ["late"]},
+		{"band": 6, "range": "16-%d" % b6_max, "min": 16, "max": b6_max, "base_mql": 8, "salvos": ["middle", "late"]},
+		{"band": 7, "range": "%d-%d" % [b7_min, b7_max], "min": b7_min, "max": b7_max, "base_mql": 9, "salvos": ["late"]},
+		{"band": 8, "range": "%d-%d" % [b8_min, b8_max], "min": b8_min, "max": b8_max, "base_mql": 10, "salvos": ["late"]},
 	]
 
 

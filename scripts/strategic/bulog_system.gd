@@ -99,7 +99,7 @@ static func init_systems(state) -> void:
 			foc = "balanced"
 		s["prod_focus"] = foc
 		var oline := str(s.get("ordnance_line", ""))
-		if not ORDNANCE_LINE_DEFS.has(oline):
+		if oline != "custom" and not ORDNANCE_LINE_DEFS.has(oline):
 			# Capital/shipyard worlds default to Balanced Mix; secondary worlds default to Standard
 			oline = "mixed" if bool(s.get("shipyard", false)) else "standard"
 		s["ordnance_line"] = oline
@@ -165,15 +165,42 @@ static func set_system_ordnance_pct(state, faction_id: String, sys_id: String, m
 	return {"ok": true, "alloc": alloc, "msg": "%s %s production set to %d%%." % [str(s["name"]), MissileTypesType.display_name(missile_type), roundi(float(alloc[missile_type]))]}
 
 
+static func default_ship_stocks(mag_cap: int, faction_id: String = "") -> Dictionary:
+	if faction_id == "pirates":
+		var cap := maxi(0, mag_cap)
+		if cap <= 0:
+			return MissileTypesType.empty_stocks()
+		var ext_n := roundi(float(cap) * 0.02)
+		var stl_n := roundi(float(cap) * 0.02)
+		var ew_n := roundi(float(cap) * 0.01)
+		var prb_n := roundi(float(cap) * 0.01)
+		var spec_tot := ext_n + stl_n + ew_n + prb_n
+		if spec_tot > cap:
+			ext_n = 0
+			stl_n = 0
+			ew_n = 0
+			prb_n = 0
+			spec_tot = 0
+		return {
+			"standard": maxi(0, cap - spec_tot),
+			"extended": ext_n,
+			"stealth": stl_n,
+			"ew": ew_n,
+			"probe": prb_n,
+		}
+	return MissileTypesType.default_ship_stocks(mag_cap)
+
+
 static func ensure_missile_stocks(emp: Dictionary) -> Dictionary:
 	if emp.is_empty():
 		return MissileTypesType.empty_stocks()
 	if not emp.has("missile_stocks") or typeof(emp["missile_stocks"]) != TYPE_DICTIONARY or (emp["missile_stocks"] as Dictionary).is_empty():
 		var legacy_tot := maxi(0, int(emp.get("missiles", 1500)))
-		var ext_n := roundi(float(legacy_tot) * 0.10)
-		var stl_n := roundi(float(legacy_tot) * 0.07)
-		var ew_n := roundi(float(legacy_tot) * 0.06)
-		var prb_n := roundi(float(legacy_tot) * 0.05)
+		var is_pirate := str(emp.get("id", "")) == "pirates"
+		var ext_n := roundi(float(legacy_tot) * (0.02 if is_pirate else 0.10))
+		var stl_n := roundi(float(legacy_tot) * (0.02 if is_pirate else 0.07))
+		var ew_n := roundi(float(legacy_tot) * (0.01 if is_pirate else 0.06))
+		var prb_n := roundi(float(legacy_tot) * (0.01 if is_pirate else 0.05))
 		var std_n := maxi(0, legacy_tot - ext_n - stl_n - ew_n - prb_n)
 		emp["missile_stocks"] = {
 			"standard": std_n,
@@ -236,18 +263,24 @@ static func ship_magazine_capacity(state, ship: Dictionary) -> int:
 		var cd: Dictionary = state.custom_designs[cid]
 		var tubes := int(cd.get("broadside_missiles", 4)) * 2 + int(cd.get("chase_missiles", 0)) * 2
 		var depth := int(cd.get("salvo_depth", 16))
-		return maxi(32, tubes * depth)
+		var fid := str(cd.get("faction", state.player_faction))
+		var emp: Dictionary = state.empires.get(fid, {})
+		var mag_density := 1.15 if BuResType.field_level(emp, "missiles") >= 2 else 1.0
+		return maxi(32, roundi(float(tubes * depth) * mag_density))
 	return int(CLASS_MAG_CAPACITY.get(cid, 180))
 
 
-static func ensure_ship_ordnance(state, ship: Dictionary) -> Dictionary:
+static func ensure_ship_ordnance(state, ship: Dictionary, faction_id: String = "") -> Dictionary:
 	var cap := ship_magazine_capacity(state, ship)
 	if cap <= 0:
 		ship["ordnance"] = MissileTypesType.empty_stocks()
 		return ship["ordnance"] as Dictionary
+	var fid := faction_id if faction_id != "" else str(ship.get("faction", ""))
+	if fid == "" and str(ship.get("name", "")).begins_with("CRS "):
+		fid = "pirates"
 	if not ship.has("ordnance") or typeof(ship["ordnance"]) != TYPE_DICTIONARY or (ship["ordnance"] as Dictionary).is_empty():
 		var fill := roundi(float(cap) * clampf(float(ship.get("mag_pct", 100.0)), 0.0, 100.0) / 100.0)
-		ship["ordnance"] = MissileTypesType.default_ship_stocks(fill)
+		ship["ordnance"] = default_ship_stocks(fill, fid)
 	else:
 		ship["ordnance"] = MissileTypesType.sanitize_stocks(ship["ordnance"] as Dictionary, cap)
 		var expected_m := roundi(float(cap) * clampf(float(ship.get("mag_pct", 100.0)), 0.0, 100.0) / 100.0)
@@ -257,7 +290,7 @@ static func ensure_ship_ordnance(state, ship: Dictionary) -> Dictionary:
 			if expected_m <= 0:
 				ship["ordnance"] = MissileTypesType.empty_stocks()
 			elif cur_tot <= 0:
-				ship["ordnance"] = MissileTypesType.default_ship_stocks(expected_m)
+				ship["ordnance"] = default_ship_stocks(expected_m, fid)
 			else:
 				var sc := float(expected_m) / float(cur_tot)
 				for mt in MissileTypesType.ORDER:
@@ -414,14 +447,15 @@ static func resupply_fleet_now(state, faction_id: String, fleet_id: String) -> D
 	for sh in (flt.get("ships", []) as Array):
 		var s_dict: Dictionary = sh
 		var cap := ship_magazine_capacity(state, s_dict)
-		var ord := ensure_ship_ordnance(state, s_dict)
+		var ord := ensure_ship_ordnance(state, s_dict, faction_id)
 		var cur_tot := MissileTypesType.total_stocks(ord)
 		var m_def := maxi(0, cap - cur_tot)
 		var c_def := maxf(0.0, 100.0 - float(s_dict.get("cm_pct", 100.0)))
 		if m_def <= 0 and c_def <= 0.5:
 			continue
-		var target_mix := MissileTypesType.default_ship_stocks(cap)
+		var target_mix := default_ship_stocks(cap, faction_id)
 		var loaded_this := 0
+		var cm_rearmed := false
 		for mt in MissileTypesType.ORDER:
 			var want := maxi(0, int(target_mix[mt]) - int(ord.get(mt, 0)))
 			if want <= 0:
@@ -440,12 +474,28 @@ static func resupply_fleet_now(state, faction_id: String, fleet_id: String) -> D
 			loaded_this += fill_s
 		if c_def > 0.5:
 			var cm_need := maxi(5, roundi(c_def * 0.35))
-			var cm_take := mini(cm_need, int(emp_stocks.get("standard", 0)))
-			if cm_take > 0:
-				emp_stocks["standard"] = int(emp_stocks["standard"]) - cm_take
-				s_dict["cm_pct"] = minf(100.0, float(s_dict.get("cm_pct", 100.0)) + c_def * (float(cm_take) / float(cm_need)))
-				loaded_this += cm_take
-		if loaded_this > 0:
+			var cm_paid := mini(cm_need, int(emp_stocks.get("standard", 0)))
+			if cm_paid > 0:
+				emp_stocks["standard"] = int(emp_stocks["standard"]) - cm_paid
+				loaded_this += cm_paid
+			if cm_paid < cm_need and int(emp.get("spares", 0)) > 0:
+				var sp_need := maxi(1, ceili(float(cm_need - cm_paid) / 4.0))
+				var sp_take := mini(sp_need, int(emp["spares"]))
+				emp["spares"] = int(emp["spares"]) - sp_take
+				cm_paid = mini(cm_need, cm_paid + sp_take * 4)
+			if cm_paid < cm_need:
+				for mt_fb in ["probe", "extended", "ew", "stealth"]:
+					if cm_paid >= cm_need:
+						break
+					var fb_take := mini(cm_need - cm_paid, int(emp_stocks.get(mt_fb, 0)))
+					if fb_take > 0:
+						emp_stocks[mt_fb] = int(emp_stocks[mt_fb]) - fb_take
+						cm_paid += fb_take
+						loaded_this += fb_take
+			if cm_paid > 0:
+				s_dict["cm_pct"] = minf(100.0, float(s_dict.get("cm_pct", 100.0)) + c_def * (float(cm_paid) / float(cm_need)))
+				cm_rearmed = true
+		if loaded_this > 0 or cm_rearmed:
 			s_dict["ordnance"] = ord
 			s_dict["mag_pct"] = clampf(100.0 * float(MissileTypesType.total_stocks(ord)) / float(maxi(1, cap)), 0.0, 100.0)
 			total_used += loaded_this
@@ -454,6 +504,14 @@ static func resupply_fleet_now(state, faction_id: String, fleet_id: String) -> D
 	if ships_rearmed == 0:
 		return {"ok": false, "msg": "%s magazines are already full (or missile stockpiles are empty)." % str(flt["name"])}
 	return {"ok": true, "msg": "Rearmed %d ship(s) in %s using %d missiles." % [ships_rearmed, str(flt["name"]), total_used]}
+
+
+static func system_yard_mult(sys: Dictionary) -> float:
+	var foc_id := str(sys.get("prod_focus", "balanced"))
+	var f_spec: Dictionary = FOCUS_DEFS.get(foc_id, FOCUS_DEFS["balanced"])
+	var raid_spr_mo := clampi(int(sys.get("raid_spr_months", 0)), 0, 12)
+	var raid_yard_mult := 0.65 if raid_spr_mo > 0 else 1.0
+	return float(f_spec["yard_mult"]) * raid_yard_mult
 
 
 static func system_monthly_output(state, sys: Dictionary, faction_id: String) -> Dictionary:

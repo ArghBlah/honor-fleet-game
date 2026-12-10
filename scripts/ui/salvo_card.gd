@@ -4,6 +4,7 @@ class_name SalvoCard
 extends Control
 
 const ShipMeterType = preload("res://scripts/ui/meter.gd")
+const MissileTypesType = preload("res://scripts/combat/missile_types.gd")
 
 const CARD_BG := Color(0.05, 0.08, 0.12, 0.92)
 const EDGE := Color(0.3, 0.55, 0.7, 0.8)
@@ -104,7 +105,21 @@ func _draw() -> void:
 
 	_section(font, 252.0, 264.0, "CONTACT", str(data.get("contact", "")))
 	var badge_x := 12.0
-	if bool(data.get("probe", false)):
+	var mtype := str(data.get("missile_type", "standard"))
+	var mtag := MissileTypesType.short_tag(mtype)
+	if mtag != "":
+		var mt_col := FRIENDLY_COLOR
+		match mtype:
+			"extended":
+				mt_col = Color(0.45, 0.95, 1.0)
+			"stealth":
+				mt_col = Color(0.75, 0.62, 1.0)
+			"ew":
+				mt_col = Color(0.86, 0.52, 1.0)
+			"probe":
+				mt_col = WARN_COLOR
+		badge_x = _badge(font, badge_x, 280.0, mtag, mt_col)
+	if bool(data.get("probe", false)) and mtag != "PRB":
 		badge_x = _badge(font, badge_x, 280.0, "PROBE", WARN_COLOR)
 	if bool(data.get("ballistic", false)):
 		badge_x = _badge(font, badge_x, 280.0, "BALLISTIC", WARN_COLOR)

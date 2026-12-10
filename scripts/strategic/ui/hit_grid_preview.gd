@@ -43,7 +43,6 @@ var _last_ch := 12.0
 func _init() -> void:
 	custom_minimum_size = Vector2(310.0, 178.0)
 	mouse_filter = Control.MOUSE_FILTER_STOP
-	tooltip_text = "Hover over any cell inside the ship silhouette to inspect that internal system."
 
 
 func set_rows(rows: Array) -> void:
@@ -80,34 +79,47 @@ func _notification(what: int) -> void:
 		if hover_row >= 0 or hover_col >= 0:
 			hover_row = -1
 			hover_col = -1
-			tooltip_text = "Hover over any cell inside the ship silhouette to inspect that internal system."
 			queue_redraw()
+
+
+func _cell_at(at_pos: Vector2) -> Dictionary:
+	if grid_rows.is_empty():
+		return {}
+	var ri := int(floor((at_pos.y - _last_pad) / maxf(1.0, _last_ch)))
+	var ci_abs := int(floor((at_pos.x - _last_pad) / maxf(1.0, _last_cw)))
+	if ri < 0 or ri >= grid_rows.size():
+		return {}
+	var rd: Dictionary = grid_rows[ri]
+	var cells: Array = rd.get("cells", rd.get("locations", []))
+	var offset := floori(float(FULL_COLS - cells.size()) / 2.0)
+	var local_c := ci_abs - offset
+	if local_c < 0 or local_c >= cells.size():
+		return {}
+	return {
+		"row": ri,
+		"col": ci_abs,
+		"code": str(cells[local_c]),
+		"roll": str(rd.get("roll", "%d" % (ri + 1))),
+	}
+
+
+func _get_tooltip(at_position: Vector2) -> String:
+	var hit := _cell_at(at_position)
+	if hit.is_empty():
+		return "Hover over any cell inside the ship silhouette to inspect that internal system."
+	return "%s\n[Row %s · Column %d]" % [code_description(str(hit["code"])), str(hit["roll"]), int(hit["col"]) + 2]
 
 
 func _gui_input(event: InputEvent) -> void:
 	if grid_rows.is_empty() or not (event is InputEventMouseMotion):
 		return
 	var mm: InputEventMouseMotion = event
-	var ri := int(floor((mm.position.y - _last_pad) / maxf(1.0, _last_ch)))
-	var ci_abs := int(floor((mm.position.x - _last_pad) / maxf(1.0, _last_cw)))
-	var new_r := -1
-	var new_c := -1
-	var new_tip := "Hover over any cell inside the ship silhouette to inspect that internal system."
-	if ri >= 0 and ri < grid_rows.size():
-		var rd: Dictionary = grid_rows[ri]
-		var cells: Array = rd.get("cells", rd.get("locations", []))
-		var offset := floori(float(FULL_COLS - cells.size()) / 2.0)
-		var local_c := ci_abs - offset
-		if local_c >= 0 and local_c < cells.size():
-			new_r = ri
-			new_c = ci_abs
-			var code := str(cells[local_c])
-			var roll_lbl := str(rd.get("roll", "%d" % (ri + 1)))
-			new_tip = "%s\n[Row %s · Column %d]" % [code_description(code), roll_lbl, ci_abs + 2]
+	var hit := _cell_at(mm.position)
+	var new_r := int(hit["row"]) if not hit.is_empty() else -1
+	var new_c := int(hit["col"]) if not hit.is_empty() else -1
 	if new_r != hover_row or new_c != hover_col:
 		hover_row = new_r
 		hover_col = new_c
-		tooltip_text = new_tip
 		queue_redraw()
 
 

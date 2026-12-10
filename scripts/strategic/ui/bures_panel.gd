@@ -9,6 +9,8 @@ signal changed(msg: String)
 
 var state: StrategicStateType
 var updating_ui := false
+var _dragging_budget := false
+var _dragging_fields: Dictionary = {}
 
 var budget_lbl: Label
 var budget_slider: HSlider
@@ -72,11 +74,21 @@ func _build_ui() -> void:
 	budget_slider.max_value = BuResType.MAX_RD_BUDGET_PCT
 	budget_slider.step = 1.0
 	budget_slider.custom_minimum_size = Vector2(200.0, 0.0)
+	budget_slider.drag_started.connect(func() -> void:
+		_dragging_budget = true
+	)
 	budget_slider.value_changed.connect(func(v: float) -> void:
 		if updating_ui or state == null:
 			return
 		BuResType.set_rd_budget_pct(state, state.player_faction, v)
-		changed.emit("")
+		_refresh_slider_readouts()
+		if not _dragging_budget:
+			changed.emit("")
+	)
+	budget_slider.drag_ended.connect(func(val_changed: bool) -> void:
+		_dragging_budget = false
+		if val_changed and state != null:
+			changed.emit("")
 	)
 	top.add_child(budget_slider)
 
@@ -157,11 +169,21 @@ func _build_ui() -> void:
 		sl.step = 1.0
 		sl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		var cap_f := str(f)
+		sl.drag_started.connect(func() -> void:
+			_dragging_fields[cap_f] = true
+		)
 		sl.value_changed.connect(func(v: float) -> void:
 			if updating_ui or state == null:
 				return
 			BuResType.set_field_alloc(state, state.player_faction, cap_f, v)
-			changed.emit("")
+			_refresh_slider_readouts()
+			if not bool(_dragging_fields.get(cap_f, false)):
+				changed.emit("")
+		)
+		sl.drag_ended.connect(func(val_changed: bool) -> void:
+			_dragging_fields[cap_f] = false
+			if val_changed and state != null:
+				changed.emit("")
 		)
 		s_row.add_child(sl)
 		var pct_l := Label.new()
@@ -207,8 +229,7 @@ func _build_ui() -> void:
 	lv_log.add_child(log_box)
 
 
-func refresh(st: StrategicStateType) -> void:
-	state = st
+func _refresh_slider_readouts() -> void:
 	if state == null or budget_slider == null:
 		return
 	updating_ui = true
@@ -218,7 +239,8 @@ func refresh(st: StrategicStateType) -> void:
 	var rd_pct := float(br["rd_budget_pct"])
 	var m_cost := BuResType.monthly_rd_cost(emp, pf)
 	budget_lbl.text = "R&D Allocation: %d%% of Base Budget (%d Cr/mo · %d Cr/yr)" % [roundi(rd_pct), roundi(m_cost), roundi(m_cost * 12.0)]
-	budget_slider.value = rd_pct
+	if not _dragging_budget:
+		budget_slider.value = rd_pct
 	stall_lbl.visible = bool(br.get("stalled", false))
 
 	var alloc: Dictionary = br["alloc"]
@@ -232,7 +254,8 @@ func refresh(st: StrategicStateType) -> void:
 		var inv := float(invested[f])
 		var locked := bool(locks[f])
 		(w["lv"] as Label).text = "Lv %d/%d" % [lv, BuResType.MAX_LEVEL]
-		(w["slider"] as HSlider).value = pct
+		if not bool(_dragging_fields.get(str(f), false)):
+			(w["slider"] as HSlider).value = pct
 		(w["slider"] as HSlider).editable = not locked
 		(w["pct"] as Label).text = "%d%%" % roundi(pct)
 		(w["lock"] as CheckBox).button_pressed = locked
@@ -241,7 +264,17 @@ func refresh(st: StrategicStateType) -> void:
 		var bl: Label = w["band"]
 		bl.text = "Momentum: %s   (Funding: %.1f RP/mo)" % [band, rp_mo]
 		bl.add_theme_color_override("font_color", _band_color(band))
+	updating_ui = false
 
+
+func refresh(st: StrategicStateType) -> void:
+	state = st
+	if state == null or budget_slider == null:
+		return
+	_refresh_slider_readouts()
+	var pf := state.player_faction
+	var emp: Dictionary = state.empires[pf]
+	var br := BuResType.ensure_empire_bures(emp, pf)
 	var disc: Array = br["discoveries"]
 	if disc.is_empty():
 		log_box.text = "[color=#7f94aa]No breakthroughs yet. Fund BuRes labs and advance campaign months to trigger discoveries.[/color]"
@@ -253,4 +286,3 @@ func refresh(st: StrategicStateType) -> void:
 			lines.append("[color=#7a8fa6][%s][/color] [color=#ffd266][b]%s Lv.%d — %s:[/b][/color] %s" % [
 				str(d["date"]), fshort, int(d["level"]), str(d["name"]), str(d["effect"])])
 		log_box.text = "\n".join(lines)
-	updating_ui = false

@@ -260,19 +260,60 @@ static func mount_ammo(ship: Dictionary, mount: String) -> int:
 
 
 # Removes up to n missiles from a mount (or the shared total). Returns how many were removed.
+# Never inflates ship["magazine"] above its starting value even if mount_mags was out of sync.
 static func take_ammo(ship: Dictionary, mount: String, n: int) -> int:
+	var has_mag := ship.has("magazine")
+	var before_mag := maxi(0, int(ship.get("magazine", 0)))
+	var want := maxi(0, n)
 	var mags: Dictionary = ship.get("mount_mags", {})
 	if mags.has(mount):
-		var taken := mini(maxi(0, n), int(mags[mount]))
-		mags[mount] = int(mags[mount]) - taken
+		var mount_avail := maxi(0, int(mags[mount]))
+		var cap := mini(mount_avail, before_mag) if has_mag else mount_avail
+		var taken := mini(want, cap)
+		mags[mount] = mount_avail - taken
 		var total := 0
 		for key in mags.keys():
-			total += int(mags[key])
-		ship["magazine"] = total
+			total += maxi(0, int(mags[key]))
+		ship["magazine"] = mini(before_mag - taken, total) if has_mag else total
 		return taken
-	var shared := mini(maxi(0, n), int(ship.get("magazine", 0)))
-	ship["magazine"] = int(ship.get("magazine", 0)) - shared
+	var shared := mini(want, before_mag)
+	ship["magazine"] = before_mag - shared
 	return shared
+
+
+# Deducts combat-destroyed magazine rounds proportionally from ship["missile_stocks"] (if present)
+# so phantom specialty rounds cannot survive magazine explosions back into the 4X campaign.
+static func _deduct_missile_stocks(ship: Dictionary, lost: int) -> void:
+	if lost <= 0 or not ship.has("missile_stocks") or typeof(ship["missile_stocks"]) != TYPE_DICTIONARY:
+		return
+	var stocks: Dictionary = ship["missile_stocks"]
+	var keys: Array = stocks.keys()
+	var total := 0
+	for k in keys:
+		total += maxi(0, int(stocks[k]))
+	if total <= 0:
+		return
+	var to_remove := mini(lost, total)
+	var removed := 0
+	for k in keys:
+		var cur := maxi(0, int(stocks[k]))
+		if cur <= 0:
+			continue
+		var share := mini(cur, int(floor(float(cur) * float(to_remove) / float(total))))
+		stocks[k] = cur - share
+		removed += share
+	while removed < to_remove:
+		var best_k := ""
+		var best_v := 0
+		for k in keys:
+			var cur := maxi(0, int(stocks[k]))
+			if cur > best_v:
+				best_v = cur
+				best_k = str(k)
+		if best_k == "" or best_v <= 0:
+			break
+		stocks[best_k] = best_v - 1
+		removed += 1
 
 
 static func beam_key(code: String) -> String:
@@ -451,6 +492,9 @@ static func _resolve_book(ship: Dictionary, hits: Array, rng: RandomNumberGenera
 		side = "starboard"
 	result["side"] = side
 	var mount: String = MOUNT_FOR_SIDE.get(side, "")
+	var ship_mounts: Dictionary = ship.get("data", {}).get("mounts", {})
+	if mount != "" and not ship_mounts.has(mount) and ship_mounts.has("weapon_mount"):
+		mount = "weapon_mount"
 	result["facing_mount"] = mount
 	var sidewall := sidewall_value(ship, side)
 	var broadside := side == "port" or side == "starboard"
@@ -490,11 +534,15 @@ static func _resolve_book(ship: Dictionary, hits: Array, rng: RandomNumberGenera
 			if shifted < 2:
 				eff_side = "forward"
 				eff_mount = MOUNT_FOR_SIDE["forward"]
+				if not ship_mounts.has(eff_mount) and ship_mounts.has("weapon_mount"):
+					eff_mount = "weapon_mount"
 				lane = roll_2d10_plus(rng)
 				result["leaked"] += 1
 			elif shifted > 20:
 				eff_side = "aft"
 				eff_mount = MOUNT_FOR_SIDE["aft"]
+				if not ship_mounts.has(eff_mount) and ship_mounts.has("weapon_mount"):
+					eff_mount = "weapon_mount"
 				lane = roll_2d10_plus(rng)
 				result["leaked"] += 1
 			else:
@@ -573,7 +621,9 @@ static func _apply_cell(ship: Dictionary, code: String, mount: String, side: Str
 			var mag_roll := roll_2d10_minus(rng)
 			if mag_roll > 0 and Array(ship.get("traits", [])).has("hard_luck_mag"):
 				mag_roll += 1
-			result["magazine_lost"] += take_ammo(ship, mount, mag_roll)
+			var mag_lost := take_ammo(ship, mount, mag_roll)
+			result["magazine_lost"] += mag_lost
+			_deduct_missile_stocks(ship, mag_lost)
 		"dcy":
 			# C6.434: from fore or aft, the defender chooses which side loses a decoy.
 			var dmount := mount
@@ -690,7 +740,9 @@ static func _resolve_house_missiles(ship: Dictionary, hit_count: int, missile_si
 				result["tubes_destroyed"].append(tube)
 		elif code == "mag":
 			result["magazine_hits"] += 1
-			result["magazine_lost"] += take_ammo(ship, mount, roll_2d10_minus(rng))
+			var h_mag_lost := take_ammo(ship, mount, roll_2d10_minus(rng))
+			result["magazine_lost"] += h_mag_lost
+			_deduct_missile_stocks(ship, h_mag_lost)
 	ship["hull"] = int(ship.get("hull", 0)) - int(result["hull_damage"])
 	return result
 

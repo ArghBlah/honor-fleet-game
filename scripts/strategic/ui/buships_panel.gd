@@ -6,11 +6,13 @@ const StrategicStateType = preload("res://scripts/strategic/strategic_state.gd")
 const BuShipsType = preload("res://scripts/strategic/buships_system.gd")
 const BuPersType = preload("res://scripts/strategic/bupers_system.gd")
 const ShipDesignerPanelType = preload("res://scripts/strategic/ui/ship_designer_panel.gd")
+const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
 
 signal changed(msg: String)
 signal inspect_ship_requested(ship_uid: String)
 
 var state: StrategicStateType
+var _bound_state_id := 0
 var selected_yard_sys := ""
 var selected_target_fleet := ""
 var mode := "yards"   # "yards" | "designer"
@@ -201,7 +203,29 @@ func _build_ui() -> void:
 	sc_d.add_child(drydock_box)
 
 
+func reset_for_state(st: StrategicStateType) -> void:
+	state = st
+	_bound_state_id = st.get_instance_id() if st != null else 0
+	selected_yard_sys = ""
+	selected_target_fleet = ""
+	mode = "yards"
+	if designer_panel != null:
+		designer_panel.reset_working_design()
+
+
 func refresh(st: StrategicStateType) -> void:
+	if st != null:
+		var inst_id := st.get_instance_id()
+		if _bound_state_id != 0 and inst_id != _bound_state_id:
+			selected_yard_sys = ""
+			selected_target_fleet = ""
+			if designer_panel != null:
+				designer_panel.reset_working_design()
+		_bound_state_id = inst_id
+	else:
+		_bound_state_id = 0
+		selected_yard_sys = ""
+		selected_target_fleet = ""
 	state = st
 	if state == null or yard_selector_row == null:
 		return
@@ -222,16 +246,46 @@ func refresh(st: StrategicStateType) -> void:
 		if str(s.get("owner", "")) == pf and bool(s.get("shipyard", false)):
 			owned_yards.append(s)
 	if owned_yards.is_empty():
+		selected_yard_sys = ""
+		selected_target_fleet = ""
 		yard_info_lbl.text = "No friendly shipyards under your control!"
 		expand_btn.visible = false
 		tier_btn.visible = false
+		if fleet_opt != null:
+			fleet_opt.clear()
+		for ch in catalog_box.get_children():
+			ch.queue_free()
+		for ch in queue_box.get_children():
+			ch.queue_free()
+		for ch in drydock_box.get_children():
+			ch.queue_free()
+		var no_cat := Label.new()
+		no_cat.text = "Recapture or construct a friendly shipyard to commission warships."
+		no_cat.add_theme_font_size_override("font_size", 11)
+		no_cat.add_theme_color_override("font_color", Color(0.85, 0.62, 0.58))
+		catalog_box.add_child(no_cat)
+		var no_q := Label.new()
+		no_q.text = "No active slipways."
+		no_q.add_theme_font_size_override("font_size", 11)
+		no_q.add_theme_color_override("font_color", Color(0.65, 0.75, 0.84))
+		queue_box.add_child(no_q)
+		var no_d := Label.new()
+		no_d.text = "No friendly drydocks available."
+		no_d.add_theme_font_size_override("font_size", 11)
+		no_d.add_theme_color_override("font_color", Color(0.65, 0.75, 0.84))
+		drydock_box.add_child(no_d)
+		GameSettingsType.apply_scale_to_tree(self)
 		return
 	var found_cur := false
 	for y in owned_yards:
+		if str((y as Dictionary)["id"]) == selected_yard_sys:
+			found_cur = true
+			break
+	if not found_cur:
+		selected_yard_sys = str((owned_yards[0] as Dictionary)["id"])
+	for y in owned_yards:
 		var yd: Dictionary = y
 		var ysid := str(yd["id"])
-		if ysid == selected_yard_sys:
-			found_cur = true
 		var yb := Button.new()
 		yb.text = "%s (%s)" % [str(yd["yard_name"]), str(yd["name"])]
 		yb.modulate = Color(0.45, 1.0, 0.72) if ysid == selected_yard_sys else Color(0.80, 0.86, 0.92)
@@ -241,10 +295,6 @@ func refresh(st: StrategicStateType) -> void:
 			refresh(state)
 		)
 		yard_selector_row.add_child(yb)
-	if not found_cur:
-		selected_yard_sys = str((owned_yards[0] as Dictionary)["id"])
-		refresh(state)
-		return
 
 	var sys: Dictionary = state.systems[selected_yard_sys]
 	var tier := int(sys.get("yard_tier", 1))
@@ -292,6 +342,7 @@ func refresh(st: StrategicStateType) -> void:
 	_refresh_catalog(sys, emp, bp, spd)
 	_refresh_queue(sys, spd)
 	_refresh_drydock(sys, spd)
+	GameSettingsType.apply_scale_to_tree(self)
 
 
 func _refresh_catalog(sys: Dictionary, emp: Dictionary, bp: Dictionary, spd: float) -> void:

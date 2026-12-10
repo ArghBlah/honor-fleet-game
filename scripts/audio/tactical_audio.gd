@@ -61,14 +61,37 @@ const BASE_GAINS := {
 	"ui_commit": 0.38,
 }
 
+# Priority tiers for voice stealing: high (3) explosions/breakups are never cut off by low (1) PD/CM pings.
+const PRIORITIES := {
+	"ship_explode": 3,
+	"ship_breakup": 3,
+	"hull_impact": 2,
+	"beam_graser": 2,
+	"beam_laser": 2,
+	"missile_launch": 2,
+	"ew_burst": 2,
+	"sensor_ping": 2,
+	"sidewall_hit": 1,
+	"cm_intercept": 1,
+	"cm_launch": 1,
+	"pd_chatter": 1,
+	"ecm_hum": 1,
+	"ui_commit": 1,
+}
+
 var g
 var enabled := true
 var master_volume := 0.70
 var streams: Dictionary = {}
 var players: Array = []
-var voice_cursor := 0
+var voice_priority := PackedInt32Array()
+var voice_started_ms := PackedInt64Array()
 var last_played_ms: Dictionary = {}
 var rng := RandomNumberGenerator.new()
+
+
+static func priority_of(kind: String) -> int:
+	return int(PRIORITIES.get(kind, 1))
 
 
 func _init(host = null) -> void:
@@ -83,10 +106,14 @@ func setup() -> void:
 		for kind in SOUND_KINDS:
 			streams[kind] = synth_clip(kind)
 	if players.is_empty():
-		for _i in range(VOICE_POOL_SIZE):
+		voice_priority.resize(VOICE_POOL_SIZE)
+		voice_started_ms.resize(VOICE_POOL_SIZE)
+		for i in range(VOICE_POOL_SIZE):
 			var p := AudioStreamPlayer.new()
 			g.add_child(p)
 			players.append(p)
+			voice_priority[i] = 0
+			voice_started_ms[i] = 0
 
 
 func set_enabled(on: bool) -> void:
@@ -100,9 +127,14 @@ func set_master_volume(vol: float) -> void:
 
 
 func stop_all() -> void:
-	for p in players:
+	for i in range(players.size()):
+		var p = players[i]
 		if p != null and p.playing:
 			p.stop()
+		if i < voice_priority.size():
+			voice_priority[i] = 0
+		if i < voice_started_ms.size():
+			voice_started_ms[i] = 0
 
 
 # Play a tactical SFX at an optional world position (pass null for global HUD/ping cues).
@@ -138,10 +170,16 @@ func play(kind: String, world_pos = null, intensity: float = 1.0) -> void:
 	var final_gain := clampf(base_g * clampf(intensity, 0.45, 1.45) * spatial_gain * master_volume, 0.0, 0.95)
 	if final_gain <= 0.01:
 		return
-	var player := _pick_voice()
-	if player == null:
+	var prio := priority_of(kind)
+	var voice_idx := _pick_voice_index(prio)
+	if voice_idx < 0:
 		return
+	var player: AudioStreamPlayer = players[voice_idx]
 	last_played_ms[kind] = now_ms
+	if voice_idx < voice_priority.size():
+		voice_priority[voice_idx] = prio
+	if voice_idx < voice_started_ms.size():
+		voice_started_ms[voice_idx] = now_ms
 	player.stream = streams[kind]
 	player.volume_db = linear_to_db(final_gain)
 	var pitch_spread := 0.02 if (kind == "sensor_ping" or kind == "ui_commit") else 0.10
@@ -149,13 +187,28 @@ func play(kind: String, world_pos = null, intensity: float = 1.0) -> void:
 	player.play()
 
 
-func _pick_voice() -> AudioStreamPlayer:
-	for p in players:
+# Always pick an idle player first; if all players are busy, steal the oldest active player whose
+# priority is <= incoming_prio (never let a tiny PD ping cut off a capital-ship explosion).
+func _pick_voice_index(incoming_prio: int) -> int:
+	for i in range(players.size()):
+		var p = players[i]
 		if p != null and not p.playing:
-			return p
-	var chosen: AudioStreamPlayer = players[voice_cursor % players.size()]
-	voice_cursor = (voice_cursor + 1) % players.size()
-	return chosen
+			return i
+	var best_idx := -1
+	var best_prio := incoming_prio + 1
+	var oldest_ms := 9223372036854775807
+	for i in range(players.size()):
+		if players[i] == null:
+			continue
+		var vp: int = voice_priority[i] if i < voice_priority.size() else 1
+		if vp > incoming_prio:
+			continue
+		var started: int = voice_started_ms[i] if i < voice_started_ms.size() else 0
+		if vp < best_prio or (vp == best_prio and started < oldest_ms):
+			best_prio = vp
+			oldest_ms = started
+			best_idx = i
+	return best_idx
 
 
 # ---------- Pure Procedural 16-Bit PCM Synthesis (Headlessly Testable) ----------

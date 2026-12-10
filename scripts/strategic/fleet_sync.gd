@@ -54,6 +54,7 @@ static func preview_coordinated_arrival(state, fleet_ids: Array, target_sys_id: 
 		var path: Array = []
 		var travel_d := rem_leg
 		var already_there := (not in_transit and start_sys == target_sys_id)
+		var direct_in_transit := (in_transit and start_sys == target_sys_id)
 		if start_sys != target_sys_id:
 			path = state.shortest_path(start_sys, target_sys_id, fac)
 			if path.is_empty():
@@ -72,13 +73,14 @@ static func preview_coordinated_arrival(state, fleet_ids: Array, target_sys_id: 
 			"path": path,
 			"travel_days": travel_d,
 			"already_there": already_there,
+			"direct_in_transit": direct_in_transit,
 		})
 	if raw_entries.is_empty():
 		return {"ok": false, "msg": "No selected fleets can reach that star system.", "entries": []}
 	var entries: Array = []
 	for item in raw_entries:
 		var e: Dictionary = item
-		var hold := 0.0 if bool(e["already_there"]) else maxf(0.0, max_days - float(e["travel_days"]))
+		var hold := 0.0 if (bool(e["already_there"]) or bool(e.get("direct_in_transit", false))) else maxf(0.0, max_days - float(e["travel_days"]))
 		e["hold_days"] = hold
 		entries.append(e)
 	return {
@@ -113,11 +115,11 @@ static func plan_coordinated_arrival(state, fleet_ids: Array, target_sys_id: Str
 		flt["sync_op_id"] = op_id
 		flt["sync_target"] = target_sys_id
 		flt["sync_arrival_day"] = arrival_day
-		if bool(e["already_there"]):
+		if bool(e["already_there"]) or bool(e.get("direct_in_transit", false)):
 			flt["sync_hold_days"] = 0.0
 			flt["sync_route"] = []
 			flt["route"] = []
-		elif hold > 0.02:
+		elif hold > 0.02 and not path.is_empty():
 			flt["sync_hold_days"] = hold
 			flt["sync_route"] = path
 			flt["route"] = []
@@ -148,12 +150,18 @@ static func clear_op(state, op_id: String) -> void:
 	for fid in state.fleets.keys():
 		var flt: Dictionary = state.fleets[fid]
 		if str(flt.get("sync_op_id", "")) == op_id:
+			var saved_sr: Array = (flt.get("sync_route", []) as Array).duplicate()
 			cancel_fleet_sync(flt)
+			if not saved_sr.is_empty():
+				flt["route"] = saved_sr
+				if str(flt.get("transit_to", "")) == "":
+					state._begin_next_leg(flt)
 
 
-static func step_holds(state, dt_days: float) -> void:
+static func step_holds(state, dt_days: float) -> Array:
+	var launched: Array = []
 	if dt_days <= 0.0:
-		return
+		return launched
 	for fid in state.fleets.keys():
 		var flt: Dictionary = state.fleets[fid]
 		if str(flt.get("transit_to", "")) != "":
@@ -170,11 +178,13 @@ static func step_holds(state, dt_days: float) -> void:
 			if not sr.is_empty():
 				flt["route"] = sr.duplicate()
 				state._begin_next_leg(flt)
-				# Apply exact sub-day launch remainder so arrival matches sibling fleets cleanly
-				if leftover > 0.0 and str(flt.get("transit_to", "")) != "":
-					flt["transit_progress"] = float(flt.get("transit_progress", 0.0)) + leftover
+				# Apply exact sub-day launch remainder so arrival matches sibling fleets cleanly without double-counting dt_days
+				if str(flt.get("transit_to", "")) != "":
+					flt["transit_progress"] = leftover
+					launched.append(str(fid))
 		else:
 			flt["sync_hold_days"] = hold
+	return launched
 
 
 # Returns true if a coordinated fleet arrived slightly ahead of a sibling fleet that is
@@ -242,12 +252,20 @@ static func compute_directional_zones(state, sys_id: String, player_fleet_ids: A
 				dir = dvec.normalized()
 		else:
 			dir = Vector2.from_angle(PI + (float(idx) - 0.5) * 1.1)
-		# Keep distinct deployment sectors if two fleets came down the same hyper-lane
+		# Keep distinct deployment sectors if 2+ fleets came down the same hyper-lane
 		var ang := dir.angle()
-		for prev_a in used_angles:
-			if absf(angle_difference(ang, float(prev_a))) < 0.55:
-				ang += 0.85
-				dir = Vector2.from_angle(ang)
+		var tries := 0
+		while tries < 12:
+			var conflict := false
+			for prev_a in used_angles:
+				if absf(angle_difference(ang, float(prev_a))) < 0.55:
+					conflict = true
+					break
+			if not conflict:
+				break
+			ang = wrapf(ang + 0.85, -PI, PI)
+			tries += 1
+		dir = Vector2.from_angle(ang)
 		used_angles.append(ang)
 		avg_dir += dir
 		var z_center := dir * 112.0

@@ -11,11 +11,14 @@ const MOUNT_SECTORS := {
 	"aft_hammerhead": [PI, 30.0],
 	"port_broadside": [-PI / 2.0, 60.0],
 	"starboard_broadside": [PI / 2.0, 60.0],
+	"weapon_mount": [0.0, 180.0],
 }
 
 
 # True if a bearing (radians, relative to the ship's facing) lies inside a sector.
 static func in_sector(relative_bearing: float, centre: float, half_width_deg: float) -> bool:
+	if half_width_deg >= 180.0:
+		return true
 	var diff := wrapf(relative_bearing - centre, -PI, PI)
 	return absf(diff) <= deg_to_rad(half_width_deg)
 

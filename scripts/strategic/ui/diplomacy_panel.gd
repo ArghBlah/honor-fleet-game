@@ -6,11 +6,15 @@ const StrategicStateType = preload("res://scripts/strategic/strategic_state.gd")
 const DiplomacyType = preload("res://scripts/strategic/diplomacy_system.gd")
 const PoliticsType = preload("res://scripts/strategic/politics_system.gd")
 const BudgetLedgerType = preload("res://scripts/strategic/budget_ledger.gd")
+const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
 
 signal changed(msg: String)
 
 var state: StrategicStateType
+var _bound_state_id := 0
+var _confirm_war_fid := ""
 
+var inbox_scroll: ScrollContainer
 var inbox_box: VBoxContainer
 var empires_box: VBoxContainer
 var gov_header_lbl: Label
@@ -66,9 +70,15 @@ func _build_ui() -> void:
 	il.text = "INCOMING FOREIGN DISPATCHES & PROPOSALS"
 	il.add_theme_color_override("font_color", Color(1.0, 0.86, 0.45))
 	iv.add_child(il)
+	inbox_scroll = ScrollContainer.new()
+	inbox_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	inbox_scroll.custom_minimum_size = Vector2(0.0, 32.0)
+	inbox_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	iv.add_child(inbox_scroll)
 	inbox_box = VBoxContainer.new()
+	inbox_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	inbox_box.add_theme_constant_override("separation", 4)
-	iv.add_child(inbox_box)
+	inbox_scroll.add_child(inbox_box)
 
 	var emp_panel := PanelContainer.new()
 	emp_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -137,17 +147,37 @@ func _build_ui() -> void:
 	psc.add_child(petitions_box)
 
 
+func reset_for_state(st: StrategicStateType) -> void:
+	state = st
+	_bound_state_id = st.get_instance_id() if st != null else 0
+	_confirm_war_fid = ""
+
+
 func refresh(st: StrategicStateType) -> void:
+	if st != null:
+		var inst_id := st.get_instance_id()
+		if _bound_state_id != 0 and inst_id != _bound_state_id:
+			_confirm_war_fid = ""
+		_bound_state_id = inst_id
+	else:
+		_bound_state_id = 0
+		_confirm_war_fid = ""
 	state = st
 	if state == null or empires_box == null:
 		return
 	var pf := state.player_faction
 	var emp: Dictionary = state.empires[pf]
+	if _confirm_war_fid != "" and (not state.empires.has(_confirm_war_fid) or DiplomacyType.get_treaty(state, pf, _confirm_war_fid) == "war"):
+		_confirm_war_fid = ""
 
 	# 1. Incoming Diplomatic Inbox
 	for ch in inbox_box.get_children():
 		ch.queue_free()
-	if (state.diplomatic_inbox as Array).is_empty():
+	var inbox_arr: Array = state.diplomatic_inbox
+	if inbox_scroll != null:
+		var sc_f := GameSettingsType.text_scale()
+		inbox_scroll.custom_minimum_size = Vector2(0.0, roundf(32.0 * sc_f)) if inbox_arr.is_empty() else Vector2(0.0, clampf(roundf(165.0 * sc_f), 140.0, 230.0))
+	if inbox_arr.is_empty():
 		var none_l := Label.new()
 		none_l.text = "No pending foreign proposals or border ultimata."
 		none_l.add_theme_font_size_override("font_size", 11)
@@ -278,12 +308,19 @@ func refresh(st: StrategicStateType) -> void:
 			)
 			act_hb.add_child(dbtn)
 			var w_chk := DiplomacyType.can_declare_war(state, pf, fid)
+			var w_ok := bool(w_chk["ok"])
+			var is_confirming := (w_ok and _confirm_war_fid == fid)
 			var wbtn := Button.new()
-			wbtn.text = "Declare War"
-			wbtn.modulate = Color(1.0, 0.45, 0.40)
-			wbtn.disabled = not bool(w_chk["ok"])
-			wbtn.tooltip_text = str(w_chk["msg"])
+			wbtn.text = "Confirm War?" if is_confirming else "Declare War"
+			wbtn.modulate = Color(1.0, 0.24, 0.20) if is_confirming else Color(1.0, 0.45, 0.40)
+			wbtn.disabled = not w_ok
+			wbtn.tooltip_text = ("Click again to formally DECLARE WAR on %s!" % str(r_emp["name"])) if is_confirming else str(w_chk["msg"])
 			wbtn.pressed.connect(func() -> void:
+				if _confirm_war_fid != cap_fid:
+					_confirm_war_fid = cap_fid
+					refresh(state)
+					return
+				_confirm_war_fid = ""
 				var res := DiplomacyType.declare_war(state, state.player_faction, cap_fid)
 				changed.emit(str(res.get("msg", "")))
 			)
@@ -347,7 +384,9 @@ func refresh(st: StrategicStateType) -> void:
 		sbtn.disabled = not bool(est["ok"])
 		var cap_pet := pid
 		sbtn.pressed.connect(func() -> void:
+			_confirm_war_fid = ""
 			var res := PoliticsType.submit_petition(state, state.player_faction, cap_pet)
 			changed.emit(str(res.get("msg", "")))
 		)
 		fhb.add_child(sbtn)
+	GameSettingsType.apply_scale_to_tree(self)

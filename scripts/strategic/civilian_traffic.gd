@@ -46,18 +46,6 @@ static func init_traffic(state) -> void:
 			prospectors += 1
 
 
-static func _pick_commercial_systems(state, faction_id: String = "") -> Array:
-	var out: Array = []
-	for sid in state.systems.keys():
-		var s: Dictionary = state.systems[sid]
-		var ow := str(s.get("owner", ""))
-		if ow == "":
-			continue
-		if faction_id == "" or ow == faction_id or ow == "neutral":
-			out.append(str(sid))
-	return out
-
-
 static func _pick_unclaimed_systems(state) -> Array:
 	var out: Array = []
 	for sid in state.systems.keys():
@@ -153,7 +141,7 @@ static func _spawn_prospector(state) -> bool:
 		"kind": "prospector",
 		"name": "%s #%d" % [base_n, cid_num],
 		"class_id": "pegasus",
-		"faction": str(state.player_faction),
+		"faction": "neutral",
 		"system_id": origin,
 		"home_sys_id": origin,
 		"dest_sys_id": target,
@@ -239,10 +227,18 @@ static func step_days(state, dt_days: float) -> void:
 					if kind == "trader":
 						_complete_trade_run(state, rec, arr_id)
 					else:
-						rec["survey_days"] = SURVEY_DAYS
+						var arr_sys: Dictionary = state.systems.get(arr_id, {})
+						var needs_survey := (str(arr_sys.get("owner", "")) == "") or (bool(arr_sys.get("pirate_den", false)) and bool(arr_sys.get("pirate_base_alive", true)) and not bool(arr_sys.get("den_discovered", false)))
+						if needs_survey:
+							rec["survey_days"] = SURVEY_DAYS
+						else:
+							rec["survey_days"] = 0.0
+							rec["wait_days"] = float(state.rng.randf_range(3.0, 6.0))
 		else:
 			var cur_id := str(rec.get("system_id", ""))
-			if kind == "prospector" and float(rec.get("survey_days", 0.0)) > 0.0:
+			if _check_raided_in_system(state, rec, cur_id):
+				destroyed = true
+			elif kind == "prospector" and float(rec.get("survey_days", 0.0)) > 0.0:
 				rec["survey_days"] = float(rec["survey_days"]) - dt_days
 				if float(rec["survey_days"]) <= 0.0:
 					rec["survey_days"] = 0.0
@@ -261,6 +257,7 @@ static func step_days(state, dt_days: float) -> void:
 
 
 static func _check_raided_in_system(state, rec: Dictionary, sys_id: String) -> bool:
+	var kind := str(rec.get("kind", "trader"))
 	var sponsor := str(rec.get("faction", ""))
 	var orbiting: Array = state.fleets_in_system(sys_id)
 	if orbiting.is_empty():
@@ -270,7 +267,7 @@ static func _check_raided_in_system(state, rec: Dictionary, sys_id: String) -> b
 	for flt_item in orbiting:
 		var flt: Dictionary = flt_item
 		var ff := str(flt.get("faction", ""))
-		if ff == sponsor:
+		if ff == sponsor or (kind == "prospector" and sponsor == "neutral" and ff != "pirates"):
 			has_protector = true
 		elif state.is_hostile(sponsor, ff):
 			raider_flt = flt
@@ -279,13 +276,15 @@ static func _check_raided_in_system(state, rec: Dictionary, sys_id: String) -> b
 	# Raider intercepts unprotected merchant or prospector!
 	var sys_name := str((state.systems[sys_id] as Dictionary).get("name", sys_id))
 	var r_fac := str(raider_flt.get("faction", "pirates"))
-	if sponsor == str(state.player_faction):
+	if kind == "prospector":
+		state.add_log("[MISSING PROSPECTOR] %s last seen at %s on %s — contact lost after hostile threat!" % [
+			str(rec.get("name", "SV Prospector")), sys_name, str(state.date_string())], "alert")
+	elif sponsor == str(state.player_faction):
 		var emp: Dictionary = state.empires[sponsor]
 		emp["approval"] = clampf(float(emp["approval"]) - 1.5, 5.0, 100.0)
-		var kind_lbl := "Frontier Prospector" if str(rec.get("kind", "trader")) == "prospector" else "Civilian Trader"
-		state.add_log("PIRACY / RAIDER ALERT: %s (%s) raided by %s in %s! (-1.5%% Gov Approval)" % [
-			str(rec["name"]), kind_lbl, str(raider_flt["name"]), sys_name], "alert")
-	elif r_fac == str(state.player_faction) and str(rec.get("kind", "trader")) == "trader":
+		state.add_log("PIRACY / RAIDER ALERT: %s (Civilian Trader) raided by %s in %s! (-1.5%% Gov Approval)" % [
+			str(rec["name"]), str(raider_flt["name"]), sys_name], "alert")
+	elif r_fac == str(state.player_faction) and kind == "trader":
 		var prize := maxi(15, roundi(float(rec.get("trade_cr", 24)) * 0.75))
 		var p_emp: Dictionary = state.empires[r_fac]
 		p_emp["treasury"] = float(p_emp["treasury"]) + float(prize)
@@ -297,6 +296,11 @@ static func _check_raided_in_system(state, rec: Dictionary, sys_id: String) -> b
 
 static func _complete_trade_run(state, rec: Dictionary, arr_id: String) -> void:
 	var sponsor := str(rec.get("faction", ""))
+	var dest_owner := str((state.systems.get(arr_id, {}) as Dictionary).get("owner", ""))
+	if dest_owner != "" and state.is_hostile(sponsor, dest_owner):
+		rec["wait_days"] = 0.0
+		_assign_next_trade_route(state, rec)
+		return
 	if state.empires.has(sponsor):
 		var emp: Dictionary = state.empires[sponsor]
 		var fdef: Dictionary = state.FACTION_DEFS.get(sponsor, state.FACTION_DEFS["neutral"])
@@ -312,8 +316,9 @@ static func _assign_next_trade_route(state, rec: Dictionary) -> void:
 	var cur := str(rec.get("system_id", ""))
 	var sponsor := str(rec.get("faction", ""))
 	var home_s := str(rec.get("home_sys_id", cur))
+	var home_owner := str((state.systems.get(home_s, {}) as Dictionary).get("owner", ""))
 	var next_dest := home_s
-	if cur == home_s or not state.systems.has(home_s):
+	if cur == home_s or not state.systems.has(home_s) or (home_owner != "" and state.is_hostile(sponsor, home_owner)):
 		var cands: Array = []
 		for sid in state.systems.keys():
 			var s: Dictionary = state.systems[sid]
@@ -400,8 +405,28 @@ static func sanitize_list(state, raw_list: Array) -> Array:
 			d["world_pos"] = Vector2(float(wpd.get("x", 0.0)), float(wpd.get("y", 0.0)))
 		elif typeof(wp_raw) != TYPE_VECTOR2:
 			d["world_pos"] = Vector2((state.systems[sid] as Dictionary)["pos"])
-		d["transit_progress"] = maxf(0.0, float(d.get("transit_progress", 0.0)))
-		d["transit_days"] = maxf(0.0, float(d.get("transit_days", 0.0)))
+		var t_from := str(d.get("transit_from", ""))
+		var t_to := str(d.get("transit_to", ""))
+		if t_to != "" and (not state.systems.has(t_to) or not state.systems.has(t_from)):
+			d["transit_from"] = ""
+			d["transit_to"] = ""
+			d["transit_progress"] = 0.0
+			d["transit_days"] = 0.0
+			d["world_pos"] = Vector2((state.systems[sid] as Dictionary)["pos"])
+		else:
+			d["transit_progress"] = maxf(0.0, float(d.get("transit_progress", 0.0)))
+			d["transit_days"] = maxf(0.0, float(d.get("transit_days", 0.0)))
+		var clean_route: Array = []
+		if d.has("route") and typeof(d["route"]) == TYPE_ARRAY:
+			for hop in (d["route"] as Array):
+				var hs := str(hop)
+				if state.systems.has(hs):
+					clean_route.append(hs)
+		d["route"] = clean_route
+		if not state.systems.has(str(d.get("home_sys_id", ""))):
+			d["home_sys_id"] = sid
+		if not state.systems.has(str(d.get("dest_sys_id", ""))):
+			d["dest_sys_id"] = sid
 		d["survey_days"] = clampf(float(d.get("survey_days", 0.0)), 0.0, 60.0)
 		d["wait_days"] = clampf(float(d.get("wait_days", 0.0)), 0.0, 60.0)
 		d["trade_cr"] = clampi(int(d.get("trade_cr", 24)), 0, 200)

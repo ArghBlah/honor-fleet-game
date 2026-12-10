@@ -16,8 +16,11 @@ const FrontierOpsType = preload("res://scripts/strategic/frontier_ops.gd")
 const LogisticsConvoysType = preload("res://scripts/strategic/logistics_convoys.gd")
 const OniSystemType = preload("res://scripts/strategic/oni_system.gd")
 const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
+const SettingsOverlayType = preload("res://scripts/ui/settings_overlay.gd")
 const FloatingPanelType = preload("res://scripts/ui/floating_panel.gd")
 const ShipDossierModalType = preload("res://scripts/strategic/ui/ship_dossier_modal.gd")
+
+const FAST_HEAVY_INTERVAL := 0.28
 
 signal command_battle_requested(encounter: Dictionary)
 signal main_menu_requested()
@@ -39,7 +42,20 @@ var sim_speed := 1.0          # 1x = 1.5 game days / real second
 var anim_t := 0.0
 var star_dots: Array = []
 
+# Hover pathfinding cache & fast-forward refresh throttle
+var _hover_route_key := ""
+var _hover_route_cache: Dictionary = {}
+var _heavy_refresh_accum := 0.0
+var _last_log_head_sig := ""
+var _last_layout_scale := -1.0
+var _seen_log_count := 0
+var _seen_log_head_sig := ""
+var _seen_prospector_sigs: Dictionary = {}
+var _missing_prospector_sys_id := ""
+var _missing_prospector_timer := 0.0
+
 # HUD Nodes
+var top_bar: PanelContainer
 var empire_lbl: Label
 var date_lbl: Label
 var treasury_pill: HBoxContainer
@@ -74,6 +90,8 @@ var encounter_cmd_btn: Button
 var encounter_auto_btn: Button
 var status_toast_lbl: Label
 var toast_timer := 0.0
+var missing_prospector_banner: PanelContainer
+var missing_prospector_btn: Button
 var bureau_drawer: BureauDrawerType
 var ship_dossier: ShipDossierModalType
 
@@ -96,14 +114,68 @@ func _ready() -> void:
 	visible = false
 
 
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_VISIBILITY_CHANGED and not visible:
+		drag_panning = false
+
+
+func _input(event: InputEvent) -> void:
+	if drag_panning and event is InputEventMouseButton:
+		var mb: InputEventMouseButton = event
+		if not mb.pressed and (mb.button_index == MOUSE_BUTTON_LEFT or mb.button_index == MOUSE_BUTTON_MIDDLE):
+			drag_panning = false
+
+
+func _invalidate_hover_route_cache() -> void:
+	_hover_route_key = ""
+	_hover_route_cache.clear()
+
+
+func _event_sig(ev: Dictionary) -> String:
+	return "%s|%s|%s" % [str(ev.get("day", 0)), str(ev.get("date", "")), str(ev.get("text", ""))]
+
+
+func _init_seen_log_tracking() -> void:
+	_seen_prospector_sigs.clear()
+	_seen_log_count = 0
+	_seen_log_head_sig = ""
+	if state == null:
+		return
+	var logs: Array = state.events_log
+	_seen_log_count = logs.size()
+	if not logs.is_empty():
+		_seen_log_head_sig = _event_sig(logs[0] as Dictionary)
+	for item in logs:
+		if typeof(item) != TYPE_DICTIONARY:
+			continue
+		var ev: Dictionary = item
+		if str(ev.get("text", "")).contains("[MISSING PROSPECTOR]"):
+			_seen_prospector_sigs[_event_sig(ev)] = true
+
+
 func bind_state(st: StrategicStateType) -> void:
 	state = st
 	sim_paused = true
 	sim_speed = 1.0
 	selected_sys_id = ""
 	selected_fleet_id = ""
+	sync_selected_ids.clear()
+	hover_sys_id = ""
+	drag_panning = false
+	_heavy_refresh_accum = 0.0
+	_last_log_head_sig = ""
+	_invalidate_hover_route_cache()
+	if ship_dossier != null:
+		ship_dossier.visible = false
+	if encounter_panel != null:
+		encounter_panel.visible = false
+	if bureau_drawer != null:
+		bureau_drawer.reset_for_state(st)
+	_dismiss_missing_prospector_banner()
+	_init_seen_log_tracking()
 	_center_on_capital()
-	_refresh_all()
+	_apply_responsive_layout(true)
+	_refresh_all(true)
 	queue_redraw()
 
 
@@ -159,7 +231,7 @@ func _make_stat_pill(icon_kind: String, col: Color, click_tab: String = "") -> D
 
 func _build_hud() -> void:
 	# Top strategic bar — compact icon-driven layout with rich tooltips (clean fit at 1920x1080 & 1280x720)
-	var top_bar := PanelContainer.new()
+	top_bar = PanelContainer.new()
 	top_bar.anchor_left = 0.0
 	top_bar.anchor_right = 1.0
 	top_bar.anchor_top = 0.0
@@ -372,7 +444,8 @@ func _build_hud() -> void:
 	cancel_route_btn.pressed.connect(func() -> void:
 		if state != null and selected_fleet_id != "":
 			state.cancel_fleet_route(selected_fleet_id)
-			_refresh_all()
+			_invalidate_hover_route_cache()
+			_refresh_all(true)
 			queue_redraw()
 	)
 	right_v.add_child(cancel_route_btn)
@@ -421,6 +494,40 @@ func _build_hud() -> void:
 	oni_dossier_cue_btn.visible = false
 	oni_dossier_cue_btn.pressed.connect(_open_oni_dossiers)
 	add_child(oni_dossier_cue_btn)
+
+	# Build 117: Missing Prospector Amber Alert Banner (clickable to center camera on last-known system)
+	missing_prospector_banner = PanelContainer.new()
+	missing_prospector_banner.anchor_left = 0.5
+	missing_prospector_banner.anchor_right = 0.5
+	missing_prospector_banner.anchor_top = 0.0
+	missing_prospector_banner.anchor_bottom = 0.0
+	missing_prospector_banner.offset_left = -280.0
+	missing_prospector_banner.offset_right = 280.0
+	missing_prospector_banner.offset_top = 98.0
+	missing_prospector_banner.offset_bottom = 136.0
+	missing_prospector_banner.add_theme_stylebox_override("panel", _panel_style(Color(0.16, 0.09, 0.02, 0.96), Color(1.0, 0.74, 0.24, 0.95)))
+	missing_prospector_banner.visible = false
+	add_child(missing_prospector_banner)
+	var mp_hb := HBoxContainer.new()
+	mp_hb.add_theme_constant_override("separation", 8)
+	missing_prospector_banner.add_child(mp_hb)
+	missing_prospector_btn = Button.new()
+	missing_prospector_btn.flat = true
+	missing_prospector_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	missing_prospector_btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	missing_prospector_btn.clip_text = true
+	missing_prospector_btn.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	missing_prospector_btn.add_theme_color_override("font_color", Color(1.0, 0.86, 0.36))
+	missing_prospector_btn.tooltip_text = "Click to center the Star Map on the prospector's last-known star system."
+	missing_prospector_btn.pressed.connect(_on_missing_prospector_banner_clicked)
+	mp_hb.add_child(missing_prospector_btn)
+	var mp_close := Button.new()
+	mp_close.text = "x"
+	mp_close.flat = true
+	mp_close.tooltip_text = "Dismiss alert"
+	mp_close.add_theme_color_override("font_color", Color(1.0, 0.72, 0.45))
+	mp_close.pressed.connect(_dismiss_missing_prospector_banner)
+	mp_hb.add_child(mp_close)
 
 	# Status toast banner (center-top, below ONI cue)
 	status_toast_lbl = Label.new()
@@ -486,12 +593,12 @@ func _build_hud() -> void:
 	bureau_drawer.state_changed.connect(func(msg: String) -> void:
 		if msg != "":
 			_show_toast(msg)
-		_refresh_all()
+		_refresh_all(true)
 		queue_redraw()
 	)
 	bureau_drawer.inspect_ship_requested.connect(_open_ship_dossier)
 	bureau_drawer.closed.connect(func() -> void:
-		_refresh_all()
+		_refresh_all(true)
 		queue_redraw()
 	)
 	add_child(bureau_drawer)
@@ -506,23 +613,204 @@ func _build_hud() -> void:
 	ship_dossier.state_changed.connect(func(msg: String) -> void:
 		if msg != "":
 			_show_toast(msg)
-		_refresh_all()
-		if bureau_drawer != null and bureau_drawer.visible:
-			bureau_drawer.refresh_active(state)
+		_refresh_all(true)
 		queue_redraw()
 	)
 	add_child(ship_dossier)
-	# Keep encounter modal & ship dossier above bureau drawer & floating panels
-	move_child(encounter_panel, get_child_count() - 1)
+	_enforce_modal_z_order()
+	_apply_responsive_layout(true)
+
+
+func _enforce_modal_z_order() -> void:
+	var n := get_child_count()
+	if n <= 0:
+		return
+	if bureau_drawer != null and bureau_drawer.get_parent() == self:
+		move_child(bureau_drawer, n - 1)
+	if ship_dossier != null and ship_dossier.get_parent() == self:
+		move_child(ship_dossier, n - 1)
+	if encounter_panel != null and encounter_panel.get_parent() == self:
+		move_child(encounter_panel, n - 1)
+
+
+func _is_modal_blocking() -> bool:
+	return (encounter_panel != null and encounter_panel.visible) \
+		or (bureau_drawer != null and bureau_drawer.visible) \
+		or (ship_dossier != null and ship_dossier.visible) \
+		or SettingsOverlayType.is_open()
+
+
+func _apply_responsive_layout(force: bool = false) -> void:
+	if top_bar == null:
+		return
+	var sc := GameSettingsType.text_scale()
+	if not force and is_equal_approx(sc, _last_layout_scale):
+		return
+	_last_layout_scale = sc
+	var vp_w := get_viewport_rect().size.x if get_viewport() != null and get_viewport_rect().size.x > 640.0 else 1920.0
+	var bar_h := maxf(46.0, roundf(46.0 * sc))
+	top_bar.offset_top = 8.0
+	top_bar.offset_bottom = 8.0 + bar_h
+	var cue_top := top_bar.offset_bottom + 6.0
+	var cue_w := minf(vp_w - 40.0, maxf(390.0, roundf(390.0 * sc)))
+	var cue_h := maxf(34.0, roundf(34.0 * sc))
+	if oni_dossier_cue_btn != null:
+		oni_dossier_cue_btn.offset_left = -cue_w * 0.5
+		oni_dossier_cue_btn.offset_right = cue_w * 0.5
+		oni_dossier_cue_btn.offset_top = cue_top
+		oni_dossier_cue_btn.offset_bottom = cue_top + cue_h
+	var mp_w := minf(vp_w - 40.0, maxf(540.0, roundf(540.0 * sc)))
+	var mp_h := maxf(38.0, roundf(38.0 * sc))
+	var mp_top := cue_top + ((cue_h + 6.0) if (oni_dossier_cue_btn != null and oni_dossier_cue_btn.visible) else 0.0)
+	if missing_prospector_banner != null:
+		missing_prospector_banner.offset_left = -mp_w * 0.5
+		missing_prospector_banner.offset_right = mp_w * 0.5
+		missing_prospector_banner.offset_top = mp_top
+		missing_prospector_banner.offset_bottom = mp_top + mp_h
+	var toast_w := minf(vp_w - 40.0, maxf(560.0, roundf(520.0 * sc)))
+	var toast_h := maxf(26.0, roundf(26.0 * sc))
+	var toast_top := mp_top + ((mp_h + 6.0) if (missing_prospector_banner != null and missing_prospector_banner.visible) else 0.0)
+	if status_toast_lbl != null:
+		status_toast_lbl.offset_left = -toast_w * 0.5
+		status_toast_lbl.offset_right = toast_w * 0.5
+		status_toast_lbl.offset_top = toast_top
+		status_toast_lbl.offset_bottom = toast_top + toast_h
+	if bureau_drawer != null:
+		bureau_drawer.offset_top = cue_top
+	if encounter_panel != null:
+		var ew := minf(vp_w - 60.0, maxf(540.0, roundf(520.0 * sc)))
+		var eh := maxf(370.0, roundf(360.0 * sc))
+		encounter_panel.offset_left = -ew * 0.5
+		encounter_panel.offset_right = ew * 0.5
+		encounter_panel.offset_top = -eh * 0.5
+		encounter_panel.offset_bottom = eh * 0.5
+	GameSettingsType.apply_scale_to_tree(top_bar)
+	if oni_dossier_cue_btn != null:
+		GameSettingsType.apply_scale_to_tree(oni_dossier_cue_btn)
+	if missing_prospector_banner != null:
+		GameSettingsType.apply_scale_to_tree(missing_prospector_banner)
+	if status_toast_lbl != null:
+		GameSettingsType.apply_scale_to_tree(status_toast_lbl)
+
+
+func _reposition_top_banners() -> void:
+	if top_bar == null:
+		return
+	var sc := GameSettingsType.text_scale()
+	var cue_top := top_bar.offset_bottom + 6.0
+	var cue_h := maxf(34.0, roundf(34.0 * sc))
+	var mp_h := maxf(38.0, roundf(38.0 * sc))
+	var toast_h := maxf(26.0, roundf(26.0 * sc))
+	var cur_y := cue_top
+	if oni_dossier_cue_btn != null and oni_dossier_cue_btn.visible:
+		cur_y += cue_h + 6.0
+	if missing_prospector_banner != null:
+		missing_prospector_banner.offset_top = cur_y
+		missing_prospector_banner.offset_bottom = cur_y + mp_h
+		if missing_prospector_banner.visible:
+			cur_y += mp_h + 6.0
+	if status_toast_lbl != null:
+		status_toast_lbl.offset_top = cur_y
+		status_toast_lbl.offset_bottom = cur_y + toast_h
+
+
+func _dismiss_missing_prospector_banner() -> void:
+	_missing_prospector_sys_id = ""
+	_missing_prospector_timer = 0.0
+	if missing_prospector_banner != null:
+		missing_prospector_banner.visible = false
+	_reposition_top_banners()
+
+
+func _on_missing_prospector_banner_clicked() -> void:
+	if state != null and _missing_prospector_sys_id != "" and state.systems.has(_missing_prospector_sys_id):
+		var s: Dictionary = state.systems[_missing_prospector_sys_id]
+		cam_world = Vector2(s["pos"])
+		selected_sys_id = _missing_prospector_sys_id
+		_refresh_inspector()
+		queue_redraw()
+	_dismiss_missing_prospector_banner()
+
+
+func _show_missing_prospector_banner(ship_name: String, sys_name: String, date_txt: String, sys_id: String, raw_text: String) -> void:
+	if missing_prospector_banner == null or missing_prospector_btn == null:
+		return
+	_missing_prospector_sys_id = sys_id
+	_missing_prospector_timer = 14.0
+	if ship_name != "" and sys_name != "":
+		var loc_hint := "  [Click to Center]" if sys_id != "" else ""
+		missing_prospector_btn.text = "MISSING PROSPECTOR: %s — Last seen at %s (%s)%s" % [ship_name, sys_name, date_txt, loc_hint]
+	else:
+		missing_prospector_btn.text = raw_text
+	missing_prospector_btn.tooltip_text = "%s\nClick to center the Star Map on %s." % [raw_text, sys_name if sys_name != "" else "last-known location"]
+	missing_prospector_banner.visible = true
+	GameSettingsType.apply_scale_to_tree(missing_prospector_banner)
+	_reposition_top_banners()
+
+
+func _check_missing_prospector_logs() -> void:
+	if state == null:
+		return
+	var logs: Array = state.events_log
+	if logs.is_empty():
+		return
+	var head_sig := _event_sig(logs[0] as Dictionary)
+	if head_sig == _seen_log_head_sig and logs.size() == _seen_log_count:
+		return
+	var scan_limit := mini(12, logs.size())
+	var newest_match: Dictionary = {}
+	for i in range(scan_limit):
+		if typeof(logs[i]) != TYPE_DICTIONARY:
+			continue
+		var ev: Dictionary = logs[i]
+		var sig := _event_sig(ev)
+		if sig == _seen_log_head_sig and _seen_log_head_sig != "":
+			break
+		var txt := str(ev.get("text", ""))
+		if txt.contains("[MISSING PROSPECTOR]") and not _seen_prospector_sigs.has(sig):
+			_seen_prospector_sigs[sig] = true
+			if newest_match.is_empty():
+				newest_match = ev
+	_seen_log_head_sig = head_sig
+	_seen_log_count = logs.size()
+	if not newest_match.is_empty():
+		var raw := str(newest_match.get("text", ""))
+		var cleaned := raw.replace("[MISSING PROSPECTOR]", "").strip_edges()
+		var ship_n := ""
+		var sys_n := ""
+		var dt_n := str(newest_match.get("date", ""))
+		var ls_idx := cleaned.find(" last seen at ")
+		if ls_idx >= 0:
+			ship_n = cleaned.substr(0, ls_idx).strip_edges()
+			var rest := cleaned.substr(ls_idx + 14)
+			var on_idx := rest.find(" on ")
+			if on_idx >= 0:
+				sys_n = rest.substr(0, on_idx).strip_edges()
+				var after_on := rest.substr(on_idx + 4)
+				var dash_idx := after_on.find(" — ")
+				if dash_idx < 0:
+					dash_idx = after_on.find(" - ")
+				dt_n = (after_on.substr(0, dash_idx) if dash_idx >= 0 else after_on).strip_edges()
+			else:
+				sys_n = rest.strip_edges()
+		var matched_sid := ""
+		for sid in state.systems.keys():
+			var sn := str((state.systems[sid] as Dictionary).get("name", ""))
+			if sn != "" and ((sys_n != "" and sn.to_lower() == sys_n.to_lower()) or (sys_n == "" and raw.contains(sn))):
+				matched_sid = str(sid)
+				if sys_n == "":
+					sys_n = sn
+				break
+		_show_missing_prospector_banner(ship_n, sys_n, dt_n, matched_sid, cleaned)
 
 
 func _open_ship_dossier(uid: String) -> void:
-	if state == null or ship_dossier == null or uid == "":
+	if state == null or ship_dossier == null or uid == "" or (encounter_panel != null and encounter_panel.visible):
 		return
 	sim_paused = true
 	_update_speed_buttons()
 	ship_dossier.open_for_ship(state, uid)
-	move_child(ship_dossier, get_child_count() - 1)
+	_enforce_modal_z_order()
 
 
 func _open_bureau(tab_id: String) -> void:
@@ -531,7 +819,8 @@ func _open_bureau(tab_id: String) -> void:
 	sim_paused = true
 	_update_speed_buttons()
 	bureau_drawer.open_tab(tab_id, state)
-	_refresh_all()
+	_enforce_modal_z_order()
+	_refresh_top_bar()
 
 
 func _open_oni_dossiers() -> void:
@@ -540,7 +829,8 @@ func _open_oni_dossiers() -> void:
 	sim_paused = true
 	_update_speed_buttons()
 	bureau_drawer.open_oni_dossiers(state)
-	_refresh_all()
+	_enforce_modal_z_order()
+	_refresh_top_bar()
 
 
 func _show_toast(msg: String) -> void:
@@ -549,11 +839,13 @@ func _show_toast(msg: String) -> void:
 	status_toast_lbl.text = msg
 	status_toast_lbl.visible = true
 	toast_timer = 3.5
+	_reposition_top_banners()
 
 
 func _set_clock(spd: float) -> void:
 	if spd <= 0.0:
 		sim_paused = true
+		_refresh_all(true)
 	else:
 		sim_paused = false
 		sim_speed = spd
@@ -580,14 +872,20 @@ func _on_auto_resolve_pressed() -> void:
 		return
 	var res := state.auto_resolve_pending()
 	encounter_panel.visible = false
+	_invalidate_hover_route_cache()
 	_show_toast(str(res.get("summary", "Engagement resolved.")))
-	_refresh_all()
+	_refresh_all(true)
 	queue_redraw()
 
 
 func _show_encounter_modal(enc: Dictionary) -> void:
 	sim_paused = true
+	drag_panning = false
 	_update_speed_buttons()
+	if ship_dossier != null and ship_dossier.visible:
+		ship_dossier.close_modal()
+	if bureau_drawer != null and bureau_drawer.visible:
+		bureau_drawer.close_drawer()
 	var enc_kind := str(enc.get("encounter_kind", "fleet"))
 	if encounter_hdr != null:
 		if enc_kind == "convoy_ambush":
@@ -652,20 +950,29 @@ func _show_encounter_modal(enc: Dictionary) -> void:
 		str(enc["system_name"]), odds_pct, extra_brief, oni_brief, p_hdr, "\n".join(p_lines),
 		h_hdr, hf_name, "\n".join(h_lines)]
 	encounter_panel.visible = true
+	_enforce_modal_z_order()
+	GameSettingsType.apply_scale_to_tree(encounter_panel)
 
 
 func _process(delta: float) -> void:
 	if not visible or state == null:
 		return
 	anim_t += delta
+	if not is_equal_approx(GameSettingsType.text_scale(), _last_layout_scale):
+		_apply_responsive_layout(false)
 	if toast_timer > 0.0:
 		toast_timer -= delta
 		if toast_timer <= 0.0 and status_toast_lbl != null:
 			status_toast_lbl.visible = false
+	if _missing_prospector_timer > 0.0:
+		_missing_prospector_timer -= delta
+		if _missing_prospector_timer <= 0.0:
+			_dismiss_missing_prospector_banner()
 	if oni_dossier_cue_btn != null and oni_dossier_cue_btn.visible:
 		var cue_pulse := 0.84 + 0.16 * sin(anim_t * 4.5)
 		oni_dossier_cue_btn.modulate = Color(1.0, cue_pulse, 1.0, 1.0)
-	if (bureau_drawer != null and bureau_drawer.visible) or (ship_dossier != null and ship_dossier.visible):
+	if _is_modal_blocking():
+		drag_panning = false
 		return
 	var pan := Vector2.ZERO
 	if Input.is_key_pressed(KEY_LEFT) or Input.is_key_pressed(KEY_A):
@@ -680,35 +987,65 @@ func _process(delta: float) -> void:
 		cam_world += pan.normalized() * (340.0 / maxf(0.35, map_zoom)) * delta
 		queue_redraw()
 	if not sim_paused and state.pending_encounter.is_empty():
+		_heavy_refresh_accum += delta
 		var old_day := int(floor(state.day_float))
 		var enc := state.step_days(delta * 1.5 * sim_speed)
 		if not enc.is_empty():
 			_show_encounter_modal(enc)
-			_refresh_all()
+			_refresh_all(true)
 		elif int(floor(state.day_float)) != old_day:
-			_refresh_all()
+			var do_heavy := (sim_speed < 4.0) or (_heavy_refresh_accum >= FAST_HEAVY_INTERVAL)
+			if do_heavy:
+				_heavy_refresh_accum = 0.0
+			_refresh_all(do_heavy)
 		queue_redraw()
 
 
 func _unhandled_input(event: InputEvent) -> void:
 	if not visible or state == null:
 		return
+	if SettingsOverlayType.is_open():
+		return
+	if ship_dossier != null and ship_dossier.visible:
+		return
+	var focus_owner := get_viewport().gui_get_focus_owner()
+	if focus_owner is LineEdit or focus_owner is TextEdit:
+		return
 	if event is InputEventKey and event.pressed and not event.echo:
-		if event.keycode == KEY_ESCAPE and bureau_drawer != null and bureau_drawer.visible:
+		var kev: InputEventKey = event
+		if kev.keycode == KEY_ESCAPE and bureau_drawer != null and bureau_drawer.visible:
 			bureau_drawer.close_drawer()
 			get_viewport().set_input_as_handled()
-		elif event.keycode == KEY_SPACE and not encounter_panel.visible and (bureau_drawer == null or not bureau_drawer.visible):
-			sim_paused = not sim_paused
-			_update_speed_buttons()
-			get_viewport().set_input_as_handled()
-		elif event.keycode == KEY_C and (bureau_drawer == null or not bureau_drawer.visible):
-			_center_on_capital()
-			queue_redraw()
-			get_viewport().set_input_as_handled()
+			return
+		if _is_modal_blocking():
+			return
+		match kev.keycode:
+			KEY_SPACE:
+				_set_clock(0.0 if not sim_paused else sim_speed)
+				get_viewport().set_input_as_handled()
+			KEY_C:
+				_center_on_capital()
+				queue_redraw()
+				get_viewport().set_input_as_handled()
+			KEY_1:
+				_set_clock(0.0)
+				get_viewport().set_input_as_handled()
+			KEY_2:
+				_set_clock(1.0)
+				get_viewport().set_input_as_handled()
+			KEY_3:
+				_set_clock(2.0)
+				get_viewport().set_input_as_handled()
+			KEY_4:
+				_set_clock(4.0)
+				get_viewport().set_input_as_handled()
+			KEY_5:
+				_set_clock(8.0)
+				get_viewport().set_input_as_handled()
 
 
 func _gui_input(event: InputEvent) -> void:
-	if not visible or state == null or encounter_panel.visible or (bureau_drawer != null and bureau_drawer.visible) or (ship_dossier != null and ship_dossier.visible):
+	if not visible or state == null or _is_modal_blocking():
 		return
 	if event is InputEventMouseButton:
 		var mb: InputEventMouseButton = event
@@ -729,6 +1066,7 @@ func _gui_input(event: InputEvent) -> void:
 				if hit_flt != "":
 					selected_fleet_id = hit_flt
 					selected_sys_id = str((state.fleets[hit_flt] as Dictionary)["system_id"])
+					_invalidate_hover_route_cache()
 					_refresh_inspector()
 					queue_redraw()
 				elif hit_sys != "":
@@ -739,6 +1077,7 @@ func _gui_input(event: InputEvent) -> void:
 							if str(flt["faction"]) == state.player_faction:
 								selected_fleet_id = str(flt["id"])
 								break
+					_invalidate_hover_route_cache()
 					_refresh_inspector()
 					queue_redraw()
 				else:
@@ -755,14 +1094,16 @@ func _gui_input(event: InputEvent) -> void:
 					_show_toast(str(res.get("msg", "Coordinated strike plotted.")))
 					if bool(res.get("ok", false)):
 						sync_selected_ids.clear()
-					_refresh_all()
+					_invalidate_hover_route_cache()
+					_refresh_all(true)
 					queue_redraw()
 				elif selected_fleet_id != "" and state.fleets.has(selected_fleet_id):
 					var flt: Dictionary = state.fleets[selected_fleet_id]
 					if str(flt["faction"]) == state.player_faction:
 						if state.order_fleet_move(selected_fleet_id, target_sys):
+							_invalidate_hover_route_cache()
 							_show_toast("%s dispatched to %s." % [str(flt["name"]), str((state.systems[target_sys] as Dictionary)["name"])])
-							_refresh_all()
+							_refresh_all(true)
 							queue_redraw()
 	elif event is InputEventMouseMotion:
 		var mm: InputEventMouseMotion = event
@@ -818,17 +1159,9 @@ func _fleet_screen_pos(flt: Dictionary) -> Vector2:
 	return base_s + (Vector2(18.0, -14.0) if is_p else Vector2(-18.0, -14.0))
 
 
-func _refresh_all() -> void:
+func _refresh_top_bar() -> void:
 	if state == null:
 		return
-	# Clear stale fleet selection & sync ids if a fleet was wiped out in battle
-	if selected_fleet_id != "" and not state.fleets.has(selected_fleet_id):
-		selected_fleet_id = ""
-	var valid_sync: Array = []
-	for sid_f in sync_selected_ids:
-		if state.fleets.has(str(sid_f)):
-			valid_sync.append(str(sid_f))
-	sync_selected_ids = valid_sync
 	var emp: Dictionary = state.empires[state.player_faction]
 	var fdef: Dictionary = StrategicStateType.FACTION_DEFS[state.player_faction]
 	var fcol := StrategicStateType.faction_color(state.player_faction)
@@ -885,12 +1218,33 @@ func _refresh_all() -> void:
 		oni_btn.modulate = Color(0.50, 1.0, 0.78) if q_ready > 0 else (Color(0.95, 0.65, 1.0) if unread_dos else Color.WHITE)
 		if oni_dossier_cue_btn != null:
 			var drawer_open := (bureau_drawer != null and bureau_drawer.visible) or (encounter_panel != null and encounter_panel.visible)
-			oni_dossier_cue_btn.visible = unread_dos and not drawer_open
+			var want_cue := unread_dos and not drawer_open
+			if oni_dossier_cue_btn.visible != want_cue:
+				oni_dossier_cue_btn.visible = want_cue
+				_reposition_top_banners()
 	_update_speed_buttons()
-	_refresh_fleet_list()
-	_refresh_inspector()
-	_refresh_log()
-	GameSettingsType.apply_scale_to_tree(self)
+
+
+func _refresh_all(force_heavy: bool = true) -> void:
+	if state == null:
+		return
+	# Clear stale fleet selection & sync ids if a fleet was wiped out in battle
+	if selected_fleet_id != "" and not state.fleets.has(selected_fleet_id):
+		selected_fleet_id = ""
+		_invalidate_hover_route_cache()
+	var valid_sync: Array = []
+	for sid_f in sync_selected_ids:
+		if state.fleets.has(str(sid_f)):
+			valid_sync.append(str(sid_f))
+	sync_selected_ids = valid_sync
+	_refresh_top_bar()
+	_check_missing_prospector_logs()
+	if force_heavy:
+		_refresh_fleet_list()
+		_refresh_inspector()
+		_refresh_log()
+		if bureau_drawer != null and bureau_drawer.visible:
+			bureau_drawer.refresh(state)
 
 
 func _refresh_fleet_list() -> void:
@@ -943,11 +1297,13 @@ func _refresh_fleet_list() -> void:
 			selected_fleet_id = cap_fid
 			selected_sys_id = str((state.fleets[cap_fid] as Dictionary)["system_id"])
 			cam_world = Vector2((state.fleets[cap_fid] as Dictionary)["world_pos"])
+			_invalidate_hover_route_cache()
 			_refresh_fleet_list()
 			_refresh_inspector()
 			queue_redraw()
 		)
 		row.add_child(btn)
+	GameSettingsType.apply_scale_to_tree(fleet_list_box)
 
 
 func _refresh_inspector() -> void:
@@ -1039,12 +1395,14 @@ func _refresh_inspector() -> void:
 		_populate_system_actions(selected_sys_id, s)
 		var orbit := state.fleets_in_system(selected_sys_id)
 		if not orbit.is_empty():
-			parts.append("
-[b]Fleets in Orbit:[/b]")
+			parts.append("\n[b]Fleets in Orbit:[/b]")
 			for oflt in orbit:
 				var fshort := str((StrategicStateType.FACTION_DEFS.get(str(oflt["faction"]), {}) as Dictionary).get("short", "?"))
 				parts.append("• [%s] %s (%d ships)" % [fshort, str(oflt["name"]), (oflt["ships"] as Array).size()])
 	inspector_body.text = "\n".join(parts)
+	GameSettingsType.apply_scale_to_tree(inspector_ships_box)
+	if inspector_actions_box != null:
+		GameSettingsType.apply_scale_to_tree(inspector_actions_box)
 
 
 func _populate_system_actions(sys_id: String, s: Dictionary) -> void:
@@ -1121,6 +1479,11 @@ func _populate_system_actions(sys_id: String, s: Dictionary) -> void:
 func _refresh_log() -> void:
 	if state == null or log_box == null:
 		return
+	var head_sig := _event_sig(state.events_log[0] as Dictionary) if not state.events_log.is_empty() else ""
+	var full_sig := "%d|%s" % [state.events_log.size(), head_sig]
+	if full_sig == _last_log_head_sig:
+		return
+	_last_log_head_sig = full_sig
 	var out := PackedStringArray()
 	for i in range(mini(14, state.events_log.size())):
 		var ev: Dictionary = state.events_log[i]
@@ -1131,8 +1494,33 @@ func _refresh_log() -> void:
 			"econ": col = "#ffe47a"
 			"move": col = "#82e8ff"
 		out.append("[color=#7a8fa6][%s][/color] [color=%s]%s[/color]" % [str(ev["date"]), col, str(ev["text"])])
-	log_box.text = "
-".join(out)
+	log_box.text = "\n".join(out)
+
+
+func _get_cached_sync_hover_preview(to_h: String) -> Dictionary:
+	var sig_parts := PackedStringArray()
+	for sid_f in sync_selected_ids:
+		var fid := str(sid_f)
+		if state.fleets.has(fid):
+			var flt_d: Dictionary = state.fleets[fid]
+			sig_parts.append("%s:%s:%s" % [fid, str(flt_d["system_id"]), str(flt_d["transit_to"])])
+	var key := "M|%s|%s|%d" % [",".join(sig_parts), to_h, int(floor(state.day_float))]
+	if key == _hover_route_key and _hover_route_cache.has("sync_preview"):
+		return _hover_route_cache["sync_preview"] as Dictionary
+	var prev := FleetSyncType.preview_coordinated_arrival(state, sync_selected_ids, to_h)
+	_hover_route_key = key
+	_hover_route_cache = {"sync_preview": prev}
+	return prev
+
+
+func _get_cached_single_hover_path(from_h: String, to_h: String) -> Array:
+	var key := "S|%s|%s|%s|%d" % [selected_fleet_id, from_h, to_h, int(floor(state.day_float))]
+	if key == _hover_route_key and _hover_route_cache.has("path"):
+		return _hover_route_cache["path"] as Array
+	var p_path := state.shortest_path(from_h, to_h, state.player_faction)
+	_hover_route_key = key
+	_hover_route_cache = {"path": p_path}
+	return p_path
 
 
 func _draw() -> void:
@@ -1191,7 +1579,7 @@ func _draw() -> void:
 				draw_dashed_line(prev_p, hp_s, Color(1.0, 0.88, 0.38, 0.65), 2.0, 5.0, false)
 				prev_p = hp_s
 	if sync_selected_ids.size() >= 2 and hover_sys_id != "":
-		var sprev := FleetSyncType.preview_coordinated_arrival(state, sync_selected_ids, hover_sys_id)
+		var sprev := _get_cached_sync_hover_preview(hover_sys_id)
 		if bool(sprev.get("ok", false)):
 			for item_e in (sprev["entries"] as Array):
 				var e: Dictionary = item_e
@@ -1216,7 +1604,7 @@ func _draw() -> void:
 			draw_polyline(r_pts, Color(0.42, 1.0, 0.72, 0.85), 2.5)
 		if sync_selected_ids.size() < 2 and hover_sys_id != "" and str(sflt["faction"]) == state.player_faction:
 			var from_h := str(sflt["transit_to"]) if str(sflt["transit_to"]) != "" else str(sflt["system_id"])
-			var p_path := state.shortest_path(from_h, hover_sys_id, state.player_faction)
+			var p_path := _get_cached_single_hover_path(from_h, hover_sys_id)
 			if not p_path.is_empty():
 				var prev_s := _world_to_screen(Vector2((state.systems[from_h] as Dictionary)["pos"]))
 				for ph in p_path:

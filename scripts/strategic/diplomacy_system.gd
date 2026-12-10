@@ -3,8 +3,11 @@
 class_name DiplomacySystem
 extends RefCounted
 
+const PoliticsSystemType = preload("res://scripts/strategic/politics_system.gd")
+
 const WAR_APPROVAL_MIN := 35.0
 const TRUCE_DAYS := 180.0
+const THREAT_COOLDOWN_DAYS := 120.0
 const TRADE_PACT_BONUS_PER_PARTNER := 0.12
 const MAX_INBOX_ITEMS := 8
 
@@ -38,6 +41,8 @@ static func init_diplomacy(state) -> void:
 		state.treaties = {}
 	if typeof(state.truce_until_day) != TYPE_DICTIONARY:
 		state.truce_until_day = {}
+	if typeof(state.threat_cooldowns) != TYPE_DICTIONARY:
+		state.threat_cooldowns = {}
 	if typeof(state.diplomatic_inbox) != TYPE_ARRAY:
 		state.diplomatic_inbox = []
 	if typeof(state.pending_diplomacy) != TYPE_ARRAY:
@@ -136,8 +141,56 @@ static func empire_total_power(state, faction_id: String) -> float:
 	return tot
 
 
+static func _is_major_empire(state, fid: String) -> bool:
+	return state.PLAYABLE_FACTIONS.has(fid) and state.empires.has(fid)
+
+
+static func threat_cooldown_remaining(state, proposer: String, target: String) -> float:
+	var k := "%s|%s" % [proposer, target]
+	var until_d := float(state.threat_cooldowns.get(k, -1.0))
+	return maxf(0.0, until_d - float(state.day_float))
+
+
+static func _purge_incompatible_diplomacy(state, fa: String, fb: String, new_treaty: String) -> void:
+	var pf := str(state.player_faction)
+	var other_for_inbox := fb if fa == pf else (fa if fb == pf else "")
+	if other_for_inbox != "":
+		var kept_in: Array = []
+		for item in (state.diplomatic_inbox as Array):
+			var d: Dictionary = item
+			var ff := str(d.get("from_faction", ""))
+			var k := str(d.get("kind", ""))
+			var drop := false
+			if ff == other_for_inbox:
+				if new_treaty == "war" and (k == "trade_offer" or k == "border_demand" or k == "nap_offer"):
+					drop = true
+				elif new_treaty != "war" and k == "peace_offer":
+					drop = true
+			if not drop:
+				kept_in.append(d)
+		state.diplomatic_inbox = kept_in
+	var kept_pend: Array = []
+	for p_item in (state.pending_diplomacy as Array):
+		var pd: Dictionary = p_item
+		var pr := str(pd.get("proposer", ""))
+		var tg := str(pd.get("target", ""))
+		var same_pair := (pr == fa and tg == fb) or (pr == fb and tg == fa)
+		var drop_p := false
+		if same_pair:
+			var pk := str(pd.get("kind", ""))
+			if new_treaty == "war" and (pk == "trade" or pk == "nap" or pk == "threat"):
+				drop_p = true
+			elif new_treaty == "truce" and (pk == "peace" or pk == "threat"):
+				drop_p = true
+			elif new_treaty != "war" and pk == "peace":
+				drop_p = true
+		if not drop_p:
+			kept_pend.append(pd)
+	state.pending_diplomacy = kept_pend
+
+
 static func can_declare_war(state, attacker: String, target: String) -> Dictionary:
-	if attacker == target or not state.empires.has(attacker) or not state.empires.has(target):
+	if attacker == target or not _is_major_empire(state, attacker) or not _is_major_empire(state, target):
 		return {"ok": false, "msg": "Invalid empire."}
 	if get_treaty(state, attacker, target) == "war":
 		return {"ok": false, "msg": "Already at war with this empire."}
@@ -152,6 +205,8 @@ static func can_declare_war(state, attacker: String, target: String) -> Dictiona
 
 
 static func declare_war(state, attacker: String, target: String, defensive_override: bool = false) -> Dictionary:
+	if attacker == target or not _is_major_empire(state, attacker) or not _is_major_empire(state, target):
+		return {"ok": false, "msg": "Invalid empire."}
 	if not defensive_override:
 		var chk := can_declare_war(state, attacker, target)
 		if not bool(chk["ok"]):
@@ -160,6 +215,7 @@ static func declare_war(state, attacker: String, target: String, defensive_overr
 		return {"ok": false, "msg": "Already at war."}
 	var prev_treaty := get_treaty(state, attacker, target)
 	set_treaty(state, attacker, target, "war")
+	_purge_incompatible_diplomacy(state, attacker, target, "war")
 	adjust_relation(state, attacker, target, -55)
 	var a_emp: Dictionary = state.empires[attacker]
 	var appr_hit := -5.0 if (prev_treaty == "trade" or prev_treaty == "nap") else -2.0
@@ -202,7 +258,7 @@ static func _queue_envoy(state, proposer: String, target: String, kind: String) 
 
 
 static func propose_trade_pact(state, proposer: String, target: String) -> Dictionary:
-	if proposer == target or not state.empires.has(target):
+	if proposer == target or not _is_major_empire(state, proposer) or not _is_major_empire(state, target):
 		return {"ok": false, "msg": "Invalid empire."}
 	var tr_now := get_treaty(state, proposer, target)
 	if tr_now == "war":
@@ -213,7 +269,7 @@ static func propose_trade_pact(state, proposer: String, target: String) -> Dicti
 
 
 static func propose_nap(state, proposer: String, target: String) -> Dictionary:
-	if proposer == target or not state.empires.has(target):
+	if proposer == target or not _is_major_empire(state, proposer) or not _is_major_empire(state, target):
 		return {"ok": false, "msg": "Invalid empire."}
 	var tr_now := get_treaty(state, proposer, target)
 	if tr_now == "war":
@@ -224,6 +280,8 @@ static func propose_nap(state, proposer: String, target: String) -> Dictionary:
 
 
 static func propose_peace(state, proposer: String, target: String) -> Dictionary:
+	if proposer == target or not _is_major_empire(state, proposer) or not _is_major_empire(state, target):
+		return {"ok": false, "msg": "Invalid empire."}
 	if get_treaty(state, proposer, target) != "war":
 		return {"ok": false, "msg": "Not currently at war with this empire."}
 	return _queue_envoy(state, proposer, target, "peace")
@@ -233,17 +291,34 @@ static func _enact_peace_truce(state, f1: String, f2: String) -> void:
 	set_treaty(state, f1, f2, "truce")
 	var k: String = str(state.diplo_key(f1, f2))
 	state.truce_until_day[k] = float(state.day_float) + TRUCE_DAYS
+	_purge_incompatible_diplomacy(state, f1, f2, "truce")
 	adjust_relation(state, f1, f2, 30)
 	var n1 := str((state.FACTION_DEFS[f1] as Dictionary)["name"])
 	var n2 := str((state.FACTION_DEFS[f2] as Dictionary)["name"])
 	state.add_log("PEACE TREATY: %s and %s signed a 6-month Truce!" % [n1, n2], "info")
+	# Immediately revert wartime Accelerated Academy if this ended the empire's last active war
+	for fid in [f1, f2]:
+		var f_s := str(fid)
+		if not is_at_war_with_any_major(state, f_s):
+			var pol: Dictionary = PoliticsSystemType.ensure_empire_politics(state, f_s)
+			if bool(pol.get("accelerated_academy", false)):
+				pol["accelerated_academy"] = false
+				if f_s == str(state.player_faction):
+					state.add_log("POLITICS: With peace restored, %s immediately returned the Naval Academy to full peacetime standards." % PoliticsSystemType.gov_body_name(f_s), "info")
 
 
 static func issue_threat_demand(state, proposer: String, target: String) -> Dictionary:
-	if proposer == target or not state.empires.has(target):
+	if proposer == target or not _is_major_empire(state, proposer) or not _is_major_empire(state, target):
 		return {"ok": false, "msg": "Invalid empire."}
-	if get_treaty(state, proposer, target) == "war":
+	var tr_now := get_treaty(state, proposer, target)
+	if tr_now == "war":
 		return {"ok": false, "msg": "Already at war — settle this with warships."}
+	var tr_rem := truce_remaining_days(state, proposer, target)
+	if tr_now == "truce" or tr_rem > 0.5:
+		return {"ok": false, "msg": "Cannot issue threats during an active peace truce (%d days remaining)." % ceili(maxf(1.0, tr_rem))}
+	var cd_rem := threat_cooldown_remaining(state, proposer, target)
+	if cd_rem > 0.5:
+		return {"ok": false, "msg": "Recent ultimatum already issued to this empire (%d days cooldown remaining)." % ceili(cd_rem)}
 	return _queue_envoy(state, proposer, target, "threat")
 
 
@@ -305,22 +380,33 @@ static func _resolve_envoy(state, d: Dictionary) -> void:
 			return
 		_enact_peace_truce(state, proposer, target)
 	elif kind == "threat":
-		if tr_now == "war":
+		if tr_now == "war" or tr_now == "truce" or truce_remaining_days(state, proposer, target) > 0.5:
 			return
+		state.threat_cooldowns["%s|%s" % [proposer, target]] = float(state.day_float) + THREAT_COOLDOWN_DAYS
+		if tr_now == "trade" or tr_now == "nap":
+			set_treaty(state, proposer, target, "peace")
 		var p_pow2 := empire_total_power(state, proposer)
 		var t_pow2 := empire_total_power(state, target)
-		adjust_relation(state, proposer, target, -22)
+		var new_rel := adjust_relation(state, proposer, target, -22)
 		if p_pow2 >= t_pow2 * 1.25:
+			if new_rel <= -65 and p_pow2 < t_pow2 * 1.65 and float(state.rng.randf()) < 0.25:
+				declare_war(state, target, proposer, true)
+				return
 			var t_emp: Dictionary = state.empires[target]
 			var p_emp: Dictionary = state.empires[proposer]
-			var trib := maxi(80, mini(220, roundi(float(t_emp["treasury"]) * 0.25)))
+			var avail_cr := maxi(0, floori(float(t_emp.get("treasury", 0.0))))
+			var trib := mini(avail_cr, mini(220, roundi(float(avail_cr) * 0.25)))
 			t_emp["treasury"] = maxf(0.0, float(t_emp["treasury"]) - float(trib))
 			p_emp["treasury"] = float(p_emp["treasury"]) + float(trib)
-			p_emp["approval"] = clampf(float(p_emp["approval"]) + 2.0, 5.0, 100.0)
-			state.add_log("DIPLOMATIC DEMAND: %s yielded to our ultimatum (+%d Cr concessions, -22 Relations)." % [t_name, trib], "econ")
+			if trib > 0:
+				p_emp["approval"] = clampf(float(p_emp["approval"]) + 2.0, 5.0, 100.0)
+				state.add_log("DIPLOMATIC DEMAND: %s yielded to our ultimatum (+%d Cr concessions, -22 Relations)." % [t_name, trib], "econ")
+			else:
+				state.add_log("DIPLOMATIC DEMAND: %s yielded, but their treasury was empty (0 Cr extracted, -22 Relations)." % t_name, "info")
 		else:
-			var new_rel := get_relation(state, proposer, target)
 			if new_rel <= -65 and truce_remaining_days(state, proposer, target) <= 0.1:
+				declare_war(state, target, proposer, true)
+			elif new_rel <= -50 and truce_remaining_days(state, proposer, target) <= 0.1 and float(state.rng.randf()) < 0.30:
 				declare_war(state, target, proposer, true)
 			else:
 				state.add_log("DIPLOMATIC DEMAND: %s defied our ultimatum (-22 Relations)." % t_name, "alert")
@@ -332,14 +418,16 @@ static func push_inbox_proposal(state, from_fac: String, kind: String, title: St
 		var d: Dictionary = item
 		if str(d.get("from_faction", "")) == from_fac and str(d.get("kind", "")) == kind:
 			return
-	var pid := "dip_%d_%d" % [int(floor(float(state.day_float))), (state.diplomatic_inbox as Array).size() + 1]
+	var seq := int(state.next_inbox_id)
+	state.next_inbox_id = seq + 1
+	var pid := "dip_%d_%d" % [int(floor(float(state.day_float))), seq]
 	var rec := {
 		"id": pid,
 		"from_faction": from_fac,
 		"kind": kind, # "peace_offer" | "trade_offer" | "border_demand"
 		"title": title,
 		"body": body,
-		"cr_amount": cr_amount,
+		"cr_amount": maxi(0, cr_amount),
 		"day": int(floor(float(state.day_float))),
 	}
 	(state.diplomatic_inbox as Array).push_front(rec)
@@ -361,16 +449,25 @@ static func respond_to_proposal(state, proposal_id: String, accept: bool) -> Dic
 		return {"ok": false, "msg": "Diplomatic proposal no longer pending."}
 	(state.diplomatic_inbox as Array).remove_at(idx)
 	var pf := str(state.player_faction)
-	var ff := str(prop["from_faction"])
-	var kind := str(prop["kind"])
+	var ff := str(prop.get("from_faction", ""))
+	if not _is_major_empire(state, ff):
+		return {"ok": false, "msg": "Diplomatic proposal is no longer valid."}
+	var kind := str(prop.get("kind", ""))
 	var f_name := str((state.FACTION_DEFS[ff] as Dictionary)["name"])
+	var tr_now := get_treaty(state, pf, ff)
 	if kind == "peace_offer":
+		if tr_now != "war":
+			return {"ok": false, "msg": "Peace offer from %s is obsolete — you are no longer at war." % f_name}
 		if accept:
 			_enact_peace_truce(state, pf, ff)
 			return {"ok": true, "msg": "Accepted Peace Treaty with %s (6-month Truce)." % f_name}
 		adjust_relation(state, pf, ff, -8)
 		return {"ok": true, "msg": "Rejected %s peace offer — the war continues!" % f_name}
 	elif kind == "trade_offer":
+		if tr_now == "war":
+			return {"ok": false, "msg": "Trade Pact offer from %s is obsolete — you are currently at war." % f_name}
+		if tr_now == "trade":
+			return {"ok": false, "msg": "Trade Pact with %s is already in force." % f_name}
 		if accept:
 			set_treaty(state, pf, ff, "trade")
 			adjust_relation(state, pf, ff, 12)
@@ -379,7 +476,9 @@ static func respond_to_proposal(state, proposal_id: String, accept: bool) -> Dic
 		adjust_relation(state, pf, ff, -6)
 		return {"ok": true, "msg": "Declined %s Trade Pact." % f_name}
 	elif kind == "border_demand":
-		var amt := int(prop.get("cr_amount", 150))
+		if tr_now == "war":
+			return {"ok": false, "msg": "Border demand from %s is obsolete — hostilities are already underway." % f_name}
+		var amt := maxi(0, int(prop.get("cr_amount", 150)))
 		if accept:
 			var p_emp: Dictionary = state.empires[pf]
 			var f_emp: Dictionary = state.empires[ff]
@@ -464,12 +563,20 @@ static func sanitize_state(state, d: Dictionary) -> void:
 	if typeof(raw_tu) == TYPE_DICTIONARY:
 		for k in (raw_tu as Dictionary).keys():
 			state.truce_until_day[str(k)] = maxf(0.0, float((raw_tu as Dictionary)[k]))
+	state.threat_cooldowns = {}
+	var raw_tc = d.get("threat_cooldowns", {})
+	if typeof(raw_tc) == TYPE_DICTIONARY:
+		for k in (raw_tc as Dictionary).keys():
+			state.threat_cooldowns[str(k)] = maxf(0.0, float((raw_tc as Dictionary)[k]))
+	state.next_inbox_id = maxi(1, int(d.get("next_inbox_id", 1)))
 	state.diplomatic_inbox = []
 	var raw_in = d.get("diplomatic_inbox", [])
 	if typeof(raw_in) == TYPE_ARRAY:
 		for item in (raw_in as Array):
 			if typeof(item) == TYPE_DICTIONARY:
-				state.diplomatic_inbox.append((item as Dictionary).duplicate(true))
+				var ind: Dictionary = (item as Dictionary).duplicate(true)
+				ind["cr_amount"] = clampi(int(ind.get("cr_amount", 0)), 0, 5000)
+				state.diplomatic_inbox.append(ind)
 	state.pending_diplomacy = []
 	var raw_pd = d.get("pending_diplomacy", [])
 	if typeof(raw_pd) == TYPE_ARRAY:

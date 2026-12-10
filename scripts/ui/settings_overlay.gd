@@ -8,7 +8,12 @@ const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
 signal scale_changed(new_scale: float)
 signal closed()
 
+static var _open_count := 0
+
 var updating_ui := false
+var _dragging_slider := false
+var _dirty_save := false
+var _counted_open := false
 var scale_slider: HSlider
 var pct_lbl: Label
 var preset_btns: Dictionary = {}
@@ -24,6 +29,33 @@ func _init() -> void:
 func _ready() -> void:
 	_build_ui()
 	refresh()
+
+
+static func is_open() -> bool:
+	return _open_count > 0
+
+
+func _sync_open_count() -> void:
+	if visible and not _counted_open:
+		_counted_open = true
+		_open_count += 1
+	elif not visible and _counted_open:
+		_counted_open = false
+		_open_count = maxi(0, _open_count - 1)
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_VISIBILITY_CHANGED:
+		_sync_open_count()
+		if not visible:
+			_dragging_slider = false
+			if _dirty_save:
+				GameSettingsType.save_settings()
+				_dirty_save = false
+	elif what == NOTIFICATION_PREDELETE or what == NOTIFICATION_EXIT_TREE:
+		if _counted_open:
+			_counted_open = false
+			_open_count = maxi(0, _open_count - 1)
 
 
 func _style_box(bg: Color, border: Color) -> StyleBoxFlat:
@@ -104,10 +136,19 @@ func _build_ui() -> void:
 	scale_slider.max_value = 160.0
 	scale_slider.step = 5.0
 	scale_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scale_slider.drag_started.connect(func() -> void:
+		_dragging_slider = true
+	)
 	scale_slider.value_changed.connect(func(v: float) -> void:
 		if updating_ui:
 			return
-		_apply_scale(v / 100.0)
+		_apply_scale(v / 100.0, not _dragging_slider)
+	)
+	scale_slider.drag_ended.connect(func(val_changed: bool) -> void:
+		_dragging_slider = false
+		if _dirty_save or val_changed:
+			GameSettingsType.save_settings()
+			_dirty_save = false
 	)
 	s_row.add_child(scale_slider)
 	pct_lbl = Label.new()
@@ -143,19 +184,26 @@ func _build_ui() -> void:
 	foot.add_child(done_btn)
 
 
-func _apply_scale(sc: float) -> void:
-	var clamped := GameSettingsType.set_text_scale(sc, true)
+func _apply_scale(sc: float, persist: bool = true) -> void:
+	var clamped := GameSettingsType.set_text_scale(sc, persist)
+	_dirty_save = not persist
 	refresh()
 	scale_changed.emit(clamped)
 
 
 func open_modal() -> void:
 	visible = true
+	_sync_open_count()
 	refresh()
 
 
 func close_modal() -> void:
+	_dragging_slider = false
+	if _dirty_save:
+		GameSettingsType.save_settings()
+		_dirty_save = false
 	visible = false
+	_sync_open_count()
 	closed.emit()
 
 
@@ -175,9 +223,18 @@ func refresh() -> void:
 	updating_ui = false
 
 
+func _gui_input(event: InputEvent) -> void:
+	if not visible:
+		return
+	if event is InputEventMouseButton or event is InputEventMouseMotion or event is InputEventKey:
+		accept_event()
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if not visible:
 		return
-	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
-		close_modal()
+	if event is InputEventKey:
+		var kev: InputEventKey = event
+		if kev.pressed and not kev.echo and kev.keycode == KEY_ESCAPE:
+			close_modal()
 		get_viewport().set_input_as_handled()

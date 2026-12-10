@@ -110,12 +110,17 @@ func set_data(snapshot: Dictionary) -> void:
 		magazine_meter.value_text = "unknown"
 		cm_meter.value = 0.0
 		cm_meter.value_text = "unknown"
-	# Build 94: extend card height cleanly when active boarding, inbound craft, or prize crew info is shown.
+	# Build 94/117: extend card height cleanly when active boarding, inbound craft, or prize crew info is shown,
+	# leaving room for a known CO row even when full crew stations are still unknown.
 	var binfo: Dictionary = data.get("boarding", {})
-	var crew_known := bool((data.get("crew", {}) as Dictionary).get("known", true))
+	var crew_dict: Dictionary = data.get("crew", {})
+	var crew_known := bool(crew_dict.get("known", true))
+	var co_d: Dictionary = crew_dict.get("co", {})
+	var co_known := not co_d.is_empty() and bool(co_d.get("known", false))
 	var want_h := CARD_H
 	if not binfo.is_empty():
-		want_h = (584.0 if crew_known else 492.0) + BOARDING_H
+		var b_top := 584.0 if crew_known else (512.0 if co_known else 492.0)
+		want_h = b_top + BOARDING_H
 	custom_minimum_size = Vector2(340.0, want_h)
 	# Children only redraw when asked. Guard with CanvasItem because Godot 4 attaches tooltip PopupPanels (Window) as children.
 	for child in get_children():
@@ -165,7 +170,9 @@ func _draw() -> void:
 	_crew(font, crew_dict, 458.0)
 	var binfo: Dictionary = data.get("boarding", {})
 	if not binfo.is_empty():
-		var b_top := 584.0 if bool(crew_dict.get("known", true)) else 492.0
+		var co_d: Dictionary = crew_dict.get("co", {})
+		var co_known := not co_d.is_empty() and bool(co_d.get("known", false))
+		var b_top := 584.0 if bool(crew_dict.get("known", true)) else (512.0 if co_known else 492.0)
 		_boarding(font, binfo, b_top)
 
 

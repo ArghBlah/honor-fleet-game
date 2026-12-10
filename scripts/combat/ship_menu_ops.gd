@@ -204,7 +204,7 @@ func _open_enemy_target_menu(enemy: Dictionary, screen_pos: Vector2, global_at: 
 
 	var grp: Array = g._posture_ships()
 	var grp_tag := " (%d ships)" % grp.size() if grp.size() > 1 else ""
-	var e_name := str(g._display_name(enemy)) if g.has_method("_display_name") else str(enemy.get("name", "Enemy"))
+	var e_name := str(g._shown_name(enemy))
 	var is_alive := bool(enemy.get("alive", false))
 	var is_struck := bool(enemy.get("struck", false))
 	var is_captured := bool(enemy.get("captured", false))
@@ -230,8 +230,25 @@ func _open_enemy_target_menu(enemy: Dictionary, screen_pos: Vector2, global_at: 
 		enemy_menu.add_item("Active Ping / Illuminate Target", EMENU_PING)
 
 	if not is_captured and (is_alive or is_struck):
-		var b_lbl := "Board with Marines (Capture Prize!)" if is_struck else "Board with Marines (assault craft)"
+		var total_craft := 0
+		var can_board_any := false
+		var any_silent_or_dark := false
+		for sh_i in grp:
+			var sh_d: Dictionary = sh_i
+			var c_left := int(sh_d.get("craft_left", 0))
+			total_craft += c_left
+			var dark_or_silent: bool = not bool(g._stealth_weapons_on(sh_d)) or SilentRunningType.is_silent(sh_d)
+			if dark_or_silent:
+				any_silent_or_dark = true
+			if c_left > 0 and not dark_or_silent:
+				can_board_any = true
+		var b_lbl := "Board with Marines — Capture Prize! (%d craft)" % total_craft if is_struck else "Board with Marines (%d craft)" % total_craft
+		if total_craft <= 0:
+			b_lbl = "Board with Marines (no craft aboard)"
+		elif not can_board_any and any_silent_or_dark:
+			b_lbl = "Board with Marines (unavailable while silent/dark)"
 		enemy_menu.add_item(b_lbl, EMENU_BOARD)
+		enemy_menu.set_item_disabled(enemy_menu.get_item_index(EMENU_BOARD), not can_board_any)
 
 	enemy_menu.add_separator("Helm")
 	enemy_menu.add_item("Clear Standing Orders (Return to Manual)", EMENU_CLEAR)
@@ -258,7 +275,7 @@ func _on_enemy_menu(id: int) -> void:
 		g.player_target_id = e_id
 		for sh_i in grp:
 			(sh_i as Dictionary)["order_target_id"] = e_id
-		g._on_launch()
+		g._on_launch(null, e_id)
 	elif id == EMENU_FIRE_EW:
 		g.player_target_id = e_id
 		for sh_i in grp:
@@ -267,12 +284,12 @@ func _on_enemy_menu(id: int) -> void:
 		var prev_idx: int = int(g.missile_type_option.selected) if g.missile_type_option != null else 0
 		if g.missile_type_option != null and ew_idx >= 0:
 			g.missile_type_option.select(ew_idx)
-		g._on_launch()
+		g._on_launch(null, e_id)
 		if g.missile_type_option != null:
 			g.missile_type_option.select(prev_idx)
 	elif id == EMENU_BOARD:
 		g.player_target_id = e_id
-		g.boarding_ops._aim_board(enemy_menu_screen_pos)
+		g.boarding_ops._queue_board_target(enemy, grp)
 	elif id == EMENU_DEMAND:
 		g.player_target_id = e_id
 		g.strike_ops._on_demand_pressed()

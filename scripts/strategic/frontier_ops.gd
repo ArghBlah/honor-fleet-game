@@ -4,6 +4,7 @@ class_name FrontierOps
 extends RefCounted
 
 const BuLogType = preload("res://scripts/strategic/bulog_system.gd")
+const BuPersType = preload("res://scripts/strategic/bupers_system.gd")
 
 const CLAIM_COST_CR := 950
 const CLAIM_COST_SPARES := 220
@@ -232,6 +233,9 @@ static func start_pirate_base_assault(state, faction_id: String, sys_id: String)
 			"kills": 0,
 		})
 		hp += 20.0
+	for bsh in base_ships:
+		BuPersType.ensure_ship_staffing(state, bsh as Dictionary, "pirates")
+		BuLogType.ensure_ship_ordnance(state, bsh as Dictionary, "pirates")
 	var enc := {
 		"encounter_kind": "pirate_base",
 		"station_uid": st_uid,
@@ -330,7 +334,10 @@ static func step_days(state, dt_days: float) -> void:
 			if float(s["pirate_spawn_timer"]) <= 0.0 and pirate_count < MAX_ACTIVE_PIRATE_FLEETS:
 				s["pirate_spawn_timer"] = PIRATE_SPAWN_INTERVAL_DAYS + float(state.rng.randf_range(-10.0, 20.0))
 				var pack_n := "Corsair Pack %d" % int(state.next_fleet_id)
-				state._create_fleet("pirates", pack_n, str(sid), "raider", ["liberator", "gryf", "cheslav"])
+				var new_flt: Dictionary = state._create_fleet("pirates", pack_n, str(sid), "raider", ["liberator", "gryf", "cheslav"])
+				for psh in (new_flt.get("ships", []) as Array):
+					BuPersType.ensure_ship_staffing(state, psh as Dictionary, "pirates")
+					BuLogType.ensure_ship_ordnance(state, psh as Dictionary, "pirates")
 				pirate_count += 1
 				if bool(s.get("den_discovered", false)):
 					state.add_log("PIRATE ALERT: %s Pirate Base launched fresh raider squadron (%s)!" % [str(s["name"]), pack_n], "alert")
@@ -360,12 +367,19 @@ static func monthly_tick(state) -> void:
 static func sanitize_claims(state, raw_dict: Dictionary) -> Dictionary:
 	var out := {}
 	for sid in raw_dict.keys():
-		if typeof(raw_dict[sid]) != TYPE_DICTIONARY or not state.systems.has(str(sid)):
+		var s_str := str(sid)
+		if typeof(raw_dict[sid]) != TYPE_DICTIONARY or not state.systems.has(s_str):
+			continue
+		if str((state.systems[s_str] as Dictionary).get("owner", "")) != "":
 			continue
 		var d: Dictionary = (raw_dict[sid] as Dictionary).duplicate(true)
-		d["sys_id"] = str(sid)
+		var fac := str(d.get("faction", ""))
+		if fac == "" or not state.PLAYABLE_FACTIONS.has(fac) or not state.empires.has(fac):
+			continue
+		d["sys_id"] = s_str
+		d["faction"] = fac
 		d["days_done"] = clampf(float(d.get("days_done", 0.0)), 0.0, 500.0)
 		d["days_total"] = clampf(float(d.get("days_total", CLAIM_BUILD_DAYS)), 10.0, 500.0)
 		d["paused"] = bool(d.get("paused", false))
-		out[str(sid)] = d
+		out[s_str] = d
 	return out

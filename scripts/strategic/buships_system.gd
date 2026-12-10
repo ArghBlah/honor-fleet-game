@@ -7,6 +7,7 @@ const BuPersType = preload("res://scripts/strategic/bupers_system.gd")
 const BuLogType = preload("res://scripts/strategic/bulog_system.gd")
 const BuResType = preload("res://scripts/strategic/bures_system.gd")
 const ShipDesignerType = preload("res://scripts/strategic/ship_designer.gd")
+const MissileTypesType = preload("res://scripts/combat/missile_types.gd")
 
 const MAX_SLIPS_PER_YARD := 6
 const UPGRADE_TIER2_CR := 650
@@ -79,8 +80,34 @@ static func init_shipyards(state) -> void:
 			s["build_slips"] = clampi(int(s["build_slips"]), 1, MAX_SLIPS_PER_YARD)
 		if not s.has("build_queue") or typeof(s["build_queue"]) != TYPE_ARRAY:
 			s["build_queue"] = []
+		else:
+			var clean_bq: Array = []
+			for b_item in (s["build_queue"] as Array):
+				if typeof(b_item) != TYPE_DICTIONARY:
+					continue
+				var bj: Dictionary = b_item
+				bj["cost_cr"] = maxf(0.0, float(bj.get("cost_cr", 0.0)))
+				bj["cost_spares"] = maxi(0, int(bj.get("cost_spares", 0)))
+				bj["crew_req"] = maxi(0, int(bj.get("crew_req", 0)))
+				bj["days_done"] = maxf(0.0, float(bj.get("days_done", 0.0)))
+				bj["days_total"] = maxf(1.0, float(bj.get("days_total", 90.0)))
+				bj["slip_weight"] = clampi(int(bj.get("slip_weight", 1)), 1, 2)
+				clean_bq.append(bj)
+			s["build_queue"] = clean_bq
 		if not s.has("refit_queue") or typeof(s["refit_queue"]) != TYPE_ARRAY:
 			s["refit_queue"] = []
+		else:
+			var clean_rq: Array = []
+			for r_item in (s["refit_queue"] as Array):
+				if typeof(r_item) != TYPE_DICTIONARY:
+					continue
+				var rj: Dictionary = r_item
+				rj["cost_cr"] = maxf(0.0, float(rj.get("cost_cr", 0.0)))
+				rj["cost_spares"] = maxi(0, int(rj.get("cost_spares", 0)))
+				rj["days_done"] = maxf(0.0, float(rj.get("days_done", 0.0)))
+				rj["days_total"] = maxf(1.0, float(rj.get("days_total", 45.0)))
+				clean_rq.append(rj)
+			s["refit_queue"] = clean_rq
 		if not s.has("repair_priority_uids") or typeof(s["repair_priority_uids"]) != TYPE_ARRAY:
 			s["repair_priority_uids"] = []
 		if not s.has("next_job_id"):
@@ -145,8 +172,7 @@ static func upgrade_shipyard_tier(state, faction_id: String, sys_id: String) -> 
 static func yard_speed_mult(state, sys: Dictionary, faction_id: String) -> float:
 	var fdef: Dictionary = state.FACTION_DEFS.get(faction_id, state.FACTION_DEFS["neutral"])
 	var emp: Dictionary = state.empires.get(faction_id, {})
-	var f_out := BuLogType.system_monthly_output(state, sys, faction_id)
-	return float(fdef.get("yard_mult", 1.0)) * float(f_out["yard_mult"]) * BuResType.yard_speed_mult(emp)
+	return float(fdef.get("yard_mult", 1.0)) * BuLogType.system_yard_mult(sys) * BuResType.yard_speed_mult(emp)
 
 
 static func queue_ship(state, faction_id: String, sys_id: String, class_id: String, target_fleet_id: String = "") -> Dictionary:
@@ -155,7 +181,13 @@ static func queue_ship(state, faction_id: String, sys_id: String, class_id: Stri
 	var s: Dictionary = state.systems[sys_id]
 	if str(s.get("owner", "")) != faction_id or not bool(s.get("shipyard", false)):
 		return {"ok": false, "msg": "Selected system does not have a friendly shipyard."}
+	var is_known := SHIP_CATALOG.has(class_id)
+	var is_custom := bool(state.custom_designs.has(class_id))
+	if not is_known and not is_custom:
+		return {"ok": false, "msg": "Unknown warship class '%s'." % class_id}
 	var spec := class_spec_for_state(state, class_id, faction_id)
+	if is_custom and not bool(spec.get("valid", false)):
+		return {"ok": false, "msg": str(spec.get("error", "Invalid custom warship design."))}
 	var yard_t := clampi(int(s.get("yard_tier", 1)), 1, 2)
 	if yard_t < int(spec["min_yard_tier"]):
 		return {"ok": false, "msg": "%s requires a Tier %d Capital Shipyard." % [state.class_label_for(class_id), int(spec["min_yard_tier"])]}
@@ -285,6 +317,8 @@ static func cancel_refit(state, faction_id: String, sys_id: String, job_id: Stri
 	if not state.systems.has(sys_id) or not state.empires.has(faction_id):
 		return {"ok": false, "msg": "Invalid shipyard."}
 	var s: Dictionary = state.systems[sys_id]
+	if str(s.get("owner", "")) != faction_id:
+		return {"ok": false, "msg": "Not your shipyard."}
 	var rq: Array = s.get("refit_queue", [])
 	var idx := -1
 	for i in range(rq.size()):
@@ -352,9 +386,67 @@ static func active_slips_used(sys: Dictionary) -> int:
 	return used
 
 
+static func cleanup_orphaned_jobs(state) -> void:
+	var live_uids: Dictionary = {}
+	for flt_id in state.fleets.keys():
+		var flt: Dictionary = state.fleets[flt_id]
+		for sh in (flt.get("ships", []) as Array):
+			live_uids[str((sh as Dictionary).get("uid", ""))] = true
+	for sid in state.systems.keys():
+		var s: Dictionary = state.systems[sid]
+		if s.has("refit_queue") and typeof(s["refit_queue"]) == TYPE_ARRAY:
+			var rq: Array = s["refit_queue"]
+			var kept_rq: Array = []
+			for r_item in rq:
+				if typeof(r_item) == TYPE_DICTIONARY and live_uids.has(str((r_item as Dictionary).get("ship_uid", ""))):
+					kept_rq.append(r_item)
+			s["refit_queue"] = kept_rq
+		if s.has("repair_priority_uids") and typeof(s["repair_priority_uids"]) == TYPE_ARRAY:
+			var prio: Array = s["repair_priority_uids"]
+			var kept_p: Array = []
+			for uid_item in prio:
+				var u_str := str(uid_item)
+				if live_uids.has(u_str):
+					kept_p.append(u_str)
+			s["repair_priority_uids"] = kept_p
+
+
+static func abort_ship_refit_for_retreat(state, ship_uid: String) -> bool:
+	var aborted := false
+	for sid in state.systems.keys():
+		var s: Dictionary = state.systems[sid]
+		if not s.has("refit_queue") or typeof(s["refit_queue"]) != TYPE_ARRAY:
+			continue
+		var rq: Array = s["refit_queue"]
+		for i in range(rq.size() - 1, -1, -1):
+			var job: Dictionary = rq[i]
+			if str(job.get("ship_uid", "")) == ship_uid:
+				rq.remove_at(i)
+				var owner_id := str(s.get("owner", ""))
+				if state.empires.has(owner_id):
+					var emp: Dictionary = state.empires[owner_id]
+					var ref_cr := float(job.get("cost_cr", 0.0)) * 0.50
+					var ref_sp := roundi(float(job.get("cost_spares", 0)) * 0.50)
+					emp["treasury"] = float(emp["treasury"]) + ref_cr
+					emp["spares"] = int(emp["spares"]) + ref_sp
+					if owner_id == str(state.player_faction):
+						state.add_log("BuShips EMERGENCY UNDOCK: Aborted refit of %s for fleet retreat (+%d Cr, +%d spares salvaged)." % [
+							str(job.get("ship_name", ship_uid)), roundi(ref_cr), ref_sp], "alert")
+				aborted = true
+	for flt_id in state.fleets.keys():
+		var flt: Dictionary = state.fleets[flt_id]
+		for sh in (flt.get("ships", []) as Array):
+			var sd: Dictionary = sh
+			if str(sd.get("uid", "")) == ship_uid and bool(sd.get("refitting", false)):
+				sd["refitting"] = false
+				aborted = true
+	return aborted
+
+
 static func step_days(state, dt_days: float) -> void:
 	if dt_days <= 0.0:
 		return
+	cleanup_orphaned_jobs(state)
 	for sid in state.systems.keys():
 		var s: Dictionary = state.systems[sid]
 		if not bool(s.get("shipyard", false)):
@@ -403,6 +495,8 @@ static func step_days(state, dt_days: float) -> void:
 				continue
 			for sh in (flt.get("ships", []) as Array):
 				var sh_d: Dictionary = sh
+				if bool(sh_d.get("refitting", false)):
+					continue
 				var hp := float(sh_d.get("hull_pct", 100.0))
 				if hp >= 99.95:
 					if prio.has(str(sh_d["uid"])):
@@ -427,6 +521,7 @@ static func _commission_ship(state, faction_id: String, sys_id: String, job: Dic
 	var cid := str(job.get("class_id", "falcon"))
 	var new_ship: Dictionary = state._make_ship_record(faction_id, cid)
 	BuPersType.ensure_ship_staffing(state, new_ship, faction_id)
+	BuLogType.ensure_ship_ordnance(state, new_ship, faction_id)
 	var target_fid := str(job.get("target_fleet_id", ""))
 	var dest_flt: Dictionary = {}
 	if target_fid != "" and state.fleets.has(target_fid):
@@ -459,6 +554,28 @@ static func _complete_refit(state, faction_id: String, sys_id: String, job: Dict
 		ship["class_id"] = tgt_cid
 	ship["hull_pct"] = 100.0
 	ship["refitting"] = false
+	var new_cap := BuLogType.ship_magazine_capacity(state, ship)
+	var emp: Dictionary = state.empires.get(faction_id, {})
+	if ship.has("ordnance") and typeof(ship["ordnance"]) == TYPE_DICTIONARY and not (ship["ordnance"] as Dictionary).is_empty():
+		var cur_ord: Dictionary = ship["ordnance"]
+		var cur_tot := MissileTypesType.total_stocks(cur_ord)
+		if cur_tot > new_cap:
+			var overflow := cur_tot - new_cap
+			for mt in ["standard", "probe", "extended", "ew", "stealth"]:
+				if overflow <= 0:
+					break
+				var have_m := maxi(0, int(cur_ord.get(mt, 0)))
+				var ret_m := mini(have_m, overflow)
+				if ret_m > 0:
+					cur_ord[mt] = have_m - ret_m
+					overflow -= ret_m
+					if not emp.is_empty():
+						BuLogType.add_empire_missiles(emp, mt, ret_m)
+		ship["ordnance"] = MissileTypesType.sanitize_stocks(cur_ord, new_cap)
+	else:
+		BuLogType.ensure_ship_ordnance(state, ship, faction_id)
+	var final_ord: Dictionary = ship.get("ordnance", {})
+	ship["mag_pct"] = clampf(100.0 * float(MissileTypesType.total_stocks(final_ord)) / float(maxi(1, new_cap)), 0.0, 100.0) if new_cap > 0 else 100.0
 	if faction_id == state.player_faction:
 		var yname := str((state.systems[sys_id] as Dictionary).get("yard_name", "Shipyard"))
 		state.add_log("BuShips REFIT COMPLETE: %s exited %s modernized to %s (veteran crew & wardroom retained)!" % [
@@ -482,13 +599,27 @@ static func monthly_ai_production(state) -> void:
 		var pool: Array = (state.FACTION_DEFS[fid] as Dictionary).get("ship_pool", [])
 		if pool.is_empty():
 			continue
+		var bp: Dictionary = BuPersType.ensure_empire_bupers(state, fid)
+		var avail_cr := float(emp.get("treasury", 0.0))
+		var avail_sp := int(emp.get("spares", 0))
+		var avail_crew := int(bp.get("crew_pool", 0))
 		for sid in state.systems.keys():
 			var s: Dictionary = state.systems[sid]
 			if str(s.get("owner", "")) == fid and bool(s.get("shipyard", false)):
 				if (s.get("build_queue", []) as Array).size() < 2:
-					var pick_cid := str(pool[state.rng.randi_range(0, pool.size() - 1)])
-					queue_ship(state, fid, str(sid), pick_cid, "")
-					break
+					var yard_t := clampi(int(s.get("yard_tier", 1)), 1, 2)
+					var valid_cands: Array = []
+					for raw_cid in pool:
+						var cid_s := str(raw_cid)
+						var sp := class_spec_for_state(state, cid_s, fid)
+						if yard_t >= int(sp["min_yard_tier"]) and avail_cr >= float(sp["cost_cr"]) and avail_sp >= int(sp["cost_spares"]) and avail_crew >= int(sp["crew_req"]):
+							valid_cands.append(cid_s)
+					if valid_cands.is_empty():
+						continue
+					var pick_cid := str(valid_cands[state.rng.randi_range(0, valid_cands.size() - 1)])
+					var q_res := queue_ship(state, fid, str(sid), pick_cid, "")
+					if bool(q_res.get("ok", false)):
+						break
 
 
 static func annual_yard_upkeep(state, faction_id: String) -> int:

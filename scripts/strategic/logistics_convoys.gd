@@ -6,6 +6,7 @@ extends RefCounted
 const BuPersType = preload("res://scripts/strategic/bupers_system.gd")
 const BuLogType = preload("res://scripts/strategic/bulog_system.gd")
 const OniSystemType = preload("res://scripts/strategic/oni_system.gd")
+const FleetSyncType = preload("res://scripts/strategic/fleet_sync.gd")
 const MissileTypesType = preload("res://scripts/combat/missile_types.gd")
 
 const CONVOY_SPEED_MULT := 0.85
@@ -295,26 +296,71 @@ static func _begin_convoy_leg(state, cnv: Dictionary) -> void:
 	cnv["transit_wormhole"] = bool(leg["wormhole"])
 	cnv["transit_progress"] = 0.0
 	cnv["transit_days"] = dur
-	# Keep attached escort fleet moving in exact lockstep!
+	# Keep attached escort fleet moving in exact lockstep (only if still valid, stationary here, and not refitting)!
 	var esc_id := str(cnv.get("escort_fleet_id", ""))
-	if esc_id != "" and state.fleets.has(esc_id):
-		var eflt: Dictionary = state.fleets[esc_id]
-		if str(eflt.get("system_id", "")) == from_s and str(eflt.get("transit_to", "")) == "":
-			eflt["route"] = []
-			eflt["transit_from"] = from_s
-			eflt["transit_to"] = next_s
-			eflt["transit_wormhole"] = bool(leg["wormhole"])
-			eflt["transit_progress"] = 0.0
-			eflt["transit_days"] = dur
+	if esc_id != "":
+		var esc_valid := false
+		if state.fleets.has(esc_id):
+			var eflt: Dictionary = state.fleets[esc_id]
+			if str(eflt.get("faction", "")) == str(cnv.get("faction", "")) and str(eflt.get("system_id", "")) == from_s and str(eflt.get("transit_to", "")) == "":
+				var has_refit := false
+				for sh_e in (eflt.get("ships", []) as Array):
+					if bool((sh_e as Dictionary).get("refitting", false)):
+						has_refit = true
+						break
+				if not has_refit and not (eflt.get("ships", []) as Array).is_empty():
+					esc_valid = true
+					FleetSyncType.cancel_fleet_sync(eflt)
+					eflt["route"] = []
+					eflt["transit_from"] = from_s
+					eflt["transit_to"] = next_s
+					eflt["transit_wormhole"] = bool(leg["wormhole"])
+					eflt["transit_progress"] = 0.0
+					eflt["transit_days"] = dur
+		if not esc_valid:
+			cnv["escort_fleet_id"] = ""
+
+
+static func _finish_and_queue_repeat(state, cid: String, cnv: Dictionary, repeat_specs: Array) -> void:
+	_deliver_convoy(state, cnv)
+	state.convoys.erase(cid)
+	if bool(cnv.get("auto_repeat", false)):
+		repeat_specs.append({
+			"faction": str(cnv["faction"]),
+			"origin": str(cnv["origin_sys_id"]),
+			"cargo": str(cnv["cargo_kind"]),
+			"fleet_id": str(cnv["target_fleet_id"]),
+			"sys_id": str(cnv["target_sys_id"]),
+			"manifest": (cnv.get("missile_manifest", {}) as Dictionary).duplicate(true),
+		})
+
+
+static func _launch_repeats(state, repeat_specs: Array) -> void:
+	for rspec in repeat_specs:
+		var rd: Dictionary = rspec
+		dispatch_convoy(state, str(rd["faction"]), str(rd["origin"]), str(rd["cargo"]), str(rd["fleet_id"]), str(rd["sys_id"]), "", true, rd.get("manifest", {}) as Dictionary)
+	repeat_specs.clear()
+
+
+static func _refresh_convoy_target_route(state, cnv: Dictionary, cur_sys: String) -> void:
+	var tfid := str(cnv.get("target_fleet_id", ""))
+	if tfid != "" and state.fleets.has(tfid):
+		var tflt: Dictionary = state.fleets[tfid]
+		var t_sys := str(tflt["transit_to"]) if str(tflt.get("transit_to", "")) != "" else str(tflt.get("system_id", ""))
+		if t_sys != str(cnv.get("target_sys_id", "")) and state.systems.has(t_sys):
+			cnv["target_sys_id"] = t_sys
+			cnv["route"] = [] if t_sys == cur_sys else state.shortest_path(cur_sys, t_sys, str(cnv["faction"]))
 
 
 static func step_days(state, dt_days: float) -> Dictionary:
 	if dt_days <= 0.0:
 		return {}
-	var finished_ids: Array = []
 	var repeat_specs: Array = []
-	var check_systems: Array = []
-	for cid in state.convoys.keys():
+	var cids: Array = state.convoys.keys()
+	for raw_cid in cids:
+		var cid := str(raw_cid)
+		if not state.convoys.has(cid):
+			continue
 		var cnv: Dictionary = state.convoys[cid]
 		if str(cnv.get("status", "transit")) == "loading":
 			cnv["load_days_left"] = float(cnv.get("load_days_left", 0.0)) - dt_days
@@ -336,8 +382,7 @@ static func step_days(state, dt_days: float) -> Dictionary:
 						var dst_n := str((state.systems.get(str(cnv["target_sys_id"]), {}) as Dictionary).get("name", "?"))
 						state.add_log("BuLog CONVOY DEPARTED: %s finished loading and broke orbit for %s." % [str(cnv["name"]), dst_n], "move")
 				else:
-					_deliver_convoy(state, cnv)
-					finished_ids.append(str(cid))
+					_finish_and_queue_repeat(state, cid, cnv, repeat_specs)
 			continue
 		if str(cnv.get("transit_to", "")) != "":
 			cnv["transit_progress"] = float(cnv.get("transit_progress", 0.0)) + dt_days
@@ -353,45 +398,31 @@ static func step_days(state, dt_days: float) -> Dictionary:
 				cnv["transit_progress"] = 0.0
 				cnv["transit_days"] = 0.0
 				cnv["world_pos"] = p1
-				if not check_systems.has(arr_id):
-					check_systems.append(arr_id)
-				# Refresh dynamic route if chasing a moving target fleet
-				var tfid := str(cnv.get("target_fleet_id", ""))
-				if tfid != "" and state.fleets.has(tfid):
-					var tflt: Dictionary = state.fleets[tfid]
-					var t_sys := str(tflt["transit_to"]) if str(tflt.get("transit_to", "")) != "" else str(tflt.get("system_id", ""))
-					if t_sys != str(cnv.get("target_sys_id", "")) and state.systems.has(t_sys):
-						cnv["target_sys_id"] = t_sys
-						cnv["route"] = [] if t_sys == arr_id else state.shortest_path(arr_id, t_sys, str(cnv["faction"]))
-				if not (cnv.get("route", []) as Array).is_empty():
-					var mid_amb := check_convoy_interception_for(state, str(cid), arr_id)
-					if not mid_amb.is_empty():
-						return mid_amb
-					if state.convoys.has(cid):
+				_refresh_convoy_target_route(state, cnv, arr_id)
+				var amb := check_convoy_interception_for(state, cid, arr_id)
+				if not amb.is_empty():
+					_launch_repeats(state, repeat_specs)
+					return amb
+				if state.convoys.has(cid):
+					if not (cnv.get("route", []) as Array).is_empty():
 						_begin_convoy_leg(state, cnv)
+					else:
+						_finish_and_queue_repeat(state, cid, cnv, repeat_specs)
+		else:
+			# Survivor of a previous ambush (status == "transit" with transit_to == "") — re-check threats & resume!
+			var cur_sid := str(cnv.get("system_id", ""))
+			_refresh_convoy_target_route(state, cnv, cur_sid)
+			var surv_amb := check_convoy_interception_for(state, cid, cur_sid)
+			if not surv_amb.is_empty():
+				_launch_repeats(state, repeat_specs)
+				return surv_amb
+			if state.convoys.has(cid):
+				if not (cnv.get("route", []) as Array).is_empty():
+					_begin_convoy_leg(state, cnv)
 				else:
-					# Check interception BEFORE delivery so raiders waiting in destination ambush the convoy!
-					var amb := check_convoy_interception_for(state, str(cid), arr_id)
-					if not amb.is_empty():
-						return amb
-					if state.convoys.has(cid):
-						_deliver_convoy(state, cnv)
-						finished_ids.append(str(cid))
-						if bool(cnv.get("auto_repeat", false)):
-							repeat_specs.append({
-								"faction": str(cnv["faction"]),
-								"origin": str(cnv["origin_sys_id"]),
-								"cargo": str(cnv["cargo_kind"]),
-								"fleet_id": str(cnv["target_fleet_id"]),
-								"sys_id": str(cnv["target_sys_id"]),
-								"manifest": (cnv.get("missile_manifest", {}) as Dictionary).duplicate(true),
-							})
-	for fid_rm in finished_ids:
-		state.convoys.erase(str(fid_rm))
-	for rspec in repeat_specs:
-		var rd: Dictionary = rspec
-		dispatch_convoy(state, str(rd["faction"]), str(rd["origin"]), str(rd["cargo"]), str(rd["fleet_id"]), str(rd["sys_id"]), "", true, rd.get("manifest", {}) as Dictionary)
-	# Also check mid-route system interceptions (including when a fleet arrives on a stationary/passing convoy)
+					_finish_and_queue_repeat(state, cid, cnv, repeat_specs)
+	_launch_repeats(state, repeat_specs)
+	# Also check mid-route / in-port interceptions (e.g. a raider arriving on a loading convoy)
 	for cid2 in state.convoys.keys():
 		var c2: Dictionary = state.convoys[cid2]
 		if str(c2.get("transit_to", "")) == "":
@@ -433,9 +464,10 @@ static func _deliver_convoy(state, cnv: Dictionary) -> void:
 			var sh: Dictionary = sh_item
 			var touched := false
 			var cap := BuLogType.ship_magazine_capacity(state, sh)
-			var ord := BuLogType.ensure_ship_ordnance(state, sh)
+			var ord := BuLogType.ensure_ship_ordnance(state, sh, fid)
 			if MissileTypesType.total_stocks(man_left) > 0 and cap > 0:
 				var empty_slots := maxi(0, cap - MissileTypesType.total_stocks(ord))
+				var loaded_on_ship := 0
 				# For Custom Specialty Convoys, if a ship is already full of Standard rounds, swap Standard out so specialty missiles load aboard!
 				for mt in ["stealth", "ew", "extended", "probe", "standard"]:
 					var avail_mt := int(man_left.get(mt, 0))
@@ -451,11 +483,13 @@ static func _deliver_convoy(state, cnv: Dictionary) -> void:
 						ord[mt] = int(ord.get(mt, 0)) + load_n
 						man_left[mt] = avail_mt - load_n
 						empty_slots = maxi(0, cap - MissileTypesType.total_stocks(ord))
+						loaded_on_ship += load_n
 						touched = true
-				if touched:
+				if loaded_on_ship > 0:
 					sh["ordnance"] = ord
 					sh["mag_pct"] = clampf(100.0 * float(MissileTypesType.total_stocks(ord)) / float(maxi(1, cap)), 0.0, 100.0)
-					sh["cm_pct"] = minf(100.0, float(sh.get("cm_pct", 100.0)) + 45.0)
+					var cm_gain := 45.0 * minf(1.0, float(loaded_on_ship) / 40.0)
+					sh["cm_pct"] = minf(100.0, float(sh.get("cm_pct", 100.0)) + cm_gain)
 			if s_left > 0 and float(sh.get("hull_pct", 100.0)) < 99.5:
 				var repair_cap := minf(35.0, 100.0 - float(sh.get("hull_pct", 100.0)))
 				var need_s := maxi(5, roundi(repair_cap * 0.5))
@@ -658,8 +692,28 @@ static func sanitize_dict(state, raw_dict: Dictionary) -> Dictionary:
 		d["missiles"] = clampi(int(d.get("missiles", 0)), 0, 2000)
 		d["spares"] = clampi(int(d.get("spares", 0)), 0, 1000)
 		d["crew"] = clampi(int(d.get("crew", 0)), 0, 500)
-		d["transit_progress"] = maxf(0.0, float(d.get("transit_progress", 0.0)))
-		d["transit_days"] = maxf(0.0, float(d.get("transit_days", 0.0)))
+		if d.has("missile_manifest") and typeof(d["missile_manifest"]) == TYPE_DICTIONARY:
+			d["missile_manifest"] = MissileTypesType.sanitize_stocks(d["missile_manifest"] as Dictionary, 2000)
+		else:
+			d["missile_manifest"] = {}
+		var t_from := str(d.get("transit_from", ""))
+		var t_to := str(d.get("transit_to", ""))
+		if t_to != "" and (not state.systems.has(t_to) or not state.systems.has(t_from)):
+			d["transit_from"] = ""
+			d["transit_to"] = ""
+			d["transit_progress"] = 0.0
+			d["transit_days"] = 0.0
+			d["world_pos"] = Vector2((state.systems[sid] as Dictionary)["pos"])
+		else:
+			d["transit_progress"] = maxf(0.0, float(d.get("transit_progress", 0.0)))
+			d["transit_days"] = maxf(0.0, float(d.get("transit_days", 0.0)))
+		var clean_route: Array = []
+		if d.has("route") and typeof(d["route"]) == TYPE_ARRAY:
+			for hop in (d["route"] as Array):
+				var hs := str(hop)
+				if state.systems.has(hs):
+					clean_route.append(hs)
+		d["route"] = clean_route
 		d["status"] = str(d.get("status", "transit"))
 		if d["status"] != "loading" and d["status"] != "transit":
 			d["status"] = "transit"

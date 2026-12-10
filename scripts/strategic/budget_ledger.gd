@@ -14,7 +14,10 @@ const MAX_HISTORY_YEARS := 20
 static func ensure_empire_ledger(emp: Dictionary) -> Array:
 	if not emp.has("ledger_history") or typeof(emp["ledger_history"]) != TYPE_ARRAY:
 		emp["ledger_history"] = []
-	return emp["ledger_history"]
+	var hist: Array = emp["ledger_history"]
+	if hist.size() > MAX_HISTORY_YEARS:
+		hist.resize(MAX_HISTORY_YEARS)
+	return hist
 
 
 static func approval_multiplier(approval: float) -> float:
@@ -82,9 +85,14 @@ static func run_annual_tick(state, year_num: int) -> void:
 		var net := float(proj["annual_settlement_net"])
 		var new_treas := float(emp.get("treasury", 0.0)) + net
 		var deficit := new_treas < 0.0
+		var appr_pen := 0.0
 		if deficit:
+			var shortfall := absf(new_treas)
+			var fixed_exp := maxf(1.0, float(proj["annual_fixed_expenses"]))
+			var deficit_ratio := clampf(shortfall / fixed_exp, 0.0, 1.0)
+			appr_pen = snappedf(lerpf(3.0, 10.0, deficit_ratio), 0.5)
 			emp["treasury"] = 0.0
-			emp["approval"] = clampf(float(emp.get("approval", 50.0)) - 3.0, 5.0, 100.0)
+			emp["approval"] = clampf(float(emp.get("approval", 50.0)) - appr_pen, 5.0, 100.0)
 		else:
 			emp["treasury"] = new_treas
 		var rec := {
@@ -108,7 +116,7 @@ static func run_annual_tick(state, year_num: int) -> void:
 		if hist.size() > MAX_HISTORY_YEARS:
 			hist.resize(MAX_HISTORY_YEARS)
 		if fid == state.player_faction:
-			var def_note := " [FISCAL SHORTFALL: -3% Approval!]" if deficit else ""
+			var def_note := " [FISCAL SHORTFALL: -%.1f%% Approval!]" % appr_pen if deficit else ""
 			state.add_log("ANNUAL BUDGET (%d PD): Grant %d Cr (Approval %d%%) minus %d Cr upkeep/payroll -> %+d Cr.%s" % [
 				year_num, roundi(float(proj["grant_cr"])), roundi(float(proj["approval"])),
 				roundi(float(proj["annual_fixed_expenses"])), roundi(net), def_note], "alert" if deficit else "econ")

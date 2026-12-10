@@ -26,12 +26,16 @@ var tech_box: RichTextLabel
 var grid_preview: HitGridPreviewType
 var crew_box: RichTextLabel
 var ord_spins: Dictionary = {}
+var ord_sel_lbl: Label
 var ord_status_lbl: Label
 var ord_apply_btn: Button
 var refit_row: HBoxContainer
 var refit_opt: OptionButton
 var refit_btn: Button
 var refit_note: Label
+var feedback_lbl: Label
+var _cur_mag_cap := 0
+var _cur_at_friendly := false
 
 
 func _init() -> void:
@@ -147,11 +151,20 @@ func _build_ui() -> void:
 
 	# Build 115: Per-Ship Specialty Missile Magazine Loadout Editor
 	rv.add_child(HSeparator.new())
+	var ol_row := HBoxContainer.new()
+	ol_row.add_theme_constant_override("separation", 8)
+	rv.add_child(ol_row)
 	var ol_hdr := Label.new()
-	ol_hdr.text = "MISSILE MAGAZINE LOADOUT (Customizable at Friendly Systems)"
+	ol_hdr.text = "MISSILE MAGAZINE LOADOUT"
+	ol_hdr.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	ol_hdr.add_theme_font_size_override("font_size", 11)
 	ol_hdr.add_theme_color_override("font_color", Color(0.58, 0.92, 1.0))
-	rv.add_child(ol_hdr)
+	ol_row.add_child(ol_hdr)
+	ord_sel_lbl = Label.new()
+	ord_sel_lbl.text = "Selected: 0 / 0"
+	ord_sel_lbl.add_theme_font_size_override("font_size", 11)
+	ord_sel_lbl.add_theme_color_override("font_color", Color(0.55, 1.0, 0.78))
+	ol_row.add_child(ord_sel_lbl)
 	var ord_grid := GridContainer.new()
 	ord_grid.columns = 5
 	ord_grid.add_theme_constant_override("h_separation", 6)
@@ -175,6 +188,7 @@ func _build_ui() -> void:
 		sp_m.custom_minimum_size = Vector2(68.0, 0.0)
 		sp_m.tooltip_text = tip_d
 		sp_m.get_line_edit().tooltip_text = tip_d
+		sp_m.value_changed.connect(func(_v: float) -> void: _update_ord_selected_readout())
 		vb_m.add_child(sp_m)
 		ord_spins[mt] = sp_m
 	var ord_foot := HBoxContainer.new()
@@ -211,19 +225,58 @@ func _build_ui() -> void:
 	refit_row.add_child(refit_btn)
 
 	refit_note = Label.new()
+	refit_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	refit_note.add_theme_font_size_override("font_size", 11)
 	refit_note.add_theme_color_override("font_color", Color(0.72, 0.82, 0.90))
 	root.add_child(refit_note)
+
+	feedback_lbl = Label.new()
+	feedback_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	feedback_lbl.add_theme_font_size_override("font_size", 12)
+	feedback_lbl.add_theme_color_override("font_color", Color(0.48, 1.0, 0.72))
+	feedback_lbl.visible = false
+	root.add_child(feedback_lbl)
+
+
+func _show_feedback(msg: String, is_ok: bool) -> void:
+	if feedback_lbl == null:
+		return
+	feedback_lbl.text = msg
+	feedback_lbl.visible = (msg != "")
+	feedback_lbl.add_theme_color_override("font_color", Color(0.48, 1.0, 0.72) if is_ok else Color(1.0, 0.52, 0.42))
+
+
+func _update_ord_selected_readout() -> void:
+	if ord_sel_lbl == null:
+		return
+	var sel_tot := 0
+	for mt in MissileTypesType.ORDER:
+		if ord_spins.has(mt):
+			sel_tot += int((ord_spins[mt] as SpinBox).value)
+	var over := sel_tot > _cur_mag_cap
+	ord_sel_lbl.text = "Selected: %d / %d%s" % [sel_tot, _cur_mag_cap, " [OVER CAP]" if over else ""]
+	if over:
+		ord_sel_lbl.add_theme_color_override("font_color", Color(1.0, 0.44, 0.36))
+	elif sel_tot == _cur_mag_cap and _cur_mag_cap > 0:
+		ord_sel_lbl.add_theme_color_override("font_color", Color(0.45, 1.0, 0.72))
+	else:
+		ord_sel_lbl.add_theme_color_override("font_color", Color(1.0, 0.88, 0.45))
 
 
 func open_for_ship(st: StrategicStateType, uid: String) -> void:
 	state = st
 	ship_uid = uid
+	if feedback_lbl != null:
+		feedback_lbl.text = ""
+		feedback_lbl.visible = false
 	visible = true
 	refresh()
 
 
 func close_modal() -> void:
+	if feedback_lbl != null:
+		feedback_lbl.text = ""
+		feedback_lbl.visible = false
 	visible = false
 	closed.emit()
 
@@ -319,6 +372,8 @@ func refresh() -> void:
 	# Build 115: Populate Per-Ship Ordnance Spinners
 	var sys_o: Dictionary = state.systems.get(str(flt["system_id"]), {})
 	var at_friendly := str(flt.get("transit_to", "")) == "" and str(sys_o.get("owner", "")) == state.player_faction
+	_cur_mag_cap = m_max
+	_cur_at_friendly = at_friendly
 	var emp_msl := BuLogType.ensure_missile_stocks(emp)
 	for mt in MissileTypesType.ORDER:
 		if ord_spins.has(mt):
@@ -329,6 +384,7 @@ func refresh() -> void:
 			var tip_r := "%s — Empire Stockpile: %d available\n%s" % [MissileTypesType.display_name(mt), int(emp_msl.get(mt, 0)), str((MissileTypesType.SPECS[mt] as Dictionary)["desc"])]
 			sp.tooltip_text = tip_r
 			sp.get_line_edit().tooltip_text = tip_r
+	_update_ord_selected_readout()
 	if ord_status_lbl != null:
 		ord_status_lbl.text = "Cap: %d/%d · Emp Std:%d EXT:%d STL:%d EW:%d PRB:%d" % [
 			ord_tot, m_max, int(emp_msl["standard"]), int(emp_msl["extended"]), int(emp_msl["stealth"]), int(emp_msl["ew"]), int(emp_msl["probe"])]
@@ -376,6 +432,7 @@ func _on_apply_ordnance_pressed() -> void:
 			desired[mt] = int((ord_spins[mt] as SpinBox).value)
 	var res := BuLogType.load_ship_ordnance(state, state.player_faction, str(flt["id"]), ship_uid, desired)
 	refresh()
+	_show_feedback(str(res.get("msg", "")), bool(res.get("ok", false)))
 	state_changed.emit(str(res.get("msg", "")))
 
 
@@ -389,12 +446,22 @@ func _on_refit_pressed() -> void:
 	var tgt_id := str(refit_opt.get_item_metadata(refit_opt.selected))
 	var res := BuShipsType.queue_refit(state, state.player_faction, str(flt["system_id"]), str(flt["id"]), ship_uid, tgt_id)
 	refresh()
+	_show_feedback(str(res.get("msg", "")), bool(res.get("ok", false)))
 	state_changed.emit(str(res.get("msg", "")))
+
+
+func _gui_input(event: InputEvent) -> void:
+	if not visible:
+		return
+	if event is InputEventMouseButton or event is InputEventMouseMotion or event is InputEventKey:
+		accept_event()
 
 
 func _unhandled_input(event: InputEvent) -> void:
 	if not visible:
 		return
-	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
-		close_modal()
+	if event is InputEventKey:
+		var kev: InputEventKey = event
+		if kev.pressed and not kev.echo and kev.keycode == KEY_ESCAPE:
+			close_modal()
 		get_viewport().set_input_as_handled()

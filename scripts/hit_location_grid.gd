@@ -43,6 +43,35 @@ static func load_from_csv(path: String) -> HitLocationGrid:
 		if locations.is_empty():
 			grid.warnings.append("Row %s has no hit locations in %s" % [label, path])
 			continue
+		grid.rows.append({"low": clampi(bounds[0], 2, 20), "high": clampi(bounds[1], 2, 20), "locations": locations})
+	return grid
+
+
+# Builds a validated HitLocationGrid from inline pilot JSON rows ({"roll": "2-3", "cells": [...]}).
+# Malformed labels or out-of-range roll bounds are safely rejected or clamped to 2..20.
+static func from_rows(raw_rows: Array, source_label: String = ""):
+	var grid = new()
+	grid.source_path = "%s (pilot JSON rows)" % source_label if source_label != "" else "(inline rows)"
+	for row_item in raw_rows:
+		if typeof(row_item) != TYPE_DICTIONARY:
+			grid.warnings.append("Ignored non-dictionary row in %s" % grid.source_path)
+			continue
+		var row: Dictionary = row_item
+		var label := str(row.get("roll", "")).strip_edges()
+		var bounds := _parse_bounds_clamped(label)
+		if bounds.is_empty():
+			grid.warnings.append("Ignored invalid row label '%s' in %s" % [label, grid.source_path])
+			continue
+		var locations: Array[String] = []
+		var raw_cells = row.get("cells", [])
+		if typeof(raw_cells) == TYPE_ARRAY:
+			for cell in (raw_cells as Array):
+				var code := str(cell).strip_edges()
+				if code != "":
+					locations.append(code)
+		if locations.is_empty():
+			grid.warnings.append("Row '%s' has no hit locations in %s" % [label, grid.source_path])
+			continue
 		grid.rows.append({"low": bounds[0], "high": bounds[1], "locations": locations})
 	return grid
 
@@ -166,15 +195,34 @@ func core_cascade_codes(column: int) -> Array[String]:
 
 
 static func _parse_bounds(label: String) -> Array[int]:
-	var parts := label.split("-", false)
-	if parts.is_empty() or not parts[0].is_valid_int():
+	var parts := label.strip_edges().split("-", false)
+	if parts.is_empty() or parts.size() > 2 or not parts[0].strip_edges().is_valid_int():
 		return []
-	var low := int(parts[0])
+	var low := int(parts[0].strip_edges())
 	var high := low
 	if parts.size() > 1:
-		if not parts[1].is_valid_int():
+		var hi_s := parts[1].strip_edges()
+		if not hi_s.is_valid_int():
 			return []
-		high = int(parts[1])
+		high = int(hi_s)
 	if low < 2 or high > 20 or low > high:
 		return []
+	return [clampi(low, 2, 20), clampi(high, 2, 20)]
+
+
+static func _parse_bounds_clamped(label: String) -> Array[int]:
+	var parts := label.strip_edges().split("-", false)
+	if parts.is_empty() or parts.size() > 2 or not parts[0].strip_edges().is_valid_int():
+		return []
+	var low := clampi(int(parts[0].strip_edges()), 2, 20)
+	var high := low
+	if parts.size() > 1:
+		var hi_s := parts[1].strip_edges()
+		if not hi_s.is_valid_int():
+			return []
+		high = clampi(int(hi_s), 2, 20)
+	if low > high:
+		var tmp := low
+		low = high
+		high = tmp
 	return [low, high]

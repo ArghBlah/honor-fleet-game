@@ -186,6 +186,8 @@ var diplomacy: Dictionary = {}     # "f1|f2" -> "peace" | "war" | "truce"
 var relations: Dictionary = {}     # Build 113: "f1|f2" -> int (-100..+100)
 var treaties: Dictionary = {}      # Build 113: "f1|f2" -> "peace"|"trade"|"nap"|"truce"|"war"
 var truce_until_day: Dictionary = {} # Build 113: "f1|f2" -> float day
+var threat_cooldowns: Dictionary = {} # Build 117: "proposer|target" -> float day
+var next_inbox_id := 1
 var diplomatic_inbox: Array = []   # Build 113: incoming AI diplomatic offers/demands
 var pending_diplomacy: Array = []  # Build 114: outbound diplomatic envoys currently negotiating
 var oni: Dictionary = {}           # Build 113: ONI dossiers, staged ops & timed naval quests
@@ -197,6 +199,7 @@ var claim_projects: Dictionary = {}     # Build 112: sys_id -> Dictionary (Claim
 var events_log: Array = []         # [{"day": int, "text": String, "kind": String}]
 var pending_encounter: Dictionary = {}
 var rng := RandomNumberGenerator.new()
+var _adj_cache: Dictionary = {}
 
 
 static func has_save() -> bool:
@@ -255,6 +258,24 @@ func class_label_for(cid: String) -> String:
 	return class_label(cid)
 
 
+func _is_design_in_use(design_id: String) -> bool:
+	for fid in fleets.keys():
+		var flt: Dictionary = fleets[fid]
+		for sh in (flt.get("ships", []) as Array):
+			if str((sh as Dictionary).get("class_id", "")) == design_id:
+				return true
+	for sid in systems.keys():
+		var s: Dictionary = systems[sid]
+		for bq in (s.get("build_queue", []) as Array):
+			if str((bq as Dictionary).get("class_id", "")) == design_id:
+				return true
+		for rq in (s.get("refit_queue", []) as Array):
+			var rjd: Dictionary = rq
+			if str(rjd.get("target_class", "")) == design_id or str(rjd.get("from_class", "")) == design_id:
+				return true
+	return false
+
+
 func register_custom_design(raw_design: Dictionary) -> Dictionary:
 	var fid := str(raw_design.get("faction", player_faction))
 	var emp: Dictionary = empires.get(fid, {})
@@ -263,7 +284,7 @@ func register_custom_design(raw_design: Dictionary) -> Dictionary:
 		return {"ok": false, "msg": str(ev["error"])}
 	var clean: Dictionary = (ev["design"] as Dictionary).duplicate(true)
 	var did := str(clean.get("id", ""))
-	if did == "" or not did.begins_with("custom_"):
+	if did == "" or not did.begins_with("custom_") or (custom_designs.has(did) and _is_design_in_use(did)):
 		did = "custom_%d" % next_design_id
 		next_design_id += 1
 		clean["id"] = did
@@ -299,14 +320,17 @@ func new_campaign(chosen_faction: String = "manticore", seed_val: int = 0) -> vo
 	next_design_id = 1
 	next_convoy_id = 1
 	next_civ_id = 1
+	next_inbox_id = 1
 	systems.clear()
 	hyper_lanes.clear()
+	_adj_cache.clear()
 	empires.clear()
 	fleets.clear()
 	diplomacy.clear()
 	relations.clear()
 	treaties.clear()
 	truce_until_day.clear()
+	threat_cooldowns.clear()
 	diplomatic_inbox.clear()
 	pending_diplomacy.clear()
 	oni.clear()
@@ -333,6 +357,7 @@ func _init_slice2_systems() -> void:
 		var f_str := str(fid)
 		var emp: Dictionary = empires[f_str]
 		emp["treasury"] = maxf(0.0, float(emp.get("treasury", 0.0)))
+		emp["annual_budget"] = maxf(0.0, float(emp.get("annual_budget", 0.0)))
 		emp["missiles"] = maxi(0, int(emp.get("missiles", 0)))
 		BuLogType.ensure_missile_stocks(emp)
 		emp["spares"] = maxi(0, int(emp.get("spares", 0)))
@@ -342,8 +367,10 @@ func _init_slice2_systems() -> void:
 	BuPersType.init_all_empires(self)
 	for flt_id in fleets.keys():
 		var flt: Dictionary = fleets[flt_id]
+		var flt_fac := str(flt.get("faction", ""))
 		for sh_i in (flt.get("ships", []) as Array):
-			BuLogType.ensure_ship_ordnance(self, sh_i as Dictionary)
+			BuLogType.ensure_ship_ordnance(self, sh_i as Dictionary, flt_fac)
+	BuShipsType.cleanup_orphaned_jobs(self)
 	FrontierOpsType.init_frontier(self)
 	if civilian_ships.is_empty():
 		CivilianTrafficType.init_traffic(self)
@@ -472,6 +499,7 @@ func _generate_galaxy() -> void:
 	]
 	for wp in wh_pairs:
 		_add_lane(str(wp[0]), str(wp[1]), true)
+	_rebuild_adj_cache()
 
 
 func _add_lane(a: String, b: String, is_wormhole: bool) -> void:
@@ -479,7 +507,27 @@ func _add_lane(a: String, b: String, is_wormhole: bool) -> void:
 		return
 	var pa := Vector2((systems[a] as Dictionary)["pos"])
 	var pb := Vector2((systems[b] as Dictionary)["pos"])
-	hyper_lanes.append({"a": a, "b": b, "wormhole": is_wormhole, "dist": pa.distance_to(pb)})
+	var dist := pa.distance_to(pb)
+	hyper_lanes.append({"a": a, "b": b, "wormhole": is_wormhole, "dist": dist})
+	_adj_cache.clear()
+
+
+func _rebuild_adj_cache() -> void:
+	_adj_cache.clear()
+	for sid in systems.keys():
+		_adj_cache[str(sid)] = []
+	for lane in hyper_lanes:
+		if typeof(lane) != TYPE_DICTIONARY:
+			continue
+		var ld: Dictionary = lane
+		var a := str(ld.get("a", ""))
+		var b := str(ld.get("b", ""))
+		if not systems.has(a) or not systems.has(b):
+			continue
+		var wh := bool(ld.get("wormhole", false))
+		var dist := float(ld.get("dist", 0.0))
+		(_adj_cache[a] as Array).append({"to": b, "wormhole": wh, "dist": dist})
+		(_adj_cache[b] as Array).append({"to": a, "wormhole": wh, "dist": dist})
 
 
 func _spawn_starting_fleets() -> void:
@@ -533,8 +581,13 @@ func _create_fleet(faction_id: String, fleet_name: String, sys_id: String, role:
 	var fid := "flt_%d" % next_fleet_id
 	next_fleet_id += 1
 	var ships_arr: Array = []
+	var has_init := empires.has(faction_id) and (empires[faction_id] as Dictionary).has("bupers")
 	for cid in class_ids:
-		ships_arr.append(_make_ship_record(faction_id, str(cid)))
+		var srec := _make_ship_record(faction_id, str(cid))
+		if has_init:
+			BuPersType.ensure_ship_staffing(self, srec, faction_id)
+			BuLogType.ensure_ship_ordnance(self, srec, faction_id)
+		ships_arr.append(srec)
 	var sys_pos := Vector2((systems[sys_id] as Dictionary)["pos"])
 	var flt := {
 		"id": fid,
@@ -583,13 +636,11 @@ func fleet_power(flt: Dictionary) -> float:
 
 
 func neighbors_of(sys_id: String) -> Array:
-	var out: Array = []
-	for lane in hyper_lanes:
-		if str(lane["a"]) == sys_id:
-			out.append({"to": str(lane["b"]), "wormhole": bool(lane["wormhole"]), "dist": float(lane["dist"])})
-		elif str(lane["b"]) == sys_id:
-			out.append({"to": str(lane["a"]), "wormhole": bool(lane["wormhole"]), "dist": float(lane["dist"])})
-	return out
+	if _adj_cache.is_empty() and not hyper_lanes.is_empty():
+		_rebuild_adj_cache()
+	if _adj_cache.has(sys_id):
+		return _adj_cache[sys_id] as Array
+	return []
 
 
 func leg_travel_days(from_id: String, to_id: String, faction_id: String = "") -> Dictionary:
@@ -611,6 +662,10 @@ func leg_travel_days(from_id: String, to_id: String, faction_id: String = "") ->
 func shortest_path(from_id: String, to_id: String, faction_id: String = "") -> Array:
 	if from_id == to_id or not systems.has(from_id) or not systems.has(to_id):
 		return []
+	var speed_mult := 1.15 if faction_id == "andermani" else 1.0
+	if faction_id != "" and empires.has(faction_id):
+		speed_mult *= BuResType.transit_speed_mult(empires[faction_id] as Dictionary)
+	var hyper_spd := HYPER_UNITS_PER_DAY * speed_mult
 	var dist_map := {from_id: 0.0}
 	var prev_map := {}
 	var unvisited: Array = systems.keys()
@@ -627,8 +682,8 @@ func shortest_path(from_id: String, to_id: String, faction_id: String = "") -> A
 		unvisited.erase(cur)
 		for nb in neighbors_of(cur):
 			var nxt := str(nb["to"])
-			var leg := leg_travel_days(cur, nxt, faction_id)
-			var alt := cur_d + float(leg["days"])
+			var edge_d := WORMHOLE_TRANSIT_DAYS if bool(nb["wormhole"]) else maxf(1.2, float(nb["dist"]) / hyper_spd)
+			var alt := cur_d + edge_d
 			if alt < float(dist_map.get(nxt, INF)):
 				dist_map[nxt] = alt
 				prev_map[nxt] = cur
@@ -694,13 +749,15 @@ func step_days(dt_days: float) -> Dictionary:
 		return pending_encounter
 	day_float += dt_days
 	# 0. Tick coordinated fleet launch holds so synchronized task forces depart on schedule
-	FleetSyncType.step_holds(self, dt_days)
-	# 1. Advance all fleets in transit
+	var sync_launched: Array = FleetSyncType.step_holds(self, dt_days)
+	# 1. Advance all fleets in transit (keep transit_to == "" on arrival until encounters are checked!)
 	var arrived_systems: Array = []
+	var arrived_fleets: Array = []
 	for fid in fleets.keys():
 		var flt: Dictionary = fleets[fid]
 		if str(flt["transit_to"]) != "":
-			flt["transit_progress"] = float(flt["transit_progress"]) + dt_days
+			var add_dt := 0.0 if sync_launched.has(str(fid)) else dt_days
+			flt["transit_progress"] = float(flt["transit_progress"]) + add_dt
 			var frac := clampf(float(flt["transit_progress"]) / maxf(0.01, float(flt["transit_days"])), 0.0, 1.0)
 			var p0 := Vector2((systems[str(flt["transit_from"])] as Dictionary)["pos"])
 			var p1 := Vector2((systems[str(flt["transit_to"])] as Dictionary)["pos"])
@@ -722,26 +779,37 @@ func step_days(dt_days: float) -> Dictionary:
 						add_log("SCOUTING ALERT: %s discovered a hidden Pirate Base in %s!" % [str(flt["name"]), s_name], "alert")
 				if not arrived_systems.has(arrived_id):
 					arrived_systems.append(arrived_id)
-				if not (flt["route"] as Array).is_empty():
-					_begin_next_leg(flt)
+				arrived_fleets.append(flt)
 		else:
-			# Simple strategic AI patrol / raid movement
-			if str(flt["faction"]) != player_faction:
+			if not (flt.get("route", []) as Array).is_empty() and float(flt.get("sync_hold_days", 0.0)) <= 0.0:
+				var cur_sid := str(flt["system_id"])
+				if not arrived_systems.has(cur_sid):
+					arrived_systems.append(cur_sid)
+				arrived_fleets.append(flt)
+			elif str(flt["faction"]) != player_faction:
+				# Simple strategic AI patrol / raid movement
 				flt["ai_wait"] = float(flt.get("ai_wait", 10.0)) - dt_days
 				if float(flt["ai_wait"]) <= 0.0:
 					_ai_pick_next_move(flt)
-	# Check encounters on all systems that received arrivals this tick (after ALL fleets finished stepping!)
+	# 1a. Advance physical military supply convoys BEFORE fleet encounters so escorts & convoys arrive together!
+	var c_enc := LogisticsConvoysType.step_days(self, dt_days)
+	if not c_enc.is_empty():
+		return c_enc
+	# 1b. Check encounters on all systems that received arrivals this tick BEFORE launching any next multi-hop leg!
 	for arr_sid in arrived_systems:
 		var enc := _check_system_encounter(str(arr_sid))
 		if not enc.is_empty():
 			return enc
-	# 1b. Daily shipyard construction slipways & drydock hull repairs (BuShips)
+	# 1c. Start the next hyper-lane leg ONLY for arrived fleets that were NOT pulled into an encounter!
+	for arr_flt in arrived_fleets:
+		var afd: Dictionary = arr_flt
+		var afid := str(afd.get("id", ""))
+		if fleets.has(afid) and str(afd.get("transit_to", "")) == "" and not (afd.get("route", []) as Array).is_empty():
+			_begin_next_leg(afd)
+	# 1d. Daily shipyard construction slipways & drydock hull repairs (BuShips)
 	BuShipsType.step_days(self, dt_days)
-	# 1c. Build 112: Living Galaxy — Civilian Traders/Prospectors, Physical Convoys & Frontier Claim Stations/Pirate Bases
+	# 1e. Build 112: Living Galaxy — Civilian Traders/Prospectors & Frontier Claim Stations/Pirate Bases
 	CivilianTrafficType.step_days(self, dt_days)
-	var c_enc := LogisticsConvoysType.step_days(self, dt_days)
-	if not c_enc.is_empty():
-		return c_enc
 	FrontierOpsType.step_days(self, dt_days)
 	DiplomacySystemType.step_days(self, dt_days)
 	PoliticsSystemType.step_days(self, dt_days)
@@ -756,11 +824,14 @@ func step_days(dt_days: float) -> Dictionary:
 	while last_year_tick < cur_year:
 		last_year_tick += 1
 		_run_annual_budget_tick()
-	# 4. Also check if any stationary fleets now share a system with hostiles
-	for sid in systems.keys():
-		var enc2 := _check_system_encounter(str(sid))
-		if not enc2.is_empty():
-			return enc2
+	# 4. Also check if any stationary fleets now share a system with hostiles (single O(N_fleets) pass!)
+	var sys_fleets: Dictionary = _build_system_fleets_map()
+	for sid in sys_fleets.keys():
+		var here_list: Array = sys_fleets[sid]
+		if here_list.size() >= 2:
+			var enc2 := _check_system_encounter(str(sid), here_list)
+			if not enc2.is_empty():
+				return enc2
 	return {}
 
 
@@ -824,7 +895,7 @@ func _run_monthly_tick() -> void:
 	PoliticsSystemType.monthly_tick(self)
 	OniSystemType.monthly_tick(self)
 	if last_month_tick > 0 and (last_month_tick % 12) == 6:
-		BuPersType.semi_annual_accelerated_tick(self, START_YEAR + last_year_tick)
+		BuPersType.semi_annual_accelerated_tick(self, START_YEAR + int(last_month_tick / 12))
 	# Field repairs (non-shipyard friendly stations) & monthly automatic rearming
 	for flt_id in fleets.keys():
 		var flt: Dictionary = fleets[flt_id]
@@ -833,7 +904,8 @@ func _run_monthly_tick() -> void:
 		var sys: Dictionary = systems.get(str(flt["system_id"]), {})
 		if sys.is_empty() or str(sys["owner"]) != str(flt["faction"]):
 			continue
-		var emp: Dictionary = empires.get(str(flt["faction"]), {})
+		var flt_fac := str(flt["faction"])
+		var emp: Dictionary = empires.get(flt_fac, {})
 		if emp.is_empty():
 			continue
 		var is_yard := bool(sys.get("shipyard", false))
@@ -842,24 +914,58 @@ func _run_monthly_tick() -> void:
 			var sh_d: Dictionary = sh
 			# Shipyards perform continuous daily drydock repairs in BuShipsType.step_days();
 			# non-shipyard friendly stations still perform slow 8%/mo field patches.
-			if not is_yard and float(sh_d["hull_pct"]) < 100.0 and int(emp["spares"]) >= 5:
+			if not is_yard and not bool(sh_d.get("refitting", false)) and float(sh_d["hull_pct"]) < 100.0 and int(emp["spares"]) >= 5:
 				sh_d["hull_pct"] = minf(100.0, float(sh_d["hull_pct"]) + 8.0)
 				emp["spares"] = maxi(0, int(emp["spares"]) - 5)
-			if float(sh_d["mag_pct"]) < 100.0 and int(emp["missiles"]) >= 20:
-				var tk_m := BuLogType.take_empire_missiles(emp, "standard", 40)
-				if tk_m > 0:
-					sh_d["mag_pct"] = minf(100.0, float(sh_d["mag_pct"]) + rearm_rate)
-					sh_d["cm_pct"] = minf(100.0, float(sh_d["cm_pct"]) + rearm_rate)
-					var ord := BuLogType.ensure_ship_ordnance(self, sh_d)
-					var cap_s := BuLogType.ship_magazine_capacity(self, sh_d)
-					ord["standard"] = mini(cap_s, int(ord.get("standard", 0)) + tk_m)
+			var ord := BuLogType.ensure_ship_ordnance(self, sh_d, flt_fac)
+			var cap_s := BuLogType.ship_magazine_capacity(self, sh_d)
+			var cur_m := MissileTypesType.total_stocks(ord)
+			var missing_m := maxi(0, cap_s - cur_m)
+			if missing_m > 0 and cap_s > 0:
+				var max_rearm := maxi(1, roundi(float(cap_s) * rearm_rate / 100.0))
+				var want_m := mini(missing_m, max_rearm)
+				var loaded_m := 0
+				for mt_r in MissileTypesType.ORDER:
+					if loaded_m >= want_m:
+						break
+					var tk_m := BuLogType.take_empire_missiles(emp, mt_r, want_m - loaded_m)
+					if tk_m > 0:
+						ord[mt_r] = int(ord.get(mt_r, 0)) + tk_m
+						loaded_m += tk_m
+				if loaded_m > 0:
 					sh_d["ordnance"] = ord
+					sh_d["mag_pct"] = clampf(100.0 * float(MissileTypesType.total_stocks(ord)) / float(maxi(1, cap_s)), 0.0, 100.0)
+			# Allow monthly countermissile rearming even when offensive magazines are at 100%
+			var cm_def := maxf(0.0, 100.0 - float(sh_d.get("cm_pct", 100.0)))
+			if cm_def > 0.5:
+				var cm_step := minf(cm_def, rearm_rate)
+				var cm_cost := maxi(2, roundi(cm_step * 0.35))
+				var cm_paid := BuLogType.take_empire_missiles(emp, "standard", cm_cost)
+				if cm_paid < cm_cost and int(emp.get("spares", 0)) > 0:
+					var sp_need := maxi(1, ceili(float(cm_cost - cm_paid) / 4.0))
+					var sp_take := mini(sp_need, int(emp["spares"]))
+					emp["spares"] = int(emp["spares"]) - sp_take
+					cm_paid = mini(cm_cost, cm_paid + sp_take * 4)
+				if cm_paid > 0:
+					sh_d["cm_pct"] = minf(100.0, float(sh_d.get("cm_pct", 100.0)) + cm_step * (float(cm_paid) / float(cm_cost)))
 
 
 func _run_annual_budget_tick() -> void:
 	var yr := START_YEAR + last_year_tick
 	BudgetLedgerType.run_annual_tick(self, yr)
 	BuPersType.annual_graduation_tick(self, yr)
+
+
+func _build_system_fleets_map() -> Dictionary:
+	var out: Dictionary = {}
+	for fid in fleets.keys():
+		var flt: Dictionary = fleets[fid]
+		if str(flt["transit_to"]) == "" and not (flt["ships"] as Array).is_empty():
+			var sid := str(flt["system_id"])
+			if not out.has(sid):
+				out[sid] = []
+			(out[sid] as Array).append(flt)
+	return out
 
 
 func fleets_in_system(sys_id: String) -> Array:
@@ -871,8 +977,8 @@ func fleets_in_system(sys_id: String) -> Array:
 	return out
 
 
-func _check_system_encounter(sys_id: String) -> Dictionary:
-	var here := fleets_in_system(sys_id)
+func _check_system_encounter(sys_id: String, prebuilt_here = null) -> Dictionary:
+	var here: Array = prebuilt_here if typeof(prebuilt_here) == TYPE_ARRAY else fleets_in_system(sys_id)
 	if here.size() < 2:
 		return {}
 	var player_flts: Array = []
@@ -887,16 +993,32 @@ func _check_system_encounter(sys_id: String) -> Dictionary:
 		# If this is a synchronized multi-fleet strike and a sibling is right on final approach, wait briefly
 		if FleetSyncType.should_wait_for_sync_siblings(self, sys_id, player_flts):
 			return {}
+		# Keep one coherent hostile faction per battle (prioritize rival major empire over pirates)
+		var chosen_h_fac := ""
+		for hf_c in hostile_flts:
+			var hff := str((hf_c as Dictionary)["faction"])
+			if PLAYABLE_FACTIONS.has(hff):
+				chosen_h_fac = hff
+				break
+		if chosen_h_fac == "":
+			chosen_h_fac = str((hostile_flts[0] as Dictionary)["faction"])
+		var filtered_hostiles: Array = []
+		for hf_c2 in hostile_flts:
+			if str((hf_c2 as Dictionary)["faction"]) == chosen_h_fac:
+				filtered_hostiles.append(hf_c2)
+		hostile_flts = filtered_hostiles
 		var pf_ids: Array = []
 		var total_pp := 0.0
 		for pf_item in player_flts:
 			var pfd: Dictionary = pf_item
+			pfd["route"] = []
 			pf_ids.append(str(pfd["id"]))
 			total_pp += fleet_power(pfd)
 		var hf_ids: Array = []
 		var total_hp := 0.0
 		for hf_item in hostile_flts:
 			var hfd: Dictionary = hf_item
+			hfd["route"] = []
 			hf_ids.append(str(hfd["id"]))
 			total_hp += fleet_power(hfd)
 		var pf: Dictionary = player_flts[0]
@@ -908,7 +1030,7 @@ func _check_system_encounter(sys_id: String) -> Dictionary:
 			"player_fleet_ids": pf_ids,
 			"hostile_fleet_id": str(hf["id"]),
 			"hostile_fleet_ids": hf_ids,
-			"hostile_faction": str(hf["faction"]),
+			"hostile_faction": chosen_h_fac,
 			"player_power": total_pp,
 			"hostile_power": total_hp,
 		}
@@ -928,14 +1050,16 @@ func _resolve_ai_skirmish(a: Dictionary, b: Dictionary, sys_id: String) -> void:
 	var pa := fleet_power(a)
 	var pb := fleet_power(b)
 	var ratio := pa / maxf(1.0, pb)
-	var winner: Dictionary = a if ratio * rng.randf_range(0.85, 1.15) >= 1.0 else b
-	var loser: Dictionary = b if winner == a else a
-	_damage_fleet_auto(winner, clampf(0.22 / maxf(0.5, ratio if winner == a else 1.0 / maxf(0.1, ratio)), 0.06, 0.38), false)
+	var a_won := (ratio * rng.randf_range(0.85, 1.15) >= 1.0)
+	var winner: Dictionary = a if a_won else b
+	var loser: Dictionary = b if a_won else a
+	_damage_fleet_auto(winner, clampf(0.22 / maxf(0.5, ratio if a_won else 1.0 / maxf(0.1, ratio)), 0.06, 0.38), false)
 	_damage_fleet_auto(loser, 0.65, true)
 	if (loser["ships"] as Array).is_empty():
 		fleets.erase(str(loser["id"]))
 	else:
 		_retreat_fleet(loser, sys_id)
+	BuShipsType.cleanup_orphaned_jobs(self)
 
 
 func _damage_fleet_auto(flt: Dictionary, severity: float, allow_losses: bool) -> Dictionary:
@@ -956,15 +1080,35 @@ func _damage_fleet_auto(flt: Dictionary, severity: float, allow_losses: bool) ->
 
 
 func _retreat_fleet(flt: Dictionary, from_sys: String) -> void:
+	# Abort any active drydock refit so a defeated fleet can always break orbit (prevents infinite battle loops)
+	for sh in (flt.get("ships", []) as Array):
+		var sh_d: Dictionary = sh
+		if bool(sh_d.get("refitting", false)):
+			BuShipsType.abort_ship_refit_for_retreat(self, str(sh_d.get("uid", "")))
 	var nbs := neighbors_of(from_sys)
 	if nbs.is_empty():
 		return
-	var best_sys := str(nbs[0]["to"])
+	var fac := str(flt.get("faction", ""))
+	var best_sys := ""
+	var best_rank := 99
 	for nb in nbs:
 		var tid := str(nb["to"])
-		if str((systems[tid] as Dictionary)["owner"]) == str(flt["faction"]):
+		var ts: Dictionary = systems.get(tid, {})
+		var towner := str(ts.get("owner", ""))
+		var rank := 4
+		if towner == fac:
+			rank = 0
+		elif towner == "" or towner == "neutral":
+			rank = 1
+		elif not is_hostile(fac, towner):
+			rank = 2
+		elif not bool(ts.get("shipyard", false)):
+			rank = 3
+		if rank < best_rank:
+			best_rank = rank
 			best_sys = tid
-			break
+	if best_sys == "":
+		best_sys = str((nbs[0] as Dictionary)["to"])
 	order_fleet_move(str(flt["id"]), best_sys)
 
 
@@ -1025,6 +1169,7 @@ func auto_resolve_pending() -> Dictionary:
 	var h_surv := 0
 	for pf_item in p_flts:
 		var pf: Dictionary = pf_item
+		FleetSyncType.cancel_fleet_sync(pf)
 		var p_res := _damage_fleet_auto(pf, p_sev, true)
 		p_lost.append_array(p_res["lost"] as Array)
 		if (pf["ships"] as Array).is_empty():
@@ -1039,6 +1184,7 @@ func auto_resolve_pending() -> Dictionary:
 			fleets.erase(str(hf["id"]))
 		else:
 			h_surv += (hf["ships"] as Array).size()
+	BuShipsType.cleanup_orphaned_jobs(self)
 	if not p_flts.is_empty() and p_surv == 0:
 		won = false
 	elif enc_kind == "fleet" and h_surv == 0:
@@ -1109,6 +1255,13 @@ func apply_tactical_result(enc: Dictionary, result: Dictionary) -> String:
 		pf["ships"] = updated_p
 		if updated_p.is_empty():
 			fleets.erase(pf_id)
+	var won := str(result.get("outcome", "lost")) == "won"
+	var dest_pf: Dictionary = {}
+	for pf_id2 in pf_ids:
+		if fleets.has(pf_id2):
+			dest_pf = fleets[pf_id2]
+			break
+	var can_claim_prizes := won and (not dest_pf.is_empty())
 	var enemy_fleets_left := 0
 	var wiped_names := PackedStringArray()
 	var captured_prizes: Array = []
@@ -1123,28 +1276,41 @@ func apply_tactical_result(enc: Dictionary, result: Dictionary) -> String:
 			if h_status.has(uid):
 				var st: Dictionary = h_status[uid]
 				if bool(st.get("captured", false)) and str(st.get("captured_by", "")) == "friendly":
-					# Build 115: Captured Prize Ship transfers into the player's victorious fleet!
-					var p_pref := str((FACTION_DEFS.get(player_faction, FACTION_DEFS["manticore"]) as Dictionary)["prefix"])
-					var prize_rec := {
-						"uid": "ship_%d" % next_ship_uid,
-						"name": "%s %s [Prize]" % [p_pref, str(sh["name"]).replace("PNS ", "").replace("SMS ", "").replace("SCS ", "").replace("CRS ", "").replace("HMS ", "")],
-						"class_id": str(sh["class_id"]),
-						"hull_pct": clampf(float(st.get("hull_pct", 30.0)), 10.0, 100.0),
-						"mag_pct": clampf(float(st.get("mag_pct", 25.0)), 0.0, 100.0),
-						"cm_pct": clampf(float(st.get("cm_pct", 25.0)), 0.0, 100.0),
-						"impeller_damage": 0,
-						"kills": 0,
-						"prize": true,
-					}
-					next_ship_uid += 1
-					if st.has("missile_stocks") and typeof(st["missile_stocks"]) == TYPE_DICTIONARY:
-						var cap_pr := BuLogType.ship_magazine_capacity(self, prize_rec)
-						prize_rec["ordnance"] = MissileTypesType.sanitize_stocks(st["missile_stocks"] as Dictionary, cap_pr)
+					if can_claim_prizes:
+						# Build 115/117: Captured Prize Ship transfers into the player's victorious surviving fleet!
+						var p_pref := str((FACTION_DEFS.get(player_faction, FACTION_DEFS["manticore"]) as Dictionary)["prefix"])
+						var clean_n := str(sh["name"]).replace("PNS ", "").replace("SMS ", "").replace("SCS ", "").replace("CRS ", "").replace("HMS ", "").replace("INS ", "").replace(" [Prize]", "").strip_edges()
+						var prize_rec := {
+							"uid": "ship_%d" % next_ship_uid,
+							"name": "%s %s [Prize]" % [p_pref, clean_n],
+							"class_id": str(sh["class_id"]),
+							"hull_pct": clampf(float(st.get("hull_pct", 30.0)), 10.0, 100.0),
+							"mag_pct": clampf(float(st.get("mag_pct", 25.0)), 0.0, 100.0),
+							"cm_pct": clampf(float(st.get("cm_pct", 25.0)), 0.0, 100.0),
+							"crew_pct": 55.0,
+							"impeller_damage": 0,
+							"kills": 0,
+							"prize": true,
+						}
+						next_ship_uid += 1
+						if st.has("missile_stocks") and typeof(st["missile_stocks"]) == TYPE_DICTIONARY:
+							var cap_pr := BuLogType.ship_magazine_capacity(self, prize_rec)
+							prize_rec["ordnance"] = MissileTypesType.sanitize_stocks(st["missile_stocks"] as Dictionary, cap_pr)
+						else:
+							BuLogType.ensure_ship_ordnance(self, prize_rec, player_faction)
+						BuPersType.ensure_ship_staffing(self, prize_rec, player_faction)
+						captured_prizes.append(prize_rec)
+						h_lost += 1
 					else:
-						BuLogType.ensure_ship_ordnance(self, prize_rec)
-					BuPersType.ensure_ship_staffing(self, prize_rec, player_faction)
-					captured_prizes.append(prize_rec)
-					h_lost += 1
+						# Player did not hold the field (defeat/retreat/wipeout) — enemy reclaims stricken hull
+						sh["hull_pct"] = clampf(float(st.get("hull_pct", 30.0)), 5.0, 100.0)
+						sh["mag_pct"] = clampf(float(st.get("mag_pct", 25.0)), 0.0, 100.0)
+						sh["cm_pct"] = clampf(float(st.get("cm_pct", 25.0)), 0.0, 100.0)
+						if st.has("missile_stocks") and typeof(st["missile_stocks"]) == TYPE_DICTIONARY:
+							var cap_rec := BuLogType.ship_magazine_capacity(self, sh)
+							sh["ordnance"] = MissileTypesType.sanitize_stocks(st["missile_stocks"] as Dictionary, cap_rec)
+						_sync_post_battle_staff(sh, st, false)
+						updated_h.append(sh)
 				elif bool(st.get("alive", false)) or bool(st.get("withdrawn", false)):
 					sh["hull_pct"] = clampf(float(st.get("hull_pct", 100.0)), 5.0, 100.0)
 					sh["mag_pct"] = clampf(float(st.get("mag_pct", 100.0)), 0.0, 100.0)
@@ -1164,24 +1330,18 @@ func apply_tactical_result(enc: Dictionary, result: Dictionary) -> String:
 			wiped_names.append(hf_name)
 		else:
 			enemy_fleets_left += 1
+	BuShipsType.cleanup_orphaned_jobs(self)
 	var prize_note := ""
-	if not captured_prizes.is_empty():
-		var dest_pf: Dictionary = {}
-		for pf_id2 in pf_ids:
-			if fleets.has(pf_id2):
-				dest_pf = fleets[pf_id2]
-				break
-		if not dest_pf.is_empty():
-			var p_arr: Array = dest_pf["ships"]
-			var p_n_list := PackedStringArray()
-			for pr in captured_prizes:
-				p_arr.append(pr)
-				p_n_list.append(str((pr as Dictionary)["name"]))
-			dest_pf["ships"] = p_arr
-			prize_note = " CAPTURED PRIZE(S): %s joined %s!" % [", ".join(p_n_list), str(dest_pf["name"])]
-			add_log("PRIZE CAPTURED: Marines seized %s — escorted into %s (+%.1f%% Gov Approval)!" % [
-				", ".join(p_n_list), str(dest_pf["name"]), float(captured_prizes.size()) * 3.5], "econ")
-	var won := str(result.get("outcome", "lost")) == "won"
+	if not captured_prizes.is_empty() and not dest_pf.is_empty():
+		var p_arr: Array = dest_pf["ships"]
+		var p_n_list := PackedStringArray()
+		for pr in captured_prizes:
+			p_arr.append(pr)
+			p_n_list.append(str((pr as Dictionary)["name"]))
+		dest_pf["ships"] = p_arr
+		prize_note = " CAPTURED PRIZE(S): %s joined %s!" % [", ".join(p_n_list), str(dest_pf["name"])]
+		add_log("PRIZE CAPTURED: Marines seized %s — escorted into %s (+%.1f%% Gov Approval)!" % [
+			", ".join(p_n_list), str(dest_pf["name"]), float(captured_prizes.size()) * 3.5], "econ")
 	if won:
 		for hf_id in hf_ids:
 			if fleets.has(hf_id):
@@ -1208,7 +1368,7 @@ func apply_tactical_result(enc: Dictionary, result: Dictionary) -> String:
 		var base_killed := won
 		if st_uid != "" and h_status.has(st_uid):
 			var bst: Dictionary = h_status[st_uid]
-			base_killed = (not bool(bst.get("alive", false))) and (not bool(bst.get("withdrawn", false)))
+			base_killed = bool(bst.get("captured", false)) or ((not bool(bst.get("alive", false))) and (not bool(bst.get("withdrawn", false))))
 		if base_killed:
 			special_note = FrontierOpsType.resolve_pirate_base_destroyed(self, str(enc_d["system_id"]), player_faction)
 	elif won:
@@ -1295,6 +1455,8 @@ func to_dict() -> Dictionary:
 	return {
 		"version": 6,
 		"galaxy_seed": galaxy_seed,
+		"rng_state_lo": int(rng.state & 0xFFFFFFFF),
+		"rng_state_hi": int((rng.state >> 32) & 0xFFFFFFFF),
 		"player_faction": player_faction,
 		"day_float": day_float,
 		"last_month_tick": last_month_tick,
@@ -1305,6 +1467,7 @@ func to_dict() -> Dictionary:
 		"next_design_id": next_design_id,
 		"next_convoy_id": next_convoy_id,
 		"next_civ_id": next_civ_id,
+		"next_inbox_id": next_inbox_id,
 		"systems": sys_out,
 		"hyper_lanes": hyper_lanes,
 		"empires": empires,
@@ -1313,6 +1476,7 @@ func to_dict() -> Dictionary:
 		"relations": relations,
 		"treaties": treaties,
 		"truce_until_day": truce_until_day,
+		"threat_cooldowns": threat_cooldowns,
 		"diplomatic_inbox": diplomatic_inbox,
 		"pending_diplomacy": pending_diplomacy,
 		"oni": oni,
@@ -1332,6 +1496,10 @@ func from_dict(d: Dictionary) -> bool:
 		return false
 	galaxy_seed = maxi(1, int(d.get("galaxy_seed", 1905)))
 	rng.seed = galaxy_seed
+	if d.has("rng_state_lo") and d.has("rng_state_hi"):
+		var lo := int(d["rng_state_lo"]) & 0xFFFFFFFF
+		var hi := int(d["rng_state_hi"]) & 0xFFFFFFFF
+		rng.state = (hi << 32) | lo
 	var pf_raw := str(d.get("player_faction", "manticore"))
 	player_faction = pf_raw if FACTION_DEFS.has(pf_raw) else "manticore"
 	day_float = maxf(0.0, float(d.get("day_float", 0.0)))
@@ -1343,50 +1511,129 @@ func from_dict(d: Dictionary) -> bool:
 	next_design_id = maxi(1, int(d.get("next_design_id", 1)))
 	next_convoy_id = maxi(1, int(d.get("next_convoy_id", 1)))
 	next_civ_id = maxi(1, int(d.get("next_civ_id", 1)))
+	next_inbox_id = maxi(1, int(d.get("next_inbox_id", 1)))
 	systems.clear()
 	var raw_sys: Dictionary = d["systems"]
 	for sid in raw_sys.keys():
 		if typeof(raw_sys[sid]) != TYPE_DICTIONARY:
 			continue
 		var s: Dictionary = (raw_sys[sid] as Dictionary).duplicate(true)
-		var sp: Dictionary = s.get("pos", {"x": 0.0, "y": 0.0})
-		s["pos"] = Vector2(float(sp.get("x", 0.0)), float(sp.get("y", 0.0)))
+		var sp_raw = s.get("pos", {"x": 0.0, "y": 0.0})
+		if typeof(sp_raw) == TYPE_DICTIONARY:
+			var sp: Dictionary = sp_raw
+			s["pos"] = Vector2(float(sp.get("x", 0.0)), float(sp.get("y", 0.0)))
+		elif typeof(sp_raw) != TYPE_VECTOR2:
+			s["pos"] = Vector2.ZERO
 		systems[str(sid)] = s
-	hyper_lanes = Array(d.get("hyper_lanes", [])).duplicate(true)
-	empires = (d.get("empires", {}) as Dictionary).duplicate(true)
+	if systems.is_empty():
+		return false
+	var fallback_sys := str(systems.keys()[0])
+	var raw_lanes = d.get("hyper_lanes", [])
+	hyper_lanes = (raw_lanes as Array).duplicate(true) if typeof(raw_lanes) == TYPE_ARRAY else []
+	_rebuild_adj_cache()
+	var raw_emp = d.get("empires", {})
+	empires = (raw_emp as Dictionary).duplicate(true) if typeof(raw_emp) == TYPE_DICTIONARY else {}
+	for fid_def in FACTION_DEFS.keys():
+		var f_s := str(fid_def)
+		if not empires.has(f_s) or typeof(empires[f_s]) != TYPE_DICTIONARY:
+			var fdef: Dictionary = FACTION_DEFS[f_s]
+			empires[f_s] = {
+				"id": f_s,
+				"name": str(fdef["name"]),
+				"short": str(fdef["short"]),
+				"treasury": float(fdef["start_treasury"]),
+				"annual_budget": float(fdef["annual_budget"]),
+				"missiles": int(fdef["start_missiles"]),
+				"spares": int(fdef["start_spares"]),
+				"approval": float(fdef["start_approval"]),
+				"name_cursor": 0,
+			}
+		var ed: Dictionary = empires[f_s]
+		ed["treasury"] = maxf(0.0, float(ed.get("treasury", 0.0)))
+		ed["annual_budget"] = maxf(0.0, float(ed.get("annual_budget", 0.0)))
+		ed["missiles"] = maxi(0, int(ed.get("missiles", 0)))
+		ed["spares"] = maxi(0, int(ed.get("spares", 0)))
+		ed["approval"] = clampf(float(ed.get("approval", 60.0)), 5.0, 100.0)
+		BuResType.ensure_empire_bures(ed, f_s)
 	fleets.clear()
 	var raw_flt: Dictionary = d["fleets"]
 	for fid in raw_flt.keys():
 		if typeof(raw_flt[fid]) != TYPE_DICTIONARY:
 			continue
 		var flt: Dictionary = (raw_flt[fid] as Dictionary).duplicate(true)
-		var wp: Dictionary = flt.get("world_pos", {"x": 0.0, "y": 0.0})
-		flt["world_pos"] = Vector2(float(wp.get("x", 0.0)), float(wp.get("y", 0.0)))
-		for sh in (flt.get("ships", []) as Array):
-			if typeof(sh) == TYPE_DICTIONARY:
-				var sd: Dictionary = sh
-				sd["hull_pct"] = clampf(float(sd.get("hull_pct", 100.0)), 5.0, 100.0)
-				sd["mag_pct"] = clampf(float(sd.get("mag_pct", 100.0)), 0.0, 100.0)
-				sd["cm_pct"] = clampf(float(sd.get("cm_pct", 100.0)), 0.0, 100.0)
+		var fsid := str(flt.get("system_id", ""))
+		if not systems.has(fsid):
+			fsid = fallback_sys
+			flt["system_id"] = fsid
+		var wp_raw = flt.get("world_pos", null)
+		if typeof(wp_raw) == TYPE_DICTIONARY:
+			var wp: Dictionary = wp_raw
+			flt["world_pos"] = Vector2(float(wp.get("x", 0.0)), float(wp.get("y", 0.0)))
+		elif typeof(wp_raw) != TYPE_VECTOR2:
+			flt["world_pos"] = Vector2((systems[fsid] as Dictionary)["pos"])
+		var t_from := str(flt.get("transit_from", ""))
+		var t_to := str(flt.get("transit_to", ""))
+		if t_to != "" and (not systems.has(t_to) or not systems.has(t_from)):
+			flt["transit_from"] = ""
+			flt["transit_to"] = ""
+			flt["transit_progress"] = 0.0
+			flt["transit_days"] = 0.0
+			flt["world_pos"] = Vector2((systems[fsid] as Dictionary)["pos"])
+		else:
+			flt["transit_progress"] = maxf(0.0, float(flt.get("transit_progress", 0.0)))
+			flt["transit_days"] = maxf(0.0, float(flt.get("transit_days", 0.0)))
+		flt["sync_hold_days"] = maxf(0.0, float(flt.get("sync_hold_days", 0.0)))
+		var clean_route: Array = []
+		if flt.has("route") and typeof(flt["route"]) == TYPE_ARRAY:
+			for hop in (flt["route"] as Array):
+				var hs := str(hop)
+				if systems.has(hs):
+					clean_route.append(hs)
+		flt["route"] = clean_route
+		var clean_sroute: Array = []
+		if flt.has("sync_route") and typeof(flt["sync_route"]) == TYPE_ARRAY:
+			for shop in (flt["sync_route"] as Array):
+				var shs := str(shop)
+				if systems.has(shs):
+					clean_sroute.append(shs)
+		flt["sync_route"] = clean_sroute
+		var clean_ships: Array = []
+		if flt.has("ships") and typeof(flt["ships"]) == TYPE_ARRAY:
+			for sh in (flt["ships"] as Array):
+				if typeof(sh) == TYPE_DICTIONARY:
+					var sd: Dictionary = sh
+					sd["hull_pct"] = clampf(float(sd.get("hull_pct", 100.0)), 5.0, 100.0)
+					sd["mag_pct"] = clampf(float(sd.get("mag_pct", 100.0)), 0.0, 100.0)
+					sd["cm_pct"] = clampf(float(sd.get("cm_pct", 100.0)), 0.0, 100.0)
+					clean_ships.append(sd)
+		flt["ships"] = clean_ships
 		fleets[str(fid)] = flt
-	diplomacy = (d.get("diplomacy", {}) as Dictionary).duplicate(true)
-	claimed_characters = (d.get("claimed_characters", {}) as Dictionary).duplicate(true)
+	var raw_dip = d.get("diplomacy", {})
+	diplomacy = (raw_dip as Dictionary).duplicate(true) if typeof(raw_dip) == TYPE_DICTIONARY else {}
+	var raw_cc = d.get("claimed_characters", {})
+	claimed_characters = (raw_cc as Dictionary).duplicate(true) if typeof(raw_cc) == TYPE_DICTIONARY else {}
 	custom_designs.clear()
 	var raw_cd = d.get("custom_designs", {})
 	if typeof(raw_cd) == TYPE_DICTIONARY:
 		for did in (raw_cd as Dictionary).keys():
 			if typeof((raw_cd as Dictionary)[did]) == TYPE_DICTIONARY:
-				custom_designs[str(did)] = ShipDesignerType.sanitize_design((raw_cd as Dictionary)[did] as Dictionary)
-	events_log = Array(d.get("events_log", [])).duplicate(true)
-	civilian_ships = CivilianTrafficType.sanitize_list(self, Array(d.get("civilian_ships", [])))
+				var raw_des: Dictionary = (raw_cd as Dictionary)[did]
+				var owner_fid := str(raw_des.get("faction", player_faction))
+				var owner_emp: Dictionary = empires.get(owner_fid, {})
+				custom_designs[str(did)] = ShipDesignerType.sanitize_design(raw_des, owner_emp)
+	var raw_log = d.get("events_log", [])
+	events_log = (raw_log as Array).duplicate(true) if typeof(raw_log) == TYPE_ARRAY else []
+	var raw_civ = d.get("civilian_ships", [])
+	civilian_ships = CivilianTrafficType.sanitize_list(self, raw_civ as Array) if typeof(raw_civ) == TYPE_ARRAY else []
 	var raw_cnv = d.get("convoys", {})
 	convoys = LogisticsConvoysType.sanitize_dict(self, raw_cnv as Dictionary) if typeof(raw_cnv) == TYPE_DICTIONARY else {}
 	var raw_clm = d.get("claim_projects", {})
 	claim_projects = FrontierOpsType.sanitize_claims(self, raw_clm as Dictionary) if typeof(raw_clm) == TYPE_DICTIONARY else {}
 	DiplomacySystemType.sanitize_state(self, d)
 	OniSystemType.sanitize_state(self, d)
+	PoliticsSystemType.sanitize_loaded(self)
 	pending_encounter.clear()
-	# Idempotently initialize / migrate Build 108–112 (v1–v4) saves to Slice 5 (v5) schemas
+	# Idempotently initialize / migrate Build 108–112 (v1–v4) saves to Slice 5 (v5/v6) schemas
 	_init_slice2_systems()
 	return true
 

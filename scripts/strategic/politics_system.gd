@@ -13,6 +13,7 @@ const GOV_BODIES := {
 }
 
 const PETITION_ORDER := ["accelerated_academy", "war_bonds", "trade_subsidy", "naval_triumph"]
+const NAVAL_TRIUMPH_COST_CR := 90
 
 const PETITION_DEFS := {
 	"accelerated_academy": {
@@ -41,7 +42,7 @@ const PETITION_DEFS := {
 		"requires_war": false,
 		"cooldown_days": 180.0,
 		"deliberation_days": 14.0,
-		"desc": "Request state press coverage & fleet honors to rally public confidence (+8% Gov Approval; 6-month cooldown).",
+		"desc": "Spend 90 Cr on state press coverage & fleet honors to rally public confidence (+8% Gov Approval; 6-month cooldown).",
 	},
 }
 
@@ -72,6 +73,22 @@ static func ensure_empire_politics(state, faction_id: String) -> Dictionary:
 static func init_all(state) -> void:
 	for fid in state.empires.keys():
 		ensure_empire_politics(state, str(fid))
+
+
+static func sanitize_loaded(state) -> void:
+	for fid in state.empires.keys():
+		var pol := ensure_empire_politics(state, str(fid))
+		var clean_p: Array = []
+		for p_item in (pol["pending_petitions"] as Array):
+			if typeof(p_item) != TYPE_DICTIONARY:
+				continue
+			var pd: Dictionary = p_item
+			pd["days_left"] = clampf(float(pd.get("days_left", 10.0)), 0.0, 120.0)
+			pd["days_total"] = clampf(float(pd.get("days_total", 14.0)), 1.0, 120.0)
+			pd["chance"] = clampi(int(pd.get("chance", 50)), 10, 95)
+			pd["force_roll"] = -1
+			clean_p.append(pd)
+		pol["pending_petitions"] = clean_p
 
 
 static func gov_body_name(faction_id: String) -> String:
@@ -110,6 +127,8 @@ static func estimate_petition_odds(state, faction_id: String, petition_id: Strin
 		return {"ok": false, "chance": 100, "reason": "Already authorized by %s." % gov_body_name(faction_id)}
 	if petition_id == "trade_subsidy" and float(emp["treasury"]) < 120.0:
 		return {"ok": false, "chance": 0, "reason": "Need 120 Cr upfront to seed the Trade Protection Act."}
+	if petition_id == "naval_triumph" and float(emp["treasury"]) < float(NAVAL_TRIUMPH_COST_CR):
+		return {"ok": false, "chance": 0, "reason": "Need %d Cr upfront to fund Naval Triumph honors." % NAVAL_TRIUMPH_COST_CR}
 	var cd := petition_cooldown_left(state, faction_id, petition_id)
 	if cd > 0.5:
 		return {"ok": false, "chance": 0, "reason": "%s will not reconsider for %d more days." % [gov_body_name(faction_id), ceili(cd)]}
@@ -148,6 +167,8 @@ static func submit_petition(state, faction_id: String, petition_id: String, forc
 	var emp: Dictionary = state.empires[faction_id]
 	if petition_id == "trade_subsidy":
 		emp["treasury"] = maxf(0.0, float(emp["treasury"]) - 120.0)
+	elif petition_id == "naval_triumph":
+		emp["treasury"] = maxf(0.0, float(emp["treasury"]) - float(NAVAL_TRIUMPH_COST_CR))
 	var delib_days := float(pdef.get("deliberation_days", 25.0))
 	var chance := int(est["chance"])
 	var gov_n := gov_body_name(faction_id)
@@ -213,6 +234,8 @@ static func _resolve_pending_petition(state, faction_id: String, pd: Dictionary)
 		cds[petition_id] = float(state.day_float) + 60.0
 		if petition_id == "trade_subsidy":
 			emp["treasury"] = float(emp["treasury"]) + 120.0 # Refund unspent lobbying/seed budget
+		elif petition_id == "naval_triumph":
+			emp["treasury"] = float(emp["treasury"]) + float(NAVAL_TRIUMPH_COST_CR)
 		pol["last_decision"] = "%s DENIED '%s' (%d%% odds)." % [gov_n, str(pdef["label"]), chance]
 		if faction_id == str(state.player_faction):
 			state.add_log("POLITICS: %s DENIED our request for %s (may re-petition in 60d)." % [gov_n, str(pdef["label"])], "alert")

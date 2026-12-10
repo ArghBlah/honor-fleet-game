@@ -6,6 +6,7 @@ const StrategicStateType = preload("res://scripts/strategic/strategic_state.gd")
 const BuLogType = preload("res://scripts/strategic/bulog_system.gd")
 const LogisticsConvoysType = preload("res://scripts/strategic/logistics_convoys.gd")
 const MissileTypesType = preload("res://scripts/combat/missile_types.gd")
+const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
 
 signal changed(msg: String)
 
@@ -364,11 +365,13 @@ func _update_custom_ord_total() -> void:
 func _refresh_escort_picker() -> void:
 	if escort_opt == null or state == null:
 		return
+	var prev_esc := str(_escort_ids[escort_opt.selected]) if (escort_opt.selected >= 0 and escort_opt.selected < _escort_ids.size()) else ""
 	escort_opt.clear()
 	_escort_ids.clear()
 	escort_opt.add_item("None (Unescorted — Vulnerable to Raiders)")
 	_escort_ids.append("")
 	if origin_opt.selected < 0 or origin_opt.selected >= _origin_ids.size():
+		escort_opt.select(0)
 		return
 	var orig_sid := str(_origin_ids[origin_opt.selected])
 	for flt_item in state.fleets_in_system(orig_sid):
@@ -376,6 +379,10 @@ func _refresh_escort_picker() -> void:
 		if str(flt.get("faction", "")) == state.player_faction:
 			escort_opt.add_item("%s (%d ships)" % [str(flt["name"]), (flt["ships"] as Array).size()])
 			_escort_ids.append(str(flt["id"]))
+	if prev_esc != "" and _escort_ids.has(prev_esc):
+		escort_opt.select(_escort_ids.find(prev_esc))
+	else:
+		escort_opt.select(0)
 
 
 func _on_dispatch_pressed() -> void:
@@ -424,8 +431,10 @@ func refresh(st: StrategicStateType) -> void:
 
 	if active_mode == "production":
 		_refresh_production(pf, emp, proj)
+		GameSettingsType.apply_scale_to_tree(prod_root)
 	else:
 		_refresh_convoys(pf)
+		GameSettingsType.apply_scale_to_tree(convoy_root)
 
 
 func _refresh_production(pf: String, emp: Dictionary, proj: Dictionary) -> void:
@@ -551,7 +560,24 @@ func _refresh_production(pf: String, emp: Dictionary, proj: Dictionary) -> void:
 			sl_o.tooltip_text = tip_o
 			sl_o.set_value_no_signal(pct_v)
 			var cap_mt := str(mt)
+			var cap_tag := "Std" if mt == "standard" else MissileTypesType.short_tag(mt)
+			var cap_lbl := ml_o
+			var drag_st := {"dragging": false}
+			sl_o.drag_started.connect(func() -> void:
+				drag_st["dragging"] = true
+			)
+			sl_o.value_changed.connect(func(v: float) -> void:
+				cap_lbl.text = "%s %d%%" % [cap_tag, roundi(v)]
+				cap_lbl.add_theme_color_override("font_color", Color(0.68, 0.92, 1.0) if v > 0.5 else Color(0.55, 0.62, 0.70))
+				if updating_ui or state == null or bool(drag_st["dragging"]):
+					return
+				updating_ui = true
+				var res := BuLogType.set_system_ordnance_pct(state, state.player_faction, cap_osid, cap_mt, v)
+				updating_ui = false
+				changed.emit(str(res.get("msg", "")))
+			)
 			sl_o.drag_ended.connect(func(val_changed: bool) -> void:
+				drag_st["dragging"] = false
 				if not val_changed or updating_ui or state == null:
 					return
 				updating_ui = true
@@ -634,6 +660,12 @@ func _refresh_convoys(pf: String) -> void:
 	elif not _origin_ids.is_empty():
 		origin_opt.select(0)
 
+	var prev_dest_kind := ""
+	var prev_dest_id := ""
+	if dest_opt.selected >= 0 and dest_opt.selected < _dest_specs.size():
+		var prev_d: Dictionary = _dest_specs[dest_opt.selected]
+		prev_dest_kind = str(prev_d["kind"])
+		prev_dest_id = str(prev_d["id"])
 	dest_opt.clear()
 	_dest_specs.clear()
 	for fid in state.fleets.keys():
@@ -650,7 +682,16 @@ func _refresh_convoys(pf: String) -> void:
 			var tag := "Home" if ow == pf else ("Frontier" if ow == "" else "Neutral")
 			dest_opt.add_item("[%s] %s" % [tag, str(s["name"])])
 			_dest_specs.append({"kind": "sys", "id": str(sid)})
-	if not _dest_specs.is_empty():
+	var restored_dest := -1
+	if prev_dest_id != "":
+		for di in range(_dest_specs.size()):
+			var ds: Dictionary = _dest_specs[di]
+			if str(ds["kind"]) == prev_dest_kind and str(ds["id"]) == prev_dest_id:
+				restored_dest = di
+				break
+	if restored_dest >= 0:
+		dest_opt.select(restored_dest)
+	elif not _dest_specs.is_empty():
 		dest_opt.select(0)
 
 	_refresh_escort_picker()

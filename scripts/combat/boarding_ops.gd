@@ -7,6 +7,7 @@ extends RefCounted
 const BoardingType = preload("res://scripts/combat/boarding.gd")
 const DefenseResolverType = preload("res://scripts/combat/defense_resolver.gd")
 const LightSpeedType = preload("res://scripts/combat/light_speed.gd")
+const SilentRunningType = preload("res://scripts/combat/silent_running.gd")
 
 var g
 
@@ -58,18 +59,38 @@ func _board_target_at(p: Vector2) -> Dictionary:
 	return found
 
 func _aim_board(screen_pos: Vector2) -> void:
-	var s = g._active_friendly()
+	var s: Dictionary = g._active_friendly()
 	if s.is_empty() or not bool(s["alive"]):
 		return
-	var t = _board_target_at(screen_pos)
+	var t := _board_target_at(screen_pos)
 	if t.is_empty():
 		g._log("No enemy ship there to board; boarding not set.")
 		return
-	s["board_queued"] = true
-	s["board_target_id"] = str(t["id"])
-	var d = Vector2(s["pos"]).distance_to(Vector2(t["pos"]))
-	var note: String = "" if d <= BoardingType.LAUNCH_RANGE else " It is %d hexes away now; the craft launch only if it is within %d at the commit." % [roundi(d), int(BoardingType.LAUNCH_RANGE)]
-	g._log("[color=#80ff99]%s will launch %d boarding craft at %s at the commit.%s[/color]" % [s["name"], int(s["craft_left"]), g._shown_name(t), note])
+	_queue_board_target(t, [s])
+
+
+func _queue_board_target(t: Dictionary, ships: Array = []) -> void:
+	if not _boardable(t, "friendly"):
+		g._log("No enemy ship there to board; boarding not set.")
+		return
+	var list: Array = ships if not ships.is_empty() else [g._active_friendly()]
+	var queued_any := false
+	for sh_i in list:
+		var s: Dictionary = sh_i
+		if s.is_empty() or not bool(s.get("alive", false)):
+			continue
+		if int(s.get("craft_left", 0)) <= 0:
+			continue
+		if not bool(g._stealth_weapons_on(s)) or SilentRunningType.is_silent(s):
+			continue
+		s["board_queued"] = true
+		s["board_target_id"] = str(t["id"])
+		queued_any = true
+		var d: float = Vector2(s["pos"]).distance_to(Vector2(t["pos"]))
+		var note: String = "" if d <= BoardingType.LAUNCH_RANGE else " It is %d hexes away now; the craft launch only if it is within %d at the commit." % [roundi(d), int(BoardingType.LAUNCH_RANGE)]
+		g._log("[color=#80ff99]%s will launch %d boarding craft at %s at the commit.%s[/color]" % [str(s["name"]), int(s["craft_left"]), str(g._shown_name(t)), note])
+	if not queued_any:
+		g._log("No selected ship has ready boarding craft available.")
 
 # Launches all of a ship's craft at a target. Returns {"craft": n, "marines": m}.
 func _launch_craft(s: Dictionary, t: Dictionary) -> Dictionary:

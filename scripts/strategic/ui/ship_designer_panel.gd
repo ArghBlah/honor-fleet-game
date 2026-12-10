@@ -4,12 +4,14 @@ extends VBoxContainer
 
 const StrategicStateType = preload("res://scripts/strategic/strategic_state.gd")
 const ShipDesignerType = preload("res://scripts/strategic/ship_designer.gd")
+const BuResType = preload("res://scripts/strategic/bures_system.gd")
 const HitGridPreviewType = preload("res://scripts/strategic/ui/hit_grid_preview.gd")
 const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
 
 signal design_saved(msg: String)
 
 var state: StrategicStateType
+var _bound_state_id := 0
 var working_design: Dictionary = {}
 
 var saved_list_box: VBoxContainer
@@ -211,7 +213,20 @@ func _build_ui() -> void:
 	rv.add_child(save_btn)
 
 
+func reset_working_design() -> void:
+	working_design = {}
+	_bound_state_id = 0
+
+
 func refresh(st: StrategicStateType) -> void:
+	if st != null:
+		var inst_id := st.get_instance_id()
+		if inst_id != _bound_state_id:
+			_bound_state_id = inst_id
+			working_design = {}
+	else:
+		_bound_state_id = 0
+		working_design = {}
 	state = st
 	if state == null or saved_list_box == null:
 		return
@@ -335,7 +350,22 @@ func _refresh_editor() -> void:
 		var plus_b := Button.new()
 		plus_b.text = "+"
 		plus_b.custom_minimum_size = Vector2(30.0, 0.0)
-		plus_b.disabled = cur_v >= max_v
+		var eff_max := max_v
+		var lock_tip := ""
+		if key == "sidewall_tier" and max_v >= 5 and BuResType.field_level(emp, "defenses") < 2:
+			eff_max = 4
+			if cur_v >= eff_max:
+				lock_tip = "Tech Locked: Sidewall Tier 5 requires BuRes Defenses Lv 2 (currently Lv %d)." % BuResType.field_level(emp, "defenses")
+		elif key == "drive_tier" and max_v >= 3 and BuResType.field_level(emp, "propulsion") < 2:
+			eff_max = 2
+			if cur_v >= eff_max:
+				lock_tip = "Tech Locked: Overdrive (Tier 3) requires BuRes Propulsion Lv 2 (currently Lv %d)." % BuResType.field_level(emp, "propulsion")
+		plus_b.disabled = cur_v >= eff_max
+		if lock_tip != "":
+			plus_b.tooltip_text = lock_tip
+			plus_b.modulate = Color(0.85, 0.72, 0.58)
+		else:
+			plus_b.tooltip_text = tip
 		plus_b.pressed.connect(func() -> void:
 			working_design[cap_k] = int(working_design[cap_k]) + cap_step
 			_refresh_editor()

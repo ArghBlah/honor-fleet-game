@@ -95,8 +95,9 @@ static func mark_dossiers_read(state) -> void:
 
 
 static func init_oni(state) -> void:
-	ensure_oni(state)
-	generate_monthly_dossiers(state)
+	var o := ensure_oni(state)
+	if (o["dossiers"] as Dictionary).is_empty():
+		generate_monthly_dossiers(state)
 
 
 static func sensors_level(state, faction_id: String) -> int:
@@ -270,14 +271,20 @@ static func stage_operation(state, faction_id: String, op_kind: String, target_f
 	if staged.size() >= MAX_STAGED_OPS:
 		return {"ok": false, "msg": "ONI can manage at most %d active covert operations simultaneously." % MAX_STAGED_OPS}
 	var op_def: Dictionary = OP_DEFS[op_kind]
-	if bool(op_def["needs_system"]):
-		if not state.systems.has(target_sys_id):
-			return {"ok": false, "msg": "Select a valid target enemy star system."}
-		var ts: Dictionary = state.systems[target_sys_id]
-		if str(ts.get("owner", "")) != target_faction:
-			return {"ok": false, "msg": "Target system must belong to the chosen rival empire."}
-	elif op_kind != "syndicate_sweep" and (target_faction == "" or target_faction == faction_id or not state.empires.has(target_faction)):
-		return {"ok": false, "msg": "Select a rival empire to target."}
+	var clean_target_fac := target_faction
+	var clean_target_sys := target_sys_id
+	if op_kind == "syndicate_sweep":
+		clean_target_fac = ""
+		clean_target_sys = ""
+	else:
+		if clean_target_fac == "" or clean_target_fac == faction_id or not state.PLAYABLE_FACTIONS.has(clean_target_fac) or not state.empires.has(clean_target_fac):
+			return {"ok": false, "msg": "Select a valid rival major empire to target."}
+		if bool(op_def["needs_system"]):
+			if not state.systems.has(clean_target_sys):
+				return {"ok": false, "msg": "Select a valid target enemy star system."}
+			var ts: Dictionary = state.systems[clean_target_sys]
+			if str(ts.get("owner", "")) != clean_target_fac:
+				return {"ok": false, "msg": "Target system must belong to the chosen rival empire."}
 	var f_def: Dictionary = FUNDING_TIERS[funding_tier]
 	var cost := float(f_def["cost_cr"])
 	var emp: Dictionary = state.empires[faction_id]
@@ -288,9 +295,9 @@ static func stage_operation(state, faction_id: String, op_kind: String, target_f
 	var oid_num := int(o["next_op_id"])
 	o["next_op_id"] = oid_num + 1
 	var q_kind := str(op_def["quest_kind"])
-	var q_sys := _pick_quest_system(state, q_kind, target_faction, target_sys_id)
+	var q_sys := _pick_quest_system(state, q_kind, clean_target_fac, clean_target_sys)
 	var q_sys_name := str((state.systems.get(q_sys, {}) as Dictionary).get("name", q_sys))
-	var tgt_name := str((state.FACTION_DEFS.get(target_faction, {}) as Dictionary).get("name", "Frontier"))
+	var tgt_name := str((state.FACTION_DEFS.get(clean_target_fac, {}) as Dictionary).get("name", "Frontier"))
 	var q_desc := ""
 	if q_kind == "trojan_capture":
 		q_desc = "NAVAL PREP QUEST: Capture/destroy a %s merchant or supply convoy (or win a battle in %s space) for ONI Trojan Horse insertion!" % [tgt_name, tgt_name]
@@ -304,8 +311,8 @@ static func stage_operation(state, faction_id: String, op_kind: String, target_f
 		"faction": faction_id,
 		"op_kind": op_kind,
 		"label": str(op_def["label"]),
-		"target_faction": target_faction,
-		"target_sys_id": target_sys_id,
+		"target_faction": clean_target_fac,
+		"target_sys_id": clean_target_sys,
 		"funding_tier": funding_tier,
 		"cost_cr": cost,
 		"quest_kind": q_kind,
@@ -481,10 +488,20 @@ static func _finish_executing_operation(state, op_id: String) -> Dictionary:
 			var p_emp: Dictionary = state.empires[pf]
 			var p_br: Dictionary = BuResType.ensure_empire_bures(p_emp, pf)
 			var inv: Dictionary = p_br["invested"]
-			var pick_f := str(BuResType.FIELD_ORDER[int(state.rng.randi_range(0, BuResType.FIELD_ORDER.size() - 1))])
-			inv[pick_f] = float(inv.get(pick_f, 0.0)) + 160.0
-			var flbl := str((BuResType.FIELD_DEFS[pick_f] as Dictionary)["label"])
-			outcome_txt = "SUCCESS: ONI exfiltrated rival R&D schematics — major breakthrough momentum added to %s!" % flbl
+			var lvls: Dictionary = p_br["levels"]
+			var unmaxed: Array = []
+			for fk in BuResType.FIELD_ORDER:
+				if int(lvls.get(fk, 0)) < BuResType.MAX_LEVEL:
+					unmaxed.append(str(fk))
+			if not unmaxed.is_empty():
+				var pick_f := str(unmaxed[int(state.rng.randi_range(0, unmaxed.size() - 1))])
+				inv[pick_f] = float(inv.get(pick_f, 0.0)) + 160.0
+				var flbl := str((BuResType.FIELD_DEFS[pick_f] as Dictionary)["label"])
+				outcome_txt = "SUCCESS: ONI exfiltrated rival R&D schematics — major breakthrough momentum added to %s!" % flbl
+			else:
+				p_emp["treasury"] = float(p_emp["treasury"]) + 120.0
+				p_emp["approval"] = clampf(float(p_emp["approval"]) + 1.0, 5.0, 100.0)
+				outcome_txt = "SUCCESS: ONI exfiltrated rival R&D schematics — all BuRes fields already mastered, licensed commercial patents (+120 Cr, +1%% Gov Approval)!"
 		elif kind == "syndicate_sweep":
 			var found_name := ""
 			for sid in state.systems.keys():
@@ -498,6 +515,7 @@ static func _finish_executing_operation(state, op_id: String) -> Dictionary:
 			else:
 				var p_emp3: Dictionary = state.empires[pf]
 				p_emp3["approval"] = clampf(float(p_emp3["approval"]) + 3.0, 5.0, 100.0)
+				generate_monthly_dossiers(state)
 				outcome_txt = "SUCCESS: ONI disrupted frontier smuggling rings (+3%% Gov Approval & refreshed sector dossiers)."
 	else:
 		outcome_txt = "FAILED: ONI operatives could not complete %s (%d%% odds)." % [str(op["label"]), succ_pct]
@@ -544,6 +562,26 @@ static func sanitize_state(state, d: Dictionary) -> void:
 		state.oni = (raw as Dictionary).duplicate(true)
 	else:
 		state.oni = {}
-	ensure_oni(state)
-	if (state.oni["dossiers"] as Dictionary).is_empty():
+	var o := ensure_oni(state)
+	var clean_ops: Array = []
+	var fallback_sys := "endicott" if state.systems.has("endicott") else (str(state.systems.keys()[0]) if not state.systems.is_empty() else "")
+	for op_item in (o["staged_ops"] as Array):
+		if typeof(op_item) != TYPE_DICTIONARY:
+			continue
+		var op: Dictionary = op_item
+		op["cost_cr"] = clampf(float(op.get("cost_cr", 0.0)), 0.0, 2000.0)
+		op["exec_days_left"] = clampf(float(op.get("exec_days_left", 0.0)), 0.0, 120.0)
+		op["exec_days_total"] = clampf(float(op.get("exec_days_total", 25.0)), 1.0, 120.0)
+		op["quest_progress"] = maxf(0.0, float(op.get("quest_progress", 0.0)))
+		op["force_succ_roll"] = -1
+		op["force_risk_roll"] = -1
+		var qsid := str(op.get("quest_sys_id", ""))
+		if not state.systems.has(qsid):
+			op["quest_sys_id"] = fallback_sys
+		if str(op.get("op_kind", "")) == "syndicate_sweep":
+			op["target_faction"] = ""
+			op["target_sys_id"] = ""
+		clean_ops.append(op)
+	o["staged_ops"] = clean_ops
+	if (o["dossiers"] as Dictionary).is_empty():
 		generate_monthly_dossiers(state)

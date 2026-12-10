@@ -125,6 +125,7 @@ func _initialize() -> void:
 	_test_build_112_living_galaxy_slice4()
 	_test_build_113_statecraft_and_oni_slice5()
 	_test_build_115_engage_prizes_and_specialty_ordnance()
+	_test_build_117_audit_fixes()
 	print("Headless tests: %d passed, %d failed." % [passes, failures])
 	quit(1 if failures > 0 else 0)
 
@@ -1868,6 +1869,272 @@ func _test_build_115_engage_prizes_and_specialty_ordnance() -> void:
 	_check(sdm.ord_spins.size() == 5 and int((sdm.ord_spins["stealth"] as SpinBox).value) == cap_r,
 		"Build 115 UI: ShipDossierModal displays & edits per-ship specialty missile loadout cleanly")
 	sdm.free()
+
+
+func _test_build_117_audit_fixes() -> void:
+	# 1. Tactical & VFX/Audio/Grid fixes
+	var wm_sec: Array = FiringArcsType.MOUNT_SECTORS.get("weapon_mount", [])
+	_check(wm_sec.size() == 2 and FiringArcsType.in_sector(0.0, float(wm_sec[0]), float(wm_sec[1])) and FiringArcsType.in_sector(PI, float(wm_sec[0]), float(wm_sec[1])),
+		"Build 117 FiringArcs: Pirate Base weapon_mount bears 360 degrees omnidirectionally")
+	var sh_ammo := {
+		"magazine": 10,
+		"mount_mags": {"broadside_port": 100, "broadside_stbd": 100},
+		"missile_stocks": {"standard": 6, "extended": 2, "stealth": 2, "ew": 0, "probe": 0},
+	}
+	var took := DamageResolverType.take_ammo(sh_ammo, "broadside_port", 4)
+	_check(took == 4 and int(sh_ammo["magazine"]) <= 6,
+		"Build 117 Ammo: DamageResolver.take_ammo never inflates partial magazine above starting count")
+	var bad_rows: Array = [{"roll": "0-99", "cells": ["hull", "mag"]}]
+	var clamped_grid: HitLocationGrid = HitLocationGridType.from_rows(bad_rows)
+	_check(clamped_grid != null and clamped_grid.rows.size() == 1 and int((clamped_grid.rows[0] as Dictionary)["low"]) == 2 and int((clamped_grid.rows[0] as Dictionary)["high"]) == 20,
+		"Build 117 Security: HitLocationGrid.from_rows clamps malformed roll bounds safely to 2..20")
+	var uc := VectorVfxType.unit_circle(20)
+	_check(uc.size() == 21 and is_equal_approx(uc[0].length(), 1.0) and uc[20].is_equal_approx(uc[0]),
+		"Build 117 VFX Perf: VectorVfx.unit_circle caches closed normalized vertices cleanly")
+	_check(TacticalAudioType.priority_of("ship_explode") > TacticalAudioType.priority_of("pd_chatter"),
+		"Build 117 Audio: explosions hold higher voice-stealing priority than PD pings")
+
+	# 2. Prize capture rejected on defeat/retreat & captured Pirate Base cleared
+	var st := StrategicStateType.new()
+	st.new_campaign("manticore", 1905)
+	var m_emp: Dictionary = st.empires["manticore"]
+	var home_flt: Dictionary = st.fleets["flt_1"]
+	var hav_flt: Dictionary = st.fleets["flt_6"]
+	var hav_sh0: Dictionary = (hav_flt["ships"] as Array)[0]
+	var hav_uid := str(hav_sh0["uid"])
+	var pre_cnt := (home_flt["ships"] as Array).size()
+	var pre_appr := float(m_emp["approval"])
+	var enc_loss := {
+		"system_id": "lovat",
+		"system_name": "Lovat",
+		"player_fleet_id": "flt_1",
+		"player_fleet_ids": ["flt_1"],
+		"hostile_fleet_id": "flt_6",
+		"hostile_fleet_ids": ["flt_6"],
+		"hostile_faction": "haven",
+	}
+	st.apply_tactical_result(enc_loss, {
+		"outcome": "lost",
+		"friendly_status": {},
+		"hostile_status": {
+			hav_uid: {"alive": false, "withdrawn": false, "struck": true, "captured": true, "captured_by": "friendly", "hull_pct": 50.0, "mag_pct": 40.0, "cm_pct": 30.0},
+		},
+	})
+	_check((home_flt["ships"] as Array).size() == pre_cnt and float(m_emp["approval"]) <= pre_appr,
+		"Build 117 Prizes: captured enemy ships are NOT awarded on defeat or retreat")
+
+	# Captured Pirate Base clears the den
+	var pb_sys := ""
+	for pb_sid in st.systems.keys():
+		if bool((st.systems[pb_sid] as Dictionary).get("pirate_base_alive", false)):
+			pb_sys = str(pb_sid)
+			break
+	if pb_sys != "":
+		var st_uid := "pbase_%s" % pb_sys
+		var enc_pb := {
+			"encounter_kind": "pirate_base",
+			"system_id": pb_sys,
+			"system_name": str((st.systems[pb_sys] as Dictionary).get("name", pb_sys)),
+			"player_fleet_id": "flt_1",
+			"player_fleet_ids": ["flt_1"],
+			"hostile_fleet_id": "",
+			"hostile_fleet_ids": [],
+			"hostile_faction": "pirates",
+			"station_uid": st_uid,
+		}
+		st.apply_tactical_result(enc_pb, {
+			"outcome": "won",
+			"friendly_status": {},
+			"hostile_status": {st_uid: {"alive": true, "withdrawn": false, "captured": true, "captured_by": "friendly"}},
+		})
+		_check(not bool((st.systems[pb_sys] as Dictionary).get("pirate_base_alive", true)),
+			"Build 117 Pirate Base: boarding & capturing a Pirate Base clears it from the Star Map")
+
+	# 3. Monthly auto-rearm never fabricates free missiles (conservation of missiles!)
+	var st_rearm := StrategicStateType.new()
+	st_rearm.new_campaign("manticore", 1905)
+	var emp_z: Dictionary = st_rearm.empires["manticore"]
+	emp_z["missile_stocks"] = {"standard": 0, "extended": 0, "stealth": 0, "ew": 0, "probe": 0}
+	emp_z["missiles"] = 0
+	var expected_prod := 0
+	for sid_z in st_rearm.systems.keys():
+		var s_z: Dictionary = st_rearm.systems[sid_z]
+		if str(s_z.get("owner", "")) == "manticore":
+			expected_prod += int(BuLogType.system_monthly_output(st_rearm, s_z, "manticore")["missiles"])
+	var flt_z: Dictionary = st_rearm.fleets["flt_1"]
+	var sh_z: Dictionary = (flt_z["ships"] as Array)[0]
+	sh_z["ordnance"] = {"standard": 12, "extended": 0, "stealth": 0, "ew": 0, "probe": 0}
+	sh_z["mag_pct"] = 2.0
+	st_rearm.step_days(30.5)
+	var sh_z_after := MissileTypesType.total_stocks(sh_z["ordnance"] as Dictionary)
+	var emp_z_after := MissileTypesType.total_stocks(emp_z["missile_stocks"] as Dictionary)
+	_check((sh_z_after - 12) + emp_z_after <= expected_prod + 2,
+		"Build 117 Auto-Rearm: monthly rearm conserves empire stockpiles and never fabricates free missiles")
+
+	# 4. Pirate specialty missile scarcity
+	var pir_stk := BuLogType.default_ship_stocks(200, "pirates")
+	var rmn_stk := BuLogType.default_ship_stocks(200, "manticore")
+	var pir_spec := int(pir_stk["extended"]) + int(pir_stk["stealth"]) + int(pir_stk["ew"]) + int(pir_stk["probe"])
+	var rmn_spec := int(rmn_stk["extended"]) + int(rmn_stk["stealth"]) + int(rmn_stk["ew"]) + int(rmn_stk["probe"])
+	_check(int(pir_stk["standard"]) >= 180 and pir_spec < rmn_spec / 2,
+		"Build 117 Pirates: pirate ships carry drastically fewer specialty missiles than major navies")
+
+	# 5. Multi-hop fleet intercepted at intermediate hostile system (no phasing through!)
+	var st_mh := StrategicStateType.new()
+	st_mh.new_campaign("manticore", 1905)
+	var p_flt: Dictionary = st_mh.fleets["flt_14"] # Corsair Pack Alpha (pirates)
+	p_flt["system_id"] = "manticore"
+	p_flt["transit_from"] = ""
+	p_flt["transit_to"] = ""
+	p_flt["route"] = []
+	p_flt["ai_wait"] = 99.0
+	var flt1_mh: Dictionary = st_mh.fleets["flt_1"]
+	flt1_mh["system_id"] = "trevor_star"
+	st_mh.order_fleet_move("flt_2", "sphinx")
+	var enc_mh := st_mh.step_days(0.5)
+	_check(not enc_mh.is_empty() and str(enc_mh.get("system_id", "")) == "manticore",
+		"Build 117 Multi-Hop: passing fleet is intercepted at intermediate hostile system instead of phasing through")
+
+	# 6. Convoy surviving ambush resumes transit cleanly
+	var st_cv := StrategicStateType.new()
+	st_cv.new_campaign("manticore", 1905)
+	var cv_res := LogisticsConvoysType.dispatch_convoy(st_cv, "manticore", "manticore", "missiles", "", "sphinx", "", false)
+	var cv_id := str(cv_res.get("convoy_id", ""))
+	var cv_d: Dictionary = st_cv.convoys[cv_id]
+	cv_d["status"] = "transit"
+	cv_d["transit_to"] = ""
+	cv_d["transit_from"] = ""
+	cv_d["route"] = ["sphinx"]
+	st_cv.step_days(0.5)
+	_check(not st_cv.convoys.has(cv_id) or str((st_cv.convoys[cv_id] as Dictionary).get("transit_to", "")) == "sphinx",
+		"Build 117 Convoys: ambush-surviving convoy resumes next transit leg instead of freezing forever")
+
+	# 7. Save/load preserves custom Lv 5 Sidewalls / Lv 3 Drives, custom ordnance line, and doesn't spawn free officers
+	var st_sv := StrategicStateType.new()
+	st_sv.new_campaign("manticore", 1905)
+	var m_sv: Dictionary = st_sv.empires["manticore"]
+	var br_sv: Dictionary = m_sv["bures"]
+	(br_sv["levels"] as Dictionary)["defenses"] = 2
+	(br_sv["levels"] as Dictionary)["propulsion"] = 2
+	var raw_d := ShipDesignerType.make_default_design("ca", "manticore")
+	raw_d["name"] = "Invincible"
+	raw_d["sidewall_tier"] = 5
+	raw_d["drive_tier"] = 3
+	raw_d["broadside_missiles"] = 4
+	raw_d["broadside_grasers"] = 0
+	var reg_sv := st_sv.register_custom_design(raw_d)
+	var did_sv := str(reg_sv.get("id", ""))
+	BuLogType.set_system_ordnance_pct(st_sv, "manticore", "manticore", "stealth", 35.0)
+	var bp_sv: Dictionary = m_sv["bupers"]
+	(bp_sv["officer_pool"] as Array).clear()
+	(bp_sv["candidate_pool"] as Array).clear()
+	var saved_d := st_sv.to_dict()
+	var st_ld := StrategicStateType.new()
+	st_ld.from_dict(saved_d)
+	var cd_ld: Dictionary = st_ld.custom_designs[did_sv]
+	var bp_ld: Dictionary = (st_ld.empires["manticore"] as Dictionary)["bupers"]
+	_check(int(cd_ld["sidewall_tier"]) == 5 and int(cd_ld["drive_tier"]) == 3,
+		"Build 117 Save/Load: custom design Lv 5 Sidewalls & Lv 3 Drives survive reload intact")
+	_check(str((st_ld.systems["manticore"] as Dictionary).get("ordnance_line", "")) == "custom",
+		"Build 117 Save/Load: custom % BuLog ordnance line persists across reload")
+	_check((bp_ld["officer_pool"] as Array).is_empty() and (bp_ld["candidate_pool"] as Array).is_empty(),
+		"Build 117 BuPers: saving & reloading with empty pools does NOT spawn free officers or Rare COs")
+
+	# 8. Replacing a WIA officer returns them to officer_pool instead of deleting them
+	var st_wia := StrategicStateType.new()
+	st_wia.new_campaign("manticore", 1905)
+	var flt_w: Dictionary = st_wia.fleets["flt_1"]
+	var sh_w: Dictionary = (flt_w["ships"] as Array)[0]
+	var co_w: Dictionary = sh_w["captain"]
+	co_w["casualty"] = "wia"
+	var wia_id := str(co_w["id"])
+	var m_w: Dictionary = st_wia.empires["manticore"]
+	var pool_w: Array = (m_w["bupers"] as Dictionary)["officer_pool"]
+	var rep_co_id := ""
+	for off_i in pool_w:
+		var off_d: Dictionary = off_i
+		if str(off_d.get("role", "")) == "CO":
+			rep_co_id = str(off_d["id"])
+			break
+	var asg_res := BuPersType.assign_officer_to_ship(st_wia, "manticore", rep_co_id, str(sh_w["uid"]))
+	var wia_saved := false
+	for off_j in ((m_w["bupers"] as Dictionary)["officer_pool"] as Array):
+		if str((off_j as Dictionary).get("id", "")) == wia_id:
+			wia_saved = true
+			break
+	_check(bool(asg_res["ok"]) and wia_saved,
+		"Build 117 BuPers: directly replacing a WIA officer returns them to officer_pool instead of deleting them")
+
+	# 9. Diplomacy threat cap, cooldown & stale inbox rejection + ONI syndicate_sweep isolation
+	var st_dip := StrategicStateType.new()
+	st_dip.new_campaign("manticore", 1905)
+	(st_dip.empires["silesia"] as Dictionary)["treasury"] = 0.0
+	var m_dip: Dictionary = st_dip.empires["manticore"]
+	var m_tr_b4 := float(m_dip["treasury"])
+	var th_r1 := DiplomacySystemType.issue_threat_demand(st_dip, "manticore", "silesia")
+	st_dip.step_days(15.0)
+	var th_r2 := DiplomacySystemType.issue_threat_demand(st_dip, "manticore", "silesia")
+	_check(bool(th_r1["ok"]) and float(m_dip["treasury"]) <= m_tr_b4 + 1.0 and not bool(th_r2["ok"]),
+		"Build 117 Diplomacy: threat cannot fabricate credits from empty treasury and enforces cooldown")
+	DiplomacySystemType.push_inbox_proposal(st_dip, "haven", "trade_offer", "Stale Trade", "Old offer", 0)
+	var prop_id := str((st_dip.diplomatic_inbox[st_dip.diplomatic_inbox.size() - 1] as Dictionary)["id"])
+	m_dip["approval"] = 80.0
+	DiplomacySystemType.declare_war(st_dip, "manticore", "haven")
+	var resp_stale := DiplomacySystemType.respond_to_proposal(st_dip, prop_id, true)
+	_check(not bool(resp_stale["ok"]) and DiplomacySystemType.get_treaty(st_dip, "manticore", "haven") == "war",
+		"Build 117 Diplomacy: declaring war purges/rejects stale Trade Pact inbox proposals")
+	var oni_sw := OniSystemType.stage_operation(st_dip, "manticore", "syndicate_sweep", "haven", "haven", "standard")
+	var staged_arr: Array = (st_dip.oni as Dictionary)["staged_ops"]
+	var last_op: Dictionary = staged_arr[staged_arr.size() - 1]
+	var oni_self := OniSystemType.stage_operation(st_dip, "manticore", "sabotage_munitions", "manticore", "manticore", "standard")
+	_check(bool(oni_sw["ok"]) and str(last_op.get("target_faction", "")) == "" and not bool(oni_self["ok"]),
+		"Build 117 ONI: syndicate_sweep clears rival target_faction and self-sabotage is blocked")
+
+	# 10. Custom design overwrite protection + save-data clamping
+	var st_od := StrategicStateType.new()
+	st_od.new_campaign("manticore", 1905)
+	var d_a := ShipDesignerType.make_default_design("dd", "manticore")
+	d_a["name"] = "Viper"
+	var reg_a := st_od.register_custom_design(d_a)
+	var id_a := str(reg_a.get("id", ""))
+	((st_od.fleets["flt_1"] as Dictionary)["ships"] as Array)[0]["class_id"] = id_a
+	var d_b := ShipDesignerType.make_default_design("bb", "manticore")
+	d_b["id"] = id_a
+	d_b["name"] = "Goliath"
+	var reg_b := st_od.register_custom_design(d_b)
+	var id_b := str(reg_b.get("id", ""))
+	_check(id_b != id_a and str((st_od.custom_designs[id_a] as Dictionary)["hull_frame"]) == "dd",
+		"Build 117 ShipDesigner: re-saving an in-use custom ID allocates a new ID instead of mutating live ships")
+	var bad_sv := st_od.to_dict()
+	((bad_sv["diplomatic_inbox"] as Array)).append({"id": "bad1", "from_faction": "haven", "kind": "border_demand", "title": "Bad", "body": "", "cr_amount": -9999})
+	((bad_sv["fleets"] as Dictionary)["flt_1"] as Dictionary)["transit_to"] = "nonexistent_star"
+	var st_clean := StrategicStateType.new()
+	st_clean.from_dict(bad_sv)
+	var ib_c: Array = st_clean.diplomatic_inbox
+	var bad_cr := 0 if ib_c.is_empty() else int((ib_c[0] as Dictionary).get("cr_amount", -1))
+	_check(bad_cr >= 0 and str((st_clean.fleets["flt_1"] as Dictionary).get("transit_to", "x")) == "",
+		"Build 117 Security: from_dict clamps negative inbox credits and clears invalid transit targets")
+
+	# 11. UI Polish & Missing Prospector Banner check
+	var smap := StrategicMapUIType.new()
+	smap._ready()
+	smap.bureau_drawer._ready()
+	smap.ship_dossier._ready()
+	smap.bind_state(st_od)
+	st_od.add_log("[MISSING PROSPECTOR] Prospect-7 last seen at Marsh on 1905 PD · M01 D03 — contact lost after hostile threat!")
+	smap._check_missing_prospector_logs()
+	_check(smap.missing_prospector_banner.visible and smap.missing_prospector_btn.text.contains("Marsh"),
+		"Build 117 UI: Missing Prospector threat log surfaces clickable amber alert banner with last-seen system")
+	_check(smap.bureau_drawer.feedback_lbl.clip_text and smap.ship_dossier.feedback_lbl != null and smap.ship_dossier.ord_sel_lbl != null,
+		"Build 117 UI: BureauDrawer clips long feedback and ShipDossierModal exposes inline feedback & live magazine readout")
+	var prev_sc := GameSettingsType.text_scale()
+	GameSettingsType.set_text_scale(1.30, false)
+	var root_th := GameSettingsType.build_root_theme()
+	_check(root_th.get_font_size("font_size", "PopupMenu") > 14 and root_th.get_font_size("font_size", "SpinBox") > 14,
+		"Build 117 Scaling: GameSettings scales PopupMenu and SpinBox fonts cleanly")
+	GameSettingsType.set_text_scale(prev_sc, false)
+	smap.free()
+
 
 
 
