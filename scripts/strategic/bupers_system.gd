@@ -30,6 +30,9 @@ const OFFICER_ANNUAL_SALARY := {"POOR": 4, "AVG": 8, "VETERAN": 14, "ELITE": 22}
 const REFRESH_CANDIDATES_COST := 35
 const CANDIDATE_POOL_SIZE := 5
 const ADMIRAL_PROMOTION_COST_CR := 100
+const FAST_LEARNER_TRAIT_CHANCE := 0.38
+const STANDARD_TRAIT_CHANCE := 0.20
+const FAST_LEARNER_BONUS_XP := 1
 
 
 static func _logistics_convoys(state):
@@ -1223,3 +1226,129 @@ static func admiral_bonuses_for_fleet(flt: Dictionary) -> Dictionary:
 		"dc_bonus": float(adm.get("dc_bonus", 1.0)),
 		"casualty_mult": float(adm.get("casualty_mult", 1.0)),
 	}
+
+
+static func is_fast_learner(off: Dictionary) -> bool:
+	if off.is_empty():
+		return false
+	if bool(off.get("acting", false)) or bool(off.get("entourage", false)):
+		return false
+	if str(off.get("character_id", "")) != "":
+		return false
+	if str(off.get("role", "")) == "ADM":
+		return false
+	var gr := str(off.get("grade", ""))
+	if gr != "AVG" and gr != "VETERAN":
+		return false
+	var raw_traits: Variant = off.get("traits", [])
+	if typeof(raw_traits) == TYPE_ARRAY and not (raw_traits as Array).is_empty():
+		return false
+	return true
+
+
+static func award_post_battle_officer_growth(state, ship: Dictionary, won: bool, is_player_ship: bool) -> Array:
+	var events: Array = []
+	if ship.is_empty():
+		return events
+	var ship_name := str(ship.get("name", "Warship"))
+	var base_xp := 3 if won else 2
+	var targets: Array = []
+	var raw_cap: Variant = ship.get("captain", {})
+	if typeof(raw_cap) == TYPE_DICTIONARY and not (raw_cap as Dictionary).is_empty():
+		targets.append({"role": "CO", "off": raw_cap as Dictionary})
+	var raw_offs: Variant = ship.get("officers", {})
+	if typeof(raw_offs) == TYPE_DICTIONARY:
+		var offs_map: Dictionary = raw_offs
+		for r in STATION_ROLES:
+			var raw_o: Variant = offs_map.get(r, {})
+			if typeof(raw_o) == TYPE_DICTIONARY and not (raw_o as Dictionary).is_empty():
+				targets.append({"role": r, "off": raw_o as Dictionary})
+	for entry_v in targets:
+		var entry: Dictionary = entry_v
+		var role := str(entry["role"])
+		var o: Dictionary = entry["off"]
+		if str(o.get("casualty", "")) != "":
+			continue
+		if bool(o.get("acting", false)) or bool(o.get("entourage", false)):
+			continue
+		var fl := is_fast_learner(o)
+		var xp_gain := base_xp + (FAST_LEARNER_BONUS_XP if fl else 0)
+		o["battles"] = int(o.get("battles", 0)) + 1
+		var change := CampaignStateType.add_xp(o, xp_gain)
+		if change == "promoted":
+			var new_grade := str(o.get("grade", "AVG"))
+			o["salary"] = int(OFFICER_ANNUAL_SALARY.get(new_grade, 8))
+			var pmsg := "BuPers Promotion: %s (%s on %s) promoted to %s!" % [str(o.get("name", "Officer")), role, ship_name, new_grade]
+			events.append(pmsg)
+			if is_player_ship and state != null:
+				state.add_log(pmsg, "info")
+		if STATION_ROLES.has(role) and state != null:
+			if not o.has("traits") or typeof(o["traits"]) != TYPE_ARRAY:
+				o["traits"] = []
+			var cur_traits: Array = o["traits"]
+			if cur_traits.size() < 2:
+				var role_pool: Array = OfficerTraitsType.ROLE_TRAIT_POOLS.get(role, [])
+				var avail: Array = []
+				for raw_tid in role_pool:
+					var tid := str(raw_tid)
+					var tinfo: Dictionary = OfficerTraitsType.trait_info(tid)
+					if bool(tinfo.get("good", false)) and not cur_traits.has(tid):
+						avail.append(tid)
+				if not avail.is_empty():
+					var chance := FAST_LEARNER_TRAIT_CHANCE if fl else STANDARD_TRAIT_CHANCE
+					if float(state.rng.randf()) < chance:
+						var pick_tid := str(avail[state.rng.randi_range(0, avail.size() - 1)])
+						cur_traits.append(pick_tid)
+						var picked_info: Dictionary = OfficerTraitsType.trait_info(pick_tid)
+						var tname := str(picked_info.get("name", pick_tid))
+						var tmsg := "BuPers Distinction: %s (%s on %s) earned [%s]!" % [str(o.get("name", "Officer")), role, ship_name, tname]
+						events.append(tmsg)
+						if is_player_ship:
+							state.add_log(tmsg, "info")
+	return events
+
+
+static func preview_admiral_promotion(off: Dictionary, from_ship_name: String = "", location_name: String = "") -> Dictionary:
+	var copy: Dictionary = off.duplicate(true)
+	build_admiral_doctrine(copy)
+	var off_name := str(off.get("name", "Captain"))
+	var off_grade := str(off.get("grade", "VETERAN"))
+	var pers_label := OfficerPersonalityType.display_name(str(off.get("personality", "steady")))
+	var old_salary := int(off.get("salary", int(OFFICER_ANNUAL_SALARY.get(off_grade, 14))))
+	var new_salary := old_salary + 12
+	var is_boosted := (off_grade == "ELITE") or (str(off.get("character_id", "")) != "")
+	var doc_label := str(copy.get("doctrine_label", "Wall of Battle"))
+	var doc_summary := str(copy.get("doctrine_summary", ""))
+	var tier_tag := " [ELITE/Rare Enhanced Tier]" if is_boosted else ""
+	var loc_tag := (" @ %s" % location_name) if location_name != "" else ""
+	var lines := PackedStringArray([
+		"Current: Captain %s (%s CO · Personality: %s · %d Cr/yr)%s" % [off_name, off_grade, pers_label, old_salary, loc_tag],
+		"After Promotion: Rear Admiral (RADM) %s · Doctrine: %s%s" % [off_name, doc_label, tier_tag],
+		"Fleet-Wide Bonuses: %s" % doc_summary,
+		"Commission Cost: %d Cr · Salary %d -> %d Cr/yr (+12 Cr/yr)" % [ADMIRAL_PROMOTION_COST_CR, old_salary, new_salary],
+	])
+	if from_ship_name != "":
+		lines.append("Installs an Acting CO aboard %s and places RADM in BuPers Reserve." % from_ship_name)
+	return {
+		"ok": can_promote_captain(off),
+		"doctrine_label": doc_label,
+		"doctrine_summary": doc_summary,
+		"old_salary": old_salary,
+		"new_salary": new_salary,
+		"cost": ADMIRAL_PROMOTION_COST_CR,
+		"tooltip": "\n".join(lines),
+		"admiral_preview": copy,
+	}
+
+
+static func preview_crew_drill(crew_grade: String) -> String:
+	var cur_g := crew_grade if GRADE_ORDER.has(crew_grade) else "AVG"
+	var cur_eff := OfficerTraitsType.role_grade_effect("CREW", cur_g)
+	if cur_g == "VETERAN" or cur_g == "ELITE":
+		return "Ship's Company Work-Up Drills\nCurrent (%s): %s\nMaximum drill grade reached (ELITE is earned through combat)." % [cur_g, cur_eff]
+	var next_g := "AVG" if cur_g == "POOR" else "VETERAN"
+	var next_eff := OfficerTraitsType.role_grade_effect("CREW", next_g)
+	var cr_cost := 55 if next_g == "AVG" else 115
+	var crew_cost := 20 if next_g == "AVG" else 35
+	return "Ship's Company Work-Up Drills (%s -> %s)\nBefore (%s): %s\nAfter (%s): %s\nCost: %d Cr · %d ratings from Crew Pool (requires friendly system)." % [
+		cur_g, next_g, cur_g, cur_eff, next_g, next_eff, cr_cost, crew_cost]

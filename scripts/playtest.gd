@@ -42,6 +42,8 @@ const ShipDesignerType = preload("res://scripts/strategic/ship_designer.gd")    
 const MainMenuOverlayType = preload("res://scripts/ui/main_menu_overlay.gd")       # Build 108
 const GameSettingsType = preload("res://scripts/ui/game_settings.gd")              # Build 110
 const SettingsOverlayType = preload("res://scripts/ui/settings_overlay.gd")        # Build 110
+const PauseMenuOverlayType = preload("res://scripts/ui/pause_menu_overlay.gd")     # Build 123
+const StrategicIconsType = preload("res://scripts/strategic/ui/strategic_icons.gd") # Build 123
 const CommandChainType = preload("res://scripts/combat/command_chain.gd")
 const ShipMassType = preload("res://scripts/combat/ship_mass.gd")
 const CommandIconsType = preload("res://scripts/ui/command_icons.gd")
@@ -105,6 +107,7 @@ var strategic_state: StrategicStateType
 var strategic_ui: StrategicMapUIType
 var main_menu_ui: MainMenuOverlayType
 var settings_ui: SettingsOverlayType
+var pause_menu_ui: PauseMenuOverlayType
 var active_strategic_encounter: Dictionary = {}
 var active_friendly_admiral: Dictionary = {}
 var active_hostile_admiral: Dictionary = {}
@@ -177,7 +180,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "122"
+const BUILD_LABEL := "123"
 const SPEED_CHOICES := [1.0, 2.0, 4.0, 8.0]  # Build 93: execution speed multipliers
 const LINK_MAX_COORD_S := 8.0                # Build 93: light-speed comms limit (80 hexes) to join a linked salvo
 const LINK_RV_LEAD := 12.0                   # Build 93: rendezvous point distance ahead of frontmost ship
@@ -729,13 +732,8 @@ func _ready() -> void:
 	strategic_ui.command_battle_requested.connect(_start_strategic_battle)
 	strategic_ui.main_menu_requested.connect(_open_main_menu)
 	strategic_ui.settings_requested.connect(_open_settings)
-	strategic_ui.quick_tactical_requested.connect(func() -> void:
-		strategic_ui.visible = false
-		active_strategic_encounter.clear()
-		if strategic_return_btn != null:
-			strategic_return_btn.visible = false
-		_on_deploy_pressed()
-	)
+	strategic_ui.pause_menu_requested.connect(func() -> void: _open_pause_menu("strategic"))
+	strategic_ui.quick_tactical_requested.connect(_on_pause_menu_quick_skirmish)
 	add_child(strategic_ui)
 	main_menu_ui = MainMenuOverlayType.new(BUILD_LABEL)
 	main_menu_ui.new_campaign_requested.connect(_on_menu_new_strategic_campaign)
@@ -755,6 +753,14 @@ func _ready() -> void:
 			scenario_editor.enter_editor({})
 	)
 	add_child(main_menu_ui)
+	pause_menu_ui = PauseMenuOverlayType.new()
+	pause_menu_ui.save_requested.connect(_on_pause_menu_save)
+	pause_menu_ui.load_requested.connect(_on_pause_menu_load)
+	pause_menu_ui.settings_requested.connect(_open_settings)
+	pause_menu_ui.quick_skirmish_requested.connect(_on_pause_menu_quick_skirmish)
+	pause_menu_ui.main_menu_requested.connect(_on_pause_menu_main_menu)
+	pause_menu_ui.exit_requested.connect(_on_pause_menu_exit)
+	add_child(pause_menu_ui)
 	settings_ui = SettingsOverlayType.new()
 	settings_ui.scale_changed.connect(func(_s: float) -> void: _apply_ui_text_scale())
 	settings_ui.sfx_volume_changed.connect(func(_v: float) -> void: _sync_audio_volume_from_settings())
@@ -1949,16 +1955,12 @@ func _build_ui() -> void:
 	reset_campaign_btn.tooltip_text = "Erase the saved campaign: officers, XP, drydock list and requisition points. Press again within 3 seconds to confirm."
 	reset_campaign_btn.pressed.connect(_on_reset_campaign_pressed)
 	campaign_row.add_child(reset_campaign_btn)
-	var tac_settings_btn := Button.new()
-	tac_settings_btn.text = "Settings"
-	tac_settings_btn.tooltip_text = "Display & UI Settings (adjust text size across all screens)."
-	tac_settings_btn.pressed.connect(_open_settings)
-	campaign_row.add_child(tac_settings_btn)
-	var main_menu_btn := Button.new()
-	main_menu_btn.text = "Main Menu"
-	main_menu_btn.tooltip_text = "Return to the startup launcher (4X Strategic Campaign / Quick Tactical / Scenario Editor)."
-	main_menu_btn.pressed.connect(_open_main_menu)
-	campaign_row.add_child(main_menu_btn)
+	var tac_menu_btn := Button.new()
+	tac_menu_btn.text = "Menu"
+	tac_menu_btn.icon = StrategicIconsType.get_icon("menu", Color(0.84, 0.90, 0.96))
+	tac_menu_btn.tooltip_text = "Game Menu (ESC) — Save, Load, Settings, Quick Skirmish, Main Menu, Exit."
+	tac_menu_btn.pressed.connect(func() -> void: _open_pause_menu("tactical"))
+	campaign_row.add_child(tac_menu_btn)
 
 	strategic_return_btn = Button.new()
 	strategic_return_btn.text = "Return to Strategic Map ->"
@@ -5771,6 +5773,21 @@ func _box_select(additive: bool) -> void:
 
 
 func _input(event: InputEvent) -> void:
+	# Build 123: Global ESC priority for SettingsOverlay & PauseMenuOverlay, and block tactical hotkeys outside tactical mode.
+	if SettingsOverlayType.is_open():
+		if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
+			if settings_ui != null:
+				settings_ui.close_modal()
+			get_viewport().set_input_as_handled()
+		return
+	if PauseMenuOverlayType.is_open():
+		if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
+			if pause_menu_ui != null:
+				pause_menu_ui.close_menu()
+			get_viewport().set_input_as_handled()
+		return
+	if (main_menu_ui != null and main_menu_ui.visible) or (strategic_ui != null and strategic_ui.visible):
+		return
 	# While a number or text box has focus, the keyboard belongs to it: no map hotkeys.
 	if event is InputEventKey and _typing_in_field():
 		if event.pressed and not event.echo and event.keycode in [KEY_ENTER, KEY_KP_ENTER, KEY_ESCAPE]:
@@ -5814,7 +5831,7 @@ func _input(event: InputEvent) -> void:
 			_set_sim_speed(float(SPEED_CHOICES[next_i]), "hotkey")
 		get_viewport().set_input_as_handled()
 		return
-	# Build 82: Escape cancels any aiming mode (blind fire, manual fire, probe, boarding).
+	# Build 82/123: Escape cancels aiming first, closes open tactical popups next, or opens Game Menu.
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
 		if blind_aiming or fire_aiming or probe_aiming or board_aiming:
 			blind_aiming = false
@@ -5827,6 +5844,17 @@ func _input(event: InputEvent) -> void:
 			queue_redraw()
 			get_viewport().set_input_as_handled()
 			return
+		if deploy_popup != null and deploy_popup.visible:
+			deploy_popup.hide()
+			get_viewport().set_input_as_handled()
+			return
+		if wardroom_popup != null and wardroom_popup.visible:
+			wardroom_popup.hide()
+			get_viewport().set_input_as_handled()
+			return
+		_open_pause_menu("tactical")
+		get_viewport().set_input_as_handled()
+		return
 	if event is InputEventKey and event.pressed and not event.echo and ControlGroupsType.digit_for_keycode(event.keycode) > 0:
 		var number: int = ControlGroupsType.digit_for_keycode(event.keycode)
 		if event.ctrl_pressed or event.meta_pressed:
@@ -5863,7 +5891,7 @@ func _step_timed_effects(arr: Array, dt: float, max_age: float = -1.0) -> bool:
 
 
 func _process(delta: float) -> void:
-	if (main_menu_ui != null and main_menu_ui.visible) or (strategic_ui != null and strategic_ui.visible):
+	if (main_menu_ui != null and main_menu_ui.visible) or (strategic_ui != null and strategic_ui.visible) or PauseMenuOverlayType.is_open() or SettingsOverlayType.is_open():
 		return
 	status_refresh_accum += delta
 	var status_interval := 0.25 if state == "exec" else 0.10
@@ -9292,6 +9320,8 @@ func _resolve_fleet_list(raw_list: Array) -> Array:
 # ---------- Build 108: Main Menu & 4X Strategic Campaign Battle Bridge ----------
 
 func _open_main_menu() -> void:
+	if pause_menu_ui != null and pause_menu_ui.visible:
+		pause_menu_ui.close_menu(false)
 	if deploy_popup != null and deploy_popup.visible:
 		deploy_popup.hide()
 	if strategic_result_panel != null:
@@ -9330,6 +9360,84 @@ func _open_settings() -> void:
 		return
 	settings_ui.open_modal()
 	move_child(settings_ui, get_child_count() - 1)
+
+
+func _open_pause_menu(mode: String = "strategic") -> void:
+	if pause_menu_ui == null:
+		return
+	if strategic_ui != null and strategic_ui.visible:
+		strategic_ui.sim_paused = true
+	var has_campaign := (strategic_state != null and not strategic_state.systems.is_empty() and ((strategic_ui != null and strategic_ui.visible) or not active_strategic_encounter.is_empty()))
+	pause_menu_ui.open_menu(mode, has_campaign)
+	move_child(pause_menu_ui, get_child_count() - 1)
+	if settings_ui != null and settings_ui.visible:
+		move_child(settings_ui, get_child_count() - 1)
+
+
+func _on_pause_menu_save() -> void:
+	if strategic_state == null or strategic_state.systems.is_empty():
+		if pause_menu_ui != null:
+			pause_menu_ui.set_status("No active 4X campaign to save.", Color(1.0, 0.72, 0.42))
+		return
+	if strategic_state.save_to_disk():
+		if pause_menu_ui != null:
+			pause_menu_ui.refresh_state()
+			pause_menu_ui.set_status("4X Strategic Campaign saved (%s)." % strategic_state.date_string(), Color(0.45, 1.0, 0.72))
+		if strategic_ui != null and strategic_ui.visible:
+			strategic_ui._show_toast("Strategic campaign saved.")
+	elif pause_menu_ui != null:
+		pause_menu_ui.set_status("Failed to write save file.", Color(1.0, 0.48, 0.45))
+
+
+func _on_pause_menu_load() -> void:
+	if strategic_state == null or not strategic_state.load_from_disk():
+		if pause_menu_ui != null:
+			pause_menu_ui.set_status("No saved 4X campaign found.", Color(1.0, 0.62, 0.45))
+		return
+	if pause_menu_ui != null and pause_menu_ui.visible:
+		pause_menu_ui.close_menu(false)
+	if deploy_popup != null and deploy_popup.visible:
+		deploy_popup.hide()
+	if wardroom_popup != null and wardroom_popup.visible:
+		wardroom_popup.hide()
+	if strategic_result_panel != null:
+		strategic_result_panel.visible = false
+	if strategic_return_btn != null:
+		strategic_return_btn.visible = false
+	active_strategic_encounter.clear()
+	if main_menu_ui != null:
+		main_menu_ui.visible = false
+	strategic_ui.bind_state(strategic_state)
+	strategic_ui.visible = true
+	strategic_ui.sim_paused = true
+	strategic_ui._show_toast("Loaded saved 4X campaign (%s)." % strategic_state.date_string())
+	move_child(strategic_ui, get_child_count() - 1)
+
+
+func _on_pause_menu_quick_skirmish() -> void:
+	if strategic_ui != null:
+		strategic_ui.sim_paused = true
+		strategic_ui.visible = false
+	if main_menu_ui != null:
+		main_menu_ui.visible = false
+	if strategic_result_panel != null:
+		strategic_result_panel.visible = false
+	active_strategic_encounter.clear()
+	if strategic_return_btn != null:
+		strategic_return_btn.visible = false
+	_on_deploy_pressed()
+
+
+func _on_pause_menu_main_menu() -> void:
+	if strategic_state != null and not strategic_state.systems.is_empty() and ((strategic_ui != null and strategic_ui.visible) or not active_strategic_encounter.is_empty()):
+		strategic_state.save_to_disk()
+	_open_main_menu()
+
+
+func _on_pause_menu_exit() -> void:
+	if strategic_state != null and not strategic_state.systems.is_empty() and ((strategic_ui != null and strategic_ui.visible) or not active_strategic_encounter.is_empty()):
+		strategic_state.save_to_disk()
+	get_tree().quit()
 
 
 func _apply_ui_text_scale() -> void:

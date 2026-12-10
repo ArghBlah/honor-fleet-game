@@ -4,7 +4,7 @@ extends Control
 #
 # - Drag the title bar to move it (bringing it to the front).
 # - Drag the corner grip (bottom right) to resize it; the content scrolls if it doesn't fit.
-# - "-" minimises it to its title bar ("+" restores). "Lock" locks position and size.
+# - "▾" collapses it to its title bar ("▸" expands, restoring its saved height). "Lock" locks position and size.
 # - Double-click the title bar to put the panel back where it started (this unlocks it too).
 # - Until you resize it, the frame follows its content's size (up to max_auto_h).
 # - follow: the frame shows only while one of these controls is visible (empty = always shown).
@@ -25,6 +25,7 @@ var follow: Array = []
 var default_pos := Vector2.ZERO
 var default_w := 300.0
 var default_h := 0.0
+var expanded_h := 0.0
 var max_auto_h := 600.0
 var locked := false
 var minimized := false
@@ -78,10 +79,10 @@ func setup(id: String, title_text: String, color: Color, content: Control, pos: 
 	_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_title.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_header.add_child(_title)
-	_min_btn = _header_button("-", "Minimise to the title bar (press again to restore).")
+	_min_btn = _header_button("▾", "Collapse window")
+	_style_min_button()
 	_min_btn.pressed.connect(func() -> void:
-		minimized = not minimized
-		_apply()
+		set_minimized(not minimized)
 		_save()
 	)
 	_lock_btn = _header_button("Lock", "Lock this panel in place (no moving or resizing).")
@@ -122,9 +123,55 @@ func setup(id: String, title_text: String, color: Color, content: Control, pos: 
 
 	position = default_pos
 	size = Vector2(default_w, default_h if default_h > 0.0 else 200.0)
+	expanded_h = default_h if default_h > 0.0 else 0.0
 	if default_h > 0.0:
 		user_sized = true
 	_load()
+	if minimized:
+		size.y = _title_h()
+	_apply()
+
+
+func _style_min_button() -> void:
+	if _min_btn == null:
+		return
+	_min_btn.flat = false
+	var sb_norm := StyleBoxFlat.new()
+	sb_norm.bg_color = Color(0.10, 0.17, 0.25, 0.92)
+	sb_norm.border_color = Color(accent, 0.65)
+	sb_norm.set_border_width_all(1)
+	sb_norm.set_corner_radius_all(3)
+	sb_norm.content_margin_left = 4.0
+	sb_norm.content_margin_right = 4.0
+	sb_norm.content_margin_top = 0.0
+	sb_norm.content_margin_bottom = 0.0
+	var sb_hover := sb_norm.duplicate() as StyleBoxFlat
+	sb_hover.bg_color = Color(0.16, 0.27, 0.40, 0.96)
+	sb_hover.border_color = Color(accent, 0.95)
+	var sb_press := sb_norm.duplicate() as StyleBoxFlat
+	sb_press.bg_color = Color(0.07, 0.13, 0.20, 0.98)
+	sb_press.border_color = Color(accent, 1.0)
+	_min_btn.add_theme_stylebox_override("normal", sb_norm)
+	_min_btn.add_theme_stylebox_override("hover", sb_hover)
+	_min_btn.add_theme_stylebox_override("pressed", sb_press)
+	_min_btn.add_theme_color_override("font_color", accent.lightened(0.25))
+	_min_btn.add_theme_color_override("font_hover_color", Color.WHITE)
+	_min_btn.add_theme_color_override("font_pressed_color", Color.WHITE)
+
+
+func set_minimized(state_min: bool) -> void:
+	var th := _title_h()
+	if state_min and not minimized:
+		expanded_h = maxf(size.y, default_h if default_h > 0.0 else 200.0)
+		minimized = true
+		size.y = th
+	elif not state_min and minimized:
+		minimized = false
+		if user_sized or expanded_h > th + 24.0:
+			var target_h := expanded_h if expanded_h > th + 24.0 else (default_h if default_h > 0.0 else 200.0)
+			size.y = maxf(target_h, maxf(MIN_SIZE.y, th + 24.0))
+	else:
+		minimized = state_min
 	_apply()
 
 
@@ -189,6 +236,8 @@ func _fit(want: Vector2) -> void:
 	if want != size:
 		size = want
 		queue_redraw()
+	if not minimized and size.y > th + 2.0:
+		expanded_h = size.y
 	var p := position
 	p.x = clampf(p.x, 0.0, maxf(0.0, view.x - size.x))
 	p.y = clampf(p.y, 0.0, maxf(0.0, view.y - th))
@@ -208,8 +257,8 @@ func _layout_children() -> void:
 
 
 func _apply() -> void:
-	_min_btn.text = "+" if minimized else "-"
-	_min_btn.tooltip_text = "Restore the panel." if minimized else "Minimise to the title bar (press again to restore)."
+	_min_btn.text = "▸" if minimized else "▾"
+	_min_btn.tooltip_text = "Expand window" if minimized else "Collapse window"
 	_lock_btn.text = "Locked" if locked else "Lock"
 	_lock_btn.tooltip_text = "Locked: press to allow moving and resizing again." if locked else "Lock this panel in place (no moving or resizing)."
 	_header.mouse_default_cursor_shape = Control.CURSOR_ARROW if locked else Control.CURSOR_MOVE
@@ -267,7 +316,9 @@ func reset_layout() -> void:
 	user_sized = default_h > 0.0
 	minimized = false
 	locked = false
-	size = Vector2(default_w, default_h if default_h > 0.0 else size.y)
+	expanded_h = default_h
+	var reset_y := default_h if default_h > 0.0 else (size.y if size.y >= MIN_SIZE.y else 200.0)
+	size = Vector2(default_w, reset_y)
 	_apply()
 	_save()
 
@@ -275,8 +326,15 @@ func reset_layout() -> void:
 func _save() -> void:
 	var cfg := ConfigFile.new()
 	cfg.load(LAYOUT_PATH)
+	var th := _title_h()
+	var save_eh := expanded_h
+	if not minimized and size.y > th + 2.0:
+		save_eh = size.y
+	elif save_eh <= th + 2.0 and default_h > 0.0:
+		save_eh = default_h
 	cfg.set_value(panel_id, "pos", position)
 	cfg.set_value(panel_id, "size", size)
+	cfg.set_value(panel_id, "expanded_h", save_eh)
 	cfg.set_value(panel_id, "user_sized", user_sized)
 	cfg.set_value(panel_id, "minimized", minimized)
 	cfg.set_value(panel_id, "locked", locked)
@@ -295,8 +353,15 @@ func _load() -> void:
 	var raw_size: Variant = cfg.get_value(panel_id, "size", size)
 	if raw_size is Vector2:
 		var vs: Vector2 = raw_size
-		if is_finite(vs.x) and is_finite(vs.y) and vs.x >= MIN_SIZE.x and vs.y >= MIN_SIZE.y:
-			size = vs
+		if is_finite(vs.x) and is_finite(vs.y) and vs.x >= MIN_SIZE.x:
+			size.x = vs.x
+			if vs.y >= MIN_SIZE.y:
+				size.y = vs.y
+	var raw_eh: Variant = cfg.get_value(panel_id, "expanded_h", 0.0)
+	if raw_eh is float or raw_eh is int:
+		var eh := float(raw_eh)
+		if is_finite(eh) and eh >= MIN_SIZE.y:
+			expanded_h = clampf(eh, MIN_SIZE.y, 4096.0)
 	var raw_us: Variant = cfg.get_value(panel_id, "user_sized", false)
 	if raw_us is bool:
 		user_sized = raw_us
@@ -306,3 +371,10 @@ func _load() -> void:
 	var raw_lck: Variant = cfg.get_value(panel_id, "locked", false)
 	if raw_lck is bool:
 		locked = raw_lck
+	if expanded_h <= _title_h() + 2.0:
+		if not minimized and size.y > _title_h() + 2.0:
+			expanded_h = size.y
+		elif default_h > 0.0:
+			expanded_h = default_h
+		elif size.y > _title_h() + 2.0:
+			expanded_h = size.y

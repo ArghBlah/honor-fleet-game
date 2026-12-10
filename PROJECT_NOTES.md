@@ -89,21 +89,31 @@ Working with the owner
 
 ## 1. Status
 
-- Latest build: 122 (Heavy 3-Layer CIWS PD Gatling Audio Upgrade, Fleet Reorganization [Split, Merge, Transfer Ships & Rename Fleets via FleetOrgModal], Flag Officers & Fleet Admirals [RADM Promotion, 4 Fleet Doctrines, PAX Shuttle Transfers & Tactical Combat Bonuses], and Star Map Visual Atmosphere [Nebula Clouds, Asteroid Belt Rings, Wormhole Coronas, Faction Territory Halos & Batched Hyper-Lane Pulses]; verified headlessly at 541/541 + 15/15 + 26/26, not yet run visually in Godot). `BUILD_LABEL` in playtest.gd reads 122.
-- Agreed Upcoming Roadmap & Owner Ideas (recorded 2026-12-09):
+- Latest build: 123 (Unified ESC / Hamburger `☰` Pause & Game Menu for 4X & Tactical, Collapsible 4X Floating Windows [fixed height-loss bug + clear `▾`/`▸` toggle], and BuPers Officer UX Overhaul [procedural Icon+Value Trait Badges & Tooltips, Blank-Slate Fast Learner XP/Trait Growth Advantage, Non-Mutating RADM Promotion & Crew Drill Stat Previews, and Horizontal-Scroll-Free Wrapped Officer Reserve List]; verified headlessly at 556/556 + 15/15 + 26/26, not yet run visually in Godot). `BUILD_LABEL` in playtest.gd reads 123.
+- Agreed Upcoming Roadmap & Owner Ideas (recorded 2026-12-09 / 2026-12-10):
   1. **Star System Conquest, Orbital Blockades & Campaign Victory Conditions** — **BUILT in Build 118!**
   2. **Neutral Third Parties / Minor Polities (Grayson, Erewhon, Torch, Zanzibar, Alizon, Trevor's Star) — City-State System** — **BUILT in Build 119!** (Physical BuLog convoy delivery quest completion fixed in **Build 120!**)
   3. **Pod-Layer / Podnought Era** — **BUILT in Build 120!**
   4. **Q-Ships (Disguised Raiders/Anti-Pirate Traps)** — **BUILT in Build 121!**
   5. **Budget Overspending & 3-Stage Escalating Fiscal Crisis + Ship Mothballing & Scrapping** — **BUILT in Build 121!**
   6. **Fleet Reorganization (Split/Merge/Transfer/Rename), Flag Officers / Fleet Admirals & Star Map Visual Atmosphere** — **BUILT in Build 122!**
-  7. **Next Up & Future Ideas:**
-     - **High Command & First Space Lord (Owner Idea 2026-12-09):** Embarking high-ranking Admirals physically aboard a designated **Flagship** (without commanding the ship directly, risking WIA/KIA if the flagship is targeted and destroyed) + the government-appointed **First Space Lord** (Chief of Naval Operations / #1 naval chief, appointed by Parliament/Government rather than the player, imparting empire-wide bonuses to *every* fleet!).
-     - **Titanic Fleet Fights (24v24–50v50+ Scale):** GPU `MultiMesh` / custom shader glow passes & spatial partitioning to lift the 12-ship battle cap into huge Honorverse wall-of-battle fleet actions.
-     - **Tactical QoL (Lower Priority):** Pre-battle auto-save checkpoint, 1-click formation presets, and Campaign Naval History ledger.
+  7. **Unified ESC / Hamburger Game Menu, Collapsible 4X Windows & BuPers Officer UX Overhaul** — **BUILT in Build 123!**
+  8. **Next Up (Build 124) — Tactical Selection Overhaul, Unified Control Groups & Bridge Chatter:**
+     - **Battle Map Selection Controls:** Left-click + drag marquee box to select multiple friendly ships, `Cmd` (macOS) / `Ctrl` + Left-click to add/toggle individual ships, `Alt` + Left-click to remove ships from the selected group.
+     - **Unify Tactical Fleets = Control Groups:** Designate battle-map fleets directly by Control Group so moving a control group never conflicts with a parent fleet order or causes ships to turn back.
+     - **Vocal Ships / Bridge Chatter:** Ships live-report enemy contacts, status/damage, salvo/pod launches, and abandon-ship orders via **both** a compact scrolling HUD Comms Log AND brief floating radio callouts near the speaking ship, architected on event IDs so voice audio clips can plug in later.
+  9. **Build 125 — Strategic Fog of War, Automated Post-Battle Logistics & Living Civilian Trade:**
+     - **Strategic Fog of War & Intel Visibility:** Empires see traffic only in owned systems, systems with friendly ships, Friendly Minor Polities (e.g., Grayson), empires with a new **Diplomatic Sensor / Traffic Sharing Pact**, plus timed **ONI Intel Intercepts** revealing enemy naval, convoy, and officer shuttle movements on the Star Map for interception/ambush.
+     - **Automated Post-Battle BuLog Resupply:** After combat, fleets dispatch a courier to the nearest friendly depot (with travel lag); upon courier arrival, BuLog automatically loads and dispatches replenishment convoys.
+     - **Simulated Civilian Trade Lanes:** Active trade routes visually grow **thicker and greener** as routes prosper, with Wormhole-connected systems (especially the Manticore Wormhole Junction) generating dramatically higher trade volume and revenue.
+  10. **Future Major Milestones & Owner Ideas:**
+      - **Zoomable Solar Systems (In-System Operational Layer — Owner Idea 2026-12-10):** Zoom into star systems to see planets, moons, asteroids, wormholes, navigational hazards, fleets, civilian traffic, patrols, and active scanning satellites. Ships enter at the system edge (unless a specific destination was pre-selected) and can slip around visible enemy detection to bypass choke points for guerrilla ops; **Simultaneous Arrival** works at the in-system level too.
+      - **High Command & First Space Lord (Owner Idea 2026-12-09):** Embarking high-ranking Admirals physically aboard a designated **Flagship** (without commanding the ship directly, risking WIA/KIA if the flagship is targeted and destroyed) + the government-appointed **First Space Lord** (Chief of Naval Operations / #1 naval chief, appointed by Parliament/Government rather than the player, imparting empire-wide bonuses to *every* fleet!).
+      - **Titanic Fleet Fights (24v24–50v50+ Scale):** GPU `MultiMesh` / custom shader glow passes & spatial partitioning to lift the 12-ship battle cap into huge Honorverse wall-of-battle fleet actions.
+      - **Tactical QoL (Lower Priority):** Pre-battle auto-save checkpoint, 1-click formation presets, and Campaign Naval History ledger.
 - Next on the owner's 2026-12-06 list: item 6, Engage orders (right-click an enemy, the captain chooses how to attack), then linked salvos and the surrender rework.
 - Scenario: chosen on the deployment screen, 1-12 ships per side (default Falcon + Apollo vs Chanson, 200 hexes).
-- playtest.gd is ~16,035 lines (16,035 at Build 122; 15,988 at Build 121; 15,801 at Build 120; 15,556 at Build 119; 15,213 at Build 117; 14,858 at Build 116; 14,858 at Build 115; 14,804 at Build 114; 14,804 at Build 113; 14,804 at Build 112; 14,784 at Build 111; 14,751 at Build 110; 14,696 at Build 109; 14,522 at Build 108; 14,327 at Build 107; 14,329 at Build 106; 14,254 at Build 105; 14,182 at Build 104; 14,129 at Build 103; 14,011 at Build 102; 13,939 at Build 101; 13,842 at Build 100; 13,707 at Build 99; 13,392 at Build 98; 13,357 at Build 97; 13,050 at Build 96; 12,799 at Build 95; 12,477 at Build 94; 12,320 at Build 93; 11,983 at Build 92; 11,946 at Build 91; 11,862 at Build 90; 11,768 at Build 89; 11,404 at Build 88; 11,155 at Build 82; 10,935 at Build 81; 10,639 at Build 80; 11,661 at Build 79; 11,474 at Build 78; 11,375 at Build 77; 11,137 at Build 76; 10,545 at Build 75; 10,317 at Build 74; 9,167 at Build 64). Owner (2026-12-07): consolidate playtest.gd at a later date; features first for now. Extracted so far:
+- playtest.gd is ~16,143 lines (16,143 at Build 123; 16,035 at Build 122; 15,988 at Build 121; 15,801 at Build 120; 15,556 at Build 119; 15,213 at Build 117; 14,858 at Build 116; 14,858 at Build 115; 14,804 at Build 114; 14,804 at Build 113; 14,804 at Build 112; 14,784 at Build 111; 14,751 at Build 110; 14,696 at Build 109; 14,522 at Build 108; 14,327 at Build 107; 14,329 at Build 106; 14,254 at Build 105; 14,182 at Build 104; 14,129 at Build 103; 14,011 at Build 102; 13,939 at Build 101; 13,842 at Build 100; 13,707 at Build 99; 13,392 at Build 98; 13,357 at Build 97; 13,050 at Build 96; 12,799 at Build 95; 12,477 at Build 94; 12,320 at Build 93; 11,983 at Build 92; 11,946 at Build 91; 11,862 at Build 90; 11,768 at Build 89; 11,404 at Build 88; 11,155 at Build 82; 10,935 at Build 81; 10,639 at Build 80; 11,661 at Build 79; 11,474 at Build 78; 11,375 at Build 77; 11,137 at Build 76; 10,545 at Build 75; 10,317 at Build 74; 9,167 at Build 64). Owner (2026-12-07): consolidate playtest.gd at a later date; features first for now. Extracted so far:
   Build 89: combat/stealth (rules only);
   Build 80 (host-reference modules, see "Build 80" below): combat/boarding_ops, strike_ops, ship_menu_ops, enemy_fire_ops, engineering_ops;
   combat/boarding (Build 76, rules only), combat/cm_planner and combat/ship_explosion (Build 70), ui/ship_silhouette (Build 69), combat/fire_distribution (Build 68), ui/command_icons (Build 67), combat/silent_running (Build 65),
@@ -128,6 +138,42 @@ Working with the owner
   on the battle log to pin it down.
 
 ### Build history since the notes were consolidated
+
+- Build 123 (Unified ESC / Hamburger Pause Menu, Collapsible 4X Floating Windows & BuPers Officer
+  UX Overhaul; 2026-12-10; verified headlessly, not yet run visually in Godot):
+  - **Track 1 — Unified `ESC` / Hamburger (`☰`) Game Menu** (`scripts/ui/pause_menu_overlay.gd` [NEW],
+    `scripts/strategic/strategic_map_ui.gd`, `scripts/playtest.gd`):
+    - Created scaled `PauseMenuOverlay` (`Resume`, `Save Campaign`, `Load Campaign`, `Settings`,
+      `Quick Skirmish / Scenario Picker`, `Main Menu`, and 2-click safety `Exit to Desktop`).
+    - Removed standalone Save, Skirmish, and Settings buttons from the 4X top bar (decluttering
+      1080p) and wired the rightmost **`☰`** hamburger button + `ESC` to open `PauseMenuOverlay`
+      in both 4X Star Map and Tactical Battles (with strict `ESC` priority: `Settings` ->
+      `PauseMenu` -> open modals/drawers/aiming -> open `PauseMenu`, auto-pausing active simulation).
+  - **Track 2 — Collapsible 4X Floating Windows** (`scripts/ui/floating_panel.gd`):
+    - Fixed height-loss bug where collapsing a `user_sized` 4X floating window overwrote `size.y`
+      with the title-bar height and restored squashed to `70px`. Added persisted `expanded_h` and
+      `set_minimized(state_min)` + upgraded the collapse toggle to a clear bordered **`▾` / `▸`**
+      button with hover styling and tooltips.
+  - **Track 3 — BuPers Officer UX & Blank-Slate Fast Learner Growth** (`scripts/combat/officer_traits.gd`,
+    `scripts/strategic/ui/strategic_icons.gd`, `scripts/strategic/bupers_system.gd`,
+    `scripts/strategic/strategic_state.gd`, `scripts/strategic/ui/bupers_panel.gd`):
+    - Added 7 crisp procedural 18×18 trait & potential icons (`StrategicIcons`) and
+      `OfficerTraits.trait_badge_info()` covering all 11 officer traits; rendered traits across
+      BuPers Wardroom, Reserve, and Academy as color-coded **`[Icon] [Value]`** badge pills with
+      detailed mouseover tooltips.
+	- Added **Blank-Slate ("Fast Learner")** progression (`BuPersSystem.is_fast_learner()` +
+      `award_post_battle_officer_growth()` wired into both real tactical and auto-resolved 4X
+      battles): un-traited AVG/VETERAN officers gain `+1` bonus combat XP per battle and earn
+      positive station traits nearly twice as fast (`38%` vs `20%`), highlighted with a cyan-gold
+      `[⚡ +50%]` badge.
+    - Added non-mutating `BuPersSystem.preview_admiral_promotion()` and `preview_crew_drill()`
+      tooltips showing exact before -> after rank, Fleet Doctrine, bonuses, and salary before clicking.
+    - Disabled horizontal scrolling (`SCROLL_MODE_DISABLED`) on BuPers Wardroom, Reserve, and
+      Academy lists and rebuilt Reserve officer rows into smart-wrapped 2-row cards with
+      `HFlowContainer` badge/action wrapping.
+  - **Verification:** `headless_tests.gd` **556/556 passed** (+15 Build 123 tests),
+    `fire_distribution_tests.gd` **15/15**, `silent_running_tests.gd` **26/26**, `--check-only`
+    clean, `0` CRLF / leading-space hygiene issues.
 
 - Build 122 (Heavy CIWS PD Gatling Audio, Fleet Reorganization, Flag Officers / Fleet Admirals &
   Star Map Visual Atmosphere; 2026-12-09; verified headlessly, not yet run visually in Godot):

@@ -1297,6 +1297,8 @@ func auto_resolve_pending() -> Dictionary:
 			fleets.erase(str(pf["id"]))
 		else:
 			p_surv += (pf["ships"] as Array).size()
+			for surv_p in (pf["ships"] as Array):
+				BuPersType.award_post_battle_officer_growth(self, surv_p as Dictionary, won, true)
 	for hf_item in h_flts:
 		var hf: Dictionary = hf_item
 		var h_res := _damage_fleet_auto(hf, h_sev, true)
@@ -1306,6 +1308,8 @@ func auto_resolve_pending() -> Dictionary:
 			fleets.erase(str(hf["id"]))
 		else:
 			h_surv += (hf["ships"] as Array).size()
+			for surv_h in (hf["ships"] as Array):
+				BuPersType.award_post_battle_officer_growth(self, surv_h as Dictionary, not won, false)
 	BuShipsType.cleanup_orphaned_jobs(self)
 	if not p_flts.is_empty() and p_surv == 0:
 		won = false
@@ -1383,6 +1387,11 @@ func apply_tactical_result(enc: Dictionary, result: Dictionary) -> String:
 			_handle_fleet_wiped_admiral(pf)
 			fleets.erase(pf_id)
 	var won := str(result.get("outcome", "lost")) == "won"
+	for pf_id_xp in pf_ids:
+		if fleets.has(pf_id_xp):
+			var pf_xp: Dictionary = fleets[pf_id_xp]
+			for sh_xp in (pf_xp.get("ships", []) as Array):
+				BuPersType.award_post_battle_officer_growth(self, sh_xp as Dictionary, won, true)
 	var dest_pf: Dictionary = {}
 	for pf_id2 in pf_ids:
 		if fleets.has(pf_id2):
@@ -1460,6 +1469,8 @@ func apply_tactical_result(enc: Dictionary, result: Dictionary) -> String:
 			wiped_names.append(hf_name)
 		else:
 			enemy_fleets_left += 1
+			for sh_hxp in updated_h:
+				BuPersType.award_post_battle_officer_growth(self, sh_hxp as Dictionary, not won, false)
 	BuShipsType.cleanup_orphaned_jobs(self)
 	var prize_note := ""
 	if not captured_prizes.is_empty() and not dest_pf.is_empty():

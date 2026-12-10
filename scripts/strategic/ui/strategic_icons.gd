@@ -95,6 +95,70 @@ static func get_icon(kind: String, tint: Color = Color.WHITE) -> ImageTexture:
 			_draw_rect(img, 5, 2, 3, 6, tint)
 			_draw_rect(img, 2, 12, 14, 2, tint)
 			_draw_rect(img, 10, 10, 3, 6, tint)
+		"trait_salvo":
+			# Sleek diagonal missile with crosshair ticks
+			_draw_line(img, 3, 14, 13, 4, tint, 2)
+			_draw_rect(img, 12, 3, 3, 3, tint)
+			_draw_line(img, 3, 10, 6, 13, tint, 1)
+			_draw_line(img, 4, 14, 7, 14, tint, 1)
+			_draw_rect(img, 2, 3, 4, 1, tint)
+			_draw_rect(img, 3, 2, 1, 4, tint)
+			_draw_rect(img, 12, 14, 4, 1, tint)
+			_draw_rect(img, 14, 12, 1, 4, tint)
+		"trait_ecm":
+			# Concentric signal / jamming arcs radiating left & right from emitter
+			_draw_disc(img, 9, 9, 2, tint)
+			_draw_side_arcs(img, 9, 9, 5, 1, tint)
+			_draw_side_arcs(img, 9, 9, 8, 1, tint)
+		"trait_lock":
+			# Target reticle with corner brackets
+			_draw_rect(img, 2, 2, 5, 2, tint)
+			_draw_rect(img, 2, 2, 2, 5, tint)
+			_draw_rect(img, 11, 2, 5, 2, tint)
+			_draw_rect(img, 14, 2, 2, 5, tint)
+			_draw_rect(img, 2, 14, 5, 2, tint)
+			_draw_rect(img, 2, 11, 2, 5, tint)
+			_draw_rect(img, 11, 14, 5, 2, tint)
+			_draw_rect(img, 14, 11, 2, 5, tint)
+			_draw_disc(img, 9, 9, 2, tint)
+			_draw_rect(img, 8, 4, 2, 2, tint)
+			_draw_rect(img, 8, 12, 2, 2, tint)
+			_draw_rect(img, 4, 8, 2, 2, tint)
+			_draw_rect(img, 12, 8, 2, 2, tint)
+		"trait_pd":
+			# 8-point flak starburst / defensive shield burst
+			_draw_line(img, 9, 2, 9, 15, tint, 1)
+			_draw_line(img, 2, 9, 15, 9, tint, 1)
+			_draw_line(img, 4, 4, 13, 13, tint, 1)
+			_draw_line(img, 13, 4, 4, 13, tint, 1)
+			_draw_disc(img, 9, 9, 2, tint)
+			_draw_rect(img, 8, 1, 2, 2, tint)
+			_draw_rect(img, 8, 15, 2, 2, tint)
+			_draw_rect(img, 1, 8, 2, 2, tint)
+			_draw_rect(img, 15, 8, 2, 2, tint)
+		"trait_helm":
+			# Naval helm wheel with protruding spokes
+			_draw_ring(img, 9, 9, 5, 2, tint)
+			_draw_disc(img, 9, 9, 2, tint)
+			_draw_line(img, 9, 1, 9, 16, tint, 1)
+			_draw_line(img, 1, 9, 16, 9, tint, 1)
+			_draw_line(img, 3, 3, 14, 14, tint, 1)
+			_draw_line(img, 14, 3, 3, 14, tint, 1)
+		"trait_dc":
+			# Repair wrench + bright cross-spark
+			_draw_line(img, 3, 14, 11, 6, tint, 2)
+			_draw_disc(img, 13, 5, 3, tint)
+			_draw_rect(img, 13, 2, 4, 3, Color(0.0, 0.0, 0.0, 0.0))
+			_draw_rect(img, 4, 2, 1, 5, tint)
+			_draw_rect(img, 2, 4, 5, 1, tint)
+		"trait_potential":
+			# Double upward chevron + rising star spark (Blank-Slate Fast Learner)
+			_draw_line(img, 3, 14, 8, 9, tint, 2)
+			_draw_line(img, 13, 14, 8, 9, tint, 2)
+			_draw_line(img, 3, 9, 8, 4, tint, 2)
+			_draw_line(img, 13, 9, 8, 4, tint, 2)
+			_draw_rect(img, 14, 1, 1, 5, Color(1.0, 0.90, 0.45, 1.0))
+			_draw_rect(img, 12, 3, 5, 1, Color(1.0, 0.90, 0.45, 1.0))
 		_:
 			_draw_disc(img, 9, 9, 5, tint)
 	var tex := ImageTexture.create_from_image(img)
@@ -129,6 +193,17 @@ static func _draw_ring(img: Image, cx: int, cy: int, r: int, thick: int, col: Co
 			var d := sqrt(float(dx * dx + dy * dy))
 			if d <= r_out and d >= r_in:
 				_put(img, cx + dx, cy + dy, col)
+
+
+static func _draw_side_arcs(img: Image, cx: int, cy: int, r: int, thick: int, col: Color) -> void:
+	var r_out := float(r) + 0.4
+	var r_in := maxf(0.0, float(r - thick) - 0.1)
+	for dy in range(-r - 1, r + 2):
+		for dx in range(-r - 1, r + 2):
+			if absi(dx) >= absi(dy):
+				var d := sqrt(float(dx * dx + dy * dy))
+				if d <= r_out and d >= r_in:
+					_put(img, cx + dx, cy + dy, col)
 
 
 static func _draw_line(img: Image, x0: int, y0: int, x1: int, y1: int, col: Color, thick: int = 1) -> void:

@@ -7,6 +7,7 @@ const BuPersType = preload("res://scripts/strategic/bupers_system.gd")
 const OfficerTraitsType = preload("res://scripts/combat/officer_traits.gd")
 const OfficerPersonalityType = preload("res://scripts/combat/officer_personality.gd")
 const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
+const StrategicIconsType = preload("res://scripts/strategic/ui/strategic_icons.gd")
 
 signal changed(msg: String)
 
@@ -52,6 +53,90 @@ func _grade_color(g: String) -> Color:
 		"VETERAN": return Color(0.45, 1.0, 0.68)
 		"POOR": return Color(1.0, 0.52, 0.45)
 	return Color(0.78, 0.88, 0.96)
+
+
+func _make_trait_badge(trait_id: String) -> PanelContainer:
+	var info: Dictionary = OfficerTraitsType.trait_badge_info(trait_id)
+	var is_good := bool(info.get("good", false))
+	var tint := Color(0.45, 0.96, 0.65) if is_good else Color(1.0, 0.52, 0.46)
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.05, 0.16, 0.11, 0.92) if is_good else Color(0.18, 0.06, 0.06, 0.92)
+	sb.border_color = Color(0.32, 0.85, 0.55, 0.85) if is_good else Color(0.95, 0.42, 0.38, 0.85)
+	sb.set_border_width_all(1)
+	sb.set_corner_radius_all(3)
+	sb.content_margin_left = 5.0
+	sb.content_margin_right = 6.0
+	sb.content_margin_top = 2.0
+	sb.content_margin_bottom = 2.0
+	var pill := PanelContainer.new()
+	pill.add_theme_stylebox_override("panel", sb)
+	pill.mouse_filter = Control.MOUSE_FILTER_STOP
+	pill.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	pill.tooltip_text = "%s (%s: %s)\nEffect: %s\nOrigin: %s" % [
+		str(info.get("name", trait_id)),
+		str(info.get("stat_label", "")),
+		str(info.get("value", "")),
+		str(info.get("effect", "")),
+		str(info.get("how", "")),
+	]
+	var hb := HBoxContainer.new()
+	hb.add_theme_constant_override("separation", 4)
+	hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pill.add_child(hb)
+	var icon_tr := TextureRect.new()
+	icon_tr.texture = StrategicIconsType.get_icon(str(info.get("icon", "trait_salvo")), tint)
+	icon_tr.custom_minimum_size = Vector2(15.0, 15.0)
+	icon_tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	icon_tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	icon_tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hb.add_child(icon_tr)
+	var val_lbl := Label.new()
+	val_lbl.text = str(info.get("value", ""))
+	val_lbl.add_theme_font_size_override("font_size", 11)
+	val_lbl.add_theme_color_override("font_color", tint)
+	val_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hb.add_child(val_lbl)
+	return pill
+
+
+func _make_fast_learner_badge(role: String) -> PanelContainer:
+	var icon_tint := Color(0.45, 0.96, 1.0)
+	var text_tint := Color(1.0, 0.90, 0.52)
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.05, 0.15, 0.20, 0.94)
+	sb.border_color = Color(0.42, 0.86, 0.96, 0.88)
+	sb.set_border_width_all(1)
+	sb.set_corner_radius_all(3)
+	sb.content_margin_left = 5.0
+	sb.content_margin_right = 6.0
+	sb.content_margin_top = 2.0
+	sb.content_margin_bottom = 2.0
+	var pill := PanelContainer.new()
+	pill.add_theme_stylebox_override("panel", sb)
+	pill.mouse_filter = Control.MOUSE_FILTER_STOP
+	pill.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	if role == "CO":
+		pill.tooltip_text = "Blank-Slate Potential (Fast Learner)\nThis un-traited AVG/VETERAN Commanding Officer learns faster in battle:\n• +1 bonus combat XP per battle toward VETERAN/ELITE promotion"
+	else:
+		pill.tooltip_text = "Blank-Slate Potential (Fast Learner)\nThis un-traited AVG/VETERAN officer learns faster in battle:\n• +1 bonus combat XP per battle\n• 38% chance per battle to earn a positive station trait (vs 20% for pre-traited officers)"
+	var hb := HBoxContainer.new()
+	hb.add_theme_constant_override("separation", 4)
+	hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pill.add_child(hb)
+	var icon_tr := TextureRect.new()
+	icon_tr.texture = StrategicIconsType.get_icon("trait_potential", icon_tint)
+	icon_tr.custom_minimum_size = Vector2(15.0, 15.0)
+	icon_tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	icon_tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	icon_tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hb.add_child(icon_tr)
+	var val_lbl := Label.new()
+	val_lbl.text = "+XP" if role == "CO" else "+50%"
+	val_lbl.add_theme_font_size_override("font_size", 11)
+	val_lbl.add_theme_color_override("font_color", text_tint)
+	val_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hb.add_child(val_lbl)
+	return pill
 
 
 func _build_ui() -> void:
@@ -107,6 +192,7 @@ func _build_ui() -> void:
 	wardroom_title.add_theme_color_override("font_color", Color(1.0, 0.90, 0.52))
 	v2.add_child(wardroom_title)
 	var sc2 := ScrollContainer.new()
+	sc2.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	sc2.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	v2.add_child(sc2)
 	wardroom_box = VBoxContainer.new()
@@ -132,6 +218,7 @@ func _build_ui() -> void:
 	r_lbl.add_theme_color_override("font_color", Color(0.55, 1.0, 0.72))
 	rv.add_child(r_lbl)
 	var sc3a := ScrollContainer.new()
+	sc3a.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	sc3a.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	rv.add_child(sc3a)
 	reserve_box = VBoxContainer.new()
@@ -162,6 +249,7 @@ func _build_ui() -> void:
 	)
 	d_hdr.add_child(ref_btn)
 	var sc3b := ScrollContainer.new()
+	sc3b.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	sc3b.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	dv.add_child(sc3b)
 	cand_box = VBoxContainer.new()
@@ -306,14 +394,18 @@ func _refresh_wardroom(ship: Dictionary, fleet_name: String, fleet_id: String = 
 				pl.text = "• [%s] %s (%s) from %s — %s · ETA %.1fd" % [str(pt["role"]), str(pt["officer_name"]), str(pt["kind"]).replace("_transfer", "").to_upper(), str(pt["origin_name"]), st_tag, float(pt["eta_days"])]
 			else:
 				pl.text = "• +%d Replacement Ratings from %s — %s · ETA %.1fd" % [int(pt["crew"]), str(pt["origin_name"]), st_tag, float(pt["eta_days"])]
+			pl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			pl.custom_minimum_size = Vector2(10.0, 0.0)
+			pl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			pl.add_theme_font_size_override("font_size", 11)
 			pl.add_theme_color_override("font_color", Color(0.84, 0.96, 1.0))
 			pax_v.add_child(pl)
 	var cap: Dictionary = ship.get("captain", {})
-	_add_billet_row(uid, "CO", cap)
+	var sname := str(ship.get("name", "Warship"))
+	_add_billet_row(uid, "CO", cap, sname)
 	var offs: Dictionary = ship.get("officers", {})
 	for role in BuPersType.STATION_ROLES:
-		_add_billet_row(uid, role, offs.get(role, {}) as Dictionary)
+		_add_billet_row(uid, role, offs.get(role, {}) as Dictionary, sname)
 
 	# Ship's company (Crew) card
 	var cp := PanelContainer.new()
@@ -325,15 +417,20 @@ func _refresh_wardroom(ship: Dictionary, fleet_name: String, fleet_id: String = 
 	var cpct := roundi(float(ship.get("crew_pct", 100.0)))
 	var clbl := Label.new()
 	clbl.text = "SHIP'S COMPANY: %s  (%d%% strength)" % [cg, cpct]
+	clbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	clbl.custom_minimum_size = Vector2(10.0, 0.0)
 	clbl.add_theme_color_override("font_color", _grade_color(cg))
 	cv.add_child(clbl)
 	var cdesc := Label.new()
 	cdesc.text = OfficerTraitsType.role_grade_effect("CREW", cg)
+	cdesc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	cdesc.custom_minimum_size = Vector2(10.0, 0.0)
 	cdesc.add_theme_font_size_override("font_size", 11)
 	cdesc.add_theme_color_override("font_color", Color(0.75, 0.84, 0.92))
 	cv.add_child(cdesc)
-	var brow := HBoxContainer.new()
-	brow.add_theme_constant_override("separation", 8)
+	var brow := HFlowContainer.new()
+	brow.add_theme_constant_override("h_separation", 8)
+	brow.add_theme_constant_override("v_separation", 4)
 	cv.add_child(brow)
 	var rep_btn := Button.new()
 	rep_btn.text = "Replenish Crew to 100%"
@@ -346,6 +443,7 @@ func _refresh_wardroom(ship: Dictionary, fleet_name: String, fleet_id: String = 
 	var drill_btn := Button.new()
 	drill_btn.text = "Drill Crew -> %s" % ("AVG (55 Cr)" if cg == "POOR" else ("VETERAN (115 Cr)" if cg == "AVG" else "MAX DRILL"))
 	drill_btn.disabled = (cg == "VETERAN" or cg == "ELITE")
+	drill_btn.tooltip_text = BuPersType.preview_crew_drill(cg)
 	drill_btn.pressed.connect(func() -> void:
 		var res := BuPersType.train_or_replenish_crew(state, state.player_faction, uid, "drill")
 		changed.emit(str(res.get("msg", "")))
@@ -353,7 +451,7 @@ func _refresh_wardroom(ship: Dictionary, fleet_name: String, fleet_id: String = 
 	brow.add_child(drill_btn)
 
 
-func _add_billet_row(ship_uid: String, role: String, off: Dictionary) -> void:
+func _add_billet_row(ship_uid: String, role: String, off: Dictionary, ship_name: String = "") -> void:
 	var pc := PanelContainer.new()
 	var is_rare := str(off.get("character_id", "")) != ""
 	pc.add_theme_stylebox_override("panel", _card_style(Color(0.95, 0.78, 0.30, 0.85) if is_rare else Color(0.22, 0.38, 0.54, 0.7)))
@@ -363,6 +461,7 @@ func _add_billet_row(ship_uid: String, role: String, off: Dictionary) -> void:
 	pc.add_child(hb)
 	var vb := VBoxContainer.new()
 	vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	vb.add_theme_constant_override("separation", 3)
 	hb.add_child(vb)
 	var grade := str(off.get("grade", "AVG"))
 	var cas := str(off.get("casualty", ""))
@@ -374,6 +473,9 @@ func _add_billet_row(ship_uid: String, role: String, off: Dictionary) -> void:
 	var rtag := " [%s]" % str(off.get("rarity", "Rare")) if is_rare else ""
 	var l_top := Label.new()
 	l_top.text = "%s: %s (%s)%s%s" % [role, str(off.get("name", "Vacant")), grade, rtag, cas_txt]
+	l_top.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l_top.custom_minimum_size = Vector2(10.0, 0.0)
+	l_top.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	l_top.add_theme_color_override("font_color", Color(1.0, 0.42, 0.42) if cas != "" else (_grade_color(grade) if not is_rare else Color(1.0, 0.88, 0.38)))
 	vb.add_child(l_top)
 	var detail_parts := PackedStringArray()
@@ -385,40 +487,58 @@ func _add_billet_row(ship_uid: String, role: String, off: Dictionary) -> void:
 			detail_parts.append("Drawback: %s" % str(off.get("drawback", "")))
 	else:
 		detail_parts.append(OfficerTraitsType.role_grade_effect(role, grade))
-		for tid in (off.get("traits", []) as Array):
-			var ti: Dictionary = OfficerTraitsType.trait_info(str(tid))
-			if not ti.is_empty():
-				detail_parts.append("Trait: %s (%s)" % [str(ti["name"]), str(ti["effect"])])
 	var l_sub := Label.new()
 	l_sub.text = "  ·  ".join(detail_parts)
 	l_sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l_sub.custom_minimum_size = Vector2(10.0, 0.0)
+	l_sub.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	l_sub.add_theme_font_size_override("font_size", 11)
 	l_sub.add_theme_color_override("font_color", Color(0.72, 0.82, 0.92))
 	vb.add_child(l_sub)
 
-	if role == "CO" and BuPersType.can_promote_captain(off):
-		var treas_p := float((state.empires[state.player_faction] as Dictionary).get("treasury", 0.0))
-		var prom_btn := Button.new()
-		prom_btn.text = "Promote RADM (%dCr)" % BuPersType.ADMIRAL_PROMOTION_COST_CR
-		prom_btn.modulate = Color(1.0, 0.88, 0.38)
-		prom_btn.disabled = treas_p < float(BuPersType.ADMIRAL_PROMOTION_COST_CR)
-		prom_btn.tooltip_text = "Promote %s to Rear Admiral (RADM, +12 Cr/yr salary). Moves to BuPers Reserve as a Fleet Admiral and installs an Acting CO aboard this ship." % str(off.get("name", "CO"))
-		var cap_oid_p := str(off.get("id", ""))
-		prom_btn.pressed.connect(func() -> void:
-			var res := BuPersType.promote_to_admiral(state, state.player_faction, cap_oid_p, ship_uid)
-			changed.emit(str(res.get("msg", "")))
-		)
-		hb.add_child(prom_btn)
+	var traits_arr: Array = off.get("traits", []) if typeof(off.get("traits", [])) == TYPE_ARRAY else []
+	var is_fl := BuPersType.is_fast_learner(off)
+	if not traits_arr.is_empty() or is_fl:
+		var badge_flow := HFlowContainer.new()
+		badge_flow.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		badge_flow.add_theme_constant_override("h_separation", 5)
+		badge_flow.add_theme_constant_override("v_separation", 4)
+		for tid in traits_arr:
+			badge_flow.add_child(_make_trait_badge(str(tid)))
+		if is_fl:
+			badge_flow.add_child(_make_fast_learner_badge(role))
+		vb.add_child(badge_flow)
 
-	if not bool(off.get("acting", false)) and not off.is_empty():
-		var rel_btn := Button.new()
-		rel_btn.text = "Relieve"
-		var cap_r := role
-		rel_btn.pressed.connect(func() -> void:
-			var res := BuPersType.unassign_officer(state, state.player_faction, ship_uid, cap_r)
-			changed.emit(str(res.get("msg", "")))
-		)
-		hb.add_child(rel_btn)
+	var can_prom := (role == "CO" and BuPersType.can_promote_captain(off))
+	var can_rel := (not bool(off.get("acting", false)) and not off.is_empty())
+	if can_prom or can_rel:
+		var act_col := VBoxContainer.new()
+		act_col.add_theme_constant_override("separation", 4)
+		act_col.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		hb.add_child(act_col)
+		if can_prom:
+			var treas_p := float((state.empires[state.player_faction] as Dictionary).get("treasury", 0.0))
+			var prom_btn := Button.new()
+			prom_btn.text = "Promote RADM (%dCr)" % BuPersType.ADMIRAL_PROMOTION_COST_CR
+			prom_btn.modulate = Color(1.0, 0.88, 0.38)
+			prom_btn.disabled = treas_p < float(BuPersType.ADMIRAL_PROMOTION_COST_CR)
+			var prom_prev: Dictionary = BuPersType.preview_admiral_promotion(off, ship_name)
+			prom_btn.tooltip_text = str(prom_prev.get("tooltip", ""))
+			var cap_oid_p := str(off.get("id", ""))
+			prom_btn.pressed.connect(func() -> void:
+				var res := BuPersType.promote_to_admiral(state, state.player_faction, cap_oid_p, ship_uid)
+				changed.emit(str(res.get("msg", "")))
+			)
+			act_col.add_child(prom_btn)
+		if can_rel:
+			var rel_btn := Button.new()
+			rel_btn.text = "Relieve"
+			var cap_r := role
+			rel_btn.pressed.connect(func() -> void:
+				var res := BuPersType.unassign_officer(state, state.player_faction, ship_uid, cap_r)
+				changed.emit(str(res.get("msg", "")))
+			)
+			act_col.add_child(rel_btn)
 
 
 func _add_flag_officer_card(fleet_id: String, bp: Dictionary) -> void:
@@ -436,6 +556,8 @@ func _add_flag_officer_card(fleet_id: String, bp: Dictionary) -> void:
 	top_hb.add_theme_constant_override("separation", 8)
 	vb.add_child(top_hb)
 	var hdr_lbl := Label.new()
+	hdr_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	hdr_lbl.custom_minimum_size = Vector2(10.0, 0.0)
 	hdr_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hdr_lbl.add_theme_font_size_override("font_size", 12)
 	if not adm.is_empty():
@@ -453,6 +575,8 @@ func _add_flag_officer_card(fleet_id: String, bp: Dictionary) -> void:
 		var sub_a := Label.new()
 		sub_a.text = "Doctrine Bonuses (%s): %s" % [str(flt["name"]), str(adm.get("doctrine_summary", ""))]
 		sub_a.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		sub_a.custom_minimum_size = Vector2(10.0, 0.0)
+		sub_a.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		sub_a.add_theme_font_size_override("font_size", 11)
 		sub_a.add_theme_color_override("font_color", Color(0.86, 0.92, 0.98))
 		vb.add_child(sub_a)
@@ -463,6 +587,9 @@ func _add_flag_officer_card(fleet_id: String, bp: Dictionary) -> void:
 		top_hb.add_child(hdr_lbl)
 		var sub_p := Label.new()
 		sub_p.text = "Flag courier from %s — %s · ETA %.1fd" % [str(pax_adm.get("origin_name", "?")), st_tag, float(pax_adm.get("eta_days", 0.0))]
+		sub_p.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		sub_p.custom_minimum_size = Vector2(10.0, 0.0)
+		sub_p.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		sub_p.add_theme_font_size_override("font_size", 11)
 		sub_p.add_theme_color_override("font_color", Color(0.82, 0.95, 1.0))
 		vb.add_child(sub_p)
@@ -480,6 +607,8 @@ func _add_flag_officer_card(fleet_id: String, bp: Dictionary) -> void:
 			var note_l := Label.new()
 			note_l.text = "Promote any fit VETERAN or ELITE Captain (100 Cr) to Rear Admiral, then assign from BuPers Reserve."
 			note_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			note_l.custom_minimum_size = Vector2(10.0, 0.0)
+			note_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			note_l.add_theme_font_size_override("font_size", 11)
 			note_l.add_theme_color_override("font_color", Color(0.70, 0.78, 0.86))
 			vb.add_child(note_l)
@@ -491,6 +620,7 @@ func _add_flag_officer_card(fleet_id: String, bp: Dictionary) -> void:
 			assign_row.add_theme_constant_override("separation", 6)
 			vb.add_child(assign_row)
 			var adm_opt := OptionButton.new()
+			adm_opt.clip_text = true
 			adm_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			var adm_ids: Array = []
 			for a_item in avail_adms:
@@ -525,6 +655,9 @@ func _refresh_reserve(bp: Dictionary) -> void:
 	if pool.is_empty():
 		var e := Label.new()
 		e.text = "No officers waiting in BuPers reserve. Recruit from the Academy desk below."
+		e.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		e.custom_minimum_size = Vector2(10.0, 0.0)
+		e.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		e.add_theme_font_size_override("font_size", 11)
 		e.add_theme_color_override("font_color", Color(0.62, 0.72, 0.82))
 		reserve_box.add_child(e)
@@ -538,9 +671,6 @@ func _refresh_reserve(bp: Dictionary) -> void:
 	var treas_r := float((state.empires[state.player_faction] as Dictionary).get("treasury", 0.0))
 	for item in pool:
 		var o: Dictionary = item
-		var hb := HBoxContainer.new()
-		hb.add_theme_constant_override("separation", 6)
-		reserve_box.add_child(hb)
 		var role_s := str(o.get("role", "CO"))
 		var is_adm := (role_s == "ADM")
 		var is_rare := str(o.get("character_id", "")) != ""
@@ -549,17 +679,41 @@ func _refresh_reserve(bp: Dictionary) -> void:
 		if off_sid == "" or not state.systems.has(off_sid):
 			off_sid = cap_home
 		var off_sname := str((state.systems.get(off_sid, {}) as Dictionary).get("name", off_sid))
+		var border_col := Color(1.0, 0.86, 0.36, 0.85) if (is_adm or is_rare) else Color(0.20, 0.36, 0.52, 0.68)
+		var card := PanelContainer.new()
+		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		card.add_theme_stylebox_override("panel", _card_style(border_col))
+		reserve_box.add_child(card)
+		var cv := VBoxContainer.new()
+		cv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		cv.add_theme_constant_override("separation", 4)
+		card.add_child(cv)
 		var lbl := Label.new()
+		lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		lbl.custom_minimum_size = Vector2(10.0, 0.0)
 		lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		var extra := ""
+		lbl.add_theme_font_size_override("font_size", 12)
+		var row2 := HFlowContainer.new()
+		row2.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row2.add_theme_constant_override("h_separation", 6)
+		row2.add_theme_constant_override("v_separation", 4)
 		if is_adm:
-			if cas == "wia":
-				extra = " (WIA %dmo)" % int(o.get("wia_months", 1))
-			lbl.text = "[RADM] %s (%s) @ %s%s" % [str(o["name"]), str(o.get("doctrine_label", "Flag")), off_sname, extra]
+			var adm_extra := " (WIA %dmo)" % int(o.get("wia_months", 1)) if cas == "wia" else ""
+			lbl.text = "[RADM] %s (%s) @ %s%s" % [str(o["name"]), str(o.get("doctrine_label", "Flag")), off_sname, adm_extra]
 			lbl.tooltip_text = str(o.get("doctrine_summary", ""))
-			lbl.add_theme_font_size_override("font_size", 12)
 			lbl.add_theme_color_override("font_color", Color(1.0, 0.48, 0.44) if cas != "" else Color(1.0, 0.88, 0.38))
-			hb.add_child(lbl)
+			cv.add_child(lbl)
+			var doc_sum := str(o.get("doctrine_summary", ""))
+			if doc_sum != "":
+				var dlbl := Label.new()
+				dlbl.text = doc_sum
+				dlbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+				dlbl.custom_minimum_size = Vector2(10.0, 0.0)
+				dlbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				dlbl.add_theme_font_size_override("font_size", 11)
+				dlbl.add_theme_color_override("font_color", Color(0.80, 0.88, 0.96))
+				cv.add_child(dlbl)
+			cv.add_child(row2)
 			var abtn := Button.new()
 			var needs_pax_a := (sel_sys_id != "" and off_sid != "" and off_sid != sel_sys_id)
 			abtn.text = "Assign Fleet (PAX)" if needs_pax_a else "Assign Fleet"
@@ -572,31 +726,35 @@ func _refresh_reserve(bp: Dictionary) -> void:
 				var res := BuPersType.assign_admiral_to_fleet(state, state.player_faction, cap_aid, cap_sfid)
 				changed.emit(str(res.get("msg", "")))
 			)
-			hb.add_child(abtn)
+			row2.add_child(abtn)
 			continue
+		var extra := ""
 		if is_rare:
 			extra = " [%s: %s]" % [str(o.get("rarity", "Rare")), str(o.get("perk", ""))]
-		elif not (o.get("traits", []) as Array).is_empty():
-			var ti: Dictionary = OfficerTraitsType.trait_info(str((o["traits"] as Array)[0]))
-			extra = " [%s]" % str(ti.get("name", ""))
 		if cas == "wia":
 			extra += " (WIA %dmo)" % int(o.get("wia_months", 1))
 		lbl.text = "[%s] %s (%s) @ %s%s" % [role_s, str(o["name"]), str(o["grade"]), off_sname, extra]
-		lbl.add_theme_font_size_override("font_size", 12)
-		lbl.add_theme_color_override("font_color", Color(1.0, 0.88, 0.38) if is_rare else _grade_color(str(o["grade"])))
-		hb.add_child(lbl)
+		lbl.add_theme_color_override("font_color", Color(1.0, 0.48, 0.44) if cas != "" else (Color(1.0, 0.88, 0.38) if is_rare else _grade_color(str(o["grade"]))))
+		cv.add_child(lbl)
+		cv.add_child(row2)
+		var r_traits: Array = o.get("traits", []) if typeof(o.get("traits", [])) == TYPE_ARRAY else []
+		for tid in r_traits:
+			row2.add_child(_make_trait_badge(str(tid)))
+		if BuPersType.is_fast_learner(o):
+			row2.add_child(_make_fast_learner_badge(role_s))
 		var cap_oid := str(o["id"])
 		if BuPersType.can_promote_captain(o):
 			var pbtn := Button.new()
 			pbtn.text = "Promote RADM (%dCr)" % BuPersType.ADMIRAL_PROMOTION_COST_CR
 			pbtn.modulate = Color(1.0, 0.88, 0.38)
 			pbtn.disabled = treas_r < float(BuPersType.ADMIRAL_PROMOTION_COST_CR)
-			pbtn.tooltip_text = "Promote %s to Rear Admiral (RADM, +12 Cr/yr salary) for fleet command." % str(o["name"])
+			var r_prev: Dictionary = BuPersType.preview_admiral_promotion(o, "", off_sname)
+			pbtn.tooltip_text = str(r_prev.get("tooltip", ""))
 			pbtn.pressed.connect(func() -> void:
 				var res := BuPersType.promote_to_admiral(state, state.player_faction, cap_oid, "")
 				changed.emit(str(res.get("msg", "")))
 			)
-			hb.add_child(pbtn)
+			row2.add_child(pbtn)
 		var btn := Button.new()
 		var needs_pax := (sel_sys_id != "" and off_sid != "" and off_sid != sel_sys_id)
 		btn.text = "Assign (PAX)" if needs_pax else "Assign"
@@ -606,7 +764,7 @@ func _refresh_reserve(bp: Dictionary) -> void:
 			var res := BuPersType.assign_officer_to_ship(state, state.player_faction, cap_oid, selected_ship_uid)
 			changed.emit(str(res.get("msg", "")))
 		)
-		hb.add_child(btn)
+		row2.add_child(btn)
 
 
 func _refresh_candidates(bp: Dictionary) -> void:
@@ -617,6 +775,9 @@ func _refresh_candidates(bp: Dictionary) -> void:
 	if cands.is_empty():
 		var e := Label.new()
 		e.text = "Academy desk cleared. Click Refresh or wait for next annual Naval Academy graduation."
+		e.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		e.custom_minimum_size = Vector2(10.0, 0.0)
+		e.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		e.add_theme_font_size_override("font_size", 11)
 		cand_box.add_child(e)
 		return
@@ -624,19 +785,26 @@ func _refresh_candidates(bp: Dictionary) -> void:
 		var c: Dictionary = item
 		var is_rare := str(c.get("character_id", "")) != ""
 		var cost := int(c.get("hire_cost", 55))
+		var c_role := str(c.get("role", "CO"))
 		var pc := PanelContainer.new()
+		pc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		pc.add_theme_stylebox_override("panel", _card_style(Color(0.95, 0.78, 0.30, 0.85) if is_rare else Color(0.20, 0.35, 0.50, 0.65)))
 		cand_box.add_child(pc)
 		var hb := HBoxContainer.new()
+		hb.add_theme_constant_override("separation", 8)
 		pc.add_child(hb)
 		var vb := VBoxContainer.new()
 		vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		vb.add_theme_constant_override("separation", 3)
 		hb.add_child(vb)
 		var t1 := Label.new()
 		t1.text = "[%s] %s (%s)%s — %d Cr/yr salary" % [
-			str(c["role"]), str(c["name"]), str(c["grade"]),
+			c_role, str(c["name"]), str(c["grade"]),
 			"  ★ %s CO" % str(c.get("rarity", "Rare")) if is_rare else "",
 			int(c.get("salary", 8))]
+		t1.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		t1.custom_minimum_size = Vector2(10.0, 0.0)
+		t1.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		t1.add_theme_font_size_override("font_size", 12)
 		t1.add_theme_color_override("font_color", Color(1.0, 0.88, 0.38) if is_rare else _grade_color(str(c["grade"])))
 		vb.add_child(t1)
@@ -644,18 +812,27 @@ func _refresh_candidates(bp: Dictionary) -> void:
 			var t2 := Label.new()
 			t2.text = "+ %s  |  - %s" % [str(c.get("perk", "")), str(c.get("drawback", ""))]
 			t2.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			t2.custom_minimum_size = Vector2(10.0, 0.0)
+			t2.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			t2.add_theme_font_size_override("font_size", 11)
 			t2.add_theme_color_override("font_color", Color(0.84, 0.90, 0.96))
 			vb.add_child(t2)
-		elif not (c.get("traits", []) as Array).is_empty():
-			var ti: Dictionary = OfficerTraitsType.trait_info(str((c["traits"] as Array)[0]))
-			var t2 := Label.new()
-			t2.text = "Trait: %s — %s" % [str(ti.get("name", "")), str(ti.get("effect", ""))]
-			t2.add_theme_font_size_override("font_size", 11)
-			t2.add_theme_color_override("font_color", Color(0.75, 0.86, 0.94))
-			vb.add_child(t2)
+		else:
+			var c_traits: Array = c.get("traits", []) if typeof(c.get("traits", [])) == TYPE_ARRAY else []
+			var c_fl := BuPersType.is_fast_learner(c)
+			if not c_traits.is_empty() or c_fl:
+				var c_flow := HFlowContainer.new()
+				c_flow.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				c_flow.add_theme_constant_override("h_separation", 5)
+				c_flow.add_theme_constant_override("v_separation", 4)
+				for tid in c_traits:
+					c_flow.add_child(_make_trait_badge(str(tid)))
+				if c_fl:
+					c_flow.add_child(_make_fast_learner_badge(c_role))
+				vb.add_child(c_flow)
 		var hbtn := Button.new()
 		hbtn.text = "Recruit (%d Cr)" % cost
+		hbtn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		hbtn.disabled = treas < float(cost)
 		var cap_cid := str(c["id"])
 		hbtn.pressed.connect(func() -> void:

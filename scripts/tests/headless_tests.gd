@@ -63,6 +63,10 @@ const VictoryModalType = preload("res://scripts/strategic/ui/victory_modal.gd")
 const FleetOrgModalType = preload("res://scripts/strategic/ui/fleet_org_modal.gd")
 const ShipCardType = preload("res://scripts/ui/ship_card.gd")
 const SalvoCardType = preload("res://scripts/ui/salvo_card.gd")
+const PauseMenuOverlayType = preload("res://scripts/ui/pause_menu_overlay.gd")
+const FloatingPanelType = preload("res://scripts/ui/floating_panel.gd")
+const StrategicIconsType = preload("res://scripts/strategic/ui/strategic_icons.gd")
+const BuPersPanelType = preload("res://scripts/strategic/ui/bupers_panel.gd")
 
 # ContactManager.Quality values, copied so the test does not depend on enum access through preload.
 const Q_UNDETECTED := 0
@@ -138,6 +142,7 @@ func _initialize() -> void:
 	_test_build_120_pod_layers_and_convoy_quests()
 	_test_build_121_war_audio_qships_and_fiscal_crisis()
 	_test_build_122_pd_audio_fleet_ops_and_admirals()
+	_test_build_123_pause_menu_collapsible_and_bupers_ux()
 	print("Headless tests: %d passed, %d failed." % [passes, failures])
 	quit(1 if failures > 0 else 0)
 
@@ -2717,6 +2722,113 @@ func _test_build_122_pd_audio_fleet_ops_and_admirals() -> void:
 	var adm_re: Dictionary = (st_122re.fleets["flt_2"] as Dictionary).get("admiral", {})
 	_check(str(adm_re.get("id", "")) == cap0_id and str(adm_re.get("doctrine", "")) == "offensive",
 		"Build 122 Save/Load: assigned Fleet Admiral & Doctrine survive JSON round-trip intact")
+
+
+func _test_build_123_pause_menu_collapsible_and_bupers_ux() -> void:
+	# 1. Track 1: Unified ESC / Hamburger Pause Menu Overlay
+	var pm := PauseMenuOverlayType.new()
+	pm._ready()
+	_check(not PauseMenuOverlayType.is_open(),
+		"Build 123 PauseMenu: starts closed with is_open() == false")
+	pm.open_menu("strategic", true)
+	_check(PauseMenuOverlayType.is_open() and pm.visible and not pm.save_btn.disabled,
+		"Build 123 PauseMenu: opens in strategic mode with Save enabled and is_open() == true")
+	pm._on_exit_pressed()
+	_check(pm._exit_armed and pm.exit_btn.text.find("Confirm") >= 0,
+		"Build 123 PauseMenu: first Exit click arms two-click safety confirmation instead of quitting immediately")
+	pm.close_menu(false)
+	_check(not PauseMenuOverlayType.is_open() and not pm.visible and not pm._exit_armed,
+		"Build 123 PauseMenu: close_menu resets is_open() and disarms exit confirmation")
+	pm.open_menu("tactical", false)
+	_check(pm.save_btn.disabled and pm.subtitle_lbl.text.find("TACTICAL") >= 0,
+		"Build 123 PauseMenu: tactical skirmish mode disables campaign Save and updates subtitle")
+	pm.close_menu(false)
+	pm.free()
+
+	# 2. Track 2: Collapsible FloatingPanel preserves expanded height across collapse -> expand
+	var fp := FloatingPanelType.new()
+	var fp_body := VBoxContainer.new()
+	fp.setup("test_b123_panel", "TEST PANEL", Color(0.55, 0.88, 1.0), fp_body, Vector2(10.0, 60.0), 300.0, [], 340.0)
+	_check(fp.size.y >= 339.0 and not fp.minimized,
+		"Build 123 FloatingPanel: initializes at full requested height (340px)")
+	fp.set_minimized(true)
+	_check(fp.minimized and fp.expanded_h >= 339.0 and fp._min_btn.text == "▸",
+		"Build 123 FloatingPanel: collapsing captures expanded_h and switches toggle glyph to expand arrow")
+	fp.set_minimized(false)
+	_check(not fp.minimized and fp.size.y >= 339.0 and fp._min_btn.text == "▾",
+		"Build 123 FloatingPanel: expanding restores exact saved height without squashing to 70px")
+	fp.free()
+
+	# 3. Track 3A: Officer Trait Icon + Value Badges & Procedural Icons
+	var all_badges_ok := true
+	for tid in OfficerTraitsType.OFFICER_TRAITS.keys():
+		var bi: Dictionary = OfficerTraitsType.trait_badge_info(str(tid))
+		var icon_tex := StrategicIconsType.get_icon(str(bi.get("icon", "")), Color.WHITE)
+		if bi.is_empty() or str(bi.get("value", "")) == "" or str(bi.get("stat_label", "")) == "" or icon_tex == null:
+			all_badges_ok = false
+			break
+	var pot_tex := StrategicIconsType.get_icon("trait_potential", Color(0.45, 0.96, 1.0))
+	_check(all_badges_ok and pot_tex != null,
+		"Build 123 BuPers Badges: all 11 officer traits have valid icon+value badge metadata and procedural icons")
+
+	# 4. Track 3B: Blank-Slate (Fast Learner) Officer Growth Advantage
+	var blank_tac := {"id": "o_bl", "name": "Blank Tac", "role": "TAC", "grade": "AVG", "traits": [], "xp": 0, "battles": 0, "casualty": "", "character_id": "", "acting": false, "entourage": false}
+	var traited_tac := {"id": "o_tr", "name": "Traited Tac", "role": "TAC", "grade": "AVG", "traits": ["sharp_salvo"], "xp": 0, "battles": 0, "casualty": "", "character_id": "", "acting": false, "entourage": false}
+	var poor_tac := {"id": "o_pr", "name": "Poor Tac", "role": "TAC", "grade": "POOR", "traits": [], "xp": 0, "battles": 0, "casualty": "", "character_id": "", "acting": false, "entourage": false}
+	_check(BuPersType.is_fast_learner(blank_tac) and not BuPersType.is_fast_learner(traited_tac) and not BuPersType.is_fast_learner(poor_tac),
+		"Build 123 BuPers Fast Learner: un-traited AVG/VETERAN officers qualify; pre-traited and POOR officers do not")
+
+	var st := StrategicStateType.new()
+	st.new_campaign("manticore", 1905)
+	var test_ship := {
+		"uid": "sh_b123",
+		"name": "HMS Vanguard",
+		"captain": {"id": "c_bl", "name": "Blank Cap", "role": "CO", "grade": "AVG", "personality": "steady", "traits": [], "xp": 0, "battles": 0, "casualty": "", "character_id": "", "acting": false, "entourage": false},
+		"officers": {
+			"TAC": blank_tac.duplicate(true),
+			"EWO": traited_tac.duplicate(true),
+		},
+	}
+	(test_ship["officers"] as Dictionary)["EWO"]["role"] = "EWO"
+	(test_ship["officers"] as Dictionary)["EWO"]["traits"] = ["ghost_weaver"]
+	BuPersType.award_post_battle_officer_growth(st, test_ship, true, true)
+	var bl_after: Dictionary = (test_ship["officers"] as Dictionary)["TAC"]
+	var tr_after: Dictionary = (test_ship["officers"] as Dictionary)["EWO"]
+	_check(int(bl_after["xp"]) == 4 and int(tr_after["xp"]) == 3 and int(bl_after["battles"]) == 1,
+		"Build 123 BuPers Fast Learner: blank-slate officer receives +1 bonus combat XP (4 vs 3) on victory")
+
+	# Verify statistical trait gain rate across 40 battles: blank-slate earns traits reliably faster
+	var bl_earned := 0
+	var tr_earned := 0
+	for k in range(40):
+		var s_bl := {"uid": "sb_%d" % k, "name": "HMS T", "captain": {}, "officers": {"ATO": {"id": "b_%d" % k, "name": "A", "role": "ATO", "grade": "AVG", "traits": [], "xp": 0, "battles": 0, "casualty": "", "character_id": ""}}}
+		var s_tr := {"uid": "st_%d" % k, "name": "HMS T", "captain": {}, "officers": {"ATO": {"id": "t_%d" % k, "name": "B", "role": "ATO", "grade": "AVG", "traits": ["quick_lock"], "xp": 0, "battles": 0, "casualty": "", "character_id": ""}}}
+		BuPersType.award_post_battle_officer_growth(st, s_bl, true, false)
+		BuPersType.award_post_battle_officer_growth(st, s_tr, true, false)
+		if ((s_bl["officers"] as Dictionary)["ATO"]["traits"] as Array).size() > 0:
+			bl_earned += 1
+		if ((s_tr["officers"] as Dictionary)["ATO"]["traits"] as Array).size() > 1:
+			tr_earned += 1
+	_check(bl_earned > tr_earned and bl_earned >= 8,
+		"Build 123 BuPers Fast Learner: blank-slate officers acquire new traits faster in battle (%d vs %d in 40 trials)" % [bl_earned, tr_earned])
+
+	# 5. Track 3C: RADM Promotion Preview (non-mutating) & Crew Drill Preview
+	var vet_co := {"id": "co_p1", "name": "Sarah Vance", "role": "CO", "grade": "VETERAN", "personality": "honourable", "salary": 14, "character_id": "", "casualty": "", "acting": false, "entourage": false}
+	var prev := BuPersType.preview_admiral_promotion(vet_co, "HMS Fearless", "Manticore")
+	_check(bool(prev["ok"]) and str(vet_co["role"]) == "CO" and int(vet_co["salary"]) == 14 and str(prev["doctrine_label"]) == "Wall of Battle" and int(prev["new_salary"]) == 26 and str(prev["tooltip"]).find("Wall of Battle") >= 0 and str(prev["tooltip"]).find("HMS Fearless") >= 0,
+		"Build 123 BuPers Preview: preview_admiral_promotion computes exact RADM doctrine, salary & bonuses without mutating source CO")
+	var drill_tip := BuPersType.preview_crew_drill("AVG")
+	_check(drill_tip.find("VETERAN") >= 0 and drill_tip.find("115") >= 0,
+		"Build 123 BuPers Preview: preview_crew_drill displays before/after crew grade stats and cost")
+
+	# 6. Track 3D: BuPersPanel wrapped Officer Reserve (no horizontal scroll)
+	var bp_ui := BuPersPanelType.new()
+	bp_ui._ready()
+	bp_ui.refresh(st)
+	var reserve_sc: ScrollContainer = bp_ui.reserve_box.get_parent() as ScrollContainer
+	_check(reserve_sc != null and reserve_sc.horizontal_scroll_mode == ScrollContainer.SCROLL_MODE_DISABLED and bp_ui.reserve_box.get_child_count() > 0,
+		"Build 123 BuPers UI: Officer Reserve disables horizontal scrolling and renders wrapped officer cards cleanly")
+	bp_ui.free()
 
 
 

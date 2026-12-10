@@ -19,6 +19,7 @@ const ConquestSystemType = preload("res://scripts/strategic/conquest_system.gd")
 const MinorPolitiesType = preload("res://scripts/strategic/minor_polities.gd")
 const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
 const SettingsOverlayType = preload("res://scripts/ui/settings_overlay.gd")
+const PauseMenuOverlayType = preload("res://scripts/ui/pause_menu_overlay.gd")
 const FloatingPanelType = preload("res://scripts/ui/floating_panel.gd")
 const ShipDossierModalType = preload("res://scripts/strategic/ui/ship_dossier_modal.gd")
 const VictoryModalType = preload("res://scripts/strategic/ui/victory_modal.gd")
@@ -31,6 +32,7 @@ signal command_battle_requested(encounter: Dictionary)
 signal main_menu_requested()
 signal quick_tactical_requested()
 signal settings_requested()
+signal pause_menu_requested()
 
 var state: StrategicStateType
 var cam_world := Vector2.ZERO
@@ -349,42 +351,13 @@ func _build_hud() -> void:
 		top_row.add_child(sb_btn)
 		speed_btns[sp_val] = sb_btn
 
-	var save_btn := Button.new()
-	save_btn.icon = StrategicIconsType.get_icon("save", Color(0.55, 1.0, 0.72))
-	save_btn.tooltip_text = "Save Strategic Campaign"
-	save_btn.pressed.connect(func() -> void:
-		if state != null and state.save_to_disk():
-			_show_toast("Strategic campaign saved.")
-	)
-	top_row.add_child(save_btn)
-
-	var skirm_btn := Button.new()
-	skirm_btn.icon = StrategicIconsType.get_icon("skirmish", Color(1.0, 0.86, 0.42))
-	skirm_btn.tooltip_text = "Quick Tactical Skirmish / Scenario Picker"
-	skirm_btn.pressed.connect(func() -> void:
-		sim_paused = true
-		quick_tactical_requested.emit()
-	)
-	top_row.add_child(skirm_btn)
-
-	var settings_btn := Button.new()
-	settings_btn.icon = StrategicIconsType.get_icon("settings", Color(0.68, 0.90, 1.0))
-	settings_btn.tooltip_text = "Display & UI Settings (Adjust Text Size)"
-	settings_btn.pressed.connect(func() -> void:
-		sim_paused = true
-		_update_speed_buttons()
-		settings_requested.emit()
-	)
-	top_row.add_child(settings_btn)
-
 	var menu_btn := Button.new()
 	menu_btn.icon = StrategicIconsType.get_icon("menu", Color(0.84, 0.90, 0.96))
-	menu_btn.tooltip_text = "Save & Return to Main Menu"
+	menu_btn.tooltip_text = "Game Menu (ESC) — Save, Load, Settings, Quick Skirmish, Main Menu, Exit"
 	menu_btn.pressed.connect(func() -> void:
 		sim_paused = true
-		if state != null:
-			state.save_to_disk()
-		main_menu_requested.emit()
+		_update_speed_buttons()
+		pause_menu_requested.emit()
 	)
 	top_row.add_child(menu_btn)
 
@@ -713,7 +686,8 @@ func _is_modal_blocking() -> bool:
 		or (ship_dossier != null and ship_dossier.visible) \
 		or (fleet_org_modal != null and fleet_org_modal.visible) \
 		or (victory_modal != null and victory_modal.visible) \
-		or SettingsOverlayType.is_open()
+		or SettingsOverlayType.is_open() \
+		or PauseMenuOverlayType.is_open()
 
 
 func _apply_responsive_layout(force: bool = false) -> void:
@@ -1092,19 +1066,27 @@ func _process(delta: float) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if not visible or state == null:
 		return
-	if SettingsOverlayType.is_open():
+	if SettingsOverlayType.is_open() or PauseMenuOverlayType.is_open():
 		return
 	if ship_dossier != null and ship_dossier.visible:
 		return
 	if fleet_org_modal != null and fleet_org_modal.visible:
+		return
+	if victory_modal != null and victory_modal.visible:
 		return
 	var focus_owner := get_viewport().gui_get_focus_owner()
 	if focus_owner is LineEdit or focus_owner is TextEdit:
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		var kev: InputEventKey = event
-		if kev.keycode == KEY_ESCAPE and bureau_drawer != null and bureau_drawer.visible:
-			bureau_drawer.close_drawer()
+		if kev.keycode == KEY_ESCAPE:
+			if bureau_drawer != null and bureau_drawer.visible:
+				bureau_drawer.close_drawer()
+				get_viewport().set_input_as_handled()
+				return
+			sim_paused = true
+			_update_speed_buttons()
+			pause_menu_requested.emit()
 			get_viewport().set_input_as_handled()
 			return
 		if _is_modal_blocking():

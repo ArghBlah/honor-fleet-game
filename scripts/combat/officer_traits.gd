@@ -71,6 +71,20 @@ const ROLE_TRAIT_POOLS := {
 	"ENG": ["miracle_worker", "cautious_eng"],
 }
 
+const TRAIT_BADGE_META := {
+	"sharp_salvo": {"icon": "trait_salvo", "value": "-1", "stat_label": "MQL"},
+	"hesitant_tac": {"icon": "trait_salvo", "value": "+1", "stat_label": "MQL"},
+	"ghost_weaver": {"icon": "trait_ecm", "value": "+1", "stat_label": "ECM"},
+	"noisy_array": {"icon": "trait_ecm", "value": "-1", "stat_label": "ECM"},
+	"quick_lock": {"icon": "trait_lock", "value": "-0.5s", "stat_label": "Lock"},
+	"steady_track": {"icon": "trait_pd", "value": "+0.5", "stat_label": "PD"},
+	"tunnel_vision": {"icon": "trait_lock", "value": "+0.5s", "stat_label": "Lock"},
+	"born_helmsman": {"icon": "trait_helm", "value": "-15%", "stat_label": "Roll"},
+	"heavy_handed": {"icon": "trait_helm", "value": "+15%", "stat_label": "Roll"},
+	"miracle_worker": {"icon": "trait_dc", "value": "+1", "stat_label": "DC"},
+	"cautious_eng": {"icon": "trait_dc", "value": "-1", "stat_label": "DC"},
+}
+
 # ---------- 2. Named Rare / Legendary Commanding Officers (Characters) ----------
 # Each named character brings a signature perk AND a real tactical or staffing drawback.
 const RARE_CHARACTERS := {
@@ -145,6 +159,24 @@ const GRADE_ORDER := ["POOR", "AVG", "VETERAN", "ELITE"]
 
 static func trait_info(trait_id: String) -> Dictionary:
 	return OFFICER_TRAITS.get(trait_id, {})
+
+
+static func trait_badge_info(trait_id: String) -> Dictionary:
+	if not OFFICER_TRAITS.has(trait_id):
+		return {}
+	var base: Dictionary = OFFICER_TRAITS[trait_id]
+	var meta: Dictionary = TRAIT_BADGE_META.get(trait_id, {})
+	return {
+		"id": trait_id,
+		"name": str(base.get("name", trait_id)),
+		"role": str(base.get("role", "")),
+		"good": bool(base.get("good", false)),
+		"effect": str(base.get("effect", "")),
+		"how": str(base.get("how", "")),
+		"icon": str(meta.get("icon", "trait_salvo")),
+		"value": str(meta.get("value", "")),
+		"stat_label": str(meta.get("stat_label", "")),
+	}
 
 
 static func character_info(char_id: String) -> Dictionary:

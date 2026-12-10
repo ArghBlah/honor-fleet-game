@@ -1,0 +1,256 @@
+# Build 123: Unified ESC / Hamburger (☰) Pause & Game Menu Overlay for 4X Strategic & Tactical modes.
+class_name PauseMenuOverlay
+extends Control
+
+const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
+const StrategicStateType = preload("res://scripts/strategic/strategic_state.gd")
+
+signal resumed()
+signal save_requested()
+signal load_requested()
+signal settings_requested()
+signal quick_skirmish_requested()
+signal main_menu_requested()
+signal exit_requested()
+
+static var _open_count := 0
+
+var _counted_open := false
+var _exit_armed := false
+var _current_mode := "strategic"
+var _can_save := false
+
+var subtitle_lbl: Label
+var status_lbl: Label
+var resume_btn: Button
+var save_btn: Button
+var load_btn: Button
+var settings_btn: Button
+var skirmish_btn: Button
+var main_menu_btn: Button
+var exit_btn: Button
+
+
+func _init() -> void:
+	visible = false
+	mouse_filter = Control.MOUSE_FILTER_STOP
+	set_anchors_preset(Control.PRESET_FULL_RECT)
+
+
+func _ready() -> void:
+	_build_ui()
+
+
+static func is_open() -> bool:
+	return _open_count > 0
+
+
+func _sync_open_count() -> void:
+	if visible and not _counted_open:
+		_counted_open = true
+		_open_count += 1
+	elif not visible and _counted_open:
+		_counted_open = false
+		_open_count = maxi(0, _open_count - 1)
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_VISIBILITY_CHANGED:
+		_sync_open_count()
+		if not visible:
+			_exit_armed = false
+	elif what == NOTIFICATION_PREDELETE or what == NOTIFICATION_EXIT_TREE:
+		if _counted_open:
+			_counted_open = false
+			_open_count = maxi(0, _open_count - 1)
+
+
+func _card_style(bg: Color, border: Color) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = bg
+	sb.border_color = border
+	sb.set_border_width_all(2)
+	sb.set_corner_radius_all(6)
+	sb.content_margin_left = 22.0
+	sb.content_margin_right = 22.0
+	sb.content_margin_top = 18.0
+	sb.content_margin_bottom = 18.0
+	return sb
+
+
+func _build_ui() -> void:
+	var dim := ColorRect.new()
+	dim.color = Color(0.01, 0.015, 0.03, 0.76)
+	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	add_child(dim)
+
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	add_child(center)
+
+	var card := PanelContainer.new()
+	card.custom_minimum_size = Vector2(440.0, 0.0)
+	card.add_theme_stylebox_override("panel", _card_style(Color(0.03, 0.052, 0.095, 0.98), Color(0.35, 0.74, 0.96, 0.92)))
+	center.add_child(card)
+
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 10)
+	card.add_child(vb)
+
+	var title_l := Label.new()
+	title_l.text = "GAME MENU"
+	title_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title_l.add_theme_font_size_override("font_size", 22)
+	title_l.add_theme_color_override("font_color", Color(0.55, 0.92, 1.0))
+	vb.add_child(title_l)
+
+	subtitle_lbl = Label.new()
+	subtitle_lbl.text = "4X STRATEGIC CAMPAIGN  ·  PAUSED"
+	subtitle_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	subtitle_lbl.add_theme_font_size_override("font_size", 12)
+	subtitle_lbl.add_theme_color_override("font_color", Color(0.70, 0.82, 0.94))
+	vb.add_child(subtitle_lbl)
+
+	status_lbl = Label.new()
+	status_lbl.text = ""
+	status_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	status_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	status_lbl.add_theme_font_size_override("font_size", 12)
+	status_lbl.add_theme_color_override("font_color", Color(0.45, 1.0, 0.72))
+	status_lbl.visible = false
+	vb.add_child(status_lbl)
+
+	vb.add_child(HSeparator.new())
+
+	resume_btn = _make_menu_button("Resume  (ESC)", Color(0.48, 1.0, 0.74), "Close this menu and return to the game.")
+	resume_btn.pressed.connect(func() -> void: close_menu())
+	vb.add_child(resume_btn)
+
+	save_btn = _make_menu_button("Save Campaign", Color(0.55, 0.95, 0.78), "Save your active 4X strategic campaign to disk.")
+	save_btn.pressed.connect(func() -> void:
+		_disarm_exit()
+		save_requested.emit()
+	)
+	vb.add_child(save_btn)
+
+	load_btn = _make_menu_button("Load Campaign", Color(0.62, 0.90, 1.0), "Load your last saved 4X strategic campaign.")
+	load_btn.pressed.connect(func() -> void:
+		_disarm_exit()
+		load_requested.emit()
+	)
+	vb.add_child(load_btn)
+
+	settings_btn = _make_menu_button("Settings  (Text Size & Audio)", Color(0.72, 0.90, 1.0), "Adjust UI text scale, SFX volume, and audition war audio.")
+	settings_btn.pressed.connect(func() -> void:
+		_disarm_exit()
+		settings_requested.emit()
+	)
+	vb.add_child(settings_btn)
+
+	skirmish_btn = _make_menu_button("Quick Skirmish / Scenario Picker", Color(1.0, 0.88, 0.44), "Jump to standalone tactical battles and set-piece scenarios.")
+	skirmish_btn.pressed.connect(func() -> void:
+		_disarm_exit()
+		close_menu(false)
+		quick_skirmish_requested.emit()
+	)
+	vb.add_child(skirmish_btn)
+
+	vb.add_child(HSeparator.new())
+
+	main_menu_btn = _make_menu_button("Main Menu", Color(0.86, 0.90, 0.96), "Return to the startup launcher (active 4X campaigns auto-save).")
+	main_menu_btn.pressed.connect(func() -> void:
+		_disarm_exit()
+		close_menu(false)
+		main_menu_requested.emit()
+	)
+	vb.add_child(main_menu_btn)
+
+	exit_btn = _make_menu_button("Exit to Desktop", Color(1.0, 0.56, 0.52), "Quit Honor Fleet (requires a second click to confirm).")
+	exit_btn.pressed.connect(_on_exit_pressed)
+	vb.add_child(exit_btn)
+
+
+func _make_menu_button(label_text: String, tint: Color, tip: String) -> Button:
+	var b := Button.new()
+	b.text = label_text
+	b.tooltip_text = tip
+	b.custom_minimum_size = Vector2(0.0, 38.0)
+	b.add_theme_font_size_override("font_size", 14)
+	b.add_theme_color_override("font_color", tint)
+	return b
+
+
+func _disarm_exit() -> void:
+	_exit_armed = false
+	if exit_btn != null:
+		exit_btn.text = "Exit to Desktop"
+		exit_btn.add_theme_color_override("font_color", Color(1.0, 0.56, 0.52))
+
+
+func _on_exit_pressed() -> void:
+	if not _exit_armed:
+		_exit_armed = true
+		exit_btn.text = "Click Again to Confirm Exit"
+		exit_btn.add_theme_color_override("font_color", Color(1.0, 0.34, 0.34))
+		set_status("Active 4X campaigns auto-save before exiting. Click again to quit.", Color(1.0, 0.84, 0.44))
+		return
+	_disarm_exit()
+	exit_requested.emit()
+
+
+func set_status(msg: String, col: Color = Color(0.45, 1.0, 0.72)) -> void:
+	if status_lbl == null:
+		return
+	status_lbl.text = msg
+	status_lbl.add_theme_color_override("font_color", col)
+	status_lbl.visible = (msg != "")
+
+
+func refresh_state() -> void:
+	if subtitle_lbl == null:
+		return
+	if _current_mode == "tactical":
+		subtitle_lbl.text = "TACTICAL BATTLE  ·  PAUSED"
+	else:
+		subtitle_lbl.text = "4X STRATEGIC CAMPAIGN  ·  PAUSED"
+	save_btn.disabled = not _can_save
+	if _can_save:
+		save_btn.tooltip_text = "Save your active 4X strategic campaign to disk."
+	else:
+		save_btn.tooltip_text = "No active 4X strategic campaign to save in standalone skirmish mode."
+	var info: Dictionary = StrategicStateType.save_summary()
+	if info.is_empty():
+		load_btn.disabled = true
+		load_btn.text = "Load Campaign  (No Save)"
+		load_btn.tooltip_text = "No saved 4X strategic campaign found on disk."
+	else:
+		load_btn.disabled = false
+		load_btn.text = "Load Campaign  (%s)" % str(info.get("date", "Saved"))
+		load_btn.tooltip_text = "Reload saved %s campaign (%s · %d Fleets)." % [
+			str(info.get("faction_name", "Campaign")), str(info.get("date", "")), int(info.get("fleets", 0))]
+
+
+func open_menu(mode: String = "strategic", can_save: bool = true) -> void:
+	_current_mode = mode
+	_can_save = can_save
+	_disarm_exit()
+	set_status("")
+	refresh_state()
+	visible = true
+	_sync_open_count()
+	GameSettingsType.apply_scale_to_tree(self)
+
+
+func close_menu(emit_resume: bool = true) -> void:
+	_disarm_exit()
+	visible = false
+	_sync_open_count()
+	if emit_resume:
+		resumed.emit()
+
+
+func _gui_input(event: InputEvent) -> void:
+	if not visible:
+		return
+	if event is InputEventMouseButton or event is InputEventMouseMotion or event is InputEventKey:
+		accept_event()
