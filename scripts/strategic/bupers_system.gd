@@ -29,6 +29,7 @@ const OFFICER_HIRE_COST := {"POOR": 25, "AVG": 55, "VETERAN": 110, "ELITE": 190}
 const OFFICER_ANNUAL_SALARY := {"POOR": 4, "AVG": 8, "VETERAN": 14, "ELITE": 22}
 const REFRESH_CANDIDATES_COST := 35
 const CANDIDATE_POOL_SIZE := 5
+const ADMIRAL_PROMOTION_COST_CR := 100
 
 
 static func _logistics_convoys(state):
@@ -127,6 +128,8 @@ static func ensure_empire_bupers(state, faction_id: String) -> Dictionary:
 			var lsid := str(od.get("location_sys_id", ""))
 			if lsid == "" or not state.systems.has(lsid):
 				od["location_sys_id"] = def_loc
+			if str(od.get("role", "")) == "ADM" and str(od.get("doctrine", "")) == "":
+				build_admiral_doctrine(od)
 	for c_item in (bp["candidate_pool"] as Array):
 		if typeof(c_item) == TYPE_DICTIONARY:
 			var cd: Dictionary = c_item
@@ -394,6 +397,8 @@ static func assign_officer_to_ship(state, faction_id: String, officer_id: String
 	if off_idx < 0:
 		return {"ok": false, "msg": "Officer not found in BuPers reserve."}
 	var off: Dictionary = pool[off_idx]
+	if str(off.get("role", "")) == "ADM":
+		return {"ok": false, "msg": "Rear Admirals command fleets rather than individual warships — assign them as Fleet Admiral."}
 	if str(off.get("casualty", "")) != "":
 		return {"ok": false, "msg": "%s is currently %s and unfit for duty." % [str(off["name"]), str(off["casualty"]).to_upper()]}
 	var loc := find_ship_by_uid(state, faction_id, ship_uid)
@@ -582,6 +587,21 @@ static func handle_pax_ambush_loss(state, convoy: Dictionary) -> void:
 				var cap_n := str((state.systems.get(cap_sys, {}) as Dictionary).get("name", cap_sys))
 				state.add_log("BuPers PAX AMBUSHED: %s destroyed — %s (%s) rescued via escape pod WIA (4 mo recovery at %s)!" % [
 					cname, str(off.get("name", "Officer")), str(off.get("role", "")), cap_n], "alert")
+	elif kind == "admiral_transfer":
+		var adm: Dictionary = (convoy.get("officer_data", {}) as Dictionary).duplicate(true)
+		if adm.is_empty():
+			return
+		var cap_sys_a := capital_of(state, fid)
+		build_admiral_doctrine(adm)
+		adm["location_sys_id"] = cap_sys_a
+		adm["casualty"] = "wia"
+		adm["wia_months"] = 4
+		var bp_a := ensure_empire_bupers(state, fid)
+		(bp_a["officer_pool"] as Array).append(adm)
+		if fid == str(state.player_faction):
+			var cap_na := str((state.systems.get(cap_sys_a, {}) as Dictionary).get("name", cap_sys_a))
+			state.add_log("BuPers PAX AMBUSHED: %s destroyed — RADM %s rescued via escape pod WIA (4 mo recovery at %s)!" % [
+				cname, str(adm.get("name", "Admiral")), cap_na], "alert")
 	elif kind == "crew_transfer":
 		var lost_c := int(convoy.get("crew", 0))
 		var emp: Dictionary = state.empires[fid]
@@ -699,6 +719,9 @@ static func monthly_tick(state) -> void:
 			var flt: Dictionary = state.fleets[flt_id]
 			if str(flt.get("faction", "")) != fid:
 				continue
+			var flt_adm: Dictionary = flt.get("admiral", {})
+			if not flt_adm.is_empty():
+				_tick_wia_officer(flt_adm, state, fid, str(flt.get("name", "Fleet")))
 			for sh in (flt.get("ships", []) as Array):
 				_tick_wia_officer((sh as Dictionary).get("captain", {}), state, fid, str(sh["name"]))
 				var offs: Dictionary = (sh as Dictionary).get("officers", {})
@@ -833,6 +856,10 @@ static func annual_payroll(state, faction_id: String) -> Dictionary:
 		var flt: Dictionary = state.fleets[flt_id]
 		if str(flt.get("faction", "")) != faction_id:
 			continue
+		var flt_adm: Dictionary = flt.get("admiral", {})
+		if not flt_adm.is_empty() and str(flt_adm.get("casualty", "")) != "kia" and not bool(flt_adm.get("acting", false)):
+			off_cr += int(flt_adm.get("salary", 20))
+			off_cnt += 1
 		for sh in (flt.get("ships", []) as Array):
 			var cap: Dictionary = (sh as Dictionary).get("captain", {})
 			if not cap.is_empty() and str(cap.get("casualty", "")) != "kia" and not bool(cap.get("acting", false)):
@@ -849,4 +876,350 @@ static func annual_payroll(state, faction_id: String) -> Dictionary:
 		"academy_cr": acad_cr,
 		"total_cr": off_cr + acad_cr,
 		"officer_count": off_cnt,
+	}
+
+
+static func build_admiral_doctrine(off: Dictionary) -> Dictionary:
+	var pers := str(off.get("personality", "steady")).to_lower()
+	var doc_id := "wall"
+	match pers:
+		"glory", "hardline":
+			doc_id = "offensive"
+		"steady", "honourable":
+			doc_id = "wall"
+		"cautious":
+			doc_id = "maneuver"
+		"compassionate":
+			doc_id = "logistics"
+		_:
+			var existing_doc := str(off.get("doctrine", ""))
+			if existing_doc == "offensive" or existing_doc == "wall" or existing_doc == "maneuver" or existing_doc == "logistics":
+				doc_id = existing_doc
+	var is_boosted := (str(off.get("grade", "")) == "ELITE") or (str(off.get("character_id", "")) != "")
+	var doc_label := "Wall of Battle"
+	var doc_summary := ""
+	var mql_b := 0
+	var siege_m := 1.0
+	var combat_m := 1.04
+	var pd_b := 0.0
+	var transit_m := 1.0
+	var sensor_m := 1.0
+	var dc_b := 1.0
+	var cas_m := 1.0
+	match doc_id:
+		"offensive":
+			doc_label = "Offensive Strike"
+			mql_b = -1
+			siege_m = 1.20 if is_boosted else 1.15
+			combat_m = 1.04
+			doc_summary = "MQL -1 · Siege +%d%% · Fleet Power +4%%" % [20 if is_boosted else 15]
+		"wall":
+			doc_label = "Wall of Battle"
+			combat_m = 1.16 if is_boosted else 1.12
+			pd_b = 1.3 if is_boosted else 1.0
+			doc_summary = "Fleet Power +%d%% · PD +%s" % [16 if is_boosted else 12, "1.3" if is_boosted else "1.0"]
+		"maneuver":
+			doc_label = "Maneuver Warfare"
+			transit_m = 1.16 if is_boosted else 1.12
+			sensor_m = 1.20 if is_boosted else 1.15
+			combat_m = 1.04
+			doc_summary = "Transit +%d%% · Sensors +%d%% · Fleet Power +4%%" % [16 if is_boosted else 12, 20 if is_boosted else 15]
+		"logistics":
+			doc_label = "Fleet Logistics"
+			dc_b = 1.22 if is_boosted else 1.15
+			cas_m = 0.65 if is_boosted else 0.75
+			combat_m = 1.04
+			doc_summary = "DC +%d%% · Casualties -%d%% · Fleet Power +4%%" % [22 if is_boosted else 15, 35 if is_boosted else 25]
+	off["role"] = "ADM"
+	off["rank"] = "RADM"
+	off["doctrine"] = doc_id
+	off["doctrine_label"] = doc_label
+	off["doctrine_summary"] = doc_summary
+	off["mql_bonus"] = mql_b
+	off["siege_mult"] = siege_m
+	off["combat_mult"] = combat_m
+	off["pd_bonus"] = pd_b
+	off["transit_mult"] = transit_m
+	off["sensor_mult"] = sensor_m
+	off["dc_bonus"] = dc_b
+	off["casualty_mult"] = cas_m
+	return off
+
+
+static func can_promote_captain(off: Dictionary) -> bool:
+	if off.is_empty():
+		return false
+	if str(off.get("role", "")) != "CO":
+		return false
+	if bool(off.get("acting", false)) or bool(off.get("entourage", false)):
+		return false
+	if str(off.get("casualty", "")) != "":
+		return false
+	var gr := str(off.get("grade", "AVG"))
+	return gr == "VETERAN" or gr == "ELITE"
+
+
+static func promote_to_admiral(state, faction_id: String, source_id: String, from_ship_uid: String = "") -> Dictionary:
+	if state == null or not state.empires.has(faction_id):
+		return {"ok": false, "msg": "Unknown empire."}
+	var emp: Dictionary = state.empires[faction_id]
+	var bp := ensure_empire_bupers(state, faction_id)
+	var pool: Array = bp["officer_pool"]
+	if from_ship_uid != "":
+		var loc := find_ship_by_uid(state, faction_id, from_ship_uid)
+		if loc.is_empty():
+			return {"ok": false, "msg": "Ship not found in active fleets."}
+		var flt: Dictionary = loc["fleet"]
+		var ship: Dictionary = loc["ship"]
+		var cap: Dictionary = ship.get("captain", {})
+		if cap.is_empty():
+			return {"ok": false, "msg": "No Commanding Officer aboard that warship."}
+		if source_id != "" and str(cap.get("id", "")) != source_id:
+			return {"ok": false, "msg": "Specified Captain does not match that warship's Commanding Officer."}
+		if not can_promote_captain(cap):
+			return {"ok": false, "msg": "Only fit VETERAN or ELITE Commanding Officers can be promoted to Rear Admiral."}
+		if float(emp.get("treasury", 0.0)) < float(ADMIRAL_PROMOTION_COST_CR):
+			return {"ok": false, "msg": "Need %d Cr to commission a Rear Admiral." % ADMIRAL_PROMOTION_COST_CR}
+		var cur_sys := str(flt.get("system_id", ""))
+		if cur_sys == "" or not state.systems.has(cur_sys):
+			cur_sys = capital_of(state, faction_id)
+		emp["treasury"] = float(emp["treasury"]) - float(ADMIRAL_PROMOTION_COST_CR)
+		var acting_co := {
+			"id": _next_officer_uid(state, faction_id),
+			"name": "Acting CO",
+			"role": "CO",
+			"grade": "POOR",
+			"personality": "steady",
+			"character_id": "",
+			"rarity": "Acting",
+			"perk": "",
+			"drawback": "",
+			"traits": [],
+			"xp": 0,
+			"battles": 0,
+			"casualty": "",
+			"wia_months": 0,
+			"hire_cost": 0,
+			"salary": 0,
+			"acting": true,
+			"location_sys_id": cur_sys,
+		}
+		ship["captain"] = acting_co
+		cap["salary"] = int(cap.get("salary", 14)) + 12
+		cap["location_sys_id"] = cur_sys
+		build_admiral_doctrine(cap)
+		pool.append(cap)
+		var log_msg := "ADMIRALTY PROMOTION: %s promoted to Rear Admiral (RADM) — %s!" % [str(cap["name"]), str(cap["doctrine_label"])]
+		if faction_id == str(state.player_faction):
+			state.add_log(log_msg, "info")
+		return {"ok": true, "admiral": cap, "msg": log_msg}
+	var off_idx := -1
+	for i in range(pool.size()):
+		if str((pool[i] as Dictionary).get("id", "")) == source_id:
+			off_idx = i
+			break
+	if off_idx < 0:
+		return {"ok": false, "msg": "Captain not found in BuPers reserve."}
+	var off: Dictionary = pool[off_idx]
+	if not can_promote_captain(off):
+		return {"ok": false, "msg": "Only fit VETERAN or ELITE Commanding Officers can be promoted to Rear Admiral."}
+	if float(emp.get("treasury", 0.0)) < float(ADMIRAL_PROMOTION_COST_CR):
+		return {"ok": false, "msg": "Need %d Cr to commission a Rear Admiral." % ADMIRAL_PROMOTION_COST_CR}
+	emp["treasury"] = float(emp["treasury"]) - float(ADMIRAL_PROMOTION_COST_CR)
+	off["salary"] = int(off.get("salary", 14)) + 12
+	var loc_sys := str(off.get("location_sys_id", ""))
+	if loc_sys == "" or not state.systems.has(loc_sys):
+		off["location_sys_id"] = capital_of(state, faction_id)
+	build_admiral_doctrine(off)
+	var log_msg2 := "ADMIRALTY PROMOTION: %s promoted to Rear Admiral (RADM) — %s!" % [str(off["name"]), str(off["doctrine_label"])]
+	if faction_id == str(state.player_faction):
+		state.add_log(log_msg2, "info")
+	return {"ok": true, "admiral": off, "msg": log_msg2}
+
+
+static func assign_admiral_to_fleet(state, faction_id: String, admiral_id: String, fleet_id: String) -> Dictionary:
+	if state == null or not state.empires.has(faction_id):
+		return {"ok": false, "msg": "Unknown empire."}
+	var bp := ensure_empire_bupers(state, faction_id)
+	var pool: Array = bp["officer_pool"]
+	var off_idx := -1
+	for i in range(pool.size()):
+		if str((pool[i] as Dictionary).get("id", "")) == admiral_id:
+			off_idx = i
+			break
+	if off_idx < 0:
+		return {"ok": false, "msg": "Rear Admiral not found in BuPers reserve."}
+	var off: Dictionary = pool[off_idx]
+	if str(off.get("role", "")) != "ADM":
+		return {"ok": false, "msg": "%s does not hold flag rank (RADM)." % str(off.get("name", "Officer"))}
+	if str(off.get("casualty", "")) != "":
+		return {"ok": false, "msg": "RADM %s is currently %s and unfit for command." % [str(off["name"]), str(off["casualty"]).to_upper()]}
+	if fleet_id == "" or not state.fleets.has(fleet_id):
+		return {"ok": false, "msg": "Target fleet not found."}
+	var flt: Dictionary = state.fleets[fleet_id]
+	if str(flt.get("faction", "")) != faction_id:
+		return {"ok": false, "msg": "Target fleet does not belong to your empire."}
+	if str(flt.get("transit_to", "")) != "":
+		return {"ok": false, "msg": "Cannot assign a Fleet Admiral while fleet is in hyperspace transit."}
+	build_admiral_doctrine(off)
+	var off_sys := str(off.get("location_sys_id", ""))
+	if off_sys == "" or not state.systems.has(off_sys):
+		off_sys = capital_of(state, faction_id)
+		off["location_sys_id"] = off_sys
+	var flt_sys := str(flt.get("system_id", ""))
+	if off_sys == flt_sys:
+		pool.remove_at(off_idx)
+		var prev_adm: Dictionary = flt.get("admiral", {})
+		if not prev_adm.is_empty() and str(prev_adm.get("casualty", "")) != "kia":
+			prev_adm["location_sys_id"] = flt_sys
+			pool.append(prev_adm)
+		off["location_sys_id"] = flt_sys
+		flt["admiral"] = off
+		return {
+			"ok": true,
+			"in_transit": false,
+			"msg": "RADM %s hoisted flag aboard %s (%s)." % [str(off["name"]), str(flt["name"]), str(off.get("doctrine_label", ""))],
+		}
+	var lct = _logistics_convoys(state)
+	var disp: Dictionary = lct.dispatch_admiral_transport(state, faction_id, off_sys, fleet_id, off)
+	if not bool(disp.get("ok", false)):
+		return disp
+	pool.remove_at(off_idx)
+	var cid := str(disp.get("convoy_id", ""))
+	var eta := float(disp.get("eta_days", 0.0))
+	var orig_n := str((state.systems.get(off_sys, {}) as Dictionary).get("name", off_sys))
+	var dst_n := str((state.systems.get(flt_sys, {}) as Dictionary).get("name", flt_sys))
+	return {
+		"ok": true,
+		"in_transit": true,
+		"convoy_id": cid,
+		"eta_days": eta,
+		"msg": "Dispatched RADM %s aboard PAX shuttle from %s to %s (~%.1fd)." % [str(off["name"]), orig_n, dst_n, eta],
+	}
+
+
+static func unassign_admiral(state, faction_id: String, fleet_id: String) -> Dictionary:
+	if state == null or not state.empires.has(faction_id):
+		return {"ok": false, "msg": "Unknown empire."}
+	if fleet_id == "" or not state.fleets.has(fleet_id):
+		return {"ok": false, "msg": "Fleet not found."}
+	var flt: Dictionary = state.fleets[fleet_id]
+	if str(flt.get("faction", "")) != faction_id:
+		return {"ok": false, "msg": "Fleet does not belong to your empire."}
+	var adm: Dictionary = flt.get("admiral", {})
+	if adm.is_empty():
+		return {"ok": false, "msg": "No Flag Officer currently assigned to %s." % str(flt["name"])}
+	var cur_sys := str(flt.get("system_id", ""))
+	if cur_sys == "" or not state.systems.has(cur_sys):
+		cur_sys = capital_of(state, faction_id)
+	var bp := ensure_empire_bupers(state, faction_id)
+	var pool: Array = bp["officer_pool"]
+	flt["admiral"] = {}
+	if str(adm.get("casualty", "")) != "kia":
+		adm["location_sys_id"] = cur_sys
+		pool.append(adm)
+	return {"ok": true, "msg": "Relieved RADM %s from %s to BuPers reserve." % [str(adm.get("name", "Admiral")), str(flt["name"])]}
+
+
+static func complete_admiral_delivery(state, faction_id: String, fleet_id: String, adm: Dictionary, arrival_sys_id: String) -> void:
+	if adm.is_empty() or not state.empires.has(faction_id):
+		return
+	var clean_adm: Dictionary = adm.duplicate(true)
+	build_admiral_doctrine(clean_adm)
+	var loc_sys := arrival_sys_id if (arrival_sys_id != "" and state.systems.has(arrival_sys_id)) else capital_of(state, faction_id)
+	clean_adm["location_sys_id"] = loc_sys
+	var bp := ensure_empire_bupers(state, faction_id)
+	var pool: Array = bp["officer_pool"]
+	if fleet_id == "" or not state.fleets.has(fleet_id) or str((state.fleets[fleet_id] as Dictionary).get("faction", "")) != faction_id:
+		pool.append(clean_adm)
+		if faction_id == str(state.player_faction):
+			var s_n := str((state.systems.get(loc_sys, {}) as Dictionary).get("name", loc_sys))
+			state.add_log("BuPers PAX DIVERTED: RADM %s safely diverted to reserve at %s (target fleet lost)." % [
+				str(clean_adm.get("name", "Admiral")), s_n], "info")
+		return
+	var flt: Dictionary = state.fleets[fleet_id]
+	var prev_adm: Dictionary = flt.get("admiral", {})
+	if not prev_adm.is_empty() and str(prev_adm.get("casualty", "")) != "kia":
+		prev_adm["location_sys_id"] = loc_sys
+		pool.append(prev_adm)
+	flt["admiral"] = clean_adm
+	if faction_id == str(state.player_faction):
+		state.add_log("BuPers PAX ARRIVED: RADM %s hoisted flag aboard %s (%s)!" % [
+			str(clean_adm.get("name", "Admiral")), str(flt["name"]), str(clean_adm.get("doctrine_label", ""))], "info")
+
+
+static func pending_admiral_transfer_for_fleet(state, fleet_id: String) -> Dictionary:
+	if state == null or fleet_id == "" or typeof(state.convoys) != TYPE_DICTIONARY:
+		return {}
+	var lct = _logistics_convoys(state)
+	for raw_cid in state.convoys.keys():
+		var cid := str(raw_cid)
+		var cnv: Dictionary = state.convoys[cid]
+		if str(cnv.get("cargo_kind", "")) != "admiral_transfer":
+			continue
+		if str(cnv.get("target_fleet_id", "")) != fleet_id:
+			continue
+		var od: Dictionary = cnv.get("officer_data", {})
+		var orig_id := str(cnv.get("origin_sys_id", ""))
+		var orig_n := str((state.systems.get(orig_id, {}) as Dictionary).get("name", orig_id))
+		var eta := float(lct.remaining_convoy_eta_days(state, cnv))
+		return {
+			"convoy_id": cid,
+			"kind": "admiral_transfer",
+			"officer_name": str(od.get("name", "Admiral")),
+			"doctrine": str(od.get("doctrine", "")),
+			"doctrine_label": str(od.get("doctrine_label", "Flag")),
+			"eta_days": eta,
+			"status": str(cnv.get("status", "transit")),
+			"origin_name": orig_n,
+		}
+	return {}
+
+
+static func admiral_bonuses_for_fleet(flt: Dictionary) -> Dictionary:
+	var neutral := {
+		"has_admiral": false,
+		"name": "",
+		"rank": "",
+		"role": "",
+		"doctrine": "",
+		"doctrine_label": "",
+		"doctrine_summary": "",
+		"mql_bonus": 0,
+		"siege_mult": 1.0,
+		"combat_mult": 1.0,
+		"pd_bonus": 0.0,
+		"transit_mult": 1.0,
+		"sensor_mult": 1.0,
+		"dc_bonus": 1.0,
+		"casualty_mult": 1.0,
+	}
+	if flt.is_empty():
+		return neutral
+	var raw_adm = flt.get("admiral", {})
+	if typeof(raw_adm) != TYPE_DICTIONARY or (raw_adm as Dictionary).is_empty():
+		return neutral
+	var adm: Dictionary = raw_adm
+	if str(adm.get("casualty", "")) != "":
+		return neutral
+	if not adm.has("doctrine") or str(adm.get("doctrine", "")) == "":
+		var stamped := adm.duplicate(true)
+		build_admiral_doctrine(stamped)
+		adm = stamped
+	return {
+		"has_admiral": true,
+		"name": str(adm.get("name", "")),
+		"rank": str(adm.get("rank", "RADM")),
+		"role": "ADM",
+		"doctrine": str(adm.get("doctrine", "wall")),
+		"doctrine_label": str(adm.get("doctrine_label", "Wall of Battle")),
+		"doctrine_summary": str(adm.get("doctrine_summary", "")),
+		"mql_bonus": int(adm.get("mql_bonus", 0)),
+		"siege_mult": float(adm.get("siege_mult", 1.0)),
+		"combat_mult": float(adm.get("combat_mult", 1.04)),
+		"pd_bonus": float(adm.get("pd_bonus", 0.0)),
+		"transit_mult": float(adm.get("transit_mult", 1.0)),
+		"sensor_mult": float(adm.get("sensor_mult", 1.0)),
+		"dc_bonus": float(adm.get("dc_bonus", 1.0)),
+		"casualty_mult": float(adm.get("casualty_mult", 1.0)),
 	}

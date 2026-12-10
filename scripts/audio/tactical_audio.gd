@@ -1,4 +1,4 @@
-# Build 107 / Build 121: Procedural Tactical Audio Engine 2.0 (FreeSpace 2-Inspired War Audio).
+# Build 107 / Build 121 / Build 122: Procedural Tactical Audio Engine 2.0 (FreeSpace 2-Inspired War Audio).
 # Synthesizes 17 distinct 44.1 kHz 16-bit PCM AudioStreamWAV sound effects deterministically
 # using multi-layered military DSP (2-pole resonant SVF bandpass/lowpass filters, pink/white noise
 # shaping, tanh overdrive saturation, and short early-reflection comb delay) and plays them through
@@ -57,7 +57,7 @@ const BASE_GAINS := {
 	"missile_launch": 0.48,
 	"cm_launch": 0.34,
 	"cm_intercept": 0.42,
-	"pd_chatter": 0.38,
+	"pd_chatter": 0.64,
 	"ecm_hum": 0.34,
 	"ew_burst": 0.56,
 	"beam_laser": 0.52,
@@ -254,7 +254,7 @@ static func synth_clip(kind: String) -> AudioStreamWAV:
 		"missile_launch": dur = 0.56
 		"pod_ignite": dur = 0.78
 		"pod_roll": dur = 0.26
-		"pd_chatter": dur = 0.28
+		"pd_chatter": dur = 0.52
 		"cm_launch": dur = 0.22
 		"cm_intercept": dur = 0.28
 		"sidewall_hit": dur = 0.34
@@ -433,20 +433,46 @@ static func synth_clip(kind: String) -> AudioStreamWAV:
 				val = tanh((thunk + rail_clang + hiss) * (0.45 + 0.55 * env) * 1.35)
 
 			"pd_chatter":
-				# 0.28s: Electric Rotary CIWS Gatling BRRRT! 28 Hz barrel gate + overdriven 650-2400 Hz gunfire + 110 Hz motor whirr.
-				var env := minf(1.0, t / 0.012) * pow(maxf(0.0, 1.0 - u), 0.75)
-				var shot_phase := fmod(t * 28.0, 1.0)
-				var barrel_gate := minf(1.0, shot_phase / 0.08) * exp(-shot_phase * 5.2)
-				ph1 += TAU * 110.0 * inv_sr
-				ph2 += TAU * lerpf(210.0, 95.0, shot_phase) * inv_sr
-				var bp_fc := lerpf(2200.0, 720.0, shot_phase)
-				var sv_f := clampf(TAU * bp_fc * inv_sr, 0.02, 0.82)
-				sv1_low += sv_f * sv1_band
-				var sv_h := (wn * 0.95 + pink * 0.45) - sv1_low - 0.55 * sv1_band
-				sv1_band += sv_f * sv_h
-				var motor := (sin(ph1) * 0.32 + sin(ph1 * 2.0) * 0.14) * 0.55
-				var gunshot := (sv1_band * 1.45 + sin(ph2) * 0.55) * barrel_gate
-				val = tanh((gunshot + motor) * env * 1.65)
+				# 0.52s: Heavy Phalanx CIWS / A-10 GAU-8 rotary cannon BRRRRRRRRRT!
+				# 38 Hz rapid barrel cadence (~19 overlapping rounds) with 0.035s drive spin-up & 0.085s wind-down,
+				# built from 3 deep layers: sub-bass recoil punch + 76 Hz hull rumble, hard-clipped mid-low rotary bark,
+				# and aggressive metallic muzzle crack.
+				var spin_env := minf(1.0, t / 0.035) * (1.0 if t <= 0.435 else pow(maxf(0.0, (0.52 - t) / 0.085), 1.35))
+				var fire_env := minf(1.0, t / 0.018) * (1.0 if t <= 0.435 else exp(-(t - 0.435) * 30.0))
+				var shot_phase := fmod(t * 38.0, 1.0)
+				var shot_env := minf(1.0, shot_phase / 0.05) * (0.30 + 0.70 * exp(-shot_phase * 3.4))
+				# Layer 1: Deep Sub-Bass Cannon Recoil Punch (145 -> 58 Hz) + 76 Hz sustained turret hull rumble
+				var sub_f := lerpf(145.0, 58.0, pow(shot_phase, 0.52))
+				ph1 += TAU * sub_f * inv_sr
+				var tri1 := 2.0 * absf(2.0 * fmod(ph1 / TAU, 1.0) - 1.0) - 1.0
+				var recoil_punch := (sin(ph1) * 0.78 + tri1 * 0.36) * shot_env * fire_env
+				var hull_f := 76.0 if t <= 0.435 else lerpf(76.0, 44.0, clampf((t - 0.435) / 0.085, 0.0, 1.0))
+				ph2 += TAU * hull_f * inv_sr
+				var hull_rumble := (sin(ph2) * 0.68 + sin(ph2 * 1.5) * 0.24) * spin_env
+				var layer_sub := recoil_punch * 1.15 + hull_rumble * 0.62
+				# Layer 2: Hard-Clipped Mid-Low Rotary Bark (170-440 Hz saturated sawtooth + pink-noise horn rip)
+				var bark_f := lerpf(420.0, 175.0, pow(shot_phase, 0.65))
+				ph3 += TAU * bark_f * inv_sr
+				var saw_bark := 2.0 * fmod(ph3 / TAU, 1.0) - 1.0
+				var bark_fc := lerpf(440.0, 180.0, shot_phase)
+				var sv_f2 := clampf(TAU * bark_fc * inv_sr, 0.015, 0.75)
+				sv2_low += sv_f2 * sv2_band
+				var sv_h2 := (saw_bark * 0.85 + pink * 1.15) - sv2_low - 0.46 * sv2_band
+				sv2_band += sv_f2 * sv_h2
+				var layer_bark := tanh((saw_bark * 0.58 + sv2_band * 1.12 + pink * 0.44) * 2.8) * (0.36 + 0.64 * shot_env) * fire_env
+				# Electric rotary turret drive whirr & mechanical wind-down tail
+				var drive_f := lerpf(165.0, 295.0, minf(1.0, t / 0.035)) if t <= 0.435 else lerpf(295.0, 115.0, clampf((t - 0.435) / 0.085, 0.0, 1.0))
+				ph4 += TAU * drive_f * inv_sr
+				var motor_tail := (sin(ph4) * 0.26 + sin(ph4 * 2.0) * 0.12) * spin_env * (0.32 if t <= 0.435 else 0.72)
+				# Layer 3: Aggressive Metallic Muzzle Crack (1050-3200 Hz bandpass transient per round)
+				var crack_fc := lerpf(3200.0, 1050.0, pow(shot_phase, 0.55))
+				var sv_f1 := clampf(TAU * crack_fc * inv_sr, 0.04, 0.82)
+				sv1_low += sv_f1 * sv1_band
+				var sv_h1 := (wn * 0.95 + pink * 0.55) - sv1_low - 0.50 * sv1_band
+				sv1_band += sv_f1 * sv_h1
+				var crack_env := minf(1.0, shot_phase / 0.03) * exp(-shot_phase * 5.6)
+				var layer_crack := sv1_band * (0.28 + 0.96 * crack_env) * fire_env
+				val = tanh((layer_sub * 0.96 + layer_bark * 0.88 + layer_crack * 0.76 + motor_tail) * spin_env * 1.38)
 
 			"cm_launch":
 				# 0.22s: Snappy pressurized pneumatic tube whoosh (850 -> 2600 -> 600 Hz noise sweep, zero cartoon chirp).
@@ -610,6 +636,8 @@ static func synth_clip(kind: String) -> AudioStreamWAV:
 	match kind:
 		"beam_graser":
 			_apply_early_reflections(buf, 18.0, 0.22, 37.0, 0.14)
+		"pd_chatter":
+			_apply_early_reflections(buf, 11.0, 0.24, 23.0, 0.14)
 		"ship_explode":
 			_apply_early_reflections(buf, 29.0, 0.28, 58.0, 0.18)
 		"ship_breakup", "hull_impact", "qship_unmask":

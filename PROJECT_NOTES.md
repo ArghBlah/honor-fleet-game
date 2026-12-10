@@ -89,17 +89,21 @@ Working with the owner
 
 ## 1. Status
 
-- Latest build: 121 (44.1 kHz FreeSpace 2-Inspired War Audio Overhaul + Settings Volume/Audition Controls, Q-Ships [HMS Wayfarer AMC, Star Map Merchant Transponder Pirate Lure, Tactical UNMASK Surprise Alpha-Strike & 'The Wayfarer Trap' Scenario], and 3-Stage Escalating Fiscal Crisis [Imperial Debt -> Emergency Austerity -> Fleet Decay & Crew Desertion] + Ship Mothballing & Scrapping; verified headlessly at 529/529 + 15/15 + 26/26, not yet run visually in Godot). `BUILD_LABEL` in playtest.gd reads 121.
+- Latest build: 122 (Heavy 3-Layer CIWS PD Gatling Audio Upgrade, Fleet Reorganization [Split, Merge, Transfer Ships & Rename Fleets via FleetOrgModal], Flag Officers & Fleet Admirals [RADM Promotion, 4 Fleet Doctrines, PAX Shuttle Transfers & Tactical Combat Bonuses], and Star Map Visual Atmosphere [Nebula Clouds, Asteroid Belt Rings, Wormhole Coronas, Faction Territory Halos & Batched Hyper-Lane Pulses]; verified headlessly at 541/541 + 15/15 + 26/26, not yet run visually in Godot). `BUILD_LABEL` in playtest.gd reads 122.
 - Agreed Upcoming Roadmap & Owner Ideas (recorded 2026-12-09):
   1. **Star System Conquest, Orbital Blockades & Campaign Victory Conditions** — **BUILT in Build 118!**
   2. **Neutral Third Parties / Minor Polities (Grayson, Erewhon, Torch, Zanzibar, Alizon, Trevor's Star) — City-State System** — **BUILT in Build 119!** (Physical BuLog convoy delivery quest completion fixed in **Build 120!**)
   3. **Pod-Layer / Podnought Era** — **BUILT in Build 120!**
   4. **Q-Ships (Disguised Raiders/Anti-Pirate Traps)** — **BUILT in Build 121!**
   5. **Budget Overspending & 3-Stage Escalating Fiscal Crisis + Ship Mothballing & Scrapping** — **BUILT in Build 121!**
-  6. **Next Up:** **Fleet Reorganization** (split, merge, and transfer ships between orbiting fleets), **Flag Officers / Fleet Admirals** (promote veteran/Rare COs to fleet-wide commands), **Star Map Visual Atmosphere** (animated trade lane blips & system nebula/halo variety), and **Tactical QoL** (pre-battle auto-save, formation presets, Naval History ledger — lower priority).
+  6. **Fleet Reorganization (Split/Merge/Transfer/Rename), Flag Officers / Fleet Admirals & Star Map Visual Atmosphere** — **BUILT in Build 122!**
+  7. **Next Up & Future Ideas:**
+     - **High Command & First Space Lord (Owner Idea 2026-12-09):** Embarking high-ranking Admirals physically aboard a designated **Flagship** (without commanding the ship directly, risking WIA/KIA if the flagship is targeted and destroyed) + the government-appointed **First Space Lord** (Chief of Naval Operations / #1 naval chief, appointed by Parliament/Government rather than the player, imparting empire-wide bonuses to *every* fleet!).
+     - **Titanic Fleet Fights (24v24–50v50+ Scale):** GPU `MultiMesh` / custom shader glow passes & spatial partitioning to lift the 12-ship battle cap into huge Honorverse wall-of-battle fleet actions.
+     - **Tactical QoL (Lower Priority):** Pre-battle auto-save checkpoint, 1-click formation presets, and Campaign Naval History ledger.
 - Next on the owner's 2026-12-06 list: item 6, Engage orders (right-click an enemy, the captain chooses how to attack), then linked salvos and the surrender rework.
 - Scenario: chosen on the deployment screen, 1-12 ships per side (default Falcon + Apollo vs Chanson, 200 hexes).
-- playtest.gd is ~15,988 lines (15,988 at Build 121; 15,801 at Build 120; 15,556 at Build 119; 15,213 at Build 117; 14,858 at Build 116; 14,858 at Build 115; 14,804 at Build 114; 14,804 at Build 113; 14,804 at Build 112; 14,784 at Build 111; 14,751 at Build 110; 14,696 at Build 109; 14,522 at Build 108; 14,327 at Build 107; 14,329 at Build 106; 14,254 at Build 105; 14,182 at Build 104; 14,129 at Build 103; 14,011 at Build 102; 13,939 at Build 101; 13,842 at Build 100; 13,707 at Build 99; 13,392 at Build 98; 13,357 at Build 97; 13,050 at Build 96; 12,799 at Build 95; 12,477 at Build 94; 12,320 at Build 93; 11,983 at Build 92; 11,946 at Build 91; 11,862 at Build 90; 11,768 at Build 89; 11,404 at Build 88; 11,155 at Build 82; 10,935 at Build 81; 10,639 at Build 80; 11,661 at Build 79; 11,474 at Build 78; 11,375 at Build 77; 11,137 at Build 76; 10,545 at Build 75; 10,317 at Build 74; 9,167 at Build 64). Owner (2026-12-07): consolidate playtest.gd at a later date; features first for now. Extracted so far:
+- playtest.gd is ~16,035 lines (16,035 at Build 122; 15,988 at Build 121; 15,801 at Build 120; 15,556 at Build 119; 15,213 at Build 117; 14,858 at Build 116; 14,858 at Build 115; 14,804 at Build 114; 14,804 at Build 113; 14,804 at Build 112; 14,784 at Build 111; 14,751 at Build 110; 14,696 at Build 109; 14,522 at Build 108; 14,327 at Build 107; 14,329 at Build 106; 14,254 at Build 105; 14,182 at Build 104; 14,129 at Build 103; 14,011 at Build 102; 13,939 at Build 101; 13,842 at Build 100; 13,707 at Build 99; 13,392 at Build 98; 13,357 at Build 97; 13,050 at Build 96; 12,799 at Build 95; 12,477 at Build 94; 12,320 at Build 93; 11,983 at Build 92; 11,946 at Build 91; 11,862 at Build 90; 11,768 at Build 89; 11,404 at Build 88; 11,155 at Build 82; 10,935 at Build 81; 10,639 at Build 80; 11,661 at Build 79; 11,474 at Build 78; 11,375 at Build 77; 11,137 at Build 76; 10,545 at Build 75; 10,317 at Build 74; 9,167 at Build 64). Owner (2026-12-07): consolidate playtest.gd at a later date; features first for now. Extracted so far:
   Build 89: combat/stealth (rules only);
   Build 80 (host-reference modules, see "Build 80" below): combat/boarding_ops, strike_ops, ship_menu_ops, enemy_fire_ops, engineering_ops;
   combat/boarding (Build 76, rules only), combat/cm_planner and combat/ship_explosion (Build 70), ui/ship_silhouette (Build 69), combat/fire_distribution (Build 68), ui/command_icons (Build 67), combat/silent_running (Build 65),
@@ -124,6 +128,38 @@ Working with the owner
   on the battle log to pin it down.
 
 ### Build history since the notes were consolidated
+
+- Build 122 (Heavy CIWS PD Gatling Audio, Fleet Reorganization, Flag Officers / Fleet Admirals &
+  Star Map Visual Atmosphere; 2026-12-09; verified headlessly, not yet run visually in Godot):
+  - **Track A — Heavy 3-Layer CIWS Point-Defense Gatling Audio** (`scripts/audio/tactical_audio.gd`):
+	- Upgraded `"pd_chatter"` to `0.52s` at `44.1 kHz` with `BASE_GAINS = 0.64`, `38 Hz` rotary
+      cadence (~19 heavy overlapping rounds), electric drive spin-up/wind-down, `58–145 Hz` sub-bass
+      recoil & `76 Hz` hull rumble, hard-clipped `175–420 Hz` rotary bark, and `1050–3200 Hz`
+      metallic muzzle crack + early-reflection resonance.
+  - **Track B — Fleet Reorganization (Split, Merge, Transfer & Rename)** (`scripts/strategic/fleet_ops.gd`,
+    `scripts/strategic/ui/fleet_org_modal.gd`, `scripts/strategic/strategic_map_ui.gd`):
+    - Added pure `FleetOps` module enforcing `MAX_FLEET_SHIPS := 12`, same-system stationary checks,
+      automatic `PAX` shuttle retargeting, `FleetSync` cleanup, Q-Ship disguise validation, and safe
+      Admiral return to reserve on merge/empty fleet.
+    - Added scaled `FleetOrgModal` (`Reorganize / Rename` button in Fleet Inspector) with Rename,
+      multi-ship Split, same-system Transfer, and Merge (`X/12`) controls.
+  - **Track C — Flag Officers & Fleet Admirals (`RADM`)** (`scripts/strategic/bupers_system.gd`,
+    `scripts/strategic/logistics_convoys.gd`, `scripts/strategic/strategic_state.gd`,
+    `scripts/strategic/conquest_system.gd`, `scripts/strategic/ui/bupers_panel.gd`,
+    `scripts/strategic/strategic_map_ui.gd`, `scripts/playtest.gd`):
+    - Added `promote_to_admiral()` (`100 Cr` commission for Veteran/Elite COs -> dedicated `RADM`
+      slot installing an Acting CO on their former ship) with 4 Fleet Doctrines (*Offensive*: `-1`
+      MQL & `+15–20%` Orbital Siege speed; *Wall of Battle*: `+12–16%` fleet combat power & `+1.0–1.3`
+      tactical PD power; *Maneuver & Recon*: `+12–16%` hyper-lane transit speed & `+15–20%` tactical
+      sensor reach; *Fleet Logistics & DC*: `+15–22%` tactical DC & `-25–35%` post-battle casualty
+      risk), ELITE/Rare boosts, same-system instant vs. Pegasus `PAX` shuttle transfers, WIA escape-pod
+      rescue on fleet wipeout/ambush, BuPers Flag Officer card, and tactical CIC banner/bonus wiring.
+  - **Track D — Star Map Visual Atmosphere** (`scripts/strategic/strategic_map_ui.gd`):
+    - Added soft 2-ring faction territory halos, 3-puff violet/indigo nebula clouds around nebula
+      worlds, rotating 12-pip asteroid belt rings around asteroid worlds, golden-cyan Wormhole
+      Junction coronas, and single-draw-call batched animated hyper-lane & wormhole traffic pulses.
+  - **Tests**: added 12 targeted Build 122 regression assertions (`headless_tests.gd` 541/541,
+    `fire_distribution_tests.gd` 15/15, `silent_running_tests.gd` 26/26, `--check-only` 0 errors).
 
 - Build 121 (44.1 kHz FreeSpace 2-Inspired War Audio Overhaul, Q-Ships [HMS Wayfarer] & 3-Stage
   Escalating Fiscal Crisis + Ship Mothballing & Scrapping; 2026-12-09; verified headlessly, not yet

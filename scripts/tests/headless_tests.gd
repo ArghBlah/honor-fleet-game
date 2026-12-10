@@ -56,9 +56,11 @@ const PoliticsSystemType = preload("res://scripts/strategic/politics_system.gd")
 const OniSystemType = preload("res://scripts/strategic/oni_system.gd")
 const ConquestSystemType = preload("res://scripts/strategic/conquest_system.gd")
 const MinorPolitiesType = preload("res://scripts/strategic/minor_polities.gd")
+const FleetOpsType = preload("res://scripts/strategic/fleet_ops.gd")
 const DiplomacyPanelType = preload("res://scripts/strategic/ui/diplomacy_panel.gd")
 const OniPanelType = preload("res://scripts/strategic/ui/oni_panel.gd")
 const VictoryModalType = preload("res://scripts/strategic/ui/victory_modal.gd")
+const FleetOrgModalType = preload("res://scripts/strategic/ui/fleet_org_modal.gd")
 const ShipCardType = preload("res://scripts/ui/ship_card.gd")
 const SalvoCardType = preload("res://scripts/ui/salvo_card.gd")
 
@@ -135,6 +137,7 @@ func _initialize() -> void:
 	_test_build_119_hud_pax_and_minor_polities()
 	_test_build_120_pod_layers_and_convoy_quests()
 	_test_build_121_war_audio_qships_and_fiscal_crisis()
+	_test_build_122_pd_audio_fleet_ops_and_admirals()
 	print("Headless tests: %d passed, %d failed." % [passes, failures])
 	quit(1 if failures > 0 else 0)
 
@@ -2635,6 +2638,86 @@ func _test_build_121_war_audio_qships_and_fiscal_crisis() -> void:
 	st_121re.from_dict(sv_121)
 	_check(is_equal_approx(float((st_121re.empires["manticore"] as Dictionary).get("debt_cr", 0.0)), 125.0) and int((st_121re.empires["manticore"] as Dictionary).get("debt_months", 0)) == 2,
 		"Build 121 Save/Load: Imperial Debt & fiscal months persist cleanly across JSON round-trip")
+
+
+func _test_build_122_pd_audio_fleet_ops_and_admirals() -> void:
+	# 1. Track A: Heavy CIWS Point-Defense Gatling Audio Upgrade
+	var pd_wav := TacticalAudioType.synth_clip("pd_chatter")
+	var pd_gain := float(TacticalAudioType.BASE_GAINS.get("pd_chatter", 0.0))
+	_check(pd_wav != null and pd_wav.mix_rate == 44100 and pd_wav.data.size() >= 44000 and pd_gain >= 0.60,
+		"Build 122 Audio: pd_chatter upgraded to heavy 0.52s 44.1 kHz CIWS rotary cannon burst with boosted gain")
+
+	# 2. Track B: Fleet Reorganization (Rename, Split, Transfer, Merge & 12-Ship Cap)
+	var st := StrategicStateType.new()
+	st.new_campaign("manticore", 1905)
+	var flt1: Dictionary = st.fleets["flt_1"] # 4 ships at Manticore
+	var rn_r := FleetOpsType.rename_fleet(st, "manticore", "flt_1", "Eighth Fleet")
+	_check(bool(rn_r["ok"]) and str(flt1["name"]) == "Eighth Fleet",
+		"Build 122 FleetOps: rename_fleet updates fleet name cleanly")
+	var uid_a := str(((flt1["ships"] as Array)[2] as Dictionary)["uid"])
+	var uid_b := str(((flt1["ships"] as Array)[3] as Dictionary)["uid"])
+	var sp_r := FleetOpsType.split_fleet(st, "manticore", "flt_1", [uid_a, uid_b], "Recon Wing")
+	var new_fid := str(sp_r.get("fleet_id", ""))
+	_check(bool(sp_r["ok"]) and new_fid != "" and st.fleets.has(new_fid) and (flt1["ships"] as Array).size() == 2 and ((st.fleets[new_fid] as Dictionary)["ships"] as Array).size() == 2,
+		"Build 122 FleetOps: split_fleet detaches selected ships into a brand-new named fleet in orbit")
+	var tr_r := FleetOpsType.transfer_ship(st, "manticore", new_fid, "flt_1", uid_a)
+	_check(bool(tr_r["ok"]) and (flt1["ships"] as Array).size() == 3 and ((st.fleets[new_fid] as Dictionary)["ships"] as Array).size() == 1,
+		"Build 122 FleetOps: transfer_ship moves individual ship cleanly between same-system fleets")
+	var mg_r := FleetOpsType.merge_fleets(st, "manticore", "flt_1", new_fid)
+	_check(bool(mg_r["ok"]) and not st.fleets.has(new_fid) and (flt1["ships"] as Array).size() == 4,
+		"Build 122 FleetOps: merge_fleets reunites fleets cleanly and erases absorbed fleet")
+
+	# FleetOrgModal UI smoke test
+	var fom := FleetOrgModalType.new()
+	fom._ready()
+	fom.open_for_fleet(st, "flt_1")
+	_check(fom.visible and fom.rename_edit.text == "Eighth Fleet",
+		"Build 122 UI: FleetOrgModal opens and populates selected fleet controls cleanly")
+	fom.free()
+
+	# 3. Track C: Flag Officers & Fleet Admirals (RADM Promotion, Doctrines, PAX & Save/Load)
+	var bp: Dictionary = (st.empires["manticore"] as Dictionary)["bupers"]
+	var sh0: Dictionary = (flt1["ships"] as Array)[0]
+	var cap0: Dictionary = sh0["captain"]
+	cap0["grade"] = "ELITE"
+	cap0["personality"] = "glory"
+	cap0["acting"] = false
+	var cap0_id := str(cap0["id"])
+	var prom_r := BuPersType.promote_to_admiral(st, "manticore", cap0_id, str(sh0["uid"]))
+	_check(bool(prom_r["ok"]) and bool((sh0["captain"] as Dictionary).get("acting", false)),
+		"Build 122 Admirals: promoting active Elite Captain to RADM installs Acting CO on their old ship")
+	var adm_in_pool: Dictionary = {}
+	for o_i in (bp["officer_pool"] as Array):
+		var od: Dictionary = o_i
+		if str(od.get("id", "")) == cap0_id:
+			adm_in_pool = od
+			break
+	_check(not adm_in_pool.is_empty() and str(adm_in_pool.get("role", "")) == "ADM" and str(adm_in_pool.get("doctrine", "")) == "offensive" and int(adm_in_pool.get("mql_bonus", 0)) == -1,
+		"Build 122 Admirals: promoted Glory Captain receives Offensive Fleet Doctrine (-1 MQL, faster siege)")
+	# Same-system assignment = instant & boosts fleet power!
+	var pow_b4 := st.fleet_power(flt1)
+	var asg_adm := BuPersType.assign_admiral_to_fleet(st, "manticore", cap0_id, "flt_1")
+	var pow_af := st.fleet_power(flt1)
+	_check(bool(asg_adm["ok"]) and not bool(asg_adm.get("in_transit", false)) and not (flt1.get("admiral", {}) as Dictionary).is_empty() and pow_af > pow_b4,
+		"Build 122 Admirals: same-system RADM assignment installs immediately and boosts fleet combat power")
+	# Relieve & assign across wormhole to flt_2 @ Basilisk -> dispatches physical PAX shuttle!
+	BuPersType.unassign_admiral(st, "manticore", "flt_1")
+	var pax_adm := BuPersType.assign_admiral_to_fleet(st, "manticore", cap0_id, "flt_2")
+	_check(bool(pax_adm["ok"]) and bool(pax_adm.get("in_transit", false)) and not BuPersType.pending_admiral_transfer_for_fleet(st, "flt_2").is_empty(),
+		"Build 122 Admirals: cross-system RADM assignment dispatches a physical Pegasus PAX courier shuttle")
+	st.step_days(2.0)
+	st.step_days(1.0)
+	var flt2: Dictionary = st.fleets["flt_2"]
+	_check(str((flt2.get("admiral", {}) as Dictionary).get("id", "")) == cap0_id,
+		"Build 122 Admirals: PAX courier delivers and installs Fleet Admiral aboard forward fleet")
+	# Save/load round-trip preserves Fleet Admiral & Doctrine
+	var sv_122 := st.to_dict()
+	var st_122re := StrategicStateType.new()
+	st_122re.from_dict(sv_122)
+	var adm_re: Dictionary = (st_122re.fleets["flt_2"] as Dictionary).get("admiral", {})
+	_check(str(adm_re.get("id", "")) == cap0_id and str(adm_re.get("doctrine", "")) == "offensive",
+		"Build 122 Save/Load: assigned Fleet Admiral & Doctrine survive JSON round-trip intact")
+
 
 
 

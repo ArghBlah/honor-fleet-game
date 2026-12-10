@@ -106,6 +106,8 @@ var strategic_ui: StrategicMapUIType
 var main_menu_ui: MainMenuOverlayType
 var settings_ui: SettingsOverlayType
 var active_strategic_encounter: Dictionary = {}
+var active_friendly_admiral: Dictionary = {}
+var active_hostile_admiral: Dictionary = {}
 var strategic_return_btn: Button
 var strategic_result_panel: PanelContainer
 var strategic_result_title: Label
@@ -175,7 +177,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "121"
+const BUILD_LABEL := "122"
 const SPEED_CHOICES := [1.0, 2.0, 4.0, 8.0]  # Build 93: execution speed multipliers
 const LINK_MAX_COORD_S := 8.0                # Build 93: light-speed comms limit (80 hexes) to join a linked salvo
 const LINK_RV_LEAD := 12.0                   # Build 93: rendezvous point distance ahead of frontmost ship
@@ -836,6 +838,8 @@ func _new_game() -> void:
 	start_range = float(deploy.get("range", DEFAULT_START_RANGE))
 	_build_fleet()
 	battle_saved = false
+	active_friendly_admiral = {}
+	active_hostile_admiral = {}
 	if campaign == null:
 		campaign = CampaignStateType.new()
 		campaign.load_from_disk()
@@ -7664,7 +7668,8 @@ func _update_contacts(dt: float) -> void:
 				for observer in watchers:
 					var obs_pos := Vector2(observer["pos"])
 					var obs_tech_sen := float((observer.get("strategic_tech", {}) as Dictionary).get("sensor_mult", 1.0))
-					var eff_passive := passive_range * obs_tech_sen * (scenario_rt.sensor_range_mult(obs_pos, tgt_pos) if scenario_rt != null else 1.0)
+					var adm_sen := maxf(1.0, float(_active_admiral_for(observer).get("sensor_mult", 1.0)))
+					var eff_passive := passive_range * obs_tech_sen * adm_sen * (scenario_rt.sensor_range_mult(obs_pos, tgt_pos) if scenario_rt != null else 1.0)
 					if obs_pos.distance_squared_to(tgt_pos) <= eff_passive * eff_passive:
 						seen = true
 						_note_sighting(side, sight_id, str(observer["id"]))
@@ -8670,7 +8675,8 @@ func _damage_control(s: Dictionary) -> void:
 			break
 		a["tries"] = 2
 		spare -= 1
-	var need := _crew_number(s) + int(ENG_REPAIR_BONUS.get(_grade(s, "ENG"), 0)) + _trait_repair_mod(s) + OfficerTraitsType.eng_dc_mod(s)
+	var adm_dc := 1 if float(_active_admiral_for(s).get("dc_bonus", 1.0)) > 1.05 else 0
+	var need := _crew_number(s) + int(ENG_REPAIR_BONUS.get(_grade(s, "ENG"), 0)) + _trait_repair_mod(s) + OfficerTraitsType.eng_dc_mod(s) + adm_dc
 	var lines := PackedStringArray()
 	for a in assignments:
 		var item: Dictionary = a["item"]
@@ -9361,6 +9367,18 @@ func _fallback_class_for_ship(ss: Dictionary) -> String:
 	return fb
 
 
+func _admiral_rank_score(adm: Dictionary) -> int:
+	if adm.is_empty():
+		return -1
+	var rank_w := int({"CDRE": 1, "RADM": 2, "VADM": 3, "ADM": 4, "FADM": 5}.get(str(adm.get("rank", "RADM")).to_upper(), 2))
+	var grade_w := int({"POOR": 0, "AVG": 1, "VETERAN": 2, "ELITE": 3}.get(str(adm.get("grade", "VETERAN")).to_upper(), 2))
+	return rank_w * 10 + grade_w
+
+
+func _active_admiral_for(ship: Dictionary) -> Dictionary:
+	return active_hostile_admiral if _is_hostile(ship) else active_friendly_admiral
+
+
 func _start_strategic_battle(enc: Dictionary) -> void:
 	active_strategic_encounter = enc.duplicate(true)
 	var pf_ids := strategic_state._encounter_fleet_ids(enc, "player_fleet_ids", "player_fleet_id")
@@ -9372,6 +9390,8 @@ func _start_strategic_battle(enc: Dictionary) -> void:
 	var h_ships_all: Array = []
 	var h_names := PackedStringArray()
 	var h_faction := str(enc.get("hostile_faction", "pirates"))
+	var best_p_adm: Dictionary = {}
+	var best_h_adm: Dictionary = {}
 	# Build 112/117: Insert objective Convoy Freighters or Pirate Base BEFORE filling up to the 12-ship cap
 	# with escort/garrison ships so mission-critical units are never silently dropped.
 	var enc_kind := str(enc.get("encounter_kind", "fleet"))
@@ -9399,6 +9419,11 @@ func _start_strategic_battle(enc: Dictionary) -> void:
 			continue
 		p_faction = str(pf["faction"])
 		p_names.append(str(pf["name"]))
+		var p_adm_v = pf.get("admiral", {})
+		if typeof(p_adm_v) == TYPE_DICTIONARY and not (p_adm_v as Dictionary).is_empty():
+			var p_adm: Dictionary = p_adm_v
+			if _admiral_rank_score(p_adm) > _admiral_rank_score(best_p_adm):
+				best_p_adm = p_adm
 		for sh in (pf["ships"] as Array):
 			if p_ships_all.size() < 12:
 				p_ships_all.append(sh)
@@ -9409,6 +9434,11 @@ func _start_strategic_battle(enc: Dictionary) -> void:
 			continue
 		h_faction = str(hf["faction"])
 		h_names.append(str(hf["name"]))
+		var h_adm_v = hf.get("admiral", {})
+		if typeof(h_adm_v) == TYPE_DICTIONARY and not (h_adm_v as Dictionary).is_empty():
+			var h_adm: Dictionary = h_adm_v
+			if _admiral_rank_score(h_adm) > _admiral_rank_score(best_h_adm):
+				best_h_adm = h_adm
 		for sh in (hf["ships"] as Array):
 			if h_ships_all.size() < 12:
 				h_ships_all.append(sh)
@@ -9500,6 +9530,8 @@ func _start_strategic_battle(enc: Dictionary) -> void:
 					s_ref["facing"] = f_rad
 					s_ref["plan_facing"] = f_rad
 	# Stamp exact strategic UIDs, ship names, persistent hull/ammo, BuPers officers & BuRes tech onto spawned ships
+	active_friendly_admiral = best_p_adm.duplicate(true)
+	active_hostile_admiral = best_h_adm.duplicate(true)
 	_apply_strategic_fleet_state(friendlies, p_ships_all, p_faction)
 	_apply_strategic_fleet_state(hostiles, h_ships_all, h_faction)
 	if strategic_return_btn != null:
@@ -9508,6 +9540,11 @@ func _start_strategic_battle(enc: Dictionary) -> void:
 		move_child(strategic_return_btn, get_child_count() - 1)
 		_layout_tactical_hud()
 	_log("[color=#66e0ff][b]Strategic Battle: %s vs %s in %s.[/b][/color]" % [p_label, h_label, str(enc["system_name"])])
+	if not active_friendly_admiral.is_empty():
+		_log("[color=#ffe066][b]Fleet Command: %s %s (%s)[/b][/color]" % [
+			str(active_friendly_admiral.get("rank", "RADM")),
+			str(active_friendly_admiral.get("name", "Admiral")),
+			str(active_friendly_admiral.get("doctrine_label", active_friendly_admiral.get("doctrine", "Fleet Command")))])
 	_update_status()
 	queue_redraw()
 
@@ -11884,6 +11921,8 @@ func _terminal_leakers(m: Dictionary, target: Dictionary, left: float) -> float:
 	n -= DefenseResolverType.ecm_kills(ecm_rows, n, mql + 3 + (12 if on_wedge else ecm_str))
 	var pd_mount := DefenseResolverType.pd_mount_for(target, from_point, on_wedge)
 	var pd_power := DefenseResolverType.mount_pd_power(target, pd_mount, _grade(target, "ATO"))
+	if pd_power > 0.0:
+		pd_power += maxf(0.0, float(_active_admiral_for(target).get("pd_bonus", 0.0)))
 	var pd_kills := DefenseResolverType.active_kills(active_rows, n, pd_power, mql + 3 + _alert_mod(target))
 	n -= floori(float(pd_kills) / 2.0) if on_wedge else pd_kills
 	return float(maxi(0, n))
@@ -11939,6 +11978,8 @@ func _queued_leakers(target: Dictionary) -> Dictionary:
 		if n > 0 and def_on:
 			var pd_mount := DefenseResolverType.pd_mount_for(target, from_pt, on_wedge)
 			var pd_power := DefenseResolverType.mount_pd_power(target, pd_mount, ato_grade)
+			if pd_power > 0.0:
+				pd_power += maxf(0.0, float(_active_admiral_for(target).get("pd_bonus", 0.0)))
 			if pd_mount != "" and pd_power > 0.0 and float(mount_free.get(pd_mount, 0.0)) <= eta:
 				var kills := DefenseResolverType.active_kills(active_rows, n, pd_power, mql + 3 + alert_m)
 				n -= floori(float(kills) / 2.0) if on_wedge else kills
@@ -12486,6 +12527,9 @@ func _launch_mql(shooter: Dictionary, r: int) -> int:
 	if _has_trait(shooter, "deadeye"):
 		mql -= 1
 	mql += OfficerTraitsType.tac_mql_mod(shooter, r) + int((shooter.get("strategic_tech", {}) as Dictionary).get("mql_mod", 0))
+	var adm_mql := int(_active_admiral_for(shooter).get("mql_bonus", 0))
+	if adm_mql < 0:
+		mql += adm_mql
 	mql += QShipOpsType.alpha_mql_bonus(shooter)
 	return maxi(1, mql)
 
@@ -13048,6 +13092,8 @@ func _estimate(shooter: Dictionary, target: Dictionary, n: int) -> Dictionary:
 		left -= DefenseResolverType.active_kills(active_rows, left, _cm_probable(target, float(AI_CM_SHARE)), mql + 3)
 	var est_pd_mount := DefenseResolverType.pd_mount_for(target, from_point, on_wedge)
 	var est_pd_power := DefenseResolverType.mount_pd_power(target, est_pd_mount, _grade(target, "ATO"))
+	if est_pd_power > 0.0:
+		est_pd_power += maxf(0.0, float(_active_admiral_for(target).get("pd_bonus", 0.0)))
 	var pd_kills := DefenseResolverType.active_kills(active_rows, left, est_pd_power, mql + 3 + _alert_mod(target))
 	left -= floori(float(pd_kills) / 2.0) if on_wedge else pd_kills
 	left = maxi(0, left)
@@ -13582,7 +13628,8 @@ func _fire_point_defense(ship: Dictionary, missiles_n: int, mql: int, on_wedge: 
 	if missiles_n <= 0 or power_fraction <= 0.0:
 		return {"kills": 0, "boxes": 0, "power": 0.0, "mount": "", "fraction": 0.0}
 	var tech_pd := float((ship.get("strategic_tech", {}) as Dictionary).get("pd_mod", 0.0))
-	var result := DefenseResolverType.resolve_point_defense(ship, missiles_n, mql, game_time, active_rows, damage_rng, on_wedge, PD_COOLDOWN, _grade(ship, "ATO"), _alert_mod(ship), from_point, power_fraction, OfficerTraitsType.ato_pd_mod(ship) + tech_pd)
+	var adm_pd := maxf(0.0, float(_active_admiral_for(ship).get("pd_bonus", 0.0)))
+	var result := DefenseResolverType.resolve_point_defense(ship, missiles_n, mql, game_time, active_rows, damage_rng, on_wedge, PD_COOLDOWN, _grade(ship, "ATO"), _alert_mod(ship), from_point, power_fraction, OfficerTraitsType.ato_pd_mod(ship) + tech_pd + adm_pd)
 	var boxes := int(result["boxes"])
 	var mount := str(result.get("mount", ""))
 	if boxes <= 0:

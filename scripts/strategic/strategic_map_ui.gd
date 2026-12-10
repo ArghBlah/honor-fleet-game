@@ -22,6 +22,8 @@ const SettingsOverlayType = preload("res://scripts/ui/settings_overlay.gd")
 const FloatingPanelType = preload("res://scripts/ui/floating_panel.gd")
 const ShipDossierModalType = preload("res://scripts/strategic/ui/ship_dossier_modal.gd")
 const VictoryModalType = preload("res://scripts/strategic/ui/victory_modal.gd")
+const FleetOpsType = preload("res://scripts/strategic/fleet_ops.gd")
+const FleetOrgModalType = preload("res://scripts/strategic/ui/fleet_org_modal.gd")
 
 const FAST_HEAVY_INTERVAL := 0.28
 
@@ -99,6 +101,7 @@ var missing_prospector_btn: Button
 var bureau_drawer: BureauDrawerType
 var ship_dossier: ShipDossierModalType
 var victory_modal: VictoryModalType
+var fleet_org_modal: FleetOrgModalType
 
 
 func _init() -> void:
@@ -172,6 +175,8 @@ func bind_state(st: StrategicStateType) -> void:
 	_invalidate_hover_route_cache()
 	if ship_dossier != null:
 		ship_dossier.visible = false
+	if fleet_org_modal != null:
+		fleet_org_modal.visible = false
 	if encounter_panel != null:
 		encounter_panel.visible = false
 	if victory_modal != null:
@@ -632,6 +637,20 @@ func _build_hud() -> void:
 	)
 	add_child(ship_dossier)
 
+	fleet_org_modal = FleetOrgModalType.new()
+	fleet_org_modal.changed.connect(func(msg: String) -> void:
+		if msg != "":
+			_show_toast(msg)
+		_invalidate_hover_route_cache()
+		_refresh_all(true)
+		queue_redraw()
+	)
+	fleet_org_modal.closed.connect(func() -> void:
+		_refresh_all(true)
+		queue_redraw()
+	)
+	add_child(fleet_org_modal)
+
 	victory_modal = VictoryModalType.new()
 	victory_modal.closed.connect(func() -> void:
 		_refresh_all(true)
@@ -664,6 +683,8 @@ func _check_victory_proclamation() -> void:
 		drag_panning = false
 		if ship_dossier != null:
 			ship_dossier.visible = false
+		if fleet_org_modal != null:
+			fleet_org_modal.visible = false
 		if bureau_drawer != null and bureau_drawer.visible:
 			bureau_drawer.close_drawer()
 		_update_speed_buttons()
@@ -678,6 +699,8 @@ func _enforce_modal_z_order() -> void:
 		move_child(bureau_drawer, n - 1)
 	if ship_dossier != null and ship_dossier.get_parent() == self:
 		move_child(ship_dossier, n - 1)
+	if fleet_org_modal != null and fleet_org_modal.get_parent() == self:
+		move_child(fleet_org_modal, n - 1)
 	if encounter_panel != null and encounter_panel.get_parent() == self:
 		move_child(encounter_panel, n - 1)
 	if victory_modal != null and victory_modal.get_parent() == self:
@@ -688,6 +711,7 @@ func _is_modal_blocking() -> bool:
 	return (encounter_panel != null and encounter_panel.visible) \
 		or (bureau_drawer != null and bureau_drawer.visible) \
 		or (ship_dossier != null and ship_dossier.visible) \
+		or (fleet_org_modal != null and fleet_org_modal.visible) \
 		or (victory_modal != null and victory_modal.visible) \
 		or SettingsOverlayType.is_open()
 
@@ -865,6 +889,16 @@ func _open_ship_dossier(uid: String) -> void:
 	_enforce_modal_z_order()
 
 
+func _open_fleet_org_modal(fid: String) -> void:
+	if state == null or fleet_org_modal == null or fid == "" or not state.fleets.has(fid) or (encounter_panel != null and encounter_panel.visible):
+		return
+	sim_paused = true
+	drag_panning = false
+	_update_speed_buttons()
+	fleet_org_modal.open_for_fleet(state, fid)
+	_enforce_modal_z_order()
+
+
 func _open_bureau(tab_id: String) -> void:
 	if state == null or bureau_drawer == null or encounter_panel.visible:
 		return
@@ -936,6 +970,8 @@ func _show_encounter_modal(enc: Dictionary) -> void:
 	_update_speed_buttons()
 	if ship_dossier != null and ship_dossier.visible:
 		ship_dossier.close_modal()
+	if fleet_org_modal != null and fleet_org_modal.visible:
+		fleet_org_modal.close_modal()
 	if bureau_drawer != null and bureau_drawer.visible:
 		bureau_drawer.close_drawer()
 	var enc_kind := str(enc.get("encounter_kind", "fleet"))
@@ -1050,7 +1086,7 @@ func _process(delta: float) -> void:
 			if do_heavy:
 				_heavy_refresh_accum = 0.0
 			_refresh_all(do_heavy)
-		queue_redraw()
+	queue_redraw()
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -1059,6 +1095,8 @@ func _unhandled_input(event: InputEvent) -> void:
 	if SettingsOverlayType.is_open():
 		return
 	if ship_dossier != null and ship_dossier.visible:
+		return
+	if fleet_org_modal != null and fleet_org_modal.visible:
 		return
 	var focus_owner := get_viewport().gui_get_focus_owner()
 	if focus_owner is LineEdit or focus_owner is TextEdit:
@@ -1396,6 +1434,13 @@ func _refresh_inspector() -> void:
 		inspector_title.text = str(flt["name"]).to_upper()
 		parts.append("[b]Faction:[/b] %s" % str((StrategicStateType.FACTION_DEFS.get(str(flt["faction"]), {}) as Dictionary).get("name", "?")))
 		parts.append("[b]Combat Strength:[/b] %.0f" % state.fleet_power(flt))
+		var flt_adm: Dictionary = flt.get("admiral", {})
+		if not flt_adm.is_empty():
+			parts.append("[color=#ffe066][b]Flag Officer:[/b] RADM %s (%s)[/color]" % [str(flt_adm.get("name", "Admiral")), str(flt_adm.get("doctrine_label", "Flag"))])
+		elif is_mine:
+			var pax_adm := BuPersType.pending_admiral_transfer_for_fleet(state, str(flt["id"]))
+			if not pax_adm.is_empty():
+				parts.append("[color=#66eeff][b]Flag Officer:[/b] PAX Admiral En Route — RADM %s (~%.1fd)[/color]" % [str(pax_adm.get("officer_name", "Admiral")), float(pax_adm.get("eta_days", 0.0))])
 		if str(flt["transit_to"]) != "":
 			var rem := maxf(0.1, float(flt["transit_days"]) - float(flt["transit_progress"]))
 			parts.append("[color=#7fe8ff][b]In Transit:[/b] -> %s (%.1f days%s)[/color]" % [
@@ -1411,6 +1456,14 @@ func _refresh_inspector() -> void:
 		else:
 			parts.append("[b]Stationed:[/b] %s" % str((state.systems[str(flt["system_id"])] as Dictionary)["name"]))
 		if is_mine:
+			if str(flt["transit_to"]) == "":
+				var reorg_btn := Button.new()
+				reorg_btn.text = "Reorganize / Rename"
+				reorg_btn.modulate = Color(0.60, 0.94, 1.0)
+				reorg_btn.tooltip_text = "Split warships into a new task force, transfer hulls, merge same-system fleets (max %d ships), or rename this fleet." % FleetOpsType.MAX_FLEET_SHIPS
+				var cap_rfid := str(flt["id"])
+				reorg_btn.pressed.connect(func() -> void: _open_fleet_org_modal(cap_rfid))
+				inspector_ships_box.add_child(reorg_btn)
 			if StrategicStateType.is_qship_fleet(flt):
 				var is_disg := bool(flt.get("qship_disguised", false))
 				if is_disg:
@@ -1734,34 +1787,77 @@ func _draw() -> void:
 		var sp := _world_to_screen(Vector2(st["pos"]))
 		if sp.x >= -4.0 and sp.x <= size.x + 4.0 and sp.y >= -4.0 and sp.y <= size.y + 4.0:
 			draw_circle(sp, float(st["r"]), Color(0.72, 0.84, 1.0, float(st["a"])))
-	# Faction territory influence halos
+	# Track D: Soft Faction Territory Halos (2 subtle concentric circles) & Nebula / Wormhole Atmosphere
 	for sid in state.systems.keys():
 		var s: Dictionary = state.systems[sid]
-		var owner_id := str(s["owner"])
-		if owner_id == "":
-			continue
-		var fcol := StrategicStateType.faction_color(owner_id)
 		var sp := _world_to_screen(Vector2(s["pos"]))
-		var rad := (58.0 if bool(s["shipyard"]) else 42.0) * map_zoom
-		draw_circle(sp, rad, Color(fcol.r, fcol.g, fcol.b, 0.075 if owner_id != "neutral" else 0.04))
-	# Hyper-lanes & Wormhole Junction links (batched)
+		var owner_id := str(s["owner"])
+		if owner_id != "":
+			var fcol := StrategicStateType.faction_color(owner_id)
+			var is_yard := bool(s["shipyard"])
+			var rad_out := (74.0 if is_yard else 54.0) * map_zoom
+			var rad_in := (46.0 if is_yard else 34.0) * map_zoom
+			var a_out := 0.05 if owner_id != "neutral" else 0.032
+			var a_in := 0.09 if owner_id != "neutral" else 0.052
+			draw_circle(sp, rad_out, Color(fcol.r, fcol.g, fcol.b, a_out))
+			draw_circle(sp, rad_in, Color(fcol.r, fcol.g, fcol.b, a_in))
+		if str(s.get("terrain", "open")) == "nebula":
+			draw_circle(sp + Vector2(-10.0, -6.0) * map_zoom, 26.0 * map_zoom, Color(0.48, 0.22, 0.74, 0.14))
+			draw_circle(sp + Vector2(11.0, 5.0) * map_zoom, 22.0 * map_zoom, Color(0.68, 0.24, 0.62, 0.12))
+			draw_circle(sp + Vector2(-2.0, 10.0) * map_zoom, 19.0 * map_zoom, Color(0.32, 0.28, 0.80, 0.13))
+		if bool(s.get("wormhole_hub", false)):
+			var wh_glow := 0.85 + 0.15 * sin(anim_t * 2.4)
+			draw_circle(sp, 30.0 * map_zoom, Color(0.38, 0.92, 1.0, 0.10 * wh_glow))
+			draw_circle(sp, 19.0 * map_zoom, Color(1.0, 0.86, 0.42, 0.16 * wh_glow))
+	# Hyper-lanes & Wormhole Junction links (batched) + Track D animated traffic pulses (single draw_multiline_colors call)
 	var lane_pts := PackedVector2Array()
 	var wh_pts := PackedVector2Array()
+	var pulse_pts := PackedVector2Array()
+	var pulse_cols := PackedColorArray()
+	var lane_idx := 0
 	for lane in state.hyper_lanes:
 		var pa := _world_to_screen(Vector2((state.systems[str(lane["a"])] as Dictionary)["pos"]))
 		var pb := _world_to_screen(Vector2((state.systems[str(lane["b"])] as Dictionary)["pos"]))
-		if bool(lane["wormhole"]):
+		var is_wh := bool(lane["wormhole"])
+		if is_wh:
 			wh_pts.append(pa)
 			wh_pts.append(pb)
 		else:
 			lane_pts.append(pa)
 			lane_pts.append(pb)
+		var seg_len := pa.distance_to(pb)
+		if seg_len >= 12.0:
+			var phase_off := fmod(float(lane_idx) * 0.37, 1.0)
+			if is_wh:
+				var dash_frac_wh := minf(0.18, 18.0 / seg_len)
+				var t1 := fmod(anim_t * 0.42 + phase_off, 1.0)
+				var t1_end := minf(1.0, t1 + dash_frac_wh)
+				pulse_pts.append(pa.lerp(pb, t1))
+				pulse_pts.append(pa.lerp(pb, t1_end))
+				pulse_cols.append(Color(1.0, 0.94, 0.58, 0.85))
+				var t2 := fmod(anim_t * 0.42 + phase_off + 0.5, 1.0)
+				var t2_end := minf(1.0, t2 + dash_frac_wh)
+				pulse_pts.append(pb.lerp(pa, t2))
+				pulse_pts.append(pb.lerp(pa, t2_end))
+				pulse_cols.append(Color(0.45, 0.96, 1.0, 0.80))
+			else:
+				var dash_frac := minf(0.14, 12.0 / seg_len)
+				var ts := fmod(anim_t * 0.12 + phase_off, 1.0)
+				var ts_end := minf(1.0, ts + dash_frac)
+				var p_a := pa if (lane_idx % 2) == 0 else pb
+				var p_b := pb if (lane_idx % 2) == 0 else pa
+				pulse_pts.append(p_a.lerp(p_b, ts))
+				pulse_pts.append(p_a.lerp(p_b, ts_end))
+				pulse_cols.append(Color(0.48, 0.82, 0.98, 0.44))
+		lane_idx += 1
 	if not lane_pts.is_empty():
 		draw_multiline(lane_pts, Color(0.26, 0.42, 0.58, 0.42), 1.3)
 	if not wh_pts.is_empty():
 		var wh_pulse := 0.55 + 0.35 * sin(anim_t * 3.0)
 		draw_multiline(wh_pts, Color(0.35, 0.92, 1.0, 0.25 * wh_pulse), 6.0)
 		draw_multiline(wh_pts, Color(1.0, 0.88, 0.42, 0.85), 2.0)
+	if not pulse_pts.is_empty():
+		draw_multiline_colors(pulse_pts, pulse_cols, 2.0)
 	# Active synchronized fleet holding routes + multi-fleet hover preview
 	for fid_s in state.fleets.keys():
 		var flt_s: Dictionary = state.fleets[fid_s]
@@ -1831,6 +1927,15 @@ func _draw() -> void:
 			draw_polyline(d_poly, Color(0.55, 1.0, 0.72, 0.95), 1.6)
 		if bool(s["wormhole_hub"]):
 			draw_arc(sp, base_r + 9.0, 0.0, TAU, 24, Color(1.0, 0.88, 0.40, 0.85), 1.5)
+		if str(s.get("terrain", "open")) == "asteroid":
+			var belt_r := (base_r + 11.5) * clampf(map_zoom, 0.75, 1.45)
+			draw_arc(sp, belt_r, 0.0, TAU, 28, Color(0.68, 0.62, 0.52, 0.22), 1.0)
+			var rot_base := anim_t * 0.28 + float(str(sid).hash() % 360) * 0.01745
+			for k in range(12):
+				var ang_a := rot_base + float(k) * (TAU / 12.0)
+				var rr := belt_r + (1.4 if (k % 2) == 0 else -1.2)
+				var ap := sp + Vector2(cos(ang_a), sin(ang_a)) * rr
+				draw_circle(ap, 1.5 if (k % 3) == 0 else 1.1, Color(0.78, 0.72, 0.60, 0.62))
 		if owner_id == "neutral" and MinorPolitiesType.is_minor_polity(str(sid)):
 			var mp_draw := MinorPolitiesType.get_polity(state, str(sid))
 			var pat_f := str(mp_draw.get("patron_faction", ""))

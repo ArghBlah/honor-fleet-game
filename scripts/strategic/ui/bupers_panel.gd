@@ -225,14 +225,17 @@ func refresh(st: StrategicStateType) -> void:
 	var first_uid := ""
 	var selected_ship: Dictionary = {}
 	var selected_fleet_name := ""
+	var selected_fleet_id := ""
 	for flt_id in state.fleets.keys():
 		var flt: Dictionary = state.fleets[flt_id]
 		if str(flt["faction"]) != pf:
 			continue
+		var fl_adm: Dictionary = flt.get("admiral", {})
+		var fl_adm_tag := "  [RADM %s]" % str(fl_adm.get("name", "")) if not fl_adm.is_empty() else ""
 		var fl_lbl := Label.new()
-		fl_lbl.text = str(flt["name"]).to_upper()
+		fl_lbl.text = str(flt["name"]).to_upper() + fl_adm_tag
 		fl_lbl.add_theme_font_size_override("font_size", 11)
-		fl_lbl.add_theme_color_override("font_color", Color(0.55, 0.78, 0.92))
+		fl_lbl.add_theme_color_override("font_color", Color(1.0, 0.88, 0.42) if not fl_adm.is_empty() else Color(0.55, 0.78, 0.92))
 		ship_list_box.add_child(fl_lbl)
 		for sh in (flt["ships"] as Array):
 			var sd: Dictionary = sh
@@ -242,6 +245,7 @@ func refresh(st: StrategicStateType) -> void:
 			if uid == selected_ship_uid:
 				selected_ship = sd
 				selected_fleet_name = str(flt["name"])
+				selected_fleet_id = str(flt_id)
 			var cap: Dictionary = sd.get("captain", {})
 			var rare_star := " *" if str(cap.get("character_id", "")) != "" else ""
 			var btn := Button.new()
@@ -261,15 +265,17 @@ func refresh(st: StrategicStateType) -> void:
 		var loc := BuPersType.find_ship_by_uid(state, pf, selected_ship_uid)
 		if not loc.is_empty():
 			selected_ship = loc["ship"]
-			selected_fleet_name = str((loc["fleet"] as Dictionary)["name"])
+			var loc_flt: Dictionary = loc["fleet"]
+			selected_fleet_name = str(loc_flt["name"])
+			selected_fleet_id = str(loc_flt["id"])
 
-	_refresh_wardroom(selected_ship, selected_fleet_name)
+	_refresh_wardroom(selected_ship, selected_fleet_name, selected_fleet_id, bp)
 	_refresh_reserve(bp)
 	_refresh_candidates(bp)
 	GameSettingsType.apply_scale_to_tree(self)
 
 
-func _refresh_wardroom(ship: Dictionary, fleet_name: String) -> void:
+func _refresh_wardroom(ship: Dictionary, fleet_name: String, fleet_id: String = "", bp: Dictionary = {}) -> void:
 	for ch in wardroom_box.get_children():
 		ch.queue_free()
 	if ship.is_empty():
@@ -277,6 +283,8 @@ func _refresh_wardroom(ship: Dictionary, fleet_name: String) -> void:
 		return
 	var uid := str(ship["uid"])
 	wardroom_title.text = "%s  —  %s (%s)" % [str(ship["name"]), state.class_label_for(str(ship["class_id"])), fleet_name]
+	if fleet_id != "" and state.fleets.has(fleet_id):
+		_add_flag_officer_card(fleet_id, bp)
 	var pax_list := BuPersType.pending_transfers_for_ship(state, uid)
 	if not pax_list.is_empty():
 		var pax_p := PanelContainer.new()
@@ -388,6 +396,20 @@ func _add_billet_row(ship_uid: String, role: String, off: Dictionary) -> void:
 	l_sub.add_theme_color_override("font_color", Color(0.72, 0.82, 0.92))
 	vb.add_child(l_sub)
 
+	if role == "CO" and BuPersType.can_promote_captain(off):
+		var treas_p := float((state.empires[state.player_faction] as Dictionary).get("treasury", 0.0))
+		var prom_btn := Button.new()
+		prom_btn.text = "Promote RADM (%dCr)" % BuPersType.ADMIRAL_PROMOTION_COST_CR
+		prom_btn.modulate = Color(1.0, 0.88, 0.38)
+		prom_btn.disabled = treas_p < float(BuPersType.ADMIRAL_PROMOTION_COST_CR)
+		prom_btn.tooltip_text = "Promote %s to Rear Admiral (RADM, +12 Cr/yr salary). Moves to BuPers Reserve as a Fleet Admiral and installs an Acting CO aboard this ship." % str(off.get("name", "CO"))
+		var cap_oid_p := str(off.get("id", ""))
+		prom_btn.pressed.connect(func() -> void:
+			var res := BuPersType.promote_to_admiral(state, state.player_faction, cap_oid_p, ship_uid)
+			changed.emit(str(res.get("msg", "")))
+		)
+		hb.add_child(prom_btn)
+
 	if not bool(off.get("acting", false)) and not off.is_empty():
 		var rel_btn := Button.new()
 		rel_btn.text = "Relieve"
@@ -397,6 +419,103 @@ func _add_billet_row(ship_uid: String, role: String, off: Dictionary) -> void:
 			changed.emit(str(res.get("msg", "")))
 		)
 		hb.add_child(rel_btn)
+
+
+func _add_flag_officer_card(fleet_id: String, bp: Dictionary) -> void:
+	var flt: Dictionary = state.fleets[fleet_id]
+	var adm: Dictionary = flt.get("admiral", {})
+	var pax_adm := BuPersType.pending_admiral_transfer_for_fleet(state, fleet_id)
+	var pc := PanelContainer.new()
+	var border_col := Color(1.0, 0.86, 0.36, 0.90) if not adm.is_empty() else (Color(0.32, 0.90, 1.0, 0.88) if not pax_adm.is_empty() else Color(0.55, 0.48, 0.24, 0.72))
+	pc.add_theme_stylebox_override("panel", _card_style(border_col))
+	wardroom_box.add_child(pc)
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 4)
+	pc.add_child(vb)
+	var top_hb := HBoxContainer.new()
+	top_hb.add_theme_constant_override("separation", 8)
+	vb.add_child(top_hb)
+	var hdr_lbl := Label.new()
+	hdr_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hdr_lbl.add_theme_font_size_override("font_size", 12)
+	if not adm.is_empty():
+		hdr_lbl.text = "FLAG OFFICER (FLEET ADMIRAL): RADM %s · %s" % [str(adm.get("name", "Admiral")), str(adm.get("doctrine_label", "Flag"))]
+		hdr_lbl.add_theme_color_override("font_color", Color(1.0, 0.88, 0.38))
+		top_hb.add_child(hdr_lbl)
+		var rel_a := Button.new()
+		rel_a.text = "Relieve"
+		var cap_fid := fleet_id
+		rel_a.pressed.connect(func() -> void:
+			var res := BuPersType.unassign_admiral(state, state.player_faction, cap_fid)
+			changed.emit(str(res.get("msg", "")))
+		)
+		top_hb.add_child(rel_a)
+		var sub_a := Label.new()
+		sub_a.text = "Doctrine Bonuses (%s): %s" % [str(flt["name"]), str(adm.get("doctrine_summary", ""))]
+		sub_a.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		sub_a.add_theme_font_size_override("font_size", 11)
+		sub_a.add_theme_color_override("font_color", Color(0.86, 0.92, 0.98))
+		vb.add_child(sub_a)
+	elif not pax_adm.is_empty():
+		var st_tag := "Embarking" if str(pax_adm.get("status", "")) == "loading" else "In Transit"
+		hdr_lbl.text = "FLAG OFFICER (PAX EN ROUTE): RADM %s (%s)" % [str(pax_adm.get("officer_name", "Admiral")), str(pax_adm.get("doctrine_label", "Flag"))]
+		hdr_lbl.add_theme_color_override("font_color", Color(0.45, 0.95, 1.0))
+		top_hb.add_child(hdr_lbl)
+		var sub_p := Label.new()
+		sub_p.text = "Flag courier from %s — %s · ETA %.1fd" % [str(pax_adm.get("origin_name", "?")), st_tag, float(pax_adm.get("eta_days", 0.0))]
+		sub_p.add_theme_font_size_override("font_size", 11)
+		sub_p.add_theme_color_override("font_color", Color(0.82, 0.95, 1.0))
+		vb.add_child(sub_p)
+	else:
+		hdr_lbl.text = "FLAG OFFICER (FLEET ADMIRAL): Vacant — %s" % str(flt["name"])
+		hdr_lbl.add_theme_color_override("font_color", Color(0.85, 0.80, 0.56))
+		top_hb.add_child(hdr_lbl)
+		var avail_adms: Array = []
+		var pool_arr: Array = bp.get("officer_pool", [])
+		for o_i in pool_arr:
+			var od_a: Dictionary = o_i
+			if str(od_a.get("role", "")) == "ADM" and str(od_a.get("casualty", "")) == "":
+				avail_adms.append(od_a)
+		if avail_adms.is_empty():
+			var note_l := Label.new()
+			note_l.text = "Promote any fit VETERAN or ELITE Captain (100 Cr) to Rear Admiral, then assign from BuPers Reserve."
+			note_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			note_l.add_theme_font_size_override("font_size", 11)
+			note_l.add_theme_color_override("font_color", Color(0.70, 0.78, 0.86))
+			vb.add_child(note_l)
+		else:
+			var flt_sys := str(flt.get("system_id", ""))
+			var in_transit := str(flt.get("transit_to", "")) != ""
+			var cap_home := BuPersType.capital_of(state, state.player_faction)
+			var assign_row := HBoxContainer.new()
+			assign_row.add_theme_constant_override("separation", 6)
+			vb.add_child(assign_row)
+			var adm_opt := OptionButton.new()
+			adm_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			var adm_ids: Array = []
+			for a_item in avail_adms:
+				var ad: Dictionary = a_item
+				var a_sid := str(ad.get("location_sys_id", cap_home))
+				if a_sid == "" or not state.systems.has(a_sid):
+					a_sid = cap_home
+				var a_sn := str((state.systems.get(a_sid, {}) as Dictionary).get("name", a_sid))
+				var pax_tag := " [PAX]" if (flt_sys != "" and a_sid != flt_sys) else ""
+				adm_opt.add_item("RADM %s (%s) @ %s%s" % [str(ad["name"]), str(ad.get("doctrine_label", "Flag")), a_sn, pax_tag])
+				adm_ids.append(str(ad["id"]))
+			assign_row.add_child(adm_opt)
+			var ass_btn := Button.new()
+			ass_btn.text = "Hoist Flag"
+			ass_btn.modulate = Color(1.0, 0.88, 0.38)
+			ass_btn.disabled = in_transit
+			var cap_fid2 := fleet_id
+			ass_btn.pressed.connect(func() -> void:
+				var idx := adm_opt.selected
+				if idx < 0 or idx >= adm_ids.size():
+					return
+				var res := BuPersType.assign_admiral_to_fleet(state, state.player_faction, str(adm_ids[idx]), cap_fid2)
+				changed.emit(str(res.get("msg", "")))
+			)
+			assign_row.add_child(ass_btn)
 
 
 func _refresh_reserve(bp: Dictionary) -> void:
@@ -411,13 +530,19 @@ func _refresh_reserve(bp: Dictionary) -> void:
 		reserve_box.add_child(e)
 		return
 	var sel_loc := BuPersType.find_ship_by_uid(state, state.player_faction, selected_ship_uid) if selected_ship_uid != "" else {}
-	var sel_sys_id := str((sel_loc["fleet"] as Dictionary).get("system_id", "")) if not sel_loc.is_empty() else ""
+	var sel_flt: Dictionary = sel_loc.get("fleet", {}) if not sel_loc.is_empty() else {}
+	var sel_flt_id := str(sel_flt.get("id", ""))
+	var sel_sys_id := str(sel_flt.get("system_id", ""))
+	var sel_in_transit := str(sel_flt.get("transit_to", "")) != ""
 	var cap_home := BuPersType.capital_of(state, state.player_faction)
+	var treas_r := float((state.empires[state.player_faction] as Dictionary).get("treasury", 0.0))
 	for item in pool:
 		var o: Dictionary = item
 		var hb := HBoxContainer.new()
 		hb.add_theme_constant_override("separation", 6)
 		reserve_box.add_child(hb)
+		var role_s := str(o.get("role", "CO"))
+		var is_adm := (role_s == "ADM")
 		var is_rare := str(o.get("character_id", "")) != ""
 		var cas := str(o.get("casualty", ""))
 		var off_sid := str(o.get("location_sys_id", cap_home))
@@ -427,6 +552,28 @@ func _refresh_reserve(bp: Dictionary) -> void:
 		var lbl := Label.new()
 		lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		var extra := ""
+		if is_adm:
+			if cas == "wia":
+				extra = " (WIA %dmo)" % int(o.get("wia_months", 1))
+			lbl.text = "[RADM] %s (%s) @ %s%s" % [str(o["name"]), str(o.get("doctrine_label", "Flag")), off_sname, extra]
+			lbl.tooltip_text = str(o.get("doctrine_summary", ""))
+			lbl.add_theme_font_size_override("font_size", 12)
+			lbl.add_theme_color_override("font_color", Color(1.0, 0.48, 0.44) if cas != "" else Color(1.0, 0.88, 0.38))
+			hb.add_child(lbl)
+			var abtn := Button.new()
+			var needs_pax_a := (sel_sys_id != "" and off_sid != "" and off_sid != sel_sys_id)
+			abtn.text = "Assign Fleet (PAX)" if needs_pax_a else "Assign Fleet"
+			abtn.modulate = Color(1.0, 0.88, 0.38)
+			abtn.tooltip_text = "Dispatch RADM %s aboard a Pegasus PAX courier from %s to hoist flag on %s." % [str(o["name"]), off_sname, str(sel_flt.get("name", "selected fleet"))] if needs_pax_a else "Instantly hoist RADM %s's flag aboard %s." % [str(o["name"]), str(sel_flt.get("name", "selected fleet"))]
+			abtn.disabled = (sel_flt_id == "" or sel_in_transit or cas != "")
+			var cap_aid := str(o["id"])
+			var cap_sfid := sel_flt_id
+			abtn.pressed.connect(func() -> void:
+				var res := BuPersType.assign_admiral_to_fleet(state, state.player_faction, cap_aid, cap_sfid)
+				changed.emit(str(res.get("msg", "")))
+			)
+			hb.add_child(abtn)
+			continue
 		if is_rare:
 			extra = " [%s: %s]" % [str(o.get("rarity", "Rare")), str(o.get("perk", ""))]
 		elif not (o.get("traits", []) as Array).is_empty():
@@ -434,16 +581,27 @@ func _refresh_reserve(bp: Dictionary) -> void:
 			extra = " [%s]" % str(ti.get("name", ""))
 		if cas == "wia":
 			extra += " (WIA %dmo)" % int(o.get("wia_months", 1))
-		lbl.text = "[%s] %s (%s) @ %s%s" % [str(o["role"]), str(o["name"]), str(o["grade"]), off_sname, extra]
+		lbl.text = "[%s] %s (%s) @ %s%s" % [role_s, str(o["name"]), str(o["grade"]), off_sname, extra]
 		lbl.add_theme_font_size_override("font_size", 12)
 		lbl.add_theme_color_override("font_color", Color(1.0, 0.88, 0.38) if is_rare else _grade_color(str(o["grade"])))
 		hb.add_child(lbl)
+		var cap_oid := str(o["id"])
+		if BuPersType.can_promote_captain(o):
+			var pbtn := Button.new()
+			pbtn.text = "Promote RADM (%dCr)" % BuPersType.ADMIRAL_PROMOTION_COST_CR
+			pbtn.modulate = Color(1.0, 0.88, 0.38)
+			pbtn.disabled = treas_r < float(BuPersType.ADMIRAL_PROMOTION_COST_CR)
+			pbtn.tooltip_text = "Promote %s to Rear Admiral (RADM, +12 Cr/yr salary) for fleet command." % str(o["name"])
+			pbtn.pressed.connect(func() -> void:
+				var res := BuPersType.promote_to_admiral(state, state.player_faction, cap_oid, "")
+				changed.emit(str(res.get("msg", "")))
+			)
+			hb.add_child(pbtn)
 		var btn := Button.new()
 		var needs_pax := (sel_sys_id != "" and off_sid != "" and off_sid != sel_sys_id)
 		btn.text = "Assign (PAX)" if needs_pax else "Assign"
 		btn.tooltip_text = "Dispatch aboard a fast Pegasus PAX transport from %s to the selected ship's system (escortable & interceptable!)." % off_sname if needs_pax else "Instant same-system transfer aboard the selected ship."
 		btn.disabled = (selected_ship_uid == "" or cas != "")
-		var cap_oid := str(o["id"])
 		btn.pressed.connect(func() -> void:
 			var res := BuPersType.assign_officer_to_ship(state, state.player_faction, cap_oid, selected_ship_uid)
 			changed.emit(str(res.get("msg", "")))

@@ -646,6 +646,7 @@ func _create_fleet(faction_id: String, fleet_name: String, sys_id: String, role:
 		"sync_hold_days": 0.0,
 		"sync_route": [],
 		"qship_disguised": false,
+		"admiral": {},
 	}
 	fleets[fid] = flt
 	return flt
@@ -711,7 +712,8 @@ func fleet_power(flt: Dictionary) -> float:
 		var ammo_m := 0.45 + 0.55 * clampf(float(sh_d.get("mag_pct", 100.0)) / 100.0, 0.0, 1.0)
 		var staff_m := BuPersType.ship_crew_power_mult(sh_d, self, fid)
 		total += base_p * hp_m * ammo_m * crew_m * staff_m * tech_m
-	return total
+	var adm_b := BuPersType.admiral_bonuses_for_fleet(flt)
+	return total * float(adm_b.get("combat_mult", 1.0))
 
 
 func neighbors_of(sys_id: String) -> Array:
@@ -825,11 +827,17 @@ func _begin_next_leg(flt: Dictionary) -> void:
 	if float(leg["days"]) == INF:
 		flt["route"] = []
 		return
+	var leg_days := float(leg["days"])
+	if not bool(leg["wormhole"]):
+		var adm_b := BuPersType.admiral_bonuses_for_fleet(flt)
+		var t_mult := maxf(0.5, float(adm_b.get("transit_mult", 1.0)))
+		if t_mult > 1.001:
+			leg_days = maxf(1.2, leg_days / t_mult)
 	flt["transit_from"] = from_s
 	flt["transit_to"] = next_s
 	flt["transit_wormhole"] = bool(leg["wormhole"])
 	flt["transit_progress"] = 0.0
-	flt["transit_days"] = float(leg["days"])
+	flt["transit_days"] = leg_days
 
 
 func step_days(dt_days: float) -> Dictionary:
@@ -1167,6 +1175,7 @@ func _resolve_ai_skirmish(a: Dictionary, b: Dictionary, sys_id: String) -> void:
 	_damage_fleet_auto(winner, clampf(0.22 / maxf(0.5, ratio if a_won else 1.0 / maxf(0.1, ratio)), 0.06, 0.38), false)
 	_damage_fleet_auto(loser, 0.65, true)
 	if (loser["ships"] as Array).is_empty():
+		_handle_fleet_wiped_admiral(loser)
 		fleets.erase(str(loser["id"]))
 	else:
 		_retreat_fleet(loser, sys_id)
@@ -1284,6 +1293,7 @@ func auto_resolve_pending() -> Dictionary:
 		var p_res := _damage_fleet_auto(pf, p_sev, true)
 		p_lost.append_array(p_res["lost"] as Array)
 		if (pf["ships"] as Array).is_empty():
+			_handle_fleet_wiped_admiral(pf)
 			fleets.erase(str(pf["id"]))
 		else:
 			p_surv += (pf["ships"] as Array).size()
@@ -1292,6 +1302,7 @@ func auto_resolve_pending() -> Dictionary:
 		var h_res := _damage_fleet_auto(hf, h_sev, true)
 		h_lost.append_array(h_res["lost"] as Array)
 		if (hf["ships"] as Array).is_empty():
+			_handle_fleet_wiped_admiral(hf)
 			fleets.erase(str(hf["id"]))
 		else:
 			h_surv += (hf["ships"] as Array).size()
@@ -1347,6 +1358,8 @@ func apply_tactical_result(enc: Dictionary, result: Dictionary) -> String:
 		if pf.is_empty():
 			continue
 		FleetSyncType.cancel_fleet_sync(pf)
+		var pf_adm_b := BuPersType.admiral_bonuses_for_fleet(pf)
+		var pf_cas_mult := float(pf_adm_b.get("casualty_mult", 1.0))
 		var updated_p: Array = []
 		for sh in (pf["ships"] as Array):
 			var uid := str(sh["uid"])
@@ -1359,7 +1372,7 @@ func apply_tactical_result(enc: Dictionary, result: Dictionary) -> String:
 					if st.has("missile_stocks") and typeof(st["missile_stocks"]) == TYPE_DICTIONARY:
 						var cap_f := BuLogType.ship_magazine_capacity(self, sh)
 						sh["ordnance"] = MissileTypesType.sanitize_stocks(st["missile_stocks"] as Dictionary, cap_f)
-					_sync_post_battle_staff(sh, st, true)
+					_sync_post_battle_staff(sh, st, true, pf_cas_mult)
 					updated_p.append(sh)
 				else:
 					p_lost += 1
@@ -1367,6 +1380,7 @@ func apply_tactical_result(enc: Dictionary, result: Dictionary) -> String:
 				updated_p.append(sh)
 		pf["ships"] = updated_p
 		if updated_p.is_empty():
+			_handle_fleet_wiped_admiral(pf)
 			fleets.erase(pf_id)
 	var won := str(result.get("outcome", "lost")) == "won"
 	var dest_pf: Dictionary = {}
@@ -1383,6 +1397,8 @@ func apply_tactical_result(enc: Dictionary, result: Dictionary) -> String:
 		if hf.is_empty():
 			continue
 		var hf_name := str(hf.get("name", "Hostile Fleet"))
+		var hf_adm_b := BuPersType.admiral_bonuses_for_fleet(hf)
+		var hf_cas_mult := float(hf_adm_b.get("casualty_mult", 1.0))
 		var updated_h: Array = []
 		for sh in (hf["ships"] as Array):
 			var uid := str(sh["uid"])
@@ -1422,7 +1438,7 @@ func apply_tactical_result(enc: Dictionary, result: Dictionary) -> String:
 						if st.has("missile_stocks") and typeof(st["missile_stocks"]) == TYPE_DICTIONARY:
 							var cap_rec := BuLogType.ship_magazine_capacity(self, sh)
 							sh["ordnance"] = MissileTypesType.sanitize_stocks(st["missile_stocks"] as Dictionary, cap_rec)
-						_sync_post_battle_staff(sh, st, false)
+						_sync_post_battle_staff(sh, st, false, hf_cas_mult)
 						updated_h.append(sh)
 				elif bool(st.get("alive", false)) or bool(st.get("withdrawn", false)):
 					sh["hull_pct"] = clampf(float(st.get("hull_pct", 100.0)), 5.0, 100.0)
@@ -1431,7 +1447,7 @@ func apply_tactical_result(enc: Dictionary, result: Dictionary) -> String:
 					if st.has("missile_stocks") and typeof(st["missile_stocks"]) == TYPE_DICTIONARY:
 						var cap_h := BuLogType.ship_magazine_capacity(self, sh)
 						sh["ordnance"] = MissileTypesType.sanitize_stocks(st["missile_stocks"] as Dictionary, cap_h)
-					_sync_post_battle_staff(sh, st, false)
+					_sync_post_battle_staff(sh, st, false, hf_cas_mult)
 					updated_h.append(sh)
 				else:
 					h_lost += 1
@@ -1439,6 +1455,7 @@ func apply_tactical_result(enc: Dictionary, result: Dictionary) -> String:
 				updated_h.append(sh)
 		hf["ships"] = updated_h
 		if updated_h.is_empty():
+			_handle_fleet_wiped_admiral(hf)
 			fleets.erase(hf_id)
 			wiped_names.append(hf_name)
 		else:
@@ -1505,14 +1522,46 @@ func apply_tactical_result(enc: Dictionary, result: Dictionary) -> String:
 	return msg
 
 
-func _sync_post_battle_staff(strat_ship: Dictionary, tac_st: Dictionary, is_player_ship: bool) -> void:
+func _handle_fleet_wiped_admiral(flt: Dictionary) -> void:
+	var raw_adm = flt.get("admiral", {})
+	if typeof(raw_adm) != TYPE_DICTIONARY or (raw_adm as Dictionary).is_empty():
+		flt["admiral"] = {}
+		return
+	var adm: Dictionary = (raw_adm as Dictionary).duplicate(true)
+	var fid := str(flt.get("faction", ""))
+	if empires.has(fid):
+		var cap_sys := BuPersType.capital_of(self, fid)
+		BuPersType.build_admiral_doctrine(adm)
+		adm["casualty"] = "wia"
+		adm["wia_months"] = 4
+		adm["location_sys_id"] = cap_sys
+		var bp := BuPersType.ensure_empire_bupers(self, fid)
+		(bp["officer_pool"] as Array).append(adm)
+		if fid == player_faction:
+			var cap_n := str((systems.get(cap_sys, {}) as Dictionary).get("name", cap_sys))
+			add_log("ADMIRALTY ALERT: %s was wiped out — RADM %s evacuated via escape pod WIA (4 mo recovery at %s)!" % [
+				str(flt.get("name", "Fleet")), str(adm.get("name", "Admiral")), cap_n], "alert")
+	flt["admiral"] = {}
+
+
+func _sync_post_battle_staff(strat_ship: Dictionary, tac_st: Dictionary, is_player_ship: bool, casualty_mult: float = 1.0) -> void:
+	var c_mult := clampf(casualty_mult, 0.25, 1.0)
 	if tac_st.has("crew_pct"):
-		strat_ship["crew_pct"] = clampf(float(tac_st["crew_pct"]), 15.0, 100.0)
+		var prev_crew := clampf(float(strat_ship.get("crew_pct", 100.0)), 15.0, 100.0)
+		var raw_crew := clampf(float(tac_st["crew_pct"]), 15.0, 100.0)
+		if c_mult < 0.999 and raw_crew < prev_crew:
+			raw_crew = clampf(prev_crew - (prev_crew - raw_crew) * c_mult, 15.0, 100.0)
+		strat_ship["crew_pct"] = raw_crew
 	if tac_st.has("crew_grade") and BuPersType.GRADE_ORDER.has(str(tac_st["crew_grade"])):
 		strat_ship["crew_grade"] = str(tac_st["crew_grade"])
 	if tac_st.has("captain_casualty") and strat_ship.has("captain"):
 		var cap: Dictionary = strat_ship["captain"]
 		var cstat := str(tac_st["captain_casualty"])
+		if c_mult < 0.999 and cstat != "":
+			if cstat == "kia" and float(rng.randf()) > c_mult:
+				cstat = "wia"
+			elif cstat == "wia" and float(rng.randf()) > c_mult:
+				cstat = ""
 		if cstat == "wia" and str(cap.get("casualty", "")) == "":
 			cap["casualty"] = "wia"
 			cap["wia_months"] = 2
@@ -1529,6 +1578,11 @@ func _sync_post_battle_staff(strat_ship: Dictionary, tac_st: Dictionary, is_play
 			if offs.has(r):
 				var od: Dictionary = offs[r]
 				var st_s := str(cas_map[r])
+				if c_mult < 0.999 and st_s != "":
+					if st_s == "kia" and float(rng.randf()) > c_mult:
+						st_s = "wia"
+					elif st_s == "wia" and float(rng.randf()) > c_mult:
+						st_s = ""
 				if st_s == "wia" and str(od.get("casualty", "")) == "":
 					od["casualty"] = "wia"
 					od["wia_months"] = 2
@@ -1724,6 +1778,14 @@ func from_dict(d: Dictionary) -> bool:
 					clean_sroute.append(shs)
 		flt["sync_route"] = clean_sroute
 		flt["qship_disguised"] = bool(flt.get("qship_disguised", false))
+		var raw_adm = flt.get("admiral", {})
+		if typeof(raw_adm) == TYPE_DICTIONARY and not (raw_adm as Dictionary).is_empty():
+			var adm_d: Dictionary = (raw_adm as Dictionary).duplicate(true)
+			BuPersType.build_admiral_doctrine(adm_d)
+			adm_d["location_sys_id"] = fsid
+			flt["admiral"] = adm_d
+		else:
+			flt["admiral"] = {}
 		var clean_ships: Array = []
 		if flt.has("ships") and typeof(flt["ships"]) == TYPE_ARRAY:
 			for sh in (flt["ships"] as Array):

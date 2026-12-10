@@ -5,6 +5,7 @@ extends RefCounted
 
 const BuShipsType = preload("res://scripts/strategic/buships_system.gd")
 const BuLogType = preload("res://scripts/strategic/bulog_system.gd")
+const BuPersType = preload("res://scripts/strategic/bupers_system.gd")
 const MinorPolitiesType = preload("res://scripts/strategic/minor_polities.gd")
 
 const CAPITAL_SYSTEMS := {
@@ -111,6 +112,7 @@ static func _orbit_status(state, faction_id: String, sys_id: String) -> Dictiona
 	var own_power := 0.0
 	var own_ships := 0
 	var own_fleets := 0
+	var best_siege_mult := 1.0
 	var hostile_present := false
 	for flt_item in state.fleets_in_system(sys_id):
 		var flt: Dictionary = flt_item
@@ -122,12 +124,15 @@ static func _orbit_status(state, faction_id: String, sys_id: String) -> Dictiona
 			own_fleets += 1
 			own_ships += sh_cnt
 			own_power += float(state.fleet_power(flt))
+			var adm_b: Dictionary = BuPersType.admiral_bonuses_for_fleet(flt)
+			best_siege_mult = maxf(best_siege_mult, float(adm_b.get("siege_mult", 1.0)))
 		elif state.is_hostile_in_system(faction_id, ff, sys_id):
 			hostile_present = true
 	return {
 		"fleets": own_fleets,
 		"ships": own_ships,
 		"power": own_power,
+		"admiral_siege_mult": best_siege_mult,
 		"hostile_present": hostile_present,
 	}
 
@@ -169,7 +174,7 @@ static func can_start_siege(state, faction_id: String, sys_id: String) -> Dictio
 	if int(emp.get("spares", 0)) < SIEGE_COST_SPARES:
 		return {"ok": false, "msg": "Need %d Spares for orbital siege infrastructure." % SIEGE_COST_SPARES}
 	var dur := base_siege_days(s)
-	var spd := siege_speed_mult(float(orb["power"]))
+	var spd := siege_speed_mult(float(orb["power"])) * float(orb.get("admiral_siege_mult", 1.0))
 	var est := ceili(dur / spd)
 	return {
 		"ok": true,
@@ -271,10 +276,12 @@ static func step_days(state, dt_days: float) -> void:
 				owner_defenders = true
 			elif state.PLAYABLE_FACTIONS.has(ff) and _can_siege_target(state, ff, str(sid), own_id):
 				if not hostile_by_fac.has(ff):
-					hostile_by_fac[ff] = {"power": 0.0, "ships": 0}
+					hostile_by_fac[ff] = {"power": 0.0, "ships": 0, "siege_mult": 1.0}
 				var rec: Dictionary = hostile_by_fac[ff]
 				rec["power"] = float(rec["power"]) + float(state.fleet_power(flt))
 				rec["ships"] = int(rec["ships"]) + sh_cnt
+				var adm_bs: Dictionary = BuPersType.admiral_bonuses_for_fleet(flt)
+				rec["siege_mult"] = maxf(float(rec["siege_mult"]), float(adm_bs.get("siege_mult", 1.0)))
 		# 1. Update Orbital Blockade status
 		var prev_blk := str(s.get("blockaded_by", ""))
 		var new_blk := ""
@@ -317,7 +324,7 @@ static func step_days(state, dt_days: float) -> void:
 				continue
 			if hostile_by_fac.has(atk):
 				var atk_rec: Dictionary = hostile_by_fac[atk]
-				var spd := siege_speed_mult(float(atk_rec["power"]))
+				var spd := siege_speed_mult(float(atk_rec["power"])) * float(atk_rec.get("siege_mult", 1.0))
 				sg["paused"] = false
 				sg["speed_mult"] = spd
 				sg["days_done"] = float(sg.get("days_done", 0.0)) + dt_days * spd
