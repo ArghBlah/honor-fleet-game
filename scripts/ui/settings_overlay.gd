@@ -8,6 +8,7 @@ const TacticalAudioType = preload("res://scripts/audio/tactical_audio.gd")
 
 signal scale_changed(new_scale: float)
 signal sfx_volume_changed(new_vol: float)
+signal map_preset_changed(new_preset: String)
 signal closed()
 
 static var _open_count := 0
@@ -25,6 +26,7 @@ var sfx_slider: HSlider
 var sfx_pct_lbl: Label
 var chatter_callouts_check: CheckBox
 var chatter_sfx_check: CheckBox
+var map_preset_btns: Dictionary = {}
 var audition_btns: Dictionary = {}
 var _audition_player: AudioStreamPlayer
 var _audition_streams: Dictionary = {}
@@ -266,6 +268,31 @@ func _build_ui() -> void:
 	)
 	chat_row.add_child(chatter_sfx_check)
 
+	var map_row := HBoxContainer.new()
+	map_row.add_theme_constant_override("separation", 6)
+	vb.add_child(map_row)
+	var mp_lbl := Label.new()
+	mp_lbl.text = "Battle Map Clutter (V):"
+	mp_lbl.add_theme_color_override("font_color", Color(0.76, 0.84, 0.92))
+	map_row.add_child(mp_lbl)
+	for mp_spec in [
+		{"id": "clean", "label": "Clean (Recommended)"},
+		{"id": "minimal", "label": "Minimal"},
+		{"id": "full", "label": "Full"},
+	]:
+		var mpd: Dictionary = mp_spec
+		var mpid := str(mpd["id"])
+		var mbtn := Button.new()
+		mbtn.text = str(mpd["label"])
+		mbtn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		mbtn.pressed.connect(func() -> void:
+			var next_p := GameSettingsType.set_map_preset(mpid, true)
+			refresh()
+			map_preset_changed.emit(next_p)
+		)
+		map_row.add_child(mbtn)
+		map_preset_btns[mpid] = mbtn
+
 	var foot := HBoxContainer.new()
 	foot.alignment = BoxContainer.ALIGNMENT_END
 	foot.add_theme_constant_override("separation", 10)
@@ -276,7 +303,9 @@ func _build_ui() -> void:
 		_apply_scale(GameSettingsType.DEFAULT_TEXT_SCALE, false)
 		GameSettingsType.set_chatter_callouts_enabled(GameSettingsType.DEFAULT_CHATTER_CALLOUTS, false)
 		GameSettingsType.set_chatter_sfx_enabled(GameSettingsType.DEFAULT_CHATTER_SFX, false)
+		var def_mp := GameSettingsType.set_map_preset(GameSettingsType.DEFAULT_MAP_PRESET, false)
 		_apply_sfx_volume(GameSettingsType.DEFAULT_SFX_VOLUME, true)
+		map_preset_changed.emit(def_mp)
 	)
 	foot.add_child(reset_btn)
 	var done_btn := Button.new()
@@ -366,6 +395,10 @@ func refresh() -> void:
 		chatter_callouts_check.set_pressed_no_signal(GameSettingsType.chatter_callouts_enabled())
 	if chatter_sfx_check != null:
 		chatter_sfx_check.set_pressed_no_signal(GameSettingsType.chatter_sfx_enabled())
+	var cur_mp := GameSettingsType.map_preset()
+	for mpid in map_preset_btns.keys():
+		var mb: Button = map_preset_btns[mpid]
+		mb.modulate = Color(0.45, 1.0, 0.72) if str(mpid) == cur_mp else Color(0.80, 0.86, 0.92)
 	updating_ui = false
 
 

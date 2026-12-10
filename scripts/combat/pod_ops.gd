@@ -19,15 +19,19 @@ const POD_INTERCEPT_INTERVAL := 1.0   # seconds between close-in pod interceptio
 const POD_INTERCEPT_MAX_PER_TICK := 2
 const IGNITE_WINDOW_S := 0.15         # pods igniting within 0.15 s merge into one wave salvo
 const MAX_WAVE_SALVO_MISSILES := 120  # split massive barrages (> 120 msl) into 2 crisp wave salvos
+const MAX_STAGED_PER_SHIP := 60       # performance safety cap per ship for cold-staged pod stacks
+const MINEFIELD_STOP_SPEED := 0.15    # speed (hex/s) below which a cold pod cloud counts as a stationary minefield
 const AI_POD_MAX_RANGE := 148.0
 
 var g
 var active_pods: Array = []
 var queued_pod_rolls: Array = []
+var queued_pod_ignitions: Array = []
 var pod_launch_streaks: Array = []
 
 var _next_pod_id: int = 1
 var _next_roll_id: int = 1
+var _next_ignite_id: int = 1
 var _cycle_rolled_by_ship: Dictionary = {}
 var _pod_intercept_cd: Dictionary = {}
 
@@ -46,9 +50,11 @@ func _init(host = null) -> void:
 func reset() -> void:
 	active_pods = []
 	queued_pod_rolls = []
+	queued_pod_ignitions = []
 	pod_launch_streaks = []
 	_next_pod_id = 1
 	_next_roll_id = 1
+	_next_ignite_id = 1
 	_cycle_rolled_by_ship = {}
 	_pod_intercept_cd = {}
 
@@ -64,6 +70,16 @@ func on_cycle_end(cycle_seconds: float = 10.0) -> void:
 			ord["roll_delay"] = maxf(0.0, rd - cycle_seconds)
 			carry.append(ord)
 	queued_pod_rolls = carry
+	var carry_ig: Array = []
+	for ig_item in queued_pod_ignitions:
+		var ig_ord: Dictionary = ig_item
+		if bool(ig_ord.get("fired", false)):
+			continue
+		var ig_d: float = float(ig_ord.get("ignite_delay", 0.0))
+		if ig_d > cycle_seconds - 0.001:
+			ig_ord["ignite_delay"] = maxf(0.0, ig_d - cycle_seconds)
+			carry_ig.append(ig_ord)
+	queued_pod_ignitions = carry_ig
 	_cycle_rolled_by_ship.clear()
 
 
@@ -138,6 +154,18 @@ func has_queued_roll(ship_id: String) -> bool:
 	return false
 
 
+func _active_staged_for_ship(ship_id: String) -> int:
+	var cnt: int = 0
+	for p_item in active_pods:
+		var pod: Dictionary = p_item
+		if bool(pod.get("dead", false)):
+			continue
+		var pst: String = str(pod.get("state", ""))
+		if (pst == "ejecting" or pst == "drifting") and bool(pod.get("hold_fire", false)) and str(pod.get("ship_id", "")) == ship_id:
+			cnt += 1
+	return cnt
+
+
 func available_pods_to_queue(ship: Dictionary, missile_type: String = "standard") -> int:
 	var rate: int = effective_roll_rate(ship)
 	if rate <= 0:
@@ -147,17 +175,20 @@ func available_pods_to_queue(ship: Dictionary, missile_type: String = "standard"
 	var rolled_this_cyc: int = int(_cycle_rolled_by_ship.get(sid, 0))
 	var by_pods: int = maxi(0, int(ship.get("pods_left", 0)) - unfired)
 	var by_rate: int = maxi(0, rate - unfired - rolled_this_cyc)
+	var by_stage_cap: int = maxi(0, MAX_STAGED_PER_SHIP - _active_staged_for_ship(sid) - unfired)
 	var mpp: int = maxi(1, int(ship.get("missiles_per_pod", DEFAULT_MISSILES_PER_POD)))
 	var m_cost: int = maxi(1, MissileTypesType.mag_cost(missile_type))
 	var rounds_per_pod: int = mpp * m_cost
 	var stock_avail: int = maxi(0, MissileTypesType.stock_of(ship, missile_type) - _unfired_queued_rounds_of_type(sid, missile_type))
 	var mag_avail: int = maxi(0, int(ship.get("magazine", stock_avail)) - _unfired_queued_total_rounds(sid))
 	var by_stock: int = int(floor(float(mini(stock_avail, mag_avail)) / float(rounds_per_pod)))
-	return maxi(0, mini(mini(by_pods, by_rate), by_stock))
+	return maxi(0, mini(mini(by_pods, by_rate), mini(by_stock, by_stage_cap)))
 
 
-func queue_pod_roll(ship: Dictionary, target: Dictionary, pod_count: int, missile_type: String, roll_delay: float, ignite_delay: float, link_id: int = 0) -> Dictionary:
-	if ship.is_empty() or target.is_empty() or pod_count <= 0:
+func queue_pod_roll(ship: Dictionary, target: Dictionary, pod_count: int, missile_type: String, roll_delay: float, ignite_delay: float, link_id: int = 0, hold_fire: bool = false) -> Dictionary:
+	if ship.is_empty() or pod_count <= 0:
+		return {}
+	if not hold_fire and target.is_empty():
 		return {}
 	var avail: int = available_pods_to_queue(ship, missile_type)
 	var count: int = mini(pod_count, avail)
@@ -167,16 +198,17 @@ func queue_pod_roll(ship: Dictionary, target: Dictionary, pod_count: int, missil
 	var ord: Dictionary = {
 		"order_id": _next_roll_id,
 		"ship_id": str(ship.get("id", "")),
-		"target_id": str(target.get("id", "")),
+		"target_id": str(target.get("id", "")) if not target.is_empty() else "",
 		"count": count,
 		"missiles_per_pod": mpp,
 		"missile_type": missile_type,
 		"roll_delay": maxf(0.0, roll_delay),
-		"ignite_delay": maxf(0.5, ignite_delay),
+		"ignite_delay": INF if hold_fire else maxf(0.5, ignite_delay),
+		"hold_fire": hold_fire,
 		"link_id": link_id,
 		"fired": false,
 	}
-	if bool(target.get("blind", false)):
+	if not target.is_empty() and bool(target.get("blind", false)):
 		ord["blind_point"] = Vector2(target.get("pos", Vector2.ZERO))
 	_next_roll_id += 1
 	queued_pod_rolls.append(ord)
@@ -190,6 +222,123 @@ func cancel_pod_roll(order_id: int) -> Dictionary:
 			queued_pod_rolls.remove_at(i)
 			return ord
 	return {}
+
+
+# Build 125: Summary of cold-staged ("Hold") pods waiting in space (per selected ships & whole fleet).
+func staged_pod_summary(side: String = "friendly", ship_ids: Array = []) -> Dictionary:
+	var sel_set: Dictionary = {}
+	for raw_id in ship_ids:
+		var sid := str(raw_id)
+		if sid != "":
+			sel_set[sid] = true
+	var sel_pods: int = 0
+	var sel_msl: int = 0
+	var fleet_pods: int = 0
+	var fleet_msl: int = 0
+	var stationary_pods: int = 0
+	var ship_set: Dictionary = {}
+	for p_item in active_pods:
+		var pod: Dictionary = p_item
+		if bool(pod.get("dead", false)) or str(pod.get("side", "friendly")) != side:
+			continue
+		var pst: String = str(pod.get("state", ""))
+		if pst != "ejecting" and pst != "drifting":
+			continue
+		if not bool(pod.get("hold_fire", false)):
+			continue
+		var m_cnt: int = int(pod.get("missiles", DEFAULT_MISSILES_PER_POD))
+		var psid: String = str(pod.get("ship_id", ""))
+		fleet_pods += 1
+		fleet_msl += m_cnt
+		ship_set[psid] = true
+		if Vector2(pod.get("base_vel", Vector2.ZERO)).length() < MINEFIELD_STOP_SPEED:
+			stationary_pods += 1
+		if sel_set.is_empty() or sel_set.has(psid):
+			sel_pods += 1
+			sel_msl += m_cnt
+	return {
+		"pods": sel_pods,
+		"missiles": sel_msl,
+		"fleet_pods": fleet_pods,
+		"fleet_missiles": fleet_msl,
+		"ships": ship_set.size(),
+		"stationary_pods": stationary_pods,
+	}
+
+
+# Build 125: Queue a command-datalink ignition for cold-staged pods (retargeting onto `target` on fire).
+func queue_pod_ignition(side: String, ship_ids: Array, target: Dictionary, ignite_delay: float = 0.0, all_fleet: bool = false) -> Dictionary:
+	var summary := staged_pod_summary(side, [] if all_fleet else ship_ids)
+	var avail_pods: int = int(summary["fleet_pods"]) if all_fleet else int(summary["pods"])
+	if avail_pods <= 0:
+		return {}
+	var clean_ids: Array[String] = []
+	for raw_id in ship_ids:
+		var sid := str(raw_id)
+		if sid != "" and not clean_ids.has(sid):
+			clean_ids.append(sid)
+	var ord: Dictionary = {
+		"order_id": _next_ignite_id,
+		"side": side,
+		"ship_ids": clean_ids,
+		"all_fleet": all_fleet,
+		"target_id": str(target.get("id", "")) if not target.is_empty() else "",
+		"ignite_delay": maxf(0.0, ignite_delay),
+		"pods": avail_pods,
+		"missiles": int(summary["fleet_missiles"]) if all_fleet else int(summary["missiles"]),
+		"fired": false,
+	}
+	if not target.is_empty() and bool(target.get("blind", false)):
+		ord["blind_point"] = Vector2(target.get("pos", Vector2.ZERO))
+	_next_ignite_id += 1
+	queued_pod_ignitions.append(ord)
+	return ord
+
+
+func cancel_pod_ignition(order_id: int) -> Dictionary:
+	for i in range(queued_pod_ignitions.size()):
+		var ord: Dictionary = queued_pod_ignitions[i]
+		if int(ord.get("order_id", 0)) == order_id:
+			queued_pod_ignitions.remove_at(i)
+			return ord
+	return {}
+
+
+# Build 125: Immediately ignite all matching cold-staged pods onto `target` (or fallback target).
+func ignite_staged_pods_now(side: String, ship_ids: Array, target: Dictionary = {}, all_fleet: bool = false) -> int:
+	var sel_set: Dictionary = {}
+	for raw_id in ship_ids:
+		var sid := str(raw_id)
+		if sid != "":
+			sel_set[sid] = true
+	var groups: Dictionary = {}
+	var ignited_count: int = 0
+	var has_new_tgt: bool = not target.is_empty()
+	var new_tid: String = str(target.get("id", "")) if has_new_tgt else ""
+	var new_blind: Vector2 = Vector2(target.get("pos", Vector2.ZERO)) if (has_new_tgt and bool(target.get("blind", false))) else Vector2.INF
+	for p_item in active_pods:
+		var pod: Dictionary = p_item
+		if bool(pod.get("dead", false)) or str(pod.get("side", "friendly")) != side:
+			continue
+		var pst: String = str(pod.get("state", ""))
+		if pst != "ejecting" and pst != "drifting":
+			continue
+		if not bool(pod.get("hold_fire", false)):
+			continue
+		if not all_fleet and not sel_set.is_empty() and not sel_set.has(str(pod.get("ship_id", ""))):
+			continue
+		pod["hold_fire"] = false
+		if has_new_tgt:
+			pod["target_id"] = new_tid
+			pod["blind_point"] = new_blind
+		var gkey: String = _pod_group_key(pod)
+		if not groups.has(gkey):
+			groups[gkey] = []
+		(groups[gkey] as Array).append(pod)
+		ignited_count += 1
+	for gkey in groups.keys():
+		_ignite_pod_group(groups[gkey] as Array)
+	return ignited_count
 
 
 func _deduct_ship_magazine(ship: Dictionary, total_rounds: int) -> void:
@@ -234,7 +383,7 @@ func _deduct_ship_magazine(ship: Dictionary, total_rounds: int) -> void:
 		removed += 1
 
 
-func roll_pods_now(ship: Dictionary, target: Dictionary, pod_count: int, missile_type: String, ignite_delay: float, link_id: int = 0) -> int:
+func roll_pods_now(ship: Dictionary, target: Dictionary, pod_count: int, missile_type: String, ignite_delay: float, link_id: int = 0, hold_fire: bool = false) -> int:
 	if ship.is_empty() or not bool(ship.get("pod_layer", false)) or pod_count <= 0:
 		return 0
 	if not bool(ship.get("alive", true)) or bool(ship.get("destroyed", false)) or bool(ship.get("withdrawn", false)):
@@ -246,10 +395,11 @@ func roll_pods_now(ship: Dictionary, target: Dictionary, pod_count: int, missile
 	var stock_avail: int = MissileTypesType.stock_of(ship, missile_type)
 	var mag_avail: int = maxi(0, int(ship.get("magazine", stock_avail)))
 	var by_stock: int = int(floor(float(mini(stock_avail, mag_avail)) / float(rounds_per_pod)))
-	var actual: int = mini(mini(pod_count, pods_left), by_stock)
+	var sid: String = str(ship.get("id", ""))
+	var by_cap: int = maxi(0, MAX_STAGED_PER_SHIP - _active_staged_for_ship(sid)) if hold_fire else pods_left
+	var actual: int = mini(mini(pod_count, pods_left), mini(by_stock, by_cap))
 	if actual <= 0:
 		return 0
-	var sid: String = str(ship.get("id", ""))
 	ship["pods_left"] = pods_left - actual
 	var total_rounds: int = actual * rounds_per_pod
 	MissileTypesType.consume_stock(ship, missile_type, total_rounds)
@@ -258,17 +408,19 @@ func roll_pods_now(ship: Dictionary, target: Dictionary, pod_count: int, missile
 
 	var sim_now: float = float(g.game_time) if g != null else 0.0
 	var ship_pos: Vector2 = Vector2(ship.get("pos", Vector2.ZERO))
+	# Build 125: Pods inherit the deploying ship's exact Newtonian momentum & heading.
+	# Coming to a complete stop lays a stationary stealth pod minefield!
 	var ship_vel: Vector2 = Vector2(ship.get("vel", Vector2.ZERO))
 	var facing: float = float(ship.get("facing", 0.0))
 	var fwd: Vector2 = Vector2.from_angle(facing)
 	var right: Vector2 = Vector2(-fwd.y, fwd.x)
-	var eff_ignite_delay: float = maxf(0.5, ignite_delay)
-	var ignite_at: float = sim_now + eff_ignite_delay
+	var eff_ignite_delay: float = INF if hold_fire else maxf(0.5, ignite_delay)
+	var ignite_at: float = INF if hold_fire else (sim_now + eff_ignite_delay)
 	var eff_stagger: float = EJECT_STAGGER
-	if float(actual) * eff_stagger + 0.35 > eff_ignite_delay:
+	if not hold_fire and float(actual) * eff_stagger + 0.35 > eff_ignite_delay:
 		eff_stagger = maxf(0.02, (eff_ignite_delay - 0.35) / float(maxi(1, actual)))
-	var tgt_id: String = str(target.get("id", ""))
-	var is_blind: bool = bool(target.get("blind", false))
+	var tgt_id: String = str(target.get("id", "")) if not target.is_empty() else ""
+	var is_blind: bool = (not target.is_empty()) and bool(target.get("blind", false))
 	var blind_pt: Vector2 = Vector2(target.get("pos", Vector2.ZERO)) if is_blind else Vector2.INF
 	var side_str: String = str(ship.get("side", "friendly"))
 
@@ -281,19 +433,23 @@ func roll_pods_now(ship: Dictionary, target: Dictionary, pod_count: int, missile
 		var pod: Dictionary = {
 			"id": _next_pod_id,
 			"ship_id": sid,
+			"ship_name": str(ship.get("name", sid)),
+			"missile_size": int(ship.get("missile_size", 7)),
 			"side": side_str,
 			"target_id": tgt_id,
 			"blind_point": blind_pt,
 			"missile_type": missile_type,
 			"missiles": mpp,
 			"link_id": link_id,
+			"hold_fire": hold_fire,
 			"state": "ejecting",
 			"pos": ship_pos + bay_off,
 			"bay_off": bay_off,
 			"vel": ship_vel + fan_v,
 			"base_vel": ship_vel,
 			"fan_vel": fan_v,
-			"facing": facing + PI + side_sign * 0.38,
+			"facing": facing if hold_fire else (facing + PI + side_sign * 0.38),
+			"deploy_facing": facing,
 			"eject_age": -delay_i,
 			"ignite_at": ignite_at,
 			"spent_age": 0.0,
@@ -312,9 +468,16 @@ func roll_pods_now(ship: Dictionary, target: Dictionary, pod_count: int, missile
 		if visible_roll:
 			var mt_tag: String = MissileTypesType.short_tag(missile_type)
 			var mt_str: String = (mt_tag + " ") if mt_tag != "" else ""
-			g._log("[color=#70e8ff]%s rolls %d %spod%s (%d missiles; ignite at mission %.1f s). Pods left: %d/%d.[/color]" % [
-				str(g._shown_name(ship)), actual, mt_str, "" if actual == 1 else "s",
-				actual * mpp, ignite_at, int(ship["pods_left"]), int(ship["pods_max"])])
+			if hold_fire:
+				var stopped_note: String = " — stationary minefield" if ship_vel.length() < MINEFIELD_STOP_SPEED else (" — coasting at %.1f hx/s" % ship_vel.length())
+				var staged_now: int = _active_staged_for_ship(sid)
+				g._log("[color=#70e8ff]%s rolls %d %spod%s COLD (HOLD%s; %d staged). Pods left: %d/%d.[/color]" % [
+					str(g._shown_name(ship)), actual, mt_str, "" if actual == 1 else "s",
+					stopped_note, staged_now, int(ship["pods_left"]), int(ship["pods_max"])])
+			else:
+				g._log("[color=#70e8ff]%s rolls %d %spod%s (%d missiles; ignite at mission %.1f s). Pods left: %d/%d.[/color]" % [
+					str(g._shown_name(ship)), actual, mt_str, "" if actual == 1 else "s",
+					actual * mpp, ignite_at, int(ship["pods_left"]), int(ship["pods_max"])])
 	return actual
 
 
@@ -403,8 +566,9 @@ func step(dt: float, sim_t: float) -> void:
 			var shooter: Dictionary = _resolve_ship(str(ord.get("ship_id", "")))
 			if shooter.is_empty():
 				continue
+			var is_hold: bool = bool(ord.get("hold_fire", false))
 			var tgt: Dictionary = _resolve_pod_target(ord, shooter)
-			if tgt.is_empty():
+			if not is_hold and tgt.is_empty():
 				continue
 			roll_pods_now(
 				shooter,
@@ -412,7 +576,23 @@ func step(dt: float, sim_t: float) -> void:
 				int(ord.get("count", 0)),
 				str(ord.get("missile_type", "standard")),
 				float(ord.get("ignite_delay", 5.0)),
-				int(ord.get("link_id", 0))
+				int(ord.get("link_id", 0)),
+				is_hold
+			)
+
+	# 1b. Execute queued command-datalink pod ignitions when their ignite_delay is reached.
+	for ig_item in queued_pod_ignitions:
+		var ig_ord: Dictionary = ig_item
+		if bool(ig_ord.get("fired", false)):
+			continue
+		if float(ig_ord.get("ignite_delay", 0.0)) <= due_time + 0.001:
+			ig_ord["fired"] = true
+			var ig_tgt: Dictionary = _resolve_pod_target(ig_ord, {})
+			ignite_staged_pods_now(
+				str(ig_ord.get("side", "friendly")),
+				ig_ord.get("ship_ids", []),
+				ig_tgt,
+				bool(ig_ord.get("all_fleet", false))
 			)
 
 	# 2. Age & prune launch/interception streaks.
@@ -454,25 +634,31 @@ func step(dt: float, sim_t: float) -> void:
 				pod["puffed"] = true
 				if g != null and g.vector_vfx != null and is_pod_detected_by_side(pod, "friendly"):
 					g.vector_vfx.spawn_pod_eject_puff(Vector2(pod["pos"]), Vector2(pod["vel"]))
-			var fv: Vector2 = Vector2(pod.get("fan_vel", Vector2.ZERO)) * maxf(0.0, 1.0 - dt * 0.55)
+			var fv: Vector2 = Vector2(pod.get("fan_vel", Vector2.ZERO)) * maxf(0.0, 1.0 - dt * 0.85)
+			if fv.length_squared() < 0.0004:
+				fv = Vector2.ZERO
 			pod["fan_vel"] = fv
 			pod["vel"] = Vector2(pod.get("base_vel", Vector2.ZERO)) + fv
 			pod["pos"] = Vector2(pod["pos"]) + Vector2(pod["vel"]) * dt
-			var tgt_p0: Vector2 = _pod_target_pos(pod)
-			var ang0: float = (tgt_p0 - Vector2(pod["pos"])).angle()
-			pod["facing"] = lerp_angle(float(pod.get("facing", 0.0)), ang0, clampf(dt * 1.4, 0.0, 1.0))
+			if not bool(pod.get("hold_fire", false)):
+				var tgt_p0: Vector2 = _pod_target_pos(pod)
+				var ang0: float = (tgt_p0 - Vector2(pod["pos"])).angle()
+				pod["facing"] = lerp_angle(float(pod.get("facing", 0.0)), ang0, clampf(dt * 1.4, 0.0, 1.0))
 			if ea >= EJECT_DURATION:
 				pod["state"] = "drifting"
 		elif pstate == "drifting":
-			var fv2: Vector2 = Vector2(pod.get("fan_vel", Vector2.ZERO)) * maxf(0.0, 1.0 - dt * 1.45)
+			var fv2: Vector2 = Vector2(pod.get("fan_vel", Vector2.ZERO)) * maxf(0.0, 1.0 - dt * 1.85)
+			if fv2.length_squared() < 0.0004:
+				fv2 = Vector2.ZERO
 			pod["fan_vel"] = fv2
 			pod["vel"] = Vector2(pod.get("base_vel", Vector2.ZERO)) + fv2
 			pod["pos"] = Vector2(pod["pos"]) + Vector2(pod["vel"]) * dt
-			var tgt_p: Vector2 = _pod_target_pos(pod)
-			var want_ang: float = (tgt_p - Vector2(pod["pos"])).angle()
-			pod["facing"] = lerp_angle(float(pod.get("facing", 0.0)), want_ang, clampf(dt * 3.4, 0.0, 1.0))
+			if not bool(pod.get("hold_fire", false)):
+				var tgt_p: Vector2 = _pod_target_pos(pod)
+				var want_ang: float = (tgt_p - Vector2(pod["pos"])).angle()
+				pod["facing"] = lerp_angle(float(pod.get("facing", 0.0)), want_ang, clampf(dt * 3.4, 0.0, 1.0))
 
-		if sim_t >= float(pod.get("ignite_at", INF)):
+		if not bool(pod.get("hold_fire", false)) and sim_t >= float(pod.get("ignite_at", INF)):
 			var gkey: String = _pod_group_key(pod)
 			igniting_trigger_keys[gkey] = true
 
@@ -586,6 +772,24 @@ func _ignite_pod_group(group: Array) -> void:
 	var link_id: int = int(first_pod.get("link_id", 0))
 	var shooter: Dictionary = _resolve_ship(ship_id)
 	var target: Dictionary = _resolve_pod_target(first_pod, shooter)
+	# Allow orphaned friendly cold pods to fire via fleet command even if the mother ship was destroyed!
+	if (shooter.is_empty() or not bool(shooter.get("alive", false))) and g != null and side_str == "friendly":
+		if target.is_empty():
+			for eh in g.hostiles:
+				if bool((eh as Dictionary).get("alive", false)):
+					target = eh
+					break
+		if shooter.is_empty():
+			shooter = {
+				"id": ship_id if ship_id != "" else "pod_field",
+				"name": str(first_pod.get("ship_name", "Pod Field")),
+				"side": side_str,
+				"pos": Vector2(first_pod.get("pos", Vector2.ZERO)),
+				"vel": Vector2(first_pod.get("vel", Vector2.ZERO)),
+				"missile_size": int(first_pod.get("missile_size", 7)),
+				"intel": 0,
+				"alive": false,
+			}
 
 	var centroid: Vector2 = Vector2.ZERO
 	var total_missiles: int = 0
@@ -694,15 +898,22 @@ func draw_pods(canvas: CanvasItem) -> void:
 			fill_col = Color(1.0, 0.55, 0.25, 0.85) if is_hostile_p else Color(0.35, 0.92, 1.0, 0.88)
 			edge_col = Color(1.0, 0.85, 0.55, 0.98) if is_hostile_p else Color(0.85, 0.98, 1.0, 0.98)
 		else:
-			var pulse: float = 0.55 + 0.45 * sin(vis_t * 6.5 + float(int(pod.get("id", 0))) * 0.9)
-			var time_left: float = maxf(0.0, float(pod.get("ignite_at", sim_now)) - sim_now)
-			var hot: float = clampf(1.0 - time_left / 2.0, 0.0, 1.0)
-			if is_hostile_p:
-				fill_col = Color(0.95, 0.35, 0.22, 0.65 + 0.25 * pulse).lerp(Color(1.0, 0.88, 0.45, 0.95), hot)
-				edge_col = Color(1.0, 0.62, 0.32, 0.95)
+			var is_hold_p: bool = bool(pod.get("hold_fire", false))
+			if is_hold_p:
+				var slow_p: float = 0.55 + 0.25 * sin(vis_t * 2.2 + float(int(pod.get("id", 0))) * 0.7)
+				fill_col = Color(0.10, 0.45, 0.62, 0.45 + 0.15 * slow_p) if not is_hostile_p else Color(0.65, 0.24, 0.18, 0.50)
+				edge_col = Color(0.45, 0.88, 1.0, 0.86) if not is_hostile_p else Color(1.0, 0.52, 0.30, 0.85)
+				draw_nose = false
 			else:
-				fill_col = Color(0.18, 0.72, 0.88, 0.62 + 0.26 * pulse).lerp(Color(1.0, 0.92, 0.48, 0.96), hot)
-				edge_col = Color(0.65, 0.96, 1.0, 0.92).lerp(Color(1.0, 0.95, 0.65, 1.0), hot)
+				var pulse: float = 0.55 + 0.45 * sin(vis_t * 6.5 + float(int(pod.get("id", 0))) * 0.9)
+				var time_left: float = maxf(0.0, float(pod.get("ignite_at", sim_now)) - sim_now)
+				var hot: float = clampf(1.0 - time_left / 2.0, 0.0, 1.0)
+				if is_hostile_p:
+					fill_col = Color(0.95, 0.35, 0.22, 0.65 + 0.25 * pulse).lerp(Color(1.0, 0.88, 0.45, 0.95), hot)
+					edge_col = Color(1.0, 0.62, 0.32, 0.95)
+				else:
+					fill_col = Color(0.18, 0.72, 0.88, 0.62 + 0.26 * pulse).lerp(Color(1.0, 0.92, 0.48, 0.96), hot)
+					edge_col = Color(0.65, 0.96, 1.0, 0.92).lerp(Color(1.0, 0.95, 0.65, 1.0), hot)
 
 		# Hexagonal capsule elongated slightly along facing axis.
 		var c_ang: float = cos(facing)
@@ -763,6 +974,45 @@ func draw_pods(canvas: CanvasItem) -> void:
 	if not _line_pts.is_empty():
 		canvas.draw_multiline_colors(_line_pts, _line_cols, 1.8)
 
+	# Build 125: One compact cluster badge per friendly cold-staged pod cloud (zero per-pod text clutter!).
+	var hold_clusters: Dictionary = {}
+	for p_item in active_pods:
+		var pod: Dictionary = p_item
+		if bool(pod.get("dead", false)) or str(pod.get("side", "friendly")) != "friendly":
+			continue
+		if not bool(pod.get("hold_fire", false)):
+			continue
+		var pst: String = str(pod.get("state", ""))
+		if pst != "ejecting" and pst != "drifting":
+			continue
+		var sid_c: String = str(pod.get("ship_id", ""))
+		if not hold_clusters.has(sid_c):
+			hold_clusters[sid_c] = {"sum_pos": Vector2.ZERO, "pods": 0, "msl": 0, "stationary": true}
+		var cl: Dictionary = hold_clusters[sid_c]
+		cl["sum_pos"] = Vector2(cl["sum_pos"]) + Vector2(pod["pos"])
+		cl["pods"] = int(cl["pods"]) + 1
+		cl["msl"] = int(cl["msl"]) + int(pod.get("missiles", DEFAULT_MISSILES_PER_POD))
+		if Vector2(pod.get("base_vel", Vector2.ZERO)).length() >= MINEFIELD_STOP_SPEED:
+			cl["stationary"] = false
+	if not hold_clusters.is_empty():
+		var font := ThemeDB.fallback_font
+		for cl_val in hold_clusters.values():
+			var cl: Dictionary = cl_val
+			var cnt: int = int(cl["pods"])
+			if cnt <= 0:
+				continue
+			var wp_c: Vector2 = Vector2(cl["sum_pos"]) / float(cnt)
+			var sp_c: Vector2 = mid_screen + (wp_c - mid_world) * px
+			if not view.has_point(sp_c):
+				continue
+			var mode_lbl: String = "MINEFIELD" if bool(cl["stationary"]) else "HOLD"
+			var txt: String = "%d POD%s · %s (%d)" % [cnt, "" if cnt == 1 else "S", mode_lbl, int(cl["msl"])]
+			var tsz: Vector2 = font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 10)
+			var box := Rect2(sp_c + Vector2(-tsz.x * 0.5 - 5.0, -24.0), Vector2(tsz.x + 10.0, 16.0))
+			canvas.draw_rect(box, Color(0.03, 0.08, 0.13, 0.82), true)
+			canvas.draw_rect(box, Color(0.42, 0.88, 1.0, 0.72), false, 1.0)
+			canvas.draw_string(font, box.position + Vector2(5.0, 12.0), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.65, 0.95, 1.0, 0.95))
+
 
 # ---------- Timeline Markers (Gold Hexagonal Markers for TimelineStrip) ----------
 
@@ -782,32 +1032,53 @@ func timeline_markers(selected_ship_id: String = "", launch_group_ids: Array = [
 		var rt: float = float(ord.get("roll_delay", 0.0))
 		var cnt: int = int(ord.get("count", 0))
 		if rt <= cycle_len + 0.001:
+			var is_hold_ord: bool = bool(ord.get("hold_fire", false))
 			out.append({
 				"time": rt,
 				"t": rt,
 				"kind": "pod_roll",
-				"label": "P%d" % cnt,
+				"label": "P%d HOLD" % cnt if is_hold_ord else "P%d" % cnt,
 				"ship_id": sid,
-				"ship_color": gold_roll,
+				"ship_color": Color(0.45, 0.90, 1.0) if is_hold_ord else gold_roll,
 				"mine": mine,
 			})
-		var ig_t: float = rt + float(ord.get("ignite_delay", 0.0))
-		if ig_t <= cycle_len + 0.001:
+		if not bool(ord.get("hold_fire", false)):
+			var ig_t: float = rt + float(ord.get("ignite_delay", 0.0))
+			if ig_t <= cycle_len + 0.001:
+				out.append({
+					"time": ig_t,
+					"t": ig_t,
+					"kind": "pod_ignite",
+					"label": "IGN %d" % (cnt * int(ord.get("missiles_per_pod", DEFAULT_MISSILES_PER_POD))),
+					"ship_id": sid,
+					"ship_color": gold_ignite,
+					"mine": mine,
+				})
+
+	# Queued command-datalink ignitions of cold-staged pods.
+	for ig_item in queued_pod_ignitions:
+		var ig_ord: Dictionary = ig_item
+		if bool(ig_ord.get("fired", false)) or str(ig_ord.get("side", "friendly")) != "friendly":
+			continue
+		var ig_rt: float = float(ig_ord.get("ignite_delay", 0.0))
+		if ig_rt <= cycle_len + 0.001:
 			out.append({
-				"time": ig_t,
-				"t": ig_t,
+				"time": ig_rt,
+				"t": ig_rt,
 				"kind": "pod_ignite",
-				"label": "IGN %d" % (cnt * int(ord.get("missiles_per_pod", DEFAULT_MISSILES_PER_POD))),
-				"ship_id": sid,
+				"label": "IGN %d" % int(ig_ord.get("missiles", 0)),
+				"ship_id": selected_ship_id,
 				"ship_color": gold_ignite,
-				"mine": mine,
+				"mine": true,
 			})
 
-	# Also show upcoming ignitions of already-drifting friendly pods within the upcoming cycle!
+	# Also show upcoming ignitions of already-drifting timed friendly pods within the upcoming cycle!
 	var ignite_buckets: Dictionary = {}
 	for p_item in active_pods:
 		var pod: Dictionary = p_item
 		if bool(pod.get("dead", false)) or str(pod.get("side", "friendly")) != "friendly":
+			continue
+		if bool(pod.get("hold_fire", false)):
 			continue
 		var pst: String = str(pod.get("state", ""))
 		if pst != "ejecting" and pst != "drifting":

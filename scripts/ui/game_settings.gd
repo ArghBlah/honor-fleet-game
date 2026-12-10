@@ -11,6 +11,8 @@ const DEFAULT_TEXT_SCALE := 1.15   # Comfortable default for 1920x1080 monitors
 const DEFAULT_SFX_VOLUME := 0.85
 const DEFAULT_CHATTER_CALLOUTS := true
 const DEFAULT_CHATTER_SFX := true
+const DEFAULT_MAP_PRESET := "clean"
+const VALID_MAP_PRESETS := ["clean", "minimal", "full"]
 const BASE_THEME_FONT_SIZE := 14
 
 const PRESETS := [
@@ -26,6 +28,7 @@ static var _text_scale := DEFAULT_TEXT_SCALE
 static var _sfx_volume := DEFAULT_SFX_VOLUME
 static var _chatter_callouts := DEFAULT_CHATTER_CALLOUTS
 static var _chatter_sfx := DEFAULT_CHATTER_SFX
+static var _map_preset := DEFAULT_MAP_PRESET
 
 
 static func load_settings() -> void:
@@ -34,6 +37,7 @@ static func load_settings() -> void:
 	_sfx_volume = DEFAULT_SFX_VOLUME
 	_chatter_callouts = DEFAULT_CHATTER_CALLOUTS
 	_chatter_sfx = DEFAULT_CHATTER_SFX
+	_map_preset = DEFAULT_MAP_PRESET
 	if not FileAccess.file_exists(SETTINGS_PATH):
 		return
 	var f := FileAccess.open(SETTINGS_PATH, FileAccess.READ)
@@ -58,6 +62,8 @@ static func load_settings() -> void:
 	_chatter_callouts = bool(raw_callouts) if typeof(raw_callouts) == TYPE_BOOL else DEFAULT_CHATTER_CALLOUTS
 	var raw_csfx = d.get("chatter_sfx", DEFAULT_CHATTER_SFX)
 	_chatter_sfx = bool(raw_csfx) if typeof(raw_csfx) == TYPE_BOOL else DEFAULT_CHATTER_SFX
+	var raw_mp := str(d.get("map_preset", DEFAULT_MAP_PRESET)).strip_edges().to_lower()
+	_map_preset = raw_mp if raw_mp in VALID_MAP_PRESETS else DEFAULT_MAP_PRESET
 
 
 static func save_settings() -> bool:
@@ -65,11 +71,12 @@ static func save_settings() -> bool:
 	if f == null:
 		return false
 	f.store_string(JSON.stringify({
-		"version": 3,
+		"version": 4,
 		"text_scale": _text_scale,
 		"sfx_volume": _sfx_volume,
 		"chatter_callouts": _chatter_callouts,
 		"chatter_sfx": _chatter_sfx,
+		"map_preset": _map_preset,
 	}))
 	f.close()
 	return true
@@ -131,6 +138,21 @@ static func set_chatter_sfx_enabled(on: bool, persist: bool = true) -> bool:
 	if persist:
 		save_settings()
 	return _chatter_sfx
+
+
+static func map_preset() -> String:
+	if not _loaded:
+		load_settings()
+	return _map_preset
+
+
+static func set_map_preset(p: String, persist: bool = true) -> String:
+	_loaded = true
+	var clean_p := p.strip_edges().to_lower()
+	_map_preset = clean_p if clean_p in VALID_MAP_PRESETS else DEFAULT_MAP_PRESET
+	if persist:
+		save_settings()
+	return _map_preset
 
 
 static func scaled_px(base_px: int) -> int:

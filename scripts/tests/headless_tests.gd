@@ -69,6 +69,7 @@ const StrategicIconsType = preload("res://scripts/strategic/ui/strategic_icons.g
 const BuPersPanelType = preload("res://scripts/strategic/ui/bupers_panel.gd")
 const BridgeChatterType = preload("res://scripts/combat/bridge_chatter.gd")
 const CommsLogPanelType = preload("res://scripts/ui/comms_log_panel.gd")
+const MapOverlayConfigType = preload("res://scripts/ui/map_overlay_config.gd")
 
 # ContactManager.Quality values, copied so the test does not depend on enum access through preload.
 const Q_UNDETECTED := 0
@@ -146,6 +147,7 @@ func _initialize() -> void:
 	_test_build_122_pd_audio_fleet_ops_and_admirals()
 	_test_build_123_pause_menu_collapsible_and_bupers_ux()
 	_test_build_124_selection_fleets_and_bridge_chatter()
+	_test_build_125_map_declutter_and_cold_pod_stacking()
 	print("Headless tests: %d passed, %d failed." % [passes, failures])
 	quit(1 if failures > 0 else 0)
 
@@ -2974,6 +2976,134 @@ func _test_build_124_selection_fleets_and_bridge_chatter() -> void:
 		"Build 124 Settings: chatter floating callout and radio chirp toggles update cleanly")
 	GameSettingsType.set_chatter_callouts_enabled(prev_c, false)
 	GameSettingsType.set_chatter_sfx_enabled(prev_s, false)
+
+
+func _test_build_125_map_declutter_and_cold_pod_stacking() -> void:
+	# 1. Track 1: MapOverlayConfig presets, contextual rules, anti-overlap label layout, and GameSettings validation
+	var cfg := MapOverlayConfigType.new("clean")
+	_check(cfg.preset == "clean" and not cfg.layer_enabled("range_rings") and not cfg.layer_enabled("selection_web") and cfg.layer_enabled("ship_labels") and cfg.show_range_rings(true, false) and cfg.show_range_rings(false, true) and not cfg.show_range_rings(false, false),
+		"Build 125 MapOverlay: Clean preset hides always-on rings & yellow web while showing rings contextually when aiming or holding R")
+
+	_check(not cfg.show_formation_station(true) and cfg.show_formation_station(false) and not cfg.show_stamina_bar(95.0, false) and cfg.show_stamina_bar(60.0, false),
+		"Build 125 MapOverlay: Clean preset hides settled formation rings & healthy stamina bars while showing active/low ones")
+
+	_check(cfg.cycle_preset() == "minimal" and not cfg.layer_enabled("perf_readout") and not cfg.show_ship_label(false, false) and cfg.show_ship_label(true, false) and cfg.cycle_preset() == "full" and cfg.layer_enabled("range_rings") and cfg.layer_enabled("wheel_full"),
+		"Build 125 MapOverlay: cycling presets Clean -> Minimal -> Full switches all layers deterministically")
+
+	cfg.set_preset("clean")
+	cfg.set_layer("range_rings", true)
+	var snap_ov := cfg.to_dict()
+	var cfg2 := MapOverlayConfigType.new("minimal")
+	cfg2.from_dict(snap_ov)
+	_check(cfg2.preset == "clean" and cfg2.layer_enabled("range_rings"),
+		"Build 125 MapOverlay: to_dict/from_dict preserves preset and individual layer overrides")
+
+	var overlap_items: Array = [
+		{"id": "s1", "pos": Vector2(100.0, 100.0), "w": 90.0, "h": 16.0, "priority": 3},
+		{"id": "s2", "pos": Vector2(102.0, 102.0), "w": 90.0, "h": 16.0, "priority": 0},
+		{"id": "s3", "pos": Vector2(104.0, 104.0), "w": 90.0, "h": 16.0, "priority": 0},
+	]
+	var laid := MapOverlayConfigType.layout_non_overlapping_labels(overlap_items)
+	var p1 := Vector2(laid["s1"])
+	var p2 := Vector2(laid["s2"])
+	var p3 := Vector2(laid["s3"])
+	_check(absf(p1.y - p2.y) >= 16.0 and absf(p2.y - p3.y) >= 16.0 and absf(p1.y - p3.y) >= 16.0,
+		"Build 125 MapOverlay: anti-overlap ship label layout separates stacked formation labels cleanly")
+
+	var prev_mp := GameSettingsType.map_preset()
+	GameSettingsType.set_map_preset("minimal", false)
+	_check(GameSettingsType.map_preset() == "minimal",
+		"Build 125 Settings: map_preset accepts valid preset minimal")
+	GameSettingsType.set_map_preset("invalid_hack", false)
+	_check(GameSettingsType.map_preset() == "clean",
+		"Build 125 Settings: invalid map_preset safely falls back to clean default")
+	GameSettingsType.set_map_preset(prev_mp, false)
+
+	# 2. Track 2: PodOps Hold-Fire Cold Stacking, Momentum Inheritance (Minefields), Unlimited Standby & Command Ignition
+	var po := PodOpsType.new(null)
+	var moving_sd := {
+		"id": "hms_medusa",
+		"name": "HMS Medusa",
+		"side": "friendly",
+		"alive": true,
+		"pos": Vector2(0.0, 0.0),
+		"vel": Vector2(6.0, 2.0),
+		"facing": 0.32,
+		"magazine": 500,
+		"missile_stocks": {"standard": 500, "extended": 0, "stealth": 0, "ew": 0},
+		"missile_size": 7,
+		"data": {"pod_layer": true, "pod_roll_rate": 4, "pods_max": 40, "missiles_per_pod": 10},
+	}
+	po.init_ship_pods(moving_sd)
+	var stopped_sd := {
+		"id": "hms_mine_layer",
+		"name": "HMS Bastion",
+		"side": "friendly",
+		"alive": true,
+		"pos": Vector2(50.0, 50.0),
+		"vel": Vector2.ZERO,
+		"facing": 1.25,
+		"magazine": 500,
+		"missile_stocks": {"standard": 500, "extended": 0, "stealth": 0, "ew": 0},
+		"missile_size": 7,
+		"data": {"pod_layer": true, "pod_roll_rate": 4, "pods_max": 40, "missiles_per_pod": 10},
+	}
+	po.init_ship_pods(stopped_sd)
+
+	# Rolling cold pods works with NO target selected yet!
+	var q_c1 := po.queue_pod_roll(moving_sd, {}, 4, "standard", 0.0, 10.0, 0, true)
+	var q_s1 := po.queue_pod_roll(stopped_sd, {}, 4, "standard", 0.0, 10.0, 0, true)
+	_check(not q_c1.is_empty() and bool(q_c1["hold_fire"]) and not q_s1.is_empty(),
+		"Build 125 Pods: cold Hold pod rolls queue cleanly even before any enemy target is locked")
+
+	# Direct multi-cycle roll on moving_sd & stopped_sd (simulating 2 cycles stacked = 8 pods each)
+	po.reset()
+	var m_r1 := po.roll_pods_now(moving_sd, {}, 4, "standard", 10.0, 0, true)
+	po.on_cycle_end(10.0)
+	var m_r2 := po.roll_pods_now(moving_sd, {}, 4, "standard", 10.0, 0, true)
+	var s_r1 := po.roll_pods_now(stopped_sd, {}, 4, "standard", 10.0, 0, true)
+	var sum_all := po.staged_pod_summary("friendly", [])
+	_check(m_r1 == 4 and m_r2 == 4 and s_r1 == 4 and int(sum_all["fleet_pods"]) == 12 and int(sum_all["fleet_missiles"]) == 120 and int(sum_all["stationary_pods"]) == 4,
+		"Build 125 Pods: multi-cycle cold stacking accumulates 12 pods (120 msl) with 4 stationary minefield pods")
+
+	# Unlimited standby + Newtonian momentum/heading inheritance check over 300s (30 cycles!)
+	for step_i in range(60):
+		po.step(5.0, float(step_i + 1) * 5.0)
+	var sum_after_300 := po.staged_pod_summary("friendly", [])
+	var moving_pod: Dictionary = {}
+	var stopped_pod: Dictionary = {}
+	for p_item in po.active_pods:
+		var pd: Dictionary = p_item
+		if str(pd["ship_id"]) == "hms_medusa" and moving_pod.is_empty():
+			moving_pod = pd
+		elif str(pd["ship_id"]) == "hms_mine_layer" and stopped_pod.is_empty():
+			stopped_pod = pd
+	_check(int(sum_after_300["fleet_pods"]) == 12
+		and Vector2(moving_pod["vel"]).is_equal_approx(Vector2(6.0, 2.0))
+		and is_equal_approx(float(moving_pod["facing"]), 0.32)
+		and Vector2(moving_pod["pos"]).x > 1000.0
+		and Vector2(stopped_pod["vel"]).length() < 0.001
+		and is_equal_approx(float(stopped_pod["facing"]), 1.25)
+		and Vector2(stopped_pod["pos"]).distance_to(Vector2(50.0, 50.0)) < 4.0,
+		"Build 125 Pods: unlimited standby holds pods cold 300s+; underway pods inherit exact ship momentum/heading while stopped pods form a stationary minefield")
+
+	# Command ignition retargets and fires all stacked cold pods on demand
+	var target_e := {"id": "pns_chanson", "name": "PNS Chanson", "pos": Vector2(120.0, 60.0), "vel": Vector2.ZERO, "alive": true}
+	var fired_sel := po.ignite_staged_pods_now("friendly", ["hms_medusa"], target_e, false)
+	var rem_sum := po.staged_pod_summary("friendly", [])
+	_check(fired_sel == 8 and int(rem_sum["fleet_pods"]) == 4,
+		"Build 125 Pods: ship-scoped Ignite fires only selected ship's 8 stacked pods while leaving minefield pods cold")
+
+	var q_ig := po.queue_pod_ignition("friendly", [], target_e, 2.0, true)
+	_check(not q_ig.is_empty() and int(q_ig["pods"]) == 4 and int(q_ig["missiles"]) == 40,
+		"Build 125 Pods: fleet-wide queue_pod_ignition queues remaining 4 stationary minefield pods")
+	po.step(1.0, 1.0)
+	_check(int(po.staged_pod_summary("friendly", [])["fleet_pods"]) == 4,
+		"Build 125 Pods: queued ignition waits cleanly until its scheduled time")
+	po.step(1.5, 2.5)
+	_check(int(po.staged_pod_summary("friendly", [])["fleet_pods"]) == 0,
+		"Build 125 Pods: queued fleet-wide ignition automatically fires remaining 4 minefield pods at T+2.0s")
+
 
 
 

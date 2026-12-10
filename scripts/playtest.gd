@@ -46,6 +46,7 @@ const PauseMenuOverlayType = preload("res://scripts/ui/pause_menu_overlay.gd")  
 const StrategicIconsType = preload("res://scripts/strategic/ui/strategic_icons.gd") # Build 123
 const BridgeChatterType = preload("res://scripts/combat/bridge_chatter.gd")         # Build 124
 const CommsLogPanelType = preload("res://scripts/ui/comms_log_panel.gd")            # Build 124
+const MapOverlayConfigType = preload("res://scripts/ui/map_overlay_config.gd")      # Build 125
 const CommandChainType = preload("res://scripts/combat/command_chain.gd")
 const ShipMassType = preload("res://scripts/combat/ship_mass.gd")
 const CommandIconsType = preload("res://scripts/ui/command_icons.gd")
@@ -182,7 +183,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "124"
+const BUILD_LABEL := "125"
 const SPEED_CHOICES := [1.0, 2.0, 4.0, 8.0]  # Build 93: execution speed multipliers
 const LINK_MAX_COORD_S := 8.0                # Build 93: light-speed comms limit (80 hexes) to join a linked salvo
 const LINK_RV_LEAD := 12.0                   # Build 93: rendezvous point distance ahead of frontmost ship
@@ -358,6 +359,13 @@ var group_chips: Array[Button] = []
 var bridge_chatter = BridgeChatterType.new()  # Build 124: vocal ships / bridge chatter engine
 var chatter_ammo_warned: Dictionary = {}      # ship_id -> bool (prevents repeated low-ammo chatter)
 var chatter_hull_stage: Dictionary = {}       # ship_id -> int (0 healthy, 1 <67%, 2 <35%)
+var map_overlay = MapOverlayConfigType.new(GameSettingsType.map_preset())  # Build 125: Battle map declutter config
+var clear_view_active := false                # Build 125: Hotkey H toggles floating HUD panels collapsed
+var clear_view_saved_min: Dictionary = {}
+var map_preset_btn: Button
+var clear_view_btn: Button
+var map_layer_checks: Dictionary = {}
+var _frame_ship_labels: Array = []
 var timeline_strip: Control
 var new_game_btn: Button
 var place_panel: PanelContainer
@@ -422,9 +430,11 @@ var last_mid_world := Vector2.ZERO
 var last_mid_screen := Vector2.ZERO
 var probe_check: CheckBox
 var missile_type_option: OptionButton   # Build 99 (Option B): Standard / Extended / Stealth / EW / Probe
-var pod_box: HBoxContainer              # Build 120: compact PODS controls (visible only on Pod-Layer ships)
+var pod_box: HBoxContainer              # Build 120 / 125: compact PODS controls (Roll Hold/Timed + Ignite Staged)
 var pod_spin: SpinBox
+var pod_hold_check: CheckBox
 var pod_roll_btn: Button
+var pod_ignite_btn: Button
 var _pod_ui_ship_id: String = ""
 var unmask_qship_btn: Button            # Build 121: bold amber UNMASK Q-SHIP! button (visible only on disguised Q-Ships)
 var overthrust_check: CheckBox          # Build 99 (Option C): Engineer Emergency Overthrust
@@ -776,6 +786,7 @@ func _ready() -> void:
 	settings_ui = SettingsOverlayType.new()
 	settings_ui.scale_changed.connect(func(_s: float) -> void: _apply_ui_text_scale())
 	settings_ui.sfx_volume_changed.connect(func(_v: float) -> void: _sync_audio_volume_from_settings())
+	settings_ui.map_preset_changed.connect(_on_map_preset_changed)
 	settings_ui.closed.connect(_sync_audio_volume_from_settings)
 	add_child(settings_ui)
 	call_deferred("_apply_ui_text_scale")
@@ -1663,6 +1674,37 @@ func _build_ui() -> void:
 	)
 	sfx_pair.add_child(audio_vol_slider)
 	opt_ship_vis.add_child(sfx_pair)
+	# Build 125: Battle Map De-Clutter preset button, Clear View (H), and per-layer toggles.
+	map_preset_btn = Button.new()
+	map_preset_btn.text = "Map: %s (V)" % MapOverlayConfigType.label_for(map_overlay.preset)
+	map_preset_btn.tooltip_text = "Cycle Battle Map Clutter preset: Clean (Recommended) -> Minimal -> Full.\nHotkey: V. Hold R anytime to peek Range Rings & Firing Arcs."
+	map_preset_btn.pressed.connect(_cycle_map_preset)
+	opt_ship_vis.add_child(map_preset_btn)
+	clear_view_btn = Button.new()
+	clear_view_btn.text = "Clear View (H)"
+	clear_view_btn.tooltip_text = "Collapse or restore all floating HUD panels (Fleet Roster, Ship Card, Bridge Comms, Options) for an unobstructed map. Hotkey: H."
+	clear_view_btn.pressed.connect(_toggle_clear_view)
+	opt_ship_vis.add_child(clear_view_btn)
+	for ml_spec in [
+		{"k": "range_rings", "lbl": "Rings", "tip": "Always show missile & beam range rings (also shown automatically while aiming or holding R)."},
+		{"k": "firing_arcs", "lbl": "Arcs", "tip": "Always show weapon firing arc wedges (also shown while aiming or holding R)."},
+		{"k": "ghost_paths", "lbl": "Ghosts", "tip": "Always show predicted movement ghost trails (in Clean mode, hover the timeline strip to peek)."},
+		{"k": "formation_guides", "lbl": "Form Guides", "tip": "Always show formation anchor crosses & settled station rings."},
+		{"k": "ship_labels", "lbl": "Labels", "tip": "Show name labels on all ships (selected & hovered ships always show labels)."},
+		{"k": "perf_readout", "lbl": "FPS", "tip": "Show bottom-right build & performance readout."},
+	]:
+		var mld: Dictionary = ml_spec
+		var lk := str(mld["k"])
+		var cb := CheckBox.new()
+		cb.text = str(mld["lbl"])
+		cb.button_pressed = map_overlay.layer_enabled(lk)
+		cb.tooltip_text = str(mld["tip"])
+		cb.toggled.connect(func(on: bool) -> void:
+			map_overlay.set_layer(lk, on)
+			queue_redraw()
+		)
+		opt_ship_vis.add_child(cb)
+		map_layer_checks[lk] = cb
 
 	activation_spin = SpinBox.new()
 	activation_spin.min_value = 0.5
@@ -1709,12 +1751,25 @@ func _build_ui() -> void:
 	pod_spin.tooltip_text = "Number of missile pods to roll (10 missiles/pod)."
 	pod_spin.value_changed.connect(func(_v: float) -> void: _refresh_pod_controls())
 	pod_box.add_child(pod_spin)
+	pod_hold_check = CheckBox.new()
+	pod_hold_check.text = "Hold"
+	pod_hold_check.button_pressed = true
+	pod_hold_check.tooltip_text = "Hold (Cold Stack): deployed pods wait silently in space until you click Ignite Pods.\nPods inherit your ship's exact momentum & heading — come to a complete stop to lay a stationary stealth minefield!\nUncheck to use timed auto-ignition (+Activate after)."
+	pod_hold_check.toggled.connect(func(_on: bool) -> void: _refresh_pod_controls())
+	pod_box.add_child(pod_hold_check)
 	pod_roll_btn = Button.new()
 	pod_roll_btn.text = "Roll Pods"
 	_style_cmd(pod_roll_btn, "salvo", CMD_WEAPONS_COL)
-	pod_roll_btn.tooltip_text = "Roll pods (10 missiles/pod) — stack waves with delayed Activate time for simultaneous barrages!"
+	pod_roll_btn.tooltip_text = "Roll missile pods (10 missiles/pod). With Hold checked, stack pods across cycles and ignite on command!"
 	pod_roll_btn.pressed.connect(_on_roll_pods_pressed)
 	pod_box.add_child(pod_roll_btn)
+	pod_ignite_btn = Button.new()
+	pod_ignite_btn.text = "Ignite Pods"
+	pod_ignite_btn.visible = false
+	_style_cmd(pod_ignite_btn, "salvo", Color(1.0, 0.80, 0.25))
+	pod_ignite_btn.tooltip_text = "Ignite staged cold pods onto your current target! (Hold Shift/Cmd/Ctrl to ignite ALL fleet staged pods.)"
+	pod_ignite_btn.pressed.connect(_on_ignite_pods_pressed)
+	pod_box.add_child(pod_ignite_btn)
 	weapons.add_child(pod_box)
 
 	unmask_qship_btn = Button.new()
@@ -5872,13 +5927,18 @@ func _refresh_order_list() -> void:
 	var sorted: Array = queue.duplicate()
 	sorted.sort_custom(func(a, b) -> bool: return float(a["t"]) < float(b["t"]) or (float(a["t"]) == float(b["t"]) and int(a.get("order_id", 0)) < int(b.get("order_id", 0))))
 	var pod_rolls: Array = []
+	var pod_ignites: Array = []
 	if pod_ops != null:
 		for pr_item in pod_ops.queued_pod_rolls:
 			var pr: Dictionary = pr_item
 			if not bool(pr.get("fired", false)):
 				pod_rolls.append(pr)
+		for pi_item in pod_ops.queued_pod_ignitions:
+			var pi: Dictionary = pi_item
+			if not bool(pi.get("fired", false)):
+				pod_ignites.append(pi)
 	order_list.clear()
-	if sorted.is_empty() and pod_rolls.is_empty():
+	if sorted.is_empty() and pod_rolls.is_empty() and pod_ignites.is_empty():
 		order_list.add_item("No orders queued", 0)
 		order_list.disabled = true
 		remove_order_btn.disabled = true
@@ -5889,11 +5949,22 @@ func _refresh_order_list() -> void:
 		var pr: Dictionary = pr_item
 		var p_who: String = str(_ship(str(pr.get("ship_id", ""))).get("name", "?"))
 		var p_mt: String = MissileTypesType.short_tag(str(pr.get("missile_type", "standard")))
-		var p_lbl: String = "P#%d  T+%.1f  %s: roll %d %spods (ignite +%.1fs)" % [
+		var p_tail: String = "(HOLD)" if bool(pr.get("hold_fire", false)) else ("(ignite +%.1fs)" % float(pr.get("ignite_delay", 0.0)))
+		var p_lbl: String = "P#%d  T+%.1f  %s: roll %d %spods %s" % [
 			int(pr.get("order_id", 0)), float(pr.get("roll_delay", 0.0)), p_who,
-			int(pr.get("count", 0)), (p_mt + " ") if p_mt != "" else "", float(pr.get("ignite_delay", 0.0))
+			int(pr.get("count", 0)), (p_mt + " ") if p_mt != "" else "", p_tail
 		]
 		order_list.add_item(p_lbl, -100000 - int(pr.get("order_id", 0)))
+	for pi_item in pod_ignites:
+		var pi: Dictionary = pi_item
+		var tid_i := str(pi.get("target_id", ""))
+		var t_lbl := str(_shown_name(_ship(tid_i))) if tid_i != "" and not _ship(tid_i).is_empty() else "target"
+		var scope_lbl := "ALL FLEET" if bool(pi.get("all_fleet", false)) else "selected"
+		var i_lbl: String = "I#%d  T+%.1f  IGNITE %d pods (%d msl, %s) -> %s" % [
+			int(pi.get("order_id", 0)), float(pi.get("ignite_delay", 0.0)),
+			int(pi.get("pods", 0)), int(pi.get("missiles", 0)), scope_lbl, t_lbl
+		]
+		order_list.add_item(i_lbl, -200000 - int(pi.get("order_id", 0)))
 	var pick := order_list.get_item_index(keep_id)
 	order_list.select(pick if pick >= 0 else order_list.item_count - 1)
 	order_list.disabled = replay_mode or state != "plan"
@@ -5904,6 +5975,13 @@ func _on_remove_order() -> void:
 	if state != "plan" or order_list == null or order_list.selected < 0:
 		return
 	var order_id := order_list.get_item_id(order_list.selected)
+	if order_id <= -200000 and pod_ops != null:
+		var removed_ig: Dictionary = pod_ops.cancel_pod_ignition(-200000 - order_id)
+		if not removed_ig.is_empty():
+			_log("Removed queued pod ignition I#%d (%d pods)." % [int(removed_ig.get("order_id", 0)), int(removed_ig.get("pods", 0))])
+		_update_status()
+		queue_redraw()
+		return
 	if order_id <= -100000 and pod_ops != null:
 		var removed_pod: Dictionary = pod_ops.cancel_pod_roll(-100000 - order_id)
 		if not removed_pod.is_empty():
@@ -6153,6 +6231,16 @@ func _input(event: InputEvent) -> void:
 		return
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_F:
 		cam_follow = true
+		queue_redraw()
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_V and not _typing_in_field():
+		_cycle_map_preset()
+		get_viewport().set_input_as_handled()
+		return
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_H and not _typing_in_field():
+		_toggle_clear_view()
+		get_viewport().set_input_as_handled()
+		return
+	if event is InputEventKey and not event.echo and event.keycode == KEY_R and not _typing_in_field():
 		queue_redraw()
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_M and not _typing_in_field():
 		if tactical_audio != null:
@@ -13514,30 +13602,60 @@ func _refresh_pod_controls() -> void:
 	if pod_box == null or pod_spin == null or pod_roll_btn == null:
 		return
 	var act: Dictionary = _active_friendly()
-	var show_pods: bool = not act.is_empty() and bool(act.get("pod_layer", false))
-	pod_box.visible = show_pods
-	if not show_pods:
+	var is_pod_ship: bool = not act.is_empty() and bool(act.get("pod_layer", false))
+	var sel_ids: Array = _selected_friendly_keys()
+	var staged: Dictionary = pod_ops.staged_pod_summary("friendly", sel_ids) if pod_ops != null else {"pods": 0, "missiles": 0, "fleet_pods": 0, "fleet_missiles": 0, "stationary_pods": 0}
+	var sel_staged: int = int(staged.get("pods", 0))
+	var fleet_staged: int = int(staged.get("fleet_pods", 0))
+	var show_box: bool = is_pod_ship or fleet_staged > 0
+	pod_box.visible = show_box
+	if not show_box:
 		return
-	var chosen_mt: String = _selected_missile_type()
-	var avail: int = pod_ops.available_pods_to_queue(act, chosen_mt) if pod_ops != null else 0
-	var max_v: int = maxi(1, avail)
-	pod_spin.max_value = float(max_v)
-	var act_id: String = str(act.get("id", ""))
-	if act_id != _pod_ui_ship_id:
-		_pod_ui_ship_id = act_id
-		pod_spin.set_value_no_signal(float(max_v))
-	elif int(pod_spin.value) > max_v:
-		pod_spin.set_value_no_signal(float(max_v))
-	elif int(pod_spin.value) < 1:
-		pod_spin.set_value_no_signal(1.0)
-	var n_sel: int = mini(int(pod_spin.value), avail)
-	var mpp: int = maxi(1, int(act.get("missiles_per_pod", 10)))
-	pod_roll_btn.disabled = replay_mode or state != "plan" or not bool(act.get("alive", false)) or avail <= 0
-	pod_spin.editable = not pod_roll_btn.disabled
-	pod_roll_btn.tooltip_text = "Roll %d pod%s (%d missiles) at T+%.1f s (activate +%.1f s) — stack waves with delayed Activate time for simultaneous barrages!\nAvailable this cycle: %d / %d roll rate (%d pods left)." % [
-		n_sel, "" if n_sel == 1 else "s", n_sel * mpp, float(time_slider.value), float(activation_spin.value),
-		avail, int(act.get("pod_roll_rate", 0)), int(act.get("pods_left", 0))
-	]
+	pod_spin.visible = is_pod_ship
+	if pod_hold_check != null:
+		pod_hold_check.visible = is_pod_ship
+	pod_roll_btn.visible = is_pod_ship
+	if is_pod_ship:
+		var chosen_mt: String = _selected_missile_type()
+		var avail: int = pod_ops.available_pods_to_queue(act, chosen_mt) if pod_ops != null else 0
+		var max_v: int = maxi(1, avail)
+		pod_spin.max_value = float(max_v)
+		var act_id: String = str(act.get("id", ""))
+		if act_id != _pod_ui_ship_id:
+			_pod_ui_ship_id = act_id
+			pod_spin.set_value_no_signal(float(max_v))
+		elif int(pod_spin.value) > max_v:
+			pod_spin.set_value_no_signal(float(max_v))
+		elif int(pod_spin.value) < 1:
+			pod_spin.set_value_no_signal(1.0)
+		var n_sel: int = mini(int(pod_spin.value), avail)
+		var mpp: int = maxi(1, int(act.get("missiles_per_pod", 10)))
+		var hold_on: bool = pod_hold_check != null and pod_hold_check.button_pressed
+		pod_roll_btn.text = "Roll Hold" if hold_on else "Roll Pods"
+		pod_roll_btn.disabled = replay_mode or state != "plan" or not bool(act.get("alive", false)) or avail <= 0
+		pod_spin.editable = not pod_roll_btn.disabled
+		if hold_on:
+			var spd_now: float = Vector2(act.get("vel", Vector2.ZERO)).length()
+			var drift_hint: String = "Ship is STOPPED -> pods will form a stationary stealth minefield!" if spd_now < PodOpsType.MINEFIELD_STOP_SPEED else ("Ship speed %.1f hx/s -> pods will coast along your current momentum & heading." % spd_now)
+			pod_roll_btn.tooltip_text = "Roll %d pod%s (%d missiles) COLD at T+%.1f s — stays silent until you click Ignite Pods.\n%s\nAvailable this cycle: %d / %d roll rate (%d pods left)." % [
+				n_sel, "" if n_sel == 1 else "s", n_sel * mpp, float(time_slider.value), drift_hint,
+				avail, int(act.get("pod_roll_rate", 0)), int(act.get("pods_left", 0))
+			]
+		else:
+			pod_roll_btn.tooltip_text = "Roll %d pod%s (%d missiles) at T+%.1f s (timed auto-ignite +%.1f s).\nAvailable this cycle: %d / %d roll rate (%d pods left)." % [
+				n_sel, "" if n_sel == 1 else "s", n_sel * mpp, float(time_slider.value), float(activation_spin.value),
+				avail, int(act.get("pod_roll_rate", 0)), int(act.get("pods_left", 0))
+			]
+	if pod_ignite_btn != null:
+		pod_ignite_btn.visible = fleet_staged > 0
+		if fleet_staged > 0:
+			var use_all: bool = sel_staged <= 0
+			var show_p: int = fleet_staged if use_all else sel_staged
+			var show_m: int = int(staged.get("fleet_missiles", 0)) if use_all else int(staged.get("missiles", 0))
+			pod_ignite_btn.text = ("Ignite All (%d / %d)" % [show_p, show_m]) if use_all else ("Ignite (%d / %d)" % [show_p, show_m])
+			pod_ignite_btn.disabled = replay_mode or (state != "plan" and state != "exec")
+			var scope_tip := "ALL %d fleet staged pods (%d missiles)" % [fleet_staged, int(staged.get("fleet_missiles", 0))] if use_all else "%d staged pods (%d missiles) from selected ship(s) — hold Shift/Cmd/Ctrl to ignite ALL %d fleet pods" % [sel_staged, int(staged.get("missiles", 0)), fleet_staged]
+			pod_ignite_btn.tooltip_text = "Ignite %s onto your current target!\nIn Plan mode: queues ignition at T+%.1f s. In Exec mode: ignites immediately!" % [scope_tip, float(time_slider.value)]
 
 
 func _on_roll_pods_pressed() -> void:
@@ -13552,6 +13670,7 @@ func _on_roll_pods_pressed() -> void:
 	var entries: Array = _launch_group_ships()
 	if entries.is_empty():
 		return
+	var hold_on: bool = pod_hold_check != null and pod_hold_check.button_pressed
 	var chosen_mt: String = _selected_missile_type()
 	var roll_t: float = float(time_slider.value)
 	var req_pods: int = maxi(1, int(pod_spin.value))
@@ -13565,10 +13684,10 @@ func _on_roll_pods_pressed() -> void:
 		var tgt: Dictionary = _target_of(sh)
 		if tgt.is_empty():
 			tgt = _nearest_enemy(sh)
-		if tgt.is_empty():
+		if not hold_on and tgt.is_empty():
 			continue
 		var ig_delay: float = float(activation_spin.value)
-		if sync_mode_option != null and sync_mode_option.selected == 1:
+		if not hold_on and sync_mode_option != null and sync_mode_option.selected == 1 and not tgt.is_empty():
 			var dist_p: float = Vector2(sh["pos"]).distance_to(Vector2(tgt["pos"]))
 			var flight_s: float = dist_p / MISSILE_SPEED
 			ig_delay = maxf(0.5, float(impact_delay_spin.value) - roll_t - flight_s)
@@ -13576,19 +13695,62 @@ func _on_roll_pods_pressed() -> void:
 		var want_s: int = mini(req_pods, avail_s)
 		if want_s <= 0:
 			continue
-		var ord: Dictionary = pod_ops.queue_pod_roll(sh, tgt, want_s, chosen_mt, roll_t, ig_delay, 0)
+		var ord: Dictionary = pod_ops.queue_pod_roll(sh, tgt, want_s, chosen_mt, roll_t, ig_delay, 0, hold_on)
 		if not ord.is_empty():
 			queued_ships += 1
 			total_pods += int(ord["count"])
 	if queued_ships > 0:
 		var mpp_a: int = maxi(1, int(_active_friendly().get("missiles_per_pod", 10)))
-		_log("[color=#70e8ff]Queued pod roll: %d pod%s (%d %s missiles) across %d ship%s at T+%.1f s (activate +%.1f s).[/color]" % [
-			total_pods, "" if total_pods == 1 else "s", total_pods * mpp_a,
-			MissileTypesType.display_name(chosen_mt), queued_ships, "" if queued_ships == 1 else "s",
-			roll_t, float(activation_spin.value)
-		])
+		if hold_on:
+			_log("[color=#70e8ff]Queued COLD pod roll (HOLD): %d pod%s (%d %s missiles) across %d ship%s at T+%.1f s — will wait silently until Ignite Pods is ordered.[/color]" % [
+				total_pods, "" if total_pods == 1 else "s", total_pods * mpp_a,
+				MissileTypesType.display_name(chosen_mt), queued_ships, "" if queued_ships == 1 else "s", roll_t
+			])
+		else:
+			_log("[color=#70e8ff]Queued pod roll: %d pod%s (%d %s missiles) across %d ship%s at T+%.1f s (activate +%.1f s).[/color]" % [
+				total_pods, "" if total_pods == 1 else "s", total_pods * mpp_a,
+				MissileTypesType.display_name(chosen_mt), queued_ships, "" if queued_ships == 1 else "s",
+				roll_t, float(activation_spin.value)
+			])
 	else:
-		_log("[color=orange]Cannot queue pod roll: no available pods, roll rate, target, or %s missile stock remaining this cycle.[/color]" % MissileTypesType.display_name(chosen_mt))
+		_log("[color=orange]Cannot queue pod roll: no available pods, roll rate, or %s missile stock remaining this cycle.[/color]" % MissileTypesType.display_name(chosen_mt))
+	_update_status()
+	queue_redraw()
+
+
+func _on_ignite_pods_pressed() -> void:
+	if pod_ops == null or (state != "plan" and state != "exec"):
+		return
+	var sel_ids: Array = _selected_friendly_keys()
+	var staged: Dictionary = pod_ops.staged_pod_summary("friendly", sel_ids)
+	var fleet_staged: int = int(staged.get("fleet_pods", 0))
+	if fleet_staged <= 0:
+		_log("No staged cold pods waiting in space.")
+		return
+	var force_all: bool = Input.is_key_pressed(KEY_SHIFT) or Input.is_key_pressed(KEY_CTRL) or Input.is_key_pressed(KEY_META) or int(staged.get("pods", 0)) <= 0
+	var act: Dictionary = _active_friendly()
+	var tgt: Dictionary = _target_of(act) if not act.is_empty() else {}
+	if tgt.is_empty() and not act.is_empty():
+		tgt = _nearest_enemy(act)
+	if tgt.is_empty():
+		for eh in hostiles:
+			if bool((eh as Dictionary).get("alive", false)):
+				tgt = eh
+				break
+	if tgt.is_empty():
+		_log("[color=orange]Cannot ignite staged pods: no living enemy target.[/color]")
+		return
+	if state == "exec":
+		var fired_n: int = pod_ops.ignite_staged_pods_now("friendly", sel_ids, tgt, force_all)
+		if fired_n > 0:
+			_log("[color=#ffe070]COMMAND IGNITION! %d staged pod%s firing on %s![/color]" % [fired_n, "" if fired_n == 1 else "s", _shown_name(tgt)])
+	else:
+		var ig_t: float = float(time_slider.value)
+		var ord: Dictionary = pod_ops.queue_pod_ignition("friendly", sel_ids, tgt, ig_t, force_all)
+		if not ord.is_empty():
+			var sc_txt := "all fleet" if force_all else "selected"
+			_log("[color=#ffe070]Queued pod ignition at T+%.1f s: %d pod%s (%d missiles, %s) -> %s.[/color]" % [
+				ig_t, int(ord["pods"]), "" if int(ord["pods"]) == 1 else "s", int(ord["missiles"]), sc_txt, _shown_name(tgt)])
 	_update_status()
 	queue_redraw()
 
@@ -15179,15 +15341,17 @@ func _draw() -> void:
 	# PANEL_H skipped their hulls and left only a trail dot.
 	var view := Rect2(-VIEW_MARGIN, -VIEW_MARGIN, size.x + 2.0 * VIEW_MARGIN, size.y + 2.0 * VIEW_MARGIN)
 
-	# Ships linked for a synchronized launch are joined by a dotted line to the first of them.
-	if launch_group.size() > 1 and screen.has(str(launch_group[0])):
+	# Ships linked for a synchronized launch: yellow spiderweb only in Full mode (Clean/Minimal use crisp gold selection rings).
+	if map_overlay.layer_enabled("selection_web") and launch_group.size() > 1 and screen.has(str(launch_group[0])):
 		for i in range(1, launch_group.size()):
 			if screen.has(str(launch_group[i])):
 				_draw_dotted_link(screen[str(launch_group[0])], screen[str(launch_group[i])], Color(0.9, 0.75, 0.2, 0.9))
 
-	# Range rings around the selected ship: where a salvo is accurate.
+	# Range rings around the selected ship: contextual in Clean mode (shown while aiming or holding R).
+	var is_aiming_now: bool = fire_aiming or blind_aiming or probe_aiming or board_aiming
+	var peek_rings: bool = Input.is_key_pressed(KEY_R) and not _typing_in_field()
 	var ringed := _ship(selected_ship)
-	if not ringed.is_empty() and (not _is_hostile(ringed) or _detected_ship(ringed)):
+	if map_overlay.show_range_rings(is_aiming_now, peek_rings) and not ringed.is_empty() and (not _is_hostile(ringed) or _detected_ship(ringed)):
 		var rc: Vector2 = screen[str(ringed["id"])]
 		_draw_range_ring(ringed, 28.0, Color(0.3, 1.0, 0.3), "28: book band limit", rc, mid_world, mid_screen, px, font)
 		_draw_range_ring(ringed, 56.0, Color(1.0, 0.9, 0.3), "56", rc, mid_world, mid_screen, px, font)
@@ -15267,7 +15431,7 @@ func _draw() -> void:
 	for m in missiles:
 		if not m["dead"] and view.has_point(mid_screen + (m["pos"] - mid_world) * px):
 			salvos_in_view += 1
-	var crowded := salvos_in_view > MISSILE_LABEL_LIMIT
+	var crowded := salvos_in_view > map_overlay.salvo_label_limit()
 	# Build 105 / Build 117: batch ALL missile drive trails, missile bodies (indexed triangle array),
 	# and enemy barbed outlines into single GPU draw calls instead of per-salvo polygon allocations!
 	var msl_trail_pts := PackedVector2Array()
@@ -15411,6 +15575,7 @@ func _draw() -> void:
 	if vector_vfx != null:
 		vector_vfx.draw_wreck_chunks(self, mid_world, mid_screen, px, view, font)
 
+	_frame_ship_labels.clear()
 	for s in friendlies:
 		if view.has_point(screen[str(s["id"])]):
 			_draw_ship(s, screen[str(s["id"])], _ship_color(s), font)
@@ -15430,6 +15595,14 @@ func _draw() -> void:
 				draw_arc(lost_screen, uncertainty, 0.0, TAU, 48, Color(1.0, 0.5, 0.3, 0.35), 2.0)
 			if view.has_point(lost_screen):
 				draw_string(font, lost_screen + Vector2(10, -10), "LOST: %s" % _shown_name(e), HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(1.0, 0.65, 0.4, 0.7))
+	# Build 125: Draw all ship labels in one de-collided pass so tight formations never draw overlapping text.
+	if not _frame_ship_labels.is_empty():
+		var placed_lbls := MapOverlayConfigType.layout_non_overlapping_labels(_frame_ship_labels)
+		for lbl_raw in _frame_ship_labels:
+			var litem: Dictionary = lbl_raw
+			var lid := str(litem["id"])
+			var lpos: Vector2 = Vector2(placed_lbls.get(lid, litem["pos"]))
+			draw_string(font, lpos, str(litem["text"]), HORIZONTAL_ALIGNMENT_LEFT, -1, int(litem["font_size"]), litem["color"] as Color)
 	# Build 75: sidewall and wedge shimmers, over the hulls. Not on a contact still drawn as a diamond.
 	for fx in shimmer_effects:
 		var hit_ship: Dictionary = fx["ship"]
@@ -15448,20 +15621,23 @@ func _draw() -> void:
 	if scenario_rt != null:
 		scenario_rt.draw_objectives_hud(font)
 
-	# Formation centre: a small cross where the formation (and its heading wheel) is.
-	for fid in formations:
-		if _is_hostile(_ship(str(formations[fid].get("lead_id", "")))):
-			continue
-		var centre: Vector2 = mid_screen + (Vector2(formations[fid]["anchor"]["pos"]) - mid_world) * px
-		draw_line(centre + Vector2(-5, 0), centre + Vector2(5, 0), Color(0.6, 0.85, 1.0, 0.5), 1.0)
-		draw_line(centre + Vector2(0, -5), centre + Vector2(0, 5), Color(0.6, 0.85, 1.0, 0.5), 1.0)
-	# Formation stations: a ring where each ship should be (amber while forming up), and a line while it is out of place.
+	# Formation centre crosses: shown in Full mode (or when Formation Guides toggle is enabled).
+	if map_overlay.layer_enabled("formation_guides"):
+		for fid in formations:
+			if _is_hostile(_ship(str(formations[fid].get("lead_id", "")))):
+				continue
+			var centre: Vector2 = mid_screen + (Vector2(formations[fid]["anchor"]["pos"]) - mid_world) * px
+			draw_line(centre + Vector2(-5, 0), centre + Vector2(5, 0), Color(0.6, 0.85, 1.0, 0.5), 1.0)
+			draw_line(centre + Vector2(0, -5), centre + Vector2(0, 5), Color(0.6, 0.85, 1.0, 0.5), 1.0)
+	# Formation stations: in Clean mode only shown for ships actively maneuvering onto station.
 	for s in friendlies:
 		var station = _formation_station(s)
 		if station == null or not bool(s["alive"]):
 			continue
-		var station_screen: Vector2 = mid_screen + (Vector2(station) - mid_world) * px
 		var on_station := bool(s.get("formation_settled", false))
+		if not map_overlay.show_formation_station(on_station):
+			continue
+		var station_screen: Vector2 = mid_screen + (Vector2(station) - mid_world) * px
 		var ring_color := Color(0.6, 0.85, 1.0, 0.35) if on_station else Color(1.0, 0.72, 0.2, 0.7)
 		draw_arc(station_screen, 5.0, 0.0, TAU, 16, ring_color, 1.0 if on_station else 1.5)
 		if Vector2(s["pos"]).distance_to(Vector2(station)) > 1.5:
@@ -15491,22 +15667,24 @@ func _draw() -> void:
 	if box_active:
 		_draw_marquee_box(mid_world, mid_screen, px, font)
 
-	if not ringed.is_empty() and (not _is_hostile(ringed) or _detected_ship(ringed)):
+	if map_overlay.show_firing_arcs(is_aiming_now, peek_rings) and not ringed.is_empty() and (not _is_hostile(ringed) or _detected_ship(ringed)):
 		_draw_arcs(ringed, screen[str(ringed["id"])], px, _ship_color(ringed))
 	for s in fleet:
 		if not _is_hostile(s) or _detected_ship(s):
 			_draw_wedge(s, screen[str(s["id"])])
 	if state == "plan" and bool(active.get("alive", false)) and not ringed.is_empty() and not _is_hostile(ringed):
 		_draw_wheel(mid_screen + (Vector2(_helm_ship()["pos"]) - mid_world) * px, font)
-	if state == "plan" and _any_alive(friendlies):
+	var tl_hover := timeline_strip != null and timeline_strip.visible and timeline_strip.get_global_rect().has_point(get_global_mouse_position())
+	if state == "plan" and _any_alive(friendlies) and map_overlay.show_ghost_paths(tl_hover):
 		_draw_ghosts(mid_world, mid_screen, px, font)
-	# Performance readout, bottom right of the map: frame rate, cost of one simulation step and of the
-	# movement preview, and ships in play. A step must stay well under 50 ms (one 0.05 s sim step).
+	# Performance readout, bottom right of the map (hidden in Minimal view).
 	perf_draw_ms = lerpf(perf_draw_ms, float(Time.get_ticks_usec() - draw_start_us) / 1000.0, 0.15)
-	var spd_tag := "   %dx" % int(sim_speed) if sim_speed > 1.0 else ""
-	var perf_text := "Build %s%s   %d fps   sim %.1f ms   draw %.1f ms   preview %.1f ms   %d ships" % [BUILD_LABEL, spd_tag, Engine.get_frames_per_second(), perf_sim_ms, perf_draw_ms, perf_predict_ms, _living(fleet).size()]
-	var perf_color := Color(0.62, 0.72, 0.8, 0.8) if perf_sim_ms < 10.0 and perf_draw_ms < 12.0 and Engine.get_frames_per_second() >= 30 else Color(1.0, 0.72, 0.2, 0.9)
-	draw_string(font, Vector2(size.x - 560.0, map_h - 8.0), perf_text, HORIZONTAL_ALIGNMENT_RIGHT, 550.0, 11, perf_color)
+	if map_overlay.layer_enabled("perf_readout"):
+		var spd_tag := "   %dx" % int(sim_speed) if sim_speed > 1.0 else ""
+		var view_tag := "   [%s]" % MapOverlayConfigType.label_for(map_overlay.preset)
+		var perf_text := "Build %s%s%s   %d fps   sim %.1f ms   draw %.1f ms   preview %.1f ms   %d ships" % [BUILD_LABEL, view_tag, spd_tag, Engine.get_frames_per_second(), perf_sim_ms, perf_draw_ms, perf_predict_ms, _living(fleet).size()]
+		var perf_color := Color(0.62, 0.72, 0.8, 0.8) if perf_sim_ms < 10.0 and perf_draw_ms < 12.0 and Engine.get_frames_per_second() >= 30 else Color(1.0, 0.72, 0.2, 0.9)
+		draw_string(font, Vector2(size.x - 590.0, map_h - 8.0), perf_text, HORIZONTAL_ALIGNMENT_RIGHT, 580.0, 11, perf_color)
 	if vector_vfx != null:
 		vector_vfx.sync_overlay(mid_world, mid_screen, px, map_h)
 
@@ -16207,28 +16385,39 @@ func _draw_ghosts(mid_world: Vector2, mid_screen: Vector2, px: float, font: Font
 		var ghost: Vector2 = mid_screen + (pred["pos"][sid] - mid_world) * px
 		draw_circle(ghost, 8.0, Color(col.r, col.g, col.b, 0.35))
 		if sid == active_id:
-			draw_string(font, ghost + Vector2(12, -10), "SIMULATED t+%.1f s (not happening yet)" % t, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(1, 1, 1, 0.6))
+			draw_string(font, ghost + Vector2(12, -10), "T+%.1fs" % t, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(1, 1, 1, 0.65))
 	for sp in pred["missiles"]:
 		draw_circle(mid_screen + (sp - mid_world) * px, 2.5, Color(1, 0.9, 0.2, 0.35))
 
 
 func _draw_wheel(sc: Vector2, font: Font) -> void:
-	draw_arc(sc, WHEEL_R, 0.0, TAU, 64, Color(0.4, 0.4, 0.4), 1.0)
-	for deg in range(0, 360, 10):
-		var a: float = deg_to_rad(float(deg))
-		var is_major: bool = deg % 30 == 0
-		var inner: Vector2 = sc + Vector2.from_angle(a) * (WHEEL_R - (6.0 if is_major else 3.0))
-		draw_line(inner, sc + Vector2.from_angle(a) * WHEEL_R, Color(0.6, 0.6, 0.6), 1.0)
-		if is_major:
-			var lbl: Vector2 = sc + Vector2.from_angle(a) * (WHEEL_R + 14.0)
-			draw_string(font, lbl + Vector2(-10, 4), "%d" % deg, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.8, 0.8, 0.8))
-	var plan_deg := int(round(rad_to_deg(_helm_ship()["plan_facing"])))
-	var plan_pt: Vector2 = sc + Vector2.from_angle(_helm_ship()["plan_facing"]) * WHEEL_R
-	draw_circle(plan_pt, 5.0, Color(1, 0.9, 0.2))
-	draw_string(font, sc + Vector2(-30, WHEEL_R + 30), "planned %d" % plan_deg, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1, 0.9, 0.2))
-	# current facing (solid) and planned facing (yellow)
-	draw_line(sc, sc + Vector2.from_angle(_helm_ship()["facing"]) * WHEEL_R, Color(0.3, 0.8, 1.0), 2.0)
-	draw_line(sc, sc + Vector2.from_angle(_helm_ship()["plan_facing"]) * (WHEEL_R - 8.0), Color(1, 0.9, 0.2), 2.0)
+	var hship := _helm_ship()
+	var full_w: bool = map_overlay.layer_enabled("wheel_full") or map_hover.distance_to(sc) <= WHEEL_R + 28.0
+	var ring_col := Color(0.42, 0.50, 0.58, 0.85 if full_w else 0.28)
+	draw_arc(sc, WHEEL_R, 0.0, TAU, 64, ring_col, 1.0)
+	var cur_ang := float(hship["facing"])
+	var plan_ang := float(hship["plan_facing"])
+	if full_w:
+		for deg in range(0, 360, 10):
+			var a: float = deg_to_rad(float(deg))
+			var is_major: bool = deg % 30 == 0
+			var inner: Vector2 = sc + Vector2.from_angle(a) * (WHEEL_R - (6.0 if is_major else 3.0))
+			draw_line(inner, sc + Vector2.from_angle(a) * WHEEL_R, Color(0.6, 0.65, 0.7, 0.85), 1.0)
+			if is_major:
+				var lbl: Vector2 = sc + Vector2.from_angle(a) * (WHEEL_R + 14.0)
+				draw_string(font, lbl + Vector2(-10, 4), "%d" % deg, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.8, 0.84, 0.88, 0.88))
+		var plan_deg := int(round(fposmod(rad_to_deg(plan_ang), 360.0))) % 360
+		draw_string(font, sc + Vector2(-30, WHEEL_R + 30), "planned %d°" % plan_deg, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1, 0.9, 0.2))
+	else:
+		# Compact Clean mode: 4 subtle cardinal ticks only (hover near wheel for full 360° dial).
+		for deg_c in [0, 90, 180, 270]:
+			var ac: float = deg_to_rad(float(deg_c))
+			draw_line(sc + Vector2.from_angle(ac) * (WHEEL_R - 4.0), sc + Vector2.from_angle(ac) * WHEEL_R, Color(0.55, 0.68, 0.78, 0.45), 1.0)
+	var plan_pt: Vector2 = sc + Vector2.from_angle(plan_ang) * WHEEL_R
+	draw_circle(plan_pt, 4.5, Color(1, 0.9, 0.2, 0.92))
+	draw_line(sc, sc + Vector2.from_angle(cur_ang) * (WHEEL_R if full_w else WHEEL_R * 0.78), Color(0.3, 0.8, 1.0, 0.85 if full_w else 0.55), 1.8)
+	if full_w or absf(angle_difference(cur_ang, plan_ang)) > 0.03:
+		draw_line(sc, sc + Vector2.from_angle(plan_ang) * (WHEEL_R - 8.0), Color(1, 0.9, 0.2, 0.88), 1.8)
 
 
 func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font, lag_s: float = 0.0, facing_override: float = NAN) -> void:
@@ -16315,9 +16504,80 @@ func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font, lag_s: float
 			var is_gl := str(group_leads.get(gnum, "")) == ship_key
 			g_badge = "[%d%s] " % [gnum, "*" if is_gl else ""]
 	var label_col := Color(1.0, 0.82, 0.36) if is_q_disg else (Color(1.0, 0.90, 0.35) if int(s.get("q_alpha_cycles", 0)) > 0 else col)
-	draw_string(font, sc + Vector2(label_dx, 4), g_badge + _shown_name(s) + q_tag + lag_note, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, label_col)
-	_draw_stamina(s, sc)
+	var is_sel_s: bool = (selected_ship == ship_key) or (ship_key in launch_group)
+	var is_hov_s: bool = map_hover.distance_to(sc) <= maxf(24.0, ring + 8.0)
+	if map_overlay.show_ship_label(is_sel_s, is_hov_s):
+		var full_lbl := g_badge + _shown_name(s) + q_tag + lag_note
+		var lsz := font.get_string_size(full_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 14)
+		_frame_ship_labels.append({
+			"id": ship_key,
+			"pos": sc + Vector2(label_dx, 4.0),
+			"text": full_lbl,
+			"w": lsz.x + 6.0,
+			"h": 16.0,
+			"font_size": 14,
+			"color": label_col,
+			"priority": 3 if selected_ship == ship_key else (2 if is_hov_s else (1 if is_sel_s else 0)),
+		})
+	if map_overlay.show_stamina_bar(_stamina(s), selected_ship == ship_key):
+		_draw_stamina(s, sc)
 	_draw_silence(s, sc, font)
+
+
+# Build 125: Battle Map De-Clutter preset cycling, Settings sync, and Clear View (H) panel toggle.
+func _sync_map_overlay_ui() -> void:
+	if map_preset_btn != null:
+		map_preset_btn.text = "Map: %s (V)" % MapOverlayConfigType.label_for(map_overlay.preset)
+	for lk in map_layer_checks.keys():
+		var cb: CheckBox = map_layer_checks[lk]
+		if cb != null:
+			cb.set_pressed_no_signal(map_overlay.layer_enabled(str(lk)))
+
+
+func _on_map_preset_changed(new_preset: String) -> void:
+	map_overlay.set_preset(new_preset)
+	_sync_map_overlay_ui()
+	queue_redraw()
+
+
+func _cycle_map_preset() -> void:
+	var next_p := map_overlay.cycle_preset()
+	GameSettingsType.set_map_preset(next_p, true)
+	_sync_map_overlay_ui()
+	_log("[color=#9fd8ff]Battle Map View: %s (press V to cycle Clean / Minimal / Full; hold R to peek range rings & arcs; press H for Clear View).[/color]" % MapOverlayConfigType.label_for(next_p))
+	queue_redraw()
+
+
+func _toggle_clear_view() -> void:
+	var frames: Array = [roster_frame, card_frame, comms_frame, options_frame]
+	if not clear_view_active:
+		clear_view_saved_min.clear()
+		for f_raw in frames:
+			if f_raw == null:
+				continue
+			var fp: Control = f_raw
+			var pid := str(fp.panel_id)
+			clear_view_saved_min[pid] = bool(fp.minimized)
+			if fp.visible and not bool(fp.minimized):
+				fp.set_minimized(true)
+		clear_view_active = true
+		if clear_view_btn != null:
+			clear_view_btn.text = "Restore HUD (H)"
+		_log("[color=#9fd8ff]Clear View active — floating panels collapsed (press H to restore).[/color]")
+	else:
+		for f_raw in frames:
+			if f_raw == null:
+				continue
+			var fp: Control = f_raw
+			var pid := str(fp.panel_id)
+			if clear_view_saved_min.has(pid):
+				fp.set_minimized(bool(clear_view_saved_min[pid]))
+		clear_view_active = false
+		clear_view_saved_min.clear()
+		if clear_view_btn != null:
+			clear_view_btn.text = "Clear View (H)"
+		_log("[color=#9fd8ff]HUD panels restored.[/color]")
+	queue_redraw()
 
 
 # Map pixels from a ship's centre to its nose: the zoom-driven base size times the mass scale.

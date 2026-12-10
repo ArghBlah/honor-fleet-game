@@ -89,7 +89,7 @@ Working with the owner
 
 ## 1. Status
 
-- Latest build: 124 (Tactical Battle Selection Overhaul [visible live marquee box with preview rings & count badge, `Cmd/Ctrl` add/toggle, `Alt` remove, double-click whole group, matching Fleet Roster modifiers], Unified Tactical Fleets = Control Groups [exclusive membership, 1-to-1 formation anchor sync, automatic strategic-fleet group assignment, zero parent-anchor turn-back bug], and Vocal Ships / Bridge Chatter [pure 16-event voice-ready `BridgeChatter` engine + collapsible `BRIDGE COMMS` HUD panel with clickable ship focus & Alerts filter + floating ship radio callout pills + subtle radio chirp SFX & Settings toggles]; verified headlessly at 581/581 + 15/15 + 26/26, not yet run visually in Godot). `BUILD_LABEL` in playtest.gd reads 124.
+- Latest build: 125 (Battle Map De-Clutter [`MapOverlayConfig` with `Clean`/`Minimal`/`Full` presets via hotkey `V`, hold `R` to peek range rings & firing arcs, hotkey `H` Clear View collapse/restore of floating HUD panels, compact hover-expanding heading ring, active-only formation guides, zero yellow selection spiderweb, and anti-overlap ship labels] and Hold-Fire Cold Pod Stacking [multi-cycle pod stacking with unlimited standby, exact Newtonian momentum & heading inheritance so stopped ships lay stationary stealth pod minefields, 1-click `Ignite Pods` retargeting onto current target, and compact cluster map badges]; verified headlessly at 595/595 + 15/15 + 26/26, not yet run visually in Godot). `BUILD_LABEL` in playtest.gd reads 125.
 - Agreed Upcoming Roadmap & Owner Ideas (recorded 2026-12-09 / 2026-12-10):
   1. **Star System Conquest, Orbital Blockades & Campaign Victory Conditions** — **BUILT in Build 118!**
   2. **Neutral Third Parties / Minor Polities (Grayson, Erewhon, Torch, Zanzibar, Alizon, Trevor's Star) — City-State System** — **BUILT in Build 119!** (Physical BuLog convoy delivery quest completion fixed in **Build 120!**)
@@ -98,19 +98,20 @@ Working with the owner
   5. **Budget Overspending & 3-Stage Escalating Fiscal Crisis + Ship Mothballing & Scrapping** — **BUILT in Build 121!**
   6. **Fleet Reorganization (Split/Merge/Transfer/Rename), Flag Officers / Fleet Admirals & Star Map Visual Atmosphere** — **BUILT in Build 122!**
   7. **Unified ESC / Hamburger Game Menu, Collapsible 4X Windows & BuPers Officer UX Overhaul** — **BUILT in Build 123!**
-  8. **Tactical Selection Overhaul, Unified Control Groups & Bridge Chatter** — **BUILT in Build 124!**
-  9. **Next Up (Build 125) — Strategic Fog of War, Automated Post-Battle Logistics & Living Civilian Trade:**
+  8. **Tactical Selection Overhaul, Unified Control Groups & Bridge Chatter** — **BUILT in Build 124!** (Confirmed working in Godot!)
+  9. **Battle Map De-Clutter & Hold-Fire Cold Pod Stacking / Minefield Staging** — **BUILT in Build 125!**
+  10. **Next Up (Build 126) — Strategic Fog of War, Automated Post-Battle Logistics & Living Civilian Trade:**
      - **Strategic Fog of War & Intel Visibility:** Empires see traffic only in owned systems, systems with friendly ships, Friendly Minor Polities (e.g., Grayson), empires with a new **Diplomatic Sensor / Traffic Sharing Pact**, plus timed **ONI Intel Intercepts** revealing enemy naval, convoy, and officer shuttle movements on the Star Map for interception/ambush.
      - **Automated Post-Battle BuLog Resupply:** After combat, fleets dispatch a courier to the nearest friendly depot (with travel lag); upon courier arrival, BuLog automatically loads and dispatches replenishment convoys.
      - **Simulated Civilian Trade Lanes:** Active trade routes visually grow **thicker and greener** as routes prosper, with Wormhole-connected systems (especially the Manticore Wormhole Junction) generating dramatically higher trade volume and revenue.
-  10. **Future Major Milestones & Owner Ideas:**
+  11. **Future Major Milestones & Owner Ideas:**
       - **Zoomable Solar Systems (In-System Operational Layer — Owner Idea 2026-12-10):** Zoom into star systems to see planets, moons, asteroids, wormholes, navigational hazards, fleets, civilian traffic, patrols, and active scanning satellites. Ships enter at the system edge (unless a specific destination was pre-selected) and can slip around visible enemy detection to bypass choke points for guerrilla ops; **Simultaneous Arrival** works at the in-system level too.
       - **High Command & First Space Lord (Owner Idea 2026-12-09):** Embarking high-ranking Admirals physically aboard a designated **Flagship** (without commanding the ship directly, risking WIA/KIA if the flagship is targeted and destroyed) + the government-appointed **First Space Lord** (Chief of Naval Operations / #1 naval chief, appointed by Parliament/Government rather than the player, imparting empire-wide bonuses to *every* fleet!).
       - **Titanic Fleet Fights (24v24–50v50+ Scale):** GPU `MultiMesh` / custom shader glow passes & spatial partitioning to lift the 12-ship battle cap into huge Honorverse wall-of-battle fleet actions.
       - **Tactical QoL (Lower Priority):** Pre-battle auto-save checkpoint, 1-click formation presets, and Campaign Naval History ledger.
 - Next on the owner's 2026-12-06 list: item 6, Engage orders (right-click an enemy, the captain chooses how to attack), then linked salvos and the surrender rework.
 - Scenario: chosen on the deployment screen, 1-12 ships per side (default Falcon + Apollo vs Chanson, 200 hexes).
-- playtest.gd is ~16,664 lines (16,664 at Build 124; 16,143 at Build 123; 16,035 at Build 122; 15,988 at Build 121; 15,801 at Build 120; 15,556 at Build 119; 15,213 at Build 117; 14,858 at Build 116; 14,858 at Build 115; 14,804 at Build 114; 14,804 at Build 113; 14,804 at Build 112; 14,784 at Build 111; 14,751 at Build 110; 14,696 at Build 109; 14,522 at Build 108; 14,327 at Build 107; 14,329 at Build 106; 14,254 at Build 105; 14,182 at Build 104; 14,129 at Build 103; 14,011 at Build 102; 13,939 at Build 101; 13,842 at Build 100; 13,707 at Build 99; 13,392 at Build 98; 13,357 at Build 97; 13,050 at Build 96; 12,799 at Build 95; 12,477 at Build 94; 12,320 at Build 93; 11,983 at Build 92; 11,946 at Build 91; 11,862 at Build 90; 11,768 at Build 89; 11,404 at Build 88; 11,155 at Build 82; 10,935 at Build 81; 10,639 at Build 80; 11,661 at Build 79; 11,474 at Build 78; 11,375 at Build 77; 11,137 at Build 76; 10,545 at Build 75; 10,317 at Build 74; 9,167 at Build 64). Owner (2026-12-07): consolidate playtest.gd at a later date; features first for now. Extracted so far:
+- playtest.gd is ~16,934 lines (16,934 at Build 125; 16,664 at Build 124; 16,143 at Build 123; 16,035 at Build 122; 15,988 at Build 121; 15,801 at Build 120; 15,556 at Build 119; 15,213 at Build 117; 14,858 at Build 116; 14,858 at Build 115; 14,804 at Build 114; 14,804 at Build 113; 14,804 at Build 112; 14,784 at Build 111; 14,751 at Build 110; 14,696 at Build 109; 14,522 at Build 108; 14,327 at Build 107; 14,329 at Build 106; 14,254 at Build 105; 14,182 at Build 104; 14,129 at Build 103; 14,011 at Build 102; 13,939 at Build 101; 13,842 at Build 100; 13,707 at Build 99; 13,392 at Build 98; 13,357 at Build 97; 13,050 at Build 96; 12,799 at Build 95; 12,477 at Build 94; 12,320 at Build 93; 11,983 at Build 92; 11,946 at Build 91; 11,862 at Build 90; 11,768 at Build 89; 11,404 at Build 88; 11,155 at Build 82; 10,935 at Build 81; 10,639 at Build 80; 11,661 at Build 79; 11,474 at Build 78; 11,375 at Build 77; 11,137 at Build 76; 10,545 at Build 75; 10,317 at Build 74; 9,167 at Build 64). Owner (2026-12-07): consolidate playtest.gd at a later date; features first for now. Extracted so far:
   Build 89: combat/stealth (rules only);
   Build 80 (host-reference modules, see "Build 80" below): combat/boarding_ops, strike_ops, ship_menu_ops, enemy_fire_ops, engineering_ops;
   combat/boarding (Build 76, rules only), combat/cm_planner and combat/ship_explosion (Build 70), ui/ship_silhouette (Build 69), combat/fire_distribution (Build 68), ui/command_icons (Build 67), combat/silent_running (Build 65),
@@ -135,6 +136,38 @@ Working with the owner
   on the battle log to pin it down.
 
 ### Build history since the notes were consolidated
+
+- Build 125 (Battle Map De-Clutter & Hold-Fire Cold Pod Stacking / Minefield Staging; 2026-12-10;
+  verified headlessly, not yet run visually in Godot):
+  - **Track 1 — Battle Map De-Clutter** (`scripts/ui/map_overlay_config.gd` [NEW],
+    `scripts/ui/game_settings.gd`, `scripts/ui/settings_overlay.gd`, `scripts/playtest.gd`):
+    - Added pure `MapOverlayConfig` module with 3 presets cycled via hotkey **`V`** (`Clean`
+      [default], `Minimal`, `Full`) + persisted `map_preset` in `GameSettings` / `SettingsOverlay`.
+    - In `Clean` mode: removes always-on range rings, firing arcs, predicted ghost paths, yellow
+      multi-selection spiderweb, settled formation rings, healthy stamina bars (`> 85%`), and
+      crowded compass degree labels. Hold **`R`** anytime to peek range rings & firing arcs; hover
+      near the heading ring to expand degree numbers; hover the timeline strip to preview ghost
+	  paths; press **`H`** ("Clear View") to collapse/restore all floating HUD panels in 1 tap.
+    - Added O(N) non-overlapping ship label layout (`layout_non_overlapping_labels`) so ships in
+      tight formations never draw text on top of each other, plus granular checkboxes in Weapons
+      Options → `Orders & Visuals`.
+  - **Track 2 — Hold-Fire Cold Pod Stacking & Minefield Staging** (`scripts/combat/pod_ops.gd`,
+    `scripts/playtest.gd`):
+    - Pod-Layers now default to **`Hold`** mode (`Roll Hold`): deployed pods wait silently in space
+      with **unlimited standby** until explicitly ordered via **`Ignite Pods`** (works even before
+      an enemy target is locked; 1-click toggle still supports timed `+Xs` auto-ignite).
+    - **Newtonian Momentum & Heading Inheritance:** Rolled pods inherit the deploying ship's exact
+      velocity vector (`base_vel`) and heading (`facing`). Rolling pods underway sends a coasting
+      ambush cloud along your launch vector; coming to a complete stop (`< 0.15 hx/s`) deploys a
+      stationary stealth **`MINEFIELD`**!
+    - Added `Ignite (N / M msl)` / `Ignite All` command button (queues ignition at `T+X` in Plan
+      mode or fires live in Exec mode, retargeting all staged pods onto your current target — even
+      firing orphaned friendly pods if their mother ship was destroyed), timeline/order-queue
+      cancellation (`I#`), and ONE compact cluster badge per pod cloud (`12 PODS · MINEFIELD (120)`
+      / `12 PODS · HOLD (120)`).
+  - **Tests**: added 14 targeted Build 125 assertions (`headless_tests.gd` 595/595,
+    `fire_distribution_tests.gd` 15/15, `silent_running_tests.gd` 26/26, `--check-only` 0 errors,
+    live `playtest.tscn` smoke test 0 script errors).
 
 - Build 124 (Tactical Selection Overhaul, Unified Tactical Fleets = Control Groups & Vocal Ships /
   Bridge Chatter; 2026-12-10; verified headlessly, not yet run visually in Godot):
