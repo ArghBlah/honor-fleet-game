@@ -16,6 +16,7 @@ const FrontierOpsType = preload("res://scripts/strategic/frontier_ops.gd")
 const DiplomacySystemType = preload("res://scripts/strategic/diplomacy_system.gd")
 const PoliticsSystemType = preload("res://scripts/strategic/politics_system.gd")
 const OniSystemType = preload("res://scripts/strategic/oni_system.gd")
+const ConquestSystemType = preload("res://scripts/strategic/conquest_system.gd")
 const MissileTypesType = preload("res://scripts/combat/missile_types.gd")
 
 const SAVE_PATH := "user://strategic_campaign.json"
@@ -196,6 +197,7 @@ var custom_designs: Dictionary = {}     # design_id -> Dictionary (player-design
 var civilian_ships: Array = []          # Build 112: Autonomous civilian traders & frontier prospectors
 var convoys: Dictionary = {}            # Build 112: convoy_id -> Dictionary (physical military logistics convoys)
 var claim_projects: Dictionary = {}     # Build 112: sys_id -> Dictionary (Claim Space Stations under construction)
+var victory_state: Dictionary = {}      # Build 118: Campaign victory/defeat state & conquest tallies
 var events_log: Array = []         # [{"day": int, "text": String, "kind": String}]
 var pending_encounter: Dictionary = {}
 var rng := RandomNumberGenerator.new()
@@ -339,6 +341,7 @@ func new_campaign(chosen_faction: String = "manticore", seed_val: int = 0) -> vo
 	civilian_ships.clear()
 	convoys.clear()
 	claim_projects.clear()
+	victory_state.clear()
 	events_log.clear()
 	pending_encounter.clear()
 	_init_empires()
@@ -377,6 +380,7 @@ func _init_slice2_systems() -> void:
 	DiplomacySystemType.init_diplomacy(self)
 	PoliticsSystemType.init_all(self)
 	OniSystemType.init_oni(self)
+	ConquestSystemType.init_conquest(self)
 
 
 func _init_empires() -> void:
@@ -814,6 +818,7 @@ func step_days(dt_days: float) -> Dictionary:
 	DiplomacySystemType.step_days(self, dt_days)
 	PoliticsSystemType.step_days(self, dt_days)
 	OniSystemType.step_days(self, dt_days)
+	ConquestSystemType.step_days(self, dt_days)
 	# 2. Monthly economy, production, BuPers, BuRes, and field rearming ticks
 	var cur_month := int(floor(day_float / float(DAYS_PER_MONTH)))
 	while last_month_tick < cur_month:
@@ -894,6 +899,7 @@ func _run_monthly_tick() -> void:
 	DiplomacySystemType.monthly_tick(self)
 	PoliticsSystemType.monthly_tick(self)
 	OniSystemType.monthly_tick(self)
+	ConquestSystemType.monthly_tick(self)
 	if last_month_tick > 0 and (last_month_tick % 12) == 6:
 		BuPersType.semi_annual_accelerated_tick(self, START_YEAR + int(last_month_tick / 12))
 	# Field repairs (non-shipyard friendly stations) & monthly automatic rearming
@@ -1485,6 +1491,7 @@ func to_dict() -> Dictionary:
 		"civilian_ships": civ_out,
 		"convoys": cnv_out,
 		"claim_projects": claim_projects.duplicate(true),
+		"victory_state": victory_state.duplicate(true),
 		"events_log": events_log,
 	}
 
@@ -1629,6 +1636,8 @@ func from_dict(d: Dictionary) -> bool:
 	convoys = LogisticsConvoysType.sanitize_dict(self, raw_cnv as Dictionary) if typeof(raw_cnv) == TYPE_DICTIONARY else {}
 	var raw_clm = d.get("claim_projects", {})
 	claim_projects = FrontierOpsType.sanitize_claims(self, raw_clm as Dictionary) if typeof(raw_clm) == TYPE_DICTIONARY else {}
+	var raw_vs = d.get("victory_state", {})
+	victory_state = (raw_vs as Dictionary).duplicate(true) if typeof(raw_vs) == TYPE_DICTIONARY else {}
 	DiplomacySystemType.sanitize_state(self, d)
 	OniSystemType.sanitize_state(self, d)
 	PoliticsSystemType.sanitize_loaded(self)

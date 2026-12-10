@@ -15,10 +15,12 @@ const FleetSyncType = preload("res://scripts/strategic/fleet_sync.gd")
 const FrontierOpsType = preload("res://scripts/strategic/frontier_ops.gd")
 const LogisticsConvoysType = preload("res://scripts/strategic/logistics_convoys.gd")
 const OniSystemType = preload("res://scripts/strategic/oni_system.gd")
+const ConquestSystemType = preload("res://scripts/strategic/conquest_system.gd")
 const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
 const SettingsOverlayType = preload("res://scripts/ui/settings_overlay.gd")
 const FloatingPanelType = preload("res://scripts/ui/floating_panel.gd")
 const ShipDossierModalType = preload("res://scripts/strategic/ui/ship_dossier_modal.gd")
+const VictoryModalType = preload("res://scripts/strategic/ui/victory_modal.gd")
 
 const FAST_HEAVY_INTERVAL := 0.28
 
@@ -71,6 +73,7 @@ var approval_icon: TextureRect
 var approval_lbl: Label
 var diplo_btn: Button
 var oni_btn: Button
+var objectives_btn: Button
 var oni_dossier_cue_btn: Button
 var speed_btns: Dictionary = {}
 var sync_banner: PanelContainer
@@ -94,6 +97,7 @@ var missing_prospector_banner: PanelContainer
 var missing_prospector_btn: Button
 var bureau_drawer: BureauDrawerType
 var ship_dossier: ShipDossierModalType
+var victory_modal: VictoryModalType
 
 
 func _init() -> void:
@@ -169,6 +173,8 @@ func bind_state(st: StrategicStateType) -> void:
 		ship_dossier.visible = false
 	if encounter_panel != null:
 		encounter_panel.visible = false
+	if victory_modal != null:
+		victory_modal.visible = false
 	if bureau_drawer != null:
 		bureau_drawer.reset_for_state(st)
 	_dismiss_missing_prospector_banner()
@@ -312,6 +318,13 @@ func _build_hud() -> void:
 	oni_btn.tooltip_text = "Office of Naval Intelligence — Monthly Dossiers, Covert Ops & Timed Naval Prep Quests"
 	oni_btn.pressed.connect(func() -> void: _open_bureau("oni"))
 	top_row.add_child(oni_btn)
+
+	objectives_btn = Button.new()
+	objectives_btn.text = "Goals"
+	objectives_btn.modulate = Color(1.0, 0.90, 0.48)
+	objectives_btn.tooltip_text = "Campaign Victory Objectives — Track Galactic Dominion, Economic Hegemony & Grand Coalition progress"
+	objectives_btn.pressed.connect(_open_objectives_modal)
+	top_row.add_child(objectives_btn)
 
 	var sep_v := VSeparator.new()
 	top_row.add_child(sep_v)
@@ -617,8 +630,43 @@ func _build_hud() -> void:
 		queue_redraw()
 	)
 	add_child(ship_dossier)
+
+	victory_modal = VictoryModalType.new()
+	victory_modal.closed.connect(func() -> void:
+		_refresh_all(true)
+		queue_redraw()
+	)
+	victory_modal.return_to_menu_requested.connect(func() -> void:
+		sim_paused = true
+		main_menu_requested.emit()
+	)
+	add_child(victory_modal)
 	_enforce_modal_z_order()
 	_apply_responsive_layout(true)
+
+
+func _open_objectives_modal() -> void:
+	if state == null or victory_modal == null:
+		return
+	sim_paused = true
+	drag_panning = false
+	_update_speed_buttons()
+	victory_modal.open_objectives(state)
+
+
+func _check_victory_proclamation() -> void:
+	if state == null or victory_modal == null or victory_modal.visible:
+		return
+	var vs := ConquestSystemType.ensure_victory_state(state)
+	if str(vs.get("status", "active")) != "active" and not bool(vs.get("acknowledged", false)):
+		sim_paused = true
+		drag_panning = false
+		if ship_dossier != null:
+			ship_dossier.visible = false
+		if bureau_drawer != null and bureau_drawer.visible:
+			bureau_drawer.close_drawer()
+		_update_speed_buttons()
+		victory_modal.open_proclamation(state)
 
 
 func _enforce_modal_z_order() -> void:
@@ -631,12 +679,15 @@ func _enforce_modal_z_order() -> void:
 		move_child(ship_dossier, n - 1)
 	if encounter_panel != null and encounter_panel.get_parent() == self:
 		move_child(encounter_panel, n - 1)
+	if victory_modal != null and victory_modal.get_parent() == self:
+		move_child(victory_modal, n - 1)
 
 
 func _is_modal_blocking() -> bool:
 	return (encounter_panel != null and encounter_panel.visible) \
 		or (bureau_drawer != null and bureau_drawer.visible) \
 		or (ship_dossier != null and ship_dossier.visible) \
+		or (victory_modal != null and victory_modal.visible) \
 		or SettingsOverlayType.is_open()
 
 
@@ -1217,11 +1268,22 @@ func _refresh_top_bar() -> void:
 		oni_btn.text = "ONI (!)" if (q_ready > 0 or unread_dos) else ("ONI (%d)" % q_act if q_act > 0 else "ONI")
 		oni_btn.modulate = Color(0.50, 1.0, 0.78) if q_ready > 0 else (Color(0.95, 0.65, 1.0) if unread_dos else Color.WHITE)
 		if oni_dossier_cue_btn != null:
-			var drawer_open := (bureau_drawer != null and bureau_drawer.visible) or (encounter_panel != null and encounter_panel.visible)
+			var drawer_open := (bureau_drawer != null and bureau_drawer.visible) or (encounter_panel != null and encounter_panel.visible) or (victory_modal != null and victory_modal.visible)
 			var want_cue := unread_dos and not drawer_open
 			if oni_dossier_cue_btn.visible != want_cue:
 				oni_dossier_cue_btn.visible = want_cue
 				_reposition_top_banners()
+	if objectives_btn != null:
+		var vs := ConquestSystemType.ensure_victory_state(state)
+		var obj := ConquestSystemType.evaluate_objectives(state, state.player_faction)
+		var best_pct := roundi(maxf(float(obj["dominion_pct"]), maxf(float(obj["hegemony_pct"]), float(obj["diplomatic_pct"]))) * 100.0)
+		var vs_st := str(vs.get("status", "active"))
+		objectives_btn.text = "VICTORY" if vs_st == "victory" else ("Goals %d%%" % best_pct)
+		objectives_btn.modulate = Color(0.45, 1.0, 0.65) if vs_st == "victory" else Color(1.0, 0.90, 0.48)
+		objectives_btn.tooltip_text = "Campaign Victory Objectives (Click to inspect):\n• Galactic Dominion: %d%% (%d/%d systems)\n• Economic Hegemony: %d%%\n• Grand Coalition: %d%%\nActive Sieges: %d  ·  Our Systems Blockaded: %d" % [
+			roundi(float(obj["dominion_pct"]) * 100.0), int(obj["owned_systems"]), ConquestSystemType.VICTORY_DOMINION_SYSTEMS,
+			roundi(float(obj["hegemony_pct"]) * 100.0), roundi(float(obj["diplomatic_pct"]) * 100.0),
+			int(obj["active_sieges_ours"]), int(obj["blockaded_ours"])]
 	_update_speed_buttons()
 
 
@@ -1239,6 +1301,7 @@ func _refresh_all(force_heavy: bool = true) -> void:
 	sync_selected_ids = valid_sync
 	_refresh_top_bar()
 	_check_missing_prospector_logs()
+	_check_victory_proclamation()
 	if force_heavy:
 		_refresh_fleet_list()
 		_refresh_inspector()
@@ -1390,6 +1453,24 @@ func _refresh_inspector() -> void:
 		var r_spr := int(s.get("raid_spr_months", 0))
 		if r_msl > 0 or r_spr > 0:
 			parts.append("[color=#ff7a6b][b]DEPOT RAID DAMAGE:[/b] Msl -50%% (%dmo) · Spr/Yard (%dmo)[/color]" % [r_msl, r_spr])
+		var blk_by := str(s.get("blockaded_by", ""))
+		if blk_by != "":
+			var b_sh := str((StrategicStateType.FACTION_DEFS.get(blk_by, {}) as Dictionary).get("short", blk_by))
+			parts.append("[color=#ff5c4a][b]ORBITAL BLOCKADE (%s):[/b] -75%% output · -50%% shipyard speed![/color]" % b_sh)
+		var sg: Dictionary = s.get("siege", {})
+		if not sg.is_empty():
+			var sg_atk := str(sg.get("attacker", ""))
+			var sg_sh := str((StrategicStateType.FACTION_DEFS.get(sg_atk, {}) as Dictionary).get("short", sg_atk))
+			var sg_done := float(sg.get("days_done", 0.0))
+			var sg_tot := maxf(1.0, float(sg.get("days_total", 45.0)))
+			var sg_spd := maxf(0.5, float(sg.get("speed_mult", 1.0)))
+			var sg_pct := roundi(100.0 * sg_done / sg_tot)
+			var sg_rem := ceili(maxf(0.0, sg_tot - sg_done) / sg_spd)
+			var sg_note := " [PAUSED — DECAYING]" if bool(sg.get("paused", false)) else (" (~%dd left · %.2fx)" % [sg_rem, sg_spd])
+			parts.append("[color=#ff9642][b]ORBITAL SIEGE (%s):[/b] %d%%%s[/color]" % [sg_sh, sg_pct, sg_note])
+		var occ_mo := int(s.get("occupied_months", 0))
+		if occ_mo > 0:
+			parts.append("[color=#ffd27a][b]OCCUPATION STABILIZING:[/b] %d mo left (50%% output · 65%% yard)[/color]" % occ_mo)
 		parts.append("[b]Output/mo:[/b] %d Econ · %d Missiles · %d Spares" % [int(s["econ"]), int(s["msl_prod"]), int(s["spares_prod"])])
 		parts.append("[b]Terrain:[/b] %s" % str(s["terrain"]).capitalize())
 		_populate_system_actions(selected_sys_id, s)
@@ -1444,6 +1525,34 @@ func _populate_system_actions(sys_id: String, s: Dictionary) -> void:
 		)
 		inspector_actions_box.add_child(cbtn)
 	if owner_id != "" and state.is_hostile(pf, owner_id):
+		var cur_sg: Dictionary = s.get("siege", {})
+		if cur_sg.is_empty() and StrategicStateType.PLAYABLE_FACTIONS.has(owner_id):
+			var chk_sg := ConquestSystemType.can_start_siege(state, pf, sys_id)
+			var sg_btn := Button.new()
+			var est_d := int(chk_sg.get("est_days", roundi(ConquestSystemType.base_siege_days(s))))
+			sg_btn.text = "Orbital Siege & Conquer (%dCr · %dSpr · ~%dd)" % [ConquestSystemType.SIEGE_COST_CR, ConquestSystemType.SIEGE_COST_SPARES, est_d]
+			sg_btn.modulate = Color(1.0, 0.44, 0.36)
+			sg_btn.disabled = not bool(chk_sg["ok"])
+			sg_btn.tooltip_text = str(chk_sg["msg"]) + "\nHold uncontested orbit until planetary capitulation to permanently capture this star system (including its shipyard!)."
+			sg_btn.pressed.connect(func() -> void:
+				var res := ConquestSystemType.start_siege(state, state.player_faction, cap_sid)
+				_show_toast(str(res.get("msg", "")))
+				_refresh_all(true)
+				queue_redraw()
+			)
+			inspector_actions_box.add_child(sg_btn)
+		elif not cur_sg.is_empty() and str(cur_sg.get("attacker", "")) == pf:
+			var csg_btn := Button.new()
+			csg_btn.text = "Cancel Orbital Siege"
+			csg_btn.modulate = Color(1.0, 0.78, 0.45)
+			csg_btn.tooltip_text = "Stand down orbital siege operations in %s (all siege progress will be lost)." % str(s["name"])
+			csg_btn.pressed.connect(func() -> void:
+				var res := ConquestSystemType.cancel_siege(state, state.player_faction, cap_sid)
+				_show_toast(str(res.get("msg", "")))
+				_refresh_all(true)
+				queue_redraw()
+			)
+			inspector_actions_box.add_child(csg_btn)
 		var chk_r := FrontierOpsType.can_raid_depot(state, pf, sys_id)
 		var r_row := HBoxContainer.new()
 		r_row.add_theme_constant_override("separation", 4)
@@ -1631,6 +1740,18 @@ func _draw() -> void:
 			draw_polyline(d_poly, Color(0.55, 1.0, 0.72, 0.95), 1.6)
 		if bool(s["wormhole_hub"]):
 			draw_arc(sp, base_r + 9.0, 0.0, TAU, 24, Color(1.0, 0.88, 0.40, 0.85), 1.5)
+		var blk_s := str(s.get("blockaded_by", ""))
+		var sg_d: Dictionary = s.get("siege", {})
+		if not sg_d.is_empty():
+			var sg_frac := clampf(float(sg_d.get("days_done", 0.0)) / maxf(1.0, float(sg_d.get("days_total", 45.0))), 0.02, 1.0)
+			var sg_col := Color(1.0, 0.68, 0.25, 0.88) if bool(sg_d.get("paused", false)) else Color(1.0, 0.34, 0.28, 0.96)
+			draw_arc(sp, base_r + 12.0, -PI * 0.5, -PI * 0.5 + TAU * sg_frac, 26, sg_col, 2.8)
+			draw_string(font, sp + Vector2(-42.0, -base_r - 14.0), "SIEGE %d%%" % roundi(sg_frac * 100.0), HORIZONTAL_ALIGNMENT_CENTER, 84.0, GameSettingsType.scaled_px(9), sg_col)
+		elif blk_s != "":
+			var b_pulse := 0.60 + 0.40 * sin(anim_t * 5.0)
+			var b_col := Color(1.0, 0.42, 0.28, 0.92 * b_pulse)
+			draw_arc(sp, base_r + 11.0, 0.0, TAU, 22, b_col, 2.0)
+			draw_string(font, sp + Vector2(-44.0, -base_r - 13.0), "BLOCKADED", HORIZONTAL_ALIGNMENT_CENTER, 88.0, GameSettingsType.scaled_px(9), b_col)
 		if state.claim_projects.has(str(sid)):
 			var cp: Dictionary = state.claim_projects[str(sid)]
 			var c_frac := clampf(float(cp["days_done"]) / maxf(1.0, float(cp["days_total"])), 0.02, 1.0)

@@ -448,8 +448,10 @@ func _refresh_production(pf: String, emp: Dictionary, proj: Dictionary) -> void:
 		var depot_lv := int(r["depot_level"])
 		var raid_m := int(r.get("raid_msl_months", 0))
 		var raid_s := int(r.get("raid_spr_months", 0))
+		var is_blk := bool(r.get("blockaded", false))
+		var occ_mo := int(r.get("occupied_months", 0))
 		var pc := PanelContainer.new()
-		var b_col := Color(0.95, 0.36, 0.32, 0.85) if (raid_m > 0 or raid_s > 0) else Color(0.24, 0.44, 0.62, 0.72)
+		var b_col := Color(0.98, 0.30, 0.28, 0.92) if is_blk else (Color(0.95, 0.36, 0.32, 0.85) if (raid_m > 0 or raid_s > 0) else (Color(0.95, 0.78, 0.36, 0.82) if occ_mo > 0 else Color(0.24, 0.44, 0.62, 0.72)))
 		pc.add_theme_stylebox_override("panel", _card_style(b_col))
 		sys_list_box.add_child(pc)
 		var card_v := VBoxContainer.new()
@@ -463,8 +465,10 @@ func _refresh_production(pf: String, emp: Dictionary, proj: Dictionary) -> void:
 		vb.custom_minimum_size = Vector2(248.0, 0.0)
 		hb.add_child(vb)
 		var yard_tag := " [YARD]" if bool(sys.get("shipyard", false)) else ""
+		var blk_tag := " [BLOCKADED -75%%]" if is_blk else ""
+		var occ_tag := (" [OCCUPIED %dmo -50%%]" % occ_mo) if occ_mo > 0 else ""
 		var l1 := Label.new()
-		l1.text = "%s%s  —  Depot Tier %d" % [str(r["name"]), yard_tag, depot_lv]
+		l1.text = "%s%s%s%s  —  Depot Tier %d" % [str(r["name"]), yard_tag, blk_tag, occ_tag, depot_lv]
 		l1.add_theme_color_override("font_color", Color(0.88, 0.96, 1.0))
 		vb.add_child(l1)
 		var l2 := Label.new()

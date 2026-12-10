@@ -511,7 +511,9 @@ static func system_yard_mult(sys: Dictionary) -> float:
 	var f_spec: Dictionary = FOCUS_DEFS.get(foc_id, FOCUS_DEFS["balanced"])
 	var raid_spr_mo := clampi(int(sys.get("raid_spr_months", 0)), 0, 12)
 	var raid_yard_mult := 0.65 if raid_spr_mo > 0 else 1.0
-	return float(f_spec["yard_mult"]) * raid_yard_mult
+	var blk_mult := 0.50 if str(sys.get("blockaded_by", "")) != "" else 1.0
+	var occ_mult := 0.65 if int(sys.get("occupied_months", 0)) > 0 else 1.0
+	return float(f_spec["yard_mult"]) * raid_yard_mult * blk_mult * occ_mult
 
 
 static func system_monthly_output(state, sys: Dictionary, faction_id: String) -> Dictionary:
@@ -529,14 +531,19 @@ static func system_monthly_output(state, sys: Dictionary, faction_id: String) ->
 	var raid_msl_mult := 0.50 if raid_msl_mo > 0 else 1.0
 	var raid_spr_mult := 0.50 if raid_spr_mo > 0 else 1.0
 	var raid_yard_mult := 0.65 if raid_spr_mo > 0 else 1.0
-	var econ_cr := float(sys.get("econ", 0)) * float(fdef.get("trade_mult", 1.0)) * 0.25 * float(f_spec["econ_mult"])
-	var base_msl := float(sys.get("msl_prod", 0)) * float(f_spec["msl_mult"]) * depot_mult * tech_yield * raid_msl_mult
+	var is_blockaded := str(sys.get("blockaded_by", "")) != ""
+	var occ_mo := clampi(int(sys.get("occupied_months", 0)), 0, 24)
+	var blk_out_mult := 0.25 if is_blockaded else 1.0
+	var occ_out_mult := 0.50 if occ_mo > 0 else 1.0
+	var status_mult := blk_out_mult * occ_out_mult
+	var econ_cr := float(sys.get("econ", 0)) * float(fdef.get("trade_mult", 1.0)) * 0.25 * float(f_spec["econ_mult"]) * status_mult
+	var base_msl := float(sys.get("msl_prod", 0)) * float(f_spec["msl_mult"]) * depot_mult * tech_yield * raid_msl_mult * status_mult
 	var bd := MissileTypesType.empty_stocks()
 	for mt in MissileTypesType.ORDER:
 		var pct := clampf(float(alloc.get(mt, 0.0)), 0.0, 100.0) / 100.0
 		bd[mt] = roundi(base_msl * pct * MissileTypesType.prod_mult(mt))
 	var msl := MissileTypesType.total_stocks(bd)
-	var spr := roundi(float(sys.get("spares_prod", 0)) * float(f_spec["spares_mult"]) * depot_mult * tech_yield * raid_spr_mult)
+	var spr := roundi(float(sys.get("spares_prod", 0)) * float(f_spec["spares_mult"]) * depot_mult * tech_yield * raid_spr_mult * status_mult)
 	return {
 		"sys_id": str(sys.get("id", "")),
 		"name": str(sys.get("name", "")),
@@ -548,9 +555,11 @@ static func system_monthly_output(state, sys: Dictionary, faction_id: String) ->
 		"missiles": msl,
 		"missile_breakdown": bd,
 		"spares": spr,
-		"yard_mult": float(f_spec["yard_mult"]) * raid_yard_mult,
+		"yard_mult": float(f_spec["yard_mult"]) * raid_yard_mult * (0.50 if is_blockaded else 1.0) * (0.65 if occ_mo > 0 else 1.0),
 		"raid_msl_months": raid_msl_mo,
 		"raid_spr_months": raid_spr_mo,
+		"blockaded": is_blockaded,
+		"occupied_months": occ_mo,
 	}
 
 

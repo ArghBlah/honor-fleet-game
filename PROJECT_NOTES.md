@@ -89,11 +89,11 @@ Working with the owner
 
 ## 1. Status
 
-- Latest build: 117 (Comprehensive Codebase Audit, Bug Fixes, GPU/Star Map Performance Optimization, UI/Scaling Polish & Save/Data Security Hardening across 40 scripts — plus Missing Prospector Last-Seen Alerts & Pirate Specialty Missile Scarcity; verified headlessly at 461/461 + 15/15 + 26/26, not yet run visually in Godot). `BUILD_LABEL` in playtest.gd reads 117.
+- Latest build: 118 (Star System Conquest, Orbital Blockades & Campaign Victory Conditions — automatic orbital blockades slashing enemy output -75% & yard speed -50%, fleet-powered Orbital Sieges with shipyard capture & 6-month occupation stabilization, Empire Elimination on final-system fall, 3 Grand Campaign Victory Paths + Defeat + Objectives/Victory Modal; verified headlessly at 477/477 + 15/15 + 26/26, not yet run visually in Godot). `BUILD_LABEL` in playtest.gd reads 118.
 - Agreed Upcoming Roadmap & Owner Ideas (recorded 2026-12-09):
-  1. **Star System Conquest, Orbital Blockades & Campaign Victory Conditions** (first up — orbital siege/occupation timers + victory goals).
-  2. **Pod-Layer / Podnought Era**: external missile pod launches with rich **pod-rolling visual animation** (pods popping out from ships, spreading out in space, launching huge multi-salvo volleys) + salvo-style pod programming UI.
-  3. **Neutral Third Parties / Minor Polities (Grayson, Erewhon, Torch, Zanzibar, etc.) — City-State System**: court or conquer neutral polities for unique empire boons/bonuses, with patron quests that accelerate acceptance of entreaties.
+  1. **Star System Conquest, Orbital Blockades & Campaign Victory Conditions** — **BUILT in Build 118!**
+  2. **Neutral Third Parties / Minor Polities (Grayson, Erewhon, Torch, Zanzibar, etc.) — City-State System** (next up): court or conquer neutral polities for unique empire boons/bonuses, with patron quests that accelerate acceptance of entreaties.
+  3. **Pod-Layer / Podnought Era**: external missile pod launches with rich **pod-rolling visual animation** (pods popping out from ships, spreading out in space, launching huge multi-salvo volleys) + salvo-style pod programming UI.
   4. **Q-Ships (Disguised Raiders/Anti-Pirate Traps)**: buildable warships disguised as civilian transports that lure pirates/raiders into closing to board before unmasking and alpha-striking at point-blank range.
   5. **Fleet Reorganization** (split, merge, and transfer ships between orbiting fleets), **Flag Officers / Fleet Admirals**, **Ship Mothballing & Prize Salvage/Scrapping**, **Star Map Visual Atmosphere**, and **Tactical QoL** (pre-battle auto-save, formation presets, Naval History ledger — lower priority).
 - Next on the owner's 2026-12-06 list: item 6, Engage orders (right-click an enemy, the captain chooses how to attack), then linked salvos and the surrender rework.
@@ -124,6 +124,40 @@ Working with the owner
 
 ### Build history since the notes were consolidated
 
+- Build 118 (Star System Conquest, Orbital Blockades & Campaign Victory Conditions; 2026-12-09;
+  verified headlessly, not yet run visually in Godot):
+  - **Pure Conquest & Victory Simulation** (`scripts/strategic/conquest_system.gd`, wired into
+    `strategic_state.gd`, `bulog_system.gd`, `diplomacy_system.gd`):
+    - **Orbital Blockades:** Uncontested hostile major-empire warships orbiting an enemy star system
+      automatically establish an Orbital Blockade, cutting local Credits/Missiles/Spares output by
+      **-75%** (`0.25x`) and shipyard construction/repair speed by **-50%** (`0.50x`).
+    - **Orbital Sieges & Planetary Conquest:** While holding uncontested orbit at War (with >= 2
+      warships or >= 45 combat power, >= 40% Gov Approval for player, and `120 Cr + 30 Spares`
+      occupation logistics), empires can launch an Orbital Siege (`45d` standard / `75d` shipyard /
+      `110d` capital or wormhole hub, accelerated `0.85x–1.80x` by fleet power). Leaving orbit pauses
+      and slowly decays progress (`-1.5d/d`); relief fleets or peace treaties break sieges immediately.
+      AI empires also automatically besiege undefended enemy worlds.
+    - **System Flip, Shipyard Capture & Empire Collapse:** Capitulating worlds transfer ownership,
+      enter a 6-month **Occupation Stabilization** phase (`50%` output, `65%` yard speed), award war
+      spoils (`+180 Cr` / `+400 Cr` capital/yard) and Gov Approval (`+6%` / `+12%` capital), clear
+      enemy shipyard queues with 1 slipway of scuttling damage (min 1), and trigger **Empire
+      Collapse** (disbanding orphaned fleets/convoys) if a rival loses its last star system.
+    - **Three Campaign Victory Paths + Defeat:** Galactic Dominion (`16+` systems or all rivals
+      eliminated), Commercial & Naval Hegemony (`10+` systems, `>= 2,800 Cr/yr` gross revenue,
+      `>= 75%` Approval, `>= 3` shipyards), Grand Coalition Diplomatic Triumph (`8+` systems, `>= 80%`
+      Approval, `0` Pirate Bases left, Trade/NAP pacts with all surviving rivals), plus Campaign
+      Defeat on `0` owned systems — with full JSON save/load persistence (`victory_state`).
+  - **Star Map Visuals & Objectives/Victory Modal** (`scripts/strategic/strategic_map_ui.gd`,
+    `scripts/strategic/ui/victory_modal.gd`, `scripts/strategic/ui/bulog_panel.gd`):
+    - Added pulsing red-orange `BLOCKADED` warning rings and filling crimson/gold `SIEGE XX%` arcs
+      on the Star Map, System Inspector blockade/siege/stabilization status + `Orbital Siege & Conquer`
+      / `Cancel Orbital Siege` buttons, and `[BLOCKADED -75%]` / `[OCCUPIED Xmo -50%]` badges in BuLog.
+    - Added top-bar `Goals XX%` button opening the new `VictoryModal` (live progress bars for all 3
+      Victory Paths + Imperial Ledger stats) which also triggers automatically on Campaign Victory or
+	  Defeat with a **"Continue Sandbox Campaign"** option.
+  - **Tests**: added 16 targeted Build 118 regression assertions (`headless_tests.gd` 477/477,
+    `fire_distribution_tests.gd` 15/15, `silent_running_tests.gd` 26/26, `--check-only` 0 errors).
+
 - Build 117 (Full Codebase Audit: Gameplay & Simulation Bug Fixes, GPU/UI Performance Optimization,
   Text-Scaling/Modal Polish, Missing Prospector Alerts, Pirate Missile Scarcity & Security Hardening;
   2026-12-09; verified headlessly, not yet run visually in Godot):
@@ -131,7 +165,7 @@ Working with the owner
     `scripts/combat/firing_arcs.gd`, `scripts/combat/ship_menu_ops.gd`, `scripts/combat/boarding_ops.gd`,
     `scripts/ui/ship_card.gd`, `scripts/ui/salvo_card.gd`):
     - Scaled `mount_mags` proportionally to strategic `mag_pct` on battle entry and clamped `DamageResolver.take_ammo()` so partially depleted strategic ships never refill to ~100% on their first salvo.
-    - Registered `"weapon_mount": [0.0, 180.0]` in `FiringArcs` and handled it in `_mount_direction()` / `_draw_arcs()` so Pirate Base (*Schronienie*) lasers bear 360° and launchers take no off-bore penalty.
+	- Registered `"weapon_mount": [0.0, 180.0]` in `FiringArcs` and handled it in `_mount_direction()` / `_draw_arcs()` so Pirate Base (*Schronienie*) lasers bear 360° and launchers take no off-bore penalty.
     - Applied `MissileTypes.detect_mult` inside `_detected()` so enemy Stealth missiles stay hidden until 30% sensor range.
     - Prioritized `convoy_ships` and `base_ships` before escort/garrison ships at the 12-ship battle cap so objective freighters and Pirate Bases are never silently dropped.
     - Synced finite `missile_stocks` with salvo queueing, Extended-Range `mag_cost = 2` tube reloads, and proportional ammo loss on combat magazine hits.
@@ -140,9 +174,9 @@ Working with the owner
     under `scripts/strategic/*.gd`):
     - Fixed multi-hop fleets phasing through hostile blockades by checking arrival encounters before starting the next hyper-lane leg; advanced military convoys before encounter checks so escorts & convoys arrive together in the same ambush.
     - Fixed ambush-surviving convoys freezing permanently (and early-return cargo duplication exploit), scaled convoy CM refill proportionally, and detached refitting escorts cleanly before departure.
-    - Fixed monthly auto-rearm fabricating free specialty missiles (strict conservation from empire stockpiles), and gave `"pirates"` drastically fewer specialty missiles (~94% Standard).
+	- Fixed monthly auto-rearm fabricating free specialty missiles (strict conservation from empire stockpiles), and gave `"pirates"` drastically fewer specialty missiles (~94% Standard).
     - Restricted Prize Ship capture & Approval to actual player victories with surviving fleets, stripped `INS ` / duplicate `[Prize]`, started prize crew at 55%, and marked boarded/captured Pirate Bases cleared.
-    - Fixed save/load downgrading custom Lv 5 Sidewalls / Lv 3 Drives, resetting `"custom"` BuLog ordnance lines, re-rolling ONI dossiers, and spawning 3 free officers / Rare COs on empty pools; persisted 64-bit `rng.state` and protected in-use `custom_*` designs from in-place overwrite.
+	- Fixed save/load downgrading custom Lv 5 Sidewalls / Lv 3 Drives, resetting `"custom"` BuLog ordnance lines, re-rolling ONI dossiers, and spawning 3 free officers / Rare COs on empty pools; persisted 64-bit `rng.state` and protected in-use `custom_*` designs from in-place overwrite.
     - Fixed WIA officer permanent deletion on direct replacement, blocked hyperspace crew/officer swaps, gave non-Rare CO grade & KIA status real combat weight, and stopped Rare CO entourage officer farming.
     - Fixed Diplomacy threat infinite-credit / approval exploit (capped at actual victim treasury + 120d cooldown + treaty break), purged/rejected stale inbox proposals on war/peace, blocked envoys to pirates/neutral, and immediately reverted Accelerated Academy at peace.
     - Fixed infinite battle loop on refitting ships (force-abort refit on retreat), cleaned up orphaned refit/repair jobs, added ownership check to `cancel_refit()`, reconciled ordnance on refit completion, and fixed `FleetSync` sibling stranding / launch-tick double movement / 3+ fleet angle collisions / Auto-Resolve `[SYNC]` cleanup.
@@ -222,7 +256,7 @@ Working with the owner
     `scripts/strategic/ui/diplomacy_panel.gd`): Sending entreaties to rival empires dispatches
     envoys taking realistic transit & negotiation time scaled by treaty weight (`Border Ultimatum`
     10d, `Non-Aggression Pact` 18d, `Trade Pact` 28d, `Peace Summit` 35d), persisted in
-    `pending_diplomacy` with live "ENVOY IN TALKS" countdown badges.
+	`pending_diplomacy` with live "ENVOY IN TALKS" countdown badges.
   - **Timed ONI Covert Execution** (`scripts/strategic/oni_system.gd`,
     `scripts/strategic/ui/oni_panel.gd`): Launching a staged covert op begins an infiltration timer
     scaled by complexity (`Syndicate Sweep` 15d, `Industrial R&D Espionage` 25d, `Munitions Depot

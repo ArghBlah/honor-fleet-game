@@ -52,8 +52,10 @@ const BuLogPanelType = preload("res://scripts/strategic/ui/bulog_panel.gd")
 const DiplomacySystemType = preload("res://scripts/strategic/diplomacy_system.gd")
 const PoliticsSystemType = preload("res://scripts/strategic/politics_system.gd")
 const OniSystemType = preload("res://scripts/strategic/oni_system.gd")
+const ConquestSystemType = preload("res://scripts/strategic/conquest_system.gd")
 const DiplomacyPanelType = preload("res://scripts/strategic/ui/diplomacy_panel.gd")
 const OniPanelType = preload("res://scripts/strategic/ui/oni_panel.gd")
+const VictoryModalType = preload("res://scripts/strategic/ui/victory_modal.gd")
 const ShipCardType = preload("res://scripts/ui/ship_card.gd")
 const SalvoCardType = preload("res://scripts/ui/salvo_card.gd")
 
@@ -126,6 +128,7 @@ func _initialize() -> void:
 	_test_build_113_statecraft_and_oni_slice5()
 	_test_build_115_engage_prizes_and_specialty_ordnance()
 	_test_build_117_audit_fixes()
+	_test_build_118_conquest_blockades_and_victory()
 	print("Headless tests: %d passed, %d failed." % [passes, failures])
 	quit(1 if failures > 0 else 0)
 
@@ -2134,6 +2137,173 @@ func _test_build_117_audit_fixes() -> void:
 		"Build 117 Scaling: GameSettings scales PopupMenu and SpinBox fonts cleanly")
 	GameSettingsType.set_text_scale(prev_sc, false)
 	smap.free()
+
+
+func _test_build_118_conquest_blockades_and_victory() -> void:
+	# 1. Orbital Blockade slashes output -75% & yard speed -50%
+	var st := StrategicStateType.new()
+	st.new_campaign("manticore", 1905)
+	var bolt: Dictionary = st.systems["bolthole"]
+	# Move Haven's Bolthole Yard Guard out of Bolthole so Manticore can blockade uncontested
+	(st.fleets["flt_5"] as Dictionary)["system_id"] = "haven"
+	(st.fleets["flt_5"] as Dictionary)["world_pos"] = Vector2((st.systems["haven"] as Dictionary)["pos"])
+	var normal_out := BuLogType.system_monthly_output(st, bolt, "haven")
+	var normal_ym := BuLogType.system_yard_mult(bolt)
+	var flt1: Dictionary = st.fleets["flt_1"] # Home Fleet (strong Manticore armada)
+	flt1["system_id"] = "bolthole"
+	flt1["world_pos"] = Vector2(bolt["pos"])
+	st.step_days(0.2)
+	var blk_out := BuLogType.system_monthly_output(st, bolt, "haven")
+	var blk_ym := BuLogType.system_yard_mult(bolt)
+	_check(str(bolt.get("blockaded_by", "")) == "manticore" and float(blk_out["econ_cr"]) < float(normal_out["econ_cr"]) * 0.30 and is_equal_approx(blk_ym, normal_ym * 0.50),
+		"Build 118 Blockade: uncontested hostile orbit blockades enemy world (-75% output, -50% shipyard speed)")
+
+	# 2. Approval gate & War gate on Orbital Siege
+	var m_emp: Dictionary = st.empires["manticore"]
+	m_emp["approval"] = 30.0
+	var low_appr_chk := ConquestSystemType.can_start_siege(st, "manticore", "bolthole")
+	_check(not bool(low_appr_chk["ok"]), "Build 118 Siege Gate: player needs >= 40% Gov Approval to initiate planetary conquest")
+	m_emp["approval"] = 75.0
+	# Peaceful Andermani system cannot be besieged while at peace
+	var peace_chk := ConquestSystemType.can_start_siege(st, "manticore", "dresden")
+	_check(not bool(peace_chk["ok"]), "Build 118 Siege Gate: cannot besiege an empire you are not at war with")
+
+	# 3. Start Orbital Siege on Bolthole (shipyard!), verify pause/decay when leaving, then conquer!
+	var prev_slips := int(bolt.get("slipways", 2))
+	(bolt["build_queue"] as Array).append({"class_id": "bastogne", "days_done": 10.0, "days_total": 60.0, "cost_cr": 150, "cost_spares": 30})
+	var sg_start := ConquestSystemType.start_siege(st, "manticore", "bolthole")
+	_check(bool(sg_start["ok"]) and not (bolt.get("siege", {}) as Dictionary).is_empty(),
+		"Build 118 Siege: orbital siege starts cleanly on uncontested enemy shipyard world")
+	st.step_days(10.0)
+	var prog_10 := float((bolt["siege"] as Dictionary)["days_done"])
+	# Leave orbit -> siege pauses and decays
+	flt1["system_id"] = "manticore"
+	st.step_days(2.0)
+	var sg_paused: Dictionary = bolt["siege"]
+	_check(bool(sg_paused.get("paused", false)) and float(sg_paused["days_done"]) < prog_10,
+		"Build 118 Siege Decay: leaving orbit pauses and slowly decays active siege progress")
+	# Return to orbit & complete conquest!
+	flt1["system_id"] = "bolthole"
+	flt1["world_pos"] = Vector2(bolt["pos"])
+	var pre_cr := float(m_emp["treasury"])
+	for _step in range(12):
+		if str(bolt["owner"]) == "manticore":
+			break
+		st.step_days(8.0)
+	_check(str(bolt["owner"]) == "manticore" and int(bolt.get("occupied_months", 0)) > 0 and (bolt["build_queue"] as Array).is_empty() and int(bolt.get("slipways", 1)) == maxi(1, prev_slips - 1) and float(m_emp["treasury"]) > pre_cr,
+		"Build 118 Conquest: completing siege flips system & shipyard ownership, clears enemy queue, damages 1 slip, sets stabilization & pays spoils")
+	var occ_out := BuLogType.system_monthly_output(st, bolt, "manticore")
+	_check(bool(occ_out.get("occupied_months", 0) > 0),
+		"Build 118 Occupation: newly conquered world reports active stabilization period in BuLog output")
+
+	# 4. Signing Peace immediately clears active blockades & sieges
+	var barnett: Dictionary = st.systems["barnett"]
+	flt1["system_id"] = "barnett"
+	flt1["world_pos"] = Vector2(barnett["pos"])
+	st.step_days(0.2)
+	ConquestSystemType.start_siege(st, "manticore", "barnett")
+	DiplomacySystemType._enact_peace_truce(st, "manticore", "haven")
+	_check(str(barnett.get("blockaded_by", "")) == "" and (barnett.get("siege", {}) as Dictionary).is_empty(),
+		"Build 118 Diplomacy Integration: signing peace immediately clears active blockades and orbital sieges")
+
+	# 5. Empire Elimination when final system falls
+	var st_el := StrategicStateType.new()
+	st_el.new_campaign("manticore", 1905)
+	DiplomacySystemType.declare_war(st_el, "manticore", "silesia")
+	for sid_s in st_el.systems.keys():
+		var ss: Dictionary = st_el.systems[sid_s]
+		if str(ss["owner"]) == "silesia" and str(sid_s) != "saks":
+			ss["owner"] = "manticore"
+	# Clear any Silesian fleets from Saks
+	for fid_e in st_el.fleets.keys():
+		var fe: Dictionary = st_el.fleets[fid_e]
+		if str(fe["faction"]) == "silesia":
+			fe["system_id"] = "endicott"
+			fe["ai_wait"] = 999.0
+	var f1_el: Dictionary = st_el.fleets["flt_1"]
+	f1_el["system_id"] = "saks"
+	f1_el["world_pos"] = Vector2((st_el.systems["saks"] as Dictionary)["pos"])
+	st_el.step_days(0.2)
+	ConquestSystemType.start_siege(st_el, "manticore", "saks")
+	for _k in range(10):
+		if str((st_el.systems["saks"] as Dictionary)["owner"]) == "manticore":
+			break
+		st_el.step_days(8.0)
+	var sil_fleets_left := 0
+	for fid_chk in st_el.fleets.keys():
+		if str((st_el.fleets[fid_chk] as Dictionary)["faction"]) == "silesia":
+			sil_fleets_left += 1
+	_check(str((st_el.systems["saks"] as Dictionary)["owner"]) == "manticore" and sil_fleets_left == 0 and int(st_el.victory_state.get("empires_eliminated", 0)) >= 1,
+		"Build 118 Elimination: conquering an empire's last star system collapses the empire and disbands orphaned fleets")
+
+	# 6. Victory Paths (Dominion, Hegemony, Grand Coalition) + Defeat + Save/Load round-trip + UI Modal
+	var st_v := StrategicStateType.new()
+	st_v.new_campaign("manticore", 1905)
+	var flipped := 0
+	for sid_v in st_v.systems.keys():
+		var sv: Dictionary = st_v.systems[sid_v]
+		if str(sv["owner"]) != "manticore" and flipped < 13:
+			sv["owner"] = "manticore"
+			flipped += 1
+	ConquestSystemType.check_victory_or_defeat(st_v)
+	_check(str(st_v.victory_state.get("status", "")) == "victory" and str(st_v.victory_state.get("kind", "")) == "dominion",
+		"Build 118 Victory (Dominion): controlling >= 16 star systems triggers Galactic Dominion Victory")
+
+	# Economic Hegemony check
+	var st_h := StrategicStateType.new()
+	st_h.new_campaign("manticore", 1905)
+	for sid_h in ["grayson", "erewhon", "zanzibar", "alizon", "trevors_star", "torch"]:
+		(st_h.systems[sid_h] as Dictionary)["owner"] = "manticore"
+	(st_h.systems["sphinx"] as Dictionary)["shipyard"] = true
+	(st_h.systems["basilisk"] as Dictionary)["shipyard"] = true
+	(st_h.empires["manticore"] as Dictionary)["annual_budget"] = 2500.0
+	(st_h.empires["manticore"] as Dictionary)["approval"] = 82.0
+	var obj_h := ConquestSystemType.evaluate_objectives(st_h, "manticore")
+	_check(bool(obj_h["hegemony_met"]),
+		"Build 118 Victory (Hegemony): 10+ systems, >= 2800 Cr/yr gross, >= 75% Approval & 3+ shipyards triggers Hegemony Victory")
+
+	# Grand Coalition Diplomatic Victory check
+	var st_c := StrategicStateType.new()
+	st_c.new_campaign("manticore", 1905)
+	for sid_c in ["grayson", "erewhon", "zanzibar", "alizon"]:
+		(st_c.systems[sid_c] as Dictionary)["owner"] = "manticore"
+	for sid_pb in st_c.systems.keys():
+		(st_c.systems[sid_pb] as Dictionary)["pirate_base_alive"] = false
+	(st_c.empires["manticore"] as Dictionary)["approval"] = 85.0
+	for riv in ["haven", "andermani", "silesia"]:
+		var dk_c := st_c.diplo_key("manticore", riv)
+		st_c.diplomacy[dk_c] = "peace"
+		st_c.treaties[dk_c] = "trade"
+	var obj_c := ConquestSystemType.evaluate_objectives(st_c, "manticore")
+	_check(bool(obj_c["diplomatic_met"]),
+		"Build 118 Victory (Grand Coalition): 8+ systems, 80%+ Approval, 0 Pirate Bases & Trade/NAP with all rivals triggers Diplomatic Victory")
+
+	# Defeat condition check
+	var st_def := StrategicStateType.new()
+	st_def.new_campaign("manticore", 1905)
+	for sid_d in st_def.systems.keys():
+		if str((st_def.systems[sid_d] as Dictionary)["owner"]) == "manticore":
+			(st_def.systems[sid_d] as Dictionary)["owner"] = "haven"
+	ConquestSystemType.check_victory_or_defeat(st_def)
+	_check(str(st_def.victory_state.get("status", "")) == "defeat",
+		"Build 118 Defeat: losing all owned star systems triggers Campaign Defeat")
+
+	# Save/Load round-trip + UI smoke test (VictoryModal & StrategicMapUI)
+	var saved_v := st_v.to_dict()
+	var st_vre := StrategicStateType.new()
+	st_vre.from_dict(saved_v)
+	_check(str(st_vre.victory_state.get("status", "")) == "victory" and str(st_vre.victory_state.get("kind", "")) == "dominion",
+		"Build 118 Save/Load: victory_state & conquest tallies persist cleanly across JSON round-trip")
+	var vm := VictoryModalType.new()
+	vm._ready()
+	vm.open_proclamation(st_vre)
+	_check(vm.visible and vm.title_lbl.text.contains("DOMINION") and vm.menu_btn.visible,
+		"Build 118 UI: VictoryModal renders Victory Proclamation & Continue/Menu controls cleanly")
+	vm.close_modal()
+	_check(bool(st_vre.victory_state.get("acknowledged", false)),
+		"Build 118 UI: closing Victory Proclamation marks victory acknowledged for Sandbox continuation")
+	vm.free()
+
 
 
 

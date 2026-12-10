@@ -1,0 +1,571 @@
+# Build 118: Star System Conquest, Orbital Blockades & Campaign Victory Conditions.
+# Pure RefCounted simulation module — zero SceneTree/Control dependencies.
+class_name ConquestSystem
+extends RefCounted
+
+const BuShipsType = preload("res://scripts/strategic/buships_system.gd")
+const BuLogType = preload("res://scripts/strategic/bulog_system.gd")
+
+const CAPITAL_SYSTEMS := {
+	"manticore": "manticore",
+	"haven": "haven",
+	"new_berlin": "andermani",
+	"silesia": "silesia",
+}
+
+const SIEGE_COST_CR := 120
+const SIEGE_COST_SPARES := 30
+const SIEGE_MIN_APPROVAL := 40.0
+const SIEGE_MIN_POWER := 45.0
+const SIEGE_BASE_DAYS_STANDARD := 45.0
+const SIEGE_BASE_DAYS_SHIPYARD := 75.0
+const SIEGE_BASE_DAYS_CAPITAL := 110.0
+const SIEGE_DECAY_PER_DAY := 1.5
+const OCCUPIED_STABILIZE_MONTHS := 6
+
+const VICTORY_DOMINION_SYSTEMS := 16
+const VICTORY_HEGEMONY_SYSTEMS := 10
+const VICTORY_HEGEMONY_BUDGET := 2800.0
+const VICTORY_HEGEMONY_APPROVAL := 75.0
+const VICTORY_HEGEMONY_SHIPYARDS := 3
+const VICTORY_DIPLO_SYSTEMS := 8
+const VICTORY_DIPLO_APPROVAL := 80.0
+
+
+static func is_capital(sys_id: String) -> bool:
+	return CAPITAL_SYSTEMS.has(sys_id)
+
+
+static func base_siege_days(sys: Dictionary) -> float:
+	var sid := str(sys.get("id", ""))
+	if is_capital(sid) or bool(sys.get("wormhole_hub", false)):
+		return SIEGE_BASE_DAYS_CAPITAL
+	if bool(sys.get("shipyard", false)):
+		return SIEGE_BASE_DAYS_SHIPYARD
+	return SIEGE_BASE_DAYS_STANDARD
+
+
+static func siege_speed_mult(power_val: float) -> float:
+	return clampf(0.85 + maxf(0.0, power_val) / 320.0, 0.85, 1.80)
+
+
+static func ensure_victory_state(state) -> Dictionary:
+	if typeof(state.victory_state) != TYPE_DICTIONARY:
+		state.victory_state = {}
+	var vs: Dictionary = state.victory_state
+	var st_val := str(vs.get("status", "active"))
+	if st_val != "active" and st_val != "victory" and st_val != "defeat":
+		st_val = "active"
+	vs["status"] = st_val
+	vs["kind"] = str(vs.get("kind", ""))
+	vs["title"] = str(vs.get("title", ""))
+	vs["summary"] = str(vs.get("summary", ""))
+	vs["achieved_day"] = maxf(0.0, float(vs.get("achieved_day", 0.0)))
+	vs["acknowledged"] = bool(vs.get("acknowledged", false))
+	vs["systems_conquered"] = maxi(0, int(vs.get("systems_conquered", 0)))
+	vs["capitals_captured"] = maxi(0, int(vs.get("capitals_captured", 0)))
+	vs["empires_eliminated"] = maxi(0, int(vs.get("empires_eliminated", 0)))
+	return vs
+
+
+static func init_conquest(state) -> void:
+	ensure_victory_state(state)
+	for sid in state.systems.keys():
+		var s: Dictionary = state.systems[sid]
+		var blk := str(s.get("blockaded_by", ""))
+		if blk != "" and not state.PLAYABLE_FACTIONS.has(blk):
+			blk = ""
+		s["blockaded_by"] = blk
+		s["occupied_months"] = clampi(int(s.get("occupied_months", 0)), 0, 24)
+		var raw_siege = s.get("siege", {})
+		if typeof(raw_siege) != TYPE_DICTIONARY or (raw_siege as Dictionary).is_empty():
+			s["siege"] = {}
+		else:
+			var sg: Dictionary = raw_siege
+			var atk := str(sg.get("attacker", ""))
+			var own_id := str(s.get("owner", ""))
+			if not state.PLAYABLE_FACTIONS.has(atk) or not state.PLAYABLE_FACTIONS.has(own_id) or atk == own_id or not state.is_hostile(atk, own_id):
+				s["siege"] = {}
+			else:
+				var d_tot := clampf(float(sg.get("days_total", base_siege_days(s))), 15.0, 240.0)
+				sg["attacker"] = atk
+				sg["days_total"] = d_tot
+				sg["days_done"] = clampf(float(sg.get("days_done", 0.0)), 0.0, d_tot)
+				sg["paused"] = bool(sg.get("paused", false))
+				sg["speed_mult"] = clampf(float(sg.get("speed_mult", 1.0)), 0.5, 2.5)
+				s["siege"] = sg
+
+
+static func _orbit_status(state, faction_id: String, sys_id: String) -> Dictionary:
+	var own_power := 0.0
+	var own_ships := 0
+	var own_fleets := 0
+	var hostile_present := false
+	for flt_item in state.fleets_in_system(sys_id):
+		var flt: Dictionary = flt_item
+		var ff := str(flt.get("faction", ""))
+		var sh_cnt := (flt.get("ships", []) as Array).size()
+		if sh_cnt <= 0:
+			continue
+		if ff == faction_id:
+			own_fleets += 1
+			own_ships += sh_cnt
+			own_power += float(state.fleet_power(flt))
+		elif state.is_hostile(faction_id, ff):
+			hostile_present = true
+	return {
+		"fleets": own_fleets,
+		"ships": own_ships,
+		"power": own_power,
+		"hostile_present": hostile_present,
+	}
+
+
+static func can_start_siege(state, faction_id: String, sys_id: String) -> Dictionary:
+	if not state.systems.has(sys_id) or not state.empires.has(faction_id):
+		return {"ok": false, "msg": "Invalid star system or empire."}
+	if not state.PLAYABLE_FACTIONS.has(faction_id):
+		return {"ok": false, "msg": "Only major empires can conduct orbital occupation sieges."}
+	var s: Dictionary = state.systems[sys_id]
+	var owner_id := str(s.get("owner", ""))
+	if owner_id == "" or owner_id == "neutral":
+		return {"ok": false, "msg": "Orbital Siege targets rival major empire worlds (use Claim Station for unclaimed frontier stars)."}
+	if owner_id == faction_id:
+		return {"ok": false, "msg": "You already control %s." % str(s["name"])}
+	if not state.PLAYABLE_FACTIONS.has(owner_id) or not state.is_hostile(faction_id, owner_id):
+		return {"ok": false, "msg": "Must be at active War with %s to besiege %s." % [
+			str((state.FACTION_DEFS.get(owner_id, {}) as Dictionary).get("short", owner_id)), str(s["name"])]}
+	var existing_sg: Dictionary = s.get("siege", {})
+	if not existing_sg.is_empty():
+		var pct := roundi(100.0 * float(existing_sg.get("days_done", 0.0)) / maxf(1.0, float(existing_sg.get("days_total", 45.0))))
+		return {"ok": false, "msg": "Orbital siege of %s is already underway (%d%%)." % [str(s["name"]), pct]}
+	var orb := _orbit_status(state, faction_id, sys_id)
+	if bool(orb["hostile_present"]):
+		return {"ok": false, "msg": "Clear defending enemy warships from %s orbit before starting an orbital siege." % str(s["name"])}
+	if int(orb["fleets"]) <= 0:
+		return {"ok": false, "msg": "Station a friendly fleet in %s orbit to initiate orbital siege." % str(s["name"])}
+	if float(orb["power"]) < SIEGE_MIN_POWER and int(orb["ships"]) < 2:
+		return {"ok": false, "msg": "Need at least 2 warships (or %.0f combat power) in orbit to enforce planetary surrender." % SIEGE_MIN_POWER}
+	var emp: Dictionary = state.empires[faction_id]
+	if faction_id == str(state.player_faction) and float(emp.get("approval", 60.0)) < SIEGE_MIN_APPROVAL:
+		return {"ok": false, "msg": "Government Approval must be at least %.0f%% to authorize planetary occupation (currently %.0f%%)." % [
+			SIEGE_MIN_APPROVAL, float(emp.get("approval", 60.0))]}
+	if float(emp.get("treasury", 0.0)) < float(SIEGE_COST_CR):
+		return {"ok": false, "msg": "Need %d Cr for marine landing pods and orbital occupation logistics." % SIEGE_COST_CR}
+	if int(emp.get("spares", 0)) < SIEGE_COST_SPARES:
+		return {"ok": false, "msg": "Need %d Spares for orbital siege infrastructure." % SIEGE_COST_SPARES}
+	var dur := base_siege_days(s)
+	var spd := siege_speed_mult(float(orb["power"]))
+	var est := ceili(dur / spd)
+	return {
+		"ok": true,
+		"base_days": dur,
+		"speed_mult": spd,
+		"est_days": est,
+		"msg": "Ready to besiege %s (%d Cr, %d Spares, ~%dd at %.2fx fleet speed)." % [str(s["name"]), SIEGE_COST_CR, SIEGE_COST_SPARES, est, spd],
+	}
+
+
+static func start_siege(state, faction_id: String, sys_id: String) -> Dictionary:
+	var chk := can_start_siege(state, faction_id, sys_id)
+	if not bool(chk["ok"]):
+		return chk
+	var emp: Dictionary = state.empires[faction_id]
+	emp["treasury"] = maxf(0.0, float(emp["treasury"]) - float(SIEGE_COST_CR))
+	emp["spares"] = maxi(0, int(emp["spares"]) - SIEGE_COST_SPARES)
+	var s: Dictionary = state.systems[sys_id]
+	var dur := base_siege_days(s)
+	var spd := float(chk.get("speed_mult", 1.0))
+	s["siege"] = {
+		"attacker": faction_id,
+		"days_done": 0.0,
+		"days_total": dur,
+		"paused": false,
+		"speed_mult": spd,
+	}
+	s["blockaded_by"] = faction_id
+	var owner_id := str(s["owner"])
+	var atk_short := str((state.FACTION_DEFS.get(faction_id, {}) as Dictionary).get("short", faction_id))
+	if faction_id == str(state.player_faction):
+		state.add_log("ORBITAL SIEGE BEGUN: Task force established orbital dominance over %s (~%dd to planetary capitulation — keep fleet on station!)." % [
+			str(s["name"]), ceili(dur / spd)], "battle")
+	elif owner_id == str(state.player_faction):
+		state.add_log("SIEGE ALERT: %s warships have begun an orbital siege of %s! Dispatch a relief fleet immediately!" % [
+			atk_short, str(s["name"])], "alert")
+	return {"ok": true, "msg": "Orbital siege of %s begun (~%dd at %.2fx speed)." % [str(s["name"]), ceili(dur / spd), spd]}
+
+
+static func cancel_siege(state, faction_id: String, sys_id: String) -> Dictionary:
+	if not state.systems.has(sys_id):
+		return {"ok": false, "msg": "Unknown star system."}
+	var s: Dictionary = state.systems[sys_id]
+	var sg: Dictionary = s.get("siege", {})
+	if sg.is_empty() or str(sg.get("attacker", "")) != faction_id:
+		return {"ok": false, "msg": "No active siege by your empire in %s." % str(s["name"])}
+	s["siege"] = {}
+	if faction_id == str(state.player_faction):
+		state.add_log("ORBITAL SIEGE LIFTED: Stood down occupation operations in %s." % str(s["name"]), "move")
+	return {"ok": true, "msg": "Cancelled orbital siege of %s." % str(s["name"])}
+
+
+static func clear_hostilities_between(state, f1: String, f2: String) -> void:
+	for sid in state.systems.keys():
+		var s: Dictionary = state.systems[sid]
+		var own_id := str(s.get("owner", ""))
+		var blk := str(s.get("blockaded_by", ""))
+		if (own_id == f1 and blk == f2) or (own_id == f2 and blk == f1):
+			s["blockaded_by"] = ""
+		var sg: Dictionary = s.get("siege", {})
+		if not sg.is_empty():
+			var atk := str(sg.get("attacker", ""))
+			if (own_id == f1 and atk == f2) or (own_id == f2 and atk == f1):
+				s["siege"] = {}
+
+
+static func step_days(state, dt_days: float) -> void:
+	if dt_days <= 0.0:
+		return
+	var fleets_by_sys: Dictionary = {}
+	for fid_k in state.fleets.keys():
+		var flt_k: Dictionary = state.fleets[fid_k]
+		if str(flt_k.get("transit_to", "")) != "":
+			continue
+		if (flt_k.get("ships", []) as Array).is_empty():
+			continue
+		var fsid := str(flt_k.get("system_id", ""))
+		if not fleets_by_sys.has(fsid):
+			fleets_by_sys[fsid] = []
+		(fleets_by_sys[fsid] as Array).append(flt_k)
+	for sid in state.systems.keys():
+		var s: Dictionary = state.systems[sid]
+		var own_id := str(s.get("owner", ""))
+		if own_id == "":
+			s["blockaded_by"] = ""
+			s["siege"] = {}
+			continue
+		# Inspect stationary fleets orbiting this system
+		var owner_defenders := false
+		var hostile_by_fac: Dictionary = {} # fac -> {"power": float, "ships": int}
+		var orb_list: Array = fleets_by_sys.get(str(sid), [])
+		for flt_item in orb_list:
+			var flt: Dictionary = flt_item
+			var ff := str(flt.get("faction", ""))
+			var sh_cnt := (flt.get("ships", []) as Array).size()
+			if sh_cnt <= 0:
+				continue
+			if ff == own_id:
+				owner_defenders = true
+			elif state.PLAYABLE_FACTIONS.has(ff) and state.is_hostile(ff, own_id):
+				if not hostile_by_fac.has(ff):
+					hostile_by_fac[ff] = {"power": 0.0, "ships": 0}
+				var rec: Dictionary = hostile_by_fac[ff]
+				rec["power"] = float(rec["power"]) + float(state.fleet_power(flt))
+				rec["ships"] = int(rec["ships"]) + sh_cnt
+		# 1. Update Orbital Blockade status
+		var prev_blk := str(s.get("blockaded_by", ""))
+		var new_blk := ""
+		var best_pow := -1.0
+		if not owner_defenders and not hostile_by_fac.is_empty():
+			for hf in hostile_by_fac.keys():
+				var hp := float((hostile_by_fac[hf] as Dictionary)["power"])
+				if hp > best_pow:
+					best_pow = hp
+					new_blk = str(hf)
+		s["blockaded_by"] = new_blk
+		if new_blk != prev_blk:
+			if new_blk != "" and own_id == str(state.player_faction):
+				var b_short := str((state.FACTION_DEFS.get(new_blk, {}) as Dictionary).get("short", new_blk))
+				state.add_log("ORBITAL BLOCKADE: %s warships are blockading %s (-75%% output, -50%% yard speed)!" % [b_short, str(s["name"])], "alert")
+			elif new_blk == str(state.player_faction) and prev_blk == "":
+				state.add_log("BLOCKADE ESTABLISHED: Friendly task force cut off %s (-75%% enemy output)." % str(s["name"]), "battle")
+			elif prev_blk != "" and new_blk == "" and own_id == str(state.player_faction):
+				state.add_log("BLOCKADE BROKEN: Orbital lanes to %s are open again." % str(s["name"]), "info")
+		# 2. AI empires automatically initiate sieges when holding uncontested orbit over a hostile empire's system
+		var sg: Dictionary = s.get("siege", {})
+		if sg.is_empty() and new_blk != "" and new_blk != str(state.player_faction) and state.PLAYABLE_FACTIONS.has(own_id):
+			var ai_chk := can_start_siege(state, new_blk, str(sid))
+			if bool(ai_chk["ok"]):
+				start_siege(state, new_blk, str(sid))
+				sg = s.get("siege", {})
+		# 3. Advance / pause / cancel active Orbital Siege
+		if not sg.is_empty():
+			var atk := str(sg.get("attacker", ""))
+			if not state.PLAYABLE_FACTIONS.has(atk) or not state.PLAYABLE_FACTIONS.has(own_id) or not state.is_hostile(atk, own_id):
+				s["siege"] = {}
+				continue
+			if owner_defenders:
+				# Defender reclaimed orbit — siege broken!
+				s["siege"] = {}
+				if atk == str(state.player_faction):
+					state.add_log("SIEGE BROKEN: Enemy defenders relieved %s and forced our occupation cordon back." % str(s["name"]), "alert")
+				elif own_id == str(state.player_faction):
+					state.add_log("SIEGE LIFTED: Friendly warships broke the enemy siege of %s!" % str(s["name"]), "battle")
+				continue
+			if hostile_by_fac.has(atk):
+				var atk_rec: Dictionary = hostile_by_fac[atk]
+				var spd := siege_speed_mult(float(atk_rec["power"]))
+				sg["paused"] = false
+				sg["speed_mult"] = spd
+				sg["days_done"] = float(sg.get("days_done", 0.0)) + dt_days * spd
+				if float(sg["days_done"]) >= float(sg.get("days_total", SIEGE_BASE_DAYS_STANDARD)):
+					_complete_conquest(state, str(sid), atk, own_id)
+			else:
+				# Besieging fleet left orbit — progress pauses and decays slowly
+				sg["paused"] = true
+				sg["days_done"] = maxf(0.0, float(sg.get("days_done", 0.0)) - dt_days * SIEGE_DECAY_PER_DAY)
+				if float(sg["days_done"]) <= 0.01:
+					s["siege"] = {}
+					if atk == str(state.player_faction):
+						state.add_log("SIEGE ABANDONED: Unattended orbital siege of %s collapsed." % str(s["name"]), "info")
+	# 4. Check Victory & Defeat milestones
+	check_victory_or_defeat(state)
+
+
+static func _complete_conquest(state, sys_id: String, winner_id: String, loser_id: String) -> void:
+	var s: Dictionary = state.systems[sys_id]
+	var sys_name := str(s["name"])
+	var was_cap := is_capital(sys_id)
+	var was_yard := bool(s.get("shipyard", false))
+	# Flip ownership and initialize occupation stabilization period
+	s["owner"] = winner_id
+	s["blockaded_by"] = ""
+	s["siege"] = {}
+	s["occupied_months"] = OCCUPIED_STABILIZE_MONTHS
+	# Captured shipyard loses queued enemy hulls/refits and suffers 1 slipway of scuttling damage (min 1)
+	if was_yard:
+		s["build_queue"] = []
+		var old_rq: Array = s.get("refit_queue", [])
+		for rj_i in old_rq:
+			var rj: Dictionary = rj_i
+			var r_uid := str(rj.get("ship_uid", ""))
+			for fid in state.fleets.keys():
+				var flt: Dictionary = state.fleets[fid]
+				for sh_i in (flt.get("ships", []) as Array):
+					if str((sh_i as Dictionary).get("uid", "")) == r_uid:
+						(sh_i as Dictionary)["refitting"] = false
+		s["refit_queue"] = []
+		s["repair_priority_uids"] = []
+		var cur_slips := clampi(int(s.get("slipways", 1)), 1, 6)
+		s["slipways"] = maxi(1, cur_slips - 1)
+	BuLogType.init_systems(state)
+	BuShipsType.init_shipyards(state)
+	# War spoils & political impact
+	var spoils_cr := 400 if (was_cap or was_yard) else 180
+	var appr_win := 12.0 if was_cap else 6.0
+	var appr_lose := -16.0 if was_cap else -8.0
+	if state.empires.has(winner_id):
+		var w_emp: Dictionary = state.empires[winner_id]
+		w_emp["treasury"] = float(w_emp["treasury"]) + float(spoils_cr)
+		w_emp["approval"] = clampf(float(w_emp["approval"]) + appr_win, 5.0, 100.0)
+	if state.empires.has(loser_id):
+		var l_emp: Dictionary = state.empires[loser_id]
+		l_emp["approval"] = clampf(float(l_emp["approval"]) + appr_lose, 5.0, 100.0)
+	# Relations shock
+	var rk: String = str(state.diplo_key(winner_id, loser_id))
+	state.relations[rk] = clampf(float(state.relations.get(rk, 0.0)) - 35.0, -100.0, 100.0)
+	var vs := ensure_victory_state(state)
+	if winner_id == str(state.player_faction):
+		vs["systems_conquered"] = int(vs["systems_conquered"]) + 1
+		if was_cap:
+			vs["capitals_captured"] = int(vs["capitals_captured"]) + 1
+	var w_short := str((state.FACTION_DEFS.get(winner_id, {}) as Dictionary).get("short", winner_id))
+	var l_short := str((state.FACTION_DEFS.get(loser_id, {}) as Dictionary).get("short", loser_id))
+	var yard_note := " Captured orbital shipyard!" if was_yard else ""
+	if winner_id == str(state.player_faction):
+		state.add_log("SYSTEM CONQUERED! %s has capitulated to %s (+%d Cr spoils, +%.0f%% Gov Approval; 50%% output for %d mo while stabilizing).%s" % [
+			sys_name, w_short, spoils_cr, appr_win, OCCUPIED_STABILIZE_MONTHS, yard_note], "battle")
+	elif loser_id == str(state.player_faction):
+		state.add_log("SYSTEM LOST! %s has fallen to %s forces (%.0f%% Gov Approval)!%s" % [
+			sys_name, w_short, appr_lose, yard_note], "alert")
+	else:
+		state.add_log("GALACTIC NEWS: %s conquered %s from %s!" % [w_short, sys_name, l_short], "info")
+	# Check if loser has 0 star systems remaining -> Empire Elimination!
+	if _count_owned_systems(state, loser_id) == 0 and state.PLAYABLE_FACTIONS.has(loser_id):
+		_handle_empire_eliminated(state, loser_id, winner_id)
+
+
+static func _handle_empire_eliminated(state, loser_id: String, winner_id: String) -> void:
+	var l_name := str((state.FACTION_DEFS.get(loser_id, {}) as Dictionary).get("name", loser_id))
+	var w_name := str((state.FACTION_DEFS.get(winner_id, {}) as Dictionary).get("name", winner_id))
+	# Disband orphaned fleets & active convoys of the collapsed empire
+	var dead_fids: Array = []
+	for fid in state.fleets.keys():
+		if str((state.fleets[fid] as Dictionary).get("faction", "")) == loser_id:
+			dead_fids.append(str(fid))
+	for dfid in dead_fids:
+		state.fleets.erase(dfid)
+	var dead_cids: Array = []
+	for cid in state.convoys.keys():
+		if str((state.convoys[cid] as Dictionary).get("faction", "")) == loser_id:
+			dead_cids.append(str(cid))
+	for dcid in dead_cids:
+		state.convoys.erase(dcid)
+	# Clear diplomacy wars with the fallen empire
+	for other in state.PLAYABLE_FACTIONS:
+		var o_str := str(other)
+		if o_str != loser_id:
+			var dk: String = str(state.diplo_key(loser_id, o_str))
+			state.diplomacy[dk] = "peace"
+			state.treaties[dk] = "none"
+			clear_hostilities_between(state, loser_id, o_str)
+	if winner_id == str(state.player_faction):
+		var vs := ensure_victory_state(state)
+		vs["empires_eliminated"] = int(vs["empires_eliminated"]) + 1
+	state.add_log("EMPIRE COLLAPSE! With the fall of its last star system, the %s has capitulated to the %s!" % [l_name, w_name], "battle")
+
+
+static func monthly_tick(state) -> void:
+	for sid in state.systems.keys():
+		var s: Dictionary = state.systems[sid]
+		var occ := clampi(int(s.get("occupied_months", 0)), 0, 24)
+		if occ > 0:
+			occ -= 1
+			s["occupied_months"] = occ
+			if occ == 0 and str(s.get("owner", "")) == str(state.player_faction):
+				state.add_log("OCCUPATION STABILIZED: %s has integrated into imperial administration (100%% production restored)." % str(s["name"]), "econ")
+
+
+static func _count_owned_systems(state, faction_id: String) -> int:
+	var n := 0
+	for sid in state.systems.keys():
+		if str((state.systems[sid] as Dictionary).get("owner", "")) == faction_id:
+			n += 1
+	return n
+
+
+static func evaluate_objectives(state, faction_id: String = "") -> Dictionary:
+	var fid := faction_id if faction_id != "" else str(state.player_faction)
+	var emp: Dictionary = state.empires.get(fid, {})
+	var owned_sys := 0
+	var owned_yards := 0
+	var owned_hubs := 0
+	var total_hubs := 0
+	var pirate_bases_left := 0
+	var blockaded_ours := 0
+	var active_sieges_ours := 0
+	for sid in state.systems.keys():
+		var s: Dictionary = state.systems[sid]
+		var ow := str(s.get("owner", ""))
+		if bool(s.get("wormhole_hub", false)):
+			total_hubs += 1
+		if bool(s.get("pirate_base_alive", false)):
+			pirate_bases_left += 1
+		if ow == fid:
+			owned_sys += 1
+			if bool(s.get("shipyard", false)):
+				owned_yards += 1
+			if bool(s.get("wormhole_hub", false)):
+				owned_hubs += 1
+			if str(s.get("blockaded_by", "")) != "":
+				blockaded_ours += 1
+		var sg: Dictionary = s.get("siege", {})
+		if not sg.is_empty() and str(sg.get("attacker", "")) == fid:
+			active_sieges_ours += 1
+	var surviving_rivals := 0
+	var allied_rivals := 0
+	for other in state.PLAYABLE_FACTIONS:
+		var o_str := str(other)
+		if o_str == fid:
+			continue
+		if _count_owned_systems(state, o_str) > 0:
+			surviving_rivals += 1
+			var dk: String = str(state.diplo_key(fid, o_str))
+			var tr_s := str(state.treaties.get(dk, "none"))
+			if str(state.diplomacy.get(dk, "peace")) != "war" and (tr_s == "trade" or tr_s == "nap"):
+				allied_rivals += 1
+	var proj := BuLogType.projected_monthly_output(state, fid)
+	var est_annual_gross := float(emp.get("annual_budget", 0.0)) + float(proj.get("econ_cr", 0.0)) * 12.0
+	var appr := float(emp.get("approval", 60.0))
+	var ship_cnt := 0
+	var flt_cnt := 0
+	for flt_id in state.fleets.keys():
+		var flt: Dictionary = state.fleets[flt_id]
+		if str(flt.get("faction", "")) == fid:
+			var sc := (flt.get("ships", []) as Array).size()
+			if sc > 0:
+				flt_cnt += 1
+				ship_cnt += sc
+	var dom_met := (owned_sys >= VICTORY_DOMINION_SYSTEMS) or (surviving_rivals == 0 and owned_sys > 0)
+	var heg_met := (owned_sys >= VICTORY_HEGEMONY_SYSTEMS and est_annual_gross >= VICTORY_HEGEMONY_BUDGET and appr >= VICTORY_HEGEMONY_APPROVAL and owned_yards >= VICTORY_HEGEMONY_SHIPYARDS)
+	var dip_met := (owned_sys >= VICTORY_DIPLO_SYSTEMS and appr >= VICTORY_DIPLO_APPROVAL and pirate_bases_left == 0 and surviving_rivals > 0 and allied_rivals == surviving_rivals)
+	var defeated := (owned_sys == 0)
+	var vs := ensure_victory_state(state)
+	return {
+		"faction": fid,
+		"owned_systems": owned_sys,
+		"total_systems": state.systems.size(),
+		"owned_shipyards": owned_yards,
+		"owned_hubs": owned_hubs,
+		"total_hubs": total_hubs,
+		"surviving_rivals": surviving_rivals,
+		"allied_rivals": allied_rivals,
+		"pirate_bases_left": pirate_bases_left,
+		"est_annual_gross": est_annual_gross,
+		"approval": appr,
+		"fleet_count": flt_cnt,
+		"ship_count": ship_cnt,
+		"blockaded_ours": blockaded_ours,
+		"active_sieges_ours": active_sieges_ours,
+		"systems_conquered": int(vs.get("systems_conquered", 0)),
+		"capitals_captured": int(vs.get("capitals_captured", 0)),
+		"empires_eliminated": int(vs.get("empires_eliminated", 0)),
+		"dominion_met": dom_met,
+		"hegemony_met": heg_met,
+		"diplomatic_met": dip_met,
+		"defeated": defeated,
+		"dominion_pct": clampf(float(owned_sys) / float(VICTORY_DOMINION_SYSTEMS), 0.0, 1.0) if surviving_rivals > 0 else 1.0,
+		"hegemony_pct": clampf(
+			0.35 * minf(1.0, float(owned_sys) / float(VICTORY_HEGEMONY_SYSTEMS))
+			+ 0.30 * minf(1.0, est_annual_gross / VICTORY_HEGEMONY_BUDGET)
+			+ 0.20 * minf(1.0, appr / VICTORY_HEGEMONY_APPROVAL)
+			+ 0.15 * minf(1.0, float(owned_yards) / float(VICTORY_HEGEMONY_SHIPYARDS)),
+			0.0, 1.0),
+		"diplomatic_pct": clampf(
+			0.30 * minf(1.0, float(owned_sys) / float(VICTORY_DIPLO_SYSTEMS))
+			+ 0.20 * minf(1.0, appr / VICTORY_DIPLO_APPROVAL)
+			+ 0.20 * (1.0 if pirate_bases_left == 0 else 0.0)
+			+ 0.30 * (float(allied_rivals) / float(maxi(1, surviving_rivals)) if surviving_rivals > 0 else 0.0),
+			0.0, 1.0),
+	}
+
+
+static func check_victory_or_defeat(state) -> Dictionary:
+	var vs := ensure_victory_state(state)
+	var obj := evaluate_objectives(state, str(state.player_faction))
+	if str(vs["status"]) != "active":
+		return vs
+	var pf_name := str((state.FACTION_DEFS.get(str(state.player_faction), {}) as Dictionary).get("name", str(state.player_faction)))
+	if bool(obj["defeated"]):
+		vs["status"] = "defeat"
+		vs["kind"] = "collapse"
+		vs["title"] = "IMPERIAL COLLAPSE — CAMPAIGN DEFEAT"
+		vs["summary"] = "The last star system of the %s has fallen. Your fleets scatter into the hyper-lanes as history turns the page." % pf_name
+		vs["achieved_day"] = float(state.day_float)
+		vs["acknowledged"] = false
+		state.add_log("CAMPAIGN DEFEAT: The %s has lost its final star system." % pf_name, "alert")
+	elif bool(obj["dominion_met"]):
+		vs["status"] = "victory"
+		vs["kind"] = "dominion"
+		vs["title"] = "GALACTIC DOMINION VICTORY"
+		vs["summary"] = "Through steel, missiles, and unbreakable naval supremacy, the %s commands %d star systems and stands unchallenged across known space!" % [pf_name, int(obj["owned_systems"])]
+		vs["achieved_day"] = float(state.day_float)
+		vs["acknowledged"] = false
+		state.add_log("CAMPAIGN VICTORY (GALACTIC DOMINION): %s reigns supreme!" % pf_name, "battle")
+	elif bool(obj["hegemony_met"]):
+		vs["status"] = "victory"
+		vs["kind"] = "hegemony"
+		vs["title"] = "COMMERCIAL & NAVAL HEGEMONY VICTORY"
+		vs["summary"] = "Controlling %d star systems, %d major shipyards, and %.0f Cr/yr in imperial revenue with %.0f%% public mandate, the %s sets the terms of interstellar trade!" % [
+			int(obj["owned_systems"]), int(obj["owned_shipyards"]), float(obj["est_annual_gross"]), float(obj["approval"]), pf_name]
+		vs["achieved_day"] = float(state.day_float)
+		vs["acknowledged"] = false
+		state.add_log("CAMPAIGN VICTORY (ECONOMIC HEGEMONY): %s dominates interstellar commerce and industry!" % pf_name, "econ")
+	elif bool(obj["diplomatic_met"]):
+		vs["status"] = "victory"
+		vs["kind"] = "diplomatic"
+		vs["title"] = "GRAND COALITION — DIPLOMATIC VICTORY"
+		vs["summary"] = "With every Pirate Base swept from the frontier and every surviving major power bound in solemn Trade or Non-Aggression Pacts, the %s ushers in a golden age of interstellar peace!" % pf_name
+		vs["achieved_day"] = float(state.day_float)
+		vs["acknowledged"] = false
+		state.add_log("CAMPAIGN VICTORY (GRAND COALITION): %s forged lasting galactic peace!" % pf_name, "info")
+	return vs

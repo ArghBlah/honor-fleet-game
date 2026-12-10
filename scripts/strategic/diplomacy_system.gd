@@ -4,6 +4,7 @@ class_name DiplomacySystem
 extends RefCounted
 
 const PoliticsSystemType = preload("res://scripts/strategic/politics_system.gd")
+const ConquestSystemType = preload("res://scripts/strategic/conquest_system.gd")
 
 const WAR_APPROVAL_MIN := 35.0
 const TRUCE_DAYS := 180.0
@@ -292,6 +293,7 @@ static func _enact_peace_truce(state, f1: String, f2: String) -> void:
 	var k: String = str(state.diplo_key(f1, f2))
 	state.truce_until_day[k] = float(state.day_float) + TRUCE_DAYS
 	_purge_incompatible_diplomacy(state, f1, f2, "truce")
+	ConquestSystemType.clear_hostilities_between(state, f1, f2)
 	adjust_relation(state, f1, f2, 30)
 	var n1 := str((state.FACTION_DEFS[f1] as Dictionary)["name"])
 	var n2 := str((state.FACTION_DEFS[f2] as Dictionary)["name"])

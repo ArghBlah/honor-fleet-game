@@ -1,0 +1,285 @@
+# Build 118: Campaign Objectives Tracker & Victory / Defeat Proclamation Modal.
+class_name VictoryModal
+extends Control
+
+signal closed
+signal return_to_menu_requested
+
+const ConquestSystemType = preload("res://scripts/strategic/conquest_system.gd")
+const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
+
+var state = null
+var is_proclamation_mode := false
+
+var backdrop: ColorRect
+var card_panel: PanelContainer
+var title_lbl: Label
+var subtitle_lbl: Label
+var summary_lbl: RichTextLabel
+var stats_lbl: RichTextLabel
+var tracks_box: VBoxContainer
+var continue_btn: Button
+var menu_btn: Button
+
+
+func _ready() -> void:
+	visible = false
+	set_anchors_preset(Control.PRESET_FULL_RECT)
+	mouse_filter = Control.MOUSE_FILTER_STOP
+	backdrop = ColorRect.new()
+	backdrop.set_anchors_preset(Control.PRESET_FULL_RECT)
+	backdrop.color = Color(0.01, 0.02, 0.05, 0.78)
+	backdrop.mouse_filter = Control.MOUSE_FILTER_STOP
+	add_child(backdrop)
+
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(center)
+
+	card_panel = PanelContainer.new()
+	card_panel.custom_minimum_size = Vector2(740, 520)
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.05, 0.08, 0.14, 0.98)
+	sb.border_color = Color(0.35, 0.85, 1.0, 0.90)
+	sb.set_border_width_all(2)
+	sb.set_corner_radius_all(8)
+	sb.set_content_margin_all(18)
+	card_panel.add_theme_stylebox_override("panel", sb)
+	center.add_child(card_panel)
+
+	var root_v := VBoxContainer.new()
+	root_v.add_theme_constant_override("separation", 10)
+	card_panel.add_child(root_v)
+
+	title_lbl = Label.new()
+	title_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title_lbl.add_theme_font_size_override("font_size", 22)
+	title_lbl.add_theme_color_override("font_color", Color(1.0, 0.90, 0.45))
+	root_v.add_child(title_lbl)
+
+	subtitle_lbl = Label.new()
+	subtitle_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	subtitle_lbl.add_theme_font_size_override("font_size", 13)
+	subtitle_lbl.add_theme_color_override("font_color", Color(0.72, 0.86, 0.98))
+	root_v.add_child(subtitle_lbl)
+
+	summary_lbl = RichTextLabel.new()
+	summary_lbl.bbcode_enabled = true
+	summary_lbl.fit_content = true
+	summary_lbl.scroll_active = false
+	summary_lbl.add_theme_font_size_override("normal_font_size", 13)
+	root_v.add_child(summary_lbl)
+
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	root_v.add_child(scroll)
+
+	tracks_box = VBoxContainer.new()
+	tracks_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tracks_box.add_theme_constant_override("separation", 8)
+	scroll.add_child(tracks_box)
+
+	stats_lbl = RichTextLabel.new()
+	stats_lbl.bbcode_enabled = true
+	stats_lbl.fit_content = true
+	stats_lbl.scroll_active = false
+	stats_lbl.add_theme_font_size_override("normal_font_size", 12)
+	root_v.add_child(stats_lbl)
+
+	var btn_row := HBoxContainer.new()
+	btn_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	btn_row.add_theme_constant_override("separation", 14)
+	root_v.add_child(btn_row)
+
+	continue_btn = Button.new()
+	continue_btn.custom_minimum_size = Vector2(220, 36)
+	continue_btn.text = "Close (Esc)"
+	continue_btn.pressed.connect(_on_continue_pressed)
+	btn_row.add_child(continue_btn)
+
+	menu_btn = Button.new()
+	menu_btn.custom_minimum_size = Vector2(200, 36)
+	menu_btn.text = "Return to Main Menu"
+	menu_btn.modulate = Color(1.0, 0.72, 0.55)
+	menu_btn.pressed.connect(_on_menu_pressed)
+	btn_row.add_child(menu_btn)
+
+
+func open_objectives(st) -> void:
+	state = st
+	is_proclamation_mode = false
+	refresh()
+	visible = true
+	move_to_front()
+	GameSettingsType.apply_scale_to_tree(self)
+
+
+func open_proclamation(st) -> void:
+	state = st
+	is_proclamation_mode = true
+	refresh()
+	visible = true
+	move_to_front()
+	GameSettingsType.apply_scale_to_tree(self)
+
+
+func close_modal() -> void:
+	if state != null and is_proclamation_mode:
+		var vs := ConquestSystemType.ensure_victory_state(state)
+		vs["acknowledged"] = true
+	visible = false
+	closed.emit()
+
+
+func refresh() -> void:
+	if state == null or title_lbl == null:
+		return
+	var vs := ConquestSystemType.ensure_victory_state(state)
+	var obj := ConquestSystemType.evaluate_objectives(state, str(state.player_faction))
+	var st_val := str(vs.get("status", "active"))
+	var sb: StyleBoxFlat = card_panel.get_theme_stylebox("panel") as StyleBoxFlat
+	if st_val == "victory":
+		title_lbl.text = str(vs.get("title", "CAMPAIGN VICTORY!"))
+		title_lbl.add_theme_color_override("font_color", Color(1.0, 0.90, 0.38))
+		subtitle_lbl.text = "Achieved on %s  ·  Any Victory Path completes the Grand Campaign" % str(state.date_string())
+		summary_lbl.text = "[center][color=#c8ffdf]%s[/color][/center]" % str(vs.get("summary", ""))
+		if sb != null:
+			sb.border_color = Color(1.0, 0.86, 0.35, 0.95)
+		continue_btn.text = "Continue Sandbox Campaign" if is_proclamation_mode else "Close (Esc)"
+		continue_btn.visible = true
+		menu_btn.visible = is_proclamation_mode
+	elif st_val == "defeat":
+		title_lbl.text = str(vs.get("title", "IMPERIAL COLLAPSE — DEFEAT"))
+		title_lbl.add_theme_color_override("font_color", Color(1.0, 0.42, 0.42))
+		subtitle_lbl.text = "Campaign Ended on %s" % str(state.date_string())
+		summary_lbl.text = "[center][color=#ffb0b0]%s[/color][/center]" % str(vs.get("summary", ""))
+		if sb != null:
+			sb.border_color = Color(1.0, 0.36, 0.36, 0.95)
+		continue_btn.text = "Observe Galaxy"
+		continue_btn.visible = true
+		menu_btn.visible = true
+	else:
+		title_lbl.text = "CAMPAIGN VICTORY OBJECTIVES"
+		title_lbl.add_theme_color_override("font_color", Color(0.55, 0.92, 1.0))
+		subtitle_lbl.text = "Achieve any one of the three Grand Strategy paths below to claim Galactic Victory"
+		summary_lbl.text = "[center][color=#9bc4de]Hold uncontested orbit over enemy worlds to Blockade (-75%% output) and launch Orbital Sieges to conquer star systems.[/color][/center]"
+		if sb != null:
+			sb.border_color = Color(0.35, 0.85, 1.0, 0.90)
+		continue_btn.text = "Close (Esc)"
+		continue_btn.visible = true
+		menu_btn.visible = false
+
+	for ch in tracks_box.get_children():
+		ch.queue_free()
+
+	var owned_sys := int(obj["owned_systems"])
+	var surv_r := int(obj["surviving_rivals"])
+	var allied_r := int(obj["allied_rivals"])
+	var owned_y := int(obj["owned_shipyards"])
+	var ann_g := float(obj["est_annual_gross"])
+	var appr := float(obj["approval"])
+	var pb_left := int(obj["pirate_bases_left"])
+
+	_add_track_card(
+		"1. GALACTIC DOMINION (Military Conquest)",
+		float(obj["dominion_pct"]),
+		bool(obj["dominion_met"]),
+		Color(1.0, 0.48, 0.42),
+		"Control %d / %d Star Systems  OR  eliminate all rival major empires (%d surviving)." % [
+			owned_sys, ConquestSystemType.VICTORY_DOMINION_SYSTEMS, surv_r]
+	)
+	_add_track_card(
+		"2. COMMERCIAL & NAVAL HEGEMONY (Economic Supremacy)",
+		float(obj["hegemony_pct"]),
+		bool(obj["hegemony_met"]),
+		Color(1.0, 0.86, 0.38),
+		"Systems: %d/%d  ·  Annual Revenue: %.0f/%.0f Cr  ·  Approval: %.0f%%/%.0f%%  ·  Shipyards: %d/%d" % [
+			owned_sys, ConquestSystemType.VICTORY_HEGEMONY_SYSTEMS,
+			ann_g, ConquestSystemType.VICTORY_HEGEMONY_BUDGET,
+			appr, ConquestSystemType.VICTORY_HEGEMONY_APPROVAL,
+			owned_y, ConquestSystemType.VICTORY_HEGEMONY_SHIPYARDS]
+	)
+	_add_track_card(
+		"3. GRAND COALITION (Diplomatic Triumph)",
+		float(obj["diplomatic_pct"]),
+		bool(obj["diplomatic_met"]),
+		Color(0.42, 0.96, 0.72),
+		"Systems: %d/%d  ·  Approval: %.0f%%/%.0f%%  ·  Trade/NAP Pacts: %d/%d rivals  ·  Pirate Bases Left: %d" % [
+			owned_sys, ConquestSystemType.VICTORY_DIPLO_SYSTEMS,
+			appr, ConquestSystemType.VICTORY_DIPLO_APPROVAL,
+			allied_r, surv_r, pb_left]
+	)
+
+	stats_lbl.text = "[color=#88b4d2][b]IMPERIAL LEDGER:[/b]  Systems Held: %d/%d  ·  Conquered: %d  ·  Enemy Capitals Captured: %d  ·  Empires Defeated: %d  ·  Active Fleets: %d (%d Warships)  ·  Active Sieges: %d  ·  Our Systems Blockaded: %d[/color]" % [
+		owned_sys, int(obj["total_systems"]), int(obj["systems_conquered"]), int(obj["capitals_captured"]),
+		int(obj["empires_eliminated"]), int(obj["fleet_count"]), int(obj["ship_count"]),
+		int(obj["active_sieges_ours"]), int(obj["blockaded_ours"])]
+
+
+func _add_track_card(heading: String, frac: float, met: bool, accent: Color, detail: String) -> void:
+	var pc := PanelContainer.new()
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.08, 0.12, 0.20, 0.92)
+	sb.border_color = Color(accent.r, accent.g, accent.b, 0.85 if met else 0.42)
+	sb.set_border_width_all(2 if met else 1)
+	sb.set_corner_radius_all(5)
+	sb.set_content_margin_all(10)
+	pc.add_theme_stylebox_override("panel", sb)
+	tracks_box.add_child(pc)
+
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 5)
+	pc.add_child(vb)
+
+	var hdr_row := HBoxContainer.new()
+	vb.add_child(hdr_row)
+	var h_lbl := Label.new()
+	h_lbl.text = heading
+	h_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	h_lbl.add_theme_font_size_override("font_size", 13)
+	h_lbl.add_theme_color_override("font_color", accent)
+	hdr_row.add_child(h_lbl)
+	var p_lbl := Label.new()
+	p_lbl.text = "ACHIEVED!" if met else "%d%%" % roundi(clampf(frac, 0.0, 1.0) * 100.0)
+	p_lbl.add_theme_font_size_override("font_size", 13)
+	p_lbl.add_theme_color_override("font_color", Color(0.45, 1.0, 0.65) if met else Color(0.88, 0.94, 1.0))
+	hdr_row.add_child(p_lbl)
+
+	var pb := ProgressBar.new()
+	pb.min_value = 0.0
+	pb.max_value = 100.0
+	pb.value = 100.0 if met else clampf(frac, 0.0, 1.0) * 100.0
+	pb.show_percentage = false
+	pb.custom_minimum_size = Vector2(0, 10)
+	pb.modulate = accent
+	vb.add_child(pb)
+
+	var d_lbl := Label.new()
+	d_lbl.text = detail
+	d_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	d_lbl.add_theme_font_size_override("font_size", 11)
+	d_lbl.add_theme_color_override("font_color", Color(0.80, 0.88, 0.96))
+	vb.add_child(d_lbl)
+
+
+func _on_continue_pressed() -> void:
+	close_modal()
+
+
+func _on_menu_pressed() -> void:
+	close_modal()
+	return_to_menu_requested.emit()
+
+
+func _input(event: InputEvent) -> void:
+	if not visible:
+		return
+	if event is InputEventKey and event.pressed and not event.echo:
+		var kev: InputEventKey = event
+		if kev.keycode == KEY_ESCAPE:
+			close_modal()
+			get_viewport().set_input_as_handled()
+		elif kev.keycode == KEY_SPACE or kev.keycode == KEY_W or kev.keycode == KEY_A or kev.keycode == KEY_S or kev.keycode == KEY_D or kev.keycode == KEY_C:
+			get_viewport().set_input_as_handled()
