@@ -582,11 +582,37 @@ static func _complete_refit(state, faction_id: String, sys_id: String, job: Dict
 			str(ship["name"]), yname, state.class_label_for(tgt_cid)], "info")
 
 
+static func _ensure_ai_pod_design(state, faction_id: String, emp: Dictionary) -> String:
+	if not BuResType.pod_layers_unlocked(emp):
+		return ""
+	for did in state.custom_designs.keys():
+		var cd: Dictionary = state.custom_designs[did]
+		if str(cd.get("faction", "")) == faction_id and str(cd.get("architecture", "")) == ShipDesignerType.ARCH_POD_LAYER:
+			return str(did)
+	var specs := {
+		"manticore": {"frame": "sd", "name": "Medusa-Mod"},
+		"haven": {"frame": "sd", "name": "Sovereign-P"},
+		"andermani": {"frame": "bc", "name": "Derfflinger-P"},
+		"silesia": {"frame": "bc", "name": "Krakow-P"},
+	}
+	var sp: Dictionary = specs.get(faction_id, {"frame": "bc", "name": "Vanguard-P"})
+	var design := ShipDesignerType.make_default_design(str(sp["frame"]), faction_id, ShipDesignerType.ARCH_POD_LAYER)
+	design["name"] = str(sp["name"])
+	var reg: Dictionary = state.register_custom_design(design)
+	if bool(reg.get("ok", false)):
+		var new_id := str(reg.get("id", ""))
+		var fshort := str((state.FACTION_DEFS.get(faction_id, {}) as Dictionary).get("short", faction_id))
+		state.add_log("ONI INTEL: %s Bureau of Ships unveiled a new Pod-Layer warship class (%s)!" % [fshort, state.class_label_for(new_id)], "alert")
+		return new_id
+	return ""
+
+
 static func monthly_ai_production(state) -> void:
 	for fid in state.PLAYABLE_FACTIONS:
 		if fid == state.player_faction or not state.empires.has(fid):
 			continue
 		var emp: Dictionary = state.empires[fid]
+		var ai_pod_id := _ensure_ai_pod_design(state, str(fid), emp)
 		if float(emp.get("treasury", 0.0)) < 600.0 or int(emp.get("spares", 0)) < 140:
 			continue
 		var ship_total := 0
@@ -596,7 +622,11 @@ static func monthly_ai_production(state) -> void:
 				ship_total += (flt["ships"] as Array).size()
 		if ship_total >= 18:
 			continue
-		var pool: Array = (state.FACTION_DEFS[fid] as Dictionary).get("ship_pool", [])
+		var pool: Array = ((state.FACTION_DEFS[fid] as Dictionary).get("ship_pool", []) as Array).duplicate()
+		if ai_pod_id != "":
+			# Weight Pod-Layers slightly so late-game AI navies visibly field Podnoughts
+			pool.append(ai_pod_id)
+			pool.append(ai_pod_id)
 		if pool.is_empty():
 			continue
 		var bp: Dictionary = BuPersType.ensure_empire_bupers(state, fid)

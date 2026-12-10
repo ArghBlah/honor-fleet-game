@@ -1,0 +1,202 @@
+{
+  "class_id": "roland_ddp",
+  "name": "Roland",
+  "navy": "RMN",
+  "type": "DD(P)",
+  "source": "Honorverse DD(P) Pod-Laying Destroyer (Build 120): RMN Roland-class Destroyer, 1915 PD",
+  "mass_tons": 115000,
+  "point_value": 95,
+  "hull_boxes": 136,
+  "pod_layer": true,
+  "pod_roll_rate": 3,
+  "pod_roll_rate_max": 3,
+  "pods_max": 24,
+  "pods_left": 24,
+  "missiles_per_pod": 10,
+  "crew": {
+    "total": 340,
+    "officers": 28,
+    "enlisted": 260,
+    "marines": 52
+  },
+  "range_bands": [
+    {
+      "band": 1,
+      "range": "0-1",
+      "min": 0,
+      "max": 1,
+      "base_mql": 7,
+      "salvos": ["early", "middle", "late"]
+    },
+    {
+      "band": 2,
+      "range": "2-4",
+      "min": 2,
+      "max": 4,
+      "base_mql": 5,
+      "salvos": ["early", "middle", "late"]
+    },
+    {
+      "band": 3,
+      "range": "5-6",
+      "min": 5,
+      "max": 6,
+      "base_mql": 6,
+      "salvos": ["early", "middle", "late"]
+    },
+    {
+      "band": 4,
+      "range": "7-10",
+      "min": 7,
+      "max": 10,
+      "base_mql": 7,
+      "salvos": ["middle", "late"]
+    },
+    {
+      "band": 5,
+      "range": "11-15",
+      "min": 11,
+      "max": 15,
+      "base_mql": 8,
+      "salvos": ["middle", "late"]
+    },
+    {
+      "band": 6,
+      "range": "16-20",
+      "min": 16,
+      "max": 20,
+      "base_mql": 9,
+      "salvos": ["middle", "late"]
+    },
+    {
+      "band": 7,
+      "range": "21-25",
+      "min": 21,
+      "max": 25,
+      "base_mql": 10,
+      "salvos": ["late"]
+    },
+    {
+      "band": 8,
+      "range": "26-30",
+      "min": 26,
+      "max": 30,
+      "base_mql": 11,
+      "salvos": ["late"]
+    }
+  ],
+  "mounts": {
+    "forward_hammerhead": {
+      "missile_launchers": 1,
+      "lasers": 2,
+      "fire_control_track": [0, 1, 3],
+      "magazine": {
+        "missile_size": 6,
+        "dots": 10,
+        "missile_boxes": [1]
+      },
+      "laser_damage": "8/5/3L",
+      "laser_boxes": [2, 1],
+      "cm_track": [2, 1, "2/3"],
+      "pd_track": [2, 1, "1/3"]
+    },
+    "aft_hammerhead": {
+      "missile_launchers": 1,
+      "lasers": 2,
+      "fire_control_track": [0, 1, 3],
+      "magazine": {
+        "missile_size": 6,
+        "dots": 10,
+        "missile_boxes": [1]
+      },
+      "laser_damage": "8/5/3L",
+      "laser_boxes": [2, 1],
+      "cm_track": [2, 1, "2/3"],
+      "pd_track": [2, 1, "1/3"]
+    },
+    "port_broadside": {
+      "missile_launchers": 2,
+      "lasers": 4,
+      "fire_control_track": [0, 1, 2],
+      "magazine": {
+        "missile_size": 6,
+        "dots": 10,
+        "missile_boxes": [2, 1]
+      },
+      "laser_damage": "7/5/3L",
+      "laser_boxes": [4, 3, 2, 1],
+      "cm_track": [2, 2, 1, "2/3"],
+      "pd_track": [2, 1, 1, "2/3"],
+      "decoys": [2, 2, 2]
+    },
+    "starboard_broadside": {
+      "missile_launchers": 2,
+      "lasers": 4,
+      "fire_control_track": [0, 1, 2],
+      "magazine": {
+        "missile_size": 6,
+        "dots": 10,
+        "missile_boxes": [2, 1]
+      },
+      "laser_damage": "7/5/3L",
+      "laser_boxes": [4, 3, 2, 1],
+      "cm_track": [2, 2, 1, "2/3"],
+      "pd_track": [2, 1, 1, "2/3"],
+      "decoys": [2, 2, 2]
+    }
+  },
+  "defenses_ship": {
+    "ecm_track": [3, 2, 1, 0]
+  },
+  "movement": {
+    "pivot": {
+      "track": [7, 5, 3],
+      "second_row": [2, 2, 4]
+    },
+    "roll": {
+      "track": [6, 4, 2]
+    },
+    "max_thrust_track": [4, 4, 4, 4, 3, 3, 3, 2, 2, 2, 1, 1],
+    "forward_impeller": {
+      "boxes": 5,
+      "W_marker": true
+    },
+    "aft_impeller": {
+      "boxes": 5,
+      "W_marker": true
+    }
+  },
+  "internals": {
+    "bridge": [0, -1, -2],
+    "structural_integrity": [0, "C", 5, 6, 7, 8, 9, 10],
+    "hyper_generator": 1,
+    "life_support": 1,
+    "communications": 1
+  },
+  "hit_location": {
+    "scale": 3,
+    "core_armor": 1,
+    "sidewall": [-3, -2, 0, 2, 3],
+    "bow_armor": 1,
+    "stern_armor": 1,
+    "rows": [
+      {"roll": "2-3", "cells": ["fcon", "hull", "pod", "M", "L", "M", "pod", "hull", "fcon"]},
+      {"roll": "4-5", "cells": ["dcy", "fcon", "sdwl", "PD", "CM", "L", "pod", "L", "CM", "PD", "sdwl", "fcon", "dcy"]},
+      {"roll": "6-7", "cells": ["mag", "hull", "fwd", "fwd", "hull", "ECM", "mag", "mag", "hull", "mag", "hull", "mag", "mag", "ECM", "hull", "aft", "aft", "hull", "mag"]},
+      {"roll": "8", "cells": ["PD", "hull", "hull", "hull", "fwd", "hull", "hull", "hull", "hull", "hull", "hull", "hull", "hull", "hull", "aft", "hull", "hull", "hull", "PD"]},
+      {"roll": "9-10", "cells": ["CM", "hull", "piv", "rol", "SI", "hull", "brg", "hull", "SI", "hull", "SI", "hull", "brg", "hull", "SI", "rol", "piv", "hull", "CM"]},
+      {"roll": "11", "cells": ["M", "hull", "2fwd", "SI", "com", "lif", "SI", "CIC", "hull", "hyp", "hull", "CIC", "SI", "lif", "com", "SI", "2aft", "hull", "M"]},
+      {"roll": "12-13", "cells": ["PD", "hull", "piv", "rol", "SI", "hull", "brg", "hull", "SI", "hull", "SI", "hull", "brg", "hull", "SI", "rol", "piv", "hull", "PD"]},
+      {"roll": "14", "cells": ["L", "hull", "hull", "hull", "fwd", "hull", "hull", "hull", "hull", "hull", "hull", "hull", "hull", "hull", "aft", "hull", "hull", "hull", "L"]},
+      {"roll": "15-16", "cells": ["CM", "hull", "fwd", "fwd", "hull", "ECM", "mag", "mag", "hull", "mag", "hull", "mag", "mag", "ECM", "hull", "aft", "aft", "hull", "CM"]},
+      {"roll": "17-18", "cells": ["dcy", "fcon", "sdwl", "PD", "CM", "L", "pod", "L", "CM", "PD", "sdwl", "fcon", "dcy"]},
+      {"roll": "19-20", "cells": ["fcon", "hull", "pod", "M", "L", "M", "pod", "hull", "fcon"]}
+    ]
+  },
+  "magazines_total": {
+    "anti_ship_missiles": 300,
+    "countermissiles": 860,
+    "recon_drones": 6,
+    "ew_drones": 4
+  }
+}

@@ -3,6 +3,8 @@
 class_name BuResSystem
 extends RefCounted
 
+const MinorPolitiesType = preload("res://scripts/strategic/minor_polities.gd")
+
 const FIELD_ORDER := ["propulsion", "missiles", "energy", "defenses", "sensors", "logistics"]
 const MAX_LEVEL := 5
 const MIN_RD_BUDGET_PCT := 0.0
@@ -17,7 +19,7 @@ const FIELD_DEFS := {
 	"missiles": {
 		"label": "Missiles & Pods",
 		"short": "Missiles",
-		"summary": "+5% fleet power / lv; -1 salvo MQL at Lv 3; +10% endurance at Lv 5",
+		"summary": "+5% fleet power / lv; -1 salvo MQL & Pod-Layer (P) hulls at Lv 3; +10% endurance at Lv 5",
 	},
 	"energy": {
 		"label": "Energy Weapons",
@@ -59,7 +61,7 @@ const BREAKTHROUGHS := {
 	"missiles": [
 		{"name": "Multi-Drive Telemetry Bus", "effect": "+5% missile combat effectiveness"},
 		{"name": "Fission-Pumped X-Ray Lenses", "effect": "+10% total missile combat effectiveness"},
-		{"name": "Salvo Coordination Algorithms", "effect": "-1 tactical salvo MQL (sharper accuracy)"},
+		{"name": "External Missile Pod Doctrine", "effect": "-1 tactical salvo MQL & unlocks Pod-Layer (P) hulls in BuShips"},
 		{"name": "Extended-Burn Booster Fuel", "effect": "+20% total missile combat effectiveness"},
 		{"name": "Keyhole Stand-Off Guidance", "effect": "+10% tactical missile powered endurance"},
 	],
@@ -324,13 +326,17 @@ static func monthly_tick(state) -> void:
 				funded = true
 		if not bool(br["stalled"]):
 			var rp_mult := 1.12 if fid == "manticore" else (1.05 if fid == "andermani" else 1.0)
+			var boons: Dictionary = MinorPolitiesType.boons_for(state, fid)
+			var def_msl_boon := float(boons.get("res_def_msl_mult", 1.0))
+			var sens_boon := float(boons.get("res_sens_mult", 1.0))
 			for f in FIELD_ORDER:
 				var lv := int(levels[f])
 				if lv >= MAX_LEVEL:
 					continue
 				var pct := float(alloc[f])
 				if funded and pct > 0.01:
-					var gained_rp := m_cost * (pct / 100.0) * rp_mult
+					var field_boon := def_msl_boon if (f == "defenses" or f == "missiles") else (sens_boon if f == "sensors" else 1.0)
+					var gained_rp := m_cost * (pct / 100.0) * rp_mult * field_boon
 					invested[f] = float(invested[f]) + gained_rp
 				var cur_inv := float(invested[f])
 				if cur_inv <= 0.0:
@@ -408,6 +414,10 @@ static func field_level(emp: Dictionary, field: String) -> int:
 	var br: Dictionary = emp["bures"]
 	var levels: Dictionary = br.get("levels", {})
 	return clampi(int(levels.get(field, 0)), 0, MAX_LEVEL)
+
+
+static func pod_layers_unlocked(emp: Dictionary) -> bool:
+	return field_level(emp, "missiles") >= 3
 
 
 static func transit_speed_mult(emp: Dictionary) -> float:

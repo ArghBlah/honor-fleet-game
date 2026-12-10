@@ -5,6 +5,7 @@ extends RefCounted
 
 const BuShipsType = preload("res://scripts/strategic/buships_system.gd")
 const BuLogType = preload("res://scripts/strategic/bulog_system.gd")
+const MinorPolitiesType = preload("res://scripts/strategic/minor_polities.gd")
 
 const CAPITAL_SYSTEMS := {
 	"manticore": "manticore",
@@ -68,6 +69,16 @@ static func ensure_victory_state(state) -> Dictionary:
 	return vs
 
 
+static func _can_siege_target(state, attacker: String, sys_id: String, owner_id: String) -> bool:
+	if not state.PLAYABLE_FACTIONS.has(attacker) or attacker == owner_id:
+		return false
+	if state.PLAYABLE_FACTIONS.has(owner_id):
+		return state.is_hostile(attacker, owner_id)
+	if owner_id == "neutral":
+		return MinorPolitiesType.is_subjugation_hostile(state, attacker, sys_id)
+	return false
+
+
 static func init_conquest(state) -> void:
 	ensure_victory_state(state)
 	for sid in state.systems.keys():
@@ -84,7 +95,7 @@ static func init_conquest(state) -> void:
 			var sg: Dictionary = raw_siege
 			var atk := str(sg.get("attacker", ""))
 			var own_id := str(s.get("owner", ""))
-			if not state.PLAYABLE_FACTIONS.has(atk) or not state.PLAYABLE_FACTIONS.has(own_id) or atk == own_id or not state.is_hostile(atk, own_id):
+			if not _can_siege_target(state, atk, str(sid), own_id):
 				s["siege"] = {}
 			else:
 				var d_tot := clampf(float(sg.get("days_total", base_siege_days(s))), 15.0, 240.0)
@@ -111,7 +122,7 @@ static func _orbit_status(state, faction_id: String, sys_id: String) -> Dictiona
 			own_fleets += 1
 			own_ships += sh_cnt
 			own_power += float(state.fleet_power(flt))
-		elif state.is_hostile(faction_id, ff):
+		elif state.is_hostile_in_system(faction_id, ff, sys_id):
 			hostile_present = true
 	return {
 		"fleets": own_fleets,
@@ -128,11 +139,14 @@ static func can_start_siege(state, faction_id: String, sys_id: String) -> Dictio
 		return {"ok": false, "msg": "Only major empires can conduct orbital occupation sieges."}
 	var s: Dictionary = state.systems[sys_id]
 	var owner_id := str(s.get("owner", ""))
-	if owner_id == "" or owner_id == "neutral":
-		return {"ok": false, "msg": "Orbital Siege targets rival major empire worlds (use Claim Station for unclaimed frontier stars)."}
+	if owner_id == "":
+		return {"ok": false, "msg": "Orbital Siege targets hostile star systems (use Claim Station for unclaimed frontier stars)."}
 	if owner_id == faction_id:
 		return {"ok": false, "msg": "You already control %s." % str(s["name"])}
-	if not state.PLAYABLE_FACTIONS.has(owner_id) or not state.is_hostile(faction_id, owner_id):
+	if owner_id == "neutral":
+		if not MinorPolitiesType.is_subjugation_hostile(state, faction_id, sys_id):
+			return {"ok": false, "msg": "Declare Subjugation War on %s via Diplomacy before besieging this independent polity." % str(s["name"])}
+	elif not state.PLAYABLE_FACTIONS.has(owner_id) or not state.is_hostile(faction_id, owner_id):
 		return {"ok": false, "msg": "Must be at active War with %s to besiege %s." % [
 			str((state.FACTION_DEFS.get(owner_id, {}) as Dictionary).get("short", owner_id)), str(s["name"])]}
 	var existing_sg: Dictionary = s.get("siege", {})
@@ -255,7 +269,7 @@ static func step_days(state, dt_days: float) -> void:
 				continue
 			if ff == own_id:
 				owner_defenders = true
-			elif state.PLAYABLE_FACTIONS.has(ff) and state.is_hostile(ff, own_id):
+			elif state.PLAYABLE_FACTIONS.has(ff) and _can_siege_target(state, ff, str(sid), own_id):
 				if not hostile_by_fac.has(ff):
 					hostile_by_fac[ff] = {"power": 0.0, "ships": 0}
 				var rec: Dictionary = hostile_by_fac[ff]
@@ -282,7 +296,7 @@ static func step_days(state, dt_days: float) -> void:
 				state.add_log("BLOCKADE BROKEN: Orbital lanes to %s are open again." % str(s["name"]), "info")
 		# 2. AI empires automatically initiate sieges when holding uncontested orbit over a hostile empire's system
 		var sg: Dictionary = s.get("siege", {})
-		if sg.is_empty() and new_blk != "" and new_blk != str(state.player_faction) and state.PLAYABLE_FACTIONS.has(own_id):
+		if sg.is_empty() and new_blk != "" and new_blk != str(state.player_faction) and (state.PLAYABLE_FACTIONS.has(own_id) or own_id == "neutral"):
 			var ai_chk := can_start_siege(state, new_blk, str(sid))
 			if bool(ai_chk["ok"]):
 				start_siege(state, new_blk, str(sid))
@@ -290,7 +304,7 @@ static func step_days(state, dt_days: float) -> void:
 		# 3. Advance / pause / cancel active Orbital Siege
 		if not sg.is_empty():
 			var atk := str(sg.get("attacker", ""))
-			if not state.PLAYABLE_FACTIONS.has(atk) or not state.PLAYABLE_FACTIONS.has(own_id) or not state.is_hostile(atk, own_id):
+			if not _can_siege_target(state, atk, str(sid), own_id):
 				s["siege"] = {}
 				continue
 			if owner_defenders:
@@ -326,11 +340,14 @@ static func _complete_conquest(state, sys_id: String, winner_id: String, loser_i
 	var sys_name := str(s["name"])
 	var was_cap := is_capital(sys_id)
 	var was_yard := bool(s.get("shipyard", false))
+	var was_polity := (loser_id == "neutral" and MinorPolitiesType.is_minor_polity(sys_id))
 	# Flip ownership and initialize occupation stabilization period
 	s["owner"] = winner_id
 	s["blockaded_by"] = ""
 	s["siege"] = {}
 	s["occupied_months"] = OCCUPIED_STABILIZE_MONTHS
+	if was_polity:
+		MinorPolitiesType.mark_conquered(state, sys_id, winner_id)
 	# Captured shipyard loses queued enemy hulls/refits and suffers 1 slipway of scuttling damage (min 1)
 	if was_yard:
 		s["build_queue"] = []
@@ -357,12 +374,13 @@ static func _complete_conquest(state, sys_id: String, winner_id: String, loser_i
 		var w_emp: Dictionary = state.empires[winner_id]
 		w_emp["treasury"] = float(w_emp["treasury"]) + float(spoils_cr)
 		w_emp["approval"] = clampf(float(w_emp["approval"]) + appr_win, 5.0, 100.0)
-	if state.empires.has(loser_id):
+	if state.empires.has(loser_id) and state.PLAYABLE_FACTIONS.has(loser_id):
 		var l_emp: Dictionary = state.empires[loser_id]
 		l_emp["approval"] = clampf(float(l_emp["approval"]) + appr_lose, 5.0, 100.0)
-	# Relations shock
-	var rk: String = str(state.diplo_key(winner_id, loser_id))
-	state.relations[rk] = clampf(float(state.relations.get(rk, 0.0)) - 35.0, -100.0, 100.0)
+	# Relations shock (only for major empire targets)
+	if state.PLAYABLE_FACTIONS.has(loser_id):
+		var rk: String = str(state.diplo_key(winner_id, loser_id))
+		state.relations[rk] = clampf(float(state.relations.get(rk, 0.0)) - 35.0, -100.0, 100.0)
 	var vs := ensure_victory_state(state)
 	if winner_id == str(state.player_faction):
 		vs["systems_conquered"] = int(vs["systems_conquered"]) + 1
@@ -371,9 +389,10 @@ static func _complete_conquest(state, sys_id: String, winner_id: String, loser_i
 	var w_short := str((state.FACTION_DEFS.get(winner_id, {}) as Dictionary).get("short", winner_id))
 	var l_short := str((state.FACTION_DEFS.get(loser_id, {}) as Dictionary).get("short", loser_id))
 	var yard_note := " Captured orbital shipyard!" if was_yard else ""
+	var polity_note := " Independent Patron Boon permanently forfeited!" if was_polity else ""
 	if winner_id == str(state.player_faction):
-		state.add_log("SYSTEM CONQUERED! %s has capitulated to %s (+%d Cr spoils, +%.0f%% Gov Approval; 50%% output for %d mo while stabilizing).%s" % [
-			sys_name, w_short, spoils_cr, appr_win, OCCUPIED_STABILIZE_MONTHS, yard_note], "battle")
+		state.add_log("SYSTEM CONQUERED! %s has capitulated to %s (+%d Cr spoils, +%.0f%% Gov Approval; 50%% output for %d mo while stabilizing).%s%s" % [
+			sys_name, w_short, spoils_cr, appr_win, OCCUPIED_STABILIZE_MONTHS, yard_note, polity_note], "battle")
 	elif loser_id == str(state.player_faction):
 		state.add_log("SYSTEM LOST! %s has fallen to %s forces (%.0f%% Gov Approval)!%s" % [
 			sys_name, w_short, appr_lose, yard_note], "alert")

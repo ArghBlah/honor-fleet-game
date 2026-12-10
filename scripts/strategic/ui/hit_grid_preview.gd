@@ -10,6 +10,7 @@ const CODE_TOOLTIPS := {
 	"L": ["Laser Mount", "Short-to-medium range energy weapon (1-column damage span). Hits reduce facing laser count."],
 	"G": ["Graser Mount", "Heavy gamma-ray laser (3-column damage span, high armor penetration). Hits reduce facing graser count."],
 	"mag": ["Missile Magazine", "Stores onboard anti-ship missiles. Penetrating hits destroy 2d10- missiles from the facing mount's magazine."],
+	"pod": ["External Missile Pod Bay", "POD — External Missile Pod Bay (hits reduce pod roll rate per cycle)"],
 	"PD": ["Point Defense Cluster", "Close-in laser defense that shoots down incoming missiles. Hits reduce point defense power."],
 	"CM": ["Countermissile Launcher", "Launches defensive countermissiles to intercept hostile salvos before impact."],
 	"dcy": ["Missile Decoy Rack", "Expendable decoy pods that shift ECM defense columns against large incoming salvos."],
@@ -65,6 +66,8 @@ static func _cell_color(code: String) -> Color:
 			return Color(0.95, 0.36, 0.28, 0.92)
 		"mag":
 			return Color(0.96, 0.78, 0.22, 0.92)
+		"pod":
+			return Color(0.25, 0.92, 0.98, 0.95)
 		"PD", "CM", "dcy", "sdwl", "ECM", "fcon":
 			return Color(0.28, 0.78, 0.92, 0.90)
 		"fwd", "aft", "2fwd", "2aft", "piv", "rol":
@@ -153,7 +156,7 @@ func _draw() -> void:
 			if ri == hover_row and abs_c == hover_col:
 				draw_rect(r_box, Color(1.0, 1.0, 1.0, 0.98), false, 1.8)
 			if cw >= 13.0 and ch >= 10.0 and code != "hull":
-				var short_c := code.substr(0, 2) if code.length() > 2 else code
+				var short_c := "PO" if code == "pod" else (code.substr(0, 2) if code.length() > 2 else code)
 				draw_string(font, Vector2(x + 1.0, y + ch * 0.76), short_c, HORIZONTAL_ALIGNMENT_LEFT, cw, 8, Color(0.03, 0.04, 0.06, 0.95))
 	# Compact color legend along the bottom
 	var ly := size.y - 14.0
@@ -161,6 +164,7 @@ func _draw() -> void:
 	for item in [
 		[Color(0.95, 0.36, 0.28), "Weapons"],
 		[Color(0.96, 0.78, 0.22), "Mag"],
+		[Color(0.25, 0.92, 0.98), "Pod"],
 		[Color(0.28, 0.78, 0.92), "Def/EW"],
 		[Color(0.32, 0.56, 0.96), "Drive"],
 		[Color(1.0, 0.90, 0.44), "Core/SI"],
@@ -168,4 +172,4 @@ func _draw() -> void:
 	]:
 		draw_rect(Rect2(Vector2(lx, ly + 1.0), Vector2(8.0, 8.0)), Color(item[0]))
 		draw_string(font, Vector2(lx + 11.0, ly + 9.0), str(item[1]), HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.76, 0.84, 0.92))
-		lx += 52.0
+		lx += 43.0

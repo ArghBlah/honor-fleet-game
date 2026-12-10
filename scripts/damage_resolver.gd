@@ -467,6 +467,7 @@ static func _new_result(hit_count: int, model: String) -> Dictionary:
 		"exploded": false,
 		"tubes_destroyed": PackedStringArray(),
 		"beams_destroyed": PackedStringArray(),
+		"pod_bays_hit": 0,
 		"locations": PackedStringArray(),
 	}
 
@@ -585,6 +586,8 @@ static func _can_take(ship: Dictionary, code: String, mount: String, side: Strin
 			return _track_boxes_left(ship, "ecm_track") > 0
 		"sdwl":
 			return sidewall_boxes_left(ship, "port") + sidewall_boxes_left(ship, "starboard") > 0
+		"pod":
+			return int(ship.get("pod_roll_rate", 0)) > 0
 	return true
 
 
@@ -638,6 +641,11 @@ static func _apply_cell(ship: Dictionary, code: String, mount: String, side: Str
 			result["sidewall_lost"] += 1
 		"PD":
 			_lose_pd(ship, mount)
+		"pod":
+			if int(ship.get("pod_roll_rate", 0)) > 0:
+				ship["pod_roll_rate"] = maxi(0, int(ship.get("pod_roll_rate", 0)) - 1)
+				ship["pod_bays_damaged"] = int(ship.get("pod_bays_damaged", 0)) + 1
+				result["pod_bays_hit"] = int(result.get("pod_bays_hit", 0)) + 1
 	if code in ShipDamageStateType.CORE_CODES:
 		result["core_hits"] += 1
 	state.record_hit(code, 0, 0)
@@ -743,6 +751,10 @@ static func _resolve_house_missiles(ship: Dictionary, hit_count: int, missile_si
 			var h_mag_lost := take_ammo(ship, mount, roll_2d10_minus(rng))
 			result["magazine_lost"] += h_mag_lost
 			_deduct_missile_stocks(ship, h_mag_lost)
+		elif code == "pod" and int(ship.get("pod_roll_rate", 0)) > 0:
+			ship["pod_roll_rate"] = maxi(0, int(ship.get("pod_roll_rate", 0)) - 1)
+			ship["pod_bays_damaged"] = int(ship.get("pod_bays_damaged", 0)) + 1
+			result["pod_bays_hit"] = int(result.get("pod_bays_hit", 0)) + 1
 	ship["hull"] = int(ship.get("hull", 0)) - int(result["hull_damage"])
 	return result
 
@@ -767,6 +779,10 @@ static func _resolve_house_beams(ship: Dictionary, hits: Array, rng: RandomNumbe
 			var tube := destroy_tube(ship, mount)
 			if tube != "":
 				result["tubes_destroyed"].append(tube)
+		elif code == "pod" and int(ship.get("pod_roll_rate", 0)) > 0:
+			ship["pod_roll_rate"] = maxi(0, int(ship.get("pod_roll_rate", 0)) - 1)
+			ship["pod_bays_damaged"] = int(ship.get("pod_bays_damaged", 0)) + 1
+			result["pod_bays_hit"] = int(result.get("pod_bays_hit", 0)) + 1
 		state.record_hit(code, 0, boxes)
 		result["hull_damage"] += boxes
 		result["locations"].append(code)

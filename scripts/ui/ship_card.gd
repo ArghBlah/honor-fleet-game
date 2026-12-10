@@ -39,12 +39,15 @@ var magazine_meter: Control
 var cm_meter: Control
 var tube_grid: Control
 var pd_grid: Control
+var _pd_extra_h: float = 0.0
+var _pod_extra_h: float = 0.0
 var _tooltips: Array = []          # Build 97: [{"rect": Rect2, "text": String}] hit regions for hover tooltips
 
 
 func _init() -> void:
 	# Build 97: PASS lets Godot deliver native hover tooltips for CO, station pips, and trait chips.
 	mouse_filter = Control.MOUSE_FILTER_PASS
+	clip_contents = true
 	custom_minimum_size = Vector2(340.0, CARD_H)
 
 
@@ -62,11 +65,13 @@ func _ready() -> void:
 	tube_grid = TubeGridType.new()
 	tube_grid.position = Vector2(12.0, 248.0)
 	tube_grid.size = Vector2(316.0, 96.0)
+	tube_grid.clip_contents = true
 	add_child(tube_grid)
 	pd_grid = TubeGridType.new()
 	pd_grid.position = Vector2(12.0, 372.0)
 	pd_grid.size = Vector2(316.0, 36.0)
 	pd_grid.max_cell_height = 36.0
+	pd_grid.clip_contents = true
 	add_child(pd_grid)
 	set_data(data)
 
@@ -97,10 +102,21 @@ func set_data(snapshot: Dictionary) -> void:
 	cm_meter.value = float(data.get("cm", 0))
 	cm_meter.max_value = maxf(1.0, float(data.get("cm_max", 1)))
 	cm_meter.value_text = "%d / %d" % [int(data.get("cm", 0)), int(data.get("cm_max", 0))]
+	var pods_max_n: int = int(data.get("pods_max", 0))
+	_pod_extra_h = 34.0 if pods_max_n > 0 else 0.0
+	tube_grid.position = Vector2(12.0, 248.0 + _pod_extra_h)
 	tube_grid.cells = data.get("tubes", [])
 	tube_grid.columns = 7
-	pd_grid.cells = data.get("pd", [])
-	pd_grid.columns = maxi(1, (data.get("pd", []) as Array).size())
+	var pd_arr: Array = data.get("pd", [])
+	pd_grid.cells = pd_arr
+	var pd_cols: int = mini(16, maxi(1, pd_arr.size()))
+	pd_grid.columns = pd_cols
+	var pd_rows: int = maxi(1, ceili(float(pd_arr.size()) / float(pd_cols))) if not pd_arr.is_empty() else 1
+	var pd_h: float = 36.0 if pd_rows <= 1 else (52.0 if pd_rows == 2 else float(pd_rows) * 24.0)
+	_pd_extra_h = maxf(0.0, pd_h - 36.0)
+	pd_grid.position = Vector2(12.0, 372.0 + _pod_extra_h)
+	pd_grid.size = Vector2(316.0, pd_h)
+	pd_grid.max_cell_height = 36.0 if pd_rows <= 1 else (26.0 if pd_rows == 2 else 24.0)
 	# Build 76: an enemy ship not yet identified shows only what its class tells you.
 	var intel := str(data.get("intel", "full"))
 	if intel != "full":
@@ -110,16 +126,16 @@ func set_data(snapshot: Dictionary) -> void:
 		magazine_meter.value_text = "unknown"
 		cm_meter.value = 0.0
 		cm_meter.value_text = "unknown"
-	# Build 94/117: extend card height cleanly when active boarding, inbound craft, or prize crew info is shown,
+	# Build 94/117/119: extend card height cleanly when multi-row PD, pod bay bar, or boarding info is shown,
 	# leaving room for a known CO row even when full crew stations are still unknown.
 	var binfo: Dictionary = data.get("boarding", {})
 	var crew_dict: Dictionary = data.get("crew", {})
 	var crew_known := bool(crew_dict.get("known", true))
 	var co_d: Dictionary = crew_dict.get("co", {})
 	var co_known := not co_d.is_empty() and bool(co_d.get("known", false))
-	var want_h := CARD_H
+	var want_h: float = CARD_H + _pod_extra_h + _pd_extra_h
 	if not binfo.is_empty():
-		var b_top := 584.0 if crew_known else (512.0 if co_known else 492.0)
+		var b_top: float = (584.0 if crew_known else (512.0 if co_known else 492.0)) + _pod_extra_h + _pd_extra_h
 		want_h = b_top + BOARDING_H
 	custom_minimum_size = Vector2(340.0, want_h)
 	# Children only redraw when asked. Guard with CanvasItem because Godot 4 attaches tooltip PopupPanels (Window) as children.
@@ -151,28 +167,33 @@ func _draw() -> void:
 		_right(font, size.x - 12.0, 46.0, "GROUP " + groups_text, 130.0, SMALL_SIZE, FRIENDLY_COLOR)
 	_chips(font, data.get("chips", []), Vector2(14.0, 58.0), size.x - 26.0)
 	var intel := str(data.get("intel", "full"))
+	if int(data.get("pods_max", 0)) > 0:
+		_draw_pod_bar(font, intel, 224.0)
+	var div_y: float = 420.0 + _pod_extra_h + _pd_extra_h
+	var lamp_y: float = 442.0 + _pod_extra_h + _pd_extra_h
+	var crew_y: float = 458.0 + _pod_extra_h + _pd_extra_h
 	if intel == "full":
-		_section(font, 226.0, 238.0, "LAUNCHERS", "ready %d / %d" % [int(data.get("ready_launchers", 0)), int(data.get("total_launchers", 0))])
-		_section(font, 354.0, 362.0, "POINT DEFENSE", "ready %d / %d" % [int(data.get("ready_pd", 0)), int(data.get("total_pd", 0))])
-		draw_line(Vector2(12.0, 420.0), Vector2(size.x - 12.0, 420.0), DIVIDER, 1.0)
-		_lamp(font, Vector2(16.0, 442.0), "ECM", bool(data.get("ecm_ready", true)), float(data.get("ecm_remaining", 0.0)))
-		_lamp(font, Vector2(170.0, 442.0), "CM LAUNCHERS", float(data.get("cm_remaining", 0.0)) <= 0.0, float(data.get("cm_remaining", 0.0)))
+		_section(font, 226.0 + _pod_extra_h, 238.0 + _pod_extra_h, "LAUNCHERS", "ready %d / %d" % [int(data.get("ready_launchers", 0)), int(data.get("total_launchers", 0))])
+		_section(font, 354.0 + _pod_extra_h, 362.0 + _pod_extra_h, "POINT DEFENSE", "ready %d / %d" % [int(data.get("ready_pd", 0)), int(data.get("total_pd", 0))])
+		draw_line(Vector2(12.0, div_y), Vector2(size.x - 12.0, div_y), DIVIDER, 1.0)
+		_lamp(font, Vector2(16.0, lamp_y), "ECM", bool(data.get("ecm_ready", true)), float(data.get("ecm_remaining", 0.0)))
+		_lamp(font, Vector2(170.0, lamp_y), "CM LAUNCHERS", float(data.get("cm_remaining", 0.0)) <= 0.0, float(data.get("cm_remaining", 0.0)))
 	else:
 		# Build 76: not identified yet. Classified: the class's counts; otherwise nothing.
 		var tubes_text: String = "class: %d tubes" % int(data.get("class_tubes", 0)) if intel == "class" else "unknown"
 		var pd_text: String = "class: %d stations" % int(data.get("class_pd", 0)) if intel == "class" else "unknown"
-		_section(font, 226.0, 238.0, "LAUNCHERS", tubes_text)
-		draw_string(font, Vector2(14.0, 270.0), "Readiness unknown until identified", HORIZONTAL_ALIGNMENT_LEFT, -1.0, CHIP_SIZE, DIM_COLOR)
-		_section(font, 354.0, 362.0, "POINT DEFENSE", pd_text)
-		draw_line(Vector2(12.0, 420.0), Vector2(size.x - 12.0, 420.0), DIVIDER, 1.0)
-		draw_string(font, Vector2(16.0, 442.0), "ECM and CM launchers unknown", HORIZONTAL_ALIGNMENT_LEFT, -1.0, SMALL_SIZE, DIM_COLOR)
+		_section(font, 226.0 + _pod_extra_h, 238.0 + _pod_extra_h, "LAUNCHERS", tubes_text)
+		draw_string(font, Vector2(14.0, 270.0 + _pod_extra_h), "Readiness unknown until identified", HORIZONTAL_ALIGNMENT_LEFT, -1.0, CHIP_SIZE, DIM_COLOR)
+		_section(font, 354.0 + _pod_extra_h, 362.0 + _pod_extra_h, "POINT DEFENSE", pd_text)
+		draw_line(Vector2(12.0, div_y), Vector2(size.x - 12.0, div_y), DIVIDER, 1.0)
+		draw_string(font, Vector2(16.0, lamp_y), "ECM and CM launchers unknown", HORIZONTAL_ALIGNMENT_LEFT, -1.0, SMALL_SIZE, DIM_COLOR)
 	var crew_dict: Dictionary = data.get("crew", {})
-	_crew(font, crew_dict, 458.0)
+	_crew(font, crew_dict, crew_y)
 	var binfo: Dictionary = data.get("boarding", {})
 	if not binfo.is_empty():
 		var co_d: Dictionary = crew_dict.get("co", {})
 		var co_known := not co_d.is_empty() and bool(co_d.get("known", false))
-		var b_top := 584.0 if bool(crew_dict.get("known", true)) else (512.0 if co_known else 492.0)
+		var b_top: float = (584.0 if bool(crew_dict.get("known", true)) else (512.0 if co_known else 492.0)) + _pod_extra_h + _pd_extra_h
 		_boarding(font, binfo, b_top)
 
 
@@ -313,6 +334,33 @@ func _section(font: Font, divider_y: float, title_y: float, title: String, detai
 	draw_line(Vector2(12.0, divider_y), Vector2(size.x - 12.0, divider_y), DIVIDER, 1.0)
 	draw_string(font, Vector2(12.0, title_y), title, HORIZONTAL_ALIGNMENT_LEFT, -1.0, SMALL_SIZE, LABEL_COLOR)
 	_right(font, size.x - 12.0, title_y, detail, 160.0, SMALL_SIZE, TITLE_COLOR)
+
+
+func _draw_pod_bar(font: Font, intel: String, top: float) -> void:
+	var pmax: int = maxi(1, int(data.get("pods_max", 0)))
+	var pleft: int = clampi(int(data.get("pods_left", 0)), 0, pmax)
+	var rrate: int = maxi(0, int(data.get("pod_roll_rate", 0)))
+	var rmax: int = maxi(rrate, int(data.get("pod_roll_rate_max", rrate)))
+	var pill := Rect2(12.0, top, size.x - 24.0, 26.0)
+	var frac: float = clampf(float(pleft) / float(pmax), 0.0, 1.0) if intel == "full" else 0.0
+	var bar_col: Color = FRIENDLY_COLOR if (rrate > 0 and frac > 0.2) else (WARN_COLOR if pleft > 0 else HOSTILE_COLOR)
+	draw_rect(pill, Color(0.05, 0.14, 0.20, 0.88))
+	if frac > 0.0:
+		draw_rect(Rect2(pill.position.x + 1.0, pill.position.y + 1.0, (pill.size.x - 2.0) * frac, pill.size.y - 2.0), Color(bar_col.r, bar_col.g, bar_col.b, 0.22))
+	draw_rect(pill, Color(bar_col.r, bar_col.g, bar_col.b, 0.78), false, 1.2)
+	var text_str: String
+	if intel == "full":
+		text_str = "PODS: %d / %d  (roll %d/cyc)" % [pleft, pmax, rrate]
+	elif intel == "class":
+		text_str = "PODS: class %d  (roll %d/cyc)" % [pmax, rmax]
+	else:
+		text_str = "PODS: unknown"
+	draw_string(font, Vector2(pill.position.x + 8.0, pill.position.y + 18.0), text_str, HORIZONTAL_ALIGNMENT_LEFT, pill.size.x - 16.0, SMALL_SIZE, bar_col if intel == "full" else DIM_COLOR)
+	var dmg_n: int = int(data.get("pod_bays_damaged", 0))
+	var tip: String = "Missile Pods: %d / %d remaining (10 missiles/pod).\nRoll rate: %d / %d pods per cycle%s." % [
+		pleft, pmax, rrate, rmax, (" (%d pod bay%s damaged)" % [dmg_n, "" if dmg_n == 1 else "s"]) if dmg_n > 0 else ""
+	]
+	_tooltips.append({"rect": pill, "text": tip})
 
 
 func _lamp(font: Font, pos: Vector2, label: String, is_ready: bool, remaining: float) -> void:

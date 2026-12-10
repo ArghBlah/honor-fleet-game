@@ -16,6 +16,7 @@ const FrontierOpsType = preload("res://scripts/strategic/frontier_ops.gd")
 const LogisticsConvoysType = preload("res://scripts/strategic/logistics_convoys.gd")
 const OniSystemType = preload("res://scripts/strategic/oni_system.gd")
 const ConquestSystemType = preload("res://scripts/strategic/conquest_system.gd")
+const MinorPolitiesType = preload("res://scripts/strategic/minor_polities.gd")
 const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
 const SettingsOverlayType = preload("res://scripts/ui/settings_overlay.gd")
 const FloatingPanelType = preload("res://scripts/ui/floating_panel.gd")
@@ -1471,6 +1472,18 @@ func _refresh_inspector() -> void:
 		var occ_mo := int(s.get("occupied_months", 0))
 		if occ_mo > 0:
 			parts.append("[color=#ffd27a][b]OCCUPATION STABILIZING:[/b] %d mo left (50%% output · 65%% yard)[/color]" % occ_mo)
+		if owner_id == "neutral" and MinorPolitiesType.is_minor_polity(selected_sys_id):
+			var mp_d := MinorPolitiesType.get_polity(state, selected_sys_id)
+			var mp_def: Dictionary = MinorPolitiesType.POLITY_DEFS[selected_sys_id]
+			var my_inf := MinorPolitiesType.get_influence(state, state.player_faction, selected_sys_id)
+			var pat_id := str(mp_d.get("patron_faction", ""))
+			var pat_txt := str((StrategicStateType.FACTION_DEFS.get(pat_id, {}) as Dictionary).get("short", pat_id)) if pat_id != "" else "None"
+			var is_sub_h := MinorPolitiesType.is_subjugation_hostile(state, state.player_faction, selected_sys_id)
+			parts.append("[color=#66eeff][b]MINOR POLITY:[/b] Influence %d/100 · Patron: %s%s[/color]" % [roundi(my_inf), pat_txt, " [AT WAR]" if is_sub_h else ""])
+			parts.append("[color=#a6f5cc][b]Ally Boon:[/b] %s[/color]" % str(mp_def["ally_summary"]))
+			var mp_q: Dictionary = mp_d.get("active_quest", {})
+			if not mp_q.is_empty():
+				parts.append("[color=#ffe066][b]Quest (+%d Inf):[/b] %s — %s[/color]" % [int(mp_q.get("reward_inf", 35)), str(mp_q.get("title", "")), str(mp_q.get("desc", ""))])
 		parts.append("[b]Output/mo:[/b] %d Econ · %d Missiles · %d Spares" % [int(s["econ"]), int(s["msl_prod"]), int(s["spares_prod"])])
 		parts.append("[b]Terrain:[/b] %s" % str(s["terrain"]).capitalize())
 		_populate_system_actions(selected_sys_id, s)
@@ -1524,9 +1537,55 @@ func _populate_system_actions(sys_id: String, s: Dictionary) -> void:
 			queue_redraw()
 		)
 		inspector_actions_box.add_child(cbtn)
-	if owner_id != "" and state.is_hostile(pf, owner_id):
+	if owner_id == "neutral" and MinorPolitiesType.is_minor_polity(sys_id):
+		var mp_act := MinorPolitiesType.get_polity(state, sys_id)
+		var is_sub_hostile := MinorPolitiesType.is_subjugation_hostile(state, pf, sys_id)
+		if not is_sub_hostile and str(mp_act.get("status", "independent")) == "independent":
+			var mp_row := HBoxContainer.new()
+			mp_row.add_theme_constant_override("separation", 4)
+			inspector_actions_box.add_child(mp_row)
+			var env_cd := MinorPolitiesType.envoy_cooldown_left(state, pf, sys_id)
+			var eb := Button.new()
+			eb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			eb.text = "Envoy (%dd)" % ceili(env_cd) if env_cd > 0.5 else "Court Envoy (80Cr)"
+			eb.disabled = env_cd > 0.5
+			eb.tooltip_text = "Send Diplomatic Envoy (+14 Influence after 12d transit)."
+			eb.pressed.connect(func() -> void:
+				var res := MinorPolitiesType.send_envoy(state, state.player_faction, cap_sid)
+				_show_toast(str(res.get("msg", "")))
+				_refresh_all(true)
+				queue_redraw()
+			)
+			mp_row.add_child(eb)
+			var ob := Button.new()
+			ob.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			ob.text = "Polities Desk"
+			ob.modulate = Color(1.0, 0.90, 0.45)
+			ob.tooltip_text = "Open Diplomacy -> Minor Polities to send Aid, fulfill Quests, or Subjugate."
+			ob.pressed.connect(func() -> void:
+				_open_bureau("diplomacy")
+				if bureau_drawer != null and bureau_drawer.panels.has("diplomacy"):
+					var dp = bureau_drawer.panels["diplomacy"]
+					if dp != null and dp.has_method("open_polities_view"):
+						dp.open_polities_view(state)
+			)
+			mp_row.add_child(ob)
+			var mq: Dictionary = mp_act.get("active_quest", {})
+			var mqk := str(mq.get("kind", ""))
+			if mqk == "deliver_spares" or mqk == "deliver_missiles":
+				var qb := Button.new()
+				qb.text = "Fulfill Quest: %s (+%d Inf)" % [str(mq.get("title", "")), int(mq.get("reward_inf", 35))]
+				qb.modulate = Color(0.45, 1.0, 0.72)
+				qb.pressed.connect(func() -> void:
+					var res := MinorPolitiesType.fulfill_delivery_quest(state, state.player_faction, cap_sid)
+					_show_toast(str(res.get("msg", "")))
+					_refresh_all(true)
+					queue_redraw()
+				)
+				inspector_actions_box.add_child(qb)
+	if owner_id != "" and (state.is_hostile(pf, owner_id) or MinorPolitiesType.is_subjugation_hostile(state, pf, sys_id)):
 		var cur_sg: Dictionary = s.get("siege", {})
-		if cur_sg.is_empty() and StrategicStateType.PLAYABLE_FACTIONS.has(owner_id):
+		if cur_sg.is_empty() and (StrategicStateType.PLAYABLE_FACTIONS.has(owner_id) or MinorPolitiesType.is_subjugation_hostile(state, pf, sys_id)):
 			var chk_sg := ConquestSystemType.can_start_siege(state, pf, sys_id)
 			var sg_btn := Button.new()
 			var est_d := int(chk_sg.get("est_days", roundi(ConquestSystemType.base_siege_days(s))))
@@ -1740,6 +1799,14 @@ func _draw() -> void:
 			draw_polyline(d_poly, Color(0.55, 1.0, 0.72, 0.95), 1.6)
 		if bool(s["wormhole_hub"]):
 			draw_arc(sp, base_r + 9.0, 0.0, TAU, 24, Color(1.0, 0.88, 0.40, 0.85), 1.5)
+		if owner_id == "neutral" and MinorPolitiesType.is_minor_polity(str(sid)):
+			var mp_draw := MinorPolitiesType.get_polity(state, str(sid))
+			var pat_f := str(mp_draw.get("patron_faction", ""))
+			if pat_f != "":
+				var p_col := StrategicStateType.faction_color(pat_f)
+				draw_arc(sp, base_r + 8.5, 0.0, TAU, 24, Color(p_col.r, p_col.g, p_col.b, 0.90), 2.0)
+				var pat_tag := "ALLY" if pat_f == state.player_faction else str((StrategicStateType.FACTION_DEFS.get(pat_f, {}) as Dictionary).get("short", pat_f))
+				draw_string(font, sp + Vector2(-36.0, -base_r - 12.0), pat_tag, HORIZONTAL_ALIGNMENT_CENTER, 72.0, GameSettingsType.scaled_px(8), p_col)
 		var blk_s := str(s.get("blockaded_by", ""))
 		var sg_d: Dictionary = s.get("siege", {})
 		if not sg_d.is_empty():
@@ -1794,10 +1861,20 @@ func _draw() -> void:
 			var dst_p := _world_to_screen(Vector2((state.systems[str(cnv["target_sys_id"])] as Dictionary)["pos"]))
 			draw_dashed_line(cp_s, dst_p, Color(c_col.r, c_col.g, c_col.b, 0.38), 1.4, 5.0, false)
 		var is_load_c := str(cnv.get("status", "transit")) == "loading"
-		var box_r := Rect2(cp_s - Vector2(4.5, 4.5), Vector2(9.0, 9.0))
-		draw_rect(box_r, Color(0.05, 0.08, 0.14, 0.92), true)
-		draw_rect(box_r, Color(1.0, 0.85, 0.36) if is_load_c else c_col, false, 1.8)
-		draw_string(font, cp_s + Vector2(7.0, 3.0), "LOAD" if is_load_c else "CNV", HORIZONTAL_ALIGNMENT_LEFT, -1, GameSettingsType.scaled_px(8), Color(1.0, 0.85, 0.36) if is_load_c else c_col)
+		var is_pax_c := bool(cnv.get("is_pax", false))
+		var pax_col := Color(0.35, 0.96, 1.0)
+		var badge_col := Color(1.0, 0.85, 0.36) if is_load_c else (pax_col if is_pax_c else c_col)
+		var tag_txt := ("PAX·L" if is_pax_c else "LOAD") if is_load_c else ("PAX" if is_pax_c else "CNV")
+		if is_pax_c:
+			var p_tri := PackedVector2Array([cp_s + Vector2(0.0, -5.5), cp_s + Vector2(5.5, 0.0), cp_s + Vector2(0.0, 5.5), cp_s + Vector2(-5.5, 0.0)])
+			draw_colored_polygon(p_tri, Color(0.05, 0.14, 0.20, 0.95))
+			var p_ring := PackedVector2Array([cp_s + Vector2(0.0, -5.5), cp_s + Vector2(5.5, 0.0), cp_s + Vector2(0.0, 5.5), cp_s + Vector2(-5.5, 0.0), cp_s + Vector2(0.0, -5.5)])
+			draw_polyline(p_ring, badge_col, 1.8)
+		else:
+			var box_r := Rect2(cp_s - Vector2(4.5, 4.5), Vector2(9.0, 9.0))
+			draw_rect(box_r, Color(0.05, 0.08, 0.14, 0.92), true)
+			draw_rect(box_r, badge_col, false, 1.8)
+		draw_string(font, cp_s + Vector2(7.0, 3.0), tag_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, GameSettingsType.scaled_px(8), badge_col)
 	# Build 113: Active ONI Naval Prep Quest target reticles on the Star Map
 	var oni_d := OniSystemType.ensure_oni(state)
 	for op_i in (oni_d["staged_ops"] as Array):

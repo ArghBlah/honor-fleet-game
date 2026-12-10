@@ -31,6 +31,7 @@ const ScenarioDataType = preload("res://scripts/scenarios/scenario_data.gd")
 const VectorVfxType = preload("res://scripts/ui/vector_vfx.gd")
 const TacticalAudioType = preload("res://scripts/audio/tactical_audio.gd")
 const BeamOpsType = preload("res://scripts/combat/beam_ops.gd")
+const PodOpsType = preload("res://scripts/combat/pod_ops.gd")
 const StrategicStateType = preload("res://scripts/strategic/strategic_state.gd")
 const BuPersType = preload("res://scripts/strategic/bupers_system.gd")
 const BuShipsType = preload("res://scripts/strategic/buships_system.gd")
@@ -53,6 +54,7 @@ const DiplomacySystemType = preload("res://scripts/strategic/diplomacy_system.gd
 const PoliticsSystemType = preload("res://scripts/strategic/politics_system.gd")
 const OniSystemType = preload("res://scripts/strategic/oni_system.gd")
 const ConquestSystemType = preload("res://scripts/strategic/conquest_system.gd")
+const MinorPolitiesType = preload("res://scripts/strategic/minor_polities.gd")
 const DiplomacyPanelType = preload("res://scripts/strategic/ui/diplomacy_panel.gd")
 const OniPanelType = preload("res://scripts/strategic/ui/oni_panel.gd")
 const VictoryModalType = preload("res://scripts/strategic/ui/victory_modal.gd")
@@ -129,6 +131,8 @@ func _initialize() -> void:
 	_test_build_115_engage_prizes_and_specialty_ordnance()
 	_test_build_117_audit_fixes()
 	_test_build_118_conquest_blockades_and_victory()
+	_test_build_119_hud_pax_and_minor_polities()
+	_test_build_120_pod_layers_and_convoy_quests()
 	print("Headless tests: %d passed, %d failed." % [passes, failures])
 	quit(1 if failures > 0 else 0)
 
@@ -938,7 +942,7 @@ func _test_build_99_options_abc() -> void:
 
 func _test_build_100_scenarios() -> void:
 	var builtins := ScenarioDataType.builtin_scenarios()
-	_check(builtins.size() == 10, "Build 100/101: 10 built-in set-piece scenarios available")
+	_check(builtins.size() >= 11, "Build 100/101/120: 11+ built-in set-piece scenarios available")
 	_check(ScenarioDataType.slugify("Hold the Silesia Jump Point!") == "hold_the_silesia_jump_point", "Build 100: slugify produces clean scenario filename")
 	var zones := [
 		{"id": "fz1", "side": "friendly", "rect": {"x": -40.0, "y": -80.0, "w": 40.0, "h": 40.0}},
@@ -1044,7 +1048,7 @@ func _test_build_107_audio_and_beams() -> void:
 		if wav == null or wav.data.size() < 128 or wav.format != AudioStreamWAV.FORMAT_16_BITS:
 			ok_all = false
 			break
-	_check(ok_all and TacticalAudioType.SOUND_KINDS.size() == 14, "Build 107: all 14 procedural 16-bit PCM AudioStreamWAV clips synthesize cleanly")
+	_check(ok_all and TacticalAudioType.SOUND_KINDS.size() >= 16, "Build 107/120: all 16+ procedural 16-bit PCM AudioStreamWAV clips synthesize cleanly")
 	_check(BeamOpsType.beam_values("10/7/5L") == [10, 7, 5], "Build 107: BeamOps.beam_values parses laser range tracks")
 	_check(BeamOpsType.beam_values("16/12/8/4G") == [16, 12, 8, 4], "Build 107: BeamOps.beam_values parses graser range tracks")
 	var mock_ship := {"data": {"mounts": {"port_broadside": {"graser_damage": "16/12/8/4G"}, "forward_hammerhead": {"laser_damage": "8/4L"}}}}
@@ -2303,6 +2307,221 @@ func _test_build_118_conquest_blockades_and_victory() -> void:
 	_check(bool(st_vre.victory_state.get("acknowledged", false)),
 		"Build 118 UI: closing Victory Proclamation marks victory acknowledged for Sandbox continuation")
 	vm.free()
+
+
+func _test_build_119_hud_pax_and_minor_polities() -> void:
+	# 1. Track A: ShipCard caps PD grid at 16 columns so 32-PD Battlecruisers never overflow 340px width
+	var sc := ShipCardType.new()
+	sc._ready()
+	var pd_32: Array = []
+	for _i in range(32):
+		pd_32.append({"state": "ready"})
+	sc.set_data({"name": "HMS Fearless", "side": "friendly", "hull": 319, "hull_max": 319, "magazine": 100, "magazine_max": 100, "cm": 100, "cm_max": 100, "tubes": [], "pd": pd_32, "intel": "full", "crew": {"known": true}})
+	_check(sc.pd_grid.columns == 16 and sc.clip_contents,
+		"Build 119 Tactical UI: ShipCard caps 32-PD arrays to 16 columns (2 clean rows) with clip_contents enabled")
+	sc.free()
+
+	# 2. Track B: Physical PAX Personnel & Crew Transports
+	var st := StrategicStateType.new()
+	st.new_campaign("manticore", 1905)
+	var bp: Dictionary = (st.empires["manticore"] as Dictionary)["bupers"]
+	var pool: Array = bp["officer_pool"]
+	var co_id := ""
+	var tac_id := ""
+	for o_i in pool:
+		var od: Dictionary = o_i
+		if str(od.get("role", "")) == "CO" and co_id == "":
+			co_id = str(od["id"])
+		elif str(od.get("role", "")) == "TAC" and tac_id == "":
+			tac_id = str(od["id"])
+	# Same system (Manticore -> flt_1 @ Manticore) = instant transfer
+	var sh_home: Dictionary = ((st.fleets["flt_1"] as Dictionary)["ships"] as Array)[0]
+	var r_inst := BuPersType.assign_officer_to_ship(st, "manticore", co_id, str(sh_home["uid"]))
+	_check(bool(r_inst["ok"]) and not bool(r_inst.get("in_transit", false)),
+		"Build 119 PAX: assigning an officer in the same system remains instant")
+	# Cross-system (Manticore -> flt_2 @ Basilisk) = physical Pegasus PAX shuttle!
+	var sh_bas: Dictionary = ((st.fleets["flt_2"] as Dictionary)["ships"] as Array)[0]
+	var bas_uid := str(sh_bas["uid"])
+	var r_pax := BuPersType.assign_officer_to_ship(st, "manticore", tac_id, bas_uid)
+	var pax_cid := str(r_pax.get("convoy_id", ""))
+	var pending_p := BuPersType.pending_transfers_for_ship(st, bas_uid)
+	_check(bool(r_pax["ok"]) and bool(r_pax.get("in_transit", false)) and pax_cid != "" and bool((st.convoys[pax_cid] as Dictionary).get("is_pax", false)) and pending_p.size() == 1,
+		"Build 119 PAX: cross-system officer assignment launches a physical Pegasus PAX transport visible as EN ROUTE")
+	# Cancel PAX transport -> officer safely returned to reserve pool
+	LogisticsConvoysType.cancel_convoy(st, "manticore", pax_cid)
+	var returned_ok := false
+	for o_j in (bp["officer_pool"] as Array):
+		if str((o_j as Dictionary).get("id", "")) == tac_id:
+			returned_ok = true
+			break
+	_check(returned_ok and not st.convoys.has(pax_cid),
+		"Build 119 PAX: cancelling an in-transit officer PAX shuttle returns the officer to BuPers reserve")
+	# Re-dispatch & let it complete delivery across the wormhole to Basilisk!
+	var r_pax2 := BuPersType.assign_officer_to_ship(st, "manticore", tac_id, bas_uid)
+	var pax_cid2 := str(r_pax2.get("convoy_id", ""))
+	st.step_days(2.0) # 1.5d embarkation
+	st.step_days(1.0) # 0.25d wormhole transit -> delivered!
+	var installed_tac: Dictionary = (sh_bas["officers"] as Dictionary).get("TAC", {})
+	_check(not st.convoys.has(pax_cid2) and str(installed_tac.get("id", "")) == tac_id,
+		"Build 119 PAX: Pegasus PAX shuttle delivers and installs the officer aboard the forward ship on arrival")
+	# Cross-system crew replenishment on forward non-yard system dispatches crew PAX shuttle
+	sh_bas["crew_pct"] = 60.0
+	var r_cpax := BuPersType.train_or_replenish_crew(st, "manticore", bas_uid, "replenish")
+	_check(bool(r_cpax["ok"]) and bool(r_cpax.get("in_transit", false)),
+		"Build 119 PAX: replenishing crew on a forward non-yard ship dispatches a physical crew PAX shuttle")
+	st.step_days(2.0) # 1.5d embarkation
+	st.step_days(1.0) # 0.25d wormhole transit -> delivered!
+	_check(float(sh_bas["crew_pct"]) > 95.0,
+		"Build 119 PAX: crew PAX transport restores forward ship company on arrival")
+
+	# 3. Track C: Neutral Minor Polities (Courting, Patron Quests, Ally Boons, Subjugation & Conquest)
+	var st_mp := StrategicStateType.new()
+	st_mp.new_campaign("manticore", 1905)
+	_check(st_mp.minor_polities.size() == 6 and MinorPolitiesType.is_minor_polity("grayson") and MinorPolitiesType.is_minor_polity("torch"),
+		"Build 119 Minor Polities: all 6 Honorverse City-States initialize cleanly")
+	var env_r := MinorPolitiesType.send_envoy(st_mp, "manticore", "grayson")
+	var aid_r := MinorPolitiesType.send_aid(st_mp, "manticore", "grayson", "credits")
+	st_mp.step_days(15.0)
+	var g_inf := MinorPolitiesType.get_influence(st_mp, "manticore", "grayson")
+	_check(bool(env_r["ok"]) and bool(aid_r["ok"]) and g_inf >= 35.0,
+		"Build 119 Minor Polities: diplomatic envoys & material aid arrive after transit and raise Influence")
+	# Force Grayson to 100 Influence -> verify Ally Patronage & Grayson Boons
+	var g_mp := MinorPolitiesType.get_polity(st_mp, "grayson")
+	(g_mp["influence"] as Dictionary)["manticore"] = 100.0
+	st_mp.step_days(0.2)
+	var boons_g := MinorPolitiesType.boons_for(st_mp, "manticore")
+	_check(MinorPolitiesType.is_allied(st_mp, "manticore", "grayson") and float(boons_g["tactical_sidewall_mult"]) > 1.10 and float(boons_g["res_def_msl_mult"]) > 1.15 and st_mp.is_system_friendly_port("manticore", "grayson"),
+		"Build 119 Minor Polities: Grayson Ally unlocks +15% sidewall/hull, +20% Def/Msl R&D & allied port docking")
+	# Subjugation War & Conquest forfeits Patron Boon!
+	var appr_b4 := float((st_mp.empires["manticore"] as Dictionary)["approval"])
+	var sub_r := MinorPolitiesType.declare_subjugation(st_mp, "manticore", "erewhon")
+	var has_guard := false
+	for flt_e in st_mp.fleets_in_system("erewhon"):
+		if str((flt_e as Dictionary).get("faction", "")) == "neutral":
+			has_guard = true
+	_check(bool(sub_r["ok"]) and MinorPolitiesType.is_subjugation_hostile(st_mp, "manticore", "erewhon") and has_guard and float((st_mp.empires["manticore"] as Dictionary)["approval"]) < appr_b4,
+		"Build 119 Subjugation: declaring subjugation war drops Approval and spawns the polity's Home Guard Squadron")
+	# Clear guard & verify ConquestSystem allows besieging the hostile neutral polity
+	for fid_clr in st_mp.fleets.keys():
+		if str((st_mp.fleets[fid_clr] as Dictionary).get("faction", "")) == "neutral" and str((st_mp.fleets[fid_clr] as Dictionary).get("system_id", "")) == "erewhon":
+			st_mp.fleets.erase(fid_clr)
+			break
+	(st_mp.fleets["flt_1"] as Dictionary)["system_id"] = "erewhon"
+	(st_mp.fleets["flt_1"] as Dictionary)["world_pos"] = Vector2((st_mp.systems["erewhon"] as Dictionary)["pos"])
+	var sg_er := ConquestSystemType.start_siege(st_mp, "manticore", "erewhon")
+	_check(bool(sg_er["ok"]), "Build 119 Subjugation: hostile neutral polity can be besieged & conquered via ConquestSystem")
+	MinorPolitiesType.mark_conquered(st_mp, "erewhon", "manticore")
+	_check(str((st_mp.minor_polities["erewhon"] as Dictionary).get("status", "")) == "conquered" and not MinorPolitiesType.is_allied(st_mp, "manticore", "erewhon"),
+		"Build 119 Subjugation: conquered minor polity permanently loses voluntary Patron Boon")
+
+	# 4. Save/Load round-trip & DiplomacyPanel Minor Polities UI smoke test
+	var sv_mp := st_mp.to_dict()
+	var st_mp2 := StrategicStateType.new()
+	st_mp2.from_dict(sv_mp)
+	_check(MinorPolitiesType.is_allied(st_mp2, "manticore", "grayson") and str((st_mp2.minor_polities["erewhon"] as Dictionary).get("status", "")) == "conquered",
+		"Build 119 Save/Load: Minor Polities influence, patrons & conquered states survive JSON round-trip")
+	var dp := DiplomacyPanelType.new()
+	dp._ready()
+	dp.open_polities_view(st_mp2)
+	_check(dp.polities_container.visible and dp.polities_box.get_child_count() == 6,
+		"Build 119 UI: DiplomacyPanel Minor Polities view renders all 6 City-States cleanly")
+	dp.free()
+
+
+func _test_build_120_pod_layers_and_convoy_quests() -> void:
+	# 1. Grayson / Minor Polity physical BuLog Convoy automatically fulfills delivery quests on arrival!
+	var st := StrategicStateType.new()
+	st.new_campaign("manticore", 1905)
+	var gr := MinorPolitiesType.get_polity(st, "grayson")
+	gr["active_quest"] = {
+		"id": "q_test_gr_spr",
+		"kind": "deliver_spares",
+		"title": "Orbital Drydock Spares",
+		"desc": "Deliver 60 Spares to Grayson.",
+		"need_amt": 60,
+		"progress": 0.0,
+		"reward_inf": 35.0,
+		"expires_day": 360.0,
+	}
+	var inf_b4 := MinorPolitiesType.get_influence(st, "manticore", "grayson")
+	# Freeze AI patrols so no random fleet ambushes the convoy during the isolated delivery test
+	for fid_f in st.fleets.keys():
+		var flt_f: Dictionary = st.fleets[fid_f]
+		if str(flt_f.get("faction", "")) != "manticore":
+			flt_f["ai_wait"] = 999.0
+	var cnv_r := LogisticsConvoysType.dispatch_convoy(st, "manticore", "manticore", "spares", "", "grayson", "", false)
+	_check(bool(cnv_r["ok"]), "Build 120 Convoy Quest: BuLog permits dispatching Spares convoy directly to Grayson")
+	# Advance past 4d loading + transit to Grayson
+	for _s in range(8):
+		st.step_days(3.0)
+	var inf_after := MinorPolitiesType.get_influence(st, "manticore", "grayson")
+	_check(inf_after >= inf_b4 + 34.0,
+		"Build 120 Convoy Quest: physical BuLog Spares convoy arriving at Grayson completes Deliver Spares quest (+35 Inf)")
+
+	# 2. BuRes Missiles Lv 3 unlocks Pod-Layer (P) hulls in ShipDesigner
+	var m_emp: Dictionary = st.empires["manticore"]
+	var br: Dictionary = m_emp["bures"]
+	(br["levels"] as Dictionary)["missiles"] = 2
+	_check(not BuResType.pod_layers_unlocked(m_emp), "Build 120 BuRes: Pod-Layers stay locked below Missiles Level 3")
+	var locked_pod := ShipDesignerType.make_default_design("sd", "manticore", ShipDesignerType.ARCH_POD_LAYER)
+	var ev_locked := ShipDesignerType.evaluate_design(locked_pod, m_emp)
+	_check(not bool(ev_locked["valid"]), "Build 120 ShipDesigner: new Pod-Layer designs are rejected before Missiles Lv 3")
+	(br["levels"] as Dictionary)["missiles"] = 3
+	_check(BuResType.pod_layers_unlocked(m_emp), "Build 120 BuRes: Missiles Level 3 unlocks Pod-Layer (P) hull architecture")
+	var valid_pod := ShipDesignerType.make_default_design("sd", "manticore", ShipDesignerType.ARCH_POD_LAYER)
+	valid_pod["name"] = "Medusa Prime"
+	var ev_pod := ShipDesignerType.evaluate_design(valid_pod, m_emp)
+	var td_pod := ShipDesignerType.build_tactical_data(valid_pod, m_emp)
+	var rows_pod: Array = ShipDesignerType.generate_hit_location_rows(valid_pod)
+	var pod_cells := 0
+	for r_i in rows_pod:
+		for c_code in ((r_i as Dictionary).get("cells", []) as Array):
+			if str(c_code) == "pod":
+				pod_cells += 1
+	_check(bool(ev_pod["valid"]) and bool(ev_pod["pod_layer"]) and str(ev_pod["role"]) == "SD(P)" and bool(td_pod.get("pod_layer", false)) and int(td_pod.get("pods_max", 0)) >= 40 and pod_cells >= 4,
+		"Build 120 ShipDesigner: SD(P) Pod-Layer evaluates cleanly with external pods, SD(P) role & spine 'pod' hit-grid cells")
+	var reg_pod := st.register_custom_design(valid_pod)
+	var pod_did := str(reg_pod.get("id", ""))
+	var fake_conv_ship := {"uid": "conv_1", "name": "HMS Old", "class_id": "astra"}
+	var refit_chk := ShipDesignerType.can_refit_ship(fake_conv_ship, st.custom_designs[pod_did] as Dictionary, st.custom_designs, m_emp)
+	_check(not bool(refit_chk["ok"]), "Build 120 Refit Rule: conventional ships still CANNOT refit into Pod-Layer hulls")
+	var cap_pod := BuLogType.ship_magazine_capacity(st, {"class_id": pod_did})
+	_check(cap_pod == int(ev_pod["total_missiles"]) and cap_pod >= int(ev_pod["pod_missiles"]),
+		"Build 120 BuLog: ship_magazine_capacity includes external pod missiles for Pod-Layer designs")
+
+	# 3. Tactical Pod-Layer pilot JSONs, Scenario, DamageResolver 'pod' cell & ShipCard PODS meter
+	var med_file := FileAccess.open("res://data/rmn/medusa_sdp_pilot.json", FileAccess.READ)
+	var rol_file := FileAccess.open("res://data/rmn/roland_ddp_pilot.json", FileAccess.READ)
+	var med_j = JSON.parse_string(med_file.get_as_text()) if med_file != null else null
+	var rol_j = JSON.parse_string(rol_file.get_as_text()) if rol_file != null else null
+	_check(typeof(med_j) == TYPE_DICTIONARY and bool((med_j as Dictionary).get("pod_layer", false)) and typeof(rol_j) == TYPE_DICTIONARY and bool((rol_j as Dictionary).get("pod_layer", false)),
+		"Build 120 Data: Medusa SD(P) and Roland DD(P) pilot JSONs load cleanly as Pod-Layers")
+	var found_pod_scen := false
+	for sc_i in ScenarioDataType.builtin_scenarios():
+		if str((sc_i as Dictionary).get("id", "")) == "podnought_revolution":
+			found_pod_scen = true
+			break
+	_check(found_pod_scen, "Build 120 Scenario: 'The Podnought Revolution' showcase scenario is registered in Quick Tactical")
+
+	# PodOps pure lifecycle check (queue -> roll -> eject -> drift -> ignite)
+	var po := PodOpsType.new(null)
+	var pod_ship := {
+		"id": "med_1", "name": "HMS Medusa", "side": "friendly", "alive": true, "disabled": false,
+		"pos": Vector2.ZERO, "vel": Vector2(0.8, 0.0), "facing": 0.0,
+		"magazine": 1000, "missile_stocks": {"standard": 1000, "extended": 0, "stealth": 0, "ew": 0, "probe": 0},
+	}
+	po.init_ship_pods(pod_ship, med_j as Dictionary)
+	var tgt_ship := {"id": "hav_1", "name": "PNS Astra", "side": "hostile", "alive": true, "pos": Vector2(100.0, 0.0), "vel": Vector2.ZERO}
+	var rolled := po.roll_pods_now(pod_ship, tgt_ship, 6, "standard", 3.5, 0)
+	_check(rolled == 6 and int(pod_ship["pods_left"]) == 94 and po.active_pods.size() == 6 and int((pod_ship["missile_stocks"] as Dictionary)["standard"]) == 940,
+		"Build 120 PodOps: rolling 6 pods spawns 6 active pods and deducts 6 pods / 60 missiles cleanly")
+	var sc_pod := ShipCardType.new()
+	sc_pod._ready()
+	sc_pod.set_data({"name": "HMS Medusa", "side": "friendly", "hull": 450, "hull_max": 450, "magazine": 1000, "magazine_max": 1240, "cm": 400, "cm_max": 400, "tubes": [], "pd": [], "pods_left": 94, "pods_max": 100, "pod_roll_rate": 10, "intel": "full", "crew": {"known": true}})
+	_check(sc_pod.custom_minimum_size.y > 570.0, "Build 120 ShipCard: Pod-Layer ships display dedicated PODS meter cleanly without overlapping lower rows")
+	sc_pod.free()
+
+
 
 
 

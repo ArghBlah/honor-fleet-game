@@ -31,9 +31,11 @@ const ScenarioEditorOpsType = preload("res://scripts/scenarios/scenario_editor_o
 const VectorVfxType = preload("res://scripts/ui/vector_vfx.gd")            # Build 104
 const TacticalAudioType = preload("res://scripts/audio/tactical_audio.gd") # Build 107
 const BeamOpsType = preload("res://scripts/combat/beam_ops.gd")            # Build 107
+const PodOpsType = preload("res://scripts/combat/pod_ops.gd")              # Build 120
 const StrategicStateType = preload("res://scripts/strategic/strategic_state.gd")   # Build 108/109
 const StrategicMapUIType = preload("res://scripts/strategic/strategic_map_ui.gd")  # Build 108/109
-const BuResType = preload("res://scripts/strategic/bures_system.gd")               # Build 109
+const BuResType = preload("res://scripts/strategic/bures_system.gd")
+const MinorPolitiesType = preload("res://scripts/strategic/minor_polities.gd")               # Build 109
 const FleetSyncType = preload("res://scripts/strategic/fleet_sync.gd")             # Build 111
 const ShipDesignerType = preload("res://scripts/strategic/ship_designer.gd")       # Build 111
 const MainMenuOverlayType = preload("res://scripts/ui/main_menu_overlay.gd")       # Build 108
@@ -93,6 +95,7 @@ var scenario_editor: ScenarioEditorOpsType
 var vector_vfx: VectorVfxType
 var tactical_audio: TacticalAudioType
 var beam_ops: BeamOpsType
+var pod_ops: PodOpsType
 var bloom_check: CheckBox
 var warp_grid_check: CheckBox
 var audio_check: CheckBox
@@ -119,6 +122,8 @@ var deploy_side_tools: Dictionary = {}
 const FALCON_PATH := "res://data/rmn/falcon_pilot.json"
 const APOLLO_PATH := "res://data/rmn/apollo_pilot.json"
 const CHANSON_PATH := "res://data/rmn/chanson_pilot.json"
+const MEDUSA_SDP_PATH := "res://data/rmn/medusa_sdp_pilot.json"
+const ROLAND_DDP_PATH := "res://data/rmn/roland_ddp_pilot.json"
 const ECM_CSV := "res://data/rules/ecm_kill_table.csv"
 const ACTIVE_CSV := "res://data/rules/active_defense_table.csv"
 
@@ -168,7 +173,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "118"
+const BUILD_LABEL := "120"
 const SPEED_CHOICES := [1.0, 2.0, 4.0, 8.0]  # Build 93: execution speed multipliers
 const LINK_MAX_COORD_S := 8.0                # Build 93: light-speed comms limit (80 hexes) to join a linked salvo
 const LINK_RV_LEAD := 12.0                   # Build 93: rendezvous point distance ahead of frontmost ship
@@ -328,10 +333,15 @@ var known_enemy_ships := {}       # Build 93: enemy ship ids already spotted thi
 var next_link_id := 1             # Build 93: linked salvo rendezvous group id
 var link_groups := {}             # Build 93: link_id -> {rv, target_id, expected, arrived_at, merged, ballistic, activation_delay}
 var map_hover := Vector2(-9999, -9999)   # mouse position over the map, for hover labels
-var options_missile_row: HBoxContainer
-var options_defense_row: HBoxContainer
+var options_missile_row: Container
+var options_defense_row: Container
 var campaign_panel: PanelContainer
-var campaign_row: HBoxContainer
+var campaign_row: Container
+var options_btn: Button
+var options_tab_pages: Array = []
+var options_tab_btns: Array = []
+var options_tab_hint: Label
+var options_active_tab: int = 0
 var control_groups: Dictionary = {}       # group number -> ship keys, kept for the whole battle
 var group_chips: Array[Button] = []
 var timeline_strip: Control
@@ -393,6 +403,10 @@ var last_mid_world := Vector2.ZERO
 var last_mid_screen := Vector2.ZERO
 var probe_check: CheckBox
 var missile_type_option: OptionButton   # Build 99 (Option B): Standard / Extended / Stealth / EW / Probe
+var pod_box: HBoxContainer              # Build 120: compact PODS controls (visible only on Pod-Layer ships)
+var pod_spin: SpinBox
+var pod_roll_btn: Button
+var _pod_ui_ship_id: String = ""
 var overthrust_check: CheckBox          # Build 99 (Option C): Engineer Emergency Overthrust
 var drive_prio_check: CheckBox          # Build 99 (Option C): Engineer Priority Impeller Repair
 var carryover_check: CheckBox           # Build 99 (Option C): Queue maneuver for next cycle (+10s)
@@ -526,7 +540,7 @@ var launch_spin: SpinBox
 var launch_spin_auto_full := true   # Build 94: keep salvo spinner at full ready capacity unless player picks a lower count
 var launch_spin_user_val := 0       # Build 94: last player-chosen salvo count (survives temporary 0-capacity after queuing)
 var launch_btn: Button
-var advanced_row: HBoxContainer
+var advanced_row: Container
 var advanced_panel: PanelContainer
 var commit_btn: Button
 var log_box: RichTextLabel
@@ -684,6 +698,7 @@ func _ready() -> void:
 	vector_vfx = VectorVfxType.new(self)
 	tactical_audio = TacticalAudioType.new(self)
 	beam_ops = BeamOpsType.new(self)
+	pod_ops = PodOpsType.new(self)
 	damage_rng.randomize()
 	randomize()
 	set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -896,6 +911,10 @@ func _new_game() -> void:
 	fx_ring_cursor = 0
 	if vector_vfx != null:
 		vector_vfx.reset()
+	if pod_ops != null:
+		pod_ops.reset()
+		for s in fleet:
+			pod_ops.init_ship_pods(s, s.get("data", {}))
 	flash = []
 	battle_end_pending = false
 	contact_manager.reset()
@@ -996,6 +1015,12 @@ func _new_game() -> void:
 		strike_btn.text = "Strike colors..."
 		off_bore_check.button_pressed = false
 		wait_arc_check.button_pressed = true
+	if options_btn != null:
+		options_btn.set_pressed_no_signal(false)
+	if advanced_panel != null:
+		advanced_panel.visible = false
+	if options_frame != null:
+		options_frame.visible = false
 	activation_spin.value = 10.0
 	if sync_mode_option != null:
 		sync_mode_option.select(0)
@@ -1066,7 +1091,7 @@ func _icon(icon_name: String) -> ImageTexture:
 
 
 # One labelled compartment of the command bar: a small coloured caption, then its controls.
-func _compartment(parent: HBoxContainer, caption: String, color: Color) -> HBoxContainer:
+func _compartment(parent: Container, caption: String, color: Color) -> HBoxContainer:
 	var inner := HBoxContainer.new()
 	inner.add_theme_constant_override("separation", 4)
 	var cap := Label.new()
@@ -1080,8 +1105,78 @@ func _compartment(parent: HBoxContainer, caption: String, color: Color) -> HBoxC
 	if style != null:
 		style.border_color = Color(color, 0.4)
 		style.border_width_left = 3
+		style.content_margin_left = 6.0
+		style.content_margin_right = 6.0
+		style.content_margin_top = 3.0
+		style.content_margin_bottom = 3.0
 	parent.add_child(box)
 	return inner
+
+
+# Build 119: full-width wrapping compartment for the compact tabbed WEAPONS OPTIONS drawer.
+func _compartment_flow(parent: Container, caption: String, color: Color) -> HFlowContainer:
+	var wrap := VBoxContainer.new()
+	wrap.add_theme_constant_override("separation", 4)
+	wrap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var cap := Label.new()
+	cap.text = caption
+	cap.add_theme_color_override("font_color", Color(color, 0.88))
+	cap.add_theme_font_size_override("font_size", 11)
+	wrap.add_child(cap)
+	var inner := HFlowContainer.new()
+	inner.add_theme_constant_override("h_separation", 8)
+	inner.add_theme_constant_override("v_separation", 4)
+	inner.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	wrap.add_child(inner)
+	var box := _section_panel(wrap, Color(0, 0, 0, 0))
+	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var style := box.get_theme_stylebox("panel") as StyleBoxFlat
+	if style != null:
+		style.border_color = Color(color, 0.4)
+		style.border_width_left = 3
+		style.content_margin_left = 8.0
+		style.content_margin_right = 8.0
+		style.content_margin_top = 4.0
+		style.content_margin_bottom = 4.0
+	parent.add_child(box)
+	return inner
+
+
+func _style_options_tab_btn(btn: Button, active: bool, accent: Color) -> void:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(accent.r * 0.22, accent.g * 0.22, accent.b * 0.22, 0.92) if active else Color(0.06, 0.09, 0.14, 0.85)
+	sb.border_color = Color(accent, 0.95) if active else Color(0.24, 0.34, 0.44, 0.65)
+	sb.set_border_width_all(1)
+	sb.border_width_bottom = 2 if active else 1
+	sb.set_corner_radius_all(3)
+	sb.content_margin_left = 10.0
+	sb.content_margin_right = 10.0
+	sb.content_margin_top = 4.0
+	sb.content_margin_bottom = 4.0
+	for state_key in ["normal", "hover", "pressed", "focus"]:
+		btn.add_theme_stylebox_override(state_key, sb)
+	btn.add_theme_color_override("font_color", accent if active else Color(0.74, 0.82, 0.9))
+	btn.add_theme_color_override("font_hover_color", accent if active else Color(0.92, 0.96, 1.0))
+
+
+func _select_options_tab(idx: int) -> void:
+	if options_tab_pages.is_empty():
+		return
+	options_active_tab = clampi(idx, 0, options_tab_pages.size() - 1)
+	var accents: Array[Color] = [CMD_WEAPONS_COL, CMD_DEFENSE_COL, Color(0.55, 0.88, 1.0)]
+	var hints: Array[String] = [
+		"Missile settings apply to the next salvo you queue.",
+		"Countermissile and escort point-defense settings apply to the selected ship or formation.",
+		"Standing ship orders, engineering abilities, and display/audio toggles.",
+	]
+	for i in range(options_tab_pages.size()):
+		var page: Control = options_tab_pages[i]
+		page.visible = (i == options_active_tab)
+		if i < options_tab_btns.size():
+			var tb: Button = options_tab_btns[i]
+			_style_options_tab_btn(tb, i == options_active_tab, accents[mini(i, accents.size() - 1)])
+	if options_tab_hint != null and options_active_tab < hints.size():
+		options_tab_hint.text = hints[options_active_tab]
 
 
 func _style_cmd(btn: Button, icon_name: String, color: Color) -> void:
@@ -1133,7 +1228,7 @@ func _style_check(cb: CheckBox, icon_name: String, color: Color) -> void:
 
 
 # Build 78: a small icon and caption in front of a number box in the options drawer.
-func _option_caption(parent: HBoxContainer, icon_name: String, text: String, color: Color, tip: String) -> void:
+func _option_caption(parent: Container, icon_name: String, text: String, color: Color, tip: String) -> void:
 	var pair := HBoxContainer.new()
 	pair.add_theme_constant_override("separation", 4)
 	pair.tooltip_text = tip
@@ -1152,6 +1247,16 @@ func _option_caption(parent: HBoxContainer, icon_name: String, text: String, col
 	label.mouse_filter = Control.MOUSE_FILTER_PASS
 	pair.add_child(label)
 	parent.add_child(pair)
+
+
+# Build 119: keep an option's icon+caption glued to its control when wrapping inside an HFlowContainer.
+func _option_item(parent: Container, icon_name: String, text: String, color: Color, ctrl: Control) -> HBoxContainer:
+	var group := HBoxContainer.new()
+	group.add_theme_constant_override("separation", 5)
+	_option_caption(group, icon_name, text, color, ctrl.tooltip_text)
+	group.add_child(ctrl)
+	parent.add_child(group)
+	return group
 
 
 func _section_panel(content: Control, tint: Color, filled: bool = false) -> PanelContainer:
@@ -1173,16 +1278,16 @@ func _section_panel(content: Control, tint: Color, filled: bool = false) -> Pane
 
 func _build_ui() -> void:
 	var panel := VBoxContainer.new()
-	# Shrink to the widest row, so the sections only cover the controls and not the rest of the screen.
+	# Build 119: clamp strictly across viewport width so command rows wrap inside 1920x1080 at 100%-145% scale.
 	panel.anchor_left = 0.0
-	panel.anchor_right = 0.0
+	panel.anchor_right = 1.0
 	panel.anchor_top = 1.0
 	panel.anchor_bottom = 1.0
-	panel.offset_left = 0.0
-	panel.offset_right = 0.0
-	panel.offset_top = -PANEL_H - 6.0
-	panel.offset_bottom = -6.0
-	panel.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	panel.offset_left = 8.0
+	panel.offset_right = -8.0
+	panel.offset_top = -PANEL_H - 46.0
+	panel.offset_bottom = -46.0
+	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	# Rows sit on the bottom edge, so rows that hide (incoming, replay) leave no gap.
 	panel.alignment = BoxContainer.ALIGNMENT_END
 	# Build 82: the panel's own box (PANEL_H tall) no longer catches clicks; only its visible rows do.
@@ -1192,66 +1297,93 @@ func _build_ui() -> void:
 
 
 	estimate_strip = ReadoutStripType.new()
+	estimate_strip.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	estimate_strip.clip_contents = true
 	panel.add_child(estimate_strip)
 
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 6)
+	var row := HFlowContainer.new()
+	row.add_theme_constant_override("h_separation", 6)
+	row.add_theme_constant_override("v_separation", 4)
+	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	panel.add_child(row)
-	# Build 67: the command bar is split into labelled compartments with icons (section 3, UI).
-	# Line 1: weapons, sensors, turn. Line 2 (added further down): groups, ship, formation.
+	# Build 67/119: command bar split into labelled compartments; HFlowContainer wraps cleanly at 130%-145% scale.
 	var weapons := _compartment(row, "WEAPONS", CMD_WEAPONS_COL)
 	var sensors := _compartment(row, "SENSORS", CMD_SENSORS_COL)
 	var turn_box := _compartment(row, "TURN", CMD_TURN_COL)
-	var line2 := HBoxContainer.new()
-	line2.add_theme_constant_override("separation", 6)
+	var line2 := HFlowContainer.new()
+	line2.add_theme_constant_override("h_separation", 6)
+	line2.add_theme_constant_override("v_separation", 4)
+	line2.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	line2.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var groups_box := _compartment(line2, "GROUPS", CMD_GROUPS_COL)
+	groups_box.add_theme_constant_override("separation", 3)
 	var ship_box := _compartment(line2, "SHIP", CMD_SHIP_COL)
 	var form_box := _compartment(line2, "FORMATION", CMD_FORM_COL)
-	# Options drawer: hidden until the Options button is pressed. Build 78: the same look as the
-	# command bar: a header, then labelled compartments with icons (missiles in the weapons colour,
-	# defense in amber). Campaign buttons live in their own small menu.
+	# Build 119: compact 3-tab WEAPONS OPTIONS drawer (max ~700px wide, zero horizontal overflow).
 	var options_box := VBoxContainer.new()
 	options_box.add_theme_constant_override("separation", 6)
+	options_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var opt_header := HBoxContainer.new()
-	opt_header.add_theme_constant_override("separation", 8)
-	var opt_title_icon := TextureRect.new()
-	opt_title_icon.texture = _icon("options")
-	opt_title_icon.modulate = CMD_WEAPONS_COL
-	opt_title_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	opt_title_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	opt_title_icon.custom_minimum_size = Vector2(CMD_ICON_PX, CMD_ICON_PX)
-	opt_title_icon.queue_free()   # Build 79: the frame's title bar names the panel now
-	var opt_title := Label.new()
-	opt_title.text = "WEAPONS OPTIONS"
-	opt_title.add_theme_color_override("font_color", CMD_WEAPONS_COL)
-	opt_title.add_theme_font_size_override("font_size", 13)
-	opt_title.queue_free()
-	var opt_hint := Label.new()
-	opt_hint.text = "Missile settings apply to the next salvo you queue. Defense settings apply to the selected ship or formation."
-	opt_hint.add_theme_color_override("font_color", Color(0.62, 0.7, 0.78))
-	opt_hint.add_theme_font_size_override("font_size", 11)
-	opt_hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	opt_header.add_child(opt_hint)
+	opt_header.add_theme_constant_override("separation", 6)
+	opt_header.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	options_tab_btns = []
+	options_tab_pages = []
+	var tab_titles: Array[String] = ["Missile Fire", "Defenses & Escort", "Orders & Visuals"]
+	for ti in range(tab_titles.size()):
+		var tab_btn := Button.new()
+		tab_btn.text = tab_titles[ti]
+		tab_btn.focus_mode = Control.FOCUS_NONE
+		tab_btn.add_theme_font_size_override("font_size", 12)
+		tab_btn.pressed.connect(_select_options_tab.bind(ti))
+		opt_header.add_child(tab_btn)
+		options_tab_btns.append(tab_btn)
+	var opt_spacer := Control.new()
+	opt_spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	opt_header.add_child(opt_spacer)
 	var opt_close := Button.new()
 	opt_close.text = "×"
 	opt_close.flat = true
 	opt_close.tooltip_text = "Close the options (the Options button does the same)."
 	opt_header.add_child(opt_close)
 	options_box.add_child(opt_header)
-	options_missile_row = HBoxContainer.new()
-	options_missile_row.add_theme_constant_override("separation", 6)
-	options_defense_row = HBoxContainer.new()
-	options_defense_row.add_theme_constant_override("separation", 6)
-	options_box.add_child(options_missile_row)
-	options_box.add_child(options_defense_row)
-	var opt_launch := _compartment(options_missile_row, "LAUNCH", CMD_WEAPONS_COL)
-	var opt_timing := _compartment(options_missile_row, "TIMING", CMD_WEAPONS_COL)
-	var opt_fleet := _compartment(options_missile_row, "FLEET FIRE", CMD_WEAPONS_COL)
-	var opt_cms := _compartment(options_defense_row, "COUNTERMISSILES", CMD_DEFENSE_COL)
-	var opt_escort := _compartment(options_defense_row, "ESCORT", CMD_DEFENSE_COL)
-	var opt_auto := _compartment(options_defense_row, "AUTOMATION", CMD_DEFENSE_COL)
+	options_tab_hint = Label.new()
+	options_tab_hint.text = "Missile settings apply to the next salvo you queue."
+	options_tab_hint.add_theme_color_override("font_color", Color(0.62, 0.7, 0.78))
+	options_tab_hint.add_theme_font_size_override("font_size", 11)
+	options_tab_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	options_tab_hint.custom_minimum_size = Vector2(200.0, 0.0)
+	options_tab_hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	options_box.add_child(options_tab_hint)
+	# Tab 1: Missile Fire (LAUNCH + TIMING & FLEET FIRE in 2 compact rows).
+	var opt_tab_missile := VBoxContainer.new()
+	opt_tab_missile.add_theme_constant_override("separation", 6)
+	opt_tab_missile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	options_box.add_child(opt_tab_missile)
+	var opt_launch := _compartment_flow(opt_tab_missile, "LAUNCH", CMD_WEAPONS_COL)
+	var opt_timing := _compartment_flow(opt_tab_missile, "TIMING & FLEET FIRE", CMD_WEAPONS_COL)
+	var opt_fleet := opt_timing
+	options_missile_row = opt_timing
+	# Tab 2: Defenses & Escort (COUNTERMISSILES + ESCORT in 2 compact rows).
+	var opt_tab_defense := VBoxContainer.new()
+	opt_tab_defense.add_theme_constant_override("separation", 6)
+	opt_tab_defense.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	options_box.add_child(opt_tab_defense)
+	var opt_cms := _compartment_flow(opt_tab_defense, "COUNTERMISSILES", CMD_DEFENSE_COL)
+	var opt_escort := _compartment_flow(opt_tab_defense, "ESCORT", CMD_DEFENSE_COL)
+	options_defense_row = opt_cms
+	# Tab 3: Orders & Visuals (AUTOMATION on row 1, SHIP & VISUALS on row 2).
+	var opt_tab_orders := VBoxContainer.new()
+	opt_tab_orders.add_theme_constant_override("separation", 6)
+	opt_tab_orders.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	options_box.add_child(opt_tab_orders)
+	var opt_auto := _compartment_flow(opt_tab_orders, "AUTOMATION", CMD_DEFENSE_COL)
+	var opt_ship_vis := _compartment_flow(opt_tab_orders, "SHIP & VISUALS", CMD_DEFENSE_COL)
+	options_tab_pages = [opt_tab_missile, opt_tab_defense, opt_tab_orders]
+	_select_options_tab(0)
 	advanced_row = opt_launch
 	advanced_panel = _section_panel(options_box, Color(0.04, 0.07, 0.11, 0.95), true)
+	advanced_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var drawer_style := advanced_panel.get_theme_stylebox("panel") as StyleBoxFlat
 	if drawer_style != null:
 		drawer_style.border_color = Color(CMD_WEAPONS_COL, 0.55)
@@ -1271,7 +1403,7 @@ func _build_ui() -> void:
 	thrust_slider.min_value = 0
 	thrust_slider.max_value = 100
 	thrust_slider.step = 1
-	thrust_slider.custom_minimum_size = Vector2(180, 0)
+	thrust_slider.custom_minimum_size = Vector2(150, 0)
 	_style_slider(thrust_slider)
 	thrust_slider.value_changed.connect(_on_thrust_changed)
 	thrust_slider.tooltip_text = "Planned thrust. When the ship is coasting (after a broadside), moving this restarts the drive."
@@ -1344,8 +1476,7 @@ func _build_ui() -> void:
 	spread_spin.value = round(FIRE_SPREAD_SHARE * 100.0)
 	spread_spin.suffix = "%"
 	spread_spin.tooltip_text = "When a linked group fires together (Fire or Manual Fire), it spreads its missiles so each target gets about enough to destroy it, aiming to destroy at least this share of the enemy ships it can see.\nYour chosen target is always engaged first. A target too tough for one ship takes as many ships as it needs; one the whole group can't destroy takes everyone.\n0% = everyone fires on the chosen target."
-	_option_caption(opt_fleet, "spread", "Spread fire", CMD_WEAPONS_COL, spread_spin.tooltip_text)
-	opt_fleet.add_child(spread_spin)
+	_option_item(opt_fleet, "spread", "Spread fire", CMD_WEAPONS_COL, spread_spin)
 
 	cm_reserve_spin = SpinBox.new()
 	cm_reserve_spin.min_value = 0
@@ -1356,8 +1487,7 @@ func _build_ui() -> void:
 		for ship in _posture_ships():
 			ship["cm_reserve"] = int(v)
 	)
-	_option_caption(opt_cms, "reserve", "Reserve", CMD_DEFENSE_COL, cm_reserve_spin.tooltip_text)
-	opt_cms.add_child(cm_reserve_spin)
+	_option_item(opt_cms, "reserve", "Reserve", CMD_DEFENSE_COL, cm_reserve_spin)
 	cm_cover_check = CheckBox.new()
 	cm_cover_check.text = "Cover escorts"
 	cm_cover_check.tooltip_text = "Automatic countermissiles also engage salvos aimed at the other friendly ship, not just this one."
@@ -1387,8 +1517,7 @@ func _build_ui() -> void:
 			ship["escort_pd_reserve"] = int(v)
 		_update_info()
 	)
-	_option_caption(opt_escort, "reserve", "Hold PD", CMD_DEFENSE_COL, escort_pd_reserve_spin.tooltip_text)
-	opt_escort.add_child(escort_pd_reserve_spin)
+	_option_item(opt_escort, "reserve", "Hold PD", CMD_DEFENSE_COL, escort_pd_reserve_spin)
 	escort_pd_cap_spin = SpinBox.new()
 	escort_pd_cap_spin.min_value = 0
 	escort_pd_cap_spin.max_value = 20
@@ -1398,8 +1527,7 @@ func _build_ui() -> void:
 		for ship in _posture_ships():
 			ship["escort_pd_cap"] = int(v)
 	)
-	_option_caption(opt_escort, "escort", "Max donate", CMD_DEFENSE_COL, escort_pd_cap_spin.tooltip_text)
-	opt_escort.add_child(escort_pd_cap_spin)
+	_option_item(opt_escort, "escort", "Max donate", CMD_DEFENSE_COL, escort_pd_cap_spin)
 	auto_wedge_option = OptionButton.new()
 	for aw_lbl in ["Manual", "Aggressive", "Balanced", "Cautious"]:
 		auto_wedge_option.add_item(aw_lbl)
@@ -1408,8 +1536,7 @@ func _build_ui() -> void:
 	auto_wedge_option.item_selected.connect(func(idx: int) -> void:
 		_set_auto_wedge(str(["manual", "aggressive", "balanced", "cautious"][clampi(idx, 0, 3)]))
 	)
-	_option_caption(opt_auto, "wedge_level", "Auto-wedge", CMD_DEFENSE_COL, auto_wedge_option.tooltip_text)
-	opt_auto.add_child(auto_wedge_option)
+	_option_item(opt_auto, "wedge_level", "Auto-wedge", CMD_DEFENSE_COL, auto_wedge_option)
 	standing_order_option = OptionButton.new()
 	for so_lbl in ["Manual", "Engage", "Screen flag", "Stand off"]:
 		standing_order_option.add_item(so_lbl)
@@ -1418,8 +1545,7 @@ func _build_ui() -> void:
 	standing_order_option.item_selected.connect(func(idx: int) -> void:
 		_set_standing_order(str(["none", "engage", "screen", "standoff"][clampi(idx, 0, 3)]))
 	)
-	_option_caption(opt_auto, "broadside", "Order", CMD_DEFENSE_COL, standing_order_option.tooltip_text)
-	opt_auto.add_child(standing_order_option)
+	_option_item(opt_auto, "broadside", "Order", CMD_DEFENSE_COL, standing_order_option)
 	standing_posture_option = OptionButton.new()
 	for sp_lbl in ["Aggressive", "Balanced", "Cautious"]:
 		standing_posture_option.add_item(sp_lbl)
@@ -1432,7 +1558,7 @@ func _build_ui() -> void:
 			ship["standing_posture"] = p
 		_update_info()
 	)
-	opt_auto.add_child(standing_posture_option)
+	_option_item(opt_auto, "reserve", "Posture", CMD_DEFENSE_COL, standing_posture_option)
 	overthrust_check = CheckBox.new()
 	overthrust_check.text = "Overthrust"
 	overthrust_check.tooltip_text = "Engineer ability: +25%%..+50%% top speed & accel for this cycle (by ENG grade), with a 5%%..30%% impeller burnout check at cycle end."
@@ -1442,7 +1568,7 @@ func _build_ui() -> void:
 		_update_status()
 	)
 	_style_check(overthrust_check, "broadside", CMD_DEFENSE_COL)
-	opt_auto.add_child(overthrust_check)
+	opt_ship_vis.add_child(overthrust_check)
 	drive_prio_check = CheckBox.new()
 	drive_prio_check.text = "Drive DC"
 	drive_prio_check.tooltip_text = "Engineer ability: prioritize impeller nodes in damage control (+2 to drive repair rolls, -1 to other repairs)."
@@ -1452,7 +1578,7 @@ func _build_ui() -> void:
 		_update_status()
 	)
 	_style_check(drive_prio_check, "reserve", CMD_DEFENSE_COL)
-	opt_auto.add_child(drive_prio_check)
+	opt_ship_vis.add_child(drive_prio_check)
 	bloom_check = CheckBox.new()
 	bloom_check.text = "Neon Glow"
 	bloom_check.button_pressed = true
@@ -1462,7 +1588,7 @@ func _build_ui() -> void:
 			vector_vfx.set_bloom_enabled(on)
 	)
 	_style_check(bloom_check, "broadside", CMD_DEFENSE_COL)
-	opt_auto.add_child(bloom_check)
+	opt_ship_vis.add_child(bloom_check)
 	warp_grid_check = CheckBox.new()
 	warp_grid_check.text = "Warp Grid"
 	warp_grid_check.button_pressed = true
@@ -1472,7 +1598,9 @@ func _build_ui() -> void:
 			vector_vfx.set_warp_grid_enabled(on)
 	)
 	_style_check(warp_grid_check, "reserve", CMD_DEFENSE_COL)
-	opt_auto.add_child(warp_grid_check)
+	opt_ship_vis.add_child(warp_grid_check)
+	var sfx_pair := HBoxContainer.new()
+	sfx_pair.add_theme_constant_override("separation", 5)
 	audio_check = CheckBox.new()
 	audio_check.text = "SFX"
 	audio_check.button_pressed = true
@@ -1482,7 +1610,7 @@ func _build_ui() -> void:
 			tactical_audio.set_enabled(on)
 	)
 	_style_check(audio_check, "broadside", CMD_DEFENSE_COL)
-	opt_auto.add_child(audio_check)
+	sfx_pair.add_child(audio_check)
 	audio_vol_slider = HSlider.new()
 	audio_vol_slider.min_value = 0.0
 	audio_vol_slider.max_value = 100.0
@@ -1495,7 +1623,8 @@ func _build_ui() -> void:
 		if tactical_audio != null:
 			tactical_audio.set_master_volume(v / 100.0)
 	)
-	opt_auto.add_child(audio_vol_slider)
+	sfx_pair.add_child(audio_vol_slider)
+	opt_ship_vis.add_child(sfx_pair)
 
 	activation_spin = SpinBox.new()
 	activation_spin.min_value = 0.5
@@ -1504,8 +1633,7 @@ func _build_ui() -> void:
 	activation_spin.value = 10.0
 	activation_spin.suffix = " s"
 	activation_spin.tooltip_text = "Ballistic coast: how long the salvo drifts inert before its drive lights."
-	_option_caption(opt_timing, "timer", "Activate after", CMD_WEAPONS_COL, activation_spin.tooltip_text)
-	opt_timing.add_child(activation_spin)
+	_option_item(opt_timing, "timer", "Activate after", CMD_WEAPONS_COL, activation_spin)
 
 	sync_mode_option = OptionButton.new()
 	sync_mode_option.add_icon_item(_icon("sync"), "Sync launch")
@@ -1523,8 +1651,7 @@ func _build_ui() -> void:
 	impact_delay_spin.suffix = " s"
 	impact_delay_spin.tooltip_text = "Sync impact: linked salvos time their launches to arrive together this long after the marked time."
 	impact_delay_spin.value_changed.connect(func(_value: float) -> void: _update_status())
-	_option_caption(opt_timing, "sync", "Impact after", CMD_WEAPONS_COL, impact_delay_spin.tooltip_text)
-	opt_timing.add_child(impact_delay_spin)
+	_option_item(opt_timing, "sync", "Impact after", CMD_WEAPONS_COL, impact_delay_spin)
 
 	launch_btn = Button.new()
 	launch_btn.text = "Fire"
@@ -1533,18 +1660,48 @@ func _build_ui() -> void:
 	launch_btn.pressed.connect(_on_launch)
 	weapons.add_child(launch_btn)
 
-	var options_btn := Button.new()
+	pod_box = HBoxContainer.new()
+	pod_box.add_theme_constant_override("separation", 4)
+	pod_box.visible = false
+	pod_spin = SpinBox.new()
+	pod_spin.min_value = 1
+	pod_spin.max_value = 10
+	pod_spin.value = 10
+	pod_spin.suffix = " pods"
+	pod_spin.tooltip_text = "Number of missile pods to roll (10 missiles/pod)."
+	pod_spin.value_changed.connect(func(_v: float) -> void: _refresh_pod_controls())
+	pod_box.add_child(pod_spin)
+	pod_roll_btn = Button.new()
+	pod_roll_btn.text = "Roll Pods"
+	_style_cmd(pod_roll_btn, "salvo", CMD_WEAPONS_COL)
+	pod_roll_btn.tooltip_text = "Roll pods (10 missiles/pod) — stack waves with delayed Activate time for simultaneous barrages!"
+	pod_roll_btn.pressed.connect(_on_roll_pods_pressed)
+	pod_box.add_child(pod_roll_btn)
+	weapons.add_child(pod_box)
+
+	options_btn = Button.new()
+	options_btn.text = "Options"
 	options_btn.toggle_mode = true
 	_style_cmd(options_btn, "options", CMD_WEAPONS_COL)
-	options_btn.tooltip_text = "Missile and defense options: ballistic coast, off-bore tubes, waiting for tubes to bear, timing, CM reserve, escorts."
+	options_btn.tooltip_text = "Toggle Weapons, Defense & Ship AI Options Drawer"
 	options_btn.toggled.connect(func(on: bool) -> void:
 		advanced_panel.visible = on
+		if options_frame != null:
+			options_frame.visible = on
+			if on:
+				options_frame.minimized = false
+				_layout_tactical_hud()
+				options_frame.move_to_front()
 	)
 	opt_close.pressed.connect(func() -> void: options_btn.button_pressed = false)
 
 	# Campaign menu: a small popover (above the command bar, on the right) for the battle and
 	# campaign buttons, so they don't crowd the Options drawer.
-	campaign_row = HBoxContainer.new()
+	var camp_flow := HFlowContainer.new()
+	camp_flow.add_theme_constant_override("h_separation", 6)
+	camp_flow.add_theme_constant_override("v_separation", 4)
+	camp_flow.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	campaign_row = camp_flow
 	campaign_row.add_child(_group_heading("CAMPAIGN", Color(0.85, 0.75, 1.0)))
 	campaign_panel = _section_panel(campaign_row, Color(0.12, 0.1, 0.2, 0.95), true)
 	campaign_panel.visible = false
@@ -1553,7 +1710,7 @@ func _build_ui() -> void:
 	campaign_panel.anchor_top = 1.0
 	campaign_panel.anchor_bottom = 1.0
 	campaign_panel.offset_right = -10.0
-	campaign_panel.offset_left = -10.0
+	campaign_panel.offset_left = -970.0
 	campaign_panel.offset_top = -PANEL_H - 6.0
 	campaign_panel.offset_bottom = -PANEL_H - 6.0
 	campaign_panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
@@ -1565,6 +1722,8 @@ func _build_ui() -> void:
 	campaign_btn.tooltip_text = "Campaign: deploy, new game, strike colors, demand surrender, drydock, wardroom and campaign reset."
 	campaign_btn.toggled.connect(func(on: bool) -> void:
 		campaign_panel.visible = on
+		if on:
+			_layout_tactical_hud()
 	)
 
 	wedge_option = OptionButton.new()
@@ -1787,10 +1946,12 @@ func _build_ui() -> void:
 	strategic_return_btn.anchor_right = 0.5
 	strategic_return_btn.anchor_top = 0.0
 	strategic_return_btn.anchor_bottom = 0.0
-	strategic_return_btn.offset_left = -155.0
-	strategic_return_btn.offset_right = 155.0
-	strategic_return_btn.offset_top = 8.0
-	strategic_return_btn.offset_bottom = 42.0
+	strategic_return_btn.offset_left = 276.0
+	strategic_return_btn.offset_right = 466.0
+	strategic_return_btn.offset_top = 14.0
+	strategic_return_btn.offset_bottom = 48.0
+	strategic_return_btn.clip_text = true
+	strategic_return_btn.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	strategic_return_btn.add_theme_color_override("font_color", Color(0.45, 1.0, 0.68))
 	strategic_return_btn.visible = false
 	strategic_return_btn.pressed.connect(_finish_strategic_battle)
@@ -1849,10 +2010,14 @@ func _build_ui() -> void:
 		if strategic_return_btn != null:
 			strategic_return_btn.visible = true
 			move_child(strategic_return_btn, get_child_count() - 1)
+			_layout_tactical_hud()
 	)
 	sr_btns.add_child(sr_review)
 
-	var row3 := HBoxContainer.new()
+	var row3 := HFlowContainer.new()
+	row3.add_theme_constant_override("h_separation", 8)
+	row3.add_theme_constant_override("v_separation", 4)
+	row3.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var groups_row := groups_box
 	for n in range(1, 10):
 		# Each group is a chip with its small lead button tucked against it.
@@ -1860,7 +2025,7 @@ func _build_ui() -> void:
 		pair.add_theme_constant_override("separation", 0)
 		var chip := Button.new()
 		chip.text = str(n)
-		chip.custom_minimum_size = Vector2(32, 0)
+		chip.custom_minimum_size = Vector2(22, 0)
 		chip.tooltip_text = "Control group %d. Ctrl/Cmd+%d assigns the selection, %d recalls it, Alt+%d or right-click clears it." % [n, n, n, n]
 		chip.pressed.connect(_recall_group.bind(n))
 		chip.gui_input.connect(_on_chip_input.bind(n))
@@ -1868,14 +2033,16 @@ func _build_ui() -> void:
 		group_chips.append(chip)
 		var lead_btn := Button.new()
 		lead_btn.text = "L"
-		lead_btn.custom_minimum_size = Vector2(20, 0)
+		lead_btn.custom_minimum_size = Vector2(18, 0)
 		lead_btn.add_theme_font_size_override("font_size", 11)
 		lead_btn.tooltip_text = "Make the selected ship the lead of control group %d. Recalling the group selects its lead." % n
 		lead_btn.pressed.connect(_set_group_lead.bind(n))
 		pair.add_child(lead_btn)
 		groups_row.add_child(pair)
 	panel.add_child(line2)
-	panel.add_child(_section_panel(row3, Color(0.05, 0.08, 0.12, 0.92)))
+	var row3_panel := _section_panel(row3, Color(0.05, 0.08, 0.12, 0.92))
+	row3_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	panel.add_child(row3_panel)
 	# Build 77: wedge, CM posture, alert, formation, spacing, broadside and silent running moved to
 	# the ship menu (right-click one of your ships). The controls stay, hidden, holding the choices.
 	ship_box.get_parent().visible = false
@@ -1883,10 +2050,13 @@ func _build_ui() -> void:
 	silent_btn.visible = false
 	ship_menu_ops._build_ship_menu()
 
-	row3.add_child(t_label)
-	row3.add_child(thrust_slider)
+	var thrust_grp := HBoxContainer.new()
+	thrust_grp.add_theme_constant_override("separation", 5)
+	thrust_grp.add_child(t_label)
+	thrust_grp.add_child(thrust_slider)
 	throttle_label = Label.new()
-	row3.add_child(throttle_label)
+	thrust_grp.add_child(throttle_label)
+	row3.add_child(thrust_grp)
 	var tl := Label.new()
 	tl.text = "Time in turn:"
 
@@ -1919,36 +2089,42 @@ func _build_ui() -> void:
 	time_label = Label.new()
 	row3.add_child(time_label)
 
+	var maneuver_grp := HBoxContainer.new()
+	maneuver_grp.add_theme_constant_override("separation", 5)
 	maneuver_option = OptionButton.new()
 	for entry in MANEUVERS:
 		maneuver_option.add_item(str(entry[1]))
 	maneuver_option.tooltip_text = "A maneuver to queue on the time bar, at the time the slider shows. It applies to the selected ship, or to every ship in its formation."
-	row3.add_child(maneuver_option)
+	maneuver_grp.add_child(maneuver_option)
 	maneuver_btn = Button.new()
 	maneuver_btn.text = "+ Maneuver"
 	maneuver_btn.tooltip_text = "Add the chosen maneuver to the time bar at the slider time. Example: T+0 Broadside, T+4 salvo, T+6 Turn back, T+6 Resume thrust."
 	maneuver_btn.pressed.connect(_on_queue_maneuver)
-	row3.add_child(maneuver_btn)
+	maneuver_grp.add_child(maneuver_btn)
 	carryover_check = CheckBox.new()
 	carryover_check.text = "+10s Next"
 	carryover_check.tooltip_text = "Carryover: schedule this maneuver for the next cycle (T+10..T+20 s); it automatically shifts into next turn's timeline."
-	row3.add_child(carryover_check)
+	maneuver_grp.add_child(carryover_check)
+	row3.add_child(maneuver_grp)
 
+	var order_grp := HBoxContainer.new()
+	order_grp.add_theme_constant_override("separation", 5)
 	var clear_btn := Button.new()
 	clear_btn.text = "Clear"
 	clear_btn.tooltip_text = "Remove every queued order for this cycle."
 	clear_btn.pressed.connect(_on_clear_queue)
-	row3.add_child(clear_btn)
+	order_grp.add_child(clear_btn)
 
 	order_list = OptionButton.new()
-	order_list.custom_minimum_size = Vector2(180, 0)
+	order_list.custom_minimum_size = Vector2(160, 0)
 	order_list.tooltip_text = "Queued orders, in time order. Pick one and press Remove to take it off the time bar."
-	row3.add_child(order_list)
+	order_grp.add_child(order_list)
 	remove_order_btn = Button.new()
 	remove_order_btn.text = "Remove"
 	remove_order_btn.tooltip_text = "Remove the order picked in the list. Its tubes or countermissiles are freed for other orders."
 	remove_order_btn.pressed.connect(_on_remove_order)
-	row3.add_child(remove_order_btn)
+	order_grp.add_child(remove_order_btn)
+	row3.add_child(order_grp)
 
 	fleet_roster = FleetRosterType.new()
 	fleet_roster.custom_minimum_size = Vector2(ROSTER_W, 26.0 + 44.0 * 3.0 + 6.0 + 26.0)
@@ -2004,8 +2180,12 @@ func _build_ui() -> void:
 	_build_panel_frames()
 
 
-	var row2 := HBoxContainer.new()
+	var row2 := HFlowContainer.new()
+	row2.add_theme_constant_override("h_separation", 6)
+	row2.add_theme_constant_override("v_separation", 4)
+	row2.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	cm_section_panel = _section_panel(row2, Color(0.12, 0.09, 0.05, 0.92))
+	cm_section_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	panel.add_child(cm_section_panel)
 	var cm_header := Label.new()
 	cm_header.text = "INCOMING"
@@ -2013,16 +2193,18 @@ func _build_ui() -> void:
 	row2.add_child(cm_header)
 	selected_label = Label.new()
 	selected_label.text = "Select an incoming salvo."
-	selected_label.custom_minimum_size = Vector2(200, 0)
+	selected_label.custom_minimum_size = Vector2(180, 0)
 	row2.add_child(selected_label)
 	var next_btn := Button.new()
 	next_btn.text = "Next"
 	next_btn.tooltip_text = "Select the next incoming enemy salvo."
 	next_btn.pressed.connect(_select_next)
 	row2.add_child(next_btn)
+	var cm_launch_grp := HBoxContainer.new()
+	cm_launch_grp.add_theme_constant_override("separation", 5)
 	var cm_label := Label.new()
 	cm_label.text = "CM"
-	row2.add_child(cm_label)
+	cm_launch_grp.add_child(cm_label)
 	cm_spin = SpinBox.new()
 	cm_spin.min_value = 10
 	cm_spin.max_value = 100
@@ -2030,14 +2212,19 @@ func _build_ui() -> void:
 	cm_spin.value = 50
 	cm_spin.suffix = "%"
 	cm_spin.tooltip_text = "Percentage of the selected ship's surviving CM array committed to this incoming salvo."
-	row2.add_child(cm_spin)
+	cm_launch_grp.add_child(cm_spin)
 	cm_btn = Button.new()
 	cm_btn.text = "Queue CM"
 	cm_btn.pressed.connect(_on_launch_cm)
-	row2.add_child(cm_btn)
+	cm_launch_grp.add_child(cm_btn)
+	row2.add_child(cm_launch_grp)
 
-	var replay_row := HBoxContainer.new()
+	var replay_row := HFlowContainer.new()
+	replay_row.add_theme_constant_override("h_separation", 6)
+	replay_row.add_theme_constant_override("v_separation", 4)
+	replay_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	replay_section_panel = _section_panel(replay_row, Color(0.05, 0.07, 0.06, 0.92))
+	replay_section_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	panel.add_child(replay_section_panel)
 	replay_review_btn = Button.new()
 	replay_review_btn.text = "Replay"
@@ -2050,31 +2237,34 @@ func _build_ui() -> void:
 	replay_cycle_option.add_item("No cycles")
 	replay_cycle_option.disabled = true
 	replay_row.add_child(replay_cycle_option)
+	var replay_transport := HBoxContainer.new()
+	replay_transport.add_theme_constant_override("separation", 4)
 	replay_start_btn = Button.new()
 	replay_start_btn.text = "|<"
 	replay_start_btn.pressed.connect(func() -> void: _set_replay_time(0.0))
-	replay_row.add_child(replay_start_btn)
+	replay_transport.add_child(replay_start_btn)
 	replay_prev_btn = Button.new()
 	replay_prev_btn.text = "< Event"
 	replay_prev_btn.pressed.connect(_replay_previous_event)
-	replay_row.add_child(replay_prev_btn)
+	replay_transport.add_child(replay_prev_btn)
 	replay_play_btn = Button.new()
 	replay_play_btn.text = "Play"
 	replay_play_btn.pressed.connect(_toggle_replay_play)
-	replay_row.add_child(replay_play_btn)
+	replay_transport.add_child(replay_play_btn)
 	replay_next_btn = Button.new()
 	replay_next_btn.text = "Event >"
 	replay_next_btn.pressed.connect(_replay_next_event)
-	replay_row.add_child(replay_next_btn)
+	replay_transport.add_child(replay_next_btn)
 	replay_end_btn = Button.new()
 	replay_end_btn.text = ">|"
 	replay_end_btn.pressed.connect(func() -> void: _set_replay_time(CYCLE_SECONDS))
-	replay_row.add_child(replay_end_btn)
+	replay_transport.add_child(replay_end_btn)
+	replay_row.add_child(replay_transport)
 	replay_slider = HSlider.new()
 	replay_slider.min_value = 0.0
 	replay_slider.max_value = CYCLE_SECONDS
 	replay_slider.step = 0.05
-	replay_slider.custom_minimum_size = Vector2(260, 0)
+	replay_slider.custom_minimum_size = Vector2(200, 0)
 	_style_slider(replay_slider, Color(1.0, 0.72, 0.2, 0.55))
 	replay_slider.value_changed.connect(_on_replay_slider_changed)
 	replay_row.add_child(replay_slider)
@@ -2182,6 +2372,8 @@ func _build_ui() -> void:
 	copy_btn.pressed.connect(_on_copy_messages)
 	copy_btn.visible = false
 	add_child(copy_btn)
+	_layout_tactical_hud()
+	call_deferred("_layout_tactical_hud")
 
 
 func _is_safe_data_path(path: String, expected_suffix: String = "") -> bool:
@@ -2396,6 +2588,8 @@ func _make_ship(path: String, pos: Vector2, facing: float) -> Dictionary:
 		"wedge_target": "",      # where the helm is rolling the wedge to
 		"wedge_roll_left": 0.0,  # game seconds until the roll completes
 	}
+	if pod_ops != null:
+		pod_ops.init_ship_pods(ship, data)
 	return ship
 
 
@@ -3901,20 +4095,31 @@ func _on_time_changed(_v: float) -> void:
 	queue_redraw()
 
 
-# Build 82: height of the visible part of the bottom command panel (its rows, not its PANEL_H box).
+# Build 82/119: height of the visible bottom command panel + messages footer strip.
 func _cmd_panel_h() -> float:
 	if cmd_panel == null:
 		return PANEL_H
-	return clampf(cmd_panel.get_combined_minimum_size().y, 40.0, size.y * 0.6)
+	return clampf(cmd_panel.get_combined_minimum_size().y + absf(cmd_panel.offset_bottom), 46.0, size.y * 0.6)
 
 
-# Build 82: true when a map point is over one of the command panel's visible rows.
+# Build 82/119: true when a map point is over one of the command panel's visible controls or footer buttons.
 func _over_cmd_panel(p: Vector2) -> bool:
 	if cmd_panel == null:
 		return p.y > size.y - PANEL_H
 	var global_p: Vector2 = get_global_transform() * p
+	if msg_btn != null and msg_btn.is_visible_in_tree() and msg_btn.get_global_rect().has_point(global_p):
+		return true
+	if copy_btn != null and copy_btn.is_visible_in_tree() and copy_btn.get_global_rect().has_point(global_p):
+		return true
 	for child in cmd_panel.get_children():
-		if child is Control and (child as Control).is_visible_in_tree() and (child as Control).get_global_rect().has_point(global_p):
+		if not (child is Control) or not (child as Control).is_visible_in_tree():
+			continue
+		var ctrl: Control = child
+		if ctrl is HFlowContainer or ctrl is HBoxContainer:
+			for sub in ctrl.get_children():
+				if sub is Control and (sub as Control).is_visible_in_tree() and (sub as Control).get_global_rect().has_point(global_p):
+					return true
+		elif ctrl.get_global_rect().has_point(global_p):
 			return true
 	return false
 
@@ -4190,6 +4395,7 @@ func _on_launch_cm() -> void:
 func _on_messages_toggled(on: bool) -> void:
 	log_box.visible = on
 	copy_btn.visible = on
+	_layout_tactical_hud()
 
 
 # Mouse wheel and two-finger trackpad scrolling over the log scroll the log, never the map zoom.
@@ -4247,6 +4453,8 @@ func _on_commit() -> void:
 	withdraw_ops._check_player_changes()
 	withdraw_ops._ai_consider_withdraw()
 	enemy_fire_ops._ai_plan_all()
+	if pod_ops != null:
+		pod_ops.ai_plan_hostile_pods()
 	_fire_queued_pings()
 	strike_ops._send_queued_demand()
 	_ai_consider_satellite()
@@ -5089,10 +5297,164 @@ func _build_panel_frames() -> void:
 	add_child(card_frame)
 	card_frame.setup("cards", "SELECTED", Color(1.0, 0.78, 0.4), cards, Vector2(maxf(10.0, view.x - 354.0), 10.0), 344.0, [ship_card, salvo_card])
 	card_frame.max_auto_h = free_h
+	var opt_max_w: float = minf(700.0, maxf(320.0, view.x - 24.0))
 	options_frame = FloatingPanelType.new()
 	add_child(options_frame)
-	options_frame.setup("weapons_options", "WEAPONS OPTIONS", CMD_WEAPONS_COL, advanced_panel, Vector2(10.0, maxf(10.0, view.y - PANEL_H - 200.0)), 600.0, [advanced_panel])
-	options_frame.max_auto_h = free_h
+	options_frame.setup("weapons_options", "WEAPONS OPTIONS", CMD_WEAPONS_COL, advanced_panel, Vector2(10.0, maxf(10.0, view.y - PANEL_H - 220.0)), opt_max_w, [advanced_panel])
+	options_frame.max_auto_h = minf(free_h, 420.0)
+	if options_frame.size.x > opt_max_w + 40.0 or not options_frame.user_sized:
+		options_frame.size.x = opt_max_w
+		options_frame.user_sized = false
+	options_frame.visible = false
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_RESIZED:
+		_layout_tactical_hud()
+
+
+# Build 119: keep top bar, bottom command dock, footer, and floating frames strictly inside the viewport
+# with zero horizontal overflow across 100%-145% UI text scale.
+func _layout_tactical_hud() -> void:
+	var view: Vector2 = size
+	if view.x <= 0.0 or view.y <= 0.0:
+		view = get_viewport_rect().size
+	if view.x <= 0.0 or view.y <= 0.0:
+		return
+	var footer_h: float = 32.0
+	var msg_w: float = 120.0
+	var copy_w: float = 104.0
+	if msg_btn != null:
+		var m_min: Vector2 = msg_btn.get_combined_minimum_size()
+		msg_w = clampf(maxf(120.0, m_min.x + 14.0), 120.0, minf(220.0, view.x * 0.25))
+		footer_h = clampf(maxf(32.0, m_min.y + 4.0), 32.0, 48.0)
+		msg_btn.anchor_left = 1.0
+		msg_btn.anchor_right = 1.0
+		msg_btn.anchor_top = 1.0
+		msg_btn.anchor_bottom = 1.0
+		msg_btn.offset_right = -10.0
+		msg_btn.offset_left = -10.0 - msg_w
+		msg_btn.offset_bottom = -8.0
+		msg_btn.offset_top = -8.0 - footer_h
+	if copy_btn != null:
+		var c_min: Vector2 = copy_btn.get_combined_minimum_size()
+		copy_w = clampf(maxf(104.0, c_min.x + 14.0), 104.0, minf(190.0, view.x * 0.25))
+		copy_btn.anchor_left = 1.0
+		copy_btn.anchor_right = 1.0
+		copy_btn.anchor_top = 1.0
+		copy_btn.anchor_bottom = 1.0
+		copy_btn.offset_right = -10.0 - msg_w - 8.0
+		copy_btn.offset_left = copy_btn.offset_right - copy_w
+		copy_btn.offset_bottom = -8.0
+		copy_btn.offset_top = -8.0 - footer_h
+	if last_log_label != null:
+		var right_reserve: float = 10.0 + msg_w + (copy_w + 16.0 if (copy_btn != null and copy_btn.visible) else 12.0)
+		last_log_label.anchor_left = 0.0
+		last_log_label.anchor_right = 1.0
+		last_log_label.anchor_top = 1.0
+		last_log_label.anchor_bottom = 1.0
+		last_log_label.offset_left = 10.0
+		last_log_label.offset_right = -right_reserve
+		last_log_label.offset_bottom = -8.0
+		last_log_label.offset_top = -8.0 - footer_h
+	if log_box != null:
+		var log_w: float = minf(630.0, maxf(280.0, view.x - 20.0))
+		var log_h: float = minf(340.0, maxf(180.0, view.y - footer_h - 120.0))
+		log_box.anchor_left = 1.0
+		log_box.anchor_right = 1.0
+		log_box.anchor_top = 1.0
+		log_box.anchor_bottom = 1.0
+		log_box.offset_right = -10.0
+		log_box.offset_left = -10.0 - log_w
+		log_box.offset_bottom = -(footer_h + 16.0)
+		log_box.offset_top = -(footer_h + 16.0 + log_h)
+	var cmd_bottom_pad: float = footer_h + 14.0
+	if cmd_panel != null:
+		cmd_panel.anchor_left = 0.0
+		cmd_panel.anchor_right = 1.0
+		cmd_panel.anchor_top = 1.0
+		cmd_panel.anchor_bottom = 1.0
+		cmd_panel.offset_left = 8.0
+		cmd_panel.offset_right = -8.0
+		cmd_panel.offset_bottom = -cmd_bottom_pad
+		cmd_panel.offset_top = -(cmd_bottom_pad + maxf(PANEL_H, view.y * 0.45))
+	var cmd_h: float = _cmd_panel_h()
+	if campaign_panel != null:
+		var camp_w: float = minf(980.0, maxf(320.0, view.x - 20.0))
+		var camp_y: float = -cmd_h - 6.0
+		campaign_panel.anchor_left = 1.0
+		campaign_panel.anchor_right = 1.0
+		campaign_panel.anchor_top = 1.0
+		campaign_panel.anchor_bottom = 1.0
+		campaign_panel.offset_right = -10.0
+		campaign_panel.offset_left = -10.0 - camp_w
+		campaign_panel.offset_top = camp_y
+		campaign_panel.offset_bottom = camp_y
+	var tl_half_w: float = minf(260.0, maxf(180.0, view.x * 0.25))
+	if timeline_strip != null:
+		timeline_strip.anchor_left = 0.5
+		timeline_strip.anchor_right = 0.5
+		timeline_strip.offset_left = -tl_half_w
+		timeline_strip.offset_right = tl_half_w
+		timeline_strip.offset_top = 10.0
+		timeline_strip.offset_bottom = 80.0
+	if strategic_return_btn != null:
+		var s_min: Vector2 = strategic_return_btn.get_combined_minimum_size()
+		var btn_w: float = clampf(maxf(190.0, s_min.x + 16.0), 190.0, 310.0)
+		var btn_h: float = clampf(maxf(34.0, s_min.y + 4.0), 34.0, 48.0)
+		var right_guard: float = view.x - 364.0 if view.x >= 1280.0 else view.x - 16.0
+		if card_frame != null and card_frame.visible and card_frame.position.x > view.x * 0.5 + tl_half_w + 180.0:
+			right_guard = minf(right_guard, card_frame.position.x - 10.0)
+		var right_of_tl_x: float = view.x * 0.5 + tl_half_w + 16.0
+		strategic_return_btn.anchor_left = 0.5
+		strategic_return_btn.anchor_right = 0.5
+		strategic_return_btn.anchor_top = 0.0
+		strategic_return_btn.anchor_bottom = 0.0
+		if right_of_tl_x + btn_w <= right_guard:
+			strategic_return_btn.offset_left = tl_half_w + 16.0
+			strategic_return_btn.offset_right = tl_half_w + 16.0 + btn_w
+			strategic_return_btn.offset_top = 14.0
+			strategic_return_btn.offset_bottom = 14.0 + btn_h
+		elif right_of_tl_x + 180.0 <= right_guard:
+			var fit_w: float = right_guard - right_of_tl_x
+			strategic_return_btn.offset_left = tl_half_w + 16.0
+			strategic_return_btn.offset_right = tl_half_w + 16.0 + fit_w
+			strategic_return_btn.offset_top = 14.0
+			strategic_return_btn.offset_bottom = 14.0 + btn_h
+		else:
+			strategic_return_btn.offset_left = -btn_w * 0.5
+			strategic_return_btn.offset_right = btn_w * 0.5
+			strategic_return_btn.offset_top = 86.0
+			strategic_return_btn.offset_bottom = 86.0 + btn_h
+	var free_h: float = maxf(200.0, view.y - cmd_h - 60.0)
+	if roster_frame != null:
+		roster_frame.max_auto_h = free_h * 0.65
+		roster_frame.default_pos = Vector2(10.0, 46.0)
+		if roster_frame.position.x + roster_frame.size.x > view.x:
+			roster_frame.position.x = maxf(0.0, view.x - roster_frame.size.x)
+		if roster_frame.position.y > maxf(0.0, view.y - 40.0):
+			roster_frame.position.y = 46.0
+	if card_frame != null:
+		card_frame.max_auto_h = free_h
+		card_frame.default_pos = Vector2(maxf(10.0, view.x - 354.0), 10.0)
+		if card_frame.position.x + card_frame.size.x > view.x:
+			card_frame.position.x = maxf(0.0, view.x - card_frame.size.x)
+		if card_frame.position.y > maxf(0.0, view.y - 40.0):
+			card_frame.position.y = 10.0
+	if options_frame != null:
+		var opt_max_w: float = minf(700.0, maxf(320.0, view.x - 24.0))
+		options_frame.default_w = opt_max_w
+		options_frame.max_auto_h = minf(free_h, 420.0)
+		options_frame.default_pos = Vector2(10.0, maxf(10.0, view.y - cmd_h - 240.0))
+		if options_frame.size.x > opt_max_w + 40.0:
+			options_frame.size.x = opt_max_w
+			options_frame.user_sized = false
+		elif not options_frame.user_sized:
+			options_frame.size.x = opt_max_w
+		if options_frame.position.x + options_frame.size.x > view.x:
+			options_frame.position.x = maxf(8.0, view.x - options_frame.size.x - 8.0)
+		if options_frame.position.y + 40.0 > view.y - cmd_h:
+			options_frame.position.y = maxf(10.0, view.y - cmd_h - minf(options_frame.size.y, 260.0) - 8.0)
 
 
 # Clicking a roster row selects that ship, the same as clicking it on the map.
@@ -5149,6 +5511,11 @@ func _refresh_timeline() -> void:
 		if many and not giver.is_empty():
 			marker["ship_color"] = _ship_color(giver)
 		markers.append(marker)
+	if pod_ops != null:
+		var pod_marks: Array = pod_ops.timeline_markers(mine_id if many else "", launch_group)
+		for pm_item in pod_marks:
+			var pm: Dictionary = pm_item
+			markers.append(pm)
 	timeline_strip.set_state(float(time_slider.value), markers)
 	_refresh_order_list()
 
@@ -5182,14 +5549,29 @@ func _refresh_order_list() -> void:
 		keep_id = order_list.get_item_id(order_list.selected)
 	var sorted: Array = queue.duplicate()
 	sorted.sort_custom(func(a, b) -> bool: return float(a["t"]) < float(b["t"]) or (float(a["t"]) == float(b["t"]) and int(a.get("order_id", 0)) < int(b.get("order_id", 0))))
+	var pod_rolls: Array = []
+	if pod_ops != null:
+		for pr_item in pod_ops.queued_pod_rolls:
+			var pr: Dictionary = pr_item
+			if not bool(pr.get("fired", false)):
+				pod_rolls.append(pr)
 	order_list.clear()
-	if sorted.is_empty():
+	if sorted.is_empty() and pod_rolls.is_empty():
 		order_list.add_item("No orders queued", 0)
 		order_list.disabled = true
 		remove_order_btn.disabled = true
 		return
 	for item in sorted:
 		order_list.add_item(_order_text(item), int(item.get("order_id", 0)))
+	for pr_item in pod_rolls:
+		var pr: Dictionary = pr_item
+		var p_who: String = str(_ship(str(pr.get("ship_id", ""))).get("name", "?"))
+		var p_mt: String = MissileTypesType.short_tag(str(pr.get("missile_type", "standard")))
+		var p_lbl: String = "P#%d  T+%.1f  %s: roll %d %spods (ignite +%.1fs)" % [
+			int(pr.get("order_id", 0)), float(pr.get("roll_delay", 0.0)), p_who,
+			int(pr.get("count", 0)), (p_mt + " ") if p_mt != "" else "", float(pr.get("ignite_delay", 0.0))
+		]
+		order_list.add_item(p_lbl, -100000 - int(pr.get("order_id", 0)))
 	var pick := order_list.get_item_index(keep_id)
 	order_list.select(pick if pick >= 0 else order_list.item_count - 1)
 	order_list.disabled = replay_mode or state != "plan"
@@ -5197,9 +5579,18 @@ func _refresh_order_list() -> void:
 
 
 func _on_remove_order() -> void:
-	if state != "plan" or order_list == null or queue.is_empty() or order_list.selected < 0:
+	if state != "plan" or order_list == null or order_list.selected < 0:
 		return
 	var order_id := order_list.get_item_id(order_list.selected)
+	if order_id <= -100000 and pod_ops != null:
+		var removed_pod: Dictionary = pod_ops.cancel_pod_roll(-100000 - order_id)
+		if not removed_pod.is_empty():
+			_log("Removed queued pod roll P#%d (%d pods)." % [int(removed_pod.get("order_id", 0)), int(removed_pod.get("count", 0))])
+		_update_status()
+		queue_redraw()
+		return
+	if queue.is_empty():
+		return
 	for i in range(queue.size()):
 		var item: Dictionary = queue[i]
 		if int(item.get("order_id", 0)) == order_id:
@@ -7820,6 +8211,8 @@ func _step(dt: float) -> void:
 				_auto_wedge_ship(s, str(s["auto_wedge"]))
 	_step_cms(dt)
 	_step_missiles(dt)
+	if pod_ops != null:
+		pod_ops.step(dt, game_time)
 	tick_caches_valid = false
 	for cl in escape_pods:
 		for pod in cl["pods"]:
@@ -8376,6 +8769,9 @@ func _load_ship_catalog() -> void:
 			"points": int(data.get("point_value", 0)),
 			"launchers": launchers,
 			"hull": int(data.get("hull_boxes", 0)),
+			"pod_layer": bool(data.get("pod_layer", false)),
+			"pods_max": int(data.get("pods_max", 0)),
+			"pod_roll_rate": int(data.get("pod_roll_rate", 0)),
 			"detailed": _detailed_damage(data, str(path)),
 		})
 	ship_catalog.sort_custom(func(a, b) -> bool:
@@ -8623,7 +9019,8 @@ func _build_deploy_popup() -> void:
 			option.clip_text = true
 			option.add_item("— none —")
 			for ship_entry in ship_catalog:
-				option.add_item("%s  %s %s  %dt %dh %dp  %s" % [ship_entry["navy"], ship_entry["name"], ship_entry["type"], int(ship_entry["launchers"]), int(ship_entry["hull"]), int(ship_entry["points"]), "detailed" if bool(ship_entry["detailed"]) else "simple"])
+				var pod_tag: String = "  %dpod" % int(ship_entry.get("pods_max", 0)) if bool(ship_entry.get("pod_layer", false)) else ""
+				option.add_item("%s  %s %s  %dt%s %dh %dp  %s" % [ship_entry["navy"], ship_entry["name"], ship_entry["type"], int(ship_entry["launchers"]), pod_tag, int(ship_entry["hull"]), int(ship_entry["points"]), "detailed" if bool(ship_entry["detailed"]) else "simple"])
 			option.tooltip_text = "Navy, class, type, missile tubes (t), hull boxes (h), points (p), damage model."
 			option.item_selected.connect(func(_index: int) -> void: _refresh_deploy_info())
 			list.add_child(option)
@@ -8911,6 +9308,8 @@ func _open_settings() -> void:
 
 func _apply_ui_text_scale() -> void:
 	GameSettingsType.apply_scale_to_tree(self, true)
+	_layout_tactical_hud()
+	call_deferred("_layout_tactical_hud")
 	if strategic_ui != null:
 		strategic_ui.queue_redraw()
 	queue_redraw()
@@ -9087,6 +9486,7 @@ func _start_strategic_battle(enc: Dictionary) -> void:
 		strategic_return_btn.text = "Retreat to Star Map"
 		strategic_return_btn.visible = true
 		move_child(strategic_return_btn, get_child_count() - 1)
+		_layout_tactical_hud()
 	_log("[color=#66e0ff][b]Strategic Battle: %s vs %s in %s.[/b][/color]" % [p_label, h_label, str(enc["system_name"])])
 	_update_status()
 	queue_redraw()
@@ -9095,6 +9495,9 @@ func _start_strategic_battle(enc: Dictionary) -> void:
 func _apply_strategic_fleet_state(tac_ships: Array, strat_ships: Array, faction_id: String = "") -> void:
 	var emp: Dictionary = strategic_state.empires.get(faction_id, {}) if strategic_state != null else {}
 	var tmods := BuResType.tactical_mods(emp)
+	var mp_boons: Dictionary = MinorPolitiesType.boons_for(strategic_state, faction_id) if strategic_state != null and faction_id != "" else {}
+	var sw_boon_mult := float(mp_boons.get("tactical_sidewall_mult", 1.0))
+	var brd_boon_mult := float(mp_boons.get("tactical_boarding_mult", 1.0))
 	var strat_by_uid: Dictionary = {}
 	for ss_item in strat_ships:
 		var ss_d: Dictionary = ss_item
@@ -9117,10 +9520,26 @@ func _apply_strategic_fleet_state(tac_ships: Array, strat_ships: Array, faction_
 			continue
 		ts["strategic_uid"] = str(ss["uid"])
 		ts["name"] = str(ss["name"])
+		if sw_boon_mult > 1.001:
+			# Grayson Ally Boon: +15% hull structural integrity & sidewall resilience
+			ts["hull_max"] = maxi(1, roundi(float(ts["hull_max"]) * sw_boon_mult))
+			if ts.has("sidewall_port"):
+				ts["sidewall_port"] = roundi(float(ts["sidewall_port"]) * sw_boon_mult)
+			if ts.has("sidewall_stbd"):
+				ts["sidewall_stbd"] = roundi(float(ts["sidewall_stbd"]) * sw_boon_mult)
+		if brd_boon_mult > 1.001 and ts.has("boarding_craft"):
+			# Torch Ally Boon: +20% marine boarding strength / extra assault shuttles
+			ts["boarding_craft"] = maxi(int(ts["boarding_craft"]), roundi(float(ts["boarding_craft"]) * brd_boon_mult))
 		var hp_pct := clampf(float(ss.get("hull_pct", 100.0)), 10.0, 100.0) / 100.0
 		ts["hull"] = maxi(1, roundi(float(ts["hull_max"]) * hp_pct))
 		var m_pct := clampf(float(ss.get("mag_pct", 100.0)), 0.0, 100.0) / 100.0
 		ts["magazine"] = roundi(float(ts["magazine_max"]) * m_pct)
+		if bool(ts.get("pod_layer", false)):
+			var pmax_s: int = maxi(0, int(ts.get("pods_max", 0)))
+			if ss.has("pods_left"):
+				ts["pods_left"] = clampi(int(ss["pods_left"]), 0, pmax_s)
+			else:
+				ts["pods_left"] = clampi(roundi(float(pmax_s) * m_pct), 0, pmax_s)
 		if ss.has("ordnance") and typeof(ss["ordnance"]) == TYPE_DICTIONARY and not (ss["ordnance"] as Dictionary).is_empty():
 			var s_ord: Dictionary = ss["ordnance"]
 			var s_tot := MissileTypesType.total_stocks(s_ord)
@@ -9252,6 +9671,8 @@ func _pack_tactical_ship_status(s: Dictionary) -> Dictionary:
 		"hull_pct": hp_pct,
 		"mag_pct": 100.0 * float(s["magazine"]) / maxf(1.0, float(s["magazine_max"])),
 		"cm_pct": 100.0 * float(s["cm_magazine"]) / maxf(1.0, float(s["cm_magazine_max"])),
+		"pods_left": int(s.get("pods_left", 0)),
+		"pods_max": int(s.get("pods_max", 0)),
 		"missile_stocks": MissileTypesType.ensure_ship_stocks(s).duplicate(true),
 		"crew_pct": clampf(40.0 + hp_pct * 0.6, 20.0, 100.0),
 		"crew_grade": crew_g,
@@ -10750,6 +11171,10 @@ func _step_standing_orders() -> void:
 				break
 		if has_manual_q or int(s["magazine"]) <= 0:
 			continue
+		if pod_ops != null and bool(s.get("pod_layer", false)):
+			if pod_ops.ai_roll_standing_pods(s, target):
+				s["standing_fired_cycle"] = turn
+				continue
 		var chosen_so_mt := ""
 		for cand_mt in ["standard", "extended", "stealth", "ew"]:
 			if MissileTypesType.stock_of(s, cand_mt) >= MissileTypesType.mag_cost(cand_mt):
@@ -11145,6 +11570,8 @@ func _finish_cycle() -> void:
 	queue = carry
 	if not carry.is_empty():
 		_log("[color=#9fd8ff]%d maneuver order%s carried over into Turn %d.[/color]" % [carry.size(), "" if carry.size() == 1 else "s", turn + 1])
+	if pod_ops != null:
+		pod_ops.on_cycle_end(CYCLE_SECONDS)
 	for s in hostiles:
 		strike_ops._ai_consider_surrender(s)
 	strike_ops._ai_consider_fleet_surrender()
@@ -11217,6 +11644,7 @@ func _end_game() -> void:
 			strategic_return_btn.text = "Conclude & Return to Star Map ->"
 			strategic_return_btn.visible = true
 			move_child(strategic_return_btn, get_child_count() - 1)
+			_layout_tactical_hud()
 		_show_strategic_after_action_modal()
 		_log("[color=#66ff99][b]Strategic engagement complete! Use the After-Action Report or top-center Return button to apply outcomes on the Star Map.[/b][/color]")
 	_log("[color=yellow]Battle complete. Select any recorded cycle and choose Review battle cycle.[/color]")
@@ -12332,6 +12760,153 @@ func _spawn_salvo(shooter: Dictionary, target: Dictionary, tubes: Array, probe: 
 		_shown_name(shooter), n, tag, r, mql, intel_note, int(shooter["magazine"]), int(shooter["magazine_max"])])
 
 
+# Build 120: Spawn a unified powered wave salvo from igniting missile pods at `spawn_pos`.
+func _spawn_pod_wave_salvo(shooter: Dictionary, target: Dictionary, count: int, missile_type: String, spawn_pos: Vector2, link_id: int = 0) -> Dictionary:
+	if count <= 0 or shooter.is_empty() or target.is_empty():
+		return {}
+	var tgt_pos: Vector2 = Vector2(target.get("pos", spawn_pos + Vector2.RIGHT * 20.0))
+	var r: int = int(round(spawn_pos.distance_to(tgt_pos)))
+	var dir: Vector2 = (tgt_pos - spawn_pos).normalized() if spawn_pos.distance_squared_to(tgt_pos) > 0.001 else Vector2.RIGHT
+	var missile_size: int = int(shooter.get("missile_size", 7))
+	var mql: int = maxi(1, _launch_mql(shooter, r) + MissileTypesType.mql_mod(missile_type) - int(shooter.get("intel", 0)))
+	var tech_dict: Dictionary = shooter.get("strategic_tech", {})
+	var powered_endurance: float = MissileControllerType.powered_endurance_for_size(missile_size) * MissileTypesType.endurance_mult(missile_type) * float(tech_dict.get("endurance_mult", 1.0))
+	var salvo: Dictionary = {
+		"id": next_id,
+		"pos": spawn_pos,
+		"vel": dir * MISSILE_SPEED,
+		"drift_velocity": Vector2(shooter.get("vel", Vector2.ZERO)),
+		"powered": true,
+		"launch_time": game_time,
+		"activation_time": game_time,
+		"ballistic": false,
+		"off_bore": false,
+		"retarget_mql": false,
+		"n": count,
+		"n_initial": count,
+		"mql": mql,
+		"size": missile_size,
+		"powered_seconds_max": powered_endurance,
+		"powered_seconds_remaining": powered_endurance,
+		"drive_exhausted": false,
+		"target": target,
+		"shooter": shooter,
+		"owner": str(shooter.get("name", "Ship")),
+		"side": str(shooter.get("side", "friendly")),
+		"launch_r": r,
+		"probe": missile_type == "probe",
+		"missile_type": missile_type,
+		"pod_wave": true,
+		"dead": false,
+		"link_id": link_id,
+		"link_merged": link_id == 0,
+		"rv_waiting": false,
+		"linked": false,
+	}
+	next_id += 1
+	missiles.append(salvo)
+	salvo_index[int(salvo["id"])] = salvo
+	if _is_hostile(shooter) and state == "exec" and _detected(salvo):
+		salvo["prompted"] = true
+		salvo["detected_at"] = game_time
+		_check_surprise(salvo)
+		if Vector2(salvo["pos"]).distance_to(tgt_pos) <= AUTO_CM_RANGE:
+			_trigger_auto_slow("enemy pod wave #%d ignited" % int(salvo["id"]))
+		if _needs_manual_prompt(salvo):
+			_prompt_incoming(salvo, "launch")
+		else:
+			_log("[color=yellow]Enemy missile pods ignite! Wave #%d (%d missiles) streaking toward %s.[/color]" % [int(salvo["id"]), count, _shown_name(target)])
+	else:
+		var mt_lbl: String = MissileTypesType.display_name(missile_type)
+		var tag_s: String = " (%s)" % mt_lbl if missile_type != "standard" else ""
+		_log("[color=#ffe070]%s pod wave #%d ignites: %d missiles%s at range %d, MQL %d![/color]" % [
+			_shown_name(shooter), int(salvo["id"]), count, tag_s, r, mql])
+	return salvo
+
+
+func _refresh_pod_controls() -> void:
+	if pod_box == null or pod_spin == null or pod_roll_btn == null:
+		return
+	var act: Dictionary = _active_friendly()
+	var show_pods: bool = not act.is_empty() and bool(act.get("pod_layer", false))
+	pod_box.visible = show_pods
+	if not show_pods:
+		return
+	var chosen_mt: String = _selected_missile_type()
+	var avail: int = pod_ops.available_pods_to_queue(act, chosen_mt) if pod_ops != null else 0
+	var max_v: int = maxi(1, avail)
+	pod_spin.max_value = float(max_v)
+	var act_id: String = str(act.get("id", ""))
+	if act_id != _pod_ui_ship_id:
+		_pod_ui_ship_id = act_id
+		pod_spin.set_value_no_signal(float(max_v))
+	elif int(pod_spin.value) > max_v:
+		pod_spin.set_value_no_signal(float(max_v))
+	elif int(pod_spin.value) < 1:
+		pod_spin.set_value_no_signal(1.0)
+	var n_sel: int = mini(int(pod_spin.value), avail)
+	var mpp: int = maxi(1, int(act.get("missiles_per_pod", 10)))
+	pod_roll_btn.disabled = replay_mode or state != "plan" or not bool(act.get("alive", false)) or avail <= 0
+	pod_spin.editable = not pod_roll_btn.disabled
+	pod_roll_btn.tooltip_text = "Roll %d pod%s (%d missiles) at T+%.1f s (activate +%.1f s) — stack waves with delayed Activate time for simultaneous barrages!\nAvailable this cycle: %d / %d roll rate (%d pods left)." % [
+		n_sel, "" if n_sel == 1 else "s", n_sel * mpp, float(time_slider.value), float(activation_spin.value),
+		avail, int(act.get("pod_roll_rate", 0)), int(act.get("pods_left", 0))
+	]
+
+
+func _on_roll_pods_pressed() -> void:
+	if pod_ops == null or state != "plan" or not bool(_active_friendly().get("alive", false)):
+		return
+	if pod_spin != null:
+		pod_spin.apply()
+	if activation_spin != null:
+		activation_spin.apply()
+	if impact_delay_spin != null:
+		impact_delay_spin.apply()
+	var entries: Array = _launch_group_ships()
+	if entries.is_empty():
+		return
+	var chosen_mt: String = _selected_missile_type()
+	var roll_t: float = float(time_slider.value)
+	var req_pods: int = maxi(1, int(pod_spin.value))
+	var queued_ships: int = 0
+	var total_pods: int = 0
+	for entry_item in entries:
+		var entry: Dictionary = entry_item
+		var sh: Dictionary = entry["ship"]
+		if not bool(sh.get("pod_layer", false)) or not bool(sh.get("alive", false)):
+			continue
+		var tgt: Dictionary = _target_of(sh)
+		if tgt.is_empty():
+			tgt = _nearest_enemy(sh)
+		if tgt.is_empty():
+			continue
+		var ig_delay: float = float(activation_spin.value)
+		if sync_mode_option != null and sync_mode_option.selected == 1:
+			var dist_p: float = Vector2(sh["pos"]).distance_to(Vector2(tgt["pos"]))
+			var flight_s: float = dist_p / MISSILE_SPEED
+			ig_delay = maxf(0.5, float(impact_delay_spin.value) - roll_t - flight_s)
+		var avail_s: int = pod_ops.available_pods_to_queue(sh, chosen_mt)
+		var want_s: int = mini(req_pods, avail_s)
+		if want_s <= 0:
+			continue
+		var ord: Dictionary = pod_ops.queue_pod_roll(sh, tgt, want_s, chosen_mt, roll_t, ig_delay, 0)
+		if not ord.is_empty():
+			queued_ships += 1
+			total_pods += int(ord["count"])
+	if queued_ships > 0:
+		var mpp_a: int = maxi(1, int(_active_friendly().get("missiles_per_pod", 10)))
+		_log("[color=#70e8ff]Queued pod roll: %d pod%s (%d %s missiles) across %d ship%s at T+%.1f s (activate +%.1f s).[/color]" % [
+			total_pods, "" if total_pods == 1 else "s", total_pods * mpp_a,
+			MissileTypesType.display_name(chosen_mt), queued_ships, "" if queued_ships == 1 else "s",
+			roll_t, float(activation_spin.value)
+		])
+	else:
+		_log("[color=orange]Cannot queue pod roll: no available pods, roll rate, target, or %s missile stock remaining this cycle.[/color]" % MissileTypesType.display_name(chosen_mt))
+	_update_status()
+	queue_redraw()
+
+
 func _estimate(shooter: Dictionary, target: Dictionary, n: int) -> Dictionary:
 	# Planning aid: the expected result using the typical 2d10- roll (3).
 	var r := int(round(shooter["pos"].distance_to(target["pos"])))
@@ -12507,6 +13082,9 @@ func _log_damage(target: Dictionary, result: Dictionary, location_text: String) 
 			mount, ", ".join(lost_tubes) if not lost_tubes.is_empty() else "none",
 			", ".join(lost_beams) if not lost_beams.is_empty() else "none",
 			int(result["magazine_lost"]), int(result["sidewall_lost"])])
+	var pod_hits: int = int(result.get("pod_bays_hit", 0))
+	if pod_hits > 0:
+		_log("[color=#ffaa55]  Pod bay damaged (-%d roll rate; now %d/cyc).[/color]" % [pod_hits, int(target.get("pod_roll_rate", 0))])
 	if bool(result["exploded"]):
 		# The book's SI "explodes" result destroys the ship; whether the wreck blows up is the
 		# separate explosion roll (Build 71), so the card and log only say EXPLODED for a real blast.
@@ -13052,6 +13630,12 @@ func _ship_card_data(sh: Dictionary) -> Dictionary:
 		"pd": pd, "ready_pd": int(pd_status["ready"]), "total_pd": pd.size(),
 		"ecm_ready": bool(ecm["ready"]), "ecm_remaining": float(ecm["remaining"]),
 		"cm_remaining": cm_remaining,
+		"pod_layer": bool(sh.get("pod_layer", false)),
+		"pods_left": int(sh.get("pods_left", 0)),
+		"pods_max": int(sh.get("pods_max", 0)),
+		"pod_roll_rate": int(sh.get("pod_roll_rate", 0)),
+		"pod_roll_rate_max": int(sh.get("pod_roll_rate_max", 0)),
+		"pod_bays_damaged": int(sh.get("pod_bays_damaged", 0)),
 	}
 
 
@@ -13452,7 +14036,7 @@ func _ship_card_sig(sh: Dictionary) -> String:
 	if sh.has("boarding"):
 		var bf: Dictionary = sh["boarding"]
 		b_sig = "%s:%.0f:%.0f:%.0f" % [str(bf.get("side", "")), float(bf.get("control", 0.0)), float(bf.get("marines", 0.0)), float(sh.get("defenders_left", 0.0))]
-	return "%s|%s|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%.2f|%d|%d|%s|%d|%s|%s|%s|%s|%d|%d|%d|%d|%s|%s|%d|%d|%d|%d|%d|%s|%s|%d" % [
+	return "%s|%s|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%.2f|%d|%d|%s|%d|%s|%s|%s|%s|%d|%d|%d|%d|%s|%s|%d|%d|%d|%d|%d|%d|%d|%s|%s|%d" % [
 		str(sh["id"]), state, _id_stage(sh),
 		1 if bool(sh["alive"]) else 0, 1 if bool(sh.get("struck", false)) else 0,
 		1 if bool(sh.get("captured", false)) else 0, 1 if bool(sh.get("withdrawn", false)) else 0,
@@ -13468,6 +14052,7 @@ func _ship_card_sig(sh: Dictionary) -> String:
 		SilentRunningType.mode(sh), StealthType.mode(sh),
 		int(sh.get("craft_left", 0)), boarding_craft.size(),
 		int(sw_lost.get("port", 0)), int(sw_lost.get("starboard", 0)), pd_lost_tot,
+		int(sh.get("pods_left", 0)), int(sh.get("pod_roll_rate", 0)),
 		_disabled_reason(sh), b_sig, int(floor(game_time * 10.0)) if ticking else 0,
 	]
 
@@ -13527,6 +14112,7 @@ func _update_status() -> void:
 		_refresh_group_chips()
 		_refresh_new_game_button()
 		_style_replay_section(replay_mode)
+	_refresh_pod_controls()
 	_refresh_timeline()
 	var estimate_target := _target_of(_active_friendly())
 	if state == "plan" and _active_friendly()["alive"] and not estimate_target.is_empty():
@@ -14069,6 +14655,8 @@ func _draw() -> void:
 	# the hulls further down (_draw_light_show). ecm_effects / pd_effects are still kept for timing.
 	_draw_explosions(mid_world, mid_screen, px)
 	_draw_ew_bursts_pods_and_debris(mid_world, mid_screen, px, view, font)
+	if pod_ops != null:
+		pod_ops.draw_pods(self)
 	if vector_vfx != null:
 		vector_vfx.draw_wreck_chunks(self, mid_world, mid_screen, px, view, font)
 

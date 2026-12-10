@@ -6,6 +6,8 @@ class_name BuLogSystem
 extends RefCounted
 
 const BuResType = preload("res://scripts/strategic/bures_system.gd")
+const MinorPolitiesType = preload("res://scripts/strategic/minor_polities.gd")
+const ShipDesignerType = preload("res://scripts/strategic/ship_designer.gd")
 const MissileTypesType = preload("res://scripts/combat/missile_types.gd")
 
 const FOCUS_ORDER := ["balanced", "munitions", "spares", "commerce", "hull_parts"]
@@ -26,6 +28,7 @@ const CLASS_MAG_CAPACITY := {
 	"courageous": 160, "brilliance": 170, "nachtschatten": 180, "wroclaw": 175, "apollo": 190, "conqueror": 200,
 	"telmach": 250, "crusader": 270, "prince_consort": 280, "emden": 290, "jarmon": 280, "sword": 320, "star_knight": 340,
 	"mars_b": 420, "silesia": 440, "reliant": 520, "mendelssohn": 520, "astra": 760,
+	"medusa_sdp": 1200, "roland_ddp": 240,
 	"starhauler": 0, "pegasus": 0, "daedalus": 80, "schronienie": 432,
 }
 
@@ -261,12 +264,10 @@ static func ship_magazine_capacity(state, ship: Dictionary) -> int:
 	var cid := str(ship.get("class_id", "falcon"))
 	if state != null and state.custom_designs.has(cid):
 		var cd: Dictionary = state.custom_designs[cid]
-		var tubes := int(cd.get("broadside_missiles", 4)) * 2 + int(cd.get("chase_missiles", 0)) * 2
-		var depth := int(cd.get("salvo_depth", 16))
 		var fid := str(cd.get("faction", state.player_faction))
 		var emp: Dictionary = state.empires.get(fid, {})
-		var mag_density := 1.15 if BuResType.field_level(emp, "missiles") >= 2 else 1.0
-		return maxi(32, roundi(float(tubes * depth) * mag_density))
+		var ev: Dictionary = ShipDesignerType.evaluate_design(cd, emp)
+		return maxi(32, int(ev.get("total_missiles", 180)))
 	return int(CLASS_MAG_CAPACITY.get(cid, 180))
 
 
@@ -307,9 +308,9 @@ static func load_ship_ordnance(state, faction_id: String, fleet_id: String, ship
 	var flt: Dictionary = state.fleets[fleet_id]
 	if str(flt.get("faction", "")) != faction_id or str(flt.get("transit_to", "")) != "":
 		return {"ok": false, "msg": "Ship must be stationed at a friendly star system to change missile loadout."}
-	var sys: Dictionary = state.systems.get(str(flt.get("system_id", "")), {})
-	if sys.is_empty() or str(sys.get("owner", "")) != faction_id:
-		return {"ok": false, "msg": "Ship must orbit a friendly star system to reload magazines."}
+	var flt_sys_id := str(flt.get("system_id", ""))
+	if not state.is_system_friendly_port(faction_id, flt_sys_id):
+		return {"ok": false, "msg": "Ship must orbit a friendly or allied star system to reload magazines."}
 	var ship: Dictionary = {}
 	for sh in (flt.get("ships", []) as Array):
 		if str((sh as Dictionary).get("uid", "")) == ship_uid:
@@ -437,9 +438,9 @@ static func resupply_fleet_now(state, faction_id: String, fleet_id: String) -> D
 		return {"ok": false, "msg": "Not your fleet."}
 	if str(flt.get("transit_to", "")) != "":
 		return {"ok": false, "msg": "Cannot rearm while in hyperspace transit."}
-	var sys: Dictionary = state.systems.get(str(flt.get("system_id", "")), {})
-	if sys.is_empty() or str(sys.get("owner", "")) != faction_id:
-		return {"ok": false, "msg": "Fleet must orbit a friendly star system to rearm."}
+	var flt_sys_id := str(flt.get("system_id", ""))
+	if not state.is_system_friendly_port(faction_id, flt_sys_id):
+		return {"ok": false, "msg": "Fleet must orbit a friendly or allied star system to rearm."}
 	var emp: Dictionary = state.empires[faction_id]
 	var emp_stocks := ensure_missile_stocks(emp)
 	var total_used := 0
@@ -536,14 +537,19 @@ static func system_monthly_output(state, sys: Dictionary, faction_id: String) ->
 	var blk_out_mult := 0.25 if is_blockaded else 1.0
 	var occ_out_mult := 0.50 if occ_mo > 0 else 1.0
 	var status_mult := blk_out_mult * occ_out_mult
-	var econ_cr := float(sys.get("econ", 0)) * float(fdef.get("trade_mult", 1.0)) * 0.25 * float(f_spec["econ_mult"]) * status_mult
+	var boons: Dictionary = MinorPolitiesType.boons_for(state, faction_id)
+	var polity_econ := float(boons.get("econ_mult", 1.0))
+	var polity_spr := float(boons.get("spares_mult", 1.0))
+	var polity_sew := float(boons.get("stealth_ew_prod_mult", 1.0))
+	var econ_cr := float(sys.get("econ", 0)) * float(fdef.get("trade_mult", 1.0)) * 0.25 * float(f_spec["econ_mult"]) * status_mult * polity_econ
 	var base_msl := float(sys.get("msl_prod", 0)) * float(f_spec["msl_mult"]) * depot_mult * tech_yield * raid_msl_mult * status_mult
 	var bd := MissileTypesType.empty_stocks()
 	for mt in MissileTypesType.ORDER:
 		var pct := clampf(float(alloc.get(mt, 0.0)), 0.0, 100.0) / 100.0
-		bd[mt] = roundi(base_msl * pct * MissileTypesType.prod_mult(mt))
+		var mt_boon := polity_sew if (mt == "stealth" or mt == "ew") else 1.0
+		bd[mt] = roundi(base_msl * pct * MissileTypesType.prod_mult(mt) * mt_boon)
 	var msl := MissileTypesType.total_stocks(bd)
-	var spr := roundi(float(sys.get("spares_prod", 0)) * float(f_spec["spares_mult"]) * depot_mult * tech_yield * raid_spr_mult * status_mult)
+	var spr := roundi(float(sys.get("spares_prod", 0)) * float(f_spec["spares_mult"]) * depot_mult * tech_yield * raid_spr_mult * status_mult * polity_spr)
 	return {
 		"sys_id": str(sys.get("id", "")),
 		"name": str(sys.get("name", "")),

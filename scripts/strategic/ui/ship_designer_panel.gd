@@ -17,6 +17,8 @@ var working_design: Dictionary = {}
 var saved_list_box: VBoxContainer
 var clone_opt: OptionButton
 var name_edit: LineEdit
+var arch_conv_btn: Button
+var arch_pod_btn: Button
 var arch_lbl: Label
 var space_lbl: Label
 var space_bar: ProgressBar
@@ -83,10 +85,54 @@ func _build_ui() -> void:
 		var cap_hf := str(hf)
 		fb.pressed.connect(func() -> void:
 			var fac := state.player_faction if state != null else "manticore"
-			working_design = ShipDesignerType.make_default_design(cap_hf, fac)
+			var emp_c: Dictionary = state.empires.get(fac, {}) if state != null else {}
+			var cur_arch := str(working_design.get("architecture", ShipDesignerType.ARCH_CONVENTIONAL))
+			if cur_arch == ShipDesignerType.ARCH_POD_LAYER and not BuResType.pod_layers_unlocked(emp_c):
+				cur_arch = ShipDesignerType.ARCH_CONVENTIONAL
+			working_design = ShipDesignerType.make_default_design(cap_hf, fac, cur_arch)
 			_refresh_editor()
 		)
 		fg.add_child(fb)
+
+	var lh_arch := Label.new()
+	lh_arch.text = "HULL ARCHITECTURE"
+	lh_arch.add_theme_font_size_override("font_size", 11)
+	lh_arch.add_theme_color_override("font_color", Color(0.55, 0.90, 1.0))
+	lv.add_child(lh_arch)
+	var arch_row := HBoxContainer.new()
+	arch_row.add_theme_constant_override("separation", 4)
+	lv.add_child(arch_row)
+	arch_conv_btn = Button.new()
+	arch_conv_btn.text = "Conventional"
+	arch_conv_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	arch_conv_btn.tooltip_text = "Standard internal-launcher hull architecture."
+	arch_conv_btn.pressed.connect(func() -> void:
+		if str(working_design.get("architecture", ShipDesignerType.ARCH_CONVENTIONAL)) == ShipDesignerType.ARCH_CONVENTIONAL:
+			return
+		var fac := state.player_faction if state != null else "manticore"
+		var cur_hf := str(working_design.get("hull_frame", "ca"))
+		var prev_name := str(working_design.get("name", ""))
+		working_design = ShipDesignerType.make_default_design(cur_hf, fac, ShipDesignerType.ARCH_CONVENTIONAL)
+		if prev_name != "" and not prev_name.begins_with("Custom "):
+			working_design["name"] = prev_name
+		_refresh_editor()
+	)
+	arch_row.add_child(arch_conv_btn)
+	arch_pod_btn = Button.new()
+	arch_pod_btn.text = "Pod-Layer (P)"
+	arch_pod_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	arch_pod_btn.pressed.connect(func() -> void:
+		if str(working_design.get("architecture", ShipDesignerType.ARCH_CONVENTIONAL)) == ShipDesignerType.ARCH_POD_LAYER:
+			return
+		var fac := state.player_faction if state != null else "manticore"
+		var cur_hf := str(working_design.get("hull_frame", "ca"))
+		var prev_name := str(working_design.get("name", ""))
+		working_design = ShipDesignerType.make_default_design(cur_hf, fac, ShipDesignerType.ARCH_POD_LAYER)
+		if prev_name != "" and not prev_name.begins_with("Custom "):
+			working_design["name"] = prev_name
+		_refresh_editor()
+	)
+	arch_row.add_child(arch_pod_btn)
 
 	var lh2 := Label.new()
 	lh2.text = "CLONE HISTORICAL CLASS"
@@ -282,8 +328,25 @@ func _refresh_editor() -> void:
 		name_edit.text = str(d["name"])
 	var hf := str(d["hull_frame"])
 	var fdef: Dictionary = ShipDesignerType.HULL_FRAMES[hf]
-	arch_lbl.text = "%s Frame (%s) · Conventional Architecture (Pod-Layer requires future new-keel hull)" % [
-		str(fdef["label"]), str(fdef["role"])]
+	var is_pod := bool(ev["pod_layer"])
+	var pod_unlocked := BuResType.pod_layers_unlocked(emp)
+	if arch_conv_btn != null and arch_pod_btn != null:
+		arch_conv_btn.modulate = Color(0.55, 1.0, 0.78) if not is_pod else Color(0.76, 0.82, 0.88)
+		arch_pod_btn.disabled = not pod_unlocked
+		if not pod_unlocked:
+			arch_pod_btn.tooltip_text = "Locked — Requires BuRes Missiles Level 3 (External Missile Pod Doctrine). Conventional ships cannot be refitted into Pod-Layers."
+			arch_pod_btn.modulate = Color(0.65, 0.62, 0.58)
+		else:
+			arch_pod_btn.tooltip_text = "Pod-Layer (P) hollow-spine hull — rolls external 10-missile pods per cycle. Conventional ships cannot be refitted into Pod-Layers."
+			arch_pod_btn.modulate = Color(0.35, 0.96, 1.0) if is_pod else Color(0.76, 0.86, 0.94)
+	if is_pod:
+		arch_lbl.text = "%s Frame (%s) · Pod-Layer Architecture (Hollow Spine — external missile pods)" % [
+			str(fdef["label"]), str(ev["role"])]
+		arch_lbl.add_theme_color_override("font_color", Color(0.35, 0.94, 1.0))
+	else:
+		arch_lbl.text = "%s Frame (%s) · Conventional Architecture (cannot refit into Pod-Layer)" % [
+			str(fdef["label"]), str(ev["role"])]
+		arch_lbl.add_theme_color_override("font_color", Color(0.75, 0.85, 0.94))
 
 	var s_used := int(ev["space_used"])
 	var s_max := int(ev["space_max"])
@@ -294,8 +357,13 @@ func _refresh_editor() -> void:
 
 	for ch in slots_box.get_children():
 		ch.queue_free()
-	var slot_specs := [
-		["broadside_missiles", "Broadside Missiles (per side)", 0, int(fdef["max_bm"]), 1, "Missile launchers on Port & Starboard broadsides. Sets main volley size."],
+	var bm_max := maxi(0, int(int(fdef["max_bm"]) / 2)) if is_pod else int(fdef["max_bm"])
+	var slot_specs: Array = []
+	if is_pod:
+		slot_specs.append(["pod_roll_rate", "Pod Roll Rate (pods/cyc)", 1, int(fdef["max_pod_roll"]), 1, "External missile pods rolled from the hollow spine per tactical cycle (10 missiles/pod). Spine 'pod' hits degrade roll rate."])
+		slot_specs.append(["pod_capacity", "Pod Capacity (pods x 10 msl)", 8, int(fdef["max_pods"]), 4, "Total external missile pods stowed along the hollow spine (each pod holds 10 anti-ship missiles)."])
+	slot_specs.append_array([
+		["broadside_missiles", "Broadside Missiles (per side)", 0, bm_max, 1, "Missile launchers on Port & Starboard broadsides. Sets main volley size (halved on Pod-Layer hulls to clear the spine bay)."],
 		["broadside_lasers", "Broadside Lasers (per side)", 0, int(fdef["max_bl"]), 1, "Close-in laser mounts (1-column beam span)."],
 		["broadside_grasers", "Broadside Grasers (per side)", 0, int(fdef["max_bg"]), 1, "Heavy capital grasers (3-column beam span). BuRes Energy Lv 2+ trims space cost 10%."],
 		["chase_missiles", "Chase Missiles (Fwd & Aft)", 0, int(fdef["max_cm_w"]), 1, "Hammerhead missile launchers for pursuit and stern defense."],
@@ -310,7 +378,7 @@ func _refresh_editor() -> void:
 		["sidewall_tier", "Sidewall Generator Tier", 1, int(fdef["max_sidewall"]), 1, "Deflects incoming hits. Tier 5 unlocks at BuRes Defenses Lv 2."],
 		["core_armor", "Core Armor Thickness", 0, int(fdef["max_armor"]), 1, "Extra damage points required to pierce into or out of the inner core (SI/Bridge/CIC)."],
 		["drive_tier", "Impeller Drive Rating", 1, 3, 1, "1=Standard, 2=High-Output (+1 thrust), 3=Overdrive (+2 thrust, unlocks at BuRes Propulsion Lv 2)."],
-	]
+	])
 	for sp in slot_specs:
 		var key := str(sp[0])
 		var lbl_txt := str(sp[1])
@@ -372,22 +440,26 @@ func _refresh_editor() -> void:
 		)
 		hb.add_child(plus_b)
 
-	specs_box.text = "\n".join(PackedStringArray([
-		"[b]Displacement:[/b] %d kt  (Scale %d · %d Hull Boxes)" % [roundi(float(ev["tons"]) / 1000.0), int(ev["scale"]), int(ev["hull_boxes"])],
+	var spec_lines := PackedStringArray([
+		"[b]Displacement:[/b] %d kt  (%s · Scale %d · %d Hull Boxes)" % [roundi(float(ev["tons"]) / 1000.0), str(ev["role"]), int(ev["scale"]), int(ev["hull_boxes"])],
 		"[b]Broadside:[/b] %dM · %dL · %dG   |   [b]Chase:[/b] %dM · %dL · %dG" % [
 			int(d["broadside_missiles"]), int(d["broadside_lasers"]), int(d["broadside_grasers"]),
 			int(d["chase_missiles"]), int(d["chase_lasers"]), int(d["chase_grasers"])],
-		"[b]Magazines:[/b] %d Missiles (Size %d) · %d Countermissiles" % [int(ev["total_missiles"]), int(ev["missile_size"]), int(ev["total_cms"])],
-		"[b]Defenses:[/b] Sidewall %d · Core Armor %d · PD %d · CM %d · ECM %d" % [
-			int(ev["sidewall_start"]), int(ev["core_armor"]), int(d["pd_clusters"]), int(d["cm_launchers"]), int(d["ecm_suite"])],
-		"[b]Propulsion:[/b] Max Thrust %d   |   [b]Combat Rating:[/b] %.0f" % [int(ev["max_thrust"]), float(ev["combat_power"])],
-		"",
-		"[color=#ffe066][b]SHIPYARD BUILD REQUIREMENTS[/b][/color]",
-		"  Cost: [b]%d Cr[/b] · [b]%d Spares[/b] · [b]%d Crew[/b]" % [int(ev["cost_cr"]), int(ev["cost_spares"]), int(ev["crew_req"])],
-		"  Build Time: [b]%d days[/b] (Tier %d Yard · %d slip%s)" % [
-			roundi(float(ev["build_days"])), int(ev["min_yard_tier"]), int(ev["slip_weight"]), "" if int(ev["slip_weight"]) == 1 else "s"],
-		"  Annual Hull Upkeep: [color=#ff9a76]-%d Cr/yr[/color]" % int(ev["upkeep_cr"]),
-	]))
+	])
+	if is_pod:
+		spec_lines.append("[color=#45f0ff][b]POD BAY:[/b] %d pods/cyc · %d pods (%d pod missiles)[/color]" % [
+			int(ev["pod_roll_rate"]), int(ev["pod_capacity"]), int(ev["pod_missiles"])])
+	spec_lines.append("[b]Magazines:[/b] %d Missiles (Size %d) · %d Countermissiles" % [int(ev["total_missiles"]), int(ev["missile_size"]), int(ev["total_cms"])])
+	spec_lines.append("[b]Defenses:[/b] Sidewall %d · Core Armor %d · PD %d · CM %d · ECM %d" % [
+		int(ev["sidewall_start"]), int(ev["core_armor"]), int(d["pd_clusters"]), int(d["cm_launchers"]), int(d["ecm_suite"])])
+	spec_lines.append("[b]Propulsion:[/b] Max Thrust %d   |   [b]Combat Rating:[/b] %.0f" % [int(ev["max_thrust"]), float(ev["combat_power"])])
+	spec_lines.append("")
+	spec_lines.append("[color=#ffe066][b]SHIPYARD BUILD REQUIREMENTS[/b][/color]")
+	spec_lines.append("  Cost: [b]%d Cr[/b] · [b]%d Spares[/b] · [b]%d Crew[/b]" % [int(ev["cost_cr"]), int(ev["cost_spares"]), int(ev["crew_req"])])
+	spec_lines.append("  Build Time: [b]%d days[/b] (Tier %d Yard · %d slip%s)" % [
+		roundi(float(ev["build_days"])), int(ev["min_yard_tier"]), int(ev["slip_weight"]), "" if int(ev["slip_weight"]) == 1 else "s"])
+	spec_lines.append("  Annual Hull Upkeep: [color=#ff9a76]-%d Cr/yr[/color]" % int(ev["upkeep_cr"]))
+	specs_box.text = "\n".join(spec_lines)
 
 	grid_preview.set_rows(ShipDesignerType.generate_hit_location_rows(d))
 	var ok := bool(ev["valid"])

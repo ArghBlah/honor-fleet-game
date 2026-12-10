@@ -7,9 +7,11 @@ const BuPersType = preload("res://scripts/strategic/bupers_system.gd")
 const BuLogType = preload("res://scripts/strategic/bulog_system.gd")
 const OniSystemType = preload("res://scripts/strategic/oni_system.gd")
 const FleetSyncType = preload("res://scripts/strategic/fleet_sync.gd")
+const MinorPolitiesType = preload("res://scripts/strategic/minor_polities.gd")
 const MissileTypesType = preload("res://scripts/combat/missile_types.gd")
 
 const CONVOY_SPEED_MULT := 0.85
+const PAX_SPEED_MULT := 1.15
 const CUSTOM_ORDNANCE_CAP := 400
 const CARGO_ORDER := ["missiles", "custom_ordnance", "spares", "personnel", "mixed"]
 
@@ -19,6 +21,8 @@ const CARGO_LOAD_DAYS := {
 	"missiles": 5.0,
 	"mixed": 6.0,
 	"custom_ordnance": 5.0,
+	"officer_transfer": 1.5,
+	"crew_transfer": 1.5,
 }
 
 
@@ -71,10 +75,32 @@ const CARGO_PACKAGES := {
 		"crew": 30,
 		"desc": "200 Standard Missiles + 45 Spares + 30 Ratings aboard a Daedalus Tender.",
 	},
+	"officer_transfer": {
+		"label": "BuPers Officer PAX Shuttle",
+		"ship_class": "pegasus",
+		"missiles": 0,
+		"spares": 0,
+		"crew": 0,
+		"desc": "High-speed Pegasus personnel courier carrying a commissioned officer to a forward warship.",
+	},
+	"crew_transfer": {
+		"label": "BuPers Crew Replacement PAX Shuttle",
+		"ship_class": "pegasus",
+		"missiles": 0,
+		"spares": 0,
+		"crew": 0,
+		"desc": "High-speed Pegasus personnel shuttle carrying replacement ratings to a forward warship.",
+	},
 }
 
 
 static func cargo_summary(convoy: Dictionary) -> String:
+	var ckind := str(convoy.get("cargo_kind", ""))
+	if ckind == "officer_transfer":
+		var od: Dictionary = convoy.get("officer_data", {})
+		return "PAX: %s (%s)" % [str(od.get("name", "Officer")), str(od.get("role", "CO"))]
+	if ckind == "crew_transfer":
+		return "PAX: %d Ratings" % int(convoy.get("crew", 0))
 	var bits := PackedStringArray()
 	var man: Dictionary = convoy.get("missile_manifest", {})
 	if not man.is_empty():
@@ -97,6 +123,138 @@ static func cargo_summary(convoy: Dictionary) -> String:
 	if c > 0:
 		bits.append("%d Crew" % c)
 	return " · ".join(bits) if not bits.is_empty() else "Empty"
+
+
+static func _convoy_leg_days(state, from_s: String, next_s: String, faction_id: String, base_speed_mult: float, is_pax: bool) -> Dictionary:
+	var leg: Dictionary = state.leg_travel_days(from_s, next_s, faction_id)
+	var raw_d := float(leg["days"])
+	if raw_d == INF:
+		return {"days": INF, "wormhole": false}
+	if bool(leg["wormhole"]):
+		return {"days": raw_d, "wormhole": true}
+	var boons: Dictionary = MinorPolitiesType.boons_for(state, faction_id)
+	var boon_spd := float(boons.get("convoy_speed_mult", 1.0))
+	var eff_spd := maxf(0.25, base_speed_mult * boon_spd)
+	var min_d := 1.2 if is_pax else 1.5
+	return {"days": maxf(min_d, raw_d / eff_spd), "wormhole": false}
+
+
+static func estimate_route_days(state, faction_id: String, origin_sys_id: String, route: Array, base_speed_mult: float, is_pax: bool, load_days: float = 0.0) -> float:
+	var tot := maxf(0.0, load_days)
+	var cur := origin_sys_id
+	for hop in route:
+		var nxt := str(hop)
+		var leg := _convoy_leg_days(state, cur, nxt, faction_id, base_speed_mult, is_pax)
+		if float(leg["days"]) == INF:
+			return INF
+		tot += float(leg["days"])
+		cur = nxt
+	return tot
+
+
+static func remaining_convoy_eta_days(state, cnv: Dictionary) -> float:
+	var fid := str(cnv.get("faction", ""))
+	var is_pax := bool(cnv.get("is_pax", false))
+	var base_spd := float(cnv.get("speed_mult", PAX_SPEED_MULT if is_pax else CONVOY_SPEED_MULT))
+	var rem := 0.0
+	if str(cnv.get("status", "transit")) == "loading":
+		rem += maxf(0.0, float(cnv.get("load_days_left", 0.0)))
+	var cur := str(cnv.get("system_id", ""))
+	var t_to := str(cnv.get("transit_to", ""))
+	if t_to != "":
+		rem += maxf(0.0, float(cnv.get("transit_days", 0.0)) - float(cnv.get("transit_progress", 0.0)))
+		cur = t_to
+	var route: Array = cnv.get("route", [])
+	for hop in route:
+		var nxt := str(hop)
+		var leg := _convoy_leg_days(state, cur, nxt, fid, base_spd, is_pax)
+		if float(leg["days"]) != INF:
+			rem += float(leg["days"])
+		cur = nxt
+	return snappedf(rem, 0.1)
+
+
+static func dispatch_personnel_transport(state, faction_id: String, origin_sys_id: String, kind: String, target_fleet_id: String, target_ship_uid: String, officer_data: Dictionary = {}, crew_count: int = 0) -> Dictionary:
+	if not state.empires.has(faction_id) or not state.systems.has(origin_sys_id):
+		return {"ok": false, "msg": "Invalid origin system or faction."}
+	if kind != "officer_transfer" and kind != "crew_transfer":
+		return {"ok": false, "msg": "Invalid personnel transport kind."}
+	if target_fleet_id == "" or not state.fleets.has(target_fleet_id):
+		return {"ok": false, "msg": "Target fleet no longer exists."}
+	var tflt: Dictionary = state.fleets[target_fleet_id]
+	if str(tflt.get("faction", "")) != faction_id:
+		return {"ok": false, "msg": "Target fleet must belong to your empire."}
+	var dest_sys := str(tflt["transit_to"]) if str(tflt.get("transit_to", "")) != "" else str(tflt.get("system_id", ""))
+	if dest_sys == "" or not state.systems.has(dest_sys):
+		return {"ok": false, "msg": "Target fleet has no valid destination system."}
+	var path: Array = [] if dest_sys == origin_sys_id else state.shortest_path(origin_sys_id, dest_sys, faction_id)
+	if dest_sys != origin_sys_id and path.is_empty():
+		return {"ok": false, "msg": "No hyper-lane route exists for PAX shuttle."}
+	var orig_sys: Dictionary = state.systems[origin_sys_id]
+	var cid_num := int(state.next_convoy_id)
+	state.next_convoy_id = cid_num + 1
+	var cid := "cnv_%d" % cid_num
+	var uid := "ship_%d" % int(state.next_ship_uid)
+	state.next_ship_uid = int(state.next_ship_uid) + 1
+	var fdef: Dictionary = state.FACTION_DEFS.get(faction_id, state.FACTION_DEFS["neutral"])
+	var short_tag := str(fdef.get("short", "NAV"))
+	var shuttle := {
+		"uid": uid,
+		"name": "%s PAX %d" % [short_tag, cid_num],
+		"class_id": "pegasus",
+		"hull_pct": 100.0,
+		"mag_pct": 100.0,
+		"cm_pct": 100.0,
+		"impeller_damage": 0,
+		"kills": 0,
+	}
+	var origin_pos := Vector2(orig_sys["pos"])
+	var load_d := float(CARGO_LOAD_DAYS.get(kind, 1.5))
+	var convoy := {
+		"id": cid,
+		"name": "%s PAX #%d" % [short_tag, cid_num],
+		"faction": faction_id,
+		"cargo_kind": kind,
+		"is_pax": true,
+		"speed_mult": PAX_SPEED_MULT,
+		"target_ship_uid": target_ship_uid,
+		"officer_data": officer_data.duplicate(true),
+		"missiles": 0,
+		"missile_manifest": {},
+		"spares": 0,
+		"crew": maxi(0, crew_count),
+		"origin_sys_id": origin_sys_id,
+		"system_id": origin_sys_id,
+		"target_fleet_id": target_fleet_id,
+		"target_sys_id": dest_sys,
+		"escort_fleet_id": "",
+		"auto_repeat": false,
+		"status": "loading",
+		"load_days_total": load_d,
+		"load_days_left": load_d,
+		"route": path,
+		"transit_from": "",
+		"transit_to": "",
+		"transit_progress": 0.0,
+		"transit_days": 0.0,
+		"transit_wormhole": false,
+		"world_pos": origin_pos,
+		"ships": [shuttle],
+	}
+	state.convoys[cid] = convoy
+	var eta := estimate_route_days(state, faction_id, origin_sys_id, path, PAX_SPEED_MULT, true, load_d)
+	var dst_name := str((state.systems[dest_sys] as Dictionary)["name"])
+	if faction_id == str(state.player_faction):
+		state.add_log("BuPers PAX BOARDING: %s [%s] embarking at %s -> %s (~%.1fd)." % [
+			str(convoy["name"]), cargo_summary(convoy), str(orig_sys["name"]), dst_name, eta], "info")
+	return {
+		"ok": true,
+		"convoy": convoy,
+		"convoy_id": cid,
+		"load_days": load_d,
+		"eta_days": eta,
+		"msg": "%s embarking at %s -> %s (~%.1fd)." % [str(convoy["name"]), str(orig_sys["name"]), dst_name, eta],
+	}
 
 
 static func dispatch_convoy(state, faction_id: String, origin_sys_id: String, cargo_kind: String, target_fleet_id: String = "", target_sys_id: String = "", escort_fleet_id: String = "", auto_repeat: bool = false, custom_missiles: Dictionary = {}) -> Dictionary:
@@ -255,6 +413,24 @@ static func cancel_convoy(state, faction_id: String, convoy_id: String) -> Dicti
 	# Refund 100% if still loading in dock; 80% if already underway in hyperspace!
 	var still_loading := str(cnv.get("status", "transit")) == "loading"
 	var ref_rate := 1.0 if still_loading else 0.80
+	var ckind := str(cnv.get("cargo_kind", ""))
+	if ckind == "officer_transfer":
+		var od: Dictionary = (cnv.get("officer_data", {}) as Dictionary).duplicate(true)
+		var orig_s := str(cnv.get("origin_sys_id", BuPersType.capital_of(state, faction_id)))
+		if not state.systems.has(orig_s):
+			orig_s = BuPersType.capital_of(state, faction_id)
+		var off_name := str(od.get("name", "Officer"))
+		if not od.is_empty():
+			od["location_sys_id"] = orig_s
+			(bp["officer_pool"] as Array).append(od)
+		state.convoys.erase(convoy_id)
+		var orig_n := str((state.systems.get(orig_s, {}) as Dictionary).get("name", orig_s))
+		return {"ok": true, "msg": "Recalled %s (%s returned to BuPers reserve at %s)." % [str(cnv["name"]), off_name, orig_n]}
+	if ckind == "crew_transfer":
+		var ref_pc := roundi(float(cnv.get("crew", 0)) * ref_rate)
+		bp["crew_pool"] = int(bp["crew_pool"]) + ref_pc
+		state.convoys.erase(convoy_id)
+		return {"ok": true, "msg": "Recalled %s (+%d ratings returned to Crew Pool)." % [str(cnv["name"]), ref_pc]}
 	var ref_m := 0
 	var man: Dictionary = cnv.get("missile_manifest", {})
 	if not man.is_empty():
@@ -286,11 +462,13 @@ static func _begin_convoy_leg(state, cnv: Dictionary) -> void:
 	if not state.systems.has(from_s) or not state.systems.has(next_s):
 		cnv["route"] = []
 		return
-	var leg: Dictionary = state.leg_travel_days(from_s, next_s, str(cnv["faction"]))
+	var is_pax := bool(cnv.get("is_pax", false))
+	var base_spd := float(cnv.get("speed_mult", PAX_SPEED_MULT if is_pax else CONVOY_SPEED_MULT))
+	var leg := _convoy_leg_days(state, from_s, next_s, str(cnv["faction"]), base_spd, is_pax)
 	if float(leg["days"]) == INF:
 		cnv["route"] = []
 		return
-	var dur := float(leg["days"]) if bool(leg["wormhole"]) else maxf(1.5, float(leg["days"]) / CONVOY_SPEED_MULT)
+	var dur := float(leg["days"])
 	cnv["transit_from"] = from_s
 	cnv["transit_to"] = next_s
 	cnv["transit_wormhole"] = bool(leg["wormhole"])
@@ -344,6 +522,11 @@ static func _launch_repeats(state, repeat_specs: Array) -> void:
 
 static func _refresh_convoy_target_route(state, cnv: Dictionary, cur_sys: String) -> void:
 	var tfid := str(cnv.get("target_fleet_id", ""))
+	if bool(cnv.get("is_pax", false)) and str(cnv.get("target_ship_uid", "")) != "":
+		var loc: Dictionary = BuPersType.find_ship_by_uid(state, str(cnv["faction"]), str(cnv["target_ship_uid"]))
+		if not loc.is_empty():
+			tfid = str((loc["fleet"] as Dictionary)["id"])
+			cnv["target_fleet_id"] = tfid
 	if tfid != "" and state.fleets.has(tfid):
 		var tflt: Dictionary = state.fleets[tfid]
 		var t_sys := str(tflt["transit_to"]) if str(tflt.get("transit_to", "")) != "" else str(tflt.get("system_id", ""))
@@ -435,6 +618,13 @@ static func step_days(state, dt_days: float) -> Dictionary:
 static func _deliver_convoy(state, cnv: Dictionary) -> void:
 	var fid := str(cnv["faction"])
 	var sys_id := str(cnv["system_id"])
+	var ckind := str(cnv.get("cargo_kind", ""))
+	if ckind == "officer_transfer":
+		BuPersType.complete_officer_delivery(state, fid, str(cnv.get("target_ship_uid", "")), cnv.get("officer_data", {}) as Dictionary, sys_id)
+		return
+	if ckind == "crew_transfer":
+		BuPersType.complete_crew_delivery(state, fid, str(cnv.get("target_ship_uid", "")), int(cnv.get("crew", 0)))
+		return
 	var sys_name := str((state.systems.get(sys_id, {}) as Dictionary).get("name", sys_id))
 	var emp: Dictionary = state.empires.get(fid, {})
 	if emp.is_empty():
@@ -447,8 +637,33 @@ static func _deliver_convoy(state, cnv: Dictionary) -> void:
 	var s_left := int(cnv.get("spares", 0))
 	var c_left := int(cnv.get("crew", 0))
 	var is_custom_ord := str(cnv.get("cargo_kind", "")) == "custom_ordnance"
-	var targets: Array = []
 	var tfid := str(cnv.get("target_fleet_id", ""))
+	var t_sys := str(cnv.get("target_sys_id", sys_id))
+	if t_sys == "":
+		t_sys = sys_id
+	var polity_note := ""
+	var sys_owner := str((state.systems.get(sys_id, {}) as Dictionary).get("owner", ""))
+	var is_indep_polity := (t_sys != "" and MinorPolitiesType.is_minor_polity(sys_id) and sys_owner == "neutral")
+	# Direct cargo deliveries to independent neutral Minor Polities fulfill Patron Quests (or grant capped goodwill) first
+	if is_indep_polity and tfid == "" and (s_left > 0 or MissileTypesType.total_stocks(man_left) > 0):
+		var total_msl_avail := MissileTypesType.total_stocks(man_left)
+		var mp_res := MinorPolitiesType.notify_convoy_delivery(state, fid, sys_id, s_left, total_msl_avail)
+		if not mp_res.is_empty():
+			polity_note = str(mp_res.get("msg", ""))
+			var used_sp := mini(s_left, maxi(0, int(mp_res.get("consumed_spares", 0))))
+			s_left -= used_sp
+			var used_msl := mini(total_msl_avail, maxi(0, int(mp_res.get("consumed_missiles", 0))))
+			if used_msl > 0:
+				var rem_deduct := used_msl
+				for mt_d in MissileTypesType.ORDER:
+					if rem_deduct <= 0:
+						break
+					var avail_d := int(man_left.get(mt_d, 0))
+					var take_d := mini(avail_d, rem_deduct)
+					if take_d > 0:
+						man_left[mt_d] = avail_d - take_d
+						rem_deduct -= take_d
+	var targets: Array = []
 	if tfid != "" and state.fleets.has(tfid):
 		var tflt: Dictionary = state.fleets[tfid]
 		if str(tflt.get("system_id", "")) == sys_id and str(tflt.get("transit_to", "")) == "":
@@ -518,7 +733,15 @@ static func _deliver_convoy(state, cnv: Dictionary) -> void:
 	if c_left > 0:
 		bp["crew_pool"] = int(bp["crew_pool"]) + c_left
 	if fid == str(state.player_faction):
-		var detail := "Resupplied %d warship(s) in orbit" % ships_helped if ships_helped > 0 else "Stocked local depot"
+		var detail := ""
+		if polity_note != "" and ships_helped > 0:
+			detail = "%s; surplus resupplied %d warship(s)" % [polity_note, ships_helped]
+		elif polity_note != "":
+			detail = polity_note
+		elif ships_helped > 0:
+			detail = "Resupplied %d warship(s) in orbit" % ships_helped
+		else:
+			detail = "Stocked local depot"
 		state.add_log("BuLog DELIVERY: %s arrived in %s — %s." % [str(cnv["name"]), sys_name, detail], "econ")
 
 
@@ -537,7 +760,7 @@ static func check_convoy_interception_for(state, convoy_id: String, sys_id: Stri
 		var ff := str(flt.get("faction", ""))
 		if ff == c_fac:
 			friendly_flts.append(flt)
-		elif state.is_hostile(c_fac, ff):
+		elif state.is_hostile_in_system(c_fac, ff, sys_id):
 			hostile_flts.append(flt)
 	if hostile_flts.is_empty():
 		return {}
@@ -607,6 +830,9 @@ static func _resolve_ai_convoy_ambush(state, convoy_id: String, escorts: Array, 
 	for r in raiders:
 		rp += float(state.fleet_power(r as Dictionary))
 	if rp >= ep * 0.9:
+		var cnv_ai: Dictionary = state.convoys[convoy_id]
+		if bool(cnv_ai.get("is_pax", false)) or str(cnv_ai.get("cargo_kind", "")) == "officer_transfer" or str(cnv_ai.get("cargo_kind", "")) == "crew_transfer":
+			BuPersType.handle_pax_ambush_loss(state, cnv_ai)
 		state.convoys.erase(convoy_id)
 
 
@@ -618,6 +844,12 @@ static func resolve_convoy_after_battle(state, enc_d: Dictionary, convoy_survive
 	var c_side := str(enc_d.get("convoy_side", "hostile"))
 	if convoy_survived:
 		return " %s escaped intact." % str(cnv["name"])
+	var ckind := str(cnv.get("cargo_kind", ""))
+	if bool(cnv.get("is_pax", false)) or ckind == "officer_transfer" or ckind == "crew_transfer":
+		BuPersType.handle_pax_ambush_loss(state, cnv)
+		var pax_note := " Enemy PAX shuttle %s destroyed!" % str(cnv["name"]) if c_side == "hostile" else " Our PAX shuttle %s was destroyed in ambush!" % str(cnv["name"])
+		state.convoys.erase(cid)
+		return pax_note
 	# Convoy destroyed or captured!
 	var loot_m := roundi(float(cnv.get("missiles", 0)) * 0.60)
 	var loot_s := roundi(float(cnv.get("spares", 0)) * 0.60)
@@ -719,5 +951,14 @@ static func sanitize_dict(state, raw_dict: Dictionary) -> Dictionary:
 			d["status"] = "transit"
 		d["load_days_total"] = clampf(float(d.get("load_days_total", 4.0)), 0.0, 30.0)
 		d["load_days_left"] = clampf(float(d.get("load_days_left", 0.0)), 0.0, 30.0)
+		var ckind_s := str(d.get("cargo_kind", ""))
+		var pax_flag := bool(d.get("is_pax", false)) or ckind_s == "officer_transfer" or ckind_s == "crew_transfer"
+		d["is_pax"] = pax_flag
+		d["speed_mult"] = clampf(float(d.get("speed_mult", PAX_SPEED_MULT if pax_flag else CONVOY_SPEED_MULT)), 0.5, 2.5)
+		d["target_ship_uid"] = str(d.get("target_ship_uid", ""))
+		if d.has("officer_data") and typeof(d["officer_data"]) == TYPE_DICTIONARY:
+			d["officer_data"] = (d["officer_data"] as Dictionary).duplicate(true)
+		else:
+			d["officer_data"] = {}
 		out[str(cid)] = d
 	return out

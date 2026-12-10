@@ -337,13 +337,19 @@ func refresh() -> void:
 	_add_bar("Countermissiles: %d%% (%d / %d CMs)" % [roundi(cm_p), roundi(float(c_max) * cm_p / 100.0), c_max], cm_p, Color(0.68, 0.84, 1.0))
 	_add_bar("Ship's Company: %d%% (%s)" % [roundi(crew_p), str(ship.get("crew_grade", "AVG"))], crew_p, Color(1.0, 0.88, 0.45))
 
-	tech_box.text = "\n".join(PackedStringArray([
-		"[b]Hull Frame:[/b] %s (%d kt · %s architecture)" % [str(prof["role"]), roundi(float(prof["tons"]) / 1000.0), str(prof["architecture"]).capitalize()],
+	var arch_lbl_txt := "Pod-Layer" if bool(prof.get("pod_layer", false)) else str(prof["architecture"]).capitalize()
+	var tech_lines := PackedStringArray([
+		"[b]Hull Frame:[/b] %s (%d kt · %s architecture)" % [str(prof["role"]), roundi(float(prof["tons"]) / 1000.0), arch_lbl_txt],
 		"[b]Broadside Armament:[/b] %s   |   [b]Chase:[/b] %s" % [str(prof["broadside"]), str(prof["chase"])],
-		"[b]Defenses:[/b] Sidewall %d · Core Armor %d · PD %d · CM %d · ECM %d" % [
-			int(prof["sidewall_start"]), int(prof["core_armor"]), int(prof["pd_count"]), int(prof["cm_count"]), int(prof["ecm"])],
-		"[b]Propulsion:[/b] Max Thrust %d" % int(prof["max_thrust"]),
-	]))
+	])
+	if bool(prof.get("pod_layer", false)):
+		var p_roll := int(prof.get("pod_roll_rate", 0))
+		var p_max := int(prof.get("pods_max", 0))
+		tech_lines.append("[color=#45f0ff][b]Pod-Layer Bay:[/b] Rolls %d pods/cycle · %d external pods (%d pod missiles)[/color]" % [p_roll, p_max, p_max * 10])
+	tech_lines.append("[b]Defenses:[/b] Sidewall %d · Core Armor %d · PD %d · CM %d · ECM %d" % [
+		int(prof["sidewall_start"]), int(prof["core_armor"]), int(prof["pd_count"]), int(prof["cm_count"]), int(prof["ecm"])])
+	tech_lines.append("[b]Propulsion:[/b] Max Thrust %d" % int(prof["max_thrust"]))
+	tech_box.text = "\n".join(tech_lines)
 	grid_preview.set_rows(prof["rows"] as Array)
 
 	# Wardroom summary
@@ -367,11 +373,17 @@ func refresh() -> void:
 				tr_txt += " [%s]" % str(ti["name"])
 		var ostat := " [color=#ff5555][%s][/color]" % str(od["casualty"]).to_upper() if str(od.get("casualty", "")) != "" else ""
 		wlines.append("[b]%s:[/b] %s (%s)%s%s" % [r, str(od.get("name", "?")), str(od.get("grade", "AVG")), tr_txt, ostat])
+	var pax_in := BuPersType.pending_transfers_for_ship(state, ship_uid)
+	for pt_i in pax_in:
+		var pt: Dictionary = pt_i
+		if str(pt.get("kind", "")) == "officer_transfer":
+			wlines.append("[color=#66eeff][b]PAX EN ROUTE (%s):[/b] %s from %s (ETA %.1fd)[/color]" % [str(pt["role"]), str(pt["officer_name"]), str(pt["origin_name"]), float(pt["eta_days"])])
+		else:
+			wlines.append("[color=#66eeff][b]PAX CREW EN ROUTE:[/b] +%d ratings from %s (ETA %.1fd)[/color]" % [int(pt["crew"]), str(pt["origin_name"]), float(pt["eta_days"])])
 	crew_box.text = "\n".join(wlines)
 
-	# Build 115: Populate Per-Ship Ordnance Spinners
-	var sys_o: Dictionary = state.systems.get(str(flt["system_id"]), {})
-	var at_friendly := str(flt.get("transit_to", "")) == "" and str(sys_o.get("owner", "")) == state.player_faction
+	# Build 115/119: Populate Per-Ship Ordnance Spinners (owned systems OR allied Minor Polities)
+	var at_friendly := str(flt.get("transit_to", "")) == "" and state.is_system_friendly_port(state.player_faction, str(flt["system_id"]))
 	_cur_mag_cap = m_max
 	_cur_at_friendly = at_friendly
 	var emp_msl := BuLogType.ensure_missile_stocks(emp)

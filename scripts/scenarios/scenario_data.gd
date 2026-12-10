@@ -449,6 +449,30 @@ static func builtin_scenarios() -> Array:
 				{"kind": "defeat_enemies", "target_id": "", "reward_req": 18, "label": "Annihilate both enemy waves"},
 			],
 		},
+		{
+			"id": "podnought_revolution",
+			"name": "The Podnought Revolution",
+			"description": "Two RMN Medusa-class SD(P) Podnoughts and two Roland-class DD(P) escorts meet a heavy Havenite battle wall at 150 hexes. Roll stacked missile pod waves with delayed activation timers to unleash overwhelming simultaneous salvos!",
+			"builtin": true,
+			"stakes": "ordinary",
+			"hidden_enemies": false,
+			"friendly_fleet": ["medusa_sdp", "medusa_sdp", "roland_ddp", "roland_ddp"],
+			"hostile_fleet": ["astra", "mars_b", "mars_b", "conqueror"],
+			"ship_overrides": {"friendly": [], "hostile": []},
+			"zones": [
+				{"id": "fz1", "side": "friendly", "name": "RMN Podnought Wall", "facing_deg": 0.0, "rect": {"x": -105.0, "y": -55.0, "w": 60.0, "h": 110.0}},
+				{"id": "hz1", "side": "hostile", "name": "Havenite Battle Wall", "facing_deg": 180.0, "rect": {"x": 45.0, "y": -55.0, "w": 60.0, "h": 110.0}},
+			],
+			"reinforcements": [],
+			"terrain": [],
+			"traders": [],
+			"crippled_ships": [],
+			"primary_objective": {
+				"kind": "defeat_enemies", "target_id": "", "turns_needed": 1, "commander_id": "",
+				"label": "Defeat the Havenite wall of battle",
+			},
+			"optional_objectives": [],
+		},
 	]
 
 

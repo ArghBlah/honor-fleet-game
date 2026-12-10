@@ -6,6 +6,14 @@ extends RefCounted
 const OfficerTraitsType = preload("res://scripts/combat/officer_traits.gd")
 const OfficerPersonalityType = preload("res://scripts/combat/officer_personality.gd")
 const CampaignStateType = preload("res://scripts/campaign_state.gd")
+const MinorPolitiesType = preload("res://scripts/strategic/minor_polities.gd")
+
+const CAPITAL_MAP := {
+	"manticore": "manticore",
+	"haven": "haven",
+	"andermani": "new_berlin",
+	"silesia": "silesia",
+}
 
 const STATION_ROLES := ["TAC", "EWO", "ATO", "HELM", "ENG"]
 const ALL_ROLES := ["CO", "TAC", "EWO", "ATO", "HELM", "ENG"]
@@ -21,6 +29,64 @@ const OFFICER_HIRE_COST := {"POOR": 25, "AVG": 55, "VETERAN": 110, "ELITE": 190}
 const OFFICER_ANNUAL_SALARY := {"POOR": 4, "AVG": 8, "VETERAN": 14, "ELITE": 22}
 const REFRESH_CANDIDATES_COST := 35
 const CANDIDATE_POOL_SIZE := 5
+
+
+static func _logistics_convoys(state):
+	if state != null and "LogisticsConvoysType" in state:
+		return state.LogisticsConvoysType
+	return load("res://scripts/strategic/logistics_convoys.gd")
+
+
+static func capital_of(state, faction_id: String) -> String:
+	var pref := str(CAPITAL_MAP.get(faction_id, ""))
+	if pref != "" and state.systems.has(pref) and str((state.systems[pref] as Dictionary).get("owner", "")) == faction_id:
+		return pref
+	var first_owned := ""
+	for sid in state.systems.keys():
+		var s_str := str(sid)
+		var s: Dictionary = state.systems[s_str]
+		if str(s.get("owner", "")) == faction_id:
+			if bool(s.get("shipyard", false)):
+				return s_str
+			if first_owned == "":
+				first_owned = s_str
+	if first_owned != "":
+		return first_owned
+	if pref != "" and state.systems.has(pref):
+		return pref
+	return str(state.systems.keys()[0]) if not state.systems.is_empty() else ""
+
+
+static func nearest_supply_origin(state, faction_id: String, target_sys_id: String) -> String:
+	var cap := capital_of(state, faction_id)
+	var hubs: Array = []
+	for sid in state.systems.keys():
+		var s_str := str(sid)
+		var s: Dictionary = state.systems[s_str]
+		if str(s.get("owner", "")) == faction_id and (bool(s.get("shipyard", false)) or s_str == cap):
+			hubs.append(s_str)
+	if hubs.is_empty():
+		return cap
+	if hubs.has(target_sys_id):
+		return target_sys_id
+	var best_sid := str(hubs[0])
+	var best_days := INF
+	for h in hubs:
+		var h_str := str(h)
+		var path: Array = state.shortest_path(h_str, target_sys_id, faction_id)
+		if path.is_empty():
+			continue
+		var tot_d := 0.0
+		var cur := h_str
+		for hop in path:
+			var nxt := str(hop)
+			var leg: Dictionary = state.leg_travel_days(cur, nxt, faction_id)
+			tot_d += float(leg.get("days", 10.0))
+			cur = nxt
+		if tot_d < best_days:
+			best_days = tot_d
+			best_sid = h_str
+	return best_sid
 
 
 static func ensure_empire_bupers(state, faction_id: String) -> Dictionary:
@@ -54,6 +120,19 @@ static func ensure_empire_bupers(state, faction_id: String) -> Dictionary:
 		bp["initialized"] = (int(bp["next_officer_id"]) > 1) or (not (bp["officer_pool"] as Array).is_empty()) or (not (bp["candidate_pool"] as Array).is_empty())
 	else:
 		bp["initialized"] = bool(bp["initialized"])
+	var def_loc := capital_of(state, faction_id)
+	for o_item in (bp["officer_pool"] as Array):
+		if typeof(o_item) == TYPE_DICTIONARY:
+			var od: Dictionary = o_item
+			var lsid := str(od.get("location_sys_id", ""))
+			if lsid == "" or not state.systems.has(lsid):
+				od["location_sys_id"] = def_loc
+	for c_item in (bp["candidate_pool"] as Array):
+		if typeof(c_item) == TYPE_DICTIONARY:
+			var cd: Dictionary = c_item
+			var csid := str(cd.get("location_sys_id", ""))
+			if csid == "" or not state.systems.has(csid):
+				cd["location_sys_id"] = def_loc
 	return bp
 
 
@@ -125,6 +204,7 @@ static func _roll_grade(state, faction_id: String, officer_bias: bool) -> String
 
 static func _make_officer(state, faction_id: String, role: String, grade: String, char_id: String) -> Dictionary:
 	var oid := _next_officer_uid(state, faction_id)
+	var def_loc := capital_of(state, faction_id)
 	if char_id != "" and OfficerTraitsType.RARE_CHARACTERS.has(char_id):
 		var cdef: Dictionary = OfficerTraitsType.RARE_CHARACTERS[char_id]
 		var cost_cr := 260 if str(cdef.get("rarity", "Rare")) == "Legendary" else 175
@@ -145,6 +225,7 @@ static func _make_officer(state, faction_id: String, role: String, grade: String
 			"wia_months": 0,
 			"hire_cost": cost_cr,
 			"salary": 28 if str(cdef.get("rarity", "")) == "Legendary" else 20,
+			"location_sys_id": def_loc,
 		}
 	var pers := OfficerPersonalityType.pick(state.rng.randi_range(1, OfficerPersonalityType.total_weight())) if role == "CO" else ""
 	var tr_arr: Array = [] if role == "CO" else OfficerTraitsType.roll_starting_traits(role, grade, state.rng)
@@ -172,6 +253,7 @@ static func _make_officer(state, faction_id: String, role: String, grade: String
 		"wia_months": 0,
 		"hire_cost": base_hire,
 		"salary": int(OFFICER_ANNUAL_SALARY.get(grade, 8)),
+		"location_sys_id": def_loc,
 	}
 
 
@@ -238,6 +320,9 @@ static func recruit_candidate(state, faction_id: String, cand_id: String) -> Dic
 	cands.remove_at(found_idx)
 	if cid != "":
 		state.claimed_characters[cid] = faction_id
+	var c_loc := str(cand.get("location_sys_id", ""))
+	if c_loc == "" or not state.systems.has(c_loc):
+		cand["location_sys_id"] = capital_of(state, faction_id)
 	(bp["officer_pool"] as Array).append(cand)
 	if faction_id == state.player_faction:
 		var tag := " [%s CO]" % str(cand["rarity"]) if cid != "" else " (%s %s)" % [str(cand["grade"]), str(cand["role"])]
@@ -254,6 +339,48 @@ static func find_ship_by_uid(state, faction_id: String, ship_uid: String) -> Dic
 			if str((sh as Dictionary).get("uid", "")) == ship_uid:
 				return {"fleet": flt, "ship": sh}
 	return {}
+
+
+static func _install_officer_on_ship(state, faction_id: String, ship: Dictionary, off: Dictionary, arrival_sys_id: String) -> void:
+	var bp := ensure_empire_bupers(state, faction_id)
+	var pool: Array = bp["officer_pool"]
+	ensure_ship_staffing(state, ship, faction_id)
+	var loc_sys := arrival_sys_id if (arrival_sys_id != "" and state.systems.has(arrival_sys_id)) else capital_of(state, faction_id)
+	off["location_sys_id"] = loc_sys
+	var role := str(off.get("role", "TAC"))
+	if role == "CO":
+		var prev_co: Dictionary = ship.get("captain", {})
+		if not prev_co.is_empty() and str(prev_co.get("casualty", "")) != "kia" and not bool(prev_co.get("acting", false)) and not bool(prev_co.get("entourage", false)):
+			prev_co["location_sys_id"] = loc_sys
+			pool.append(prev_co)
+		ship["captain"] = off
+		# Apply Rare CO entourage drawback if present (e.g. Iron Duke's Poor HELM & ATO)
+		var cid := str(off.get("character_id", ""))
+		if cid != "":
+			var cinfo: Dictionary = OfficerTraitsType.character_info(cid)
+			var ent: Dictionary = cinfo.get("entourage", {})
+			if not ent.is_empty():
+				var offs_map: Dictionary = ship["officers"]
+				for e_role in ent.keys():
+					var er := str(e_role)
+					var prev_st: Dictionary = offs_map.get(er, {})
+					if not prev_st.is_empty() and str(prev_st.get("casualty", "")) != "kia" and not bool(prev_st.get("acting", false)) and not bool(prev_st.get("entourage", false)):
+						prev_st["location_sys_id"] = loc_sys
+						pool.append(prev_st)
+					var ent_off := _make_officer(state, faction_id, er, str(ent[e_role]), "")
+					ent_off["entourage"] = true
+					ent_off["salary"] = 0
+					ent_off["location_sys_id"] = loc_sys
+					offs_map[er] = ent_off
+				if faction_id == state.player_faction:
+					state.add_log("BuPers: %s assumed command of %s (entourage staff installed on %s)." % [str(off["name"]), str(ship["name"]), ", ".join(PackedStringArray(ent.keys()))], "info")
+	else:
+		var offs_map: Dictionary = ship["officers"]
+		var prev_o: Dictionary = offs_map.get(role, {})
+		if not prev_o.is_empty() and str(prev_o.get("casualty", "")) != "kia" and not bool(prev_o.get("acting", false)) and not bool(prev_o.get("entourage", false)):
+			prev_o["location_sys_id"] = loc_sys
+			pool.append(prev_o)
+		offs_map[role] = off
 
 
 static func assign_officer_to_ship(state, faction_id: String, officer_id: String, ship_uid: String) -> Dictionary:
@@ -276,39 +403,33 @@ static func assign_officer_to_ship(state, faction_id: String, officer_id: String
 	if str(flt.get("transit_to", "")) != "":
 		return {"ok": false, "msg": "Cannot transfer officers while fleet is in hyperspace transit."}
 	var ship: Dictionary = loc["ship"]
-	ensure_ship_staffing(state, ship, faction_id)
+	var off_sys := str(off.get("location_sys_id", ""))
+	if off_sys == "" or not state.systems.has(off_sys):
+		off_sys = capital_of(state, faction_id)
+		off["location_sys_id"] = off_sys
+	var ship_sys := str(flt.get("system_id", ""))
 	var role := str(off.get("role", "TAC"))
+	if off_sys == ship_sys:
+		pool.remove_at(off_idx)
+		_install_officer_on_ship(state, faction_id, ship, off, ship_sys)
+		return {"ok": true, "in_transit": false, "msg": "Assigned %s (%s) to %s." % [str(off["name"]), role, str(ship["name"])]}
+	# Cross-system posting: dispatch a physical Pegasus PAX shuttle!
+	var lct = _logistics_convoys(state)
+	var disp: Dictionary = lct.dispatch_personnel_transport(state, faction_id, off_sys, "officer_transfer", str(flt["id"]), ship_uid, off, 0)
+	if not bool(disp.get("ok", false)):
+		return disp
 	pool.remove_at(off_idx)
-	if role == "CO":
-		var prev_co: Dictionary = ship.get("captain", {})
-		if not prev_co.is_empty() and str(prev_co.get("casualty", "")) != "kia" and not bool(prev_co.get("acting", false)) and not bool(prev_co.get("entourage", false)):
-			pool.append(prev_co)
-		ship["captain"] = off
-		# Apply Rare CO entourage drawback if present (e.g. Iron Duke's Poor HELM & ATO)
-		var cid := str(off.get("character_id", ""))
-		if cid != "":
-			var cinfo: Dictionary = OfficerTraitsType.character_info(cid)
-			var ent: Dictionary = cinfo.get("entourage", {})
-			if not ent.is_empty():
-				var offs_map: Dictionary = ship["officers"]
-				for e_role in ent.keys():
-					var er := str(e_role)
-					var prev_st: Dictionary = offs_map.get(er, {})
-					if not prev_st.is_empty() and str(prev_st.get("casualty", "")) != "kia" and not bool(prev_st.get("acting", false)) and not bool(prev_st.get("entourage", false)):
-						pool.append(prev_st)
-					var ent_off := _make_officer(state, faction_id, er, str(ent[e_role]), "")
-					ent_off["entourage"] = true
-					ent_off["salary"] = 0
-					offs_map[er] = ent_off
-				if faction_id == state.player_faction:
-					state.add_log("BuPers: %s assumed command of %s (entourage staff installed on %s)." % [str(off["name"]), str(ship["name"]), ", ".join(PackedStringArray(ent.keys()))], "info")
-	else:
-		var offs_map: Dictionary = ship["officers"]
-		var prev_o: Dictionary = offs_map.get(role, {})
-		if not prev_o.is_empty() and str(prev_o.get("casualty", "")) != "kia" and not bool(prev_o.get("acting", false)) and not bool(prev_o.get("entourage", false)):
-			pool.append(prev_o)
-		offs_map[role] = off
-	return {"ok": true, "msg": "Assigned %s (%s) to %s." % [str(off["name"]), role, str(ship["name"])]}
+	var cid := str(disp.get("convoy_id", ""))
+	var eta := float(disp.get("eta_days", 0.0))
+	var orig_n := str((state.systems.get(off_sys, {}) as Dictionary).get("name", off_sys))
+	var dst_n := str((state.systems.get(ship_sys, {}) as Dictionary).get("name", ship_sys))
+	return {
+		"ok": true,
+		"in_transit": true,
+		"convoy_id": cid,
+		"eta_days": eta,
+		"msg": "Dispatched %s (%s) aboard PAX shuttle from %s to %s (~%.1fd)." % [str(off["name"]), role, orig_n, dst_n, eta],
+	}
 
 
 static func unassign_officer(state, faction_id: String, ship_uid: String, role: String) -> Dictionary:
@@ -317,7 +438,11 @@ static func unassign_officer(state, faction_id: String, ship_uid: String, role: 
 	var loc := find_ship_by_uid(state, faction_id, ship_uid)
 	if loc.is_empty():
 		return {"ok": false, "msg": "Ship not found."}
+	var flt: Dictionary = loc["fleet"]
 	var ship: Dictionary = loc["ship"]
+	var cur_sys := str(flt.get("system_id", ""))
+	if cur_sys == "" or not state.systems.has(cur_sys):
+		cur_sys = capital_of(state, faction_id)
 	ensure_ship_staffing(state, ship, faction_id)
 	var acting := {
 		"id": _next_officer_uid(state, faction_id),
@@ -337,12 +462,14 @@ static func unassign_officer(state, faction_id: String, ship_uid: String, role: 
 		"hire_cost": 0,
 		"salary": 0,
 		"acting": true,
+		"location_sys_id": cur_sys,
 	}
 	if role == "CO":
 		var cur_co: Dictionary = ship.get("captain", {})
 		if cur_co.is_empty() or bool(cur_co.get("acting", false)):
 			return {"ok": false, "msg": "No commissioned CO assigned."}
 		if str(cur_co.get("casualty", "")) != "kia" and not bool(cur_co.get("entourage", false)):
+			cur_co["location_sys_id"] = cur_sys
 			pool.append(cur_co)
 		ship["captain"] = acting
 		return {"ok": true, "msg": "Relieved %s to BuPers reserve." % str(cur_co["name"])}
@@ -351,9 +478,117 @@ static func unassign_officer(state, faction_id: String, ship_uid: String, role: 
 	if cur_o.is_empty() or bool(cur_o.get("acting", false)):
 		return {"ok": false, "msg": "No commissioned %s assigned." % role}
 	if str(cur_o.get("casualty", "")) != "kia" and not bool(cur_o.get("entourage", false)):
+		cur_o["location_sys_id"] = cur_sys
 		pool.append(cur_o)
 	offs_map[role] = acting
 	return {"ok": true, "msg": "Relieved %s (%s) to BuPers reserve." % [str(cur_o["name"]), role]}
+
+
+static func pending_transfers_for_ship(state, ship_uid: String) -> Array:
+	var out: Array = []
+	if state == null or typeof(state.convoys) != TYPE_DICTIONARY:
+		return out
+	var lct = _logistics_convoys(state)
+	for raw_cid in state.convoys.keys():
+		var cid := str(raw_cid)
+		var cnv: Dictionary = state.convoys[cid]
+		if str(cnv.get("target_ship_uid", "")) != ship_uid:
+			continue
+		var kind := str(cnv.get("cargo_kind", ""))
+		if kind != "officer_transfer" and kind != "crew_transfer":
+			continue
+		var od: Dictionary = cnv.get("officer_data", {})
+		var orig_id := str(cnv.get("origin_sys_id", ""))
+		var orig_n := str((state.systems.get(orig_id, {}) as Dictionary).get("name", orig_id))
+		var eta := float(lct.remaining_convoy_eta_days(state, cnv))
+		out.append({
+			"convoy_id": cid,
+			"kind": kind,
+			"officer_name": str(od.get("name", "")),
+			"role": str(od.get("role", "")),
+			"crew": int(cnv.get("crew", 0)),
+			"eta_days": eta,
+			"status": str(cnv.get("status", "transit")),
+			"origin_name": orig_n,
+		})
+	return out
+
+
+static func complete_officer_delivery(state, faction_id: String, ship_uid: String, off: Dictionary, arrival_sys_id: String) -> void:
+	if off.is_empty() or not state.empires.has(faction_id):
+		return
+	var clean_off: Dictionary = off.duplicate(true)
+	var loc_sys := arrival_sys_id if (arrival_sys_id != "" and state.systems.has(arrival_sys_id)) else capital_of(state, faction_id)
+	clean_off["location_sys_id"] = loc_sys
+	var loc := find_ship_by_uid(state, faction_id, ship_uid)
+	if loc.is_empty():
+		var bp := ensure_empire_bupers(state, faction_id)
+		(bp["officer_pool"] as Array).append(clean_off)
+		if faction_id == str(state.player_faction):
+			var s_n := str((state.systems.get(loc_sys, {}) as Dictionary).get("name", loc_sys))
+			state.add_log("BuPers PAX DIVERTED: %s (%s) safely diverted to reserve at %s (target warship lost)." % [
+				str(clean_off.get("name", "Officer")), str(clean_off.get("role", "")), s_n], "info")
+		return
+	var ship: Dictionary = loc["ship"]
+	_install_officer_on_ship(state, faction_id, ship, clean_off, loc_sys)
+	if faction_id == str(state.player_faction):
+		state.add_log("BuPers PAX ARRIVED: %s assumed %s duties aboard %s!" % [
+			str(clean_off.get("name", "Officer")), str(clean_off.get("role", "")), str(ship["name"])], "info")
+
+
+static func complete_crew_delivery(state, faction_id: String, ship_uid: String, crew_cnt: int) -> void:
+	if crew_cnt <= 0 or not state.empires.has(faction_id):
+		return
+	var loc := find_ship_by_uid(state, faction_id, ship_uid)
+	if loc.is_empty():
+		var bp := ensure_empire_bupers(state, faction_id)
+		bp["crew_pool"] = mini(9999, int(bp["crew_pool"]) + crew_cnt)
+		if faction_id == str(state.player_faction):
+			state.add_log("BuPers PAX DIVERTED: %d replacement ratings returned to Crew Pool (target warship lost)." % crew_cnt, "info")
+		return
+	var ship: Dictionary = loc["ship"]
+	var new_pct := minf(100.0, float(ship.get("crew_pct", 100.0)) + float(crew_cnt) / 0.8)
+	ship["crew_pct"] = new_pct
+	if faction_id == str(state.player_faction):
+		state.add_log("BuPers PAX ARRIVED: +%d replacement ratings reported aboard %s (crew now %d%%)." % [
+			crew_cnt, str(ship["name"]), roundi(new_pct)], "info")
+
+
+static func handle_pax_ambush_loss(state, convoy: Dictionary) -> void:
+	var fid := str(convoy.get("faction", ""))
+	if fid == "" or not state.empires.has(fid):
+		return
+	var kind := str(convoy.get("cargo_kind", ""))
+	var cname := str(convoy.get("name", "PAX Shuttle"))
+	if kind == "officer_transfer":
+		var off: Dictionary = (convoy.get("officer_data", {}) as Dictionary).duplicate(true)
+		if off.is_empty():
+			return
+		var is_rare := str(off.get("character_id", "")) != ""
+		var cap_sys := capital_of(state, fid)
+		off["location_sys_id"] = cap_sys
+		if not is_rare and float(state.rng.randf()) < 0.35:
+			off["casualty"] = "kia"
+			off["wia_months"] = 0
+			if fid == str(state.player_faction):
+				state.add_log("BuPers PAX LOST: %s was destroyed in ambush — %s (%s) KILLED IN ACTION!" % [
+					cname, str(off.get("name", "Officer")), str(off.get("role", ""))], "alert")
+		else:
+			off["casualty"] = "wia"
+			off["wia_months"] = 4
+			var bp := ensure_empire_bupers(state, fid)
+			(bp["officer_pool"] as Array).append(off)
+			if fid == str(state.player_faction):
+				var cap_n := str((state.systems.get(cap_sys, {}) as Dictionary).get("name", cap_sys))
+				state.add_log("BuPers PAX AMBUSHED: %s destroyed — %s (%s) rescued via escape pod WIA (4 mo recovery at %s)!" % [
+					cname, str(off.get("name", "Officer")), str(off.get("role", "")), cap_n], "alert")
+	elif kind == "crew_transfer":
+		var lost_c := int(convoy.get("crew", 0))
+		var emp: Dictionary = state.empires[fid]
+		emp["approval"] = clampf(float(emp.get("approval", 60.0)) - 1.5, 5.0, 100.0)
+		if fid == str(state.player_faction):
+			state.add_log("BuPers PAX LOST: %s destroyed in ambush with %d replacement ratings aboard (-1.5%% Gov Approval)!" % [
+				cname, lost_c], "alert")
 
 
 static func train_or_replenish_crew(state, faction_id: String, ship_uid: String, mode: String) -> Dictionary:
@@ -366,10 +601,11 @@ static func train_or_replenish_crew(state, faction_id: String, ship_uid: String,
 		return {"ok": false, "msg": "Ship not found."}
 	var flt: Dictionary = loc["fleet"]
 	if str(flt.get("transit_to", "")) != "":
-		return {"ok": false, "msg": "Fleet must be stationary in a friendly star system to train or replenish crew."}
-	var sys: Dictionary = state.systems.get(str(flt.get("system_id", "")), {})
-	if sys.is_empty() or str(sys.get("owner", "")) != faction_id:
-		return {"ok": false, "msg": "Fleet must orbit a friendly star system to train or replenish crew."}
+		return {"ok": false, "msg": "Fleet must be stationary in a star system to train or replenish crew."}
+	var ship_sys := str(flt.get("system_id", ""))
+	var sys: Dictionary = state.systems.get(ship_sys, {})
+	if sys.is_empty():
+		return {"ok": false, "msg": "Fleet must orbit a star system to train or replenish crew."}
 	var ship: Dictionary = loc["ship"]
 	ensure_ship_staffing(state, ship, faction_id)
 	if mode == "replenish":
@@ -382,11 +618,35 @@ static func train_or_replenish_crew(state, faction_id: String, ship_uid: String,
 			return {"ok": false, "msg": "Need %d ratings in Crew Pool (have %d)." % [crew_needed, int(bp["crew_pool"])]}
 		if float(emp["treasury"]) < float(cr_cost):
 			return {"ok": false, "msg": "Need %d Cr for replacement draft." % cr_cost}
+		var cap_sys := capital_of(state, faction_id)
+		var is_local_hub := str(sys.get("owner", "")) == faction_id and (bool(sys.get("shipyard", false)) or ship_sys == cap_sys)
+		if is_local_hub:
+			bp["crew_pool"] = int(bp["crew_pool"]) - crew_needed
+			emp["treasury"] = float(emp["treasury"]) - float(cr_cost)
+			ship["crew_pct"] = 100.0
+			return {"ok": true, "in_transit": false, "msg": "Drafted %d ratings aboard %s (%d Cr)." % [crew_needed, str(ship["name"]), cr_cost]}
+		var origin_sys := nearest_supply_origin(state, faction_id, ship_sys)
+		if origin_sys == "" or not state.systems.has(origin_sys):
+			return {"ok": false, "msg": "No friendly naval shipyard or capital available to dispatch replacement crew."}
+		var lct = _logistics_convoys(state)
+		var disp: Dictionary = lct.dispatch_personnel_transport(state, faction_id, origin_sys, "crew_transfer", str(flt["id"]), ship_uid, {}, crew_needed)
+		if not bool(disp.get("ok", false)):
+			return disp
 		bp["crew_pool"] = int(bp["crew_pool"]) - crew_needed
 		emp["treasury"] = float(emp["treasury"]) - float(cr_cost)
-		ship["crew_pct"] = 100.0
-		return {"ok": true, "msg": "Drafted %d ratings aboard %s (%d Cr)." % [crew_needed, str(ship["name"]), cr_cost]}
-	# Mode == "drill": upgrade POOR -> AVG -> VETERAN (ELITE is earned in combat)
+		var cid := str(disp.get("convoy_id", ""))
+		var eta := float(disp.get("eta_days", 0.0))
+		var orig_n := str((state.systems[origin_sys] as Dictionary)["name"])
+		return {
+			"ok": true,
+			"in_transit": true,
+			"convoy_id": cid,
+			"eta_days": eta,
+			"msg": "Dispatched %d ratings aboard Pegasus PAX shuttle from %s to %s (~%.1fd, %d Cr)." % [crew_needed, orig_n, str(ship["name"]), eta, cr_cost],
+		}
+	# Mode == "drill": requires stationary friendly owned system; upgrade POOR -> AVG -> VETERAN (ELITE is earned in combat)
+	if str(sys.get("owner", "")) != faction_id:
+		return {"ok": false, "msg": "Fleet must orbit a friendly star system to conduct work-up drills."}
 	var cur_g := str(ship.get("crew_grade", "AVG"))
 	if cur_g == "VETERAN" or cur_g == "ELITE":
 		return {"ok": false, "msg": "%s crew is already %s (ELITE is earned through combat)." % [str(ship["name"]), cur_g]}
@@ -421,7 +681,9 @@ static func annual_crew_graduation(state, faction_id: String) -> int:
 		if str((state.systems[sid] as Dictionary).get("owner", "")) == faction_id:
 			owned_systems += 1
 	var base := 160 + owned_systems * 90
-	return maxi(60, roundi(float(base) * float(tier_def.get("intake_mult", 1.0))))
+	var boons: Dictionary = MinorPolitiesType.boons_for(state, faction_id)
+	var polity_bonus := int(boons.get("acad_grads_bonus", 0))
+	return maxi(60, roundi(float(base) * float(tier_def.get("intake_mult", 1.0))) + polity_bonus)
 
 
 # Monthly BuPers tick now handles medical recovery of WIA officers;
@@ -454,6 +716,18 @@ static func annual_graduation_tick(state, year_num: int) -> void:
 		var grads := annual_crew_graduation(state, fid)
 		bp["crew_pool"] = mini(9999, int(bp["crew_pool"]) + grads)
 		_generate_candidates(state, fid, false)
+		var boons: Dictionary = MinorPolitiesType.boons_for(state, fid)
+		if bool(boons.get("grayson_annual_officer", false)):
+			var g_role := str(ALL_ROLES[state.rng.randi_range(0, ALL_ROLES.size() - 1)])
+			var g_off := _make_officer(state, fid, g_role, "VETERAN", "")
+			g_off["name"] = "%s (Grayson)" % str(g_off["name"])
+			g_off["hire_cost"] = 0
+			g_off["grayson_exchange"] = true
+			g_off["location_sys_id"] = "grayson" if state.systems.has("grayson") else capital_of(state, fid)
+			(bp["candidate_pool"] as Array).push_front(g_off)
+			if fid == state.player_faction:
+				state.add_log("GRAYSON EXCHANGE (%d PD): Free Veteran %s candidate %s reported to BuPers Recruitment Desk (0 Cr)!" % [
+					year_num, g_role, str(g_off["name"])], "econ")
 		if fid == state.player_faction:
 			state.add_log("NAVAL ACADEMY GRADUATION (%d PD): +%d newly trained ratings joined Crew Pool and a fresh graduating class reported to the BuPers Recruitment Desk." % [year_num, grads], "info")
 
@@ -495,7 +769,7 @@ static func _tick_wia_officer(off, state, faction_id: String, ship_label: String
 			d["wia_months"] = rem
 
 
-static func ship_crew_power_mult(ship: Dictionary) -> float:
+static func ship_crew_power_mult(ship: Dictionary, state = null, faction_id: String = "") -> float:
 	var cg := str(ship.get("crew_grade", "AVG"))
 	var g_mult := 1.0
 	match cg:
@@ -534,7 +808,13 @@ static func ship_crew_power_mult(ship: Dictionary) -> float:
 				o_sum -= 0.02
 			elif o_cas == "kia":
 				o_sum -= 0.04
-	return clampf((g_mult + co_bonus + o_sum) * pct_m, 0.72, 1.32)
+	var base_m := clampf((g_mult + co_bonus + o_sum) * pct_m, 0.72, 1.32)
+	if state != null and faction_id != "":
+		var boons: Dictionary = MinorPolitiesType.boons_for(state, faction_id)
+		var c_boon := float(boons.get("crew_power_mult", 1.0))
+		if c_boon > 1.001:
+			return clampf(base_m * c_boon, 0.72, 1.55)
+	return base_m
 
 
 static func annual_payroll(state, faction_id: String) -> Dictionary:

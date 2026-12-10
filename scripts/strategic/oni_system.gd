@@ -7,6 +7,7 @@ extends RefCounted
 const BuResType = preload("res://scripts/strategic/bures_system.gd")
 const BuLogType = preload("res://scripts/strategic/bulog_system.gd")
 const DiplomacyType = preload("res://scripts/strategic/diplomacy_system.gd")
+const MinorPolitiesType = preload("res://scripts/strategic/minor_polities.gd")
 
 const MAX_STAGED_OPS := 2
 const QUEST_DEADLINE_DAYS := 55.0
@@ -225,8 +226,11 @@ static func build_pre_battle_dossier(state, enc: Dictionary) -> String:
 static func compute_op_odds(state, op: Dictionary) -> Dictionary:
 	var op_def: Dictionary = OP_DEFS.get(str(op.get("op_kind", "sabotage_munitions")), OP_DEFS["sabotage_munitions"])
 	var f_def: Dictionary = FUNDING_TIERS.get(str(op.get("funding_tier", "standard")), FUNDING_TIERS["standard"])
-	var slv := sensors_level(state, str(state.player_faction))
-	var succ := int(op_def["base_success"]) + int(f_def["success_bonus"]) + slv * 4
+	var op_fac := str(op.get("faction", state.player_faction))
+	var slv := sensors_level(state, op_fac)
+	var boons: Dictionary = MinorPolitiesType.boons_for(state, op_fac)
+	var polity_succ := int(boons.get("oni_succ_bonus", 0))
+	var succ := int(op_def["base_success"]) + int(f_def["success_bonus"]) + slv * 4 + polity_succ
 	var risk := int(op_def["base_risk"]) - int(f_def["risk_reduce"]) - slv * 3
 	if bool(op.get("quest_completed", false)):
 		succ += int(op_def["quest_bonus"])
@@ -549,6 +553,8 @@ static func _finish_executing_operation(state, op_id: String) -> Dictionary:
 	if hist.size() > 16:
 		hist.resize(16)
 	state.add_log("ONI REPORT: %s" % full_msg, "alert" if blown else ("econ" if succeeded else "info"))
+	if succeeded:
+		MinorPolitiesType.notify_event(state, pf, "oni_op")
 	return {"ok": true, "success": succeeded, "blown": blown, "msg": full_msg}
 
 

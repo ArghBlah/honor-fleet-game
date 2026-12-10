@@ -396,6 +396,24 @@ func _add_ember(pos: Vector2, vel: Vector2, col: Color, life: float) -> void:
 		embers.append(e)
 
 
+func spawn_pod_eject_puff(world_pos: Vector2, vel: Vector2) -> void:
+	for i in range(3):
+		var a: float = vfx_rng.randf_range(0.0, TAU)
+		var spread: Vector2 = Vector2.from_angle(a) * vfx_rng.randf_range(0.18, 0.55)
+		var puff_col: Color = Color(0.75, 2.0, 2.5) if i < 2 else Color(2.1, 1.55, 0.65)
+		_add_ember(world_pos, vel * 0.45 + spread, puff_col, vfx_rng.randf_range(0.32, 0.62))
+
+
+func spawn_pod_ignite_flash(world_pos: Vector2, col: Color = Color(1.0, 0.92, 0.55)) -> void:
+	if g != null and g.has_method("_fx_ring"):
+		g._fx_ring({}, world_pos, Vector2.ZERO, col, 6, 3.0, 22.0, 0.42, 3.2, 0.0, 2.2)
+	for _i in range(5):
+		var a: float = vfx_rng.randf_range(0.0, TAU)
+		var sv: Vector2 = Vector2.from_angle(a) * vfx_rng.randf_range(0.65, 2.15)
+		_add_ember(world_pos, sv, Color(col.r * 2.6, col.g * 2.4, col.b * 1.8), vfx_rng.randf_range(0.28, 0.54))
+	add_warp_impulse(world_pos, 6.0, 11.0, col)
+
+
 func _add_vent_body(pos: Vector2, vel: Vector2, is_body: bool) -> void:
 	var entry := {
 		"pos": pos, "vel": vel, "is_body": is_body,

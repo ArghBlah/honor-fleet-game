@@ -89,16 +89,17 @@ Working with the owner
 
 ## 1. Status
 
-- Latest build: 118 (Star System Conquest, Orbital Blockades & Campaign Victory Conditions — automatic orbital blockades slashing enemy output -75% & yard speed -50%, fleet-powered Orbital Sieges with shipyard capture & 6-month occupation stabilization, Empire Elimination on final-system fall, 3 Grand Campaign Victory Paths + Defeat + Objectives/Victory Modal; verified headlessly at 477/477 + 15/15 + 26/26, not yet run visually in Godot). `BUILD_LABEL` in playtest.gd reads 118.
+- Latest build: 120 (The Pod-Layer / Podnought Era + Minor Polity Physical Convoy Quest Fulfillment Fix — BuRes Missiles Lv 3 Pod-Layer unlock, ShipDesigner DD(P)..SD(P) hulls with spine 'pod' hit-grid bays, pure tactical PodOps pod-rolling visual animation [ejection puffs, spread/orientation, simultaneous multi-wave ignition flash & launch streaks, spent casings], stealthy shootable drifting pods, salvo-style Pod programming UI, Quick Tactical 'The Podnought Revolution' scenario [Medusa SD(P) & Roland DD(P)], plus physical BuLog convoys fulfilling Minor Polity Spares/Missiles quests on arrival; verified headlessly at 506/506 + 15/15 + 26/26, not yet run visually in Godot). `BUILD_LABEL` in playtest.gd reads 120.
 - Agreed Upcoming Roadmap & Owner Ideas (recorded 2026-12-09):
   1. **Star System Conquest, Orbital Blockades & Campaign Victory Conditions** — **BUILT in Build 118!**
-  2. **Neutral Third Parties / Minor Polities (Grayson, Erewhon, Torch, Zanzibar, etc.) — City-State System** (next up): court or conquer neutral polities for unique empire boons/bonuses, with patron quests that accelerate acceptance of entreaties.
-  3. **Pod-Layer / Podnought Era**: external missile pod launches with rich **pod-rolling visual animation** (pods popping out from ships, spreading out in space, launching huge multi-salvo volleys) + salvo-style pod programming UI.
-  4. **Q-Ships (Disguised Raiders/Anti-Pirate Traps)**: buildable warships disguised as civilian transports that lure pirates/raiders into closing to board before unmasking and alpha-striking at point-blank range.
-  5. **Fleet Reorganization** (split, merge, and transfer ships between orbiting fleets), **Flag Officers / Fleet Admirals**, **Ship Mothballing & Prize Salvage/Scrapping**, **Star Map Visual Atmosphere**, and **Tactical QoL** (pre-battle auto-save, formation presets, Naval History ledger — lower priority).
+  2. **Neutral Third Parties / Minor Polities (Grayson, Erewhon, Torch, Zanzibar, Alizon, Trevor's Star) — City-State System** — **BUILT in Build 119!** (Physical BuLog convoy delivery quest completion fixed in **Build 120!**)
+  3. **Pod-Layer / Podnought Era** — **BUILT in Build 120!**
+  4. **Q-Ships (Disguised Raiders/Anti-Pirate Traps)** (next up): buildable warships disguised as civilian transports that lure pirates/raiders into closing to board before unmasking and alpha-striking at point-blank range.
+  5. **Budget Overspending & Fiscal Deficit Consequences** (owner note 2026-12-09 — discuss design before coding!): what happens when an empire overspends its naval budget / runs a deficit.
+  6. **Fleet Reorganization** (split, merge, and transfer ships between orbiting fleets), **Flag Officers / Fleet Admirals**, **Ship Mothballing & Prize Salvage/Scrapping**, **Star Map Visual Atmosphere**, and **Tactical QoL** (pre-battle auto-save, formation presets, Naval History ledger — lower priority).
 - Next on the owner's 2026-12-06 list: item 6, Engage orders (right-click an enemy, the captain chooses how to attack), then linked salvos and the surrender rework.
 - Scenario: chosen on the deployment screen, 1-12 ships per side (default Falcon + Apollo vs Chanson, 200 hexes).
-- playtest.gd is ~15,213 lines (15,213 at Build 117; 14,858 at Build 116; 14,858 at Build 115; 14,804 at Build 114; 14,804 at Build 113; 14,804 at Build 112; 14,784 at Build 111; 14,751 at Build 110; 14,696 at Build 109; 14,522 at Build 108; 14,327 at Build 107; 14,329 at Build 106; 14,254 at Build 105; 14,182 at Build 104; 14,129 at Build 103; 14,011 at Build 102; 13,939 at Build 101; 13,842 at Build 100; 13,707 at Build 99; 13,392 at Build 98; 13,357 at Build 97; 13,050 at Build 96; 12,799 at Build 95; 12,477 at Build 94; 12,320 at Build 93; 11,983 at Build 92; 11,946 at Build 91; 11,862 at Build 90; 11,768 at Build 89; 11,404 at Build 88; 11,155 at Build 82; 10,935 at Build 81; 10,639 at Build 80; 11,661 at Build 79; 11,474 at Build 78; 11,375 at Build 77; 11,137 at Build 76; 10,545 at Build 75; 10,317 at Build 74; 9,167 at Build 64). Owner (2026-12-07): consolidate playtest.gd at a later date; features first for now. Extracted so far:
+- playtest.gd is ~15,801 lines (15,801 at Build 120; 15,556 at Build 119; 15,213 at Build 117; 14,858 at Build 116; 14,858 at Build 115; 14,804 at Build 114; 14,804 at Build 113; 14,804 at Build 112; 14,784 at Build 111; 14,751 at Build 110; 14,696 at Build 109; 14,522 at Build 108; 14,327 at Build 107; 14,329 at Build 106; 14,254 at Build 105; 14,182 at Build 104; 14,129 at Build 103; 14,011 at Build 102; 13,939 at Build 101; 13,842 at Build 100; 13,707 at Build 99; 13,392 at Build 98; 13,357 at Build 97; 13,050 at Build 96; 12,799 at Build 95; 12,477 at Build 94; 12,320 at Build 93; 11,983 at Build 92; 11,946 at Build 91; 11,862 at Build 90; 11,768 at Build 89; 11,404 at Build 88; 11,155 at Build 82; 10,935 at Build 81; 10,639 at Build 80; 11,661 at Build 79; 11,474 at Build 78; 11,375 at Build 77; 11,137 at Build 76; 10,545 at Build 75; 10,317 at Build 74; 9,167 at Build 64). Owner (2026-12-07): consolidate playtest.gd at a later date; features first for now. Extracted so far:
   Build 89: combat/stealth (rules only);
   Build 80 (host-reference modules, see "Build 80" below): combat/boarding_ops, strike_ops, ship_menu_ops, enemy_fire_ops, engineering_ops;
   combat/boarding (Build 76, rules only), combat/cm_planner and combat/ship_explosion (Build 70), ui/ship_silhouette (Build 69), combat/fire_distribution (Build 68), ui/command_icons (Build 67), combat/silent_running (Build 65),
@@ -123,6 +124,91 @@ Working with the owner
   on the battle log to pin it down.
 
 ### Build history since the notes were consolidated
+
+- Build 120 (The Pod-Layer / Podnought Era & Minor Polity Physical Convoy Quest Delivery Fix;
+  2026-12-09; verified headlessly, not yet run visually in Godot):
+  - **Minor Polity Physical Convoy Quest Fix** (`scripts/strategic/minor_polities.gd`,
+    `scripts/strategic/logistics_convoys.gd`):
+    - Added `MinorPolities.notify_convoy_delivery()` called automatically when physical BuLog Spares
+      or Missiles convoys arrive at an independent neutral Minor Polity — accumulating/completing
+	  `"deliver_spares"` and `"deliver_missiles"` Patron Quests (`+35` Influence, `+2%` Approval) and
+      granting a capped goodwill bonus (`+4` Inf up to 60) if no delivery quest is active!
+  - **Strategic 4X Pod-Layer / Podnought Architecture** (`scripts/strategic/bures_system.gd`,
+    `scripts/strategic/ship_designer.gd`, `scripts/strategic/bulog_system.gd`,
+    `scripts/strategic/buships_system.gd`, `scripts/strategic/ui/ship_designer_panel.gd`,
+    `scripts/strategic/ui/hit_grid_preview.gd`, `scripts/strategic/ui/ship_dossier_modal.gd`):
+    - Unlocked `Pod-Layer (P)` hull architecture mid-campaign at **BuRes Missiles Level 3**
+      (`External Missile Pod Doctrine`).
+    - Added `Pod-Layer (P)` rules across all 6 frames (`DD(P)`..`SD(P)`): halved internal broadside
+      tubes, dedicated `Pod Roll Rate` (`1–12` pods/cycle) & `Pod Capacity` (`8–140` pods × 10 msl),
+	  spine `"pod"` hit-location grid cells (cyan-gold `PO` in HitGridPreview), BuLog external pod
+      magazine accounting, strict conventional→pod-layer refit lock preserved, Ship Designer
+      Architecture toggle & pod steppers, Ship Dossier `Pod-Layer Bay` readout, and late-game AI
+      signature Podnought construction.
+  - **Tactical Pod-Rolling Animation, Programming UI & Showcase Scenario** (`scripts/combat/pod_ops.gd`,
+    `data/rmn/medusa_sdp_pilot.json`, `data/rmn/roland_ddp_pilot.json`, `scripts/scenarios/scenario_data.gd`,
+    `scripts/damage_resolver.gd`, `scripts/ui/vector_vfx.gd`, `scripts/audio/tactical_audio.gd`,
+    `scripts/ui/ship_card.gd`, `scripts/playtest.gd`):
+    - Built pure `PodOps` module managing hexagonal pod ejection (`0.18s` stagger + cold-gas thruster
+      puffs), fanned drift & target orientation, stealthy un-ignited pods (`25%` enemy sensor range,
+      shootable by enemy PD/lasers inside `12` hexes), simultaneous multi-wave ignition into grouped
+      wave salvos with bright white-gold converging launch streaks, 12s fading spent casings, and 100%
+      GPU-batched `RenderingServer` rendering.
+    - Added `PODS` spinner & `Roll Pods` button in tactical `WEAPONS` (visible ONLY on Pod-Layers,
+      sharing Missile Type / `Activate after` / `Impact after` / `Sync launch`), gold hex timeline
+	  markers, `"pod"` cell damage reducing `pod_roll_rate`, procedural `"pod_roll"` & `"pod_ignite"`
+	  SFX, cyan `PODS` bar on `ShipCard`, and Quick Tactical scenario **"The Podnought Revolution"**
+      (*HMS Medusa* `SD(P)` ×2 + *HMS Roland* `DD(P)` ×2 vs. Havenite Wall of Battle).
+  - **Tests**: added 14 targeted Build 120 regression assertions (`headless_tests.gd` 506/506,
+    `fire_distribution_tests.gd` 15/15, `silent_running_tests.gd` 26/26, `--check-only` 0 errors).
+
+- Build 119 (Tactical 1920x1080 Battle HUD Re-Architecture, Physical BuPers PAX Personnel & Crew
+  Transports & Neutral Minor Polities / City-States; 2026-12-09; verified headlessly, not yet run
+  visually in Godot):
+  - **Track A — Tactical Battle Map 1920×1080 UI Re-Architecture** (`scripts/playtest.gd`,
+    `scripts/ui/ship_card.gd`):
+    - Anchored `cmd_panel` strictly across the viewport width (`offset_left = 8`, `offset_right = -8`)
+      with wrapping `HFlowContainer` rows (`WEAPONS / SENSORS / TURN`, `GROUPS / SHIP / FORMATION`,
+      `Thrust / Maneuver`, `INCOMING`, `REPLAY`) and compact `GROUPS 1..9` chips so zero controls ever
+      clip off the right edge of 1920×1080 even at `145%` text scale.
+    - Rebuilt `WEAPONS OPTIONS` into a compact `<= 700px` **3-Tab Drawer** (`Missile Fire` |
+      `Defenses & Escort` | `Orders & Visuals`), closed by default behind the `Options` button to
+      reclaim vertical battlefield view.
+    - Separated `Retreat to Star Map` cleanly to the right of `timeline_strip` (`EARLY..LATE`), added
+      viewport resize & text-scale clamping via `_layout_tactical_hud()`, and capped `ShipCard`
+      `pd_grid.columns` at `16` with dynamic height shifting so 32-PD capital ships render in 2 crisp
+      rows inside the `340px` card border.
+  - **Track B — Physical BuPers Officer & Crew Transports (`PAX` Shuttles)** (`scripts/strategic/bupers_system.gd`,
+    `scripts/strategic/logistics_convoys.gd`, `scripts/strategic/ui/bupers_panel.gd`,
+    `scripts/strategic/ui/ship_dossier_modal.gd`, `scripts/strategic/strategic_map_ui.gd`):
+    - Tracked `location_sys_id` on reserve officers: same-system assignments remain instant, while
+      cross-system officer assignments and forward non-yard crew replenishments dispatch a fast
+      physical **Pegasus Personnel Transport (`PAX`)** (`1.5d` embarkation, `1.15x` courier speed).
+    - Displayed cyan diamond `PAX` shuttles on the Star Map, `@ System` location badges & `Assign (PAX)`
+      buttons in BuPers, and live `PAX EN ROUTE (ETA X.Xd)` banners in BuPers & Ship Dossier.
+    - `PAX` shuttles track moving fleets, return officers safely to reserve if cancelled or if the
+      target ship is lost, and trigger commandable escape ambushes if intercepted by raiders (with
+      WIA/casualty handling if the shuttle is destroyed).
+  - **Track C — Neutral Minor Polities / City-States** (`scripts/strategic/minor_polities.gd`,
+    wired into `strategic_state.gd`, `conquest_system.gd`, `bulog_system.gd`, `bures_system.gd`,
+    `bupers_system.gd`, `oni_system.gd`, `playtest.gd`, `diplomacy_panel.gd`, `strategic_map_ui.gd`):
+    - Implemented all 6 Honorverse minor polities (**Grayson**, **Erewhon**, **Zanzibar**, **Alizon**,
+      **Trevor's Star**, **Torch**) with `0..100` Influence tracks, Friendly (`50+`) & Ally (`100`
+      highest patron) tiers, rotating **Patron Quests** (Deliver Spares/Missiles, Patrol Orbit, Clear
+      Pirates, ONI Op), Diplomatic Envoys (`80 Cr`, `12d`, `+14` Inf), Material Aid (`150 Cr` or `50 Spr`,
+      `14d`, `+22` Inf), and rival AI courting competition.
+    - Wired all 6 unique Honorverse Ally Boons: Grayson (`+15%` tactical hull/sidewalls, `+20%`
+      Def/Msl R&D, annual free veteran officer), Erewhon (`+18%` econ credits + `150 Cr/yr`), Zanzibar
+      (`+25%` Spares & `+15%` convoy speed), Alizon (`+20%` ONI op success & `+20%` Sensors R&D),
+      Trevor's Star (`+35` Academy grads/yr & `+15%` crew power), and Torch (`+25%` Stealth/EW output &
+      `+20%` marine boarding strength), plus free docking/rearming at allied ports.
+    - Added **Subjugation War & Conquest** (`-8%` Gov Approval, `-20` major empire relations, spawns
+      the polity's Home Guard Squadron, opens `ConquestSystem` orbital siege, and permanently forfeits
+      the voluntary Patron Boon upon conquest).
+	- Added dedicated **"Minor Polities (City-States)"** sub-tab in Diplomacy Bureau + Ally Halos &
+      Inspector courting/quest actions on the Star Map.
+  - **Tests**: added 15 targeted Build 119 regression assertions (`headless_tests.gd` 492/492,
+    `fire_distribution_tests.gd` 15/15, `silent_running_tests.gd` 26/26, `--check-only` 0 errors).
 
 - Build 118 (Star System Conquest, Orbital Blockades & Campaign Victory Conditions; 2026-12-09;
   verified headlessly, not yet run visually in Godot):

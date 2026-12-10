@@ -23,6 +23,8 @@ const SOUND_KINDS := [
 	"ship_explode",
 	"sensor_ping",
 	"ui_commit",
+	"pod_roll",
+	"pod_ignite",
 ]
 
 # Minimum milliseconds between repeated plays of the same sound kind (prevents 12v12 clipping).
@@ -41,6 +43,8 @@ const COOLDOWNS_MS := {
 	"ship_explode": 160,
 	"sensor_ping": 200,
 	"ui_commit": 80,
+	"pod_roll": 75,
+	"pod_ignite": 95,
 }
 
 # Base gain (linear 0..1) per sound kind so loud explosions feel weighty without drowning UI cues.
@@ -59,6 +63,8 @@ const BASE_GAINS := {
 	"ship_explode": 0.85,
 	"sensor_ping": 0.48,
 	"ui_commit": 0.38,
+	"pod_roll": 0.34,
+	"pod_ignite": 0.56,
 }
 
 # Priority tiers for voice stealing: high (3) explosions/breakups are never cut off by low (1) PD/CM pings.
@@ -71,12 +77,14 @@ const PRIORITIES := {
 	"missile_launch": 2,
 	"ew_burst": 2,
 	"sensor_ping": 2,
+	"pod_ignite": 2,
 	"sidewall_hit": 1,
 	"cm_intercept": 1,
 	"cm_launch": 1,
 	"pd_chatter": 1,
 	"ecm_hum": 1,
 	"ui_commit": 1,
+	"pod_roll": 1,
 }
 
 var g
@@ -230,6 +238,8 @@ static func synth_clip(kind: String) -> AudioStreamWAV:
 		"ship_explode": dur = 1.10
 		"sensor_ping": dur = 0.65
 		"ui_commit": dur = 0.18
+		"pod_roll": dur = 0.20
+		"pod_ignite": dur = 0.48
 	var total := maxi(64, int(round(dur * float(MIX_RATE))))
 	var buf := PackedFloat32Array()
 	buf.resize(total)
@@ -328,6 +338,21 @@ static func synth_clip(kind: String) -> AudioStreamWAV:
 				var n_env := minf(1.0, loc * 25.0) * exp(-loc * 4.5)
 				var f_ui := 880.0 if note2 else 587.33
 				val = (sin(TAU * f_ui * t) * 0.75 + sin(TAU * f_ui * 2.0 * t) * 0.15) * n_env
+			"pod_roll":
+				var env := minf(1.0, u * 30.0) * pow(1.0 - u, 2.2)
+				var rail_f := lerpf(195.0, 68.0, pow(u, 0.65))
+				phase += TAU * rail_f * inv_sr
+				var latch := exp(-u * 36.0) * sin(TAU * 720.0 * t) * 0.42
+				var hiss := (n - lp) * 0.28 * exp(-u * 6.0)
+				val = (sin(phase) * 0.65 + lp * 0.65 + latch + hiss) * env
+			"pod_ignite":
+				var env := minf(1.0, u * 18.0) * pow(1.0 - u, 1.35)
+				var roar_f := lerpf(145.0, 48.0, pow(u, 0.6))
+				phase += TAU * roar_f * inv_sr
+				phase2 += TAU * (roar_f * 2.03) * inv_sr
+				var rip := fmod(u * 4.0, 1.0)
+				var crackle := exp(-rip * 10.0) * (n - lp) * 0.35
+				val = tanh((sin(phase) * 0.65 + sin(phase2) * 0.28 + lp * 1.65 + lp2 * 1.15 + crackle) * env)
 		buf[i] = val
 	# Peak-normalize cleanly to 0.80 so every clip sits comfortably below clipping.
 	var peak := 0.001

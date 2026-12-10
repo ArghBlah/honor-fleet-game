@@ -17,6 +17,7 @@ const DiplomacySystemType = preload("res://scripts/strategic/diplomacy_system.gd
 const PoliticsSystemType = preload("res://scripts/strategic/politics_system.gd")
 const OniSystemType = preload("res://scripts/strategic/oni_system.gd")
 const ConquestSystemType = preload("res://scripts/strategic/conquest_system.gd")
+const MinorPolitiesType = preload("res://scripts/strategic/minor_polities.gd")
 const MissileTypesType = preload("res://scripts/combat/missile_types.gd")
 
 const SAVE_PATH := "user://strategic_campaign.json"
@@ -197,6 +198,7 @@ var custom_designs: Dictionary = {}     # design_id -> Dictionary (player-design
 var civilian_ships: Array = []          # Build 112: Autonomous civilian traders & frontier prospectors
 var convoys: Dictionary = {}            # Build 112: convoy_id -> Dictionary (physical military logistics convoys)
 var claim_projects: Dictionary = {}     # Build 112: sys_id -> Dictionary (Claim Space Stations under construction)
+var minor_polities: Dictionary = {}     # Build 119: sys_id -> Dictionary (Neutral Minor Polities / City-States)
 var victory_state: Dictionary = {}      # Build 118: Campaign victory/defeat state & conquest tallies
 var events_log: Array = []         # [{"day": int, "text": String, "kind": String}]
 var pending_encounter: Dictionary = {}
@@ -309,6 +311,27 @@ func is_hostile(f1: String, f2: String) -> bool:
 	return str(diplomacy.get(diplo_key(f1, f2), "peace")) == "war"
 
 
+func is_hostile_in_system(f1: String, f2: String, sys_id: String) -> bool:
+	if is_hostile(f1, f2):
+		return true
+	if f1 == "neutral" and PLAYABLE_FACTIONS.has(f2):
+		return MinorPolitiesType.is_subjugation_hostile(self, f2, sys_id)
+	if f2 == "neutral" and PLAYABLE_FACTIONS.has(f1):
+		return MinorPolitiesType.is_subjugation_hostile(self, f1, sys_id)
+	return false
+
+
+func is_system_friendly_port(faction_id: String, sys_id: String) -> bool:
+	if not systems.has(sys_id):
+		return false
+	var ow := str((systems[sys_id] as Dictionary).get("owner", ""))
+	if ow == faction_id:
+		return true
+	if ow == "neutral" and MinorPolitiesType.is_allied(self, faction_id, sys_id):
+		return true
+	return false
+
+
 func new_campaign(chosen_faction: String = "manticore", seed_val: int = 0) -> void:
 	player_faction = chosen_faction if FACTION_DEFS.has(chosen_faction) else "manticore"
 	galaxy_seed = seed_val if seed_val > 0 else int(Time.get_unix_time_from_system()) % 999999
@@ -341,6 +364,7 @@ func new_campaign(chosen_faction: String = "manticore", seed_val: int = 0) -> vo
 	civilian_ships.clear()
 	convoys.clear()
 	claim_projects.clear()
+	minor_polities.clear()
 	victory_state.clear()
 	events_log.clear()
 	pending_encounter.clear()
@@ -380,6 +404,7 @@ func _init_slice2_systems() -> void:
 	DiplomacySystemType.init_diplomacy(self)
 	PoliticsSystemType.init_all(self)
 	OniSystemType.init_oni(self)
+	MinorPolitiesType.init_polities(self)
 	ConquestSystemType.init_conquest(self)
 
 
@@ -634,7 +659,7 @@ func fleet_power(flt: Dictionary) -> float:
 			base_p = float(ev["combat_power"])
 		var hp_m := clampf(float(sh_d.get("hull_pct", 100.0)) / 100.0, 0.15, 1.0)
 		var ammo_m := 0.45 + 0.55 * clampf(float(sh_d.get("mag_pct", 100.0)) / 100.0, 0.0, 1.0)
-		var staff_m := BuPersType.ship_crew_power_mult(sh_d)
+		var staff_m := BuPersType.ship_crew_power_mult(sh_d, self, fid)
 		total += base_p * hp_m * ammo_m * crew_m * staff_m * tech_m
 	return total
 
@@ -818,6 +843,7 @@ func step_days(dt_days: float) -> Dictionary:
 	DiplomacySystemType.step_days(self, dt_days)
 	PoliticsSystemType.step_days(self, dt_days)
 	OniSystemType.step_days(self, dt_days)
+	MinorPolitiesType.step_days(self, dt_days)
 	ConquestSystemType.step_days(self, dt_days)
 	# 2. Monthly economy, production, BuPers, BuRes, and field rearming ticks
 	var cur_month := int(floor(day_float / float(DAYS_PER_MONTH)))
@@ -899,16 +925,18 @@ func _run_monthly_tick() -> void:
 	DiplomacySystemType.monthly_tick(self)
 	PoliticsSystemType.monthly_tick(self)
 	OniSystemType.monthly_tick(self)
+	MinorPolitiesType.monthly_tick(self)
 	ConquestSystemType.monthly_tick(self)
 	if last_month_tick > 0 and (last_month_tick % 12) == 6:
 		BuPersType.semi_annual_accelerated_tick(self, START_YEAR + int(last_month_tick / 12))
-	# Field repairs (non-shipyard friendly stations) & monthly automatic rearming
+	# Field repairs (non-shipyard friendly/allied stations) & monthly automatic rearming
 	for flt_id in fleets.keys():
 		var flt: Dictionary = fleets[flt_id]
 		if str(flt["transit_to"]) != "":
 			continue
-		var sys: Dictionary = systems.get(str(flt["system_id"]), {})
-		if sys.is_empty() or str(sys["owner"]) != str(flt["faction"]):
+		var flt_sid := str(flt["system_id"])
+		var sys: Dictionary = systems.get(flt_sid, {})
+		if sys.is_empty() or not is_system_friendly_port(str(flt["faction"]), flt_sid):
 			continue
 		var flt_fac := str(flt["faction"])
 		var emp: Dictionary = empires.get(flt_fac, {})
@@ -960,6 +988,7 @@ func _run_annual_budget_tick() -> void:
 	var yr := START_YEAR + last_year_tick
 	BudgetLedgerType.run_annual_tick(self, yr)
 	BuPersType.annual_graduation_tick(self, yr)
+	MinorPolitiesType.annual_tick(self, yr)
 
 
 func _build_system_fleets_map() -> Dictionary:
@@ -993,7 +1022,7 @@ func _check_system_encounter(sys_id: String, prebuilt_here = null) -> Dictionary
 		var ff := str(flt["faction"])
 		if ff == player_faction:
 			player_flts.append(flt)
-		elif is_hostile(player_faction, ff):
+		elif is_hostile_in_system(player_faction, ff, sys_id):
 			hostile_flts.append(flt)
 	if not player_flts.is_empty() and not hostile_flts.is_empty():
 		# If this is a synchronized multi-fleet strike and a sibling is right on final approach, wait briefly
@@ -1046,7 +1075,7 @@ func _check_system_encounter(sys_id: String, prebuilt_here = null) -> Dictionary
 		for j in range(i + 1, here.size()):
 			var a: Dictionary = here[i]
 			var b: Dictionary = here[j]
-			if is_hostile(str(a["faction"]), str(b["faction"])):
+			if is_hostile_in_system(str(a["faction"]), str(b["faction"]), sys_id):
 				_resolve_ai_skirmish(a, b, sys_id)
 				return {}
 	return {}
@@ -1213,6 +1242,8 @@ func auto_resolve_pending() -> Dictionary:
 		var sys_ow := str((systems.get(str(enc["system_id"]), {}) as Dictionary).get("owner", ""))
 		if sys_ow == str(enc.get("hostile_faction", "")):
 			OniSystemType.notify_trojan_capture(self, sys_ow)
+	if won and (str(enc.get("hostile_faction", "")) == "pirates" or enc_kind == "pirate_base"):
+		MinorPolitiesType.notify_event(self, player_faction, "clear_pirates")
 	var emp: Dictionary = empires[player_faction]
 	var appr_delta := (3.5 if str(enc["hostile_faction"]) == "pirates" else 4.0) if won else -6.0
 	appr_delta -= float(p_lost.size()) * 2.5
@@ -1358,6 +1389,7 @@ func apply_tactical_result(enc: Dictionary, result: Dictionary) -> String:
 				_retreat_fleet(fleets[pf_id], str(enc_d["system_id"]))
 	var special_note := ""
 	var enc_kind := str(enc_d.get("encounter_kind", "fleet"))
+	var pirate_cleared := false
 	if enc_kind == "convoy_ambush":
 		var c_side := str(enc_d.get("convoy_side", "hostile"))
 		var status_map: Dictionary = p_status if c_side == "friendly" else h_status
@@ -1377,10 +1409,13 @@ func apply_tactical_result(enc: Dictionary, result: Dictionary) -> String:
 			base_killed = bool(bst.get("captured", false)) or ((not bool(bst.get("alive", false))) and (not bool(bst.get("withdrawn", false))))
 		if base_killed:
 			special_note = FrontierOpsType.resolve_pirate_base_destroyed(self, str(enc_d["system_id"]), player_faction)
+			pirate_cleared = true
 	elif won:
 		var sys_ow2 := str((systems.get(str(enc_d["system_id"]), {}) as Dictionary).get("owner", ""))
 		if sys_ow2 == str(enc_d.get("hostile_faction", "")):
 			OniSystemType.notify_trojan_capture(self, sys_ow2)
+	if pirate_cleared or (won and str(enc_d.get("hostile_faction", "")) == "pirates"):
+		MinorPolitiesType.notify_event(self, player_faction, "clear_pirates")
 	var emp: Dictionary = empires[player_faction]
 	var appr_delta := (5.0 if won else -6.5) - float(p_lost) * 2.5 + float(captured_prizes.size()) * 3.5
 	emp["approval"] = clampf(float(emp["approval"]) + appr_delta, 5.0, 100.0)
@@ -1491,6 +1526,7 @@ func to_dict() -> Dictionary:
 		"civilian_ships": civ_out,
 		"convoys": cnv_out,
 		"claim_projects": claim_projects.duplicate(true),
+		"minor_polities": minor_polities.duplicate(true),
 		"victory_state": victory_state.duplicate(true),
 		"events_log": events_log,
 	}
@@ -1636,6 +1672,7 @@ func from_dict(d: Dictionary) -> bool:
 	convoys = LogisticsConvoysType.sanitize_dict(self, raw_cnv as Dictionary) if typeof(raw_cnv) == TYPE_DICTIONARY else {}
 	var raw_clm = d.get("claim_projects", {})
 	claim_projects = FrontierOpsType.sanitize_claims(self, raw_clm as Dictionary) if typeof(raw_clm) == TYPE_DICTIONARY else {}
+	minor_polities = MinorPolitiesType.sanitize_dict(self, d.get("minor_polities", {}))
 	var raw_vs = d.get("victory_state", {})
 	victory_state = (raw_vs as Dictionary).duplicate(true) if typeof(raw_vs) == TYPE_DICTIONARY else {}
 	DiplomacySystemType.sanitize_state(self, d)

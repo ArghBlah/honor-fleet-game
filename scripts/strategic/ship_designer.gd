@@ -20,6 +20,7 @@ const HULL_FRAMES := {
 		"base_cr": 115, "base_spares": 22, "base_crew": 38, "base_days": 195.0, "base_upkeep": 22,
 		"base_thrust": 4, "max_bm": 8, "max_bl": 6, "max_bg": 2, "max_cm_w": 3, "max_cl_w": 3, "max_cg_w": 0,
 		"max_pd": 6, "max_cml": 5, "max_ecm": 3, "max_decoys": 4, "max_armor": 1, "max_sidewall": 3,
+		"max_pod_roll": 2, "max_pods": 24,
 		"laser_dmg": "8/5/3L", "graser_dmg": "8/4G",
 	},
 	"cl": {
@@ -29,6 +30,7 @@ const HULL_FRAMES := {
 		"base_cr": 175, "base_spares": 35, "base_crew": 66, "base_days": 295.0, "base_upkeep": 32,
 		"base_thrust": 4, "max_bm": 12, "max_bl": 8, "max_bg": 3, "max_cm_w": 4, "max_cl_w": 4, "max_cg_w": 1,
 		"max_pd": 8, "max_cml": 7, "max_ecm": 4, "max_decoys": 6, "max_armor": 2, "max_sidewall": 4,
+		"max_pod_roll": 3, "max_pods": 36,
 		"laser_dmg": "9/6/4L", "graser_dmg": "9/5G",
 	},
 	"ca": {
@@ -38,6 +40,7 @@ const HULL_FRAMES := {
 		"base_cr": 285, "base_spares": 58, "base_crew": 115, "base_days": 430.0, "base_upkeep": 48,
 		"base_thrust": 3, "max_bm": 16, "max_bl": 8, "max_bg": 6, "max_cm_w": 5, "max_cl_w": 4, "max_cg_w": 2,
 		"max_pd": 10, "max_cml": 9, "max_ecm": 4, "max_decoys": 8, "max_armor": 2, "max_sidewall": 5,
+		"max_pod_roll": 4, "max_pods": 52,
 		"laser_dmg": "10/7/5L", "graser_dmg": "10/6G",
 	},
 	"bc": {
@@ -47,6 +50,7 @@ const HULL_FRAMES := {
 		"base_cr": 490, "base_spares": 105, "base_crew": 190, "base_days": 620.0, "base_upkeep": 78,
 		"base_thrust": 3, "max_bm": 26, "max_bl": 10, "max_bg": 10, "max_cm_w": 6, "max_cl_w": 4, "max_cg_w": 3,
 		"max_pd": 12, "max_cml": 12, "max_ecm": 5, "max_decoys": 8, "max_armor": 3, "max_sidewall": 5,
+		"max_pod_roll": 6, "max_pods": 80,
 		"laser_dmg": "11/8/5L", "graser_dmg": "13/9/5G",
 	},
 	"bb": {
@@ -56,6 +60,7 @@ const HULL_FRAMES := {
 		"base_cr": 610, "base_spares": 132, "base_crew": 235, "base_days": 710.0, "base_upkeep": 96,
 		"base_thrust": 2, "max_bm": 30, "max_bl": 12, "max_bg": 12, "max_cm_w": 8, "max_cl_w": 4, "max_cg_w": 4,
 		"max_pd": 14, "max_cml": 14, "max_ecm": 5, "max_decoys": 8, "max_armor": 3, "max_sidewall": 5,
+		"max_pod_roll": 8, "max_pods": 100,
 		"laser_dmg": "12/8/5L", "graser_dmg": "14/10/6G",
 	},
 	"sd": {
@@ -65,24 +70,27 @@ const HULL_FRAMES := {
 		"base_cr": 820, "base_spares": 185, "base_crew": 330, "base_days": 840.0, "base_upkeep": 125,
 		"base_thrust": 2, "max_bm": 36, "max_bl": 12, "max_bg": 16, "max_cm_w": 8, "max_cl_w": 4, "max_cg_w": 6,
 		"max_pd": 16, "max_cml": 16, "max_ecm": 5, "max_decoys": 8, "max_armor": 3, "max_sidewall": 5,
+		"max_pod_roll": 12, "max_pods": 140,
 		"laser_dmg": "12/9/6L", "graser_dmg": "16/12/8/4G",
 	},
 }
 
 # Maps historical book classes to their hull frame & approximate refit-compatible baseline
 const BOOK_CLASS_FRAME := {
-	"falcon": "dd", "bastogne": "dd", "dolch": "dd", "gryf": "dd", "cheslav": "dd",
+	"falcon": "dd", "bastogne": "dd", "dolch": "dd", "gryf": "dd", "cheslav": "dd", "roland_ddp": "dd",
 	"courageous": "cl", "brilliance": "cl", "nachtschatten": "cl", "wroclaw": "cl",
 	"apollo": "cl", "conqueror": "cl", "liberator": "cl",
 	"crusader": "ca", "prince_consort": "ca", "telmach": "ca", "emden": "ca",
 	"star_knight": "ca", "sword": "ca", "jarmon": "ca",
 	"reliant": "bc", "silesia": "bc", "mendelssohn": "bc",
 	"mars_b": "bb",
-	"astra": "sd",
+	"astra": "sd", "medusa_sdp": "sd",
 }
 
 const BOOK_CLASS_PILOT_PATHS := {
 	"falcon": "res://data/rmn/falcon_pilot.json",
+	"roland_ddp": "res://data/rmn/roland_ddp_pilot.json",
+	"medusa_sdp": "res://data/rmn/medusa_sdp_pilot.json",
 	"courageous": "res://data/rmn/courageous_pilot.json",
 	"apollo": "res://data/rmn/apollo_pilot.json",
 	"crusader": "res://data/rmn/crusader_pilot.json",
@@ -145,12 +153,15 @@ static func architecture_of(class_id: String, custom_designs: Dictionary = {}) -
 	if custom_designs.has(class_id):
 		var cd: Dictionary = custom_designs[class_id]
 		return str(cd.get("architecture", ARCH_CONVENTIONAL))
+	if class_id.ends_with("_sdp") or class_id.ends_with("_ddp") or class_id.ends_with("_bcp"):
+		return ARCH_POD_LAYER
 	return ARCH_CONVENTIONAL
 
 
-static func make_default_design(hull_frame: String, faction_id: String = "manticore") -> Dictionary:
+static func make_default_design(hull_frame: String, faction_id: String = "manticore", arch: String = ARCH_CONVENTIONAL) -> Dictionary:
 	var hf := hull_frame if HULL_FRAMES.has(hull_frame) else "ca"
 	var fdef: Dictionary = HULL_FRAMES[hf]
+	var clean_arch := arch if (arch == ARCH_CONVENTIONAL or arch == ARCH_POD_LAYER) else ARCH_CONVENTIONAL
 	var preset := {
 		"dd": {"bm": 4, "bl": 3, "bg": 0, "cmw": 1, "clw": 2, "cgw": 0, "sd": 14, "cmd": 1, "pd": 3, "cml": 2, "ecm": 2, "dcy": 2, "sw": 2, "arm": 0, "drv": 1},
 		"cl": {"bm": 6, "bl": 4, "bg": 1, "cmw": 2, "clw": 2, "cgw": 0, "sd": 16, "cmd": 2, "pd": 4, "cml": 4, "ecm": 2, "dcy": 4, "sw": 3, "arm": 1, "drv": 1},
@@ -159,13 +170,23 @@ static func make_default_design(hull_frame: String, faction_id: String = "mantic
 		"bb": {"bm": 22, "bl": 8, "bg": 7, "cmw": 4, "clw": 2, "cgw": 2, "sd": 20, "cmd": 3, "pd": 10, "cml": 10, "ecm": 4, "dcy": 6, "sw": 4, "arm": 2, "drv": 1},
 		"sd": {"bm": 24, "bl": 6, "bg": 10, "cmw": 6, "clw": 2, "cgw": 3, "sd": 22, "cmd": 4, "pd": 12, "cml": 12, "ecm": 5, "dcy": 8, "sw": 4, "arm": 3, "drv": 1},
 	}
-	var p: Dictionary = preset.get(hf, preset["ca"])
+	var pod_preset := {
+		"dd": {"bm": 2, "bl": 2, "bg": 0, "cmw": 1, "clw": 1, "cgw": 0, "sd": 12, "cmd": 1, "pd": 3, "cml": 2, "ecm": 2, "dcy": 2, "sw": 2, "arm": 0, "drv": 1, "pr": 2, "pc": 16},
+		"cl": {"bm": 3, "bl": 2, "bg": 1, "cmw": 1, "clw": 2, "cgw": 0, "sd": 14, "cmd": 2, "pd": 4, "cml": 4, "ecm": 2, "dcy": 4, "sw": 3, "arm": 1, "drv": 1, "pr": 2, "pc": 24},
+		"ca": {"bm": 4, "bl": 3, "bg": 2, "cmw": 2, "clw": 2, "cgw": 0, "sd": 14, "cmd": 2, "pd": 6, "cml": 6, "ecm": 3, "dcy": 4, "sw": 3, "arm": 1, "drv": 1, "pr": 3, "pc": 36},
+		"bc": {"bm": 9, "bl": 4, "bg": 4, "cmw": 3, "clw": 2, "cgw": 1, "sd": 16, "cmd": 3, "pd": 8, "cml": 8, "ecm": 4, "dcy": 6, "sw": 4, "arm": 2, "drv": 1, "pr": 4, "pc": 52},
+		"bb": {"bm": 11, "bl": 6, "bg": 6, "cmw": 4, "clw": 2, "cgw": 2, "sd": 16, "cmd": 3, "pd": 10, "cml": 10, "ecm": 4, "dcy": 6, "sw": 4, "arm": 2, "drv": 1, "pr": 5, "pc": 64},
+		"sd": {"bm": 12, "bl": 6, "bg": 8, "cmw": 4, "clw": 2, "cgw": 3, "sd": 18, "cmd": 4, "pd": 12, "cml": 12, "ecm": 5, "dcy": 8, "sw": 4, "arm": 3, "drv": 1, "pr": 8, "pc": 92},
+	}
+	var is_pod := (clean_arch == ARCH_POD_LAYER)
+	var p: Dictionary = pod_preset.get(hf, pod_preset["ca"]) if is_pod else preset.get(hf, preset["ca"])
+	var default_name := "Custom %s(P)" % str(fdef["label"]) if is_pod else "Custom %s" % str(fdef["label"])
 	return {
 		"id": "",
-		"name": "Custom %s" % str(fdef["label"]),
+		"name": default_name,
 		"faction": faction_id,
 		"hull_frame": hf,
-		"architecture": ARCH_CONVENTIONAL,
+		"architecture": clean_arch,
 		"broadside_missiles": int(p["bm"]),
 		"broadside_lasers": int(p["bl"]),
 		"broadside_grasers": int(p["bg"]),
@@ -181,6 +202,8 @@ static func make_default_design(hull_frame: String, faction_id: String = "mantic
 		"sidewall_tier": int(p["sw"]),
 		"core_armor": int(p["arm"]),
 		"drive_tier": int(p["drv"]),
+		"pod_roll_rate": int(p.get("pr", 0)) if is_pod else 0,
+		"pod_capacity": int(p.get("pc", 0)) if is_pod else 0,
 	}
 
 
@@ -249,6 +272,19 @@ static func sanitize_design(raw: Dictionary, emp: Dictionary = {}) -> Dictionary
 	var arch := str(raw.get("architecture", ARCH_CONVENTIONAL))
 	if arch != ARCH_CONVENTIONAL and arch != ARCH_POD_LAYER:
 		arch = ARCH_CONVENTIONAL
+	var is_pod := (arch == ARCH_POD_LAYER)
+	var max_bm := maxi(0, int(int(fdef["max_bm"]) / 2)) if is_pod else int(fdef["max_bm"])
+	var max_pr := int(fdef.get("max_pod_roll", 2))
+	var max_pc := int(fdef.get("max_pods", 24))
+	var pod_roll := 0
+	var pod_cap := 0
+	if is_pod:
+		var def_pr := maxi(1, roundi(float(max_pr) * 0.65))
+		var def_pc := clampi(roundi(float(max_pc) * 0.65 / 4.0) * 4, 8, max_pc)
+		var raw_pr := int(raw.get("pod_roll_rate", 0))
+		var raw_pc := int(raw.get("pod_capacity", 0))
+		pod_roll = clampi(raw_pr if raw_pr > 0 else def_pr, 1, max_pr)
+		pod_cap = clampi(raw_pc if raw_pc > 0 else def_pc, 8, max_pc)
 	var clean_name := str(raw.get("name", "Custom %s" % str(fdef["label"]))).strip_edges()
 	if clean_name == "":
 		clean_name = "Custom %s" % str(fdef["label"])
@@ -260,7 +296,7 @@ static func sanitize_design(raw: Dictionary, emp: Dictionary = {}) -> Dictionary
 		"faction": str(raw.get("faction", "manticore")),
 		"hull_frame": hf,
 		"architecture": arch,
-		"broadside_missiles": clampi(int(raw.get("broadside_missiles", 4)), 0, int(fdef["max_bm"])),
+		"broadside_missiles": clampi(int(raw.get("broadside_missiles", 4)), 0, max_bm),
 		"broadside_lasers": clampi(int(raw.get("broadside_lasers", 2)), 0, int(fdef["max_bl"])),
 		"broadside_grasers": clampi(int(raw.get("broadside_grasers", 0)), 0, int(fdef["max_bg"])),
 		"chase_missiles": clampi(int(raw.get("chase_missiles", 1)), 0, int(fdef["max_cm_w"])),
@@ -275,6 +311,8 @@ static func sanitize_design(raw: Dictionary, emp: Dictionary = {}) -> Dictionary
 		"sidewall_tier": clampi(int(raw.get("sidewall_tier", 2)), 1, max_sw),
 		"core_armor": clampi(int(raw.get("core_armor", 1)), 0, int(fdef["max_armor"])),
 		"drive_tier": clampi(int(raw.get("drive_tier", 1)), 1, max_drv),
+		"pod_roll_rate": pod_roll,
+		"pod_capacity": pod_cap,
 	}
 
 
@@ -283,7 +321,8 @@ static func evaluate_design(design: Dictionary, emp: Dictionary = {}) -> Diction
 	var prop_t := 1 if BuResType.field_level(emp, "propulsion") >= 2 else 0
 	var eng_t := 1 if BuResType.field_level(emp, "energy") >= 2 else 0
 	var msl_t := 1 if BuResType.field_level(emp, "missiles") >= 2 else 0
-	var ck := "%s|%s|%s|%s|%s|%d,%d,%d,%d,%d,%d|%d,%d,%d,%d,%d,%d,%d,%d,%d|%d%d%d%d" % [
+	var pod_t := 1 if (emp.is_empty() or BuResType.pod_layers_unlocked(emp)) else 0
+	var ck := "%s|%s|%s|%s|%s|%d,%d,%d,%d,%d,%d|%d,%d,%d,%d,%d,%d,%d,%d,%d|%d,%d|%d%d%d%d%d" % [
 		str(design.get("id", "")), str(design.get("name", "")), str(design.get("faction", "")),
 		str(design.get("hull_frame", "")), str(design.get("architecture", "")),
 		int(design.get("broadside_missiles", 4)), int(design.get("broadside_lasers", 2)), int(design.get("broadside_grasers", 0)),
@@ -292,13 +331,17 @@ static func evaluate_design(design: Dictionary, emp: Dictionary = {}) -> Diction
 		int(design.get("pd_clusters", 3)), int(design.get("cm_launchers", 3)),
 		int(design.get("ecm_suite", 2)), int(design.get("decoys", 2)),
 		int(design.get("sidewall_tier", 2)), int(design.get("core_armor", 1)), int(design.get("drive_tier", 1)),
-		def_t, prop_t, eng_t, msl_t,
+		int(design.get("pod_roll_rate", 0)), int(design.get("pod_capacity", 0)),
+		def_t, prop_t, eng_t, msl_t, pod_t,
 	]
 	if _eval_cache.has(ck):
 		return (_eval_cache[ck] as Dictionary).duplicate(true)
 	var d := sanitize_design(design, emp)
 	var hf := str(d["hull_frame"])
 	var fdef: Dictionary = HULL_FRAMES[hf]
+	var is_pod := (str(d["architecture"]) == ARCH_POD_LAYER)
+	var pod_roll := int(d["pod_roll_rate"]) if is_pod else 0
+	var pod_cap := int(d["pod_capacity"]) if is_pod else 0
 	var bm := int(d["broadside_missiles"])
 	var bl := int(d["broadside_lasers"])
 	var bg := int(d["broadside_grasers"])
@@ -326,13 +369,15 @@ static func evaluate_design(design: Dictionary, emp: Dictionary = {}) -> Diction
 	var space_def := float(pdc) * 3.5 + float(cml) * 3.5 + float(ecm) * 6.0 + float(dcy) * 1.5
 	space_def += float(sw) * 10.0 + float(arm) * 16.0
 	var space_drv := float(drv - 1) * (16.0 + float(int(fdef["scale"])) * 3.0)
-	var space_used := roundi(space_weapons + space_mags + space_def + space_drv)
+	var space_pods := (float(pod_roll) * 11.0 + float(pod_cap) * 1.15) if is_pod else 0.0
+	var space_used := roundi(space_weapons + space_mags + space_def + space_drv + space_pods)
 	var space_max := int(fdef["space_max"])
 	var space_frac := float(space_used) / maxf(1.0, float(space_max))
 
 	var mass_tons := roundi(float(fdef["base_tons"]) * (0.85 + 0.25 * clampf(space_frac, 0.3, 1.3)))
 	var hull_boxes := int(fdef["base_hull"]) + arm * 14 + (sw - 1) * 6
-	var total_missiles := roundi(float(total_launchers * sdepth) * mag_density)
+	var pod_missiles := (pod_cap * 10) if is_pod else 0
+	var total_missiles := roundi(float(total_launchers * sdepth) * mag_density) + pod_missiles
 	var total_cms := roundi(float((2 * cml + 2 * maxi(1, int(cml / 2))) * (45 + cmdepth * 35)))
 	var max_thrust := int(fdef["base_thrust"]) + (drv - 1)
 	var sw_track: Array = SIDEWALL_TRACKS.get(sw, SIDEWALL_TRACKS[2])
@@ -342,25 +387,36 @@ static func evaluate_design(design: Dictionary, emp: Dictionary = {}) -> Diction
 	var cost_spares := roundi(float(fdef["base_spares"]) + float(space_used) * 0.16 + float(arm * 8 + (drv - 1) * 10))
 	var crew_req := roundi(float(fdef["base_crew"]) + float(total_launchers + 2 * (bl + bg + pdc + cml)) * 0.65)
 	var build_days := float(fdef["base_days"]) + float(space_used) * 0.32 + float(arm * 18 + (drv - 1) * 20)
+	if is_pod:
+		cost_cr = roundi(float(cost_cr) * 1.12)
+		cost_spares = roundi(float(cost_spares) * 1.12)
+		build_days = build_days * 1.10
 	var upkeep_cr := roundi(float(fdef["base_upkeep"]) + float(cost_cr) * 0.085)
 
 	# Auto-resolve combat power rating calibrated to StrategicState.CLASS_POWER
 	var combat_power := 8.0 + float(bm) * 2.1 + float(cmw) * 1.0 + float(bl) * 0.9 + float(bg) * 2.4 + float(cgw) * 1.4
 	combat_power += float(pdc) * 0.9 + float(cml) * 0.8 + float(ecm) * 1.6 + float(sw) * 3.0 + float(arm) * 4.5
 	combat_power *= (0.88 + 0.06 * float(int(fdef["scale"])))
+	if is_pod:
+		combat_power += float(pod_roll) * 14.0 + float(pod_cap) * 0.45
 
-	var valid := (space_used <= space_max) and (total_launchers + 2 * (bl + bg + clw + cgw) > 0)
+	var pod_locked := is_pod and (not emp.is_empty()) and (not BuResType.pod_layers_unlocked(emp)) and str(d.get("id", "")) == ""
+	var has_weapons := (total_launchers + 2 * (bl + bg + clw + cgw) + pod_roll) > 0
+	var valid := (not pod_locked) and (space_used <= space_max) and has_weapons
 	var err_msg := ""
-	if space_used > space_max:
+	if pod_locked:
+		err_msg = "Requires BuRes Missiles Level 3 to design Pod-Layer hulls."
+	elif space_used > space_max:
 		err_msg = "Over internal space budget (%d / %d) — remove modules or pick a larger hull." % [space_used, space_max]
-	elif total_launchers + 2 * (bl + bg + clw + cgw) <= 0:
+	elif not has_weapons:
 		err_msg = "Warship must carry at least one offensive weapon mount."
 
+	var role_lbl := (str(fdef["role"]) + "(P)") if is_pod else str(fdef["role"])
 	var res := {
 		"valid": valid,
 		"error": err_msg,
 		"design": d,
-		"role": str(fdef["role"]),
+		"role": role_lbl,
 		"frame_label": str(fdef["label"]),
 		"space_used": space_used,
 		"space_max": space_max,
@@ -370,6 +426,10 @@ static func evaluate_design(design: Dictionary, emp: Dictionary = {}) -> Diction
 		"total_launchers": total_launchers,
 		"total_missiles": total_missiles,
 		"total_cms": total_cms,
+		"pod_layer": is_pod,
+		"pod_roll_rate": pod_roll,
+		"pod_capacity": pod_cap,
+		"pod_missiles": pod_missiles,
 		"max_thrust": max_thrust,
 		"sidewall_track": sw_track,
 		"sidewall_start": int(sw_track[0]),
@@ -489,6 +549,29 @@ static func generate_hit_location_rows(design: Dictionary) -> Array:
 		"2aft" if drv >= 2 else "aft", "hull", chase_code,
 	]
 
+	# Pod-Layer Architecture: replace spine-flanking hull/mag slots symmetrically with "pod" bay cells
+	if str(d["architecture"]) == ARCH_POD_LAYER:
+		var pod_pairs_needed := maxi(2, int(d["pod_roll_rate"]))
+		var placed_pairs := 0
+		for ci in [9, 8, 10, 7, 11, 6, 12, 5, 13]:
+			if placed_pairs >= pod_pairs_needed:
+				break
+			if str(r3[ci]) == "hull" or str(r3[ci]) == "mag":
+				r3[ci] = "pod"
+				placed_pairs += 1
+		for ci2 in [9, 8, 10, 7, 11, 6, 12, 4, 14]:
+			if placed_pairs >= pod_pairs_needed:
+				break
+			if str(r2[ci2]) == "hull" or str(r2[ci2]) == "mag":
+				r2[ci2] = "pod"
+				placed_pairs += 1
+		for ci3 in [9, 7, 11, 5, 13]:
+			if placed_pairs >= pod_pairs_needed:
+				break
+			if str(r4[ci3]) == "hull":
+				r4[ci3] = "pod"
+				placed_pairs += 1
+
 	var row_arrays: Array = [r0, r1, r2, r3, r4, r5, r4.duplicate(), r3.duplicate(), r2.duplicate(), r1.duplicate(), r0.duplicate()]
 	var out: Array = []
 	for i in range(ROW_BANDS.size()):
@@ -599,7 +682,11 @@ static func build_tactical_data(design: Dictionary, emp: Dictionary = {}) -> Dic
 		"class_id": str(d["id"]) if str(d["id"]) != "" else "custom_preview",
 		"name": str(d["name"]),
 		"navy": str(d["faction"]).to_upper(),
-		"type": str(fdef["role"]),
+		"type": str(ev["role"]),
+		"pod_layer": bool(ev["pod_layer"]),
+		"pod_roll_rate": int(ev["pod_roll_rate"]),
+		"pods_max": int(ev["pod_capacity"]),
+		"missiles_per_pod": 10,
 		"mass_tons": int(ev["tons"]),
 		"point_value": roundi(float(ev["combat_power"]) * 2.2),
 		"hull_boxes": int(ev["hull_boxes"]),
@@ -687,6 +774,9 @@ static func ship_technical_profile(class_id: String, custom_designs: Dictionary 
 			"role": str(ev["role"]),
 			"hull_frame": str(d["hull_frame"]),
 			"architecture": str(d["architecture"]),
+			"pod_layer": bool(ev["pod_layer"]),
+			"pod_roll_rate": int(ev["pod_roll_rate"]),
+			"pods_max": int(ev["pod_capacity"]),
 			"tons": int(ev["tons"]),
 			"hull_boxes": int(ev["hull_boxes"]),
 			"broadside": "%dM · %dL · %dG" % [int(d["broadside_missiles"]), int(d["broadside_lasers"]), int(d["broadside_grasers"])],
@@ -725,12 +815,18 @@ static func ship_technical_profile(class_id: String, custom_designs: Dictionary 
 	else:
 		# Generate a clean approximate visual layout from the book stats when viewing on the Star Map
 		rows_out = generate_hit_location_rows(clone_from_book_class(class_id))
+	var is_book_pod := bool(pj.get("pod_layer", false)) or class_id.ends_with("_sdp") or class_id.ends_with("_ddp") or class_id.ends_with("_bcp")
+	var book_pod_roll := int(pj.get("pod_roll_rate", 0))
+	var book_pods_max := int(pj.get("pods_max", 0))
 	return {
 		"custom": false,
 		"name": str(pj.get("name", class_id.capitalize())),
 		"role": str(pj.get("type", str(fdef["role"]))),
 		"hull_frame": hf,
-		"architecture": ARCH_CONVENTIONAL,
+		"architecture": ARCH_POD_LAYER if is_book_pod else ARCH_CONVENTIONAL,
+		"pod_layer": is_book_pod,
+		"pod_roll_rate": book_pod_roll,
+		"pods_max": book_pods_max,
 		"tons": int(fdef["base_tons"]),
 		"hull_boxes": int(pj.get("hull_boxes", int(fdef["base_hull"]))),
 		"broadside": "%dM · %dL · %dG" % [int(port.get("missile_launchers", port.get("missile_box_launchers", 0))), int(port.get("lasers", 0)), int(port.get("grasers", 0))],

@@ -277,6 +277,30 @@ func _refresh_wardroom(ship: Dictionary, fleet_name: String) -> void:
 		return
 	var uid := str(ship["uid"])
 	wardroom_title.text = "%s  —  %s (%s)" % [str(ship["name"]), state.class_label_for(str(ship["class_id"])), fleet_name]
+	var pax_list := BuPersType.pending_transfers_for_ship(state, uid)
+	if not pax_list.is_empty():
+		var pax_p := PanelContainer.new()
+		pax_p.add_theme_stylebox_override("panel", _card_style(Color(0.32, 0.90, 1.0, 0.88)))
+		wardroom_box.add_child(pax_p)
+		var pax_v := VBoxContainer.new()
+		pax_v.add_theme_constant_override("separation", 3)
+		pax_p.add_child(pax_v)
+		var pax_h := Label.new()
+		pax_h.text = "PAX PERSONNEL SHUTTLES EN ROUTE (%d)" % pax_list.size()
+		pax_h.add_theme_font_size_override("font_size", 11)
+		pax_h.add_theme_color_override("font_color", Color(0.45, 0.95, 1.0))
+		pax_v.add_child(pax_h)
+		for pt_item in pax_list:
+			var pt: Dictionary = pt_item
+			var pl := Label.new()
+			var st_tag := "Embarking" if str(pt.get("status", "")) == "loading" else "In Transit"
+			if str(pt.get("kind", "")) == "officer_transfer":
+				pl.text = "• [%s] %s (%s) from %s — %s · ETA %.1fd" % [str(pt["role"]), str(pt["officer_name"]), str(pt["kind"]).replace("_transfer", "").to_upper(), str(pt["origin_name"]), st_tag, float(pt["eta_days"])]
+			else:
+				pl.text = "• +%d Replacement Ratings from %s — %s · ETA %.1fd" % [int(pt["crew"]), str(pt["origin_name"]), st_tag, float(pt["eta_days"])]
+			pl.add_theme_font_size_override("font_size", 11)
+			pl.add_theme_color_override("font_color", Color(0.84, 0.96, 1.0))
+			pax_v.add_child(pl)
 	var cap: Dictionary = ship.get("captain", {})
 	_add_billet_row(uid, "CO", cap)
 	var offs: Dictionary = ship.get("officers", {})
@@ -386,6 +410,9 @@ func _refresh_reserve(bp: Dictionary) -> void:
 		e.add_theme_color_override("font_color", Color(0.62, 0.72, 0.82))
 		reserve_box.add_child(e)
 		return
+	var sel_loc := BuPersType.find_ship_by_uid(state, state.player_faction, selected_ship_uid) if selected_ship_uid != "" else {}
+	var sel_sys_id := str((sel_loc["fleet"] as Dictionary).get("system_id", "")) if not sel_loc.is_empty() else ""
+	var cap_home := BuPersType.capital_of(state, state.player_faction)
 	for item in pool:
 		var o: Dictionary = item
 		var hb := HBoxContainer.new()
@@ -393,6 +420,10 @@ func _refresh_reserve(bp: Dictionary) -> void:
 		reserve_box.add_child(hb)
 		var is_rare := str(o.get("character_id", "")) != ""
 		var cas := str(o.get("casualty", ""))
+		var off_sid := str(o.get("location_sys_id", cap_home))
+		if off_sid == "" or not state.systems.has(off_sid):
+			off_sid = cap_home
+		var off_sname := str((state.systems.get(off_sid, {}) as Dictionary).get("name", off_sid))
 		var lbl := Label.new()
 		lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		var extra := ""
@@ -403,12 +434,14 @@ func _refresh_reserve(bp: Dictionary) -> void:
 			extra = " [%s]" % str(ti.get("name", ""))
 		if cas == "wia":
 			extra += " (WIA %dmo)" % int(o.get("wia_months", 1))
-		lbl.text = "[%s] %s (%s)%s" % [str(o["role"]), str(o["name"]), str(o["grade"]), extra]
+		lbl.text = "[%s] %s (%s) @ %s%s" % [str(o["role"]), str(o["name"]), str(o["grade"]), off_sname, extra]
 		lbl.add_theme_font_size_override("font_size", 12)
 		lbl.add_theme_color_override("font_color", Color(1.0, 0.88, 0.38) if is_rare else _grade_color(str(o["grade"])))
 		hb.add_child(lbl)
 		var btn := Button.new()
-		btn.text = "Assign"
+		var needs_pax := (sel_sys_id != "" and off_sid != "" and off_sid != sel_sys_id)
+		btn.text = "Assign (PAX)" if needs_pax else "Assign"
+		btn.tooltip_text = "Dispatch aboard a fast Pegasus PAX transport from %s to the selected ship's system (escortable & interceptable!)." % off_sname if needs_pax else "Instant same-system transfer aboard the selected ship."
 		btn.disabled = (selected_ship_uid == "" or cas != "")
 		var cap_oid := str(o["id"])
 		btn.pressed.connect(func() -> void:
