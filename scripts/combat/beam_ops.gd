@@ -100,6 +100,8 @@ func fire_beams(shooter: Dictionary, target: Dictionary) -> void:
 		(g.beam_effects as Array).append({"from": shooter, "to": target, "age": 0.0, "duration": 0.45, "count": hits.size(), "graser": has_graser})
 		if g.tactical_audio != null and (not bool(g._is_hostile(shooter)) or bool(g._detected_ship(shooter))):
 			g.tactical_audio.play("beam_graser" if has_graser else "beam_laser", Vector2(shooter["pos"]), clampf(0.85 + float(hits.size()) * 0.08, 0.85, 1.35))
+		if not bool(g._is_hostile(shooter)) and g.has_method("_chatter_emit"):
+			g._chatter_emit("beams_fired", shooter, {"target_name": str(g._shown_name(target)), "count": hits.size()})
 		g._record_event("beam_fire", {"ship_id": str(shooter["id"]), "target_id": str(target["id"]), "beams": hits.size(), "damage": total, "side": side})
 		g._log("%s beams fire on %s at range %d: %d beams, %d damage total." % [str(g._shown_name(shooter)), str(g._shown_name(target)), r, hits.size(), total])
 		var result := DamageResolverType.apply_beam_hits(target, hits, g.damage_rng, Vector2(shooter["pos"]))

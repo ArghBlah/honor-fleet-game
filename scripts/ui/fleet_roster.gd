@@ -7,6 +7,7 @@ class_name FleetRoster
 extends Control
 
 signal picked(key: String)
+signal picked_with_mods(key: String, toggle_mod: bool, remove_mod: bool, double_click: bool)
 
 const HEADER_H := 26.0
 const ROW_H := 44.0
@@ -24,6 +25,8 @@ const DIM := Color(0.4, 0.46, 0.54)
 const BAR_TRACK := Color(0.1, 0.15, 0.21)
 const MISSILE_BAR := Color(0.85, 0.85, 0.55)
 const SELECT_BG := Color(0.12, 0.2, 0.28, 0.95)
+const GROUP_SEL_BG := Color(0.10, 0.17, 0.24, 0.88)
+const GROUP_GOLD := Color(1.0, 0.82, 0.30)
 const SIDE_GAP := 6.0             # space between the friendly and enemy groups
 
 # Each row: {"key", "name", "hull", "hull_max", "mag", "mag_max" (-1 if unknown), "alive", "known",
@@ -68,12 +71,18 @@ func _first_hostile() -> int:
 
 func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		var mb: InputEventMouseButton = event
 		for i in range(rows.size()):
 			var top := _row_top(i)
-			if event.position.y >= top and event.position.y < top + row_height():
+			if mb.position.y >= top and mb.position.y < top + row_height():
 				var row: Dictionary = rows[i]
 				if bool(row.get("known", true)):
-					picked.emit(str(row["key"]))
+					var key := str(row["key"])
+					var toggle_mod: bool = bool(mb.ctrl_pressed) or bool(mb.meta_pressed) or bool(mb.shift_pressed)
+					var remove_mod: bool = bool(mb.alt_pressed)
+					var dbl: bool = bool(mb.double_click)
+					picked_with_mods.emit(key, toggle_mod, remove_mod, dbl)
+					picked.emit(key)
 				accept_event()
 				return
 
@@ -107,9 +116,15 @@ func _draw() -> void:
 		var accent: Color = HOSTILE if bool(row.get("hostile", false)) else FRIENDLY
 		var known: bool = bool(row.get("known", true))
 		var alive: bool = bool(row.get("alive", true))
+		var in_sel_group: bool = bool(row.get("in_group", false))
 		if bool(row.get("selected", false)):
 			draw_rect(Rect2(0.0, y, size.x, row_h), SELECT_BG)
-		draw_rect(Rect2(0.0, y, 3.0, row_h), accent if alive else DIM)
+		elif in_sel_group:
+			draw_rect(Rect2(0.0, y, size.x, row_h), GROUP_SEL_BG)
+		draw_rect(Rect2(0.0, y, 3.0, row_h), GROUP_GOLD if (in_sel_group and alive and not bool(row.get("hostile", false))) else (accent if alive else DIM))
+		var gnum := int(row.get("group_num", 0))
+		var glead := bool(row.get("is_group_lead", false))
+		var g_prefix := ("[%d%s] " % [gnum, "*" if glead else ""]) if (gnum > 0 and alive and not bool(row.get("hostile", false))) else ""
 		# The enemy your orders aim at gets a red marker at the left edge.
 		if bool(row.get("targeted", false)) and alive:
 			draw_colored_polygon(PackedVector2Array([Vector2(4.0, y + 4.0), Vector2(10.0, y + row_h * 0.5), Vector2(4.0, y + row_h - 4.0)]), HOSTILE)
@@ -135,7 +150,7 @@ func _draw() -> void:
 
 		if compact:
 			# One line: name, a short hull bar, then the status word or stamina mark.
-			draw_string(font, Vector2(14.0, y + 15.0), str(row.get("name", "")), HORIZONTAL_ALIGNMENT_LEFT, 120.0, 13, name_color)
+			draw_string(font, Vector2(14.0, y + 15.0), g_prefix + str(row.get("name", "")), HORIZONTAL_ALIGNMENT_LEFT, 122.0, 13, name_color)
 			var small_bar := Rect2(140.0, y + 8.0, 80.0, 5.0)
 			draw_rect(small_bar, BAR_TRACK)
 			if hull_shown and alive:
@@ -148,7 +163,7 @@ func _draw() -> void:
 				_stamina_mark(row, Vector2(size.x - 12.0, y + 8.0), 24.0)
 			continue
 
-		draw_string(font, Vector2(14.0, y + 16.0), str(row.get("name", "")), HORIZONTAL_ALIGNMENT_LEFT, 150.0, 15, name_color)
+		draw_string(font, Vector2(14.0, y + 16.0), g_prefix + str(row.get("name", "")), HORIZONTAL_ALIGNMENT_LEFT, 165.0, 15, name_color)
 		if status_text != "":
 			draw_string(font, Vector2(size.x - 12.0 - 150.0, y + 16.0), status_text, HORIZONTAL_ALIGNMENT_RIGHT, 150.0, 11, status_color)
 		elif alive:

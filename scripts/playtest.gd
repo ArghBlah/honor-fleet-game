@@ -44,6 +44,8 @@ const GameSettingsType = preload("res://scripts/ui/game_settings.gd")           
 const SettingsOverlayType = preload("res://scripts/ui/settings_overlay.gd")        # Build 110
 const PauseMenuOverlayType = preload("res://scripts/ui/pause_menu_overlay.gd")     # Build 123
 const StrategicIconsType = preload("res://scripts/strategic/ui/strategic_icons.gd") # Build 123
+const BridgeChatterType = preload("res://scripts/combat/bridge_chatter.gd")         # Build 124
+const CommsLogPanelType = preload("res://scripts/ui/comms_log_panel.gd")            # Build 124
 const CommandChainType = preload("res://scripts/combat/command_chain.gd")
 const ShipMassType = preload("res://scripts/combat/ship_mass.gd")
 const CommandIconsType = preload("res://scripts/ui/command_icons.gd")
@@ -180,7 +182,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "123"
+const BUILD_LABEL := "124"
 const SPEED_CHOICES := [1.0, 2.0, 4.0, 8.0]  # Build 93: execution speed multipliers
 const LINK_MAX_COORD_S := 8.0                # Build 93: light-speed comms limit (80 hexes) to join a linked salvo
 const LINK_RV_LEAD := 12.0                   # Build 93: rendezvous point distance ahead of frontmost ship
@@ -349,8 +351,13 @@ var options_tab_pages: Array = []
 var options_tab_btns: Array = []
 var options_tab_hint: Label
 var options_active_tab: int = 0
-var control_groups: Dictionary = {}       # group number -> ship keys, kept for the whole battle
+var control_groups: Dictionary = {}       # group number -> ship keys, kept for the whole battle (Build 124: exclusive tactical fleets)
+var group_names: Dictionary = {}          # Build 124: group number -> display fleet name
+var group_formations: Dictionary = {}     # Build 124: group number -> formation_id (1-to-1 sync)
 var group_chips: Array[Button] = []
+var bridge_chatter = BridgeChatterType.new()  # Build 124: vocal ships / bridge chatter engine
+var chatter_ammo_warned: Dictionary = {}      # ship_id -> bool (prevents repeated low-ammo chatter)
+var chatter_hull_stage: Dictionary = {}       # ship_id -> int (0 healthy, 1 <67%, 2 <35%)
 var timeline_strip: Control
 var new_game_btn: Button
 var place_panel: PanelContainer
@@ -377,10 +384,15 @@ var strike_armed_until := 0
 var strike_armed_ship := ""
 var last_recall_number := 0              # for double-tap to focus a group
 var last_recall_msec := 0
-var box_pending := false                  # left button is down on empty ground
-var box_active := false                   # the press has moved far enough to be a box
+var box_pending := false                  # left button is down (click or marquee drag)
+var box_active := false                   # the press has moved far enough to be a marquee box
 var box_start := Vector2.ZERO
 var box_end := Vector2.ZERO
+var box_press_toggle := false             # Build 124: Cmd/Ctrl/Shift held on left-down
+var box_press_remove := false             # Build 124: Alt held on left-down
+var box_press_double := false             # Build 124: double-click on left-down
+var last_click_ship_id := ""              # Build 124: double-click whole-group selection tracking
+var last_click_ship_ms := 0
 var sync_launch_enabled := true
 var status_refresh_accum := 0.0
 var battle_end_pending := false
@@ -987,6 +999,14 @@ func _new_game() -> void:
 	launch_group = []
 	control_groups = {}
 	group_leads = {}
+	group_names = {}
+	group_formations = {}
+	chatter_ammo_warned = {}
+	chatter_hull_stage = {}
+	if bridge_chatter != null:
+		bridge_chatter.reset()
+	if comms_panel != null:
+		comms_panel.rebuild([])
 	sync_launch_enabled = true
 	status_refresh_accum = 0.0
 	event_sample_accum = 0.0
@@ -1018,6 +1038,7 @@ func _new_game() -> void:
 	pending_log_lines.clear()
 	log_box.clear()
 	_deploy_start_formation()
+	_init_default_control_group()
 	_ai_form_up(true)
 	launch_spin_auto_full = true
 	launch_spin_user_val = 0
@@ -2048,7 +2069,7 @@ func _build_ui() -> void:
 		var chip := Button.new()
 		chip.text = str(n)
 		chip.custom_minimum_size = Vector2(22, 0)
-		chip.tooltip_text = "Control group %d. Ctrl/Cmd+%d assigns the selection, %d recalls it, Alt+%d or right-click clears it." % [n, n, n, n]
+		chip.tooltip_text = "Tactical Fleet / Control Group %d. Cmd/Ctrl+%d assigns selection, %d recalls fleet (double-tap focuses), Alt+%d or right-click disbands." % [n, n, n, n]
 		chip.pressed.connect(_recall_group.bind(n))
 		chip.gui_input.connect(_on_chip_input.bind(n))
 		pair.add_child(chip)
@@ -2150,7 +2171,7 @@ func _build_ui() -> void:
 
 	fleet_roster = FleetRosterType.new()
 	fleet_roster.custom_minimum_size = Vector2(ROSTER_W, 26.0 + 44.0 * 3.0 + 6.0 + 26.0)
-	fleet_roster.picked.connect(_on_roster_picked)
+	fleet_roster.picked_with_mods.connect(_on_roster_picked_ex)
 	add_child(fleet_roster)
 	place_panel = PanelContainer.new()
 	place_panel.anchor_left = 0.5
@@ -2754,6 +2775,9 @@ func _note_identification(ship_id: String) -> void:
 		return
 	if stage == ID_NAMED:
 		_log("[color=#9cd0ff]Contact %d identified: %s, %s.[/color]" % [_contact_number(ship_id), s["name"], _class_label(s)])
+		var rep_id := _nearest_living_friendly(Vector2(s["pos"]))
+		if not rep_id.is_empty():
+			_chatter_emit("contact_identified", rep_id, {"target_name": str(s["name"]), "detail": _class_label(s)})
 	elif stage == ID_CLASSED:
 		_log("[color=#9cd0ff]Contact %d classified: %s.[/color]" % [_contact_number(ship_id), _class_label(s)])
 
@@ -3135,34 +3159,182 @@ func _formation_keys(s: Dictionary) -> Array[String]:
 	return keys
 
 
-# The helms a move order goes to: one per formation in the selection, plus each ship not in one.
-# Ships whose bridge is out (or whose formation's lead's bridge is out) can't take the order.
+# Build 124: Safe typed assignment helper for launch_group (prevents Godot 4 Array -> Array[String] runtime errors).
+func _set_launch_group(ids: Array) -> void:
+	var typed: Array[String] = []
+	for raw_k in ids:
+		var sid := str(raw_k)
+		if sid != "" and not typed.has(sid):
+			typed.append(sid)
+	launch_group = typed
+
+
+# Build 124: Returns the selected living friendly ship IDs for helm/move/order operations.
+func _selected_friendly_keys() -> Array[String]:
+	var alive := _alive_map()
+	var keys: Array[String] = ControlGroupsType.living_members(launch_group, alive)
+	if not keys.is_empty():
+		return keys
+	var act := _active_friendly()
+	var aid := str(act.get("id", ""))
+	if aid != "" and bool(alive.get(aid, false)):
+		return [aid]
+	return []
+
+
+# Build 124: Reconciles Control Group `group_num`'s dedicated formation strictly with its current
+# living members so a group NEVER shares an anchor with another fleet or pulls detached ships back.
+func _sync_group_formation(group_num: int, keep_course: bool = true) -> void:
+	var old_fid := int(group_formations.get(group_num, 0))
+	var old_type := str(deploy.get("formation", "line_abreast"))
+	if old_type == "none":
+		old_type = "line_abreast"
+	var old_spacing := float(deploy.get("formation_spacing", FORMATION_DEFAULT_SPACING))
+	var old_anchor: Dictionary = {}
+	if old_fid > 0 and formations.has(old_fid):
+		var old_form: Dictionary = formations[old_fid]
+		old_type = str(old_form.get("type", old_type))
+		old_spacing = float(old_form.get("spacing", old_spacing))
+		old_anchor = (old_form.get("anchor", {}) as Dictionary).duplicate()
+		for fm in _formation_members(old_form, ship_index):
+			(fm as Dictionary)["formation_id"] = 0
+		formations.erase(old_fid)
+	group_formations.erase(group_num)
+	if not control_groups.has(group_num):
+		return
+	var alive := _alive_map()
+	var living_ids: Array[String] = ControlGroupsType.living_members(control_groups[group_num], alive)
+	if living_ids.size() < 2:
+		if living_ids.size() == 1:
+			var solo_s := _ship(living_ids[0])
+			if not solo_s.is_empty():
+				_leave_formation(solo_s)
+				if keep_course and not old_anchor.is_empty() and old_anchor.has("dest") and not solo_s.has("dest"):
+					solo_s["dest"] = Vector2(old_anchor["dest"])
+					solo_s["dest_has_facing"] = bool(old_anchor.get("dest_has_facing", false))
+					solo_s["dest_facing"] = float(old_anchor.get("dest_facing", 0.0))
+					solo_s["coast"] = false
+		return
+	var members: Array = []
+	for sid in living_ids:
+		var sh := _ship(sid)
+		if not sh.is_empty() and bool(sh["alive"]) and not _is_hostile(sh):
+			_leave_formation(sh)
+			sh.erase("dest")
+			members.append(sh)
+	if members.size() < 2:
+		return
+	var lead_id := str(group_leads.get(group_num, living_ids[0]))
+	if not living_ids.has(lead_id):
+		lead_id = living_ids[0]
+		group_leads[group_num] = lead_id
+	var fid := next_formation_id
+	next_formation_id += 1
+	for sh in members:
+		(sh as Dictionary)["formation_id"] = fid
+	formations[fid] = {
+		"type": old_type,
+		"spacing": old_spacing,
+		"members": [],
+		"lead_id": lead_id,
+		"group_num": group_num,
+		"anchor": old_anchor if keep_course else {},
+	}
+	group_formations[group_num] = fid
+	_plan_formation(fid, members, keep_course and not old_anchor.is_empty())
+	if state == "place":
+		for sh in members:
+			(sh as Dictionary)["formation_settled"] = true
+
+
+# Build 124: Default starting Tactical Fleet (Control Group 1) for skirmish/scenario battles.
+func _init_default_control_group() -> void:
+	if friendlies.is_empty():
+		return
+	var alive := _alive_map()
+	var ids: Array[String] = []
+	for s in friendlies:
+		var sid := str(s["id"])
+		if bool(alive.get(sid, false)):
+			ids.append(sid)
+	if ids.is_empty():
+		return
+	var flag_id := str(_flagship().get("id", ids[0]))
+	ControlGroupsType.assign_exclusive(control_groups, group_leads, group_names, 1, ids, alive, flag_id, "Fleet 1")
+	# Link existing starting formation (if any) directly to Group 1 so they share one source of truth.
+	var first_fid := int(friendlies[0].get("formation_id", 0))
+	if first_fid > 0 and formations.has(first_fid):
+		(formations[first_fid] as Dictionary)["group_num"] = 1
+		(formations[first_fid] as Dictionary)["lead_id"] = flag_id
+		group_formations[1] = first_fid
+	elif ids.size() >= 2:
+		_sync_group_formation(1, false)
+	_set_launch_group(ids)
+
+
+# Build 124: Detaches any partial subset of a larger Control Group before applying a helm/move order
+# so those ships NEVER hijack the parent group's anchor or turn back toward old formation slots.
+func _detach_partial_group_selection() -> void:
+	var alive := _alive_map()
+	var keys := _selected_friendly_keys()
+	if keys.is_empty():
+		return
+	var part := ControlGroupsType.selection_partition(control_groups, keys, alive)
+	var det_ids: Array = part.get("partial_detaches", [])
+	if det_ids.is_empty():
+		return
+	var rep := ControlGroupsType.detach_ships(control_groups, group_leads, group_names, det_ids, alive)
+	for raw_sid in det_ids:
+		var sh := _ship(str(raw_sid))
+		if not sh.is_empty():
+			_leave_formation(sh)
+			sh.erase("dest")
+	for raw_gn in (rep.get("affected_groups", []) as Array):
+		_sync_group_formation(int(raw_gn), true)
+	solo_pick = ""
+	var det_names := _group_names(det_ids)
+	_log("[color=#9fd8ff]%s detached from parent fleet for independent orders.[/color]" % det_names)
+
+
+# The helms a move order goes to: one per complete Control Group in the selection, plus each independent ship.
+# Ships whose bridge is out (or whose group lead's bridge is out) can't take the order.
 func _move_helms() -> Array:
-	var keys: Array = []
-	if selected_ship in launch_group and launch_group.size() > 1:
-		keys = launch_group.duplicate()
-	else:
-		keys = [str(_active_friendly().get("id", ""))]
+	var alive := _alive_map()
+	var keys := _selected_friendly_keys()
+	var part := ControlGroupsType.selection_partition(control_groups, keys, alive)
 	var out: Array = []
-	var seen := {}
-	for key in keys:
-		var s := _ship(str(key))
-		if s.is_empty() or not bool(s["alive"]) or _is_hostile(s):
+	for raw_gn in (part.get("whole_groups", []) as Array):
+		var gn := int(raw_gn)
+		var g_living: Array[String] = ControlGroupsType.living_members(control_groups.get(gn, []), alive)
+		if g_living.is_empty():
 			continue
-		var fid := int(s.get("formation_id", 0))
-		var bridge := s
-		if formations.has(fid):
-			if seen.has(fid):
-				continue
-			seen[fid] = true
-			bridge = _formation_guide(s)
-			if bridge.is_empty():
-				bridge = s
+		var lead_id := str(group_leads.get(gn, g_living[0]))
+		var bridge := _ship(lead_id if g_living.has(lead_id) else g_living[0])
+		if bridge.is_empty():
+			continue
 		var reason := _disabled_reason(bridge)
 		if reason != "":
 			_log("%s cannot take a move order: %s." % [bridge["name"], reason])
 			continue
-		out.append(formations[fid]["anchor"] if formations.has(fid) else s)
+		var fid := int(group_formations.get(gn, int(bridge.get("formation_id", 0))))
+		if g_living.size() >= 2 and fid > 0 and formations.has(fid):
+			out.append(formations[fid]["anchor"])
+		else:
+			out.append(bridge)
+	var solos: Array = []
+	for raw_sid in (part.get("partial_detaches", []) as Array):
+		solos.append(str(raw_sid))
+	for raw_sid in (part.get("independent", []) as Array):
+		solos.append(str(raw_sid))
+	for raw_sid in solos:
+		var s := _ship(str(raw_sid))
+		if s.is_empty() or not bool(s["alive"]) or _is_hostile(s):
+			continue
+		var reason_s := _disabled_reason(s)
+		if reason_s != "":
+			_log("%s cannot take a move order: %s." % [s["name"], reason_s])
+			continue
+		out.append(s)
 	return out
 
 
@@ -3217,6 +3389,7 @@ func _move_click(event: InputEventMouseButton) -> void:
 
 
 func _issue_move_order(dest: Vector2, has_facing: bool, facing: float) -> void:
+	_detach_partial_group_selection()
 	_detach_solo()
 	var helms := _move_helms()
 	if helms.is_empty():
@@ -3239,6 +3412,9 @@ func _issue_move_order(dest: Vector2, has_facing: bool, facing: float) -> void:
 		farthest = maxf(farthest, Vector2(h["pos"]).distance_to(spot))
 	var heading_text := ", then face %d deg" % int(round(rad_to_deg(wrapf(facing, 0.0, TAU)))) if has_facing else ""
 	_log("[color=#8fffa0]Move order: %s to the marked point, %d hexes%s. Any helm order replaces it.[/color]" % [", ".join(names), roundi(farthest), heading_text])
+	var ack_ship := _active_friendly()
+	if not ack_ship.is_empty() and bool(ack_ship.get("alive", false)):
+		_chatter_emit("order_ack", ack_ship, {"detail": "coming to new course (%d hexes)" % roundi(farthest)})
 
 
 func _cancel_move_orders() -> void:
@@ -3584,11 +3760,32 @@ func _formation_speed_cap(members: Array) -> float:
 	return slowest * FORMATION_SPEED_MARGIN
 
 
-# What takes helm and throttle orders for the selected ship: its formation's anchor, or the ship.
-# Build 82: a ship picked on its own (Option-click) takes its own helm orders.
+# Build 124: Returns true if the active ship is in a multi-ship Control Group AND only a partial
+# subset of that group is currently selected (so helm controls address the ship, not the parent fleet).
+func _is_partial_group_selection() -> bool:
+	var active := _active_friendly()
+	var aid := str(active.get("id", ""))
+	if aid == "":
+		return false
+	var gn := ControlGroupsType.group_of(control_groups, aid)
+	if gn <= 0:
+		return false
+	var alive := _alive_map()
+	var g_living := ControlGroupsType.living_members(control_groups.get(gn, []), alive)
+	if g_living.size() < 2:
+		return false
+	var sel := _selected_friendly_keys()
+	for sid in g_living:
+		if not sel.has(sid):
+			return true
+	return false
+
+
+# What takes helm and throttle orders for the selected ship: its Control Group's formation anchor
+# when the whole group is selected, otherwise the ship itself.
 func _helm_ship() -> Dictionary:
 	var active := _active_friendly()
-	if _is_solo():
+	if _is_solo() or _is_partial_group_selection():
 		return active
 	var form := _formation_of(active)
 	if not form.is_empty() and not (form.get("anchor", {}) as Dictionary).is_empty():
@@ -3596,22 +3793,22 @@ func _helm_ship() -> Dictionary:
 	return active
 
 
-# Build 82: true when one formation ship was picked on its own with Option-click.
+# Build 82 / 124: true when one formation ship is picked on its own.
 func _is_solo() -> bool:
 	return solo_pick != "" and solo_pick == selected_ship and launch_group.size() == 1 and str(launch_group[0]) == solo_pick \
 		and not _formation_of(_active_friendly()).is_empty()
 
 
-# Build 82: a ship picked on its own leaves its formation when you give it a helm order
-# (move, heading, throttle, maneuver, broadside), so it can act alone.
+# Build 82 / 124: detaches a solo or partial-group selection before a manual helm/throttle order.
 func _detach_solo() -> void:
+	_detach_partial_group_selection()
 	if not _is_solo():
 		return
 	var s := _active_friendly()
 	_leave_formation(s)
 	s.erase("dest")
 	solo_pick = ""
-	_log("[color=#9fd8ff]%s leaves its formation to act on its own. To rejoin, select it with the formation and pick a formation again.[/color]" % s["name"])
+	_log("[color=#9fd8ff]%s leaves its formation to act on its own. To rejoin, select it with the fleet and assign its Control Group.[/color]" % s["name"])
 
 
 # The ships a group order (target, formation) applies to: the working selection, or the selected
@@ -3643,7 +3840,10 @@ func _assign_target(e: Dictionary, whole_fleet: bool) -> void:
 		return
 	for s in group:
 		s["order_target_id"] = str(e["id"])
-	_log("%s now target %s. Cmd-click an enemy to give the whole fleet one target." % [_ship_names(group), _shown_name(e)])
+	_log("%s now target %s. Cmd/Ctrl-click an enemy to give the whole fleet one target." % [_ship_names(group), _shown_name(e)])
+	var ack_t := _active_friendly()
+	if not ack_t.is_empty() and bool(ack_t.get("alive", false)):
+		_chatter_emit("order_ack", ack_t, {"detail": "targeting %s" % _shown_name(e)})
 
 
 func _on_formation_selected(index: int) -> void:
@@ -3803,17 +4003,32 @@ func _on_thrust_changed(v: float) -> void:
 		ship["coast"] = false
 
 
-# Ships that share the throttle: the selected ship's formation guide (the others keep station), the
-# ctrl/cmd-linked group when the selected ship is part of it, otherwise just the active ship.
+# Ships that share the throttle/heading wheel: each complete Control Group's anchor, or each selected ship.
 func _move_group() -> Array:
 	var ships: Array = []
-	if _is_solo():
-		ships.append(_active_friendly())
-	elif not _formation_of(_active_friendly()).is_empty():
+	if _is_solo() or _is_partial_group_selection():
+		for key in _selected_friendly_keys():
+			var s := _ship(key)
+			if not s.is_empty():
+				ships.append(s)
+		if ships.is_empty():
+			ships.append(_active_friendly())
+		return ships
+	if not _formation_of(_active_friendly()).is_empty() and launch_group.size() == _formation_members(_formation_of(_active_friendly()), ship_index).size():
 		ships.append(_helm_ship())
 	elif selected_ship in launch_group and launch_group.size() > 1:
+		var seen_fids: Dictionary = {}
 		for key in launch_group:
-			ships.append(_ship(str(key)))
+			var s := _ship(str(key))
+			if s.is_empty():
+				continue
+			var fid := int(s.get("formation_id", 0))
+			if fid > 0 and formations.has(fid):
+				if not seen_fids.has(fid):
+					seen_fids[fid] = true
+					ships.append(formations[fid]["anchor"])
+			else:
+				ships.append(s)
 	else:
 		ships.append(_active_friendly())
 	return ships
@@ -4147,7 +4362,7 @@ func _over_cmd_panel(p: Vector2) -> bool:
 	return false
 
 
-func _try_select_ship(mouse: Vector2, toggle_group: bool = false, just_one: bool = false) -> bool:
+func _try_select_ship(mouse: Vector2, toggle_group: bool = false, remove_from_group: bool = false, double_click: bool = false) -> bool:
 	if _over_cmd_panel(mouse):
 		return false
 	# Nearest ship (or struck/captured hulk, Build 94) inside the click radius wins.
@@ -4177,42 +4392,75 @@ func _try_select_ship(mouse: Vector2, toggle_group: bool = false, just_one: bool
 		_update_status()
 		queue_redraw()
 		return true
-	if toggle_group and friendly:
-		# The ship you selected first joins the group, so the group always includes its anchor ship.
-		var anchor := _ship(selected_ship)
-		if launch_group.is_empty() and not anchor.is_empty() and not _is_hostile(anchor) and bool(anchor["alive"]) and selected_ship != key:
-			launch_group.append(selected_ship)
-		if key in launch_group:
-			launch_group.erase(key)
-			_log("%s removed from the selection. It stays in its formation; Option-click it to give it orders on its own." % ship["name"] if not _formation_of(ship).is_empty() else "%s removed from the selection." % ship["name"])
-		else:
-			launch_group.append(key)
-			_log("%s added to the selection (linked: throttle, synchronized launch and targets follow it)." % ship["name"])
-		_on_thrust_changed(thrust_slider.value)
-		_sync_launch_spin(_current_launch_capacity(), true)
+	if not friendly:
+		selected_ship = key
+		selection_focus = "ship"
+		# Clicking an enemy targets it with the selected ship/group; Cmd/Ctrl-click: whole fleet.
+		_assign_target(ship, toggle_group)
 		_update_status()
 		queue_redraw()
 		return true
-	selected_ship = key
-	selection_focus = "ship"
-	if friendly:
-		# Clicking one member of a formation selects the whole formation; Option-click picks just that ship.
-		if just_one:
-			launch_group = [key]
-			solo_pick = key
-			if not _formation_of(ship).is_empty():
-				_log("[color=#9fd8ff]%s selected on its own. Give it a move, heading or throttle order and it leaves its formation.[/color]" % ship["name"])
+
+	# Build 124: Unified Battle Map Selection Controls:
+	# - Plain Left-Click: select that single ship (double-click selects its whole Control Group / Fleet)
+	# - Cmd/Ctrl (or Shift) + Left-Click: add / toggle individual ship in selection
+	# - Alt + Left-Click: remove individual ship from selection
+	var now_ms := Time.get_ticks_msec()
+	var is_dbl := double_click or (not toggle_group and not remove_from_group and key == last_click_ship_id and (now_ms - last_click_ship_ms) <= 360)
+	last_click_ship_id = key
+	last_click_ship_ms = now_ms
+	_apply_friendly_click_selection(key, toggle_group, remove_from_group, is_dbl)
+	return true
+
+
+func _apply_friendly_click_selection(key: String, toggle_group: bool, remove_from_group: bool, select_whole_group: bool) -> void:
+	var ship := _ship(key)
+	if ship.is_empty() or not bool(ship["alive"]) or _is_hostile(ship):
+		return
+	var alive := _alive_map()
+	var mode := "single"
+	var grp_members: Array = []
+	if remove_from_group:
+		mode = "remove"
+	elif toggle_group:
+		mode = "toggle"
+	elif select_whole_group:
+		mode = "group"
+		var gn := ControlGroupsType.group_of(control_groups, key)
+		if gn > 0:
+			grp_members = control_groups.get(gn, [])
 		else:
-			launch_group = _formation_keys(ship)
-			solo_pick = ""
-		thrust_slider.set_value_no_signal(clampf(float(_helm_ship()["plan_thrust"]) * float(_helm_ship()["max_speed"]) / maxf(0.001, _group_slowest()) * 100.0, 0.0, 100.0))
+			grp_members = [key]
+	var res := ControlGroupsType.apply_selection_click(launch_group, selected_ship, key, mode, alive, grp_members)
+	var new_sel: Array = res["selection"]
+	var new_focus := str(res["focus"])
+	var action := str(res["action"])
+	_set_launch_group(new_sel)
+	if new_focus != "":
+		selected_ship = new_focus
+	selection_focus = "ship"
+	solo_pick = key if (mode == "single" and not _formation_of(ship).is_empty()) else ""
+
+	if mode == "remove":
+		if action == "removed" or action == "cleared":
+			_log("[color=#9fd8ff]%s removed from selection (%d selected).[/color]" % [ship["name"], launch_group.size()])
+	elif mode == "toggle":
+		if action == "added":
+			_log("[color=#9fd8ff]%s added to selection (%d selected).[/color]" % [ship["name"], launch_group.size()])
+		elif action == "removed":
+			_log("[color=#9fd8ff]%s removed from selection (%d selected).[/color]" % [ship["name"], launch_group.size()])
+	elif mode == "group":
+		var gn2 := ControlGroupsType.group_of(control_groups, key)
+		if gn2 > 0:
+			var fname := ControlGroupsType.fleet_label(group_names, gn2)
+			_log("[color=#9fd8ff]Selected %s (Group %d, %d ships).[/color]" % [fname, gn2, launch_group.size()])
+
+	if not launch_group.is_empty():
+		var hship := _helm_ship()
+		thrust_slider.set_value_no_signal(clampf(float(hship["plan_thrust"]) * float(hship["max_speed"]) / maxf(0.001, _group_slowest()) * 100.0, 0.0, 100.0))
 		_sync_launch_spin(_current_launch_capacity(), true)
-	else:
-		# Clicking an enemy targets it with the selected ship, group or formation; Cmd-click: whole fleet.
-		_assign_target(ship, toggle_group)
 	_update_status()
 	queue_redraw()
-	return true
 
 
 func _select_next() -> void:
@@ -4566,41 +4814,72 @@ func _gui_input(event: InputEvent) -> void:
 		box_pending = false
 		if box_active:
 			box_active = false
-			_box_select(event.shift_pressed)
+			var box_mode := "replace"
+			if bool(event.alt_pressed) or box_press_remove:
+				box_mode = "remove"
+			elif bool(event.ctrl_pressed) or bool(event.meta_pressed) or bool(event.shift_pressed) or box_press_toggle:
+				box_mode = "add"
+			_box_select(box_mode)
 			queue_redraw()
 			accept_event()
+			return
+		# Short click (moved <= 6px) in plan mode: resolve ship click, missile click, or heading wheel.
+		if state == "plan":
+			if _try_select_ship(box_start, box_press_toggle, box_press_remove, box_press_double):
+				accept_event()
+				return
+			if _try_select_missile(box_start):
+				accept_event()
+				return
+			if _active_friendly()["alive"] and _wheel_click(box_start):
+				accept_event()
+				return
 		return
 	if not event.pressed or event.button_index != MOUSE_BUTTON_LEFT:
 		return
-	# Cross-platform additive selection: Command on macOS, Control elsewhere,
-	# with Shift as an accessibility fallback.
-	var group_modifier: bool = bool(event.ctrl_pressed) or bool(event.meta_pressed) or bool(event.shift_pressed)
-	if state == "place" and not group_modifier and launch_group.size() > 1:
-		var under := _friendly_at(event.position)
-		if under != "" and launch_group.has(under):
-			drag_key = under
-			drag_last = _screen_to_world(event.position)
+	# Build 124: Cross-platform modifiers:
+	# - Cmd (macOS) / Ctrl (Linux/Win) / Shift: add/toggle individual ship
+	# - Alt: remove ship from current selection
+	var toggle_mod: bool = bool(event.ctrl_pressed) or bool(event.meta_pressed) or bool(event.shift_pressed)
+	var remove_mod: bool = bool(event.alt_pressed)
+	if state == "place":
+		if not toggle_mod and not remove_mod and launch_group.size() > 1:
+			var under := _friendly_at(event.position)
+			if under != "" and launch_group.has(under):
+				drag_key = under
+				drag_last = _screen_to_world(event.position)
+				accept_event()
+				return
+		if _try_select_ship(event.position, toggle_mod, remove_mod, bool(event.double_click)):
+			if not remove_mod and not _is_hostile(_ship(selected_ship)):
+				drag_key = selected_ship
+				drag_last = _screen_to_world(event.position)
 			accept_event()
 			return
-	if state == "place" and _try_select_ship(event.position, group_modifier, bool(event.alt_pressed)):
-		if not _is_hostile(_ship(selected_ship)):
-			drag_key = selected_ship
-			drag_last = _screen_to_world(event.position)
-		accept_event()
+		if not _over_cmd_panel(event.position):
+			box_pending = true
+			box_active = false
+			box_start = event.position
+			box_end = event.position
+			box_press_toggle = toggle_mod
+			box_press_remove = remove_mod
+			box_press_double = bool(event.double_click)
 		return
-	if _try_select_ship(event.position, group_modifier, bool(event.alt_pressed)):
+	if state == "plan" and not _over_cmd_panel(event.position):
+		box_pending = true
+		box_active = false
+		box_start = event.position
+		box_end = event.position
+		box_press_toggle = toggle_mod
+		box_press_remove = remove_mod
+		box_press_double = bool(event.double_click)
+		return
+	if _try_select_ship(event.position, toggle_mod, remove_mod, bool(event.double_click)):
 		accept_event()
 		return
 	if _try_select_missile(event.position):
 		accept_event()
 		return
-	if state == "plan" and _active_friendly()["alive"] and _wheel_click(event.position):
-		accept_event()
-		return
-	if (state == "plan" or state == "place") and not _over_cmd_panel(event.position):
-		box_pending = true
-		box_start = event.position
-		box_end = event.position
 
 
 # ---------- pre-battle placement ----------
@@ -4808,43 +5087,13 @@ func _on_start_battle_pressed() -> void:
 # ships becomes its own formation of the same type and spacing; single ships and ungrouped ships
 # sail alone (ungrouped ships keep a formation together if two or more were in it). A ship in two
 # groups goes with the lower group number. _reanchor_formations then sets each one up where it is.
+# Build 124: With Tactical Fleets unified 1-to-1 with Control Groups, starting battle simply
+# reconciles each active Control Group's formation cleanly around where its ships were placed.
 func _split_formations_by_groups() -> void:
-	var claimed := {}
-	var numbers: Array = control_groups.keys()
-	numbers.sort()
-	for n in numbers:
-		for key in control_groups[n]:
-			if not claimed.has(str(key)):
-				claimed[str(key)] = int(n)
-	if claimed.is_empty():
-		return
-	var jobs: Array = []
-	for fid in formations.keys():
-		var form: Dictionary = formations[fid]
-		var members := _formation_members(form, ship_index)
-		if members.size() < 2 or _is_hostile(members[0]):
-			continue
-		var buckets := {}
-		for s in members:
-			var b := int(claimed.get(str(s["id"]), 0))
-			if not buckets.has(b):
-				buckets[b] = []
-			(buckets[b] as Array).append(s)
-		if buckets.size() < 2:
-			continue
-		jobs.append({"members": members, "buckets": buckets, "type": str(form["type"]), "spacing": float(form["spacing"])})
-	var made := PackedStringArray()
-	for job in jobs:
-		for s in job["members"]:
-			_leave_formation(s)
-		var buckets: Dictionary = job["buckets"]
-		for b in buckets.keys():
-			var ships: Array = buckets[b]
-			if ships.size() >= 2:
-				_form_up(ships, str(job["type"]), float(job["spacing"]), true)
-				made.append(("group %d" % int(b)) if int(b) > 0 else "ungrouped ships")
-	if not made.is_empty():
-		_log("[color=#9fd8ff]Control groups now sail as separate formations: %s.[/color]" % ", ".join(made))
+	var nums: Array = control_groups.keys()
+	nums.sort()
+	for raw_n in nums:
+		_sync_group_formation(int(raw_n), false)
 
 
 func _reanchor_formations() -> void:
@@ -4879,7 +5128,10 @@ func _set_group_lead(number: int) -> void:
 		_log("Select a ship that belongs to control group %d to make it the lead." % number)
 		return
 	group_leads[number] = key
-	_log("%s leads control group %d." % [_ship(key)["name"], number])
+	var gfid := int(group_formations.get(number, 0))
+	if gfid > 0 and formations.has(gfid):
+		(formations[gfid] as Dictionary)["lead_id"] = key
+	_log("%s leads %s (Group %d)." % [_ship(key)["name"], ControlGroupsType.fleet_label(group_names, number), number])
 	_update_status()
 
 
@@ -5260,9 +5512,12 @@ func _refresh_roster() -> void:
 	var rows: Array = []
 	for ship in friendlies:
 		var key := str(ship["id"])
+		var gnum := ControlGroupsType.group_of(control_groups, key)
+		var glead := gnum > 0 and str(group_leads.get(gnum, "")) == key
 		rows.append({"key": key, "name": ship["name"], "hull": int(ship["hull"]), "hull_max": int(ship["hull_max"]),
 			"mag": int(ship["magazine"]), "mag_max": int(ship["magazine_max"]), "alive": bool(ship["alive"]),
 			"known": true, "hostile": false, "selected": selected_ship == key,
+			"in_group": key in launch_group, "group_num": gnum, "is_group_lead": glead,
 			"condition": _ship_condition(ship), "stamina": _stamina(ship),
 			"alert_ticks": int({"action": 2, "high": 1}.get(_alert(ship), 0))})
 	var aim := _target_of(_active_friendly())
@@ -5301,6 +5556,8 @@ const ROSTER_W := 300.0
 var roster_frame: Control
 var card_frame: Control
 var options_frame: Control
+var comms_panel: Control
+var comms_frame: Control
 
 
 func _build_panel_frames() -> void:
@@ -5330,6 +5587,16 @@ func _build_panel_frames() -> void:
 		options_frame.size.x = opt_max_w
 		options_frame.user_sized = false
 	options_frame.visible = false
+	# Build 124: Compact scrolling Bridge Comms Log (starts open and compact in lower-left above command dock).
+	comms_panel = CommsLogPanelType.new()
+	comms_panel.ship_clicked.connect(_focus_on_ship_id)
+	comms_frame = FloatingPanelType.new()
+	add_child(comms_frame)
+	var comms_w: float = clampf(view.x * 0.28, 340.0, 460.0)
+	var comms_h: float = 190.0
+	var comms_y: float = maxf(60.0, view.y - PANEL_H - comms_h - 54.0)
+	comms_frame.setup("comms", "BRIDGE COMMS", Color(0.42, 0.88, 1.0), comms_panel, Vector2(10.0, comms_y), comms_w, [], comms_h)
+	comms_frame.max_auto_h = minf(free_h * 0.55, 320.0)
 
 
 func _notification(what: int) -> void:
@@ -5479,26 +5746,57 @@ func _layout_tactical_hud() -> void:
 			options_frame.position.x = maxf(8.0, view.x - options_frame.size.x - 8.0)
 		if options_frame.position.y + 40.0 > view.y - cmd_h:
 			options_frame.position.y = maxf(10.0, view.y - cmd_h - minf(options_frame.size.y, 260.0) - 8.0)
+	if comms_frame != null:
+		var cw: float = clampf(view.x * 0.28, 320.0, minf(460.0, view.x - 24.0))
+		var ch: float = comms_frame.size.y if not comms_frame.minimized else 190.0
+		var cy: float = maxf(54.0, view.y - cmd_h - ch - 12.0)
+		comms_frame.default_w = cw
+		comms_frame.default_pos = Vector2(10.0, cy)
+		comms_frame.max_auto_h = minf(free_h * 0.55, 320.0)
+		if comms_frame.position.x + comms_frame.size.x > view.x:
+			comms_frame.position.x = maxf(8.0, view.x - comms_frame.size.x - 8.0)
+		if comms_frame.position.y + 40.0 > view.y - cmd_h:
+			comms_frame.position.y = maxf(54.0, view.y - cmd_h - minf(comms_frame.size.y, 220.0) - 8.0)
 
 
-# Clicking a roster row selects that ship, the same as clicking it on the map.
+# Clicking a roster row selects that ship with the same Cmd/Ctrl (toggle), Alt (remove), and
+# double-click (whole Control Group) modifiers as the tactical map.
 func _on_roster_picked(key: String) -> void:
-	selected_ship = key
-	selection_focus = "ship"
+	_on_roster_picked_ex(key, false, false, false)
+
+
+func _on_roster_picked_ex(key: String, toggle_mod: bool, remove_mod: bool, double_click: bool) -> void:
 	var ship: Dictionary = _ship(key)
 	if ship.is_empty():
 		return
 	if not bool(ship["alive"]):
+		selected_ship = key
+		selection_focus = "ship"
 		# Build 94: inspect struck/captured/destroyed ship without reassigning targets or launch_group.
 		_update_status()
 		queue_redraw()
 		return
 	if _is_hostile(ship):
-		_assign_target(ship, false)
-	else:
-		launch_group = [key]
-		_sync_launch_spin(_current_launch_capacity(), true)
-		thrust_slider.set_value_no_signal(clampf(float(_helm_ship()["plan_thrust"]) * float(_helm_ship()["max_speed"]) / maxf(0.001, _group_slowest()) * 100.0, 0.0, 100.0))
+		selected_ship = key
+		selection_focus = "ship"
+		_assign_target(ship, toggle_mod)
+		_update_status()
+		queue_redraw()
+		return
+	_apply_friendly_click_selection(key, toggle_mod, remove_mod, double_click)
+
+
+func _focus_on_ship_id(ship_id: String) -> void:
+	var sh := _ship(ship_id)
+	if sh.is_empty():
+		return
+	selected_ship = ship_id
+	selection_focus = "ship"
+	if not _is_hostile(sh) and bool(sh["alive"]):
+		_set_launch_group([ship_id])
+		solo_pick = ship_id if not _formation_of(sh).is_empty() else ""
+	cam_follow = false
+	cam_pos = Vector2(sh["pos"])
 	_update_status()
 	queue_redraw()
 
@@ -5664,15 +5962,34 @@ func _focus_on_group(keys: Array[String]) -> void:
 	queue_redraw()
 
 
-func _assign_group(number: int) -> void:
+func _assign_group(number: int, custom_name: String = "") -> void:
 	if state != "plan" and state != "place":
 		return
-	var keys: Array[String] = ControlGroupsType.living_members(launch_group, _alive_map())
+	var alive := _alive_map()
+	var keys: Array[String] = _selected_friendly_keys()
 	if keys.is_empty():
-		_log("Control group %d not set: select friendly ships first." % number)
+		_log("Tactical Fleet %d not set: select friendly ships first." % number)
 		return
-	control_groups[number] = keys
-	_log("Control group %d set: %s." % [number, _group_names(keys)])
+	var pref_lead := selected_ship if keys.has(selected_ship) else keys[0]
+	var rep := ControlGroupsType.assign_exclusive(control_groups, group_leads, group_names, number, keys, alive, pref_lead, custom_name)
+	if not bool(rep.get("ok", false)):
+		return
+	# Detach any ships that used to be in Group `number` and are no longer in it.
+	for raw_old in (rep.get("removed_from_target", []) as Array):
+		var old_s := _ship(str(raw_old))
+		if not old_s.is_empty():
+			_leave_formation(old_s)
+	# Reconcile every old group that lost ships so they stay on course without fighting over anchors.
+	for raw_aff in (rep.get("affected_groups", []) as Array):
+		_sync_group_formation(int(raw_aff), true)
+	# Reconcile the new/updated group's dedicated formation cleanly!
+	_sync_group_formation(number, state != "place")
+	solo_pick = ""
+	var fname := ControlGroupsType.fleet_label(group_names, number)
+	_log("[color=#9fd8ff]%s (Group %d) assigned: %s.[/color]" % [fname, number, _group_names(keys)])
+	var lead_s := _ship(str(rep.get("lead", keys[0])))
+	if not lead_s.is_empty() and bool(lead_s.get("alive", false)):
+		_chatter_emit("order_ack", lead_s, {"detail": "forming %s (Group %d)" % [fname, number]})
 	_update_status()
 	queue_redraw()
 
@@ -5693,22 +6010,30 @@ func _recall_group(number: int) -> void:
 	last_recall_number = number
 	last_recall_msec = now
 	var lead := str(group_leads.get(number, ""))
-	launch_group = keys
+	_set_launch_group(keys)
 	selected_ship = lead if keys.has(lead) else keys[0]
+	solo_pick = ""
 	selection_focus = "ship"
 	thrust_slider.set_value_no_signal(clampf(float(_helm_ship()["plan_thrust"]) * float(_helm_ship()["max_speed"]) / maxf(0.001, _group_slowest()) * 100.0, 0.0, 100.0))
 	_on_thrust_changed(thrust_slider.value)
 	_sync_launch_spin(_current_launch_capacity(), true)
-	_log("Control group %d selected: %s." % [number, _group_names(keys)])
+	var fname := ControlGroupsType.fleet_label(group_names, number)
+	_log("%s (Group %d) selected: %s." % [fname, number, _group_names(keys)])
 	_update_status()
 	queue_redraw()
 
 
 func _clear_group(number: int) -> void:
-	group_leads.erase(number)
-	if control_groups.erase(number):
-		_log("Control group %d cleared." % number)
+	var former := ControlGroupsType.clear_group(control_groups, group_leads, group_names, number)
+	if not former.is_empty():
+		_sync_group_formation(number, true)
+		for sid in former:
+			var sh := _ship(sid)
+			if not sh.is_empty():
+				_leave_formation(sh)
+		_log("Tactical Fleet %d disbanded (ships now sail independently)." % number)
 	_update_status()
+	queue_redraw()
 
 
 func _on_chip_input(event: InputEvent, number: int) -> void:
@@ -5718,57 +6043,74 @@ func _on_chip_input(event: InputEvent, number: int) -> void:
 
 
 func _refresh_group_chips() -> void:
+	var alive := _alive_map()
+	var sel_keys := _selected_friendly_keys()
 	for i in range(group_chips.size()):
 		var number := i + 1
 		var chip: Button = group_chips[i]
 		if control_groups.has(number):
 			var total := (control_groups[number] as Array).size()
-			var living := ControlGroupsType.living_members(control_groups[number], _alive_map()).size()
+			var living_ids := ControlGroupsType.living_members(control_groups[number], alive)
+			var living := living_ids.size()
+			var fname := ControlGroupsType.fleet_label(group_names, number)
+			var lead_id := str(group_leads.get(number, living_ids[0] if not living_ids.is_empty() else ""))
+			var lead_name := str(_ship(lead_id).get("name", "")) if lead_id != "" else ""
+			var all_sel := not living_ids.is_empty() and sel_keys.size() >= living_ids.size()
+			if all_sel:
+				for sid in living_ids:
+					if not sel_keys.has(sid):
+						all_sel = false
+						break
 			chip.text = "%d (%d)" % [number, living] if living == total else "%d (%d/%d)" % [number, living, total]
-			chip.modulate = Color(1.0, 1.0, 1.0)
+			chip.modulate = Color(1.0, 0.90, 0.42) if all_sel else Color(0.86, 0.96, 1.0)
+			chip.tooltip_text = "%s (Group %d) — %s\nLead: %s\nClick or press %d to select (double-tap to focus). Cmd/Ctrl+%d reassigns; right-click or Alt+%d disbands." % [
+				fname, number, _group_names(living_ids), lead_name if lead_name != "" else "-", number, number, number]
 		else:
 			chip.text = str(number)
 			chip.modulate = Color(0.55, 0.6, 0.66)
+			chip.tooltip_text = "Tactical Fleet / Control Group %d (empty).\nSelect ships and press Cmd/Ctrl+%d to assign." % [number, number]
 
 
-# Box select: friendly ships whose icons fall inside the box become the working selection.
-func _box_select(additive: bool) -> void:
+# Build 124: Box select — selects ONLY friendly ships inside the marquee rectangle (no surprise
+# auto-expansion into unselected ships). Supports replace (plain), add (Cmd/Ctrl/Shift), remove (Alt).
+func _box_select(mode: String = "replace") -> void:
 	var rect := Rect2(box_start, box_end - box_start).abs()
 	var found: Array[String] = []
 	for ship in friendlies:
 		var key := str(ship["id"])
 		if not bool(ship["alive"]):
 			continue
-		var sc: Vector2 = last_mid_screen + (ship["pos"] - last_mid_world) * last_px
+		var sc: Vector2 = last_mid_screen + (Vector2(ship["pos"]) - last_mid_world) * last_px
 		if rect.has_point(sc):
 			found.append(key)
-	if found.is_empty():
-		if not additive:
-			launch_group = []
+	var alive := _alive_map()
+	var res := ControlGroupsType.apply_box_selection(launch_group, selected_ship, found, mode, alive)
+	var next_sel: Array = res["selection"]
+	var next_focus := str(res["focus"])
+	var action := str(res["action"])
+	if found.is_empty() and mode == "replace":
+		_set_launch_group([])
 		_log("Box selection found no friendly ships.")
+		_update_status()
 		return
-	# A box that catches one member of a formation takes the whole formation (hold Option for just the box).
-	if not Input.is_key_pressed(KEY_ALT):
-		var grown: Array[String] = []
-		for key in found:
-			for mate in _formation_keys(_ship(key)):
-				if not grown.has(mate):
-					grown.append(mate)
-		found = grown
-	var merged: Array[String] = []
-	if additive:
-		for key in launch_group:
-			merged.append(key)
-	for key in found:
-		if not merged.has(key):
-			merged.append(key)
-	launch_group = merged
-	selected_ship = found[0]
+	_set_launch_group(next_sel)
+	if next_focus != "":
+		selected_ship = next_focus
+	solo_pick = ""
 	selection_focus = "ship"
-	thrust_slider.set_value_no_signal(clampf(float(_helm_ship()["plan_thrust"]) * float(_helm_ship()["max_speed"]) / maxf(0.001, _group_slowest()) * 100.0, 0.0, 100.0))
-	_on_thrust_changed(thrust_slider.value)
-	_sync_launch_spin(_current_launch_capacity(), true)
-	_log("Box selected: %s." % _group_names(merged))
+	if not launch_group.is_empty():
+		var hship := _helm_ship()
+		thrust_slider.set_value_no_signal(clampf(float(hship["plan_thrust"]) * float(hship["max_speed"]) / maxf(0.001, _group_slowest()) * 100.0, 0.0, 100.0))
+		_on_thrust_changed(thrust_slider.value)
+		_sync_launch_spin(_current_launch_capacity(), true)
+	if mode == "remove":
+		if action == "removed":
+			_log("[color=#9fd8ff]Box removed %d ship%s (%d selected).[/color]" % [found.size(), "" if found.size() == 1 else "s", launch_group.size()])
+	elif mode == "add":
+		if action == "added":
+			_log("[color=#9fd8ff]Box added: %s (%d selected).[/color]" % [_group_names(found), launch_group.size()])
+	else:
+		_log("[color=#9fd8ff]Box selected: %s.[/color]" % _group_names(launch_group))
 	_update_status()
 
 
@@ -5904,6 +6246,8 @@ func _process(delta: float) -> void:
 	if _step_timed_effects(shimmer_effects, delta):
 		need_fx_redraw = true
 	if _step_timed_effects(explosion_effects, delta):
+		need_fx_redraw = true
+	if bridge_chatter != null and bridge_chatter.step_callouts(delta):
 		need_fx_redraw = true
 	_step_timed_effects(beam_effects, delta)
 	_step_timed_effects(ecm_effects, delta)
@@ -7736,6 +8080,14 @@ func _update_contacts(dt: float) -> void:
 				if bool(target["alive"]) and not known_enemy_ships.has(sight_id):
 					known_enemy_ships[sight_id] = true
 					_trigger_auto_slow("new contact %s" % _shown_name(target))
+					var spotter := _nearest_living_friendly(Vector2(target["pos"]))
+					if not spotter.is_empty():
+						var dvec := Vector2(target["pos"]) - Vector2(spotter["pos"])
+						_chatter_emit("contact_new", spotter, {
+							"range": dvec.length(),
+							"bearing_deg": rad_to_deg(dvec.angle()),
+							"target_name": _shown_name(target),
+						})
 			if side == "hostile" and seen:
 				_note_enemy_identification(str(target["id"]))
 			# What the enemy last saw of each of your ships: it steers for that once it loses you.
@@ -7777,6 +8129,10 @@ func _update_contacts(dt: float) -> void:
 			var m_tgt: Dictionary = missile.get("target", {})
 			if not m_tgt.is_empty() and Vector2(missile["pos"]).distance_to(Vector2(m_tgt.get("pos", Vector2.ZERO))) <= AUTO_CM_RANGE:
 				_trigger_auto_slow("incoming salvo #%d" % int(missile["id"]))
+			var warn_ship: Dictionary = m_tgt if (not m_tgt.is_empty() and not _is_hostile(m_tgt) and bool(m_tgt.get("alive", false))) else _nearest_living_friendly(Vector2(missile["pos"]))
+			if not warn_ship.is_empty():
+				var wvec := Vector2(missile["pos"]) - Vector2(warn_ship["pos"])
+				_chatter_emit("salvo_incoming", warn_ship, {"count": int(missile.get("n", 0)), "bearing_deg": rad_to_deg(wvec.angle())})
 		if side == "friendly" and detected and not bool(missile.get("prompted", false)) and state == "exec":
 			missile["prompted"] = true
 			if _needs_manual_prompt(missile):
@@ -8286,6 +8642,15 @@ func _step(dt: float) -> void:
 			battle_end_pending = not _any_alive(friendlies) or (not _any_alive(hostiles) and (scenario_rt == null or not scenario_rt.should_suppress_default_battle_end()))
 			_record_event("ship_destroyed", {"ship_id": str(s["id"]), "name": str(s["name"]), "battle_end_pending": battle_end_pending})
 			_log("[color=red]%s is destroyed at T+%.2f. The committed cycle will continue to T+10.00.[/color]" % [_shown_name(s), cycle_t])
+			if not _is_hostile(s):
+				_chatter_emit("abandon_ship", s, {"force": true, "world_pos": Vector2(s["pos"])})
+				var pruned_groups := ControlGroupsType.prune_dead(control_groups, group_leads, _alive_map())
+				for raw_pg in pruned_groups:
+					_sync_group_formation(int(raw_pg), true)
+			else:
+				var killer_rep := _nearest_living_friendly(Vector2(s["pos"]))
+				if not killer_rep.is_empty():
+					_chatter_emit("enemy_destroyed", killer_rep, {"target_name": _shown_name(s)})
 			# Build 70/71: the wreck may blow up and damage everything within the green ring. A ship
 			# killed by a blast doesn't explode itself (no chain reactions).
 			var did_explode := ShipExplosionType.explodes_on_death(bool(s.get("blast_victim", false)), damage_rng) or bool(s.get("reactor_breach", false))
@@ -9642,6 +10007,33 @@ func _start_strategic_battle(enc: Dictionary) -> void:
 	active_hostile_admiral = best_h_adm.duplicate(true)
 	_apply_strategic_fleet_state(friendlies, p_ships_all, p_faction)
 	_apply_strategic_fleet_state(hostiles, h_ships_all, h_faction)
+	# Build 124: Auto-assign each arriving strategic fleet to its own Unified Tactical Fleet / Control Group (1..9).
+	control_groups = {}
+	group_leads = {}
+	group_names = {}
+	group_formations = {}
+	var strat_alive := _alive_map()
+	var fleet_buckets: Dictionary = {}
+	for i in range(mini(friendlies.size(), p_ship_fleet_idx.size())):
+		var f_idx := int(p_ship_fleet_idx[i])
+		if not fleet_buckets.has(f_idx):
+			fleet_buckets[f_idx] = []
+		(fleet_buckets[f_idx] as Array).append(str((friendlies[i] as Dictionary)["id"]))
+	var b_keys: Array = fleet_buckets.keys()
+	b_keys.sort()
+	var g_slot := 1
+	for b_idx_raw in b_keys:
+		if g_slot > ControlGroupsType.MAX_GROUP:
+			break
+		var b_idx := int(b_idx_raw)
+		var g_ids: Array = fleet_buckets[b_idx_raw]
+		var g_name := str(p_names[b_idx]) if b_idx >= 0 and b_idx < p_names.size() else ("Fleet %d" % g_slot)
+		ControlGroupsType.assign_exclusive(control_groups, group_leads, group_names, g_slot, g_ids, strat_alive, str(g_ids[0]), g_name)
+		_sync_group_formation(g_slot, false)
+		g_slot += 1
+	if control_groups.has(1):
+		_set_launch_group(ControlGroupsType.living_members(control_groups[1], strat_alive))
+		selected_ship = str(group_leads.get(1, launch_group[0] if not launch_group.is_empty() else selected_ship))
 	if strategic_return_btn != null:
 		strategic_return_btn.text = "Retreat to Star Map"
 		strategic_return_btn.visible = true
@@ -12919,11 +13311,23 @@ func _spawn_salvo(shooter: Dictionary, target: Dictionary, tubes: Array, probe: 
 	salvo_index[int(salvo["id"])] = salvo
 	if tactical_audio != null and (not _is_hostile(shooter) or _detected(salvo)):
 		tactical_audio.play("missile_launch", Vector2(shooter["pos"]), clampf(0.75 + float(n) * 0.03, 0.75, 1.25))
+	if not _is_hostile(shooter):
+		_chatter_emit("salvo_launched", shooter, {"count": n, "target_name": _shown_name(target)})
+		var mag_left := int(shooter.get("magazine", 0))
+		var mag_max := maxi(1, int(shooter.get("magazine_max", 1)))
+		var sid_ammo := str(shooter.get("id", ""))
+		if (mag_left == 0 or float(mag_left) / float(mag_max) <= 0.15) and not bool(chatter_ammo_warned.get(sid_ammo, false)):
+			chatter_ammo_warned[sid_ammo] = true
+			_chatter_emit("ammo_low", shooter, {"count": mag_left})
 	if _is_hostile(shooter) and state == "exec":
 		if _detected(salvo):
 			salvo["prompted"] = true
 			salvo["detected_at"] = game_time
 			_check_surprise(salvo)
+			var warn_s: Dictionary = target if (not target.is_empty() and not _is_hostile(target) and bool(target.get("alive", false))) else _nearest_living_friendly(Vector2(salvo["pos"]))
+			if not warn_s.is_empty():
+				var sv := Vector2(salvo["pos"]) - Vector2(warn_s["pos"])
+				_chatter_emit("salvo_incoming", warn_s, {"count": n, "bearing_deg": rad_to_deg(sv.angle())})
 			if Vector2(salvo["pos"]).distance_to(Vector2(target.get("pos", Vector2.ZERO))) <= AUTO_CM_RANGE:
 				_trigger_auto_slow("enemy launched salvo #%d" % int(salvo["id"]))
 			if _needs_manual_prompt(salvo):
@@ -13046,6 +13450,8 @@ func _trigger_qship_unmask(ship: Dictionary, reason: String = "manual", spotter_
 	var hdg := float(ship.get("facing", 0.0))
 	if tactical_audio != null:
 		tactical_audio.play("qship_unmask", pos, 1.15)
+	if not _is_hostile(ship):
+		_chatter_emit("qship_unmasked", ship, {"force": true})
 	if vector_vfx != null:
 		vector_vfx.spawn_qship_unmask_flash(pos, hdg)
 	var real_n := str(res.get("name", "HMS Wayfarer"))
@@ -13422,6 +13828,24 @@ func _log_damage(target: Dictionary, result: Dictionary, location_text: String) 
 		_log("[color=red]  %s's fusion plant breaches![/color]" % _shown_name(target))
 	# Build 97: Bridge & Flag Bridge hits can wound or kill commanding and station officers (both sides).
 	if bool(target.get("alive", false)) and not bool(result.get("destroyed", false)):
+		if not _is_hostile(target):
+			var sw_lost := int(result.get("sidewall_lost", 0))
+			if sw_lost > 0:
+				var sw_side := str(result.get("side", "Port")).capitalize()
+				_chatter_emit("sidewall_down", target, {"side": sw_side})
+			var dmg_hull := int(result.get("hull_damage", 0))
+			if dmg_hull > 0:
+				var hp_pct := roundi(100.0 * float(target.get("hull", 0)) / maxf(1.0, float(target.get("hull_max", 1))))
+				var t_sid := str(target.get("id", ""))
+				var prev_stage := int(chatter_hull_stage.get(t_sid, 0))
+				var cur_stage := 2 if hp_pct <= 35 else (1 if hp_pct <= 66 else 0)
+				if cur_stage > prev_stage or dmg_hull >= maxi(3, int(target.get("hull_max", 10)) / 5):
+					chatter_hull_stage[t_sid] = maxi(prev_stage, cur_stage)
+					_chatter_emit("damage_heavy", target, {"hull_pct": hp_pct})
+			var locs_c: PackedStringArray = result.get("locations", PackedStringArray())
+			if locs_c.has("imp") or locs_c.has("brg") or locs_c.has("flg"):
+				var sys_lbl := "Bridge" if (locs_c.has("brg") or locs_c.has("flg")) else "Impeller drive"
+				_chatter_emit("system_crippled", target, {"system": sys_lbl})
 		var brg_n := 0
 		var flg_n := 0
 		for loc_code in result.get("locations", PackedStringArray()):
@@ -15061,6 +15485,12 @@ func _draw() -> void:
 		var fs: Vector2 = mid_screen + (f["pos"] - mid_world) * px + Vector2(-8, -18 - 14.0 * float(f["age"]))
 		draw_string(font, fs, str(f["text"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(1, 0.3, 0.3, clampf(1.0 - float(f["age"]) / 2.5, 0.0, 1.0)))
 
+	# Build 124: Floating Bridge Chatter radio callouts near speaking ships + live marquee selection box.
+	if GameSettingsType.chatter_callouts_enabled() and bridge_chatter != null and not bridge_chatter.active_callouts.is_empty():
+		_draw_bridge_callouts(mid_world, mid_screen, px, view, font)
+	if box_active:
+		_draw_marquee_box(mid_world, mid_screen, px, font)
+
 	if not ringed.is_empty() and (not _is_hostile(ringed) or _detected_ship(ringed)):
 		_draw_arcs(ringed, screen[str(ringed["id"])], px, _ship_color(ringed))
 	for s in fleet:
@@ -15177,10 +15607,105 @@ func _update_replay_event_detail() -> void:
 				break
 	if shown == 0:
 		lines.append("No event within 0.6 seconds of the cursor.")
-	replay_event_detail.text = "
-".join(lines)
-	if box_active:
-		draw_rect(Rect2(box_start, box_end - box_start).abs(), Color(0.35, 0.9, 1.0, 0.9), false, 1.5)
+	replay_event_detail.text = "\n".join(lines)
+
+
+# Build 124: Central Bridge Chatter helper (updates HUD Comms Log, floating map callouts, and voice-ready audio).
+func _chatter_emit(event_id: String, ship: Dictionary, ctx: Dictionary = {}) -> void:
+	if bridge_chatter == null or ship.is_empty() or _is_hostile(ship):
+		return
+	var entry := bridge_chatter.emit_event(event_id, ship, game_time, ctx)
+	if entry.is_empty():
+		return
+	if comms_panel != null:
+		comms_panel.append_entry(entry)
+	if tactical_audio != null:
+		tactical_audio.play_chatter(entry)
+	queue_redraw()
+
+
+func _nearest_living_friendly(world_pos: Vector2) -> Dictionary:
+	var best: Dictionary = {}
+	var best_d2 := INF
+	for s in friendlies:
+		if not bool(s.get("alive", false)):
+			continue
+		var d2 := world_pos.distance_squared_to(Vector2(s.get("pos", Vector2.ZERO)))
+		if d2 < best_d2:
+			best_d2 = d2
+			best = s
+	return best
+
+
+# Build 124: Live marquee box with fill, mode-colored border, ship highlight rings, and live count badge.
+func _draw_marquee_box(mid_world: Vector2, mid_screen: Vector2, px: float, font: Font) -> void:
+	var rect := Rect2(box_start, box_end - box_start).abs()
+	var is_rem := Input.is_key_pressed(KEY_ALT) or box_press_remove
+	var is_add := (not is_rem) and (Input.is_key_pressed(KEY_CTRL) or Input.is_key_pressed(KEY_META) or Input.is_key_pressed(KEY_SHIFT) or box_press_toggle)
+	var border_col := Color(1.0, 0.62, 0.28, 0.94) if is_rem else (Color(0.38, 1.0, 0.66, 0.94) if is_add else Color(0.35, 0.92, 1.0, 0.94))
+	var fill_col := Color(border_col.r, border_col.g, border_col.b, 0.14)
+	draw_rect(rect, fill_col, true)
+	draw_rect(rect, border_col, false, 1.75)
+	var inside_cnt := 0
+	for s in friendlies:
+		if not bool(s.get("alive", false)):
+			continue
+		var sc: Vector2 = mid_screen + (Vector2(s["pos"]) - mid_world) * px
+		if rect.has_point(sc):
+			inside_cnt += 1
+			draw_arc(sc, 20.0, 0.0, TAU, 32, border_col, 2.0)
+	var tag := ("-%d remove" % inside_cnt) if is_rem else (("+%d add" % inside_cnt) if is_add else ("%d ship%s" % [inside_cnt, "" if inside_cnt == 1 else "s"]))
+	var badge_pos := rect.end + Vector2(6.0, -4.0)
+	draw_string(font, badge_pos, tag, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, border_col)
+
+
+# Build 124: Brief floating radio callout pills above speaking ships with vertical anti-overlap stacking.
+func _draw_bridge_callouts(mid_world: Vector2, mid_screen: Vector2, px: float, view: Rect2, font: Font) -> void:
+	var placed_rects: Array = []
+	var font_sz := 11
+	for item in bridge_chatter.active_callouts:
+		var c: Dictionary = item
+		var sid := str(c.get("ship_id", ""))
+		var sh := _ship(sid)
+		var wp: Vector2 = Vector2(sh["pos"]) if (not sh.is_empty() and bool(sh.get("alive", false))) else Vector2(c.get("world_pos", Vector2.ZERO))
+		var sc: Vector2 = mid_screen + (wp - mid_world) * px
+		if not view.grow(80.0).has_point(sc):
+			continue
+		var age := float(c.get("age", 0.0))
+		var dur := maxf(0.5, float(c.get("duration", 2.6)))
+		var fade_in := clampf(age / 0.16, 0.0, 1.0)
+		var fade_out := clampf((dur - age) / 0.55, 0.0, 1.0)
+		var alpha := minf(fade_in, fade_out)
+		if alpha <= 0.02:
+			continue
+		var drift_y := -10.0 * clampf((age - (dur - 0.55)) / 0.55, 0.0, 1.0)
+		var txt := str(c.get("short_text", ""))
+		var sev := str(c.get("severity", "order"))
+		var accent_col := Color(1.0, 0.36, 0.32) if sev == "critical" else (Color(1.0, 0.78, 0.28) if sev == "warning" else (Color(0.42, 0.92, 1.0) if sev == "combat" else Color(0.54, 0.94, 0.68)))
+		var text_sz := font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, font_sz)
+		var pill_w := clampf(text_sz.x + 18.0, 74.0, 240.0)
+		var pill_h := 20.0
+		var pill_pos := Vector2(sc.x - pill_w * 0.5, sc.y - 36.0 - pill_h + drift_y)
+		var pill_rect := Rect2(pill_pos, Vector2(pill_w, pill_h))
+		# Shift upward cleanly if overlapping an already-placed callout pill.
+		for _step in range(5):
+			var hit_prev := false
+			for pr in placed_rects:
+				if (pr as Rect2).grow(2.0).intersects(pill_rect):
+					pill_rect.position.y = (pr as Rect2).position.y - pill_h - 4.0
+					hit_prev = true
+					break
+			if not hit_prev:
+				break
+		placed_rects.append(pill_rect)
+		var bg_col := Color(0.03, 0.06, 0.10, 0.88 * alpha)
+		var brd_col := Color(accent_col.r, accent_col.g, accent_col.b, 0.85 * alpha)
+		draw_rect(pill_rect, bg_col, true)
+		draw_rect(Rect2(pill_rect.position, Vector2(3.0, pill_h)), brd_col, true)
+		draw_rect(pill_rect, Color(brd_col.r, brd_col.g, brd_col.b, 0.55 * alpha), false, 1.0)
+		var stem_x := clampf(sc.x, pill_rect.position.x + 8.0, pill_rect.end.x - 8.0)
+		draw_line(Vector2(stem_x, pill_rect.end.y), Vector2(sc.x, minf(sc.y - 16.0, pill_rect.end.y + 8.0)), Color(brd_col.r, brd_col.g, brd_col.b, 0.65 * alpha), 1.0)
+		draw_string(font, pill_rect.position + Vector2(8.0, 14.0), txt, HORIZONTAL_ALIGNMENT_LEFT, pill_w - 12.0, font_sz, Color(accent_col.r, accent_col.g, accent_col.b, alpha))
 
 
 func _draw_replay_snapshot(map_h: float, mid_screen: Vector2, _base_px: float, font: Font) -> void:
@@ -15783,8 +16308,14 @@ func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font, lag_s: float
 		draw_arc(sc, ring + 4.0, 0.0, TAU, 40, Color(1.0, 0.8, 0.2), 2.0)
 	var label_dx := maxf(12.0, half_len * 0.6 + 6.0)
 	var q_tag := " [MERCH]" if is_q_disg else (" [ALPHA!]" if int(s.get("q_alpha_cycles", 0)) > 0 else "")
+	var g_badge := ""
+	if not _is_hostile(s):
+		var gnum := ControlGroupsType.group_of(control_groups, ship_key)
+		if gnum > 0:
+			var is_gl := str(group_leads.get(gnum, "")) == ship_key
+			g_badge = "[%d%s] " % [gnum, "*" if is_gl else ""]
 	var label_col := Color(1.0, 0.82, 0.36) if is_q_disg else (Color(1.0, 0.90, 0.35) if int(s.get("q_alpha_cycles", 0)) > 0 else col)
-	draw_string(font, sc + Vector2(label_dx, 4), _shown_name(s) + q_tag + lag_note, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, label_col)
+	draw_string(font, sc + Vector2(label_dx, 4), g_badge + _shown_name(s) + q_tag + lag_note, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, label_col)
 	_draw_stamina(s, sc)
 	_draw_silence(s, sc, font)
 

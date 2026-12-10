@@ -67,6 +67,8 @@ const PauseMenuOverlayType = preload("res://scripts/ui/pause_menu_overlay.gd")
 const FloatingPanelType = preload("res://scripts/ui/floating_panel.gd")
 const StrategicIconsType = preload("res://scripts/strategic/ui/strategic_icons.gd")
 const BuPersPanelType = preload("res://scripts/strategic/ui/bupers_panel.gd")
+const BridgeChatterType = preload("res://scripts/combat/bridge_chatter.gd")
+const CommsLogPanelType = preload("res://scripts/ui/comms_log_panel.gd")
 
 # ContactManager.Quality values, copied so the test does not depend on enum access through preload.
 const Q_UNDETECTED := 0
@@ -143,6 +145,7 @@ func _initialize() -> void:
 	_test_build_121_war_audio_qships_and_fiscal_crisis()
 	_test_build_122_pd_audio_fleet_ops_and_admirals()
 	_test_build_123_pause_menu_collapsible_and_bupers_ux()
+	_test_build_124_selection_fleets_and_bridge_chatter()
 	print("Headless tests: %d passed, %d failed." % [passes, failures])
 	quit(1 if failures > 0 else 0)
 
@@ -2829,6 +2832,149 @@ func _test_build_123_pause_menu_collapsible_and_bupers_ux() -> void:
 	_check(reserve_sc != null and reserve_sc.horizontal_scroll_mode == ScrollContainer.SCROLL_MODE_DISABLED and bp_ui.reserve_box.get_child_count() > 0,
 		"Build 123 BuPers UI: Officer Reserve disables horizontal scrolling and renders wrapped officer cards cleanly")
 	bp_ui.free()
+
+
+func _test_build_124_selection_fleets_and_bridge_chatter() -> void:
+	# 1. Track 1: Battle Map Selection Controls (Click, Double-Click Group, Cmd/Ctrl Toggle, Alt Remove, Marquee Box)
+	var alive := {"s1": true, "s2": true, "s3": true, "s4": true, "s_dead": false}
+	var click_single := ControlGroupsType.apply_selection_click(["s1", "s2"], "s1", "s3", "single", alive)
+	_check((click_single["selection"] as Array) == ["s3"] and str(click_single["focus"]) == "s3",
+		"Build 124 Selection: plain left-click selects single ship cleanly")
+
+	var click_grp := ControlGroupsType.apply_selection_click(["s3"], "s3", "s1", "group", alive, ["s1", "s2", "s3"])
+	_check((click_grp["selection"] as Array).size() == 3 and (click_grp["selection"] as Array).has("s1") and (click_grp["selection"] as Array).has("s2"),
+		"Build 124 Selection: double-click selects whole Control Group / Tactical Fleet")
+
+	var click_add := ControlGroupsType.apply_selection_click(["s1"], "s1", "s2", "toggle", alive)
+	_check((click_add["selection"] as Array) == ["s1", "s2"] and str(click_add["action"]) == "added",
+		"Build 124 Selection: Cmd/Ctrl + Left-click adds ship to selection")
+
+	var click_tog_rem := ControlGroupsType.apply_selection_click(["s1", "s2"], "s1", "s2", "toggle", alive)
+	_check((click_tog_rem["selection"] as Array) == ["s1"] and str(click_tog_rem["action"]) == "removed",
+		"Build 124 Selection: Cmd/Ctrl + Left-click on already-selected ship toggles it off")
+
+	var click_alt := ControlGroupsType.apply_selection_click(["s1", "s2", "s3"], "s1", "s1", "remove", alive)
+	_check((click_alt["selection"] as Array) == ["s2", "s3"] and str(click_alt["focus"]) == "s2",
+		"Build 124 Selection: Alt + Left-click removes focused ship and shifts focus cleanly to remaining group")
+
+	var box_rep := ControlGroupsType.apply_box_selection(["s1", "s2", "s3", "s4"], "s1", ["s2", "s3"], "replace", alive)
+	_check((box_rep["selection"] as Array) == ["s2", "s3"] and str(box_rep["focus"]) == "s2",
+		"Build 124 Selection: marquee drag selects ONLY ships inside box without auto-expanding")
+
+	var box_add := ControlGroupsType.apply_box_selection(["s1"], "s1", ["s2", "s3", "s_dead"], "add", alive)
+	_check((box_add["selection"] as Array) == ["s1", "s2", "s3"],
+		"Build 124 Selection: additive marquee box unions living ships cleanly")
+
+	var box_rem := ControlGroupsType.apply_box_selection(["s1", "s2", "s3"], "s2", ["s2"], "remove", alive)
+	_check((box_rem["selection"] as Array) == ["s1", "s3"] and str(box_rem["focus"]) == "s1",
+		"Build 124 Selection: Alt + marquee box subtracts boxed ships and preserves valid focus")
+
+	# 2. Track 2: Unified Tactical Fleets = Control Groups (Exclusive Membership + Zero Turn-Back Partition)
+	var groups: Dictionary = {}
+	var leads: Dictionary = {}
+	var names: Dictionary = {}
+	var r1 := ControlGroupsType.assign_exclusive(groups, leads, names, 1, ["s1", "s2", "s3", "s4"], alive, "s1", "Home Fleet")
+	_check(bool(r1["ok"]) and (groups[1] as Array).size() == 4 and str(leads[1]) == "s1" and ControlGroupsType.fleet_label(names, 1) == "Home Fleet",
+		"Build 124 Fleets: Group 1 initialized with Home Fleet name and lead s1")
+
+	var r2 := ControlGroupsType.assign_exclusive(groups, leads, names, 2, ["s3", "s4"], alive, "s3", "CruRon 4")
+	_check(bool(r2["ok"]) and (groups[1] as Array) == ["s1", "s2"] and (groups[2] as Array) == ["s3", "s4"] and (r2["affected_groups"] as Array) == [1],
+		"Build 124 Fleets: assigning s3,s4 to Group 2 exclusively transfers them out of Group 1 with zero overlap")
+
+	var part_whole := ControlGroupsType.selection_partition(groups, ["s3", "s4"], alive)
+	_check((part_whole["whole_groups"] as Array) == [2] and (part_whole["partial_detaches"] as Array).is_empty(),
+		"Build 124 Fleets: moving full Control Group 2 routes exclusively to Group 2 anchor (no conflict with Group 1)")
+
+	var part_sub := ControlGroupsType.selection_partition(groups, ["s2"], alive)
+	_check((part_sub["whole_groups"] as Array).is_empty() and (part_sub["partial_detaches"] as Array) == ["s2"],
+		"Build 124 Fleets: moving partial subset (s2 of Group 1) flags clean detachment so it never hijacks or turns back to Group 1")
+
+	var det := ControlGroupsType.detach_ships(groups, leads, names, ["s1"], alive)
+	_check((det["detached"] as Array) == ["s1"] and (groups[1] as Array) == ["s2"] and str(leads[1]) == "s2",
+		"Build 124 Fleets: detaching Group 1 lead s1 cleanly promotes remaining ship s2 as lead")
+
+	var saved_cg := ControlGroupsType.to_dict(groups, leads, names)
+	var loaded_cg := ControlGroupsType.from_dict(saved_cg)
+	_check(((loaded_cg["groups"] as Dictionary)[2] as Array) == ["s3", "s4"] and str((loaded_cg["names"] as Dictionary)[2]) == "CruRon 4",
+		"Build 124 Fleets: ControlGroups to_dict/from_dict round-trip preserves exclusive groups, leads, and fleet names")
+
+	# 3. Track 3: Vocal Ships / Bridge Chatter (Pure Engine, Anti-Spam, Critical Bypass, Voice-Ready Security)
+	var bc := BridgeChatterType.new()
+	var ship_a := {
+		"id": "hms_fearless",
+		"name": "HMS Fearless [CA]",
+		"side": "friendly",
+		"pos": Vector2(10.0, 20.0),
+		"captain": {"name": "Honor Harrington", "personality": "honourable"},
+		"officers": {"TAC": {"name": "Alistair McKeon"}},
+	}
+	var ship_b := {
+		"id": "hms_apollo",
+		"name": "HMS Apollo",
+		"side": "friendly",
+		"pos": Vector2(25.0, 15.0),
+		"captain": {"name": "Paul Tankersley", "personality": "glory"},
+		"officers": {},
+	}
+	var all_eids := BridgeChatterType.event_ids()
+	_check(all_eids.size() == 16,
+		"Build 124 Chatter: all 16 canonical voice-ready event IDs registered")
+
+	var e_contact := bc.emit_event("contact_new", ship_a, 10.0, {"range": 84.0, "bearing_deg": 42.0})
+	_check(not e_contact.is_empty() and str(e_contact["event_id"]) == "contact_new" and str(e_contact["station"]) == "TAC" and str(e_contact["voice_cue_id"]).begins_with("chatter/contact_new/honourable/") and str(e_contact["voice_path"]).begins_with("res://audio/voices/"),
+		"Build 124 Chatter: contact_new emits structured event with TAC station, personality cue ID, and voice path")
+
+	var e_spam := bc.emit_event("contact_new", ship_b, 10.5, {"range": 80.0, "bearing_deg": 45.0})
+	_check(e_spam.is_empty(),
+		"Build 124 Chatter: global rate limiter suppresses duplicate contact_new burst within cooldown window")
+
+	var e_crit := bc.emit_event("abandon_ship", ship_a, 10.6, {})
+	_check(not e_crit.is_empty() and str(e_crit["severity"]) == "critical" and str(e_crit["short_text"]).find("ABANDON") >= 0,
+		"Build 124 Chatter: critical abandon_ship bypasses rate limiter and emits urgent callout")
+
+	_check(BridgeChatterType.resolve_voice_path("chatter/salvo_launched/steady/01") == "res://audio/voices/chatter/salvo_launched/steady/01.ogg"
+		and BridgeChatterType.resolve_voice_path("../secrets/exploit") == ""
+		and BridgeChatterType.resolve_voice_path("chatter/bad/path", "exe") == "",
+		"Build 124 Chatter Security: resolve_voice_path strictly sanitizes cue IDs and blocks path traversal/invalid extensions")
+
+	_check(BridgeChatterType.sanitize_bbcode("HMS [b]Hack[/b]") == "HMS [lb]b]Hack[lb]/b]",
+		"Build 124 Chatter Security: sanitize_bbcode escapes bracket injection cleanly")
+
+	# Callout lifecycle & serialization round-trip
+	bc.step_callouts(5.0)
+	_check(bc.active_callouts.is_empty() and bc.entries.size() == 2,
+		"Build 124 Chatter: step_callouts expires old floating pills while preserving scrolling HUD log history")
+
+	var bc_snap := bc.to_dict()
+	var bc_restored := BridgeChatterType.new()
+	bc_restored.from_dict(bc_snap)
+	_check(bc_restored.entries.size() == 2 and str((bc_restored.entries[1] as Dictionary)["event_id"]) == "abandon_ship",
+		"Build 124 Chatter: to_dict/from_dict round-trip restores full transmission history safely")
+
+	# 4. Track 3 UI, Audio & Settings
+	var clp := CommsLogPanelType.new()
+	clp._ready()
+	clp.append_entry(e_contact)
+	clp.append_entry(e_crit)
+	clp.alerts_only = true
+	clp.rebuild(bc.entries)
+	_check(clp._feed.get_parsed_text().find("abandon ship") >= 0 and clp._feed.get_parsed_text().find("grav contact") < 0,
+		"Build 124 CommsLogPanel: Alerts filter displays critical/warning alerts while filtering routine chatter")
+	clp.free()
+
+	var chirp_wav := TacticalAudioType.synth_clip("comms_chirp")
+	_check(chirp_wav != null and chirp_wav.mix_rate == 44100 and chirp_wav.data.size() > 4000 and TacticalAudioType.priority_of("comms_chirp") == 0,
+		"Build 124 Audio: comms_chirp synthesizes valid 44.1 kHz PCM WAV at lowest priority (never interrupts combat SFX)")
+
+	var prev_c := GameSettingsType.chatter_callouts_enabled()
+	var prev_s := GameSettingsType.chatter_sfx_enabled()
+	GameSettingsType.set_chatter_callouts_enabled(false, false)
+	GameSettingsType.set_chatter_sfx_enabled(false, false)
+	_check(not GameSettingsType.chatter_callouts_enabled() and not GameSettingsType.chatter_sfx_enabled(),
+		"Build 124 Settings: chatter floating callout and radio chirp toggles update cleanly")
+	GameSettingsType.set_chatter_callouts_enabled(prev_c, false)
+	GameSettingsType.set_chatter_sfx_enabled(prev_s, false)
+
 
 
 

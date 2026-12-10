@@ -89,7 +89,7 @@ Working with the owner
 
 ## 1. Status
 
-- Latest build: 123 (Unified ESC / Hamburger `☰` Pause & Game Menu for 4X & Tactical, Collapsible 4X Floating Windows [fixed height-loss bug + clear `▾`/`▸` toggle], and BuPers Officer UX Overhaul [procedural Icon+Value Trait Badges & Tooltips, Blank-Slate Fast Learner XP/Trait Growth Advantage, Non-Mutating RADM Promotion & Crew Drill Stat Previews, and Horizontal-Scroll-Free Wrapped Officer Reserve List]; verified headlessly at 556/556 + 15/15 + 26/26, not yet run visually in Godot). `BUILD_LABEL` in playtest.gd reads 123.
+- Latest build: 124 (Tactical Battle Selection Overhaul [visible live marquee box with preview rings & count badge, `Cmd/Ctrl` add/toggle, `Alt` remove, double-click whole group, matching Fleet Roster modifiers], Unified Tactical Fleets = Control Groups [exclusive membership, 1-to-1 formation anchor sync, automatic strategic-fleet group assignment, zero parent-anchor turn-back bug], and Vocal Ships / Bridge Chatter [pure 16-event voice-ready `BridgeChatter` engine + collapsible `BRIDGE COMMS` HUD panel with clickable ship focus & Alerts filter + floating ship radio callout pills + subtle radio chirp SFX & Settings toggles]; verified headlessly at 581/581 + 15/15 + 26/26, not yet run visually in Godot). `BUILD_LABEL` in playtest.gd reads 124.
 - Agreed Upcoming Roadmap & Owner Ideas (recorded 2026-12-09 / 2026-12-10):
   1. **Star System Conquest, Orbital Blockades & Campaign Victory Conditions** — **BUILT in Build 118!**
   2. **Neutral Third Parties / Minor Polities (Grayson, Erewhon, Torch, Zanzibar, Alizon, Trevor's Star) — City-State System** — **BUILT in Build 119!** (Physical BuLog convoy delivery quest completion fixed in **Build 120!**)
@@ -98,11 +98,8 @@ Working with the owner
   5. **Budget Overspending & 3-Stage Escalating Fiscal Crisis + Ship Mothballing & Scrapping** — **BUILT in Build 121!**
   6. **Fleet Reorganization (Split/Merge/Transfer/Rename), Flag Officers / Fleet Admirals & Star Map Visual Atmosphere** — **BUILT in Build 122!**
   7. **Unified ESC / Hamburger Game Menu, Collapsible 4X Windows & BuPers Officer UX Overhaul** — **BUILT in Build 123!**
-  8. **Next Up (Build 124) — Tactical Selection Overhaul, Unified Control Groups & Bridge Chatter:**
-     - **Battle Map Selection Controls:** Left-click + drag marquee box to select multiple friendly ships, `Cmd` (macOS) / `Ctrl` + Left-click to add/toggle individual ships, `Alt` + Left-click to remove ships from the selected group.
-     - **Unify Tactical Fleets = Control Groups:** Designate battle-map fleets directly by Control Group so moving a control group never conflicts with a parent fleet order or causes ships to turn back.
-     - **Vocal Ships / Bridge Chatter:** Ships live-report enemy contacts, status/damage, salvo/pod launches, and abandon-ship orders via **both** a compact scrolling HUD Comms Log AND brief floating radio callouts near the speaking ship, architected on event IDs so voice audio clips can plug in later.
-  9. **Build 125 — Strategic Fog of War, Automated Post-Battle Logistics & Living Civilian Trade:**
+  8. **Tactical Selection Overhaul, Unified Control Groups & Bridge Chatter** — **BUILT in Build 124!**
+  9. **Next Up (Build 125) — Strategic Fog of War, Automated Post-Battle Logistics & Living Civilian Trade:**
      - **Strategic Fog of War & Intel Visibility:** Empires see traffic only in owned systems, systems with friendly ships, Friendly Minor Polities (e.g., Grayson), empires with a new **Diplomatic Sensor / Traffic Sharing Pact**, plus timed **ONI Intel Intercepts** revealing enemy naval, convoy, and officer shuttle movements on the Star Map for interception/ambush.
      - **Automated Post-Battle BuLog Resupply:** After combat, fleets dispatch a courier to the nearest friendly depot (with travel lag); upon courier arrival, BuLog automatically loads and dispatches replenishment convoys.
      - **Simulated Civilian Trade Lanes:** Active trade routes visually grow **thicker and greener** as routes prosper, with Wormhole-connected systems (especially the Manticore Wormhole Junction) generating dramatically higher trade volume and revenue.
@@ -113,7 +110,7 @@ Working with the owner
       - **Tactical QoL (Lower Priority):** Pre-battle auto-save checkpoint, 1-click formation presets, and Campaign Naval History ledger.
 - Next on the owner's 2026-12-06 list: item 6, Engage orders (right-click an enemy, the captain chooses how to attack), then linked salvos and the surrender rework.
 - Scenario: chosen on the deployment screen, 1-12 ships per side (default Falcon + Apollo vs Chanson, 200 hexes).
-- playtest.gd is ~16,143 lines (16,143 at Build 123; 16,035 at Build 122; 15,988 at Build 121; 15,801 at Build 120; 15,556 at Build 119; 15,213 at Build 117; 14,858 at Build 116; 14,858 at Build 115; 14,804 at Build 114; 14,804 at Build 113; 14,804 at Build 112; 14,784 at Build 111; 14,751 at Build 110; 14,696 at Build 109; 14,522 at Build 108; 14,327 at Build 107; 14,329 at Build 106; 14,254 at Build 105; 14,182 at Build 104; 14,129 at Build 103; 14,011 at Build 102; 13,939 at Build 101; 13,842 at Build 100; 13,707 at Build 99; 13,392 at Build 98; 13,357 at Build 97; 13,050 at Build 96; 12,799 at Build 95; 12,477 at Build 94; 12,320 at Build 93; 11,983 at Build 92; 11,946 at Build 91; 11,862 at Build 90; 11,768 at Build 89; 11,404 at Build 88; 11,155 at Build 82; 10,935 at Build 81; 10,639 at Build 80; 11,661 at Build 79; 11,474 at Build 78; 11,375 at Build 77; 11,137 at Build 76; 10,545 at Build 75; 10,317 at Build 74; 9,167 at Build 64). Owner (2026-12-07): consolidate playtest.gd at a later date; features first for now. Extracted so far:
+- playtest.gd is ~16,664 lines (16,664 at Build 124; 16,143 at Build 123; 16,035 at Build 122; 15,988 at Build 121; 15,801 at Build 120; 15,556 at Build 119; 15,213 at Build 117; 14,858 at Build 116; 14,858 at Build 115; 14,804 at Build 114; 14,804 at Build 113; 14,804 at Build 112; 14,784 at Build 111; 14,751 at Build 110; 14,696 at Build 109; 14,522 at Build 108; 14,327 at Build 107; 14,329 at Build 106; 14,254 at Build 105; 14,182 at Build 104; 14,129 at Build 103; 14,011 at Build 102; 13,939 at Build 101; 13,842 at Build 100; 13,707 at Build 99; 13,392 at Build 98; 13,357 at Build 97; 13,050 at Build 96; 12,799 at Build 95; 12,477 at Build 94; 12,320 at Build 93; 11,983 at Build 92; 11,946 at Build 91; 11,862 at Build 90; 11,768 at Build 89; 11,404 at Build 88; 11,155 at Build 82; 10,935 at Build 81; 10,639 at Build 80; 11,661 at Build 79; 11,474 at Build 78; 11,375 at Build 77; 11,137 at Build 76; 10,545 at Build 75; 10,317 at Build 74; 9,167 at Build 64). Owner (2026-12-07): consolidate playtest.gd at a later date; features first for now. Extracted so far:
   Build 89: combat/stealth (rules only);
   Build 80 (host-reference modules, see "Build 80" below): combat/boarding_ops, strike_ops, ship_menu_ops, enemy_fire_ops, engineering_ops;
   combat/boarding (Build 76, rules only), combat/cm_planner and combat/ship_explosion (Build 70), ui/ship_silhouette (Build 69), combat/fire_distribution (Build 68), ui/command_icons (Build 67), combat/silent_running (Build 65),
@@ -138,6 +135,48 @@ Working with the owner
   on the battle log to pin it down.
 
 ### Build history since the notes were consolidated
+
+- Build 124 (Tactical Selection Overhaul, Unified Tactical Fleets = Control Groups & Vocal Ships /
+  Bridge Chatter; 2026-12-10; verified headlessly, not yet run visually in Godot):
+  - **Track 1 — Battle Map Selection Overhaul** (`scripts/combat/control_groups.gd`,
+    `scripts/ui/fleet_roster.gd`, `scripts/playtest.gd`):
+    - Fixed invisible marquee-box draw bug (was misplaced inside `_update_replay_event_detail()`
+      instead of `_draw()`). Left-click + drag now draws a live glowing cyan marquee box with
+      highlight preview rings on ships inside and a live ship count / mode badge (`+ add` / `- remove`).
+    - Standardized cross-platform selection on both the map and `FleetRoster`: plain Left-click
+      selects 1 ship; double-click (or `1`–`9` / group chip) selects its full Tactical Fleet /
+      Control Group; `Cmd`/`Ctrl` (+ `Shift`) + Left-click adds/toggles individual ships;
+      `Alt` + Left-click removes ships from the selection; marquee drag never auto-expands to
+      grab unselected ships.
+  - **Track 2 — Unified Tactical Fleets = Control Groups** (`scripts/combat/control_groups.gd`,
+    `scripts/playtest.gd`, `scripts/ui/fleet_roster.gd`):
+    - Enforced exclusive membership (each ship belongs to at most one Control Group `1`–`9` or
+      Independent) with 1-to-1 dedicated formation anchors per group (`group_formations`).
+    - Assigning ships to Group `N` mid-battle or during placement immediately transfers them out of
+      old groups and reconciles formations; moving a partial subset of a larger group cleanly
+      detaches those ships instead of hijacking the parent anchor or pulling ships back.
+    - Strategic 4X battles auto-assign each arriving strategic fleet to Control Groups `1..N` with
+      its real strategic fleet name; skirmishes default to `Fleet 1` (Group 1). Added `[1]`–`[9]`
+      fleet badges and `*` lead markers on map labels and Fleet Roster rows.
+  - **Track 3 — Vocal Ships / Bridge Chatter (Voice-Ready)** (`scripts/combat/bridge_chatter.gd` [NEW],
+    `scripts/ui/comms_log_panel.gd` [NEW], `scripts/audio/tactical_audio.gd`,
+    `scripts/ui/game_settings.gd`, `scripts/ui/settings_overlay.gd`, `scripts/combat/pod_ops.gd`,
+    `scripts/combat/beam_ops.gd`, `scripts/combat/strike_ops.gd`, `scripts/playtest.gd`):
+    - Built pure `BridgeChatter` module with 16 canonical voice-ready event IDs (`contact_new`,
+      `contact_identified`, `salvo_incoming`, `salvo_launched`, `pods_rolled`, `pods_ignited`,
+      `beams_fired`, `qship_unmasked`, `sidewall_down`, `damage_heavy`, `system_crippled`,
+      `ammo_low`, `strike_colors`, `abandon_ship`, `enemy_destroyed`, `order_ack`), captain
+      personality flavor, anti-spam rate limiting with critical-event bypass, strict voice path
+      sanitization (`res://audio/voices/`), and `to_dict()` / `from_dict()` serialization.
+    - Added collapsible/movable `BRIDGE COMMS` HUD panel (`CommsLogPanel`) in the lower-left with
+      `All` / `Alerts` filter, BBCode-safe procedural rendering, and clickable ship names that
+      focus the camera — plus brief floating radio callout pills above speaking ships with vertical
+      anti-overlap stacking.
+	- Added lowest-priority procedural `"comms_chirp"` radio squelch + voice-pack loader hook in
+      `TacticalAudio` and persisted **Floating Ship Callouts** & **Bridge Radio Chirp / Voice**
+      toggles in `GameSettings` / `SettingsOverlay`.
+  - **Tests**: added 25 targeted Build 124 assertions (`headless_tests.gd` 581/581,
+    `fire_distribution_tests.gd` 15/15, `silent_running_tests.gd` 26/26, `--check-only` 0 errors).
 
 - Build 123 (Unified ESC / Hamburger Pause Menu, Collapsible 4X Floating Windows & BuPers Officer
   UX Overhaul; 2026-12-10; verified headlessly, not yet run visually in Godot):

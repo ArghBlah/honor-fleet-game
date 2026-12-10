@@ -23,6 +23,8 @@ var preset_btns: Dictionary = {}
 var preview_box: RichTextLabel
 var sfx_slider: HSlider
 var sfx_pct_lbl: Label
+var chatter_callouts_check: CheckBox
+var chatter_sfx_check: CheckBox
 var audition_btns: Dictionary = {}
 var _audition_player: AudioStreamPlayer
 var _audition_streams: Dictionary = {}
@@ -242,6 +244,28 @@ func _build_ui() -> void:
 		aud_row.add_child(abtn)
 		audition_btns[akind] = abtn
 
+	var chat_row := HBoxContainer.new()
+	chat_row.add_theme_constant_override("separation", 16)
+	vb.add_child(chat_row)
+	chatter_callouts_check = CheckBox.new()
+	chatter_callouts_check.text = "Floating Ship Callouts"
+	chatter_callouts_check.tooltip_text = "Show brief radio speech pills above speaking ships during battle."
+	chatter_callouts_check.toggled.connect(func(on: bool) -> void:
+		if updating_ui:
+			return
+		GameSettingsType.set_chatter_callouts_enabled(on, true)
+	)
+	chat_row.add_child(chatter_callouts_check)
+	chatter_sfx_check = CheckBox.new()
+	chatter_sfx_check.text = "Bridge Radio Chirp / Voice"
+	chatter_sfx_check.tooltip_text = "Play a subtle tactical radio squelch (or voice clips when installed) for bridge chatter."
+	chatter_sfx_check.toggled.connect(func(on: bool) -> void:
+		if updating_ui:
+			return
+		GameSettingsType.set_chatter_sfx_enabled(on, true)
+	)
+	chat_row.add_child(chatter_sfx_check)
+
 	var foot := HBoxContainer.new()
 	foot.alignment = BoxContainer.ALIGNMENT_END
 	foot.add_theme_constant_override("separation", 10)
@@ -250,6 +274,8 @@ func _build_ui() -> void:
 	reset_btn.text = "Reset Defaults"
 	reset_btn.pressed.connect(func() -> void:
 		_apply_scale(GameSettingsType.DEFAULT_TEXT_SCALE, false)
+		GameSettingsType.set_chatter_callouts_enabled(GameSettingsType.DEFAULT_CHATTER_CALLOUTS, false)
+		GameSettingsType.set_chatter_sfx_enabled(GameSettingsType.DEFAULT_CHATTER_SFX, false)
 		_apply_sfx_volume(GameSettingsType.DEFAULT_SFX_VOLUME, true)
 	)
 	foot.add_child(reset_btn)
@@ -336,6 +362,10 @@ func refresh() -> void:
 		var spct := roundi(svol * 100.0)
 		sfx_slider.value = float(spct)
 		sfx_pct_lbl.text = "%d%%" % spct
+	if chatter_callouts_check != null:
+		chatter_callouts_check.set_pressed_no_signal(GameSettingsType.chatter_callouts_enabled())
+	if chatter_sfx_check != null:
+		chatter_sfx_check.set_pressed_no_signal(GameSettingsType.chatter_sfx_enabled())
 	updating_ui = false
 
 

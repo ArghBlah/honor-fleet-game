@@ -307,6 +307,8 @@ func roll_pods_now(ship: Dictionary, target: Dictionary, pod_count: int, missile
 		var visible_roll: bool = side_str != "hostile" or bool(g._detected_ship(ship))
 		if visible_roll and g.tactical_audio != null:
 			g.tactical_audio.play("pod_roll", ship_pos, clampf(0.8 + float(actual) * 0.04, 0.8, 1.2))
+		if side_str != "hostile" and g.has_method("_chatter_emit"):
+			g._chatter_emit("pods_rolled", ship, {"count": actual})
 		if visible_roll:
 			var mt_tag: String = MissileTypesType.short_tag(missile_type)
 			var mt_str: String = (mt_tag + " ") if mt_tag != "" else ""
@@ -636,6 +638,9 @@ func _ignite_pod_group(group: Array) -> void:
 
 	if g != null and g.tactical_audio != null:
 		g.tactical_audio.play("pod_ignite", centroid, clampf(0.85 + float(group.size()) * 0.035, 0.85, 1.4))
+	if g != null and side_str != "hostile" and not shooter.is_empty() and g.has_method("_chatter_emit"):
+		var t_label: String = str(g._shown_name(target)) if not target.is_empty() else "target"
+		g._chatter_emit("pods_ignited", shooter, {"count": total_missiles, "target_name": t_label})
 
 
 # ---------- 100% GPU-Batched Rendering (RenderingServer + draw_multiline_colors) ----------

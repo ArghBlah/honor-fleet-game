@@ -29,6 +29,13 @@ func _strike_colors(s: Dictionary, reason: String, fleet_order: bool = true) -> 
 	else:
 		g.enemy_identified[str(s["id"])] = g.ID_NAMED
 	g._log("[color=yellow]%s strikes her colors (%s).[/color]" % [s["name"], reason])
+	if g.has_method("_chatter_emit"):
+		if not g._is_hostile(s):
+			g._chatter_emit("strike_colors", s, {"detail": reason, "force": true})
+		else:
+			var rep_f: Dictionary = g._nearest_living_friendly(Vector2(s.get("pos", Vector2.ZERO)))
+			if not rep_f.is_empty():
+				g._chatter_emit("enemy_destroyed", rep_f, {"target_name": str(s["name"]), "detail": "struck colors"})
 	_send_strike_notice(s)
 	if was_flag and fleet_order:
 		_order_fleet_strike(s, side_ships)

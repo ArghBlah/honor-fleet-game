@@ -9,6 +9,8 @@ const MIN_TEXT_SCALE := 0.85
 const MAX_TEXT_SCALE := 1.60
 const DEFAULT_TEXT_SCALE := 1.15   # Comfortable default for 1920x1080 monitors
 const DEFAULT_SFX_VOLUME := 0.85
+const DEFAULT_CHATTER_CALLOUTS := true
+const DEFAULT_CHATTER_SFX := true
 const BASE_THEME_FONT_SIZE := 14
 
 const PRESETS := [
@@ -22,12 +24,16 @@ const PRESETS := [
 static var _loaded := false
 static var _text_scale := DEFAULT_TEXT_SCALE
 static var _sfx_volume := DEFAULT_SFX_VOLUME
+static var _chatter_callouts := DEFAULT_CHATTER_CALLOUTS
+static var _chatter_sfx := DEFAULT_CHATTER_SFX
 
 
 static func load_settings() -> void:
 	_loaded = true
 	_text_scale = DEFAULT_TEXT_SCALE
 	_sfx_volume = DEFAULT_SFX_VOLUME
+	_chatter_callouts = DEFAULT_CHATTER_CALLOUTS
+	_chatter_sfx = DEFAULT_CHATTER_SFX
 	if not FileAccess.file_exists(SETTINGS_PATH):
 		return
 	var f := FileAccess.open(SETTINGS_PATH, FileAccess.READ)
@@ -48,13 +54,23 @@ static func load_settings() -> void:
 		_sfx_volume = clampf(raw_vol, 0.0, 1.0)
 	else:
 		_sfx_volume = DEFAULT_SFX_VOLUME
+	var raw_callouts = d.get("chatter_callouts", DEFAULT_CHATTER_CALLOUTS)
+	_chatter_callouts = bool(raw_callouts) if typeof(raw_callouts) == TYPE_BOOL else DEFAULT_CHATTER_CALLOUTS
+	var raw_csfx = d.get("chatter_sfx", DEFAULT_CHATTER_SFX)
+	_chatter_sfx = bool(raw_csfx) if typeof(raw_csfx) == TYPE_BOOL else DEFAULT_CHATTER_SFX
 
 
 static func save_settings() -> bool:
 	var f := FileAccess.open(SETTINGS_PATH, FileAccess.WRITE)
 	if f == null:
 		return false
-	f.store_string(JSON.stringify({"version": 2, "text_scale": _text_scale, "sfx_volume": _sfx_volume}))
+	f.store_string(JSON.stringify({
+		"version": 3,
+		"text_scale": _text_scale,
+		"sfx_volume": _sfx_volume,
+		"chatter_callouts": _chatter_callouts,
+		"chatter_sfx": _chatter_sfx,
+	}))
 	f.close()
 	return true
 
@@ -87,6 +103,34 @@ static func set_sfx_volume(v: float, persist: bool = true) -> float:
 	if persist:
 		save_settings()
 	return _sfx_volume
+
+
+static func chatter_callouts_enabled() -> bool:
+	if not _loaded:
+		load_settings()
+	return _chatter_callouts
+
+
+static func set_chatter_callouts_enabled(on: bool, persist: bool = true) -> bool:
+	_loaded = true
+	_chatter_callouts = bool(on)
+	if persist:
+		save_settings()
+	return _chatter_callouts
+
+
+static func chatter_sfx_enabled() -> bool:
+	if not _loaded:
+		load_settings()
+	return _chatter_sfx
+
+
+static func set_chatter_sfx_enabled(on: bool, persist: bool = true) -> bool:
+	_loaded = true
+	_chatter_sfx = bool(on)
+	if persist:
+		save_settings()
+	return _chatter_sfx
 
 
 static func scaled_px(base_px: int) -> int:

@@ -29,6 +29,7 @@ const SOUND_KINDS := [
 	"pod_roll",
 	"pod_ignite",
 	"qship_unmask",
+	"comms_chirp",
 ]
 
 # Minimum milliseconds between repeated plays of the same sound kind (prevents 12v12 clipping).
@@ -50,6 +51,7 @@ const COOLDOWNS_MS := {
 	"pod_roll": 75,
 	"pod_ignite": 110,
 	"qship_unmask": 160,
+	"comms_chirp": 550,
 }
 
 # Base gain (linear 0..1) per sound kind so capital beams & explosions feel weighty without drowning UI cues.
@@ -71,6 +73,7 @@ const BASE_GAINS := {
 	"pod_roll": 0.38,
 	"pod_ignite": 0.62,
 	"qship_unmask": 0.70,
+	"comms_chirp": 0.24,
 }
 
 # Priority tiers for voice stealing: high (3) explosions/breakups are never cut off by low (1) PD/CM bursts.
@@ -92,6 +95,7 @@ const PRIORITIES := {
 	"ecm_hum": 1,
 	"ui_commit": 1,
 	"pod_roll": 1,
+	"comms_chirp": 0,
 }
 
 var g
@@ -198,9 +202,40 @@ func play(kind: String, world_pos = null, intensity: float = 1.0) -> void:
 		voice_started_ms[voice_idx] = now_ms
 	player.stream = streams[kind]
 	player.volume_db = linear_to_db(final_gain)
-	var pitch_spread := 0.015 if (kind == "sensor_ping" or kind == "ui_commit" or kind == "qship_unmask") else 0.075
+	var pitch_spread := 0.015 if (kind == "sensor_ping" or kind == "ui_commit" or kind == "qship_unmask" or kind == "comms_chirp") else 0.075
 	player.pitch_scale = rng.randf_range(1.0 - pitch_spread, 1.0 + pitch_spread)
 	player.play()
+
+
+# Voice-ready chatter playback hook: plays a real voice clip from res://audio/voices/ if present,
+# otherwise falls back to a subtle procedural military radio squelch ("comms_chirp").
+func play_chatter(entry: Dictionary) -> void:
+	if not enabled or master_volume <= 0.005 or players.is_empty():
+		return
+	if not GameSettingsType.chatter_sfx_enabled():
+		return
+	if g != null and bool(g.replay_mode):
+		return
+	var sev := str(entry.get("severity", "order"))
+	var vpath := str(entry.get("voice_path", ""))
+	if vpath.begins_with("res://audio/voices/") and not vpath.contains("..") and ResourceLoader.exists(vpath):
+		var vstream = ResourceLoader.load(vpath)
+		if vstream is AudioStream:
+			var vprio := 2 if (sev == "critical" or sev == "warning") else 1
+			var vidx := _pick_voice_index(vprio)
+			if vidx >= 0:
+				var p: AudioStreamPlayer = players[vidx]
+				if vidx < voice_priority.size():
+					voice_priority[vidx] = vprio
+				if vidx < voice_started_ms.size():
+					voice_started_ms[vidx] = Time.get_ticks_msec()
+				p.stream = vstream
+				p.volume_db = linear_to_db(clampf(0.75 * master_volume, 0.01, 0.96))
+				p.pitch_scale = 1.0
+				p.play()
+				return
+	var mult := 1.15 if sev == "critical" else (1.0 if sev == "warning" else 0.80)
+	play("comms_chirp", null, mult)
 
 
 # Always pick an idle player first; if all players are busy, steal the oldest active player whose
@@ -266,6 +301,7 @@ static func synth_clip(kind: String) -> AudioStreamWAV:
 		"sensor_ping": dur = 0.55
 		"ui_commit": dur = 0.12
 		"qship_unmask": dur = 0.48
+		"comms_chirp": dur = 0.095
 	var total := maxi(128, int(round(dur * float(MIX_RATE))))
 	var buf := PackedFloat32Array()
 	buf.resize(total)
@@ -629,6 +665,19 @@ static func synth_clip(kind: String) -> AudioStreamWAV:
 				sv2_band += sv_f * sv_h2
 				var cap_rumble := (sin(ph4) * 0.62 + sv2_band * 0.78) * cap_env
 				val = tanh((bolt_pop + plate_sub + clang * 1.15 + clank * 0.95 + cap_rumble) * (0.45 + 0.55 * env) * 1.40)
+
+			"comms_chirp":
+				# 0.095s: Subtle dry military CIC radio mic-click + bandpass squelch + crisp two-step comm pip.
+				var sv_f := clampf(TAU * 2350.0 * inv_sr, 0.05, 0.82)
+				sv1_low += sv_f * sv1_band
+				var sv_h := wn - sv1_low - 0.52 * sv1_band
+				sv1_band += sv_f * sv_h
+				var squelch := sv1_band * exp(-t * 48.0) * 0.55
+				var p1_env := minf(1.0, t / 0.002) * exp(-t * 58.0)
+				var p2_t := maxf(0.0, t - 0.032)
+				var p2_env := (1.0 if t >= 0.032 else 0.0) * minf(1.0, p2_t / 0.002) * exp(-p2_t * 64.0)
+				var pip := sin(TAU * 1380.0 * t) * p1_env * 0.34 + sin(TAU * 1840.0 * p2_t) * p2_env * 0.28
+				val = tanh((squelch + pip) * 1.15)
 
 		buf[i] = val
 
