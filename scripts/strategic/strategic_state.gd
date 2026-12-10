@@ -46,7 +46,7 @@ const FACTION_DEFS := {
 		"yard_mult": 1.0,
 		"upkeep_mult": 1.05,
 		"crew_bonus": 1.15,
-		"ship_pool": ["reliant", "star_knight", "prince_consort", "crusader", "apollo", "courageous", "falcon"],
+		"ship_pool": ["reliant", "star_knight", "prince_consort", "crusader", "apollo", "courageous", "falcon", "wayfarer_q"],
 	},
 	"haven": {
 		"name": "People's Republic of Haven",
@@ -64,7 +64,7 @@ const FACTION_DEFS := {
 		"yard_mult": 1.35,
 		"upkeep_mult": 1.15,
 		"crew_bonus": 0.95,
-		"ship_pool": ["astra", "mars_b", "sword", "conqueror", "brilliance", "bastogne"],
+		"ship_pool": ["astra", "mars_b", "sword", "conqueror", "brilliance", "bastogne", "wayfarer_q"],
 	},
 	"andermani": {
 		"name": "Andermani Empire",
@@ -82,7 +82,7 @@ const FACTION_DEFS := {
 		"yard_mult": 1.10,
 		"upkeep_mult": 0.95,
 		"crew_bonus": 1.05,
-		"ship_pool": ["mendelssohn", "emden", "nachtschatten", "dolch"],
+		"ship_pool": ["mendelssohn", "emden", "nachtschatten", "dolch", "wayfarer_q"],
 	},
 	"silesia": {
 		"name": "Silesian Confederacy",
@@ -100,7 +100,7 @@ const FACTION_DEFS := {
 		"yard_mult": 0.95,
 		"upkeep_mult": 0.85,
 		"crew_bonus": 0.92,
-		"ship_pool": ["silesia", "jarmon", "telmach", "wroclaw", "cheslav", "gryf"],
+		"ship_pool": ["silesia", "jarmon", "telmach", "wroclaw", "cheslav", "gryf", "wayfarer_q"],
 	},
 	"neutral": {
 		"name": "Independent Star Polities",
@@ -147,6 +147,7 @@ const CLASS_POWER := {
 	"star_knight": 62.0, "sword": 58.0, "jarmon": 55.0,
 	"reliant": 88.0, "mars_b": 84.0, "mendelssohn": 86.0, "silesia": 80.0,
 	"astra": 130.0,
+	"wayfarer_q": 28.0,
 	"starhauler": 4.0, "pegasus": 4.0, "daedalus": 8.0, "schronienie": 92.0,
 }
 
@@ -157,6 +158,7 @@ const CLASS_LABELS := {
 	"star_knight": "Star Knight BC", "sword": "Sword BC", "jarmon": "Jarmon BC",
 	"reliant": "Reliant BB", "mars_b": "Mars-B BB", "mendelssohn": "Mendelssohn BB", "silesia": "Silesia BB",
 	"astra": "Astra SD",
+	"wayfarer_q": "Wayfarer Q-Ship",
 	"starhauler": "Starhauler Freighter", "pegasus": "Pegasus Transport", "daedalus": "Daedalus Tender", "schronienie": "Schronienie Pirate Base",
 }
 
@@ -396,7 +398,10 @@ func _init_slice2_systems() -> void:
 		var flt: Dictionary = fleets[flt_id]
 		var flt_fac := str(flt.get("faction", ""))
 		for sh_i in (flt.get("ships", []) as Array):
-			BuLogType.ensure_ship_ordnance(self, sh_i as Dictionary, flt_fac)
+			var sh_d: Dictionary = sh_i
+			if bool(sh_d.get("mothballed", false)):
+				sh_d["crew_pct"] = 0.0
+			BuLogType.ensure_ship_ordnance(self, sh_d, flt_fac)
 	BuShipsType.cleanup_orphaned_jobs(self)
 	FrontierOpsType.init_frontier(self)
 	if civilian_ships.is_empty():
@@ -420,6 +425,8 @@ func _init_empires() -> void:
 			"missiles": int(fd["start_missiles"]),
 			"spares": int(fd["start_spares"]),
 			"approval": float(fd["start_approval"]),
+			"debt_cr": 0.0,
+			"debt_months": 0,
 			"name_cursor": 0,
 		}
 
@@ -638,9 +645,50 @@ func _create_fleet(faction_id: String, fleet_name: String, sys_id: String, role:
 		"sync_arrival_day": 0.0,
 		"sync_hold_days": 0.0,
 		"sync_route": [],
+		"qship_disguised": false,
 	}
 	fleets[fid] = flt
 	return flt
+
+
+static func is_qship_class(class_id: String) -> bool:
+	return class_id == "wayfarer_q"
+
+
+static func is_qship_fleet(flt: Dictionary) -> bool:
+	var ships: Array = flt.get("ships", [])
+	if ships.is_empty():
+		return false
+	for sh in ships:
+		if typeof(sh) != TYPE_DICTIONARY:
+			return false
+		if not is_qship_class(str((sh as Dictionary).get("class_id", ""))):
+			return false
+	return true
+
+
+func toggle_fleet_qship_disguise(fleet_id: String) -> Dictionary:
+	if not fleets.has(fleet_id):
+		return {"ok": false, "msg": "Fleet not found."}
+	var flt: Dictionary = fleets[fleet_id]
+	if str(flt.get("faction", "")) != player_faction:
+		return {"ok": false, "msg": "Not your fleet."}
+	if not is_qship_fleet(flt):
+		flt["qship_disguised"] = false
+		return {"ok": false, "msg": "Merchant transponder disguise requires a pure Wayfarer Q-Ship squadron."}
+	var new_val := not bool(flt.get("qship_disguised", false))
+	flt["qship_disguised"] = new_val
+	var msg := "%s: Merchant Transponder Disguise %s!" % [
+		str(flt["name"]),
+		"ACTIVE (spoofing Starhauler freighter IFF to lure pirates)" if new_val else "OFF (warship IFF restored)"]
+	add_log(msg, "info")
+	return {"ok": true, "disguised": new_val, "msg": msg}
+
+
+func perceived_fleet_power(flt: Dictionary) -> float:
+	if bool(flt.get("qship_disguised", false)) and is_qship_fleet(flt):
+		return 5.0 * float((flt.get("ships", []) as Array).size())
+	return fleet_power(flt)
 
 
 func fleet_power(flt: Dictionary) -> float:
@@ -652,6 +700,8 @@ func fleet_power(flt: Dictionary) -> float:
 	var total := 0.0
 	for sh in (flt.get("ships", []) as Array):
 		var sh_d: Dictionary = sh
+		if bool(sh_d.get("mothballed", false)):
+			continue
 		var cid := str(sh_d["class_id"])
 		var base_p := float(CLASS_POWER.get(cid, 25.0))
 		if custom_designs.has(cid):
@@ -731,9 +781,18 @@ func order_fleet_move(fleet_id: String, target_sys_id: String) -> bool:
 		return false
 	var flt: Dictionary = fleets[fleet_id]
 	for sh in (flt.get("ships", []) as Array):
-		if bool((sh as Dictionary).get("refitting", false)):
+		var sh_d: Dictionary = sh
+		if bool(sh_d.get("refitting", false)):
 			if str(flt.get("faction", "")) == player_faction:
-				add_log("%s cannot depart while %s is undergoing drydock refit." % [str(flt["name"]), str((sh as Dictionary)["name"])], "alert")
+				add_log("%s cannot depart while %s is undergoing drydock refit." % [str(flt["name"]), str(sh_d["name"])], "alert")
+			return false
+		if bool(sh_d.get("mothballed", false)):
+			if str(flt.get("faction", "")) == player_faction:
+				add_log("%s cannot depart while %s is mothballed in reserve." % [str(flt["name"]), str(sh_d["name"])], "alert")
+			return false
+		if bool(sh_d.get("reactivating", false)):
+			if str(flt.get("faction", "")) == player_faction:
+				add_log("%s cannot depart while %s is reactivating from reserve (%.0fd left)." % [str(flt["name"]), str(sh_d["name"]), ceilf(float(sh_d.get("reactivate_days", 0.0)))], "alert")
 			return false
 	FleetSyncType.cancel_fleet_sync(flt)
 	var start_sys := str(flt["transit_to"]) if str(flt["transit_to"]) != "" else str(flt["system_id"])
@@ -878,6 +937,21 @@ func _ai_pick_next_move(flt: Dictionary) -> void:
 		flt["ai_wait"] = 15.0
 		return
 	var candidates: Array = []
+	if fid == "pirates":
+		var lure_targets: Array = []
+		for nb_l in nbs:
+			var l_tid := str((nb_l as Dictionary)["to"])
+			for oflt in fleets_in_system(l_tid):
+				var ofd: Dictionary = oflt
+				if str(ofd.get("faction", "")) != "pirates" and bool(ofd.get("qship_disguised", false)) and is_qship_fleet(ofd):
+					if not lure_targets.has(l_tid):
+						lure_targets.append(l_tid)
+					break
+		if not lure_targets.is_empty():
+			var lure_pick := str(lure_targets[rng.randi_range(0, lure_targets.size() - 1)])
+			order_fleet_move(str(flt["id"]), lure_pick)
+			flt["ai_wait"] = rng.randf_range(10.0, 18.0)
+			return
 	for nb in nbs:
 		var tid := str(nb["to"])
 		var ts: Dictionary = systems[tid]
@@ -915,6 +989,8 @@ func _run_monthly_tick() -> void:
 			add_log("Monthly BuLog report: +%d Cr trade, +%d missiles (Std %d / EXT %d / STL %d / EW %d / PRB %d), +%d spares." % [
 				roundi(m_econ), m_msl, int(m_bd.get("standard", 0)), int(m_bd.get("extended", 0)),
 				int(m_bd.get("stealth", 0)), int(m_bd.get("ew", 0)), int(m_bd.get("probe", 0)), m_spr], "econ")
+	# Monthly fiscal crisis tick (before BuRes & AI builds so Stage 2 austerity halts them immediately)
+	BudgetLedgerType.monthly_fiscal_tick(self)
 	# Monthly BuPers crew intake/WIA recovery, BuRes undirected R&D, and AI yard builds
 	BuPersType.monthly_tick(self)
 	BuResType.monthly_tick(self)
@@ -948,7 +1024,7 @@ func _run_monthly_tick() -> void:
 			var sh_d: Dictionary = sh
 			# Shipyards perform continuous daily drydock repairs in BuShipsType.step_days();
 			# non-shipyard friendly stations still perform slow 8%/mo field patches.
-			if not is_yard and not bool(sh_d.get("refitting", false)) and float(sh_d["hull_pct"]) < 100.0 and int(emp["spares"]) >= 5:
+			if not is_yard and not bool(sh_d.get("refitting", false)) and not bool(sh_d.get("mothballed", false)) and float(sh_d["hull_pct"]) < 100.0 and int(emp["spares"]) >= 5:
 				sh_d["hull_pct"] = minf(100.0, float(sh_d["hull_pct"]) + 8.0)
 				emp["spares"] = maxi(0, int(emp["spares"]) - 5)
 			var ord := BuLogType.ensure_ship_ordnance(self, sh_d, flt_fac)
@@ -1597,6 +1673,13 @@ func from_dict(d: Dictionary) -> bool:
 		ed["missiles"] = maxi(0, int(ed.get("missiles", 0)))
 		ed["spares"] = maxi(0, int(ed.get("spares", 0)))
 		ed["approval"] = clampf(float(ed.get("approval", 60.0)), 5.0, 100.0)
+		var ed_debt := maxf(0.0, float(ed.get("debt_cr", 0.0)))
+		var ed_dm := maxi(0, int(ed.get("debt_months", 0)))
+		if ed_debt <= 0.01:
+			ed_debt = 0.0
+			ed_dm = 0
+		ed["debt_cr"] = ed_debt
+		ed["debt_months"] = ed_dm
 		BuResType.ensure_empire_bures(ed, f_s)
 	fleets.clear()
 	var raw_flt: Dictionary = d["fleets"]
@@ -1640,6 +1723,7 @@ func from_dict(d: Dictionary) -> bool:
 				if systems.has(shs):
 					clean_sroute.append(shs)
 		flt["sync_route"] = clean_sroute
+		flt["qship_disguised"] = bool(flt.get("qship_disguised", false))
 		var clean_ships: Array = []
 		if flt.has("ships") and typeof(flt["ships"]) == TYPE_ARRAY:
 			for sh in (flt["ships"] as Array):
@@ -1648,6 +1732,13 @@ func from_dict(d: Dictionary) -> bool:
 					sd["hull_pct"] = clampf(float(sd.get("hull_pct", 100.0)), 5.0, 100.0)
 					sd["mag_pct"] = clampf(float(sd.get("mag_pct", 100.0)), 0.0, 100.0)
 					sd["cm_pct"] = clampf(float(sd.get("cm_pct", 100.0)), 0.0, 100.0)
+					sd["mothballed"] = bool(sd.get("mothballed", false))
+					sd["reactivating"] = bool(sd.get("reactivating", false))
+					sd["reactivate_days"] = maxf(0.0, float(sd.get("reactivate_days", 0.0)))
+					if bool(sd["mothballed"]):
+						sd["reactivating"] = false
+						sd["reactivate_days"] = 0.0
+						sd["crew_pct"] = 0.0
 					clean_ships.append(sd)
 		flt["ships"] = clean_ships
 		fleets[str(fid)] = flt

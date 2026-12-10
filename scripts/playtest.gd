@@ -32,6 +32,7 @@ const VectorVfxType = preload("res://scripts/ui/vector_vfx.gd")            # Bui
 const TacticalAudioType = preload("res://scripts/audio/tactical_audio.gd") # Build 107
 const BeamOpsType = preload("res://scripts/combat/beam_ops.gd")            # Build 107
 const PodOpsType = preload("res://scripts/combat/pod_ops.gd")              # Build 120
+const QShipOpsType = preload("res://scripts/combat/qship_ops.gd")          # Build 121
 const StrategicStateType = preload("res://scripts/strategic/strategic_state.gd")   # Build 108/109
 const StrategicMapUIType = preload("res://scripts/strategic/strategic_map_ui.gd")  # Build 108/109
 const BuResType = preload("res://scripts/strategic/bures_system.gd")
@@ -124,6 +125,7 @@ const APOLLO_PATH := "res://data/rmn/apollo_pilot.json"
 const CHANSON_PATH := "res://data/rmn/chanson_pilot.json"
 const MEDUSA_SDP_PATH := "res://data/rmn/medusa_sdp_pilot.json"
 const ROLAND_DDP_PATH := "res://data/rmn/roland_ddp_pilot.json"
+const WAYFARER_Q_PATH := "res://data/rmn/wayfarer_q_pilot.json"
 const ECM_CSV := "res://data/rules/ecm_kill_table.csv"
 const ACTIVE_CSV := "res://data/rules/active_defense_table.csv"
 
@@ -173,7 +175,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "120"
+const BUILD_LABEL := "121"
 const SPEED_CHOICES := [1.0, 2.0, 4.0, 8.0]  # Build 93: execution speed multipliers
 const LINK_MAX_COORD_S := 8.0                # Build 93: light-speed comms limit (80 hexes) to join a linked salvo
 const LINK_RV_LEAD := 12.0                   # Build 93: rendezvous point distance ahead of frontmost ship
@@ -407,6 +409,7 @@ var pod_box: HBoxContainer              # Build 120: compact PODS controls (visi
 var pod_spin: SpinBox
 var pod_roll_btn: Button
 var _pod_ui_ship_id: String = ""
+var unmask_qship_btn: Button            # Build 121: bold amber UNMASK Q-SHIP! button (visible only on disguised Q-Ships)
 var overthrust_check: CheckBox          # Build 99 (Option C): Engineer Emergency Overthrust
 var drive_prio_check: CheckBox          # Build 99 (Option C): Engineer Priority Impeller Repair
 var carryover_check: CheckBox           # Build 99 (Option C): Queue maneuver for next cycle (+10s)
@@ -716,8 +719,9 @@ func _ready() -> void:
 	# Build 91: fit/maximize inside the usable desktop rect (checked immediately and after OS decorations settle).
 	call_deferred("_fit_window_to_screen")
 	get_tree().create_timer(0.2).timeout.connect(_fit_window_to_screen)
-	# Build 108/110: boot into the Main Menu Launcher & load persisted UI text-scale settings.
+	# Build 108/110/121: boot into the Main Menu Launcher & load persisted UI text-scale + audio volume settings.
 	GameSettingsType.load_settings()
+	_sync_audio_volume_from_settings()
 	strategic_state = StrategicStateType.new()
 	strategic_ui = StrategicMapUIType.new()
 	strategic_ui.command_battle_requested.connect(_start_strategic_battle)
@@ -751,6 +755,8 @@ func _ready() -> void:
 	add_child(main_menu_ui)
 	settings_ui = SettingsOverlayType.new()
 	settings_ui.scale_changed.connect(func(_s: float) -> void: _apply_ui_text_scale())
+	settings_ui.sfx_volume_changed.connect(func(_v: float) -> void: _sync_audio_volume_from_settings())
+	settings_ui.closed.connect(_sync_audio_volume_from_settings)
 	add_child(settings_ui)
 	call_deferred("_apply_ui_text_scale")
 	call_deferred("_open_main_menu")
@@ -1615,13 +1621,14 @@ func _build_ui() -> void:
 	audio_vol_slider.min_value = 0.0
 	audio_vol_slider.max_value = 100.0
 	audio_vol_slider.step = 5.0
-	audio_vol_slider.value = 70.0
+	audio_vol_slider.value = roundf(GameSettingsType.sfx_volume() * 100.0)
 	audio_vol_slider.custom_minimum_size = Vector2(72.0, 0.0)
 	audio_vol_slider.tooltip_text = "Master SFX volume (0-100%)."
 	_style_slider(audio_vol_slider)
 	audio_vol_slider.value_changed.connect(func(v: float) -> void:
+		var vol := GameSettingsType.set_sfx_volume(v / 100.0, true)
 		if tactical_audio != null:
-			tactical_audio.set_master_volume(v / 100.0)
+			tactical_audio.set_master_volume(vol)
 	)
 	sfx_pair.add_child(audio_vol_slider)
 	opt_ship_vis.add_child(sfx_pair)
@@ -1678,6 +1685,15 @@ func _build_ui() -> void:
 	pod_roll_btn.pressed.connect(_on_roll_pods_pressed)
 	pod_box.add_child(pod_roll_btn)
 	weapons.add_child(pod_box)
+
+	unmask_qship_btn = Button.new()
+	unmask_qship_btn.text = "UNMASK Q-SHIP!"
+	unmask_qship_btn.visible = false
+	_style_cmd(unmask_qship_btn, "manual_fire", Color(1.0, 0.74, 0.16))
+	unmask_qship_btn.add_theme_color_override("font_color", Color(1.0, 0.88, 0.36))
+	unmask_qship_btn.tooltip_text = "Jettison false merchant hull panels to reveal concealed warship batteries!\nGrants 1 cycle of SURPRISE ALPHA-STRIKE (-2 MQL & +25% close-range damage) and shocks enemies within 40 hexes."
+	unmask_qship_btn.pressed.connect(_on_unmask_qship_pressed)
+	weapons.add_child(unmask_qship_btn)
 
 	options_btn = Button.new()
 	options_btn.text = "Options"
@@ -2590,6 +2606,7 @@ func _make_ship(path: String, pos: Vector2, facing: float) -> Dictionary:
 	}
 	if pod_ops != null:
 		pod_ops.init_ship_pods(ship, data)
+	QShipOpsType.init_ship_qship(ship, data, true)
 	return ship
 
 
@@ -4453,6 +4470,7 @@ func _on_commit() -> void:
 	withdraw_ops._check_player_changes()
 	withdraw_ops._ai_consider_withdraw()
 	enemy_fire_ops._ai_plan_all()
+	_ai_qship_bait_override()
 	if pod_ops != null:
 		pod_ops.ai_plan_hostile_pods()
 	_fire_queued_pings()
@@ -8164,6 +8182,7 @@ func _step(dt: float) -> void:
 	_update_contacts(dt)
 	_step_silence()
 	_step_stealth()
+	_step_qship_scans()
 	event_sample_accum += dt
 	if event_sample_accum >= REPLAY_SAMPLE_STEP:
 		event_sample_accum = 0.0
@@ -8772,6 +8791,7 @@ func _load_ship_catalog() -> void:
 			"pod_layer": bool(data.get("pod_layer", false)),
 			"pods_max": int(data.get("pods_max", 0)),
 			"pod_roll_rate": int(data.get("pod_roll_rate", 0)),
+			"q_ship": bool(data.get("q_ship", false)),
 			"detailed": _detailed_damage(data, str(path)),
 		})
 	ship_catalog.sort_custom(func(a, b) -> bool:
@@ -9540,6 +9560,11 @@ func _apply_strategic_fleet_state(tac_ships: Array, strat_ships: Array, faction_
 				ts["pods_left"] = clampi(int(ss["pods_left"]), 0, pmax_s)
 			else:
 				ts["pods_left"] = clampi(roundi(float(pmax_s) * m_pct), 0, pmax_s)
+		if QShipOpsType.is_qship(ts) or bool(ss.get("q_ship", false)):
+			ts["q_ship"] = true
+			ts["q_real_name"] = str(ss["name"])
+			var start_disg := bool(ss.get("qship_disguised", ss.get("q_disguised", true)))
+			QShipOpsType.init_ship_qship(ts, ts.get("data", {}), start_disg)
 		if ss.has("ordnance") and typeof(ss["ordnance"]) == TYPE_DICTIONARY and not (ss["ordnance"] as Dictionary).is_empty():
 			var s_ord: Dictionary = ss["ordnance"]
 			var s_tot := MissileTypesType.total_stocks(s_ord)
@@ -11572,6 +11597,7 @@ func _finish_cycle() -> void:
 		_log("[color=#9fd8ff]%d maneuver order%s carried over into Turn %d.[/color]" % [carry.size(), "" if carry.size() == 1 else "s", turn + 1])
 	if pod_ops != null:
 		pod_ops.on_cycle_end(CYCLE_SECONDS)
+	QShipOpsType.tick_cycle_end(fleet)
 	for s in hostiles:
 		strike_ops._ai_consider_surrender(s)
 	strike_ops._ai_consider_fleet_surrender()
@@ -12237,15 +12263,18 @@ func _ai_steer_formations() -> void:
 		if target.is_empty():
 			continue
 		var range_now: float = Vector2(anchor["pos"]).distance_to(_ai_believed_pos(target))
+		var target_disg := QShipOpsType.is_disguised(target)
+		var hold_r := QShipOpsType.RAIDER_BOARD_CLOSE_RANGE if target_disg else AI_HOLD_RANGE
 		anchor["plan_facing"] = (_ai_believed_pos(target) - Vector2(anchor["pos"])).angle()
-		anchor["plan_thrust"] = 1.0 if range_now > AI_HOLD_RANGE else AI_HOLD_THRUST
+		anchor["plan_thrust"] = 1.0 if range_now > hold_r else AI_HOLD_THRUST
 		anchor["coast"] = false
-		# Build 83: in firing range the lead ship's best broadside heading is the whole formation's.
-		var setup: Dictionary = enemy_fire_ops._ai_broadside_setup(lead, target, range_now)
-		if bool(setup["active"]):
-			anchor["plan_facing"] = float(setup["heading"])
-			anchor["coast"] = true
-			enemy_fire_ops._note_broadside(lead, target, setup)
+		if not target_disg or range_now <= hold_r:
+			# Build 83: in firing range the lead ship's best broadside heading is the whole formation's.
+			var setup: Dictionary = enemy_fire_ops._ai_broadside_setup(lead, target, range_now)
+			if bool(setup["active"]):
+				anchor["plan_facing"] = float(setup["heading"])
+				anchor["coast"] = true
+				enemy_fire_ops._note_broadside(lead, target, setup)
 
 
 # ---------- fleet fire distribution (Build 68, section 6e item 2) ----------
@@ -12457,6 +12486,7 @@ func _launch_mql(shooter: Dictionary, r: int) -> int:
 	if _has_trait(shooter, "deadeye"):
 		mql -= 1
 	mql += OfficerTraitsType.tac_mql_mod(shooter, r) + int((shooter.get("strategic_tech", {}) as Dictionary).get("mql_mod", 0))
+	mql += QShipOpsType.alpha_mql_bonus(shooter)
 	return maxi(1, mql)
 
 
@@ -12677,9 +12707,12 @@ func _mount_direction(sh: Dictionary, mount: String) -> Vector2:
 
 
 func _spawn_salvo(shooter: Dictionary, target: Dictionary, tubes: Array, probe: bool, ballistic: bool, activation_delay: float, mql: int, off_bore: bool, link_id: int = 0, missile_type: String = "standard") -> void:
-	# The launch flare ends silent running (Build 65).
+	# The launch flare ends silent running (Build 65) and unmasks disguised Q-Ships with Surprise Alpha-Strike (Build 121).
 	if not tubes.is_empty():
 		_break_silence(shooter, "a missile launch")
+		if QShipOpsType.is_disguised(shooter):
+			_trigger_qship_unmask(shooter, "missile_fire")
+			mql = maxi(1, mql + QShipOpsType.alpha_mql_bonus(shooter))
 	var n := tubes.size()
 	var out_dir := Vector2.ZERO
 	var m_cost := MissileTypesType.mag_cost(missile_type)
@@ -12712,6 +12745,7 @@ func _spawn_salvo(shooter: Dictionary, target: Dictionary, tubes: Array, probe: 
 		"n_initial": n,
 		"mql": mql,
 		"size": missile_size,
+		"alpha_mult": QShipOpsType.alpha_damage_mult(shooter),
 		"powered_seconds_max": powered_endurance,
 		"powered_seconds_remaining": powered_endurance,
 		"drive_exhausted": false,
@@ -12786,6 +12820,7 @@ func _spawn_pod_wave_salvo(shooter: Dictionary, target: Dictionary, count: int, 
 		"n_initial": count,
 		"mql": mql,
 		"size": missile_size,
+		"alpha_mult": QShipOpsType.alpha_damage_mult(shooter),
 		"powered_seconds_max": powered_endurance,
 		"powered_seconds_remaining": powered_endurance,
 		"drive_exhausted": false,
@@ -12822,6 +12857,99 @@ func _spawn_pod_wave_salvo(shooter: Dictionary, target: Dictionary, count: int, 
 		_log("[color=#ffe070]%s pod wave #%d ignites: %d missiles%s at range %d, MQL %d![/color]" % [
 			_shown_name(shooter), int(salvo["id"]), count, tag_s, r, mql])
 	return salvo
+
+
+# Build 121: Tactical Audio Volume Sync & Q-Ship Unmask / Ambush AI Helpers.
+func _sync_audio_volume_from_settings() -> void:
+	var vol := GameSettingsType.sfx_volume()
+	if tactical_audio != null:
+		tactical_audio.set_master_volume(vol)
+	if audio_vol_slider != null:
+		audio_vol_slider.set_value_no_signal(roundf(vol * 100.0))
+
+
+func _refresh_qship_controls() -> void:
+	if unmask_qship_btn == null:
+		return
+	var act: Dictionary = _active_friendly()
+	var show_q := not act.is_empty() and bool(act.get("alive", false)) and QShipOpsType.is_disguised(act)
+	unmask_qship_btn.visible = show_q
+	if show_q:
+		unmask_qship_btn.disabled = replay_mode or state == "over"
+
+
+func _on_unmask_qship_pressed() -> void:
+	var act: Dictionary = _active_friendly()
+	if act.is_empty() or not bool(act.get("alive", false)):
+		return
+	if QShipOpsType.is_disguised(act):
+		_trigger_qship_unmask(act, "manual")
+
+
+func _trigger_qship_unmask(ship: Dictionary, reason: String = "manual", spotter_name: String = "") -> void:
+	var res := QShipOpsType.unmask_ship(ship, reason)
+	if not bool(res.get("ok", false)):
+		return
+	var pos := Vector2(ship.get("pos", Vector2.ZERO))
+	var hdg := float(ship.get("facing", 0.0))
+	if tactical_audio != null:
+		tactical_audio.play("qship_unmask", pos, 1.15)
+	if vector_vfx != null:
+		vector_vfx.spawn_qship_unmask_flash(pos, hdg)
+	var real_n := str(res.get("name", "HMS Wayfarer"))
+	var disg_n := str(res.get("disguise_name", "MV Wayfarer"))
+	if bool(res.get("surprise", false)):
+		var enemies_arr := hostiles if not _is_hostile(ship) else friendlies
+		var shocked_names := PackedStringArray()
+		for e_item in enemies_arr:
+			var e: Dictionary = e_item
+			if not bool(e.get("alive", false)) or bool(e.get("withdrawn", false)):
+				continue
+			if pos.distance_to(Vector2(e.get("pos", Vector2.ZERO))) <= QShipOpsType.SHOCK_RANGE:
+				e["stamina"] = maxf(0.0, _stamina(e) - 18.0)
+				_flash(e, "SHOCK!")
+				shocked_names.append(_shown_name(e))
+		var shock_note := (" Crew shock on %s!" % ", ".join(shocked_names)) if not shocked_names.is_empty() else ""
+		_log("[color=#ffcf40][b]Q-SHIP UNMASKED![/b] %s jettisons false hull panels — revealing warship [b]%s[/b]! SURPRISE ALPHA-STRIKE active (-2 MQL, +25%% damage this cycle)!%s[/color]" % [disg_n, real_n, shock_note])
+		_flash(ship, "UNMASKED!")
+	else:
+		var who_s := spotter_name if spotter_name != "" else "An enemy ship"
+		_log("[color=orange]COVER BLOWN! %s closed within 8 hexes and penetrated %s's disguise — %s unmasks without surprise bonus![/color]" % [who_s, disg_n, real_n])
+		_flash(ship, "COVER BLOWN!")
+	last_ship_card_sig = ""
+	_update_status()
+	queue_redraw()
+
+
+func _step_qship_scans() -> void:
+	for s_item in fleet:
+		var s: Dictionary = s_item
+		if not bool(s.get("alive", false)) or not QShipOpsType.is_disguised(s):
+			continue
+		var enemies_arr := hostiles if not _is_hostile(s) else friendlies
+		var spotter := QShipOpsType.check_close_scan_reveal(s, enemies_arr)
+		if not spotter.is_empty():
+			_trigger_qship_unmask(s, "scanned", _shown_name(spotter))
+
+
+func _ai_qship_bait_override() -> void:
+	# Enemy raiders mistaking a disguised Q-Ship for a helpless freighter charge aggressively
+	# straight into close boarding range (<= 14 hexes) instead of hanging back at long range.
+	for ai_item in hostiles:
+		var ai: Dictionary = ai_item
+		if not bool(ai.get("alive", false)) or bool(ai.get("withdrawing", false)) or bool(ai.get("ai_withdraw", false)):
+			continue
+		var target := _target_of(ai)
+		if target.is_empty() or not QShipOpsType.is_disguised(target):
+			continue
+		var believed := _ai_believed_pos(target)
+		var dist := Vector2(ai.get("pos", Vector2.ZERO)).distance_to(believed)
+		if dist > QShipOpsType.RAIDER_BOARD_CLOSE_RANGE:
+			ai["plan_facing"] = (believed - Vector2(ai["pos"])).angle()
+			ai["plan_thrust"] = 1.0
+			ai["coast"] = false
+			if dist > 28.0:
+				ai["ai_fire_plan"] = []
 
 
 func _refresh_pod_controls() -> void:
@@ -12999,7 +13127,11 @@ func _resolve_salvo(m: Dictionary) -> void:
 	_xp(m["shooter"], "TAC", hits)
 	_xp(target, "EWO", ecm)
 	_xp(target, "ATO", pd)
-	var result := DamageResolverType.apply_hits(target, hits, int(m["size"]), damage_rng, from_point)
+	var eff_msl_size: int = int(m["size"])
+	var alpha_m := float(m.get("alpha_mult", 1.0))
+	if alpha_m > 1.001:
+		eff_msl_size = maxi(eff_msl_size + 1, int(round(float(eff_msl_size) * alpha_m)))
+	var result := DamageResolverType.apply_hits(target, hits, eff_msl_size, damage_rng, from_point)
 	# Build 68: teach the fire planner what a missile that gets past the active defences is worth
 	# (sidewalls and armour included, so hits that do nothing count too).
 	if hits > 0:
@@ -13045,12 +13177,48 @@ func _flash(target: Dictionary, text: String) -> void:
 
 
 func _try_fire_beams(shooter: Dictionary, target: Dictionary) -> void:
-	if beam_ops != null:
+	if beam_ops == null:
+		return
+	var reach := BeamOpsType.beam_reach(shooter)
+	if reach > 0 and StealthType.weapons_on(shooter) and float(shooter.get("beam_ready_at", 0.0)) <= game_time and Vector2(shooter["pos"]).distance_to(Vector2(target["pos"])) <= float(reach) + 0.5:
+		if QShipOpsType.is_disguised(shooter):
+			_trigger_qship_unmask(shooter, "beam_fire")
+	var alpha_m := QShipOpsType.alpha_damage_mult(shooter)
+	if alpha_m > 1.001:
+		var had_tech := shooter.has("strategic_tech")
+		var prev_tech: Dictionary = (shooter["strategic_tech"] as Dictionary).duplicate(true) if had_tech and typeof(shooter["strategic_tech"]) == TYPE_DICTIONARY else {}
+		var tmp_tech: Dictionary = prev_tech.duplicate(true)
+		var base_bonus := int(tmp_tech.get("beam_bonus", 0))
+		tmp_tech["beam_bonus"] = base_bonus + maxi(2, roundi(8.0 * (alpha_m - 1.0)))
+		shooter["strategic_tech"] = tmp_tech
+		beam_ops.try_fire_beams(shooter, target)
+		if had_tech:
+			shooter["strategic_tech"] = prev_tech
+		else:
+			shooter.erase("strategic_tech")
+	else:
 		beam_ops.try_fire_beams(shooter, target)
 
 
 func _fire_beams(shooter: Dictionary, target: Dictionary) -> void:
-	if beam_ops != null:
+	if beam_ops == null:
+		return
+	if QShipOpsType.is_disguised(shooter):
+		_trigger_qship_unmask(shooter, "beam_fire")
+	var alpha_m := QShipOpsType.alpha_damage_mult(shooter)
+	if alpha_m > 1.001:
+		var had_tech := shooter.has("strategic_tech")
+		var prev_tech: Dictionary = (shooter["strategic_tech"] as Dictionary).duplicate(true) if had_tech and typeof(shooter["strategic_tech"]) == TYPE_DICTIONARY else {}
+		var tmp_tech: Dictionary = prev_tech.duplicate(true)
+		var base_bonus := int(tmp_tech.get("beam_bonus", 0))
+		tmp_tech["beam_bonus"] = base_bonus + maxi(2, roundi(8.0 * (alpha_m - 1.0)))
+		shooter["strategic_tech"] = tmp_tech
+		beam_ops.fire_beams(shooter, target)
+		if had_tech:
+			shooter["strategic_tech"] = prev_tech
+		else:
+			shooter.erase("strategic_tech")
+	else:
 		beam_ops.fire_beams(shooter, target)
 
 
@@ -13636,6 +13804,9 @@ func _ship_card_data(sh: Dictionary) -> Dictionary:
 		"pod_roll_rate": int(sh.get("pod_roll_rate", 0)),
 		"pod_roll_rate_max": int(sh.get("pod_roll_rate_max", 0)),
 		"pod_bays_damaged": int(sh.get("pod_bays_damaged", 0)),
+		"q_ship": QShipOpsType.is_qship(sh),
+		"q_disguised": QShipOpsType.is_disguised(sh),
+		"q_alpha_cycles": int(sh.get("q_alpha_cycles", 0)),
 	}
 
 
@@ -14053,7 +14224,7 @@ func _ship_card_sig(sh: Dictionary) -> String:
 		int(sh.get("craft_left", 0)), boarding_craft.size(),
 		int(sw_lost.get("port", 0)), int(sw_lost.get("starboard", 0)), pd_lost_tot,
 		int(sh.get("pods_left", 0)), int(sh.get("pod_roll_rate", 0)),
-		_disabled_reason(sh), b_sig, int(floor(game_time * 10.0)) if ticking else 0,
+		_disabled_reason(sh), b_sig + ("|qd:%d|qa:%d" % [1 if QShipOpsType.is_disguised(sh) else 0, int(sh.get("q_alpha_cycles", 0))]), int(floor(game_time * 10.0)) if ticking else 0,
 	]
 
 
@@ -14113,6 +14284,7 @@ func _update_status() -> void:
 		_refresh_new_game_button()
 		_style_replay_section(replay_mode)
 	_refresh_pod_controls()
+	_refresh_qship_controls()
 	_refresh_timeline()
 	var estimate_target := _target_of(_active_friendly())
 	if state == "plan" and _active_friendly()["alive"] and not estimate_target.is_empty():
@@ -15426,14 +15598,27 @@ func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font, lag_s: float
 			draw_arc(sc, mark_ring + 4.0, 0.0, TAU, 40, Color(1.0, 0.8, 0.2), 2.0)
 		draw_string(font, sc + Vector2(maxf(12.0, r + 6.0), 4), _shown_name(s) + lag_note, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, col)
 		return
-	# Build 69: an Honorverse dumbbell, sized by class mass (ui/ship_silhouette.gd).
+	# Build 69/121: disguised Q-Ships draw as a boxy merchant freighter with [MERCH] tag until unmasked.
 	var tons := _ship_tons(s)
 	var half_len := _ship_half_length(tons, ship_scale)
-	_draw_wedge_glow(s, tons, sc, half_len)
-	_draw_silhouette(tons, sc, use_facing, half_len, col)
+	var is_q_disg := QShipOpsType.is_disguised(s)
+	if is_q_disg:
+		var merch_pts := ShipSilhouetteType.place_points(QShipOpsType.merchant_outline(), sc, use_facing, half_len)
+		var merch_fill := Color(0.86, 0.70, 0.34, 0.90) if not _is_hostile(s) else Color(0.84, 0.56, 0.30, 0.90)
+		draw_colored_polygon(merch_pts, merch_fill)
+		var merch_closed := merch_pts.duplicate()
+		merch_closed.append(merch_pts[0])
+		draw_polyline(merch_closed, Color(col.r, col.g, col.b, 0.95), 1.4, true)
+		var fwd_m := Vector2.from_angle(use_facing)
+		draw_line(sc + fwd_m * half_len * 0.96, sc + fwd_m * (half_len * 0.96 + maxf(3.0, half_len * 0.2)), Color(1.0, 0.92, 0.62, 0.8), 1.4, true)
+	else:
+		_draw_wedge_glow(s, tons, sc, half_len)
+		_draw_silhouette(tons, sc, use_facing, half_len, col)
 	if vector_vfx != null:
 		vector_vfx.draw_hull_breaches(self, s, sc, use_facing, half_len)
 	var ring := maxf(14.0, half_len + 4.0)
+	if int(s.get("q_alpha_cycles", 0)) > 0:
+		draw_arc(sc, ring + 2.5, 0.0, TAU, 36, Color(1.0, 0.86, 0.25, 0.90), 2.0)
 	if lag_s >= 1.0:
 		# Build 95: faint cyan relay halo shows this enemy position is light-delayed intel from another fleet.
 		draw_arc(sc, ring + 2.0, 0.0, TAU, 24, Color(CONTACT_PULSE_COL_FRIENDLY, 0.55), 1.0)
@@ -15442,7 +15627,9 @@ func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font, lag_s: float
 	if ship_key in launch_group:
 		draw_arc(sc, ring + 4.0, 0.0, TAU, 40, Color(1.0, 0.8, 0.2), 2.0)
 	var label_dx := maxf(12.0, half_len * 0.6 + 6.0)
-	draw_string(font, sc + Vector2(label_dx, 4), _shown_name(s) + lag_note, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, col)
+	var q_tag := " [MERCH]" if is_q_disg else (" [ALPHA!]" if int(s.get("q_alpha_cycles", 0)) > 0 else "")
+	var label_col := Color(1.0, 0.82, 0.36) if is_q_disg else (Color(1.0, 0.90, 0.35) if int(s.get("q_alpha_cycles", 0)) > 0 else col)
+	draw_string(font, sc + Vector2(label_dx, 4), _shown_name(s) + q_tag + lag_note, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, label_col)
 	_draw_stamina(s, sc)
 	_draw_silence(s, sc, font)
 

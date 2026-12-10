@@ -32,6 +32,7 @@ const VectorVfxType = preload("res://scripts/ui/vector_vfx.gd")
 const TacticalAudioType = preload("res://scripts/audio/tactical_audio.gd")
 const BeamOpsType = preload("res://scripts/combat/beam_ops.gd")
 const PodOpsType = preload("res://scripts/combat/pod_ops.gd")
+const QShipOpsType = preload("res://scripts/combat/qship_ops.gd")
 const StrategicStateType = preload("res://scripts/strategic/strategic_state.gd")
 const BuPersType = preload("res://scripts/strategic/bupers_system.gd")
 const BuShipsType = preload("res://scripts/strategic/buships_system.gd")
@@ -133,6 +134,7 @@ func _initialize() -> void:
 	_test_build_118_conquest_blockades_and_victory()
 	_test_build_119_hud_pax_and_minor_polities()
 	_test_build_120_pod_layers_and_convoy_quests()
+	_test_build_121_war_audio_qships_and_fiscal_crisis()
 	print("Headless tests: %d passed, %d failed." % [passes, failures])
 	quit(1 if failures > 0 else 0)
 
@@ -2520,6 +2522,120 @@ func _test_build_120_pod_layers_and_convoy_quests() -> void:
 	sc_pod.set_data({"name": "HMS Medusa", "side": "friendly", "hull": 450, "hull_max": 450, "magazine": 1000, "magazine_max": 1240, "cm": 400, "cm_max": 400, "tubes": [], "pd": [], "pods_left": 94, "pods_max": 100, "pod_roll_rate": 10, "intel": "full", "crew": {"known": true}})
 	_check(sc_pod.custom_minimum_size.y > 570.0, "Build 120 ShipCard: Pod-Layer ships display dedicated PODS meter cleanly without overlapping lower rows")
 	sc_pod.free()
+
+
+func _test_build_121_war_audio_qships_and_fiscal_crisis() -> void:
+	# 1. Track A: 44.1 kHz War Audio Overhaul & GameSettings sfx_volume
+	_check(TacticalAudioType.MIX_RATE == 44100 and TacticalAudioType.SOUND_KINDS.size() >= 17 and TacticalAudioType.SOUND_KINDS.has("qship_unmask"),
+		"Build 121 Audio: TacticalAudio runs at 44.1 kHz with 17 military war SFX clips including qship_unmask")
+	var gr_wav := TacticalAudioType.synth_clip("beam_graser")
+	var pd_wav := TacticalAudioType.synth_clip("pd_chatter")
+	var um_wav := TacticalAudioType.synth_clip("qship_unmask")
+	_check(gr_wav != null and gr_wav.mix_rate == 44100 and gr_wav.data.size() > 60000 and pd_wav != null and um_wav != null,
+		"Build 121 Audio: FreeSpace 2 capital graser beam, rotary CIWS PD & Q-Ship unmask clips synthesize cleanly at 44.1 kHz")
+	var prev_vol := GameSettingsType.sfx_volume()
+	GameSettingsType.set_sfx_volume(1.5, false)
+	var hi_vol := GameSettingsType.sfx_volume()
+	GameSettingsType.set_sfx_volume(-0.4, false)
+	var lo_vol := GameSettingsType.sfx_volume()
+	GameSettingsType.set_sfx_volume(prev_vol, false)
+	_check(is_equal_approx(hi_vol, 1.0) and is_equal_approx(lo_vol, 0.0),
+		"Build 121 Settings: GameSettings.sfx_volume clamps safely to 0.0..1.0")
+
+	# 2. Track B: Tactical Q-Ship (HMS Wayfarer), Unmask Alpha-Strike & Wayfarer Trap Scenario
+	var wf_file := FileAccess.open("res://data/rmn/wayfarer_q_pilot.json", FileAccess.READ)
+	var wf_j = JSON.parse_string(wf_file.get_as_text()) if wf_file != null else null
+	_check(typeof(wf_j) == TYPE_DICTIONARY and bool((wf_j as Dictionary).get("q_ship", false)),
+		"Build 121 Q-Ship Data: wayfarer_q_pilot.json loads cleanly with q_ship flag")
+	var found_wf_scen := false
+	for sc_i in ScenarioDataType.builtin_scenarios():
+		if str((sc_i as Dictionary).get("id", "")) == "wayfarer_trap":
+			found_wf_scen = true
+			break
+	_check(found_wf_scen, "Build 121 Scenario: 'The Wayfarer Trap (Q-Ship Ambush)' is registered in Quick Tactical")
+	var q_ship := {"id": "wf_1", "name": "HMS Wayfarer", "side": "friendly", "alive": true, "pos": Vector2.ZERO}
+	QShipOpsType.init_ship_qship(q_ship, wf_j as Dictionary, true)
+	_check(QShipOpsType.is_qship(q_ship) and QShipOpsType.is_disguised(q_ship) and QShipOpsType.alpha_mql_bonus(q_ship) == 0,
+		"Build 121 QShipOps: Wayfarer starts battle disguised as merchant freighter")
+	var close_enemy := {"id": "pir_1", "alive": true, "pos": Vector2(7.0, 0.0)}
+	var spotter := QShipOpsType.check_close_scan_reveal(q_ship, [close_enemy])
+	_check(str(spotter.get("id", "")) == "pir_1",
+		"Build 121 QShipOps: enemy closing within 8 hexes auto-detects Q-Ship disguise")
+	var um_res := QShipOpsType.unmask_ship(q_ship, "manual")
+	_check(bool(um_res["ok"]) and bool(um_res["surprise"]) and not QShipOpsType.is_disguised(q_ship) and QShipOpsType.alpha_mql_bonus(q_ship) == -2 and is_equal_approx(QShipOpsType.alpha_damage_mult(q_ship), 1.25),
+		"Build 121 QShipOps: manual unmask drops disguise and grants Surprise Alpha-Strike (-2 MQL, 1.25x shock)")
+	QShipOpsType.tick_cycle_end([q_ship])
+	_check(QShipOpsType.alpha_mql_bonus(q_ship) == 0,
+		"Build 121 QShipOps: Surprise Alpha-Strike expires cleanly after 1 cycle")
+
+	# Strategic 4X Q-Ship Disguise & Perceived Power
+	var st_q := StrategicStateType.new()
+	st_q.new_campaign("manticore", 1905)
+	_check(BuShipsType.SHIP_CATALOG.has("wayfarer_q"), "Build 121 BuShips: wayfarer_q Q-Ship is buildable in shipyards")
+	var q_flt := st_q._create_fleet("manticore", "Merchant Decoy 1", "basilisk", "patrol", ["wayfarer_q"])
+	var q_fid := str(q_flt["id"])
+	var real_p := st_q.fleet_power(q_flt)
+	var tog_r := st_q.toggle_fleet_qship_disguise(q_fid)
+	var perc_p := st_q.perceived_fleet_power(q_flt)
+	_check(bool(tog_r["ok"]) and st_q.is_qship_fleet(q_flt) and bool(q_flt.get("qship_disguised", false)) and perc_p < real_p * 0.4,
+		"Build 121 4X Q-Ship: Merchant Transponder disguise suppresses perceived fleet power to lure pirates")
+
+	# 3. Track C: 3-Stage Escalating Fiscal Crisis (Debt -> Austerity -> Fleet Decay) + Mothballing & Scrapping
+	var st_f := StrategicStateType.new()
+	st_f.new_campaign("manticore", 1905)
+	var m_f: Dictionary = st_f.empires["manticore"]
+	m_f["debt_cr"] = 400.0
+	m_f["debt_months"] = 1
+	_check(BudgetLedgerType.fiscal_stage(m_f) == 1, "Build 121 Fiscal: Months 1-3 in debt = Stage 1 Imperial Debt")
+	m_f["debt_months"] = 4
+	_check(BudgetLedgerType.fiscal_stage(m_f) == 2, "Build 121 Fiscal: Months 4-6 in debt = Stage 2 Emergency Austerity")
+	var build_blocked := BuShipsType.queue_ship(st_f, "manticore", "manticore", "falcon", "flt_1")
+	_check(not bool(build_blocked["ok"]), "Build 121 Austerity: Stage 2 Emergency Austerity freezes new ship keel-laying")
+	BuResType.monthly_tick(st_f)
+	_check(bool((m_f["bures"] as Dictionary).get("stalled_austerity", false)),
+		"Build 121 Austerity: Stage 2 Emergency Austerity pauses BuRes R&D investment")
+	# Stage 3 Fleet Decay & Crew Desertion
+	m_f["debt_months"] = 6
+	var flt_f: Dictionary = st_f.fleets["flt_1"]
+	var sh_act: Dictionary = (flt_f["ships"] as Array)[0]
+	var sh_moth: Dictionary = (flt_f["ships"] as Array)[1]
+	# Mothball ship #2 at Manticore shipyard (-65% upkeep, spares it from Stage 3 decay!)
+	var up_before := int(BuShipsType.annual_hull_upkeep(st_f, "manticore")["total_cr"])
+	var mb_r := BuShipsType.mothball_ship(st_f, "manticore", str(sh_moth["uid"]))
+	var up_after := int(BuShipsType.annual_hull_upkeep(st_f, "manticore")["total_cr"])
+	_check(bool(mb_r["ok"]) and bool(sh_moth.get("mothballed", false)) and up_after < up_before and not st_f.order_fleet_move("flt_1", "sphinx"),
+		"Build 121 Mothballing: mothballing cuts hull upkeep by 65% and holds fleet until reactivated")
+	sh_act["hull_pct"] = 100.0
+	sh_act["crew_pct"] = 100.0
+	sh_moth["hull_pct"] = 100.0
+	BudgetLedgerType.monthly_fiscal_tick(st_f) # debt_months -> 7 (Stage 3!)
+	_check(BudgetLedgerType.fiscal_stage(m_f) == 3 and float(sh_act["hull_pct"]) < 98.0 and float(sh_act["crew_pct"]) < 98.0 and is_equal_approx(float(sh_moth["hull_pct"]), 100.0),
+		"Build 121 Fiscal Stage 3: prolonged debt causes active ship hull decay & crew desertion while sparing mothballed ships")
+	# Pay down debt -> returns to Solvent!
+	m_f["treasury"] = 600.0
+	var pd_r := BudgetLedgerType.pay_debt(st_f, "manticore")
+	_check(bool(pd_r["ok"]) and BudgetLedgerType.fiscal_stage(m_f) == 0 and is_equal_approx(float(m_f["debt_cr"]), 0.0),
+		"Build 121 Fiscal: Pay Down Debt restores Stage 0 Solvent status cleanly")
+	# Reactivate mothballed ship (15d workup) & Scrap another ship for Credits/Spares/Crew
+	var ra_r := BuShipsType.reactivate_ship(st_f, "manticore", str(sh_moth["uid"]))
+	BuShipsType.step_days(st_f, 16.0)
+	_check(bool(ra_r["ok"]) and not bool(sh_moth.get("mothballed", false)) and not bool(sh_moth.get("reactivating", false)),
+		"Build 121 Reactivation: reactivating mothballed ship completes 15-day workup cleanly")
+	var sh_scr: Dictionary = (flt_f["ships"] as Array)[2]
+	var cr_pre := float(m_f["treasury"])
+	var sp_pre := int(m_f["spares"])
+	var sc_r := BuShipsType.scrap_ship(st_f, "manticore", str(sh_scr["uid"]))
+	_check(bool(sc_r["ok"]) and float(m_f["treasury"]) > cr_pre and int(m_f["spares"]) > sp_pre,
+		"Build 121 Scrapping: scrapping a warship at a friendly shipyard recovers Credits, Spares, Crew & Ordnance")
+	# Save/load round-trip preserves debt & Q-Ship disguise
+	m_f["debt_cr"] = 125.0
+	m_f["debt_months"] = 2
+	var sv_121 := st_f.to_dict()
+	var st_121re := StrategicStateType.new()
+	st_121re.from_dict(sv_121)
+	_check(is_equal_approx(float((st_121re.empires["manticore"] as Dictionary).get("debt_cr", 0.0)), 125.0) and int((st_121re.empires["manticore"] as Dictionary).get("debt_months", 0)) == 2,
+		"Build 121 Save/Load: Imperial Debt & fiscal months persist cleanly across JSON round-trip")
+
 
 
 

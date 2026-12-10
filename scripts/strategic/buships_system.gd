@@ -44,6 +44,7 @@ const SHIP_CATALOG := {
 	"reliant": {"role": "BC", "tons": 881250, "cost_cr": 710, "cost_spares": 150, "crew_req": 235, "build_days": 740.0, "upkeep_cr": 105, "min_yard_tier": 2, "slip_weight": 2},
 	"mendelssohn": {"role": "BC", "tons": 896250, "cost_cr": 700, "cost_spares": 148, "crew_req": 230, "build_days": 725.0, "upkeep_cr": 102, "min_yard_tier": 2, "slip_weight": 2},
 	"astra": {"role": "SD", "tons": 7579500, "cost_cr": 1050, "cost_spares": 240, "crew_req": 380, "build_days": 900.0, "upkeep_cr": 145, "min_yard_tier": 2, "slip_weight": 2},
+	"wayfarer_q": {"role": "AMC", "label": "Wayfarer Q-Ship", "tons": 320000, "cost_cr": 240, "cost_spares": 52, "crew_req": 95, "build_days": 165.0, "upkeep_cr": 34, "min_yard_tier": 1, "slip_weight": 1, "q_ship": true},
 }
 
 
@@ -192,6 +193,8 @@ static func queue_ship(state, faction_id: String, sys_id: String, class_id: Stri
 	if yard_t < int(spec["min_yard_tier"]):
 		return {"ok": false, "msg": "%s requires a Tier %d Capital Shipyard." % [state.class_label_for(class_id), int(spec["min_yard_tier"])]}
 	var emp: Dictionary = state.empires[faction_id]
+	if float(emp.get("debt_cr", 0.0)) > 0.01 and int(emp.get("debt_months", 0)) >= 4:
+		return {"ok": false, "msg": "Emergency Austerity active (Imperial Debt): Parliament has frozen new ship construction until debt is cleared!"}
 	var bp := BuPersType.ensure_empire_bupers(state, faction_id)
 	var cr_c := float(spec["cost_cr"])
 	var sp_c := int(spec["cost_spares"])
@@ -341,6 +344,159 @@ static func cancel_refit(state, faction_id: String, sys_id: String, job_id: Stri
 	return {"ok": true, "msg": "Cancelled refit of %s (+%d Cr, +%d spares refunded)." % [str(job["ship_name"]), roundi(ref_cr), ref_sp]}
 
 
+static func scrap_estimate(state, faction_id: String, ship: Dictionary) -> Dictionary:
+	var spec := class_spec_for_state(state, str(ship.get("class_id", "falcon")), faction_id)
+	var hull_frac := clampf(float(ship.get("hull_pct", 100.0)), 0.0, 100.0) / 100.0
+	var crew_frac := 0.0 if bool(ship.get("mothballed", false)) else clampf(float(ship.get("crew_pct", 100.0)), 0.0, 100.0) / 100.0
+	var cr_back := roundi(float(spec.get("cost_cr", 200)) * 0.40 * hull_frac)
+	var sp_back := roundi(float(spec.get("cost_spares", 40)) * 0.35 * hull_frac)
+	var crew_back := roundi(float(spec.get("crew_req", 60)) * crew_frac)
+	return {"cr": cr_back, "spares": sp_back, "crew": crew_back}
+
+
+static func mothball_ship(state, faction_id: String, ship_uid: String) -> Dictionary:
+	if state == null or not state.empires.has(faction_id):
+		return {"ok": false, "msg": "Unknown empire."}
+	var loc := BuPersType.find_ship_by_uid(state, faction_id, ship_uid)
+	if loc.is_empty():
+		return {"ok": false, "msg": "Ship not found."}
+	var flt: Dictionary = loc["fleet"]
+	var ship: Dictionary = loc["ship"]
+	if str(flt.get("transit_to", "")) != "":
+		return {"ok": false, "msg": "Ship must be stationary at a friendly shipyard to enter mothballs."}
+	var sid := str(flt.get("system_id", ""))
+	var sys: Dictionary = state.systems.get(sid, {})
+	if str(sys.get("owner", "")) != faction_id or not bool(sys.get("shipyard", false)):
+		return {"ok": false, "msg": "Ship must orbit a friendly shipyard to enter mothballs."}
+	if bool(ship.get("refitting", false)):
+		return {"ok": false, "msg": "Cannot mothball %s while undergoing drydock refit." % str(ship["name"])}
+	if bool(ship.get("mothballed", false)):
+		return {"ok": false, "msg": "%s is already in mothballs." % str(ship["name"])}
+	if bool(ship.get("reactivating", false)):
+		return {"ok": false, "msg": "%s is currently reactivating from reserve." % str(ship["name"])}
+	var spec := class_spec_for_state(state, str(ship.get("class_id", "falcon")), faction_id)
+	var crew_req := maxi(1, int(spec.get("crew_req", 60)))
+	var crew_pct := clampf(float(ship.get("crew_pct", 100.0)), 0.0, 100.0)
+	var crew_ret := roundi(float(crew_req) * crew_pct / 100.0)
+	var bp := BuPersType.ensure_empire_bupers(state, faction_id)
+	bp["crew_pool"] = mini(9999, int(bp["crew_pool"]) + crew_ret)
+	ship["mothballed"] = true
+	ship["reactivating"] = false
+	ship["reactivate_days"] = 0.0
+	ship["crew_pct"] = 0.0
+	var msg := "RESERVE FLEET: %s placed in mothballs (-65%% upkeep, +%d ratings returned to BuPers)." % [str(ship["name"]), crew_ret]
+	if faction_id == str(state.player_faction):
+		state.add_log(msg, "econ")
+	return {"ok": true, "crew_returned": crew_ret, "msg": msg}
+
+
+static func reactivate_ship(state, faction_id: String, ship_uid: String) -> Dictionary:
+	if state == null or not state.empires.has(faction_id):
+		return {"ok": false, "msg": "Unknown empire."}
+	var loc := BuPersType.find_ship_by_uid(state, faction_id, ship_uid)
+	if loc.is_empty():
+		return {"ok": false, "msg": "Ship not found."}
+	var ship: Dictionary = loc["ship"]
+	if not bool(ship.get("mothballed", false)):
+		return {"ok": false, "msg": "%s is not currently mothballed." % str(ship["name"])}
+	if bool(ship.get("refitting", false)):
+		return {"ok": false, "msg": "Cannot reactivate %s while in drydock refit." % str(ship["name"])}
+	var spec := class_spec_for_state(state, str(ship.get("class_id", "falcon")), faction_id)
+	var crew_req := maxi(1, int(spec.get("crew_req", 60)))
+	var min_skel := maxi(1, roundi(float(crew_req) * 0.50))
+	var bp := BuPersType.ensure_empire_bupers(state, faction_id)
+	var avail := maxi(0, int(bp.get("crew_pool", 0)))
+	if avail < min_skel:
+		return {"ok": false, "msg": "Insufficient BuPers Crew Pool: need at least %d ratings (50%% skeleton crew) to reactivate %s (have %d)." % [min_skel, str(ship["name"]), avail]}
+	var pulled := mini(crew_req, avail)
+	bp["crew_pool"] = avail - pulled
+	var new_crew_pct := clampf(100.0 * float(pulled) / float(crew_req), 50.0, 100.0)
+	ship["crew_pct"] = new_crew_pct
+	ship["mothballed"] = false
+	ship["reactivating"] = true
+	ship["reactivate_days"] = 15.0
+	var msg := "REACTIVATION: %s pulled from reserve — 15-day workup underway." % str(ship["name"])
+	if faction_id == str(state.player_faction):
+		state.add_log(msg, "info")
+	return {"ok": true, "crew_drawn": pulled, "crew_pct": new_crew_pct, "msg": msg}
+
+
+static func scrap_ship(state, faction_id: String, ship_uid: String) -> Dictionary:
+	if state == null or not state.empires.has(faction_id):
+		return {"ok": false, "msg": "Unknown empire."}
+	var loc := BuPersType.find_ship_by_uid(state, faction_id, ship_uid)
+	if loc.is_empty():
+		return {"ok": false, "msg": "Ship not found."}
+	var flt: Dictionary = loc["fleet"]
+	var ship: Dictionary = loc["ship"]
+	if str(flt.get("transit_to", "")) != "":
+		return {"ok": false, "msg": "Ship must be stationary at a friendly shipyard to be scrapped."}
+	var sid := str(flt.get("system_id", ""))
+	var sys: Dictionary = state.systems.get(sid, {})
+	if str(sys.get("owner", "")) != faction_id or not bool(sys.get("shipyard", false)):
+		return {"ok": false, "msg": "Ship must orbit a friendly shipyard to be scrapped."}
+	if bool(ship.get("refitting", false)):
+		return {"ok": false, "msg": "Cancel active drydock refit before scrapping %s." % str(ship["name"])}
+	var est := scrap_estimate(state, faction_id, ship)
+	var cr_back := int(est["cr"])
+	var sp_back := int(est["spares"])
+	var crew_back := int(est["crew"])
+	var emp: Dictionary = state.empires[faction_id]
+	var bp := BuPersType.ensure_empire_bupers(state, faction_id)
+	emp["treasury"] = float(emp.get("treasury", 0.0)) + float(cr_back)
+	emp["spares"] = int(emp.get("spares", 0)) + sp_back
+	bp["crew_pool"] = mini(9999, int(bp.get("crew_pool", 0)) + crew_back)
+	# Return surviving commissioned officers (non-KIA, non-acting, non-entourage) to BuPers reserve at this yard
+	var pool: Array = bp["officer_pool"]
+	var officers_ret := 0
+	var cap: Dictionary = ship.get("captain", {})
+	if not cap.is_empty() and str(cap.get("casualty", "")) != "kia" and not bool(cap.get("acting", false)) and not bool(cap.get("entourage", false)):
+		cap["location_sys_id"] = sid
+		pool.append(cap)
+		officers_ret += 1
+	var offs: Dictionary = ship.get("officers", {})
+	for role_k in offs.keys():
+		if typeof(offs[role_k]) != TYPE_DICTIONARY:
+			continue
+		var od: Dictionary = offs[role_k]
+		if not od.is_empty() and str(od.get("casualty", "")) != "kia" and not bool(od.get("acting", false)) and not bool(od.get("entourage", false)):
+			od["location_sys_id"] = sid
+			pool.append(od)
+			officers_ret += 1
+	# Return loaded ship ordnance back into empire missile stockpiles
+	var ord_recovered := 0
+	if ship.has("ordnance") and typeof(ship["ordnance"]) == TYPE_DICTIONARY:
+		var ord_d: Dictionary = ship["ordnance"]
+		for mt in MissileTypesType.ORDER:
+			var q_m := maxi(0, int(ord_d.get(mt, 0)))
+			if q_m > 0:
+				BuLogType.add_empire_missiles(emp, mt, q_m)
+				ord_recovered += q_m
+	# Remove ship from fleet and erase fleet if now empty
+	var ship_name := str(ship.get("name", "Warship"))
+	var ships_arr: Array = flt.get("ships", [])
+	for i in range(ships_arr.size() - 1, -1, -1):
+		if str((ships_arr[i] as Dictionary).get("uid", "")) == ship_uid:
+			ships_arr.remove_at(i)
+			break
+	flt["ships"] = ships_arr
+	if ships_arr.is_empty():
+		state.fleets.erase(str(flt["id"]))
+	cleanup_orphaned_jobs(state)
+	var msg := "SHIPYARD SCRAP: %s dismantled for +%d Cr, +%d Spares, +%d Crew & recovered ordnance!" % [ship_name, cr_back, sp_back, crew_back]
+	if faction_id == str(state.player_faction):
+		state.add_log(msg, "econ")
+	return {
+		"ok": true,
+		"cr": cr_back,
+		"spares": sp_back,
+		"crew": crew_back,
+		"officers_returned": officers_ret,
+		"ordnance_recovered": ord_recovered,
+		"msg": msg,
+	}
+
+
 static func reorder_build(state, sys_id: String, job_id: String, delta_idx: int) -> bool:
 	if not state.systems.has(sys_id):
 		return false
@@ -447,6 +603,20 @@ static func step_days(state, dt_days: float) -> void:
 	if dt_days <= 0.0:
 		return
 	cleanup_orphaned_jobs(state)
+	# 0. Tick reserve reactivation workups across all fleets
+	for flt_id in state.fleets.keys():
+		var flt_r: Dictionary = state.fleets[flt_id]
+		var r_fac := str(flt_r.get("faction", ""))
+		for sh_r in (flt_r.get("ships", []) as Array):
+			var sr_d: Dictionary = sh_r
+			if bool(sr_d.get("reactivating", false)):
+				var rem_rd := maxf(0.0, float(sr_d.get("reactivate_days", 0.0)) - dt_days)
+				sr_d["reactivate_days"] = rem_rd
+				if rem_rd <= 0.001:
+					sr_d["reactivating"] = false
+					sr_d["reactivate_days"] = 0.0
+					if r_fac == str(state.player_faction):
+						state.add_log("%s completed reserve reactivation and is combat-ready!" % str(sr_d.get("name", "Warship")), "info")
 	for sid in state.systems.keys():
 		var s: Dictionary = state.systems[sid]
 		if not bool(s.get("shipyard", false)):
@@ -495,7 +665,7 @@ static func step_days(state, dt_days: float) -> void:
 				continue
 			for sh in (flt.get("ships", []) as Array):
 				var sh_d: Dictionary = sh
-				if bool(sh_d.get("refitting", false)):
+				if bool(sh_d.get("refitting", false)) or bool(sh_d.get("mothballed", false)):
 					continue
 				var hp := float(sh_d.get("hull_pct", 100.0))
 				if hp >= 99.95:
@@ -676,8 +846,10 @@ static func annual_hull_upkeep(state, faction_id: String) -> Dictionary:
 		var flt_cost := 0.0
 		var ships: Array = flt.get("ships", [])
 		for sh in ships:
-			var spec := class_spec_for_state(state, str((sh as Dictionary).get("class_id", "falcon")), faction_id)
-			flt_cost += float(spec["upkeep_cr"]) * umult
+			var sh_d: Dictionary = sh
+			var spec := class_spec_for_state(state, str(sh_d.get("class_id", "falcon")), faction_id)
+			var m_mult := 0.35 if bool(sh_d.get("mothballed", false)) else 1.0
+			flt_cost += float(spec["upkeep_cr"]) * umult * m_mult
 		total += flt_cost
 		ship_count += ships.size()
 		by_fleet.append({

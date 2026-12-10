@@ -29,8 +29,8 @@ const BOARDING_H := 92.0
 const SHIP_TRAIT_COL := Color(0.42, 0.84, 1.0)
 const BAD_TRAIT_COL := Color(1.0, 0.52, 0.32)
 
-# Chip kinds -> colours. "info" for neutral state, "good", "warn" and "bad" for the obvious.
-const CHIP_COLORS := {"info": Color(0.35, 0.9, 1.0), "good": Color(0.5, 1.0, 0.6), "warn": Color(1.0, 0.72, 0.2), "bad": Color(1.0, 0.35, 0.3)}
+# Chip kinds -> colours. "info" for neutral state, "good", "warn", "gold" and "bad" for status cues.
+const CHIP_COLORS := {"info": Color(0.35, 0.9, 1.0), "good": Color(0.5, 1.0, 0.6), "warn": Color(1.0, 0.72, 0.2), "gold": Color(1.0, 0.88, 0.30), "bad": Color(1.0, 0.35, 0.3)}
 const GRADE_COLORS := {"POOR": Color(1.0, 0.45, 0.38), "AVG": Color(0.62, 0.68, 0.76), "VETERAN": Color(0.5, 1.0, 0.6), "ELITE": Color(1.0, 0.84, 0.35)}
 
 var data: Dictionary = {}
@@ -165,7 +165,21 @@ func _draw() -> void:
 	var groups_text: String = str(data.get("groups", ""))
 	if groups_text != "":
 		_right(font, size.x - 12.0, 46.0, "GROUP " + groups_text, 130.0, SMALL_SIZE, FRIENDLY_COLOR)
-	_chips(font, data.get("chips", []), Vector2(14.0, 58.0), size.x - 26.0)
+	var base_chips: Array = data.get("chips", [])
+	var draw_chips: Array = []
+	var has_q_chip := false
+	for ch_item in base_chips:
+		if typeof(ch_item) == TYPE_DICTIONARY:
+			var ctxt := str((ch_item as Dictionary).get("text", ""))
+			if ctxt.begins_with("Q-SHIP") or ctxt.begins_with("UNMASKED"):
+				has_q_chip = true
+	if not has_q_chip and bool(data.get("alive", true)):
+		if bool(data.get("q_disguised", false)):
+			draw_chips.append({"text": "Q-SHIP DISGUISED", "kind": "warn", "tooltip": "Operating under merchant transponder. Unmask or open fire to unleash Surprise Alpha-Strike (-2 MQL, +25% damage)!"})
+		elif int(data.get("q_alpha_cycles", 0)) > 0:
+			draw_chips.append({"text": "UNMASKED — ALPHA STRIKE!", "kind": "gold", "tooltip": "Surprise Alpha-Strike active this cycle: -2 MQL accuracy bonus & +25% close-range beam/missile damage!"})
+	draw_chips.append_array(base_chips)
+	_chips(font, draw_chips, Vector2(14.0, 58.0), size.x - 26.0)
 	var intel := str(data.get("intel", "full"))
 	if int(data.get("pods_max", 0)) > 0:
 		_draw_pod_bar(font, intel, 224.0)

@@ -1,11 +1,14 @@
-# Build 107: Procedural Tactical Audio Engine (zero external audio assets).
-# Synthesizes 14 distinct 16-bit PCM AudioStreamWAV sound effects once at startup using pure DSP
-# (pitch sweeps, FM synthesis, harmonics, filtered noise, and envelopes) and plays them through
+# Build 107 / Build 121: Procedural Tactical Audio Engine 2.0 (FreeSpace 2-Inspired War Audio).
+# Synthesizes 17 distinct 44.1 kHz 16-bit PCM AudioStreamWAV sound effects deterministically
+# using multi-layered military DSP (2-pole resonant SVF bandpass/lowpass filters, pink/white noise
+# shaping, tanh overdrive saturation, and short early-reflection comb delay) and plays them through
 # a fixed 14-voice AudioStreamPlayer pool with per-event cooldowns and viewport/zoom attenuation.
 class_name TacticalAudio
 extends RefCounted
 
-const MIX_RATE := 22050
+const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
+
+const MIX_RATE := 44100
 const VOICE_POOL_SIZE := 14
 
 const SOUND_KINDS := [
@@ -25,49 +28,52 @@ const SOUND_KINDS := [
 	"ui_commit",
 	"pod_roll",
 	"pod_ignite",
+	"qship_unmask",
 ]
 
 # Minimum milliseconds between repeated plays of the same sound kind (prevents 12v12 clipping).
 const COOLDOWNS_MS := {
-	"missile_launch": 80,
+	"missile_launch": 85,
 	"cm_launch": 65,
 	"cm_intercept": 65,
-	"pd_chatter": 70,
+	"pd_chatter": 75,
 	"ecm_hum": 120,
 	"ew_burst": 180,
-	"beam_laser": 85,
-	"beam_graser": 110,
-	"sidewall_hit": 70,
-	"hull_impact": 75,
-	"ship_breakup": 140,
-	"ship_explode": 160,
+	"beam_laser": 95,
+	"beam_graser": 140,
+	"sidewall_hit": 75,
+	"hull_impact": 80,
+	"ship_breakup": 150,
+	"ship_explode": 180,
 	"sensor_ping": 200,
-	"ui_commit": 80,
+	"ui_commit": 70,
 	"pod_roll": 75,
-	"pod_ignite": 95,
+	"pod_ignite": 110,
+	"qship_unmask": 160,
 }
 
-# Base gain (linear 0..1) per sound kind so loud explosions feel weighty without drowning UI cues.
+# Base gain (linear 0..1) per sound kind so capital beams & explosions feel weighty without drowning UI cues.
 const BASE_GAINS := {
-	"missile_launch": 0.42,
-	"cm_launch": 0.30,
-	"cm_intercept": 0.36,
-	"pd_chatter": 0.32,
+	"missile_launch": 0.48,
+	"cm_launch": 0.34,
+	"cm_intercept": 0.42,
+	"pd_chatter": 0.38,
 	"ecm_hum": 0.34,
-	"ew_burst": 0.52,
-	"beam_laser": 0.46,
-	"beam_graser": 0.60,
-	"sidewall_hit": 0.36,
-	"hull_impact": 0.56,
-	"ship_breakup": 0.68,
-	"ship_explode": 0.85,
-	"sensor_ping": 0.48,
-	"ui_commit": 0.38,
-	"pod_roll": 0.34,
-	"pod_ignite": 0.56,
+	"ew_burst": 0.56,
+	"beam_laser": 0.52,
+	"beam_graser": 0.72,
+	"sidewall_hit": 0.42,
+	"hull_impact": 0.62,
+	"ship_breakup": 0.74,
+	"ship_explode": 0.90,
+	"sensor_ping": 0.44,
+	"ui_commit": 0.36,
+	"pod_roll": 0.38,
+	"pod_ignite": 0.62,
+	"qship_unmask": 0.70,
 }
 
-# Priority tiers for voice stealing: high (3) explosions/breakups are never cut off by low (1) PD/CM pings.
+# Priority tiers for voice stealing: high (3) explosions/breakups are never cut off by low (1) PD/CM bursts.
 const PRIORITIES := {
 	"ship_explode": 3,
 	"ship_breakup": 3,
@@ -78,6 +84,7 @@ const PRIORITIES := {
 	"ew_burst": 2,
 	"sensor_ping": 2,
 	"pod_ignite": 2,
+	"qship_unmask": 2,
 	"sidewall_hit": 1,
 	"cm_intercept": 1,
 	"cm_launch": 1,
@@ -89,7 +96,7 @@ const PRIORITIES := {
 
 var g
 var enabled := true
-var master_volume := 0.70
+var master_volume := 0.85
 var streams: Dictionary = {}
 var players: Array = []
 var voice_priority := PackedInt32Array()
@@ -108,11 +115,12 @@ func _init(host = null) -> void:
 
 
 func setup() -> void:
+	master_volume = clampf(GameSettingsType.sfx_volume(), 0.0, 1.0)
 	if g == null:
 		return
 	if streams.is_empty():
 		for kind in SOUND_KINDS:
-			streams[kind] = synth_clip(kind)
+			streams[kind] = synth_clip(str(kind))
 	if players.is_empty():
 		voice_priority.resize(VOICE_POOL_SIZE)
 		voice_started_ms.resize(VOICE_POOL_SIZE)
@@ -130,8 +138,9 @@ func set_enabled(on: bool) -> void:
 		stop_all()
 
 
-func set_master_volume(vol: float) -> void:
-	master_volume = clampf(vol, 0.0, 1.0)
+func set_master_volume(v: float) -> void:
+	var clean_v: float = v if is_finite(v) else 0.85
+	master_volume = clampf(clean_v, 0.0, 1.0)
 
 
 func stop_all() -> void:
@@ -168,14 +177,13 @@ func play(kind: String, world_pos = null, intensity: float = 1.0) -> void:
 			var off_px := sp.distance_to(near_p)
 			var span := maxf(400.0, sz.x * 0.85)
 			spatial_gain = clampf(1.0 - off_px / span, 0.14, 0.72)
-			if off_px > span * 1.4 and kind != "ship_explode" and kind != "ship_breakup":
+			if off_px > span * 1.4 and kind != "ship_explode" and kind != "ship_breakup" and kind != "beam_graser":
 				return
 		else:
-			# Slight presence lift when zoomed in close on the action!
 			var zoom_lift := clampf(0.88 + float(g.last_px) * 0.004, 0.88, 1.15)
 			spatial_gain = zoom_lift
 	var base_g := float(BASE_GAINS.get(kind, 0.45))
-	var final_gain := clampf(base_g * clampf(intensity, 0.45, 1.45) * spatial_gain * master_volume, 0.0, 0.95)
+	var final_gain := clampf(base_g * clampf(intensity, 0.45, 1.45) * spatial_gain * master_volume, 0.0, 0.96)
 	if final_gain <= 0.01:
 		return
 	var prio := priority_of(kind)
@@ -190,13 +198,13 @@ func play(kind: String, world_pos = null, intensity: float = 1.0) -> void:
 		voice_started_ms[voice_idx] = now_ms
 	player.stream = streams[kind]
 	player.volume_db = linear_to_db(final_gain)
-	var pitch_spread := 0.02 if (kind == "sensor_ping" or kind == "ui_commit") else 0.10
+	var pitch_spread := 0.015 if (kind == "sensor_ping" or kind == "ui_commit" or kind == "qship_unmask") else 0.075
 	player.pitch_scale = rng.randf_range(1.0 - pitch_spread, 1.0 + pitch_spread)
 	player.play()
 
 
 # Always pick an idle player first; if all players are busy, steal the oldest active player whose
-# priority is <= incoming_prio (never let a tiny PD ping cut off a capital-ship explosion).
+# priority is <= incoming_prio (never let a tiny PD burst cut off a capital-ship explosion).
 func _pick_voice_index(incoming_prio: int) -> int:
 	for i in range(players.size()):
 		var p = players[i]
@@ -219,146 +227,401 @@ func _pick_voice_index(incoming_prio: int) -> int:
 	return best_idx
 
 
-# ---------- Pure Procedural 16-Bit PCM Synthesis (Headlessly Testable) ----------
+# ---------- Pure Procedural 44.1 kHz 16-Bit War DSP (Headlessly Testable) ----------
+
+static func _apply_early_reflections(buf: PackedFloat32Array, d1_ms: float, g1: float, d2_ms: float, g2: float) -> void:
+	var n := buf.size()
+	var d1 := clampi(int(round(d1_ms * 0.001 * float(MIX_RATE))), 16, n - 1)
+	var d2 := clampi(int(round(d2_ms * 0.001 * float(MIX_RATE))), 24, n - 1)
+	var wet := PackedFloat32Array()
+	wet.resize(n)
+	for i in range(n):
+		var s: float = buf[i]
+		if i >= d1:
+			s += buf[i - d1] * g1
+		if i >= d2:
+			s += buf[i - d2] * g2
+		wet[i] = s
+	for i in range(n):
+		buf[i] = wet[i]
+
 
 static func synth_clip(kind: String) -> AudioStreamWAV:
-	var dur := 0.25
+	var dur := 0.28
 	match kind:
-		"missile_launch": dur = 0.28
-		"cm_launch": dur = 0.14
-		"cm_intercept": dur = 0.22
-		"pd_chatter": dur = 0.16
-		"ecm_hum": dur = 0.36
-		"ew_burst": dur = 0.52
-		"beam_laser": dur = 0.30
-		"beam_graser": dur = 0.44
-		"sidewall_hit": dur = 0.24
-		"hull_impact": dur = 0.34
-		"ship_breakup": dur = 0.68
-		"ship_explode": dur = 1.10
-		"sensor_ping": dur = 0.65
-		"ui_commit": dur = 0.18
-		"pod_roll": dur = 0.20
-		"pod_ignite": dur = 0.48
-	var total := maxi(64, int(round(dur * float(MIX_RATE))))
+		"beam_graser": dur = 1.05
+		"beam_laser": dur = 0.60
+		"missile_launch": dur = 0.56
+		"pod_ignite": dur = 0.78
+		"pod_roll": dur = 0.26
+		"pd_chatter": dur = 0.28
+		"cm_launch": dur = 0.22
+		"cm_intercept": dur = 0.28
+		"sidewall_hit": dur = 0.34
+		"hull_impact": dur = 0.46
+		"ship_breakup": dur = 0.88
+		"ship_explode": dur = 1.35
+		"ecm_hum": dur = 0.42
+		"ew_burst": dur = 0.58
+		"sensor_ping": dur = 0.55
+		"ui_commit": dur = 0.12
+		"qship_unmask": dur = 0.48
+	var total := maxi(128, int(round(dur * float(MIX_RATE))))
 	var buf := PackedFloat32Array()
 	buf.resize(total)
 	var s_rng := RandomNumberGenerator.new()
-	s_rng.seed = hash(kind) ^ 0x5A17
-	var phase := 0.0
-	var phase2 := 0.0
-	var lp := 0.0
-	var lp2 := 0.0
+	s_rng.seed = hash(kind) ^ 0x5A17C9
 	var inv_sr := 1.0 / float(MIX_RATE)
+
+	# Oscillator phases
+	var ph1 := 0.0
+	var ph2 := 0.0
+	var ph3 := 0.0
+	var ph4 := 0.0
+
+	# 3-pole Paul Kellet pink noise state
+	var pk0 := 0.0
+	var pk1 := 0.0
+	var pk2 := 0.0
+
+	# Two independent Chamberlin 2-pole State Variable Filters (low / band / high)
+	var sv1_low := 0.0
+	var sv1_band := 0.0
+	var sv2_low := 0.0
+	var sv2_band := 0.0
+
 	for i in range(total):
 		var t := float(i) * inv_sr
 		var u := float(i) / float(total - 1)
-		var n := s_rng.randf_range(-1.0, 1.0)
-		lp = lp * 0.84 + n * 0.16
-		lp2 = lp2 * 0.94 + n * 0.06
+		var wn := s_rng.randf_range(-1.0, 1.0)
+		# Pink noise approximation (warm low-heavy noise floor)
+		pk0 = 0.99765 * pk0 + wn * 0.0990460
+		pk1 = 0.96300 * pk1 + wn * 0.2965164
+		pk2 = 0.57000 * pk2 + wn * 1.0526913
+		var pink := (pk0 + pk1 + pk2 + wn * 0.1848) * 0.22
 		var val := 0.0
+
 		match kind:
-			"missile_launch":
-				var env := minf(1.0, u * 18.0) * pow(1.0 - u, 1.8)
-				var freq := lerpf(115.0, 42.0, u)
-				phase += TAU * freq * inv_sr
-				val = (sin(phase) * 0.55 + lp * 1.45 + (n - lp) * 0.25) * env
-			"cm_launch":
-				var env := minf(1.0, u * 25.0) * pow(1.0 - u, 2.2)
-				var freq := lerpf(580.0, 1480.0, pow(u, 0.7))
-				phase += TAU * freq * inv_sr
-				val = (sin(phase) * 0.65 + (n - lp) * 0.35) * env
-			"cm_intercept":
-				var env := pow(1.0 - u, 2.5)
-				var pop := exp(-u * 26.0) * n * 0.75
-				var bell := (sin(TAU * 1320.0 * t) * 0.45 + sin(TAU * 1985.0 * t) * 0.35) * env
-				val = pop + bell
-			"pd_chatter":
-				var burst := fmod(u * 3.0, 1.0)
-				var pulse_env := minf(1.0, burst * 16.0) * exp(-burst * 6.5) * (1.0 - u * 0.25)
-				var idx_b := int(u * 3.0)
-				var p_freq := 1620.0 if idx_b == 0 else (1840.0 if idx_b == 1 else 1510.0)
-				phase += TAU * p_freq * inv_sr
-				val = (sin(phase) * 0.6 + sin(phase * 2.0) * 0.25 + (n - lp) * 0.35) * pulse_env
-			"ecm_hum":
-				var env := sin(PI * u) * pow(1.0 - u, 0.6)
-				var mod := sin(TAU * 28.0 * t) * 65.0
-				phase += TAU * (260.0 + mod) * inv_sr
-				phase2 += TAU * (780.0 - mod * 1.4) * inv_sr
-				val = (sin(phase) * 0.55 + sin(phase2) * 0.32) * env
-			"ew_burst":
-				var env := minf(1.0, u * 22.0) * pow(1.0 - u, 1.5)
-				var freq := lerpf(920.0, 88.0, pow(u, 0.55))
-				phase += TAU * freq * inv_sr
-				var ring := sin(TAU * 42.0 * t)
-				val = (sin(phase) * 0.55 * (0.6 + 0.4 * ring) + lp * 0.9 * ring) * env
-			"beam_laser":
-				var env := minf(1.0, u * 35.0) * pow(1.0 - u, 1.7)
-				var freq := lerpf(1520.0, 480.0, pow(u, 0.45))
-				phase += TAU * freq * inv_sr
-				var saw := 2.0 * fmod(phase / TAU, 1.0) - 1.0
-				val = (sin(phase) * 0.55 + saw * 0.28 + (n - lp) * 0.22) * env
 			"beam_graser":
-				var env := minf(1.0, u * 28.0) * pow(1.0 - u, 1.35)
-				var freq := lerpf(390.0, 108.0, pow(u, 0.5))
-				phase += TAU * freq * inv_sr
-				phase2 += TAU * (freq * 3.02) * inv_sr
-				val = (tanh(sin(phase) * 2.2) * 0.55 + sin(phase2) * 0.32 + lp * 0.7) * env
-			"sidewall_hit":
-				var env := minf(1.0, u * 40.0) * pow(1.0 - u, 2.1)
-				var bend := lerpf(1.18, 0.92, u)
-				phase += TAU * 430.0 * bend * inv_sr
-				phase2 += TAU * 648.0 * bend * inv_sr
-				val = (sin(phase) * 0.55 + sin(phase2) * 0.40) * env
-			"hull_impact":
-				var env := minf(1.0, u * 50.0) * pow(1.0 - u, 2.0)
-				var sub_f := lerpf(135.0, 36.0, pow(u, 0.5))
-				phase += TAU * sub_f * inv_sr
-				var clang := sin(TAU * 318.0 * t) * exp(-u * 11.0) * 0.35
-				val = (sin(phase) * 0.65 + lp * 1.4 + clang) * env
-			"ship_breakup":
-				var env := minf(1.0, u * 30.0) * pow(1.0 - u, 1.35)
-				var groan_f := lerpf(92.0, 34.0, u)
-				phase += TAU * groan_f * inv_sr
-				var snap := exp(-absf(u - 0.18) * 32.0) * n * 0.65
-				var metal := sin(TAU * lerpf(280.0, 145.0, u) * t) * 0.25
-				val = (sin(phase) * 0.5 + lp2 * 2.1 + metal) * env + snap
-			"ship_explode":
-				var env := minf(1.0, u * 45.0) * pow(1.0 - u, 1.45)
-				var sub_f := lerpf(82.0, 22.0, pow(u, 0.45))
-				phase += TAU * sub_f * inv_sr
-				var blast_hit := exp(-u * 14.0) * n * 0.75
-				val = tanh((sin(phase) * 0.8 + lp2 * 2.8 + lp * 0.9) * env + blast_hit)
-			"sensor_ping":
-				var env := minf(1.0, u * 60.0) * exp(-u * 4.2)
-				val = (sin(TAU * 1180.0 * t) * 0.68 + sin(TAU * 2360.0 * t) * 0.24) * env
-			"ui_commit":
-				var note2 := u >= 0.45
-				var loc := (u - 0.45) / 0.55 if note2 else u / 0.45
-				var n_env := minf(1.0, loc * 25.0) * exp(-loc * 4.5)
-				var f_ui := 880.0 if note2 else 587.33
-				val = (sin(TAU * f_ui * t) * 0.75 + sin(TAU * f_ui * 2.0 * t) * 0.15) * n_env
-			"pod_roll":
-				var env := minf(1.0, u * 30.0) * pow(1.0 - u, 2.2)
-				var rail_f := lerpf(195.0, 68.0, pow(u, 0.65))
-				phase += TAU * rail_f * inv_sr
-				var latch := exp(-u * 36.0) * sin(TAU * 720.0 * t) * 0.42
-				var hiss := (n - lp) * 0.28 * exp(-u * 6.0)
-				val = (sin(phase) * 0.65 + lp * 0.65 + latch + hiss) * env
+				# FreeSpace 2 Capital Graser Beam (1.05s):
+				# 0.00-0.20s rising capacitor charge -> 0.20s violent plasma CRACK ->
+				# 0.20-0.84s overdriven tearing plasma roar -> 0.84-1.05s metallic resonator tail.
+				if t < 0.20:
+					var cu := t / 0.20
+					var c_env := pow(cu, 1.45) * minf(1.0, t / 0.025)
+					var cf := lerpf(120.0, 440.0, cu * cu)
+					ph1 += TAU * cf * inv_sr
+					ph2 += TAU * lerpf(55.0, 92.0, cu) * inv_sr
+					var saw_c := 2.0 * fmod(ph1 / TAU, 1.0) - 1.0
+					var sv_f := clampf(TAU * lerpf(320.0, 1800.0, cu) * inv_sr, 0.01, 0.80)
+					sv1_low += sv_f * sv1_band
+					var sv_h := (saw_c * 0.65 + pink * 0.45) - sv1_low - 0.38 * sv1_band
+					sv1_band += sv_f * sv_h
+					val = tanh((sv1_band * 0.72 + sin(ph1) * 0.35 + sin(ph2) * 0.58) * c_env * 1.6) * 0.68
+				elif t < 0.84:
+					var bt := t - 0.20
+					var bu := bt / 0.64
+					# Violent 0.20s plasma crack transient
+					var crack_env := exp(-bt * 42.0)
+					var sub_crack := sin(TAU * lerpf(85.0, 44.0, minf(1.0, bt * 18.0)) * bt) * exp(-bt * 18.0) * 1.25
+					var crack := (wn * 0.95 + pink * 1.35) * crack_env + sub_crack
+					# Sustained tearing plasma roar with 18 Hz flutter
+					var sus_env := minf(1.0, bt / 0.012) * (1.0 - 0.16 * bu)
+					var flutter := 0.76 + 0.24 * sin(TAU * 18.0 * bt)
+					ph1 += TAU * 65.0 * inv_sr
+					ph2 += TAU * (131.0 + 4.5 * sin(TAU * 18.0 * bt)) * inv_sr
+					ph3 += TAU * (198.0 - 6.0 * sin(TAU * 18.0 * bt)) * inv_sr
+					var saw2 := 2.0 * fmod(ph2 / TAU, 1.0) - 1.0
+					var saw3 := 2.0 * fmod(ph3 / TAU, 1.0) - 1.0
+					var bp_fc := lerpf(1850.0, 760.0, bu) + 340.0 * sin(TAU * 18.0 * bt)
+					var sv_f2 := clampf(TAU * clampf(bp_fc, 600.0, 2200.0) * inv_sr, 0.02, 0.80)
+					sv2_low += sv_f2 * sv2_band
+					var sv_h2 := (wn * 0.85 + pink * 0.65) - sv2_low - 0.55 * sv2_band
+					sv2_band += sv_f2 * sv_h2
+					var roar := (sin(ph1) * 0.72 + saw2 * 0.55 + saw3 * 0.42) * flutter + sv2_band * 1.25
+					val = tanh((roar * sus_env * 1.55 + crack * 1.35))
+				else:
+					var dt_tail := t - 0.84
+					var tu := dt_tail / 0.21
+					var t_env := pow(maxf(0.0, 1.0 - tu), 2.1)
+					var tf := lerpf(198.0, 58.0, tu)
+					ph2 += TAU * tf * inv_sr
+					ph3 += TAU * (tf * 1.51) * inv_sr
+					var sv_f3 := clampf(TAU * lerpf(1100.0, 260.0, tu) * inv_sr, 0.01, 0.75)
+					sv2_low += sv_f3 * sv2_band
+					var sv_h3 := pink - sv2_low - 0.45 * sv2_band
+					sv2_band += sv_f3 * sv_h3
+					val = tanh((sin(ph2) * 0.52 + sin(ph3) * 0.34 + sv2_band * 0.90) * t_env * 1.35) * 0.78
+
+			"beam_laser":
+				# 0.60s: 0.07s magnetic capacitor snap -> ionized high-voltage sear (1600-4200 Hz) -> dry decay.
+				if t < 0.07:
+					var lu := t / 0.07
+					var snap_env := minf(1.0, t / 0.004) * exp(-t * 32.0)
+					ph1 += TAU * lerpf(240.0, 540.0, lu) * inv_sr
+					var sv_f := clampf(TAU * 2800.0 * inv_sr, 0.02, 0.82)
+					sv1_low += sv_f * sv1_band
+					var sv_h := wn - sv1_low - 0.50 * sv1_band
+					sv1_band += sv_f * sv_h
+					val = tanh((sv1_band * 1.25 + sin(ph1) * 0.55) * snap_env * 1.7) * 0.85
+				else:
+					var st := t - 0.07
+					var su := st / 0.53
+					var sear_env := minf(1.0, st / 0.010) * pow(maxf(0.0, 1.0 - su), 1.65)
+					var jitter := 1.0 + 0.14 * sin(TAU * 42.0 * st)
+					ph2 += TAU * 220.0 * inv_sr
+					ph3 += TAU * 440.0 * inv_sr
+					var buzz := tanh((sin(ph2) * 0.75 + sin(ph3) * 0.55) * 2.4)
+					var bp_fc := clampf(lerpf(3800.0, 1750.0, su) * jitter, 1600.0, 4200.0)
+					var sv_f2 := clampf(TAU * bp_fc * inv_sr, 0.04, 0.84)
+					sv2_low += sv_f2 * sv2_band
+					var sv_h2 := (wn * 0.90 + pink * 0.35) - sv2_low - 0.55 * sv2_band
+					sv2_band += sv_f2 * sv_h2
+					val = tanh((sv2_band * 1.35 + buzz * 0.58) * sear_env * 1.5)
+
+			"missile_launch":
+				# 0.56s: Heavy VLS rocket/impeller thruster WHOOSH (72 -> 34 Hz thump + swept 320 -> 1450 -> 260 Hz rush).
+				var env := minf(1.0, t / 0.045) * pow(maxf(0.0, 1.0 - u), 1.45)
+				var sub_f := lerpf(72.0, 34.0, pow(u, 0.65))
+				ph1 += TAU * sub_f * inv_sr
+				var thump_env := minf(1.0, t / 0.012) * exp(-t * 8.5)
+				var bp_fc := lerpf(320.0, 1450.0, u / 0.32) if u < 0.32 else lerpf(1450.0, 260.0, (u - 0.32) / 0.68)
+				var sv_f := clampf(TAU * bp_fc * inv_sr, 0.01, 0.82)
+				sv1_low += sv_f * sv1_band
+				var sv_h := (wn * 0.75 + pink * 0.95) - sv1_low - 0.65 * sv1_band
+				sv1_band += sv_f * sv_h
+				var lp_f := clampf(TAU * lerpf(520.0, 160.0, u) * inv_sr, 0.008, 0.60)
+				sv2_low += lp_f * sv2_band
+				var sv_h2 := pink - sv2_low - 0.85 * sv2_band
+				sv2_band += lp_f * sv_h2
+				val = tanh((sin(ph1) * 0.85 * thump_env + sv1_band * 1.35 * env + sv2_low * 1.45 * env) * 1.35)
+
 			"pod_ignite":
-				var env := minf(1.0, u * 18.0) * pow(1.0 - u, 1.35)
-				var roar_f := lerpf(145.0, 48.0, pow(u, 0.6))
-				phase += TAU * roar_f * inv_sr
-				phase2 += TAU * (roar_f * 2.03) * inv_sr
-				var rip := fmod(u * 4.0, 1.0)
-				var crackle := exp(-rip * 10.0) * (n - lp) * 0.35
-				val = tanh((sin(phase) * 0.65 + sin(phase2) * 0.28 + lp * 1.65 + lp2 * 1.15 + crackle) * env)
+				# 0.78s: 4 micro-staggered rocket whoosh swells + chest-rattling sub-bass ignition roar.
+				var roar_env := minf(1.0, t / 0.055) * pow(maxf(0.0, 1.0 - u), 1.25)
+				var sub_f := lerpf(68.0, 28.0, pow(u, 0.55))
+				ph1 += TAU * sub_f * inv_sr
+				ph2 += TAU * (sub_f * 1.98) * inv_sr
+				var swell := 0.0
+				for st_t in [0.00, 0.09, 0.19, 0.30]:
+					var dt_s := t - float(st_t)
+					if dt_s >= 0.0:
+						swell += minf(1.0, dt_s / 0.025) * exp(-dt_s * 6.5)
+				var bp_fc := clampf(420.0 + swell * 460.0 - u * 220.0, 220.0, 1850.0)
+				var sv_f := clampf(TAU * bp_fc * inv_sr, 0.01, 0.80)
+				sv1_low += sv_f * sv1_band
+				var sv_h := (wn * 0.75 + pink * 1.05) - sv1_low - 0.60 * sv1_band
+				sv1_band += sv_f * sv_h
+				var lp_f := clampf(TAU * lerpf(360.0, 120.0, u) * inv_sr, 0.008, 0.55)
+				sv2_low += lp_f * sv2_band
+				var sv_h2 := pink - sv2_low - 0.90 * sv2_band
+				sv2_band += lp_f * sv_h2
+				val = tanh(((sin(ph1) * 0.95 + sin(ph2) * 0.32) * roar_env + sv1_band * (0.55 + swell * 0.65) + sv2_low * 1.65 * roar_env) * 1.35)
+
+			"pod_roll":
+				# 0.26s: Heavy damped metallic rail thunk (95 -> 48 Hz) + pressurized cold-gas pneumatic hiss.
+				var env := minf(1.0, t / 0.008) * pow(maxf(0.0, 1.0 - u), 1.8)
+				var th_f := lerpf(95.0, 48.0, pow(u, 0.55))
+				ph1 += TAU * th_f * inv_sr
+				var thunk := sin(ph1) * exp(-t * 14.0) * 0.95
+				var rail_clang := (sin(TAU * 215.0 * t) * 0.35 + sin(TAU * 348.0 * t) * 0.22) * exp(-t * 24.0)
+				var sv_f := clampf(TAU * lerpf(1900.0, 820.0, u) * inv_sr, 0.02, 0.80)
+				sv1_low += sv_f * sv1_band
+				var sv_h := wn - sv1_low - 0.65 * sv1_band
+				sv1_band += sv_f * sv_h
+				var hiss := sv1_band * minf(1.0, maxf(0.0, t - 0.025) / 0.02) * exp(-maxf(0.0, t - 0.025) * 9.5) * 0.72
+				val = tanh((thunk + rail_clang + hiss) * (0.45 + 0.55 * env) * 1.35)
+
+			"pd_chatter":
+				# 0.28s: Electric Rotary CIWS Gatling BRRRT! 28 Hz barrel gate + overdriven 650-2400 Hz gunfire + 110 Hz motor whirr.
+				var env := minf(1.0, t / 0.012) * pow(maxf(0.0, 1.0 - u), 0.75)
+				var shot_phase := fmod(t * 28.0, 1.0)
+				var barrel_gate := minf(1.0, shot_phase / 0.08) * exp(-shot_phase * 5.2)
+				ph1 += TAU * 110.0 * inv_sr
+				ph2 += TAU * lerpf(210.0, 95.0, shot_phase) * inv_sr
+				var bp_fc := lerpf(2200.0, 720.0, shot_phase)
+				var sv_f := clampf(TAU * bp_fc * inv_sr, 0.02, 0.82)
+				sv1_low += sv_f * sv1_band
+				var sv_h := (wn * 0.95 + pink * 0.45) - sv1_low - 0.55 * sv1_band
+				sv1_band += sv_f * sv_h
+				var motor := (sin(ph1) * 0.32 + sin(ph1 * 2.0) * 0.14) * 0.55
+				var gunshot := (sv1_band * 1.45 + sin(ph2) * 0.55) * barrel_gate
+				val = tanh((gunshot + motor) * env * 1.65)
+
+			"cm_launch":
+				# 0.22s: Snappy pressurized pneumatic tube whoosh (850 -> 2600 -> 600 Hz noise sweep, zero cartoon chirp).
+				var env := minf(1.0, t / 0.012) * pow(maxf(0.0, 1.0 - u), 1.65)
+				var bp_fc := lerpf(850.0, 2600.0, u / 0.28) if u < 0.28 else lerpf(2600.0, 600.0, (u - 0.28) / 0.72)
+				var sv_f := clampf(TAU * bp_fc * inv_sr, 0.02, 0.82)
+				sv1_low += sv_f * sv1_band
+				var sv_h := (wn * 0.85 + pink * 0.45) - sv1_low - 0.60 * sv1_band
+				sv1_band += sv_f * sv_h
+				ph1 += TAU * lerpf(135.0, 62.0, u) * inv_sr
+				var pop := sin(ph1) * exp(-t * 28.0) * 0.55
+				val = tanh((sv1_band * 1.40 * env + pop) * 1.35)
+
+			"cm_intercept":
+				# 0.28s: Dry high-altitude flak CRACK (sharp impulse burst + tight mid-low shock thud + shrapnel hiss).
+				var crack := wn * exp(-t * 52.0) * 1.25
+				ph1 += TAU * lerpf(145.0, 42.0, pow(u, 0.5)) * inv_sr
+				var thud := sin(ph1) * exp(-t * 20.0) * 0.85
+				var sv_f := clampf(TAU * lerpf(2400.0, 950.0, u) * inv_sr, 0.02, 0.82)
+				sv1_low += sv_f * sv1_band
+				var sv_h := wn - sv1_low - 0.70 * sv1_band
+				sv1_band += sv_f * sv_h
+				var shrapnel := sv1_band * exp(-t * 11.5) * 0.82
+				val = tanh((crack + thud + shrapnel) * 1.45)
+
+			"sidewall_hit":
+				# 0.34s: Deep electromagnetic gravitic shear thrum (75-145 Hz FM growl) + electrical static crackle.
+				var env := minf(1.0, t / 0.010) * pow(maxf(0.0, 1.0 - u), 1.65)
+				var fm := sin(TAU * 38.0 * t) * 34.0
+				var carrier_f := clampf(lerpf(142.0, 76.0, u) + fm, 55.0, 195.0)
+				ph1 += TAU * carrier_f * inv_sr
+				ph2 += TAU * (carrier_f * 1.52) * inv_sr
+				var sv_f := clampf(TAU * 3200.0 * inv_sr, 0.04, 0.84)
+				sv1_low += sv_f * sv1_band
+				var sv_h := wn - sv1_low - 0.65 * sv1_band
+				sv1_band += sv_f * sv_h
+				var spark_gate := 1.0 if absf(sin(TAU * 53.0 * t + sin(TAU * 19.0 * t))) > 0.72 else 0.18
+				var static_crackle := sv_h * spark_gate * exp(-t * 8.5) * 0.65
+				val = tanh(((sin(ph1) * 0.78 + sin(ph2) * 0.40) * env + static_crackle) * 1.55)
+
+			"hull_impact":
+				# 0.46s: Armor breach concussive thump (88 -> 26 Hz) + overdriven steel crunch (240-700 Hz) + debris rattle.
+				var env := minf(1.0, t / 0.006) * pow(maxf(0.0, 1.0 - u), 1.65)
+				var sub_f := lerpf(88.0, 26.0, pow(u, 0.45))
+				ph1 += TAU * sub_f * inv_sr
+				var breach_hit := wn * exp(-t * 44.0) * 0.90
+				var sv_f := clampf(TAU * lerpf(680.0, 240.0, u) * inv_sr, 0.01, 0.75)
+				sv1_low += sv_f * sv1_band
+				var sv_h := (wn * 0.70 + pink * 1.00) - sv1_low - 0.50 * sv1_band
+				sv1_band += sv_f * sv_h
+				var rattle_gate := exp(-maxf(0.0, t - 0.05) * 11.0) * (0.45 + 0.55 * absf(sin(TAU * 31.0 * t)))
+				var metal := (sin(TAU * 312.0 * t) * 0.25 + sin(TAU * 487.0 * t) * 0.18 + sin(TAU * 695.0 * t) * 0.12) * rattle_gate
+				val = tanh((sin(ph1) * 0.95 * exp(-t * 7.5) + sv1_band * 1.45 * env + breach_hit + metal) * 1.45)
+
+			"ship_breakup":
+				# 0.88s: Twisting hull-steel groans (58 -> 28 Hz) + 2 staggered bulkhead snaps + escaping air rush.
+				var env := minf(1.0, t / 0.030) * pow(maxf(0.0, 1.0 - u), 1.15)
+				var groan_f := lerpf(58.0, 28.0, u) + 5.5 * sin(TAU * 6.5 * t)
+				ph1 += TAU * groan_f * inv_sr
+				ph2 += TAU * (groan_f * 2.41) * inv_sr
+				ph3 += TAU * (groan_f * 3.83) * inv_sr
+				var saw_g := 2.0 * fmod(ph1 / TAU, 1.0) - 1.0
+				var groan := tanh((saw_g * 0.65 + sin(ph2) * 0.42 + sin(ph3) * 0.24) * 2.0) * env
+				var snap1 := exp(-absf(u - 0.22) * 55.0) * (wn * 1.05 + sin(TAU * 165.0 * t) * 0.6)
+				var snap2 := exp(-absf(u - 0.56) * 48.0) * (wn * 0.95 + sin(TAU * 128.0 * t) * 0.55)
+				var sv_f := clampf(TAU * lerpf(1700.0, 620.0, u) * inv_sr, 0.02, 0.80)
+				sv1_low += sv_f * sv1_band
+				var sv_h := wn - sv1_low - 0.65 * sv1_band
+				sv1_band += sv_f * sv_h
+				var air_rush := sv1_band * minf(1.0, maxf(0.0, u - 0.20) * 5.0) * (1.0 - u) * 0.85
+				val = tanh((groan * 0.88 + snap1 * 1.15 + snap2 * 1.05 + air_rush + pink * 0.65 * env) * 1.30)
+
+			"ship_explode":
+				# 1.35s: Sharp flash crack -> colossal sub-bass pressure wave (52 -> 18 Hz) -> rolling shockwave thunder.
+				var env := minf(1.0, t / 0.008) * pow(maxf(0.0, 1.0 - u), 1.35)
+				var flash_crack := (wn * 1.15 + pink * 0.85) * exp(-t * 36.0)
+				var sub_f := lerpf(52.0, 18.0, pow(u, 0.45))
+				ph1 += TAU * sub_f * inv_sr
+				var pressure := sin(ph1) * minf(1.0, t / 0.018) * pow(maxf(0.0, 1.0 - u), 1.10) * 1.15
+				var lp_fc := lerpf(1650.0, 155.0, pow(u, 0.58))
+				var sv_f := clampf(TAU * lp_fc * inv_sr, 0.006, 0.78)
+				sv1_low += sv_f * sv1_band
+				var sv_h := (pink * 1.35 + wn * 0.65) - sv1_low - 0.78 * sv1_band
+				sv1_band += sv_f * sv_h
+				var rumble_mod := 0.80 + 0.20 * sin(TAU * 9.5 * t)
+				val = tanh((flash_crack * 1.20 + pressure + sv1_low * 1.85 * env * rumble_mod) * 1.35)
+
+			"ecm_hum":
+				# 0.42s: Serious military EW static/jamming wash (450-1600 Hz LFO swept) + 92 Hz transformer hum.
+				var env := sin(PI * u) * pow(maxf(0.0, 1.0 - u), 0.45)
+				ph1 += TAU * 92.0 * inv_sr
+				var bp_fc := 950.0 + 520.0 * sin(TAU * 14.0 * t)
+				var sv_f := clampf(TAU * bp_fc * inv_sr, 0.02, 0.80)
+				sv1_low += sv_f * sv1_band
+				var sv_h := (wn * 0.80 + pink * 0.55) - sv1_low - 0.50 * sv1_band
+				sv1_band += sv_f * sv_h
+				var buzz := tanh((sin(ph1) * 0.65 + sin(ph1 * 3.0) * 0.25) * 1.8)
+				val = (sv1_band * 1.15 + buzz * 0.48) * env
+
+			"ew_burst":
+				# 0.58s: Heavy EM pulse thump (110 -> 28 Hz) + ring-modulated broadband jamming wash + discharge crackle.
+				var env := minf(1.0, t / 0.010) * pow(maxf(0.0, 1.0 - u), 1.40)
+				var emp_f := lerpf(110.0, 28.0, pow(u, 0.45))
+				ph1 += TAU * emp_f * inv_sr
+				var thump := sin(ph1) * exp(-t * 9.0) * 0.95
+				var bp_fc := lerpf(2400.0, 340.0, pow(u, 0.6))
+				var sv_f := clampf(TAU * bp_fc * inv_sr, 0.01, 0.82)
+				sv1_low += sv_f * sv1_band
+				var sv_h := (wn * 0.90 + pink * 0.60) - sv1_low - 0.55 * sv1_band
+				sv1_band += sv_f * sv_h
+				var ring := 0.55 + 0.45 * sin(TAU * 36.0 * t)
+				val = tanh((thump + sv1_band * 1.35 * ring * env) * 1.45)
+
+			"sensor_ping":
+				# 0.55s: Authentic damped naval CIC sonar-style active gravitic ping (780 Hz + metallic harmonic ring).
+				var env := minf(1.0, t / 0.006) * exp(-t * 6.4)
+				var body := sin(TAU * 780.0 * t) * 0.72 + sin(TAU * 1560.0 * t) * 0.18 + sin(TAU * 2340.0 * t) * 0.06
+				var click := wn * exp(-t * 140.0) * 0.14
+				val = body * env + click
+
+			"ui_commit":
+				# 0.12s: Dry, crisp mechanical military CIC console relay switch clack (ZERO musical chime!).
+				var click_env := minf(1.0, t / 0.0015) * exp(-t * 155.0)
+				var sv_f := clampf(TAU * 1950.0 * inv_sr, 0.04, 0.80)
+				sv1_low += sv_f * sv1_band
+				var sv_h := wn - sv1_low - 0.55 * sv1_band
+				sv1_band += sv_f * sv_h
+				ph1 += TAU * lerpf(165.0, 72.0, minf(1.0, t / 0.06)) * inv_sr
+				var relay_thud := sin(ph1) * exp(-t * 48.0) * 0.68
+				var latch2 := exp(-absf(t - 0.036) * 210.0) * sv1_band * 0.48
+				val = tanh((sv1_band * 1.35 * click_env + relay_thud + latch2) * 1.35)
+
+			"qship_unmask":
+				# 0.48s: Heavy hydraulic hull-plate jettison CLANG + weapon bay clank + weapons capacitor rumble!
+				var env := minf(1.0, t / 0.006) * pow(maxf(0.0, 1.0 - u), 0.85)
+				# 0.00s explosive shear bolts + massive steel bulkhead plate drop
+				var bolt_pop := wn * exp(-t * 58.0) * 0.95
+				ph1 += TAU * lerpf(98.0, 42.0, minf(1.0, t / 0.18)) * inv_sr
+				var plate_sub := sin(ph1) * exp(-t * 13.0) * 0.90
+				var clang_env := exp(-t * 14.5)
+				var clang := (sin(TAU * 195.0 * t) * 0.45 + sin(TAU * 312.0 * t) * 0.36 + sin(TAU * 487.0 * t) * 0.28 + sin(TAU * 742.0 * t) * 0.18) * clang_env
+				# Secondary weapon bay lock clank at t = 0.16s
+				var clank_t := maxf(0.0, t - 0.16)
+				var clank_env := (1.0 if t >= 0.16 else 0.0) * exp(-clank_t * 26.0)
+				var clank := (sin(TAU * 268.0 * clank_t) * 0.42 + sin(TAU * 435.0 * clank_t) * 0.30 + wn * 0.45 * exp(-clank_t * 60.0)) * clank_env
+				# Rising weapons capacitor power-up rumble (0.12-0.48s)
+				var cap_u := clampf((t - 0.10) / 0.38, 0.0, 1.0)
+				var cap_env := (1.0 if t >= 0.10 else 0.0) * sin(PI * cap_u) * 0.85
+				ph4 += TAU * lerpf(62.0, 152.0, cap_u) * inv_sr
+				var cap_saw := 2.0 * fmod(ph4 / TAU, 1.0) - 1.0
+				var sv_f := clampf(TAU * lerpf(280.0, 1100.0, cap_u) * inv_sr, 0.01, 0.78)
+				sv2_low += sv_f * sv2_band
+				var sv_h2 := (cap_saw * 0.70 + pink * 0.55) - sv2_low - 0.50 * sv2_band
+				sv2_band += sv_f * sv_h2
+				var cap_rumble := (sin(ph4) * 0.62 + sv2_band * 0.78) * cap_env
+				val = tanh((bolt_pop + plate_sub + clang * 1.15 + clank * 0.95 + cap_rumble) * (0.45 + 0.55 * env) * 1.40)
+
 		buf[i] = val
-	# Peak-normalize cleanly to 0.80 so every clip sits comfortably below clipping.
+
+	# Subtle early-reflection comb delay for acoustic weight on capital weapons, hull impacts, explosions & bulkheads.
+	match kind:
+		"beam_graser":
+			_apply_early_reflections(buf, 18.0, 0.22, 37.0, 0.14)
+		"ship_explode":
+			_apply_early_reflections(buf, 29.0, 0.28, 58.0, 0.18)
+		"ship_breakup", "hull_impact", "qship_unmask":
+			_apply_early_reflections(buf, 16.0, 0.22, 31.0, 0.13)
+		"sensor_ping":
+			_apply_early_reflections(buf, 42.0, 0.18, 86.0, 0.09)
+
+	# Peak-normalize cleanly to 0.84 so every clip hits hard without digital clipping.
 	var peak := 0.001
 	for s in buf:
 		peak = maxf(peak, absf(s))
-	var norm := 0.80 / peak
+	var norm := 0.84 / peak
 	var pcm := PackedByteArray()
 	pcm.resize(total * 2)
 	for i in range(total):

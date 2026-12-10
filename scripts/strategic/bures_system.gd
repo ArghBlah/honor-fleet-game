@@ -111,6 +111,7 @@ static func default_bures_dict(faction_id: String) -> Dictionary:
 	return {
 		"rd_budget_pct": 15.0,
 		"stalled": false,
+		"stalled_austerity": false,
 		"alloc": alloc,
 		"locks": locks,
 		"levels": levels,
@@ -125,6 +126,7 @@ static func ensure_empire_bures(emp: Dictionary, faction_id: String) -> Dictiona
 	var br: Dictionary = emp["bures"]
 	br["rd_budget_pct"] = clampf(float(br.get("rd_budget_pct", 15.0)), MIN_RD_BUDGET_PCT, MAX_RD_BUDGET_PCT)
 	br["stalled"] = bool(br.get("stalled", false))
+	br["stalled_austerity"] = bool(br.get("stalled_austerity", false))
 	if not br.has("alloc") or typeof(br["alloc"]) != TYPE_DICTIONARY:
 		br["alloc"] = {}
 	if not br.has("locks") or typeof(br["locks"]) != TYPE_DICTIONARY:
@@ -311,19 +313,27 @@ static func monthly_tick(state) -> void:
 				active_pct += maxf(0.0, float(alloc[f_a]))
 		var m_cost := monthly_rd_cost(emp, fid)
 		var eff_cost := m_cost * (active_pct / 100.0)
+		var in_austerity := float(emp.get("debt_cr", 0.0)) > 0.01 and int(emp.get("debt_months", 0)) >= 4
 		var funded := false
-		if eff_cost <= 0.05:
-			br["stalled"] = false
+		if in_austerity:
+			if not bool(br.get("stalled_austerity", false)) and fid == state.player_faction:
+				state.add_log("BuRes AUSTERITY PAUSE: Emergency Austerity halted R&D laboratories until Imperial War Debt is cleared!", "alert")
+			br["stalled"] = true
+			br["stalled_austerity"] = true
 		else:
-			var treas := float(emp.get("treasury", 0.0))
-			if treas < eff_cost:
-				if not bool(br.get("stalled", false)) and fid == state.player_faction:
-					state.add_log("BuRes ALERT: Insufficient Treasury (%d Cr) to fund monthly R&D (%d Cr). Labs stalled!" % [roundi(treas), roundi(eff_cost)], "alert")
-				br["stalled"] = true
-			else:
+			br["stalled_austerity"] = false
+			if eff_cost <= 0.05:
 				br["stalled"] = false
-				emp["treasury"] = maxf(0.0, treas - eff_cost)
-				funded = true
+			else:
+				var treas := float(emp.get("treasury", 0.0))
+				if treas < eff_cost:
+					if not bool(br.get("stalled", false)) and fid == state.player_faction:
+						state.add_log("BuRes ALERT: Insufficient Treasury (%d Cr) to fund monthly R&D (%d Cr). Labs stalled!" % [roundi(treas), roundi(eff_cost)], "alert")
+					br["stalled"] = true
+				else:
+					br["stalled"] = false
+					emp["treasury"] = maxf(0.0, treas - eff_cost)
+					funded = true
 		if not bool(br["stalled"]):
 			var rp_mult := 1.12 if fid == "manticore" else (1.05 if fid == "andermani" else 1.0)
 			var boons: Dictionary = MinorPolitiesType.boons_for(state, fid)

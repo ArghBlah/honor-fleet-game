@@ -89,17 +89,17 @@ Working with the owner
 
 ## 1. Status
 
-- Latest build: 120 (The Pod-Layer / Podnought Era + Minor Polity Physical Convoy Quest Fulfillment Fix — BuRes Missiles Lv 3 Pod-Layer unlock, ShipDesigner DD(P)..SD(P) hulls with spine 'pod' hit-grid bays, pure tactical PodOps pod-rolling visual animation [ejection puffs, spread/orientation, simultaneous multi-wave ignition flash & launch streaks, spent casings], stealthy shootable drifting pods, salvo-style Pod programming UI, Quick Tactical 'The Podnought Revolution' scenario [Medusa SD(P) & Roland DD(P)], plus physical BuLog convoys fulfilling Minor Polity Spares/Missiles quests on arrival; verified headlessly at 506/506 + 15/15 + 26/26, not yet run visually in Godot). `BUILD_LABEL` in playtest.gd reads 120.
+- Latest build: 121 (44.1 kHz FreeSpace 2-Inspired War Audio Overhaul + Settings Volume/Audition Controls, Q-Ships [HMS Wayfarer AMC, Star Map Merchant Transponder Pirate Lure, Tactical UNMASK Surprise Alpha-Strike & 'The Wayfarer Trap' Scenario], and 3-Stage Escalating Fiscal Crisis [Imperial Debt -> Emergency Austerity -> Fleet Decay & Crew Desertion] + Ship Mothballing & Scrapping; verified headlessly at 529/529 + 15/15 + 26/26, not yet run visually in Godot). `BUILD_LABEL` in playtest.gd reads 121.
 - Agreed Upcoming Roadmap & Owner Ideas (recorded 2026-12-09):
   1. **Star System Conquest, Orbital Blockades & Campaign Victory Conditions** — **BUILT in Build 118!**
   2. **Neutral Third Parties / Minor Polities (Grayson, Erewhon, Torch, Zanzibar, Alizon, Trevor's Star) — City-State System** — **BUILT in Build 119!** (Physical BuLog convoy delivery quest completion fixed in **Build 120!**)
   3. **Pod-Layer / Podnought Era** — **BUILT in Build 120!**
-  4. **Q-Ships (Disguised Raiders/Anti-Pirate Traps)** (next up): buildable warships disguised as civilian transports that lure pirates/raiders into closing to board before unmasking and alpha-striking at point-blank range.
-  5. **Budget Overspending & Fiscal Deficit Consequences** (owner note 2026-12-09 — discuss design before coding!): what happens when an empire overspends its naval budget / runs a deficit.
-  6. **Fleet Reorganization** (split, merge, and transfer ships between orbiting fleets), **Flag Officers / Fleet Admirals**, **Ship Mothballing & Prize Salvage/Scrapping**, **Star Map Visual Atmosphere**, and **Tactical QoL** (pre-battle auto-save, formation presets, Naval History ledger — lower priority).
+  4. **Q-Ships (Disguised Raiders/Anti-Pirate Traps)** — **BUILT in Build 121!**
+  5. **Budget Overspending & 3-Stage Escalating Fiscal Crisis + Ship Mothballing & Scrapping** — **BUILT in Build 121!**
+  6. **Next Up:** **Fleet Reorganization** (split, merge, and transfer ships between orbiting fleets), **Flag Officers / Fleet Admirals** (promote veteran/Rare COs to fleet-wide commands), **Star Map Visual Atmosphere** (animated trade lane blips & system nebula/halo variety), and **Tactical QoL** (pre-battle auto-save, formation presets, Naval History ledger — lower priority).
 - Next on the owner's 2026-12-06 list: item 6, Engage orders (right-click an enemy, the captain chooses how to attack), then linked salvos and the surrender rework.
 - Scenario: chosen on the deployment screen, 1-12 ships per side (default Falcon + Apollo vs Chanson, 200 hexes).
-- playtest.gd is ~15,801 lines (15,801 at Build 120; 15,556 at Build 119; 15,213 at Build 117; 14,858 at Build 116; 14,858 at Build 115; 14,804 at Build 114; 14,804 at Build 113; 14,804 at Build 112; 14,784 at Build 111; 14,751 at Build 110; 14,696 at Build 109; 14,522 at Build 108; 14,327 at Build 107; 14,329 at Build 106; 14,254 at Build 105; 14,182 at Build 104; 14,129 at Build 103; 14,011 at Build 102; 13,939 at Build 101; 13,842 at Build 100; 13,707 at Build 99; 13,392 at Build 98; 13,357 at Build 97; 13,050 at Build 96; 12,799 at Build 95; 12,477 at Build 94; 12,320 at Build 93; 11,983 at Build 92; 11,946 at Build 91; 11,862 at Build 90; 11,768 at Build 89; 11,404 at Build 88; 11,155 at Build 82; 10,935 at Build 81; 10,639 at Build 80; 11,661 at Build 79; 11,474 at Build 78; 11,375 at Build 77; 11,137 at Build 76; 10,545 at Build 75; 10,317 at Build 74; 9,167 at Build 64). Owner (2026-12-07): consolidate playtest.gd at a later date; features first for now. Extracted so far:
+- playtest.gd is ~15,988 lines (15,988 at Build 121; 15,801 at Build 120; 15,556 at Build 119; 15,213 at Build 117; 14,858 at Build 116; 14,858 at Build 115; 14,804 at Build 114; 14,804 at Build 113; 14,804 at Build 112; 14,784 at Build 111; 14,751 at Build 110; 14,696 at Build 109; 14,522 at Build 108; 14,327 at Build 107; 14,329 at Build 106; 14,254 at Build 105; 14,182 at Build 104; 14,129 at Build 103; 14,011 at Build 102; 13,939 at Build 101; 13,842 at Build 100; 13,707 at Build 99; 13,392 at Build 98; 13,357 at Build 97; 13,050 at Build 96; 12,799 at Build 95; 12,477 at Build 94; 12,320 at Build 93; 11,983 at Build 92; 11,946 at Build 91; 11,862 at Build 90; 11,768 at Build 89; 11,404 at Build 88; 11,155 at Build 82; 10,935 at Build 81; 10,639 at Build 80; 11,661 at Build 79; 11,474 at Build 78; 11,375 at Build 77; 11,137 at Build 76; 10,545 at Build 75; 10,317 at Build 74; 9,167 at Build 64). Owner (2026-12-07): consolidate playtest.gd at a later date; features first for now. Extracted so far:
   Build 89: combat/stealth (rules only);
   Build 80 (host-reference modules, see "Build 80" below): combat/boarding_ops, strike_ops, ship_menu_ops, enemy_fire_ops, engineering_ops;
   combat/boarding (Build 76, rules only), combat/cm_planner and combat/ship_explosion (Build 70), ui/ship_silhouette (Build 69), combat/fire_distribution (Build 68), ui/command_icons (Build 67), combat/silent_running (Build 65),
@@ -124,6 +124,52 @@ Working with the owner
   on the battle log to pin it down.
 
 ### Build history since the notes were consolidated
+
+- Build 121 (44.1 kHz FreeSpace 2-Inspired War Audio Overhaul, Q-Ships [HMS Wayfarer] & 3-Stage
+  Escalating Fiscal Crisis + Ship Mothballing & Scrapping; 2026-12-09; verified headlessly, not yet
+  run visually in Godot):
+  - **Track A — Gritty Military War Audio Overhaul (`TacticalAudio` 2.0)** (`scripts/audio/tactical_audio.gd`,
+    `scripts/ui/game_settings.gd`, `scripts/ui/settings_overlay.gd`):
+    - Upgraded synthesis engine to `44,100 Hz` 16-bit PCM with 2-pole Chamberlin SVF filters, 3-pole
+      pink noise, `tanh` overdrive, and early-reflection comb delay across all 17 clips (added
+	  `"qship_unmask"`): FreeSpace 2–style charge-crack-roar `beam_graser` (`1.05s`) & ionized sear
+      `beam_laser`, swept bandpass thruster whooshes (`missile_launch`, `pod_ignite`, `cm_launch`),
+      `28 Hz` rotary CIWS electric gatling BRRRT (`pd_chatter`), dry flak cracks (`cm_intercept`),
+      concussive sub-bass impacts/breakups/explosions, and dry military CIC switch (`ui_commit`).
+    - Added persisted `sfx_volume` (`0–100%`) in `GameSettings` and a **Combat Audio Volume** slider +
+      4 **Audition Sound Test** buttons (`Graser Beam`, `Missile Whoosh`, `PD Gatling`, `Core Explosion`)
+      inside `SettingsOverlay`.
+  - **Track B — Q-Ships (*HMS Wayfarer* AMC — Disguised Anti-Pirate Traps)** (`scripts/combat/qship_ops.gd`,
+    `data/rmn/wayfarer_q_pilot.json`, `scripts/scenarios/scenario_data.gd`, `scripts/ui/vector_vfx.gd`,
+    `scripts/ui/ship_card.gd`, `scripts/playtest.gd`, `scripts/strategic/buships_system.gd`,
+    `scripts/strategic/strategic_state.gd`, `scripts/strategic/bulog_system.gd`,
+    `scripts/strategic/strategic_map_ui.gd`):
+    - Added buildable `wayfarer_q` (`240 Cr / 52 Spr / 165d` at Tier 1+ shipyards) with Star Map
+      **Merchant Transponder Disguise** toggle (`Q-MERCH` amber diamond badge), suppressing perceived
+      power (`5.0`) so nearby Pirate AI raiders actively divert to intercept it!
+    - Built pure `QShipOps` module: disguised Q-Ships appear as boxy merchant freighters (`[MERCH]`),
+      luring enemy raiders into rushing inside `<= 14` hexes to board; clicking **`UNMASK Q-SHIP!`**
+	  (or opening fire) jettisons hull plates (`spawn_qship_unmask_flash` + `"qship_unmask"` SFX) and
+      triggers **1 cycle of Surprise Alpha-Strike** (`-2` MQL, `+25%` missile/beam shock, enemy stamina
+      shock within 40 hexes), while enemies closing within `<= 8` hexes auto-spot the disguise.
+	- Added 12th Quick Tactical showcase scenario **"The Wayfarer Trap (Q-Ship Ambush)"**.
+  - **Track C — 3-Stage Escalating Fiscal Crisis + Ship Mothballing & Scrapping**
+    (`scripts/strategic/budget_ledger.gd`, `scripts/strategic/buships_system.gd`,
+    `scripts/strategic/bures_system.gd`, `scripts/strategic/strategic_state.gd`,
+    `scripts/strategic/ui/budget_panel.gd`, `scripts/strategic/ui/ship_dossier_modal.gd`,
+    `scripts/strategic/strategic_map_ui.gd`):
+    - Year-end shortfalls roll into **Imperial Debt** (`debt_cr`, `10%` annual interest) escalating
+      across 3 monthly stages: **Stage 1: Imperial Debt** (Months 1–3, `-0.5%` Approval/mo grace
+      window), **Stage 2: Emergency Austerity** (Months 4–6, `-1.2%` Approval/mo, BuRes R&D paused,
+      new shipyard keels frozen), and **Stage 3: Fleet Decay & Desertion** (Months 7+, `-2.0%`
+      Approval/mo, active non-mothballed ships decay `-4%` hull & `-5%` crew/mo until solvency is
+      restored via **Pay Down Debt** or annual surplus!).
+    - Added **Mothball Ship** (`-65%` annual upkeep, returns crew to pool, blocks movement, spared
+      from Stage 3 decay), **Reactivate Ship** (`15d` workup), and two-click **Scrap Hull** (`40% Cr`,
+      `35% Spares`, surviving crew, officers & ordnance recovered) inside `ShipDossierModal`, plus a
+      **Fiscal Health & Imperial Debt** banner in `BudgetPanel` and crimson `DEBT` top-bar indicator.
+  - **Tests**: added 21 targeted Build 121 regression assertions (`headless_tests.gd` 529/529,
+    `fire_distribution_tests.gd` 15/15, `silent_running_tests.gd` 26/26, `--check-only` 0 errors).
 
 - Build 120 (The Pod-Layer / Podnought Era & Minor Polity Physical Convoy Quest Delivery Fix;
   2026-12-09; verified headlessly, not yet run visually in Godot):

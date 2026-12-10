@@ -1,0 +1,195 @@
+{
+  "class_id": "wayfarer_q",
+  "name": "Wayfarer",
+  "navy": "RMN",
+  "type": "AMC",
+  "q_ship": true,
+  "q_disguise_name": "MV Wayfarer",
+  "source": "Honorverse Q-Ship (Build 121): HMS Wayfarer Auxiliary Merchant Cruiser, converted heavy freighter hull (Honor Among Enemies, 1911 PD)",
+  "mass_tons": 1450000,
+  "point_value": 115,
+  "hull_boxes": 210,
+  "sidewall_port": -3,
+  "sidewall_stbd": -3,
+  "boarding_craft": 6,
+  "strategic_endurance_weeks": 36,
+  "crew": {
+    "total": 620,
+    "officers": 46,
+    "enlisted": 334,
+    "marines": 240
+  },
+  "range_bands": [
+    {
+      "band": 1,
+      "range": "0-1",
+      "min": 0,
+      "max": 1,
+      "base_mql": 6,
+      "salvos": ["early", "middle", "late"]
+    },
+    {
+      "band": 2,
+      "range": "2-4",
+      "min": 2,
+      "max": 4,
+      "base_mql": 4,
+      "salvos": ["early", "middle", "late"]
+    },
+    {
+      "band": 3,
+      "range": "5-6",
+      "min": 5,
+      "max": 6,
+      "base_mql": 5,
+      "salvos": ["early", "middle", "late"]
+    },
+    {
+      "band": 4,
+      "range": "7-10",
+      "min": 7,
+      "max": 10,
+      "base_mql": 6,
+      "salvos": ["middle", "late"]
+    },
+    {
+      "band": 5,
+      "range": "11-14",
+      "min": 11,
+      "max": 14,
+      "base_mql": 7,
+      "salvos": ["middle", "late"]
+    },
+    {
+      "band": 6,
+      "range": "15-19",
+      "min": 15,
+      "max": 19,
+      "base_mql": 8,
+      "salvos": ["middle", "late"]
+    },
+    {
+      "band": 7,
+      "range": "20-24",
+      "min": 20,
+      "max": 24,
+      "base_mql": 9,
+      "salvos": ["late"]
+    },
+    {
+      "band": 8,
+      "range": "25-29",
+      "min": 25,
+      "max": 29,
+      "base_mql": 10,
+      "salvos": ["late"]
+    }
+  ],
+  "mounts": {
+    "forward_hammerhead": {
+      "missile_launchers": 0,
+      "lasers": 0,
+      "fire_control_track": [0, 2, 4],
+      "cm_track": [1],
+      "pd_track": [2, 1]
+    },
+    "aft_hammerhead": {
+      "missile_launchers": 0,
+      "lasers": 0,
+      "fire_control_track": [0, 2, 4],
+      "cm_track": [1],
+      "pd_track": [2, 1]
+    },
+    "port_broadside": {
+      "missile_launchers": 6,
+      "lasers": 4,
+      "grasers": 2,
+      "fire_control_track": [0, 0, 1, 2, 3],
+      "magazine": {
+        "missile_size": 7,
+        "dots": 22,
+        "missile_boxes": [6, 5, 4, 3, 2, 1]
+      },
+      "laser_damage": "10/7/5L",
+      "laser_boxes": [4, 3, 2, 1],
+      "graser_damage": "12/8/4G",
+      "graser_boxes": [2, 1],
+      "cm_track": [2, 1],
+      "pd_track": [3, 2, 2, 1],
+      "decoys": [3, 3, 3, 3, 3, 3]
+    },
+    "starboard_broadside": {
+      "missile_launchers": 6,
+      "lasers": 4,
+      "grasers": 2,
+      "fire_control_track": [0, 0, 1, 2, 3],
+      "magazine": {
+        "missile_size": 7,
+        "dots": 22,
+        "missile_boxes": [6, 5, 4, 3, 2, 1]
+      },
+      "laser_damage": "10/7/5L",
+      "laser_boxes": [4, 3, 2, 1],
+      "graser_damage": "12/8/4G",
+      "graser_boxes": [2, 1],
+      "cm_track": [2, 1],
+      "pd_track": [3, 2, 2, 1],
+      "decoys": [3, 3, 3, 3, 3, 3]
+    }
+  },
+  "defenses_ship": {
+    "ecm_track": [3, 2, 1, 0]
+  },
+  "command": {
+    "bridge": [0, -1, -2]
+  },
+  "movement": {
+    "pivot": {
+      "track": [4, 3, 2, 1],
+      "second_row": [3, 4, 6, 12]
+    },
+    "roll": {
+      "track": [4, 3, 2, 1]
+    },
+    "forward_impeller": {
+      "boxes": 5,
+      "W_marker": true
+    },
+    "aft_impeller": {
+      "boxes": 5,
+      "W_marker": true
+    },
+    "max_thrust_track": [3, 3, 3, 2, 2, 2, 2, 1, 1, 1]
+  },
+  "internals": {
+    "structural_integrity": [0, "C", "C", 4, 5, 6, 7, 8, 9, 10],
+    "hyper_generator": 1,
+    "life_support": 1,
+    "communications": 1,
+    "bridge": [0, -1, -2]
+  },
+  "hit_location": {
+    "scale": 5,
+    "core_armor": 1,
+    "sidewall": [-3, -2, -1, 0, 1, 2, 3],
+    "bow_armor": 1,
+    "stern_armor": 1,
+    "rows": [
+      {"roll": "2-3", "cells": ["sdwl", "fcon", "M", "L", "G", "L", "M", "fcon", "sdwl"]},
+      {"roll": "4-5", "cells": ["dcy", "PD", "CM", "M", "hull", "L", "G", "L", "hull", "M", "CM", "PD", "dcy"]},
+      {"roll": "6-7", "cells": ["hull", "mag", "fwd", "hull", "PD", "ECM", "hull", "M", "L", "hull", "L", "M", "hull", "ECM", "PD", "hull", "aft", "mag", "hull"]},
+      {"roll": "8", "cells": ["PD", "hull", "hull", "fwd", "hull", "hull", "L", "hull", "hull", "hull", "hull", "hull", "L", "hull", "hull", "aft", "hull", "hull", "PD"]},
+      {"roll": "9-10", "cells": ["CM", "hull", "piv", "rol", "SI", "hull", "brg", "hull", "SI", "hull", "SI", "hull", "brg", "hull", "SI", "rol", "piv", "hull", "CM"]},
+      {"roll": "11", "cells": ["hull", "hull", "2fwd", "SI", "com", "lif", "SI", "CIC", "hull", "hyp", "hull", "CIC", "SI", "lif", "com", "SI", "2aft", "hull", "hull"]},
+      {"roll": "12-13", "cells": ["PD", "hull", "piv", "rol", "SI", "hull", "brg", "hull", "SI", "hull", "SI", "hull", "brg", "hull", "SI", "rol", "piv", "hull", "PD"]},
+      {"roll": "14", "cells": ["hull", "hull", "hull", "fwd", "hull", "hull", "G", "hull", "hull", "hull", "hull", "hull", "G", "hull", "hull", "aft", "hull", "hull", "hull"]},
+      {"roll": "15-16", "cells": ["hull", "mag", "fwd", "hull", "PD", "ECM", "hull", "M", "L", "hull", "L", "M", "hull", "ECM", "PD", "hull", "aft", "mag", "hull"]},
+      {"roll": "17-18", "cells": ["dcy", "PD", "CM", "M", "hull", "L", "G", "L", "hull", "M", "CM", "PD", "dcy"]},
+      {"roll": "19-20", "cells": ["sdwl", "fcon", "M", "L", "G", "L", "M", "fcon", "sdwl"]}
+    ]
+  },
+  "magazines_total": {
+    "anti_ship_missiles": 260,
+    "countermissiles": 1200
+  }
+}

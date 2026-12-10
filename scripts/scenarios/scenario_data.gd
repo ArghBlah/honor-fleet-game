@@ -473,6 +473,32 @@ static func builtin_scenarios() -> Array:
 			},
 			"optional_objectives": [],
 		},
+		{
+			"id": "wayfarer_trap",
+			"name": "The Wayfarer Trap (Q-Ship Ambush)",
+			"description": "HMS Wayfarer patrols Silesian trade lanes disguised as lone merchant freighter MV Wayfarer. Three Silesian Pirate Raiders (a Liberator CL and two Gryf escorts) close in from 95 hexes expecting an easy prize — hold your disguise until they charge into close range, then UNMASK for a devastating Surprise Alpha-Strike!",
+			"builtin": true,
+			"stakes": "ordinary",
+			"hidden_enemies": false,
+			"friendly_fleet": ["wayfarer_q"],
+			"hostile_fleet": ["liberator", "gryf", "gryf"],
+			"ship_overrides": {"friendly": [], "hostile": []},
+			"zones": [
+				{"id": "fz1", "side": "friendly", "name": "Q-Ship Trade Lane", "facing_deg": 0.0, "rect": {"x": -65.0, "y": -25.0, "w": 35.0, "h": 50.0}},
+				{"id": "hz1", "side": "hostile", "name": "Silesian Raider Pack", "facing_deg": 180.0, "rect": {"x": 30.0, "y": -35.0, "w": 35.0, "h": 70.0}},
+			],
+			"reinforcements": [],
+			"terrain": [
+				{"id": "ast_wt1", "kind": "asteroid", "name": "Silesian Drift Shoal", "shape": "ellipse", "density": "light", "pos": {"x": 0.0, "y": -68.0}, "radius": 34.0, "radius_x": 48.0, "radius_y": 18.0, "rotation_deg": -12.0},
+			],
+			"traders": [],
+			"crippled_ships": [],
+			"primary_objective": {
+				"kind": "defeat_enemies", "target_id": "", "turns_needed": 1, "commander_id": "",
+				"label": "Defeat all Silesian pirate raiders",
+			},
+			"optional_objectives": [],
+		},
 	]
 
 

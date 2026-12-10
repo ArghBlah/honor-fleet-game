@@ -4,20 +4,28 @@ class_name SettingsOverlay
 extends Control
 
 const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
+const TacticalAudioType = preload("res://scripts/audio/tactical_audio.gd")
 
 signal scale_changed(new_scale: float)
+signal sfx_volume_changed(new_vol: float)
 signal closed()
 
 static var _open_count := 0
 
 var updating_ui := false
 var _dragging_slider := false
+var _dragging_sfx_slider := false
 var _dirty_save := false
 var _counted_open := false
 var scale_slider: HSlider
 var pct_lbl: Label
 var preset_btns: Dictionary = {}
 var preview_box: RichTextLabel
+var sfx_slider: HSlider
+var sfx_pct_lbl: Label
+var audition_btns: Dictionary = {}
+var _audition_player: AudioStreamPlayer
+var _audition_streams: Dictionary = {}
 
 
 func _init() -> void:
@@ -49,6 +57,9 @@ func _notification(what: int) -> void:
 		_sync_open_count()
 		if not visible:
 			_dragging_slider = false
+			_dragging_sfx_slider = false
+			if _audition_player != null and _audition_player.playing:
+				_audition_player.stop()
 			if _dirty_save:
 				GameSettingsType.save_settings()
 				_dirty_save = false
@@ -93,7 +104,7 @@ func _build_ui() -> void:
 	var hdr := HBoxContainer.new()
 	vb.add_child(hdr)
 	var title_l := Label.new()
-	title_l.text = "DISPLAY & UI SETTINGS"
+	title_l.text = "DISPLAY & AUDIO SETTINGS"
 	title_l.add_theme_font_size_override("font_size", 18)
 	title_l.add_theme_color_override("font_color", Color(0.55, 0.92, 1.0))
 	title_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -168,13 +179,79 @@ func _build_ui() -> void:
 	preview_box.text = "[color=#66e0ff][b]LIVE TEXT PREVIEW — HMS Fearless (Star Knight CA)[/b][/color]\nBuShips Drydock: 100% hull integrity · Missiles 2400 · Spares 360\n[color=#ffd266]Tip: Changes take effect immediately across every screen and save automatically.[/color]"
 	prev_card.add_child(preview_box)
 
+	vb.add_child(HSeparator.new())
+
+	var audio_hdr := Label.new()
+	audio_hdr.text = "COMBAT AUDIO (44.1 kHz War DSP)"
+	audio_hdr.add_theme_font_size_override("font_size", 14)
+	audio_hdr.add_theme_color_override("font_color", Color(0.55, 0.92, 1.0))
+	vb.add_child(audio_hdr)
+
+	var a_row := HBoxContainer.new()
+	a_row.add_theme_constant_override("separation", 10)
+	vb.add_child(a_row)
+	var a_lbl := Label.new()
+	a_lbl.text = "Combat Audio Volume:"
+	a_row.add_child(a_lbl)
+	sfx_slider = HSlider.new()
+	sfx_slider.min_value = 0.0
+	sfx_slider.max_value = 100.0
+	sfx_slider.step = 5.0
+	sfx_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sfx_slider.drag_started.connect(func() -> void:
+		_dragging_sfx_slider = true
+	)
+	sfx_slider.value_changed.connect(func(v: float) -> void:
+		if updating_ui:
+			return
+		_apply_sfx_volume(v / 100.0, not _dragging_sfx_slider)
+	)
+	sfx_slider.drag_ended.connect(func(val_changed: bool) -> void:
+		_dragging_sfx_slider = false
+		if _dirty_save or val_changed:
+			GameSettingsType.save_settings()
+			_dirty_save = false
+	)
+	a_row.add_child(sfx_slider)
+	sfx_pct_lbl = Label.new()
+	sfx_pct_lbl.custom_minimum_size = Vector2(58.0, 0.0)
+	sfx_pct_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	sfx_pct_lbl.add_theme_color_override("font_color", Color(1.0, 0.88, 0.45))
+	a_row.add_child(sfx_pct_lbl)
+
+	var aud_row := HBoxContainer.new()
+	aud_row.add_theme_constant_override("separation", 6)
+	vb.add_child(aud_row)
+	var aud_lbl := Label.new()
+	aud_lbl.text = "Audition:"
+	aud_lbl.add_theme_color_override("font_color", Color(0.76, 0.84, 0.92))
+	aud_row.add_child(aud_lbl)
+	var audition_specs: Array = [
+		{"kind": "beam_graser", "label": "Graser Beam"},
+		{"kind": "missile_launch", "label": "Missile Whoosh"},
+		{"kind": "pd_chatter", "label": "PD Gatling"},
+		{"kind": "ship_explode", "label": "Core Explosion"},
+	]
+	for spec_item in audition_specs:
+		var spec_d: Dictionary = spec_item
+		var akind := str(spec_d["kind"])
+		var abtn := Button.new()
+		abtn.text = str(spec_d["label"])
+		abtn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		abtn.pressed.connect(func() -> void: audition_sound(akind))
+		aud_row.add_child(abtn)
+		audition_btns[akind] = abtn
+
 	var foot := HBoxContainer.new()
 	foot.alignment = BoxContainer.ALIGNMENT_END
 	foot.add_theme_constant_override("separation", 10)
 	vb.add_child(foot)
 	var reset_btn := Button.new()
-	reset_btn.text = "Reset Default (115%)"
-	reset_btn.pressed.connect(func() -> void: _apply_scale(GameSettingsType.DEFAULT_TEXT_SCALE))
+	reset_btn.text = "Reset Defaults"
+	reset_btn.pressed.connect(func() -> void:
+		_apply_scale(GameSettingsType.DEFAULT_TEXT_SCALE, false)
+		_apply_sfx_volume(GameSettingsType.DEFAULT_SFX_VOLUME, true)
+	)
 	foot.add_child(reset_btn)
 	var done_btn := Button.new()
 	done_btn.text = "Done"
@@ -191,6 +268,37 @@ func _apply_scale(sc: float, persist: bool = true) -> void:
 	scale_changed.emit(clamped)
 
 
+func _apply_sfx_volume(vol: float, persist: bool = true) -> void:
+	var clamped := GameSettingsType.set_sfx_volume(vol, persist)
+	_dirty_save = not persist
+	refresh()
+	sfx_volume_changed.emit(clamped)
+
+
+func audition_sound(kind: String) -> AudioStreamWAV:
+	var clip: AudioStreamWAV
+	if _audition_streams.has(kind):
+		clip = _audition_streams[kind] as AudioStreamWAV
+	else:
+		clip = TacticalAudioType.synth_clip(kind)
+		_audition_streams[kind] = clip
+	if clip == null:
+		return null
+	if _audition_player == null:
+		_audition_player = AudioStreamPlayer.new()
+		add_child(_audition_player)
+	var vol := GameSettingsType.sfx_volume()
+	if is_inside_tree() and vol > 0.005:
+		var base_g := float(TacticalAudioType.BASE_GAINS.get(kind, 0.65))
+		var gain := clampf(base_g * vol, 0.01, 0.96)
+		_audition_player.stop()
+		_audition_player.stream = clip
+		_audition_player.volume_db = linear_to_db(gain)
+		_audition_player.pitch_scale = 1.0
+		_audition_player.play()
+	return clip
+
+
 func open_modal() -> void:
 	visible = true
 	_sync_open_count()
@@ -199,6 +307,9 @@ func open_modal() -> void:
 
 func close_modal() -> void:
 	_dragging_slider = false
+	_dragging_sfx_slider = false
+	if _audition_player != null and _audition_player.playing:
+		_audition_player.stop()
 	if _dirty_save:
 		GameSettingsType.save_settings()
 		_dirty_save = false
@@ -220,6 +331,11 @@ func refresh() -> void:
 		var b: Button = item["btn"]
 		var match_p := is_equal_approx(float(item["scale"]), sc)
 		b.modulate = Color(0.45, 1.0, 0.72) if match_p else Color(0.80, 0.86, 0.92)
+	if sfx_slider != null and sfx_pct_lbl != null:
+		var svol := GameSettingsType.sfx_volume()
+		var spct := roundi(svol * 100.0)
+		sfx_slider.value = float(spct)
+		sfx_pct_lbl.text = "%d%%" % spct
 	updating_ui = false
 
 

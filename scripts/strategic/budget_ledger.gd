@@ -9,6 +9,7 @@ const BuLogType = preload("res://scripts/strategic/bulog_system.gd")
 const BuResType = preload("res://scripts/strategic/bures_system.gd")
 
 const MAX_HISTORY_YEARS := 20
+const DEBT_ANNUAL_INTEREST := 0.10
 
 
 static func ensure_empire_ledger(emp: Dictionary) -> Array:
@@ -17,7 +18,70 @@ static func ensure_empire_ledger(emp: Dictionary) -> Array:
 	var hist: Array = emp["ledger_history"]
 	if hist.size() > MAX_HISTORY_YEARS:
 		hist.resize(MAX_HISTORY_YEARS)
+	var debt_val := maxf(0.0, float(emp.get("debt_cr", 0.0)))
+	var debt_mo := maxi(0, int(emp.get("debt_months", 0)))
+	if debt_val <= 0.01:
+		debt_val = 0.0
+		debt_mo = 0
+	emp["debt_cr"] = debt_val
+	emp["debt_months"] = debt_mo
 	return hist
+
+
+static func fiscal_stage(emp: Dictionary) -> int:
+	if float(emp.get("debt_cr", 0.0)) <= 0.01:
+		return 0
+	var dm := maxi(0, int(emp.get("debt_months", 0)))
+	if dm >= 7:
+		return 3
+	if dm >= 4:
+		return 2
+	return 1
+
+
+static func fiscal_stage_label(stage: int) -> String:
+	match stage:
+		1:
+			return "Stage 1: Imperial Debt"
+		2:
+			return "Stage 2: Emergency Austerity"
+		3:
+			return "Stage 3: Fleet Decay & Desertion"
+		_:
+			return "Solvent"
+
+
+static func pay_debt(state, faction_id: String, amount: float = -1.0) -> Dictionary:
+	if state == null or not state.empires.has(faction_id):
+		return {"ok": false, "paid": 0.0, "remaining_debt": 0.0, "msg": "Unknown empire."}
+	var emp: Dictionary = state.empires[faction_id]
+	ensure_empire_ledger(emp)
+	var debt := float(emp.get("debt_cr", 0.0))
+	if debt <= 0.01:
+		emp["debt_cr"] = 0.0
+		emp["debt_months"] = 0
+		return {"ok": false, "paid": 0.0, "remaining_debt": 0.0, "msg": "No Imperial War Debt to pay down."}
+	var treas := maxf(0.0, float(emp.get("treasury", 0.0)))
+	if treas < 0.01:
+		return {"ok": false, "paid": 0.0, "remaining_debt": debt, "msg": "Insufficient Treasury to pay down Imperial Debt."}
+	var req := debt if amount < 0.0 else minf(amount, debt)
+	var paid := minf(treas, maxf(0.0, req))
+	if paid <= 0.01:
+		return {"ok": false, "paid": 0.0, "remaining_debt": debt, "msg": "Payment amount must be positive."}
+	emp["treasury"] = maxf(0.0, treas - paid)
+	var rem := maxf(0.0, debt - paid)
+	if rem <= 0.01:
+		emp["debt_cr"] = 0.0
+		emp["debt_months"] = 0
+		var clr_msg := "SOLVENCY RESTORED! Paid %d Cr to clear all Imperial War Debt." % roundi(paid)
+		if faction_id == str(state.player_faction):
+			state.add_log("TREASURY: %s" % clr_msg, "econ")
+		return {"ok": true, "paid": paid, "remaining_debt": 0.0, "cleared": true, "msg": clr_msg}
+	emp["debt_cr"] = rem
+	var part_msg := "Paid %d Cr toward Imperial War Debt (%d Cr remaining)." % [roundi(paid), roundi(rem)]
+	if faction_id == str(state.player_faction):
+		state.add_log("TREASURY: %s" % part_msg, "econ")
+	return {"ok": true, "paid": paid, "remaining_debt": rem, "cleared": false, "msg": part_msg}
 
 
 static func approval_multiplier(approval: float) -> float:
@@ -28,6 +92,7 @@ static func compute_projection(state, faction_id: String) -> Dictionary:
 	if not state.empires.has(faction_id):
 		return {}
 	var emp: Dictionary = state.empires[faction_id]
+	ensure_empire_ledger(emp)
 	var appr := clampf(float(emp.get("approval", 60.0)), 5.0, 100.0)
 	var appr_mult := approval_multiplier(appr)
 	var base_budget := float(emp.get("annual_budget", 1000.0))
@@ -46,6 +111,10 @@ static func compute_projection(state, faction_id: String) -> Dictionary:
 	var annual_settlement_net := grant_cr - annual_fixed_expenses
 	var full_year_net_est := annual_settlement_net + annual_trade_est - rd_annual_cr
 	var treas := float(emp.get("treasury", 0.0))
+	var debt_cr := float(emp.get("debt_cr", 0.0))
+	var debt_months := int(emp.get("debt_months", 0))
+	var debt_interest_cr := debt_cr * DEBT_ANNUAL_INTEREST if debt_cr > 0.01 else 0.0
+	var f_stage := fiscal_stage(emp)
 	var runway_months := -1.0 # -1 means self-sustaining / surplus
 	if full_year_net_est < -1.0:
 		runway_months = maxf(0.0, treas / (absf(full_year_net_est) / 12.0))
@@ -73,6 +142,10 @@ static func compute_projection(state, faction_id: String) -> Dictionary:
 		"annual_settlement_net": annual_settlement_net,
 		"full_year_net_est": full_year_net_est,
 		"runway_months": runway_months,
+		"debt_cr": debt_cr,
+		"debt_interest_cr": debt_interest_cr,
+		"debt_months": debt_months,
+		"fiscal_stage": f_stage,
 	}
 
 
@@ -81,20 +154,45 @@ static func run_annual_tick(state, year_num: int) -> void:
 		if not state.empires.has(fid):
 			continue
 		var emp: Dictionary = state.empires[fid]
+		ensure_empire_ledger(emp)
+		var debt_before := float(emp.get("debt_cr", 0.0))
+		var debt_interest := 0.0
+		if debt_before > 0.01:
+			debt_interest = debt_before * DEBT_ANNUAL_INTEREST
+			emp["debt_cr"] = debt_before + debt_interest
 		var proj := compute_projection(state, fid)
 		var net := float(proj["annual_settlement_net"])
 		var new_treas := float(emp.get("treasury", 0.0)) + net
 		var deficit := new_treas < 0.0
 		var appr_pen := 0.0
+		var debt_swept := 0.0
+		var cleared_debt := false
 		if deficit:
 			var shortfall := absf(new_treas)
 			var fixed_exp := maxf(1.0, float(proj["annual_fixed_expenses"]))
 			var deficit_ratio := clampf(shortfall / fixed_exp, 0.0, 1.0)
-			appr_pen = snappedf(lerpf(3.0, 10.0, deficit_ratio), 0.5)
+			appr_pen = snappedf(lerpf(3.0, 8.0, deficit_ratio), 0.5)
 			emp["treasury"] = 0.0
+			emp["debt_cr"] = float(emp.get("debt_cr", 0.0)) + shortfall
+			if int(emp.get("debt_months", 0)) == 0:
+				emp["debt_months"] = 1
 			emp["approval"] = clampf(float(emp.get("approval", 50.0)) - appr_pen, 5.0, 100.0)
 		else:
 			emp["treasury"] = new_treas
+			var cur_debt := float(emp.get("debt_cr", 0.0))
+			if new_treas > 0.0 and cur_debt > 0.01:
+				debt_swept = minf(new_treas, cur_debt)
+				emp["treasury"] = maxf(0.0, new_treas - debt_swept)
+				var rem_debt := maxf(0.0, cur_debt - debt_swept)
+				if rem_debt <= 0.01:
+					emp["debt_cr"] = 0.0
+					emp["debt_months"] = 0
+					cleared_debt = true
+				else:
+					emp["debt_cr"] = rem_debt
+		var debt_after := float(emp.get("debt_cr", 0.0))
+		var dm_after := int(emp.get("debt_months", 0))
+		var stage_after := fiscal_stage(emp)
 		var rec := {
 			"year": year_num,
 			"approval": float(proj["approval"]),
@@ -110,13 +208,76 @@ static func run_annual_tick(state, year_num: int) -> void:
 			"annual_settlement_net": net,
 			"full_year_net_est": float(proj["full_year_net_est"]),
 			"deficit": deficit,
+			"debt_cr": debt_after,
+			"debt_interest_cr": debt_interest,
+			"debt_months": dm_after,
+			"fiscal_stage": stage_after,
 		}
 		var hist := ensure_empire_ledger(emp)
 		hist.push_front(rec)
 		if hist.size() > MAX_HISTORY_YEARS:
 			hist.resize(MAX_HISTORY_YEARS)
 		if fid == state.player_faction:
-			var def_note := " [FISCAL SHORTFALL: -%.1f%% Approval!]" % appr_pen if deficit else ""
+			var extra_notes := ""
+			if debt_interest > 0.01:
+				extra_notes += " [+%d Cr debt interest]" % roundi(debt_interest)
+			if deficit:
+				extra_notes += " [FISCAL SHORTFALL: Debt now %d Cr, -%.1f%% Approval!]" % [roundi(debt_after), appr_pen]
+			elif cleared_debt:
+				extra_notes += " [Auto-paid %d Cr debt — SOLVENCY RESTORED!]" % roundi(debt_swept)
+			elif debt_swept > 0.01:
+				extra_notes += " [Auto-paid %d Cr debt (%d Cr left)]" % [roundi(debt_swept), roundi(debt_after)]
 			state.add_log("ANNUAL BUDGET (%d PD): Grant %d Cr (Approval %d%%) minus %d Cr upkeep/payroll -> %+d Cr.%s" % [
 				year_num, roundi(float(proj["grant_cr"])), roundi(float(proj["approval"])),
-				roundi(float(proj["annual_fixed_expenses"])), roundi(net), def_note], "alert" if deficit else "econ")
+				roundi(float(proj["annual_fixed_expenses"])), roundi(net), extra_notes], "alert" if (deficit or debt_after > 0.01) else "econ")
+
+
+static func monthly_fiscal_tick(state) -> void:
+	for fid in state.PLAYABLE_FACTIONS:
+		var f_str := str(fid)
+		if not state.empires.has(f_str):
+			continue
+		var emp: Dictionary = state.empires[f_str]
+		ensure_empire_ledger(emp)
+		var debt := float(emp.get("debt_cr", 0.0))
+		if debt <= 0.01:
+			emp["debt_cr"] = 0.0
+			emp["debt_months"] = 0
+			continue
+		# AI empires automatically sweep excess monthly treasury (> 200 Cr) to recover cleanly from debt
+		if f_str != str(state.player_faction) and float(emp.get("treasury", 0.0)) > 200.0:
+			var ai_pay := float(emp.get("treasury", 0.0)) - 200.0
+			pay_debt(state, f_str, ai_pay)
+			debt = float(emp.get("debt_cr", 0.0))
+			if debt <= 0.01:
+				continue
+		var dm := int(emp.get("debt_months", 0)) + 1
+		emp["debt_months"] = dm
+		var stage := fiscal_stage(emp)
+		var is_player := (f_str == str(state.player_faction))
+		if stage == 1:
+			emp["approval"] = clampf(float(emp.get("approval", 50.0)) - 0.5, 5.0, 100.0)
+			if is_player and dm == 1:
+				state.add_log("FISCAL WARNING (Stage 1: Imperial Debt %d Cr, Mo 1/3): -0.5%% Approval/mo. Balance the budget, mothball ships, scrap prizes, or pass War Bonds!" % roundi(debt), "alert")
+			elif is_player and dm == 3:
+				state.add_log("FINAL FISCAL WARNING (Stage 1: Imperial Debt %d Cr, Mo 3/3): Clear debt now or Stage 2 Emergency Austerity halts R&D & new ship keels next month!" % roundi(debt), "alert")
+		elif stage == 2:
+			emp["approval"] = clampf(float(emp.get("approval", 50.0)) - 1.2, 5.0, 100.0)
+			if is_player and dm == 4:
+				state.add_log("EMERGENCY AUSTERITY (Stage 2: Imperial Debt %d Cr, Mo 4): -1.2%% Approval/mo! BuRes R&D paused and shipyards frozen from laying down new keels until debt is cleared." % roundi(debt), "alert")
+		elif stage >= 3:
+			emp["approval"] = clampf(float(emp.get("approval", 50.0)) - 2.0, 5.0, 100.0)
+			var decayed_cnt := 0
+			for flt_id in state.fleets.keys():
+				var flt: Dictionary = state.fleets[flt_id]
+				if str(flt.get("faction", "")) != f_str:
+					continue
+				for sh in (flt.get("ships", []) as Array):
+					var sh_d: Dictionary = sh
+					if bool(sh_d.get("mothballed", false)):
+						continue
+					sh_d["hull_pct"] = maxf(25.0, float(sh_d.get("hull_pct", 100.0)) - 4.0)
+					sh_d["crew_pct"] = maxf(20.0, float(sh_d.get("crew_pct", 100.0)) - 5.0)
+					decayed_cnt += 1
+			if is_player:
+				state.add_log("FLEET DECAY & CREW DESERTION (Stage 3: Debt %d Cr, Mo %d): Paychecks bounced! %d active warship(s) suffered -4%% hull & -5%% crew desertion (-2.0%% Approval)!" % [roundi(debt), dm, decayed_cnt], "alert")

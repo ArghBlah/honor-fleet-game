@@ -1225,9 +1225,19 @@ func _refresh_top_bar() -> void:
 	empire_lbl.tooltip_text = "%s (%s)\nPros: %s\nCons: %s" % [str(emp["name"]), str(emp["short"]), str(fdef["pros"]), str(fdef["cons"])]
 	empire_lbl.add_theme_color_override("font_color", fcol)
 	date_lbl.text = state.date_string()
-	treasury_lbl.text = "%d" % roundi(float(emp["treasury"]))
-	treasury_pill.tooltip_text = "Treasury: %d Cr\nBase Annual Budget: %d Cr/yr\nProjected Full-Year Net: %+d Cr/yr\n(Click to open Budget Ledger)" % [
-		roundi(float(emp["treasury"])), roundi(float(emp["annual_budget"])), roundi(float(b_proj["full_year_net_est"]))]
+	var debt_cr := float(emp.get("debt_cr", 0.0))
+	var f_stage := BudgetLedgerType.fiscal_stage(emp)
+	if debt_cr > 0.01:
+		treasury_lbl.text = "%d DEBT" % roundi(float(emp["treasury"]))
+		treasury_lbl.add_theme_color_override("font_color", Color(1.0, 0.34, 0.32))
+		treasury_pill.tooltip_text = "Treasury: %d Cr\nIMPERIAL DEBT: %d Cr (%s · Mo %d · 10%%/yr interest)\nBase Annual Budget: %d Cr/yr\nProjected Full-Year Net: %+d Cr/yr\n(Click to open Budget Ledger & pay down debt)" % [
+			roundi(float(emp["treasury"])), roundi(debt_cr), BudgetLedgerType.fiscal_stage_label(f_stage), int(emp.get("debt_months", 0)),
+			roundi(float(emp["annual_budget"])), roundi(float(b_proj["full_year_net_est"]))]
+	else:
+		treasury_lbl.text = "%d" % roundi(float(emp["treasury"]))
+		treasury_lbl.add_theme_color_override("font_color", Color(0.98, 0.86, 0.40))
+		treasury_pill.tooltip_text = "Treasury: %d Cr\nBase Annual Budget: %d Cr/yr\nProjected Full-Year Net: %+d Cr/yr\n(Click to open Budget Ledger)" % [
+			roundi(float(emp["treasury"])), roundi(float(emp["annual_budget"])), roundi(float(b_proj["full_year_net_est"]))]
 	var emp_ms := BuLogType.ensure_missile_stocks(emp)
 	var mbd: Dictionary = m_out.get("missile_breakdown", {})
 	missiles_lbl.text = "%d" % int(emp["missiles"])
@@ -1401,6 +1411,22 @@ func _refresh_inspector() -> void:
 		else:
 			parts.append("[b]Stationed:[/b] %s" % str((state.systems[str(flt["system_id"])] as Dictionary)["name"]))
 		if is_mine:
+			if StrategicStateType.is_qship_fleet(flt):
+				var is_disg := bool(flt.get("qship_disguised", false))
+				if is_disg:
+					parts.append("[color=#ffbe45][b]Merchant Transponder:[/b] ACTIVE (IFF spoofing Starhauler — Perceived Str: %.0f)[/color]" % state.perceived_fleet_power(flt))
+				var q_btn := Button.new()
+				q_btn.text = "Disguise: Merchant Transponder [%s]" % ("ON" if is_disg else "OFF")
+				q_btn.modulate = Color(1.0, 0.82, 0.34) if is_disg else Color(0.76, 0.86, 0.94)
+				q_btn.tooltip_text = "Toggle fake civilian Starhauler merchant transponder. When ON, adjacent Pirate raiders perceive this Q-Ship squadron as a helpless freighter and are lured straight into point-blank ambush range!"
+				var cap_qfid := str(flt["id"])
+				q_btn.pressed.connect(func() -> void:
+					var res := state.toggle_fleet_qship_disguise(cap_qfid)
+					_show_toast(str(res.get("msg", "")))
+					_refresh_all(true)
+					queue_redraw()
+				)
+				inspector_ships_box.add_child(q_btn)
 			var sh_hdr := Label.new()
 			sh_hdr.text = "SHIPS (%d) — Click any ship for full Dossier:" % (flt["ships"] as Array).size()
 			sh_hdr.add_theme_font_size_override("font_size", 11)
@@ -1408,13 +1434,19 @@ func _refresh_inspector() -> void:
 			inspector_ships_box.add_child(sh_hdr)
 			for sh in (flt["ships"] as Array):
 				var sd: Dictionary = sh
-				var ref_tag := " [REFIT]" if bool(sd.get("refitting", false)) else ""
+				var st_tags := ""
+				if bool(sd.get("mothballed", false)):
+					st_tags += " [MOTH]"
+				elif bool(sd.get("reactivating", false)):
+					st_tags += " [REACT %dd]" % maxi(1, ceili(float(sd.get("reactivate_days", 0.0))))
+				if bool(sd.get("refitting", false)):
+					st_tags += " [REFIT]"
 				var sbtn := Button.new()
 				sbtn.alignment = HORIZONTAL_ALIGNMENT_LEFT
 				sbtn.text = "%s (%s) · %d%%H %d%%M%s" % [
 					str(sd["name"]), state.class_label_for(str(sd["class_id"])),
-					roundi(float(sd["hull_pct"])), roundi(float(sd["mag_pct"])), ref_tag]
-				sbtn.tooltip_text = "Open full Ship Status Dossier (crew, weapons, ammo, damage, hit-location grid & drydock refit)"
+					roundi(float(sd["hull_pct"])), roundi(float(sd["mag_pct"])), st_tags]
+				sbtn.tooltip_text = "Open full Ship Status Dossier (crew, weapons, ammo, damage, mothball/scrap & drydock refit)"
 				var cap_uid := str(sd["uid"])
 				sbtn.pressed.connect(func() -> void: _open_ship_dossier(cap_uid))
 				inspector_ships_box.add_child(sbtn)
@@ -1903,8 +1935,23 @@ func _draw() -> void:
 		var perp := fwd.rotated(PI / 2.0)
 		var tri := PackedVector2Array([fp + fwd * 8.0, fp - fwd * 5.5 + perp * 5.0, fp - fwd * 2.5, fp - fwd * 5.5 - perp * 5.0])
 		draw_colored_polygon(tri, fcol)
+		var is_q_disg := bool(flt.get("qship_disguised", false)) and StrategicStateType.is_qship_fleet(flt)
+		if is_q_disg:
+			var q_col := Color(1.0, 0.80, 0.30, 0.96)
+			var qr_d := 9.5
+			var q_dia := PackedVector2Array([
+				fp + Vector2(0.0, -qr_d),
+				fp + Vector2(qr_d, 0.0),
+				fp + Vector2(0.0, qr_d),
+				fp + Vector2(-qr_d, 0.0),
+				fp + Vector2(0.0, -qr_d),
+			])
+			draw_polyline(q_dia, q_col, 1.9)
 		if str(fid) == selected_fleet_id:
 			draw_arc(fp, 11.5, 0.0, TAU, 20, Color(1.0, 1.0, 1.0, 0.95), 1.6)
 		elif str(flt.get("sync_op_id", "")) != "" or sync_selected_ids.has(str(fid)):
 			draw_arc(fp, 12.0, 0.0, TAU, 20, Color(1.0, 0.88, 0.38, 0.90), 1.5)
-		draw_string(font, fp + Vector2(9.0, 4.0), "%d" % (flt["ships"] as Array).size(), HORIZONTAL_ALIGNMENT_LEFT, -1, GameSettingsType.scaled_px(10), fcol)
+		if is_q_disg:
+			draw_string(font, fp + Vector2(11.0, 4.0), "%d Q-MERCH" % (flt["ships"] as Array).size(), HORIZONTAL_ALIGNMENT_LEFT, -1, GameSettingsType.scaled_px(9), Color(1.0, 0.82, 0.34, 0.98))
+		else:
+			draw_string(font, fp + Vector2(9.0, 4.0), "%d" % (flt["ships"] as Array).size(), HORIZONTAL_ALIGNMENT_LEFT, -1, GameSettingsType.scaled_px(10), fcol)

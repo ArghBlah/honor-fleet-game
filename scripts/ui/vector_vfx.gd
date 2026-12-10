@@ -414,6 +414,28 @@ func spawn_pod_ignite_flash(world_pos: Vector2, col: Color = Color(1.0, 0.92, 0.
 	add_warp_impulse(world_pos, 6.0, 11.0, col)
 
 
+func spawn_qship_unmask_flash(world_pos: Vector2, heading: float) -> void:
+	# 4 flying metallic hull-panel sparks jettisoning outward (2 port, 2 starboard) + bright amber/cyan activation rings!
+	var fwd := Vector2.from_angle(heading)
+	var stbd := fwd.rotated(PI * 0.5)
+	var panel_dirs: Array = [
+		(stbd * 0.92 + fwd * 0.35).normalized(),
+		(stbd * 0.92 - fwd * 0.35).normalized(),
+		(-stbd * 0.92 + fwd * 0.35).normalized(),
+		(-stbd * 0.92 - fwd * 0.35).normalized(),
+	]
+	for p_item in panel_dirs:
+		var pdir: Vector2 = p_item
+		var start_p := world_pos + pdir * 0.45
+		var panel_v := pdir * vfx_rng.randf_range(1.6, 2.8)
+		_add_ember(start_p, panel_v, Color(2.8, 1.95, 0.42), vfx_rng.randf_range(0.65, 1.15))
+		_add_ember(start_p, panel_v * 0.65 + Vector2.from_angle(vfx_rng.randf_range(0.0, TAU)) * 0.4, Color(0.75, 2.35, 2.9), vfx_rng.randf_range(0.35, 0.68))
+	if g != null and g.has_method("_fx_ring"):
+		g._fx_ring({}, world_pos, Vector2.ZERO, Color(1.0, 0.78, 0.20), 12, 4.0, 38.0, 0.55, 2.5, 0.0, 2.6)
+		g._fx_ring({}, world_pos, Vector2.ZERO, Color(0.35, 0.95, 1.0), 8, 2.0, 24.0, 0.40, -3.4, 0.0, 2.0)
+	add_warp_impulse(world_pos, 18.0, 24.0, Color(1.0, 0.80, 0.25))
+
+
 func _add_vent_body(pos: Vector2, vel: Vector2, is_body: bool) -> void:
 	var entry := {
 		"pos": pos, "vel": vel, "is_body": is_body,

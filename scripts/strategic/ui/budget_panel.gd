@@ -13,6 +13,10 @@ var state: StrategicStateType
 var updating_ui := false
 var _dragging_rd := false
 
+var debt_card: PanelContainer
+var debt_stage_lbl: Label
+var debt_info_box: RichTextLabel
+var pay_debt_btn: Button
 var stmt_box: RichTextLabel
 var rd_slider: HSlider
 var rd_val_lbl: Label
@@ -45,6 +49,42 @@ func _card_style(border: Color = Color(0.24, 0.48, 0.68, 0.7)) -> StyleBoxFlat:
 
 
 func _build_ui() -> void:
+	# Top: Fiscal Health & Imperial War Debt Status Card
+	debt_card = PanelContainer.new()
+	debt_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	debt_card.add_theme_stylebox_override("panel", _card_style(Color(0.32, 0.78, 0.52, 0.85)))
+	add_child(debt_card)
+	var d_hb := HBoxContainer.new()
+	d_hb.add_theme_constant_override("separation", 12)
+	debt_card.add_child(d_hb)
+	var d_vb := VBoxContainer.new()
+	d_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	d_vb.add_theme_constant_override("separation", 3)
+	d_hb.add_child(d_vb)
+	debt_stage_lbl = Label.new()
+	debt_stage_lbl.text = "FISCAL HEALTH: SOLVENT"
+	debt_stage_lbl.add_theme_font_size_override("font_size", 14)
+	debt_stage_lbl.add_theme_color_override("font_color", Color(0.45, 1.0, 0.65))
+	d_vb.add_child(debt_stage_lbl)
+	debt_info_box = RichTextLabel.new()
+	debt_info_box.bbcode_enabled = true
+	debt_info_box.fit_content = true
+	debt_info_box.scroll_active = false
+	debt_info_box.add_theme_font_size_override("normal_font_size", 12)
+	d_vb.add_child(debt_info_box)
+	pay_debt_btn = Button.new()
+	pay_debt_btn.text = "Pay Down Debt"
+	pay_debt_btn.custom_minimum_size = Vector2(180.0, 36.0)
+	pay_debt_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	pay_debt_btn.pressed.connect(func() -> void:
+		if state == null:
+			return
+		var res := BudgetLedgerType.pay_debt(state, state.player_faction, -1.0)
+		_refresh_statement_and_rd()
+		changed.emit(str(res.get("msg", "")))
+	)
+	d_hb.add_child(pay_debt_btn)
+
 	var cols := HBoxContainer.new()
 	cols.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	cols.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -152,12 +192,53 @@ func _refresh_statement_and_rd() -> Dictionary:
 	var pf := state.player_faction
 	var emp: Dictionary = state.empires[pf]
 	var p := BudgetLedgerType.compute_projection(state, pf)
+	var debt_cr := float(p.get("debt_cr", 0.0))
+	var debt_mo := int(p.get("debt_months", 0))
+	var debt_int := float(p.get("debt_interest_cr", 0.0))
+	var f_stage := int(p.get("fiscal_stage", 0))
+	var treas := float(p.get("treasury", 0.0))
+	if debt_card != null:
+		var stage_col := Color(0.45, 1.0, 0.65)
+		var stage_hex := "#73ff9e"
+		var stage_hdr := "FISCAL HEALTH: SOLVENT"
+		var pen_txt := "No Imperial War Debt. All Admiralty Bureaus, R&D labs, and shipyard slipways operating at full authorization."
+		if f_stage == 1:
+			stage_col = Color(1.0, 0.84, 0.34)
+			stage_hex = "#ffd657"
+			stage_hdr = "FISCAL HEALTH: STAGE 1 — IMPERIAL DEBT (GRACE WINDOW)"
+			pen_txt = "[color=#ffd657]Active Penalties:[/color] -0.5%% Gov Approval/mo. Balance the budget, mothball ships (-65%% upkeep), scrap hulls, or pass War Bonds before Month 4 Emergency Austerity!"
+		elif f_stage == 2:
+			stage_col = Color(1.0, 0.56, 0.24)
+			stage_hex = "#ff8f3d"
+			stage_hdr = "FISCAL HEALTH: STAGE 2 — EMERGENCY AUSTERITY"
+			pen_txt = "[color=#ff8f3d]Active Penalties:[/color] -1.2%% Gov Approval/mo · [b]BuRes R&D PAUSED[/b] · [b]Shipyards FROZEN from laying new keels[/b] (existing hulls & repairs continue). Clear debt before Month 7!"
+		elif f_stage >= 3:
+			stage_col = Color(1.0, 0.30, 0.28)
+			stage_hex = "#ff4d47"
+			stage_hdr = "FISCAL HEALTH: STAGE 3 — FLEET DECAY & CREW DESERTION"
+			pen_txt = "[color=#ff4d47]CRITICAL CRISIS:[/color] -2.0%% Gov Approval/mo · R&D paused & keels frozen · [b]Every active warship loses -4%% hull (min 25%%) & -5%% crew desertion (min 20%%) monthly![/b]"
+		debt_card.add_theme_stylebox_override("panel", _card_style(Color(stage_col.r, stage_col.g, stage_col.b, 0.88)))
+		debt_stage_lbl.text = stage_hdr
+		debt_stage_lbl.add_theme_color_override("font_color", stage_col)
+		debt_info_box.text = "[b]Debt:[/b] [color=%s]%d Cr[/color] (10%%/yr interest: +%d Cr at Year-End)   ·   [b]Months in Debt:[/b] %d\n%s" % [
+			stage_hex, roundi(debt_cr), roundi(debt_int), debt_mo, pen_txt]
+		if debt_cr > 0.01:
+			var max_pay := mini(roundi(treas), roundi(debt_cr))
+			pay_debt_btn.text = "Pay Down Debt (%d Cr)" % max_pay if treas >= 1.0 else "Pay Down Debt (0 Cr)"
+			pay_debt_btn.disabled = (treas < 1.0)
+			pay_debt_btn.modulate = Color(0.55, 1.0, 0.72) if treas >= 1.0 else Color(0.75, 0.78, 0.84)
+			pay_debt_btn.tooltip_text = "Apply available Treasury credits immediately toward Imperial War Debt. Clearing all debt restores Solvency and lifts Emergency Austerity."
+		else:
+			pay_debt_btn.text = "Solvent (No Debt)"
+			pay_debt_btn.disabled = true
+			pay_debt_btn.modulate = Color(0.70, 0.82, 0.76)
+			pay_debt_btn.tooltip_text = "Your empire currently holds no Imperial War Debt."
 	var days_to_yr := state.DAYS_PER_YEAR - (int(floor(state.day_float)) % state.DAYS_PER_YEAR)
 	var net_col := "#66ff99" if float(p["full_year_net_est"]) >= 0.0 else "#ff6b5e"
 	var settle_col := "#66ff99" if float(p["annual_settlement_net"]) >= 0.0 else "#ff9966"
 	var rw_txt := "Self-Sustaining (Surplus)" if float(p["runway_months"]) < 0.0 else "%.1f months at current burn" % float(p["runway_months"])
-	stmt_box.text = "\n".join(PackedStringArray([
-		"[b]Current Treasury:[/b] [color=#ffe066]%d Cr[/color]   (Next Annual Budget in %d days)" % [roundi(float(p["treasury"])), days_to_yr],
+	var stmt_lines := PackedStringArray([
+		"[b]Current Treasury:[/b] [color=#ffe066]%d Cr[/color]   (Next Annual Budget in %d days)" % [roundi(treas), days_to_yr],
 		"",
 		"[color=#7fe8ff][b]ANNUAL SETTLEMENT (Settled each New Year)[/b][/color]",
 		"  Base Naval Appropriation:      +%d Cr" % roundi(float(p["base_budget"])),
@@ -167,14 +248,19 @@ func _refresh_statement_and_rd() -> Dictionary:
 		"  BuShips Shipyard Maintenance:  [color=#ff8a75]-%d Cr[/color]" % roundi(float(p["yard_upkeep_cr"])),
 		"  BuLog Upgraded Depots:         [color=#ff8a75]-%d Cr[/color]" % roundi(float(p["depot_upkeep_cr"])),
 		"  [b]Projected New Year Settlement:[/b] [color=%s][b]%+d Cr[/b][/color]" % [settle_col, roundi(float(p["annual_settlement_net"]))],
+	])
+	if debt_cr > 0.01:
+		stmt_lines.append("  [color=#ff6b5e][b]Imperial Debt Interest (10%%):[/b]  +%d Cr added to Debt at Year-End[/color]" % roundi(debt_int))
+	stmt_lines.append_array(PackedStringArray([
 		"",
 		"[color=#7fe8ff][b]MONTHLY CASHFLOW (Annualized x12)[/b][/color]",
 		"  Trade & Wormhole Commerce:     [color=#7aff9a]+%d Cr/yr[/color] (+%d/mo)" % [roundi(float(p["annual_trade_est"])), roundi(float(p["monthly_trade_cr"]))],
-		"  BuRes R&D Expenditure:         [color=#ff8a75]-%d Cr/yr[/color] (-%d/mo)" % [roundi(float(p["rd_annual_cr"])), roundi(float(p["rd_monthly_cr"]))],
+		"  BuRes R&D Expenditure:         [color=#ff8a75]-%d Cr/yr[/color] (-%d/mo)%s" % [roundi(float(p["rd_annual_cr"])), roundi(float(p["rd_monthly_cr"])), " [PAUSED: AUSTERITY]" if f_stage >= 2 else ""],
 		"",
 		"[b]COMBINED FULL-YEAR NET:[/b] [color=%s][b]%+d Cr / year[/b][/color]" % [net_col, roundi(float(p["full_year_net_est"]))],
 		"[b]Treasury Runway:[/b] %s" % rw_txt,
 	]))
+	stmt_box.text = "\n".join(stmt_lines)
 
 	var br := BuResType.ensure_empire_bures(emp, pf)
 	if not _dragging_rd:
@@ -231,9 +317,11 @@ func refresh(st: StrategicStateType) -> void:
 		for hitem in hist:
 			var h: Dictionary = hitem
 			var def_tag := " [color=#ff5555][SHORTFALL][/color]" if bool(h.get("deficit", false)) else ""
-			hlines.append("[b]%d PD:[/b] Grant +%d Cr (Appr %d%%)  |  Upkeep -%d Cr  ->  [color=#ffe47a]%+d Cr[/color]%s" % [
+			var h_debt := float(h.get("debt_cr", 0.0))
+			var debt_tag := " [color=#ff8a55][DEBT: %d Cr][/color]" % roundi(h_debt) if h_debt > 0.01 else ""
+			hlines.append("[b]%d PD:[/b] Grant +%d Cr (Appr %d%%)  |  Upkeep -%d Cr  ->  [color=#ffe47a]%+d Cr[/color]%s%s" % [
 				int(h["year"]), roundi(float(h["grant_cr"])), roundi(float(h["approval"])),
 				roundi(float(h["hull_upkeep_cr"]) + float(h["bupers_cr"]) + float(h["yard_upkeep_cr"]) + float(h["depot_upkeep_cr"])),
-				roundi(float(h["annual_settlement_net"])), def_tag])
+				roundi(float(h["annual_settlement_net"])), def_tag, debt_tag])
 		history_box.text = "\n".join(hlines)
 	updating_ui = false

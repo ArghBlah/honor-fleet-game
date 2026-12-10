@@ -33,9 +33,13 @@ var refit_row: HBoxContainer
 var refit_opt: OptionButton
 var refit_btn: Button
 var refit_note: Label
+var disp_row: HBoxContainer
+var mothball_btn: Button
+var scrap_btn: Button
 var feedback_lbl: Label
 var _cur_mag_cap := 0
 var _cur_at_friendly := false
+var _scrap_confirm_uid := ""
 
 
 func _init() -> void:
@@ -230,6 +234,25 @@ func _build_ui() -> void:
 	refit_note.add_theme_color_override("font_color", Color(0.72, 0.82, 0.90))
 	root.add_child(refit_note)
 
+	# Build 121: Admiralty Hull Disposition Row (Mothball / Reactivate & Two-Click Scrap Hull)
+	disp_row = HBoxContainer.new()
+	disp_row.add_theme_constant_override("separation", 8)
+	root.add_child(disp_row)
+	var disp_lbl := Label.new()
+	disp_lbl.text = "Admiralty Hull Disposition:"
+	disp_lbl.add_theme_color_override("font_color", Color(1.0, 0.84, 0.42))
+	disp_row.add_child(disp_lbl)
+	mothball_btn = Button.new()
+	mothball_btn.text = "Mothball (-65% Upkeep)"
+	mothball_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	mothball_btn.pressed.connect(_on_mothball_pressed)
+	disp_row.add_child(mothball_btn)
+	scrap_btn = Button.new()
+	scrap_btn.text = "Scrap Hull"
+	scrap_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scrap_btn.pressed.connect(_on_scrap_pressed)
+	disp_row.add_child(scrap_btn)
+
 	feedback_lbl = Label.new()
 	feedback_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	feedback_lbl.add_theme_font_size_override("font_size", 12)
@@ -266,6 +289,7 @@ func _update_ord_selected_readout() -> void:
 func open_for_ship(st: StrategicStateType, uid: String) -> void:
 	state = st
 	ship_uid = uid
+	_scrap_confirm_uid = ""
 	if feedback_lbl != null:
 		feedback_lbl.text = ""
 		feedback_lbl.visible = false
@@ -274,6 +298,7 @@ func open_for_ship(st: StrategicStateType, uid: String) -> void:
 
 
 func close_modal() -> void:
+	_scrap_confirm_uid = ""
 	if feedback_lbl != null:
 		feedback_lbl.text = ""
 		feedback_lbl.visible = false
@@ -315,6 +340,12 @@ func refresh() -> void:
 	var badges := ""
 	if bool(prof["custom"]):
 		badges += " [CUSTOM]"
+	if StrategicStateType.is_qship_class(cid):
+		badges += " [Q-SHIP]"
+	if bool(ship.get("mothballed", false)):
+		badges += " [MOTHBALLED]"
+	elif bool(ship.get("reactivating", false)):
+		badges += " [REACTIVATING %dd]" % maxi(1, ceili(float(ship.get("reactivate_days", 0.0))))
 	if bool(ship.get("refitting", false)):
 		badges += " [REFITTING]"
 	if bool(ship.get("prize", false)):
@@ -428,6 +459,44 @@ func refresh() -> void:
 		refit_note.text = "No compatible custom %s designs saved yet. Open BuShips -> Ship Designer to create a refit variant!" % str(prof["role"])
 	else:
 		refit_note.text = "Refits preserve this ship's name, veteran crew, and BuPers officers (conventional hulls cannot refit into future pod-layers)."
+
+	# Build 121: Admiralty Hull Disposition Controls (Mothball / Reactivate & Scrap Hull)
+	var is_refitting := bool(ship.get("refitting", false))
+	var is_mothballed := bool(ship.get("mothballed", false))
+	var is_reactivating := bool(ship.get("reactivating", false))
+	var can_dispose := at_yard and not is_refitting
+	if mothball_btn != null:
+		if is_mothballed:
+			mothball_btn.text = "Reactivate (15d)"
+			mothball_btn.disabled = is_refitting
+			mothball_btn.modulate = Color(0.50, 1.0, 0.78)
+			mothball_btn.tooltip_text = "Pull %s from reserve mothballs (draws crew from BuPers Crew Pool; 15-day workup before fleet can deploy)." % str(ship["name"])
+		elif is_reactivating:
+			var r_days := maxi(1, ceili(float(ship.get("reactivate_days", 0.0))))
+			mothball_btn.text = "Reactivating (%dd)..." % r_days
+			mothball_btn.disabled = true
+			mothball_btn.modulate = Color(0.65, 0.88, 1.0)
+			mothball_btn.tooltip_text = "%s is undergoing reserve reactivation workup (%d days remaining)." % [str(ship["name"]), r_days]
+		else:
+			mothball_btn.text = "Mothball (-65% Upkeep)"
+			mothball_btn.disabled = not can_dispose
+			mothball_btn.modulate = Color(1.0, 0.88, 0.45) if can_dispose else Color(0.75, 0.78, 0.84)
+			mothball_btn.tooltip_text = "Place %s in reserve mothballs: cuts annual upkeep by -65%% and returns ship's company to BuPers Crew Pool. Fleet cannot move while mothballed." % str(ship["name"]) if can_dispose else "Station this fleet at a friendly Shipyard (not refitting) to mothball this hull."
+	if scrap_btn != null:
+		var est := BuShipsType.scrap_estimate(state, state.player_faction, ship)
+		var e_cr := int(est["cr"])
+		var e_sp := int(est["spares"])
+		var e_cw := int(est["crew"])
+		var confirming := (_scrap_confirm_uid == ship_uid)
+		if confirming and can_dispose:
+			scrap_btn.text = "Confirm Scrap? (+%dCr · +%dSpr · +%dCrew)" % [e_cr, e_sp, e_cw]
+			scrap_btn.modulate = Color(1.0, 0.34, 0.30)
+		else:
+			scrap_btn.text = "Scrap Hull (+%dCr / +%dSpr / +%dCrew)" % [e_cr, e_sp, e_cw]
+			scrap_btn.modulate = Color(1.0, 0.56, 0.44) if can_dispose else Color(0.75, 0.78, 0.84)
+		scrap_btn.disabled = not can_dispose
+		scrap_btn.tooltip_text = "Permanently dismantle %s at shipyard for salvage:\n• +%d Cr (40%% hull value × hull integrity)\n• +%d Spares (35%% spares value × hull integrity)\n• +%d Crew ratings returned to BuPers Crew Pool\n• Surviving commissioned officers returned to BuPers Reserve\n• Loaded ship ordnance (%d missiles) recovered to empire stockpiles\nClick twice to confirm." % [
+			str(ship["name"]), e_cr, e_sp, e_cw, ord_tot] if can_dispose else "Station this fleet at a friendly Shipyard (not refitting) to scrap this hull for salvage."
 	GameSettingsType.apply_scale_to_tree(self)
 
 
@@ -451,6 +520,7 @@ func _on_apply_ordnance_pressed() -> void:
 func _on_refit_pressed() -> void:
 	if state == null or ship_uid == "" or refit_opt.item_count == 0:
 		return
+	_scrap_confirm_uid = ""
 	var loc := BuPersType.find_ship_by_uid(state, state.player_faction, ship_uid)
 	if loc.is_empty():
 		return
@@ -460,6 +530,38 @@ func _on_refit_pressed() -> void:
 	refresh()
 	_show_feedback(str(res.get("msg", "")), bool(res.get("ok", false)))
 	state_changed.emit(str(res.get("msg", "")))
+
+
+func _on_mothball_pressed() -> void:
+	if state == null or ship_uid == "":
+		return
+	_scrap_confirm_uid = ""
+	var loc := BuPersType.find_ship_by_uid(state, state.player_faction, ship_uid)
+	if loc.is_empty():
+		return
+	var ship: Dictionary = loc["ship"]
+	var res: Dictionary = BuShipsType.reactivate_ship(state, state.player_faction, ship_uid) if bool(ship.get("mothballed", false)) else BuShipsType.mothball_ship(state, state.player_faction, ship_uid)
+	refresh()
+	_show_feedback(str(res.get("msg", "")), bool(res.get("ok", false)))
+	state_changed.emit(str(res.get("msg", "")))
+
+
+func _on_scrap_pressed() -> void:
+	if state == null or ship_uid == "":
+		return
+	if _scrap_confirm_uid != ship_uid:
+		_scrap_confirm_uid = ship_uid
+		refresh()
+		_show_feedback("Click 'Confirm Scrap?' again to permanently dismantle this hull for salvage.", false)
+		return
+	_scrap_confirm_uid = ""
+	var res := BuShipsType.scrap_ship(state, state.player_faction, ship_uid)
+	if bool(res.get("ok", false)):
+		state_changed.emit(str(res.get("msg", "")))
+		close_modal()
+	else:
+		refresh()
+		_show_feedback(str(res.get("msg", "")), false)
 
 
 func _gui_input(event: InputEvent) -> void:

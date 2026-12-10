@@ -8,6 +8,7 @@ const SETTINGS_PATH := "user://honor_fleet_settings.json"
 const MIN_TEXT_SCALE := 0.85
 const MAX_TEXT_SCALE := 1.60
 const DEFAULT_TEXT_SCALE := 1.15   # Comfortable default for 1920x1080 monitors
+const DEFAULT_SFX_VOLUME := 0.85
 const BASE_THEME_FONT_SIZE := 14
 
 const PRESETS := [
@@ -20,11 +21,13 @@ const PRESETS := [
 
 static var _loaded := false
 static var _text_scale := DEFAULT_TEXT_SCALE
+static var _sfx_volume := DEFAULT_SFX_VOLUME
 
 
 static func load_settings() -> void:
 	_loaded = true
 	_text_scale = DEFAULT_TEXT_SCALE
+	_sfx_volume = DEFAULT_SFX_VOLUME
 	if not FileAccess.file_exists(SETTINGS_PATH):
 		return
 	var f := FileAccess.open(SETTINGS_PATH, FileAccess.READ)
@@ -35,18 +38,23 @@ static func load_settings() -> void:
 	if typeof(parsed) != TYPE_DICTIONARY:
 		return
 	var d: Dictionary = parsed
-	var raw_scale := float(d.get("text_scale", DEFAULT_TEXT_SCALE))
+	var raw_scale: float = float(d.get("text_scale", DEFAULT_TEXT_SCALE))
 	if is_finite(raw_scale):
 		_text_scale = clampf(raw_scale, MIN_TEXT_SCALE, MAX_TEXT_SCALE)
 	else:
 		_text_scale = DEFAULT_TEXT_SCALE
+	var raw_vol: float = float(d.get("sfx_volume", DEFAULT_SFX_VOLUME))
+	if is_finite(raw_vol):
+		_sfx_volume = clampf(raw_vol, 0.0, 1.0)
+	else:
+		_sfx_volume = DEFAULT_SFX_VOLUME
 
 
 static func save_settings() -> bool:
 	var f := FileAccess.open(SETTINGS_PATH, FileAccess.WRITE)
 	if f == null:
 		return false
-	f.store_string(JSON.stringify({"version": 1, "text_scale": _text_scale}))
+	f.store_string(JSON.stringify({"version": 2, "text_scale": _text_scale, "sfx_volume": _sfx_volume}))
 	f.close()
 	return true
 
@@ -59,10 +67,26 @@ static func text_scale() -> float:
 
 static func set_text_scale(val: float, persist: bool = true) -> float:
 	_loaded = true
-	_text_scale = clampf(val, MIN_TEXT_SCALE, MAX_TEXT_SCALE)
+	var clean_v: float = val if is_finite(val) else DEFAULT_TEXT_SCALE
+	_text_scale = clampf(clean_v, MIN_TEXT_SCALE, MAX_TEXT_SCALE)
 	if persist:
 		save_settings()
 	return _text_scale
+
+
+static func sfx_volume() -> float:
+	if not _loaded:
+		load_settings()
+	return _sfx_volume
+
+
+static func set_sfx_volume(v: float, persist: bool = true) -> float:
+	_loaded = true
+	var clean_v: float = v if is_finite(v) else DEFAULT_SFX_VOLUME
+	_sfx_volume = clampf(clean_v, 0.0, 1.0)
+	if persist:
+		save_settings()
+	return _sfx_volume
 
 
 static func scaled_px(base_px: int) -> int:
