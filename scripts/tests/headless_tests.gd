@@ -70,6 +70,11 @@ const BuPersPanelType = preload("res://scripts/strategic/ui/bupers_panel.gd")
 const BridgeChatterType = preload("res://scripts/combat/bridge_chatter.gd")
 const CommsLogPanelType = preload("res://scripts/ui/comms_log_panel.gd")
 const MapOverlayConfigType = preload("res://scripts/ui/map_overlay_config.gd")
+const CicThemeType = preload("res://scripts/ui/cic_theme.gd")
+const MilspecPanelType = preload("res://scripts/ui/milspec_panel.gd")
+const MainMenuOverlayType = preload("res://scripts/ui/main_menu_overlay.gd")
+const DispatchBubbleBarType = preload("res://scripts/strategic/ui/dispatch_bubble_bar.gd")
+const QuickConvoyModalType = preload("res://scripts/strategic/ui/quick_convoy_modal.gd")
 
 # ContactManager.Quality values, copied so the test does not depend on enum access through preload.
 const Q_UNDETECTED := 0
@@ -148,6 +153,7 @@ func _initialize() -> void:
 	_test_build_123_pause_menu_collapsible_and_bupers_ux()
 	_test_build_124_selection_fleets_and_bridge_chatter()
 	_test_build_125_map_declutter_and_cold_pod_stacking()
+	_test_build_126_cic_main_menu_and_4x_overhaul()
 	print("Headless tests: %d passed, %d failed." % [passes, failures])
 	quit(1 if failures > 0 else 0)
 
@@ -1419,7 +1425,8 @@ func _test_build_111_ship_designer_and_polish() -> void:
 	var smap := StrategicMapUIType.new()
 	smap._ready()
 	smap.bind_state(st)
-	_check(smap.floating_layer != null and smap.floating_layer.get_child_count() == 3, "Build 111 UI: Star Map mounts all 3 movable/resizable FloatingPanels cleanly")
+	_check(smap.left_fleet_panel != null and smap.bottom_system_panel != null and smap.dispatch_bubble_bar != null and smap.quick_convoy_modal != null,
+		"Build 111/126 UI: Star Map mounts full-bleed CIC panels, bubble bar & quick convoy modal cleanly")
 	smap.free()
 
 
@@ -3103,6 +3110,150 @@ func _test_build_125_map_declutter_and_cold_pod_stacking() -> void:
 	po.step(1.5, 2.5)
 	_check(int(po.staged_pod_summary("friendly", [])["fleet_pods"]) == 0,
 		"Build 125 Pods: queued fleet-wide ignition automatically fires remaining 4 minefield pods at T+2.0s")
+
+
+func _test_build_126_cic_main_menu_and_4x_overhaul() -> void:
+	var orig_pal := GameSettingsType.ui_palette()
+
+	# 1. CicTheme 4-palette engine & semantic tokens
+	_check(CicThemeType.PALETTE_ORDER.size() == 4 and CicThemeType.DEFAULT_PALETTE == "manticore",
+		"Build 126 CicTheme: 4 palettes registered with manticore as default")
+	var all_tokens_ok := true
+	for pal_id in CicThemeType.PALETTE_ORDER:
+		var pd: Dictionary = CicThemeType.palette_def(str(pal_id))
+		if str(pd.get("label", "")) == "" or str(pd.get("subtitle", "")) == "":
+			all_tokens_ok = false
+		for tok in CicThemeType.REQUIRED_TOKENS:
+			var c_val = pd.get(str(tok), null)
+			if not (c_val is Color):
+				all_tokens_ok = false
+	_check(all_tokens_ok,
+		"Build 126 CicTheme: every palette defines labels and all required Color tokens")
+	_check(CicThemeType.sanitize_palette("GRAYSON ") == "grayson"
+		and CicThemeType.sanitize_palette("not_a_palette") == "manticore"
+		and not CicThemeType.is_valid_palette("unknown"),
+		"Build 126 CicTheme: palette IDs sanitize and reject unknown names safely")
+
+	GameSettingsType.set_ui_palette("grayson", false)
+	var gr_bracket: Color = CicThemeType.token("bracket")
+	var gr_panel := CicThemeType.make_panel_style(false, true)
+	GameSettingsType.set_ui_palette("phosphor", false)
+	var ph_bracket: Color = CicThemeType.token("bracket")
+	_check(CicThemeType.active_palette() == "phosphor" and not gr_bracket.is_equal_approx(ph_bracket) and gr_panel != null,
+		"Build 126 CicTheme: switching active palette updates tokens and StyleBox builders immediately")
+
+	GameSettingsType.set_ui_palette("haven", true)
+	GameSettingsType.load_settings()
+	_check(GameSettingsType.ui_palette() == "haven" and CicThemeType.active_palette() == "haven",
+		"Build 126 GameSettings: ui_palette persists cleanly to disk and reloads active CicTheme")
+
+	# 2. MilspecPanel & SettingsOverlay integration
+	var root_th := GameSettingsType.build_root_theme()
+	var mp := MilspecPanelType.new(true, true, 12.0, 10.0)
+	mp.refresh_cic_theme()
+	var nested_mp := MilspecPanelType.new(false, false)
+	mp.add_child(nested_mp)
+	CicThemeType.refresh_milspec_tree(mp)
+	_check(root_th != null and root_th.has_stylebox("panel", "PanelContainer") and mp.has_theme_stylebox_override("panel") and nested_mp.has_theme_stylebox_override("panel"),
+		"Build 126 MilspecPanel: root theme applies CIC styles and recursive refresh updates nested MilspecPanels")
+	mp.free()
+
+	var so := SettingsOverlayType.new()
+	so._build_ui()
+	so.refresh()
+	_check(so.palette_btns.size() == 4 and so.palette_btns.has("manticore") and so.palette_btns.has("phosphor"),
+		"Build 126 SettingsOverlay: displays all 4 CIC palette buttons cleanly")
+	so.free()
+
+	# 3. Screen 1: MainMenuOverlay ("Honor of the Fleet") + 4-Empire Commission Dossier
+	GameSettingsType.set_ui_palette("manticore", false)
+	var menu := MainMenuOverlayType.new("126")
+	menu._ready()
+	_check(menu.faction_btns.size() == 4 and menu.campaign_card.visible and not menu.skirmish_card.visible,
+		"Build 126 MainMenu: mounts all 4 playable empires with campaign briefing stage active")
+	menu._select_faction("haven")
+	_check(menu.selected_faction == "haven" and menu.emp_crest_lbl.text == "PN" and menu.bar_yard_lbl.text == "135%",
+		"Build 126 MainMenu: selecting Haven updates crest, prefix and 135% Yard Output meter cleanly")
+	menu.open_stage("skirmish")
+	_check(menu.skirmish_card.visible and not menu.campaign_card.visible,
+		"Build 126 MainMenu: open_stage('skirmish') switches briefing stage cleanly")
+	menu.open_stage("idle")
+	_check(menu.idle_box.visible and not menu.skirmish_card.visible,
+		"Build 126 MainMenu: open_stage('idle') lets vector schematic backdrop breathe")
+	menu.free()
+
+	# 4. Screen 2: DispatchBubbleBar categorizes, inspects & dismisses dispatches
+	var st := StrategicStateType.new()
+	st.new_campaign("manticore", 1905)
+	var dbar := DispatchBubbleBarType.new()
+	dbar._ready()
+	dbar.reset_for_state(st)
+	st.add_log("BuLog CONVOY: Manticore Depot dispatched TR-1 to Yeltsin.", "econ")
+	st.add_log("[MISSING PROSPECTOR] Scout-4 threat near Basilisk!", "alert")
+	dbar.sync_from_state(st)
+	_check(dbar.active_bubbles.size() >= 2,
+		"Build 126 DispatchBar: ingests strategic events into active notification bubbles")
+	var first_b: Dictionary = dbar.active_bubbles[0]
+	var first_sig := str(first_b["sig"])
+	dbar.open_bubble_card(first_sig)
+	_check(dbar.dispatch_card.visible and str(first_b["category"]) == "threat",
+		"Build 126 DispatchBar: threat log categorized as threat and left-click opens dispatch card")
+	dbar.dismiss_bubble(first_sig)
+	_check(not dbar.dispatch_card.visible and dbar.dismissed_sigs.has(first_sig),
+		"Build 126 DispatchBar: right-click / dismiss removes bubble cleanly and closes its card")
+	dbar.dismiss_all()
+	_check(dbar.active_bubbles.is_empty(),
+		"Build 126 DispatchBar: dismiss_all clears all bubbles cleanly")
+	dbar.free()
+
+	# 5. Screen 2: QuickConvoyModal launches real BuLog convoys over live star map
+	var qcm := QuickConvoyModalType.new()
+	qcm._ready()
+	qcm.open_for_target(st, "", "basilisk")
+	_check(qcm.visible and qcm.origin_opt.get_item_count() >= 1 and qcm.escort_opt.get_item_count() >= 1,
+		"Build 126 QuickConvoyModal: populates player origin depots and stationed escorts for Basilisk")
+	var prev_cnv_count := st.convoys.size()
+	qcm._on_launch_pressed()
+	_check(not qcm.visible and st.convoys.size() == prev_cnv_count + 1,
+		"Build 126 QuickConvoyModal: launching convoy creates a real LogisticsConvoys transit cleanly")
+	qcm.free()
+
+	# 6. Screen 2: Full-screen BureauDrawer & full-bleed StrategicMapUI retraction
+	var smap := StrategicMapUIType.new()
+	smap._ready()
+	smap.bind_state(st)
+	_check(not smap.left_fleet_panel.visible and not smap.bottom_system_panel.visible,
+		"Build 126 StarMap: opens uncluttered full-bleed galaxy view with side/bottom panels retracted")
+
+	var player_fid := ""
+	for fid in st.fleets.keys():
+		if str((st.fleets[fid] as Dictionary)["faction"]) == "manticore":
+			player_fid = str(fid)
+			break
+	smap.selected_fleet_id = player_fid
+	smap._refresh_inspector()
+	_check(smap.left_fleet_panel.visible and smap.inspector_ships_box.get_child_count() >= 2,
+		"Build 126 StarMap: selecting fleet opens Left Fleet Inspector and populates ship roster")
+
+	smap.selected_sys_id = "basilisk"
+	smap._refresh_inspector()
+	_check(smap.bottom_system_panel.visible and smap.inspector_actions_box.get_child_count() >= 1 and smap.bottom_system_panel.offset_left > 200.0,
+		"Build 126 StarMap: selecting system opens Bottom System Dock shifted clear of Left Fleet Panel")
+
+	smap._clear_selection()
+	_check(not smap.left_fleet_panel.visible and not smap.bottom_system_panel.visible and smap.selected_fleet_id == "" and smap.selected_sys_id == "",
+		"Build 126 StarMap: _clear_selection cleanly retracts both panels back to full-bleed map")
+
+	smap.bureau_drawer._ready()
+	smap.bureau_drawer.open_tab("bulog", st)
+	_check(smap.bureau_drawer.visible and smap.bureau_drawer.anchor_left == 0.0 and smap.bureau_drawer.anchor_right == 1.0 and smap.bureau_drawer.anchor_bottom == 1.0,
+		"Build 126 BureauDrawer: opens as full-screen CIC terminal overlay")
+	smap.bureau_drawer.close_drawer()
+	smap.refresh_cic_theme()
+	smap.free()
+
+	# Restore original palette
+	GameSettingsType.set_ui_palette(orig_pal, true)
 
 
 

@@ -1,7 +1,0 @@
-res://PROJECT_NOTES.md
-res://scripts/playtest.gd
-res://scripts/combat/control_groups.gd
-res://scripts/combat/pod_ops.gd
-res://scripts/tests/headless_tests.gd
-res://scripts/ui/game_settings.gd
-res://scripts/ui/settings_overlay.gd

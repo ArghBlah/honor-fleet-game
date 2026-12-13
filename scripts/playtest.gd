@@ -183,7 +183,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "125"
+const BUILD_LABEL := "126"
 const SPEED_CHOICES := [1.0, 2.0, 4.0, 8.0]  # Build 93: execution speed multipliers
 const LINK_MAX_COORD_S := 8.0                # Build 93: light-speed comms limit (80 hexes) to join a linked salvo
 const LINK_RV_LEAD := 12.0                   # Build 93: rendezvous point distance ahead of frontmost ship
@@ -761,6 +761,8 @@ func _ready() -> void:
 	main_menu_ui.new_campaign_requested.connect(_on_menu_new_strategic_campaign)
 	main_menu_ui.continue_campaign_requested.connect(_on_menu_continue_strategic_campaign)
 	main_menu_ui.settings_requested.connect(_open_settings)
+	main_menu_ui.exit_requested.connect(_on_pause_menu_exit)
+	main_menu_ui.palette_changed.connect(_on_ui_palette_changed)
 	main_menu_ui.quick_tactical_requested.connect(func() -> void:
 		main_menu_ui.visible = false
 		active_strategic_encounter.clear()
@@ -787,6 +789,7 @@ func _ready() -> void:
 	settings_ui.scale_changed.connect(func(_s: float) -> void: _apply_ui_text_scale())
 	settings_ui.sfx_volume_changed.connect(func(_v: float) -> void: _sync_audio_volume_from_settings())
 	settings_ui.map_preset_changed.connect(_on_map_preset_changed)
+	settings_ui.palette_changed.connect(_on_ui_palette_changed)
 	settings_ui.closed.connect(_sync_audio_volume_from_settings)
 	add_child(settings_ui)
 	call_deferred("_apply_ui_text_scale")
@@ -16537,6 +16540,19 @@ func _sync_map_overlay_ui() -> void:
 func _on_map_preset_changed(new_preset: String) -> void:
 	map_overlay.set_preset(new_preset)
 	_sync_map_overlay_ui()
+	queue_redraw()
+
+
+func _on_ui_palette_changed(_new_palette: String) -> void:
+	_apply_ui_text_scale()
+	if settings_ui != null:
+		settings_ui.refresh()
+	if main_menu_ui != null:
+		main_menu_ui.refresh_cic_theme()
+	if pause_menu_ui != null:
+		pause_menu_ui.refresh_cic_theme()
+	if strategic_ui != null:
+		strategic_ui.refresh_cic_theme()
 	queue_redraw()
 
 

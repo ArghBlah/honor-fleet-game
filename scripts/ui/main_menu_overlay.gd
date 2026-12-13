@@ -1,179 +1,753 @@
-# Build 108: Startup Main Menu Launcher so players can enter the 4X Strategic Campaign
-# OR jump straight into Tactical Skirmish / Set-Piece Scenarios / Scenario Editor in one click.
+# Build 126: Asymmetric Milspec CIC Main Menu ("Honor of the Fleet") with Live Vector
+# Deep-Space Wormhole Junction & Superdreadnought Backdrop + 4-Empire Commission Dossier.
 class_name MainMenuOverlay
 extends Control
 
 const StrategicStateType = preload("res://scripts/strategic/strategic_state.gd")
+const CicThemeType = preload("res://scripts/ui/cic_theme.gd")
+const MilspecPanelType = preload("res://scripts/ui/milspec_panel.gd")
+const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
 
 signal new_campaign_requested(faction_id: String)
 signal continue_campaign_requested()
 signal quick_tactical_requested()
 signal scenario_editor_requested()
 signal settings_requested()
+signal exit_requested()
+signal palette_changed(new_palette: String)
 
-var build_tag := "108"
-var continue_btn: Button
-var picker_panel: PanelContainer
-var faction_desc_lbl: RichTextLabel
+var build_tag := "126"
+var active_stage := "campaign"
 var selected_faction := "manticore"
+var anim_t := 0.0
+var _starfield: Array = []
+
+var continue_btn: Button
+var continue_sub_lbl: Label
+var nav_btns: Dictionary = {}
 var faction_btns: Dictionary = {}
+var palette_select: OptionButton
+
+var _status_lbl: Label
+var _overline_lbl: Label
+var _wordmark_prefix_lbl: Label
+var _wordmark_fleet_lbl: Label
+var _subtitle_lbl: Label
+var _footer_left_lbl: Label
+var _footer_palette_lbl: Label
+
+var campaign_card: MilspecPanelType
+var _sub_dossier_card: MilspecPanelType
+var _crest_box: MilspecPanelType
+var _stat_cards: Array = []
+var skirmish_card: MilspecPanelType
+var _skirmish_cards: Array = []
+var idle_box: VBoxContainer
+
+var emp_crest_lbl: Label
+var emp_name_lbl: Label
+var emp_prefix_lbl: Label
+var bar_trade_lbl: Label
+var bar_trade_fill: ColorRect
+var bar_yard_lbl: Label
+var bar_yard_fill: ColorRect
+var bar_crew_lbl: Label
+var bar_crew_fill: ColorRect
+var emp_pros_lbl: Label
+var emp_cons_lbl: Label
+var stat_budget_lbl: Label
+var stat_missiles_lbl: Label
+var stat_approval_lbl: Label
+var _launch_campaign_btn: Button
+var _deploy_skirmish_btn: Button
 
 
-func _init(p_build: String = "108") -> void:
+func _init(p_build: String = "126") -> void:
 	build_tag = p_build
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	set_anchors_preset(Control.PRESET_FULL_RECT)
+	var sr := RandomNumberGenerator.new()
+	sr.seed = 1905126
+	for _i in range(68):
+		_starfield.append({
+			"nx": sr.randf_range(0.02, 0.98),
+			"ny": sr.randf_range(0.03, 0.97),
+			"r": sr.randf_range(0.8, 1.8),
+			"a": sr.randf_range(0.14, 0.42),
+		})
 
 
 func _ready() -> void:
 	_build_menu()
+	_select_faction(selected_faction)
+	open_stage(active_stage)
 	refresh_continue_state()
+	refresh_cic_theme()
 
 
-func _style_box(bg: Color, border: Color) -> StyleBoxFlat:
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = bg
-	sb.border_color = border
-	sb.set_border_width_all(1)
-	sb.set_corner_radius_all(6)
-	sb.content_margin_left = 18.0
-	sb.content_margin_right = 18.0
-	sb.content_margin_top = 16.0
-	sb.content_margin_bottom = 16.0
-	return sb
+func _process(delta: float) -> void:
+	if not visible:
+		return
+	anim_t += delta
+	queue_redraw()
+
+
+func _draw() -> void:
+	if not visible:
+		return
+	var w: float = maxf(640.0, size.x)
+	var h: float = maxf(400.0, size.y)
+	var font: Font = ThemeDB.fallback_font
+
+	# 1. Void backdrop & subtle tactical azimuth grid
+	var bg_col: Color = CicThemeType.token("bg_space")
+	var grid_col: Color = CicThemeType.token("grid_line")
+	var prim: Color = CicThemeType.token("accent_primary")
+	var sec: Color = CicThemeType.token("accent_secondary")
+	var txt_dim: Color = CicThemeType.token("text_dim")
+
+	draw_rect(Rect2(Vector2.ZERO, Vector2(w, h)), bg_col)
+
+	var step: float = 48.0
+	var gx: float = 0.0
+	while gx <= w:
+		draw_line(Vector2(gx, 0.0), Vector2(gx, h), grid_col, 1.0)
+		gx += step
+	var gy: float = 0.0
+	while gy <= h:
+		draw_line(Vector2(0.0, gy), Vector2(w, gy), grid_col, 1.0)
+		gy += step
+
+	# 2. Deterministic starfield
+	for st in _starfield:
+		var sd: Dictionary = st
+		var p := Vector2(float(sd["nx"]) * w, float(sd["ny"]) * h)
+		draw_circle(p, float(sd["r"]), Color(0.82, 0.90, 1.0, float(sd["a"])))
+
+	# 3. Right-stage Manticore Wormhole Junction Schematic & Superdreadnought Silhouette
+	var j_center := Vector2(w * 0.69, h * 0.50)
+	var sc: float = clampf(h / 820.0, 0.68, 1.38)
+
+	# Radial atmospheric wash
+	draw_circle(j_center, 330.0 * sc, Color(prim.r, prim.g, prim.b, 0.032))
+	draw_circle(j_center, 225.0 * sc, Color(prim.r, prim.g, prim.b, 0.055))
+	draw_circle(j_center, 118.0 * sc, Color(prim.r, prim.g, prim.b, 0.085))
+
+	# Outer rotating azimuth rings & wormhole terminus radial legs
+	var rot_out: float = anim_t * 0.065
+	_draw_dashed_ring(j_center, 290.0 * sc, rot_out, 28, 0.52, Color(prim.r, prim.g, prim.b, 0.28), 1.1)
+	_draw_dashed_ring(j_center, 230.0 * sc, rot_out * 0.85, 36, 0.25, Color(prim.r, prim.g, prim.b, 0.22), 1.0)
+	for leg_i in range(6):
+		var a_leg: float = rot_out + float(leg_i) * (TAU / 6.0) - PI * 0.5
+		var dir_v := Vector2(cos(a_leg), sin(a_leg))
+		var leg_col: Color = Color(sec.r, sec.g, sec.b, 0.28) if leg_i == 2 else Color(prim.r, prim.g, prim.b, 0.24)
+		draw_line(j_center + dir_v * (110.0 * sc), j_center + dir_v * (290.0 * sc), leg_col, 1.0)
+
+	# Inner counter-rotating grav rings
+	var rot_in: float = -anim_t * 0.105
+	_draw_dashed_ring(j_center, 145.0 * sc, rot_in, 18, 0.56, Color(sec.r, sec.g, sec.b, 0.34), 1.2)
+	_draw_dashed_ring(j_center, 78.0 * sc, rot_in * 1.3, 20, 0.62, Color(prim.r, prim.g, prim.b, 0.44), 1.4)
+
+	# Classic Honorverse Hammerhead / Spindle Superdreadnought Impeller Schematic (-24 deg)
+	var ship_ang: float = deg_to_rad(-24.0)
+	var hull_raw := PackedVector2Array([
+		Vector2(105.0, 0.0), Vector2(82.0, -13.0), Vector2(62.0, -8.0),
+		Vector2(-68.0, -8.0), Vector2(-92.0, -16.0), Vector2(-105.0, -10.0),
+		Vector2(-105.0, 10.0), Vector2(-92.0, 16.0), Vector2(-68.0, 8.0),
+		Vector2(62.0, 8.0), Vector2(82.0, 13.0),
+	])
+	var hull_pts := PackedVector2Array()
+	for pt in hull_raw:
+		hull_pts.append(j_center + pt.rotated(ship_ang) * sc)
+	draw_colored_polygon(hull_pts, Color(prim.r, prim.g, prim.b, 0.12))
+	var hull_outline := PackedVector2Array(hull_pts)
+	hull_outline.append(hull_pts[0])
+	draw_polyline(hull_outline, Color(prim.r, prim.g, prim.b, 0.52), 1.5)
+
+	# Upper and lower impeller wedge bands
+	_draw_ship_wedge_arc(j_center, ship_ang, sc, -1.0, Color(prim.r, prim.g, prim.b, 0.45))
+	_draw_ship_wedge_arc(j_center, ship_ang, sc, 1.0, Color(prim.r, prim.g, prim.b, 0.45))
+
+	# Centerline broadside spine & bridge pip
+	var spine_a := j_center + Vector2(-56.0, 0.0).rotated(ship_ang) * sc
+	var spine_b := j_center + Vector2(56.0, 0.0).rotated(ship_ang) * sc
+	draw_dashed_line(spine_a, spine_b, Color(prim.r, prim.g, prim.b, 0.40), 1.0, 5.0 * sc, false)
+	var bridge_p := j_center + Vector2(78.0, 0.0).rotated(ship_ang) * sc
+	draw_circle(bridge_p, 3.2 * sc, Color(sec.r, sec.g, sec.b, 0.65))
+
+	# Faint telemetry annotations
+	if font != null:
+		draw_string(font, j_center + Vector2(142.0, -126.0) * sc, "NEXUS TERMINUS 01 · MANTICORE", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(prim.r, prim.g, prim.b, 0.40))
+		draw_string(font, j_center + Vector2(-210.0, 185.0) * sc, "GRAV-WAVE MONITOR · ACTIVE", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(sec.r, sec.g, sec.b, 0.42))
+		draw_line(Vector2(0.0, h - 34.0), Vector2(w, h - 34.0), Color(txt_dim.r, txt_dim.g, txt_dim.b, 0.25), 1.0)
+
+
+func _draw_dashed_ring(center_p: Vector2, rad: float, start_ang: float, segs: int, duty: float, col: Color, width: float) -> void:
+	var step_a: float = TAU / float(maxi(4, segs))
+	for i in range(segs):
+		var a0: float = start_ang + float(i) * step_a
+		var a1: float = a0 + step_a * duty
+		draw_arc(center_p, rad, a0, a1, 4, col, width)
+
+
+func _draw_ship_wedge_arc(center_p: Vector2, ship_ang: float, sc: float, y_sign: float, col: Color) -> void:
+	var prev_set := false
+	var prev_p := Vector2.ZERO
+	var steps := 10
+	for i in range(steps + 1):
+		var t: float = float(i) / float(steps)
+		var lx: float = lerpf(-94.0, 94.0, t)
+		var arch: float = 1.0 - pow(2.0 * t - 1.0, 2.0)
+		var ly: float = y_sign * (42.0 + 16.0 * arch)
+		var wp := center_p + Vector2(lx, ly).rotated(ship_ang) * sc
+		if prev_set and (i % 2) == 1:
+			draw_line(prev_p, wp, col, 1.8)
+		prev_p = wp
+		prev_set = true
 
 
 func _build_menu() -> void:
-	var bg := ColorRect.new()
-	bg.color = Color(0.015, 0.022, 0.042, 0.96)
-	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
-	add_child(bg)
+	var outer := MarginContainer.new()
+	outer.set_anchors_preset(Control.PRESET_FULL_RECT)
+	outer.add_theme_constant_override("margin_left", 28)
+	outer.add_theme_constant_override("margin_right", 28)
+	outer.add_theme_constant_override("margin_top", 16)
+	outer.add_theme_constant_override("margin_bottom", 12)
+	add_child(outer)
 
-	var center := CenterContainer.new()
-	center.set_anchors_preset(Control.PRESET_FULL_RECT)
-	add_child(center)
+	var root_v := VBoxContainer.new()
+	root_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	root_v.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	root_v.add_theme_constant_override("separation", 12)
+	outer.add_child(root_v)
 
-	var card := PanelContainer.new()
-	card.custom_minimum_size = Vector2(680.0, 0.0)
-	card.add_theme_stylebox_override("panel", _style_box(Color(0.04, 0.06, 0.11, 0.96), Color(0.32, 0.68, 0.92, 0.85)))
-	center.add_child(card)
+	# TOP MICRO STATUS STRIP
+	var top_bar := HBoxContainer.new()
+	top_bar.add_theme_constant_override("separation", 12)
+	root_v.add_child(top_bar)
 
-	var vbox := VBoxContainer.new()
-	vbox.add_theme_constant_override("separation", 12)
-	card.add_child(vbox)
+	_status_lbl = Label.new()
+	_status_lbl.text = "● ADMIRALTY CIC TERMINAL · ONLINE   |   POST-DIASPORA ERA · 1905 PD"
+	_status_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_status_lbl.add_theme_font_size_override("font_size", 11)
+	top_bar.add_child(_status_lbl)
 
-	var title_lbl := Label.new()
-	title_lbl.text = "HONOR FLEET"
-	title_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title_lbl.add_theme_font_size_override("font_size", 32)
-	title_lbl.add_theme_color_override("font_color", Color(0.45, 0.90, 1.0))
-	vbox.add_child(title_lbl)
+	var pal_lbl := Label.new()
+	pal_lbl.text = "CIC PALETTE:"
+	pal_lbl.add_theme_font_size_override("font_size", 11)
+	top_bar.add_child(pal_lbl)
 
-	var sub_lbl := Label.new()
-	sub_lbl.text = "Build %s  ·  4X Galactic Strategy & SITS Tactical Space Naval Warfare" % build_tag
-	sub_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	sub_lbl.add_theme_font_size_override("font_size", 13)
-	sub_lbl.add_theme_color_override("font_color", Color(0.68, 0.78, 0.90))
-	vbox.add_child(sub_lbl)
+	palette_select = OptionButton.new()
+	palette_select.custom_minimum_size = Vector2(205.0, 28.0)
+	palette_select.tooltip_text = "Switch live CIC color palette across all screens."
+	for pal_id in CicThemeType.PALETTE_ORDER:
+		palette_select.add_item("%s · %s" % [CicThemeType.palette_short(str(pal_id)), CicThemeType.palette_label(str(pal_id))])
+		palette_select.set_item_metadata(palette_select.get_item_count() - 1, str(pal_id))
+	palette_select.item_selected.connect(_on_palette_selected)
+	top_bar.add_child(palette_select)
 
-	vbox.add_child(HSeparator.new())
+	# CENTER TWO-ZONE LAUNCH STAGE
+	var center_stage := HBoxContainer.new()
+	center_stage.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	center_stage.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	center_stage.add_theme_constant_override("separation", 36)
+	root_v.add_child(center_stage)
+
+	# LEFT ADMIRALTY COMMAND COLUMN (~35% width)
+	var left_wrap := VBoxContainer.new()
+	left_wrap.custom_minimum_size = Vector2(390.0, 0.0)
+	left_wrap.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	left_wrap.add_theme_constant_override("separation", 14)
+	center_stage.add_child(left_wrap)
+
+	var title_box := VBoxContainer.new()
+	title_box.add_theme_constant_override("separation", 4)
+	left_wrap.add_child(title_box)
+
+	_overline_lbl = Label.new()
+	_overline_lbl.text = "— FLEET COMMAND & TACTICAL PLOT"
+	_overline_lbl.add_theme_font_size_override("font_size", 11)
+	title_box.add_child(_overline_lbl)
+
+	var wm_row := HBoxContainer.new()
+	wm_row.add_theme_constant_override("separation", 10)
+	title_box.add_child(wm_row)
+
+	_wordmark_prefix_lbl = Label.new()
+	_wordmark_prefix_lbl.text = "HONOR OF THE"
+	_wordmark_prefix_lbl.add_theme_font_size_override("font_size", 32)
+	wm_row.add_child(_wordmark_prefix_lbl)
+
+	_wordmark_fleet_lbl = Label.new()
+	_wordmark_fleet_lbl.text = "FLEET"
+	_wordmark_fleet_lbl.add_theme_font_size_override("font_size", 32)
+	wm_row.add_child(_wordmark_fleet_lbl)
+
+	_subtitle_lbl = Label.new()
+	_subtitle_lbl.text = "4X GALACTIC STRATEGY & SITS NAVAL WARFARE"
+	_subtitle_lbl.add_theme_font_size_override("font_size", 12)
+	title_box.add_child(_subtitle_lbl)
+
+	left_wrap.add_child(HSeparator.new())
+
+	# Navigation stack
+	var nav_v := VBoxContainer.new()
+	nav_v.add_theme_constant_override("separation", 8)
+	left_wrap.add_child(nav_v)
 
 	continue_btn = Button.new()
-	continue_btn.custom_minimum_size = Vector2(0.0, 42.0)
-	continue_btn.add_theme_color_override("font_color", Color(0.45, 1.0, 0.68))
+	continue_btn.custom_minimum_size = Vector2(0.0, 50.0)
+	continue_btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	continue_btn.text = "CONTINUE CAMPAIGN"
 	continue_btn.pressed.connect(func() -> void: continue_campaign_requested.emit())
-	vbox.add_child(continue_btn)
+	nav_v.add_child(continue_btn)
 
-	var new_btn := Button.new()
-	new_btn.text = "New 4X Strategic Campaign  (Choose Star Empire)"
-	new_btn.custom_minimum_size = Vector2(0.0, 42.0)
-	new_btn.add_theme_color_override("font_color", Color(0.55, 0.92, 1.0))
-	new_btn.pressed.connect(func() -> void:
-		picker_panel.visible = not picker_panel.visible
-		_select_faction(selected_faction)
-	)
-	vbox.add_child(new_btn)
+	continue_sub_lbl = Label.new()
+	continue_sub_lbl.text = "No saved strategic campaign found"
+	continue_sub_lbl.add_theme_font_size_override("font_size", 11)
+	nav_v.add_child(continue_sub_lbl)
 
-	# Inline 4-Empire Campaign Picker
-	picker_panel = PanelContainer.new()
-	picker_panel.add_theme_stylebox_override("panel", _style_box(Color(0.025, 0.04, 0.075, 0.95), Color(0.28, 0.52, 0.72, 0.75)))
-	picker_panel.visible = false
-	vbox.add_child(picker_panel)
+	nav_btns["campaign"] = _make_nav_button("NEW 4X CAMPAIGN", "4 EMPIRES ›", func() -> void: open_stage("campaign"))
+	nav_v.add_child(nav_btns["campaign"])
 
-	var pv := VBoxContainer.new()
-	pv.add_theme_constant_override("separation", 10)
-	picker_panel.add_child(pv)
+	nav_btns["skirmish"] = _make_nav_button("QUICK TACTICAL BATTLE", "SCENARIOS ›", func() -> void: open_stage("skirmish"))
+	nav_v.add_child(nav_btns["skirmish"])
 
+	nav_btns["editor"] = _make_nav_button("SCENARIO EDITOR", "CUSTOM", func() -> void: scenario_editor_requested.emit())
+	nav_v.add_child(nav_btns["editor"])
+
+	nav_btns["settings"] = _make_nav_button("SETTINGS", "PALETTE · SCALE", func() -> void: settings_requested.emit())
+	nav_v.add_child(nav_btns["settings"])
+
+	var exit_btn := Button.new()
+	exit_btn.text = "⏻  EXIT TO DESKTOP"
+	exit_btn.custom_minimum_size = Vector2(0.0, 34.0)
+	exit_btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	exit_btn.add_theme_color_override("font_color", Color(0.95, 0.45, 0.45))
+	exit_btn.pressed.connect(func() -> void: exit_requested.emit())
+	nav_v.add_child(exit_btn)
+
+	# RIGHT DYNAMIC ADMIRALTY BRIEFING STAGE
+	var right_stage := CenterContainer.new()
+	right_stage.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	right_stage.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	center_stage.add_child(right_stage)
+
+	var stage_holder := VBoxContainer.new()
+	stage_holder.custom_minimum_size = Vector2(670.0, 0.0)
+	stage_holder.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	right_stage.add_child(stage_holder)
+
+	_build_campaign_stage(stage_holder)
+	_build_skirmish_stage(stage_holder)
+	_build_idle_stage(stage_holder)
+
+	# BOTTOM MICRO TELEMETRY FOOTER
+	var foot := HBoxContainer.new()
+	foot.add_theme_constant_override("separation", 12)
+	root_v.add_child(foot)
+
+	_footer_left_lbl = Label.new()
+	_footer_left_lbl.text = "BUILD %s · GODOT 4.7 2D VECTOR ENGINE · MILSPEC CIC INTERFACE" % build_tag
+	_footer_left_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_footer_left_lbl.add_theme_font_size_override("font_size", 11)
+	foot.add_child(_footer_left_lbl)
+
+	_footer_palette_lbl = Label.new()
+	_footer_palette_lbl.text = "BORDER STYLE: MILSPEC BRACKETS [ ] · PALETTE: MANTICORAN NAVY"
+	_footer_palette_lbl.add_theme_font_size_override("font_size", 11)
+	foot.add_child(_footer_palette_lbl)
+
+
+func _make_nav_button(label_txt: String, badge_txt: String, cb: Callable) -> Button:
+	var btn := Button.new()
+	btn.text = "%s    [%s]" % [label_txt, badge_txt]
+	btn.custom_minimum_size = Vector2(0.0, 42.0)
+	btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	btn.pressed.connect(cb)
+	return btn
+
+
+func _build_campaign_stage(parent: Control) -> void:
+	campaign_card = MilspecPanelType.new(false, true, 18.0, 16.0)
+	campaign_card.custom_minimum_size = Vector2(670.0, 0.0)
+	parent.add_child(campaign_card)
+
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 12)
+	campaign_card.add_child(vb)
+
+	var hdr := HBoxContainer.new()
+	vb.add_child(hdr)
+	var hdr_t := VBoxContainer.new()
+	hdr_t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hdr.add_child(hdr_t)
+	var k_lbl := Label.new()
+	k_lbl.text = "STRATEGIC COMMISSION · 1905 PD"
+	k_lbl.add_theme_font_size_override("font_size", 11)
+	k_lbl.add_theme_color_override("font_color", CicThemeType.token("accent_primary"))
+	hdr_t.add_child(k_lbl)
+	var h_lbl := Label.new()
+	h_lbl.text = "SELECT STAR NATION"
+	h_lbl.add_theme_font_size_override("font_size", 17)
+	hdr_t.add_child(h_lbl)
+	var close_b := Button.new()
+	close_b.text = "✕ Close"
+	close_b.pressed.connect(func() -> void: open_stage("idle"))
+	hdr.add_child(close_b)
+
+	vb.add_child(HSeparator.new())
+
+	# 4 Playable Star Nations Selector Strip
 	var f_row := HBoxContainer.new()
-	f_row.alignment = BoxContainer.ALIGNMENT_CENTER
 	f_row.add_theme_constant_override("separation", 8)
-	pv.add_child(f_row)
+	vb.add_child(f_row)
 	for fid in StrategicStateType.PLAYABLE_FACTIONS:
-		var fd: Dictionary = StrategicStateType.FACTION_DEFS[fid]
-		var fb := Button.new()
-		fb.text = "%s · %s" % [str(fd["short"]), str(fid).capitalize()]
-		fb.custom_minimum_size = Vector2(142.0, 34.0)
 		var cap_f := str(fid)
+		var fd: Dictionary = StrategicStateType.FACTION_DEFS[cap_f]
+		var fb := Button.new()
+		fb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		fb.custom_minimum_size = Vector2(0.0, 44.0)
+		fb.text = "%s · %s" % [str(fd["short"]), cap_f.capitalize()]
 		fb.pressed.connect(func() -> void: _select_faction(cap_f))
 		f_row.add_child(fb)
 		faction_btns[cap_f] = fb
 
-	faction_desc_lbl = RichTextLabel.new()
-	faction_desc_lbl.bbcode_enabled = true
-	faction_desc_lbl.fit_content = true
-	faction_desc_lbl.scroll_active = false
-	pv.add_child(faction_desc_lbl)
+	# Two-column Dossier Body
+	var body_hb := HBoxContainer.new()
+	body_hb.add_theme_constant_override("separation", 14)
+	vb.add_child(body_hb)
 
-	var launch_btn := Button.new()
-	launch_btn.text = "Launch Strategic Campaign"
-	launch_btn.custom_minimum_size = Vector2(0.0, 38.0)
-	launch_btn.add_theme_color_override("font_color", Color(0.45, 1.0, 0.65))
-	launch_btn.pressed.connect(func() -> void: new_campaign_requested.emit(selected_faction))
-	pv.add_child(launch_btn)
+	# Left column: Crest + 3 capability meters
+	_sub_dossier_card = MilspecPanelType.new(true, false, 12.0, 12.0)
+	_sub_dossier_card.bracket_length = 6.0
+	_sub_dossier_card.custom_minimum_size = Vector2(246.0, 0.0)
+	body_hb.add_child(_sub_dossier_card)
 
-	vbox.add_child(HSeparator.new())
+	var lv := VBoxContainer.new()
+	lv.add_theme_constant_override("separation", 10)
+	_sub_dossier_card.add_child(lv)
 
-	var tac_row := HBoxContainer.new()
-	tac_row.add_theme_constant_override("separation", 12)
-	vbox.add_child(tac_row)
+	var crest_row := HBoxContainer.new()
+	crest_row.add_theme_constant_override("separation", 10)
+	lv.add_child(crest_row)
 
-	var quick_btn := Button.new()
-	quick_btn.text = "Quick Tactical Battle / Scenarios"
-	quick_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	quick_btn.custom_minimum_size = Vector2(0.0, 42.0)
-	quick_btn.add_theme_color_override("font_color", Color(1.0, 0.88, 0.45))
-	quick_btn.pressed.connect(func() -> void: quick_tactical_requested.emit())
-	tac_row.add_child(quick_btn)
+	_crest_box = MilspecPanelType.new(false, true, 8.0, 6.0)
+	_crest_box.bracket_length = 5.0
+	_crest_box.custom_minimum_size = Vector2(52.0, 46.0)
+	crest_row.add_child(_crest_box)
+	emp_crest_lbl = Label.new()
+	emp_crest_lbl.text = "RMN"
+	emp_crest_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	emp_crest_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	emp_crest_lbl.add_theme_font_size_override("font_size", 15)
+	_crest_box.add_child(emp_crest_lbl)
 
-	var ed_btn := Button.new()
-	ed_btn.text = "Scenario Editor"
-	ed_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	ed_btn.custom_minimum_size = Vector2(0.0, 42.0)
-	ed_btn.pressed.connect(func() -> void: scenario_editor_requested.emit())
-	tac_row.add_child(ed_btn)
+	var name_col := VBoxContainer.new()
+	name_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	crest_row.add_child(name_col)
+	emp_name_lbl = Label.new()
+	emp_name_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	emp_name_lbl.add_theme_font_size_override("font_size", 13)
+	name_col.add_child(emp_name_lbl)
+	emp_prefix_lbl = Label.new()
+	emp_prefix_lbl.add_theme_font_size_override("font_size", 11)
+	name_col.add_child(emp_prefix_lbl)
 
-	var set_btn := Button.new()
-	set_btn.text = "Settings (UI Text Size)"
-	set_btn.custom_minimum_size = Vector2(0.0, 36.0)
-	set_btn.add_theme_color_override("font_color", Color(0.74, 0.88, 1.0))
-	set_btn.pressed.connect(func() -> void: settings_requested.emit())
-	vbox.add_child(set_btn)
+	# 3 Visual Capability Bars
+	var m_trade := _make_capability_bar("TRADE INCOME")
+	lv.add_child(m_trade["box"] as Control)
+	bar_trade_lbl = m_trade["val_lbl"] as Label
+	bar_trade_fill = m_trade["fill"] as ColorRect
+
+	var m_yard := _make_capability_bar("YARD OUTPUT")
+	lv.add_child(m_yard["box"] as Control)
+	bar_yard_lbl = m_yard["val_lbl"] as Label
+	bar_yard_fill = m_yard["fill"] as ColorRect
+
+	var m_crew := _make_capability_bar("CREW QUALITY")
+	lv.add_child(m_crew["box"] as Control)
+	bar_crew_lbl = m_crew["val_lbl"] as Label
+	bar_crew_fill = m_crew["fill"] as ColorRect
+
+	# Right column: Strengths, Vulnerabilities, Starting Reserves
+	var rv := VBoxContainer.new()
+	rv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rv.add_theme_constant_override("separation", 8)
+	body_hb.add_child(rv)
+
+	var pros_hdr := Label.new()
+	pros_hdr.text = "+ STRATEGIC STRENGTHS"
+	pros_hdr.add_theme_font_size_override("font_size", 11)
+	pros_hdr.add_theme_color_override("font_color", CicThemeType.token("good"))
+	rv.add_child(pros_hdr)
+
+	emp_pros_lbl = Label.new()
+	emp_pros_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	emp_pros_lbl.add_theme_font_size_override("font_size", 12)
+	rv.add_child(emp_pros_lbl)
+
+	var cons_hdr := Label.new()
+	cons_hdr.text = "− VULNERABILITIES"
+	cons_hdr.add_theme_font_size_override("font_size", 11)
+	cons_hdr.add_theme_color_override("font_color", CicThemeType.token("alert"))
+	rv.add_child(cons_hdr)
+
+	emp_cons_lbl = Label.new()
+	emp_cons_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	emp_cons_lbl.add_theme_font_size_override("font_size", 12)
+	rv.add_child(emp_cons_lbl)
+
+	var stats_row := HBoxContainer.new()
+	stats_row.add_theme_constant_override("separation", 8)
+	rv.add_child(stats_row)
+
+	var s1 := _make_stat_tile("BUDGET/YR")
+	stats_row.add_child(s1["card"] as Control)
+	stat_budget_lbl = s1["val"] as Label
+
+	var s2 := _make_stat_tile("MISSILES")
+	stats_row.add_child(s2["card"] as Control)
+	stat_missiles_lbl = s2["val"] as Label
+
+	var s3 := _make_stat_tile("APPROVAL")
+	stats_row.add_child(s3["card"] as Control)
+	stat_approval_lbl = s3["val"] as Label
+
+	vb.add_child(HSeparator.new())
+
+	# Launch Footer
+	var foot_hb := HBoxContainer.new()
+	foot_hb.add_theme_constant_override("separation", 10)
+	vb.add_child(foot_hb)
+	var foot_hint := Label.new()
+	foot_hint.text = "30 Star Systems · Pausable Real-Time 4X + SITS Tactical Combat"
+	foot_hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	foot_hint.add_theme_font_size_override("font_size", 11)
+	foot_hb.add_child(foot_hint)
+
+	_launch_campaign_btn = Button.new()
+	_launch_campaign_btn.text = "Commission Command →"
+	_launch_campaign_btn.custom_minimum_size = Vector2(215.0, 38.0)
+	_launch_campaign_btn.pressed.connect(func() -> void: new_campaign_requested.emit(selected_faction))
+	foot_hb.add_child(_launch_campaign_btn)
+
+
+func _make_capability_bar(cap_title: String) -> Dictionary:
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 3)
+	var row := HBoxContainer.new()
+	box.add_child(row)
+	var t_lbl := Label.new()
+	t_lbl.text = cap_title
+	t_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	t_lbl.add_theme_font_size_override("font_size", 10)
+	row.add_child(t_lbl)
+	var val_lbl := Label.new()
+	val_lbl.text = "100%"
+	val_lbl.add_theme_font_size_override("font_size", 11)
+	row.add_child(val_lbl)
+
+	var track := ColorRect.new()
+	track.custom_minimum_size = Vector2(0.0, 7.0)
+	track.color = Color(0.10, 0.14, 0.22, 0.90)
+	box.add_child(track)
+
+	var fill := ColorRect.new()
+	fill.anchor_left = 0.0
+	fill.anchor_top = 0.0
+	fill.anchor_bottom = 1.0
+	fill.anchor_right = 0.68
+	fill.color = CicThemeType.token("accent_primary")
+	track.add_child(fill)
+	return {"box": box, "val_lbl": val_lbl, "fill": fill}
+
+
+func _make_stat_tile(tile_title: String) -> Dictionary:
+	var card := MilspecPanelType.new(true, false, 8.0, 6.0)
+	card.bracket_length = 4.0
+	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_stat_cards.append(card)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 2)
+	card.add_child(v)
+	var k := Label.new()
+	k.text = tile_title
+	k.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	k.add_theme_font_size_override("font_size", 10)
+	v.add_child(k)
+	var val := Label.new()
+	val.text = "0"
+	val.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	val.add_theme_font_size_override("font_size", 13)
+	v.add_child(val)
+	return {"card": card, "val": val}
+
+
+func _build_skirmish_stage(parent: Control) -> void:
+	skirmish_card = MilspecPanelType.new(false, true, 18.0, 16.0)
+	skirmish_card.custom_minimum_size = Vector2(670.0, 0.0)
+	skirmish_card.visible = false
+	parent.add_child(skirmish_card)
+
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 12)
+	skirmish_card.add_child(vb)
+
+	var hdr := HBoxContainer.new()
+	vb.add_child(hdr)
+	var hdr_t := VBoxContainer.new()
+	hdr_t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hdr.add_child(hdr_t)
+	var k_lbl := Label.new()
+	k_lbl.text = "DIRECT COMBAT SIMULATION"
+	k_lbl.add_theme_font_size_override("font_size", 11)
+	k_lbl.add_theme_color_override("font_color", CicThemeType.token("accent_secondary"))
+	hdr_t.add_child(k_lbl)
+	var h_lbl := Label.new()
+	h_lbl.text = "QUICK TACTICAL BATTLE & SCENARIOS"
+	h_lbl.add_theme_font_size_override("font_size", 17)
+	hdr_t.add_child(h_lbl)
+	var close_b := Button.new()
+	close_b.text = "✕ Close"
+	close_b.pressed.connect(func() -> void: open_stage("idle"))
+	hdr.add_child(close_b)
+
+	vb.add_child(HSeparator.new())
+
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation", 10)
+	grid.add_theme_constant_override("v_separation", 10)
+	vb.add_child(grid)
+
+	for spec in [
+		["01 · BASILISK STATION", "Light Cruiser Duel · HMS Fearless vs PRN Q-Ship Raider"],
+		["02 · YELTSIN'S STAR", "Wall of Battle Intercept · Superdreadnought Pod Exchange"],
+		["03 · SILENT RUNNING AMBUSH", "Stealth Destroyer Picket & Cold Pod Minefield Trap"],
+		["04 · CUSTOM FLEET SKIRMISH", "Pick ship classes, officer grades, and tactical start range"],
+	]:
+		var scard := MilspecPanelType.new(true, false, 12.0, 10.0)
+		scard.bracket_length = 5.0
+		scard.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_skirmish_cards.append(scard)
+		grid.add_child(scard)
+		var sv := VBoxContainer.new()
+		sv.add_theme_constant_override("separation", 4)
+		scard.add_child(sv)
+		var st := Label.new()
+		st.text = str(spec[0])
+		st.add_theme_font_size_override("font_size", 12)
+		sv.add_child(st)
+		var sd := Label.new()
+		sd.text = str(spec[1])
+		sd.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		sd.add_theme_font_size_override("font_size", 11)
+		sv.add_child(sd)
+
+	vb.add_child(HSeparator.new())
+
+	var foot := HBoxContainer.new()
+	foot.alignment = BoxContainer.ALIGNMENT_END
+	vb.add_child(foot)
+	_deploy_skirmish_btn = Button.new()
+	_deploy_skirmish_btn.text = "Deploy to Battlespace →"
+	_deploy_skirmish_btn.custom_minimum_size = Vector2(220.0, 38.0)
+	_deploy_skirmish_btn.pressed.connect(func() -> void: quick_tactical_requested.emit())
+	foot.add_child(_deploy_skirmish_btn)
+
+
+func _build_idle_stage(parent: Control) -> void:
+	idle_box = VBoxContainer.new()
+	idle_box.visible = false
+	idle_box.alignment = BoxContainer.ALIGNMENT_CENTER
+	idle_box.add_theme_constant_override("separation", 4)
+	parent.add_child(idle_box)
+
+	var h := Label.new()
+	h.text = "FLAGSHIP TELEMETRY READY"
+	h.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	h.add_theme_font_size_override("font_size", 12)
+	idle_box.add_child(h)
+
+	var d := Label.new()
+	d.text = "Select an Admiralty operation from the left console"
+	d.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	d.add_theme_font_size_override("font_size", 12)
+	idle_box.add_child(d)
+
+
+func _on_palette_selected(idx: int) -> void:
+	if palette_select == null:
+		return
+	var pal_id := str(palette_select.get_item_metadata(idx))
+	var clean_pal := GameSettingsType.set_ui_palette(pal_id, true)
+	refresh_cic_theme()
+	palette_changed.emit(clean_pal)
+
+
+func open_stage(stage_id: String) -> void:
+	var clean_s := stage_id if stage_id in ["campaign", "skirmish", "idle"] else "campaign"
+	active_stage = clean_s
+	if campaign_card != null:
+		campaign_card.visible = (clean_s == "campaign")
+	if skirmish_card != null:
+		skirmish_card.visible = (clean_s == "skirmish")
+	if idle_box != null:
+		idle_box.visible = (clean_s == "idle")
+	refresh_cic_theme()
 
 
 func _select_faction(fid: String) -> void:
+	if not StrategicStateType.FACTION_DEFS.has(fid):
+		return
 	selected_faction = fid
-	for k in faction_btns.keys():
-		var b: Button = faction_btns[k]
-		var fc := StrategicStateType.faction_color(str(k))
-		b.modulate = Color(fc.r + 0.25, fc.g + 0.25, fc.b + 0.25) if str(k) == fid else Color(0.75, 0.78, 0.85)
 	var fd: Dictionary = StrategicStateType.FACTION_DEFS[fid]
-	var hex_c := StrategicStateType.faction_color(fid).to_html(false)
-	faction_desc_lbl.text = "[color=#%s][b]%s (%s)[/b][/color]
-[color=#7aff9a]Pros:[/color] %s
-[color=#ff8a75]Cons:[/color] %s
-[color=#b8cde0]Annual Budget: %d Cr · Starting Missiles: %d · Approval: %d%%[/color]" % [
-		hex_c, str(fd["name"]), str(fd["short"]), str(fd["pros"]), str(fd["cons"]),
-		int(fd["annual_budget"]), int(fd["start_missiles"]), roundi(float(fd["start_approval"]))]
+	var fcol: Color = StrategicStateType.faction_color(fid)
+
+	for k in faction_btns.keys():
+		var fk := str(k)
+		var b: Button = faction_btns[fk]
+		var is_sel: bool = (fk == fid)
+		b.add_theme_stylebox_override("normal", CicThemeType.make_button_style("normal", is_sel))
+		b.add_theme_color_override("font_color", fcol if is_sel else CicThemeType.token("text_muted"))
+
+	if emp_crest_lbl != null:
+		emp_crest_lbl.text = str(fd["short"])
+		emp_crest_lbl.add_theme_color_override("font_color", fcol)
+	if _crest_box != null:
+		_crest_box.custom_bracket_color = fcol
+		_crest_box.queue_redraw()
+	if emp_name_lbl != null:
+		emp_name_lbl.text = str(fd["name"])
+		emp_name_lbl.add_theme_color_override("font_color", CicThemeType.token("text_main"))
+	if emp_prefix_lbl != null:
+		emp_prefix_lbl.text = "Hull Prefix: %s" % str(fd.get("prefix", "HMS"))
+		emp_prefix_lbl.add_theme_color_override("font_color", CicThemeType.token("text_dim"))
+
+	var trade_pct := roundi(float(fd.get("trade_mult", 1.0)) * 100.0)
+	var yard_pct := roundi(float(fd.get("yard_mult", 1.0)) * 100.0)
+	var crew_pct := roundi(float(fd.get("crew_bonus", 1.0)) * 100.0)
+	if bar_trade_lbl != null and bar_trade_fill != null:
+		bar_trade_lbl.text = "%d%%" % trade_pct
+		bar_trade_fill.anchor_right = clampf(float(trade_pct) / 145.0, 0.15, 1.0)
+	if bar_yard_lbl != null and bar_yard_fill != null:
+		bar_yard_lbl.text = "%d%%" % yard_pct
+		bar_yard_fill.anchor_right = clampf(float(yard_pct) / 145.0, 0.15, 1.0)
+	if bar_crew_lbl != null and bar_crew_fill != null:
+		bar_crew_lbl.text = "%d%%" % crew_pct
+		bar_crew_fill.anchor_right = clampf(float(crew_pct) / 130.0, 0.15, 1.0)
+
+	if emp_pros_lbl != null:
+		emp_pros_lbl.text = str(fd["pros"])
+	if emp_cons_lbl != null:
+		emp_cons_lbl.text = str(fd["cons"])
+	if stat_budget_lbl != null:
+		stat_budget_lbl.text = "%d Cr" % int(fd["annual_budget"])
+	if stat_missiles_lbl != null:
+		stat_missiles_lbl.text = "%d" % int(fd["start_missiles"])
+	if stat_approval_lbl != null:
+		stat_approval_lbl.text = "%d%%" % roundi(float(fd["start_approval"]))
 
 
 func refresh_continue_state() -> void:
@@ -181,9 +755,94 @@ func refresh_continue_state() -> void:
 		return
 	var info := StrategicStateType.save_summary()
 	if info.is_empty():
-		continue_btn.text = "Continue Strategic Campaign  (No Saved Campaign)"
+		continue_btn.text = "CONTINUE CAMPAIGN  [NO SAVE]"
 		continue_btn.disabled = true
+		if continue_sub_lbl != null:
+			continue_sub_lbl.text = "No saved strategic campaign found"
 	else:
-		continue_btn.text = "Continue Strategic Campaign  —  %s (%s · %d Fleets)" % [
-			str(info["faction_name"]), str(info["date"]), int(info["fleets"])]
+		continue_btn.text = "CONTINUE CAMPAIGN  [RESUME]"
 		continue_btn.disabled = false
+		if continue_sub_lbl != null:
+			continue_sub_lbl.text = "%s · %s · %d Fleets" % [
+				str(info["faction_name"]), str(info["date"]), int(info["fleets"])]
+	refresh_cic_theme()
+
+
+func refresh_cic_theme() -> void:
+	var prim: Color = CicThemeType.token("accent_primary")
+	var sec: Color = CicThemeType.token("accent_secondary")
+	var good_c: Color = CicThemeType.token("good")
+	var muted: Color = CicThemeType.token("text_muted")
+	var main_c: Color = CicThemeType.token("text_main")
+
+	if palette_select != null:
+		var cur_p := GameSettingsType.ui_palette()
+		for i in range(palette_select.get_item_count()):
+			if str(palette_select.get_item_metadata(i)) == cur_p:
+				palette_select.select(i)
+				break
+
+	if _status_lbl != null:
+		_status_lbl.add_theme_color_override("font_color", prim)
+	if _overline_lbl != null:
+		_overline_lbl.add_theme_color_override("font_color", sec)
+	if _wordmark_prefix_lbl != null:
+		_wordmark_prefix_lbl.add_theme_color_override("font_color", main_c)
+	if _wordmark_fleet_lbl != null:
+		_wordmark_fleet_lbl.add_theme_color_override("font_color", prim)
+	if _subtitle_lbl != null:
+		_subtitle_lbl.add_theme_color_override("font_color", muted)
+	if _footer_left_lbl != null:
+		_footer_left_lbl.add_theme_color_override("font_color", CicThemeType.token("text_dim"))
+	if _footer_palette_lbl != null:
+		_footer_palette_lbl.text = "BORDER STYLE: MILSPEC BRACKETS [ ]  ·  PALETTE: %s" % CicThemeType.palette_label().to_upper()
+		_footer_palette_lbl.add_theme_color_override("font_color", prim)
+
+	if continue_btn != null:
+		var has_s := not continue_btn.disabled
+		continue_btn.add_theme_stylebox_override("normal", CicThemeType.make_button_style("normal" if has_s else "disabled", has_s))
+		continue_btn.add_theme_color_override("font_color", sec if has_s else CicThemeType.token("text_dim"))
+	if continue_sub_lbl != null:
+		continue_sub_lbl.add_theme_color_override("font_color", muted)
+
+	for nk in nav_btns.keys():
+		var nb: Button = nav_btns[nk]
+		var is_act := str(nk) == active_stage
+		nb.add_theme_stylebox_override("normal", CicThemeType.make_button_style("normal", is_act))
+		nb.add_theme_color_override("font_color", prim if is_act else main_c)
+
+	if bar_trade_lbl != null:
+		bar_trade_lbl.add_theme_color_override("font_color", prim)
+	if bar_trade_fill != null:
+		bar_trade_fill.color = prim
+	if bar_yard_lbl != null:
+		bar_yard_lbl.add_theme_color_override("font_color", sec)
+	if bar_yard_fill != null:
+		bar_yard_fill.color = sec
+	if bar_crew_lbl != null:
+		bar_crew_lbl.add_theme_color_override("font_color", good_c)
+	if bar_crew_fill != null:
+		bar_crew_fill.color = good_c
+	if stat_budget_lbl != null:
+		stat_budget_lbl.add_theme_color_override("font_color", sec)
+	if stat_missiles_lbl != null:
+		stat_missiles_lbl.add_theme_color_override("font_color", prim)
+	if stat_approval_lbl != null:
+		stat_approval_lbl.add_theme_color_override("font_color", good_c)
+	if _launch_campaign_btn != null:
+		_launch_campaign_btn.add_theme_stylebox_override("normal", CicThemeType.make_button_style("normal", true))
+		_launch_campaign_btn.add_theme_color_override("font_color", prim)
+	if _deploy_skirmish_btn != null:
+		_deploy_skirmish_btn.add_theme_stylebox_override("normal", CicThemeType.make_button_style("normal", true))
+		_deploy_skirmish_btn.add_theme_color_override("font_color", sec)
+
+	for mp in [campaign_card, _sub_dossier_card, _crest_box, skirmish_card]:
+		if mp != null:
+			(mp as MilspecPanelType).refresh_cic_theme()
+	for scard in _stat_cards:
+		(scard as MilspecPanelType).refresh_cic_theme()
+	for skc in _skirmish_cards:
+		(skc as MilspecPanelType).refresh_cic_theme()
+
+	_select_faction(selected_faction)
+	queue_redraw()

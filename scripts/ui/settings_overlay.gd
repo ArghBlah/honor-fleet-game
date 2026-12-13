@@ -4,11 +4,14 @@ class_name SettingsOverlay
 extends Control
 
 const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
+const CicThemeType = preload("res://scripts/ui/cic_theme.gd")
+const MilspecPanelType = preload("res://scripts/ui/milspec_panel.gd")
 const TacticalAudioType = preload("res://scripts/audio/tactical_audio.gd")
 
 signal scale_changed(new_scale: float)
 signal sfx_volume_changed(new_vol: float)
 signal map_preset_changed(new_preset: String)
+signal palette_changed(new_palette: String)
 signal closed()
 
 static var _open_count := 0
@@ -27,6 +30,14 @@ var sfx_pct_lbl: Label
 var chatter_callouts_check: CheckBox
 var chatter_sfx_check: CheckBox
 var map_preset_btns: Dictionary = {}
+var palette_btns: Dictionary = {}
+var palette_desc_lbl: Label
+var _title_lbl: Label
+var _palette_hdr_lbl: Label
+var _audio_hdr_lbl: Label
+var _done_btn: Button
+var _main_card: MilspecPanelType
+var _prev_card: MilspecPanelType
 var audition_btns: Dictionary = {}
 var _audition_player: AudioStreamPlayer
 var _audition_streams: Dictionary = {}
@@ -73,19 +84,6 @@ func _notification(what: int) -> void:
 			_open_count = maxi(0, _open_count - 1)
 
 
-func _style_box(bg: Color, border: Color) -> StyleBoxFlat:
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = bg
-	sb.border_color = border
-	sb.set_border_width_all(2)
-	sb.set_corner_radius_all(6)
-	sb.content_margin_left = 18.0
-	sb.content_margin_right = 18.0
-	sb.content_margin_top = 16.0
-	sb.content_margin_bottom = 16.0
-	return sb
-
-
 func _build_ui() -> void:
 	var dim := ColorRect.new()
 	dim.color = Color(0.01, 0.015, 0.03, 0.72)
@@ -96,27 +94,53 @@ func _build_ui() -> void:
 	center.set_anchors_preset(Control.PRESET_FULL_RECT)
 	add_child(center)
 
-	var card := PanelContainer.new()
-	card.custom_minimum_size = Vector2(620.0, 0.0)
-	card.add_theme_stylebox_override("panel", _style_box(Color(0.03, 0.05, 0.095, 0.98), Color(0.35, 0.74, 0.96, 0.90)))
-	center.add_child(card)
+	_main_card = MilspecPanelType.new(false, true, 18.0, 16.0)
+	_main_card.custom_minimum_size = Vector2(660.0, 0.0)
+	center.add_child(_main_card)
 
 	var vb := VBoxContainer.new()
-	vb.add_theme_constant_override("separation", 12)
-	card.add_child(vb)
+	vb.add_theme_constant_override("separation", 10)
+	_main_card.add_child(vb)
 
 	var hdr := HBoxContainer.new()
 	vb.add_child(hdr)
-	var title_l := Label.new()
-	title_l.text = "DISPLAY & AUDIO SETTINGS"
-	title_l.add_theme_font_size_override("font_size", 18)
-	title_l.add_theme_color_override("font_color", Color(0.55, 0.92, 1.0))
-	title_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	hdr.add_child(title_l)
+	_title_lbl = Label.new()
+	_title_lbl.text = "CIC INTERFACE, DISPLAY & AUDIO SETTINGS"
+	_title_lbl.add_theme_font_size_override("font_size", 17)
+	_title_lbl.add_theme_color_override("font_color", CicThemeType.token("accent_primary"))
+	_title_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hdr.add_child(_title_lbl)
 	var close_top := Button.new()
 	close_top.text = "Close (Esc)"
 	close_top.pressed.connect(close_modal)
 	hdr.add_child(close_top)
+
+	vb.add_child(HSeparator.new())
+
+	_palette_hdr_lbl = Label.new()
+	_palette_hdr_lbl.text = "CIC COLOR PALETTE (Milspec Brackets [ ] · Applies Across All Screens)"
+	_palette_hdr_lbl.add_theme_font_size_override("font_size", 13)
+	_palette_hdr_lbl.add_theme_color_override("font_color", CicThemeType.token("accent_primary"))
+	vb.add_child(_palette_hdr_lbl)
+
+	var pal_row := HBoxContainer.new()
+	pal_row.add_theme_constant_override("separation", 6)
+	vb.add_child(pal_row)
+	for pal_id in CicThemeType.PALETTE_ORDER:
+		var cap_pal := str(pal_id)
+		var pbtn := Button.new()
+		pbtn.text = "%s · %s" % [CicThemeType.palette_short(cap_pal), CicThemeType.palette_label(cap_pal)]
+		pbtn.tooltip_text = CicThemeType.palette_subtitle(cap_pal)
+		pbtn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		pbtn.custom_minimum_size = Vector2(0.0, 32.0)
+		pbtn.pressed.connect(func() -> void: _apply_palette(cap_pal))
+		pal_row.add_child(pbtn)
+		palette_btns[cap_pal] = pbtn
+
+	palette_desc_lbl = Label.new()
+	palette_desc_lbl.add_theme_font_size_override("font_size", 12)
+	palette_desc_lbl.add_theme_color_override("font_color", CicThemeType.token("text_muted"))
+	vb.add_child(palette_desc_lbl)
 
 	vb.add_child(HSeparator.new())
 
@@ -172,24 +196,23 @@ func _build_ui() -> void:
 	pct_lbl.add_theme_color_override("font_color", Color(1.0, 0.88, 0.45))
 	s_row.add_child(pct_lbl)
 
-	var prev_card := PanelContainer.new()
-	prev_card.add_theme_stylebox_override("panel", _style_box(Color(0.02, 0.035, 0.065, 0.95), Color(0.24, 0.48, 0.68, 0.72)))
-	vb.add_child(prev_card)
+	_prev_card = MilspecPanelType.new(true, false, 12.0, 10.0)
+	_prev_card.bracket_length = 6.0
+	vb.add_child(_prev_card)
 	preview_box = RichTextLabel.new()
 	preview_box.bbcode_enabled = true
 	preview_box.fit_content = true
 	preview_box.scroll_active = false
 	preview_box.add_theme_font_size_override("normal_font_size", 12)
-	preview_box.text = "[color=#66e0ff][b]LIVE TEXT PREVIEW — HMS Fearless (Star Knight CA)[/b][/color]\nBuShips Drydock: 100% hull integrity · Missiles 2400 · Spares 360\n[color=#ffd266]Tip: Changes take effect immediately across every screen and save automatically.[/color]"
-	prev_card.add_child(preview_box)
+	_prev_card.add_child(preview_box)
 
 	vb.add_child(HSeparator.new())
 
-	var audio_hdr := Label.new()
-	audio_hdr.text = "COMBAT AUDIO (44.1 kHz War DSP)"
-	audio_hdr.add_theme_font_size_override("font_size", 14)
-	audio_hdr.add_theme_color_override("font_color", Color(0.55, 0.92, 1.0))
-	vb.add_child(audio_hdr)
+	_audio_hdr_lbl = Label.new()
+	_audio_hdr_lbl.text = "COMBAT AUDIO (44.1 kHz War DSP)"
+	_audio_hdr_lbl.add_theme_font_size_override("font_size", 14)
+	_audio_hdr_lbl.add_theme_color_override("font_color", CicThemeType.token("accent_primary"))
+	vb.add_child(_audio_hdr_lbl)
 
 	var a_row := HBoxContainer.new()
 	a_row.add_theme_constant_override("separation", 10)
@@ -304,16 +327,55 @@ func _build_ui() -> void:
 		GameSettingsType.set_chatter_callouts_enabled(GameSettingsType.DEFAULT_CHATTER_CALLOUTS, false)
 		GameSettingsType.set_chatter_sfx_enabled(GameSettingsType.DEFAULT_CHATTER_SFX, false)
 		var def_mp := GameSettingsType.set_map_preset(GameSettingsType.DEFAULT_MAP_PRESET, false)
+		var def_pal := GameSettingsType.set_ui_palette(GameSettingsType.DEFAULT_UI_PALETTE, false)
 		_apply_sfx_volume(GameSettingsType.DEFAULT_SFX_VOLUME, true)
 		map_preset_changed.emit(def_mp)
+		palette_changed.emit(def_pal)
 	)
 	foot.add_child(reset_btn)
-	var done_btn := Button.new()
-	done_btn.text = "Done"
-	done_btn.custom_minimum_size = Vector2(120.0, 36.0)
-	done_btn.add_theme_color_override("font_color", Color(0.45, 1.0, 0.68))
-	done_btn.pressed.connect(close_modal)
-	foot.add_child(done_btn)
+	_done_btn = Button.new()
+	_done_btn.text = "Done"
+	_done_btn.custom_minimum_size = Vector2(120.0, 36.0)
+	_done_btn.add_theme_color_override("font_color", CicThemeType.token("good"))
+	_done_btn.pressed.connect(close_modal)
+	foot.add_child(_done_btn)
+
+
+func _apply_palette(pal_id: String, persist: bool = true) -> void:
+	var clean_pal := GameSettingsType.set_ui_palette(pal_id, persist)
+	_dirty_save = not persist
+	refresh()
+	palette_changed.emit(clean_pal)
+
+
+func refresh_cic_theme() -> void:
+	var prim: Color = CicThemeType.token("accent_primary")
+	var sec: Color = CicThemeType.token("accent_secondary")
+	var good_c: Color = CicThemeType.token("good")
+	var muted: Color = CicThemeType.token("text_muted")
+	if _title_lbl != null:
+		_title_lbl.add_theme_color_override("font_color", prim)
+	if _palette_hdr_lbl != null:
+		_palette_hdr_lbl.add_theme_color_override("font_color", prim)
+	if _audio_hdr_lbl != null:
+		_audio_hdr_lbl.add_theme_color_override("font_color", prim)
+	if pct_lbl != null:
+		pct_lbl.add_theme_color_override("font_color", sec)
+	if sfx_pct_lbl != null:
+		sfx_pct_lbl.add_theme_color_override("font_color", sec)
+	if palette_desc_lbl != null:
+		palette_desc_lbl.add_theme_color_override("font_color", muted)
+	if _done_btn != null:
+		_done_btn.add_theme_color_override("font_color", good_c)
+	if _main_card != null:
+		_main_card.refresh_cic_theme()
+	if _prev_card != null:
+		_prev_card.refresh_cic_theme()
+	if preview_box != null:
+		var h_prim := CicThemeType.hex_token("accent_primary")
+		var h_sec := CicThemeType.hex_token("accent_secondary")
+		preview_box.text = "[color=%s][b]LIVE CIC PREVIEW — HMS Fearless (Star Knight CA) · %s[/b][/color]\nBuShips Drydock: 100%% hull integrity · Missiles 2400 · Spares 360\n[color=%s]Tip: Palette and text scale apply immediately across every screen and save automatically.[/color]" % [
+			h_prim, CicThemeType.palette_label(), h_sec]
 
 
 func _apply_scale(sc: float, persist: bool = true) -> void:
@@ -398,7 +460,17 @@ func refresh() -> void:
 	var cur_mp := GameSettingsType.map_preset()
 	for mpid in map_preset_btns.keys():
 		var mb: Button = map_preset_btns[mpid]
-		mb.modulate = Color(0.45, 1.0, 0.72) if str(mpid) == cur_mp else Color(0.80, 0.86, 0.92)
+		mb.modulate = CicThemeType.token("good") if str(mpid) == cur_mp else Color(0.84, 0.88, 0.92)
+	var cur_pal := GameSettingsType.ui_palette()
+	for pal_id in palette_btns.keys():
+		var pb: Button = palette_btns[pal_id]
+		var is_sel := str(pal_id) == cur_pal
+		pb.add_theme_stylebox_override("normal", CicThemeType.make_button_style("normal", is_sel, str(pal_id)))
+		pb.add_theme_stylebox_override("hover", CicThemeType.make_button_style("hover", is_sel, str(pal_id)))
+		pb.add_theme_color_override("font_color", CicThemeType.token("accent_primary", str(pal_id)) if is_sel else CicThemeType.token("text_main", str(pal_id)))
+	if palette_desc_lbl != null:
+		palette_desc_lbl.text = "Active Palette: %s — %s" % [CicThemeType.palette_label(cur_pal), CicThemeType.palette_subtitle(cur_pal)]
+	refresh_cic_theme()
 	updating_ui = false
 
 

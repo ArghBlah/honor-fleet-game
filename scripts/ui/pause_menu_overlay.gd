@@ -3,6 +3,8 @@ class_name PauseMenuOverlay
 extends Control
 
 const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
+const CicThemeType = preload("res://scripts/ui/cic_theme.gd")
+const MilspecPanelType = preload("res://scripts/ui/milspec_panel.gd")
 const StrategicStateType = preload("res://scripts/strategic/strategic_state.gd")
 
 signal resumed()
@@ -20,6 +22,8 @@ var _exit_armed := false
 var _current_mode := "strategic"
 var _can_save := false
 
+var _card: MilspecPanelType
+var _title_lbl: Label
 var subtitle_lbl: Label
 var status_lbl: Label
 var resume_btn: Button
@@ -88,21 +92,20 @@ func _build_ui() -> void:
 	center.set_anchors_preset(Control.PRESET_FULL_RECT)
 	add_child(center)
 
-	var card := PanelContainer.new()
-	card.custom_minimum_size = Vector2(440.0, 0.0)
-	card.add_theme_stylebox_override("panel", _card_style(Color(0.03, 0.052, 0.095, 0.98), Color(0.35, 0.74, 0.96, 0.92)))
-	center.add_child(card)
+	_card = MilspecPanelType.new(false, true, 22.0, 18.0)
+	_card.custom_minimum_size = Vector2(440.0, 0.0)
+	center.add_child(_card)
 
 	var vb := VBoxContainer.new()
 	vb.add_theme_constant_override("separation", 10)
-	card.add_child(vb)
+	_card.add_child(vb)
 
-	var title_l := Label.new()
-	title_l.text = "GAME MENU"
-	title_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title_l.add_theme_font_size_override("font_size", 22)
-	title_l.add_theme_color_override("font_color", Color(0.55, 0.92, 1.0))
-	vb.add_child(title_l)
+	_title_lbl = Label.new()
+	_title_lbl.text = "GAME MENU"
+	_title_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_title_lbl.add_theme_font_size_override("font_size", 22)
+	_title_lbl.add_theme_color_override("font_color", CicThemeType.token("accent_primary"))
+	vb.add_child(_title_lbl)
 
 	subtitle_lbl = Label.new()
 	subtitle_lbl.text = "4X STRATEGIC CAMPAIGN  ·  PAUSED"
@@ -165,7 +168,7 @@ func _build_ui() -> void:
 	)
 	vb.add_child(main_menu_btn)
 
-	exit_btn = _make_menu_button("Exit to Desktop", Color(1.0, 0.56, 0.52), "Quit Honor Fleet (requires a second click to confirm).")
+	exit_btn = _make_menu_button("Exit to Desktop", Color(1.0, 0.56, 0.52), "Quit Honor of the Fleet (requires a second click to confirm).")
 	exit_btn.pressed.connect(_on_exit_pressed)
 	vb.add_child(exit_btn)
 
@@ -235,10 +238,21 @@ func open_menu(mode: String = "strategic", can_save: bool = true) -> void:
 	_can_save = can_save
 	_disarm_exit()
 	set_status("")
+	refresh_cic_theme()
 	refresh_state()
 	visible = true
 	_sync_open_count()
 	GameSettingsType.apply_scale_to_tree(self)
+
+
+func refresh_cic_theme() -> void:
+	if _card != null:
+		_card.refresh_cic_theme()
+	if _title_lbl != null:
+		_title_lbl.add_theme_color_override("font_color", CicThemeType.token("accent_primary"))
+	if subtitle_lbl != null:
+		subtitle_lbl.add_theme_color_override("font_color", CicThemeType.token("text_muted"))
+	queue_redraw()
 
 
 func close_menu(emit_resume: bool = true) -> void:

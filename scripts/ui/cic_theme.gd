@@ -1,0 +1,271 @@
+# Build 126 (Phase 1): Unified CIC Color Palette & Milspec Theme Engine.
+# Pure RefCounted module with zero SceneTree dependencies (100% headlessly testable).
+# Provides 4 selectable naval CIC palettes (Manticoran Navy default, Grayson Protectorate,
+# Havenite Republic, Tactical Phosphor) and shared StyleBox / Theme builders for all screens.
+class_name CicTheme
+extends RefCounted
+
+const DEFAULT_PALETTE := "manticore"
+const PALETTE_ORDER: Array[String] = ["manticore", "grayson", "haven", "phosphor"]
+
+const REQUIRED_TOKENS: Array[String] = [
+	"bg_space",
+	"bg_panel",
+	"bg_elevated",
+	"border_main",
+	"border_accent",
+	"accent_primary",
+	"accent_secondary",
+	"alert",
+	"good",
+	"text_main",
+	"text_muted",
+	"text_dim",
+	"bracket",
+	"grid_line",
+]
+
+const PALETTES := {
+	"manticore": {
+		"id": "manticore",
+		"label": "Manticoran Navy",
+		"short": "RMN",
+		"subtitle": "Default · Void Navy, Vector Cyan & Crown Gold",
+		"bg_space": Color(0.020, 0.031, 0.059, 1.0),       # #05080f
+		"bg_panel": Color(0.035, 0.063, 0.110, 0.94),      # #09101c
+		"bg_elevated": Color(0.059, 0.102, 0.173, 0.96),   # #0f1a2c
+		"border_main": Color(0.220, 0.741, 0.973, 0.30),   # #38bdf8 @ 30%
+		"border_accent": Color(0.220, 0.741, 0.973, 0.85), # #38bdf8 @ 85%
+		"accent_primary": Color(0.220, 0.741, 0.973, 1.0), # #38bdf8
+		"accent_secondary": Color(0.961, 0.620, 0.043, 1.0), # #f59e0b
+		"alert": Color(0.957, 0.247, 0.369, 1.0),          # #f43f5e
+		"good": Color(0.204, 0.827, 0.600, 1.0),           # #34d399
+		"text_main": Color(0.945, 0.961, 0.976, 1.0),      # #f1f5f9
+		"text_muted": Color(0.580, 0.639, 0.722, 1.0),     # #94a3b8
+		"text_dim": Color(0.392, 0.455, 0.545, 1.0),       # #64748b
+		"bracket": Color(0.220, 0.741, 0.973, 0.95),       # #38bdf8
+		"grid_line": Color(0.220, 0.741, 0.973, 0.06),
+	},
+	"grayson": {
+		"id": "grayson",
+		"label": "Grayson Protectorate",
+		"short": "GSN",
+		"subtitle": "Stealth Charcoal, Protector Jade & Dark Bronze",
+		"bg_space": Color(0.031, 0.043, 0.051, 1.0),       # #080b0d
+		"bg_panel": Color(0.063, 0.078, 0.094, 0.95),      # #101418
+		"bg_elevated": Color(0.098, 0.122, 0.141, 0.97),   # #191f24
+		"border_main": Color(0.851, 0.467, 0.024, 0.36),   # #d97706 @ 36%
+		"border_accent": Color(0.851, 0.467, 0.024, 0.88), # #d97706 @ 88%
+		"accent_primary": Color(0.176, 0.831, 0.749, 1.0), # #2dd4bf
+		"accent_secondary": Color(0.961, 0.620, 0.043, 1.0), # #f59e0b
+		"alert": Color(0.863, 0.149, 0.149, 1.0),          # #dc2626
+		"good": Color(0.063, 0.725, 0.506, 1.0),           # #10b981
+		"text_main": Color(0.945, 0.961, 0.976, 1.0),      # #f1f5f9
+		"text_muted": Color(0.612, 0.639, 0.686, 1.0),     # #9ca3af
+		"text_dim": Color(0.420, 0.447, 0.502, 1.0),       # #6b7280
+		"bracket": Color(0.961, 0.620, 0.043, 0.95),       # #f59e0b
+		"grid_line": Color(0.851, 0.467, 0.024, 0.06),
+	},
+	"haven": {
+		"id": "haven",
+		"label": "Havenite Republic",
+		"short": "PRN",
+		"subtitle": "Obsidian Ash, Cool Steel & State Crimson",
+		"bg_space": Color(0.039, 0.035, 0.047, 1.0),       # #0a090c
+		"bg_panel": Color(0.082, 0.059, 0.075, 0.95),      # #150f13
+		"bg_elevated": Color(0.125, 0.090, 0.114, 0.97),   # #20171d
+		"border_main": Color(0.937, 0.267, 0.267, 0.34),   # #ef4444 @ 34%
+		"border_accent": Color(0.973, 0.443, 0.443, 0.88), # #f87171 @ 88%
+		"accent_primary": Color(0.576, 0.773, 0.992, 1.0), # #93c5fd
+		"accent_secondary": Color(0.984, 0.749, 0.141, 1.0), # #fbbf24
+		"alert": Color(0.937, 0.267, 0.267, 1.0),          # #ef4444
+		"good": Color(0.290, 0.871, 0.502, 1.0),           # #4ade80
+		"text_main": Color(0.973, 0.980, 0.988, 1.0),      # #f8fafc
+		"text_muted": Color(0.631, 0.631, 0.667, 1.0),     # #a1a1aa
+		"text_dim": Color(0.443, 0.443, 0.478, 1.0),       # #71717a
+		"bracket": Color(0.937, 0.267, 0.267, 0.95),       # #ef4444
+		"grid_line": Color(0.937, 0.267, 0.267, 0.055),
+	},
+	"phosphor": {
+		"id": "phosphor",
+		"label": "Tactical Phosphor",
+		"short": "CRT",
+		"subtitle": "Cathode Void, Monochrome Emerald & Amber Strobe",
+		"bg_space": Color(0.012, 0.027, 0.016, 1.0),       # #030704
+		"bg_panel": Color(0.020, 0.063, 0.039, 0.95),      # #05100a
+		"bg_elevated": Color(0.035, 0.102, 0.063, 0.97),   # #091a10
+		"border_main": Color(0.204, 0.827, 0.600, 0.36),   # #34d399 @ 36%
+		"border_accent": Color(0.063, 0.725, 0.506, 0.90), # #10b981 @ 90%
+		"accent_primary": Color(0.431, 0.906, 0.718, 1.0), # #6ee7b7
+		"accent_secondary": Color(0.988, 0.827, 0.302, 1.0), # #fcd34d
+		"alert": Color(0.973, 0.443, 0.443, 1.0),          # #f87171
+		"good": Color(0.204, 0.827, 0.600, 1.0),           # #34d399
+		"text_main": Color(0.925, 0.992, 0.961, 1.0),      # #ecfdf5
+		"text_muted": Color(0.525, 0.937, 0.675, 1.0),     # #86efac
+		"text_dim": Color(0.294, 0.478, 0.384, 1.0),       # #4b7a62
+		"bracket": Color(0.063, 0.725, 0.506, 0.95),       # #10b981
+		"grid_line": Color(0.204, 0.827, 0.600, 0.06),
+	},
+}
+
+static var _active_palette := DEFAULT_PALETTE
+
+
+static func is_valid_palette(pid: String) -> bool:
+	var clean_id := pid.strip_edges().to_lower()
+	return PALETTES.has(clean_id)
+
+
+static func sanitize_palette(pid: String) -> String:
+	var clean_id := pid.strip_edges().to_lower()
+	return clean_id if PALETTES.has(clean_id) else DEFAULT_PALETTE
+
+
+static func active_palette() -> String:
+	return _active_palette
+
+
+static func set_active_palette(pid: String) -> String:
+	_active_palette = sanitize_palette(pid)
+	return _active_palette
+
+
+static func palette_def(pid: String = "") -> Dictionary:
+	var use_id := _active_palette if pid == "" else sanitize_palette(pid)
+	return PALETTES[use_id] as Dictionary
+
+
+static func palette_label(pid: String = "") -> String:
+	var pd: Dictionary = palette_def(pid)
+	return str(pd.get("label", "Manticoran Navy"))
+
+
+static func palette_subtitle(pid: String = "") -> String:
+	var pd: Dictionary = palette_def(pid)
+	return str(pd.get("subtitle", ""))
+
+
+static func palette_short(pid: String = "") -> String:
+	var pd: Dictionary = palette_def(pid)
+	return str(pd.get("short", "RMN"))
+
+
+static func token(key: String, pid: String = "") -> Color:
+	var pd: Dictionary = palette_def(pid)
+	var val = pd.get(key, Color.WHITE)
+	return val as Color if val is Color else Color.WHITE
+
+
+static func hex_token(key: String, pid: String = "") -> String:
+	return "#" + token(key, pid).to_html(false)
+
+
+static func make_panel_style(elevated: bool = false, accent_border: bool = false, pad_h: float = 12.0, pad_v: float = 10.0, pid: String = "") -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = token("bg_elevated" if elevated else "bg_panel", pid)
+	sb.border_color = token("border_accent" if accent_border else "border_main", pid)
+	sb.set_border_width_all(1)
+	sb.set_corner_radius_all(3)
+	sb.content_margin_left = pad_h
+	sb.content_margin_right = pad_h
+	sb.content_margin_top = pad_v
+	sb.content_margin_bottom = pad_v
+	return sb
+
+
+static func make_button_style(state_kind: String = "normal", highlighted: bool = false, pid: String = "") -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	var bg_base: Color = token("bg_elevated", pid)
+	var accent_c: Color = token("accent_primary", pid)
+	var border_c: Color = token("border_accent" if highlighted else "border_main", pid)
+	match state_kind:
+		"hover":
+			sb.bg_color = bg_base.lerp(accent_c, 0.16)
+			sb.bg_color.a = 0.96
+			sb.border_color = token("border_accent", pid)
+		"pressed":
+			sb.bg_color = bg_base.lerp(accent_c, 0.28)
+			sb.bg_color.a = 0.98
+			sb.border_color = accent_c
+		"disabled":
+			sb.bg_color = Color(bg_base.r, bg_base.g, bg_base.b, 0.50)
+			sb.border_color = Color(border_c.r, border_c.g, border_c.b, 0.18)
+		_:
+			sb.bg_color = bg_base.lerp(accent_c, 0.10) if highlighted else bg_base
+			sb.bg_color.a = 0.94
+			sb.border_color = border_c
+	sb.set_border_width_all(1)
+	sb.set_corner_radius_all(3)
+	sb.content_margin_left = 10.0
+	sb.content_margin_right = 10.0
+	sb.content_margin_top = 5.0
+	sb.content_margin_bottom = 5.0
+	return sb
+
+
+static func make_separator_style(pid: String = "") -> StyleBoxLine:
+	var sl := StyleBoxLine.new()
+	sl.color = token("border_main", pid)
+	sl.thickness = 1
+	return sl
+
+
+static func apply_cic_theme_styles(th: Theme, pid: String = "") -> void:
+	if th == null:
+		return
+	var use_id := _active_palette if pid == "" else sanitize_palette(pid)
+	var text_main: Color = token("text_main", use_id)
+	var text_dim: Color = token("text_dim", use_id)
+	var accent_c: Color = token("accent_primary", use_id)
+
+	var btn_norm := make_button_style("normal", false, use_id)
+	var btn_hov := make_button_style("hover", false, use_id)
+	var btn_prs := make_button_style("pressed", true, use_id)
+	var btn_dis := make_button_style("disabled", false, use_id)
+
+	for cls_name in ["Button", "OptionButton", "CheckBox"]:
+		th.set_stylebox("normal", cls_name, btn_norm)
+		th.set_stylebox("hover", cls_name, btn_hov)
+		th.set_stylebox("pressed", cls_name, btn_prs)
+		th.set_stylebox("focus", cls_name, btn_hov)
+		th.set_stylebox("disabled", cls_name, btn_dis)
+		th.set_color("font_color", cls_name, text_main)
+		th.set_color("font_hover_color", cls_name, Color.WHITE)
+		th.set_color("font_pressed_color", cls_name, accent_c)
+		th.set_color("font_disabled_color", cls_name, text_dim)
+
+	var panel_sb := make_panel_style(false, false, 10.0, 8.0, use_id)
+	th.set_stylebox("panel", "PanelContainer", panel_sb)
+	th.set_stylebox("panel", "PopupMenu", make_panel_style(true, true, 8.0, 6.0, use_id))
+	th.set_stylebox("hover", "PopupMenu", btn_hov)
+	th.set_color("font_color", "PopupMenu", text_main)
+	th.set_color("font_hover_color", "PopupMenu", Color.WHITE)
+	th.set_color("font_separator_color", "PopupMenu", accent_c)
+
+	var tip_sb := make_panel_style(true, true, 8.0, 6.0, use_id)
+	th.set_stylebox("panel", "TooltipPanel", tip_sb)
+	th.set_color("font_color", "TooltipLabel", text_main)
+
+	var edit_sb := make_panel_style(true, false, 8.0, 4.0, use_id)
+	th.set_stylebox("normal", "LineEdit", edit_sb)
+	th.set_stylebox("focus", "LineEdit", make_panel_style(true, true, 8.0, 4.0, use_id))
+	th.set_color("font_color", "LineEdit", text_main)
+
+	var sep_sb := make_separator_style(use_id)
+	th.set_stylebox("separator", "HSeparator", sep_sb)
+	var vsep_sb := StyleBoxLine.new()
+	vsep_sb.color = token("border_main", use_id)
+	vsep_sb.thickness = 1
+	vsep_sb.vertical = true
+	th.set_stylebox("separator", "VSeparator", vsep_sb)
+
+	th.set_color("font_color", "Label", text_main)
+
+
+static func refresh_milspec_tree(root: Node) -> void:
+	if root == null:
+		return
+	if root.has_method("refresh_cic_theme"):
+		root.call("refresh_cic_theme")
+	for child in root.get_children():
+		refresh_milspec_tree(child)

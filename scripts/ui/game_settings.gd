@@ -4,6 +4,8 @@
 class_name GameSettings
 extends RefCounted
 
+const CicThemeType = preload("res://scripts/ui/cic_theme.gd")
+
 const SETTINGS_PATH := "user://honor_fleet_settings.json"
 const MIN_TEXT_SCALE := 0.85
 const MAX_TEXT_SCALE := 1.60
@@ -13,6 +15,7 @@ const DEFAULT_CHATTER_CALLOUTS := true
 const DEFAULT_CHATTER_SFX := true
 const DEFAULT_MAP_PRESET := "clean"
 const VALID_MAP_PRESETS := ["clean", "minimal", "full"]
+const DEFAULT_UI_PALETTE := "manticore"
 const BASE_THEME_FONT_SIZE := 14
 
 const PRESETS := [
@@ -29,6 +32,7 @@ static var _sfx_volume := DEFAULT_SFX_VOLUME
 static var _chatter_callouts := DEFAULT_CHATTER_CALLOUTS
 static var _chatter_sfx := DEFAULT_CHATTER_SFX
 static var _map_preset := DEFAULT_MAP_PRESET
+static var _ui_palette := DEFAULT_UI_PALETTE
 
 
 static func load_settings() -> void:
@@ -38,6 +42,8 @@ static func load_settings() -> void:
 	_chatter_callouts = DEFAULT_CHATTER_CALLOUTS
 	_chatter_sfx = DEFAULT_CHATTER_SFX
 	_map_preset = DEFAULT_MAP_PRESET
+	_ui_palette = DEFAULT_UI_PALETTE
+	CicThemeType.set_active_palette(_ui_palette)
 	if not FileAccess.file_exists(SETTINGS_PATH):
 		return
 	var f := FileAccess.open(SETTINGS_PATH, FileAccess.READ)
@@ -64,6 +70,8 @@ static func load_settings() -> void:
 	_chatter_sfx = bool(raw_csfx) if typeof(raw_csfx) == TYPE_BOOL else DEFAULT_CHATTER_SFX
 	var raw_mp := str(d.get("map_preset", DEFAULT_MAP_PRESET)).strip_edges().to_lower()
 	_map_preset = raw_mp if raw_mp in VALID_MAP_PRESETS else DEFAULT_MAP_PRESET
+	_ui_palette = CicThemeType.sanitize_palette(str(d.get("ui_palette", DEFAULT_UI_PALETTE)))
+	CicThemeType.set_active_palette(_ui_palette)
 
 
 static func save_settings() -> bool:
@@ -71,12 +79,13 @@ static func save_settings() -> bool:
 	if f == null:
 		return false
 	f.store_string(JSON.stringify({
-		"version": 4,
+		"version": 5,
 		"text_scale": _text_scale,
 		"sfx_volume": _sfx_volume,
 		"chatter_callouts": _chatter_callouts,
 		"chatter_sfx": _chatter_sfx,
 		"map_preset": _map_preset,
+		"ui_palette": _ui_palette,
 	}))
 	f.close()
 	return true
@@ -155,6 +164,20 @@ static func set_map_preset(p: String, persist: bool = true) -> String:
 	return _map_preset
 
 
+static func ui_palette() -> String:
+	if not _loaded:
+		load_settings()
+	return _ui_palette
+
+
+static func set_ui_palette(pid: String, persist: bool = true) -> String:
+	_loaded = true
+	_ui_palette = CicThemeType.set_active_palette(pid)
+	if persist:
+		save_settings()
+	return _ui_palette
+
+
 static func scaled_px(base_px: int) -> int:
 	return maxi(9, roundi(float(base_px) * text_scale()))
 
@@ -177,10 +200,11 @@ static func build_root_theme() -> Theme:
 	th.set_font_size("bold_font_size", "RichTextLabel", maxi(10, roundi(13.0 * s)))
 	th.set_font_size("italics_font_size", "RichTextLabel", maxi(10, roundi(13.0 * s)))
 	th.set_font_size("font_size", "TooltipLabel", maxi(11, roundi(13.0 * s)))
+	CicThemeType.apply_cic_theme_styles(th, ui_palette())
 	return th
 
 
-# Apply current text_scale cleanly across a Control root and all descendants.
+# Apply current text_scale and active CIC theme cleanly across a Control root and all descendants.
 # Preserves each control's original baseline override in metadata so repeated adjustments never drift.
 static func apply_scale_to_tree(root: Node, apply_root_theme: bool = false) -> void:
 	if root == null:
@@ -189,6 +213,7 @@ static func apply_scale_to_tree(root: Node, apply_root_theme: bool = false) -> v
 	if apply_root_theme and root is Control:
 		(root as Control).theme = build_root_theme()
 	_scale_node_recursive(root, s)
+	CicThemeType.refresh_milspec_tree(root)
 
 
 static func _scale_node_recursive(node: Node, s: float) -> void:

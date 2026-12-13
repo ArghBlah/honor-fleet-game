@@ -89,7 +89,7 @@ Working with the owner
 
 ## 1. Status
 
-- Latest build: 125 (Battle Map De-Clutter [`MapOverlayConfig` with `Clean`/`Minimal`/`Full` presets via hotkey `V`, hold `R` to peek range rings & firing arcs, hotkey `H` Clear View collapse/restore of floating HUD panels, compact hover-expanding heading ring, active-only formation guides, zero yellow selection spiderweb, and anti-overlap ship labels] and Hold-Fire Cold Pod Stacking [multi-cycle pod stacking with unlimited standby, exact Newtonian momentum & heading inheritance so stopped ships lay stationary stealth pod minefields, 1-click `Ignite Pods` retargeting onto current target, and compact cluster map badges]; verified headlessly at 595/595 + 15/15 + 26/26, not yet run visually in Godot). `BUILD_LABEL` in playtest.gd reads 125.
+- Latest build: 126 (CIC Milspec UI Overhaul Part 1 [`CicTheme` 4-palette engine & `MilspecPanel` targeting brackets, game display rename to **"Honor of the Fleet"**, asymmetric **Main Menu CIC Overhaul** with animated Manticore Wormhole Junction + Honorverse Superdreadnought vector backdrop & 4-Empire capability dossiers, and **Full-Bleed 4X Strategic Map CIC Overhaul** featuring ultra-thin top bar, Stellaris-style `DispatchBubbleBar`, auto-retracting Left Fleet Inspector & Bottom System Dock, right-click `QuickConvoyModal` in-situ BuLog transport dispatch, and full-screen `BureauDrawer` terminals]; verified headlessly at 617/617 + 15/15 + 26/26 + live `playtest.tscn` smoke test, not yet run visually in Godot). `BUILD_LABEL` in playtest.gd reads 126.
 - Agreed Upcoming Roadmap & Owner Ideas (recorded 2026-12-09 / 2026-12-10):
   1. **Star System Conquest, Orbital Blockades & Campaign Victory Conditions** — **BUILT in Build 118!**
   2. **Neutral Third Parties / Minor Polities (Grayson, Erewhon, Torch, Zanzibar, Alizon, Trevor's Star) — City-State System** — **BUILT in Build 119!** (Physical BuLog convoy delivery quest completion fixed in **Build 120!**)
@@ -102,9 +102,17 @@ Working with the owner
   9. **Battle Map De-Clutter & Hold-Fire Cold Pod Stacking / Minefield Staging** — **BUILT in Build 125!**
   10. **Next Up (Build 126) — Strategic Fog of War, Automated Post-Battle Logistics & Living Civilian Trade:**
      - **Strategic Fog of War & Intel Visibility:** Empires see traffic only in owned systems, systems with friendly ships, Friendly Minor Polities (e.g., Grayson), empires with a new **Diplomatic Sensor / Traffic Sharing Pact**, plus timed **ONI Intel Intercepts** revealing enemy naval, convoy, and officer shuttle movements on the Star Map for interception/ambush.
-     - **Automated Post-Battle BuLog Resupply:** After combat, fleets dispatch a courier to the nearest friendly depot (with travel lag); upon courier arrival, BuLog automatically loads and dispatches replenishment convoys.
+     - **Automated Post-Battle BuLog Resupply & Ad-Hoc Transport Dispatch Costs (Owner Note 2026-12-10):** After combat, fleets dispatch a courier to the nearest friendly depot (with travel lag); upon courier arrival, BuLog automatically loads and dispatches replenishment convoys **at no extra dispatch fee**. In contrast, **ad-hoc player-requested transport shipments** carry an explicit charter/dispatch credit cost (preventing free on-demand micro-shipments while rewarding BuLog logistics planning).
      - **Simulated Civilian Trade Lanes:** Active trade routes visually grow **thicker and greener** as routes prosper, with Wormhole-connected systems (especially the Manticore Wormhole Junction) generating dramatically higher trade volume and revenue.
+     - **Smarter, More Impactful Pirates (Owner Note 2026-12-10):** Pirates act intelligently — hunting rich trade lanes and merchant shipping, raiding poorly defended supply depots, blockading vulnerable planets, and opportunistically ambushing weak naval vessels (especially logistics transports and officer `PAX` shuttles!).
+     - **Pirate Ransoms, ONI Rescue Ops & Escalating Black Market (Owner Note 2026-12-10):**
+       - If pirates capture naval officers (from ambushed `PAX` shuttles, transports, or ships), **ONI receives a ransom communiqué** allowing the player to buy the officer back — OR **ONI can coordinate a treacherous rescue operation with the Navy** (exact rescue mechanics & risk/reward to be designed).
+       - Any booty pirates seize from raided depots/convoys (missiles, spares, etc.) becomes available to buy on a **Black Market**. Buying from the Black Market enriches and empowers the pirates — if buying continues, pirates escalate over time into **better ships, better missiles, and better crews**.
+	 - **Game Title Rename (Owner Note 2026-12-10):** Rename display title across `project.godot`, Main Menu, and Pause Menu from *Honor Fleet* to **"Honor of the Fleet"** — **BUILT in Build 126!**
+  11. **UI Overhaul Part 1 (`CicTheme`, `MilspecPanel`, 4-Palette Switcher, Main Menu CIC & Full-Bleed 4X Strategic Map CIC)** — **BUILT in Build 126!**
+  12. **UI Overhaul Part 2 (Next UI Milestone):** Star System Orbital Orrery View (double-click star / tight scroll entry) + Tactical Battle Map CIC Re-Do (collapsible left roster with `◀`, `0.5x | 1x | 2x` speed toggles, Wedge/Sidewall schematic + tabbed Ship Card).
   11. **Future Major Milestones & Owner Ideas:**
+      - **Heavy-Investment System Claiming & Colony Convoys (Owner Note 2026-12-10):** Claiming unclaimed systems should be significantly more expensive (a major strategic investment) and much slower to complete, generating heavy streams of civilian ships and supply transports along the colonization route — creating rich, high-value targets for pirates and commerce raiders that demand escort protection.
       - **Zoomable Solar Systems (In-System Operational Layer — Owner Idea 2026-12-10):** Zoom into star systems to see planets, moons, asteroids, wormholes, navigational hazards, fleets, civilian traffic, patrols, and active scanning satellites. Ships enter at the system edge (unless a specific destination was pre-selected) and can slip around visible enemy detection to bypass choke points for guerrilla ops; **Simultaneous Arrival** works at the in-system level too.
       - **High Command & First Space Lord (Owner Idea 2026-12-09):** Embarking high-ranking Admirals physically aboard a designated **Flagship** (without commanding the ship directly, risking WIA/KIA if the flagship is targeted and destroyed) + the government-appointed **First Space Lord** (Chief of Naval Operations / #1 naval chief, appointed by Parliament/Government rather than the player, imparting empire-wide bonuses to *every* fleet!).
       - **Titanic Fleet Fights (24v24–50v50+ Scale):** GPU `MultiMesh` / custom shader glow passes & spatial partitioning to lift the 12-ship battle cap into huge Honorverse wall-of-battle fleet actions.
@@ -136,6 +144,22 @@ Working with the owner
   on the battle log to pin it down.
 
 ### Build history since the notes were consolidated
+
+- Build 126 (CIC Milspec UI Overhaul Part 1 — Foundation, "Honor of the Fleet" Rename, Main Menu CIC & Full-Bleed 4X Strategic View; 2026-12-12; verified headlessly, not yet run visually in Godot):
+  - **Foundation & Game Rename** (`scripts/ui/cic_theme.gd` [NEW], `scripts/ui/milspec_panel.gd` [NEW], `scripts/ui/game_settings.gd`, `scripts/ui/settings_overlay.gd`, `scripts/ui/pause_menu_overlay.gd`, `project.godot`):
+    - Added pure `CicTheme` 4-palette engine (`manticore` default, `grayson`, `haven`, `phosphor`), persisted `ui_palette` in `user://honor_fleet_settings.json`, and added live palette switcher to `SettingsOverlay`.
+    - Added procedural `MilspecPanel` corner targeting brackets `[ ]` automatically following the active `CicTheme`.
+	- Renamed display title to **"Honor of the Fleet"** while keeping all `user://` save paths 100% backward-compatible.
+  - **Screen 1 — Main Menu CIC Overhaul** (`scripts/ui/main_menu_overlay.gd`):
+    - Live animated deep-space Manticore Wormhole Junction & Honorverse hammerhead Superdreadnought vector schematic `_draw()` backdrop.
+    - Asymmetric left Admiralty navigation bar (`Continue Campaign` telemetry, `New 4X Campaign`, `Quick Tactical Battle`, `Scenario Editor`, `Settings`, `Exit`) paired with right-stage `MilspecPanel` 4-Empire Commission Dossier (`RMN`, `PN`, `IAN`, `SCN`) with `Trade Income`, `Yard Output`, and `Crew Quality` bars, plus top live palette switcher.
+  - **Screen 2 — 4X Strategic View CIC Overhaul** (`scripts/strategic/strategic_map_ui.gd`, `scripts/strategic/ui/dispatch_bubble_bar.gd` [NEW], `scripts/strategic/ui/quick_convoy_modal.gd` [NEW], `scripts/strategic/ui/bureau_drawer.gd`):
+    - Replaced permanent floating windows with an uncluttered full-bleed galaxy map at campaign launch, ultra-thin `MilspecPanel` top ribbon, and palette-aware tactical azimuth grid toggle.
+    - Added Stellaris-style `DispatchBubbleBar` beneath top ribbon (left-click opens inspect card + camera focus, right-click dismisses, `Log` button shows recent dispatch history).
+    - Added auto-retracting Left Fleet Inspector (Flag Officer, Hull/Missile readiness gauges, clickable warship roster, quick actions) and Bottom Star System Dock (3-column infrastructure, clickable orbiting fleets, contextual Admiralty orders); clicking empty space or `Clear View` / `Esc` retracts cleanly.
+    - Added right-click map Context Menu (`Plot Route`, `Dispatch Transports (BuLog)`, `Inspect`, `Split/Reorganize`) and in-situ `QuickConvoyModal` for launching `LogisticsConvoys` right over the map.
+    - Upgraded `BureauDrawer` to a full-screen Milspec CIC Terminal with `Return to Tactical Map (ESC)`.
+  - Verified headlessly at 617/617 (`headless_tests.gd`), 15/15 (`fire_distribution_tests.gd`), 26/26 (`silent_running_tests.gd`), `--check-only` 0 errors, and live `playtest.tscn` scene smoke test (`SMOKE_126_OK`).
 
 - Build 125 (Battle Map De-Clutter & Hold-Fire Cold Pod Stacking / Minefield Staging; 2026-12-10;
   verified headlessly, not yet run visually in Godot):

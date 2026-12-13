@@ -1,9 +1,11 @@
-# Build 109 (Slice 2): Admiralty Bureau Command Drawer — Tabbed Overlay for BuPers, BuShips, BuLog, BuRes & Budget.
+# Build 109 / Build 126: Full-Screen Admiralty Bureau CIC Terminal Overlay (BuPers, BuShips, BuLog, BuRes, Budget, Diplomacy, ONI).
 class_name BureauDrawer
 extends PanelContainer
 
 const StrategicStateType = preload("res://scripts/strategic/strategic_state.gd")
 const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
+const CicThemeType = preload("res://scripts/ui/cic_theme.gd")
+const MilspecPanelType = preload("res://scripts/ui/milspec_panel.gd")
 const BuPersPanelType = preload("res://scripts/strategic/ui/bupers_panel.gd")
 const BuShipsPanelType = preload("res://scripts/strategic/ui/buships_panel.gd")
 const BuLogPanelType = preload("res://scripts/strategic/ui/bulog_panel.gd")
@@ -27,11 +29,25 @@ const TAB_LABELS := {
 	"oni": "ONI · Intel",
 }
 
+const TAB_TITLES := {
+	"bupers": "BUREAU OF PERSONNEL · OFFICER & CREW COMMAND",
+	"buships": "BUREAU OF SHIPS · SHIPYARDS & DRYDOCK SLIPWAYS",
+	"bulog": "BUREAU OF LOGISTICS · DEPOTS & SUPPLY CONVOYS",
+	"bures": "BUREAU OF RESEARCH · R&D TELEMETRY ALLOCATION",
+	"budget": "ADMIRALTY BUDGET LEDGER · SOLARIANS & CREDIT",
+	"diplomacy": "FOREIGN OFFICE · DIPLOMACY & DOMESTIC POLITICS",
+	"oni": "OFFICE OF NAVAL INTELLIGENCE · DOSSIERS & COVERT OPS",
+}
+
 var state: StrategicStateType
 var active_tab := "bupers"
 var tab_btns: Dictionary = {}
 var panels: Dictionary = {}
 var header_bar: HBoxContainer
+var _header_card: MilspecPanelType
+var terminal_title_lbl: Label
+var _content_card: MilspecPanelType
+var _close_btn: Button
 var feedback_lbl: Label
 var _last_header_scale := -1.0
 
@@ -39,44 +55,61 @@ var _last_header_scale := -1.0
 func _init() -> void:
 	visible = false
 	mouse_filter = Control.MOUSE_FILTER_STOP
-	anchor_left = 0.03
-	anchor_right = 0.97
+	anchor_left = 0.0
+	anchor_right = 1.0
 	anchor_top = 0.0
-	anchor_bottom = 0.97
-	offset_top = 60.0
-	offset_bottom = 0.0
+	anchor_bottom = 1.0
+	offset_left = 10.0
+	offset_right = -10.0
+	offset_top = 10.0
+	offset_bottom = -10.0
 
 
 func _ready() -> void:
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.025, 0.04, 0.075, 0.97)
-	sb.border_color = Color(0.32, 0.66, 0.90, 0.88)
-	sb.set_border_width_all(2)
-	sb.set_corner_radius_all(6)
-	sb.content_margin_left = 12.0
-	sb.content_margin_right = 12.0
-	sb.content_margin_top = 10.0
-	sb.content_margin_bottom = 10.0
-	add_theme_stylebox_override("panel", sb)
 	_build_ui()
+	refresh_cic_theme()
 
 
 func _build_ui() -> void:
 	var root := VBoxContainer.new()
 	root.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	root.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	root.add_theme_constant_override("separation", 8)
+	root.add_theme_constant_override("separation", 10)
 	add_child(root)
 
+	_header_card = MilspecPanelType.new(true, true, 12.0, 8.0)
+	_header_card.bracket_length = 7.0
+	root.add_child(_header_card)
+
+	var hdr_stack := VBoxContainer.new()
+	hdr_stack.add_theme_constant_override("separation", 6)
+	_header_card.add_child(hdr_stack)
+
+	var top_line := HBoxContainer.new()
+	top_line.add_theme_constant_override("separation", 10)
+	hdr_stack.add_child(top_line)
+
+	terminal_title_lbl = Label.new()
+	terminal_title_lbl.text = "ADMIRALTY BUREAU TERMINAL"
+	terminal_title_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	terminal_title_lbl.add_theme_font_size_override("font_size", 15)
+	top_line.add_child(terminal_title_lbl)
+
+	_close_btn = Button.new()
+	_close_btn.text = "✕ Return to Tactical Map (ESC)"
+	_close_btn.custom_minimum_size = Vector2(220.0, 30.0)
+	_close_btn.pressed.connect(close_drawer)
+	top_line.add_child(_close_btn)
+
 	var bar := HBoxContainer.new()
-	bar.add_theme_constant_override("separation", 8)
-	root.add_child(bar)
+	bar.add_theme_constant_override("separation", 6)
+	hdr_stack.add_child(bar)
 	header_bar = bar
 
 	for tid in TAB_ORDER:
 		var tb := Button.new()
 		tb.text = str(TAB_LABELS[tid])
-		tb.custom_minimum_size = Vector2(96.0, 32.0)
+		tb.custom_minimum_size = Vector2(96.0, 30.0)
 		var cap_t := str(tid)
 		tb.pressed.connect(func() -> void: open_tab(cap_t))
 		bar.add_child(tb)
@@ -87,24 +120,20 @@ func _build_ui() -> void:
 	feedback_lbl.custom_minimum_size = Vector2(40.0, 0.0)
 	feedback_lbl.clip_text = true
 	feedback_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	feedback_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	feedback_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	feedback_lbl.mouse_filter = Control.MOUSE_FILTER_STOP
 	feedback_lbl.add_theme_color_override("font_color", Color(1.0, 0.90, 0.45))
 	bar.add_child(feedback_lbl)
 
-	var close_btn := Button.new()
-	close_btn.text = "Close (Esc)"
-	close_btn.custom_minimum_size = Vector2(108.0, 32.0)
-	close_btn.add_theme_color_override("font_color", Color(1.0, 0.65, 0.55))
-	close_btn.pressed.connect(close_drawer)
-	bar.add_child(close_btn)
-
-	root.add_child(HSeparator.new())
+	_content_card = MilspecPanelType.new(false, false, 10.0, 10.0)
+	_content_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_content_card.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	root.add_child(_content_card)
 
 	var content := Control.new()
 	content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	content.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	root.add_child(content)
+	_content_card.add_child(content)
 
 	var p_pers := BuPersPanelType.new()
 	var p_ships := BuShipsPanelType.new()
@@ -180,23 +209,52 @@ func refresh(st: StrategicStateType = null) -> void:
 	refresh_active(st)
 
 
+func refresh_cic_theme() -> void:
+	var outer_sb := CicThemeType.make_panel_style(false, true, 14.0, 12.0)
+	outer_sb.bg_color = CicThemeType.token("bg_space")
+	outer_sb.bg_color.a = 0.98
+	add_theme_stylebox_override("panel", outer_sb)
+	if _header_card != null:
+		_header_card.refresh_cic_theme()
+	if _content_card != null:
+		_content_card.refresh_cic_theme()
+	if terminal_title_lbl != null:
+		terminal_title_lbl.add_theme_color_override("font_color", CicThemeType.token("accent_primary"))
+	if _close_btn != null:
+		var alt_c := CicThemeType.token("alert")
+		_close_btn.add_theme_stylebox_override("normal", CicThemeType.make_button_style("normal", false))
+		_close_btn.add_theme_color_override("font_color", alt_c)
+	if feedback_lbl != null:
+		feedback_lbl.add_theme_color_override("font_color", CicThemeType.token("accent_secondary"))
+	for tid in TAB_ORDER:
+		if tab_btns.has(tid):
+			var is_cur: bool = (str(tid) == active_tab)
+			var b: Button = tab_btns[tid]
+			b.add_theme_stylebox_override("normal", CicThemeType.make_button_style("normal", is_cur))
+			b.add_theme_color_override("font_color", CicThemeType.token("accent_primary") if is_cur else CicThemeType.token("text_muted"))
+
+
 func refresh_active(st: StrategicStateType = null) -> void:
 	if st != null:
 		state = st
 	if state == null or not visible:
 		return
+	if terminal_title_lbl != null:
+		terminal_title_lbl.text = str(TAB_TITLES.get(active_tab, "ADMIRALTY BUREAU TERMINAL"))
 	for tid in TAB_ORDER:
 		var is_cur: bool = (str(tid) == active_tab)
 		(panels[tid] as Control).visible = is_cur
-		(tab_btns[tid] as Button).modulate = Color(0.45, 1.0, 0.72) if is_cur else Color(0.78, 0.84, 0.92)
+		var tb: Button = tab_btns[tid]
+		tb.add_theme_stylebox_override("normal", CicThemeType.make_button_style("normal", is_cur))
+		tb.add_theme_color_override("font_color", CicThemeType.token("accent_primary") if is_cur else CicThemeType.token("text_muted"))
 	var cur_panel: Control = panels.get(active_tab, null)
 	if cur_panel != null and cur_panel.has_method("refresh"):
 		cur_panel.call("refresh", state)
 		GameSettingsType.apply_scale_to_tree(cur_panel)
 	var sc := GameSettingsType.text_scale()
-	if header_bar != null and not is_equal_approx(sc, _last_header_scale):
+	if _header_card != null and not is_equal_approx(sc, _last_header_scale):
 		_last_header_scale = sc
-		GameSettingsType.apply_scale_to_tree(header_bar)
+		GameSettingsType.apply_scale_to_tree(_header_card)
 
 
 func _on_panel_changed(msg: String) -> void:
