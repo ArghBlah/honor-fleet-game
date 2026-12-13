@@ -89,7 +89,7 @@ Working with the owner
 
 ## 1. Status
 
-- Latest build: 126 (CIC Milspec UI Overhaul Part 1 [`CicTheme` 4-palette engine & `MilspecPanel` targeting brackets, game display rename to **"Honor of the Fleet"**, asymmetric **Main Menu CIC Overhaul** with animated Manticore Wormhole Junction + Honorverse Superdreadnought vector backdrop & 4-Empire capability dossiers, and **Full-Bleed 4X Strategic Map CIC Overhaul** featuring ultra-thin top bar, Stellaris-style `DispatchBubbleBar`, auto-retracting Left Fleet Inspector & Bottom System Dock, right-click `QuickConvoyModal` in-situ BuLog transport dispatch, and full-screen `BureauDrawer` terminals]; verified headlessly at 617/617 + 15/15 + 26/26 + live `playtest.tscn` smoke test, not yet run visually in Godot). `BUILD_LABEL` in playtest.gd reads 126.
+- Latest build: 127 (CIC Milspec UI Overhaul Phase 3 — **Star System View (Option A: Strategic Orbital Orrery)** [`SystemOrreryData` pure data generator with curated Manticore/Haven/Grayson/Basilisk/New Berlin/Trevor's Star systems + deterministic procedural star systems, full-bleed `StarSystemView` 2D vector CIC orrery with animated orbital planets, Hyper-Limit boundary, Wormhole Junction/Terminus nodes, orbital shipyards/depots/forts/claim stations/discovered pirate bases, live fleets/convoys/civilian traffic, clickable directional Hyper-Lane Exit Arrows jumping directly to neighbor systems, and dual entry triggers via double-click star or tight zoom-in on hovered star]; not yet run visually in Godot). `BUILD_LABEL` in playtest.gd reads 127.
 - Agreed Upcoming Roadmap & Owner Ideas (recorded 2026-12-09 / 2026-12-10):
   1. **Star System Conquest, Orbital Blockades & Campaign Victory Conditions** — **BUILT in Build 118!**
   2. **Neutral Third Parties / Minor Polities (Grayson, Erewhon, Torch, Zanzibar, Alizon, Trevor's Star) — City-State System** — **BUILT in Build 119!** (Physical BuLog convoy delivery quest completion fixed in **Build 120!**)
@@ -110,7 +110,7 @@ Working with the owner
        - Any booty pirates seize from raided depots/convoys (missiles, spares, etc.) becomes available to buy on a **Black Market**. Buying from the Black Market enriches and empowers the pirates — if buying continues, pirates escalate over time into **better ships, better missiles, and better crews**.
 	 - **Game Title Rename (Owner Note 2026-12-10):** Rename display title across `project.godot`, Main Menu, and Pause Menu from *Honor Fleet* to **"Honor of the Fleet"** — **BUILT in Build 126!**
   11. **UI Overhaul Part 1 (`CicTheme`, `MilspecPanel`, 4-Palette Switcher, Main Menu CIC & Full-Bleed 4X Strategic Map CIC)** — **BUILT in Build 126!**
-  12. **UI Overhaul Part 2 (Next UI Milestone):** Star System Orbital Orrery View (double-click star / tight scroll entry) + Tactical Battle Map CIC Re-Do (collapsible left roster with `◀`, `0.5x | 1x | 2x` speed toggles, Wedge/Sidewall schematic + tabbed Ship Card).
+  12. **UI Overhaul Part 2:** Star System Orbital Orrery View (Option A) — **BUILT in Build 127!** Next UI Milestone (Phase 4): Tactical Battle Map CIC Re-Do (collapsible left roster with `◀`, `0.5x | 1x | 2x` speed toggles, Wedge/Sidewall schematic + tabbed Ship Card).
   11. **Future Major Milestones & Owner Ideas:**
       - **Heavy-Investment System Claiming & Colony Convoys (Owner Note 2026-12-10):** Claiming unclaimed systems should be significantly more expensive (a major strategic investment) and much slower to complete, generating heavy streams of civilian ships and supply transports along the colonization route — creating rich, high-value targets for pirates and commerce raiders that demand escort protection.
       - **Zoomable Solar Systems (In-System Operational Layer — Owner Idea 2026-12-10):** Zoom into star systems to see planets, moons, asteroids, wormholes, navigational hazards, fleets, civilian traffic, patrols, and active scanning satellites. Ships enter at the system edge (unless a specific destination was pre-selected) and can slip around visible enemy detection to bypass choke points for guerrilla ops; **Simultaneous Arrival** works at the in-system level too.
@@ -144,6 +144,17 @@ Working with the owner
   on the battle log to pin it down.
 
 ### Build history since the notes were consolidated
+
+- Build 127 (CIC Milspec UI Overhaul Phase 3 — Star System View / Strategic Orbital Orrery; 2026-12-13; not yet run visually in Godot):
+  - **Pure System Orrery Data Module** (`scripts/strategic/system_orrery_data.gd` [NEW]):
+    - `RefCounted` generator with zero scene-tree dependencies: curated Honorverse systems (`manticore` binary Manticore A/B + 4 worlds + Manticore Wormhole Junction + HMSS Hephaestus, `haven`, `grayson`, `basilisk`, `new_berlin`, `trevors_star`) plus deterministic seed-based procedural star systems for every other star on the map.
+    - Models primary/binary stars, elliptical planet orbits (`planet_pos_at()`), Hyper-Limit ring, Wormhole Junction/Terminus nodes, orbital installations (shipyards, BuLog depots, orbital fortresses, active claim stations, discovered pirate bases), asteroid/nebula hazards, directional `hyper_exits` aligned to real neighbor bearings, and live orbiting fleets, convoys, and civilian traffic (`collect_live_entities()`).
+  - **Full-Bleed Star System View** (`scripts/strategic/ui/star_system_view.gd` [NEW]):
+    - Vector CIC orbital orrery canvas with `← GALAXY [M]` breadcrumb bar, `Orbits | Traffic | Hyper-Limit | Center` toggles, pan/zoom camera, clickable directional Hyper-Lane Exit Arrows to jump straight to adjacent systems, zoom-out return to Galaxy Map, and live `CicTheme` palette synchronization.
+  - **Strategic Map Integration** (`scripts/strategic/strategic_map_ui.gd`, `scripts/playtest.gd`, `scripts/tests/headless_tests.gd`):
+    - Mounted behind the existing top ribbon, `DispatchBubbleBar`, Left Fleet Inspector, Bottom System Dock, and modals so all fleet/system/BuLog controls work seamlessly inside Star System View.
+    - Dual entry triggers: double-click any star on the Galaxy Map OR zoom in tightly while hovering over a star (`map_zoom >= 2.30`), plus `Enter Star System View` in the Bottom System Dock (`ADMIRALTY ORDERS:`) and right-click system context menu. Return via `← GALAXY [M]`, `M`, `ESC`, or zooming out past minimum zoom.
+    - Bumped `BUILD_LABEL` to `127` and added `_test_build_127_star_system_orrery()` headless test coverage.
 
 - Build 126 (CIC Milspec UI Overhaul Part 1 — Foundation, "Honor of the Fleet" Rename, Main Menu CIC & Full-Bleed 4X Strategic View; 2026-12-12; verified headlessly, not yet run visually in Godot):
   - **Foundation & Game Rename** (`scripts/ui/cic_theme.gd` [NEW], `scripts/ui/milspec_panel.gd` [NEW], `scripts/ui/game_settings.gd`, `scripts/ui/settings_overlay.gd`, `scripts/ui/pause_menu_overlay.gd`, `project.godot`):
@@ -2940,6 +2951,41 @@ Answered 2026-12-06: search time is 5 to 10 game minutes (30 to 60 ten-second tu
     individual empire stockpiles for Standard, EXT, Stealth, EW & Probe missiles; per-world BuLog
     Ordnance Line manufacturing (slower specialty rates); Custom Specialty Ordnance Convoys; and
     customizable finite per-ship magazines (default ~75/25, up to 100% Stealth if manufactured!).
+22. In-System Physical Movement, Contact-Triggered Battles & Right-Click POI Orders — Star System View Option B (recorded 2026-12-13; future build):
+    - Replace instant-on-arrival system combat with physical in-system travel inside the Orbital Orrery: arriving fleets spawn at the Hyper-Limit / Wormhole Junction and must physically close with hostile fleets before a tactical battle triggers, giving players time to reposition, reinforce, or escape back across the Hyper-Limit.
+    - Auto-pause whenever an enemy fleet arrives in a friendly star system.
+    - Right-click any in-system element (stations, fleets, depots, shipyards, planets, pirate bases) to order the selected fleet directly to it to **Attack, Pillage/Raid, Capture/Take Over, Escort, or Orbit/Protect**.
+23. Variable Inter-System Fleet Transit Speeds (recorded 2026-12-13; future discussion):
+    make hyper-lane transit speed vary per task force based on the slowest ship class / drive rating
+    in the fleet (plus merchant/convoy speed tiers and logistics/towing penalties), creating real
+    strategic trade-offs between fast cruiser/destroyer scouting & raiding squadrons vs. slower
+    Superdreadnought battle lines.
+24. Manpower Cap, Enlistment & Retirement Attrition (recorded 2026-12-13; future discussion):
+    cap total recruitable naval ratings based on controlled population/world infrastructure so the Navy
+    cannot recruit infinitely; model ongoing demographic turnover (new enlistments vs. veteran
+    retirements and combat/service attrition) with a hard ceiling where recruiting pauses until
+    manpower frees up or more worlds/recruiting capacity are secured. War weariness and heavy naval
+    casualties drive enlistment down the longer a war drags on, while prolonged peacetime allows
+    enlistment rates to recover and climb.
+25. Missile & Spares Storage Caps Tied to Depot Tiers (recorded 2026-12-13; future discussion):
+    enforce explicit missile and spares storage ceilings per depot/empire scaled by existing `BuLog`
+    Depot Tiers (`Tier 1 -> Tier 3`, already upgradeable in `bulog_system.gd`—potentially expandable
+    to Tier 4/5 or dedicated ordnance vaults), halting surplus stockpiling until depots are upgraded.
+26. ONI Capability Upgrades & Expanded Covert Operations (recorded 2026-12-13; future discussion):
+    add upgradeable ONI institutional capabilities (e.g., Signal Intelligence / FTL Recon Nets,
+    Station Chiefs / Deep-Cover Networks, Counter-Intelligence, and Black-Ops / Covert Action
+    Directorate) that improve mission odds, lower blowback risk, raise concurrent op slots, shrink
+    intel error bands, and unlock higher-tier missions—including **Pre-Attack Sensor Net Fouling**
+    (corrupting a target system's early-warning sensor net so arriving friendly fleets are not
+    detected on hyper-entry even inside active sensor coverage, catching defenders completely off
+    guard until combat begins), traffic intercepts, fleet-movement wiretaps, false-flag lures,
+    officer ransom rescue ops, shipyard slipway sabotage, and parliamentary pressure.
+27. System Sensor Satellite Arrays & Active Ping Coverage in Orrery + Battle Map (recorded 2026-12-13; future discussion):
+    populate star systems with physical active-ping sensor satellites scattered throughout the
+    orrery (dense arrays in core home systems, sparse in newly claimed frontier systems) with
+    visible active sensor range rings/pings. Players pay to upgrade system satellite coverage plus
+    a monthly upkeep cost; satellites can be physically attacked, destroyed, or replaced in-system
+    and carry over onto tactical battle maps.
 
 ## 6e. Requested 2026-12-05 (morning, after Build 65): fire control, missiles, strategic layer (not scheduled)
 

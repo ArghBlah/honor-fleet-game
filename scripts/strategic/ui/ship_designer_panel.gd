@@ -211,16 +211,26 @@ func _build_ui() -> void:
 	sp_row.add_child(space_bar)
 
 	var sc_slots := ScrollContainer.new()
-	sc_slots.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	sc_slots.custom_minimum_size = Vector2(0.0, 260.0)
+	sc_slots.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sc_slots.size_flags_vertical = Control.SIZE_FILL
 	cv.add_child(sc_slots)
 	slots_box = VBoxContainer.new()
 	slots_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	slots_box.add_theme_constant_override("separation", 4)
+	slots_box.add_theme_constant_override("separation", 6)
 	sc_slots.add_child(slots_box)
 
-	# Right Column: Live Specs, 11x19 Hit-Location Grid Preview & Save Button
+	var gh := Label.new()
+	gh.text = "GENERATED 11x19 SITS HIT-LOCATION GRID (HOVER ANY COMPARTMENT FOR DETAILS)"
+	gh.add_theme_font_size_override("font_size", 11)
+	gh.add_theme_color_override("font_color", Color(0.58, 0.90, 1.0))
+	cv.add_child(gh)
+	grid_preview = HitGridPreviewType.new()
+	cv.add_child(grid_preview)
+
+	# Right Column: Live Specs, Build Requirements & Save Button
 	var rp := PanelContainer.new()
-	rp.custom_minimum_size = Vector2(350.0, 0.0)
+	rp.custom_minimum_size = Vector2(315.0, 0.0)
 	rp.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	rp.add_theme_stylebox_override("panel", _card_style(Color(0.78, 0.62, 0.28, 0.80)))
 	cols.add_child(rp)
@@ -236,14 +246,6 @@ func _build_ui() -> void:
 	specs_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	specs_box.add_theme_font_size_override("normal_font_size", 12)
 	rv.add_child(specs_box)
-
-	var gh := Label.new()
-	gh.text = "GENERATED 11x19 SITS HIT-LOCATION GRID"
-	gh.add_theme_font_size_override("font_size", 11)
-	gh.add_theme_color_override("font_color", Color(0.58, 0.90, 1.0))
-	rv.add_child(gh)
-	grid_preview = HitGridPreviewType.new()
-	rv.add_child(grid_preview)
 
 	err_lbl = Label.new()
 	err_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -358,11 +360,11 @@ func _refresh_editor() -> void:
 	for ch in slots_box.get_children():
 		ch.queue_free()
 	var bm_max := maxi(0, int(int(fdef["max_bm"]) / 2)) if is_pod else int(fdef["max_bm"])
-	var slot_specs: Array = []
+	var off_specs: Array = []
 	if is_pod:
-		slot_specs.append(["pod_roll_rate", "Pod Roll Rate (pods/cyc)", 1, int(fdef["max_pod_roll"]), 1, "External missile pods rolled from the hollow spine per tactical cycle (10 missiles/pod). Spine 'pod' hits degrade roll rate."])
-		slot_specs.append(["pod_capacity", "Pod Capacity (pods x 10 msl)", 8, int(fdef["max_pods"]), 4, "Total external missile pods stowed along the hollow spine (each pod holds 10 anti-ship missiles)."])
-	slot_specs.append_array([
+		off_specs.append(["pod_roll_rate", "Pod Roll Rate (pods/cyc)", 1, int(fdef["max_pod_roll"]), 1, "External missile pods rolled from the hollow spine per tactical cycle (10 missiles/pod). Spine 'pod' hits degrade roll rate."])
+		off_specs.append(["pod_capacity", "Pod Capacity (pods x 10 msl)", 8, int(fdef["max_pods"]), 4, "Total external missile pods stowed along the hollow spine (each pod holds 10 anti-ship missiles)."])
+	off_specs.append_array([
 		["broadside_missiles", "Broadside Missiles (per side)", 0, bm_max, 1, "Missile launchers on Port & Starboard broadsides. Sets main volley size (halved on Pod-Layer hulls to clear the spine bay)."],
 		["broadside_lasers", "Broadside Lasers (per side)", 0, int(fdef["max_bl"]), 1, "Close-in laser mounts (1-column beam span)."],
 		["broadside_grasers", "Broadside Grasers (per side)", 0, int(fdef["max_bg"]), 1, "Heavy capital grasers (3-column beam span). BuRes Energy Lv 2+ trims space cost 10%."],
@@ -370,6 +372,8 @@ func _refresh_editor() -> void:
 		["chase_lasers", "Chase Lasers (Fwd & Aft)", 0, int(fdef["max_cl_w"]), 1, "Hammerhead laser mounts."],
 		["chase_grasers", "Chase Grasers (Fwd & Aft)", 0, int(fdef["max_cg_w"]), 1, "Heavy hammerhead grasers (CA+ hulls)."],
 		["salvo_depth", "Magazine Depth (salvos/tube)", 10, 30, 2, "Total salvos per launcher. Deeper magazines carry more missiles but add more volatile 'mag' boxes to your hit-location grid!"],
+	])
+	var def_specs: Array = [
 		["cm_depth", "Countermissile Storage Tier", 1, 4, 1, "Size of onboard countermissile magazines for long engagements."],
 		["pd_clusters", "Point Defense Clusters", 1, int(fdef["max_pd"]), 1, "Close-in laser clusters per broadside that shoot down incoming missiles."],
 		["cm_launchers", "Countermissile Launchers", 1, int(fdef["max_cml"]), 1, "Active countermissile launchers per broadside."],
@@ -378,67 +382,91 @@ func _refresh_editor() -> void:
 		["sidewall_tier", "Sidewall Generator Tier", 1, int(fdef["max_sidewall"]), 1, "Deflects incoming hits. Tier 5 unlocks at BuRes Defenses Lv 2."],
 		["core_armor", "Core Armor Thickness", 0, int(fdef["max_armor"]), 1, "Extra damage points required to pierce into or out of the inner core (SI/Bridge/CIC)."],
 		["drive_tier", "Impeller Drive Rating", 1, 3, 1, "1=Standard, 2=High-Output (+1 thrust), 3=Overdrive (+2 thrust, unlocks at BuRes Propulsion Lv 2)."],
-	])
-	for sp in slot_specs:
-		var key := str(sp[0])
-		var lbl_txt := str(sp[1])
-		var min_v := int(sp[2])
-		var max_v := int(sp[3])
-		var step_v := int(sp[4])
-		var tip := str(sp[5])
-		if max_v <= 0 and min_v == 0:
-			continue
-		var cur_v := int(d[key])
-		var hb := HBoxContainer.new()
-		hb.add_theme_constant_override("separation", 6)
-		slots_box.add_child(hb)
-		var l := Label.new()
-		l.text = lbl_txt
-		l.tooltip_text = tip
-		l.mouse_filter = Control.MOUSE_FILTER_STOP
-		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		hb.add_child(l)
-		var minus_b := Button.new()
-		minus_b.text = "-"
-		minus_b.custom_minimum_size = Vector2(30.0, 0.0)
-		minus_b.disabled = cur_v <= min_v
-		var cap_k := key
-		var cap_step := step_v
-		minus_b.pressed.connect(func() -> void:
-			working_design[cap_k] = int(working_design[cap_k]) - cap_step
-			_refresh_editor()
-		)
-		hb.add_child(minus_b)
-		var vl := Label.new()
-		vl.text = "%d" % cur_v
-		vl.custom_minimum_size = Vector2(36.0, 0.0)
-		vl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		vl.add_theme_color_override("font_color", Color(1.0, 0.90, 0.45))
-		hb.add_child(vl)
-		var plus_b := Button.new()
-		plus_b.text = "+"
-		plus_b.custom_minimum_size = Vector2(30.0, 0.0)
-		var eff_max := max_v
-		var lock_tip := ""
-		if key == "sidewall_tier" and max_v >= 5 and BuResType.field_level(emp, "defenses") < 2:
-			eff_max = 4
-			if cur_v >= eff_max:
-				lock_tip = "Tech Locked: Sidewall Tier 5 requires BuRes Defenses Lv 2 (currently Lv %d)." % BuResType.field_level(emp, "defenses")
-		elif key == "drive_tier" and max_v >= 3 and BuResType.field_level(emp, "propulsion") < 2:
-			eff_max = 2
-			if cur_v >= eff_max:
-				lock_tip = "Tech Locked: Overdrive (Tier 3) requires BuRes Propulsion Lv 2 (currently Lv %d)." % BuResType.field_level(emp, "propulsion")
-		plus_b.disabled = cur_v >= eff_max
-		if lock_tip != "":
-			plus_b.tooltip_text = lock_tip
-			plus_b.modulate = Color(0.85, 0.72, 0.58)
-		else:
-			plus_b.tooltip_text = tip
-		plus_b.pressed.connect(func() -> void:
-			working_design[cap_k] = int(working_design[cap_k]) + cap_step
-			_refresh_editor()
-		)
-		hb.add_child(plus_b)
+	]
+
+	var cols_box := HBoxContainer.new()
+	cols_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	cols_box.add_theme_constant_override("separation", 20)
+	slots_box.add_child(cols_box)
+
+	var col_groups := [
+		["OFFENSIVE & ORDNANCE SYSTEMS", Color(1.0, 0.62, 0.45), off_specs],
+		["DEFENSIVE, EW & HULL SYSTEMS", Color(0.48, 0.88, 1.0), def_specs],
+	]
+	for cg in col_groups:
+		var col_v := VBoxContainer.new()
+		col_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		col_v.add_theme_constant_override("separation", 4)
+		cols_box.add_child(col_v)
+
+		var hdr := Label.new()
+		hdr.text = str(cg[0])
+		hdr.add_theme_font_size_override("font_size", 11)
+		hdr.add_theme_color_override("font_color", Color(cg[1]))
+		col_v.add_child(hdr)
+
+		for sp in (cg[2] as Array):
+			var key := str(sp[0])
+			var lbl_txt := str(sp[1])
+			var min_v := int(sp[2])
+			var max_v := int(sp[3])
+			var step_v := int(sp[4])
+			var tip := str(sp[5])
+			if max_v <= 0 and min_v == 0:
+				continue
+			var cur_v := int(d[key])
+			var hb := HBoxContainer.new()
+			hb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			hb.add_theme_constant_override("separation", 6)
+			col_v.add_child(hb)
+			var l := Label.new()
+			l.text = lbl_txt
+			l.tooltip_text = tip
+			l.mouse_filter = Control.MOUSE_FILTER_STOP
+			l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			l.custom_minimum_size = Vector2(180.0, 0.0)
+			hb.add_child(l)
+			var minus_b := Button.new()
+			minus_b.text = "-"
+			minus_b.custom_minimum_size = Vector2(28.0, 0.0)
+			minus_b.disabled = cur_v <= min_v
+			var cap_k := key
+			var cap_step := step_v
+			minus_b.pressed.connect(func() -> void:
+				working_design[cap_k] = int(working_design[cap_k]) - cap_step
+				_refresh_editor()
+			)
+			hb.add_child(minus_b)
+			var vl := Label.new()
+			vl.text = "%d" % cur_v
+			vl.custom_minimum_size = Vector2(34.0, 0.0)
+			vl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			vl.add_theme_color_override("font_color", Color(1.0, 0.90, 0.45))
+			hb.add_child(vl)
+			var plus_b := Button.new()
+			plus_b.text = "+"
+			plus_b.custom_minimum_size = Vector2(28.0, 0.0)
+			var eff_max := max_v
+			var lock_tip := ""
+			if key == "sidewall_tier" and max_v >= 5 and BuResType.field_level(emp, "defenses") < 2:
+				eff_max = 4
+				if cur_v >= eff_max:
+					lock_tip = "Tech Locked: Sidewall Tier 5 requires BuRes Defenses Lv 2 (currently Lv %d)." % BuResType.field_level(emp, "defenses")
+			elif key == "drive_tier" and max_v >= 3 and BuResType.field_level(emp, "propulsion") < 2:
+				eff_max = 2
+				if cur_v >= eff_max:
+					lock_tip = "Tech Locked: Overdrive (Tier 3) requires BuRes Propulsion Lv 2 (currently Lv %d)." % BuResType.field_level(emp, "propulsion")
+			plus_b.disabled = cur_v >= eff_max
+			if lock_tip != "":
+				plus_b.tooltip_text = lock_tip
+				plus_b.modulate = Color(0.85, 0.72, 0.58)
+			else:
+				plus_b.tooltip_text = tip
+			plus_b.pressed.connect(func() -> void:
+				working_design[cap_k] = int(working_design[cap_k]) + cap_step
+				_refresh_editor()
+			)
+			hb.add_child(plus_b)
 
 	var spec_lines := PackedStringArray([
 		"[b]Displacement:[/b] %d kt  (%s · Scale %d · %d Hull Boxes)" % [roundi(float(ev["tons"]) / 1000.0), str(ev["role"]), int(ev["scale"]), int(ev["hull_boxes"])],

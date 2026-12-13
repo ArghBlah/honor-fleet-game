@@ -61,7 +61,7 @@ func _init() -> void:
 	anchor_bottom = 1.0
 	offset_left = 10.0
 	offset_right = -10.0
-	offset_top = 10.0
+	offset_top = 48.0
 	offset_bottom = -10.0
 
 
@@ -81,39 +81,15 @@ func _build_ui() -> void:
 	_header_card.bracket_length = 7.0
 	root.add_child(_header_card)
 
-	var hdr_stack := VBoxContainer.new()
-	hdr_stack.add_theme_constant_override("separation", 6)
-	_header_card.add_child(hdr_stack)
-
 	var top_line := HBoxContainer.new()
-	top_line.add_theme_constant_override("separation", 10)
-	hdr_stack.add_child(top_line)
+	top_line.add_theme_constant_override("separation", 12)
+	_header_card.add_child(top_line)
+	header_bar = top_line
 
 	terminal_title_lbl = Label.new()
 	terminal_title_lbl.text = "ADMIRALTY BUREAU TERMINAL"
-	terminal_title_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	terminal_title_lbl.add_theme_font_size_override("font_size", 15)
 	top_line.add_child(terminal_title_lbl)
-
-	_close_btn = Button.new()
-	_close_btn.text = "✕ Return to Tactical Map (ESC)"
-	_close_btn.custom_minimum_size = Vector2(220.0, 30.0)
-	_close_btn.pressed.connect(close_drawer)
-	top_line.add_child(_close_btn)
-
-	var bar := HBoxContainer.new()
-	bar.add_theme_constant_override("separation", 6)
-	hdr_stack.add_child(bar)
-	header_bar = bar
-
-	for tid in TAB_ORDER:
-		var tb := Button.new()
-		tb.text = str(TAB_LABELS[tid])
-		tb.custom_minimum_size = Vector2(96.0, 30.0)
-		var cap_t := str(tid)
-		tb.pressed.connect(func() -> void: open_tab(cap_t))
-		bar.add_child(tb)
-		tab_btns[tid] = tb
 
 	feedback_lbl = Label.new()
 	feedback_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -123,7 +99,13 @@ func _build_ui() -> void:
 	feedback_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	feedback_lbl.mouse_filter = Control.MOUSE_FILTER_STOP
 	feedback_lbl.add_theme_color_override("font_color", Color(1.0, 0.90, 0.45))
-	bar.add_child(feedback_lbl)
+	top_line.add_child(feedback_lbl)
+
+	_close_btn = Button.new()
+	_close_btn.text = "✕ Return to Tactical Map (ESC)"
+	_close_btn.custom_minimum_size = Vector2(220.0, 30.0)
+	_close_btn.pressed.connect(close_drawer)
+	top_line.add_child(_close_btn)
 
 	_content_card = MilspecPanelType.new(false, false, 10.0, 10.0)
 	_content_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -244,9 +226,10 @@ func refresh_active(st: StrategicStateType = null) -> void:
 	for tid in TAB_ORDER:
 		var is_cur: bool = (str(tid) == active_tab)
 		(panels[tid] as Control).visible = is_cur
-		var tb: Button = tab_btns[tid]
-		tb.add_theme_stylebox_override("normal", CicThemeType.make_button_style("normal", is_cur))
-		tb.add_theme_color_override("font_color", CicThemeType.token("accent_primary") if is_cur else CicThemeType.token("text_muted"))
+		if tab_btns.has(tid):
+			var tb: Button = tab_btns[tid]
+			tb.add_theme_stylebox_override("normal", CicThemeType.make_button_style("normal", is_cur))
+			tb.add_theme_color_override("font_color", CicThemeType.token("accent_primary") if is_cur else CicThemeType.token("text_muted"))
 	var cur_panel: Control = panels.get(active_tab, null)
 	if cur_panel != null and cur_panel.has_method("refresh"):
 		cur_panel.call("refresh", state)

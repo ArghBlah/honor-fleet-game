@@ -1,0 +1,628 @@
+# Build 127 (Phase 3 — Star System View: Strategic Orbital Orrery).
+# Pure RefCounted deterministic orbital data generator — zero SceneTree/Control dependencies.
+class_name SystemOrreryData
+extends RefCounted
+
+const HYPER_LIMIT_RADIUS := 360.0
+const HYPER_LIMIT_BINARY_RADIUS := 388.0
+const INNER_ORBIT_MIN := 72.0
+const OUTER_ORBIT_MAX := 302.0
+
+const PLANET_TYPE_COLORS := {
+	"terran": Color(0.28, 0.72, 0.92, 1.0),
+	"ocean": Color(0.20, 0.56, 0.96, 1.0),
+	"alpine": Color(0.56, 0.80, 0.94, 1.0),
+	"arid": Color(0.84, 0.62, 0.36, 1.0),
+	"rocky": Color(0.62, 0.58, 0.54, 1.0),
+	"ice": Color(0.74, 0.88, 0.98, 1.0),
+	"gas_giant": Color(0.86, 0.68, 0.44, 1.0),
+	"ice_giant": Color(0.46, 0.78, 0.86, 1.0),
+}
+
+const PLANET_TYPE_LABELS := {
+	"terran": "Terran World",
+	"ocean": "Oceanic World",
+	"alpine": "Alpine Terran",
+	"arid": "Arid World",
+	"rocky": "Barren Rocky",
+	"ice": "Cryogenic World",
+	"gas_giant": "Gas Giant",
+	"ice_giant": "Ice Giant",
+}
+
+const STAR_SPECTRAL_POOL := [
+	{"spectral": "G0V", "color": Color(1.00, 0.95, 0.78, 1.0), "radius": 24.0},
+	{"spectral": "G2V", "color": Color(1.00, 0.92, 0.68, 1.0), "radius": 22.0},
+	{"spectral": "F8V", "color": Color(0.95, 0.97, 1.00, 1.0), "radius": 25.0},
+	{"spectral": "K1V", "color": Color(1.00, 0.78, 0.48, 1.0), "radius": 20.0},
+	{"spectral": "K4V", "color": Color(0.98, 0.66, 0.38, 1.0), "radius": 19.0},
+	{"spectral": "M1V", "color": Color(0.96, 0.48, 0.34, 1.0), "radius": 16.0},
+	{"spectral": "A7V", "color": Color(0.82, 0.90, 1.00, 1.0), "radius": 26.0},
+]
+
+const ROMAN_NUMERALS := ["I", "II", "III", "IV", "V", "VI", "VII"]
+
+# Curated Honorverse orbital layouts for iconic systems.
+const CURATED_SYSTEMS := {
+	"manticore": {
+		"stars": [
+			{"name": "Manticore A", "spectral": "G0V", "color": Color(1.00, 0.94, 0.74, 1.0), "radius": 23.0, "offset": Vector2(-14.0, -4.0)},
+			{"name": "Manticore B", "spectral": "G2V", "color": Color(1.00, 0.84, 0.56, 1.0), "radius": 17.0, "offset": Vector2(16.0, 5.0)},
+		],
+		"hyper_limit_lm": 22.8,
+		"planets": [
+			{"name": "Manticore", "type": "terran", "orbit_r": 112.0, "radius": 9.5, "moons": 1, "habitable": true, "primary": true},
+			{"name": "Sphinx", "type": "alpine", "orbit_r": 166.0, "radius": 8.8, "moons": 2, "habitable": true, "primary": false},
+			{"name": "Gryphon", "type": "ice", "orbit_r": 224.0, "radius": 7.6, "moons": 1, "habitable": true, "primary": false},
+			{"name": "Unicorn", "type": "gas_giant", "orbit_r": 292.0, "radius": 13.5, "moons": 3, "habitable": false, "primary": false, "ringed": true},
+		],
+	},
+	"haven": {
+		"stars": [
+			{"name": "Haven", "spectral": "G5V", "color": Color(1.00, 0.88, 0.62, 1.0), "radius": 23.0, "offset": Vector2.ZERO},
+		],
+		"hyper_limit_lm": 19.4,
+		"planets": [
+			{"name": "Toulon", "type": "arid", "orbit_r": 86.0, "radius": 6.2, "moons": 0, "habitable": false, "primary": false},
+			{"name": "Haven", "type": "terran", "orbit_r": 144.0, "radius": 9.6, "moons": 1, "habitable": true, "primary": true},
+			{"name": "Danton", "type": "gas_giant", "orbit_r": 222.0, "radius": 13.0, "moons": 2, "habitable": false, "primary": false, "ringed": true},
+			{"name": "Robespierre", "type": "ice_giant", "orbit_r": 286.0, "radius": 10.2, "moons": 1, "habitable": false, "primary": false},
+		],
+	},
+	"grayson": {
+		"stars": [
+			{"name": "Yeltsin", "spectral": "G3V", "color": Color(1.00, 0.90, 0.66, 1.0), "radius": 22.0, "offset": Vector2.ZERO},
+		],
+		"hyper_limit_lm": 20.6,
+		"planets": [
+			{"name": "Grayson", "type": "terran", "orbit_r": 116.0, "radius": 8.8, "moons": 1, "habitable": true, "primary": true},
+			{"name": "Yeltsin III", "type": "arid", "orbit_r": 182.0, "radius": 6.5, "moons": 0, "habitable": false, "primary": false},
+			{"name": "Yeltsin IV", "type": "gas_giant", "orbit_r": 266.0, "radius": 12.8, "moons": 2, "habitable": false, "primary": false},
+		],
+	},
+	"basilisk": {
+		"stars": [
+			{"name": "Basilisk", "spectral": "F9V", "color": Color(0.96, 0.96, 1.00, 1.0), "radius": 23.0, "offset": Vector2.ZERO},
+		],
+		"hyper_limit_lm": 21.5,
+		"planets": [
+			{"name": "Basilisk I", "type": "rocky", "orbit_r": 84.0, "radius": 5.5, "moons": 0, "habitable": false, "primary": false},
+			{"name": "Medusa", "type": "terran", "orbit_r": 152.0, "radius": 8.6, "moons": 1, "habitable": true, "primary": true},
+			{"name": "Basilisk III", "type": "ice_giant", "orbit_r": 248.0, "radius": 11.2, "moons": 2, "habitable": false, "primary": false},
+		],
+	},
+	"new_berlin": {
+		"stars": [
+			{"name": "New Berlin", "spectral": "G1V", "color": Color(1.00, 0.93, 0.72, 1.0), "radius": 23.0, "offset": Vector2.ZERO},
+		],
+		"hyper_limit_lm": 20.2,
+		"planets": [
+			{"name": "New Berlin", "type": "terran", "orbit_r": 118.0, "radius": 9.4, "moons": 1, "habitable": true, "primary": true},
+			{"name": "Potsdam Minor", "type": "alpine", "orbit_r": 186.0, "radius": 7.2, "moons": 1, "habitable": true, "primary": false},
+			{"name": "Bismarck", "type": "gas_giant", "orbit_r": 274.0, "radius": 13.4, "moons": 3, "habitable": false, "primary": false, "ringed": true},
+		],
+	},
+	"trevors_star": {
+		"stars": [
+			{"name": "Trevor's Star", "spectral": "K0V", "color": Color(1.00, 0.82, 0.54, 1.0), "radius": 21.0, "offset": Vector2.ZERO},
+		],
+		"hyper_limit_lm": 18.8,
+		"planets": [
+			{"name": "San Martin", "type": "terran", "orbit_r": 122.0, "radius": 9.0, "moons": 1, "habitable": true, "primary": true},
+			{"name": "Trevor II", "type": "rocky", "orbit_r": 196.0, "radius": 6.4, "moons": 0, "habitable": false, "primary": false},
+			{"name": "Trevor III", "type": "ice_giant", "orbit_r": 276.0, "radius": 11.0, "moons": 2, "habitable": false, "primary": false},
+		],
+	},
+}
+
+
+static func _make_system_rng(sys_id: String, galaxy_seed: int) -> RandomNumberGenerator:
+	var rng := RandomNumberGenerator.new()
+	var h := hash("%s::%d::orrery_v1" % [sys_id, galaxy_seed])
+	rng.seed = int(abs(h)) + 17
+	return rng
+
+
+static func build_system_orrery(state, sys_id: String) -> Dictionary:
+	if state == null or not state.systems.has(sys_id):
+		return {}
+	var sys: Dictionary = state.systems[sys_id]
+	var sys_name := str(sys.get("name", sys_id))
+	var owner := str(sys.get("owner", ""))
+	var terrain := str(sys.get("terrain", "open"))
+	var sys_pos := Vector2(sys.get("pos", Vector2.ZERO))
+	var rng := _make_system_rng(sys_id, int(state.galaxy_seed))
+
+	var stars: Array = []
+	var planets: Array = []
+	var hyper_limit_r := HYPER_LIMIT_RADIUS
+	var hyper_limit_lm := 18.0 + rng.randf_range(0.5, 8.2)
+
+	if CURATED_SYSTEMS.has(sys_id):
+		var cur: Dictionary = CURATED_SYSTEMS[sys_id]
+		hyper_limit_lm = float(cur.get("hyper_limit_lm", 20.0))
+		for s_item in (cur.get("stars", []) as Array):
+			stars.append((s_item as Dictionary).duplicate(true))
+		if stars.size() >= 2:
+			hyper_limit_r = HYPER_LIMIT_BINARY_RADIUS
+		var p_idx := 0
+		for p_item in (cur.get("planets", []) as Array):
+			var pd: Dictionary = (p_item as Dictionary).duplicate(true)
+			var orbit_r := float(pd.get("orbit_r", 120.0))
+			var ptype := str(pd.get("type", "rocky"))
+			pd["id"] = "%s_body_%d" % [sys_id, p_idx]
+			pd["base_angle"] = rng.randf_range(0.0, TAU)
+			pd["angular_speed"] = 0.032 / sqrt(maxf(40.0, orbit_r) / 100.0)
+			pd["color"] = PLANET_TYPE_COLORS.get(ptype, Color(0.68, 0.72, 0.78, 1.0))
+			pd["type_label"] = str(PLANET_TYPE_LABELS.get(ptype, "Planet"))
+			pd["ringed"] = bool(pd.get("ringed", false))
+			planets.append(pd)
+			p_idx += 1
+	else:
+		# Deterministic procedural star(s)
+		var is_binary := rng.randf() < 0.20
+		var st0: Dictionary = STAR_SPECTRAL_POOL[rng.randi_range(0, STAR_SPECTRAL_POOL.size() - 1)]
+		if is_binary:
+			hyper_limit_r = HYPER_LIMIT_BINARY_RADIUS
+			var st1: Dictionary = STAR_SPECTRAL_POOL[rng.randi_range(0, STAR_SPECTRAL_POOL.size() - 1)]
+			stars.append({
+				"name": "%s A" % sys_name,
+				"spectral": str(st0["spectral"]),
+				"color": Color(st0["color"]),
+				"radius": float(st0["radius"]) * 0.92,
+				"offset": Vector2(-13.0, -4.0),
+			})
+			stars.append({
+				"name": "%s B" % sys_name,
+				"spectral": str(st1["spectral"]),
+				"color": Color(st1["color"]),
+				"radius": float(st1["radius"]) * 0.72,
+				"offset": Vector2(15.0, 5.0),
+			})
+		else:
+			stars.append({
+				"name": sys_name,
+				"spectral": str(st0["spectral"]),
+				"color": Color(st0["color"]),
+				"radius": float(st0["radius"]),
+				"offset": Vector2.ZERO,
+			})
+
+		# Deterministic procedural planets (3 to 5 bodies)
+		var body_count := rng.randi_range(3, 5)
+		var primary_idx := 0 if owner != "" else -1
+		if owner != "" and body_count >= 3:
+			primary_idx = 1
+		var r_span := OUTER_ORBIT_MAX - INNER_ORBIT_MIN
+		for i in range(body_count):
+			var frac := float(i) / float(maxi(1, body_count - 1))
+			var orbit_r := INNER_ORBIT_MIN + r_span * (0.12 + frac * 0.84) + rng.randf_range(-10.0, 10.0)
+			orbit_r = clampf(orbit_r, INNER_ORBIT_MIN, OUTER_ORBIT_MAX)
+			var is_prim := (i == primary_idx)
+			var ptype := "rocky"
+			if is_prim:
+				var hab_pool := ["terran", "ocean", "alpine", "arid"]
+				ptype = str(hab_pool[rng.randi_range(0, hab_pool.size() - 1)])
+			elif i == body_count - 1:
+				ptype = "gas_giant" if rng.randf() < 0.65 else "ice_giant"
+			elif i == 0:
+				ptype = "rocky" if rng.randf() < 0.65 else "arid"
+			else:
+				var mid_pool := ["arid", "rocky", "ice", "ocean", "gas_giant"]
+				ptype = str(mid_pool[rng.randi_range(0, mid_pool.size() - 1)])
+			var p_rad := 6.2
+			var moons := 0
+			var ringed := false
+			if ptype == "gas_giant":
+				p_rad = rng.randf_range(11.5, 14.0)
+				moons = rng.randi_range(2, 3)
+				ringed = rng.randf() < 0.45
+			elif ptype == "ice_giant":
+				p_rad = rng.randf_range(9.5, 11.8)
+				moons = rng.randi_range(1, 2)
+				ringed = rng.randf() < 0.25
+			elif is_prim:
+				p_rad = rng.randf_range(8.2, 9.6)
+				moons = rng.randi_range(1, 2)
+			else:
+				p_rad = rng.randf_range(5.2, 7.6)
+				moons = 1 if rng.randf() < 0.35 else 0
+			var pname := sys_name if is_prim else "%s %s" % [sys_name, str(ROMAN_NUMERALS[mini(i, ROMAN_NUMERALS.size() - 1)])]
+			planets.append({
+				"id": "%s_body_%d" % [sys_id, i],
+				"name": pname,
+				"type": ptype,
+				"type_label": str(PLANET_TYPE_LABELS.get(ptype, "Planet")),
+				"orbit_r": orbit_r,
+				"radius": p_rad,
+				"moons": moons,
+				"habitable": is_prim or ptype == "terran" or ptype == "ocean" or ptype == "alpine",
+				"primary": is_prim,
+				"ringed": ringed,
+				"base_angle": rng.randf_range(0.0, TAU),
+				"angular_speed": 0.032 / sqrt(maxf(40.0, orbit_r) / 100.0),
+				"color": PLANET_TYPE_COLORS.get(ptype, Color(0.68, 0.72, 0.78, 1.0)),
+			})
+
+	# Find primary planet orbit for placing orbital infrastructure
+	var prim_planet: Dictionary = planets[0] if not planets.is_empty() else {}
+	for p_item in planets:
+		var pd: Dictionary = p_item
+		if bool(pd.get("primary", false)):
+			prim_planet = pd
+			break
+	var prim_orbit_r := float(prim_planet.get("orbit_r", 132.0))
+	var prim_base_ang := float(prim_planet.get("base_angle", 0.6))
+
+	# Directional Hyper-Lane Exit Arrows on the Hyper-Limit Perimeter
+	var hyper_exits: Array = []
+	var wh_destinations: Array = []
+	var neighbors: Array = state.neighbors_of(sys_id)
+	for nb_item in neighbors:
+		var nb: Dictionary = nb_item
+		var to_id := str(nb.get("to", ""))
+		if not state.systems.has(to_id):
+			continue
+		var nb_sys: Dictionary = state.systems[to_id]
+		var nb_pos := Vector2(nb_sys.get("pos", Vector2.ZERO))
+		var bearing := (nb_pos - sys_pos).angle()
+		var leg: Dictionary = state.leg_travel_days(sys_id, to_id, str(state.player_faction))
+		var is_wh := bool(nb.get("wormhole", false))
+		var entry := {
+			"to_id": to_id,
+			"to_name": str(nb_sys.get("name", to_id)),
+			"to_owner": str(nb_sys.get("owner", "")),
+			"wormhole": is_wh,
+			"travel_days": float(leg.get("days", 5.0)),
+			"angle": bearing,
+			"anchor": Vector2.from_angle(bearing) * (hyper_limit_r + 24.0),
+		}
+		hyper_exits.append(entry)
+		if is_wh:
+			wh_destinations.append({
+				"to_id": to_id,
+				"to_name": str(nb_sys.get("name", to_id)),
+				"to_owner": str(nb_sys.get("owner", "")),
+				"travel_days": float(leg.get("days", 0.25)),
+			})
+
+	# Gently spread exit arrows that share nearly identical bearings
+	hyper_exits.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return float(a["angle"]) < float(b["angle"])
+	)
+	for i in range(1, hyper_exits.size()):
+		var prev_a := float((hyper_exits[i - 1] as Dictionary)["angle"])
+		var cur_a := float((hyper_exits[i] as Dictionary)["angle"])
+		if absf(cur_a - prev_a) < 0.19:
+			var adj := prev_a + 0.19
+			(hyper_exits[i] as Dictionary)["angle"] = adj
+			(hyper_exits[i] as Dictionary)["anchor"] = Vector2.from_angle(adj) * (hyper_limit_r + 24.0)
+
+	# Wormhole Junction / Terminus node inside the Hyper-Limit
+	var wormhole_node: Dictionary = {}
+	var has_wh := bool(sys.get("wormhole_hub", false)) or not wh_destinations.is_empty()
+	if has_wh:
+		var wh_ang := -0.78
+		if not wh_destinations.is_empty():
+			# Point broadly toward first wormhole link
+			var first_wh_id := str((wh_destinations[0] as Dictionary)["to_id"])
+			if state.systems.has(first_wh_id):
+				wh_ang = (Vector2((state.systems[first_wh_id] as Dictionary)["pos"]) - sys_pos).angle()
+		var wh_r := hyper_limit_r * 0.76
+		var wh_name := "Manticore Wormhole Junction" if sys_id == "manticore" else ("%s Wormhole Junction" % sys_name if bool(sys.get("wormhole_hub", false)) else "%s Wormhole Terminus" % sys_name)
+		wormhole_node = {
+			"id": "%s_wormhole" % sys_id,
+			"name": wh_name,
+			"is_hub": bool(sys.get("wormhole_hub", false)),
+			"pos": Vector2.from_angle(wh_ang) * wh_r,
+			"angle": wh_ang,
+			"orbit_r": wh_r,
+			"destinations": wh_destinations,
+		}
+
+	# Orbital Installations (Shipyard, Depot, Fort/Station, Claim Station, Discovered Pirate Base)
+	var installations: Array = []
+	if bool(sys.get("shipyard", false)):
+		var y_name := str(sys.get("yard_name", ""))
+		if y_name == "":
+			y_name = "%s Naval Shipyard" % sys_name
+		var y_tier := int(sys.get("yard_tier", 1))
+		var slips := int(sys.get("build_slips", sys.get("slipways", 1)))
+		var q_cnt := (sys.get("build_queue", []) as Array).size()
+		var y_ang := prim_base_ang + 0.34
+		var y_r := clampf(prim_orbit_r + 24.0, INNER_ORBIT_MIN + 14.0, hyper_limit_r - 56.0)
+		installations.append({
+			"id": "%s_shipyard" % sys_id,
+			"kind": "shipyard",
+			"name": y_name,
+			"owner": owner,
+			"tier": y_tier,
+			"slips": slips,
+			"queue_count": q_cnt,
+			"orbit_r": y_r,
+			"angle": y_ang,
+			"pos": Vector2.from_angle(y_ang) * y_r,
+		})
+
+	var depot_tier := int(sys.get("depot_tier", 0))
+	if owner != "" and (depot_tier >= 1 or owner != "neutral"):
+		var eff_depot := maxi(1, depot_tier)
+		var d_ang := prim_base_ang - 0.38
+		var d_r := clampf(prim_orbit_r + 18.0, INNER_ORBIT_MIN + 10.0, hyper_limit_r - 62.0)
+		installations.append({
+			"id": "%s_depot" % sys_id,
+			"kind": "depot",
+			"name": "%s BuLog Depot (T%d)" % [sys_name, eff_depot],
+			"owner": owner,
+			"tier": eff_depot,
+			"orbit_r": d_r,
+			"angle": d_ang,
+			"pos": Vector2.from_angle(d_ang) * d_r,
+		})
+
+	if bool(sys.get("station", false)) or terrain == "station":
+		var f_ang := prim_base_ang + 1.15
+		var f_r := clampf(prim_orbit_r + 36.0, INNER_ORBIT_MIN + 22.0, hyper_limit_r - 48.0)
+		installations.append({
+			"id": "%s_fort" % sys_id,
+			"kind": "fort",
+			"name": "%s Orbital Defense Station" % sys_name,
+			"owner": owner,
+			"orbit_r": f_r,
+			"angle": f_ang,
+			"pos": Vector2.from_angle(f_ang) * f_r,
+		})
+
+	if state.claim_projects.has(sys_id):
+		var cp: Dictionary = state.claim_projects[sys_id]
+		var days_done := float(cp.get("days_done", 0.0))
+		var days_tot := maxf(1.0, float(cp.get("days_total", 180.0)))
+		var pct := clampf(days_done / days_tot, 0.0, 1.0)
+		var c_ang := prim_base_ang + 2.15
+		var c_r := clampf(prim_orbit_r + 30.0, 105.0, hyper_limit_r - 55.0)
+		installations.append({
+			"id": "%s_claim" % sys_id,
+			"kind": "claim_station",
+			"name": "Claim Station (%d%%)" % roundi(pct * 100.0),
+			"owner": str(cp.get("faction", "")),
+			"progress": pct,
+			"paused": bool(cp.get("paused", false)),
+			"orbit_r": c_r,
+			"angle": c_ang,
+			"pos": Vector2.from_angle(c_ang) * c_r,
+		})
+
+	if bool(sys.get("pirate_den", false)) and bool(sys.get("pirate_base_alive", false)) and bool(sys.get("den_discovered", false)):
+		var pb_ang := rng.randf_range(0.0, TAU)
+		var pb_r := hyper_limit_r * 0.84
+		installations.append({
+			"id": "%s_pirate_base" % sys_id,
+			"kind": "pirate_base",
+			"name": "Schronienie Pirate Base",
+			"owner": "pirates",
+			"orbit_r": pb_r,
+			"angle": pb_ang,
+			"pos": Vector2.from_angle(pb_ang) * pb_r,
+		})
+
+	# Navigational Hazards (Asteroid Belt / Nebula Clouds)
+	var hazards: Array = []
+	if terrain == "asteroid":
+		var belt_r := clampf(prim_orbit_r + 74.0, 170.0, hyper_limit_r - 58.0)
+		var rocks: Array = []
+		for r_i in range(44):
+			var ra := float(r_i) * (TAU / 44.0) + rng.randf_range(-0.06, 0.06)
+			var rr := belt_r + rng.randf_range(-14.0, 14.0)
+			rocks.append({
+				"angle": ra,
+				"r": rr,
+				"size": rng.randf_range(1.6, 3.8),
+			})
+		hazards.append({
+			"kind": "asteroid_belt",
+			"name": "%s Asteroid Belt" % sys_name,
+			"inner_r": belt_r - 16.0,
+			"outer_r": belt_r + 16.0,
+			"rocks": rocks,
+		})
+	elif terrain == "nebula":
+		var clouds: Array = []
+		for c_i in range(4):
+			var ca := float(c_i) * (TAU / 4.0) + rng.randf_range(-0.4, 0.4)
+			var cr := rng.randf_range(115.0, hyper_limit_r * 0.72)
+			clouds.append({
+				"pos": Vector2.from_angle(ca) * cr,
+				"radius": rng.randf_range(68.0, 108.0),
+				"alpha": rng.randf_range(0.09, 0.16),
+			})
+		hazards.append({
+			"kind": "nebula",
+			"name": "%s Dust Nebula" % sys_name,
+			"clouds": clouds,
+		})
+
+	return {
+		"system_id": sys_id,
+		"system_name": sys_name,
+		"owner": owner,
+		"terrain": terrain,
+		"stars": stars,
+		"planets": planets,
+		"primary_orbit_r": prim_orbit_r,
+		"hyper_limit_radius": hyper_limit_r,
+		"hyper_limit_lm": hyper_limit_lm,
+		"wormhole_node": wormhole_node,
+		"installations": installations,
+		"hazards": hazards,
+		"hyper_exits": hyper_exits,
+		"blockaded_by": str(sys.get("blockaded_by", "")),
+		"siege": (sys.get("siege", {}) as Dictionary).duplicate(true),
+		"occupied_months": int(sys.get("occupied_months", 0)),
+	}
+
+
+static func planet_pos_at(planet: Dictionary, sim_time: float) -> Vector2:
+	var r := float(planet.get("orbit_r", 120.0))
+	var ang := float(planet.get("base_angle", 0.0)) + float(planet.get("angular_speed", 0.02)) * sim_time
+	return Vector2.from_angle(ang) * r
+
+
+static func _exit_angle_for_neighbor(orrery: Dictionary, neighbor_id: String) -> float:
+	for ex_item in (orrery.get("hyper_exits", []) as Array):
+		var ex: Dictionary = ex_item
+		if str(ex.get("to_id", "")) == neighbor_id:
+			return float(ex.get("angle", 0.0))
+	return 0.0
+
+
+static func collect_live_entities(state, sys_id: String, orrery: Dictionary, sim_time: float = 0.0) -> Dictionary:
+	var out_fleets: Array = []
+	var out_convoys: Array = []
+	var out_civilians: Array = []
+	if state == null or orrery.is_empty():
+		return {"fleets": out_fleets, "convoys": out_convoys, "civilians": out_civilians}
+
+	var hl_r := float(orrery.get("hyper_limit_radius", HYPER_LIMIT_RADIUS))
+	var prim_r := float(orrery.get("primary_orbit_r", 132.0))
+	var wh_node: Dictionary = orrery.get("wormhole_node", {})
+
+	# 1. Orbiting & Inbound/Outbound Fleets
+	var orb_fleets: Array = state.fleets_in_system(sys_id)
+	var orb_count := orb_fleets.size()
+	for idx in range(orb_count):
+		var flt: Dictionary = orb_fleets[idx]
+		var fid := str(flt.get("id", ""))
+		var fac := str(flt.get("faction", ""))
+		var is_hostile: bool = fac != str(state.player_faction) and bool(state.is_hostile(str(state.player_faction), fac))
+		var ring_r := clampf(prim_r + (64.0 if is_hostile else 38.0), 96.0, hl_r - 44.0)
+		var base_a := (float(idx) / float(maxi(1, orb_count))) * TAU + (0.45 if is_hostile else -0.35)
+		var pos := Vector2.from_angle(base_a + sim_time * 0.008) * ring_r
+		out_fleets.append({
+			"id": fid,
+			"name": str(flt.get("name", fid)),
+			"faction": fac,
+			"ship_count": (flt.get("ships", []) as Array).size(),
+			"pos": pos,
+			"in_transit": false,
+			"transit_label": "",
+			"qship_disguised": bool(flt.get("qship_disguised", false)),
+			"has_admiral": not (flt.get("admiral", {}) as Dictionary).is_empty(),
+		})
+
+	# Also include fleets currently departing from or arriving at sys_id near the Hyper-Limit / Wormhole
+	for fid_k in state.fleets.keys():
+		var flt_t: Dictionary = state.fleets[fid_k]
+		var t_from := str(flt_t.get("transit_from", ""))
+		var t_to := str(flt_t.get("transit_to", ""))
+		if t_to == "":
+			continue
+		if t_from != sys_id and t_to != sys_id:
+			continue
+		var frac := clampf(float(flt_t.get("transit_progress", 0.0)) / maxf(0.05, float(flt_t.get("transit_days", 1.0))), 0.0, 1.0)
+		var departing := (t_from == sys_id)
+		var other_id := t_to if departing else t_from
+		var pos_t := Vector2.ZERO
+		if bool(flt_t.get("transit_wormhole", false)) and not wh_node.is_empty():
+			var wh_p := Vector2(wh_node["pos"])
+			var dir := wh_p.normalized() if wh_p.length() > 1.0 else Vector2.RIGHT
+			pos_t = wh_p + dir.orthogonal() * (18.0 if departing else -18.0)
+		else:
+			var ex_ang := _exit_angle_for_neighbor(orrery, other_id)
+			var radial := lerpf(hl_r * 0.72, hl_r + 12.0, frac) if departing else lerpf(hl_r + 12.0, hl_r * 0.72, frac)
+			pos_t = Vector2.from_angle(ex_ang + (0.06 if departing else -0.06)) * radial
+		var other_name := str((state.systems.get(other_id, {}) as Dictionary).get("name", other_id))
+		out_fleets.append({
+			"id": str(flt_t.get("id", fid_k)),
+			"name": str(flt_t.get("name", fid_k)),
+			"faction": str(flt_t.get("faction", "")),
+			"ship_count": (flt_t.get("ships", []) as Array).size(),
+			"pos": pos_t,
+			"in_transit": true,
+			"transit_label": ("→ %s" % other_name) if departing else ("← %s" % other_name),
+			"qship_disguised": bool(flt_t.get("qship_disguised", false)),
+			"has_admiral": not (flt_t.get("admiral", {}) as Dictionary).is_empty(),
+		})
+
+	# 2. Military Convoys & PAX Shuttles
+	var c_idx := 0
+	for cid_k in state.convoys.keys():
+		var cnv: Dictionary = state.convoys[cid_k]
+		var c_sys := str(cnv.get("system_id", ""))
+		var c_from := str(cnv.get("transit_from", ""))
+		var c_to := str(cnv.get("transit_to", ""))
+		var relevant := (c_sys == sys_id and c_to == "") or c_from == sys_id or c_to == sys_id
+		if not relevant:
+			continue
+		var c_pos := Vector2.ZERO
+		var c_status := str(cnv.get("status", "transit"))
+		if c_to == "":
+			var ca := 1.85 + float(c_idx) * 0.42 + sim_time * 0.0055
+			c_pos = Vector2.from_angle(ca) * clampf(prim_r + 22.0, 88.0, hl_r - 65.0)
+		else:
+			var other_c := c_to if c_from == sys_id else c_from
+			var ex_a := _exit_angle_for_neighbor(orrery, other_c)
+			var c_frac := clampf(float(cnv.get("transit_progress", 0.0)) / maxf(0.05, float(cnv.get("transit_days", 1.0))), 0.0, 1.0)
+			var cr := lerpf(hl_r * 0.68, hl_r + 8.0, c_frac) if c_from == sys_id else lerpf(hl_r + 8.0, hl_r * 0.68, c_frac)
+			c_pos = Vector2.from_angle(ex_a + 0.11) * cr
+		out_convoys.append({
+			"id": str(cnv.get("id", cid_k)),
+			"faction": str(cnv.get("faction", "")),
+			"is_pax": bool(cnv.get("is_pax", false)),
+			"status": c_status,
+			"cargo": str(cnv.get("cargo", "mixed")),
+			"pos": c_pos,
+		})
+		c_idx += 1
+
+	# 3. Civilian Traders & Frontier Prospectors
+	var civ_idx := 0
+	for civ_item in (state.civilian_ships as Array):
+		if typeof(civ_item) != TYPE_DICTIONARY:
+			continue
+		var civ: Dictionary = civ_item
+		var cv_sys := str(civ.get("system_id", ""))
+		var cv_from := str(civ.get("transit_from", ""))
+		var cv_to := str(civ.get("transit_to", ""))
+		var relevant_c := (cv_sys == sys_id and cv_to == "") or cv_from == sys_id or cv_to == sys_id
+		if not relevant_c:
+			continue
+		var cv_pos := Vector2.ZERO
+		if cv_to == "":
+			var va := -2.1 + float(civ_idx) * 0.55 + sim_time * 0.0035
+			cv_pos = Vector2.from_angle(va) * clampf(prim_r + 52.0, 108.0, hl_r - 54.0)
+		else:
+			var other_v := cv_to if cv_from == sys_id else cv_from
+			var v_frac := clampf(float(civ.get("transit_progress", 0.0)) / maxf(0.05, float(civ.get("transit_days", 1.0))), 0.0, 1.0)
+			if bool(civ.get("transit_wormhole", false)) and not wh_node.is_empty():
+				var wh_pv := Vector2(wh_node["pos"])
+				var dir_v := wh_pv.normalized() if wh_pv.length() > 1.0 else Vector2.RIGHT
+				var inner_p := dir_v * clampf(prim_r + 24.0, 88.0, wh_pv.length() * 0.72)
+				cv_pos = inner_p.lerp(wh_pv, v_frac) if cv_from == sys_id else wh_pv.lerp(inner_p, v_frac)
+			else:
+				var ex_v := _exit_angle_for_neighbor(orrery, other_v)
+				var vr := lerpf(hl_r * 0.64, hl_r + 4.0, v_frac) if cv_from == sys_id else lerpf(hl_r + 4.0, hl_r * 0.64, v_frac)
+				cv_pos = Vector2.from_angle(ex_v - 0.10) * vr
+		out_civilians.append({
+			"id": str(civ.get("id", "civ_%d" % civ_idx)),
+			"name": str(civ.get("name", "Civilian")),
+			"kind": str(civ.get("kind", "trader")),
+			"faction": str(civ.get("faction", "neutral")),
+			"surveying": float(civ.get("survey_days", 0.0)) > 0.05,
+			"pos": cv_pos,
+		})
+		civ_idx += 1
+
+	return {
+		"fleets": out_fleets,
+		"convoys": out_convoys,
+		"civilians": out_civilians,
+	}
+
+
+static func planet_summary(planet: Dictionary) -> String:
+	var pname := str(planet.get("name", "Body"))
+	var t_lbl := str(planet.get("type_label", "Planet"))
+	var moons := int(planet.get("moons", 0))
+	var moon_str := "%d moon%s" % [moons, "" if moons == 1 else "s"] if moons > 0 else "no moons"
+	var hab := " · Habitable" if bool(planet.get("habitable", false)) else ""
+	return "%s — %s (%s%s)" % [pname, t_lbl, moon_str, hab]

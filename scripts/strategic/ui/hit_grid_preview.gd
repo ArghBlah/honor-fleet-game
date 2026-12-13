@@ -42,7 +42,9 @@ var _last_ch := 12.0
 
 
 func _init() -> void:
-	custom_minimum_size = Vector2(310.0, 178.0)
+	custom_minimum_size = Vector2(460.0, 260.0)
+	size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	size_flags_vertical = Control.SIZE_EXPAND_FILL
 	mouse_filter = Control.MOUSE_FILTER_STOP
 
 
@@ -131,8 +133,8 @@ func _draw() -> void:
 	if grid_rows.is_empty():
 		return
 	var font := ThemeDB.fallback_font
-	var pad := 6.0
-	var legend_h := 18.0
+	var pad := 8.0
+	var legend_h := 24.0
 	var avail_w := maxf(40.0, size.x - pad * 2.0)
 	var avail_h := maxf(40.0, size.y - pad * 2.0 - legend_h)
 	var n_rows := grid_rows.size()
@@ -141,7 +143,8 @@ func _draw() -> void:
 	_last_pad = pad
 	_last_cw = cw
 	_last_ch = ch
-	var cell_sz := Vector2(maxf(4.0, cw - 1.5), maxf(4.0, ch - 1.5))
+	var cell_sz := Vector2(maxf(4.0, cw - 2.0), maxf(4.0, ch - 2.0))
+	var cell_fsize := clampi(int(minf(cw * 0.42, ch * 0.56)), 8, 13)
 	for ri in range(n_rows):
 		var rd: Dictionary = grid_rows[ri]
 		var cells: Array = rd.get("cells", rd.get("locations", []))
@@ -154,14 +157,12 @@ func _draw() -> void:
 			var r_box := Rect2(Vector2(x, y), cell_sz)
 			draw_rect(r_box, _cell_color(code))
 			if ri == hover_row and abs_c == hover_col:
-				draw_rect(r_box, Color(1.0, 1.0, 1.0, 0.98), false, 1.8)
+				draw_rect(r_box, Color(1.0, 1.0, 1.0, 0.98), false, 2.0)
 			if cw >= 13.0 and ch >= 10.0 and code != "hull":
-				var short_c := "PO" if code == "pod" else (code.substr(0, 2) if code.length() > 2 else code)
-				draw_string(font, Vector2(x + 1.0, y + ch * 0.76), short_c, HORIZONTAL_ALIGNMENT_LEFT, cw, 8, Color(0.03, 0.04, 0.06, 0.95))
-	# Compact color legend along the bottom
-	var ly := size.y - 14.0
-	var lx := pad
-	for item in [
+				var short_c := "PO" if code == "pod" else (code.substr(0, 3) if cw >= 28.0 and code.length() <= 3 else (code.substr(0, 2) if code.length() > 2 else code))
+				draw_string(font, Vector2(x, y + ch * 0.70), short_c, HORIZONTAL_ALIGNMENT_CENTER, cell_sz.x, cell_fsize, Color(0.03, 0.04, 0.06, 0.95))
+	# Evenly spaced color legend along the bottom
+	var legend_items := [
 		[Color(0.95, 0.36, 0.28), "Weapons"],
 		[Color(0.96, 0.78, 0.22), "Mag"],
 		[Color(0.25, 0.92, 0.98), "Pod"],
@@ -169,7 +170,12 @@ func _draw() -> void:
 		[Color(0.32, 0.56, 0.96), "Drive"],
 		[Color(1.0, 0.90, 0.44), "Core/SI"],
 		[Color(0.24, 0.32, 0.44), "Hull"],
-	]:
-		draw_rect(Rect2(Vector2(lx, ly + 1.0), Vector2(8.0, 8.0)), Color(item[0]))
-		draw_string(font, Vector2(lx + 11.0, ly + 9.0), str(item[1]), HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.76, 0.84, 0.92))
-		lx += 43.0
+	]
+	var ly := size.y - 17.0
+	var leg_step := maxf(54.0, avail_w / float(legend_items.size()))
+	var leg_fsize := 11 if avail_w >= 460.0 else 9
+	var lx := pad
+	for item in legend_items:
+		draw_rect(Rect2(Vector2(lx, ly + 1.0), Vector2(10.0, 10.0)), Color(item[0]))
+		draw_string(font, Vector2(lx + 14.0, ly + 10.0), str(item[1]), HORIZONTAL_ALIGNMENT_LEFT, -1, leg_fsize, Color(0.78, 0.86, 0.94))
+		lx += leg_step

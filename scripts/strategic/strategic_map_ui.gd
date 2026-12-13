@@ -29,6 +29,7 @@ const CicThemeType = preload("res://scripts/ui/cic_theme.gd")
 const MilspecPanelType = preload("res://scripts/ui/milspec_panel.gd")
 const DispatchBubbleBarType = preload("res://scripts/strategic/ui/dispatch_bubble_bar.gd")
 const QuickConvoyModalType = preload("res://scripts/strategic/ui/quick_convoy_modal.gd")
+const StarSystemViewType = preload("res://scripts/strategic/ui/star_system_view.gd")
 
 const FAST_HEAVY_INTERVAL := 0.28
 
@@ -41,6 +42,7 @@ signal pause_menu_requested()
 var state: StrategicStateType
 var cam_world := Vector2.ZERO
 var map_zoom := 1.0
+var target_map_zoom := 1.0
 var drag_panning := false
 var drag_start_mouse := Vector2.ZERO
 var drag_start_cam := Vector2.ZERO
@@ -56,6 +58,9 @@ var show_cic_grid := true
 var fleet_drawer_open := false
 var _ctx_target_kind := ""
 var _ctx_target_id := ""
+var system_view_active := false
+var system_view_sys_id := ""
+var _zoom_in_star_notches := 0
 
 # Hover pathfinding cache & fast-forward refresh throttle
 var _hover_route_key := ""
@@ -141,6 +146,7 @@ var bureau_drawer: BureauDrawerType
 var ship_dossier: ShipDossierModalType
 var victory_modal: VictoryModalType
 var fleet_org_modal: FleetOrgModalType
+var star_system_view: StarSystemViewType
 
 
 func _init() -> void:
@@ -207,12 +213,17 @@ func bind_state(st: StrategicStateType) -> void:
 	selected_sys_id = ""
 	selected_fleet_id = ""
 	fleet_drawer_open = false
+	system_view_active = false
+	system_view_sys_id = ""
+	_zoom_in_star_notches = 0
 	sync_selected_ids.clear()
 	hover_sys_id = ""
 	drag_panning = false
 	_heavy_refresh_accum = 0.0
 	_last_log_head_sig = ""
 	_invalidate_hover_route_cache()
+	if star_system_view != null:
+		star_system_view.close_system()
 	if ship_dossier != null:
 		ship_dossier.visible = false
 	if fleet_org_modal != null:
@@ -288,6 +299,40 @@ func _make_stat_pill(icon_kind: String, col: Color, click_tab: String = "") -> D
 
 
 func _build_hud() -> void:
+	# Full-bleed Star System Orbital Orrery View (mounted at child index 0 behind all CIC HUD chrome)
+	star_system_view = StarSystemViewType.new()
+	star_system_view.exit_to_galaxy.connect(func() -> void:
+		close_system_view()
+	)
+	star_system_view.jump_to_system.connect(func(target_sid: String) -> void:
+		if state != null and state.systems.has(target_sid):
+			open_system_view(target_sid)
+	)
+	star_system_view.fleet_selected.connect(func(fid: String) -> void:
+		if state != null and state.fleets.has(fid):
+			selected_fleet_id = fid
+			fleet_drawer_open = true
+			_invalidate_hover_route_cache()
+			_refresh_fleet_list()
+			_refresh_inspector()
+	)
+	star_system_view.system_body_selected.connect(func(sid: String, body_info: Dictionary) -> void:
+		if state != null and state.systems.has(sid):
+			selected_sys_id = sid
+			_refresh_inspector()
+			var b_summary := str(body_info.get("summary", body_info.get("name", "")))
+			if b_summary != "":
+				_show_toast(b_summary)
+	)
+	star_system_view.context_menu_requested.connect(func(mpos: Vector2, kind: String, target_id: String) -> void:
+		var mapped_kind := "sys" if kind == "system" else kind
+		_open_map_context_menu(mpos, mapped_kind, target_id)
+	)
+	star_system_view.empty_clicked.connect(func() -> void:
+		_clear_selection()
+	)
+	add_child(star_system_view)
+
 	# Top strategic ribbon — ultra-thin Milspec CIC bar with instant Bureau & Clock access
 	top_bar = MilspecPanelType.new(false, true, 10.0, 4.0)
 	top_bar.bracket_length = 6.0
@@ -448,11 +493,14 @@ func _build_hud() -> void:
 	dispatch_bubble_bar.offset_top = 48.0
 	dispatch_bubble_bar.focus_system_requested.connect(func(sid: String) -> void:
 		if state != null and state.systems.has(sid):
-			var s: Dictionary = state.systems[sid]
-			cam_world = Vector2(s["pos"])
-			selected_sys_id = sid
-			_refresh_inspector()
-			queue_redraw()
+			if system_view_active:
+				open_system_view(sid)
+			else:
+				var s: Dictionary = state.systems[sid]
+				cam_world = Vector2(s["pos"])
+				selected_sys_id = sid
+				_refresh_inspector()
+				queue_redraw()
 	)
 	dispatch_bubble_bar.open_bureau_requested.connect(func(tab_id: String) -> void:
 		_open_bureau(tab_id)
@@ -487,21 +535,21 @@ func _build_hud() -> void:
 	var z_in := Button.new()
 	z_in.text = "+"
 	z_in.pressed.connect(func() -> void:
-		map_zoom = clampf(map_zoom * 1.15, 0.55, 2.6)
+		target_map_zoom = clampf(target_map_zoom * 1.18, 0.55, 2.6)
 		queue_redraw()
 	)
 	tools_hb.add_child(z_in)
 	var z_out := Button.new()
 	z_out.text = "-"
 	z_out.pressed.connect(func() -> void:
-		map_zoom = clampf(map_zoom / 1.15, 0.55, 2.6)
+		target_map_zoom = clampf(target_map_zoom / 1.18, 0.55, 2.6)
 		queue_redraw()
 	)
 	tools_hb.add_child(z_out)
 	var z_rst := Button.new()
 	z_rst.text = "Center"
 	z_rst.pressed.connect(func() -> void:
-		map_zoom = 1.0
+		target_map_zoom = 1.0
 		_center_on_capital(false)
 		queue_redraw()
 	)
@@ -521,7 +569,7 @@ func _build_hud() -> void:
 	map_hint_panel.offset_bottom = -10.0
 	add_child(map_hint_panel)
 	map_hint_lbl = Label.new()
-	map_hint_lbl.text = "• Left-click star/fleet to inspect · Right-click for orders & BuLog convoys · Click empty space to clear"
+	map_hint_lbl.text = "• Left-click star/fleet to inspect · Double-click or zoom into a star for System View · Right-click for orders & BuLog convoys"
 	map_hint_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	map_hint_lbl.add_theme_font_size_override("font_size", 11)
 	map_hint_panel.add_child(map_hint_lbl)
@@ -1070,8 +1118,13 @@ func _apply_responsive_layout(force: bool = false) -> void:
 	top_bar.offset_top = 6.0
 	top_bar.offset_bottom = 6.0 + bar_h
 	var cue_top := top_bar.offset_bottom + 6.0
+	if bureau_drawer != null:
+		bureau_drawer.offset_top = cue_top
+	if star_system_view != null:
+		star_system_view.layout_bars(cue_top)
+	var bubble_top := cue_top + (56.0 if system_view_active else 0.0)
 	if dispatch_bubble_bar != null:
-		dispatch_bubble_bar.offset_top = cue_top
+		dispatch_bubble_bar.offset_top = bubble_top
 	if map_tools_panel != null:
 		var tw := minf(240.0, maxf(205.0, roundf(205.0 * sc)))
 		var th := maxf(30.0, roundf(28.0 * sc))
@@ -1083,7 +1136,7 @@ func _apply_responsive_layout(force: bool = false) -> void:
 		var lfw := minf(360.0, maxf(318.0, roundf(318.0 * sc)))
 		left_fleet_panel.offset_left = 12.0
 		left_fleet_panel.offset_right = 12.0 + lfw
-		left_fleet_panel.offset_top = cue_top + 38.0
+		left_fleet_panel.offset_top = bubble_top + 40.0
 		left_fleet_panel.offset_bottom = -12.0
 	if bottom_system_panel != null:
 		var bsh := minf(235.0, maxf(188.0, roundf(186.0 * sc)))
@@ -1132,6 +1185,8 @@ func _apply_responsive_layout(force: bool = false) -> void:
 		GameSettingsType.apply_scale_to_tree(missing_prospector_banner)
 	if status_toast_lbl != null:
 		GameSettingsType.apply_scale_to_tree(status_toast_lbl)
+	if star_system_view != null:
+		GameSettingsType.apply_scale_to_tree(star_system_view)
 	_sync_panel_visibility()
 
 
@@ -1219,8 +1274,15 @@ func _sync_panel_visibility() -> void:
 	var has_flt := (state != null and selected_fleet_id != "" and state.fleets.has(selected_fleet_id))
 	var has_sys := (state != null and selected_sys_id != "" and state.systems.has(selected_sys_id))
 	var show_left := fleet_drawer_open or has_flt
+	var cue_top := (top_bar.offset_bottom + 6.0) if top_bar != null else 48.0
+	var bubble_top := cue_top + (56.0 if system_view_active else 0.0)
+	if dispatch_bubble_bar != null:
+		dispatch_bubble_bar.offset_top = bubble_top
+	if map_tools_panel != null:
+		map_tools_panel.visible = not system_view_active
 	if left_fleet_panel != null:
 		left_fleet_panel.visible = show_left
+		left_fleet_panel.offset_top = bubble_top + 40.0
 	if fleet_detail_box != null:
 		fleet_detail_box.visible = has_flt
 	if bottom_system_panel != null:
@@ -1230,7 +1292,41 @@ func _sync_panel_visibility() -> void:
 		else:
 			bottom_system_panel.offset_left = 12.0
 	if map_hint_panel != null:
-		map_hint_panel.visible = not has_sys and not show_left
+		map_hint_panel.visible = not system_view_active and not has_sys and not show_left
+
+
+func open_system_view(sys_id: String) -> void:
+	if state == null or not state.systems.has(sys_id):
+		return
+	system_view_active = true
+	system_view_sys_id = sys_id
+	_zoom_in_star_notches = 0
+	drag_panning = false
+	selected_sys_id = sys_id
+	var s: Dictionary = state.systems[sys_id]
+	cam_world = Vector2(s["pos"])
+	if star_system_view != null:
+		star_system_view.open_system(state, sys_id, selected_fleet_id)
+		if top_bar != null:
+			star_system_view.layout_bars(top_bar.offset_bottom + 6.0)
+	_sync_panel_visibility()
+	_refresh_inspector()
+	queue_redraw()
+
+
+func close_system_view(reset_zoom: bool = true) -> void:
+	if not system_view_active:
+		return
+	system_view_active = false
+	_zoom_in_star_notches = 0
+	if reset_zoom and (map_zoom > 1.85 or target_map_zoom > 1.85):
+		map_zoom = 1.65
+		target_map_zoom = 1.65
+	if star_system_view != null:
+		star_system_view.close_system()
+	_sync_panel_visibility()
+	_refresh_inspector()
+	queue_redraw()
 
 
 func _open_map_context_menu(mpos: Vector2, kind: String, target_id: String) -> void:
@@ -1260,6 +1356,8 @@ func _open_map_context_menu(mpos: Vector2, kind: String, target_id: String) -> v
 		if can_convoy:
 			map_context_menu.add_item("Dispatch Transports (BuLog) -> %s" % sname, 2)
 		map_context_menu.add_item("Inspect %s" % sname, 3)
+		if not system_view_active or system_view_sys_id != target_id:
+			map_context_menu.add_item("Enter Star System View (%s)" % sname, 5)
 		if owner_id == state.player_faction and bool(s.get("shipyard", false)):
 			map_context_menu.add_item("Open BuShips (%s)" % str(s.get("yard_name", "Shipyard")), 4)
 	elif kind == "fleet":
@@ -1309,6 +1407,9 @@ func _on_context_menu_id_pressed(id: int) -> void:
 				queue_redraw()
 		4:
 			_open_bureau("buships")
+		5:
+			if state.systems.has(_ctx_target_id):
+				open_system_view(_ctx_target_id)
 		10:
 			if state.fleets.has(_ctx_target_id):
 				selected_fleet_id = _ctx_target_id
@@ -1369,6 +1470,8 @@ func refresh_cic_theme() -> void:
 		quick_convoy_modal.refresh_cic_theme()
 	if bureau_drawer != null:
 		bureau_drawer.refresh_cic_theme()
+	if star_system_view != null:
+		star_system_view.refresh_cic_theme()
 	queue_redraw()
 
 
@@ -1465,6 +1568,10 @@ func _open_fleet_org_modal(fid: String) -> void:
 
 func _open_bureau(tab_id: String) -> void:
 	if state == null or bureau_drawer == null or encounter_panel.visible:
+		return
+	if bureau_drawer.visible and bureau_drawer.active_tab == tab_id:
+		bureau_drawer.close_drawer()
+		_refresh_top_bar()
 		return
 	sim_paused = true
 	_update_speed_buttons()
@@ -1630,18 +1737,24 @@ func _process(delta: float) -> void:
 	if _is_modal_blocking():
 		drag_panning = false
 		return
-	var pan := Vector2.ZERO
-	if Input.is_key_pressed(KEY_LEFT) or Input.is_key_pressed(KEY_A):
-		pan.x -= 1.0
-	if Input.is_key_pressed(KEY_RIGHT) or Input.is_key_pressed(KEY_D):
-		pan.x += 1.0
-	if Input.is_key_pressed(KEY_UP) or Input.is_key_pressed(KEY_W):
-		pan.y -= 1.0
-	if Input.is_key_pressed(KEY_DOWN) or Input.is_key_pressed(KEY_S):
-		pan.y += 1.0
-	if pan != Vector2.ZERO:
-		cam_world += pan.normalized() * (340.0 / maxf(0.35, map_zoom)) * delta
-		queue_redraw()
+	if not system_view_active:
+		if absf(map_zoom - target_map_zoom) > 0.0008:
+			map_zoom = lerpf(map_zoom, target_map_zoom, 1.0 - exp(-12.0 * delta))
+			if absf(map_zoom - target_map_zoom) <= 0.0008:
+				map_zoom = target_map_zoom
+			queue_redraw()
+		var pan := Vector2.ZERO
+		if Input.is_key_pressed(KEY_LEFT) or Input.is_key_pressed(KEY_A):
+			pan.x -= 1.0
+		if Input.is_key_pressed(KEY_RIGHT) or Input.is_key_pressed(KEY_D):
+			pan.x += 1.0
+		if Input.is_key_pressed(KEY_UP) or Input.is_key_pressed(KEY_W):
+			pan.y -= 1.0
+		if Input.is_key_pressed(KEY_DOWN) or Input.is_key_pressed(KEY_S):
+			pan.y += 1.0
+		if pan != Vector2.ZERO:
+			cam_world += pan.normalized() * (340.0 / maxf(0.35, map_zoom)) * delta
+			queue_redraw()
 	if not sim_paused and state.pending_encounter.is_empty():
 		_heavy_refresh_accum += delta
 		var old_day := int(floor(state.day_float))
@@ -1688,6 +1801,10 @@ func _unhandled_input(event: InputEvent) -> void:
 				_clear_selection()
 				get_viewport().set_input_as_handled()
 				return
+			if system_view_active:
+				close_system_view()
+				get_viewport().set_input_as_handled()
+				return
 			sim_paused = true
 			_update_speed_buttons()
 			pause_menu_requested.emit()
@@ -1699,6 +1816,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_SPACE:
 				_set_clock(0.0 if not sim_paused else sim_speed)
 				get_viewport().set_input_as_handled()
+			KEY_M:
+				if system_view_active:
+					close_system_view()
+					get_viewport().set_input_as_handled()
 			KEY_C:
 				_center_on_capital(false)
 				queue_redraw()
@@ -1721,15 +1842,32 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _gui_input(event: InputEvent) -> void:
-	if not visible or state == null or _is_modal_blocking():
+	if not visible or state == null or _is_modal_blocking() or system_view_active:
 		return
-	if event is InputEventMouseButton:
+	if event is InputEventMagnifyGesture:
+		var mg: InputEventMagnifyGesture = event
+		target_map_zoom = clampf(target_map_zoom * mg.factor, 0.55, 2.6)
+		if mg.factor > 1.0 and hover_sys_id != "" and target_map_zoom >= 2.52:
+			open_system_view(hover_sys_id)
+			return
+		queue_redraw()
+	elif event is InputEventMouseButton:
 		var mb: InputEventMouseButton = event
 		if mb.button_index == MOUSE_BUTTON_WHEEL_UP and mb.pressed:
-			map_zoom = clampf(map_zoom * 1.15, 0.55, 2.6)
+			var z_step := pow(1.12, maxf(0.25, mb.factor))
+			target_map_zoom = clampf(target_map_zoom * z_step, 0.55, 2.6)
+			if hover_sys_id != "" and target_map_zoom >= 2.30:
+				_zoom_in_star_notches += 1
+				if _zoom_in_star_notches >= 2 or target_map_zoom >= 2.55:
+					open_system_view(hover_sys_id)
+					return
+			elif hover_sys_id == "":
+				_zoom_in_star_notches = 0
 			queue_redraw()
 		elif mb.button_index == MOUSE_BUTTON_WHEEL_DOWN and mb.pressed:
-			map_zoom = clampf(map_zoom / 1.15, 0.55, 2.6)
+			_zoom_in_star_notches = 0
+			var z_step_d := pow(1.12, maxf(0.25, mb.factor))
+			target_map_zoom = clampf(target_map_zoom / z_step_d, 0.55, 2.6)
 			queue_redraw()
 		elif mb.button_index == MOUSE_BUTTON_MIDDLE:
 			drag_panning = mb.pressed
@@ -1747,10 +1885,13 @@ func _gui_input(event: InputEvent) -> void:
 					_refresh_inspector()
 					queue_redraw()
 				elif hit_sys != "":
-					selected_sys_id = hit_sys
-					_invalidate_hover_route_cache()
-					_refresh_inspector()
-					queue_redraw()
+					if mb.double_click:
+						open_system_view(hit_sys)
+					else:
+						selected_sys_id = hit_sys
+						_invalidate_hover_route_cache()
+						_refresh_inspector()
+						queue_redraw()
 				else:
 					drag_panning = true
 					drag_start_mouse = mb.position
@@ -1951,6 +2092,9 @@ func _refresh_all(force_heavy: bool = true) -> void:
 		_refresh_log()
 		if bureau_drawer != null and bureau_drawer.visible:
 			bureau_drawer.refresh(state)
+	if system_view_active and star_system_view != null:
+		star_system_view.selected_fleet_id = selected_fleet_id
+		star_system_view.refresh_from_state()
 
 
 func _refresh_fleet_list() -> void:
@@ -2246,6 +2390,16 @@ func _refresh_inspector() -> void:
 			act_hdr.add_theme_color_override("font_color", CicThemeType.token("accent_secondary"))
 			inspector_actions_box.add_child(act_hdr)
 			var cap_sid_btn := selected_sys_id
+			var sv_btn := Button.new()
+			if system_view_active and system_view_sys_id == selected_sys_id:
+				sv_btn.text = "← Return to Galaxy Map [M]"
+				sv_btn.add_theme_color_override("font_color", CicThemeType.token("accent_primary"))
+				sv_btn.pressed.connect(func() -> void: close_system_view())
+			else:
+				sv_btn.text = "Enter Star System View"
+				sv_btn.add_theme_color_override("font_color", CicThemeType.token("accent_primary"))
+				sv_btn.pressed.connect(func() -> void: open_system_view(cap_sid_btn))
+			inspector_actions_box.add_child(sv_btn)
 			var can_convoy_here := (owner_id == state.player_faction) or (not state.is_hostile(state.player_faction, owner_id))
 			if not can_convoy_here:
 				for oflt_c in state.fleets_in_system(selected_sys_id):
@@ -2474,7 +2628,7 @@ func _get_cached_single_hover_path(from_h: String, to_h: String) -> Array:
 
 
 func _draw() -> void:
-	if not visible or state == null:
+	if not visible or state == null or system_view_active:
 		return
 	var font := ThemeDB.fallback_font
 	# Deep galactic backdrop following active CIC palette

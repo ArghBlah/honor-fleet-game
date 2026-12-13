@@ -7,8 +7,8 @@ const OniSystemType = preload("res://scripts/strategic/oni_system.gd")
 
 const TARGET_TRADER_COUNT := 7
 const TARGET_PROSPECTOR_COUNT := 3
-const TRADER_SPEED_MULT := 0.82
-const PROSPECTOR_SPEED_MULT := 0.90
+const TRADER_SPEED_MULT := 0.48
+const PROSPECTOR_SPEED_MULT := 0.58
 const SURVEY_DAYS := 24.0
 const TRADER_NAMES := [
 	"MV Starhauler", "MV Golden Hind", "MV Silverbird", "MV Manticore Dawn",
@@ -189,7 +189,7 @@ static func _begin_civ_leg(state, rec: Dictionary, speed_mult: float) -> void:
 	rec["transit_wormhole"] = bool(leg["wormhole"])
 	rec["transit_progress"] = 0.0
 	var base_days := float(leg["days"])
-	rec["transit_days"] = base_days if bool(leg["wormhole"]) else maxf(1.5, base_days / maxf(0.4, speed_mult))
+	rec["transit_days"] = maxf(3.5, base_days + 3.2) if bool(leg["wormhole"]) else maxf(3.0, base_days / maxf(0.35, speed_mult))
 
 
 static func step_days(state, dt_days: float) -> void:

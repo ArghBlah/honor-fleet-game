@@ -75,6 +75,8 @@ const MilspecPanelType = preload("res://scripts/ui/milspec_panel.gd")
 const MainMenuOverlayType = preload("res://scripts/ui/main_menu_overlay.gd")
 const DispatchBubbleBarType = preload("res://scripts/strategic/ui/dispatch_bubble_bar.gd")
 const QuickConvoyModalType = preload("res://scripts/strategic/ui/quick_convoy_modal.gd")
+const SystemOrreryDataType = preload("res://scripts/strategic/system_orrery_data.gd")
+const StarSystemViewType = preload("res://scripts/strategic/ui/star_system_view.gd")
 
 # ContactManager.Quality values, copied so the test does not depend on enum access through preload.
 const Q_UNDETECTED := 0
@@ -154,6 +156,7 @@ func _initialize() -> void:
 	_test_build_124_selection_fleets_and_bridge_chatter()
 	_test_build_125_map_declutter_and_cold_pod_stacking()
 	_test_build_126_cic_main_menu_and_4x_overhaul()
+	_test_build_127_star_system_orrery()
 	print("Headless tests: %d passed, %d failed." % [passes, failures])
 	quit(1 if failures > 0 else 0)
 
@@ -3169,8 +3172,11 @@ func _test_build_126_cic_main_menu_and_4x_overhaul() -> void:
 	GameSettingsType.set_ui_palette("manticore", false)
 	var menu := MainMenuOverlayType.new("126")
 	menu._ready()
-	_check(menu.faction_btns.size() == 4 and menu.campaign_card.visible and not menu.skirmish_card.visible,
-		"Build 126 MainMenu: mounts all 4 playable empires with campaign briefing stage active")
+	_check(menu.faction_btns.size() == 4 and not menu.campaign_card.visible and not menu.skirmish_card.visible,
+		"Build 126 MainMenu: mounts all 4 playable empires and defaults to clean ship schematic view")
+	menu.open_stage("campaign")
+	_check(menu.campaign_card.visible and not menu.skirmish_card.visible,
+		"Build 126 MainMenu: opening New 4X Campaign reveals campaign briefing stage")
 	menu._select_faction("haven")
 	_check(menu.selected_faction == "haven" and menu.emp_crest_lbl.text == "PN" and menu.bar_yard_lbl.text == "135%",
 		"Build 126 MainMenu: selecting Haven updates crest, prefix and 135% Yard Output meter cleanly")
@@ -3254,6 +3260,95 @@ func _test_build_126_cic_main_menu_and_4x_overhaul() -> void:
 
 	# Restore original palette
 	GameSettingsType.set_ui_palette(orig_pal, true)
+
+
+func _test_build_127_star_system_orrery() -> void:
+	var st := StrategicStateType.new()
+	st.init_default_campaign("manticore")
+
+	# 1. Curated Manticore binary system orrery
+	var m_orr: Dictionary = SystemOrreryDataType.build_system_orrery(st, "manticore")
+	var m_stars: Array = m_orr.get("stars", [])
+	var m_planets: Array = m_orr.get("planets", [])
+	var m_wh: Dictionary = m_orr.get("wormhole_node", {})
+	var m_insts: Array = m_orr.get("installations", [])
+	var m_exits: Array = m_orr.get("hyper_exits", [])
+	var has_hephaestus := false
+	for inst in m_insts:
+		if str((inst as Dictionary).get("name", "")).find("Hephaestus") != -1:
+			has_hephaestus = true
+	_check(m_stars.size() == 2 and m_planets.size() == 4 and not m_wh.is_empty() and has_hephaestus,
+		"Build 127 OrreryData: Manticore curated system builds binary stars, 4 planets, Wormhole Junction, and Hephaestus shipyard")
+	_check(m_exits.size() == st.neighbors_of("manticore").size() and m_exits.size() >= 2,
+		"Build 127 OrreryData: hyper_exits match all strategic map neighbors with directional bearings")
+
+	# 2. Deterministic procedural system generation & orbital motion
+	var proc_sid := ""
+	for sid_k in st.systems.keys():
+		var s_str := str(sid_k)
+		if not SystemOrreryDataType.CURATED_SYSTEMS.has(s_str):
+			proc_sid = s_str
+			break
+	var p_orr_a: Dictionary = SystemOrreryDataType.build_system_orrery(st, proc_sid)
+	var p_orr_b: Dictionary = SystemOrreryDataType.build_system_orrery(st, proc_sid)
+	var pa_planets: Array = p_orr_a.get("planets", [])
+	var pb_planets: Array = p_orr_b.get("planets", [])
+	var same_proc := (p_orr_a.get("stars", []).size() == p_orr_b.get("stars", []).size() and pa_planets.size() == pb_planets.size() and pa_planets.size() >= 2)
+	if same_proc:
+		same_proc = str((pa_planets[0] as Dictionary).get("name", "")) == str((pb_planets[0] as Dictionary).get("name", ""))
+	_check(same_proc,
+		"Build 127 OrreryData: procedural systems generate deterministically for a given galaxy seed")
+	var p0: Dictionary = m_planets[0]
+	var pos_t0: Vector2 = SystemOrreryDataType.planet_pos_at(p0, 0.0)
+	var pos_t1: Vector2 = SystemOrreryDataType.planet_pos_at(p0, 12.0)
+	_check(pos_t0.distance_to(pos_t1) > 1.0 and SystemOrreryDataType.planet_summary(p0) != "",
+		"Build 127 OrreryData: planets advance along elliptical orbits and format tactical summaries")
+
+	# 3. Live entities & dynamic installations (discovered pirate base + claim station)
+	var live_m: Dictionary = SystemOrreryDataType.collect_live_entities(st, "manticore", m_orr, 0.0)
+	var m_fleets: Array = live_m.get("fleets", [])
+	_check(m_fleets.size() >= 1,
+		"Build 127 OrreryData: collect_live_entities captures orbiting naval fleets in system")
+	if proc_sid != "":
+		var psys: Dictionary = st.systems[proc_sid]
+		psys["pirate_base"] = true
+		psys["pirate_discovered"] = true
+		psys["claim_faction"] = "manticore"
+		psys["claim_progress"] = 45.0
+		var dyn_orr: Dictionary = SystemOrreryDataType.build_system_orrery(st, proc_sid)
+		var saw_pirate := false
+		var saw_claim := false
+		for d_inst in dyn_orr.get("installations", []):
+			var dk := str((d_inst as Dictionary).get("kind", ""))
+			if dk == "pirate_base":
+				saw_pirate = true
+			elif dk == "claim_station":
+				saw_claim = true
+		_check(saw_pirate and saw_claim,
+			"Build 127 OrreryData: discovered pirate bases and active claim stations render as orbital installations")
+
+	# 4. StrategicMapUI + StarSystemView open, neighbor jump, toggles, theme, and close
+	var smap := StrategicMapUIType.new()
+	smap._ready()
+	smap.bind_state(st)
+	_check(smap.star_system_view != null and not smap.system_view_active and not smap.star_system_view.visible,
+		"Build 127 StarSystemView: mounted behind StrategicMapUI HUD and hidden until entered")
+	smap.open_system_view("manticore")
+	_check(smap.system_view_active and smap.system_view_sys_id == "manticore" and smap.star_system_view.visible and not smap.map_tools_panel.visible and smap.bottom_system_panel.visible,
+		"Build 127 StarSystemView: open_system_view activates orrery, hides galaxy tools, and keeps Bottom System Dock")
+	smap.star_system_view.show_orbits = false
+	smap.star_system_view.show_traffic = false
+	smap.star_system_view.show_hyper_limit = false
+	smap.star_system_view.refresh_cic_theme()
+	smap.refresh_cic_theme()
+	var first_nbr := str((st.neighbors_of("manticore")[0] as Dictionary).get("to", "basilisk")) if st.neighbors_of("manticore").size() > 0 else "basilisk"
+	smap.star_system_view.jump_to_system.emit(first_nbr)
+	_check(smap.system_view_active and smap.system_view_sys_id == first_nbr and smap.star_system_view.active_sys_id == first_nbr,
+		"Build 127 StarSystemView: clicking directional hyper-lane exit arrow jumps directly into neighbor system view")
+	smap.close_system_view()
+	_check(not smap.system_view_active and not smap.star_system_view.visible and smap.map_tools_panel.visible,
+		"Build 127 StarSystemView: close_system_view cleanly returns to Galaxy Map and restores galaxy tools")
+	smap.free()
 
 
 

@@ -17,7 +17,7 @@ signal exit_requested()
 signal palette_changed(new_palette: String)
 
 var build_tag := "126"
-var active_stage := "campaign"
+var active_stage := "idle"
 var selected_faction := "manticore"
 var anim_t := 0.0
 var _starfield: Array = []
@@ -687,7 +687,7 @@ func _on_palette_selected(idx: int) -> void:
 
 
 func open_stage(stage_id: String) -> void:
-	var clean_s := stage_id if stage_id in ["campaign", "skirmish", "idle"] else "campaign"
+	var clean_s := stage_id if stage_id in ["campaign", "skirmish", "idle"] else "idle"
 	active_stage = clean_s
 	if campaign_card != null:
 		campaign_card.visible = (clean_s == "campaign")
