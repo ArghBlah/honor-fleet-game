@@ -6,6 +6,8 @@
 class_name FleetRoster
 extends Control
 
+const CicThemeType = preload("res://scripts/ui/cic_theme.gd")
+
 signal picked(key: String)
 signal picked_with_mods(key: String, toggle_mod: bool, remove_mod: bool, double_click: bool)
 
@@ -42,6 +44,10 @@ var compact := false
 func _init() -> void:
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	custom_minimum_size = Vector2(300.0, HEADER_H + FOOTER_H)
+
+
+func refresh_cic_theme() -> void:
+	queue_redraw()
 
 
 func set_data(new_rows: Array, new_footer: String) -> void:
@@ -90,16 +96,26 @@ func _gui_input(event: InputEvent) -> void:
 # Hull colour follows how much is left: side colour when healthy, amber under two thirds, red under a third.
 func _hull_color(fraction: float, accent: Color) -> Color:
 	if fraction <= 1.0 / 3.0:
-		return HOSTILE
+		return CicThemeType.token("alert")
 	if fraction <= 2.0 / 3.0:
-		return WARN
+		return CicThemeType.token("accent_secondary")
 	return accent
 
 
 func _draw() -> void:
 	var font := ThemeDB.fallback_font
-	draw_rect(Rect2(Vector2.ZERO, size), BG)
-	draw_rect(Rect2(Vector2.ZERO, size), EDGE, false, 1.5)
+	var c_bg: Color = CicThemeType.token("bg_panel")
+	var c_edge: Color = CicThemeType.token("border_main")
+	var c_title: Color = CicThemeType.token("text_main")
+	var c_label: Color = CicThemeType.token("text_muted")
+	var c_dim: Color = CicThemeType.token("text_dim")
+	var c_friendly: Color = CicThemeType.token("accent_primary")
+	var c_hostile: Color = CicThemeType.token("alert")
+	var c_warn: Color = CicThemeType.token("accent_secondary")
+	var c_sel: Color = CicThemeType.token("bg_elevated").lerp(c_friendly, 0.18)
+	var c_grp: Color = CicThemeType.token("bg_elevated").lerp(c_warn, 0.12)
+	draw_rect(Rect2(Vector2.ZERO, size), c_bg)
+	draw_rect(Rect2(Vector2.ZERO, size), c_edge, false, 1.0)
 	var friendly_count := 0
 	var hostile_count := 0
 	for row in rows:
@@ -107,41 +123,41 @@ func _draw() -> void:
 			hostile_count += 1
 		else:
 			friendly_count += 1
-	draw_string(font, Vector2(12.0, 18.0), "FLEET   %d vs %d" % [friendly_count, hostile_count], HORIZONTAL_ALIGNMENT_LEFT, -1.0, 12, LABEL)
+	draw_string(font, Vector2(12.0, 18.0), "FLEET   %d vs %d" % [friendly_count, hostile_count], HORIZONTAL_ALIGNMENT_LEFT, -1.0, 12, c_label)
 	var row_h := row_height()
 	var y := HEADER_H
 	for i in range(rows.size()):
 		var row: Dictionary = rows[i]
 		y = _row_top(i)
-		var accent: Color = HOSTILE if bool(row.get("hostile", false)) else FRIENDLY
+		var accent: Color = c_hostile if bool(row.get("hostile", false)) else c_friendly
 		var known: bool = bool(row.get("known", true))
 		var alive: bool = bool(row.get("alive", true))
 		var in_sel_group: bool = bool(row.get("in_group", false))
 		if bool(row.get("selected", false)):
-			draw_rect(Rect2(0.0, y, size.x, row_h), SELECT_BG)
+			draw_rect(Rect2(0.0, y, size.x, row_h), c_sel)
 		elif in_sel_group:
-			draw_rect(Rect2(0.0, y, size.x, row_h), GROUP_SEL_BG)
-		draw_rect(Rect2(0.0, y, 3.0, row_h), GROUP_GOLD if (in_sel_group and alive and not bool(row.get("hostile", false))) else (accent if alive else DIM))
+			draw_rect(Rect2(0.0, y, size.x, row_h), c_grp)
+		draw_rect(Rect2(0.0, y, 3.0, row_h), c_warn if (in_sel_group and alive and not bool(row.get("hostile", false))) else (accent if alive else c_dim))
 		var gnum := int(row.get("group_num", 0))
 		var glead := bool(row.get("is_group_lead", false))
 		var g_prefix := ("[%d%s] " % [gnum, "*" if glead else ""]) if (gnum > 0 and alive and not bool(row.get("hostile", false))) else ""
 		# The enemy your orders aim at gets a red marker at the left edge.
 		if bool(row.get("targeted", false)) and alive:
-			draw_colored_polygon(PackedVector2Array([Vector2(4.0, y + 4.0), Vector2(10.0, y + row_h * 0.5), Vector2(4.0, y + row_h - 4.0)]), HOSTILE)
-		var name_color: Color = TITLE if alive else DIM
+			draw_colored_polygon(PackedVector2Array([Vector2(4.0, y + 4.0), Vector2(10.0, y + row_h * 0.5), Vector2(4.0, y + row_h - 4.0)]), c_hostile)
+		var name_color: Color = c_title if alive else c_dim
 
 		# Status word: only when something is wrong or unknown.
 		var condition := str(row.get("condition", ""))
 		var status_text := ""
-		var status_color := LABEL
+		var status_color := c_label
 		if not alive:
 			status_text = condition if condition != "" else "DESTROYED"
-			status_color = HOSTILE
+			status_color = c_hostile
 		elif not known:
 			status_text = "UNDETECTED"
 		elif condition != "" and condition != "OPERATIONAL":
 			status_text = condition
-			status_color = WARN
+			status_color = c_warn
 
 		var hull: float = float(row.get("hull", 0))
 		var hull_max: float = maxf(1.0, float(row.get("hull_max", 1)))
@@ -156,7 +172,7 @@ func _draw() -> void:
 			if hull_shown and alive:
 				draw_rect(Rect2(small_bar.position, Vector2(small_bar.size.x * fraction, small_bar.size.y)), _hull_color(fraction, accent))
 			elif known and alive:
-				draw_string(font, Vector2(small_bar.end.x + 4.0, y + 15.0), "?", HORIZONTAL_ALIGNMENT_LEFT, -1.0, 10, LABEL)
+				draw_string(font, Vector2(small_bar.end.x + 4.0, y + 15.0), "?", HORIZONTAL_ALIGNMENT_LEFT, -1.0, 10, c_label)
 			if status_text != "":
 				draw_string(font, Vector2(size.x - 12.0 - 70.0, y + 15.0), status_text, HORIZONTAL_ALIGNMENT_RIGHT, 70.0, 10, status_color)
 			elif alive:
@@ -175,7 +191,7 @@ func _draw() -> void:
 		if hull_shown and alive:
 			draw_rect(Rect2(bar.position, Vector2(bar.size.x * fraction, bar.size.y)), _hull_color(fraction, accent))
 		var hull_text: String = "%d%%" % roundi(fraction * 100.0) if hull_shown else "?"
-		draw_string(font, Vector2(bar.end.x + 8.0, y + 30.0), hull_text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 11, TITLE if hull_shown else LABEL)
+		draw_string(font, Vector2(bar.end.x + 8.0, y + 30.0), hull_text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 11, c_title if hull_shown else c_label)
 
 		# Missile bar underneath, thinner, only when the magazine is known.
 		if int(row.get("mag_max", -1)) > 0 and alive:
@@ -183,11 +199,11 @@ func _draw() -> void:
 			var mag_bar := Rect2(14.0, y + 33.0, 198.0, 3.0)
 			draw_rect(mag_bar, BAR_TRACK)
 			draw_rect(Rect2(mag_bar.position, Vector2(mag_bar.size.x * mag_fraction, mag_bar.size.y)), MISSILE_BAR)
-			draw_string(font, Vector2(mag_bar.end.x + 8.0, y + 40.0), "%d msl" % int(row.get("mag", 0)), HORIZONTAL_ALIGNMENT_LEFT, -1.0, 10, LABEL)
+			draw_string(font, Vector2(mag_bar.end.x + 8.0, y + 40.0), "%d msl" % int(row.get("mag", 0)), HORIZONTAL_ALIGNMENT_LEFT, -1.0, 10, c_label)
 
 	var footer_y := (_row_top(rows.size() - 1) + row_h) if not rows.is_empty() else HEADER_H
-	draw_line(Vector2(0.0, footer_y), Vector2(size.x, footer_y), EDGE, 1.0)
-	draw_string(font, Vector2(12.0, footer_y + 18.0), footer, HORIZONTAL_ALIGNMENT_LEFT, size.x - 24.0, 12, LABEL)
+	draw_line(Vector2(0.0, footer_y), Vector2(size.x, footer_y), c_edge, 1.0)
+	draw_string(font, Vector2(12.0, footer_y + 18.0), footer, HORIZONTAL_ALIGNMENT_LEFT, size.x - 24.0, 12, c_label)
 
 
 # Crew stamina for friendly rows: a short bar and alert ticks, ending at right_edge.

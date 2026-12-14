@@ -10,6 +10,7 @@ extends Control
 # - follow: the frame shows only while one of these controls is visible (empty = always shown).
 
 const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
+const CicThemeType = preload("res://scripts/ui/cic_theme.gd")
 
 const TITLE_H := 24.0
 const GRIP := 16.0
@@ -132,29 +133,40 @@ func setup(id: String, title_text: String, color: Color, content: Control, pos: 
 	_apply()
 
 
+func refresh_cic_theme() -> void:
+	_style_min_button()
+	if _title != null:
+		_title.add_theme_color_override("font_color", CicThemeType.token("accent_primary").lerp(accent, 0.45))
+	queue_redraw()
+
+
 func _style_min_button() -> void:
 	if _min_btn == null:
 		return
 	_min_btn.flat = false
+	var elev: Color = CicThemeType.token("bg_elevated")
+	var acc: Color = CicThemeType.token("accent_primary").lerp(accent, 0.45)
 	var sb_norm := StyleBoxFlat.new()
-	sb_norm.bg_color = Color(0.10, 0.17, 0.25, 0.92)
-	sb_norm.border_color = Color(accent, 0.65)
+	sb_norm.bg_color = Color(elev.r, elev.g, elev.b, 0.92)
+	sb_norm.border_color = Color(acc, 0.65)
 	sb_norm.set_border_width_all(1)
-	sb_norm.set_corner_radius_all(3)
+	sb_norm.set_corner_radius_all(2)
 	sb_norm.content_margin_left = 4.0
 	sb_norm.content_margin_right = 4.0
 	sb_norm.content_margin_top = 0.0
 	sb_norm.content_margin_bottom = 0.0
 	var sb_hover := sb_norm.duplicate() as StyleBoxFlat
-	sb_hover.bg_color = Color(0.16, 0.27, 0.40, 0.96)
-	sb_hover.border_color = Color(accent, 0.95)
+	sb_hover.bg_color = elev.lerp(acc, 0.22)
+	sb_hover.bg_color.a = 0.96
+	sb_hover.border_color = Color(acc, 0.95)
 	var sb_press := sb_norm.duplicate() as StyleBoxFlat
-	sb_press.bg_color = Color(0.07, 0.13, 0.20, 0.98)
-	sb_press.border_color = Color(accent, 1.0)
+	sb_press.bg_color = elev.lerp(acc, 0.34)
+	sb_press.bg_color.a = 0.98
+	sb_press.border_color = Color(acc, 1.0)
 	_min_btn.add_theme_stylebox_override("normal", sb_norm)
 	_min_btn.add_theme_stylebox_override("hover", sb_hover)
 	_min_btn.add_theme_stylebox_override("pressed", sb_press)
-	_min_btn.add_theme_color_override("font_color", accent.lightened(0.25))
+	_min_btn.add_theme_color_override("font_color", acc.lightened(0.2))
 	_min_btn.add_theme_color_override("font_hover_color", Color.WHITE)
 	_min_btn.add_theme_color_override("font_pressed_color", Color.WHITE)
 
@@ -268,11 +280,28 @@ func _apply() -> void:
 
 func _draw() -> void:
 	var th := _title_h()
+	var bg_p: Color = CicThemeType.token("bg_panel")
+	var bg_e: Color = CicThemeType.token("bg_elevated")
+	var border_c: Color = CicThemeType.token("border_main")
+	var brk_c: Color = CicThemeType.token("bracket")
+	var acc: Color = CicThemeType.token("accent_primary").lerp(accent, 0.45)
+	var box_sz := size if not minimized else Vector2(size.x, th)
 	if not minimized:
-		draw_rect(Rect2(Vector2.ZERO, size), BG)
-	draw_rect(Rect2(Vector2.ZERO, Vector2(size.x, th)), TITLE_BG)
-	draw_rect(Rect2(Vector2.ZERO, Vector2(3.0, th)), accent)
-	draw_rect(Rect2(Vector2.ZERO, size if not minimized else Vector2(size.x, th)), Color(accent, 0.35), false, 1.0)
+		draw_rect(Rect2(Vector2.ZERO, size), bg_p)
+	draw_rect(Rect2(Vector2.ZERO, Vector2(size.x, th)), bg_e)
+	draw_rect(Rect2(Vector2.ZERO, Vector2(3.0, th)), acc)
+	draw_line(Vector2(0.0, th), Vector2(size.x, th), border_c, 1.0)
+	draw_rect(Rect2(Vector2.ZERO, box_sz), border_c, false, 1.0)
+	# Build 132: Milspec CIC corner brackets.
+	var bl := 7.0
+	draw_line(Vector2(0.0, 0.0), Vector2(bl, 0.0), brk_c, 1.5)
+	draw_line(Vector2(0.0, 0.0), Vector2(0.0, bl), brk_c, 1.5)
+	draw_line(Vector2(box_sz.x - bl, 0.0), Vector2(box_sz.x, 0.0), brk_c, 1.5)
+	draw_line(Vector2(box_sz.x, 0.0), Vector2(box_sz.x, bl), brk_c, 1.5)
+	draw_line(Vector2(0.0, box_sz.y), Vector2(bl, box_sz.y), brk_c, 1.5)
+	draw_line(Vector2(0.0, box_sz.y - bl), Vector2(0.0, box_sz.y), brk_c, 1.5)
+	draw_line(Vector2(box_sz.x - bl, box_sz.y), Vector2(box_sz.x, box_sz.y), brk_c, 1.5)
+	draw_line(Vector2(box_sz.x, box_sz.y - bl), Vector2(box_sz.x, box_sz.y), brk_c, 1.5)
 
 
 func _on_header_input(event: InputEvent) -> void:

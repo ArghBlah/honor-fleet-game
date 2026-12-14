@@ -139,3 +139,38 @@ static func muzzle_point(tons: int, local_dir: Vector2) -> Vector2:
 		return Vector2(-1.02, 0.0)
 	var waist := lerpf(0.08, 0.15, heft(tons))
 	return Vector2(clampf(local_dir.x * 0.3, -0.3, 0.3), signf(local_dir.y) * (waist + 0.02))
+
+
+# Build 134: Honorverse merchant freighter / transport silhouette (wide segmented cargo hull,
+# tapered command prow, narrower engine waist, and flared impeller stern). Ship space: x forward.
+static func transport_outline() -> PackedVector2Array:
+	var right: Array = [
+		Vector2(1.0, 0.16),             # blunt command prow
+		Vector2(0.74, 0.28),
+		Vector2(0.56, 0.28),            # forward neck
+		Vector2(0.50, 0.46),            # wide cargo bay front shoulder
+		Vector2(-0.48, 0.46),           # wide cargo bay aft shoulder
+		Vector2(-0.56, 0.24),           # engine waist
+		Vector2(-0.74, 0.24),
+		Vector2(-0.82, 0.36),           # flared impeller stern ring
+		Vector2(-1.0, 0.30),            # flat stern
+	]
+	var pts := PackedVector2Array()
+	for p in right:
+		pts.append(p)
+	for i in range(right.size() - 1, -1, -1):
+		var p: Vector2 = right[i]
+		pts.append(Vector2(p.x, -p.y))
+	return pts
+
+
+# Build 134: Cargo-pod bulkhead ribs & center spine for merchant transports. Pairs: [a0, b0, ...].
+static func transport_cargo_ribs() -> PackedVector2Array:
+	var pts := PackedVector2Array()
+	for x in [0.26, 0.0, -0.26]:
+		pts.append(Vector2(float(x), -0.43))
+		pts.append(Vector2(float(x), 0.43))
+	# Central cargo spine
+	pts.append(Vector2(0.46, 0.0))
+	pts.append(Vector2(-0.46, 0.0))
+	return pts

@@ -8,6 +8,8 @@ const ScenarioDataType = preload("res://scripts/scenarios/scenario_data.gd")
 const OfficerTraitsType = preload("res://scripts/combat/officer_traits.gd")
 const SilentRunningType = preload("res://scripts/combat/silent_running.gd")
 const StealthType = preload("res://scripts/combat/stealth.gd")
+const ShipSilhouetteType = preload("res://scripts/ui/ship_silhouette.gd")
+const CicThemeType = preload("res://scripts/ui/cic_theme.gd")
 
 const INTERACT_RANGE := 22.0
 const STATION_DOCK_RANGE := 16.0
@@ -980,12 +982,22 @@ func draw_terrain_and_entities(mid_world: Vector2, mid_screen: Vector2, px: floa
 				var b: Vector2 = mid_screen + (Vector2(wps[i + 1]) - mid_world) * px
 				g.draw_line(a, b, Color(tcol, 0.28), 1.2)
 		var ts: Vector2 = mid_screen + (Vector2(trader["pos"]) - mid_world) * px
-		var r_t := 7.0 if role == "vip" else 5.5
-		var poly := PackedVector2Array([ts + Vector2(0, -r_t), ts + Vector2(r_t, 0), ts + Vector2(0, r_t), ts + Vector2(-r_t, 0)])
-		g.draw_colored_polygon(poly, Color(tcol, 0.85))
-		g.draw_polyline(PackedVector2Array([poly[0], poly[1], poly[2], poly[3], poly[0]]), Color(1, 1, 1, 0.8), 1.2)
+		var face: float = float(trader.get("facing", 0.0))
+		var half_len: float = clampf(px * (1.25 if role == "vip" else 1.0), 11.0, 26.0)
+		var hull := ShipSilhouetteType.place_points(ShipSilhouetteType.transport_outline(), ts, face, half_len)
+		if role == "vip":
+			g.draw_arc(ts, half_len * 1.28, 0.0, TAU, 28, Color(tcol, 0.35), 1.2, true)
+		g.draw_colored_polygon(hull, Color(tcol.r * 0.65, tcol.g * 0.65, tcol.b * 0.65, 0.92))
+		var outline_loop := hull.duplicate()
+		outline_loop.append(hull[0])
+		g.draw_polyline(outline_loop, Color(tcol, 0.98), 1.5, true)
+		var ribs := ShipSilhouetteType.place_points(ShipSilhouetteType.transport_cargo_ribs(), ts, face, half_len)
+		for ri in range(0, ribs.size() - 1, 2):
+			g.draw_line(ribs[ri], ribs[ri + 1], Color(0.06, 0.10, 0.16, 0.75), 1.0)
+		var fwd_vec := Vector2.from_angle(face)
+		g.draw_circle(ts + fwd_vec * (half_len * 0.76), maxf(1.6, half_len * 0.10), Color(0.95, 0.98, 1.0, 0.92))
 		var state_tag := " [DOCKED]" if bool(trader["docked"]) else (" [INSPECTED]" if bool(trader["inspected"]) else (" [?]" if role == "suspicious" else ""))
-		g.draw_string(font, ts + Vector2(10, 4), "%s%s" % [str(trader["name"]), state_tag], HORIZONTAL_ALIGNMENT_LEFT, -1, 11, tcol)
+		g.draw_string(font, ts + Vector2(half_len + 6.0, 4.0), "%s%s" % [str(trader["name"]), state_tag], HORIZONTAL_ALIGNMENT_LEFT, -1, 11, tcol)
 
 
 func draw_objectives_hud(font: Font) -> void:
@@ -994,17 +1006,31 @@ func draw_objectives_hud(font: Font) -> void:
 	back_editor_rect = Rect2()
 	if not is_active() or g.state == "edit_scenario":
 		return
-	var panel_x := 14.0
-	var panel_y := 54.0
-	var panel_w := 360.0
+	var pal: Dictionary = CicThemeType.palette_def()
+	var c_bg: Color = pal.get("bg_panel", Color(0.05, 0.09, 0.16, 0.90))
+	var c_edge: Color = pal.get("border_main", Color(0.28, 0.55, 0.82, 0.72))
+	var c_accent: Color = pal.get("border_accent", Color(0.35, 0.90, 1.0, 0.92))
+	var c_prim: Color = pal.get("accent_primary", Color(0.55, 0.88, 1.0))
+	# Build 134: Position cleanly below Fleet Roster (never hidden behind it).
+	var panel_x := 30.0
+	var panel_y := 38.0
+	if g.roster_frame != null and g.roster_frame.visible:
+		panel_x = g.roster_frame.position.x
+		panel_y = g.roster_frame.position.y + g.roster_frame.size.y + 8.0
+	var panel_w := 300.0
 	var interact := available_interaction()
 	var line_h := 20.0
 	var extra_h := (32.0 if not interact.is_empty() else 0.0) + (32.0 if test_mode_active else 0.0)
 	var panel_h := 36.0 + float(objectives.size()) * (line_h + 14.0) + extra_h + 6.0
 	var rect := Rect2(panel_x, panel_y, panel_w, panel_h)
-	g.draw_rect(rect, Color(0.05, 0.09, 0.16, 0.88))
-	g.draw_rect(rect, Color(0.28, 0.55, 0.82, 0.72), false, 1.2)
-	g.draw_string(font, Vector2(panel_x + 10.0, panel_y + 20.0), "SCENARIO: %s" % str(active.get("name", "")).to_upper(), HORIZONTAL_ALIGNMENT_LEFT, panel_w - 20.0, 12, Color(0.55, 0.88, 1.0))
+	g.draw_rect(rect, Color(c_bg.r, c_bg.g, c_bg.b, 0.90))
+	g.draw_rect(rect, c_edge, false, 1.0)
+	var k := 6.0
+	g.draw_line(rect.position, rect.position + Vector2(k, 0.0), c_accent, 1.5)
+	g.draw_line(rect.position, rect.position + Vector2(0.0, k), c_accent, 1.5)
+	g.draw_line(Vector2(rect.end.x, rect.position.y), Vector2(rect.end.x - k, rect.position.y), c_accent, 1.5)
+	g.draw_line(Vector2(rect.end.x, rect.position.y), Vector2(rect.end.x, rect.position.y + k), c_accent, 1.5)
+	g.draw_string(font, Vector2(panel_x + 10.0, panel_y + 20.0), "SCENARIO: %s" % str(active.get("name", "")).to_upper(), HORIZONTAL_ALIGNMENT_LEFT, panel_w - 20.0, 11, c_prim)
 	var y := panel_y + 38.0
 	for obj in objectives:
 		var st := str(obj["status"])

@@ -48,8 +48,7 @@ var cam_zoom: float = 1.0
 var target_cam_zoom: float = 1.0
 var dragging: bool = false
 var _rmb_down: bool = false
-var _rmb_dragged: bool = false
-var _rmb_press_pos: Vector2 = Vector2.ZERO
+var _both_cam_pan: bool = false
 var clock_paused: bool = true
 var clock_speed: float = 1.0
 var anim_time: float = 0.0
@@ -464,7 +463,7 @@ func close_system() -> void:
 	live_entities = {}
 	dragging = false
 	_rmb_down = false
-	_rmb_dragged = false
+	_both_cam_pan = false
 	_placing_buoys = false
 	_placed_buoy_positions.clear()
 	_zoom_out_notches = 0
@@ -676,6 +675,19 @@ func _gui_input(event: InputEvent) -> void:
 				target_cam_zoom = clampf(target_cam_zoom / z_step_d, ZOOM_MIN, ZOOM_MAX)
 			queue_redraw()
 			accept_event()
+		elif mb.pressed and ((mb.button_index == MOUSE_BUTTON_RIGHT and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)) or (mb.button_index == MOUSE_BUTTON_LEFT and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT))):
+			_both_cam_pan = true
+			_rmb_down = false
+			dragging = false
+			accept_event()
+			return
+		elif _both_cam_pan and not mb.pressed and (mb.button_index == MOUSE_BUTTON_LEFT or mb.button_index == MOUSE_BUTTON_RIGHT):
+			if not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and not Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
+				_both_cam_pan = false
+			_rmb_down = false
+			dragging = false
+			accept_event()
+			return
 		elif mb.button_index == MOUSE_BUTTON_MIDDLE:
 			dragging = mb.pressed
 			accept_event()
@@ -747,13 +759,10 @@ func _gui_input(event: InputEvent) -> void:
 			dragging = false
 		elif mb.button_index == MOUSE_BUTTON_RIGHT and mb.pressed:
 			_rmb_down = true
-			_rmb_dragged = false
-			_rmb_press_pos = mb.position
 			accept_event()
 		elif mb.button_index == MOUSE_BUTTON_RIGHT and not mb.pressed:
-			var was_click := _rmb_down and not _rmb_dragged
+			var was_click := _rmb_down
 			_rmb_down = false
-			_rmb_dragged = false
 			if was_click and _placing_buoys:
 				_cancel_custom_buoy_placement()
 				accept_event()
@@ -785,14 +794,14 @@ func _gui_input(event: InputEvent) -> void:
 		var mm := event as InputEventMouseMotion
 		if _placing_buoys:
 			_placing_cursor_world = _clamp_buoy_world_pos(_screen_to_world(mm.position))
-		if _rmb_down:
-			if not _rmb_dragged and mm.position.distance_to(_rmb_press_pos) >= 6.0:
-				_rmb_dragged = true
-			if _rmb_dragged:
-				cam_center -= mm.relative / maxf(0.05, cam_zoom)
-				queue_redraw()
-				accept_event()
-				return
+		if _both_cam_pan or ((mm.button_mask & MOUSE_BUTTON_MASK_LEFT) != 0 and (mm.button_mask & MOUSE_BUTTON_MASK_RIGHT) != 0):
+			_both_cam_pan = true
+			_rmb_down = false
+			dragging = false
+			cam_center -= mm.relative / maxf(0.05, cam_zoom)
+			queue_redraw()
+			accept_event()
+			return
 		if dragging:
 			cam_center -= mm.relative / maxf(0.05, cam_zoom)
 			queue_redraw()

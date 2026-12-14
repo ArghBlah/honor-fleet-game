@@ -22,6 +22,7 @@ const MissileTypesType = preload("res://scripts/combat/missile_types.gd")
 const SensorNetSystemType = preload("res://scripts/strategic/sensor_net_system.gd")
 const FogOfWarType = preload("res://scripts/strategic/fog_of_war.gd")
 const InSystemMovementType = preload("res://scripts/strategic/in_system_movement.gd")
+const TradeLanesType = preload("res://scripts/strategic/trade_lanes.gd")
 
 const SAVE_PATH := "user://strategic_campaign.json"
 const START_YEAR := 1905
@@ -187,6 +188,7 @@ var next_convoy_id := 1
 var next_civ_id := 1
 var systems: Dictionary = {}       # sys_id -> Dictionary
 var hyper_lanes: Array = []        # [{"a": sys_id, "b": sys_id, "wormhole": bool, "dist": float}]
+var trade_lanes: Dictionary = {}   # Build 135: "a|b" -> staged trade lane metrics
 var empires: Dictionary = {}       # faction_id -> Dictionary
 var fleets: Dictionary = {}        # fleet_id -> Dictionary
 var diplomacy: Dictionary = {}     # "f1|f2" -> "peace" | "war" | "truce"
@@ -356,6 +358,7 @@ func new_campaign(chosen_faction: String = "manticore", seed_val: int = 0) -> vo
 	next_inbox_id = 1
 	systems.clear()
 	hyper_lanes.clear()
+	trade_lanes.clear()
 	_adj_cache.clear()
 	empires.clear()
 	fleets.clear()
@@ -413,6 +416,7 @@ func _init_slice2_systems() -> void:
 			BuLogType.ensure_ship_ordnance(self, sh_d, flt_fac)
 	BuShipsType.cleanup_orphaned_jobs(self)
 	FrontierOpsType.init_frontier(self)
+	TradeLanesType.init_lanes(self)
 	if civilian_ships.is_empty():
 		CivilianTrafficType.init_traffic(self)
 	DiplomacySystemType.init_diplomacy(self)
@@ -1015,6 +1019,8 @@ func _ai_pick_next_move(flt: Dictionary) -> void:
 			# Pirates avoid fortified major shipyards, preferring frontier, Silesia, and border trade systems
 			if not bool(ts["shipyard"]):
 				candidates.append(tid)
+				if int(TradeLanesType.system_trade_bonus(self, tid, "").get("best_stage", 0)) >= 2:
+					candidates.append(tid)
 		else:
 			if towner == fid or towner == "" or is_hostile(fid, towner):
 				candidates.append(tid)
@@ -1052,6 +1058,7 @@ func _run_monthly_tick() -> void:
 	BuShipsType.monthly_ai_production(self)
 	FrontierOpsType.monthly_tick(self)
 	CivilianTrafficType.monthly_replenish(self)
+	TradeLanesType.monthly_tick(self)
 	LogisticsConvoysType.monthly_ai_convoys(self)
 	DiplomacySystemType.monthly_tick(self)
 	PoliticsSystemType.monthly_tick(self)
@@ -1790,6 +1797,7 @@ func to_dict() -> Dictionary:
 		"next_inbox_id": next_inbox_id,
 		"systems": sys_out,
 		"hyper_lanes": hyper_lanes,
+		"trade_lanes": trade_lanes.duplicate(true),
 		"empires": empires,
 		"fleets": flt_out,
 		"diplomacy": diplomacy,
@@ -1855,6 +1863,8 @@ func from_dict(d: Dictionary) -> bool:
 	var raw_lanes = d.get("hyper_lanes", [])
 	hyper_lanes = (raw_lanes as Array).duplicate(true) if typeof(raw_lanes) == TYPE_ARRAY else []
 	_rebuild_adj_cache()
+	var raw_tl = d.get("trade_lanes", {})
+	trade_lanes = TradeLanesType.sanitize_dict(self, raw_tl as Dictionary) if typeof(raw_tl) == TYPE_DICTIONARY else {}
 	var raw_emp = d.get("empires", {})
 	empires = (raw_emp as Dictionary).duplicate(true) if typeof(raw_emp) == TYPE_DICTIONARY else {}
 	for fid_def in FACTION_DEFS.keys():

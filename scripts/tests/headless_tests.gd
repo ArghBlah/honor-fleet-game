@@ -166,6 +166,8 @@ func _initialize() -> void:
 	_test_build_129_fog_of_war_and_in_system()
 	_test_build_130_orrery_recon_tenders_and_pan()
 	_test_build_131_tactical_and_couriers()
+	_test_build_132_tactical_cic_and_camera()
+	_test_build_133_tactical_plot_tank_hud()
 	print("Headless tests: %d passed, %d failed." % [passes, failures])
 	quit(1 if failures > 0 else 0)
 
@@ -3681,6 +3683,88 @@ func _test_build_131_tactical_and_couriers() -> void:
 	st.convoys.erase(cid)
 	_check(st.convoys.size() >= cnt_pre,
 		"Build 131 Couriers: arriving dispatch boat triggers automatic BuLog replenishment convoy loading")
+
+
+func _test_build_132_tactical_cic_and_camera() -> void:
+	# 1. ShipCard CIC tabs & Wedge/Sidewall schematic data contract
+	var ShipCardScript = load("res://scripts/ui/ship_card.gd")
+	var card: Control = ShipCardScript.new()
+	_check(card.active_tab == "status",
+		"Build 132 ShipCard: defaults to STATUS tab")
+	card.set_tab("weapons")
+	_check(card.active_tab == "weapons",
+		"Build 132 ShipCard: switches cleanly to WEAPONS tab")
+	card.set_tab("crew")
+	_check(card.active_tab == "crew",
+		"Build 132 ShipCard: switches cleanly to CREW tab")
+	card.set_tab("invalid_tab")
+	_check(card.active_tab == "crew",
+		"Build 132 ShipCard: ignores unknown tab IDs")
+	card.set_tab("status")
+	card.set_data({
+		"name": "HMS Fearless", "alive": true, "side": "friendly", "intel": "full",
+		"hull": 80, "hull_max": 100, "magazine": 120, "magazine_max": 160, "cm": 60, "cm_max": 80,
+		"sidewalls": {"port": 2, "starboard": 1, "forward": 1, "aft": 1, "port_frac": 1.0, "stbd_frac": 0.5, "down": false, "bubble": false},
+		"wedge_side": "port", "wedge_rolling": false, "wedge_target": "",
+	})
+	_check(card.custom_minimum_size.y >= 400.0 and card.has_method("refresh_cic_theme"),
+		"Build 132 ShipCard: accepts Wedge/Sidewall schematic snapshot and supports CicTheme refresh")
+	card.free()
+
+	# 2. FleetRoster & FloatingPanel CicTheme integration
+	var FleetRosterScript = load("res://scripts/ui/fleet_roster.gd")
+	var roster: Control = FleetRosterScript.new()
+	_check(roster.has_method("refresh_cic_theme"),
+		"Build 132 FleetRoster: exposes refresh_cic_theme() for live palette switching")
+	roster.free()
+	var FloatingPanelScript = load("res://scripts/ui/floating_panel.gd")
+	var fp: Control = FloatingPanelScript.new()
+	_check(fp.has_method("refresh_cic_theme"),
+		"Build 132 FloatingPanel: exposes refresh_cic_theme() for Milspec corner bracket palette sync")
+	fp.free()
+
+	# 3. Tactical speed choices & 0.5x label formatting
+	var PlaytestScript = load("res://scripts/playtest.gd")
+	var sp_choices: Array = PlaytestScript.SPEED_CHOICES
+	_check(sp_choices.has(0.5) and sp_choices.has(1.0) and sp_choices.has(2.0) and sp_choices.has(4.0) and sp_choices.has(8.0),
+		"Build 132 Speed: SPEED_CHOICES includes 0.5x slow-mo through 8x")
+	_check(PlaytestScript.speed_label(0.5) == "0.5x" and PlaytestScript.speed_label(1.0) == "1x" and PlaytestScript.speed_label(8.0) == "8x",
+		"Build 132 Speed: speed_label formats fractional 0.5x and integer multipliers cleanly")
+
+
+func _test_build_133_tactical_plot_tank_hud() -> void:
+	# 1. TacticalHeaderBar MET formatting & CicTheme support
+	var HeaderScript = load("res://scripts/ui/tactical_header_bar.gd")
+	_check(HeaderScript.format_met(0.0) == "MET 00:00.0" and HeaderScript.format_met(65.5) == "MET 01:05.5",
+		"Build 133 TacticalHeaderBar: formats MET MM:SS.s clock accurately")
+	var hdr: Control = HeaderScript.new()
+	_check(hdr.has_method("update_state") and hdr.has_method("refresh_cic_theme"),
+		"Build 133 TacticalHeaderBar: exposes update_state() and refresh_cic_theme()")
+	hdr.call("update_state", {"state": "plan", "cycle": 4, "met": 40.0, "f_alive": 4, "f_total": 4, "e_alive": 3, "e_total": 3, "incoming": 1, "pods": 6})
+	hdr.free()
+
+	# 2. TimelineStrip, ReadoutStrip, CommsLogPanel, SalvoCard CicTheme & compact ticker
+	var TimelineScript = load("res://scripts/ui/timeline_strip.gd")
+	var tl: Control = TimelineScript.new()
+	_check(tl.has_method("refresh_cic_theme"),
+		"Build 133 TimelineStrip: exposes refresh_cic_theme() for bottom-center Flag Bridge Console")
+	tl.free()
+	var ReadoutScript = load("res://scripts/ui/readout_strip.gd")
+	var rs: Control = ReadoutScript.new()
+	_check(rs.has_method("refresh_cic_theme") and bool(rs.center_aligned),
+		"Build 133 ReadoutStrip: centered CIC Target Telemetry Pill with refresh_cic_theme()")
+	rs.free()
+	var CommsScript = load("res://scripts/ui/comms_log_panel.gd")
+	var cp: Control = CommsScript.new()
+	_check(bool(cp.compact_mode) and cp.has_method("set_compact_mode") and cp.has_method("refresh_cic_theme"),
+		"Build 133 CommsLogPanel: defaults to 3-line fade ticker with expand toggle and CicTheme")
+	cp.free()
+	var SalvoScript = load("res://scripts/ui/salvo_card.gd")
+	var sc: Control = SalvoScript.new()
+	_check(sc.has_method("refresh_cic_theme"),
+		"Build 133 SalvoCard: exposes refresh_cic_theme() for unified right inspector")
+	sc.free()
+
 
 
 

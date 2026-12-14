@@ -1,97 +1,110 @@
-# Build 124: Compact Scrolling Tactical Bridge Comms Log Panel.
-# Displays live ship radio chatter inside a collapsible FloatingPanel with All / Alerts filters,
-# severity color-coding, BBCode-safe procedural rendering, and clickable ship names that focus the camera.
+# Build 124 / Build 133: Compact 3-Line Fade Bridge Comms Ticker + Expandable Full Radio Log.
+# Starts as a sleek 3-line fade-out ticker at bottom-left; clicking Expand (or the ticker) opens
+# the full All / Alerts scrollable history with CicTheme styling and clickable ship names.
 class_name CommsLogPanel
 extends VBoxContainer
 
 const BridgeChatterType = preload("res://scripts/combat/bridge_chatter.gd")
+const CicThemeType = preload("res://scripts/ui/cic_theme.gd")
 
 signal ship_clicked(ship_id: String)
+signal compact_toggled(is_compact: bool)
 
-const COL_TIME := Color(0.54, 0.64, 0.74)
-const COL_STATION := Color(0.68, 0.78, 0.88)
-const COL_SHIP := Color(0.45, 0.90, 1.0)
-const COL_CRITICAL := Color(1.0, 0.38, 0.34)
-const COL_WARNING := Color(1.0, 0.78, 0.28)
-const COL_COMBAT := Color(0.72, 0.94, 1.0)
-const COL_ORDER := Color(0.64, 0.92, 0.72)
+const TICKER_MAX_LINES := 3
+const TICKER_ALPHAS := [0.46, 0.74, 1.0]
 
 var alerts_only := false
+var compact_mode := true
+var _bar: HBoxContainer
 var _all_btn: Button
 var _alerts_btn: Button
 var _clear_btn: Button
+var _mode_btn: Button
 var _count_lbl: Label
 var _feed: RichTextLabel
 var _cached_entries: Array = []
 
 
 func _init() -> void:
-	custom_minimum_size = Vector2(300.0, 156.0)
+	custom_minimum_size = Vector2(300.0, 74.0)
 	size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	size_flags_vertical = Control.SIZE_EXPAND_FILL
-	add_theme_constant_override("separation", 4)
+	add_theme_constant_override("separation", 3)
 
 
 func _ready() -> void:
 	_build_ui()
+	refresh_cic_theme()
 
 
 func _build_ui() -> void:
-	var bar := HBoxContainer.new()
-	bar.add_theme_constant_override("separation", 4)
-	add_child(bar)
+	_bar = HBoxContainer.new()
+	_bar.add_theme_constant_override("separation", 4)
+	add_child(_bar)
 
 	_all_btn = Button.new()
 	_all_btn.text = "All"
 	_all_btn.toggle_mode = true
 	_all_btn.button_pressed = true
-	_all_btn.add_theme_font_size_override("font_size", 11)
+	_all_btn.focus_mode = Control.FOCUS_NONE
+	_all_btn.add_theme_font_size_override("font_size", 10)
 	_all_btn.tooltip_text = "Show all bridge chatter (orders, contacts, salvos, and alerts)."
 	_all_btn.pressed.connect(func() -> void:
 		alerts_only = false
 		_sync_filter_buttons()
 		rebuild(_cached_entries)
 	)
-	bar.add_child(_all_btn)
+	_bar.add_child(_all_btn)
 
 	_alerts_btn = Button.new()
 	_alerts_btn.text = "Alerts"
 	_alerts_btn.toggle_mode = true
 	_alerts_btn.button_pressed = false
-	_alerts_btn.add_theme_font_size_override("font_size", 11)
+	_alerts_btn.focus_mode = Control.FOCUS_NONE
+	_alerts_btn.add_theme_font_size_override("font_size", 10)
 	_alerts_btn.tooltip_text = "Show only warnings and critical alerts (incoming salvos, damage, abandon ship)."
 	_alerts_btn.pressed.connect(func() -> void:
 		alerts_only = true
 		_sync_filter_buttons()
 		rebuild(_cached_entries)
 	)
-	bar.add_child(_alerts_btn)
+	_bar.add_child(_alerts_btn)
 
 	_count_lbl = Label.new()
 	_count_lbl.text = "0 msgs"
-	_count_lbl.add_theme_font_size_override("font_size", 11)
-	_count_lbl.add_theme_color_override("font_color", COL_TIME)
+	_count_lbl.add_theme_font_size_override("font_size", 10)
 	_count_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_count_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	bar.add_child(_count_lbl)
+	_bar.add_child(_count_lbl)
 
 	_clear_btn = Button.new()
 	_clear_btn.text = "Clear"
-	_clear_btn.add_theme_font_size_override("font_size", 11)
+	_clear_btn.focus_mode = Control.FOCUS_NONE
+	_clear_btn.add_theme_font_size_override("font_size", 10)
 	_clear_btn.tooltip_text = "Clear visible comms display."
 	_clear_btn.pressed.connect(func() -> void:
 		_cached_entries = []
 		rebuild([])
 	)
-	bar.add_child(_clear_btn)
+	_bar.add_child(_clear_btn)
+
+	_mode_btn = Button.new()
+	_mode_btn.text = "▲ Log"
+	_mode_btn.focus_mode = Control.FOCUS_NONE
+	_mode_btn.add_theme_font_size_override("font_size", 10)
+	_mode_btn.tooltip_text = "Expand full Bridge Comms history or collapse to 3-line fade ticker."
+	_mode_btn.pressed.connect(func() -> void:
+		set_compact_mode(not compact_mode)
+	)
+	_bar.add_child(_mode_btn)
 
 	_feed = RichTextLabel.new()
 	_feed.bbcode_enabled = false
-	_feed.scroll_active = true
+	_feed.scroll_active = not compact_mode
 	_feed.scroll_following = true
 	_feed.fit_content = false
 	_feed.selection_enabled = false
-	_feed.custom_minimum_size = Vector2(280.0, 124.0)
+	_feed.custom_minimum_size = Vector2(280.0, 48.0 if compact_mode else 128.0)
 	_feed.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_feed.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_feed.add_theme_font_size_override("normal_font_size", 11)
@@ -101,7 +114,49 @@ func _build_ui() -> void:
 	add_child(_feed)
 
 	_sync_filter_buttons()
+	_apply_mode_ui()
 	_render_empty_hint()
+
+
+func set_compact_mode(on: bool) -> void:
+	compact_mode = on
+	_apply_mode_ui()
+	rebuild(_cached_entries)
+	compact_toggled.emit(compact_mode)
+
+
+func _apply_mode_ui() -> void:
+	if _mode_btn != null:
+		_mode_btn.text = "▲ Log" if compact_mode else "▼ Ticker"
+	if _all_btn != null:
+		_all_btn.visible = not compact_mode
+	if _alerts_btn != null:
+		_alerts_btn.visible = not compact_mode
+	if _clear_btn != null:
+		_clear_btn.visible = not compact_mode
+	custom_minimum_size = Vector2(300.0, 72.0 if compact_mode else 160.0)
+	if _feed != null:
+		_feed.scroll_active = not compact_mode
+		_feed.custom_minimum_size = Vector2(280.0, 46.0 if compact_mode else 128.0)
+
+
+func refresh_cic_theme() -> void:
+	var pal: Dictionary = CicThemeType.palette_def()
+	var btn_sb: StyleBoxFlat = CicThemeType.make_button_style("normal")
+	var btn_hov: StyleBoxFlat = CicThemeType.make_button_style("hover")
+	var btn_prs: StyleBoxFlat = CicThemeType.make_button_style("pressed")
+	var c_text: Color = pal.get("text_main", Color(0.92, 0.96, 1.0))
+	var c_muted: Color = pal.get("text_muted", Color(0.58, 0.72, 0.84))
+	for b in [_all_btn, _alerts_btn, _clear_btn, _mode_btn]:
+		if b == null:
+			continue
+		b.add_theme_stylebox_override("normal", btn_sb)
+		b.add_theme_stylebox_override("hover", btn_hov)
+		b.add_theme_stylebox_override("pressed", btn_prs)
+		b.add_theme_color_override("font_color", c_text)
+	if _count_lbl != null:
+		_count_lbl.add_theme_color_override("font_color", c_muted)
+	rebuild(_cached_entries)
 
 
 func _sync_filter_buttons() -> void:
@@ -117,16 +172,16 @@ func _on_meta_clicked(meta: Variant) -> void:
 		ship_clicked.emit(sid)
 
 
-static func _severity_color(sev: String) -> Color:
+static func _severity_color(sev: String, pal: Dictionary) -> Color:
 	match sev:
 		"critical":
-			return COL_CRITICAL
+			return pal.get("alert", Color(1.0, 0.38, 0.34))
 		"warning":
-			return COL_WARNING
+			return pal.get("accent_secondary", Color(1.0, 0.78, 0.28))
 		"combat":
-			return COL_COMBAT
+			return pal.get("accent_primary", Color(0.72, 0.94, 1.0))
 		_:
-			return COL_ORDER
+			return pal.get("good", Color(0.64, 0.92, 0.72))
 
 
 static func _fmt_time(t_s: float) -> String:
@@ -139,43 +194,57 @@ static func _fmt_time(t_s: float) -> String:
 func _render_empty_hint() -> void:
 	if _feed == null:
 		return
+	var pal: Dictionary = CicThemeType.palette_def()
+	var c_muted: Color = pal.get("text_muted", Color(0.54, 0.64, 0.74))
 	_feed.clear()
-	_feed.push_color(COL_TIME)
-	_feed.add_text("CIC tactical net open. Ships will report contacts, salvos, damage, and orders here. Click any ship name to focus.")
+	_feed.push_color(c_muted)
+	if compact_mode:
+		_feed.add_text("CIC tactical net open — waiting for bridge reports...")
+	else:
+		_feed.add_text("CIC tactical net open. Ships will report contacts, salvos, damage, and orders here. Click any ship name to focus.")
 	_feed.pop()
 
 
-func _append_entry_to_feed(e: Dictionary) -> void:
+func _with_alpha(col: Color, alpha: float) -> Color:
+	return Color(col.r, col.g, col.b, col.a * alpha)
+
+
+func _append_entry_to_feed(e: Dictionary, alpha: float = 1.0) -> void:
 	if _feed == null:
 		return
+	var pal: Dictionary = CicThemeType.palette_def()
+	var c_time: Color = _with_alpha(pal.get("text_muted", Color(0.54, 0.64, 0.74)), alpha)
+	var c_station: Color = _with_alpha(pal.get("text_dim", Color(0.68, 0.78, 0.88)), alpha)
+	var c_ship: Color = _with_alpha(pal.get("accent_primary", Color(0.45, 0.90, 1.0)), alpha)
+	var c_crit: Color = _with_alpha(pal.get("alert", Color(1.0, 0.38, 0.34)), alpha)
 	var sev := str(e.get("severity", "order"))
-	var sev_col := _severity_color(sev)
+	var sev_col := _with_alpha(_severity_color(sev, pal), alpha)
 	var sid := str(e.get("ship_id", ""))
 	var sname := BridgeChatterType.sanitize_text(str(e.get("ship_name", "Ship")))
 	var station := BridgeChatterType.sanitize_text(str(e.get("station", "CO")))
 	var msg := BridgeChatterType.sanitize_text(str(e.get("full_text", "")))
 	var t_str := _fmt_time(float(e.get("time", 0.0)))
 
-	_feed.push_color(COL_TIME)
+	_feed.push_color(c_time)
 	_feed.add_text("[%s] " % t_str)
 	_feed.pop()
 
 	if sid != "":
 		_feed.push_meta(sid)
 		_feed.push_bold()
-		_feed.push_color(COL_CRITICAL if sev == "critical" else COL_SHIP)
+		_feed.push_color(c_crit if sev == "critical" else c_ship)
 		_feed.add_text(sname)
 		_feed.pop()
 		_feed.pop()
 		_feed.pop()
 	else:
 		_feed.push_bold()
-		_feed.push_color(COL_SHIP)
+		_feed.push_color(c_ship)
 		_feed.add_text(sname)
 		_feed.pop()
 		_feed.pop()
 
-	_feed.push_color(COL_STATION)
+	_feed.push_color(c_station)
 	_feed.add_text(" (%s): " % station)
 	_feed.pop()
 
@@ -192,6 +261,9 @@ func append_entry(e: Dictionary) -> void:
 		_cached_entries.remove_at(0)
 	if _feed == null:
 		return
+	if compact_mode:
+		rebuild(_cached_entries)
+		return
 	if alerts_only:
 		var sev := str(e.get("severity", "order"))
 		if sev != "warning" and sev != "critical":
@@ -199,9 +271,9 @@ func append_entry(e: Dictionary) -> void:
 			return
 	if _cached_entries.size() == 1:
 		_feed.clear()
-	elif _feed.get_parsed_text().begins_with("CIC tactical net open."):
+	elif _feed.get_parsed_text().begins_with("CIC tactical net open"):
 		_feed.clear()
-	_append_entry_to_feed(e)
+	_append_entry_to_feed(e, 1.0)
 	_update_count_label()
 
 
@@ -210,17 +282,29 @@ func rebuild(entries: Array) -> void:
 	if _feed == null:
 		return
 	_feed.clear()
-	var shown := 0
+	var filtered: Array = []
 	for item in _cached_entries:
 		var e: Dictionary = item
-		if alerts_only:
+		if alerts_only and not compact_mode:
 			var sev := str(e.get("severity", "order"))
 			if sev != "warning" and sev != "critical":
 				continue
-		_append_entry_to_feed(e)
-		shown += 1
-	if shown == 0:
+		filtered.append(e)
+
+	if filtered.is_empty():
 		_render_empty_hint()
+		_update_count_label()
+		return
+
+	if compact_mode:
+		var start_idx := maxi(0, filtered.size() - TICKER_MAX_LINES)
+		var count_shown := filtered.size() - start_idx
+		for i in range(count_shown):
+			var alpha_idx := clampi(TICKER_MAX_LINES - count_shown + i, 0, TICKER_ALPHAS.size() - 1)
+			_append_entry_to_feed(filtered[start_idx + i], float(TICKER_ALPHAS[alpha_idx]))
+	else:
+		for e_item in filtered:
+			_append_entry_to_feed(e_item, 1.0)
 	_update_count_label()
 
 
@@ -228,7 +312,7 @@ func _update_count_label() -> void:
 	if _count_lbl == null:
 		return
 	var total := _cached_entries.size()
-	if alerts_only:
+	if alerts_only and not compact_mode:
 		var alert_cnt := 0
 		for item in _cached_entries:
 			var sev := str((item as Dictionary).get("severity", "order"))

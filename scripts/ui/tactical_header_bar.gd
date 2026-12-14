@@ -1,0 +1,203 @@
+# Build 133: Unified 30px Tactical Battle Map Top CIC Header Bar ("Flag Bridge Plot Tank").
+# Matches the 4X Strategic Top Ribbon: live phase badge, MET clock, RMN vs PRN force tally,
+# incoming salvo & armed cold pod badges, and clickable [V] View, [R] Arcs, [H] Clear, and Menu toggles.
+class_name TacticalHeaderBar
+extends PanelContainer
+
+const CicThemeType = preload("res://scripts/ui/cic_theme.gd")
+
+signal cycle_view_pressed()
+signal toggle_arcs_pressed()
+signal toggle_clear_view_pressed()
+signal menu_pressed()
+
+var _phase_lbl: Label
+var _met_lbl: Label
+var _tally_lbl: Label
+var _incoming_lbl: Label
+var _pods_lbl: Label
+var _view_btn: Button
+var _arcs_btn: Button
+var _clear_btn: Button
+var _menu_btn: Button
+var _last_snapshot: Dictionary = {}
+
+
+func _init() -> void:
+	custom_minimum_size = Vector2(0.0, 30.0)
+	mouse_filter = Control.MOUSE_FILTER_STOP
+	_build_ui()
+	refresh_cic_theme()
+
+
+func _build_ui() -> void:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	add_child(row)
+
+	_phase_lbl = Label.new()
+	_phase_lbl.text = "[● PLANNING · CYCLE 01]"
+	_phase_lbl.add_theme_font_size_override("font_size", 11)
+	row.add_child(_phase_lbl)
+
+	_met_lbl = Label.new()
+	_met_lbl.text = "MET 00:00.0"
+	_met_lbl.add_theme_font_size_override("font_size", 11)
+	row.add_child(_met_lbl)
+
+	_tally_lbl = Label.new()
+	_tally_lbl.text = "RMN 0/0 vs PRN 0/0"
+	_tally_lbl.add_theme_font_size_override("font_size", 11)
+	row.add_child(_tally_lbl)
+
+	_incoming_lbl = Label.new()
+	_incoming_lbl.text = ""
+	_incoming_lbl.add_theme_font_size_override("font_size", 11)
+	_incoming_lbl.visible = false
+	row.add_child(_incoming_lbl)
+
+	_pods_lbl = Label.new()
+	_pods_lbl.text = ""
+	_pods_lbl.add_theme_font_size_override("font_size", 11)
+	_pods_lbl.visible = false
+	row.add_child(_pods_lbl)
+
+	var spacer := Control.new()
+	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(spacer)
+
+	_view_btn = _make_toggle_btn("[V] CLEAN", "Cycle tactical map overlay preset: Clean / Minimal / Full (hotkey V).")
+	_view_btn.pressed.connect(func() -> void: cycle_view_pressed.emit())
+	row.add_child(_view_btn)
+
+	_arcs_btn = _make_toggle_btn("[R] ARCS", "Toggle firing arcs & range rings overlay (or hold R to peek).")
+	_arcs_btn.toggle_mode = true
+	_arcs_btn.pressed.connect(func() -> void: toggle_arcs_pressed.emit())
+	row.add_child(_arcs_btn)
+
+	_clear_btn = _make_toggle_btn("[H] CLEAR", "Collapse or restore floating HUD panels for an unobstructed plot tank (hotkey H).")
+	_clear_btn.toggle_mode = true
+	_clear_btn.pressed.connect(func() -> void: toggle_clear_view_pressed.emit())
+	row.add_child(_clear_btn)
+
+	_menu_btn = _make_toggle_btn("☰ MENU", "Open Game Menu (ESC).")
+	_menu_btn.pressed.connect(func() -> void: menu_pressed.emit())
+	row.add_child(_menu_btn)
+
+
+func _make_toggle_btn(txt: String, tip: String) -> Button:
+	var b := Button.new()
+	b.text = txt
+	b.tooltip_text = tip
+	b.focus_mode = Control.FOCUS_NONE
+	b.custom_minimum_size = Vector2(0.0, 22.0)
+	b.add_theme_font_size_override("font_size", 10)
+	return b
+
+
+static func format_met(seconds: float) -> String:
+	var s := maxf(0.0, seconds)
+	var mins := int(floor(s / 60.0))
+	var rem := s - float(mins * 60)
+	return "MET %02d:%04.1f" % [mins, rem]
+
+
+func update_state(snap: Dictionary) -> void:
+	_last_snapshot = snap
+	var pal: Dictionary = CicThemeType.palette_def()
+	var c_prim: Color = pal.get("accent_primary", Color(0.28, 0.85, 0.96))
+	var c_sec: Color = pal.get("accent_secondary", Color(1.0, 0.72, 0.2))
+	var c_alert: Color = pal.get("alert", Color(1.0, 0.34, 0.30))
+	var c_good: Color = pal.get("good", Color(0.32, 0.92, 0.56))
+	var c_text: Color = pal.get("text_main", Color(0.92, 0.96, 1.0))
+	var c_muted: Color = pal.get("text_muted", Color(0.58, 0.72, 0.84))
+
+	var phase: String = str(snap.get("state", "plan"))
+	var cycle_num: int = maxi(1, int(snap.get("cycle", 1)))
+	var met_s: float = float(snap.get("met", 0.0))
+	var f_alive: int = int(snap.get("f_alive", 0))
+	var f_total: int = int(snap.get("f_total", 0))
+	var e_alive: int = int(snap.get("e_alive", 0))
+	var e_total: int = int(snap.get("e_total", 0))
+	var f_tag: String = str(snap.get("f_tag", "RMN"))
+	var e_tag: String = str(snap.get("e_tag", "PRN"))
+	var incoming: int = int(snap.get("incoming", 0))
+	var pods: int = int(snap.get("pods", 0))
+	var preset: String = str(snap.get("preset", "clean")).to_upper()
+	var arcs_on: bool = bool(snap.get("arcs_on", false))
+	var clear_on: bool = bool(snap.get("clear_on", false))
+
+	if _phase_lbl != null:
+		match phase:
+			"exec":
+				_phase_lbl.text = "[▶ EXECUTING · CYCLE %02d]" % cycle_num
+				_phase_lbl.add_theme_color_override("font_color", c_sec)
+			"pause":
+				_phase_lbl.text = "[❚❚ PAUSED · CYCLE %02d]" % cycle_num
+				_phase_lbl.add_theme_color_override("font_color", c_sec)
+			"done":
+				_phase_lbl.text = "[✓ ACTION CONCLUDED]"
+				_phase_lbl.add_theme_color_override("font_color", c_good)
+			_:
+				_phase_lbl.text = "[● PLANNING · CYCLE %02d]" % cycle_num
+				_phase_lbl.add_theme_color_override("font_color", c_prim)
+
+	if _met_lbl != null:
+		_met_lbl.text = format_met(met_s)
+		_met_lbl.add_theme_color_override("font_color", c_text)
+
+	if _tally_lbl != null:
+		_tally_lbl.text = "|  %s %d/%d  vs  %s %d/%d" % [f_tag, f_alive, f_total, e_tag, e_alive, e_total]
+		_tally_lbl.add_theme_color_override("font_color", c_muted)
+
+	if _incoming_lbl != null:
+		_incoming_lbl.visible = incoming > 0
+		if incoming > 0:
+			_incoming_lbl.text = "|  ▲ %d INCOMING" % incoming
+			_incoming_lbl.add_theme_color_override("font_color", c_alert)
+
+	if _pods_lbl != null:
+		_pods_lbl.visible = pods > 0
+		if pods > 0:
+			_pods_lbl.text = "|  ◆ %d PODS" % pods
+			_pods_lbl.add_theme_color_override("font_color", c_sec)
+
+	if _view_btn != null:
+		_view_btn.text = "[V] %s" % preset
+	if _arcs_btn != null:
+		_arcs_btn.set_pressed_no_signal(arcs_on)
+		_arcs_btn.add_theme_color_override("font_color", c_sec if arcs_on else c_text)
+	if _clear_btn != null:
+		_clear_btn.set_pressed_no_signal(clear_on)
+		_clear_btn.add_theme_color_override("font_color", c_prim if clear_on else c_text)
+
+
+func refresh_cic_theme() -> void:
+	var pal: Dictionary = CicThemeType.palette_def()
+	var sb := StyleBoxFlat.new()
+	var bg: Color = pal.get("bg_panel", Color(0.04, 0.07, 0.12, 0.94))
+	sb.bg_color = Color(bg.r, bg.g, bg.b, 0.95)
+	sb.border_color = pal.get("border_accent", Color(0.28, 0.85, 0.96, 0.85))
+	sb.border_width_bottom = 1
+	sb.content_margin_left = 10.0
+	sb.content_margin_right = 10.0
+	sb.content_margin_top = 3.0
+	sb.content_margin_bottom = 3.0
+	add_theme_stylebox_override("panel", sb)
+
+	var btn_sb: StyleBoxFlat = CicThemeType.make_button_style("normal")
+	var btn_hov: StyleBoxFlat = CicThemeType.make_button_style("hover")
+	var btn_prs: StyleBoxFlat = CicThemeType.make_button_style("pressed")
+	var c_text: Color = pal.get("text_main", Color(0.92, 0.96, 1.0))
+	for b in [_view_btn, _arcs_btn, _clear_btn, _menu_btn]:
+		if b == null:
+			continue
+		b.add_theme_stylebox_override("normal", btn_sb)
+		b.add_theme_stylebox_override("hover", btn_hov)
+		b.add_theme_stylebox_override("pressed", btn_prs)
+		b.add_theme_color_override("font_color", c_text)
+
+	if not _last_snapshot.is_empty():
+		update_state(_last_snapshot)

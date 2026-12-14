@@ -43,6 +43,8 @@ const MainMenuOverlayType = preload("res://scripts/ui/main_menu_overlay.gd")    
 const GameSettingsType = preload("res://scripts/ui/game_settings.gd")              # Build 110
 const SettingsOverlayType = preload("res://scripts/ui/settings_overlay.gd")        # Build 110
 const PauseMenuOverlayType = preload("res://scripts/ui/pause_menu_overlay.gd")     # Build 123
+const CicThemeType = preload("res://scripts/ui/cic_theme.gd")                      # Build 132
+const TacticalHeaderBarType = preload("res://scripts/ui/tactical_header_bar.gd")   # Build 133
 const StrategicIconsType = preload("res://scripts/strategic/ui/strategic_icons.gd") # Build 123
 const BridgeChatterType = preload("res://scripts/combat/bridge_chatter.gd")         # Build 124
 const CommsLogPanelType = preload("res://scripts/ui/comms_log_panel.gd")            # Build 124
@@ -183,8 +185,13 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "131"
-const SPEED_CHOICES := [1.0, 2.0, 4.0, 8.0]  # Build 93: execution speed multipliers
+const BUILD_LABEL := "135"
+const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
+
+static func speed_label(sp: float) -> String:
+	if absf(sp - roundf(sp)) > 0.01:
+		return "%.1fx" % sp
+	return "%dx" % int(roundf(sp))
 const LINK_MAX_COORD_S := 8.0                # Build 93: light-speed comms limit (80 hexes) to join a linked salvo
 const LINK_RV_LEAD := 12.0                   # Build 93: rendezvous point distance ahead of frontmost ship
 const LINK_RV_RADIUS := 2.5                  # Build 93: arrival radius at rendezvous point
@@ -335,9 +342,12 @@ var deploy_formation_spacing: SpinBox
 var deploy_stakes_option: OptionButton
 var deploy_info: RichTextLabel
 var deploy_go_button: Button
-var sim_speed := 1.0              # Build 93: execution speed multiplier (1x/2x/4x/8x)
+var sim_speed := 1.0              # Build 132: execution speed multiplier (0.5x/1x/2x/4x/8x)
 var auto_slow_enabled := true     # Build 93: drop back to 1x on new enemy ship or close incoming salvo
 var speed_option: OptionButton
+var speed_btns: Dictionary = {}   # Build 132: float speed -> Button
+var roster_drawer_collapsed := false
+var roster_toggle_btn: Button
 var auto_slow_check: CheckBox
 var known_enemy_ships := {}       # Build 93: enemy ship ids already spotted this battle (for Auto 1x)
 var next_link_id := 1             # Build 93: linked salvo rendezvous group id
@@ -366,7 +376,11 @@ var map_preset_btn: Button
 var clear_view_btn: Button
 var map_layer_checks: Dictionary = {}
 var _frame_ship_labels: Array = []
+var tactical_header: Control
+var timeline_holder: PanelContainer
 var timeline_strip: Control
+var helm_bar_panel: PanelContainer
+var arcs_pinned := false
 var new_game_btn: Button
 var place_panel: PanelContainer
 var place_formation_option: OptionButton
@@ -1347,28 +1361,64 @@ func _build_ui() -> void:
 	add_child(panel)
 
 
-	estimate_strip = ReadoutStripType.new()
-	estimate_strip.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	estimate_strip.clip_contents = true
-	panel.add_child(estimate_strip)
+	# Build 133: Unified 30px Top Tactical Header Bar (Flag Bridge Plot Tank).
+	tactical_header = TacticalHeaderBarType.new()
+	tactical_header.anchor_left = 0.0
+	tactical_header.anchor_right = 1.0
+	tactical_header.anchor_top = 0.0
+	tactical_header.anchor_bottom = 0.0
+	tactical_header.offset_left = 0.0
+	tactical_header.offset_right = 0.0
+	tactical_header.offset_top = 0.0
+	tactical_header.offset_bottom = 30.0
+	tactical_header.cycle_view_pressed.connect(_cycle_map_preset)
+	tactical_header.toggle_arcs_pressed.connect(func() -> void:
+		var currently_on: bool = arcs_pinned or (map_overlay != null and map_overlay.layer_enabled("firing_arcs"))
+		var next_on: bool = not currently_on
+		arcs_pinned = next_on
+		if map_overlay != null:
+			map_overlay.set_layer("firing_arcs", next_on)
+			map_overlay.set_layer("range_rings", next_on)
+			_sync_map_overlay_ui()
+		_refresh_tactical_header()
+		queue_redraw()
+	)
+	tactical_header.toggle_clear_view_pressed.connect(_toggle_clear_view)
+	tactical_header.menu_pressed.connect(func() -> void: _open_pause_menu("tactical"))
+	add_child(tactical_header)
 
+	# Build 133: Floating Top-Center Target Telemetry Pill beneath the 30px header.
+	estimate_strip = ReadoutStripType.new()
+	estimate_strip.anchor_left = 0.0
+	estimate_strip.anchor_right = 1.0
+	estimate_strip.anchor_top = 0.0
+	estimate_strip.anchor_bottom = 0.0
+	estimate_strip.offset_left = 220.0
+	estimate_strip.offset_right = -220.0
+	estimate_strip.offset_top = 34.0
+	estimate_strip.offset_bottom = 70.0
+	estimate_strip.clip_contents = true
+	add_child(estimate_strip)
+
+	# Build 134: Centered, balanced 3-tier CIC Flag Bridge Bottom Console (zero dead space).
 	var row := HFlowContainer.new()
-	row.add_theme_constant_override("h_separation", 6)
+	row.alignment = FlowContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("h_separation", 8)
 	row.add_theme_constant_override("v_separation", 4)
 	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	panel.add_child(row)
-	# Build 67/119: command bar split into labelled compartments; HFlowContainer wraps cleanly at 130%-145% scale.
 	var weapons := _compartment(row, "WEAPONS", CMD_WEAPONS_COL)
 	var sensors := _compartment(row, "SENSORS", CMD_SENSORS_COL)
-	var turn_box := _compartment(row, "TURN", CMD_TURN_COL)
+	# turn_left & turn_right flank TimelineStrip on the unified bottom-center WEGO Execution Deck.
+	var turn_left := HBoxContainer.new()
+	turn_left.add_theme_constant_override("separation", 6)
+	var turn_right := HBoxContainer.new()
+	turn_right.add_theme_constant_override("separation", 6)
 	var line2 := HFlowContainer.new()
-	line2.add_theme_constant_override("h_separation", 6)
-	line2.add_theme_constant_override("v_separation", 4)
-	line2.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	line2.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var groups_box := _compartment(line2, "GROUPS", CMD_GROUPS_COL)
-	groups_box.add_theme_constant_override("separation", 3)
+	line2.visible = false
+	var groups_box := HBoxContainer.new()
+	groups_box.add_theme_constant_override("separation", 2)
 	var ship_box := _compartment(line2, "SHIP", CMD_SHIP_COL)
 	var form_box := _compartment(line2, "FORMATION", CMD_FORM_COL)
 	# Build 119: compact 3-tab WEAPONS OPTIONS drawer (max ~700px wide, zero horizontal overflow).
@@ -1956,29 +2006,39 @@ func _build_ui() -> void:
 
 	resume_btn = Button.new()
 	resume_btn.text = "Resume"
+	resume_btn.custom_minimum_size = Vector2(76.0, 34.0)
 	_style_cmd(resume_btn, "resume", CMD_TURN_COL)
 	resume_btn.tooltip_text = "Carry on with the cycle after a pause for an incoming salvo."
 	resume_btn.disabled = true
 	resume_btn.pressed.connect(_on_resume)
-	turn_box.add_child(resume_btn)
+	turn_left.add_child(resume_btn)
 
 	commit_btn = Button.new()
 	commit_btn.text = "Commit 10 s"
+	commit_btn.custom_minimum_size = Vector2(118.0, 34.0)
 	_style_cmd(commit_btn, "commit", CMD_TURN_COL)
 	commit_btn.tooltip_text = "Run the next 10 s with the orders you have set. Amber buttons are what happens at the commit."
 	commit_btn.pressed.connect(_on_commit)
-	turn_box.add_child(commit_btn)
-	speed_option = OptionButton.new()
-	for sp in SPEED_CHOICES:
-		speed_option.add_item("%dx" % int(sp))
-	_style_option(speed_option, CMD_TURN_COL)
-	speed_option.tooltip_text = "Execution speed multiplier (1x / 2x / 4x / 8x) during committed cycles. Same 0.05 s physics step. Hotkeys: [ and ]."
-	speed_option.item_selected.connect(func(idx: int) -> void:
-		if idx >= 0 and idx < SPEED_CHOICES.size():
-			sim_speed = float(SPEED_CHOICES[idx])
-			_log("[color=#9fd8ff]Game speed set to %dx.[/color]" % int(sim_speed))
-	)
-	turn_box.add_child(speed_option)
+	turn_left.add_child(commit_btn)
+	# Build 132/134: Instant 1-click CIC speed toggle buttons (0.5x / 1x / 2x / 4x / 8x) flanking right of TimelineStrip.
+	var speed_row := HBoxContainer.new()
+	speed_row.add_theme_constant_override("separation", 2)
+	speed_btns.clear()
+	for sp_raw in SPEED_CHOICES:
+		var sp := float(sp_raw)
+		var sb_btn := Button.new()
+		sb_btn.text = speed_label(sp)
+		sb_btn.focus_mode = Control.FOCUS_NONE
+		sb_btn.custom_minimum_size = Vector2(34.0, 28.0)
+		sb_btn.add_theme_font_size_override("font_size", 11)
+		sb_btn.tooltip_text = "Set execution speed to %s (hotkeys: [ and ])." % speed_label(sp)
+		sb_btn.pressed.connect(func() -> void:
+			_set_sim_speed(sp, "CIC toggle")
+		)
+		speed_row.add_child(sb_btn)
+		speed_btns[sp] = sb_btn
+	turn_right.add_child(speed_row)
+	_sync_speed_buttons()
 	auto_slow_check = CheckBox.new()
 	auto_slow_check.text = "Auto 1x"
 	auto_slow_check.button_pressed = auto_slow_enabled
@@ -1987,8 +2047,8 @@ func _build_ui() -> void:
 		auto_slow_enabled = on
 	)
 	_style_check(auto_slow_check, "commit", CMD_TURN_COL)
-	turn_box.add_child(auto_slow_check)
-	turn_box.add_child(campaign_btn)
+	turn_right.add_child(auto_slow_check)
+	turn_right.add_child(campaign_btn)
 
 	new_game_btn = Button.new()
 	new_game_btn.text = "New game..."
@@ -2116,17 +2176,24 @@ func _build_ui() -> void:
 	sr_btns.add_child(sr_review)
 
 	var row3 := HFlowContainer.new()
-	row3.add_theme_constant_override("h_separation", 8)
+	row3.alignment = FlowContainer.ALIGNMENT_CENTER
+	row3.add_theme_constant_override("h_separation", 10)
 	row3.add_theme_constant_override("v_separation", 4)
 	row3.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var grp_lbl := Label.new()
+	grp_lbl.text = "GRP"
+	grp_lbl.add_theme_font_size_override("font_size", 10)
+	grp_lbl.add_theme_color_override("font_color", Color(CMD_GROUPS_COL, 0.85))
+	groups_box.add_child(grp_lbl)
 	var groups_row := groups_box
 	for n in range(1, 10):
-		# Each group is a chip with its small lead button tucked against it.
 		var pair := HBoxContainer.new()
 		pair.add_theme_constant_override("separation", 0)
 		var chip := Button.new()
 		chip.text = str(n)
-		chip.custom_minimum_size = Vector2(22, 0)
+		chip.focus_mode = Control.FOCUS_NONE
+		chip.custom_minimum_size = Vector2(24, 0)
+		chip.add_theme_font_size_override("font_size", 11)
 		chip.tooltip_text = "Tactical Fleet / Control Group %d. Cmd/Ctrl+%d assigns selection, %d recalls fleet (double-tap focuses), Alt+%d or right-click disbands." % [n, n, n, n]
 		chip.pressed.connect(_recall_group.bind(n))
 		chip.gui_input.connect(_on_chip_input.bind(n))
@@ -2134,8 +2201,9 @@ func _build_ui() -> void:
 		group_chips.append(chip)
 		var lead_btn := Button.new()
 		lead_btn.text = "L"
+		lead_btn.focus_mode = Control.FOCUS_NONE
 		lead_btn.custom_minimum_size = Vector2(18, 0)
-		lead_btn.add_theme_font_size_override("font_size", 11)
+		lead_btn.add_theme_font_size_override("font_size", 10)
 		lead_btn.tooltip_text = "Make the selected ship the lead of control group %d. Recalling the group selects its lead." % n
 		lead_btn.pressed.connect(_set_group_lead.bind(n))
 		pair.add_child(lead_btn)
@@ -2143,6 +2211,7 @@ func _build_ui() -> void:
 	panel.add_child(line2)
 	var row3_panel := _section_panel(row3, Color(0.05, 0.08, 0.12, 0.92))
 	row3_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	helm_bar_panel = row3_panel
 	panel.add_child(row3_panel)
 	# Build 77: wedge, CM posture, alert, formation, spacing, broadside and silent running moved to
 	# the ship menu (right-click one of your ships). The controls stay, hidden, holding the choices.
@@ -2261,21 +2330,16 @@ func _build_ui() -> void:
 	start_btn.pressed.connect(_on_start_battle_pressed)
 	place_row.add_child(start_btn)
 	add_child(place_panel)
+	# Build 133: TimelineStrip is docked bottom-center below the Command Rail inside cmd_panel.
 	timeline_strip = TimelineStripType.new()
-	timeline_strip.anchor_left = 0.5
-	timeline_strip.anchor_right = 0.5
-	timeline_strip.offset_left = -260.0
-	timeline_strip.offset_right = 260.0
-	timeline_strip.offset_top = 10.0
-	timeline_strip.offset_bottom = 80.0
+	timeline_strip.custom_minimum_size = Vector2(540.0, 62.0)
 	timeline_strip.scrubbed.connect(_on_timeline_scrubbed)
-	add_child(timeline_strip)
 	ship_card = ShipCardType.new()
 	ship_card.custom_minimum_size = Vector2(340.0, 560.0)
 	ship_card.visible = false
 	add_child(ship_card)
 	salvo_card = SalvoCardType.new()
-	salvo_card.custom_minimum_size = Vector2(340.0, 470.0)
+	salvo_card.custom_minimum_size = Vector2(340.0, 420.0)
 	salvo_card.visible = false
 	add_child(salvo_card)
 	_build_panel_frames()
@@ -2320,24 +2384,34 @@ func _build_ui() -> void:
 	cm_launch_grp.add_child(cm_btn)
 	row2.add_child(cm_launch_grp)
 
+	# Build 134: Compact Groups + Replay trigger live cleanly on Tier 2 (row3); full Replay transport only opens in replay_mode.
+	row3.add_child(groups_box)
+	var replay_compact := HBoxContainer.new()
+	replay_compact.add_theme_constant_override("separation", 4)
+	replay_review_btn = Button.new()
+	replay_review_btn.text = "Replay"
+	replay_review_btn.focus_mode = Control.FOCUS_NONE
+	replay_review_btn.tooltip_text = "Watch a finished cycle again. Pick which one in the list."
+	replay_review_btn.disabled = true
+	replay_review_btn.pressed.connect(_enter_replay)
+	replay_compact.add_child(replay_review_btn)
+	replay_cycle_option = OptionButton.new()
+	replay_cycle_option.focus_mode = Control.FOCUS_NONE
+	replay_cycle_option.tooltip_text = "Select any completed cycle from this battle"
+	replay_cycle_option.add_item("No cycles")
+	replay_cycle_option.disabled = true
+	replay_compact.add_child(replay_cycle_option)
+	row3.add_child(replay_compact)
+
 	var replay_row := HFlowContainer.new()
+	replay_row.alignment = FlowContainer.ALIGNMENT_CENTER
 	replay_row.add_theme_constant_override("h_separation", 6)
 	replay_row.add_theme_constant_override("v_separation", 4)
 	replay_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	replay_section_panel = _section_panel(replay_row, Color(0.05, 0.07, 0.06, 0.92))
 	replay_section_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	replay_section_panel.visible = false
 	panel.add_child(replay_section_panel)
-	replay_review_btn = Button.new()
-	replay_review_btn.text = "Replay"
-	replay_review_btn.tooltip_text = "Watch a finished cycle again. Pick which one in the list."
-	replay_review_btn.disabled = true
-	replay_review_btn.pressed.connect(_enter_replay)
-	replay_row.add_child(replay_review_btn)
-	replay_cycle_option = OptionButton.new()
-	replay_cycle_option.tooltip_text = "Select any completed cycle from this battle"
-	replay_cycle_option.add_item("No cycles")
-	replay_cycle_option.disabled = true
-	replay_row.add_child(replay_cycle_option)
 	var replay_transport := HBoxContainer.new()
 	replay_transport.add_theme_constant_override("separation", 4)
 	replay_start_btn = Button.new()
@@ -2398,6 +2472,17 @@ func _build_ui() -> void:
 	replay_event_detail.custom_minimum_size = Vector2(0, 62)
 	replay_event_detail.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	panel.add_child(replay_event_detail)
+	# Build 134: Unified Bottom-Center WEGO Execution Deck — Commit/Resume | TimelineStrip | Speed/Auto/Campaign.
+	var wego_row := HBoxContainer.new()
+	wego_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	wego_row.add_theme_constant_override("separation", 12)
+	wego_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	wego_row.add_child(turn_left)
+	wego_row.add_child(timeline_strip)
+	wego_row.add_child(turn_right)
+	timeline_holder = _section_panel(wego_row, Color(0.04, 0.07, 0.11, 0.94))
+	timeline_holder.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	panel.add_child(timeline_holder)
 
 	log_box = RichTextLabel.new()
 	log_box.bbcode_enabled = true
@@ -4815,15 +4900,16 @@ func _gui_input(event: InputEvent) -> void:
 			_drag_placed_ships(_screen_to_world(event.position))
 			accept_event()
 			return
-		if _rmb_cam_down and (event.button_mask & MOUSE_BUTTON_MASK_RIGHT) != 0:
-			if not _rmb_cam_dragged and event.position.distance_to(_rmb_cam_start) >= 6.0:
-				_rmb_cam_dragged = true
-				cam_follow = false
-			if _rmb_cam_dragged:
-				cam_pos -= event.relative / maxf(0.0001, last_px)
-				queue_redraw()
-				accept_event()
-				return
+		if not replay_mode and (_both_cam_pan or ((event.button_mask & MOUSE_BUTTON_MASK_LEFT) != 0 and (event.button_mask & MOUSE_BUTTON_MASK_RIGHT) != 0)):
+			_both_cam_pan = true
+			box_pending = false
+			box_active = false
+			move_pending = false
+			cam_follow = false
+			cam_pos -= event.relative / maxf(0.0001, last_px)
+			queue_redraw()
+			accept_event()
+			return
 		if move_pending and (event.button_mask & MOUSE_BUTTON_MASK_RIGHT) != 0:
 			move_end_screen = event.position
 			queue_redraw()
@@ -4868,37 +4954,26 @@ func _gui_input(event: InputEvent) -> void:
 			replay_dragging = event.pressed
 			accept_event()
 		return
-	# Build 130: Right button hold-drag pans the tactical camera (even while executing/paused);
-	# quick right-click in plan mode opens Ship/Enemy Menu or issues a Move order (Shift+RMB drags heading).
+	# Build 132: Hold BOTH Left + Right mouse buttons + drag to pan the tactical camera;
+	# holding Right mouse button alone + dragging orders selected ship(s) to move and face that direction.
+	if event.pressed and ((event.button_index == MOUSE_BUTTON_RIGHT and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)) or (event.button_index == MOUSE_BUTTON_LEFT and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT))):
+		_both_cam_pan = true
+		box_pending = false
+		box_active = false
+		move_pending = false
+		cam_follow = false
+		accept_event()
+		return
+	if _both_cam_pan and not event.pressed and (event.button_index == MOUSE_BUTTON_LEFT or event.button_index == MOUSE_BUTTON_RIGHT):
+		if not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and not Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
+			_both_cam_pan = false
+		box_pending = false
+		box_active = false
+		move_pending = false
+		accept_event()
+		return
 	if event.button_index == MOUSE_BUTTON_RIGHT:
-		var mb_r := event as InputEventMouseButton
-		var aiming_r := probe_aiming or blind_aiming or fire_aiming or board_aiming
-		if mb_r.pressed:
-			if not aiming_r and not mb_r.shift_pressed and not _over_cmd_panel(mb_r.position):
-				_rmb_cam_down = true
-				_rmb_cam_dragged = false
-				_rmb_cam_start = mb_r.position
-				accept_event()
-				return
-			_move_click(mb_r)
-			accept_event()
-			return
-		elif _rmb_cam_down:
-			var was_click_r := not _rmb_cam_dragged
-			_rmb_cam_down = false
-			_rmb_cam_dragged = false
-			if was_click_r and state == "plan" and bool(_active_friendly().get("alive", false)):
-				if _friendly_at(mb_r.position) != "":
-					ship_menu_ops._open_ship_menu(_friendly_at(mb_r.position), mb_r.global_position)
-				elif not _enemy_at_for_menu(mb_r.position).is_empty():
-					ship_menu_ops._open_enemy_target_menu(_enemy_at_for_menu(mb_r.position), mb_r.position, mb_r.global_position)
-				else:
-					_issue_move_order(_screen_to_world(mb_r.position), false, 0.0)
-				_update_status()
-				queue_redraw()
-			accept_event()
-			return
-		_move_click(mb_r)
+		_move_click(event as InputEventMouseButton)
 		accept_event()
 		return
 	if not event.pressed and event.button_index == MOUSE_BUTTON_LEFT and drag_key != "":
@@ -5657,11 +5732,22 @@ var comms_frame: Control
 
 func _build_panel_frames() -> void:
 	var view := get_viewport_rect().size
-	var free_h := maxf(200.0, view.y - PANEL_H - 70.0)
+	var free_h := maxf(200.0, view.y - PANEL_H - 78.0)
 	roster_frame = FloatingPanelType.new()
 	add_child(roster_frame)
-	roster_frame.setup("roster", "FLEET", Color(0.62, 0.86, 0.8), fleet_roster, Vector2(10.0, 46.0), ROSTER_W)
+	roster_frame.setup("roster", "FLEET", Color(0.62, 0.86, 0.8), fleet_roster, Vector2(30.0, 38.0), ROSTER_W)
 	roster_frame.max_auto_h = free_h * 0.6
+	# Build 132: Collapsible left-edge Fleet Roster drawer toggle.
+	roster_toggle_btn = Button.new()
+	roster_toggle_btn.text = "◀"
+	roster_toggle_btn.focus_mode = Control.FOCUS_NONE
+	roster_toggle_btn.position = Vector2(2.0, 38.0)
+	roster_toggle_btn.custom_minimum_size = Vector2(24.0, 46.0)
+	roster_toggle_btn.add_theme_font_size_override("font_size", 12)
+	roster_toggle_btn.tooltip_text = "Collapse or expand the left Fleet Roster drawer."
+	roster_toggle_btn.pressed.connect(_toggle_roster_drawer)
+	add_child(roster_toggle_btn)
+	_sync_roster_toggle_btn()
 	var cards := VBoxContainer.new()
 	cards.add_theme_constant_override("separation", 0)
 	add_child(cards)
@@ -5671,27 +5757,38 @@ func _build_panel_frames() -> void:
 	cards.add_child(salvo_card)
 	card_frame = FloatingPanelType.new()
 	add_child(card_frame)
-	card_frame.setup("cards", "SELECTED", Color(1.0, 0.78, 0.4), cards, Vector2(maxf(10.0, view.x - 354.0), 10.0), 344.0, [ship_card, salvo_card])
+	card_frame.setup("cards", "SELECTED", Color(1.0, 0.78, 0.4), cards, Vector2(maxf(10.0, view.x - 354.0), 38.0), 344.0, [ship_card, salvo_card])
 	card_frame.max_auto_h = free_h
 	var opt_max_w: float = minf(700.0, maxf(320.0, view.x - 24.0))
 	options_frame = FloatingPanelType.new()
 	add_child(options_frame)
-	options_frame.setup("weapons_options", "WEAPONS OPTIONS", CMD_WEAPONS_COL, advanced_panel, Vector2(10.0, maxf(10.0, view.y - PANEL_H - 220.0)), opt_max_w, [advanced_panel])
+	options_frame.setup("weapons_options", "WEAPONS OPTIONS", CMD_WEAPONS_COL, advanced_panel, Vector2(10.0, maxf(38.0, view.y - PANEL_H - 220.0)), opt_max_w, [advanced_panel])
 	options_frame.max_auto_h = minf(free_h, 420.0)
 	if options_frame.size.x > opt_max_w + 40.0 or not options_frame.user_sized:
 		options_frame.size.x = opt_max_w
 		options_frame.user_sized = false
 	options_frame.visible = false
-	# Build 124: Compact scrolling Bridge Comms Log (starts open and compact in lower-left above command dock).
+	# Build 124 / Build 133: Compact 3-line fade Bridge Comms ticker in lower-left (click ▲ Log to expand).
 	comms_panel = CommsLogPanelType.new()
 	comms_panel.ship_clicked.connect(_focus_on_ship_id)
 	comms_frame = FloatingPanelType.new()
 	add_child(comms_frame)
 	var comms_w: float = clampf(view.x * 0.28, 340.0, 460.0)
-	var comms_h: float = 190.0
+	var comms_h: float = 104.0
 	var comms_y: float = maxf(60.0, view.y - PANEL_H - comms_h - 54.0)
 	comms_frame.setup("comms", "BRIDGE COMMS", Color(0.42, 0.88, 1.0), comms_panel, Vector2(10.0, comms_y), comms_w, [], comms_h)
 	comms_frame.max_auto_h = minf(free_h * 0.55, 320.0)
+	if bool(comms_panel.compact_mode):
+		comms_frame.size.y = 104.0
+	comms_panel.compact_toggled.connect(func(is_compact: bool) -> void:
+		if comms_frame == null:
+			return
+		var target_h: float = 104.0 if is_compact else 208.0
+		var bottom_y: float = comms_frame.position.y + comms_frame.size.y
+		comms_frame.size.y = target_h
+		comms_frame.position.y = maxf(38.0, bottom_y - target_h)
+		_layout_tactical_hud()
+	)
 
 
 func _notification(what: int) -> void:
@@ -5776,57 +5873,58 @@ func _layout_tactical_hud() -> void:
 		campaign_panel.offset_left = -10.0 - camp_w
 		campaign_panel.offset_top = camp_y
 		campaign_panel.offset_bottom = camp_y
-	var tl_half_w: float = minf(260.0, maxf(180.0, view.x * 0.25))
+	if tactical_header != null:
+		tactical_header.anchor_left = 0.0
+		tactical_header.anchor_right = 1.0
+		tactical_header.anchor_top = 0.0
+		tactical_header.anchor_bottom = 0.0
+		tactical_header.offset_left = 0.0
+		tactical_header.offset_right = 0.0
+		tactical_header.offset_top = 0.0
+		tactical_header.offset_bottom = 30.0
+	if estimate_strip != null:
+		var side_pad: float = 360.0 if view.x >= 1280.0 else 140.0
+		estimate_strip.anchor_left = 0.0
+		estimate_strip.anchor_right = 1.0
+		estimate_strip.anchor_top = 0.0
+		estimate_strip.anchor_bottom = 0.0
+		estimate_strip.offset_left = side_pad
+		estimate_strip.offset_right = -side_pad
+		estimate_strip.offset_top = 34.0
+		estimate_strip.offset_bottom = 70.0
+	# Build 133: TimelineStrip is docked bottom-center inside cmd_panel.
 	if timeline_strip != null:
-		timeline_strip.anchor_left = 0.5
-		timeline_strip.anchor_right = 0.5
-		timeline_strip.offset_left = -tl_half_w
-		timeline_strip.offset_right = tl_half_w
-		timeline_strip.offset_top = 10.0
-		timeline_strip.offset_bottom = 80.0
+		var tl_w: float = clampf(view.x * 0.46, 400.0, 620.0)
+		timeline_strip.custom_minimum_size = Vector2(tl_w, 62.0)
 	if strategic_return_btn != null:
 		var s_min: Vector2 = strategic_return_btn.get_combined_minimum_size()
 		var btn_w: float = clampf(maxf(190.0, s_min.x + 16.0), 190.0, 310.0)
-		var btn_h: float = clampf(maxf(34.0, s_min.y + 4.0), 34.0, 48.0)
-		var right_guard: float = view.x - 364.0 if view.x >= 1280.0 else view.x - 16.0
-		if card_frame != null and card_frame.visible and card_frame.position.x > view.x * 0.5 + tl_half_w + 180.0:
-			right_guard = minf(right_guard, card_frame.position.x - 10.0)
-		var right_of_tl_x: float = view.x * 0.5 + tl_half_w + 16.0
+		var btn_h: float = clampf(maxf(32.0, s_min.y + 4.0), 32.0, 44.0)
 		strategic_return_btn.anchor_left = 0.5
 		strategic_return_btn.anchor_right = 0.5
 		strategic_return_btn.anchor_top = 0.0
 		strategic_return_btn.anchor_bottom = 0.0
-		if right_of_tl_x + btn_w <= right_guard:
-			strategic_return_btn.offset_left = tl_half_w + 16.0
-			strategic_return_btn.offset_right = tl_half_w + 16.0 + btn_w
-			strategic_return_btn.offset_top = 14.0
-			strategic_return_btn.offset_bottom = 14.0 + btn_h
-		elif right_of_tl_x + 180.0 <= right_guard:
-			var fit_w: float = right_guard - right_of_tl_x
-			strategic_return_btn.offset_left = tl_half_w + 16.0
-			strategic_return_btn.offset_right = tl_half_w + 16.0 + fit_w
-			strategic_return_btn.offset_top = 14.0
-			strategic_return_btn.offset_bottom = 14.0 + btn_h
-		else:
-			strategic_return_btn.offset_left = -btn_w * 0.5
-			strategic_return_btn.offset_right = btn_w * 0.5
-			strategic_return_btn.offset_top = 86.0
-			strategic_return_btn.offset_bottom = 86.0 + btn_h
-	var free_h: float = maxf(200.0, view.y - cmd_h - 60.0)
+		strategic_return_btn.offset_left = -btn_w * 0.5
+		strategic_return_btn.offset_right = btn_w * 0.5
+		strategic_return_btn.offset_top = 76.0
+		strategic_return_btn.offset_bottom = 76.0 + btn_h
+	var free_h: float = maxf(200.0, view.y - cmd_h - 68.0)
 	if roster_frame != null:
 		roster_frame.max_auto_h = free_h * 0.65
-		roster_frame.default_pos = Vector2(10.0, 46.0)
+		roster_frame.default_pos = Vector2(30.0, 38.0)
 		if roster_frame.position.x + roster_frame.size.x > view.x:
 			roster_frame.position.x = maxf(0.0, view.x - roster_frame.size.x)
-		if roster_frame.position.y > maxf(0.0, view.y - 40.0):
-			roster_frame.position.y = 46.0
+		if roster_frame.position.y < 34.0 or roster_frame.position.y > maxf(38.0, view.y - 40.0):
+			roster_frame.position.y = 38.0
+	if roster_toggle_btn != null:
+		roster_toggle_btn.position = Vector2(2.0, 38.0)
 	if card_frame != null:
 		card_frame.max_auto_h = free_h
-		card_frame.default_pos = Vector2(maxf(10.0, view.x - 354.0), 10.0)
+		card_frame.default_pos = Vector2(maxf(10.0, view.x - 354.0), 38.0)
 		if card_frame.position.x + card_frame.size.x > view.x:
 			card_frame.position.x = maxf(0.0, view.x - card_frame.size.x)
-		if card_frame.position.y > maxf(0.0, view.y - 40.0):
-			card_frame.position.y = 10.0
+		if card_frame.position.y < 34.0 or card_frame.position.y > maxf(38.0, view.y - 40.0):
+			card_frame.position.y = 38.0
 	if options_frame != null:
 		var opt_max_w: float = minf(700.0, maxf(320.0, view.x - 24.0))
 		options_frame.default_w = opt_max_w
@@ -5900,6 +5998,7 @@ func _focus_on_ship_id(ship_id: String) -> void:
 func _style_replay_section(on: bool) -> void:
 	if replay_section_panel == null:
 		return
+	replay_section_panel.visible = on
 	var style: StyleBoxFlat = replay_section_panel.get_theme_stylebox("panel")
 	style.border_color = Color(1.0, 0.72, 0.2, 0.9) if on else Color(0.2, 0.34, 0.45, 0.6)
 	style.set_border_width_all(2 if on else 1)
@@ -5914,7 +6013,10 @@ func _on_timeline_scrubbed(t: float) -> void:
 func _refresh_timeline() -> void:
 	if timeline_strip == null:
 		return
-	timeline_strip.visible = state == "plan"
+	var show_tl: bool = (state == "plan" or state == "exec" or state == "pause")
+	timeline_strip.visible = show_tl
+	if timeline_holder != null:
+		timeline_holder.visible = show_tl
 	var markers: Array = []
 	var many := _living(friendlies).size() > 1
 	var mine_id := str(_active_friendly().get("id", ""))
@@ -5933,8 +6035,10 @@ func _refresh_timeline() -> void:
 		for pm_item in pod_marks:
 			var pm: Dictionary = pm_item
 			markers.append(pm)
-	timeline_strip.set_state(float(time_slider.value), markers)
+	var head_t: float = cycle_t if (state == "exec" or state == "pause") else float(time_slider.value)
+	timeline_strip.set_state(head_t, markers)
 	_refresh_order_list()
+	_refresh_tactical_header()
 
 
 # One line describing a queued order, for the order list.
@@ -6163,13 +6267,23 @@ func _on_chip_input(event: InputEvent, number: int) -> void:
 func _refresh_group_chips() -> void:
 	var alive := _alive_map()
 	var sel_keys := _selected_friendly_keys()
+	var max_used := 1
+	for k in control_groups.keys():
+		max_used = maxi(max_used, int(k))
+	var show_limit: int = mini(9, maxi(3, max_used + 1))
 	for i in range(group_chips.size()):
 		var number := i + 1
 		var chip: Button = group_chips[i]
+		var pair: Control = chip.get_parent() as Control
+		var lead_btn: Control = pair.get_child(1) as Control if (pair != null and pair.get_child_count() > 1) else null
 		if control_groups.has(number):
+			if pair != null:
+				pair.visible = true
 			var total := (control_groups[number] as Array).size()
 			var living_ids := ControlGroupsType.living_members(control_groups[number], alive)
 			var living := living_ids.size()
+			if lead_btn != null:
+				lead_btn.visible = living >= 2
 			var fname := ControlGroupsType.fleet_label(group_names, number)
 			var lead_id := str(group_leads.get(number, living_ids[0] if not living_ids.is_empty() else ""))
 			var lead_name := str(_ship(lead_id).get("name", "")) if lead_id != "" else ""
@@ -6184,6 +6298,10 @@ func _refresh_group_chips() -> void:
 			chip.tooltip_text = "%s (Group %d) — %s\nLead: %s\nClick or press %d to select (double-tap to focus). Cmd/Ctrl+%d reassigns; right-click or Alt+%d disbands." % [
 				fname, number, _group_names(living_ids), lead_name if lead_name != "" else "-", number, number, number]
 		else:
+			if pair != null:
+				pair.visible = number <= show_limit
+			if lead_btn != null:
+				lead_btn.visible = false
 			chip.text = str(number)
 			chip.modulate = Color(0.55, 0.6, 0.66)
 			chip.tooltip_text = "Tactical Fleet / Control Group %d (empty).\nSelect ships and press Cmd/Ctrl+%d to assign." % [number, number]
@@ -6361,7 +6479,12 @@ func _step_timed_effects(arr: Array, dt: float, max_age: float = -1.0) -> bool:
 
 
 func _process(delta: float) -> void:
-	if (main_menu_ui != null and main_menu_ui.visible) or (strategic_ui != null and strategic_ui.visible) or PauseMenuOverlayType.is_open() or SettingsOverlayType.is_open():
+	var overlay_blocks_tac: bool = (main_menu_ui != null and main_menu_ui.visible) or (strategic_ui != null and strategic_ui.visible)
+	if tactical_header != null:
+		tactical_header.visible = not overlay_blocks_tac
+	if overlay_blocks_tac and estimate_strip != null:
+		estimate_strip.visible = false
+	if overlay_blocks_tac or PauseMenuOverlayType.is_open() or SettingsOverlayType.is_open():
 		return
 	status_refresh_accum += delta
 	var status_interval := 0.25 if state == "exec" else 0.10
@@ -6426,14 +6549,46 @@ func _process(delta: float) -> void:
 	queue_redraw()
 
 
+func _sync_speed_buttons() -> void:
+	for sp_raw in speed_btns.keys():
+		var sp := float(sp_raw)
+		var b: Button = speed_btns[sp_raw]
+		if b == null:
+			continue
+		var active := is_equal_approx(sim_speed, sp)
+		b.add_theme_stylebox_override("normal", CicThemeType.make_button_style("pressed" if active else "normal", active))
+		b.add_theme_stylebox_override("hover", CicThemeType.make_button_style("hover", active))
+		b.add_theme_stylebox_override("pressed", CicThemeType.make_button_style("pressed", true))
+		b.add_theme_color_override("font_color", CicThemeType.token("accent_primary") if active else CicThemeType.token("text_muted"))
+
+
+func _toggle_roster_drawer() -> void:
+	roster_drawer_collapsed = not roster_drawer_collapsed
+	if roster_frame != null:
+		roster_frame.visible = not roster_drawer_collapsed
+	_sync_roster_toggle_btn()
+
+
+func _sync_roster_toggle_btn() -> void:
+	if roster_toggle_btn == null:
+		return
+	roster_toggle_btn.text = "▶" if roster_drawer_collapsed else "◀"
+	roster_toggle_btn.tooltip_text = "Expand Fleet Roster drawer." if roster_drawer_collapsed else "Collapse Fleet Roster drawer."
+	roster_toggle_btn.add_theme_stylebox_override("normal", CicThemeType.make_button_style("normal", roster_drawer_collapsed))
+	roster_toggle_btn.add_theme_stylebox_override("hover", CicThemeType.make_button_style("hover", true))
+	roster_toggle_btn.add_theme_stylebox_override("pressed", CicThemeType.make_button_style("pressed", true))
+	roster_toggle_btn.add_theme_color_override("font_color", CicThemeType.token("accent_primary"))
+
+
 func _set_sim_speed(new_speed: float, reason: String = "") -> void:
 	sim_speed = new_speed
 	if speed_option != null:
 		var idx := SPEED_CHOICES.find(new_speed)
 		if idx >= 0:
 			speed_option.select(idx)
+	_sync_speed_buttons()
 	if reason != "":
-		_log("[color=#9fd8ff]Game speed: %dx (%s).[/color]" % [int(sim_speed), reason])
+		_log("[color=#9fd8ff]Game speed: %s (%s).[/color]" % [speed_label(sim_speed), reason])
 
 
 func _trigger_auto_slow(reason: String) -> void:
@@ -14605,6 +14760,32 @@ func _ship_card_data(sh: Dictionary) -> Dictionary:
 		"q_ship": QShipOpsType.is_qship(sh),
 		"q_disguised": QShipOpsType.is_disguised(sh),
 		"q_alpha_cycles": int(sh.get("q_alpha_cycles", 0)),
+		"sidewalls": _sidewall_card_data(sh),
+		"wedge_side": str(sh.get("wedge_side", "")),
+		"wedge_rolling": float(sh.get("wedge_roll_left", 0.0)) > 0.0,
+		"wedge_target": str(sh.get("wedge_target", "")),
+	}
+
+
+func _sidewall_card_data(sh: Dictionary) -> Dictionary:
+	var sw_down := DamageResolverType.sidewalls_down(sh)
+	var sw_lost_d: Dictionary = sh.get("sidewall_lost", {})
+	var pt := DamageResolverType.sidewall_track(sh, "port")
+	var st := DamageResolverType.sidewall_track(sh, "starboard")
+	var ft := DamageResolverType.sidewall_track(sh, "forward")
+	var p_steps := maxi(1, pt.size() - 1)
+	var s_steps := maxi(1, st.size() - 1)
+	var p_frac := 0.0 if sw_down else clampf(1.0 - float(mini(int(sw_lost_d.get("port", 0)), p_steps)) / float(p_steps), 0.0, 1.0)
+	var s_frac := 0.0 if sw_down else clampf(1.0 - float(mini(int(sw_lost_d.get("starboard", 0)), s_steps)) / float(s_steps), 0.0, 1.0)
+	return {
+		"port": DamageResolverType.sidewall_value(sh, "port"),
+		"starboard": DamageResolverType.sidewall_value(sh, "starboard"),
+		"forward": DamageResolverType.sidewall_value(sh, "forward"),
+		"aft": DamageResolverType.sidewall_value(sh, "aft"),
+		"port_frac": p_frac,
+		"stbd_frac": s_frac,
+		"down": sw_down,
+		"bubble": ft.size() > 1,
 	}
 
 
@@ -15406,7 +15587,7 @@ func _draw() -> void:
 
 	# Range rings around the selected ship: contextual in Clean mode (shown while aiming or holding R).
 	var is_aiming_now: bool = fire_aiming or blind_aiming or probe_aiming or board_aiming
-	var peek_rings: bool = Input.is_key_pressed(KEY_R) and not _typing_in_field()
+	var peek_rings: bool = arcs_pinned or (Input.is_key_pressed(KEY_R) and not _typing_in_field())
 	var ringed := _ship(selected_ship)
 	if map_overlay.show_range_rings(is_aiming_now, peek_rings) and not ringed.is_empty() and (not _is_hostile(ringed) or _detected_ship(ringed)):
 		var rc: Vector2 = screen[str(ringed["id"])]
@@ -15737,7 +15918,7 @@ func _draw() -> void:
 	# Performance readout, bottom right of the map (hidden in Minimal view).
 	perf_draw_ms = lerpf(perf_draw_ms, float(Time.get_ticks_usec() - draw_start_us) / 1000.0, 0.15)
 	if map_overlay.layer_enabled("perf_readout"):
-		var spd_tag := "   %dx" % int(sim_speed) if sim_speed > 1.0 else ""
+		var spd_tag := "   %s" % speed_label(sim_speed) if not is_equal_approx(sim_speed, 1.0) else ""
 		var view_tag := "   [%s]" % MapOverlayConfigType.label_for(map_overlay.preset)
 		var perf_text := "Build %s%s%s   %d fps   sim %.1f ms   draw %.1f ms   preview %.1f ms   %d ships" % [BUILD_LABEL, view_tag, spd_tag, Engine.get_frames_per_second(), perf_sim_ms, perf_draw_ms, perf_predict_ms, _living(fleet).size()]
 		var perf_color := Color(0.62, 0.72, 0.8, 0.8) if perf_sim_ms < 10.0 and perf_draw_ms < 12.0 and Engine.get_frames_per_second() >= 30 else Color(1.0, 0.72, 0.2, 0.9)
@@ -16240,33 +16421,43 @@ func _append_quad_tri(v0: Vector2, v1: Vector2, v2: Vector2, v3: Vector2, col: C
 
 
 func _draw_arcs(sh: Dictionary, sc: Vector2, px: float, col: Color) -> void:
-	# Beam firing arcs: the forward and aft hammerheads cover 60 degrees ahead and astern,
-	# the broadsides cover 120 degrees to each side, and station weapon_mount covers 360 degrees.
-	var rad: float = maxf(3.0 * px, 36.0)
+	# Build 134: Crisp tactical firing arc envelopes (forward/aft 60 deg chase, 120 deg port/stbd broadside, 360 deg station)
+	# scaled out to tactical engagement range so pressing/clicking [R] ARCS is immediately readable.
+	var rad: float = clampf(maxf(28.0 * px, 118.0), 96.0, 260.0)
 	var f: float = float(sh["facing"])
+	var font := ThemeDB.fallback_font
 	var arcs := {}
 	for mname in FiringArcsType.MOUNT_SECTORS.keys():
 		var spec: Array = FiringArcsType.MOUNT_SECTORS[mname]
 		arcs[mname] = [f + float(spec[0]), float(spec[1])]
+	var label_map := {"forward": "BOW", "aft": "STERN", "port": "PORT", "starboard": "STBD"}
 	for mname in arcs.keys():
 		if not sh["data"].get("mounts", {}).has(mname):
 			continue
 		var m: Dictionary = sh["data"]["mounts"][mname]
-		if not (m.has("laser_damage") or m.has("graser_damage")):
+		if not (m.has("laser_damage") or m.has("graser_damage") or m.has("missile_tubes")):
 			continue
 		var half_deg: float = float(arcs[mname][1])
+		var is_broad: bool = (str(mname) == "port" or str(mname) == "starboard")
+		var arc_col: Color = col if is_broad else Color(1.0, 0.80, 0.34)
 		if half_deg >= 180.0:
-			draw_circle(sc, rad, Color(col.r, col.g, col.b, 0.14))
-			draw_arc(sc, rad, 0.0, TAU, 36, Color(col.r, col.g, col.b, 0.6), 1.0)
+			draw_circle(sc, rad * 0.65, Color(arc_col.r, arc_col.g, arc_col.b, 0.10))
+			draw_arc(sc, rad * 0.65, 0.0, TAU, 48, Color(arc_col.r, arc_col.g, arc_col.b, 0.55), 1.4, true)
 			continue
+		var arc_r: float = rad if is_broad else rad * 0.72
 		var centre: float = float(arcs[mname][0])
 		var half: float = deg_to_rad(half_deg)
 		var pts := PackedVector2Array([sc])
 		for i in range(25):
 			var a: float = centre - half + (2.0 * half) * float(i) / 24.0
-			pts.append(sc + Vector2.from_angle(a) * rad)
-		draw_colored_polygon(pts, Color(col.r, col.g, col.b, 0.14))
-		draw_polyline(pts, Color(col.r, col.g, col.b, 0.6), 1.0)
+			pts.append(sc + Vector2.from_angle(a) * arc_r)
+		draw_colored_polygon(pts, Color(arc_col.r, arc_col.g, arc_col.b, 0.11 if is_broad else 0.09))
+		var loop := pts.duplicate()
+		loop.append(sc)
+		draw_polyline(loop, Color(arc_col.r, arc_col.g, arc_col.b, 0.62), 1.3, true)
+		var lbl: String = str(label_map.get(str(mname), str(mname).to_upper()))
+		var lp: Vector2 = sc + Vector2.from_angle(centre) * (arc_r - 18.0)
+		draw_string(font, lp + Vector2(-18.0, 4.0), lbl, HORIZONTAL_ALIGNMENT_CENTER, 36.0, 10, Color(arc_col.r, arc_col.g, arc_col.b, 0.92))
 
 
 # Screen angle pointing out of one broadside, found by asking the damage code which mount
@@ -16397,9 +16588,7 @@ func _predict(t: float) -> Dictionary:
 
 
 var cam_pos := Vector2.ZERO
-var _rmb_cam_down := false
-var _rmb_cam_dragged := false
-var _rmb_cam_start := Vector2.ZERO
+var _both_cam_pan := false
 var selected_ship := ""
 var flash: Array = []           # floating damage numbers
 var resume_btn: Button
@@ -16600,6 +16789,62 @@ func _on_map_preset_changed(new_preset: String) -> void:
 	queue_redraw()
 
 
+func _refresh_tactical_header() -> void:
+	if tactical_header == null:
+		return
+	var hide_tac: bool = (main_menu_ui != null and main_menu_ui.visible) or (strategic_ui != null and strategic_ui.visible)
+	tactical_header.visible = not hide_tac
+	if hide_tac:
+		if estimate_strip != null:
+			estimate_strip.visible = false
+		return
+	var incoming_n := 0
+	for m in missiles:
+		if not m["dead"] and not bool(m.get("lost", false)) and _is_hostile_salvo(m) and _detected(m):
+			incoming_n += 1
+	var pods_n := 0
+	if pod_ops != null:
+		var staged: Dictionary = pod_ops.staged_pod_summary("friendly", [])
+		pods_n = int(staged.get("fleet_pods", 0))
+	var f_tag := "RMN"
+	var e_tag := "PRN"
+	if strategic_state != null:
+		var pf: String = str(strategic_state.player_faction)
+		if pf == "haven":
+			f_tag = "PN"
+		elif pf == "andermani":
+			f_tag = "IAN"
+		elif pf == "silesia":
+			f_tag = "SCN"
+	if not active_strategic_encounter.is_empty():
+		var ef: String = str(active_strategic_encounter.get("enemy_faction", ""))
+		if ef == "pirate" or ef == "pirates":
+			e_tag = "PIR"
+		elif ef == "manticore":
+			e_tag = "RMN"
+		elif ef == "andermani":
+			e_tag = "IAN"
+		elif ef == "silesia":
+			e_tag = "SCN"
+	var cycle_num: int = maxi(1, int(floor(game_time / maxf(1.0, CYCLE_SECONDS))) + 1)
+	tactical_header.call("update_state", {
+		"state": state,
+		"cycle": cycle_num,
+		"met": game_time,
+		"f_alive": _living(friendlies).size(),
+		"f_total": friendlies.size(),
+		"e_alive": _living(hostiles).size(),
+		"e_total": hostiles.size(),
+		"f_tag": f_tag,
+		"e_tag": e_tag,
+		"incoming": incoming_n,
+		"pods": pods_n,
+		"preset": map_overlay.preset if map_overlay != null else "clean",
+		"arcs_on": arcs_pinned or (map_overlay != null and map_overlay.layer_enabled("firing_arcs")),
+		"clear_on": clear_view_active,
+	})
+
+
 func _on_ui_palette_changed(_new_palette: String) -> void:
 	_apply_ui_text_scale()
 	if settings_ui != null:
@@ -16610,6 +16855,12 @@ func _on_ui_palette_changed(_new_palette: String) -> void:
 		pause_menu_ui.refresh_cic_theme()
 	if strategic_ui != null:
 		strategic_ui.refresh_cic_theme()
+	CicThemeType.refresh_milspec_tree(self)
+	_sync_speed_buttons()
+	_sync_roster_toggle_btn()
+	for ctrl in [tactical_header, timeline_strip, estimate_strip, comms_panel, salvo_card, ship_card, fleet_roster, roster_frame, card_frame, options_frame, comms_frame]:
+		if ctrl != null and ctrl.has_method("refresh_cic_theme"):
+			ctrl.call("refresh_cic_theme")
 	queue_redraw()
 
 
@@ -16617,6 +16868,7 @@ func _cycle_map_preset() -> void:
 	var next_p := map_overlay.cycle_preset()
 	GameSettingsType.set_map_preset(next_p, true)
 	_sync_map_overlay_ui()
+	_refresh_tactical_header()
 	_log("[color=#9fd8ff]Battle Map View: %s (press V to cycle Clean / Minimal / Full; hold R to peek range rings & arcs; press H for Clear View).[/color]" % MapOverlayConfigType.label_for(next_p))
 	queue_redraw()
 
@@ -16650,6 +16902,7 @@ func _toggle_clear_view() -> void:
 		if clear_view_btn != null:
 			clear_view_btn.text = "Clear View (H)"
 		_log("[color=#9fd8ff]HUD panels restored.[/color]")
+	_refresh_tactical_header()
 	queue_redraw()
 
 

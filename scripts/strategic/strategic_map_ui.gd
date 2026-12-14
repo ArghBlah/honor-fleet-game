@@ -33,6 +33,7 @@ const StarSystemViewType = preload("res://scripts/strategic/ui/star_system_view.
 const SensorNetSystemType = preload("res://scripts/strategic/sensor_net_system.gd")
 const FogOfWarType = preload("res://scripts/strategic/fog_of_war.gd")
 const InSystemMovementType = preload("res://scripts/strategic/in_system_movement.gd")
+const TradeLanesType = preload("res://scripts/strategic/trade_lanes.gd")
 
 const FAST_HEAVY_INTERVAL := 0.28
 
@@ -49,11 +50,9 @@ var target_map_zoom := 1.0
 var drag_panning := false
 var drag_start_mouse := Vector2.ZERO
 var drag_start_cam := Vector2.ZERO
-var _rmb_pan_down := false
-var _rmb_pan_dragged := false
-var _rmb_press_pos := Vector2.ZERO
-var _rmb_press_cam := Vector2.ZERO
+var _rmb_click_down := false
 var _rmb_press_shift := false
+var _both_cam_pan := false
 var hover_sys_id := ""
 var selected_sys_id := ""
 var selected_fleet_id := ""
@@ -184,8 +183,8 @@ func _ready() -> void:
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_VISIBILITY_CHANGED and not visible:
 		drag_panning = false
-		_rmb_pan_down = false
-		_rmb_pan_dragged = false
+		_rmb_click_down = false
+		_both_cam_pan = false
 
 
 func _input(event: InputEvent) -> void:
@@ -194,9 +193,9 @@ func _input(event: InputEvent) -> void:
 		if not mb.pressed:
 			if drag_panning and (mb.button_index == MOUSE_BUTTON_LEFT or mb.button_index == MOUSE_BUTTON_MIDDLE):
 				drag_panning = false
-			if _rmb_pan_down and mb.button_index == MOUSE_BUTTON_RIGHT and system_view_active:
-				_rmb_pan_down = false
-				_rmb_pan_dragged = false
+			if (_rmb_click_down or _both_cam_pan) and (mb.button_index == MOUSE_BUTTON_RIGHT or mb.button_index == MOUSE_BUTTON_LEFT) and system_view_active:
+				_rmb_click_down = false
+				_both_cam_pan = false
 
 
 func _invalidate_hover_route_cache() -> void:
@@ -1376,8 +1375,8 @@ func open_system_view(sys_id: String) -> void:
 	system_view_sys_id = sys_id
 	_zoom_in_star_notches = 0
 	drag_panning = false
-	_rmb_pan_down = false
-	_rmb_pan_dragged = false
+	_rmb_click_down = false
+	_both_cam_pan = false
 	selected_sys_id = sys_id
 	# Build 130: Auto-select a local friendly fleet stationed in this system so right-click POI orders work immediately
 	var cur_local := false
@@ -2149,6 +2148,17 @@ func _gui_input(event: InputEvent) -> void:
 			var z_step_d := pow(1.12, maxf(0.25, mb.factor))
 			target_map_zoom = clampf(target_map_zoom / z_step_d, 0.55, 2.6)
 			queue_redraw()
+		elif mb.pressed and ((mb.button_index == MOUSE_BUTTON_RIGHT and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)) or (mb.button_index == MOUSE_BUTTON_LEFT and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT))):
+			_both_cam_pan = true
+			_rmb_click_down = false
+			drag_panning = false
+			return
+		elif _both_cam_pan and not mb.pressed and (mb.button_index == MOUSE_BUTTON_LEFT or mb.button_index == MOUSE_BUTTON_RIGHT):
+			if not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and not Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
+				_both_cam_pan = false
+			_rmb_click_down = false
+			drag_panning = false
+			return
 		elif mb.button_index == MOUSE_BUTTON_MIDDLE:
 			drag_panning = mb.pressed
 			drag_start_mouse = mb.position
@@ -2183,15 +2193,11 @@ func _gui_input(event: InputEvent) -> void:
 					_clear_selection()
 		elif mb.button_index == MOUSE_BUTTON_RIGHT:
 			if mb.pressed:
-				_rmb_pan_down = true
-				_rmb_pan_dragged = false
-				_rmb_press_pos = mb.position
-				_rmb_press_cam = cam_world
+				_rmb_click_down = true
 				_rmb_press_shift = mb.shift_pressed
 			else:
-				var was_click := _rmb_pan_down and not _rmb_pan_dragged
-				_rmb_pan_down = false
-				_rmb_pan_dragged = false
+				var was_click := _rmb_click_down
+				_rmb_click_down = false
 				if was_click:
 					var hit_flt_r := _pick_fleet_at(mb.position)
 					var target_sys := _pick_system_at(mb.position)
@@ -2216,13 +2222,13 @@ func _gui_input(event: InputEvent) -> void:
 						_open_map_context_menu(mb.position, "sys", target_sys)
 	elif event is InputEventMouseMotion:
 		var mm: InputEventMouseMotion = event
-		if _rmb_pan_down:
-			if not _rmb_pan_dragged and mm.position.distance_to(_rmb_press_pos) >= 6.0:
-				_rmb_pan_dragged = true
-			if _rmb_pan_dragged:
-				cam_world = _rmb_press_cam - (mm.position - _rmb_press_pos) / maxf(0.35, map_zoom)
-				queue_redraw()
-				return
+		if _both_cam_pan or ((mm.button_mask & MOUSE_BUTTON_MASK_LEFT) != 0 and (mm.button_mask & MOUSE_BUTTON_MASK_RIGHT) != 0):
+			_both_cam_pan = true
+			_rmb_click_down = false
+			drag_panning = false
+			cam_world -= mm.relative / maxf(0.35, map_zoom)
+			queue_redraw()
+			return
 		if drag_panning:
 			cam_world = drag_start_cam - (mm.position - drag_start_mouse) / maxf(0.35, map_zoom)
 			queue_redraw()
@@ -2656,6 +2662,14 @@ func _refresh_inspector() -> void:
 		if fouled_rem > 0.01:
 			sys_parts.append("[color=#ff7ee6][b]ONI SENSOR FOULING:[/b] Active (%.0fd remaining — early-warning net blinded)[/color]" % ceilf(fouled_rem))
 		sys_parts.append("[b]Output/mo:[/b] %d Econ · %d Missiles · %d Spares" % [int(s["econ"]), int(s["msl_prod"]), int(s["spares_prod"])])
+		var tb := TradeLanesType.system_trade_bonus(state, selected_sys_id, str(s.get("owner", "")))
+		if int(tb["active_count"]) > 0:
+			var tl_tags := PackedStringArray()
+			for tl_i in (tb["lanes"] as Array):
+				var tld: Dictionary = tl_i
+				tl_tags.append("%s [%s]" % [str(tld["other_name"]), str(tld["stage_short"])])
+			sys_parts.append("[color=#5effa8][b]Trade Lanes:[/b] %s (+%d Cr · +%d Spares/mo)[/color]" % [
+				", ".join(tl_tags), roundi(float(tb["econ_cr"])), int(tb["spares"])])
 
 		# Column 2: Orbiting Fleets
 		if system_orbit_box != null:
@@ -3005,22 +3019,35 @@ func _draw() -> void:
 			var wh_glow := 0.85 + 0.15 * sin(anim_t * 2.4)
 			draw_circle(sp, 30.0 * map_zoom, Color(0.38, 0.92, 1.0, 0.10 * wh_glow))
 			draw_circle(sp, 19.0 * map_zoom, Color(1.0, 0.86, 0.42, 0.16 * wh_glow))
-	# Hyper-lanes & Wormhole Junction links (batched) + Track D animated traffic pulses (single draw_multiline_colors call)
-	var lane_pts := PackedVector2Array()
+	# Build 135: Staged Living Trade Lanes & Wormhole Junction links (batched with strict visual cap) + animated pulses
+	var stage_pts: Array = [
+		PackedVector2Array(), PackedVector2Array(), PackedVector2Array(),
+		PackedVector2Array(), PackedVector2Array(),
+	]
 	var wh_pts := PackedVector2Array()
+	var wh_rich_pts := PackedVector2Array()
 	var pulse_pts := PackedVector2Array()
 	var pulse_cols := PackedColorArray()
 	var lane_idx := 0
 	for lane in state.hyper_lanes:
-		var pa := _world_to_screen(Vector2((state.systems[str(lane["a"])] as Dictionary)["pos"]))
-		var pb := _world_to_screen(Vector2((state.systems[str(lane["b"])] as Dictionary)["pos"]))
+		var la := str(lane["a"])
+		var lb := str(lane["b"])
+		var pa := _world_to_screen(Vector2((state.systems[la] as Dictionary)["pos"]))
+		var pb := _world_to_screen(Vector2((state.systems[lb] as Dictionary)["pos"]))
 		var is_wh := bool(lane["wormhole"])
+		var linfo := TradeLanesType.lane_stage_info(state, la, lb)
+		var stg := clampi(int(linfo.get("stage", 0)), 0, 4)
 		if is_wh:
 			wh_pts.append(pa)
 			wh_pts.append(pb)
+			if stg >= 2:
+				wh_rich_pts.append(pa)
+				wh_rich_pts.append(pb)
 		else:
-			lane_pts.append(pa)
-			lane_pts.append(pb)
+			var s_arr: PackedVector2Array = stage_pts[stg]
+			s_arr.append(pa)
+			s_arr.append(pb)
+			stage_pts[stg] = s_arr
 		var seg_len := pa.distance_to(pb)
 		if seg_len >= 12.0:
 			var phase_off := fmod(float(lane_idx) * 0.37, 1.0)
@@ -3038,16 +3065,29 @@ func _draw() -> void:
 				pulse_cols.append(Color(0.45, 0.96, 1.0, 0.80))
 			else:
 				var dash_frac := minf(0.14, 12.0 / seg_len)
-				var ts := fmod(anim_t * 0.12 + phase_off, 1.0)
+				var p_spd := float(linfo.get("pulse_speed", 0.12))
+				var p_col: Color = linfo.get("pulse_color", Color(0.48, 0.82, 0.98, 0.44))
+				var ts := fmod(anim_t * p_spd + phase_off, 1.0)
 				var ts_end := minf(1.0, ts + dash_frac)
 				var p_a := pa if (lane_idx % 2) == 0 else pb
 				var p_b := pb if (lane_idx % 2) == 0 else pa
 				pulse_pts.append(p_a.lerp(p_b, ts))
 				pulse_pts.append(p_a.lerp(p_b, ts_end))
-				pulse_cols.append(Color(0.48, 0.82, 0.98, 0.44))
+				pulse_cols.append(p_col)
 		lane_idx += 1
-	if not lane_pts.is_empty():
-		draw_multiline(lane_pts, Color(0.26, 0.42, 0.58, 0.42), 1.3)
+	for s_idx in range(5):
+		var pts_s: PackedVector2Array = stage_pts[s_idx]
+		if pts_s.is_empty():
+			continue
+		var sdef := TradeLanesType.stage_def(s_idx)
+		var base_col: Color = sdef["color"]
+		var glow_w := float(sdef["glow_width"])
+		var glow_a := float(sdef["glow_alpha"])
+		if glow_w > 0.0 and glow_a > 0.0:
+			draw_multiline(pts_s, Color(base_col.r, base_col.g, base_col.b, glow_a), glow_w)
+		draw_multiline(pts_s, base_col, float(sdef["line_width"]))
+	if not wh_rich_pts.is_empty():
+		draw_multiline(wh_rich_pts, Color(0.28, 0.92, 0.56, 0.16), 4.6)
 	if not wh_pts.is_empty():
 		var wh_pulse := 0.55 + 0.35 * sin(anim_t * 3.0)
 		draw_multiline(wh_pts, Color(0.35, 0.92, 1.0, 0.25 * wh_pulse), 6.0)

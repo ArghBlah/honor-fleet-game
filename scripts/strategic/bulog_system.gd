@@ -9,6 +9,7 @@ const BuResType = preload("res://scripts/strategic/bures_system.gd")
 const MinorPolitiesType = preload("res://scripts/strategic/minor_polities.gd")
 const ShipDesignerType = preload("res://scripts/strategic/ship_designer.gd")
 const MissileTypesType = preload("res://scripts/combat/missile_types.gd")
+const TradeLanesType = preload("res://scripts/strategic/trade_lanes.gd")
 
 const FOCUS_ORDER := ["balanced", "munitions", "spares", "commerce", "hull_parts"]
 const ORDNANCE_LINE_ORDER := ["standard", "mixed", "extended", "stealth", "ew", "probe"]
@@ -541,7 +542,8 @@ static func system_monthly_output(state, sys: Dictionary, faction_id: String) ->
 	var polity_econ := float(boons.get("econ_mult", 1.0))
 	var polity_spr := float(boons.get("spares_mult", 1.0))
 	var polity_sew := float(boons.get("stealth_ew_prod_mult", 1.0))
-	var econ_cr := float(sys.get("econ", 0)) * float(fdef.get("trade_mult", 1.0)) * 0.25 * float(f_spec["econ_mult"]) * status_mult * polity_econ
+	var lane_b := TradeLanesType.system_trade_bonus(state, str(sys.get("id", "")), faction_id)
+	var econ_cr := (float(sys.get("econ", 0)) * float(fdef.get("trade_mult", 1.0)) * 0.25 * float(f_spec["econ_mult"]) * status_mult * polity_econ) + float(lane_b["econ_cr"])
 	var base_msl := float(sys.get("msl_prod", 0)) * float(f_spec["msl_mult"]) * depot_mult * tech_yield * raid_msl_mult * status_mult
 	var bd := MissileTypesType.empty_stocks()
 	for mt in MissileTypesType.ORDER:
@@ -549,7 +551,7 @@ static func system_monthly_output(state, sys: Dictionary, faction_id: String) ->
 		var mt_boon := polity_sew if (mt == "stealth" or mt == "ew") else 1.0
 		bd[mt] = roundi(base_msl * pct * MissileTypesType.prod_mult(mt) * mt_boon)
 	var msl := MissileTypesType.total_stocks(bd)
-	var spr := roundi(float(sys.get("spares_prod", 0)) * float(f_spec["spares_mult"]) * depot_mult * tech_yield * raid_spr_mult * status_mult * polity_spr)
+	var spr := roundi(float(sys.get("spares_prod", 0)) * float(f_spec["spares_mult"]) * depot_mult * tech_yield * raid_spr_mult * status_mult * polity_spr) + int(lane_b["spares"])
 	return {
 		"sys_id": str(sys.get("id", "")),
 		"name": str(sys.get("name", "")),
@@ -558,6 +560,8 @@ static func system_monthly_output(state, sys: Dictionary, faction_id: String) ->
 		"ordnance_alloc": alloc.duplicate(true),
 		"depot_level": depot_lv,
 		"econ_cr": econ_cr,
+		"trade_lane_cr": float(lane_b["econ_cr"]),
+		"trade_lane_spares": int(lane_b["spares"]),
 		"missiles": msl,
 		"missile_breakdown": bd,
 		"spares": spr,

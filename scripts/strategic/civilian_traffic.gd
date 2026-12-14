@@ -4,6 +4,7 @@ class_name CivilianTraffic
 extends RefCounted
 
 const OniSystemType = preload("res://scripts/strategic/oni_system.gd")
+const TradeLanesType = preload("res://scripts/strategic/trade_lanes.gd")
 
 const TARGET_TRADER_COUNT := 7
 const TARGET_PROSPECTOR_COUNT := 3
@@ -212,7 +213,9 @@ static func step_days(state, dt_days: float) -> void:
 			var p1 := Vector2((state.systems[str(rec["transit_to"])] as Dictionary)["pos"])
 			rec["world_pos"] = p0.lerp(p1, frac)
 			if frac >= 1.0:
+				var from_s := str(rec["transit_from"])
 				var arr_id := str(rec["transit_to"])
+				var was_wh := bool(rec.get("transit_wormhole", false))
 				rec["system_id"] = arr_id
 				rec["transit_from"] = ""
 				rec["transit_to"] = ""
@@ -221,10 +224,12 @@ static func step_days(state, dt_days: float) -> void:
 				rec["world_pos"] = p1
 				if _check_raided_in_system(state, rec, arr_id):
 					destroyed = true
-				elif not (rec.get("route", []) as Array).is_empty():
-					_begin_civ_leg(state, rec, spd)
 				else:
 					if kind == "trader":
+						TradeLanesType.record_trader_transit(state, from_s, arr_id, was_wh)
+					if not (rec.get("route", []) as Array).is_empty():
+						_begin_civ_leg(state, rec, spd)
+					elif kind == "trader":
 						_complete_trade_run(state, rec, arr_id)
 					else:
 						var arr_sys: Dictionary = state.systems.get(arr_id, {})
@@ -291,6 +296,8 @@ static func _check_raided_in_system(state, rec: Dictionary, sys_id: String) -> b
 		state.add_log("COMMERCE RAIDING: %s captured enemy merchant %s in %s (+%d Cr prize)." % [
 			str(raider_flt["name"]), str(rec["name"]), sys_name, prize], "econ")
 		OniSystemType.notify_trojan_capture(state, sponsor)
+	if kind == "trader":
+		TradeLanesType.on_system_raided(state, sys_id)
 	return true
 
 
@@ -304,7 +311,9 @@ static func _complete_trade_run(state, rec: Dictionary, arr_id: String) -> void:
 	if state.empires.has(sponsor):
 		var emp: Dictionary = state.empires[sponsor]
 		var fdef: Dictionary = state.FACTION_DEFS.get(sponsor, state.FACTION_DEFS["neutral"])
-		var cr_gain := roundi(float(rec.get("trade_cr", 24)) * float(fdef.get("trade_mult", 1.0)))
+		var lane_b := TradeLanesType.system_trade_bonus(state, arr_id, sponsor)
+		var lane_mult := 1.0 + float(lane_b.get("customs_bonus", 0.0))
+		var cr_gain := roundi(float(rec.get("trade_cr", 24)) * float(fdef.get("trade_mult", 1.0)) * lane_mult)
 		emp["treasury"] = float(emp["treasury"]) + float(cr_gain)
 		if sponsor == str(state.player_faction):
 			var sys_name := str((state.systems[arr_id] as Dictionary).get("name", arr_id))
