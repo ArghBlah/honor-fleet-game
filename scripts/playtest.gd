@@ -36,6 +36,7 @@ const QShipOpsType = preload("res://scripts/combat/qship_ops.gd")          # Bui
 const StrategicStateType = preload("res://scripts/strategic/strategic_state.gd")   # Build 108/109
 const StrategicMapUIType = preload("res://scripts/strategic/strategic_map_ui.gd")  # Build 108/109
 const BuResType = preload("res://scripts/strategic/bures_system.gd")
+const FireControlLinksType = preload("res://scripts/combat/fire_control_links.gd")
 const MinorPolitiesType = preload("res://scripts/strategic/minor_polities.gd")               # Build 109
 const FleetSyncType = preload("res://scripts/strategic/fleet_sync.gd")             # Build 111
 const ShipDesignerType = preload("res://scripts/strategic/ship_designer.gd")       # Build 111
@@ -190,7 +191,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "143"
+const BUILD_LABEL := "144"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -4477,12 +4478,13 @@ func _on_launch(blind_at = null, focus_target_id: String = "") -> void:
 	var link_target := focus_target if (not focus_target.is_empty() and bool(focus_target.get("alive", false))) else _target_of(link_lead)
 	if link_requested and link_target.is_empty():
 		link_requested = false
+	var max_coord_s := FireControlLinksType.APOLLO_COORD_LAG_S if FireControlLinksType.fleet_has_apollo(friendlies) else LINK_MAX_COORD_S
 	for entry in entries:
 		var key := str(entry["key"])
 		if link_requested:
 			var coord_lag := LightSpeedType.lag_seconds(Vector2(entry["ship"]["pos"]).distance_to(Vector2(link_lead["pos"])))
-			if coord_lag > LINK_MAX_COORD_S:
-				_log("[color=orange]%s is too far from %s for light-speed salvo linking (%.1f s lag > %.0f s limit) and is left out.[/color]" % [entry["ship"]["name"], link_lead["name"], coord_lag, LINK_MAX_COORD_S])
+			if coord_lag > max_coord_s:
+				_log("[color=orange]%s is too far from %s for salvo linking (%.1f s lag > %.0f s limit) and is left out.[/color]" % [entry["ship"]["name"], link_lead["name"], coord_lag, max_coord_s])
 				continue
 			if not _ship_holds(entry["ship"], link_target):
 				_log("%s does not hold a track on %s yet (light lag), so it cannot join the linked salvo." % [entry["ship"]["name"], _shown_name(link_target)])
@@ -13605,6 +13607,9 @@ func _launch_mql(shooter: Dictionary, r: int) -> int:
 	if _has_trait(shooter, "deadeye"):
 		mql -= 1
 	mql += OfficerTraitsType.tac_mql_mod(shooter, r) + int((shooter.get("strategic_tech", {}) as Dictionary).get("mql_mod", 0))
+	var side_ships: Array = friendlies if str(shooter.get("side", "friendly")) == "friendly" else hostiles
+	var fc_res := FireControlLinksType.mql_modifier(shooter, side_ships, missiles, r)
+	mql += int(fc_res["total_mod"])
 	var adm_mql := int(_active_admiral_for(shooter).get("mql_bonus", 0))
 	if adm_mql < 0:
 		mql += adm_mql
@@ -15040,6 +15045,11 @@ func _ship_card_data(sh: Dictionary) -> Dictionary:
 		"pod_roll_rate": int(sh.get("pod_roll_rate", 0)),
 		"pod_roll_rate_max": int(sh.get("pod_roll_rate_max", 0)),
 		"pod_bays_damaged": int(sh.get("pod_bays_damaged", 0)),
+		"links_own": int(FireControlLinksType.pooled_link_budget(sh, friendlies if str(sh.get("side", "friendly")) == "friendly" else hostiles, missiles)["own_cap"]),
+		"links_pool_used": int(FireControlLinksType.pooled_link_budget(sh, friendlies if str(sh.get("side", "friendly")) == "friendly" else hostiles, missiles)["used"]),
+		"links_pool_cap": int(FireControlLinksType.pooled_link_budget(sh, friendlies if str(sh.get("side", "friendly")) == "friendly" else hostiles, missiles)["pool_cap"]),
+		"links_contributors": int(FireControlLinksType.pooled_link_budget(sh, friendlies if str(sh.get("side", "friendly")) == "friendly" else hostiles, missiles)["contributors"]),
+		"apollo_active": bool(FireControlLinksType.pooled_link_budget(sh, friendlies if str(sh.get("side", "friendly")) == "friendly" else hostiles, missiles)["apollo"]),
 		"q_ship": QShipOpsType.is_qship(sh),
 		"q_disguised": QShipOpsType.is_disguised(sh),
 		"q_alpha_cycles": int(sh.get("q_alpha_cycles", 0)),

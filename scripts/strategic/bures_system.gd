@@ -34,7 +34,7 @@ const FIELD_DEFS := {
 	"sensors": {
 		"label": "Sensors & Comms",
 		"short": "Sensors",
-		"summary": "Monthly sweep detects nearby Pirate Bases; +10% tactical sensor range / lv",
+		"summary": "Pirate sweep +10% sensor range/lv; Lv 4 (+Missiles Lv 3) unlocks Apollo FTL Fire-Control",
 	},
 	"logistics": {
 		"label": "Logistics & Industry",
@@ -83,7 +83,7 @@ const BREAKTHROUGHS := {
 		{"name": "Gravitic Array Interferometry", "effect": "+10% tactical sensor range, pirate sweep Lv 1"},
 		{"name": "FTL Graviton Pulse Filtering", "effect": "+20% tactical sensor range, wider pirate sweep"},
 		{"name": "Long-Baseline Recon Drones", "effect": "+30% tactical sensor range, 2-hop scouting"},
-		{"name": "Stealth Signature Heuristics", "effect": "+40% tactical sensor range"},
+		{"name": "Apollo FTL Grav-Relay Heuristics", "effect": "+40% sensor range; unlocks Apollo FTL Fire-Control (+75% missile links & long-range MQL) with Missiles Lv 3"},
 		{"name": "Ghost-Net Tactical Telemetry", "effect": "+50% tactical sensor range, deep sector sweep"},
 	],
 	"logistics": [
@@ -430,6 +430,10 @@ static func pod_layers_unlocked(emp: Dictionary) -> bool:
 	return field_level(emp, "missiles") >= 3
 
 
+static func apollo_unlocked(emp: Dictionary) -> bool:
+	return field_level(emp, "sensors") >= 4 and field_level(emp, "missiles") >= 3
+
+
 static func transit_speed_mult(emp: Dictionary) -> float:
 	return 1.0 + 0.04 * float(field_level(emp, "propulsion"))
 
@@ -470,4 +474,5 @@ static func tactical_mods(emp: Dictionary) -> Dictionary:
 		"ecm_mod": ecm_mod,
 		"pd_mod": pd_mod,
 		"sensor_mult": sensor_mult,
+		"apollo": apollo_unlocked(emp),
 	}

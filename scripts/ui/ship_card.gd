@@ -239,6 +239,25 @@ func _draw() -> void:
 			draw_chips.append({"text": "Q-SHIP DISGUISED", "kind": "warn", "tooltip": "Operating under merchant transponder. Unmask or open fire to unleash Surprise Alpha-Strike (-2 MQL, +25% damage)!"})
 		elif int(data.get("q_alpha_cycles", 0)) > 0:
 			draw_chips.append({"text": "UNMASKED — ALPHA STRIKE!", "kind": "gold", "tooltip": "Surprise Alpha-Strike active this cycle: -2 MQL accuracy bonus & +25% close-range beam/missile damage!"})
+	if bool(data.get("alive", true)) and str(data.get("intel", "full")) == "full" and int(data.get("links_own", 0)) > 0:
+		var l_own := int(data.get("links_own", 0))
+		var l_used := int(data.get("links_pool_used", 0))
+		var l_cap := maxi(l_own, int(data.get("links_pool_cap", l_own)))
+		var l_cnt := maxi(1, int(data.get("links_contributors", 1)))
+		var is_apollo := bool(data.get("apollo_active", false))
+		if is_apollo:
+			draw_chips.append({
+				"text": "APOLLO FTL",
+				"kind": "gold",
+				"tooltip": "Apollo FTL Grav-Relay Fire-Control active: +75% missile control-link capacity, -1/-2/-3 MQL at short/medium/extreme range, 140 hx escort link-sharing radius, and 24 s linked-salvo coordination window.",
+			})
+		var l_kind := "alert" if l_used > l_cap else ("warn" if l_used > int(float(l_cap) * 0.85) else "info")
+		draw_chips.append({
+			"text": "LINKS %d (%d/%d)" % [l_own, l_used, l_cap],
+			"kind": l_kind,
+			"tooltip": "Ship Control Links: %d\nFleet Pooled Bandwidth (%d ship%s in link range): %d active / %d cap (%d free)\nExceeding pooled link cap adds +1..+3 MQL guidance penalty to overflow missiles." % [
+				l_own, l_cnt, "" if l_cnt == 1 else "s", l_used, l_cap, maxi(0, l_cap - l_used)],
+		})
 	draw_chips.append_array(base_chips)
 	_chips(font, draw_chips, Vector2(14.0, 54.0), size.x - 24.0)
 
