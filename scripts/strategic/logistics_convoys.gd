@@ -9,6 +9,7 @@ const OniSystemType = preload("res://scripts/strategic/oni_system.gd")
 const FleetSyncType = preload("res://scripts/strategic/fleet_sync.gd")
 const MinorPolitiesType = preload("res://scripts/strategic/minor_polities.gd")
 const MissileTypesType = preload("res://scripts/combat/missile_types.gd")
+const PirateOpsType = preload("res://scripts/strategic/pirate_ops.gd")
 
 const CONVOY_SPEED_MULT := 0.85
 const PAX_SPEED_MULT := 1.15
@@ -1146,9 +1147,22 @@ static func _resolve_ai_convoy_ambush(state, convoy_id: String, escorts: Array, 
 		rp += float(state.fleet_power(r as Dictionary))
 	if rp >= ep * 0.9:
 		var cnv_ai: Dictionary = state.convoys[convoy_id]
+		var by_pirates_ai: bool = false
+		for r_chk in raiders:
+			if str((r_chk as Dictionary).get("faction", "")) == "pirates":
+				by_pirates_ai = true
+				break
 		var ai_ck := str(cnv_ai.get("cargo_kind", ""))
 		if bool(cnv_ai.get("is_pax", false)) or ai_ck == "officer_transfer" or ai_ck == "crew_transfer" or ai_ck == "admiral_transfer":
-			BuPersType.handle_pax_ambush_loss(state, cnv_ai)
+			if not PirateOpsType.try_capture_pax_officer(state, cnv_ai, by_pirates_ai):
+				BuPersType.handle_pax_ambush_loss(state, cnv_ai)
+		elif by_pirates_ai and not bool(cnv_ai.get("is_courier", false)):
+			var pm_ai: int = roundi(float(cnv_ai.get("missiles", 0)) * 0.55)
+			var ps_ai: int = roundi(float(cnv_ai.get("spares", 0)) * 0.55)
+			if pm_ai > 0:
+				PirateOpsType.record_pirate_booty(state, "missiles", pm_ai, "Seized from %s" % str(cnv_ai.get("name", "Convoy")))
+			if ps_ai > 0:
+				PirateOpsType.record_pirate_booty(state, "spares", ps_ai, "Seized from %s" % str(cnv_ai.get("name", "Convoy")))
 		state.convoys.erase(convoy_id)
 
 
@@ -1158,6 +1172,7 @@ static func resolve_convoy_after_battle(state, enc_d: Dictionary, convoy_survive
 		return ""
 	var cnv: Dictionary = state.convoys[cid]
 	var c_side := str(enc_d.get("convoy_side", "hostile"))
+	var enemy_is_pirate: bool = (str(enc_d.get("enemy_faction", "")) == "pirates")
 	if convoy_survived:
 		return " %s escaped intact." % str(cnv["name"])
 	var ckind := str(cnv.get("cargo_kind", ""))
@@ -1166,8 +1181,10 @@ static func resolve_convoy_after_battle(state, enc_d: Dictionary, convoy_survive
 		state.convoys.erase(cid)
 		return cour_note
 	if bool(cnv.get("is_pax", false)) or ckind == "officer_transfer" or ckind == "crew_transfer" or ckind == "admiral_transfer":
-		BuPersType.handle_pax_ambush_loss(state, cnv)
-		var pax_note := " Enemy PAX shuttle %s destroyed!" % str(cnv["name"]) if c_side == "hostile" else " Our PAX shuttle %s was destroyed in ambush!" % str(cnv["name"])
+		var captured_by_pir: bool = (c_side == "friendly" and enemy_is_pirate and PirateOpsType.try_capture_pax_officer(state, cnv, true))
+		if not captured_by_pir:
+			BuPersType.handle_pax_ambush_loss(state, cnv)
+		var pax_note := " Enemy PAX shuttle %s destroyed!" % str(cnv["name"]) if c_side == "hostile" else (" Our PAX shuttle %s was boarded by pirates — check ONI for ransom communiqué!" % str(cnv["name"]) if captured_by_pir else " Our PAX shuttle %s was destroyed in ambush!" % str(cnv["name"]))
 		state.convoys.erase(cid)
 		return pax_note
 	# Convoy destroyed or captured!
@@ -1191,7 +1208,14 @@ static func resolve_convoy_after_battle(state, enc_d: Dictionary, convoy_survive
 		note = " Enemy %s destroyed (+%d Msl, +%d Spr captured)!" % [str(cnv["name"]), loot_m_tot, loot_s]
 		OniSystemType.notify_trojan_capture(state, str(cnv.get("faction", "")))
 	else:
-		note = " Our supply convoy %s was lost with all cargo!" % str(cnv["name"])
+		if enemy_is_pirate:
+			if loot_m > 0:
+				PirateOpsType.record_pirate_booty(state, "missiles", loot_m, "Seized from %s" % str(cnv.get("name", "Convoy")))
+			if loot_s > 0:
+				PirateOpsType.record_pirate_booty(state, "spares", loot_s, "Seized from %s" % str(cnv.get("name", "Convoy")))
+			note = " Our supply convoy %s was plundered by pirates — seized cargo spotted on the Black Market!" % str(cnv["name"])
+		else:
+			note = " Our supply convoy %s was lost with all cargo!" % str(cnv["name"])
 	state.convoys.erase(cid)
 	return note
 

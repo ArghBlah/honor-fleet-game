@@ -4,6 +4,7 @@ extends VBoxContainer
 
 const StrategicStateType = preload("res://scripts/strategic/strategic_state.gd")
 const BuPersType = preload("res://scripts/strategic/bupers_system.gd")
+const HighCommandType = preload("res://scripts/strategic/high_command.gd")
 const OfficerTraitsType = preload("res://scripts/combat/officer_traits.gd")
 const OfficerPersonalityType = preload("res://scripts/combat/officer_personality.gd")
 const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
@@ -16,6 +17,7 @@ var _bound_state_id := 0
 var selected_ship_uid := ""
 
 var header_lbl: Label
+var fsl_lbl: Label
 var academy_row: HBoxContainer
 var ship_list_box: VBoxContainer
 var wardroom_title: Label
@@ -154,6 +156,16 @@ func _build_ui() -> void:
 	academy_row.add_theme_constant_override("separation", 6)
 	top.add_child(academy_row)
 
+	# Build 138: Government-Appointed First Space Lord Banner
+	var fsl_p := PanelContainer.new()
+	fsl_p.add_theme_stylebox_override("panel", _card_style(Color(1.0, 0.84, 0.34, 0.82)))
+	add_child(fsl_p)
+	fsl_lbl = Label.new()
+	fsl_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	fsl_lbl.add_theme_font_size_override("font_size", 12)
+	fsl_lbl.add_theme_color_override("font_color", Color(1.0, 0.90, 0.56))
+	fsl_p.add_child(fsl_lbl)
+
 	var cols := HBoxContainer.new()
 	cols.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	cols.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -282,6 +294,18 @@ func refresh(st: StrategicStateType) -> void:
 	var payroll := BuPersType.annual_payroll(state, pf)
 	header_lbl.text = "Crew Pool: %d ratings (+%d/yr graduation)   ·   Officers: %d (%d Cr/yr)   ·   Academy: %d Cr/yr" % [
 		int(bp["crew_pool"]), grads, int(payroll["officer_count"]), int(payroll["officers_cr"]), int(payroll["academy_cr"])]
+	if fsl_lbl != null:
+		var fsl: Dictionary = HighCommandType.get_fsl(state, pf)
+		if not fsl.is_empty():
+			fsl_lbl.text = "%s: %s (%s · %d mo in office · Appointed by %s)  —  Empire-Wide: %s" % [
+				HighCommandType.title_for_faction(pf).to_upper(),
+				str(fsl.get("name", "Admiral")),
+				str(fsl.get("trait", "High Command")),
+				int(fsl.get("tenure_months", 0)),
+				HighCommandType.appointing_body(pf),
+				str(fsl.get("summary", ""))]
+		else:
+			fsl_lbl.text = "%s: Pending appointment by %s" % [HighCommandType.title_for_faction(pf).to_upper(), HighCommandType.appointing_body(pf)]
 
 	# Academy funding tier buttons
 	for ch in academy_row.get_children():
@@ -580,6 +604,39 @@ func _add_flag_officer_card(fleet_id: String, bp: Dictionary) -> void:
 		sub_a.add_theme_font_size_override("font_size", 11)
 		sub_a.add_theme_color_override("font_color", Color(0.86, 0.92, 0.98))
 		vb.add_child(sub_a)
+		# Build 138: Physical Flagship Embarkation Selector
+		var cur_flag_uid: String = HighCommandType.ensure_fleet_flagship(state, flt)
+		var fl_hb := HBoxContainer.new()
+		fl_hb.add_theme_constant_override("separation", 6)
+		vb.add_child(fl_hb)
+		var fl_l := Label.new()
+		fl_l.text = "Embarked Flagship:"
+		fl_l.add_theme_font_size_override("font_size", 11)
+		fl_l.add_theme_color_override("font_color", Color(1.0, 0.86, 0.44))
+		fl_hb.add_child(fl_l)
+		var fl_opt := OptionButton.new()
+		fl_opt.tooltip_text = "The Admiral physically embarks aboard this ship (without replacing its Captain). If the flagship is destroyed in combat, the Admiral risks WIA or KIA!"
+		var flag_uids: Array = []
+		var sel_f_idx: int = 0
+		for sh_f in (flt.get("ships", []) as Array):
+			var sfd: Dictionary = sh_f
+			if bool(sfd.get("mothballed", false)):
+				continue
+			var suid: String = str(sfd.get("uid", ""))
+			flag_uids.append(suid)
+			var clbl: String = str(StrategicStateType.CLASS_LABELS.get(str(sfd.get("class_id", "")), str(sfd.get("class_id", "")))) 
+			fl_opt.add_item("%s (%s)" % [str(sfd.get("name", "Ship")), clbl])
+			if suid == cur_flag_uid:
+				sel_f_idx = flag_uids.size() - 1
+		if not flag_uids.is_empty():
+			fl_opt.select(sel_f_idx)
+			var cap_ffid: String = fleet_id
+			fl_opt.item_selected.connect(func(idx: int) -> void:
+				if idx >= 0 and idx < flag_uids.size():
+					var res := HighCommandType.set_fleet_flagship(state, state.player_faction, cap_ffid, str(flag_uids[idx]))
+					changed.emit(str(res.get("msg", "")))
+			)
+		fl_hb.add_child(fl_opt)
 	elif not pax_adm.is_empty():
 		var st_tag := "Embarking" if str(pax_adm.get("status", "")) == "loading" else "In Transit"
 		hdr_lbl.text = "FLAG OFFICER (PAX EN ROUTE): RADM %s (%s)" % [str(pax_adm.get("officer_name", "Admiral")), str(pax_adm.get("doctrine_label", "Flag"))]

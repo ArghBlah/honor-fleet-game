@@ -173,7 +173,8 @@ static func upgrade_shipyard_tier(state, faction_id: String, sys_id: String) -> 
 static func yard_speed_mult(state, sys: Dictionary, faction_id: String) -> float:
 	var fdef: Dictionary = state.FACTION_DEFS.get(faction_id, state.FACTION_DEFS["neutral"])
 	var emp: Dictionary = state.empires.get(faction_id, {})
-	return float(fdef.get("yard_mult", 1.0)) * BuLogType.system_yard_mult(sys) * BuResType.yard_speed_mult(emp)
+	var fsl_y: float = float(state.fsl_yard_mult(faction_id)) if state != null else 1.0
+	return float(fdef.get("yard_mult", 1.0)) * BuLogType.system_yard_mult(sys) * BuResType.yard_speed_mult(emp) * fsl_y
 
 
 static func queue_ship(state, faction_id: String, sys_id: String, class_id: String, target_fleet_id: String = "") -> Dictionary:
@@ -662,6 +663,9 @@ static func step_days(state, dt_days: float) -> void:
 		var prio: Array = s.get("repair_priority_uids", [])
 		for flt in state.fleets_in_system(str(sid)):
 			if str(flt.get("faction", "")) != owner_id:
+				continue
+			var dock_i: Dictionary = state.is_fleet_docked_at_station(flt)
+			if not bool(dock_i.get("docked", false)):
 				continue
 			for sh in (flt.get("ships", []) as Array):
 				var sh_d: Dictionary = sh

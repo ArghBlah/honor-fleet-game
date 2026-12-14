@@ -10,7 +10,9 @@ const ConquestSystemType = preload("res://scripts/strategic/conquest_system.gd")
 
 const CONTACT_RADIUS := 62.0
 const POI_ARRIVE_RADIUS := 40.0
+const DOCK_ORBIT_RADIUS := 36.0 # Build 137: orbital envelope around stations/depots for repair & resupply
 const BASE_SYS_SPEED := 92.0 # Orrery units per day (~3 days Hyper-Limit -> inner orbit)
+const SERVICE_STATION_KINDS := ["shipyard", "depot", "fort", "claim_station"]
 
 
 static func _get_orrery(state, sys_id: String, cache: Dictionary) -> Dictionary:
@@ -40,11 +42,87 @@ static func ensure_fleet_pos(state, flt: Dictionary, orrery_cache: Dictionary = 
 	var ring_r := clampf(prim_r + (34.0 if is_owner else 58.0), 92.0, hl_r - 48.0)
 	var h_ang := float(abs(hash(fid + "::" + sid)) % 360) * (PI / 180.0)
 	var pos := Vector2.from_angle(h_ang) * ring_r
+	if is_owner and state != null and sid != "":
+		var home_st: Dictionary = pick_best_service_station(state, flt, sid, orrery_cache)
+		if not home_st.is_empty():
+			pos = Vector2(home_st["pos"]) + Vector2.from_angle(h_ang) * 14.0
 	flt["sys_pos"] = pos
 	flt["sys_vel_dir"] = Vector2.from_angle(h_ang + PI * 0.5)
 	if not flt.has("sys_order") or typeof(flt["sys_order"]) != TYPE_DICTIONARY:
 		flt["sys_order"] = {}
 	return pos
+
+
+static func fleet_needs_repair(flt: Dictionary) -> bool:
+	for sh_item in (flt.get("ships", []) as Array):
+		var sh: Dictionary = sh_item
+		if bool(sh.get("mothballed", false)):
+			continue
+		if float(sh.get("hull_pct", 100.0)) < 99.5:
+			return true
+	return false
+
+
+static func fleet_needs_supplies(flt: Dictionary) -> bool:
+	for sh_item in (flt.get("ships", []) as Array):
+		var sh: Dictionary = sh_item
+		if bool(sh.get("mothballed", false)):
+			continue
+		if float(sh.get("mag_pct", 100.0)) < 99.5 or float(sh.get("cm_pct", 100.0)) < 99.5:
+			return true
+	return false
+
+
+static func pick_best_service_station(state, flt: Dictionary, sys_id: String, orrery_cache: Dictionary = {}) -> Dictionary:
+	if state == null or sys_id == "" or not state.systems.has(sys_id):
+		return {}
+	var orr: Dictionary = _get_orrery(state, sys_id, orrery_cache)
+	var insts: Array = orr.get("installations", []) as Array
+	var want_repair: bool = fleet_needs_repair(flt)
+	var want_supply: bool = fleet_needs_supplies(flt)
+	var prio: Array = ["shipyard", "depot", "fort", "claim_station"]
+	if not want_repair and want_supply:
+		prio = ["depot", "shipyard", "fort", "claim_station"]
+	var best: Dictionary = {}
+	var best_rank: int = 999
+	for inst_item in insts:
+		var inst: Dictionary = inst_item
+		var k: String = str(inst.get("kind", ""))
+		var rk: int = prio.find(k)
+		if rk >= 0 and rk < best_rank:
+			best_rank = rk
+			best = inst
+	return best
+
+
+static func fleet_docked_station(state, flt: Dictionary, orrery_cache: Dictionary = {}) -> Dictionary:
+	var out: Dictionary = {"docked": false, "kind": "", "id": "", "name": "", "pos": Vector2.ZERO, "dist": 9999.0}
+	if state == null or flt.is_empty() or str(flt.get("transit_to", "")) != "":
+		return out
+	var sid: String = str(flt.get("system_id", ""))
+	if sid == "" or not state.systems.has(sid):
+		return out
+	var fpos: Vector2 = ensure_fleet_pos(state, flt, orrery_cache)
+	var orr: Dictionary = _get_orrery(state, sid, orrery_cache)
+	var best_d: float = 9999.0
+	for inst_item in (orr.get("installations", []) as Array):
+		var inst: Dictionary = inst_item
+		var k: String = str(inst.get("kind", ""))
+		if not SERVICE_STATION_KINDS.has(k):
+			continue
+		var ipos: Vector2 = Vector2(inst.get("pos", Vector2.ZERO))
+		var d: float = fpos.distance_to(ipos)
+		if d <= DOCK_ORBIT_RADIUS and d < best_d:
+			best_d = d
+			out = {
+				"docked": true,
+				"kind": k,
+				"id": str(inst.get("id", "")),
+				"name": str(inst.get("name", k.capitalize())),
+				"pos": ipos,
+				"dist": d,
+			}
+	return out
 
 
 static func place_on_arrival(state, flt: Dictionary, sys_id: String, from_sys_id: String, via_wormhole: bool) -> Vector2:
@@ -76,6 +154,28 @@ static func place_on_arrival(state, flt: Dictionary, sys_id: String, from_sys_id
 	flt["sys_pos"] = spawn_pos
 	flt["sys_vel_dir"] = (-spawn_pos).normalized() if spawn_pos.length() > 1.0 else Vector2.UP
 	flt["sys_order"] = {}
+	flt.erase("_neutral_supply_prompted_sys")
+	# Build 137: On entering a non-hostile system, automatically head to the station best equipped for repairs/supplies
+	if state != null and state.systems.has(sys_id):
+		var flt_fac: String = str(flt.get("faction", ""))
+		var sys_owner: String = str((state.systems[sys_id] as Dictionary).get("owner", ""))
+		var is_hostile_sys: bool = (sys_owner != "" and bool(state.is_hostile(flt_fac, sys_owner)))
+		if not is_hostile_sys:
+			for oflt_item in state.fleets_in_system(sys_id):
+				var ofd: Dictionary = oflt_item
+				var ofac: String = str(ofd.get("faction", ""))
+				if ofac != flt_fac and bool(state.is_hostile(flt_fac, ofac)):
+					is_hostile_sys = true
+					break
+		if not is_hostile_sys:
+			var best_st: Dictionary = pick_best_service_station(state, flt, sys_id, cache)
+			if not best_st.is_empty():
+				flt["sys_order"] = {
+					"kind": "dock",
+					"target_id": str(best_st.get("id", "")),
+					"target_pos": Vector2(best_st.get("pos", Vector2.ZERO)),
+					"label": "Dock at %s" % str(best_st.get("name", "Station")),
+				}
 	return spawn_pos
 
 
@@ -218,6 +318,22 @@ static func step_days(state, dt_days: float) -> void:
 			if kind == "move" or kind == "orbit" or kind == "retreat_hyper":
 				if new_dist <= 8.0:
 					flt["sys_order"] = {}
+			elif kind == "dock" and new_dist <= DOCK_ORBIT_RADIUS:
+				var st_lbl: String = str(ord.get("label", "Station")).replace("Dock at ", "")
+				flt["sys_order"] = {}
+				if fac == str(state.player_faction) and state.systems.has(sid):
+					var s_d: Dictionary = state.systems[sid]
+					var s_ow: String = str(s_d.get("owner", ""))
+					var is_neutral_port: bool = (s_ow != "" and not bool(state.is_system_friendly_port(fac, sid)) and not bool(state.is_hostile(fac, s_ow)))
+					if is_neutral_port and fleet_needs_supplies(flt) and str(flt.get("_neutral_supply_prompted_sys", "")) != sid and state.pending_neutral_supply_prompt.is_empty():
+						flt["_neutral_supply_prompted_sys"] = sid
+						state.pending_neutral_supply_prompt = {
+							"fleet_id": str(flt["id"]),
+							"fleet_name": str(flt["name"]),
+							"sys_id": sid,
+							"sys_name": str(s_d.get("name", sid)),
+							"station_name": st_lbl,
+						}
 			elif kind == "raid" and new_dist <= POI_ARRIVE_RADIUS:
 				var raid_kind := target_id if (target_id == "missiles" or target_id == "spares") else "missiles"
 				var r_res: Dictionary = FrontierOpsType.raid_enemy_depot(state, fac, sid, raid_kind)

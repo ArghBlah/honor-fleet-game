@@ -5,6 +5,7 @@ extends RefCounted
 
 const BuLogType = preload("res://scripts/strategic/bulog_system.gd")
 const BuPersType = preload("res://scripts/strategic/bupers_system.gd")
+const PirateOpsType = preload("res://scripts/strategic/pirate_ops.gd")
 
 const CLAIM_COST_CR := 950
 const CLAIM_COST_SPARES := 220
@@ -94,6 +95,8 @@ static func raid_enemy_depot(state, faction_id: String, sys_id: String, target_k
 		else:
 			destroyed = raw_dmg
 		s["raid_msl_months"] = RAID_PENALTY_MONTHS
+		if faction_id == "pirates" and destroyed > 0:
+			PirateOpsType.record_pirate_booty(state, "missiles", roundi(float(destroyed) * 0.65), "Raided from %s munitions depot" % sys_name)
 		if not a_emp.is_empty():
 			a_emp["approval"] = clampf(float(a_emp["approval"]) + 1.5, 5.0, 100.0)
 		if faction_id == str(state.player_faction):
@@ -111,6 +114,8 @@ static func raid_enemy_depot(state, faction_id: String, sys_id: String, target_k
 		else:
 			destroyed = raw_spr
 		s["raid_spr_months"] = RAID_PENALTY_MONTHS
+		if faction_id == "pirates" and destroyed > 0:
+			PirateOpsType.record_pirate_booty(state, "spares", roundi(float(destroyed) * 0.65), "Raided from %s spares depot" % sys_name)
 		if not a_emp.is_empty():
 			a_emp["approval"] = clampf(float(a_emp["approval"]) + 1.5, 5.0, 100.0)
 		if faction_id == str(state.player_faction):
@@ -334,10 +339,12 @@ static func step_days(state, dt_days: float) -> void:
 			if float(s["pirate_spawn_timer"]) <= 0.0 and pirate_count < MAX_ACTIVE_PIRATE_FLEETS:
 				s["pirate_spawn_timer"] = PIRATE_SPAWN_INTERVAL_DAYS + float(state.rng.randf_range(-10.0, 20.0))
 				var pack_n := "Corsair Pack %d" % int(state.next_fleet_id)
-				var new_flt: Dictionary = state._create_fleet("pirates", pack_n, str(sid), "raider", ["liberator", "gryf", "cheslav"])
+				var p_hulls: Array = PirateOpsType.spawn_tier_hulls(state)
+				var new_flt: Dictionary = state._create_fleet("pirates", pack_n, str(sid), "raider", p_hulls)
 				for psh in (new_flt.get("ships", []) as Array):
 					BuPersType.ensure_ship_staffing(state, psh as Dictionary, "pirates")
 					BuLogType.ensure_ship_ordnance(state, psh as Dictionary, "pirates")
+				PirateOpsType.apply_escalation_to_fleet(state, new_flt)
 				pirate_count += 1
 				if bool(s.get("den_discovered", false)):
 					state.add_log("PIRATE ALERT: %s Pirate Base launched fresh raider squadron (%s)!" % [str(s["name"]), pack_n], "alert")
@@ -351,7 +358,7 @@ static func monthly_tick(state) -> void:
 			s["raid_msl_months"] = maxi(0, int(s["raid_msl_months"]) - 1)
 		if int(s.get("raid_spr_months", 0)) > 0:
 			s["raid_spr_months"] = maxi(0, int(s["raid_spr_months"]) - 1)
-	# 2. AI raiders occasionally hit undefended hostile border worlds
+	# 2. AI raiders hit undefended hostile border depots (pirates raid aggressively)
 	for flt_id in state.fleets.keys():
 		var flt: Dictionary = state.fleets[flt_id]
 		var ff := str(flt.get("faction", ""))
@@ -359,7 +366,8 @@ static func monthly_tick(state) -> void:
 			continue
 		var sid := str(flt.get("system_id", ""))
 		var chk := can_raid_depot(state, ff, sid)
-		if bool(chk["ok"]) and float(state.rng.randf()) < 0.45:
+		var raid_chance: float = 0.78 if ff == "pirates" else 0.45
+		if bool(chk["ok"]) and float(state.rng.randf()) < raid_chance:
 			var kind := "munitions" if float(state.rng.randf()) < 0.55 else "spares"
 			raid_enemy_depot(state, ff, sid, kind)
 

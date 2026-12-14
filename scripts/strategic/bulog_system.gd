@@ -442,6 +442,9 @@ static func resupply_fleet_now(state, faction_id: String, fleet_id: String) -> D
 	var flt_sys_id := str(flt.get("system_id", ""))
 	if not state.is_system_friendly_port(faction_id, flt_sys_id):
 		return {"ok": false, "msg": "Fleet must orbit a friendly or allied star system to rearm."}
+	var dock_i: Dictionary = state.is_fleet_docked_at_station(flt)
+	if not bool(dock_i.get("docked", false)):
+		return {"ok": false, "msg": "Fleet must be in orbit of a friendly station or depot to rearm."}
 	var emp: Dictionary = state.empires[faction_id]
 	var emp_stocks := ensure_missile_stocks(emp)
 	var total_used := 0
@@ -506,6 +509,74 @@ static func resupply_fleet_now(state, faction_id: String, fleet_id: String) -> D
 	if ships_rearmed == 0:
 		return {"ok": false, "msg": "%s magazines are already full (or missile stockpiles are empty)." % str(flt["name"])}
 	return {"ok": true, "msg": "Rearmed %d ship(s) in %s using %d missiles." % [ships_rearmed, str(flt["name"]), total_used]}
+
+
+static func estimate_neutral_supply_markup(state, fleet_id: String) -> Dictionary:
+	var out: Dictionary = {"missing_missiles": 0, "missing_cm_pts": 0, "cost_cr": 0, "ships_needing": 0}
+	if state == null or not state.fleets.has(fleet_id):
+		return out
+	var flt: Dictionary = state.fleets[fleet_id]
+	var fac: String = str(flt.get("faction", ""))
+	var m_miss: int = 0
+	var cm_miss: int = 0
+	var s_cnt: int = 0
+	for sh_i in (flt.get("ships", []) as Array):
+		var sh: Dictionary = sh_i
+		if bool(sh.get("mothballed", false)):
+			continue
+		var cap: int = ship_magazine_capacity(state, sh)
+		var ord: Dictionary = ensure_ship_ordnance(state, sh, fac)
+		var m_def: int = maxi(0, cap - MissileTypesType.total_stocks(ord))
+		var c_def: int = roundi(maxf(0.0, 100.0 - float(sh.get("cm_pct", 100.0))))
+		if m_def > 0 or c_def > 0:
+			s_cnt += 1
+			m_miss += m_def
+			cm_miss += c_def
+	var raw_cost: float = float(m_miss) * 0.58 + float(cm_miss) * 1.10
+	var markup_cost: int = 0 if (m_miss <= 0 and cm_miss <= 0) else maxi(45, roundi(raw_cost * 1.65))
+	out["missing_missiles"] = m_miss
+	out["missing_cm_pts"] = cm_miss
+	out["cost_cr"] = markup_cost
+	out["ships_needing"] = s_cnt
+	return out
+
+
+static func purchase_neutral_supplies(state, faction_id: String, fleet_id: String) -> Dictionary:
+	if state == null or not state.fleets.has(fleet_id) or not state.empires.has(faction_id):
+		return {"ok": false, "msg": "Fleet not found."}
+	var flt: Dictionary = state.fleets[fleet_id]
+	if str(flt.get("faction", "")) != faction_id:
+		return {"ok": false, "msg": "Not your fleet."}
+	var dock_i: Dictionary = state.is_fleet_docked_at_station(flt)
+	if not bool(dock_i.get("docked", false)):
+		return {"ok": false, "msg": "Fleet must be docked in orbit of the neutral station."}
+	var est: Dictionary = estimate_neutral_supply_markup(state, fleet_id)
+	var cost_cr: int = int(est.get("cost_cr", 0))
+	if cost_cr <= 0:
+		return {"ok": false, "msg": "%s magazines and countermissiles are already full." % str(flt["name"])}
+	var emp: Dictionary = state.empires[faction_id]
+	if float(emp.get("treasury", 0.0)) < float(cost_cr):
+		return {"ok": false, "msg": "Insufficient treasury (%d Cr required for neutral commercial markup)." % cost_cr}
+	emp["treasury"] = float(emp["treasury"]) - float(cost_cr)
+	for sh_i in (flt.get("ships", []) as Array):
+		var sh: Dictionary = sh_i
+		if bool(sh.get("mothballed", false)):
+			continue
+		var cap: int = ship_magazine_capacity(state, sh)
+		var ord: Dictionary = ensure_ship_ordnance(state, sh, faction_id)
+		var m_def: int = maxi(0, cap - MissileTypesType.total_stocks(ord))
+		if m_def > 0:
+			ord["standard"] = int(ord.get("standard", 0)) + m_def
+			sh["ordnance"] = ord
+			sh["mag_pct"] = 100.0
+		sh["cm_pct"] = 100.0
+	var sid: String = str(flt.get("system_id", ""))
+	var sys_n: String = str((state.systems.get(sid, {}) as Dictionary).get("name", sid))
+	var msg: String = "Neutral Port Resupply (%s): Purchased %d missiles & CM replenishment at +65%% commercial markup (%d Cr)." % [
+		sys_n, int(est["missing_missiles"]), cost_cr]
+	if faction_id == str(state.player_faction):
+		state.add_log(msg, "econ")
+	return {"ok": true, "msg": msg}
 
 
 static func system_yard_mult(sys: Dictionary) -> float:

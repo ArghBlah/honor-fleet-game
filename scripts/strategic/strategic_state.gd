@@ -23,6 +23,8 @@ const SensorNetSystemType = preload("res://scripts/strategic/sensor_net_system.g
 const FogOfWarType = preload("res://scripts/strategic/fog_of_war.gd")
 const InSystemMovementType = preload("res://scripts/strategic/in_system_movement.gd")
 const TradeLanesType = preload("res://scripts/strategic/trade_lanes.gd")
+const PirateOpsType = preload("res://scripts/strategic/pirate_ops.gd")
+const HighCommandType = preload("res://scripts/strategic/high_command.gd")
 
 const SAVE_PATH := "user://strategic_campaign.json"
 const START_YEAR := 1905
@@ -189,6 +191,8 @@ var next_civ_id := 1
 var systems: Dictionary = {}       # sys_id -> Dictionary
 var hyper_lanes: Array = []        # [{"a": sys_id, "b": sys_id, "wormhole": bool, "dist": float}]
 var trade_lanes: Dictionary = {}   # Build 135: "a|b" -> staged trade lane metrics
+var pirate_ops: Dictionary = {}    # Build 136: ransoms, Black Market lots & pirate escalation
+var high_command: Dictionary = {}  # Build 138: government-appointed First Space Lord per empire
 var empires: Dictionary = {}       # faction_id -> Dictionary
 var fleets: Dictionary = {}        # fleet_id -> Dictionary
 var diplomacy: Dictionary = {}     # "f1|f2" -> "peace" | "war" | "truce"
@@ -212,6 +216,7 @@ var victory_state: Dictionary = {}      # Build 118: Campaign victory/defeat sta
 var events_log: Array = []         # [{"day": int, "text": String, "kind": String}]
 var pending_encounter: Dictionary = {}
 var pending_system_alert: Dictionary = {} # Build 129: auto-pause alert on detected hostile arrival
+var pending_neutral_supply_prompt: Dictionary = {} # Build 137: player prompt for neutral-port markup supplies
 var rng := RandomNumberGenerator.new()
 var _adj_cache: Dictionary = {}
 
@@ -359,6 +364,8 @@ func new_campaign(chosen_faction: String = "manticore", seed_val: int = 0) -> vo
 	systems.clear()
 	hyper_lanes.clear()
 	trade_lanes.clear()
+	pirate_ops.clear()
+	high_command.clear()
 	_adj_cache.clear()
 	empires.clear()
 	fleets.clear()
@@ -382,6 +389,7 @@ func new_campaign(chosen_faction: String = "manticore", seed_val: int = 0) -> vo
 	events_log.clear()
 	pending_encounter.clear()
 	pending_system_alert.clear()
+	pending_neutral_supply_prompt.clear()
 	_init_empires()
 	_generate_galaxy()
 	_init_diplomacy()
@@ -417,6 +425,8 @@ func _init_slice2_systems() -> void:
 	BuShipsType.cleanup_orphaned_jobs(self)
 	FrontierOpsType.init_frontier(self)
 	TradeLanesType.init_lanes(self)
+	PirateOpsType.init_pirate_ops(self)
+	HighCommandType.init_high_command(self)
 	if civilian_ships.is_empty():
 		CivilianTrafficType.init_traffic(self)
 	DiplomacySystemType.init_diplomacy(self)
@@ -733,7 +743,8 @@ func fleet_power(flt: Dictionary) -> float:
 		var staff_m := BuPersType.ship_crew_power_mult(sh_d, self, fid)
 		total += base_p * hp_m * ammo_m * crew_m * staff_m * tech_m
 	var adm_b := BuPersType.admiral_bonuses_for_fleet(flt)
-	return total * float(adm_b.get("combat_mult", 1.0))
+	var fsl_p: float = float(HighCommandType.fsl_bonuses(self, fid).get("power_mult", 1.0))
+	return total * float(adm_b.get("combat_mult", 1.0)) * fsl_p
 
 
 func neighbors_of(sys_id: String) -> Array:
@@ -850,8 +861,9 @@ func _begin_next_leg(flt: Dictionary) -> void:
 	var leg_days := float(leg["days"])
 	if not bool(leg["wormhole"]):
 		var adm_b := BuPersType.admiral_bonuses_for_fleet(flt)
-		var t_mult := maxf(0.5, float(adm_b.get("transit_mult", 1.0)))
-		if t_mult > 1.001:
+		var fsl_t: float = float(HighCommandType.fsl_bonuses(self, str(flt["faction"])).get("transit_mult", 1.0))
+		var t_mult := maxf(0.5, float(adm_b.get("transit_mult", 1.0)) * fsl_t)
+		if absf(t_mult - 1.0) > 0.001:
 			leg_days = maxf(1.2, leg_days / t_mult)
 	flt["transit_from"] = from_s
 	flt["transit_to"] = next_s
@@ -956,6 +968,7 @@ func step_days(dt_days: float) -> Dictionary:
 	DiplomacySystemType.step_days(self, dt_days)
 	PoliticsSystemType.step_days(self, dt_days)
 	OniSystemType.step_days(self, dt_days)
+	PirateOpsType.step_days(self, dt_days)
 	MinorPolitiesType.step_days(self, dt_days)
 	ConquestSystemType.step_days(self, dt_days)
 	SensorNetSystemType.step_days(self, dt_days)
@@ -1011,16 +1024,18 @@ func _ai_pick_next_move(flt: Dictionary) -> void:
 			order_fleet_move(str(flt["id"]), lure_pick)
 			flt["ai_wait"] = rng.randf_range(10.0, 18.0)
 			return
+		var smart_pick: String = PirateOpsType.pick_pirate_target(self, flt, nbs)
+		if smart_pick != "":
+			order_fleet_move(str(flt["id"]), smart_pick)
+			flt["ai_wait"] = rng.randf_range(10.0, 18.0)
+			return
 	for nb in nbs:
 		var tid := str(nb["to"])
 		var ts: Dictionary = systems[tid]
 		var towner := str(ts["owner"])
 		if fid == "pirates":
-			# Pirates avoid fortified major shipyards, preferring frontier, Silesia, and border trade systems
 			if not bool(ts["shipyard"]):
 				candidates.append(tid)
-				if int(TradeLanesType.system_trade_bonus(self, tid, "").get("best_stage", 0)) >= 2:
-					candidates.append(tid)
 		else:
 			if towner == fid or towner == "" or is_hostile(fid, towner):
 				candidates.append(tid)
@@ -1062,23 +1077,51 @@ func _run_monthly_tick() -> void:
 	LogisticsConvoysType.monthly_ai_convoys(self)
 	DiplomacySystemType.monthly_tick(self)
 	PoliticsSystemType.monthly_tick(self)
+	HighCommandType.monthly_tick(self)
 	OniSystemType.monthly_tick(self)
 	MinorPolitiesType.monthly_tick(self)
 	ConquestSystemType.monthly_tick(self)
 	if last_month_tick > 0 and (last_month_tick % 12) == 6:
 		BuPersType.semi_annual_accelerated_tick(self, START_YEAR + int(last_month_tick / 12))
-	# Field repairs (non-shipyard friendly/allied stations) & monthly automatic rearming
+	# Build 137: Field repairs & monthly automatic rearming require orbiting a station or depot.
+	# Neutral ports allow self-repair only (no free supplies); player gets commercial markup prompt.
 	for flt_id in fleets.keys():
 		var flt: Dictionary = fleets[flt_id]
 		if str(flt["transit_to"]) != "":
 			continue
 		var flt_sid := str(flt["system_id"])
 		var sys: Dictionary = systems.get(flt_sid, {})
-		if sys.is_empty() or not is_system_friendly_port(str(flt["faction"]), flt_sid):
+		if sys.is_empty():
 			continue
 		var flt_fac := str(flt["faction"])
 		var emp: Dictionary = empires.get(flt_fac, {})
 		if emp.is_empty():
+			continue
+		var dock_i: Dictionary = is_fleet_docked_at_station(flt)
+		if not bool(dock_i.get("docked", false)):
+			continue
+		var is_friendly_p: bool = is_system_friendly_port(flt_fac, flt_sid)
+		var sys_ow: String = str(sys.get("owner", ""))
+		if not is_friendly_p:
+			if sys_ow != "" and not is_hostile(flt_fac, sys_ow):
+				# Neutral system: self-repair only (no free naval supplies)
+				for sh_n in (flt["ships"] as Array):
+					var sh_nd: Dictionary = sh_n
+					if not bool(sh_nd.get("refitting", false)) and not bool(sh_nd.get("mothballed", false)) and float(sh_nd["hull_pct"]) < 100.0:
+						if int(emp["spares"]) >= 5:
+							sh_nd["hull_pct"] = minf(100.0, float(sh_nd["hull_pct"]) + 5.0)
+							emp["spares"] = maxi(0, int(emp["spares"]) - 5)
+						else:
+							sh_nd["hull_pct"] = minf(100.0, float(sh_nd["hull_pct"]) + 3.0)
+				if flt_fac == player_faction and InSystemMovementType.fleet_needs_supplies(flt) and str(flt.get("_neutral_supply_prompted_sys", "")) != flt_sid and pending_neutral_supply_prompt.is_empty():
+					flt["_neutral_supply_prompted_sys"] = flt_sid
+					pending_neutral_supply_prompt = {
+						"fleet_id": str(flt["id"]),
+						"fleet_name": str(flt["name"]),
+						"sys_id": flt_sid,
+						"sys_name": str(sys.get("name", flt_sid)),
+						"station_name": str(dock_i.get("name", "Neutral Station")),
+					}
 			continue
 		var is_yard := bool(sys.get("shipyard", false))
 		var rearm_rate := 60.0 if is_yard else 35.0
@@ -1298,6 +1341,7 @@ func _damage_fleet_auto(flt: Dictionary, severity: float, allow_losses: bool) ->
 		sh["cm_pct"] = maxf(10.0, float(sh["cm_pct"]) - rng.randf_range(15.0, 45.0))
 		if new_hp <= 0.0 and allow_losses:
 			lost_names.append(str(sh["name"]))
+			HighCommandType.handle_flagship_destroyed(self, flt, str(sh.get("uid", "")), str(sh["name"]))
 		else:
 			sh["hull_pct"] = maxf(12.0, new_hp)
 			kept.append(sh)
@@ -1506,6 +1550,7 @@ func apply_tactical_result(enc: Dictionary, result: Dictionary) -> String:
 					updated_p.append(sh)
 				else:
 					p_lost += 1
+					HighCommandType.handle_flagship_destroyed(self, pf, uid, str(sh["name"]))
 			else:
 				updated_p.append(sh)
 		pf["ships"] = updated_p
@@ -1798,6 +1843,8 @@ func to_dict() -> Dictionary:
 		"systems": sys_out,
 		"hyper_lanes": hyper_lanes,
 		"trade_lanes": trade_lanes.duplicate(true),
+		"pirate_ops": pirate_ops.duplicate(true),
+		"high_command": high_command.duplicate(true),
 		"empires": empires,
 		"fleets": flt_out,
 		"diplomacy": diplomacy,
@@ -1865,6 +1912,10 @@ func from_dict(d: Dictionary) -> bool:
 	_rebuild_adj_cache()
 	var raw_tl = d.get("trade_lanes", {})
 	trade_lanes = TradeLanesType.sanitize_dict(self, raw_tl as Dictionary) if typeof(raw_tl) == TYPE_DICTIONARY else {}
+	var raw_po = d.get("pirate_ops", {})
+	pirate_ops = PirateOpsType.sanitize_dict(self, raw_po as Dictionary) if typeof(raw_po) == TYPE_DICTIONARY else {}
+	var raw_hc = d.get("high_command", {})
+	high_command = HighCommandType.sanitize_dict(self, raw_hc as Dictionary) if typeof(raw_hc) == TYPE_DICTIONARY else HighCommandType.sanitize_dict(self, {})
 	var raw_emp = d.get("empires", {})
 	empires = (raw_emp as Dictionary).duplicate(true) if typeof(raw_emp) == TYPE_DICTIONARY else {}
 	for fid_def in FACTION_DEFS.keys():
@@ -1999,9 +2050,18 @@ func from_dict(d: Dictionary) -> bool:
 	FogOfWarType.sanitize_state(self)
 	pending_encounter.clear()
 	pending_system_alert.clear()
+	pending_neutral_supply_prompt.clear()
 	# Idempotently initialize / migrate Build 108–128 (v1–v6) saves to Build 129 (v7) schemas
 	_init_slice2_systems()
 	return true
+
+
+func is_fleet_docked_at_station(flt: Dictionary) -> Dictionary:
+	return InSystemMovementType.fleet_docked_station(self, flt)
+
+
+func fsl_yard_mult(faction_id: String) -> float:
+	return float(HighCommandType.fsl_bonuses(self, faction_id).get("yard_mult", 1.0))
 
 
 func save_to_disk() -> bool:

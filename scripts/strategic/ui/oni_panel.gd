@@ -5,16 +5,23 @@ extends VBoxContainer
 
 const StrategicStateType = preload("res://scripts/strategic/strategic_state.gd")
 const OniType = preload("res://scripts/strategic/oni_system.gd")
+const PirateOpsType = preload("res://scripts/strategic/pirate_ops.gd")
+const MissileTypesType = preload("res://scripts/combat/missile_types.gd")
 const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
 
 signal changed(msg: String)
 
 var state: StrategicStateType
-var active_mode := "dossiers" # "dossiers" | "ops"
+var active_mode := "dossiers" # "dossiers" | "ops" | "pirate"
 
 var mode_dos_btn: Button
 var mode_ops_btn: Button
+var mode_pir_btn: Button
 var sensor_lbl: Label
+var pir_root: VBoxContainer
+var pir_tier_lbl: Label
+var ransom_box: VBoxContainer
+var bm_box: VBoxContainer
 
 # Mode 1: Monthly Intelligence Dossiers
 var dos_root: VBoxContainer
@@ -84,6 +91,16 @@ func _build_ui() -> void:
 			refresh(state)
 	)
 	top.add_child(mode_ops_btn)
+	mode_pir_btn = Button.new()
+	mode_pir_btn.text = "Pirate Ops & Black Market"
+	mode_pir_btn.tooltip_text = "Manage pirate ransom communiqués, launch ONI/Navy officer rescue ops, and monitor the escalating Silesian Black Market."
+	mode_pir_btn.pressed.connect(func() -> void:
+		active_mode = "pirate"
+		_sync_mode()
+		if state != null:
+			refresh(state)
+	)
+	top.add_child(mode_pir_btn)
 
 	sensor_lbl = Label.new()
 	sensor_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -241,16 +258,82 @@ func _build_ui() -> void:
 	history_box.add_theme_constant_override("separation", 4)
 	h_sc.add_child(history_box)
 
+	# --- MODE 3: PIRATE RANSOMS, RESCUE OPS & BLACK MARKET (Build 136) ---
+	pir_root = VBoxContainer.new()
+	pir_root.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	pir_root.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	pir_root.add_theme_constant_override("separation", 8)
+	add_child(pir_root)
+
+	var tier_p := PanelContainer.new()
+	tier_p.add_theme_stylebox_override("panel", _card_style(Color(1.0, 0.56, 0.24, 0.85)))
+	pir_root.add_child(tier_p)
+	pir_tier_lbl = Label.new()
+	pir_tier_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	pir_tier_lbl.add_theme_font_size_override("font_size", 12)
+	pir_tier_lbl.add_theme_color_override("font_color", Color(1.0, 0.82, 0.48))
+	tier_p.add_child(pir_tier_lbl)
+
+	var p_cols := HBoxContainer.new()
+	p_cols.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	p_cols.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	p_cols.add_theme_constant_override("separation", 8)
+	pir_root.add_child(p_cols)
+
+	var rn_p := PanelContainer.new()
+	rn_p.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rn_p.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	rn_p.add_theme_stylebox_override("panel", _card_style(Color(0.95, 0.42, 0.42, 0.78)))
+	p_cols.add_child(rn_p)
+	var rnv := VBoxContainer.new()
+	rnv.add_theme_constant_override("separation", 6)
+	rn_p.add_child(rnv)
+	var rnl := Label.new()
+	rnl.text = "ONI RANSOM COMMUNIQUES & RESCUE OPS"
+	rnl.add_theme_font_size_override("font_size", 12)
+	rnl.add_theme_color_override("font_color", Color(1.0, 0.62, 0.58))
+	rnv.add_child(rnl)
+	var rn_sc := ScrollContainer.new()
+	rn_sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	rnv.add_child(rn_sc)
+	ransom_box = VBoxContainer.new()
+	ransom_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ransom_box.add_theme_constant_override("separation", 6)
+	rn_sc.add_child(ransom_box)
+
+	var bm_p := PanelContainer.new()
+	bm_p.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bm_p.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	bm_p.add_theme_stylebox_override("panel", _card_style(Color(0.88, 0.68, 0.25, 0.78)))
+	p_cols.add_child(bm_p)
+	var bmv := VBoxContainer.new()
+	bmv.add_theme_constant_override("separation", 6)
+	bm_p.add_child(bmv)
+	var bml := Label.new()
+	bml.text = "SILESIAN BLACK MARKET (SEIZED BOOTY — BUYING ARMS PIRATES)"
+	bml.add_theme_font_size_override("font_size", 12)
+	bml.add_theme_color_override("font_color", Color(1.0, 0.85, 0.44))
+	bmv.add_child(bml)
+	var bm_sc := ScrollContainer.new()
+	bm_sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	bmv.add_child(bm_sc)
+	bm_box = VBoxContainer.new()
+	bm_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bm_box.add_theme_constant_override("separation", 6)
+	bm_sc.add_child(bm_box)
+
 	_sync_mode()
 
 
 func _sync_mode() -> void:
-	if dos_root == null or ops_root == null:
+	if dos_root == null or ops_root == null or pir_root == null:
 		return
 	dos_root.visible = (active_mode == "dossiers")
 	ops_root.visible = (active_mode == "ops")
+	pir_root.visible = (active_mode == "pirate")
 	mode_dos_btn.modulate = Color(0.85, 0.65, 1.0) if active_mode == "dossiers" else Color(0.78, 0.84, 0.90)
 	mode_ops_btn.modulate = Color(0.45, 1.0, 0.78) if active_mode == "ops" else Color(0.78, 0.84, 0.90)
+	mode_pir_btn.modulate = Color(1.0, 0.76, 0.36) if active_mode == "pirate" else Color(0.78, 0.84, 0.90)
 
 
 func _refresh_target_systems() -> void:
@@ -322,9 +405,14 @@ func refresh(st: StrategicStateType) -> void:
 	var err_p := OniType.intel_error_band_pct(state, pf)
 	sensor_lbl.text = "BuRes Sensors Lv %d  ·  Intel Accuracy: +/-%d%%  ·  Covert Ops Bonus: +%d%%" % [slv, err_p, slv * 4]
 
+	var r_cnt: int = PirateOpsType.pending_ransom_count(state, pf)
+	mode_pir_btn.text = "Pirate Ops & Black Market (%d)" % r_cnt if r_cnt > 0 else "Pirate Ops & Black Market"
 	if active_mode == "dossiers":
 		_refresh_dossiers()
 		GameSettingsType.apply_scale_to_tree(dos_root)
+	elif active_mode == "pirate":
+		_refresh_pirate_ops(pf)
+		GameSettingsType.apply_scale_to_tree(pir_root)
 	else:
 		_refresh_ops(pf)
 		GameSettingsType.apply_scale_to_tree(ops_root)
@@ -487,3 +575,120 @@ func _refresh_ops(pf: String) -> void:
 			l.add_theme_font_size_override("font_size", 11)
 			l.add_theme_color_override("font_color", Color(1.0, 0.52, 0.48) if bool(hd["blown"]) else (Color(0.55, 1.0, 0.76) if bool(hd["success"]) else Color(0.84, 0.84, 0.90)))
 			history_box.add_child(l)
+
+
+func _refresh_pirate_ops(pf: String) -> void:
+	var po: Dictionary = PirateOpsType.ensure_state(state)
+	var tinfo: Dictionary = PirateOpsType.current_tier_info(state)
+	var tier_i: int = int(tinfo.get("tier", 0))
+	var score_f: float = float(tinfo.get("score", 0.0))
+	pir_tier_lbl.text = "SYNDICATE ESCALATION: Tier %d — %s (%.0f / 100)  ·  Crews: %s  ·  Black Market Spent: %d Cr  ·  Rescues: %d OK / %d Failed" % [
+		tier_i, str(tinfo.get("name", "Corsairs")), score_f, str(tinfo.get("crew_grade", "regular")).capitalize(),
+		int(po.get("total_bm_spent", 0)), int(po.get("rescues_succeeded", 0)), int(po.get("rescues_failed", 0))]
+
+	for ch in ransom_box.get_children():
+		ch.queue_free()
+	var ransoms: Array = po.get("ransoms", []) as Array
+	var shown_r: int = 0
+	for r_item in ransoms:
+		var rec: Dictionary = r_item
+		if str(rec.get("faction", "")) != pf:
+			continue
+		shown_r += 1
+		var off: Dictionary = rec.get("officer_data", {}) as Dictionary
+		var den_id: String = str(rec.get("den_sys_id", ""))
+		var den_n: String = str((state.systems.get(den_id, {}) as Dictionary).get("name", den_id))
+		var rem_d: int = ceili(maxf(0.0, float(rec.get("deadline_day", 0.0)) - float(state.day_float)))
+		var st: String = str(rec.get("status", "pending"))
+		var odds: int = PirateOpsType.compute_rescue_odds(state, rec)
+		var pc := PanelContainer.new()
+		pc.add_theme_stylebox_override("panel", _card_style(Color(0.55, 0.82, 1.0, 0.85) if st == "rescue_active" else Color(1.0, 0.45, 0.45, 0.85)))
+		ransom_box.add_child(pc)
+		var vb := VBoxContainer.new()
+		vb.add_theme_constant_override("separation", 4)
+		pc.add_child(vb)
+		var h1 := Label.new()
+		h1.text = "%s (%s) — Held near %s" % [str(off.get("name", "Officer")), str(off.get("role", rec.get("officer_kind", "officer"))), den_n]
+		h1.add_theme_font_size_override("font_size", 12)
+		h1.add_theme_color_override("font_color", Color(1.0, 0.82, 0.72))
+		vb.add_child(h1)
+		var h2 := Label.new()
+		if st == "rescue_active":
+			h2.text = "ONI/NAVY EXTRACTION IN PROGRESS: %d days remaining (Est. %d%% odds — park a fleet at %s to boost!)" % [
+				ceili(maxf(0.1, float(rec.get("rescue_days_left", 1.0)))), odds, den_n]
+			h2.add_theme_color_override("font_color", Color(0.62, 0.92, 1.0))
+		else:
+			h2.text = "Ransom Demand: %d Cr  ·  Deadline: %d days  ·  ONI Rescue Odds: %d%% (station fleet at %s for +18%%)" % [
+				int(rec.get("ransom_cr", 250)), rem_d, odds, den_n]
+			h2.add_theme_color_override("font_color", Color(0.88, 0.88, 0.94))
+		h2.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		h2.add_theme_font_size_override("font_size", 11)
+		vb.add_child(h2)
+		if st == "pending":
+			var bhb := HBoxContainer.new()
+			bhb.add_theme_constant_override("separation", 6)
+			vb.add_child(bhb)
+			var cap_rid: String = str(rec.get("id", ""))
+			var pay_b := Button.new()
+			pay_b.text = "Pay Ransom (%d Cr · Arms Pirates)" % int(rec.get("ransom_cr", 250))
+			pay_b.pressed.connect(func() -> void:
+				var res := PirateOpsType.pay_ransom(state, pf, cap_rid)
+				changed.emit(str(res.get("msg", "")))
+			)
+			bhb.add_child(pay_b)
+			var res_b := Button.new()
+			res_b.text = "Launch ONI Rescue (%d Cr · 14d · %d%%)" % [PirateOpsType.RESCUE_OP_COST_CR, odds]
+			res_b.pressed.connect(func() -> void:
+				var res := PirateOpsType.launch_rescue_op(state, pf, cap_rid)
+				changed.emit(str(res.get("msg", "")))
+			)
+			bhb.add_child(res_b)
+	if shown_r == 0:
+		var nr := Label.new()
+		nr.text = "No active pirate ransom communiqués. Escort PAX officer shuttles through border systems!"
+		nr.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		nr.add_theme_font_size_override("font_size", 11)
+		nr.add_theme_color_override("font_color", Color(0.68, 0.76, 0.86))
+		ransom_box.add_child(nr)
+
+	for ch in bm_box.get_children():
+		ch.queue_free()
+	var lots: Array = po.get("black_market", []) as Array
+	if lots.is_empty():
+		var nb := Label.new()
+		nb.text = "No seized cargo currently listed on the Black Market. Pirate raids on depots and convoys feed illicit lots here."
+		nb.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		nb.add_theme_font_size_override("font_size", 11)
+		nb.add_theme_color_override("font_color", Color(0.68, 0.76, 0.86))
+		bm_box.add_child(nb)
+	else:
+		for l_item in lots:
+			var lot: Dictionary = l_item
+			var pc2 := PanelContainer.new()
+			pc2.add_theme_stylebox_override("panel", _card_style(Color(0.86, 0.66, 0.24, 0.72)))
+			bm_box.add_child(pc2)
+			var hb2 := HBoxContainer.new()
+			hb2.add_theme_constant_override("separation", 8)
+			pc2.add_child(hb2)
+			var kind_s: String = str(lot.get("kind", "spares"))
+			var qty_i: int = int(lot.get("qty", 0))
+			var mt_s: String = str(lot.get("missile_type", "standard"))
+			var mspec2: Dictionary = MissileTypesType.SPECS.get(mt_s, {}) as Dictionary
+			var item_txt: String = "%d %s Missiles" % [qty_i, str(mspec2.get("name", mt_s))] if kind_s == "missiles" else "%d Ship Spares" % qty_i
+			var exp_d: int = ceili(maxf(0.0, float(lot.get("expires_day", 0.0)) - float(state.day_float)))
+			var info_l := Label.new()
+			info_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			info_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			info_l.text = "%s  ·  %s (%dd left)" % [item_txt, str(lot.get("source_note", "Seized loot")), exp_d]
+			info_l.add_theme_font_size_override("font_size", 11)
+			info_l.add_theme_color_override("font_color", Color(0.95, 0.90, 0.76))
+			hb2.add_child(info_l)
+			var cap_lid: String = str(lot.get("id", ""))
+			var buy_b := Button.new()
+			buy_b.text = "Buy (%d Cr)" % int(lot.get("price_cr", 50))
+			buy_b.tooltip_text = "Purchase seized booty below emergency prices — warning: enriches and escalates Silesian pirates!"
+			buy_b.pressed.connect(func() -> void:
+				var res := PirateOpsType.buy_black_market_lot(state, pf, cap_lid)
+				changed.emit(str(res.get("msg", "")))
+			)
+			hb2.add_child(buy_b)

@@ -141,6 +141,10 @@ var map_hint_panel: MilspecPanelType
 var map_hint_lbl: Label
 var map_context_menu: PopupMenu
 var quick_convoy_modal: QuickConvoyModalType
+var neutral_supply_panel: MilspecPanelType
+var neutral_supply_lbl: Label
+var neutral_supply_buy_btn: Button
+var _neutral_supply_fleet_id: String = ""
 var encounter_panel: MilspecPanelType
 var encounter_hdr: Label
 var encounter_body: RichTextLabel
@@ -196,6 +200,29 @@ func _input(event: InputEvent) -> void:
 			if (_rmb_click_down or _both_cam_pan) and (mb.button_index == MOUSE_BUTTON_RIGHT or mb.button_index == MOUSE_BUTTON_LEFT) and system_view_active:
 				_rmb_click_down = false
 				_both_cam_pan = false
+	if not visible or state == null:
+		return
+	if SettingsOverlayType.is_open() or PauseMenuOverlayType.is_open():
+		return
+	if (quick_convoy_modal != null and quick_convoy_modal.visible) or (neutral_supply_panel != null and neutral_supply_panel.visible) or (ship_dossier != null and ship_dossier.visible) or (fleet_org_modal != null and fleet_org_modal.visible) or (victory_modal != null and victory_modal.visible):
+		return
+	var focus_owner: Control = get_viewport().gui_get_focus_owner()
+	if focus_owner is LineEdit or focus_owner is TextEdit:
+		return
+	if event is InputEventKey:
+		var kev: InputEventKey = event
+		if kev.keycode == KEY_SPACE:
+			if kev.pressed and not kev.echo:
+				if focus_owner != null:
+					focus_owner.release_focus()
+				_set_clock(0.0 if not sim_paused else maxf(1.0, sim_speed))
+			get_viewport().set_input_as_handled()
+			return
+		if kev.keycode == KEY_LEFT or kev.keycode == KEY_RIGHT or kev.keycode == KEY_UP or kev.keycode == KEY_DOWN:
+			if focus_owner != null:
+				focus_owner.release_focus()
+			get_viewport().set_input_as_handled()
+			return
 
 
 func _invalidate_hover_route_cache() -> void:
@@ -1885,6 +1912,74 @@ func _on_retreat_encounter_pressed() -> void:
 	queue_redraw()
 
 
+func _show_neutral_supply_modal(prompt: Dictionary) -> void:
+	if state == null:
+		return
+	var fid: String = str(prompt.get("fleet_id", ""))
+	var est: Dictionary = BuLogType.estimate_neutral_supply_markup(state, fid)
+	var cost_cr: int = int(est.get("cost_cr", 0))
+	if cost_cr <= 0:
+		return
+	sim_paused = true
+	drag_panning = false
+	_update_speed_buttons()
+	_neutral_supply_fleet_id = fid
+	if neutral_supply_panel == null:
+		neutral_supply_panel = MilspecPanelType.new()
+		neutral_supply_panel.elevated = true
+		neutral_supply_panel.accent_border = true
+		neutral_supply_panel.anchor_left = 0.5
+		neutral_supply_panel.anchor_right = 0.5
+		neutral_supply_panel.anchor_top = 0.5
+		neutral_supply_panel.anchor_bottom = 0.5
+		neutral_supply_panel.offset_left = -255
+		neutral_supply_panel.offset_right = 255
+		neutral_supply_panel.offset_top = -130
+		neutral_supply_panel.offset_bottom = 130
+		neutral_supply_panel.z_index = 95
+		add_child(neutral_supply_panel)
+		var vb := VBoxContainer.new()
+		vb.add_theme_constant_override("separation", 10)
+		neutral_supply_panel.add_child(vb)
+		var hdr := Label.new()
+		hdr.text = "NEUTRAL PORT — COMMERCIAL SUPPLY MARKUP"
+		hdr.add_theme_font_size_override("font_size", 13)
+		hdr.add_theme_color_override("font_color", CicThemeType.token("accent_warn"))
+		vb.add_child(hdr)
+		neutral_supply_lbl = Label.new()
+		neutral_supply_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		neutral_supply_lbl.add_theme_font_size_override("font_size", 12)
+		neutral_supply_lbl.add_theme_color_override("font_color", CicThemeType.token("text_primary"))
+		vb.add_child(neutral_supply_lbl)
+		var hb := HBoxContainer.new()
+		hb.alignment = BoxContainer.ALIGNMENT_END
+		hb.add_theme_constant_override("separation", 8)
+		vb.add_child(hb)
+		var skip_b := Button.new()
+		skip_b.text = "Decline (Self-Repair Only)"
+		skip_b.pressed.connect(func() -> void:
+			neutral_supply_panel.visible = false
+			_show_toast("Declined neutral commercial supplies — crews will conduct self-repairs only.")
+		)
+		hb.add_child(skip_b)
+		neutral_supply_buy_btn = Button.new()
+		neutral_supply_buy_btn.pressed.connect(func() -> void:
+			var res: Dictionary = BuLogType.purchase_neutral_supplies(state, state.player_faction, _neutral_supply_fleet_id)
+			neutral_supply_panel.visible = false
+			_show_toast(str(res.get("msg", "")))
+			_refresh_all(true)
+		)
+		hb.add_child(neutral_supply_buy_btn)
+	neutral_supply_lbl.text = "%s has docked at %s (%s), a neutral port.\n\nNeutral stations do not issue free naval supplies. Your crews can still perform self-repairs in orbit, or you can purchase %d missing missiles & countermissile replenishment at a +65%% commercial markup for %d Cr." % [
+		str(prompt.get("fleet_name", "Task Force")),
+		str(prompt.get("station_name", "Neutral Station")),
+		str(prompt.get("sys_name", "System")),
+		int(est.get("missing_missiles", 0)),
+		cost_cr]
+	neutral_supply_buy_btn.text = "Buy Supplies at Markup (%d Cr)" % cost_cr
+	neutral_supply_panel.visible = true
+
+
 func _show_encounter_modal(enc: Dictionary) -> void:
 	sim_paused = true
 	drag_panning = false
@@ -2038,6 +2133,11 @@ func _process(delta: float) -> void:
 			sim_paused = true
 			_show_toast("ALERT (PAUSED): %s entered %s via %s!" % [str(alrt.get("fleet_name", "Hostile")), str(alrt.get("system_name", "System")), str(alrt.get("entry", "Hyper-Limit"))])
 			_refresh_all(true)
+		if not state.pending_neutral_supply_prompt.is_empty():
+			var nsp: Dictionary = state.pending_neutral_supply_prompt.duplicate(true)
+			state.pending_neutral_supply_prompt.clear()
+			_show_neutral_supply_modal(nsp)
+			_refresh_all(true)
 		if not enc.is_empty():
 			_show_encounter_modal(enc)
 			_refresh_all(true)
@@ -2092,9 +2192,6 @@ func _unhandled_input(event: InputEvent) -> void:
 		if _is_modal_blocking():
 			return
 		match kev.keycode:
-			KEY_SPACE:
-				_set_clock(0.0 if not sim_paused else sim_speed)
-				get_viewport().set_input_as_handled()
 			KEY_M:
 				if system_view_active:
 					close_system_view()
@@ -2678,12 +2775,22 @@ func _refresh_inspector() -> void:
 			orb_hdr.add_theme_font_size_override("font_size", 11)
 			orb_hdr.add_theme_color_override("font_color", CicThemeType.token("accent_primary"))
 			system_orbit_box.add_child(orb_hdr)
-			var orbit := state.fleets_in_system(selected_sys_id)
+			var sys_vis: Dictionary = FogOfWarType.system_visibility(state, state.player_faction, selected_sys_id)
+			var raw_orbit: Array = state.fleets_in_system(selected_sys_id)
+			var orbit: Array = []
+			for oflt_v in raw_orbit:
+				var ofd_v: Dictionary = oflt_v
+				if FogOfWarType.is_fleet_visible_galaxy(state, state.player_faction, ofd_v):
+					orbit.append(ofd_v)
 			if orbit.is_empty():
 				var none_l := Label.new()
-				none_l.text = "No task forces currently in orbit."
+				if not bool(sys_vis.get("visible", false)):
+					none_l.text = "No sensor coverage — orbital contacts unknown."
+					none_l.add_theme_color_override("font_color", CicThemeType.token("accent_warn"))
+				else:
+					none_l.text = "No task forces currently in orbit."
+					none_l.add_theme_color_override("font_color", CicThemeType.token("text_dim"))
 				none_l.add_theme_font_size_override("font_size", 11)
-				none_l.add_theme_color_override("font_color", CicThemeType.token("text_dim"))
 				system_orbit_box.add_child(none_l)
 			else:
 				for oflt in orbit:

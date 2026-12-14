@@ -154,7 +154,7 @@ static func init_lanes(state) -> void:
 		var init_v := 0.0
 		if not had_existing:
 			var is_wh := bool(ld.get("wormhole", false))
-			var peaceful := (owa != "" and owb != "" and not state.is_hostile(owa, owb))
+			var peaceful: bool = (owa != "" and owb != "" and not bool(state.is_hostile(owa, owb)))
 			if is_wh and peaceful:
 				init_v = 42.0
 			elif peaceful and (bool(sa.get("shipyard", false)) or bool(sb.get("shipyard", false))):
@@ -267,7 +267,7 @@ static func monthly_tick(state) -> void:
 		var owb := str(sb.get("owner", ""))
 		var blk_a := str(sa.get("blockaded_by", "")) != ""
 		var blk_b := str(sb.get("blockaded_by", "")) != ""
-		var at_war := (owa != "" and owb != "" and state.is_hostile(owa, owb))
+		var at_war: bool = (owa != "" and owb != "" and bool(state.is_hostile(owa, owb)))
 		var decay := 1.2
 		if at_war:
 			decay = 8.0
