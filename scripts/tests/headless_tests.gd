@@ -77,6 +77,7 @@ const DispatchBubbleBarType = preload("res://scripts/strategic/ui/dispatch_bubbl
 const QuickConvoyModalType = preload("res://scripts/strategic/ui/quick_convoy_modal.gd")
 const SystemOrreryDataType = preload("res://scripts/strategic/system_orrery_data.gd")
 const StarSystemViewType = preload("res://scripts/strategic/ui/star_system_view.gd")
+const SensorNetSystemType = preload("res://scripts/strategic/sensor_net_system.gd")
 
 # ContactManager.Quality values, copied so the test does not depend on enum access through preload.
 const Q_UNDETECTED := 0
@@ -157,6 +158,7 @@ func _initialize() -> void:
 	_test_build_125_map_declutter_and_cold_pod_stacking()
 	_test_build_126_cic_main_menu_and_4x_overhaul()
 	_test_build_127_star_system_orrery()
+	_test_build_128_sensor_nets_and_oni_fouling()
 	print("Headless tests: %d passed, %d failed." % [passes, failures])
 	quit(1 if failures > 0 else 0)
 
@@ -3291,9 +3293,11 @@ func _test_build_127_star_system_orrery() -> void:
 			break
 	var p_orr_a: Dictionary = SystemOrreryDataType.build_system_orrery(st, proc_sid)
 	var p_orr_b: Dictionary = SystemOrreryDataType.build_system_orrery(st, proc_sid)
+	var pa_stars: Array = p_orr_a.get("stars", [])
+	var pb_stars: Array = p_orr_b.get("stars", [])
 	var pa_planets: Array = p_orr_a.get("planets", [])
 	var pb_planets: Array = p_orr_b.get("planets", [])
-	var same_proc := (p_orr_a.get("stars", []).size() == p_orr_b.get("stars", []).size() and pa_planets.size() == pb_planets.size() and pa_planets.size() >= 2)
+	var same_proc: bool = (pa_stars.size() == pb_stars.size() and pa_planets.size() == pb_planets.size() and pa_planets.size() >= 2)
 	if same_proc:
 		same_proc = str((pa_planets[0] as Dictionary).get("name", "")) == str((pb_planets[0] as Dictionary).get("name", ""))
 	_check(same_proc,
@@ -3311,10 +3315,10 @@ func _test_build_127_star_system_orrery() -> void:
 		"Build 127 OrreryData: collect_live_entities captures orbiting naval fleets in system")
 	if proc_sid != "":
 		var psys: Dictionary = st.systems[proc_sid]
-		psys["pirate_base"] = true
-		psys["pirate_discovered"] = true
-		psys["claim_faction"] = "manticore"
-		psys["claim_progress"] = 45.0
+		psys["pirate_den"] = true
+		psys["pirate_base_alive"] = true
+		psys["den_discovered"] = true
+		st.claim_projects[proc_sid] = {"faction": "manticore", "days_done": 81.0, "days_total": 180.0, "paused": false}
 		var dyn_orr: Dictionary = SystemOrreryDataType.build_system_orrery(st, proc_sid)
 		var saw_pirate := false
 		var saw_claim := false
@@ -3349,6 +3353,63 @@ func _test_build_127_star_system_orrery() -> void:
 	_check(not smap.system_view_active and not smap.star_system_view.visible and smap.map_tools_panel.visible,
 		"Build 127 StarSystemView: close_system_view cleanly returns to Galaxy Map and restores galaxy tools")
 	smap.free()
+
+
+func _test_build_128_sensor_nets_and_oni_fouling() -> void:
+	var st := StrategicStateType.new()
+	st.init_default_campaign("manticore")
+	var m_sys: Dictionary = st.systems["manticore"]
+	_check(int(m_sys.get("sensor_net_tier", 0)) == 3 and SensorNetSystemType.effective_sat_count(m_sys) == 7,
+		"Build 128 SensorNet: home system Manticore initializes with dense Tier 3 constellation (7 sats)")
+	var m_orr: Dictionary = SystemOrreryDataType.build_system_orrery(st, "manticore")
+	var m_sats: Array = m_orr.get("satellites", [])
+	_check(m_sats.size() == 7,
+		"Build 128 SensorNet: SystemOrreryData places all 7 active-ping satellites in Manticore orrery")
+
+	# Upgrade a lower-tier owned system & verify upkeep in BudgetLedger
+	var upg_sid := ""
+	for sid_k in st.systems.keys():
+		var sd: Dictionary = st.systems[sid_k]
+		if str(sd.get("owner", "")) == "manticore" and int(sd.get("sensor_net_tier", 0)) < SensorNetSystemType.MAX_TIER:
+			upg_sid = str(sid_k)
+			break
+	if upg_sid != "":
+		var old_tier := int((st.systems[upg_sid] as Dictionary).get("sensor_net_tier", 0))
+		var old_upk := SensorNetSystemType.annual_upkeep_for_faction(st, "manticore")
+		var u_res := SensorNetSystemType.upgrade_sensor_net(st, "manticore", upg_sid)
+		var u_orr: Dictionary = SystemOrreryDataType.build_system_orrery(st, upg_sid)
+		var u_live: Dictionary = SystemOrreryDataType.collect_live_entities(st, upg_sid, u_orr, 0.0)
+		var tenders: Array = u_live.get("maintenance_ships", [])
+		_check(bool(u_res.get("ok", false)) and tenders.size() == 1 and int((st.systems[upg_sid] as Dictionary).get("sensor_net_tier", 0)) == old_tier,
+			"Build 128 SensorNet: upgrading dispatches an in-system maintenance tender over time rather than finishing instantly")
+		SensorNetSystemType.step_days(st, float(u_res.get("days", 18.0)) + 1.0)
+		var new_tier := int((st.systems[upg_sid] as Dictionary).get("sensor_net_tier", 0))
+		var new_upk := SensorNetSystemType.annual_upkeep_for_faction(st, "manticore")
+		var proj := BudgetLedgerType.project_empire(st, "manticore")
+		_check(new_tier == old_tier + 1 and new_upk > old_upk and float(proj.get("sensor_net_upkeep_cr", 0.0)) == float(new_upk),
+			"Build 128 SensorNet: tender completes deployment on schedule, increases tier, and updates BudgetLedger upkeep")
+		var hit := SensorNetSystemType.damage_satellites(st, upg_sid, 1)
+		var r_res := SensorNetSystemType.repair_sensor_net(st, "manticore", upg_sid)
+		var intercepted := SensorNetSystemType.intercept_maintenance_ship(st, upg_sid, "Pirate Raider")
+		_check(hit == 1 and bool(r_res.get("ok", false)) and intercepted and SensorNetSystemType.active_work(st.systems[upg_sid]).is_empty(),
+			"Build 128 SensorNet: repair tenders can be intercepted and destroyed, aborting deployment")
+		var r_res2 := SensorNetSystemType.repair_sensor_net(st, "manticore", upg_sid)
+		SensorNetSystemType.step_days(st, float(r_res2.get("days", 6.0)) + 1.0)
+		_check(bool(r_res2.get("ok", false)) and int((st.systems[upg_sid] as Dictionary).get("sensor_sats_damaged", 0)) == 0,
+			"Build 128 SensorNet: unmolested repair tender completes replacement and restores full satellite count")
+
+	# ONI Pre-Attack Sensor Net Fouling operation
+	_check(OniSystemType.OP_ORDER.has("foul_sensors") and OniSystemType.OP_DEFS.has("foul_sensors"),
+		"Build 128 ONI: Foul Early-Warning Sensor Net operation is registered in ONI Covert Ops")
+	var stg := OniSystemType.stage_operation(st, "manticore", "foul_sensors", "haven", "haven", "standard")
+	var op_id := str((stg.get("op", {}) as Dictionary).get("id", ""))
+	var ex_res := OniSystemType.execute_operation(st, op_id, 1, 99)
+	var h_sys: Dictionary = st.systems["haven"]
+	_check(bool(ex_res.get("ok", false)) and SensorNetSystemType.is_system_fouled_for(h_sys, "manticore") and float(h_sys.get("sensor_fouled_days", 0.0)) >= 27.0,
+		"Build 128 ONI: executing foul_sensors blinds target system early-warning net for 28 days")
+	SensorNetSystemType.step_days(st, 30.0)
+	_check(not SensorNetSystemType.is_system_fouled_for(h_sys, "manticore"),
+		"Build 128 ONI: sensor net fouling window expires cleanly after duration elapses")
 
 
 

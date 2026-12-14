@@ -30,6 +30,7 @@ const MilspecPanelType = preload("res://scripts/ui/milspec_panel.gd")
 const DispatchBubbleBarType = preload("res://scripts/strategic/ui/dispatch_bubble_bar.gd")
 const QuickConvoyModalType = preload("res://scripts/strategic/ui/quick_convoy_modal.gd")
 const StarSystemViewType = preload("res://scripts/strategic/ui/star_system_view.gd")
+const SensorNetSystemType = preload("res://scripts/strategic/sensor_net_system.gd")
 
 const FAST_HEAVY_INTERVAL := 0.28
 
@@ -330,6 +331,10 @@ func _build_hud() -> void:
 	)
 	star_system_view.empty_clicked.connect(func() -> void:
 		_clear_selection()
+	)
+	star_system_view.sensor_net_changed.connect(func(msg: String) -> void:
+		_show_toast(msg)
+		_refresh_all(true)
 	)
 	add_child(star_system_view)
 
@@ -2348,6 +2353,15 @@ func _refresh_inspector() -> void:
 			var mp_q: Dictionary = mp_d.get("active_quest", {})
 			if not mp_q.is_empty():
 				sys_parts.append("[color=#ffe066][b]Quest (+%d Inf):[/b] %s — %s[/color]" % [int(mp_q.get("reward_inf", 35)), str(mp_q.get("title", "")), str(mp_q.get("desc", ""))])
+		var snet_tier := clampi(int(s.get("sensor_net_tier", 0)), 0, SensorNetSystemType.MAX_TIER)
+		var snet_def := SensorNetSystemType.tier_def(snet_tier)
+		var snet_alive := SensorNetSystemType.effective_sat_count(s)
+		var snet_max := int(snet_def["sat_count"])
+		var snet_upk := int(snet_def["monthly_upkeep"])
+		sys_parts.append("[color=#5ce6dc][b]Sensor Net:[/b] %s (%d/%d sats · %d Cr/mo)[/color]" % [str(snet_def["label"]), snet_alive, snet_max, snet_upk])
+		var fouled_rem := float(s.get("sensor_fouled_days", 0.0))
+		if fouled_rem > 0.01:
+			sys_parts.append("[color=#ff7ee6][b]ONI SENSOR FOULING:[/b] Active (%.0fd remaining — early-warning net blinded)[/color]" % ceilf(fouled_rem))
 		sys_parts.append("[b]Output/mo:[/b] %d Econ · %d Missiles · %d Spares" % [int(s["econ"]), int(s["msl_prod"]), int(s["spares_prod"])])
 
 		# Column 2: Orbiting Fleets
@@ -2412,6 +2426,30 @@ func _refresh_inspector() -> void:
 				tr_btn.add_theme_color_override("font_color", CicThemeType.token("accent_secondary"))
 				tr_btn.pressed.connect(func() -> void: _open_convoy_modal("", cap_sid_btn))
 				inspector_actions_box.add_child(tr_btn)
+			if owner_id == state.player_faction:
+				var dmg_sats := int(s.get("sensor_sats_damaged", 0))
+				if dmg_sats > 0:
+					var rep_s_btn := Button.new()
+					rep_s_btn.text = "Replace %d Sensor Sat%s (%d Cr, %d Sp)" % [dmg_sats, "" if dmg_sats == 1 else "s", dmg_sats * SensorNetSystemType.REPAIR_COST_CR_PER_SAT, dmg_sats * SensorNetSystemType.REPAIR_COST_SPARES_PER_SAT]
+					rep_s_btn.add_theme_color_override("font_color", Color(0.42, 0.96, 0.90))
+					rep_s_btn.pressed.connect(func() -> void:
+						var r_res := SensorNetSystemType.repair_sensor_net(state, state.player_faction, cap_sid_btn)
+						_show_toast(str(r_res.get("msg", "")))
+						_refresh_all(true)
+					)
+					inspector_actions_box.add_child(rep_s_btn)
+				var upg_info := SensorNetSystemType.next_upgrade_cost(s)
+				if not upg_info.is_empty():
+					var upg_btn := Button.new()
+					upg_btn.text = "Upgrade Sensor Net -> T%d (%d Cr, %d Sp)" % [int(upg_info["next_tier"]), int(upg_info["cr"]), int(upg_info["spares"])]
+					upg_btn.tooltip_text = "Deploy %d active-ping sensor satellites (%d Cr/mo upkeep)." % [int(upg_info["sat_count"]), int(upg_info["monthly_upkeep"])]
+					upg_btn.add_theme_color_override("font_color", Color(0.42, 0.96, 0.90))
+					upg_btn.pressed.connect(func() -> void:
+						var u_res := SensorNetSystemType.upgrade_sensor_net(state, state.player_faction, cap_sid_btn)
+						_show_toast(str(u_res.get("msg", "")))
+						_refresh_all(true)
+					)
+					inspector_actions_box.add_child(upg_btn)
 			if owner_id == state.player_faction and bool(s.get("shipyard", false)):
 				var yd_btn := Button.new()
 				yd_btn.text = "Open BuShips Shipyard"
@@ -2809,6 +2847,12 @@ func _draw() -> void:
 				draw_arc(sp, base_r + 8.5, 0.0, TAU, 24, Color(p_col.r, p_col.g, p_col.b, 0.90), 2.0)
 				var pat_tag := "ALLY" if pat_f == state.player_faction else str((StrategicStateType.FACTION_DEFS.get(pat_f, {}) as Dictionary).get("short", pat_f))
 				draw_string(font, sp + Vector2(-36.0, -base_r - 12.0), pat_tag, HORIZONTAL_ALIGNMENT_CENTER, 72.0, GameSettingsType.scaled_px(8), p_col)
+		var f_rem_g := float(s.get("sensor_fouled_days", 0.0))
+		if f_rem_g > 0.01:
+			var f_pulse := 0.55 + 0.35 * sin(anim_t * 5.0)
+			var f_col := Color(0.98, 0.45, 0.90, f_pulse)
+			draw_arc(sp, base_r + 14.0, 0.0, TAU, 24, f_col, 2.0)
+			draw_string(font, sp + Vector2(-42.0, -base_r - 20.0), "SPOOF %.0fd" % ceilf(f_rem_g), HORIZONTAL_ALIGNMENT_CENTER, 84.0, GameSettingsType.scaled_px(9), Color(1.0, 0.54, 0.94, 0.98))
 		var blk_s := str(s.get("blockaded_by", ""))
 		var sg_d: Dictionary = s.get("siege", {})
 		if not sg_d.is_empty():

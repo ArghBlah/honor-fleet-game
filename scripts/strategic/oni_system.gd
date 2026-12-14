@@ -8,6 +8,7 @@ const BuResType = preload("res://scripts/strategic/bures_system.gd")
 const BuLogType = preload("res://scripts/strategic/bulog_system.gd")
 const DiplomacyType = preload("res://scripts/strategic/diplomacy_system.gd")
 const MinorPolitiesType = preload("res://scripts/strategic/minor_polities.gd")
+const SensorNetSystemType = preload("res://scripts/strategic/sensor_net_system.gd")
 
 const MAX_STAGED_OPS := 2
 const QUEST_DEADLINE_DAYS := 55.0
@@ -20,8 +21,19 @@ const FUNDING_TIERS := {
 	"black": {"label": "Black-Budget (380 Cr · +22% / -18% Risk)", "cost_cr": 380, "success_bonus": 22, "risk_reduce": 18},
 }
 
-const OP_ORDER := ["sabotage_munitions", "sabotage_spares", "steal_research", "syndicate_sweep"]
+const OP_ORDER := ["foul_sensors", "sabotage_munitions", "sabotage_spares", "steal_research", "syndicate_sweep"]
 const OP_DEFS := {
+	"foul_sensors": {
+		"label": "Foul Early-Warning Sensor Net",
+		"base_success": 58,
+		"base_risk": 24,
+		"exec_days": 20.0,
+		"quest_kind": "recon_loiter",
+		"quest_bonus": 24,
+		"quest_risk_reduce": 16,
+		"needs_system": true,
+		"desc": "Inject ghost-keys & spoofed telemetry into a target system's sensor satellite array for 28 days. Friendly fleets arrive undetected until attack begins (20d op).",
+	},
 	"sabotage_munitions": {
 		"label": "Sabotage Enemy Munitions Depot",
 		"base_success": 48,
@@ -463,7 +475,11 @@ static func _finish_executing_operation(state, op_id: String) -> Dictionary:
 	var outcome_txt := ""
 
 	if succeeded:
-		if kind == "sabotage_munitions" and state.systems.has(t_sys_id):
+		if kind == "foul_sensors" and state.systems.has(t_sys_id):
+			var ts_f: Dictionary = state.systems[t_sys_id]
+			SensorNetSystemType.apply_sensor_fouling(state, t_sys_id, pf, SensorNetSystemType.DEFAULT_FOULING_DAYS)
+			outcome_txt = "SUCCESS: ONI operatives fouled %s's early-warning sensor net (%d-day stealth entry window active)!" % [str(ts_f["name"]), int(SensorNetSystemType.DEFAULT_FOULING_DAYS)]
+		elif kind == "sabotage_munitions" and state.systems.has(t_sys_id):
 			var ts: Dictionary = state.systems[t_sys_id]
 			var v_emp: Dictionary = state.empires.get(tf, {})
 			var raw := int(state.rng.randi_range(200, 360))

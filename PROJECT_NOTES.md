@@ -89,7 +89,7 @@ Working with the owner
 
 ## 1. Status
 
-- Latest build: 127 (CIC Milspec UI Overhaul Phase 3 — **Star System View (Option A: Strategic Orbital Orrery)** [`SystemOrreryData` pure data generator with curated Manticore/Haven/Grayson/Basilisk/New Berlin/Trevor's Star systems + deterministic procedural star systems, full-bleed `StarSystemView` 2D vector CIC orrery with animated orbital planets, Hyper-Limit boundary, Wormhole Junction/Terminus nodes, orbital shipyards/depots/forts/claim stations/discovered pirate bases, live fleets/convoys/civilian traffic, clickable directional Hyper-Lane Exit Arrows jumping directly to neighbor systems, and dual entry triggers via double-click star or tight zoom-in on hovered star]; not yet run visually in Godot). `BUILD_LABEL` in playtest.gd reads 127.
+- Latest build: 128 (**System Sensor Satellite Arrays, Active Ping Coverage & ONI Pre-Attack Sensor Net Fouling** [`SensorNetSystem` Tier 0-3 per-system active-ping satellite constellations with monthly upkeep in `BudgetLedger`, Bottom System Dock upgrade/replacement orders, animated active-ping coverage domes & `Sensors` toggle in `StarSystemView`, and ONI `Foul Early-Warning Sensor Net` covert op blinding a target system's early-warning array for 28 days + smooth damped zoom across Galaxy Map & Orrery View]; not yet verified visually in Godot). `BUILD_LABEL` in playtest.gd reads 128.
 - Agreed Upcoming Roadmap & Owner Ideas (recorded 2026-12-09 / 2026-12-10):
   1. **Star System Conquest, Orbital Blockades & Campaign Victory Conditions** — **BUILT in Build 118!**
   2. **Neutral Third Parties / Minor Polities (Grayson, Erewhon, Torch, Zanzibar, Alizon, Trevor's Star) — City-State System** — **BUILT in Build 119!** (Physical BuLog convoy delivery quest completion fixed in **Build 120!**)
@@ -144,6 +144,17 @@ Working with the owner
   on the battle log to pin it down.
 
 ### Build history since the notes were consolidated
+
+- Build 128 (System Sensor Satellite Arrays, Active Ping Coverage, ONI Sensor Net Fouling & UI Polish; 2026-12-13):
+  - **System Sensor Satellite Arrays (`scripts/strategic/sensor_net_system.gd` [NEW], `scripts/strategic/strategic_state.gd`, `scripts/strategic/budget_ledger.gd`):**
+    - Added Tier 0–3 per-system sensor satellite constellations (dense Tier 3 7-sat arrays in home systems, Tier 2 on shipyards/wormhole hubs, Tier 1 on regular owned worlds, Tier 0 on unclaimed/newly claimed frontier systems) with monthly Cr upkeep wired into `BudgetLedger` and upgrade/repair APIs.
+  - **Orrery Active Ping Coverage & System Dock Controls (`scripts/strategic/system_orrery_data.gd`, `scripts/strategic/ui/star_system_view.gd`, `scripts/strategic/strategic_map_ui.gd`):**
+    - Rendered physical sensor buoys with translucent coverage domes and animated expanding active-ping waves in `StarSystemView` plus a new `Sensors` toggle button.
+    - Added Sensor Net tier readout, ONI fouling warning, **Upgrade Sensor Net**, and **Replace Sensor Satellites** buttons in the Bottom System Dock.
+  - **ONI Pre-Attack Sensor Net Fouling (`scripts/strategic/oni_system.gd`, `scripts/strategic/strategic_state.gd`):**
+    - Added `Foul Early-Warning Sensor Net` (`foul_sensors`) to ONI Covert Ops: blinds a target system's sensor constellation for 28 days, visualizes fouled interference rings in Orrery View, and tags encounters with `sensor_fouled_surprise`.
+  - **UI Polish & Smooth Zoom (`main_menu_overlay.gd`, `bureau_drawer.gd`, `ship_designer_panel.gd`, `hit_grid_preview.gd`, `civilian_traffic.gd`, `strategic_map_ui.gd`, `star_system_view.gd`):**
+    - Main Menu defaults to clean ship schematic view; removed duplicate Bureau tab row inside `BureauDrawer`; reorganized BuShips Modular Ship Designer into 2 aligned columns with a large central 11x19 Hit-Location Grid; cleared Orrery dispatch bubble overlap; slowed merchant/wormhole speeds; added smooth damped zoom + trackpad pinch.
 
 - Build 127 (CIC Milspec UI Overhaul Phase 3 — Star System View / Strategic Orbital Orrery; 2026-12-13; not yet run visually in Godot):
   - **Pure System Orrery Data Module** (`scripts/strategic/system_orrery_data.gd` [NEW]):
@@ -2980,12 +2991,17 @@ Answered 2026-12-06: search time is 5 to 10 game minutes (30 to 60 ten-second tu
     detected on hyper-entry even inside active sensor coverage, catching defenders completely off
     guard until combat begins), traffic intercepts, fleet-movement wiretaps, false-flag lures,
     officer ransom rescue ops, shipyard slipway sabotage, and parliamentary pressure.
-27. System Sensor Satellite Arrays & Active Ping Coverage in Orrery + Battle Map (recorded 2026-12-13; future discussion):
+27. System Sensor Satellite Arrays & Active Ping Coverage in Orrery + Battle Map (recorded 2026-12-13; Orrery & timed maintenance tenders BUILT in Build 128; Battle Map spawning pending):
     populate star systems with physical active-ping sensor satellites scattered throughout the
     orrery (dense arrays in core home systems, sparse in newly claimed frontier systems) with
     visible active sensor range rings/pings. Players pay to upgrade system satellite coverage plus
-    a monthly upkeep cost; satellites can be physically attacked, destroyed, or replaced in-system
-    and carry over onto tactical battle maps.
+    a monthly upkeep cost; replacing/upgrading dispatches interceptable maintenance tenders over
+    time; satellites can be physically attacked, destroyed, or replaced in-system and will carry
+    over onto tactical battle maps.
+28. Off-Axis / Alternate-Angle System Entry Vectors (recorded 2026-12-13; future discussion):
+    allow fleets to enter a target star system from alternate/off-axis bearings rather than only
+    the direct hyper-lane azimuth—enabling surprise flank approaches past Hyper-Limit pickets or
+    ambushes at the trade-off of significantly longer transit/maneuvering time.
 
 ## 6e. Requested 2026-12-05 (morning, after Build 65): fire control, missiles, strategic layer (not scheduled)
 

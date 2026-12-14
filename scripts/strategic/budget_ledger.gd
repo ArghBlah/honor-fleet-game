@@ -7,6 +7,7 @@ const BuPersType = preload("res://scripts/strategic/bupers_system.gd")
 const BuShipsType = preload("res://scripts/strategic/buships_system.gd")
 const BuLogType = preload("res://scripts/strategic/bulog_system.gd")
 const BuResType = preload("res://scripts/strategic/bures_system.gd")
+const SensorNetSystemType = preload("res://scripts/strategic/sensor_net_system.gd")
 
 const MAX_HISTORY_YEARS := 20
 const DEBT_ANNUAL_INTEREST := 0.10
@@ -106,8 +107,9 @@ static func compute_projection(state, faction_id: String) -> Dictionary:
 	var bupers_cr := float(payroll["total_cr"])
 	var yard_upkeep_cr := float(BuShipsType.annual_yard_upkeep(state, faction_id))
 	var depot_upkeep_cr := float(BuLogType.annual_depot_upkeep(state, faction_id))
+	var sensor_net_upkeep_cr := float(SensorNetSystemType.annual_upkeep_for_faction(state, faction_id))
 	var rd_annual_cr := BuResType.annual_rd_cost(emp, faction_id)
-	var annual_fixed_expenses := hull_upkeep_cr + bupers_cr + yard_upkeep_cr + depot_upkeep_cr
+	var annual_fixed_expenses := hull_upkeep_cr + bupers_cr + yard_upkeep_cr + depot_upkeep_cr + sensor_net_upkeep_cr
 	var annual_settlement_net := grant_cr - annual_fixed_expenses
 	var full_year_net_est := annual_settlement_net + annual_trade_est - rd_annual_cr
 	var treas := float(emp.get("treasury", 0.0))
@@ -136,6 +138,7 @@ static func compute_projection(state, faction_id: String) -> Dictionary:
 		"officer_count": int(payroll["officer_count"]),
 		"yard_upkeep_cr": yard_upkeep_cr,
 		"depot_upkeep_cr": depot_upkeep_cr,
+		"sensor_net_upkeep_cr": sensor_net_upkeep_cr,
 		"rd_annual_cr": rd_annual_cr,
 		"rd_monthly_cr": rd_annual_cr / 12.0,
 		"annual_fixed_expenses": annual_fixed_expenses,
@@ -204,6 +207,7 @@ static func run_annual_tick(state, year_num: int) -> void:
 			"bupers_cr": float(proj["bupers_cr"]),
 			"yard_upkeep_cr": float(proj["yard_upkeep_cr"]),
 			"depot_upkeep_cr": float(proj["depot_upkeep_cr"]),
+			"sensor_net_upkeep_cr": float(proj["sensor_net_upkeep_cr"]),
 			"rd_annual_cr": float(proj["rd_annual_cr"]),
 			"annual_settlement_net": net,
 			"full_year_net_est": float(proj["full_year_net_est"]),

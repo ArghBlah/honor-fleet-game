@@ -19,6 +19,7 @@ const OniSystemType = preload("res://scripts/strategic/oni_system.gd")
 const ConquestSystemType = preload("res://scripts/strategic/conquest_system.gd")
 const MinorPolitiesType = preload("res://scripts/strategic/minor_polities.gd")
 const MissileTypesType = preload("res://scripts/combat/missile_types.gd")
+const SensorNetSystemType = preload("res://scripts/strategic/sensor_net_system.gd")
 
 const SAVE_PATH := "user://strategic_campaign.json"
 const START_YEAR := 1905
@@ -411,6 +412,7 @@ func _init_slice2_systems() -> void:
 	OniSystemType.init_oni(self)
 	MinorPolitiesType.init_polities(self)
 	ConquestSystemType.init_conquest(self)
+	SensorNetSystemType.init_system_nets(self)
 
 
 func _init_empires() -> void:
@@ -912,6 +914,7 @@ func step_days(dt_days: float) -> Dictionary:
 	OniSystemType.step_days(self, dt_days)
 	MinorPolitiesType.step_days(self, dt_days)
 	ConquestSystemType.step_days(self, dt_days)
+	SensorNetSystemType.step_days(self, dt_days)
 	# 2. Monthly economy, production, BuPers, BuRes, and field rearming ticks
 	var cur_month := int(floor(day_float / float(DAYS_PER_MONTH)))
 	while last_month_tick < cur_month:
@@ -1142,15 +1145,18 @@ func _check_system_encounter(sys_id: String, prebuilt_here = null) -> Dictionary
 			total_hp += fleet_power(hfd)
 		var pf: Dictionary = player_flts[0]
 		var hf: Dictionary = hostile_flts[0]
+		var enc_sys: Dictionary = systems[sys_id]
 		pending_encounter = {
 			"system_id": sys_id,
-			"system_name": str((systems[sys_id] as Dictionary)["name"]),
+			"system_name": str(enc_sys["name"]),
 			"player_fleet_id": str(pf["id"]),
 			"player_fleet_ids": pf_ids,
 			"hostile_fleet_id": str(hf["id"]),
 			"hostile_fleet_ids": hf_ids,
 			"hostile_faction": chosen_h_fac,
 			"player_power": total_pp,
+			"sensor_fouled_surprise": SensorNetSystemType.is_system_fouled_for(enc_sys, player_faction),
+			"system_satellites": SensorNetSystemType.effective_sat_count(enc_sys),
 			"hostile_power": total_hp,
 		}
 		return pending_encounter
@@ -1842,6 +1848,7 @@ func from_dict(d: Dictionary) -> bool:
 	DiplomacySystemType.sanitize_state(self, d)
 	OniSystemType.sanitize_state(self, d)
 	PoliticsSystemType.sanitize_loaded(self)
+	SensorNetSystemType.sanitize_state(self)
 	pending_encounter.clear()
 	# Idempotently initialize / migrate Build 108–112 (v1–v4) saves to Slice 5 (v5/v6) schemas
 	_init_slice2_systems()

@@ -3,6 +3,8 @@
 class_name SystemOrreryData
 extends RefCounted
 
+const SensorNetSystemType = preload("res://scripts/strategic/sensor_net_system.gd")
+
 const HYPER_LIMIT_RADIUS := 360.0
 const HYPER_LIMIT_BINARY_RADIUS := 388.0
 const INNER_ORBIT_MIN := 72.0
@@ -441,6 +443,8 @@ static func build_system_orrery(state, sys_id: String) -> Dictionary:
 			"clouds": clouds,
 		})
 
+	var satellites: Array = SensorNetSystemType.build_orrery_satellites(sys, sys_id, hyper_limit_r, prim_orbit_r, wormhole_node, rng)
+
 	return {
 		"system_id": sys_id,
 		"system_name": sys_name,
@@ -453,6 +457,12 @@ static func build_system_orrery(state, sys_id: String) -> Dictionary:
 		"hyper_limit_lm": hyper_limit_lm,
 		"wormhole_node": wormhole_node,
 		"installations": installations,
+		"satellites": satellites,
+		"sensor_net_tier": int(sys.get("sensor_net_tier", 0)),
+		"sensor_fouled_days": float(sys.get("sensor_fouled_days", 0.0)),
+		"sensor_fouled_total_days": float(sys.get("sensor_fouled_total_days", 0.0)),
+		"sensor_fouled_by": str(sys.get("sensor_fouled_by", "")),
+		"sensor_work": SensorNetSystemType.active_work(sys).duplicate(true),
 		"hazards": hazards,
 		"hyper_exits": hyper_exits,
 		"blockaded_by": str(sys.get("blockaded_by", "")),
@@ -612,10 +622,36 @@ static func collect_live_entities(state, sys_id: String, orrery: Dictionary, sim
 		})
 		civ_idx += 1
 
+	# 4. Active Sensor Maintenance Tenders (interceptable in-system engineering vessels)
+	var out_tenders: Array = []
+	if state.systems.has(sys_id):
+		var sys_w: Dictionary = state.systems[sys_id]
+		var work := SensorNetSystemType.active_work(sys_w)
+		if not work.is_empty():
+			var w_done := float(work.get("days_done", 0.0))
+			var w_tot := maxf(1.0, float(work.get("days_total", 12.0)))
+			var w_frac := clampf(w_done / w_tot, 0.0, 1.0)
+			var t_ang := float(work.get("target_angle", 0.85))
+			var origin_p := Vector2.from_angle(t_ang - 0.18) * clampf(prim_r + 14.0, 76.0, hl_r * 0.48)
+			var dest_p := Vector2.from_angle(t_ang) * clampf(hl_r * 0.80, prim_r + 65.0, hl_r - 36.0)
+			var cur_p := origin_p.lerp(dest_p, w_frac)
+			out_tenders.append({
+				"id": "%s_sensor_tender" % sys_id,
+				"name": str(work.get("ship_name", "MV Sensor Tender")),
+				"kind": str(work.get("kind", "upgrade")),
+				"faction": str(work.get("faction", str(sys_w.get("owner", "")))),
+				"progress": w_frac,
+				"days_left": maxf(0.0, w_tot - w_done),
+				"origin_pos": origin_p,
+				"target_pos": dest_p,
+				"pos": cur_p,
+			})
+
 	return {
 		"fleets": out_fleets,
 		"convoys": out_convoys,
 		"civilians": out_civilians,
+		"maintenance_ships": out_tenders,
 	}
 
 
