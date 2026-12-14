@@ -709,8 +709,53 @@ static func annual_crew_graduation(state, faction_id: String) -> int:
 	return maxi(60, roundi(float(base) * float(tier_def.get("intake_mult", 1.0))) + polity_bonus)
 
 
-# Monthly BuPers tick now handles medical recovery of WIA officers;
-# Naval Academy graduation (crew intake + fresh officer recruitment desk) runs once per year!
+# Build 142: Population-scaled Manpower Cap, War Weariness & Enlistment / Retirement Attrition.
+static func manpower_status(state, faction_id: String) -> Dictionary:
+	var owned_systems := 0
+	var yard_count := 0
+	if state != null:
+		for sid in state.systems.keys():
+			var sys: Dictionary = state.systems[sid]
+			if str(sys.get("owner", "")) == faction_id:
+				owned_systems += 1
+				if bool(sys.get("has_shipyard", false)):
+					yard_count += 1
+	var cap := 600 + owned_systems * 420 + yard_count * 180
+	var active_ships_crew := 0
+	if state != null:
+		for flt_item in state.fleets.values():
+			var flt: Dictionary = flt_item
+			if str(flt.get("faction", "")) != faction_id:
+				continue
+			for sh_item in (flt.get("ships", []) as Array):
+				var sh: Dictionary = sh_item
+				active_ships_crew += maxi(0, int(sh.get("crew_cur", sh.get("crew_max", 45))))
+	var bp := ensure_empire_bupers(state, faction_id)
+	var pool := maxi(0, int(bp.get("crew_pool", 0)))
+	var total_used := active_ships_crew + pool
+	var ww := clampf(float(bp.get("war_weariness", 0.0)), 0.0, 1.0)
+	var enlist_mult := clampf(1.10 - ww * 0.55, 0.50, 1.15)
+	return {
+		"manpower_cap": cap,
+		"active_crew": active_ships_crew,
+		"crew_pool": pool,
+		"total_manpower": total_used,
+		"headroom": maxi(0, cap - total_used),
+		"war_weariness": ww,
+		"enlistment_mult": enlist_mult,
+	}
+
+
+static func _is_at_war_with_major(state, faction_id: String) -> bool:
+	if state == null:
+		return false
+	for other in state.PLAYABLE_FACTIONS:
+		if str(other) != faction_id and bool(state.is_hostile(faction_id, str(other))):
+			return true
+	return false
+
+
+# Monthly BuPers tick: medical recovery of WIA officers + Build 142 war weariness, retirement attrition & volunteer enlistments.
 static func monthly_tick(state) -> void:
 	for fid in state.PLAYABLE_FACTIONS:
 		if not state.empires.has(fid):
@@ -730,6 +775,23 @@ static func monthly_tick(state) -> void:
 				var offs: Dictionary = (sh as Dictionary).get("officers", {})
 				for r in offs.keys():
 					_tick_wia_officer(offs[r], state, fid, str(sh["name"]))
+		# Build 142: War weariness drift, retirement attrition, and capped volunteer enlistment trickle
+		var ww := clampf(float(bp.get("war_weariness", 0.0)), 0.0, 1.0)
+		if _is_at_war_with_major(state, fid):
+			ww = minf(1.0, ww + 0.025)
+		else:
+			ww = maxf(0.0, ww - 0.035)
+		bp["war_weariness"] = ww
+		var cur_pool := maxi(0, int(bp.get("crew_pool", 0)))
+		if cur_pool > 60:
+			var retired := maxi(1, roundi(float(cur_pool) * 0.008))
+			cur_pool = maxi(60, cur_pool - retired)
+		bp["crew_pool"] = cur_pool
+		var mp := manpower_status(state, fid)
+		var headroom := int(mp["headroom"])
+		if headroom > 0:
+			var volunteers := mini(headroom, maxi(2, roundi(14.0 * float(mp["enlistment_mult"]))))
+			bp["crew_pool"] = mini(9999, int(bp["crew_pool"]) + volunteers)
 
 
 # Annual Naval Academy Graduation: graduates new enlisted ratings into Crew Pool
@@ -739,7 +801,9 @@ static func annual_graduation_tick(state, year_num: int) -> void:
 		if not state.empires.has(fid):
 			continue
 		var bp := ensure_empire_bupers(state, fid)
-		var grads := annual_crew_graduation(state, fid)
+		var mp := manpower_status(state, fid)
+		var raw_grads := roundi(float(annual_crew_graduation(state, fid)) * float(mp["enlistment_mult"]))
+		var grads := mini(int(mp["headroom"]), maxi(0, raw_grads))
 		bp["crew_pool"] = mini(9999, int(bp["crew_pool"]) + grads)
 		_generate_candidates(state, fid, false)
 		var boons: Dictionary = MinorPolitiesType.boons_for(state, fid)
@@ -755,7 +819,8 @@ static func annual_graduation_tick(state, year_num: int) -> void:
 				state.add_log("GRAYSON EXCHANGE (%d PD): Free Veteran %s candidate %s reported to BuPers Recruitment Desk (0 Cr)!" % [
 					year_num, g_role, str(g_off["name"])], "econ")
 		if fid == state.player_faction:
-			state.add_log("NAVAL ACADEMY GRADUATION (%d PD): +%d newly trained ratings joined Crew Pool and a fresh graduating class reported to the BuPers Recruitment Desk." % [year_num, grads], "info")
+			var cap_note := " (Manpower cap %d reached)" % int(mp["manpower_cap"]) if grads < raw_grads else ""
+			state.add_log("NAVAL ACADEMY GRADUATION (%d PD): +%d newly trained ratings joined Crew Pool%s and a fresh graduating class reported to BuPers." % [year_num, grads, cap_note], "info")
 
 
 # Build 113: Mid-year (Month 6) accelerated wartime graduation when authorized by the Government!
@@ -768,11 +833,14 @@ static func semi_annual_accelerated_tick(state, year_num: int) -> void:
 		if not bool(pol.get("accelerated_academy", false)):
 			continue
 		var bp := ensure_empire_bupers(state, fid)
-		var grads := annual_crew_graduation(state, fid)
+		var mp := manpower_status(state, fid)
+		var raw_grads := roundi(float(annual_crew_graduation(state, fid)) * float(mp["enlistment_mult"]))
+		var grads := mini(int(mp["headroom"]), maxi(0, raw_grads))
 		bp["crew_pool"] = mini(9999, int(bp["crew_pool"]) + grads)
 		_generate_candidates(state, fid, false)
 		if fid == state.player_faction:
-			state.add_log("ACCELERATED WARTIME GRADUATION (%d PD · Mid-Year): +%d green ratings graduated into Crew Pool & fresh officer candidates reported to BuPers." % [year_num, grads], "info")
+			var cap_note := " (Manpower cap %d reached)" % int(mp["manpower_cap"]) if grads < raw_grads else ""
+			state.add_log("ACCELERATED WARTIME GRADUATION (%d PD · Mid-Year): +%d green ratings graduated into Crew Pool%s & fresh officer candidates reported to BuPers." % [year_num, grads, cap_note], "info")
 
 
 static func _tick_wia_array(arr: Array, state, faction_id: String) -> void:

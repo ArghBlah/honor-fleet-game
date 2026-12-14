@@ -877,9 +877,15 @@ func _begin_next_leg(flt: Dictionary) -> void:
 	if not bool(leg["wormhole"]):
 		var adm_b := BuPersType.admiral_bonuses_for_fleet(flt)
 		var fsl_t: float = float(HighCommandType.fsl_bonuses(self, str(flt["faction"])).get("transit_mult", 1.0))
-		var t_mult := maxf(0.5, float(adm_b.get("transit_mult", 1.0)) * fsl_t)
+		var cls_spd: float = InSystemMovementType.fleet_class_speed_mult(flt)
+		var t_mult := maxf(0.45, float(adm_b.get("transit_mult", 1.0)) * fsl_t * cls_spd)
 		if absf(t_mult - 1.0) > 0.001:
 			leg_days = maxf(1.2, leg_days / t_mult)
+		if route.is_empty():
+			var ev_def: Dictionary = InSystemMovementType.entry_vector_def(str(flt.get("entry_vector", "direct")))
+			var ev_mult: float = float(ev_def.get("transit_mult", 1.0))
+			if ev_mult > 1.001:
+				leg_days *= ev_mult
 	flt["transit_from"] = from_s
 	flt["transit_to"] = next_s
 	flt["transit_wormhole"] = bool(leg["wormhole"])
@@ -1070,16 +1076,29 @@ func _run_monthly_tick() -> void:
 		var m_msl := int(proj["missiles"])
 		var m_bd: Dictionary = proj.get("missile_breakdown", {})
 		var m_spr := int(proj["spares"])
+		var caps: Dictionary = BuLogType.storage_caps(self, fid)
+		var m_cap: int = int(caps["missiles_cap"])
+		var s_cap: int = int(caps["spares_cap"])
 		emp["treasury"] = float(emp["treasury"]) + m_econ
+		var m_headroom: int = maxi(0, m_cap - int(emp.get("missiles", 0)))
+		var actual_msl := 0
 		for mt in MissileTypesType.ORDER:
-			var add_q := int(m_bd.get(mt, 0))
+			var add_q := mini(m_headroom, int(m_bd.get(mt, 0)))
 			if add_q > 0:
 				BuLogType.add_empire_missiles(emp, mt, add_q)
-		emp["spares"] = int(emp["spares"]) + m_spr
+				m_headroom -= add_q
+				actual_msl += add_q
+		var cur_spr: int = int(emp.get("spares", 0))
+		var actual_spr: int = mini(maxi(0, s_cap - cur_spr), m_spr)
+		emp["spares"] = cur_spr + actual_spr
 		if fid == player_faction:
-			add_log("Monthly BuLog report: +%d Cr trade, +%d missiles (Std %d / EXT %d / STL %d / EW %d / PRB %d), +%d spares." % [
-				roundi(m_econ), m_msl, int(m_bd.get("standard", 0)), int(m_bd.get("extended", 0)),
-				int(m_bd.get("stealth", 0)), int(m_bd.get("ew", 0)), int(m_bd.get("probe", 0)), m_spr], "econ")
+			var cap_note := ""
+			if actual_msl < m_msl or actual_spr < m_spr:
+				cap_note = " [Depot vaults at cap: %d/%d msl, %d/%d spr — upgrade depots]" % [
+					int(emp.get("missiles", 0)), m_cap, int(emp.get("spares", 0)), s_cap]
+			add_log("Monthly BuLog report: +%d Cr trade, +%d missiles (Std %d / EXT %d / STL %d / EW %d / PRB %d), +%d spares.%s" % [
+				roundi(m_econ), actual_msl, int(m_bd.get("standard", 0)), int(m_bd.get("extended", 0)),
+				int(m_bd.get("stealth", 0)), int(m_bd.get("ew", 0)), int(m_bd.get("probe", 0)), actual_spr, cap_note], "econ")
 	# Monthly fiscal crisis tick (before BuRes & AI builds so Stage 2 austerity halts them immediately)
 	BudgetLedgerType.monthly_fiscal_tick(self)
 	# Monthly BuPers crew intake/WIA recovery, BuRes undirected R&D, and AI yard builds
@@ -2086,7 +2105,7 @@ func fsl_yard_mult(faction_id: String) -> float:
 
 func record_naval_history(kind: String, title: String, detail: String, meta: Dictionary = {}) -> void:
 	naval_history.append({
-		"day": current_day(),
+		"day": int(floorf(day_float)),
 		"date": date_string(),
 		"kind": kind,
 		"title": title,

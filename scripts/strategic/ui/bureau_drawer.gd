@@ -16,6 +16,7 @@ const OniPanelType = preload("res://scripts/strategic/ui/oni_panel.gd")
 
 signal state_changed(msg: String)
 signal inspect_ship_requested(ship_uid: String)
+signal tab_changed(tab_id: String)
 signal closed()
 
 const TAB_ORDER := ["bupers", "buships", "bulog", "bures", "budget", "diplomacy", "oni"]
@@ -164,6 +165,7 @@ func open_tab(tab_id: String, st: StrategicStateType = null) -> void:
 	feedback_lbl.text = ""
 	feedback_lbl.tooltip_text = ""
 	refresh_active()
+	tab_changed.emit(active_tab)
 
 
 func open_bupers_ship(ship_uid: String, st: StrategicStateType = null) -> void:

@@ -22,7 +22,33 @@ const FUNDING_TIERS := {
 	"black": {"label": "Black-Budget (380 Cr · +22% / -18% Risk)", "cost_cr": 380, "success_bonus": 22, "risk_reduce": 18},
 }
 
-const OP_ORDER := ["intel_intercept", "foul_sensors", "sabotage_munitions", "sabotage_spares", "steal_research", "syndicate_sweep"]
+# Build 143: Upgradeable ONI Institutional Directorates (Levels 0..3)
+const MAX_CAP_LEVEL := 3
+const CAP_ORDER := ["sigint", "deep_cover", "counter_intel", "black_ops"]
+const CAP_DEFS := {
+	"sigint": {
+		"label": "SIGINT & FTL Recon Nets",
+		"costs": [220, 420, 680],
+		"desc": "Shrinks intel dossier error band (-4%/lv) and extends Traffic Intercept & Sensor Fouling duration (+20%/lv).",
+	},
+	"deep_cover": {
+		"label": "Deep-Cover Station Chiefs",
+		"costs": [240, 460, 740],
+		"desc": "Adds +5% op success/lv, unlocks False-Flag Diplomatic Lure at Lv 1, and expands concurrent op slots (+1 at Lv 1, +2 at Lv 3).",
+	},
+	"counter_intel": {
+		"label": "Counter-Intelligence Directorate",
+		"costs": [200, 380, 620],
+		"desc": "Cuts cover-blown risk (-6%/lv) and mitigates enemy counter-intel retaliation damage & diplomatic blowback (-25%/lv).",
+	},
+	"black_ops": {
+		"label": "Black-Ops & Covert Action Directorate",
+		"costs": [260, 500, 800],
+		"desc": "Adds +6% sabotage/black-ops success & -12% op duration per level; unlocks Slipway Sabotage & Parliamentary Pressure at Lv 1.",
+	},
+}
+
+const OP_ORDER := ["intel_intercept", "foul_sensors", "sabotage_munitions", "sabotage_spares", "slipway_sabotage", "steal_research", "false_flag_lure", "parliamentary_pressure", "syndicate_sweep"]
 const OP_DEFS := {
 	"intel_intercept": {
 		"label": "Naval Traffic & Comms Intercept",
@@ -68,6 +94,19 @@ const OP_DEFS := {
 		"needs_system": true,
 		"desc": "Sabotage drydock gantries & supply depots (-55..100 enemy spares, -50% spares & -35% shipyard speed for 4 mo; 38d op).",
 	},
+	"slipway_sabotage": {
+		"label": "Shipyard Slipway Sabotage [Black-Ops Lv 1]",
+		"base_success": 46,
+		"base_risk": 40,
+		"exec_days": 30.0,
+		"quest_kind": "trojan_capture",
+		"quest_bonus": 26,
+		"quest_risk_reduce": 22,
+		"needs_system": true,
+		"req_cap": "black_ops",
+		"req_level": 1,
+		"desc": "Disable heavy slipway cranes & fusion welders in an enemy system, delaying active hull builds (+45d) and imposing -50% yard throughput for 6 mo (30d op).",
+	},
 	"steal_research": {
 		"label": "Industrial R&D Espionage",
 		"base_success": 44,
@@ -78,6 +117,32 @@ const OP_DEFS := {
 		"quest_risk_reduce": 20,
 		"needs_system": false,
 		"desc": "Exfiltrate rival Bureau of Research telemetry into your BuRes breakthrough pool (25d op).",
+	},
+	"false_flag_lure": {
+		"label": "False-Flag Diplomatic Lure [Deep-Cover Lv 1]",
+		"base_success": 52,
+		"base_risk": 32,
+		"exec_days": 22.0,
+		"quest_kind": "courier_drop",
+		"quest_bonus": 24,
+		"quest_risk_reduce": 18,
+		"needs_system": false,
+		"req_cap": "deep_cover",
+		"req_level": 1,
+		"desc": "Stage forged border provocations implicating the target empire, degrading their diplomatic relations with other rival powers (-18 Relations; 22d op).",
+	},
+	"parliamentary_pressure": {
+		"label": "Parliamentary & Media Pressure [Black-Ops Lv 1]",
+		"base_success": 54,
+		"base_risk": 28,
+		"exec_days": 20.0,
+		"quest_kind": "courier_drop",
+		"quest_bonus": 22,
+		"quest_risk_reduce": 16,
+		"needs_system": false,
+		"req_cap": "black_ops",
+		"req_level": 1,
+		"desc": "Leak naval procurement scandals inside the target empire (-12% enemy Gov Approval, +5% your Gov Approval; 20d op).",
 	},
 	"syndicate_sweep": {
 		"label": "Deep-Space Syndicate Sweep",
@@ -100,6 +165,7 @@ static func ensure_oni(state) -> Dictionary:
 			"staged_ops": [],
 			"dossiers": {},
 			"history": [],
+			"capabilities": {"sigint": 0, "deep_cover": 0, "counter_intel": 0, "black_ops": 0},
 			"dossier_unread": false,
 		}
 	var o: Dictionary = state.oni
@@ -110,8 +176,46 @@ static func ensure_oni(state) -> Dictionary:
 		o["dossiers"] = {}
 	if not o.has("history") or typeof(o["history"]) != TYPE_ARRAY:
 		o["history"] = []
+	if not o.has("capabilities") or typeof(o["capabilities"]) != TYPE_DICTIONARY:
+		o["capabilities"] = {}
+	var caps: Dictionary = o["capabilities"]
+	for ck in CAP_ORDER:
+		caps[ck] = clampi(int(caps.get(ck, 0)), 0, MAX_CAP_LEVEL)
 	o["dossier_unread"] = bool(o.get("dossier_unread", false))
 	return o
+
+
+static func capability_level(state, cap_id: String) -> int:
+	var o := ensure_oni(state)
+	var caps: Dictionary = o["capabilities"]
+	return clampi(int(caps.get(cap_id, 0)), 0, MAX_CAP_LEVEL)
+
+
+static func max_concurrent_ops(state) -> int:
+	var dc := capability_level(state, "deep_cover")
+	return MAX_STAGED_OPS + (2 if dc >= 3 else (1 if dc >= 1 else 0))
+
+
+static func upgrade_capability(state, faction_id: String, cap_id: String) -> Dictionary:
+	if not CAP_DEFS.has(cap_id) or not state.empires.has(faction_id):
+		return {"ok": false, "msg": "Unknown ONI directorate or empire."}
+	var o := ensure_oni(state)
+	var caps: Dictionary = o["capabilities"]
+	var cur_lv := clampi(int(caps.get(cap_id, 0)), 0, MAX_CAP_LEVEL)
+	if cur_lv >= MAX_CAP_LEVEL:
+		return {"ok": false, "msg": "Directorate is already at maximum Level %d." % MAX_CAP_LEVEL}
+	var cdef: Dictionary = CAP_DEFS[cap_id]
+	var cost := float((cdef["costs"] as Array)[cur_lv])
+	var emp: Dictionary = state.empires[faction_id]
+	if float(emp.get("treasury", 0.0)) < cost:
+		return {"ok": false, "msg": "Need %d Cr to upgrade %s to Level %d." % [roundi(cost), str(cdef["label"]), cur_lv + 1]}
+	emp["treasury"] = float(emp["treasury"]) - cost
+	caps[cap_id] = cur_lv + 1
+	if cap_id == "sigint":
+		generate_monthly_dossiers(state)
+	var msg := "ONI UPGRADE: %s expanded to Level %d (-%d Cr)." % [str(cdef["label"]), cur_lv + 1, roundi(cost)]
+	state.add_log(msg, "econ")
+	return {"ok": true, "level": cur_lv + 1, "msg": msg}
 
 
 static func mark_dossiers_read(state) -> void:
@@ -133,9 +237,10 @@ static func sensors_level(state, faction_id: String) -> int:
 
 
 static func intel_error_band_pct(state, faction_id: String) -> int:
-	# Lv 0 -> +/-28% fog-of-war uncertainty; Lv 5 -> +/-6% crisp intel!
+	# BuRes Sensors (-4%/lv) + ONI SIGINT (-4%/lv) down to +/-3% razor-sharp intel!
 	var slv := sensors_level(state, faction_id)
-	return maxi(6, 28 - slv * 4)
+	var sig := capability_level(state, "sigint") if faction_id == str(state.player_faction) else 0
+	return maxi(3, 28 - slv * 4 - sig * 4)
 
 
 static func generate_monthly_dossiers(state) -> Dictionary:
@@ -248,20 +353,25 @@ static func build_pre_battle_dossier(state, enc: Dictionary) -> String:
 
 
 static func compute_op_odds(state, op: Dictionary) -> Dictionary:
-	var op_def: Dictionary = OP_DEFS.get(str(op.get("op_kind", "sabotage_munitions")), OP_DEFS["sabotage_munitions"])
+	var okind := str(op.get("op_kind", "sabotage_munitions"))
+	var op_def: Dictionary = OP_DEFS.get(okind, OP_DEFS["sabotage_munitions"])
 	var f_def: Dictionary = FUNDING_TIERS.get(str(op.get("funding_tier", "standard")), FUNDING_TIERS["standard"])
 	var op_fac := str(op.get("faction", state.player_faction))
 	var slv := sensors_level(state, op_fac)
 	var boons: Dictionary = MinorPolitiesType.boons_for(state, op_fac)
 	var polity_succ := int(boons.get("oni_succ_bonus", 0))
-	var succ := int(op_def["base_success"]) + int(f_def["success_bonus"]) + slv * 4 + polity_succ
-	var risk := int(op_def["base_risk"]) - int(f_def["risk_reduce"]) - slv * 3
+	var dc_lv := capability_level(state, "deep_cover") if op_fac == str(state.player_faction) else 0
+	var ci_lv := capability_level(state, "counter_intel") if op_fac == str(state.player_faction) else 0
+	var bo_lv := capability_level(state, "black_ops") if op_fac == str(state.player_faction) else 0
+	var is_black_op := okind in ["sabotage_munitions", "sabotage_spares", "slipway_sabotage", "parliamentary_pressure"]
+	var succ := int(op_def["base_success"]) + int(f_def["success_bonus"]) + slv * 4 + polity_succ + dc_lv * 5 + (bo_lv * 6 if is_black_op else 0)
+	var risk := int(op_def["base_risk"]) - int(f_def["risk_reduce"]) - slv * 3 - ci_lv * 6
 	if bool(op.get("quest_completed", false)):
 		succ += int(op_def["quest_bonus"])
 		risk -= int(op_def["quest_risk_reduce"])
 	return {
-		"success_pct": clampi(succ, 10, 96),
-		"risk_pct": clampi(risk, 5, 85),
+		"success_pct": clampi(succ, 10, 97),
+		"risk_pct": clampi(risk, 3, 85),
 	}
 
 
@@ -296,9 +406,15 @@ static func stage_operation(state, faction_id: String, op_kind: String, target_f
 		return {"ok": false, "msg": "Unknown empire."}
 	var o := ensure_oni(state)
 	var staged: Array = o["staged_ops"]
-	if staged.size() >= MAX_STAGED_OPS:
-		return {"ok": false, "msg": "ONI can manage at most %d active covert operations simultaneously." % MAX_STAGED_OPS}
+	var cap_slots := max_concurrent_ops(state)
+	if staged.size() >= cap_slots:
+		return {"ok": false, "msg": "ONI can manage at most %d active covert operations simultaneously (upgrade Deep-Cover for more slots)." % cap_slots}
 	var op_def: Dictionary = OP_DEFS[op_kind]
+	var req_cap := str(op_def.get("req_cap", ""))
+	var req_lv := int(op_def.get("req_level", 0))
+	if req_cap != "" and capability_level(state, req_cap) < req_lv:
+		var req_lbl := str((CAP_DEFS.get(req_cap, {}) as Dictionary).get("label", req_cap))
+		return {"ok": false, "msg": "Requires %s Level %d in the ONI Directorates & Upgrades tab." % [req_lbl, req_lv]}
 	var clean_target_fac := target_faction
 	var clean_target_sys := target_sys_id
 	if op_kind == "syndicate_sweep":
@@ -445,7 +561,8 @@ static func execute_operation(state, op_id: String, force_succ_roll: int = -1, f
 			if str(op.get("status", "staged")) == "executing":
 				return {"ok": false, "msg": "Operation is already infiltrating target (%dd remaining)." % ceili(maxf(0.1, float(op.get("exec_days_left", 1.0))))}
 			var odef: Dictionary = OP_DEFS.get(str(op.get("op_kind", "")), OP_DEFS["sabotage_munitions"])
-			var dur := float(odef.get("exec_days", 25.0))
+			var bo_mult := maxf(0.60, 1.0 - 0.12 * float(capability_level(state, "black_ops")))
+			var dur := maxf(5.0, float(odef.get("exec_days", 25.0)) * bo_mult)
 			op["status"] = "executing"
 			op["exec_days_total"] = dur
 			op["exec_days_left"] = dur
@@ -489,8 +606,9 @@ static func _finish_executing_operation(state, op_id: String) -> Dictionary:
 	if succeeded:
 		if kind == "foul_sensors" and state.systems.has(t_sys_id):
 			var ts_f: Dictionary = state.systems[t_sys_id]
-			SensorNetSystemType.apply_sensor_fouling(state, t_sys_id, pf, SensorNetSystemType.DEFAULT_FOULING_DAYS)
-			outcome_txt = "SUCCESS: ONI operatives fouled %s's early-warning sensor net (%d-day stealth entry window active)!" % [str(ts_f["name"]), int(SensorNetSystemType.DEFAULT_FOULING_DAYS)]
+			var foul_days := SensorNetSystemType.DEFAULT_FOULING_DAYS * (1.0 + 0.20 * float(capability_level(state, "sigint")))
+			SensorNetSystemType.apply_sensor_fouling(state, t_sys_id, pf, foul_days)
+			outcome_txt = "SUCCESS: ONI operatives fouled %s's early-warning sensor net (%d-day stealth entry window active)!" % [str(ts_f["name"]), roundi(foul_days)]
 		elif kind == "sabotage_munitions" and state.systems.has(t_sys_id):
 			var ts: Dictionary = state.systems[t_sys_id]
 			var v_emp: Dictionary = state.empires.get(tf, {})
@@ -535,9 +653,39 @@ static func _finish_executing_operation(state, op_id: String) -> Dictionary:
 				p_emp["approval"] = clampf(float(p_emp["approval"]) + 1.0, 5.0, 100.0)
 				outcome_txt = "SUCCESS: ONI exfiltrated rival R&D schematics — all BuRes fields already mastered, licensed commercial patents (+120 Cr, +1%% Gov Approval)!"
 		elif kind == "intel_intercept":
-			FogOfWarType.grant_oni_intercept(state, pf, tf, "", FogOfWarType.INTERCEPT_DURATION_DAYS)
+			var sig_mult := 1.0 + 0.20 * float(capability_level(state, "sigint"))
+			var dur_days := FogOfWarType.INTERCEPT_DURATION_DAYS * sig_mult
+			FogOfWarType.grant_oni_intercept(state, pf, tf, "", dur_days)
 			var tf_lbl := str((state.FACTION_DEFS.get(tf, {}) as Dictionary).get("short", tf.to_upper()))
-			outcome_txt = "SUCCESS: ONI tapped %s naval traffic & FTL relays — all %s fleets, convoys & PAX shuttles revealed for %d days!" % [tf_lbl, tf_lbl, roundi(FogOfWarType.INTERCEPT_DURATION_DAYS)]
+			outcome_txt = "SUCCESS: ONI tapped %s naval traffic & FTL relays — all %s fleets, convoys & PAX shuttles revealed for %d days!" % [tf_lbl, tf_lbl, roundi(dur_days)]
+		elif kind == "slipway_sabotage" and state.systems.has(t_sys_id):
+			var ts_sl: Dictionary = state.systems[t_sys_id]
+			ts_sl["raid_spr_months"] = maxi(int(ts_sl.get("raid_spr_months", 0)), 6)
+			var v_emp_sl: Dictionary = state.empires.get(tf, {})
+			var q_delayed := 0
+			for b_item in (v_emp_sl.get("build_queue", []) as Array):
+				var bd: Dictionary = b_item
+				if str(bd.get("system_id", "")) == t_sys_id:
+					bd["days_left"] = float(bd.get("days_left", 30.0)) + 45.0
+					q_delayed += 1
+			outcome_txt = "SUCCESS: ONI Black-Ops disabled slipways at %s (%d active builds delayed +45d, -50%% yard throughput for 6 mo)!" % [str(ts_sl["name"]), q_delayed]
+		elif kind == "false_flag_lure":
+			var impacted := 0
+			for other_f in state.PLAYABLE_FACTIONS:
+				var ofid := str(other_f)
+				if ofid != pf and ofid != tf and state.empires.has(ofid):
+					DiplomacyType.adjust_relation(state, tf, ofid, -18)
+					impacted += 1
+			var tf_s := str((state.FACTION_DEFS.get(tf, {}) as Dictionary).get("short", tf.to_upper()))
+			outcome_txt = "SUCCESS: ONI False-Flag Lure implicated %s in border provocations (-18 Relations across %d rival capitals)!" % [tf_s, impacted]
+		elif kind == "parliamentary_pressure":
+			var v_emp_pp: Dictionary = state.empires.get(tf, {})
+			if not v_emp_pp.is_empty():
+				v_emp_pp["approval"] = clampf(float(v_emp_pp.get("approval", 60.0)) - 12.0, 5.0, 100.0)
+			var p_emp_pp: Dictionary = state.empires[pf]
+			p_emp_pp["approval"] = clampf(float(p_emp_pp.get("approval", 60.0)) + 5.0, 5.0, 100.0)
+			var tf_p := str((state.FACTION_DEFS.get(tf, {}) as Dictionary).get("short", tf.to_upper()))
+			outcome_txt = "SUCCESS: ONI leaked defense procurement scandals in %s (-12%% enemy Gov Approval, +5%% our Gov Approval)!" % tf_p
 		elif kind == "syndicate_sweep":
 			var found_name := ""
 			for sid in state.systems.keys():
@@ -558,8 +706,11 @@ static func _finish_executing_operation(state, op_id: String) -> Dictionary:
 
 	var retaliation_txt := ""
 	if blown and tf != "" and state.empires.has(tf):
-		DiplomacyType.adjust_relation(state, pf, tf, -25)
-		retaliation_txt = " COVER BLOWN (-25 Relations with %s)!" % str((state.FACTION_DEFS[tf] as Dictionary)["short"])
+		var ci_lv := capability_level(state, "counter_intel")
+		var ci_mult := maxf(0.25, 1.0 - 0.25 * float(ci_lv))
+		var rel_hit := -maxi(6, roundi(25.0 * ci_mult))
+		DiplomacyType.adjust_relation(state, pf, tf, rel_hit)
+		retaliation_txt = " COVER BLOWN (%d Relations with %s)!" % [rel_hit, str((state.FACTION_DEFS[tf] as Dictionary)["short"])]
 		# Enemy counter-intelligence retaliation strike against a player border depot!
 		var p_systems: Array = []
 		for sid in state.systems.keys():
@@ -569,7 +720,7 @@ static func _finish_executing_operation(state, op_id: String) -> Dictionary:
 			var hit_sid := str(p_systems[int(state.rng.randi_range(0, p_systems.size() - 1))])
 			var hs: Dictionary = state.systems[hit_sid]
 			var p_emp4: Dictionary = state.empires[pf]
-			var raw_ret := int(state.rng.randi_range(120, 220))
+			var raw_ret := maxi(30, roundi(float(state.rng.randi_range(120, 220)) * ci_mult))
 			var lost_m := BuLogType.take_empire_missiles(p_emp4, "standard", raw_ret)
 			if lost_m < raw_ret:
 				for mt_c in ["extended", "stealth", "ew", "probe"]:

@@ -365,7 +365,10 @@ static func dispatch_admiral_transport(state, faction_id: String, origin_sys_id:
 	}
 
 
-static func dispatch_convoy(state, faction_id: String, origin_sys_id: String, cargo_kind: String, target_fleet_id: String = "", target_sys_id: String = "", escort_fleet_id: String = "", auto_repeat: bool = false, custom_missiles: Dictionary = {}) -> Dictionary:
+const AD_HOC_CHARTER_FEE_CR := 45  # Build 142: Charter fee for manual inter-system ad-hoc convoys (0 Cr for post-battle auto-resupply)
+
+
+static func dispatch_convoy(state, faction_id: String, origin_sys_id: String, cargo_kind: String, target_fleet_id: String = "", target_sys_id: String = "", escort_fleet_id: String = "", auto_repeat: bool = false, custom_missiles: Dictionary = {}, is_auto_resupply: bool = false) -> Dictionary:
 	if not state.empires.has(faction_id) or not state.systems.has(origin_sys_id):
 		return {"ok": false, "msg": "Invalid origin system or faction."}
 	var orig_sys: Dictionary = state.systems[origin_sys_id]
@@ -435,6 +438,11 @@ static func dispatch_convoy(state, faction_id: String, origin_sys_id: String, ca
 		return {"ok": false, "msg": "Need %d Spares in stockpile to load this convoy." % req_s}
 	if int(bp["crew_pool"]) < req_c:
 		return {"ok": false, "msg": "Need %d trained Crew Ratings in BuPers pool." % req_c}
+	var charter_fee := 0 if (is_auto_resupply or dest_sys == origin_sys_id or faction_id != str(state.player_faction)) else AD_HOC_CHARTER_FEE_CR
+	if charter_fee > 0 and float(emp.get("treasury", 0.0)) < float(charter_fee):
+		return {"ok": false, "msg": "Need %d Cr charter fee for an ad-hoc inter-system supply convoy." % charter_fee}
+	if charter_fee > 0:
+		emp["treasury"] = float(emp["treasury"]) - float(charter_fee)
 	if cargo_kind == "custom_ordnance":
 		for mt in MissileTypesType.ORDER:
 			BuLogType.take_empire_missiles(emp, mt, int(manifest[mt]))
@@ -911,7 +919,7 @@ static func _deliver_resupply_courier(state, cnv: Dictionary) -> void:
 		if tried.has(ck) or not CARGO_PACKAGES.has(ck):
 			continue
 		tried[ck] = true
-		var res: Dictionary = dispatch_convoy(state, fid, depot_sid, ck, req_fid, "", "", false)
+		var res: Dictionary = dispatch_convoy(state, fid, depot_sid, ck, req_fid, "", "", false, {}, true)
 		if bool(res.get("ok", false)):
 			sent_res = res
 			break

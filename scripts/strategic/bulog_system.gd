@@ -694,3 +694,23 @@ static func annual_depot_upkeep(state, faction_id: String) -> int:
 			var lv := clampi(int(sys.get("depot_level", 1)), 1, MAX_DEPOT_LEVEL)
 			total += maxi(0, lv - 1) * DEPOT_ANNUAL_UPKEEP_PER_EXTRA_TIER
 	return total
+
+
+# Build 142: Depot-Tier Missile & Spares Storage Caps (base capacity + per-owned-system depot vaults).
+const BASE_MISSILES_CAP := 1200
+const BASE_SPARES_CAP := 220
+const DEPOT_TIER_MISSILE_CAP := {1: 800, 2: 1800, 3: 3400}
+const DEPOT_TIER_SPARES_CAP := {1: 140, 2: 320, 3: 600}
+
+
+static func storage_caps(state, faction_id: String) -> Dictionary:
+	var m_cap := BASE_MISSILES_CAP
+	var s_cap := BASE_SPARES_CAP
+	if state != null:
+		for sid in state.systems.keys():
+			var sys: Dictionary = state.systems[sid]
+			if str(sys.get("owner", "")) == faction_id:
+				var lv := clampi(int(sys.get("depot_level", 1)), 1, MAX_DEPOT_LEVEL)
+				m_cap += int(DEPOT_TIER_MISSILE_CAP.get(lv, 800))
+				s_cap += int(DEPOT_TIER_SPARES_CAP.get(lv, 140))
+	return {"missiles_cap": m_cap, "spares_cap": s_cap}

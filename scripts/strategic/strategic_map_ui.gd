@@ -101,6 +101,7 @@ var fleets_toggle_btn: Button
 var clear_view_btn: Button
 var diplo_btn: Button
 var oni_btn: Button
+var _top_bureau_btns: Dictionary = {}
 var objectives_btn: Button
 var oni_dossier_cue_btn: Button
 var speed_btns: Dictionary = {}
@@ -119,6 +120,8 @@ var fleet_hull_fill: ColorRect
 var fleet_ammo_lbl: Label
 var fleet_ammo_fill: ColorRect
 var fleet_status_lbl: Label
+var fleet_entry_row: HBoxContainer
+var fleet_entry_option: OptionButton
 var fleet_convoy_btn: Button
 var fleet_reorg_btn: Button
 var fleet_qship_btn: Button
@@ -466,6 +469,7 @@ func _build_hud() -> void:
 		var cap_tab := str(b_spec[1])
 		bb.pressed.connect(func() -> void: _open_bureau(cap_tab))
 		top_row.add_child(bb)
+		_top_bureau_btns[cap_tab] = {"btn": bb, "accent": Color(b_spec[3])}
 
 	diplo_btn = Button.new()
 	diplo_btn.text = "Diplo"
@@ -473,6 +477,7 @@ func _build_hud() -> void:
 	diplo_btn.tooltip_text = "Statecraft — Inter-Empire Diplomacy, Treaties & Admiralty Petitions to Government"
 	diplo_btn.pressed.connect(func() -> void: _open_bureau("diplomacy"))
 	top_row.add_child(diplo_btn)
+	_top_bureau_btns["diplomacy"] = {"btn": diplo_btn, "accent": Color(0.55, 0.94, 0.78)}
 
 	oni_btn = Button.new()
 	oni_btn.text = "ONI"
@@ -480,6 +485,7 @@ func _build_hud() -> void:
 	oni_btn.tooltip_text = "Office of Naval Intelligence — Monthly Dossiers, Covert Ops & Timed Naval Prep Quests"
 	oni_btn.pressed.connect(func() -> void: _open_bureau("oni"))
 	top_row.add_child(oni_btn)
+	_top_bureau_btns["oni"] = {"btn": oni_btn, "accent": Color(0.95, 0.55, 0.85)}
 
 	objectives_btn = Button.new()
 	objectives_btn.text = "Goals"
@@ -769,6 +775,30 @@ func _build_hud() -> void:
 	fleet_status_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	fleet_status_lbl.add_theme_font_size_override("font_size", 11)
 	st_v.add_child(fleet_status_lbl)
+
+	fleet_entry_row = HBoxContainer.new()
+	fleet_entry_row.add_theme_constant_override("separation", 6)
+	fleet_entry_row.visible = false
+	st_v.add_child(fleet_entry_row)
+	var ev_lbl := Label.new()
+	ev_lbl.text = "Entry Vector:"
+	ev_lbl.add_theme_font_size_override("font_size", 11)
+	fleet_entry_row.add_child(ev_lbl)
+	fleet_entry_option = OptionButton.new()
+	fleet_entry_option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	fleet_entry_option.tooltip_text = "Choose hyper-limit arrival bearing. Off-axis flank entries bypass direct pickets at the cost of longer transit time."
+	for ev_id in InSystemMovementType.ENTRY_VECTOR_ORDER:
+		var ev_d: Dictionary = InSystemMovementType.entry_vector_def(str(ev_id))
+		fleet_entry_option.add_item(str(ev_d.get("label", ev_id)))
+	fleet_entry_option.item_selected.connect(func(idx: int) -> void:
+		if state == null or selected_fleet_id == "" or not state.fleets.has(selected_fleet_id):
+			return
+		if idx >= 0 and idx < InSystemMovementType.ENTRY_VECTOR_ORDER.size():
+			var flt_d: Dictionary = state.fleets[selected_fleet_id]
+			if str(flt_d.get("faction", "")) == state.player_faction:
+				flt_d["entry_vector"] = str(InSystemMovementType.ENTRY_VECTOR_ORDER[idx])
+	)
+	fleet_entry_row.add_child(fleet_entry_option)
 
 	var sh_scroll := ScrollContainer.new()
 	sh_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1100,6 +1130,7 @@ func _build_hud() -> void:
 		queue_redraw()
 	)
 	bureau_drawer.inspect_ship_requested.connect(_open_ship_dossier)
+	bureau_drawer.tab_changed.connect(func(_tid: String) -> void: _sync_top_bureau_highlights())
 	bureau_drawer.closed.connect(func() -> void:
 		_refresh_all(true)
 		queue_redraw()
@@ -2377,7 +2408,36 @@ func _fleet_screen_pos(flt: Dictionary) -> Vector2:
 	return base_s + (Vector2(18.0, -14.0) if is_p else Vector2(-18.0, -14.0))
 
 
+func _sync_top_bureau_highlights() -> void:
+	var active_tid := str(bureau_drawer.active_tab) if (bureau_drawer != null and bureau_drawer.visible) else ""
+	for tid in _top_bureau_btns.keys():
+		var rec: Dictionary = _top_bureau_btns[tid]
+		var btn: Button = rec.get("btn", null) as Button
+		if btn == null:
+			continue
+		var is_active := (str(tid) == active_tid and active_tid != "")
+		if is_active:
+			var acc: Color = rec.get("accent", Color(0.55, 0.92, 1.0))
+			var sb := StyleBoxFlat.new()
+			sb.bg_color = Color(acc.r * 0.24, acc.g * 0.24, acc.b * 0.24, 0.92)
+			sb.border_color = Color(acc.r, acc.g, acc.b, 0.98)
+			sb.set_border_width_all(2)
+			sb.set_corner_radius_all(4)
+			sb.content_margin_left = 8.0
+			sb.content_margin_right = 8.0
+			sb.content_margin_top = 4.0
+			sb.content_margin_bottom = 4.0
+			btn.add_theme_stylebox_override("normal", sb)
+			btn.add_theme_stylebox_override("hover", sb)
+			btn.add_theme_color_override("font_color", Color(1.0, 1.0, 1.0))
+		else:
+			btn.remove_theme_stylebox_override("normal")
+			btn.remove_theme_stylebox_override("hover")
+			btn.remove_theme_color_override("font_color")
+
+
 func _refresh_top_bar() -> void:
+	_sync_top_bureau_highlights()
 	if state == null:
 		return
 	var emp: Dictionary = state.empires[state.player_faction]
@@ -2566,6 +2626,8 @@ func _refresh_inspector() -> void:
 		fleet_qship_btn.visible = false
 	if fleet_reorg_btn != null:
 		fleet_reorg_btn.visible = false
+	if fleet_entry_row != null:
+		fleet_entry_row.visible = false
 	if fleet_convoy_btn != null:
 		fleet_convoy_btn.visible = false
 	if inspector_ships_box != null:
@@ -2618,23 +2680,30 @@ func _refresh_inspector() -> void:
 			fleet_ammo_lbl.text = "%d%%" % roundi(avg_mag)
 			fleet_ammo_fill.anchor_right = clampf(avg_mag / 100.0, 0.0, 1.0)
 
+		var spd_mult := InSystemMovementType.fleet_class_speed_mult(flt)
+		var spd_tag := " · Speed %.2fx" % spd_mult
 		if fleet_status_lbl != null:
 			if str(flt["transit_to"]) != "":
 				var rem := maxf(0.1, float(flt["transit_days"]) - float(flt["transit_progress"]))
-				fleet_status_lbl.text = "In Transit -> %s (%.1fd%s)" % [
+				fleet_status_lbl.text = "In Transit -> %s (%.1fd%s)%s" % [
 					str((state.systems[str(flt["transit_to"])] as Dictionary)["name"]), rem,
-					", WH" if bool(flt["transit_wormhole"]) else ""]
+					", WH" if bool(flt["transit_wormhole"]) else "", spd_tag]
 				if cancel_route_btn != null and is_mine:
 					cancel_route_btn.visible = true
 			elif float(flt.get("sync_hold_days", 0.0)) > 0.01 and str(flt.get("sync_target", "")) != "":
-				fleet_status_lbl.text = "Sync Hold %.1fd -> %s" % [
-					float(flt["sync_hold_days"]), str((state.systems[str(flt["sync_target"])] as Dictionary)["name"])]
+				fleet_status_lbl.text = "Sync Hold %.1fd -> %s%s" % [
+					float(flt["sync_hold_days"]), str((state.systems[str(flt["sync_target"])] as Dictionary)["name"]), spd_tag]
 				if cancel_route_btn != null and is_mine:
 					cancel_route_btn.visible = true
 			else:
-				fleet_status_lbl.text = "Orbiting %s · Right-click star for orders" % str((state.systems[str(flt["system_id"])] as Dictionary)["name"])
+				fleet_status_lbl.text = "Orbiting %s%s · Right-click star for orders" % [str((state.systems[str(flt["system_id"])] as Dictionary)["name"]), spd_tag]
 
 		if is_mine:
+			if fleet_entry_row != null and fleet_entry_option != null:
+				fleet_entry_row.visible = true
+				var cur_ev := str(flt.get("entry_vector", "direct"))
+				var ev_idx := InSystemMovementType.ENTRY_VECTOR_ORDER.find(cur_ev)
+				fleet_entry_option.select(maxi(0, ev_idx))
 			if fleet_convoy_btn != null:
 				fleet_convoy_btn.visible = true
 			if fleet_reorg_btn != null:

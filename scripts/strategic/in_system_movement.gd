@@ -14,6 +14,55 @@ const DOCK_ORBIT_RADIUS := 36.0 # Build 137: orbital envelope around stations/de
 const BASE_SYS_SPEED := 92.0 # Orrery units per day (~3 days Hyper-Limit -> inner orbit)
 const SERVICE_STATION_KINDS := ["shipyard", "depot", "fort", "claim_station"]
 
+# Build 142: Off-Axis / Alternate-Angle System Entry Vectors
+const ENTRY_VECTOR_ORDER := ["direct", "flank_port", "flank_stbd", "deep_flank"]
+const ENTRY_VECTORS := {
+	"direct": {"label": "Direct (1.0x)", "angle_deg": 0.0, "transit_mult": 1.00},
+	"flank_port": {"label": "Flank Port -65° (1.35x)", "angle_deg": -65.0, "transit_mult": 1.35},
+	"flank_stbd": {"label": "Flank Stbd +65° (1.35x)", "angle_deg": 65.0, "transit_mult": 1.35},
+	"deep_flank": {"label": "Deep Flank 180° (1.70x)", "angle_deg": 180.0, "transit_mult": 1.70},
+}
+
+# Build 142: Variable Task-Force Transit Speed governed by the slowest hull class in the fleet
+const CLASS_SPEED_MULT := {
+	"dd": 1.22, "ff": 1.22, "lac": 1.25, "scout": 1.25,
+	"cl": 1.15, "cl_p": 1.12, "ca": 1.08, "bc": 1.05, "bc_p": 1.02,
+	"bb": 0.95, "dn": 0.92, "sd": 0.85, "sd_p": 0.84, "clac": 0.85,
+	"freighter": 0.78, "tender": 0.80, "colony_ship": 0.75, "qship": 0.92,
+}
+
+
+static func entry_vector_def(vec_id: String) -> Dictionary:
+	return ENTRY_VECTORS.get(vec_id, ENTRY_VECTORS["direct"]) as Dictionary
+
+
+static func fleet_class_speed_mult(flt: Dictionary) -> float:
+	var ships: Array = flt.get("ships", [])
+	if ships.is_empty():
+		return 1.0
+	var slowest := 1.25
+	var any_imp_dmg := false
+	for sh_item in ships:
+		var sh: Dictionary = sh_item
+		var cid := str(sh.get("class_id", "")).to_lower()
+		var htype := str(sh.get("hull_type", "")).to_lower()
+		var mult := 1.0
+		if CLASS_SPEED_MULT.has(htype):
+			mult = float(CLASS_SPEED_MULT[htype])
+		elif CLASS_SPEED_MULT.has(cid):
+			mult = float(CLASS_SPEED_MULT[cid])
+		else:
+			for k in CLASS_SPEED_MULT.keys():
+				if cid.begins_with(str(k) + "_") or cid.ends_with("_" + str(k)):
+					mult = float(CLASS_SPEED_MULT[k])
+					break
+		slowest = minf(slowest, mult)
+		if int(sh.get("impeller_damage", 0)) > 0:
+			any_imp_dmg = true
+	if any_imp_dmg:
+		slowest *= 0.85
+	return clampf(slowest, 0.55, 1.30)
+
 
 static func _get_orrery(state, sys_id: String, cache: Dictionary) -> Dictionary:
 	if cache.has(sys_id):
@@ -150,7 +199,9 @@ static func place_on_arrival(state, flt: Dictionary, sys_id: String, from_sys_id
 			var p_cur := Vector2((state.systems[sys_id] as Dictionary)["pos"])
 			var p_from := Vector2((state.systems[from_sys_id] as Dictionary)["pos"])
 			ang = (p_from - p_cur).angle()
-		spawn_pos = Vector2.from_angle(ang + jitter * 0.008) * (hl_r - 8.0)
+		var ev_def := entry_vector_def(str(flt.get("entry_vector", "direct")))
+		var off_rad := deg_to_rad(float(ev_def.get("angle_deg", 0.0)))
+		spawn_pos = Vector2.from_angle(ang + off_rad + jitter * 0.008) * (hl_r - 8.0)
 	flt["sys_pos"] = spawn_pos
 	flt["sys_vel_dir"] = (-spawn_pos).normalized() if spawn_pos.length() > 1.0 else Vector2.UP
 	flt["sys_order"] = {}
@@ -180,7 +231,7 @@ static func place_on_arrival(state, flt: Dictionary, sys_id: String, from_sys_id
 
 
 static func fleet_in_system_speed(flt: Dictionary) -> float:
-	var spd := BASE_SYS_SPEED
+	var spd := BASE_SYS_SPEED * fleet_class_speed_mult(flt)
 	var adm_b := BuPersType.admiral_bonuses_for_fleet(flt)
 	var t_mult := maxf(0.75, float(adm_b.get("transit_mult", 1.0)))
 	return spd * t_mult

@@ -12,12 +12,15 @@ const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
 signal changed(msg: String)
 
 var state: StrategicStateType
-var active_mode := "dossiers" # "dossiers" | "ops" | "pirate"
+var active_mode := "dossiers" # "dossiers" | "ops" | "upgrades" | "pirate"
 
 var mode_dos_btn: Button
 var mode_ops_btn: Button
+var mode_upg_btn: Button
 var mode_pir_btn: Button
 var sensor_lbl: Label
+var upg_root: VBoxContainer
+var upg_box: VBoxContainer
 var pir_root: VBoxContainer
 var pir_tier_lbl: Label
 var ransom_box: VBoxContainer
@@ -91,6 +94,16 @@ func _build_ui() -> void:
 			refresh(state)
 	)
 	top.add_child(mode_ops_btn)
+	mode_upg_btn = Button.new()
+	mode_upg_btn.text = "Directorates & Upgrades"
+	mode_upg_btn.tooltip_text = "Upgrade ONI institutional directorates (SIGINT, Deep-Cover, Counter-Intel, Black-Ops) to boost odds, expand slots, and unlock advanced ops."
+	mode_upg_btn.pressed.connect(func() -> void:
+		active_mode = "upgrades"
+		_sync_mode()
+		if state != null:
+			refresh(state)
+	)
+	top.add_child(mode_upg_btn)
 	mode_pir_btn = Button.new()
 	mode_pir_btn.text = "Pirate Ops & Black Market"
 	mode_pir_btn.tooltip_text = "Manage pirate ransom communiqués, launch ONI/Navy officer rescue ops, and monitor the escalating Silesian Black Market."
@@ -322,17 +335,33 @@ func _build_ui() -> void:
 	bm_box.add_theme_constant_override("separation", 6)
 	bm_sc.add_child(bm_box)
 
+	# --- MODE 4 (Build 143): ONI DIRECTORATES & INSTITUTIONAL UPGRADES ---
+	upg_root = VBoxContainer.new()
+	upg_root.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	upg_root.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	upg_root.add_theme_constant_override("separation", 8)
+	add_child(upg_root)
+	var upg_sc := ScrollContainer.new()
+	upg_sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	upg_root.add_child(upg_sc)
+	upg_box = VBoxContainer.new()
+	upg_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	upg_box.add_theme_constant_override("separation", 8)
+	upg_sc.add_child(upg_box)
+
 	_sync_mode()
 
 
 func _sync_mode() -> void:
-	if dos_root == null or ops_root == null or pir_root == null:
+	if dos_root == null or ops_root == null or pir_root == null or upg_root == null:
 		return
 	dos_root.visible = (active_mode == "dossiers")
 	ops_root.visible = (active_mode == "ops")
+	upg_root.visible = (active_mode == "upgrades")
 	pir_root.visible = (active_mode == "pirate")
 	mode_dos_btn.modulate = Color(0.85, 0.65, 1.0) if active_mode == "dossiers" else Color(0.78, 0.84, 0.90)
 	mode_ops_btn.modulate = Color(0.45, 1.0, 0.78) if active_mode == "ops" else Color(0.78, 0.84, 0.90)
+	mode_upg_btn.modulate = Color(0.55, 0.90, 1.0) if active_mode == "upgrades" else Color(0.78, 0.84, 0.90)
 	mode_pir_btn.modulate = Color(1.0, 0.76, 0.36) if active_mode == "pirate" else Color(0.78, 0.84, 0.90)
 
 
@@ -403,19 +432,110 @@ func refresh(st: StrategicStateType) -> void:
 	var pf := state.player_faction
 	var slv := OniType.sensors_level(state, pf)
 	var err_p := OniType.intel_error_band_pct(state, pf)
-	sensor_lbl.text = "BuRes Sensors Lv %d  ·  Intel Accuracy: +/-%d%%  ·  Covert Ops Bonus: +%d%%" % [slv, err_p, slv * 4]
+	var slots := OniType.max_concurrent_ops(state)
+	sensor_lbl.text = "Sensors Lv %d · Intel +/-%d%% · Op Slots: %d" % [slv, err_p, slots]
 
 	var r_cnt: int = PirateOpsType.pending_ransom_count(state, pf)
 	mode_pir_btn.text = "Pirate Ops & Black Market (%d)" % r_cnt if r_cnt > 0 else "Pirate Ops & Black Market"
 	if active_mode == "dossiers":
 		_refresh_dossiers()
 		GameSettingsType.apply_scale_to_tree(dos_root)
+	elif active_mode == "upgrades":
+		_refresh_upgrades(pf)
+		GameSettingsType.apply_scale_to_tree(upg_root)
 	elif active_mode == "pirate":
 		_refresh_pirate_ops(pf)
 		GameSettingsType.apply_scale_to_tree(pir_root)
 	else:
 		_refresh_ops(pf)
 		GameSettingsType.apply_scale_to_tree(ops_root)
+
+
+func _directorate_tooltip(cid: String, lv: int) -> String:
+	var cdef: Dictionary = OniType.CAP_DEFS[cid]
+	var costs: Array = cdef["costs"]
+	var lines := PackedStringArray([
+		"%s (Current: Lv %d / %d)" % [str(cdef["label"]), lv, OniType.MAX_CAP_LEVEL],
+		str(cdef["desc"]),
+		"",
+	])
+	if cid == "sigint":
+		lines.append("Current Effect: -%d%% Dossier Error · +%d%% Intercept & Sensor Fouling Duration" % [lv * 4, lv * 20])
+		lines.append("Lv 1 (%d Cr): -4%% Error · +20%% Duration" % int(costs[0]))
+		lines.append("Lv 2 (%d Cr): -8%% Error · +40%% Duration" % int(costs[1]))
+		lines.append("Lv 3 (%d Cr): -12%% Error (floor +/-3%%) · +60%% Duration" % int(costs[2]))
+	elif cid == "deep_cover":
+		var cur_slots := OniType.MAX_STAGED_OPS + (2 if lv >= 3 else (1 if lv >= 1 else 0))
+		lines.append("Current Effect: +%d%% Op Success · %d Concurrent Op Slots" % [lv * 5, cur_slots])
+		lines.append("Lv 1 (%d Cr): +5%% Success · 3 Op Slots · Unlocks False-Flag Diplomatic Lure" % int(costs[0]))
+		lines.append("Lv 2 (%d Cr): +10%% Success · 3 Op Slots" % int(costs[1]))
+		lines.append("Lv 3 (%d Cr): +15%% Success · 4 Op Slots" % int(costs[2]))
+	elif cid == "counter_intel":
+		lines.append("Current Effect: -%d%% Cover-Blown Risk · -%d%% Retaliation Damage & Blowback" % [lv * 6, lv * 25])
+		lines.append("Lv 1 (%d Cr): -6%% Risk · -25%% Retaliation & Diplomatic Hit" % int(costs[0]))
+		lines.append("Lv 2 (%d Cr): -12%% Risk · -50%% Retaliation & Diplomatic Hit" % int(costs[1]))
+		lines.append("Lv 3 (%d Cr): -18%% Risk · -75%% Retaliation & Diplomatic Hit" % int(costs[2]))
+	elif cid == "black_ops":
+		lines.append("Current Effect: +%d%% Sabotage/Black-Ops Success · -%d%% Infiltration Time" % [lv * 6, lv * 12])
+		lines.append("Lv 1 (%d Cr): +6%% Success · -12%% Time · Unlocks Slipway Sabotage & Parliamentary Pressure" % int(costs[0]))
+		lines.append("Lv 2 (%d Cr): +12%% Success · -24%% Time" % int(costs[1]))
+		lines.append("Lv 3 (%d Cr): +18%% Success · -36%% Time" % int(costs[2]))
+	return "\n".join(lines)
+
+
+func _refresh_upgrades(pf: String) -> void:
+	if upg_box == null:
+		return
+	for ch in upg_box.get_children():
+		ch.queue_free()
+	var emp: Dictionary = state.empires.get(pf, {})
+	var treas := float(emp.get("treasury", 0.0))
+	for ck in OniType.CAP_ORDER:
+		var cid := str(ck)
+		var cdef: Dictionary = OniType.CAP_DEFS[cid]
+		var lv := OniType.capability_level(state, cid)
+		var is_max := lv >= OniType.MAX_CAP_LEVEL
+		var tip := _directorate_tooltip(cid, lv)
+		var pc := PanelContainer.new()
+		pc.tooltip_text = tip
+		pc.add_theme_stylebox_override("panel", _card_style(Color(0.45, 0.85, 1.0, 0.78) if lv > 0 else Color(0.50, 0.42, 0.72, 0.65)))
+		upg_box.add_child(pc)
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 10)
+		pc.add_child(row)
+		var vb := VBoxContainer.new()
+		vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		vb.add_theme_constant_override("separation", 3)
+		row.add_child(vb)
+		var title := Label.new()
+		title.text = "%s  —  Level %d / %d" % [str(cdef["label"]), lv, OniType.MAX_CAP_LEVEL]
+		title.tooltip_text = tip
+		title.mouse_filter = Control.MOUSE_FILTER_PASS
+		title.add_theme_color_override("font_color", Color(0.65, 0.92, 1.0) if lv > 0 else Color(0.90, 0.86, 1.0))
+		vb.add_child(title)
+		var desc := Label.new()
+		desc.text = str(cdef["desc"])
+		desc.tooltip_text = tip
+		desc.mouse_filter = Control.MOUSE_FILTER_PASS
+		desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		desc.add_theme_font_size_override("font_size", 12)
+		desc.add_theme_color_override("font_color", Color(0.78, 0.86, 0.94))
+		vb.add_child(desc)
+		var btn := Button.new()
+		btn.custom_minimum_size = Vector2(165, 34)
+		btn.tooltip_text = tip
+		if is_max:
+			btn.text = "MAXED (Lv %d)" % OniType.MAX_CAP_LEVEL
+			btn.disabled = true
+		else:
+			var cost := int((cdef["costs"] as Array)[lv])
+			btn.text = "Upgrade Lv %d (%d Cr)" % [lv + 1, cost]
+			btn.disabled = treas < float(cost)
+			btn.pressed.connect(func() -> void:
+				var res := OniType.upgrade_capability(state, pf, cid)
+				changed.emit(str(res.get("msg", "")))
+			)
+		row.add_child(btn)
 
 
 func _refresh_dossiers() -> void:
