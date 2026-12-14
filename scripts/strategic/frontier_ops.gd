@@ -6,10 +6,12 @@ extends RefCounted
 const BuLogType = preload("res://scripts/strategic/bulog_system.gd")
 const BuPersType = preload("res://scripts/strategic/bupers_system.gd")
 const PirateOpsType = preload("res://scripts/strategic/pirate_ops.gd")
+const CivilianTrafficType = preload("res://scripts/strategic/civilian_traffic.gd")
 
-const CLAIM_COST_CR := 950
-const CLAIM_COST_SPARES := 220
-const CLAIM_BUILD_DAYS := 180.0
+const CLAIM_COST_CR := 2400
+const CLAIM_COST_SPARES := 480
+const CLAIM_BUILD_DAYS := 360.0
+const COLONY_CONVOY_INTERVAL_DAYS := 22.0
 const RAID_COOLDOWN_DAYS := 30.0
 const RAID_PENALTY_MONTHS := 4
 const MAX_ACTIVE_PIRATE_FLEETS := 4
@@ -164,17 +166,24 @@ static func start_claim_station(state, faction_id: String, sys_id: String) -> Di
 	emp["treasury"] = float(emp["treasury"]) - float(CLAIM_COST_CR)
 	emp["spares"] = int(emp["spares"]) - CLAIM_COST_SPARES
 	var s: Dictionary = state.systems[sys_id]
+	var orig_sys: String = BuPersType.nearest_supply_origin(state, faction_id, sys_id)
 	state.claim_projects[sys_id] = {
 		"sys_id": sys_id,
 		"faction": faction_id,
+		"origin_sys_id": orig_sys,
 		"days_done": 0.0,
 		"days_total": CLAIM_BUILD_DAYS,
+		"convoy_timer": 6.0,
+		"convoys_delivered": 0,
+		"convoys_lost": 0,
 		"paused": false,
 	}
+	if orig_sys != "" and orig_sys != sys_id:
+		CivilianTrafficType.spawn_colony_convoy(state, faction_id, orig_sys, sys_id)
 	if faction_id == str(state.player_faction):
-		state.add_log("FRONTIER EXPANSION: Began Claim Space Station in %s (%d Cr, %d Spares, %dd — keep a guard fleet in orbit!)." % [
+		state.add_log("FRONTIER EXPANSION: Began heavy Claim Station in %s (%d Cr, %d Spares, %dd base — escort incoming Colony Convoys to accelerate construction!)." % [
 			str(s["name"]), CLAIM_COST_CR, CLAIM_COST_SPARES, int(CLAIM_BUILD_DAYS)], "econ")
-	return {"ok": true, "msg": "Claim Space Station begun in %s (%dd, keep guard fleet in orbit)." % [str(s["name"]), int(CLAIM_BUILD_DAYS)]}
+	return {"ok": true, "msg": "Claim Space Station begun in %s (%dd base, escort colony convoys!)." % [str(s["name"]), int(CLAIM_BUILD_DAYS)]}
 
 
 static func can_assault_pirate_base(state, faction_id: String, sys_id: String) -> Dictionary:
@@ -306,6 +315,15 @@ static func step_days(state, dt_days: float) -> void:
 		cp["paused"] = not has_guard
 		if has_guard:
 			cp["days_done"] = float(cp.get("days_done", 0.0)) + dt_days
+			cp["convoy_timer"] = float(cp.get("convoy_timer", COLONY_CONVOY_INTERVAL_DAYS)) - dt_days
+			if float(cp["convoy_timer"]) <= 0.0:
+				cp["convoy_timer"] = COLONY_CONVOY_INTERVAL_DAYS
+				var orig_s: String = str(cp.get("origin_sys_id", ""))
+				if orig_s == "" or not state.systems.has(orig_s):
+					orig_s = BuPersType.nearest_supply_origin(state, fac, str(sid))
+					cp["origin_sys_id"] = orig_s
+				if orig_s != "" and orig_s != str(sid):
+					CivilianTrafficType.spawn_colony_convoy(state, fac, orig_s, str(sid))
 			if float(cp["days_done"]) >= float(cp.get("days_total", CLAIM_BUILD_DAYS)):
 				done_ids.append(str(sid))
 	for aid in aborted_ids:

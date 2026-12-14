@@ -5,11 +5,17 @@ extends RefCounted
 
 const OniSystemType = preload("res://scripts/strategic/oni_system.gd")
 const TradeLanesType = preload("res://scripts/strategic/trade_lanes.gd")
+const PirateOpsType = preload("res://scripts/strategic/pirate_ops.gd")
 
 const TARGET_TRADER_COUNT := 7
 const TARGET_PROSPECTOR_COUNT := 3
 const TRADER_SPEED_MULT := 0.48
 const PROSPECTOR_SPEED_MULT := 0.58
+const COLONY_SPEED_MULT := 0.42
+const COLONY_NAMES := [
+	"CS Pioneer Spirit", "CS Frontier Ark", "CS New Horizon",
+	"CS Star Settler", "CS Colony Runner", "CS Venture Dawn",
+]
 const SURVEY_DAYS := 24.0
 const TRADER_NAMES := [
 	"MV Starhauler", "MV Golden Hind", "MV Silverbird", "MV Manticore Dawn",
@@ -204,7 +210,7 @@ static func step_days(state, dt_days: float) -> void:
 			continue
 		var rec: Dictionary = item
 		var kind := str(rec.get("kind", "trader"))
-		var spd := PROSPECTOR_SPEED_MULT if kind == "prospector" else TRADER_SPEED_MULT
+		var spd := PROSPECTOR_SPEED_MULT if kind == "prospector" else (COLONY_SPEED_MULT if kind == "colony" else TRADER_SPEED_MULT)
 		var destroyed := false
 		if str(rec.get("transit_to", "")) != "":
 			rec["transit_progress"] = float(rec.get("transit_progress", 0.0)) + dt_days
@@ -225,10 +231,13 @@ static func step_days(state, dt_days: float) -> void:
 				if _check_raided_in_system(state, rec, arr_id):
 					destroyed = true
 				else:
-					if kind == "trader":
+					if kind == "trader" or kind == "colony":
 						TradeLanesType.record_trader_transit(state, from_s, arr_id, was_wh)
 					if not (rec.get("route", []) as Array).is_empty():
 						_begin_civ_leg(state, rec, spd)
+					elif kind == "colony":
+						_complete_colony_delivery(state, rec, arr_id)
+						destroyed = true
 					elif kind == "trader":
 						_complete_trade_run(state, rec, arr_id)
 					else:
@@ -284,6 +293,27 @@ static func _check_raided_in_system(state, rec: Dictionary, sys_id: String) -> b
 	if kind == "prospector":
 		state.add_log("[MISSING PROSPECTOR] %s last seen at %s on %s — contact lost after hostile threat!" % [
 			str(rec.get("name", "SV Prospector")), sys_name, str(state.date_string())], "alert")
+	elif kind == "colony":
+		var tgt_claim: String = str(rec.get("claim_target_sys", ""))
+		if tgt_claim != "" and state.claim_projects.has(tgt_claim):
+			var cp: Dictionary = state.claim_projects[tgt_claim]
+			cp["days_done"] = maxf(0.0, float(cp.get("days_done", 0.0)) - 18.0)
+			cp["convoys_lost"] = int(cp.get("convoys_lost", 0)) + 1
+		if r_fac == "pirates":
+			PirateOpsType.record_pirate_booty(state, "spares", 45, "Plundered from colony convoy %s" % str(rec.get("name", "Colony Ship")))
+			PirateOpsType.record_pirate_booty(state, "missiles", 60, "Plundered from colony convoy %s" % str(rec.get("name", "Colony Ship")))
+		if sponsor == str(state.player_faction):
+			var emp_c: Dictionary = state.empires[sponsor]
+			emp_c["approval"] = clampf(float(emp_c["approval"]) - 2.0, 5.0, 100.0)
+			state.add_log("COLONY CONVOY RAIDED: %s intercepted by %s in %s! Claim project delayed -18d (-2%% Gov Approval)." % [
+				str(rec["name"]), str(raider_flt["name"]), sys_name], "alert")
+		elif r_fac == str(state.player_faction):
+			var p_emp_c: Dictionary = state.empires[r_fac]
+			p_emp_c["treasury"] = float(p_emp_c["treasury"]) + 85.0
+			p_emp_c["spares"] = int(p_emp_c["spares"]) + 25
+			state.add_log("COMMERCE RAIDING: %s captured enemy colony convoy %s in %s (+85 Cr, +25 Spares, delayed enemy claim)!" % [
+				str(raider_flt["name"]), str(rec["name"]), sys_name], "econ")
+		TradeLanesType.on_system_raided(state, sys_id)
 	elif sponsor == str(state.player_faction):
 		var emp: Dictionary = state.empires[sponsor]
 		emp["approval"] = clampf(float(emp["approval"]) - 1.5, 5.0, 100.0)
@@ -299,6 +329,51 @@ static func _check_raided_in_system(state, rec: Dictionary, sys_id: String) -> b
 	if kind == "trader":
 		TradeLanesType.on_system_raided(state, sys_id)
 	return true
+
+
+static func spawn_colony_convoy(state, faction_id: String, origin_sys_id: String, target_sys_id: String) -> Dictionary:
+	if state == null or not state.systems.has(origin_sys_id) or not state.systems.has(target_sys_id):
+		return {}
+	var path: Array = state.shortest_path(origin_sys_id, target_sys_id, faction_id)
+	if path.size() < 2:
+		return {}
+	var cid: int = int(state.next_civ_id)
+	state.next_civ_id = cid + 1
+	var nm: String = str(COLONY_NAMES[cid % COLONY_NAMES.size()])
+	var start_pos: Vector2 = Vector2((state.systems[origin_sys_id] as Dictionary)["pos"])
+	var rec: Dictionary = {
+		"id": "civ_%d" % cid,
+		"name": nm,
+		"kind": "colony",
+		"faction": faction_id,
+		"system_id": origin_sys_id,
+		"home_sys_id": origin_sys_id,
+		"claim_target_sys": target_sys_id,
+		"transit_from": "",
+		"transit_to": "",
+		"transit_progress": 0.0,
+		"transit_days": 0.0,
+		"transit_wormhole": false,
+		"route": path.slice(1),
+		"world_pos": start_pos,
+		"trade_cr": 65,
+		"wait_days": 0.0,
+		"survey_days": 0.0,
+	}
+	_begin_civ_leg(state, rec, COLONY_SPEED_MULT)
+	(state.civilian_ships as Array).append(rec)
+	return rec
+
+
+static func _complete_colony_delivery(state, rec: Dictionary, arr_id: String) -> void:
+	if not state.claim_projects.has(arr_id):
+		return
+	var cp: Dictionary = state.claim_projects[arr_id]
+	cp["days_done"] = float(cp.get("days_done", 0.0)) + 24.0
+	cp["convoys_delivered"] = int(cp.get("convoys_delivered", 0)) + 1
+	if str(rec.get("faction", "")) == str(state.player_faction):
+		var sys_n: String = str((state.systems.get(arr_id, {}) as Dictionary).get("name", arr_id))
+		state.add_log("COLONY CONVOY DELIVERED: %s reached %s Claim Station (+24d construction progress!)." % [str(rec["name"]), sys_n], "econ")
 
 
 static func _complete_trade_run(state, rec: Dictionary, arr_id: String) -> void:

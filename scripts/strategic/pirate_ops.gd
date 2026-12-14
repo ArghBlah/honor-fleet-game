@@ -214,7 +214,7 @@ static func pick_pirate_target(state, flt: Dictionary, nbs: Array) -> String:
 		elif best_stg == 1:
 			score += 5.0
 
-		# Opportunistic ambush of logistics convoys & PAX officer shuttles
+		# Opportunistic ambush of logistics convoys, PAX shuttles & Build 139 Colony Convoys
 		for cid in state.convoys.keys():
 			var cnv: Dictionary = state.convoys[cid]
 			var c_sys: String = str(cnv.get("system_id", ""))
@@ -224,6 +224,18 @@ static func pick_pirate_target(state, flt: Dictionary, nbs: Array) -> String:
 				score += (48.0 if is_pax else 34.0)
 				if enemy_pwr > pir_pwr * 0.9:
 					score -= 22.0
+		for civ_i in (state.civilian_ships as Array):
+			if typeof(civ_i) != TYPE_DICTIONARY:
+				continue
+			var cd: Dictionary = civ_i
+			if str(cd.get("kind", "")) != "colony":
+				continue
+			if str(cd.get("system_id", "")) == tid or str(cd.get("transit_to", "")) == tid:
+				score += 42.0
+				if enemy_pwr > pir_pwr * 0.9:
+					score -= 20.0
+		if state.claim_projects.has(tid) and enemy_pwr < pir_pwr * 0.85:
+			score += 25.0
 
 		# Raid poorly defended depots & blockade vulnerable owned worlds
 		if towner != "" and enemy_pwr < pir_pwr * 0.50:

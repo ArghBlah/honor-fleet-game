@@ -3337,11 +3337,15 @@ func _draw() -> void:
 		if not FogOfWarType.is_civilian_visible_galaxy(state, state.player_faction, cd):
 			continue
 		var cp_sc := _world_to_screen(Vector2(cd.get("world_pos", Vector2.ZERO)))
-		var is_prosp := str(cd.get("kind", "trader")) == "prospector"
-		var c_col := Color(0.38, 0.95, 0.88, 0.88) if is_prosp else Color(1.0, 0.78, 0.34, 0.82)
-		var cr := 3.6 if is_prosp else 3.1
+		var civ_k := str(cd.get("kind", "trader"))
+		var is_prosp := (civ_k == "prospector")
+		var is_col := (civ_k == "colony")
+		var c_col := Color(0.38, 0.95, 0.88, 0.88) if is_prosp else (Color(0.55, 1.0, 0.45, 0.94) if is_col else Color(1.0, 0.78, 0.34, 0.82))
+		var cr := 4.3 if is_col else (3.6 if is_prosp else 3.1)
 		var c_poly := PackedVector2Array([cp_sc + Vector2(0, -cr), cp_sc + Vector2(cr, 0), cp_sc + Vector2(0, cr), cp_sc + Vector2(-cr, 0)])
 		draw_colored_polygon(c_poly, c_col)
+		if is_col:
+			draw_arc(cp_sc, cr + 2.4, 0.0, TAU, 14, Color(0.55, 1.0, 0.45, 0.52), 1.1)
 		if is_prosp and float(cd.get("survey_days", 0.0)) > 0.0:
 			var sr_r := 6.0 + 4.5 * fmod(anim_t * 0.9, 1.0)
 			draw_arc(cp_sc, sr_r, 0.0, TAU, 14, Color(0.38, 0.95, 0.88, 0.55), 1.2)
