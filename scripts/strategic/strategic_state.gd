@@ -53,7 +53,7 @@ const FACTION_DEFS := {
 		"yard_mult": 1.0,
 		"upkeep_mult": 1.05,
 		"crew_bonus": 1.15,
-		"ship_pool": ["reliant", "star_knight", "prince_consort", "crusader", "apollo", "courageous", "falcon", "wayfarer_q"],
+		"ship_pool": ["minotaur_clac", "reliant", "star_knight", "prince_consort", "crusader", "apollo", "courageous", "falcon", "wayfarer_q", "shrike_lac", "ferret_lac", "katana_lac", "basic_lac"],
 	},
 	"haven": {
 		"name": "People's Republic of Haven",
@@ -71,7 +71,7 @@ const FACTION_DEFS := {
 		"yard_mult": 1.35,
 		"upkeep_mult": 1.15,
 		"crew_bonus": 0.95,
-		"ship_pool": ["astra", "mars_b", "sword", "conqueror", "brilliance", "bastogne", "wayfarer_q"],
+		"ship_pool": ["minotaur_clac", "astra", "mars_b", "sword", "conqueror", "brilliance", "bastogne", "wayfarer_q", "shrike_lac", "ferret_lac", "katana_lac", "basic_lac"],
 	},
 	"andermani": {
 		"name": "Andermani Empire",
@@ -89,7 +89,7 @@ const FACTION_DEFS := {
 		"yard_mult": 1.10,
 		"upkeep_mult": 0.95,
 		"crew_bonus": 1.05,
-		"ship_pool": ["mendelssohn", "emden", "nachtschatten", "dolch", "wayfarer_q"],
+		"ship_pool": ["minotaur_clac", "mendelssohn", "emden", "nachtschatten", "dolch", "wayfarer_q", "shrike_lac", "ferret_lac", "katana_lac", "basic_lac"],
 	},
 	"silesia": {
 		"name": "Silesian Confederacy",
@@ -107,7 +107,7 @@ const FACTION_DEFS := {
 		"yard_mult": 0.95,
 		"upkeep_mult": 0.85,
 		"crew_bonus": 0.92,
-		"ship_pool": ["silesia", "jarmon", "telmach", "wroclaw", "cheslav", "gryf", "wayfarer_q"],
+		"ship_pool": ["minotaur_clac", "silesia", "jarmon", "telmach", "wroclaw", "cheslav", "gryf", "wayfarer_q", "shrike_lac", "ferret_lac", "katana_lac", "basic_lac"],
 	},
 	"neutral": {
 		"name": "Independent Star Polities",
@@ -148,23 +148,25 @@ const FACTION_DEFS := {
 }
 
 const CLASS_POWER := {
+	"basic_lac": 14.0, "shrike_lac": 24.0, "ferret_lac": 25.0, "katana_lac": 22.0,
 	"falcon": 18.0, "bastogne": 19.0, "dolch": 19.0, "gryf": 17.0, "liberator": 20.0,
 	"courageous": 28.0, "brilliance": 28.0, "nachtschatten": 29.0, "cheslav": 26.0, "wroclaw": 28.0,
 	"apollo": 36.0, "crusader": 42.0, "prince_consort": 44.0, "conqueror": 40.0, "telmach": 38.0, "emden": 42.0,
 	"star_knight": 62.0, "sword": 58.0, "jarmon": 55.0,
 	"reliant": 88.0, "mars_b": 84.0, "mendelssohn": 86.0, "silesia": 80.0,
-	"astra": 130.0,
+	"astra": 130.0, "minotaur_clac": 142.0,
 	"wayfarer_q": 28.0,
 	"starhauler": 4.0, "pegasus": 4.0, "daedalus": 8.0, "schronienie": 92.0,
 }
 
 const CLASS_LABELS := {
+	"basic_lac": "Patrol LAC Sqn", "shrike_lac": "Shrike LAC Sqn", "ferret_lac": "Ferret LAC Sqn", "katana_lac": "Katana LAC Sqn",
 	"falcon": "Falcon DD", "bastogne": "Bastogne DD", "dolch": "Dolch DD", "gryf": "Gryf DD", "liberator": "Liberator Q-Ship",
 	"courageous": "Courageous CL", "brilliance": "Brilliance CL", "nachtschatten": "Nachtschatten CL", "cheslav": "Cheslav CL", "wroclaw": "Wroclaw CL",
 	"apollo": "Apollo CL", "crusader": "Crusader CA", "prince_consort": "Prince Consort CA", "conqueror": "Conqueror CA", "telmach": "Telmach CA", "emden": "Emden CA",
 	"star_knight": "Star Knight BC", "sword": "Sword BC", "jarmon": "Jarmon BC",
 	"reliant": "Reliant BB", "mars_b": "Mars-B BB", "mendelssohn": "Mendelssohn BB", "silesia": "Silesia BB",
-	"astra": "Astra SD",
+	"astra": "Astra SD", "minotaur_clac": "Minotaur CLAC",
 	"wayfarer_q": "Wayfarer Q-Ship",
 	"starhauler": "Starhauler Freighter", "pegasus": "Pegasus Transport", "daedalus": "Daedalus Tender", "schronienie": "Schronienie Pirate Base",
 }
@@ -428,6 +430,8 @@ func _init_slice2_systems() -> void:
 		emp["approval"] = clampf(float(emp.get("approval", 60.0)), 5.0, 100.0)
 		BuResType.ensure_empire_bures(emp, f_str)
 		BudgetLedgerType.ensure_empire_ledger(emp)
+		if not emp.has("lac_pool") or typeof(emp["lac_pool"]) != TYPE_ARRAY:
+			emp["lac_pool"] = []
 	BuPersType.init_all_empires(self)
 	for flt_id in fleets.keys():
 		var flt: Dictionary = fleets[flt_id]
@@ -437,6 +441,7 @@ func _init_slice2_systems() -> void:
 			if bool(sh_d.get("mothballed", false)):
 				sh_d["crew_pct"] = 0.0
 			BuLogType.ensure_ship_ordnance(self, sh_d, flt_fac)
+			BuShipsType.ensure_clac_wings(self, sh_d, flt_fac)
 	BuShipsType.cleanup_orphaned_jobs(self)
 	FrontierOpsType.init_frontier(self)
 	TradeLanesType.init_lanes(self)
@@ -646,7 +651,7 @@ func _make_ship_record(faction_id: String, cid: String) -> Dictionary:
 	emp["name_cursor"] = idx + 1
 	var uid := "ship_%d" % next_ship_uid
 	next_ship_uid += 1
-	return {
+	var rec := {
 		"uid": uid,
 		"name": "%s %s%s" % [str(fdef["prefix"]), base_n, suffix],
 		"class_id": cid,
@@ -656,6 +661,9 @@ func _make_ship_record(faction_id: String, cid: String) -> Dictionary:
 		"impeller_damage": 0,
 		"kills": 0,
 	}
+	if BuShipsType.is_clac_class(self, cid, faction_id):
+		rec["lac_wings"] = []
+	return rec
 
 
 func _create_fleet(faction_id: String, fleet_name: String, sys_id: String, role: String, class_ids: Array) -> Dictionary:
@@ -1581,6 +1589,8 @@ func apply_tactical_result(enc: Dictionary, result: Dictionary) -> String:
 					if st.has("missile_stocks") and typeof(st["missile_stocks"]) == TYPE_DICTIONARY:
 						var cap_f := BuLogType.ship_magazine_capacity(self, sh)
 						sh["ordnance"] = MissileTypesType.sanitize_stocks(st["missile_stocks"] as Dictionary, cap_f)
+					if st.has("lac_wings") and typeof(st["lac_wings"]) == TYPE_ARRAY:
+						sh["lac_wings"] = (st["lac_wings"] as Array).duplicate(true)
 					_sync_post_battle_staff(sh, st, true, pf_cas_mult)
 					updated_p.append(sh)
 				else:
@@ -1662,6 +1672,8 @@ func apply_tactical_result(enc: Dictionary, result: Dictionary) -> String:
 					if st.has("missile_stocks") and typeof(st["missile_stocks"]) == TYPE_DICTIONARY:
 						var cap_h := BuLogType.ship_magazine_capacity(self, sh)
 						sh["ordnance"] = MissileTypesType.sanitize_stocks(st["missile_stocks"] as Dictionary, cap_h)
+					if st.has("lac_wings") and typeof(st["lac_wings"]) == TYPE_ARRAY:
+						sh["lac_wings"] = (st["lac_wings"] as Array).duplicate(true)
 					_sync_post_battle_staff(sh, st, false, hf_cas_mult)
 					updated_h.append(sh)
 				else:

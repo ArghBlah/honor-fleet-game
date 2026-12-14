@@ -468,6 +468,7 @@ static func _new_result(hit_count: int, model: String) -> Dictionary:
 		"tubes_destroyed": PackedStringArray(),
 		"beams_destroyed": PackedStringArray(),
 		"pod_bays_hit": 0,
+		"lac_bays_hit": 0,
 		"locations": PackedStringArray(),
 	}
 
@@ -588,6 +589,8 @@ static func _can_take(ship: Dictionary, code: String, mount: String, side: Strin
 			return sidewall_boxes_left(ship, "port") + sidewall_boxes_left(ship, "starboard") > 0
 		"pod":
 			return int(ship.get("pod_roll_rate", 0)) > 0
+		"bay":
+			return int(ship.get("lac_launch_rate", 0)) > 0 or not (ship.get("lac_embarked", []) as Array).is_empty()
 	return true
 
 
@@ -646,6 +649,8 @@ static func _apply_cell(ship: Dictionary, code: String, mount: String, side: Str
 				ship["pod_roll_rate"] = maxi(0, int(ship.get("pod_roll_rate", 0)) - 1)
 				ship["pod_bays_damaged"] = int(ship.get("pod_bays_damaged", 0)) + 1
 				result["pod_bays_hit"] = int(result.get("pod_bays_hit", 0)) + 1
+		"bay":
+			_apply_lac_bay_hit(ship, rng, result)
 	if code in ShipDamageStateType.CORE_CODES:
 		result["core_hits"] += 1
 	state.record_hit(code, 0, 0)
@@ -755,6 +760,8 @@ static func _resolve_house_missiles(ship: Dictionary, hit_count: int, missile_si
 			ship["pod_roll_rate"] = maxi(0, int(ship.get("pod_roll_rate", 0)) - 1)
 			ship["pod_bays_damaged"] = int(ship.get("pod_bays_damaged", 0)) + 1
 			result["pod_bays_hit"] = int(result.get("pod_bays_hit", 0)) + 1
+		elif code == "bay":
+			_apply_lac_bay_hit(ship, rng, result)
 	ship["hull"] = int(ship.get("hull", 0)) - int(result["hull_damage"])
 	return result
 
@@ -783,8 +790,27 @@ static func _resolve_house_beams(ship: Dictionary, hits: Array, rng: RandomNumbe
 			ship["pod_roll_rate"] = maxi(0, int(ship.get("pod_roll_rate", 0)) - 1)
 			ship["pod_bays_damaged"] = int(ship.get("pod_bays_damaged", 0)) + 1
 			result["pod_bays_hit"] = int(result.get("pod_bays_hit", 0)) + 1
+		elif code == "bay":
+			_apply_lac_bay_hit(ship, rng, result)
 		state.record_hit(code, 0, boxes)
 		result["hull_damage"] += boxes
 		result["locations"].append(code)
 	ship["hull"] = int(ship.get("hull", 0)) - int(result["hull_damage"])
 	return result
+
+
+static func _apply_lac_bay_hit(ship: Dictionary, rng: RandomNumberGenerator, result: Dictionary) -> void:
+	if int(ship.get("lac_bays_max", 0)) <= 0:
+		return
+	if int(ship.get("lac_launch_rate", 0)) > 0:
+		ship["lac_launch_rate"] = maxi(0, int(ship.get("lac_launch_rate", 0)) - 1)
+	ship["lac_bays_damaged"] = int(ship.get("lac_bays_damaged", 0)) + 1
+	result["lac_bays_hit"] = int(result.get("lac_bays_hit", 0)) + 1
+	var emb: Array = ship.get("lac_embarked", [])
+	if not emb.is_empty() and rng.randf() < 0.45:
+		var idx := rng.randi_range(0, emb.size() - 1)
+		var sqn: Dictionary = emb[idx]
+		var alive_n := maxi(0, int(sqn.get("craft_alive", 6)) - 1)
+		sqn["craft_alive"] = alive_n
+		if alive_n <= 0:
+			emb.remove_at(idx)

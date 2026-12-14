@@ -174,3 +174,49 @@ static func transport_cargo_ribs() -> PackedVector2Array:
 	pts.append(Vector2(0.46, 0.0))
 	pts.append(Vector2(-0.46, 0.0))
 	return pts
+
+
+# Build 145: Sleek multi-crew LAC Squadron dart/chevron silhouette.
+static func lac_outline() -> PackedVector2Array:
+	return PackedVector2Array([
+		Vector2(1.0, 0.0),
+		Vector2(0.18, 0.34),
+		Vector2(-0.62, 0.46),
+		Vector2(-1.0, 0.28),
+		Vector2(-0.74, 0.0),
+		Vector2(-1.0, -0.28),
+		Vector2(-0.62, -0.46),
+		Vector2(0.18, -0.34),
+	])
+
+
+# Build 145: Broad CLAC Carrier silhouette with cavernous midship LAC hangar bays.
+static func clac_outline() -> PackedVector2Array:
+	var right: Array = [
+		Vector2(1.0, 0.24),
+		Vector2(0.76, 0.42),
+		Vector2(0.58, 0.42),
+		Vector2(0.50, 0.34),
+		Vector2(0.42, 0.48),
+		Vector2(-0.44, 0.48),
+		Vector2(-0.54, 0.32),
+		Vector2(-0.64, 0.40),
+		Vector2(-0.88, 0.40),
+		Vector2(-1.0, 0.26),
+	]
+	var pts := PackedVector2Array()
+	for p in right:
+		pts.append(p)
+	for i in range(right.size() - 1, -1, -1):
+		var p: Vector2 = right[i]
+		pts.append(Vector2(p.x, -p.y))
+	return pts
+
+
+# Build 145: Twin hangar bay deck lines along the CLAC spine. Pairs: [a0, b0, ...].
+static func clac_bay_marks() -> PackedVector2Array:
+	return PackedVector2Array([
+		Vector2(0.34, -0.26), Vector2(-0.36, -0.26),
+		Vector2(0.34, 0.26), Vector2(-0.36, 0.26),
+		Vector2(0.0, -0.42), Vector2(0.0, 0.42),
+	])

@@ -537,6 +537,32 @@ static func builtin_scenarios() -> Array:
 			},
 			"optional_objectives": [],
 		},
+		{
+			"id": "minotaur_clac_wing",
+			"name": "The Minotaur's Wing (CLAC & LAC Ops)",
+			"description": "Build 145 CLAC Carrier & Multi-Crew LAC Showcase: HMS Minotaur (CLAC carrying 2x Shrike Assault, 2x Ferret Missile, and 2x Katana Escort 6-craft squadrons) with Apollo CL & Falcon DD escorts faces a Havenite raiding squadron at 115 hexes. Launch waves, pool Apollo/CLAC fire-control links, and recover spent squadrons within 6 hexes to rearm.",
+			"builtin": true,
+			"stakes": "ordinary",
+			"hidden_enemies": false,
+			"friendly_fleet": ["minotaur_clac", "apollo", "falcon"],
+			"hostile_fleet": ["sword", "conqueror", "brilliance", "bastogne"],
+			"ship_overrides": {"friendly": [], "hostile": []},
+			"zones": [
+				{"id": "fz1", "side": "friendly", "name": "RMN Carrier Task Group", "facing_deg": 0.0, "rect": {"x": -72.0, "y": -24.0, "w": 26.0, "h": 48.0}},
+				{"id": "hz1", "side": "hostile", "name": "Havenite Raiding Squadron", "facing_deg": 180.0, "rect": {"x": 42.0, "y": -28.0, "w": 26.0, "h": 56.0}},
+			],
+			"reinforcements": [],
+			"terrain": [
+				{"kind": "asteroid", "density": "light", "name": "Outer Shoal", "pos": {"x": -8.0, "y": 32.0}, "radii": {"x": 20.0, "y": 11.0}, "rot_deg": -15.0},
+			],
+			"traders": [],
+			"crippled_ships": [],
+			"primary_objective": {
+				"kind": "defeat_enemies", "target_id": "", "turns_needed": 1, "commander_id": "",
+				"label": "Destroy or rout the Havenite raiding squadron",
+			},
+			"optional_objectives": [],
+		},
 	]
 
 

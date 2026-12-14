@@ -164,7 +164,8 @@ func set_data(snapshot: Dictionary) -> void:
 	cm_meter.max_value = maxf(1.0, float(data.get("cm_max", 1)))
 	cm_meter.value_text = "%d / %d" % [int(data.get("cm", 0)), int(data.get("cm_max", 0))]
 	var pods_max_n: int = int(data.get("pods_max", 0))
-	_pod_extra_h = 34.0 if pods_max_n > 0 else 0.0
+	var lac_bays_n: int = int(data.get("lac_bays_max", 0))
+	_pod_extra_h = 34.0 if (pods_max_n > 0 or lac_bays_n > 0) else 0.0
 	tube_grid.cells = data.get("tubes", [])
 	tube_grid.columns = 7
 	var pd_arr: Array = data.get("pd", [])
@@ -258,6 +259,14 @@ func _draw() -> void:
 			"tooltip": "Ship Control Links: %d\nFleet Pooled Bandwidth (%d ship%s in link range): %d active / %d cap (%d free)\nExceeding pooled link cap adds +1..+3 MQL guidance penalty to overflow missiles." % [
 				l_own, l_cnt, "" if l_cnt == 1 else "s", l_used, l_cap, maxi(0, l_cap - l_used)],
 		})
+	if bool(data.get("alive", true)) and bool(data.get("is_lac_squadron", false)):
+		var ca := int(data.get("craft_alive", 6))
+		var cm := maxi(1, int(data.get("craft_max", 6)))
+		draw_chips.append({
+			"text": "LAC SQN %d/%d" % [ca, cm],
+			"kind": "good" if ca >= cm else ("warn" if ca >= 3 else "alert"),
+			"tooltip": "Multi-Crew LAC Squadron: %d of %d craft operational. Return within 6 hx of a friendly CLAC carrier to recover & rearm." % [ca, cm],
+		})
 	draw_chips.append_array(base_chips)
 	_chips(font, draw_chips, Vector2(14.0, 54.0), size.x - 24.0)
 
@@ -270,6 +279,8 @@ func _draw() -> void:
 		_draw_wedge_schematic(font, intel, CONTENT_Y, c_elev, c_edge, c_friendly, c_warn, c_hostile, c_good, c_title, c_label, c_dim)
 		if int(data.get("pods_max", 0)) > 0:
 			_draw_pod_bar(font, intel, CONTENT_Y + SCHEMATIC_H + 146.0, c_friendly, c_warn, c_hostile, c_dim)
+		elif int(data.get("lac_bays_max", 0)) > 0:
+			_draw_lac_bar(font, intel, CONTENT_Y + SCHEMATIC_H + 146.0, c_good, c_warn, c_hostile, c_dim)
 		var lamp_div_y := CONTENT_Y + SCHEMATIC_H + 148.0 + _pod_extra_h
 		var lamp_y := lamp_div_y + 20.0
 		draw_line(Vector2(12.0, lamp_div_y), Vector2(size.x - 12.0, lamp_div_y), c_edge, 1.0)
@@ -283,6 +294,8 @@ func _draw() -> void:
 	elif active_tab == "weapons":
 		if int(data.get("pods_max", 0)) > 0:
 			_draw_pod_bar(font, intel, CONTENT_Y, c_friendly, c_warn, c_hostile, c_dim)
+		elif int(data.get("lac_bays_max", 0)) > 0:
+			_draw_lac_bar(font, intel, CONTENT_Y, c_good, c_warn, c_hostile, c_dim)
 		var launch_div := CONTENT_Y + _pod_extra_h
 		var pd_div := CONTENT_Y + 126.0 + _pod_extra_h
 		var w_lamp_div := CONTENT_Y + 190.0 + _pod_extra_h + _pd_extra_h
@@ -601,6 +614,34 @@ func _draw_pod_bar(font: Font, intel: String, top: float, c_friendly: Color, c_w
 	draw_string(font, Vector2(pill.position.x + 8.0, pill.position.y + 18.0), text_str, HORIZONTAL_ALIGNMENT_LEFT, pill.size.x - 16.0, SMALL_SIZE, bar_col if intel == "full" else c_dim)
 	var tip: String = "Missile Pods: %d / %d remaining (%d missiles total at 10 msl/pod).\nDeploy rate: %d / %d pods per cycle (%d msl/cyc)%s." % [
 		pleft, pmax, pleft * 10, rrate, rmax, rrate * 10, (" (%d pod bay%s damaged)" % [dmg_n, "" if dmg_n == 1 else "s"]) if dmg_n > 0 else ""
+	]
+	_tooltips.append({"rect": pill, "text": tip})
+
+
+func _draw_lac_bar(font: Font, intel: String, top: float, c_good: Color, c_warn: Color, c_hostile: Color, c_dim: Color) -> void:
+	var bmax: int = maxi(1, int(data.get("lac_bays_max", 6)))
+	var bemb: int = clampi(int(data.get("lac_embarked_cnt", 0)), 0, bmax)
+	var bdep: int = maxi(0, int(data.get("lac_deployed_cnt", 0)))
+	var lrate: int = maxi(0, int(data.get("lac_launch_rate", 0)))
+	var lmax: int = maxi(lrate, int(data.get("lac_launch_rate_max", lrate)))
+	var dmg_n: int = int(data.get("lac_bays_damaged", 0))
+	var pill := Rect2(12.0, top, size.x - 24.0, 26.0)
+	var frac: float = clampf(float(bemb) / float(bmax), 0.0, 1.0) if intel == "full" else 0.0
+	var bar_col: Color = c_good if (lrate > 0 and (bemb > 0 or bdep > 0)) else (c_warn if bemb > 0 else c_hostile)
+	draw_rect(pill, Color(0.04, 0.14, 0.12, 0.88))
+	if frac > 0.0:
+		draw_rect(Rect2(pill.position.x + 1.0, pill.position.y + 1.0, (pill.size.x - 2.0) * frac, pill.size.y - 2.0), Color(bar_col.r, bar_col.g, bar_col.b, 0.22))
+	draw_rect(pill, Color(bar_col.r, bar_col.g, bar_col.b, 0.78), false, 1.2)
+	var text_str: String
+	if intel == "full":
+		text_str = "LAC BAYS: %d/%d emb · %d out  (launch %d/cyc)" % [bemb, bmax, bdep, lrate]
+	elif intel == "class":
+		text_str = "LAC BAYS: class %d sqns  (launch %d/cyc)" % [bmax, lmax]
+	else:
+		text_str = "LAC BAYS: unknown"
+	draw_string(font, Vector2(pill.position.x + 8.0, pill.position.y + 18.0), text_str, HORIZONTAL_ALIGNMENT_LEFT, pill.size.x - 16.0, SMALL_SIZE, bar_col if intel == "full" else c_dim)
+	var tip: String = "CLAC Hangar Bays: %d / %d squadrons embarked, %d deployed in space.\nLaunch/Recovery Rate: %d / %d sqns/cycle%s.\nRecover friendly LAC squadrons within 6 hx to rearm ordnance." % [
+		bemb, bmax, bdep, lrate, lmax, (" (%d bay hit%s)" % [dmg_n, "" if dmg_n == 1 else "s"]) if dmg_n > 0 else ""
 	]
 	_tooltips.append({"rect": pill, "text": tip})
 

@@ -29,6 +29,12 @@ var ord_spins: Dictionary = {}
 var ord_sel_lbl: Label
 var ord_status_lbl: Label
 var ord_apply_btn: Button
+var lac_panel: VBoxContainer
+var lac_hdr_lbl: Label
+var lac_list_box: VBoxContainer
+var lac_embark_row: HBoxContainer
+var lac_pool_opt: OptionButton
+var lac_embark_btn: Button
 var refit_row: HBoxContainer
 var refit_opt: OptionButton
 var refit_btn: Button
@@ -209,6 +215,31 @@ func _build_ui() -> void:
 	ord_apply_btn.pressed.connect(_on_apply_ordnance_pressed)
 	ord_foot.add_child(ord_apply_btn)
 
+	# Build 145: CLAC LAC Wing Roster Panel (shown only for CLAC carriers)
+	lac_panel = VBoxContainer.new()
+	lac_panel.add_theme_constant_override("separation", 4)
+	lac_panel.visible = false
+	root.add_child(lac_panel)
+	lac_hdr_lbl = Label.new()
+	lac_hdr_lbl.text = "LAC WING ROSTER"
+	lac_hdr_lbl.add_theme_font_size_override("font_size", 12)
+	lac_hdr_lbl.add_theme_color_override("font_color", Color(0.38, 0.96, 0.68))
+	lac_panel.add_child(lac_hdr_lbl)
+	lac_list_box = VBoxContainer.new()
+	lac_list_box.add_theme_constant_override("separation", 3)
+	lac_panel.add_child(lac_list_box)
+	lac_embark_row = HBoxContainer.new()
+	lac_embark_row.add_theme_constant_override("separation", 6)
+	lac_panel.add_child(lac_embark_row)
+	lac_pool_opt = OptionButton.new()
+	lac_pool_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	lac_embark_row.add_child(lac_pool_opt)
+	lac_embark_btn = Button.new()
+	lac_embark_btn.text = "Embark Squadron"
+	lac_embark_btn.modulate = Color(0.45, 1.0, 0.72)
+	lac_embark_btn.pressed.connect(_on_embark_lac_pressed)
+	lac_embark_row.add_child(lac_embark_btn)
+
 	root.add_child(HSeparator.new())
 
 	# Bottom: Drydock Refit Bar
@@ -377,6 +408,13 @@ func refresh() -> void:
 		var p_roll := int(prof.get("pod_roll_rate", 0))
 		var p_max := int(prof.get("pods_max", 0))
 		tech_lines.append("[color=#45f0ff][b]Pod-Layer Bay:[/b] Rolls %d pods/cycle · %d external pods (%d pod missiles)[/color]" % [p_roll, p_max, p_max * 10])
+	if bool(prof.get("clac_carrier", false)):
+		var lb_max := int(prof.get("lac_bays_max", 6))
+		var lr_max := int(prof.get("lac_launch_rate", 3))
+		var emb_cnt := (ship.get("lac_wings", []) as Array).size()
+		tech_lines.append("[color=#45f0a8][b]CLAC Hangar Bays:[/b] %d / %d Squadrons embarked · Launch %d/cyc · 160 Control Links[/color]" % [emb_cnt, lb_max, lr_max])
+	elif bool(prof.get("is_lac_squadron", false)):
+		tech_lines.append("[color=#45f0a8][b]LAC Squadron:[/b] 6 Multi-Crew Craft · Shares Carrier/Fleet Fire-Control Links[/color]")
 	tech_lines.append("[b]Defenses:[/b] Sidewall %d · Core Armor %d · PD %d · CM %d · ECM %d" % [
 		int(prof["sidewall_start"]), int(prof["core_armor"]), int(prof["pd_count"]), int(prof["cm_count"]), int(prof["ecm"])])
 	tech_lines.append("[b]Propulsion:[/b] Max Thrust %d" % int(prof["max_thrust"]))
@@ -434,6 +472,8 @@ func refresh() -> void:
 	if ord_apply_btn != null:
 		ord_apply_btn.disabled = (not at_friendly) or m_max <= 0
 		ord_apply_btn.tooltip_text = "Load custom missile quantities from your empire's individual stockpiles." if at_friendly else "Orbit a friendly star system to change onboard missile loadout."
+
+	_refresh_lac_roster(ship, flt, prof, emp, at_friendly)
 
 	# Drydock refit availability
 	refit_opt.clear()
@@ -512,6 +552,81 @@ func _on_apply_ordnance_pressed() -> void:
 		if ord_spins.has(mt):
 			desired[mt] = int((ord_spins[mt] as SpinBox).value)
 	var res := BuLogType.load_ship_ordnance(state, state.player_faction, str(flt["id"]), ship_uid, desired)
+	refresh()
+	_show_feedback(str(res.get("msg", "")), bool(res.get("ok", false)))
+	state_changed.emit(str(res.get("msg", "")))
+
+
+func _refresh_lac_roster(ship: Dictionary, _flt: Dictionary, prof: Dictionary, emp: Dictionary, at_friendly: bool) -> void:
+	if lac_panel == null:
+		return
+	var is_clac := bool(prof.get("clac_carrier", false))
+	lac_panel.visible = is_clac
+	if not is_clac:
+		return
+	BuShipsType.ensure_clac_wings(state, ship, state.player_faction)
+	var wings: Array = ship.get("lac_wings", [])
+	var max_b := int(prof.get("lac_bays_max", 6))
+	var lr := int(prof.get("lac_launch_rate", 3))
+	lac_hdr_lbl.text = "LAC WING ROSTER (%d / %d bays · Launch %d sqns/cyc)" % [wings.size(), max_b, lr]
+	for ch in lac_list_box.get_children():
+		ch.queue_free()
+	if wings.is_empty():
+		var empty_l := Label.new()
+		empty_l.text = "  No LAC squadrons embarked. Build LACs at a shipyard or embark from Empire Pool."
+		empty_l.add_theme_font_size_override("font_size", 11)
+		empty_l.add_theme_color_override("font_color", Color(0.68, 0.78, 0.86))
+		lac_list_box.add_child(empty_l)
+	else:
+		for i in range(wings.size()):
+			var wd: Dictionary = wings[i]
+			var w_cid := str(wd.get("class_id", "basic_lac"))
+			var ca := int(wd.get("craft_alive", 6))
+			var row := HBoxContainer.new()
+			row.add_theme_constant_override("separation", 6)
+			lac_list_box.add_child(row)
+			var wl := Label.new()
+			wl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			wl.add_theme_font_size_override("font_size", 11)
+			wl.text = "Bay %d: %s  (%d/6 craft · %d%% ammo)" % [i + 1, state.class_label_for(w_cid), ca, roundi(float(wd.get("mag_pct", 100.0)))]
+			wl.add_theme_color_override("font_color", Color(0.45, 0.96, 0.72) if ca >= 6 else Color(1.0, 0.82, 0.38))
+			row.add_child(wl)
+			var dis_b := Button.new()
+			dis_b.text = "Disembark"
+			dis_b.disabled = not at_friendly
+			dis_b.tooltip_text = "Transfer squadron to Empire LAC Reserve Pool." if at_friendly else "Orbit a friendly system to disembark LACs."
+			var cap_i := i
+			dis_b.pressed.connect(func() -> void:
+				var res := BuShipsType.disembark_lac_to_pool(state, state.player_faction, ship_uid, cap_i)
+				refresh()
+				_show_feedback(str(res.get("msg", "")), bool(res.get("ok", false)))
+				state_changed.emit(str(res.get("msg", "")))
+			)
+			row.add_child(dis_b)
+	lac_pool_opt.clear()
+	var pool: Array = emp.get("lac_pool", [])
+	for pi in range(pool.size()):
+		var pd: Dictionary = pool[pi]
+		var p_cid := str(pd.get("class_id", "basic_lac"))
+		lac_pool_opt.add_item("%s (%d/6 craft)" % [state.class_label_for(p_cid), int(pd.get("craft_alive", 6))], pi)
+	var can_emb := at_friendly and (not pool.is_empty()) and wings.size() < max_b
+	lac_pool_opt.disabled = pool.is_empty()
+	lac_embark_btn.disabled = not can_emb
+	if pool.is_empty():
+		lac_pool_opt.add_item("(Empire LAC Reserve Pool empty)", 0)
+		lac_embark_btn.tooltip_text = "No LAC squadrons in Empire Reserve Pool."
+	elif wings.size() >= max_b:
+		lac_embark_btn.tooltip_text = "All LAC hangar bays are full."
+	elif not at_friendly:
+		lac_embark_btn.tooltip_text = "Orbit a friendly system to embark LAC squadrons."
+	else:
+		lac_embark_btn.tooltip_text = "Embark selected LAC squadron into an open carrier bay."
+
+
+func _on_embark_lac_pressed() -> void:
+	if state == null or ship_uid == "" or lac_pool_opt.item_count == 0:
+		return
+	var res := BuShipsType.embark_lac_from_pool(state, state.player_faction, ship_uid, lac_pool_opt.selected)
 	refresh()
 	_show_feedback(str(res.get("msg", "")), bool(res.get("ok", false)))
 	state_changed.emit(str(res.get("msg", "")))

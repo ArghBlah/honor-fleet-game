@@ -11,6 +11,7 @@ const CODE_TOOLTIPS := {
 	"G": ["Graser Mount", "Heavy gamma-ray laser (3-column damage span, high armor penetration). Hits reduce facing graser count."],
 	"mag": ["Missile Magazine", "Stores onboard anti-ship missiles. Penetrating hits destroy 2d10- missiles from the facing mount's magazine."],
 	"pod": ["External Missile Pod Bay", "POD — External Missile Pod Bay (hits reduce pod roll rate per cycle)"],
+	"bay": ["CLAC Hangar & Launch Bay", "BAY — Carrier LAC Hangar & Catapult Bay (hits reduce squadron launch rate and risk damaging embarked LACs)"],
 	"PD": ["Point Defense Cluster", "Close-in laser defense that shoots down incoming missiles. Hits reduce point defense power."],
 	"CM": ["Countermissile Launcher", "Launches defensive countermissiles to intercept hostile salvos before impact."],
 	"dcy": ["Missile Decoy Rack", "Expendable decoy pods that shift ECM defense columns against large incoming salvos."],
@@ -70,6 +71,8 @@ static func _cell_color(code: String) -> Color:
 			return Color(0.96, 0.78, 0.22, 0.92)
 		"pod":
 			return Color(0.25, 0.92, 0.98, 0.95)
+		"bay":
+			return Color(0.24, 0.88, 0.58, 0.95)
 		"PD", "CM", "dcy", "sdwl", "ECM", "fcon":
 			return Color(0.28, 0.78, 0.92, 0.90)
 		"fwd", "aft", "2fwd", "2aft", "piv", "rol":
@@ -159,13 +162,14 @@ func _draw() -> void:
 			if ri == hover_row and abs_c == hover_col:
 				draw_rect(r_box, Color(1.0, 1.0, 1.0, 0.98), false, 2.0)
 			if cw >= 13.0 and ch >= 10.0 and code != "hull":
-				var short_c := "PO" if code == "pod" else (code.substr(0, 3) if cw >= 28.0 and code.length() <= 3 else (code.substr(0, 2) if code.length() > 2 else code))
+				var short_c := "PO" if code == "pod" else ("BY" if code == "bay" else (code.substr(0, 3) if cw >= 28.0 and code.length() <= 3 else (code.substr(0, 2) if code.length() > 2 else code)))
 				draw_string(font, Vector2(x, y + ch * 0.70), short_c, HORIZONTAL_ALIGNMENT_CENTER, cell_sz.x, cell_fsize, Color(0.03, 0.04, 0.06, 0.95))
 	# Evenly spaced color legend along the bottom
 	var legend_items := [
 		[Color(0.95, 0.36, 0.28), "Weapons"],
 		[Color(0.96, 0.78, 0.22), "Mag"],
 		[Color(0.25, 0.92, 0.98), "Pod"],
+		[Color(0.24, 0.88, 0.58), "Bay"],
 		[Color(0.28, 0.78, 0.92), "Def/EW"],
 		[Color(0.32, 0.56, 0.96), "Drive"],
 		[Color(1.0, 0.90, 0.44), "Core/SI"],

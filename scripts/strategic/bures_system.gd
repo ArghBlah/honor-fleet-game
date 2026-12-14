@@ -14,7 +14,7 @@ const FIELD_DEFS := {
 	"propulsion": {
 		"label": "Propulsion & Impellers",
 		"short": "Propulsion",
-		"summary": "+4% hyper-lane transit speed / lv; +5% tactical accel at Lv 2 & 4",
+		"summary": "+4% transit speed/lv; +5% accel Lv 2 & 4; Lv 3 (+Log Lv 2) unlocks CLACs & Advanced LACs",
 	},
 	"missiles": {
 		"label": "Missiles & Pods",
@@ -39,7 +39,7 @@ const FIELD_DEFS := {
 	"logistics": {
 		"label": "Logistics & Industry",
 		"short": "Logistics",
-		"summary": "+8% shipyard build & drydock speed / lv; +6% missile & spare yield / lv",
+		"summary": "+8% yard speed & +6% yield/lv; Lv 2 (+Prop Lv 3) unlocks CLAC Carriers & Carrier LACs",
 	},
 }
 
@@ -54,7 +54,7 @@ const BREAKTHROUGHS := {
 	"propulsion": [
 		{"name": "High-Efficiency Beta Nodes", "effect": "+4% hyper-lane transit speed"},
 		{"name": "Compensator Harmonics", "effect": "+4% transit speed, +5% tactical acceleration"},
-		{"name": "Hyper-Band Translation Tuning", "effect": "+4% hyper-lane transit speed"},
+		{"name": "Hyper-Band Translation Tuning", "effect": "+4% transit speed; unlocks CLAC Carriers & Advanced Multi-Crew LACs with Logistics Lv 2"},
 		{"name": "Rapid Wedge Alignment", "effect": "+4% transit speed, +10% total tactical accel"},
 		{"name": "Apex Impeller Metallurgy", "effect": "+20% total hyper-lane transit speed"},
 	],
@@ -88,7 +88,7 @@ const BREAKTHROUGHS := {
 	],
 	"logistics": [
 		{"name": "Standardized Hull Sub-Assemblies", "effect": "+8% shipyard speed, +6% munitions/spares"},
-		{"name": "Automated Munitions Foundries", "effect": "+16% shipyard speed, +12% munitions/spares"},
+		{"name": "Carrier Hangar Logistics", "effect": "+16% yard speed, +12% yield; unlocks CLAC Carriers & Advanced LACs with Propulsion Lv 3"},
 		{"name": "Modular Drydock Gantries", "effect": "+24% shipyard speed, +18% munitions/spares"},
 		{"name": "Zero-G Fab Slipways", "effect": "+32% shipyard speed, +24% munitions/spares"},
 		{"name": "Integrated Fleet Supply Doctrine", "effect": "+40% shipyard speed, +30% munitions/spares"},
@@ -434,6 +434,12 @@ static func apollo_unlocked(emp: Dictionary) -> bool:
 	return field_level(emp, "sensors") >= 4 and field_level(emp, "missiles") >= 3
 
 
+# Build 145: Basic LACs are available from Lv 0 for customs/merchant/system defense;
+# CLAC Carriers & Advanced Multi-Crew LACs unlock at Propulsion Lv 3 + Logistics Lv 2.
+static func clac_unlocked(emp: Dictionary) -> bool:
+	return field_level(emp, "propulsion") >= 3 and field_level(emp, "logistics") >= 2
+
+
 static func transit_speed_mult(emp: Dictionary) -> float:
 	return 1.0 + 0.04 * float(field_level(emp, "propulsion"))
 
@@ -475,4 +481,5 @@ static func tactical_mods(emp: Dictionary) -> Dictionary:
 		"pd_mod": pd_mod,
 		"sensor_mult": sensor_mult,
 		"apollo": apollo_unlocked(emp),
+		"clac": clac_unlocked(emp),
 	}

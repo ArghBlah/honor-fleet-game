@@ -45,6 +45,11 @@ const SHIP_CATALOG := {
 	"mendelssohn": {"role": "BC", "tons": 896250, "cost_cr": 700, "cost_spares": 148, "crew_req": 230, "build_days": 725.0, "upkeep_cr": 102, "min_yard_tier": 2, "slip_weight": 2},
 	"astra": {"role": "SD", "tons": 7579500, "cost_cr": 1050, "cost_spares": 240, "crew_req": 380, "build_days": 900.0, "upkeep_cr": 145, "min_yard_tier": 2, "slip_weight": 2},
 	"wayfarer_q": {"role": "AMC", "label": "Wayfarer Q-Ship", "tons": 320000, "cost_cr": 240, "cost_spares": 52, "crew_req": 95, "build_days": 165.0, "upkeep_cr": 34, "min_yard_tier": 1, "slip_weight": 1, "q_ship": true},
+	"basic_lac": {"role": "LAC", "label": "Patrol LAC Sqn (6x)", "tons": 18000, "cost_cr": 48, "cost_spares": 10, "crew_req": 12, "build_days": 55.0, "upkeep_cr": 8, "min_yard_tier": 1, "slip_weight": 1, "is_lac_squadron": true},
+	"shrike_lac": {"role": "LAC", "label": "Shrike Assault LAC Sqn", "tons": 22000, "cost_cr": 68, "cost_spares": 14, "crew_req": 16, "build_days": 72.0, "upkeep_cr": 12, "min_yard_tier": 1, "slip_weight": 1, "is_lac_squadron": true, "requires_clac": true},
+	"ferret_lac": {"role": "LAC", "label": "Ferret Missile LAC Sqn", "tons": 22500, "cost_cr": 70, "cost_spares": 15, "crew_req": 16, "build_days": 75.0, "upkeep_cr": 12, "min_yard_tier": 1, "slip_weight": 1, "is_lac_squadron": true, "requires_clac": true},
+	"katana_lac": {"role": "LAC", "label": "Katana Escort LAC Sqn", "tons": 21500, "cost_cr": 66, "cost_spares": 14, "crew_req": 16, "build_days": 70.0, "upkeep_cr": 11, "min_yard_tier": 1, "slip_weight": 1, "is_lac_squadron": true, "requires_clac": true},
+	"minotaur_clac": {"role": "CLAC", "label": "Minotaur CLAC", "tons": 7800000, "cost_cr": 920, "cost_spares": 205, "crew_req": 310, "build_days": 840.0, "upkeep_cr": 128, "min_yard_tier": 2, "slip_weight": 2, "clac_carrier": true, "lac_bays_max": 6, "lac_launch_rate": 3, "requires_clac": true},
 }
 
 
@@ -190,10 +195,12 @@ static func queue_ship(state, faction_id: String, sys_id: String, class_id: Stri
 	var spec := class_spec_for_state(state, class_id, faction_id)
 	if is_custom and not bool(spec.get("valid", false)):
 		return {"ok": false, "msg": str(spec.get("error", "Invalid custom warship design."))}
+	var emp: Dictionary = state.empires[faction_id]
+	if bool(spec.get("requires_clac", false)) and not BuResType.clac_unlocked(emp):
+		return {"ok": false, "msg": "%s requires BuRes Propulsion Lv 3 + Logistics Lv 2." % state.class_label_for(class_id)}
 	var yard_t := clampi(int(s.get("yard_tier", 1)), 1, 2)
 	if yard_t < int(spec["min_yard_tier"]):
 		return {"ok": false, "msg": "%s requires a Tier %d Capital Shipyard." % [state.class_label_for(class_id), int(spec["min_yard_tier"])]}
-	var emp: Dictionary = state.empires[faction_id]
 	if float(emp.get("debt_cr", 0.0)) > 0.01 and int(emp.get("debt_months", 0)) >= 4:
 		return {"ok": false, "msg": "Emergency Austerity active (Imperial Debt): Parliament has frozen new ship construction until debt is cleared!"}
 	var bp := BuPersType.ensure_empire_bupers(state, faction_id)
@@ -671,6 +678,21 @@ static func step_days(state, dt_days: float) -> void:
 				var sh_d: Dictionary = sh
 				if bool(sh_d.get("refitting", false)) or bool(sh_d.get("mothballed", false)):
 					continue
+				# Replenish embarked CLAC LAC squadrons when docked at a friendly shipyard
+				if is_clac_class(state, str(sh_d.get("class_id", "")), owner_id) and sh_d.has("lac_wings"):
+					for w_item in (sh_d["lac_wings"] as Array):
+						if typeof(w_item) != TYPE_DICTIONARY:
+							continue
+						var wd: Dictionary = w_item
+						var ca := int(wd.get("craft_alive", 6))
+						if ca < 6 and int(emp["spares"]) >= 2:
+							var wacc := float(wd.get("_rep_acc", 0.0)) + dt_days * spd / 12.0
+							if wacc >= 1.0:
+								wd["craft_alive"] = mini(6, ca + 1)
+								emp["spares"] = maxi(0, int(emp["spares"]) - 2)
+								wacc -= 1.0
+							wd["_rep_acc"] = wacc
+						wd["mag_pct"] = 100.0
 				var hp := float(sh_d.get("hull_pct", 100.0))
 				if hp >= 99.95:
 					if prio.has(str(sh_d["uid"])):
@@ -691,12 +713,131 @@ static func step_days(state, dt_days: float) -> void:
 				sh_d["_repair_spare_acc"] = acc
 
 
+static func is_clac_class(state, class_id: String, faction_id: String = "") -> bool:
+	var spec := class_spec_for_state(state, class_id, faction_id)
+	return bool(spec.get("clac_carrier", false)) or ShipDesignerType.hull_frame_of(class_id, state.custom_designs if state != null else {}) == "clac"
+
+
+static func is_lac_class(state, class_id: String, faction_id: String = "") -> bool:
+	var spec := class_spec_for_state(state, class_id, faction_id)
+	return bool(spec.get("is_lac_squadron", false)) or ShipDesignerType.hull_frame_of(class_id, state.custom_designs if state != null else {}) == "lac"
+
+
+static func clac_bays_max(state, class_id: String, faction_id: String = "") -> int:
+	var spec := class_spec_for_state(state, class_id, faction_id)
+	return maxi(0, int(spec.get("lac_bays_max", 6 if is_clac_class(state, class_id, faction_id) else 0)))
+
+
+static func ensure_clac_wings(state, ship: Dictionary, faction_id: String = "") -> void:
+	var cid := str(ship.get("class_id", ""))
+	if not is_clac_class(state, cid, faction_id):
+		return
+	if not ship.has("lac_wings") or typeof(ship["lac_wings"]) != TYPE_ARRAY:
+		ship["lac_wings"] = []
+
+
+static func embark_lac_from_pool(state, faction_id: String, ship_uid: String, pool_idx: int) -> Dictionary:
+	if state == null or not state.empires.has(faction_id):
+		return {"ok": false, "msg": "Unknown empire."}
+	var emp: Dictionary = state.empires[faction_id]
+	var pool: Array = emp.get("lac_pool", [])
+	if pool_idx < 0 or pool_idx >= pool.size():
+		return {"ok": false, "msg": "LAC squadron not found in empire pool."}
+	var loc := BuPersType.find_ship_by_uid(state, faction_id, ship_uid)
+	if loc.is_empty():
+		return {"ok": false, "msg": "Carrier not found."}
+	var flt: Dictionary = loc["fleet"]
+	var ship: Dictionary = loc["ship"]
+	var cid := str(ship.get("class_id", ""))
+	if not is_clac_class(state, cid, faction_id):
+		return {"ok": false, "msg": "%s is not a LAC Carrier." % str(ship.get("name", "Ship"))}
+	if str(flt.get("transit_to", "")) != "":
+		return {"ok": false, "msg": "Carrier must be stationed at a friendly shipyard or base to embark LACs."}
+	var sys: Dictionary = state.systems.get(str(flt.get("system_id", "")), {})
+	if str(sys.get("owner", "")) != faction_id:
+		return {"ok": false, "msg": "Carrier must be in a friendly system to embark LAC squadrons."}
+	ensure_clac_wings(state, ship, faction_id)
+	var wings: Array = ship["lac_wings"]
+	var max_b := clac_bays_max(state, cid, faction_id)
+	if wings.size() >= max_b:
+		return {"ok": false, "msg": "%s LAC bays are full (%d / %d)." % [str(ship["name"]), wings.size(), max_b]}
+	var sqn: Dictionary = (pool[pool_idx] as Dictionary).duplicate(true)
+	pool.remove_at(pool_idx)
+	emp["lac_pool"] = pool
+	wings.append(sqn)
+	ship["lac_wings"] = wings
+	return {"ok": true, "msg": "Embarked %s onto %s (%d/%d bays)." % [state.class_label_for(str(sqn.get("class_id", "basic_lac"))), str(ship["name"]), wings.size(), max_b]}
+
+
+static func disembark_lac_to_pool(state, faction_id: String, ship_uid: String, wing_idx: int) -> Dictionary:
+	if state == null or not state.empires.has(faction_id):
+		return {"ok": false, "msg": "Unknown empire."}
+	var loc := BuPersType.find_ship_by_uid(state, faction_id, ship_uid)
+	if loc.is_empty():
+		return {"ok": false, "msg": "Carrier not found."}
+	var flt: Dictionary = loc["fleet"]
+	var ship: Dictionary = loc["ship"]
+	if str(flt.get("transit_to", "")) != "":
+		return {"ok": false, "msg": "Carrier must be stationed in a friendly system to disembark LACs."}
+	var sys: Dictionary = state.systems.get(str(flt.get("system_id", "")), {})
+	if str(sys.get("owner", "")) != faction_id:
+		return {"ok": false, "msg": "Carrier must be in a friendly system to disembark LAC squadrons."}
+	var wings: Array = ship.get("lac_wings", [])
+	if wing_idx < 0 or wing_idx >= wings.size():
+		return {"ok": false, "msg": "Embarked squadron not found."}
+	var sqn: Dictionary = (wings[wing_idx] as Dictionary).duplicate(true)
+	wings.remove_at(wing_idx)
+	ship["lac_wings"] = wings
+	var emp: Dictionary = state.empires[faction_id]
+	var pool: Array = emp.get("lac_pool", [])
+	pool.append(sqn)
+	emp["lac_pool"] = pool
+	return {"ok": true, "msg": "Disembarked %s from %s into Empire LAC Pool." % [state.class_label_for(str(sqn.get("class_id", "basic_lac"))), str(ship["name"])]}
+
+
 static func _commission_ship(state, faction_id: String, sys_id: String, job: Dictionary) -> void:
 	var cid := str(job.get("class_id", "falcon"))
+	var target_fid := str(job.get("target_fleet_id", ""))
+	var emp: Dictionary = state.empires.get(faction_id, {})
+	if is_lac_class(state, cid, faction_id):
+		var sqn_rec := {"class_id": cid, "craft_alive": 6, "mag_pct": 100.0}
+		if target_fid == "lac_pool":
+			var lp: Array = emp.get("lac_pool", [])
+			lp.append(sqn_rec)
+			emp["lac_pool"] = lp
+			if faction_id == state.player_faction:
+				state.add_log("BuShips LAC WING: %s delivered to Empire LAC Reserve Pool." % state.class_label_for(cid), "info")
+			return
+		if target_fid == "" and cid != "basic_lac":
+			for flt_c in state.fleets_in_system(sys_id):
+				if str(flt_c.get("faction", "")) != faction_id:
+					continue
+				for sh_c in (flt_c.get("ships", []) as Array):
+					var sc_d: Dictionary = sh_c
+					var sc_cid := str(sc_d.get("class_id", ""))
+					if is_clac_class(state, sc_cid, faction_id):
+						ensure_clac_wings(state, sc_d, faction_id)
+						var w_arr: Array = sc_d["lac_wings"]
+						if w_arr.size() < clac_bays_max(state, sc_cid, faction_id):
+							w_arr.append(sqn_rec)
+							sc_d["lac_wings"] = w_arr
+							if faction_id == state.player_faction:
+								state.add_log("BuShips LAC WING: %s embarked directly onto %s (%d/%d bays)!" % [state.class_label_for(cid), str(sc_d["name"]), w_arr.size(), clac_bays_max(state, sc_cid, faction_id)], "info")
+							return
 	var new_ship: Dictionary = state._make_ship_record(faction_id, cid)
 	BuPersType.ensure_ship_staffing(state, new_ship, faction_id)
 	BuLogType.ensure_ship_ordnance(state, new_ship, faction_id)
-	var target_fid := str(job.get("target_fleet_id", ""))
+	if is_clac_class(state, cid, faction_id):
+		ensure_clac_wings(state, new_ship, faction_id)
+		var max_b := clac_bays_max(state, cid, faction_id)
+		var lp2: Array = emp.get("lac_pool", [])
+		while (new_ship["lac_wings"] as Array).size() < max_b and not lp2.is_empty():
+			(new_ship["lac_wings"] as Array).append(lp2.pop_front())
+		emp["lac_pool"] = lp2
+		if faction_id != state.player_faction and (new_ship["lac_wings"] as Array).is_empty():
+			var def_w := ["shrike_lac", "shrike_lac", "ferret_lac", "ferret_lac", "katana_lac", "katana_lac"]
+			for wi in range(mini(max_b, def_w.size())):
+				(new_ship["lac_wings"] as Array).append({"class_id": def_w[wi], "craft_alive": 6, "mag_pct": 100.0})
 	var dest_flt: Dictionary = {}
 	if target_fid != "" and state.fleets.has(target_fid):
 		var cand: Dictionary = state.fleets[target_fid]
@@ -816,6 +957,8 @@ static func monthly_ai_production(state) -> void:
 					for raw_cid in pool:
 						var cid_s := str(raw_cid)
 						var sp := class_spec_for_state(state, cid_s, fid)
+						if bool(sp.get("requires_clac", false)) and not BuResType.clac_unlocked(emp):
+							continue
 						if yard_t >= int(sp["min_yard_tier"]) and avail_cr >= float(sp["cost_cr"]) and avail_sp >= int(sp["cost_spares"]) and avail_crew >= int(sp["crew_req"]):
 							valid_cands.append(cid_s)
 					if valid_cands.is_empty():

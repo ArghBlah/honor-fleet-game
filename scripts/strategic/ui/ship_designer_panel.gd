@@ -82,12 +82,14 @@ func _build_ui() -> void:
 		var fb := Button.new()
 		fb.text = str(fdef["role"])
 		fb.tooltip_text = "Start a fresh %s design (%d Space, Tier %d Yard)" % [str(fdef["label"]), int(fdef["space_max"]), int(fdef["min_yard_tier"])]
+		if str(hf) == "clac":
+			fb.tooltip_text += " (Requires BuRes Propulsion Lv 3 + Logistics Lv 2)"
 		var cap_hf := str(hf)
 		fb.pressed.connect(func() -> void:
 			var fac := state.player_faction if state != null else "manticore"
 			var emp_c: Dictionary = state.empires.get(fac, {}) if state != null else {}
 			var cur_arch := str(working_design.get("architecture", ShipDesignerType.ARCH_CONVENTIONAL))
-			if cur_arch == ShipDesignerType.ARCH_POD_LAYER and not BuResType.pod_layers_unlocked(emp_c):
+			if cap_hf == "lac" or cap_hf == "clac" or (cur_arch == ShipDesignerType.ARCH_POD_LAYER and not BuResType.pod_layers_unlocked(emp_c)):
 				cur_arch = ShipDesignerType.ARCH_CONVENTIONAL
 			working_design = ShipDesignerType.make_default_design(cap_hf, fac, cur_arch)
 			_refresh_editor()
@@ -331,17 +333,31 @@ func _refresh_editor() -> void:
 	var hf := str(d["hull_frame"])
 	var fdef: Dictionary = ShipDesignerType.HULL_FRAMES[hf]
 	var is_pod := bool(ev["pod_layer"])
+	var is_clac := bool(ev.get("clac_carrier", false))
+	var is_lac := bool(ev.get("is_lac_squadron", false))
 	var pod_unlocked := BuResType.pod_layers_unlocked(emp)
+	var clac_unlocked := BuResType.clac_unlocked(emp)
 	if arch_conv_btn != null and arch_pod_btn != null:
 		arch_conv_btn.modulate = Color(0.55, 1.0, 0.78) if not is_pod else Color(0.76, 0.82, 0.88)
-		arch_pod_btn.disabled = not pod_unlocked
-		if not pod_unlocked:
+		arch_pod_btn.disabled = (not pod_unlocked) or is_clac or is_lac
+		if is_clac or is_lac:
+			arch_pod_btn.tooltip_text = "Pod-Layer architecture is not available on LAC or CLAC frames."
+			arch_pod_btn.modulate = Color(0.60, 0.60, 0.62)
+		elif not pod_unlocked:
 			arch_pod_btn.tooltip_text = "Locked — Requires BuRes Missiles Level 3 (External Missile Pod Doctrine). Conventional ships cannot be refitted into Pod-Layers."
 			arch_pod_btn.modulate = Color(0.65, 0.62, 0.58)
 		else:
 			arch_pod_btn.tooltip_text = "Pod-Layer (P) hollow-spine hull — rolls external 10-missile pods per cycle. Conventional ships cannot be refitted into Pod-Layers."
 			arch_pod_btn.modulate = Color(0.35, 0.96, 1.0) if is_pod else Color(0.76, 0.86, 0.94)
-	if is_pod:
+	if is_clac:
+		arch_lbl.text = "%s Frame (%s) · Carrier Architecture (Internal LAC Bays & FTL Control Links)" % [
+			str(fdef["label"]), str(ev["role"])]
+		arch_lbl.add_theme_color_override("font_color", Color(0.32, 0.92, 0.68))
+	elif is_lac:
+		var lac_tier_txt := "Advanced Multi-Crew LAC Squadron (6x craft, grasers unlocked)" if clac_unlocked else "Basic Patrol/Customs LAC Squadron (6x craft — unlock CLAC tech for grasers)"
+		arch_lbl.text = "%s Frame (%s) · %s" % [str(fdef["label"]), str(ev["role"]), lac_tier_txt]
+		arch_lbl.add_theme_color_override("font_color", Color(0.42, 0.96, 0.76))
+	elif is_pod:
 		arch_lbl.text = "%s Frame (%s) · Pod-Layer Architecture (Hollow Spine — external missile pods)" % [
 			str(fdef["label"]), str(ev["role"])]
 		arch_lbl.add_theme_color_override("font_color", Color(0.35, 0.94, 1.0))
@@ -360,17 +376,22 @@ func _refresh_editor() -> void:
 	for ch in slots_box.get_children():
 		ch.queue_free()
 	var bm_max := maxi(0, int(int(fdef["max_bm"]) / 2)) if is_pod else int(fdef["max_bm"])
+	var bg_max := 0 if (is_lac and not clac_unlocked) else int(fdef["max_bg"])
+	var cgw_max := 0 if (is_lac and not clac_unlocked) else int(fdef["max_cg_w"])
 	var off_specs: Array = []
 	if is_pod:
 		off_specs.append(["pod_roll_rate", "Pod Roll Rate (pods/cyc)", 1, int(fdef["max_pod_roll"]), 1, "External missile pods rolled from the hollow spine per tactical cycle (10 missiles/pod). Spine 'pod' hits degrade roll rate."])
 		off_specs.append(["pod_capacity", "Pod Capacity (pods x 10 msl)", 8, int(fdef["max_pods"]), 4, "Total external missile pods stowed along the hollow spine (each pod holds 10 anti-ship missiles)."])
+	if is_clac:
+		off_specs.append(["lac_bays", "LAC Bay Capacity (sqns)", 4, int(fdef.get("max_lac_bays", 8)), 1, "Number of 6-craft Multi-Crew LAC Squadrons carried in internal hangar bays. Spine 'bay' hits can knock out embarked craft."])
+		off_specs.append(["lac_launch_rate", "LAC Launch Rate (sqns/cyc)", 2, int(fdef.get("max_lac_launch", 4)), 1, "Maximum LAC squadrons launched or recovered per tactical cycle. Degrades if 'bay' cells are damaged."])
 	off_specs.append_array([
 		["broadside_missiles", "Broadside Missiles (per side)", 0, bm_max, 1, "Missile launchers on Port & Starboard broadsides. Sets main volley size (halved on Pod-Layer hulls to clear the spine bay)."],
 		["broadside_lasers", "Broadside Lasers (per side)", 0, int(fdef["max_bl"]), 1, "Close-in laser mounts (1-column beam span)."],
-		["broadside_grasers", "Broadside Grasers (per side)", 0, int(fdef["max_bg"]), 1, "Heavy capital grasers (3-column beam span). BuRes Energy Lv 2+ trims space cost 10%."],
+		["broadside_grasers", "Broadside Grasers (per side)", 0, bg_max, 1, "Heavy capital grasers (3-column beam span). LAC grasers require BuRes Propulsion Lv 3 + Logistics Lv 2."],
 		["chase_missiles", "Chase Missiles (Fwd & Aft)", 0, int(fdef["max_cm_w"]), 1, "Hammerhead missile launchers for pursuit and stern defense."],
 		["chase_lasers", "Chase Lasers (Fwd & Aft)", 0, int(fdef["max_cl_w"]), 1, "Hammerhead laser mounts."],
-		["chase_grasers", "Chase Grasers (Fwd & Aft)", 0, int(fdef["max_cg_w"]), 1, "Heavy hammerhead grasers (CA+ hulls)."],
+		["chase_grasers", "Chase Grasers (Fwd & Aft)", 0, cgw_max, 1, "Heavy hammerhead grasers (CA+ hulls, or advanced Shrike-tier LACs)."],
 		["salvo_depth", "Magazine Depth (salvos/tube)", 10, 30, 2, "Total salvos per launcher. Deeper magazines carry more missiles but add more volatile 'mag' boxes to your hit-location grid!"],
 	])
 	var def_specs: Array = [
@@ -477,6 +498,11 @@ func _refresh_editor() -> void:
 	if is_pod:
 		spec_lines.append("[color=#45f0ff][b]POD BAY:[/b] %d pods/cyc · %d pods (%d pod missiles)[/color]" % [
 			int(ev["pod_roll_rate"]), int(ev["pod_capacity"]), int(ev["pod_missiles"])])
+	if is_clac:
+		spec_lines.append("[color=#45f0a8][b]LAC CARRIER BAYS:[/b] %d Squadrons (%d craft) · Launch %d sqns/cyc · 160 Control Links[/color]" % [
+			int(ev["lac_bays_max"]), int(ev["lac_bays_max"]) * 6, int(ev["lac_launch_rate"])])
+	elif is_lac:
+		spec_lines.append("[color=#45f0a8][b]LAC SQUADRON:[/b] 6 Multi-Crew Craft · 12 Control Links · Shares Fleet/CLAC Links[/color]")
 	spec_lines.append("[b]Magazines:[/b] %d Missiles (Size %d) · %d Countermissiles" % [int(ev["total_missiles"]), int(ev["missile_size"]), int(ev["total_cms"])])
 	spec_lines.append("[b]Defenses:[/b] Sidewall %d · Core Armor %d · PD %d · CM %d · ECM %d" % [
 		int(ev["sidewall_start"]), int(ev["core_armor"]), int(d["pd_clusters"]), int(d["cm_launchers"]), int(d["ecm_suite"])])

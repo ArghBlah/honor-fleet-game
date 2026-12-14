@@ -32,6 +32,7 @@ const VectorVfxType = preload("res://scripts/ui/vector_vfx.gd")            # Bui
 const TacticalAudioType = preload("res://scripts/audio/tactical_audio.gd") # Build 107
 const BeamOpsType = preload("res://scripts/combat/beam_ops.gd")            # Build 107
 const PodOpsType = preload("res://scripts/combat/pod_ops.gd")              # Build 120
+const LacOpsType = preload("res://scripts/combat/lac_ops.gd")              # Build 145
 const QShipOpsType = preload("res://scripts/combat/qship_ops.gd")          # Build 121
 const StrategicStateType = preload("res://scripts/strategic/strategic_state.gd")   # Build 108/109
 const StrategicMapUIType = preload("res://scripts/strategic/strategic_map_ui.gd")  # Build 108/109
@@ -110,6 +111,7 @@ var vector_vfx: VectorVfxType
 var tactical_audio: TacticalAudioType
 var beam_ops: BeamOpsType
 var pod_ops: PodOpsType
+var lac_ops: LacOpsType
 var bloom_check: CheckBox
 var warp_grid_check: CheckBox
 var audio_check: CheckBox
@@ -191,7 +193,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "144"
+const BUILD_LABEL := "145"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -463,6 +465,9 @@ var pod_hold_check: CheckBox
 var pod_roll_btn: Button
 var pod_ignite_btn: Button
 var _pod_ui_ship_id: String = ""
+var lac_box: HBoxContainer              # Build 145: CLAC carrier Launch / Recover LAC squadron controls
+var lac_launch_btn: Button
+var lac_recover_btn: Button
 var unmask_qship_btn: Button            # Build 121: bold amber UNMASK Q-SHIP! button (visible only on disguised Q-Ships)
 var overthrust_check: CheckBox          # Build 99 (Option C): Engineer Emergency Overthrust
 var drive_prio_check: CheckBox          # Build 99 (Option C): Engineer Priority Impeller Repair
@@ -767,6 +772,7 @@ func _ready() -> void:
 	tactical_audio = TacticalAudioType.new(self)
 	beam_ops = BeamOpsType.new(self)
 	pod_ops = PodOpsType.new(self)
+	lac_ops = LacOpsType.new(self)
 	damage_rng.randomize()
 	randomize()
 	set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -1002,6 +1008,10 @@ func _new_game() -> void:
 		pod_ops.reset()
 		for s in fleet:
 			pod_ops.init_ship_pods(s, s.get("data", {}))
+	if lac_ops != null:
+		lac_ops.reset()
+		for s in fleet:
+			lac_ops.init_ship_lacs(s, s.get("data", {}))
 	flash = []
 	battle_end_pending = false
 	contact_manager.reset()
@@ -1862,6 +1872,23 @@ func _build_ui() -> void:
 	pod_ignite_btn.pressed.connect(_on_ignite_pods_pressed)
 	pod_box.add_child(pod_ignite_btn)
 	weapons.add_child(pod_box)
+
+	lac_box = HBoxContainer.new()
+	lac_box.add_theme_constant_override("separation", 4)
+	lac_box.visible = false
+	lac_launch_btn = Button.new()
+	lac_launch_btn.text = "Launch LACs"
+	_style_cmd(lac_launch_btn, "salvo", Color(0.32, 0.94, 0.68))
+	lac_launch_btn.tooltip_text = "Launch up to this CLAC carrier's launch rate of embarked 6-craft LAC squadrons."
+	lac_launch_btn.pressed.connect(_on_launch_lacs_pressed)
+	lac_box.add_child(lac_launch_btn)
+	lac_recover_btn = Button.new()
+	lac_recover_btn.text = "Recover LACs"
+	_style_cmd(lac_recover_btn, "escort", Color(0.32, 0.94, 0.68))
+	lac_recover_btn.tooltip_text = "Recover & rearm friendly LAC squadrons within 6 hexes into open hangar bays."
+	lac_recover_btn.pressed.connect(_on_recover_lacs_pressed)
+	lac_box.add_child(lac_recover_btn)
+	weapons.add_child(lac_box)
 
 	unmask_qship_btn = Button.new()
 	unmask_qship_btn.text = "UNMASK Q-SHIP!"
@@ -2828,6 +2855,8 @@ func _make_ship(path: String, pos: Vector2, facing: float) -> Dictionary:
 	}
 	if pod_ops != null:
 		pod_ops.init_ship_pods(ship, data)
+	if lac_ops != null:
+		lac_ops.init_ship_lacs(ship, data)
 	QShipOpsType.init_ship_qship(ship, data, true)
 	return ship
 
@@ -5013,6 +5042,8 @@ func _on_commit() -> void:
 	_ai_qship_bait_override()
 	if pod_ops != null:
 		pod_ops.ai_plan_hostile_pods()
+	if lac_ops != null:
+		lac_ops.ai_step()
 	_fire_queued_pings()
 	strike_ops._send_queued_demand()
 	_ai_consider_satellite()
@@ -9128,6 +9159,8 @@ func _step(dt: float) -> void:
 	_step_missiles(dt)
 	if pod_ops != null:
 		pod_ops.step(dt, game_time)
+	if lac_ops != null:
+		lac_ops.step(dt)
 	tick_caches_valid = false
 	for cl in escape_pods:
 		for pod in cl["pods"]:
@@ -9828,6 +9861,8 @@ func _resolve_ship_path(path_or_id: String) -> String:
 	var idx := _catalog_index(path_or_id)
 	if idx >= 0 and idx < ship_catalog.size():
 		return str(ship_catalog[idx]["path"])
+	if ShipDesignerType.BOOK_CLASS_PILOT_PATHS.has(path_or_id):
+		return str(ShipDesignerType.BOOK_CLASS_PILOT_PATHS[path_or_id])
 	return path_or_id
 
 
@@ -10643,6 +10678,10 @@ func _apply_strategic_fleet_state(tac_ships: Array, strat_ships: Array, faction_
 			continue
 		ts["strategic_uid"] = str(ss["uid"])
 		ts["name"] = str(ss["name"])
+		if ss.has("lac_wings") and typeof(ss["lac_wings"]) == TYPE_ARRAY:
+			ts["strategic_lac_wings"] = (ss["lac_wings"] as Array).duplicate(true)
+			if lac_ops != null:
+				lac_ops.init_ship_lacs(ts, ts.get("data", {}))
 		if sw_boon_mult > 1.001:
 			# Grayson Ally Boon: +15% hull structural integrity & sidewall resilience
 			ts["hull_max"] = maxi(1, roundi(float(ts["hull_max"]) * sw_boon_mult))
@@ -10790,7 +10829,7 @@ func _pack_tactical_ship_status(s: Dictionary) -> Dictionary:
 			if cs != "":
 				cas_map[r] = cs
 	var crew_g := str((offs.get("CREW", {}) as Dictionary).get("grade", "AVG"))
-	return {
+	var packed := {
 		"alive": bool(s["alive"]),
 		"withdrawn": bool(s.get("withdrawn", false)),
 		"struck": bool(s.get("struck", false)),
@@ -10807,6 +10846,9 @@ func _pack_tactical_ship_status(s: Dictionary) -> Dictionary:
 		"captain_casualty": str(cap.get("casualty", "")),
 		"officer_casualties": cas_map,
 	}
+	if lac_ops != null and bool(s.get("clac_carrier", false)):
+		packed["lac_wings"] = lac_ops.build_post_battle_wings(s)
+	return packed
 
 
 func _finish_strategic_battle() -> void:
@@ -14093,6 +14135,127 @@ func _ai_qship_bait_override() -> void:
 				ai["ai_fire_plan"] = []
 
 
+func _spawn_lac_squadron(carrier: Dictionary, wing: Dictionary, seq: int, slot_idx: int, batch_n: int) -> Dictionary:
+	var cid := str(wing.get("class_id", "basic_lac"))
+	var path := _resolve_ship_path(cid)
+	var cpos := Vector2(carrier.get("pos", Vector2.ZERO))
+	var cface := float(carrier.get("facing", 0.0))
+	var spread := (float(slot_idx) - float(batch_n - 1) * 0.5) * 2.2
+	var spawn_pos := cpos + Vector2(2.6, spread).rotated(cface)
+	var sq := _make_ship(path, spawn_pos, cface)
+	var side_s := str(carrier.get("side", "friendly"))
+	sq["side"] = side_s
+	sq["slot"] = fleet.size()
+	sq["id"] = "%s_lac_%d" % [str(carrier.get("id", "clac")), seq]
+	sq["class_id"] = cid
+	sq["is_lac_squadron"] = true
+	sq["lac_parent_id"] = str(carrier.get("id", ""))
+	sq["vel"] = Vector2(carrier.get("vel", Vector2.ZERO)) + Vector2.from_angle(cface) * 0.9
+	var cmax := maxi(1, int(sq.get("craft_max", 6)))
+	var ca := clampi(int(wing.get("craft_alive", cmax)), 1, cmax)
+	sq["craft_alive"] = ca
+	if ca < cmax:
+		sq["hull"] = maxi(1, roundi(float(sq["hull_max"]) * float(ca) / float(cmax)))
+	var mpct := clampf(float(wing.get("mag_pct", 100.0)), 0.0, 100.0)
+	if mpct < 99.9 and int(sq["magazine_max"]) > 0:
+		var mscale := mpct / 100.0
+		sq["magazine"] = maxi(0, roundi(float(sq["magazine_max"]) * mscale))
+		for mk in (sq.get("mount_mags", {}) as Dictionary).keys():
+			sq["mount_mags"][mk] = maxi(0, roundi(float(sq["mount_mags"][mk]) * mscale))
+	_roll_grades(sq, {})
+	sq["alert"] = "action"
+	sq["stamina"] = 100.0
+	sq["ping_queued"] = false
+	sq["last_ping_t"] = -1000.0
+	sq["probes_left"] = 0
+	sq["probe_queued"] = false
+	sq["fire_queued"] = false
+	sq["fire_target_id"] = ""
+	sq["sats_left"] = 0
+	sq["sat_queued"] = false
+	sq["mines_left"] = 0
+	sq["mine_queued"] = false
+	sq["marines_aboard"] = 0
+	sq["craft_left"] = 0
+	sq["defenders_left"] = -1.0
+	sq["board_queued"] = false
+	sq["board_target_id"] = ""
+	sq["captured"] = false
+	SilentRunningType.reset(sq)
+	StealthType.reset(sq)
+	sq["sidewalls_down"] = false
+	sq["captain"] = {"name": CampaignStateType.random_name(), "personality": OfficerPersonalityType.pick(randi_range(1, OfficerPersonalityType.total_weight())), "known": side_s == "friendly", "casualty": ""}
+	var offs := {}
+	for role in GRADE_ROLES:
+		var rg := _grade(sq, role)
+		var ro := CampaignStateType.new_officer(rg)
+		ro["casualty"] = ""
+		if role != "CREW":
+			ro["traits"] = OfficerTraitsType.roll_starting_traits(role, rg, damage_rng)
+		offs[role] = ro
+	sq["officers"] = offs
+	sq["traits"] = []
+	sq["name"] = "%s-%d" % [str(sq.get("name", "LAC Sqn")), seq]
+	fleet.append(sq)
+	if side_s == "friendly":
+		friendlies.append(sq)
+	else:
+		hostiles.append(sq)
+	ship_index[str(sq["id"])] = sq
+	trails[str(sq["id"])] = []
+	return sq
+
+
+func _refresh_lac_controls() -> void:
+	if lac_box == null or lac_launch_btn == null or lac_recover_btn == null:
+		return
+	var act: Dictionary = _active_friendly()
+	var is_clac: bool = not act.is_empty() and bool(act.get("alive", false)) and bool(act.get("clac_carrier", false))
+	lac_box.visible = is_clac
+	if not is_clac:
+		return
+	var emb_n: int = (act.get("lac_embarked", []) as Array).size()
+	var bmax: int = int(act.get("lac_bays_max", 6))
+	var rate: int = lac_ops.effective_launch_rate(act) if lac_ops != null else 0
+	var can_act: bool = (state == "plan") and rate > 0
+	lac_launch_btn.text = "Launch LACs (%d/%d)" % [mini(emb_n, rate), emb_n]
+	lac_launch_btn.disabled = not can_act or emb_n <= 0
+	var cpos := Vector2(act.get("pos", Vector2.ZERO))
+	var rec_r2 := LacOpsType.RECOVERY_RANGE_HEX * LacOpsType.RECOVERY_RANGE_HEX
+	var near_n := 0
+	for f_item in friendlies:
+		var f: Dictionary = f_item
+		if bool(f.get("alive", false)) and bool(f.get("is_lac_squadron", false)):
+			if cpos.distance_squared_to(Vector2(f.get("pos", Vector2.ZERO))) <= rec_r2:
+				near_n += 1
+	lac_recover_btn.text = "Recover (%d)" % near_n if near_n > 0 else "Recover LACs"
+	lac_recover_btn.disabled = not can_act or near_n <= 0 or emb_n >= bmax
+
+
+func _on_launch_lacs_pressed() -> void:
+	if state != "plan" or lac_ops == null:
+		return
+	var act: Dictionary = _active_friendly()
+	if act.is_empty() or not bool(act.get("clac_carrier", false)):
+		return
+	var n_launched: int = lac_ops.launch_squadrons(act)
+	if n_launched > 0:
+		_update_status()
+		queue_redraw()
+
+
+func _on_recover_lacs_pressed() -> void:
+	if state != "plan" or lac_ops == null:
+		return
+	var act: Dictionary = _active_friendly()
+	if act.is_empty() or not bool(act.get("clac_carrier", false)):
+		return
+	var n_rec: int = lac_ops.recover_squadrons(act)
+	if n_rec > 0:
+		_update_status()
+		queue_redraw()
+
+
 func _refresh_pod_controls() -> void:
 	if pod_box == null or pod_spin == null or pod_roll_btn == null:
 		return
@@ -15045,6 +15208,17 @@ func _ship_card_data(sh: Dictionary) -> Dictionary:
 		"pod_roll_rate": int(sh.get("pod_roll_rate", 0)),
 		"pod_roll_rate_max": int(sh.get("pod_roll_rate_max", 0)),
 		"pod_bays_damaged": int(sh.get("pod_bays_damaged", 0)),
+		"clac_carrier": bool(sh.get("clac_carrier", false)),
+		"lac_bays_max": int(sh.get("lac_bays_max", 0)),
+		"lac_embarked_cnt": (sh.get("lac_embarked", []) as Array).size(),
+		"lac_deployed_cnt": lac_ops.deployed_count(sh) if lac_ops != null else 0,
+		"lac_launch_rate": int(sh.get("lac_launch_rate", 0)),
+		"lac_launch_rate_max": int(sh.get("lac_launch_rate_max", 0)),
+		"lac_bays_damaged": int(sh.get("lac_bays_damaged", 0)),
+		"is_lac_squadron": bool(sh.get("is_lac_squadron", false)),
+		"craft_alive": int(sh.get("craft_alive", 6)),
+		"craft_max": int(sh.get("craft_max", 6)),
+		"lac_role": str(sh.get("lac_role", "")),
 		"links_own": int(FireControlLinksType.pooled_link_budget(sh, friendlies if str(sh.get("side", "friendly")) == "friendly" else hostiles, missiles)["own_cap"]),
 		"links_pool_used": int(FireControlLinksType.pooled_link_budget(sh, friendlies if str(sh.get("side", "friendly")) == "friendly" else hostiles, missiles)["used"]),
 		"links_pool_cap": int(FireControlLinksType.pooled_link_budget(sh, friendlies if str(sh.get("side", "friendly")) == "friendly" else hostiles, missiles)["pool_cap"]),
@@ -15576,6 +15750,7 @@ func _update_status() -> void:
 		_refresh_new_game_button()
 		_style_replay_section(replay_mode)
 	_refresh_pod_controls()
+	_refresh_lac_controls()
 	_refresh_qship_controls()
 	_refresh_timeline()
 	var estimate_target := _target_of(_active_friendly())
@@ -16129,6 +16304,8 @@ func _draw() -> void:
 	_draw_ew_bursts_pods_and_debris(mid_world, mid_screen, px, view, font)
 	if pod_ops != null:
 		pod_ops.draw_pods(self)
+	if lac_ops != null:
+		lac_ops.draw_lacs(self)
 	if vector_vfx != null:
 		vector_vfx.draw_wreck_chunks(self, mid_world, mid_screen, px, view, font)
 
@@ -17054,6 +17231,24 @@ func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font, lag_s: float
 		draw_polyline(merch_closed, Color(col.r, col.g, col.b, 0.95), 1.4, true)
 		var fwd_m := Vector2.from_angle(use_facing)
 		draw_line(sc + fwd_m * half_len * 0.96, sc + fwd_m * (half_len * 0.96 + maxf(3.0, half_len * 0.2)), Color(1.0, 0.92, 0.62, 0.8), 1.4, true)
+	elif bool(s.get("is_lac_squadron", false)):
+		var lac_hl := clampf(half_len * 0.72, 5.5, 16.0)
+		var lac_pts := ShipSilhouetteType.place_points(ShipSilhouetteType.lac_outline(), sc, use_facing, lac_hl)
+		draw_colored_polygon(lac_pts, col)
+		var lac_cl := lac_pts.duplicate()
+		lac_cl.append(lac_pts[0])
+		draw_polyline(lac_cl, Color(1.0, 1.0, 1.0, 0.75), 1.1, true)
+	elif bool(s.get("clac_carrier", false)):
+		_draw_wedge_glow(s, tons, sc, half_len)
+		var clac_pts := ShipSilhouetteType.place_points(ShipSilhouetteType.clac_outline(), sc, use_facing, half_len)
+		draw_colored_polygon(clac_pts, col)
+		var clac_cl := clac_pts.duplicate()
+		clac_cl.append(clac_pts[0])
+		draw_polyline(clac_cl, Color(0.55, 0.96, 0.80, 0.85), 1.3, true)
+		if half_len >= IMPELLER_MARK_MIN_PX:
+			var bay_pts := ShipSilhouetteType.place_points(ShipSilhouetteType.clac_bay_marks(), sc, use_facing, half_len)
+			for bi in range(0, bay_pts.size() - 1, 2):
+				draw_line(bay_pts[bi], bay_pts[bi + 1], Color(0.10, 0.24, 0.20, 0.85), 1.6, true)
 	else:
 		_draw_wedge_glow(s, tons, sc, half_len)
 		_draw_silhouette(tons, sc, use_facing, half_len, col)

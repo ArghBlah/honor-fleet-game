@@ -33,10 +33,10 @@ static func has_apollo(ship: Dictionary) -> bool:
 	var st_tech: Dictionary = ship.get("strategic_tech", {}) if typeof(ship.get("strategic_tech", {})) == TYPE_DICTIONARY else {}
 	if bool(st_tech.get("apollo", false)):
 		return true
-	if bool(ship.get("apollo_fire_control", false)):
+	if bool(ship.get("apollo_fire_control", false)) or bool((ship.get("data", {}) as Dictionary).get("apollo_fire_control", false)):
 		return true
-	# In standalone skirmish (no strategic_tech dict), late-war RMN Podnoughts (Medusa SD(P)) carry Apollo FTL links.
-	if st_tech.is_empty() and bool(ship.get("pod_layer", false)) and int(ship.get("pods_max", 0)) >= 20:
+	# In standalone skirmish (no strategic_tech dict), late-war RMN Podnoughts & Minotaur CLACs carry Apollo FTL links.
+	if st_tech.is_empty() and ((bool(ship.get("pod_layer", false)) and int(ship.get("pods_max", 0)) >= 20) or bool(ship.get("clac_carrier", false))):
 		return true
 	return false
 
@@ -52,19 +52,24 @@ static func fleet_has_apollo(ships: Array) -> bool:
 static func ship_link_capacity(ship: Dictionary) -> int:
 	if not bool(ship.get("alive", true)):
 		return 0
-	var base := int(ship.get("control_links", 0))
+	var sdata: Dictionary = ship.get("data", {}) if typeof(ship.get("data", {})) == TYPE_DICTIONARY else {}
+	var base := int(ship.get("control_links", sdata.get("control_links", 0)))
 	if base <= 0:
-		var htype := str(ship.get("hull_type", ship.get("class_type", ""))).to_lower().strip_edges()
+		var htype := str(ship.get("hull_type", ship.get("class_type", sdata.get("type", "")))).to_lower().strip_edges()
 		if htype == "sd(p)":
 			htype = "sd_p"
 		elif htype == "bc(p)":
 			htype = "bc_p"
 		elif htype == "cl(p)":
 			htype = "cl_p"
-		if CLASS_BASE_LINKS.has(htype):
+		if bool(ship.get("is_lac_squadron", false)) or bool(sdata.get("is_lac_squadron", false)) or htype == "lac":
+			base = int(CLASS_BASE_LINKS["lac"])
+		elif bool(ship.get("clac_carrier", false)) or bool(sdata.get("clac_carrier", false)) or htype == "clac":
+			base = int(CLASS_BASE_LINKS["clac"])
+		elif CLASS_BASE_LINKS.has(htype):
 			base = int(CLASS_BASE_LINKS[htype])
 		else:
-			var tons := int(ship.get("tonnage", 0))
+			var tons := int(ship.get("tonnage", sdata.get("mass_tons", 0)))
 			if bool(ship.get("pod_layer", false)) and int(ship.get("pods_max", 0)) >= 20:
 				base = 140
 			elif tons >= 6000000:
@@ -93,6 +98,11 @@ static func ship_link_capacity(ship: Dictionary) -> int:
 		mult *= 1.15
 	elif tac_grade == "POOR":
 		mult *= 0.80
+	# Build 145: LAC squadrons scale own link capacity proportionally with surviving craft (1..6)
+	if bool(ship.get("is_lac_squadron", false)) or bool(sdata.get("is_lac_squadron", false)):
+		var c_max := maxi(1, int(ship.get("craft_max", sdata.get("craft_max", 6))))
+		var c_alive := clampi(int(ship.get("craft_alive", c_max)), 0, c_max)
+		mult *= float(c_alive) / float(c_max)
 	# Apollo FTL grav-relay drones expand active guidance capacity by +75%
 	if has_apollo(ship):
 		mult *= 1.75
