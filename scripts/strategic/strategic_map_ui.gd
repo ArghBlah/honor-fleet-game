@@ -49,6 +49,11 @@ var target_map_zoom := 1.0
 var drag_panning := false
 var drag_start_mouse := Vector2.ZERO
 var drag_start_cam := Vector2.ZERO
+var _rmb_pan_down := false
+var _rmb_pan_dragged := false
+var _rmb_press_pos := Vector2.ZERO
+var _rmb_press_cam := Vector2.ZERO
+var _rmb_press_shift := false
 var hover_sys_id := ""
 var selected_sys_id := ""
 var selected_fleet_id := ""
@@ -142,6 +147,11 @@ var encounter_hdr: Label
 var encounter_body: RichTextLabel
 var encounter_cmd_btn: Button
 var encounter_auto_btn: Button
+var encounter_inspect_btn: Button
+var encounter_retreat_btn: Button
+var encounter_recon_banner: MilspecPanelType
+var encounter_recon_btn: Button
+var _encounter_recon_active: bool = false
 var status_toast_lbl: Label
 var toast_timer := 0.0
 var missing_prospector_banner: MilspecPanelType
@@ -174,13 +184,19 @@ func _ready() -> void:
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_VISIBILITY_CHANGED and not visible:
 		drag_panning = false
+		_rmb_pan_down = false
+		_rmb_pan_dragged = false
 
 
 func _input(event: InputEvent) -> void:
-	if drag_panning and event is InputEventMouseButton:
+	if event is InputEventMouseButton:
 		var mb: InputEventMouseButton = event
-		if not mb.pressed and (mb.button_index == MOUSE_BUTTON_LEFT or mb.button_index == MOUSE_BUTTON_MIDDLE):
-			drag_panning = false
+		if not mb.pressed:
+			if drag_panning and (mb.button_index == MOUSE_BUTTON_LEFT or mb.button_index == MOUSE_BUTTON_MIDDLE):
+				drag_panning = false
+			if _rmb_pan_down and mb.button_index == MOUSE_BUTTON_RIGHT and system_view_active:
+				_rmb_pan_down = false
+				_rmb_pan_dragged = false
 
 
 func _invalidate_hover_route_cache() -> void:
@@ -967,15 +983,15 @@ func _build_hud() -> void:
 	encounter_panel.anchor_right = 0.5
 	encounter_panel.anchor_top = 0.5
 	encounter_panel.anchor_bottom = 0.5
-	encounter_panel.offset_left = -270.0
-	encounter_panel.offset_right = 270.0
-	encounter_panel.offset_top = -185.0
-	encounter_panel.offset_bottom = 185.0
+	encounter_panel.offset_left = -300.0
+	encounter_panel.offset_right = 300.0
+	encounter_panel.offset_top = -205.0
+	encounter_panel.offset_bottom = 205.0
 	encounter_panel.visible = false
 	add_child(encounter_panel)
 
 	var enc_v := VBoxContainer.new()
-	enc_v.add_theme_constant_override("separation", 10)
+	enc_v.add_theme_constant_override("separation", 8)
 	encounter_panel.add_child(enc_v)
 	encounter_hdr = Label.new()
 	encounter_hdr.text = "HOSTILE FLEET ENGAGEMENT"
@@ -989,20 +1005,65 @@ func _build_hud() -> void:
 	enc_v.add_child(encounter_body)
 	var enc_btns := HBoxContainer.new()
 	enc_btns.alignment = BoxContainer.ALIGNMENT_CENTER
-	enc_btns.add_theme_constant_override("separation", 18)
+	enc_btns.add_theme_constant_override("separation", 14)
 	enc_v.add_child(enc_btns)
 	encounter_cmd_btn = Button.new()
 	encounter_cmd_btn.text = "Command Battle (Tactical)"
-	encounter_cmd_btn.custom_minimum_size = Vector2(210.0, 38.0)
+	encounter_cmd_btn.custom_minimum_size = Vector2(220.0, 36.0)
 	encounter_cmd_btn.add_theme_color_override("font_color", Color(0.45, 1.0, 0.65))
 	encounter_cmd_btn.pressed.connect(_on_command_battle_pressed)
 	enc_btns.add_child(encounter_cmd_btn)
 	encounter_auto_btn = Button.new()
 	encounter_auto_btn.text = "Auto-Resolve"
-	encounter_auto_btn.custom_minimum_size = Vector2(160.0, 38.0)
+	encounter_auto_btn.custom_minimum_size = Vector2(180.0, 36.0)
 	encounter_auto_btn.add_theme_color_override("font_color", Color(1.0, 0.85, 0.45))
 	encounter_auto_btn.pressed.connect(_on_auto_resolve_pressed)
 	enc_btns.add_child(encounter_auto_btn)
+	var enc_btns2 := HBoxContainer.new()
+	enc_btns2.alignment = BoxContainer.ALIGNMENT_CENTER
+	enc_btns2.add_theme_constant_override("separation", 14)
+	enc_v.add_child(enc_btns2)
+	encounter_inspect_btn = Button.new()
+	encounter_inspect_btn.text = "Inspect System (Orrery)"
+	encounter_inspect_btn.custom_minimum_size = Vector2(220.0, 32.0)
+	encounter_inspect_btn.add_theme_color_override("font_color", Color(0.48, 0.90, 1.0))
+	encounter_inspect_btn.tooltip_text = "Zoom into the star system orrery (paused) to survey the lay of the land before deciding."
+	encounter_inspect_btn.pressed.connect(_on_inspect_encounter_system_pressed)
+	enc_btns2.add_child(encounter_inspect_btn)
+	encounter_retreat_btn = Button.new()
+	encounter_retreat_btn.text = "Retreat (Disengage)"
+	encounter_retreat_btn.custom_minimum_size = Vector2(180.0, 32.0)
+	encounter_retreat_btn.add_theme_color_override("font_color", Color(0.84, 0.90, 0.98))
+	encounter_retreat_btn.pressed.connect(_on_retreat_encounter_pressed)
+	enc_btns2.add_child(encounter_retreat_btn)
+
+	# Build 130: Slim top-center banner while inspecting a battle's star system orrery
+	encounter_recon_banner = MilspecPanelType.new(true, true, 12.0, 6.0)
+	encounter_recon_banner.anchor_left = 0.5
+	encounter_recon_banner.anchor_right = 0.5
+	encounter_recon_banner.anchor_top = 0.0
+	encounter_recon_banner.anchor_bottom = 0.0
+	encounter_recon_banner.offset_left = -210.0
+	encounter_recon_banner.offset_right = 210.0
+	encounter_recon_banner.offset_top = 96.0
+	encounter_recon_banner.offset_bottom = 140.0
+	encounter_recon_banner.visible = false
+	add_child(encounter_recon_banner)
+	var recon_row := HBoxContainer.new()
+	recon_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	recon_row.add_theme_constant_override("separation", 12)
+	encounter_recon_banner.add_child(recon_row)
+	var recon_lbl := Label.new()
+	recon_lbl.text = "BATTLE RECON (PAUSED)"
+	recon_lbl.add_theme_font_size_override("font_size", 12)
+	recon_lbl.add_theme_color_override("font_color", Color(1.0, 0.72, 0.34))
+	recon_row.add_child(recon_lbl)
+	encounter_recon_btn = Button.new()
+	encounter_recon_btn.text = "RETURN TO BATTLE DECISION"
+	encounter_recon_btn.custom_minimum_size = Vector2(210.0, 28.0)
+	encounter_recon_btn.add_theme_color_override("font_color", Color(0.45, 1.0, 0.65))
+	encounter_recon_btn.pressed.connect(_return_to_encounter_decision)
+	recon_row.add_child(encounter_recon_btn)
 
 	# Admiralty Bureau Command Drawer (BuPers, BuShips, BuLog, BuRes, Budget)
 	bureau_drawer = BureauDrawerType.new()
@@ -1100,6 +1161,8 @@ func _enforce_modal_z_order() -> void:
 		move_child(ship_dossier, n - 1)
 	if fleet_org_modal != null and fleet_org_modal.get_parent() == self:
 		move_child(fleet_org_modal, n - 1)
+	if encounter_recon_banner != null and encounter_recon_banner.get_parent() == self:
+		move_child(encounter_recon_banner, n - 1)
 	if encounter_panel != null and encounter_panel.get_parent() == self:
 		move_child(encounter_panel, n - 1)
 	if victory_modal != null and victory_modal.get_parent() == self:
@@ -1313,10 +1376,26 @@ func open_system_view(sys_id: String) -> void:
 	system_view_sys_id = sys_id
 	_zoom_in_star_notches = 0
 	drag_panning = false
+	_rmb_pan_down = false
+	_rmb_pan_dragged = false
 	selected_sys_id = sys_id
+	# Build 130: Auto-select a local friendly fleet stationed in this system so right-click POI orders work immediately
+	var cur_local := false
+	if selected_fleet_id != "" and state.fleets.has(selected_fleet_id):
+		var cur_f: Dictionary = state.fleets[selected_fleet_id]
+		if str(cur_f.get("faction", "")) == state.player_faction and str(cur_f.get("system_id", "")) == sys_id and str(cur_f.get("transit_to", "")) == "":
+			cur_local = true
+	if not cur_local:
+		for flt_item in state.fleets_in_system(sys_id):
+			var fd: Dictionary = flt_item
+			if str(fd.get("faction", "")) == state.player_faction and str(fd.get("transit_to", "")) == "":
+				selected_fleet_id = str(fd.get("id", ""))
+				break
 	var s: Dictionary = state.systems[sys_id]
 	cam_world = Vector2(s["pos"])
 	if star_system_view != null:
+		star_system_view.clock_paused = sim_paused
+		star_system_view.clock_speed = sim_speed
 		star_system_view.open_system(state, sys_id, selected_fleet_id)
 		if top_bar != null:
 			star_system_view.layout_bars(top_bar.offset_bottom + 6.0)
@@ -1708,12 +1787,20 @@ func _show_toast(msg: String) -> void:
 
 
 func _set_clock(spd: float) -> void:
+	if spd > 0.0 and _encounter_recon_active:
+		sim_paused = true
+		_show_toast("Resolve or disengage from the pending encounter first.")
+		_update_speed_buttons()
+		return
 	if spd <= 0.0:
 		sim_paused = true
 		_refresh_all(true)
 	else:
 		sim_paused = false
 		sim_speed = spd
+	if star_system_view != null:
+		star_system_view.clock_paused = sim_paused
+		star_system_view.clock_speed = sim_speed
 	_update_speed_buttons()
 
 
@@ -1728,17 +1815,73 @@ func _on_command_battle_pressed() -> void:
 	if state == null or state.pending_encounter.is_empty():
 		return
 	sim_paused = true
+	_encounter_recon_active = false
 	encounter_panel.visible = false
+	if encounter_recon_banner != null:
+		encounter_recon_banner.visible = false
 	command_battle_requested.emit(state.pending_encounter.duplicate(true))
 
 
 func _on_auto_resolve_pressed() -> void:
 	if state == null or state.pending_encounter.is_empty():
 		return
+	_encounter_recon_active = false
 	var res := state.auto_resolve_pending()
 	encounter_panel.visible = false
+	if encounter_recon_banner != null:
+		encounter_recon_banner.visible = false
 	_invalidate_hover_route_cache()
 	_show_toast(str(res.get("summary", "Engagement resolved.")))
+	_refresh_all(true)
+	queue_redraw()
+
+
+func _on_inspect_encounter_system_pressed() -> void:
+	if state == null or state.pending_encounter.is_empty():
+		return
+	var sys_id := str(state.pending_encounter.get("system_id", ""))
+	if sys_id == "" or not state.systems.has(sys_id):
+		return
+	sim_paused = true
+	_encounter_recon_active = true
+	encounter_panel.visible = false
+	open_system_view(sys_id)
+	if encounter_recon_banner != null:
+		encounter_recon_banner.visible = true
+	_enforce_modal_z_order()
+	_update_speed_buttons()
+
+
+func _return_to_encounter_decision() -> void:
+	_encounter_recon_active = false
+	if encounter_recon_banner != null:
+		encounter_recon_banner.visible = false
+	if state != null and not state.pending_encounter.is_empty():
+		_show_encounter_modal(state.pending_encounter)
+
+
+func _on_retreat_encounter_pressed() -> void:
+	if state == null or state.pending_encounter.is_empty():
+		return
+	var enc: Dictionary = state.pending_encounter
+	var is_ambushed := bool(enc.get("caught_off_guard", false)) or (bool(enc.get("convoy_ambush", false)) and str(enc.get("convoy_side", "")) == "friendly")
+	if is_ambushed:
+		sim_paused = true
+		_encounter_recon_active = false
+		encounter_panel.visible = false
+		if encounter_recon_banner != null:
+			encounter_recon_banner.visible = false
+		var fw_enc: Dictionary = enc.duplicate(true)
+		fw_enc["fighting_withdrawal"] = true
+		command_battle_requested.emit(fw_enc)
+		return
+	var res := state.retreat_pending_encounter()
+	_encounter_recon_active = false
+	encounter_panel.visible = false
+	if encounter_recon_banner != null:
+		encounter_recon_banner.visible = false
+	_invalidate_hover_route_cache()
+	_show_toast(str(res.get("msg", "Fleet disengaged.")))
 	_refresh_all(true)
 	queue_redraw()
 
@@ -1816,9 +1959,26 @@ func _show_encounter_modal(enc: Dictionary) -> void:
 	if p_names.size() >= 2:
 		p_hdr = "COMBINED FORCE (%d Groups: %s)" % [p_names.size(), p_hdr]
 	var h_hdr := ", ".join(h_names) if not h_names.is_empty() else "Hostile Force"
+	var is_ambushed := bool(enc.get("caught_off_guard", false)) or (bool(enc.get("convoy_ambush", false)) and str(enc.get("convoy_side", "")) == "friendly")
+	var ambush_brief := ""
+	if is_ambushed:
+		var a_rsn := str(enc.get("caught_off_guard_reason", "Hostiles closed inside disengagement range."))
+		ambush_brief = "\n[color=#ff7b47][b]CAUGHT OFF GUARD:[/b] %s Retreat requires a Fighting Withdrawal to the tactical map edge.[/color]" % a_rsn
+	if encounter_retreat_btn != null:
+		if is_ambushed:
+			encounter_retreat_btn.text = "Fighting Withdrawal (Battle)"
+			encounter_retreat_btn.add_theme_color_override("font_color", Color(1.0, 0.56, 0.34))
+			encounter_retreat_btn.tooltip_text = "Caught off guard — retreating launches tactical combat where ships must burn for the map edge."
+		else:
+			encounter_retreat_btn.text = "Retreat (Disengage)"
+			encounter_retreat_btn.add_theme_color_override("font_color", Color(0.84, 0.90, 0.98))
+			encounter_retreat_btn.tooltip_text = "Withdraw friendly fleets to a neighboring system without tactical combat."
+	_encounter_recon_active = false
+	if encounter_recon_banner != null:
+		encounter_recon_banner.visible = false
 	var oni_brief := OniSystemType.build_pre_battle_dossier(state, enc)
-	encounter_body.text = "[b]System:[/b] %s\n[b]Estimated Balance:[/b] %d%% friendly advantage%s\n%s\n\n[color=#66e0ff][b]%s[/b][/color]\n%s\n\n[color=#ff7a6b][b]%s (%s)[/b][/color]\n%s" % [
-		str(enc["system_name"]), odds_pct, extra_brief, oni_brief, p_hdr, "\n".join(p_lines),
+	encounter_body.text = "[b]System:[/b] %s\n[b]Estimated Balance:[/b] %d%% friendly advantage%s%s\n%s\n\n[color=#66e0ff][b]%s[/b][/color]\n%s\n\n[color=#ff7a6b][b]%s (%s)[/b][/color]\n%s" % [
+		str(enc["system_name"]), odds_pct, extra_brief, ambush_brief, oni_brief, p_hdr, "\n".join(p_lines),
 		h_hdr, hf_name, "\n".join(h_lines)]
 	encounter_panel.visible = true
 	_enforce_modal_z_order()
@@ -1829,6 +1989,9 @@ func _process(delta: float) -> void:
 	if not visible or state == null:
 		return
 	anim_t += delta
+	if star_system_view != null:
+		star_system_view.clock_paused = sim_paused
+		star_system_view.clock_speed = sim_speed
 	if not is_equal_approx(GameSettingsType.text_scale(), _last_layout_scale):
 		_apply_responsive_layout(false)
 	if toast_timer > 0.0:
@@ -2015,30 +2178,48 @@ func _gui_input(event: InputEvent) -> void:
 				drag_panning = false
 				if was_click:
 					_clear_selection()
-		elif mb.button_index == MOUSE_BUTTON_RIGHT and mb.pressed:
-			var hit_flt_r := _pick_fleet_at(mb.position)
-			var target_sys := _pick_system_at(mb.position)
-			if target_sys != "" and sync_selected_ids.size() >= 2:
-				var res := FleetSyncType.plan_coordinated_arrival(state, sync_selected_ids, target_sys)
-				_show_toast(str(res.get("msg", "Coordinated strike plotted.")))
-				if bool(res.get("ok", false)):
-					sync_selected_ids.clear()
-				_invalidate_hover_route_cache()
-				_refresh_all(true)
-				queue_redraw()
-			elif target_sys != "" and mb.shift_pressed and selected_fleet_id != "" and state.fleets.has(selected_fleet_id):
-				var sflt: Dictionary = state.fleets[selected_fleet_id]
-				if str(sflt["faction"]) == state.player_faction and state.order_fleet_move(selected_fleet_id, target_sys):
-					_invalidate_hover_route_cache()
-					_show_toast("%s dispatched to %s." % [str(sflt["name"]), str((state.systems[target_sys] as Dictionary)["name"])])
-					_refresh_all(true)
-					queue_redraw()
-			elif hit_flt_r != "":
-				_open_map_context_menu(mb.position, "fleet", hit_flt_r)
-			elif target_sys != "":
-				_open_map_context_menu(mb.position, "sys", target_sys)
+		elif mb.button_index == MOUSE_BUTTON_RIGHT:
+			if mb.pressed:
+				_rmb_pan_down = true
+				_rmb_pan_dragged = false
+				_rmb_press_pos = mb.position
+				_rmb_press_cam = cam_world
+				_rmb_press_shift = mb.shift_pressed
+			else:
+				var was_click := _rmb_pan_down and not _rmb_pan_dragged
+				_rmb_pan_down = false
+				_rmb_pan_dragged = false
+				if was_click:
+					var hit_flt_r := _pick_fleet_at(mb.position)
+					var target_sys := _pick_system_at(mb.position)
+					if target_sys != "" and sync_selected_ids.size() >= 2:
+						var res := FleetSyncType.plan_coordinated_arrival(state, sync_selected_ids, target_sys)
+						_show_toast(str(res.get("msg", "Coordinated strike plotted.")))
+						if bool(res.get("ok", false)):
+							sync_selected_ids.clear()
+						_invalidate_hover_route_cache()
+						_refresh_all(true)
+						queue_redraw()
+					elif target_sys != "" and _rmb_press_shift and selected_fleet_id != "" and state.fleets.has(selected_fleet_id):
+						var sflt: Dictionary = state.fleets[selected_fleet_id]
+						if str(sflt["faction"]) == state.player_faction and state.order_fleet_move(selected_fleet_id, target_sys):
+							_invalidate_hover_route_cache()
+							_show_toast("%s dispatched to %s." % [str(sflt["name"]), str((state.systems[target_sys] as Dictionary)["name"])])
+							_refresh_all(true)
+							queue_redraw()
+					elif hit_flt_r != "":
+						_open_map_context_menu(mb.position, "fleet", hit_flt_r)
+					elif target_sys != "":
+						_open_map_context_menu(mb.position, "sys", target_sys)
 	elif event is InputEventMouseMotion:
 		var mm: InputEventMouseMotion = event
+		if _rmb_pan_down:
+			if not _rmb_pan_dragged and mm.position.distance_to(_rmb_press_pos) >= 6.0:
+				_rmb_pan_dragged = true
+			if _rmb_pan_dragged:
+				cam_world = _rmb_press_cam - (mm.position - _rmb_press_pos) / maxf(0.35, map_zoom)
+				queue_redraw()
+				return
 		if drag_panning:
 			cam_world = drag_start_cam - (mm.position - drag_start_mouse) / maxf(0.35, map_zoom)
 			queue_redraw()

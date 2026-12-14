@@ -41,10 +41,17 @@ var show_traffic: bool = true
 var show_sensors: bool = true
 var show_hyper_limit: bool = true
 
+const ORRERY_PAN_PX_PER_S := 460.0
+
 var cam_center: Vector2 = Vector2.ZERO
 var cam_zoom: float = 1.0
 var target_cam_zoom: float = 1.0
 var dragging: bool = false
+var _rmb_down: bool = false
+var _rmb_dragged: bool = false
+var _rmb_press_pos: Vector2 = Vector2.ZERO
+var clock_paused: bool = true
+var clock_speed: float = 1.0
 var anim_time: float = 0.0
 var _zoom_out_notches: int = 0
 var _stars_bg: Array = []
@@ -73,8 +80,16 @@ var sensor_work_box: VBoxContainer = null
 var sensor_work_lbl: Label = null
 var sensor_work_bar: ProgressBar = null
 var sensor_upg_btn: Button = null
+var sensor_custom_btn: Button = null
+var sensor_place_cancel_btn: Button = null
 var sensor_rep_btn: Button = null
 var sensor_max_lbl: Label = null
+var _placing_buoys: bool = false
+var _placing_target_tier: int = 1
+var _placing_needed: int = 0
+var _placing_ping_r: float = 98.0
+var _placed_buoy_positions: Array = []
+var _placing_cursor_world: Vector2 = Vector2.ZERO
 
 
 func _init() -> void:
@@ -282,20 +297,34 @@ func _build_overlay_bars() -> void:
 	sensor_work_bar.show_percentage = false
 	sensor_work_box.add_child(sensor_work_bar)
 	sensor_upg_btn = Button.new()
-	sensor_upg_btn.custom_minimum_size = Vector2(0.0, 30.0)
+	sensor_upg_btn.custom_minimum_size = Vector2(0.0, 28.0)
 	sensor_upg_btn.add_theme_color_override("font_color", Color(0.42, 0.96, 0.90))
 	sensor_upg_btn.pressed.connect(func() -> void:
 		if state != null and active_sys_id != "":
+			_cancel_custom_buoy_placement()
 			var res := SensorNetSystemType.upgrade_sensor_net(state, state.player_faction, active_sys_id)
 			refresh_from_state()
 			emit_signal("sensor_net_changed", str(res.get("msg", "")))
 	)
 	sv.add_child(sensor_upg_btn)
+	sensor_custom_btn = Button.new()
+	sensor_custom_btn.custom_minimum_size = Vector2(0.0, 28.0)
+	sensor_custom_btn.add_theme_color_override("font_color", Color(0.62, 0.94, 1.0))
+	sensor_custom_btn.pressed.connect(_begin_custom_buoy_placement)
+	sv.add_child(sensor_custom_btn)
+	sensor_place_cancel_btn = Button.new()
+	sensor_place_cancel_btn.text = "Cancel Buoy Placement [ESC]"
+	sensor_place_cancel_btn.custom_minimum_size = Vector2(0.0, 28.0)
+	sensor_place_cancel_btn.add_theme_color_override("font_color", Color(1.0, 0.56, 0.44))
+	sensor_place_cancel_btn.visible = false
+	sensor_place_cancel_btn.pressed.connect(_cancel_custom_buoy_placement)
+	sv.add_child(sensor_place_cancel_btn)
 	sensor_rep_btn = Button.new()
 	sensor_rep_btn.custom_minimum_size = Vector2(0.0, 28.0)
 	sensor_rep_btn.add_theme_color_override("font_color", Color(1.0, 0.82, 0.36))
 	sensor_rep_btn.pressed.connect(func() -> void:
 		if state != null and active_sys_id != "":
+			_cancel_custom_buoy_placement()
 			var res := SensorNetSystemType.repair_sensor_net(state, state.player_faction, active_sys_id)
 			refresh_from_state()
 			emit_signal("sensor_net_changed", str(res.get("msg", "")))
@@ -383,12 +412,61 @@ func open_system(st: StrategicStateType, sys_id: String, p_selected_fleet_id: St
 	queue_redraw()
 
 
+func _clamp_buoy_world_pos(wpos: Vector2) -> Vector2:
+	var hl_r := float(orrery.get("hyper_limit_radius", SystemOrreryDataType.HYPER_LIMIT_RADIUS))
+	var max_r := maxf(40.0, hl_r - 12.0)
+	if wpos.length() > max_r:
+		return wpos.normalized() * max_r
+	return wpos
+
+
+func _begin_custom_buoy_placement() -> void:
+	if state == null or active_sys_id == "" or not state.systems.has(active_sys_id):
+		return
+	var sys: Dictionary = state.systems[active_sys_id]
+	var upg := SensorNetSystemType.next_upgrade_cost(sys)
+	if upg.is_empty():
+		return
+	var emp: Dictionary = state.empires.get(state.player_faction, {})
+	if float(emp.get("treasury", 0.0)) < float(upg["cr"]):
+		emit_signal("sensor_net_changed", "Insufficient Treasury (%d Cr required)." % int(upg["cr"]))
+		return
+	if int(emp.get("spares", 0)) < int(upg["spares"]):
+		emit_signal("sensor_net_changed", "Insufficient Spares (%d Sp required)." % int(upg["spares"]))
+		return
+	_placing_buoys = true
+	_placing_target_tier = int(upg["next_tier"])
+	_placing_needed = maxi(1, int(upg.get("new_sats", 1)))
+	_placing_ping_r = float(SensorNetSystemType.tier_def(_placing_target_tier)["ping_radius"])
+	_placed_buoy_positions.clear()
+	_placing_cursor_world = _clamp_buoy_world_pos(_screen_to_world(get_local_mouse_position()))
+	if not show_sensors:
+		show_sensors = true
+		if btn_sensors != null:
+			btn_sensors.button_pressed = true
+		_update_toggle_styles()
+	_refresh_sensor_hud()
+	queue_redraw()
+
+
+func _cancel_custom_buoy_placement() -> void:
+	_placing_buoys = false
+	_placing_needed = 0
+	_placed_buoy_positions.clear()
+	_refresh_sensor_hud()
+	queue_redraw()
+
+
 func close_system() -> void:
 	visible = false
 	active_sys_id = ""
 	orrery = {}
 	live_entities = {}
 	dragging = false
+	_rmb_down = false
+	_rmb_dragged = false
+	_placing_buoys = false
+	_placed_buoy_positions.clear()
 	_zoom_out_notches = 0
 
 
@@ -439,23 +517,39 @@ func _refresh_sensor_hud() -> void:
 		sensor_work_box.visible = has_work
 		if has_work:
 			var w_done := float(work.get("days_done", 0.0))
-			var w_tot := maxf(1.0, float(work.get("days_total", 12.0)))
+			var w_tot := maxf(1.0, float(work.get("days_total", 14.0)))
 			var w_left := maxf(0.0, w_tot - w_done)
-			var w_lbl := "Deploying T%d Net" % int(work.get("target_tier", tier + 1)) if str(work.get("kind", "upgrade")) == "upgrade" else "Replacing %d Buoy(s)" % int(work.get("sats_to_deploy", 1))
+			var s_tot := maxi(1, int(work.get("sats_to_deploy", 1)))
+			var s_dep := clampi(int(work.get("sats_deployed", 0)), 0, s_tot)
+			var w_lbl := "Deploying T%d Buoy %d/%d" % [int(work.get("target_tier", tier + 1)), mini(s_dep + 1, s_tot), s_tot] if str(work.get("kind", "upgrade")) == "upgrade" else "Replacing Buoy %d/%d" % [mini(s_dep + 1, s_tot), s_tot]
 			sensor_work_lbl.text = "%s · %.1fd left\nTender: %s" % [w_lbl, w_left, str(work.get("ship_name", "MV Sensor Tender"))]
 			sensor_work_bar.max_value = w_tot
 			sensor_work_bar.value = w_done
 		var upg := SensorNetSystemType.next_upgrade_cost(sys)
-		sensor_upg_btn.visible = is_mine and not has_work and not upg.is_empty()
+		var can_upg := is_mine and not has_work and not upg.is_empty()
+		if not can_upg and _placing_buoys:
+			_placing_buoys = false
+			_placed_buoy_positions.clear()
+		sensor_upg_btn.visible = can_upg and not _placing_buoys
 		if sensor_upg_btn.visible:
-			sensor_upg_btn.text = "Upgrade -> T%d (%d Cr, %d Sp · %.0fd)" % [int(upg["next_tier"]), int(upg["cr"]), int(upg["spares"]), float(upg["days"])]
-			sensor_upg_btn.tooltip_text = "Dispatch a maintenance tender to deploy %d active-ping buoys (%d Cr/mo upkeep)." % [int(upg["sat_count"]), int(upg["monthly_upkeep"])]
+			sensor_upg_btn.text = "Auto-Place T%d (%d Cr, %d Sp · %.0fd)" % [int(upg["next_tier"]), int(upg["cr"]), int(upg["spares"]), float(upg["days"])]
+			sensor_upg_btn.tooltip_text = "Dispatch a tender immediately using the automated constellation layout (%d Cr/mo upkeep)." % int(upg["monthly_upkeep"])
+		if sensor_custom_btn != null:
+			sensor_custom_btn.visible = can_upg and not _placing_buoys
+			if sensor_custom_btn.visible:
+				sensor_custom_btn.text = "Custom Place T%d (%d New Buoys)" % [int(upg["next_tier"]), int(upg.get("new_sats", 1))]
+				sensor_custom_btn.tooltip_text = "Preview exact sensor reach circles and click in the system to choose where each new buoy goes."
+		if sensor_place_cancel_btn != null:
+			sensor_place_cancel_btn.visible = _placing_buoys
 		var rep := SensorNetSystemType.repair_cost(sys)
-		sensor_rep_btn.visible = is_mine and not has_work and not rep.is_empty()
+		sensor_rep_btn.visible = is_mine and not has_work and not _placing_buoys and not rep.is_empty()
 		if sensor_rep_btn.visible:
 			sensor_rep_btn.text = "Replace %d Buoy%s (%d Cr, %d Sp · %.0fd)" % [int(rep["count"]), "" if int(rep["count"]) == 1 else "s", int(rep["cr"]), int(rep["spares"]), float(rep["days"])]
 			sensor_rep_btn.tooltip_text = "Dispatch a repair tender to replace destroyed sensor satellites."
-		if not is_mine:
+		if _placing_buoys:
+			sensor_max_lbl.visible = true
+			sensor_max_lbl.text = "PLACING BUOY %d / %d (Reach %.0f)\nLeft-Click inside Hyper-Limit to place · Right-Click or ESC to cancel." % [_placed_buoy_positions.size() + 1, _placing_needed, _placing_ping_r]
+		elif not is_mine:
 			sensor_max_lbl.visible = true
 			sensor_max_lbl.text = "Claim or capture this system to upgrade its sensor array."
 		elif has_work:
@@ -471,7 +565,21 @@ func _refresh_sensor_hud() -> void:
 func _process(delta: float) -> void:
 	if not visible or state == null or active_sys_id == "":
 		return
-	anim_time += delta
+	if not clock_paused:
+		anim_time += delta * maxf(0.25, clock_speed)
+	var focus_ctrl := get_viewport().gui_get_focus_owner()
+	if not (focus_ctrl is LineEdit or focus_ctrl is TextEdit):
+		var pan_v := Vector2.ZERO
+		if Input.is_key_pressed(KEY_LEFT) or Input.is_key_pressed(KEY_A):
+			pan_v.x -= 1.0
+		if Input.is_key_pressed(KEY_RIGHT) or Input.is_key_pressed(KEY_D):
+			pan_v.x += 1.0
+		if Input.is_key_pressed(KEY_UP) or Input.is_key_pressed(KEY_W):
+			pan_v.y -= 1.0
+		if Input.is_key_pressed(KEY_DOWN) or Input.is_key_pressed(KEY_S):
+			pan_v.y += 1.0
+		if pan_v != Vector2.ZERO:
+			cam_center += pan_v.normalized() * (ORRERY_PAN_PX_PER_S * delta / maxf(0.25, cam_zoom))
 	if absf(cam_zoom - target_cam_zoom) > 0.0008:
 		cam_zoom = lerpf(cam_zoom, target_cam_zoom, 1.0 - exp(-12.0 * delta))
 		if absf(cam_zoom - target_cam_zoom) <= 0.0008:
@@ -576,6 +684,21 @@ func _gui_input(event: InputEvent) -> void:
 				dragging = true
 				accept_event()
 				return
+			if _placing_buoys:
+				var place_w := _clamp_buoy_world_pos(_screen_to_world(mb.position))
+				_placed_buoy_positions.append(place_w)
+				if _placed_buoy_positions.size() >= _placing_needed:
+					var pts_to_use: Array = _placed_buoy_positions.duplicate()
+					_placing_buoys = false
+					_placed_buoy_positions.clear()
+					var u_res := SensorNetSystemType.upgrade_sensor_net(state, state.player_faction, active_sys_id, pts_to_use)
+					refresh_from_state()
+					emit_signal("sensor_net_changed", str(u_res.get("msg", "")))
+				else:
+					_refresh_sensor_hud()
+					queue_redraw()
+				accept_event()
+				return
 			# 1. Hyper-lane Exit Arrow -> Jump directly to neighboring Star System View
 			var hit_exit := _pick_exit_at(mb.position)
 			if hit_exit != "":
@@ -623,27 +746,53 @@ func _gui_input(event: InputEvent) -> void:
 		elif mb.button_index == MOUSE_BUTTON_LEFT and not mb.pressed:
 			dragging = false
 		elif mb.button_index == MOUSE_BUTTON_RIGHT and mb.pressed:
-			var gmpos := get_global_mouse_position()
-			var wpos := _screen_to_world(mb.position)
-			var r_flt := _pick_fleet_at(mb.position)
-			if r_flt != "":
-				emit_signal("poi_context_menu_requested", gmpos, {"kind": "fleet", "id": r_flt, "sys_id": active_sys_id, "pos": wpos})
-			elif _is_over_wormhole(mb.position):
-				var wh_r: Dictionary = orrery.get("wormhole_node", {})
-				emit_signal("poi_context_menu_requested", gmpos, {"kind": "wormhole", "id": str(wh_r.get("id", "")), "name": str(wh_r.get("name", "Wormhole")), "sys_id": active_sys_id, "pos": Vector2(wh_r.get("pos", wpos))})
-			else:
-				var r_inst := _pick_install_at(mb.position)
-				if not r_inst.is_empty():
-					emit_signal("poi_context_menu_requested", gmpos, {"kind": "installation", "install_kind": str(r_inst.get("kind", "")), "id": str(r_inst.get("id", "")), "name": str(r_inst.get("name", "")), "owner": str(r_inst.get("owner", "")), "sys_id": active_sys_id, "pos": Vector2(r_inst.get("pos", wpos))})
-				else:
-					var r_pl := _pick_planet_at(mb.position)
-					if not r_pl.is_empty():
-						emit_signal("poi_context_menu_requested", gmpos, {"kind": "planet", "id": str(r_pl.get("id", "")), "name": str(r_pl.get("name", "")), "sys_id": active_sys_id, "pos": SystemOrreryDataType.planet_pos_at(r_pl, anim_time)})
-					else:
-						emit_signal("poi_context_menu_requested", gmpos, {"kind": "empty", "sys_id": active_sys_id, "pos": wpos})
+			_rmb_down = true
+			_rmb_dragged = false
+			_rmb_press_pos = mb.position
 			accept_event()
+		elif mb.button_index == MOUSE_BUTTON_RIGHT and not mb.pressed:
+			var was_click := _rmb_down and not _rmb_dragged
+			_rmb_down = false
+			_rmb_dragged = false
+			if was_click and _placing_buoys:
+				_cancel_custom_buoy_placement()
+				accept_event()
+				return
+			if was_click:
+				var gmpos := get_global_mouse_position()
+				var wpos := _screen_to_world(mb.position)
+				var r_flt := _pick_fleet_at(mb.position)
+				if r_flt != "":
+					emit_signal("poi_context_menu_requested", gmpos, {"kind": "fleet", "id": r_flt, "sys_id": active_sys_id, "pos": wpos})
+				elif _is_over_wormhole(mb.position):
+					var wh_r: Dictionary = orrery.get("wormhole_node", {})
+					emit_signal("poi_context_menu_requested", gmpos, {"kind": "wormhole", "id": str(wh_r.get("id", "")), "name": str(wh_r.get("name", "Wormhole")), "sys_id": active_sys_id, "pos": Vector2(wh_r.get("pos", wpos))})
+				else:
+					var r_inst := _pick_install_at(mb.position)
+					if not r_inst.is_empty():
+						emit_signal("poi_context_menu_requested", gmpos, {"kind": "installation", "install_kind": str(r_inst.get("kind", "")), "id": str(r_inst.get("id", "")), "name": str(r_inst.get("name", "")), "owner": str(r_inst.get("owner", "")), "sys_id": active_sys_id, "pos": Vector2(r_inst.get("pos", wpos))})
+					else:
+						var r_pl := _pick_planet_at(mb.position)
+						if not r_pl.is_empty():
+							emit_signal("poi_context_menu_requested", gmpos, {"kind": "planet", "id": str(r_pl.get("id", "")), "name": str(r_pl.get("name", "")), "sys_id": active_sys_id, "pos": SystemOrreryDataType.planet_pos_at(r_pl, anim_time)})
+						else:
+							emit_signal("poi_context_menu_requested", gmpos, {"kind": "empty", "sys_id": active_sys_id, "pos": wpos})
+			accept_event()
+	elif event is InputEventKey and (event as InputEventKey).pressed and (event as InputEventKey).keycode == KEY_ESCAPE and _placing_buoys:
+		_cancel_custom_buoy_placement()
+		accept_event()
 	elif event is InputEventMouseMotion:
 		var mm := event as InputEventMouseMotion
+		if _placing_buoys:
+			_placing_cursor_world = _clamp_buoy_world_pos(_screen_to_world(mm.position))
+		if _rmb_down:
+			if not _rmb_dragged and mm.position.distance_to(_rmb_press_pos) >= 6.0:
+				_rmb_dragged = true
+			if _rmb_dragged:
+				cam_center -= mm.relative / maxf(0.05, cam_zoom)
+				queue_redraw()
+				accept_event()
+				return
 		if dragging:
 			cam_center -= mm.relative / maxf(0.05, cam_zoom)
 			queue_redraw()
@@ -869,9 +1018,33 @@ func _draw() -> void:
 			draw_arc(ip, 14.0, 0.0, TAU, 20, accent_s, 1.4, true)
 		draw_string(font, ip + Vector2(11.0, 4.0), str(inst.get("name", "")), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, icol)
 
-	# 8b. System Sensor Satellite Arrays & Active Ping Coverage Rings
+	# 8b. System Sensor Satellite Arrays, Baseline Planet/Depot/Station Sensors & Custom Placement Preview
 	var fouled_days := float(orrery.get("sensor_fouled_days", 0.0))
 	if show_sensors:
+		# Baseline orbital traffic-control sensors on owned habitable planets, depots, shipyards, forts & wormholes
+		var sys_ow := str(orrery.get("owner", ""))
+		if sys_ow != "":
+			var base_s_col := Color(0.46, 0.74, 0.96, 1.0)
+			for p_s in (orrery.get("planets", []) as Array):
+				var pd_s: Dictionary = p_s
+				if bool(pd_s.get("primary", false)) or bool(pd_s.get("habitable", false)):
+					var p_sc := _world_to_screen(SystemOrreryDataType.planet_pos_at(pd_s, anim_time))
+					var p_sr := FogOfWarType.PLANET_SENSOR_RADIUS * cam_zoom
+					draw_circle(p_sc, p_sr, Color(base_s_col.r, base_s_col.g, base_s_col.b, 0.028))
+					draw_arc(p_sc, p_sr, 0.0, TAU, 32, Color(base_s_col.r, base_s_col.g, base_s_col.b, 0.19), 1.0, true)
+			for inst_s in (orrery.get("installations", []) as Array):
+				var id_s: Dictionary = inst_s
+				var irad := FogOfWarType.installation_sensor_radius(str(id_s.get("kind", "")))
+				if irad > 0.0 and str(id_s.get("owner", "")) == sys_ow:
+					var i_sc := _world_to_screen(Vector2(id_s["pos"]))
+					var i_sr := irad * cam_zoom
+					draw_circle(i_sc, i_sr, Color(base_s_col.r, base_s_col.g, base_s_col.b, 0.025))
+					draw_arc(i_sc, i_sr, 0.0, TAU, 28, Color(base_s_col.r, base_s_col.g, base_s_col.b, 0.17), 1.0, true)
+			if not wh_node.is_empty():
+				var wh_sc := _world_to_screen(Vector2(wh_node["pos"]))
+				var wh_sr := FogOfWarType.WORMHOLE_SENSOR_RADIUS * cam_zoom
+				draw_circle(wh_sc, wh_sr, Color(0.96, 0.84, 0.42, 0.028))
+				draw_arc(wh_sc, wh_sr, 0.0, TAU, 28, Color(0.96, 0.84, 0.42, 0.20), 1.0, true)
 		var sats: Array = orrery.get("satellites", [])
 		for sat_item in sats:
 			var sat: Dictionary = sat_item
@@ -891,6 +1064,30 @@ func _draw() -> void:
 		if fouled_days > 0.01:
 			var f_tag := "ONI SENSOR FOULING ACTIVE · %.0fd (BLINDED TO ARRIVALS)" % ceilf(fouled_days)
 			draw_string(font, center + Vector2(-150.0, -hl_px - 22.0), f_tag, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.98, 0.50, 0.90, 0.98))
+	# 8c. Custom Sensor Buoy Placement Preview (live reach circle + queued custom buoys)
+	if _placing_buoys:
+		var prev_r_px := _placing_ping_r * cam_zoom
+		var prev_col := Color(0.45, 0.98, 0.92, 1.0)
+		var prev_pt_scr := Vector2.ZERO
+		for pi in range(_placed_buoy_positions.size()):
+			var pp_w := Vector2(_placed_buoy_positions[pi])
+			var pp_s := _world_to_screen(pp_w)
+			draw_circle(pp_s, prev_r_px, Color(prev_col.r, prev_col.g, prev_col.b, 0.065))
+			draw_arc(pp_s, prev_r_px, 0.0, TAU, 40, Color(prev_col.r, prev_col.g, prev_col.b, 0.52), 1.4, true)
+			draw_circle(pp_s, 4.0, prev_col)
+			draw_string(font, pp_s + Vector2(8.0, -4.0), "NEW BUOY #%d" % (pi + 1), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, prev_col)
+			if pi > 0:
+				draw_dashed_line(prev_pt_scr, pp_s, Color(prev_col.r, prev_col.g, prev_col.b, 0.45), 1.3, 5.0)
+			prev_pt_scr = pp_s
+		var cur_s := _world_to_screen(_placing_cursor_world)
+		if not _placed_buoy_positions.is_empty():
+			draw_dashed_line(prev_pt_scr, cur_s, Color(prev_col.r, prev_col.g, prev_col.b, 0.38), 1.2, 5.0)
+		draw_circle(cur_s, prev_r_px, Color(0.48, 0.98, 1.0, 0.09))
+		draw_arc(cur_s, prev_r_px, 0.0, TAU, 48, Color(0.48, 0.98, 1.0, 0.85), 1.8, true)
+		var g_pts := PackedVector2Array([cur_s + Vector2(0, -6.0), cur_s + Vector2(6.0, 0), cur_s + Vector2(0, 6.0), cur_s + Vector2(-6.0, 0), cur_s + Vector2(0, -6.0)])
+		draw_polyline(g_pts, Color(0.75, 1.0, 1.0, 0.98), 1.8, true)
+		var cur_lbl := "PLACE BUOY %d/%d · REACH %.0f" % [_placed_buoy_positions.size() + 1, _placing_needed, _placing_ping_r]
+		draw_string(font, cur_s + Vector2(10.0, -8.0), cur_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.78, 1.0, 1.0, 0.98))
 
 	# 9. Blockade / Siege Indicator Ring around Primary Orbit
 	var blk_by := str(orrery.get("blockaded_by", ""))
@@ -926,19 +1123,27 @@ func _draw() -> void:
 			var c_lbl := "PAX SHUTTLE" if is_pax else ("CONVOY [%s]" % str(cv.get("status", "transit")).to_upper())
 			draw_string(font, vp + Vector2(8.0, 3.0), c_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, vcol)
 
-	# 10b. Active Sensor Maintenance Tenders (always drawn so player can monitor & escort them)
+	# 10b. Active Sensor Maintenance Tenders (Build 130: sequential multi-waypoint buoy deployment)
 	for tnd_item in (live_entities.get("maintenance_ships", []) as Array):
 		var td_ship: Dictionary = tnd_item
 		var tp := _world_to_screen(Vector2(td_ship["pos"]))
 		var dest_p := _world_to_screen(Vector2(td_ship["target_pos"]))
 		var t_col := Color(0.36, 0.96, 0.88, 0.95)
-		draw_dashed_line(tp, dest_p, Color(t_col.r, t_col.g, t_col.b, 0.50), 1.4, 5.0)
-		draw_arc(dest_p, 6.5, 0.0, TAU, 16, Color(t_col.r, t_col.g, t_col.b, 0.65), 1.2, true)
+		var wps: Array = td_ship.get("waypoints", []) as Array
+		var b_idx := int(td_ship.get("buoy_idx", 0))
+		var s_tot := maxi(1, int(td_ship.get("sats_total", 1)))
+		var s_dep := clampi(int(td_ship.get("sats_deployed", 0)), 0, s_tot)
+		draw_dashed_line(tp, dest_p, Color(t_col.r, t_col.g, t_col.b, 0.58), 1.5, 5.0)
+		draw_arc(dest_p, 6.8, 0.0, TAU, 16, Color(t_col.r, t_col.g, t_col.b, 0.78), 1.4, true)
+		for wi in range(b_idx + 1, wps.size() - 1):
+			var p_a := _world_to_screen(Vector2(wps[wi]))
+			var p_b := _world_to_screen(Vector2(wps[wi + 1]))
+			draw_dashed_line(p_a, p_b, Color(t_col.r, t_col.g, t_col.b, 0.30), 1.1, 4.0)
+			draw_arc(p_b, 5.2, 0.0, TAU, 14, Color(t_col.r, t_col.g, t_col.b, 0.42), 1.0, true)
 		var t_box := Rect2(tp - Vector2(5.5, 5.5), Vector2(11.0, 11.0))
 		draw_rect(t_box, Color(0.06, 0.14, 0.18, 0.95))
 		draw_rect(t_box, t_col, false, 1.8)
-		var pct_i := roundi(float(td_ship.get("progress", 0.0)) * 100.0)
-		var t_lbl := "%s (%d%% · %.0fd)" % [str(td_ship.get("name", "Sensor Tender")), pct_i, ceilf(float(td_ship.get("days_left", 0.0)))]
+		var t_lbl := "%s (Buoy %d/%d · %.0fd)" % [str(td_ship.get("name", "Sensor Tender")), mini(s_dep + 1, s_tot), s_tot, ceilf(float(td_ship.get("days_left", 0.0)))]
 		draw_string(font, tp + Vector2(9.0, 3.0), t_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, t_col)
 
 	# 11. Live Naval Fleets (always visible for command clarity)

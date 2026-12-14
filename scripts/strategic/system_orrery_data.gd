@@ -514,7 +514,7 @@ static func collect_live_entities(state, sys_id: String, orrery: Dictionary, sim
 			var ring_r := clampf(prim_r + (64.0 if is_hostile else 38.0), 96.0, hl_r - 44.0)
 			var base_a := (float(idx) / float(maxi(1, orb_count))) * TAU + (0.45 if is_hostile else -0.35)
 			pos = Vector2.from_angle(base_a + sim_time * 0.008) * ring_r
-		if not FogOfWarType.is_entity_detected_in_system(state, pf, sys_id, pos, fac, orrery):
+		if not FogOfWarType.is_entity_detected_in_system(state, pf, sys_id, pos, fac, orrery, sim_time):
 			continue
 		var vdir := Vector2.UP
 		var raw_vd = flt.get("sys_vel_dir", null)
@@ -559,7 +559,7 @@ static func collect_live_entities(state, sys_id: String, orrery: Dictionary, sim
 			var radial := lerpf(hl_r * 0.72, hl_r + 12.0, frac) if departing else lerpf(hl_r + 12.0, hl_r * 0.72, frac)
 			pos_t = Vector2.from_angle(ex_ang + (0.06 if departing else -0.06)) * radial
 		var tfac := str(flt_t.get("faction", ""))
-		if not FogOfWarType.is_entity_detected_in_system(state, pf, sys_id, pos_t, tfac, orrery):
+		if not FogOfWarType.is_entity_detected_in_system(state, pf, sys_id, pos_t, tfac, orrery, sim_time):
 			continue
 		var other_name := str((state.systems.get(other_id, {}) as Dictionary).get("name", other_id))
 		out_fleets.append({
@@ -599,7 +599,7 @@ static func collect_live_entities(state, sys_id: String, orrery: Dictionary, sim
 			var cr := lerpf(hl_r * 0.68, hl_r + 8.0, c_frac) if c_from == sys_id else lerpf(hl_r + 8.0, hl_r * 0.68, c_frac)
 			c_pos = Vector2.from_angle(ex_a + 0.11) * cr
 		var cfac := str(cnv.get("faction", ""))
-		if not FogOfWarType.is_entity_detected_in_system(state, pf, sys_id, c_pos, cfac, orrery):
+		if not FogOfWarType.is_entity_detected_in_system(state, pf, sys_id, c_pos, cfac, orrery, sim_time):
 			continue
 		out_convoys.append({
 			"id": str(cnv.get("id", cid_k)),
@@ -640,7 +640,7 @@ static func collect_live_entities(state, sys_id: String, orrery: Dictionary, sim
 				var vr := lerpf(hl_r * 0.64, hl_r + 4.0, v_frac) if cv_from == sys_id else lerpf(hl_r + 4.0, hl_r * 0.64, v_frac)
 				cv_pos = Vector2.from_angle(ex_v - 0.10) * vr
 		var cvfac := str(civ.get("faction", "neutral"))
-		if not FogOfWarType.is_entity_detected_in_system(state, pf, sys_id, cv_pos, cvfac, orrery):
+		if not FogOfWarType.is_entity_detected_in_system(state, pf, sys_id, cv_pos, cvfac, orrery, sim_time):
 			continue
 		out_civilians.append({
 			"id": str(civ.get("id", "civ_%d" % civ_idx)),
@@ -652,19 +652,37 @@ static func collect_live_entities(state, sys_id: String, orrery: Dictionary, sim
 		})
 		civ_idx += 1
 
-	# 4. Active Sensor Maintenance Tenders (interceptable in-system engineering vessels)
+	# 4. Active Sensor Maintenance Tenders (Build 130: sequential buoy-by-buoy waypoint flight)
 	var out_tenders: Array = []
 	if state.systems.has(sys_id):
 		var sys_w: Dictionary = state.systems[sys_id]
 		var work := SensorNetSystemType.active_work(sys_w)
 		if not work.is_empty():
 			var w_done := float(work.get("days_done", 0.0))
-			var w_tot := maxf(1.0, float(work.get("days_total", 12.0)))
+			var w_tot := maxf(1.0, float(work.get("days_total", 14.0)))
 			var w_frac := clampf(w_done / w_tot, 0.0, 1.0)
 			var t_ang := float(work.get("target_angle", 0.85))
 			var origin_p := Vector2.from_angle(t_ang - 0.18) * clampf(prim_r + 14.0, 76.0, hl_r * 0.48)
-			var dest_p := Vector2.from_angle(t_ang) * clampf(hl_r * 0.80, prim_r + 65.0, hl_r - 36.0)
-			var cur_p := origin_p.lerp(dest_p, w_frac)
+			var tgt_tier := clampi(int(work.get("target_tier", maxi(1, int(sys_w.get("sensor_net_tier", 1))))), 1, SensorNetSystemType.MAX_TIER)
+			var raw_cs_w = sys_w.get("sensor_custom_slots", {})
+			var cslots_w: Dictionary = raw_cs_w as Dictionary if typeof(raw_cs_w) == TYPE_DICTIONARY else {}
+			var slots: Array = SensorNetSystemType.constellation_slots(tgt_tier, sys_id, hl_r, prim_r, wh_node, cslots_w)
+			var b_queue: Array = work.get("buoy_queue", []) as Array
+			var waypoints: Array = [origin_p]
+			for q_item in b_queue:
+				var si := int(q_item)
+				if si >= 0 and si < slots.size():
+					waypoints.append(Vector2((slots[si] as Dictionary)["pos"]))
+			if waypoints.size() < 2:
+				var fallback_dest := Vector2.from_angle(t_ang) * clampf(hl_r * 0.80, prim_r + 65.0, hl_r - 36.0)
+				waypoints.append(fallback_dest)
+			var seg_count := waypoints.size() - 1
+			var b_idx := clampi(int(work.get("buoy_idx", 0)), 0, maxi(0, seg_count - 1))
+			var d_per := maxf(1.0, float(work.get("days_per_buoy", SensorNetSystemType.UPGRADE_DAYS_PER_SAT)))
+			var b_seg_frac := clampf(float(work.get("buoy_days_done", 0.0)) / d_per, 0.0, 1.0)
+			var seg_from := Vector2(waypoints[b_idx])
+			var seg_to := Vector2(waypoints[mini(b_idx + 1, waypoints.size() - 1)])
+			var cur_p := seg_from.lerp(seg_to, b_seg_frac)
 			out_tenders.append({
 				"id": "%s_sensor_tender" % sys_id,
 				"name": str(work.get("ship_name", "MV Sensor Tender")),
@@ -672,8 +690,12 @@ static func collect_live_entities(state, sys_id: String, orrery: Dictionary, sim
 				"faction": str(work.get("faction", str(sys_w.get("owner", "")))),
 				"progress": w_frac,
 				"days_left": maxf(0.0, w_tot - w_done),
+				"buoy_idx": int(work.get("buoy_idx", 0)),
+				"sats_deployed": int(work.get("sats_deployed", 0)),
+				"sats_total": maxi(1, seg_count),
+				"waypoints": waypoints,
 				"origin_pos": origin_p,
-				"target_pos": dest_p,
+				"target_pos": seg_to,
 				"pos": cur_p,
 			})
 

@@ -183,7 +183,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "129"
+const BUILD_LABEL := "130"
 const SPEED_CHOICES := [1.0, 2.0, 4.0, 8.0]  # Build 93: execution speed multipliers
 const LINK_MAX_COORD_S := 8.0                # Build 93: light-speed comms limit (80 hexes) to join a linked salvo
 const LINK_RV_LEAD := 12.0                   # Build 93: rendezvous point distance ahead of frontmost ship
@@ -4815,6 +4815,15 @@ func _gui_input(event: InputEvent) -> void:
 			_drag_placed_ships(_screen_to_world(event.position))
 			accept_event()
 			return
+		if _rmb_cam_down and (event.button_mask & MOUSE_BUTTON_MASK_RIGHT) != 0:
+			if not _rmb_cam_dragged and event.position.distance_to(_rmb_cam_start) >= 6.0:
+				_rmb_cam_dragged = true
+				cam_follow = false
+			if _rmb_cam_dragged:
+				cam_pos -= event.relative / maxf(0.0001, last_px)
+				queue_redraw()
+				accept_event()
+				return
 		if move_pending and (event.button_mask & MOUSE_BUTTON_MASK_RIGHT) != 0:
 			move_end_screen = event.position
 			queue_redraw()
@@ -4859,9 +4868,37 @@ func _gui_input(event: InputEvent) -> void:
 			replay_dragging = event.pressed
 			accept_event()
 		return
-	# Right button (two-finger click on a trackpad): move order.
+	# Build 130: Right button hold-drag pans the tactical camera (even while executing/paused);
+	# quick right-click in plan mode opens Ship/Enemy Menu or issues a Move order (Shift+RMB drags heading).
 	if event.button_index == MOUSE_BUTTON_RIGHT:
-		_move_click(event as InputEventMouseButton)
+		var mb_r := event as InputEventMouseButton
+		var aiming_r := probe_aiming or blind_aiming or fire_aiming or board_aiming
+		if mb_r.pressed:
+			if not aiming_r and not mb_r.shift_pressed and not _over_cmd_panel(mb_r.position):
+				_rmb_cam_down = true
+				_rmb_cam_dragged = false
+				_rmb_cam_start = mb_r.position
+				accept_event()
+				return
+			_move_click(mb_r)
+			accept_event()
+			return
+		elif _rmb_cam_down:
+			var was_click_r := not _rmb_cam_dragged
+			_rmb_cam_down = false
+			_rmb_cam_dragged = false
+			if was_click_r and state == "plan" and bool(_active_friendly().get("alive", false)):
+				if _friendly_at(mb_r.position) != "":
+					ship_menu_ops._open_ship_menu(_friendly_at(mb_r.position), mb_r.global_position)
+				elif not _enemy_at_for_menu(mb_r.position).is_empty():
+					ship_menu_ops._open_enemy_target_menu(_enemy_at_for_menu(mb_r.position), mb_r.position, mb_r.global_position)
+				else:
+					_issue_move_order(_screen_to_world(mb_r.position), false, 0.0)
+				_update_status()
+				queue_redraw()
+			accept_event()
+			return
+		_move_click(mb_r)
 		accept_event()
 		return
 	if not event.pressed and event.button_index == MOUSE_BUTTON_LEFT and drag_key != "":
@@ -10125,12 +10162,16 @@ func _start_strategic_battle(enc: Dictionary) -> void:
 	if control_groups.has(1):
 		_set_launch_group(ControlGroupsType.living_members(control_groups[1], strat_alive))
 		selected_ship = str(group_leads.get(1, launch_group[0] if not launch_group.is_empty() else selected_ship))
+	var is_fw := bool(enc.get("fighting_withdrawal", false))
 	if strategic_return_btn != null:
 		strategic_return_btn.text = "Retreat to Star Map"
-		strategic_return_btn.visible = true
-		move_child(strategic_return_btn, get_child_count() - 1)
+		strategic_return_btn.visible = not is_fw
+		if strategic_return_btn.visible:
+			move_child(strategic_return_btn, get_child_count() - 1)
 		_layout_tactical_hud()
 	_log("[color=#66e0ff][b]Strategic Battle: %s vs %s in %s.[/b][/color]" % [p_label, h_label, str(enc["system_name"])])
+	if is_fw:
+		_log("[color=#ff8844][b]FIGHTING WITHDRAWAL: Caught off guard! Burn for the map edge to disengage and return to the Star Map.[/b][/color]")
 	if not active_friendly_admiral.is_empty():
 		_log("[color=#ffe066][b]Fleet Command: %s %s (%s)[/b][/color]" % [
 			str(active_friendly_admiral.get("rank", "RADM")),
@@ -16343,6 +16384,9 @@ func _predict(t: float) -> Dictionary:
 
 
 var cam_pos := Vector2.ZERO
+var _rmb_cam_down := false
+var _rmb_cam_dragged := false
+var _rmb_cam_start := Vector2.ZERO
 var selected_ship := ""
 var flash: Array = []           # floating damage numbers
 var resume_btn: Button

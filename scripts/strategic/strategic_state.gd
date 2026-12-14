@@ -1216,6 +1216,25 @@ func _check_system_encounter(sys_id: String, prebuilt_here = null) -> Dictionary
 		var pf: Dictionary = player_flts[0]
 		var hf: Dictionary = hostile_flts[0]
 		var enc_sys: Dictionary = systems[sys_id]
+		# Build 130: Determine whether the player task force was caught off guard (blocks instant strategic retreat)
+		var caught_off_guard := false
+		var caught_reason := ""
+		if SensorNetSystemType.is_system_fouled_for(enc_sys, chosen_h_fac):
+			caught_off_guard = true
+			caught_reason = "Hostile ONI sensor fouling blinded our system net — ambushed!"
+		else:
+			var has_friendly_net := str(enc_sys.get("owner", "")) == player_faction and SensorNetSystemType.effective_sat_count(enc_sys) > 0
+			var player_initiating := false
+			for pf_o in player_flts:
+				var raw_o = (pf_o as Dictionary).get("sys_order", {})
+				if typeof(raw_o) == TYPE_DICTIONARY:
+					var okind := str((raw_o as Dictionary).get("kind", ""))
+					if okind == "attack" or okind == "attack_fleet":
+						player_initiating = true
+						break
+			if not has_friendly_net and not player_initiating:
+				caught_off_guard = true
+				caught_reason = "Blind contact outside friendly sensor net — enemy closed inside disengagement range."
 		pending_encounter = {
 			"system_id": sys_id,
 			"system_name": str(enc_sys["name"]),
@@ -1228,6 +1247,8 @@ func _check_system_encounter(sys_id: String, prebuilt_here = null) -> Dictionary
 			"sensor_fouled_surprise": SensorNetSystemType.is_system_fouled_for(enc_sys, player_faction),
 			"system_satellites": SensorNetSystemType.effective_sat_count(enc_sys),
 			"hostile_power": total_hp,
+			"caught_off_guard": caught_off_guard,
+			"caught_off_guard_reason": caught_reason,
 		}
 		return pending_encounter
 	# AI vs AI / AI vs Pirate instant auto-resolve once fleets close within contact range
@@ -1306,6 +1327,25 @@ func _retreat_fleet(flt: Dictionary, from_sys: String) -> void:
 	if best_sys == "":
 		best_sys = str((nbs[0] as Dictionary)["to"])
 	order_fleet_move(str(flt["id"]), best_sys)
+
+
+func retreat_pending_encounter() -> Dictionary:
+	if pending_encounter.is_empty():
+		return {"ok": false, "msg": "No active encounter."}
+	var is_ambushed := bool(pending_encounter.get("caught_off_guard", false)) or (bool(pending_encounter.get("convoy_ambush", false)) and str(pending_encounter.get("convoy_side", "")) == "friendly")
+	if is_ambushed:
+		return {"ok": false, "forced_battle": true, "msg": "Caught off guard — must execute a fighting withdrawal in tactical battle!"}
+	var enc := pending_encounter.duplicate(true)
+	var sys_id := str(enc.get("system_id", ""))
+	var sname := str(enc.get("system_name", sys_id))
+	var p_ids := _encounter_fleet_ids(enc, "player_fleet_ids", "player_fleet_id")
+	for fid in p_ids:
+		if fleets.has(fid):
+			_retreat_fleet(fleets[fid] as Dictionary, sys_id)
+	pending_encounter = {}
+	var msg := "DISENGAGED: Friendly task force withdrew from %s before battle." % sname
+	add_log(msg)
+	return {"ok": true, "msg": msg, "system_id": sys_id}
 
 
 func _encounter_fleet_ids(enc: Dictionary, list_key: String, single_key: String) -> Array:

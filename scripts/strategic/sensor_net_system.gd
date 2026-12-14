@@ -24,7 +24,7 @@ const TIER_DEFS := {
 		"monthly_upkeep": 8,
 		"upgrade_cr": 80,
 		"upgrade_spares": 12,
-		"upgrade_days": 12.0,
+		"upgrade_days": 28.0,
 	},
 	2: {
 		"label": "Sector Early-Warning Grid",
@@ -34,7 +34,7 @@ const TIER_DEFS := {
 		"monthly_upkeep": 20,
 		"upgrade_cr": 160,
 		"upgrade_spares": 24,
-		"upgrade_days": 18.0,
+		"upgrade_days": 28.0,
 	},
 	3: {
 		"label": "Core Home-System Constellation",
@@ -44,13 +44,14 @@ const TIER_DEFS := {
 		"monthly_upkeep": 42,
 		"upgrade_cr": 300,
 		"upgrade_spares": 42,
-		"upgrade_days": 26.0,
+		"upgrade_days": 42.0,
 	},
 }
 
+const UPGRADE_DAYS_PER_SAT := 14.0
 const REPAIR_COST_CR_PER_SAT := 24
 const REPAIR_COST_SPARES_PER_SAT := 4
-const REPAIR_DAYS_PER_SAT := 6.0
+const REPAIR_DAYS_PER_SAT := 10.0
 const DEFAULT_FOULING_DAYS := 28.0
 
 
@@ -95,6 +96,8 @@ static func init_system_nets(state) -> void:
 			sys["sensor_fouled_by"] = ""
 		if not sys.has("sensor_work") or typeof(sys["sensor_work"]) != TYPE_DICTIONARY:
 			sys["sensor_work"] = {}
+		if not sys.has("sensor_custom_slots") or typeof(sys["sensor_custom_slots"]) != TYPE_DICTIONARY:
+			sys["sensor_custom_slots"] = {}
 
 
 static func sanitize_state(state) -> void:
@@ -105,7 +108,14 @@ static func effective_sat_count(sys: Dictionary) -> int:
 	var tier := clampi(int(sys.get("sensor_net_tier", 0)), 0, MAX_TIER)
 	var base_cnt := int(tier_def(tier)["sat_count"])
 	var dmg := clampi(int(sys.get("sensor_sats_damaged", 0)), 0, base_cnt)
-	return maxi(0, base_cnt - dmg)
+	var alive := maxi(0, base_cnt - dmg)
+	var work := active_work(sys)
+	if not work.is_empty() and str(work.get("kind", "")) == "upgrade":
+		var deployed := maxi(0, int(work.get("sats_deployed", 0)))
+		var tgt_t := clampi(int(work.get("target_tier", tier + 1)), 1, MAX_TIER)
+		var tgt_max := int(tier_def(tgt_t)["sat_count"])
+		alive = mini(tgt_max, alive + deployed)
+	return alive
 
 
 static func active_work(sys: Dictionary) -> Dictionary:
@@ -121,13 +131,16 @@ static func next_upgrade_cost(sys: Dictionary) -> Dictionary:
 		return {}
 	var nxt := cur + 1
 	var td := tier_def(nxt)
+	var base_cnt := int(tier_def(cur)["sat_count"])
+	var new_sats := maxi(1, int(td["sat_count"]) - base_cnt)
 	return {
 		"next_tier": nxt,
 		"label": str(td["label"]),
 		"cr": int(td["upgrade_cr"]),
 		"spares": int(td["upgrade_spares"]),
-		"days": float(td["upgrade_days"]),
+		"days": float(new_sats) * UPGRADE_DAYS_PER_SAT,
 		"sat_count": int(td["sat_count"]),
+		"new_sats": new_sats,
 		"monthly_upkeep": int(td["monthly_upkeep"]),
 	}
 
@@ -144,7 +157,7 @@ static func repair_cost(sys: Dictionary) -> Dictionary:
 	}
 
 
-static func upgrade_sensor_net(state, faction_id: String, sys_id: String) -> Dictionary:
+static func upgrade_sensor_net(state, faction_id: String, sys_id: String, custom_positions: Array = []) -> Dictionary:
 	if state == null or not state.systems.has(sys_id) or not state.empires.has(faction_id):
 		return {"ok": false, "msg": "Invalid system or empire."}
 	var sys: Dictionary = state.systems[sys_id]
@@ -159,7 +172,13 @@ static func upgrade_sensor_net(state, faction_id: String, sys_id: String) -> Dic
 	var td := tier_def(nxt)
 	var cost_cr := int(td["upgrade_cr"])
 	var cost_sp := int(td["upgrade_spares"])
-	var build_days := float(td["upgrade_days"])
+	var base_cnt := int(tier_def(cur)["sat_count"])
+	var tgt_cnt := int(td["sat_count"])
+	var buoy_queue: Array = []
+	for slot_i in range(base_cnt, tgt_cnt):
+		buoy_queue.append(slot_i)
+	var new_cnt := maxi(1, buoy_queue.size())
+	var build_days := float(new_cnt) * UPGRADE_DAYS_PER_SAT
 	var emp: Dictionary = state.empires[faction_id]
 	if float(emp.get("treasury", 0.0)) < float(cost_cr):
 		return {"ok": false, "msg": "Insufficient Treasury (%d Cr required)." % cost_cr}
@@ -167,22 +186,35 @@ static func upgrade_sensor_net(state, faction_id: String, sys_id: String) -> Dic
 		return {"ok": false, "msg": "Insufficient Spares (%d Sp required)." % cost_sp}
 	emp["treasury"] = float(emp["treasury"]) - float(cost_cr)
 	emp["spares"] = int(emp["spares"]) - cost_sp
+	if not sys.has("sensor_custom_slots") or typeof(sys["sensor_custom_slots"]) != TYPE_DICTIONARY:
+		sys["sensor_custom_slots"] = {}
+	var cslots: Dictionary = sys["sensor_custom_slots"]
+	for ci in range(mini(custom_positions.size(), buoy_queue.size())):
+		var cp_raw = custom_positions[ci]
+		if typeof(cp_raw) == TYPE_VECTOR2:
+			var cp := cp_raw as Vector2
+			cslots[str(int(buoy_queue[ci]))] = {"x": cp.x, "y": cp.y}
 	var sname := str(sys["name"])
 	sys["sensor_work"] = {
 		"kind": "upgrade",
 		"faction": faction_id,
 		"target_tier": nxt,
-		"sats_to_deploy": int(td["sat_count"]) - effective_sat_count(sys),
+		"buoy_queue": buoy_queue,
+		"buoy_idx": 0,
+		"sats_deployed": 0,
+		"sats_to_deploy": new_cnt,
+		"days_per_buoy": UPGRADE_DAYS_PER_SAT,
+		"buoy_days_done": 0.0,
 		"days_done": 0.0,
 		"days_total": build_days,
 		"ship_name": "MV %s Sensor Tender" % sname,
 		"target_angle": float(abs(hash(sys_id + "_upg")) % 360) * (PI / 180.0),
 	}
-	var msg := "%s dispatched MV %s Sensor Tender to deploy Tier %d constellation (%d Cr, %d Sp · %.0fd)." % [
-		sname, sname, nxt, cost_cr, cost_sp, build_days
+	var msg := "%s dispatched MV %s Sensor Tender to deploy %d new Tier %d buoys (%d Cr, %d Sp · %.0fd)." % [
+		sname, sname, new_cnt, nxt, cost_cr, cost_sp, build_days
 	]
 	state.add_log(msg)
-	return {"ok": true, "msg": msg, "target_tier": nxt, "days": build_days}
+	return {"ok": true, "msg": msg, "target_tier": nxt, "days": build_days, "new_sats": new_cnt}
 
 
 static func repair_sensor_net(state, faction_id: String, sys_id: String) -> Dictionary:
@@ -196,6 +228,12 @@ static func repair_sensor_net(state, faction_id: String, sys_id: String) -> Dict
 	var dmg := maxi(0, int(sys.get("sensor_sats_damaged", 0)))
 	if dmg <= 0:
 		return {"ok": false, "msg": "%s Sensor Net has no damaged satellites." % str(sys["name"])}
+	var cur_t := clampi(int(sys.get("sensor_net_tier", 1)), 1, MAX_TIER)
+	var max_cnt := int(tier_def(cur_t)["sat_count"])
+	var alive_cnt := maxi(0, max_cnt - dmg)
+	var buoy_queue: Array = []
+	for slot_i in range(alive_cnt, max_cnt):
+		buoy_queue.append(slot_i)
 	var cost_cr := dmg * REPAIR_COST_CR_PER_SAT
 	var cost_sp := dmg * REPAIR_COST_SPARES_PER_SAT
 	var rep_days := float(dmg) * REPAIR_DAYS_PER_SAT
@@ -210,8 +248,13 @@ static func repair_sensor_net(state, faction_id: String, sys_id: String) -> Dict
 	sys["sensor_work"] = {
 		"kind": "repair",
 		"faction": faction_id,
-		"target_tier": int(sys.get("sensor_net_tier", 1)),
+		"target_tier": cur_t,
+		"buoy_queue": buoy_queue,
+		"buoy_idx": 0,
+		"sats_deployed": 0,
 		"sats_to_deploy": dmg,
+		"days_per_buoy": REPAIR_DAYS_PER_SAT,
+		"buoy_days_done": 0.0,
 		"days_done": 0.0,
 		"days_total": rep_days,
 		"ship_name": "MV %s Repair Tender" % sname,
@@ -282,7 +325,7 @@ static func step_days(state, dt_days: float) -> void:
 				sys["sensor_fouled_days"] = 0.0
 				sys["sensor_fouled_total_days"] = 0.0
 				sys["sensor_fouled_by"] = ""
-		# 2. Advance active satellite upgrade / repair maintenance tender
+		# 2. Advance active satellite upgrade / repair maintenance tender (Build 130: sequential buoy-by-buoy)
 		var work := active_work(sys)
 		if not work.is_empty():
 			var w_fac := str(work.get("faction", str(sys.get("owner", ""))))
@@ -299,11 +342,29 @@ static func step_days(state, dt_days: float) -> void:
 			if hostile_raider != "" and not has_friendly:
 				intercept_maintenance_ship(state, sid, hostile_raider)
 				continue
+			var w_kind := str(work.get("kind", "upgrade"))
+			var sname := str(sys["name"])
 			work["days_done"] = float(work.get("days_done", 0.0)) + dt_days
-			var d_tot := maxf(1.0, float(work.get("days_total", 12.0)))
-			if float(work["days_done"]) >= d_tot:
-				var w_kind := str(work.get("kind", "upgrade"))
-				var sname := str(sys["name"])
+			var b_queue: Array = work.get("buoy_queue", []) as Array
+			var d_per := maxf(1.0, float(work.get("days_per_buoy", UPGRADE_DAYS_PER_SAT if w_kind == "upgrade" else REPAIR_DAYS_PER_SAT)))
+			var b_idx := int(work.get("buoy_idx", 0))
+			var b_done := float(work.get("buoy_days_done", 0.0)) + dt_days
+			var total_q := maxi(1, b_queue.size()) if not b_queue.is_empty() else maxi(1, int(work.get("sats_to_deploy", 1)))
+			while b_done >= d_per - 0.0001 and b_idx < total_q:
+				b_done = maxf(0.0, b_done - d_per)
+				b_idx += 1
+				work["buoy_idx"] = b_idx
+				work["sats_deployed"] = int(work.get("sats_deployed", 0)) + 1
+				if w_kind == "repair":
+					sys["sensor_sats_damaged"] = maxi(0, int(sys.get("sensor_sats_damaged", 0)) - 1)
+				if b_idx < total_q:
+					var act_str := "deployed" if w_kind == "upgrade" else "replaced"
+					state.add_log("%s: %s %s buoy %d/%d — active ping online." % [
+						sname, str(work.get("ship_name", "Sensor Tender")), act_str, b_idx, total_q
+					])
+			work["buoy_days_done"] = b_done
+			var d_tot := maxf(1.0, float(work.get("days_total", 14.0)))
+			if b_idx >= total_q or float(work["days_done"]) >= d_tot - 0.0001:
 				if w_kind == "upgrade":
 					var tgt_t := clampi(int(work.get("target_tier", 1)), 1, MAX_TIER)
 					sys["sensor_net_tier"] = tgt_t
@@ -334,45 +395,65 @@ static func annual_upkeep_for_faction(state, faction_id: String) -> int:
 	return monthly_upkeep_for_faction(state, faction_id) * 12
 
 
-static func build_orrery_satellites(sys: Dictionary, sys_id: String, hl_r: float, prim_r: float, wh_node: Dictionary, rng: RandomNumberGenerator) -> Array:
+static func constellation_slots(tier: int, sys_id: String, hl_r: float, prim_r: float, wh_node: Dictionary, custom_slots: Dictionary = {}) -> Array:
+	var cl_t := clampi(tier, 0, MAX_TIER)
+	var need := int(tier_def(cl_t)["sat_count"])
+	if need <= 0:
+		return []
+	var rng := RandomNumberGenerator.new()
+	rng.seed = int(abs(hash("%s::sensor_slots_v2" % sys_id))) + 31
+	var base_rot := rng.randf_range(0.0, TAU)
+	var inner_r := clampf(prim_r + 32.0, 92.0, hl_r * 0.54)
+	var mid_r := clampf(hl_r * 0.64, inner_r + 28.0, hl_r * 0.74)
+	var outer_r := hl_r * 0.83
+	var all_slots: Array = []
+	# Slots 0..1 (Tier 1 Picket Array — stable prefix)
+	if not wh_node.is_empty():
+		var wh_p := Vector2(wh_node["pos"])
+		var wh_dir := wh_p.normalized() if wh_p.length() > 1.0 else Vector2.RIGHT
+		all_slots.append({"pos": wh_p - wh_dir * 38.0, "role": "Wormhole Picket"})
+		all_slots.append({"pos": Vector2.from_angle(wh_dir.angle() + PI) * inner_r, "role": "Inner Orbit Array"})
+	else:
+		all_slots.append({"pos": Vector2.from_angle(base_rot) * inner_r, "role": "Inner Orbit Array"})
+		all_slots.append({"pos": Vector2.from_angle(base_rot + PI) * inner_r, "role": "Inner Orbit Array"})
+	# Slots 2..3 (Tier 2 Sector Early-Warning Grid additions)
+	all_slots.append({"pos": Vector2.from_angle(base_rot + PI * 0.5) * mid_r, "role": "Sector Buoy"})
+	all_slots.append({"pos": Vector2.from_angle(base_rot + PI * 1.5) * mid_r, "role": "Sector Buoy"})
+	# Slots 4..6 (Tier 3 Core Home-System Constellation additions)
+	for j in range(3):
+		var oa := base_rot + 0.42 + float(j) * (TAU / 3.0) + rng.randf_range(-0.12, 0.12)
+		var orad := outer_r + rng.randf_range(-14.0, 12.0)
+		all_slots.append({"pos": Vector2.from_angle(oa) * orad, "role": "Hyper-Limit Picket"})
+	var out: Array = []
+	for idx in range(mini(need, all_slots.size())):
+		var sl_d: Dictionary = all_slots[idx]
+		var ckey := str(idx)
+		if custom_slots.has(ckey) and typeof(custom_slots[ckey]) == TYPE_DICTIONARY:
+			var cs: Dictionary = custom_slots[ckey]
+			sl_d = {"pos": Vector2(float(cs.get("x", 0.0)), float(cs.get("y", 0.0))), "role": "Custom Buoy"}
+		out.append(sl_d)
+	return out
+
+
+static func build_orrery_satellites(sys: Dictionary, sys_id: String, hl_r: float, prim_r: float, wh_node: Dictionary, _rng: RandomNumberGenerator = null) -> Array:
 	var out: Array = []
 	var tier := clampi(int(sys.get("sensor_net_tier", 0)), 0, MAX_TIER)
 	var alive := effective_sat_count(sys)
-	if tier <= 0 or alive <= 0:
+	if alive <= 0:
 		return out
-	var td := tier_def(tier)
+	var slot_tier := tier
+	var work := active_work(sys)
+	if not work.is_empty() and str(work.get("kind", "")) == "upgrade":
+		slot_tier = maxi(slot_tier, clampi(int(work.get("target_tier", tier + 1)), 1, MAX_TIER))
+	var ping_tier := maxi(1, tier) if tier > 0 else slot_tier
+	var td := tier_def(ping_tier)
 	var ping_r := float(td["ping_radius"])
 	var owner := str(sys.get("owner", ""))
 	var fouled := float(sys.get("sensor_fouled_days", 0.0)) > 0.01
 	var fouled_by := str(sys.get("sensor_fouled_by", ""))
-
-	var slots: Array = []
-	var base_rot := rng.randf_range(0.0, TAU)
-	if not wh_node.is_empty():
-		var wh_p := Vector2(wh_node["pos"])
-		var wh_dir := wh_p.normalized() if wh_p.length() > 1.0 else Vector2.RIGHT
-		slots.append({"pos": wh_p - wh_dir * 38.0, "role": "Wormhole Picket"})
-	var inner_r := clampf(prim_r + 32.0, 92.0, hl_r * 0.56)
-	var outer_r := hl_r * 0.82
-	if alive <= 2:
-		for i in range(alive):
-			if slots.size() >= alive:
-				break
-			var a := base_rot + float(i) * PI
-			slots.append({"pos": Vector2.from_angle(a) * clampf(hl_r * 0.60, inner_r, outer_r), "role": "Sector Buoy"})
-	else:
-		var inner_cnt := 2 if alive >= 4 else 1
-		for i in range(inner_cnt):
-			if slots.size() >= alive:
-				break
-			var ia := base_rot + float(i) * (TAU / float(maxi(1, inner_cnt))) + 0.35
-			slots.append({"pos": Vector2.from_angle(ia) * inner_r, "role": "Inner Orbit Array"})
-		var rem := maxi(0, alive - slots.size())
-		for j in range(rem):
-			var oa := base_rot + float(j) * (TAU / float(maxi(1, rem))) + rng.randf_range(-0.14, 0.14)
-			var orad := outer_r + rng.randf_range(-18.0, 14.0)
-			slots.append({"pos": Vector2.from_angle(oa) * orad, "role": "Hyper-Limit Picket"})
-
+	var raw_cs = sys.get("sensor_custom_slots", {})
+	var cslots: Dictionary = raw_cs as Dictionary if typeof(raw_cs) == TYPE_DICTIONARY else {}
+	var slots := constellation_slots(slot_tier, sys_id, hl_r, prim_r, wh_node, cslots)
 	for idx in range(mini(alive, slots.size())):
 		var sl: Dictionary = slots[idx]
 		out.append({
@@ -380,7 +461,7 @@ static func build_orrery_satellites(sys: Dictionary, sys_id: String, hl_r: float
 			"name": "Recon Buoy #%d (%s)" % [idx + 1, str(sl["role"])],
 			"role": str(sl["role"]),
 			"owner": owner,
-			"tier": tier,
+			"tier": ping_tier,
 			"pos": Vector2(sl["pos"]),
 			"ping_radius": ping_r,
 			"phase": float(idx) * 0.95,

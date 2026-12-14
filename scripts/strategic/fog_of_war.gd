@@ -12,7 +12,24 @@ const BuPersType = preload("res://scripts/strategic/bupers_system.gd")
 
 const FLEET_SENSOR_RADIUS := 135.0
 const ORBITAL_WATCH_RADIUS := 78.0
+const PLANET_SENSOR_RADIUS := 72.0
+const DEPOT_SENSOR_RADIUS := 62.0
+const STATION_SENSOR_RADIUS := 80.0
+const CLAIM_SENSOR_RADIUS := 50.0
+const WORMHOLE_SENSOR_RADIUS := 66.0
 const INTERCEPT_DURATION_DAYS := 45.0
+
+
+static func installation_sensor_radius(kind: String) -> float:
+	match kind:
+		"shipyard", "fort":
+			return STATION_SENSOR_RADIUS
+		"depot":
+			return DEPOT_SENSOR_RADIUS
+		"claim_station":
+			return CLAIM_SENSOR_RADIUS
+		_:
+			return 0.0
 
 
 static func sanitize_state(state) -> void:
@@ -161,11 +178,15 @@ static func system_visibility(state, viewer_faction: String, sys_id: String) -> 
 	return {"visible": false, "level": "dark", "reason": "dark", "label": "No Intel", "fouled": false}
 
 
-static func is_entity_detected_in_system(state, viewer_faction: String, sys_id: String, entity_pos: Vector2, entity_faction: String, orrery: Dictionary = {}) -> bool:
+static func is_entity_detected_in_system(state, viewer_faction: String, sys_id: String, entity_pos: Vector2, entity_faction: String, orrery: Dictionary = {}, sim_time: float = 0.0) -> bool:
 	if state == null or not state.systems.has(sys_id):
 		return false
 	if entity_faction == viewer_faction:
 		return true
+	# Active tactical encounter in this system always reveals the engaged hostile faction during Orrery Recon
+	if not state.pending_encounter.is_empty() and str(state.pending_encounter.get("system_id", "")) == sys_id:
+		if str(state.pending_encounter.get("hostile_faction", "")) == entity_faction:
+			return true
 	var sys: Dictionary = state.systems[sys_id]
 	var owner := str(sys.get("owner", ""))
 
@@ -191,20 +212,32 @@ static func is_entity_detected_in_system(state, viewer_faction: String, sys_id: 
 		if f_pos.distance_to(entity_pos) <= s_rad:
 			return true
 
-	# Owned (or Sensor-Pact) System Sensor Satellite Array + Short-Range Orbital Watch
+	# Owned (or Sensor-Pact) System Baseline Sensors (Planets, Depots, Shipyards, Forts, Wormhole) + Sensor Satellites
 	if owner == viewer_faction or shared_owner:
 		var fouled_for_attacker := SensorNetSystemType.is_system_fouled_for(sys, entity_faction)
-		# Short-range orbital watch around primary planet & installations (visual/close-in picket)
-		var prim_r := float(orrery.get("primary_orbit_r", 132.0))
-		if entity_pos.length() <= maxf(ORBITAL_WATCH_RADIUS, prim_r * 0.55) and not fouled_for_attacker:
-			return true
 		if not orrery.is_empty():
+			# 1. Habitable / primary planet orbital traffic-control sensors
+			for p_item in (orrery.get("planets", []) as Array):
+				var pd: Dictionary = p_item
+				if bool(pd.get("primary", false)) or bool(pd.get("habitable", false)):
+					var pr_orb := float(pd.get("orbit_r", 120.0))
+					var p_ang := float(pd.get("base_angle", 0.0)) + float(pd.get("angular_speed", 0.02)) * sim_time
+					var p_pos := Vector2.from_angle(p_ang) * pr_orb
+					if p_pos.distance_to(entity_pos) <= PLANET_SENSOR_RADIUS:
+						return true
+			# 2. Owned installations (Shipyards, Forts, BuLog Depots, Claim Stations)
 			for inst_item in (orrery.get("installations", []) as Array):
 				var inst: Dictionary = inst_item
-				if str(inst.get("owner", "")) == owner:
-					if Vector2(inst.get("pos", Vector2.ZERO)).distance_to(entity_pos) <= ORBITAL_WATCH_RADIUS:
+				var i_owner := str(inst.get("owner", ""))
+				if i_owner == owner or i_owner == viewer_faction:
+					var i_rad := installation_sensor_radius(str(inst.get("kind", "")))
+					if i_rad > 0.0 and Vector2(inst.get("pos", Vector2.ZERO)).distance_to(entity_pos) <= i_rad:
 						return true
-			# Active-ping Sensor Satellite Domes (disabled if ONI-fouled for this attacker!)
+			# 3. Owned Wormhole Junction / Terminus traffic-control sensors
+			var wh_n: Dictionary = orrery.get("wormhole_node", {})
+			if not wh_n.is_empty() and Vector2(wh_n.get("pos", Vector2.ZERO)).distance_to(entity_pos) <= WORMHOLE_SENSOR_RADIUS:
+				return true
+			# 4. Active-ping Sensor Satellite Domes (disabled if ONI-fouled for this attacker!)
 			if not fouled_for_attacker:
 				for sat_item in (orrery.get("satellites", []) as Array):
 					var sat: Dictionary = sat_item

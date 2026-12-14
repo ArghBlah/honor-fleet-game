@@ -162,6 +162,7 @@ func _initialize() -> void:
 	_test_build_127_star_system_orrery()
 	_test_build_128_sensor_nets_and_oni_fouling()
 	_test_build_129_fog_of_war_and_in_system()
+	_test_build_130_orrery_recon_tenders_and_pan()
 	print("Headless tests: %d passed, %d failed." % [passes, failures])
 	quit(1 if failures > 0 else 0)
 
@@ -3392,7 +3393,7 @@ func _test_build_128_sensor_nets_and_oni_fouling() -> void:
 		SensorNetSystemType.step_days(st, float(u_res.get("days", 18.0)) + 1.0)
 		var new_tier := int((st.systems[upg_sid] as Dictionary).get("sensor_net_tier", 0))
 		var new_upk := SensorNetSystemType.annual_upkeep_for_faction(st, "manticore")
-		var proj := BudgetLedgerType.project_empire(st, "manticore")
+		var proj: Dictionary = BudgetLedgerType.compute_projection(st, "manticore")
 		_check(new_tier == old_tier + 1 and new_upk > old_upk and float(proj.get("sensor_net_upkeep_cr", 0.0)) == float(new_upk),
 			"Build 128 SensorNet: tender completes deployment on schedule, increases tier, and updates BudgetLedger upkeep")
 		var hit := SensorNetSystemType.damage_satellites(st, upg_sid, 1)
@@ -3503,6 +3504,72 @@ func _test_build_129_fog_of_war_and_in_system() -> void:
 	var st3 := StrategicStateType.new()
 	_check(st3.from_dict(saved) and DiplomacySystemType.has_sensor_pact(st3, "manticore", "andermani") and FogOfWarType.has_active_intercept(st3, "manticore", "haven", "haven"),
 		"Build 129 Save: sensor_pacts, intel_intercepts, and in-system fleet coordinates round-trip cleanly")
+
+
+func _test_build_130_orrery_recon_tenders_and_pan() -> void:
+	# 1. Sequential buoy-by-buoy sensor tender deployment (multi-week + live intermediate buoys)
+	var st := StrategicStateType.new()
+	st.new_campaign("manticore", 1905)
+	var emp: Dictionary = st.empires["manticore"]
+	emp["treasury"] = 5000.0
+	emp["spares"] = 500
+	var bas: Dictionary = st.systems["basilisk"]
+	bas["owner"] = "manticore"
+	bas["sensor_net_tier"] = 1
+	bas["sensor_sats_damaged"] = 0
+	bas["sensor_work"] = {}
+	var upg := SensorNetSystemType.upgrade_sensor_net(st, "manticore", "basilisk")
+	_check(bool(upg.get("ok", false)) and float(upg.get("days", 0.0)) >= 28.0,
+		"Build 130 Tenders: T1->T2 upgrade takes multi-week duration (28d for 2 new buoys)")
+	var orr_start: Dictionary = SystemOrreryDataType.build_system_orrery(st, "basilisk")
+	var live_start: Dictionary = SystemOrreryDataType.collect_live_entities(st, "basilisk", orr_start, 0.0)
+	var tnds: Array = live_start.get("maintenance_ships", []) as Array
+	_check(tnds.size() == 1 and ((tnds[0] as Dictionary).get("waypoints", []) as Array).size() == 3,
+		"Build 130 Tenders: orrery tender exposes origin + 2 sequential buoy waypoints")
+	# Advance 15 days -> first new buoy (buoy #3) should come online while upgrade is still active
+	SensorNetSystemType.step_days(st, 15.0)
+	_check(SensorNetSystemType.effective_sat_count(bas) == 3 and not SensorNetSystemType.active_work(bas).is_empty(),
+		"Build 130 Tenders: buoy 1 of 2 comes online live mid-upgrade before tender finishes")
+	# Advance another 15 days -> upgrade completes at Tier 2 with 4 buoys
+	SensorNetSystemType.step_days(st, 15.0)
+	_check(int(bas.get("sensor_net_tier", 0)) == 2 and SensorNetSystemType.effective_sat_count(bas) == 4 and SensorNetSystemType.active_work(bas).is_empty(),
+		"Build 130 Tenders: tender completes all queued buoys and upgrades system to Tier 2")
+
+	# 2. Pre-battle Retreat vs Caught-Off-Guard Fighting Withdrawal
+	var st2 := StrategicStateType.new()
+	st2.new_campaign("manticore", 1905)
+	st2.declare_war("manticore", "haven")
+	var pf: Dictionary = st2.fleets["flt_1"]
+	var hf: Dictionary = st2.fleets["flt_h1"]
+	pf["system_id"] = "manticore"
+	pf["transit_to"] = ""
+	pf["sys_pos"] = Vector2(100.0, 0.0)
+	hf["system_id"] = "manticore"
+	hf["transit_to"] = ""
+	hf["sys_pos"] = Vector2(108.0, 0.0)
+	(st2.systems["manticore"] as Dictionary)["sensor_net_tier"] = 3
+	(st2.systems["manticore"] as Dictionary)["sensor_fouled_days"] = 0.0
+	var enc_ok := st2._check_system_encounter("manticore")
+	_check(not enc_ok.is_empty() and not bool(enc_ok.get("caught_off_guard", true)),
+		"Build 130 Encounter: contact inside intact friendly sensor net is not caught off guard")
+	var ret_res := st2.retreat_pending_encounter()
+	_check(bool(ret_res.get("ok", false)) and st2.pending_encounter.is_empty(),
+		"Build 130 Encounter: strategic retreat disengages friendly fleet and clears pending_encounter")
+
+	# Ambush via ONI sensor fouling -> caught_off_guard = true -> strategic retreat blocked
+	pf["system_id"] = "manticore"
+	pf["transit_to"] = ""
+	pf["sys_pos"] = Vector2(100.0, 0.0)
+	hf["system_id"] = "manticore"
+	hf["transit_to"] = ""
+	hf["sys_pos"] = Vector2(108.0, 0.0)
+	SensorNetSystemType.apply_sensor_fouling(st2, "manticore", "haven", 20.0)
+	var enc_amb := st2._check_system_encounter("manticore")
+	_check(not enc_amb.is_empty() and bool(enc_amb.get("caught_off_guard", false)),
+		"Build 130 Encounter: hostile ONI sensor fouling flags encounter as caught_off_guard")
+	var ret_blk := st2.retreat_pending_encounter()
+	_check(not bool(ret_blk.get("ok", true)) and bool(ret_blk.get("forced_battle", false)),
+		"Build 130 Encounter: caught_off_guard blocks instant strategic retreat (requires Fighting Withdrawal)")
 
 
 
