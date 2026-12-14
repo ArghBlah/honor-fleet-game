@@ -6,7 +6,7 @@ extends RefCounted
 const FleetSyncType = preload("res://scripts/strategic/fleet_sync.gd")
 const BuPersType = preload("res://scripts/strategic/bupers_system.gd")
 
-const MAX_FLEET_SHIPS := 12
+const MAX_FLEET_SHIPS := 48
 
 
 static func _retarget_pax_for_ship(state, ship_uid: String, new_fleet_id: String) -> void:

@@ -1,9 +1,10 @@
-# Build 110: Global Settings Modal Overlay (UI Text Size / Scale with Live Preview).
-# Accessible from Main Menu, Strategic Star Map, and Tactical HUD.
+# Build 110 / Build 141: Global Settings Modal Overlay (Display & Audio + Remappable Hotkeys).
+# Accessible from Main Menu, Strategic Star Map, and Tactical HUD (ESC / Menu -> Settings).
 class_name SettingsOverlay
 extends Control
 
 const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
+const HotkeyConfigType = preload("res://scripts/ui/hotkey_config.gd")
 const CicThemeType = preload("res://scripts/ui/cic_theme.gd")
 const MilspecPanelType = preload("res://scripts/ui/milspec_panel.gd")
 const TacticalAudioType = preload("res://scripts/audio/tactical_audio.gd")
@@ -12,15 +13,29 @@ signal scale_changed(new_scale: float)
 signal sfx_volume_changed(new_vol: float)
 signal map_preset_changed(new_preset: String)
 signal palette_changed(new_palette: String)
+signal hotkeys_changed()
 signal closed()
 
 static var _open_count := 0
+static var _capturing_count := 0
 
 var updating_ui := false
 var _dragging_slider := false
 var _dragging_sfx_slider := false
 var _dirty_save := false
 var _counted_open := false
+var _active_tab := "display"
+var _capturing_action := ""
+var _counted_capturing := false
+
+var _tab_display_btn: Button
+var _tab_hotkeys_btn: Button
+var _display_page: VBoxContainer
+var _hotkeys_page: VBoxContainer
+var _hotkey_hint_lbl: Label
+var _hotkey_btns: Dictionary = {}
+var _hotkey_cat_lbls: Array[Label] = []
+
 var scale_slider: HSlider
 var pct_lbl: Label
 var preset_btns: Dictionary = {}
@@ -58,6 +73,21 @@ static func is_open() -> bool:
 	return _open_count > 0
 
 
+static func is_capturing_hotkey() -> bool:
+	return _capturing_count > 0
+
+
+func _set_capturing_action(aid: String) -> void:
+	_capturing_action = aid
+	var now_cap := _capturing_action != ""
+	if now_cap and not _counted_capturing:
+		_counted_capturing = true
+		_capturing_count += 1
+	elif not now_cap and _counted_capturing:
+		_counted_capturing = false
+		_capturing_count = maxi(0, _capturing_count - 1)
+
+
 func _sync_open_count() -> void:
 	if visible and not _counted_open:
 		_counted_open = true
@@ -71,6 +101,7 @@ func _notification(what: int) -> void:
 	if what == NOTIFICATION_VISIBILITY_CHANGED:
 		_sync_open_count()
 		if not visible:
+			_set_capturing_action("")
 			_dragging_slider = false
 			_dragging_sfx_slider = false
 			if _audition_player != null and _audition_player.playing:
@@ -79,6 +110,7 @@ func _notification(what: int) -> void:
 				GameSettingsType.save_settings()
 				_dirty_save = false
 	elif what == NOTIFICATION_PREDELETE or what == NOTIFICATION_EXIT_TREE:
+		_set_capturing_action("")
 		if _counted_open:
 			_counted_open = false
 			_open_count = maxi(0, _open_count - 1)
@@ -95,7 +127,7 @@ func _build_ui() -> void:
 	add_child(center)
 
 	_main_card = MilspecPanelType.new(false, true, 18.0, 16.0)
-	_main_card.custom_minimum_size = Vector2(660.0, 0.0)
+	_main_card.custom_minimum_size = Vector2(700.0, 0.0)
 	center.add_child(_main_card)
 
 	var vb := VBoxContainer.new()
@@ -105,7 +137,7 @@ func _build_ui() -> void:
 	var hdr := HBoxContainer.new()
 	vb.add_child(hdr)
 	_title_lbl = Label.new()
-	_title_lbl.text = "CIC INTERFACE, DISPLAY & AUDIO SETTINGS"
+	_title_lbl.text = "CIC INTERFACE, DISPLAY, AUDIO & HOTKEYS"
 	_title_lbl.add_theme_font_size_override("font_size", 17)
 	_title_lbl.add_theme_color_override("font_color", CicThemeType.token("accent_primary"))
 	_title_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -115,17 +147,42 @@ func _build_ui() -> void:
 	close_top.pressed.connect(close_modal)
 	hdr.add_child(close_top)
 
+	# Build 141: Top settings tab bar (Display & Audio | Hotkeys).
+	var tab_row := HBoxContainer.new()
+	tab_row.add_theme_constant_override("separation", 8)
+	vb.add_child(tab_row)
+	_tab_display_btn = Button.new()
+	_tab_display_btn.text = "Display & Audio"
+	_tab_display_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_tab_display_btn.custom_minimum_size = Vector2(0.0, 32.0)
+	_tab_display_btn.focus_mode = Control.FOCUS_NONE
+	_tab_display_btn.pressed.connect(func() -> void: set_active_tab("display"))
+	tab_row.add_child(_tab_display_btn)
+
+	_tab_hotkeys_btn = Button.new()
+	_tab_hotkeys_btn.text = "Hotkeys & Keybindings"
+	_tab_hotkeys_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_tab_hotkeys_btn.custom_minimum_size = Vector2(0.0, 32.0)
+	_tab_hotkeys_btn.focus_mode = Control.FOCUS_NONE
+	_tab_hotkeys_btn.pressed.connect(func() -> void: set_active_tab("hotkeys"))
+	tab_row.add_child(_tab_hotkeys_btn)
+
 	vb.add_child(HSeparator.new())
+
+	# --- Page 1: Display & Audio ---
+	_display_page = VBoxContainer.new()
+	_display_page.add_theme_constant_override("separation", 10)
+	vb.add_child(_display_page)
 
 	_palette_hdr_lbl = Label.new()
 	_palette_hdr_lbl.text = "CIC COLOR PALETTE (Milspec Brackets [ ] · Applies Across All Screens)"
 	_palette_hdr_lbl.add_theme_font_size_override("font_size", 13)
 	_palette_hdr_lbl.add_theme_color_override("font_color", CicThemeType.token("accent_primary"))
-	vb.add_child(_palette_hdr_lbl)
+	_display_page.add_child(_palette_hdr_lbl)
 
 	var pal_row := HBoxContainer.new()
 	pal_row.add_theme_constant_override("separation", 6)
-	vb.add_child(pal_row)
+	_display_page.add_child(pal_row)
 	for pal_id in CicThemeType.PALETTE_ORDER:
 		var cap_pal := str(pal_id)
 		var pbtn := Button.new()
@@ -140,19 +197,19 @@ func _build_ui() -> void:
 	palette_desc_lbl = Label.new()
 	palette_desc_lbl.add_theme_font_size_override("font_size", 12)
 	palette_desc_lbl.add_theme_color_override("font_color", CicThemeType.token("text_muted"))
-	vb.add_child(palette_desc_lbl)
+	_display_page.add_child(palette_desc_lbl)
 
-	vb.add_child(HSeparator.new())
+	_display_page.add_child(HSeparator.new())
 
 	var sub := Label.new()
 	sub.text = "UI Text Size — scales menus, Star Map panels, Bureau screens, tooltips, and Tactical readouts."
 	sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	sub.add_theme_color_override("font_color", Color(0.78, 0.86, 0.94))
-	vb.add_child(sub)
+	_display_page.add_child(sub)
 
 	var p_row := HBoxContainer.new()
 	p_row.add_theme_constant_override("separation", 6)
-	vb.add_child(p_row)
+	_display_page.add_child(p_row)
 	for p in GameSettingsType.PRESETS:
 		var pd: Dictionary = p
 		var pid := str(pd["id"])
@@ -166,7 +223,7 @@ func _build_ui() -> void:
 
 	var s_row := HBoxContainer.new()
 	s_row.add_theme_constant_override("separation", 10)
-	vb.add_child(s_row)
+	_display_page.add_child(s_row)
 	var sl_lbl := Label.new()
 	sl_lbl.text = "Fine-tune:"
 	s_row.add_child(sl_lbl)
@@ -198,7 +255,7 @@ func _build_ui() -> void:
 
 	_prev_card = MilspecPanelType.new(true, false, 12.0, 10.0)
 	_prev_card.bracket_length = 6.0
-	vb.add_child(_prev_card)
+	_display_page.add_child(_prev_card)
 	preview_box = RichTextLabel.new()
 	preview_box.bbcode_enabled = true
 	preview_box.fit_content = true
@@ -206,17 +263,17 @@ func _build_ui() -> void:
 	preview_box.add_theme_font_size_override("normal_font_size", 12)
 	_prev_card.add_child(preview_box)
 
-	vb.add_child(HSeparator.new())
+	_display_page.add_child(HSeparator.new())
 
 	_audio_hdr_lbl = Label.new()
 	_audio_hdr_lbl.text = "COMBAT AUDIO (44.1 kHz War DSP)"
 	_audio_hdr_lbl.add_theme_font_size_override("font_size", 14)
 	_audio_hdr_lbl.add_theme_color_override("font_color", CicThemeType.token("accent_primary"))
-	vb.add_child(_audio_hdr_lbl)
+	_display_page.add_child(_audio_hdr_lbl)
 
 	var a_row := HBoxContainer.new()
 	a_row.add_theme_constant_override("separation", 10)
-	vb.add_child(a_row)
+	_display_page.add_child(a_row)
 	var a_lbl := Label.new()
 	a_lbl.text = "Combat Audio Volume:"
 	a_row.add_child(a_lbl)
@@ -248,7 +305,7 @@ func _build_ui() -> void:
 
 	var aud_row := HBoxContainer.new()
 	aud_row.add_theme_constant_override("separation", 6)
-	vb.add_child(aud_row)
+	_display_page.add_child(aud_row)
 	var aud_lbl := Label.new()
 	aud_lbl.text = "Audition:"
 	aud_lbl.add_theme_color_override("font_color", Color(0.76, 0.84, 0.92))
@@ -271,7 +328,7 @@ func _build_ui() -> void:
 
 	var chat_row := HBoxContainer.new()
 	chat_row.add_theme_constant_override("separation", 16)
-	vb.add_child(chat_row)
+	_display_page.add_child(chat_row)
 	chatter_callouts_check = CheckBox.new()
 	chatter_callouts_check.text = "Floating Ship Callouts"
 	chatter_callouts_check.tooltip_text = "Show brief radio speech pills above speaking ships during battle."
@@ -293,9 +350,9 @@ func _build_ui() -> void:
 
 	var map_row := HBoxContainer.new()
 	map_row.add_theme_constant_override("separation", 6)
-	vb.add_child(map_row)
+	_display_page.add_child(map_row)
 	var mp_lbl := Label.new()
-	mp_lbl.text = "Battle Map Clutter (V):"
+	mp_lbl.text = "Battle Map Clutter:"
 	mp_lbl.add_theme_color_override("font_color", Color(0.76, 0.84, 0.92))
 	map_row.add_child(mp_lbl)
 	for mp_spec in [
@@ -316,21 +373,109 @@ func _build_ui() -> void:
 		map_row.add_child(mbtn)
 		map_preset_btns[mpid] = mbtn
 
+	# --- Page 2: Hotkeys & Keybindings ---
+	_hotkeys_page = VBoxContainer.new()
+	_hotkeys_page.add_theme_constant_override("separation", 8)
+	_hotkeys_page.visible = false
+	vb.add_child(_hotkeys_page)
+
+	_hotkey_hint_lbl = Label.new()
+	_hotkey_hint_lbl.text = "Click any binding to remap. Supports all keyboard keys including NUMPAD (0-9, +, -, *, /, Enter). Esc cancels."
+	_hotkey_hint_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_hotkey_hint_lbl.add_theme_font_size_override("font_size", 12)
+	_hotkey_hint_lbl.add_theme_color_override("font_color", CicThemeType.token("text_muted"))
+	_hotkeys_page.add_child(_hotkey_hint_lbl)
+
+	var hk_scroll := ScrollContainer.new()
+	hk_scroll.custom_minimum_size = Vector2(660.0, 420.0)
+	hk_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hk_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_hotkeys_page.add_child(hk_scroll)
+
+	var hk_list := VBoxContainer.new()
+	hk_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hk_list.add_theme_constant_override("separation", 5)
+	hk_scroll.add_child(hk_list)
+
+	for cat in HotkeyConfigType.categories():
+		var cat_lbl := Label.new()
+		cat_lbl.text = cat.to_upper()
+		cat_lbl.add_theme_font_size_override("font_size", 12)
+		cat_lbl.add_theme_color_override("font_color", CicThemeType.token("accent_primary"))
+		hk_list.add_child(cat_lbl)
+		_hotkey_cat_lbls.append(cat_lbl)
+
+		for act in HotkeyConfigType.ACTIONS:
+			if str(act["category"]) != cat:
+				continue
+			var aid := str(act["id"])
+			var row := HBoxContainer.new()
+			row.add_theme_constant_override("separation", 8)
+			hk_list.add_child(row)
+
+			var text_col := VBoxContainer.new()
+			text_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			text_col.add_theme_constant_override("separation", 1)
+			row.add_child(text_col)
+
+			var name_lbl := Label.new()
+			name_lbl.text = str(act["label"])
+			name_lbl.add_theme_font_size_override("font_size", 13)
+			text_col.add_child(name_lbl)
+
+			var desc_lbl := Label.new()
+			desc_lbl.text = str(act["desc"])
+			desc_lbl.add_theme_font_size_override("font_size", 11)
+			desc_lbl.add_theme_color_override("font_color", CicThemeType.token("text_muted"))
+			text_col.add_child(desc_lbl)
+
+			var bind_btn := Button.new()
+			bind_btn.custom_minimum_size = Vector2(148.0, 30.0)
+			bind_btn.focus_mode = Control.FOCUS_NONE
+			bind_btn.tooltip_text = "Click, then press any key (including Numpad) to remap."
+			bind_btn.pressed.connect(func() -> void: _begin_hotkey_capture(aid))
+			row.add_child(bind_btn)
+			_hotkey_btns[aid] = bind_btn
+
+		hk_list.add_child(HSeparator.new())
+
+	# Control groups note (non-remapped chord reference)
+	var cg_note := Label.new()
+	cg_note.text = "Fleet Control Groups: 1-9 recall group · Ctrl/Cmd + 1-9 assign group · Alt + 1-9 clear group · Esc opens Game Menu."
+	cg_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	cg_note.add_theme_font_size_override("font_size", 11)
+	cg_note.add_theme_color_override("font_color", CicThemeType.token("text_muted"))
+	_hotkeys_page.add_child(cg_note)
+
 	var foot := HBoxContainer.new()
 	foot.alignment = BoxContainer.ALIGNMENT_END
 	foot.add_theme_constant_override("separation", 10)
 	vb.add_child(foot)
+	var reset_hk_btn := Button.new()
+	reset_hk_btn.text = "Reset Hotkeys"
+	reset_hk_btn.focus_mode = Control.FOCUS_NONE
+	reset_hk_btn.pressed.connect(func() -> void:
+		_set_capturing_action("")
+		GameSettingsType.reset_hotkeys(true)
+		refresh()
+		hotkeys_changed.emit()
+	)
+	foot.add_child(reset_hk_btn)
 	var reset_btn := Button.new()
-	reset_btn.text = "Reset Defaults"
+	reset_btn.text = "Reset All Defaults"
+	reset_btn.focus_mode = Control.FOCUS_NONE
 	reset_btn.pressed.connect(func() -> void:
+		_set_capturing_action("")
 		_apply_scale(GameSettingsType.DEFAULT_TEXT_SCALE, false)
 		GameSettingsType.set_chatter_callouts_enabled(GameSettingsType.DEFAULT_CHATTER_CALLOUTS, false)
 		GameSettingsType.set_chatter_sfx_enabled(GameSettingsType.DEFAULT_CHATTER_SFX, false)
 		var def_mp := GameSettingsType.set_map_preset(GameSettingsType.DEFAULT_MAP_PRESET, false)
 		var def_pal := GameSettingsType.set_ui_palette(GameSettingsType.DEFAULT_UI_PALETTE, false)
+		GameSettingsType.reset_hotkeys(false)
 		_apply_sfx_volume(GameSettingsType.DEFAULT_SFX_VOLUME, true)
 		map_preset_changed.emit(def_mp)
 		palette_changed.emit(def_pal)
+		hotkeys_changed.emit()
 	)
 	foot.add_child(reset_btn)
 	_done_btn = Button.new()
@@ -339,6 +484,24 @@ func _build_ui() -> void:
 	_done_btn.add_theme_color_override("font_color", CicThemeType.token("good"))
 	_done_btn.pressed.connect(close_modal)
 	foot.add_child(_done_btn)
+
+
+func set_active_tab(tab_id: String) -> void:
+	_set_capturing_action("")
+	_active_tab = "hotkeys" if tab_id == "hotkeys" else "display"
+	if _display_page != null:
+		_display_page.visible = _active_tab == "display"
+	if _hotkeys_page != null:
+		_hotkeys_page.visible = _active_tab == "hotkeys"
+	refresh()
+
+
+func _begin_hotkey_capture(action_id: String) -> void:
+	if _capturing_action == action_id:
+		_set_capturing_action("")
+	else:
+		_set_capturing_action(action_id)
+	refresh()
 
 
 func _apply_palette(pal_id: String, persist: bool = true) -> void:
@@ -353,12 +516,24 @@ func refresh_cic_theme() -> void:
 	var sec: Color = CicThemeType.token("accent_secondary")
 	var good_c: Color = CicThemeType.token("good")
 	var muted: Color = CicThemeType.token("text_muted")
+	var txt_main: Color = CicThemeType.token("text_main")
 	if _title_lbl != null:
 		_title_lbl.add_theme_color_override("font_color", prim)
 	if _palette_hdr_lbl != null:
 		_palette_hdr_lbl.add_theme_color_override("font_color", prim)
 	if _audio_hdr_lbl != null:
 		_audio_hdr_lbl.add_theme_color_override("font_color", prim)
+	for cl in _hotkey_cat_lbls:
+		if cl != null:
+			cl.add_theme_color_override("font_color", prim)
+	if _tab_display_btn != null:
+		var d_act := _active_tab == "display"
+		_tab_display_btn.add_theme_stylebox_override("normal", CicThemeType.make_button_style("normal", d_act))
+		_tab_display_btn.add_theme_color_override("font_color", prim if d_act else txt_main)
+	if _tab_hotkeys_btn != null:
+		var h_act := _active_tab == "hotkeys"
+		_tab_hotkeys_btn.add_theme_stylebox_override("normal", CicThemeType.make_button_style("normal", h_act))
+		_tab_hotkeys_btn.add_theme_color_override("font_color", prim if h_act else txt_main)
 	if pct_lbl != null:
 		pct_lbl.add_theme_color_override("font_color", sec)
 	if sfx_pct_lbl != null:
@@ -416,13 +591,21 @@ func audition_sound(kind: String) -> AudioStreamWAV:
 	return clip
 
 
-func open_modal() -> void:
+func open_modal(initial_tab: String = "") -> void:
+	_set_capturing_action("")
+	if initial_tab != "":
+		_active_tab = "hotkeys" if initial_tab == "hotkeys" else "display"
+	if _display_page != null:
+		_display_page.visible = _active_tab == "display"
+	if _hotkeys_page != null:
+		_hotkeys_page.visible = _active_tab == "hotkeys"
 	visible = true
 	_sync_open_count()
 	refresh()
 
 
 func close_modal() -> void:
+	_set_capturing_action("")
 	_dragging_slider = false
 	_dragging_sfx_slider = false
 	if _audition_player != null and _audition_player.playing:
@@ -470,8 +653,54 @@ func refresh() -> void:
 		pb.add_theme_color_override("font_color", CicThemeType.token("accent_primary", str(pal_id)) if is_sel else CicThemeType.token("text_main", str(pal_id)))
 	if palette_desc_lbl != null:
 		palette_desc_lbl.text = "Active Palette: %s — %s" % [CicThemeType.palette_label(cur_pal), CicThemeType.palette_subtitle(cur_pal)]
+
+	# Refresh hotkey binding buttons
+	var prim: Color = CicThemeType.token("accent_primary")
+	var sec: Color = CicThemeType.token("accent_secondary")
+	var txt_main: Color = CicThemeType.token("text_main")
+	for aid in _hotkey_btns.keys():
+		var hbtn: Button = _hotkey_btns[aid]
+		if _capturing_action == str(aid):
+			hbtn.text = "Press key..."
+			hbtn.add_theme_color_override("font_color", sec)
+			hbtn.add_theme_stylebox_override("normal", CicThemeType.make_button_style("normal", true))
+		else:
+			hbtn.text = "[ %s ]" % GameSettingsType.hotkey_label(str(aid))
+			hbtn.add_theme_color_override("font_color", txt_main)
+			hbtn.add_theme_stylebox_override("normal", CicThemeType.make_button_style("normal", false))
+	if _hotkey_hint_lbl != null:
+		if _capturing_action != "":
+			var adef := HotkeyConfigType.action_def(_capturing_action)
+			_hotkey_hint_lbl.text = "Listening for '%s' — press ANY key (including Numpad 0-9, +, -, *, /, Enter) or Esc to cancel." % str(adef.get("label", _capturing_action))
+			_hotkey_hint_lbl.add_theme_color_override("font_color", sec)
+		else:
+			_hotkey_hint_lbl.text = "Click any binding to remap. Supports all keyboard keys including NUMPAD (0-9, +, -, *, /, Enter). Same-scope conflicts swap automatically."
+			_hotkey_hint_lbl.add_theme_color_override("font_color", CicThemeType.token("text_muted"))
+
 	refresh_cic_theme()
 	updating_ui = false
+
+
+func _input(event: InputEvent) -> void:
+	if not visible or _capturing_action == "":
+		return
+	if event is InputEventKey:
+		var kev: InputEventKey = event
+		if kev.pressed and not kev.echo:
+			var code: int = kev.keycode if kev.keycode != KEY_NONE else kev.physical_keycode
+			if code == KEY_ESCAPE:
+				_set_capturing_action("")
+				refresh()
+			elif HotkeyConfigType.is_key_remappable(code):
+				GameSettingsType.set_hotkey(_capturing_action, code, true)
+				_set_capturing_action("")
+				refresh()
+				hotkeys_changed.emit()
+			else:
+				if _hotkey_hint_lbl != null:
+					_hotkey_hint_lbl.text = "Modifier-only keys cannot be bound alone. Press another key (Numpad OK) or Esc to cancel."
+					_hotkey_hint_lbl.add_theme_color_override("font_color", CicThemeType.token("alert"))
+		get_viewport().set_input_as_handled()
 
 
 func _gui_input(event: InputEvent) -> void:
@@ -487,5 +716,9 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey:
 		var kev: InputEventKey = event
 		if kev.pressed and not kev.echo and kev.keycode == KEY_ESCAPE:
-			close_modal()
+			if _capturing_action != "":
+				_set_capturing_action("")
+				refresh()
+			else:
+				close_modal()
 		get_viewport().set_input_as_handled()

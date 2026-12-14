@@ -92,7 +92,7 @@ func _build_ui() -> void:
 	_mode_btn.text = "▲ Log"
 	_mode_btn.focus_mode = Control.FOCUS_NONE
 	_mode_btn.add_theme_font_size_override("font_size", 10)
-	_mode_btn.tooltip_text = "Expand full Bridge Comms history or collapse to 3-line fade ticker."
+	_mode_btn.tooltip_text = "Expand full Bridge Comms history or collapse to compact scrollable ticker."
 	_mode_btn.pressed.connect(func() -> void:
 		set_compact_mode(not compact_mode)
 	)
@@ -100,22 +100,45 @@ func _build_ui() -> void:
 
 	_feed = RichTextLabel.new()
 	_feed.bbcode_enabled = false
-	_feed.scroll_active = not compact_mode
+	_feed.scroll_active = true
 	_feed.scroll_following = true
 	_feed.fit_content = false
 	_feed.selection_enabled = false
-	_feed.custom_minimum_size = Vector2(280.0, 48.0 if compact_mode else 128.0)
+	_feed.mouse_filter = Control.MOUSE_FILTER_STOP
+	_feed.custom_minimum_size = Vector2(280.0, 96.0 if compact_mode else 200.0)
 	_feed.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_feed.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_feed.add_theme_font_size_override("normal_font_size", 11)
 	_feed.add_theme_font_size_override("bold_font_size", 11)
 	_feed.meta_underlined = true
 	_feed.meta_clicked.connect(_on_meta_clicked)
+	_feed.gui_input.connect(_on_feed_gui_input)
 	add_child(_feed)
 
 	_sync_filter_buttons()
 	_apply_mode_ui()
 	_render_empty_hint()
+
+
+func _on_feed_gui_input(event: InputEvent) -> void:
+	if _feed == null:
+		return
+	var sb := _feed.get_v_scroll_bar()
+	if event is InputEventMouseButton:
+		var mb: InputEventMouseButton = event
+		if mb.button_index == MOUSE_BUTTON_WHEEL_UP or mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+			if mb.pressed and sb != null:
+				var step := maxf(24.0, sb.page * 0.25)
+				if mb.button_index == MOUSE_BUTTON_WHEEL_UP:
+					sb.value = maxf(sb.min_value, sb.value - step)
+				else:
+					sb.value = minf(sb.max_value, sb.value + step)
+			accept_event()
+	elif event is InputEventPanGesture:
+		var pg: InputEventPanGesture = event
+		if sb != null:
+			sb.value = clampf(sb.value + pg.delta.y * 18.0, sb.min_value, sb.max_value)
+		accept_event()
 
 
 func set_compact_mode(on: bool) -> void:
@@ -127,17 +150,17 @@ func set_compact_mode(on: bool) -> void:
 
 func _apply_mode_ui() -> void:
 	if _mode_btn != null:
-		_mode_btn.text = "▲ Log" if compact_mode else "▼ Ticker"
+		_mode_btn.text = "▲ Log" if compact_mode else "▼ Compact"
 	if _all_btn != null:
 		_all_btn.visible = not compact_mode
 	if _alerts_btn != null:
 		_alerts_btn.visible = not compact_mode
 	if _clear_btn != null:
 		_clear_btn.visible = not compact_mode
-	custom_minimum_size = Vector2(300.0, 72.0 if compact_mode else 160.0)
+	custom_minimum_size = Vector2(300.0, 124.0 if compact_mode else 232.0)
 	if _feed != null:
-		_feed.scroll_active = not compact_mode
-		_feed.custom_minimum_size = Vector2(280.0, 46.0 if compact_mode else 128.0)
+		_feed.scroll_active = true
+		_feed.custom_minimum_size = Vector2(280.0, 96.0 if compact_mode else 200.0)
 
 
 func refresh_cic_theme() -> void:
@@ -261,10 +284,7 @@ func append_entry(e: Dictionary) -> void:
 		_cached_entries.remove_at(0)
 	if _feed == null:
 		return
-	if compact_mode:
-		rebuild(_cached_entries)
-		return
-	if alerts_only:
+	if alerts_only and not compact_mode:
 		var sev := str(e.get("severity", "order"))
 		if sev != "warning" and sev != "critical":
 			_update_count_label()
@@ -296,15 +316,8 @@ func rebuild(entries: Array) -> void:
 		_update_count_label()
 		return
 
-	if compact_mode:
-		var start_idx := maxi(0, filtered.size() - TICKER_MAX_LINES)
-		var count_shown := filtered.size() - start_idx
-		for i in range(count_shown):
-			var alpha_idx := clampi(TICKER_MAX_LINES - count_shown + i, 0, TICKER_ALPHAS.size() - 1)
-			_append_entry_to_feed(filtered[start_idx + i], float(TICKER_ALPHAS[alpha_idx]))
-	else:
-		for e_item in filtered:
-			_append_entry_to_feed(e_item, 1.0)
+	for e_item in filtered:
+		_append_entry_to_feed(e_item, 1.0)
 	_update_count_label()
 
 

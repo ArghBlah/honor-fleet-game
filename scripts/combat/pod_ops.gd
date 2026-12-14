@@ -595,15 +595,17 @@ func step(dt: float, sim_t: float) -> void:
 				bool(ig_ord.get("all_fleet", false))
 			)
 
-	# 2. Age & prune launch/interception streaks.
+	# 2. Age & prune launch/interception streaks (in-place compaction).
 	if not pod_launch_streaks.is_empty():
-		var keep_s: Array = []
-		for st_item in pod_launch_streaks:
-			var st: Dictionary = st_item
-			st["age"] = float(st.get("age", 0.0)) + dt
-			if float(st["age"]) < float(st.get("life", STREAK_LIFE_S)):
-				keep_s.append(st)
-		pod_launch_streaks = keep_s
+		var write_s: int = 0
+		for i in range(pod_launch_streaks.size()):
+			var st: Dictionary = pod_launch_streaks[i]
+			var next_age: float = float(st.get("age", 0.0)) + dt
+			st["age"] = next_age
+			if next_age < float(st.get("life", STREAK_LIFE_S)):
+				pod_launch_streaks[write_s] = st
+				write_s += 1
+		pod_launch_streaks.resize(write_s)
 
 	# 3. Advance active pods (ejecting -> drifting -> igniting -> spent).
 	var igniting_trigger_keys: Dictionary = {}
@@ -687,14 +689,15 @@ func step(dt: float, sim_t: float) -> void:
 		for gkey in groups.keys():
 			_ignite_pod_group(groups[gkey] as Array)
 
-	# 6. Compact dead pods cleanly.
+	# 6. Compact dead pods in-place.
 	if not active_pods.is_empty():
-		var keep_p: Array = []
-		for p_item in active_pods:
-			var pod: Dictionary = p_item
+		var write_p: int = 0
+		for i in range(active_pods.size()):
+			var pod: Dictionary = active_pods[i]
 			if not bool(pod.get("dead", false)):
-				keep_p.append(pod)
-		active_pods = keep_p
+				active_pods[write_p] = pod
+				write_p += 1
+		active_pods.resize(write_p)
 
 
 func _pod_group_key(pod: Dictionary) -> String:

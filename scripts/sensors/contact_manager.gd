@@ -76,5 +76,14 @@ func prune_salvos(active_salvo_ids: Dictionary) -> void:
 			side_contacts.erase(k)
 
 
-func side_snapshot(side: String) -> Dictionary:
-	return contacts_by_side.get(side, {}).duplicate(true)
+func side_snapshot(side: String, include_salvos: bool = true) -> Dictionary:
+	var src: Dictionary = contacts_by_side.get(side, {})
+	if include_salvos:
+		return src.duplicate(true)
+	var out: Dictionary = {}
+	for cid in src.keys():
+		var k := str(cid)
+		if k.begins_with("salvo-"):
+			continue
+		out[k] = (src[cid] as Dictionary).duplicate()
+	return out

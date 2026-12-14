@@ -5,6 +5,7 @@ class_name TacticalHeaderBar
 extends PanelContainer
 
 const CicThemeType = preload("res://scripts/ui/cic_theme.gd")
+const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
 
 signal cycle_view_pressed()
 signal toggle_arcs_pressed()
@@ -164,12 +165,20 @@ func update_state(snap: Dictionary) -> void:
 			_pods_lbl.text = "|  ◆ %d PODS" % pods
 			_pods_lbl.add_theme_color_override("font_color", c_sec)
 
+	var v_key := GameSettingsType.hotkey_label("cycle_map_view")
+	var r_key := GameSettingsType.hotkey_label("peek_arcs")
+	var h_key := GameSettingsType.hotkey_label("toggle_clear_view")
 	if _view_btn != null:
-		_view_btn.text = "[V] %s" % preset
+		_view_btn.text = "[%s] %s" % [v_key, preset]
+		_view_btn.tooltip_text = "Cycle tactical map overlay preset: Clean / Minimal / Full (hotkey %s)." % v_key
 	if _arcs_btn != null:
+		_arcs_btn.text = "[%s] ARCS" % r_key
+		_arcs_btn.tooltip_text = "Toggle firing arcs & range rings overlay (or hold %s to peek)." % r_key
 		_arcs_btn.set_pressed_no_signal(arcs_on)
 		_arcs_btn.add_theme_color_override("font_color", c_sec if arcs_on else c_text)
 	if _clear_btn != null:
+		_clear_btn.text = "[%s] CLEAR" % h_key
+		_clear_btn.tooltip_text = "Collapse or restore floating HUD panels for an unobstructed plot tank (hotkey %s)." % h_key
 		_clear_btn.set_pressed_no_signal(clear_on)
 		_clear_btn.add_theme_color_override("font_color", c_prim if clear_on else c_text)
 

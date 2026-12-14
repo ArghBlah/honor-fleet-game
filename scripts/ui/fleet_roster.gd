@@ -164,22 +164,47 @@ func _draw() -> void:
 		var fraction := clampf(hull / hull_max, 0.0, 1.0)
 		var hull_shown: bool = known and bool(row.get("hull_known", true))
 
+		var ship_type := str(row.get("type", "")).strip_edges()
+		var type_prefix := (ship_type + " ") if ship_type != "" else ""
+		var label_x := 12.0
 		if compact:
-			# One line: name, a short hull bar, then the status word or stamina mark.
-			draw_string(font, Vector2(14.0, y + 15.0), g_prefix + str(row.get("name", "")), HORIZONTAL_ALIGNMENT_LEFT, 122.0, 13, name_color)
-			var small_bar := Rect2(140.0, y + 8.0, 80.0, 5.0)
+			# One line: group + hull type tag + ship name, a short hull bar, then status word or stamina mark.
+			var cur_x := label_x
+			var max_right := 172.0
+			if g_prefix != "":
+				draw_string(font, Vector2(cur_x, y + 15.0), g_prefix, HORIZONTAL_ALIGNMENT_LEFT, maxf(0.0, max_right - cur_x), 12, c_warn if in_sel_group else c_label)
+				cur_x += font.get_string_size(g_prefix, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 12).x
+			if type_prefix != "" and cur_x < max_right - 16.0:
+				var type_col: Color = c_friendly.lerp(c_label, 0.35) if not bool(row.get("hostile", false)) else c_hostile.lerp(c_label, 0.35)
+				if not alive:
+					type_col = c_dim
+				draw_string(font, Vector2(cur_x, y + 15.0), type_prefix, HORIZONTAL_ALIGNMENT_LEFT, maxf(0.0, max_right - cur_x), 11, type_col)
+				cur_x += font.get_string_size(type_prefix, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 11).x
+			draw_string(font, Vector2(cur_x, y + 15.0), str(row.get("name", "")), HORIZONTAL_ALIGNMENT_LEFT, maxf(20.0, max_right - cur_x), 12, name_color)
+			var small_bar := Rect2(176.0, y + 8.0, 62.0, 5.0)
 			draw_rect(small_bar, BAR_TRACK)
 			if hull_shown and alive:
 				draw_rect(Rect2(small_bar.position, Vector2(small_bar.size.x * fraction, small_bar.size.y)), _hull_color(fraction, accent))
 			elif known and alive:
 				draw_string(font, Vector2(small_bar.end.x + 4.0, y + 15.0), "?", HORIZONTAL_ALIGNMENT_LEFT, -1.0, 10, c_label)
 			if status_text != "":
-				draw_string(font, Vector2(size.x - 12.0 - 70.0, y + 15.0), status_text, HORIZONTAL_ALIGNMENT_RIGHT, 70.0, 10, status_color)
+				draw_string(font, Vector2(size.x - 10.0 - 56.0, y + 15.0), status_text, HORIZONTAL_ALIGNMENT_RIGHT, 56.0, 10, status_color)
 			elif alive:
-				_stamina_mark(row, Vector2(size.x - 12.0, y + 8.0), 24.0)
+				_stamina_mark(row, Vector2(size.x - 10.0, y + 8.0), 22.0)
 			continue
 
-		draw_string(font, Vector2(14.0, y + 16.0), g_prefix + str(row.get("name", "")), HORIZONTAL_ALIGNMENT_LEFT, 165.0, 15, name_color)
+		var full_x := 14.0
+		var full_max_right := 214.0
+		if g_prefix != "":
+			draw_string(font, Vector2(full_x, y + 16.0), g_prefix, HORIZONTAL_ALIGNMENT_LEFT, maxf(0.0, full_max_right - full_x), 13, c_warn if in_sel_group else c_label)
+			full_x += font.get_string_size(g_prefix, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 13).x
+		if type_prefix != "" and full_x < full_max_right - 20.0:
+			var full_type_col: Color = c_friendly.lerp(c_label, 0.35) if not bool(row.get("hostile", false)) else c_hostile.lerp(c_label, 0.35)
+			if not alive:
+				full_type_col = c_dim
+			draw_string(font, Vector2(full_x, y + 16.0), type_prefix, HORIZONTAL_ALIGNMENT_LEFT, maxf(0.0, full_max_right - full_x), 12, full_type_col)
+			full_x += font.get_string_size(type_prefix, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 12).x
+		draw_string(font, Vector2(full_x, y + 16.0), str(row.get("name", "")), HORIZONTAL_ALIGNMENT_LEFT, maxf(24.0, full_max_right - full_x), 14, name_color)
 		if status_text != "":
 			draw_string(font, Vector2(size.x - 12.0 - 150.0, y + 16.0), status_text, HORIZONTAL_ALIGNMENT_RIGHT, 150.0, 11, status_color)
 		elif alive:

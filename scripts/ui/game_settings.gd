@@ -5,6 +5,7 @@ class_name GameSettings
 extends RefCounted
 
 const CicThemeType = preload("res://scripts/ui/cic_theme.gd")
+const HotkeyConfigType = preload("res://scripts/ui/hotkey_config.gd")
 
 const SETTINGS_PATH := "user://honor_fleet_settings.json"
 const MIN_TEXT_SCALE := 0.85
@@ -26,6 +27,14 @@ const PRESETS := [
 	{"id": "xl", "label": "Extra Large (145%)", "scale": 1.45},
 ]
 
+const DEFAULT_FORMATION_PRESETS := [
+	{"name": "Wall of Battle", "type": "abreast", "spacing": 10.0, "builtin": true},
+	{"name": "Tight Escort Screen", "type": "screen", "spacing": 3.0, "builtin": true},
+	{"name": "Assault Wedge", "type": "wedge", "spacing": 12.0, "builtin": true},
+	{"name": "Breakthrough Column", "type": "ahead", "spacing": 8.0, "builtin": true},
+]
+const VALID_FORMATION_TYPES := ["abreast", "ahead", "wedge", "echelon", "screen"]
+
 static var _loaded := false
 static var _text_scale := DEFAULT_TEXT_SCALE
 static var _sfx_volume := DEFAULT_SFX_VOLUME
@@ -33,6 +42,8 @@ static var _chatter_callouts := DEFAULT_CHATTER_CALLOUTS
 static var _chatter_sfx := DEFAULT_CHATTER_SFX
 static var _map_preset := DEFAULT_MAP_PRESET
 static var _ui_palette := DEFAULT_UI_PALETTE
+static var _hotkeys: Dictionary = {}
+static var _custom_formation_presets: Array = []
 
 
 static func load_settings() -> void:
@@ -43,6 +54,8 @@ static func load_settings() -> void:
 	_chatter_sfx = DEFAULT_CHATTER_SFX
 	_map_preset = DEFAULT_MAP_PRESET
 	_ui_palette = DEFAULT_UI_PALETTE
+	_hotkeys = HotkeyConfigType.default_bindings()
+	_custom_formation_presets = []
 	CicThemeType.set_active_palette(_ui_palette)
 	if not FileAccess.file_exists(SETTINGS_PATH):
 		return
@@ -71,6 +84,8 @@ static func load_settings() -> void:
 	var raw_mp := str(d.get("map_preset", DEFAULT_MAP_PRESET)).strip_edges().to_lower()
 	_map_preset = raw_mp if raw_mp in VALID_MAP_PRESETS else DEFAULT_MAP_PRESET
 	_ui_palette = CicThemeType.sanitize_palette(str(d.get("ui_palette", DEFAULT_UI_PALETTE)))
+	_hotkeys = HotkeyConfigType.sanitize_bindings(d.get("hotkeys", {}))
+	_custom_formation_presets = _sanitize_formation_presets(d.get("formation_presets", []))
 	CicThemeType.set_active_palette(_ui_palette)
 
 
@@ -78,14 +93,18 @@ static func save_settings() -> bool:
 	var f := FileAccess.open(SETTINGS_PATH, FileAccess.WRITE)
 	if f == null:
 		return false
+	if _hotkeys.is_empty():
+		_hotkeys = HotkeyConfigType.default_bindings()
 	f.store_string(JSON.stringify({
-		"version": 5,
+		"version": 7,
 		"text_scale": _text_scale,
 		"sfx_volume": _sfx_volume,
 		"chatter_callouts": _chatter_callouts,
 		"chatter_sfx": _chatter_sfx,
 		"map_preset": _map_preset,
 		"ui_palette": _ui_palette,
+		"hotkeys": _hotkeys,
+		"formation_presets": _custom_formation_presets,
 	}))
 	f.close()
 	return true
@@ -176,6 +195,102 @@ static func set_ui_palette(pid: String, persist: bool = true) -> String:
 	if persist:
 		save_settings()
 	return _ui_palette
+
+
+static func hotkeys() -> Dictionary:
+	if not _loaded:
+		load_settings()
+	if _hotkeys.is_empty():
+		_hotkeys = HotkeyConfigType.default_bindings()
+	return _hotkeys
+
+
+static func hotkey_code(action_id: String) -> int:
+	return HotkeyConfigType.keycode_for(hotkeys(), action_id)
+
+
+static func hotkey_label(action_id: String) -> String:
+	return HotkeyConfigType.short_badge(hotkeys(), action_id)
+
+
+static func hotkey_matches(event: InputEvent, action_id: String) -> bool:
+	return HotkeyConfigType.event_matches(event, hotkeys(), action_id)
+
+
+static func hotkey_held(action_id: String) -> bool:
+	return HotkeyConfigType.is_held(hotkeys(), action_id)
+
+
+static func set_hotkey(action_id: String, keycode: int, persist: bool = true) -> Dictionary:
+	_loaded = true
+	_hotkeys = HotkeyConfigType.rebind(hotkeys(), action_id, keycode)
+	if persist:
+		save_settings()
+	return _hotkeys
+
+
+static func reset_hotkeys(persist: bool = true) -> Dictionary:
+	_loaded = true
+	_hotkeys = HotkeyConfigType.default_bindings()
+	if persist:
+		save_settings()
+	return _hotkeys
+
+
+static func _sanitize_formation_presets(raw) -> Array:
+	var out: Array = []
+	if typeof(raw) != TYPE_ARRAY:
+		return out
+	for item in (raw as Array):
+		if typeof(item) != TYPE_DICTIONARY:
+			continue
+		var d: Dictionary = item
+		var nm := str(d.get("name", "")).strip_edges().substr(0, 32)
+		var ft := str(d.get("type", "abreast")).strip_edges().to_lower()
+		if nm == "" or ft not in VALID_FORMATION_TYPES:
+			continue
+		var sp := float(d.get("spacing", 10.0))
+		if not is_finite(sp):
+			sp = 10.0
+		sp = clampf(roundf(sp), 2.0, 40.0)
+		out.append({"name": nm, "type": ft, "spacing": sp, "builtin": false})
+		if out.size() >= 12:
+			break
+	return out
+
+
+static func formation_presets() -> Array:
+	if not _loaded:
+		load_settings()
+	var out: Array = []
+	for p in DEFAULT_FORMATION_PRESETS:
+		out.append((p as Dictionary).duplicate())
+	for p in _custom_formation_presets:
+		out.append((p as Dictionary).duplicate())
+	return out
+
+
+static func add_formation_preset(preset_name: String, form_type: String, spacing: float, persist: bool = true) -> Array:
+	if not _loaded:
+		load_settings()
+	var nm := preset_name.strip_edges().substr(0, 32)
+	var ft := form_type.strip_edges().to_lower()
+	if nm == "" or ft not in VALID_FORMATION_TYPES:
+		return formation_presets()
+	var sp := clampf(roundf(spacing if is_finite(spacing) else 10.0), 2.0, 40.0)
+	var replaced := false
+	for i in range(_custom_formation_presets.size()):
+		if str((_custom_formation_presets[i] as Dictionary).get("name", "")).to_lower() == nm.to_lower():
+			_custom_formation_presets[i] = {"name": nm, "type": ft, "spacing": sp, "builtin": false}
+			replaced = true
+			break
+	if not replaced:
+		if _custom_formation_presets.size() >= 12:
+			_custom_formation_presets.pop_front()
+		_custom_formation_presets.append({"name": nm, "type": ft, "spacing": sp, "builtin": false})
+	if persist:
+		save_settings()
+	return formation_presets()
 
 
 static func scaled_px(base_px: int) -> int:

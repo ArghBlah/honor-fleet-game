@@ -537,7 +537,9 @@ static func collect_live_entities(state, sys_id: String, orrery: Dictionary, sim
 			"has_admiral": not (flt.get("admiral", {}) as Dictionary).is_empty(),
 		})
 
-	# Also include fleets currently departing from or arriving at sys_id near the Hyper-Limit / Wormhole
+	# Also include fleets currently departing from or arriving at sys_id near the Hyper-Limit / Wormhole.
+	# Build 141: Gate visibility by transit progress so ships in hyperspace never teleport-appear in the
+	# destination system immediately upon departure.
 	for fid_k in state.fleets.keys():
 		var flt_t: Dictionary = state.fleets[fid_k]
 		var t_from := str(flt_t.get("transit_from", ""))
@@ -548,15 +550,28 @@ static func collect_live_entities(state, sys_id: String, orrery: Dictionary, sim
 			continue
 		var frac := clampf(float(flt_t.get("transit_progress", 0.0)) / maxf(0.05, float(flt_t.get("transit_days", 1.0))), 0.0, 1.0)
 		var departing := (t_from == sys_id)
+		var is_wh_t := bool(flt_t.get("transit_wormhole", false))
+		if is_wh_t:
+			if departing and frac >= 0.50:
+				continue
+			if not departing and frac < 0.50:
+				continue
+		else:
+			if departing and frac > 0.22:
+				continue
+			if not departing and frac < 0.85:
+				continue
 		var other_id := t_to if departing else t_from
 		var pos_t := Vector2.ZERO
-		if bool(flt_t.get("transit_wormhole", false)) and not wh_node.is_empty():
+		if is_wh_t and not wh_node.is_empty():
 			var wh_p := Vector2(wh_node["pos"])
 			var dir := wh_p.normalized() if wh_p.length() > 1.0 else Vector2.RIGHT
-			pos_t = wh_p + dir.orthogonal() * (18.0 if departing else -18.0)
+			var local_f := (frac / 0.50) if departing else ((frac - 0.50) / 0.50)
+			var offset_r := lerpf(28.0, 4.0, local_f) if departing else lerpf(4.0, 22.0, local_f)
+			pos_t = wh_p + dir.orthogonal() * (offset_r if departing else -offset_r)
 		else:
 			var ex_ang := _exit_angle_for_neighbor(orrery, other_id)
-			var radial := lerpf(hl_r * 0.72, hl_r + 12.0, frac) if departing else lerpf(hl_r + 12.0, hl_r * 0.72, frac)
+			var radial := lerpf(hl_r * 0.72, hl_r + 14.0, frac / 0.22) if departing else lerpf(hl_r + 14.0, hl_r - 8.0, (frac - 0.85) / 0.15)
 			pos_t = Vector2.from_angle(ex_ang + (0.06 if departing else -0.06)) * radial
 		var tfac := str(flt_t.get("faction", ""))
 		if not FogOfWarType.is_entity_detected_in_system(state, pf, sys_id, pos_t, tfac, orrery, sim_time):
@@ -593,10 +608,15 @@ static func collect_live_entities(state, sys_id: String, orrery: Dictionary, sim
 			var ca := 1.85 + float(c_idx) * 0.42 + sim_time * 0.0055
 			c_pos = Vector2.from_angle(ca) * clampf(prim_r + 22.0, 88.0, hl_r - 65.0)
 		else:
-			var other_c := c_to if c_from == sys_id else c_from
-			var ex_a := _exit_angle_for_neighbor(orrery, other_c)
+			var c_dep := (c_from == sys_id)
 			var c_frac := clampf(float(cnv.get("transit_progress", 0.0)) / maxf(0.05, float(cnv.get("transit_days", 1.0))), 0.0, 1.0)
-			var cr := lerpf(hl_r * 0.68, hl_r + 8.0, c_frac) if c_from == sys_id else lerpf(hl_r + 8.0, hl_r * 0.68, c_frac)
+			if c_dep and c_frac > 0.22:
+				continue
+			if not c_dep and c_frac < 0.85:
+				continue
+			var other_c := c_to if c_dep else c_from
+			var ex_a := _exit_angle_for_neighbor(orrery, other_c)
+			var cr := lerpf(hl_r * 0.68, hl_r + 10.0, c_frac / 0.22) if c_dep else lerpf(hl_r + 10.0, hl_r - 8.0, (c_frac - 0.85) / 0.15)
 			c_pos = Vector2.from_angle(ex_a + 0.11) * cr
 		var cfac := str(cnv.get("faction", ""))
 		if not FogOfWarType.is_entity_detected_in_system(state, pf, sys_id, c_pos, cfac, orrery, sim_time):
@@ -630,16 +650,28 @@ static func collect_live_entities(state, sys_id: String, orrery: Dictionary, sim
 			var va := -2.1 + float(civ_idx) * 0.55 + sim_time * 0.0035
 			cv_pos = Vector2.from_angle(va) * clampf(prim_r + 52.0, 108.0, hl_r - 54.0)
 		else:
-			var other_v := cv_to if cv_from == sys_id else cv_from
+			var v_dep := (cv_from == sys_id)
+			var v_wh := bool(civ.get("transit_wormhole", false))
 			var v_frac := clampf(float(civ.get("transit_progress", 0.0)) / maxf(0.05, float(civ.get("transit_days", 1.0))), 0.0, 1.0)
-			if bool(civ.get("transit_wormhole", false)) and not wh_node.is_empty():
+			if v_wh:
+				if v_dep and v_frac >= 0.50:
+					continue
+				if not v_dep and v_frac < 0.50:
+					continue
+			else:
+				if v_dep and v_frac > 0.22:
+					continue
+				if not v_dep and v_frac < 0.85:
+					continue
+			var other_v := cv_to if v_dep else cv_from
+			if v_wh and not wh_node.is_empty():
 				var wh_pv := Vector2(wh_node["pos"])
 				var dir_v := wh_pv.normalized() if wh_pv.length() > 1.0 else Vector2.RIGHT
 				var inner_p := dir_v * clampf(prim_r + 24.0, 88.0, wh_pv.length() * 0.72)
-				cv_pos = inner_p.lerp(wh_pv, v_frac) if cv_from == sys_id else wh_pv.lerp(inner_p, v_frac)
+				cv_pos = inner_p.lerp(wh_pv, v_frac / 0.50) if v_dep else wh_pv.lerp(inner_p, (v_frac - 0.50) / 0.50)
 			else:
 				var ex_v := _exit_angle_for_neighbor(orrery, other_v)
-				var vr := lerpf(hl_r * 0.64, hl_r + 4.0, v_frac) if cv_from == sys_id else lerpf(hl_r + 4.0, hl_r * 0.64, v_frac)
+				var vr := lerpf(hl_r * 0.64, hl_r + 6.0, v_frac / 0.22) if v_dep else lerpf(hl_r + 6.0, hl_r - 8.0, (v_frac - 0.85) / 0.15)
 				cv_pos = Vector2.from_angle(ex_v - 0.10) * vr
 		var cvfac := str(civ.get("faction", "neutral"))
 		if not FogOfWarType.is_entity_detected_in_system(state, pf, sys_id, cv_pos, cvfac, orrery, sim_time):

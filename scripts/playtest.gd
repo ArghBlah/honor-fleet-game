@@ -89,10 +89,15 @@ const WithdrawOpsType = preload("res://scripts/combat/withdraw_ops.gd")
 const EnemyFireOpsType = preload("res://scripts/combat/enemy_fire_ops.gd")
 const SilentRunningType = preload("res://scripts/combat/silent_running.gd")
 const StealthType = preload("res://scripts/combat/stealth.gd")   # Build 89: running dark
+const SpatialGridType = preload("res://scripts/combat/spatial_grid.gd")   # Build 140: Titanic 2D spatial hash grid
+const TitanicMultiMeshLayerType = preload("res://scripts/ui/titanic_multimesh_layer.gd")   # Build 140: GPU MultiMesh glow pass
 
 var damage_rng := RandomNumberGenerator.new()
 var engineering_ops: EngineeringOpsType
 var boarding_ops: BoardingOpsType
+var spatial_grid_friendly: SpatialGridType = SpatialGridType.new(24.0)
+var spatial_grid_hostile: SpatialGridType = SpatialGridType.new(24.0)
+var titanic_vfx_layer: TitanicMultiMeshLayerType = null
 var strike_ops: StrikeOpsType
 var withdraw_ops: WithdrawOpsType
 var withdraw_orders: Array = []   # Build 85: withdrawal (and cancel) orders in flight at light speed
@@ -185,7 +190,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "139"
+const BUILD_LABEL := "141"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -288,8 +293,13 @@ var fx_spark_cursor := 0        # Build 103: O(1) ring-buffer overwrite index fo
 var fx_ring_cursor := 0         # Build 103: O(1) ring-buffer overwrite index for fx_rings
 const FRAME_SIM_BUDGET_US := 25000      # Build 105: cap sim CPU at 25 ms/frame to prevent 2 FPS death spirals
 const CM_DECISION_INTERVAL := 0.20      # Build 105: run auto CM & auto wedge scans at 5 Hz instead of 20 Hz
+const CONTACT_UPDATE_INTERVAL := 0.20   # Build 141: run full sensor/contact scans at 5 Hz instead of 20 Hz
+const SIGHTING_PRUNE_INTERVAL := 5.0    # Build 141: prune expired sighting spans every 5 s
+const SIGHTING_MAX_AGE_S := 60.0        # Build 141: light-speed horizon cap (600 hexes)
 const REPLAY_SAMPLE_STEP := 0.25        # Build 105: sample snapshots at 4 Hz (exported at 0.5 s via EVERY=2)
 var cm_decision_accum := 0.20           # triggers immediately at T+0 of every cycle
+var contact_update_accum := 0.20        # triggers immediately at T+0 of every cycle
+var sighting_prune_accum := 0.0
 var tick_cm_kills_by_salvo: Dictionary = {}
 var tick_queued_leakers: Dictionary = {}
 var tick_threat_auto_cm: Dictionary = {}
@@ -315,6 +325,7 @@ var formations := {}            # formation id -> {"type", "spacing", "members":
 var next_formation_id := 1
 var formation_option: OptionButton
 var formation_spacing_spin: SpinBox
+var formation_preset_btn: MenuButton
 var missiles: Array = []
 var turn := 1
 var state := "plan"              # "plan", "exec", or "over"
@@ -385,6 +396,7 @@ var new_game_btn: Button
 var place_panel: PanelContainer
 var place_formation_option: OptionButton
 var place_spacing_spin: SpinBox
+var place_preset_btn: MenuButton
 var place_anchor := Vector2.ZERO        # centre of the friendly deployment zone (set when placement begins)
 var place_enemy_anchor := Vector2.ZERO
 var drag_key := ""                      # ship being dragged during placement
@@ -628,14 +640,23 @@ func _battle_snapshot() -> Dictionary:
 				"mql": int(missile.get("mql", 0)),
 				"probe": bool(missile.get("probe", false)),
 			})
+	var ship_states: Array[Dictionary] = []
+	ship_states.resize(fleet.size())
+	for si in range(fleet.size()):
+		ship_states[si] = _ship_snapshot(fleet[si])
+	var craft_states: Array[Dictionary] = []
+	craft_states.resize(boarding_craft.size())
+	for ci in range(boarding_craft.size()):
+		var c: Dictionary = boarding_craft[ci]
+		craft_states[ci] = {"id": str(c["id"]), "pos": Vector2(c["pos"]), "vel": Vector2(c["vel"]), "side": str(c["side"]), "marines": int(c["marines"])}
 	return {
 		"game_time": game_time,
 		"cycle_time": cycle_t,
-		"ships": fleet.map(func(s) -> Dictionary: return _ship_snapshot(s)),
+		"ships": ship_states,
 		"missiles": missile_states,
-		"craft": boarding_craft.map(func(c) -> Dictionary: return {"id": str(c["id"]), "pos": Vector2(c["pos"]), "vel": Vector2(c["vel"]), "side": str(c["side"]), "marines": int(c["marines"])}),
-		"friendly_contacts": contact_manager.side_snapshot("friendly"),
-		"hostile_contacts": contact_manager.side_snapshot("hostile"),
+		"craft": craft_states,
+		"friendly_contacts": contact_manager.side_snapshot("friendly", false),
+		"hostile_contacts": contact_manager.side_snapshot("hostile", false),
 	}
 
 
@@ -740,6 +761,8 @@ func _ready() -> void:
 	scenario_rt = ScenarioRuntimeType.new(self)
 	scenario_editor = ScenarioEditorOpsType.new(self)
 	vector_vfx = VectorVfxType.new(self)
+	titanic_vfx_layer = TitanicMultiMeshLayerType.new()
+	add_child(titanic_vfx_layer)
 	tactical_audio = TacticalAudioType.new(self)
 	beam_ops = BeamOpsType.new(self)
 	pod_ops = PodOpsType.new(self)
@@ -794,6 +817,7 @@ func _ready() -> void:
 	pause_menu_ui = PauseMenuOverlayType.new()
 	pause_menu_ui.save_requested.connect(_on_pause_menu_save)
 	pause_menu_ui.load_requested.connect(_on_pause_menu_load)
+	pause_menu_ui.load_prebattle_requested.connect(_on_pause_menu_load_prebattle)
 	pause_menu_ui.settings_requested.connect(_open_settings)
 	pause_menu_ui.quick_skirmish_requested.connect(_on_pause_menu_quick_skirmish)
 	pause_menu_ui.main_menu_requested.connect(_on_pause_menu_main_menu)
@@ -804,6 +828,10 @@ func _ready() -> void:
 	settings_ui.sfx_volume_changed.connect(func(_v: float) -> void: _sync_audio_volume_from_settings())
 	settings_ui.map_preset_changed.connect(_on_map_preset_changed)
 	settings_ui.palette_changed.connect(_on_ui_palette_changed)
+	settings_ui.hotkeys_changed.connect(func() -> void:
+		_update_status()
+		queue_redraw()
+	)
 	settings_ui.closed.connect(_sync_audio_volume_from_settings)
 	add_child(settings_ui)
 	call_deferred("_apply_ui_text_scale")
@@ -945,6 +973,8 @@ func _new_game() -> void:
 	last_ship_card_sig = ""
 	last_salvo_card_sig = ""
 	intel_pulse_accum = INTEL_PULSE_SCAN_INTERVAL
+	contact_update_accum = CONTACT_UPDATE_INTERVAL
+	sighting_prune_accum = 0.0
 	cms = []
 	queue = []
 	beam_effects = []
@@ -1041,6 +1071,8 @@ func _new_game() -> void:
 	replay_history = []
 	replay_cycle_json_cache.clear()
 	cm_decision_accum = CM_DECISION_INTERVAL
+	contact_update_accum = CONTACT_UPDATE_INTERVAL
+	sighting_prune_accum = 0.0
 	tick_caches_valid = false
 	replay_mode = false
 	replay_playing = false
@@ -1540,6 +1572,11 @@ func _build_ui() -> void:
 		var sel_t: String = str(MissileTypesType.ORDER[clampi(idx, 0, MissileTypesType.ORDER.size() - 1)])
 		if probe_check != null:
 			probe_check.set_pressed_no_signal(sel_t == "probe")
+		if launch_spin != null:
+			var le := launch_spin.get_line_edit()
+			if le != null and le.has_focus():
+				le.release_focus()
+		_sync_launch_spin(_current_launch_capacity(), true)
 		_update_status()
 	)
 	weapons.add_child(missile_type_option)
@@ -1996,6 +2033,12 @@ func _build_ui() -> void:
 	formation_spacing_spin.tooltip_text = "Hexes between ships in the formation."
 	formation_spacing_spin.value_changed.connect(_on_formation_spacing_changed)
 	form_box.add_child(formation_spacing_spin)
+	formation_preset_btn = MenuButton.new()
+	formation_preset_btn.text = "Presets ▾"
+	formation_preset_btn.tooltip_text = "1-click tactical formation presets (Wall of Battle, Tight Escort Screen, Assault Wedge, Breakthrough Column) or save your current formation."
+	formation_preset_btn.about_to_popup.connect(func() -> void: _refresh_formation_presets_menu(formation_preset_btn, false))
+	formation_preset_btn.get_popup().id_pressed.connect(func(id: int) -> void: _on_formation_preset_picked(id, false))
+	form_box.add_child(formation_preset_btn)
 
 	broadside_btn = Button.new()
 	broadside_btn.text = "Broadside"
@@ -2320,6 +2363,12 @@ func _build_ui() -> void:
 	place_spacing_spin.step = 1.0
 	place_spacing_spin.value = FORMATION_DEFAULT_SPACING
 	place_row.add_child(place_spacing_spin)
+	place_preset_btn = MenuButton.new()
+	place_preset_btn.text = "Presets ▾"
+	place_preset_btn.tooltip_text = "Apply a 1-click formation preset during pre-battle placement."
+	place_preset_btn.about_to_popup.connect(func() -> void: _refresh_formation_presets_menu(place_preset_btn, true))
+	place_preset_btn.get_popup().id_pressed.connect(func(id: int) -> void: _on_formation_preset_picked(id, true))
+	place_row.add_child(place_preset_btn)
 	var form_btn := Button.new()
 	form_btn.text = "Form up selected"
 	form_btn.tooltip_text = "Ctrl/Cmd-click two or more ships, pick a formation, then press this."
@@ -2345,9 +2394,8 @@ func _build_ui() -> void:
 	_build_panel_frames()
 
 
-	var row2 := HFlowContainer.new()
-	row2.add_theme_constant_override("h_separation", 6)
-	row2.add_theme_constant_override("v_separation", 4)
+	var row2 := HBoxContainer.new()
+	row2.add_theme_constant_override("separation", 8)
 	row2.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	cm_section_panel = _section_panel(row2, Color(0.12, 0.09, 0.05, 0.92))
 	cm_section_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -2358,7 +2406,10 @@ func _build_ui() -> void:
 	row2.add_child(cm_header)
 	selected_label = Label.new()
 	selected_label.text = "Select an incoming salvo."
-	selected_label.custom_minimum_size = Vector2(180, 0)
+	selected_label.custom_minimum_size = Vector2(120, 0)
+	selected_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	selected_label.clip_text = true
+	selected_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	row2.add_child(selected_label)
 	var next_btn := Button.new()
 	next_btn.text = "Next"
@@ -2845,13 +2896,15 @@ func _roll_location(ship: Dictionary) -> String:
 
 # ---------- the fleet: every ship, both sides ----------
 
-const MAX_SHIPS_PER_SIDE := 12       # deployment screen limit; the rest of the code has no limit
+const MAX_SHIPS_PER_SIDE := 48       # Build 140: Titanic Fleet Fights (up to 48v48 Walls of Battle)
 const DEPLOY_LIST_HEIGHT := 300.0    # pixels of slot list per side before it scrolls
 const FORMATION_SPACING := 12.0      # hexes between ships in a starting line abreast
+const WALL_RANK_SIZE := 10           # Build 140: max ships per rank before stacking into multi-rank Wall of Battle
+const WALL_RANK_DEPTH := 16.0        # Build 140: hex depth between echeloned Wall of Battle ranks
 
 
-# Builds both sides from the deployment choice. Each side starts in a line abreast, centred on its
-# axis, friendlies at x = 0 facing the enemy and hostiles at x = start_range facing back.
+# Builds both sides from the deployment choice. Up to 10 ships deploy in a single line abreast;
+# larger Titanic fleets (>10 ships) deploy in a staggered multi-rank Honorverse Wall of Battle.
 func _build_fleet() -> void:
 	fleet = []
 	friendlies = []
@@ -2859,9 +2912,16 @@ func _build_fleet() -> void:
 	ship_index = {}
 	for side in ["friendly", "hostile"]:
 		var paths: Array = deploy.get(side, [])
-		for i in range(paths.size()):
-			var offset := (float(i) - float(paths.size() - 1) / 2.0) * FORMATION_SPACING
-			var pos := Vector2(0.0, offset) if side == "friendly" else Vector2(start_range, offset)
+		var n_total := paths.size()
+		var per_rank := WALL_RANK_SIZE if n_total > WALL_RANK_SIZE else maxi(1, n_total)
+		for i in range(n_total):
+			var rank_idx := i / per_rank
+			var col_idx := i % per_rank
+			var rank_count := mini(per_rank, n_total - rank_idx * per_rank)
+			var stagger := (FORMATION_SPACING * 0.45) if (rank_idx % 2 == 1) else 0.0
+			var y_off := (float(col_idx) - float(rank_count - 1) / 2.0) * FORMATION_SPACING + stagger
+			var x_pos := -float(rank_idx) * WALL_RANK_DEPTH if side == "friendly" else (start_range + float(rank_idx) * WALL_RANK_DEPTH)
+			var pos := Vector2(x_pos, y_off)
 			var s := _make_ship(str(paths[i]), pos, 0.0 if side == "friendly" else PI)
 			s["side"] = side
 			s["slot"] = i
@@ -3052,16 +3112,23 @@ func _flagship() -> Dictionary:
 
 # Nearest living enemy of a ship. With only_known, friendlies only consider enemies their sensors hold.
 func _nearest_enemy(s: Dictionary, only_known: bool = false) -> Dictionary:
+	var s_pos := Vector2(s["pos"])
+	if not only_known:
+		var grid: SpatialGrid = spatial_grid_friendly if _is_hostile(s) else spatial_grid_hostile
+		if grid != null and grid.size() > 0:
+			var near := grid.nearest(s_pos, 240.0)
+			if not near.is_empty():
+				return near
 	var best := {}
-	var best_d := INF
+	var best_d2 := INF
 	for e in _enemies_of(s):
 		if not bool(e["alive"]):
 			continue
 		if only_known and not _is_hostile(s) and not contact_manager.is_currently_detected("friendly", str(e["id"])):
 			continue
-		var d: float = Vector2(s["pos"]).distance_to(Vector2(e["pos"]))
-		if d < best_d:
-			best_d = d
+		var d2: float = s_pos.distance_squared_to(Vector2(e["pos"]))
+		if d2 < best_d2:
+			best_d2 = d2
 			best = e
 	return best
 
@@ -4027,6 +4094,71 @@ func _on_formation_spacing_changed(v: float) -> void:
 	queue_redraw()
 
 
+func _formation_type_label(ft: String) -> String:
+	for entry in FORMATION_TYPES:
+		if str(entry[0]) == ft:
+			return str(entry[1])
+	return ft.capitalize()
+
+
+func _refresh_formation_presets_menu(btn: MenuButton, is_place: bool) -> void:
+	if btn == null:
+		return
+	var pop := btn.get_popup()
+	pop.clear()
+	var presets := GameSettingsType.formation_presets()
+	for i in range(presets.size()):
+		var p: Dictionary = presets[i]
+		var tag := "" if bool(p.get("builtin", false)) else "★ "
+		pop.add_item("%s%s  (%s · %d hx)" % [
+			tag, str(p.get("name", "Preset")), _formation_type_label(str(p.get("type", "abreast"))), roundi(float(p.get("spacing", 10.0)))
+		], i)
+	if not is_place:
+		pop.add_separator()
+		pop.add_item("+ Save Current as Preset", 1000)
+
+
+func _on_formation_preset_picked(id: int, is_place: bool) -> void:
+	var presets := GameSettingsType.formation_presets()
+	if id == 1000:
+		var idx := formation_option.selected
+		if idx <= 0 or idx >= FORMATION_TYPES.size():
+			_log("Select a formation first before saving it as a preset.")
+			return
+		var ft := str(FORMATION_TYPES[idx][0])
+		var sp := float(formation_spacing_spin.value)
+		var nm := "%s %dhx" % [_formation_type_label(ft), roundi(sp)]
+		GameSettingsType.add_formation_preset(nm, ft, sp)
+		_log("Saved formation preset: %s." % nm)
+		return
+	if id < 0 or id >= presets.size():
+		return
+	var p: Dictionary = presets[id]
+	_apply_formation_preset(str(p.get("type", "abreast")), float(p.get("spacing", 10.0)), str(p.get("name", "Preset")), is_place)
+
+
+func _apply_formation_preset(form_type: String, spacing: float, label: String, is_place: bool) -> void:
+	var type_idx := -1
+	for i in range(1, FORMATION_TYPES.size()):
+		if str(FORMATION_TYPES[i][0]) == form_type:
+			type_idx = i
+			break
+	if type_idx < 0:
+		return
+	if is_place:
+		place_formation_option.select(type_idx - 1)
+		place_spacing_spin.value = clampf(spacing, place_spacing_spin.min_value, place_spacing_spin.max_value)
+		_on_place_form_pressed()
+		_log("Applied formation preset: %s." % label)
+		return
+	if state != "plan":
+		return
+	formation_spacing_spin.set_value_no_signal(clampf(spacing, formation_spacing_spin.min_value, formation_spacing_spin.max_value))
+	formation_option.select(type_idx)
+	_on_formation_selected(type_idx)
+	_log("Applied formation preset: %s (%s · %d hx)." % [label, _formation_type_label(form_type), roundi(spacing)])
+
+
 func _enter_replay() -> void:
 	if replay_history.is_empty() or state not in ["plan", "over"]:
 		return
@@ -4248,7 +4380,7 @@ func _current_launch_capacity() -> int:
 	return _group_launch_capacity_at(float(time_slider.value))
 
 
-# Build 94: update launch_spin without fighting keyboard input or clobbering the user's count to 1
+# Build 94/141: update launch_spin without fighting keyboard input or clobbering the user's count to 1
 # when a just-queued full volley temporarily leaves 0 unreserved tubes at the current timestamp.
 func _sync_launch_spin(capacity: int, force_full: bool = false) -> void:
 	if launch_spin == null:
@@ -4257,17 +4389,21 @@ func _sync_launch_spin(capacity: int, force_full: bool = false) -> void:
 	if not force_full and le != null and le.has_focus():
 		return
 	var cap_max := maxi(1, capacity)
+	# Block signals while adjusting max_value so Godot's Range clamping never emits value_changed
+	# and corrupts launch_spin_user_val / launch_spin_auto_full when capacity hits 0.
+	launch_spin.set_block_signals(true)
 	launch_spin.max_value = cap_max
 	if capacity <= 0:
-		# Don't erase launch_spin_auto_full / launch_spin_user_val when queuing drained the tubes.
-		launch_spin.set_value_no_signal(1.0)
+		launch_spin.value = 1.0
+		launch_spin.set_block_signals(false)
 		return
 	if force_full or launch_spin_auto_full or launch_spin_user_val <= 0:
 		launch_spin_auto_full = true
 		launch_spin_user_val = capacity
-		launch_spin.set_value_no_signal(float(capacity))
+		launch_spin.value = float(capacity)
 	else:
-		launch_spin.set_value_no_signal(float(clampi(launch_spin_user_val, 1, capacity)))
+		launch_spin.value = float(clampi(launch_spin_user_val, 1, capacity))
+	launch_spin.set_block_signals(false)
 
 
 func _impact_plan_for_ship(ship: Dictionary) -> Dictionary:
@@ -4456,7 +4592,7 @@ func _on_launch(blind_at = null, focus_target_id: String = "") -> void:
 				_log("%s holds no contact of its own yet (reports travel at light speed), so it is left out of this salvo." % entry["ship"]["name"])
 				continue
 			order["target_id"] = spread_target
-		_queue_add(order)
+		_queue_add(order, true)
 		if queue.size() > before:
 			queued_total += count
 			if active_link_id > 0:
@@ -4469,6 +4605,8 @@ func _on_launch(blind_at = null, focus_target_id: String = "") -> void:
 		_log("[color=#80f0ff]Linked salvo #%d queued (%d missiles from %d ships on %s; rendezvous %.0f hexes ahead): %s.[/color]" % [active_link_id, queued_total, queued_link_orders, _shown_name(link_target), link_rv.distance_to(Vector2(link_lead["pos"])), ", ".join(parts)])
 	else:
 		_log("Synchronized %s plan queues %d/%d missiles%s: %s." % [mode, queued_total, requested_total, " (blind)" if blind else "", ", ".join(parts)])
+	_update_status()
+	queue_redraw()
 
 
 func _on_time_changed(_v: float) -> void:
@@ -4710,7 +4848,7 @@ func _cm_order_conflicts(ship_id: String, order_time: float) -> bool:
 	return false
 
 
-func _queue_add(item: Dictionary) -> void:
+func _queue_add(item: Dictionary, defer_ui: bool = false) -> void:
 	item["order_id"] = next_order_id
 	next_order_id += 1
 	if item["kind"] == "salvo":
@@ -4760,16 +4898,18 @@ func _queue_add(item: Dictionary) -> void:
 		var arc_ship: Dictionary = _ship(str(item.get("shooter", "")))
 		var arc_target := _order_target(item)
 		if arc_target.is_empty():
-			_update_status()
-			queue_redraw()
+			if not defer_ui:
+				_update_status()
+				queue_redraw()
 			return
 		var bear := _tubes_bearing(arc_ship, arc_target, float(arc_ship.get("plan_facing", arc_ship["facing"])))
 		if int(bear["count"]) < int(item["n"]) and not bool(item.get("off_bore", false)):
 			var where := "no mount" if (bear["mounts"] as PackedStringArray).is_empty() else ", ".join(bear["mounts"])
 			_log("  Warning: at %s's planned heading only %d of %d tubes bear on %s (%s). Turn (try Broadside), allow off-bore tubes, or the salvo will be smaller." % [
 				_shown_name(arc_ship), int(bear["count"]), int(bear["total"]), _shown_name(arc_target), where])
-	_update_status()
-	queue_redraw()
+	if not defer_ui:
+		_update_status()
+		queue_redraw()
 
 
 func _detected(salvo: Dictionary) -> bool:
@@ -4858,6 +4998,7 @@ func _on_commit() -> void:
 	cycle_t = 0.0
 	event_sample_accum = 0.0
 	cm_decision_accum = CM_DECISION_INTERVAL
+	contact_update_accum = CONTACT_UPDATE_INTERVAL
 	intel_pulse_accum = INTEL_PULSE_SCAN_INTERVAL
 	if tactical_audio != null:
 		tactical_audio.play("ui_commit")
@@ -5684,7 +5825,7 @@ func _refresh_roster() -> void:
 		var key := str(ship["id"])
 		var gnum := ControlGroupsType.group_of(control_groups, key)
 		var glead := gnum > 0 and str(group_leads.get(gnum, "")) == key
-		rows.append({"key": key, "name": ship["name"], "hull": int(ship["hull"]), "hull_max": int(ship["hull_max"]),
+		rows.append({"key": key, "name": ship["name"], "type": str((ship.get("data", {}) as Dictionary).get("type", "")), "hull": int(ship["hull"]), "hull_max": int(ship["hull_max"]),
 			"mag": int(ship["magazine"]), "mag_max": int(ship["magazine_max"]), "alive": bool(ship["alive"]),
 			"known": true, "hostile": false, "selected": selected_ship == key,
 			"in_group": key in launch_group, "group_num": gnum, "is_group_lead": glead,
@@ -5695,7 +5836,8 @@ func _refresh_roster() -> void:
 	for enemy in hostiles:
 		var enemy_key := str(enemy["id"])
 		var enemy_known := _detected_ship(enemy)
-		rows.append({"key": enemy_key, "name": _shown_name(enemy), "hull": int(enemy["hull"]), "hull_max": int(enemy["hull_max"]),
+		var enemy_type := str((enemy.get("data", {}) as Dictionary).get("type", "")) if (_id_stage(enemy) >= ID_CLASSED or not bool(enemy["alive"])) else ""
+		rows.append({"key": enemy_key, "name": _shown_name(enemy), "type": enemy_type, "hull": int(enemy["hull"]), "hull_max": int(enemy["hull_max"]),
 			"mag": -1, "mag_max": -1, "alive": bool(enemy["alive"]), "known": enemy_known, "hostile": true, "selected": selected_ship == enemy_key,
 			"targeted": enemy_key == aim_id,
 			# Build 75: damage can't be read until the ship is identified (the enemy works the same way).
@@ -5774,16 +5916,16 @@ func _build_panel_frames() -> void:
 	comms_frame = FloatingPanelType.new()
 	add_child(comms_frame)
 	var comms_w: float = clampf(view.x * 0.28, 340.0, 460.0)
-	var comms_h: float = 104.0
+	var comms_h: float = 156.0
 	var comms_y: float = maxf(60.0, view.y - PANEL_H - comms_h - 54.0)
 	comms_frame.setup("comms", "BRIDGE COMMS", Color(0.42, 0.88, 1.0), comms_panel, Vector2(10.0, comms_y), comms_w, [], comms_h)
-	comms_frame.max_auto_h = minf(free_h * 0.55, 320.0)
+	comms_frame.max_auto_h = minf(free_h * 0.55, 340.0)
 	if bool(comms_panel.compact_mode):
-		comms_frame.size.y = 104.0
+		comms_frame.size.y = 156.0
 	comms_panel.compact_toggled.connect(func(is_compact: bool) -> void:
 		if comms_frame == null:
 			return
-		var target_h: float = 104.0 if is_compact else 208.0
+		var target_h: float = 156.0 if is_compact else 280.0
 		var bottom_y: float = comms_frame.position.y + comms_frame.size.y
 		comms_frame.size.y = target_h
 		comms_frame.position.y = maxf(38.0, bottom_y - target_h)
@@ -6351,8 +6493,10 @@ func _box_select(mode: String = "replace") -> void:
 
 
 func _input(event: InputEvent) -> void:
-	# Build 123: Global ESC priority for SettingsOverlay & PauseMenuOverlay, and block tactical hotkeys outside tactical mode.
+	# Build 123/141: Global ESC priority for SettingsOverlay & PauseMenuOverlay, and block tactical hotkeys outside tactical mode.
 	if SettingsOverlayType.is_open():
+		if SettingsOverlayType.is_capturing_hotkey():
+			return
 		if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
 			if settings_ui != null:
 				settings_ui.close_modal()
@@ -6374,33 +6518,53 @@ func _input(event: InputEvent) -> void:
 			if focused != null:
 				focused.call_deferred("release_focus")
 		return
-	# Arrow keys belong to the camera when no box is being typed in: take them away from the interface
-	# so they don't hop focus between buttons, change a slider or step a dropdown.
-	if event is InputEventKey and event.keycode in ARROW_KEYS and not (wardroom_popup != null and wardroom_popup.visible):
-		var holder := get_viewport().gui_get_focus_owner()
-		if holder != null:
-			holder.release_focus()
-		get_viewport().set_input_as_handled()
-		return
+	# Camera pan keys belong to the camera when no box is being typed in: take them away from UI focus.
+	if event is InputEventKey and not (wardroom_popup != null and wardroom_popup.visible):
+		if GameSettingsType.hotkey_matches(event, "cam_left") or GameSettingsType.hotkey_matches(event, "cam_right") or GameSettingsType.hotkey_matches(event, "cam_up") or GameSettingsType.hotkey_matches(event, "cam_down"):
+			var holder := get_viewport().gui_get_focus_owner()
+			if holder != null:
+				holder.release_focus()
+			get_viewport().set_input_as_handled()
+			return
 	if state == "edit_scenario" and event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_Z and (event.ctrl_pressed or event.meta_pressed):
 		if scenario_editor != null:
 			scenario_editor.undo()
 		get_viewport().set_input_as_handled()
 		return
-	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_F:
+	if event is InputEventKey and event.pressed and not event.echo and GameSettingsType.hotkey_matches(event, "commit_turn"):
+		if not replay_mode:
+			if state == "plan":
+				_on_commit()
+			elif state == "pause":
+				_on_resume()
+		get_viewport().set_input_as_handled()
+		return
+	if event is InputEventKey and event.pressed and not event.echo and GameSettingsType.hotkey_matches(event, "fire_salvo"):
+		if not replay_mode and state == "plan":
+			_on_launch()
+		get_viewport().set_input_as_handled()
+		return
+	if event is InputEventKey and event.pressed and not event.echo and GameSettingsType.hotkey_matches(event, "next_incoming"):
+		_select_next()
+		get_viewport().set_input_as_handled()
+		return
+	if event is InputEventKey and event.pressed and not event.echo and GameSettingsType.hotkey_matches(event, "follow_camera"):
 		cam_follow = true
 		queue_redraw()
-	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_V and not _typing_in_field():
+		get_viewport().set_input_as_handled()
+		return
+	if event is InputEventKey and event.pressed and not event.echo and GameSettingsType.hotkey_matches(event, "cycle_map_view"):
 		_cycle_map_preset()
 		get_viewport().set_input_as_handled()
 		return
-	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_H and not _typing_in_field():
+	if event is InputEventKey and event.pressed and not event.echo and GameSettingsType.hotkey_matches(event, "toggle_clear_view"):
 		_toggle_clear_view()
 		get_viewport().set_input_as_handled()
 		return
-	if event is InputEventKey and not event.echo and event.keycode == KEY_R and not _typing_in_field():
+	if event is InputEventKey and not event.echo and GameSettingsType.hotkey_matches(event, "peek_arcs"):
 		queue_redraw()
-	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_M and not _typing_in_field():
+		return
+	if event is InputEventKey and event.pressed and not event.echo and GameSettingsType.hotkey_matches(event, "toggle_sfx"):
 		if tactical_audio != null:
 			var next_sfx := not tactical_audio.enabled
 			tactical_audio.set_enabled(next_sfx)
@@ -6409,12 +6573,13 @@ func _input(event: InputEvent) -> void:
 			_log("[color=#9fd8ff]Tactical SFX %s.[/color]" % ("unmuted" if next_sfx else "muted"))
 		get_viewport().set_input_as_handled()
 		return
-	# Build 93: [ and ] step game execution speed down/up (1x / 2x / 4x / 8x).
-	if event is InputEventKey and event.pressed and not event.echo and event.keycode in [KEY_BRACKETLEFT, KEY_BRACKETRIGHT]:
+	# Build 93/141: Remappable game execution speed down/up (0.5x / 1x / 2x / 4x).
+	if event is InputEventKey and event.pressed and not event.echo and (GameSettingsType.hotkey_matches(event, "speed_down") or GameSettingsType.hotkey_matches(event, "speed_up")):
 		var cur_i := SPEED_CHOICES.find(sim_speed)
 		if cur_i < 0:
 			cur_i = 0
-		var next_i := clampi(cur_i + (1 if event.keycode == KEY_BRACKETRIGHT else -1), 0, SPEED_CHOICES.size() - 1)
+		var delta_i := 1 if GameSettingsType.hotkey_matches(event, "speed_up") else -1
+		var next_i := clampi(cur_i + delta_i, 0, SPEED_CHOICES.size() - 1)
 		if next_i != cur_i:
 			_set_sim_speed(float(SPEED_CHOICES[next_i]), "hotkey")
 		get_viewport().set_input_as_handled()
@@ -6511,13 +6676,13 @@ func _process(delta: float) -> void:
 	var pan := Vector2.ZERO
 	# While a box is being typed in, the arrow keys move its cursor, not the camera.
 	if not _typing_in_field() and not (wardroom_popup != null and wardroom_popup.visible):
-		if Input.is_key_pressed(KEY_LEFT):
+		if GameSettingsType.hotkey_held("cam_left"):
 			pan.x -= 1.0
-		if Input.is_key_pressed(KEY_RIGHT):
+		if GameSettingsType.hotkey_held("cam_right"):
 			pan.x += 1.0
-		if Input.is_key_pressed(KEY_UP):
+		if GameSettingsType.hotkey_held("cam_up"):
 			pan.y -= 1.0
-		if Input.is_key_pressed(KEY_DOWN):
+		if GameSettingsType.hotkey_held("cam_down"):
 			pan.y += 1.0
 	if pan != Vector2.ZERO and last_px > 0.0:
 		cam_follow = false
@@ -8306,51 +8471,88 @@ func _draw_ping(p: Dictionary, mid_world: Vector2, mid_screen: Vector2, px: floa
 		draw_string(font, centre + Vector2(8, 14), label, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(base, 0.9 * fade))
 
 
+func _prune_old_sightings() -> void:
+	var cutoff := game_time - SIGHTING_MAX_AGE_S
+	if cutoff <= 0.0:
+		return
+	for side in ["friendly", "hostile"]:
+		var by_target: Dictionary = sightings[side]
+		for target_id in by_target.keys():
+			var per_target: Dictionary = by_target[target_id]
+			for observer_id in per_target.keys():
+				var spans: Array = per_target[observer_id]
+				var w := 0
+				for i in range(spans.size()):
+					var sp: Array = spans[i]
+					if float(sp[1]) >= cutoff:
+						spans[w] = sp
+						w += 1
+				if w < spans.size():
+					spans.resize(w)
+
+
 func _update_contacts(dt: float) -> void:
-	_sample_target_history(dt)
+	# Build 141: Periodically prune expired sighting spans so _ship_sighting_info stays O(1)-bounded.
+	sighting_prune_accum += dt
+	if sighting_prune_accum >= SIGHTING_PRUNE_INTERVAL:
+		sighting_prune_accum = 0.0
+		_prune_old_sightings()
+	var has_scenario_rt := scenario_rt != null
+	var passive_hulk_r2 := PASSIVE_SHIP_RANGE * PASSIVE_SHIP_RANGE
 	# Each side tracks every enemy ship: held while any of its living ships is within passive range.
-	# Cost is ships x ships per tick, which stays small even with dozens per side.
 	for side in ["friendly", "hostile"]:
 		var watchers: Array = _living(friendlies if side == "friendly" else hostiles)
+		# Hoist per-watcher sensor multipliers & positions outside the target loop (O(N) instead of O(N^2)).
+		var w_count := watchers.size()
+		var w_pos: PackedVector2Array = PackedVector2Array()
+		var w_mult: PackedFloat32Array = PackedFloat32Array()
+		var w_id: PackedStringArray = PackedStringArray()
+		w_pos.resize(w_count)
+		w_mult.resize(w_count)
+		w_id.resize(w_count)
+		for wi in range(w_count):
+			var obs: Dictionary = watchers[wi]
+			w_pos[wi] = Vector2(obs["pos"])
+			var obs_tech_sen := float((obs.get("strategic_tech", {}) as Dictionary).get("sensor_mult", 1.0))
+			var adm_sen := maxf(1.0, float(_active_admiral_for(obs).get("sensor_mult", 1.0)))
+			w_mult[wi] = obs_tech_sen * adm_sen
+			w_id[wi] = str(obs["id"])
 		for target in (hostiles if side == "friendly" else friendlies):
 			var seen := false
 			var sight_id := str(target["id"])
+			var tgt_pos := Vector2(target["pos"])
 			if bool(target["alive"]):
 				# A silent ship is only found at part of the usual passive range (combat/silent_running.gd).
 				var passive_range := _detect_range(PASSIVE_SHIP_RANGE, target)
-				# Build 81 / Build 106: use distance_squared_to() to avoid sqrt() across 12x12 ship pairs.
-				var tgt_pos := Vector2(target["pos"])
-				for observer in watchers:
-					var obs_pos := Vector2(observer["pos"])
-					var obs_tech_sen := float((observer.get("strategic_tech", {}) as Dictionary).get("sensor_mult", 1.0))
-					var adm_sen := maxf(1.0, float(_active_admiral_for(observer).get("sensor_mult", 1.0)))
-					var eff_passive := passive_range * obs_tech_sen * adm_sen * (scenario_rt.sensor_range_mult(obs_pos, tgt_pos) if scenario_rt != null else 1.0)
+				for wi in range(w_count):
+					var obs_pos := w_pos[wi]
+					var eff_passive := passive_range * w_mult[wi] * (scenario_rt.sensor_range_mult(obs_pos, tgt_pos) if has_scenario_rt else 1.0)
 					if obs_pos.distance_squared_to(tgt_pos) <= eff_passive * eff_passive:
 						seen = true
-						_note_sighting(side, sight_id, str(observer["id"]))
+						_note_sighting(side, sight_id, w_id[wi])
 				# A ping echo (or the enemy hearing this ship's ping) holds the track for a while.
-				if not seen and float((ping_holds[side] as Dictionary).get(str(target["id"]), -1.0)) > game_time:
+				if not seen and float((ping_holds[side] as Dictionary).get(sight_id, -1.0)) > game_time:
 					seen = true
 			elif _is_hulk(target):
 				# Build 76: a ship that has struck (or been captured) stays on sensors as a hulk within
 				# passive range, so it can still be boarded. Destroyed ships still drop off.
-				for observer in watchers:
-					if Vector2(observer["pos"]).distance_to(Vector2(target["pos"])) <= PASSIVE_SHIP_RANGE:
+				for wi in range(w_count):
+					if w_pos[wi].distance_squared_to(tgt_pos) <= passive_hulk_r2:
 						seen = true
-						_note_sighting(side, sight_id, str(observer["id"]))
+						_note_sighting(side, sight_id, w_id[wi])
 			# Build 90: if a delayed light-speed sighting from a distant or destroyed scout is arriving at any living ship now, keep the track live.
 			if not seen and (bool(target["alive"]) or _is_hulk(target)):
 				for watcher in watchers:
 					if _ship_holds(watcher, target):
 						seen = true
 						break
-			contact_manager.update_contact(side, str(target["id"]), seen, Vector2(target["pos"]), Vector2(target["vel"]), game_time, dt)
+			contact_manager.update_contact(side, sight_id, seen, tgt_pos, Vector2(target["vel"]), game_time, dt)
 			# Build 99 (Option C): spotting an enemy ship for the first time inside SURPRISE_RANGE catches ships at ease.
 			if seen and bool(target["alive"]) and not (spotted_ship_ids[side] as Dictionary).has(sight_id):
 				(spotted_ship_ids[side] as Dictionary)[sight_id] = true
 				for watcher in watchers:
 					if _alert(watcher) == "ease":
-						var s_dist := Vector2(watcher["pos"]).distance_to(Vector2(target["pos"]))
+						var s_dist := Vector2(watcher["pos"]).distance_to(tgt_pos)
 						if s_dist <= SURPRISE_RANGE:
 							_trigger_ship_surprise(watcher, target, s_dist)
 						else:
@@ -8359,48 +8561,53 @@ func _update_contacts(dt: float) -> void:
 			# stages (3 s of track: classified, 5 s: identified). Kept once reached, even if the
 			# track is lost later.
 			if side == "friendly" and seen:
-				_note_identification(str(target["id"]))
+				_note_identification(sight_id)
 				if bool(target["alive"]) and not known_enemy_ships.has(sight_id):
 					known_enemy_ships[sight_id] = true
 					_trigger_auto_slow("new contact %s" % _shown_name(target))
-					var spotter := _nearest_living_friendly(Vector2(target["pos"]))
+					var spotter := _nearest_living_friendly(tgt_pos)
 					if not spotter.is_empty():
-						var dvec := Vector2(target["pos"]) - Vector2(spotter["pos"])
+						var dvec := tgt_pos - Vector2(spotter["pos"])
 						_chatter_emit("contact_new", spotter, {
 							"range": dvec.length(),
 							"bearing_deg": rad_to_deg(dvec.angle()),
 							"target_name": _shown_name(target),
 						})
 			if side == "hostile" and seen:
-				_note_enemy_identification(str(target["id"]))
+				_note_enemy_identification(sight_id)
 			# What the enemy last saw of each of your ships: it steers for that once it loses you.
 			if seen and side == "hostile":
-				ai_last_seen[str(target["id"])] = [Vector2(target["pos"]), Vector2(target["vel"]), game_time]
+				ai_last_seen[sight_id] = [tgt_pos, Vector2(target["vel"]), game_time]
 	_spawn_contact_pulses()
 	intel_pulse_accum += dt
 	if intel_pulse_accum >= INTEL_PULSE_SCAN_INTERVAL:
 		intel_pulse_accum = 0.0
 		_step_continuous_intel_pulses()
-	# Missile contacts use existing powered/coast detection ranges.
+	# Missile contacts use existing powered/coast detection ranges (accelerated via SpatialGrid).
 	var friendly_eyes := _living(friendlies)
 	var hostile_eyes := _living(hostiles)
 	var active_salvo_ids := {}
 	for missile in missiles:
 		if missile["dead"]:
 			continue
-		active_salvo_ids["salvo-%d" % int(missile["id"])] = true
+		var cid := "salvo-%d" % int(missile["id"])
+		active_salvo_ids[cid] = true
 		var side := "friendly" if _is_hostile_salvo(missile) else "hostile"
-		var observers: Array = friendly_eyes if side == "friendly" else hostile_eyes
 		var base_det := SENSOR_RANGE if bool(missile.get("powered", true)) else PASSIVE_BALLISTIC_MISSILE_RANGE
 		var detection_range := base_det * MissileTypesType.detect_mult(str(missile.get("missile_type", "standard")))
 		var detected := false
-		var det_r_sq := detection_range * detection_range
 		var m_pos_v := Vector2(missile["pos"])
-		for observer in observers:
-			if m_pos_v.distance_squared_to(Vector2(observer["pos"])) <= det_r_sq:
-				detected = true
-				break
-		contact_manager.update_contact(side, "salvo-%d" % int(missile["id"]), detected, Vector2(missile["pos"]), Vector2(missile["vel"]), game_time, dt, bool(missile.get("powered", true)))
+		var obs_grid: SpatialGrid = spatial_grid_friendly if side == "friendly" else spatial_grid_hostile
+		if obs_grid != null and obs_grid.size() > 0:
+			detected = not obs_grid.nearest(m_pos_v, detection_range).is_empty()
+		else:
+			var observers: Array = friendly_eyes if side == "friendly" else hostile_eyes
+			var det_r_sq := detection_range * detection_range
+			for observer in observers:
+				if m_pos_v.distance_squared_to(Vector2(observer["pos"])) <= det_r_sq:
+					detected = true
+					break
+		contact_manager.update_contact(side, cid, detected, m_pos_v, Vector2(missile["vel"]), game_time, dt, bool(missile.get("powered", true)))
 		# A friendly salvo first seen by the enemy can catch a ship standing down.
 		if side == "hostile" and detected and not missile.has("enemy_saw_at"):
 			missile["enemy_saw_at"] = game_time
@@ -8410,19 +8617,24 @@ func _update_contacts(dt: float) -> void:
 			missile["detected_at"] = game_time
 			_check_surprise(missile)
 			var m_tgt: Dictionary = missile.get("target", {})
-			if not m_tgt.is_empty() and Vector2(missile["pos"]).distance_to(Vector2(m_tgt.get("pos", Vector2.ZERO))) <= AUTO_CM_RANGE:
+			if not m_tgt.is_empty() and m_pos_v.distance_to(Vector2(m_tgt.get("pos", Vector2.ZERO))) <= AUTO_CM_RANGE:
 				_trigger_auto_slow("incoming salvo #%d" % int(missile["id"]))
-			var warn_ship: Dictionary = m_tgt if (not m_tgt.is_empty() and not _is_hostile(m_tgt) and bool(m_tgt.get("alive", false))) else _nearest_living_friendly(Vector2(missile["pos"]))
+			var warn_ship: Dictionary = m_tgt if (not m_tgt.is_empty() and not _is_hostile(m_tgt) and bool(m_tgt.get("alive", false))) else _nearest_living_friendly(m_pos_v)
 			if not warn_ship.is_empty():
-				var wvec := Vector2(missile["pos"]) - Vector2(warn_ship["pos"])
+				var wvec := m_pos_v - Vector2(warn_ship["pos"])
 				_chatter_emit("salvo_incoming", warn_ship, {"count": int(missile.get("n", 0)), "bearing_deg": rad_to_deg(wvec.angle())})
 		if side == "friendly" and detected and not bool(missile.get("prompted", false)) and state == "exec":
 			missile["prompted"] = true
 			if _needs_manual_prompt(missile):
 				_prompt_incoming(missile, "detected")
 			else:
-				_log("[color=yellow]Salvo #%d (%d missiles) picked up, %d hexes from %s. Auto countermissiles will answer.[/color]" % [
-					int(missile["id"]), int(missile["n"]), int(round(Vector2(missile["pos"]).distance_to(Vector2(missile["target"]["pos"])))), missile["target"]["name"]])
+				var log_tgt: Dictionary = missile.get("target", {})
+				if not log_tgt.is_empty():
+					_log("[color=yellow]Salvo #%d (%d missiles) picked up, %d hexes from %s. Auto countermissiles will answer.[/color]" % [
+						int(missile["id"]), int(missile["n"]), int(round(m_pos_v.distance_to(Vector2(log_tgt.get("pos", Vector2.ZERO))))), str(log_tgt.get("name", "target"))])
+				else:
+					_log("[color=yellow]Salvo #%d (%d missiles) picked up. Auto countermissiles will answer.[/color]" % [
+						int(missile["id"]), int(missile["n"])])
 	contact_manager.prune_salvos(active_salvo_ids)
 
 
@@ -8509,10 +8721,11 @@ func _spawn_contact_pulses() -> void:
 			var lag := LightSpeedType.lag_seconds(nearest_d)
 			contact_pulse_until[pair] = game_time + maxf(lag, CONTACT_PULSE_GAP_S)
 			_add_light_signal(Vector2(nearest["pos"]), rid, "", lag, CONTACT_PULSE_COL_FRIENDLY if side == "friendly" else CONTACT_PULSE_COL_HOSTILE, "")
-			var sig: Dictionary = light_signals[light_signals.size() - 1]
-			sig["faint"] = true
-			if side == "hostile":
-				sig["src"] = str(nearest["id"])   # drawn only while you can see the ship that sent it
+			if not light_signals.is_empty():
+				var sig: Dictionary = light_signals[light_signals.size() - 1]
+				sig["faint"] = true
+				if side == "hostile":
+					sig["src"] = str(nearest["id"])   # drawn only while you can see the ship that sent it
 
 
 # Build 95: record a timestamped ship-position history so distant fleets plot light-lagged enemy positions.
@@ -8648,8 +8861,9 @@ func _step_continuous_intel_pulses() -> void:
 		intel_relay_until[rx_id] = game_time + INTEL_PULSE_INTERVAL_S
 		var lbl := "INTEL" if any_new_intel else ""
 		_add_light_signal(Vector2(best_src["pos"]), rx_id, "", lag, CONTACT_PULSE_COL_FRIENDLY, lbl)
-		var sig: Dictionary = light_signals[light_signals.size() - 1]
-		sig["faint"] = not any_new_intel
+		if not light_signals.is_empty():
+			var sig: Dictionary = light_signals[light_signals.size() - 1]
+			sig["faint"] = not any_new_intel
 
 
 # Build 95: full sighting info for `ship` looking at `target`:
@@ -8840,6 +9054,9 @@ func _blind_lost(m: Dictionary) -> void:
 func _step(dt: float) -> void:
 	cycle_t += dt
 	game_time += dt
+	# Build 141: Refresh 2D spatial hash grids once at the start of each tick so contacts, beams, AI, and missiles all share them.
+	spatial_grid_friendly.rebuild_from_ships(friendlies)
+	spatial_grid_hostile.rebuild_from_ships(hostiles)
 	_step_probes(dt)
 	_step_probe_killers(dt)
 	_drift_hulks(dt)
@@ -8851,7 +9068,12 @@ func _step(dt: float) -> void:
 	strike_ops._step_strike_notices()
 	strike_ops._step_fleet_strike_orders()
 	withdraw_ops._step_orders()
-	_update_contacts(dt)
+	_sample_target_history(dt)
+	contact_update_accum += dt
+	if contact_update_accum >= CONTACT_UPDATE_INTERVAL:
+		var contact_dt := contact_update_accum
+		contact_update_accum = 0.0
+		_update_contacts(contact_dt)
 	_step_silence()
 	_step_stealth()
 	_step_qship_scans()
@@ -8909,14 +9131,17 @@ func _step(dt: float) -> void:
 		for pod in cl["pods"]:
 			pod["pos"] = Vector2(pod["pos"]) + Vector2(pod["vel"]) * dt
 	if not debris_pieces.is_empty():
-		var keep_deb: Array = []
-		for dp in debris_pieces:
-			dp["age"] = float(dp["age"]) + dt
-			if float(dp["age"]) < float(dp["duration"]):
+		var write_deb := 0
+		for i in range(debris_pieces.size()):
+			var dp: Dictionary = debris_pieces[i]
+			var next_age := float(dp["age"]) + dt
+			dp["age"] = next_age
+			if next_age < float(dp["duration"]):
 				dp["pos"] = Vector2(dp["pos"]) + Vector2(dp["vel"]) * dt
 				dp["angle"] = float(dp["angle"]) + float(dp["spin"]) * dt
-				keep_deb.append(dp)
-		debris_pieces = keep_deb
+				debris_pieces[write_deb] = dp
+				write_deb += 1
+		debris_pieces.resize(write_deb)
 	for s in fleet:
 		# Book damage kills through Structural Integrity (C6.421); the simple model still uses hull.
 		var lost: bool = bool(s.get("destroyed", false)) or (int(s["hull"]) <= 0 and not bool(s.get("book_damage", false)))
@@ -9731,8 +9956,32 @@ func _build_deploy_popup() -> void:
 		# Quick fill: copy slot 1 into every empty slot, or clear the side.
 		var tools := HBoxContainer.new()
 		tools.add_theme_constant_override("separation", 6)
+		var fill12 := Button.new()
+		fill12.text = "Fill 12"
+		fill12.tooltip_text = "Copy slot 1 into the first 12 slots on this side."
+		fill12.pressed.connect(func() -> void:
+			var first: OptionButton = deploy_options[side][0]
+			var opts: Array = deploy_options[side]
+			for idx in range(mini(12, opts.size())):
+				if (opts[idx] as OptionButton).selected == 0:
+					(opts[idx] as OptionButton).select(first.selected)
+			_refresh_deploy_info()
+		)
+		tools.add_child(fill12)
+		var fill24 := Button.new()
+		fill24.text = "Fill 24"
+		fill24.tooltip_text = "Build 140: Copy slot 1 into the first 24 slots (Titanic Wall of Battle)."
+		fill24.pressed.connect(func() -> void:
+			var first: OptionButton = deploy_options[side][0]
+			var opts: Array = deploy_options[side]
+			for idx in range(mini(24, opts.size())):
+				if (opts[idx] as OptionButton).selected == 0:
+					(opts[idx] as OptionButton).select(first.selected)
+			_refresh_deploy_info()
+		)
+		tools.add_child(fill24)
 		var fill := Button.new()
-		fill.text = "Fill with slot 1"
+		fill.text = "Fill All (%d)" % MAX_SHIPS_PER_SIDE
 		fill.tooltip_text = "Put the ship in slot 1 into every empty slot on this side."
 		fill.pressed.connect(func() -> void:
 			var first: OptionButton = deploy_options[side][0]
@@ -9750,7 +9999,7 @@ func _build_deploy_popup() -> void:
 			_refresh_deploy_info()
 		)
 		tools.add_child(clear)
-		deploy_side_tools[side] = [fill, clear]
+		deploy_side_tools[side] = [fill12, fill24, fill, clear]
 		column.add_child(tools)
 	var grid := GridContainer.new()
 	grid.columns = 2
@@ -10062,6 +10311,31 @@ func _on_pause_menu_load() -> void:
 	move_child(strategic_ui, get_child_count() - 1)
 
 
+func _on_pause_menu_load_prebattle() -> void:
+	if strategic_state == null or not strategic_state.load_prebattle_checkpoint():
+		if pause_menu_ui != null:
+			pause_menu_ui.set_status("No pre-battle checkpoint found.", Color(1.0, 0.62, 0.45))
+		return
+	if pause_menu_ui != null and pause_menu_ui.visible:
+		pause_menu_ui.close_menu(false)
+	if deploy_popup != null and deploy_popup.visible:
+		deploy_popup.hide()
+	if wardroom_popup != null and wardroom_popup.visible:
+		wardroom_popup.hide()
+	if strategic_result_panel != null:
+		strategic_result_panel.visible = false
+	if strategic_return_btn != null:
+		strategic_return_btn.visible = false
+	active_strategic_encounter.clear()
+	if main_menu_ui != null:
+		main_menu_ui.visible = false
+	strategic_ui.bind_state(strategic_state)
+	strategic_ui.visible = true
+	strategic_ui.sim_paused = true
+	strategic_ui._show_toast("Restored Pre-Battle Checkpoint (%s)." % strategic_state.date_string())
+	move_child(strategic_ui, get_child_count() - 1)
+
+
 func _on_pause_menu_quick_skirmish() -> void:
 	if strategic_ui != null:
 		strategic_ui.sim_paused = true
@@ -10136,6 +10410,9 @@ func _active_admiral_for(ship: Dictionary) -> Dictionary:
 
 
 func _start_strategic_battle(enc: Dictionary) -> void:
+	# Build 141 QoL: Auto-save a dedicated Pre-Battle Checkpoint before launching any 4X tactical battle.
+	if strategic_state != null and not strategic_state.systems.is_empty():
+		strategic_state.save_prebattle_checkpoint()
 	active_strategic_encounter = enc.duplicate(true)
 	var pf_ids := strategic_state._encounter_fleet_ids(enc, "player_fleet_ids", "player_fleet_id")
 	var hf_ids := strategic_state._encounter_fleet_ids(enc, "hostile_fleet_ids", "hostile_fleet_id")
@@ -10148,7 +10425,7 @@ func _start_strategic_battle(enc: Dictionary) -> void:
 	var h_faction := str(enc.get("hostile_faction", "pirates"))
 	var best_p_adm: Dictionary = {}
 	var best_h_adm: Dictionary = {}
-	# Build 112/117: Insert objective Convoy Freighters or Pirate Base BEFORE filling up to the 12-ship cap
+	# Build 112/117/140: Insert objective Convoy Freighters or Pirate Base BEFORE filling up to MAX_SHIPS_PER_SIDE (48)
 	# with escort/garrison ships so mission-critical units are never silently dropped.
 	var enc_kind := str(enc.get("encounter_kind", "fleet"))
 	if enc_kind == "convoy_ambush":
@@ -10156,18 +10433,18 @@ func _start_strategic_battle(enc: Dictionary) -> void:
 		if str(enc.get("convoy_side", "hostile")) == "friendly":
 			p_names.append(str(enc.get("convoy_name", "Supply Convoy")))
 			for csh in c_ships:
-				if p_ships_all.size() < 12:
+				if p_ships_all.size() < MAX_SHIPS_PER_SIDE:
 					p_ships_all.append(csh)
 					p_ship_fleet_idx.append(0)
 		else:
 			h_names.append(str(enc.get("convoy_name", "Supply Convoy")))
 			for csh in c_ships:
-				if h_ships_all.size() < 12:
+				if h_ships_all.size() < MAX_SHIPS_PER_SIDE:
 					h_ships_all.append(csh)
 	elif enc_kind == "pirate_base":
 		h_names.append("%s Pirate Base" % str(enc.get("system_name", "Frontier")))
 		for bsh in (enc.get("base_ships", []) as Array):
-			if h_ships_all.size() < 12:
+			if h_ships_all.size() < MAX_SHIPS_PER_SIDE:
 				h_ships_all.append(bsh)
 	for f_idx in range(pf_ids.size()):
 		var pf: Dictionary = strategic_state.fleets.get(str(pf_ids[f_idx]), {})
@@ -10181,7 +10458,7 @@ func _start_strategic_battle(enc: Dictionary) -> void:
 			if _admiral_rank_score(p_adm) > _admiral_rank_score(best_p_adm):
 				best_p_adm = p_adm
 		for sh in (pf["ships"] as Array):
-			if p_ships_all.size() < 12:
+			if p_ships_all.size() < MAX_SHIPS_PER_SIDE:
 				p_ships_all.append(sh)
 				p_ship_fleet_idx.append(f_idx)
 	for fid in hf_ids:
@@ -10196,7 +10473,7 @@ func _start_strategic_battle(enc: Dictionary) -> void:
 			if _admiral_rank_score(h_adm) > _admiral_rank_score(best_h_adm):
 				best_h_adm = h_adm
 		for sh in (hf["ships"] as Array):
-			if h_ships_all.size() < 12:
+			if h_ships_all.size() < MAX_SHIPS_PER_SIDE:
 				h_ships_all.append(sh)
 	if p_ships_all.is_empty() or h_ships_all.is_empty():
 		active_strategic_encounter.clear()
@@ -12243,8 +12520,8 @@ func _step_missiles(dt: float) -> void:
 				continue
 		# Build 131: Universal Surrender Beacon — a struck target stays a target until its direct
 		# light-speed surrender beacon reaches the salvo; on receipt, retarget or self-destruct.
-		var homing_on_hulk: bool = _is_hulk(target) and game_time < float(m.get("recall_t", INF))
-		if not target["alive"] and not homing_on_hulk:
+		var homing_on_hulk: bool = not target.is_empty() and _is_hulk(target) and game_time < float(m.get("recall_t", INF))
+		if (target.is_empty() or not bool(target.get("alive", false))) and not homing_on_hulk:
 			var from_beacon: bool = bool(m.get("surrender_beacon", false))
 			if from_beacon:
 				m.erase("surrender_beacon")
@@ -12517,8 +12794,10 @@ func _end_game() -> void:
 func _find_salvo(id: int) -> Dictionary:
 	if id < 0:
 		return {}
-	var cached: Dictionary = salvo_index.get(id, {})
-	if not cached.is_empty() and not bool(cached.get("dead", false)):
+	if salvo_index.has(id):
+		var cached: Dictionary = salvo_index[id]
+		if cached.is_empty() or bool(cached.get("dead", false)):
+			return {}
 		return cached
 	for m in missiles:
 		if int(m["id"]) == id and not bool(m["dead"]):
@@ -12932,8 +13211,9 @@ func _cm_probable(ship: Dictionary, share_pct: float) -> float:
 
 
 func _step_cms(dt: float) -> void:
-	var keep: Array = []
-	for cm in cms:
+	var write_cm := 0
+	for i in range(cms.size()):
+		var cm: Dictionary = cms[i]
 		if not cm["alive"]:
 			continue
 		var salvo: Dictionary = _find_salvo(cm["salvo_id"])
@@ -12964,8 +13244,9 @@ func _step_cms(dt: float) -> void:
 			continue
 		cm["vel"] = (salvo["pos"] - cm["pos"]).normalized() * CM_SPEED
 		cm["pos"] += cm["vel"] * dt
-		keep.append(cm)
-	cms = keep
+		cms[write_cm] = cm
+		write_cm += 1
+	cms.resize(write_cm)
 
 
 # Each enemy ship runs this for itself. "ai" here is the enemy ship doing the thinking.
@@ -14568,7 +14849,9 @@ func _screen_passing_salvo(m: Dictionary) -> void:
 		return
 	var mpos := Vector2(m["pos"])
 	var screened_by: Dictionary = m.get("screen_pd_by", {})
-	for ally in _allies_of(target):
+	var sgrid: SpatialGridType = spatial_grid_hostile if target_hostile else spatial_grid_friendly
+	var screen_candidates: Array = sgrid.query_radius(mpos, SCREEN_PD_RANGE) if sgrid.size() > 0 else _allies_of(target)
+	for ally in screen_candidates:
 		if bool(m["dead"]) or int(m["n"]) <= 0:
 			break
 		var aid := str(ally["id"])
@@ -15237,26 +15520,46 @@ func _update_info() -> void:
 func _update_status() -> void:
 	_update_info()
 	var sel: Dictionary = _find_salvo(selected_id)
-	var incoming := PackedStringArray()
+	var incoming_items: Array = []
 	for m in missiles:
 		if not m["dead"] and not bool(m.get("lost", false)) and _is_hostile_salvo(m) and _detected(m):
-			var eta: float = m["pos"].distance_to(m["target"]["pos"]) / MISSILE_SPEED
-			incoming.append("#%d  %d msl  %.0f s%s" % [m["id"], m["n"], eta, "  SURPRISE" if bool(m.get("surprise", false)) else ""])
+			var m_tgt: Dictionary = m.get("target", {})
+			if m_tgt.is_empty():
+				continue
+			var eta: float = Vector2(m["pos"]).distance_to(Vector2(m_tgt.get("pos", Vector2.ZERO))) / MISSILE_SPEED
+			incoming_items.append({"id": int(m["id"]), "n": int(m["n"]), "eta": eta, "surprise": bool(m.get("surprise", false))})
+	incoming_items.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["eta"]) < float(b["eta"]))
+	var incoming := PackedStringArray()
+	for inc in incoming_items:
+		incoming.append("#%d %d msl %.0fs%s" % [int(inc["id"]), int(inc["n"]), float(inc["eta"]), " SURPRISE" if bool(inc["surprise"]) else ""])
+	var shown_inc := PackedStringArray()
+	var max_inline := mini(incoming.size(), 5)
+	for ii in range(max_inline):
+		shown_inc.append(incoming[ii])
+	var inc_summary := ""
+	if incoming.size() > 0:
+		var more_str := " (+%d more)" % (incoming.size() - max_inline) if incoming.size() > max_inline else ""
+		inc_summary = "%d salvos: %s%s" % [incoming.size(), " · ".join(shown_inc), more_str]
 	if not sel.is_empty():
-		selected_label.text = "#%d  %d missiles selected" % [sel["id"], sel["n"]] + (("   |   " + "   ".join(incoming)) if not incoming.is_empty() else "")
+		selected_label.text = "#%d (%d msl)" % [sel["id"], sel["n"]] + (("  |  " + inc_summary) if inc_summary != "" else "")
 	else:
-		selected_label.text = "   ".join(incoming)
+		selected_label.text = inc_summary
+	selected_label.tooltip_text = "Incoming salvos (sorted by ETA):\n" + "\n".join(incoming) if not incoming.is_empty() else ""
 	# The incoming row only shows while there is something incoming (or a salvo is selected).
 	if cm_section_panel != null:
 		cm_section_panel.visible = not incoming.is_empty() or not sel.is_empty() or state == "pause"
 	time_label.text = "T+%.1f" % float(time_slider.value)
 	throttle_label.text = _throttle_readout()
 	if missile_type_option != null:
-		var act_f := _active_friendly()
-		if not act_f.is_empty():
+		var grp_ships := _launch_group_ships()
+		if not grp_ships.is_empty():
 			for mi in range(MissileTypesType.ORDER.size()):
 				var mt_id := str(MissileTypesType.ORDER[mi])
-				var cnt_m := MissileTypesType.stock_of(act_f, mt_id)
+				var cnt_m := 0
+				for g_entry in grp_ships:
+					var g_ship: Dictionary = g_entry["ship"]
+					var g_sid := str(g_ship["id"])
+					cnt_m += maxi(0, MissileTypesType.stock_of(g_ship, mt_id) - _reserved_missiles_of_type(g_sid, mt_id))
 				missile_type_option.set_item_text(mi, "%s (%d)" % [MissileTypesType.display_name(mt_id), cnt_m])
 	if state != "exec":
 		_refresh_group_chips()
@@ -15518,6 +15821,10 @@ func _flush_log() -> void:
 func _draw() -> void:
 	var draw_start_us := Time.get_ticks_usec()
 	var map_h: float = size.y - _cmd_panel_h()
+	if titanic_vfx_layer != null:
+		var show_tmm: bool = (main_menu_ui == null or not main_menu_ui.visible) and (strategic_ui == null or not strategic_ui.visible) and not replay_mode
+		titanic_vfx_layer.visible = show_tmm
+		titanic_vfx_layer.begin_frame()
 	# Frame every ship still fighting (or all of them once the battle is over).
 	var framed: Array = _living(fleet)
 	if framed.is_empty():
@@ -15587,7 +15894,7 @@ func _draw() -> void:
 
 	# Range rings around the selected ship: contextual in Clean mode (shown while aiming or holding R).
 	var is_aiming_now: bool = fire_aiming or blind_aiming or probe_aiming or board_aiming
-	var peek_rings: bool = arcs_pinned or (Input.is_key_pressed(KEY_R) and not _typing_in_field())
+	var peek_rings: bool = arcs_pinned or (GameSettingsType.hotkey_held("peek_arcs") and not _typing_in_field())
 	var ringed := _ship(selected_ship)
 	if map_overlay.show_range_rings(is_aiming_now, peek_rings) and not ringed.is_empty() and (not _is_hostile(ringed) or _detected_ship(ringed)):
 		var rc: Vector2 = screen[str(ringed["id"])]
@@ -15724,6 +16031,8 @@ func _draw() -> void:
 			msl_trail_pts.append(prev_tp)
 			msl_trail_pts.append(ms)
 			msl_trail_cols.append(Color(trail_base_col, 0.55))
+		if titanic_vfx_layer != null and titanic_vfx_layer.visible and m_powered:
+			titanic_vfx_layer.add_salvo_glow(ms, missile_len * 1.15, Color(col.r, col.g, col.b, 0.34))
 		if hostile_msl:
 			# Build 95/117: enemy salvos draw as broader crimson barbed spearheads (batched triangles + outline).
 			var e_w := missile_w * 1.25
@@ -15923,6 +16232,8 @@ func _draw() -> void:
 		var perf_text := "Build %s%s%s   %d fps   sim %.1f ms   draw %.1f ms   preview %.1f ms   %d ships" % [BUILD_LABEL, view_tag, spd_tag, Engine.get_frames_per_second(), perf_sim_ms, perf_draw_ms, perf_predict_ms, _living(fleet).size()]
 		var perf_color := Color(0.62, 0.72, 0.8, 0.8) if perf_sim_ms < 10.0 and perf_draw_ms < 12.0 and Engine.get_frames_per_second() >= 30 else Color(1.0, 0.72, 0.2, 0.9)
 		draw_string(font, Vector2(size.x - 590.0, map_h - 8.0), perf_text, HORIZONTAL_ALIGNMENT_RIGHT, 580.0, 11, perf_color)
+	if titanic_vfx_layer != null:
+		titanic_vfx_layer.commit_frame()
 	if vector_vfx != null:
 		vector_vfx.sync_overlay(mid_world, mid_screen, px, map_h)
 
@@ -16041,6 +16352,10 @@ func _chatter_emit(event_id: String, ship: Dictionary, ctx: Dictionary = {}) -> 
 
 
 func _nearest_living_friendly(world_pos: Vector2) -> Dictionary:
+	if spatial_grid_friendly.size() > 0:
+		var g_best := spatial_grid_friendly.nearest(world_pos, 400.0)
+		if not g_best.is_empty():
+			return g_best
 	var best: Dictionary = {}
 	var best_d2 := INF
 	for s in friendlies:
@@ -16755,7 +17070,9 @@ func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font, lag_s: float
 	var label_col := Color(1.0, 0.82, 0.36) if is_q_disg else (Color(1.0, 0.90, 0.35) if int(s.get("q_alpha_cycles", 0)) > 0 else col)
 	var is_sel_s: bool = (selected_ship == ship_key) or (ship_key in launch_group)
 	var is_hov_s: bool = map_hover.distance_to(sc) <= maxf(24.0, ring + 8.0)
-	if map_overlay.show_ship_label(is_sel_s, is_hov_s):
+	# Build 140: Titanic Crowded-Map LOD declutters zoomed-out 20+ ship fleet actions.
+	var titanic_lod_hide: bool = (fleet.size() >= 20 and last_px < 4.5 and not is_sel_s and not is_hov_s and int(s.get("slot", 1)) != 0)
+	if not titanic_lod_hide and map_overlay.show_ship_label(is_sel_s, is_hov_s):
 		var full_lbl := g_badge + _shown_name(s) + q_tag + lag_note
 		var lsz := font.get_string_size(full_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 14)
 		_frame_ship_labels.append({
@@ -16962,6 +17279,10 @@ func _draw_wedge_glow(s: Dictionary, tons: int, centre: Vector2, half_len: float
 		return
 	var pulse := 0.85 + 0.15 * sin(float(Time.get_ticks_msec()) / 450.0)
 	var facing := float(s["facing"])
+	if titanic_vfx_layer != null and titanic_vfx_layer.visible:
+		var wcol := Color(WEDGE_GLOW_COL.r, WEDGE_GLOW_COL.g, WEDGE_GLOW_COL.b, WEDGE_GLOW_ALPHA * 1.35 * strength * pulse)
+		titanic_vfx_layer.add_wedge_glow(centre, facing, half_len, wcol)
+		return
 	var outer := ShipSilhouetteType.place_points(ShipSilhouetteType.wedge(tons), centre, facing, half_len * 1.1)
 	var inner := ShipSilhouetteType.place_points(ShipSilhouetteType.wedge(tons), centre, facing, half_len * 0.9)
 	draw_colored_polygon(outer, Color(WEDGE_GLOW_COL, WEDGE_GLOW_ALPHA * 0.5 * strength * pulse))

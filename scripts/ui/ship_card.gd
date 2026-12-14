@@ -131,7 +131,7 @@ func _sync_tab_layout() -> void:
 	var has_b := not binfo.is_empty()
 	var want_h := 412.0
 	if is_status:
-		want_h = CONTENT_Y + SCHEMATIC_H + 178.0 + (BOARDING_H if has_b else 0.0)
+		want_h = CONTENT_Y + SCHEMATIC_H + 178.0 + _pod_extra_h + (BOARDING_H if has_b else 0.0)
 	elif is_weapons:
 		want_h = CONTENT_Y + 224.0 + _pod_extra_h + _pd_extra_h
 	else:
@@ -249,7 +249,9 @@ func _draw() -> void:
 	var binfo: Dictionary = data.get("boarding", {})
 	if active_tab == "status":
 		_draw_wedge_schematic(font, intel, CONTENT_Y, c_elev, c_edge, c_friendly, c_warn, c_hostile, c_good, c_title, c_label, c_dim)
-		var lamp_div_y := CONTENT_Y + SCHEMATIC_H + 148.0
+		if int(data.get("pods_max", 0)) > 0:
+			_draw_pod_bar(font, intel, CONTENT_Y + SCHEMATIC_H + 146.0, c_friendly, c_warn, c_hostile, c_dim)
+		var lamp_div_y := CONTENT_Y + SCHEMATIC_H + 148.0 + _pod_extra_h
 		var lamp_y := lamp_div_y + 20.0
 		draw_line(Vector2(12.0, lamp_div_y), Vector2(size.x - 12.0, lamp_div_y), c_edge, 1.0)
 		if intel == "full":
@@ -568,17 +570,18 @@ func _draw_pod_bar(font: Font, intel: String, top: float, c_friendly: Color, c_w
 	if frac > 0.0:
 		draw_rect(Rect2(pill.position.x + 1.0, pill.position.y + 1.0, (pill.size.x - 2.0) * frac, pill.size.y - 2.0), Color(bar_col.r, bar_col.g, bar_col.b, 0.22))
 	draw_rect(pill, Color(bar_col.r, bar_col.g, bar_col.b, 0.78), false, 1.2)
+	var dmg_n: int = int(data.get("pod_bays_damaged", 0))
 	var text_str: String
 	if intel == "full":
-		text_str = "PODS: %d / %d  (roll %d/cyc)" % [pleft, pmax, rrate]
+		var rate_str := "%d/%d/cyc" % [rrate, rmax] if dmg_n > 0 else "%d/cyc" % rrate
+		text_str = "PODS: %d / %d  (roll %s · 10 msl/pod)" % [pleft, pmax, rate_str]
 	elif intel == "class":
-		text_str = "PODS: class %d  (roll %d/cyc)" % [pmax, rmax]
+		text_str = "PODS: class %d  (roll %d/cyc · 10 msl/pod)" % [pmax, rmax]
 	else:
 		text_str = "PODS: unknown"
 	draw_string(font, Vector2(pill.position.x + 8.0, pill.position.y + 18.0), text_str, HORIZONTAL_ALIGNMENT_LEFT, pill.size.x - 16.0, SMALL_SIZE, bar_col if intel == "full" else c_dim)
-	var dmg_n: int = int(data.get("pod_bays_damaged", 0))
-	var tip: String = "Missile Pods: %d / %d remaining (10 missiles/pod).\nRoll rate: %d / %d pods per cycle%s." % [
-		pleft, pmax, rrate, rmax, (" (%d pod bay%s damaged)" % [dmg_n, "" if dmg_n == 1 else "s"]) if dmg_n > 0 else ""
+	var tip: String = "Missile Pods: %d / %d remaining (%d missiles total at 10 msl/pod).\nDeploy rate: %d / %d pods per cycle (%d msl/cyc)%s." % [
+		pleft, pmax, pleft * 10, rrate, rmax, rrate * 10, (" (%d pod bay%s damaged)" % [dmg_n, "" if dmg_n == 1 else "s"]) if dmg_n > 0 else ""
 	]
 	_tooltips.append({"rect": pill, "text": tip})
 

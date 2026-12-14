@@ -499,6 +499,44 @@ static func builtin_scenarios() -> Array:
 			},
 			"optional_objectives": [],
 		},
+		{
+			"id": "titanic_wall_of_battle",
+			"name": "Titanic Wall of Battle (24v24)",
+			"description": "Build 140 Titanic Fleet Fight: a 24-ship RMN Wall of Battle (4 Medusa SD(P)s, 4 Reliant SDs, 4 Star Knight BCs, 6 Crusader CAs, 4 Courageous CLs, 2 Falcon DDs) clashes with a 24-ship Havenite Wall of Battle across open space at 220 hexes.",
+			"builtin": true,
+			"stakes": "ordinary",
+			"hidden_enemies": false,
+			"friendly_fleet": [
+				"medusa_sdp", "medusa_sdp", "medusa_sdp", "medusa_sdp",
+				"reliant", "reliant", "reliant", "reliant",
+				"star_knight", "star_knight", "star_knight", "star_knight",
+				"crusader", "crusader", "crusader", "crusader", "crusader", "crusader",
+				"courageous", "courageous", "courageous", "courageous",
+				"falcon", "falcon",
+			],
+			"hostile_fleet": [
+				"astra", "astra", "astra", "astra",
+				"mars_b", "mars_b", "mars_b", "mars_b",
+				"sword", "sword", "sword", "sword",
+				"conqueror", "conqueror", "conqueror", "conqueror", "conqueror", "conqueror",
+				"brilliance", "brilliance", "brilliance", "brilliance",
+				"bastogne", "bastogne",
+			],
+			"ship_overrides": {"friendly": [], "hostile": []},
+			"zones": [
+				{"id": "fz1", "side": "friendly", "name": "RMN Main Wall", "facing_deg": 0.0, "rect": {"x": -145.0, "y": -95.0, "w": 65.0, "h": 190.0}},
+				{"id": "hz1", "side": "hostile", "name": "Havenite Main Wall", "facing_deg": 180.0, "rect": {"x": 80.0, "y": -95.0, "w": 65.0, "h": 190.0}},
+			],
+			"reinforcements": [],
+			"terrain": [],
+			"traders": [],
+			"crippled_ships": [],
+			"primary_objective": {
+				"kind": "defeat_enemies", "target_id": "", "turns_needed": 1, "commander_id": "",
+				"label": "Break the Havenite Wall of Battle",
+			},
+			"optional_objectives": [],
+		},
 	]
 
 

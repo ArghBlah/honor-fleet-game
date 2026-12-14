@@ -10,6 +10,7 @@ const StrategicStateType = preload("res://scripts/strategic/strategic_state.gd")
 signal resumed()
 signal save_requested()
 signal load_requested()
+signal load_prebattle_requested()
 signal settings_requested()
 signal quick_skirmish_requested()
 signal main_menu_requested()
@@ -28,6 +29,7 @@ var subtitle_lbl: Label
 var status_lbl: Label
 var resume_btn: Button
 var save_btn: Button
+var load_prebattle_btn: Button
 var load_btn: Button
 var settings_btn: Button
 var skirmish_btn: Button
@@ -143,6 +145,13 @@ func _build_ui() -> void:
 	)
 	vb.add_child(load_btn)
 
+	load_prebattle_btn = _make_menu_button("Load Pre-Battle Checkpoint", Color(0.98, 0.84, 0.45), "Restore the automatic 4X checkpoint saved just before your last tactical battle.")
+	load_prebattle_btn.pressed.connect(func() -> void:
+		_disarm_exit()
+		load_prebattle_requested.emit()
+	)
+	vb.add_child(load_prebattle_btn)
+
 	settings_btn = _make_menu_button("Settings  (Text Size & Audio)", Color(0.72, 0.90, 1.0), "Adjust UI text scale, SFX volume, and audition war audio.")
 	settings_btn.pressed.connect(func() -> void:
 		_disarm_exit()
@@ -231,6 +240,17 @@ func refresh_state() -> void:
 		load_btn.text = "Load Campaign  (%s)" % str(info.get("date", "Saved"))
 		load_btn.tooltip_text = "Reload saved %s campaign (%s · %d Fleets)." % [
 			str(info.get("faction_name", "Campaign")), str(info.get("date", "")), int(info.get("fleets", 0))]
+	if load_prebattle_btn != null:
+		var pb: Dictionary = StrategicStateType.prebattle_checkpoint_summary()
+		if pb.is_empty():
+			load_prebattle_btn.disabled = true
+			load_prebattle_btn.text = "Load Pre-Battle Checkpoint  (None)"
+			load_prebattle_btn.tooltip_text = "Auto-saved automatically whenever you launch a 4X tactical battle."
+		else:
+			load_prebattle_btn.disabled = false
+			load_prebattle_btn.text = "Load Pre-Battle Checkpoint  (%s)" % str(pb.get("date", "Saved"))
+			load_prebattle_btn.tooltip_text = "Restore pre-battle auto-save for %s (%s · %d Fleets)." % [
+				str(pb.get("faction_name", "Campaign")), str(pb.get("date", "")), int(pb.get("fleets", 0))]
 
 
 func open_menu(mode: String = "strategic", can_save: bool = true) -> void:

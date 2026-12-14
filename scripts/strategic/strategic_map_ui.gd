@@ -211,7 +211,7 @@ func _input(event: InputEvent) -> void:
 		return
 	if event is InputEventKey:
 		var kev: InputEventKey = event
-		if kev.keycode == KEY_SPACE:
+		if GameSettingsType.hotkey_matches(kev, "strat_pause_toggle"):
 			if kev.pressed and not kev.echo:
 				if focus_owner != null:
 					focus_owner.release_focus()
@@ -2191,30 +2191,29 @@ func _unhandled_input(event: InputEvent) -> void:
 			return
 		if _is_modal_blocking():
 			return
-		match kev.keycode:
-			KEY_M:
-				if system_view_active:
-					close_system_view()
-					get_viewport().set_input_as_handled()
-			KEY_C:
-				_center_on_capital(false)
-				queue_redraw()
+		if GameSettingsType.hotkey_matches(kev, "strat_system_back"):
+			if system_view_active:
+				close_system_view()
 				get_viewport().set_input_as_handled()
-			KEY_1:
-				_set_clock(0.0)
-				get_viewport().set_input_as_handled()
-			KEY_2:
-				_set_clock(1.0)
-				get_viewport().set_input_as_handled()
-			KEY_3:
-				_set_clock(2.0)
-				get_viewport().set_input_as_handled()
-			KEY_4:
-				_set_clock(4.0)
-				get_viewport().set_input_as_handled()
-			KEY_5:
-				_set_clock(8.0)
-				get_viewport().set_input_as_handled()
+		elif GameSettingsType.hotkey_matches(kev, "strat_center_capital"):
+			_center_on_capital(false)
+			queue_redraw()
+			get_viewport().set_input_as_handled()
+		elif GameSettingsType.hotkey_matches(kev, "strat_speed_pause"):
+			_set_clock(0.0)
+			get_viewport().set_input_as_handled()
+		elif GameSettingsType.hotkey_matches(kev, "strat_speed_1"):
+			_set_clock(1.0)
+			get_viewport().set_input_as_handled()
+		elif GameSettingsType.hotkey_matches(kev, "strat_speed_2"):
+			_set_clock(2.0)
+			get_viewport().set_input_as_handled()
+		elif GameSettingsType.hotkey_matches(kev, "strat_speed_4"):
+			_set_clock(4.0)
+			get_viewport().set_input_as_handled()
+		elif GameSettingsType.hotkey_matches(kev, "strat_speed_8"):
+			_set_clock(8.0)
+			get_viewport().set_input_as_handled()
 
 
 func _gui_input(event: InputEvent) -> void:

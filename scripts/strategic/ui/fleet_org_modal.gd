@@ -193,7 +193,7 @@ func _build_ui() -> void:
 	merge_opt.item_selected.connect(func(_idx: int) -> void: _update_action_buttons())
 	mg_row.add_child(merge_opt)
 	merge_btn = Button.new()
-	merge_btn.text = "Merge Into This Fleet (0/12)"
+	merge_btn.text = "Merge Into This Fleet (0/48)"
 	merge_btn.modulate = Color(1.0, 0.86, 0.42)
 	merge_btn.pressed.connect(_on_merge_pressed)
 	mg_row.add_child(merge_btn)

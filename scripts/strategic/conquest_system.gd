@@ -400,9 +400,21 @@ static func _complete_conquest(state, sys_id: String, winner_id: String, loser_i
 	if winner_id == str(state.player_faction):
 		state.add_log("SYSTEM CONQUERED! %s has capitulated to %s (+%d Cr spoils, +%.0f%% Gov Approval; 50%% output for %d mo while stabilizing).%s%s" % [
 			sys_name, w_short, spoils_cr, appr_win, OCCUPIED_STABILIZE_MONTHS, yard_note, polity_note], "battle")
+		state.record_naval_history(
+			"conquest",
+			"Conquest of %s" % sys_name,
+			"%s captured from %s (+%d Cr spoils)%s" % [sys_name, l_short, spoils_cr, " · Shipyard captured" if was_yard else ""],
+			{"system_name": sys_name, "enemy_faction": loser_id, "won": true}
+		)
 	elif loser_id == str(state.player_faction):
 		state.add_log("SYSTEM LOST! %s has fallen to %s forces (%.0f%% Gov Approval)!%s" % [
 			sys_name, w_short, appr_lose, yard_note], "alert")
+		state.record_naval_history(
+			"system_lost",
+			"Loss of %s" % sys_name,
+			"%s fell to %s forces%s" % [sys_name, w_short, " · Shipyard lost" if was_yard else ""],
+			{"system_name": sys_name, "enemy_faction": winner_id, "won": false}
+		)
 	else:
 		state.add_log("GALACTIC NEWS: %s conquered %s from %s!" % [w_short, sys_name, l_short], "info")
 	# Check if loser has 0 star systems remaining -> Empire Elimination!

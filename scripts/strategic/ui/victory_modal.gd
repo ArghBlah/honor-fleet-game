@@ -10,6 +10,7 @@ const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
 
 var state = null
 var is_proclamation_mode := false
+var _active_tab := "objectives"  # Build 141: "objectives" | "history"
 
 var backdrop: ColorRect
 var card_panel: PanelContainer
@@ -17,6 +18,8 @@ var title_lbl: Label
 var subtitle_lbl: Label
 var summary_lbl: RichTextLabel
 var stats_lbl: RichTextLabel
+var tab_objectives_btn: Button
+var tab_history_btn: Button
 var tracks_box: VBoxContainer
 var continue_btn: Button
 var menu_btn: Button
@@ -71,6 +74,29 @@ func _ready() -> void:
 	summary_lbl.add_theme_font_size_override("normal_font_size", 13)
 	root_v.add_child(summary_lbl)
 
+	var tab_row := HBoxContainer.new()
+	tab_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	tab_row.add_theme_constant_override("separation", 10)
+	root_v.add_child(tab_row)
+
+	tab_objectives_btn = Button.new()
+	tab_objectives_btn.text = "Victory Objectives"
+	tab_objectives_btn.custom_minimum_size = Vector2(190, 30)
+	tab_objectives_btn.pressed.connect(func() -> void:
+		_active_tab = "objectives"
+		refresh()
+	)
+	tab_row.add_child(tab_objectives_btn)
+
+	tab_history_btn = Button.new()
+	tab_history_btn.text = "Naval History Ledger"
+	tab_history_btn.custom_minimum_size = Vector2(190, 30)
+	tab_history_btn.pressed.connect(func() -> void:
+		_active_tab = "history"
+		refresh()
+	)
+	tab_row.add_child(tab_history_btn)
+
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -107,9 +133,10 @@ func _ready() -> void:
 	btn_row.add_child(menu_btn)
 
 
-func open_objectives(st) -> void:
+func open_objectives(st, start_tab: String = "objectives") -> void:
 	state = st
 	is_proclamation_mode = false
+	_active_tab = start_tab if start_tab in ["objectives", "history"] else "objectives"
 	refresh()
 	visible = true
 	move_to_front()
@@ -119,6 +146,7 @@ func open_objectives(st) -> void:
 func open_proclamation(st) -> void:
 	state = st
 	is_proclamation_mode = true
+	_active_tab = "objectives"
 	refresh()
 	visible = true
 	move_to_front()
@@ -171,6 +199,13 @@ func refresh() -> void:
 		continue_btn.visible = true
 		menu_btn.visible = false
 
+	if tab_objectives_btn != null:
+		tab_objectives_btn.modulate = Color(0.55, 0.95, 1.0) if _active_tab == "objectives" else Color(0.70, 0.78, 0.86)
+	if tab_history_btn != null:
+		var h_count: int = state.naval_history.size()
+		tab_history_btn.text = "Naval History Ledger (%d)" % h_count if h_count > 0 else "Naval History Ledger"
+		tab_history_btn.modulate = Color(1.0, 0.88, 0.45) if _active_tab == "history" else Color(0.70, 0.78, 0.86)
+
 	for ch in tracks_box.get_children():
 		ch.queue_free()
 
@@ -182,40 +217,133 @@ func refresh() -> void:
 	var appr := float(obj["approval"])
 	var pb_left := int(obj["pirate_bases_left"])
 
-	_add_track_card(
-		"1. GALACTIC DOMINION (Military Conquest)",
-		float(obj["dominion_pct"]),
-		bool(obj["dominion_met"]),
-		Color(1.0, 0.48, 0.42),
-		"Control %d / %d Star Systems  OR  eliminate all rival major empires (%d surviving)." % [
-			owned_sys, ConquestSystemType.VICTORY_DOMINION_SYSTEMS, surv_r]
-	)
-	_add_track_card(
-		"2. COMMERCIAL & NAVAL HEGEMONY (Economic Supremacy)",
-		float(obj["hegemony_pct"]),
-		bool(obj["hegemony_met"]),
-		Color(1.0, 0.86, 0.38),
-		"Systems: %d/%d  ·  Annual Revenue: %.0f/%.0f Cr  ·  Approval: %.0f%%/%.0f%%  ·  Shipyards: %d/%d" % [
-			owned_sys, ConquestSystemType.VICTORY_HEGEMONY_SYSTEMS,
-			ann_g, ConquestSystemType.VICTORY_HEGEMONY_BUDGET,
-			appr, ConquestSystemType.VICTORY_HEGEMONY_APPROVAL,
-			owned_y, ConquestSystemType.VICTORY_HEGEMONY_SHIPYARDS]
-	)
-	_add_track_card(
-		"3. GRAND COALITION (Diplomatic Triumph)",
-		float(obj["diplomatic_pct"]),
-		bool(obj["diplomatic_met"]),
-		Color(0.42, 0.96, 0.72),
-		"Systems: %d/%d  ·  Approval: %.0f%%/%.0f%%  ·  Trade/NAP Pacts: %d/%d rivals  ·  Pirate Bases Left: %d" % [
-			owned_sys, ConquestSystemType.VICTORY_DIPLO_SYSTEMS,
-			appr, ConquestSystemType.VICTORY_DIPLO_APPROVAL,
-			allied_r, surv_r, pb_left]
-	)
+	if _active_tab == "history":
+		_render_naval_history()
+	else:
+		_add_track_card(
+			"1. GALACTIC DOMINION (Military Conquest)",
+			float(obj["dominion_pct"]),
+			bool(obj["dominion_met"]),
+			Color(1.0, 0.48, 0.42),
+			"Control %d / %d Star Systems  OR  eliminate all rival major empires (%d surviving)." % [
+				owned_sys, ConquestSystemType.VICTORY_DOMINION_SYSTEMS, surv_r]
+		)
+		_add_track_card(
+			"2. COMMERCIAL & NAVAL HEGEMONY (Economic Supremacy)",
+			float(obj["hegemony_pct"]),
+			bool(obj["hegemony_met"]),
+			Color(1.0, 0.86, 0.38),
+			"Systems: %d/%d  ·  Annual Revenue: %.0f/%.0f Cr  ·  Approval: %.0f%%/%.0f%%  ·  Shipyards: %d/%d" % [
+				owned_sys, ConquestSystemType.VICTORY_HEGEMONY_SYSTEMS,
+				ann_g, ConquestSystemType.VICTORY_HEGEMONY_BUDGET,
+				appr, ConquestSystemType.VICTORY_HEGEMONY_APPROVAL,
+				owned_y, ConquestSystemType.VICTORY_HEGEMONY_SHIPYARDS]
+		)
+		_add_track_card(
+			"3. GRAND COALITION (Diplomatic Triumph)",
+			float(obj["diplomatic_pct"]),
+			bool(obj["diplomatic_met"]),
+			Color(0.42, 0.96, 0.72),
+			"Systems: %d/%d  ·  Approval: %.0f%%/%.0f%%  ·  Trade/NAP Pacts: %d/%d rivals  ·  Pirate Bases Left: %d" % [
+				owned_sys, ConquestSystemType.VICTORY_DIPLO_SYSTEMS,
+				appr, ConquestSystemType.VICTORY_DIPLO_APPROVAL,
+				allied_r, surv_r, pb_left]
+		)
 
 	stats_lbl.text = "[color=#88b4d2][b]IMPERIAL LEDGER:[/b]  Systems Held: %d/%d  ·  Conquered: %d  ·  Enemy Capitals Captured: %d  ·  Empires Defeated: %d  ·  Active Fleets: %d (%d Warships)  ·  Active Sieges: %d  ·  Our Systems Blockaded: %d[/color]" % [
 		owned_sys, int(obj["total_systems"]), int(obj["systems_conquered"]), int(obj["capitals_captured"]),
 		int(obj["empires_eliminated"]), int(obj["fleet_count"]), int(obj["ship_count"]),
 		int(obj["active_sieges_ours"]), int(obj["blockaded_ours"])]
+
+
+func _render_naval_history() -> void:
+	var nh: Dictionary = state.naval_history_summary()
+	var sum_pc := PanelContainer.new()
+	var sum_sb := StyleBoxFlat.new()
+	sum_sb.bg_color = Color(0.07, 0.11, 0.19, 0.94)
+	sum_sb.border_color = Color(0.95, 0.82, 0.38, 0.55)
+	sum_sb.set_border_width_all(1)
+	sum_sb.set_corner_radius_all(5)
+	sum_sb.set_content_margin_all(10)
+	sum_pc.add_theme_stylebox_override("panel", sum_sb)
+	tracks_box.add_child(sum_pc)
+	var sum_rt := RichTextLabel.new()
+	sum_rt.bbcode_enabled = true
+	sum_rt.fit_content = true
+	sum_rt.scroll_active = false
+	sum_rt.add_theme_font_size_override("normal_font_size", 12)
+	sum_rt.text = "[color=#ffd966][b]WAR RECORD[/b][/color]  ·  Battles: [color=#70ffaa]%d W[/color] / [color=#ff7a70]%d L[/color]  ·  Enemy Destroyed: [color=#ffbb66]%d[/color]  ·  Ships Lost: [color=#ff8a80]%d[/color]  ·  Prizes Taken: [color=#6ee7ff]%d[/color]  ·  Systems Conquered: [color=#c8ff8c]%d[/color]" % [
+		int(nh.get("wins", 0)), int(nh.get("losses", 0)),
+		int(nh.get("enemy_destroyed", 0)), int(nh.get("ships_lost", 0)),
+		int(nh.get("prizes", 0)), int(nh.get("conquests", 0))]
+	sum_pc.add_child(sum_rt)
+
+	var aces: Array = nh.get("aces", [])
+	if not aces.is_empty():
+		var ace_pc := PanelContainer.new()
+		var ace_sb := StyleBoxFlat.new()
+		ace_sb.bg_color = Color(0.06, 0.10, 0.17, 0.92)
+		ace_sb.border_color = Color(0.45, 0.85, 1.0, 0.45)
+		ace_sb.set_border_width_all(1)
+		ace_sb.set_corner_radius_all(5)
+		ace_sb.set_content_margin_all(10)
+		ace_pc.add_theme_stylebox_override("panel", ace_sb)
+		tracks_box.add_child(ace_pc)
+		var lines := PackedStringArray(["[color=#80e5ff][b]DISTINGUISHED OFFICERS & ADMIRALS[/b][/color]"])
+		for a_item in aces:
+			var a: Dictionary = a_item
+			lines.append("• [b]%s[/b] (%s · %s · %d XP) — %s" % [
+				str(a.get("name", "Officer")), str(a.get("role", "CO")),
+				str(a.get("grade", "AVG")), int(a.get("xp", 0)), str(a.get("assignment", ""))])
+		var ace_rt := RichTextLabel.new()
+		ace_rt.bbcode_enabled = true
+		ace_rt.fit_content = true
+		ace_rt.scroll_active = false
+		ace_rt.add_theme_font_size_override("normal_font_size", 12)
+		ace_rt.text = "\n".join(lines)
+		ace_pc.add_child(ace_rt)
+
+	var events: Array = state.naval_history
+	if events.is_empty():
+		var empty_lbl := Label.new()
+		empty_lbl.text = "No fleet actions or conquests recorded yet. Fight tactical battles or conquer systems to build your Naval History Ledger."
+		empty_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		empty_lbl.add_theme_font_size_override("font_size", 12)
+		empty_lbl.add_theme_color_override("font_color", Color(0.68, 0.78, 0.88))
+		tracks_box.add_child(empty_lbl)
+		return
+
+	var hdr := Label.new()
+	hdr.text = "CHRONOLOGICAL WAR LOG (NEWEST FIRST)"
+	hdr.add_theme_font_size_override("font_size", 12)
+	hdr.add_theme_color_override("font_color", Color(0.75, 0.88, 0.98))
+	tracks_box.add_child(hdr)
+	for i in range(events.size() - 1, -1, -1):
+		var ev: Dictionary = events[i]
+		var k := str(ev.get("kind", ""))
+		var accent := Color(0.42, 0.96, 0.72)
+		if k == "battle_loss" or k == "system_lost":
+			accent = Color(1.0, 0.48, 0.45)
+		elif k == "conquest":
+			accent = Color(1.0, 0.86, 0.38)
+		var row_pc := PanelContainer.new()
+		var row_sb := StyleBoxFlat.new()
+		row_sb.bg_color = Color(0.06, 0.09, 0.16, 0.90)
+		row_sb.border_color = Color(accent.r, accent.g, accent.b, 0.40)
+		row_sb.set_border_width_all(1)
+		row_sb.set_corner_radius_all(4)
+		row_sb.set_content_margin_all(8)
+		row_pc.add_theme_stylebox_override("panel", row_sb)
+		tracks_box.add_child(row_pc)
+		var row_rt := RichTextLabel.new()
+		row_rt.bbcode_enabled = true
+		row_rt.fit_content = true
+		row_rt.scroll_active = false
+		row_rt.add_theme_font_size_override("normal_font_size", 12)
+		row_rt.text = "[color=#8bb4cf][%s][/color]  [color=#%s][b]%s[/b][/color]\n[color=#d2e2f0]%s[/color]" % [
+			str(ev.get("date", "")), accent.to_html(false),
+			str(ev.get("title", "Fleet Action")), str(ev.get("detail", ""))]
+		row_pc.add_child(row_rt)
 
 
 func _add_track_card(heading: String, frac: float, met: bool, accent: Color, detail: String) -> void:

@@ -703,9 +703,9 @@ static func _commission_ship(state, faction_id: String, sys_id: String, job: Dic
 		if str(cand.get("faction", "")) == faction_id and str(cand.get("transit_to", "")) == "" and str(cand.get("system_id", "")) == sys_id:
 			dest_flt = cand
 	if dest_flt.is_empty():
-		# Join first friendly orbiting fleet at this shipyard if under 12 ships
+		# Join first friendly orbiting fleet at this shipyard if under 48 ships
 		for flt in state.fleets_in_system(sys_id):
-			if str(flt.get("faction", "")) == faction_id and (flt["ships"] as Array).size() < 12:
+			if str(flt.get("faction", "")) == faction_id and (flt["ships"] as Array).size() < 48:
 				dest_flt = flt
 				break
 	if dest_flt.is_empty():

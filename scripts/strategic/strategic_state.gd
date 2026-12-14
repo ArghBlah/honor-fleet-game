@@ -27,6 +27,7 @@ const PirateOpsType = preload("res://scripts/strategic/pirate_ops.gd")
 const HighCommandType = preload("res://scripts/strategic/high_command.gd")
 
 const SAVE_PATH := "user://strategic_campaign.json"
+const PREBATTLE_SAVE_PATH := "user://strategic_campaign_prebattle.json"
 const START_YEAR := 1905
 const DAYS_PER_MONTH := 30
 const DAYS_PER_YEAR := 360
@@ -213,6 +214,7 @@ var convoys: Dictionary = {}            # Build 112: convoy_id -> Dictionary (ph
 var claim_projects: Dictionary = {}     # Build 112: sys_id -> Dictionary (Claim Space Stations under construction)
 var minor_polities: Dictionary = {}     # Build 119: sys_id -> Dictionary (Neutral Minor Polities / City-States)
 var victory_state: Dictionary = {}      # Build 118: Campaign victory/defeat state & conquest tallies
+var naval_history: Array = []           # Build 141: Chronological Campaign Naval History Ledger
 var events_log: Array = []         # [{"day": int, "text": String, "kind": String}]
 var pending_encounter: Dictionary = {}
 var pending_system_alert: Dictionary = {} # Build 129: auto-pause alert on detected hostile arrival
@@ -225,10 +227,14 @@ static func has_save() -> bool:
 	return FileAccess.file_exists(SAVE_PATH)
 
 
-static func save_summary() -> Dictionary:
-	if not FileAccess.file_exists(SAVE_PATH):
+static func has_prebattle_checkpoint() -> bool:
+	return FileAccess.file_exists(PREBATTLE_SAVE_PATH)
+
+
+static func _summary_for_path(path: String) -> Dictionary:
+	if not FileAccess.file_exists(path):
 		return {}
-	var f := FileAccess.open(SAVE_PATH, FileAccess.READ)
+	var f := FileAccess.open(path, FileAccess.READ)
 	if f == null:
 		return {}
 	var parsed = JSON.parse_string(f.get_as_text())
@@ -246,6 +252,14 @@ static func save_summary() -> Dictionary:
 		"systems": (d.get("systems", {}) as Dictionary).size(),
 		"fleets": (d.get("fleets", {}) as Dictionary).size(),
 	}
+
+
+static func save_summary() -> Dictionary:
+	return _summary_for_path(SAVE_PATH)
+
+
+static func prebattle_checkpoint_summary() -> Dictionary:
+	return _summary_for_path(PREBATTLE_SAVE_PATH)
 
 
 static func format_day(day_int: int) -> String:
@@ -386,6 +400,7 @@ func new_campaign(chosen_faction: String = "manticore", seed_val: int = 0) -> vo
 	claim_projects.clear()
 	minor_polities.clear()
 	victory_state.clear()
+	naval_history.clear()
 	events_log.clear()
 	pending_encounter.clear()
 	pending_system_alert.clear()
@@ -1512,6 +1527,7 @@ func auto_resolve_pending() -> Dictionary:
 	var summary := "Battle of %s (Auto-Resolve): %s! Friendly lost %d, Enemy lost %d.%s (Gov Approval %+.0f%%)." % [
 		str(enc["system_name"]), outcome_txt, p_lost.size(), h_lost.size(), extra_note, appr_delta]
 	add_log(summary, "battle")
+	record_naval_history("battle_win" if won else "battle_loss", "Battle of %s — %s" % [str(enc["system_name"]), outcome_txt], "Auto-resolved: lost %d friendly, destroyed %d hostile.%s" % [p_lost.size(), h_lost.size(), extra_note], {"won": won, "p_lost": p_lost.size(), "h_lost": h_lost.size(), "prizes": 0, "system": str(enc["system_name"])})
 	_dispatch_post_battle_couriers(pf_ids, hf_ids)
 	save_to_disk()
 	return {"outcome": "won" if won else "lost", "summary": summary, "p_lost": p_lost, "h_lost": h_lost}
@@ -1700,6 +1716,7 @@ func apply_tactical_result(enc: Dictionary, result: Dictionary) -> String:
 	var msg := "Battle of %s (Commanded): %s! Friendly lost %d, Enemy lost %d.%s%s%s (Gov Approval %+.0f%%)" % [
 		str(enc_d.get("system_name", "?")), "VICTORY" if won else "DEFEAT", p_lost, h_lost, wipe_note, prize_note, special_note, appr_delta]
 	add_log(msg, "battle")
+	record_naval_history("battle_win" if won else "battle_loss", "Battle of %s — %s" % [str(enc_d.get("system_name", "?")), "VICTORY" if won else "DEFEAT"], "Commanded: lost %d friendly, destroyed %d hostile.%s%s%s" % [p_lost, h_lost, wipe_note, prize_note, special_note], {"won": won, "p_lost": p_lost, "h_lost": h_lost, "prizes": captured_prizes.size(), "system": str(enc_d.get("system_name", "?"))})
 	_dispatch_post_battle_couriers(pf_ids, hf_ids)
 	save_to_disk()
 	return msg
@@ -1864,6 +1881,7 @@ func to_dict() -> Dictionary:
 		"claim_projects": claim_projects.duplicate(true),
 		"minor_polities": minor_polities.duplicate(true),
 		"victory_state": victory_state.duplicate(true),
+		"naval_history": naval_history.duplicate(true),
 		"events_log": events_log,
 	}
 
@@ -2043,6 +2061,8 @@ func from_dict(d: Dictionary) -> bool:
 	victory_state = (raw_vs as Dictionary).duplicate(true) if typeof(raw_vs) == TYPE_DICTIONARY else {}
 	var raw_ic = d.get("intel_intercepts", [])
 	intel_intercepts = (raw_ic as Array).duplicate(true) if typeof(raw_ic) == TYPE_ARRAY else []
+	var raw_nh = d.get("naval_history", [])
+	naval_history = (raw_nh as Array).duplicate(true) if typeof(raw_nh) == TYPE_ARRAY else []
 	DiplomacySystemType.sanitize_state(self, d)
 	OniSystemType.sanitize_state(self, d)
 	PoliticsSystemType.sanitize_loaded(self)
@@ -2064,8 +2084,101 @@ func fsl_yard_mult(faction_id: String) -> float:
 	return float(HighCommandType.fsl_bonuses(self, faction_id).get("yard_mult", 1.0))
 
 
-func save_to_disk() -> bool:
-	var f := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
+func record_naval_history(kind: String, title: String, detail: String, meta: Dictionary = {}) -> void:
+	naval_history.append({
+		"day": current_day(),
+		"date": date_string(),
+		"kind": kind,
+		"title": title,
+		"detail": detail,
+		"meta": meta.duplicate(true),
+	})
+	if naval_history.size() > 250:
+		naval_history = naval_history.slice(naval_history.size() - 250)
+
+
+func naval_history_summary(faction_id: String = "") -> Dictionary:
+	var fid := faction_id if faction_id != "" else player_faction
+	var wins := 0
+	var losses := 0
+	var ships_lost := 0
+	var enemy_destroyed := 0
+	var prizes := 0
+	var conquests := 0
+	for item in naval_history:
+		if typeof(item) != TYPE_DICTIONARY:
+			continue
+		var ev: Dictionary = item
+		var k := str(ev.get("kind", ""))
+		var m: Dictionary = ev.get("meta", {}) if typeof(ev.get("meta", {})) == TYPE_DICTIONARY else {}
+		if k == "battle_win":
+			wins += 1
+			ships_lost += int(m.get("p_lost", 0))
+			enemy_destroyed += int(m.get("h_lost", 0))
+			prizes += int(m.get("prizes", 0))
+		elif k == "battle_loss":
+			losses += 1
+			ships_lost += int(m.get("p_lost", 0))
+			enemy_destroyed += int(m.get("h_lost", 0))
+			prizes += int(m.get("prizes", 0))
+		elif k == "conquest":
+			conquests += 1
+	var grade_rank := {"POOR": 0, "AVG": 1, "VETERAN": 2, "ELITE": 3}
+	var aces: Array = []
+	for flt_item in fleets.values():
+		var flt: Dictionary = flt_item
+		if str(flt.get("faction", "")) != fid:
+			continue
+		var flt_name := str(flt.get("name", "Fleet"))
+		var adm = flt.get("admiral", {})
+		if typeof(adm) == TYPE_DICTIONARY and not (adm as Dictionary).is_empty():
+			var ad: Dictionary = adm
+			var g_str := str(ad.get("grade", "VETERAN"))
+			var xp_v := int(ad.get("xp", 0))
+			aces.append({
+				"name": str(ad.get("name", "Admiral")),
+				"role": "RADM",
+				"grade": g_str,
+				"xp": xp_v,
+				"assignment": flt_name,
+				"score": int(grade_rank.get(g_str, 1)) * 1000 + xp_v + 250,
+			})
+		for sh_item in (flt.get("ships", []) as Array):
+			var sh: Dictionary = sh_item
+			var sh_name := str(sh.get("name", "Ship"))
+			var wr: Dictionary = sh.get("wardroom", {}) if typeof(sh.get("wardroom", {})) == TYPE_DICTIONARY else {}
+			for role_k in ["CO", "TAC", "EWO", "ATO"]:
+				var off = wr.get(role_k, {})
+				if typeof(off) != TYPE_DICTIONARY or (off as Dictionary).is_empty():
+					continue
+				var od: Dictionary = off
+				var og := str(od.get("grade", "AVG"))
+				var oxp := int(od.get("xp", 0))
+				if og == "ELITE" or og == "VETERAN" or oxp >= 40:
+					aces.append({
+						"name": str(od.get("name", role_k)),
+						"role": role_k,
+						"grade": og,
+						"xp": oxp,
+						"assignment": sh_name,
+						"score": int(grade_rank.get(og, 1)) * 1000 + oxp,
+					})
+	aces.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return int(a["score"]) > int(b["score"]))
+	if aces.size() > 6:
+		aces = aces.slice(0, 6)
+	return {
+		"wins": wins,
+		"losses": losses,
+		"ships_lost": ships_lost,
+		"enemy_destroyed": enemy_destroyed,
+		"prizes": prizes,
+		"conquests": conquests,
+		"aces": aces,
+	}
+
+
+func _save_to_path(path: String) -> bool:
+	var f := FileAccess.open(path, FileAccess.WRITE)
 	if f == null:
 		return false
 	f.store_string(JSON.stringify(to_dict()))
@@ -2073,10 +2186,10 @@ func save_to_disk() -> bool:
 	return true
 
 
-func load_from_disk() -> bool:
-	if not FileAccess.file_exists(SAVE_PATH):
+func _load_from_path(path: String) -> bool:
+	if not FileAccess.file_exists(path):
 		return false
-	var f := FileAccess.open(SAVE_PATH, FileAccess.READ)
+	var f := FileAccess.open(path, FileAccess.READ)
 	if f == null:
 		return false
 	var parsed = JSON.parse_string(f.get_as_text())
@@ -2084,3 +2197,19 @@ func load_from_disk() -> bool:
 	if typeof(parsed) != TYPE_DICTIONARY:
 		return false
 	return from_dict(parsed)
+
+
+func save_to_disk() -> bool:
+	return _save_to_path(SAVE_PATH)
+
+
+func load_from_disk() -> bool:
+	return _load_from_path(SAVE_PATH)
+
+
+func save_prebattle_checkpoint() -> bool:
+	return _save_to_path(PREBATTLE_SAVE_PATH)
+
+
+func load_prebattle_checkpoint() -> bool:
+	return _load_from_path(PREBATTLE_SAVE_PATH)
