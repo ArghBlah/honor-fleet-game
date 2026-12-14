@@ -9,6 +9,7 @@ const BuLogType = preload("res://scripts/strategic/bulog_system.gd")
 const DiplomacyType = preload("res://scripts/strategic/diplomacy_system.gd")
 const MinorPolitiesType = preload("res://scripts/strategic/minor_polities.gd")
 const SensorNetSystemType = preload("res://scripts/strategic/sensor_net_system.gd")
+const FogOfWarType = preload("res://scripts/strategic/fog_of_war.gd")
 
 const MAX_STAGED_OPS := 2
 const QUEST_DEADLINE_DAYS := 55.0
@@ -21,8 +22,19 @@ const FUNDING_TIERS := {
 	"black": {"label": "Black-Budget (380 Cr · +22% / -18% Risk)", "cost_cr": 380, "success_bonus": 22, "risk_reduce": 18},
 }
 
-const OP_ORDER := ["foul_sensors", "sabotage_munitions", "sabotage_spares", "steal_research", "syndicate_sweep"]
+const OP_ORDER := ["intel_intercept", "foul_sensors", "sabotage_munitions", "sabotage_spares", "steal_research", "syndicate_sweep"]
 const OP_DEFS := {
+	"intel_intercept": {
+		"label": "Naval Traffic & Comms Intercept",
+		"base_success": 62,
+		"base_risk": 20,
+		"exec_days": 16.0,
+		"quest_kind": "recon_loiter",
+		"quest_bonus": 24,
+		"quest_risk_reduce": 14,
+		"needs_system": false,
+		"desc": "Tap rival FTL courier & hyper-beacon relays for 45 days, revealing all target naval fleets, supply convoys, and PAX shuttles across the Star Map & Orrery (16d op).",
+	},
 	"foul_sensors": {
 		"label": "Foul Early-Warning Sensor Net",
 		"base_success": 58,
@@ -522,6 +534,10 @@ static func _finish_executing_operation(state, op_id: String) -> Dictionary:
 				p_emp["treasury"] = float(p_emp["treasury"]) + 120.0
 				p_emp["approval"] = clampf(float(p_emp["approval"]) + 1.0, 5.0, 100.0)
 				outcome_txt = "SUCCESS: ONI exfiltrated rival R&D schematics — all BuRes fields already mastered, licensed commercial patents (+120 Cr, +1%% Gov Approval)!"
+		elif kind == "intel_intercept":
+			FogOfWarType.grant_oni_intercept(state, pf, tf, "", FogOfWarType.INTERCEPT_DURATION_DAYS)
+			var tf_lbl := str((state.FACTION_DEFS.get(tf, {}) as Dictionary).get("short", tf.to_upper()))
+			outcome_txt = "SUCCESS: ONI tapped %s naval traffic & FTL relays — all %s fleets, convoys & PAX shuttles revealed for %d days!" % [tf_lbl, tf_lbl, roundi(FogOfWarType.INTERCEPT_DURATION_DAYS)]
 		elif kind == "syndicate_sweep":
 			var found_name := ""
 			for sid in state.systems.keys():

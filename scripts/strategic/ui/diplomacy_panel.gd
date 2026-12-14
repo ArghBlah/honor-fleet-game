@@ -327,7 +327,9 @@ func refresh(st: StrategicStateType) -> void:
 		hdr.add_child(nl)
 		var st_l := Label.new()
 		var tr_extra := " (%dd)" % ceili(tr_rem) if (tr_s == "truce" and tr_rem > 0.5) else ""
-		st_l.text = "%s%s  ·  Relations: %+d" % [tr_lbl, tr_extra, rel]
+		var sp_active := DiplomacyType.has_sensor_pact(state, pf, fid)
+		var sp_tag := "  ·  [SENSOR PACT]" if sp_active else ""
+		st_l.text = "%s%s%s  ·  Relations: %+d" % [tr_lbl, tr_extra, sp_tag, rel]
 		st_l.add_theme_color_override("font_color", Color(1.0, 0.42, 0.38) if tr_s == "war" else (Color(0.45, 1.0, 0.72) if rel >= 15 else Color(0.95, 0.85, 0.48)))
 		hdr.add_child(st_l)
 
@@ -374,6 +376,16 @@ func refresh(st: StrategicStateType) -> void:
 					changed.emit(str(res.get("msg", "")))
 				)
 				act_hb.add_child(nbtn)
+			if not sp_active:
+				var sbtn := Button.new()
+				sbtn.text = "Sensor Pact (~%dd)" % int(DiplomacyType.ENVOY_DAYS["sensor_pact"])
+				sbtn.disabled = env_busy
+				sbtn.tooltip_text = "Negotiate a mutual Sensor & Traffic Sharing Pact to see each other's star-system traffic through Fog of War (~14 days; requires Relations >= +15, or +5 with NAP/Trade)."
+				sbtn.pressed.connect(func() -> void:
+					var res := DiplomacyType.propose_sensor_pact(state, state.player_faction, cap_fid)
+					changed.emit(str(res.get("msg", "")))
+				)
+				act_hb.add_child(sbtn)
 			var dbtn := Button.new()
 			dbtn.text = "Threat (~%dd)" % int(DiplomacyType.ENVOY_DAYS["threat"])
 			dbtn.disabled = env_busy

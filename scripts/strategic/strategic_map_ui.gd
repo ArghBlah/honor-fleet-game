@@ -31,6 +31,8 @@ const DispatchBubbleBarType = preload("res://scripts/strategic/ui/dispatch_bubbl
 const QuickConvoyModalType = preload("res://scripts/strategic/ui/quick_convoy_modal.gd")
 const StarSystemViewType = preload("res://scripts/strategic/ui/star_system_view.gd")
 const SensorNetSystemType = preload("res://scripts/strategic/sensor_net_system.gd")
+const FogOfWarType = preload("res://scripts/strategic/fog_of_war.gd")
+const InSystemMovementType = preload("res://scripts/strategic/in_system_movement.gd")
 
 const FAST_HEAVY_INTERVAL := 0.28
 
@@ -59,6 +61,7 @@ var show_cic_grid := true
 var fleet_drawer_open := false
 var _ctx_target_kind := ""
 var _ctx_target_id := ""
+var _ctx_poi_info: Dictionary = {}
 var system_view_active := false
 var system_view_sys_id := ""
 var _zoom_in_star_notches := 0
@@ -328,6 +331,9 @@ func _build_hud() -> void:
 	star_system_view.context_menu_requested.connect(func(mpos: Vector2, kind: String, target_id: String) -> void:
 		var mapped_kind := "sys" if kind == "system" else kind
 		_open_map_context_menu(mpos, mapped_kind, target_id)
+	)
+	star_system_view.poi_context_menu_requested.connect(func(mpos: Vector2, poi_info: Dictionary) -> void:
+		_open_poi_context_menu(mpos, poi_info)
 	)
 	star_system_view.empty_clicked.connect(func() -> void:
 		_clear_selection()
@@ -1390,6 +1396,92 @@ func _open_map_context_menu(mpos: Vector2, kind: String, target_id: String) -> v
 		map_context_menu.popup()
 
 
+func _open_poi_context_menu(mpos: Vector2, poi_info: Dictionary) -> void:
+	if state == null or map_context_menu == null:
+		return
+	_ctx_poi_info = poi_info.duplicate(true)
+	var pkind := str(poi_info.get("kind", "empty"))
+	var sid := str(poi_info.get("sys_id", system_view_sys_id))
+	_ctx_target_kind = pkind
+	_ctx_target_id = str(poi_info.get("id", sid))
+	map_context_menu.clear()
+	var has_local_flt := false
+	var sel_flt: Dictionary = {}
+	if selected_fleet_id != "" and state.fleets.has(selected_fleet_id):
+		sel_flt = state.fleets[selected_fleet_id]
+		if str(sel_flt.get("faction", "")) == state.player_faction and str(sel_flt.get("transit_to", "")) == "" and str(sel_flt.get("system_id", "")) == sid:
+			has_local_flt = true
+	var pf := state.player_faction
+	var sys_d: Dictionary = state.systems.get(sid, {})
+	var sys_owner := str(sys_d.get("owner", ""))
+	if pkind == "fleet":
+		var tfid := str(poi_info.get("id", ""))
+		var tflt: Dictionary = state.fleets.get(tfid, {})
+		if tflt.is_empty():
+			return
+		var tfac := str(tflt.get("faction", ""))
+		var tname := str(tflt.get("name", tfid))
+		var is_mine := (tfac == pf)
+		var is_enemy := (not is_mine) and state.is_hostile_in_system(pf, tfac, sid)
+		if has_local_flt and tfid != selected_fleet_id:
+			if is_enemy:
+				map_context_menu.add_item("Attack / Intercept %s" % tname, 20)
+			elif is_mine:
+				map_context_menu.add_item("Escort %s" % tname, 21)
+		if is_mine:
+			map_context_menu.add_item("Request Supply Convoy (BuLog)", 10)
+		map_context_menu.add_item("Inspect %s" % tname, 11)
+		if is_mine and str(tflt.get("transit_to", "")) == "":
+			map_context_menu.add_item("Split / Reorganize Fleet", 12)
+		if is_mine and (str(tflt.get("transit_to", "")) != "" or float(tflt.get("sync_hold_days", 0.0)) > 0.01):
+			map_context_menu.add_item("Hold / Cancel Route", 13)
+	elif pkind == "installation":
+		var iname := str(poi_info.get("name", "Installation"))
+		var ikind := str(poi_info.get("install_kind", ""))
+		var iowner := str(poi_info.get("owner", sys_owner))
+		var is_hostile_inst := (iowner != "" and iowner != pf and state.is_hostile_in_system(pf, iowner, sid))
+		if has_local_flt:
+			if ikind == "depot" and is_hostile_inst:
+				map_context_menu.add_item("Raid %s (Munitions/Spares)" % iname, 22)
+			elif ikind == "pirate_base":
+				map_context_menu.add_item("Assault %s" % iname, 23)
+			map_context_menu.add_item("Orbit %s" % iname, 24)
+		if iowner == pf and ikind == "shipyard":
+			map_context_menu.add_item("Open BuShips (%s)" % iname, 4)
+	elif pkind == "planet":
+		var pname := str(poi_info.get("name", "Planet"))
+		var is_hostile_sys := (sys_owner != "" and sys_owner != pf and state.is_hostile_in_system(pf, sys_owner, sid))
+		if has_local_flt:
+			if is_hostile_sys:
+				map_context_menu.add_item("Capture / Siege %s" % pname, 23)
+			map_context_menu.add_item("Orbit %s" % pname, 24)
+	elif pkind == "wormhole":
+		var wname := str(poi_info.get("name", "Wormhole"))
+		if has_local_flt:
+			map_context_menu.add_item("Orbit %s" % wname, 24)
+	else:
+		if has_local_flt:
+			map_context_menu.add_item("Move Here", 25)
+			map_context_menu.add_item("Burn for Hyper-Limit (Retreat)", 26)
+			map_context_menu.add_item("Hold Position", 27)
+	if pkind != "fleet":
+		var can_cnv := (sys_owner == pf) or (not state.is_hostile(pf, sys_owner)) or has_local_flt
+		if can_cnv:
+			_ctx_target_id = sid
+			map_context_menu.add_item("Dispatch Transports (BuLog) -> %s" % str(sys_d.get("name", sid)), 2)
+	if map_context_menu.item_count <= 0:
+		return
+	map_context_menu.reset_size()
+	if is_inside_tree():
+		var win := get_window()
+		var sc_pos: Vector2 = get_screen_transform() * mpos
+		var base_p := Vector2i(roundi(sc_pos.x), roundi(sc_pos.y))
+		if not map_context_menu.is_embedded() and win != null:
+			base_p += win.position
+		map_context_menu.position = base_p
+		map_context_menu.popup()
+
+
 func _on_context_menu_id_pressed(id: int) -> void:
 	if state == null:
 		return
@@ -1437,6 +1529,17 @@ func _on_context_menu_id_pressed(id: int) -> void:
 			if state.fleets.has(_ctx_target_id):
 				state.cancel_fleet_route(_ctx_target_id)
 				_invalidate_hover_route_cache()
+				_refresh_all(true)
+				queue_redraw()
+		20, 21, 22, 23, 24, 25, 26, 27:
+			if selected_fleet_id != "" and state.fleets.has(selected_fleet_id):
+				var kind_map := {20: "attack", 21: "escort", 22: "raid", 23: "capture", 24: "orbit", 25: "move", 26: "hyper", 27: "hold"}
+				var okind := str(kind_map.get(id, "move"))
+				var tid := str(_ctx_poi_info.get("id", ""))
+				var tpos := Vector2(_ctx_poi_info.get("pos", Vector2.ZERO))
+				var tlbl := str(_ctx_poi_info.get("name", okind.capitalize()))
+				var res := InSystemMovementType.order_fleet_in_system(state, selected_fleet_id, okind, tid, tpos, tlbl)
+				_show_toast(str(res.get("msg", "")))
 				_refresh_all(true)
 				queue_redraw()
 
@@ -1764,6 +1867,12 @@ func _process(delta: float) -> void:
 		_heavy_refresh_accum += delta
 		var old_day := int(floor(state.day_float))
 		var enc := state.step_days(delta * 1.5 * sim_speed)
+		if not state.pending_system_alert.is_empty():
+			var alrt: Dictionary = state.pending_system_alert.duplicate(true)
+			state.pending_system_alert.clear()
+			sim_paused = true
+			_show_toast("ALERT (PAUSED): %s entered %s via %s!" % [str(alrt.get("fleet_name", "Hostile")), str(alrt.get("system_name", "System")), str(alrt.get("entry", "Hyper-Limit"))])
+			_refresh_all(true)
 		if not enc.is_empty():
 			_show_encounter_modal(enc)
 			_refresh_all(true)
@@ -2817,12 +2926,20 @@ func _draw() -> void:
 		var owner_id := str(s["owner"])
 		var col := Color(0.48, 0.56, 0.66) if owner_id == "" else StrategicStateType.faction_color(owner_id)
 		var base_r := 8.5 if bool(s["shipyard"]) else (6.5 if owner_id != "" else 5.0)
+		var vis_g: Dictionary = FogOfWarType.system_visibility(state, state.player_faction, str(sid))
+		var sys_vis := bool(vis_g.get("visible", false))
+		var vis_reason := str(vis_g.get("reason", "dark"))
+		var vis_alpha := 0.92 if sys_vis else 0.44
 		if str(sid) == selected_sys_id:
 			draw_arc(sp, base_r + 7.0, 0.0, TAU, 28, Color(1.0, 1.0, 1.0, 0.9), 1.8)
 		elif str(sid) == hover_sys_id:
 			draw_arc(sp, base_r + 5.0, 0.0, TAU, 24, Color(1.0, 0.90, 0.45, 0.8), 1.4)
-		draw_circle(sp, base_r, Color(col.r, col.g, col.b, 0.92))
-		draw_circle(sp, base_r * 0.45, Color(1.0, 1.0, 1.0, 0.95))
+		draw_circle(sp, base_r, Color(col.r, col.g, col.b, vis_alpha))
+		draw_circle(sp, base_r * 0.45, Color(1.0, 1.0, 1.0, 0.95 if sys_vis else 0.48))
+		if vis_reason == "oni_intercept":
+			draw_string(font, sp + Vector2(-30.0, -base_r - 12.0), "[ONI]", HORIZONTAL_ALIGNMENT_CENTER, 60.0, GameSettingsType.scaled_px(8), Color(0.95, 0.52, 1.0, 0.92))
+		elif vis_reason == "sensor_pact":
+			draw_string(font, sp + Vector2(-30.0, -base_r - 12.0), "[PACT]", HORIZONTAL_ALIGNMENT_CENTER, 60.0, GameSettingsType.scaled_px(8), Color(0.45, 0.92, 1.0, 0.88))
 		if bool(s["shipyard"]):
 			# Crisp outer shipyard diamond ring
 			var dr := base_r + 4.5
@@ -2880,12 +2997,14 @@ func _draw() -> void:
 			draw_line(sp + Vector2(pr - 3.0, 0.0), sp + Vector2(pr + 3.0, 0.0), pcol, 1.5)
 			draw_string(font, sp + Vector2(-42.0, -base_r - 12.0), "PIRATE BASE", HORIZONTAL_ALIGNMENT_CENTER, 84.0, GameSettingsType.scaled_px(9), Color(1.0, 0.48, 0.92, 0.95))
 		var lbl := str(s["name"])
-		draw_string(font, sp + Vector2(-42.0, base_r + 14.0), lbl, HORIZONTAL_ALIGNMENT_CENTER, 84.0, GameSettingsType.scaled_px(11), Color(0.92, 0.96, 1.0, 0.92))
-	# Build 112: Autonomous Civilian Traders (amber diamonds) & Frontier Prospectors (teal survey pips)
+		draw_string(font, sp + Vector2(-42.0, base_r + 14.0), lbl, HORIZONTAL_ALIGNMENT_CENTER, 84.0, GameSettingsType.scaled_px(11), Color(0.92, 0.96, 1.0, 0.92 if sys_vis else 0.55))
+	# Build 112/129: Autonomous Civilian Traders & Frontier Prospectors (FoW-filtered)
 	for civ_item in state.civilian_ships:
 		if typeof(civ_item) != TYPE_DICTIONARY:
 			continue
 		var cd: Dictionary = civ_item
+		if not FogOfWarType.is_civilian_visible_galaxy(state, state.player_faction, cd):
+			continue
 		var cp_sc := _world_to_screen(Vector2(cd.get("world_pos", Vector2.ZERO)))
 		var is_prosp := str(cd.get("kind", "trader")) == "prospector"
 		var c_col := Color(0.38, 0.95, 0.88, 0.88) if is_prosp else Color(1.0, 0.78, 0.34, 0.82)
@@ -2895,9 +3014,11 @@ func _draw() -> void:
 		if is_prosp and float(cd.get("survey_days", 0.0)) > 0.0:
 			var sr_r := 6.0 + 4.5 * fmod(anim_t * 0.9, 1.0)
 			draw_arc(cp_sc, sr_r, 0.0, TAU, 14, Color(0.38, 0.95, 0.88, 0.55), 1.2)
-	# Build 112: Physical Military Logistics Convoys (faction cargo-square badges + dotted route)
+	# Build 112/129: Physical Military Logistics Convoys (FoW-filtered)
 	for cid in state.convoys.keys():
 		var cnv: Dictionary = state.convoys[cid]
+		if not FogOfWarType.is_convoy_visible_galaxy(state, state.player_faction, cnv):
+			continue
 		var c_fac := str(cnv.get("faction", ""))
 		var c_col := StrategicStateType.faction_color(c_fac)
 		var cp_s := _world_to_screen(Vector2(cnv.get("world_pos", Vector2.ZERO)))
@@ -2938,6 +3059,8 @@ func _draw() -> void:
 	for fid in state.fleets.keys():
 		var flt: Dictionary = state.fleets[fid]
 		if (flt["ships"] as Array).is_empty():
+			continue
+		if not FogOfWarType.is_fleet_visible_galaxy(state, state.player_faction, flt):
 			continue
 		var fcol := StrategicStateType.faction_color(str(flt["faction"]))
 		var fp := _fleet_screen_pos(flt)

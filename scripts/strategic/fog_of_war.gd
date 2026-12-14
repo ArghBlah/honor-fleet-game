@@ -1,0 +1,288 @@
+# Build 129: Strategic Fog of War & Intel Visibility.
+# Pure RefCounted simulation module — zero SceneTree/Control dependencies.
+# Governs Galaxy Map visibility & Star System Orrery active/passive detection.
+class_name FogOfWar
+extends RefCounted
+
+const SensorNetSystemType = preload("res://scripts/strategic/sensor_net_system.gd")
+const DiplomacySystemType = preload("res://scripts/strategic/diplomacy_system.gd")
+const MinorPolitiesType = preload("res://scripts/strategic/minor_polities.gd")
+const BuResType = preload("res://scripts/strategic/bures_system.gd")
+const BuPersType = preload("res://scripts/strategic/bupers_system.gd")
+
+const FLEET_SENSOR_RADIUS := 135.0
+const ORBITAL_WATCH_RADIUS := 78.0
+const INTERCEPT_DURATION_DAYS := 45.0
+
+
+static func sanitize_state(state) -> void:
+	if state == null:
+		return
+	if typeof(state.intel_intercepts) != TYPE_ARRAY:
+		state.intel_intercepts = []
+	var clean: Array = []
+	for item in (state.intel_intercepts as Array):
+		if typeof(item) != TYPE_DICTIONARY:
+			continue
+		var d: Dictionary = item
+		var rem := float(d.get("days_left", 0.0))
+		if rem <= 0.01:
+			continue
+		clean.append({
+			"viewer": str(d.get("viewer", "")),
+			"target_faction": str(d.get("target_faction", "")),
+			"target_sys_id": str(d.get("target_sys_id", "")),
+			"days_left": rem,
+			"days_total": maxf(rem, float(d.get("days_total", INTERCEPT_DURATION_DAYS))),
+		})
+	state.intel_intercepts = clean
+
+
+static func grant_oni_intercept(state, viewer_faction: String, target_faction: String, target_sys_id: String = "", duration_days: float = INTERCEPT_DURATION_DAYS) -> void:
+	if state == null or viewer_faction == "":
+		return
+	if typeof(state.intel_intercepts) != TYPE_ARRAY:
+		state.intel_intercepts = []
+	var dur := maxf(5.0, duration_days)
+	for item in (state.intel_intercepts as Array):
+		if typeof(item) != TYPE_DICTIONARY:
+			continue
+		var d: Dictionary = item
+		if str(d.get("viewer", "")) == viewer_faction and str(d.get("target_faction", "")) == target_faction and str(d.get("target_sys_id", "")) == target_sys_id:
+			d["days_left"] = maxf(float(d.get("days_left", 0.0)), dur)
+			d["days_total"] = maxf(float(d.get("days_total", dur)), dur)
+			return
+	(state.intel_intercepts as Array).append({
+		"viewer": viewer_faction,
+		"target_faction": target_faction,
+		"target_sys_id": target_sys_id,
+		"days_left": dur,
+		"days_total": dur,
+	})
+
+
+static func has_active_intercept(state, viewer_faction: String, sys_id: String = "", target_faction: String = "") -> bool:
+	if state == null or typeof(state.intel_intercepts) != TYPE_ARRAY:
+		return false
+	for item in (state.intel_intercepts as Array):
+		if typeof(item) != TYPE_DICTIONARY:
+			continue
+		var d: Dictionary = item
+		if str(d.get("viewer", "")) != viewer_faction:
+			continue
+		if float(d.get("days_left", 0.0)) <= 0.01:
+			continue
+		var tf := str(d.get("target_faction", ""))
+		var ts := str(d.get("target_sys_id", ""))
+		if target_faction != "" and tf == target_faction:
+			return true
+		if sys_id != "" and ts == sys_id:
+			return true
+	return false
+
+
+static func intercept_days_remaining(state, viewer_faction: String, target_faction: String) -> float:
+	if state == null or typeof(state.intel_intercepts) != TYPE_ARRAY:
+		return 0.0
+	var best := 0.0
+	for item in (state.intel_intercepts as Array):
+		if typeof(item) != TYPE_DICTIONARY:
+			continue
+		var d: Dictionary = item
+		if str(d.get("viewer", "")) == viewer_faction and str(d.get("target_faction", "")) == target_faction:
+			best = maxf(best, float(d.get("days_left", 0.0)))
+	return best
+
+
+static func step_days(state, dt_days: float) -> void:
+	if state == null or dt_days <= 0.0 or typeof(state.intel_intercepts) != TYPE_ARRAY:
+		return
+	var kept: Array = []
+	for item in (state.intel_intercepts as Array):
+		if typeof(item) != TYPE_DICTIONARY:
+			continue
+		var d: Dictionary = item
+		var rem := float(d.get("days_left", 0.0)) - dt_days
+		if rem > 0.01:
+			d["days_left"] = rem
+			kept.append(d)
+		else:
+			if str(d.get("viewer", "")) == str(state.player_faction):
+				var tf := str(d.get("target_faction", ""))
+				var lbl := str((state.FACTION_DEFS.get(tf, {}) as Dictionary).get("short", tf.to_upper())) if tf != "" else str(d.get("target_sys_id", ""))
+				state.add_log("ONI INTEL: Traffic & comms intercept window on %s has expired." % lbl, "intel")
+	state.intel_intercepts = kept
+
+
+static func fleet_sensor_radius(state, flt: Dictionary) -> float:
+	var r := FLEET_SENSOR_RADIUS
+	if state != null:
+		var fac := str(flt.get("faction", ""))
+		if state.empires.has(fac):
+			var emp: Dictionary = state.empires[fac]
+			var s_lvl: int = BuResType.field_level(emp, "sensors")
+			r *= (1.0 + 0.10 * float(s_lvl))
+	var adm_b := BuPersType.admiral_bonuses_for_fleet(flt)
+	var sens_m := maxf(1.0, float(adm_b.get("sensor_mult", 1.0)))
+	r *= sens_m
+	return r
+
+
+static func system_visibility(state, viewer_faction: String, sys_id: String) -> Dictionary:
+	if state == null or not state.systems.has(sys_id):
+		return {"visible": false, "level": "dark", "reason": "dark", "label": "No Intel", "fouled": false}
+	var sys: Dictionary = state.systems[sys_id]
+	var owner := str(sys.get("owner", ""))
+	var fouled := float(sys.get("sensor_fouled_days", 0.0)) > 0.01
+
+	# 1. Owned system
+	if owner == viewer_faction:
+		return {"visible": true, "level": "owned", "reason": "owned", "label": "Owned System", "fouled": fouled}
+
+	# 2. Friendly fleet physically present in system
+	for flt_item in state.fleets_in_system(sys_id):
+		var fd: Dictionary = flt_item
+		if str(fd.get("faction", "")) == viewer_faction:
+			return {"visible": true, "level": "fleet", "reason": "fleet", "label": "Friendly Fleet", "fouled": fouled}
+
+	# 3. Friendly or Allied Minor Polity (e.g., Grayson at 50+ Influence)
+	if state.minor_polities.has(sys_id):
+		if MinorPolitiesType.is_friendly(state, viewer_faction, sys_id) or MinorPolitiesType.is_allied(state, viewer_faction, sys_id):
+			return {"visible": true, "level": "polity", "reason": "polity", "label": "Friendly Polity", "fouled": false}
+
+	# 4. Diplomatic Sensor / Traffic Sharing Pact with system owner
+	if owner != "" and DiplomacySystemType.has_sensor_pact(state, viewer_faction, owner):
+		return {"visible": true, "level": "sensor_pact", "reason": "sensor_pact", "label": "Sensor Pact", "fouled": fouled}
+
+	# 5. Active ONI Intel Intercept on system or system owner
+	if has_active_intercept(state, viewer_faction, sys_id, owner):
+		return {"visible": true, "level": "oni_intercept", "reason": "oni_intercept", "label": "ONI Intercept", "fouled": false}
+
+	return {"visible": false, "level": "dark", "reason": "dark", "label": "No Intel", "fouled": false}
+
+
+static func is_entity_detected_in_system(state, viewer_faction: String, sys_id: String, entity_pos: Vector2, entity_faction: String, orrery: Dictionary = {}) -> bool:
+	if state == null or not state.systems.has(sys_id):
+		return false
+	if entity_faction == viewer_faction:
+		return true
+	var sys: Dictionary = state.systems[sys_id]
+	var owner := str(sys.get("owner", ""))
+
+	# Active ONI intercept on this system or the entity's faction reveals everything
+	if has_active_intercept(state, viewer_faction, sys_id, entity_faction):
+		return true
+
+	# Friendly / Allied Minor Polity shares local traffic control
+	if state.minor_polities.has(sys_id):
+		if MinorPolitiesType.is_friendly(state, viewer_faction, sys_id) or MinorPolitiesType.is_allied(state, viewer_faction, sys_id):
+			return true
+
+	# Diplomatic Sensor Sharing Pact with system owner (if system net isn't fouled for this attacker)
+	var shared_owner := (owner != "" and DiplomacySystemType.has_sensor_pact(state, viewer_faction, owner))
+
+	# Friendly fleets physically in system check direct sensor radius
+	for flt_item in state.fleets_in_system(sys_id):
+		var fd: Dictionary = flt_item
+		if str(fd.get("faction", "")) != viewer_faction:
+			continue
+		var f_pos := Vector2(fd.get("sys_pos", Vector2.ZERO))
+		var s_rad := fleet_sensor_radius(state, fd)
+		if f_pos.distance_to(entity_pos) <= s_rad:
+			return true
+
+	# Owned (or Sensor-Pact) System Sensor Satellite Array + Short-Range Orbital Watch
+	if owner == viewer_faction or shared_owner:
+		var fouled_for_attacker := SensorNetSystemType.is_system_fouled_for(sys, entity_faction)
+		# Short-range orbital watch around primary planet & installations (visual/close-in picket)
+		var prim_r := float(orrery.get("primary_orbit_r", 132.0))
+		if entity_pos.length() <= maxf(ORBITAL_WATCH_RADIUS, prim_r * 0.55) and not fouled_for_attacker:
+			return true
+		if not orrery.is_empty():
+			for inst_item in (orrery.get("installations", []) as Array):
+				var inst: Dictionary = inst_item
+				if str(inst.get("owner", "")) == owner:
+					if Vector2(inst.get("pos", Vector2.ZERO)).distance_to(entity_pos) <= ORBITAL_WATCH_RADIUS:
+						return true
+			# Active-ping Sensor Satellite Domes (disabled if ONI-fouled for this attacker!)
+			if not fouled_for_attacker:
+				for sat_item in (orrery.get("satellites", []) as Array):
+					var sat: Dictionary = sat_item
+					var sp := Vector2(sat.get("pos", Vector2.ZERO))
+					var pr := float(sat.get("ping_radius", 110.0))
+					if sp.distance_to(entity_pos) <= pr:
+						return true
+		else:
+			# Fallback when no full orrery dict was passed: active tier >= 1 detects unless fouled
+			if not fouled_for_attacker and SensorNetSystemType.effective_sat_count(sys) > 0:
+				return true
+
+	return false
+
+
+static func is_fleet_visible_galaxy(state, viewer_faction: String, flt: Dictionary) -> bool:
+	if state == null:
+		return true
+	var f_fac := str(flt.get("faction", ""))
+	if f_fac == viewer_faction:
+		return true
+	if has_active_intercept(state, viewer_faction, "", f_fac):
+		return true
+	var t_to := str(flt.get("transit_to", ""))
+	if t_to != "":
+		var t_from := str(flt.get("transit_from", ""))
+		var v_from := system_visibility(state, viewer_faction, t_from)
+		if bool(v_from["visible"]):
+			var s_from: Dictionary = state.systems.get(t_from, {})
+			if not SensorNetSystemType.is_system_fouled_for(s_from, f_fac):
+				return true
+		var v_to := system_visibility(state, viewer_faction, t_to)
+		if bool(v_to["visible"]):
+			var s_to: Dictionary = state.systems.get(t_to, {})
+			if not SensorNetSystemType.is_system_fouled_for(s_to, f_fac):
+				return true
+		return false
+	var sid := str(flt.get("system_id", ""))
+	var sv := system_visibility(state, viewer_faction, sid)
+	if not bool(sv["visible"]):
+		return false
+	# If system's sensor net is ONI-fouled for this attacker, only reveal if a friendly fleet is close in-system
+	var sys: Dictionary = state.systems.get(sid, {})
+	if SensorNetSystemType.is_system_fouled_for(sys, f_fac):
+		var e_pos := Vector2(flt.get("sys_pos", Vector2.ZERO))
+		for friendly_item in state.fleets_in_system(sid):
+			var fd: Dictionary = friendly_item
+			if str(fd.get("faction", "")) == viewer_faction:
+				var f_pos := Vector2(fd.get("sys_pos", Vector2.ZERO))
+				if f_pos.distance_to(e_pos) <= fleet_sensor_radius(state, fd):
+					return true
+		return false
+	return true
+
+
+static func is_convoy_visible_galaxy(state, viewer_faction: String, cnv: Dictionary) -> bool:
+	if state == null:
+		return true
+	var c_fac := str(cnv.get("faction", ""))
+	if c_fac == viewer_faction:
+		return true
+	if has_active_intercept(state, viewer_faction, "", c_fac):
+		return true
+	var t_to := str(cnv.get("transit_to", ""))
+	if t_to != "":
+		var t_from := str(cnv.get("transit_from", ""))
+		return bool(system_visibility(state, viewer_faction, t_from)["visible"]) or bool(system_visibility(state, viewer_faction, t_to)["visible"])
+	return bool(system_visibility(state, viewer_faction, str(cnv.get("system_id", "")))["visible"])
+
+
+static func is_civilian_visible_galaxy(state, viewer_faction: String, civ: Dictionary) -> bool:
+	if state == null:
+		return true
+	var c_fac := str(civ.get("faction", "neutral"))
+	if c_fac == viewer_faction:
+		return true
+	var t_to := str(civ.get("transit_to", ""))
+	if t_to != "":
+		var t_from := str(civ.get("transit_from", ""))
+		return bool(system_visibility(state, viewer_faction, t_from)["visible"]) or bool(system_visibility(state, viewer_faction, t_to)["visible"])
+	return bool(system_visibility(state, viewer_faction, str(civ.get("system_id", "")))["visible"])

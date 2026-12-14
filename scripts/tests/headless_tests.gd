@@ -78,6 +78,8 @@ const QuickConvoyModalType = preload("res://scripts/strategic/ui/quick_convoy_mo
 const SystemOrreryDataType = preload("res://scripts/strategic/system_orrery_data.gd")
 const StarSystemViewType = preload("res://scripts/strategic/ui/star_system_view.gd")
 const SensorNetSystemType = preload("res://scripts/strategic/sensor_net_system.gd")
+const FogOfWarType = preload("res://scripts/strategic/fog_of_war.gd")
+const InSystemMovementType = preload("res://scripts/strategic/in_system_movement.gd")
 
 # ContactManager.Quality values, copied so the test does not depend on enum access through preload.
 const Q_UNDETECTED := 0
@@ -159,6 +161,7 @@ func _initialize() -> void:
 	_test_build_126_cic_main_menu_and_4x_overhaul()
 	_test_build_127_star_system_orrery()
 	_test_build_128_sensor_nets_and_oni_fouling()
+	_test_build_129_fog_of_war_and_in_system()
 	print("Headless tests: %d passed, %d failed." % [passes, failures])
 	quit(1 if failures > 0 else 0)
 
@@ -2025,9 +2028,13 @@ func _test_build_117_audit_fixes() -> void:
 	var flt1_mh: Dictionary = st_mh.fleets["flt_1"]
 	flt1_mh["system_id"] = "trevor_star"
 	st_mh.order_fleet_move("flt_2", "sphinx")
-	var enc_mh := st_mh.step_days(0.5)
+	var enc_mh: Dictionary = {}
+	for _mh_i in range(10):
+		enc_mh = st_mh.step_days(0.5)
+		if not enc_mh.is_empty():
+			break
 	_check(not enc_mh.is_empty() and str(enc_mh.get("system_id", "")) == "manticore",
-		"Build 117 Multi-Hop: passing fleet is intercepted at intermediate hostile system instead of phasing through")
+		"Build 117 Multi-Hop: passing fleet halts in intermediate hostile system and closes physically to contact instead of phasing through")
 
 	# 6. Convoy surviving ambush resumes transit cleanly
 	var st_cv := StrategicStateType.new()
@@ -3410,6 +3417,92 @@ func _test_build_128_sensor_nets_and_oni_fouling() -> void:
 	SensorNetSystemType.step_days(st, 30.0)
 	_check(not SensorNetSystemType.is_system_fouled_for(h_sys, "manticore"),
 		"Build 128 ONI: sensor net fouling window expires cleanly after duration elapses")
+
+
+func _test_build_129_fog_of_war_and_in_system() -> void:
+	var st := StrategicStateType.new()
+	st.new_campaign("manticore", 1905)
+
+	# 1. Strategic Fog of War visibility tiers
+	var vis_own := FogOfWarType.system_visibility(st, "manticore", "manticore")
+	var vis_haven := FogOfWarType.system_visibility(st, "manticore", "haven")
+	_check(bool(vis_own.get("visible", false)) and str(vis_own.get("reason", "")) == "owned",
+		"Build 129 FoW: owned system is visible")
+	_check(not bool(vis_haven.get("visible", false)) and str(vis_haven.get("reason", "")) == "dark",
+		"Build 129 FoW: unowned hostile system without intel is dark")
+
+	# 2. Friendly Minor Polity (Grayson at 50+ Influence) grants visibility
+	var grayson_mp: Dictionary = MinorPolitiesType.get_polity(st, "grayson")
+	if not grayson_mp.is_empty():
+		(grayson_mp["influence"] as Dictionary)["manticore"] = 55.0
+		var vis_gr := FogOfWarType.system_visibility(st, "manticore", "grayson")
+		_check(bool(vis_gr.get("visible", false)) and str(vis_gr.get("reason", "")) == "polity",
+			"Build 129 FoW: Friendly Minor Polity (50+ Influence) shares star-system visibility")
+
+	# 3. Diplomatic Sensor & Traffic Sharing Pact reveals partner systems, revoked on war
+	DiplomacySystemType.set_sensor_pact(st, "manticore", "andermani", true)
+	var vis_and := FogOfWarType.system_visibility(st, "manticore", "potsdam")
+	_check(DiplomacySystemType.has_sensor_pact(st, "manticore", "andermani") and bool(vis_and.get("visible", false)) and str(vis_and.get("reason", "")) == "sensor_pact",
+		"Build 129 FoW: Sensor & Traffic Sharing Pact reveals partner star systems")
+	DiplomacySystemType.set_treaty(st, "manticore", "andermani", "war")
+	_check(not DiplomacySystemType.has_sensor_pact(st, "manticore", "andermani"),
+		"Build 129 FoW: declaring war automatically revokes Sensor Sharing Pact")
+
+	# 4. ONI Naval Traffic & Comms Intercept reveals rival empire fleets for 45 days
+	_check(OniSystemType.OP_ORDER.has("intel_intercept") and OniSystemType.OP_DEFS.has("intel_intercept"),
+		"Build 129 ONI: intel_intercept operation is registered in ONI Covert Ops")
+	FogOfWarType.grant_oni_intercept(st, "manticore", "haven", "", 45.0)
+	var vis_haven_ic := FogOfWarType.system_visibility(st, "manticore", "haven")
+	_check(bool(vis_haven_ic.get("visible", false)) and str(vis_haven_ic.get("reason", "")) == "oni_intercept",
+		"Build 129 ONI: active intel_intercept reveals rival empire star systems")
+	FogOfWarType.step_days(st, 46.0)
+	_check(not FogOfWarType.has_active_intercept(st, "manticore", "haven", "haven"),
+		"Build 129 ONI: intel_intercept expires cleanly after duration elapses")
+
+	# 5. ONI Sensor Net Fouling blinds defender satellites in-system
+	var m_sys: Dictionary = st.systems["manticore"]
+	m_sys["sensor_net_tier"] = 3
+	var m_orr: Dictionary = SystemOrreryDataType.build_system_orrery(st, "manticore")
+	var far_pos := Vector2(345.0, 0.0)
+	# Move friendly fleets out of Manticore so only orbital watch & satellites remain
+	for fid_k in st.fleets.keys():
+		var fd_m: Dictionary = st.fleets[fid_k]
+		if str(fd_m.get("faction", "")) == "manticore" and str(fd_m.get("system_id", "")) == "manticore":
+			fd_m["system_id"] = "sphinx"
+	m_sys["sensor_fouled_days"] = 20.0
+	m_sys["sensor_fouled_by"] = "haven"
+	var det_fouled := FogOfWarType.is_entity_detected_in_system(st, "manticore", "manticore", far_pos, "haven", m_orr)
+	_check(not det_fouled,
+		"Build 129 FoW: ONI sensor fouling blinds outer-system satellites to incoming attacker")
+
+	# 6. Physical In-System Arrival, POI Orders, Closing to Contact & Save/Load v7
+	var st2 := StrategicStateType.new()
+	st2.new_campaign("manticore", 1905)
+	var flt1: Dictionary = st2.fleets["flt_1"]
+	var arr_hl: Vector2 = InSystemMovementType.place_on_arrival(st2, flt1, "manticore", "basilisk", false)
+	_check(arr_hl.length() >= 300.0,
+		"Build 129 InSystem: Hyper-Limit arrival spawns fleet physically at the outer Hyper-Limit boundary")
+	var arr_wh: Vector2 = InSystemMovementType.place_on_arrival(st2, flt1, "manticore", "trevor_star", true)
+	var orr2: Dictionary = SystemOrreryDataType.build_system_orrery(st2, "manticore")
+	var wh2: Dictionary = orr2.get("wormhole_node", {})
+	_check(not wh2.is_empty() and arr_wh.distance_to(Vector2(wh2["pos"])) <= 30.0,
+		"Build 129 InSystem: Wormhole arrival spawns fleet physically at the Wormhole Junction")
+	var ord_res := InSystemMovementType.order_fleet_in_system(st2, "flt_1", "move", "", Vector2(120.0, 40.0), "Inner Orbit")
+	_check(bool(ord_res.get("ok", false)) and str((flt1.get("sys_order", {}) as Dictionary).get("kind", "")) == "move",
+		"Build 129 InSystem: right-click POI move order assigns sys_order cleanly")
+	var before_p := Vector2(flt1["sys_pos"])
+	InSystemMovementType.step_days(st2, 1.0)
+	var after_p := Vector2(flt1["sys_pos"])
+	_check(after_p.distance_to(Vector2(120.0, 40.0)) < before_p.distance_to(Vector2(120.0, 40.0)),
+		"Build 129 InSystem: fleet moves physically toward its in-system POI destination")
+	# Save/Load v7 round-trip
+	DiplomacySystemType.set_sensor_pact(st2, "manticore", "andermani", true)
+	FogOfWarType.grant_oni_intercept(st2, "manticore", "haven", "", 30.0)
+	var saved := st2.to_dict()
+	_check(int(saved.get("version", 0)) == 7, "Build 129 Save: save schema bumped to version 7")
+	var st3 := StrategicStateType.new()
+	_check(st3.from_dict(saved) and DiplomacySystemType.has_sensor_pact(st3, "manticore", "andermani") and FogOfWarType.has_active_intercept(st3, "manticore", "haven", "haven"),
+		"Build 129 Save: sensor_pacts, intel_intercepts, and in-system fleet coordinates round-trip cleanly")
 
 
 

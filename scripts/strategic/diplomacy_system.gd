@@ -22,6 +22,7 @@ const TREATY_LABELS := {
 
 const ENVOY_DAYS := {
 	"threat": 10.0,
+	"sensor_pact": 14.0,
 	"nap": 18.0,
 	"trade": 28.0,
 	"peace": 35.0,
@@ -29,6 +30,7 @@ const ENVOY_DAYS := {
 
 const ENVOY_LABELS := {
 	"threat": "Border Ultimatum",
+	"sensor_pact": "Sensor & Traffic Sharing Talks",
 	"nap": "Non-Aggression Talks",
 	"trade": "Trade Pact Negotiations",
 	"peace": "Peace Summit",
@@ -48,6 +50,8 @@ static func init_diplomacy(state) -> void:
 		state.diplomatic_inbox = []
 	if typeof(state.pending_diplomacy) != TYPE_ARRAY:
 		state.pending_diplomacy = []
+	if typeof(state.sensor_pacts) != TYPE_DICTIONARY:
+		state.sensor_pacts = {}
 	var pf_list: Array = state.PLAYABLE_FACTIONS
 	for i in range(pf_list.size()):
 		for j in range(i + 1, pf_list.size()):
@@ -108,6 +112,31 @@ static func set_treaty(state, f1: String, f2: String, treaty: String) -> void:
 	var clean := treaty if TREATY_LABELS.has(treaty) else "peace"
 	state.treaties[k] = clean
 	state.diplomacy[k] = "war" if clean == "war" else "peace"
+	if clean == "war":
+		set_sensor_pact(state, f1, f2, false)
+
+
+static func has_sensor_pact(state, f1: String, f2: String) -> bool:
+	if f1 == f2 or f1 == "" or f2 == "":
+		return false
+	if get_treaty(state, f1, f2) == "war":
+		return false
+	if typeof(state.sensor_pacts) != TYPE_DICTIONARY:
+		return false
+	var k: String = str(state.diplo_key(f1, f2))
+	return bool(state.sensor_pacts.get(k, false))
+
+
+static func set_sensor_pact(state, f1: String, f2: String, active: bool) -> void:
+	if f1 == f2 or f1 == "" or f2 == "":
+		return
+	if typeof(state.sensor_pacts) != TYPE_DICTIONARY:
+		state.sensor_pacts = {}
+	var k: String = str(state.diplo_key(f1, f2))
+	if active:
+		state.sensor_pacts[k] = true
+	else:
+		state.sensor_pacts.erase(k)
 
 
 static func is_at_war_with_any_major(state, faction_id: String) -> bool:
@@ -179,7 +208,7 @@ static func _purge_incompatible_diplomacy(state, fa: String, fb: String, new_tre
 		var drop_p := false
 		if same_pair:
 			var pk := str(pd.get("kind", ""))
-			if new_treaty == "war" and (pk == "trade" or pk == "nap" or pk == "threat"):
+			if new_treaty == "war" and (pk == "trade" or pk == "nap" or pk == "threat" or pk == "sensor_pact"):
 				drop_p = true
 			elif new_treaty == "truce" and (pk == "peace" or pk == "threat"):
 				drop_p = true
@@ -280,6 +309,17 @@ static func propose_nap(state, proposer: String, target: String) -> Dictionary:
 	return _queue_envoy(state, proposer, target, "nap")
 
 
+static func propose_sensor_pact(state, proposer: String, target: String) -> Dictionary:
+	if proposer == target or not _is_major_empire(state, proposer) or not _is_major_empire(state, target):
+		return {"ok": false, "msg": "Invalid empire."}
+	var tr_now := get_treaty(state, proposer, target)
+	if tr_now == "war":
+		return {"ok": false, "msg": "Cannot sign a Sensor Sharing Pact while at war."}
+	if has_sensor_pact(state, proposer, target):
+		return {"ok": false, "msg": "Sensor & Traffic Sharing Pact is already active."}
+	return _queue_envoy(state, proposer, target, "sensor_pact")
+
+
 static func propose_peace(state, proposer: String, target: String) -> Dictionary:
 	if proposer == target or not _is_major_empire(state, proposer) or not _is_major_empire(state, target):
 		return {"ok": false, "msg": "Invalid empire."}
@@ -371,6 +411,16 @@ static func _resolve_envoy(state, d: Dictionary) -> void:
 		set_treaty(state, proposer, target, "nap")
 		adjust_relation(state, proposer, target, 15)
 		state.add_log("DIPLOMACY: Signed Non-Aggression Pact with %s (+15 Relations)!" % t_name, "info")
+	elif kind == "sensor_pact":
+		if tr_now == "war" or has_sensor_pact(state, proposer, target):
+			return
+		var min_rel := 5 if (tr_now == "trade" or tr_now == "nap") else 15
+		if rel < min_rel:
+			state.add_log("DIPLOMACY: %s declined Sensor & Traffic Sharing Pact (Relations %+d; need %+d)." % [t_name, rel, min_rel], "alert")
+			return
+		set_sensor_pact(state, proposer, target, true)
+		adjust_relation(state, proposer, target, 8)
+		state.add_log("DIPLOMACY: Signed Sensor & Traffic Sharing Pact with %s (shared star-system traffic visibility, +8 Relations)!" % t_name, "info")
 	elif kind == "peace":
 		if tr_now != "war":
 			return
@@ -588,4 +638,10 @@ static func sanitize_state(state, d: Dictionary) -> void:
 				pd["days_left"] = clampf(float(pd.get("days_left", 10.0)), 0.0, 120.0)
 				pd["days_total"] = clampf(float(pd.get("days_total", 10.0)), 1.0, 120.0)
 				state.pending_diplomacy.append(pd)
+	state.sensor_pacts = {}
+	var raw_sp = d.get("sensor_pacts", {})
+	if typeof(raw_sp) == TYPE_DICTIONARY:
+		for sk in (raw_sp as Dictionary).keys():
+			if bool((raw_sp as Dictionary)[sk]):
+				state.sensor_pacts[str(sk)] = true
 	init_diplomacy(state)

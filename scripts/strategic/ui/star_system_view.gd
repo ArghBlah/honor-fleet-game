@@ -9,12 +9,14 @@ const MilspecPanelType = preload("res://scripts/ui/milspec_panel.gd")
 const StrategicStateType = preload("res://scripts/strategic/strategic_state.gd")
 const SystemOrreryDataType = preload("res://scripts/strategic/system_orrery_data.gd")
 const SensorNetSystemType = preload("res://scripts/strategic/sensor_net_system.gd")
+const FogOfWarType = preload("res://scripts/strategic/fog_of_war.gd")
 
 signal exit_to_galaxy()
 signal jump_to_system(target_sys_id: String)
 signal fleet_selected(fleet_id: String)
 signal system_body_selected(sys_id: String, body_info: Dictionary)
 signal context_menu_requested(screen_pos: Vector2, kind: String, target_id: String)
+signal poi_context_menu_requested(screen_pos: Vector2, poi_info: Dictionary)
 signal empty_clicked()
 signal sensor_net_changed(msg: String)
 
@@ -400,7 +402,9 @@ func refresh_from_state() -> void:
 		var ow := str(orrery.get("owner", ""))
 		var ow_lbl := "UNCLAIMED" if ow == "" else str((StrategicStateType.FACTION_DEFS.get(ow, {}) as Dictionary).get("short", ow.to_upper()))
 		var hl_lm := float(orrery.get("hyper_limit_lm", 20.0))
-		sys_title_lbl.text = "%s SYSTEM  ·  %s  ·  HYPER-LIMIT %.1f LM" % [sname, ow_lbl, hl_lm]
+		var vis: Dictionary = FogOfWarType.system_visibility(state, state.player_faction, active_sys_id)
+		var intel_lbl := str(vis.get("label", "NO INTEL")).to_upper()
+		sys_title_lbl.text = "%s SYSTEM  ·  %s  ·  HYPER-LIMIT %.1f LM  ·  INTEL: %s" % [sname, ow_lbl, hl_lm, intel_lbl]
 	_refresh_sensor_hud()
 	queue_redraw()
 
@@ -619,11 +623,24 @@ func _gui_input(event: InputEvent) -> void:
 		elif mb.button_index == MOUSE_BUTTON_LEFT and not mb.pressed:
 			dragging = false
 		elif mb.button_index == MOUSE_BUTTON_RIGHT and mb.pressed:
+			var gmpos := get_global_mouse_position()
+			var wpos := _screen_to_world(mb.position)
 			var r_flt := _pick_fleet_at(mb.position)
 			if r_flt != "":
-				emit_signal("context_menu_requested", get_global_mouse_position(), "fleet", r_flt)
+				emit_signal("poi_context_menu_requested", gmpos, {"kind": "fleet", "id": r_flt, "sys_id": active_sys_id, "pos": wpos})
+			elif _is_over_wormhole(mb.position):
+				var wh_r: Dictionary = orrery.get("wormhole_node", {})
+				emit_signal("poi_context_menu_requested", gmpos, {"kind": "wormhole", "id": str(wh_r.get("id", "")), "name": str(wh_r.get("name", "Wormhole")), "sys_id": active_sys_id, "pos": Vector2(wh_r.get("pos", wpos))})
 			else:
-				emit_signal("context_menu_requested", get_global_mouse_position(), "system", active_sys_id)
+				var r_inst := _pick_install_at(mb.position)
+				if not r_inst.is_empty():
+					emit_signal("poi_context_menu_requested", gmpos, {"kind": "installation", "install_kind": str(r_inst.get("kind", "")), "id": str(r_inst.get("id", "")), "name": str(r_inst.get("name", "")), "owner": str(r_inst.get("owner", "")), "sys_id": active_sys_id, "pos": Vector2(r_inst.get("pos", wpos))})
+				else:
+					var r_pl := _pick_planet_at(mb.position)
+					if not r_pl.is_empty():
+						emit_signal("poi_context_menu_requested", gmpos, {"kind": "planet", "id": str(r_pl.get("id", "")), "name": str(r_pl.get("name", "")), "sys_id": active_sys_id, "pos": SystemOrreryDataType.planet_pos_at(r_pl, anim_time)})
+					else:
+						emit_signal("poi_context_menu_requested", gmpos, {"kind": "empty", "sys_id": active_sys_id, "pos": wpos})
 			accept_event()
 	elif event is InputEventMouseMotion:
 		var mm := event as InputEventMouseMotion
@@ -933,12 +950,37 @@ func _draw() -> void:
 		var fcol := StrategicStateType.faction_color(fac)
 		var is_sel := (fid == selected_fleet_id)
 		var is_hov := (fid == hover_fleet_id)
+		# Build 129: Friendly fleet sensor ring when Sensors toggle is active
+		var srad := float(fd.get("sensor_radius", 0.0))
+		if show_sensors and srad > 1.0:
+			draw_arc(fp, srad * cam_zoom, 0.0, TAU, 36, Color(fcol.r, fcol.g, fcol.b, 0.24 if is_sel else 0.12), 1.0, true)
+		# Build 129: Active in-system order vector & reticle
+		var ord_d: Dictionary = fd.get("sys_order", {})
+		var ord_kind := str(ord_d.get("kind", ""))
+		if ord_kind != "" and ord_kind != "hold":
+			var t_wpos := Vector2(ord_d.get("target_pos", Vector2.ZERO))
+			var tid_ord := str(ord_d.get("target_id", ""))
+			if (ord_kind == "attack" or ord_kind == "attack_fleet" or ord_kind == "escort") and tid_ord != "" and state.fleets.has(tid_ord):
+				var tf_raw = (state.fleets[tid_ord] as Dictionary).get("sys_pos", t_wpos)
+				if typeof(tf_raw) == TYPE_VECTOR2:
+					t_wpos = tf_raw as Vector2
+			var tp_scr := _world_to_screen(t_wpos)
+			var ocol := Color(1.0, 0.36, 0.32, 0.85) if (ord_kind == "attack" or ord_kind == "attack_fleet" or ord_kind == "raid" or ord_kind == "capture") else (Color(1.0, 0.84, 0.34, 0.82) if (ord_kind == "hyper" or ord_kind == "retreat_hyper") else Color(0.42, 0.92, 1.0, 0.72))
+			draw_dashed_line(fp, tp_scr, ocol, 1.5 if is_sel else 1.1, 6.0)
+			draw_arc(tp_scr, 6.5, 0.0, TAU, 16, ocol, 1.3, true)
 		var sz := 9.0 if (is_sel or is_hov) else 7.5
 		if bool(fd.get("qship_disguised", false)):
 			var q_pts := PackedVector2Array([fp + Vector2(0, -sz), fp + Vector2(sz, 0), fp + Vector2(0, sz), fp + Vector2(-sz, 0)])
 			draw_colored_polygon(q_pts, Color(0.96, 0.76, 0.28, 1.0))
 		else:
-			var f_pts := PackedVector2Array([fp + Vector2(0, -sz), fp + Vector2(sz * 0.85, sz * 0.78), fp + Vector2(0, sz * 0.35), fp + Vector2(-sz * 0.85, sz * 0.78)])
+			var vdir := Vector2(fd.get("vel_dir", Vector2.UP))
+			var ang_rot := vdir.angle() + PI * 0.5
+			var f_pts := PackedVector2Array([
+				fp + Vector2(0, -sz).rotated(ang_rot),
+				fp + Vector2(sz * 0.85, sz * 0.78).rotated(ang_rot),
+				fp + Vector2(0, sz * 0.35).rotated(ang_rot),
+				fp + Vector2(-sz * 0.85, sz * 0.78).rotated(ang_rot)
+			])
 			draw_colored_polygon(f_pts, fcol)
 		if bool(fd.get("has_admiral", false)):
 			draw_circle(fp + Vector2(0.0, -sz - 4.0), 2.4, Color(1.0, 0.90, 0.36, 1.0))
@@ -949,4 +991,6 @@ func _draw() -> void:
 		var f_lbl := "%s (%d)" % [str(fd.get("name", fid)), int(fd.get("ship_count", 0))]
 		if str(fd.get("transit_label", "")) != "":
 			f_lbl += " " + str(fd["transit_label"])
+		elif ord_kind != "" and ord_kind != "hold":
+			f_lbl += " [%s]" % ord_kind.to_upper()
 		draw_string(font, fp + Vector2(12.0, 4.0), f_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 11 if is_sel else 10, txt_main if is_sel else fcol)

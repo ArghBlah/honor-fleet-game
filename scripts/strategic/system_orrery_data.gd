@@ -4,6 +4,7 @@ class_name SystemOrreryData
 extends RefCounted
 
 const SensorNetSystemType = preload("res://scripts/strategic/sensor_net_system.gd")
+const FogOfWarType = preload("res://scripts/strategic/fog_of_war.gd")
 
 const HYPER_LIMIT_RADIUS := 360.0
 const HYPER_LIMIT_BINARY_RADIUS := 388.0
@@ -495,24 +496,41 @@ static func collect_live_entities(state, sys_id: String, orrery: Dictionary, sim
 	var hl_r := float(orrery.get("hyper_limit_radius", HYPER_LIMIT_RADIUS))
 	var prim_r := float(orrery.get("primary_orbit_r", 132.0))
 	var wh_node: Dictionary = orrery.get("wormhole_node", {})
+	var pf := str(state.player_faction)
 
-	# 1. Orbiting & Inbound/Outbound Fleets
+	# 1. Physical In-System Fleets (Build 129: real sys_pos + Fog-of-War sensor filtering)
 	var orb_fleets: Array = state.fleets_in_system(sys_id)
 	var orb_count := orb_fleets.size()
 	for idx in range(orb_count):
 		var flt: Dictionary = orb_fleets[idx]
 		var fid := str(flt.get("id", ""))
 		var fac := str(flt.get("faction", ""))
-		var is_hostile: bool = fac != str(state.player_faction) and bool(state.is_hostile(str(state.player_faction), fac))
-		var ring_r := clampf(prim_r + (64.0 if is_hostile else 38.0), 96.0, hl_r - 44.0)
-		var base_a := (float(idx) / float(maxi(1, orb_count))) * TAU + (0.45 if is_hostile else -0.35)
-		var pos := Vector2.from_angle(base_a + sim_time * 0.008) * ring_r
+		var is_hostile: bool = fac != pf and bool(state.is_hostile_in_system(pf, fac, sys_id))
+		var pos := Vector2.ZERO
+		var raw_sp = flt.get("sys_pos", null)
+		if typeof(raw_sp) == TYPE_VECTOR2:
+			pos = raw_sp as Vector2
+		else:
+			var ring_r := clampf(prim_r + (64.0 if is_hostile else 38.0), 96.0, hl_r - 44.0)
+			var base_a := (float(idx) / float(maxi(1, orb_count))) * TAU + (0.45 if is_hostile else -0.35)
+			pos = Vector2.from_angle(base_a + sim_time * 0.008) * ring_r
+		if not FogOfWarType.is_entity_detected_in_system(state, pf, sys_id, pos, fac, orrery):
+			continue
+		var vdir := Vector2.UP
+		var raw_vd = flt.get("sys_vel_dir", null)
+		if typeof(raw_vd) == TYPE_VECTOR2 and (raw_vd as Vector2).length_squared() > 0.001:
+			vdir = (raw_vd as Vector2).normalized()
+		var raw_ord = flt.get("sys_order", {})
+		var ord_copy: Dictionary = (raw_ord as Dictionary).duplicate(true) if typeof(raw_ord) == TYPE_DICTIONARY else {}
 		out_fleets.append({
 			"id": fid,
 			"name": str(flt.get("name", fid)),
 			"faction": fac,
 			"ship_count": (flt.get("ships", []) as Array).size(),
 			"pos": pos,
+			"vel_dir": vdir,
+			"sys_order": ord_copy,
+			"sensor_radius": FogOfWarType.fleet_sensor_radius(state, flt) if fac == pf else 0.0,
 			"in_transit": false,
 			"transit_label": "",
 			"qship_disguised": bool(flt.get("qship_disguised", false)),
@@ -540,13 +558,19 @@ static func collect_live_entities(state, sys_id: String, orrery: Dictionary, sim
 			var ex_ang := _exit_angle_for_neighbor(orrery, other_id)
 			var radial := lerpf(hl_r * 0.72, hl_r + 12.0, frac) if departing else lerpf(hl_r + 12.0, hl_r * 0.72, frac)
 			pos_t = Vector2.from_angle(ex_ang + (0.06 if departing else -0.06)) * radial
+		var tfac := str(flt_t.get("faction", ""))
+		if not FogOfWarType.is_entity_detected_in_system(state, pf, sys_id, pos_t, tfac, orrery):
+			continue
 		var other_name := str((state.systems.get(other_id, {}) as Dictionary).get("name", other_id))
 		out_fleets.append({
 			"id": str(flt_t.get("id", fid_k)),
 			"name": str(flt_t.get("name", fid_k)),
-			"faction": str(flt_t.get("faction", "")),
+			"faction": tfac,
 			"ship_count": (flt_t.get("ships", []) as Array).size(),
 			"pos": pos_t,
+			"vel_dir": pos_t.normalized() if departing else -pos_t.normalized(),
+			"sys_order": {},
+			"sensor_radius": FogOfWarType.fleet_sensor_radius(state, flt_t) if tfac == pf else 0.0,
 			"in_transit": true,
 			"transit_label": ("→ %s" % other_name) if departing else ("← %s" % other_name),
 			"qship_disguised": bool(flt_t.get("qship_disguised", false)),
@@ -574,9 +598,12 @@ static func collect_live_entities(state, sys_id: String, orrery: Dictionary, sim
 			var c_frac := clampf(float(cnv.get("transit_progress", 0.0)) / maxf(0.05, float(cnv.get("transit_days", 1.0))), 0.0, 1.0)
 			var cr := lerpf(hl_r * 0.68, hl_r + 8.0, c_frac) if c_from == sys_id else lerpf(hl_r + 8.0, hl_r * 0.68, c_frac)
 			c_pos = Vector2.from_angle(ex_a + 0.11) * cr
+		var cfac := str(cnv.get("faction", ""))
+		if not FogOfWarType.is_entity_detected_in_system(state, pf, sys_id, c_pos, cfac, orrery):
+			continue
 		out_convoys.append({
 			"id": str(cnv.get("id", cid_k)),
-			"faction": str(cnv.get("faction", "")),
+			"faction": cfac,
 			"is_pax": bool(cnv.get("is_pax", false)),
 			"status": c_status,
 			"cargo": str(cnv.get("cargo", "mixed")),
@@ -612,11 +639,14 @@ static func collect_live_entities(state, sys_id: String, orrery: Dictionary, sim
 				var ex_v := _exit_angle_for_neighbor(orrery, other_v)
 				var vr := lerpf(hl_r * 0.64, hl_r + 4.0, v_frac) if cv_from == sys_id else lerpf(hl_r + 4.0, hl_r * 0.64, v_frac)
 				cv_pos = Vector2.from_angle(ex_v - 0.10) * vr
+		var cvfac := str(civ.get("faction", "neutral"))
+		if not FogOfWarType.is_entity_detected_in_system(state, pf, sys_id, cv_pos, cvfac, orrery):
+			continue
 		out_civilians.append({
 			"id": str(civ.get("id", "civ_%d" % civ_idx)),
 			"name": str(civ.get("name", "Civilian")),
 			"kind": str(civ.get("kind", "trader")),
-			"faction": str(civ.get("faction", "neutral")),
+			"faction": cvfac,
 			"surveying": float(civ.get("survey_days", 0.0)) > 0.05,
 			"pos": cv_pos,
 		})

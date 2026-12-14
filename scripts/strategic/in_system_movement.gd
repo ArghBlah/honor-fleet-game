@@ -1,0 +1,277 @@
+# Build 129: Physical In-System Fleet Movement, Contact-Triggered Battles & Right-Click POI Orders.
+# Pure RefCounted simulation module — zero SceneTree/Control dependencies.
+class_name InSystemMovement
+extends RefCounted
+
+const SystemOrreryDataType = preload("res://scripts/strategic/system_orrery_data.gd")
+const BuPersType = preload("res://scripts/strategic/bupers_system.gd")
+const FrontierOpsType = preload("res://scripts/strategic/frontier_ops.gd")
+const ConquestSystemType = preload("res://scripts/strategic/conquest_system.gd")
+
+const CONTACT_RADIUS := 62.0
+const POI_ARRIVE_RADIUS := 40.0
+const BASE_SYS_SPEED := 92.0 # Orrery units per day (~3 days Hyper-Limit -> inner orbit)
+
+
+static func _get_orrery(state, sys_id: String, cache: Dictionary) -> Dictionary:
+	if cache.has(sys_id):
+		return cache[sys_id] as Dictionary
+	var orr := SystemOrreryDataType.build_system_orrery(state, sys_id)
+	cache[sys_id] = orr
+	return orr
+
+
+static func ensure_fleet_pos(state, flt: Dictionary, orrery_cache: Dictionary = {}) -> Vector2:
+	if flt.has("sys_pos") and typeof(flt["sys_pos"]) == TYPE_VECTOR2:
+		var cur_p := Vector2(flt["sys_pos"])
+		if cur_p.length() > 1.0:
+			if not flt.has("sys_vel_dir") or typeof(flt["sys_vel_dir"]) != TYPE_VECTOR2:
+				flt["sys_vel_dir"] = Vector2.UP
+			if not flt.has("sys_order") or typeof(flt["sys_order"]) != TYPE_DICTIONARY:
+				flt["sys_order"] = {}
+			return cur_p
+	var sid := str(flt.get("system_id", ""))
+	var fid := str(flt.get("id", "flt"))
+	var fac := str(flt.get("faction", ""))
+	var orr := _get_orrery(state, sid, orrery_cache) if state != null and sid != "" else {}
+	var prim_r := float(orr.get("primary_orbit_r", 132.0))
+	var hl_r := float(orr.get("hyper_limit_radius", SystemOrreryDataType.HYPER_LIMIT_RADIUS))
+	var is_owner: bool = (state != null and state.systems.has(sid) and str((state.systems[sid] as Dictionary).get("owner", "")) == fac)
+	var ring_r := clampf(prim_r + (34.0 if is_owner else 58.0), 92.0, hl_r - 48.0)
+	var h_ang := float(abs(hash(fid + "::" + sid)) % 360) * (PI / 180.0)
+	var pos := Vector2.from_angle(h_ang) * ring_r
+	flt["sys_pos"] = pos
+	flt["sys_vel_dir"] = Vector2.from_angle(h_ang + PI * 0.5)
+	if not flt.has("sys_order") or typeof(flt["sys_order"]) != TYPE_DICTIONARY:
+		flt["sys_order"] = {}
+	return pos
+
+
+static func place_on_arrival(state, flt: Dictionary, sys_id: String, from_sys_id: String, via_wormhole: bool) -> Vector2:
+	var cache: Dictionary = {}
+	var orr := _get_orrery(state, sys_id, cache)
+	var hl_r := float(orr.get("hyper_limit_radius", SystemOrreryDataType.HYPER_LIMIT_RADIUS))
+	var wh_node: Dictionary = orr.get("wormhole_node", {})
+	var fid := str(flt.get("id", "flt"))
+	var jitter := float((abs(hash(fid)) % 19) - 9) * 1.8
+	var spawn_pos := Vector2.ZERO
+	if via_wormhole and not wh_node.is_empty():
+		var wh_p := Vector2(wh_node["pos"])
+		var wdir := wh_p.normalized() if wh_p.length() > 1.0 else Vector2.RIGHT
+		spawn_pos = wh_p + wdir.orthogonal() * (14.0 + jitter * 0.6)
+	else:
+		var ang := 0.0
+		var found_exit := false
+		for ex_item in (orr.get("hyper_exits", []) as Array):
+			var ex: Dictionary = ex_item
+			if str(ex.get("to_id", "")) == from_sys_id:
+				ang = float(ex.get("angle", 0.0))
+				found_exit = true
+				break
+		if not found_exit and state != null and state.systems.has(sys_id) and state.systems.has(from_sys_id):
+			var p_cur := Vector2((state.systems[sys_id] as Dictionary)["pos"])
+			var p_from := Vector2((state.systems[from_sys_id] as Dictionary)["pos"])
+			ang = (p_from - p_cur).angle()
+		spawn_pos = Vector2.from_angle(ang + jitter * 0.008) * (hl_r - 8.0)
+	flt["sys_pos"] = spawn_pos
+	flt["sys_vel_dir"] = (-spawn_pos).normalized() if spawn_pos.length() > 1.0 else Vector2.UP
+	flt["sys_order"] = {}
+	return spawn_pos
+
+
+static func fleet_in_system_speed(flt: Dictionary) -> float:
+	var spd := BASE_SYS_SPEED
+	var adm_b := BuPersType.admiral_bonuses_for_fleet(flt)
+	var t_mult := maxf(0.75, float(adm_b.get("transit_mult", 1.0)))
+	return spd * t_mult
+
+
+static func order_fleet_in_system(state, fleet_id: String, kind: String, target_id: String = "", target_pos: Vector2 = Vector2.ZERO, label: String = "") -> Dictionary:
+	if state == null or not state.fleets.has(fleet_id):
+		return {"ok": false, "msg": "Fleet not found."}
+	var flt: Dictionary = state.fleets[fleet_id]
+	if str(flt.get("transit_to", "")) != "":
+		return {"ok": false, "msg": "%s is currently in hyperspace transit." % str(flt["name"])}
+	if kind == "attack":
+		kind = "attack_fleet"
+	elif kind == "hyper":
+		kind = "retreat_hyper"
+	if kind == "hold" or kind == "idle":
+		flt["sys_order"] = {}
+		return {"ok": true, "msg": "%s holding current in-system station." % str(flt["name"])}
+	var dest := target_pos
+	var lbl := label
+	var sid := str(flt.get("system_id", ""))
+	if kind == "retreat_hyper":
+		var orr := SystemOrreryDataType.build_system_orrery(state, sid)
+		var hl_r := float(orr.get("hyper_limit_radius", SystemOrreryDataType.HYPER_LIMIT_RADIUS))
+		var cur_p := ensure_fleet_pos(state, flt)
+		var out_dir := cur_p.normalized() if cur_p.length() > 1.0 else Vector2.RIGHT
+		dest = out_dir * (hl_r + 12.0)
+		if lbl == "":
+			lbl = "Burn to Hyper-Limit"
+	elif kind == "attack_fleet" and state.fleets.has(target_id):
+		var tf: Dictionary = state.fleets[target_id]
+		dest = ensure_fleet_pos(state, tf)
+		if lbl == "":
+			lbl = "Intercept %s" % str(tf.get("name", target_id))
+	elif kind == "escort" and state.fleets.has(target_id):
+		var ef: Dictionary = state.fleets[target_id]
+		dest = ensure_fleet_pos(state, ef)
+		if lbl == "":
+			lbl = "Escort %s" % str(ef.get("name", target_id))
+	elif lbl == "":
+		lbl = kind.capitalize()
+	flt["sys_order"] = {
+		"kind": kind,
+		"target_id": target_id,
+		"target_pos": dest,
+		"label": lbl,
+	}
+	if str(flt.get("faction", "")) == str(state.player_faction):
+		state.add_log("%s ordered: %s in %s." % [str(flt["name"]), lbl, str((state.systems.get(sid, {}) as Dictionary).get("name", sid))], "move")
+	return {"ok": true, "msg": "%s -> %s" % [str(flt["name"]), lbl]}
+
+
+static func has_hostile_in_contact(state, sys_id: String, flt_a: Dictionary, flt_b: Dictionary) -> bool:
+	var cache: Dictionary = {}
+	var pa := ensure_fleet_pos(state, flt_a, cache)
+	var pb := ensure_fleet_pos(state, flt_b, cache)
+	return pa.distance_to(pb) <= CONTACT_RADIUS
+
+
+static func step_days(state, dt_days: float) -> void:
+	if state == null or dt_days <= 0.0:
+		return
+	var orr_cache: Dictionary = {}
+	var sys_map: Dictionary = state._build_system_fleets_map()
+	for sid_k in sys_map.keys():
+		var sid := str(sid_k)
+		var here: Array = sys_map[sid]
+		for flt_item in here:
+			var flt: Dictionary = flt_item
+			var cur_p := ensure_fleet_pos(state, flt, orr_cache)
+			var fac := str(flt.get("faction", ""))
+			var ord: Dictionary = flt.get("sys_order", {}) if typeof(flt.get("sys_order", {})) == TYPE_DICTIONARY else {}
+			var kind := str(ord.get("kind", ""))
+
+			# AI fleets automatically close on hostile fleets in the same system when idle
+			if kind == "" and fac != str(state.player_faction):
+				var nearest_enemy: Dictionary = {}
+				var best_d := 1e9
+				for other_item in here:
+					var ofd: Dictionary = other_item
+					var ofac := str(ofd.get("faction", ""))
+					if ofac == fac:
+						continue
+					if not bool(state.is_hostile_in_system(fac, ofac, sid)):
+						continue
+					var op := ensure_fleet_pos(state, ofd, orr_cache)
+					var d_val := cur_p.distance_to(op)
+					if d_val < best_d:
+						best_d = d_val
+						nearest_enemy = ofd
+				if not nearest_enemy.is_empty():
+					kind = "attack_fleet"
+					ord = {
+						"kind": "attack_fleet",
+						"target_id": str(nearest_enemy.get("id", "")),
+						"target_pos": ensure_fleet_pos(state, nearest_enemy, orr_cache),
+						"label": "Intercept %s" % str(nearest_enemy.get("name", "")),
+					}
+					flt["sys_order"] = ord
+
+			if kind == "":
+				continue
+
+			# Resolve dynamic target position for tracking orders
+			var target_id := str(ord.get("target_id", ""))
+			var dest := Vector2(ord.get("target_pos", cur_p))
+			if kind == "attack_fleet" or kind == "escort":
+				if state.fleets.has(target_id):
+					var tgt_f: Dictionary = state.fleets[target_id]
+					if str(tgt_f.get("system_id", "")) == sid and str(tgt_f.get("transit_to", "")) == "":
+						dest = ensure_fleet_pos(state, tgt_f, orr_cache)
+						ord["target_pos"] = dest
+					else:
+						flt["sys_order"] = {}
+						continue
+				else:
+					flt["sys_order"] = {}
+					continue
+
+			var delta := dest - cur_p
+			var dist := delta.length()
+			var max_step := fleet_in_system_speed(flt) * dt_days
+			if dist > 2.0:
+				var dir := delta / dist
+				flt["sys_vel_dir"] = dir
+				if kind == "escort" and dist <= 22.0:
+					continue
+				if dist <= max_step:
+					flt["sys_pos"] = dest
+				else:
+					flt["sys_pos"] = cur_p + dir * max_step
+
+			# Check arrival actions for POI orders
+			var new_dist := Vector2(flt["sys_pos"]).distance_to(dest)
+			if kind == "move" or kind == "orbit" or kind == "retreat_hyper":
+				if new_dist <= 8.0:
+					flt["sys_order"] = {}
+			elif kind == "raid" and new_dist <= POI_ARRIVE_RADIUS:
+				var raid_kind := target_id if (target_id == "missiles" or target_id == "spares") else "missiles"
+				var r_res: Dictionary = FrontierOpsType.raid_enemy_depot(state, fac, sid, raid_kind)
+				if not bool(r_res.get("ok", false)) and fac == str(state.player_faction):
+					state.add_log("RAID ABORTED: %s" % str(r_res.get("msg", "")), "alert")
+				flt["sys_order"] = {}
+			elif kind == "capture" and new_dist <= POI_ARRIVE_RADIUS:
+				var s_dict: Dictionary = state.systems.get(sid, {})
+				if target_id == "pirate_base" or target_id.ends_with("_pirate_base") or (bool(s_dict.get("pirate_den", false)) and bool(s_dict.get("pirate_base_alive", false))):
+					var a_res: Dictionary = FrontierOpsType.start_pirate_base_assault(state, fac, sid)
+					if not bool(a_res.get("ok", false)) and fac == str(state.player_faction):
+						state.add_log("ASSAULT: %s" % str(a_res.get("msg", "")), "alert")
+				else:
+					var c_res: Dictionary = ConquestSystemType.start_siege(state, fac, sid)
+					if not bool(c_res.get("ok", false)) and fac == str(state.player_faction):
+						state.add_log("SIEGE: %s" % str(c_res.get("msg", "")), "alert")
+				flt["sys_order"] = {}
+
+
+static func serialize_fleet_in_system(flt: Dictionary) -> void:
+	if flt.has("sys_pos") and typeof(flt["sys_pos"]) == TYPE_VECTOR2:
+		var sp := Vector2(flt["sys_pos"])
+		flt["sys_pos"] = {"x": sp.x, "y": sp.y}
+	if flt.has("sys_vel_dir") and typeof(flt["sys_vel_dir"]) == TYPE_VECTOR2:
+		var sv := Vector2(flt["sys_vel_dir"])
+		flt["sys_vel_dir"] = {"x": sv.x, "y": sv.y}
+	if flt.has("sys_order") and typeof(flt["sys_order"]) == TYPE_DICTIONARY:
+		var ord: Dictionary = (flt["sys_order"] as Dictionary).duplicate(true)
+		if ord.has("target_pos") and typeof(ord["target_pos"]) == TYPE_VECTOR2:
+			var tp := Vector2(ord["target_pos"])
+			ord["target_pos"] = {"x": tp.x, "y": tp.y}
+		flt["sys_order"] = ord
+
+
+static func deserialize_fleet_in_system(flt: Dictionary) -> void:
+	var sp_raw = flt.get("sys_pos", null)
+	if typeof(sp_raw) == TYPE_DICTIONARY:
+		var spd: Dictionary = sp_raw
+		flt["sys_pos"] = Vector2(float(spd.get("x", 0.0)), float(spd.get("y", 0.0)))
+	elif typeof(sp_raw) != TYPE_VECTOR2:
+		flt.erase("sys_pos")
+	var sv_raw = flt.get("sys_vel_dir", null)
+	if typeof(sv_raw) == TYPE_DICTIONARY:
+		var svd: Dictionary = sv_raw
+		flt["sys_vel_dir"] = Vector2(float(svd.get("x", 0.0)), float(svd.get("y", -1.0)))
+	elif typeof(sv_raw) != TYPE_VECTOR2:
+		flt["sys_vel_dir"] = Vector2.UP
+	var ord_raw = flt.get("sys_order", {})
+	if typeof(ord_raw) == TYPE_DICTIONARY:
+		var ord: Dictionary = (ord_raw as Dictionary).duplicate(true)
+		var tp_raw = ord.get("target_pos", null)
+		if typeof(tp_raw) == TYPE_DICTIONARY:
+			var tpd: Dictionary = tp_raw
+			ord["target_pos"] = Vector2(float(tpd.get("x", 0.0)), float(tpd.get("y", 0.0)))
+		flt["sys_order"] = ord
+	else:
+		flt["sys_order"] = {}

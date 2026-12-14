@@ -20,6 +20,8 @@ const ConquestSystemType = preload("res://scripts/strategic/conquest_system.gd")
 const MinorPolitiesType = preload("res://scripts/strategic/minor_polities.gd")
 const MissileTypesType = preload("res://scripts/combat/missile_types.gd")
 const SensorNetSystemType = preload("res://scripts/strategic/sensor_net_system.gd")
+const FogOfWarType = preload("res://scripts/strategic/fog_of_war.gd")
+const InSystemMovementType = preload("res://scripts/strategic/in_system_movement.gd")
 
 const SAVE_PATH := "user://strategic_campaign.json"
 const START_YEAR := 1905
@@ -195,6 +197,8 @@ var threat_cooldowns: Dictionary = {} # Build 117: "proposer|target" -> float da
 var next_inbox_id := 1
 var diplomatic_inbox: Array = []   # Build 113: incoming AI diplomatic offers/demands
 var pending_diplomacy: Array = []  # Build 114: outbound diplomatic envoys currently negotiating
+var sensor_pacts: Dictionary = {}  # Build 129: "f1|f2" -> bool (mutual traffic/sensor sharing pact)
+var intel_intercepts: Array = []   # Build 129: timed ONI Naval Traffic & Comms Intercepts
 var oni: Dictionary = {}           # Build 113: ONI dossiers, staged ops & timed naval quests
 var claimed_characters: Dictionary = {} # character_id -> faction_id (galaxy-wide unique Rare COs)
 var custom_designs: Dictionary = {}     # design_id -> Dictionary (player-designed warship classes)
@@ -205,6 +209,7 @@ var minor_polities: Dictionary = {}     # Build 119: sys_id -> Dictionary (Neutr
 var victory_state: Dictionary = {}      # Build 118: Campaign victory/defeat state & conquest tallies
 var events_log: Array = []         # [{"day": int, "text": String, "kind": String}]
 var pending_encounter: Dictionary = {}
+var pending_system_alert: Dictionary = {} # Build 129: auto-pause alert on detected hostile arrival
 var rng := RandomNumberGenerator.new()
 var _adj_cache: Dictionary = {}
 
@@ -361,6 +366,8 @@ func new_campaign(chosen_faction: String = "manticore", seed_val: int = 0) -> vo
 	threat_cooldowns.clear()
 	diplomatic_inbox.clear()
 	pending_diplomacy.clear()
+	sensor_pacts.clear()
+	intel_intercepts.clear()
 	oni.clear()
 	claimed_characters.clear()
 	custom_designs.clear()
@@ -371,6 +378,7 @@ func new_campaign(chosen_faction: String = "manticore", seed_val: int = 0) -> vo
 	victory_state.clear()
 	events_log.clear()
 	pending_encounter.clear()
+	pending_system_alert.clear()
 	_init_empires()
 	_generate_galaxy()
 	_init_diplomacy()
@@ -413,6 +421,12 @@ func _init_slice2_systems() -> void:
 	MinorPolitiesType.init_polities(self)
 	ConquestSystemType.init_conquest(self)
 	SensorNetSystemType.init_system_nets(self)
+	FogOfWarType.sanitize_state(self)
+	var init_orr_cache: Dictionary = {}
+	for init_fid in fleets.keys():
+		var init_flt: Dictionary = fleets[init_fid]
+		if str(init_flt.get("transit_to", "")) == "":
+			InSystemMovementType.ensure_fleet_pos(self, init_flt, init_orr_cache)
 
 
 func _init_empires() -> void:
@@ -862,19 +876,40 @@ func step_days(dt_days: float) -> Dictionary:
 			flt["world_pos"] = p0.lerp(p1, frac)
 			if frac >= 1.0:
 				var arrived_id := str(flt["transit_to"])
-				flt["last_from_sys"] = str(flt["transit_from"])
+				var prev_from := str(flt["transit_from"])
+				var was_wh := bool(flt.get("transit_wormhole", false))
+				flt["last_from_sys"] = prev_from
 				flt["system_id"] = arrived_id
 				flt["transit_from"] = ""
 				flt["transit_to"] = ""
+				flt["transit_wormhole"] = false
 				flt["transit_progress"] = 0.0
 				flt["transit_days"] = 0.0
 				flt["world_pos"] = p1
-				if str(flt["faction"]) == player_faction:
-					var s_name := str((systems[arrived_id] as Dictionary)["name"])
-					add_log("%s arrived in %s." % [str(flt["name"]), s_name], "move")
-					if bool((systems[arrived_id] as Dictionary).get("pirate_den", false)) and not bool((systems[arrived_id] as Dictionary).get("den_discovered", false)):
-						(systems[arrived_id] as Dictionary)["den_discovered"] = true
+				# Build 129: Physically spawn arriving fleet at Hyper-Limit or Wormhole Terminus
+				var arr_pos: Vector2 = InSystemMovementType.place_on_arrival(self, flt, arrived_id, prev_from, was_wh)
+				var arr_sys: Dictionary = systems[arrived_id]
+				var s_name := str(arr_sys["name"])
+				var flt_fac := str(flt["faction"])
+				if flt_fac == player_faction:
+					add_log("%s arrived in %s (%s)." % [str(flt["name"]), s_name, "Wormhole Terminus" if was_wh else "Hyper-Limit"], "move")
+					if bool(arr_sys.get("pirate_den", false)) and not bool(arr_sys.get("den_discovered", false)):
+						arr_sys["den_discovered"] = true
 						add_log("SCOUTING ALERT: %s discovered a hidden Pirate Base in %s!" % [str(flt["name"]), s_name], "alert")
+				elif is_hostile_in_system(player_faction, flt_fac, arrived_id):
+					var player_interest := (str(arr_sys.get("owner", "")) == player_faction) or _has_faction_fleet_in_system(player_faction, arrived_id)
+					if player_interest and FogOfWarType.is_entity_detected_in_system(self, player_faction, arrived_id, arr_pos, flt_fac):
+						var entry_lbl := "Wormhole Terminus" if was_wh else "Hyper-Limit"
+						add_log("SENSOR CONTACT: Hostile %s entered %s via %s!" % [str(flt["name"]), s_name, entry_lbl], "alert")
+						if pending_system_alert.is_empty():
+							pending_system_alert = {
+								"system_id": arrived_id,
+								"system_name": s_name,
+								"fleet_id": str(flt["id"]),
+								"fleet_name": str(flt["name"]),
+								"faction": flt_fac,
+								"entry": entry_lbl,
+							}
 				if not arrived_systems.has(arrived_id):
 					arrived_systems.append(arrived_id)
 				arrived_fleets.append(flt)
@@ -898,15 +933,20 @@ func step_days(dt_days: float) -> Dictionary:
 		var enc := _check_system_encounter(str(arr_sid))
 		if not enc.is_empty():
 			return enc
-	# 1c. Start the next hyper-lane leg ONLY for arrived fleets that were NOT pulled into an encounter!
+	# 1c. Start the next hyper-lane leg ONLY for arrived fleets in systems without hostiles!
 	for arr_flt in arrived_fleets:
 		var afd: Dictionary = arr_flt
 		var afid := str(afd.get("id", ""))
 		if fleets.has(afid) and str(afd.get("transit_to", "")) == "" and not (afd.get("route", []) as Array).is_empty():
-			_begin_next_leg(afd)
+			var af_sid := str(afd.get("system_id", ""))
+			var af_fac := str(afd.get("faction", ""))
+			if _has_hostile_fleet_in_system(af_fac, af_sid):
+				afd["route"] = []
+			else:
+				_begin_next_leg(afd)
 	# 1d. Daily shipyard construction slipways & drydock hull repairs (BuShips)
 	BuShipsType.step_days(self, dt_days)
-	# 1e. Build 112: Living Galaxy — Civilian Traders/Prospectors & Frontier Claim Stations/Pirate Bases
+	# 1e. Build 112-129: Living Galaxy, Diplomacy, Sensor Nets, In-System Movement & Fog of War
 	CivilianTrafficType.step_days(self, dt_days)
 	FrontierOpsType.step_days(self, dt_days)
 	DiplomacySystemType.step_days(self, dt_days)
@@ -915,6 +955,8 @@ func step_days(dt_days: float) -> Dictionary:
 	MinorPolitiesType.step_days(self, dt_days)
 	ConquestSystemType.step_days(self, dt_days)
 	SensorNetSystemType.step_days(self, dt_days)
+	InSystemMovementType.step_days(self, dt_days)
+	FogOfWarType.step_days(self, dt_days)
 	# 2. Monthly economy, production, BuPers, BuRes, and field rearming ticks
 	var cur_month := int(floor(day_float / float(DAYS_PER_MONTH)))
 	while last_month_tick < cur_month:
@@ -1099,6 +1141,23 @@ func fleets_in_system(sys_id: String) -> Array:
 	return out
 
 
+func _has_faction_fleet_in_system(fac: String, sys_id: String) -> bool:
+	for fid in fleets.keys():
+		var flt: Dictionary = fleets[fid]
+		if str(flt.get("transit_to", "")) == "" and str(flt.get("system_id", "")) == sys_id and str(flt.get("faction", "")) == fac:
+			return true
+	return false
+
+
+func _has_hostile_fleet_in_system(fac: String, sys_id: String) -> bool:
+	for fid in fleets.keys():
+		var flt: Dictionary = fleets[fid]
+		if str(flt.get("transit_to", "")) == "" and str(flt.get("system_id", "")) == sys_id:
+			if is_hostile_in_system(fac, str(flt.get("faction", "")), sys_id):
+				return true
+	return false
+
+
 func _check_system_encounter(sys_id: String, prebuilt_here = null) -> Dictionary:
 	var here: Array = prebuilt_here if typeof(prebuilt_here) == TYPE_ARRAY else fleets_in_system(sys_id)
 	if here.size() < 2:
@@ -1112,6 +1171,17 @@ func _check_system_encounter(sys_id: String, prebuilt_here = null) -> Dictionary
 		elif is_hostile_in_system(player_faction, ff, sys_id):
 			hostile_flts.append(flt)
 	if not player_flts.is_empty() and not hostile_flts.is_empty():
+		# Build 129: Require physical in-system contact within CONTACT_RADIUS before launching tactical battle
+		var any_contact := false
+		for pf_chk in player_flts:
+			for hf_chk in hostile_flts:
+				if InSystemMovementType.has_hostile_in_contact(self, sys_id, pf_chk as Dictionary, hf_chk as Dictionary):
+					any_contact = true
+					break
+			if any_contact:
+				break
+		if not any_contact:
+			return {}
 		# If this is a synchronized multi-fleet strike and a sibling is right on final approach, wait briefly
 		if FleetSyncType.should_wait_for_sync_siblings(self, sys_id, player_flts):
 			return {}
@@ -1160,12 +1230,12 @@ func _check_system_encounter(sys_id: String, prebuilt_here = null) -> Dictionary
 			"hostile_power": total_hp,
 		}
 		return pending_encounter
-	# AI vs AI / AI vs Pirate instant auto-resolve so the galaxy stays alive
+	# AI vs AI / AI vs Pirate instant auto-resolve once fleets close within contact range
 	for i in range(here.size()):
 		for j in range(i + 1, here.size()):
 			var a: Dictionary = here[i]
 			var b: Dictionary = here[j]
-			if is_hostile_in_system(str(a["faction"]), str(b["faction"]), sys_id):
+			if is_hostile_in_system(str(a["faction"]), str(b["faction"]), sys_id) and InSystemMovementType.has_hostile_in_contact(self, sys_id, a, b):
 				_resolve_ai_skirmish(a, b, sys_id)
 				return {}
 	return {}
@@ -1625,6 +1695,7 @@ func to_dict() -> Dictionary:
 		var flt: Dictionary = (fleets[fid] as Dictionary).duplicate(true)
 		var wp: Vector2 = flt["world_pos"]
 		flt["world_pos"] = {"x": wp.x, "y": wp.y}
+		InSystemMovementType.serialize_fleet_in_system(flt)
 		flt_out[fid] = flt
 	var civ_out: Array = []
 	for c_item in civilian_ships:
@@ -1641,7 +1712,7 @@ func to_dict() -> Dictionary:
 		cnv["world_pos"] = {"x": nwp.x, "y": nwp.y}
 		cnv_out[cid] = cnv
 	return {
-		"version": 6,
+		"version": 7,
 		"galaxy_seed": galaxy_seed,
 		"rng_state_lo": int(rng.state & 0xFFFFFFFF),
 		"rng_state_hi": int((rng.state >> 32) & 0xFFFFFFFF),
@@ -1667,6 +1738,8 @@ func to_dict() -> Dictionary:
 		"threat_cooldowns": threat_cooldowns,
 		"diplomatic_inbox": diplomatic_inbox,
 		"pending_diplomacy": pending_diplomacy,
+		"sensor_pacts": sensor_pacts.duplicate(true),
+		"intel_intercepts": intel_intercepts.duplicate(true),
 		"oni": oni,
 		"claimed_characters": claimed_characters,
 		"custom_designs": custom_designs,
@@ -1820,6 +1893,7 @@ func from_dict(d: Dictionary) -> bool:
 						sd["crew_pct"] = 0.0
 					clean_ships.append(sd)
 		flt["ships"] = clean_ships
+		InSystemMovementType.deserialize_fleet_in_system(flt)
 		fleets[str(fid)] = flt
 	var raw_dip = d.get("diplomacy", {})
 	diplomacy = (raw_dip as Dictionary).duplicate(true) if typeof(raw_dip) == TYPE_DICTIONARY else {}
@@ -1845,12 +1919,16 @@ func from_dict(d: Dictionary) -> bool:
 	minor_polities = MinorPolitiesType.sanitize_dict(self, d.get("minor_polities", {}))
 	var raw_vs = d.get("victory_state", {})
 	victory_state = (raw_vs as Dictionary).duplicate(true) if typeof(raw_vs) == TYPE_DICTIONARY else {}
+	var raw_ic = d.get("intel_intercepts", [])
+	intel_intercepts = (raw_ic as Array).duplicate(true) if typeof(raw_ic) == TYPE_ARRAY else []
 	DiplomacySystemType.sanitize_state(self, d)
 	OniSystemType.sanitize_state(self, d)
 	PoliticsSystemType.sanitize_loaded(self)
 	SensorNetSystemType.sanitize_state(self)
+	FogOfWarType.sanitize_state(self)
 	pending_encounter.clear()
-	# Idempotently initialize / migrate Build 108–112 (v1–v4) saves to Slice 5 (v5/v6) schemas
+	pending_system_alert.clear()
+	# Idempotently initialize / migrate Build 108–128 (v1–v6) saves to Build 129 (v7) schemas
 	_init_slice2_systems()
 	return true
 

@@ -89,7 +89,7 @@ Working with the owner
 
 ## 1. Status
 
-- Latest build: 128 (**System Sensor Satellite Arrays, Active Ping Coverage & ONI Pre-Attack Sensor Net Fouling** [`SensorNetSystem` Tier 0-3 per-system active-ping satellite constellations with monthly upkeep in `BudgetLedger`, Bottom System Dock upgrade/replacement orders, animated active-ping coverage domes & `Sensors` toggle in `StarSystemView`, and ONI `Foul Early-Warning Sensor Net` covert op blinding a target system's early-warning array for 28 days + smooth damped zoom across Galaxy Map & Orrery View]; not yet verified visually in Godot). `BUILD_LABEL` in playtest.gd reads 128.
+- Latest build: 129 (**Strategic Fog of War, Sensor Pacts, ONI Intel Intercepts & Physical In-System Fleet Movement + Right-Click POI Orders** [`FogOfWar` module with owned/friendly/polity/Sensor-Pact/ONI-Intercept visibility tiers + Galaxy Map & Orrery FoW filtering + ONI Sensor Fouling satellite blinding; `InSystemMovement` physical Hyper-Limit/Wormhole spawns, ~3-day transit to inner orbit, physical `CONTACT_RADIUS` tactical encounter triggers, auto-pause on detected hostile arrival, right-click Orrery POI orders (Attack/Raid/Capture/Escort/Orbit/Move/Retreat/Hold), and v7 save schema]; not yet verified visually in Godot). `BUILD_LABEL` in playtest.gd reads 129.
 - Agreed Upcoming Roadmap & Owner Ideas (recorded 2026-12-09 / 2026-12-10):
   1. **Star System Conquest, Orbital Blockades & Campaign Victory Conditions** — **BUILT in Build 118!**
   2. **Neutral Third Parties / Minor Polities (Grayson, Erewhon, Torch, Zanzibar, Alizon, Trevor's Star) — City-State System** — **BUILT in Build 119!** (Physical BuLog convoy delivery quest completion fixed in **Build 120!**)
