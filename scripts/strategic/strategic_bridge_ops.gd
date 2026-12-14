@@ -1,0 +1,750 @@
+extends RefCounted
+# Main menu, pause/settings overlays, and 4X strategic <-> tactical battle bridge (extracted from playtest.gd, Build 146).
+
+var g
+
+
+func _init(host) -> void:
+	g = host
+
+# ---------- Build 108: Main Menu & 4X Strategic Campaign Battle Bridge ----------
+
+func _open_main_menu() -> void:
+	if g.pause_menu_ui != null and g.pause_menu_ui.visible:
+		g.pause_menu_ui.close_menu(false)
+	if g.deploy_popup != null and g.deploy_popup.visible:
+		g.deploy_popup.hide()
+	if g.strategic_result_panel != null:
+		g.strategic_result_panel.visible = false
+	if g.strategic_return_btn != null:
+		g.strategic_return_btn.visible = false
+	if g.strategic_ui != null:
+		g.strategic_ui.sim_paused = true
+		g.strategic_ui.visible = false
+	if g.main_menu_ui != null:
+		g.main_menu_ui.refresh_continue_state()
+		g.main_menu_ui.visible = true
+		g.move_child(g.main_menu_ui, g.get_child_count() - 1)
+
+
+func _on_menu_new_strategic_campaign(faction_id: String) -> void:
+	g.strategic_state.new_campaign(faction_id)
+	g.strategic_state.save_to_disk()
+	g.main_menu_ui.visible = false
+	g.strategic_ui.bind_state(g.strategic_state)
+	g.strategic_ui.visible = true
+	g.move_child(g.strategic_ui, g.get_child_count() - 1)
+
+
+func _on_menu_continue_strategic_campaign() -> void:
+	if not g.strategic_state.load_from_disk():
+		g.strategic_state.new_campaign("manticore")
+	g.main_menu_ui.visible = false
+	g.strategic_ui.bind_state(g.strategic_state)
+	g.strategic_ui.visible = true
+	g.move_child(g.strategic_ui, g.get_child_count() - 1)
+
+
+func _open_settings() -> void:
+	if g.settings_ui == null:
+		return
+	g.settings_ui.open_modal()
+	g.move_child(g.settings_ui, g.get_child_count() - 1)
+
+
+func _open_pause_menu(mode: String = "strategic") -> void:
+	if g.pause_menu_ui == null:
+		return
+	if g.strategic_ui != null and g.strategic_ui.visible:
+		g.strategic_ui.sim_paused = true
+	var has_campaign = (g.strategic_state != null and not g.strategic_state.systems.is_empty() and ((g.strategic_ui != null and g.strategic_ui.visible) or not g.active_strategic_encounter.is_empty()))
+	g.pause_menu_ui.open_menu(mode, has_campaign)
+	g.move_child(g.pause_menu_ui, g.get_child_count() - 1)
+	if g.settings_ui != null and g.settings_ui.visible:
+		g.move_child(g.settings_ui, g.get_child_count() - 1)
+
+
+func _on_pause_menu_save() -> void:
+	if g.strategic_state == null or g.strategic_state.systems.is_empty():
+		if g.pause_menu_ui != null:
+			g.pause_menu_ui.set_status("No active 4X campaign to save.", Color(1.0, 0.72, 0.42))
+		return
+	if g.strategic_state.save_to_disk():
+		if g.pause_menu_ui != null:
+			g.pause_menu_ui.refresh_state()
+			g.pause_menu_ui.set_status("4X Strategic Campaign saved (%s)." % g.strategic_state.date_string(), Color(0.45, 1.0, 0.72))
+		if g.strategic_ui != null and g.strategic_ui.visible:
+			g.strategic_ui._show_toast("Strategic campaign saved.")
+	elif g.pause_menu_ui != null:
+		g.pause_menu_ui.set_status("Failed to write save file.", Color(1.0, 0.48, 0.45))
+
+
+func _on_pause_menu_load() -> void:
+	if g.strategic_state == null or not g.strategic_state.load_from_disk():
+		if g.pause_menu_ui != null:
+			g.pause_menu_ui.set_status("No saved 4X campaign found.", Color(1.0, 0.62, 0.45))
+		return
+	if g.pause_menu_ui != null and g.pause_menu_ui.visible:
+		g.pause_menu_ui.close_menu(false)
+	if g.deploy_popup != null and g.deploy_popup.visible:
+		g.deploy_popup.hide()
+	if g.wardroom_popup != null and g.wardroom_popup.visible:
+		g.wardroom_popup.hide()
+	if g.strategic_result_panel != null:
+		g.strategic_result_panel.visible = false
+	if g.strategic_return_btn != null:
+		g.strategic_return_btn.visible = false
+	g.active_strategic_encounter.clear()
+	if g.main_menu_ui != null:
+		g.main_menu_ui.visible = false
+	g.strategic_ui.bind_state(g.strategic_state)
+	g.strategic_ui.visible = true
+	g.strategic_ui.sim_paused = true
+	g.strategic_ui._show_toast("Loaded saved 4X campaign (%s)." % g.strategic_state.date_string())
+	g.move_child(g.strategic_ui, g.get_child_count() - 1)
+
+
+func _on_pause_menu_load_prebattle() -> void:
+	if g.strategic_state == null or not g.strategic_state.load_prebattle_checkpoint():
+		if g.pause_menu_ui != null:
+			g.pause_menu_ui.set_status("No pre-battle checkpoint found.", Color(1.0, 0.62, 0.45))
+		return
+	if g.pause_menu_ui != null and g.pause_menu_ui.visible:
+		g.pause_menu_ui.close_menu(false)
+	if g.deploy_popup != null and g.deploy_popup.visible:
+		g.deploy_popup.hide()
+	if g.wardroom_popup != null and g.wardroom_popup.visible:
+		g.wardroom_popup.hide()
+	if g.strategic_result_panel != null:
+		g.strategic_result_panel.visible = false
+	if g.strategic_return_btn != null:
+		g.strategic_return_btn.visible = false
+	g.active_strategic_encounter.clear()
+	if g.main_menu_ui != null:
+		g.main_menu_ui.visible = false
+	g.strategic_ui.bind_state(g.strategic_state)
+	g.strategic_ui.visible = true
+	g.strategic_ui.sim_paused = true
+	g.strategic_ui._show_toast("Restored Pre-Battle Checkpoint (%s)." % g.strategic_state.date_string())
+	g.move_child(g.strategic_ui, g.get_child_count() - 1)
+
+
+func _on_pause_menu_quick_skirmish() -> void:
+	if g.strategic_ui != null:
+		g.strategic_ui.sim_paused = true
+		g.strategic_ui.visible = false
+	if g.main_menu_ui != null:
+		g.main_menu_ui.visible = false
+	if g.strategic_result_panel != null:
+		g.strategic_result_panel.visible = false
+	g.active_strategic_encounter.clear()
+	if g.strategic_return_btn != null:
+		g.strategic_return_btn.visible = false
+	g.deployment_ops._on_deploy_pressed()
+
+
+func _on_pause_menu_main_menu() -> void:
+	if g.strategic_state != null and not g.strategic_state.systems.is_empty() and ((g.strategic_ui != null and g.strategic_ui.visible) or not g.active_strategic_encounter.is_empty()):
+		g.strategic_state.save_to_disk()
+	_open_main_menu()
+
+
+func _on_pause_menu_exit() -> void:
+	if g.strategic_state != null and not g.strategic_state.systems.is_empty() and ((g.strategic_ui != null and g.strategic_ui.visible) or not g.active_strategic_encounter.is_empty()):
+		g.strategic_state.save_to_disk()
+	g.get_tree().quit()
+
+
+func _apply_ui_text_scale() -> void:
+	g.GameSettingsType.apply_scale_to_tree(g, true)
+	g._layout_tactical_hud()
+	g.call_deferred("_layout_tactical_hud")
+	if g.strategic_ui != null:
+		g.strategic_ui.queue_redraw()
+	g.queue_redraw()
+
+
+func _fallback_class_for_ship(ss: Dictionary) -> String:
+	var cid := str(ss.get("class_id", ""))
+	if cid.begins_with("custom:"):
+		var did := cid.trim_prefix("custom:")
+		if g.strategic_state != null and g.strategic_state.custom_designs.has(did):
+			return cid
+	elif g.strategic_state != null and g.strategic_state.custom_designs.has(cid):
+		return "custom:" + cid
+	else:
+		var resolved = g.deployment_ops._resolve_ship_path(cid)
+		if resolved != "" and g._is_safe_data_path(resolved, "_pilot.json") and FileAccess.file_exists(resolved):
+			return cid
+	# Missing custom:<id> or unrecognized class: pick a valid standard hull matching class/mass without dropping the ship.
+	var htype := str(ss.get("hull_class", ss.get("type", ""))).strip_edges().to_lower()
+	var tons := int(ss.get("tonnage", ss.get("mass", 0)))
+	var fb := "apollo"
+	if htype in ["dd", "ff", "lac"] or (tons > 0 and tons < 120000):
+		fb = "chanson"
+	elif htype == "ca" or (tons >= 250000 and tons < 500000):
+		fb = "star_knight"
+	elif htype in ["bc", "dn", "bb", "sd"] or tons >= 500000:
+		fb = "reliant"
+	g._log("[color=orange]Design '%s' for %s not found; falling back to %s hull.[/color]" % [cid, str(ss.get("name", "Ship")), fb])
+	return fb
+
+
+func _admiral_rank_score(adm: Dictionary) -> int:
+	if adm.is_empty():
+		return -1
+	var rank_w := int({"CDRE": 1, "RADM": 2, "VADM": 3, "ADM": 4, "FADM": 5}.get(str(adm.get("rank", "RADM")).to_upper(), 2))
+	var grade_w := int({"POOR": 0, "AVG": 1, "VETERAN": 2, "ELITE": 3}.get(str(adm.get("grade", "VETERAN")).to_upper(), 2))
+	return rank_w * 10 + grade_w
+
+
+func _active_admiral_for(ship: Dictionary) -> Dictionary:
+	return g.active_hostile_admiral if g._is_hostile(ship) else g.active_friendly_admiral
+
+
+func _start_strategic_battle(enc: Dictionary) -> void:
+	# Build 141 QoL: Auto-save a dedicated Pre-Battle Checkpoint before launching any 4X tactical battle.
+	if g.strategic_state != null and not g.strategic_state.systems.is_empty():
+		g.strategic_state.save_prebattle_checkpoint()
+	g.active_strategic_encounter = enc.duplicate(true)
+	var pf_ids = g.strategic_state._encounter_fleet_ids(enc, "player_fleet_ids", "player_fleet_id")
+	var hf_ids = g.strategic_state._encounter_fleet_ids(enc, "hostile_fleet_ids", "hostile_fleet_id")
+	var p_ships_all: Array = []
+	var p_ship_fleet_idx: Array = []
+	var p_names := PackedStringArray()
+	var p_faction = g.strategic_state.player_faction
+	var h_ships_all: Array = []
+	var h_names := PackedStringArray()
+	var h_faction := str(enc.get("hostile_faction", "pirates"))
+	var best_p_adm: Dictionary = {}
+	var best_h_adm: Dictionary = {}
+	# Build 112/117/140: Insert objective Convoy Freighters or Pirate Base BEFORE filling up to MAX_SHIPS_PER_SIDE (48)
+	# with escort/garrison ships so mission-critical units are never silently dropped.
+	var enc_kind := str(enc.get("encounter_kind", "fleet"))
+	if enc_kind == "convoy_ambush":
+		var c_ships: Array = enc.get("convoy_ships", [])
+		if str(enc.get("convoy_side", "hostile")) == "friendly":
+			p_names.append(str(enc.get("convoy_name", "Supply Convoy")))
+			for csh in c_ships:
+				if p_ships_all.size() < g.MAX_SHIPS_PER_SIDE:
+					p_ships_all.append(csh)
+					p_ship_fleet_idx.append(0)
+		else:
+			h_names.append(str(enc.get("convoy_name", "Supply Convoy")))
+			for csh in c_ships:
+				if h_ships_all.size() < g.MAX_SHIPS_PER_SIDE:
+					h_ships_all.append(csh)
+	elif enc_kind == "pirate_base":
+		h_names.append("%s Pirate Base" % str(enc.get("system_name", "Frontier")))
+		for bsh in (enc.get("base_ships", []) as Array):
+			if h_ships_all.size() < g.MAX_SHIPS_PER_SIDE:
+				h_ships_all.append(bsh)
+	for f_idx in range(pf_ids.size()):
+		var pf: Dictionary = g.strategic_state.fleets.get(str(pf_ids[f_idx]), {})
+		if pf.is_empty():
+			continue
+		p_faction = str(pf["faction"])
+		p_names.append(str(pf["name"]))
+		var p_adm_v = pf.get("admiral", {})
+		if typeof(p_adm_v) == TYPE_DICTIONARY and not (p_adm_v as Dictionary).is_empty():
+			var p_adm: Dictionary = p_adm_v
+			if _admiral_rank_score(p_adm) > _admiral_rank_score(best_p_adm):
+				best_p_adm = p_adm
+		for sh in (pf["ships"] as Array):
+			if p_ships_all.size() < g.MAX_SHIPS_PER_SIDE:
+				p_ships_all.append(sh)
+				p_ship_fleet_idx.append(f_idx)
+	for fid in hf_ids:
+		var hf: Dictionary = g.strategic_state.fleets.get(str(fid), {})
+		if hf.is_empty():
+			continue
+		h_faction = str(hf["faction"])
+		h_names.append(str(hf["name"]))
+		var h_adm_v = hf.get("admiral", {})
+		if typeof(h_adm_v) == TYPE_DICTIONARY and not (h_adm_v as Dictionary).is_empty():
+			var h_adm: Dictionary = h_adm_v
+			if _admiral_rank_score(h_adm) > _admiral_rank_score(best_h_adm):
+				best_h_adm = h_adm
+		for sh in (hf["ships"] as Array):
+			if h_ships_all.size() < g.MAX_SHIPS_PER_SIDE:
+				h_ships_all.append(sh)
+	if p_ships_all.is_empty() or h_ships_all.is_empty():
+		g.active_strategic_encounter.clear()
+		return
+	var sys_d: Dictionary = g.strategic_state.systems.get(str(enc["system_id"]), {})
+	var p_classes: Array = []
+	for sh in p_ships_all:
+		p_classes.append(_fallback_class_for_ship(sh as Dictionary))
+	var h_classes: Array = []
+	for sh in h_ships_all:
+		h_classes.append(_fallback_class_for_ship(sh as Dictionary))
+	var p_label := ", ".join(p_names)
+	var h_label := ", ".join(h_names)
+	# Build a tailored tactical system scenario using ScenarioData's canonical zones & terrain schema
+	var sc_terrain: Array = []
+	var t_kind := str(sys_d.get("terrain", "open"))
+	if t_kind == "asteroid":
+		sc_terrain.append({"id": "ast_sys", "kind": "asteroid", "name": "%s Belt" % str(enc["system_name"]), "shape": "ellipse", "density": "standard", "pos": {"x": 0.0, "y": -10.0}, "radius": 32.0, "radius_x": 38.0, "radius_y": 24.0, "rotation_deg": 12.0})
+	elif t_kind == "nebula":
+		sc_terrain.append({"id": "neb_sys", "kind": "nebula", "name": "%s Veil" % str(enc["system_name"]), "shape": "ellipse", "density": "standard", "pos": {"x": 0.0, "y": 5.0}, "radius": 44.0, "radius_x": 52.0, "radius_y": 36.0, "rotation_deg": -10.0})
+	if bool(sys_d.get("station", false)):
+		var st_name := str(sys_d.get("yard_name", "")) if str(sys_d.get("yard_name", "")) != "" else "%s Orbital" % str(enc["system_name"])
+		sc_terrain.append({"id": "sys_st", "kind": "station", "name": st_name, "pos": {"x": -22.0 if str(sys_d.get("owner", "")) == g.strategic_state.player_faction else 26.0, "y": 0.0}, "radius": 14.0})
+	if bool(sys_d.get("wormhole_hub", false)):
+		sc_terrain.append({"id": "wh_jp", "kind": "jump_point", "name": "%s Junction" % str(enc["system_name"]), "pos": {"x": 0.0, "y": -58.0}, "radius": 18.0})
+	var dir_plan = g.FleetSyncType.compute_directional_zones(g.strategic_state, str(enc["system_id"]), pf_ids)
+	var sc := {
+		"id": "strat_%s" % str(enc["system_id"]),
+		"name": "Battle of %s" % str(enc["system_name"]),
+		"description": "Strategic engagement between %s and %s in %s." % [p_label, h_label, str(enc["system_name"])],
+		"stakes": "must_hold" if bool(sys_d.get("shipyard", false)) else "ordinary",
+		"hidden_enemies": false,
+		"friendly_fleet": p_classes,
+		"hostile_fleet": h_classes,
+		"ship_overrides": {"friendly": [], "hostile": []},
+		"zones": dir_plan["zones"],
+		"reinforcements": [],
+		"terrain": sc_terrain,
+		"traders": [],
+		"crippled_ships": [],
+		"primary_objective": {"kind": "defeat_enemies", "target_id": "", "label": "Defeat %s" % h_label},
+		"optional_objectives": [],
+	}
+	g.strategic_ui.visible = false
+	if g.strategic_result_panel != null:
+		g.strategic_result_panel.visible = false
+	_start_scenario_battle(sc)
+	# If 2+ coordinated fleets arrived from different systems, place each fleet in its own approach zone
+	# while preserving saved relative formation offsets around each arrival vector anchor!
+	if bool(dir_plan.get("multi_vector", false)):
+		var f_zones: Array = dir_plan["fleet_zones"]
+		var saved_form_type = str(g.deploy.get("formation", "none"))
+		var saved_spacing = float(g.deploy.get("formation_spacing", g.FORMATION_DEFAULT_SPACING))
+		for s_clr in g.friendlies:
+			g._leave_formation(s_clr)
+		var zone_groups: Dictionary = {}
+		for i in range(mini(g.friendlies.size(), p_ship_fleet_idx.size())):
+			var zi := clampi(int(p_ship_fleet_idx[i]), 0, f_zones.size() - 1)
+			if not zone_groups.has(zi):
+				zone_groups[zi] = []
+			(zone_groups[zi] as Array).append(g.friendlies[i])
+		for zi_key in zone_groups.keys():
+			var zi := int(zi_key)
+			var z: Dictionary = f_zones[zi]
+			var zr = g.ScenarioDataType.zone_rect(z)
+			var z_center = zr.get_center()
+			var f_rad := deg_to_rad(float(z.get("facing_deg", 0.0)))
+			var z_list: Array = zone_groups[zi_key]
+			if saved_form_type != "none" and z_list.size() >= 2:
+				var offsets = g.FormationPlannerType.slot_offsets(saved_form_type, z_list.size(), saved_spacing)
+				for k in range(z_list.size()):
+					var s_ref: Dictionary = z_list[k]
+					var raw_p = z_center + (offsets[k] as Vector2).rotated(f_rad)
+					s_ref["pos"] = g.ScenarioDataType.clamp_to_nearest_zone(raw_p, [z])
+					s_ref["facing"] = f_rad
+					s_ref["plan_facing"] = f_rad
+				g._form_up(z_list, saved_form_type, saved_spacing, true)
+				for s_ref2 in z_list:
+					(s_ref2 as Dictionary)["formation_settled"] = true
+			else:
+				var perp := Vector2.from_angle(f_rad + PI * 0.5)
+				for k in range(z_list.size()):
+					var s_ref: Dictionary = z_list[k]
+					var off := (float(k) - float(z_list.size() - 1) * 0.5) * 9.0
+					var raw_p = z_center + perp * off
+					s_ref["pos"] = g.ScenarioDataType.clamp_to_nearest_zone(raw_p, [z])
+					s_ref["facing"] = f_rad
+					s_ref["plan_facing"] = f_rad
+	# Stamp exact strategic UIDs, ship names, persistent hull/ammo, BuPers officers & BuRes tech onto spawned ships
+	g.active_friendly_admiral = best_p_adm.duplicate(true)
+	g.active_hostile_admiral = best_h_adm.duplicate(true)
+	_apply_strategic_fleet_state(g.friendlies, p_ships_all, p_faction)
+	_apply_strategic_fleet_state(g.hostiles, h_ships_all, h_faction)
+	# Build 124: Auto-assign each arriving strategic fleet to its own Unified Tactical Fleet / Control Group (1..9).
+	g.control_groups = {}
+	g.group_leads = {}
+	g.group_names = {}
+	g.group_formations = {}
+	var strat_alive = g._alive_map()
+	var fleet_buckets: Dictionary = {}
+	for i in range(mini(g.friendlies.size(), p_ship_fleet_idx.size())):
+		var f_idx := int(p_ship_fleet_idx[i])
+		if not fleet_buckets.has(f_idx):
+			fleet_buckets[f_idx] = []
+		(fleet_buckets[f_idx] as Array).append(str((g.friendlies[i] as Dictionary)["id"]))
+	var b_keys: Array = fleet_buckets.keys()
+	b_keys.sort()
+	var g_slot := 1
+	for b_idx_raw in b_keys:
+		if g_slot > g.ControlGroupsType.MAX_GROUP:
+			break
+		var b_idx := int(b_idx_raw)
+		var g_ids: Array = fleet_buckets[b_idx_raw]
+		var g_name := str(p_names[b_idx]) if b_idx >= 0 and b_idx < p_names.size() else ("Fleet %d" % g_slot)
+		g.ControlGroupsType.assign_exclusive(g.control_groups, g.group_leads, g.group_names, g_slot, g_ids, strat_alive, str(g_ids[0]), g_name)
+		g._sync_group_formation(g_slot, false)
+		g_slot += 1
+	if g.control_groups.has(1):
+		g._set_launch_group(g.ControlGroupsType.living_members(g.control_groups[1], strat_alive))
+		g.selected_ship = str(g.group_leads.get(1, g.launch_group[0] if not g.launch_group.is_empty() else g.selected_ship))
+	var is_fw := bool(enc.get("fighting_withdrawal", false))
+	if g.strategic_return_btn != null:
+		g.strategic_return_btn.text = "Retreat to Star Map"
+		g.strategic_return_btn.visible = not is_fw
+		if g.strategic_return_btn.visible:
+			g.move_child(g.strategic_return_btn, g.get_child_count() - 1)
+		g._layout_tactical_hud()
+	g._log("[color=#66e0ff][b]Strategic Battle: %s vs %s in %s.[/b][/color]" % [p_label, h_label, str(enc["system_name"])])
+	if is_fw:
+		g._log("[color=#ff8844][b]FIGHTING WITHDRAWAL: Caught off guard! Burn for the map edge to disengage and return to the Star Map.[/b][/color]")
+	if not g.active_friendly_admiral.is_empty():
+		g._log("[color=#ffe066][b]Fleet Command: %s %s (%s)[/b][/color]" % [
+			str(g.active_friendly_admiral.get("rank", "RADM")),
+			str(g.active_friendly_admiral.get("name", "Admiral")),
+			str(g.active_friendly_admiral.get("doctrine_label", g.active_friendly_admiral.get("doctrine", "Fleet Command")))])
+	g._update_status()
+	g.queue_redraw()
+
+
+func _apply_strategic_fleet_state(tac_ships: Array, strat_ships: Array, faction_id: String = "") -> void:
+	var emp: Dictionary = g.strategic_state.empires.get(faction_id, {}) if g.strategic_state != null else {}
+	var tmods = g.BuResType.tactical_mods(emp)
+	var mp_boons: Dictionary = g.MinorPolitiesType.boons_for(g.strategic_state, faction_id) if g.strategic_state != null and faction_id != "" else {}
+	var sw_boon_mult := float(mp_boons.get("tactical_sidewall_mult", 1.0))
+	var brd_boon_mult := float(mp_boons.get("tactical_boarding_mult", 1.0))
+	var strat_by_uid: Dictionary = {}
+	for ss_item in strat_ships:
+		var ss_d: Dictionary = ss_item
+		var suid := str(ss_d.get("uid", ""))
+		if suid != "":
+			strat_by_uid[suid] = ss_d
+	for i in range(tac_ships.size()):
+		var ts: Dictionary = tac_ships[i]
+		var ss: Dictionary = {}
+		var existing_uid := str(ts.get("strategic_uid", ""))
+		if existing_uid != "" and strat_by_uid.has(existing_uid):
+			ss = strat_by_uid[existing_uid]
+		else:
+			var slot_i := int(ts.get("slot", i))
+			if slot_i >= 0 and slot_i < strat_ships.size():
+				ss = strat_ships[slot_i]
+			elif i < strat_ships.size():
+				ss = strat_ships[i]
+		if ss.is_empty():
+			continue
+		ts["strategic_uid"] = str(ss["uid"])
+		ts["name"] = str(ss["name"])
+		if ss.has("lac_wings") and typeof(ss["lac_wings"]) == TYPE_ARRAY:
+			ts["strategic_lac_wings"] = (ss["lac_wings"] as Array).duplicate(true)
+			if g.lac_ops != null:
+				g.lac_ops.init_ship_lacs(ts, ts.get("data", {}))
+		if sw_boon_mult > 1.001:
+			# Grayson Ally Boon: +15% hull structural integrity & sidewall resilience
+			ts["hull_max"] = maxi(1, roundi(float(ts["hull_max"]) * sw_boon_mult))
+			if ts.has("sidewall_port"):
+				ts["sidewall_port"] = roundi(float(ts["sidewall_port"]) * sw_boon_mult)
+			if ts.has("sidewall_stbd"):
+				ts["sidewall_stbd"] = roundi(float(ts["sidewall_stbd"]) * sw_boon_mult)
+		if brd_boon_mult > 1.001 and ts.has("boarding_craft"):
+			# Torch Ally Boon: +20% marine boarding strength / extra assault shuttles
+			ts["boarding_craft"] = maxi(int(ts["boarding_craft"]), roundi(float(ts["boarding_craft"]) * brd_boon_mult))
+		var hp_pct := clampf(float(ss.get("hull_pct", 100.0)), 10.0, 100.0) / 100.0
+		ts["hull"] = maxi(1, roundi(float(ts["hull_max"]) * hp_pct))
+		var m_pct := clampf(float(ss.get("mag_pct", 100.0)), 0.0, 100.0) / 100.0
+		ts["magazine"] = roundi(float(ts["magazine_max"]) * m_pct)
+		if bool(ts.get("pod_layer", false)):
+			var pmax_s: int = maxi(0, int(ts.get("pods_max", 0)))
+			if ss.has("pods_left"):
+				ts["pods_left"] = clampi(int(ss["pods_left"]), 0, pmax_s)
+			else:
+				ts["pods_left"] = clampi(roundi(float(pmax_s) * m_pct), 0, pmax_s)
+		if g.QShipOpsType.is_qship(ts) or bool(ss.get("q_ship", false)):
+			ts["q_ship"] = true
+			ts["q_real_name"] = str(ss["name"])
+			var start_disg := bool(ss.get("qship_disguised", ss.get("q_disguised", true)))
+			g.QShipOpsType.init_ship_qship(ts, ts.get("data", {}), start_disg)
+		if ss.has("ordnance") and typeof(ss["ordnance"]) == TYPE_DICTIONARY and not (ss["ordnance"] as Dictionary).is_empty():
+			var s_ord: Dictionary = ss["ordnance"]
+			var s_tot = g.MissileTypesType.total_stocks(s_ord)
+			var t_mag := int(ts["magazine"])
+			if s_tot > 0 and t_mag > 0:
+				var scaled = g.MissileTypesType.empty_stocks()
+				var ratio = float(t_mag) / float(s_tot)
+				for mt in g.MissileTypesType.ORDER:
+					scaled[mt] = roundi(float(s_ord.get(mt, 0)) * ratio)
+				ts["missile_stocks"] = g.MissileTypesType.sanitize_stocks(scaled, t_mag)
+			else:
+				ts["missile_stocks"] = g.MissileTypesType.default_ship_stocks(t_mag)
+		else:
+			ts["missile_stocks"] = g.MissileTypesType.default_ship_stocks(int(ts["magazine"]))
+		# Build 117: Scale per-mount magazines proportionally so sum(mount_mags) matches ts["magazine"]
+		# and DamageResolver.take_ammo() never refills a partially loaded ship back to ~100% on first salvo!
+		var mm: Dictionary = ts.get("mount_mags", {})
+		if not mm.is_empty():
+			var orig_mm_tot := 0
+			var mm_keys: Array = mm.keys()
+			for mk in mm_keys:
+				orig_mm_tot += maxi(0, int(mm[mk]))
+			var target_mag := maxi(0, int(ts["magazine"]))
+			if target_mag <= 0 or orig_mm_tot <= 0:
+				for mk in mm_keys:
+					mm[mk] = 0
+				ts["magazine"] = 0
+			else:
+				var assigned_mm := 0
+				for mi in range(mm_keys.size()):
+					var mk = mm_keys[mi]
+					var share_mm := target_mag - assigned_mm if mi == mm_keys.size() - 1 else int(round(float(int(mm[mk])) * float(target_mag) / float(orig_mm_tot)))
+					share_mm = clampi(share_mm, 0, target_mag - assigned_mm)
+					mm[mk] = share_mm
+					assigned_mm += share_mm
+				ts["magazine"] = assigned_mm
+		var c_pct := clampf(float(ss.get("cm_pct", 100.0)), 0.0, 100.0) / 100.0
+		ts["cm_magazine"] = roundi(float(ts["cm_magazine_max"]) * c_pct)
+		ts["strategic_tech"] = tmods.duplicate()
+		ts["max_accel"] = float(ts.get("max_accel", 1.0)) * float(tmods.get("accel_mult", 1.0))
+		# Sync BuPers CO, station officers & ship's company grade onto the tactical ship
+		var scap: Dictionary = ss.get("captain", {})
+		if not scap.is_empty():
+			ts["captain"] = {
+				"name": str(scap.get("name", "Captain")),
+				"personality": str(scap.get("personality", "steady")),
+				"character_id": str(scap.get("character_id", "")),
+				"casualty": str(scap.get("casualty", "")),
+				"known": (faction_id == g.strategic_state.player_faction),
+			}
+		var soffs: Dictionary = ss.get("officers", {})
+		var toffs: Dictionary = ts.get("officers", {})
+		for r in ["TAC", "EWO", "ATO", "HELM", "ENG"]:
+			if soffs.has(r) and typeof(soffs[r]) == TYPE_DICTIONARY:
+				var so: Dictionary = soffs[r]
+				toffs[r] = {
+					"name": str(so.get("name", r)),
+					"grade": str(so.get("grade", "AVG")),
+					"xp": int(so.get("xp", 0)),
+					"traits": Array(so.get("traits", [])).duplicate(),
+					"casualty": str(so.get("casualty", "")),
+				}
+		var c_grade := str(ss.get("crew_grade", "AVG"))
+		if toffs.has("CREW") and typeof(toffs["CREW"]) == TYPE_DICTIONARY:
+			(toffs["CREW"] as Dictionary)["grade"] = c_grade
+		else:
+			toffs["CREW"] = {"name": "Ship's Company", "grade": c_grade, "xp": 0, "traits": [], "casualty": ""}
+		ts["officers"] = toffs
+
+
+func _show_strategic_after_action_modal() -> void:
+	if g.strategic_result_panel == null or g.active_strategic_encounter.is_empty():
+		return
+	var won = (not g._any_alive(g.hostiles) and g._any_alive(g.friendlies)) or (g.scenario_rt != null and g.scenario_rt.is_active() and g.scenario_rt.primary_status == "won")
+	var all_withdrew = (not g._any_alive(g.friendlies)) and g.friendlies.all(func(s) -> bool: return bool(s.get("withdrawn", false)))
+	if won:
+		g.strategic_result_title.text = "STRATEGIC VICTORY — %s" % str(g.active_strategic_encounter.get("system_name", "")).to_upper()
+		g.strategic_result_title.add_theme_color_override("font_color", Color(0.45, 1.0, 0.68))
+	elif all_withdrew:
+		g.strategic_result_title.text = "FLEET WITHDRAWN — %s" % str(g.active_strategic_encounter.get("system_name", "")).to_upper()
+		g.strategic_result_title.add_theme_color_override("font_color", Color(1.0, 0.85, 0.42))
+	else:
+		g.strategic_result_title.text = "STRATEGIC DEFEAT — %s" % str(g.active_strategic_encounter.get("system_name", "")).to_upper()
+		g.strategic_result_title.add_theme_color_override("font_color", Color(1.0, 0.42, 0.36))
+	var f_lines := PackedStringArray()
+	for s in g.friendlies:
+		var st_txt := "SURVIVED (%d%% hull)" % roundi(100.0 * float(s["hull"]) / maxf(1.0, float(s["hull_max"]))) if bool(s["alive"]) else ("WITHDRAWN (%d%% hull)" % roundi(100.0 * float(s["hull"]) / maxf(1.0, float(s["hull_max"]))) if bool(s.get("withdrawn", false)) else "[color=#ff6b5e]LOST[/color]")
+		f_lines.append("  • %s — %s" % [str(s["name"]), st_txt])
+	var h_surv := 0
+	var h_lines := PackedStringArray()
+	for e in g.hostiles:
+		var is_prize := bool(e.get("captured", false)) and str(e.get("captured_by", "")) == "friendly"
+		var kept := (bool(e["alive"]) or bool(e.get("withdrawn", false))) and not is_prize
+		if kept:
+			h_surv += 1
+		var st_e := "[color=#80ff99]CAPTURED PRIZE! (Joins your fleet)[/color]" if is_prize else ("WITHDRAWN" if bool(e.get("withdrawn", false)) else ("SURVIVED" if bool(e["alive"]) else ("STRUCK COLORS" if bool(e.get("struck", false)) else "DESTROYED")))
+		h_lines.append("  • %s — %s" % [str(e["name"]), st_e])
+	var h_fate := "[color=#66ff99]ENEMY FLEET WIPED OUT (Removed from Star Map)[/color]" if h_surv == 0 else ("Enemy survivors retreating from system." if won else "Enemy holds the system.")
+	g.strategic_result_body.text = "\n".join(PackedStringArray([
+		"[color=#66e0ff][b]YOUR TASK FORCE[/b][/color]",
+		"\n".join(f_lines),
+		"",
+		"[color=#ff8a75][b]ENEMY FORCES[/b][/color]",
+		"\n".join(h_lines),
+		"",
+		h_fate,
+	]))
+	g.strategic_result_panel.visible = true
+	g.move_child(g.strategic_result_panel, g.get_child_count() - 1)
+
+
+func _pack_tactical_ship_status(s: Dictionary) -> Dictionary:
+	var hp_pct := 100.0 * float(s["hull"]) / maxf(1.0, float(s["hull_max"]))
+	var cap: Dictionary = s.get("captain", {})
+	var offs: Dictionary = s.get("officers", {})
+	var cas_map := {}
+	for r in ["TAC", "EWO", "ATO", "HELM", "ENG"]:
+		if offs.has(r) and typeof(offs[r]) == TYPE_DICTIONARY:
+			var cs := str((offs[r] as Dictionary).get("casualty", ""))
+			if cs != "":
+				cas_map[r] = cs
+	var crew_g := str((offs.get("CREW", {}) as Dictionary).get("grade", "AVG"))
+	var packed := {
+		"alive": bool(s["alive"]),
+		"withdrawn": bool(s.get("withdrawn", false)),
+		"struck": bool(s.get("struck", false)),
+		"captured": bool(s.get("captured", false)),
+		"captured_by": str(s.get("captured_by", "")),
+		"hull_pct": hp_pct,
+		"mag_pct": 100.0 * float(s["magazine"]) / maxf(1.0, float(s["magazine_max"])),
+		"cm_pct": 100.0 * float(s["cm_magazine"]) / maxf(1.0, float(s["cm_magazine_max"])),
+		"pods_left": int(s.get("pods_left", 0)),
+		"pods_max": int(s.get("pods_max", 0)),
+		"missile_stocks": g.MissileTypesType.ensure_ship_stocks(s).duplicate(true),
+		"crew_pct": clampf(40.0 + hp_pct * 0.6, 20.0, 100.0),
+		"crew_grade": crew_g,
+		"captain_casualty": str(cap.get("casualty", "")),
+		"officer_casualties": cas_map,
+	}
+	if g.lac_ops != null and bool(s.get("clac_carrier", false)):
+		packed["lac_wings"] = g.lac_ops.build_post_battle_wings(s)
+	return packed
+
+
+func _finish_strategic_battle() -> void:
+	if g.active_strategic_encounter.is_empty():
+		return
+	if g.tactical_audio != null:
+		g.tactical_audio.stop_all()
+	if g.boarding_ops != null:
+		g.boarding_ops._secure_boardings()
+	var f_stat := {}
+	for s in g.friendlies:
+		var uid := str(s.get("strategic_uid", ""))
+		if uid != "":
+			f_stat[uid] = _pack_tactical_ship_status(s)
+	var h_stat := {}
+	for e in g.hostiles:
+		var uid := str(e.get("strategic_uid", ""))
+		if uid != "":
+			h_stat[uid] = _pack_tactical_ship_status(e)
+	var won = ((not g._any_alive(g.hostiles)) and g._any_alive(g.friendlies)) or (g.scenario_rt != null and g.scenario_rt.is_active() and g.scenario_rt.primary_status == "won")
+	var summary = g.strategic_state.apply_tactical_result(g.active_strategic_encounter, {
+		"outcome": "won" if won else "lost",
+		"friendly_status": f_stat,
+		"hostile_status": h_stat,
+	})
+	g.active_strategic_encounter.clear()
+	if g.strategic_result_panel != null:
+		g.strategic_result_panel.visible = false
+	if g.strategic_return_btn != null:
+		g.strategic_return_btn.visible = false
+	g.strategic_ui.visible = true
+	g.strategic_ui.sim_paused = true
+	g.strategic_ui._show_toast(summary)
+	g.strategic_ui._refresh_all()
+	g.strategic_ui.queue_redraw()
+	g.move_child(g.strategic_ui, g.get_child_count() - 1)
+
+
+func _start_scenario_battle(sc: Dictionary) -> void:
+	g.selected_scenario = sc.duplicate(true)
+	g.deploy["stakes"] = str(g.selected_scenario.get("stakes", "ordinary"))
+	var sf = g.deployment_ops._resolve_fleet_list(g.selected_scenario.get("friendly_fleet", []))
+	var sh = g.deployment_ops._resolve_fleet_list(g.selected_scenario.get("hostile_fleet", []))
+	if not sf.is_empty():
+		g.deploy["friendly"] = sf
+	if not sh.is_empty():
+		g.deploy["hostile"] = sh
+	g._new_game()
+	g._begin_placement()
+
+
+# Build 101: hyper-translate a scenario reinforcement wave onto the map mid-battle!
+func _spawn_scenario_reinforcement(wave: Dictionary) -> void:
+	var side_s := str(wave.get("side", "hostile"))
+	var origin := Vector2(wave.get("pos", Vector2(180.0, -80.0)))
+	var paths: Array = Array(wave.get("ships", [])).duplicate()
+	if paths.is_empty():
+		# Default reinforcement wing: 2 ships matching this side's existing fleet classes.
+		var src_list: Array = g.deploy.get(side_s, [])
+		if not src_list.is_empty():
+			paths.append(str(src_list[mini(1, src_list.size() - 1)]))
+			paths.append(str(src_list[src_list.size() - 1]))
+		elif not g.ship_catalog.is_empty():
+			paths.append(str(g.ship_catalog[0]["path"]))
+	if paths.is_empty():
+		return
+	var enemies_c = g._centroid(g.friendlies if side_s == "hostile" else g.hostiles)
+	var face = (enemies_c - origin).angle()
+	var spawned_names := PackedStringArray()
+	for i in range(paths.size()):
+		var off := (float(i) - float(paths.size() - 1) / 2.0) * 10.0
+		var pos = origin + Vector2(0.0, off).rotated(face)
+		var s = g._make_ship(g.deployment_ops._resolve_ship_path(str(paths[i])), pos, face)
+		s["side"] = side_s
+		s["slot"] = g.fleet.size()
+		g._roll_grades(s, {})
+		s["alert"] = "action"
+		s["stamina"] = 100.0
+		s["ping_queued"] = false
+		s["last_ping_t"] = -1000.0
+		s["probes_left"] = g.PROBES_PER_SHIP
+		s["probe_queued"] = false
+		s["fire_queued"] = false
+		s["fire_target_id"] = ""
+		s["sats_left"] = 0
+		s["sat_queued"] = false
+		s["mines_left"] = 0
+		s["mine_queued"] = false
+		s["marines_aboard"] = int(s["data"].get("crew", {}).get("marines", 0))
+		s["craft_left"] = g.BoardingType.craft_for(int(s["marines_aboard"]))
+		s["defenders_left"] = -1.0
+		s["board_queued"] = false
+		s["board_target_id"] = ""
+		s["captured"] = false
+		g.SilentRunningType.reset(s)
+		g.StealthType.reset(s)
+		s["sidewalls_down"] = false
+		s["captain"] = {"name": g.CampaignStateType.random_name(), "personality": g.OfficerPersonalityType.pick(randi_range(1, g.OfficerPersonalityType.total_weight())), "known": side_s == "friendly", "casualty": ""}
+		var r_offs := {}
+		for role in g.GRADE_ROLES:
+			var rg = g._grade(s, role)
+			var ro = g.CampaignStateType.new_officer(rg)
+			ro["casualty"] = ""
+			if role != "CREW":
+				ro["traits"] = g.OfficerTraitsType.roll_starting_traits(role, rg, g.damage_rng)
+			r_offs[role] = ro
+		s["officers"] = r_offs
+		s["traits"] = []
+		g.fleet.append(s)
+		if side_s == "friendly":
+			g.friendlies.append(s)
+		else:
+			g.hostiles.append(s)
+		g.deployment_ops._make_names_unique()
+		g.ship_index[str(s["id"])] = s
+		g.trails[str(s["id"])] = []
+		spawned_names.append(str(s["name"]))
+	g._record_event("reinforcement_arrival", {"wave": str(wave.get("name", "")), "side": side_s, "count": spawned_names.size()})
+	var col_tag := "#80f0ff" if side_s == "friendly" else "#ff8060"
+	g._log("[color=%s]HYPER TRANSLATION! %s (%s) arrives: %s.[/color]" % [col_tag, str(wave.get("name", "Reinforcements")), side_s.to_upper(), ", ".join(spawned_names)])
+	g._update_status()
+	g.queue_redraw()
+
+
+func _on_deploy_confirmed() -> void:
+	var ours = g.deployment_ops._deploy_choice("friendly")
+	var theirs = g.deployment_ops._deploy_choice("hostile")
+	if ours.is_empty() or theirs.is_empty():
+		return
+	g.deploy["friendly"] = ours
+	g.deploy["hostile"] = theirs
+	g.deploy["range"] = float(g.deploy_range_spin.value)
+	g.deploy["formation"] = str(g.FORMATION_TYPES[maxi(0, g.deploy_formation_option.selected)][0])
+	g.deploy["formation_spacing"] = float(g.deploy_formation_spacing.value)
+	g.deploy["stakes"] = "must_hold" if (g.deploy_stakes_option != null and g.deploy_stakes_option.selected == 1) else "ordinary"
+	if g.selected_scenario.is_empty():
+		g.deployment_ops._remember_deploy()
+	g.deploy_popup.hide()
+	g._new_game()
+	g._begin_placement()
+	g._log("[color=green]Deployed %s against %d enemy ship%s at %d hexes.[/color]" % [g._ship_names(g.friendlies), g.hostiles.size(), "" if g.hostiles.size() == 1 else "s", int(g.start_range)])
+
+

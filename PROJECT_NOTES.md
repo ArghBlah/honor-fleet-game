@@ -89,7 +89,7 @@ Working with the owner
 
 ## 1. Status
 
-- Latest build: 145 (**CLAC Carriers & Customizable Multi-Crew LAC Squadrons + Quick Tactical Test Scenario** [added `minotaur_clac` CLAC Carrier and 4 multi-crew 6-craft LAC squadrons (`basic_lac` Lv 0 patrol/customs/merchant defense + advanced `shrike_lac` assault, `ferret_lac` missile, `katana_lac` escort unlocked at BuRes `Propulsion Lv 3 + Logistics Lv 2`); added customizable `lac` & `clac` frames in `ShipDesigner` / `ShipDesignerPanel`, CLAC Wing Roster embark/disembark in `ShipDossierModal`, tactical `LacOps` (`scripts/combat/lac_ops.gd`) for staggered launches, 6-hex carrier recovery/rearming, 6-craft attrition pips, hangar bay hit-grid damage (`"bay"`), shared `FireControlLinks` scaling, `ShipCard` `LAC BAYS` / `LAC SQN` HUD, and Quick Tactical scenario **"The Minotaur's Wing (CLAC & LAC Ops)"**]; not yet run in Godot). `BUILD_LABEL` in playtest.gd reads 145.
+- Latest build: 146 (**`playtest.gd` Modularization & Cleanup Pass** [extracted 6 self-contained subsystems (`117` functions, `3,069` lines of standalone `*_ops.gd` modules) out of `scripts/playtest.gd` into `scripts/combat/sensor_assets_ops.gd`, `scripts/combat/damage_control_ops.gd`, `scripts/ui/deployment_ops.gd`, `scripts/strategic/strategic_bridge_ops.gd`, `scripts/ui/wardroom_campaign_ops.gd`, and `scripts/ui/light_show_ops.gd`, reducing `playtest.gd` from `17,786` to `14,816` lines (`-2,970` lines, `-16.7%`) with zero behavior changes]; not yet run in Godot). `BUILD_LABEL` in playtest.gd reads 146.
 - Agreed Upcoming Roadmap & Owner Ideas (recorded 2026-12-09 / 2026-12-10):
   1. **Star System Conquest, Orbital Blockades & Campaign Victory Conditions** — **BUILT in Build 118!**
   2. **Neutral Third Parties / Minor Polities (Grayson, Erewhon, Torch, Zanzibar, Alizon, Trevor's Star) — City-State System** — **BUILT in Build 119!** (Physical BuLog convoy delivery quest completion fixed in **Build 120!**)
@@ -123,7 +123,9 @@ Working with the owner
 		- *Slice B (CLAC Carriers & Customizable Multi-Crew LACs):* **BUILT in Build 145!**
 	  - **Randomized 4X Galaxy Maps & Expanded Frontier (Owner Idea 2026-12-14):** Procedural/randomized 4X star maps with a configurable star system count and much larger galaxies featuring many more unexploited, unclaimed frontier systems for exploration and colonization.
 - Scenario: chosen on the deployment screen, 1-48 ships per side (default Falcon + Apollo vs Chanson, 200 hexes; plus built-in 24v24 Titanic Wall of Battle preset).
-- playtest.gd is ~16,934 lines (16,934 at Build 125; 16,664 at Build 124; 16,143 at Build 123; 16,035 at Build 122; 15,988 at Build 121; 15,801 at Build 120; 15,556 at Build 119; 15,213 at Build 117; 14,858 at Build 116; 14,858 at Build 115; 14,804 at Build 114; 14,804 at Build 113; 14,804 at Build 112; 14,784 at Build 111; 14,751 at Build 110; 14,696 at Build 109; 14,522 at Build 108; 14,327 at Build 107; 14,329 at Build 106; 14,254 at Build 105; 14,182 at Build 104; 14,129 at Build 103; 14,011 at Build 102; 13,939 at Build 101; 13,842 at Build 100; 13,707 at Build 99; 13,392 at Build 98; 13,357 at Build 97; 13,050 at Build 96; 12,799 at Build 95; 12,477 at Build 94; 12,320 at Build 93; 11,983 at Build 92; 11,946 at Build 91; 11,862 at Build 90; 11,768 at Build 89; 11,404 at Build 88; 11,155 at Build 82; 10,935 at Build 81; 10,639 at Build 80; 11,661 at Build 79; 11,474 at Build 78; 11,375 at Build 77; 11,137 at Build 76; 10,545 at Build 75; 10,317 at Build 74; 9,167 at Build 64). Owner (2026-12-07): consolidate playtest.gd at a later date; features first for now. Extracted so far:
+- playtest.gd is `14,816` lines (14,816 at Build 146; 17,786 at Build 145; 16,934 at Build 125; 16,664 at Build 124; 16,143 at Build 123; 16,035 at Build 122; 15,988 at Build 121; 15,801 at Build 120; 15,556 at Build 119; 15,213 at Build 117; 14,858 at Build 116; 14,858 at Build 115; 14,804 at Build 114; 14,804 at Build 113; 14,804 at Build 112; 14,784 at Build 111; 14,751 at Build 110; 14,696 at Build 109; 14,522 at Build 108; 14,327 at Build 107; 14,329 at Build 106; 14,254 at Build 105; 14,182 at Build 104; 14,129 at Build 103; 14,011 at Build 102; 13,939 at Build 101; 13,842 at Build 100; 13,707 at Build 99; 13,392 at Build 98; 13,357 at Build 97; 13,050 at Build 96; 12,799 at Build 95; 12,477 at Build 94; 12,320 at Build 93; 11,983 at Build 92; 11,946 at Build 91; 11,862 at Build 90; 11,768 at Build 89; 11,404 at Build 88; 11,155 at Build 82; 10,935 at Build 81; 10,639 at Build 80; 11,661 at Build 79; 11,474 at Build 78; 11,375 at Build 77; 11,137 at Build 76; 10,545 at Build 75; 10,317 at Build 74; 9,167 at Build 64). Extracted so far:
+  Build 146 (host-reference `*_ops.gd` modules): combat/sensor_assets_ops, combat/damage_control_ops, ui/deployment_ops, strategic/strategic_bridge_ops, ui/wardroom_campaign_ops, ui/light_show_ops;
+  Build 145: combat/lac_ops; Build 144: combat/fire_control_links; Build 120: combat/pod_ops; Build 107: combat/beam_ops;
   Build 89: combat/stealth (rules only);
   Build 80 (host-reference modules, see "Build 80" below): combat/boarding_ops, strike_ops, ship_menu_ops, enemy_fire_ops, engineering_ops;
   combat/boarding (Build 76, rules only), combat/cm_planner and combat/ship_explosion (Build 70), ui/ship_silhouette (Build 69), combat/fire_distribution (Build 68), ui/command_icons (Build 67), combat/silent_running (Build 65),
@@ -131,8 +133,7 @@ Working with the owner
   fleet_commander, formation_planner; damage_resolver, hit_location_grid, ship_damage_state;
   replay/cycle_event_log; sensors/contact_manager; campaign_state (scripts/); ui/* cards, strips,
   roster and timeline.
-- Extraction is behind. The big remaining blocks in playtest.gd are the UI build, the deployment
-  screen, and the per-ship missile and beam resolution.
+- Remaining large blocks in `playtest.gd` for future cleanup passes: the tactical HUD construction (`_build_ui`), tactical map rendering (`_draw`), replay capture/export, and core per-ship missile/CM/sensor loops.
 - FIXED in Build 72 (not yet confirmed in Godot): Courageous fired at MQL 99. It wasn't a data
   bug. courageous_pilot.json is correct: its size-3 missiles' bands stop at 23-26, as in the book.
   The code capped every ship's range at 28 (NEAR_RANGE, the size-4 top band), so Courageous had no
@@ -148,6 +149,17 @@ Working with the owner
   on the battle log to pin it down.
 
 ### Build history since the notes were consolidated
+
+- Build 146 (`playtest.gd` Modularization & Cleanup Pass; 2026-12-14; not yet run in Godot):
+  - Extracted 6 self-contained systems (`117` functions, `3,069` lines of module code) out of `scripts/playtest.gd` using the Build 80 host-reference `*_ops.gd` pattern (`extends RefCounted`, `var g`, `func _init(host)`), reducing `scripts/playtest.gd` from **`17,786` to `14,816` lines (`-2,970` lines, `-16.7%`)** with no gameplay or UI behavior changes:
+    1. `scripts/combat/sensor_assets_ops.gd` (`570` lines, `28` funcs): light-speed signals, recon satellites/probes, and minefields/mine strikes.
+    2. `scripts/combat/damage_control_ops.gd` (`283` lines, `9` funcs): C7.1 damage control parties, repair priority, and jury-rigging.
+    3. `scripts/ui/deployment_ops.gd` (`559` lines, `20` funcs): ship catalog loading, deployment dialog, and fleet/scenario pickers.
+    4. `scripts/strategic/strategic_bridge_ops.gd` (`750` lines, `23` funcs): Main Menu, Pause/Settings overlays, UI text scaling, 4X strategic <-> tactical battle bridge & after-action modal, and scenario launch/reinforcements.
+    5. `scripts/ui/wardroom_campaign_ops.gd` (`639` lines, `23` funcs): standalone campaign officer persistence, XP, drydock repairs, and Wardroom transfer/requisition/appointment UI.
+    6. `scripts/ui/light_show_ops.gd` (`268` lines, `14` funcs): Geometry-Wars-style defensive sparks, neon rings, and ECM/PD/decoy/CM bursts.
+  - Kept 14 minimal 1-line forwarding wrappers in `scripts/playtest.gd` for external callers and `call_deferred(...)` hooks (`_add_light_signal`, `_load_ship_catalog`, `_catalog_index`, `_refresh_scenario_picker`, `_start_scenario_battle`, `_spawn_scenario_reinforcement`, `_apply_ui_text_scale`, `_open_main_menu`, `_xp`, `_refresh_wardroom`, `_campaign_after_battle`, `_fx_burst`, `_fx_ring`, `_fx_centre`).
+  - Statically verified tabs-only indentation, LF line endings, zero Variant `:=` inference issues on `g.` expressions, and zero broken internal/external references.
 
 - Build 145 (CLAC Carriers & Customizable Multi-Crew LAC Squadrons + Quick Tactical Test Scenario; 2026-12-14; not yet run in Godot):
   - **CLAC & Multi-Crew LAC Hulls (`data/rmn/minotaur_clac_pilot.json`, `basic_lac_pilot.json`, `shrike_lac_pilot.json`, `ferret_lac_pilot.json`, `katana_lac_pilot.json`)**: Added the *Minotaur*-class CLAC (`6` hangar bays, launch rate `3`/turn, `160` control links, Apollo FTL fire-control, spine `"bay"` hit-grid cells) and 4 six-craft multi-crew LAC squadrons (*Patrol LAC* at Lv 0 for merchant defense/customs; *Shrike* graser assault, *Ferret* missile boat, and *Katana* PD/ECM escort unlocked with CLACs).
@@ -199,9 +211,9 @@ Working with the owner
   - **Neutral-System Rules & Player Markup Prompt (`scripts/strategic/bulog_system.gd`, `scripts/strategic/strategic_map_ui.gd`)**: Neutral ports prohibit free naval supplies while permitting self-repair (`+5%/mo` using spares or `+3%/mo` organic). When a player fleet needing ordnance docks at a neutral station, a CIC confirmation modal pauses the clock and offers to buy replenishment at a `+65%` commercial markup (`BuLogSystem.purchase_neutral_supplies`) or decline for self-repair only.
 - Build 136 (Smarter Pirates, Officer Ransoms, ONI Rescue Ops & Escalating Black Market + 4X Input/FoW Fixes; 2026-12-13; not yet run in Godot):
   - **PirateOps Simulation (`scripts/strategic/pirate_ops.gd`)**:
-    - **Smart Pirate Target Scoring (`pick_pirate_target`)**: Preserves Q-ship lures while scoring adjacent systems for unescorted `PAX` shuttles (`+48`), supply convoys (`+34`), Stage 2+ trade hubs (`+12 × stage`), weakly defended depots/blockade targets (`+20..+28`), and avoiding fortified shipyards or superior naval garrisons (`-35..-45`).
-    - **Officer Capture, ONI Ransoms & 14-Day Rescue Ops**: Pirate ambushes on player `PAX` officer/admiral shuttles capture the officer and issue a 60-day ONI ransom communiqué. Players can **Pay Ransom** (safe release, `+10` pirate escalation) or **Launch ONI/Navy Rescue** (`90 Cr`, `14 days`, base `58%` odds boosted by `+18%` with a fleet at the holding den / `+8%` adjacent + BuRes sensor tech; success frees the officer with `+2%` Gov Approval and `-6` escalation; failure risks WIA/KIA and approval loss).
-    - **Escalating 4-Tier Black Market**: Booty seized by pirates from raided depots (`frontier_ops.gd`) and plundered convoys (`logistics_convoys.gd`) appears as discounted Black Market lots. Buying lots (or paying ransoms) raises `escalation_score` (`0..100`) across 4 tiers (`Ragtag Corsairs` -> `Funded Privateers` -> `Syndicate Heavy Raiders` -> `Silesian Dreadnought Cartel`), upgrading newly spawned pirate packs to heavier hulls (`wroclaw`, `telmach` CA, `jarmon` BC), specialty missiles (`extended`/`ew`/`stealth`), and `veteran`/`crack` crews.
+	- **Smart Pirate Target Scoring (`pick_pirate_target`)**: Preserves Q-ship lures while scoring adjacent systems for unescorted `PAX` shuttles (`+48`), supply convoys (`+34`), Stage 2+ trade hubs (`+12 × stage`), weakly defended depots/blockade targets (`+20..+28`), and avoiding fortified shipyards or superior naval garrisons (`-35..-45`).
+	- **Officer Capture, ONI Ransoms & 14-Day Rescue Ops**: Pirate ambushes on player `PAX` officer/admiral shuttles capture the officer and issue a 60-day ONI ransom communiqué. Players can **Pay Ransom** (safe release, `+10` pirate escalation) or **Launch ONI/Navy Rescue** (`90 Cr`, `14 days`, base `58%` odds boosted by `+18%` with a fleet at the holding den / `+8%` adjacent + BuRes sensor tech; success frees the officer with `+2%` Gov Approval and `-6` escalation; failure risks WIA/KIA and approval loss).
+	- **Escalating 4-Tier Black Market**: Booty seized by pirates from raided depots (`frontier_ops.gd`) and plundered convoys (`logistics_convoys.gd`) appears as discounted Black Market lots. Buying lots (or paying ransoms) raises `escalation_score` (`0..100`) across 4 tiers (`Ragtag Corsairs` -> `Funded Privateers` -> `Syndicate Heavy Raiders` -> `Silesian Dreadnought Cartel`), upgrading newly spawned pirate packs to heavier hulls (`wroclaw`, `telmach` CA, `jarmon` BC), specialty missiles (`extended`/`ew`/`stealth`), and `veteran`/`crack` crews.
   - **ONI Panel 3rd Tab (`scripts/strategic/ui/oni_panel.gd`)**: Added **Pirate Ops & Black Market** tab (with live pending ransom count badge) displaying Syndicate Escalation status, interactive Ransom/Rescue cards, and Black Market lots.
   - **4X UX & FoW Fixes (`scripts/strategic/strategic_map_ui.gd`)**: Single-press Spacebar pause/unpause restoring previous speed, arrow keys locked strictly to camera panning (no UI button focus bouncing), and System Inspector `FLEETS IN ORBIT` filtered through `FogOfWarType`.
 - Build 135 (Living Civilian Trade Lanes — 5-Stage Maturation, Hard Visual Cap & Mutual Empire Benefits; 2026-12-13; not yet run in Godot):
@@ -211,9 +223,9 @@ Working with the owner
   - **Strategic Map Rendering & System Inspector (`scripts/strategic/strategic_map_ui.gd`)**: Batched per-stage hyper-lane rendering with stage-scaled emerald-gold traffic pulses, subtle emerald halo on rich Stage 2+ wormhole links, and a `Trade Lanes:` summary line in the System Inspector.
 - Build 134 (Tactical Bottom Command Console UX Overhaul, Working `[R] ARCS`, Honorverse Transport Models & Objectives HUD Fix; 2026-12-13; not yet run in Godot):
   - **Centered 3-Tier Flag Bridge Bottom Console (`scripts/playtest.gd`)**: Consolidated the 6 ragged left-aligned rows into a compact, symmetric, centered 3-tier CIC Command Console with zero right-side dead space:
-    - **Tier 1**: Centered `WEAPONS` + `SENSORS` strip.
-    - **Tier 2**: Centered `Thrust` + `Maneuver` + `Orders` + compact dynamic `GROUPS` (auto-hides unused groups beyond `max_used + 1`, min 3 slots, and hides `L` lead buttons on empty/single-ship groups) + tucked `Replay [Cycle ▼]` button. Full `replay_section_panel` stays hidden unless actively reviewing a replay.
-    - **Tier 3**: Unified bottom-center WEGO Execution Deck flanking `TimelineStrip` with `[Resume]` + prominent `[Commit 10 s]` on the left and `[0.5x][1x][2x][4x][8x]` + `[Auto 1x]` + `[⚑]` on the right.
+	- **Tier 1**: Centered `WEAPONS` + `SENSORS` strip.
+	- **Tier 2**: Centered `Thrust` + `Maneuver` + `Orders` + compact dynamic `GROUPS` (auto-hides unused groups beyond `max_used + 1`, min 3 slots, and hides `L` lead buttons on empty/single-ship groups) + tucked `Replay [Cycle ▼]` button. Full `replay_section_panel` stays hidden unless actively reviewing a replay.
+	- **Tier 3**: Unified bottom-center WEGO Execution Deck flanking `TimelineStrip` with `[Resume]` + prominent `[Commit 10 s]` on the left and `[0.5x][1x][2x][4x][8x]` + `[Auto 1x]` + `[⚑]` on the right.
   - **Working `[R] ARCS` Toggle & Tactical Firing Arc Envelopes (`scripts/playtest.gd`)**: Fixed `[R] ARCS` (header button and `R` key) to toggle `arcs_pinned` and override `map_overlay` firing-arc/range-ring layers in every view preset (including `[V] FULL`), and upgraded `_draw_arcs()` from a tiny 36px circle to clearly legible tactical firing arc envelopes (`BOW`, `STERN`, `PORT`, `STBD` for missile tubes + beams) with shaded wedges, boundary radials, and sector labels.
   - **Honorverse Transport / Merchant Freighter Models (`scripts/ui/ship_silhouette.gd`, `scripts/scenarios/scenario_runtime.gd`)**: Added `ShipSilhouetteType.transport_outline()` and `transport_cargo_ribs()` (wide segmented cargo bay hull, command prow, engine waist, flared impeller stern, bow navigation light, and subtle VIP escort ring) replacing the plain yellow diamonds on VIP and neutral/suspicious transports in scenarios like *The Silesian Escort Gauntlet*.
   - **Objectives HUD & Compact Comms Startup (`scripts/scenarios/scenario_runtime.gd`, `scripts/playtest.gd`)**: Positioned `draw_objectives_hud()` dynamically below `FLEET` (`roster_frame`) with `CicTheme` Milspec styling so it is never obscured behind the fleet roster, and enforced compact `104px` 3-line ticker height for `BRIDGE COMMS` on startup.
@@ -226,7 +238,7 @@ Working with the owner
   - **Repo Cleanup**: Removed obsolete copied Antigravity discussion folders (`2f8020f1-*`, `48b751a5-*`, `fc9c4107-*`) and `.DS_Store`.
 - Build 132 (Hold LMB+RMB Camera Pan Fix & UI Overhaul Phase 4 — Tactical Battle Map CIC Re-Do; 2026-12-13; confirmed working in Godot):
   - **Hold BOTH Mouse Buttons (`LMB + RMB`) Camera Pan Fix** (`scripts/playtest.gd`, `scripts/strategic/ui/star_system_view.gd`, `scripts/strategic/strategic_map_ui.gd`):
-    - Replaced Build 130's hold-RMB camera pan with **hold BOTH Left + Right mouse buttons (`LMB + RMB`) + drag** across Tactical Battles, Star System Orrery, and the 4X Galaxy Map (while keeping Arrow/WASD and Middle-mouse drag intact).
+	- Replaced Build 130's hold-RMB camera pan with **hold BOTH Left + Right mouse buttons (`LMB + RMB`) + drag** across Tactical Battles, Star System Orrery, and the 4X Galaxy Map (while keeping Arrow/WASD and Middle-mouse drag intact).
     - Restored **hold-RMB + drag** on the Tactical Battle Map so players can once again order selected ship(s) to move to a point and face the dragged direction without camera panning interfering.
   - **UI Overhaul Phase 4 — Tactical Battle Map CIC Re-Do** (`scripts/ui/ship_card.gd`, `scripts/ui/fleet_roster.gd`, `scripts/ui/floating_panel.gd`, `scripts/playtest.gd`):
     - Upgraded `FloatingPanel` and `FleetRoster` to live `CicTheme` palette tokens with Milspec corner brackets `[ ]` and `refresh_cic_theme()` wired into `_on_ui_palette_changed()`.
@@ -237,24 +249,24 @@ Working with the owner
 
 - Build 131 (Universal Surrender Beacon, Hardened Station Capture & Physical Interceptable Post-Battle Resupply Couriers; 2026-12-13; not yet run in Godot):
   - **Universal Surrender Beacon** (`scripts/combat/strike_ops.gd`, `scripts/playtest.gd`):
-    - Replaced Build 77's two-hop flagship `strike_notices` relay with a direct one-hop light-speed `SURRENDER` beacon from the striking ship straight to every in-flight missile salvo homing on it (`beacon_lag_seconds`, `resolve_beacon_action`).
-    - On receipt, salvos retarget onto remaining non-struck hostiles; if no valid hostile target remains, salvos safely **self-destruct** (`SELF-DESTRUCT` flash + `missile_self_destruct` event) instead of drifting into the surrendered hulk.
+	- Replaced Build 77's two-hop flagship `strike_notices` relay with a direct one-hop light-speed `SURRENDER` beacon from the striking ship straight to every in-flight missile salvo homing on it (`beacon_lag_seconds`, `resolve_beacon_action`).
+	- On receipt, salvos retarget onto remaining non-struck hostiles; if no valid hostile target remains, salvos safely **self-destruct** (`SELF-DESTRUCT` flash + `missile_self_destruct` event) instead of drifting into the surrendered hulk.
   - **Hardened Station Capture** (`scripts/combat/boarding.gd`, `scripts/combat/boarding_ops.gd`, `scripts/playtest.gd`):
-    - Hardened orbital stations/forts (`SB`/`FORT`/`STATION`/`OF`, e.g., *Schronienie*) now defend against boarding craft out to `36` hexes with heavy layered PD (`2.6x` multiplier, `48%/s` cap) that negates lone craft self-ECM and halves decoy saves (`25%`) when unscreened.
-    - Active **EW/ECM jamming** (`sensors_fouled_until` / `ew_burst_effects`), **friendly decoy/CM screens**, or **suppressive offensive salvos** (`pd_suppressed_until` / nearby inbound salvos) degrade station PD down to `0.18x`, restore craft ECM & decoy saves, and tag screened craft with cyan `SCREENED` on the tactical map.
+	- Hardened orbital stations/forts (`SB`/`FORT`/`STATION`/`OF`, e.g., *Schronienie*) now defend against boarding craft out to `36` hexes with heavy layered PD (`2.6x` multiplier, `48%/s` cap) that negates lone craft self-ECM and halves decoy saves (`25%`) when unscreened.
+	- Active **EW/ECM jamming** (`sensors_fouled_until` / `ew_burst_effects`), **friendly decoy/CM screens**, or **suppressive offensive salvos** (`pd_suppressed_until` / nearby inbound salvos) degrade station PD down to `0.18x`, restore craft ECM & decoy saves, and tag screened craft with cyan `SCREENED` on the tactical map.
   - **Physical Interceptable Post-Battle Resupply Couriers** (`scripts/strategic/logistics_convoys.gd`, `scripts/strategic/strategic_state.gd`, `scripts/strategic/system_orrery_data.gd`, `scripts/strategic/ui/star_system_view.gd`, `scripts/strategic/strategic_map_ui.gd`):
-    - Surviving fleets needing ordnance, spares, or crew after a commanded or auto-resolved battle in a non-owned system automatically spawn a fast (`1.35x`) physical Pegasus **Dispatch Boat** (`is_courier: true`, `cargo_kind: resupply_courier`) routed to the nearest friendly BuLog depot.
-    - Rendered as emerald-mint darts (`COUR` on Galaxy Map, `DISPATCH BOAT` in Star System Orrery), fully serialized in campaign saves, and interceptable by hostiles/pirates: if destroyed en route, the depot never receives the request; if it arrives, BuLog automatically begins loading a replenishment convoy.
+	- Surviving fleets needing ordnance, spares, or crew after a commanded or auto-resolved battle in a non-owned system automatically spawn a fast (`1.35x`) physical Pegasus **Dispatch Boat** (`is_courier: true`, `cargo_kind: resupply_courier`) routed to the nearest friendly BuLog depot.
+	- Rendered as emerald-mint darts (`COUR` on Galaxy Map, `DISPATCH BOAT` in Star System Orrery), fully serialized in campaign saves, and interceptable by hostiles/pirates: if destroyed en route, the depot never receives the request; if it arrives, BuLog automatically begins loading a replenishment convoy.
   - Bumped `BUILD_LABEL` to `131` and added `_test_build_131_tactical_and_couriers()` in `scripts/tests/headless_tests.gd`.
 
 - Build 128 (System Sensor Satellite Arrays, Active Ping Coverage, ONI Sensor Net Fouling & UI Polish; 2026-12-13):
   - **System Sensor Satellite Arrays (`scripts/strategic/sensor_net_system.gd` [NEW], `scripts/strategic/strategic_state.gd`, `scripts/strategic/budget_ledger.gd`):**
-    - Added Tier 0–3 per-system sensor satellite constellations (dense Tier 3 7-sat arrays in home systems, Tier 2 on shipyards/wormhole hubs, Tier 1 on regular owned worlds, Tier 0 on unclaimed/newly claimed frontier systems) with monthly Cr upkeep wired into `BudgetLedger` and upgrade/repair APIs.
+	- Added Tier 0–3 per-system sensor satellite constellations (dense Tier 3 7-sat arrays in home systems, Tier 2 on shipyards/wormhole hubs, Tier 1 on regular owned worlds, Tier 0 on unclaimed/newly claimed frontier systems) with monthly Cr upkeep wired into `BudgetLedger` and upgrade/repair APIs.
   - **Orrery Active Ping Coverage & System Dock Controls (`scripts/strategic/system_orrery_data.gd`, `scripts/strategic/ui/star_system_view.gd`, `scripts/strategic/strategic_map_ui.gd`):**
-    - Rendered physical sensor buoys with translucent coverage domes and animated expanding active-ping waves in `StarSystemView` plus a new `Sensors` toggle button.
-    - Added Sensor Net tier readout, ONI fouling warning, **Upgrade Sensor Net**, and **Replace Sensor Satellites** buttons in the Bottom System Dock.
+	- Rendered physical sensor buoys with translucent coverage domes and animated expanding active-ping waves in `StarSystemView` plus a new `Sensors` toggle button.
+	- Added Sensor Net tier readout, ONI fouling warning, **Upgrade Sensor Net**, and **Replace Sensor Satellites** buttons in the Bottom System Dock.
   - **ONI Pre-Attack Sensor Net Fouling (`scripts/strategic/oni_system.gd`, `scripts/strategic/strategic_state.gd`):**
-    - Added `Foul Early-Warning Sensor Net` (`foul_sensors`) to ONI Covert Ops: blinds a target system's sensor constellation for 28 days, visualizes fouled interference rings in Orrery View, and tags encounters with `sensor_fouled_surprise`.
+	- Added `Foul Early-Warning Sensor Net` (`foul_sensors`) to ONI Covert Ops: blinds a target system's sensor constellation for 28 days, visualizes fouled interference rings in Orrery View, and tags encounters with `sensor_fouled_surprise`.
   - **UI Polish & Smooth Zoom (`main_menu_overlay.gd`, `bureau_drawer.gd`, `ship_designer_panel.gd`, `hit_grid_preview.gd`, `civilian_traffic.gd`, `strategic_map_ui.gd`, `star_system_view.gd`):**
     - Main Menu defaults to clean ship schematic view; removed duplicate Bureau tab row inside `BureauDrawer`; reorganized BuShips Modular Ship Designer into 2 aligned columns with a large central 11x19 Hit-Location Grid; cleared Orrery dispatch bubble overlap; slowed merchant/wormhole speeds; added smooth damped zoom + trackpad pinch.
 
@@ -304,254 +316,254 @@ Working with the owner
     - Pod-Layers now default to **`Hold`** mode (`Roll Hold`): deployed pods wait silently in space
       with **unlimited standby** until explicitly ordered via **`Ignite Pods`** (works even before
       an enemy target is locked; 1-click toggle still supports timed `+Xs` auto-ignite).
-    - **Newtonian Momentum & Heading Inheritance:** Rolled pods inherit the deploying ship's exact
-      velocity vector (`base_vel`) and heading (`facing`). Rolling pods underway sends a coasting
-      ambush cloud along your launch vector; coming to a complete stop (`< 0.15 hx/s`) deploys a
-      stationary stealth **`MINEFIELD`**!
-    - Added `Ignite (N / M msl)` / `Ignite All` command button (queues ignition at `T+X` in Plan
-      mode or fires live in Exec mode, retargeting all staged pods onto your current target — even
-      firing orphaned friendly pods if their mother ship was destroyed), timeline/order-queue
-      cancellation (`I#`), and ONE compact cluster badge per pod cloud (`12 PODS · MINEFIELD (120)`
-      / `12 PODS · HOLD (120)`).
+	- **Newtonian Momentum & Heading Inheritance:** Rolled pods inherit the deploying ship's exact
+	  velocity vector (`base_vel`) and heading (`facing`). Rolling pods underway sends a coasting
+	  ambush cloud along your launch vector; coming to a complete stop (`< 0.15 hx/s`) deploys a
+	  stationary stealth **`MINEFIELD`**!
+	- Added `Ignite (N / M msl)` / `Ignite All` command button (queues ignition at `T+X` in Plan
+	  mode or fires live in Exec mode, retargeting all staged pods onto your current target — even
+	  firing orphaned friendly pods if their mother ship was destroyed), timeline/order-queue
+	  cancellation (`I#`), and ONE compact cluster badge per pod cloud (`12 PODS · MINEFIELD (120)`
+	  / `12 PODS · HOLD (120)`).
   - **Tests**: added 14 targeted Build 125 assertions (`headless_tests.gd` 595/595,
-    `fire_distribution_tests.gd` 15/15, `silent_running_tests.gd` 26/26, `--check-only` 0 errors,
-    live `playtest.tscn` smoke test 0 script errors).
+	`fire_distribution_tests.gd` 15/15, `silent_running_tests.gd` 26/26, `--check-only` 0 errors,
+	live `playtest.tscn` smoke test 0 script errors).
 
 - Build 124 (Tactical Selection Overhaul, Unified Tactical Fleets = Control Groups & Vocal Ships /
   Bridge Chatter; 2026-12-10; verified headlessly, not yet run visually in Godot):
   - **Track 1 — Battle Map Selection Overhaul** (`scripts/combat/control_groups.gd`,
-    `scripts/ui/fleet_roster.gd`, `scripts/playtest.gd`):
-    - Fixed invisible marquee-box draw bug (was misplaced inside `_update_replay_event_detail()`
-      instead of `_draw()`). Left-click + drag now draws a live glowing cyan marquee box with
-      highlight preview rings on ships inside and a live ship count / mode badge (`+ add` / `- remove`).
-    - Standardized cross-platform selection on both the map and `FleetRoster`: plain Left-click
-      selects 1 ship; double-click (or `1`–`9` / group chip) selects its full Tactical Fleet /
-      Control Group; `Cmd`/`Ctrl` (+ `Shift`) + Left-click adds/toggles individual ships;
-      `Alt` + Left-click removes ships from the selection; marquee drag never auto-expands to
-      grab unselected ships.
+	`scripts/ui/fleet_roster.gd`, `scripts/playtest.gd`):
+	- Fixed invisible marquee-box draw bug (was misplaced inside `_update_replay_event_detail()`
+	  instead of `_draw()`). Left-click + drag now draws a live glowing cyan marquee box with
+	  highlight preview rings on ships inside and a live ship count / mode badge (`+ add` / `- remove`).
+	- Standardized cross-platform selection on both the map and `FleetRoster`: plain Left-click
+	  selects 1 ship; double-click (or `1`–`9` / group chip) selects its full Tactical Fleet /
+	  Control Group; `Cmd`/`Ctrl` (+ `Shift`) + Left-click adds/toggles individual ships;
+	  `Alt` + Left-click removes ships from the selection; marquee drag never auto-expands to
+	  grab unselected ships.
   - **Track 2 — Unified Tactical Fleets = Control Groups** (`scripts/combat/control_groups.gd`,
-    `scripts/playtest.gd`, `scripts/ui/fleet_roster.gd`):
-    - Enforced exclusive membership (each ship belongs to at most one Control Group `1`–`9` or
-      Independent) with 1-to-1 dedicated formation anchors per group (`group_formations`).
-    - Assigning ships to Group `N` mid-battle or during placement immediately transfers them out of
-      old groups and reconciles formations; moving a partial subset of a larger group cleanly
-      detaches those ships instead of hijacking the parent anchor or pulling ships back.
-    - Strategic 4X battles auto-assign each arriving strategic fleet to Control Groups `1..N` with
-      its real strategic fleet name; skirmishes default to `Fleet 1` (Group 1). Added `[1]`–`[9]`
-      fleet badges and `*` lead markers on map labels and Fleet Roster rows.
+	`scripts/playtest.gd`, `scripts/ui/fleet_roster.gd`):
+	- Enforced exclusive membership (each ship belongs to at most one Control Group `1`–`9` or
+	  Independent) with 1-to-1 dedicated formation anchors per group (`group_formations`).
+	- Assigning ships to Group `N` mid-battle or during placement immediately transfers them out of
+	  old groups and reconciles formations; moving a partial subset of a larger group cleanly
+	  detaches those ships instead of hijacking the parent anchor or pulling ships back.
+	- Strategic 4X battles auto-assign each arriving strategic fleet to Control Groups `1..N` with
+	  its real strategic fleet name; skirmishes default to `Fleet 1` (Group 1). Added `[1]`–`[9]`
+	  fleet badges and `*` lead markers on map labels and Fleet Roster rows.
   - **Track 3 — Vocal Ships / Bridge Chatter (Voice-Ready)** (`scripts/combat/bridge_chatter.gd` [NEW],
-    `scripts/ui/comms_log_panel.gd` [NEW], `scripts/audio/tactical_audio.gd`,
-    `scripts/ui/game_settings.gd`, `scripts/ui/settings_overlay.gd`, `scripts/combat/pod_ops.gd`,
-    `scripts/combat/beam_ops.gd`, `scripts/combat/strike_ops.gd`, `scripts/playtest.gd`):
-    - Built pure `BridgeChatter` module with 16 canonical voice-ready event IDs (`contact_new`,
-      `contact_identified`, `salvo_incoming`, `salvo_launched`, `pods_rolled`, `pods_ignited`,
-      `beams_fired`, `qship_unmasked`, `sidewall_down`, `damage_heavy`, `system_crippled`,
-      `ammo_low`, `strike_colors`, `abandon_ship`, `enemy_destroyed`, `order_ack`), captain
-      personality flavor, anti-spam rate limiting with critical-event bypass, strict voice path
-      sanitization (`res://audio/voices/`), and `to_dict()` / `from_dict()` serialization.
-    - Added collapsible/movable `BRIDGE COMMS` HUD panel (`CommsLogPanel`) in the lower-left with
-      `All` / `Alerts` filter, BBCode-safe procedural rendering, and clickable ship names that
-      focus the camera — plus brief floating radio callout pills above speaking ships with vertical
-      anti-overlap stacking.
+	`scripts/ui/comms_log_panel.gd` [NEW], `scripts/audio/tactical_audio.gd`,
+	`scripts/ui/game_settings.gd`, `scripts/ui/settings_overlay.gd`, `scripts/combat/pod_ops.gd`,
+	`scripts/combat/beam_ops.gd`, `scripts/combat/strike_ops.gd`, `scripts/playtest.gd`):
+	- Built pure `BridgeChatter` module with 16 canonical voice-ready event IDs (`contact_new`,
+	  `contact_identified`, `salvo_incoming`, `salvo_launched`, `pods_rolled`, `pods_ignited`,
+	  `beams_fired`, `qship_unmasked`, `sidewall_down`, `damage_heavy`, `system_crippled`,
+	  `ammo_low`, `strike_colors`, `abandon_ship`, `enemy_destroyed`, `order_ack`), captain
+	  personality flavor, anti-spam rate limiting with critical-event bypass, strict voice path
+	  sanitization (`res://audio/voices/`), and `to_dict()` / `from_dict()` serialization.
+	- Added collapsible/movable `BRIDGE COMMS` HUD panel (`CommsLogPanel`) in the lower-left with
+	  `All` / `Alerts` filter, BBCode-safe procedural rendering, and clickable ship names that
+	  focus the camera — plus brief floating radio callout pills above speaking ships with vertical
+	  anti-overlap stacking.
 	- Added lowest-priority procedural `"comms_chirp"` radio squelch + voice-pack loader hook in
-      `TacticalAudio` and persisted **Floating Ship Callouts** & **Bridge Radio Chirp / Voice**
-      toggles in `GameSettings` / `SettingsOverlay`.
+	  `TacticalAudio` and persisted **Floating Ship Callouts** & **Bridge Radio Chirp / Voice**
+	  toggles in `GameSettings` / `SettingsOverlay`.
   - **Tests**: added 25 targeted Build 124 assertions (`headless_tests.gd` 581/581,
-    `fire_distribution_tests.gd` 15/15, `silent_running_tests.gd` 26/26, `--check-only` 0 errors).
+	`fire_distribution_tests.gd` 15/15, `silent_running_tests.gd` 26/26, `--check-only` 0 errors).
 
 - Build 123 (Unified ESC / Hamburger Pause Menu, Collapsible 4X Floating Windows & BuPers Officer
   UX Overhaul; 2026-12-10; verified headlessly, not yet run visually in Godot):
   - **Track 1 — Unified `ESC` / Hamburger (`☰`) Game Menu** (`scripts/ui/pause_menu_overlay.gd` [NEW],
-    `scripts/strategic/strategic_map_ui.gd`, `scripts/playtest.gd`):
-    - Created scaled `PauseMenuOverlay` (`Resume`, `Save Campaign`, `Load Campaign`, `Settings`,
-      `Quick Skirmish / Scenario Picker`, `Main Menu`, and 2-click safety `Exit to Desktop`).
-    - Removed standalone Save, Skirmish, and Settings buttons from the 4X top bar (decluttering
-      1080p) and wired the rightmost **`☰`** hamburger button + `ESC` to open `PauseMenuOverlay`
-      in both 4X Star Map and Tactical Battles (with strict `ESC` priority: `Settings` ->
-      `PauseMenu` -> open modals/drawers/aiming -> open `PauseMenu`, auto-pausing active simulation).
+	`scripts/strategic/strategic_map_ui.gd`, `scripts/playtest.gd`):
+	- Created scaled `PauseMenuOverlay` (`Resume`, `Save Campaign`, `Load Campaign`, `Settings`,
+	  `Quick Skirmish / Scenario Picker`, `Main Menu`, and 2-click safety `Exit to Desktop`).
+	- Removed standalone Save, Skirmish, and Settings buttons from the 4X top bar (decluttering
+	  1080p) and wired the rightmost **`☰`** hamburger button + `ESC` to open `PauseMenuOverlay`
+	  in both 4X Star Map and Tactical Battles (with strict `ESC` priority: `Settings` ->
+	  `PauseMenu` -> open modals/drawers/aiming -> open `PauseMenu`, auto-pausing active simulation).
   - **Track 2 — Collapsible 4X Floating Windows** (`scripts/ui/floating_panel.gd`):
-    - Fixed height-loss bug where collapsing a `user_sized` 4X floating window overwrote `size.y`
-      with the title-bar height and restored squashed to `70px`. Added persisted `expanded_h` and
-      `set_minimized(state_min)` + upgraded the collapse toggle to a clear bordered **`▾` / `▸`**
-      button with hover styling and tooltips.
+	- Fixed height-loss bug where collapsing a `user_sized` 4X floating window overwrote `size.y`
+	  with the title-bar height and restored squashed to `70px`. Added persisted `expanded_h` and
+	  `set_minimized(state_min)` + upgraded the collapse toggle to a clear bordered **`▾` / `▸`**
+	  button with hover styling and tooltips.
   - **Track 3 — BuPers Officer UX & Blank-Slate Fast Learner Growth** (`scripts/combat/officer_traits.gd`,
-    `scripts/strategic/ui/strategic_icons.gd`, `scripts/strategic/bupers_system.gd`,
-    `scripts/strategic/strategic_state.gd`, `scripts/strategic/ui/bupers_panel.gd`):
-    - Added 7 crisp procedural 18×18 trait & potential icons (`StrategicIcons`) and
-      `OfficerTraits.trait_badge_info()` covering all 11 officer traits; rendered traits across
-      BuPers Wardroom, Reserve, and Academy as color-coded **`[Icon] [Value]`** badge pills with
-      detailed mouseover tooltips.
+	`scripts/strategic/ui/strategic_icons.gd`, `scripts/strategic/bupers_system.gd`,
+	`scripts/strategic/strategic_state.gd`, `scripts/strategic/ui/bupers_panel.gd`):
+	- Added 7 crisp procedural 18×18 trait & potential icons (`StrategicIcons`) and
+	  `OfficerTraits.trait_badge_info()` covering all 11 officer traits; rendered traits across
+	  BuPers Wardroom, Reserve, and Academy as color-coded **`[Icon] [Value]`** badge pills with
+	  detailed mouseover tooltips.
 	- Added **Blank-Slate ("Fast Learner")** progression (`BuPersSystem.is_fast_learner()` +
-      `award_post_battle_officer_growth()` wired into both real tactical and auto-resolved 4X
-      battles): un-traited AVG/VETERAN officers gain `+1` bonus combat XP per battle and earn
-      positive station traits nearly twice as fast (`38%` vs `20%`), highlighted with a cyan-gold
-      `[⚡ +50%]` badge.
-    - Added non-mutating `BuPersSystem.preview_admiral_promotion()` and `preview_crew_drill()`
-      tooltips showing exact before -> after rank, Fleet Doctrine, bonuses, and salary before clicking.
-    - Disabled horizontal scrolling (`SCROLL_MODE_DISABLED`) on BuPers Wardroom, Reserve, and
-      Academy lists and rebuilt Reserve officer rows into smart-wrapped 2-row cards with
-      `HFlowContainer` badge/action wrapping.
+	  `award_post_battle_officer_growth()` wired into both real tactical and auto-resolved 4X
+	  battles): un-traited AVG/VETERAN officers gain `+1` bonus combat XP per battle and earn
+	  positive station traits nearly twice as fast (`38%` vs `20%`), highlighted with a cyan-gold
+	  `[⚡ +50%]` badge.
+	- Added non-mutating `BuPersSystem.preview_admiral_promotion()` and `preview_crew_drill()`
+	  tooltips showing exact before -> after rank, Fleet Doctrine, bonuses, and salary before clicking.
+	- Disabled horizontal scrolling (`SCROLL_MODE_DISABLED`) on BuPers Wardroom, Reserve, and
+	  Academy lists and rebuilt Reserve officer rows into smart-wrapped 2-row cards with
+	  `HFlowContainer` badge/action wrapping.
   - **Verification:** `headless_tests.gd` **556/556 passed** (+15 Build 123 tests),
-    `fire_distribution_tests.gd` **15/15**, `silent_running_tests.gd` **26/26**, `--check-only`
-    clean, `0` CRLF / leading-space hygiene issues.
+	`fire_distribution_tests.gd` **15/15**, `silent_running_tests.gd` **26/26**, `--check-only`
+	clean, `0` CRLF / leading-space hygiene issues.
 
 - Build 122 (Heavy CIWS PD Gatling Audio, Fleet Reorganization, Flag Officers / Fleet Admirals &
   Star Map Visual Atmosphere; 2026-12-09; verified headlessly, not yet run visually in Godot):
   - **Track A — Heavy 3-Layer CIWS Point-Defense Gatling Audio** (`scripts/audio/tactical_audio.gd`):
 	- Upgraded `"pd_chatter"` to `0.52s` at `44.1 kHz` with `BASE_GAINS = 0.64`, `38 Hz` rotary
-      cadence (~19 heavy overlapping rounds), electric drive spin-up/wind-down, `58–145 Hz` sub-bass
-      recoil & `76 Hz` hull rumble, hard-clipped `175–420 Hz` rotary bark, and `1050–3200 Hz`
-      metallic muzzle crack + early-reflection resonance.
+	  cadence (~19 heavy overlapping rounds), electric drive spin-up/wind-down, `58–145 Hz` sub-bass
+	  recoil & `76 Hz` hull rumble, hard-clipped `175–420 Hz` rotary bark, and `1050–3200 Hz`
+	  metallic muzzle crack + early-reflection resonance.
   - **Track B — Fleet Reorganization (Split, Merge, Transfer & Rename)** (`scripts/strategic/fleet_ops.gd`,
-    `scripts/strategic/ui/fleet_org_modal.gd`, `scripts/strategic/strategic_map_ui.gd`):
-    - Added pure `FleetOps` module enforcing `MAX_FLEET_SHIPS := 12`, same-system stationary checks,
-      automatic `PAX` shuttle retargeting, `FleetSync` cleanup, Q-Ship disguise validation, and safe
-      Admiral return to reserve on merge/empty fleet.
-    - Added scaled `FleetOrgModal` (`Reorganize / Rename` button in Fleet Inspector) with Rename,
-      multi-ship Split, same-system Transfer, and Merge (`X/12`) controls.
+	`scripts/strategic/ui/fleet_org_modal.gd`, `scripts/strategic/strategic_map_ui.gd`):
+	- Added pure `FleetOps` module enforcing `MAX_FLEET_SHIPS := 12`, same-system stationary checks,
+	  automatic `PAX` shuttle retargeting, `FleetSync` cleanup, Q-Ship disguise validation, and safe
+	  Admiral return to reserve on merge/empty fleet.
+	- Added scaled `FleetOrgModal` (`Reorganize / Rename` button in Fleet Inspector) with Rename,
+	  multi-ship Split, same-system Transfer, and Merge (`X/12`) controls.
   - **Track C — Flag Officers & Fleet Admirals (`RADM`)** (`scripts/strategic/bupers_system.gd`,
-    `scripts/strategic/logistics_convoys.gd`, `scripts/strategic/strategic_state.gd`,
-    `scripts/strategic/conquest_system.gd`, `scripts/strategic/ui/bupers_panel.gd`,
-    `scripts/strategic/strategic_map_ui.gd`, `scripts/playtest.gd`):
-    - Added `promote_to_admiral()` (`100 Cr` commission for Veteran/Elite COs -> dedicated `RADM`
-      slot installing an Acting CO on their former ship) with 4 Fleet Doctrines (*Offensive*: `-1`
-      MQL & `+15–20%` Orbital Siege speed; *Wall of Battle*: `+12–16%` fleet combat power & `+1.0–1.3`
-      tactical PD power; *Maneuver & Recon*: `+12–16%` hyper-lane transit speed & `+15–20%` tactical
-      sensor reach; *Fleet Logistics & DC*: `+15–22%` tactical DC & `-25–35%` post-battle casualty
-      risk), ELITE/Rare boosts, same-system instant vs. Pegasus `PAX` shuttle transfers, WIA escape-pod
-      rescue on fleet wipeout/ambush, BuPers Flag Officer card, and tactical CIC banner/bonus wiring.
+	`scripts/strategic/logistics_convoys.gd`, `scripts/strategic/strategic_state.gd`,
+	`scripts/strategic/conquest_system.gd`, `scripts/strategic/ui/bupers_panel.gd`,
+	`scripts/strategic/strategic_map_ui.gd`, `scripts/playtest.gd`):
+	- Added `promote_to_admiral()` (`100 Cr` commission for Veteran/Elite COs -> dedicated `RADM`
+	  slot installing an Acting CO on their former ship) with 4 Fleet Doctrines (*Offensive*: `-1`
+	  MQL & `+15–20%` Orbital Siege speed; *Wall of Battle*: `+12–16%` fleet combat power & `+1.0–1.3`
+	  tactical PD power; *Maneuver & Recon*: `+12–16%` hyper-lane transit speed & `+15–20%` tactical
+	  sensor reach; *Fleet Logistics & DC*: `+15–22%` tactical DC & `-25–35%` post-battle casualty
+	  risk), ELITE/Rare boosts, same-system instant vs. Pegasus `PAX` shuttle transfers, WIA escape-pod
+	  rescue on fleet wipeout/ambush, BuPers Flag Officer card, and tactical CIC banner/bonus wiring.
   - **Track D — Star Map Visual Atmosphere** (`scripts/strategic/strategic_map_ui.gd`):
-    - Added soft 2-ring faction territory halos, 3-puff violet/indigo nebula clouds around nebula
-      worlds, rotating 12-pip asteroid belt rings around asteroid worlds, golden-cyan Wormhole
-      Junction coronas, and single-draw-call batched animated hyper-lane & wormhole traffic pulses.
+	- Added soft 2-ring faction territory halos, 3-puff violet/indigo nebula clouds around nebula
+	  worlds, rotating 12-pip asteroid belt rings around asteroid worlds, golden-cyan Wormhole
+	  Junction coronas, and single-draw-call batched animated hyper-lane & wormhole traffic pulses.
   - **Tests**: added 12 targeted Build 122 regression assertions (`headless_tests.gd` 541/541,
-    `fire_distribution_tests.gd` 15/15, `silent_running_tests.gd` 26/26, `--check-only` 0 errors).
+	`fire_distribution_tests.gd` 15/15, `silent_running_tests.gd` 26/26, `--check-only` 0 errors).
 
 - Build 121 (44.1 kHz FreeSpace 2-Inspired War Audio Overhaul, Q-Ships [HMS Wayfarer] & 3-Stage
   Escalating Fiscal Crisis + Ship Mothballing & Scrapping; 2026-12-09; verified headlessly, not yet
   run visually in Godot):
   - **Track A — Gritty Military War Audio Overhaul (`TacticalAudio` 2.0)** (`scripts/audio/tactical_audio.gd`,
-    `scripts/ui/game_settings.gd`, `scripts/ui/settings_overlay.gd`):
-    - Upgraded synthesis engine to `44,100 Hz` 16-bit PCM with 2-pole Chamberlin SVF filters, 3-pole
-      pink noise, `tanh` overdrive, and early-reflection comb delay across all 17 clips (added
+	`scripts/ui/game_settings.gd`, `scripts/ui/settings_overlay.gd`):
+	- Upgraded synthesis engine to `44,100 Hz` 16-bit PCM with 2-pole Chamberlin SVF filters, 3-pole
+	  pink noise, `tanh` overdrive, and early-reflection comb delay across all 17 clips (added
 	  `"qship_unmask"`): FreeSpace 2–style charge-crack-roar `beam_graser` (`1.05s`) & ionized sear
-      `beam_laser`, swept bandpass thruster whooshes (`missile_launch`, `pod_ignite`, `cm_launch`),
-      `28 Hz` rotary CIWS electric gatling BRRRT (`pd_chatter`), dry flak cracks (`cm_intercept`),
-      concussive sub-bass impacts/breakups/explosions, and dry military CIC switch (`ui_commit`).
-    - Added persisted `sfx_volume` (`0–100%`) in `GameSettings` and a **Combat Audio Volume** slider +
-      4 **Audition Sound Test** buttons (`Graser Beam`, `Missile Whoosh`, `PD Gatling`, `Core Explosion`)
-      inside `SettingsOverlay`.
+	  `beam_laser`, swept bandpass thruster whooshes (`missile_launch`, `pod_ignite`, `cm_launch`),
+	  `28 Hz` rotary CIWS electric gatling BRRRT (`pd_chatter`), dry flak cracks (`cm_intercept`),
+	  concussive sub-bass impacts/breakups/explosions, and dry military CIC switch (`ui_commit`).
+	- Added persisted `sfx_volume` (`0–100%`) in `GameSettings` and a **Combat Audio Volume** slider +
+	  4 **Audition Sound Test** buttons (`Graser Beam`, `Missile Whoosh`, `PD Gatling`, `Core Explosion`)
+	  inside `SettingsOverlay`.
   - **Track B — Q-Ships (*HMS Wayfarer* AMC — Disguised Anti-Pirate Traps)** (`scripts/combat/qship_ops.gd`,
-    `data/rmn/wayfarer_q_pilot.json`, `scripts/scenarios/scenario_data.gd`, `scripts/ui/vector_vfx.gd`,
-    `scripts/ui/ship_card.gd`, `scripts/playtest.gd`, `scripts/strategic/buships_system.gd`,
-    `scripts/strategic/strategic_state.gd`, `scripts/strategic/bulog_system.gd`,
-    `scripts/strategic/strategic_map_ui.gd`):
-    - Added buildable `wayfarer_q` (`240 Cr / 52 Spr / 165d` at Tier 1+ shipyards) with Star Map
-      **Merchant Transponder Disguise** toggle (`Q-MERCH` amber diamond badge), suppressing perceived
-      power (`5.0`) so nearby Pirate AI raiders actively divert to intercept it!
-    - Built pure `QShipOps` module: disguised Q-Ships appear as boxy merchant freighters (`[MERCH]`),
-      luring enemy raiders into rushing inside `<= 14` hexes to board; clicking **`UNMASK Q-SHIP!`**
+	`data/rmn/wayfarer_q_pilot.json`, `scripts/scenarios/scenario_data.gd`, `scripts/ui/vector_vfx.gd`,
+	`scripts/ui/ship_card.gd`, `scripts/playtest.gd`, `scripts/strategic/buships_system.gd`,
+	`scripts/strategic/strategic_state.gd`, `scripts/strategic/bulog_system.gd`,
+	`scripts/strategic/strategic_map_ui.gd`):
+	- Added buildable `wayfarer_q` (`240 Cr / 52 Spr / 165d` at Tier 1+ shipyards) with Star Map
+	  **Merchant Transponder Disguise** toggle (`Q-MERCH` amber diamond badge), suppressing perceived
+	  power (`5.0`) so nearby Pirate AI raiders actively divert to intercept it!
+	- Built pure `QShipOps` module: disguised Q-Ships appear as boxy merchant freighters (`[MERCH]`),
+	  luring enemy raiders into rushing inside `<= 14` hexes to board; clicking **`UNMASK Q-SHIP!`**
 	  (or opening fire) jettisons hull plates (`spawn_qship_unmask_flash` + `"qship_unmask"` SFX) and
-      triggers **1 cycle of Surprise Alpha-Strike** (`-2` MQL, `+25%` missile/beam shock, enemy stamina
-      shock within 40 hexes), while enemies closing within `<= 8` hexes auto-spot the disguise.
+	  triggers **1 cycle of Surprise Alpha-Strike** (`-2` MQL, `+25%` missile/beam shock, enemy stamina
+	  shock within 40 hexes), while enemies closing within `<= 8` hexes auto-spot the disguise.
 	- Added 12th Quick Tactical showcase scenario **"The Wayfarer Trap (Q-Ship Ambush)"**.
   - **Track C — 3-Stage Escalating Fiscal Crisis + Ship Mothballing & Scrapping**
-    (`scripts/strategic/budget_ledger.gd`, `scripts/strategic/buships_system.gd`,
-    `scripts/strategic/bures_system.gd`, `scripts/strategic/strategic_state.gd`,
-    `scripts/strategic/ui/budget_panel.gd`, `scripts/strategic/ui/ship_dossier_modal.gd`,
-    `scripts/strategic/strategic_map_ui.gd`):
-    - Year-end shortfalls roll into **Imperial Debt** (`debt_cr`, `10%` annual interest) escalating
-      across 3 monthly stages: **Stage 1: Imperial Debt** (Months 1–3, `-0.5%` Approval/mo grace
-      window), **Stage 2: Emergency Austerity** (Months 4–6, `-1.2%` Approval/mo, BuRes R&D paused,
-      new shipyard keels frozen), and **Stage 3: Fleet Decay & Desertion** (Months 7+, `-2.0%`
-      Approval/mo, active non-mothballed ships decay `-4%` hull & `-5%` crew/mo until solvency is
-      restored via **Pay Down Debt** or annual surplus!).
-    - Added **Mothball Ship** (`-65%` annual upkeep, returns crew to pool, blocks movement, spared
-      from Stage 3 decay), **Reactivate Ship** (`15d` workup), and two-click **Scrap Hull** (`40% Cr`,
-      `35% Spares`, surviving crew, officers & ordnance recovered) inside `ShipDossierModal`, plus a
-      **Fiscal Health & Imperial Debt** banner in `BudgetPanel` and crimson `DEBT` top-bar indicator.
+	(`scripts/strategic/budget_ledger.gd`, `scripts/strategic/buships_system.gd`,
+	`scripts/strategic/bures_system.gd`, `scripts/strategic/strategic_state.gd`,
+	`scripts/strategic/ui/budget_panel.gd`, `scripts/strategic/ui/ship_dossier_modal.gd`,
+	`scripts/strategic/strategic_map_ui.gd`):
+	- Year-end shortfalls roll into **Imperial Debt** (`debt_cr`, `10%` annual interest) escalating
+	  across 3 monthly stages: **Stage 1: Imperial Debt** (Months 1–3, `-0.5%` Approval/mo grace
+	  window), **Stage 2: Emergency Austerity** (Months 4–6, `-1.2%` Approval/mo, BuRes R&D paused,
+	  new shipyard keels frozen), and **Stage 3: Fleet Decay & Desertion** (Months 7+, `-2.0%`
+	  Approval/mo, active non-mothballed ships decay `-4%` hull & `-5%` crew/mo until solvency is
+	  restored via **Pay Down Debt** or annual surplus!).
+	- Added **Mothball Ship** (`-65%` annual upkeep, returns crew to pool, blocks movement, spared
+	  from Stage 3 decay), **Reactivate Ship** (`15d` workup), and two-click **Scrap Hull** (`40% Cr`,
+	  `35% Spares`, surviving crew, officers & ordnance recovered) inside `ShipDossierModal`, plus a
+	  **Fiscal Health & Imperial Debt** banner in `BudgetPanel` and crimson `DEBT` top-bar indicator.
   - **Tests**: added 21 targeted Build 121 regression assertions (`headless_tests.gd` 529/529,
-    `fire_distribution_tests.gd` 15/15, `silent_running_tests.gd` 26/26, `--check-only` 0 errors).
+	`fire_distribution_tests.gd` 15/15, `silent_running_tests.gd` 26/26, `--check-only` 0 errors).
 
 - Build 120 (The Pod-Layer / Podnought Era & Minor Polity Physical Convoy Quest Delivery Fix;
   2026-12-09; verified headlessly, not yet run visually in Godot):
   - **Minor Polity Physical Convoy Quest Fix** (`scripts/strategic/minor_polities.gd`,
-    `scripts/strategic/logistics_convoys.gd`):
-    - Added `MinorPolities.notify_convoy_delivery()` called automatically when physical BuLog Spares
-      or Missiles convoys arrive at an independent neutral Minor Polity — accumulating/completing
+	`scripts/strategic/logistics_convoys.gd`):
+	- Added `MinorPolities.notify_convoy_delivery()` called automatically when physical BuLog Spares
+	  or Missiles convoys arrive at an independent neutral Minor Polity — accumulating/completing
 	  `"deliver_spares"` and `"deliver_missiles"` Patron Quests (`+35` Influence, `+2%` Approval) and
-      granting a capped goodwill bonus (`+4` Inf up to 60) if no delivery quest is active!
+	  granting a capped goodwill bonus (`+4` Inf up to 60) if no delivery quest is active!
   - **Strategic 4X Pod-Layer / Podnought Architecture** (`scripts/strategic/bures_system.gd`,
-    `scripts/strategic/ship_designer.gd`, `scripts/strategic/bulog_system.gd`,
-    `scripts/strategic/buships_system.gd`, `scripts/strategic/ui/ship_designer_panel.gd`,
-    `scripts/strategic/ui/hit_grid_preview.gd`, `scripts/strategic/ui/ship_dossier_modal.gd`):
-    - Unlocked `Pod-Layer (P)` hull architecture mid-campaign at **BuRes Missiles Level 3**
-      (`External Missile Pod Doctrine`).
-    - Added `Pod-Layer (P)` rules across all 6 frames (`DD(P)`..`SD(P)`): halved internal broadside
-      tubes, dedicated `Pod Roll Rate` (`1–12` pods/cycle) & `Pod Capacity` (`8–140` pods × 10 msl),
+	`scripts/strategic/ship_designer.gd`, `scripts/strategic/bulog_system.gd`,
+	`scripts/strategic/buships_system.gd`, `scripts/strategic/ui/ship_designer_panel.gd`,
+	`scripts/strategic/ui/hit_grid_preview.gd`, `scripts/strategic/ui/ship_dossier_modal.gd`):
+	- Unlocked `Pod-Layer (P)` hull architecture mid-campaign at **BuRes Missiles Level 3**
+	  (`External Missile Pod Doctrine`).
+	- Added `Pod-Layer (P)` rules across all 6 frames (`DD(P)`..`SD(P)`): halved internal broadside
+	  tubes, dedicated `Pod Roll Rate` (`1–12` pods/cycle) & `Pod Capacity` (`8–140` pods × 10 msl),
 	  spine `"pod"` hit-location grid cells (cyan-gold `PO` in HitGridPreview), BuLog external pod
-      magazine accounting, strict conventional→pod-layer refit lock preserved, Ship Designer
-      Architecture toggle & pod steppers, Ship Dossier `Pod-Layer Bay` readout, and late-game AI
-      signature Podnought construction.
+	  magazine accounting, strict conventional→pod-layer refit lock preserved, Ship Designer
+	  Architecture toggle & pod steppers, Ship Dossier `Pod-Layer Bay` readout, and late-game AI
+	  signature Podnought construction.
   - **Tactical Pod-Rolling Animation, Programming UI & Showcase Scenario** (`scripts/combat/pod_ops.gd`,
-    `data/rmn/medusa_sdp_pilot.json`, `data/rmn/roland_ddp_pilot.json`, `scripts/scenarios/scenario_data.gd`,
-    `scripts/damage_resolver.gd`, `scripts/ui/vector_vfx.gd`, `scripts/audio/tactical_audio.gd`,
-    `scripts/ui/ship_card.gd`, `scripts/playtest.gd`):
-    - Built pure `PodOps` module managing hexagonal pod ejection (`0.18s` stagger + cold-gas thruster
-      puffs), fanned drift & target orientation, stealthy un-ignited pods (`25%` enemy sensor range,
-      shootable by enemy PD/lasers inside `12` hexes), simultaneous multi-wave ignition into grouped
-      wave salvos with bright white-gold converging launch streaks, 12s fading spent casings, and 100%
-      GPU-batched `RenderingServer` rendering.
-    - Added `PODS` spinner & `Roll Pods` button in tactical `WEAPONS` (visible ONLY on Pod-Layers,
-      sharing Missile Type / `Activate after` / `Impact after` / `Sync launch`), gold hex timeline
+	`data/rmn/medusa_sdp_pilot.json`, `data/rmn/roland_ddp_pilot.json`, `scripts/scenarios/scenario_data.gd`,
+	`scripts/damage_resolver.gd`, `scripts/ui/vector_vfx.gd`, `scripts/audio/tactical_audio.gd`,
+	`scripts/ui/ship_card.gd`, `scripts/playtest.gd`):
+	- Built pure `PodOps` module managing hexagonal pod ejection (`0.18s` stagger + cold-gas thruster
+	  puffs), fanned drift & target orientation, stealthy un-ignited pods (`25%` enemy sensor range,
+	  shootable by enemy PD/lasers inside `12` hexes), simultaneous multi-wave ignition into grouped
+	  wave salvos with bright white-gold converging launch streaks, 12s fading spent casings, and 100%
+	  GPU-batched `RenderingServer` rendering.
+	- Added `PODS` spinner & `Roll Pods` button in tactical `WEAPONS` (visible ONLY on Pod-Layers,
+	  sharing Missile Type / `Activate after` / `Impact after` / `Sync launch`), gold hex timeline
 	  markers, `"pod"` cell damage reducing `pod_roll_rate`, procedural `"pod_roll"` & `"pod_ignite"`
 	  SFX, cyan `PODS` bar on `ShipCard`, and Quick Tactical scenario **"The Podnought Revolution"**
-      (*HMS Medusa* `SD(P)` ×2 + *HMS Roland* `DD(P)` ×2 vs. Havenite Wall of Battle).
+	  (*HMS Medusa* `SD(P)` ×2 + *HMS Roland* `DD(P)` ×2 vs. Havenite Wall of Battle).
   - **Tests**: added 14 targeted Build 120 regression assertions (`headless_tests.gd` 506/506,
-    `fire_distribution_tests.gd` 15/15, `silent_running_tests.gd` 26/26, `--check-only` 0 errors).
+	`fire_distribution_tests.gd` 15/15, `silent_running_tests.gd` 26/26, `--check-only` 0 errors).
 
 - Build 119 (Tactical 1920x1080 Battle HUD Re-Architecture, Physical BuPers PAX Personnel & Crew
   Transports & Neutral Minor Polities / City-States; 2026-12-09; verified headlessly, not yet run
   visually in Godot):
   - **Track A — Tactical Battle Map 1920×1080 UI Re-Architecture** (`scripts/playtest.gd`,
-    `scripts/ui/ship_card.gd`):
-    - Anchored `cmd_panel` strictly across the viewport width (`offset_left = 8`, `offset_right = -8`)
-      with wrapping `HFlowContainer` rows (`WEAPONS / SENSORS / TURN`, `GROUPS / SHIP / FORMATION`,
-      `Thrust / Maneuver`, `INCOMING`, `REPLAY`) and compact `GROUPS 1..9` chips so zero controls ever
-      clip off the right edge of 1920×1080 even at `145%` text scale.
-    - Rebuilt `WEAPONS OPTIONS` into a compact `<= 700px` **3-Tab Drawer** (`Missile Fire` |
-      `Defenses & Escort` | `Orders & Visuals`), closed by default behind the `Options` button to
-      reclaim vertical battlefield view.
-    - Separated `Retreat to Star Map` cleanly to the right of `timeline_strip` (`EARLY..LATE`), added
-      viewport resize & text-scale clamping via `_layout_tactical_hud()`, and capped `ShipCard`
-      `pd_grid.columns` at `16` with dynamic height shifting so 32-PD capital ships render in 2 crisp
-      rows inside the `340px` card border.
+	`scripts/ui/ship_card.gd`):
+	- Anchored `cmd_panel` strictly across the viewport width (`offset_left = 8`, `offset_right = -8`)
+	  with wrapping `HFlowContainer` rows (`WEAPONS / SENSORS / TURN`, `GROUPS / SHIP / FORMATION`,
+	  `Thrust / Maneuver`, `INCOMING`, `REPLAY`) and compact `GROUPS 1..9` chips so zero controls ever
+	  clip off the right edge of 1920×1080 even at `145%` text scale.
+	- Rebuilt `WEAPONS OPTIONS` into a compact `<= 700px` **3-Tab Drawer** (`Missile Fire` |
+	  `Defenses & Escort` | `Orders & Visuals`), closed by default behind the `Options` button to
+	  reclaim vertical battlefield view.
+	- Separated `Retreat to Star Map` cleanly to the right of `timeline_strip` (`EARLY..LATE`), added
+	  viewport resize & text-scale clamping via `_layout_tactical_hud()`, and capped `ShipCard`
+	  `pd_grid.columns` at `16` with dynamic height shifting so 32-PD capital ships render in 2 crisp
+	  rows inside the `340px` card border.
   - **Track B — Physical BuPers Officer & Crew Transports (`PAX` Shuttles)** (`scripts/strategic/bupers_system.gd`,
-    `scripts/strategic/logistics_convoys.gd`, `scripts/strategic/ui/bupers_panel.gd`,
-    `scripts/strategic/ui/ship_dossier_modal.gd`, `scripts/strategic/strategic_map_ui.gd`):
-    - Tracked `location_sys_id` on reserve officers: same-system assignments remain instant, while
-      cross-system officer assignments and forward non-yard crew replenishments dispatch a fast
-      physical **Pegasus Personnel Transport (`PAX`)** (`1.5d` embarkation, `1.15x` courier speed).
-    - Displayed cyan diamond `PAX` shuttles on the Star Map, `@ System` location badges & `Assign (PAX)`
-      buttons in BuPers, and live `PAX EN ROUTE (ETA X.Xd)` banners in BuPers & Ship Dossier.
-    - `PAX` shuttles track moving fleets, return officers safely to reserve if cancelled or if the
-      target ship is lost, and trigger commandable escape ambushes if intercepted by raiders (with
-      WIA/casualty handling if the shuttle is destroyed).
+	`scripts/strategic/logistics_convoys.gd`, `scripts/strategic/ui/bupers_panel.gd`,
+	`scripts/strategic/ui/ship_dossier_modal.gd`, `scripts/strategic/strategic_map_ui.gd`):
+	- Tracked `location_sys_id` on reserve officers: same-system assignments remain instant, while
+	  cross-system officer assignments and forward non-yard crew replenishments dispatch a fast
+	  physical **Pegasus Personnel Transport (`PAX`)** (`1.5d` embarkation, `1.15x` courier speed).
+	- Displayed cyan diamond `PAX` shuttles on the Star Map, `@ System` location badges & `Assign (PAX)`
+	  buttons in BuPers, and live `PAX EN ROUTE (ETA X.Xd)` banners in BuPers & Ship Dossier.
+	- `PAX` shuttles track moving fleets, return officers safely to reserve if cancelled or if the
+	  target ship is lost, and trigger commandable escape ambushes if intercepted by raiders (with
+	  WIA/casualty handling if the shuttle is destroyed).
   - **Track C — Neutral Minor Polities / City-States** (`scripts/strategic/minor_polities.gd`,
-    wired into `strategic_state.gd`, `conquest_system.gd`, `bulog_system.gd`, `bures_system.gd`,
-    `bupers_system.gd`, `oni_system.gd`, `playtest.gd`, `diplomacy_panel.gd`, `strategic_map_ui.gd`):
-    - Implemented all 6 Honorverse minor polities (**Grayson**, **Erewhon**, **Zanzibar**, **Alizon**,
-      **Trevor's Star**, **Torch**) with `0..100` Influence tracks, Friendly (`50+`) & Ally (`100`
+	wired into `strategic_state.gd`, `conquest_system.gd`, `bulog_system.gd`, `bures_system.gd`,
+	`bupers_system.gd`, `oni_system.gd`, `playtest.gd`, `diplomacy_panel.gd`, `strategic_map_ui.gd`):
+	- Implemented all 6 Honorverse minor polities (**Grayson**, **Erewhon**, **Zanzibar**, **Alizon**,
+	  **Trevor's Star**, **Torch**) with `0..100` Influence tracks, Friendly (`50+`) & Ally (`100`
       highest patron) tiers, rotating **Patron Quests** (Deliver Spares/Missiles, Patrol Orbit, Clear
       Pirates, ONI Op), Diplomatic Envoys (`80 Cr`, `12d`, `+14` Inf), Material Aid (`150 Cr` or `50 Spr`,
       `14d`, `+22` Inf), and rival AI courting competition.
     - Wired all 6 unique Honorverse Ally Boons: Grayson (`+15%` tactical hull/sidewalls, `+20%`
       Def/Msl R&D, annual free veteran officer), Erewhon (`+18%` econ credits + `150 Cr/yr`), Zanzibar
       (`+25%` Spares & `+15%` convoy speed), Alizon (`+20%` ONI op success & `+20%` Sensors R&D),
-      Trevor's Star (`+35` Academy grads/yr & `+15%` crew power), and Torch (`+25%` Stealth/EW output &
-      `+20%` marine boarding strength), plus free docking/rearming at allied ports.
-    - Added **Subjugation War & Conquest** (`-8%` Gov Approval, `-20` major empire relations, spawns
-      the polity's Home Guard Squadron, opens `ConquestSystem` orbital siege, and permanently forfeits
+	  Trevor's Star (`+35` Academy grads/yr & `+15%` crew power), and Torch (`+25%` Stealth/EW output &
+	  `+20%` marine boarding strength), plus free docking/rearming at allied ports.
+	- Added **Subjugation War & Conquest** (`-8%` Gov Approval, `-20` major empire relations, spawns
+	  the polity's Home Guard Squadron, opens `ConquestSystem` orbital siege, and permanently forfeits
       the voluntary Patron Boon upon conquest).
 	- Added dedicated **"Minor Polities (City-States)"** sub-tab in Diplomacy Bureau + Ally Halos &
       Inspector courting/quest actions on the Star Map.
@@ -659,50 +671,50 @@ Working with the owner
     Marines`, `Demand Surrender`, `Active Ping / Illuminate`, and `Clear Standing Orders`.
   - **Captured Prize Ships Join 4X Strategic Fleets** (`scripts/strategic/strategic_state.gd`,
     `scripts/playtest.gd`): enemy warships captured by Marines during a strategic battle transfer
-    into the player's victorious fleet as real `[Prize]` warships (keeping true `class_id`, damage,
-    remaining ordnance, and receiving BuPers prize crew staffing + `+3.5%` Gov Approval).
+	into the player's victorious fleet as real `[Prize]` warships (keeping true `class_id`, damage,
+	remaining ordnance, and receiving BuPers prize crew staffing + `+3.5%` Gov Approval).
   - **5 Individual Empire Missile Stockpiles & BuLog Specialty Production**
-    (`scripts/combat/missile_types.gd`, `scripts/strategic/bulog_system.gd`,
-    `scripts/strategic/ui/bulog_panel.gd`, `scripts/strategic/strategic_map_ui.gd`): empires track
-    separate inventories for `Standard`, `Extended-Range (EXT)`, `Stealth (STL)`, `EW / Jammer`, and
-    `Intel Probe`. Every owned star system has a selectable **Ordnance Line** manufacturing specialty
-    rounds at slower realistic rates (`EXT 0.55x`, `STL 0.40x`, `EW 0.45x`, `PRB 0.60x`).
+	(`scripts/combat/missile_types.gd`, `scripts/strategic/bulog_system.gd`,
+	`scripts/strategic/ui/bulog_panel.gd`, `scripts/strategic/strategic_map_ui.gd`): empires track
+	separate inventories for `Standard`, `Extended-Range (EXT)`, `Stealth (STL)`, `EW / Jammer`, and
+	`Intel Probe`. Every owned star system has a selectable **Ordnance Line** manufacturing specialty
+	rounds at slower realistic rates (`EXT 0.55x`, `STL 0.40x`, `EW 0.45x`, `PRB 0.60x`).
   - **Custom Per-Missile-Type Convoys & Finite Per-Ship Loadouts**
-    (`scripts/strategic/logistics_convoys.gd`, `scripts/strategic/ui/ship_dossier_modal.gd`,
-    `scripts/playtest.gd`, `scripts/combat/enemy_fire_ops.gd`): BuLog Military Convoys now offer a
-    **Custom Specialty Ordnance Manifest** (exact `Std / EXT / STL / EW / PRB` quantities up to 400);
-    warships carry finite per-type magazines (default ~75% Standard / ~25% specialty, customizable
-    up to 100% Stealth in Ship Status Dossier when orbiting a friendly system, enforced & shown live
-    in the tactical missile dropdown for both player and AI).
+	(`scripts/strategic/logistics_convoys.gd`, `scripts/strategic/ui/ship_dossier_modal.gd`,
+	`scripts/playtest.gd`, `scripts/combat/enemy_fire_ops.gd`): BuLog Military Convoys now offer a
+	**Custom Specialty Ordnance Manifest** (exact `Std / EXT / STL / EW / PRB` quantities up to 400);
+	warships carry finite per-type magazines (default ~75% Standard / ~25% specialty, customizable
+	up to 100% Stealth in Ship Status Dossier when orbiting a friendly system, enforced & shown live
+	in the tactical missile dropdown for both player and AI).
   - Upgraded `StrategicState` saves to `version: 6` with seamless `v1-v5 -> v6` migration.
   - Headless verification: `headless_tests.gd` 434/434 (+13 new Build 115 checks),
-    `fire_distribution_tests.gd` 15/15, `silent_running_tests.gd` 26/26, `playtest.gd --check-only`
-    0 errors.
+	`fire_distribution_tests.gd` 15/15, `silent_running_tests.gd` 26/26, `playtest.gd --check-only`
+	0 errors.
 
 - Build 114 (Slice 5 Timing Realism & ONI Dossier Notification Cue; 2026-12-09; verified headlessly,
   not yet run visually in Godot):
   - **Timed Government Petitions** (`scripts/strategic/politics_system.gd`,
-    `scripts/strategic/ui/diplomacy_panel.gd`): Admiralty petitions now enter legislative
-    deliberation scaled by the size of the ask (`Naval Triumph` 14d, `Maritime Trade Protection Act`
-    25d, `Emergency War Bonds` 35d, `Wartime Accelerated Naval Academy` 45d) with live countdowns
-    and automatic refund/shelving if denied or if peace arrives mid-debate.
+	`scripts/strategic/ui/diplomacy_panel.gd`): Admiralty petitions now enter legislative
+	deliberation scaled by the size of the ask (`Naval Triumph` 14d, `Maritime Trade Protection Act`
+	25d, `Emergency War Bonds` 35d, `Wartime Accelerated Naval Academy` 45d) with live countdowns
+	and automatic refund/shelving if denied or if peace arrives mid-debate.
   - **Timed Diplomatic Envoys** (`scripts/strategic/diplomacy_system.gd`,
-    `scripts/strategic/ui/diplomacy_panel.gd`): Sending entreaties to rival empires dispatches
-    envoys taking realistic transit & negotiation time scaled by treaty weight (`Border Ultimatum`
-    10d, `Non-Aggression Pact` 18d, `Trade Pact` 28d, `Peace Summit` 35d), persisted in
+	`scripts/strategic/ui/diplomacy_panel.gd`): Sending entreaties to rival empires dispatches
+	envoys taking realistic transit & negotiation time scaled by treaty weight (`Border Ultimatum`
+	10d, `Non-Aggression Pact` 18d, `Trade Pact` 28d, `Peace Summit` 35d), persisted in
 	`pending_diplomacy` with live "ENVOY IN TALKS" countdown badges.
   - **Timed ONI Covert Execution** (`scripts/strategic/oni_system.gd`,
-    `scripts/strategic/ui/oni_panel.gd`): Launching a staged covert op begins an infiltration timer
-    scaled by complexity (`Syndicate Sweep` 15d, `Industrial R&D Espionage` 25d, `Munitions Depot
-    Sabotage` 32d, `Spares & Yard Sabotage` 38d) with live infiltration progress before results land.
+	`scripts/strategic/ui/oni_panel.gd`): Launching a staged covert op begins an infiltration timer
+	scaled by complexity (`Syndicate Sweep` 15d, `Industrial R&D Espionage` 25d, `Munitions Depot
+	Sabotage` 32d, `Spares & Yard Sabotage` 38d) with live infiltration progress before results land.
   - **Clickable ONI Dossiers Visual Cue** (`scripts/strategic/strategic_map_ui.gd`,
-    `scripts/strategic/ui/bureau_drawer.gd`): When fresh Monthly ONI Intelligence Dossiers are
-    published, a pulsing purple **`NEW ONI INTEL DOSSIERS READY — Click to Review`** banner appears
-    below the top bar; clicking jumps straight to `ONI · Intel -> Monthly Intel Dossiers` and clears
-    the unread flag.
+	`scripts/strategic/ui/bureau_drawer.gd`): When fresh Monthly ONI Intelligence Dossiers are
+	published, a pulsing purple **`NEW ONI INTEL DOSSIERS READY — Click to Review`** banner appears
+	below the top bar; clicking jumps straight to `ONI · Intel -> Monthly Intel Dossiers` and clears
+	the unread flag.
   - Headless verification: `headless_tests.gd` 421/421 (+9 new Build 114 checks),
-    `fire_distribution_tests.gd` 15/15, `silent_running_tests.gd` 26/26, `playtest.gd --check-only`
-    0 errors.
+	`fire_distribution_tests.gd` 15/15, `silent_running_tests.gd` 26/26, `playtest.gd --check-only`
+	0 errors.
 
 - Build 113 (Strategic 4X Slice 5: Inter-Empire Diplomacy, Internal Politics & Admiralty Petitions,
   and Office of Naval Intelligence [ONI] with Monthly/Pre-Battle Dossiers, Funded Covert Ops &
@@ -713,43 +725,43 @@ Working with the owner
   `scripts/strategic/civilian_traffic.gd`, `scripts/strategic/logistics_convoys.gd`,
   `scripts/strategic/strategic_state.gd`):
   - **Inter-Empire Diplomacy** (`DiplomacySystem`): full bilateral relations (`-100..+100`),
-    treaties (`Peace`, `Trade Pact` [+12% monthly trade Cr], `Non-Aggression`, `Truce` [180d],
-    `War`), offensive War Declarations strictly gated below **35% Gov Approval** (defensive wars
-    always allowed), Threats/Demands, and **Active & Reactive AI Diplomacy** (AI sends Peace
-    Offers, Trade Pacts, Border Demands, and War Declarations into `diplomatic_inbox`).
+	treaties (`Peace`, `Trade Pact` [+12% monthly trade Cr], `Non-Aggression`, `Truce` [180d],
+	`War`), offensive War Declarations strictly gated below **35% Gov Approval** (defensive wars
+	always allowed), Threats/Demands, and **Active & Reactive AI Diplomacy** (AI sends Peace
+	Offers, Trade Pacts, Border Demands, and War Declarations into `diplomatic_inbox`).
   - **Internal Politics & Admiralty-to-Government Petitions** (`PoliticsSystem` + `BuPersSystem`):
-    the Fleet petitions its Government (*Parliament & Prime Minister*, *Committee of Public Safety*,
-    *Imperial Chancellery*, *Confederacy Diet*) for **Wartime Accelerated Naval Academy** (6-month
-    mid-year graduations while at war at `-18` starting crew/officer quality, auto-reverts on
-    peace), **Emergency War Bonds**, **Maritime Trade Protection Act** (+20% trade for 12 mo), and
-    **Fleet Morale & Public Address**. Government approves or denies based on Approval + Urgency!
+	the Fleet petitions its Government (*Parliament & Prime Minister*, *Committee of Public Safety*,
+	*Imperial Chancellery*, *Confederacy Diet*) for **Wartime Accelerated Naval Academy** (6-month
+	mid-year graduations while at war at `-18` starting crew/officer quality, auto-reverts on
+	peace), **Emergency War Bonds**, **Maritime Trade Protection Act** (+20% trade for 12 mo), and
+	**Fleet Morale & Public Address**. Government approves or denies based on Approval + Urgency!
   - **Office of Naval Intelligence — ONI** (`OniSystem`):
-    - **Monthly Intelligence Dossiers** on rival empires with fog-of-war error band tightened by
-      **BuRes Sensors** (`+/-28%` at Lv 0 down to `+/-6%` at Lv 5), plus **Pre-Battle ONI Dossiers**
-      embedded directly in the Encounter Modal.
-    - **High-Stakes Funded Covert Operations** (`Standard` 120 Cr / `Heavy` 240 Cr / `Black-Budget`
-      380 Cr) covering **Munitions Depot Sabotage**, **Spares & Yard Sabotage**, **Industrial R&D
-      Espionage**, and **Deep-Space Syndicate Sweeps**.
-    - **Optional Timed Naval Prep Quests** (`55d` deadline) issued whenever an ONI op is staged
-      (*Trojan Horse Capture* of enemy merchant/convoy, *5-day Electronic Recon Loiter*, or
-      *Informant Courier Drop*) massively boosting success (`+24..28%`) & slashing blown-cover risk;
-      blown cover drops relations (`-25`) and triggers **enemy counter-intel depot retaliation**.
+	- **Monthly Intelligence Dossiers** on rival empires with fog-of-war error band tightened by
+	  **BuRes Sensors** (`+/-28%` at Lv 0 down to `+/-6%` at Lv 5), plus **Pre-Battle ONI Dossiers**
+	  embedded directly in the Encounter Modal.
+	- **High-Stakes Funded Covert Operations** (`Standard` 120 Cr / `Heavy` 240 Cr / `Black-Budget`
+	  380 Cr) covering **Munitions Depot Sabotage**, **Spares & Yard Sabotage**, **Industrial R&D
+	  Espionage**, and **Deep-Space Syndicate Sweeps**.
+	- **Optional Timed Naval Prep Quests** (`55d` deadline) issued whenever an ONI op is staged
+	  (*Trojan Horse Capture* of enemy merchant/convoy, *5-day Electronic Recon Loiter*, or
+	  *Informant Courier Drop*) massively boosting success (`+24..28%`) & slashing blown-cover risk;
+	  blown cover drops relations (`-25`) and triggers **enemy counter-intel depot retaliation**.
   - Upgraded `StrategicState` saves to `version: 5` with seamless `v1-v4 -> v5` migration.
   UI Integration (`scripts/strategic/ui/diplomacy_panel.gd` [NEW],
   `scripts/strategic/ui/oni_panel.gd` [NEW], `scripts/strategic/ui/bureau_drawer.gd`,
   `scripts/strategic/ui/strategic_icons.gd`, `scripts/strategic/strategic_map_ui.gd`,
   `scripts/playtest.gd` [+0 lines, `BUILD_LABEL := "113"`]):
   - Added `Diplo · Politics` and `ONI · Intel` tabs to `BureauDrawer` (7 tabs total) and wired top-bar
-    **Diplo** & **ONI** buttons with live incoming-proposal / quest-ready alert badges.
+	**Diplo** & **ONI** buttons with live incoming-proposal / quest-ready alert badges.
   - Star Map renders pulsing **`ONI QUEST`** target reticles on active quest stars and embeds the
-    **Pre-Battle ONI Brief** into the Encounter Modal.
+	**Pre-Battle ONI Brief** into the Encounter Modal.
   - Tactical UI Crash Fix (`scripts/ui/ship_card.gd`, `scripts/ui/salvo_card.gd`): guarded child
-    `queue_redraw()` loops with `if child is CanvasItem:` so hovering tooltips during live combat
-    (when Godot 4.7 temporarily attaches an internal `PopupPanel` child window) never crashes with
-    `Nonexistent function 'queue_redraw' in base 'PopupPanel'`.
+	`queue_redraw()` loops with `if child is CanvasItem:` so hovering tooltips during live combat
+	(when Godot 4.7 temporarily attaches an internal `PopupPanel` child window) never crashes with
+	`Nonexistent function 'queue_redraw' in base 'PopupPanel'`.
   - Headless verification: `headless_tests.gd` 412/412 (+21 new Build 113 checks),
-    `fire_distribution_tests.gd` 15/15, `silent_running_tests.gd` 26/26, `playtest.gd --check-only`
-    0 errors.
+	`fire_distribution_tests.gd` 15/15, `silent_running_tests.gd` 26/26, `playtest.gd --check-only`
+	0 errors.
 
 - Build 112 (Strategic 4X Slice 4: Living Galaxy — Autonomous Civilian Traders & Prospectors,
   Physical Military Logistics Convoys, Targeted Depot Raiding, Claim Space Stations & Hidden
@@ -758,41 +770,41 @@ Working with the owner
   `scripts/strategic/logistics_convoys.gd` [NEW], `scripts/strategic/frontier_ops.gd` [NEW],
   `scripts/strategic/bulog_system.gd`, `scripts/strategic/strategic_state.gd`):
   - **Autonomous Civilian Traders & Frontier Prospectors** (`CivilianTraffic`): 7 autonomous
-    *Starhauler*/*Pegasus* merchants traverse hyper-lanes & Wormhole Junction earning bonus trade Cr
-    (raidable by pirates/hostiles if unguarded), while 3 Frontier Prospectors survey unclaimed
-    frontier systems to discover permanent Spares/Econ veins or unmask hidden Pirate Bases.
+	*Starhauler*/*Pegasus* merchants traverse hyper-lanes & Wormhole Junction earning bonus trade Cr
+	(raidable by pirates/hostiles if unguarded), while 3 Frontier Prospectors survey unclaimed
+	frontier systems to discover permanent Spares/Econ veins or unmask hidden Pirate Bases.
   - **Physical Military Logistics Convoys** (`LogisticsConvoys`): BuLog now dispatches physical
-    *Starhauler*/*Pegasus*/*Daedalus* supply convoys (Missiles, Spares, Personnel, or Mixed
-    Resupply) to forward fleets or depots with optional lockstep **Escort Fleets** and
-    **Auto-Repeat**. AI empires also run supply convoys; intercepting a convoy triggers a real
-    `convoy_ambush` **Command Battle (Tactical) vs. Auto-Resolve** encounter with 60% cargo loot!
+	*Starhauler*/*Pegasus*/*Daedalus* supply convoys (Missiles, Spares, Personnel, or Mixed
+	Resupply) to forward fleets or depots with optional lockstep **Escort Fleets** and
+	**Auto-Repeat**. AI empires also run supply convoys; intercepting a convoy triggers a real
+	`convoy_ambush` **Command Battle (Tactical) vs. Auto-Resolve** encounter with 60% cargo loot!
   - **Targeted Enemy Depot Raiding** (`FrontierOps` + `BuLogSystem`): fleets controlling orbit over
-    an undefended hostile system can raid **Munitions** (`-180..320` enemy missiles, `-50%` local
-    missile output for 4 mo) or **Spares** (`-45..85` enemy spares, `-50%` local spares & `-35%`
-    local shipyard speed for 4 mo), with 30-day cooldown and reciprocal AI border raids.
+	an undefended hostile system can raid **Munitions** (`-180..320` enemy missiles, `-50%` local
+	missile output for 4 mo) or **Spares** (`-45..85` enemy spares, `-50%` local spares & `-35%`
+	local shipyard speed for 4 mo), with 30-day cooldown and reciprocal AI border raids.
   - **Claim Space Stations & Hidden Pirate Bases** (`FrontierOps`): claiming an unclaimed frontier
-    system costs `950 Cr + 220 Spares + 180 days` with a friendly guard fleet on station (pauses if
-    unguarded, flips ownership + adds station & `+4%` Approval on completion). Hidden Pirate Bases
-    periodically spawn Corsair packs until scouted and assaulted (`pirate_base` encounter featuring
-    the armed **`Schronienie`** Pirate Transfer Station + Corsair escorts), yielding `+350 Cr`,
-    `+90 Spares`, `+250 Missiles`, `+6%` Approval, and clearing the system to claim.
+	system costs `950 Cr + 220 Spares + 180 days` with a friendly guard fleet on station (pauses if
+	unguarded, flips ownership + adds station & `+4%` Approval on completion). Hidden Pirate Bases
+	periodically spawn Corsair packs until scouted and assaulted (`pirate_base` encounter featuring
+	the armed **`Schronienie`** Pirate Transfer Station + Corsair escorts), yielding `+350 Cr`,
+	`+90 Spares`, `+250 Missiles`, `+6%` Approval, and clearing the system to claim.
   - Upgraded `StrategicState` saves to `version: 4` with seamless `v1/v2/v3 -> v4` migration.
   UI & Tactical Integration (`scripts/strategic/strategic_map_ui.gd`,
   `scripts/strategic/ui/bulog_panel.gd`, `scripts/playtest.gd`):
   - Star Map renders amber Civilian Traders, teal Frontier Prospectors (with survey pulses),
-    faction Military Convoys with dotted routes, Claim Station progress arcs, pulsing Pirate Base
-    markers, contextual System Inspector action buttons, and tailored Convoy Ambush / Pirate Base
-    Encounter modals.
+	faction Military Convoys with dotted routes, Claim Station progress arcs, pulsing Pirate Base
+	markers, contextual System Inspector action buttons, and tailored Convoy Ambush / Pirate Base
+	Encounter modals.
   - **BuLog** adds a `World Production & Depots` | `Military Supply Convoys` toggle with full
-    Convoy Dispatch form, Active Convoys list, Recall (80% refund), Raid Damage badges, and
-    Civilian Traffic summary.
+	Convoy Dispatch form, Active Convoys list, Recall (80% refund), Raid Damage badges, and
+	Civilian Traffic summary.
   - `playtest.gd` (+20 lines): spawns real *Starhauler*/*Pegasus*/*Daedalus* convoy freighters and
-    armed *Schronienie* Pirate Base stations in tactical strategic battles, and fixed
-    `_resolve_fleet_list()` so Build 111 `custom:` player designs also spawn cleanly in tactical
-    strategic engagements.
+	armed *Schronienie* Pirate Base stations in tactical strategic battles, and fixed
+	`_resolve_fleet_list()` so Build 111 `custom:` player designs also spawn cleanly in tactical
+	strategic engagements.
   - Headless verification: `headless_tests.gd` 391/391 (+21 new Slice 4 checks),
-    `fire_distribution_tests.gd` 15/15, `silent_running_tests.gd` 26/26, `playtest.gd --check-only`
-    0 errors.
+	`fire_distribution_tests.gd` 15/15, `silent_running_tests.gd` 26/26, `playtest.gd --check-only`
+	0 errors.
 
 - Build 111 (Strategic 4X Slice 3: Modular Ship Designer, Drydock Refits, Ship Status Dossier,
   Movable Star Map Panels & Directional Multi-Vector Deployment; 2026-12-09; verified headlessly,
@@ -802,34 +814,34 @@ Working with the owner
   [NEW], `scripts/strategic/buships_system.gd`, `scripts/strategic/ui/buships_panel.gd`,
   `scripts/strategic/strategic_state.gd`, `scripts/playtest.gd`):
   - Added pure `ShipDesigner` engine covering 6 hull frames (`DD`, `CL`, `CA`, `BC`, `BB`, `SD`),
-    cloning historical Ship Book classes, modular slot/counter budgets (broadside & chase
-    missiles/lasers/grasers, salvo depth, CM storage, PD, CM launchers, ECM, decoys, sidewalls,
-    core armor, impeller drive tier), BuRes tech perks, and procedural **11x19 SITS hit-location
-    grid** generation (`HitLocationGrid.is_valid()` & `supports_depth()` verified on all 6 frames).
+	cloning historical Ship Book classes, modular slot/counter budgets (broadside & chase
+	missiles/lasers/grasers, salvo depth, CM storage, PD, CM launchers, ECM, decoys, sidewalls,
+	core armor, impeller drive tier), BuRes tech perks, and procedural **11x19 SITS hit-location
+	grid** generation (`HitLocationGrid.is_valid()` & `supports_depth()` verified on all 6 frames).
   - Embedded `ShipDesignerPanel` inside **BuShips** (`Shipyards & Drydock` | `Modular Ship Designer`
-    toggle) with live specs and a color-coded `HitGridPreview`. Saved per-campaign custom designs
-    appear immediately in the shipyard catalog and fight in tactical battles with full SITS book
-    damage physics (`custom:<id>` inline pilot JSON loader in `playtest.gd`, zero external CSVs).
+	toggle) with live specs and a color-coded `HitGridPreview`. Saved per-campaign custom designs
+	appear immediately in the shipyard catalog and fight in tactical battles with full SITS book
+	damage physics (`custom:<id>` inline pilot JSON loader in `playtest.gd`, zero external CSVs).
   - Added **Drydock Refits** (`BuShipsSystem.queue_refit()` / `cancel_refit()`): warships orbiting
-    a friendly shipyard can refit to compatible custom designs of the **same hull frame &
-    architecture** (35% Cr/Spares, 30% build time), preserving ship name, veteran crew, and BuPers
-    officers while strictly blocking conventional -> future `pod_layer` refits.
+	a friendly shipyard can refit to compatible custom designs of the **same hull frame &
+	architecture** (35% Cr/Spares, 30% build time), preserving ship name, veteran crew, and BuPers
+	officers while strictly blocking conventional -> future `pod_layer` refits.
   - Upgraded `StrategicState` saves to `version: 3` persisting `custom_designs` & `refit_queue`
-    with automatic migration of Build 108-110 saves.
+	with automatic migration of Build 108-110 saves.
   Detailed Ship Status Dossier & Movable Star Map Panels (`scripts/strategic/ui/ship_dossier_modal.gd`
   [NEW], `scripts/ui/floating_panel.gd`, `scripts/strategic/strategic_map_ui.gd`,
   `scripts/strategic/ui/bureau_drawer.gd`):
   - Added `ShipDossierModal` (accessible by clicking any ship in the Star Map Inspector or BuShips
-    Drydock) showing hull/missile/CM/crew bars, armament & defense profile, 11x19 hit-location
-    mini-grid, full Bridge Wardroom & traits, one-click `Manage Wardroom (BuPers)`, and inline
-    `Queue Drydock Refit` controls.
+	Drydock) showing hull/missile/CM/crew bars, armament & defense profile, 11x19 hit-location
+	mini-grid, full Bridge Wardroom & traits, one-click `Manage Wardroom (BuPers)`, and inline
+	`Queue Drydock Refit` controls.
   - Wrapped Star Map **Active Fleets**, **System/Fleet Inspector**, and **Admiralty Dispatches**
-    in drag-and-drop, resizable, minimizable, auto-saved `FloatingPanel` windows.
+	in drag-and-drop, resizable, minimizable, auto-saved `FloatingPanel` windows.
   Directional Multi-Vector Tactical Deployment (`scripts/strategic/fleet_sync.gd`,
   `scripts/strategic/strategic_state.gd`, `scripts/playtest.gd`):
   - Fleets record `last_from_sys` on arrival; when 2+ coordinated fleets join a battle from
-    different star systems, `FleetSync.compute_directional_zones()` generates distinct inward-facing
-    tactical deployment zones along each fleet's true galaxy approach vector.
+	different star systems, `FleetSync.compute_directional_zones()` generates distinct inward-facing
+	tactical deployment zones along each fleet's true galaxy approach vector.
   Headless tests (`scripts/tests/headless_tests.gd`): added `_test_build_111_ship_designer_and_polish()`
   (370 passed, 0 failed; `fire_distribution_tests.gd` 15/15; `silent_running_tests.gd` 26/26).
   Files: scripts/strategic/ship_designer.gd (NEW), scripts/strategic/ui/hit_grid_preview.gd (NEW),
@@ -867,7 +879,7 @@ Working with the owner
     — also fixing a subtle reference-aliasing bug when clearing `pending_encounter`) and
     `playtest.gd` (`_start_strategic_battle`) so ALL friendly (and hostile) fleets in the system
     fight together in one combined tactical battle (up to 12 ships per side) and return exact
-    post-battle damage, ammo, losses, and officer casualties to each ship's parent fleet.
+	post-battle damage, ammo, losses, and officer casualties to each ship's parent fleet.
   Headless tests (`scripts/tests/headless_tests.gd`): added `_test_build_110_settings_and_fleet_sync()`
   (355 passed, 0 failed; `fire_distribution_tests.gd` 15/15; `silent_running_tests.gd` 26/26).
   Files: scripts/ui/game_settings.gd (NEW), scripts/ui/settings_overlay.gd (NEW),
@@ -882,49 +894,49 @@ Working with the owner
   Project Standards & Bug Fixes (AGENTS.md [NEW], scripts/scenarios/scenario_data.gd,
   scripts/playtest.gd, scripts/tests/headless_tests.gd):
   - Added lean root `AGENTS.md` (4.3 KB) capturing Godot 4.7 strict typing rules, tab/LF
-    hygiene, file boundaries, single-owner concurrency rules, and headless test commands.
+	hygiene, file boundaries, single-owner concurrency rules, and headless test commands.
   - Fixed tactical-to-strategic battle completion: added a centered **After-Action Battle
-    Report** modal brought to the top of the UI hierarchy when any strategic battle ends
-    (showing Victory/Defeat/Withdrawn, friendly & enemy ship fates, and wiped-out enemy fleet
-    status) with **`Apply Results & Return to Strategic Map`** and **`Stay & Review Replay`**
-    (keeping a guaranteed-on-top Return banner visible), plus canonical `ScenarioData` zone/
-    terrain wiring so star-system asteroids, nebulae, stations, and wormhole junctions appear
-    in strategic battles.
+	Report** modal brought to the top of the UI hierarchy when any strategic battle ends
+	(showing Victory/Defeat/Withdrawn, friendly & enemy ship fates, and wiped-out enemy fleet
+	status) with **`Apply Results & Return to Strategic Map`** and **`Stay & Review Replay`**
+	(keeping a guaranteed-on-top Return banner visible), plus canonical `ScenarioData` zone/
+	terrain wiring so star-system asteroids, nebulae, stations, and wormhole junctions appear
+	in strategic battles.
   - Fixed `ScenarioData.clamp_to_nearest_zone()` upper-edge boundary bug (`rect.end - 0.01`)
-    and reconciled 13 pre-Build-93 legacy test assertions so all 3 test suites hit **0 failures**.
+	and reconciled 13 pre-Build-93 legacy test assertions so all 3 test suites hit **0 failures**.
   Pure Strategic Bureau Simulation Modules (`scripts/strategic/`):
   - **BuPers** (`bupers_system.gd` [NEW]): Empire Crew Pool, Naval Academy tiers (`Austerity` /
-    `Standard` / `Expanded`), recruitable officers (`CO`, `TAC`, `EWO`, `ATO`, `HELM`, `ENG`),
-    galaxy-wide unique Rare/Legendary COs from `OfficerTraits` (with perks, drawbacks, and
-    entourages), ship wardroom assignments, crew replenishment & drills, WIA recovery, and
-    live officer/casualty sync across the tactical battle bridge.
+	`Standard` / `Expanded`), recruitable officers (`CO`, `TAC`, `EWO`, `ATO`, `HELM`, `ENG`),
+	galaxy-wide unique Rare/Legendary COs from `OfficerTraits` (with perks, drawbacks, and
+	entourages), ship wardroom assignments, crew replenishment & drills, WIA recovery, and
+	live officer/casualty sync across the tactical battle bridge.
   - **BuShips** (`buships_system.gd` [NEW]): 24-class construction catalog from `data/ships.tsv`
-    & `data/class_mass.tsv`, Tier 1/Tier 2 shipyards, **Expand Slipways (+1 concurrent berth,
-    up to 6 per yard)**, **Upgrade to Capital Yard (Tier 1 -> Tier 2)**, parallel slipway
-    build queues (queue, reorder, cancel/refund), commissioning into fleets, smooth daily
-    drydock repairs with 2x priority toggles, and AI replacement builds.
+	& `data/class_mass.tsv`, Tier 1/Tier 2 shipyards, **Expand Slipways (+1 concurrent berth,
+	up to 6 per yard)**, **Upgrade to Capital Yard (Tier 1 -> Tier 2)**, parallel slipway
+	build queues (queue, reorder, cancel/refund), commissioning into fleets, smooth daily
+	drydock repairs with 2x priority toggles, and AI replacement builds.
   - **BuLog** (`bulog_system.gd` [NEW]): Per-system production focuses (`Balanced`, `Munitions`,
-    `Spares & Refit`, `Commerce`, `Hull Foundry`), upgradable Naval Depots (Tiers 1-3),
-    emergency market procurement, and instant fleet rearming at friendly systems.
+	`Spares & Refit`, `Commerce`, `Hull Foundry`), upgradable Naval Depots (Tiers 1-3),
+	emergency market procurement, and instant fleet rearming at friendly systems.
   - **BuRes** (`bures_system.gd` [NEW]): Undirected 6-field R&D % sliders (`Propulsion`,
-    `Missiles`, `Energy`, `Defenses`, `Sensors`, `Logistics`) with lock-aware auto-normalization
-    to 100%, qualitative breakthrough momentum bands, 30 named Honorverse breakthroughs, passive
-    Sensors pirate-base sweeps, and both Star Map & tactical in-battle research modifiers.
+	`Missiles`, `Energy`, `Defenses`, `Sensors`, `Logistics`) with lock-aware auto-normalization
+	to 100%, qualitative breakthrough momentum bands, 30 named Honorverse breakthroughs, passive
+	Sensors pirate-base sweeps, and both Star Map & tactical in-battle research modifiers.
   - **Annual Government Budget & Upkeep Ledger** (`budget_ledger.gd` [NEW]): Itemized annual
-    statement & live cashflow forecast (Approval-scaled appropriation, monthly trade, fleet
-    hull upkeep by squadron, BuPers payroll/academy, shipyard & depot maintenance, R&D spend),
-    deficit shortfall penalties, and 20-year history archive.
+	statement & live cashflow forecast (Approval-scaled appropriation, monthly trade, fleet
+	hull upkeep by squadron, BuPers payroll/academy, shipyard & depot maintenance, R&D spend),
+	deficit shortfall penalties, and 20-year history archive.
   - Upgraded `StrategicState` saves to `version: 2` with bounds validation and automatic
-    `v1 -> v2` migration for Build 108 campaigns.
+	`v1 -> v2` migration for Build 108 campaigns.
   Admiralty Bureau UI (`scripts/strategic/ui/` [NEW], `scripts/strategic/strategic_map_ui.gd`):
   - Added tabbed `BureauDrawer` (`bureau_drawer.gd`), procedural vector HUD icons
-    (`strategic_icons.gd`), and 5 event-driven panels (`bupers_panel.gd`, `buships_panel.gd`,
-    `bulog_panel.gd`, `bures_panel.gd`, `budget_panel.gd`), wired to a compact icon-driven top
-    bar (`BuPers`, `BuShips`, `BuLog`, `BuRes`, `Budget`, `ONI` + clickable stat icons with rich
-    mouseovers so nothing clips at 1920x1080 or 1280x720).
+	(`strategic_icons.gd`), and 5 event-driven panels (`bupers_panel.gd`, `buships_panel.gd`,
+	`bulog_panel.gd`, `bures_panel.gd`, `budget_panel.gd`), wired to a compact icon-driven top
+	bar (`BuPers`, `BuShips`, `BuLog`, `BuRes`, `Budget`, `ONI` + clickable stat icons with rich
+	mouseovers so nothing clips at 1920x1080 or 1280x720).
   - Tuned Naval Academy graduation & Recruitment Desk refresh to occur once per year, hid `Hull
-    Foundry` focus on non-shipyard worlds, and increased warship build times (~7-8 mo DD up to
-    ~2.5 yr SD) so every hull is a treasured asset.
+	Foundry` focus on non-shipyard worlds, and increased warship build times (~7-8 mo DD up to
+	~2.5 yr SD) so every hull is a treasured asset.
   Headless tests (`scripts/tests/headless_tests.gd`): added `_test_build_109_strategic_slice2()`
   (344 passed, 0 failed; `fire_distribution_tests.gd` 15/15; `silent_running_tests.gd` 26/26).
   Files: AGENTS.md (NEW), scripts/strategic/bupers_system.gd (NEW),
@@ -941,14 +953,14 @@ Working with the owner
   Tactical Battle Bridge; 2026-12-08; not yet run in Godot):
   Startup Main Menu Launcher (scripts/ui/main_menu_overlay.gd [NEW], scripts/playtest.gd):
   - Game now opens to a sleek launcher letting players jump straight into **Continue Strategic
-    Campaign**, **New 4X Strategic Campaign** (with an inline 4-empire picker displaying pros,
-    cons, annual budget, missiles, and approval for Manticore, Haven, Andermani, and Silesia),
-    **Quick Tactical Battle / Scenarios** (1-click access to Deployment for tactical testing),
-    or the **Scenario Editor**.
+	Campaign**, **New 4X Strategic Campaign** (with an inline 4-empire picker displaying pros,
+	cons, annual budget, missiles, and approval for Manticore, Haven, Andermani, and Silesia),
+	**Quick Tactical Battle / Scenarios** (1-click access to Deployment for tactical testing),
+	or the **Scenario Editor**.
   Pure 4X Strategic State (scripts/strategic/strategic_state.gd [NEW]):
   - Procedurally seeds a **30-system Honorverse galaxy**: 4-5 core systems per major empire
-    with 1-2 rare, high-value Shipyards per empire, 6 independent neutral minor polities
-    (Grayson, Erewhon, Zanzibar, Alizon, Trevor's Star, Torch), and 6 unclaimed frontier
+	with 1-2 rare, high-value Shipyards per empire, 6 independent neutral minor polities
+	(Grayson, Erewhon, Zanzibar, Alizon, Trevor's Star, Torch), and 6 unclaimed frontier
     systems (including 2 hidden pirate hideouts).
   - Interconnects systems via **Hyper-Lanes** (distance-weighted multi-day transit) and the
     **Manticore Wormhole Junction** (near-instantaneous `0.25 day` golden-cyan transit links),
@@ -1032,31 +1044,31 @@ Working with the owner
   dropped framerate to 2 fps):
   Simulation CPU optimizations (scripts/combat/defense_resolver.gd, scripts/playtest.gd):
   - Added per-tick O(M + C) defense caches (`_refresh_tick_defense_caches()`): precomputes
-    in-flight CM expected kills (`tick_cm_kills_by_salvo`), ship threat flags
-    (`tick_threat_auto_cm`, `tick_threat_screen_pd`), and shares `_queued_leakers(target)` across
-    all ships (`tick_queued_leakers`, invalidated incrementally in `_launch_cm()`), eliminating
-    the O(S^2 * M^2) bottleneck in `_cm_options()` and `_screen_passing_salvo()`.
+	in-flight CM expected kills (`tick_cm_kills_by_salvo`), ship threat flags
+	(`tick_threat_auto_cm`, `tick_threat_screen_pd`), and shares `_queued_leakers(target)` across
+	all ships (`tick_queued_leakers`, invalidated incrementally in `_launch_cm()`), eliminating
+	the O(S^2 * M^2) bottleneck in `_cm_options()` and `_screen_passing_salvo()`.
   - Throttled AI/auto CM and auto-wedge decision scans to `CM_DECISION_INTERVAL = 0.20 s` (5 Hz
-    instead of 20 Hz, firing immediately at T+0 of every cycle).
+	instead of 20 Hz, firing immediately at T+0 of every cycle).
   - Added O(1) signature-safe memoization caches to `DefenseResolver.ecm_kills()` and
-    `active_kills()`, and replaced `ecm_track.duplicate()` + `pop_front()` in `ecm_strength()`
-    with direct indexing.
+	`active_kills()`, and replaced `ecm_track.duplicate()` + `pop_front()` in `ecm_strength()`
+	with direct indexing.
   - Added a `FRAME_SIM_BUDGET_US = 25000` (25 ms) frame-budget guard in `_process()` so extreme
-    12v12 bursts gracefully slow sim speed instead of locking the game into a 2 fps catch-up loop.
+	12v12 bursts gracefully slow sim speed instead of locking the game into a 2 fps catch-up loop.
   Rendering & GPU optimizations (scripts/playtest.gd, scripts/ui/vector_vfx.gd):
   - Batched all missile drive trails in `_draw()` into a single `draw_multiline_colors()` call
-    (replacing 100+ per-missile antialiased `draw_polyline_colors()` allocations) and removed AA
-    from hostile missile outlines.
+	(replacing 100+ per-missile antialiased `draw_polyline_colors()` allocations) and removed AA
+	from hostile missile outlines.
   - Optimized `VectorVfx.draw_warp_grid()`: draws ~30 full-span static lines when no shockwaves
-    are active, and uses a coarsened 20x14 grid with precomputed wave bounds & AABB rejection
-    when ripples are active. Trimmed HDR 2D glow from 4 mip levels down to 2 (levels 0 & 1) and
-    throttled idle planning-phase ember redraws to ~20 Hz.
+	are active, and uses a coarsened 20x14 grid with precomputed wave bounds & AABB rejection
+	when ripples are active. Trimmed HDR 2D glow from 4 mip levels down to 2 (levels 0 & 1) and
+	throttled idle planning-phase ember redraws to ~20 Hz.
   Replay sampling & export (scripts/playtest.gd):
   - Reduced in-battle snapshot frequency from 10 Hz (`0.1 s`) to 4 Hz (`REPLAY_SAMPLE_STEP = 0.25 s`,
-    `REPLAY_EXPORT_EVERY = 2` keeping identical `0.5 s` export spacing) to cut deep-copy churn.
+	`REPLAY_EXPORT_EVERY = 2` keeping identical `0.5 s` export spacing) to cut deep-copy churn.
   - Added `replay_cycle_json_cache` so each finished cycle is stringified ONCE and concatenated
-    incrementally into `honor_fleet_battle_replay.json`, eliminating multi-second end-of-turn
-    freezes on 20+ cycle battles.
+	incrementally into `honor_fleet_battle_replay.json`, eliminating multi-second end-of-turn
+	freezes on 20+ cycle battles.
   Headless tests (scripts/tests/headless_tests.gd): added `_test_build_105_perf_caches()`.
   Files: scripts/combat/defense_resolver.gd, scripts/ui/vector_vfx.gd, scripts/playtest.gd,
   scripts/tests/headless_tests.gd, and these notes.
@@ -1074,7 +1086,7 @@ Working with the owner
   that ripples outward on penetrating hits, EW bursts, ship destruction, and reactor explosions.
   Visible Hull Damage & Multi-Piece Breakup (scripts/ui/vector_vfx.gd, scripts/playtest.gd):
   - Penetrating missile, beam, and blast hits carve persistent jagged dark void craters into the
-    struck broadside/end of the ship's vector silhouette, ringed by an incandescent molten rim
+	struck broadside/end of the ship's vector silhouette, ringed by an incandescent molten rim
     that cools to scorched steel over 18 s.
   - Damaged hulls burn with flickering vector flames, intermittent electrical arcs, and trailing
     fire embers swept along ship velocity; when zoomed in close (`px >= 32`), fresh breaches vent
@@ -1169,15 +1181,15 @@ Working with the owner
   scenarios straight into the pre-battle Scenario pick list.
   Scenario runtime & objectives (scripts/scenarios/scenario_runtime.gd [NEW], playtest.gd):
   - Multi-zone deployment: both friendly and enemy fleets distribute evenly across all custom
-    deployment zones for their side, and friendly ships can be dragged freely between friendly zones.
+	deployment zones for their side, and friendly ships can be dragged freely between friendly zones.
   - Space terrain: Gas Nebulae cut passive sensor range to 40%, Asteroid Fields cut passive sensor
-    range to 55% and add +2 MQL on shots through/into them, Neutral Stations provide docking rings,
-    Jump Points track uncontested turn control, and scenario minefields spawn pre-armed for either side.
+	range to 55% and add +2 MQL on shots through/into them, Neutral Stations provide docking rings,
+	Jump Points track uncontested turn control, and scenario minefields spawn pre-armed for either side.
   - Primary & Optional objectives + live Objectives HUD: supports Defeat Enemy Fleet, Escort VIP
-    to Station, Hold Jump Point for X Turns, Rescue Crippled Crew & Extract (board crippled ship
-    within 22 hexes, then withdraw rescuing ship off the map edge—battle stays open until extracted),
-    Duel Named Enemy Commander, and Investigate Suspicious Neutral Ship (board & inspect reveals
-    Smuggler / Pirate Q-Ship / Innocent Merchant with a Captain's Decision popup: Release, Detain,
+	to Station, Hold Jump Point for X Turns, Rescue Crippled Crew & Extract (board crippled ship
+	within 22 hexes, then withdraw rescuing ship off the map edge—battle stays open until extracted),
+	Duel Named Enemy Commander, and Investigate Suspicious Neutral Ship (board & inspect reveals
+	Smuggler / Pirate Q-Ship / Innocent Merchant with a Captain's Decision popup: Release, Detain,
     or Destroy).
   Headless tests (scripts/tests/headless_tests.gd): added `_test_build_100_scenarios()`.
   Files: scripts/scenarios/scenario_data.gd (NEW), scripts/scenarios/scenario_runtime.gd (NEW),
@@ -3031,35 +3043,35 @@ Answered 2026-12-06: search time is 5 to 10 game minutes (30 to 60 ten-second tu
 13. Alternative missile-volume rules (owner, 2026-12-07; saved in case Option 1 + linked salvos
    still under-saturates defenses):
    - Option 2 (full-hull fire): remove missile firing-arc restrictions so ships fire all surviving
-     tubes at their target regardless of facing into one large salvo.
+	 tubes at their target regardless of facing into one large salvo.
    - Option 3 (hybrid): allow off-bore tubes into the same combined salvo by default (with or
-     without an MQL penalty), keeping ship orientation relevant for beams, sidewalls, and the wedge.
+	 without an MQL penalty), keeping ship orientation relevant for beams, sidewalls, and the wedge.
 14. Settings menu with adjustable UI text size / scale (owner, 2026-12-09; BUILT in Build 110 — verify in Godot):
-    add a global Settings menu accessible from Main Menu, Strategic Star Map, and Tactical HUD
-    allowing players to scale UI text size across all screens (current default font sizes feel small).
-    Persist preference cleanly in `user://` JSON alongside existing Options.
+	add a global Settings menu accessible from Main Menu, Strategic Star Map, and Tactical HUD
+	allowing players to scale UI text size across all screens (current default font sizes feel small).
+	Persist preference cleanly in `user://` JSON alongside existing Options.
 15. Wartime Accelerated Naval Academy Graduation (owner, 2026-12-09; BUILT in Build 113 — verify in Godot):
-    the Admiralty can now petition the Government during wartime to authorize 6-month Accelerated
-    Naval Academy graduations (double frequency at -18 starting crew/officer quality), approved or
-    denied by Parliament/Government based on Approval + Crew Strain, and auto-reverted on peace.
+	the Admiralty can now petition the Government during wartime to authorize 6-month Accelerated
+	Naval Academy graduations (double frequency at -18 starting crew/officer quality), approved or
+	denied by Parliament/Government based on Approval + Crew Strain, and auto-reverted on peace.
 16. Depot Raiding & ONI Espionage Sabotage (owner, 2026-12-09; FULLY BUILT across Builds 112-113 — verify in Godot):
-    fleets raid undefended enemy depots (Build 112) and ONI runs funded covert sabotage operations
-    against enemy Munitions/Spares depots paired with optional timed Naval Prep Quests (Build 113).
+	fleets raid undefended enemy depots (Build 112) and ONI runs funded covert sabotage operations
+	against enemy Munitions/Spares depots paired with optional timed Naval Prep Quests (Build 113).
 17. Coordinated Multi-Fleet Simultaneous Arrival (owner, 2026-12-09; BUILT in Build 110 — verify in Godot):
-    allow selecting 2+ friendly fleets in different star systems and plotting a synchronized arrival
+	allow selecting 2+ friendly fleets in different star systems and plotting a synchronized arrival
 	("Time-on-Target") so faster/closer fleets hold or pace themselves to arrive simultaneously and
-    fight together as one combined task force in the tactical battle.
+	fight together as one combined task force in the tactical battle.
 18. Movable & Resizable Strategic Map HUD Panels (owner, 2026-12-09; BUILT in Build 111 — verify in Godot):
-    make Star Map overlays (Active Fleets outliner, System/Fleet Inspector, Admiralty Dispatches)
-    draggable and resizable (reusing `FloatingPanel` drag-and-drop style) with saved layout.
+	make Star Map overlays (Active Fleets outliner, System/Fleet Inspector, Admiralty Dispatches)
+	draggable and resizable (reusing `FloatingPanel` drag-and-drop style) with saved layout.
 19. Directional Multi-Vector Tactical Deployment for Coordinated Arrivals (owner, 2026-12-09; BUILT in Build 111 — verify in Godot):
-    when 2+ coordinated fleets arrive from different hyper-lanes into a battle, spawn each fleet in
-    its own deployment zone positioned along the true compass bearing it arrived from (enabling
-    real multi-axis pincer attacks on the tactical hex map).
+	when 2+ coordinated fleets arrive from different hyper-lanes into a battle, spawn each fleet in
+	its own deployment zone positioned along the true compass bearing it arrived from (enabling
+	real multi-axis pincer attacks on the tactical hex map).
 20. Detailed Ship Status View / Dossier (owner, 2026-12-09; BUILT in Build 111 — verify in Godot):
-    provide an easy, scannable ship status panel showing crew & officer grades/traits, weapons
-    loadout, remaining missiles & CMs, and hull/subsystem damage at a glance (great synergy with
-    Slice 3's Modular Ship Designer).
+	provide an easy, scannable ship status panel showing crew & officer grades/traits, weapons
+	loadout, remaining missiles & CMs, and hull/subsystem damage at a glance (great synergy with
+	Slice 3's Modular Ship Designer).
 21. Specialty Missile Per-Ship Loadout Limits & Production (owner, 2026-12-09; BUILT in Build 115 — verify in Godot):
     individual empire stockpiles for Standard, EXT, Stealth, EW & Probe missiles; per-world BuLog
     Ordnance Line manufacturing (slower specialty rates); Custom Specialty Ordnance Convoys; and
@@ -3089,21 +3101,21 @@ Answered 2026-12-06: search time is 5 to 10 game minutes (30 to 60 ten-second tu
     Station Chiefs / Deep-Cover Networks, Counter-Intelligence, and Black-Ops / Covert Action
     Directorate) that improve mission odds, lower blowback risk, raise concurrent op slots, shrink
     intel error bands, and unlock higher-tier missions—including **Pre-Attack Sensor Net Fouling**
-    (corrupting a target system's early-warning sensor net so arriving friendly fleets are not
-    detected on hyper-entry even inside active sensor coverage, catching defenders completely off
-    guard until combat begins), traffic intercepts, fleet-movement wiretaps, false-flag lures,
-    officer ransom rescue ops, shipyard slipway sabotage, and parliamentary pressure.
+	(corrupting a target system's early-warning sensor net so arriving friendly fleets are not
+	detected on hyper-entry even inside active sensor coverage, catching defenders completely off
+	guard until combat begins), traffic intercepts, fleet-movement wiretaps, false-flag lures,
+	officer ransom rescue ops, shipyard slipway sabotage, and parliamentary pressure.
 27. System Sensor Satellite Arrays & Active Ping Coverage in Orrery + Battle Map (recorded 2026-12-13; Orrery & timed maintenance tenders BUILT in Build 128; Battle Map spawning pending):
-    populate star systems with physical active-ping sensor satellites scattered throughout the
-    orrery (dense arrays in core home systems, sparse in newly claimed frontier systems) with
-    visible active sensor range rings/pings. Players pay to upgrade system satellite coverage plus
-    a monthly upkeep cost; replacing/upgrading dispatches interceptable maintenance tenders over
-    time; satellites can be physically attacked, destroyed, or replaced in-system and will carry
-    over onto tactical battle maps.
+	populate star systems with physical active-ping sensor satellites scattered throughout the
+	orrery (dense arrays in core home systems, sparse in newly claimed frontier systems) with
+	visible active sensor range rings/pings. Players pay to upgrade system satellite coverage plus
+	a monthly upkeep cost; replacing/upgrading dispatches interceptable maintenance tenders over
+	time; satellites can be physically attacked, destroyed, or replaced in-system and will carry
+	over onto tactical battle maps.
 28. Off-Axis / Alternate-Angle System Entry Vectors (recorded 2026-12-13; future discussion):
-    allow fleets to enter a target star system from alternate/off-axis bearings rather than only
-    the direct hyper-lane azimuth—enabling surprise flank approaches past Hyper-Limit pickets or
-    ambushes at the trade-off of significantly longer transit/maneuvering time.
+	allow fleets to enter a target star system from alternate/off-axis bearings rather than only
+	the direct hyper-lane azimuth—enabling surprise flank approaches past Hyper-Limit pickets or
+	ambushes at the trade-off of significantly longer transit/maneuvering time.
 
 ## 6e. Requested 2026-12-05 (morning, after Build 65): fire control, missiles, strategic layer (not scheduled)
 
@@ -3547,9 +3559,9 @@ SITS PD fix, allied screening, Turn 1 HUD fit, compact ship menu (Build 91)
 - Run a battle where enemy cruisers/destroyers launch a wave at Reliant in a Screen formation:
   - Reliant's port/stbd PD now fires at power ~4.0 (not 25.0) on a 2 s mount cooldown.
   - Reliant and unthreatened screening ships fire auto/screen countermissiles (`(screen CM, standard)`)
-    when waves exceed ECM + facing-mount PD.
+	when waves exceed ECM + facing-mount PD.
   - Enemy salvos flying within 5 hexes of unthreatened screening Falcons/cruisers draw gold PD
-    tracers and log `screens ...: ... PD engages passing salvo`.
+	tracers and log `screens ...: ... PD engages passing salvo`.
 - Remember to tick `Off-bore` in Weapons Options (or turn broadside) if you want bow-on friendly
   ships to throw full-hull salvos!
 
