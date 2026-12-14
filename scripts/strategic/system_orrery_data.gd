@@ -603,10 +603,12 @@ static func collect_live_entities(state, sys_id: String, orrery: Dictionary, sim
 			continue
 		out_convoys.append({
 			"id": str(cnv.get("id", cid_k)),
+			"name": str(cnv.get("name", "")),
 			"faction": cfac,
 			"is_pax": bool(cnv.get("is_pax", false)),
+			"is_courier": bool(cnv.get("is_courier", false)),
 			"status": c_status,
-			"cargo": str(cnv.get("cargo", "mixed")),
+			"cargo": str(cnv.get("cargo_kind", cnv.get("cargo", "mixed"))),
 			"pos": c_pos,
 		})
 		c_idx += 1

@@ -80,6 +80,8 @@ const StarSystemViewType = preload("res://scripts/strategic/ui/star_system_view.
 const SensorNetSystemType = preload("res://scripts/strategic/sensor_net_system.gd")
 const FogOfWarType = preload("res://scripts/strategic/fog_of_war.gd")
 const InSystemMovementType = preload("res://scripts/strategic/in_system_movement.gd")
+const BoardingType = preload("res://scripts/combat/boarding.gd")
+const StrikeOpsType = preload("res://scripts/combat/strike_ops.gd")
 
 # ContactManager.Quality values, copied so the test does not depend on enum access through preload.
 const Q_UNDETECTED := 0
@@ -163,6 +165,7 @@ func _initialize() -> void:
 	_test_build_128_sensor_nets_and_oni_fouling()
 	_test_build_129_fog_of_war_and_in_system()
 	_test_build_130_orrery_recon_tenders_and_pan()
+	_test_build_131_tactical_and_couriers()
 	print("Headless tests: %d passed, %d failed." % [passes, failures])
 	quit(1 if failures > 0 else 0)
 
@@ -3570,6 +3573,114 @@ func _test_build_130_orrery_recon_tenders_and_pan() -> void:
 	var ret_blk := st2.retreat_pending_encounter()
 	_check(not bool(ret_blk.get("ok", true)) and bool(ret_blk.get("forced_battle", false)),
 		"Build 130 Encounter: caught_off_guard blocks instant strategic retreat (requires Fighting Withdrawal)")
+
+
+func _test_build_131_tactical_and_couriers() -> void:
+	# 1. Universal Surrender Beacon (one-hop light lag & retarget vs self-destruct)
+	var one_hop: float = StrikeOpsType.beacon_lag_seconds(Vector2.ZERO, Vector2(50.0, 0.0))
+	var two_hop: float = LightSpeedType.lag_seconds(Vector2.ZERO.distance_to(Vector2(120.0, 0.0))) + LightSpeedType.lag_seconds(Vector2(120.0, 0.0).distance_to(Vector2(50.0, 0.0)))
+	_check(absf(one_hop - 5.0) < 0.01 and one_hop < two_hop,
+		"Build 131 Beacon: direct 1-hop surrender beacon lag is 5.0 s at 50 hx and faster than 2-hop flagship relay")
+	_check(StrikeOpsType.resolve_beacon_action(true) == "retarget" and StrikeOpsType.resolve_beacon_action(false) == "self_destruct",
+		"Build 131 Beacon: salvos retarget when other hostiles live and self-destruct when none remain")
+
+	# 2. Hardened Station Capture (layered PD & EW/decoy/suppressive salvo screening)
+	var station_ship: Dictionary = {"data": {"type": "SB", "class_id": "schronienie"}}
+	var normal_dd: Dictionary = {"data": {"type": "DD", "class_id": "falcon"}}
+	_check(BoardingType.is_hardened_station(station_ship) and not BoardingType.is_hardened_station(normal_dd),
+		"Build 131 Station Boarding: Schronienie SB is recognized as a hardened station while Falcon DD is not")
+	_check(BoardingType.defense_range_for(station_ship) > BoardingType.defense_range_for(normal_dd),
+		"Build 131 Station Boarding: hardened station PD reaches further than standard ship PD")
+	var unscreened: Dictionary = BoardingType.station_screen_profile(false, false, false)
+	var ew_screen: Dictionary = BoardingType.station_screen_profile(true, false, false)
+	var full_screen: Dictionary = BoardingType.station_screen_profile(true, true, true)
+	var k_dd: float = BoardingType.kill_chance_for(normal_dd, 12, false, false, {})
+	var k_unscr: float = BoardingType.kill_chance_for(station_ship, 12, false, false, unscreened)
+	var k_ew: float = BoardingType.kill_chance_for(station_ship, 12, false, false, ew_screen)
+	var k_full: float = BoardingType.kill_chance_for(station_ship, 12, false, false, full_screen)
+	_check(k_unscr > k_dd * 2.0 and int(unscreened["cm_save_chance"]) == BoardingType.STATION_UNSCREENED_CM_SAVE,
+		"Build 131 Station Boarding: unscreened hardened station PD is far deadlier and halves craft decoy save")
+	_check(k_ew < k_unscr * 0.4 and k_full < k_ew and int(ew_screen["cm_save_chance"]) == BoardingType.CM_SAVE_CHANCE,
+		"Build 131 Station Boarding: EW jamming, decoys, and suppressive salvos degrade station PD and restore craft saves")
+
+	# 3. Physical Interceptable Post-Battle Resupply Couriers
+	_check(LogisticsConvoysType.fleet_resupply_need({"ships": [{"mag_pct": 100.0, "hull_pct": 100.0, "cm_pct": 100.0, "crew_pct": 100.0}]}) == "",
+		"Build 131 Couriers: healthy fleet needs no post-battle resupply courier")
+	_check(LogisticsConvoysType.fleet_resupply_need({"ships": [{"mag_pct": 45.0, "hull_pct": 100.0, "cm_pct": 100.0, "crew_pct": 100.0}]}) == "missiles",
+		"Build 131 Couriers: ordnance-depleted fleet requests missiles")
+	_check(LogisticsConvoysType.fleet_resupply_need({"ships": [{"mag_pct": 100.0, "hull_pct": 65.0, "cm_pct": 100.0, "crew_pct": 100.0}]}) == "spares",
+		"Build 131 Couriers: hull-damaged fleet requests spares")
+	_check(LogisticsConvoysType.fleet_resupply_need({"ships": [{"mag_pct": 50.0, "hull_pct": 65.0, "cm_pct": 80.0, "crew_pct": 100.0}]}) == "mixed",
+		"Build 131 Couriers: damaged and ammo-low fleet requests mixed resupply")
+
+	var st := StrategicStateType.new()
+	st.new_campaign("manticore")
+	var non_owned_sys := ""
+	for sid_k in st.systems.keys():
+		var sid := str(sid_k)
+		if str((st.systems[sid] as Dictionary).get("owner", "")) != "manticore":
+			var p := st.shortest_path(sid, "manticore", "manticore")
+			if not p.is_empty():
+				non_owned_sys = sid
+				break
+	var pf_id := ""
+	for fid_k in st.fleets.keys():
+		if str((st.fleets[fid_k] as Dictionary).get("faction", "")) == "manticore":
+			pf_id = str(fid_k)
+			break
+	_check(non_owned_sys != "" and pf_id != "", "Build 131 Couriers: found reachable non-owned system and player fleet")
+	var pf: Dictionary = st.fleets[pf_id]
+	pf["system_id"] = non_owned_sys
+	pf["transit_to"] = ""
+	pf["route"] = []
+	var sh0: Dictionary = (pf["ships"] as Array)[0]
+	sh0["mag_pct"] = 40.0
+	sh0["hull_pct"] = 60.0
+	var disp := LogisticsConvoysType.dispatch_post_battle_courier(st, "manticore", pf_id)
+	_check(bool(disp.get("ok", false)), "Build 131 Couriers: damaged fleet in forward system spawns physical dispatch boat")
+	var cid := str(disp.get("convoy_id", ""))
+	var cnv: Dictionary = st.convoys.get(cid, {})
+	_check(bool(cnv.get("is_courier", false)) and str(cnv.get("cargo_kind", "")) == "resupply_courier" and str(cnv.get("transit_to", "")) != "",
+		"Build 131 Couriers: dispatch boat is flagged is_courier and immediately enters transit to nearest BuLog depot")
+	var dup := LogisticsConvoysType.dispatch_post_battle_courier(st, "manticore", pf_id)
+	_check(not bool(dup.get("ok", true)), "Build 131 Couriers: duplicate courier for same fleet is suppressed")
+
+	# Orrery visibility & JSON save/load round-trip
+	var orr: Dictionary = SystemOrreryDataType.build_system_orrery(st, non_owned_sys)
+	var ents: Dictionary = SystemOrreryDataType.collect_live_entities(st, non_owned_sys, orr, 0.0)
+	var found_in_orr := false
+	for cv_i in (ents.get("convoys", []) as Array):
+		var cv: Dictionary = cv_i
+		if str(cv.get("id", "")) == cid and bool(cv.get("is_courier", false)):
+			found_in_orr = true
+	_check(found_in_orr, "Build 131 Couriers: dispatch boat is visible in Star System Orrery data")
+	var snap := st.to_dict()
+	var st2 := StrategicStateType.new()
+	st2.from_dict(snap)
+	var cnv2: Dictionary = st2.convoys.get(cid, {})
+	_check(bool(cnv2.get("is_courier", false)) and str(cnv2.get("requesting_fleet_id", "")) == pf_id,
+		"Build 131 Couriers: save/load round-trip preserves is_courier and requesting_fleet_id")
+
+	# Intercept & destroy courier -> depot never receives request (no new convoy spawned)
+	var before_cnt := st2.convoys.size()
+	var enc_kill := {"convoy_id": cid, "convoy_side": "friendly"}
+	var kill_note := LogisticsConvoysType.resolve_convoy_after_battle(st2, enc_kill, false)
+	_check(not st2.convoys.has(cid) and st2.convoys.size() == before_cnt - 1 and kill_note.contains("never received"),
+		"Build 131 Couriers: destroyed courier is erased and depot never receives the supply request")
+
+	# Successful delivery at depot -> auto-dispatches replenishment convoy
+	var emp_m: Dictionary = st.empires["manticore"]
+	emp_m["missiles"] = 800
+	emp_m["spares"] = 400
+	var cnv_ok: Dictionary = st.convoys[cid]
+	cnv_ok["system_id"] = str(cnv_ok["target_sys_id"])
+	cnv_ok["transit_to"] = ""
+	cnv_ok["route"] = []
+	var cnt_pre := st.convoys.size()
+	LogisticsConvoysType._deliver_convoy(st, cnv_ok)
+	st.convoys.erase(cid)
+	_check(st.convoys.size() >= cnt_pre,
+		"Build 131 Couriers: arriving dispatch boat triggers automatic BuLog replenishment convoy loading")
 
 
 

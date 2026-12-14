@@ -89,6 +89,8 @@ func _queue_board_target(t: Dictionary, ships: Array = []) -> void:
 		var d: float = Vector2(s["pos"]).distance_to(Vector2(t["pos"]))
 		var note: String = "" if d <= BoardingType.LAUNCH_RANGE else " It is %d hexes away now; the craft launch only if it is within %d at the commit." % [roundi(d), int(BoardingType.LAUNCH_RANGE)]
 		g._log("[color=#80ff99]%s will launch %d boarding craft at %s at the commit.%s[/color]" % [str(s["name"]), int(s["craft_left"]), str(g._shown_name(t)), note])
+	if queued_any and BoardingType.is_hardened_station(t) and bool(t.get("alive", false)):
+		g._log("[color=#ffd27a]%s is a hardened orbital station with layered PD — screen your Marine craft with EW/ECM jamming, decoys, or suppressive salvos.[/color]" % str(g._shown_name(t)))
 	if not queued_any:
 		g._log("No selected ship has ready boarding craft available.")
 
@@ -220,30 +222,97 @@ func _step_boarding_craft(dt: float) -> void:
 		keep.append(c)
 	g.boarding_craft = keep
 
+# Build 131: Evaluate active EW/ECM jamming, decoy screens, and suppressive salvos against a hardened station.
+func _station_screen_for(c: Dictionary, d: Dictionary) -> Dictionary:
+	var side: String = str(c["side"])
+	var d_pos: Vector2 = Vector2(d["pos"])
+	var c_pos: Vector2 = Vector2(c["pos"])
+	var ew_jammed: bool = float(d.get("sensors_fouled_until", -1.0)) > g.game_time
+	if not ew_jammed:
+		for b_i in g.ew_burst_effects:
+			var b: Dictionary = b_i
+			if str(b.get("side", "")) != side:
+				continue
+			if float(b.get("age", 999.0)) >= float(b.get("duration", 0.0)):
+				continue
+			var bp: Vector2 = Vector2(b.get("pos", Vector2.ZERO))
+			var br: float = maxf(10.0, float(b.get("radius", 14.0)))
+			if bp.distance_to(d_pos) <= br or bp.distance_to(c_pos) <= br:
+				ew_jammed = true
+				break
+	var decoy_screened: bool = false
+	for cm_i in g.cms:
+		var cm: Dictionary = cm_i
+		if bool(cm.get("dead", false)):
+			continue
+		var cm_src: Variant = cm.get("shooter", null)
+		if not (cm_src is Dictionary):
+			continue
+		var cm_side: String = "hostile" if g._is_hostile(cm_src) else "friendly"
+		if cm_side != side:
+			continue
+		var cm_pos: Vector2 = Vector2(cm.get("pos", Vector2.ZERO))
+		if cm_pos.distance_to(d_pos) <= 20.0 or cm_pos.distance_to(c_pos) <= 20.0:
+			decoy_screened = true
+			break
+	if not decoy_screened:
+		var allies: Array = g.friendlies if side == "friendly" else g.hostiles
+		for sh_i in allies:
+			var sh: Dictionary = sh_i
+			if not bool(sh.get("alive", false)):
+				continue
+			if float(sh.get("cm_ready_at", 0.0)) > g.game_time:
+				var sp: Vector2 = Vector2(sh.get("pos", Vector2.ZERO))
+				if sp.distance_to(d_pos) <= 20.0 or sp.distance_to(c_pos) <= 20.0:
+					decoy_screened = true
+					break
+	var salvo_suppressed: bool = float(d.get("pd_suppressed_until", -1.0)) > g.game_time
+	if not salvo_suppressed:
+		for m_i in g.missiles:
+			var m: Dictionary = m_i
+			if bool(m.get("dead", false)) or bool(m.get("probe", false)) or bool(m.get("lost", false)):
+				continue
+			var m_side: String = "hostile" if g._is_hostile_salvo(m) else "friendly"
+			if m_side != side:
+				continue
+			var mt: Variant = m.get("target", null)
+			if mt is Dictionary and str((mt as Dictionary).get("id", "")) == str(d["id"]):
+				if Vector2(m.get("pos", Vector2.ZERO)).distance_to(d_pos) <= 28.0:
+					salvo_suppressed = true
+					break
+	return BoardingType.station_screen_profile(ew_jammed, decoy_screened, salvo_suppressed)
+
 # Once a second: every ship of the other side close to the craft shoots at it with point defence.
 func _craft_shot_down(c: Dictionary) -> bool:
-	var mine = str(c["side"]) == "friendly"
+	var mine: bool = str(c["side"]) == "friendly"
 	for d in (g.hostiles if mine else g.friendlies):
 		if not bool(d["alive"]) or g._disabled_reason(d) != "":
 			continue
 		# Build 89: a dark ship's point defence is off until its defenses are back up.
 		if not g._stealth_defenses_on(d):
 			continue
-		if Vector2(d["pos"]).distance_to(Vector2(c["pos"])) > BoardingType.DEFENSE_RANGE:
+		var def_range: float = BoardingType.defense_range_for(d)
+		if Vector2(d["pos"]).distance_to(Vector2(c["pos"])) > def_range:
 			continue
-		var chance = BoardingType.kill_chance(DefenseResolverType.effective_pd_boxes(d).size(), g._alert(d) == "ease", false) * BoardingType.CRAFT_ECM
+		var hardened: bool = BoardingType.is_hardened_station(d)
+		var screen: Dictionary = _station_screen_for(c, d) if hardened else {}
+		var chance: float = BoardingType.kill_chance_for(d, DefenseResolverType.effective_pd_boxes(d).size(), g._alert(d) == "ease", false, screen)
 		if chance <= 0.0 or g.damage_rng.randf() * 100.0 >= chance:
 			continue
+		var cm_save: int = int(screen.get("cm_save_chance", BoardingType.CM_SAVE_CHANCE)) if hardened else BoardingType.CM_SAVE_CHANCE
 		if int(c["cms"]) > 0:
 			c["cms"] = int(c["cms"]) - 1
-			if g.damage_rng.randi_range(1, 100) <= BoardingType.CM_SAVE_CHANCE:
+			if g.damage_rng.randi_range(1, 100) <= cm_save:
 				if mine:
 					g._log("[color=gray]Boarding craft %s's decoy spoils %s's point defence (%d decoys left).[/color]" % [c["id"], g._shown_name(d), int(c["cms"])])
 				continue
 		g.flash.append({"pos": Vector2(c["pos"]), "text": "craft destroyed", "age": 0.0})
-		g._record_event("craft_destroyed", {"craft_id": str(c["id"]), "by": str(d["id"])})
+		g._record_event("craft_destroyed", {"craft_id": str(c["id"]), "by": str(d["id"]), "hardened_station": hardened, "screened": bool(screen.get("screened", false))})
 		if mine:
-			g._log("[color=orange]%s's point defence destroys boarding craft %s: %d Marines lost.[/color]" % [g._shown_name(d), c["id"], int(c["marines"])])
+			if hardened and not bool(screen.get("screened", false)):
+				g._log("[color=orange]%s's layered station PD shreds unscreened boarding craft %s (%d Marines lost) — use EW/ECM jamming, decoys, or suppressive salvos![/color]" % [g._shown_name(d), c["id"], int(c["marines"])])
+			else:
+				g._log("[color=orange]%s's point defence destroys boarding craft %s: %d Marines lost.[/color]" % [g._shown_name(d), c["id"], int(c["marines"])])
 		else:
 			g._log("[color=#80ff99]%s's point defence destroys an enemy boarding craft (%d Marines).[/color]" % [d["name"], int(c["marines"])])
 		return true
@@ -483,10 +552,14 @@ func _draw_boarding(mid_world: Vector2, mid_screen: Vector2, px: float, font: Fo
 		var col = Color(0.45, 1.0, 0.6) if mine else Color(1.0, 0.55, 0.3)
 		g.draw_colored_polygon(PackedVector2Array([at + dir * 6.0, at - dir * 4.0 + perp * 4.0, at - dir * 4.0 - perp * 4.0]), col)
 		if mine:
-			var target = g._ship(str(c["target_id"]))
+			var target: Dictionary = g._ship(str(c["target_id"]))
 			if not target.is_empty():
 				var ts: Vector2 = mid_screen + (Vector2(target["pos"]) - mid_world) * px
 				g.draw_dashed_line(at, ts, Color(col, 0.3), 1.0, 4.0)
+				if bool(target.get("alive", false)) and BoardingType.is_hardened_station(target):
+					var scr: Dictionary = _station_screen_for(c, target)
+					if bool(scr.get("screened", false)):
+						g.draw_string(font, at + Vector2(6, 7), "SCREENED", HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.45, 0.92, 1.0, 0.9))
 		g.draw_string(font, at + Vector2(6, -6), str(int(c["marines"])), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(col, 0.85))
 	# Ships with a fight aboard: a ring filled to the boarders' share of the ship. Prizes are labelled.
 	for t in g.fleet:

@@ -183,46 +183,46 @@ func _on_strike_pressed() -> void:
 	g.strike_btn.text = "Confirm: strike %s" % ship["name"]
 	g._log("Press again within 3 seconds to surrender %s. A surrendered ship gives the enemy fewer points than one destroyed (D2.224)." % ship["name"])
 
-func _send_strike_notice(s: Dictionary) -> void:
-	var other = "friendly" if g._is_hostile(s) else "hostile"
-	if g._salvos_at(str(s["id"]), other).is_empty():
-		return
-	var flag = g._side_decider(g.friendlies if other == "friendly" else g.hostiles)
-	if flag.is_empty():
-		return
-	var lag = LightSpeedType.lag_seconds(Vector2(s["pos"]).distance_to(Vector2(flag["pos"])))
-	g.strike_notices.append({"struck_id": str(s["id"]), "side": other, "flag_id": str(flag["id"]), "arrive_t": g.game_time + lag})
-	g._add_light_signal(Vector2(s["pos"]), str(flag["id"]), "", lag, g.STRIKE_NOTICE_COL, "STRUCK")
-	if other == "friendly":
-		g._log("[color=#fff38c]%s's surrender signal reaches %s in %.1f s; your salvos already on their way keep coming until then.[/color]" % [g._shown_name(s), flag["name"], lag])
+# Build 131: Pure helpers for the one-hop light-speed universal surrender beacon.
+static func beacon_lag_seconds(src_pos: Vector2, salvo_pos: Vector2) -> float:
+	return LightSpeedType.lag_seconds(src_pos.distance_to(salvo_pos))
 
-func _step_strike_notices() -> void:
-	if g.strike_notices.is_empty():
+static func resolve_beacon_action(has_other_target: bool) -> String:
+	return "retarget" if has_other_target else "self_destruct"
+
+# Build 131: Universal Surrender Beacon — replaces Build 77's two-hop flagship relay.
+# The striking ship broadcasts directly at light speed to every incoming missile salvo homing
+# on it; on receipt, each salvo retargets onto another living hostile or self-destructs.
+func _send_strike_notice(s: Dictionary) -> void:
+	var other: String = "friendly" if g._is_hostile(s) else "hostile"
+	var salvos: Array = g._salvos_at(str(s["id"]), other)
+	if salvos.is_empty():
 		return
-	var waiting: Array = []
-	for n in g.strike_notices:
-		if g.game_time < float(n["arrive_t"]):
-			waiting.append(n)
-			continue
-		var side = str(n["side"])
-		var flag = g._ship(str(n["flag_id"]))
-		if flag.is_empty() or not bool(flag["alive"]):
-			flag = g._side_decider(g.friendlies if side == "friendly" else g.hostiles)
-		if flag.is_empty():
-			continue
-		var orders = 0
-		for m in g._salvos_at(str(n["struck_id"]), side):
-			var lag = LightSpeedType.lag_seconds(Vector2(flag["pos"]).distance_to(Vector2(m["pos"])))
-			m["recall_t"] = g.game_time + lag
-			orders += 1
-			g._add_light_signal(Vector2(flag["pos"]), "", "", lag, g.STRIKE_NOTICE_COL, "RETARGET")
-			var sig: Dictionary = g.light_signals[g.light_signals.size() - 1]
-			sig["salvo"] = str(int(m["id"]))
-			sig["src"] = str(flag["id"])
-		g._record_event("strike_notice", {"ship_id": str(n["struck_id"]), "side": side, "flagship_id": str(flag["id"]), "salvos": orders})
-		if side == "friendly" and orders > 0:
-			g._log("[color=#fff38c]%s hears that %s has struck and orders %d salvo%s onto other targets.[/color]" % [flag["name"], g._shown_name(g._ship(str(n["struck_id"]))), orders, "" if orders == 1 else "s"])
-	g.strike_notices = waiting
+	var src_pos: Vector2 = Vector2(s["pos"])
+	var soonest: float = INF
+	var count: int = 0
+	for m_i in salvos:
+		var m: Dictionary = m_i
+		var lag: float = beacon_lag_seconds(src_pos, Vector2(m["pos"]))
+		m["recall_t"] = g.game_time + lag
+		m["surrender_beacon"] = true
+		g._add_light_signal(src_pos, "", "", lag, g.STRIKE_NOTICE_COL, "SURRENDER")
+		var sig: Dictionary = g.light_signals[g.light_signals.size() - 1]
+		sig["salvo"] = str(int(m["id"]))
+		sig["src"] = str(s["id"])
+		soonest = minf(soonest, lag)
+		count += 1
+	g.flash.append({"pos": src_pos, "text": "SURRENDER BEACON", "age": 0.0})
+	g._record_event("surrender_beacon", {"ship_id": str(s["id"]), "side": other, "salvos": count, "soonest_s": snappedf(soonest, 0.1)})
+	if other == "friendly":
+		g._log("[color=#fff38c]%s broadcasts the universal surrender beacon to %d incoming salvo%s (nearest hears in %.1f s — salvos will retarget onto other hostiles or self-destruct).[/color]" % [g._shown_name(s), count, "" if count == 1 else "s", soonest])
+	else:
+		g._log("[color=#fff38c]%s broadcasts the universal surrender beacon to %d incoming enemy salvo%s (nearest hears in %.1f s).[/color]" % [str(s["name"]), count, "" if count == 1 else "s", soonest])
+
+# Build 131: Retained as a no-op for call compatibility; surrender beacons are now one-hop direct to salvos.
+func _step_strike_notices() -> void:
+	if not g.strike_notices.is_empty():
+		g.strike_notices.clear()
 
 func _demand_wait() -> int:
 	return int(ceil(maxf(0.0, g.DEMAND_COOLDOWN_S - (g.game_time - g.last_demand_t))))

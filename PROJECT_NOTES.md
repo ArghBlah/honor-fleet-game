@@ -89,11 +89,7 @@ Working with the owner
 
 ## 1. Status
 
-- Latest build: 130 (**Orrery Clock Pause, Unified Arrow + Hold-RMB Panning, Pre-Battle Orrery Recon & Ambush Fighting Withdrawal, Auto-Select Local Fleet in Orrery & Sequential Buoy-by-Buoy Sensor Tenders** [`StarSystemView` orbital motion now pauses with strategic clock + Arrow/WASD + hold-RMB drag pan across Orrery, 4X Galaxy Map, and Tactical Battle Map; Encounter Modal adds **Inspect System (Orrery)** with top `RETURN TO BATTLE DECISION` banner + **Retreat (Disengage)** vs **Fighting Withdrawal (Battle)** when `caught_off_guard` (hides instant retreat button in tactical battle); `open_system_view` auto-selects a local friendly fleet; `SensorNetSystem` + `SystemOrreryData` deploy/repair sensor buoys sequentially one-by-one over multi-week timelines (14d/buoy upgrade, 10d/buoy repair) with live intermediate buoys & waypoint route display]; not yet verified visually in Godot). `BUILD_LABEL` in playtest.gd reads 130.
-- Queued Next — **Build 131 (Owner-Approved Tactical & Logistics Immersion Pack, 2026-12-13)**:
-  - **Universal Surrender Beacon**: Replace Build 77's two-hop flagship `strike_notices` relay in `scripts/combat/strike_ops.gd` with a one-hop light-speed universal surrender beacon directly from the striking ship to every in-flight missile salvo, reassigning salvos onto remaining non-struck hostiles (or self-destructing if none remain).
-  - **Hardened Station Capture**: Orbital stations/forts resist capture with heavy layered PD, requiring EW/ECM jamming, decoys, or suppressive salvos to screen Marine boarding parties.
-  - **Physical Interceptable Post-Battle Resupply Couriers**: Spawn actual dispatch boats from fleets after battles heading to the nearest friendly BuLog depot (visible on Galaxy Map & Orrery, interceptable by hostiles/pirates — if destroyed, the depot never receives the supply request).
+- Latest build: 131 (**Universal Surrender Beacon, Hardened Station Capture & Physical Interceptable Post-Battle Resupply Couriers** [one-hop light-speed universal surrender beacon directly from striking ships to incoming salvos with retarget-or-self-destruct; hardened orbital station/fort layered PD requiring EW/ECM jamming, decoys, or suppressive salvos to screen Marine boarding craft; physical interceptable Pegasus dispatch boats spawned after battles heading to the nearest friendly BuLog depot on Galaxy Map & Orrery]; not yet run in Godot). `BUILD_LABEL` in playtest.gd reads 131.
 - Agreed Upcoming Roadmap & Owner Ideas (recorded 2026-12-09 / 2026-12-10):
   1. **Star System Conquest, Orbital Blockades & Campaign Victory Conditions** — **BUILT in Build 118!**
   2. **Neutral Third Parties / Minor Polities (Grayson, Erewhon, Torch, Zanzibar, Alizon, Trevor's Star) — City-State System** — **BUILT in Build 119!** (Physical BuLog convoy delivery quest completion fixed in **Build 120!**)
@@ -148,6 +144,18 @@ Working with the owner
   on the battle log to pin it down.
 
 ### Build history since the notes were consolidated
+
+- Build 131 (Universal Surrender Beacon, Hardened Station Capture & Physical Interceptable Post-Battle Resupply Couriers; 2026-12-13; not yet run in Godot):
+  - **Universal Surrender Beacon** (`scripts/combat/strike_ops.gd`, `scripts/playtest.gd`):
+    - Replaced Build 77's two-hop flagship `strike_notices` relay with a direct one-hop light-speed `SURRENDER` beacon from the striking ship straight to every in-flight missile salvo homing on it (`beacon_lag_seconds`, `resolve_beacon_action`).
+    - On receipt, salvos retarget onto remaining non-struck hostiles; if no valid hostile target remains, salvos safely **self-destruct** (`SELF-DESTRUCT` flash + `missile_self_destruct` event) instead of drifting into the surrendered hulk.
+  - **Hardened Station Capture** (`scripts/combat/boarding.gd`, `scripts/combat/boarding_ops.gd`, `scripts/playtest.gd`):
+    - Hardened orbital stations/forts (`SB`/`FORT`/`STATION`/`OF`, e.g., *Schronienie*) now defend against boarding craft out to `36` hexes with heavy layered PD (`2.6x` multiplier, `48%/s` cap) that negates lone craft self-ECM and halves decoy saves (`25%`) when unscreened.
+    - Active **EW/ECM jamming** (`sensors_fouled_until` / `ew_burst_effects`), **friendly decoy/CM screens**, or **suppressive offensive salvos** (`pd_suppressed_until` / nearby inbound salvos) degrade station PD down to `0.18x`, restore craft ECM & decoy saves, and tag screened craft with cyan `SCREENED` on the tactical map.
+  - **Physical Interceptable Post-Battle Resupply Couriers** (`scripts/strategic/logistics_convoys.gd`, `scripts/strategic/strategic_state.gd`, `scripts/strategic/system_orrery_data.gd`, `scripts/strategic/ui/star_system_view.gd`, `scripts/strategic/strategic_map_ui.gd`):
+    - Surviving fleets needing ordnance, spares, or crew after a commanded or auto-resolved battle in a non-owned system automatically spawn a fast (`1.35x`) physical Pegasus **Dispatch Boat** (`is_courier: true`, `cargo_kind: resupply_courier`) routed to the nearest friendly BuLog depot.
+    - Rendered as emerald-mint darts (`COUR` on Galaxy Map, `DISPATCH BOAT` in Star System Orrery), fully serialized in campaign saves, and interceptable by hostiles/pirates: if destroyed en route, the depot never receives the request; if it arrives, BuLog automatically begins loading a replenishment convoy.
+  - Bumped `BUILD_LABEL` to `131` and added `_test_build_131_tactical_and_couriers()` in `scripts/tests/headless_tests.gd`.
 
 - Build 128 (System Sensor Satellite Arrays, Active Ping Coverage, ONI Sensor Net Fouling & UI Polish; 2026-12-13):
   - **System Sensor Satellite Arrays (`scripts/strategic/sensor_net_system.gd` [NEW], `scripts/strategic/strategic_state.gd`, `scripts/strategic/budget_ledger.gd`):**

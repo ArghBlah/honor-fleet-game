@@ -1117,10 +1117,15 @@ func _draw() -> void:
 			var cv: Dictionary = cnv_item
 			var vp := _world_to_screen(Vector2(cv["pos"]))
 			var is_pax := bool(cv.get("is_pax", false))
-			var vcol := Color(0.42, 0.94, 1.0, 0.95) if is_pax else Color(0.96, 0.80, 0.32, 0.95)
-			var v_pts := PackedVector2Array([vp + Vector2(0, -6.0), vp + Vector2(6.0, 0), vp + Vector2(0, 6.0), vp + Vector2(-6.0, 0)])
-			draw_colored_polygon(v_pts, vcol)
-			var c_lbl := "PAX SHUTTLE" if is_pax else ("CONVOY [%s]" % str(cv.get("status", "transit")).to_upper())
+			var is_cour := bool(cv.get("is_courier", false))
+			var vcol := Color(0.42, 1.0, 0.70, 0.95) if is_cour else (Color(0.42, 0.94, 1.0, 0.95) if is_pax else Color(0.96, 0.80, 0.32, 0.95))
+			if is_cour:
+				var d_pts := PackedVector2Array([vp + Vector2(0, -6.5), vp + Vector2(5.5, 5.0), vp + Vector2(0, 2.0), vp + Vector2(-5.5, 5.0)])
+				draw_colored_polygon(d_pts, vcol)
+			else:
+				var v_pts := PackedVector2Array([vp + Vector2(0, -6.0), vp + Vector2(6.0, 0), vp + Vector2(0, 6.0), vp + Vector2(-6.0, 0)])
+				draw_colored_polygon(v_pts, vcol)
+			var c_lbl := "DISPATCH BOAT" if is_cour else ("PAX SHUTTLE" if is_pax else ("CONVOY [%s]" % str(cv.get("status", "transit")).to_upper()))
 			draw_string(font, vp + Vector2(8.0, 3.0), c_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, vcol)
 
 	# 10b. Active Sensor Maintenance Tenders (Build 130: sequential multi-waypoint buoy deployment)

@@ -956,6 +956,8 @@ func step_days(dt_days: float) -> Dictionary:
 	ConquestSystemType.step_days(self, dt_days)
 	SensorNetSystemType.step_days(self, dt_days)
 	InSystemMovementType.step_days(self, dt_days)
+	if not pending_encounter.is_empty():
+		return pending_encounter
 	FogOfWarType.step_days(self, dt_days)
 	# 2. Monthly economy, production, BuPers, BuRes, and field rearming ticks
 	var cur_month := int(floor(day_float / float(DAYS_PER_MONTH)))
@@ -1459,6 +1461,7 @@ func auto_resolve_pending() -> Dictionary:
 	var summary := "Battle of %s (Auto-Resolve): %s! Friendly lost %d, Enemy lost %d.%s (Gov Approval %+.0f%%)." % [
 		str(enc["system_name"]), outcome_txt, p_lost.size(), h_lost.size(), extra_note, appr_delta]
 	add_log(summary, "battle")
+	_dispatch_post_battle_couriers(pf_ids, hf_ids)
 	save_to_disk()
 	return {"outcome": "won" if won else "lost", "summary": summary, "p_lost": p_lost, "h_lost": h_lost}
 
@@ -1645,8 +1648,26 @@ func apply_tactical_result(enc: Dictionary, result: Dictionary) -> String:
 	var msg := "Battle of %s (Commanded): %s! Friendly lost %d, Enemy lost %d.%s%s%s (Gov Approval %+.0f%%)" % [
 		str(enc_d.get("system_name", "?")), "VICTORY" if won else "DEFEAT", p_lost, h_lost, wipe_note, prize_note, special_note, appr_delta]
 	add_log(msg, "battle")
+	_dispatch_post_battle_couriers(pf_ids, hf_ids)
 	save_to_disk()
 	return msg
+
+
+# Build 131: Spawn physical interceptable resupply dispatch boats for surviving fleets needing replenishment.
+func _dispatch_post_battle_couriers(pf_ids: Array, hf_ids: Array) -> void:
+	var all_ids: Array = []
+	for pid in pf_ids:
+		all_ids.append(str(pid))
+	for hid in hf_ids:
+		all_ids.append(str(hid))
+	for flt_id_i in all_ids:
+		var flt_id: String = str(flt_id_i)
+		if not fleets.has(flt_id):
+			continue
+		var flt: Dictionary = fleets[flt_id]
+		var fid: String = str(flt.get("faction", ""))
+		if empires.has(fid):
+			LogisticsConvoysType.dispatch_post_battle_courier(self, fid, flt_id)
 
 
 func _handle_fleet_wiped_admiral(flt: Dictionary) -> void:

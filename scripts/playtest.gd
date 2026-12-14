@@ -183,7 +183,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "130"
+const BUILD_LABEL := "131"
 const SPEED_CHOICES := [1.0, 2.0, 4.0, 8.0]  # Build 93: execution speed multipliers
 const LINK_MAX_COORD_S := 8.0                # Build 93: light-speed comms limit (80 hexes) to join a linked salvo
 const LINK_RV_LEAD := 12.0                   # Build 93: rendezvous point distance ahead of frontmost ship
@@ -12086,13 +12086,23 @@ func _step_missiles(dt: float) -> void:
 						continue
 					keep.append(m)
 				continue
-		# Build 77: a target that struck stays a target until the recall order from this side's
-		# flagship reaches the salvo at light speed (see _step_strike_notices). Destroyed: at once.
+		# Build 131: Universal Surrender Beacon — a struck target stays a target until its direct
+		# light-speed surrender beacon reaches the salvo; on receipt, retarget or self-destruct.
 		var homing_on_hulk: bool = _is_hulk(target) and game_time < float(m.get("recall_t", INF))
 		if not target["alive"] and not homing_on_hulk:
-			# Build 66: the target is gone. Find another in reach, or drift on ballistically.
+			var from_beacon: bool = bool(m.get("surrender_beacon", false))
+			if from_beacon:
+				m.erase("surrender_beacon")
+				m.erase("recall_t")
+			# Build 66 / 131: the target is gone. Find another in reach, self-destruct (beacon), or drift ballistically.
 			if not bool(m.get("lost", false)):
 				target = _retarget_salvo(m)
+			if from_beacon and (target.is_empty() or bool(m.get("lost", false))):
+				m["dead"] = true
+				flash.append({"pos": Vector2(m["pos"]), "text": "SELF-DESTRUCT", "age": 0.0})
+				_record_event("missile_self_destruct", {"salvo_id": int(m["id"]), "reason": "surrender_beacon_no_target"})
+				_log("[color=#fff38c]Salvo #%d receives the universal surrender beacon with no remaining hostile targets and self-destructs safely.[/color]" % int(m["id"]))
+				continue
 			if bool(m.get("lost", false)):
 				if _drift_lost_salvo(m, dt):
 					var stray3 := _ballistic_hit_ship(m, prev_pos, Vector2(m["pos"]))
@@ -13889,6 +13899,9 @@ func _resolve_salvo(m: Dictionary) -> void:
 		n -= escort_pd
 		pd += escort_pd
 	var hits := maxi(0, n)
+	# Build 131: Offensive salvos engaging or hitting a defender suppress its layered PD against boarding craft.
+	if not bool(m.get("probe", false)) and (pd > 0 or hits > 0):
+		target["pd_suppressed_until"] = maxf(float(target.get("pd_suppressed_until", -1.0)), game_time + BoardingType.SALVO_SUPPRESS_S)
 	# XP: the shooter's tactical officer for hits; the target's EW officer for ECM kills and ATO for PD kills.
 	_xp(m["shooter"], "TAC", hits)
 	_xp(target, "EWO", ecm)

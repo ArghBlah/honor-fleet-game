@@ -2026,6 +2026,9 @@ func _process(delta: float) -> void:
 		if pan != Vector2.ZERO:
 			cam_world += pan.normalized() * (340.0 / maxf(0.35, map_zoom)) * delta
 			queue_redraw()
+	if not state.pending_encounter.is_empty() and encounter_panel != null and not encounter_panel.visible and not _encounter_recon_active:
+		_show_encounter_modal(state.pending_encounter)
+		_refresh_all(true)
 	if not sim_paused and state.pending_encounter.is_empty():
 		_heavy_refresh_accum += delta
 		var old_day := int(floor(state.day_float))
@@ -3210,10 +3213,17 @@ func _draw() -> void:
 			draw_dashed_line(cp_s, dst_p, Color(c_col.r, c_col.g, c_col.b, 0.38), 1.4, 5.0, false)
 		var is_load_c := str(cnv.get("status", "transit")) == "loading"
 		var is_pax_c := bool(cnv.get("is_pax", false))
+		var is_cour_c := bool(cnv.get("is_courier", false))
 		var pax_col := Color(0.35, 0.96, 1.0)
-		var badge_col := Color(1.0, 0.85, 0.36) if is_load_c else (pax_col if is_pax_c else c_col)
-		var tag_txt := ("PAX·L" if is_pax_c else "LOAD") if is_load_c else ("PAX" if is_pax_c else "CNV")
-		if is_pax_c:
+		var cour_col := Color(0.42, 1.0, 0.70)
+		var badge_col := cour_col if is_cour_c else (Color(1.0, 0.85, 0.36) if is_load_c else (pax_col if is_pax_c else c_col))
+		var tag_txt := "COUR" if is_cour_c else (("PAX·L" if is_pax_c else "LOAD") if is_load_c else ("PAX" if is_pax_c else "CNV"))
+		if is_cour_c:
+			var c_dart := PackedVector2Array([cp_s + Vector2(0.0, -6.0), cp_s + Vector2(5.2, 4.8), cp_s + Vector2(0.0, 1.8), cp_s + Vector2(-5.2, 4.8)])
+			draw_colored_polygon(c_dart, Color(0.05, 0.16, 0.12, 0.95))
+			var c_ring := PackedVector2Array([cp_s + Vector2(0.0, -6.0), cp_s + Vector2(5.2, 4.8), cp_s + Vector2(0.0, 1.8), cp_s + Vector2(-5.2, 4.8), cp_s + Vector2(0.0, -6.0)])
+			draw_polyline(c_ring, badge_col, 1.8)
+		elif is_pax_c:
 			var p_tri := PackedVector2Array([cp_s + Vector2(0.0, -5.5), cp_s + Vector2(5.5, 0.0), cp_s + Vector2(0.0, 5.5), cp_s + Vector2(-5.5, 0.0)])
 			draw_colored_polygon(p_tri, Color(0.05, 0.14, 0.20, 0.95))
 			var p_ring := PackedVector2Array([cp_s + Vector2(0.0, -5.5), cp_s + Vector2(5.5, 0.0), cp_s + Vector2(0.0, 5.5), cp_s + Vector2(-5.5, 0.0), cp_s + Vector2(0.0, -5.5)])

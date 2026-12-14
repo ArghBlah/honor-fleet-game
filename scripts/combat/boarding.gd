@@ -28,12 +28,24 @@ const KILL_PER_PD_BOX := 1.5       # % per second per working PD box of one defe
 const KILL_CAP := 18.0             # % per second at most from one defending ship
 const STRUCK_FIRE := 0.0           # a struck ship doesn't shoot
 
+# Build 131: Hardened orbital stations & forts resist capture with heavy layered PD unless
+# screened by EW/ECM jamming, decoys, or suppressive salvos.
+const STATION_DEFENSE_RANGE := 36.0
+const STATION_PD_MULT := 2.6
+const STATION_KILL_CAP := 48.0
+const STATION_UNSCREENED_CM_SAVE := 25
+const STATION_EW_PD_MULT := 0.45
+const STATION_DECOY_PD_MULT := 0.65
+const STATION_SALVO_PD_MULT := 0.55
+const STATION_MIN_PD_MULT := 0.18
+const SALVO_SUPPRESS_S := 6.0
+
 const ROUND_S := 5.0               # game seconds per round of fighting aboard
 const LOSS_RATE := 0.12            # each side's casualties per round: this share of the other's strength
 const CONTROL_SWING := 30.0        # most control can move in one round
 const CREW_FIGHT := 0.2            # a ship's rating counts as a fifth of a Marine in a fight
 const BONUS := 1.2                 # the slight bonus (struck, disabled or surprised)
-const START_CONTROL := 15.0       # the boarders' foothold when they dock
+const START_CONTROL := 15.0        # the boarders' foothold when they dock
 const HOLDOUT_SHARE := 0.5         # share of the beaten defenders who hide and fight on after a capture
 const HOLDOUT_S := 40.0            # how long holdouts can rise after a capture
 const HOLDOUT_CHANCE := 25         # % per round that holdouts counterattack
@@ -66,6 +78,66 @@ static func kill_chance(pd_boxes: int, at_ease: bool, struck: bool) -> float:
 	if struck or at_ease:
 		return 0.0
 	return minf(KILL_CAP, KILL_PER_PD_BOX * float(pd_boxes))
+
+
+# Build 131: True for hardened orbital stations, starbases, and orbital fortresses.
+static func is_hardened_station(ship: Dictionary) -> bool:
+	if ship.is_empty():
+		return false
+	if bool(ship.get("is_station", false)):
+		return true
+	var data: Dictionary = ship.get("data", {}) if ship.get("data") is Dictionary else {}
+	if bool(data.get("is_station", false)):
+		return true
+	var stype: String = str(data.get("type", ship.get("type", ""))).to_upper()
+	if stype == "SB" or stype == "FORT" or stype == "STATION" or stype == "OF":
+		return true
+	var cid: String = str(data.get("class_id", ship.get("class_id", ""))).to_lower()
+	return cid.contains("schronienie") or cid.contains("station") or cid.contains("fort")
+
+
+static func defense_range_for(defender: Dictionary) -> float:
+	return STATION_DEFENSE_RANGE if is_hardened_station(defender) else DEFENSE_RANGE
+
+
+# Build 131: Screening profile for a boarding craft approaching a hardened station.
+# Unscreened layered PD burns through lone craft ECM and halves decoy effectiveness;
+# EW/ECM jamming, friendly decoys, or suppressive salvos degrade station PD and restore craft survivability.
+static func station_screen_profile(ew_jammed: bool, decoy_screened: bool, salvo_suppressed: bool) -> Dictionary:
+	var pd_mult: float = 1.0
+	var reasons := PackedStringArray()
+	if ew_jammed:
+		pd_mult *= STATION_EW_PD_MULT
+		reasons.append("EW jammed")
+	if decoy_screened:
+		pd_mult *= STATION_DECOY_PD_MULT
+		reasons.append("decoy screen")
+	if salvo_suppressed:
+		pd_mult *= STATION_SALVO_PD_MULT
+		reasons.append("suppressive salvo")
+	var screened: bool = not reasons.is_empty()
+	if screened:
+		pd_mult = maxf(STATION_MIN_PD_MULT, pd_mult)
+	return {
+		"pd_mult": pd_mult,
+		"screened": screened,
+		"cm_save_chance": CM_SAVE_CHANCE if screened else STATION_UNSCREENED_CM_SAVE,
+		"craft_ecm": CRAFT_ECM if screened else 1.0,
+		"reasons": Array(reasons),
+	}
+
+
+# Build 131: Effective % per second chance that defender destroys a boarding craft,
+# incorporating hardened station layered PD and any active screening profile.
+static func kill_chance_for(defender: Dictionary, pd_boxes: int, at_ease: bool, struck: bool, screen: Dictionary = {}) -> float:
+	if struck or at_ease or pd_boxes <= 0:
+		return 0.0
+	if not is_hardened_station(defender):
+		return kill_chance(pd_boxes, at_ease, struck) * CRAFT_ECM
+	var base_kill: float = minf(STATION_KILL_CAP, KILL_PER_PD_BOX * float(pd_boxes) * STATION_PD_MULT)
+	var pd_mult: float = float(screen.get("pd_mult", 1.0))
+	var craft_ecm: float = float(screen.get("craft_ecm", 1.0))
+	return clampf(base_kill * pd_mult * craft_ecm, 0.0, 95.0)
 
 
 # One round of fighting aboard. fight: {"marines": float, "defenders": float, "control": float,
