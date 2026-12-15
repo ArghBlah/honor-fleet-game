@@ -241,6 +241,16 @@ func _start_strategic_battle(enc: Dictionary) -> void:
 		for bsh in (enc.get("base_ships", []) as Array):
 			if h_ships_all.size() < g.MAX_SHIPS_PER_SIDE:
 				h_ships_all.append(bsh)
+	elif enc_kind == "flashpoint":
+		p_names.append(str(enc.get("flashpoint_friendly_label", "Detached Squadron")))
+		for fsh in (enc.get("flashpoint_friendly_ships", []) as Array):
+			if p_ships_all.size() < g.MAX_SHIPS_PER_SIDE:
+				p_ships_all.append(fsh)
+				p_ship_fleet_idx.append(0)
+		h_names.append(str(enc.get("flashpoint_hostile_label", "Hostile Detachment")))
+		for hsh in (enc.get("flashpoint_hostile_ships", []) as Array):
+			if h_ships_all.size() < g.MAX_SHIPS_PER_SIDE:
+				h_ships_all.append(hsh)
 	for f_idx in range(pf_ids.size()):
 		var pf: Dictionary = g.strategic_state.fleets.get(str(pf_ids[f_idx]), {})
 		if pf.is_empty():
@@ -295,10 +305,12 @@ func _start_strategic_battle(enc: Dictionary) -> void:
 	if bool(sys_d.get("wormhole_hub", false)):
 		sc_terrain.append({"id": "wh_jp", "kind": "jump_point", "name": "%s Junction" % str(enc["system_name"]), "pos": {"x": 0.0, "y": -58.0}, "radius": 18.0})
 	var dir_plan = g.FleetSyncType.compute_directional_zones(g.strategic_state, str(enc["system_id"]), pf_ids)
+	var sc_name := "Flashpoint: %s" % str(enc.get("flashpoint_title", enc["system_name"])) if enc_kind == "flashpoint" else "Battle of %s" % str(enc["system_name"])
+	var sc_desc := str(enc.get("flashpoint_brief", "Detached Flashpoint engagement in %s." % str(enc["system_name"]))) if enc_kind == "flashpoint" else "Strategic engagement between %s and %s in %s." % [p_label, h_label, str(enc["system_name"])]
 	var sc := {
 		"id": "strat_%s" % str(enc["system_id"]),
-		"name": "Battle of %s" % str(enc["system_name"]),
-		"description": "Strategic engagement between %s and %s in %s." % [p_label, h_label, str(enc["system_name"])],
+		"name": sc_name,
+		"description": sc_desc,
 		"stakes": "must_hold" if bool(sys_d.get("shipyard", false)) else "ordinary",
 		"hidden_enemies": false,
 		"friendly_fleet": p_classes,
@@ -550,14 +562,16 @@ func _show_strategic_after_action_modal() -> void:
 		return
 	var won = (not g._any_alive(g.hostiles) and g._any_alive(g.friendlies)) or (g.scenario_rt != null and g.scenario_rt.is_active() and g.scenario_rt.primary_status == "won")
 	var all_withdrew = (not g._any_alive(g.friendlies)) and g.friendlies.all(func(s) -> bool: return bool(s.get("withdrawn", false)))
+	var is_fp := str(g.active_strategic_encounter.get("encounter_kind", "")) == "flashpoint"
+	var title_loc := str(g.active_strategic_encounter.get("flashpoint_title", "FLASHPOINT")).to_upper() if is_fp else str(g.active_strategic_encounter.get("system_name", "")).to_upper()
 	if won:
-		g.strategic_result_title.text = "STRATEGIC VICTORY — %s" % str(g.active_strategic_encounter.get("system_name", "")).to_upper()
+		g.strategic_result_title.text = ("FLASHPOINT VICTORY — %s" if is_fp else "STRATEGIC VICTORY — %s") % title_loc
 		g.strategic_result_title.add_theme_color_override("font_color", Color(0.45, 1.0, 0.68))
 	elif all_withdrew:
-		g.strategic_result_title.text = "FLEET WITHDRAWN — %s" % str(g.active_strategic_encounter.get("system_name", "")).to_upper()
+		g.strategic_result_title.text = ("FLASHPOINT WITHDRAWN — %s" if is_fp else "FLEET WITHDRAWN — %s") % title_loc
 		g.strategic_result_title.add_theme_color_override("font_color", Color(1.0, 0.85, 0.42))
 	else:
-		g.strategic_result_title.text = "STRATEGIC DEFEAT — %s" % str(g.active_strategic_encounter.get("system_name", "")).to_upper()
+		g.strategic_result_title.text = ("FLASHPOINT DEFEAT — %s" if is_fp else "STRATEGIC DEFEAT — %s") % title_loc
 		g.strategic_result_title.add_theme_color_override("font_color", Color(1.0, 0.42, 0.36))
 	var f_lines := PackedStringArray()
 	for s in g.friendlies:

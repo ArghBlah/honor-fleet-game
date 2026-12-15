@@ -34,6 +34,7 @@ const SensorNetSystemType = preload("res://scripts/strategic/sensor_net_system.g
 const FogOfWarType = preload("res://scripts/strategic/fog_of_war.gd")
 const InSystemMovementType = preload("res://scripts/strategic/in_system_movement.gd")
 const TradeLanesType = preload("res://scripts/strategic/trade_lanes.gd")
+const FlashpointOpsType = preload("res://scripts/strategic/flashpoint_ops.gd")
 
 const FAST_HEAVY_INTERVAL := 0.28
 
@@ -58,6 +59,8 @@ var selected_sys_id := ""
 var selected_fleet_id := ""
 var _quest_charm_rects: Dictionary = {}
 var _hover_quest_charm_sid: String = ""
+var _flashpoint_charm_rect: Rect2 = Rect2()
+var _hover_flashpoint_charm: bool = false
 var sync_selected_ids: Array = []
 var sim_paused := true
 var sim_speed := 1.0          # 1x = 1.5 game days / real second
@@ -160,6 +163,13 @@ var encounter_retreat_btn: Button
 var encounter_recon_banner: MilspecPanelType
 var encounter_recon_btn: Button
 var _encounter_recon_active: bool = false
+var flashpoint_panel: MilspecPanelType
+var flashpoint_hdr: Label
+var flashpoint_body: RichTextLabel
+var flashpoint_cmd_btn: Button
+var flashpoint_auto_btn: Button
+var flashpoint_decline_btn: Button
+var flashpoint_close_btn: Button
 var status_toast_lbl: Label
 var toast_timer := 0.0
 var missing_prospector_banner: MilspecPanelType
@@ -271,6 +281,8 @@ func bind_state(st: StrategicStateType) -> void:
 	hover_sys_id = ""
 	_quest_charm_rects.clear()
 	_hover_quest_charm_sid = ""
+	_flashpoint_charm_rect = Rect2()
+	_hover_flashpoint_charm = false
 	tooltip_text = ""
 	drag_panning = false
 	_heavy_refresh_accum = 0.0
@@ -286,6 +298,8 @@ func bind_state(st: StrategicStateType) -> void:
 		quick_convoy_modal.visible = false
 	if encounter_panel != null:
 		encounter_panel.visible = false
+	if flashpoint_panel != null:
+		flashpoint_panel.visible = false
 	if victory_modal != null:
 		victory_modal.visible = false
 	if bureau_drawer != null:
@@ -1123,6 +1137,66 @@ func _build_hud() -> void:
 	encounter_recon_btn.pressed.connect(_return_to_encounter_decision)
 	recon_row.add_child(encounter_recon_btn)
 
+	# Build 151: Detached Character Flashpoint Briefing Modal
+	flashpoint_panel = MilspecPanelType.new(false, true, 16.0, 14.0)
+	flashpoint_panel.anchor_left = 0.5
+	flashpoint_panel.anchor_right = 0.5
+	flashpoint_panel.anchor_top = 0.5
+	flashpoint_panel.anchor_bottom = 0.5
+	flashpoint_panel.offset_left = -320.0
+	flashpoint_panel.offset_right = 320.0
+	flashpoint_panel.offset_top = -215.0
+	flashpoint_panel.offset_bottom = 215.0
+	flashpoint_panel.visible = false
+	add_child(flashpoint_panel)
+	var fp_v := VBoxContainer.new()
+	fp_v.add_theme_constant_override("separation", 8)
+	flashpoint_panel.add_child(fp_v)
+	flashpoint_hdr = Label.new()
+	flashpoint_hdr.text = "DETACHED FLASHPOINT BRIEFING"
+	flashpoint_hdr.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	flashpoint_hdr.add_theme_font_size_override("font_size", 17)
+	flashpoint_hdr.add_theme_color_override("font_color", Color(0.55, 0.96, 1.0))
+	fp_v.add_child(flashpoint_hdr)
+	flashpoint_body = RichTextLabel.new()
+	flashpoint_body.bbcode_enabled = true
+	flashpoint_body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	fp_v.add_child(flashpoint_body)
+	var fp_btns1 := HBoxContainer.new()
+	fp_btns1.alignment = BoxContainer.ALIGNMENT_CENTER
+	fp_btns1.add_theme_constant_override("separation", 12)
+	fp_v.add_child(fp_btns1)
+	flashpoint_cmd_btn = Button.new()
+	flashpoint_cmd_btn.text = "Command Mission (Tactical)"
+	flashpoint_cmd_btn.custom_minimum_size = Vector2(220.0, 34.0)
+	flashpoint_cmd_btn.add_theme_color_override("font_color", Color(0.45, 1.0, 0.65))
+	flashpoint_cmd_btn.pressed.connect(_on_flashpoint_command_pressed)
+	fp_btns1.add_child(flashpoint_cmd_btn)
+	flashpoint_auto_btn = Button.new()
+	flashpoint_auto_btn.text = "Auto-Resolve (~65%)"
+	flashpoint_auto_btn.custom_minimum_size = Vector2(190.0, 34.0)
+	flashpoint_auto_btn.add_theme_color_override("font_color", Color(1.0, 0.85, 0.42))
+	flashpoint_auto_btn.pressed.connect(_on_flashpoint_auto_pressed)
+	fp_btns1.add_child(flashpoint_auto_btn)
+	var fp_btns2 := HBoxContainer.new()
+	fp_btns2.alignment = BoxContainer.ALIGNMENT_CENTER
+	fp_btns2.add_theme_constant_override("separation", 12)
+	fp_v.add_child(fp_btns2)
+	flashpoint_decline_btn = Button.new()
+	flashpoint_decline_btn.text = "Stand Down (Decline)"
+	flashpoint_decline_btn.custom_minimum_size = Vector2(190.0, 30.0)
+	flashpoint_decline_btn.add_theme_color_override("font_color", Color(0.96, 0.62, 0.56))
+	flashpoint_decline_btn.pressed.connect(_on_flashpoint_decline_pressed)
+	fp_btns2.add_child(flashpoint_decline_btn)
+	flashpoint_close_btn = Button.new()
+	flashpoint_close_btn.text = "Decide Later"
+	flashpoint_close_btn.custom_minimum_size = Vector2(150.0, 30.0)
+	flashpoint_close_btn.pressed.connect(func() -> void:
+		if flashpoint_panel != null:
+			flashpoint_panel.visible = false
+	)
+	fp_btns2.add_child(flashpoint_close_btn)
+
 	# Admiralty Bureau Command Drawer (BuPers, BuShips, BuLog, BuRes, Budget)
 	bureau_drawer = BureauDrawerType.new()
 	bureau_drawer.state_changed.connect(func(msg: String) -> void:
@@ -1224,12 +1298,15 @@ func _enforce_modal_z_order() -> void:
 		move_child(encounter_recon_banner, n - 1)
 	if encounter_panel != null and encounter_panel.get_parent() == self:
 		move_child(encounter_panel, n - 1)
+	if flashpoint_panel != null and flashpoint_panel.get_parent() == self:
+		move_child(flashpoint_panel, n - 1)
 	if victory_modal != null and victory_modal.get_parent() == self:
 		move_child(victory_modal, n - 1)
 
 
 func _is_modal_blocking() -> bool:
 	return (encounter_panel != null and encounter_panel.visible) \
+		or (flashpoint_panel != null and flashpoint_panel.visible) \
 		or (bureau_drawer != null and bureau_drawer.visible) \
 		or (quick_convoy_modal != null and quick_convoy_modal.visible) \
 		or (ship_dossier != null and ship_dossier.visible) \
@@ -2294,6 +2371,9 @@ func _gui_input(event: InputEvent) -> void:
 			drag_start_cam = cam_world
 		elif mb.button_index == MOUSE_BUTTON_LEFT:
 			if mb.pressed:
+				if _flashpoint_charm_rect.size.x > 0.0 and _flashpoint_charm_rect.has_point(mb.position):
+					_show_flashpoint_modal()
+					return
 				var hit_qcharm := _pick_quest_charm_at(mb.position)
 				if hit_qcharm != "":
 					var qres := MinorPolitiesType.fulfill_delivery_quest(state, state.player_faction, hit_qcharm)
@@ -2373,9 +2453,21 @@ func _gui_input(event: InputEvent) -> void:
 		else:
 			var nh := _pick_system_at(mm.position)
 			var nqc := _pick_quest_charm_at(mm.position)
+			var nfp := _flashpoint_charm_rect.size.x > 0.0 and _flashpoint_charm_rect.has_point(mm.position)
 			var redraw_hover := false
 			if nh != hover_sys_id:
 				hover_sys_id = nh
+				redraw_hover = true
+			if nfp != _hover_flashpoint_charm:
+				_hover_flashpoint_charm = nfp
+				if nfp:
+					var fp_h := FlashpointOpsType.active_flashpoint(state)
+					if not fp_h.is_empty():
+						tooltip_text = "FLASHPOINT: %s (%dd left)\nStarring %s %s (%s)\nClick to open Briefing (Command, Auto-Resolve, or Stand Down)." % [
+							str(fp_h.get("title", "Flashpoint")), ceili(float(fp_h.get("days_left", 0.0))),
+							str(fp_h.get("officer_rank", "CO")), str(fp_h.get("officer_name", "Officer")), str(fp_h.get("officer_ship", "Detachment"))]
+				elif nqc == "":
+					tooltip_text = ""
 				redraw_hover = true
 			if nqc != _hover_quest_charm_sid:
 				_hover_quest_charm_sid = nqc
@@ -2386,7 +2478,7 @@ func _gui_input(event: InputEvent) -> void:
 						tooltip_text = "%s (+%d Inf)\n%s\n%s" % [str(qi.get("title", "Delivery Quest")), int(qi.get("reward_inf", 35)), str(qi.get("desc", "")), rdy_str]
 					else:
 						tooltip_text = ""
-				else:
+				elif not nfp:
 					tooltip_text = ""
 				redraw_hover = true
 			if redraw_hover:
@@ -2460,6 +2552,74 @@ func _pick_quest_charm_at(mpos: Vector2) -> String:
 		if r_val is Rect2 and (r_val as Rect2).has_point(mpos):
 			return str(sid_k)
 	return ""
+
+
+func _show_flashpoint_modal() -> void:
+	if state == null or flashpoint_panel == null:
+		return
+	var fp := FlashpointOpsType.active_flashpoint(state)
+	if fp.is_empty():
+		flashpoint_panel.visible = false
+		return
+	sim_paused = true
+	_update_speed_buttons()
+	flashpoint_hdr.text = "⚡ FLASHPOINT — %s" % str(fp.get("title", "Detached Action")).to_upper()
+	var f_cls: Array = fp.get("friendly_classes", [])
+	var h_cls: Array = fp.get("hostile_classes", [])
+	var f_names := PackedStringArray()
+	for fc in f_cls:
+		f_names.append(str(StrategicStateType.CLASS_LABELS.get(str(fc), str(fc))))
+	var h_names := PackedStringArray()
+	for hc in h_cls:
+		h_names.append(str(StrategicStateType.CLASS_LABELS.get(str(hc), str(hc))))
+	var d_left := ceili(float(fp.get("days_left", 0.0)))
+	var odds := int(fp.get("auto_odds", 65))
+	var txt := "[color=#9ee8ff][b]System:[/b][/color] %s   |   [color=#ffd966][b]Response Window:[/b][/color] %d days left\n" % [str(fp.get("system_name", "?")), d_left]
+	txt += "[color=#ffe680][b]Lead Officer:[/b][/color] %s %s (%s)\n\n" % [str(fp.get("officer_rank", "CO")), str(fp.get("officer_name", "Officer")), str(fp.get("officer_ship", "Detachment"))]
+	txt += "%s\n\n" % str(fp.get("brief", ""))
+	txt += "[color=#80ffaa][b]Detached Force (%s):[/b][/color] %s\n" % [str(fp.get("friendly_label", "Detachment")), ", ".join(f_names)]
+	txt += "[color=#ff8a7a][b]Opposing Force (%s):[/b][/color] %s\n\n" % [str(fp.get("hostile_label", "Hostiles")), ", ".join(h_names)]
+	txt += "[color=#80ffaa][b]On Victory:[/b][/color] %s\n" % str(fp.get("stakes_win", ""))
+	txt += "[color=#ffaa7a][b]On Defeat (Story Hook — No RNG Permadeath):[/b][/color] %s" % str(fp.get("stakes_fail", ""))
+	flashpoint_body.text = txt
+	flashpoint_auto_btn.text = "Auto-Resolve (~%d%%)" % odds
+	flashpoint_panel.visible = true
+	_enforce_modal_z_order()
+
+
+func _on_flashpoint_command_pressed() -> void:
+	if state == null:
+		return
+	var enc := FlashpointOpsType.build_tactical_encounter(state)
+	if enc.is_empty():
+		if flashpoint_panel != null:
+			flashpoint_panel.visible = false
+		return
+	if flashpoint_panel != null:
+		flashpoint_panel.visible = false
+	command_battle_requested.emit(enc)
+
+
+func _on_flashpoint_auto_pressed() -> void:
+	if state == null:
+		return
+	var res := FlashpointOpsType.auto_resolve_active(state)
+	if flashpoint_panel != null:
+		flashpoint_panel.visible = false
+	_show_toast(str(res.get("msg", "Flashpoint resolved.")))
+	_refresh_all(true)
+	queue_redraw()
+
+
+func _on_flashpoint_decline_pressed() -> void:
+	if state == null:
+		return
+	var res := FlashpointOpsType.decline_active(state)
+	if flashpoint_panel != null:
+		flashpoint_panel.visible = false
+	_show_toast(str(res.get("msg", "Flashpoint declined.")))
+	_refresh_all(true)
+	queue_redraw()
 
 
 func _pick_fleet_at(mpos: Vector2) -> String:
@@ -3063,6 +3223,14 @@ func _populate_system_actions(sys_id: String, s: Dictionary) -> void:
 	var pf := state.player_faction
 	var owner_id := str(s.get("owner", ""))
 	var cap_sid := sys_id
+	var fp_act := FlashpointOpsType.active_flashpoint(state)
+	if not fp_act.is_empty() and str(fp_act.get("system_id", "")) == sys_id:
+		var fp_btn := Button.new()
+		fp_btn.text = "⚡ Flashpoint: %s (%dd)" % [str(fp_act.get("short_title", "Mission")), ceili(float(fp_act.get("days_left", 0.0)))]
+		fp_btn.modulate = Color(0.55, 0.96, 1.0)
+		fp_btn.tooltip_text = "Open Detached Flashpoint Briefing for %s %s (Command Tactical, Auto-Resolve, or Stand Down)." % [str(fp_act.get("officer_rank", "CO")), str(fp_act.get("officer_name", "Officer"))]
+		fp_btn.pressed.connect(_show_flashpoint_modal)
+		inspector_actions_box.add_child(fp_btn)
 	if bool(s.get("pirate_base_alive", false)) and bool(s.get("den_discovered", false)):
 		var chk_p := FrontierOpsType.can_assault_pirate_base(state, pf, sys_id)
 		var abtn := Button.new()
@@ -3258,6 +3426,7 @@ func _get_cached_single_hover_path(from_h: String, to_h: String) -> Array:
 
 func _draw() -> void:
 	_quest_charm_rects.clear()
+	_flashpoint_charm_rect = Rect2()
 	if not visible or state == null or system_view_active:
 		return
 	var font := ThemeDB.fallback_font
@@ -3492,6 +3661,23 @@ func _draw() -> void:
 				draw_rect(q_rect, q_bg, true)
 				draw_rect(q_rect, q_bd, false, 1.8 if q_hov else 1.2)
 				draw_string(font, Vector2(q_rect.position.x, q_rect.position.y + q_h * 0.5 + float(q_fsize) * 0.36), q_txt, HORIZONTAL_ALIGNMENT_CENTER, q_w, q_fsize, q_fg)
+		var fp_d := FlashpointOpsType.active_flashpoint(state)
+		if not fp_d.is_empty() and str(fp_d.get("system_id", "")) == str(sid):
+			var fp_txt := "⚡ %s (%dd)" % [str(fp_d.get("short_title", "Flashpoint")), ceili(float(fp_d.get("days_left", 0.0)))]
+			var fp_fsize := GameSettingsType.scaled_px(9)
+			var fp_tw := font.get_string_size(fp_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fp_fsize).x
+			var fp_w := maxf(96.0, fp_tw + 16.0)
+			var fp_h := maxf(19.0, float(fp_fsize) + 8.0)
+			var fp_y_off := (-base_r - 58.0) if _quest_charm_rects.has(str(sid)) else (-base_r - 28.0)
+			var fp_rect := Rect2(sp.x - fp_w * 0.5, sp.y + fp_y_off - fp_h * 0.5, fp_w, fp_h)
+			_flashpoint_charm_rect = fp_rect
+			var fp_pulse := 0.72 + 0.28 * sin(anim_t * 5.0)
+			var fp_bg := Color(0.05, 0.19, 0.26, 0.96 if _hover_flashpoint_charm else 0.90)
+			var fp_bd := Color(0.45, 0.96, 1.0, 1.0 if _hover_flashpoint_charm else fp_pulse)
+			var fp_fg := Color(0.92, 0.98, 1.0)
+			draw_rect(fp_rect, fp_bg, true)
+			draw_rect(fp_rect, fp_bd, false, 2.0 if _hover_flashpoint_charm else 1.4)
+			draw_string(font, Vector2(fp_rect.position.x, fp_rect.position.y + fp_h * 0.5 + float(fp_fsize) * 0.36), fp_txt, HORIZONTAL_ALIGNMENT_CENTER, fp_w, fp_fsize, fp_fg)
 		var f_rem_g := float(s.get("sensor_fouled_days", 0.0))
 		if f_rem_g > 0.01:
 			var f_pulse := 0.55 + 0.35 * sin(anim_t * 5.0)

@@ -27,6 +27,7 @@ const PirateOpsType = preload("res://scripts/strategic/pirate_ops.gd")
 const HighCommandType = preload("res://scripts/strategic/high_command.gd")
 const DomesticFactionsType = preload("res://scripts/strategic/domestic_factions.gd")
 const SpotlightChronicleType = preload("res://scripts/strategic/spotlight_chronicle.gd")
+const FlashpointOpsType = preload("res://scripts/strategic/flashpoint_ops.gd")
 
 const SAVE_PATH := "user://strategic_campaign.json"
 const PREBATTLE_SAVE_PATH := "user://strategic_campaign_prebattle.json"
@@ -1006,6 +1007,7 @@ func step_days(dt_days: float) -> Dictionary:
 	PoliticsSystemType.step_days(self, dt_days)
 	DomesticFactionsType.step_days(self, dt_days)
 	SpotlightChronicleType.step_days(self, dt_days)
+	FlashpointOpsType.step_days(self, dt_days)
 	OniSystemType.step_days(self, dt_days)
 	PirateOpsType.step_days(self, dt_days)
 	MinorPolitiesType.step_days(self, dt_days)
@@ -1587,6 +1589,8 @@ func auto_resolve_pending() -> Dictionary:
 func apply_tactical_result(enc: Dictionary, result: Dictionary) -> String:
 	var enc_d := enc.duplicate(true)
 	pending_encounter.clear()
+	if str(enc_d.get("encounter_kind", "fleet")) == "flashpoint":
+		return FlashpointOpsType.resolve_tactical_outcome(self, enc_d, str(result.get("outcome", "lost")) == "won", result)
 	var pf_ids := _encounter_fleet_ids(enc_d, "player_fleet_ids", "player_fleet_id")
 	var hf_ids := _encounter_fleet_ids(enc_d, "hostile_fleet_ids", "hostile_fleet_id")
 	var p_status: Dictionary = result.get("friendly_status", {})

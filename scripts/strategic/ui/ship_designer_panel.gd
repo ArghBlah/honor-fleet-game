@@ -178,7 +178,7 @@ func _build_ui() -> void:
 	cp.add_theme_stylebox_override("panel", _card_style(Color(0.30, 0.62, 0.84, 0.80)))
 	cols.add_child(cp)
 	var cv := VBoxContainer.new()
-	cv.add_theme_constant_override("separation", 6)
+	cv.add_theme_constant_override("separation", 4)
 	cp.add_child(cv)
 
 	var nh := HBoxContainer.new()
@@ -209,25 +209,23 @@ func _build_ui() -> void:
 	space_bar = ProgressBar.new()
 	space_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	space_bar.show_percentage = false
-	space_bar.custom_minimum_size = Vector2(0.0, 12.0)
+	space_bar.custom_minimum_size = Vector2(0.0, 11.0)
 	sp_row.add_child(space_bar)
 
-	var sc_slots := ScrollContainer.new()
-	sc_slots.custom_minimum_size = Vector2(0.0, 260.0)
-	sc_slots.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	sc_slots.size_flags_vertical = Control.SIZE_FILL
-	cv.add_child(sc_slots)
+	# Build 151: No-scroll center column — mount component steppers directly above a compact hit-location grid.
 	slots_box = VBoxContainer.new()
 	slots_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	slots_box.add_theme_constant_override("separation", 6)
-	sc_slots.add_child(slots_box)
+	slots_box.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	slots_box.add_theme_constant_override("separation", 3)
+	cv.add_child(slots_box)
 
 	var gh := Label.new()
 	gh.text = "GENERATED 11x19 SITS HIT-LOCATION GRID (HOVER ANY COMPARTMENT FOR DETAILS)"
-	gh.add_theme_font_size_override("font_size", 11)
+	gh.add_theme_font_size_override("font_size", 10)
 	gh.add_theme_color_override("font_color", Color(0.58, 0.90, 1.0))
 	cv.add_child(gh)
 	grid_preview = HitGridPreviewType.new()
+	grid_preview.custom_minimum_size = Vector2(360.0, 145.0)
 	cv.add_child(grid_preview)
 
 	# Right Column: Live Specs, Build Requirements & Save Button
@@ -407,7 +405,7 @@ func _refresh_editor() -> void:
 
 	var cols_box := HBoxContainer.new()
 	cols_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	cols_box.add_theme_constant_override("separation", 20)
+	cols_box.add_theme_constant_override("separation", 16)
 	slots_box.add_child(cols_box)
 
 	var col_groups := [
@@ -417,12 +415,12 @@ func _refresh_editor() -> void:
 	for cg in col_groups:
 		var col_v := VBoxContainer.new()
 		col_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		col_v.add_theme_constant_override("separation", 4)
+		col_v.add_theme_constant_override("separation", 2)
 		cols_box.add_child(col_v)
 
 		var hdr := Label.new()
 		hdr.text = str(cg[0])
-		hdr.add_theme_font_size_override("font_size", 11)
+		hdr.add_theme_font_size_override("font_size", 10)
 		hdr.add_theme_color_override("font_color", Color(cg[1]))
 		col_v.add_child(hdr)
 
@@ -438,18 +436,20 @@ func _refresh_editor() -> void:
 			var cur_v := int(d[key])
 			var hb := HBoxContainer.new()
 			hb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			hb.add_theme_constant_override("separation", 6)
+			hb.add_theme_constant_override("separation", 4)
 			col_v.add_child(hb)
 			var l := Label.new()
 			l.text = lbl_txt
+			l.add_theme_font_size_override("font_size", 11)
 			l.tooltip_text = tip
 			l.mouse_filter = Control.MOUSE_FILTER_STOP
 			l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			l.custom_minimum_size = Vector2(180.0, 0.0)
+			l.custom_minimum_size = Vector2(165.0, 0.0)
 			hb.add_child(l)
 			var minus_b := Button.new()
 			minus_b.text = "-"
-			minus_b.custom_minimum_size = Vector2(28.0, 0.0)
+			minus_b.add_theme_font_size_override("font_size", 11)
+			minus_b.custom_minimum_size = Vector2(24.0, 22.0)
 			minus_b.disabled = cur_v <= min_v
 			var cap_k := key
 			var cap_step := step_v
@@ -460,13 +460,15 @@ func _refresh_editor() -> void:
 			hb.add_child(minus_b)
 			var vl := Label.new()
 			vl.text = "%d" % cur_v
-			vl.custom_minimum_size = Vector2(34.0, 0.0)
+			vl.add_theme_font_size_override("font_size", 11)
+			vl.custom_minimum_size = Vector2(30.0, 0.0)
 			vl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 			vl.add_theme_color_override("font_color", Color(1.0, 0.90, 0.45))
 			hb.add_child(vl)
 			var plus_b := Button.new()
 			plus_b.text = "+"
-			plus_b.custom_minimum_size = Vector2(28.0, 0.0)
+			plus_b.add_theme_font_size_override("font_size", 11)
+			plus_b.custom_minimum_size = Vector2(24.0, 22.0)
 			var eff_max := max_v
 			var lock_tip := ""
 			if key == "sidewall_tier" and max_v >= 5 and BuResType.field_level(emp, "defenses") < 2:

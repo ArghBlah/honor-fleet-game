@@ -959,8 +959,9 @@ func _refresh_spotlight_drawer() -> void:
 		if not tl.is_empty():
 			var le: Dictionary = tl[tl.size() - 1]
 			last_ev = "  [color=#84a2bc][%s %s][/color]" % [str(le.get("date", "")), str(le.get("text", ""))]
-		lines.append("• [color=#ffe680][b]%s %s[/b][/color] (%s) — [color=#9ee8ff]%s[/color]%s" % [
-			str(rec.get("rank_title", "CO")), str(rec.get("name", "?")), str(rec.get("ship_name", "?")), t_str, last_ev])
+		var scar_tag := " [color=#ff8a7a][SCARRED][/color]" if bool(rec.get("scarred", false)) else ""
+		lines.append("• [color=#ffe680][b]%s %s[/b][/color]%s (%s) — [color=#9ee8ff]%s[/color]%s" % [
+			str(rec.get("rank_title", "CO")), str(rec.get("name", "?")), scar_tag, str(rec.get("ship_name", "?")), t_str, last_ev])
 	if not nems.is_empty():
 		lines.append("[color=#ff8a7a][b]RECURRING NEMESES[/b][/color]")
 		for n_item in nems:

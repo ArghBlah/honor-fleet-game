@@ -77,6 +77,11 @@ static func ensure_chronicle(state) -> Dictionary:
 	ch["next_inquiry_day"] = float(ch.get("next_inquiry_day", 65.0))
 	ch["next_inquiry_id"] = maxi(1, int(ch.get("next_inquiry_id", 1)))
 	ch["resolved_inquiries"] = maxi(0, int(ch.get("resolved_inquiries", 0)))
+	if typeof(ch.get("flashpoint", null)) != TYPE_DICTIONARY:
+		ch["flashpoint"] = {}
+	ch["next_flashpoint_day"] = float(ch.get("next_flashpoint_day", 55.0))
+	ch["next_flashpoint_id"] = maxi(1, int(ch.get("next_flashpoint_id", 1)))
+	ch["completed_flashpoints"] = maxi(0, int(ch.get("completed_flashpoints", 0)))
 	if (ch["nemeses"] as Array).is_empty():
 		_seed_nemeses(state, ch)
 	return ch
@@ -341,6 +346,20 @@ static func add_timeline_entry(state, officer_id: String, text: String) -> void:
 	tl.append({"date": _date_str(state), "text": text})
 	if tl.size() > MAX_TIMELINE_ENTRIES:
 		rec["timeline"] = tl.slice(tl.size() - MAX_TIMELINE_ENTRIES)
+
+
+static func mark_officer_scarred(state, officer_id: String, reason: String) -> bool:
+	if state == null or officer_id.is_empty():
+		return false
+	var ch := ensure_chronicle(state)
+	var cast: Dictionary = ch["cast"]
+	if not cast.has(officer_id):
+		return false
+	var rec: Dictionary = cast[officer_id]
+	rec["scarred"] = true
+	cast[officer_id] = rec
+	add_timeline_entry(state, officer_id, reason)
+	return true
 
 
 static func on_admiral_promoted(state, off: Dictionary, ship_name: String) -> void:
@@ -618,7 +637,8 @@ static func build_shareable_chronicle_text(state) -> String:
 		for t_item in (rec.get("ties", []) as Array):
 			tie_parts.append(str((t_item as Dictionary).get("label", "")))
 		var ties_s := " | ".join(tie_parts) if not tie_parts.is_empty() else "Independent"
-		lines.append("- %s %s (%s) — %s" % [str(rec.get("rank_title", "CO")), str(rec.get("name", "?")), str(rec.get("ship_name", "?")), ties_s])
+		var scar_tag := " [SCARRED]" if bool(rec.get("scarred", false)) else ""
+		lines.append("- %s %s%s (%s) — %s" % [str(rec.get("rank_title", "CO")), str(rec.get("name", "?")), scar_tag, str(rec.get("ship_name", "?")), ties_s])
 		for ev in (rec.get("timeline", []) as Array):
 			var ed: Dictionary = ev
 			lines.append("    [%s] %s" % [str(ed.get("date", "")), str(ed.get("text", ""))])

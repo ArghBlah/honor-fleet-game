@@ -43,7 +43,7 @@ var _last_ch := 12.0
 
 
 func _init() -> void:
-	custom_minimum_size = Vector2(460.0, 260.0)
+	custom_minimum_size = Vector2(360.0, 145.0)
 	size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	size_flags_vertical = Control.SIZE_EXPAND_FILL
 	mouse_filter = Control.MOUSE_FILTER_STOP
