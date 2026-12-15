@@ -157,7 +157,10 @@ Working with the owner
 
 ### Build history since the notes were consolidated
 
-- Build 153 (Officer Political Alignments, Slower Trade Lanes, Operational Hull Wear, BuRes Breakthrough Pause/Blink & Quarterly ONI Dossiers; 2026-12-15; not yet run in Godot):
+- Build 154 (Bouncing Dispatch Bubbles for Diplomatic Proposals & Admiralty Mandates; 2026-12-15; not yet run in Godot):
+  - **Attention-Grabbing Dispatch Bounce (`scripts/strategic/ui/dispatch_bubble_bar.gd`)**: Incoming empire diplomatic proposals (`DIPLOMATIC DISPATCH`) and new Admiralty Mandates (`NEW ADMIRALTY MANDATE`) now bounce smoothly (~6px hop with subtle highlight pulse) in the top dispatch bar until clicked or dismissed.
+
+- Build 153 (Officer Political Alignments, Slower Trade Lanes, Operational Hull Wear, BuRes Breakthrough Pause/Blink & Quarterly ONI Dossiers; 2026-12-15; confirmed working in Godot):
   - **Officer Political Alignments & Faction Ire (`scripts/strategic/bupers_system.gd`, `scripts/strategic/ui/bupers_panel.gd`)**: COs and Fleet Admirals now carry `[Old Guard]` (Conservative) or `[Modernizer]` alignments (~60% aligned, deterministic fallback for existing saves). Relieving an aligned officer and replacing them with the opposite alignment shifts the **Admiralty Board** and **Nobility / Great Houses** tug-of-war bars (`±8` CO / `±14` Admiral), and repeated opposite-alignment replacements trigger **Faction Ire** (`-5%` to `-8%` loyalty hit + political dispatch).
   - **Slower Trade Lane Promotions (`scripts/strategic/trade_lanes.gd`)**: Raised stage thresholds (`25 / 55 / 85 / 115`, max `120`) and trimmed per-transit gain (`1.8` base, `+0.9` wormhole, `+0.7` trade treaty) so lanes mature over years of sustained commerce rather than promoting too early.
   - **Gradual Operational Component Wear (`scripts/strategic/strategic_state.gd`)**: Active ships away from a friendly port (`-1.5%/mo`) or while empire Spares are at `0` (`-3.0%/mo`) gradually lose hull readiness down to a `55%` floor until returning to a friendly port or receiving Spares, logging a clean `BuLog WEAR` alert once fleet average hull drops below `85%`.

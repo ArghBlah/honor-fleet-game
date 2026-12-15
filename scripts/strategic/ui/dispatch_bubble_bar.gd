@@ -49,6 +49,8 @@ var _filter_open := false
 var _filter_checks: Dictionary = {}  # cat_id -> CheckBox
 var _bubble_btns: Dictionary = {}    # sig -> Button
 var _blink_sigs: Dictionary = {}     # sig -> true (BuRes breakthroughs)
+var _bounce_sigs: Dictionary = {}    # sig -> true (Diplomatic proposals & Admiralty mandates)
+var _bounce_base_y: Dictionary = {}  # sig -> float baseline Y inside bubble_strip
 var _blink_t: float = 0.0
 var _oni_banner_cb: CheckBox
 var _hover_tip_card: MilspecPanelType
@@ -66,15 +68,27 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
-	if _blink_sigs.is_empty():
+	if _blink_sigs.is_empty() and _bounce_sigs.is_empty():
 		return
 	_blink_t += delta
-	var pulse: float = 0.5 + 0.5 * sin(_blink_t * 7.5)
-	var col := Color(0.55 + 0.45 * pulse, 1.0, 0.72 + 0.28 * pulse, 0.42 + 0.58 * pulse)
-	for sig_k in _blink_sigs.keys():
-		var btn: Button = _bubble_btns.get(sig_k, null) as Button
-		if btn != null and is_instance_valid(btn):
-			btn.modulate = col
+	if not _blink_sigs.is_empty():
+		var pulse: float = 0.5 + 0.5 * sin(_blink_t * 7.5)
+		var col := Color(0.55 + 0.45 * pulse, 1.0, 0.72 + 0.28 * pulse, 0.42 + 0.58 * pulse)
+		for sig_k in _blink_sigs.keys():
+			var btn: Button = _bubble_btns.get(sig_k, null) as Button
+			if btn != null and is_instance_valid(btn):
+				btn.modulate = col
+	if not _bounce_sigs.is_empty():
+		var hop: float = absf(sin(_blink_t * 5.2)) * 6.0
+		var glow: float = 0.86 + 0.14 * absf(sin(_blink_t * 5.2))
+		for sig_b in _bounce_sigs.keys():
+			var bbtn: Button = _bubble_btns.get(sig_b, null) as Button
+			if bbtn != null and is_instance_valid(bbtn):
+				if not _bounce_base_y.has(sig_b):
+					_bounce_base_y[sig_b] = bbtn.position.y
+				bbtn.position.y = float(_bounce_base_y[sig_b]) - hop
+				if not _blink_sigs.has(sig_b):
+					bbtn.modulate = Color(1.0, glow, glow, 1.0)
 
 
 func _build_ui() -> void:
@@ -378,6 +392,7 @@ static func _classify_event(ev: Dictionary, st: StrategicStateType) -> Dictionar
 		"sys_id": match_sid,
 		"bureau_tab": b_tab,
 		"blink": raw_text.contains("BuRes BREAKTHROUGH"),
+		"bounce": raw_text.contains("DIPLOMATIC DISPATCH (") or raw_text.contains("NEW ADMIRALTY MANDATE ("),
 	}
 
 
@@ -697,6 +712,8 @@ func _rebuild_strip() -> void:
 			ob.queue_free()
 	_bubble_btns.clear()
 	_blink_sigs.clear()
+	_bounce_sigs.clear()
+	_bounce_base_y.clear()
 
 	var insert_at := 1
 	for b in active_bubbles:
@@ -747,6 +764,8 @@ func _rebuild_strip() -> void:
 		_bubble_btns[sig] = btn
 		if bool(bd.get("blink", false)):
 			_blink_sigs[sig] = true
+		if bool(bd.get("bounce", false)):
+			_bounce_sigs[sig] = true
 
 	if _clear_all_btn != null:
 		_clear_all_btn.visible = active_bubbles.size() >= 2
