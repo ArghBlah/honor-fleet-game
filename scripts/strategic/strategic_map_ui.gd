@@ -35,6 +35,7 @@ const FogOfWarType = preload("res://scripts/strategic/fog_of_war.gd")
 const InSystemMovementType = preload("res://scripts/strategic/in_system_movement.gd")
 const TradeLanesType = preload("res://scripts/strategic/trade_lanes.gd")
 const FlashpointOpsType = preload("res://scripts/strategic/flashpoint_ops.gd")
+const GalacticEventsType = preload("res://scripts/strategic/galactic_events.gd")
 
 const FAST_HEAVY_INTERVAL := 0.28
 
@@ -170,6 +171,15 @@ var flashpoint_cmd_btn: Button
 var flashpoint_auto_btn: Button
 var flashpoint_decline_btn: Button
 var flashpoint_close_btn: Button
+var galactic_event_cue_btn: Button
+var galactic_event_panel: MilspecPanelType
+var galactic_event_hdr: Label
+var galactic_event_sub: Label
+var galactic_event_body: RichTextLabel
+var galactic_event_choices_box: VBoxContainer
+var galactic_event_close_btn: Button
+var build_version_lbl: Label
+var _build_label_str: String = ""
 var status_toast_lbl: Label
 var toast_timer := 0.0
 var missing_prospector_banner: MilspecPanelType
@@ -267,6 +277,12 @@ func _init_seen_log_tracking() -> void:
 			_seen_prospector_sigs[_event_sig(ev)] = true
 
 
+func set_build_label(lbl: String) -> void:
+	_build_label_str = lbl
+	if build_version_lbl != null:
+		build_version_lbl.text = ("Build %s" % lbl) if lbl != "" else ""
+
+
 func bind_state(st: StrategicStateType) -> void:
 	state = st
 	sim_paused = true
@@ -300,6 +316,10 @@ func bind_state(st: StrategicStateType) -> void:
 		encounter_panel.visible = false
 	if flashpoint_panel != null:
 		flashpoint_panel.visible = false
+	if galactic_event_panel != null:
+		galactic_event_panel.visible = false
+	if galactic_event_cue_btn != null:
+		galactic_event_cue_btn.visible = false
 	if victory_modal != null:
 		victory_modal.visible = false
 	if bureau_drawer != null:
@@ -990,15 +1010,51 @@ func _build_hud() -> void:
 	oni_dossier_cue_btn.offset_right = 195.0
 	oni_dossier_cue_btn.offset_top = 48.0
 	oni_dossier_cue_btn.offset_bottom = 82.0
-	oni_dossier_cue_btn.text = "NEW ONI INTEL DOSSIERS READY — Click to Review"
+	oni_dossier_cue_btn.text = "QUARTERLY ONI INTEL DOSSIERS READY — Click to Review"
 	oni_dossier_cue_btn.icon = StrategicIconsType.get_icon("oni", Color(0.95, 0.62, 1.0))
-	oni_dossier_cue_btn.tooltip_text = "Fresh monthly Office of Naval Intelligence dossiers have arrived. Click to open ONI Dossiers."
+	oni_dossier_cue_btn.tooltip_text = "Fresh quarterly Office of Naval Intelligence dossiers have arrived. Click to open ONI Dossiers (mute in Alerts)."
 	oni_dossier_cue_btn.add_theme_stylebox_override("normal", _panel_style(Color(0.11, 0.05, 0.19, 0.94), Color(0.88, 0.48, 1.0, 0.95)))
 	oni_dossier_cue_btn.add_theme_stylebox_override("hover", _panel_style(Color(0.18, 0.08, 0.28, 0.98), Color(1.0, 0.72, 1.0, 1.0)))
 	oni_dossier_cue_btn.add_theme_color_override("font_color", Color(0.96, 0.80, 1.0))
 	oni_dossier_cue_btn.visible = false
 	oni_dossier_cue_btn.pressed.connect(_open_oni_dossiers)
 	add_child(oni_dossier_cue_btn)
+
+	# Build 152: Slim top-center Galactic Event Cue Banner (Zero new Bureaus)
+	galactic_event_cue_btn = Button.new()
+	galactic_event_cue_btn.anchor_left = 0.5
+	galactic_event_cue_btn.anchor_right = 0.5
+	galactic_event_cue_btn.anchor_top = 0.0
+	galactic_event_cue_btn.anchor_bottom = 0.0
+	galactic_event_cue_btn.offset_left = -245.0
+	galactic_event_cue_btn.offset_right = 245.0
+	galactic_event_cue_btn.offset_top = 86.0
+	galactic_event_cue_btn.offset_bottom = 118.0
+	galactic_event_cue_btn.text = "✦ GALACTIC EVENT — Click for Admiralty Decision"
+	galactic_event_cue_btn.tooltip_text = "A major 3-Act Honorverse Galactic Event requires your Admiralty decision."
+	galactic_event_cue_btn.add_theme_stylebox_override("normal", _panel_style(Color(0.20, 0.14, 0.04, 0.94), Color(1.0, 0.80, 0.34, 0.96)))
+	galactic_event_cue_btn.add_theme_stylebox_override("hover", _panel_style(Color(0.28, 0.20, 0.06, 0.98), Color(1.0, 0.92, 0.55, 1.0)))
+	galactic_event_cue_btn.add_theme_color_override("font_color", Color(1.0, 0.92, 0.68))
+	galactic_event_cue_btn.visible = false
+	galactic_event_cue_btn.pressed.connect(_show_galactic_event_modal)
+	add_child(galactic_event_cue_btn)
+
+	# Build 153: Subtle build number badge in lower-right corner of 4X view
+	build_version_lbl = Label.new()
+	build_version_lbl.anchor_left = 1.0
+	build_version_lbl.anchor_right = 1.0
+	build_version_lbl.anchor_top = 1.0
+	build_version_lbl.anchor_bottom = 1.0
+	build_version_lbl.offset_left = -120.0
+	build_version_lbl.offset_right = -16.0
+	build_version_lbl.offset_top = -26.0
+	build_version_lbl.offset_bottom = -8.0
+	build_version_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	build_version_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	build_version_lbl.add_theme_font_size_override("font_size", 11)
+	build_version_lbl.add_theme_color_override("font_color", Color(0.55, 0.72, 0.86, 0.72))
+	build_version_lbl.text = ("Build %s" % _build_label_str) if _build_label_str != "" else ""
+	add_child(build_version_lbl)
 
 	# Build 117: Missing Prospector Amber Alert Banner
 	missing_prospector_banner = MilspecPanelType.new(true, true, 10.0, 6.0)
@@ -1197,6 +1253,53 @@ func _build_hud() -> void:
 	)
 	fp_btns2.add_child(flashpoint_close_btn)
 
+	# Build 152: Grounded 3-Act Galactic Event Decision Modal
+	galactic_event_panel = MilspecPanelType.new(false, true, 16.0, 14.0)
+	galactic_event_panel.anchor_left = 0.5
+	galactic_event_panel.anchor_right = 0.5
+	galactic_event_panel.anchor_top = 0.5
+	galactic_event_panel.anchor_bottom = 0.5
+	galactic_event_panel.offset_left = -350.0
+	galactic_event_panel.offset_right = 350.0
+	galactic_event_panel.offset_top = -245.0
+	galactic_event_panel.offset_bottom = 245.0
+	galactic_event_panel.visible = false
+	add_child(galactic_event_panel)
+	var ge_v := VBoxContainer.new()
+	ge_v.add_theme_constant_override("separation", 8)
+	galactic_event_panel.add_child(ge_v)
+	galactic_event_hdr = Label.new()
+	galactic_event_hdr.text = "✦ GALACTIC EVENT"
+	galactic_event_hdr.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	galactic_event_hdr.add_theme_font_size_override("font_size", 17)
+	galactic_event_hdr.add_theme_color_override("font_color", Color(1.0, 0.85, 0.42))
+	ge_v.add_child(galactic_event_hdr)
+	galactic_event_sub = Label.new()
+	galactic_event_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	galactic_event_sub.add_theme_font_size_override("font_size", 12)
+	galactic_event_sub.add_theme_color_override("font_color", Color(0.62, 0.90, 1.0))
+	ge_v.add_child(galactic_event_sub)
+	galactic_event_body = RichTextLabel.new()
+	galactic_event_body.bbcode_enabled = true
+	galactic_event_body.fit_content = true
+	galactic_event_body.custom_minimum_size = Vector2(0.0, 88.0)
+	ge_v.add_child(galactic_event_body)
+	galactic_event_choices_box = VBoxContainer.new()
+	galactic_event_choices_box.add_theme_constant_override("separation", 6)
+	galactic_event_choices_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	ge_v.add_child(galactic_event_choices_box)
+	var ge_foot := HBoxContainer.new()
+	ge_foot.alignment = BoxContainer.ALIGNMENT_CENTER
+	ge_v.add_child(ge_foot)
+	galactic_event_close_btn = Button.new()
+	galactic_event_close_btn.text = "Decide Later"
+	galactic_event_close_btn.custom_minimum_size = Vector2(150.0, 28.0)
+	galactic_event_close_btn.pressed.connect(func() -> void:
+		if galactic_event_panel != null:
+			galactic_event_panel.visible = false
+	)
+	ge_foot.add_child(galactic_event_close_btn)
+
 	# Admiralty Bureau Command Drawer (BuPers, BuShips, BuLog, BuRes, Budget)
 	bureau_drawer = BureauDrawerType.new()
 	bureau_drawer.state_changed.connect(func(msg: String) -> void:
@@ -1300,6 +1403,8 @@ func _enforce_modal_z_order() -> void:
 		move_child(encounter_panel, n - 1)
 	if flashpoint_panel != null and flashpoint_panel.get_parent() == self:
 		move_child(flashpoint_panel, n - 1)
+	if galactic_event_panel != null and galactic_event_panel.get_parent() == self:
+		move_child(galactic_event_panel, n - 1)
 	if victory_modal != null and victory_modal.get_parent() == self:
 		move_child(victory_modal, n - 1)
 
@@ -1307,6 +1412,7 @@ func _enforce_modal_z_order() -> void:
 func _is_modal_blocking() -> bool:
 	return (encounter_panel != null and encounter_panel.visible) \
 		or (flashpoint_panel != null and flashpoint_panel.visible) \
+		or (galactic_event_panel != null and galactic_event_panel.visible) \
 		or (bureau_drawer != null and bureau_drawer.visible) \
 		or (quick_convoy_modal != null and quick_convoy_modal.visible) \
 		or (ship_dossier != null and ship_dossier.visible) \
@@ -2107,7 +2213,7 @@ func _show_encounter_modal(enc: Dictionary) -> void:
 	var enc_kind := str(enc.get("encounter_kind", "fleet"))
 	if encounter_hdr != null:
 		if enc_kind == "convoy_ambush":
-			encounter_hdr.text = "CONVOY AMBUSH — INTERCEPT!"
+			encounter_hdr.text = "CONVOY AMBUSH — %s!" % str(enc.get("system_name", "DEEP SPACE")).to_upper()
 			encounter_hdr.add_theme_color_override("font_color", Color(1.0, 0.80, 0.32))
 		elif enc_kind == "pirate_base":
 			encounter_hdr.text = "PIRATE BASE ASSAULT"
@@ -2237,6 +2343,14 @@ func _process(delta: float) -> void:
 		_heavy_refresh_accum += delta
 		var old_day := int(floor(state.day_float))
 		var enc := state.step_days(delta * 1.5 * sim_speed)
+		if bool(state.bures.get("pending_breakthrough_pause", false)):
+			state.bures["pending_breakthrough_pause"] = false
+			sim_paused = true
+			_update_speed_buttons()
+			_show_toast("BuRes BREAKTHROUGH (PAUSED) — Click the blinking dispatch bubble to inspect!")
+			_refresh_all(true)
+		if GalacticEventsType.has_pending_decision(state) and galactic_event_cue_btn != null and not galactic_event_cue_btn.visible:
+			_refresh_galactic_event_cue()
 		if not state.pending_system_alert.is_empty():
 			var alrt: Dictionary = state.pending_system_alert.duplicate(true)
 			state.pending_system_alert.clear()
@@ -2622,6 +2736,70 @@ func _on_flashpoint_decline_pressed() -> void:
 	queue_redraw()
 
 
+func _refresh_galactic_event_cue() -> void:
+	if galactic_event_cue_btn == null or state == null:
+		return
+	var show_cue := GalacticEventsType.has_pending_decision(state) and not system_view_active
+	galactic_event_cue_btn.visible = show_cue
+	if show_cue:
+		var ev: Dictionary = GalacticEventsType.active_event(state)
+		var act_n: int = int(ev.get("act", 1))
+		var rom: String = "ACT I" if act_n == 1 else ("ACT II" if act_n == 2 else "ACT III")
+		var d_left: int = ceili(float(ev.get("days_left", 0.0)))
+		galactic_event_cue_btn.text = "✦ GALACTIC EVENT (%s): %s · %dd — Click for Decision" % [rom, str(ev.get("short_title", "Crisis")), d_left]
+		var oni_on := (oni_dossier_cue_btn != null and oni_dossier_cue_btn.visible)
+		galactic_event_cue_btn.offset_top = 86.0 if oni_on else 48.0
+		galactic_event_cue_btn.offset_bottom = 118.0 if oni_on else 80.0
+
+
+func _show_galactic_event_modal() -> void:
+	if state == null or galactic_event_panel == null:
+		return
+	var ev: Dictionary = GalacticEventsType.active_event(state)
+	if ev.is_empty() or not bool(ev.get("awaiting_choice", false)):
+		galactic_event_panel.visible = false
+		return
+	sim_paused = true
+	_update_speed_buttons()
+	var brief: Dictionary = GalacticEventsType.get_act_brief(ev)
+	var act_n: int = int(ev.get("act", 1))
+	var pips: String = "● ○ ○" if act_n == 1 else ("● ● ○" if act_n == 2 else "● ● ●")
+	var d_left: int = ceili(float(ev.get("days_left", 0.0)))
+	galactic_event_hdr.text = "✦ %s" % str(ev.get("title", "GALACTIC EVENT")).to_upper()
+	galactic_event_sub.text = "%s   |   %s   |   Sector: %s   |   %dd window" % [pips, str(brief.get("act_label", "ACT")), str(ev.get("system_name", "Frontier")), d_left]
+	galactic_event_body.text = str(brief.get("body", ""))
+	for ch_n in galactic_event_choices_box.get_children():
+		ch_n.queue_free()
+	for c_item in (brief.get("choices", []) as Array):
+		var cd: Dictionary = c_item
+		var cid: String = str(cd.get("id", ""))
+		var box := VBoxContainer.new()
+		box.add_theme_constant_override("separation", 2)
+		galactic_event_choices_box.add_child(box)
+		var btn := Button.new()
+		btn.text = str(cd.get("label", "Choose"))
+		btn.custom_minimum_size = Vector2(0.0, 32.0)
+		var c_col: Color = cd.get("color", Color(0.85, 0.92, 1.0))
+		btn.add_theme_color_override("font_color", c_col)
+		btn.tooltip_text = str(cd.get("detail", ""))
+		btn.pressed.connect(func() -> void:
+			var res := GalacticEventsType.choose_option(state, cid, false)
+			if galactic_event_panel != null:
+				galactic_event_panel.visible = false
+			_show_toast(str(res.get("msg", "Decision recorded.")))
+			_refresh_all(true)
+			queue_redraw()
+		)
+		box.add_child(btn)
+		var det := Label.new()
+		det.text = "   " + str(cd.get("detail", ""))
+		det.add_theme_font_size_override("font_size", 11)
+		det.add_theme_color_override("font_color", Color(0.70, 0.80, 0.90))
+		box.add_child(det)
+	galactic_event_panel.visible = true
+	_enforce_modal_z_order()
+
+
 func _pick_fleet_at(mpos: Vector2) -> String:
 	if state == null:
 		return ""
@@ -2744,7 +2922,7 @@ func _refresh_top_bar() -> void:
 		oni_btn.modulate = Color(0.50, 1.0, 0.78) if q_ready > 0 else (Color(0.95, 0.65, 1.0) if unread_dos else Color.WHITE)
 		if oni_dossier_cue_btn != null:
 			var drawer_open := (bureau_drawer != null and bureau_drawer.visible) or (encounter_panel != null and encounter_panel.visible) or (victory_modal != null and victory_modal.visible)
-			var want_cue := unread_dos and not drawer_open
+			var want_cue := unread_dos and GameSettingsType.is_oni_dossier_banner_enabled() and not drawer_open
 			if oni_dossier_cue_btn.visible != want_cue:
 				oni_dossier_cue_btn.visible = want_cue
 				_reposition_top_banners()
@@ -2782,6 +2960,7 @@ func _refresh_all(force_heavy: bool = true) -> void:
 			valid_sync.append(str(sid_f))
 	sync_selected_ids = valid_sync
 	_refresh_top_bar()
+	_refresh_galactic_event_cue()
 	_check_missing_prospector_logs()
 	_check_victory_proclamation()
 	if force_heavy:

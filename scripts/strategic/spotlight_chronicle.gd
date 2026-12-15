@@ -82,6 +82,12 @@ static func ensure_chronicle(state) -> Dictionary:
 	ch["next_flashpoint_day"] = float(ch.get("next_flashpoint_day", 55.0))
 	ch["next_flashpoint_id"] = maxi(1, int(ch.get("next_flashpoint_id", 1)))
 	ch["completed_flashpoints"] = maxi(0, int(ch.get("completed_flashpoints", 0)))
+	if typeof(ch.get("galactic_event", null)) != TYPE_DICTIONARY:
+		ch["galactic_event"] = {}
+	ch["next_galactic_event_day"] = float(ch.get("next_galactic_event_day", 120.0))
+	ch["next_galactic_event_id"] = maxi(1, int(ch.get("next_galactic_event_id", 1)))
+	if typeof(ch.get("galactic_history", null)) != TYPE_ARRAY:
+		ch["galactic_history"] = []
 	if (ch["nemeses"] as Array).is_empty():
 		_seed_nemeses(state, ch)
 	return ch
@@ -650,4 +656,12 @@ static func build_shareable_chronicle_text(state) -> String:
 			str(nem.get("title", "")), str(nem.get("name", "?")), str(nem.get("faction", "")).to_upper(),
 			int(nem.get("encounters", 0)), int(nem.get("wins_against_player", 0)), int(nem.get("losses_to_player", 0)),
 			str(nem.get("status", "active")).to_upper()])
+	var ghist: Array = ch.get("galactic_history", [])
+	if not ghist.is_empty():
+		lines.append("\n[GALACTIC CHRONICLE]")
+		for gh_item in ghist:
+			if typeof(gh_item) != TYPE_DICTIONARY:
+				continue
+			var gd: Dictionary = gh_item
+			lines.append("- [%s] %s (%s) — %s" % [str(gd.get("date", "")), str(gd.get("title", "Event")), str(gd.get("system_name", "Frontier")), str(gd.get("ending", ""))])
 	return "\n".join(lines)

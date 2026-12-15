@@ -166,24 +166,38 @@ static func _pick_target_system(state, scenario_kind: String) -> String:
 	return str(pool[pick_i])
 
 
+static func _is_flag_rank(role: String, rank_title: String) -> bool:
+	var r_up: String = role.to_upper()
+	if r_up == "FSL" or r_up == "ADMIRAL":
+		return true
+	var rt_low: String = rank_title.to_lower()
+	return rt_low.contains("admiral") or rt_low.contains("space lord")
+
+
 static func _pick_starring_officer(state, ch: Dictionary) -> Dictionary:
 	SpotlightChronicleType.sync_cast_from_state(state)
 	var pf: String = str(state.player_faction)
-	var candidates: Array = []
-	# 1. Prefer an active Spotlight CO/Admiral (non-FSL) or promising ship CO
+	var light_classes: Array = ["basic_lac", "wayfarer_q", "falcon", "courageous", "pegasus", "apollo", "crusader"]
+	var spotlight_cos: Array = []
+	var light_cos: Array = []
+	var other_cos: Array = []
+	# 1. Eligible Spotlight ship COs ONLY (never Flag Officers / Admirals / First Space Lord on small detached ops)
 	var cast: Dictionary = ch.get("cast", {})
 	for oid_k in cast.keys():
 		var rec: Dictionary = cast[oid_k]
-		if str(rec.get("role", "")) != "FSL":
-			candidates.append({
-				"id": str(oid_k),
-				"name": str(rec.get("name", "Officer")),
-				"rank_title": str(rec.get("rank_title", "Captain")),
-				"ship_name": str(rec.get("ship_name", "Detachment")),
-				"is_spotlight": true,
-				"raw_officer": {},
-			})
-	# 2. Also gather active non-acting ship COs so rising officers can earn Spotlight Cast!
+		var r_str: String = str(rec.get("role", ""))
+		var rt_str: String = str(rec.get("rank_title", "Captain"))
+		if _is_flag_rank(r_str, rt_str):
+			continue
+		spotlight_cos.append({
+			"id": str(oid_k),
+			"name": str(rec.get("name", "Officer")),
+			"rank_title": rt_str,
+			"ship_name": str(rec.get("ship_name", "Detachment")),
+			"is_spotlight": true,
+			"raw_officer": {},
+		})
+	# 2. Active non-acting ship COs (preferring light/detached warship COs over capital ship captains)
 	for fid in state.fleets.keys():
 		var flt: Dictionary = state.fleets[fid]
 		if str(flt.get("faction", "")) != pf:
@@ -196,15 +210,28 @@ static func _pick_starring_officer(state, ch: Dictionary) -> Dictionary:
 			var cid: String = str(cap.get("id", ""))
 			if cid == "" or cast.has(cid):
 				continue
-			candidates.append({
+			var entry: Dictionary = {
 				"id": cid,
 				"name": str(cap.get("name", "Captain")),
 				"rank_title": "Captain",
 				"ship_name": str(sh.get("name", "Warship")),
 				"is_spotlight": false,
 				"raw_officer": cap.duplicate(true),
-			})
-	if candidates.is_empty():
+			}
+			if light_classes.has(str(sh.get("class_id", ""))):
+				light_cos.append(entry)
+			else:
+				other_cos.append(entry)
+	var pool: Array = []
+	if not spotlight_cos.is_empty() and not light_cos.is_empty():
+		pool = spotlight_cos + light_cos
+	elif not spotlight_cos.is_empty():
+		pool = spotlight_cos + other_cos
+	elif not light_cos.is_empty():
+		pool = light_cos
+	elif not other_cos.is_empty():
+		pool = other_cos
+	if pool.is_empty():
 		return {
 			"id": "",
 			"name": "Commander A. Vance",
@@ -213,8 +240,8 @@ static func _pick_starring_officer(state, ch: Dictionary) -> Dictionary:
 			"is_spotlight": false,
 			"raw_officer": {},
 		}
-	var pick_i: int = int(state.rng.randi_range(0, candidates.size() - 1))
-	return candidates[pick_i] as Dictionary
+	var pick_i: int = int(state.rng.randi_range(0, pool.size() - 1))
+	return pool[pick_i] as Dictionary
 
 
 static func _spawn_flashpoint(state, ch: Dictionary) -> void:

@@ -536,8 +536,9 @@ func _add_billet_row(ship_uid: String, role: String, off: Dictionary, ship_name:
 	var rtag := " [%s]" % str(off.get("rarity", "Rare")) if is_rare else ""
 	var sp_rec := SpotlightChronicleType.get_spotlight_officer(state, str(off.get("id", ""))) if state != null else {}
 	var sp_tag := " ★SPOTLIGHT" if not sp_rec.is_empty() else ""
+	var al_tag := BuPersType.alignment_badge(off)
 	var l_top := Label.new()
-	l_top.text = "%s: %s (%s)%s%s%s" % [role, str(off.get("name", "Vacant")), grade, rtag, sp_tag, cas_txt]
+	l_top.text = "%s: %s (%s)%s%s%s%s" % [role, str(off.get("name", "Vacant")), grade, al_tag, rtag, sp_tag, cas_txt]
 	l_top.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	l_top.custom_minimum_size = Vector2(10.0, 0.0)
 	l_top.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -626,7 +627,7 @@ func _add_flag_officer_card(fleet_id: String, bp: Dictionary) -> void:
 	hdr_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hdr_lbl.add_theme_font_size_override("font_size", 12)
 	if not adm.is_empty():
-		hdr_lbl.text = "FLAG OFFICER (FLEET ADMIRAL): RADM %s · %s" % [str(adm.get("name", "Admiral")), str(adm.get("doctrine_label", "Flag"))]
+		hdr_lbl.text = "FLAG OFFICER (FLEET ADMIRAL): RADM %s%s · %s" % [str(adm.get("name", "Admiral")), BuPersType.alignment_badge(adm), str(adm.get("doctrine_label", "Flag"))]
 		hdr_lbl.add_theme_color_override("font_color", Color(1.0, 0.88, 0.38))
 		top_hb.add_child(hdr_lbl)
 		var rel_a := Button.new()
@@ -797,7 +798,7 @@ func _refresh_reserve(bp: Dictionary) -> void:
 		row2.add_theme_constant_override("v_separation", 4)
 		if is_adm:
 			var adm_extra := " (WIA %dmo)" % int(o.get("wia_months", 1)) if cas == "wia" else ""
-			lbl.text = "[RADM] %s (%s) @ %s%s" % [str(o["name"]), str(o.get("doctrine_label", "Flag")), off_sname, adm_extra]
+			lbl.text = "[RADM] %s%s (%s) @ %s%s" % [str(o["name"]), BuPersType.alignment_badge(o), str(o.get("doctrine_label", "Flag")), off_sname, adm_extra]
 			lbl.tooltip_text = str(o.get("doctrine_summary", ""))
 			lbl.add_theme_color_override("font_color", Color(1.0, 0.48, 0.44) if cas != "" else Color(1.0, 0.88, 0.38))
 			cv.add_child(lbl)
@@ -831,7 +832,7 @@ func _refresh_reserve(bp: Dictionary) -> void:
 			extra = " [%s: %s]" % [str(o.get("rarity", "Rare")), str(o.get("perk", ""))]
 		if cas == "wia":
 			extra += " (WIA %dmo)" % int(o.get("wia_months", 1))
-		lbl.text = "[%s] %s (%s) @ %s%s" % [role_s, str(o["name"]), str(o["grade"]), off_sname, extra]
+		lbl.text = "[%s] %s%s (%s) @ %s%s" % [role_s, str(o["name"]), BuPersType.alignment_badge(o), str(o["grade"]), off_sname, extra]
 		lbl.add_theme_color_override("font_color", Color(1.0, 0.48, 0.44) if cas != "" else (Color(1.0, 0.88, 0.38) if is_rare else _grade_color(str(o["grade"]))))
 		cv.add_child(lbl)
 		cv.add_child(row2)
@@ -896,8 +897,8 @@ func _refresh_candidates(bp: Dictionary) -> void:
 		vb.add_theme_constant_override("separation", 3)
 		hb.add_child(vb)
 		var t1 := Label.new()
-		t1.text = "[%s] %s (%s)%s — %d Cr/yr salary" % [
-			c_role, str(c["name"]), str(c["grade"]),
+		t1.text = "[%s] %s%s (%s)%s — %d Cr/yr salary" % [
+			c_role, str(c["name"]), BuPersType.alignment_badge(c), str(c["grade"]),
 			"  ★ %s CO" % str(c.get("rarity", "Rare")) if is_rare else "",
 			int(c.get("salary", 8))]
 		t1.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART

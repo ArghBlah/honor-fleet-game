@@ -5,6 +5,7 @@ extends RefCounted
 
 const OfficerTraitsType = preload("res://scripts/combat/officer_traits.gd")
 const OfficerPersonalityType = preload("res://scripts/combat/officer_personality.gd")
+const DomesticFactionsType = preload("res://scripts/strategic/domestic_factions.gd")
 const CampaignStateType = preload("res://scripts/campaign_state.gd")
 const MinorPolitiesType = preload("res://scripts/strategic/minor_polities.gd")
 const SpotlightChronicleType = preload("res://scripts/strategic/spotlight_chronicle.gd")
@@ -209,18 +210,80 @@ static func _roll_grade(state, faction_id: String, officer_bias: bool) -> String
 	return "POOR"
 
 
+static func officer_alignment(off: Dictionary) -> String:
+	if off.is_empty() or bool(off.get("acting", false)):
+		return ""
+	if off.has("alignment"):
+		return str(off.get("alignment", ""))
+	var role_s: String = str(off.get("role", "")).to_upper()
+	if role_s != "CO" and role_s != "ADM":
+		return ""
+	var seed_str: String = str(off.get("character_id", "")) if str(off.get("character_id", "")) != "" else str(off.get("id", off.get("name", "")))
+	var h: int = absi(seed_str.hash()) % 10
+	if h < 3:
+		return "conservative"
+	if h < 6:
+		return "modernizer"
+	return ""
+
+
+static func alignment_badge(off: Dictionary) -> String:
+	var al: String = officer_alignment(off)
+	if al == "conservative":
+		return " [Old Guard]"
+	if al == "modernizer":
+		return " [Modernizer]"
+	return ""
+
+
+static func _apply_political_replacement(state, faction_id: String, prev_align: String, new_align: String, slot_label: String, is_admiral: bool) -> String:
+	if state == null or prev_align == "" or new_align == "" or prev_align == new_align:
+		return ""
+	var bp := ensure_empire_bupers(state, faction_id)
+	if typeof(bp.get("political_snubs", null)) != TYPE_DICTIONARY:
+		bp["political_snubs"] = {"conservative": 0, "modernizer": 0}
+	var snubs: Dictionary = bp["political_snubs"]
+	var cnt: int = int(snubs.get(prev_align, 0)) + 1
+	snubs[prev_align] = cnt
+	bp["political_snubs"] = snubs
+	var lean_delta: float = (14.0 if is_admiral else 8.0) * (1.0 if new_align == "modernizer" else -1.0)
+	DomesticFactionsType.nudge_bloc_lean(state, faction_id, "admiralty", lean_delta)
+	DomesticFactionsType.nudge_bloc_lean(state, faction_id, "nobility", lean_delta * 0.8)
+	var snub_lbl: String = "Old Guard / Conservatives" if prev_align == "conservative" else "Modernizers / Reformers"
+	var new_lbl: String = "Modernizer" if new_align == "modernizer" else "Old Guard"
+	var ire_hit: float = 0.0
+	if cnt >= 2:
+		ire_hit = -8.0 if is_admiral else -5.0
+		DomesticFactionsType.adjust_bloc(state, faction_id, "nobility", ire_hit)
+		DomesticFactionsType.adjust_bloc(state, faction_id, "admiralty", ire_hit * 0.7)
+	else:
+		ire_hit = -3.0 if is_admiral else -2.0
+		DomesticFactionsType.adjust_bloc(state, faction_id, "nobility", ire_hit)
+	DomesticFactionsType.sync_empire_approval(state, faction_id)
+	if faction_id == str(state.player_faction):
+		if cnt >= 2:
+			state.add_log("FACTION IRE (%s): Replacing an aligned officer on %s with a %s provoked %s (%+.0f%% Loyalty, Tug-of-War shifted)!" % [
+				snub_lbl, slot_label, new_lbl, snub_lbl, ire_hit], "politics")
+		else:
+			state.add_log("POLITICAL SHIFT: Installing a %s on %s shifted the Admiralty & Nobility Tug-of-War (%s displeased, %+.0f%%)." % [
+				new_lbl, slot_label, snub_lbl, ire_hit], "politics")
+	return " [%s %+.0f%%]" % [snub_lbl, ire_hit]
+
+
 static func _make_officer(state, faction_id: String, role: String, grade: String, char_id: String) -> Dictionary:
 	var oid := _next_officer_uid(state, faction_id)
 	var def_loc := capital_of(state, faction_id)
 	if char_id != "" and OfficerTraitsType.RARE_CHARACTERS.has(char_id):
 		var cdef: Dictionary = OfficerTraitsType.RARE_CHARACTERS[char_id]
 		var cost_cr := 260 if str(cdef.get("rarity", "Rare")) == "Legendary" else 175
+		var r_align := "conservative" if (absi(char_id.hash()) % 2) == 0 else "modernizer"
 		return {
 			"id": oid,
 			"name": str(cdef["name"]),
 			"role": "CO",
 			"grade": "ELITE" if str(cdef.get("rarity", "")) == "Legendary" else "VETERAN",
 			"personality": str(cdef.get("personality", "steady")),
+			"alignment": r_align,
 			"character_id": char_id,
 			"rarity": str(cdef.get("rarity", "Rare")),
 			"perk": str(cdef.get("perk", "")),
@@ -236,6 +299,13 @@ static func _make_officer(state, faction_id: String, role: String, grade: String
 		}
 	var pers := OfficerPersonalityType.pick(state.rng.randi_range(1, OfficerPersonalityType.total_weight())) if role == "CO" else ""
 	var tr_arr: Array = [] if role == "CO" else OfficerTraitsType.roll_starting_traits(role, grade, state.rng)
+	var o_align := ""
+	if role == "CO" or role == "ADM":
+		var a_roll: int = int(state.rng.randi_range(0, 9))
+		if a_roll < 3:
+			o_align = "conservative"
+		elif a_roll < 6:
+			o_align = "modernizer"
 	var base_hire := int(OFFICER_HIRE_COST.get(grade, 55))
 	if not tr_arr.is_empty():
 		var tinfo: Dictionary = OfficerTraitsType.trait_info(str(tr_arr[0]))
@@ -249,6 +319,7 @@ static func _make_officer(state, faction_id: String, role: String, grade: String
 		"role": role,
 		"grade": grade,
 		"personality": pers,
+		"alignment": o_align,
 		"character_id": "",
 		"rarity": "Standard",
 		"perk": "",
@@ -357,10 +428,15 @@ static func _install_officer_on_ship(state, faction_id: String, ship: Dictionary
 	var role := str(off.get("role", "TAC"))
 	if role == "CO":
 		var prev_co: Dictionary = ship.get("captain", {})
+		var prev_al: String = officer_alignment(prev_co)
+		if prev_al == "":
+			prev_al = str(ship.get("last_relieved_co_align", ""))
 		if not prev_co.is_empty() and str(prev_co.get("casualty", "")) != "kia" and not bool(prev_co.get("acting", false)) and not bool(prev_co.get("entourage", false)):
 			prev_co["location_sys_id"] = loc_sys
 			pool.append(prev_co)
 		ship["captain"] = off
+		ship["last_relieved_co_align"] = ""
+		_apply_political_replacement(state, faction_id, prev_al, officer_alignment(off), str(ship.get("name", "Warship")), false)
 		# Apply Rare CO entourage drawback if present (e.g. Iron Duke's Poor HELM & ATO)
 		var cid := str(off.get("character_id", ""))
 		if cid != "":
@@ -477,6 +553,7 @@ static func unassign_officer(state, faction_id: String, ship_uid: String, role: 
 		var cur_co: Dictionary = ship.get("captain", {})
 		if cur_co.is_empty() or bool(cur_co.get("acting", false)):
 			return {"ok": false, "msg": "No commissioned CO assigned."}
+		ship["last_relieved_co_align"] = officer_alignment(cur_co)
 		if str(cur_co.get("casualty", "")) != "kia" and not bool(cur_co.get("entourage", false)):
 			cur_co["location_sys_id"] = cur_sys
 			pool.append(cur_co)
@@ -1144,15 +1221,20 @@ static func assign_admiral_to_fleet(state, faction_id: String, admiral_id: Strin
 	if off_sys == flt_sys:
 		pool.remove_at(off_idx)
 		var prev_adm: Dictionary = flt.get("admiral", {})
+		var prev_al: String = officer_alignment(prev_adm)
+		if prev_al == "":
+			prev_al = str(flt.get("last_relieved_adm_align", ""))
 		if not prev_adm.is_empty() and str(prev_adm.get("casualty", "")) != "kia":
 			prev_adm["location_sys_id"] = flt_sys
 			pool.append(prev_adm)
 		off["location_sys_id"] = flt_sys
 		flt["admiral"] = off
+		flt["last_relieved_adm_align"] = ""
+		var pol_note: String = _apply_political_replacement(state, faction_id, prev_al, officer_alignment(off), str(flt.get("name", "Fleet")), true)
 		return {
 			"ok": true,
 			"in_transit": false,
-			"msg": "RADM %s hoisted flag aboard %s (%s)." % [str(off["name"]), str(flt["name"]), str(off.get("doctrine_label", ""))],
+			"msg": "RADM %s hoisted flag aboard %s (%s).%s" % [str(off["name"]), str(flt["name"]), str(off.get("doctrine_label", "")), pol_note],
 		}
 	var lct = _logistics_convoys(state)
 	var disp: Dictionary = lct.dispatch_admiral_transport(state, faction_id, off_sys, fleet_id, off)
@@ -1188,6 +1270,7 @@ static func unassign_admiral(state, faction_id: String, fleet_id: String) -> Dic
 		cur_sys = capital_of(state, faction_id)
 	var bp := ensure_empire_bupers(state, faction_id)
 	var pool: Array = bp["officer_pool"]
+	flt["last_relieved_adm_align"] = officer_alignment(adm)
 	flt["admiral"] = {}
 	if str(adm.get("casualty", "")) != "kia":
 		adm["location_sys_id"] = cur_sys
@@ -1213,10 +1296,15 @@ static func complete_admiral_delivery(state, faction_id: String, fleet_id: Strin
 		return
 	var flt: Dictionary = state.fleets[fleet_id]
 	var prev_adm: Dictionary = flt.get("admiral", {})
+	var prev_al: String = officer_alignment(prev_adm)
+	if prev_al == "":
+		prev_al = str(flt.get("last_relieved_adm_align", ""))
 	if not prev_adm.is_empty() and str(prev_adm.get("casualty", "")) != "kia":
 		prev_adm["location_sys_id"] = loc_sys
 		pool.append(prev_adm)
 	flt["admiral"] = clean_adm
+	flt["last_relieved_adm_align"] = ""
+	_apply_political_replacement(state, faction_id, prev_al, officer_alignment(clean_adm), str(flt.get("name", "Fleet")), true)
 	if faction_id == str(state.player_faction):
 		state.add_log("BuPers PAX ARRIVED: RADM %s hoisted flag aboard %s (%s)!" % [
 			str(clean_adm.get("name", "Admiral")), str(flt["name"]), str(clean_adm.get("doctrine_label", ""))], "info")

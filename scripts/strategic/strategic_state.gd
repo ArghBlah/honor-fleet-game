@@ -28,6 +28,7 @@ const HighCommandType = preload("res://scripts/strategic/high_command.gd")
 const DomesticFactionsType = preload("res://scripts/strategic/domestic_factions.gd")
 const SpotlightChronicleType = preload("res://scripts/strategic/spotlight_chronicle.gd")
 const FlashpointOpsType = preload("res://scripts/strategic/flashpoint_ops.gd")
+const GalacticEventsType = preload("res://scripts/strategic/galactic_events.gd")
 
 const SAVE_PATH := "user://strategic_campaign.json"
 const PREBATTLE_SAVE_PATH := "user://strategic_campaign_prebattle.json"
@@ -1008,6 +1009,7 @@ func step_days(dt_days: float) -> Dictionary:
 	DomesticFactionsType.step_days(self, dt_days)
 	SpotlightChronicleType.step_days(self, dt_days)
 	FlashpointOpsType.step_days(self, dt_days)
+	GalacticEventsType.step_days(self, dt_days)
 	OniSystemType.step_days(self, dt_days)
 	PirateOpsType.step_days(self, dt_days)
 	MinorPolitiesType.step_days(self, dt_days)
@@ -1138,24 +1140,49 @@ func _run_monthly_tick() -> void:
 	ConquestSystemType.monthly_tick(self)
 	if last_month_tick > 0 and (last_month_tick % 12) == 6:
 		BuPersType.semi_annual_accelerated_tick(self, START_YEAR + int(last_month_tick / 12))
-	# Build 137: Field repairs & monthly automatic rearming require orbiting a station or depot.
+	# Build 137 / 153: Field repairs & monthly automatic rearming require orbiting a station or depot.
 	# Neutral ports allow self-repair only (no free supplies); player gets commercial markup prompt.
+	# Build 153: Active ships deployed away from a friendly port (or when the empire is out of Spares)
+	# very gradually suffer operational component wear (floored at 55% hull) until returning to port.
 	for flt_id in fleets.keys():
 		var flt: Dictionary = fleets[flt_id]
-		if str(flt["transit_to"]) != "":
-			continue
-		var flt_sid := str(flt["system_id"])
-		var sys: Dictionary = systems.get(flt_sid, {})
-		if sys.is_empty():
-			continue
 		var flt_fac := str(flt["faction"])
 		var emp: Dictionary = empires.get(flt_fac, {})
 		if emp.is_empty():
 			continue
+		var in_transit := str(flt["transit_to"]) != ""
+		var flt_sid := str(flt["system_id"])
+		var sys: Dictionary = systems.get(flt_sid, {})
+		var is_friendly_p: bool = (not in_transit) and (not sys.is_empty()) and is_system_friendly_port(flt_fac, flt_sid)
+		var out_of_spares: bool = int(emp.get("spares", 0)) <= 0
+		if not is_friendly_p or out_of_spares:
+			var wear_rate: float = 3.0 if out_of_spares else 1.5
+			var worn_any := false
+			var hull_sum := 0.0
+			var active_cnt := 0
+			for sh_w in (flt["ships"] as Array):
+				var sh_wd: Dictionary = sh_w
+				if bool(sh_wd.get("mothballed", false)) or bool(sh_wd.get("refitting", false)):
+					continue
+				active_cnt += 1
+				var cur_h: float = float(sh_wd.get("hull_pct", 100.0))
+				if cur_h > 55.0:
+					var new_h: float = maxf(55.0, cur_h - wear_rate)
+					sh_wd["hull_pct"] = new_h
+					if new_h < cur_h:
+						worn_any = true
+				hull_sum += float(sh_wd.get("hull_pct", 100.0))
+			if worn_any and active_cnt > 0 and flt_fac == player_faction:
+				var avg_h: float = hull_sum / float(active_cnt)
+				if avg_h < 85.0:
+					var why_s := "zero empire Spares" if out_of_spares else "extended deep-space deployment away from friendly port"
+					add_log("BuLog WEAR: %s components degrading (avg %d%% hull due to %s) — return to friendly port or dispatch Spares." % [
+						str(flt.get("name", "Fleet")), roundi(avg_h), why_s], "logistics")
+		if in_transit or sys.is_empty():
+			continue
 		var dock_i: Dictionary = is_fleet_docked_at_station(flt)
 		if not bool(dock_i.get("docked", false)):
 			continue
-		var is_friendly_p: bool = is_system_friendly_port(flt_fac, flt_sid)
 		var sys_ow: String = str(sys.get("owner", ""))
 		if not is_friendly_p:
 			if sys_ow != "" and not is_hostile(flt_fac, sys_ow):

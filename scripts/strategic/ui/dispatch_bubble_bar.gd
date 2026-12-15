@@ -48,6 +48,9 @@ var filter_card: MilspecPanelType
 var _filter_open := false
 var _filter_checks: Dictionary = {}  # cat_id -> CheckBox
 var _bubble_btns: Dictionary = {}    # sig -> Button
+var _blink_sigs: Dictionary = {}     # sig -> true (BuRes breakthroughs)
+var _blink_t: float = 0.0
+var _oni_banner_cb: CheckBox
 var _hover_tip_card: MilspecPanelType
 var _hover_tip_lbl: RichTextLabel
 
@@ -60,6 +63,18 @@ func _init() -> void:
 func _ready() -> void:
 	_build_ui()
 	refresh_cic_theme()
+
+
+func _process(delta: float) -> void:
+	if _blink_sigs.is_empty():
+		return
+	_blink_t += delta
+	var pulse: float = 0.5 + 0.5 * sin(_blink_t * 7.5)
+	var col := Color(0.55 + 0.45 * pulse, 1.0, 0.72 + 0.28 * pulse, 0.42 + 0.58 * pulse)
+	for sig_k in _blink_sigs.keys():
+		var btn: Button = _bubble_btns.get(sig_k, null) as Button
+		if btn != null and is_instance_valid(btn):
+			btn.modulate = col
 
 
 func _build_ui() -> void:
@@ -263,6 +278,17 @@ func _build_ui() -> void:
 		fv.add_child(cb)
 		_filter_checks[fid] = cb
 
+	_oni_banner_cb = CheckBox.new()
+	_oni_banner_cb.text = "Quarterly ONI Dossier Banner"
+	_oni_banner_cb.tooltip_text = "Show the top-center banner when quarterly ONI intel dossiers arrive."
+	_oni_banner_cb.button_pressed = GameSettingsType.is_oni_dossier_banner_enabled()
+	_oni_banner_cb.add_theme_font_size_override("font_size", 11)
+	_oni_banner_cb.add_theme_color_override("font_color", Color(0.95, 0.72, 1.0))
+	_oni_banner_cb.toggled.connect(func(on: bool) -> void:
+		GameSettingsType.set_oni_dossier_banner_enabled(on)
+	)
+	fv.add_child(_oni_banner_cb)
+
 	var preset_row := HBoxContainer.new()
 	preset_row.add_theme_constant_override("separation", 6)
 	fv.add_child(preset_row)
@@ -351,6 +377,7 @@ static func _classify_event(ev: Dictionary, st: StrategicStateType) -> Dictionar
 		"category": cat,
 		"sys_id": match_sid,
 		"bureau_tab": b_tab,
+		"blink": raw_text.contains("BuRes BREAKTHROUGH"),
 	}
 
 
@@ -669,6 +696,7 @@ func _rebuild_strip() -> void:
 		if ob != null and is_instance_valid(ob):
 			ob.queue_free()
 	_bubble_btns.clear()
+	_blink_sigs.clear()
 
 	var insert_at := 1
 	for b in active_bubbles:
@@ -717,6 +745,8 @@ func _rebuild_strip() -> void:
 		bubble_strip.move_child(btn, insert_at)
 		insert_at += 1
 		_bubble_btns[sig] = btn
+		if bool(bd.get("blink", false)):
+			_blink_sigs[sig] = true
 
 	if _clear_all_btn != null:
 		_clear_all_btn.visible = active_bubbles.size() >= 2

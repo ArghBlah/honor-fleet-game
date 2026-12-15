@@ -373,6 +373,7 @@ static func monthly_tick(state) -> void:
 					if fid == state.player_faction:
 						var flbl := str((FIELD_DEFS[f] as Dictionary)["short"])
 						state.add_log("BuRes BREAKTHROUGH [%s Lv.%d]: %s — %s!" % [flbl, next_lv, str(bt_info["name"]), str(bt_info["effect"])], "alert")
+						state.bures["pending_breakthrough_pause"] = true
 		# Passive Sensors & Comms sweep can uncover hidden Pirate Bases near owned systems/fleets
 		var sensor_lv := int(levels.get("sensors", 0))
 		if sensor_lv > 0 and fid == state.player_faction:

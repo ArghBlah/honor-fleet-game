@@ -6,7 +6,7 @@ extends RefCounted
 const MinorPolitiesType = preload("res://scripts/strategic/minor_polities.gd")
 const DomesticFactionsType = preload("res://scripts/strategic/domestic_factions.gd")
 
-const MAX_VALUE := 100.0
+const MAX_VALUE := 120.0
 const MAX_APPROVAL_PER_MONTH := 1.0
 
 # Discrete improvement stages with strictly capped visual width/glow so lanes never crowd the map.
@@ -32,7 +32,7 @@ const STAGE_DEFS := [
 		"stage": 1,
 		"name": "Local Route",
 		"short": "S1",
-		"min_val": 15.0,
+		"min_val": 25.0,
 		"cr_per_side": 6.0,
 		"spares_per_side": 2,
 		"approval_per_side": 0.0,
@@ -48,7 +48,7 @@ const STAGE_DEFS := [
 		"stage": 2,
 		"name": "Regional Corridor",
 		"short": "S2",
-		"min_val": 35.0,
+		"min_val": 55.0,
 		"cr_per_side": 14.0,
 		"spares_per_side": 5,
 		"approval_per_side": 0.0,
@@ -64,7 +64,7 @@ const STAGE_DEFS := [
 		"stage": 3,
 		"name": "Bustling Arterial",
 		"short": "S3",
-		"min_val": 60.0,
+		"min_val": 85.0,
 		"cr_per_side": 24.0,
 		"spares_per_side": 9,
 		"approval_per_side": 0.15,
@@ -80,7 +80,7 @@ const STAGE_DEFS := [
 		"stage": 4,
 		"name": "Imperial Lifeline",
 		"short": "S4",
-		"min_val": 85.0,
+		"min_val": 115.0,
 		"cr_per_side": 38.0,
 		"spares_per_side": 14,
 		"approval_per_side": 0.25,
@@ -201,13 +201,13 @@ static func record_trader_transit(state, from_s: String, to_s: String, is_wormho
 		}
 	var rec: Dictionary = tlanes[k]
 	var old_stage := stage_for_value(float(rec.get("value", 0.0)))
-	var gain := 3.5
+	var gain := 1.8
 	if is_wormhole or bool(sa.get("wormhole_hub", false)) or bool(sb.get("wormhole_hub", false)):
-		gain += 2.0
+		gain += 0.9
 	if owa != "" and owb != "" and owa != owb:
 		var dk: String = str(state.diplo_key(owa, owb))
 		if str(state.treaties.get(dk, "")) == "trade":
-			gain += 1.5
+			gain += 0.7
 	var new_val := clampf(float(rec.get("value", 0.0)) + gain, 0.0, MAX_VALUE)
 	var new_stage := stage_for_value(new_val)
 	rec["value"] = new_val

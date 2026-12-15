@@ -310,6 +310,7 @@ static func generate_monthly_dossiers(state) -> Dictionary:
 		}
 	o["dossiers"] = dos
 	o["dossier_unread"] = true
+	o["last_dossier_month"] = int(state.last_month_tick)
 	return dos
 
 
@@ -743,7 +744,11 @@ static func _finish_executing_operation(state, op_id: String) -> Dictionary:
 
 
 static func monthly_tick(state) -> void:
-	generate_monthly_dossiers(state)
+	# Build 153: Refresh ONI Intel Dossiers quarterly (every 3 months) rather than every month.
+	var o := ensure_oni(state)
+	var last_m: int = int(o.get("last_dossier_month", -3))
+	if int(state.last_month_tick) - last_m >= 3 or (o["dossiers"] as Dictionary).is_empty():
+		generate_monthly_dossiers(state)
 
 
 static func sanitize_state(state, d: Dictionary) -> void:

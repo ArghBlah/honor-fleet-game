@@ -55,6 +55,7 @@ static var _ui_palette := DEFAULT_UI_PALETTE
 static var _hotkeys: Dictionary = {}
 static var _custom_formation_presets: Array = []
 static var _dispatch_filters: Dictionary = {}
+static var _oni_dossier_banner_enabled := true
 
 
 static func load_settings() -> void:
@@ -68,6 +69,7 @@ static func load_settings() -> void:
 	_hotkeys = HotkeyConfigType.default_bindings()
 	_custom_formation_presets = []
 	_dispatch_filters = DEFAULT_DISPATCH_FILTERS.duplicate()
+	_oni_dossier_banner_enabled = true
 	CicThemeType.set_active_palette(_ui_palette)
 	if not FileAccess.file_exists(SETTINGS_PATH):
 		return
@@ -99,6 +101,8 @@ static func load_settings() -> void:
 	_hotkeys = HotkeyConfigType.sanitize_bindings(d.get("hotkeys", {}))
 	_custom_formation_presets = _sanitize_formation_presets(d.get("formation_presets", []))
 	_dispatch_filters = _sanitize_dispatch_filters(d.get("dispatch_filters", {}))
+	var raw_oni_b = d.get("oni_dossier_banner_enabled", true)
+	_oni_dossier_banner_enabled = bool(raw_oni_b) if typeof(raw_oni_b) == TYPE_BOOL else true
 	CicThemeType.set_active_palette(_ui_palette)
 
 
@@ -111,7 +115,7 @@ static func save_settings() -> bool:
 	if _dispatch_filters.is_empty():
 		_dispatch_filters = DEFAULT_DISPATCH_FILTERS.duplicate()
 	f.store_string(JSON.stringify({
-		"version": 8,
+		"version": 9,
 		"text_scale": _text_scale,
 		"sfx_volume": _sfx_volume,
 		"chatter_callouts": _chatter_callouts,
@@ -121,6 +125,7 @@ static func save_settings() -> bool:
 		"hotkeys": _hotkeys,
 		"formation_presets": _custom_formation_presets,
 		"dispatch_filters": _dispatch_filters,
+		"oni_dossier_banner_enabled": _oni_dossier_banner_enabled,
 	}))
 	f.close()
 	return true
@@ -168,6 +173,21 @@ static func set_dispatch_filters(new_map: Dictionary, persist: bool = true) -> D
 	if persist:
 		save_settings()
 	return _dispatch_filters.duplicate()
+
+
+static func is_oni_dossier_banner_enabled() -> bool:
+	if not _loaded:
+		load_settings()
+	return _oni_dossier_banner_enabled
+
+
+static func set_oni_dossier_banner_enabled(on: bool, persist: bool = true) -> bool:
+	if not _loaded:
+		load_settings()
+	_oni_dossier_banner_enabled = bool(on)
+	if persist:
+		save_settings()
+	return _oni_dossier_banner_enabled
 
 
 static func text_scale() -> float:
