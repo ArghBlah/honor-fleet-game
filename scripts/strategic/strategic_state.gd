@@ -227,6 +227,7 @@ var events_log: Array = []         # [{"day": int, "text": String, "kind": Strin
 var pending_encounter: Dictionary = {}
 var pending_system_alert: Dictionary = {} # Build 129: auto-pause alert on detected hostile arrival
 var pending_neutral_supply_prompt: Dictionary = {} # Build 137: player prompt for neutral-port markup supplies
+var pending_breakthrough_pause: bool = false # Build 153: auto-pause on player BuRes breakthrough
 var rng := RandomNumberGenerator.new()
 var _adj_cache: Dictionary = {}
 
@@ -415,6 +416,7 @@ func new_campaign(chosen_faction: String = "manticore", seed_val: int = 0) -> vo
 	pending_encounter.clear()
 	pending_system_alert.clear()
 	pending_neutral_supply_prompt.clear()
+	pending_breakthrough_pause = false
 	_init_empires()
 	_generate_galaxy()
 	_init_diplomacy()
@@ -2176,6 +2178,7 @@ func from_dict(d: Dictionary) -> bool:
 	pending_encounter.clear()
 	pending_system_alert.clear()
 	pending_neutral_supply_prompt.clear()
+	pending_breakthrough_pause = false
 	# Idempotently initialize / migrate Build 108–128 (v1–v6) saves to Build 129 (v7) schemas
 	_init_slice2_systems()
 	return true

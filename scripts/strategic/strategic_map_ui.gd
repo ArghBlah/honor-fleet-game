@@ -2343,8 +2343,8 @@ func _process(delta: float) -> void:
 		_heavy_refresh_accum += delta
 		var old_day := int(floor(state.day_float))
 		var enc := state.step_days(delta * 1.5 * sim_speed)
-		if bool(state.bures.get("pending_breakthrough_pause", false)):
-			state.bures["pending_breakthrough_pause"] = false
+		if state.pending_breakthrough_pause:
+			state.pending_breakthrough_pause = false
 			sim_paused = true
 			_update_speed_buttons()
 			_show_toast("BuRes BREAKTHROUGH (PAUSED) — Click the blinking dispatch bubble to inspect!")
