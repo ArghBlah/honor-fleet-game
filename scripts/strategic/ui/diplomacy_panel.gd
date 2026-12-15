@@ -462,11 +462,17 @@ func refresh(st: StrategicStateType) -> void:
 	# Build 147 (Admiralty Chronicle Slice A): 4 Domestic Blocs + Admiralty Mandates
 	var df: Dictionary = DomesticFactionsType.ensure_empire_factions(state, pf)
 	var blocs: Dictionary = df.get("blocs", {})
-	var adm_lean := str(df.get("admiralty_lean", "balanced"))
 	var adm_lean_sc := float(df.get("admiralty_lean_score", 0.0))
-	var lean_txt := "Old Guard" if adm_lean == "old_guard" else ("Reformers" if adm_lean == "reformers" else "Balanced")
+	var dir_cd := DomesticFactionsType.directive_cooldown_left(state, pf)
+	var dir_cr := float(emp.get("treasury", 0.0))
+	var dir_ready := (dir_cd <= 0.5 and dir_cr >= DomesticFactionsType.DIRECTIVE_COST_CR)
 	var df_hdr := Label.new()
-	df_hdr.text = "DOMESTIC COALITION BLOCS"
+	if dir_cd > 0.5:
+		df_hdr.text = "DOMESTIC COALITION BLOCS  ·  Policy Directive: %dd cd" % ceili(dir_cd)
+	elif dir_cr < DomesticFactionsType.DIRECTIVE_COST_CR:
+		df_hdr.text = "DOMESTIC COALITION BLOCS  ·  Policy Directive: need %d Cr" % roundi(DomesticFactionsType.DIRECTIVE_COST_CR)
+	else:
+		df_hdr.text = "DOMESTIC COALITION BLOCS  ·  Policy Directive: READY (%d Cr · click ◀/▶)" % roundi(DomesticFactionsType.DIRECTIVE_COST_CR)
 	df_hdr.add_theme_font_size_override("font_size", 11)
 	df_hdr.add_theme_color_override("font_color", Color(0.58, 0.92, 1.0))
 	petitions_box.add_child(df_hdr)
@@ -527,23 +533,58 @@ func refresh(st: StrategicStateType) -> void:
 			var l_wing := str(axis.get("left", "Left"))
 			var r_wing := str(axis.get("right", "Right"))
 			var wing_now := r_wing if b_lean_sc >= 20.0 else (l_wing if b_lean_sc <= -20.0 else "Balanced")
+			var doc_info: Dictionary = DomesticFactionsType.bloc_doctrine_info(bid, b_lean_sc)
+			var doc_tier := str(doc_info.get("tier_tag", "Neutral"))
+			var doc_title := str(doc_info.get("title", "Drifting"))
+			var doc_sum := str(doc_info.get("summary", ""))
+			var cap_bid := bid
 			var lhb := HBoxContainer.new()
 			lhb.add_theme_constant_override("separation", 4)
 			bvb.add_child(lhb)
-			var left_l := Label.new()
-			left_l.text = "◀ %s" % l_wing
-			left_l.add_theme_font_size_override("font_size", 10)
-			left_l.add_theme_color_override("font_color", Color(0.96, 0.76, 0.38) if b_lean_sc < -10.0 else Color(0.58, 0.66, 0.76))
-			lhb.add_child(left_l)
+			var dir_status := ("Cooldown: %dd remaining" % ceili(dir_cd)) if dir_cd > 0.5 else (("Requires %d Cr" % roundi(DomesticFactionsType.DIRECTIVE_COST_CR)) if dir_cr < DomesticFactionsType.DIRECTIVE_COST_CR else "Ready")
+			var left_btn := Button.new()
+			left_btn.flat = true
+			left_btn.text = "◀ %s" % l_wing
+			left_btn.disabled = not dir_ready
+			left_btn.add_theme_font_size_override("font_size", 10)
+			var l_col := Color(0.96, 0.76, 0.38) if b_lean_sc < -10.0 else Color(0.66, 0.76, 0.86)
+			left_btn.add_theme_color_override("font_color", l_col)
+			left_btn.add_theme_color_override("font_disabled_color", Color(l_col.r, l_col.g, l_col.b, 0.65))
+			left_btn.tooltip_text = "Annual Policy Directive (%d Cr · 360d shared cooldown)\nNudge %s %.0f toward %s (-2%% loyalty friction).\nStatus: %s" % [
+				roundi(DomesticFactionsType.DIRECTIVE_COST_CR), str(b.get("name", bid.capitalize())), -DomesticFactionsType.DIRECTIVE_SHIFT, l_wing, dir_status]
+			left_btn.pressed.connect(func() -> void:
+				var dres: Dictionary = DomesticFactionsType.issue_policy_directive(state, state.player_faction, cap_bid, -1)
+				changed.emit(str(dres.get("msg", "")))
+				refresh(state)
+			)
+			lhb.add_child(left_btn)
 			var tug := _LeanTugBar.new(b_lean_sc)
-			tug.tooltip_text = "%s Internal Pressure: %s (%+.0f)\nLeft (-100): %s  |  0: Balanced  |  Right (+100): %s\n%s" % [
-				str(b.get("name", bid.capitalize())), wing_now, b_lean_sc, l_wing, r_wing, str(axis.get("desc", ""))]
+			tug.tooltip_text = "%s Internal Pressure: %s (%+.0f)\nActive Doctrine: [%s · %s] %s\nThresholds: Consensus -24..+24 | T1 ±35 | T2 ±70 | APEX ±90\nLeft (-100): %s  |  Right (+100): %s\n%s" % [
+				str(b.get("name", bid.capitalize())), wing_now, b_lean_sc, doc_tier, doc_title, doc_sum, l_wing, r_wing, str(axis.get("desc", ""))]
 			lhb.add_child(tug)
-			var right_l := Label.new()
-			right_l.text = "%s ▶" % r_wing
-			right_l.add_theme_font_size_override("font_size", 10)
-			right_l.add_theme_color_override("font_color", Color(0.45, 0.92, 1.0) if b_lean_sc > 10.0 else Color(0.58, 0.66, 0.76))
-			lhb.add_child(right_l)
+			var right_btn := Button.new()
+			right_btn.flat = true
+			right_btn.text = "%s ▶" % r_wing
+			right_btn.disabled = not dir_ready
+			right_btn.add_theme_font_size_override("font_size", 10)
+			var r_col := Color(0.45, 0.92, 1.0) if b_lean_sc > 10.0 else Color(0.66, 0.76, 0.86)
+			right_btn.add_theme_color_override("font_color", r_col)
+			right_btn.add_theme_color_override("font_disabled_color", Color(r_col.r, r_col.g, r_col.b, 0.65))
+			right_btn.tooltip_text = "Annual Policy Directive (%d Cr · 360d shared cooldown)\nNudge %s %+.0f toward %s (-2%% loyalty friction).\nStatus: %s" % [
+				roundi(DomesticFactionsType.DIRECTIVE_COST_CR), str(b.get("name", bid.capitalize())), DomesticFactionsType.DIRECTIVE_SHIFT, r_wing, dir_status]
+			right_btn.pressed.connect(func() -> void:
+				var dres: Dictionary = DomesticFactionsType.issue_policy_directive(state, state.player_faction, cap_bid, 1)
+				changed.emit(str(dres.get("msg", "")))
+				refresh(state)
+			)
+			lhb.add_child(right_btn)
+			var doc_l := Label.new()
+			doc_l.text = "[%s · %s] %s" % [doc_tier, doc_title, doc_sum]
+			doc_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			doc_l.add_theme_font_size_override("font_size", 10)
+			var d_col := Color(1.0, 0.82, 0.34) if doc_tier == "APEX" else (Color(0.45, 0.96, 0.72) if doc_tier == "Consensus" else ((Color(0.96, 0.76, 0.38) if b_lean_sc < 0.0 else Color(0.48, 0.90, 1.0)) if (doc_tier == "T1" or doc_tier == "T2") else Color(0.64, 0.72, 0.82)))
+			doc_l.add_theme_color_override("font_color", d_col)
+			bvb.add_child(doc_l)
 	petitions_box.add_child(HSeparator.new())
 	# Build 149 (Slice B): Active WAC Political Inquiry (max 1 at a time)
 	var ch_d: Dictionary = SpotlightChronicleType.ensure_chronicle(state)

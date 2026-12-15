@@ -4,6 +4,7 @@ class_name BuResSystem
 extends RefCounted
 
 const MinorPolitiesType = preload("res://scripts/strategic/minor_polities.gd")
+const DomesticFactionsType = preload("res://scripts/strategic/domestic_factions.gd")
 
 const FIELD_ORDER := ["propulsion", "missiles", "energy", "defenses", "sensors", "logistics"]
 const MAX_LEVEL := 5
@@ -336,6 +337,8 @@ static func monthly_tick(state) -> void:
 					funded = true
 		if not bool(br["stalled"]):
 			var rp_mult := 1.12 if fid == "manticore" else (1.05 if fid == "andermani" else 1.0)
+			var doc_m: Dictionary = DomesticFactionsType.empire_doctrine_modifiers(state, fid)
+			var bures_doc_m: float = float(doc_m.get("bures_mult", 1.0))
 			var boons: Dictionary = MinorPolitiesType.boons_for(state, fid)
 			var def_msl_boon := float(boons.get("res_def_msl_mult", 1.0))
 			var sens_boon := float(boons.get("res_sens_mult", 1.0))
@@ -346,7 +349,7 @@ static func monthly_tick(state) -> void:
 				var pct := float(alloc[f])
 				if funded and pct > 0.01:
 					var field_boon := def_msl_boon if (f == "defenses" or f == "missiles") else (sens_boon if f == "sensors" else 1.0)
-					var gained_rp := m_cost * (pct / 100.0) * rp_mult * field_boon
+					var gained_rp := m_cost * (pct / 100.0) * rp_mult * field_boon * bures_doc_m
 					invested[f] = float(invested[f]) + gained_rp
 				var cur_inv := float(invested[f])
 				if cur_inv <= 0.0:

@@ -784,7 +784,9 @@ static func annual_crew_graduation(state, faction_id: String) -> int:
 	var base := 160 + owned_systems * 90
 	var boons: Dictionary = MinorPolitiesType.boons_for(state, faction_id)
 	var polity_bonus := int(boons.get("acad_grads_bonus", 0))
-	return maxi(60, roundi(float(base) * float(tier_def.get("intake_mult", 1.0))) + polity_bonus)
+	var doc_m: Dictionary = DomesticFactionsType.empire_doctrine_modifiers(state, faction_id)
+	var crew_doc_m: float = float(doc_m.get("crew_mult", 1.0))
+	return maxi(60, roundi(float(base) * float(tier_def.get("intake_mult", 1.0)) * crew_doc_m) + polity_bonus)
 
 
 # Build 142: Population-scaled Manpower Cap, War Weariness & Enlistment / Retirement Attrition.

@@ -1158,7 +1158,8 @@ func _run_monthly_tick() -> void:
 		var is_friendly_p: bool = (not in_transit) and (not sys.is_empty()) and is_system_friendly_port(flt_fac, flt_sid)
 		var out_of_spares: bool = int(emp.get("spares", 0)) <= 0
 		if not is_friendly_p or out_of_spares:
-			var wear_rate: float = 3.0 if out_of_spares else 1.5
+			var doc_w: Dictionary = DomesticFactionsType.empire_doctrine_modifiers(self, flt_fac)
+			var wear_rate: float = (3.0 if out_of_spares else 1.5) * float(doc_w.get("wear_mult", 1.0))
 			var worn_any := false
 			var hull_sum := 0.0
 			var active_cnt := 0

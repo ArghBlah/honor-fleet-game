@@ -89,7 +89,7 @@ Working with the owner
 
 ## 1. Status
 
-- Latest build: 150 (**Center-Zero Tug-of-War Bars for All 4 Domestic Blocs & Mandate Deadline Tooltips** [extended `-100..+100` internal wing pressure bars to Merchant Cartels, Nobility, Admiralty, and Public & Frontier Worlds, and surfaced exact Mandate deadlines + lapse penalties in tooltips and active progress lines]; not yet run in Godot). `BUILD_LABEL` in playtest.gd reads 150.
+- Latest build: 155 (**Tiered Domestic Bloc Doctrines, Institutional Blind Spots & Annual Policy Directives** [Pragmatic Consensus at `-24..+24`, Tier 1 `±35`, Tier 2 `±70`, and Apex `±90` Honorverse capstones + institutional blind spots across all 4 Domestic Blocs wired into BuLog, BuRes, BuPers, and operational hull wear, plus `360d` Annual Policy Directive `◀`/`▶` wing nudge buttons inside Diplomacy -> Internal Politics]; not yet run in Godot). `BUILD_LABEL` in playtest.gd reads 155.
 - Agreed Upcoming Roadmap & Owner Ideas (recorded 2026-12-09 / 2026-12-10):
   1. **Star System Conquest, Orbital Blockades & Campaign Victory Conditions** — **BUILT in Build 118!**
   2. **Neutral Third Parties / Minor Polities (Grayson, Erewhon, Torch, Zanzibar, Alizon, Trevor's Star) — City-State System** — **BUILT in Build 119!** (Physical BuLog convoy delivery quest completion fixed in **Build 120!**)
@@ -156,6 +156,11 @@ Working with the owner
   on the battle log to pin it down.
 
 ### Build history since the notes were consolidated
+
+- Build 155 (Tiered Domestic Bloc Doctrines, Institutional Blind Spots & Annual Policy Directives; 2026-12-15; not yet run in Godot):
+  - **Tiered Bloc Doctrines & Institutional Blind Spots (`scripts/strategic/domestic_factions.gd`)**: Added symmetric doctrine ladders for all 4 Domestic Blocs (`merchants`, `nobility`, `admiralty`, `public`): **Pragmatic Consensus** (`-24..+24`, `+4%` loyalty cushion, zero blind spots), **Tier 1** (`±35`, clean specialty bonus), **Tier 2** (`±70`, stronger bonus + mild thematic friction), and **Apex** (`±90–100`, signature Honorverse doctrine capstone + real institutional blind spot so players weigh specialization vs. balance).
+  - **Empire-Wide Mechanical Wiring (`bulog_system.gd`, `bures_system.gd`, `bupers_system.gd`, `strategic_state.gd`)**: Routed `DomesticFactions.empire_doctrine_modifiers()` directly into monthly economy/trade/spares/missiles/shipyard output (`BuLog`), research velocity (`BuRes`), academy & volunteer manpower (`BuPers`), and operational hull wear away from friendly ports (`StrategicState`).
+  - **Annual Policy Directive Lever & Compact Doctrine UI (`scripts/strategic/ui/diplomacy_panel.gd`)**: Added `issue_policy_directive()` (`360d` shared cooldown, `75 Cr`, `±18` lean shift, `-2%` loyalty friction) wired to compact `◀` / `▶` wing buttons flanking each bloc's tug-of-war bar, plus a single `10pt` color-coded active doctrine summary line per bloc card (zero scrolling).
 
 - Build 154 (Bouncing Dispatch Bubbles for Diplomatic Proposals & Admiralty Mandates; 2026-12-15; not yet run in Godot):
   - **Attention-Grabbing Dispatch Bounce (`scripts/strategic/ui/dispatch_bubble_bar.gd`)**: Incoming empire diplomatic proposals (`DIPLOMATIC DISPATCH`) and new Admiralty Mandates (`NEW ADMIRALTY MANDATE`) now bounce smoothly (~6px hop with subtle highlight pulse) in the top dispatch bar until clicked or dismissed.

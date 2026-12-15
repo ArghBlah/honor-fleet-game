@@ -264,6 +264,265 @@ static func nudge_admiralty_lean(state, faction_id: String, delta: float) -> voi
 	nudge_bloc_lean(state, faction_id, "admiralty", delta)
 
 
+const DIRECTIVE_COOLDOWN_DAYS := 360.0
+const DIRECTIVE_COST_CR := 75.0
+const DIRECTIVE_SHIFT := 18.0
+
+
+static func bloc_doctrine_info(bloc_id: String, lean_score: float) -> Dictionary:
+	var out: Dictionary = {
+		"tier_tag": "Neutral",
+		"title": "Transitional",
+		"summary": "No active ideological doctrine (shift past ±35 for Tier 1, or hold -24..+24 for Consensus).",
+		"econ_mult": 1.0,
+		"trade_mult": 1.0,
+		"spares_mult": 1.0,
+		"msl_mult": 1.0,
+		"bures_mult": 1.0,
+		"yard_mult": 1.0,
+		"crew_mult": 1.0,
+		"wear_mult": 1.0,
+		"is_consensus": false,
+		"is_apex": false,
+	}
+	if absf(lean_score) <= 24.0:
+		out["tier_tag"] = "Consensus"
+		out["title"] = "Pragmatic Consensus"
+		out["summary"] = "Balanced stability (+4% loyalty cushion, zero institutional blind spots)"
+		out["is_consensus"] = true
+		return out
+	if bloc_id == "merchants":
+		if lean_score <= -90.0:
+			out["tier_tag"] = "APEX"
+			out["title"] = "Autarkic Fortress"
+			out["summary"] = "+30% Spares & Missiles · -18% Trade-Lane Cr (Blind Spot)"
+			out["spares_mult"] = 1.30
+			out["msl_mult"] = 1.30
+			out["trade_mult"] = 0.82
+			out["is_apex"] = true
+		elif lean_score <= -70.0:
+			out["tier_tag"] = "T2"
+			out["title"] = "Protected Industry"
+			out["summary"] = "+20% Spares & Missiles · -10% Trade-Lane Cr"
+			out["spares_mult"] = 1.20
+			out["msl_mult"] = 1.20
+			out["trade_mult"] = 0.90
+		elif lean_score <= -35.0:
+			out["tier_tag"] = "T1"
+			out["title"] = "Domestic Tariffs"
+			out["summary"] = "+10% Spares & Missiles"
+			out["spares_mult"] = 1.10
+			out["msl_mult"] = 1.10
+		elif lean_score >= 90.0:
+			out["tier_tag"] = "APEX"
+			out["title"] = "Mercantile Hegemony"
+			out["summary"] = "+40% Trade-Lane Cr · +10% Econ Cr · -15% Spares (Blind Spot)"
+			out["trade_mult"] = 1.40
+			out["econ_mult"] = 1.10
+			out["spares_mult"] = 0.85
+			out["is_apex"] = true
+		elif lean_score >= 70.0:
+			out["tier_tag"] = "T2"
+			out["title"] = "Open Shipping Lanes"
+			out["summary"] = "+26% Trade-Lane Cr · -8% Spares"
+			out["trade_mult"] = 1.26
+			out["spares_mult"] = 0.92
+		elif lean_score >= 35.0:
+			out["tier_tag"] = "T1"
+			out["title"] = "Free Trade Charters"
+			out["summary"] = "+14% Trade-Lane Cr"
+			out["trade_mult"] = 1.14
+	elif bloc_id == "nobility":
+		if lean_score <= -90.0:
+			out["tier_tag"] = "APEX"
+			out["title"] = "Old Money Patronage"
+			out["summary"] = "+18% Yard Speed · +10% Econ Cr · -15% BuRes R&D (Blind Spot)"
+			out["yard_mult"] = 1.18
+			out["econ_mult"] = 1.10
+			out["bures_mult"] = 0.85
+			out["is_apex"] = true
+		elif lean_score <= -70.0:
+			out["tier_tag"] = "T2"
+			out["title"] = "Estates & Yards"
+			out["summary"] = "+12% Yard Speed · +6% Econ Cr · -8% BuRes R&D"
+			out["yard_mult"] = 1.12
+			out["econ_mult"] = 1.06
+			out["bures_mult"] = 0.92
+		elif lean_score <= -35.0:
+			out["tier_tag"] = "T1"
+			out["title"] = "Conservative Stewardship"
+			out["summary"] = "+6% Yard Speed · +4% Econ Cr"
+			out["yard_mult"] = 1.06
+			out["econ_mult"] = 1.04
+		elif lean_score >= 90.0:
+			out["tier_tag"] = "APEX"
+			out["title"] = "Avant-Garde Patronage"
+			out["summary"] = "+28% BuRes R&D · -10% Econ Cr (Blind Spot)"
+			out["bures_mult"] = 1.28
+			out["econ_mult"] = 0.90
+			out["is_apex"] = true
+		elif lean_score >= 70.0:
+			out["tier_tag"] = "T2"
+			out["title"] = "Industrial Modernizers"
+			out["summary"] = "+18% BuRes R&D · -5% Econ Cr"
+			out["bures_mult"] = 1.18
+			out["econ_mult"] = 0.95
+		elif lean_score >= 35.0:
+			out["tier_tag"] = "T1"
+			out["title"] = "Reform Grants"
+			out["summary"] = "+10% BuRes R&D"
+			out["bures_mult"] = 1.10
+	elif bloc_id == "admiralty":
+		if lean_score <= -90.0:
+			out["tier_tag"] = "APEX"
+			out["title"] = "Wall of Battle Dogma"
+			out["summary"] = "+24% Yard Speed · -50% Deep-Space Wear · -15% BuRes (Blind Spot)"
+			out["yard_mult"] = 1.24
+			out["wear_mult"] = 0.50
+			out["bures_mult"] = 0.85
+			out["is_apex"] = true
+		elif lean_score <= -70.0:
+			out["tier_tag"] = "T2"
+			out["title"] = "Battleline Discipline"
+			out["summary"] = "+16% Yard Speed · -25% Deep-Space Wear · -8% BuRes"
+			out["yard_mult"] = 1.16
+			out["wear_mult"] = 0.75
+			out["bures_mult"] = 0.92
+		elif lean_score <= -35.0:
+			out["tier_tag"] = "T1"
+			out["title"] = "Old Guard Refits"
+			out["summary"] = "+10% Yard Speed"
+			out["yard_mult"] = 1.10
+		elif lean_score >= 90.0:
+			out["tier_tag"] = "APEX"
+			out["title"] = "Pod & Sensor Revolution"
+			out["summary"] = "+26% BuRes R&D · +12% Missiles · +25% Deep-Space Wear (Blind Spot)"
+			out["bures_mult"] = 1.26
+			out["msl_mult"] = 1.12
+			out["wear_mult"] = 1.25
+			out["is_apex"] = true
+		elif lean_score >= 70.0:
+			out["tier_tag"] = "T2"
+			out["title"] = "Tactical Reformers"
+			out["summary"] = "+18% BuRes R&D · +6% Missiles · +12% Wear"
+			out["bures_mult"] = 1.18
+			out["msl_mult"] = 1.06
+			out["wear_mult"] = 1.12
+		elif lean_score >= 35.0:
+			out["tier_tag"] = "T1"
+			out["title"] = "Doctrine Modernization"
+			out["summary"] = "+10% BuRes R&D"
+			out["bures_mult"] = 1.10
+	elif bloc_id == "public":
+		if lean_score <= -90.0:
+			out["tier_tag"] = "APEX"
+			out["title"] = "Peace Dividend"
+			out["summary"] = "+20% Econ Cr · -18% Crew Graduation (Blind Spot)"
+			out["econ_mult"] = 1.20
+			out["crew_mult"] = 0.82
+			out["is_apex"] = true
+		elif lean_score <= -70.0:
+			out["tier_tag"] = "T2"
+			out["title"] = "Civilian Prosperity"
+			out["summary"] = "+14% Econ Cr · -10% Crew Graduation"
+			out["econ_mult"] = 1.14
+			out["crew_mult"] = 0.90
+		elif lean_score <= -35.0:
+			out["tier_tag"] = "T1"
+			out["title"] = "Frontier Commerce"
+			out["summary"] = "+8% Econ Cr"
+			out["econ_mult"] = 1.08
+		elif lean_score >= 90.0:
+			out["tier_tag"] = "APEX"
+			out["title"] = "Total War Mobilization"
+			out["summary"] = "+40% Crew Graduation · +12% Missiles · -12% Econ Cr (Blind Spot)"
+			out["crew_mult"] = 1.40
+			out["msl_mult"] = 1.12
+			out["econ_mult"] = 0.88
+			out["is_apex"] = true
+		elif lean_score >= 70.0:
+			out["tier_tag"] = "T2"
+			out["title"] = "Wartime Conscription"
+			out["summary"] = "+26% Crew Graduation · -6% Econ Cr"
+			out["crew_mult"] = 1.26
+			out["econ_mult"] = 0.94
+		elif lean_score >= 35.0:
+			out["tier_tag"] = "T1"
+			out["title"] = "Patriotic Enlistment"
+			out["summary"] = "+14% Crew Graduation"
+			out["crew_mult"] = 1.14
+	return out
+
+
+static func empire_doctrine_modifiers(state, faction_id: String) -> Dictionary:
+	var agg: Dictionary = {
+		"econ_mult": 1.0,
+		"trade_mult": 1.0,
+		"spares_mult": 1.0,
+		"msl_mult": 1.0,
+		"bures_mult": 1.0,
+		"yard_mult": 1.0,
+		"crew_mult": 1.0,
+		"wear_mult": 1.0,
+		"consensus_count": 0,
+	}
+	if state == null or not state.empires.has(faction_id):
+		return agg
+	var df := ensure_empire_factions(state, faction_id)
+	var blocs: Dictionary = df.get("blocs", {})
+	for bid_raw in BLOC_ORDER:
+		var bid := str(bid_raw)
+		var b: Dictionary = blocs.get(bid, {})
+		if b.is_empty():
+			continue
+		var lsc: float = float(b.get("lean_score", 0.0))
+		var di := bloc_doctrine_info(bid, lsc)
+		agg["econ_mult"] = float(agg["econ_mult"]) * float(di["econ_mult"])
+		agg["trade_mult"] = float(agg["trade_mult"]) * float(di["trade_mult"])
+		agg["spares_mult"] = float(agg["spares_mult"]) * float(di["spares_mult"])
+		agg["msl_mult"] = float(agg["msl_mult"]) * float(di["msl_mult"])
+		agg["bures_mult"] = float(agg["bures_mult"]) * float(di["bures_mult"])
+		agg["yard_mult"] = float(agg["yard_mult"]) * float(di["yard_mult"])
+		agg["crew_mult"] = float(agg["crew_mult"]) * float(di["crew_mult"])
+		agg["wear_mult"] = float(agg["wear_mult"]) * float(di["wear_mult"])
+		if bool(di.get("is_consensus", false)):
+			agg["consensus_count"] = int(agg["consensus_count"]) + 1
+	return agg
+
+
+static func directive_cooldown_left(state, faction_id: String) -> float:
+	if state == null or not state.empires.has(faction_id):
+		return 0.0
+	var df := ensure_empire_factions(state, faction_id)
+	var ready_day: float = float(df.get("directive_ready_day", 0.0))
+	return maxf(0.0, ready_day - float(state.day_float))
+
+
+static func issue_policy_directive(state, faction_id: String, bloc_id: String, direction: int) -> Dictionary:
+	if state == null or not state.empires.has(faction_id) or not BLOC_ORDER.has(bloc_id):
+		return {"ok": false, "msg": "Invalid bloc directive."}
+	var rem: float = directive_cooldown_left(state, faction_id)
+	if rem > 0.5:
+		return {"ok": false, "msg": "Annual Policy Directive on cooldown (%d days remaining)." % ceili(rem)}
+	var emp: Dictionary = state.empires[faction_id]
+	var treas: float = float(emp.get("treasury", 0.0))
+	if treas < DIRECTIVE_COST_CR:
+		return {"ok": false, "msg": "Need %d Cr to issue a Policy Directive." % roundi(DIRECTIVE_COST_CR)}
+	emp["treasury"] = maxf(0.0, treas - DIRECTIVE_COST_CR)
+	var df := ensure_empire_factions(state, faction_id)
+	df["directive_ready_day"] = float(state.day_float) + DIRECTIVE_COOLDOWN_DAYS
+	var delta: float = DIRECTIVE_SHIFT if direction >= 0 else -DIRECTIVE_SHIFT
+	nudge_bloc_lean(state, faction_id, bloc_id, delta)
+	adjust_bloc(state, faction_id, bloc_id, -2.0)
+	var axis: Dictionary = BLOC_LEAN_AXES.get(bloc_id, {})
+	var wing: String = str(axis.get("right", "Right")) if direction >= 0 else str(axis.get("left", "Left"))
+	var bname: String = str((df["blocs"][bloc_id] as Dictionary).get("name", bloc_id.capitalize()))
+	var msg: String = "POLICY DIRECTIVE: Steered %s toward %s (%+.0f lean, -%d Cr, -2%% friction)." % [bname, wing, delta, roundi(DIRECTIVE_COST_CR)]
+	if faction_id == str(state.player_faction):
+		state.add_log(msg, "politics")
+	return {"ok": true, "msg": msg}
+
+
 static func adjust_bloc(state, faction_id: String, bloc_id: String, delta: float) -> void:
 	if state == null or not state.empires.has(faction_id) or not BLOC_ORDER.has(bloc_id):
 		return
