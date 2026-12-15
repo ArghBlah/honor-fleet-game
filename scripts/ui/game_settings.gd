@@ -19,6 +19,16 @@ const VALID_MAP_PRESETS := ["clean", "minimal", "full"]
 const DEFAULT_UI_PALETTE := "manticore"
 const BASE_THEME_FONT_SIZE := 14
 
+const DEFAULT_DISPATCH_FILTERS := {
+	"threat": true,
+	"politics": true,
+	"intel": true,
+	"yard": true,
+	"logistics": true,
+	"trade_routine": false,
+	"fleet_moves": false,
+}
+
 const PRESETS := [
 	{"id": "small", "label": "Small (95%)", "scale": 0.95},
 	{"id": "standard", "label": "Standard (100%)", "scale": 1.00},
@@ -44,6 +54,7 @@ static var _map_preset := DEFAULT_MAP_PRESET
 static var _ui_palette := DEFAULT_UI_PALETTE
 static var _hotkeys: Dictionary = {}
 static var _custom_formation_presets: Array = []
+static var _dispatch_filters: Dictionary = {}
 
 
 static func load_settings() -> void:
@@ -56,6 +67,7 @@ static func load_settings() -> void:
 	_ui_palette = DEFAULT_UI_PALETTE
 	_hotkeys = HotkeyConfigType.default_bindings()
 	_custom_formation_presets = []
+	_dispatch_filters = DEFAULT_DISPATCH_FILTERS.duplicate()
 	CicThemeType.set_active_palette(_ui_palette)
 	if not FileAccess.file_exists(SETTINGS_PATH):
 		return
@@ -86,6 +98,7 @@ static func load_settings() -> void:
 	_ui_palette = CicThemeType.sanitize_palette(str(d.get("ui_palette", DEFAULT_UI_PALETTE)))
 	_hotkeys = HotkeyConfigType.sanitize_bindings(d.get("hotkeys", {}))
 	_custom_formation_presets = _sanitize_formation_presets(d.get("formation_presets", []))
+	_dispatch_filters = _sanitize_dispatch_filters(d.get("dispatch_filters", {}))
 	CicThemeType.set_active_palette(_ui_palette)
 
 
@@ -95,8 +108,10 @@ static func save_settings() -> bool:
 		return false
 	if _hotkeys.is_empty():
 		_hotkeys = HotkeyConfigType.default_bindings()
+	if _dispatch_filters.is_empty():
+		_dispatch_filters = DEFAULT_DISPATCH_FILTERS.duplicate()
 	f.store_string(JSON.stringify({
-		"version": 7,
+		"version": 8,
 		"text_scale": _text_scale,
 		"sfx_volume": _sfx_volume,
 		"chatter_callouts": _chatter_callouts,
@@ -105,9 +120,54 @@ static func save_settings() -> bool:
 		"ui_palette": _ui_palette,
 		"hotkeys": _hotkeys,
 		"formation_presets": _custom_formation_presets,
+		"dispatch_filters": _dispatch_filters,
 	}))
 	f.close()
 	return true
+
+
+static func _sanitize_dispatch_filters(raw) -> Dictionary:
+	var out: Dictionary = DEFAULT_DISPATCH_FILTERS.duplicate()
+	if typeof(raw) == TYPE_DICTIONARY:
+		var rd: Dictionary = raw
+		for k in DEFAULT_DISPATCH_FILTERS.keys():
+			if rd.has(k) and typeof(rd[k]) == TYPE_BOOL:
+				out[k] = bool(rd[k])
+	return out
+
+
+static func dispatch_filters() -> Dictionary:
+	if not _loaded:
+		load_settings()
+	if _dispatch_filters.is_empty():
+		_dispatch_filters = DEFAULT_DISPATCH_FILTERS.duplicate()
+	return _dispatch_filters.duplicate()
+
+
+static func is_dispatch_category_enabled(cat: String) -> bool:
+	var f := dispatch_filters()
+	return bool(f.get(cat, true))
+
+
+static func set_dispatch_category_enabled(cat: String, enabled: bool, persist: bool = true) -> Dictionary:
+	if not _loaded:
+		load_settings()
+	if _dispatch_filters.is_empty():
+		_dispatch_filters = DEFAULT_DISPATCH_FILTERS.duplicate()
+	if DEFAULT_DISPATCH_FILTERS.has(cat):
+		_dispatch_filters[cat] = bool(enabled)
+		if persist:
+			save_settings()
+	return _dispatch_filters.duplicate()
+
+
+static func set_dispatch_filters(new_map: Dictionary, persist: bool = true) -> Dictionary:
+	if not _loaded:
+		load_settings()
+	_dispatch_filters = _sanitize_dispatch_filters(new_map)
+	if persist:
+		save_settings()
+	return _dispatch_filters.duplicate()
 
 
 static func text_scale() -> float:

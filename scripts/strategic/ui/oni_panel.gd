@@ -569,6 +569,15 @@ func _refresh_dossiers() -> void:
 		h3.add_theme_font_size_override("font_size", 11)
 		h3.add_theme_color_override("font_color", Color(0.82, 0.88, 0.96))
 		vb.add_child(h3)
+		var hf_stat := str(d.get("home_front_status", "Cohesive"))
+		var hf_txt := str(d.get("home_front_cracks", "No major domestic fissures detected."))
+		var hf_cracked := int(d.get("cracked_count", 0))
+		var h4 := Label.new()
+		h4.text = "Home-Front: %s — %s" % [hf_stat, hf_txt]
+		h4.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		h4.add_theme_font_size_override("font_size", 11)
+		h4.add_theme_color_override("font_color", Color(1.0, 0.45, 0.38) if hf_cracked > 0 else (Color(0.98, 0.78, 0.36) if hf_stat == "Strained" else Color(0.66, 0.84, 0.72)))
+		vb.add_child(h4)
 
 	var disc_bases := 0
 	var hidden_bases := 0

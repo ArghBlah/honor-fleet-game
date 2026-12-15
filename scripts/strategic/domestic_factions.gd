@@ -1,0 +1,746 @@
+# Build 147 (Admiralty Chronicle — Slice A): Domestic Factions, Market-Driven Admiralty Mandates & AI Empire Cracks.
+# Pure RefCounted simulation module — zero SceneTree/Control dependencies.
+class_name DomesticFactions
+extends RefCounted
+
+const BLOC_ORDER := ["merchants", "nobility", "admiralty", "public"]
+const MAX_ACTIVE_MANDATES := 2
+const MANDATE_CADENCE_DAYS := 85.0
+const CRACK_THRESHOLD := 32.0
+const RALLY_CLEAR_THRESHOLD := 36.0
+const CRACK_FUSE_DAYS := 75.0
+const RALLY_SHIELD_DAYS := 120.0
+const LOYALTY_FLOOR := 15.0
+
+const BLOC_PORTRAITS := {
+	"merchants": "civilians/merchants_01",
+	"nobility": "civilians/nobility_01",
+	"admiralty": "civilians/admiralty_01",
+	"public": "civilians/parliament_01",
+}
+
+const EMPIRE_BLOC_META := {
+	"manticore": {
+		"merchants": {"name": "Merchant Cartels", "weight": 0.30},
+		"nobility": {"name": "Nobility & Great Houses", "weight": 0.25},
+		"admiralty": {"name": "Admiralty Board", "weight": 0.20},
+		"public": {"name": "Commons & Frontier Worlds", "weight": 0.25},
+	},
+	"haven": {
+		"merchants": {"name": "Commercial Syndicates", "weight": 0.20},
+		"nobility": {"name": "Legislaturist Oligarchs", "weight": 0.20},
+		"admiralty": {"name": "Naval High Command", "weight": 0.30},
+		"public": {"name": "Citizens & Frontier", "weight": 0.30},
+	},
+	"andermani": {
+		"merchants": {"name": "Imperial Trade Guilds", "weight": 0.20},
+		"nobility": {"name": "Imperial Aristocracy", "weight": 0.30},
+		"admiralty": {"name": "Grossadmiralitat", "weight": 0.30},
+		"public": {"name": "Imperial Subjects", "weight": 0.20},
+	},
+	"silesia": {
+		"merchants": {"name": "Confederacy Merchant Houses", "weight": 0.35},
+		"nobility": {"name": "Sector Magnates", "weight": 0.20},
+		"admiralty": {"name": "Confederacy Naval Council", "weight": 0.20},
+		"public": {"name": "Frontier Worlds", "weight": 0.25},
+	},
+}
+
+const CRACK_EFFECT_LABELS := {
+	"merchants": "Trade Friction (-15% trade revenue)",
+	"nobility": "Parliamentary Obstruction (budget & treaty drag)",
+	"admiralty": "High Command Rift (slower yard readiness)",
+	"public": "War Weariness (higher peace pressure)",
+}
+
+
+static func _meta_for(faction_id: String, bloc_id: String) -> Dictionary:
+	var f_map: Dictionary = EMPIRE_BLOC_META.get(faction_id, EMPIRE_BLOC_META["manticore"])
+	return f_map.get(bloc_id, {"name": bloc_id.capitalize(), "weight": 0.25})
+
+
+static func ensure_empire_factions(state, faction_id: String) -> Dictionary:
+	if state == null or not state.empires.has(faction_id):
+		return {}
+	if typeof(state.domestic_factions) != TYPE_DICTIONARY:
+		state.domestic_factions = {}
+	var root: Dictionary = state.domestic_factions
+	var emp: Dictionary = state.empires[faction_id]
+	var base_appr := clampf(float(emp.get("approval", 60.0)), LOYALTY_FLOOR, 100.0)
+	if not root.has(faction_id) or typeof(root[faction_id]) != TYPE_DICTIONARY:
+		var blocs_init: Dictionary = {}
+		for bk in BLOC_ORDER:
+			var bid := str(bk)
+			var meta := _meta_for(faction_id, bid)
+			var jitter := 0.0
+			if bid == "merchants" and faction_id == "manticore":
+				jitter = 4.0
+			elif bid == "admiralty" and faction_id == "andermani":
+				jitter = 4.0
+			elif bid == "public" and faction_id == "haven":
+				jitter = -4.0
+			blocs_init[bid] = {
+				"id": bid,
+				"name": str(meta["name"]),
+				"loyalty": clampf(base_appr + jitter, LOYALTY_FLOOR, 100.0),
+				"weight": float(meta["weight"]),
+				"portrait_id": str(BLOC_PORTRAITS.get(bid, "")),
+				"crack_fuse_days": 0.0,
+				"crack_active": false,
+				"crack_days_left": 0.0,
+				"rally_shield_days": 0.0,
+			}
+		var init_lean := 10.0 if faction_id == "silesia" else -15.0
+		root[faction_id] = {
+			"blocs": blocs_init,
+			"admiralty_lean": "balanced",
+			"admiralty_lean_score": init_lean,
+			"mandates": [],
+			"next_mandate_id": 1,
+			"next_mandate_day": 35.0,
+			"last_raided_sys_id": "",
+			"last_raided_day": -999.0,
+		}
+	var df: Dictionary = root[faction_id]
+	if not df.has("blocs") or typeof(df["blocs"]) != TYPE_DICTIONARY:
+		df["blocs"] = {}
+	var blocs: Dictionary = df["blocs"]
+	for bk2 in BLOC_ORDER:
+		var bid2 := str(bk2)
+		var meta2 := _meta_for(faction_id, bid2)
+		if not blocs.has(bid2) or typeof(blocs[bid2]) != TYPE_DICTIONARY:
+			blocs[bid2] = {
+				"id": bid2,
+				"name": str(meta2["name"]),
+				"loyalty": base_appr,
+				"weight": float(meta2["weight"]),
+				"portrait_id": str(BLOC_PORTRAITS.get(bid2, "")),
+				"crack_fuse_days": 0.0,
+				"crack_active": false,
+				"crack_days_left": 0.0,
+				"rally_shield_days": 0.0,
+			}
+		else:
+			var bd: Dictionary = blocs[bid2]
+			bd["id"] = bid2
+			bd["name"] = str(bd.get("name", meta2["name"]))
+			bd["loyalty"] = clampf(float(bd.get("loyalty", base_appr)), LOYALTY_FLOOR, 100.0)
+			bd["weight"] = clampf(float(bd.get("weight", meta2["weight"])), 0.10, 0.50)
+			if str(bd.get("portrait_id", "")) == "":
+				bd["portrait_id"] = str(BLOC_PORTRAITS.get(bid2, ""))
+			bd["crack_fuse_days"] = clampf(float(bd.get("crack_fuse_days", 0.0)), 0.0, 120.0)
+			bd["crack_active"] = bool(bd.get("crack_active", false))
+			bd["crack_days_left"] = clampf(float(bd.get("crack_days_left", 0.0)), 0.0, 180.0)
+			bd["rally_shield_days"] = clampf(float(bd.get("rally_shield_days", 0.0)), 0.0, 180.0)
+	df["admiralty_lean_score"] = clampf(float(df.get("admiralty_lean_score", -15.0)), -100.0, 100.0)
+	var lsc := float(df["admiralty_lean_score"])
+	df["admiralty_lean"] = "reformers" if lsc >= 20.0 else ("old_guard" if lsc <= -20.0 else "balanced")
+	if not df.has("mandates") or typeof(df["mandates"]) != TYPE_ARRAY:
+		df["mandates"] = []
+	df["next_mandate_id"] = maxi(1, int(df.get("next_mandate_id", 1)))
+	df["next_mandate_day"] = maxf(0.0, float(df.get("next_mandate_day", 35.0)))
+	df["last_raided_sys_id"] = str(df.get("last_raided_sys_id", ""))
+	df["last_raided_day"] = float(df.get("last_raided_day", -999.0))
+	return df
+
+
+static func init_all(state) -> void:
+	if state == null:
+		return
+	for fid in state.PLAYABLE_FACTIONS:
+		var f_str := str(fid)
+		if state.empires.has(f_str):
+			ensure_empire_factions(state, f_str)
+			sync_empire_approval(state, f_str)
+
+
+static func sanitize_state(state, d: Dictionary) -> void:
+	var raw = d.get("domestic_factions", {})
+	if typeof(raw) == TYPE_DICTIONARY and not (raw as Dictionary).is_empty():
+		state.domestic_factions = (raw as Dictionary).duplicate(true)
+	else:
+		state.domestic_factions = {}
+	for fid in state.PLAYABLE_FACTIONS:
+		var f_str := str(fid)
+		if not state.empires.has(f_str):
+			continue
+		var df := ensure_empire_factions(state, f_str)
+		var clean_m: Array = []
+		for item in (df["mandates"] as Array):
+			if typeof(item) != TYPE_DICTIONARY:
+				continue
+			var md: Dictionary = (item as Dictionary).duplicate(true)
+			md["progress_days"] = maxf(0.0, float(md.get("progress_days", 0.0)))
+			md["need_days"] = maxf(1.0, float(md.get("need_days", 10.0)))
+			md["expires_day"] = maxf(0.0, float(md.get("expires_day", float(state.day_float) + 180.0)))
+			var tsid := str(md.get("target_sys_id", ""))
+			if tsid != "" and not state.systems.has(tsid):
+				md["target_sys_id"] = ""
+			clean_m.append(md)
+		if clean_m.size() > MAX_ACTIVE_MANDATES:
+			clean_m = clean_m.slice(0, MAX_ACTIVE_MANDATES)
+		df["mandates"] = clean_m
+		sync_empire_approval(state, f_str)
+
+
+static func weighted_approval(state, faction_id: String) -> float:
+	var df := ensure_empire_factions(state, faction_id)
+	if df.is_empty():
+		return 60.0
+	var blocs: Dictionary = df["blocs"]
+	var total := 0.0
+	var w_sum := 0.0
+	for bk in BLOC_ORDER:
+		var bd: Dictionary = blocs[str(bk)]
+		var w := float(bd.get("weight", 0.25))
+		total += float(bd.get("loyalty", 60.0)) * w
+		w_sum += w
+	if w_sum <= 0.001:
+		return 60.0
+	return clampf(total / w_sum, 5.0, 100.0)
+
+
+static func sync_empire_approval(state, faction_id: String) -> float:
+	if state == null or not state.empires.has(faction_id):
+		return 60.0
+	var appr := weighted_approval(state, faction_id)
+	var emp: Dictionary = state.empires[faction_id]
+	emp["approval"] = appr
+	return appr
+
+
+static func nudge_admiralty_lean(state, faction_id: String, delta: float) -> void:
+	if state == null or absf(delta) < 0.001:
+		return
+	var df := ensure_empire_factions(state, faction_id)
+	var lsc := clampf(float(df.get("admiralty_lean_score", 0.0)) + delta, -100.0, 100.0)
+	df["admiralty_lean_score"] = lsc
+	df["admiralty_lean"] = "reformers" if lsc >= 20.0 else ("old_guard" if lsc <= -20.0 else "balanced")
+
+
+static func adjust_bloc(state, faction_id: String, bloc_id: String, delta: float) -> void:
+	if state == null or not state.empires.has(faction_id) or not BLOC_ORDER.has(bloc_id):
+		return
+	var df := ensure_empire_factions(state, faction_id)
+	var blocs: Dictionary = df["blocs"]
+	var bd: Dictionary = blocs[bloc_id]
+	var cur := float(bd.get("loyalty", 60.0))
+	var nxt := clampf(cur + delta, LOYALTY_FLOOR, 100.0)
+	bd["loyalty"] = nxt
+	# If rallied above threshold, clear any active crack warning fuse cleanly
+	if nxt >= RALLY_CLEAR_THRESHOLD and float(bd.get("crack_fuse_days", 0.0)) > 0.0:
+		bd["crack_fuse_days"] = 0.0
+		if faction_id == str(state.player_faction):
+			state.add_log("POLITICS: %s confidence stabilized (%d%%) — home-front crisis averted." % [str(bd["name"]), roundi(nxt)], "econ")
+	sync_empire_approval(state, faction_id)
+
+
+static func apply_approval_delta(state, faction_id: String, delta: float, bloc_multipliers: Dictionary = {}) -> void:
+	if state == null or not state.empires.has(faction_id) or absf(delta) < 0.001:
+		return
+	var df := ensure_empire_factions(state, faction_id)
+	var blocs: Dictionary = df["blocs"]
+	for bk in BLOC_ORDER:
+		var bid := str(bk)
+		var mult := float(bloc_multipliers.get(bid, 1.0)) if not bloc_multipliers.is_empty() else 1.0
+		if absf(mult) < 0.001:
+			continue
+		var bd: Dictionary = blocs[bid]
+		var nxt := clampf(float(bd.get("loyalty", 60.0)) + delta * mult, LOYALTY_FLOOR, 100.0)
+		bd["loyalty"] = nxt
+		if nxt >= RALLY_CLEAR_THRESHOLD and float(bd.get("crack_fuse_days", 0.0)) > 0.0:
+			bd["crack_fuse_days"] = 0.0
+	sync_empire_approval(state, faction_id)
+
+
+# Event hooks from TradeLanes, Battles, ONI, and Petitions
+static func on_trade_promoted(state, faction_id: String, stage: int) -> void:
+	if not state.PLAYABLE_FACTIONS.has(faction_id):
+		return
+	adjust_bloc(state, faction_id, "merchants", 1.5 + float(stage) * 0.5)
+
+
+static func on_trade_disrupted(state, faction_id: String, sys_id: String) -> void:
+	if not state.PLAYABLE_FACTIONS.has(faction_id):
+		return
+	var df := ensure_empire_factions(state, faction_id)
+	df["last_raided_sys_id"] = sys_id
+	df["last_raided_day"] = float(state.day_float)
+	adjust_bloc(state, faction_id, "merchants", -4.5)
+	adjust_bloc(state, faction_id, "public", -1.5)
+
+
+static func on_battle_outcome(state, faction_id: String, won: bool, ships_lost: int, enemy_faction: String, prizes: int = 0) -> void:
+	if not state.PLAYABLE_FACTIONS.has(faction_id):
+		return
+	var base := (4.5 if enemy_faction != "pirates" else 3.5) if won else -6.0
+	var loss_pen := float(ships_lost) * 2.5
+	var prize_b := float(prizes) * 3.5
+	var net := base - loss_pen + prize_b
+	var weights := {
+		"merchants": 1.3 if enemy_faction == "pirates" else 0.7,
+		"nobility": 1.2 if won else 1.0,
+		"admiralty": 1.3 if won else 1.2,
+		"public": 1.0 if won else 1.3,
+	}
+	apply_approval_delta(state, faction_id, net, weights)
+	# Also apply home-front pressure to a major rival who suffered a defeat!
+	if won and state.PLAYABLE_FACTIONS.has(enemy_faction):
+		apply_approval_delta(state, enemy_faction, -4.0, {"admiralty": 1.3, "public": 1.2, "nobility": 1.0, "merchants": 0.6})
+
+
+static func on_oni_parliamentary_pressure(state, target_faction: String, attacker_faction: String) -> void:
+	if state.PLAYABLE_FACTIONS.has(target_faction):
+		apply_approval_delta(state, target_faction, -10.0, {"public": 1.3, "nobility": 1.2, "merchants": 0.9, "admiralty": 0.7})
+	if state.PLAYABLE_FACTIONS.has(attacker_faction):
+		apply_approval_delta(state, attacker_faction, 4.5, {"public": 1.2, "nobility": 1.0, "admiralty": 0.8, "merchants": 0.8})
+
+
+static func on_petition_passed(state, faction_id: String, petition_id: String) -> void:
+	if not state.PLAYABLE_FACTIONS.has(faction_id):
+		return
+	if petition_id == "war_bonds":
+		apply_approval_delta(state, faction_id, -6.0, {"merchants": 1.2, "public": 1.3, "nobility": 0.8, "admiralty": 0.4})
+	elif petition_id == "trade_subsidy":
+		apply_approval_delta(state, faction_id, 4.5, {"merchants": 1.6, "public": 0.8, "nobility": 0.6, "admiralty": 0.4})
+	elif petition_id == "naval_triumph":
+		apply_approval_delta(state, faction_id, 8.0, {"public": 1.3, "nobility": 1.1, "admiralty": 1.0, "merchants": 0.7})
+	elif petition_id == "accelerated_academy":
+		adjust_bloc(state, faction_id, "admiralty", -2.5)
+		adjust_bloc(state, faction_id, "public", 2.0)
+
+
+static func trade_crack_mult(state, faction_id: String) -> float:
+	if state == null or not state.PLAYABLE_FACTIONS.has(faction_id):
+		return 1.0
+	var df := ensure_empire_factions(state, faction_id)
+	var bd: Dictionary = (df["blocs"] as Dictionary)["merchants"]
+	return 0.85 if bool(bd.get("crack_active", false)) else 1.0
+
+
+static func ai_peace_willingness_bonus(state, faction_id: String) -> int:
+	if state == null or not state.PLAYABLE_FACTIONS.has(faction_id):
+		return 0
+	var df := ensure_empire_factions(state, faction_id)
+	var blocs: Dictionary = df["blocs"]
+	var bonus := 0
+	for bk in BLOC_ORDER:
+		var bd: Dictionary = blocs[str(bk)]
+		if bool(bd.get("crack_active", false)):
+			bonus += 10
+		elif float(bd.get("loyalty", 60.0)) < 38.0:
+			bonus += 5
+	return mini(25, bonus)
+
+
+static func step_days(state, dt_days: float) -> void:
+	if state == null or dt_days <= 0.0:
+		return
+	var pf := str(state.player_faction)
+	for fid in state.PLAYABLE_FACTIONS:
+		var f_str := str(fid)
+		if not state.empires.has(f_str):
+			continue
+		var df := ensure_empire_factions(state, f_str)
+		var blocs: Dictionary = df["blocs"]
+		var changed_any := false
+		for bk in BLOC_ORDER:
+			var bid := str(bk)
+			var bd: Dictionary = blocs[bid]
+			if float(bd["rally_shield_days"]) > 0.0:
+				bd["rally_shield_days"] = maxf(0.0, float(bd["rally_shield_days"]) - dt_days)
+			if bool(bd["crack_active"]):
+				bd["crack_days_left"] = maxf(0.0, float(bd["crack_days_left"]) - dt_days)
+				if float(bd["crack_days_left"]) <= 0.0:
+					bd["crack_active"] = false
+					if f_str == pf:
+						state.add_log("POLITICS: %s home-front disruption has subsided." % str(bd["name"]), "info")
+			var loy := float(bd["loyalty"])
+			if loy < CRACK_THRESHOLD and float(bd["rally_shield_days"]) <= 0.0 and not bool(bd["crack_active"]):
+				var fuse := float(bd["crack_fuse_days"])
+				if fuse <= 0.0:
+					bd["crack_fuse_days"] = CRACK_FUSE_DAYS
+					if f_str == pf:
+						state.add_log("POLITICS WARNING: %s loyalty fell to %d%% — telegraphed home-front crack in %d days unless rallied!" % [
+							str(bd["name"]), roundi(loy), roundi(CRACK_FUSE_DAYS)], "alert")
+				else:
+					fuse -= dt_days
+					if fuse <= 0.0:
+						_trigger_bloc_crack(state, f_str, bd)
+						changed_any = true
+					else:
+						bd["crack_fuse_days"] = fuse
+			elif loy >= RALLY_CLEAR_THRESHOLD and float(bd["crack_fuse_days"]) > 0.0:
+				bd["crack_fuse_days"] = 0.0
+		if changed_any:
+			sync_empire_approval(state, f_str)
+		if f_str == pf:
+			_step_player_mandates(state, df, dt_days)
+
+
+static func _trigger_bloc_crack(state, faction_id: String, bd: Dictionary) -> void:
+	var bid := str(bd["id"])
+	var emp: Dictionary = state.empires[faction_id]
+	bd["crack_fuse_days"] = 0.0
+	bd["crack_active"] = true
+	bd["crack_days_left"] = 90.0
+	# Anti-death-spiral Rally Circuit Breaker: emergency settlement lifts loyalty back to 36% + 120d shield!
+	bd["rally_shield_days"] = RALLY_SHIELD_DAYS
+	bd["loyalty"] = maxf(float(bd["loyalty"]), RALLY_CLEAR_THRESHOLD)
+	var pen_note := str(CRACK_EFFECT_LABELS.get(bid, "Political friction"))
+	if bid == "nobility":
+		var fine := minf(80.0, float(emp.get("treasury", 0.0)))
+		emp["treasury"] = maxf(0.0, float(emp.get("treasury", 0.0)) - fine)
+		pen_note = "-%d Cr political settlement" % roundi(fine)
+	if faction_id == str(state.player_faction):
+		state.add_log("HOME-FRONT CRACK: %s forced an emergency compromise (%s; 90d effect, 120d rally shield active)." % [
+			str(bd["name"]), pen_note], "alert")
+
+
+static func _step_player_mandates(state, df: Dictionary, dt_days: float) -> void:
+	var pf := str(state.player_faction)
+	var mandates: Array = df["mandates"]
+	if mandates.is_empty():
+		return
+	var kept: Array = []
+	for item in mandates:
+		var md: Dictionary = item
+		var st := str(md.get("status", "offered"))
+		if float(state.day_float) >= float(md.get("expires_day", 0.0)):
+			var bid := str(md.get("bloc_id", "merchants"))
+			var pen := -5.0 if st == "accepted" else -3.0
+			adjust_bloc(state, pf, bid, pen)
+			state.add_log("MANDATE EXPIRED: '%s' lapsed unfulfilled (%+.0f%% %s loyalty)." % [
+				str(md.get("title", "Mandate")), pen, str(((df["blocs"] as Dictionary)[bid] as Dictionary)["name"])], "alert")
+			continue
+		if st == "accepted":
+			var kind := str(md.get("kind", ""))
+			var tsid := str(md.get("target_sys_id", ""))
+			var completed := false
+			if kind == "secure_trade" or kind == "frontier_flag" or kind == "deter_rival":
+				if tsid != "" and _player_has_fleet_at(state, pf, tsid):
+					md["progress_days"] = float(md.get("progress_days", 0.0)) + dt_days
+					if float(md["progress_days"]) >= float(md.get("need_days", 12.0)):
+						completed = true
+			elif kind == "readiness_audit":
+				if _player_fleet_readiness_ok(state, pf):
+					md["progress_days"] = float(md.get("progress_days", 0.0)) + dt_days
+					if float(md["progress_days"]) >= float(md.get("need_days", 5.0)):
+						completed = true
+			if completed:
+				_complete_mandate_comply(state, pf, md)
+				continue
+		kept.append(md)
+	df["mandates"] = kept
+
+
+static func _player_has_fleet_at(state, faction_id: String, sys_id: String) -> bool:
+	for flt_item in state.fleets_in_system(sys_id):
+		if str((flt_item as Dictionary).get("faction", "")) == faction_id:
+			return true
+	return false
+
+
+static func _player_fleet_readiness_ok(state, faction_id: String) -> bool:
+	var ships_total := 0
+	var ready := 0
+	for flt_id in state.fleets.keys():
+		var flt: Dictionary = state.fleets[flt_id]
+		if str(flt.get("faction", "")) != faction_id:
+			continue
+		for sh_i in (flt.get("ships", []) as Array):
+			var sh: Dictionary = sh_i
+			if bool(sh.get("mothballed", false)):
+				continue
+			ships_total += 1
+			if float(sh.get("hull_pct", 100.0)) >= 85.0 and float(sh.get("mag_pct", 100.0)) >= 70.0:
+				ready += 1
+	return ships_total == 0 or (float(ready) / float(ships_total)) >= 0.75
+
+
+static func _complete_mandate_comply(state, faction_id: String, md: Dictionary) -> void:
+	var bid := str(md.get("bloc_id", "merchants"))
+	var sec_bid := str(md.get("secondary_bloc_id", "public"))
+	var rew_cr := float(md.get("reward_cr", 100.0))
+	var emp: Dictionary = state.empires[faction_id]
+	emp["treasury"] = float(emp.get("treasury", 0.0)) + rew_cr
+	adjust_bloc(state, faction_id, bid, 10.0)
+	if sec_bid != "" and sec_bid != bid:
+		adjust_bloc(state, faction_id, sec_bid, 4.0)
+	state.add_log("MANDATE FULFILLED: '%s' completed (+10%% bloc loyalty, +%d Cr)!" % [
+		str(md.get("title", "Mandate")), roundi(rew_cr)], "econ")
+
+
+static func respond_to_mandate(state, faction_id: String, mandate_id: String, choice: String) -> Dictionary:
+	if state == null or not state.empires.has(faction_id):
+		return {"ok": false, "msg": "Unknown empire."}
+	var df := ensure_empire_factions(state, faction_id)
+	var mandates: Array = df["mandates"]
+	var idx := -1
+	var md: Dictionary = {}
+	for i in range(mandates.size()):
+		if str((mandates[i] as Dictionary).get("id", "")) == mandate_id:
+			idx = i
+			md = mandates[i]
+			break
+	if idx < 0:
+		return {"ok": false, "msg": "Mandate no longer active."}
+	var bid := str(md.get("bloc_id", "merchants"))
+	var bname := str(((df["blocs"] as Dictionary)[bid] as Dictionary)["name"])
+	var emp: Dictionary = state.empires[faction_id]
+
+	if choice == "comply":
+		if str(md.get("status", "offered")) == "accepted":
+			return {"ok": false, "msg": "Already complying with this Mandate."}
+		md["status"] = "accepted"
+		var msg := "COMPLY: Accepted '%s' — %s." % [str(md["title"]), str(md["comply_desc"])]
+		state.add_log("ADMIRALTY MANDATE: %s" % msg, "info")
+		return {"ok": true, "msg": msg}
+
+	if choice == "improvise":
+		var imp_cr := float(md.get("improvise_cr", 70.0))
+		var imp_spr := int(md.get("improvise_spares", 10))
+		if float(emp.get("treasury", 0.0)) < imp_cr or int(emp.get("spares", 0)) < imp_spr:
+			return {"ok": false, "msg": "Need %d Cr and %d Spares to improvise this Mandate." % [roundi(imp_cr), imp_spr]}
+		emp["treasury"] = maxf(0.0, float(emp["treasury"]) - imp_cr)
+		emp["spares"] = maxi(0, int(emp["spares"]) - imp_spr)
+		mandates.remove_at(idx)
+		adjust_bloc(state, faction_id, bid, 5.0)
+		var msg_i := "IMPROVISED: '%s' satisfied via low-footprint auxiliaries (-%d Cr, -%d Spares; +5%% %s loyalty)." % [
+			str(md["title"]), roundi(imp_cr), imp_spr, bname]
+		state.add_log("ADMIRALTY MANDATE: %s" % msg_i, "econ")
+		return {"ok": true, "msg": msg_i}
+
+	if choice == "push_back":
+		mandates.remove_at(idx)
+		adjust_bloc(state, faction_id, bid, -5.0)
+		var alt_bid := "admiralty" if bid != "admiralty" else "public"
+		adjust_bloc(state, faction_id, alt_bid, 3.0)
+		var alt_n := str(((df["blocs"] as Dictionary)[alt_bid] as Dictionary)["name"])
+		var msg_p := "PUSHED BACK: Declined '%s' (-5%% %s, +3%% %s)." % [str(md["title"]), bname, alt_n]
+		state.add_log("ADMIRALTY MANDATE: %s" % msg_p, "info")
+		return {"ok": true, "msg": msg_p}
+
+	return {"ok": false, "msg": "Unknown response."}
+
+
+static func monthly_tick(state) -> void:
+	if state == null:
+		return
+	var pf := str(state.player_faction)
+	for fid in state.PLAYABLE_FACTIONS:
+		var f_str := str(fid)
+		if not state.empires.has(f_str):
+			continue
+		var df := ensure_empire_factions(state, f_str)
+		var emp: Dictionary = state.empires[f_str]
+		var blockaded_cnt := 0
+		var owned_cnt := 0
+		for sid in state.systems.keys():
+			var s: Dictionary = state.systems[sid]
+			if str(s.get("owner", "")) == f_str:
+				owned_cnt += 1
+				if str(s.get("blockaded_by", "")) != "":
+					blockaded_cnt += 1
+		if blockaded_cnt > 0:
+			adjust_bloc(state, f_str, "merchants", -3.5 * float(blockaded_cnt))
+			adjust_bloc(state, f_str, "public", -2.0 * float(blockaded_cnt))
+		# Fiscal debt strains Merchants & Nobility
+		if float(emp.get("debt_cr", 0.0)) > 1.0:
+			adjust_bloc(state, f_str, "merchants", -1.5)
+			adjust_bloc(state, f_str, "nobility", -1.2)
+		# Gentle peacetime stabilization when un-blockaded and solvent
+		if blockaded_cnt == 0 and float(emp.get("debt_cr", 0.0)) <= 0.1:
+			var blocs: Dictionary = df["blocs"]
+			for bk in BLOC_ORDER:
+				var bd: Dictionary = blocs[str(bk)]
+				var cur_l := float(bd["loyalty"])
+				if cur_l < 58.0:
+					bd["loyalty"] = minf(58.0, cur_l + 0.8)
+		# Drift Admiralty Old Guard (-100) vs Reformers (+100) lean smoothly from BuRes progress
+		var br: Dictionary = emp.get("bures", {})
+		var lvls: Dictionary = br.get("levels", {})
+		var tech_sum := 0
+		for lk in lvls.keys():
+			tech_sum += int(lvls[lk])
+		var target_lean := clampf((float(tech_sum) - 5.0) * 14.0, -75.0, 85.0)
+		var cur_lean := float(df.get("admiralty_lean_score", -15.0))
+		var next_lean := clampf(cur_lean + clampf(target_lean - cur_lean, -4.0, 4.0), -100.0, 100.0)
+		df["admiralty_lean_score"] = next_lean
+		df["admiralty_lean"] = "reformers" if next_lean >= 20.0 else ("old_guard" if next_lean <= -20.0 else "balanced")
+		sync_empire_approval(state, f_str)
+		# Quarterly market-driven Mandate generation for the player empire
+		if f_str == pf and owned_cnt > 0:
+			_maybe_spawn_mandate(state, f_str, df)
+
+
+static func _maybe_spawn_mandate(state, faction_id: String, df: Dictionary) -> void:
+	var mandates: Array = df["mandates"]
+	if mandates.size() >= MAX_ACTIVE_MANDATES:
+		return
+	if float(state.day_float) < float(df.get("next_mandate_day", 35.0)):
+		return
+	var active_kinds: Array = []
+	for m_item in mandates:
+		active_kinds.append(str((m_item as Dictionary).get("kind", "")))
+
+	var chosen: Dictionary = {}
+	# 1. Raided trade corridor -> Merchant Cartels Mandate
+	var raid_sid := str(df.get("last_raided_sys_id", ""))
+	if not active_kinds.has("secure_trade") and raid_sid != "" and state.systems.has(raid_sid) and (float(state.day_float) - float(df.get("last_raided_day", -999.0))) <= 120.0:
+		var rname := str((state.systems[raid_sid] as Dictionary).get("name", raid_sid))
+		chosen = {
+			"kind": "secure_trade",
+			"bloc_id": "merchants",
+			"secondary_bloc_id": "public",
+			"title": "Secure Raided Corridor: %s" % rname,
+			"reason": "Recent raiding near %s rattled shipping insurers and Merchant Cartels." % rname,
+			"target_sys_id": raid_sid,
+			"need_days": 12.0,
+			"reward_cr": 140.0,
+			"improvise_cr": 75.0,
+			"improvise_spares": 12,
+			"comply_desc": "Patrol %s with a naval fleet for 12 days (+10%% Merchants, +140 Cr)" % rname,
+			"improvise_desc": "Charter Q-ship / patrol auxiliaries (75 Cr, 12 Spr -> +5%% Merchants)",
+		}
+	# 2. Unguarded frontier / claim system -> Public & Frontier Worlds Mandate
+	if chosen.is_empty() and not active_kinds.has("frontier_flag"):
+		var f_sid := _pick_frontier_mandate_system(state, faction_id)
+		if f_sid != "":
+			var fname := str((state.systems[f_sid] as Dictionary).get("name", f_sid))
+			chosen = {
+				"kind": "frontier_flag",
+				"bloc_id": "public",
+				"secondary_bloc_id": "nobility",
+				"title": "Show the Flag: %s" % fname,
+				"reason": "Frontier colonists and press are demanding a visible naval presence in %s." % fname,
+				"target_sys_id": f_sid,
+				"need_days": 10.0,
+				"reward_cr": 100.0,
+				"improvise_cr": 60.0,
+				"improvise_spares": 10,
+				"comply_desc": "Station a friendly fleet in %s for 10 days (+10%% Public, +100 Cr)" % fname,
+				"improvise_desc": "Dispatch fast courier & LAC patrol packet (60 Cr, 10 Spr -> +5%% Public)",
+			}
+	# 3. Rival border deterrence -> Nobility / Great Houses Mandate
+	if chosen.is_empty() and not active_kinds.has("deter_rival"):
+		var b_sid := _pick_border_system(state, faction_id)
+		if b_sid != "":
+			var bname := str((state.systems[b_sid] as Dictionary).get("name", b_sid))
+			chosen = {
+				"kind": "deter_rival",
+				"bloc_id": "nobility",
+				"secondary_bloc_id": "admiralty",
+				"title": "Border Deterrence: %s" % bname,
+				"reason": "Great House peers demand a visible naval deterrent guarding the approaches to %s." % bname,
+				"target_sys_id": b_sid,
+				"need_days": 14.0,
+				"reward_cr": 120.0,
+				"improvise_cr": 80.0,
+				"improvise_spares": 10,
+				"comply_desc": "Hold a naval squadron in %s for 14 days (+10%% Nobility, +120 Cr)" % bname,
+				"improvise_desc": "Fund ONI shadow-patrol & diplomatic cover (80 Cr, 10 Spr -> +5%% Nobility)",
+			}
+	# 4. Readiness audit fallback -> Admiralty Board Mandate
+	if chosen.is_empty() and not active_kinds.has("readiness_audit"):
+		chosen = {
+			"kind": "readiness_audit",
+			"bloc_id": "admiralty",
+			"secondary_bloc_id": "public",
+			"title": "Fleet Readiness Inspection",
+			"reason": "The Admiralty Board requests verification that active hulls maintain >=85% hull & >=70% magazine readiness.",
+			"target_sys_id": "",
+			"need_days": 5.0,
+			"reward_cr": 90.0,
+			"improvise_cr": 55.0,
+			"improvise_spares": 15,
+			"comply_desc": "Maintain >=75%% of active ships at full readiness for 5 days (+10%% Admiralty, +90 Cr)",
+			"improvise_desc": "Conduct accelerated dockyard drills (55 Cr, 15 Spr -> +5%% Admiralty)",
+		}
+	if chosen.is_empty():
+		df["next_mandate_day"] = float(state.day_float) + 45.0
+		return
+
+	var mid := int(df["next_mandate_id"])
+	df["next_mandate_id"] = mid + 1
+	chosen["id"] = "mnd_%d" % mid
+	chosen["status"] = "offered"
+	chosen["progress_days"] = 0.0
+	chosen["issued_day"] = float(state.day_float)
+	chosen["expires_day"] = float(state.day_float) + 240.0
+	mandates.append(chosen)
+	df["next_mandate_day"] = float(state.day_float) + MANDATE_CADENCE_DAYS
+	var bname_lbl := str(((df["blocs"] as Dictionary)[str(chosen["bloc_id"])] as Dictionary)["name"])
+	state.add_log("NEW ADMIRALTY MANDATE (%s): %s — review in Diplo · Politics (Comply / Improvise / Push Back)." % [
+		bname_lbl, str(chosen["title"])], "info")
+
+
+static func _pick_frontier_mandate_system(state, faction_id: String) -> String:
+	for c_sid in state.claim_projects.keys():
+		var cp: Dictionary = state.claim_projects[c_sid]
+		if str(cp.get("faction", "")) == faction_id and state.systems.has(str(c_sid)):
+			return str(c_sid)
+	for sid in state.systems.keys():
+		var s: Dictionary = state.systems[sid]
+		if str(s.get("owner", "")) != faction_id:
+			continue
+		for nb in state.neighbors_of(str(sid)):
+			var tid := str((nb as Dictionary)["to"])
+			var ts: Dictionary = state.systems.get(tid, {})
+			if str(ts.get("owner", "")) == "":
+				return tid
+	return ""
+
+
+static func _pick_border_system(state, faction_id: String) -> String:
+	for sid in state.systems.keys():
+		var s: Dictionary = state.systems[sid]
+		if str(s.get("owner", "")) != faction_id:
+			continue
+		for nb in state.neighbors_of(str(sid)):
+			var tid := str((nb as Dictionary)["to"])
+			var towner := str((state.systems.get(tid, {}) as Dictionary).get("owner", ""))
+			if towner != "" and towner != faction_id and towner != "neutral":
+				return str(sid)
+	return ""
+
+
+# Lightweight AI Empire Home-Front Crack summary exposed inside ONI Monthly Intel Dossiers!
+static func ai_crack_dossier_summary(state, faction_id: String, intel_error_pct: int) -> Dictionary:
+	if state == null or not state.PLAYABLE_FACTIONS.has(faction_id):
+		return {"status": "Unknown", "summary": "No domestic intel available.", "cracked_count": 0}
+	var df := ensure_empire_factions(state, faction_id)
+	var blocs: Dictionary = df["blocs"]
+	var cracked := PackedStringArray()
+	var strained := PackedStringArray()
+	for bk in BLOC_ORDER:
+		var bid := str(bk)
+		var bd: Dictionary = blocs[bid]
+		var loy := float(bd.get("loyalty", 60.0))
+		if bool(bd.get("crack_active", false)):
+			cracked.append("%s (%s)" % [str(bd["name"]), str(CRACK_EFFECT_LABELS.get(bid, "cracking"))])
+		elif loy < 40.0 or float(bd.get("crack_fuse_days", 0.0)) > 0.0:
+			strained.append("%s (~%d%%)" % [str(bd["name"]), roundi(loy)])
+	if not cracked.is_empty():
+		return {
+			"status": "Home-Front Crisis",
+			"summary": "ACTIVE CRACKS: %s" % "; ".join(cracked),
+			"cracked_count": cracked.size(),
+		}
+	if intel_error_pct > 20 and strained.is_empty():
+		return {
+			"status": "Cohesive (Low Visibility)",
+			"summary": "No major unrest detected (upgrade BuRes Sensors / ONI SIGINT for deeper bloc intel).",
+			"cracked_count": 0,
+		}
+	if not strained.is_empty():
+		return {
+			"status": "Strained",
+			"summary": "Emerging Faction Strain: %s" % ", ".join(strained),
+			"cracked_count": 0,
+		}
+	return {
+		"status": "Cohesive",
+		"summary": "Domestic blocs stable (raid trade lanes, blockade worlds, or run ONI Pressure to open cracks).",
+		"cracked_count": 0,
+	}

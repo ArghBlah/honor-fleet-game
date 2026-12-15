@@ -1,0 +1,626 @@
+# Build 149: The Admiralty Chronicle — Slice B:
+# Spotlight Cast (capped 6-10 officers), 2-3 Recurring Enemy/Pirate Nemeses,
+# 3 Crisp Relationship Ties (Patronage / Rivalry / Mentor-Nemesis),
+# Low-Frequency WAC Political Inquiry Chains, and Per-Officer Service Chronicles.
+# Zero new top-level Bureaus: surfaces in BuPers, Ship Dossier, Diplomacy, BRIDGE COMMS & Victory Ledger.
+class_name SpotlightChronicle
+extends RefCounted
+
+const HighCommandType = preload("res://scripts/strategic/high_command.gd")
+const DomesticFactionsType = preload("res://scripts/strategic/domestic_factions.gd")
+
+const MAX_SPOTLIGHT_CAST := 8
+const MAX_NEMESES := 3
+const MAX_TIMELINE_ENTRIES := 12
+const MAX_ACTIVE_INQUIRIES := 1
+const INQUIRY_COOLDOWN_DAYS := 95.0
+const INQUIRY_WINDOW_DAYS := 90.0
+
+const TIE_LABELS := {
+	"patronage": "Patronage",
+	"rivalry": "Rivalry",
+	"mentor_nemesis": "Nemesis / Mentor",
+}
+
+const NEMESIS_PRESETS := {
+	"pirates": {
+		"name": "Commodore 'Red' Vane",
+		"title": "Corsair Lord",
+		"portrait_id": "pirates/nemesis_01",
+		"tagline": "Notorious Silesian raider who targets unescorted hyper-limit freighters.",
+	},
+	"haven": {
+		"name": "Citizen-Admiral Henri Moreau",
+		"title": "Task Force Commander",
+		"portrait_id": "haven/flag_02",
+		"tagline": "Relentless Havenite wolfpack tactician known for bold missile ambushes.",
+	},
+	"manticore": {
+		"name": "Vice Admiral Alistair Vance",
+		"title": "Home Fleet Strategist",
+		"portrait_id": "manticore/flag_02",
+		"tagline": "Cool-headed Manticoran tactician who excels at long-range salvo duels.",
+	},
+	"andermani": {
+		"name": "Konteradmiral Katrin von Falken",
+		"title": "Imperial Cruiser Chief",
+		"portrait_id": "andermani/flag_02",
+		"tagline": "Aristocratic Andermani duelist who punishes overextended frontier patrols.",
+	},
+	"silesia": {
+		"name": "Admiral Marek Kowalski",
+		"title": "Confederacy Warlord",
+		"portrait_id": "silesia/flag_02",
+		"tagline": "Cunning Silesian privateer-admiral who fights on his own terms.",
+	},
+}
+
+
+static func _date_str(state) -> String:
+	if state != null and state.has_method("date_string"):
+		return str(state.date_string())
+	return "1905.01.01"
+
+
+static func ensure_chronicle(state) -> Dictionary:
+	if state == null:
+		return {}
+	if not (state.chronicle is Dictionary):
+		state.chronicle = {}
+	var ch: Dictionary = state.chronicle
+	if not ch.has("cast") or typeof(ch["cast"]) != TYPE_DICTIONARY:
+		ch["cast"] = {}
+	if not ch.has("nemeses") or typeof(ch["nemeses"]) != TYPE_ARRAY:
+		ch["nemeses"] = []
+	if not ch.has("inquiries") or typeof(ch["inquiries"]) != TYPE_ARRAY:
+		ch["inquiries"] = []
+	ch["next_inquiry_day"] = float(ch.get("next_inquiry_day", 65.0))
+	ch["next_inquiry_id"] = maxi(1, int(ch.get("next_inquiry_id", 1)))
+	ch["resolved_inquiries"] = maxi(0, int(ch.get("resolved_inquiries", 0)))
+	if (ch["nemeses"] as Array).is_empty():
+		_seed_nemeses(state, ch)
+	if (ch["cast"] as Dictionary).is_empty():
+		sync_cast_from_state(state)
+	return ch
+
+
+static func init_chronicle(state) -> void:
+	if state == null:
+		return
+	state.chronicle = {
+		"cast": {},
+		"nemeses": [],
+		"inquiries": [],
+		"next_inquiry_day": 65.0,
+		"next_inquiry_id": 1,
+		"resolved_inquiries": 0,
+	}
+	var ch: Dictionary = state.chronicle
+	_seed_nemeses(state, ch)
+	sync_cast_from_state(state)
+
+
+static func _seed_nemeses(state, ch: Dictionary) -> void:
+	var nems: Array = []
+	var pf := str(state.player_faction)
+	# Always seed 1 Pirate Corsair Nemesis
+	var pdef: Dictionary = NEMESIS_PRESETS["pirates"]
+	nems.append({
+		"id": "nem_pirates",
+		"name": str(pdef["name"]),
+		"title": str(pdef["title"]),
+		"faction": "pirates",
+		"portrait_id": str(pdef["portrait_id"]),
+		"status": "active",
+		"encounters": 0,
+		"wins_against_player": 0,
+		"losses_to_player": 0,
+		"last_seen_sys": "Silesian Frontier",
+		"last_seen_date": "",
+		"rivalry_officer_id": "",
+		"notoriety": 1,
+		"tagline": str(pdef["tagline"]),
+	})
+	# Seed up to 2 Rival Navy Flag Nemeses (excluding player faction)
+	var rival_order: Array = ["haven", "andermani", "manticore", "silesia"]
+	var added_rivals := 0
+	for rf_raw in rival_order:
+		var rf := str(rf_raw)
+		if rf == pf or not NEMESIS_PRESETS.has(rf):
+			continue
+		var rdef: Dictionary = NEMESIS_PRESETS[rf]
+		nems.append({
+			"id": "nem_%s" % rf,
+			"name": str(rdef["name"]),
+			"title": str(rdef["title"]),
+			"faction": rf,
+			"portrait_id": str(rdef["portrait_id"]),
+			"status": "active",
+			"encounters": 0,
+			"wins_against_player": 0,
+			"losses_to_player": 0,
+			"last_seen_sys": "",
+			"last_seen_date": "",
+			"rivalry_officer_id": "",
+			"notoriety": 1,
+			"tagline": str(rdef["tagline"]),
+		})
+		added_rivals += 1
+		if added_rivals >= 2 or nems.size() >= MAX_NEMESES:
+			break
+	ch["nemeses"] = nems
+
+
+static func sync_cast_from_state(state) -> void:
+	if state == null or not state.empires.has(state.player_faction):
+		return
+	var pf := str(state.player_faction)
+	var ch: Dictionary = state.chronicle
+	if not ch.has("cast") or typeof(ch["cast"]) != TYPE_DICTIONARY:
+		ch["cast"] = {}
+	var cast: Dictionary = ch["cast"]
+	var emp: Dictionary = state.empires[pf]
+
+	# 1. Seed / sync First Space Lord
+	var fsl: Dictionary = emp.get("first_space_lord", {})
+	if not fsl.is_empty():
+		var fsl_id := "fsl_%s" % pf
+		var fsl_name := str(fsl.get("name", "First Space Lord"))
+		var fsl_title := HighCommandType.title_for_faction(pf)
+		if not cast.has(fsl_id):
+			var ties: Array = [
+				{"kind": "patronage", "target_id": "admiralty", "label": "Patron: Admiralty Board"},
+			]
+			var nems: Array = ch.get("nemeses", [])
+			if nems.size() >= 2:
+				var rn: Dictionary = nems[1]
+				ties.append({"kind": "mentor_nemesis", "target_id": str(rn["id"]), "label": "Strategic Foil: %s" % str(rn["name"])})
+			cast[fsl_id] = {
+				"id": fsl_id,
+				"name": fsl_name,
+				"role": "FSL",
+				"rank_title": fsl_title,
+				"ship_name": "Admiralty House",
+				"faction": pf,
+				"portrait_id": "%s/flag_01" % pf,
+				"scarred": false,
+				"promoted_reason": "Appointed %s" % fsl_title,
+				"promoted_date": _date_str(state),
+				"ties": ties,
+				"timeline": [
+					{"date": _date_str(state), "text": "Assumed command as %s." % fsl_title},
+				],
+			}
+		else:
+			var rec: Dictionary = cast[fsl_id]
+			rec["name"] = fsl_name
+			rec["rank_title"] = fsl_title
+
+	# 2. Sync Fleet Admirals & Rare COs aboard player fleets
+	for fid in state.fleets.keys():
+		var flt: Dictionary = state.fleets[fid]
+		if str(flt.get("faction", "")) != pf:
+			continue
+		var fl_adm: Dictionary = flt.get("admiral", {})
+		if not fl_adm.is_empty() and str(fl_adm.get("id", "")) != "":
+			var aid := str(fl_adm["id"])
+			if cast.has(aid):
+				(cast[aid] as Dictionary)["ship_name"] = str(flt.get("name", "Task Force"))
+				(cast[aid] as Dictionary)["role"] = "ADMIRAL"
+				(cast[aid] as Dictionary)["rank_title"] = "Rear Admiral"
+			elif cast.size() < MAX_SPOTLIGHT_CAST:
+				promote_to_spotlight(state, fl_adm, "ADMIRAL", "Flag Officer Command", str(flt.get("name", "Task Force")), "", true)
+		var ships: Array = flt.get("ships", [])
+		for s_item in ships:
+			var ship: Dictionary = s_item
+			var cap: Dictionary = ship.get("captain", {})
+			if cap.is_empty() or str(cap.get("id", "")) == "":
+				continue
+			var cid := str(cap["id"])
+			if cast.has(cid):
+				(cast[cid] as Dictionary)["ship_name"] = str(ship.get("name", "Warship"))
+			elif str(cap.get("character_id", "")) != "" and cast.size() < MAX_SPOTLIGHT_CAST:
+				promote_to_spotlight(state, cap, "CO", "Notable Commission (%s)" % str(cap.get("rarity", "Rare")), str(ship.get("name", "Warship")), "", true)
+
+
+static func is_spotlight(state, officer_id: String) -> bool:
+	if state == null or officer_id == "":
+		return false
+	var ch := ensure_chronicle(state)
+	var cast: Dictionary = ch.get("cast", {})
+	return cast.has(officer_id)
+
+
+static func get_spotlight_officer(state, officer_id: String) -> Dictionary:
+	if state == null or officer_id == "":
+		return {}
+	var ch := ensure_chronicle(state)
+	var cast: Dictionary = ch.get("cast", {})
+	if cast.has(officer_id):
+		return cast[officer_id] as Dictionary
+	return {}
+
+
+static func _pick_patron_bloc(state, officer_id: String) -> String:
+	var h := absi(officer_id.hash()) % 4
+	var order: Array = DomesticFactionsType.BLOC_ORDER
+	if h < order.size():
+		return str(order[h])
+	return "admiralty"
+
+
+static func _bloc_display_name(state, bloc_id: String) -> String:
+	var df := DomesticFactionsType.ensure_empire_factions(state, str(state.player_faction))
+	var blocs: Dictionary = df.get("blocs", {})
+	var bd: Dictionary = blocs.get(bloc_id, {})
+	return str(bd.get("name", bloc_id.capitalize()))
+
+
+static func promote_to_spotlight(state, off: Dictionary, role_kind: String, reason: String, ship_name: String = "", sys_name: String = "", silent: bool = false) -> bool:
+	if state == null or off.is_empty():
+		return false
+	var oid := str(off.get("id", ""))
+	if oid == "" or bool(off.get("acting", false)):
+		return false
+	var ch := ensure_chronicle(state)
+	var cast: Dictionary = ch["cast"]
+	var pf := str(state.player_faction)
+	if cast.has(oid):
+		var ex: Dictionary = cast[oid]
+		if ship_name != "":
+			ex["ship_name"] = ship_name
+		if role_kind == "ADMIRAL":
+			ex["role"] = "ADMIRAL"
+			ex["rank_title"] = "Rear Admiral"
+		add_timeline_entry(state, oid, "%s%s." % [reason, " at %s" % sys_name if sys_name != "" else ""])
+		return true
+	if cast.size() >= MAX_SPOTLIGHT_CAST:
+		return false
+	var oname := str(off.get("name", "Officer"))
+	var rtitle := "Rear Admiral" if role_kind == "ADMIRAL" else ("First Space Lord" if role_kind == "FSL" else "Captain")
+	var patron_id := _pick_patron_bloc(state, oid)
+	var patron_name := _bloc_display_name(state, patron_id)
+	var ties: Array = [
+		{"kind": "patronage", "target_id": patron_id, "label": "Patron: %s" % patron_name},
+	]
+	# Add a second tie: either a Rivalry with an existing Spotlight officer or a Mentor/Nemesis tie
+	var existing_ids: Array = cast.keys()
+	if not existing_ids.is_empty():
+		var other_id := str(existing_ids[absi(oid.hash()) % existing_ids.size()])
+		var other_rec: Dictionary = cast[other_id]
+		var is_rival := (absi((oid + oname).hash()) % 2) == 0
+		if is_rival:
+			ties.append({"kind": "rivalry", "target_id": other_id, "label": "Rivalry: %s" % str(other_rec.get("name", "Peer"))})
+		else:
+			ties.append({"kind": "mentor_nemesis", "target_id": other_id, "label": "Protégé of %s" % str(other_rec.get("name", "Senior Officer"))})
+	var p_slot := (cast.size() % 4) + 1
+	var p_id := str(off.get("portrait_id", ""))
+	if p_id == "":
+		p_id = "%s/%s_%02d" % [pf, "flag" if role_kind == "ADMIRAL" else "co", p_slot]
+	var loc_txt := " at %s" % sys_name if sys_name != "" else ""
+	var entry := {
+		"id": oid,
+		"name": oname,
+		"role": role_kind,
+		"rank_title": rtitle,
+		"ship_name": ship_name if ship_name != "" else "Reserve",
+		"faction": pf,
+		"portrait_id": p_id,
+		"scarred": false,
+		"promoted_reason": reason,
+		"promoted_date": _date_str(state),
+		"ties": ties,
+		"timeline": [
+			{"date": _date_str(state), "text": "Entered Spotlight Cast: %s%s (%s)." % [reason, loc_txt, ship_name if ship_name != "" else "Admiralty"]},
+		],
+	}
+	cast[oid] = entry
+	if not silent:
+		state.add_log("Spotlight Cast: %s %s (%s) earned fleet renown — %s!" % [rtitle, oname, ship_name if ship_name != "" else "Flag Staff", reason], "politics")
+	return true
+
+
+static func add_timeline_entry(state, officer_id: String, text: String) -> void:
+	if state == null or officer_id == "" or text == "":
+		return
+	var ch := ensure_chronicle(state)
+	var cast: Dictionary = ch["cast"]
+	if not cast.has(officer_id):
+		return
+	var rec: Dictionary = cast[officer_id]
+	if not rec.has("timeline") or typeof(rec["timeline"]) != TYPE_ARRAY:
+		rec["timeline"] = []
+	var tl: Array = rec["timeline"]
+	tl.append({"date": _date_str(state), "text": text})
+	if tl.size() > MAX_TIMELINE_ENTRIES:
+		rec["timeline"] = tl.slice(tl.size() - MAX_TIMELINE_ENTRIES)
+
+
+static func on_admiral_promoted(state, off: Dictionary, ship_name: String) -> void:
+	if state == null or off.is_empty():
+		return
+	promote_to_spotlight(state, off, "ADMIRAL", "Promoted to Rear Admiral", ship_name, "", false)
+
+
+static func on_officer_promoted_elite(state, off: Dictionary, ship_name: String) -> void:
+	if state == null or off.is_empty():
+		return
+	if str(off.get("role", "")) != "CO":
+		return
+	promote_to_spotlight(state, off, "CO", "Promoted to ELITE Command Grade", ship_name, "", false)
+
+
+static func on_battle_resolved(state, sys_name: String, hostile_faction: String, won: bool, survived_ships: Array, hero_low_hull_ships: Array) -> void:
+	if state == null:
+		return
+	var ch := ensure_chronicle(state)
+	var cast: Dictionary = ch["cast"]
+	var nems: Array = ch["nemeses"]
+	var outcome_lbl := "Victory" if won else "Hard-Fought Action"
+
+	# 1. Promote <30% hull survivors into Spotlight Cast (within cap)
+	for hs_item in hero_low_hull_ships:
+		if typeof(hs_item) != TYPE_DICTIONARY:
+			continue
+		var ship: Dictionary = hs_item
+		var cap: Dictionary = ship.get("captain", {})
+		if not cap.is_empty() and str(cap.get("casualty", "")) == "":
+			promote_to_spotlight(state, cap, "CO", "Heroic Survival (<30%% Hull)", str(ship.get("name", "Warship")), sys_name, false)
+
+	# 2. Log battle milestone for any Spotlight CO participating
+	var first_spot_oid := ""
+	for s_item in survived_ships:
+		if typeof(s_item) != TYPE_DICTIONARY:
+			continue
+		var ship: Dictionary = s_item
+		var cap: Dictionary = ship.get("captain", {})
+		var cid := str(cap.get("id", ""))
+		if cid != "" and cast.has(cid):
+			if first_spot_oid == "":
+				first_spot_oid = cid
+			var rec: Dictionary = cast[cid]
+			rec["ship_name"] = str(ship.get("name", rec.get("ship_name", "Warship")))
+			add_timeline_entry(state, cid, "%s at %s aboard %s." % [outcome_lbl, sys_name, str(ship.get("name", "Warship"))])
+
+	# 3. Update matching Enemy / Pirate Nemesis dossier
+	for n_item in nems:
+		var nem: Dictionary = n_item
+		if str(nem.get("status", "active")) != "active":
+			continue
+		if str(nem.get("faction", "")) != hostile_faction:
+			continue
+		nem["encounters"] = int(nem.get("encounters", 0)) + 1
+		nem["last_seen_sys"] = sys_name
+		nem["last_seen_date"] = _date_str(state)
+		if won:
+			nem["losses_to_player"] = int(nem.get("losses_to_player", 0)) + 1
+		else:
+			nem["wins_against_player"] = int(nem.get("wins_against_player", 0)) + 1
+			nem["notoriety"] = mini(5, int(nem.get("notoriety", 1)) + 1)
+		if first_spot_oid != "" and cast.has(first_spot_oid):
+			nem["rivalry_officer_id"] = first_spot_oid
+			var srec: Dictionary = cast[first_spot_oid]
+			var ties: Array = srec.get("ties", [])
+			var has_nem_tie := false
+			for t_item in ties:
+				if str((t_item as Dictionary).get("target_id", "")) == str(nem["id"]):
+					has_nem_tie = true
+					break
+			if not has_nem_tie:
+				if ties.size() >= 3:
+					ties.pop_back()
+				ties.append({"kind": "mentor_nemesis", "target_id": str(nem["id"]), "label": "Nemesis: %s" % str(nem["name"])})
+				srec["ties"] = ties
+			add_timeline_entry(state, first_spot_oid, "Clashed with %s at %s (%s)." % [str(nem["name"]), sys_name, "Besting them" if won else "Vowing rematch"])
+		state.add_log("Nemesis Sighted: %s %s engaged our forces at %s (%s)." % [
+			str(nem["title"]), str(nem["name"]), sys_name, "forced to retreat" if won else "claimed tactical victory"], "intel")
+		break
+
+
+static func step_days(state, dt_days: float) -> void:
+	if state == null or dt_days <= 0.0:
+		return
+	var ch := ensure_chronicle(state)
+	var inqs: Array = ch["inquiries"]
+	# Tick active WAC Political Inquiry window
+	if not inqs.is_empty():
+		var kept: Array = []
+		for inq_item in inqs:
+			var inq: Dictionary = inq_item
+			var left := float(inq.get("days_left", 0.0)) - dt_days
+			inq["days_left"] = left
+			if left <= 0.0:
+				_apply_inquiry_outcome(state, ch, inq, "hearing", true)
+			else:
+				kept.append(inq)
+		ch["inquiries"] = kept
+		return
+	# Low-frequency (~quarterly) WAC Political Inquiry spawn
+	if float(state.day_float) >= float(ch.get("next_inquiry_day", 65.0)):
+		_maybe_spawn_inquiry(state, ch)
+
+
+static func _maybe_spawn_inquiry(state, ch: Dictionary) -> void:
+	var inqs: Array = ch["inquiries"]
+	if inqs.size() >= MAX_ACTIVE_INQUIRIES:
+		return
+	sync_cast_from_state(state)
+	var cast: Dictionary = ch["cast"]
+	if cast.is_empty():
+		ch["next_inquiry_day"] = float(state.day_float) + 45.0
+		return
+	# Prefer a ship CO or Admiral over FSL if available
+	var pool_ids: Array = []
+	for oid_k in cast.keys():
+		var rec: Dictionary = cast[oid_k]
+		if str(rec.get("role", "")) != "FSL":
+			pool_ids.append(str(oid_k))
+	if pool_ids.is_empty():
+		pool_ids = cast.keys()
+	var pick_idx := state.rng.randi_range(0, pool_ids.size() - 1)
+	var oid := str(pool_ids[pick_idx])
+	var rec: Dictionary = cast[oid]
+	var oname := "%s %s" % [str(rec.get("rank_title", "Captain")), str(rec.get("name", "Officer"))]
+	var patron_bloc := "admiralty"
+	for t_item in (rec.get("ties", []) as Array):
+		var td: Dictionary = t_item
+		if str(td.get("kind", "")) == "patronage":
+			patron_bloc = str(td.get("target_id", "admiralty"))
+			break
+	var rival_candidates: Array = []
+	for bk in DomesticFactionsType.BLOC_ORDER:
+		if str(bk) != patron_bloc:
+			rival_candidates.append(str(bk))
+	var rival_bloc := str(rival_candidates[state.rng.randi_range(0, rival_candidates.size() - 1)])
+	var p_name := _bloc_display_name(state, patron_bloc)
+	var r_name := _bloc_display_name(state, rival_bloc)
+
+	var roll := state.rng.randi_range(0, 2)
+	var title := ""
+	var want_txt := ""
+	var obs_txt := ""
+	if roll == 0:
+		title = "Admiralty Inquiry: %s" % str(rec.get("name", "Officer"))
+		want_txt = "%s seeks a public commendation and expanded command latitude for %s." % [p_name, oname]
+		obs_txt = "%s objects, citing irregular rules of engagement and demanding a formal board review." % r_name
+	elif roll == 1:
+		title = "Doctrine Dispute: %s" % str(rec.get("name", "Officer"))
+		want_txt = "%s is lobbying to adopt %s's unorthodox tactical playbook across the fleet." % [p_name, oname]
+		obs_txt = "%s warns the shift undermines established fleet doctrine and budget priorities." % r_name
+	else:
+		title = "Patronage Petition: %s" % str(rec.get("name", "Officer"))
+		want_txt = "%s backs %s for priority refit and station honours following recent operations." % [p_name, oname]
+		obs_txt = "%s accuses the Admiralty of political favoritism and threatens a floor inquiry." % r_name
+
+	var iid := int(ch.get("next_inquiry_id", 1))
+	ch["next_inquiry_id"] = iid + 1
+	ch["next_inquiry_day"] = float(state.day_float) + INQUIRY_COOLDOWN_DAYS + state.rng.randf_range(0.0, 25.0)
+	var inq := {
+		"id": "inq_%d" % iid,
+		"officer_id": oid,
+		"officer_name": oname,
+		"title": title,
+		"want": want_txt,
+		"obstacle": obs_txt,
+		"patron_bloc": patron_bloc,
+		"rival_bloc": rival_bloc,
+		"created_date": _date_str(state),
+		"days_left": INQUIRY_WINDOW_DAYS,
+		"back_label": "Back Officer",
+		"back_desc": "Stand behind %s (+8%% %s, -5%% %s, Reformers +8)" % [str(rec.get("name", "")), p_name, r_name],
+		"hearing_label": "Formal Hearing (45 Cr)",
+		"hearing_desc": "Convene a bipartisan board (45 Cr -> +3%% %s, +2%% %s)" % [p_name, r_name],
+		"yield_label": "Yield to %s" % r_name,
+		"yield_desc": "Reprimand privately to appease critics (+7%% %s, -6%% %s, Old Guard +8)" % [r_name, p_name],
+	}
+	inqs.append(inq)
+	state.add_log("Political Inquiry: %s — review in Diplomacy -> Internal Politics (%dd window)." % [title, int(INQUIRY_WINDOW_DAYS)], "politics")
+
+
+static func resolve_inquiry(state, inq_id: String, choice: String) -> Dictionary:
+	if state == null:
+		return {"ok": false, "msg": "No active campaign."}
+	var ch := ensure_chronicle(state)
+	var inqs: Array = ch["inquiries"]
+	var found_idx := -1
+	for i in range(inqs.size()):
+		if str((inqs[i] as Dictionary).get("id", "")) == inq_id:
+			found_idx = i
+			break
+	if found_idx < 0:
+		return {"ok": false, "msg": "Inquiry already resolved."}
+	var inq: Dictionary = inqs[found_idx]
+	var pf := str(state.player_faction)
+	var emp: Dictionary = state.empires[pf]
+	if choice == "hearing" and float(emp.get("treasury", 0.0)) < 45.0:
+		return {"ok": false, "msg": "Need 45 Cr to convene a Formal Bipartisan Hearing."}
+	inqs.remove_at(found_idx)
+	return _apply_inquiry_outcome(state, ch, inq, choice, false)
+
+
+static func _apply_inquiry_outcome(state, ch: Dictionary, inq: Dictionary, choice: String, timed_out: bool) -> Dictionary:
+	var pf := str(state.player_faction)
+	var emp: Dictionary = state.empires[pf]
+	var oid := str(inq.get("officer_id", ""))
+	var oname := str(inq.get("officer_name", "Officer"))
+	var p_bloc := str(inq.get("patron_bloc", "admiralty"))
+	var r_bloc := str(inq.get("rival_bloc", "nobility"))
+	var p_name := _bloc_display_name(state, p_bloc)
+	var r_name := _bloc_display_name(state, r_bloc)
+	var msg := ""
+	var tl_txt := ""
+	if choice == "back":
+		DomesticFactionsType.adjust_bloc(state, pf, p_bloc, 8.0)
+		DomesticFactionsType.adjust_bloc(state, pf, r_bloc, -5.0)
+		DomesticFactionsType.nudge_admiralty_lean(state, pf, 8.0)
+		msg = "Backed %s — %s +8%%, %s -5%%." % [oname, p_name, r_name]
+		tl_txt = "Vindicated by Admiralty backing in %s." % str(inq.get("title", "Inquiry"))
+	elif choice == "yield":
+		DomesticFactionsType.adjust_bloc(state, pf, r_bloc, 7.0)
+		DomesticFactionsType.adjust_bloc(state, pf, p_bloc, -6.0)
+		DomesticFactionsType.nudge_admiralty_lean(state, pf, -8.0)
+		msg = "Yielded to %s on %s — %s +7%%, %s -6%%." % [r_name, oname, r_name, p_name]
+		tl_txt = "Censured to appease %s during %s." % [r_name, str(inq.get("title", "Inquiry"))]
+	else:
+		if not timed_out:
+			emp["treasury"] = maxf(0.0, float(emp.get("treasury", 0.0)) - 45.0)
+		DomesticFactionsType.adjust_bloc(state, pf, p_bloc, 3.0)
+		DomesticFactionsType.adjust_bloc(state, pf, r_bloc, 2.0)
+		msg = "Formal Hearing closed %s (%s +3%%, %s +2%%)." % [str(inq.get("title", "Inquiry")), p_name, r_name]
+		tl_txt = "Cleared by bipartisan Formal Hearing (%s)." % str(inq.get("title", "Inquiry"))
+	DomesticFactionsType.sync_empire_approval(state, pf)
+	add_timeline_entry(state, oid, tl_txt)
+	ch["resolved_inquiries"] = int(ch.get("resolved_inquiries", 0)) + 1
+	state.add_log("Inquiry Resolved: %s" % msg, "politics")
+	state.record_naval_history("chronicle", str(inq.get("title", "Admiralty Inquiry")), "%s — %s" % [oname, msg], {"officer_id": oid})
+	return {"ok": true, "msg": msg}
+
+
+static func ambient_bridge_comm_line(state, cap_id: String, hostile_faction: String) -> String:
+	if state == null:
+		return ""
+	var ch := ensure_chronicle(state)
+	var cast: Dictionary = ch["cast"]
+	if cap_id != "" and cast.has(cap_id):
+		var rec: Dictionary = cast[cap_id]
+		for t_item in (rec.get("ties", []) as Array):
+			var td: Dictionary = t_item
+			if str(td.get("kind", "")) == "mentor_nemesis" and str(td.get("label", "")).begins_with("Nemesis:"):
+				return "%s (%s): \"Confirming hostile IFF — %s is in-system. Steady on the plot, people.\"" % [
+					str(rec["name"]), str(rec["ship_name"]), str(td["label"]).replace("Nemesis: ", "")]
+	var nems: Array = ch["nemeses"]
+	for n_item in nems:
+		var nem: Dictionary = n_item
+		if str(nem.get("status", "active")) == "active" and str(nem.get("faction", "")) == hostile_faction:
+			return "CIC INTEL: \"Signature match on enemy flagship — %s %s is commanding the opposing formation!\"" % [
+				str(nem["title"]), str(nem["name"])]
+	return ""
+
+
+static func build_shareable_chronicle_text(state) -> String:
+	if state == null:
+		return ""
+	var ch := ensure_chronicle(state)
+	var lines := PackedStringArray()
+	lines.append("=== HONOR OF THE FLEET — ADMIRALTY SERVICE CHRONICLE (%s) ===" % _date_str(state))
+	var cast: Dictionary = ch["cast"]
+	lines.append("\n[SPOTLIGHT CAST (%d / %d)]" % [cast.size(), MAX_SPOTLIGHT_CAST])
+	for oid in cast.keys():
+		var rec: Dictionary = cast[oid]
+		var tie_parts := PackedStringArray()
+		for t_item in (rec.get("ties", []) as Array):
+			tie_parts.append(str((t_item as Dictionary).get("label", "")))
+		var ties_s := " | ".join(tie_parts) if not tie_parts.is_empty() else "Independent"
+		lines.append("- %s %s (%s) — %s" % [str(rec.get("rank_title", "CO")), str(rec.get("name", "?")), str(rec.get("ship_name", "?")), ties_s])
+		for ev in (rec.get("timeline", []) as Array):
+			var ed: Dictionary = ev
+			lines.append("    [%s] %s" % [str(ed.get("date", "")), str(ed.get("text", ""))])
+	var nems: Array = ch["nemeses"]
+	lines.append("\n[RECURRING NEMESES]")
+	for n_item in nems:
+		var nem: Dictionary = n_item
+		lines.append("- %s %s [%s] — Encounters: %d (W:%d / L:%d) · Status: %s" % [
+			str(nem.get("title", "")), str(nem.get("name", "?")), str(nem.get("faction", "")).to_upper(),
+			int(nem.get("encounters", 0)), int(nem.get("wins_against_player", 0)), int(nem.get("losses_to_player", 0)),
+			str(nem.get("status", "active")).to_upper()])
+	return "\n".join(lines)

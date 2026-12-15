@@ -7,6 +7,7 @@ const OfficerTraitsType = preload("res://scripts/combat/officer_traits.gd")
 const OfficerPersonalityType = preload("res://scripts/combat/officer_personality.gd")
 const CampaignStateType = preload("res://scripts/campaign_state.gd")
 const MinorPolitiesType = preload("res://scripts/strategic/minor_polities.gd")
+const SpotlightChronicleType = preload("res://scripts/strategic/spotlight_chronicle.gd")
 
 const CAPITAL_MAP := {
 	"manticore": "manticore",
@@ -1083,6 +1084,7 @@ static func promote_to_admiral(state, faction_id: String, source_id: String, fro
 		var log_msg := "ADMIRALTY PROMOTION: %s promoted to Rear Admiral (RADM) — %s!" % [str(cap["name"]), str(cap["doctrine_label"])]
 		if faction_id == str(state.player_faction):
 			state.add_log(log_msg, "info")
+			SpotlightChronicleType.on_admiral_promoted(state, cap, str(ship.get("name", "Flagship")))
 		return {"ok": true, "admiral": cap, "msg": log_msg}
 	var off_idx := -1
 	for i in range(pool.size()):
@@ -1105,6 +1107,7 @@ static func promote_to_admiral(state, faction_id: String, source_id: String, fro
 	var log_msg2 := "ADMIRALTY PROMOTION: %s promoted to Rear Admiral (RADM) — %s!" % [str(off["name"]), str(off["doctrine_label"])]
 	if faction_id == str(state.player_faction):
 		state.add_log(log_msg2, "info")
+		SpotlightChronicleType.on_admiral_promoted(state, off, "BuPers Reserve")
 	return {"ok": true, "admiral": off, "msg": log_msg2}
 
 
@@ -1350,6 +1353,8 @@ static func award_post_battle_officer_growth(state, ship: Dictionary, won: bool,
 			events.append(pmsg)
 			if is_player_ship and state != null:
 				state.add_log(pmsg, "info")
+				if new_grade == "ELITE" and role == "CO":
+					SpotlightChronicleType.on_officer_promoted_elite(state, o, ship_name)
 		if STATION_ROLES.has(role) and state != null:
 			if not o.has("traits") or typeof(o["traits"]) != TYPE_ARRAY:
 				o["traits"] = []

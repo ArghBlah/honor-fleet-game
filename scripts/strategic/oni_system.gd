@@ -10,6 +10,7 @@ const DiplomacyType = preload("res://scripts/strategic/diplomacy_system.gd")
 const MinorPolitiesType = preload("res://scripts/strategic/minor_polities.gd")
 const SensorNetSystemType = preload("res://scripts/strategic/sensor_net_system.gd")
 const FogOfWarType = preload("res://scripts/strategic/fog_of_war.gd")
+const DomesticFactionsType = preload("res://scripts/strategic/domestic_factions.gd")
 
 const MAX_STAGED_OPS := 2
 const QUEST_DEADLINE_DAYS := 55.0
@@ -288,6 +289,7 @@ static func generate_monthly_dossiers(state) -> Dictionary:
 		var rel := DiplomacyType.get_relation(state, pf, fid)
 		var tr_s := DiplomacyType.get_treaty(state, pf, fid)
 		var intent := "Open Hostilities" if tr_s == "war" else ("Cordial / Trade-Minded" if rel >= 20 else ("Wary & Armed" if rel >= -25 else "Hostile — War Risk"))
+		var hf_crack: Dictionary = DomesticFactionsType.ai_crack_dossier_summary(state, fid, err_pct)
 		dos[fid] = {
 			"faction_id": fid,
 			"name": str(emp.get("name", fid)),
@@ -301,6 +303,9 @@ static func generate_monthly_dossiers(state) -> Dictionary:
 			"treasury_health": t_health,
 			"suspected_rd": top_rd,
 			"intent": intent,
+			"home_front_status": str(hf_crack.get("status", "Cohesive")),
+			"home_front_cracks": str(hf_crack.get("summary", "No major domestic fissures detected.")),
+			"cracked_count": int(hf_crack.get("cracked_count", 0)),
 			"updated_date": str(state.date_string()),
 		}
 	o["dossiers"] = dos
@@ -679,13 +684,9 @@ static func _finish_executing_operation(state, op_id: String) -> Dictionary:
 			var tf_s := str((state.FACTION_DEFS.get(tf, {}) as Dictionary).get("short", tf.to_upper()))
 			outcome_txt = "SUCCESS: ONI False-Flag Lure implicated %s in border provocations (-18 Relations across %d rival capitals)!" % [tf_s, impacted]
 		elif kind == "parliamentary_pressure":
-			var v_emp_pp: Dictionary = state.empires.get(tf, {})
-			if not v_emp_pp.is_empty():
-				v_emp_pp["approval"] = clampf(float(v_emp_pp.get("approval", 60.0)) - 12.0, 5.0, 100.0)
-			var p_emp_pp: Dictionary = state.empires[pf]
-			p_emp_pp["approval"] = clampf(float(p_emp_pp.get("approval", 60.0)) + 5.0, 5.0, 100.0)
+			DomesticFactionsType.on_oni_parliamentary_pressure(state, tf, pf)
 			var tf_p := str((state.FACTION_DEFS.get(tf, {}) as Dictionary).get("short", tf.to_upper()))
-			outcome_txt = "SUCCESS: ONI leaked defense procurement scandals in %s (-12%% enemy Gov Approval, +5%% our Gov Approval)!" % tf_p
+			outcome_txt = "SUCCESS: ONI leaked defense procurement scandals in %s (-12%% enemy domestic coalition, +5%% our Gov Approval)!" % tf_p
 		elif kind == "syndicate_sweep":
 			var found_name := ""
 			for sid in state.systems.keys():

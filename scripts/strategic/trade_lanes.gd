@@ -4,6 +4,7 @@ class_name TradeLanes
 extends RefCounted
 
 const MinorPolitiesType = preload("res://scripts/strategic/minor_polities.gd")
+const DomesticFactionsType = preload("res://scripts/strategic/domestic_factions.gd")
 
 const MAX_VALUE := 100.0
 const MAX_APPROVAL_PER_MONTH := 1.0
@@ -213,6 +214,10 @@ static func record_trader_transit(state, from_s: String, to_s: String, is_wormho
 	rec["stage"] = new_stage
 	rec["transits"] = int(rec.get("transits", 0)) + 1
 	if new_stage > old_stage:
+		if state.PLAYABLE_FACTIONS.has(owa):
+			DomesticFactionsType.on_trade_promoted(state, owa, new_stage)
+		if owb != owa and state.PLAYABLE_FACTIONS.has(owb):
+			DomesticFactionsType.on_trade_promoted(state, owb, new_stage)
 		var pf := str(state.player_faction)
 		if owa == pf or owb == pf:
 			var sdef := stage_def(new_stage)
@@ -243,7 +248,13 @@ static func on_system_raided(state, sys_id: String) -> void:
 		if new_stage < old_stage and state.systems.has(a) and state.systems.has(b):
 			var sa: Dictionary = state.systems[a]
 			var sb: Dictionary = state.systems[b]
-			if str(sa.get("owner", "")) == pf or str(sb.get("owner", "")) == pf:
+			var oa := str(sa.get("owner", ""))
+			var ob := str(sb.get("owner", ""))
+			if state.PLAYABLE_FACTIONS.has(oa):
+				DomesticFactionsType.on_trade_disrupted(state, oa, sys_id)
+			if ob != oa and state.PLAYABLE_FACTIONS.has(ob):
+				DomesticFactionsType.on_trade_disrupted(state, ob, sys_id)
+			if oa == pf or ob == pf:
 				var sdef := stage_def(new_stage)
 				state.add_log("TRADE DISRUPTED: Raiding in %s degraded %s <-> %s to Stage %d (%s)!" % [
 					str((state.systems[sys_id] as Dictionary).get("name", sys_id)),
@@ -299,9 +310,8 @@ static func monthly_tick(state) -> void:
 					MinorPolitiesType._add_influence(state, pol_a, owb, inf_gain)
 	for fid in approval_gains.keys():
 		if state.empires.has(fid):
-			var emp: Dictionary = state.empires[fid]
 			var add_a := minf(MAX_APPROVAL_PER_MONTH, float(approval_gains[fid]))
-			emp["approval"] = clampf(float(emp.get("approval", 60.0)) + add_a, 5.0, 100.0)
+			DomesticFactionsType.apply_approval_delta(state, str(fid), add_a, {"merchants": 1.35, "public": 1.0, "nobility": 0.7, "admiralty": 0.4})
 
 
 # Returns monthly mutual trade-lane Cr, Spares, and connected matured lane summaries for one star system.

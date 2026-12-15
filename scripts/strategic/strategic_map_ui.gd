@@ -56,6 +56,8 @@ var _both_cam_pan := false
 var hover_sys_id := ""
 var selected_sys_id := ""
 var selected_fleet_id := ""
+var _quest_charm_rects: Dictionary = {}
+var _hover_quest_charm_sid: String = ""
 var sync_selected_ids: Array = []
 var sim_paused := true
 var sim_speed := 1.0          # 1x = 1.5 game days / real second
@@ -267,6 +269,9 @@ func bind_state(st: StrategicStateType) -> void:
 	_zoom_in_star_notches = 0
 	sync_selected_ids.clear()
 	hover_sys_id = ""
+	_quest_charm_rects.clear()
+	_hover_quest_charm_sid = ""
+	tooltip_text = ""
 	drag_panning = false
 	_heavy_refresh_accum = 0.0
 	_last_log_head_sig = ""
@@ -934,16 +939,13 @@ func _build_hud() -> void:
 
 	bsp_cols.add_child(VSeparator.new())
 
-	# Column 3: Admiralty Orders & System Actions
-	var col3_sc := ScrollContainer.new()
-	col3_sc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	col3_sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	col3_sc.size_flags_stretch_ratio = 1.0
-	bsp_cols.add_child(col3_sc)
+	# Column 3: Admiralty Orders & System Actions (zero-scroll compact layout)
 	inspector_actions_box = VBoxContainer.new()
 	inspector_actions_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	inspector_actions_box.add_theme_constant_override("separation", 4)
-	col3_sc.add_child(inspector_actions_box)
+	inspector_actions_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	inspector_actions_box.size_flags_stretch_ratio = 1.0
+	inspector_actions_box.add_theme_constant_override("separation", 3)
+	bsp_cols.add_child(inspector_actions_box)
 
 	# Right-click Context Menu
 	map_context_menu = PopupMenu.new()
@@ -1270,7 +1272,7 @@ func _apply_responsive_layout(force: bool = false) -> void:
 		left_fleet_panel.offset_top = bubble_top + 40.0
 		left_fleet_panel.offset_bottom = -12.0
 	if bottom_system_panel != null:
-		var bsh := minf(235.0, maxf(188.0, roundf(186.0 * sc)))
+		var bsh := minf(248.0, maxf(198.0, roundf(198.0 * sc)))
 		bottom_system_panel.offset_top = -bsh - 10.0
 		bottom_system_panel.offset_bottom = -10.0
 	var cue_w := minf(vp_w - 40.0, maxf(390.0, roundf(390.0 * sc)))
@@ -2292,6 +2294,15 @@ func _gui_input(event: InputEvent) -> void:
 			drag_start_cam = cam_world
 		elif mb.button_index == MOUSE_BUTTON_LEFT:
 			if mb.pressed:
+				var hit_qcharm := _pick_quest_charm_at(mb.position)
+				if hit_qcharm != "":
+					var qres := MinorPolitiesType.fulfill_delivery_quest(state, state.player_faction, hit_qcharm)
+					_show_toast(str(qres.get("msg", "")))
+					selected_sys_id = hit_qcharm
+					_invalidate_hover_route_cache()
+					_refresh_all(true)
+					queue_redraw()
+					return
 				var hit_flt := _pick_fleet_at(mb.position)
 				var hit_sys := _pick_system_at(mb.position)
 				if hit_flt != "":
@@ -2361,8 +2372,24 @@ func _gui_input(event: InputEvent) -> void:
 			queue_redraw()
 		else:
 			var nh := _pick_system_at(mm.position)
+			var nqc := _pick_quest_charm_at(mm.position)
+			var redraw_hover := false
 			if nh != hover_sys_id:
 				hover_sys_id = nh
+				redraw_hover = true
+			if nqc != _hover_quest_charm_sid:
+				_hover_quest_charm_sid = nqc
+				if nqc != "":
+					var qi := _minor_polity_delivery_quest_info(nqc)
+					if not qi.is_empty():
+						var rdy_str := "Click to fulfill now!" if bool(qi.get("can_afford", false)) else "Insufficient %s in stockpile (%d / %d)." % [str(qi.get("res_name", "")), int(qi.get("have", 0)), int(qi.get("need", 0))]
+						tooltip_text = "%s (+%d Inf)\n%s\n%s" % [str(qi.get("title", "Delivery Quest")), int(qi.get("reward_inf", 35)), str(qi.get("desc", "")), rdy_str]
+					else:
+						tooltip_text = ""
+				else:
+					tooltip_text = ""
+				redraw_hover = true
+			if redraw_hover:
 				queue_redraw()
 
 
@@ -2382,6 +2409,57 @@ func _pick_system_at(mpos: Vector2) -> String:
 			best_d = d
 			best_id = str(sid)
 	return best_id
+
+
+func _minor_polity_delivery_quest_info(sid: String) -> Dictionary:
+	if state == null or not state.systems.has(sid):
+		return {}
+	var s: Dictionary = state.systems[sid]
+	if str(s.get("owner", "")) != "neutral" or not MinorPolitiesType.is_minor_polity(sid):
+		return {}
+	var pf := state.player_faction
+	if MinorPolitiesType.is_subjugation_hostile(state, pf, sid):
+		return {}
+	var mp := MinorPolitiesType.get_polity(state, sid)
+	if str(mp.get("status", "independent")) != "independent":
+		return {}
+	var q: Dictionary = mp.get("active_quest", {})
+	var kind := str(q.get("kind", ""))
+	if kind != "deliver_spares" and kind != "deliver_missiles":
+		return {}
+	var emp: Dictionary = state.empires.get(pf, {})
+	var need := int(q.get("target_amount", 0))
+	var have := 0
+	var res_short := "Spr"
+	var res_name := "Spares"
+	if kind == "deliver_spares":
+		have = int(emp.get("spares", 0))
+		res_short = "Spr"
+		res_name = "Spares"
+	else:
+		var ms: Dictionary = emp.get("missile_stocks", {})
+		have = int(ms.get("standard", emp.get("missiles", 0))) if not ms.is_empty() else int(emp.get("missiles", 0))
+		res_short = "Msl"
+		res_name = "Missiles"
+	return {
+		"kind": kind,
+		"title": str(q.get("title", "Delivery Quest")),
+		"desc": str(q.get("desc", "")),
+		"need": need,
+		"have": have,
+		"can_afford": have >= need,
+		"res_short": res_short,
+		"res_name": res_name,
+		"reward_inf": int(q.get("reward_inf", 35)),
+	}
+
+
+func _pick_quest_charm_at(mpos: Vector2) -> String:
+	for sid_k in _quest_charm_rects.keys():
+		var r_val = _quest_charm_rects[sid_k]
+		if r_val is Rect2 and (r_val as Rect2).has_point(mpos):
+			return str(sid_k)
+	return ""
 
 
 func _pick_fleet_at(mpos: Vector2) -> String:
@@ -2878,7 +2956,7 @@ func _refresh_inspector() -> void:
 					)
 					system_orbit_box.add_child(obtn)
 
-		# Column 3: Quick Transports & Contextual Actions
+		# Column 3: Compact Zero-Scroll Admiralty Orders & Contextual Actions
 		if inspector_actions_box != null:
 			var act_hdr := Label.new()
 			act_hdr.text = "ADMIRALTY ORDERS:"
@@ -2886,16 +2964,23 @@ func _refresh_inspector() -> void:
 			act_hdr.add_theme_color_override("font_color", CicThemeType.token("accent_secondary"))
 			inspector_actions_box.add_child(act_hdr)
 			var cap_sid_btn := selected_sys_id
+			var row1 := HBoxContainer.new()
+			row1.add_theme_constant_override("separation", 4)
+			inspector_actions_box.add_child(row1)
 			var sv_btn := Button.new()
+			sv_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			sv_btn.clip_text = true
 			if system_view_active and system_view_sys_id == selected_sys_id:
-				sv_btn.text = "← Return to Galaxy Map [M]"
+				sv_btn.text = "← Galaxy Map [M]"
+				sv_btn.tooltip_text = "Return to the Strategic Galaxy Map [M]."
 				sv_btn.add_theme_color_override("font_color", CicThemeType.token("accent_primary"))
 				sv_btn.pressed.connect(func() -> void: close_system_view())
 			else:
-				sv_btn.text = "Enter Star System View"
+				sv_btn.text = "System View"
+				sv_btn.tooltip_text = "Enter tactical Star System View for orbital inspection."
 				sv_btn.add_theme_color_override("font_color", CicThemeType.token("accent_primary"))
 				sv_btn.pressed.connect(func() -> void: open_system_view(cap_sid_btn))
-			inspector_actions_box.add_child(sv_btn)
+			row1.add_child(sv_btn)
 			var can_convoy_here := (owner_id == state.player_faction) or (not state.is_hostile(state.player_faction, owner_id))
 			if not can_convoy_here:
 				for oflt_c in state.fleets_in_system(selected_sys_id):
@@ -2904,40 +2989,61 @@ func _refresh_inspector() -> void:
 						break
 			if can_convoy_here:
 				var tr_btn := Button.new()
-				tr_btn.text = "Dispatch Transports (BuLog)"
+				tr_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				tr_btn.clip_text = true
+				tr_btn.text = "BuLog Convoys"
+				tr_btn.tooltip_text = "Dispatch BuLog supply or freighter transports to this system."
 				tr_btn.add_theme_color_override("font_color", CicThemeType.token("accent_secondary"))
 				tr_btn.pressed.connect(func() -> void: _open_convoy_modal("", cap_sid_btn))
-				inspector_actions_box.add_child(tr_btn)
+				row1.add_child(tr_btn)
 			if owner_id == state.player_faction:
 				var dmg_sats := int(s.get("sensor_sats_damaged", 0))
+				var upg_info := SensorNetSystemType.next_upgrade_cost(s)
+				var has_yard := bool(s.get("shipyard", false))
+				var own_btns: Array = []
 				if dmg_sats > 0:
 					var rep_s_btn := Button.new()
-					rep_s_btn.text = "Replace %d Sensor Sat%s (%d Cr, %d Sp)" % [dmg_sats, "" if dmg_sats == 1 else "s", dmg_sats * SensorNetSystemType.REPAIR_COST_CR_PER_SAT, dmg_sats * SensorNetSystemType.REPAIR_COST_SPARES_PER_SAT]
+					rep_s_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+					rep_s_btn.clip_text = true
+					rep_s_btn.text = "Fix %d Sat%s (%dCr/%dSp)" % [dmg_sats, "" if dmg_sats == 1 else "s", dmg_sats * SensorNetSystemType.REPAIR_COST_CR_PER_SAT, dmg_sats * SensorNetSystemType.REPAIR_COST_SPARES_PER_SAT]
+					rep_s_btn.tooltip_text = "Replace %d damaged sensor satellite%s (%d Cr, %d Spares)." % [dmg_sats, "" if dmg_sats == 1 else "s", dmg_sats * SensorNetSystemType.REPAIR_COST_CR_PER_SAT, dmg_sats * SensorNetSystemType.REPAIR_COST_SPARES_PER_SAT]
 					rep_s_btn.add_theme_color_override("font_color", Color(0.42, 0.96, 0.90))
 					rep_s_btn.pressed.connect(func() -> void:
 						var r_res := SensorNetSystemType.repair_sensor_net(state, state.player_faction, cap_sid_btn)
 						_show_toast(str(r_res.get("msg", "")))
 						_refresh_all(true)
 					)
-					inspector_actions_box.add_child(rep_s_btn)
-				var upg_info := SensorNetSystemType.next_upgrade_cost(s)
+					own_btns.append(rep_s_btn)
 				if not upg_info.is_empty():
 					var upg_btn := Button.new()
-					upg_btn.text = "Upgrade Sensor Net -> T%d (%d Cr, %d Sp)" % [int(upg_info["next_tier"]), int(upg_info["cr"]), int(upg_info["spares"])]
-					upg_btn.tooltip_text = "Deploy %d active-ping sensor satellites (%d Cr/mo upkeep)." % [int(upg_info["sat_count"]), int(upg_info["monthly_upkeep"])]
+					upg_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+					upg_btn.clip_text = true
+					upg_btn.text = "Sensor T%d (%dCr/%dSp)" % [int(upg_info["next_tier"]), int(upg_info["cr"]), int(upg_info["spares"])]
+					upg_btn.tooltip_text = "Upgrade Sensor Net to Tier %d: deploy %d active-ping satellites (%d Cr/mo upkeep)." % [int(upg_info["next_tier"]), int(upg_info["sat_count"]), int(upg_info["monthly_upkeep"])]
 					upg_btn.add_theme_color_override("font_color", Color(0.42, 0.96, 0.90))
 					upg_btn.pressed.connect(func() -> void:
 						var u_res := SensorNetSystemType.upgrade_sensor_net(state, state.player_faction, cap_sid_btn)
 						_show_toast(str(u_res.get("msg", "")))
 						_refresh_all(true)
 					)
-					inspector_actions_box.add_child(upg_btn)
-			if owner_id == state.player_faction and bool(s.get("shipyard", false)):
-				var yd_btn := Button.new()
-				yd_btn.text = "Open BuShips Shipyard"
-				yd_btn.add_theme_color_override("font_color", CicThemeType.token("good"))
-				yd_btn.pressed.connect(func() -> void: _open_bureau("buships"))
-				inspector_actions_box.add_child(yd_btn)
+					own_btns.append(upg_btn)
+				if has_yard:
+					var yd_btn := Button.new()
+					yd_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+					yd_btn.clip_text = true
+					yd_btn.text = "BuShips Shipyard"
+					yd_btn.tooltip_text = "Open BuShips Construction & Refit Shipyard."
+					yd_btn.add_theme_color_override("font_color", CicThemeType.token("good"))
+					yd_btn.pressed.connect(func() -> void: _open_bureau("buships"))
+					own_btns.append(yd_btn)
+				if not own_btns.is_empty():
+					var row2 := HBoxContainer.new()
+					row2.add_theme_constant_override("separation", 4)
+					inspector_actions_box.add_child(row2)
+					for ob_i in range(mini(2, own_btns.size())):
+						row2.add_child(own_btns[ob_i] as Button)
+					if own_btns.size() > 2:
+						inspector_actions_box.add_child(own_btns[2] as Button)
 		_populate_system_actions(selected_sys_id, s)
 
 	if system_infra_body != null:
@@ -3022,12 +3128,15 @@ func _populate_system_actions(sys_id: String, s: Dictionary) -> void:
 						dp.open_polities_view(state)
 			)
 			mp_row.add_child(ob)
-			var mq: Dictionary = mp_act.get("active_quest", {})
-			var mqk := str(mq.get("kind", ""))
-			if mqk == "deliver_spares" or mqk == "deliver_missiles":
+			var qi := _minor_polity_delivery_quest_info(sys_id)
+			if not qi.is_empty():
 				var qb := Button.new()
-				qb.text = "Fulfill Quest: %s (+%d Inf)" % [str(mq.get("title", "")), int(mq.get("reward_inf", 35))]
-				qb.modulate = Color(0.45, 1.0, 0.72)
+				qb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				qb.clip_text = true
+				qb.text = "★ Fulfill: %s (+%d Inf)" % [str(qi.get("title", "Quest")), int(qi.get("reward_inf", 35))]
+				qb.modulate = Color(0.45, 1.0, 0.72) if bool(qi.get("can_afford", false)) else Color(0.95, 0.78, 0.42)
+				qb.tooltip_text = "%s\nCost: %d %s (Stock: %d) · Also clickable directly via the star-map Quest Charm." % [
+					str(qi.get("desc", "")), int(qi.get("need", 0)), str(qi.get("res_name", "")), int(qi.get("have", 0))]
 				qb.pressed.connect(func() -> void:
 					var res := MinorPolitiesType.fulfill_delivery_quest(state, state.player_faction, cap_sid)
 					_show_toast(str(res.get("msg", "")))
@@ -3148,6 +3257,7 @@ func _get_cached_single_hover_path(from_h: String, to_h: String) -> Array:
 
 
 func _draw() -> void:
+	_quest_charm_rects.clear()
 	if not visible or state == null or system_view_active:
 		return
 	var font := ThemeDB.fallback_font
@@ -3363,6 +3473,25 @@ func _draw() -> void:
 				draw_arc(sp, base_r + 8.5, 0.0, TAU, 24, Color(p_col.r, p_col.g, p_col.b, 0.90), 2.0)
 				var pat_tag := "ALLY" if pat_f == state.player_faction else str((StrategicStateType.FACTION_DEFS.get(pat_f, {}) as Dictionary).get("short", pat_f))
 				draw_string(font, sp + Vector2(-36.0, -base_r - 12.0), pat_tag, HORIZONTAL_ALIGNMENT_CENTER, 72.0, GameSettingsType.scaled_px(8), p_col)
+			var qinfo := _minor_polity_delivery_quest_info(str(sid))
+			if not qinfo.is_empty():
+				var q_rdy := bool(qinfo.get("can_afford", false))
+				var q_hov := (_hover_quest_charm_sid == str(sid))
+				var q_txt := "★ %d %s (+%d)" % [int(qinfo.get("need", 0)), str(qinfo.get("res_short", "Spr")), int(qinfo.get("reward_inf", 35))]
+				var q_fsize := GameSettingsType.scaled_px(9)
+				var q_tw := font.get_string_size(q_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, q_fsize).x
+				var q_w := maxf(76.0, q_tw + 14.0)
+				var q_h := maxf(18.0, float(q_fsize) + 8.0)
+				var q_y_off := (-base_r - 36.0) if pat_f != "" else (-base_r - 24.0)
+				var q_rect := Rect2(sp.x - q_w * 0.5, sp.y + q_y_off - q_h * 0.5, q_w, q_h)
+				_quest_charm_rects[str(sid)] = q_rect
+				var q_pulse := 0.72 + 0.28 * sin(anim_t * 4.2)
+				var q_bg := Color(0.06, 0.22, 0.16, 0.94 if q_hov else 0.88) if q_rdy else Color(0.18, 0.14, 0.06, 0.92 if q_hov else 0.84)
+				var q_bd := Color(0.38, 1.0, 0.72, 1.0 if q_hov else q_pulse) if q_rdy else Color(0.95, 0.72, 0.30, 0.95 if q_hov else 0.78)
+				var q_fg := Color(0.75, 1.0, 0.86) if q_rdy else Color(1.0, 0.86, 0.55)
+				draw_rect(q_rect, q_bg, true)
+				draw_rect(q_rect, q_bd, false, 1.8 if q_hov else 1.2)
+				draw_string(font, Vector2(q_rect.position.x, q_rect.position.y + q_h * 0.5 + float(q_fsize) * 0.36), q_txt, HORIZONTAL_ALIGNMENT_CENTER, q_w, q_fsize, q_fg)
 		var f_rem_g := float(s.get("sensor_fouled_days", 0.0))
 		if f_rem_g > 0.01:
 			var f_pulse := 0.55 + 0.35 * sin(anim_t * 5.0)

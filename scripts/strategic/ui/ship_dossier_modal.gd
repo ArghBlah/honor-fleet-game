@@ -10,6 +10,7 @@ const BuLogType = preload("res://scripts/strategic/bulog_system.gd")
 const MissileTypesType = preload("res://scripts/combat/missile_types.gd")
 const OfficerTraitsType = preload("res://scripts/combat/officer_traits.gd")
 const OfficerPersonalityType = preload("res://scripts/combat/officer_personality.gd")
+const SpotlightChronicleType = preload("res://scripts/strategic/spotlight_chronicle.gd")
 const HitGridPreviewType = preload("res://scripts/strategic/ui/hit_grid_preview.gd")
 const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
 
@@ -427,9 +428,23 @@ func refresh() -> void:
 	if not cap.is_empty():
 		var cstat := " [color=#ff5555][%s][/color]" % str(cap["casualty"]).to_upper() if str(cap.get("casualty", "")) != "" else ""
 		var rare := " [color=#ffe066](%s: %s)[/color]" % [str(cap.get("rarity", "Rare")), str(cap.get("perk", ""))] if str(cap.get("character_id", "")) != "" else ""
-		wlines.append("[b]CO:[/b] %s (%s · %s)%s%s" % [
+		var sp_co := SpotlightChronicleType.get_spotlight_officer(state, str(cap.get("id", "")))
+		var sp_badge := " [color=#ffd966][b]★ SPOTLIGHT[/b][/color]" if not sp_co.is_empty() else ""
+		wlines.append("[b]CO:[/b] %s (%s · %s)%s%s%s" % [
 			str(cap.get("name", "?")), str(cap.get("grade", "AVG")),
-			OfficerPersonalityType.display_name(str(cap.get("personality", "steady"))), rare, cstat])
+			OfficerPersonalityType.display_name(str(cap.get("personality", "steady"))), sp_badge, rare, cstat])
+		if not sp_co.is_empty():
+			var t_arr: Array = sp_co.get("ties", [])
+			if not t_arr.is_empty():
+				var t_lbls := PackedStringArray()
+				for t_i in t_arr:
+					t_lbls.append(str((t_i as Dictionary).get("label", "")))
+				wlines.append("  [color=#8ee6ff]Ties: %s[/color]" % " · ".join(t_lbls))
+			var tl_arr: Array = sp_co.get("timeline", [])
+			var start_idx := maxi(0, tl_arr.size() - 2)
+			for ti in range(start_idx, tl_arr.size()):
+				var ev_d: Dictionary = tl_arr[ti]
+				wlines.append("  [color=#9fb6cc]• [%s] %s[/color]" % [str(ev_d.get("date", "")), str(ev_d.get("text", ""))])
 	var offs: Dictionary = ship.get("officers", {})
 	for r in BuPersType.STATION_ROLES:
 		var od: Dictionary = offs.get(r, {})

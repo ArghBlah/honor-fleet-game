@@ -25,6 +25,8 @@ const InSystemMovementType = preload("res://scripts/strategic/in_system_movement
 const TradeLanesType = preload("res://scripts/strategic/trade_lanes.gd")
 const PirateOpsType = preload("res://scripts/strategic/pirate_ops.gd")
 const HighCommandType = preload("res://scripts/strategic/high_command.gd")
+const DomesticFactionsType = preload("res://scripts/strategic/domestic_factions.gd")
+const SpotlightChronicleType = preload("res://scripts/strategic/spotlight_chronicle.gd")
 
 const SAVE_PATH := "user://strategic_campaign.json"
 const PREBATTLE_SAVE_PATH := "user://strategic_campaign_prebattle.json"
@@ -196,6 +198,7 @@ var hyper_lanes: Array = []        # [{"a": sys_id, "b": sys_id, "wormhole": boo
 var trade_lanes: Dictionary = {}   # Build 135: "a|b" -> staged trade lane metrics
 var pirate_ops: Dictionary = {}    # Build 136: ransoms, Black Market lots & pirate escalation
 var high_command: Dictionary = {}  # Build 138: government-appointed First Space Lord per empire
+var domestic_factions: Dictionary = {}  # Build 147: 4 domestic blocs, Admiralty Mandates & AI home-front cracks
 var empires: Dictionary = {}       # faction_id -> Dictionary
 var fleets: Dictionary = {}        # fleet_id -> Dictionary
 var diplomacy: Dictionary = {}     # "f1|f2" -> "peace" | "war" | "truce"
@@ -217,6 +220,7 @@ var claim_projects: Dictionary = {}     # Build 112: sys_id -> Dictionary (Claim
 var minor_polities: Dictionary = {}     # Build 119: sys_id -> Dictionary (Neutral Minor Polities / City-States)
 var victory_state: Dictionary = {}      # Build 118: Campaign victory/defeat state & conquest tallies
 var naval_history: Array = []           # Build 141: Chronological Campaign Naval History Ledger
+var chronicle: Dictionary = {}          # Build 149: Admiralty Chronicle Slice B (Spotlight Cast, Nemeses, Inquiries)
 var events_log: Array = []         # [{"day": int, "text": String, "kind": String}]
 var pending_encounter: Dictionary = {}
 var pending_system_alert: Dictionary = {} # Build 129: auto-pause alert on detected hostile arrival
@@ -382,6 +386,7 @@ func new_campaign(chosen_faction: String = "manticore", seed_val: int = 0) -> vo
 	trade_lanes.clear()
 	pirate_ops.clear()
 	high_command.clear()
+	domestic_factions.clear()
 	_adj_cache.clear()
 	empires.clear()
 	fleets.clear()
@@ -403,6 +408,7 @@ func new_campaign(chosen_faction: String = "manticore", seed_val: int = 0) -> vo
 	minor_polities.clear()
 	victory_state.clear()
 	naval_history.clear()
+	chronicle.clear()
 	events_log.clear()
 	pending_encounter.clear()
 	pending_system_alert.clear()
@@ -451,6 +457,8 @@ func _init_slice2_systems() -> void:
 		CivilianTrafficType.init_traffic(self)
 	DiplomacySystemType.init_diplomacy(self)
 	PoliticsSystemType.init_all(self)
+	DomesticFactionsType.init_all(self)
+	SpotlightChronicleType.init_chronicle(self)
 	OniSystemType.init_oni(self)
 	MinorPolitiesType.init_polities(self)
 	ConquestSystemType.init_conquest(self)
@@ -996,6 +1004,8 @@ func step_days(dt_days: float) -> Dictionary:
 	FrontierOpsType.step_days(self, dt_days)
 	DiplomacySystemType.step_days(self, dt_days)
 	PoliticsSystemType.step_days(self, dt_days)
+	DomesticFactionsType.step_days(self, dt_days)
+	SpotlightChronicleType.step_days(self, dt_days)
 	OniSystemType.step_days(self, dt_days)
 	PirateOpsType.step_days(self, dt_days)
 	MinorPolitiesType.step_days(self, dt_days)
@@ -1120,6 +1130,7 @@ func _run_monthly_tick() -> void:
 	DiplomacySystemType.monthly_tick(self)
 	PoliticsSystemType.monthly_tick(self)
 	HighCommandType.monthly_tick(self)
+	DomesticFactionsType.monthly_tick(self)
 	OniSystemType.monthly_tick(self)
 	MinorPolitiesType.monthly_tick(self)
 	ConquestSystemType.monthly_tick(self)
@@ -1547,9 +1558,21 @@ func auto_resolve_pending() -> Dictionary:
 	if won and (str(enc.get("hostile_faction", "")) == "pirates" or enc_kind == "pirate_base"):
 		MinorPolitiesType.notify_event(self, player_faction, "clear_pirates")
 	var emp: Dictionary = empires[player_faction]
-	var appr_delta := (3.5 if str(enc["hostile_faction"]) == "pirates" else 4.0) if won else -6.0
-	appr_delta -= float(p_lost.size()) * 2.5
-	emp["approval"] = clampf(float(emp["approval"]) + appr_delta, 5.0, 100.0)
+	var prev_appr := float(emp.get("approval", 60.0))
+	var hf_fac := str(enc.get("hostile_faction", ""))
+	DomesticFactionsType.on_battle_outcome(self, player_faction, won, p_lost.size(), hf_fac, 0)
+	if PLAYABLE_FACTIONS.has(hf_fac):
+		DomesticFactionsType.on_battle_outcome(self, hf_fac, not won, h_lost.size(), player_faction, 0)
+	var auto_surv_ships: Array = []
+	var auto_hero_ships: Array = []
+	for pf_s in p_flts:
+		for sh_s in ((pf_s as Dictionary).get("ships", []) as Array):
+			var sd_s: Dictionary = sh_s
+			auto_surv_ships.append(sd_s)
+			if float(sd_s.get("hull_pct", 1.0)) < 0.30:
+				auto_hero_ships.append(sd_s)
+	SpotlightChronicleType.on_battle_resolved(self, str(enc["system_name"]), hf_fac, won, auto_surv_ships, auto_hero_ships)
+	var appr_delta := float(emp.get("approval", 60.0)) - prev_appr
 	var outcome_txt := "VICTORY" if won else "DEFEAT"
 	var summary := "Battle of %s (Auto-Resolve): %s! Friendly lost %d, Enemy lost %d.%s (Gov Approval %+.0f%%)." % [
 		str(enc["system_name"]), outcome_txt, p_lost.size(), h_lost.size(), extra_note, appr_delta]
@@ -1739,8 +1762,22 @@ func apply_tactical_result(enc: Dictionary, result: Dictionary) -> String:
 	if pirate_cleared or (won and str(enc_d.get("hostile_faction", "")) == "pirates"):
 		MinorPolitiesType.notify_event(self, player_faction, "clear_pirates")
 	var emp: Dictionary = empires[player_faction]
-	var appr_delta := (5.0 if won else -6.5) - float(p_lost) * 2.5 + float(captured_prizes.size()) * 3.5
-	emp["approval"] = clampf(float(emp["approval"]) + appr_delta, 5.0, 100.0)
+	var prev_appr := float(emp.get("approval", 60.0))
+	var hf_fac2 := str(enc_d.get("hostile_faction", ""))
+	DomesticFactionsType.on_battle_outcome(self, player_faction, won, p_lost, hf_fac2, captured_prizes.size())
+	if PLAYABLE_FACTIONS.has(hf_fac2):
+		DomesticFactionsType.on_battle_outcome(self, hf_fac2, not won, h_lost, player_faction, 0)
+	var tac_surv_ships: Array = []
+	var tac_hero_ships: Array = []
+	for pf_id_c in pf_ids:
+		if fleets.has(pf_id_c):
+			for sh_c in ((fleets[pf_id_c] as Dictionary).get("ships", []) as Array):
+				var sd_c: Dictionary = sh_c
+				tac_surv_ships.append(sd_c)
+				if float(sd_c.get("hull_pct", 1.0)) < 0.30:
+					tac_hero_ships.append(sd_c)
+	SpotlightChronicleType.on_battle_resolved(self, str(enc_d.get("system_name", "?")), hf_fac2, won, tac_surv_ships, tac_hero_ships)
+	var appr_delta := float(emp.get("approval", 60.0)) - prev_appr
 	var wipe_note := ""
 	if not wiped_names.is_empty():
 		wipe_note = " %s wiped out!" % ", ".join(wiped_names)
@@ -1893,6 +1930,7 @@ func to_dict() -> Dictionary:
 		"trade_lanes": trade_lanes.duplicate(true),
 		"pirate_ops": pirate_ops.duplicate(true),
 		"high_command": high_command.duplicate(true),
+		"domestic_factions": domestic_factions.duplicate(true),
 		"empires": empires,
 		"fleets": flt_out,
 		"diplomacy": diplomacy,
@@ -1913,6 +1951,7 @@ func to_dict() -> Dictionary:
 		"minor_polities": minor_polities.duplicate(true),
 		"victory_state": victory_state.duplicate(true),
 		"naval_history": naval_history.duplicate(true),
+		"chronicle": chronicle.duplicate(true),
 		"events_log": events_log,
 	}
 
@@ -2094,7 +2133,11 @@ func from_dict(d: Dictionary) -> bool:
 	intel_intercepts = (raw_ic as Array).duplicate(true) if typeof(raw_ic) == TYPE_ARRAY else []
 	var raw_nh = d.get("naval_history", [])
 	naval_history = (raw_nh as Array).duplicate(true) if typeof(raw_nh) == TYPE_ARRAY else []
+	var raw_ch = d.get("chronicle", {})
+	chronicle = (raw_ch as Dictionary).duplicate(true) if typeof(raw_ch) == TYPE_DICTIONARY else {}
+	SpotlightChronicleType.ensure_chronicle(self)
 	DiplomacySystemType.sanitize_state(self, d)
+	DomesticFactionsType.sanitize_state(self, d)
 	OniSystemType.sanitize_state(self, d)
 	PoliticsSystemType.sanitize_loaded(self)
 	SensorNetSystemType.sanitize_state(self)

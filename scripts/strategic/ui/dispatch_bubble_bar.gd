@@ -1,4 +1,5 @@
-# Build 126: Stellaris-Style Dispatch Notification Bubble Bar & Popover Card.
+# Build 126 / Build 148: Stellaris-Style Dispatch Notification Bubble Bar, Popover Card
+# & Opt-In Alert Filter System.
 # Replaces the permanent Admiralty Dispatches panel on the 4X Star Map so the galaxy
 # stays full-bleed. Left-click opens the dispatch card; right-click dismisses immediately.
 class_name DispatchBubbleBar
@@ -12,8 +13,18 @@ const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
 signal focus_system_requested(sys_id: String)
 signal open_bureau_requested(tab_id: String)
 
-const MAX_ACTIVE_BUBBLES := 10
-const MAX_HISTORY_LINES := 20
+const MAX_ACTIVE_BUBBLES := 8
+const MAX_HISTORY_LINES := 24
+
+const FILTER_DEFS := [
+	{"id": "threat", "tag": "!", "label": "Threats & Combat", "desc": "Battles, pirate raids, sieges, blockades, wars, missing prospectors"},
+	{"id": "politics", "tag": "PL", "label": "Politics & Diplomacy", "desc": "Admiralty Mandates, domestic cracks/rallies, treaties, minor polities"},
+	{"id": "intel", "tag": "IN", "label": "ONI, Research & Surveys", "desc": "ONI dossiers/ops, BuRes breakthroughs, frontier surveys, general signals"},
+	{"id": "yard", "tag": "YD", "label": "BuShips & Claim Stations", "desc": "Ship commissions, refits, shipyard upgrades, frontier claims"},
+	{"id": "logistics", "tag": "LG", "label": "Military Convoys & PAX", "desc": "BuLog convoy deliveries, PAX officer transfers, colony convoys"},
+	{"id": "trade_routine", "tag": "TR", "label": "Merchant Arrivals & Monthly Econ", "desc": "Routine civilian merchant dockings, monthly BuLog ticks, convoy loading"},
+	{"id": "fleet_moves", "tag": "MV", "label": "Fleet Arrival Notices", "desc": "Routine task force hyper-limit and wormhole arrival logs"},
+]
 
 var state: StrategicStateType
 var active_bubbles: Array = []       # Array of Dictionaries
@@ -25,6 +36,7 @@ var bubble_strip: HBoxContainer
 var _hint_lbl: Label
 var _clear_all_btn: Button
 var _history_btn: Button
+var _filter_btn: Button
 var dispatch_card: MilspecPanelType
 var _card_hdr_lbl: Label
 var _card_body_lbl: RichTextLabel
@@ -32,7 +44,12 @@ var _card_action_btn: Button
 var history_card: MilspecPanelType
 var _history_body_lbl: RichTextLabel
 var _history_open := false
+var filter_card: MilspecPanelType
+var _filter_open := false
+var _filter_checks: Dictionary = {}  # cat_id -> CheckBox
 var _bubble_btns: Dictionary = {}    # sig -> Button
+var _hover_tip_card: MilspecPanelType
+var _hover_tip_lbl: RichTextLabel
 
 
 func _init() -> void:
@@ -51,6 +68,24 @@ func _build_ui() -> void:
 	root_v.add_theme_constant_override("separation", 6)
 	add_child(root_v)
 
+	# Build 149: Instant 0ms Hover Preview Card for Dispatch Circles
+	_hover_tip_card = MilspecPanelType.new(true, false, 10.0, 7.0)
+	_hover_tip_card.bracket_length = 6.0
+	_hover_tip_card.visible = false
+	_hover_tip_card.top_level = true
+	_hover_tip_card.z_index = 40
+	_hover_tip_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hover_tip_card.custom_minimum_size = Vector2(290.0, 0.0)
+	add_child(_hover_tip_card)
+	_hover_tip_lbl = RichTextLabel.new()
+	_hover_tip_lbl.bbcode_enabled = true
+	_hover_tip_lbl.fit_content = true
+	_hover_tip_lbl.scroll_active = false
+	_hover_tip_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hover_tip_lbl.custom_minimum_size = Vector2(270.0, 0.0)
+	_hover_tip_lbl.add_theme_font_size_override("normal_font_size", 11)
+	_hover_tip_card.add_child(_hover_tip_lbl)
+
 	bubble_strip = HBoxContainer.new()
 	bubble_strip.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	bubble_strip.add_theme_constant_override("separation", 6)
@@ -64,10 +99,17 @@ func _build_ui() -> void:
 
 	_history_btn = Button.new()
 	_history_btn.text = "Log (0)"
-	_history_btn.tooltip_text = "Toggle compact Admiralty Dispatch history log."
+	_history_btn.tooltip_text = "Toggle compact Admiralty Dispatch history log (all events remain logged here)."
 	_history_btn.custom_minimum_size = Vector2(64.0, 26.0)
 	_history_btn.pressed.connect(_toggle_history)
 	bubble_strip.add_child(_history_btn)
+
+	_filter_btn = Button.new()
+	_filter_btn.text = "Alerts"
+	_filter_btn.tooltip_text = "Choose which dispatch categories pop up as alert bubbles."
+	_filter_btn.custom_minimum_size = Vector2(58.0, 26.0)
+	_filter_btn.pressed.connect(_toggle_filter)
+	bubble_strip.add_child(_filter_btn)
 
 	_clear_all_btn = Button.new()
 	_clear_all_btn.text = "Clear"
@@ -136,7 +178,7 @@ func _build_ui() -> void:
 	# Compact history popover (toggled via Log button)
 	history_card = MilspecPanelType.new(true, true, 12.0, 10.0)
 	history_card.bracket_length = 7.0
-	history_card.custom_minimum_size = Vector2(470.0, 220.0)
+	history_card.custom_minimum_size = Vector2(490.0, 230.0)
 	history_card.visible = false
 	root_v.add_child(history_card)
 
@@ -146,7 +188,7 @@ func _build_ui() -> void:
 	var hh := HBoxContainer.new()
 	hv.add_child(hh)
 	var hl := Label.new()
-	hl.text = "ADMIRALTY DISPATCH HISTORY (RECENT 20)"
+	hl.text = "ADMIRALTY DISPATCH HISTORY (RECENT %d)" % MAX_HISTORY_LINES
 	hl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hl.add_theme_font_size_override("font_size", 11)
 	hh.add_child(hl)
@@ -159,7 +201,7 @@ func _build_ui() -> void:
 	hh.add_child(h_close)
 
 	var h_scroll := ScrollContainer.new()
-	h_scroll.custom_minimum_size = Vector2(445.0, 180.0)
+	h_scroll.custom_minimum_size = Vector2(465.0, 190.0)
 	h_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	hv.add_child(h_scroll)
 	_history_body_lbl = RichTextLabel.new()
@@ -169,6 +211,88 @@ func _build_ui() -> void:
 	_history_body_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_history_body_lbl.add_theme_font_size_override("normal_font_size", 11)
 	h_scroll.add_child(_history_body_lbl)
+
+	# Build 148: Opt-In Alert Filter Popover (toggled via Alerts button — zero scroll!)
+	filter_card = MilspecPanelType.new(true, true, 12.0, 10.0)
+	filter_card.bracket_length = 7.0
+	filter_card.custom_minimum_size = Vector2(430.0, 0.0)
+	filter_card.visible = false
+	root_v.add_child(filter_card)
+
+	var fv := VBoxContainer.new()
+	fv.add_theme_constant_override("separation", 5)
+	filter_card.add_child(fv)
+
+	var fh := HBoxContainer.new()
+	fv.add_child(fh)
+	var fl := Label.new()
+	fl.text = "DISPATCH ALERT FILTERS (OPT-IN BUBBLES)"
+	fl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	fl.add_theme_font_size_override("font_size", 11)
+	fl.add_theme_color_override("font_color", CicThemeType.token("accent_primary"))
+	fh.add_child(fl)
+	var f_close := Button.new()
+	f_close.text = "✕"
+	f_close.pressed.connect(func() -> void:
+		_filter_open = false
+		filter_card.visible = false
+	)
+	fh.add_child(f_close)
+
+	var f_sub := Label.new()
+	f_sub.text = "Unchecked categories stay silently recorded in Log without creating bubbles."
+	f_sub.add_theme_font_size_override("font_size", 10)
+	f_sub.add_theme_color_override("font_color", CicThemeType.token("text_dim"))
+	fv.add_child(f_sub)
+
+	_filter_checks.clear()
+	for fdef in FILTER_DEFS:
+		var fid := str(fdef["id"])
+		var fcol := _category_color(fid)
+		var cb := CheckBox.new()
+		cb.text = "[%s] %s" % [str(fdef["tag"]), str(fdef["label"])]
+		cb.tooltip_text = str(fdef["desc"])
+		cb.button_pressed = GameSettingsType.is_dispatch_category_enabled(fid)
+		cb.add_theme_font_size_override("font_size", 11)
+		cb.add_theme_color_override("font_color", fcol)
+		var cap_fid := fid
+		cb.toggled.connect(func(on: bool) -> void:
+			GameSettingsType.set_dispatch_category_enabled(cap_fid, on)
+			_reapply_filters()
+		)
+		fv.add_child(cb)
+		_filter_checks[fid] = cb
+
+	var preset_row := HBoxContainer.new()
+	preset_row.add_theme_constant_override("separation", 6)
+	fv.add_child(preset_row)
+
+	var p_ess := Button.new()
+	p_ess.text = "Essential Only"
+	p_ess.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	p_ess.tooltip_text = "Threats, Politics & ONI/Research only."
+	p_ess.pressed.connect(func() -> void:
+		_apply_filter_preset({"threat": true, "politics": true, "intel": true, "yard": false, "logistics": false, "trade_routine": false, "fleet_moves": false})
+	)
+	preset_row.add_child(p_ess)
+
+	var p_bal := Button.new()
+	p_bal.text = "Balanced"
+	p_bal.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	p_bal.tooltip_text = "Default: hides routine merchant arrivals, monthly econ ticks & fleet moves."
+	p_bal.pressed.connect(func() -> void:
+		_apply_filter_preset(GameSettingsType.DEFAULT_DISPATCH_FILTERS.duplicate())
+	)
+	preset_row.add_child(p_bal)
+
+	var p_all := Button.new()
+	p_all.text = "All Alerts"
+	p_all.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	p_all.tooltip_text = "Enable bubbles for every dispatch category."
+	p_all.pressed.connect(func() -> void:
+		_apply_filter_preset({"threat": true, "politics": true, "intel": true, "yard": true, "logistics": true, "trade_routine": true, "fleet_moves": true})
+	)
+	preset_row.add_child(p_all)
 
 
 static func _ev_sig(ev: Dictionary) -> String:
@@ -181,25 +305,31 @@ static func _classify_event(ev: Dictionary, st: StrategicStateType) -> Dictionar
 	var up := raw_text.to_upper()
 
 	var cat := "intel"
-	if kind_s == "battle" or kind_s == "alert" or up.contains("PIRATE") or up.contains("SIEGE") or up.contains("BLOCKADE") or up.contains("MISSING PROSPECTOR") or up.contains("AMBUSH") or up.contains("RAID") or up.contains("WAR"):
+	if kind_s == "battle" or kind_s == "alert" or up.contains("PIRATE") or up.contains("SIEGE") or up.contains("BLOCKADE") or up.contains("MISSING PROSPECTOR") or up.contains("AMBUSH") or up.contains("RAID") or up.contains("WAR") or up.contains("CASUALTY") or up.contains("SENSOR CONTACT") or up.contains("DELAYED"):
 		cat = "threat"
-	elif kind_s == "econ" or up.contains("CONVOY") or up.contains("BULOG") or up.contains("DEPOT") or up.contains("SUPPLY"):
-		cat = "logistics"
-	elif up.contains("SHIPYARD") or up.contains("REFIT") or up.contains("COMMISSION") or up.contains("CLAIM") or up.contains("BUSHIPS") or up.contains("DRY"):
+	elif up.begins_with("TRADE ARRIVAL:") or up.begins_with("MONTHLY BULOG REPORT:") or up.begins_with("BULOG CONVOY LOADING:") or up.begins_with("BULOG CONVOY DEPARTED:") or up.begins_with("BULOG REQUEST RECEIVED:") or (up.begins_with("BULOG COURIER:") and not up.contains("FAILED")):
+		cat = "trade_routine"
+	elif kind_s == "move":
+		cat = "fleet_moves"
+	elif up.contains("ADMIRALTY MANDATE") or up.contains("COALITION") or up.contains("DOMESTIC") or up.contains("PETITION") or up.contains("DIPLO") or up.contains("TREATY") or up.contains("ENVOY") or up.contains("POLITY") or up.contains("PATRON") or up.contains("HIGH COMMAND") or up.contains("FIRST SPACE LORD"):
+		cat = "politics"
+	elif up.contains("SHIPYARD") or up.contains("REFIT") or up.contains("COMMISSION") or up.contains("CLAIM") or up.contains("BUSHIPS") or up.contains("DRY") or up.contains("DESIGN APPROVED"):
 		cat = "yard"
+	elif kind_s == "econ" or up.contains("CONVOY") or up.contains("BULOG") or up.contains("DEPOT") or up.contains("SUPPLY") or up.contains("PAX"):
+		cat = "logistics"
 
 	var b_tab := ""
 	if up.contains("ONI") or up.contains("DOSSIER"):
 		b_tab = "oni"
 	elif up.contains("BURES") or up.contains("RESEARCH") or up.contains("BREAKTHROUGH"):
 		b_tab = "bures"
-	elif up.contains("DIPLO") or up.contains("TREATY") or up.contains("ENVOY") or up.contains("POLITY"):
+	elif cat == "politics" or up.contains("DIPLO") or up.contains("TREATY") or up.contains("ENVOY") or up.contains("POLITY"):
 		b_tab = "diplomacy"
 	elif up.contains("BUPERS") or up.contains("ADMIRAL") or up.contains("OFFICER") or up.contains("PAX"):
 		b_tab = "bupers"
 	elif up.contains("BUDGET") or up.contains("DEBT") or up.contains("TREASURY"):
 		b_tab = "budget"
-	elif cat == "logistics":
+	elif cat == "logistics" or cat == "trade_routine":
 		b_tab = "bulog"
 	elif cat == "yard":
 		b_tab = "buships"
@@ -224,6 +354,40 @@ static func _classify_event(ev: Dictionary, st: StrategicStateType) -> Dictionar
 	}
 
 
+func _apply_filter_preset(preset_map: Dictionary) -> void:
+	GameSettingsType.set_dispatch_filters(preset_map)
+	_sync_filter_checkboxes()
+	_reapply_filters()
+
+
+func _sync_filter_checkboxes() -> void:
+	var f := GameSettingsType.dispatch_filters()
+	for fid in _filter_checks.keys():
+		var cb: CheckBox = _filter_checks[fid] as CheckBox
+		if cb != null:
+			cb.set_pressed_no_signal(bool(f.get(fid, true)))
+
+
+func _reapply_filters() -> void:
+	var kept: Array = []
+	for b in active_bubbles:
+		var bd: Dictionary = b
+		if GameSettingsType.is_dispatch_category_enabled(str(bd.get("category", "intel"))):
+			kept.append(bd)
+	active_bubbles = kept
+	if open_card_sig != "":
+		var still_there := false
+		for b2 in active_bubbles:
+			if str((b2 as Dictionary)["sig"]) == open_card_sig:
+				still_there = true
+				break
+		if not still_there:
+			open_card_sig = ""
+			if dispatch_card != null:
+				dispatch_card.visible = false
+	_rebuild_strip()
+
+
 func reset_for_state(st: StrategicStateType) -> void:
 	state = st
 	active_bubbles.clear()
@@ -231,23 +395,30 @@ func reset_for_state(st: StrategicStateType) -> void:
 	seen_sigs.clear()
 	open_card_sig = ""
 	_history_open = false
+	_filter_open = false
 	if dispatch_card != null:
 		dispatch_card.visible = false
 	if history_card != null:
 		history_card.visible = false
+	if filter_card != null:
+		filter_card.visible = false
+	_sync_filter_checkboxes()
 	if st == null:
 		_rebuild_strip()
 		return
 	var logs: Array = st.events_log
-	var seed_limit := mini(4, logs.size())
+	var seeded := 0
 	for i in range(logs.size()):
 		if typeof(logs[i]) != TYPE_DICTIONARY:
 			continue
 		var ev: Dictionary = logs[i]
 		var sig := _ev_sig(ev)
 		seen_sigs[sig] = true
-		if i < seed_limit:
-			active_bubbles.append(_classify_event(ev, st))
+		if seeded < 4:
+			var info := _classify_event(ev, st)
+			if GameSettingsType.is_dispatch_category_enabled(str(info["category"])):
+				active_bubbles.append(info)
+				seeded += 1
 	_rebuild_strip()
 	_refresh_history()
 
@@ -269,7 +440,9 @@ func sync_from_state(st: StrategicStateType) -> void:
 		if seen_sigs.has(sig) or dismissed_sigs.has(sig):
 			continue
 		seen_sigs[sig] = true
-		fresh_items.append(_classify_event(ev, state))
+		var info := _classify_event(ev, state)
+		if GameSettingsType.is_dispatch_category_enabled(str(info["category"])):
+			fresh_items.append(info)
 	if not fresh_items.is_empty():
 		added = true
 		for j in range(fresh_items.size() - 1, -1, -1):
@@ -311,14 +484,17 @@ func dismiss_all() -> void:
 func close_popovers() -> void:
 	open_card_sig = ""
 	_history_open = false
+	_filter_open = false
 	if dispatch_card != null:
 		dispatch_card.visible = false
 	if history_card != null:
 		history_card.visible = false
+	if filter_card != null:
+		filter_card.visible = false
 
 
 func has_open_popover() -> bool:
-	return (dispatch_card != null and dispatch_card.visible) or (history_card != null and history_card.visible)
+	return (dispatch_card != null and dispatch_card.visible) or (history_card != null and history_card.visible) or (filter_card != null and filter_card.visible)
 
 
 func open_bubble_card(sig: String) -> void:
@@ -335,8 +511,11 @@ func open_bubble_card(sig: String) -> void:
 	if target_b.is_empty():
 		return
 	_history_open = false
+	_filter_open = false
 	if history_card != null:
 		history_card.visible = false
+	if filter_card != null:
+		filter_card.visible = false
 	open_card_sig = sig
 	var cat := str(target_b["category"])
 	var hdr_col := _category_color(cat)
@@ -384,14 +563,34 @@ func _toggle_history() -> void:
 	_history_open = not _history_open
 	if _history_open:
 		open_card_sig = ""
+		_filter_open = false
 		if dispatch_card != null:
 			dispatch_card.visible = false
+		if filter_card != null:
+			filter_card.visible = false
 		_refresh_history()
 	if history_card != null:
 		history_card.visible = _history_open
 		if _history_open:
 			history_card.refresh_cic_theme()
 			GameSettingsType.apply_scale_to_tree(history_card)
+
+
+func _toggle_filter() -> void:
+	_filter_open = not _filter_open
+	if _filter_open:
+		open_card_sig = ""
+		_history_open = false
+		if dispatch_card != null:
+			dispatch_card.visible = false
+		if history_card != null:
+			history_card.visible = false
+		_sync_filter_checkboxes()
+	if filter_card != null:
+		filter_card.visible = _filter_open
+		if _filter_open:
+			filter_card.refresh_cic_theme()
+			GameSettingsType.apply_scale_to_tree(filter_card)
 
 
 func _refresh_history() -> void:
@@ -411,10 +610,16 @@ func _category_color(cat: String) -> Color:
 	match cat:
 		"threat":
 			return CicThemeType.token("alert")
+		"politics":
+			return Color(0.84, 0.66, 1.0)
 		"logistics":
 			return CicThemeType.token("accent_secondary")
+		"trade_routine":
+			return Color(0.86, 0.72, 0.42)
 		"yard":
 			return CicThemeType.token("good")
+		"fleet_moves":
+			return Color(0.56, 0.80, 0.94)
 		_:
 			return CicThemeType.token("accent_primary")
 
@@ -423,10 +628,16 @@ func _category_tag(cat: String) -> String:
 	match cat:
 		"threat":
 			return "!"
+		"politics":
+			return "PL"
 		"logistics":
+			return "LG"
+		"trade_routine":
 			return "TR"
 		"yard":
 			return "YD"
+		"fleet_moves":
+			return "MV"
 		_:
 			return "IN"
 
@@ -435,10 +646,16 @@ func _category_title(cat: String) -> String:
 	match cat:
 		"threat":
 			return "THREAT ALERT"
+		"politics":
+			return "POLITICS & DIPLOMACY"
 		"logistics":
-			return "BULOG DISPATCH"
+			return "BULOG / PAX DISPATCH"
+		"trade_routine":
+			return "MERCHANT / ECON TICK"
 		"yard":
 			return "BUSHIPS / FRONTIER"
+		"fleet_moves":
+			return "FLEET MOVEMENT"
 		_:
 			return "ADMIRALTY SIGNAL"
 
@@ -446,6 +663,7 @@ func _category_title(cat: String) -> String:
 func _rebuild_strip() -> void:
 	if bubble_strip == null:
 		return
+	_hide_hover_tip()
 	for sig_k in _bubble_btns.keys():
 		var ob: Button = _bubble_btns[sig_k]
 		if ob != null and is_instance_valid(ob):
@@ -461,7 +679,6 @@ func _rebuild_strip() -> void:
 		var btn := Button.new()
 		btn.text = _category_tag(cat)
 		btn.custom_minimum_size = Vector2(30.0, 28.0)
-		btn.tooltip_text = "[%s] %s\nLeft-click: Inspect  |  Right-click: Dismiss" % [_category_title(cat), str(bd["text"])]
 		var sb := StyleBoxFlat.new()
 		sb.bg_color = Color(col.r * 0.22, col.g * 0.22, col.b * 0.22, 0.94)
 		sb.border_color = col
@@ -478,11 +695,21 @@ func _rebuild_strip() -> void:
 		btn.add_theme_color_override("font_color", col)
 		btn.add_theme_font_size_override("font_size", 11)
 		var cap_sig := sig
-		btn.pressed.connect(func() -> void: open_bubble_card(cap_sig))
+		var cap_btn := btn
+		var cap_cat := cat
+		var cap_date := str(bd.get("date", ""))
+		var cap_txt := str(bd.get("text", ""))
+		btn.mouse_entered.connect(func() -> void: _show_hover_tip(cap_btn, cap_cat, cap_date, cap_txt))
+		btn.mouse_exited.connect(func() -> void: _hide_hover_tip())
+		btn.pressed.connect(func() -> void:
+			_hide_hover_tip()
+			open_bubble_card(cap_sig)
+		)
 		btn.gui_input.connect(func(ev: InputEvent) -> void:
 			if ev is InputEventMouseButton:
 				var mb: InputEventMouseButton = ev
 				if mb.pressed and mb.button_index == MOUSE_BUTTON_RIGHT:
+					_hide_hover_tip()
 					dismiss_bubble(cap_sig)
 					accept_event()
 		)
@@ -495,7 +722,36 @@ func _rebuild_strip() -> void:
 		_clear_all_btn.visible = active_bubbles.size() >= 2
 	if _history_btn != null and state != null:
 		_history_btn.text = "Log (%d)" % state.events_log.size()
+	if _filter_btn != null:
+		var enabled_cnt := 0
+		var f := GameSettingsType.dispatch_filters()
+		for k in f.keys():
+			if bool(f[k]):
+				enabled_cnt += 1
+		_filter_btn.text = "Alerts (%d/%d)" % [enabled_cnt, FILTER_DEFS.size()]
 	GameSettingsType.apply_scale_to_tree(bubble_strip)
+
+
+func _show_hover_tip(btn: Button, cat: String, date_s: String, body_txt: String) -> void:
+	if _hover_tip_card == null or _hover_tip_lbl == null or btn == null or not is_instance_valid(btn):
+		return
+	var col := _category_color(cat)
+	var hdr_hex := col.to_html(false)
+	var d_part := "  [color=#8fa4b8]%s[/color]" % date_s if date_s != "" else ""
+	_hover_tip_lbl.text = "[color=#%s][b]%s[/b][/color]%s\n%s\n[color=#7f96ac]Left-click: Inspect  ·  Right-click: Dismiss[/color]" % [
+		hdr_hex, _category_title(cat), d_part, body_txt]
+	_hover_tip_card.size = Vector2(310.0, 0.0)
+	var vp_w := get_viewport_rect().size.x
+	var gpos := btn.global_position
+	var tip_x := clampf(gpos.x, 8.0, maxf(8.0, vp_w - 324.0))
+	var tip_y := gpos.y + btn.size.y + 6.0
+	_hover_tip_card.global_position = Vector2(tip_x, tip_y)
+	_hover_tip_card.visible = true
+
+
+func _hide_hover_tip() -> void:
+	if _hover_tip_card != null:
+		_hover_tip_card.visible = false
 
 
 func refresh_cic_theme() -> void:
@@ -505,4 +761,8 @@ func refresh_cic_theme() -> void:
 		dispatch_card.refresh_cic_theme()
 	if history_card != null:
 		history_card.refresh_cic_theme()
+	if filter_card != null:
+		filter_card.refresh_cic_theme()
+	if _hover_tip_card != null:
+		_hover_tip_card.refresh_cic_theme()
 	_rebuild_strip()

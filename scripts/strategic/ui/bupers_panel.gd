@@ -7,6 +7,7 @@ const BuPersType = preload("res://scripts/strategic/bupers_system.gd")
 const HighCommandType = preload("res://scripts/strategic/high_command.gd")
 const OfficerTraitsType = preload("res://scripts/combat/officer_traits.gd")
 const OfficerPersonalityType = preload("res://scripts/combat/officer_personality.gd")
+const SpotlightChronicleType = preload("res://scripts/strategic/spotlight_chronicle.gd")
 const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
 const StrategicIconsType = preload("res://scripts/strategic/ui/strategic_icons.gd")
 
@@ -18,6 +19,10 @@ var selected_ship_uid := ""
 
 var header_lbl: Label
 var fsl_lbl: Label
+var _spotlight_toggle_btn: Button
+var _spotlight_panel: PanelContainer
+var _spotlight_rt: RichTextLabel
+var _spotlight_open := false
 var academy_row: HBoxContainer
 var ship_list_box: VBoxContainer
 var wardroom_title: Label
@@ -156,15 +161,42 @@ func _build_ui() -> void:
 	academy_row.add_theme_constant_override("separation", 6)
 	top.add_child(academy_row)
 
-	# Build 138: Government-Appointed First Space Lord Banner
+	# Build 138 / 149: Government-Appointed First Space Lord Banner + Inline Spotlight Cast Toggle
 	var fsl_p := PanelContainer.new()
 	fsl_p.add_theme_stylebox_override("panel", _card_style(Color(1.0, 0.84, 0.34, 0.82)))
 	add_child(fsl_p)
+	var fsl_hb := HBoxContainer.new()
+	fsl_hb.add_theme_constant_override("separation", 8)
+	fsl_p.add_child(fsl_hb)
 	fsl_lbl = Label.new()
+	fsl_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	fsl_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	fsl_lbl.add_theme_font_size_override("font_size", 12)
 	fsl_lbl.add_theme_color_override("font_color", Color(1.0, 0.90, 0.56))
-	fsl_p.add_child(fsl_lbl)
+	fsl_hb.add_child(fsl_lbl)
+	_spotlight_toggle_btn = Button.new()
+	_spotlight_toggle_btn.text = "★ Spotlight Cast & Nemeses"
+	_spotlight_toggle_btn.add_theme_color_override("font_color", Color(1.0, 0.88, 0.42))
+	_spotlight_toggle_btn.tooltip_text = "View your Spotlight Officers (ties & career timeline) and recurring Enemy/Pirate Nemeses."
+	_spotlight_toggle_btn.pressed.connect(func() -> void:
+		_spotlight_open = not _spotlight_open
+		if _spotlight_panel != null:
+			_spotlight_panel.visible = _spotlight_open
+		if state != null:
+			_refresh_spotlight_drawer()
+	)
+	fsl_hb.add_child(_spotlight_toggle_btn)
+
+	_spotlight_panel = PanelContainer.new()
+	_spotlight_panel.visible = false
+	_spotlight_panel.add_theme_stylebox_override("panel", _card_style(Color(0.95, 0.78, 0.32, 0.78)))
+	add_child(_spotlight_panel)
+	_spotlight_rt = RichTextLabel.new()
+	_spotlight_rt.bbcode_enabled = true
+	_spotlight_rt.fit_content = true
+	_spotlight_rt.scroll_active = false
+	_spotlight_rt.add_theme_font_size_override("normal_font_size", 11)
+	_spotlight_panel.add_child(_spotlight_rt)
 
 	var cols := HBoxContainer.new()
 	cols.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -294,6 +326,13 @@ func refresh(st: StrategicStateType) -> void:
 	var payroll := BuPersType.annual_payroll(state, pf)
 	header_lbl.text = "Crew Pool: %d ratings (+%d/yr graduation)   ·   Officers: %d (%d Cr/yr)   ·   Academy: %d Cr/yr" % [
 		int(bp["crew_pool"]), grads, int(payroll["officer_count"]), int(payroll["officers_cr"]), int(payroll["academy_cr"])]
+	if _spotlight_toggle_btn != null:
+		SpotlightChronicleType.sync_cast_from_state(state)
+		var ch_bp := SpotlightChronicleType.ensure_chronicle(state)
+		var cast_cnt := (ch_bp.get("cast", {}) as Dictionary).size()
+		_spotlight_toggle_btn.text = ("▼ " if _spotlight_open else "★ ") + "Spotlight (%d/%d) & Nemeses" % [cast_cnt, SpotlightChronicleType.MAX_SPOTLIGHT_CAST]
+		if _spotlight_open:
+			_refresh_spotlight_drawer()
 	if fsl_lbl != null:
 		var fsl: Dictionary = HighCommandType.get_fsl(state, pf)
 		if not fsl.is_empty():
@@ -495,8 +534,10 @@ func _add_billet_row(ship_uid: String, role: String, off: Dictionary, ship_name:
 	elif cas == "kia":
 		cas_txt = " [KIA]"
 	var rtag := " [%s]" % str(off.get("rarity", "Rare")) if is_rare else ""
+	var sp_rec := SpotlightChronicleType.get_spotlight_officer(state, str(off.get("id", ""))) if state != null else {}
+	var sp_tag := " ★SPOTLIGHT" if not sp_rec.is_empty() else ""
 	var l_top := Label.new()
-	l_top.text = "%s: %s (%s)%s%s" % [role, str(off.get("name", "Vacant")), grade, rtag, cas_txt]
+	l_top.text = "%s: %s (%s)%s%s%s" % [role, str(off.get("name", "Vacant")), grade, rtag, sp_tag, cas_txt]
 	l_top.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	l_top.custom_minimum_size = Vector2(10.0, 0.0)
 	l_top.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -897,3 +938,35 @@ func _refresh_candidates(bp: Dictionary) -> void:
 			changed.emit(str(res.get("msg", "")))
 		)
 		hb.add_child(hbtn)
+
+
+func _refresh_spotlight_drawer() -> void:
+	if _spotlight_rt == null or state == null:
+		return
+	var ch := SpotlightChronicleType.ensure_chronicle(state)
+	var cast: Dictionary = ch.get("cast", {})
+	var nems: Array = ch.get("nemeses", [])
+	var lines := PackedStringArray()
+	lines.append("[color=#ffd966][b]SPOTLIGHT CAST (%d / %d)[/b][/color]  [color=#8aa4bc](Earned via Flag Rank, Rare Commission, ELITE grade, or <30%% hull survival)[/color]" % [cast.size(), SpotlightChronicleType.MAX_SPOTLIGHT_CAST])
+	for oid in cast.keys():
+		var rec: Dictionary = cast[oid]
+		var tparts := PackedStringArray()
+		for t_item in (rec.get("ties", []) as Array):
+			tparts.append(str((t_item as Dictionary).get("label", "")))
+		var t_str := "  ·  ".join(tparts) if not tparts.is_empty() else "Independent"
+		var tl: Array = rec.get("timeline", [])
+		var last_ev := ""
+		if not tl.is_empty():
+			var le: Dictionary = tl[tl.size() - 1]
+			last_ev = "  [color=#84a2bc][%s %s][/color]" % [str(le.get("date", "")), str(le.get("text", ""))]
+		lines.append("• [color=#ffe680][b]%s %s[/b][/color] (%s) — [color=#9ee8ff]%s[/color]%s" % [
+			str(rec.get("rank_title", "CO")), str(rec.get("name", "?")), str(rec.get("ship_name", "?")), t_str, last_ev])
+	if not nems.is_empty():
+		lines.append("[color=#ff8a7a][b]RECURRING NEMESES[/b][/color]")
+		for n_item in nems:
+			var nem: Dictionary = n_item
+			var seen_s := " · Last seen: %s" % str(nem.get("last_seen_sys", "")) if str(nem.get("last_seen_sys", "")) != "" else ""
+			lines.append("• [color=#ff9e8e][b]%s %s[/b][/color] [%s] — Clashes: %d (Them %d / Us %d)%s" % [
+				str(nem.get("title", "")), str(nem.get("name", "?")), str(nem.get("faction", "")).to_upper(),
+				int(nem.get("encounters", 0)), int(nem.get("wins_against_player", 0)), int(nem.get("losses_to_player", 0)), seen_s])
+	_spotlight_rt.text = "\n".join(lines)

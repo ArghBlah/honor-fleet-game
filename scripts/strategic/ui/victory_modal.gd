@@ -6,6 +6,7 @@ signal closed
 signal return_to_menu_requested
 
 const ConquestSystemType = preload("res://scripts/strategic/conquest_system.gd")
+const SpotlightChronicleType = preload("res://scripts/strategic/spotlight_chronicle.gd")
 const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
 
 var state = null
@@ -277,6 +278,63 @@ func _render_naval_history() -> void:
 		int(nh.get("enemy_destroyed", 0)), int(nh.get("ships_lost", 0)),
 		int(nh.get("prizes", 0)), int(nh.get("conquests", 0))]
 	sum_pc.add_child(sum_rt)
+
+	# Build 149 (Slice B): Spotlight Cast Service Chronicle & Nemesis Dossier + Copy Button
+	var ch_v := SpotlightChronicleType.ensure_chronicle(state)
+	var cast_v: Dictionary = ch_v.get("cast", {})
+	var nems_v: Array = ch_v.get("nemeses", [])
+	if not cast_v.is_empty() or not nems_v.is_empty():
+		var ch_pc := PanelContainer.new()
+		var ch_sb := StyleBoxFlat.new()
+		ch_sb.bg_color = Color(0.06, 0.10, 0.17, 0.94)
+		ch_sb.border_color = Color(0.95, 0.80, 0.36, 0.62)
+		ch_sb.set_border_width_all(1)
+		ch_sb.set_corner_radius_all(5)
+		ch_sb.set_content_margin_all(10)
+		ch_pc.add_theme_stylebox_override("panel", ch_sb)
+		tracks_box.add_child(ch_pc)
+		var ch_vb := VBoxContainer.new()
+		ch_vb.add_theme_constant_override("separation", 6)
+		ch_pc.add_child(ch_vb)
+		var ch_hdr := HBoxContainer.new()
+		ch_vb.add_child(ch_hdr)
+		var ch_title := Label.new()
+		ch_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		ch_title.text = "ADMIRALTY SERVICE CHRONICLE (%d SPOTLIGHT OFFICERS · %d NEMESES)" % [cast_v.size(), nems_v.size()]
+		ch_title.add_theme_font_size_override("font_size", 12)
+		ch_title.add_theme_color_override("font_color", Color(1.0, 0.86, 0.42))
+		ch_hdr.add_child(ch_title)
+		var copy_btn := Button.new()
+		copy_btn.text = "Copy Chronicle"
+		copy_btn.tooltip_text = "Copy the formatted Service Chronicle & Nemesis Dossier to clipboard."
+		copy_btn.add_theme_color_override("font_color", Color(0.55, 0.92, 1.0))
+		copy_btn.pressed.connect(func() -> void:
+			DisplayServer.clipboard_set(SpotlightChronicleType.build_shareable_chronicle_text(state))
+			copy_btn.text = "Copied!"
+		)
+		ch_hdr.add_child(copy_btn)
+		var clines := PackedStringArray()
+		for oid_v in cast_v.keys():
+			var rv: Dictionary = cast_v[oid_v]
+			var tlv: Array = rv.get("timeline", [])
+			var latest_s := ""
+			if not tlv.is_empty():
+				var lev: Dictionary = tlv[tlv.size() - 1]
+				latest_s = " — [%s] %s" % [str(lev.get("date", "")), str(lev.get("text", ""))]
+			clines.append("• [color=#ffe680][b]%s %s[/b][/color] (%s)%s" % [
+				str(rv.get("rank_title", "CO")), str(rv.get("name", "?")), str(rv.get("ship_name", "?")), latest_s])
+		for nv_i in nems_v:
+			var nv: Dictionary = nv_i
+			clines.append("• [color=#ff9e8e][b]Nemesis: %s %s[/b][/color] [%s] — Clashes: %d (W:%d / L:%d)" % [
+				str(nv.get("title", "")), str(nv.get("name", "?")), str(nv.get("faction", "")).to_upper(),
+				int(nv.get("encounters", 0)), int(nv.get("wins_against_player", 0)), int(nv.get("losses_to_player", 0))])
+		var ch_rt := RichTextLabel.new()
+		ch_rt.bbcode_enabled = true
+		ch_rt.fit_content = true
+		ch_rt.scroll_active = false
+		ch_rt.add_theme_font_size_override("normal_font_size", 11)
+		ch_rt.text = "\n".join(clines)
+		ch_vb.add_child(ch_rt)
 
 	var aces: Array = nh.get("aces", [])
 	if not aces.is_empty():

@@ -1,4 +1,6 @@
 extends RefCounted
+
+const SpotlightChronicleType = preload("res://scripts/strategic/spotlight_chronicle.gd")
 # Main menu, pause/settings overlays, and 4X strategic <-> tactical battle bridge (extracted from playtest.gd, Build 146).
 
 var g
@@ -402,6 +404,16 @@ func _start_strategic_battle(enc: Dictionary) -> void:
 			str(g.active_friendly_admiral.get("rank", "RADM")),
 			str(g.active_friendly_admiral.get("name", "Admiral")),
 			str(g.active_friendly_admiral.get("doctrine_label", g.active_friendly_admiral.get("doctrine", "Fleet Command")))])
+	# Build 149 (Slice B): Ambient Spotlight Cast / Nemesis BRIDGE COMMS flavor
+	if g.strategic_state != null:
+		var lead_cap_id := ""
+		if not g.friendlies.is_empty():
+			var f0: Dictionary = g.friendlies[0]
+			var c0: Dictionary = f0.get("captain", {})
+			lead_cap_id = str(c0.get("id", ""))
+		var comm_line := SpotlightChronicleType.ambient_bridge_comm_line(g.strategic_state, lead_cap_id, str(enc.get("hostile_faction", "")))
+		if comm_line != "":
+			g._log("[color=#ffd966][b]BRIDGE COMMS:[/b][/color] %s" % comm_line)
 	g._update_status()
 	g.queue_redraw()
 

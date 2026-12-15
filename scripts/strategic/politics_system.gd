@@ -3,6 +3,8 @@
 class_name PoliticsSystem
 extends RefCounted
 
+const DomesticFactionsType = preload("res://scripts/strategic/domestic_factions.gd")
+
 const GOV_BODIES := {
 	"manticore": "Parliament & Prime Minister",
 	"haven": "Committee of Public Safety",
@@ -248,14 +250,13 @@ static func _resolve_pending_petition(state, faction_id: String, pd: Dictionary)
 		effect_msg = "%s AUTHORIZED Wartime Accelerated Naval Academy (6-month graduations active; greener starting crews)." % gov_n
 	elif petition_id == "war_bonds":
 		emp["treasury"] = float(emp["treasury"]) + 450.0
-		emp["approval"] = clampf(float(emp["approval"]) - 6.0, 5.0, 100.0)
 		effect_msg = "%s APPROVED Emergency War Bonds (+450 Cr Treasury, -6%% Gov Approval)." % gov_n
 	elif petition_id == "trade_subsidy":
 		pol["trade_subsidy_months"] = 12
 		effect_msg = "%s PASSED Maritime Trade Protection Act (+20%% trade revenue for 12 months)." % gov_n
 	elif petition_id == "naval_triumph":
-		emp["approval"] = clampf(float(emp["approval"]) + 8.0, 5.0, 100.0)
 		effect_msg = "%s APPROVED Naval Triumph & Public Address (+8%% Gov Approval)!" % gov_n
+	DomesticFactionsType.on_petition_passed(state, faction_id, petition_id)
 	pol["last_decision"] = effect_msg
 	if faction_id == str(state.player_faction):
 		state.add_log("POLITICS: %s" % effect_msg, "econ")
