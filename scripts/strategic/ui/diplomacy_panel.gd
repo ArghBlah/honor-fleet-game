@@ -521,23 +521,29 @@ func refresh(st: StrategicStateType) -> void:
 		bpb.custom_minimum_size = Vector2(0.0, 6.0)
 		bpb.modulate = b_col
 		bvb.add_child(bpb)
-		if bid == "admiralty":
+		var axis: Dictionary = DomesticFactionsType.BLOC_LEAN_AXES.get(bid, {})
+		if not axis.is_empty():
+			var b_lean_sc := float(b.get("lean_score", adm_lean_sc if bid == "admiralty" else 0.0))
+			var l_wing := str(axis.get("left", "Left"))
+			var r_wing := str(axis.get("right", "Right"))
+			var wing_now := r_wing if b_lean_sc >= 20.0 else (l_wing if b_lean_sc <= -20.0 else "Balanced")
 			var lhb := HBoxContainer.new()
 			lhb.add_theme_constant_override("separation", 4)
 			bvb.add_child(lhb)
-			var og_l := Label.new()
-			og_l.text = "◀ Old Guard"
-			og_l.add_theme_font_size_override("font_size", 10)
-			og_l.add_theme_color_override("font_color", Color(0.96, 0.76, 0.38) if adm_lean_sc < -10.0 else Color(0.58, 0.66, 0.76))
-			lhb.add_child(og_l)
-			var tug := _LeanTugBar.new(adm_lean_sc)
-			tug.tooltip_text = "Admiralty Doctrine Pressure: %s (%+.0f)\nLeft (-100): Traditionalist Old Guard  |  0: Balanced  |  Right (+100): Tech/Pod Reformers.\nShifts with BuRes research, Mandate improvisation, and Political Inquiries." % [lean_txt, adm_lean_sc]
+			var left_l := Label.new()
+			left_l.text = "◀ %s" % l_wing
+			left_l.add_theme_font_size_override("font_size", 10)
+			left_l.add_theme_color_override("font_color", Color(0.96, 0.76, 0.38) if b_lean_sc < -10.0 else Color(0.58, 0.66, 0.76))
+			lhb.add_child(left_l)
+			var tug := _LeanTugBar.new(b_lean_sc)
+			tug.tooltip_text = "%s Internal Pressure: %s (%+.0f)\nLeft (-100): %s  |  0: Balanced  |  Right (+100): %s\n%s" % [
+				str(b.get("name", bid.capitalize())), wing_now, b_lean_sc, l_wing, r_wing, str(axis.get("desc", ""))]
 			lhb.add_child(tug)
-			var ref_l := Label.new()
-			ref_l.text = "Reformers ▶"
-			ref_l.add_theme_font_size_override("font_size", 10)
-			ref_l.add_theme_color_override("font_color", Color(0.45, 0.92, 1.0) if adm_lean_sc > 10.0 else Color(0.58, 0.66, 0.76))
-			lhb.add_child(ref_l)
+			var right_l := Label.new()
+			right_l.text = "%s ▶" % r_wing
+			right_l.add_theme_font_size_override("font_size", 10)
+			right_l.add_theme_color_override("font_color", Color(0.45, 0.92, 1.0) if b_lean_sc > 10.0 else Color(0.58, 0.66, 0.76))
+			lhb.add_child(right_l)
 	petitions_box.add_child(HSeparator.new())
 	# Build 149 (Slice B): Active WAC Political Inquiry (max 1 at a time)
 	var ch_d: Dictionary = SpotlightChronicleType.ensure_chronicle(state)
@@ -580,7 +586,7 @@ func refresh(st: StrategicStateType) -> void:
 			var cap_ck := str(c_def["k"])
 			ib.pressed.connect(func() -> void:
 				var ires := SpotlightChronicleType.resolve_inquiry(state, cap_iid, cap_ck)
-				state_changed.emit(str(ires.get("msg", "")))
+				changed.emit(str(ires.get("msg", "")))
 				refresh(state)
 			)
 			ibrow.add_child(ib)
@@ -626,7 +632,7 @@ func refresh(st: StrategicStateType) -> void:
 			mvb.add_child(mrl)
 			if mstat == "accepted":
 				var prog_l := Label.new()
-				prog_l.text = "ACTIVE MANDATE: %.0f / %.0fd completed  (%s)" % [float(md.get("progress_days", 0.0)), float(md.get("need_days", 30.0)), str(md.get("comply_desc", ""))]
+				prog_l.text = "ACTIVE MANDATE: %.0f / %.0fd completed  ·  Deadline: %dd left (-5%% if missed)  (%s)" % [float(md.get("progress_days", 0.0)), float(md.get("need_days", 30.0)), m_rem, str(md.get("comply_desc", ""))]
 				prog_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 				prog_l.add_theme_font_size_override("font_size", 11)
 				prog_l.add_theme_color_override("font_color", Color(0.52, 0.96, 0.84))
@@ -639,7 +645,8 @@ func refresh(st: StrategicStateType) -> void:
 				var c_btn := Button.new()
 				c_btn.text = "Comply"
 				c_btn.modulate = Color(0.45, 1.0, 0.72)
-				c_btn.tooltip_text = str(md.get("comply_desc", "Accept the mandate and fulfill it with naval forces."))
+				c_btn.tooltip_text = "%s\nDeadline: %d days remaining. If accepted and not completed before the deadline, the Mandate lapses (-5%% %s loyalty; ignoring an unaccepted Mandate costs -3%%)." % [
+					str(md.get("comply_desc", "Accept the mandate and fulfill it with naval forces.")), m_rem, mb_name]
 				c_btn.pressed.connect(func() -> void:
 					var res := DomesticFactionsType.respond_to_mandate(state, state.player_faction, cap_mid, "comply")
 					changed.emit(str(res.get("msg", "")))

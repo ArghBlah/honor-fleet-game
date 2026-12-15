@@ -79,24 +79,13 @@ static func ensure_chronicle(state) -> Dictionary:
 	ch["resolved_inquiries"] = maxi(0, int(ch.get("resolved_inquiries", 0)))
 	if (ch["nemeses"] as Array).is_empty():
 		_seed_nemeses(state, ch)
-	if (ch["cast"] as Dictionary).is_empty():
-		sync_cast_from_state(state)
 	return ch
 
 
 static func init_chronicle(state) -> void:
 	if state == null:
 		return
-	state.chronicle = {
-		"cast": {},
-		"nemeses": [],
-		"inquiries": [],
-		"next_inquiry_day": 65.0,
-		"next_inquiry_id": 1,
-		"resolved_inquiries": 0,
-	}
-	var ch: Dictionary = state.chronicle
-	_seed_nemeses(state, ch)
+	ensure_chronicle(state)
 	sync_cast_from_state(state)
 
 
@@ -155,14 +144,12 @@ static func sync_cast_from_state(state) -> void:
 	if state == null or not state.empires.has(state.player_faction):
 		return
 	var pf := str(state.player_faction)
-	var ch: Dictionary = state.chronicle
-	if not ch.has("cast") or typeof(ch["cast"]) != TYPE_DICTIONARY:
-		ch["cast"] = {}
+	var ch: Dictionary = ensure_chronicle(state)
 	var cast: Dictionary = ch["cast"]
 	var emp: Dictionary = state.empires[pf]
 
-	# 1. Seed / sync First Space Lord
-	var fsl: Dictionary = emp.get("first_space_lord", {})
+	# 1. Seed / sync First Space Lord from HighCommand
+	var fsl: Dictionary = HighCommandType.get_fsl(state, pf)
 	if not fsl.is_empty():
 		var fsl_id := "fsl_%s" % pf
 		var fsl_name := str(fsl.get("name", "First Space Lord"))
@@ -204,12 +191,18 @@ static func sync_cast_from_state(state) -> void:
 		var fl_adm: Dictionary = flt.get("admiral", {})
 		if not fl_adm.is_empty() and str(fl_adm.get("id", "")) != "":
 			var aid := str(fl_adm["id"])
+			var fl_lbl := str(flt.get("name", "Task Force"))
+			var f_uid := HighCommandType.ensure_fleet_flagship(state, flt)
+			for f_sh in (flt.get("ships", []) as Array):
+				if str((f_sh as Dictionary).get("uid", "")) == f_uid:
+					fl_lbl = "%s · %s" % [str((f_sh as Dictionary).get("name", "Flagship")), fl_lbl]
+					break
 			if cast.has(aid):
-				(cast[aid] as Dictionary)["ship_name"] = str(flt.get("name", "Task Force"))
+				(cast[aid] as Dictionary)["ship_name"] = fl_lbl
 				(cast[aid] as Dictionary)["role"] = "ADMIRAL"
 				(cast[aid] as Dictionary)["rank_title"] = "Rear Admiral"
 			elif cast.size() < MAX_SPOTLIGHT_CAST:
-				promote_to_spotlight(state, fl_adm, "ADMIRAL", "Flag Officer Command", str(flt.get("name", "Task Force")), "", true)
+				promote_to_spotlight(state, fl_adm, "ADMIRAL", "Flag Officer Command", fl_lbl, "", true)
 		var ships: Array = flt.get("ships", [])
 		for s_item in ships:
 			var ship: Dictionary = s_item
@@ -221,6 +214,20 @@ static func sync_cast_from_state(state) -> void:
 				(cast[cid] as Dictionary)["ship_name"] = str(ship.get("name", "Warship"))
 			elif str(cap.get("character_id", "")) != "" and cast.size() < MAX_SPOTLIGHT_CAST:
 				promote_to_spotlight(state, cap, "CO", "Notable Commission (%s)" % str(cap.get("rarity", "Rare")), str(ship.get("name", "Warship")), "", true)
+
+	# 3. Sync Spotlight officers currently in BuPers Officer Reserve so location never shows stale ships
+	var bp_raw = emp.get("bupers", {})
+	if typeof(bp_raw) == TYPE_DICTIONARY:
+		var pool_arr: Array = (bp_raw as Dictionary).get("officer_pool", [])
+		for p_item in pool_arr:
+			if typeof(p_item) != TYPE_DICTIONARY:
+				continue
+			var po: Dictionary = p_item
+			var pid := str(po.get("id", ""))
+			if pid != "" and cast.has(pid):
+				var loc_sid := str(po.get("location_sys_id", ""))
+				var loc_name := str((state.systems.get(loc_sid, {}) as Dictionary).get("name", ""))
+				(cast[pid] as Dictionary)["ship_name"] = "BuPers Reserve @ %s" % loc_name if loc_name != "" else "BuPers Reserve"
 
 
 static func is_spotlight(state, officer_id: String) -> bool:
@@ -457,7 +464,7 @@ static func _maybe_spawn_inquiry(state, ch: Dictionary) -> void:
 			pool_ids.append(str(oid_k))
 	if pool_ids.is_empty():
 		pool_ids = cast.keys()
-	var pick_idx := state.rng.randi_range(0, pool_ids.size() - 1)
+	var pick_idx: int = int(state.rng.randi_range(0, pool_ids.size() - 1))
 	var oid := str(pool_ids[pick_idx])
 	var rec: Dictionary = cast[oid]
 	var oname := "%s %s" % [str(rec.get("rank_title", "Captain")), str(rec.get("name", "Officer"))]
@@ -475,7 +482,7 @@ static func _maybe_spawn_inquiry(state, ch: Dictionary) -> void:
 	var p_name := _bloc_display_name(state, patron_bloc)
 	var r_name := _bloc_display_name(state, rival_bloc)
 
-	var roll := state.rng.randi_range(0, 2)
+	var roll: int = int(state.rng.randi_range(0, 2))
 	var title := ""
 	var want_txt := ""
 	var obs_txt := ""
@@ -494,7 +501,7 @@ static func _maybe_spawn_inquiry(state, ch: Dictionary) -> void:
 
 	var iid := int(ch.get("next_inquiry_id", 1))
 	ch["next_inquiry_id"] = iid + 1
-	ch["next_inquiry_day"] = float(state.day_float) + INQUIRY_COOLDOWN_DAYS + state.rng.randf_range(0.0, 25.0)
+	ch["next_inquiry_day"] = float(state.day_float) + INQUIRY_COOLDOWN_DAYS + float(state.rng.randf_range(0.0, 25.0))
 	var inq := {
 		"id": "inq_%d" % iid,
 		"officer_id": oid,

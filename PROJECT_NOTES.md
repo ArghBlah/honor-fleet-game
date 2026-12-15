@@ -89,7 +89,7 @@ Working with the owner
 
 ## 1. Status
 
-- Latest build: 149 (**The Admiralty Chronicle — Slice B: Spotlight Cast, Nemeses, WAC Inquiries & Service Chronicle + Center-Zero Admiralty Lean Bar & Instant Dispatch Hover** [capped Spotlight Cast, 3 recurring Nemeses, 3 relationship ties, quarterly WAC Political Inquiries, per-officer Career Timelines with Copy Chronicle in Victory Ledger, center-zero Old Guard vs. Reformers tug-of-war bar, and 0ms dispatch circle hover card]; not yet run in Godot). `BUILD_LABEL` in playtest.gd reads 149.
+- Latest build: 150 (**Center-Zero Tug-of-War Bars for All 4 Domestic Blocs & Mandate Deadline Tooltips** [extended `-100..+100` internal wing pressure bars to Merchant Cartels, Nobility, Admiralty, and Public & Frontier Worlds, and surfaced exact Mandate deadlines + lapse penalties in tooltips and active progress lines]; not yet run in Godot). `BUILD_LABEL` in playtest.gd reads 150.
 - Agreed Upcoming Roadmap & Owner Ideas (recorded 2026-12-09 / 2026-12-10):
   1. **Star System Conquest, Orbital Blockades & Campaign Victory Conditions** — **BUILT in Build 118!**
   2. **Neutral Third Parties / Minor Polities (Grayson, Erewhon, Torch, Zanzibar, Alizon, Trevor's Star) — City-State System** — **BUILT in Build 119!** (Physical BuLog convoy delivery quest completion fixed in **Build 120!**)
@@ -156,6 +156,10 @@ Working with the owner
   on the battle log to pin it down.
 
 ### Build history since the notes were consolidated
+
+- Build 150 (All-Bloc Center-Zero Tug-of-War Bars & Mandate Deadline Tooltips; 2026-12-15; not yet run in Godot):
+  - **Center-Zero Internal Pressure Bars for All 4 Blocs (`scripts/strategic/domestic_factions.gd`, `scripts/strategic/ui/diplomacy_panel.gd`)**: Added per-bloc `lean_score` (`-100..+100`) and live center-zero tug-of-war bars to all 4 Domestic Blocs: **Merchant Cartels** (`Protectionist` vs. `Free Trade`), **Nobility / Great Houses** (`Conservative` vs. `Modernizers`), **Admiralty Board** (`Old Guard` vs. `Reformers`), and **Public & Frontier Worlds** (`Doves` vs. `Hawks`), drifting naturally with wars, trade lanes, raids, BuRes progress, and Mandate/Inquiry choices.
+  - **Admiralty Mandate Deadline & Lapse Clarity (`scripts/strategic/ui/diplomacy_panel.gd`)**: Added exact remaining days and lapse consequence (`-5%` if accepted and missed vs. `-3%` if ignored) to the `Comply` button mouseover tooltip and active Mandate progress line.
 
 - Build 149 (The Admiralty Chronicle — Slice B + Center-Zero Admiralty Lean Bar & Instant Dispatch Hover; 2026-12-14; not yet run in Godot):
   - **Center-Zero Admiralty Tug-of-War Bar (`scripts/strategic/domestic_factions.gd`, `scripts/strategic/ui/diplomacy_panel.gd`)**: Added numeric `admiralty_lean_score` (`-100` Old Guard .. `0` Balanced .. `+100` Reformers) drifting with BuRes progress and shifting on Mandate/Inquiry choices, rendered as a custom center-zero tug-of-war bar (`◀ Old Guard | 0 | Reformers ▶`) directly inside the Admiralty bloc card while preserving the `0–100%` Loyalty bar on all 4 blocs.

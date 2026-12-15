@@ -10,6 +10,7 @@ const BuLogType = preload("res://scripts/strategic/bulog_system.gd")
 const MissileTypesType = preload("res://scripts/combat/missile_types.gd")
 const OfficerTraitsType = preload("res://scripts/combat/officer_traits.gd")
 const OfficerPersonalityType = preload("res://scripts/combat/officer_personality.gd")
+const HighCommandType = preload("res://scripts/strategic/high_command.gd")
 const SpotlightChronicleType = preload("res://scripts/strategic/spotlight_chronicle.gd")
 const HitGridPreviewType = preload("res://scripts/strategic/ui/hit_grid_preview.gd")
 const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
@@ -422,8 +423,27 @@ func refresh() -> void:
 	tech_box.text = "\n".join(tech_lines)
 	grid_preview.set_rows(prof["rows"] as Array)
 
-	# Wardroom summary
+	# Wardroom summary (including embarked Flag Officer when this ship is the fleet flagship)
 	var wlines := PackedStringArray()
+	var fl_adm: Dictionary = flt.get("admiral", {}) if typeof(flt.get("admiral", {})) == TYPE_DICTIONARY else {}
+	if not fl_adm.is_empty() and HighCommandType.ensure_fleet_flagship(state, flt) == ship_uid:
+		var a_stat := " [color=#ff5555][%s][/color]" % str(fl_adm["casualty"]).to_upper() if str(fl_adm.get("casualty", "")) != "" else ""
+		var sp_adm := SpotlightChronicleType.get_spotlight_officer(state, str(fl_adm.get("id", "")))
+		var sp_a_badge := " [color=#ffd966][b]★ SPOTLIGHT[/b][/color]" if not sp_adm.is_empty() else ""
+		wlines.append("[color=#ffd966][b]EMBARKED FLAG OFFICER:[/b][/color] RADM %s (%s)%s%s" % [
+			str(fl_adm.get("name", "Admiral")), str(fl_adm.get("doctrine_label", "Fleet Command")), sp_a_badge, a_stat])
+		if not sp_adm.is_empty():
+			var at_arr: Array = sp_adm.get("ties", [])
+			if not at_arr.is_empty():
+				var at_lbls := PackedStringArray()
+				for at_i in at_arr:
+					at_lbls.append(str((at_i as Dictionary).get("label", "")))
+				wlines.append("  [color=#8ee6ff]Ties: %s[/color]" % " · ".join(at_lbls))
+			var atl_arr: Array = sp_adm.get("timeline", [])
+			var a_start := maxi(0, atl_arr.size() - 2)
+			for ati in range(a_start, atl_arr.size()):
+				var aev: Dictionary = atl_arr[ati]
+				wlines.append("  [color=#9fb6cc]• [%s] %s[/color]" % [str(aev.get("date", "")), str(aev.get("text", ""))])
 	var cap: Dictionary = ship.get("captain", {})
 	if not cap.is_empty():
 		var cstat := " [color=#ff5555][%s][/color]" % str(cap["casualty"]).to_upper() if str(cap.get("casualty", "")) != "" else ""

@@ -12,6 +12,29 @@ const CRACK_FUSE_DAYS := 75.0
 const RALLY_SHIELD_DAYS := 120.0
 const LOYALTY_FLOOR := 15.0
 
+const BLOC_LEAN_AXES := {
+	"merchants": {
+		"left": "Protectionist",
+		"right": "Free Trade",
+		"desc": "Shifts toward Free Trade with thriving trade corridors and peace; toward Protectionist after pirate raids, wars, or blockades.",
+	},
+	"nobility": {
+		"left": "Conservative",
+		"right": "Modernizers",
+		"desc": "Shifts with Mandate compliance vs. improvisation, Admiralty Petitions, and Political Inquiries.",
+	},
+	"admiralty": {
+		"left": "Old Guard",
+		"right": "Reformers",
+		"desc": "Shifts toward Reformers with BuRes breakthroughs and Mandate improvisation; toward Old Guard under traditional doctrine.",
+	},
+	"public": {
+		"left": "Doves",
+		"right": "Hawks",
+		"desc": "Shifts toward Hawks during wars, pirate raids, and fleet victories; drifts toward Doves during long peace or heavy losses.",
+	},
+}
+
 const BLOC_PORTRAITS := {
 	"merchants": "civilians/merchants_01",
 	"nobility": "civilians/nobility_01",
@@ -79,11 +102,21 @@ static func ensure_empire_factions(state, faction_id: String) -> Dictionary:
 				jitter = 4.0
 			elif bid == "public" and faction_id == "haven":
 				jitter = -4.0
+			var init_b_lean := 0.0
+			if bid == "merchants":
+				init_b_lean = 18.0 if faction_id in ["manticore", "silesia"] else -10.0
+			elif bid == "nobility":
+				init_b_lean = -20.0 if faction_id in ["manticore", "andermani"] else 5.0
+			elif bid == "admiralty":
+				init_b_lean = 10.0 if faction_id == "silesia" else -15.0
+			elif bid == "public":
+				init_b_lean = 12.0 if faction_id == "haven" else -8.0
 			blocs_init[bid] = {
 				"id": bid,
 				"name": str(meta["name"]),
 				"loyalty": clampf(base_appr + jitter, LOYALTY_FLOOR, 100.0),
 				"weight": float(meta["weight"]),
+				"lean_score": init_b_lean,
 				"portrait_id": str(BLOC_PORTRAITS.get(bid, "")),
 				"crack_fuse_days": 0.0,
 				"crack_active": false,
@@ -114,6 +147,7 @@ static func ensure_empire_factions(state, faction_id: String) -> Dictionary:
 				"name": str(meta2["name"]),
 				"loyalty": base_appr,
 				"weight": float(meta2["weight"]),
+				"lean_score": 0.0,
 				"portrait_id": str(BLOC_PORTRAITS.get(bid2, "")),
 				"crack_fuse_days": 0.0,
 				"crack_active": false,
@@ -126,6 +160,8 @@ static func ensure_empire_factions(state, faction_id: String) -> Dictionary:
 			bd["name"] = str(bd.get("name", meta2["name"]))
 			bd["loyalty"] = clampf(float(bd.get("loyalty", base_appr)), LOYALTY_FLOOR, 100.0)
 			bd["weight"] = clampf(float(bd.get("weight", meta2["weight"])), 0.10, 0.50)
+			var def_l := float(df.get("admiralty_lean_score", -15.0)) if bid2 == "admiralty" else 0.0
+			bd["lean_score"] = clampf(float(bd.get("lean_score", def_l)), -100.0, 100.0)
 			if str(bd.get("portrait_id", "")) == "":
 				bd["portrait_id"] = str(BLOC_PORTRAITS.get(bid2, ""))
 			bd["crack_fuse_days"] = clampf(float(bd.get("crack_fuse_days", 0.0)), 0.0, 120.0)
@@ -209,13 +245,23 @@ static func sync_empire_approval(state, faction_id: String) -> float:
 	return appr
 
 
-static func nudge_admiralty_lean(state, faction_id: String, delta: float) -> void:
+static func nudge_bloc_lean(state, faction_id: String, bloc_id: String, delta: float) -> void:
 	if state == null or absf(delta) < 0.001:
 		return
 	var df := ensure_empire_factions(state, faction_id)
-	var lsc := clampf(float(df.get("admiralty_lean_score", 0.0)) + delta, -100.0, 100.0)
-	df["admiralty_lean_score"] = lsc
-	df["admiralty_lean"] = "reformers" if lsc >= 20.0 else ("old_guard" if lsc <= -20.0 else "balanced")
+	var blocs: Dictionary = df["blocs"]
+	if not blocs.has(bloc_id):
+		return
+	var bd: Dictionary = blocs[bloc_id]
+	var lsc := clampf(float(bd.get("lean_score", 0.0)) + delta, -100.0, 100.0)
+	bd["lean_score"] = lsc
+	if bloc_id == "admiralty":
+		df["admiralty_lean_score"] = lsc
+		df["admiralty_lean"] = "reformers" if lsc >= 20.0 else ("old_guard" if lsc <= -20.0 else "balanced")
+
+
+static func nudge_admiralty_lean(state, faction_id: String, delta: float) -> void:
+	nudge_bloc_lean(state, faction_id, "admiralty", delta)
 
 
 static func adjust_bloc(state, faction_id: String, bloc_id: String, delta: float) -> void:
@@ -258,6 +304,7 @@ static func on_trade_promoted(state, faction_id: String, stage: int) -> void:
 	if not state.PLAYABLE_FACTIONS.has(faction_id):
 		return
 	adjust_bloc(state, faction_id, "merchants", 1.5 + float(stage) * 0.5)
+	nudge_bloc_lean(state, faction_id, "merchants", 5.0)
 
 
 static func on_trade_disrupted(state, faction_id: String, sys_id: String) -> void:
@@ -266,6 +313,8 @@ static func on_trade_disrupted(state, faction_id: String, sys_id: String) -> voi
 	var df := ensure_empire_factions(state, faction_id)
 	df["last_raided_sys_id"] = sys_id
 	df["last_raided_day"] = float(state.day_float)
+	nudge_bloc_lean(state, faction_id, "merchants", -6.0)
+	nudge_bloc_lean(state, faction_id, "public", 5.0)
 	adjust_bloc(state, faction_id, "merchants", -4.5)
 	adjust_bloc(state, faction_id, "public", -1.5)
 
@@ -506,6 +555,8 @@ static func respond_to_mandate(state, faction_id: String, mandate_id: String, ch
 		emp["spares"] = maxi(0, int(emp["spares"]) - imp_spr)
 		mandates.remove_at(idx)
 		adjust_bloc(state, faction_id, bid, 5.0)
+		nudge_bloc_lean(state, faction_id, "admiralty", 8.0)
+		nudge_bloc_lean(state, faction_id, "nobility", 5.0)
 		var msg_i := "IMPROVISED: '%s' satisfied via low-footprint auxiliaries (-%d Cr, -%d Spares; +5%% %s loyalty)." % [
 			str(md["title"]), roundi(imp_cr), imp_spr, bname]
 		state.add_log("ADMIRALTY MANDATE: %s" % msg_i, "econ")
@@ -568,6 +619,19 @@ static func monthly_tick(state) -> void:
 		var next_lean := clampf(cur_lean + clampf(target_lean - cur_lean, -4.0, 4.0), -100.0, 100.0)
 		df["admiralty_lean_score"] = next_lean
 		df["admiralty_lean"] = "reformers" if next_lean >= 20.0 else ("old_guard" if next_lean <= -20.0 else "balanced")
+		var b_map: Dictionary = df["blocs"]
+		if b_map.has("admiralty"):
+			(b_map["admiralty"] as Dictionary)["lean_score"] = next_lean
+		# Drift Merchants (Protectionist vs Free Trade), Nobility (Conservative vs Modernizers), Public (Doves vs Hawks)
+		var at_war := false
+		for of_k in state.empires.keys():
+			var of_s := str(of_k)
+			if of_s != f_str and of_s != "pirates" and state.is_hostile(f_str, of_s):
+				at_war = true
+				break
+		nudge_bloc_lean(state, f_str, "merchants", -3.0 if (blockaded_cnt > 0 or at_war) else 1.8)
+		nudge_bloc_lean(state, f_str, "public", 4.0 if at_war else (-2.5 if float(emp.get("debt_cr", 0.0)) > 0.1 else -1.2))
+		nudge_bloc_lean(state, f_str, "nobility", 1.5 if tech_sum >= 6 else -1.0)
 		sync_empire_approval(state, f_str)
 		# Quarterly market-driven Mandate generation for the player empire
 		if f_str == pf and owned_cnt > 0:
