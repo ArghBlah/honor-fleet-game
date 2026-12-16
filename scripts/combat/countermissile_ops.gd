@@ -6,6 +6,7 @@ const DefenseResolverType = preload("res://scripts/combat/defense_resolver.gd")
 const OfficerTraitsType = preload("res://scripts/combat/officer_traits.gd")
 const CmPlannerType = preload("res://scripts/combat/cm_planner.gd")
 const StealthType = preload("res://scripts/combat/stealth.gd")
+const MissileTypesType = preload("res://scripts/combat/missile_types.gd")
 
 const CM_POSTURES := DefenseResolverType.CM_POSTURES
 const AUTO_CM_RANGE := DefenseResolverType.AUTO_CM_RANGE
@@ -203,7 +204,8 @@ func _cm_options(ship: Dictionary, cover: bool, ward_id: String) -> Array:
 		if not hostile_ship:
 			if not m.has("detected_at"):
 				continue
-			if now - float(m["detected_at"]) < DefenseResolverType.cm_lock_time(ship, bool(m.get("powered", true)), str(g._grade(ship, "ATO")), int(g._alert_mod(ship)), bool(g._has_trait(ship, "hawkeye")), OfficerTraitsType.ato_lock_mod(ship)):
+			var lock_req := DefenseResolverType.cm_lock_time(ship, bool(m.get("powered", true)), str(g._grade(ship, "ATO")), int(g._alert_mod(ship)), bool(g._has_trait(ship, "hawkeye")), OfficerTraitsType.ato_lock_mod(ship) + (MissileTypesType.EW_FOUL_CM_LOCK_BONUS_S if _sensors_fouled(ship) else 0.0))
+			if now - float(m["detected_at"]) < lock_req:
 				continue
 			if now < float(m.get("auto_cm_wait_%s" % sid, 0.0)):
 				continue
@@ -232,7 +234,10 @@ func _terminal_leakers(m: Dictionary, target: Dictionary, left: float) -> float:
 	var mql := int(m["mql"])
 	var from_point := Vector2(m["pos"])
 	var on_wedge := DamageResolverType.is_wedge_hit(target, from_point)
+	var tgt_fouled := _sensors_fouled(target)
 	var ecm_str := DefenseResolverType.ecm_strength(target, str(g._grade(target, "EWO")), int(g._alert_mod(target)))
+	if tgt_fouled:
+		ecm_str = maxi(0, ecm_str + MissileTypesType.EW_FOUL_ECM_PENALTY)
 	var ecm_rows: Array = g.ecm_rows
 	var active_rows: Array = g.active_rows
 	n -= DefenseResolverType.ecm_kills(ecm_rows, n, mql + 3 + (12 if on_wedge else ecm_str))
@@ -241,6 +246,8 @@ func _terminal_leakers(m: Dictionary, target: Dictionary, left: float) -> float:
 	if pd_power > 0.0:
 		var adm: Dictionary = g.strategic_bridge_ops._active_admiral_for(target)
 		pd_power += maxf(0.0, float(adm.get("pd_bonus", 0.0)))
+		if tgt_fouled:
+			pd_power = maxf(0.1, pd_power * MissileTypesType.EW_FOUL_PD_MULT)
 	var pd_kills := DefenseResolverType.active_kills(active_rows, n, pd_power, mql + 3 + int(g._alert_mod(target)))
 	n -= floori(float(pd_kills) / 2.0) if on_wedge else pd_kills
 	return float(maxi(0, n))
@@ -267,7 +274,10 @@ func _queued_leakers(target: Dictionary) -> Dictionary:
 	inbound.sort_custom(func(a, b) -> bool: return float(a["eta"]) < float(b["eta"]))
 	var now: float = float(g.game_time)
 	var ecm_boxes_left: int = (target.get("data", {}).get("defenses_ship", {}).get("ecm_track", []) as Array).size() - int(DamageResolverType.ensure_state(target).defense_box_losses("ecm_track"))
+	var tgt_fouled := _sensors_fouled(target)
 	var ecm_str := DefenseResolverType.ecm_strength(target, str(g._grade(target, "EWO")), int(g._alert_mod(target)))
+	if tgt_fouled:
+		ecm_str = maxi(0, ecm_str + MissileTypesType.EW_FOUL_ECM_PENALTY)
 	var ecm_hits_t: Array = []
 	for rec_t in target.get("ecm_recent", []):
 		var rel_t := float(rec_t) - now
@@ -304,6 +314,8 @@ func _queued_leakers(target: Dictionary) -> Dictionary:
 			if pd_power > 0.0:
 				var adm: Dictionary = g.strategic_bridge_ops._active_admiral_for(target)
 				pd_power += maxf(0.0, float(adm.get("pd_bonus", 0.0)))
+				if tgt_fouled:
+					pd_power = maxf(0.1, pd_power * MissileTypesType.EW_FOUL_PD_MULT)
 			if pd_mount != "" and pd_power > 0.0 and float(mount_free.get(pd_mount, 0.0)) <= eta:
 				var kills := DefenseResolverType.active_kills(active_rows, n, pd_power, mql + 3 + alert_m)
 				n -= floori(float(kills) / 2.0) if on_wedge else kills
@@ -492,6 +504,8 @@ func _step_cms(dt: float) -> void:
 			var kills := DefenseResolverType.active_kills(active_rows, int(salvo["n"]), probable, int(salvo["mql"]) + DamageResolverType.roll_2d10_minus(g.damage_rng))
 			salvo["n"] = int(salvo["n"]) - kills
 			g.light_show_ops._fx_cm_burst(salvo, kills, lock)
+			if g.tactical_audio != null and (str(cm.get("side", "friendly")) == "friendly" or bool(g._detected(salvo))):
+				g.tactical_audio.play("cm_intercept", Vector2(salvo["pos"]), clampf(0.78 + float(kills) * 0.04, 0.78, 1.25))
 			g._record_event("countermissile_resolve", {"salvo_id": int(salvo["id"]), "owner": str(cm["owner"]), "kills": kills, "remaining": int(salvo["n"]), "lock": lock})
 			if not cm_owner.is_empty():
 				g.wardroom_campaign_ops._xp(cm_owner, "ATO", kills)

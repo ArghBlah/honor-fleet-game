@@ -57,7 +57,7 @@ const SPECS := {
 		"prod_mult": 0.45,
 		"emerg_qty": 70,
 		"emerg_cr": 220,
-		"desc": "EM interference warhead: detonates 14 hexes from target, fouling sensors for 15 s (+25% CM lock loss) and disrupting CMs in flight.",
+		"desc": "EM interference warhead: detonates 14 hexes from target, fouling sensors for 15 s (-35% sensors, +25% CM lock loss, +1 s CM lock, -30% PD, -2 ECM, +2 launch MQL) and disrupting CMs in flight.",
 	},
 	"probe": {
 		"name": "Intel Probe",
@@ -78,6 +78,11 @@ const EW_BURST_RANGE := 14.0      # hexes from target where an EW salvo detonate
 const EW_FOUL_RADIUS := 18.0      # hexes around burst where enemy ships get fouled sensors and CMs are disrupted
 const EW_FOUL_DURATION := 15.0    # seconds sensors remain fouled (triggers CmPlanner.FOULED_LOCK_PCT)
 const EW_CM_DISRUPT_PCT := 35     # % chance per enemy CM array inside the bubble to lose lock / fizzle
+const EW_FOUL_SENSOR_MULT := 0.65       # fouled ship passive sensor reach multiplier (-35%)
+const EW_FOUL_MQL_PENALTY := 2          # +2 MQL penalty on outgoing salvos launched while fouled
+const EW_FOUL_ECM_PENALTY := -2         # -2 terminal ECM strength while fouled (wedge unaffected)
+const EW_FOUL_PD_MULT := 0.70           # -30% terminal point-defense fire-control power while fouled
+const EW_FOUL_CM_LOCK_BONUS_S := 1.0    # +1.0 s auto-CM lock acquisition delay while fouled
 
 
 static func spec(type_id: String) -> Dictionary:

@@ -89,7 +89,7 @@ Working with the owner
 
 ## 1. Status
 
-- Latest build: 176 (**4X Fleet Picking/Routing UX + Zoom-to-Cursor & Seamless Galaxy ↔ Orrery Zoom**; `BUILD_LABEL` in playtest.gd reads 176; upgraded `strategic_map_ui.gd` with fanned orbiting fleet offsets, `24px` friendly-biased fleet hitboxes + hover targeting rings, combined system-first right-click context menus when fleets overlap/transit near a star, zoom-to-cursor across both Galaxy and Orrery views, and a seamless live miniature Orrery expansion preview into/out of `star_system_view.gd`; verified via Godot 4.8 `--check-only`, live scene boot, zero strategic `ScrollContainer`s, and hygiene checks, ready for Godot visual check).
+- Latest build: 177 (**Bridge Comms Audio / War-SFX Polish + Full EW/ECM Sensor Fouling & COAST Fix**; `BUILD_LABEL` in playtest.gd reads 177; added severity & station-distinct bridge radio cues in `tactical_audio.gd`, live PD/ECM/CM intercept war SFX, Settings audition updates, full EW jamming penalties across passive sensors, CM lock delay, terminal ECM/PD, and outgoing MQL plus segmented violet `EW JAM` map rings, and resolved the silent-running/queued Resume thrust `COAST` traps; verified via Godot 4.8 `--check-only`, live scene boot, zero strategic `ScrollContainer`s, and hygiene checks, ready for Godot audio/visual check).
 - Agreed Upcoming Roadmap & Owner Ideas (recorded 2026-12-09 / 2026-12-10):
   1. **Star System Conquest, Orbital Blockades & Campaign Victory Conditions** — **BUILT in Build 118!**
   2. **Neutral Third Parties / Minor Polities (Grayson, Erewhon, Torch, Zanzibar, Alizon, Trevor's Star) — City-State System** — **BUILT in Build 119!** (Physical BuLog convoy delivery quest completion fixed in **Build 120!**)
@@ -147,16 +147,15 @@ Working with the owner
   The code capped every ship's range at 28 (NEAR_RANGE, the size-4 top band), so Courageous had no
   band from 27 hexes out. Now each ship is capped at its own top band (`_band_top`). The 3 Bastogne
   launches at MQL 99 in the Build 70 log are probably the same cause (unchecked).
-- OPEN BUG (reported 2026-12-05, Build 65; owner could not reproduce it in the Build 66 playtest,
-  keep on the list): after running silent and engaging the enemy, the ship
-  stayed on COAST; moving the throttle and a queued "Resume thrust" did not restart the drive. Not
-  reproduced yet; cause not found by reading. Things that set coast each cycle: _command_checks
-  (disabled ship, or an impaired bridge failing its "apply thrust" crew check; Build 65 made that
-  check harder while going loud), Broadside, formation members following a coasting anchor. The
-  throttle is ignored while the game is paused on an incoming-salvo prompt (state "pause"). Waiting
-  on the battle log to pin it down.
+- FIXED in Build 177 (not yet confirmed in Godot; originally reported Build 65): after running silent/coasting, moving the throttle or queueing "Resume thrust" could leave the ship stuck on `COAST`. Fixed by remembering `pre_coast_thrust` before Broadside/Coast (defaulting fallback resume thrust to 75% if `plan_thrust` was 0%), immediately clearing `coast` on living formation members when resuming thrust, locking the throttle slider cleanly outside `"plan"` state so mid-turn drags don't fail silently, displaying disabled coast causes in `_throttle_readout()`, and logging clearly when an impaired bridge fails its apply-thrust crew check.
 
 ### Build history since the notes were consolidated
+
+- Build 177 (Bridge Comms Audio / War-SFX Polish + Full EW/ECM Sensor Fouling & Silent-Running COAST Fix; 2026-12-16; verified via Godot 4.8 `--check-only`, `ScrollContainer` audit, and live scene boot, not yet confirmed in Godot):
+  - **Bridge Comms Audio & War-SFX Polish (`scripts/audio/tactical_audio.gd`, `ui/settings_overlay.gd`, `combat/countermissile_ops.gd`, `playtest.gd`)**: Added 4 distinct procedural bridge radio cue profiles by severity (`comms_order`, `comms_combat`, `comms_warning`, `comms_critical`) with deterministic bridge-station pitch tints (`CO`, `ENG`, `DC`, `HELM`, `TAC`, `EWO`) and `.wav`/`.ogg` voice-pack support; sharpened `pd_chatter` and `ew_burst` DSP; wired previously-untriggered live `pd_chatter`, `ecm_hum`, and `cm_intercept` cues into combat; added **EW Burst** and **Radio Alert** buttons to the Settings Audition row.
+  - **Full Tactical EW/ECM Sensor Fouling (`combat/missile_types.gd`, `combat/bridge_chatter.gd`, `combat/countermissile_ops.gd`, `playtest.gd`)**: Expanded `sensors_fouled_until` effects to degrade passive sensor reach (`0.65x`), delay auto-CM lock (`+1.0s`), penalize terminal ECM (`-2`) and point-defense fire control (`0.70x` power while still spending full mount cooldown), worsen outgoing missile launches (`+2 MQL`), update CM planner / tactical estimate projections, emit `sensors_fouled` EWO bridge chatter, and render a rotating segmented violet ring + `EW JAM Ns` tag on fouled ships.
+  - **Silent-Running / Resume Thrust `COAST` Fix (`playtest.gd`, `ui/ship_card_ops.gd`)**: Preserved `pre_coast_thrust` across Broadside/Coast orders so queued `"Resume thrust"` never records `0.0` speed, cleared formation member coast flags immediately on throttle/thrust changes, locked `thrust_slider` outside `"plan"` phase, and clarified disabled/bridge-check coast messages.
+  - **Future Roadmap Ideas (`PROJECT_NOTES.md` Section 6f)**: Recorded the owner's 3 post-Build 176 strategic/AI ideas (automated fleet patrol schedules, right-click "Investigate System" active sweep orders, and pirate/raider backline skirt-past AI).
 
 - Build 176 (4X Fleet Picking/Routing UX + Zoom-to-Cursor & Seamless Galaxy ↔ Orrery Zoom; 2026-12-16; verified via Godot 4.8 `--check-only`, `ScrollContainer` audit, and live scene boot, not yet visually verified in Godot):
   - **Clean Fleet Picking & Unblocked System Right-Clicks (`scripts/strategic/strategic_map_ui.gd`)**: Fanned multiple visible same-side fleets orbiting the same star into distinct radial slots, expanded fleet hitboxes to `24px` with a friendly tie-break bias and live hover ring + nameplate, and upgraded right-click context menus so clicking near a star with an orbiting or arriving fleet puts **`Plot Hyper Route`** and system commands at the top above a separator + fleet commands (instead of hijacking the click with fleet-only options).
@@ -3377,6 +3376,12 @@ Battle map (requested 2026-12-05, "soon"):
    or the wardroom (its grades are rolled each battle); keeps prizes or intel; repairs between
    battles (no drydock). Satellites: only one, only on cycle 1, and engineering ships aren't
    preferred yet. Build 81: it never fires blind (with no track of its own it holds fire).
+## 6f. Requested 2026-12-16 (post-Build 176): patrol automation, active investigation & raider stealth (not scheduled)
+
+1. **Automated Fleet Patrol Schedules:** Allow the player to set recurring patrol schedules/waypoints for ships and task groups across star systems to automate routine sector security and anti-piracy patrols without manual re-routing every month.
+2. **Right-Click "Investigate System" Order:** Select a fleet, right-click a star system on the 4X map, and issue an **"Investigate System"** order — sending the fleet there to sweep and patrol with active sensors looking for hidden enemy forces, Q-ships, or concealed pirate dens.
+3. **Pirate & Raider Backline Skirt-Past AI:** Give pirates and bold/raider-personality captains & fleet commanders the tactical/strategic AI to skirt around active orbital defenses, patrol pickets, and sensor nets to strike vulnerable backline targets (merchant convoys, BuLog depots, shipyards, repair tenders).
+
 ## 6b. Future scenarios: officer casualties (noted 2026-12-04, not scheduled)
 
 - Officers and characters can die when the bridge they are on is struck. Use the bridge hit rules

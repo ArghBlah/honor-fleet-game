@@ -30,7 +30,20 @@ const SOUND_KINDS := [
 	"pod_ignite",
 	"qship_unmask",
 	"comms_chirp",
+	"comms_order",
+	"comms_combat",
+	"comms_warning",
+	"comms_critical",
 ]
+
+const STATION_PITCH := {
+	"CO": 0.94,
+	"ENG": 0.97,
+	"DC": 0.96,
+	"HELM": 1.00,
+	"TAC": 1.04,
+	"EWO": 1.08,
+}
 
 # Minimum milliseconds between repeated plays of the same sound kind (prevents 12v12 clipping).
 const COOLDOWNS_MS := {
@@ -52,16 +65,20 @@ const COOLDOWNS_MS := {
 	"pod_ignite": 110,
 	"qship_unmask": 160,
 	"comms_chirp": 550,
+	"comms_order": 420,
+	"comms_combat": 460,
+	"comms_warning": 340,
+	"comms_critical": 260,
 }
 
 # Base gain (linear 0..1) per sound kind so capital beams & explosions feel weighty without drowning UI cues.
 const BASE_GAINS := {
 	"missile_launch": 0.48,
 	"cm_launch": 0.34,
-	"cm_intercept": 0.42,
-	"pd_chatter": 0.64,
-	"ecm_hum": 0.34,
-	"ew_burst": 0.56,
+	"cm_intercept": 0.48,
+	"pd_chatter": 0.68,
+	"ecm_hum": 0.38,
+	"ew_burst": 0.62,
 	"beam_laser": 0.52,
 	"beam_graser": 0.72,
 	"sidewall_hit": 0.42,
@@ -74,12 +91,18 @@ const BASE_GAINS := {
 	"pod_ignite": 0.62,
 	"qship_unmask": 0.70,
 	"comms_chirp": 0.24,
+	"comms_order": 0.28,
+	"comms_combat": 0.34,
+	"comms_warning": 0.48,
+	"comms_critical": 0.64,
 }
 
 # Priority tiers for voice stealing: high (3) explosions/breakups are never cut off by low (1) PD/CM bursts.
 const PRIORITIES := {
 	"ship_explode": 3,
 	"ship_breakup": 3,
+	"comms_critical": 3,
+	"comms_warning": 2,
 	"hull_impact": 2,
 	"beam_graser": 2,
 	"beam_laser": 2,
@@ -88,6 +111,7 @@ const PRIORITIES := {
 	"sensor_ping": 2,
 	"pod_ignite": 2,
 	"qship_unmask": 2,
+	"comms_combat": 1,
 	"sidewall_hit": 1,
 	"cm_intercept": 1,
 	"cm_launch": 1,
@@ -96,6 +120,7 @@ const PRIORITIES := {
 	"ui_commit": 1,
 	"pod_roll": 1,
 	"comms_chirp": 0,
+	"comms_order": 0,
 }
 
 var g
@@ -159,7 +184,7 @@ func stop_all() -> void:
 
 
 # Play a tactical SFX at an optional world position (pass null for global HUD/ping cues).
-func play(kind: String, world_pos = null, intensity: float = 1.0) -> void:
+func play(kind: String, world_pos = null, intensity: float = 1.0, pitch_override: float = 0.0) -> void:
 	if not enabled or master_volume <= 0.005 or players.is_empty():
 		return
 	if g != null and bool(g.replay_mode):
@@ -202,13 +227,17 @@ func play(kind: String, world_pos = null, intensity: float = 1.0) -> void:
 		voice_started_ms[voice_idx] = now_ms
 	player.stream = streams[kind]
 	player.volume_db = linear_to_db(final_gain)
-	var pitch_spread := 0.015 if (kind == "sensor_ping" or kind == "ui_commit" or kind == "qship_unmask" or kind == "comms_chirp") else 0.075
-	player.pitch_scale = rng.randf_range(1.0 - pitch_spread, 1.0 + pitch_spread)
+	var tight_pitch := kind == "sensor_ping" or kind == "ui_commit" or kind == "qship_unmask" or kind == "comms_chirp" or kind == "comms_order" or kind == "comms_combat" or kind == "comms_warning" or kind == "comms_critical"
+	var pitch_spread := 0.015 if tight_pitch else 0.075
+	if pitch_override > 0.0:
+		player.pitch_scale = clampf(pitch_override * rng.randf_range(1.0 - pitch_spread, 1.0 + pitch_spread), 0.75, 1.35)
+	else:
+		player.pitch_scale = rng.randf_range(1.0 - pitch_spread, 1.0 + pitch_spread)
 	player.play()
 
 
 # Voice-ready chatter playback hook: plays a real voice clip from res://audio/voices/ if present,
-# otherwise falls back to a subtle procedural military radio squelch ("comms_chirp").
+# otherwise routes to severity/station-distinct procedural military CIC radio cues.
 func play_chatter(entry: Dictionary) -> void:
 	if not enabled or master_volume <= 0.005 or players.is_empty():
 		return
@@ -218,10 +247,18 @@ func play_chatter(entry: Dictionary) -> void:
 		return
 	var sev := str(entry.get("severity", "order"))
 	var vpath := str(entry.get("voice_path", ""))
-	if vpath.begins_with("res://audio/voices/") and not vpath.contains("..") and ResourceLoader.exists(vpath):
-		var vstream = ResourceLoader.load(vpath)
+	var chosen_vpath := ""
+	if vpath.begins_with("res://audio/voices/") and not vpath.contains(".."):
+		if ResourceLoader.exists(vpath):
+			chosen_vpath = vpath
+		elif vpath.ends_with(".ogg"):
+			var wav_path := vpath.trim_suffix(".ogg") + ".wav"
+			if ResourceLoader.exists(wav_path):
+				chosen_vpath = wav_path
+	if chosen_vpath != "":
+		var vstream = ResourceLoader.load(chosen_vpath)
 		if vstream is AudioStream:
-			var vprio := 2 if (sev == "critical" or sev == "warning") else 1
+			var vprio := 3 if sev == "critical" else (2 if sev == "warning" else 1)
 			var vidx := _pick_voice_index(vprio)
 			if vidx >= 0:
 				var p: AudioStreamPlayer = players[vidx]
@@ -234,8 +271,24 @@ func play_chatter(entry: Dictionary) -> void:
 				p.pitch_scale = 1.0
 				p.play()
 				return
-	var mult := 1.15 if sev == "critical" else (1.0 if sev == "warning" else 0.80)
-	play("comms_chirp", null, mult)
+	var cue_kind := "comms_order"
+	var mult := 0.90
+	match sev:
+		"critical":
+			cue_kind = "comms_critical"
+			mult = 1.15
+		"warning":
+			cue_kind = "comms_warning"
+			mult = 1.05
+		"combat":
+			cue_kind = "comms_combat"
+			mult = 0.95
+		_:
+			cue_kind = "comms_order"
+			mult = 0.90
+	var station := str(entry.get("station", "HELM"))
+	var st_pitch := float(STATION_PITCH.get(station, 1.0))
+	play(cue_kind, null, mult, st_pitch)
 
 
 # Always pick an idle player first; if all players are busy, steal the oldest active player whose
@@ -302,6 +355,10 @@ static func synth_clip(kind: String) -> AudioStreamWAV:
 		"ui_commit": dur = 0.12
 		"qship_unmask": dur = 0.48
 		"comms_chirp": dur = 0.095
+		"comms_order": dur = 0.11
+		"comms_combat": dur = 0.14
+		"comms_warning": dur = 0.24
+		"comms_critical": dur = 0.40
 	var total := maxi(128, int(round(dur * float(MIX_RATE))))
 	var buf := PackedFloat32Array()
 	buf.resize(total)
@@ -507,8 +564,9 @@ static func synth_clip(kind: String) -> AudioStreamWAV:
 				var sv_h1 := (wn * 0.95 + pink * 0.55) - sv1_low - 0.50 * sv1_band
 				sv1_band += sv_f1 * sv_h1
 				var crack_env := minf(1.0, shot_phase / 0.03) * exp(-shot_phase * 5.6)
-				var layer_crack := sv1_band * (0.28 + 0.96 * crack_env) * fire_env
-				val = tanh((layer_sub * 0.96 + layer_bark * 0.88 + layer_crack * 0.76 + motor_tail) * spin_env * 1.38)
+				var bolt_slam := wn * exp(-t * 140.0) * 0.65
+				var layer_crack := sv1_band * (0.28 + 1.08 * crack_env) * fire_env + bolt_slam
+				val = tanh((layer_sub * 0.96 + layer_bark * 0.88 + layer_crack * 0.78 + motor_tail) * spin_env * 1.40)
 
 			"cm_launch":
 				# 0.22s: Snappy pressurized pneumatic tube whoosh (850 -> 2600 -> 600 Hz noise sweep, zero cartoon chirp).
@@ -609,7 +667,7 @@ static func synth_clip(kind: String) -> AudioStreamWAV:
 				val = (sv1_band * 1.15 + buzz * 0.48) * env
 
 			"ew_burst":
-				# 0.58s: Heavy EM pulse thump (110 -> 28 Hz) + ring-modulated broadband jamming wash + discharge crackle.
+				# 0.58s: Heavy EM pulse thump (110 -> 28 Hz) + ring-modulated broadband jamming wash + high-voltage EM arc zap.
 				var env := minf(1.0, t / 0.010) * pow(maxf(0.0, 1.0 - u), 1.40)
 				var emp_f := lerpf(110.0, 28.0, pow(u, 0.45))
 				ph1 += TAU * emp_f * inv_sr
@@ -619,8 +677,14 @@ static func synth_clip(kind: String) -> AudioStreamWAV:
 				sv1_low += sv_f * sv1_band
 				var sv_h := (wn * 0.90 + pink * 0.60) - sv1_low - 0.55 * sv1_band
 				sv1_band += sv_f * sv_h
+				var arc_fc := clampf(TAU * lerpf(3600.0, 1400.0, u) * inv_sr, 0.03, 0.84)
+				sv2_low += arc_fc * sv2_band
+				var sv_h2 := wn - sv2_low - 0.48 * sv2_band
+				sv2_band += arc_fc * sv_h2
+				var arc_gate := 1.0 if absf(sin(TAU * 47.0 * t + sin(TAU * 13.0 * t))) > 0.68 else 0.14
+				var arc_zap := sv2_band * arc_gate * exp(-t * 6.5) * 0.78
 				var ring := 0.55 + 0.45 * sin(TAU * 36.0 * t)
-				val = tanh((thump + sv1_band * 1.35 * ring * env) * 1.45)
+				val = tanh((thump + sv1_band * 1.35 * ring * env + arc_zap) * 1.45)
 
 			"sensor_ping":
 				# 0.55s: Authentic damped naval CIC sonar-style active gravitic ping (780 Hz + metallic harmonic ring).
@@ -679,6 +743,76 @@ static func synth_clip(kind: String) -> AudioStreamWAV:
 				var pip := sin(TAU * 1380.0 * t) * p1_env * 0.34 + sin(TAU * 1840.0 * p2_t) * p2_env * 0.28
 				val = tanh((squelch + pip) * 1.15)
 
+			"comms_order":
+				# 0.11s: Dry headset PTT click + short 2.2 kHz bandpass squelch + two-step ack pip (1080 -> 1340 Hz).
+				var sv_f := clampf(TAU * 2200.0 * inv_sr, 0.05, 0.82)
+				sv1_low += sv_f * sv1_band
+				var sv_h := wn - sv1_low - 0.54 * sv1_band
+				sv1_band += sv_f * sv_h
+				var ptt_click := wn * exp(-t * 145.0) * 0.48
+				var squelch := sv1_band * exp(-t * 42.0) * 0.44
+				var p1_env := minf(1.0, t / 0.002) * exp(-t * 52.0)
+				var p2_t := maxf(0.0, t - 0.038)
+				var p2_env := (1.0 if t >= 0.038 else 0.0) * minf(1.0, p2_t / 0.002) * exp(-p2_t * 58.0)
+				var pip := sin(TAU * 1080.0 * t) * p1_env * 0.38 + sin(TAU * 1340.0 * p2_t) * p2_env * 0.34
+				val = tanh((ptt_click + squelch + pip) * 1.20)
+
+			"comms_combat":
+				# 0.14s: Brisk mic key-up + tighter 2.6 kHz squelch + two-tone CIC combat beep (1460 -> 1880 Hz) + release click.
+				var sv_f := clampf(TAU * 2600.0 * inv_sr, 0.05, 0.84)
+				sv1_low += sv_f * sv1_band
+				var sv_h := wn - sv1_low - 0.50 * sv1_band
+				sv1_band += sv_f * sv_h
+				var key_click := wn * exp(-t * 130.0) * 0.55
+				var rel_t := maxf(0.0, t - 0.118)
+				var rel_click := wn * (1.0 if t >= 0.118 else 0.0) * exp(-rel_t * 160.0) * 0.42
+				var squelch := sv1_band * exp(-t * 32.0) * 0.52
+				var b1_env := minf(1.0, t / 0.002) * exp(-t * 46.0)
+				var b2_t := maxf(0.0, t - 0.044)
+				var b2_env := (1.0 if t >= 0.044 else 0.0) * minf(1.0, b2_t / 0.002) * exp(-b2_t * 44.0)
+				var beep := sin(TAU * 1460.0 * t) * b1_env * 0.42 + sin(TAU * 1880.0 * b2_t) * b2_env * 0.40
+				val = tanh((key_click + rel_click + squelch + beep) * 1.28)
+
+			"comms_warning":
+				# 0.24s: Urgent dual-pulse naval caution cue (980 Hz / 1310 Hz overdriven pulses over bandpass squelch).
+				var sv_f := clampf(TAU * 2150.0 * inv_sr, 0.04, 0.82)
+				sv1_low += sv_f * sv1_band
+				var sv_h := (wn * 0.85 + pink * 0.35) - sv1_low - 0.52 * sv1_band
+				sv1_band += sv_f * sv_h
+				var static_env := minf(1.0, t / 0.004) * pow(maxf(0.0, 1.0 - u), 1.35)
+				var sq := sv1_band * static_env * 0.45
+				var p1 := 1.0 if (t >= 0.004 and t < 0.088) else 0.0
+				var p2 := 1.0 if (t >= 0.110 and t < 0.205) else 0.0
+				var e1 := p1 * minf(1.0, (t - 0.004) / 0.004) * minf(1.0, (0.088 - t) / 0.014)
+				var e2 := p2 * minf(1.0, (t - 0.110) / 0.004) * minf(1.0, (0.205 - t) / 0.016)
+				var tone := tanh((sin(TAU * 980.0 * t) * 0.65 + sin(TAU * 1310.0 * t) * 0.55) * 1.8) * (e1 + e2) * 0.68
+				var ptt := wn * exp(-t * 110.0) * 0.45
+				val = tanh((sq + tone + ptt) * 1.30)
+
+			"comms_critical":
+				# 0.40s: CIC red-alert klaxon double-blast (descending 740 -> 520 Hz saturated horn + radio carrier & PTT tail).
+				var sv_f := clampf(TAU * 1950.0 * inv_sr, 0.04, 0.80)
+				sv1_low += sv_f * sv1_band
+				var sv_h := (wn * 0.80 + pink * 0.45) - sv1_low - 0.54 * sv1_band
+				sv1_band += sv_f * sv_h
+				var carrier := sv1_band * minf(1.0, t / 0.006) * pow(maxf(0.0, 1.0 - u), 0.90) * 0.42
+				var b1_on := t >= 0.005 and t < 0.165
+				var b2_on := t >= 0.190 and t < 0.365
+				var h_env := 0.0
+				var hu := 0.0
+				if b1_on:
+					hu = (t - 0.005) / 0.160
+					h_env = minf(1.0, (t - 0.005) / 0.008) * minf(1.0, (0.165 - t) / 0.018)
+				elif b2_on:
+					hu = (t - 0.190) / 0.175
+					h_env = minf(1.0, (t - 0.190) / 0.008) * minf(1.0, (0.365 - t) / 0.022)
+				var kf := lerpf(740.0, 520.0, hu)
+				ph1 += TAU * kf * inv_sr
+				var horn := tanh((sin(ph1) * 0.72 + sin(ph1 * 2.0) * 0.38 + sin(ph1 * 3.0) * 0.18) * 2.4) * h_env * 0.82
+				var tail_t := maxf(0.0, t - 0.368)
+				var ptt_tail := wn * (1.0 if t >= 0.368 else 0.0) * exp(-tail_t * 140.0) * 0.48
+				val = tanh((carrier + horn + ptt_tail) * 1.32)
+
 		buf[i] = val
 
 	# Subtle early-reflection comb delay for acoustic weight on capital weapons, hull impacts, explosions & bulkheads.
@@ -693,6 +827,10 @@ static func synth_clip(kind: String) -> AudioStreamWAV:
 			_apply_early_reflections(buf, 16.0, 0.22, 31.0, 0.13)
 		"sensor_ping":
 			_apply_early_reflections(buf, 42.0, 0.18, 86.0, 0.09)
+		"ew_burst":
+			_apply_early_reflections(buf, 20.0, 0.20, 41.0, 0.12)
+		"comms_critical":
+			_apply_early_reflections(buf, 14.0, 0.18, 29.0, 0.10)
 
 	# Peak-normalize cleanly to 0.84 so every clip hits hard without digital clipping.
 	var peak := 0.001

@@ -213,7 +213,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "176"
+const BUILD_LABEL := "177"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -2863,9 +2863,20 @@ func _on_thrust_changed(v: float) -> void:
 	var cap := _group_slowest()
 	for ship in _move_group():
 		# Everyone in the group gets the same target speed. It never exceeds the slowest ship's maximum.
-		ship["plan_thrust"] = (v / 100.0) * cap / maxf(0.001, float(ship["max_speed"]))
+		var new_t: float = (v / 100.0) * cap / maxf(0.001, float(ship["max_speed"]))
+		ship["plan_thrust"] = new_t
+		if new_t > 0.01:
+			ship["pre_coast_thrust"] = new_t
 		# Touching the throttle ends a coast started by Broadside.
 		ship["coast"] = false
+		var sid := str(ship.get("id", ""))
+		if sid.begins_with("formation-"):
+			var form: Dictionary = formations.get(int(sid.trim_prefix("formation-")), {})
+			for fm in _formation_members(form, ship_index):
+				if bool(fm.get("alive", false)) and _disabled_reason(fm) == "":
+					fm["coast"] = false
+	_update_status()
+	queue_redraw()
 
 
 # Ships that share the throttle/heading wheel: each complete Control Group's anchor, or each selected ship.
@@ -2921,6 +2932,9 @@ func _throttle_readout() -> String:
 	elif not StealthType.drive_on(active, game_time):
 		quiet_note = "  WAKING: DRIVE IN %d s" % int(ceil(float(StealthType.next_step(active, game_time).get("left", 0.0))))
 	if bool(active.get("coast", false)):
+		var dis := "" if str(active.get("id", "")).begins_with("formation-") else _disabled_reason(active)
+		if dis != "":
+			return "COAST (%s)  %.1f hex/s" % [dis, Vector2(active["vel"]).length()]
 		return "COAST  %.1f hex/s%s" % [Vector2(active["vel"]).length(), quiet_note]
 	return "%d%%  %.1f hex/s%s%s" % [int(round(thrust_slider.value)), speed, group_note, quiet_note]
 
@@ -4175,6 +4189,8 @@ func _on_broadside() -> void:
 		ship["plan_facing"] = float(pick["heading"])
 		# Cut the drive and coast: the ship keeps its current velocity while it turns, so ships
 		# flying together stay together. Moving the throttle again ends the coast.
+		if float(ship.get("plan_thrust", 0.0)) > 0.01:
+			ship["pre_coast_thrust"] = float(ship["plan_thrust"])
 		ship["coast"] = true
 		_log("%s heading planned: %d deg, bringing %d of %d tubes to bear on %s. Drive off: coasting at %.1f hexes/s." % [
 			ship["name"], int(round(rad_to_deg(wrapf(float(pick["heading"]), -PI, PI)))), int(pick["count"]), int(pick["total"]), _shown_name(bs_aim),
@@ -4261,8 +4277,11 @@ func _on_queue_maneuver() -> void:
 				item["heading"] = float(helm["facing"])
 			"thrust":
 				# Stored in hex/s, so it means the same whether a ship or a formation carries it out.
-				item["speed"] = float(helm["plan_thrust"]) * float(helm["max_speed"])
-				item["thrust"] = float(helm["plan_thrust"])
+				var resume_t := float(helm["plan_thrust"])
+				if resume_t <= 0.01:
+					resume_t = maxf(float(helm.get("pre_coast_thrust", 0.0)), 0.75)
+				item["speed"] = resume_t * float(helm["max_speed"])
+				item["thrust"] = resume_t
 		item["order_id"] = next_order_id
 		next_order_id += 1
 		queue.append(item)
@@ -4328,12 +4347,26 @@ func _apply_maneuver(ship: Dictionary, q: Dictionary, live: bool) -> void:
 				var bs_target: Dictionary = q["_preview_target"] if not live and q.has("_preview_target") else _target_of(bridge_ship)
 				if not bs_target.is_empty():
 					helm["plan_facing"] = float(_best_broadside_heading(bridge_ship, bs_target)["heading"])
+				if float(helm.get("plan_thrust", 0.0)) > 0.01:
+					helm["pre_coast_thrust"] = float(helm["plan_thrust"])
 				helm["coast"] = true
 			"coast":
+				if float(helm.get("plan_thrust", 0.0)) > 0.01:
+					helm["pre_coast_thrust"] = float(helm["plan_thrust"])
 				helm["coast"] = true
 			"thrust":
 				helm["coast"] = false
-				helm["plan_thrust"] = clampf(float(q.get("speed", float(q.get("thrust", 0.0)) * float(ship["max_speed"]))) / maxf(0.001, float(helm["max_speed"])), 0.0, 1.0)
+				var t_anchor := clampf(float(q.get("speed", float(q.get("thrust", 0.0)) * float(ship["max_speed"]))) / maxf(0.001, float(helm["max_speed"])), 0.0, 1.0)
+				if t_anchor <= 0.01:
+					t_anchor = maxf(float(helm.get("pre_coast_thrust", 0.0)), 0.75)
+				helm["plan_thrust"] = t_anchor
+				helm["pre_coast_thrust"] = t_anchor
+				if live:
+					var h_fid := int(ship.get("formation_id", 0))
+					if formations.has(h_fid):
+						for fm in _formation_members(formations[h_fid], ship_index):
+							if bool(fm.get("alive", false)) and _disabled_reason(fm) == "":
+								fm["coast"] = false
 		if live:
 			var form_what := _maneuver_name(kind)
 			if kind in ["turn", "turn_back", "broadside"]:
@@ -4350,15 +4383,24 @@ func _apply_maneuver(ship: Dictionary, q: Dictionary, live: bool) -> void:
 				if not live and q.has("_preview_target"):
 					bs_target = q["_preview_target"]
 				ship["plan_facing"] = float(_best_broadside_heading(ship, bs_target)["heading"])
+			if float(ship.get("plan_thrust", 0.0)) > 0.01:
+				ship["pre_coast_thrust"] = float(ship["plan_thrust"])
 			ship["coast"] = true
 		"coast":
+			if float(ship.get("plan_thrust", 0.0)) > 0.01:
+				ship["pre_coast_thrust"] = float(ship["plan_thrust"])
 			ship["coast"] = true
 		"thrust":
 			ship["coast"] = false
+			var t_single := 0.0
 			if q.has("speed"):
-				ship["plan_thrust"] = clampf(float(q["speed"]) / maxf(0.001, float(ship["max_speed"])), 0.0, 1.0)
+				t_single = clampf(float(q["speed"]) / maxf(0.001, float(ship["max_speed"])), 0.0, 1.0)
 			else:
-				ship["plan_thrust"] = float(q.get("thrust", ship["plan_thrust"]))
+				t_single = float(q.get("thrust", ship["plan_thrust"]))
+			if t_single <= 0.01:
+				t_single = maxf(float(ship.get("pre_coast_thrust", 0.0)), 0.75)
+			ship["plan_thrust"] = t_single
+			ship["pre_coast_thrust"] = t_single
 		"wedge_port", "wedge_starboard", "wedge_level":
 			if live:
 				var wedge_side := ""
@@ -6365,7 +6407,8 @@ func _update_contacts(dt: float) -> void:
 			w_pos[wi] = Vector2(obs["pos"])
 			var obs_tech_sen := float((obs.get("strategic_tech", {}) as Dictionary).get("sensor_mult", 1.0))
 			var adm_sen := maxf(1.0, float(strategic_bridge_ops._active_admiral_for(obs).get("sensor_mult", 1.0)))
-			w_mult[wi] = obs_tech_sen * adm_sen
+			var ew_sen := MissileTypesType.EW_FOUL_SENSOR_MULT if _sensors_fouled(obs) else 1.0
+			w_mult[wi] = obs_tech_sen * adm_sen * ew_sen
 			w_id[wi] = str(obs["id"])
 		for target in (hostiles if side == "friendly" else friendlies):
 			var seen := false
@@ -7704,7 +7747,10 @@ func _command_checks() -> void:
 				s["plan_facing"] = float(s["facing"])
 		if not bool(s.get("coast", false)) and float(s["plan_thrust"]) > 0.0:
 			if not _command_ok(s, "apply thrust"):
+				if float(s.get("plan_thrust", 0.0)) > 0.01:
+					s["pre_coast_thrust"] = float(s["plan_thrust"])
 				s["coast"] = true
+				_log("[color=orange]%s failed bridge crew check to apply thrust — coasting this cycle (move throttle next cycle to resume).[/color]" % _shown_name(s))
 
 
 # Victory points for one ship (D2.223-224): full cost if destroyed; if it struck its colors, the
@@ -8862,6 +8908,8 @@ func _launch_mql(shooter: Dictionary, r: int) -> int:
 	if adm_mql < 0:
 		mql += adm_mql
 	mql += QShipOpsType.alpha_mql_bonus(shooter)
+	if _sensors_fouled(shooter):
+		mql += MissileTypesType.EW_FOUL_MQL_PENALTY
 	return maxi(1, mql)
 
 
@@ -9626,7 +9674,10 @@ func _estimate(shooter: Dictionary, target: Dictionary, n: int) -> Dictionary:
 	var from_point := Vector2(shooter["pos"])
 	var on_wedge := DamageResolverType.is_wedge_hit(target, from_point)
 	var left := n
+	var tgt_fouled := _sensors_fouled(target)
 	var ecm_str := DefenseResolverType.ecm_strength(target, _grade(target, "EWO"), _alert_mod(target))
+	if tgt_fouled:
+		ecm_str = maxi(0, ecm_str + MissileTypesType.EW_FOUL_ECM_PENALTY)
 	left -= DefenseResolverType.ecm_kills(ecm_rows, left, mql + 3 + (12 if on_wedge else ecm_str))
 	if not on_wedge:
 		left -= DefenseResolverType.active_kills(active_rows, left, _cm_probable(target, float(AI_CM_SHARE)), mql + 3)
@@ -9634,6 +9685,8 @@ func _estimate(shooter: Dictionary, target: Dictionary, n: int) -> Dictionary:
 	var est_pd_power := DefenseResolverType.mount_pd_power(target, est_pd_mount, _grade(target, "ATO"))
 	if est_pd_power > 0.0:
 		est_pd_power += maxf(0.0, float(strategic_bridge_ops._active_admiral_for(target).get("pd_bonus", 0.0)))
+		if tgt_fouled:
+			est_pd_power = maxf(0.1, est_pd_power * MissileTypesType.EW_FOUL_PD_MULT)
 	var pd_kills := DefenseResolverType.active_kills(active_rows, left, est_pd_power, mql + 3 + _alert_mod(target))
 	left -= floori(float(pd_kills) / 2.0) if on_wedge else pd_kills
 	left = maxi(0, left)
@@ -9658,6 +9711,8 @@ func _detonate_ew_salvo(m: Dictionary) -> void:
 		if Vector2(e["pos"]).distance_to(burst_pos) <= MissileTypesType.EW_FOUL_RADIUS:
 			e["sensors_fouled_until"] = maxf(float(e.get("sensors_fouled_until", -1.0)), game_time + MissileTypesType.EW_FOUL_DURATION)
 			fouled_names.append(_shown_name(e))
+			if shooter_hostile:
+				_chatter_emit("sensors_fouled", e, {"detail": "EW jammer burst"})
 	var disrupted_cms := 0
 	for cm in cms:
 		if not bool(cm.get("alive", false)):
@@ -10159,7 +10214,8 @@ func _draw_muzzle_flash(at: Vector2, age: float, half_len: float) -> void:
 
 func _fire_ecm(ship: Dictionary, missiles_n: int, mql: int, from_point = null) -> Dictionary:
 	var tech_ecm := int((ship.get("strategic_tech", {}) as Dictionary).get("ecm_mod", 0))
-	var result := DefenseResolverType.resolve_ecm(ship, missiles_n, mql, game_time, ecm_rows, damage_rng, from_point, _grade(ship, "EWO"), _alert_mod(ship), ECM_COOLDOWN, DECOY_MIN_SALVO, OfficerTraitsType.ewo_ecm_mod(ship) + tech_ecm)
+	var ew_foul_ecm := MissileTypesType.EW_FOUL_ECM_PENALTY if _sensors_fouled(ship) else 0
+	var result := DefenseResolverType.resolve_ecm(ship, missiles_n, mql, game_time, ecm_rows, damage_rng, from_point, _grade(ship, "EWO"), _alert_mod(ship), ECM_COOLDOWN, DECOY_MIN_SALVO, OfficerTraitsType.ewo_ecm_mod(ship) + tech_ecm + ew_foul_ecm)
 	if float(result["busy_remaining"]) > 0.0:
 		_log("%s ECM is processing another salvo; %.1f s until ready." % [_shown_name(ship), float(result["busy_remaining"])])
 		return {"kills": 0, "strength": 0, "fired": false}
@@ -10167,6 +10223,8 @@ func _fire_ecm(ship: Dictionary, missiles_n: int, mql: int, from_point = null) -
 		return {"kills": 0, "strength": 0, "fired": false}
 	var strength := int(result["strength"])
 	var kills := int(result["kills"])
+	if tactical_audio != null and (not _is_hostile(ship) or _detected_ship(ship)):
+		tactical_audio.play("ecm_hum", Vector2(ship["pos"]), clampf(0.75 + float(kills) * 0.05, 0.75, 1.15))
 	var decoy_note := ""
 	var decoy_mount := ""
 	if int(result["decoy_shift"]) > 0:
@@ -10180,8 +10238,9 @@ func _fire_ecm(ship: Dictionary, missiles_n: int, mql: int, from_point = null) -
 	_record_event("ecm_fire", {"ship_id": str(ship["id"]), "strength": strength, "kills": kills})
 	var sat_n := int(result.get("saturated", 0))
 	var sat_note := " (-%d sat)" % sat_n if sat_n > 0 else ""
+	var foul_note := " [EW fouled %d]" % ew_foul_ecm if (ew_foul_ecm < 0 and str(result["side"]) != "wedge") else ""
 	_log("%s ECM engages at %s; %d missiles defeated.%s" % [
-		_shown_name(ship), "the wedge (+12)" if str(result["side"]) == "wedge" else "strength %d%s" % [strength, sat_note], kills, decoy_note])
+		_shown_name(ship), "the wedge (+12)" if str(result["side"]) == "wedge" else "strength %d%s%s" % [strength, sat_note, foul_note], kills, decoy_note])
 	return {"kills": kills, "strength": strength, "fired": true}
 
 
@@ -10190,7 +10249,14 @@ func _fire_point_defense(ship: Dictionary, missiles_n: int, mql: int, on_wedge: 
 		return {"kills": 0, "boxes": 0, "power": 0.0, "mount": "", "fraction": 0.0}
 	var tech_pd := float((ship.get("strategic_tech", {}) as Dictionary).get("pd_mod", 0.0))
 	var adm_pd := maxf(0.0, float(strategic_bridge_ops._active_admiral_for(ship).get("pd_bonus", 0.0)))
-	var result := DefenseResolverType.resolve_point_defense(ship, missiles_n, mql, game_time, active_rows, damage_rng, on_wedge, PD_COOLDOWN, _grade(ship, "ATO"), _alert_mod(ship), from_point, power_fraction, OfficerTraitsType.ato_pd_mod(ship) + tech_pd + adm_pd)
+	var extra_pd := OfficerTraitsType.ato_pd_mod(ship) + tech_pd + adm_pd
+	var ew_fouled := _sensors_fouled(ship)
+	if ew_fouled:
+		var pd_m_prev := DefenseResolverType.pd_mount_for(ship, from_point, on_wedge)
+		var base_pd_p := DefenseResolverType.mount_pd_power(ship, pd_m_prev, _grade(ship, "ATO"))
+		if base_pd_p > 0.0:
+			extra_pd -= maxf(0.0, base_pd_p + extra_pd) * (1.0 - MissileTypesType.EW_FOUL_PD_MULT)
+	var result := DefenseResolverType.resolve_point_defense(ship, missiles_n, mql, game_time, active_rows, damage_rng, on_wedge, PD_COOLDOWN, _grade(ship, "ATO"), _alert_mod(ship), from_point, power_fraction, extra_pd)
 	var boxes := int(result["boxes"])
 	var mount := str(result.get("mount", ""))
 	if boxes <= 0:
@@ -10201,13 +10267,16 @@ func _fire_point_defense(ship: Dictionary, missiles_n: int, mql: int, on_wedge: 
 	var kills := int(result["kills"])
 	var power := float(result["power"])
 	var frac := float(result.get("fraction", 1.0))
+	if tactical_audio != null and (not _is_hostile(ship) or _detected_ship(ship)):
+		tactical_audio.play("pd_chatter", Vector2(ship["pos"]), clampf(0.78 + float(boxes) * 0.08, 0.78, 1.30))
 	pd_effects.append({"ship": ship, "age": 0.0, "duration": 0.55, "shots": boxes})
 	light_show_ops._fx_pd_show(ship, boxes, kills, from_point)
 	_record_event("point_defense_fire", {"ship_id": str(ship["id"]), "boxes": boxes, "power": power, "kills": kills, "mount": mount, "share": roundi(frac * 100.0)})
 	if not silent_if_busy:
 		var share_note := " (%d%% array)" % roundi(frac * 100.0) if frac < 0.99 else ""
-		_log("%s %s point defense fires%s (power %.2f); %d missiles destroyed. Cooldown %.1f s." % [
-			_shown_name(ship), mount.replace("_", " "), share_note, power, kills, PD_COOLDOWN])
+		var foul_pd := " [EW fouled -30%]" if ew_fouled else ""
+		_log("%s %s point defense fires%s (power %.2f%s); %d missiles destroyed. Cooldown %.1f s." % [
+			_shown_name(ship), mount.replace("_", " "), share_note, power, foul_pd, kills, PD_COOLDOWN])
 	return {"kills": kills, "boxes": boxes, "power": power, "mount": mount, "fraction": frac}
 
 
@@ -11733,6 +11802,16 @@ func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font, lag_s: float
 	if map_overlay.show_stamina_bar(_stamina(s), selected_ship == ship_key):
 		_draw_stamina(s, sc)
 	_draw_silence(s, sc, font)
+	if _sensors_fouled(s):
+		var jam_left := int(ceil(float(s["sensors_fouled_until"]) - game_time))
+		var jam_r := ring + 5.5
+		var jam_rot := float(Time.get_ticks_msec()) * 0.0025
+		var jam_col := Color(0.84, 0.45, 1.0, 0.85)
+		for ji in range(6):
+			var ja0 := jam_rot + float(ji) * (TAU / 6.0)
+			draw_arc(sc, jam_r, ja0, ja0 + 0.55, 8, jam_col, 1.8)
+		var jam_y := 46.0 if (not _is_hostile(s) and (StealthType.active(s) or SilentRunningType.mode(s) != "loud")) else 32.0
+		draw_string(font, sc + Vector2(12, jam_y), "EW JAM %ds" % maxi(1, jam_left), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.88, 0.56, 1.0, 0.95))
 
 
 # Build 125: Battle Map De-Clutter preset cycling, Settings sync, and Clear View (H) panel toggle.

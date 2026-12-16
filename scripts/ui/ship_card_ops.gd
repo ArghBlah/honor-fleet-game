@@ -801,7 +801,7 @@ func _update_status() -> void:
 	g.cm_btn.text = "Launch CM" if st != "plan" else "Queue CM"
 	g.cm_btn.disabled = rep_mode
 	g.resume_btn.disabled = st != "pause" or rep_mode
-	g.thrust_slider.editable = not rep_mode
+	g.thrust_slider.editable = (not rep_mode) and (st == "plan")
 	g.launch_spin.editable = not rep_mode
 	g.time_slider.editable = not rep_mode
 	g.probe_check.disabled = rep_mode

@@ -39,6 +39,7 @@ const EVENT_SPECS := {
 	"damage_heavy": {"station": "DC", "severity": "warning", "ship_cd": 4.5, "global_cd": 1.5, "bypass": false},
 	"system_crippled": {"station": "ENG", "severity": "warning", "ship_cd": 3.5, "global_cd": 1.2, "bypass": false},
 	"ammo_low": {"station": "TAC", "severity": "warning", "ship_cd": 12.0, "global_cd": 2.5, "bypass": false},
+	"sensors_fouled": {"station": "EWO", "severity": "warning", "ship_cd": 6.0, "global_cd": 2.5, "bypass": false},
 	"strike_colors": {"station": "CO", "severity": "critical", "ship_cd": 0.0, "global_cd": 0.0, "bypass": true},
 	"abandon_ship": {"station": "CO", "severity": "critical", "ship_cd": 0.0, "global_cd": 0.0, "bypass": true},
 	"enemy_destroyed": {"station": "TAC", "severity": "combat", "ship_cd": 2.5, "global_cd": 1.2, "bypass": false},
@@ -396,6 +397,19 @@ static func _compose_line(event_id: String, personality: String, ctx: Dictionary
 				"variant": 1,
 				"short": "LOW AMMO (%d MSL)" % count,
 				"full": "Magazines running dry — only %d missiles remaining." % count,
+			}
+
+		"sensors_fouled":
+			if v == 1:
+				return {
+					"variant": 1,
+					"short": "SENSORS FOULED! EW JAM",
+					"full": "Enemy EW burst! Sensors jammed — CMs, point defense, and fire control degraded!",
+				}
+			return {
+				"variant": 2,
+				"short": "EW INTERFERENCE!",
+				"full": "Heavy EM jamming across our grav arrays! Fighting through sensor static!",
 			}
 
 		"strike_colors":

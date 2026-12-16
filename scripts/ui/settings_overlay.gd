@@ -334,10 +334,12 @@ func _build_ui() -> void:
 	aud_lbl.add_theme_color_override("font_color", Color(0.76, 0.84, 0.92))
 	aud_row.add_child(aud_lbl)
 	var audition_specs: Array = [
-		{"kind": "beam_graser", "label": "Graser Beam"},
-		{"kind": "missile_launch", "label": "Missile Whoosh"},
+		{"kind": "beam_graser", "label": "Graser"},
+		{"kind": "missile_launch", "label": "Missile"},
 		{"kind": "pd_chatter", "label": "PD Gatling"},
-		{"kind": "ship_explode", "label": "Core Explosion"},
+		{"kind": "ew_burst", "label": "EW Burst"},
+		{"kind": "comms_warning", "label": "Radio Alert"},
+		{"kind": "ship_explode", "label": "Core Blast"},
 	]
 	for spec_item in audition_specs:
 		var spec_d: Dictionary = spec_item
@@ -362,8 +364,8 @@ func _build_ui() -> void:
 	)
 	chat_row.add_child(chatter_callouts_check)
 	chatter_sfx_check = CheckBox.new()
-	chatter_sfx_check.text = "Bridge Radio Chirp / Voice"
-	chatter_sfx_check.tooltip_text = "Play a subtle tactical radio squelch (or voice clips when installed) for bridge chatter."
+	chatter_sfx_check.text = "Bridge Radio Cues / Voice"
+	chatter_sfx_check.tooltip_text = "Play severity & station-distinct CIC radio cues and alerts (or voice clips when installed in res://audio/voices/)."
 	chatter_sfx_check.toggled.connect(func(on: bool) -> void:
 		if updating_ui:
 			return
