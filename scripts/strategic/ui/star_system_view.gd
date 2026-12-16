@@ -13,6 +13,7 @@ const SensorNetSystemType = preload("res://scripts/strategic/sensor_net_system.g
 const FogOfWarType = preload("res://scripts/strategic/fog_of_war.gd")
 
 signal exit_to_galaxy()
+signal exit_to_galaxy_seamless()
 signal jump_to_system(target_sys_id: String)
 signal fleet_selected(fleet_id: String)
 signal system_body_selected(sys_id: String, body_info: Dictionary)
@@ -21,7 +22,7 @@ signal poi_context_menu_requested(screen_pos: Vector2, poi_info: Dictionary)
 signal empty_clicked()
 signal sensor_net_changed(msg: String)
 
-const ZOOM_MIN := 0.58
+const ZOOM_MIN := 0.42
 const ZOOM_MAX := 2.40
 
 var state: StrategicStateType = null
@@ -54,6 +55,11 @@ var clock_paused: bool = true
 var clock_speed: float = 1.0
 var anim_time: float = 0.0
 var _zoom_out_notches: int = 0
+var _zoom_anchor_screen: Vector2 = Vector2.ZERO
+var _zoom_anchor_world: Vector2 = Vector2.ZERO
+var _zoom_anchor_active: bool = false
+var _entry_fade: float = 1.0
+var _exiting_to_galaxy: bool = false
 var _stars_bg: Array = []
 
 var breadcrumb_panel: MilspecPanelType = null
@@ -230,6 +236,7 @@ func _build_overlay_bars() -> void:
 	btn_center.custom_minimum_size = Vector2(68.0, 26.0)
 	btn_center.tooltip_text = "Reset system camera"
 	btn_center.pressed.connect(func() -> void:
+		_zoom_anchor_active = false
 		cam_center = Vector2.ZERO
 		target_cam_zoom = _fit_zoom()
 		_zoom_out_notches = 0
@@ -444,6 +451,18 @@ func layout_bars(top_offset: float) -> void:
 		fouling_panel.offset_top = top_offset
 
 
+func _apply_chrome_alpha(a: float) -> void:
+	var cl_a: float = clampf(a, 0.0, 1.0)
+	if breadcrumb_panel != null:
+		breadcrumb_panel.modulate.a = cl_a
+	if toggles_panel != null:
+		toggles_panel.modulate.a = cl_a
+	if sensor_panel != null:
+		sensor_panel.modulate.a = cl_a
+	if fouling_panel != null:
+		fouling_panel.modulate.a = cl_a
+
+
 func _fit_zoom() -> float:
 	var vp := size if size.x > 64.0 and size.y > 64.0 else Vector2(1280.0, 720.0)
 	var hl_r := float(orrery.get("hyper_limit_radius", SystemOrreryDataType.HYPER_LIMIT_RADIUS))
@@ -451,7 +470,7 @@ func _fit_zoom() -> float:
 	return clampf(avail / maxf(240.0, hl_r + 54.0), 0.72, 1.35)
 
 
-func open_system(st: StrategicStateType, sys_id: String, p_selected_fleet_id: String = "") -> void:
+func open_system(st: StrategicStateType, sys_id: String, p_selected_fleet_id: String = "", seamless: bool = false) -> void:
 	state = st
 	active_sys_id = sys_id
 	selected_fleet_id = p_selected_fleet_id
@@ -462,10 +481,20 @@ func open_system(st: StrategicStateType, sys_id: String, p_selected_fleet_id: St
 	hover_planet_id = ""
 	hover_wormhole = false
 	_zoom_out_notches = 0
+	_zoom_anchor_active = false
+	_exiting_to_galaxy = false
 	orrery = SystemOrreryDataType.build_system_orrery(state, sys_id)
 	cam_center = Vector2.ZERO
-	cam_zoom = _fit_zoom()
-	target_cam_zoom = cam_zoom
+	var fit_z: float = _fit_zoom()
+	if seamless:
+		_entry_fade = 0.0
+		cam_zoom = fit_z * 0.92
+		target_cam_zoom = fit_z
+	else:
+		_entry_fade = 1.0
+		cam_zoom = fit_z
+		target_cam_zoom = fit_z
+	_apply_chrome_alpha(_entry_fade)
 	refresh_from_state()
 	visible = true
 	queue_redraw()
@@ -582,6 +611,10 @@ func close_system() -> void:
 	_hover_sat_idx = -1
 	_queued_repo_positions.clear()
 	_zoom_out_notches = 0
+	_zoom_anchor_active = false
+	_exiting_to_galaxy = false
+	_entry_fade = 1.0
+	_apply_chrome_alpha(1.0)
 
 
 func refresh_from_state() -> void:
@@ -734,11 +767,26 @@ func _process(delta: float) -> void:
 		if Input.is_key_pressed(KEY_DOWN) or Input.is_key_pressed(KEY_S):
 			pan_v.y += 1.0
 		if pan_v != Vector2.ZERO:
+			_zoom_anchor_active = false
 			cam_center += pan_v.normalized() * (ORRERY_PAN_PX_PER_S * delta / maxf(0.25, cam_zoom))
+	if _entry_fade < 1.0:
+		_entry_fade = minf(1.0, _entry_fade + delta * 5.2)
 	if absf(cam_zoom - target_cam_zoom) > 0.0008:
-		cam_zoom = lerpf(cam_zoom, target_cam_zoom, 1.0 - exp(-12.0 * delta))
+		cam_zoom = lerpf(cam_zoom, target_cam_zoom, 1.0 - exp(-14.0 * delta))
 		if absf(cam_zoom - target_cam_zoom) <= 0.0008:
 			cam_zoom = target_cam_zoom
+			_zoom_anchor_active = false
+		if _zoom_anchor_active:
+			cam_center = _zoom_anchor_world - (_zoom_anchor_screen - size * 0.5) / maxf(0.05, cam_zoom)
+	var fit_z_p: float = _fit_zoom()
+	var exit_z_p: float = fit_z_p * 0.58
+	var fade_start_z_p: float = fit_z_p * 0.80
+	var out_alpha_p: float = clampf((cam_zoom - exit_z_p) / maxf(0.05, fade_start_z_p - exit_z_p), 0.0, 1.0)
+	_apply_chrome_alpha(_entry_fade * out_alpha_p)
+	if not _exiting_to_galaxy and cam_zoom <= exit_z_p and target_cam_zoom <= exit_z_p + 0.02:
+		_exiting_to_galaxy = true
+		emit_signal("exit_to_galaxy_seamless")
+		return
 	live_entities = SystemOrreryDataType.collect_live_entities(state, active_sys_id, orrery, anim_time)
 	_refresh_sensor_hud()
 	queue_redraw()
@@ -825,28 +873,30 @@ func _gui_input(event: InputEvent) -> void:
 		return
 	if event is InputEventMagnifyGesture:
 		var mg := event as InputEventMagnifyGesture
+		var mpos_mg: Vector2 = get_local_mouse_position()
+		_zoom_anchor_screen = mpos_mg
+		_zoom_anchor_world = _screen_to_world(mpos_mg)
+		_zoom_anchor_active = true
 		target_cam_zoom = clampf(target_cam_zoom * mg.factor, ZOOM_MIN, ZOOM_MAX)
-		if mg.factor < 1.0 and target_cam_zoom <= ZOOM_MIN + 0.02:
-			emit_signal("exit_to_galaxy")
 		queue_redraw()
 		accept_event()
 	elif event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
 		if mb.button_index == MOUSE_BUTTON_WHEEL_UP and mb.pressed:
 			_zoom_out_notches = 0
+			_zoom_anchor_screen = mb.position
+			_zoom_anchor_world = _screen_to_world(mb.position)
+			_zoom_anchor_active = true
 			var z_step := pow(1.10, maxf(0.25, mb.factor))
 			target_cam_zoom = clampf(target_cam_zoom * z_step, ZOOM_MIN, ZOOM_MAX)
 			queue_redraw()
 			accept_event()
 		elif mb.button_index == MOUSE_BUTTON_WHEEL_DOWN and mb.pressed:
-			if target_cam_zoom <= ZOOM_MIN + 0.04:
-				_zoom_out_notches += 1
-				if _zoom_out_notches >= 2:
-					_zoom_out_notches = 0
-					emit_signal("exit_to_galaxy")
-			else:
-				var z_step_d := pow(1.10, maxf(0.25, mb.factor))
-				target_cam_zoom = clampf(target_cam_zoom / z_step_d, ZOOM_MIN, ZOOM_MAX)
+			_zoom_anchor_screen = mb.position
+			_zoom_anchor_world = _screen_to_world(mb.position)
+			_zoom_anchor_active = true
+			var z_step_d := pow(1.10, maxf(0.25, mb.factor))
+			target_cam_zoom = clampf(target_cam_zoom / z_step_d, ZOOM_MIN, ZOOM_MAX)
 			queue_redraw()
 			accept_event()
 		elif mb.pressed and ((mb.button_index == MOUSE_BUTTON_RIGHT and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)) or (mb.button_index == MOUSE_BUTTON_LEFT and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT))):
@@ -999,11 +1049,13 @@ func _gui_input(event: InputEvent) -> void:
 			_both_cam_pan = true
 			_rmb_down = false
 			dragging = false
+			_zoom_anchor_active = false
 			cam_center -= mm.relative / maxf(0.05, cam_zoom)
 			queue_redraw()
 			accept_event()
 			return
 		if dragging:
+			_zoom_anchor_active = false
 			cam_center -= mm.relative / maxf(0.05, cam_zoom)
 			queue_redraw()
 			accept_event()
@@ -1451,3 +1503,156 @@ func _draw() -> void:
 		elif ord_kind != "" and ord_kind != "hold":
 			f_lbl += " [%s]" % ord_kind.to_upper()
 		draw_string(font_bold, fp + Vector2(12.0, 4.0), f_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 11 if is_sel else 10, txt_main if is_sel else fcol)
+
+
+# Build 176: Seamless miniature Orrery preview drawn directly on the Galaxy canvas as the player zooms in.
+static func draw_orrery_preview(canvas: Control, orr: Dictionary, live: Dictionary, center_scr: Vector2, px_scale: float, alpha: float, t_anim: float) -> void:
+	if canvas == null or orr.is_empty() or alpha <= 0.01 or px_scale <= 0.005:
+		return
+	var font_reg: Font = CicThemeType.regular_font()
+	var font_bold: Font = CicThemeType.bold_font()
+	var bg_col: Color = CicThemeType.token("bg_space")
+	var grid_col: Color = CicThemeType.token("grid_line")
+	var accent_p: Color = CicThemeType.token("accent_primary")
+	var txt_main: Color = CicThemeType.token("text_main")
+	var txt_muted: Color = CicThemeType.token("text_muted")
+	var alert_col: Color = CicThemeType.token("alert")
+	var good_col: Color = CicThemeType.token("good")
+
+	var hl_r: float = float(orr.get("hyper_limit_radius", SystemOrreryDataType.HYPER_LIMIT_RADIUS))
+	var hl_px: float = hl_r * px_scale
+
+	# 1. Soft dark backdrop disc so galaxy lanes gently recede beneath the expanding system
+	canvas.draw_circle(center_scr, hl_px * 1.18, Color(bg_col.r, bg_col.g, bg_col.b, alpha * 0.86))
+
+	# 2. Polar azimuth spokes & Hyper-Limit perimeter ring
+	var spoke_col := Color(grid_col.r, grid_col.g, grid_col.b, 0.28 * alpha)
+	for spk in range(12):
+		var sa: float = float(spk) * (TAU / 12.0)
+		var p_in: Vector2 = center_scr + Vector2.from_angle(sa) * (24.0 * px_scale)
+		var p_out: Vector2 = center_scr + Vector2.from_angle(sa) * (hl_px + 10.0 * px_scale)
+		canvas.draw_line(p_in, p_out, spoke_col, 1.0, false)
+
+	var hl_col := Color(accent_p.r, accent_p.g, accent_p.b, 0.42 * alpha)
+	var segs: int = 48
+	for s_i in range(segs):
+		if s_i % 2 == 1:
+			continue
+		var a0: float = (float(s_i) / float(segs)) * TAU
+		var a1: float = (float(s_i) + 0.70) / float(segs) * TAU
+		canvas.draw_arc(center_scr, hl_px, a0, a1, 3, hl_col, 1.4, true)
+	if alpha > 0.50:
+		var lbl_a: float = clampf((alpha - 0.50) * 2.0, 0.0, 1.0)
+		var hl_lbl := "HYPER-LIMIT PERIMETER · %.1f LM" % float(orr.get("hyper_limit_lm", 20.0))
+		canvas.draw_string(font_bold, center_scr + Vector2(-94.0, -hl_px - 8.0), hl_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(accent_p.r, accent_p.g, accent_p.b, 0.75 * lbl_a))
+
+	# 3. Planetary Orbit Rings
+	for p_item in (orr.get("planets", []) as Array):
+		var pd: Dictionary = p_item
+		var orb_px: float = float(pd.get("orbit_r", 120.0)) * px_scale
+		canvas.draw_arc(center_scr, orb_px, 0.0, TAU, 64, Color(grid_col.r, grid_col.g, grid_col.b, 0.55 * alpha), 1.0, true)
+
+	# 4. Wormhole Terminus / Junction
+	var wh_node: Dictionary = orr.get("wormhole_node", {}) as Dictionary
+	if not wh_node.is_empty() and alpha > 0.12:
+		var wh_p: Vector2 = center_scr + Vector2(wh_node["pos"]) * px_scale
+		var wh_r: float = clampf((14.0 if bool(wh_node.get("is_hub", false)) else 10.0) * maxf(0.45, px_scale), 3.5, 16.0)
+		canvas.draw_arc(wh_p, wh_r, t_anim * 0.9, t_anim * 0.9 + TAU * 0.78, 18, Color(0.98, 0.86, 0.36, 0.90 * alpha), 1.5, true)
+		canvas.draw_arc(wh_p, wh_r * 0.60, -t_anim * 1.3, -t_anim * 1.3 + TAU * 0.72, 14, Color(0.44, 0.96, 1.0, 0.88 * alpha), 1.3, true)
+
+	# 5. Primary / Binary Star(s)
+	var stars: Array = orr.get("stars", []) as Array
+	for s_item in stars:
+		var sd: Dictionary = s_item
+		var sp: Vector2 = center_scr + Vector2(sd.get("offset", Vector2.ZERO)) * px_scale
+		var sr: float = maxf(3.0, float(sd.get("radius", 22.0)) * px_scale)
+		var scol: Color = Color(sd.get("color", Color(1.0, 0.92, 0.68, 1.0)))
+		canvas.draw_circle(sp, sr * 1.9, Color(scol.r, scol.g, scol.b, 0.12 * alpha))
+		canvas.draw_circle(sp, sr, Color(scol.r, scol.g, scol.b, alpha))
+		canvas.draw_circle(sp, sr * 0.52, Color(1.0, 1.0, 0.96, 0.90 * alpha))
+
+	# 6. Planets & Moons
+	if alpha > 0.08:
+		var p_alpha: float = clampf((alpha - 0.08) / 0.92, 0.0, 1.0)
+		for p_item in (orr.get("planets", []) as Array):
+			var pd: Dictionary = p_item
+			var pp: Vector2 = center_scr + SystemOrreryDataType.planet_pos_at(pd, t_anim) * px_scale
+			var pr: float = maxf(2.2, float(pd.get("radius", 8.0)) * px_scale)
+			var pcol: Color = Color(pd.get("color", Color(0.55, 0.78, 0.92, 1.0)))
+			canvas.draw_circle(pp, pr, Color(pcol.r, pcol.g, pcol.b, p_alpha))
+			if bool(pd.get("ringed", false)) and pr > 3.2:
+				canvas.draw_arc(pp, pr * 1.6, 0.15, TAU - 0.15, 18, Color(pcol.r, pcol.g, pcol.b, 0.50 * p_alpha), 1.2, true)
+			if alpha > 0.45 and pr > 3.5:
+				var pl_lbl_a: float = clampf((alpha - 0.45) / 0.55, 0.0, 1.0)
+				canvas.draw_string(font_reg, pp + Vector2(pr + 6.0, 4.0), str(pd.get("name", "")), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(txt_muted.r, txt_muted.g, txt_muted.b, pl_lbl_a))
+
+	# 7. Orbital Installations
+	if alpha > 0.14:
+		var i_alpha: float = clampf((alpha - 0.14) / 0.86, 0.0, 1.0)
+		for inst_item in (orr.get("installations", []) as Array):
+			var inst: Dictionary = inst_item
+			var ikind: String = str(inst.get("kind", ""))
+			var ip: Vector2 = center_scr + Vector2(inst["pos"]) * px_scale
+			var sz_i: float = clampf(7.5 * maxf(0.55, px_scale), 3.0, 8.0)
+			var icol: Color = accent_p
+			if ikind == "shipyard":
+				icol = Color(0.98, 0.82, 0.34, i_alpha)
+				var d_pts := PackedVector2Array([ip + Vector2(0, -sz_i), ip + Vector2(sz_i, 0), ip + Vector2(0, sz_i), ip + Vector2(-sz_i, 0), ip + Vector2(0, -sz_i)])
+				canvas.draw_polyline(d_pts, icol, 1.5, true)
+			elif ikind == "depot":
+				icol = Color(good_col.r, good_col.g, good_col.b, i_alpha)
+				canvas.draw_rect(Rect2(ip - Vector2(sz_i * 0.65, sz_i * 0.65), Vector2(sz_i * 1.3, sz_i * 1.3)), icol, false, 1.4)
+			elif ikind == "fort":
+				icol = Color(accent_p.r, accent_p.g, accent_p.b, i_alpha)
+				canvas.draw_arc(ip, sz_i * 0.9, 0.0, TAU, 8, icol, 1.5, true)
+			elif ikind == "claim_station":
+				icol = Color(0.45, 0.96, 1.0, i_alpha)
+				canvas.draw_arc(ip, sz_i, 0.0, TAU, 16, icol, 1.5, true)
+			elif ikind == "pirate_base":
+				icol = Color(alert_col.r, alert_col.g, alert_col.b, i_alpha)
+				canvas.draw_arc(ip, sz_i, 0.0, TAU, 12, icol, 1.5, true)
+			if alpha > 0.52:
+				var ilbl_a: float = clampf((alpha - 0.52) / 0.48, 0.0, 1.0)
+				canvas.draw_string(font_reg, ip + Vector2(sz_i + 4.0, 3.0), str(inst.get("name", "")), HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(icol.r, icol.g, icol.b, ilbl_a))
+
+	# 8. Sensor Constellation Buoys
+	if alpha > 0.22:
+		var s_alpha: float = clampf((alpha - 0.22) / 0.78, 0.0, 1.0)
+		for sat_item in (orr.get("satellites", []) as Array):
+			var sat: Dictionary = sat_item
+			var sp_s: Vector2 = center_scr + Vector2(sat["pos"]) * px_scale
+			var pr_px: float = float(sat.get("ping_radius", 110.0)) * px_scale
+			var is_f: bool = bool(sat.get("fouled", false))
+			var sat_col: Color = Color(0.96, 0.42, 0.86, 0.88 * s_alpha) if is_f else Color(0.28, 0.92, 0.88, 0.84 * s_alpha)
+			canvas.draw_arc(sp_s, pr_px, 0.0, TAU, 28, Color(sat_col.r, sat_col.g, sat_col.b, 0.20 * s_alpha), 1.0, true)
+			canvas.draw_circle(sp_s, 2.2, sat_col)
+
+	# 9. Live Naval Fleets & Traffic
+	if alpha > 0.18:
+		var f_alpha: float = clampf((alpha - 0.18) / 0.82, 0.0, 1.0)
+		for civ_item in (live.get("civilians", []) as Array):
+			var cd: Dictionary = civ_item
+			var cp: Vector2 = center_scr + Vector2(cd["pos"]) * px_scale
+			canvas.draw_circle(cp, 2.2, Color(0.95, 0.74, 0.34, 0.75 * f_alpha))
+		for cnv_item in (live.get("convoys", []) as Array):
+			var cv: Dictionary = cnv_item
+			var vp: Vector2 = center_scr + Vector2(cv["pos"]) * px_scale
+			canvas.draw_circle(vp, 2.8, Color(0.96, 0.80, 0.32, 0.85 * f_alpha))
+		for f_item in (live.get("fleets", []) as Array):
+			var fd: Dictionary = f_item
+			var fp: Vector2 = center_scr + Vector2(fd["pos"]) * px_scale
+			var fcol: Color = StrategicStateType.faction_color(str(fd.get("faction", "")))
+			fcol.a = f_alpha
+			var sz_f: float = clampf(7.0 * maxf(0.55, px_scale), 3.5, 7.5)
+			var vdir: Vector2 = Vector2(fd.get("vel_dir", Vector2.UP))
+			var ang_r: float = vdir.angle() + PI * 0.5
+			var f_pts := PackedVector2Array([
+				fp + Vector2(0.0, -sz_f).rotated(ang_r),
+				fp + Vector2(sz_f * 0.85, sz_f * 0.78).rotated(ang_r),
+				fp + Vector2(0.0, sz_f * 0.35).rotated(ang_r),
+				fp + Vector2(-sz_f * 0.85, sz_f * 0.78).rotated(ang_r),
+			])
+			canvas.draw_colored_polygon(f_pts, fcol)
+			if alpha > 0.55:
+				var flbl_a: float = clampf((alpha - 0.55) / 0.45, 0.0, 1.0)
+				canvas.draw_string(font_bold, fp + Vector2(10.0, 4.0), "%s (%d)" % [str(fd.get("name", "")), int(fd.get("ship_count", 0))], HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(txt_main.r, txt_main.g, txt_main.b, flbl_a))

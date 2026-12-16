@@ -30,6 +30,7 @@ const MilspecPanelType = preload("res://scripts/ui/milspec_panel.gd")
 const DispatchBubbleBarType = preload("res://scripts/strategic/ui/dispatch_bubble_bar.gd")
 const QuickConvoyModalType = preload("res://scripts/strategic/ui/quick_convoy_modal.gd")
 const StarSystemViewType = preload("res://scripts/strategic/ui/star_system_view.gd")
+const SystemOrreryDataType = preload("res://scripts/strategic/system_orrery_data.gd")
 const SensorNetSystemType = preload("res://scripts/strategic/sensor_net_system.gd")
 const FogOfWarType = preload("res://scripts/strategic/fog_of_war.gd")
 const InSystemMovementType = preload("res://scripts/strategic/in_system_movement.gd")
@@ -39,6 +40,10 @@ const GalacticEventsType = preload("res://scripts/strategic/galactic_events.gd")
 const CicPagedListType = preload("res://scripts/ui/cic_paged_list.gd")
 
 const FAST_HEAVY_INTERVAL := 0.28
+const GALAXY_ZOOM_MIN := 0.34
+const GALAXY_ZOOM_MAX := 4.10
+const ORRERY_PREVIEW_START := 1.45
+const ORRERY_HANDOFF_ZOOM := 3.55
 
 signal command_battle_requested(encounter: Dictionary)
 signal main_menu_requested()
@@ -57,6 +62,7 @@ var _rmb_click_down := false
 var _rmb_press_shift := false
 var _both_cam_pan := false
 var hover_sys_id := ""
+var hover_fleet_id := ""
 var selected_sys_id := ""
 var selected_fleet_id := ""
 var _quest_charm_rects: Dictionary = {}
@@ -72,10 +78,19 @@ var show_cic_grid := true
 var fleet_drawer_open := false
 var _ctx_target_kind := ""
 var _ctx_target_id := ""
+var _ctx_sys_id := ""
+var _ctx_fleet_id := ""
 var _ctx_poi_info: Dictionary = {}
 var system_view_active := false
 var system_view_sys_id := ""
 var _zoom_in_star_notches := 0
+var _zoom_anchor_screen := Vector2.ZERO
+var _zoom_anchor_world := Vector2.ZERO
+var _zoom_anchor_active := false
+var _auto_enter_sys_id := ""
+var _preview_sys_id := ""
+var _preview_orrery: Dictionary = {}
+var _preview_refresh_accum := 0.0
 
 # Hover pathfinding cache & fast-forward refresh throttle
 var _hover_route_key := ""
@@ -306,8 +321,14 @@ func bind_state(st: StrategicStateType) -> void:
 	system_view_active = false
 	system_view_sys_id = ""
 	_zoom_in_star_notches = 0
+	_zoom_anchor_active = false
+	_auto_enter_sys_id = ""
+	_preview_sys_id = ""
+	_preview_orrery = {}
+	_preview_refresh_accum = 0.0
 	sync_selected_ids.clear()
 	hover_sys_id = ""
+	hover_fleet_id = ""
 	_quest_charm_rects.clear()
 	_hover_quest_charm_sid = ""
 	_flashpoint_charm_rect = Rect2()
@@ -403,7 +424,10 @@ func _build_hud() -> void:
 	# Full-bleed Star System Orbital Orrery View (mounted at child index 0 behind all CIC HUD chrome)
 	star_system_view = StarSystemViewType.new()
 	star_system_view.exit_to_galaxy.connect(func() -> void:
-		close_system_view()
+		close_system_view(true, false)
+	)
+	star_system_view.exit_to_galaxy_seamless.connect(func() -> void:
+		close_system_view(true, true)
 	)
 	star_system_view.jump_to_system.connect(func(target_sid: String) -> void:
 		if state != null and state.systems.has(target_sid):
@@ -1649,12 +1673,14 @@ func _sync_panel_visibility() -> void:
 		map_hint_panel.visible = not system_view_active and not has_sys and not show_left
 
 
-func open_system_view(sys_id: String) -> void:
+func open_system_view(sys_id: String, seamless: bool = false) -> void:
 	if state == null or not state.systems.has(sys_id):
 		return
 	system_view_active = true
 	system_view_sys_id = sys_id
 	_zoom_in_star_notches = 0
+	_zoom_anchor_active = false
+	_auto_enter_sys_id = ""
 	drag_panning = false
 	_rmb_click_down = false
 	_both_cam_pan = false
@@ -1676,7 +1702,7 @@ func open_system_view(sys_id: String) -> void:
 	if star_system_view != null:
 		star_system_view.clock_paused = sim_paused
 		star_system_view.clock_speed = sim_speed
-		star_system_view.open_system(state, sys_id, selected_fleet_id)
+		star_system_view.open_system(state, sys_id, selected_fleet_id, seamless)
 		if top_bar != null:
 			star_system_view.layout_bars(top_bar.offset_bottom + 6.0)
 	_sync_panel_visibility()
@@ -1684,14 +1710,22 @@ func open_system_view(sys_id: String) -> void:
 	queue_redraw()
 
 
-func close_system_view(reset_zoom: bool = true) -> void:
+func close_system_view(reset_zoom: bool = true, seamless: bool = false) -> void:
 	if not system_view_active:
 		return
+	var prev_sid: String = system_view_sys_id
 	system_view_active = false
 	_zoom_in_star_notches = 0
-	if reset_zoom and (map_zoom > 1.85 or target_map_zoom > 1.85):
-		map_zoom = 1.65
-		target_map_zoom = 1.65
+	_zoom_anchor_active = false
+	_auto_enter_sys_id = ""
+	if prev_sid != "" and state != null and state.systems.has(prev_sid):
+		cam_world = Vector2((state.systems[prev_sid] as Dictionary)["pos"])
+	if seamless:
+		map_zoom = 2.95
+		target_map_zoom = 2.20
+	elif reset_zoom and (map_zoom > 1.85 or target_map_zoom > 1.85):
+		map_zoom = 2.55
+		target_map_zoom = 1.20
 	if star_system_view != null:
 		star_system_view.close_system()
 	_sync_panel_visibility()
@@ -1699,49 +1733,53 @@ func close_system_view(reset_zoom: bool = true) -> void:
 	queue_redraw()
 
 
-func _open_map_context_menu(mpos: Vector2, kind: String, target_id: String) -> void:
+func _open_map_context_menu(mpos: Vector2, kind: String, target_id: String, extra_fleet_id: String = "", extra_sys_id: String = "") -> void:
 	if state == null or map_context_menu == null:
 		return
 	_ctx_target_kind = kind
 	_ctx_target_id = target_id
+	var sys_id: String = target_id if kind == "sys" else extra_sys_id
+	var flt_id: String = target_id if kind == "fleet" else extra_fleet_id
+	_ctx_sys_id = sys_id
+	_ctx_fleet_id = flt_id
 	map_context_menu.clear()
-	if kind == "sys":
-		var s: Dictionary = state.systems.get(target_id, {})
-		if s.is_empty():
-			return
-		var sname := str(s["name"])
-		if selected_fleet_id != "" and state.fleets.has(selected_fleet_id):
-			var flt: Dictionary = state.fleets[selected_fleet_id]
-			if str(flt["faction"]) == state.player_faction:
-				var cur_dest := str(flt["transit_to"]) if str(flt["transit_to"]) != "" else str(flt["system_id"])
-				if cur_dest != target_id:
-					map_context_menu.add_item("Plot Hyper Route (%s -> %s)" % [str(flt["name"]), sname], 1)
-		var owner_id := str(s.get("owner", ""))
-		var can_convoy := (owner_id == state.player_faction) or (not state.is_hostile(state.player_faction, owner_id))
-		if not can_convoy:
-			for oflt in state.fleets_in_system(target_id):
-				if str((oflt as Dictionary).get("faction", "")) == state.player_faction:
-					can_convoy = true
-					break
-		if can_convoy:
-			map_context_menu.add_item("Dispatch Transports (BuLog) -> %s" % sname, 2)
-		map_context_menu.add_item("Inspect %s" % sname, 3)
-		if not system_view_active or system_view_sys_id != target_id:
-			map_context_menu.add_item("Enter Star System View (%s)" % sname, 5)
-		if owner_id == state.player_faction and bool(s.get("shipyard", false)):
-			map_context_menu.add_item("Open BuShips (%s)" % str(s.get("yard_name", "Shipyard")), 4)
-	elif kind == "fleet":
-		var flt: Dictionary = state.fleets.get(target_id, {})
-		if flt.is_empty():
-			return
-		var is_mine := str(flt["faction"]) == state.player_faction
-		if is_mine:
-			map_context_menu.add_item("Request Supply Convoy (BuLog)", 10)
-		map_context_menu.add_item("Inspect %s" % str(flt["name"]), 11)
-		if is_mine and str(flt["transit_to"]) == "":
-			map_context_menu.add_item("Split / Reorganize Fleet", 12)
-		if is_mine and (str(flt["transit_to"]) != "" or float(flt.get("sync_hold_days", 0.0)) > 0.01):
-			map_context_menu.add_item("Hold / Cancel Route", 13)
+	if sys_id != "":
+		var s: Dictionary = state.systems.get(sys_id, {})
+		if not s.is_empty():
+			var sname := str(s["name"])
+			if selected_fleet_id != "" and state.fleets.has(selected_fleet_id):
+				var sel_flt: Dictionary = state.fleets[selected_fleet_id]
+				if str(sel_flt["faction"]) == state.player_faction:
+					var cur_dest := str(sel_flt["transit_to"]) if str(sel_flt["transit_to"]) != "" else str(sel_flt["system_id"])
+					if cur_dest != sys_id:
+						map_context_menu.add_item("Plot Hyper Route (%s -> %s)" % [str(sel_flt["name"]), sname], 1)
+			var owner_id := str(s.get("owner", ""))
+			var can_convoy := (owner_id == state.player_faction) or (not state.is_hostile(state.player_faction, owner_id))
+			if not can_convoy:
+				for oflt in state.fleets_in_system(sys_id):
+					if str((oflt as Dictionary).get("faction", "")) == state.player_faction:
+						can_convoy = true
+						break
+			if can_convoy:
+				map_context_menu.add_item("Dispatch Transports (BuLog) -> %s" % sname, 2)
+			if not system_view_active or system_view_sys_id != sys_id:
+				map_context_menu.add_item("Enter Star System View (%s)" % sname, 5)
+			map_context_menu.add_item("Inspect %s" % sname, 3)
+			if owner_id == state.player_faction and bool(s.get("shipyard", false)):
+				map_context_menu.add_item("Open BuShips (%s)" % str(s.get("yard_name", "Shipyard")), 4)
+	if sys_id != "" and flt_id != "":
+		map_context_menu.add_separator()
+	if flt_id != "":
+		var flt: Dictionary = state.fleets.get(flt_id, {})
+		if not flt.is_empty():
+			var is_mine := str(flt["faction"]) == state.player_faction
+			map_context_menu.add_item("Inspect %s" % str(flt["name"]), 11)
+			if is_mine:
+				map_context_menu.add_item("Request Supply Convoy (BuLog)", 10)
+			if is_mine and str(flt["transit_to"]) == "":
+				map_context_menu.add_item("Split / Reorganize Fleet", 12)
+			if is_mine and (str(flt["transit_to"]) != "" or float(flt.get("sync_hold_days", 0.0)) > 0.01):
+				map_context_menu.add_item("Hold / Cancel Route", 13)
 	if map_context_menu.item_count <= 0:
 		return
 	map_context_menu.reset_size()
@@ -1844,49 +1882,51 @@ func _open_poi_context_menu(mpos: Vector2, poi_info: Dictionary) -> void:
 func _on_context_menu_id_pressed(id: int) -> void:
 	if state == null:
 		return
+	var sid_ctx: String = _ctx_sys_id if _ctx_sys_id != "" else _ctx_target_id
+	var fid_ctx: String = _ctx_fleet_id if _ctx_fleet_id != "" else _ctx_target_id
 	match id:
 		1:
-			if selected_fleet_id != "" and state.fleets.has(selected_fleet_id) and state.systems.has(_ctx_target_id):
+			if selected_fleet_id != "" and state.fleets.has(selected_fleet_id) and state.systems.has(sid_ctx):
 				var flt: Dictionary = state.fleets[selected_fleet_id]
-				if state.order_fleet_move(selected_fleet_id, _ctx_target_id):
+				if state.order_fleet_move(selected_fleet_id, sid_ctx):
 					_invalidate_hover_route_cache()
-					_show_toast("%s dispatched to %s." % [str(flt["name"]), str((state.systems[_ctx_target_id] as Dictionary)["name"])])
+					_show_toast("%s dispatched to %s." % [str(flt["name"]), str((state.systems[sid_ctx] as Dictionary)["name"])])
 					_refresh_all(true)
 					queue_redraw()
 		2:
-			if state.systems.has(_ctx_target_id):
-				_open_convoy_modal("", _ctx_target_id)
+			if state.systems.has(sid_ctx):
+				_open_convoy_modal("", sid_ctx)
 		3:
-			if state.systems.has(_ctx_target_id):
-				selected_sys_id = _ctx_target_id
+			if state.systems.has(sid_ctx):
+				selected_sys_id = sid_ctx
 				_refresh_inspector()
 				queue_redraw()
 		4:
 			_open_bureau("buships")
 		5:
-			if state.systems.has(_ctx_target_id):
-				open_system_view(_ctx_target_id)
+			if state.systems.has(sid_ctx):
+				open_system_view(sid_ctx)
 		10:
-			if state.fleets.has(_ctx_target_id):
-				selected_fleet_id = _ctx_target_id
+			if state.fleets.has(fid_ctx):
+				selected_fleet_id = fid_ctx
 				fleet_drawer_open = true
 				_refresh_inspector()
-				_open_convoy_modal(_ctx_target_id, "")
+				_open_convoy_modal(fid_ctx, "")
 		11:
-			if state.fleets.has(_ctx_target_id):
-				selected_fleet_id = _ctx_target_id
+			if state.fleets.has(fid_ctx):
+				selected_fleet_id = fid_ctx
 				fleet_drawer_open = true
 				_invalidate_hover_route_cache()
 				_refresh_fleet_list()
 				_refresh_inspector()
 				queue_redraw()
 		12:
-			if state.fleets.has(_ctx_target_id):
-				selected_fleet_id = _ctx_target_id
-				_open_fleet_org_modal(_ctx_target_id)
+			if state.fleets.has(fid_ctx):
+				selected_fleet_id = fid_ctx
+				_open_fleet_org_modal(fid_ctx)
 		13:
-			if state.fleets.has(_ctx_target_id):
-				state.cancel_fleet_route(_ctx_target_id)
+			if state.fleets.has(fid_ctx):
+				state.cancel_fleet_route(fid_ctx)
 				_invalidate_hover_route_cache()
 				_refresh_all(true)
 				queue_redraw()
@@ -2363,11 +2403,35 @@ func _process(delta: float) -> void:
 		drag_panning = false
 		return
 	if not system_view_active:
+		_preview_refresh_accum += delta
+		if _auto_enter_sys_id != "" and state.systems.has(_auto_enter_sys_id):
+			var target_sp: Vector2 = Vector2((state.systems[_auto_enter_sys_id] as Dictionary)["pos"])
+			cam_world = cam_world.lerp(target_sp, 1.0 - exp(-9.0 * delta))
 		if absf(map_zoom - target_map_zoom) > 0.0008:
-			map_zoom = lerpf(map_zoom, target_map_zoom, 1.0 - exp(-12.0 * delta))
+			var zooming_in_g: bool = target_map_zoom > map_zoom
+			map_zoom = lerpf(map_zoom, target_map_zoom, 1.0 - exp(-14.0 * delta))
 			if absf(map_zoom - target_map_zoom) <= 0.0008:
 				map_zoom = target_map_zoom
+				_zoom_anchor_active = false
+			if _zoom_anchor_active:
+				cam_world = _zoom_anchor_world - (_zoom_anchor_screen - size * 0.5) / maxf(0.05, map_zoom)
+				if zooming_in_g and map_zoom > 2.05:
+					var f_sid: String = _focus_preview_system_id()
+					if f_sid != "" and state.systems.has(f_sid):
+						var f_wpos: Vector2 = Vector2((state.systems[f_sid] as Dictionary)["pos"])
+						var pull_t: float = clampf((map_zoom - 2.05) / 1.50, 0.0, 1.0)
+						cam_world = cam_world.lerp(f_wpos, pull_t * (1.0 - exp(-5.5 * delta)))
+						_zoom_anchor_world = _screen_to_world(_zoom_anchor_screen)
 			queue_redraw()
+		elif map_zoom > ORRERY_PREVIEW_START:
+			queue_redraw()
+		if map_zoom >= ORRERY_HANDOFF_ZOOM and target_map_zoom >= ORRERY_HANDOFF_ZOOM - 0.05:
+			var handoff_sid: String = _auto_enter_sys_id if _auto_enter_sys_id != "" else _focus_preview_system_id()
+			if handoff_sid != "" and state.systems.has(handoff_sid):
+				_auto_enter_sys_id = ""
+				_zoom_anchor_active = false
+				open_system_view(handoff_sid, true)
+				return
 		var pan := Vector2.ZERO
 		if Input.is_key_pressed(KEY_LEFT) or Input.is_key_pressed(KEY_A):
 			pan.x -= 1.0
@@ -2378,6 +2442,8 @@ func _process(delta: float) -> void:
 		if Input.is_key_pressed(KEY_DOWN) or Input.is_key_pressed(KEY_S):
 			pan.y += 1.0
 		if pan != Vector2.ZERO:
+			_zoom_anchor_active = false
+			_auto_enter_sys_id = ""
 			cam_world += pan.normalized() * (340.0 / maxf(0.35, map_zoom)) * delta
 			queue_redraw()
 	if not state.pending_encounter.is_empty() and encounter_panel != null and not encounter_panel.visible and not _encounter_recon_active:
@@ -2489,28 +2555,31 @@ func _gui_input(event: InputEvent) -> void:
 		return
 	if event is InputEventMagnifyGesture:
 		var mg: InputEventMagnifyGesture = event
-		target_map_zoom = clampf(target_map_zoom * mg.factor, 0.34, 2.6)
-		if mg.factor > 1.0 and hover_sys_id != "" and target_map_zoom >= 2.52:
-			open_system_view(hover_sys_id)
-			return
+		var mpos_mg: Vector2 = get_local_mouse_position()
+		_zoom_anchor_screen = mpos_mg
+		_zoom_anchor_world = _screen_to_world(mpos_mg)
+		_zoom_anchor_active = true
+		if mg.factor < 1.0:
+			_auto_enter_sys_id = ""
+		target_map_zoom = clampf(target_map_zoom * mg.factor, GALAXY_ZOOM_MIN, GALAXY_ZOOM_MAX)
 		queue_redraw()
 	elif event is InputEventMouseButton:
 		var mb: InputEventMouseButton = event
 		if mb.button_index == MOUSE_BUTTON_WHEEL_UP and mb.pressed:
-			var z_step := pow(1.12, maxf(0.25, mb.factor))
-			target_map_zoom = clampf(target_map_zoom * z_step, 0.34, 2.6)
-			if hover_sys_id != "" and target_map_zoom >= 2.30:
-				_zoom_in_star_notches += 1
-				if _zoom_in_star_notches >= 2 or target_map_zoom >= 2.55:
-					open_system_view(hover_sys_id)
-					return
-			elif hover_sys_id == "":
-				_zoom_in_star_notches = 0
+			_zoom_anchor_screen = mb.position
+			_zoom_anchor_world = _screen_to_world(mb.position)
+			_zoom_anchor_active = true
+			var z_step := pow(1.13, maxf(0.25, mb.factor))
+			target_map_zoom = clampf(target_map_zoom * z_step, GALAXY_ZOOM_MIN, GALAXY_ZOOM_MAX)
 			queue_redraw()
 		elif mb.button_index == MOUSE_BUTTON_WHEEL_DOWN and mb.pressed:
 			_zoom_in_star_notches = 0
-			var z_step_d := pow(1.12, maxf(0.25, mb.factor))
-			target_map_zoom = clampf(target_map_zoom / z_step_d, 0.34, 2.6)
+			_auto_enter_sys_id = ""
+			_zoom_anchor_screen = mb.position
+			_zoom_anchor_world = _screen_to_world(mb.position)
+			_zoom_anchor_active = true
+			var z_step_d := pow(1.13, maxf(0.25, mb.factor))
+			target_map_zoom = clampf(target_map_zoom / z_step_d, GALAXY_ZOOM_MIN, GALAXY_ZOOM_MAX)
 			queue_redraw()
 		elif mb.pressed and ((mb.button_index == MOUSE_BUTTON_RIGHT and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)) or (mb.button_index == MOUSE_BUTTON_LEFT and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT))):
 			_both_cam_pan = true
@@ -2552,7 +2621,12 @@ func _gui_input(event: InputEvent) -> void:
 					queue_redraw()
 				elif hit_sys != "":
 					if mb.double_click:
-						open_system_view(hit_sys)
+						selected_sys_id = hit_sys
+						_auto_enter_sys_id = hit_sys
+						_zoom_anchor_active = false
+						target_map_zoom = 3.75
+						_refresh_inspector()
+						queue_redraw()
 					else:
 						selected_sys_id = hit_sys
 						_invalidate_hover_route_cache()
@@ -2593,28 +2667,48 @@ func _gui_input(event: InputEvent) -> void:
 							_refresh_all(true)
 							queue_redraw()
 					elif hit_flt_r != "":
-						_open_map_context_menu(mb.position, "fleet", hit_flt_r)
+						var nearby_sys: String = target_sys
+						if nearby_sys == "" and state.fleets.has(hit_flt_r):
+							var rf: Dictionary = state.fleets[hit_flt_r]
+							for cand_k in [str(rf.get("transit_to", "")), str(rf.get("system_id", ""))]:
+								if cand_k != "" and state.systems.has(cand_k):
+									var csp: Vector2 = _world_to_screen(Vector2((state.systems[cand_k] as Dictionary)["pos"]))
+									if csp.distance_to(mb.position) <= 44.0:
+										nearby_sys = cand_k
+										break
+						if nearby_sys != "":
+							_open_map_context_menu(mb.position, "sys", nearby_sys, hit_flt_r, nearby_sys)
+						else:
+							_open_map_context_menu(mb.position, "fleet", hit_flt_r, hit_flt_r, "")
 					elif target_sys != "":
-						_open_map_context_menu(mb.position, "sys", target_sys)
+						_open_map_context_menu(mb.position, "sys", target_sys, "", target_sys)
 	elif event is InputEventMouseMotion:
 		var mm: InputEventMouseMotion = event
 		if _both_cam_pan or ((mm.button_mask & MOUSE_BUTTON_MASK_LEFT) != 0 and (mm.button_mask & MOUSE_BUTTON_MASK_RIGHT) != 0):
 			_both_cam_pan = true
 			_rmb_click_down = false
 			drag_panning = false
+			_zoom_anchor_active = false
+			_auto_enter_sys_id = ""
 			cam_world -= mm.relative / maxf(0.35, map_zoom)
 			queue_redraw()
 			return
 		if drag_panning:
+			_zoom_anchor_active = false
+			_auto_enter_sys_id = ""
 			cam_world = drag_start_cam - (mm.position - drag_start_mouse) / maxf(0.35, map_zoom)
 			queue_redraw()
 		else:
 			var nh := _pick_system_at(mm.position)
+			var nf := _pick_fleet_at(mm.position)
 			var nqc := _pick_quest_charm_at(mm.position)
 			var nfp := _flashpoint_charm_rect.size.x > 0.0 and _flashpoint_charm_rect.has_point(mm.position)
 			var redraw_hover := false
 			if nh != hover_sys_id:
 				hover_sys_id = nh
+				redraw_hover = true
+			if nf != hover_fleet_id:
+				hover_fleet_id = nf
 				redraw_hover = true
 			if nfp != _hover_flashpoint_charm:
 				_hover_flashpoint_charm = nfp
@@ -2645,6 +2739,41 @@ func _gui_input(event: InputEvent) -> void:
 
 func _world_to_screen(w: Vector2) -> Vector2:
 	return size * 0.5 + (w - cam_world) * map_zoom
+
+
+func _screen_to_world(spos: Vector2) -> Vector2:
+	return cam_world + (spos - size * 0.5) / maxf(0.05, map_zoom)
+
+
+func _focus_preview_system_id() -> String:
+	if state == null:
+		return ""
+	if _auto_enter_sys_id != "" and state.systems.has(_auto_enter_sys_id):
+		return _auto_enter_sys_id
+	if hover_sys_id != "" and state.systems.has(hover_sys_id):
+		return hover_sys_id
+	var best_id: String = ""
+	var best_d: float = 175.0
+	var mpos: Vector2 = get_local_mouse_position()
+	for sid_k in state.systems.keys():
+		var sid: String = str(sid_k)
+		var sp: Vector2 = _world_to_screen(Vector2((state.systems[sid] as Dictionary)["pos"]))
+		var d: float = sp.distance_to(mpos)
+		if d < best_d:
+			best_d = d
+			best_id = sid
+	if best_id != "":
+		return best_id
+	var scr_c: Vector2 = size * 0.5
+	var best_cd: float = 220.0
+	for sid_k2 in state.systems.keys():
+		var sid2: String = str(sid_k2)
+		var sp2: Vector2 = _world_to_screen(Vector2((state.systems[sid2] as Dictionary)["pos"]))
+		var d2: float = sp2.distance_to(scr_c)
+		if d2 < best_cd:
+			best_cd = d2
+			best_id = sid2
+	return best_id
 
 
 func _pick_system_at(mpos: Vector2) -> String:
@@ -2848,14 +2977,21 @@ func _pick_fleet_at(mpos: Vector2) -> String:
 	if state == null:
 		return ""
 	var best_id := ""
-	var best_d := 16.0
+	var best_score := 24.0
 	for fid in state.fleets.keys():
 		var flt: Dictionary = state.fleets[fid]
+		if (flt.get("ships", []) as Array).is_empty():
+			continue
+		if not FogOfWarType.is_fleet_visible_galaxy(state, state.player_faction, flt):
+			continue
 		var fp := _fleet_screen_pos(flt)
-		var d := fp.distance_to(mpos)
-		if d < best_d:
-			best_d = d
-			best_id = str(fid)
+		var d := (fp + Vector2(3.0, 0.0)).distance_to(mpos)
+		if d <= 24.0:
+			var is_mine := str(flt.get("faction", "")) == state.player_faction
+			var score := d - (4.0 if is_mine else 0.0)
+			if score < best_score:
+				best_score = score
+				best_id = str(fid)
 	return best_id
 
 
@@ -2863,9 +2999,36 @@ func _fleet_screen_pos(flt: Dictionary) -> Vector2:
 	var base_s := _world_to_screen(Vector2(flt["world_pos"]))
 	if str(flt["transit_to"]) != "":
 		return base_s
-	# Offset orbiting fleets slightly around the star so they stay clickable
+	# Fan multiple visible same-side fleets orbiting the same star so each chevron is cleanly clickable
+	var sid: String = str(flt.get("system_id", ""))
 	var is_p := str(flt["faction"]) == state.player_faction
-	return base_s + (Vector2(18.0, -14.0) if is_p else Vector2(-18.0, -14.0))
+	var slot_idx: int = 0
+	if state != null and sid != "":
+		var peers: Array[String] = []
+		for f_item in state.fleets_in_system(sid):
+			var peer: Dictionary = f_item
+			if str(peer.get("transit_to", "")) != "" or (peer.get("ships", []) as Array).is_empty():
+				continue
+			if not FogOfWarType.is_fleet_visible_galaxy(state, state.player_faction, peer):
+				continue
+			var peer_p: bool = str(peer.get("faction", "")) == state.player_faction
+			if peer_p == is_p:
+				peers.append(str(peer.get("id", "")))
+		peers.sort()
+		var found_i: int = peers.find(str(flt.get("id", "")))
+		if found_i >= 0:
+			slot_idx = found_i
+	var offsets := [
+		Vector2(22.0, -15.0),
+		Vector2(27.0, 2.0),
+		Vector2(14.0, -29.0),
+		Vector2(24.0, 18.0),
+		Vector2(4.0, -33.0),
+	]
+	var off: Vector2 = offsets[slot_idx % offsets.size()]
+	if not is_p:
+		off.x = -off.x
+	return base_s + off
 
 
 func _sync_top_bureau_highlights() -> void:
@@ -3656,7 +3819,8 @@ func _draw() -> void:
 	_flashpoint_charm_rect = Rect2()
 	if not visible or state == null or system_view_active:
 		return
-	var font := ThemeDB.fallback_font
+	var font: Font = CicThemeType.regular_font()
+	var font_bold: Font = CicThemeType.bold_font()
 	# Deep galactic backdrop following active CIC palette
 	draw_rect(Rect2(Vector2.ZERO, size), CicThemeType.token("bg_space"))
 	# Optional subtle CIC tactical azimuth grid
@@ -4038,9 +4202,29 @@ func _draw() -> void:
 			draw_polyline(q_dia, q_col, 1.9)
 		if str(fid) == selected_fleet_id:
 			draw_arc(fp, 11.5, 0.0, TAU, 20, Color(1.0, 1.0, 1.0, 0.95), 1.6)
+		elif str(fid) == hover_fleet_id:
+			draw_arc(fp, 12.5, 0.0, TAU, 20, Color(0.55, 0.96, 1.0, 0.94), 1.5)
+			var h_tag := "%s (%d)" % [str(flt.get("name", "Fleet")), (flt["ships"] as Array).size()]
+			draw_string(font_bold, fp + Vector2(-40.0, -16.0), h_tag, HORIZONTAL_ALIGNMENT_CENTER, 120.0, GameSettingsType.scaled_px(10), Color(0.88, 0.98, 1.0, 0.98))
 		elif str(flt.get("sync_op_id", "")) != "" or sync_selected_ids.has(str(fid)):
 			draw_arc(fp, 12.0, 0.0, TAU, 20, Color(1.0, 0.88, 0.38, 0.90), 1.5)
 		if is_q_disg:
 			draw_string(font, fp + Vector2(11.0, 4.0), "%d Q-MERCH" % (flt["ships"] as Array).size(), HORIZONTAL_ALIGNMENT_LEFT, -1, GameSettingsType.scaled_px(9), Color(1.0, 0.82, 0.34, 0.98))
 		else:
 			draw_string(font, fp + Vector2(9.0, 4.0), "%d" % (flt["ships"] as Array).size(), HORIZONTAL_ALIGNMENT_LEFT, -1, GameSettingsType.scaled_px(10), fcol)
+	# Build 176: Seamless miniature Star System Orrery preview as the player zooms in on a star
+	if map_zoom > ORRERY_PREVIEW_START:
+		var focus_sid: String = _focus_preview_system_id()
+		if focus_sid != "" and state.systems.has(focus_sid):
+			var preview_t: float = clampf((map_zoom - ORRERY_PREVIEW_START) / (ORRERY_HANDOFF_ZOOM - ORRERY_PREVIEW_START), 0.0, 1.0)
+			if focus_sid != _preview_sys_id or _preview_orrery.is_empty() or _preview_refresh_accum >= 0.40:
+				_preview_sys_id = focus_sid
+				_preview_orrery = SystemOrreryDataType.build_system_orrery(state, focus_sid)
+				_preview_refresh_accum = 0.0
+			var live_prev: Dictionary = SystemOrreryDataType.collect_live_entities(state, focus_sid, _preview_orrery, anim_t)
+			var hl_r: float = float(_preview_orrery.get("hyper_limit_radius", SystemOrreryDataType.HYPER_LIMIT_RADIUS))
+			var avail: float = minf(size.x * 0.44, (size.y - 120.0) * 0.44)
+			var fit_z: float = clampf(avail / maxf(240.0, hl_r + 54.0), 0.72, 1.35)
+			var px_scale: float = lerpf(0.065, fit_z, pow(preview_t, 1.55))
+			var sp_focus: Vector2 = _world_to_screen(Vector2((state.systems[focus_sid] as Dictionary)["pos"]))
+			StarSystemViewType.draw_orrery_preview(self, _preview_orrery, live_prev, sp_focus, px_scale, smoothstep(0.0, 1.0, preview_t), anim_t)
