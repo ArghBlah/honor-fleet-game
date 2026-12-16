@@ -6,6 +6,7 @@ extends RefCounted
 # replay exports.
 
 const SAVE_PATH := "user://honor_fleet_campaign.json"
+const CharacterNamesType = preload("res://scripts/combat/character_names.gd")
 const ROLES := ["TAC", "EWO", "ATO", "HELM", "ENG", "CREW"]
 const GRADE_ORDER := ["POOR", "AVG", "VETERAN", "ELITE"]
 
@@ -73,13 +74,13 @@ func ship(key: String) -> Dictionary:
 	return data["ships"][key]
 
 
-static func random_name() -> String:
-	return "%s %s" % [FIRST_NAMES[randi() % FIRST_NAMES.size()], LAST_NAMES[randi() % LAST_NAMES.size()]]
+static func random_name(faction_id: String = "") -> String:
+	return CharacterNamesType.roll_name(faction_id)
 
 
 # A fresh officer for a role, with a grade rolled the book's way (passed in by the caller).
-static func new_officer(grade: String) -> Dictionary:
-	return {"name": random_name(), "grade": grade, "xp": 0, "battles": 0, "traits": []}
+static func new_officer(grade: String, faction_id: String = "") -> Dictionary:
+	return {"name": random_name(faction_id), "grade": grade, "xp": 0, "battles": 0, "traits": []}
 
 
 # Adds XP to an officer and moves the grade up or down when it crosses a threshold.

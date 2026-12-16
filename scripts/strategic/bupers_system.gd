@@ -10,6 +10,7 @@ const CampaignStateType = preload("res://scripts/campaign_state.gd")
 const MinorPolitiesType = preload("res://scripts/strategic/minor_polities.gd")
 const SpotlightChronicleType = preload("res://scripts/strategic/spotlight_chronicle.gd")
 const PortraitLibraryType = preload("res://scripts/ui/portrait_library.gd")
+const CharacterNamesType = preload("res://scripts/combat/character_names.gd")
 
 const CAPITAL_MAP := {
 	"manticore": "manticore",
@@ -196,10 +197,51 @@ static func _next_officer_uid(state, faction_id: String) -> String:
 	return "off_%s_%d" % [faction_id, n]
 
 
-static func _roll_name(rng: RandomNumberGenerator) -> String:
-	var fn := str(CampaignStateType.FIRST_NAMES[rng.randi_range(0, CampaignStateType.FIRST_NAMES.size() - 1)])
-	var ln := str(CampaignStateType.LAST_NAMES[rng.randi_range(0, CampaignStateType.LAST_NAMES.size() - 1)])
-	return "%s %s" % [fn, ln]
+static func _existing_names_map(state, faction_id: String) -> Dictionary:
+	var out := {}
+	if state == null:
+		return out
+	var bp := ensure_empire_bupers(state, faction_id)
+	for bucket_k in ["reserve", "candidates", "admirals", "kia", "retired"]:
+		var arr: Array = bp.get(bucket_k, []) as Array
+		for raw_o in arr:
+			if typeof(raw_o) == TYPE_DICTIONARY:
+				var nm := str((raw_o as Dictionary).get("name", ""))
+				if nm != "":
+					out[nm] = true
+	for raw_f in state.fleets:
+		if typeof(raw_f) != TYPE_DICTIONARY:
+			continue
+		var flt: Dictionary = raw_f
+		if str(flt.get("faction", "")) != faction_id:
+			continue
+		var fadm = flt.get("admiral", {})
+		if typeof(fadm) == TYPE_DICTIONARY:
+			var anm := str((fadm as Dictionary).get("name", ""))
+			if anm != "":
+				out[anm] = true
+		for raw_s in flt.get("ships", []):
+			if typeof(raw_s) != TYPE_DICTIONARY:
+				continue
+			var sh: Dictionary = raw_s
+			var cap = sh.get("captain", {})
+			if typeof(cap) == TYPE_DICTIONARY:
+				var cnm := str((cap as Dictionary).get("name", ""))
+				if cnm != "":
+					out[cnm] = true
+			var offs = sh.get("officers", {})
+			if typeof(offs) == TYPE_DICTIONARY:
+				for rk in (offs as Dictionary).keys():
+					var ro = (offs as Dictionary)[rk]
+					if typeof(ro) == TYPE_DICTIONARY:
+						var rnm := str((ro as Dictionary).get("name", ""))
+						if rnm != "":
+							out[rnm] = true
+	return out
+
+
+static func _roll_name(rng: RandomNumberGenerator, faction_id: String = "", used_names: Dictionary = {}) -> String:
+	return CharacterNamesType.roll_name(faction_id, rng, used_names)
 
 
 static func _roll_grade(state, faction_id: String, officer_bias: bool) -> String:
@@ -323,9 +365,10 @@ static func _make_officer(state, faction_id: String, role: String, grade: String
 			base_hire += 25
 		else:
 			base_hire = maxi(20, base_hire - 15)
+	var used_map := _existing_names_map(state, faction_id)
 	return {
 		"id": oid,
-		"name": _roll_name(state.rng),
+		"name": _roll_name(state.rng, faction_id, used_map),
 		"role": role,
 		"grade": grade,
 		"personality": pers,

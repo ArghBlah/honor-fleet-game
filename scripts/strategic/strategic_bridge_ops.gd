@@ -922,11 +922,16 @@ func _spawn_scenario_reinforcement(wave: Dictionary) -> void:
 		g.SilentRunningType.reset(s)
 		g.StealthType.reset(s)
 		s["sidewalls_down"] = false
-		s["captain"] = {"name": g.CampaignStateType.random_name(), "personality": g.OfficerPersonalityType.pick(randi_range(1, g.OfficerPersonalityType.total_weight())), "known": side_s == "friendly", "casualty": ""}
+		var wave_fac: String = "haven"
+		if side_s == "friendly":
+			wave_fac = str(g.strategic_state.player_faction) if g.strategic_state != null else "manticore"
+		elif not (g.active_strategic_encounter as Dictionary).is_empty():
+			wave_fac = str((g.active_strategic_encounter as Dictionary).get("enemy_faction", "haven"))
+		s["captain"] = {"name": g.CampaignStateType.random_name(wave_fac), "personality": g.OfficerPersonalityType.pick(randi_range(1, g.OfficerPersonalityType.total_weight())), "known": side_s == "friendly", "casualty": ""}
 		var r_offs := {}
 		for role in g.GRADE_ROLES:
 			var rg = g._grade(s, role)
-			var ro = g.CampaignStateType.new_officer(rg)
+			var ro = g.CampaignStateType.new_officer(rg, wave_fac)
 			ro["casualty"] = ""
 			if role != "CREW":
 				ro["traits"] = g.OfficerTraitsType.roll_starting_traits(role, rg, g.damage_rng)

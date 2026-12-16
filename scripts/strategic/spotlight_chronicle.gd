@@ -55,6 +55,147 @@ const NEMESIS_PRESETS := {
 	},
 }
 
+const NEMESIS_POOLS := {
+	"pirates": [
+		{
+			"name": "Commodore 'Red' Vane",
+			"title": "Corsair Lord",
+			"portrait_id": "pirates/nemesis_01",
+			"tagline": "Notorious Silesian raider who targets unescorted hyper-limit freighters.",
+		},
+		{
+			"name": "Captain Orla 'Ghost' Briggs",
+			"title": "Shadow Syndicate Queen",
+			"portrait_id": "pirates/nemesis_02",
+			"tagline": "Stealth-running commerce raider who vanishes into Silesian belt debris.",
+		},
+		{
+			"name": "Warlord Drago 'Iron' Korr",
+			"title": "Cartel Dreadnought Master",
+			"portrait_id": "pirates/nemesis_01",
+			"tagline": "Former Confederacy officer commanding a ruthless heavy-cruiser pack.",
+		},
+		{
+			"name": "Admiral Maren 'Viper' Locke",
+			"title": "Freebooter Commodore",
+			"portrait_id": "pirates/nemesis_02",
+			"tagline": "Cold-blooded mercenary known for ECM ambushes along frontier trade lanes.",
+		},
+	],
+	"haven": [
+		{
+			"name": "Citizen-Admiral Henri Moreau",
+			"title": "Task Force Commander",
+			"portrait_id": "haven/flag_02",
+			"tagline": "Relentless Havenite wolfpack tactician known for bold missile ambushes.",
+		},
+		{
+			"name": "Admiral Claire Vasseur",
+			"title": "Battlecruiser Squadron Chief",
+			"portrait_id": "haven/flag_01",
+			"tagline": "Aggressive Republican fast-raider specialist who hunts outlying pickets.",
+		},
+		{
+			"name": "Citizen-Admiral Marcel Beaumont",
+			"title": "Wall of Battle Strategist",
+			"portrait_id": "haven/flag_02",
+			"tagline": "Hard-driving artillery officer who favors crushing long-range salvo duels.",
+		},
+		{
+			"name": "Admiral Sabine Deschamps",
+			"title": "Frontier Assault Commander",
+			"portrait_id": "haven/flag_01",
+			"tagline": "Calculating Havenite tactician adept at EW saturation and flank sweeps.",
+		},
+	],
+	"manticore": [
+		{
+			"name": "Vice Admiral Alistair Vance",
+			"title": "Home Fleet Strategist",
+			"portrait_id": "manticore/flag_02",
+			"tagline": "Cool-headed Manticoran tactician who excels at long-range salvo duels.",
+		},
+		{
+			"name": "Rear Admiral Fiona MacAllister",
+			"title": "Royal Cruiser Force Commander",
+			"portrait_id": "manticore/flag_01",
+			"tagline": "Audacious Manticoran scout admiral famous for precision off-axis approaches.",
+		},
+		{
+			"name": "Vice Admiral Lord Duncan Ashworth",
+			"title": "Junction Defense Commander",
+			"portrait_id": "manticore/flag_02",
+			"tagline": "Aristocratic RMN perfectionist whose ships drill relentless point defense.",
+		},
+		{
+			"name": "Admiral Lady Catriona Sinclair",
+			"title": "Strike Squadron Leader",
+			"portrait_id": "manticore/flag_01",
+			"tagline": "Disciplined Royal Navy veteran who turns defensive ambushes into routs.",
+		},
+	],
+	"andermani": [
+		{
+			"name": "Konteradmiral Katrin von Falken",
+			"title": "Imperial Cruiser Chief",
+			"portrait_id": "andermani/flag_02",
+			"tagline": "Aristocratic Andermani duelist who punishes overextended frontier patrols.",
+		},
+		{
+			"name": "Vizeadmiral Wei-Ming Huang",
+			"title": "Imperial Battle Squadron",
+			"portrait_id": "andermani/flag_01",
+			"tagline": "Methodical Imperial strategist who breaks lines with synchronized missile waves.",
+		},
+		{
+			"name": "Konteradmiral Lukas von Kreutz",
+			"title": "Prussian-School Tactician",
+			"portrait_id": "andermani/flag_02",
+			"tagline": "Unflinching close-action officer who closes rapidly to energy broadside range.",
+		},
+		{
+			"name": "Admiral Xiao-Lan Zhang",
+			"title": "Border March Commander",
+			"portrait_id": "andermani/flag_01",
+			"tagline": "Resourceful Imperial fleet commander who defends marchworlds with iron resolve.",
+		},
+	],
+	"silesia": [
+		{
+			"name": "Admiral Marek Kowalski",
+			"title": "Confederacy Warlord",
+			"portrait_id": "silesia/flag_02",
+			"tagline": "Cunning Silesian privateer-admiral who fights on his own terms.",
+		},
+		{
+			"name": "Marshal Zofia Zielinska",
+			"title": "Independent League Commander",
+			"portrait_id": "silesia/flag_01",
+			"tagline": "Fierce Silesian coalition commander guarding frontier trade corridors.",
+		},
+		{
+			"name": "Admiral Vaclav Dvorak",
+			"title": "Sector Escort Admiral",
+			"portrait_id": "silesia/flag_02",
+			"tagline": "Hardened anti-pirate veteran turned defiant Confederacy line commander.",
+		},
+		{
+			"name": "Commodore Ewa Kaminska",
+			"title": "Frontier Raider Chief",
+			"portrait_id": "silesia/flag_01",
+			"tagline": "Elusive Silesian tactician specializing in feints and ambush trajectories.",
+		},
+	],
+}
+
+
+static func _pick_nemesis_def(faction_id: String, rng: RandomNumberGenerator) -> Dictionary:
+	var pool: Array = NEMESIS_POOLS.get(faction_id, []) as Array
+	if not pool.is_empty():
+		var idx: int = rng.randi_range(0, pool.size() - 1) if rng != null else (randi() % pool.size())
+		return pool[idx] as Dictionary
+	return NEMESIS_PRESETS.get(faction_id, NEMESIS_PRESETS["pirates"]) as Dictionary
+
 
 static func _date_str(state) -> String:
 	if state != null and state.has_method("date_string"):
@@ -104,7 +245,7 @@ static func _seed_nemeses(state, ch: Dictionary) -> void:
 	var nems: Array = []
 	var pf := str(state.player_faction)
 	# Always seed 1 Pirate Corsair Nemesis
-	var pdef: Dictionary = NEMESIS_PRESETS["pirates"]
+	var pdef: Dictionary = _pick_nemesis_def("pirates", state.rng)
 	nems.append({
 		"id": "nem_pirates",
 		"name": str(pdef["name"]),
@@ -128,7 +269,7 @@ static func _seed_nemeses(state, ch: Dictionary) -> void:
 		var rf := str(rf_raw)
 		if rf == pf or not NEMESIS_PRESETS.has(rf):
 			continue
-		var rdef: Dictionary = NEMESIS_PRESETS[rf]
+		var rdef: Dictionary = _pick_nemesis_def(rf, state.rng)
 		nems.append({
 			"id": "nem_%s" % rf,
 			"name": str(rdef["name"]),

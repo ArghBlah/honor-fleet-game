@@ -213,7 +213,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "178"
+const BUILD_LABEL := "179"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -5250,12 +5250,22 @@ func _captain_rank(s: Dictionary, side_ships: Array) -> String:
 	return "Captain"
 
 
+func _side_faction(is_hostile_side: bool) -> String:
+	if not is_hostile_side:
+		return str(strategic_state.player_faction) if strategic_state != null else "manticore"
+	if not active_strategic_encounter.is_empty():
+		return str(active_strategic_encounter.get("enemy_faction", "haven"))
+	return "haven"
+
+
 func _assign_captains() -> void:
+	var f_fac := _side_faction(false)
+	var h_fac := _side_faction(true)
 	for s in friendlies:
 		var record: Dictionary = campaign.ship(wardroom_campaign_ops._campaign_key(s))
 		var cap: Dictionary = record.get("captain", {})
 		if cap.is_empty():
-			cap = {"name": CampaignStateType.random_name(), "personality": OfficerPersonalityType.pick(randi_range(1, OfficerPersonalityType.total_weight())), "battles": 0}
+			cap = {"name": CampaignStateType.random_name(f_fac), "personality": OfficerPersonalityType.pick(randi_range(1, OfficerPersonalityType.total_weight())), "battles": 0}
 			record["captain"] = cap
 			_log("%s: %s %s takes command (%s)." % [s["name"], _captain_rank(s, friendlies), cap["name"], OfficerPersonalityType.display_name(str(cap["personality"]))])
 		cap["casualty"] = ""
@@ -5264,7 +5274,7 @@ func _assign_captains() -> void:
 	var enemy_flag := _side_decider(hostiles)
 	var enemy_flag_id := str(enemy_flag.get("id", ""))
 	for s in hostiles:
-		var cap_h: Dictionary = {"name": CampaignStateType.random_name(), "personality": OfficerPersonalityType.pick(randi_range(1, OfficerPersonalityType.total_weight())), "known": false, "casualty": ""}
+		var cap_h: Dictionary = {"name": CampaignStateType.random_name(h_fac), "personality": OfficerPersonalityType.pick(randi_range(1, OfficerPersonalityType.total_weight())), "known": false, "casualty": ""}
 		# Build 97 enemy parity: 35% chance the enemy flagship is led by a named rare commander.
 		if str(s["id"]) == enemy_flag_id and randi_range(1, 100) <= 35:
 			var pick_cid: String = str(OfficerTraitsType.RARE_ORDER[randi_range(0, OfficerTraitsType.RARE_ORDER.size() - 1)])
@@ -9438,11 +9448,12 @@ func _spawn_lac_squadron(carrier: Dictionary, wing: Dictionary, seq: int, slot_i
 	SilentRunningType.reset(sq)
 	StealthType.reset(sq)
 	sq["sidewalls_down"] = false
-	sq["captain"] = {"name": CampaignStateType.random_name(), "personality": OfficerPersonalityType.pick(randi_range(1, OfficerPersonalityType.total_weight())), "known": side_s == "friendly", "casualty": ""}
+	var sq_fac := _side_faction(side_s == "hostile")
+	sq["captain"] = {"name": CampaignStateType.random_name(sq_fac), "personality": OfficerPersonalityType.pick(randi_range(1, OfficerPersonalityType.total_weight())), "known": side_s == "friendly", "casualty": ""}
 	var offs := {}
 	for role in GRADE_ROLES:
 		var rg := _grade(sq, role)
-		var ro := CampaignStateType.new_officer(rg)
+		var ro := CampaignStateType.new_officer(rg, sq_fac)
 		ro["casualty"] = ""
 		if role != "CREW":
 			ro["traits"] = OfficerTraitsType.roll_starting_traits(role, rg, damage_rng)
@@ -9961,7 +9972,7 @@ func _check_bridge_casualties(ship: Dictionary, brg_hits: int, flg_hits: int) ->
 			var was_flag := str(_side_decider(side_ships).get("id", "")) == str(ship["id"])
 			_record_event("officer_casualty", {"ship_id": str(ship["id"]), "role": "CO", "name": old_name, "status": status})
 			if status == "kia":
-				var xo_name := CampaignStateType.random_name()
+				var xo_name := CampaignStateType.random_name(_side_faction(hostile_s))
 				var xo_pers := OfficerPersonalityType.pick(randi_range(1, OfficerPersonalityType.total_weight()))
 				ship["captain"] = {"name": xo_name, "personality": xo_pers, "casualty": "acting", "known": bool(cap.get("known", false))}
 				if not hostile_s:
