@@ -5,6 +5,7 @@ extends Control
 
 const StrategicStateType = preload("res://scripts/strategic/strategic_state.gd")
 const CicThemeType = preload("res://scripts/ui/cic_theme.gd")
+const CicWidgetsType = preload("res://scripts/ui/cic_widgets.gd")
 const MilspecPanelType = preload("res://scripts/ui/milspec_panel.gd")
 const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
 
@@ -37,6 +38,18 @@ var _wordmark_fleet_lbl: Label
 var _subtitle_lbl: Label
 var _footer_left_lbl: Label
 var _footer_palette_lbl: Label
+var _pal_lbl: Label
+var _campaign_hdr_strip: PanelContainer
+var _campaign_k_lbl: Label
+var _campaign_h_lbl: Label
+var _skirmish_hdr_strip: PanelContainer
+var _skirmish_k_lbl: Label
+var _skirmish_h_lbl: Label
+var _pros_hdr_lbl: Label
+var _cons_hdr_lbl: Label
+var _gal_lbl: Label
+var _idle_hdr_lbl: Label
+var _skirmish_title_lbls: Array = []
 
 var campaign_card: MilspecPanelType
 var _sub_dossier_card: MilspecPanelType
@@ -106,7 +119,7 @@ func _draw() -> void:
 		return
 	var w: float = maxf(640.0, size.x)
 	var h: float = maxf(400.0, size.y)
-	var font: Font = ThemeDB.fallback_font
+	var font: Font = CicThemeType.bold_font()
 
 	# 1. Void backdrop & subtle tactical azimuth grid
 	var bg_col: Color = CicThemeType.token("bg_space")
@@ -239,12 +252,14 @@ func _build_menu() -> void:
 	_status_lbl.text = "● ADMIRALTY CIC TERMINAL · ONLINE   |   POST-DIASPORA ERA · 1905 PD"
 	_status_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_status_lbl.add_theme_font_size_override("font_size", 11)
+	CicThemeType.apply_bold(_status_lbl)
 	top_bar.add_child(_status_lbl)
 
-	var pal_lbl := Label.new()
-	pal_lbl.text = "CIC PALETTE:"
-	pal_lbl.add_theme_font_size_override("font_size", 11)
-	top_bar.add_child(pal_lbl)
+	_pal_lbl = Label.new()
+	_pal_lbl.text = "CIC PALETTE:"
+	_pal_lbl.add_theme_font_size_override("font_size", 11)
+	CicThemeType.apply_bold(_pal_lbl)
+	top_bar.add_child(_pal_lbl)
 
 	palette_select = OptionButton.new()
 	palette_select.custom_minimum_size = Vector2(205.0, 28.0)
@@ -276,6 +291,7 @@ func _build_menu() -> void:
 	_overline_lbl = Label.new()
 	_overline_lbl.text = "— FLEET COMMAND & TACTICAL PLOT"
 	_overline_lbl.add_theme_font_size_override("font_size", 11)
+	CicThemeType.apply_bold(_overline_lbl)
 	title_box.add_child(_overline_lbl)
 
 	var wm_row := HBoxContainer.new()
@@ -285,16 +301,19 @@ func _build_menu() -> void:
 	_wordmark_prefix_lbl = Label.new()
 	_wordmark_prefix_lbl.text = "HONOR OF THE"
 	_wordmark_prefix_lbl.add_theme_font_size_override("font_size", 32)
+	CicThemeType.apply_bold(_wordmark_prefix_lbl)
 	wm_row.add_child(_wordmark_prefix_lbl)
 
 	_wordmark_fleet_lbl = Label.new()
 	_wordmark_fleet_lbl.text = "FLEET"
 	_wordmark_fleet_lbl.add_theme_font_size_override("font_size", 32)
+	CicThemeType.apply_bold(_wordmark_fleet_lbl)
 	wm_row.add_child(_wordmark_fleet_lbl)
 
 	_subtitle_lbl = Label.new()
 	_subtitle_lbl.text = "4X GALACTIC STRATEGY & SITS NAVAL WARFARE"
 	_subtitle_lbl.add_theme_font_size_override("font_size", 12)
+	CicThemeType.apply_bold(_subtitle_lbl)
 	title_box.add_child(_subtitle_lbl)
 
 	left_wrap.add_child(HSeparator.new())
@@ -357,7 +376,7 @@ func _build_menu() -> void:
 	root_v.add_child(foot)
 
 	_footer_left_lbl = Label.new()
-	_footer_left_lbl.text = "BUILD %s · GODOT 4.7 2D VECTOR ENGINE · MILSPEC CIC INTERFACE" % build_tag
+	_footer_left_lbl.text = "BUILD %s · GODOT 4.8 2D VECTOR ENGINE · MILSPEC CIC INTERFACE" % build_tag
 	_footer_left_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_footer_left_lbl.add_theme_font_size_override("font_size", 11)
 	foot.add_child(_footer_left_lbl)
@@ -365,6 +384,7 @@ func _build_menu() -> void:
 	_footer_palette_lbl = Label.new()
 	_footer_palette_lbl.text = "BORDER STYLE: MILSPEC BRACKETS [ ] · PALETTE: MANTICORAN NAVY"
 	_footer_palette_lbl.add_theme_font_size_override("font_size", 11)
+	CicThemeType.apply_bold(_footer_palette_lbl)
 	foot.add_child(_footer_palette_lbl)
 
 
@@ -386,20 +406,24 @@ func _build_campaign_stage(parent: Control) -> void:
 	vb.add_theme_constant_override("separation", 12)
 	campaign_card.add_child(vb)
 
+	_campaign_hdr_strip = CicWidgetsType.make_header_strip(CicThemeType.token("accent_primary"), 10.0, 6.0)
+	vb.add_child(_campaign_hdr_strip)
 	var hdr := HBoxContainer.new()
-	vb.add_child(hdr)
+	_campaign_hdr_strip.add_child(hdr)
 	var hdr_t := VBoxContainer.new()
 	hdr_t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hdr.add_child(hdr_t)
-	var k_lbl := Label.new()
-	k_lbl.text = "STRATEGIC COMMISSION · 1905 PD"
-	k_lbl.add_theme_font_size_override("font_size", 11)
-	k_lbl.add_theme_color_override("font_color", CicThemeType.token("accent_primary"))
-	hdr_t.add_child(k_lbl)
-	var h_lbl := Label.new()
-	h_lbl.text = "SELECT STAR NATION"
-	h_lbl.add_theme_font_size_override("font_size", 17)
-	hdr_t.add_child(h_lbl)
+	_campaign_k_lbl = Label.new()
+	_campaign_k_lbl.text = "STRATEGIC COMMISSION · 1905 PD"
+	_campaign_k_lbl.add_theme_font_size_override("font_size", 11)
+	_campaign_k_lbl.add_theme_color_override("font_color", CicThemeType.token("accent_primary"))
+	CicThemeType.apply_bold(_campaign_k_lbl)
+	hdr_t.add_child(_campaign_k_lbl)
+	_campaign_h_lbl = Label.new()
+	_campaign_h_lbl.text = "SELECT STAR NATION"
+	_campaign_h_lbl.add_theme_font_size_override("font_size", 17)
+	CicThemeType.apply_bold(_campaign_h_lbl)
+	hdr_t.add_child(_campaign_h_lbl)
 	var close_b := Button.new()
 	close_b.text = "✕ Close"
 	close_b.pressed.connect(func() -> void: open_stage("idle"))
@@ -450,6 +474,7 @@ func _build_campaign_stage(parent: Control) -> void:
 	emp_crest_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	emp_crest_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	emp_crest_lbl.add_theme_font_size_override("font_size", 15)
+	CicThemeType.apply_bold(emp_crest_lbl)
 	_crest_box.add_child(emp_crest_lbl)
 
 	var name_col := VBoxContainer.new()
@@ -458,6 +483,7 @@ func _build_campaign_stage(parent: Control) -> void:
 	emp_name_lbl = Label.new()
 	emp_name_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	emp_name_lbl.add_theme_font_size_override("font_size", 13)
+	CicThemeType.apply_bold(emp_name_lbl)
 	name_col.add_child(emp_name_lbl)
 	emp_prefix_lbl = Label.new()
 	emp_prefix_lbl.add_theme_font_size_override("font_size", 11)
@@ -485,22 +511,24 @@ func _build_campaign_stage(parent: Control) -> void:
 	rv.add_theme_constant_override("separation", 8)
 	body_hb.add_child(rv)
 
-	var pros_hdr := Label.new()
-	pros_hdr.text = "+ STRATEGIC STRENGTHS"
-	pros_hdr.add_theme_font_size_override("font_size", 11)
-	pros_hdr.add_theme_color_override("font_color", CicThemeType.token("good"))
-	rv.add_child(pros_hdr)
+	_pros_hdr_lbl = Label.new()
+	_pros_hdr_lbl.text = "+ STRATEGIC STRENGTHS"
+	_pros_hdr_lbl.add_theme_font_size_override("font_size", 11)
+	_pros_hdr_lbl.add_theme_color_override("font_color", CicThemeType.token("good"))
+	CicThemeType.apply_bold(_pros_hdr_lbl)
+	rv.add_child(_pros_hdr_lbl)
 
 	emp_pros_lbl = Label.new()
 	emp_pros_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	emp_pros_lbl.add_theme_font_size_override("font_size", 12)
 	rv.add_child(emp_pros_lbl)
 
-	var cons_hdr := Label.new()
-	cons_hdr.text = "− VULNERABILITIES"
-	cons_hdr.add_theme_font_size_override("font_size", 11)
-	cons_hdr.add_theme_color_override("font_color", CicThemeType.token("alert"))
-	rv.add_child(cons_hdr)
+	_cons_hdr_lbl = Label.new()
+	_cons_hdr_lbl.text = "− VULNERABILITIES"
+	_cons_hdr_lbl.add_theme_font_size_override("font_size", 11)
+	_cons_hdr_lbl.add_theme_color_override("font_color", CicThemeType.token("alert"))
+	CicThemeType.apply_bold(_cons_hdr_lbl)
+	rv.add_child(_cons_hdr_lbl)
 
 	emp_cons_lbl = Label.new()
 	emp_cons_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -529,11 +557,12 @@ func _build_campaign_stage(parent: Control) -> void:
 	var gal_bar := HBoxContainer.new()
 	gal_bar.add_theme_constant_override("separation", 6)
 	vb.add_child(gal_bar)
-	var gal_lbl := Label.new()
-	gal_lbl.text = "GALAXY:"
-	gal_lbl.add_theme_font_size_override("font_size", 11)
-	gal_lbl.add_theme_color_override("font_color", CicThemeType.token("accent"))
-	gal_bar.add_child(gal_lbl)
+	_gal_lbl = Label.new()
+	_gal_lbl.text = "GALAXY:"
+	_gal_lbl.add_theme_font_size_override("font_size", 11)
+	_gal_lbl.add_theme_color_override("font_color", CicThemeType.token("accent_primary"))
+	CicThemeType.apply_bold(_gal_lbl)
+	gal_bar.add_child(_gal_lbl)
 
 	_gal_canon_btn = Button.new()
 	_gal_canon_btn.text = "Canonical (30)"
@@ -583,6 +612,7 @@ func _build_campaign_stage(parent: Control) -> void:
 	_gal_count_lbl.custom_minimum_size = Vector2(28.0, 0.0)
 	_gal_count_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_gal_count_lbl.add_theme_font_size_override("font_size", 12)
+	CicThemeType.apply_bold(_gal_count_lbl)
 	_gal_opts_row.add_child(_gal_count_lbl)
 
 	var plus_btn := Button.new()
@@ -685,10 +715,12 @@ func _make_capability_bar(cap_title: String) -> Dictionary:
 	t_lbl.text = cap_title
 	t_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	t_lbl.add_theme_font_size_override("font_size", 10)
+	CicThemeType.apply_bold(t_lbl)
 	row.add_child(t_lbl)
 	var val_lbl := Label.new()
 	val_lbl.text = "100%"
 	val_lbl.add_theme_font_size_override("font_size", 11)
+	CicThemeType.apply_bold(val_lbl)
 	row.add_child(val_lbl)
 
 	var track := ColorRect.new()
@@ -718,11 +750,13 @@ func _make_stat_tile(tile_title: String) -> Dictionary:
 	k.text = tile_title
 	k.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	k.add_theme_font_size_override("font_size", 10)
+	CicThemeType.apply_bold(k)
 	v.add_child(k)
 	var val := Label.new()
 	val.text = "0"
 	val.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	val.add_theme_font_size_override("font_size", 13)
+	CicThemeType.apply_bold(val)
 	v.add_child(val)
 	return {"card": card, "val": val}
 
@@ -737,20 +771,24 @@ func _build_skirmish_stage(parent: Control) -> void:
 	vb.add_theme_constant_override("separation", 12)
 	skirmish_card.add_child(vb)
 
+	_skirmish_hdr_strip = CicWidgetsType.make_header_strip(CicThemeType.token("accent_secondary"), 10.0, 6.0)
+	vb.add_child(_skirmish_hdr_strip)
 	var hdr := HBoxContainer.new()
-	vb.add_child(hdr)
+	_skirmish_hdr_strip.add_child(hdr)
 	var hdr_t := VBoxContainer.new()
 	hdr_t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hdr.add_child(hdr_t)
-	var k_lbl := Label.new()
-	k_lbl.text = "DIRECT COMBAT SIMULATION"
-	k_lbl.add_theme_font_size_override("font_size", 11)
-	k_lbl.add_theme_color_override("font_color", CicThemeType.token("accent_secondary"))
-	hdr_t.add_child(k_lbl)
-	var h_lbl := Label.new()
-	h_lbl.text = "QUICK TACTICAL BATTLE & SCENARIOS"
-	h_lbl.add_theme_font_size_override("font_size", 17)
-	hdr_t.add_child(h_lbl)
+	_skirmish_k_lbl = Label.new()
+	_skirmish_k_lbl.text = "DIRECT COMBAT SIMULATION"
+	_skirmish_k_lbl.add_theme_font_size_override("font_size", 11)
+	_skirmish_k_lbl.add_theme_color_override("font_color", CicThemeType.token("accent_secondary"))
+	CicThemeType.apply_bold(_skirmish_k_lbl)
+	hdr_t.add_child(_skirmish_k_lbl)
+	_skirmish_h_lbl = Label.new()
+	_skirmish_h_lbl.text = "QUICK TACTICAL BATTLE & SCENARIOS"
+	_skirmish_h_lbl.add_theme_font_size_override("font_size", 17)
+	CicThemeType.apply_bold(_skirmish_h_lbl)
+	hdr_t.add_child(_skirmish_h_lbl)
 	var close_b := Button.new()
 	close_b.text = "✕ Close"
 	close_b.pressed.connect(func() -> void: open_stage("idle"))
@@ -764,6 +802,7 @@ func _build_skirmish_stage(parent: Control) -> void:
 	grid.add_theme_constant_override("v_separation", 10)
 	vb.add_child(grid)
 
+	_skirmish_title_lbls.clear()
 	for spec in [
 		["01 · BASILISK STATION", "Light Cruiser Duel · HMS Fearless vs PRN Q-Ship Raider"],
 		["02 · YELTSIN'S STAR", "Wall of Battle Intercept · Superdreadnought Pod Exchange"],
@@ -781,7 +820,9 @@ func _build_skirmish_stage(parent: Control) -> void:
 		var st := Label.new()
 		st.text = str(spec[0])
 		st.add_theme_font_size_override("font_size", 12)
+		CicThemeType.apply_bold(st)
 		sv.add_child(st)
+		_skirmish_title_lbls.append(st)
 		var sd := Label.new()
 		sd.text = str(spec[1])
 		sd.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -807,11 +848,12 @@ func _build_idle_stage(parent: Control) -> void:
 	idle_box.add_theme_constant_override("separation", 4)
 	parent.add_child(idle_box)
 
-	var h := Label.new()
-	h.text = "FLAGSHIP TELEMETRY READY"
-	h.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	h.add_theme_font_size_override("font_size", 12)
-	idle_box.add_child(h)
+	_idle_hdr_lbl = Label.new()
+	_idle_hdr_lbl.text = "FLAGSHIP TELEMETRY READY"
+	_idle_hdr_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_idle_hdr_lbl.add_theme_font_size_override("font_size", 12)
+	CicThemeType.apply_bold(_idle_hdr_lbl)
+	idle_box.add_child(_idle_hdr_lbl)
 
 	var d := Label.new()
 	d.text = "Select an Admiralty operation from the left console"
@@ -911,10 +953,25 @@ func refresh_continue_state() -> void:
 	refresh_cic_theme()
 
 
+func _make_strip_style(accent: Color, pad_x: float = 10.0, pad_y: float = 6.0) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(accent.r * 0.30, accent.g * 0.30, accent.b * 0.30, 0.38)
+	sb.border_color = Color(accent.r, accent.g, accent.b, 0.42)
+	sb.border_width_bottom = 1
+	sb.corner_radius_top_left = 3
+	sb.corner_radius_top_right = 3
+	sb.content_margin_left = pad_x
+	sb.content_margin_right = pad_x
+	sb.content_margin_top = pad_y
+	sb.content_margin_bottom = pad_y
+	return sb
+
+
 func refresh_cic_theme() -> void:
 	var prim: Color = CicThemeType.token("accent_primary")
 	var sec: Color = CicThemeType.token("accent_secondary")
 	var good_c: Color = CicThemeType.token("good")
+	var alert_c: Color = CicThemeType.token("alert")
 	var muted: Color = CicThemeType.token("text_muted")
 	var main_c: Color = CicThemeType.token("text_main")
 
@@ -927,6 +984,8 @@ func refresh_cic_theme() -> void:
 
 	if _status_lbl != null:
 		_status_lbl.add_theme_color_override("font_color", prim)
+	if _pal_lbl != null:
+		_pal_lbl.add_theme_color_override("font_color", muted)
 	if _overline_lbl != null:
 		_overline_lbl.add_theme_color_override("font_color", sec)
 	if _wordmark_prefix_lbl != null:
@@ -935,6 +994,30 @@ func refresh_cic_theme() -> void:
 		_wordmark_fleet_lbl.add_theme_color_override("font_color", prim)
 	if _subtitle_lbl != null:
 		_subtitle_lbl.add_theme_color_override("font_color", muted)
+	if _campaign_hdr_strip != null:
+		_campaign_hdr_strip.add_theme_stylebox_override("panel", _make_strip_style(prim, 10.0, 6.0))
+	if _campaign_k_lbl != null:
+		_campaign_k_lbl.add_theme_color_override("font_color", prim)
+	if _campaign_h_lbl != null:
+		_campaign_h_lbl.add_theme_color_override("font_color", main_c)
+	if _skirmish_hdr_strip != null:
+		_skirmish_hdr_strip.add_theme_stylebox_override("panel", _make_strip_style(sec, 10.0, 6.0))
+	if _skirmish_k_lbl != null:
+		_skirmish_k_lbl.add_theme_color_override("font_color", sec)
+	if _skirmish_h_lbl != null:
+		_skirmish_h_lbl.add_theme_color_override("font_color", main_c)
+	if _pros_hdr_lbl != null:
+		_pros_hdr_lbl.add_theme_color_override("font_color", good_c)
+	if _cons_hdr_lbl != null:
+		_cons_hdr_lbl.add_theme_color_override("font_color", alert_c)
+	if _gal_lbl != null:
+		_gal_lbl.add_theme_color_override("font_color", prim)
+	if _idle_hdr_lbl != null:
+		_idle_hdr_lbl.add_theme_color_override("font_color", prim)
+	for stl in _skirmish_title_lbls:
+		var lbl_s: Label = stl
+		if lbl_s != null:
+			lbl_s.add_theme_color_override("font_color", prim)
 	if _footer_left_lbl != null:
 		_footer_left_lbl.add_theme_color_override("font_color", CicThemeType.token("text_dim"))
 	if _footer_palette_lbl != null:

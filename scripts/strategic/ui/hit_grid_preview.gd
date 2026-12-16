@@ -3,6 +3,8 @@
 class_name HitGridPreview
 extends Control
 
+const CicThemeType = preload("res://scripts/ui/cic_theme.gd")
+
 const FULL_COLS := 19
 
 const CODE_TOOLTIPS := {
@@ -133,9 +135,11 @@ func _gui_input(event: InputEvent) -> void:
 
 func _draw() -> void:
 	draw_rect(Rect2(Vector2.ZERO, size), Color(0.02, 0.035, 0.06, 0.95))
+	draw_rect(Rect2(Vector2.ZERO, size), Color(0.24, 0.56, 0.78, 0.48), false, 1.0)
 	if grid_rows.is_empty():
 		return
-	var font := ThemeDB.fallback_font
+	var font_bold: Font = CicThemeType.bold_font()
+	var font_reg: Font = CicThemeType.regular_font()
 	var pad := 8.0
 	var legend_h := 24.0
 	var avail_w := maxf(40.0, size.x - pad * 2.0)
@@ -163,7 +167,7 @@ func _draw() -> void:
 				draw_rect(r_box, Color(1.0, 1.0, 1.0, 0.98), false, 2.0)
 			if cw >= 13.0 and ch >= 10.0 and code != "hull":
 				var short_c := "PO" if code == "pod" else ("BY" if code == "bay" else (code.substr(0, 3) if cw >= 28.0 and code.length() <= 3 else (code.substr(0, 2) if code.length() > 2 else code)))
-				draw_string(font, Vector2(x, y + ch * 0.70), short_c, HORIZONTAL_ALIGNMENT_CENTER, cell_sz.x, cell_fsize, Color(0.03, 0.04, 0.06, 0.95))
+				draw_string(font_bold, Vector2(x, y + ch * 0.70), short_c, HORIZONTAL_ALIGNMENT_CENTER, cell_sz.x, cell_fsize, Color(0.03, 0.04, 0.06, 0.95))
 	# Evenly spaced color legend along the bottom
 	var legend_items := [
 		[Color(0.95, 0.36, 0.28), "Weapons"],
@@ -181,5 +185,5 @@ func _draw() -> void:
 	var lx := pad
 	for item in legend_items:
 		draw_rect(Rect2(Vector2(lx, ly + 1.0), Vector2(10.0, 10.0)), Color(item[0]))
-		draw_string(font, Vector2(lx + 14.0, ly + 10.0), str(item[1]), HORIZONTAL_ALIGNMENT_LEFT, -1, leg_fsize, Color(0.78, 0.86, 0.94))
+		draw_string(font_reg, Vector2(lx + 14.0, ly + 10.0), str(item[1]), HORIZONTAL_ALIGNMENT_LEFT, -1, leg_fsize, Color(0.78, 0.86, 0.94))
 		lx += leg_step

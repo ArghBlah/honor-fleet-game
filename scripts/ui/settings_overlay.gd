@@ -6,6 +6,7 @@ extends Control
 const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
 const HotkeyConfigType = preload("res://scripts/ui/hotkey_config.gd")
 const CicThemeType = preload("res://scripts/ui/cic_theme.gd")
+const CicWidgetsType = preload("res://scripts/ui/cic_widgets.gd")
 const MilspecPanelType = preload("res://scripts/ui/milspec_panel.gd")
 const TacticalAudioType = preload("res://scripts/audio/tactical_audio.gd")
 const CicPagedListType = preload("res://scripts/ui/cic_paged_list.gd")
@@ -38,6 +39,7 @@ var _hotkey_hint_lbl: Label
 var _hotkey_btns: Dictionary = {}
 var _hotkey_cat_lbls: Array[Label] = []
 var _hotkey_cards: Array[PanelContainer] = []
+var _hotkey_card_by_aid: Dictionary = {}
 var _hotkey_desc_lbls: Array[Label] = []
 
 var scale_slider: HSlider
@@ -51,8 +53,10 @@ var chatter_sfx_check: CheckBox
 var map_preset_btns: Dictionary = {}
 var palette_btns: Dictionary = {}
 var palette_desc_lbl: Label
+var _hdr_strip: PanelContainer = null
 var _title_lbl: Label
 var _palette_hdr_lbl: Label
+var _scale_hdr_lbl: Label = null
 var _audio_hdr_lbl: Label
 var _done_btn: Button
 var _main_card: MilspecPanelType
@@ -138,13 +142,16 @@ func _build_ui() -> void:
 	vb.add_theme_constant_override("separation", 10)
 	_main_card.add_child(vb)
 
+	_hdr_strip = CicWidgetsType.make_header_strip(CicThemeType.token("accent_primary"), 10.0, 6.0)
+	vb.add_child(_hdr_strip)
 	var hdr := HBoxContainer.new()
-	vb.add_child(hdr)
+	_hdr_strip.add_child(hdr)
 	_title_lbl = Label.new()
 	_title_lbl.text = "CIC INTERFACE, DISPLAY, AUDIO & HOTKEYS"
 	_title_lbl.add_theme_font_size_override("font_size", 17)
 	_title_lbl.add_theme_color_override("font_color", CicThemeType.token("accent_primary"))
 	_title_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	CicThemeType.apply_bold(_title_lbl)
 	hdr.add_child(_title_lbl)
 	var close_top := Button.new()
 	close_top.text = "Close (Esc)"
@@ -182,6 +189,7 @@ func _build_ui() -> void:
 	_palette_hdr_lbl.text = "CIC COLOR PALETTE (Milspec Brackets [ ] · Applies Across All Screens)"
 	_palette_hdr_lbl.add_theme_font_size_override("font_size", 13)
 	_palette_hdr_lbl.add_theme_color_override("font_color", CicThemeType.token("accent_primary"))
+	CicThemeType.apply_bold(_palette_hdr_lbl)
 	_display_page.add_child(_palette_hdr_lbl)
 
 	var pal_row := HBoxContainer.new()
@@ -205,9 +213,17 @@ func _build_ui() -> void:
 
 	_display_page.add_child(HSeparator.new())
 
+	_scale_hdr_lbl = Label.new()
+	_scale_hdr_lbl.text = "UI TEXT SCALE & LIVE PREVIEW"
+	_scale_hdr_lbl.add_theme_font_size_override("font_size", 13)
+	_scale_hdr_lbl.add_theme_color_override("font_color", CicThemeType.token("accent_primary"))
+	CicThemeType.apply_bold(_scale_hdr_lbl)
+	_display_page.add_child(_scale_hdr_lbl)
+
 	var sub := Label.new()
-	sub.text = "UI Text Size — scales menus, Star Map panels, Bureau screens, tooltips, and Tactical readouts."
+	sub.text = "Scales menus, Star Map, Bureaus, tooltips, and Tactical readouts."
 	sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	sub.add_theme_font_size_override("font_size", 12)
 	sub.add_theme_color_override("font_color", Color(0.78, 0.86, 0.94))
 	_display_page.add_child(sub)
 
@@ -255,6 +271,7 @@ func _build_ui() -> void:
 	pct_lbl.custom_minimum_size = Vector2(58.0, 0.0)
 	pct_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	pct_lbl.add_theme_color_override("font_color", Color(1.0, 0.88, 0.45))
+	CicThemeType.apply_bold(pct_lbl)
 	s_row.add_child(pct_lbl)
 
 	_prev_card = MilspecPanelType.new(true, false, 12.0, 10.0)
@@ -273,6 +290,7 @@ func _build_ui() -> void:
 	_audio_hdr_lbl.text = "COMBAT AUDIO (44.1 kHz War DSP)"
 	_audio_hdr_lbl.add_theme_font_size_override("font_size", 14)
 	_audio_hdr_lbl.add_theme_color_override("font_color", CicThemeType.token("accent_primary"))
+	CicThemeType.apply_bold(_audio_hdr_lbl)
 	_display_page.add_child(_audio_hdr_lbl)
 
 	var a_row := HBoxContainer.new()
@@ -305,6 +323,7 @@ func _build_ui() -> void:
 	sfx_pct_lbl.custom_minimum_size = Vector2(58.0, 0.0)
 	sfx_pct_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	sfx_pct_lbl.add_theme_color_override("font_color", Color(1.0, 0.88, 0.45))
+	CicThemeType.apply_bold(sfx_pct_lbl)
 	a_row.add_child(sfx_pct_lbl)
 
 	var aud_row := HBoxContainer.new()
@@ -409,6 +428,7 @@ func _build_ui() -> void:
 		card.tooltip_text = str(act["desc"])
 		hk_grid.add_child(card)
 		_hotkey_cards.append(card)
+		_hotkey_card_by_aid[aid] = card
 
 		var card_v := VBoxContainer.new()
 		card_v.add_theme_constant_override("separation", 3)
@@ -427,6 +447,7 @@ func _build_ui() -> void:
 		cat_lbl.text = cat.to_upper()
 		cat_lbl.add_theme_font_size_override("font_size", 10)
 		cat_lbl.add_theme_color_override("font_color", CicThemeType.token("accent_primary"))
+		CicThemeType.apply_bold(cat_lbl)
 		title_v.add_child(cat_lbl)
 		_hotkey_cat_lbls.append(cat_lbl)
 
@@ -434,6 +455,7 @@ func _build_ui() -> void:
 		name_lbl.text = str(act["label"])
 		name_lbl.add_theme_font_size_override("font_size", 12)
 		name_lbl.clip_text = true
+		CicThemeType.apply_bold(name_lbl)
 		title_v.add_child(name_lbl)
 
 		var bind_btn := Button.new()
@@ -535,10 +557,24 @@ func refresh_cic_theme() -> void:
 	var good_c: Color = CicThemeType.token("good")
 	var muted: Color = CicThemeType.token("text_muted")
 	var txt_main: Color = CicThemeType.token("text_main")
+	if _hdr_strip != null:
+		var hsb := StyleBoxFlat.new()
+		hsb.bg_color = Color(prim.r * 0.30, prim.g * 0.30, prim.b * 0.30, 0.38)
+		hsb.border_color = Color(prim.r, prim.g, prim.b, 0.42)
+		hsb.border_width_bottom = 1
+		hsb.corner_radius_top_left = 3
+		hsb.corner_radius_top_right = 3
+		hsb.content_margin_left = 10.0
+		hsb.content_margin_right = 10.0
+		hsb.content_margin_top = 6.0
+		hsb.content_margin_bottom = 6.0
+		_hdr_strip.add_theme_stylebox_override("panel", hsb)
 	if _title_lbl != null:
 		_title_lbl.add_theme_color_override("font_color", prim)
 	if _palette_hdr_lbl != null:
 		_palette_hdr_lbl.add_theme_color_override("font_color", prim)
+	if _scale_hdr_lbl != null:
+		_scale_hdr_lbl.add_theme_color_override("font_color", prim)
 	if _audio_hdr_lbl != null:
 		_audio_hdr_lbl.add_theme_color_override("font_color", prim)
 	for cl in _hotkey_cat_lbls:
@@ -547,10 +583,40 @@ func refresh_cic_theme() -> void:
 	for dl in _hotkey_desc_lbls:
 		if dl != null:
 			dl.add_theme_color_override("font_color", muted)
-	var card_sb := CicThemeType.make_panel_style(true, false, 8.0, 6.0)
+	var card_sb := StyleBoxFlat.new()
+	card_sb.bg_color = CicThemeType.token("bg_elevated")
+	card_sb.border_color = CicThemeType.token("border_main")
+	card_sb.border_width_left = 2
+	card_sb.border_width_top = 1
+	card_sb.border_width_right = 1
+	card_sb.border_width_bottom = 1
+	card_sb.set_corner_radius_all(3)
+	card_sb.content_margin_left = 10.0
+	card_sb.content_margin_right = 10.0
+	card_sb.content_margin_top = 7.0
+	card_sb.content_margin_bottom = 7.0
 	for hc in _hotkey_cards:
 		if hc != null:
 			hc.add_theme_stylebox_override("panel", card_sb)
+	if _capturing_action != "" and _hotkey_card_by_aid.has(_capturing_action):
+		var cap_card: PanelContainer = _hotkey_card_by_aid[_capturing_action]
+		if cap_card != null:
+			var cap_sb := StyleBoxFlat.new()
+			cap_sb.bg_color = CicThemeType.token("bg_elevated")
+			cap_sb.border_color = sec
+			cap_sb.border_width_left = 3
+			cap_sb.border_width_top = 1
+			cap_sb.border_width_right = 1
+			cap_sb.border_width_bottom = 1
+			cap_sb.set_corner_radius_all(3)
+			cap_sb.content_margin_left = 10.0
+			cap_sb.content_margin_right = 10.0
+			cap_sb.content_margin_top = 7.0
+			cap_sb.content_margin_bottom = 7.0
+			cap_sb.shadow_color = Color(sec.r, sec.g, sec.b, 0.28)
+			cap_sb.shadow_size = 5
+			cap_sb.shadow_offset = Vector2.ZERO
+			cap_card.add_theme_stylebox_override("panel", cap_sb)
 	if _tab_display_btn != null:
 		var d_act := _active_tab == "display"
 		_tab_display_btn.add_theme_stylebox_override("normal", CicThemeType.make_button_style("normal", d_act))
@@ -566,6 +632,7 @@ func refresh_cic_theme() -> void:
 	if palette_desc_lbl != null:
 		palette_desc_lbl.add_theme_color_override("font_color", muted)
 	if _done_btn != null:
+		_done_btn.add_theme_stylebox_override("normal", CicThemeType.make_button_style("normal", true))
 		_done_btn.add_theme_color_override("font_color", good_c)
 	if _main_card != null:
 		_main_card.refresh_cic_theme()

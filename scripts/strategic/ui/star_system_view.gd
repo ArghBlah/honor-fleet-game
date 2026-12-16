@@ -5,6 +5,7 @@ class_name StarSystemView
 extends Control
 
 const CicThemeType = preload("res://scripts/ui/cic_theme.gd")
+const CicWidgetsType = preload("res://scripts/ui/cic_widgets.gd")
 const MilspecPanelType = preload("res://scripts/ui/milspec_panel.gd")
 const StrategicStateType = preload("res://scripts/strategic/strategic_state.gd")
 const SystemOrreryDataType = preload("res://scripts/strategic/system_orrery_data.gd")
@@ -67,13 +68,17 @@ var btn_center: Button = null
 
 # Prominent top-center ONI Telemetry Spoof Countdown Banner
 var fouling_panel: MilspecPanelType = null
+var _fouling_hdr_strip: PanelContainer = null
 var fouling_title_lbl: Label = null
 var fouling_sub_lbl: Label = null
 var fouling_bar: ProgressBar = null
 
 # Right-side vertically centered Sensor Constellation Control Panel
 var sensor_panel: MilspecPanelType = null
+var _sensor_hdr_strip: PanelContainer = null
 var sensor_hdr_lbl: Label = null
+var sensor_pips: CicWidgetsType.LevelPips = null
+var _last_sensor_tier: int = -1
 var sensor_status_lbl: Label = null
 var sensor_work_box: VBoxContainer = null
 var sensor_work_lbl: Label = null
@@ -145,6 +150,7 @@ func _build_overlay_bars() -> void:
 	sys_title_lbl = Label.new()
 	sys_title_lbl.text = "STAR SYSTEM ORRERY"
 	sys_title_lbl.add_theme_font_size_override("font_size", 13)
+	CicThemeType.apply_bold(sys_title_lbl)
 	b_row.add_child(sys_title_lbl)
 
 	# Top-right layer toggles: Orbits | Traffic | Sensors | Hyper-Limit | Center
@@ -239,14 +245,27 @@ func _build_overlay_bars() -> void:
 	var fv := VBoxContainer.new()
 	fv.add_theme_constant_override("separation", 4)
 	fouling_panel.add_child(fv)
+	_fouling_hdr_strip = CicWidgetsType.make_header_strip(Color(1.0, 0.44, 0.90), 8.0, 4.0)
+	fv.add_child(_fouling_hdr_strip)
 	fouling_title_lbl = Label.new()
 	fouling_title_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	fouling_title_lbl.add_theme_font_size_override("font_size", 13)
 	fouling_title_lbl.add_theme_color_override("font_color", Color(1.0, 0.50, 0.92))
-	fv.add_child(fouling_title_lbl)
+	CicThemeType.apply_bold(fouling_title_lbl)
+	_fouling_hdr_strip.add_child(fouling_title_lbl)
 	fouling_bar = ProgressBar.new()
 	fouling_bar.custom_minimum_size = Vector2(0.0, 8.0)
 	fouling_bar.show_percentage = false
+	var f_bg := StyleBoxFlat.new()
+	f_bg.bg_color = Color(0.10, 0.05, 0.14, 0.95)
+	f_bg.border_color = Color(0.75, 0.30, 0.68, 0.55)
+	f_bg.set_border_width_all(1)
+	f_bg.set_corner_radius_all(2)
+	fouling_bar.add_theme_stylebox_override("background", f_bg)
+	var f_fill := StyleBoxFlat.new()
+	f_fill.bg_color = Color(0.96, 0.36, 0.86, 0.95)
+	f_fill.set_corner_radius_all(2)
+	fouling_bar.add_theme_stylebox_override("fill", f_fill)
 	fv.add_child(fouling_bar)
 	fouling_sub_lbl = Label.new()
 	fouling_sub_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -273,11 +292,16 @@ func _build_overlay_bars() -> void:
 	var sv := VBoxContainer.new()
 	sv.add_theme_constant_override("separation", 6)
 	sensor_panel.add_child(sv)
+	_sensor_hdr_strip = CicWidgetsType.make_header_strip(Color(0.30, 0.92, 0.88), 8.0, 5.0)
+	sv.add_child(_sensor_hdr_strip)
 	sensor_hdr_lbl = Label.new()
 	sensor_hdr_lbl.text = "SENSOR CONSTELLATION"
 	sensor_hdr_lbl.add_theme_font_size_override("font_size", 12)
 	sensor_hdr_lbl.add_theme_color_override("font_color", Color(0.36, 0.94, 0.90))
-	sv.add_child(sensor_hdr_lbl)
+	CicThemeType.apply_bold(sensor_hdr_lbl)
+	_sensor_hdr_strip.add_child(sensor_hdr_lbl)
+	sensor_pips = CicWidgetsType.LevelPips.new(0, SensorNetSystemType.MAX_TIER, Color(0.32, 0.94, 0.90))
+	sv.add_child(sensor_pips)
 	sensor_status_lbl = Label.new()
 	sensor_status_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	sensor_status_lbl.add_theme_font_size_override("font_size", 11)
@@ -290,10 +314,21 @@ func _build_overlay_bars() -> void:
 	sensor_work_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	sensor_work_lbl.add_theme_font_size_override("font_size", 10)
 	sensor_work_lbl.add_theme_color_override("font_color", Color(1.0, 0.86, 0.40))
+	CicThemeType.apply_bold(sensor_work_lbl)
 	sensor_work_box.add_child(sensor_work_lbl)
 	sensor_work_bar = ProgressBar.new()
 	sensor_work_bar.custom_minimum_size = Vector2(0.0, 8.0)
 	sensor_work_bar.show_percentage = false
+	var w_bg := StyleBoxFlat.new()
+	w_bg.bg_color = Color(0.06, 0.10, 0.16, 0.95)
+	w_bg.border_color = Color(0.36, 0.48, 0.62, 0.55)
+	w_bg.set_border_width_all(1)
+	w_bg.set_corner_radius_all(2)
+	sensor_work_bar.add_theme_stylebox_override("background", w_bg)
+	var w_fill := StyleBoxFlat.new()
+	w_fill.bg_color = Color(0.98, 0.80, 0.32, 0.95)
+	w_fill.set_corner_radius_all(2)
+	sensor_work_bar.add_theme_stylebox_override("fill", w_fill)
 	sensor_work_box.add_child(sensor_work_bar)
 	sensor_upg_btn = Button.new()
 	sensor_upg_btn.custom_minimum_size = Vector2(0.0, 28.0)
@@ -339,25 +374,32 @@ func _build_overlay_bars() -> void:
 
 
 func _update_toggle_styles() -> void:
+	var prim: Color = CicThemeType.token("accent_primary")
+	var muted: Color = CicThemeType.token("text_muted")
 	if btn_orbits != null:
 		btn_orbits.add_theme_stylebox_override("normal", CicThemeType.make_button_style("normal", show_orbits))
 		btn_orbits.add_theme_stylebox_override("pressed", CicThemeType.make_button_style("pressed", show_orbits))
 		btn_orbits.add_theme_stylebox_override("hover", CicThemeType.make_button_style("hover", show_orbits))
+		btn_orbits.add_theme_color_override("font_color", prim if show_orbits else muted)
 	if btn_traffic != null:
 		btn_traffic.add_theme_stylebox_override("normal", CicThemeType.make_button_style("normal", show_traffic))
 		btn_traffic.add_theme_stylebox_override("pressed", CicThemeType.make_button_style("pressed", show_traffic))
 		btn_traffic.add_theme_stylebox_override("hover", CicThemeType.make_button_style("hover", show_traffic))
+		btn_traffic.add_theme_color_override("font_color", prim if show_traffic else muted)
 	if btn_sensors != null:
 		btn_sensors.add_theme_stylebox_override("normal", CicThemeType.make_button_style("normal", show_sensors))
 		btn_sensors.add_theme_stylebox_override("pressed", CicThemeType.make_button_style("pressed", show_sensors))
 		btn_sensors.add_theme_stylebox_override("hover", CicThemeType.make_button_style("hover", show_sensors))
+		btn_sensors.add_theme_color_override("font_color", prim if show_sensors else muted)
 	if btn_hyper != null:
 		btn_hyper.add_theme_stylebox_override("normal", CicThemeType.make_button_style("normal", show_hyper_limit))
 		btn_hyper.add_theme_stylebox_override("pressed", CicThemeType.make_button_style("pressed", show_hyper_limit))
 		btn_hyper.add_theme_stylebox_override("hover", CicThemeType.make_button_style("hover", show_hyper_limit))
+		btn_hyper.add_theme_color_override("font_color", prim if show_hyper_limit else muted)
 	if back_btn != null:
 		back_btn.add_theme_stylebox_override("normal", CicThemeType.make_button_style("normal", true))
 		back_btn.add_theme_stylebox_override("hover", CicThemeType.make_button_style("hover", true))
+		back_btn.add_theme_color_override("font_color", prim)
 
 
 func refresh_cic_theme() -> void:
@@ -502,6 +544,10 @@ func _refresh_sensor_hud() -> void:
 	# 2. Right-side Sensor Constellation Control Panel
 	if sensor_panel != null:
 		var tier := clampi(int(sys.get("sensor_net_tier", 0)), 0, SensorNetSystemType.MAX_TIER)
+		if sensor_pips != null and tier != _last_sensor_tier:
+			_last_sensor_tier = tier
+			sensor_pips.level = tier
+			sensor_pips.queue_redraw()
 		var td := SensorNetSystemType.tier_def(tier)
 		var alive := SensorNetSystemType.effective_sat_count(sys)
 		var max_s := int(td["sat_count"])
@@ -547,15 +593,19 @@ func _refresh_sensor_hud() -> void:
 			sensor_rep_btn.tooltip_text = "Dispatch a repair tender to replace destroyed sensor satellites."
 		if _placing_buoys:
 			sensor_max_lbl.visible = true
+			sensor_max_lbl.add_theme_color_override("font_color", Color(0.45, 0.98, 0.92))
 			sensor_max_lbl.text = "PLACING BUOY %d / %d (Reach %.0f)\nLeft-Click inside Hyper-Limit to place · Right-Click or ESC to cancel." % [_placed_buoy_positions.size() + 1, _placing_needed, _placing_ping_r]
 		elif not is_mine:
 			sensor_max_lbl.visible = true
+			sensor_max_lbl.add_theme_color_override("font_color", Color(0.68, 0.78, 0.88))
 			sensor_max_lbl.text = "Claim or capture this system to upgrade its sensor array."
 		elif has_work:
 			sensor_max_lbl.visible = true
+			sensor_max_lbl.add_theme_color_override("font_color", Color(0.68, 0.78, 0.88))
 			sensor_max_lbl.text = "Escort your tender — hostile fleets can intercept and destroy it!"
 		elif upg.is_empty():
 			sensor_max_lbl.visible = true
+			sensor_max_lbl.add_theme_color_override("font_color", Color(0.68, 0.78, 0.88))
 			sensor_max_lbl.text = "MAX COVERAGE (Tier 3 Core Constellation)."
 		else:
 			sensor_max_lbl.visible = false
@@ -820,7 +870,8 @@ func _gui_input(event: InputEvent) -> void:
 func _draw() -> void:
 	if not visible or orrery.is_empty():
 		return
-	var font: Font = ThemeDB.fallback_font
+	var font_reg: Font = CicThemeType.regular_font()
+	var font_bold: Font = CicThemeType.bold_font()
 	var bg_col: Color = CicThemeType.token("bg_space")
 	var grid_col: Color = CicThemeType.token("grid_line")
 	var accent_p: Color = CicThemeType.token("accent_primary")
@@ -893,7 +944,7 @@ func _draw() -> void:
 			var a1 := (float(s_i) + 0.72) / float(segs) * TAU
 			draw_arc(center, hl_px, a0, a1, 4, hl_col, 1.6, true)
 		var hl_lbl := "HYPER-LIMIT PERIMETER · %.1f LM" % float(orrery.get("hyper_limit_lm", 20.0))
-		draw_string(font, center + Vector2(-98.0, -hl_px - 10.0), hl_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(accent_p.r, accent_p.g, accent_p.b, 0.78))
+		draw_string(font_bold, center + Vector2(-98.0, -hl_px - 10.0), hl_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(accent_p.r, accent_p.g, accent_p.b, 0.78))
 
 		# Directional Exit Arrows to Neighboring Star Systems
 		for ex_item in (orrery.get("hyper_exits", []) as Array):
@@ -931,7 +982,7 @@ func _draw() -> void:
 			var tag := ("%s (WH %.2fd)" % [to_name, days]) if is_wh else ("%s (%.1fd)" % [to_name, days])
 			if is_hov:
 				tag = "JUMP → " + tag
-			draw_string(font, Vector2(lbl_x, lbl_p.y + 4.0), tag, lbl_align, 150.0, 11 if is_hov else 10, txt_main if is_hov else arrow_col)
+			draw_string(font_bold if is_hov else font_reg, Vector2(lbl_x, lbl_p.y + 4.0), tag, lbl_align, 150.0, 11 if is_hov else 10, txt_main if is_hov else arrow_col)
 
 	# 5. Wormhole Junction / Terminus Node (inside the Hyper-Limit)
 	var wh_node: Dictionary = orrery.get("wormhole_node", {})
@@ -944,7 +995,7 @@ func _draw() -> void:
 		draw_arc(wh_p, wh_r, anim_time * 0.9, anim_time * 0.9 + TAU * 0.78, 24, Color(0.98, 0.86, 0.36, 0.95), 2.2 if wh_sel else 1.7, true)
 		draw_arc(wh_p, wh_r * 0.62, -anim_time * 1.3, -anim_time * 1.3 + TAU * 0.72, 18, Color(0.44, 0.96, 1.0, 0.92), 1.6, true)
 		draw_circle(wh_p, 3.6, Color(1.0, 0.98, 0.86, 1.0))
-		draw_string(font, wh_p + Vector2(-58.0, wh_r + 14.0), str(wh_node.get("name", "Wormhole")).to_upper(), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.98, 0.88, 0.44, 0.95))
+		draw_string(font_bold, wh_p + Vector2(-58.0, wh_r + 14.0), str(wh_node.get("name", "Wormhole")).to_upper(), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.98, 0.88, 0.44, 0.95))
 
 	# 6. Primary / Binary Star(s)
 	var stars: Array = orrery.get("stars", [])
@@ -962,7 +1013,7 @@ func _draw() -> void:
 		var star_lbl := "%s · %s" % [str(orrery.get("system_name", "")).to_upper(), str(s0.get("spectral", "G2V"))]
 		if stars.size() >= 2:
 			star_lbl = "%s A/B · BINARY" % str(orrery.get("system_name", "")).to_upper()
-		draw_string(font, center + Vector2(-46.0, 36.0 * cam_zoom + 12.0), star_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, txt_muted)
+		draw_string(font_bold, center + Vector2(-46.0, 36.0 * cam_zoom + 12.0), star_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, txt_muted)
 
 	# 7. Planets & Moons
 	for p_item in (orrery.get("planets", []) as Array):
@@ -987,7 +1038,8 @@ func _draw() -> void:
 			var mp := pp + Vector2.from_angle(ma) * (pr + 7.0 + float(m_i) * 4.5)
 			draw_circle(mp, 1.9, Color(0.84, 0.88, 0.92, 0.85))
 		var pl_lbl := str(pd.get("name", ""))
-		draw_string(font, pp + Vector2(pr + 7.0, 4.0), pl_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 11 if bool(pd.get("primary", false)) else 10, txt_main if is_p_sel else txt_muted)
+		var is_prim_p: bool = bool(pd.get("primary", false))
+		draw_string(font_bold if (is_prim_p or is_p_sel) else font_reg, pp + Vector2(pr + 7.0, 4.0), pl_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 11 if is_prim_p else 10, txt_main if is_p_sel else txt_muted)
 
 	# 8. Orbital Installations (Shipyard, BuLog Depot, Fort, Claim Station, Discovered Pirate Base)
 	for inst_item in (orrery.get("installations", []) as Array):
@@ -1025,7 +1077,7 @@ func _draw() -> void:
 			draw_line(ip + Vector2(5, -5), ip + Vector2(-5, 5), icol, 1.8)
 		if i_sel:
 			draw_arc(ip, 14.0, 0.0, TAU, 20, accent_s, 1.4, true)
-		draw_string(font, ip + Vector2(11.0, 4.0), str(inst.get("name", "")), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, icol)
+		draw_string(font_bold if i_sel else font_reg, ip + Vector2(11.0, 4.0), str(inst.get("name", "")), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, icol)
 
 	# 8b. System Sensor Satellite Arrays, Baseline Planet/Depot/Station Sensors & Custom Placement Preview
 	var fouled_days := float(orrery.get("sensor_fouled_days", 0.0))
@@ -1072,7 +1124,7 @@ func _draw() -> void:
 			draw_circle(sp_s, 1.8, sat_col)
 		if fouled_days > 0.01:
 			var f_tag := "ONI SENSOR FOULING ACTIVE · %.0fd (BLINDED TO ARRIVALS)" % ceilf(fouled_days)
-			draw_string(font, center + Vector2(-150.0, -hl_px - 22.0), f_tag, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.98, 0.50, 0.90, 0.98))
+			draw_string(font_bold, center + Vector2(-150.0, -hl_px - 22.0), f_tag, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.98, 0.50, 0.90, 0.98))
 	# 8c. Custom Sensor Buoy Placement Preview (live reach circle + queued custom buoys)
 	if _placing_buoys:
 		var prev_r_px := _placing_ping_r * cam_zoom
@@ -1084,7 +1136,7 @@ func _draw() -> void:
 			draw_circle(pp_s, prev_r_px, Color(prev_col.r, prev_col.g, prev_col.b, 0.065))
 			draw_arc(pp_s, prev_r_px, 0.0, TAU, 40, Color(prev_col.r, prev_col.g, prev_col.b, 0.52), 1.4, true)
 			draw_circle(pp_s, 4.0, prev_col)
-			draw_string(font, pp_s + Vector2(8.0, -4.0), "NEW BUOY #%d" % (pi + 1), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, prev_col)
+			draw_string(font_bold, pp_s + Vector2(8.0, -4.0), "NEW BUOY #%d" % (pi + 1), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, prev_col)
 			if pi > 0:
 				draw_dashed_line(prev_pt_scr, pp_s, Color(prev_col.r, prev_col.g, prev_col.b, 0.45), 1.3, 5.0)
 			prev_pt_scr = pp_s
@@ -1096,7 +1148,7 @@ func _draw() -> void:
 		var g_pts := PackedVector2Array([cur_s + Vector2(0, -6.0), cur_s + Vector2(6.0, 0), cur_s + Vector2(0, 6.0), cur_s + Vector2(-6.0, 0), cur_s + Vector2(0, -6.0)])
 		draw_polyline(g_pts, Color(0.75, 1.0, 1.0, 0.98), 1.8, true)
 		var cur_lbl := "PLACE BUOY %d/%d · REACH %.0f" % [_placed_buoy_positions.size() + 1, _placing_needed, _placing_ping_r]
-		draw_string(font, cur_s + Vector2(10.0, -8.0), cur_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.78, 1.0, 1.0, 0.98))
+		draw_string(font_bold, cur_s + Vector2(10.0, -8.0), cur_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.78, 1.0, 1.0, 0.98))
 
 	# 9. Blockade / Siege Indicator Ring around Primary Orbit
 	var blk_by := str(orrery.get("blockaded_by", ""))
@@ -1106,7 +1158,7 @@ func _draw() -> void:
 		var warn_a := 0.45 + 0.25 * sin(anim_time * 3.5)
 		draw_arc(center, status_r, 0.0, TAU, 64, Color(alert_col.r, alert_col.g, alert_col.b, warn_a), 2.0, true)
 		var st_tag := "ORBITAL SIEGE IN PROGRESS" if not siege_d.is_empty() else "SYSTEM BLOCKADED"
-		draw_string(font, center + Vector2(-72.0, -status_r - 8.0), st_tag, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, alert_col)
+		draw_string(font_bold, center + Vector2(-72.0, -status_r - 8.0), st_tag, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, alert_col)
 
 	# 10. Live Civilian Traffic & Military Convoys (toggleable via Traffic button)
 	if show_traffic:
@@ -1120,7 +1172,7 @@ func _draw() -> void:
 			if bool(cd.get("surveying", false)):
 				var sr_p := 6.0 + fmod(anim_time * 12.0, 14.0)
 				draw_arc(cp, sr_p, 0.0, TAU, 16, Color(0.32, 0.90, 0.84, 0.55), 1.2, true)
-			draw_string(font, cp + Vector2(7.0, 3.0), str(cd.get("name", "")), HORIZONTAL_ALIGNMENT_LEFT, -1, 9, ccol)
+			draw_string(font_reg, cp + Vector2(7.0, 3.0), str(cd.get("name", "")), HORIZONTAL_ALIGNMENT_LEFT, -1, 9, ccol)
 
 		for cnv_item in (live_entities.get("convoys", []) as Array):
 			var cv: Dictionary = cnv_item
@@ -1135,7 +1187,7 @@ func _draw() -> void:
 				var v_pts := PackedVector2Array([vp + Vector2(0, -6.0), vp + Vector2(6.0, 0), vp + Vector2(0, 6.0), vp + Vector2(-6.0, 0)])
 				draw_colored_polygon(v_pts, vcol)
 			var c_lbl := "DISPATCH BOAT" if is_cour else ("PAX SHUTTLE" if is_pax else ("CONVOY [%s]" % str(cv.get("status", "transit")).to_upper()))
-			draw_string(font, vp + Vector2(8.0, 3.0), c_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, vcol)
+			draw_string(font_reg, vp + Vector2(8.0, 3.0), c_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, vcol)
 
 	# 10b. Active Sensor Maintenance Tenders (Build 130: sequential multi-waypoint buoy deployment)
 	for tnd_item in (live_entities.get("maintenance_ships", []) as Array):
@@ -1158,7 +1210,7 @@ func _draw() -> void:
 		draw_rect(t_box, Color(0.06, 0.14, 0.18, 0.95))
 		draw_rect(t_box, t_col, false, 1.8)
 		var t_lbl := "%s (Buoy %d/%d · %.0fd)" % [str(td_ship.get("name", "Sensor Tender")), mini(s_dep + 1, s_tot), s_tot, ceilf(float(td_ship.get("days_left", 0.0)))]
-		draw_string(font, tp + Vector2(9.0, 3.0), t_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, t_col)
+		draw_string(font_reg, tp + Vector2(9.0, 3.0), t_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, t_col)
 
 	# 11. Live Naval Fleets (always visible for command clarity)
 	for f_item in (live_entities.get("fleets", []) as Array):
@@ -1212,4 +1264,4 @@ func _draw() -> void:
 			f_lbl += " " + str(fd["transit_label"])
 		elif ord_kind != "" and ord_kind != "hold":
 			f_lbl += " [%s]" % ord_kind.to_upper()
-		draw_string(font, fp + Vector2(12.0, 4.0), f_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 11 if is_sel else 10, txt_main if is_sel else fcol)
+		draw_string(font_bold, fp + Vector2(12.0, 4.0), f_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 11 if is_sel else 10, txt_main if is_sel else fcol)

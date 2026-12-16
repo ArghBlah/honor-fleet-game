@@ -4,6 +4,7 @@ extends Control
 
 const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
 const CicThemeType = preload("res://scripts/ui/cic_theme.gd")
+const CicWidgetsType = preload("res://scripts/ui/cic_widgets.gd")
 const MilspecPanelType = preload("res://scripts/ui/milspec_panel.gd")
 const StrategicStateType = preload("res://scripts/strategic/strategic_state.gd")
 
@@ -24,6 +25,7 @@ var _current_mode := "strategic"
 var _can_save := false
 
 var _card: MilspecPanelType
+var _hdr_strip: PanelContainer = null
 var _title_lbl: Label
 var subtitle_lbl: Label
 var status_lbl: Label
@@ -71,19 +73,6 @@ func _notification(what: int) -> void:
 			_open_count = maxi(0, _open_count - 1)
 
 
-func _card_style(bg: Color, border: Color) -> StyleBoxFlat:
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = bg
-	sb.border_color = border
-	sb.set_border_width_all(2)
-	sb.set_corner_radius_all(6)
-	sb.content_margin_left = 22.0
-	sb.content_margin_right = 22.0
-	sb.content_margin_top = 18.0
-	sb.content_margin_bottom = 18.0
-	return sb
-
-
 func _build_ui() -> void:
 	var dim := ColorRect.new()
 	dim.color = Color(0.01, 0.015, 0.03, 0.76)
@@ -102,19 +91,26 @@ func _build_ui() -> void:
 	vb.add_theme_constant_override("separation", 10)
 	_card.add_child(vb)
 
+	_hdr_strip = CicWidgetsType.make_header_strip(CicThemeType.token("accent_primary"), 12.0, 8.0)
+	vb.add_child(_hdr_strip)
+	var hdr_v := VBoxContainer.new()
+	hdr_v.add_theme_constant_override("separation", 2)
+	_hdr_strip.add_child(hdr_v)
+
 	_title_lbl = Label.new()
 	_title_lbl.text = "GAME MENU"
 	_title_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_title_lbl.add_theme_font_size_override("font_size", 22)
 	_title_lbl.add_theme_color_override("font_color", CicThemeType.token("accent_primary"))
-	vb.add_child(_title_lbl)
+	CicThemeType.apply_bold(_title_lbl)
+	hdr_v.add_child(_title_lbl)
 
 	subtitle_lbl = Label.new()
 	subtitle_lbl.text = "4X STRATEGIC CAMPAIGN  ·  PAUSED"
 	subtitle_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	subtitle_lbl.add_theme_font_size_override("font_size", 12)
 	subtitle_lbl.add_theme_color_override("font_color", Color(0.70, 0.82, 0.94))
-	vb.add_child(subtitle_lbl)
+	hdr_v.add_child(subtitle_lbl)
 
 	status_lbl = Label.new()
 	status_lbl.text = ""
@@ -123,6 +119,7 @@ func _build_ui() -> void:
 	status_lbl.add_theme_font_size_override("font_size", 12)
 	status_lbl.add_theme_color_override("font_color", Color(0.45, 1.0, 0.72))
 	status_lbl.visible = false
+	CicThemeType.apply_bold(status_lbl)
 	vb.add_child(status_lbl)
 
 	vb.add_child(HSeparator.new())
@@ -266,12 +263,28 @@ func open_menu(mode: String = "strategic", can_save: bool = true) -> void:
 
 
 func refresh_cic_theme() -> void:
+	var prim: Color = CicThemeType.token("accent_primary")
 	if _card != null:
 		_card.refresh_cic_theme()
+	if _hdr_strip != null:
+		var hsb := StyleBoxFlat.new()
+		hsb.bg_color = Color(prim.r * 0.30, prim.g * 0.30, prim.b * 0.30, 0.38)
+		hsb.border_color = Color(prim.r, prim.g, prim.b, 0.42)
+		hsb.border_width_bottom = 1
+		hsb.corner_radius_top_left = 3
+		hsb.corner_radius_top_right = 3
+		hsb.content_margin_left = 12.0
+		hsb.content_margin_right = 12.0
+		hsb.content_margin_top = 8.0
+		hsb.content_margin_bottom = 8.0
+		_hdr_strip.add_theme_stylebox_override("panel", hsb)
 	if _title_lbl != null:
-		_title_lbl.add_theme_color_override("font_color", CicThemeType.token("accent_primary"))
+		_title_lbl.add_theme_color_override("font_color", prim)
 	if subtitle_lbl != null:
 		subtitle_lbl.add_theme_color_override("font_color", CicThemeType.token("text_muted"))
+	if resume_btn != null:
+		resume_btn.add_theme_stylebox_override("normal", CicThemeType.make_button_style("normal", true))
+		resume_btn.add_theme_color_override("font_color", CicThemeType.token("good"))
 	queue_redraw()
 
 
