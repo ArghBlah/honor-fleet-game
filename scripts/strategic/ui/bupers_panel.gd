@@ -10,6 +10,7 @@ const OfficerPersonalityType = preload("res://scripts/combat/officer_personality
 const SpotlightChronicleType = preload("res://scripts/strategic/spotlight_chronicle.gd")
 const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
 const StrategicIconsType = preload("res://scripts/strategic/ui/strategic_icons.gd")
+const PortraitFrameType = preload("res://scripts/ui/portrait_frame.gd")
 
 signal changed(msg: String)
 
@@ -18,6 +19,7 @@ var _bound_state_id := 0
 var selected_ship_uid := ""
 
 var header_lbl: Label
+var fsl_portrait: PortraitFrame
 var fsl_lbl: Label
 var _spotlight_toggle_btn: Button
 var _spotlight_panel: PanelContainer
@@ -168,6 +170,8 @@ func _build_ui() -> void:
 	var fsl_hb := HBoxContainer.new()
 	fsl_hb.add_theme_constant_override("separation", 8)
 	fsl_p.add_child(fsl_hb)
+	fsl_portrait = PortraitFrameType.new()
+	fsl_hb.add_child(fsl_portrait)
 	fsl_lbl = Label.new()
 	fsl_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	fsl_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -335,6 +339,10 @@ func refresh(st: StrategicStateType) -> void:
 			_refresh_spotlight_drawer()
 	if fsl_lbl != null:
 		var fsl: Dictionary = HighCommandType.get_fsl(state, pf)
+		if fsl_portrait != null:
+			var fsl_pid := str(fsl.get("portrait_id", "%s/flag_01" % pf)) if not fsl.is_empty() else ("%s/flag_01" % pf)
+			var fsl_name := str(fsl.get("name", "Admiral")) if not fsl.is_empty() else "FSL"
+			fsl_portrait.configure(fsl_pid, pf, fsl_name, Color(1.0, 0.84, 0.34, 0.92), Vector2(38.0, 48.0), false, true)
 		if not fsl.is_empty():
 			fsl_lbl.text = "%s: %s (%s · %d mo in office · Appointed by %s)  —  Empire-Wide: %s" % [
 				HighCommandType.title_for_faction(pf).to_upper(),
@@ -522,6 +530,12 @@ func _add_billet_row(ship_uid: String, role: String, off: Dictionary, ship_name:
 	var hb := HBoxContainer.new()
 	hb.add_theme_constant_override("separation", 8)
 	pc.add_child(hb)
+	var pf_b := state.player_faction if state != null else "manticore"
+	var b_sp := SpotlightChronicleType.get_spotlight_officer(state, str(off.get("id", ""))) if state != null else {}
+	var b_pframe := PortraitFrameType.new()
+	var b_col := Color(1.0, 0.86, 0.36, 0.92) if (is_rare or not b_sp.is_empty()) else StrategicStateType.faction_color(pf_b)
+	b_pframe.configure(str(off.get("portrait_id", "")), pf_b, str(off.get("name", role)), b_col, Vector2(36.0, 45.0), str(off.get("casualty", "")) == "wia" or bool(b_sp.get("scarred", false)), not b_sp.is_empty())
+	hb.add_child(b_pframe)
 	var vb := VBoxContainer.new()
 	vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	vb.add_theme_constant_override("separation", 3)
@@ -892,6 +906,10 @@ func _refresh_candidates(bp: Dictionary) -> void:
 		var hb := HBoxContainer.new()
 		hb.add_theme_constant_override("separation", 8)
 		pc.add_child(hb)
+		var c_pframe := PortraitFrameType.new()
+		var c_pcol := Color(1.0, 0.86, 0.36, 0.92) if is_rare else StrategicStateType.faction_color(pf)
+		c_pframe.configure(str(c.get("portrait_id", "")), pf, str(c.get("name", c_role)), c_pcol, Vector2(38.0, 48.0), false, is_rare)
+		hb.add_child(c_pframe)
 		var vb := VBoxContainer.new()
 		vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		vb.add_theme_constant_override("separation", 3)

@@ -9,6 +9,7 @@ const DomesticFactionsType = preload("res://scripts/strategic/domestic_factions.
 const CampaignStateType = preload("res://scripts/campaign_state.gd")
 const MinorPolitiesType = preload("res://scripts/strategic/minor_polities.gd")
 const SpotlightChronicleType = preload("res://scripts/strategic/spotlight_chronicle.gd")
+const PortraitLibraryType = preload("res://scripts/ui/portrait_library.gd")
 
 const CAPITAL_MAP := {
 	"manticore": "manticore",
@@ -117,6 +118,12 @@ static func ensure_empire_bupers(state, faction_id: String) -> Dictionary:
 		tier = "standard"
 	bp["academy_tier"] = tier
 	bp["next_officer_id"] = maxi(1, int(bp.get("next_officer_id", 1)))
+	for pool_k in ["officer_pool", "candidate_pool"]:
+		for o_raw in (bp.get(pool_k, []) as Array):
+			if typeof(o_raw) == TYPE_DICTIONARY:
+				var od: Dictionary = o_raw
+				if str(od.get("portrait_id", "")) == "":
+					od["portrait_id"] = PortraitLibraryType.assign_officer_portrait_id(faction_id, str(od.get("role", "CO")), str(od.get("character_id", "")), str(od.get("id", "")))
 	if not bp.has("officer_pool") or typeof(bp["officer_pool"]) != TYPE_ARRAY:
 		bp["officer_pool"] = []
 	if not bp.has("candidate_pool") or typeof(bp["candidate_pool"]) != TYPE_ARRAY:
@@ -285,6 +292,7 @@ static func _make_officer(state, faction_id: String, role: String, grade: String
 			"personality": str(cdef.get("personality", "steady")),
 			"alignment": r_align,
 			"character_id": char_id,
+			"portrait_id": PortraitLibraryType.assign_officer_portrait_id(faction_id, "CO", char_id, oid),
 			"rarity": str(cdef.get("rarity", "Rare")),
 			"perk": str(cdef.get("perk", "")),
 			"drawback": str(cdef.get("drawback", "")),
@@ -321,6 +329,7 @@ static func _make_officer(state, faction_id: String, role: String, grade: String
 		"personality": pers,
 		"alignment": o_align,
 		"character_id": "",
+		"portrait_id": PortraitLibraryType.assign_officer_portrait_id(faction_id, role, "", oid),
 		"rarity": "Standard",
 		"perk": "",
 		"drawback": "",

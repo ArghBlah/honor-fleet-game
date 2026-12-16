@@ -89,7 +89,7 @@ Working with the owner
 
 ## 1. Status
 
-- Latest build: 157 (**Minor Polity Quest Charm Fix, Day-1 Budget Calibration & Organic Cold-War Start** [Fixed `★ 0 Msl/Spr` star-map quest charm reading `need_amt`, re-calibrated starting `annual_budget` across all 4 playable empires to breakeven `~0 Cr/yr` under Build 156 costs, and started Manticore/Haven at peace with `-35` cold-war relations so Haven declares war organically]; not yet run in Godot). `BUILD_LABEL` in playtest.gd reads 157.
+- Latest build: 158 (**Character Portraits Phase 1 — 3-Layer Portrait Engine, UI Integration & Starter Oil-on-Linen Pack** [`PortraitLibrary` 3-layer deterministic resolver + `_scarred` variant + runtime WebP loader, reusable `4:5` `PortraitFrame` widget with CIC silhouette fallback, deterministic `portrait_id` wiring across BuPers/High Command/Minor Polities, UI integration in BuPers & Diplomacy panels, and 8 starter `320x400` oil-on-linen `.webp` portraits covering all 4 Core Navy Flag Anchors and all 4 Domestic Coalition Blocs]; not yet run in Godot). `BUILD_LABEL` in playtest.gd reads 158.
 - Agreed Upcoming Roadmap & Owner Ideas (recorded 2026-12-09 / 2026-12-10):
   1. **Star System Conquest, Orbital Blockades & Campaign Victory Conditions** — **BUILT in Build 118!**
   2. **Neutral Third Parties / Minor Polities (Grayson, Erewhon, Torch, Zanzibar, Alizon, Trevor's Star) — City-State System** — **BUILT in Build 119!** (Physical BuLog convoy delivery quest completion fixed in **Build 120!**)
@@ -157,6 +157,10 @@ Working with the owner
 
 ### Build history since the notes were consolidated
 
+- Build 158 (Character Portraits Phase 1 — 3-Layer Portrait Engine, UI Integration & Starter Oil-on-Linen Pack; 2026-12-15; not yet run in Godot):
+  - **3-Layer Portrait Engine & Widget (`scripts/ui/portrait_library.gd`, `scripts/ui/portrait_frame.gd`)**: Built `PortraitLibrary` (resolves `portrait_id` to `res://assets/portraits/<id>.webp` with `_scarred` injury variant lookup, faction Tier 1 anchor fallback, runtime `Image.load_from_file` resilience, and deterministic officer pool assignment) and reusable `4:5` `PortraitFrame` widget with faction-colored borders, Spotlight/scar badges, and a clean CIC bust silhouette fallback for ungenerated slots.
+  - **Simulation & UI Wiring (`bupers_system.gd`, `high_command.gd`, `minor_polities.gd`, `bupers_panel.gd`, `diplomacy_panel.gd`)**: Assigned and backfilled `portrait_id` on BuPers officers/candidates, First Space Lords, and all 6 Minor Polities; wired compact `4:5` `PortraitFrame` widgets into the BuPers First Space Lord banner, ship wardroom rows, candidate cards, Diplomacy Domestic Coalition Bloc cards, and Minor Polity cards (zero scrolling introduced).
+  - **Starter Oil-on-Linen WebP Portrait Pack (`assets/portraits/`)**: Generated and installed 8 `320x400` `4:5` chiaroscuro oil-on-linen `.webp` portraits (~25–30 KB each): `manticore/flag_01`, `haven/flag_01`, `andermani/flag_01`, `silesia/flag_01`, plus `civilians/merchants_01`, `civilians/nobility_01`, `civilians/admiralty_01`, and `civilians/parliament_01`.
 - Build 157 (Minor Polity Quest Charm Fix, Day-1 Budget Calibration & Organic Cold-War Start; 2026-12-15; not yet run in Godot):
   - **Star-Map Quest Charm Fix (`strategic_map_ui.gd`)**: Fixed `_minor_polity_delivery_quest_info()` reading `q.get("target_amount", 0)` instead of `q.get("need_amt", 50)`, resolving `★ 0 Msl (+35)` / `★ 0 Spr (+35)` labels and restoring accurate green/amber affordability coloring.
   - **Day-1 Naval Appropriation Calibration (`strategic_state.gd`)**: Raised default `annual_budget` across all 4 playable empires (`manticore: 1800`, `haven: 3850`, `andermani: 2350`, `silesia: 1600`) so every empire starts right around breakeven (`~0 Cr/yr` combined full-year net) under Build 156's higher hull, depot, and stockpile upkeep.

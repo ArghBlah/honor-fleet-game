@@ -36,6 +36,7 @@ const POLITY_DEFS := {
 	"grayson": {
 		"name": "Protectorate of Grayson",
 		"short": "Grayson",
+		"portrait_id": "polities/grayson_01",
 		"flavor": "Steadfast orbital engineers and hard-charging missile-defense tacticians.",
 		"ally_summary": "+15% Tactical Sidewall & Hull Armor · +20% BuRes Defenses/Missiles RP · +1 Free Veteran Officer/yr",
 		"friendly_summary": "+10% BuRes Defenses/Missiles RP",
@@ -44,6 +45,7 @@ const POLITY_DEFS := {
 	"erewhon": {
 		"name": "Republic of Erewhon",
 		"short": "Erewhon",
+		"portrait_id": "polities/erewhon_01",
 		"flavor": "Wealthy wormhole mercantile republic and interstellar banking hub.",
 		"ally_summary": "+18% Monthly Trade Credits · +150 Cr/yr Tariff Grant",
 		"friendly_summary": "+9% Monthly Trade Credits",
@@ -52,6 +54,7 @@ const POLITY_DEFS := {
 	"zanzibar": {
 		"name": "Zanzibar League",
 		"short": "Zanzibar",
+		"portrait_id": "polities/zanzibar_01",
 		"flavor": "Industrial supply hub and high-speed courier freight guild.",
 		"ally_summary": "+25% Empire-wide Spares Production · +15% Military Convoy Speed",
 		"friendly_summary": "+12% Empire-wide Spares Production",
@@ -60,6 +63,7 @@ const POLITY_DEFS := {
 	"alizon": {
 		"name": "Alizon System Union",
 		"short": "Alizon",
+		"portrait_id": "polities/alizon_01",
 		"flavor": "Deep-space signals listening posts and clandestine intelligence brokers.",
 		"ally_summary": "+20% ONI Covert Op Success · +20% BuRes Sensors/Comms RP",
 		"friendly_summary": "+10% BuRes Sensors/Comms RP",
@@ -68,6 +72,7 @@ const POLITY_DEFS := {
 	"trevors_star": {
 		"name": "Free Havenite Remnant",
 		"short": "Trevor's Star",
+		"portrait_id": "polities/trevors_star_01",
 		"flavor": "Veteran naval exiles running an elite officer and ratings training school.",
 		"ally_summary": "+35 Annual Naval Academy Graduates/yr · +15% Crew Combat Effectiveness",
 		"friendly_summary": "+15 Annual Naval Academy Graduates/yr",
@@ -76,6 +81,7 @@ const POLITY_DEFS := {
 	"torch": {
 		"name": "Kingdom of Torch",
 		"short": "Torch",
+		"portrait_id": "polities/torch_01",
 		"flavor": "Clandestine specialty ordnance workshops and elite assault marine cadres.",
 		"ally_summary": "+25% Stealth & EW Missile Production · +20% Marine Boarding Strength",
 		"friendly_summary": "+12% Stealth & EW Missile Production",

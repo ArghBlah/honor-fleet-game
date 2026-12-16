@@ -177,6 +177,8 @@ static func _default_fsl_for(faction_id: String, rng: RandomNumberGenerator, fav
 	var pick: Dictionary = (pool[int(rng.randi_range(0, pool.size() - 1))] as Dictionary).duplicate(true)
 	pick["tenure_months"] = 0
 	pick["term_limit_months"] = int(rng.randi_range(36, 48))
+	if str(pick.get("portrait_id", "")) == "":
+		pick["portrait_id"] = "%s/flag_01" % faction_id
 	return pick
 
 
@@ -197,7 +199,10 @@ static func get_fsl(state, faction_id: String) -> Dictionary:
 		return {}
 	if not state.high_command.has(faction_id):
 		return {}
-	return state.high_command[faction_id] as Dictionary
+	var fsl: Dictionary = state.high_command[faction_id] as Dictionary
+	if not fsl.is_empty() and str(fsl.get("portrait_id", "")) == "":
+		fsl["portrait_id"] = "%s/flag_01" % faction_id
+	return fsl
 
 
 static func fsl_bonuses(state, faction_id: String) -> Dictionary:

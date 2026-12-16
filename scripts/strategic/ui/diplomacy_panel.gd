@@ -42,6 +42,7 @@ class _LeanTugBar extends Control:
 			draw_line(Vector2(tx, bar_y - 1.0), Vector2(tx, bar_y + bar_h + 1.0), t_col, 1.0)
 		draw_line(Vector2(mid_x, 1.0), Vector2(mid_x, h - 1.0), Color(0.88, 0.94, 1.0, 0.85), 1.5)
 const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
+const PortraitFrameType = preload("res://scripts/ui/portrait_frame.gd")
 
 signal changed(msg: String)
 
@@ -495,9 +496,16 @@ func refresh(st: StrategicStateType) -> void:
 		var bcard := PanelContainer.new()
 		bcard.add_theme_stylebox_override("panel", _card_style(Color(b_col.r, b_col.g, b_col.b, 0.72)))
 		petitions_box.add_child(bcard)
+		var b_row := HBoxContainer.new()
+		b_row.add_theme_constant_override("separation", 8)
+		bcard.add_child(b_row)
+		var bp_frame := PortraitFrameType.new()
+		bp_frame.configure(str(b.get("portrait_id", DomesticFactionsType.BLOC_PORTRAITS.get(bid, ""))), pf, str(b.get("name", bid.capitalize())), b_col, Vector2(36.0, 45.0), c_act, false)
+		b_row.add_child(bp_frame)
 		var bvb := VBoxContainer.new()
+		bvb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		bvb.add_theme_constant_override("separation", 3)
-		bcard.add_child(bvb)
+		b_row.add_child(bvb)
 		var bhb := HBoxContainer.new()
 		bhb.add_theme_constant_override("separation", 6)
 		bvb.add_child(bhb)
@@ -805,9 +813,16 @@ func _refresh_minor_polities(pf: String) -> void:
 		var pc := PanelContainer.new()
 		pc.add_theme_stylebox_override("panel", _card_style(border_c))
 		polities_box.add_child(pc)
+		var p_row := HBoxContainer.new()
+		p_row.add_theme_constant_override("separation", 8)
+		pc.add_child(p_row)
+		var mp_frame := PortraitFrameType.new()
+		mp_frame.configure(str(pdef.get("portrait_id", "")), "", str(pdef.get("short", sid)), border_c, Vector2(40.0, 50.0), is_hostile, is_ally)
+		p_row.add_child(mp_frame)
 		var vb := VBoxContainer.new()
+		vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		vb.add_theme_constant_override("separation", 5)
-		pc.add_child(vb)
+		p_row.add_child(vb)
 
 		var top_h := HBoxContainer.new()
 		top_h.add_theme_constant_override("separation", 8)
