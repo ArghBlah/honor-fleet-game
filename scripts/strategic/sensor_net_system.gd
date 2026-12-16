@@ -52,6 +52,8 @@ const UPGRADE_DAYS_PER_SAT := 14.0
 const REPAIR_COST_CR_PER_SAT := 24
 const REPAIR_COST_SPARES_PER_SAT := 4
 const REPAIR_DAYS_PER_SAT := 10.0
+const REPOSITION_COST_CR_PER_SAT := 12
+const REPOSITION_DAYS_PER_SAT := 5.0
 const DEFAULT_FOULING_DAYS := 28.0
 
 
@@ -154,6 +156,15 @@ static func repair_cost(sys: Dictionary) -> Dictionary:
 		"cr": dmg * REPAIR_COST_CR_PER_SAT,
 		"spares": dmg * REPAIR_COST_SPARES_PER_SAT,
 		"days": float(dmg) * REPAIR_DAYS_PER_SAT,
+	}
+
+
+static func reposition_cost(count: int) -> Dictionary:
+	var n: int = maxi(0, count)
+	return {
+		"count": n,
+		"cr": n * REPOSITION_COST_CR_PER_SAT,
+		"days": float(n) * REPOSITION_DAYS_PER_SAT,
 	}
 
 
@@ -267,6 +278,77 @@ static func repair_sensor_net(state, faction_id: String, sys_id: String) -> Dict
 	return {"ok": true, "msg": msg, "days": rep_days}
 
 
+static func reposition_sensor_buoys(state, faction_id: String, sys_id: String, slot_positions: Dictionary) -> Dictionary:
+	if state == null or not state.systems.has(sys_id) or not state.empires.has(faction_id):
+		return {"ok": false, "msg": "Invalid system or empire."}
+	var sys: Dictionary = state.systems[sys_id]
+	if str(sys.get("owner", "")) != faction_id:
+		return {"ok": false, "msg": "Only owned systems can reposition sensor buoys."}
+	if not active_work(sys).is_empty():
+		return {"ok": false, "msg": "%s already has a sensor maintenance tender deployed." % str(sys["name"])}
+	var cur_t: int = clampi(int(sys.get("sensor_net_tier", 0)), 0, MAX_TIER)
+	var alive: int = effective_sat_count(sys)
+	if cur_t <= 0 or alive <= 0:
+		return {"ok": false, "msg": "%s has no active sensor buoys to reposition." % str(sys["name"])}
+	if slot_positions.is_empty():
+		return {"ok": false, "msg": "No valid buoys selected to reposition."}
+	var slot_indices: Array[int] = []
+	var pending_targets: Dictionary = {}
+	for raw_k in slot_positions.keys():
+		var si: int = int(raw_k)
+		if si < 0 or si >= alive or pending_targets.has(str(si)):
+			continue
+		var p_val = slot_positions[raw_k]
+		var wx: float = 0.0
+		var wy: float = 0.0
+		if typeof(p_val) == TYPE_VECTOR2:
+			var pv: Vector2 = p_val as Vector2
+			wx = pv.x
+			wy = pv.y
+		elif typeof(p_val) == TYPE_DICTIONARY:
+			var pd: Dictionary = p_val as Dictionary
+			wx = float(pd.get("x", 0.0))
+			wy = float(pd.get("y", 0.0))
+		else:
+			continue
+		slot_indices.append(si)
+		pending_targets[str(si)] = {"x": wx, "y": wy}
+	if slot_indices.is_empty():
+		return {"ok": false, "msg": "No valid buoys selected to reposition."}
+	slot_indices.sort()
+	var buoy_queue: Array = []
+	for si in slot_indices:
+		buoy_queue.append(si)
+	var cost_cr: int = buoy_queue.size() * REPOSITION_COST_CR_PER_SAT
+	var repo_days: float = float(buoy_queue.size()) * REPOSITION_DAYS_PER_SAT
+	var emp: Dictionary = state.empires[faction_id]
+	if float(emp.get("treasury", 0.0)) < float(cost_cr):
+		return {"ok": false, "msg": "Insufficient Treasury (%d Cr required)." % cost_cr}
+	emp["treasury"] = float(emp["treasury"]) - float(cost_cr)
+	var sname: String = str(sys["name"])
+	sys["sensor_work"] = {
+		"kind": "reposition",
+		"faction": faction_id,
+		"target_tier": cur_t,
+		"buoy_queue": buoy_queue,
+		"pending_targets": pending_targets,
+		"buoy_idx": 0,
+		"sats_deployed": 0,
+		"sats_to_deploy": buoy_queue.size(),
+		"days_per_buoy": REPOSITION_DAYS_PER_SAT,
+		"buoy_days_done": 0.0,
+		"days_done": 0.0,
+		"days_total": repo_days,
+		"ship_name": "MV %s Buoy Tug" % sname,
+		"target_angle": float(abs(hash(sys_id + "_repo")) % 360) * (PI / 180.0),
+	}
+	var msg: String = "%s dispatched MV %s Buoy Tug to reposition %d sensor buoy%s (%d Cr · %.0fd)." % [
+		sname, sname, buoy_queue.size(), "" if buoy_queue.size() == 1 else "s", cost_cr, repo_days
+	]
+	state.add_log(msg)
+	return {"ok": true, "msg": msg, "days": repo_days, "count": buoy_queue.size()}
+
+
 static func intercept_maintenance_ship(state, sys_id: String, attacker_name: String = "Hostile Raider") -> bool:
 	if state == null or not state.systems.has(sys_id):
 		return false
@@ -346,19 +428,29 @@ static func step_days(state, dt_days: float) -> void:
 			var sname := str(sys["name"])
 			work["days_done"] = float(work.get("days_done", 0.0)) + dt_days
 			var b_queue: Array = work.get("buoy_queue", []) as Array
-			var d_per := maxf(1.0, float(work.get("days_per_buoy", UPGRADE_DAYS_PER_SAT if w_kind == "upgrade" else REPAIR_DAYS_PER_SAT)))
+			var def_d_per: float = UPGRADE_DAYS_PER_SAT if w_kind == "upgrade" else (REPOSITION_DAYS_PER_SAT if w_kind == "reposition" else REPAIR_DAYS_PER_SAT)
+			var d_per := maxf(1.0, float(work.get("days_per_buoy", def_d_per)))
 			var b_idx := int(work.get("buoy_idx", 0))
 			var b_done := float(work.get("buoy_days_done", 0.0)) + dt_days
 			var total_q := maxi(1, b_queue.size()) if not b_queue.is_empty() else maxi(1, int(work.get("sats_to_deploy", 1)))
 			while b_done >= d_per - 0.0001 and b_idx < total_q:
 				b_done = maxf(0.0, b_done - d_per)
+				if w_kind == "reposition" and b_idx < b_queue.size():
+					var slot_key: String = str(int(b_queue[b_idx]))
+					var pend_raw = work.get("pending_targets", {})
+					if typeof(pend_raw) == TYPE_DICTIONARY and (pend_raw as Dictionary).has(slot_key):
+						if not sys.has("sensor_custom_slots") or typeof(sys["sensor_custom_slots"]) != TYPE_DICTIONARY:
+							sys["sensor_custom_slots"] = {}
+						var cslots_r: Dictionary = sys["sensor_custom_slots"]
+						var pt_val: Dictionary = (pend_raw as Dictionary)[slot_key] as Dictionary
+						cslots_r[slot_key] = pt_val.duplicate(true)
 				b_idx += 1
 				work["buoy_idx"] = b_idx
 				work["sats_deployed"] = int(work.get("sats_deployed", 0)) + 1
 				if w_kind == "repair":
 					sys["sensor_sats_damaged"] = maxi(0, int(sys.get("sensor_sats_damaged", 0)) - 1)
 				if b_idx < total_q:
-					var act_str := "deployed" if w_kind == "upgrade" else "replaced"
+					var act_str := "deployed" if w_kind == "upgrade" else ("repositioned" if w_kind == "reposition" else "replaced")
 					state.add_log("%s: %s %s buoy %d/%d — active ping online." % [
 						sname, str(work.get("ship_name", "Sensor Tender")), act_str, b_idx, total_q
 					])
@@ -373,6 +465,16 @@ static func step_days(state, dt_days: float) -> void:
 					state.add_log("%s Sensor Net upgrade complete: Tier %d (%s · %d active satellites online)." % [
 						sname, tgt_t, str(td["label"]), int(td["sat_count"])
 					])
+				elif w_kind == "reposition":
+					var pend_fin = work.get("pending_targets", {})
+					if typeof(pend_fin) == TYPE_DICTIONARY:
+						if not sys.has("sensor_custom_slots") or typeof(sys["sensor_custom_slots"]) != TYPE_DICTIONARY:
+							sys["sensor_custom_slots"] = {}
+						var cslots_fin: Dictionary = sys["sensor_custom_slots"]
+						for pk in (pend_fin as Dictionary).keys():
+							var p_d: Dictionary = (pend_fin as Dictionary)[pk] as Dictionary
+							cslots_fin[str(pk)] = p_d.duplicate(true)
+					state.add_log("%s sensor buoy repositioning complete — updated constellation coverage online." % sname)
 				else:
 					sys["sensor_sats_damaged"] = 0
 					state.add_log("%s sensor satellite replacement complete — full early-warning coverage restored." % sname)

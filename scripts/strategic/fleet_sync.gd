@@ -3,6 +3,8 @@
 class_name FleetSync
 extends RefCounted
 
+const InSystemMovementType = preload("res://scripts/strategic/in_system_movement.gd")
+
 const ARRIVAL_SYNC_WINDOW_DAYS := 0.45
 
 
@@ -230,65 +232,230 @@ static func _estimated_remaining_to_target(state, flt: Dictionary, target_sys_id
 	return rem
 
 
-# Build 111: Compute directional tactical deployment zones when 2+ friendly fleets arrive
-# from different star systems into a battle (true multi-axis pincer deployment!).
-static func compute_directional_zones(state, sys_id: String, player_fleet_ids: Array) -> Dictionary:
+static func _fleet_approach_vector(state, sys_id: String, flt: Dictionary, idx: int, total: int, fallback_base_ang: float) -> Dictionary:
+	var from_id: String = str(flt.get("last_from_sys", ""))
+	if state != null and from_id != "" and from_id != sys_id and state.systems.has(from_id) and state.systems.has(sys_id):
+		var tgt_sys: Dictionary = state.systems[sys_id]
+		var from_sys: Dictionary = state.systems[from_id]
+		var dvec: Vector2 = Vector2(from_sys["pos"]) - Vector2(tgt_sys["pos"])
+		var base_ang: float = dvec.angle() if dvec.length() > 1.0 else fallback_base_ang
+		var ev_id: String = str(flt.get("entry_vector", "direct"))
+		var ev_def: Dictionary = InSystemMovementType.entry_vector_def(ev_id)
+		var off_deg: float = float(ev_def.get("angle_deg", 0.0))
+		var ang: float = wrapf(base_ang + deg_to_rad(off_deg), -PI, PI)
+		var from_name: String = str(from_sys.get("name", from_id))
+		var lbl: String = ("via %s · %s" % [from_name, str(ev_def.get("label", ev_id))]) if ev_id != "direct" else ("via %s" % from_name)
+		return {
+			"angle": ang,
+			"direct_angle": base_ang,
+			"has_off_axis": ev_id != "direct",
+			"label": lbl,
+			"has_lane": true,
+		}
+	var sys_pos_raw = flt.get("sys_pos", null)
+	if typeof(sys_pos_raw) == TYPE_VECTOR2 and Vector2(sys_pos_raw).length() > 15.0:
+		var s_ang: float = Vector2(sys_pos_raw).angle()
+		return {
+			"angle": s_ang,
+			"direct_angle": s_ang,
+			"has_off_axis": false,
+			"label": "In-System Orbit",
+			"has_lane": false,
+		}
+	var spread: float = (float(idx) - float(maxi(1, total) - 1) * 0.5) * 0.95
+	var fb_ang: float = wrapf(fallback_base_ang + spread, -PI, PI)
+	return {
+		"angle": fb_ang,
+		"direct_angle": fb_ang,
+		"has_off_axis": false,
+		"label": "Approach Sector",
+		"has_lane": false,
+	}
+
+
+static func _spread_angle(ang: float, used_angles: Array, min_sep: float) -> float:
+	var cur: float = ang
+	for step_i in range(1, 13):
+		var conflict: bool = false
+		for prev_a in used_angles:
+			if absf(angle_difference(cur, float(prev_a))) < min_sep:
+				conflict = true
+				break
+		if not conflict:
+			return cur
+		var sign_s: float = 1.0 if (step_i % 2) == 1 else -1.0
+		var mag_s: float = float(ceili(float(step_i) * 0.5)) * 0.65
+		cur = wrapf(ang + sign_s * mag_s, -PI, PI)
+	return cur
+
+
+# Build 111 / Build 175: Compute directional tactical deployment zones when 2+ fleets arrive
+# simultaneously or a fleet uses an off-axis flanking entry vector (friendly AND hostile).
+static func compute_directional_zones(state, sys_id: String, player_fleet_ids: Array, hostile_fleet_ids: Array = []) -> Dictionary:
 	var default_fz := {"id": "fz1", "side": "friendly", "name": "Friendly Approach", "facing_deg": 0.0, "rect": {"x": -115.0, "y": -55.0, "w": 65.0, "h": 110.0}}
 	var default_hz := {"id": "hz1", "side": "hostile", "name": "Hostile Approach", "facing_deg": 180.0, "rect": {"x": 55.0, "y": -55.0, "w": 65.0, "h": 110.0}}
-	if player_fleet_ids.size() < 2 or not state.systems.has(sys_id):
-		return {"multi_vector": false, "zones": [default_fz, default_hz], "fleet_zones": [default_fz]}
-	var tgt_pos := Vector2((state.systems[sys_id] as Dictionary)["pos"])
-	var f_zones: Array = []
-	var used_angles: Array = []
-	var avg_dir := Vector2.ZERO
+	if state == null or not state.systems.has(sys_id):
+		return {"multi_vector": false, "friendly_multi": false, "hostile_multi": false, "zones": [default_fz, default_hz], "fleet_zones": [default_fz], "hostile_zones": [default_hz], "summary_notes": PackedStringArray()}
+
+	var p_vecs: Array = []
 	for idx in range(player_fleet_ids.size()):
-		var fid := str(player_fleet_ids[idx])
+		var fid: String = str(player_fleet_ids[idx])
 		var flt: Dictionary = state.fleets.get(fid, {})
-		var from_id := str(flt.get("last_from_sys", ""))
-		var dir := Vector2.LEFT
-		if from_id != "" and state.systems.has(from_id):
-			var dvec := Vector2((state.systems[from_id] as Dictionary)["pos"]) - tgt_pos
-			if dvec.length() > 1.0:
-				dir = dvec.normalized()
-		else:
-			dir = Vector2.from_angle(PI + (float(idx) - 0.5) * 1.1)
-		# Keep distinct deployment sectors if 2+ fleets came down the same hyper-lane
-		var ang := dir.angle()
-		var tries := 0
-		while tries < 12:
-			var conflict := false
-			for prev_a in used_angles:
-				if absf(angle_difference(ang, float(prev_a))) < 0.55:
-					conflict = true
-					break
-			if not conflict:
-				break
-			ang = wrapf(ang + 0.85, -PI, PI)
-			tries += 1
-		dir = Vector2.from_angle(ang)
-		used_angles.append(ang)
-		avg_dir += dir
-		var z_center := dir * 112.0
-		var facing_in := rad_to_deg((-dir).angle())
-		var flt_name := str(flt.get("name", "Task Force %d" % (idx + 1)))
-		f_zones.append({
-			"id": "fz%d" % (idx + 1),
-			"side": "friendly",
-			"name": "%s Approach" % flt_name,
-			"facing_deg": facing_in,
-			"rect": {"x": z_center.x - 32.0, "y": z_center.y - 32.0, "w": 64.0, "h": 64.0},
-			"fleet_id": fid,
+		var v: Dictionary = _fleet_approach_vector(state, sys_id, flt, idx, player_fleet_ids.size(), PI)
+		v["fleet_id"] = fid
+		v["fleet_name"] = str(flt.get("name", "Task Force %d" % (idx + 1)))
+		p_vecs.append(v)
+
+	var h_vecs: Array = []
+	for h_idx in range(hostile_fleet_ids.size()):
+		var hfid: String = str(hostile_fleet_ids[h_idx])
+		var hflt: Dictionary = state.fleets.get(hfid, {})
+		var hv: Dictionary = _fleet_approach_vector(state, sys_id, hflt, h_idx, hostile_fleet_ids.size(), 0.0)
+		hv["fleet_id"] = hfid
+		hv["fleet_name"] = str(hflt.get("name", "Hostile Squadron %d" % (h_idx + 1)))
+		h_vecs.append(hv)
+
+	var p_multi: bool = player_fleet_ids.size() >= 2
+	var h_multi: bool = hostile_fleet_ids.size() >= 2
+	var p_flank: bool = (player_fleet_ids.size() == 1 and not p_vecs.is_empty() and bool((p_vecs[0] as Dictionary).get("has_off_axis", false)))
+	var h_flank: bool = (hostile_fleet_ids.size() == 1 and not h_vecs.is_empty() and bool((h_vecs[0] as Dictionary).get("has_off_axis", false)))
+
+	if not p_multi and not h_multi and not p_flank and not h_flank:
+		return {"multi_vector": false, "friendly_multi": false, "hostile_multi": false, "zones": [default_fz, default_hz], "fleet_zones": [default_fz], "hostile_zones": [default_hz], "summary_notes": PackedStringArray()}
+
+	var f_zones: Array = []
+	var h_zones: Array = []
+	var used_angles: Array = []
+	var p_desc_parts := PackedStringArray()
+	var h_desc_parts := PackedStringArray()
+
+	if p_multi and h_multi:
+		var f_sum := Vector2.ZERO
+		for i in range(p_vecs.size()):
+			var vd: Dictionary = p_vecs[i]
+			var ang: float = _spread_angle(float(vd["angle"]), used_angles, 0.62)
+			used_angles.append(ang)
+			var zc: Vector2 = Vector2.from_angle(ang) * 112.0
+			f_sum += zc
+			p_desc_parts.append("%s (%s)" % [str(vd["fleet_name"]), str(vd["label"])])
+			f_zones.append({
+				"id": "fz%d" % (i + 1),
+				"side": "friendly",
+				"name": "%s Approach" % str(vd["fleet_name"]),
+				"facing_deg": rad_to_deg((-zc).angle()),
+				"rect": {"x": zc.x - 32.0, "y": zc.y - 32.0, "w": 64.0, "h": 64.0},
+				"fleet_id": str(vd["fleet_id"]),
+			})
+		var h_sum := Vector2.ZERO
+		for hi in range(h_vecs.size()):
+			var hvd: Dictionary = h_vecs[hi]
+			var hang: float = _spread_angle(float(hvd["angle"]), used_angles, 0.62)
+			used_angles.append(hang)
+			var hzc: Vector2 = Vector2.from_angle(hang) * 112.0
+			h_sum += hzc
+			h_desc_parts.append("%s (%s)" % [str(hvd["fleet_name"]), str(hvd["label"])])
+			h_zones.append({
+				"id": "hz%d" % (hi + 1),
+				"side": "hostile",
+				"name": "%s Approach" % str(hvd["fleet_name"]),
+				"facing_deg": rad_to_deg((-hzc).angle()),
+				"rect": {"x": hzc.x - 32.0, "y": hzc.y - 32.0, "w": 64.0, "h": 64.0},
+				"fleet_id": str(hvd["fleet_id"]),
+			})
+		var f_avg: Vector2 = f_sum / float(maxi(1, f_zones.size()))
+		var h_avg: Vector2 = h_sum / float(maxi(1, h_zones.size()))
+		for fz_item in f_zones:
+			var fzd: Dictionary = fz_item
+			var r_d: Dictionary = fzd["rect"] as Dictionary
+			var zc_f := Vector2(float(r_d["x"]) + float(r_d["w"]) * 0.5, float(r_d["y"]) + float(r_d["h"]) * 0.5)
+			fzd["facing_deg"] = rad_to_deg((h_avg - zc_f).angle())
+		for hz_item in h_zones:
+			var hzd: Dictionary = hz_item
+			var r_dh: Dictionary = hzd["rect"] as Dictionary
+			var zc_h := Vector2(float(r_dh["x"]) + float(r_dh["w"]) * 0.5, float(r_dh["y"]) + float(r_dh["h"]) * 0.5)
+			hzd["facing_deg"] = rad_to_deg((f_avg - zc_h).angle())
+	elif p_multi or p_flank:
+		var avg_f_dir := Vector2.ZERO
+		for i in range(p_vecs.size()):
+			var vd: Dictionary = p_vecs[i]
+			var ang: float = _spread_angle(float(vd["angle"]), used_angles, 0.58)
+			used_angles.append(ang)
+			var dir: Vector2 = Vector2.from_angle(ang)
+			avg_f_dir += dir
+			var zc: Vector2 = dir * 112.0
+			p_desc_parts.append("%s (%s)" % [str(vd["fleet_name"]), str(vd["label"])])
+			f_zones.append({
+				"id": "fz%d" % (i + 1),
+				"side": "friendly",
+				"name": "%s Approach" % str(vd["fleet_name"]),
+				"facing_deg": rad_to_deg((-dir).angle()),
+				"rect": {"x": zc.x - 32.0, "y": zc.y - 32.0, "w": 64.0, "h": 64.0},
+				"fleet_id": str(vd["fleet_id"]),
+			})
+		var h_center: Vector2 = (-avg_f_dir.normalized() * 24.0) if avg_f_dir.length() > 0.2 else Vector2.ZERO
+		var h_facing_rad: float = float((p_vecs[0] as Dictionary)["direct_angle"]) if p_flank else (avg_f_dir.angle() if avg_f_dir.length() > 0.2 else 0.0)
+		for fz_item in f_zones:
+			var fzd: Dictionary = fz_item
+			var r_d: Dictionary = fzd["rect"] as Dictionary
+			var zc_f := Vector2(float(r_d["x"]) + float(r_d["w"]) * 0.5, float(r_d["y"]) + float(r_d["h"]) * 0.5)
+			fzd["facing_deg"] = rad_to_deg((h_center - zc_f).angle())
+		h_zones.append({
+			"id": "hz1",
+			"side": "hostile",
+			"name": "System Defense Sector",
+			"facing_deg": rad_to_deg(h_facing_rad),
+			"rect": {"x": h_center.x - 35.0, "y": h_center.y - 35.0, "w": 70.0, "h": 70.0},
 		})
-	# Place hostile defender/patrol near system center (slightly shifted away from average approach)
-	var h_center := (-avg_dir.normalized() * 24.0) if avg_dir.length() > 0.2 else Vector2.ZERO
-	var h_facing := rad_to_deg(avg_dir.angle()) if avg_dir.length() > 0.2 else 180.0
-	var hz := {
-		"id": "hz1",
-		"side": "hostile",
-		"name": "System Defense Sector",
-		"facing_deg": h_facing,
-		"rect": {"x": h_center.x - 35.0, "y": h_center.y - 35.0, "w": 70.0, "h": 70.0},
+	else:
+		var avg_h_dir := Vector2.ZERO
+		for hi in range(h_vecs.size()):
+			var hvd: Dictionary = h_vecs[hi]
+			var hang: float = _spread_angle(float(hvd["angle"]), used_angles, 0.58)
+			used_angles.append(hang)
+			var hdir: Vector2 = Vector2.from_angle(hang)
+			avg_h_dir += hdir
+			var hzc: Vector2 = hdir * 114.0
+			h_desc_parts.append("%s (%s)" % [str(hvd["fleet_name"]), str(hvd["label"])])
+			h_zones.append({
+				"id": "hz%d" % (hi + 1),
+				"side": "hostile",
+				"name": "%s Approach" % str(hvd["fleet_name"]),
+				"facing_deg": rad_to_deg((-hdir).angle()),
+				"rect": {"x": hzc.x - 32.0, "y": hzc.y - 32.0, "w": 64.0, "h": 64.0},
+				"fleet_id": str(hvd["fleet_id"]),
+			})
+		var f_center: Vector2 = (-avg_h_dir.normalized() * 24.0) if avg_h_dir.length() > 0.2 else Vector2.ZERO
+		var f_facing_rad: float = float((h_vecs[0] as Dictionary)["direct_angle"]) if h_flank else (avg_h_dir.angle() if avg_h_dir.length() > 0.2 else PI)
+		for hz_item in h_zones:
+			var hzd: Dictionary = hz_item
+			var r_dh: Dictionary = hzd["rect"] as Dictionary
+			var zc_h := Vector2(float(r_dh["x"]) + float(r_dh["w"]) * 0.5, float(r_dh["y"]) + float(r_dh["h"]) * 0.5)
+			hzd["facing_deg"] = rad_to_deg((f_center - zc_h).angle())
+		f_zones.append({
+			"id": "fz1",
+			"side": "friendly",
+			"name": "Friendly Defense Sector",
+			"facing_deg": rad_to_deg(f_facing_rad),
+			"rect": {"x": f_center.x - 35.0, "y": f_center.y - 35.0, "w": 70.0, "h": 70.0},
+		})
+
+	var summary_notes := PackedStringArray()
+	if not p_desc_parts.is_empty():
+		var tag_p: String = "Off-Axis Flanking Approach" if p_flank else "Multi-Axis Friendly Deployment"
+		summary_notes.append("[color=#66e0ff]%s: %s.[/color]" % [tag_p, ", ".join(p_desc_parts)])
+	if not h_desc_parts.is_empty():
+		var tag_h: String = "Enemy Flanking Approach" if h_flank else "Multi-Axis Hostile Approach"
+		summary_notes.append("[color=orange]%s: %s.[/color]" % [tag_h, ", ".join(h_desc_parts)])
+
+	var all_zones: Array = []
+	all_zones.append_array(f_zones)
+	all_zones.append_array(h_zones)
+	return {
+		"multi_vector": true,
+		"friendly_multi": p_multi or p_flank,
+		"hostile_multi": h_multi or h_flank,
+		"zones": all_zones,
+		"fleet_zones": f_zones,
+		"hostile_zones": h_zones,
+		"summary_notes": summary_notes,
 	}
-	var all_zones: Array = f_zones.duplicate(true)
-	all_zones.append(hz)
-	return {"multi_vector": true, "zones": all_zones, "fleet_zones": f_zones}

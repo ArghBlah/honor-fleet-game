@@ -219,6 +219,7 @@ func _start_strategic_battle(enc: Dictionary) -> void:
 	var p_names := PackedStringArray()
 	var p_faction = g.strategic_state.player_faction
 	var h_ships_all: Array = []
+	var h_ship_fleet_idx: Array = []
 	var h_names := PackedStringArray()
 	var h_faction := str(enc.get("hostile_faction", "pirates"))
 	var best_p_adm: Dictionary = {}
@@ -239,11 +240,13 @@ func _start_strategic_battle(enc: Dictionary) -> void:
 			for csh in c_ships:
 				if h_ships_all.size() < g.MAX_SHIPS_PER_SIDE:
 					h_ships_all.append(csh)
+					h_ship_fleet_idx.append(0)
 	elif enc_kind == "pirate_base":
 		h_names.append("%s Pirate Base" % str(enc.get("system_name", "Frontier")))
 		for bsh in (enc.get("base_ships", []) as Array):
 			if h_ships_all.size() < g.MAX_SHIPS_PER_SIDE:
 				h_ships_all.append(bsh)
+				h_ship_fleet_idx.append(0)
 	elif enc_kind == "flashpoint":
 		p_names.append(str(enc.get("flashpoint_friendly_label", "Detached Squadron")))
 		for fsh in (enc.get("flashpoint_friendly_ships", []) as Array):
@@ -254,6 +257,7 @@ func _start_strategic_battle(enc: Dictionary) -> void:
 		for hsh in (enc.get("flashpoint_hostile_ships", []) as Array):
 			if h_ships_all.size() < g.MAX_SHIPS_PER_SIDE:
 				h_ships_all.append(hsh)
+				h_ship_fleet_idx.append(0)
 	for f_idx in range(pf_ids.size()):
 		var pf: Dictionary = g.strategic_state.fleets.get(str(pf_ids[f_idx]), {})
 		if pf.is_empty():
@@ -269,8 +273,9 @@ func _start_strategic_battle(enc: Dictionary) -> void:
 			if p_ships_all.size() < g.MAX_SHIPS_PER_SIDE:
 				p_ships_all.append(sh)
 				p_ship_fleet_idx.append(f_idx)
-	for fid in hf_ids:
-		var hf: Dictionary = g.strategic_state.fleets.get(str(fid), {})
+	for hf_idx in range(hf_ids.size()):
+		var fid: String = str(hf_ids[hf_idx])
+		var hf: Dictionary = g.strategic_state.fleets.get(fid, {})
 		if hf.is_empty():
 			continue
 		h_faction = str(hf["faction"])
@@ -283,6 +288,7 @@ func _start_strategic_battle(enc: Dictionary) -> void:
 		for sh in (hf["ships"] as Array):
 			if h_ships_all.size() < g.MAX_SHIPS_PER_SIDE:
 				h_ships_all.append(sh)
+				h_ship_fleet_idx.append(hf_idx)
 	if p_ships_all.is_empty() or h_ships_all.is_empty():
 		g.active_strategic_encounter.clear()
 		return
@@ -297,7 +303,7 @@ func _start_strategic_battle(enc: Dictionary) -> void:
 	var h_label := ", ".join(h_names)
 	# Build a tailored tactical system scenario using ScenarioData's canonical zones & terrain schema,
 	# plus Build 174 Orrery Sensor Satellite & Orbital Infrastructure carryover.
-	var dir_plan: Dictionary = g.FleetSyncType.compute_directional_zones(g.strategic_state, str(enc["system_id"]), pf_ids)
+	var dir_plan: Dictionary = g.FleetSyncType.compute_directional_zones(g.strategic_state, str(enc["system_id"]), pf_ids, hf_ids)
 	var carryover: Dictionary = BattleCarryoverType.build_battle_carryover(g.strategic_state, enc, dir_plan)
 	var sc_terrain: Array = carryover.get("terrain", []) as Array
 	var carry_sats: Array = carryover.get("satellites", []) as Array
@@ -327,47 +333,13 @@ func _start_strategic_battle(enc: Dictionary) -> void:
 	if g.strategic_result_panel != null:
 		g.strategic_result_panel.visible = false
 	_start_scenario_battle(sc)
-	# If 2+ coordinated fleets arrived from different systems, place each fleet in its own approach zone
-	# while preserving saved relative formation offsets around each arrival vector anchor!
+	# Build 175: Place multi-fleet / off-axis friendly and hostile task forces in their directional approach zones
+	# while preserving saved relative formation offsets around each arrival vector anchor.
 	if bool(dir_plan.get("multi_vector", false)):
-		var f_zones: Array = dir_plan["fleet_zones"]
-		var saved_form_type = str(g.deploy.get("formation", "none"))
-		var saved_spacing = float(g.deploy.get("formation_spacing", g.FORMATION_DEFAULT_SPACING))
-		for s_clr in g.friendlies:
-			g._leave_formation(s_clr)
-		var zone_groups: Dictionary = {}
-		for i in range(mini(g.friendlies.size(), p_ship_fleet_idx.size())):
-			var zi := clampi(int(p_ship_fleet_idx[i]), 0, f_zones.size() - 1)
-			if not zone_groups.has(zi):
-				zone_groups[zi] = []
-			(zone_groups[zi] as Array).append(g.friendlies[i])
-		for zi_key in zone_groups.keys():
-			var zi := int(zi_key)
-			var z: Dictionary = f_zones[zi]
-			var zr = g.ScenarioDataType.zone_rect(z)
-			var z_center = zr.get_center()
-			var f_rad := deg_to_rad(float(z.get("facing_deg", 0.0)))
-			var z_list: Array = zone_groups[zi_key]
-			if saved_form_type != "none" and z_list.size() >= 2:
-				var offsets = g.FormationPlannerType.slot_offsets(saved_form_type, z_list.size(), saved_spacing)
-				for k in range(z_list.size()):
-					var s_ref: Dictionary = z_list[k]
-					var raw_p = z_center + (offsets[k] as Vector2).rotated(f_rad)
-					s_ref["pos"] = g.ScenarioDataType.clamp_to_nearest_zone(raw_p, [z])
-					s_ref["facing"] = f_rad
-					s_ref["plan_facing"] = f_rad
-				g._form_up(z_list, saved_form_type, saved_spacing, true)
-				for s_ref2 in z_list:
-					(s_ref2 as Dictionary)["formation_settled"] = true
-			else:
-				var perp := Vector2.from_angle(f_rad + PI * 0.5)
-				for k in range(z_list.size()):
-					var s_ref: Dictionary = z_list[k]
-					var off := (float(k) - float(z_list.size() - 1) * 0.5) * 9.0
-					var raw_p = z_center + perp * off
-					s_ref["pos"] = g.ScenarioDataType.clamp_to_nearest_zone(raw_p, [z])
-					s_ref["facing"] = f_rad
-					s_ref["plan_facing"] = f_rad
+		_place_fleet_groups_in_zones(g.friendlies, p_ship_fleet_idx, dir_plan.get("fleet_zones", []) as Array, false)
+		_place_fleet_groups_in_zones(g.hostiles, h_ship_fleet_idx, dir_plan.get("hostile_zones", []) as Array, true)
+		for d_note in (dir_plan.get("summary_notes", PackedStringArray()) as PackedStringArray):
+			g._log(str(d_note))
 	# Stamp exact strategic UIDs, ship names, persistent hull/ammo, BuPers officers & BuRes tech onto spawned ships
 	g.active_friendly_admiral = best_p_adm.duplicate(true)
 	g.active_hostile_admiral = best_h_adm.duplicate(true)
@@ -432,6 +404,52 @@ func _start_strategic_battle(enc: Dictionary) -> void:
 			g._log("[color=#ffd966][b]BRIDGE COMMS:[/b][/color] %s" % comm_line)
 	g._update_status()
 	g.queue_redraw()
+
+
+func _place_fleet_groups_in_zones(ships: Array, ship_fleet_idx: Array, side_zones: Array, is_hostile: bool) -> void:
+	if ships.is_empty() or side_zones.is_empty():
+		return
+	var saved_form_type: String = "wall" if is_hostile else str(g.deploy.get("formation", "none"))
+	var saved_spacing: float = float(g.deploy.get("formation_spacing", g.FORMATION_DEFAULT_SPACING))
+	for s_clr in ships:
+		g._leave_formation(s_clr)
+	var zone_groups: Dictionary = {}
+	for i in range(ships.size()):
+		var f_idx: int = int(ship_fleet_idx[i]) if i < ship_fleet_idx.size() else 0
+		var zi: int = clampi(f_idx, 0, side_zones.size() - 1)
+		if not zone_groups.has(zi):
+			zone_groups[zi] = []
+		(zone_groups[zi] as Array).append(ships[i])
+	for zi_key in zone_groups.keys():
+		var zi: int = int(zi_key)
+		var z: Dictionary = side_zones[zi]
+		var zr: Rect2 = g.ScenarioDataType.zone_rect(z)
+		var z_center: Vector2 = zr.get_center()
+		var f_rad: float = deg_to_rad(float(z.get("facing_deg", 0.0)))
+		var z_list: Array = zone_groups[zi_key]
+		if saved_form_type != "none" and z_list.size() >= 2:
+			var offsets: Array = g.FormationPlannerType.slot_offsets(saved_form_type, z_list.size(), saved_spacing)
+			for k in range(mini(z_list.size(), offsets.size())):
+				var s_ref: Dictionary = z_list[k]
+				var raw_p: Vector2 = z_center + (offsets[k] as Vector2).rotated(f_rad)
+				s_ref["pos"] = g.ScenarioDataType.clamp_to_nearest_zone(raw_p, [z])
+				s_ref["facing"] = f_rad
+				s_ref["plan_facing"] = f_rad
+			g._form_up(z_list, saved_form_type, saved_spacing, true)
+			for s_ref2 in z_list:
+				var sd2: Dictionary = s_ref2
+				sd2["formation_settled"] = true
+				if is_hostile:
+					sd2["cm_cover"] = true
+		else:
+			var perp: Vector2 = Vector2.from_angle(f_rad + PI * 0.5)
+			for k in range(z_list.size()):
+				var s_ref: Dictionary = z_list[k]
+				var off: float = (float(k) - float(z_list.size() - 1) * 0.5) * 9.0
+				var raw_p: Vector2 = z_center + perp * off
+				s_ref["pos"] = g.ScenarioDataType.clamp_to_nearest_zone(raw_p, [z])
+				s_ref["facing"] = f_rad
+				s_ref["plan_facing"] = f_rad
 
 
 func _apply_strategic_fleet_state(tac_ships: Array, strat_ships: Array, faction_id: String = "") -> void:

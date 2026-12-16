@@ -85,6 +85,8 @@ var sensor_work_lbl: Label = null
 var sensor_work_bar: ProgressBar = null
 var sensor_upg_btn: Button = null
 var sensor_custom_btn: Button = null
+var sensor_reposition_btn: Button = null
+var sensor_reposition_confirm_btn: Button = null
 var sensor_place_cancel_btn: Button = null
 var sensor_rep_btn: Button = null
 var sensor_max_lbl: Label = null
@@ -94,6 +96,11 @@ var _placing_needed: int = 0
 var _placing_ping_r: float = 98.0
 var _placed_buoy_positions: Array = []
 var _placing_cursor_world: Vector2 = Vector2.ZERO
+var _repositioning_buoys: bool = false
+var _selected_repo_slot: int = -1
+var _hover_sat_idx: int = -1
+var _queued_repo_positions: Dictionary = {}
+var _repo_ping_r: float = 98.0
 
 
 func _init() -> void:
@@ -346,6 +353,17 @@ func _build_overlay_bars() -> void:
 	sensor_custom_btn.add_theme_color_override("font_color", Color(0.62, 0.94, 1.0))
 	sensor_custom_btn.pressed.connect(_begin_custom_buoy_placement)
 	sv.add_child(sensor_custom_btn)
+	sensor_reposition_btn = Button.new()
+	sensor_reposition_btn.custom_minimum_size = Vector2(0.0, 28.0)
+	sensor_reposition_btn.add_theme_color_override("font_color", Color(0.55, 0.96, 0.92))
+	sensor_reposition_btn.pressed.connect(_begin_reposition_buoys)
+	sv.add_child(sensor_reposition_btn)
+	sensor_reposition_confirm_btn = Button.new()
+	sensor_reposition_confirm_btn.custom_minimum_size = Vector2(0.0, 28.0)
+	sensor_reposition_confirm_btn.add_theme_color_override("font_color", Color(0.45, 1.0, 0.72))
+	sensor_reposition_confirm_btn.visible = false
+	sensor_reposition_confirm_btn.pressed.connect(_confirm_reposition_buoys)
+	sv.add_child(sensor_reposition_confirm_btn)
 	sensor_place_cancel_btn = Button.new()
 	sensor_place_cancel_btn.text = "Cancel Buoy Placement [ESC]"
 	sensor_place_cancel_btn.custom_minimum_size = Vector2(0.0, 28.0)
@@ -475,6 +493,10 @@ func _begin_custom_buoy_placement() -> void:
 	if int(emp.get("spares", 0)) < int(upg["spares"]):
 		emit_signal("sensor_net_changed", "Insufficient Spares (%d Sp required)." % int(upg["spares"]))
 		return
+	_repositioning_buoys = false
+	_selected_repo_slot = -1
+	_hover_sat_idx = -1
+	_queued_repo_positions.clear()
 	_placing_buoys = true
 	_placing_target_tier = int(upg["next_tier"])
 	_placing_needed = maxi(1, int(upg.get("new_sats", 1)))
@@ -490,10 +512,57 @@ func _begin_custom_buoy_placement() -> void:
 	queue_redraw()
 
 
+func _begin_reposition_buoys() -> void:
+	if state == null or active_sys_id == "" or not state.systems.has(active_sys_id):
+		return
+	var sys: Dictionary = state.systems[active_sys_id]
+	if str(sys.get("owner", "")) != state.player_faction:
+		return
+	if not SensorNetSystemType.active_work(sys).is_empty():
+		return
+	var alive: int = SensorNetSystemType.effective_sat_count(sys)
+	if alive <= 0:
+		return
+	var tier: int = clampi(int(sys.get("sensor_net_tier", 0)), 0, SensorNetSystemType.MAX_TIER)
+	_placing_buoys = false
+	_placing_needed = 0
+	_placed_buoy_positions.clear()
+	_repositioning_buoys = true
+	_selected_repo_slot = -1
+	_hover_sat_idx = -1
+	_queued_repo_positions.clear()
+	_repo_ping_r = float(SensorNetSystemType.tier_def(maxi(1, tier))["ping_radius"])
+	_placing_cursor_world = _clamp_buoy_world_pos(_screen_to_world(get_local_mouse_position()))
+	if not show_sensors:
+		show_sensors = true
+		if btn_sensors != null:
+			btn_sensors.button_pressed = true
+		_update_toggle_styles()
+	_refresh_sensor_hud()
+	queue_redraw()
+
+
+func _confirm_reposition_buoys() -> void:
+	if state == null or active_sys_id == "" or _queued_repo_positions.is_empty():
+		return
+	var res: Dictionary = SensorNetSystemType.reposition_sensor_buoys(state, state.player_faction, active_sys_id, _queued_repo_positions)
+	if bool(res.get("ok", false)):
+		_repositioning_buoys = false
+		_selected_repo_slot = -1
+		_hover_sat_idx = -1
+		_queued_repo_positions.clear()
+		refresh_from_state()
+	emit_signal("sensor_net_changed", str(res.get("msg", "")))
+
+
 func _cancel_custom_buoy_placement() -> void:
 	_placing_buoys = false
 	_placing_needed = 0
 	_placed_buoy_positions.clear()
+	_repositioning_buoys = false
+	_selected_repo_slot = -1
+	_hover_sat_idx = -1
+	_queued_repo_positions.clear()
 	_refresh_sensor_hud()
 	queue_redraw()
 
@@ -508,6 +577,10 @@ func close_system() -> void:
 	_both_cam_pan = false
 	_placing_buoys = false
 	_placed_buoy_positions.clear()
+	_repositioning_buoys = false
+	_selected_repo_slot = -1
+	_hover_sat_idx = -1
+	_queued_repo_positions.clear()
 	_zoom_out_notches = 0
 
 
@@ -566,7 +639,14 @@ func _refresh_sensor_hud() -> void:
 			var w_left := maxf(0.0, w_tot - w_done)
 			var s_tot := maxi(1, int(work.get("sats_to_deploy", 1)))
 			var s_dep := clampi(int(work.get("sats_deployed", 0)), 0, s_tot)
-			var w_lbl := "Deploying T%d Buoy %d/%d" % [int(work.get("target_tier", tier + 1)), mini(s_dep + 1, s_tot), s_tot] if str(work.get("kind", "upgrade")) == "upgrade" else "Replacing Buoy %d/%d" % [mini(s_dep + 1, s_tot), s_tot]
+			var w_kind_h: String = str(work.get("kind", "upgrade"))
+			var w_lbl := ""
+			if w_kind_h == "upgrade":
+				w_lbl = "Deploying T%d Buoy %d/%d" % [int(work.get("target_tier", tier + 1)), mini(s_dep + 1, s_tot), s_tot]
+			elif w_kind_h == "reposition":
+				w_lbl = "Repositioning Buoy %d/%d" % [mini(s_dep + 1, s_tot), s_tot]
+			else:
+				w_lbl = "Replacing Buoy %d/%d" % [mini(s_dep + 1, s_tot), s_tot]
 			sensor_work_lbl.text = "%s · %.1fd left\nTender: %s" % [w_lbl, w_left, str(work.get("ship_name", "MV Sensor Tender"))]
 			sensor_work_bar.max_value = w_tot
 			sensor_work_bar.value = w_done
@@ -575,19 +655,38 @@ func _refresh_sensor_hud() -> void:
 		if not can_upg and _placing_buoys:
 			_placing_buoys = false
 			_placed_buoy_positions.clear()
-		sensor_upg_btn.visible = can_upg and not _placing_buoys
+		var can_repo: bool = is_mine and not has_work and alive > 0
+		if not can_repo and _repositioning_buoys:
+			_repositioning_buoys = false
+			_selected_repo_slot = -1
+			_hover_sat_idx = -1
+			_queued_repo_positions.clear()
+		var in_edit_mode: bool = _placing_buoys or _repositioning_buoys
+		sensor_upg_btn.visible = can_upg and not in_edit_mode
 		if sensor_upg_btn.visible:
 			sensor_upg_btn.text = "Auto-Place T%d (%d Cr, %d Sp · %.0fd)" % [int(upg["next_tier"]), int(upg["cr"]), int(upg["spares"]), float(upg["days"])]
 			sensor_upg_btn.tooltip_text = "Dispatch a tender immediately using the automated constellation layout (%d Cr/mo upkeep)." % int(upg["monthly_upkeep"])
 		if sensor_custom_btn != null:
-			sensor_custom_btn.visible = can_upg and not _placing_buoys
+			sensor_custom_btn.visible = can_upg and not in_edit_mode
 			if sensor_custom_btn.visible:
 				sensor_custom_btn.text = "Custom Place T%d (%d New Buoys)" % [int(upg["next_tier"]), int(upg.get("new_sats", 1))]
 				sensor_custom_btn.tooltip_text = "Preview exact sensor reach circles and click in the system to choose where each new buoy goes."
+		if sensor_reposition_btn != null:
+			sensor_reposition_btn.visible = can_repo and not in_edit_mode
+			if sensor_reposition_btn.visible:
+				sensor_reposition_btn.text = "Reposition Buoys (%d Cr/buoy)" % SensorNetSystemType.REPOSITION_COST_CR_PER_SAT
+				sensor_reposition_btn.tooltip_text = "Click any existing buoy, then click its new spot inside the Hyper-Limit to relocate your sensor net."
+		if sensor_reposition_confirm_btn != null:
+			sensor_reposition_confirm_btn.visible = _repositioning_buoys and not _queued_repo_positions.is_empty()
+			if sensor_reposition_confirm_btn.visible:
+				var rc: Dictionary = SensorNetSystemType.reposition_cost(_queued_repo_positions.size())
+				sensor_reposition_confirm_btn.text = "Dispatch Buoy Tug (%d · %d Cr · %.0fd)" % [int(rc["count"]), int(rc["cr"]), float(rc["days"])]
 		if sensor_place_cancel_btn != null:
-			sensor_place_cancel_btn.visible = _placing_buoys
+			sensor_place_cancel_btn.visible = in_edit_mode
+			if in_edit_mode:
+				sensor_place_cancel_btn.text = "Cancel Reposition [ESC]" if _repositioning_buoys else "Cancel Buoy Placement [ESC]"
 		var rep := SensorNetSystemType.repair_cost(sys)
-		sensor_rep_btn.visible = is_mine and not has_work and not _placing_buoys and not rep.is_empty()
+		sensor_rep_btn.visible = is_mine and not has_work and not in_edit_mode and not rep.is_empty()
 		if sensor_rep_btn.visible:
 			sensor_rep_btn.text = "Replace %d Buoy%s (%d Cr, %d Sp · %.0fd)" % [int(rep["count"]), "" if int(rep["count"]) == 1 else "s", int(rep["cr"]), int(rep["spares"]), float(rep["days"])]
 			sensor_rep_btn.tooltip_text = "Dispatch a repair tender to replace destroyed sensor satellites."
@@ -595,6 +694,13 @@ func _refresh_sensor_hud() -> void:
 			sensor_max_lbl.visible = true
 			sensor_max_lbl.add_theme_color_override("font_color", Color(0.45, 0.98, 0.92))
 			sensor_max_lbl.text = "PLACING BUOY %d / %d (Reach %.0f)\nLeft-Click inside Hyper-Limit to place · Right-Click or ESC to cancel." % [_placed_buoy_positions.size() + 1, _placing_needed, _placing_ping_r]
+		elif _repositioning_buoys:
+			sensor_max_lbl.visible = true
+			sensor_max_lbl.add_theme_color_override("font_color", Color(0.45, 0.98, 0.92))
+			if _selected_repo_slot >= 0:
+				sensor_max_lbl.text = "MOVING BUOY #%d (Reach %.0f)\nLeft-Click new spot inside Hyper-Limit · Right-Click to release." % [_selected_repo_slot + 1, _repo_ping_r]
+			else:
+				sensor_max_lbl.text = "REPOSITION MODE (%d queued)\nClick any active buoy to move it · ESC cancels." % _queued_repo_positions.size()
 		elif not is_mine:
 			sensor_max_lbl.visible = true
 			sensor_max_lbl.add_theme_color_override("font_color", Color(0.68, 0.78, 0.88))
@@ -696,6 +802,24 @@ func _is_over_wormhole(mpos: Vector2) -> bool:
 	return _world_to_screen(Vector2(wh["pos"])).distance_to(mpos) <= 24.0
 
 
+func _pick_sat_idx_at(mpos: Vector2) -> int:
+	for qk in _queued_repo_positions.keys():
+		var qp_s: Vector2 = _world_to_screen(Vector2(_queued_repo_positions[qk]))
+		if qp_s.distance_to(mpos) <= 18.0:
+			return int(qk)
+	var sats: Array = orrery.get("satellites", []) as Array
+	var best_idx: int = -1
+	var best_d: float = 18.0
+	for si in range(sats.size()):
+		var sd: Dictionary = sats[si]
+		var sp_s: Vector2 = _world_to_screen(Vector2(sd.get("pos", Vector2.ZERO)))
+		var d: float = sp_s.distance_to(mpos)
+		if d <= best_d:
+			best_d = d
+			best_idx = si
+	return best_idx
+
+
 func _gui_input(event: InputEvent) -> void:
 	if not visible or state == null or active_sys_id == "":
 		return
@@ -761,6 +885,22 @@ func _gui_input(event: InputEvent) -> void:
 					queue_redraw()
 				accept_event()
 				return
+			if _repositioning_buoys:
+				if _selected_repo_slot < 0:
+					var picked_sat: int = _pick_sat_idx_at(mb.position)
+					if picked_sat >= 0:
+						_selected_repo_slot = picked_sat
+						_placing_cursor_world = _clamp_buoy_world_pos(_screen_to_world(mb.position))
+						_refresh_sensor_hud()
+						queue_redraw()
+				else:
+					var dest_w: Vector2 = _clamp_buoy_world_pos(_screen_to_world(mb.position))
+					_queued_repo_positions[_selected_repo_slot] = dest_w
+					_selected_repo_slot = -1
+					_refresh_sensor_hud()
+					queue_redraw()
+				accept_event()
+				return
 			# 1. Hyper-lane Exit Arrow -> Jump directly to neighboring Star System View
 			var hit_exit := _pick_exit_at(mb.position)
 			if hit_exit != "":
@@ -813,6 +953,15 @@ func _gui_input(event: InputEvent) -> void:
 		elif mb.button_index == MOUSE_BUTTON_RIGHT and not mb.pressed:
 			var was_click := _rmb_down
 			_rmb_down = false
+			if was_click and _repositioning_buoys:
+				if _selected_repo_slot >= 0:
+					_selected_repo_slot = -1
+					_refresh_sensor_hud()
+					queue_redraw()
+				else:
+					_cancel_custom_buoy_placement()
+				accept_event()
+				return
 			if was_click and _placing_buoys:
 				_cancel_custom_buoy_placement()
 				accept_event()
@@ -837,13 +986,15 @@ func _gui_input(event: InputEvent) -> void:
 						else:
 							emit_signal("poi_context_menu_requested", gmpos, {"kind": "empty", "sys_id": active_sys_id, "pos": wpos})
 			accept_event()
-	elif event is InputEventKey and (event as InputEventKey).pressed and (event as InputEventKey).keycode == KEY_ESCAPE and _placing_buoys:
+	elif event is InputEventKey and (event as InputEventKey).pressed and (event as InputEventKey).keycode == KEY_ESCAPE and (_placing_buoys or _repositioning_buoys):
 		_cancel_custom_buoy_placement()
 		accept_event()
 	elif event is InputEventMouseMotion:
 		var mm := event as InputEventMouseMotion
-		if _placing_buoys:
+		if _placing_buoys or _repositioning_buoys:
 			_placing_cursor_world = _clamp_buoy_world_pos(_screen_to_world(mm.position))
+		if _repositioning_buoys:
+			_hover_sat_idx = _pick_sat_idx_at(mm.position)
 		if _both_cam_pan or ((mm.button_mask & MOUSE_BUTTON_MASK_LEFT) != 0 and (mm.button_mask & MOUSE_BUTTON_MASK_RIGHT) != 0):
 			_both_cam_pan = true
 			_rmb_down = false
@@ -1149,6 +1300,41 @@ func _draw() -> void:
 		draw_polyline(g_pts, Color(0.75, 1.0, 1.0, 0.98), 1.8, true)
 		var cur_lbl := "PLACE BUOY %d/%d · REACH %.0f" % [_placed_buoy_positions.size() + 1, _placing_needed, _placing_ping_r]
 		draw_string(font_bold, cur_s + Vector2(10.0, -8.0), cur_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.78, 1.0, 1.0, 0.98))
+	# 8d. Existing Buoy Repositioning Preview
+	if _repositioning_buoys:
+		var sats_r: Array = orrery.get("satellites", []) as Array
+		var repo_r_px: float = _repo_ping_r * cam_zoom
+		if _selected_repo_slot < 0 and _hover_sat_idx >= 0 and _hover_sat_idx < sats_r.size():
+			var h_sat: Dictionary = sats_r[_hover_sat_idx]
+			var hs_p: Vector2 = _world_to_screen(Vector2(h_sat.get("pos", Vector2.ZERO)))
+			draw_arc(hs_p, 11.0, 0.0, TAU, 20, Color(1.0, 0.88, 0.36, 0.95), 2.0, true)
+			draw_string(font_bold, hs_p + Vector2(12.0, -6.0), "CLICK TO MOVE BUOY #%d" % (_hover_sat_idx + 1), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(1.0, 0.90, 0.44, 0.98))
+		for qk in _queued_repo_positions.keys():
+			var q_idx: int = int(qk)
+			var dst_w: Vector2 = Vector2(_queued_repo_positions[qk])
+			var dst_s: Vector2 = _world_to_screen(dst_w)
+			var q_col := Color(0.36, 1.0, 0.72, 1.0)
+			if q_idx >= 0 and q_idx < sats_r.size():
+				var orig_s: Vector2 = _world_to_screen(Vector2((sats_r[q_idx] as Dictionary).get("pos", dst_w)))
+				draw_dashed_line(orig_s, dst_s, Color(q_col.r, q_col.g, q_col.b, 0.55), 1.4, 5.0)
+				draw_arc(orig_s, 8.0, 0.0, TAU, 16, Color(q_col.r, q_col.g, q_col.b, 0.45), 1.2, true)
+			draw_circle(dst_s, repo_r_px, Color(q_col.r, q_col.g, q_col.b, 0.065))
+			draw_arc(dst_s, repo_r_px, 0.0, TAU, 40, Color(q_col.r, q_col.g, q_col.b, 0.62), 1.5, true)
+			var q_pts := PackedVector2Array([dst_s + Vector2(0, -5.5), dst_s + Vector2(5.5, 0), dst_s + Vector2(0, 5.5), dst_s + Vector2(-5.5, 0), dst_s + Vector2(0, -5.5)])
+			draw_polyline(q_pts, q_col, 1.8, true)
+			draw_string(font_bold, dst_s + Vector2(9.0, -5.0), "MOVE #%d" % (q_idx + 1), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, q_col)
+		if _selected_repo_slot >= 0:
+			var cur_rs: Vector2 = _world_to_screen(_placing_cursor_world)
+			var act_col := Color(0.48, 0.98, 1.0, 1.0)
+			if _selected_repo_slot < sats_r.size():
+				var src_s: Vector2 = _world_to_screen(Vector2((sats_r[_selected_repo_slot] as Dictionary).get("pos", _placing_cursor_world)))
+				draw_dashed_line(src_s, cur_rs, Color(act_col.r, act_col.g, act_col.b, 0.65), 1.5, 5.0)
+				draw_arc(src_s, 10.0, 0.0, TAU, 20, Color(1.0, 0.88, 0.36, 0.95), 1.8, true)
+			draw_circle(cur_rs, repo_r_px, Color(act_col.r, act_col.g, act_col.b, 0.09))
+			draw_arc(cur_rs, repo_r_px, 0.0, TAU, 48, Color(act_col.r, act_col.g, act_col.b, 0.85), 1.8, true)
+			var r_pts := PackedVector2Array([cur_rs + Vector2(0, -6.0), cur_rs + Vector2(6.0, 0), cur_rs + Vector2(0, 6.0), cur_rs + Vector2(-6.0, 0), cur_rs + Vector2(0, -6.0)])
+			draw_polyline(r_pts, Color(0.78, 1.0, 1.0, 0.98), 1.8, true)
+			draw_string(font_bold, cur_rs + Vector2(10.0, -8.0), "PLACE BUOY #%d · REACH %.0f" % [_selected_repo_slot + 1, _repo_ping_r], HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.78, 1.0, 1.0, 0.98))
 
 	# 9. Blockade / Siege Indicator Ring around Primary Orbit
 	var blk_by := str(orrery.get("blockaded_by", ""))

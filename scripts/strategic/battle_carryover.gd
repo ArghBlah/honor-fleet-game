@@ -127,6 +127,15 @@ static func build_battle_carryover(state, enc: Dictionary, dir_plan: Dictionary)
 	var zones: Array = dir_plan.get("zones", []) as Array
 	var f_tac_cent: Vector2 = _zone_side_center(zones, "friendly", Vector2(-82.5, 0.0))
 	var h_tac_cent: Vector2 = _zone_side_center(zones, "hostile", Vector2(87.5, 0.0))
+	var all_zone_centers: Array = []
+	for z_item in zones:
+		var zd: Dictionary = z_item
+		var r_raw = zd.get("rect", {})
+		if typeof(r_raw) == TYPE_DICTIONARY:
+			var rd: Dictionary = r_raw as Dictionary
+			all_zone_centers.append(Vector2(float(rd.get("x", 0.0)) + float(rd.get("w", 0.0)) * 0.5, float(rd.get("y", 0.0)) + float(rd.get("h", 0.0)) * 0.5))
+	if all_zone_centers.is_empty():
+		all_zone_centers = [f_tac_cent, h_tac_cent]
 	var tac_mid: Vector2 = (f_tac_cent + h_tac_cent) * 0.5
 	var tac_axis: float = (h_tac_cent - f_tac_cent).angle() if f_tac_cent.distance_to(h_tac_cent) > 1.0 else 0.0
 	var rot_delta: float = tac_axis - orrery_axis
@@ -184,7 +193,7 @@ static func build_battle_carryover(state, enc: Dictionary, dir_plan: Dictionary)
 			var rel_i: Vector2 = (ipos - battle_orrery_pos).rotated(rot_delta) * INFRA_ORRERY_TO_HEX
 			if rel_i.length() > MAX_TACTICAL_INFRA_R:
 				rel_i = rel_i.normalized() * MAX_TACTICAL_INFRA_R
-			var tac_ip: Vector2 = _nudge_clear_of_centers(tac_mid + rel_i, [f_tac_cent, h_tac_cent], 24.0)
+			var tac_ip: Vector2 = _nudge_clear_of_centers(tac_mid + rel_i, all_zone_centers, 24.0)
 			var i_ow: String = str(inst.get("owner", sys_owner))
 			var inst_side: String = "neutral"
 			if i_ow != "" and i_ow == p_faction:
@@ -225,7 +234,7 @@ static func build_battle_carryover(state, enc: Dictionary, dir_plan: Dictionary)
 				var rel_w: Vector2 = (wh_pos - battle_orrery_pos).rotated(rot_delta) * INFRA_ORRERY_TO_HEX
 				if rel_w.length() > MAX_TACTICAL_INFRA_R:
 					rel_w = rel_w.normalized() * MAX_TACTICAL_INFRA_R
-				var tac_wp: Vector2 = _nudge_clear_of_centers(tac_mid + rel_w, [f_tac_cent, h_tac_cent], 24.0)
+				var tac_wp: Vector2 = _nudge_clear_of_centers(tac_mid + rel_w, all_zone_centers, 24.0)
 				sc_terrain.append({
 					"id": str(wh_node.get("id", "wh_jp")),
 					"kind": "jump_point",
@@ -267,7 +276,7 @@ static func build_battle_carryover(state, enc: Dictionary, dir_plan: Dictionary)
 			var rel_s: Vector2 = (Vector2(sat.get("pos", Vector2.ZERO)) - battle_orrery_pos).rotated(rot_delta) * ORRERY_TO_HEX
 			if rel_s.length() > MAX_TACTICAL_SAT_R:
 				rel_s = rel_s.normalized() * MAX_TACTICAL_SAT_R
-			var tac_sp: Vector2 = _nudge_clear_of_centers(tac_mid + rel_s, [f_tac_cent, h_tac_cent], 18.0)
+			var tac_sp: Vector2 = _nudge_clear_of_centers(tac_mid + rel_s, all_zone_centers, 18.0)
 			if not placed_sat_pts.is_empty():
 				tac_sp = _nudge_clear_of_centers(tac_sp, placed_sat_pts, 8.0)
 			placed_sat_pts.append(tac_sp)

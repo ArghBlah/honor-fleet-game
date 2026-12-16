@@ -702,10 +702,16 @@ static func collect_live_entities(state, sys_id: String, orrery: Dictionary, sim
 			var cslots_w: Dictionary = raw_cs_w as Dictionary if typeof(raw_cs_w) == TYPE_DICTIONARY else {}
 			var slots: Array = SensorNetSystemType.constellation_slots(tgt_tier, sys_id, hl_r, prim_r, wh_node, cslots_w)
 			var b_queue: Array = work.get("buoy_queue", []) as Array
+			var w_kind_t: String = str(work.get("kind", "upgrade"))
+			var pend_raw = work.get("pending_targets", {})
+			var pend_t: Dictionary = pend_raw as Dictionary if typeof(pend_raw) == TYPE_DICTIONARY else {}
 			var waypoints: Array = [origin_p]
 			for q_item in b_queue:
 				var si := int(q_item)
-				if si >= 0 and si < slots.size():
+				if w_kind_t == "reposition" and pend_t.has(str(si)) and typeof(pend_t[str(si)]) == TYPE_DICTIONARY:
+					var pt_d: Dictionary = pend_t[str(si)] as Dictionary
+					waypoints.append(Vector2(float(pt_d.get("x", 0.0)), float(pt_d.get("y", 0.0))))
+				elif si >= 0 and si < slots.size():
 					waypoints.append(Vector2((slots[si] as Dictionary)["pos"]))
 			if waypoints.size() < 2:
 				var fallback_dest := Vector2.from_angle(t_ang) * clampf(hl_r * 0.80, prim_r + 65.0, hl_r - 36.0)
