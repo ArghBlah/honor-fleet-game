@@ -240,8 +240,10 @@ func _refresh_slider_readouts() -> void:
 	var m_cost := BuResType.monthly_rd_cost(emp, pf)
 	var span_info: Dictionary = state.command_span_info(pf)
 	var span_mult := float(span_info.get("bures_cost_mult", 1.0))
+	var span_owned := int(span_info.get("owned", 0))
+	var span_max := int(span_info.get("span", 7))
 	var span_excess := int(span_info.get("excess", 0))
-	var span_suffix := " · Span %d/%d (+%d%% R&D cost)" % [int(span_info.get("owned", 0)), int(span_info.get("span", 7)), roundi((span_mult - 1.0) * 100.0)] if span_excess > 0 else ""
+	var span_suffix := " · Span %d/%d (+%d%% R&D cost)" % [span_owned, span_max, roundi((span_mult - 1.0) * 100.0)] if span_excess > 0 else " · Span %d/%d (No R&D penalty)" % [span_owned, span_max]
 	budget_lbl.text = "R&D Allocation: %d%% of Base Budget (%d Cr/mo · %d Cr/yr)%s" % [roundi(rd_pct), roundi(m_cost), roundi(m_cost * 12.0), span_suffix]
 	if not _dragging_budget:
 		budget_slider.value = rd_pct

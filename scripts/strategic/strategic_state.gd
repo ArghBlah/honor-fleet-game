@@ -411,6 +411,23 @@ func command_span_info(faction_id: String) -> Dictionary:
 	}
 
 
+func check_command_span_dispatch() -> void:
+	if not empires.has(player_faction):
+		return
+	var emp: Dictionary = empires[player_faction]
+	var info: Dictionary = command_span_info(player_faction)
+	var excess := int(info.get("excess", 0))
+	if excess > 0:
+		if not bool(emp.get("command_span_alerted", false)):
+			emp["command_span_alerted"] = true
+			var r_pct := roundi((float(info.get("bures_cost_mult", 1.0)) - 1.0) * 100.0)
+			add_log("ADMIRALTY COMMAND SPAN EXCEEDED: Your empire now governs %d/%d star systems (+%d over Command Span). Imperial Administration overhead (+%d Cr/yr) and BuRes R&D complexity (+%d%% breakthrough thresholds) are now active." % [
+				int(info.get("owned", 0)), int(info.get("span", COMMAND_SPAN_BASE)), excess, roundi(float(info.get("admin_cr", 0.0))), r_pct
+			], "alert")
+	else:
+		emp["command_span_alerted"] = false
+
+
 func new_campaign(chosen_faction: String = "manticore", seed_val: int = 0, galaxy_opts: Dictionary = {}) -> void:
 	player_faction = chosen_faction if FACTION_DEFS.has(chosen_faction) else "manticore"
 	var raw_mode := str(galaxy_opts.get("mode", "canonical")).to_lower()
@@ -1534,6 +1551,7 @@ func _run_monthly_tick() -> void:
 	BuResType.monthly_tick(self)
 	BuShipsType.monthly_ai_production(self)
 	FrontierOpsType.monthly_tick(self)
+	check_command_span_dispatch()
 	CivilianTrafficType.monthly_replenish(self)
 	TradeLanesType.monthly_tick(self)
 	LogisticsConvoysType.monthly_ai_convoys(self)

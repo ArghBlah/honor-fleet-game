@@ -359,7 +359,9 @@ static func _classify_event(ev: Dictionary, st: StrategicStateType) -> Dictionar
 		cat = "logistics"
 
 	var b_tab := ""
-	if up.contains("ONI") or up.contains("DOSSIER"):
+	if up.contains("COMMAND SPAN"):
+		b_tab = "budget"
+	elif up.contains("ONI") or up.contains("DOSSIER"):
 		b_tab = "oni"
 	elif up.contains("BURES") or up.contains("RESEARCH") or up.contains("BREAKTHROUGH"):
 		b_tab = "bures"
@@ -392,7 +394,7 @@ static func _classify_event(ev: Dictionary, st: StrategicStateType) -> Dictionar
 		"sys_id": match_sid,
 		"bureau_tab": b_tab,
 		"blink": raw_text.contains("BuRes BREAKTHROUGH"),
-		"bounce": raw_text.contains("DIPLOMATIC DISPATCH (") or raw_text.contains("NEW ADMIRALTY MANDATE ("),
+		"bounce": raw_text.contains("DIPLOMATIC DISPATCH (") or raw_text.contains("NEW ADMIRALTY MANDATE (") or raw_text.contains("ADMIRALTY COMMAND SPAN EXCEEDED"),
 	}
 
 

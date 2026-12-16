@@ -249,10 +249,14 @@ func _refresh_statement_and_rd() -> Dictionary:
 		"  BuLog Naval Depots:            [color=#ff8a75]-%d Cr[/color]" % roundi(float(p["depot_upkeep_cr"])),
 		"  Stockpile Storage (%d msl/%d spr): [color=#ff8a75]-%d Cr[/color]" % [int(p.get("stored_missiles", 0)), int(p.get("stored_spares", 0)), roundi(float(p.get("stockpile_upkeep_cr", 0.0)))],
 	])
+	var owned_sys := int(p.get("owned_systems", 0))
+	var cmd_span := int(p.get("command_span", 7))
 	var excess_sys := int(p.get("excess_systems", 0))
 	if excess_sys > 0:
 		var r_pct := roundi((float(p.get("bures_cost_mult", 1.0)) - 1.0) * 100.0)
-		stmt_lines.append("  Imperial Admin (%d/%d sys, +%d%% R&D): [color=#ffaa55]-%d Cr[/color]" % [int(p.get("owned_systems", 0)), int(p.get("command_span", 7)), r_pct, roundi(float(p.get("overextension_cr", 0.0)))])
+		stmt_lines.append("  Admiralty Command Span (%d/%d sys, +%d%% R&D): [color=#ffaa55]-%d Cr[/color]" % [owned_sys, cmd_span, r_pct, roundi(float(p.get("overextension_cr", 0.0)))])
+	else:
+		stmt_lines.append("  Admiralty Command Span (%d/%d sys): [color=#7aff9a]Nominal (0 Cr, +0%% R&D until >%d sys)[/color]" % [owned_sys, cmd_span, cmd_span])
 	stmt_lines.append("  [b]Projected New Year Settlement:[/b] [color=%s][b]%+d Cr[/b][/color]" % [settle_col, roundi(float(p["annual_settlement_net"]))])
 	if debt_cr > 0.01:
 		stmt_lines.append("  [color=#ff6b5e][b]Imperial Debt Interest (10%%):[/b]  +%d Cr added to Debt at Year-End[/color]" % roundi(debt_int))

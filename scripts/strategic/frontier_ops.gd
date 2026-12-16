@@ -352,6 +352,7 @@ static func step_days(state, dt_days: float) -> void:
 				state.relations[dk] = clampi(int(state.relations.get(dk, 0)) - 3, -100, 100)
 		if fac == str(state.player_faction):
 			state.add_log("SYSTEM CLAIMED: Claim Space Station completed in %s! System joined your empire (+4%% Gov Approval)." % str(s["name"]), "econ")
+			state.check_command_span_dispatch()
 		else:
 			var fac_short := str((state.FACTION_DEFS.get(fac, {}) as Dictionary).get("short", fac.capitalize()))
 			state.add_log("FRONTIER EXPANSION: %s completed a Claim Space Station in %s." % [fac_short, str(s["name"])], "info")
