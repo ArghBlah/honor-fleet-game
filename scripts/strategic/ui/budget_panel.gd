@@ -246,7 +246,8 @@ func _refresh_statement_and_rd() -> Dictionary:
 		"  Fleet Hull Upkeep (%d ships):   [color=#ff8a75]-%d Cr[/color]" % [int(p["ship_count"]), roundi(float(p["hull_upkeep_cr"]))],
 		"  BuPers Payroll (%d off) + Acad: [color=#ff8a75]-%d Cr[/color]  (%d + %d)" % [int(p["officer_count"]), roundi(float(p["bupers_cr"])), int(p["bupers_officers_cr"]), int(p["bupers_academy_cr"])],
 		"  BuShips Shipyard Maintenance:  [color=#ff8a75]-%d Cr[/color]" % roundi(float(p["yard_upkeep_cr"])),
-		"  BuLog Upgraded Depots:         [color=#ff8a75]-%d Cr[/color]" % roundi(float(p["depot_upkeep_cr"])),
+		"  BuLog Naval Depots:            [color=#ff8a75]-%d Cr[/color]" % roundi(float(p["depot_upkeep_cr"])),
+		"  Stockpile Storage (%d msl/%d spr): [color=#ff8a75]-%d Cr[/color]" % [int(p.get("stored_missiles", 0)), int(p.get("stored_spares", 0)), roundi(float(p.get("stockpile_upkeep_cr", 0.0)))],
 		"  [b]Projected New Year Settlement:[/b] [color=%s][b]%+d Cr[/b][/color]" % [settle_col, roundi(float(p["annual_settlement_net"]))],
 	])
 	if debt_cr > 0.01:
@@ -321,7 +322,7 @@ func refresh(st: StrategicStateType) -> void:
 			var debt_tag := " [color=#ff8a55][DEBT: %d Cr][/color]" % roundi(h_debt) if h_debt > 0.01 else ""
 			hlines.append("[b]%d PD:[/b] Grant +%d Cr (Appr %d%%)  |  Upkeep -%d Cr  ->  [color=#ffe47a]%+d Cr[/color]%s%s" % [
 				int(h["year"]), roundi(float(h["grant_cr"])), roundi(float(h["approval"])),
-				roundi(float(h["hull_upkeep_cr"]) + float(h["bupers_cr"]) + float(h["yard_upkeep_cr"]) + float(h["depot_upkeep_cr"])),
+				roundi(float(h["hull_upkeep_cr"]) + float(h["bupers_cr"]) + float(h["yard_upkeep_cr"]) + float(h["depot_upkeep_cr"]) + float(h.get("stockpile_upkeep_cr", 0.0)) + float(h.get("sensor_net_upkeep_cr", 0.0))),
 				roundi(float(h["annual_settlement_net"])), def_tag, debt_tag])
 		history_box.text = "\n".join(hlines)
 	updating_ui = false

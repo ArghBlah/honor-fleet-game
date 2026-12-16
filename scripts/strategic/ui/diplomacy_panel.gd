@@ -36,6 +36,10 @@ class _LeanTugBar extends Control:
 				draw_rect(Rect2(mid_x - fill_w, bar_y + 1.0, fill_w, bar_h - 2.0), Color(0.96, 0.72, 0.30, 0.92), true)
 			else:
 				draw_rect(Rect2(mid_x, bar_y + 1.0, fill_w, bar_h - 2.0), Color(0.38, 0.90, 1.0, 0.92), true)
+		for t_frac in [-0.90, -0.70, -0.35, 0.35, 0.70, 0.90]:
+			var tx := mid_x + float(t_frac) * (w * 0.5 - 2.0)
+			var t_col := Color(1.0, 0.82, 0.34, 0.55) if absf(float(t_frac)) >= 0.89 else Color(0.75, 0.85, 0.95, 0.38)
+			draw_line(Vector2(tx, bar_y - 1.0), Vector2(tx, bar_y + bar_h + 1.0), t_col, 1.0)
 		draw_line(Vector2(mid_x, 1.0), Vector2(mid_x, h - 1.0), Color(0.88, 0.94, 1.0, 0.85), 1.5)
 const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
 
@@ -532,6 +536,8 @@ func refresh(st: StrategicStateType) -> void:
 			var b_lean_sc := float(b.get("lean_score", adm_lean_sc if bid == "admiralty" else 0.0))
 			var l_wing := str(axis.get("left", "Left"))
 			var r_wing := str(axis.get("right", "Right"))
+			var l_tag := str(axis.get("left_tag", ""))
+			var r_tag := str(axis.get("right_tag", ""))
 			var wing_now := r_wing if b_lean_sc >= 20.0 else (l_wing if b_lean_sc <= -20.0 else "Balanced")
 			var doc_info: Dictionary = DomesticFactionsType.bloc_doctrine_info(bid, b_lean_sc)
 			var doc_tier := str(doc_info.get("tier_tag", "Neutral"))
@@ -544,14 +550,14 @@ func refresh(st: StrategicStateType) -> void:
 			var dir_status := ("Cooldown: %dd remaining" % ceili(dir_cd)) if dir_cd > 0.5 else (("Requires %d Cr" % roundi(DomesticFactionsType.DIRECTIVE_COST_CR)) if dir_cr < DomesticFactionsType.DIRECTIVE_COST_CR else "Ready")
 			var left_btn := Button.new()
 			left_btn.flat = true
-			left_btn.text = "◀ %s" % l_wing
+			left_btn.text = ("◀ %s (%s)" % [l_wing, l_tag]) if l_tag != "" else ("◀ %s" % l_wing)
 			left_btn.disabled = not dir_ready
 			left_btn.add_theme_font_size_override("font_size", 10)
 			var l_col := Color(0.96, 0.76, 0.38) if b_lean_sc < -10.0 else Color(0.66, 0.76, 0.86)
 			left_btn.add_theme_color_override("font_color", l_col)
 			left_btn.add_theme_color_override("font_disabled_color", Color(l_col.r, l_col.g, l_col.b, 0.65))
-			left_btn.tooltip_text = "Annual Policy Directive (%d Cr · 360d shared cooldown)\nNudge %s %.0f toward %s (-2%% loyalty friction).\nStatus: %s" % [
-				roundi(DomesticFactionsType.DIRECTIVE_COST_CR), str(b.get("name", bid.capitalize())), -DomesticFactionsType.DIRECTIVE_SHIFT, l_wing, dir_status]
+			left_btn.tooltip_text = "Annual Policy Directive (%d Cr · 360d shared cooldown)\nNudge %s %.0f toward %s (-2%% loyalty friction).\nStatus: %s\n\n%s" % [
+				roundi(DomesticFactionsType.DIRECTIVE_COST_CR), str(b.get("name", bid.capitalize())), -DomesticFactionsType.DIRECTIVE_SHIFT, l_wing, dir_status, DomesticFactionsType.wing_ladder_tooltip(bid, false)]
 			left_btn.pressed.connect(func() -> void:
 				var dres: Dictionary = DomesticFactionsType.issue_policy_directive(state, state.player_faction, cap_bid, -1)
 				changed.emit(str(dres.get("msg", "")))
@@ -564,14 +570,14 @@ func refresh(st: StrategicStateType) -> void:
 			lhb.add_child(tug)
 			var right_btn := Button.new()
 			right_btn.flat = true
-			right_btn.text = "%s ▶" % r_wing
+			right_btn.text = ("(%s) %s ▶" % [r_tag, r_wing]) if r_tag != "" else ("%s ▶" % r_wing)
 			right_btn.disabled = not dir_ready
 			right_btn.add_theme_font_size_override("font_size", 10)
 			var r_col := Color(0.45, 0.92, 1.0) if b_lean_sc > 10.0 else Color(0.66, 0.76, 0.86)
 			right_btn.add_theme_color_override("font_color", r_col)
 			right_btn.add_theme_color_override("font_disabled_color", Color(r_col.r, r_col.g, r_col.b, 0.65))
-			right_btn.tooltip_text = "Annual Policy Directive (%d Cr · 360d shared cooldown)\nNudge %s %+.0f toward %s (-2%% loyalty friction).\nStatus: %s" % [
-				roundi(DomesticFactionsType.DIRECTIVE_COST_CR), str(b.get("name", bid.capitalize())), DomesticFactionsType.DIRECTIVE_SHIFT, r_wing, dir_status]
+			right_btn.tooltip_text = "Annual Policy Directive (%d Cr · 360d shared cooldown)\nNudge %s %+.0f toward %s (-2%% loyalty friction).\nStatus: %s\n\n%s" % [
+				roundi(DomesticFactionsType.DIRECTIVE_COST_CR), str(b.get("name", bid.capitalize())), DomesticFactionsType.DIRECTIVE_SHIFT, r_wing, dir_status, DomesticFactionsType.wing_ladder_tooltip(bid, true)]
 			right_btn.pressed.connect(func() -> void:
 				var dres: Dictionary = DomesticFactionsType.issue_policy_directive(state, state.player_faction, cap_bid, 1)
 				changed.emit(str(dres.get("msg", "")))

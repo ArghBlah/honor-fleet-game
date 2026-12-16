@@ -307,6 +307,7 @@ static func generate_monthly_dossiers(state) -> Dictionary:
 			"home_front_cracks": str(hf_crack.get("summary", "No major domestic fissures detected.")),
 			"cracked_count": int(hf_crack.get("cracked_count", 0)),
 			"updated_date": str(state.date_string()),
+			"updated_day": float(state.day_float),
 		}
 	o["dossiers"] = dos
 	o["dossier_unread"] = true
@@ -667,13 +668,11 @@ static func _finish_executing_operation(state, op_id: String) -> Dictionary:
 		elif kind == "slipway_sabotage" and state.systems.has(t_sys_id):
 			var ts_sl: Dictionary = state.systems[t_sys_id]
 			ts_sl["raid_spr_months"] = maxi(int(ts_sl.get("raid_spr_months", 0)), 6)
-			var v_emp_sl: Dictionary = state.empires.get(tf, {})
 			var q_delayed := 0
-			for b_item in (v_emp_sl.get("build_queue", []) as Array):
+			for b_item in (ts_sl.get("build_queue", []) as Array):
 				var bd: Dictionary = b_item
-				if str(bd.get("system_id", "")) == t_sys_id:
-					bd["days_left"] = float(bd.get("days_left", 30.0)) + 45.0
-					q_delayed += 1
+				bd["days_total"] = float(bd.get("days_total", 120.0)) + 45.0
+				q_delayed += 1
 			outcome_txt = "SUCCESS: ONI Black-Ops disabled slipways at %s (%d active builds delayed +45d, -50%% yard throughput for 6 mo)!" % [str(ts_sl["name"]), q_delayed]
 		elif kind == "false_flag_lure":
 			var impacted := 0

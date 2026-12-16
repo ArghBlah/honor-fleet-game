@@ -17,7 +17,7 @@ const HULL_FRAMES := {
 		"id": "lac", "role": "LAC", "label": "LAC Squadron (6x)",
 		"base_tons": 21000, "scale": 2, "space_max": 82, "base_hull": 52,
 		"missile_size": 5, "min_yard_tier": 1, "slip_weight": 1,
-		"base_cr": 55, "base_spares": 12, "base_crew": 14, "base_days": 75.0, "base_upkeep": 10,
+		"base_cr": 100, "base_spares": 22, "base_crew": 14, "base_days": 98.0, "base_upkeep": 15,
 		"base_thrust": 6, "max_bm": 6, "max_bl": 4, "max_bg": 2, "max_cm_w": 6, "max_cl_w": 6, "max_cg_w": 6,
 		"max_pd": 5, "max_cml": 5, "max_ecm": 4, "max_decoys": 4, "max_armor": 1, "max_sidewall": 3,
 		"max_pod_roll": 0, "max_pods": 0, "max_lac_bays": 0, "max_lac_launch": 0,
@@ -27,7 +27,7 @@ const HULL_FRAMES := {
 		"id": "dd", "role": "DD", "label": "Destroyer",
 		"base_tons": 82000, "scale": 3, "space_max": 140, "base_hull": 118,
 		"missile_size": 4, "min_yard_tier": 1, "slip_weight": 1,
-		"base_cr": 115, "base_spares": 22, "base_crew": 38, "base_days": 195.0, "base_upkeep": 22,
+		"base_cr": 220, "base_spares": 42, "base_crew": 38, "base_days": 260.0, "base_upkeep": 33,
 		"base_thrust": 4, "max_bm": 8, "max_bl": 6, "max_bg": 2, "max_cm_w": 3, "max_cl_w": 3, "max_cg_w": 0,
 		"max_pd": 6, "max_cml": 5, "max_ecm": 3, "max_decoys": 4, "max_armor": 1, "max_sidewall": 3,
 		"max_pod_roll": 2, "max_pods": 24,
@@ -37,7 +37,7 @@ const HULL_FRAMES := {
 		"id": "cl", "role": "CL", "label": "Light Cruiser",
 		"base_tons": 135000, "scale": 4, "space_max": 220, "base_hull": 148,
 		"missile_size": 6, "min_yard_tier": 1, "slip_weight": 1,
-		"base_cr": 175, "base_spares": 35, "base_crew": 66, "base_days": 295.0, "base_upkeep": 32,
+		"base_cr": 335, "base_spares": 68, "base_crew": 66, "base_days": 390.0, "base_upkeep": 48,
 		"base_thrust": 4, "max_bm": 12, "max_bl": 8, "max_bg": 3, "max_cm_w": 4, "max_cl_w": 4, "max_cg_w": 1,
 		"max_pd": 8, "max_cml": 7, "max_ecm": 4, "max_decoys": 6, "max_armor": 2, "max_sidewall": 4,
 		"max_pod_roll": 3, "max_pods": 36,
@@ -47,7 +47,7 @@ const HULL_FRAMES := {
 		"id": "ca", "role": "CA", "label": "Heavy Cruiser",
 		"base_tons": 275000, "scale": 5, "space_max": 295, "base_hull": 196,
 		"missile_size": 7, "min_yard_tier": 1, "slip_weight": 1,
-		"base_cr": 285, "base_spares": 58, "base_crew": 115, "base_days": 430.0, "base_upkeep": 48,
+		"base_cr": 545, "base_spares": 112, "base_crew": 115, "base_days": 570.0, "base_upkeep": 72,
 		"base_thrust": 3, "max_bm": 16, "max_bl": 8, "max_bg": 6, "max_cm_w": 5, "max_cl_w": 4, "max_cg_w": 2,
 		"max_pd": 10, "max_cml": 9, "max_ecm": 4, "max_decoys": 8, "max_armor": 2, "max_sidewall": 5,
 		"max_pod_roll": 4, "max_pods": 52,
@@ -57,7 +57,7 @@ const HULL_FRAMES := {
 		"id": "bc", "role": "BC", "label": "Battlecruiser",
 		"base_tons": 760000, "scale": 6, "space_max": 470, "base_hull": 295,
 		"missile_size": 8, "min_yard_tier": 2, "slip_weight": 2,
-		"base_cr": 490, "base_spares": 105, "base_crew": 190, "base_days": 620.0, "base_upkeep": 78,
+		"base_cr": 940, "base_spares": 200, "base_crew": 190, "base_days": 825.0, "base_upkeep": 117,
 		"base_thrust": 3, "max_bm": 26, "max_bl": 10, "max_bg": 10, "max_cm_w": 6, "max_cl_w": 4, "max_cg_w": 3,
 		"max_pd": 12, "max_cml": 12, "max_ecm": 5, "max_decoys": 8, "max_armor": 3, "max_sidewall": 5,
 		"max_pod_roll": 6, "max_pods": 80,
@@ -67,7 +67,7 @@ const HULL_FRAMES := {
 		"id": "bb", "role": "BB", "label": "Battleship",
 		"base_tons": 1350000, "scale": 7, "space_max": 585, "base_hull": 365,
 		"missile_size": 8, "min_yard_tier": 2, "slip_weight": 2,
-		"base_cr": 610, "base_spares": 132, "base_crew": 235, "base_days": 710.0, "base_upkeep": 96,
+		"base_cr": 1180, "base_spares": 255, "base_crew": 235, "base_days": 945.0, "base_upkeep": 144,
 		"base_thrust": 2, "max_bm": 30, "max_bl": 12, "max_bg": 12, "max_cm_w": 8, "max_cl_w": 4, "max_cg_w": 4,
 		"max_pd": 14, "max_cml": 14, "max_ecm": 5, "max_decoys": 8, "max_armor": 3, "max_sidewall": 5,
 		"max_pod_roll": 8, "max_pods": 100,
@@ -77,7 +77,7 @@ const HULL_FRAMES := {
 		"id": "sd", "role": "SD", "label": "Superdreadnought",
 		"base_tons": 6500000, "scale": 8, "space_max": 725, "base_hull": 470,
 		"missile_size": 9, "min_yard_tier": 2, "slip_weight": 2,
-		"base_cr": 820, "base_spares": 185, "base_crew": 330, "base_days": 840.0, "base_upkeep": 125,
+		"base_cr": 1600, "base_spares": 355, "base_crew": 330, "base_days": 1120.0, "base_upkeep": 188,
 		"base_thrust": 2, "max_bm": 36, "max_bl": 12, "max_bg": 16, "max_cm_w": 8, "max_cl_w": 4, "max_cg_w": 6,
 		"max_pd": 16, "max_cml": 16, "max_ecm": 5, "max_decoys": 8, "max_armor": 3, "max_sidewall": 5,
 		"max_pod_roll": 12, "max_pods": 140,
@@ -87,7 +87,7 @@ const HULL_FRAMES := {
 		"id": "clac", "role": "CLAC", "label": "LAC Carrier",
 		"base_tons": 7800000, "scale": 8, "space_max": 680, "base_hull": 430,
 		"missile_size": 8, "min_yard_tier": 2, "slip_weight": 2,
-		"base_cr": 790, "base_spares": 175, "base_crew": 295, "base_days": 810.0, "base_upkeep": 118,
+		"base_cr": 1520, "base_spares": 335, "base_crew": 295, "base_days": 1080.0, "base_upkeep": 177,
 		"base_thrust": 2, "max_bm": 12, "max_bl": 8, "max_bg": 6, "max_cm_w": 6, "max_cl_w": 4, "max_cg_w": 3,
 		"max_pd": 16, "max_cml": 16, "max_ecm": 5, "max_decoys": 8, "max_armor": 3, "max_sidewall": 5,
 		"max_pod_roll": 0, "max_pods": 0, "max_lac_bays": 8, "max_lac_launch": 4,
@@ -445,21 +445,21 @@ static func evaluate_design(design: Dictionary, emp: Dictionary = {}) -> Diction
 	var max_thrust := int(fdef["base_thrust"]) + (drv - 1)
 	var sw_track: Array = SIDEWALL_TRACKS.get(sw, SIDEWALL_TRACKS[2])
 
-	# Strategic costs & precious-warship build duration
-	var cost_cr := roundi(float(fdef["base_cr"]) + float(space_used) * 0.72 + float(bg + cgw) * 9.0 + float(sw * 14 + arm * 22 + (drv - 1) * 30))
-	var cost_spares := roundi(float(fdef["base_spares"]) + float(space_used) * 0.16 + float(arm * 8 + (drv - 1) * 10))
+	# Strategic costs & precious-warship build duration (Build 156)
+	var cost_cr := roundi(float(fdef["base_cr"]) + float(space_used) * 1.35 + float(bg + cgw) * 17.0 + float(sw * 26 + arm * 42 + (drv - 1) * 56))
+	var cost_spares := roundi(float(fdef["base_spares"]) + float(space_used) * 0.30 + float(arm * 15 + (drv - 1) * 19))
 	var crew_req := roundi(float(fdef["base_crew"]) + float(total_launchers + 2 * (bl + bg + pdc + cml)) * 0.65)
-	var build_days := float(fdef["base_days"]) + float(space_used) * 0.32 + float(arm * 18 + (drv - 1) * 20)
+	var build_days := float(fdef["base_days"]) + float(space_used) * 0.42 + float(arm * 24 + (drv - 1) * 26)
 	if is_pod:
 		cost_cr = roundi(float(cost_cr) * 1.12)
 		cost_spares = roundi(float(cost_spares) * 1.12)
 		build_days = build_days * 1.10
 	elif is_lac:
-		cost_cr = maxi(42, roundi(float(cost_cr) * 0.65))
-		cost_spares = maxi(10, roundi(float(cost_spares) * 0.65))
+		cost_cr = maxi(85, roundi(float(cost_cr) * 0.65))
+		cost_spares = maxi(18, roundi(float(cost_spares) * 0.65))
 		crew_req = clampi(roundi(float(crew_req) * 0.55), 12, 24)
-		build_days = clampf(build_days * 0.75, 45.0, 120.0)
-	var upkeep_cr := roundi(float(fdef["base_upkeep"]) + float(cost_cr) * 0.085)
+		build_days = clampf(build_days * 0.75, 60.0, 160.0)
+	var upkeep_cr := roundi(float(fdef["base_upkeep"]) + float(cost_cr) * 0.068)
 
 	# Auto-resolve combat power rating calibrated to StrategicState.CLASS_POWER
 	var combat_power := 8.0 + float(bm) * 2.1 + float(cmw) * 1.0 + float(bl) * 0.9 + float(bg) * 2.4 + float(cgw) * 1.4

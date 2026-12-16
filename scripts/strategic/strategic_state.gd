@@ -1003,6 +1003,7 @@ func step_days(dt_days: float) -> Dictionary:
 				_begin_next_leg(afd)
 	# 1d. Daily shipyard construction slipways & drydock hull repairs (BuShips)
 	BuShipsType.step_days(self, dt_days)
+	BuLogType.step_days(self, dt_days)
 	# 1e. Build 112-129: Living Galaxy, Diplomacy, Sensor Nets, In-System Movement & Fog of War
 	CivilianTrafficType.step_days(self, dt_days)
 	FrontierOpsType.step_days(self, dt_days)

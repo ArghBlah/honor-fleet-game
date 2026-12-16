@@ -17,46 +17,46 @@ const YARD_SLIP_ANNUAL_UPKEEP := 35
 const YARD_TIER2_ANNUAL_BONUS := 45
 
 # Catalog derived from data/ships.tsv & data/class_mass.tsv for all playable/pirate warship classes.
-# Build 109b: Longer build times (~7-8 mo DD, ~1 yr CL, ~1.4 yr CA, ~2 yr BC/BB, ~2.5 yr SD) so every
-# warship is a prized strategic asset worth crewing carefully and withdrawing rather than losing.
+# Build 156: Costlier & longer shipbuilding (~9-10 mo DD, ~1.2-1.3 yr CL, ~1.6-2.0 yr CA, ~2.5 yr BC/BB, ~3.3 yr SD)
+# so every warship is a prized strategic asset worth crewing carefully and withdrawing rather than losing.
 const SHIP_CATALOG := {
-	"falcon": {"role": "DD", "tons": 70500, "cost_cr": 150, "cost_spares": 30, "crew_req": 45, "build_days": 225.0, "upkeep_cr": 28, "min_yard_tier": 1, "slip_weight": 1},
-	"bastogne": {"role": "DD", "tons": 88500, "cost_cr": 145, "cost_spares": 30, "crew_req": 45, "build_days": 220.0, "upkeep_cr": 27, "min_yard_tier": 1, "slip_weight": 1},
-	"dolch": {"role": "DD", "tons": 92750, "cost_cr": 160, "cost_spares": 32, "crew_req": 48, "build_days": 230.0, "upkeep_cr": 29, "min_yard_tier": 1, "slip_weight": 1},
-	"gryf": {"role": "FG", "tons": 53500, "cost_cr": 130, "cost_spares": 26, "crew_req": 38, "build_days": 195.0, "upkeep_cr": 24, "min_yard_tier": 1, "slip_weight": 1},
-	"cheslav": {"role": "DD", "tons": 95750, "cost_cr": 150, "cost_spares": 32, "crew_req": 46, "build_days": 225.0, "upkeep_cr": 28, "min_yard_tier": 1, "slip_weight": 1},
-	"liberator": {"role": "CL", "tons": 96750, "cost_cr": 175, "cost_spares": 36, "crew_req": 55, "build_days": 250.0, "upkeep_cr": 30, "min_yard_tier": 1, "slip_weight": 1},
-	"courageous": {"role": "CL", "tons": 88250, "cost_cr": 225, "cost_spares": 45, "crew_req": 75, "build_days": 325.0, "upkeep_cr": 38, "min_yard_tier": 1, "slip_weight": 1},
-	"brilliance": {"role": "CL", "tons": 120000, "cost_cr": 220, "cost_spares": 46, "crew_req": 78, "build_days": 325.0, "upkeep_cr": 38, "min_yard_tier": 1, "slip_weight": 1},
-	"nachtschatten": {"role": "CL", "tons": 135750, "cost_cr": 240, "cost_spares": 50, "crew_req": 82, "build_days": 340.0, "upkeep_cr": 41, "min_yard_tier": 1, "slip_weight": 1},
-	"wroclaw": {"role": "CL", "tons": 140250, "cost_cr": 230, "cost_spares": 48, "crew_req": 80, "build_days": 330.0, "upkeep_cr": 39, "min_yard_tier": 1, "slip_weight": 1},
-	"apollo": {"role": "CL", "tons": 126000, "cost_cr": 265, "cost_spares": 54, "crew_req": 88, "build_days": 355.0, "upkeep_cr": 44, "min_yard_tier": 1, "slip_weight": 1},
-	"conqueror": {"role": "CL", "tons": 145000, "cost_cr": 275, "cost_spares": 58, "crew_req": 92, "build_days": 365.0, "upkeep_cr": 46, "min_yard_tier": 1, "slip_weight": 1},
-	"crusader": {"role": "CA", "tons": 246500, "cost_cr": 355, "cost_spares": 72, "crew_req": 125, "build_days": 455.0, "upkeep_cr": 58, "min_yard_tier": 1, "slip_weight": 1},
-	"prince_consort": {"role": "CA", "tons": 246500, "cost_cr": 375, "cost_spares": 76, "crew_req": 130, "build_days": 475.0, "upkeep_cr": 60, "min_yard_tier": 1, "slip_weight": 1},
-	"telmach": {"role": "CA", "tons": 225750, "cost_cr": 340, "cost_spares": 70, "crew_req": 120, "build_days": 445.0, "upkeep_cr": 55, "min_yard_tier": 1, "slip_weight": 1},
-	"emden": {"role": "CA", "tons": 284750, "cost_cr": 390, "cost_spares": 80, "crew_req": 135, "build_days": 490.0, "upkeep_cr": 62, "min_yard_tier": 1, "slip_weight": 1},
-	"star_knight": {"role": "CA", "tons": 305250, "cost_cr": 465, "cost_spares": 96, "crew_req": 155, "build_days": 540.0, "upkeep_cr": 72, "min_yard_tier": 1, "slip_weight": 1},
-	"sword": {"role": "CA", "tons": 286250, "cost_cr": 430, "cost_spares": 88, "crew_req": 145, "build_days": 515.0, "upkeep_cr": 68, "min_yard_tier": 1, "slip_weight": 1},
-	"jarmon": {"role": "CA", "tons": 268250, "cost_cr": 410, "cost_spares": 84, "crew_req": 140, "build_days": 500.0, "upkeep_cr": 65, "min_yard_tier": 1, "slip_weight": 1},
-	"mars_b": {"role": "BB", "tons": 477250, "cost_cr": 620, "cost_spares": 130, "crew_req": 210, "build_days": 665.0, "upkeep_cr": 92, "min_yard_tier": 2, "slip_weight": 2},
-	"silesia": {"role": "BC", "tons": 613750, "cost_cr": 640, "cost_spares": 135, "crew_req": 215, "build_days": 690.0, "upkeep_cr": 95, "min_yard_tier": 2, "slip_weight": 2},
-	"reliant": {"role": "BC", "tons": 881250, "cost_cr": 710, "cost_spares": 150, "crew_req": 235, "build_days": 740.0, "upkeep_cr": 105, "min_yard_tier": 2, "slip_weight": 2},
-	"mendelssohn": {"role": "BC", "tons": 896250, "cost_cr": 700, "cost_spares": 148, "crew_req": 230, "build_days": 725.0, "upkeep_cr": 102, "min_yard_tier": 2, "slip_weight": 2},
-	"astra": {"role": "SD", "tons": 7579500, "cost_cr": 1050, "cost_spares": 240, "crew_req": 380, "build_days": 900.0, "upkeep_cr": 145, "min_yard_tier": 2, "slip_weight": 2},
-	"wayfarer_q": {"role": "AMC", "label": "Wayfarer Q-Ship", "tons": 320000, "cost_cr": 240, "cost_spares": 52, "crew_req": 95, "build_days": 165.0, "upkeep_cr": 34, "min_yard_tier": 1, "slip_weight": 1, "q_ship": true},
-	"basic_lac": {"role": "LAC", "label": "Patrol LAC Sqn (6x)", "tons": 18000, "cost_cr": 48, "cost_spares": 10, "crew_req": 12, "build_days": 55.0, "upkeep_cr": 8, "min_yard_tier": 1, "slip_weight": 1, "is_lac_squadron": true},
-	"shrike_lac": {"role": "LAC", "label": "Shrike Assault LAC Sqn", "tons": 22000, "cost_cr": 68, "cost_spares": 14, "crew_req": 16, "build_days": 72.0, "upkeep_cr": 12, "min_yard_tier": 1, "slip_weight": 1, "is_lac_squadron": true, "requires_clac": true},
-	"ferret_lac": {"role": "LAC", "label": "Ferret Missile LAC Sqn", "tons": 22500, "cost_cr": 70, "cost_spares": 15, "crew_req": 16, "build_days": 75.0, "upkeep_cr": 12, "min_yard_tier": 1, "slip_weight": 1, "is_lac_squadron": true, "requires_clac": true},
-	"katana_lac": {"role": "LAC", "label": "Katana Escort LAC Sqn", "tons": 21500, "cost_cr": 66, "cost_spares": 14, "crew_req": 16, "build_days": 70.0, "upkeep_cr": 11, "min_yard_tier": 1, "slip_weight": 1, "is_lac_squadron": true, "requires_clac": true},
-	"minotaur_clac": {"role": "CLAC", "label": "Minotaur CLAC", "tons": 7800000, "cost_cr": 920, "cost_spares": 205, "crew_req": 310, "build_days": 840.0, "upkeep_cr": 128, "min_yard_tier": 2, "slip_weight": 2, "clac_carrier": true, "lac_bays_max": 6, "lac_launch_rate": 3, "requires_clac": true},
+	"falcon": {"role": "DD", "tons": 70500, "cost_cr": 280, "cost_spares": 56, "crew_req": 45, "build_days": 295.0, "upkeep_cr": 42, "min_yard_tier": 1, "slip_weight": 1},
+	"bastogne": {"role": "DD", "tons": 88500, "cost_cr": 270, "cost_spares": 56, "crew_req": 45, "build_days": 290.0, "upkeep_cr": 41, "min_yard_tier": 1, "slip_weight": 1},
+	"dolch": {"role": "DD", "tons": 92750, "cost_cr": 300, "cost_spares": 60, "crew_req": 48, "build_days": 305.0, "upkeep_cr": 44, "min_yard_tier": 1, "slip_weight": 1},
+	"gryf": {"role": "FG", "tons": 53500, "cost_cr": 240, "cost_spares": 48, "crew_req": 38, "build_days": 255.0, "upkeep_cr": 36, "min_yard_tier": 1, "slip_weight": 1},
+	"cheslav": {"role": "DD", "tons": 95750, "cost_cr": 280, "cost_spares": 58, "crew_req": 46, "build_days": 295.0, "upkeep_cr": 42, "min_yard_tier": 1, "slip_weight": 1},
+	"liberator": {"role": "CL", "tons": 96750, "cost_cr": 330, "cost_spares": 68, "crew_req": 55, "build_days": 330.0, "upkeep_cr": 45, "min_yard_tier": 1, "slip_weight": 1},
+	"courageous": {"role": "CL", "tons": 88250, "cost_cr": 420, "cost_spares": 86, "crew_req": 75, "build_days": 430.0, "upkeep_cr": 57, "min_yard_tier": 1, "slip_weight": 1},
+	"brilliance": {"role": "CL", "tons": 120000, "cost_cr": 410, "cost_spares": 88, "crew_req": 78, "build_days": 430.0, "upkeep_cr": 57, "min_yard_tier": 1, "slip_weight": 1},
+	"nachtschatten": {"role": "CL", "tons": 135750, "cost_cr": 450, "cost_spares": 94, "crew_req": 82, "build_days": 450.0, "upkeep_cr": 62, "min_yard_tier": 1, "slip_weight": 1},
+	"wroclaw": {"role": "CL", "tons": 140250, "cost_cr": 430, "cost_spares": 90, "crew_req": 80, "build_days": 435.0, "upkeep_cr": 59, "min_yard_tier": 1, "slip_weight": 1},
+	"apollo": {"role": "CL", "tons": 126000, "cost_cr": 495, "cost_spares": 102, "crew_req": 88, "build_days": 470.0, "upkeep_cr": 66, "min_yard_tier": 1, "slip_weight": 1},
+	"conqueror": {"role": "CL", "tons": 145000, "cost_cr": 510, "cost_spares": 108, "crew_req": 92, "build_days": 480.0, "upkeep_cr": 69, "min_yard_tier": 1, "slip_weight": 1},
+	"crusader": {"role": "CA", "tons": 246500, "cost_cr": 675, "cost_spares": 138, "crew_req": 125, "build_days": 600.0, "upkeep_cr": 87, "min_yard_tier": 1, "slip_weight": 1},
+	"prince_consort": {"role": "CA", "tons": 246500, "cost_cr": 710, "cost_spares": 145, "crew_req": 130, "build_days": 625.0, "upkeep_cr": 90, "min_yard_tier": 1, "slip_weight": 1},
+	"telmach": {"role": "CA", "tons": 225750, "cost_cr": 650, "cost_spares": 135, "crew_req": 120, "build_days": 585.0, "upkeep_cr": 83, "min_yard_tier": 1, "slip_weight": 1},
+	"emden": {"role": "CA", "tons": 284750, "cost_cr": 740, "cost_spares": 152, "crew_req": 135, "build_days": 645.0, "upkeep_cr": 93, "min_yard_tier": 1, "slip_weight": 1},
+	"star_knight": {"role": "CA", "tons": 305250, "cost_cr": 880, "cost_spares": 185, "crew_req": 155, "build_days": 715.0, "upkeep_cr": 108, "min_yard_tier": 1, "slip_weight": 1},
+	"sword": {"role": "CA", "tons": 286250, "cost_cr": 815, "cost_spares": 168, "crew_req": 145, "build_days": 680.0, "upkeep_cr": 102, "min_yard_tier": 1, "slip_weight": 1},
+	"jarmon": {"role": "CA", "tons": 268250, "cost_cr": 780, "cost_spares": 160, "crew_req": 140, "build_days": 660.0, "upkeep_cr": 98, "min_yard_tier": 1, "slip_weight": 1},
+	"mars_b": {"role": "BB", "tons": 477250, "cost_cr": 1200, "cost_spares": 250, "crew_req": 210, "build_days": 880.0, "upkeep_cr": 138, "min_yard_tier": 2, "slip_weight": 2},
+	"silesia": {"role": "BC", "tons": 613750, "cost_cr": 1240, "cost_spares": 260, "crew_req": 215, "build_days": 910.0, "upkeep_cr": 143, "min_yard_tier": 2, "slip_weight": 2},
+	"reliant": {"role": "BC", "tons": 881250, "cost_cr": 1400, "cost_spares": 290, "crew_req": 235, "build_days": 980.0, "upkeep_cr": 158, "min_yard_tier": 2, "slip_weight": 2},
+	"mendelssohn": {"role": "BC", "tons": 896250, "cost_cr": 1360, "cost_spares": 285, "crew_req": 230, "build_days": 960.0, "upkeep_cr": 153, "min_yard_tier": 2, "slip_weight": 2},
+	"astra": {"role": "SD", "tons": 7579500, "cost_cr": 2100, "cost_spares": 460, "crew_req": 380, "build_days": 1200.0, "upkeep_cr": 218, "min_yard_tier": 2, "slip_weight": 2},
+	"wayfarer_q": {"role": "AMC", "label": "Wayfarer Q-Ship", "tons": 320000, "cost_cr": 440, "cost_spares": 95, "crew_req": 95, "build_days": 220.0, "upkeep_cr": 52, "min_yard_tier": 1, "slip_weight": 1, "q_ship": true},
+	"basic_lac": {"role": "LAC", "label": "Patrol LAC Sqn (6x)", "tons": 18000, "cost_cr": 90, "cost_spares": 18, "crew_req": 12, "build_days": 75.0, "upkeep_cr": 12, "min_yard_tier": 1, "slip_weight": 1, "is_lac_squadron": true},
+	"shrike_lac": {"role": "LAC", "label": "Shrike Assault LAC Sqn", "tons": 22000, "cost_cr": 125, "cost_spares": 26, "crew_req": 16, "build_days": 96.0, "upkeep_cr": 18, "min_yard_tier": 1, "slip_weight": 1, "is_lac_squadron": true, "requires_clac": true},
+	"ferret_lac": {"role": "LAC", "label": "Ferret Missile LAC Sqn", "tons": 22500, "cost_cr": 130, "cost_spares": 28, "crew_req": 16, "build_days": 100.0, "upkeep_cr": 18, "min_yard_tier": 1, "slip_weight": 1, "is_lac_squadron": true, "requires_clac": true},
+	"katana_lac": {"role": "LAC", "label": "Katana Escort LAC Sqn", "tons": 21500, "cost_cr": 120, "cost_spares": 26, "crew_req": 16, "build_days": 92.0, "upkeep_cr": 17, "min_yard_tier": 1, "slip_weight": 1, "is_lac_squadron": true, "requires_clac": true},
+	"minotaur_clac": {"role": "CLAC", "label": "Minotaur CLAC", "tons": 7800000, "cost_cr": 1800, "cost_spares": 390, "crew_req": 310, "build_days": 1120.0, "upkeep_cr": 192, "min_yard_tier": 2, "slip_weight": 2, "clac_carrier": true, "lac_bays_max": 6, "lac_launch_rate": 3, "requires_clac": true},
 }
 
 
 static func class_spec(class_id: String) -> Dictionary:
 	return SHIP_CATALOG.get(class_id, {
-		"role": "CL", "tons": 120000, "cost_cr": 250, "cost_spares": 50,
-		"crew_req": 80, "build_days": 320.0, "upkeep_cr": 42, "min_yard_tier": 1, "slip_weight": 1,
+		"role": "CL", "tons": 120000, "cost_cr": 460, "cost_spares": 95,
+		"crew_req": 80, "build_days": 425.0, "upkeep_cr": 63, "min_yard_tier": 1, "slip_weight": 1,
 	})
 
 
@@ -928,7 +928,7 @@ static func monthly_ai_production(state) -> void:
 			continue
 		var emp: Dictionary = state.empires[fid]
 		var ai_pod_id := _ensure_ai_pod_design(state, str(fid), emp)
-		if float(emp.get("treasury", 0.0)) < 600.0 or int(emp.get("spares", 0)) < 140:
+		if float(emp.get("treasury", 0.0)) < 1000.0 or int(emp.get("spares", 0)) < 220:
 			continue
 		var ship_total := 0
 		for flt_id in state.fleets.keys():

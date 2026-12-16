@@ -572,8 +572,10 @@ func _refresh_dossiers() -> void:
 		var hf_stat := str(d.get("home_front_status", "Cohesive"))
 		var hf_txt := str(d.get("home_front_cracks", "No major domestic fissures detected."))
 		var hf_cracked := int(d.get("cracked_count", 0))
+		var age_d := maxi(0, roundi(float(state.day_float) - float(d.get("updated_day", float(state.day_float)))))
+		var fresh_tag := "Fresh" if age_d <= 21 else ("Aging" if age_d <= 60 else "Stale")
 		var h4 := Label.new()
-		h4.text = "Home-Front: %s — %s" % [hf_stat, hf_txt]
+		h4.text = "Home-Front: %s — %s (%s · %dd ago)" % [hf_stat, hf_txt, fresh_tag, age_d]
 		h4.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		h4.add_theme_font_size_override("font_size", 11)
 		h4.add_theme_color_override("font_color", Color(1.0, 0.45, 0.38) if hf_cracked > 0 else (Color(0.98, 0.78, 0.36) if hf_stat == "Strained" else Color(0.66, 0.84, 0.72)))

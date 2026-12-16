@@ -467,8 +467,9 @@ func _refresh_production(pf: String, emp: Dictionary, proj: Dictionary) -> void:
 		var yard_tag := " [YARD]" if bool(sys.get("shipyard", false)) else ""
 		var blk_tag := " [BLOCKADED -75%%]" if is_blk else ""
 		var occ_tag := (" [OCCUPIED %dmo -50%%]" % occ_mo) if occ_mo > 0 else ""
+		var depot_tag := "No Depot (T0)" if depot_lv <= 0 else ("Depot Tier %d" % depot_lv)
 		var l1 := Label.new()
-		l1.text = "%s%s%s%s  —  Depot Tier %d" % [str(r["name"]), yard_tag, blk_tag, occ_tag, depot_lv]
+		l1.text = "%s%s%s%s  —  %s" % [str(r["name"]), yard_tag, blk_tag, occ_tag, depot_tag]
 		l1.add_theme_color_override("font_color", Color(0.88, 0.96, 1.0))
 		vb.add_child(l1)
 		var l2 := Label.new()
@@ -510,17 +511,36 @@ func _refresh_production(pf: String, emp: Dictionary, proj: Dictionary) -> void:
 			f_row.add_child(fb)
 
 		var ubtn := Button.new()
-		if depot_lv >= BuLogType.MAX_DEPOT_LEVEL:
+		var djob: Dictionary = r.get("depot_build_job", {})
+		if not djob.is_empty():
+			var tgt_lv := int(djob.get("target_level", depot_lv + 1))
+			var d_left := ceili(maxf(0.0, float(djob.get("days_total", 150.0)) - float(djob.get("days_done", 0.0))))
+			ubtn.text = "Building T%d (%dd left)" % [tgt_lv, d_left]
+			ubtn.tooltip_text = "Constructing Tier %d Naval Depot at %s (%d days remaining)." % [tgt_lv, str(r["name"]), d_left]
+			ubtn.disabled = true
+		elif depot_lv >= BuLogType.MAX_DEPOT_LEVEL:
+			var max_upkeep := int(BuLogType.DEPOT_ANNUAL_UPKEEP_BY_TIER.get(BuLogType.MAX_DEPOT_LEVEL, 540))
+			var max_mcap := int(BuLogType.DEPOT_TIER_MISSILE_CAP.get(BuLogType.MAX_DEPOT_LEVEL, 3400))
+			var max_scap := int(BuLogType.DEPOT_TIER_SPARES_CAP.get(BuLogType.MAX_DEPOT_LEVEL, 600))
 			ubtn.text = "Depot Max"
-			ubtn.tooltip_text = "Tier 3 Naval Depot (Maximum): +50%% local Missiles & Spares output (+%d Cr/yr depot upkeep)." % (2 * BuLogType.DEPOT_ANNUAL_UPKEEP_PER_EXTRA_TIER)
+			ubtn.tooltip_text = "Tier 3 Fleet Base (Maximum): +50%% local Missiles & Spares output, +%d Msl / +%d Spr storage cap (%d Cr/yr depot upkeep)." % [max_mcap, max_scap, max_upkeep]
 			ubtn.disabled = true
 		else:
 			var uc := BuLogType.depot_upgrade_cost(depot_lv)
 			var next_lv := depot_lv + 1
-			var next_bonus := (next_lv - 1) * 25
-			ubtn.text = "Depot T%d (%dCr/%dSpr)" % [next_lv, int(uc["cr"]), int(uc["spares"])]
-			ubtn.tooltip_text = "Upgrade %s Naval Depot to Tier %d:\n• Permanently boosts local Missiles & Spares output to +%d%%.\n• Adds +%d Cr/yr to annual BuLog depot upkeep." % [
-				str(r["name"]), next_lv, next_bonus, BuLogType.DEPOT_ANNUAL_UPKEEP_PER_EXTRA_TIER]
+			var build_d := roundi(float(uc.get("days", 150.0)))
+			var next_upkeep := int(BuLogType.DEPOT_ANNUAL_UPKEEP_BY_TIER.get(next_lv, 180))
+			var next_mcap := int(BuLogType.DEPOT_TIER_MISSILE_CAP.get(next_lv, 800))
+			var next_scap := int(BuLogType.DEPOT_TIER_SPARES_CAP.get(next_lv, 140))
+			if depot_lv <= 0:
+				ubtn.text = "Build Depot T1 (%dCr/%dSpr)" % [int(uc["cr"]), int(uc["spares"])]
+				ubtn.tooltip_text = "Construct a Tier 1 Forward Naval Depot at %s (%d days):\n• Unlocks local missile production (100%%) & full spares output (100%%).\n• Adds +%d Msl / +%d Spr empire storage cap.\n• Annual upkeep: %d Cr/yr." % [
+					str(r["name"]), build_d, next_mcap, next_scap, next_upkeep]
+			else:
+				var next_bonus := (next_lv - 1) * 25
+				ubtn.text = "Depot T%d (%dCr/%dSpr)" % [next_lv, int(uc["cr"]), int(uc["spares"])]
+				ubtn.tooltip_text = "Upgrade %s Naval Depot to Tier %d (%d days):\n• Boosts local Missiles & Spares output to +%d%%.\n• Raises depot storage cap to +%d Msl / +%d Spr.\n• Total depot upkeep at T%d: %d Cr/yr." % [
+					str(r["name"]), next_lv, build_d, next_bonus, next_mcap, next_scap, next_lv, next_upkeep]
 			ubtn.disabled = (float(emp["treasury"]) < float(uc["cr"]) or int(emp["spares"]) < int(uc["spares"]))
 			var cap_usid := sid
 			ubtn.pressed.connect(func() -> void:

@@ -16,21 +16,29 @@ const BLOC_LEAN_AXES := {
 	"merchants": {
 		"left": "Protectionist",
 		"right": "Free Trade",
+		"left_tag": "Spares/Msl",
+		"right_tag": "Trade Cr",
 		"desc": "Shifts toward Free Trade with thriving trade corridors and peace; toward Protectionist after pirate raids, wars, or blockades.",
 	},
 	"nobility": {
 		"left": "Conservative",
 		"right": "Modernizers",
+		"left_tag": "Yards/Cr",
+		"right_tag": "BuRes R&D",
 		"desc": "Shifts with Mandate compliance vs. improvisation, Admiralty Petitions, and Political Inquiries.",
 	},
 	"admiralty": {
 		"left": "Old Guard",
 		"right": "Reformers",
+		"left_tag": "Yards/Wear",
+		"right_tag": "R&D/Msl",
 		"desc": "Shifts toward Reformers with BuRes breakthroughs and Mandate improvisation; toward Old Guard under traditional doctrine.",
 	},
 	"public": {
 		"left": "Doves",
 		"right": "Hawks",
+		"left_tag": "Econ Cr",
+		"right_tag": "Crew/Msl",
 		"desc": "Shifts toward Hawks during wars, pirate raids, and fleet victories; drifts toward Doves during long peace or heavy losses.",
 	},
 }
@@ -452,6 +460,24 @@ static func bloc_doctrine_info(bloc_id: String, lean_score: float) -> Dictionary
 			out["summary"] = "+14% Crew Graduation"
 			out["crew_mult"] = 1.14
 	return out
+
+
+static func wing_ladder_tooltip(bloc_id: String, is_right: bool) -> String:
+	var axis: Dictionary = BLOC_LEAN_AXES.get(bloc_id, {})
+	var wname := str(axis.get("right" if is_right else "left", "Right" if is_right else "Left"))
+	var sgn := 1.0 if is_right else -1.0
+	var d1 := bloc_doctrine_info(bloc_id, sgn * 40.0)
+	var d2 := bloc_doctrine_info(bloc_id, sgn * 75.0)
+	var d3 := bloc_doctrine_info(bloc_id, sgn * 95.0)
+	var dc := bloc_doctrine_info(bloc_id, 0.0)
+	var sym := "+" if is_right else "-"
+	return "%s Wing Ladder:\n• T1 (%s35): %s — %s\n• T2 (%s70): %s — %s\n• APEX (%s90): %s — %s\n• Center (-24..+24): %s — %s" % [
+		wname,
+		sym, str(d1.get("title", "")), str(d1.get("summary", "")),
+		sym, str(d2.get("title", "")), str(d2.get("summary", "")),
+		sym, str(d3.get("title", "")), str(d3.get("summary", "")),
+		str(dc.get("title", "Consensus")), str(dc.get("summary", ""))
+	]
 
 
 static func empire_doctrine_modifiers(state, faction_id: String) -> Dictionary:
