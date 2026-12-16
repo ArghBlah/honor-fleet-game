@@ -213,6 +213,7 @@ static func make_separator_style(pid: String = "") -> StyleBoxLine:
 static func apply_cic_theme_styles(th: Theme, pid: String = "") -> void:
 	if th == null:
 		return
+	th.default_font = regular_font()
 	var use_id := _active_palette if pid == "" else sanitize_palette(pid)
 	var text_main: Color = token("text_main", use_id)
 	var text_dim: Color = token("text_dim", use_id)
@@ -233,6 +234,7 @@ static func apply_cic_theme_styles(th: Theme, pid: String = "") -> void:
 		th.set_color("font_hover_color", cls_name, Color.WHITE)
 		th.set_color("font_pressed_color", cls_name, accent_c)
 		th.set_color("font_disabled_color", cls_name, text_dim)
+		th.set_font("font", cls_name, bold_font())
 
 	var panel_sb := make_panel_style(false, false, 10.0, 8.0, use_id)
 	th.set_stylebox("panel", "PanelContainer", panel_sb)
@@ -260,6 +262,9 @@ static func apply_cic_theme_styles(th: Theme, pid: String = "") -> void:
 	th.set_stylebox("separator", "VSeparator", vsep_sb)
 
 	th.set_color("font_color", "Label", text_main)
+	th.set_font("normal_font", "RichTextLabel", regular_font())
+	th.set_font("bold_font", "RichTextLabel", bold_font())
+	th.set_font("font", "TabBar", bold_font())
 
 
 static func refresh_milspec_tree(root: Node) -> void:

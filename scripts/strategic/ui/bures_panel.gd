@@ -1,9 +1,11 @@
-# Build 109 (Slice 2): BuRes UI Panel — Undirected R&D % Sliders, Locks & Breakthrough Archive.
+# Build 109 / 168: BuRes UI Panel — Undirected R&D Discipline Cards, Gauges & Breakthrough Archive.
 class_name BuResPanel
 extends VBoxContainer
 
 const StrategicStateType = preload("res://scripts/strategic/strategic_state.gd")
 const BuResType = preload("res://scripts/strategic/bures_system.gd")
+const CicWidgetsType = preload("res://scripts/ui/cic_widgets.gd")
+const CicThemeType = preload("res://scripts/ui/cic_theme.gd")
 
 signal changed(msg: String)
 
@@ -12,9 +14,8 @@ var updating_ui := false
 var _dragging_budget := false
 var _dragging_fields: Dictionary = {}
 
-var budget_lbl: Label
 var budget_slider: HSlider
-var stall_lbl: Label
+var top_pills_hb: HBoxContainer
 var fields_grid: GridContainer
 var field_widgets: Dictionary = {}
 var log_box: RichTextLabel
@@ -30,50 +31,79 @@ func _ready() -> void:
 	_build_ui()
 
 
-func _card_style(border: Color = Color(0.24, 0.48, 0.68, 0.7)) -> StyleBoxFlat:
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.03, 0.05, 0.09, 0.92)
-	sb.border_color = border
-	sb.set_border_width_all(1)
-	sb.set_corner_radius_all(4)
-	sb.content_margin_left = 10.0
-	sb.content_margin_right = 10.0
-	sb.content_margin_top = 8.0
-	sb.content_margin_bottom = 8.0
-	return sb
+func _field_visual_meta(fid: String) -> Dictionary:
+	match fid:
+		"propulsion":
+			return {"icon": "trait_helm", "accent": Color(0.38, 0.86, 1.0)}
+		"missiles":
+			return {"icon": "missiles", "accent": Color(1.0, 0.62, 0.32)}
+		"energy":
+			return {"icon": "lightning_ops", "accent": Color(0.95, 0.45, 0.88)}
+		"defenses":
+			return {"icon": "shield_check", "accent": Color(0.45, 1.0, 0.72)}
+		"sensors":
+			return {"icon": "radar_dish", "accent": Color(0.66, 0.56, 1.0)}
+		"logistics":
+			return {"icon": "bulog", "accent": Color(1.0, 0.84, 0.38)}
+	return {"icon": "bures", "accent": Color(0.45, 0.86, 1.0)}
+
+
+func _band_progress_value(band: String, pct: float) -> float:
+	match band:
+		"Mastered":
+			return 100.0
+		"Breakthrough Imminent":
+			return 90.0
+		"Promising Leads":
+			return 65.0
+		"Lab Trials":
+			return 38.0
+	return 0.0 if pct <= 0.01 else 12.0
 
 
 func _band_color(band: String) -> Color:
 	match band:
-		"Mastered": return Color(1.0, 0.88, 0.35)
-		"Breakthrough Imminent": return Color(0.45, 1.0, 0.65)
-		"Promising Leads": return Color(0.55, 0.92, 1.0)
-		"Lab Trials": return Color(0.95, 0.85, 0.48)
+		"Mastered":
+			return Color(1.0, 0.88, 0.35)
+		"Breakthrough Imminent":
+			return Color(0.45, 1.0, 0.65)
+		"Promising Leads":
+			return Color(0.55, 0.92, 1.0)
+		"Lab Trials":
+			return Color(0.95, 0.85, 0.48)
 	return Color(0.68, 0.76, 0.86)
 
 
 func _build_ui() -> void:
 	var note := Label.new()
-	note.text = "UNDIRECTED RESEARCH: Adjust R&D funding % across the six naval sciences. Scientists pursue stochastic breakthroughs—heavier funding accelerates discoveries without fixed tech-tree picking."
+	note.text = "UNDIRECTED RESEARCH: Allocate % budget across the six naval sciences. Scientists pursue stochastic breakthroughs—heavier funding accelerates discoveries without fixed tech-tree picking."
 	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	note.add_theme_font_size_override("font_size", 11)
 	note.add_theme_color_override("font_color", Color(0.72, 0.84, 0.94))
 	add_child(note)
 
+	var top_card := PanelContainer.new()
+	top_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top_card.add_theme_stylebox_override("panel", CicWidgetsType.make_card_style(Color(0.32, 0.64, 0.88, 0.78), 0.0, 3, 12.0, 8.0))
+	add_child(top_card)
+
 	var top := HBoxContainer.new()
 	top.add_theme_constant_override("separation", 10)
-	add_child(top)
+	top_card.add_child(top)
 
-	budget_lbl = Label.new()
-	budget_lbl.text = "R&D Funding: 15% of Annual Budget"
-	budget_lbl.add_theme_color_override("font_color", Color(1.0, 0.88, 0.45))
-	top.add_child(budget_lbl)
+	var rd_title := Label.new()
+	rd_title.text = "R&D BUDGET"
+	rd_title.add_theme_font_size_override("font_size", 13)
+	rd_title.add_theme_color_override("font_color", Color(1.0, 0.88, 0.45))
+	CicThemeType.apply_bold(rd_title)
+	top.add_child(rd_title)
 
 	budget_slider = HSlider.new()
 	budget_slider.min_value = BuResType.MIN_RD_BUDGET_PCT
 	budget_slider.max_value = BuResType.MAX_RD_BUDGET_PCT
 	budget_slider.step = 1.0
 	budget_slider.custom_minimum_size = Vector2(200.0, 0.0)
+	budget_slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	budget_slider.drag_started.connect(func() -> void:
 		_dragging_budget = true
 	)
@@ -92,11 +122,9 @@ func _build_ui() -> void:
 	)
 	top.add_child(budget_slider)
 
-	stall_lbl = Label.new()
-	stall_lbl.text = "LABS STALLED (LOW TREASURY)"
-	stall_lbl.add_theme_color_override("font_color", Color(1.0, 0.42, 0.36))
-	stall_lbl.visible = false
-	top.add_child(stall_lbl)
+	top_pills_hb = HBoxContainer.new()
+	top_pills_hb.add_theme_constant_override("separation", 6)
+	top.add_child(top_pills_hb)
 
 	var sp := Control.new()
 	sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -104,6 +132,9 @@ func _build_ui() -> void:
 
 	var eq_btn := Button.new()
 	eq_btn.text = "Equalize (16.7%)"
+	eq_btn.custom_minimum_size = Vector2(0.0, 30.0)
+	eq_btn.add_theme_font_size_override("font_size", 12)
+	CicThemeType.apply_bold(eq_btn)
 	eq_btn.pressed.connect(func() -> void:
 		if state == null:
 			return
@@ -114,6 +145,9 @@ func _build_ui() -> void:
 
 	var doc_btn := Button.new()
 	doc_btn.text = "Faction Doctrine"
+	doc_btn.custom_minimum_size = Vector2(0.0, 30.0)
+	doc_btn.add_theme_font_size_override("font_size", 12)
+	CicThemeType.apply_bold(doc_btn)
 	doc_btn.tooltip_text = "Unlocks all sliders and snaps them to your empire's signature naval research priorities (e.g. Manticore favors Missiles & Defenses; Haven favors Logistics & Propulsion; Andermani favors Propulsion & Energy; Silesia favors Logistics & Sensors)."
 	doc_btn.pressed.connect(func() -> void:
 		if state == null:
@@ -132,32 +166,48 @@ func _build_ui() -> void:
 	add_child(fields_grid)
 
 	for f in BuResType.FIELD_ORDER:
-		var fdef: Dictionary = BuResType.FIELD_DEFS[f]
+		var fid := str(f)
+		var fdef: Dictionary = BuResType.FIELD_DEFS[fid]
+		var vmeta: Dictionary = _field_visual_meta(fid)
+		var accent: Color = vmeta["accent"] as Color
 		var pc := PanelContainer.new()
 		pc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		pc.add_theme_stylebox_override("panel", _card_style(Color(0.28, 0.54, 0.76, 0.78)))
+		pc.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		pc.add_theme_stylebox_override("panel", CicWidgetsType.make_card_style(Color(accent.r, accent.g, accent.b, 0.76), 0.0, 3, 12.0, 9.0))
 		fields_grid.add_child(pc)
+
 		var vb := VBoxContainer.new()
-		vb.add_theme_constant_override("separation", 4)
+		vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		vb.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		vb.add_theme_constant_override("separation", 6)
 		pc.add_child(vb)
 
+		# Zone 1: Tinted Header Strip (32x32 Emblem + 15px Bold Title + Segmented LevelPips)
+		var hdr_strip := CicWidgetsType.make_header_strip(accent, 8.0, 5.0)
+		vb.add_child(hdr_strip)
 		var hdr := HBoxContainer.new()
-		vb.add_child(hdr)
+		hdr.add_theme_constant_override("separation", 8)
+		hdr_strip.add_child(hdr)
+		hdr.add_child(CicWidgetsType.make_emblem_badge(str(vmeta["icon"]), accent, 32.0))
 		var title_l := Label.new()
 		title_l.text = str(fdef["label"])
 		title_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		title_l.add_theme_color_override("font_color", Color(0.62, 0.92, 1.0))
+		title_l.clip_text = true
+		title_l.add_theme_font_size_override("font_size", 15)
+		title_l.add_theme_color_override("font_color", Color(0.94, 0.98, 1.0))
+		CicThemeType.apply_bold(title_l)
 		hdr.add_child(title_l)
-		var lv_l := Label.new()
-		lv_l.text = "Lv 0/5"
-		lv_l.add_theme_color_override("font_color", Color(1.0, 0.88, 0.42))
-		hdr.add_child(lv_l)
+		var pips := CicWidgetsType.LevelPips.new(0, BuResType.MAX_LEVEL, accent)
+		pips.tooltip_text = str(fdef["summary"])
+		hdr.add_child(pips)
 
+		# Zone 2: Discipline Summary + Slider Row + Visual Momentum Gauge
 		var desc_l := Label.new()
 		desc_l.text = str(fdef["summary"])
+		desc_l.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		desc_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		desc_l.add_theme_font_size_override("font_size", 11)
-		desc_l.add_theme_color_override("font_color", Color(0.72, 0.82, 0.90))
+		desc_l.add_theme_color_override("font_color", Color(0.76, 0.86, 0.94))
 		vb.add_child(desc_l)
 
 		var s_row := HBoxContainer.new()
@@ -168,7 +218,8 @@ func _build_ui() -> void:
 		sl.max_value = 100.0
 		sl.step = 1.0
 		sl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		var cap_f := str(f)
+		sl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		var cap_f := fid
 		sl.drag_started.connect(func() -> void:
 			_dragging_fields[cap_f] = true
 		)
@@ -189,9 +240,14 @@ func _build_ui() -> void:
 		var pct_l := Label.new()
 		pct_l.custom_minimum_size = Vector2(46.0, 0.0)
 		pct_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		pct_l.add_theme_font_size_override("font_size", 13)
+		pct_l.add_theme_color_override("font_color", accent)
+		CicThemeType.apply_bold(pct_l)
 		s_row.add_child(pct_l)
 		var lock_cb := CheckBox.new()
 		lock_cb.text = "Lock"
+		lock_cb.add_theme_font_size_override("font_size", 11)
+		CicThemeType.apply_bold(lock_cb)
 		lock_cb.toggled.connect(func(pressed: bool) -> void:
 			if updating_ui or state == null:
 				return
@@ -200,28 +256,55 @@ func _build_ui() -> void:
 		)
 		s_row.add_child(lock_cb)
 
-		var band_l := Label.new()
-		band_l.add_theme_font_size_override("font_size", 11)
-		vb.add_child(band_l)
+		var mom_pb := ProgressBar.new()
+		mom_pb.min_value = 0.0
+		mom_pb.max_value = 100.0
+		mom_pb.show_percentage = false
+		mom_pb.custom_minimum_size = Vector2(0.0, 7.0)
+		vb.add_child(mom_pb)
 
-		field_widgets[f] = {
-			"lv": lv_l,
+		var mom_hb := HBoxContainer.new()
+		mom_hb.add_theme_constant_override("separation", 6)
+		vb.add_child(mom_hb)
+		var band_l := Label.new()
+		band_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		band_l.add_theme_font_size_override("font_size", 11)
+		CicThemeType.apply_bold(band_l)
+		mom_hb.add_child(band_l)
+		var rp_l := Label.new()
+		rp_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		rp_l.add_theme_font_size_override("font_size", 11)
+		rp_l.add_theme_color_override("font_color", Color(0.84, 0.92, 1.0))
+		CicThemeType.apply_bold(rp_l)
+		mom_hb.add_child(rp_l)
+
+		field_widgets[fid] = {
+			"card": pc,
+			"accent": accent,
+			"pips": pips,
 			"slider": sl,
 			"pct": pct_l,
 			"lock": lock_cb,
+			"mom_pb": mom_pb,
 			"band": band_l,
+			"rp": rp_l,
 		}
 
 	var log_p := PanelContainer.new()
-	log_p.custom_minimum_size = Vector2(0.0, 125.0)
-	log_p.add_theme_stylebox_override("panel", _card_style(Color(0.68, 0.56, 0.28, 0.78)))
+	log_p.custom_minimum_size = Vector2(0.0, 118.0)
+	log_p.add_theme_stylebox_override("panel", CicWidgetsType.make_card_style(Color(0.85, 0.72, 0.34, 0.78), 0.0, 3, 12.0, 8.0))
 	add_child(log_p)
 	var lv_log := VBoxContainer.new()
+	lv_log.add_theme_constant_override("separation", 5)
 	log_p.add_child(lv_log)
+	var log_hdr_strip := CicWidgetsType.make_header_strip(Color(1.0, 0.86, 0.40), 8.0, 4.0)
+	lv_log.add_child(log_hdr_strip)
 	var lh := Label.new()
 	lh.text = "DISCOVERED BREAKTHROUGHS ARCHIVE"
-	lh.add_theme_color_override("font_color", Color(1.0, 0.88, 0.42))
-	lv_log.add_child(lh)
+	lh.add_theme_font_size_override("font_size", 13)
+	lh.add_theme_color_override("font_color", Color(1.0, 0.90, 0.48))
+	CicThemeType.apply_bold(lh)
+	log_hdr_strip.add_child(lh)
 	log_box = RichTextLabel.new()
 	log_box.bbcode_enabled = true
 	log_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -243,33 +326,55 @@ func _refresh_slider_readouts() -> void:
 	var span_owned := int(span_info.get("owned", 0))
 	var span_max := int(span_info.get("span", 7))
 	var span_excess := int(span_info.get("excess", 0))
-	var span_suffix := " · Span %d/%d (+%d%% R&D cost)" % [span_owned, span_max, roundi((span_mult - 1.0) * 100.0)] if span_excess > 0 else " · Span %d/%d (No R&D penalty)" % [span_owned, span_max]
-	budget_lbl.text = "R&D Allocation: %d%% of Base Budget (%d Cr/mo · %d Cr/yr)%s" % [roundi(rd_pct), roundi(m_cost), roundi(m_cost * 12.0), span_suffix]
 	if not _dragging_budget:
 		budget_slider.value = rd_pct
-	stall_lbl.visible = bool(br.get("stalled", false))
+
+	if top_pills_hb != null:
+		for ch in top_pills_hb.get_children():
+			ch.queue_free()
+		var fund_tip := "R&D Allocation: %d%% of Base Budget (%d Cr/mo · %d Cr/yr)" % [roundi(rd_pct), roundi(m_cost), roundi(m_cost * 12.0)]
+		top_pills_hb.add_child(CicWidgetsType.make_stat_pill("bures", "%d%% · %d Cr/mo (%d/yr)" % [roundi(rd_pct), roundi(m_cost), roundi(m_cost * 12.0)], Color(1.0, 0.86, 0.42), fund_tip, true))
+		var span_txt := "Span %d/%d (+%d%% R&D)" % [span_owned, span_max, roundi((span_mult - 1.0) * 100.0)] if span_excess > 0 else "Span %d/%d (Nominal)" % [span_owned, span_max]
+		var span_col := (Color(1.0, 0.42, 0.36) if span_excess >= 4 else Color(1.0, 0.68, 0.34)) if span_excess > 0 else Color(0.45, 1.0, 0.72)
+		var span_tip := "Admiralty Command Span: %d / %d systems (+%d%% R&D cost overhead)." % [span_owned, span_max, roundi((span_mult - 1.0) * 100.0)] if span_excess > 0 else "Admiralty Command Span: %d / %d systems (No R&D overhead until exceeding %d systems)." % [span_owned, span_max, span_max]
+		top_pills_hb.add_child(CicWidgetsType.make_stat_pill("dock_ring", span_txt, span_col, span_tip, true))
+		if bool(br.get("stalled", false)):
+			top_pills_hb.add_child(CicWidgetsType.make_stat_pill("", "LABS STALLED", Color(1.0, 0.36, 0.32), "Treasury exhausted or Emergency Austerity active — R&D labs paused.", true))
 
 	var alloc: Dictionary = br["alloc"]
 	var locks: Dictionary = br["locks"]
 	var levels: Dictionary = br["levels"]
 	var invested: Dictionary = br["invested"]
 	for f in BuResType.FIELD_ORDER:
-		var w: Dictionary = field_widgets[f]
-		var lv := int(levels[f])
-		var pct := float(alloc[f])
-		var inv := float(invested[f])
-		var locked := bool(locks[f])
-		(w["lv"] as Label).text = "Lv %d/%d" % [lv, BuResType.MAX_LEVEL]
-		if not bool(_dragging_fields.get(str(f), false)):
+		var fid := str(f)
+		var w: Dictionary = field_widgets[fid]
+		var lv := int(levels[fid])
+		var pct := float(alloc[fid])
+		var inv := float(invested[fid])
+		var locked := bool(locks[fid])
+		var pips: CicWidgetsType.LevelPips = w["pips"]
+		pips.level = clampi(lv, 0, BuResType.MAX_LEVEL)
+		pips.queue_redraw()
+		if not bool(_dragging_fields.get(fid, false)):
 			(w["slider"] as HSlider).value = pct
 		(w["slider"] as HSlider).editable = not locked
 		(w["pct"] as Label).text = "%d%%" % roundi(pct)
 		(w["lock"] as CheckBox).button_pressed = locked
 		var band := BuResType.progress_band(inv, lv, pct, span_mult)
+		var band_col := _band_color(band)
 		var rp_mo := m_cost * (pct / 100.0)
 		var bl: Label = w["band"]
-		bl.text = "Momentum: %s   (Funding: %.1f RP/mo)" % [band, rp_mo]
-		bl.add_theme_color_override("font_color", _band_color(band))
+		bl.text = "Momentum: %s" % band
+		bl.add_theme_color_override("font_color", band_col)
+		var rpl: Label = w["rp"]
+		rpl.text = "%.1f RP/mo" % rp_mo
+		var pb: ProgressBar = w["mom_pb"]
+		pb.value = _band_progress_value(band, pct)
+		pb.modulate = band_col
+		var pc: PanelContainer = w["card"]
+		var accent: Color = w["accent"] as Color
+		var is_hot := (band == "Breakthrough Imminent" or band == "Mastered")
+		pc.add_theme_stylebox_override("panel", CicWidgetsType.make_card_style(Color(accent.r, accent.g, accent.b, 0.94 if is_hot else 0.76), 0.24 if is_hot else 0.0, 3, 12.0, 9.0))
 	updating_ui = false
 
 

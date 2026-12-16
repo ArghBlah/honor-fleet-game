@@ -1,4 +1,4 @@
-# Build 109 (Slice 2): Annual Government Budget & Upkeep Ledger UI Panel.
+# Build 109 / 168: Annual Government Budget & Upkeep Ledger UI Panel.
 class_name BudgetPanel
 extends VBoxContainer
 
@@ -6,6 +6,8 @@ const StrategicStateType = preload("res://scripts/strategic/strategic_state.gd")
 const BudgetLedgerType = preload("res://scripts/strategic/budget_ledger.gd")
 const BuPersType = preload("res://scripts/strategic/bupers_system.gd")
 const BuResType = preload("res://scripts/strategic/bures_system.gd")
+const CicWidgetsType = preload("res://scripts/ui/cic_widgets.gd")
+const CicThemeType = preload("res://scripts/ui/cic_theme.gd")
 
 signal changed(msg: String)
 
@@ -14,9 +16,13 @@ var updating_ui := false
 var _dragging_rd := false
 
 var debt_card: PanelContainer
+var debt_hdr_strip: PanelContainer
 var debt_stage_lbl: Label
+var summary_pills_hb: HBoxContainer
 var debt_info_box: RichTextLabel
 var pay_debt_btn: Button
+var exp_bar: CicWidgetsType.CabinetBar
+var exp_legend_lbl: Label
 var stmt_box: RichTextLabel
 var rd_slider: HSlider
 var rd_val_lbl: Label
@@ -35,47 +41,52 @@ func _ready() -> void:
 	_build_ui()
 
 
-func _card_style(border: Color = Color(0.24, 0.48, 0.68, 0.7)) -> StyleBoxFlat:
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.03, 0.05, 0.09, 0.92)
-	sb.border_color = border
-	sb.set_border_width_all(1)
-	sb.set_corner_radius_all(4)
-	sb.content_margin_left = 10.0
-	sb.content_margin_right = 10.0
-	sb.content_margin_top = 8.0
-	sb.content_margin_bottom = 8.0
-	return sb
-
-
 func _build_ui() -> void:
-	# Top: Fiscal Health & Imperial War Debt Status Card
+	# Top: Fiscal Health, Summary Pills & Imperial War Debt Card
 	debt_card = PanelContainer.new()
 	debt_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	debt_card.add_theme_stylebox_override("panel", _card_style(Color(0.32, 0.78, 0.52, 0.85)))
+	debt_card.add_theme_stylebox_override("panel", CicWidgetsType.make_card_style(Color(0.32, 0.78, 0.52, 0.85), 0.0, 3, 12.0, 9.0))
 	add_child(debt_card)
-	var d_hb := HBoxContainer.new()
-	d_hb.add_theme_constant_override("separation", 12)
-	debt_card.add_child(d_hb)
-	var d_vb := VBoxContainer.new()
-	d_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	d_vb.add_theme_constant_override("separation", 3)
-	d_hb.add_child(d_vb)
+
+	var debt_outer := VBoxContainer.new()
+	debt_outer.add_theme_constant_override("separation", 6)
+	debt_card.add_child(debt_outer)
+
+	debt_hdr_strip = CicWidgetsType.make_header_strip(Color(0.45, 1.0, 0.65), 8.0, 5.0)
+	debt_outer.add_child(debt_hdr_strip)
+	var hdr_hb := HBoxContainer.new()
+	hdr_hb.add_theme_constant_override("separation", 8)
+	debt_hdr_strip.add_child(hdr_hb)
+
 	debt_stage_lbl = Label.new()
 	debt_stage_lbl.text = "FISCAL HEALTH: SOLVENT"
-	debt_stage_lbl.add_theme_font_size_override("font_size", 14)
+	debt_stage_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	debt_stage_lbl.clip_text = true
+	debt_stage_lbl.add_theme_font_size_override("font_size", 15)
 	debt_stage_lbl.add_theme_color_override("font_color", Color(0.45, 1.0, 0.65))
-	d_vb.add_child(debt_stage_lbl)
+	CicThemeType.apply_bold(debt_stage_lbl)
+	hdr_hb.add_child(debt_stage_lbl)
+
+	summary_pills_hb = HBoxContainer.new()
+	summary_pills_hb.add_theme_constant_override("separation", 5)
+	hdr_hb.add_child(summary_pills_hb)
+
+	var d_hb := HBoxContainer.new()
+	d_hb.add_theme_constant_override("separation", 12)
+	debt_outer.add_child(d_hb)
 	debt_info_box = RichTextLabel.new()
 	debt_info_box.bbcode_enabled = true
 	debt_info_box.fit_content = true
 	debt_info_box.scroll_active = false
+	debt_info_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	debt_info_box.add_theme_font_size_override("normal_font_size", 12)
-	d_vb.add_child(debt_info_box)
+	d_hb.add_child(debt_info_box)
 	pay_debt_btn = Button.new()
 	pay_debt_btn.text = "Pay Down Debt"
 	pay_debt_btn.custom_minimum_size = Vector2(180.0, 36.0)
 	pay_debt_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	pay_debt_btn.add_theme_font_size_override("font_size", 12)
+	CicThemeType.apply_bold(pay_debt_btn)
 	pay_debt_btn.pressed.connect(func() -> void:
 		if state == null:
 			return
@@ -91,19 +102,34 @@ func _build_ui() -> void:
 	cols.add_theme_constant_override("separation", 10)
 	add_child(cols)
 
-	# Left: Projected Annual Budget Statement & Inline Policy Controls
+	# Left: Projected Annual Budget Statement, Expenditure Breakdown Bar & Policy Controls
 	var lp := PanelContainer.new()
 	lp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	lp.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	lp.add_theme_stylebox_override("panel", _card_style(Color(0.85, 0.72, 0.34, 0.8)))
+	lp.add_theme_stylebox_override("panel", CicWidgetsType.make_card_style(Color(0.85, 0.72, 0.34, 0.82), 0.0, 3, 12.0, 9.0))
 	cols.add_child(lp)
 	var lv := VBoxContainer.new()
-	lv.add_theme_constant_override("separation", 8)
+	lv.add_theme_constant_override("separation", 7)
 	lp.add_child(lv)
+	var lp_hdr_strip := CicWidgetsType.make_header_strip(Color(1.0, 0.86, 0.40), 8.0, 5.0)
+	lv.add_child(lp_hdr_strip)
 	var lh := Label.new()
 	lh.text = "PROJECTED ANNUAL GOVERNMENT BUDGET & CASHFLOW"
-	lh.add_theme_color_override("font_color", Color(1.0, 0.88, 0.45))
-	lv.add_child(lh)
+	lh.add_theme_font_size_override("font_size", 14)
+	lh.add_theme_color_override("font_color", Color(1.0, 0.90, 0.48))
+	CicThemeType.apply_bold(lh)
+	lp_hdr_strip.add_child(lh)
+
+	exp_bar = CicWidgetsType.CabinetBar.new()
+	exp_bar.custom_minimum_size = Vector2(200.0, 14.0)
+	lv.add_child(exp_bar)
+	exp_legend_lbl = Label.new()
+	exp_legend_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	exp_legend_lbl.add_theme_font_size_override("font_size", 11)
+	exp_legend_lbl.add_theme_color_override("font_color", Color(0.76, 0.86, 0.94))
+	exp_legend_lbl.mouse_filter = Control.MOUSE_FILTER_PASS
+	lv.add_child(exp_legend_lbl)
+
 	stmt_box = RichTextLabel.new()
 	stmt_box.bbcode_enabled = true
 	stmt_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -116,12 +142,15 @@ func _build_ui() -> void:
 	lv.add_child(rd_row)
 	var rdl := Label.new()
 	rdl.text = "BuRes R&D Budget:"
+	rdl.add_theme_font_size_override("font_size", 12)
+	CicThemeType.apply_bold(rdl)
 	rd_row.add_child(rdl)
 	rd_slider = HSlider.new()
 	rd_slider.min_value = BuResType.MIN_RD_BUDGET_PCT
 	rd_slider.max_value = BuResType.MAX_RD_BUDGET_PCT
 	rd_slider.step = 1.0
 	rd_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rd_slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	rd_slider.drag_started.connect(func() -> void:
 		_dragging_rd = true
 	)
@@ -141,6 +170,9 @@ func _build_ui() -> void:
 	rd_row.add_child(rd_slider)
 	rd_val_lbl = Label.new()
 	rd_val_lbl.custom_minimum_size = Vector2(95.0, 0.0)
+	rd_val_lbl.add_theme_font_size_override("font_size", 12)
+	rd_val_lbl.add_theme_color_override("font_color", Color(1.0, 0.88, 0.45))
+	CicThemeType.apply_bold(rd_val_lbl)
 	rd_row.add_child(rd_val_lbl)
 
 	acad_row = HBoxContainer.new()
@@ -156,14 +188,19 @@ func _build_ui() -> void:
 
 	var fp := PanelContainer.new()
 	fp.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	fp.add_theme_stylebox_override("panel", _card_style(Color(0.28, 0.56, 0.78, 0.78)))
+	fp.add_theme_stylebox_override("panel", CicWidgetsType.make_card_style(Color(0.28, 0.56, 0.78, 0.80), 0.0, 3, 12.0, 9.0))
 	rv.add_child(fp)
 	var fv := VBoxContainer.new()
+	fv.add_theme_constant_override("separation", 6)
 	fp.add_child(fv)
+	var fp_hdr_strip := CicWidgetsType.make_header_strip(Color(0.45, 0.86, 1.0), 8.0, 5.0)
+	fv.add_child(fp_hdr_strip)
 	var fl := Label.new()
 	fl.text = "ANNUAL FLEET HULL UPKEEP BY SQUADRON"
+	fl.add_theme_font_size_override("font_size", 14)
 	fl.add_theme_color_override("font_color", Color(0.58, 0.90, 1.0))
-	fv.add_child(fl)
+	CicThemeType.apply_bold(fl)
+	fp_hdr_strip.add_child(fl)
 	fleet_box = RichTextLabel.new()
 	fleet_box.bbcode_enabled = true
 	fleet_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -172,14 +209,19 @@ func _build_ui() -> void:
 
 	var hp := PanelContainer.new()
 	hp.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	hp.add_theme_stylebox_override("panel", _card_style(Color(0.32, 0.65, 0.55, 0.78)))
+	hp.add_theme_stylebox_override("panel", CicWidgetsType.make_card_style(Color(0.32, 0.65, 0.55, 0.80), 0.0, 3, 12.0, 9.0))
 	rv.add_child(hp)
 	var hv := VBoxContainer.new()
+	hv.add_theme_constant_override("separation", 6)
 	hp.add_child(hv)
+	var hp_hdr_strip := CicWidgetsType.make_header_strip(Color(0.45, 1.0, 0.72), 8.0, 5.0)
+	hv.add_child(hp_hdr_strip)
 	var hl := Label.new()
 	hl.text = "HISTORICAL ANNUAL SETTLEMENTS"
+	hl.add_theme_font_size_override("font_size", 14)
 	hl.add_theme_color_override("font_color", Color(0.50, 1.0, 0.72))
-	hv.add_child(hl)
+	CicThemeType.apply_bold(hl)
+	hp_hdr_strip.add_child(hl)
 	history_box = RichTextLabel.new()
 	history_box.bbcode_enabled = true
 	history_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -197,29 +239,55 @@ func _refresh_statement_and_rd() -> Dictionary:
 	var debt_int := float(p.get("debt_interest_cr", 0.0))
 	var f_stage := int(p.get("fiscal_stage", 0))
 	var treas := float(p.get("treasury", 0.0))
+	var days_to_yr := state.DAYS_PER_YEAR - (int(floor(state.day_float)) % state.DAYS_PER_YEAR)
+	var full_net := float(p["full_year_net_est"])
+	var runway_mo := float(p["runway_months"])
+
 	if debt_card != null:
 		var stage_col := Color(0.45, 1.0, 0.65)
 		var stage_hex := "#73ff9e"
 		var stage_hdr := "FISCAL HEALTH: SOLVENT"
+		var glow_alpha := 0.0
 		var pen_txt := "No Imperial War Debt. All Admiralty Bureaus, R&D labs, and shipyard slipways operating at full authorization."
 		if f_stage == 1:
 			stage_col = Color(1.0, 0.84, 0.34)
 			stage_hex = "#ffd657"
 			stage_hdr = "FISCAL HEALTH: STAGE 1 — IMPERIAL DEBT (GRACE WINDOW)"
+			glow_alpha = 0.20
 			pen_txt = "[color=#ffd657]Active Penalties:[/color] -0.5%% Gov Approval/mo. Balance the budget, mothball ships (-65%% upkeep), scrap hulls, or pass War Bonds before Month 4 Emergency Austerity!"
 		elif f_stage == 2:
 			stage_col = Color(1.0, 0.56, 0.24)
 			stage_hex = "#ff8f3d"
 			stage_hdr = "FISCAL HEALTH: STAGE 2 — EMERGENCY AUSTERITY"
+			glow_alpha = 0.28
 			pen_txt = "[color=#ff8f3d]Active Penalties:[/color] -1.2%% Gov Approval/mo · [b]BuRes R&D PAUSED[/b] · [b]Shipyards FROZEN from laying new keels[/b] (existing hulls & repairs continue). Clear debt before Month 7!"
 		elif f_stage >= 3:
 			stage_col = Color(1.0, 0.30, 0.28)
 			stage_hex = "#ff4d47"
 			stage_hdr = "FISCAL HEALTH: STAGE 3 — FLEET DECAY & CREW DESERTION"
+			glow_alpha = 0.34
 			pen_txt = "[color=#ff4d47]CRITICAL CRISIS:[/color] -2.0%% Gov Approval/mo · R&D paused & keels frozen · [b]Every active warship loses -4%% hull (min 25%%) & -5%% crew desertion (min 20%%) monthly![/b]"
-		debt_card.add_theme_stylebox_override("panel", _card_style(Color(stage_col.r, stage_col.g, stage_col.b, 0.88)))
+		debt_card.add_theme_stylebox_override("panel", CicWidgetsType.make_card_style(Color(stage_col.r, stage_col.g, stage_col.b, 0.88), glow_alpha, 3, 12.0, 9.0))
+		if debt_hdr_strip != null:
+			var cur_sb: StyleBox = debt_hdr_strip.get_theme_stylebox("panel")
+			if cur_sb is StyleBoxFlat:
+				var hsb := (cur_sb as StyleBoxFlat).duplicate() as StyleBoxFlat
+				hsb.bg_color = Color(stage_col.r * 0.30, stage_col.g * 0.30, stage_col.b * 0.30, 0.38)
+				hsb.border_color = Color(stage_col.r, stage_col.g, stage_col.b, 0.45)
+				debt_hdr_strip.add_theme_stylebox_override("panel", hsb)
 		debt_stage_lbl.text = stage_hdr
 		debt_stage_lbl.add_theme_color_override("font_color", stage_col)
+		if summary_pills_hb != null:
+			for ch in summary_pills_hb.get_children():
+				ch.queue_free()
+			summary_pills_hb.add_child(CicWidgetsType.make_stat_pill("credits", "%d Cr" % roundi(treas), Color(1.0, 0.86, 0.42), "Current Imperial Treasury reserve.", true))
+			var net_pill_col := Color(0.45, 1.0, 0.72) if full_net >= 0.0 else Color(1.0, 0.40, 0.36)
+			summary_pills_hb.add_child(CicWidgetsType.make_stat_pill("budget", "%+d Cr/yr" % roundi(full_net), net_pill_col, "Projected combined full-year net cashflow (Settlement + Monthly Trade - R&D).", true))
+			var rw_pill_txt := "Surplus" if runway_mo < 0.0 else "%.1f mo" % runway_mo
+			var rw_pill_col := Color(0.45, 1.0, 0.72) if runway_mo < 0.0 else (Color(1.0, 0.40, 0.36) if runway_mo < 6.0 else Color(1.0, 0.78, 0.34))
+			summary_pills_hb.add_child(CicWidgetsType.make_stat_pill("clock_days", rw_pill_txt, rw_pill_col, "Treasury Runway: %s." % ("Self-sustaining surplus" if runway_mo < 0.0 else "%.1f months at current burn" % runway_mo), true))
+			summary_pills_hb.add_child(CicWidgetsType.make_stat_pill("clock_days", "New Year: %dd" % days_to_yr, Color(0.45, 0.88, 1.0), "Days remaining until the next Annual Government Settlement.", true))
+
 		debt_info_box.text = "[b]Debt:[/b] [color=%s]%d Cr[/color] (10%%/yr interest: +%d Cr at Year-End)   ·   [b]Months in Debt:[/b] %d\n%s" % [
 			stage_hex, roundi(debt_cr), roundi(debt_int), debt_mo, pen_txt]
 		if debt_cr > 0.01:
@@ -233,10 +301,44 @@ func _refresh_statement_and_rd() -> Dictionary:
 			pay_debt_btn.disabled = true
 			pay_debt_btn.modulate = Color(0.70, 0.82, 0.76)
 			pay_debt_btn.tooltip_text = "Your empire currently holds no Imperial War Debt."
-	var days_to_yr := state.DAYS_PER_YEAR - (int(floor(state.day_float)) % state.DAYS_PER_YEAR)
-	var net_col := "#66ff99" if float(p["full_year_net_est"]) >= 0.0 else "#ff6b5e"
+
+	var e_hull := maxf(0.0, float(p["hull_upkeep_cr"]))
+	var e_bupers := maxf(0.0, float(p["bupers_cr"]))
+	var e_infra := maxf(0.0, float(p["yard_upkeep_cr"]) + float(p["depot_upkeep_cr"]) + float(p.get("stockpile_upkeep_cr", 0.0)))
+	var e_rd := 0.0 if f_stage >= 2 else maxf(0.0, float(p["rd_annual_cr"]))
+	var e_span := maxf(0.0, float(p.get("overextension_cr", 0.0)))
+	var e_total := e_hull + e_bupers + e_infra + e_rd + e_span
+	if exp_bar != null:
+		var segs: Array = []
+		var leg_parts := PackedStringArray()
+		var tip_parts := PackedStringArray(["ANNUAL EXPENDITURE BREAKDOWN (%d Cr/yr):" % roundi(e_total)])
+		var exp_items: Array = [
+			{"label": "Hulls", "val": e_hull, "col": Color(1.0, 0.54, 0.36)},
+			{"label": "BuPers", "val": e_bupers, "col": Color(0.38, 0.86, 1.0)},
+			{"label": "Yards/Depots", "val": e_infra, "col": Color(1.0, 0.82, 0.38)},
+			{"label": "BuRes R&D", "val": e_rd, "col": Color(0.72, 0.54, 1.0)},
+		]
+		if e_span > 0.1:
+			exp_items.append({"label": "Cmd Span", "val": e_span, "col": Color(1.0, 0.36, 0.34)})
+		for ei_raw in exp_items:
+			var ei: Dictionary = ei_raw
+			var ev := float(ei["val"])
+			if ev > 0.1 or e_total <= 0.1:
+				var wt := ev if e_total > 0.1 else 1.0
+				segs.append({"weight": wt, "color": ei["col"]})
+				var pct_share := roundi((ev / maxf(1.0, e_total)) * 100.0) if e_total > 0.1 else 0
+				leg_parts.append("%s %d%%" % [str(ei["label"]), pct_share])
+				tip_parts.append("• %s: %d Cr/yr (%d%%)" % [str(ei["label"]), roundi(ev), pct_share])
+		exp_bar.set_segments(segs)
+		var exp_tip := "\n".join(tip_parts)
+		exp_bar.tooltip_text = exp_tip
+		if exp_legend_lbl != null:
+			exp_legend_lbl.text = "Spending Split: " + " · ".join(leg_parts)
+			exp_legend_lbl.tooltip_text = exp_tip
+
+	var net_col := "#66ff99" if full_net >= 0.0 else "#ff6b5e"
 	var settle_col := "#66ff99" if float(p["annual_settlement_net"]) >= 0.0 else "#ff9966"
-	var rw_txt := "Self-Sustaining (Surplus)" if float(p["runway_months"]) < 0.0 else "%.1f months at current burn" % float(p["runway_months"])
+	var rw_txt := "Self-Sustaining (Surplus)" if runway_mo < 0.0 else "%.1f months at current burn" % runway_mo
 	var stmt_lines := PackedStringArray([
 		"[b]Current Treasury:[/b] [color=#ffe066]%d Cr[/color]   (Next Annual Budget in %d days)" % [roundi(treas), days_to_yr],
 		"",
@@ -266,7 +368,7 @@ func _refresh_statement_and_rd() -> Dictionary:
 		"  Trade & Wormhole Commerce:     [color=#7aff9a]+%d Cr/yr[/color] (+%d/mo)" % [roundi(float(p["annual_trade_est"])), roundi(float(p["monthly_trade_cr"]))],
 		"  BuRes R&D Expenditure:         [color=#ff8a75]-%d Cr/yr[/color] (-%d/mo)%s" % [roundi(float(p["rd_annual_cr"])), roundi(float(p["rd_monthly_cr"])), " [PAUSED: AUSTERITY]" if f_stage >= 2 else ""],
 		"",
-		"[b]COMBINED FULL-YEAR NET:[/b] [color=%s][b]%+d Cr / year[/b][/color]" % [net_col, roundi(float(p["full_year_net_est"]))],
+		"[b]COMBINED FULL-YEAR NET:[/b] [color=%s][b]%+d Cr / year[/b][/color]" % [net_col, roundi(full_net)],
 		"[b]Treasury Runway:[/b] %s" % rw_txt,
 	]))
 	stmt_box.text = "\n".join(stmt_lines)
@@ -292,6 +394,8 @@ func refresh(st: StrategicStateType) -> void:
 		ch.queue_free()
 	var al := Label.new()
 	al.text = "BuPers Academy:"
+	al.add_theme_font_size_override("font_size", 12)
+	CicThemeType.apply_bold(al)
 	acad_row.add_child(al)
 	var bp := BuPersType.ensure_empire_bupers(state, pf)
 	var cur_t := str(bp["academy_tier"])
@@ -299,6 +403,9 @@ func refresh(st: StrategicStateType) -> void:
 		var td: Dictionary = BuPersType.ACADEMY_TIERS[tid]
 		var b := Button.new()
 		b.text = "%s (%d Cr/yr)" % [str(td["label"]), int(td["annual_cost"])]
+		b.custom_minimum_size = Vector2(0.0, 28.0)
+		b.add_theme_font_size_override("font_size", 11)
+		CicThemeType.apply_bold(b)
 		var rare_pct := roundi((0.35 + float(td.get("rare_bonus", 0.0))) * 100.0)
 		b.tooltip_text = "%s Naval Academy (%d Cr/yr):\n• Crew intake multiplier: %.0f%%\n• Rare/Legendary CO desk refresh chance: %d%%" % [
 			str(td["label"]), int(td["annual_cost"]), float(td["intake_mult"]) * 100.0, rare_pct]
