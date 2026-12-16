@@ -10,6 +10,7 @@ const MissileTypesType = preload("res://scripts/combat/missile_types.gd")
 const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
 const CicPagedListType = preload("res://scripts/ui/cic_paged_list.gd")
 const CicWidgetsType = preload("res://scripts/ui/cic_widgets.gd")
+const CicThemeType = preload("res://scripts/ui/cic_theme.gd")
 
 signal changed(msg: String)
 
@@ -591,16 +592,43 @@ func _directorate_card_meta(cid: String, lv: int, is_max: bool, cost: int) -> Di
 	}
 
 
-func _sub_box_style(border: Color, bg_alpha: float = 0.75) -> StyleBoxFlat:
+func _directorate_tier_rows(cid: String, cdef: Dictionary) -> Array:
+	var costs: Array = cdef["costs"]
+	if cid == "sigint":
+		return [
+			{"lv": 1, "cost": int(costs[0]), "text": "-4% Dossier Error · +20% Intercept & Sensor Fouling Duration"},
+			{"lv": 2, "cost": int(costs[1]), "text": "-8% Dossier Error · +40% Intercept & Sensor Fouling Duration"},
+			{"lv": 3, "cost": int(costs[2]), "text": "-12% Error (floor ±3%) · +60% Intercept Duration"},
+		]
+	if cid == "deep_cover":
+		return [
+			{"lv": 1, "cost": int(costs[0]), "text": "+5% Op Success · 3 Op Slots · Unlocks False-Flag Lure"},
+			{"lv": 2, "cost": int(costs[1]), "text": "+10% Op Success · 3 Concurrent Op Slots"},
+			{"lv": 3, "cost": int(costs[2]), "text": "+15% Op Success · 4 Concurrent Op Slots"},
+		]
+	if cid == "counter_intel":
+		return [
+			{"lv": 1, "cost": int(costs[0]), "text": "-6% Cover-Blown Risk · -25% Retaliation & Blowback"},
+			{"lv": 2, "cost": int(costs[1]), "text": "-12% Cover-Blown Risk · -50% Retaliation & Blowback"},
+			{"lv": 3, "cost": int(costs[2]), "text": "-18% Cover-Blown Risk · -75% Retaliation & Blowback"},
+		]
+	return [
+		{"lv": 1, "cost": int(costs[0]), "text": "+6% Sabotage · -12% Time · Unlocks Slipway Sabotage & Parl. Pressure"},
+		{"lv": 2, "cost": int(costs[1]), "text": "+12% Sabotage/Black-Ops · -24% Infiltration Time"},
+		{"lv": 3, "cost": int(costs[2]), "text": "+18% Sabotage/Black-Ops · -36% Infiltration Time"},
+	]
+
+
+func _sub_box_style(border: Color, bg_col: Color = Color(0.022, 0.038, 0.072, 0.90)) -> StyleBoxFlat:
 	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.02, 0.035, 0.068, bg_alpha)
+	sb.bg_color = bg_col
 	sb.border_color = border
 	sb.set_border_width_all(1)
 	sb.set_corner_radius_all(4)
 	sb.content_margin_left = 10.0
 	sb.content_margin_right = 10.0
-	sb.content_margin_top = 7.0
-	sb.content_margin_bottom = 7.0
+	sb.content_margin_top = 6.0
+	sb.content_margin_bottom = 6.0
 	return sb
 
 
@@ -626,42 +654,40 @@ func _refresh_upgrades(pf: String) -> void:
 		pc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		pc.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		pc.tooltip_text = tip
-		var card_sb := _card_style(Color(accent.r, accent.g, accent.b, 0.85 if lv > 0 or can_afford else 0.50))
-		card_sb.border_width_left = 3
-		card_sb.content_margin_left = 12.0
-		card_sb.content_margin_right = 12.0
-		card_sb.content_margin_top = 10.0
-		card_sb.content_margin_bottom = 10.0
+		var card_sb: StyleBoxFlat = CicWidgetsType.make_card_style(Color(accent.r, accent.g, accent.b, 0.88 if lv > 0 or can_afford else 0.55), 0.22 if can_afford else 0.0, 3, 14.0, 12.0)
 		pc.add_theme_stylebox_override("panel", card_sb)
 		upg_box.add_child(pc)
 
-		# Strict 3-zone vertical anatomy (Header / Body / fixed Footer) — zero stretched buttons!
+		# Strict 3-zone vertical anatomy (Header / 3-Tier Progression Ladder / fixed Footer)
 		var card_v := VBoxContainer.new()
 		card_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		card_v.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		card_v.add_theme_constant_override("separation", 10)
 		pc.add_child(card_v)
 
-		# Zone 1: Header Strip (Emblem + Title + 3-Segment Level Pips)
+		# Zone 1: Tinted Header Strip (38x38 Emblem + 17px Bold Title + Chunky LevelPips)
+		var hdr_strip := CicWidgetsType.make_header_strip(accent, 10.0, 7.0)
+		card_v.add_child(hdr_strip)
 		var hdr := HBoxContainer.new()
 		hdr.add_theme_constant_override("separation", 10)
-		card_v.add_child(hdr)
-		hdr.add_child(CicWidgetsType.make_emblem_badge(str(meta["icon"]), accent, 32.0))
+		hdr_strip.add_child(hdr)
+		hdr.add_child(CicWidgetsType.make_emblem_badge(str(meta["icon"]), accent, 38.0))
 		var title := Label.new()
 		title.text = str(cdef["label"])
 		title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		title.add_theme_font_size_override("font_size", 14)
-		title.add_theme_color_override("font_color", Color(0.92, 0.97, 1.0) if lv > 0 else accent)
+		title.add_theme_font_size_override("font_size", 17)
+		title.add_theme_color_override("font_color", Color(0.96, 0.99, 1.0) if lv > 0 else accent)
+		CicThemeType.apply_bold(title)
 		hdr.add_child(title)
 		var pips := CicWidgetsType.LevelPips.new(lv, OniType.MAX_CAP_LEVEL, accent)
 		pips.tooltip_text = tip
 		hdr.add_child(pips)
 
-		# Zone 2: Body (Active Pills + Next Level Preview Box + concise flavor line)
+		# Zone 2: Body (Active Pills + 3-Tier Institutional Progression Ladder + 1-line summary)
 		var body_v := VBoxContainer.new()
 		body_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		body_v.size_flags_vertical = Control.SIZE_EXPAND_FILL
-		body_v.add_theme_constant_override("separation", 8)
+		body_v.add_theme_constant_override("separation", 7)
 		card_v.add_child(body_v)
 
 		var act_row := HBoxContainer.new()
@@ -670,7 +696,8 @@ func _refresh_upgrades(pf: String) -> void:
 		var act_lbl := Label.new()
 		act_lbl.text = "ACTIVE:"
 		act_lbl.add_theme_font_size_override("font_size", 11)
-		act_lbl.add_theme_color_override("font_color", Color(0.62, 0.72, 0.84))
+		act_lbl.add_theme_color_override("font_color", Color(0.68, 0.78, 0.90))
+		CicThemeType.apply_bold(act_lbl)
 		act_row.add_child(act_lbl)
 		var act_arr: Array = meta["active_pills"] as Array
 		if act_arr.is_empty():
@@ -680,41 +707,77 @@ func _refresh_upgrades(pf: String) -> void:
 				var pair: Array = ap
 				act_row.add_child(CicWidgetsType.make_stat_pill(str(pair[0]), str(pair[1]), accent, tip, true))
 
-		var next_box := PanelContainer.new()
-		var next_border := Color(0.45, 1.0, 0.72, 0.82) if is_max else (Color(accent.r, accent.g, accent.b, 0.85) if can_afford else Color(0.32, 0.42, 0.56, 0.65))
-		next_box.add_theme_stylebox_override("panel", _sub_box_style(next_border, 0.85))
-		next_box.tooltip_text = tip
-		body_v.add_child(next_box)
-		var nb_v := VBoxContainer.new()
-		nb_v.add_theme_constant_override("separation", 3)
-		next_box.add_child(nb_v)
-		var nb_h := Label.new()
-		if is_max:
-			nb_h.text = "FULL CAPABILITY · MAX LEVEL REACHED"
-			nb_h.add_theme_color_override("font_color", Color(0.48, 1.0, 0.74))
-		else:
-			nb_h.text = "NEXT: LEVEL %d  (%d Cr)" % [lv + 1, cost]
-			nb_h.add_theme_color_override("font_color", Color(0.55, 0.94, 1.0) if can_afford else Color(0.84, 0.86, 0.92))
-		nb_h.add_theme_font_size_override("font_size", 11)
-		nb_v.add_child(nb_h)
-		var nb_b := Label.new()
-		nb_b.text = "All tier bonuses active. Hover pips for full breakdown." if is_max else str(meta["next_summary"])
-		nb_b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		nb_b.add_theme_font_size_override("font_size", 12)
-		nb_b.add_theme_color_override("font_color", Color(0.88, 0.95, 1.0))
-		nb_v.add_child(nb_b)
+		var ladder_v := VBoxContainer.new()
+		ladder_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		ladder_v.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		ladder_v.add_theme_constant_override("separation", 6)
+		body_v.add_child(ladder_v)
 
-		var desc := Label.new()
-		desc.text = str(cdef["desc"])
-		desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		desc.add_theme_font_size_override("font_size", 11)
-		desc.add_theme_color_override("font_color", Color(0.64, 0.74, 0.86))
-		body_v.add_child(desc)
+		var tier_rows: Array = _directorate_tier_rows(cid, cdef)
+		for t_item in tier_rows:
+			var tr_d: Dictionary = t_item
+			var t_lv := int(tr_d["lv"])
+			var t_cost := int(tr_d["cost"])
+			var t_owned := (lv >= t_lv)
+			var t_next := (not is_max and t_lv == lv + 1)
+			var t_border := Color(0.45, 1.0, 0.72, 0.82) if t_owned else (Color(accent.r, accent.g, accent.b, 0.90 if can_afford else 0.68) if t_next else Color(0.24, 0.34, 0.48, 0.52))
+			var t_bg := Color(0.04, 0.12, 0.09, 0.86) if t_owned else (Color(accent.r * 0.22, accent.g * 0.22, accent.b * 0.24, 0.92) if t_next else Color(0.022, 0.036, 0.068, 0.84))
+			var t_sb := _sub_box_style(t_border, t_bg)
+			if t_next or t_owned:
+				t_sb.border_width_left = 3
+			var t_box := PanelContainer.new()
+			t_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			t_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
+			t_box.add_theme_stylebox_override("panel", t_sb)
+			t_box.tooltip_text = tip
+			ladder_v.add_child(t_box)
 
-		# Zone 3: Fixed-Height Footer Bar (Unlocks + Crisp Fixed Upgrade Button)
+			var thb := HBoxContainer.new()
+			thb.add_theme_constant_override("separation", 10)
+			t_box.add_child(thb)
+			var tag_l := Label.new()
+			tag_l.custom_minimum_size = Vector2(96.0, 0.0)
+			tag_l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			tag_l.add_theme_font_size_override("font_size", 12)
+			CicThemeType.apply_bold(tag_l)
+			if t_owned:
+				tag_l.text = "LV %d · ACTIVE" % t_lv
+				tag_l.add_theme_color_override("font_color", Color(0.48, 1.0, 0.74))
+			elif t_next:
+				tag_l.text = "NEXT · LV %d" % t_lv
+				tag_l.add_theme_color_override("font_color", Color(0.95, 0.98, 1.0) if can_afford else accent)
+			else:
+				tag_l.text = "LV %d · LOCKED" % t_lv
+				tag_l.add_theme_color_override("font_color", Color(0.54, 0.62, 0.74))
+			thb.add_child(tag_l)
+
+			var txt_l := Label.new()
+			txt_l.text = str(tr_d["text"])
+			txt_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			txt_l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			txt_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			txt_l.add_theme_font_size_override("font_size", 12)
+			txt_l.add_theme_color_override("font_color", Color(0.90, 0.96, 1.0) if (t_owned or t_next) else Color(0.62, 0.70, 0.80))
+			thb.add_child(txt_l)
+
+			var cost_l := Label.new()
+			cost_l.custom_minimum_size = Vector2(64.0, 0.0)
+			cost_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+			cost_l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			cost_l.add_theme_font_size_override("font_size", 12)
+			CicThemeType.apply_bold(cost_l)
+			if t_owned:
+				cost_l.text = "✓"
+				cost_l.add_theme_color_override("font_color", Color(0.48, 1.0, 0.74))
+			else:
+				cost_l.text = "%d Cr" % t_cost
+				cost_l.add_theme_color_override("font_color", Color(1.0, 0.88, 0.45) if (t_next and can_afford) else Color(0.56, 0.64, 0.74))
+			thb.add_child(cost_l)
+
+		# Zone 3: Fixed-Height Footer Bar (Unlocks + Crisp 215x36 Upgrade Button)
 		var foot := HBoxContainer.new()
 		foot.size_flags_vertical = Control.SIZE_SHRINK_END
-		foot.add_theme_constant_override("separation", 6)
+		foot.add_theme_constant_override("separation", 8)
 		card_v.add_child(foot)
 		var unl_row := HBoxContainer.new()
 		unl_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -729,8 +792,10 @@ func _refresh_upgrades(pf: String) -> void:
 			unl_row.add_child(CicWidgetsType.make_stat_pill(str(up_d[0]), u_txt, u_col, tip, u_on))
 
 		var btn := Button.new()
-		btn.custom_minimum_size = Vector2(190.0, 32.0)
+		btn.custom_minimum_size = Vector2(215.0, 36.0)
 		btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		btn.add_theme_font_size_override("font_size", 13)
+		CicThemeType.apply_bold(btn)
 		btn.tooltip_text = tip
 		if is_max:
 			btn.text = "MAXED (Lv %d)" % OniType.MAX_CAP_LEVEL

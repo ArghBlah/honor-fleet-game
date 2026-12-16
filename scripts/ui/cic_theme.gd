@@ -269,3 +269,38 @@ static func refresh_milspec_tree(root: Node) -> void:
 		root.call("refresh_cic_theme")
 	for child in root.get_children():
 		refresh_milspec_tree(child)
+
+
+static var _bold_font: Font = null
+static var _regular_font: Font = null
+
+
+static func bold_font() -> Font:
+	if _bold_font == null:
+		var sf := SystemFont.new()
+		sf.font_names = PackedStringArray(["Inter", "SF Pro Display", "Segoe UI", "Helvetica Neue", "Arial", "sans-serif"])
+		sf.font_weight = 700
+		sf.antialiasing = TextServer.FONT_ANTIALIASING_GRAY
+		_bold_font = sf
+	return _bold_font
+
+
+static func regular_font() -> Font:
+	if _regular_font == null:
+		var sf := SystemFont.new()
+		sf.font_names = PackedStringArray(["Inter", "SF Pro Text", "Segoe UI", "Helvetica Neue", "Arial", "sans-serif"])
+		sf.font_weight = 400
+		sf.antialiasing = TextServer.FONT_ANTIALIASING_GRAY
+		_regular_font = sf
+	return _regular_font
+
+
+static func apply_bold(ctrl: Control) -> void:
+	if ctrl == null:
+		return
+	if ctrl is RichTextLabel:
+		ctrl.add_theme_font_override("normal_font", bold_font())
+		ctrl.add_theme_font_override("bold_font", bold_font())
+	else:
+		ctrl.add_theme_font_override("font", bold_font())
+

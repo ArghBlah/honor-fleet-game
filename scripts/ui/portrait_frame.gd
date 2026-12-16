@@ -7,6 +7,7 @@ extends PanelContainer
 
 const PortraitLibraryType = preload("res://scripts/ui/portrait_library.gd")
 const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
+const CicThemeType = preload("res://scripts/ui/cic_theme.gd")
 
 var _tex_rect: TextureRect
 var _fallback: _FallbackBust
@@ -22,6 +23,9 @@ var _is_spotlight: bool = false
 var _is_wia: bool = false
 var _variant_seed: String = ""
 var _dossier: Dictionary = {}
+var _fill_height_aspect: bool = false
+var _fill_min_w: float = 96.0
+var _fill_max_w: float = 190.0
 
 
 class _FallbackBust extends Control:
@@ -67,6 +71,8 @@ class _PortraitOverlay extends Control:
 	var is_wia: bool = false
 	var variant_hash: int = 0
 	var has_texture: bool = false
+	var ribbon_text: String = ""
+	var ribbon_col: Color = Color(0.82, 0.94, 1.0)
 
 	func _draw() -> void:
 		var w := size.x
@@ -157,6 +163,13 @@ class _PortraitOverlay extends Control:
 				var font := ThemeDB.fallback_font
 				if font != null:
 					draw_string(font, Vector2(0.0, h - 4.0), "WIA · RECOVERING", HORIZONTAL_ALIGNMENT_CENTER, w, 10, Color(1.0, 0.84, 0.80, 0.96))
+		elif ribbon_text != "" and w >= 72.0:
+			var r_h := 20.0
+			draw_rect(Rect2(0.0, h - r_h, w, r_h), Color(0.03, 0.06, 0.12, 0.88), true)
+			draw_line(Vector2(0.0, h - r_h), Vector2(w, h - r_h), Color(ribbon_col.r, ribbon_col.g, ribbon_col.b, 0.65), 1.0)
+			var rfont: Font = CicThemeType.bold_font()
+			if rfont != null:
+				draw_string(rfont, Vector2(0.0, h - 5.5), ribbon_text, HORIZONTAL_ALIGNMENT_CENTER, w, 11, ribbon_col)
 
 
 func _init() -> void:
@@ -265,6 +278,34 @@ func configure(portrait_id: String, faction_id: String, display_name: String, bo
 		_badge_lbl.visible = true
 	else:
 		_badge_lbl.visible = false
+
+
+func set_ribbon(txt: String, col: Color = Color(0.82, 0.94, 1.0)) -> void:
+	_ensure_nodes()
+	_overlay.ribbon_text = txt
+	_overlay.ribbon_col = col
+	_overlay.queue_redraw()
+
+
+func set_fill_height_aspect(enabled: bool, min_w: float = 96.0, max_w: float = 190.0) -> void:
+	_fill_height_aspect = enabled
+	_fill_min_w = min_w
+	_fill_max_w = max_w
+	if enabled:
+		size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+		size_flags_vertical = Control.SIZE_EXPAND_FILL
+		var cur_h: float = size.y if size.y > 10.0 else custom_minimum_size.y
+		var target_w: float = clampf(cur_h * 0.8, _fill_min_w, _fill_max_w)
+		custom_minimum_size = Vector2(target_w, _fill_min_w * 1.25)
+	else:
+		size_flags_vertical = Control.SIZE_SHRINK_CENTER
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_RESIZED and _fill_height_aspect:
+		var target_w: float = clampf(size.y * 0.8, _fill_min_w, _fill_max_w)
+		if absf(custom_minimum_size.x - target_w) >= 2.0:
+			custom_minimum_size.x = target_w
 
 
 func set_dossier(data: Dictionary) -> void:

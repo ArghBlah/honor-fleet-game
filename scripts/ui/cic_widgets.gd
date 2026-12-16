@@ -11,14 +11,14 @@ const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
 static func make_stat_pill(icon_kind: String, text: String, tint: Color, tip: String = "", active: bool = true) -> PanelContainer:
 	var pill := PanelContainer.new()
 	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(tint.r, tint.g, tint.b, 0.14 if active else 0.05)
-	sb.border_color = Color(tint.r, tint.g, tint.b, 0.75 if active else 0.30)
+	sb.bg_color = Color(tint.r, tint.g, tint.b, 0.18 if active else 0.06)
+	sb.border_color = Color(tint.r, tint.g, tint.b, 0.84 if active else 0.34)
 	sb.set_border_width_all(1)
 	sb.set_corner_radius_all(3)
-	sb.content_margin_left = 7.0
-	sb.content_margin_right = 7.0
-	sb.content_margin_top = 3.0
-	sb.content_margin_bottom = 3.0
+	sb.content_margin_left = 8.0
+	sb.content_margin_right = 8.0
+	sb.content_margin_top = 4.0
+	sb.content_margin_bottom = 4.0
 	pill.add_theme_stylebox_override("panel", sb)
 	pill.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	pill.mouse_filter = Control.MOUSE_FILTER_STOP if tip != "" else Control.MOUSE_FILTER_PASS
@@ -33,7 +33,7 @@ static func make_stat_pill(icon_kind: String, text: String, tint: Color, tip: St
 		var ico := TextureRect.new()
 		var i_tint: Color = tint if active else Color(tint.r, tint.g, tint.b, 0.55)
 		ico.texture = StrategicIconsType.get_icon(icon_kind, i_tint)
-		ico.custom_minimum_size = Vector2(14.0, 14.0)
+		ico.custom_minimum_size = Vector2(15.0, 15.0)
 		ico.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		ico.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		ico.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -42,19 +42,20 @@ static func make_stat_pill(icon_kind: String, text: String, tint: Color, tip: St
 
 	var lbl := Label.new()
 	lbl.text = text
-	lbl.add_theme_font_size_override("font_size", 11)
+	lbl.add_theme_font_size_override("font_size", 12)
 	lbl.add_theme_color_override("font_color", Color(0.90, 0.96, 1.0) if active else Color(0.56, 0.64, 0.74))
+	CicThemeType.apply_bold(lbl)
 	lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hb.add_child(lbl)
 
 	return pill
 
 
-static func make_emblem_badge(icon_kind: String, tint: Color, box_size: float = 32.0) -> PanelContainer:
+static func make_emblem_badge(icon_kind: String, tint: Color, box_size: float = 38.0) -> PanelContainer:
 	var pc := PanelContainer.new()
 	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(tint.r, tint.g, tint.b, 0.16)
-	sb.border_color = Color(tint.r, tint.g, tint.b, 0.85)
+	sb.bg_color = Color(tint.r, tint.g, tint.b, 0.20)
+	sb.border_color = Color(tint.r, tint.g, tint.b, 0.90)
 	sb.set_border_width_all(1)
 	sb.set_corner_radius_all(4)
 	sb.content_margin_left = 4.0
@@ -86,7 +87,7 @@ class LevelPips extends Control:
 		level = clampi(p_level, 0, maxi(1, p_max))
 		max_level = maxi(1, p_max)
 		accent = p_accent
-		custom_minimum_size = Vector2(124.0, 18.0)
+		custom_minimum_size = Vector2(150.0, 22.0)
 		size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		mouse_filter = Control.MOUSE_FILTER_PASS
 
@@ -99,12 +100,12 @@ class LevelPips extends Control:
 		var w := size.x
 		var h := size.y
 		var sc := GameSettingsType.text_scale()
-		var lbl_w := roundf(44.0 * sc)
-		custom_minimum_size.x = maxf(124.0, roundf(74.0 + lbl_w))
-		var bar_w := maxf(30.0, w - lbl_w - 6.0)
-		var gap := 4.0
+		var lbl_w := roundf(50.0 * sc)
+		custom_minimum_size.x = maxf(150.0, roundf(92.0 + lbl_w))
+		var bar_w := maxf(40.0, w - lbl_w - 8.0)
+		var gap := 5.0
 		var seg_w := (bar_w - gap * float(maxi(0, max_level - 1))) / float(max_level)
-		var seg_h := 9.0
+		var seg_h := 13.0
 		var sy := (h - seg_h) * 0.5
 		for i in range(max_level):
 			var sx := float(i) * (seg_w + gap)
@@ -118,11 +119,11 @@ class LevelPips extends Control:
 			else:
 				draw_rect(r, Color(0.11, 0.16, 0.25, 0.95), true)
 				draw_rect(r, Color(accent.r, accent.g, accent.b, 0.28), false, 1.0)
-		var font := ThemeDB.fallback_font
+		var font: Font = CicThemeType.bold_font()
 		if font != null:
 			var txt := "Lv %d/%d" % [level, max_level]
 			var tcol := accent if level > 0 else Color(0.68, 0.76, 0.86)
-			draw_string(font, Vector2(bar_w + 4.0, h * 0.5 + 4.0), txt, HORIZONTAL_ALIGNMENT_RIGHT, lbl_w, GameSettingsType.scaled_px(11), tcol)
+			draw_string(font, Vector2(bar_w + 4.0, h * 0.5 + 4.5), txt, HORIZONTAL_ALIGNMENT_RIGHT, lbl_w, GameSettingsType.scaled_px(12), tcol)
 
 
 class MilestoneBar extends Control:
@@ -141,7 +142,7 @@ class MilestoneBar extends Control:
 		rival_tag = p_rival_tag
 		rival_col = p_rival_col
 		fill_col = p_fill_col
-		custom_minimum_size = Vector2(150.0, 16.0)
+		custom_minimum_size = Vector2(160.0, 20.0)
 		size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		mouse_filter = Control.MOUSE_FILTER_PASS
@@ -157,7 +158,7 @@ class MilestoneBar extends Control:
 		var h := size.y
 		if w < 24.0:
 			return
-		var bar_h := 9.0
+		var bar_h := 12.0
 		var y0 := (h - bar_h) * 0.5
 		var track := Rect2(0.0, y0, w, bar_h)
 		draw_rect(track, Color(0.08, 0.12, 0.20, 0.96), true)
@@ -190,10 +191,10 @@ class MilestoneBar extends Control:
 			var rx := clampf(w * (rival_val / maxf(1.0, max_val)), 4.0, w - 4.0)
 			var cy := y0 + bar_h * 0.5
 			var diamond := PackedVector2Array([
-				Vector2(rx, cy - 5.5),
-				Vector2(rx + 4.5, cy),
-				Vector2(rx, cy + 5.5),
-				Vector2(rx - 4.5, cy),
+				Vector2(rx, cy - 6.5),
+				Vector2(rx + 5.5, cy),
+				Vector2(rx, cy + 6.5),
+				Vector2(rx - 5.5, cy),
 			])
 			draw_colored_polygon(diamond, rival_col)
 			draw_polyline(PackedVector2Array([diamond[0], diamond[1], diamond[2], diamond[3], diamond[0]]), Color(0.05, 0.08, 0.14, 0.95), 1.0)
@@ -206,7 +207,7 @@ class RelationsBar extends Control:
 	func _init(p_rel: int = 0, p_war: bool = false) -> void:
 		rel = clampi(p_rel, -100, 100)
 		is_war = p_war
-		custom_minimum_size = Vector2(140.0, 14.0)
+		custom_minimum_size = Vector2(150.0, 18.0)
 		size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		mouse_filter = Control.MOUSE_FILTER_PASS
@@ -216,7 +217,7 @@ class RelationsBar extends Control:
 		var h := size.y
 		if w < 24.0:
 			return
-		var bar_h := 8.0
+		var bar_h := 11.0
 		var y0 := (h - bar_h) * 0.5
 		var mid_x := w * 0.5
 		draw_rect(Rect2(0.0, y0, w, bar_h), Color(0.08, 0.12, 0.20, 0.95), true)
@@ -242,7 +243,7 @@ class CabinetBar extends Control:
 
 	func _init(p_segments: Array = []) -> void:
 		segments = p_segments
-		custom_minimum_size = Vector2(200.0, 14.0)
+		custom_minimum_size = Vector2(200.0, 18.0)
 		size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		mouse_filter = Control.MOUSE_FILTER_PASS
@@ -262,7 +263,7 @@ class CabinetBar extends Control:
 				total_w += maxf(0.01, float((s_raw as Dictionary).get("weight", 0.25)))
 		if total_w <= 0.001:
 			return
-		var bar_h := 10.0
+		var bar_h := 12.0
 		var y0 := (h - bar_h) * 0.5
 		var gap := 2.0
 		var usable_w := maxf(10.0, w - gap * float(maxi(0, segments.size() - 1)))
@@ -275,3 +276,41 @@ class CabinetBar extends Control:
 			draw_rect(Rect2(cur_x, y0, seg_w, bar_h), col, true)
 			draw_rect(Rect2(cur_x, y0, seg_w, 1.5), Color(1.0, 1.0, 1.0, 0.35), true)
 			cur_x += seg_w + gap
+
+
+static func make_card_style(border: Color, glow_alpha: float = 0.0, left_accent_w: int = 1, pad_x: float = 12.0, pad_y: float = 10.0) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.024, 0.048, 0.088, 0.96)
+	sb.border_color = border
+	sb.border_width_left = maxi(1, left_accent_w)
+	sb.border_width_top = 1
+	sb.border_width_right = 1
+	sb.border_width_bottom = 1
+	sb.set_corner_radius_all(4)
+	sb.content_margin_left = pad_x
+	sb.content_margin_right = pad_x
+	sb.content_margin_top = pad_y
+	sb.content_margin_bottom = pad_y
+	if glow_alpha > 0.01:
+		sb.shadow_color = Color(border.r, border.g, border.b, clampf(glow_alpha, 0.0, 0.55))
+		sb.shadow_size = 6
+		sb.shadow_offset = Vector2.ZERO
+	return sb
+
+
+static func make_header_strip(accent: Color, pad_x: float = 10.0, pad_y: float = 6.0) -> PanelContainer:
+	var strip := PanelContainer.new()
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(accent.r * 0.30, accent.g * 0.30, accent.b * 0.30, 0.38)
+	sb.border_color = Color(accent.r, accent.g, accent.b, 0.42)
+	sb.border_width_bottom = 1
+	sb.corner_radius_top_left = 3
+	sb.corner_radius_top_right = 3
+	sb.content_margin_left = pad_x
+	sb.content_margin_right = pad_x
+	sb.content_margin_top = pad_y
+	sb.content_margin_bottom = pad_y
+	strip.add_theme_stylebox_override("panel", sb)
+	strip.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	strip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return strip
