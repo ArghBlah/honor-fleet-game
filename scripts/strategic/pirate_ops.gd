@@ -411,7 +411,7 @@ static func compute_rescue_odds(state, rec: Dictionary) -> int:
 				at_den = true
 				break
 		if not at_den:
-			var nbs: Array = state.neighbors(den_sys)
+			var nbs: Array = state.neighbors_of(den_sys)
 			for nb_i in nbs:
 				var nb_id: String = str((nb_i as Dictionary).get("to", ""))
 				for flt_j in state.fleets_in_system(nb_id):
