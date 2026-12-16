@@ -884,7 +884,8 @@ func _refresh_candidates(bp: Dictionary) -> void:
 	for ch in cand_box.get_children():
 		ch.queue_free()
 	var cands: Array = bp["candidate_pool"]
-	var treas := float((state.empires[state.player_faction] as Dictionary)["treasury"])
+	var pf := state.player_faction
+	var treas := float((state.empires[pf] as Dictionary)["treasury"])
 	if cands.is_empty():
 		var e := Label.new()
 		e.text = "Academy desk cleared. Click Refresh or wait for next annual Naval Academy graduation."
