@@ -6,6 +6,7 @@ extends VBoxContainer
 
 const BridgeChatterType = preload("res://scripts/combat/bridge_chatter.gd")
 const CicThemeType = preload("res://scripts/ui/cic_theme.gd")
+const PortraitFrameType = preload("res://scripts/ui/portrait_frame.gd")
 
 signal ship_clicked(ship_id: String)
 signal compact_toggled(is_compact: bool)
@@ -21,6 +22,11 @@ var _alerts_btn: Button
 var _clear_btn: Button
 var _mode_btn: Button
 var _count_lbl: Label
+var _body_hb: HBoxContainer
+var _speaker_box: VBoxContainer
+var _speaker_pf: PortraitFrameType
+var _speaker_lbl: Label
+var _last_speaker_ship_id := ""
 var _feed: RichTextLabel
 var _cached_entries: Array = []
 
@@ -98,6 +104,36 @@ func _build_ui() -> void:
 	)
 	_bar.add_child(_mode_btn)
 
+	_body_hb = HBoxContainer.new()
+	_body_hb.add_theme_constant_override("separation", 6)
+	_body_hb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_body_hb.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	add_child(_body_hb)
+
+	_speaker_box = VBoxContainer.new()
+	_speaker_box.add_theme_constant_override("separation", 2)
+	_speaker_box.custom_minimum_size = Vector2(52.0, 0.0)
+	_speaker_box.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_speaker_box.visible = false
+	_body_hb.add_child(_speaker_box)
+
+	_speaker_pf = PortraitFrameType.new()
+	_speaker_pf.gui_input.connect(func(ev: InputEvent) -> void:
+		if ev is InputEventMouseButton:
+			var mb: InputEventMouseButton = ev
+			if mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT and _last_speaker_ship_id != "":
+				ship_clicked.emit(_last_speaker_ship_id)
+	)
+	_speaker_box.add_child(_speaker_pf)
+
+	_speaker_lbl = Label.new()
+	_speaker_lbl.text = ""
+	_speaker_lbl.custom_minimum_size = Vector2(52.0, 0.0)
+	_speaker_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_speaker_lbl.clip_text = true
+	_speaker_lbl.add_theme_font_size_override("font_size", 9)
+	_speaker_box.add_child(_speaker_lbl)
+
 	_feed = RichTextLabel.new()
 	_feed.bbcode_enabled = false
 	_feed.scroll_active = true
@@ -105,7 +141,7 @@ func _build_ui() -> void:
 	_feed.fit_content = false
 	_feed.selection_enabled = false
 	_feed.mouse_filter = Control.MOUSE_FILTER_STOP
-	_feed.custom_minimum_size = Vector2(280.0, 96.0 if compact_mode else 200.0)
+	_feed.custom_minimum_size = Vector2(240.0, 96.0 if compact_mode else 200.0)
 	_feed.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_feed.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_feed.add_theme_font_size_override("normal_font_size", 11)
@@ -113,7 +149,7 @@ func _build_ui() -> void:
 	_feed.meta_underlined = true
 	_feed.meta_clicked.connect(_on_meta_clicked)
 	_feed.gui_input.connect(_on_feed_gui_input)
-	add_child(_feed)
+	_body_hb.add_child(_feed)
 
 	_sync_filter_buttons()
 	_apply_mode_ui()
@@ -294,7 +330,34 @@ func append_entry(e: Dictionary) -> void:
 	elif _feed.get_parsed_text().begins_with("CIC tactical net open"):
 		_feed.clear()
 	_append_entry_to_feed(e, 1.0)
+	_update_speaker_portrait(e)
 	_update_count_label()
+
+
+func _update_speaker_portrait(e: Dictionary) -> void:
+	if _speaker_box == null or _speaker_pf == null:
+		return
+	var sp: Dictionary = e.get("speaker_portrait", {}) if typeof(e.get("speaker_portrait", {})) == TYPE_DICTIONARY else {}
+	if sp.is_empty():
+		return
+	_last_speaker_ship_id = str(e.get("ship_id", ""))
+	var pal: Dictionary = CicThemeType.palette_def()
+	var sev := str(e.get("severity", "order"))
+	var bcol: Color = _severity_color(sev, pal)
+	var pid := str(sp.get("portrait_id", ""))
+	var fac := str(sp.get("faction", "manticore"))
+	var dname := str(sp.get("name", "Bridge Officer"))
+	var scarred := bool(sp.get("scarred", false))
+	var spotlight := bool(sp.get("is_spotlight", false))
+	var is_wia := str(sp.get("casualty", "")) == "wia"
+	_speaker_pf.configure(pid, fac, dname, bcol, Vector2(44.0, 55.0), scarred, spotlight, is_wia, dname)
+	var doss: Dictionary = sp.get("dossier", {}) if typeof(sp.get("dossier", {})) == TYPE_DICTIONARY else {}
+	_speaker_pf.set_dossier(doss)
+	if _speaker_lbl != null:
+		var stn := str(e.get("station", "CO"))
+		_speaker_lbl.text = stn
+		_speaker_lbl.add_theme_color_override("font_color", bcol)
+	_speaker_box.visible = true
 
 
 func rebuild(entries: Array) -> void:
@@ -313,11 +376,22 @@ func rebuild(entries: Array) -> void:
 
 	if filtered.is_empty():
 		_render_empty_hint()
+		if _speaker_box != null:
+			_speaker_box.visible = false
+		_last_speaker_ship_id = ""
 		_update_count_label()
 		return
 
+	var latest_sp: Dictionary = {}
 	for e_item in filtered:
-		_append_entry_to_feed(e_item, 1.0)
+		var ed: Dictionary = e_item
+		_append_entry_to_feed(ed, 1.0)
+		if typeof(ed.get("speaker_portrait", {})) == TYPE_DICTIONARY and not (ed["speaker_portrait"] as Dictionary).is_empty():
+			latest_sp = ed
+	if not latest_sp.is_empty():
+		_update_speaker_portrait(latest_sp)
+	elif _speaker_box != null:
+		_speaker_box.visible = false
 	_update_count_label()
 
 

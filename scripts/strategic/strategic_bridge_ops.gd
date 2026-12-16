@@ -1,6 +1,8 @@
 extends RefCounted
 
 const SpotlightChronicleType = preload("res://scripts/strategic/spotlight_chronicle.gd")
+const PortraitLibraryType = preload("res://scripts/ui/portrait_library.gd")
+const PortraitFrameType = preload("res://scripts/ui/portrait_frame.gd")
 # Main menu, pause/settings overlays, and 4X strategic <-> tactical battle bridge (extracted from playtest.gd, Build 146).
 
 var g
@@ -527,14 +529,24 @@ func _apply_strategic_fleet_state(tac_ships: Array, strat_ships: Array, faction_
 		ts["cm_magazine"] = roundi(float(ts["cm_magazine_max"]) * c_pct)
 		ts["strategic_tech"] = tmods.duplicate()
 		ts["max_accel"] = float(ts.get("max_accel", 1.0)) * float(tmods.get("accel_mult", 1.0))
-		# Sync BuPers CO, station officers & ship's company grade onto the tactical ship
+		# Sync BuPers CO, station officers, portrait IDs & battle records onto the tactical ship
+		ts["faction"] = faction_id
 		var scap: Dictionary = ss.get("captain", {})
 		if not scap.is_empty():
+			var cname := str(scap.get("name", "Captain"))
+			var cpid := str(scap.get("portrait_id", ""))
+			if cpid == "":
+				cpid = PortraitLibraryType.assign_portrait_id(faction_id, "line", cname)
 			ts["captain"] = {
-				"name": str(scap.get("name", "Captain")),
+				"name": cname,
 				"personality": str(scap.get("personality", "steady")),
 				"character_id": str(scap.get("character_id", "")),
 				"casualty": str(scap.get("casualty", "")),
+				"portrait_id": cpid,
+				"scarred": bool(scap.get("scarred", false)),
+				"is_spotlight": bool(scap.get("is_spotlight", false)),
+				"battles": int(scap.get("battles", 0)),
+				"battle_record": Array(scap.get("battle_record", [])).duplicate(true),
 				"known": (faction_id == g.strategic_state.player_faction),
 			}
 		var soffs: Dictionary = ss.get("officers", {})
@@ -542,12 +554,21 @@ func _apply_strategic_fleet_state(tac_ships: Array, strat_ships: Array, faction_
 		for r in ["TAC", "EWO", "ATO", "HELM", "ENG"]:
 			if soffs.has(r) and typeof(soffs[r]) == TYPE_DICTIONARY:
 				var so: Dictionary = soffs[r]
+				var oname := str(so.get("name", r))
+				var opid := str(so.get("portrait_id", ""))
+				if opid == "":
+					opid = PortraitLibraryType.assign_portrait_id(faction_id, "line", oname)
 				toffs[r] = {
-					"name": str(so.get("name", r)),
+					"name": oname,
 					"grade": str(so.get("grade", "AVG")),
 					"xp": int(so.get("xp", 0)),
 					"traits": Array(so.get("traits", [])).duplicate(),
 					"casualty": str(so.get("casualty", "")),
+					"portrait_id": opid,
+					"scarred": bool(so.get("scarred", false)),
+					"is_spotlight": bool(so.get("is_spotlight", false)),
+					"battles": int(so.get("battles", 0)),
+					"battle_record": Array(so.get("battle_record", [])).duplicate(true),
 				}
 		var c_grade := str(ss.get("crew_grade", "AVG"))
 		if toffs.has("CREW") and typeof(toffs["CREW"]) == TYPE_DICTIONARY:
@@ -574,9 +595,26 @@ func _show_strategic_after_action_modal() -> void:
 		g.strategic_result_title.text = ("FLASHPOINT DEFEAT — %s" if is_fp else "STRATEGIC DEFEAT — %s") % title_loc
 		g.strategic_result_title.add_theme_color_override("font_color", Color(1.0, 0.42, 0.36))
 	var f_lines := PackedStringArray()
+	var officer_notes := PackedStringArray()
 	for s in g.friendlies:
+		var kills_s := int(s.get("kills", 0))
+		var kill_tag := " [color=#ffd657](%d kill%s)[/color]" % [kills_s, "" if kills_s == 1 else "s"] if kills_s > 0 else ""
 		var st_txt := "SURVIVED (%d%% hull)" % roundi(100.0 * float(s["hull"]) / maxf(1.0, float(s["hull_max"]))) if bool(s["alive"]) else ("WITHDRAWN (%d%% hull)" % roundi(100.0 * float(s["hull"]) / maxf(1.0, float(s["hull_max"]))) if bool(s.get("withdrawn", false)) else "[color=#ff6b5e]LOST[/color]")
-		f_lines.append("  • %s — %s" % [str(s["name"]), st_txt])
+		f_lines.append("  • %s — %s%s" % [str(s["name"]), st_txt, kill_tag])
+		var cap_d: Dictionary = s.get("captain", {})
+		if not cap_d.is_empty():
+			var c_cas := str(cap_d.get("casualty", ""))
+			if c_cas != "":
+				officer_notes.append("  • %s (CO, %s): [color=#ff8a75]%s on the bridge[/color]" % [str(cap_d.get("name", "CO")), str(s["name"]), "Wounded (WIA)" if c_cas == "wia" else c_cas.to_upper()])
+			elif kills_s > 0:
+				officer_notes.append("  • %s (CO, %s): [color=#ffd657]Cited for %d confirmed kill%s[/color]" % [str(cap_d.get("name", "CO")), str(s["name"]), kills_s, "" if kills_s == 1 else "s"])
+		var offs_d: Dictionary = s.get("officers", {})
+		for r in ["TAC", "EWO", "ATO", "HELM", "ENG"]:
+			if offs_d.has(r) and typeof(offs_d[r]) == TYPE_DICTIONARY:
+				var od: Dictionary = offs_d[r]
+				var ocas := str(od.get("casualty", ""))
+				if ocas != "":
+					officer_notes.append("  • %s (%s, %s): [color=#ff8a75]%s[/color]" % [str(od.get("name", r)), r, str(s["name"]), "KIA" if ocas == "kia" else "WIA"])
 	var h_surv := 0
 	var h_lines := PackedStringArray()
 	for e in g.hostiles:
@@ -587,7 +625,11 @@ func _show_strategic_after_action_modal() -> void:
 		var st_e := "[color=#80ff99]CAPTURED PRIZE! (Joins your fleet)[/color]" if is_prize else ("WITHDRAWN" if bool(e.get("withdrawn", false)) else ("SURVIVED" if bool(e["alive"]) else ("STRUCK COLORS" if bool(e.get("struck", false)) else "DESTROYED")))
 		h_lines.append("  • %s — %s" % [str(e["name"]), st_e])
 	var h_fate := "[color=#66ff99]ENEMY FLEET WIPED OUT (Removed from Star Map)[/color]" if h_surv == 0 else ("Enemy survivors retreating from system." if won else "Enemy holds the system.")
-	g.strategic_result_body.text = "\n".join(PackedStringArray([
+	if not g.active_hostile_admiral.is_empty():
+		var ha_name := "%s %s" % [str(g.active_hostile_admiral.get("rank", "Adm.")), str(g.active_hostile_admiral.get("name", "Commander"))]
+		officer_notes.append("  • Enemy Commander %s: %s" % [ha_name, "[color=#80ff99]Defeated / Flagship Lost[/color]" if h_surv == 0 else ("[color=#ffd657]Retreating[/color]" if won else "[color=#ff6b5e]Holds the field[/color]")])
+	_populate_debrief_portraits(won, all_withdrew, h_surv)
+	var sections := PackedStringArray([
 		"[color=#66e0ff][b]YOUR TASK FORCE[/b][/color]",
 		"\n".join(f_lines),
 		"",
@@ -595,8 +637,137 @@ func _show_strategic_after_action_modal() -> void:
 		"\n".join(h_lines),
 		"",
 		h_fate,
-	]))
+	])
+	if not officer_notes.is_empty():
+		sections.append("")
+		sections.append("[color=#ffd657][b]COMMAND & OFFICER HONORS / CASUALTIES[/b][/color]")
+		sections.append("\n".join(officer_notes))
+	g.strategic_result_body.text = "\n".join(sections)
 	g.strategic_result_panel.visible = true
+
+
+func _add_debrief_portrait_card(strip: HBoxContainer, pid: String, fac: String, title_name: String, badge_txt: String, badge_col: Color, border_col: Color, scarred: bool, spotlight: bool, is_wia: bool, dossier: Dictionary) -> void:
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 2)
+	box.custom_minimum_size = Vector2(96.0, 0.0)
+	box.alignment = BoxContainer.ALIGNMENT_CENTER
+	strip.add_child(box)
+	var pf := PortraitFrameType.new()
+	pf.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	pf.configure(pid, fac, title_name, border_col, Vector2(52.0, 65.0), scarred, spotlight, is_wia, title_name)
+	pf.set_dossier(dossier)
+	box.add_child(pf)
+	var n_lbl := Label.new()
+	n_lbl.text = title_name
+	n_lbl.custom_minimum_size = Vector2(94.0, 0.0)
+	n_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	n_lbl.clip_text = true
+	n_lbl.add_theme_font_size_override("font_size", 10)
+	n_lbl.add_theme_color_override("font_color", Color(0.92, 0.96, 1.0))
+	box.add_child(n_lbl)
+	var b_lbl := Label.new()
+	b_lbl.text = badge_txt
+	b_lbl.custom_minimum_size = Vector2(94.0, 0.0)
+	b_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	b_lbl.clip_text = true
+	b_lbl.add_theme_font_size_override("font_size", 9)
+	b_lbl.add_theme_color_override("font_color", badge_col)
+	box.add_child(b_lbl)
+
+
+func _populate_debrief_portraits(won: bool, all_withdrew: bool, h_surv: int) -> void:
+	if g.strategic_result_portraits == null:
+		return
+	for ch in g.strategic_result_portraits.get_children():
+		ch.queue_free()
+	var cards_added := 0
+	var p_fac := str(g.strategic_state.player_faction) if g.strategic_state != null else "manticore"
+	# 1. Friendly Task Force Commander (Admiral)
+	if not g.active_friendly_admiral.is_empty():
+		var fa: Dictionary = g.active_friendly_admiral
+		var fa_name := str(fa.get("name", "Admiral"))
+		var fa_rank := str(fa.get("rank", "Adm."))
+		var fa_pid := str(fa.get("portrait_id", ""))
+		if fa_pid == "":
+			fa_pid = PortraitLibraryType.assign_portrait_id(p_fac, "flag", fa_name)
+		var fa_badge := "★ VICTORY" if won else ("WITHDRAWN" if all_withdrew else "DEFEAT")
+		var fa_bcol := Color(0.45, 1.0, 0.68) if won else (Color(1.0, 0.85, 0.42) if all_withdrew else Color(1.0, 0.45, 0.38))
+		var fa_doss := {
+			"title": "%s %s" % [fa_rank, fa_name],
+			"subtitle": "Task Force Commander",
+			"portrait_caption": fa_badge,
+			"stats": ["Doctrine / Trait: %s" % str(fa.get("trait_name", fa.get("trait", "Steady")))],
+			"show_battle_record": true,
+			"battles_total": int(fa.get("battles", (fa.get("battle_record", []) as Array).size())) + 1,
+			"battle_record": Array(fa.get("battle_record", [])),
+		}
+		_add_debrief_portrait_card(g.strategic_result_portraits, fa_pid, p_fac, fa_name, fa_badge, fa_bcol, Color(1.0, 0.86, 0.36), bool(fa.get("scarred", false)), true, false, fa_doss)
+		cards_added += 1
+	# 2. Standout friendly ship Captains (prioritize kills, WIA/KIA, flagship)
+	var cap_cands: Array = []
+	for idx in range(g.friendlies.size()):
+		var s: Dictionary = g.friendlies[idx]
+		var cap: Dictionary = s.get("captain", {})
+		if cap.is_empty():
+			continue
+		var kills_n := int(s.get("kills", 0))
+		var cas := str(cap.get("casualty", ""))
+		var ship_lost := (not bool(s.get("alive", false))) and (not bool(s.get("withdrawn", false)))
+		var score := kills_n * 30 + (25 if cas != "" else 0) + (20 if ship_lost else 0) + (15 if idx == 0 else 0)
+		cap_cands.append({"ship": s, "cap": cap, "score": score, "kills": kills_n, "cas": cas, "lost": ship_lost, "flagship": idx == 0})
+	cap_cands.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return int(a["score"]) > int(b["score"]))
+	var max_caps := 4 if g.active_hostile_admiral.is_empty() else 3
+	for ci in range(mini(max_caps, cap_cands.size())):
+		if cards_added >= 5:
+			break
+		var item: Dictionary = cap_cands[ci]
+		var s: Dictionary = item["ship"]
+		var cap: Dictionary = item["cap"]
+		var cname := str(cap.get("name", "Captain"))
+		var cfac := str(s.get("faction", p_fac))
+		var cpid := str(cap.get("portrait_id", ""))
+		if cpid == "":
+			cpid = PortraitLibraryType.assign_portrait_id(cfac, "line", cname)
+		var kills_n := int(item["kills"])
+		var cas := str(item["cas"])
+		var lost := bool(item["lost"])
+		var b_txt := "KIA · LOST" if lost else ("WIA · SCARRED" if cas == "wia" else ("★ %d KILL%s" % [kills_n, "" if kills_n == 1 else "S"] if kills_n > 0 else ("FLAGSHIP CO" if bool(item["flagship"]) else str(s.get("name", "")))))
+		var b_col := Color(1.0, 0.42, 0.36) if (lost or cas != "") else (Color(1.0, 0.86, 0.36) if kills_n > 0 else Color(0.56, 0.88, 1.0))
+		var c_doss := {
+			"title": "Capt. %s" % cname,
+			"subtitle": "CO · %s" % str(s.get("name", "Warship")),
+			"portrait_caption": b_txt,
+			"stats": ["Personality: %s" % g.OfficerPersonalityType.display_name(str(cap.get("personality", "steady")))],
+			"show_battle_record": true,
+			"battles_total": int(cap.get("battles", (cap.get("battle_record", []) as Array).size())) + 1,
+			"battle_record": Array(cap.get("battle_record", [])),
+		}
+		_add_debrief_portrait_card(g.strategic_result_portraits, cpid, cfac, cname, b_txt, b_col, b_col, bool(cap.get("scarred", false)) or cas == "wia", bool(cap.get("is_spotlight", false)) or kills_n > 0, cas == "wia" or lost, c_doss)
+		cards_added += 1
+	# 3. Enemy Commander / Pirate Nemesis
+	if not g.active_hostile_admiral.is_empty():
+		var ha: Dictionary = g.active_hostile_admiral
+		var h_fac := str(g.active_strategic_encounter.get("hostile_faction", "haven"))
+		var ha_name := str(ha.get("name", "Enemy Commander"))
+		var ha_rank := str(ha.get("rank", "Adm."))
+		var ha_pid := str(ha.get("portrait_id", ""))
+		if ha_pid == "":
+			var h_role := "nemesis" if h_fac == "pirates" else "flag"
+			ha_pid = PortraitLibraryType.assign_portrait_id(h_fac, h_role, ha_name)
+		var h_badge := "DEFEATED" if h_surv == 0 else ("RETREATED" if won else "ENEMY CMD")
+		var h_bcol := Color(0.50, 1.0, 0.72) if h_surv == 0 else Color(1.0, 0.45, 0.38)
+		var ha_doss := {
+			"title": "%s %s" % [ha_rank, ha_name],
+			"subtitle": "Opposing Commander (%s)" % h_fac.capitalize(),
+			"portrait_caption": h_badge,
+			"stats": ["Doctrine: %s" % str(ha.get("trait_name", ha.get("trait", "Command")))],
+			"show_battle_record": true,
+			"battles_total": int(ha.get("battles", (ha.get("battle_record", []) as Array).size())) + 1,
+			"battle_record": Array(ha.get("battle_record", [])),
+		}
+		_add_debrief_portrait_card(g.strategic_result_portraits, ha_pid, h_fac, ha_name, h_badge, h_bcol, Color(1.0, 0.42, 0.36), bool(ha.get("scarred", false)) or h_surv == 0, true, h_surv == 0, ha_doss)
+		cards_added += 1
+	g.strategic_result_portraits.visible = cards_added > 0
 	g.move_child(g.strategic_result_panel, g.get_child_count() - 1)
 
 

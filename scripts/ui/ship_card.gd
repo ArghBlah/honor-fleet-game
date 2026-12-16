@@ -7,6 +7,7 @@ extends Control
 const ShipMeterType = preload("res://scripts/ui/meter.gd")
 const TubeGridType = preload("res://scripts/ui/tube_grid.gd")
 const CicThemeType = preload("res://scripts/ui/cic_theme.gd")
+const PortraitFrameType = preload("res://scripts/ui/portrait_frame.gd")
 
 const TAB_ORDER: Array[String] = ["status", "weapons", "crew"]
 const TAB_LABELS := {"status": "STATUS", "weapons": "WEAPONS", "crew": "CREW"}
@@ -33,6 +34,8 @@ var magazine_meter: Control
 var cm_meter: Control
 var tube_grid: Control
 var pd_grid: Control
+var co_portrait: PortraitFrameType
+var adm_portrait: PortraitFrameType
 var _pd_extra_h: float = 0.0
 var _pod_extra_h: float = 0.0
 var _tooltips: Array = []          # Build 97: [{"rect": Rect2, "text": String}] hit regions for hover tooltips
@@ -97,6 +100,14 @@ func _ready() -> void:
 	pd_grid.max_cell_height = 36.0
 	pd_grid.clip_contents = true
 	add_child(pd_grid)
+	co_portrait = PortraitFrameType.new()
+	co_portrait.position = Vector2(14.0, CONTENT_Y + 26.0)
+	co_portrait.visible = false
+	add_child(co_portrait)
+	adm_portrait = PortraitFrameType.new()
+	adm_portrait.position = Vector2(64.0, CONTENT_Y + 34.0)
+	adm_portrait.visible = false
+	add_child(adm_portrait)
 	set_data(data)
 
 
@@ -139,8 +150,47 @@ func _sync_tab_layout() -> void:
 		var crew_known := bool(crew_dict.get("known", true))
 		var co_d: Dictionary = crew_dict.get("co", {})
 		var co_known := not co_d.is_empty() and bool(co_d.get("known", false))
-		var base_crew_h := 142.0 if crew_known else (62.0 if co_known else 44.0)
+		var has_port := co_known and str(co_d.get("portrait_id", "")) != ""
+		var base_crew_h := (186.0 if has_port else 142.0) if crew_known else (96.0 if has_port else (62.0 if co_known else 44.0))
 		want_h = CONTENT_Y + base_crew_h + (BOARDING_H if has_b else 0.0) + 14.0
+	var is_crew := active_tab == "crew"
+	var crew_d: Dictionary = data.get("crew", {})
+	var co_info: Dictionary = crew_d.get("co", {}) if typeof(crew_d.get("co", {})) == TYPE_DICTIONARY else {}
+	var show_co_p := is_crew and not co_info.is_empty() and bool(co_info.get("known", false)) and str(co_info.get("portrait_id", "")) != ""
+	if co_portrait != null:
+		co_portrait.visible = show_co_p
+		if show_co_p:
+			var bcol: Color = Color(1.0, 0.84, 0.35) if bool(co_info.get("rare", false)) else (CicThemeType.token("hostile") if str(data.get("side", "friendly")) == "hostile" else CicThemeType.token("accent_primary"))
+			co_portrait.configure(
+				str(co_info.get("portrait_id", "")),
+				str(co_info.get("faction", "manticore")),
+				str(co_info.get("label", "CO")),
+				bcol,
+				Vector2(44.0, 55.0),
+				bool(co_info.get("scarred", false)),
+				bool(co_info.get("is_spotlight", false)) or bool(co_info.get("rare", false)),
+				str(co_info.get("casualty", "")) == "wia",
+				str(co_info.get("label", "CO"))
+			)
+			co_portrait.set_dossier(co_info.get("dossier", {}) if typeof(co_info.get("dossier", {})) == TYPE_DICTIONARY else {})
+	var adm_info: Dictionary = co_info.get("admiral", {}) if typeof(co_info.get("admiral", {})) == TYPE_DICTIONARY else {}
+	var show_adm_p := show_co_p and not adm_info.is_empty() and str(adm_info.get("portrait_id", "")) != ""
+	if adm_portrait != null:
+		adm_portrait.visible = show_adm_p
+		if show_adm_p:
+			var acol := Color(1.0, 0.86, 0.36) if str(data.get("side", "friendly")) != "hostile" else Color(1.0, 0.45, 0.38)
+			adm_portrait.configure(
+				str(adm_info.get("portrait_id", "")),
+				str(adm_info.get("faction", "manticore")),
+				str(adm_info.get("name", "Admiral")),
+				acol,
+				Vector2(36.0, 45.0),
+				bool(adm_info.get("scarred", false)),
+				bool(adm_info.get("is_spotlight", false)),
+				str(adm_info.get("casualty", "")) == "wia",
+				str(adm_info.get("name", "Admiral"))
+			)
+			adm_portrait.set_dossier(adm_info.get("dossier", {}) if typeof(adm_info.get("dossier", {})) == TYPE_DICTIONARY else {})
 	custom_minimum_size = Vector2(340.0, want_h)
 
 
@@ -499,11 +549,13 @@ func _crew(font: Font, crew: Dictionary, top: float, c_edge: Color, c_label: Col
 		var co_unknown: Dictionary = crew.get("co", {})
 		if not co_unknown.is_empty() and bool(co_unknown.get("known", false)):
 			_right(font, size.x - 12.0, top + 18.0, "CO known · stations unknown", 210.0, CHIP_SIZE, c_elite)
-			var co_u_line := "CO: %s · %s" % [str(co_unknown.get("label", "")), str(co_unknown.get("personality", ""))]
-			draw_string(font, Vector2(14.0, top + 36.0), co_u_line, HORIZONTAL_ALIGNMENT_LEFT, size.x - 28.0, CHIP_SIZE, c_elite)
+			var u_x := 108.0 if (adm_portrait != null and adm_portrait.visible) else (64.0 if (co_portrait != null and co_portrait.visible) else 14.0)
+			var co_u_line := "CO: %s" % str(co_unknown.get("label", ""))
+			draw_string(font, Vector2(u_x, top + 40.0), co_u_line, HORIZONTAL_ALIGNMENT_LEFT, size.x - u_x - 12.0, CHIP_SIZE, c_elite)
+			draw_string(font, Vector2(u_x, top + 56.0), str(co_unknown.get("personality", "")), HORIZONTAL_ALIGNMENT_LEFT, size.x - u_x - 12.0, CHIP_SIZE, c_label)
 			var co_u_tip := str(co_unknown.get("tooltip", ""))
 			if co_u_tip != "":
-				_tooltips.append({"rect": Rect2(12.0, top + 22.0, size.x - 24.0, 20.0), "text": co_u_tip})
+				_tooltips.append({"rect": Rect2(u_x, top + 24.0, size.x - u_x - 12.0, 38.0), "text": co_u_tip})
 		else:
 			_right(font, size.x - 12.0, top + 18.0, "unknown", 160.0, SMALL_SIZE, c_dim)
 		return
@@ -521,26 +573,34 @@ func _crew(font: Font, crew: Dictionary, top: float, c_edge: Color, c_label: Col
 	var bar := Rect2(60.0, top + 10.0, 90.0, 7.0)
 	draw_rect(bar, BAR_TRACK)
 	draw_rect(Rect2(bar.position, Vector2(bar.size.x * stamina / 100.0, bar.size.y)), bar_color)
-	# Character / Commanding Officer row (gold accent; hover for personality + rare perks/drawbacks).
+	# Character / Commanding Officer row (gold accent; hover portrait for full 160x200 Dossier Card).
 	var co: Dictionary = crew.get("co", {})
-	var co_y := top + 36.0
+	var has_port := (co_portrait != null and co_portrait.visible)
+	var has_adm_p := (adm_portrait != null and adm_portrait.visible)
+	var text_x := 108.0 if has_adm_p else (64.0 if has_port else 14.0)
+	var co_y := top + (40.0 if has_port else 36.0)
 	if not co.is_empty():
 		var is_rare := bool(co.get("rare", false))
 		var co_cas := str(co.get("casualty", ""))
 		var prefix := "* " if is_rare else ""
 		var co_col := c_hostile if co_cas != "" else (c_elite if is_rare else c_title)
-		var co_text := "%sCO: %s · %s" % [prefix, str(co.get("label", "")), str(co.get("personality", ""))]
+		var co_text := "%s%s" % [prefix, str(co.get("label", ""))] if has_port else "%sCO: %s · %s" % [prefix, str(co.get("label", "")), str(co.get("personality", ""))]
 		if co_cas != "":
 			co_text += " (%s)" % co_cas.to_upper()
-		draw_string(font, Vector2(14.0, co_y), co_text, HORIZONTAL_ALIGNMENT_LEFT, size.x - 28.0, CHIP_SIZE, co_col)
+		draw_string(font, Vector2(text_x, co_y), co_text, HORIZONTAL_ALIGNMENT_LEFT, size.x - text_x - 12.0, CHIP_SIZE, co_col)
+		if has_port:
+			draw_string(font, Vector2(text_x, co_y + 15.0), "%s · hover portrait for dossier" % str(co.get("personality", "")), HORIZONTAL_ALIGNMENT_LEFT, size.x - text_x - 12.0, 10, c_label)
+			var adm_d: Dictionary = co.get("admiral", {}) if typeof(co.get("admiral", {})) == TYPE_DICTIONARY else {}
+			if not adm_d.is_empty():
+				draw_string(font, Vector2(text_x, co_y + 29.0), "Flag: %s" % str(adm_d.get("name", "")), HORIZONTAL_ALIGNMENT_LEFT, size.x - text_x - 12.0, 10, c_elite)
 		var co_tip := str(co.get("tooltip", ""))
 		if co_tip != "":
-			_tooltips.append({"rect": Rect2(12.0, top + 22.0, size.x - 24.0, 20.0), "text": co_tip})
+			_tooltips.append({"rect": Rect2(text_x, top + 24.0, size.x - text_x - 12.0, 48.0 if has_port else 20.0), "text": co_tip})
 	# Officer station pips (with Officer trait dot badge + casualty marker + hover tooltip).
 	var officers: Array = crew.get("officers", [])
 	var pip_x := 14.0
 	var pip_step := (size.x - 28.0) / maxf(1.0, float(officers.size()))
-	var pip_top := top + 46.0
+	var pip_top := top + (90.0 if has_port else 46.0)
 	for officer in officers:
 		var grade := str(officer.get("grade", "AVG"))
 		var color: Color = GRADE_COLORS.get(grade, GRADE_COLORS["AVG"])
@@ -573,10 +633,11 @@ func _crew(font: Font, crew: Dictionary, top: float, c_edge: Color, c_label: Col
 		var tag_prefix := "H· " if scope == "ship" else "C· "
 		var chip_kind := ("info" if good else "warn") if scope == "ship" else ("good" if good else "warn")
 		trait_chips.append({"text": tag_prefix + str(t.get("name", "")), "kind": chip_kind, "tooltip": str(t.get("tooltip", ""))})
+	var traits_y := pip_top + 36.0
 	if trait_chips.is_empty():
-		draw_string(font, Vector2(14.0, top + 96.0), "no crew or hull traits yet  (hover stations for details)", HORIZONTAL_ALIGNMENT_LEFT, -1.0, CHIP_SIZE, c_dim)
+		draw_string(font, Vector2(14.0, traits_y + 14.0), "no crew or hull traits yet  (hover stations for details)", HORIZONTAL_ALIGNMENT_LEFT, -1.0, CHIP_SIZE, c_dim)
 	else:
-		_chips(font, trait_chips, Vector2(14.0, top + 82.0), size.x - 26.0)
+		_chips(font, trait_chips, Vector2(14.0, traits_y), size.x - 26.0)
 
 
 # Draws text ending at right_edge. Right alignment needs an explicit width; with -1 it just starts at the anchor.

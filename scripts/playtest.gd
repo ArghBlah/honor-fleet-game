@@ -50,6 +50,7 @@ const TacticalHeaderBarType = preload("res://scripts/ui/tactical_header_bar.gd")
 const StrategicIconsType = preload("res://scripts/strategic/ui/strategic_icons.gd") # Build 123
 const BridgeChatterType = preload("res://scripts/combat/bridge_chatter.gd")         # Build 124
 const CommsLogPanelType = preload("res://scripts/ui/comms_log_panel.gd")            # Build 124
+const PortraitLibraryType = preload("res://scripts/ui/portrait_library.gd")         # Build 161
 const MapOverlayConfigType = preload("res://scripts/ui/map_overlay_config.gd")      # Build 125
 const CommandChainType = preload("res://scripts/combat/command_chain.gd")
 const ShipMassType = preload("res://scripts/combat/ship_mass.gd")
@@ -139,6 +140,7 @@ var active_hostile_admiral: Dictionary = {}
 var strategic_return_btn: Button
 var strategic_result_panel: PanelContainer
 var strategic_result_title: Label
+var strategic_result_portraits: HBoxContainer
 var strategic_result_body: RichTextLabel
 var selected_scenario: Dictionary = {}
 var deploy_scenario_option: OptionButton
@@ -205,7 +207,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "160"
+const BUILD_LABEL := "161"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -2214,10 +2216,10 @@ func _build_ui() -> void:
 	strategic_result_panel.anchor_right = 0.5
 	strategic_result_panel.anchor_top = 0.5
 	strategic_result_panel.anchor_bottom = 0.5
-	strategic_result_panel.offset_left = -280.0
-	strategic_result_panel.offset_right = 280.0
-	strategic_result_panel.offset_top = -195.0
-	strategic_result_panel.offset_bottom = 195.0
+	strategic_result_panel.offset_left = -350.0
+	strategic_result_panel.offset_right = 350.0
+	strategic_result_panel.offset_top = -255.0
+	strategic_result_panel.offset_bottom = 255.0
 	var r_sb := StyleBoxFlat.new()
 	r_sb.bg_color = Color(0.03, 0.05, 0.10, 0.97)
 	r_sb.border_color = Color(0.42, 0.90, 1.0, 0.92)
@@ -2231,13 +2233,18 @@ func _build_ui() -> void:
 	strategic_result_panel.visible = false
 	add_child(strategic_result_panel)
 	var sr_v := VBoxContainer.new()
-	sr_v.add_theme_constant_override("separation", 10)
+	sr_v.add_theme_constant_override("separation", 8)
 	strategic_result_panel.add_child(sr_v)
 	strategic_result_title = Label.new()
 	strategic_result_title.text = "STRATEGIC BATTLE COMPLETE"
 	strategic_result_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	strategic_result_title.add_theme_font_size_override("font_size", 18)
 	sr_v.add_child(strategic_result_title)
+	strategic_result_portraits = HBoxContainer.new()
+	strategic_result_portraits.alignment = BoxContainer.ALIGNMENT_CENTER
+	strategic_result_portraits.add_theme_constant_override("separation", 10)
+	strategic_result_portraits.visible = false
+	sr_v.add_child(strategic_result_portraits)
 	strategic_result_body = RichTextLabel.new()
 	strategic_result_body.bbcode_enabled = true
 	strategic_result_body.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -12700,12 +12707,63 @@ func _co_card_data(sh: Dictionary) -> Dictionary:
 		tip_lines.append("Status: Wounded on the bridge (character perk offline this battle).")
 	elif cas == "acting":
 		tip_lines.append("Status: Acting CO (assumed command after CO fell on the bridge).")
+	var sh_fac := _tactical_ship_faction(sh)
+	var cname := str(cap.get("name", "Captain"))
+	var pid := str(cap.get("portrait_id", ""))
+	if pid == "":
+		pid = PortraitLibraryType.assign_portrait_id(sh_fac, "line", cname)
+	var doss_stats: Array = ["Personality: %s — %s" % [pname, blurb]]
+	if is_rare:
+		doss_stats.append("Perk: %s" % str(rchar.get("perk", "")))
+		doss_stats.append("Drawback: %s" % str(rchar.get("drawback", "")))
+	if cas != "":
+		doss_stats.append({"text": "Bridge Status: %s" % ("Wounded (WIA)" if cas == "wia" else "Acting CO"), "color": Color(1.0, 0.45, 0.38)})
+	var doss := {
+		"title": "%s %s" % [rank_str, cname],
+		"subtitle": "CO · %s" % _shown_name(sh),
+		"portrait_caption": "WIA" if cas == "wia" else (str(rchar.get("rarity", "Rare")) if is_rare else pname),
+		"stats": doss_stats,
+		"show_battle_record": true,
+		"battles_total": int(cap.get("battles", (cap.get("battle_record", []) as Array).size())),
+		"battle_record": Array(cap.get("battle_record", [])),
+	}
+	var adm_out := {}
+	var adm_src: Dictionary = active_hostile_admiral if hostile_sh else active_friendly_admiral
+	if not adm_src.is_empty():
+		var aname := str(adm_src.get("name", "Admiral"))
+		var arank := str(adm_src.get("rank", "Adm."))
+		var apid := str(adm_src.get("portrait_id", ""))
+		if apid == "":
+			apid = PortraitLibraryType.assign_portrait_id(sh_fac, "nemesis" if sh_fac == "pirates" else "flag", aname)
+		adm_out = {
+			"name": "%s %s" % [arank, aname],
+			"portrait_id": apid,
+			"faction": sh_fac,
+			"scarred": bool(adm_src.get("scarred", false)),
+			"is_spotlight": true,
+			"casualty": str(adm_src.get("casualty", "")),
+			"dossier": {
+				"title": "%s %s" % [arank, aname],
+				"subtitle": "Task Force Commander",
+				"portrait_caption": str(adm_src.get("trait_name", adm_src.get("trait", "Flag Officer"))),
+				"stats": ["Command Doctrine: %s" % str(adm_src.get("trait_name", adm_src.get("trait", "Steady")))],
+				"show_battle_record": true,
+				"battles_total": int(adm_src.get("battles", (adm_src.get("battle_record", []) as Array).size())),
+				"battle_record": Array(adm_src.get("battle_record", [])),
+			},
+		}
 	return {
 		"known": true,
-		"label": "%s %s" % [rank_str, str(cap.get("name", ""))],
+		"label": "%s %s" % [rank_str, cname],
 		"personality": pname,
 		"rare": is_rare,
 		"casualty": cas,
+		"portrait_id": pid,
+		"faction": sh_fac,
+		"scarred": bool(cap.get("scarred", false)),
+		"is_spotlight": bool(cap.get("is_spotlight", false)) or is_rare,
+		"dossier": doss,
+		"admiral": adm_out,
 		"tooltip": "\n".join(tip_lines),
 	}
 
@@ -13821,12 +13879,81 @@ func _update_replay_event_detail() -> void:
 
 
 # Build 124: Central Bridge Chatter helper (updates HUD Comms Log, floating map callouts, and voice-ready audio).
+func _tactical_ship_faction(sh: Dictionary) -> String:
+	var f := str(sh.get("faction", "")).to_lower()
+	if f != "":
+		return f
+	var navy := str((sh.get("data", {}) as Dictionary).get("navy", "")).to_upper()
+	if navy.contains("RMN") or navy.contains("MANTICORE"):
+		return "manticore"
+	if navy.contains("PN") or navy.contains("RHN") or navy.contains("HAVEN"):
+		return "haven"
+	if navy.contains("IAN") or navy.contains("ANDERMANI"):
+		return "andermani"
+	if navy.contains("SILESIA"):
+		return "silesia"
+	if navy.contains("PIRATE"):
+		return "pirates"
+	return "manticore" if not _is_hostile(sh) else "haven"
+
+
+func _build_speaker_portrait(ship: Dictionary, station: String) -> Dictionary:
+	var fac := _tactical_ship_faction(ship)
+	var stn := station.to_upper()
+	var offs: Dictionary = ship.get("officers", {})
+	if stn in ["TAC", "EWO", "ATO", "HELM", "ENG"] and offs.has(stn) and typeof(offs[stn]) == TYPE_DICTIONARY:
+		var od: Dictionary = offs[stn]
+		var oname := str(od.get("name", stn))
+		var opid := str(od.get("portrait_id", ""))
+		if opid == "":
+			opid = PortraitLibraryType.assign_portrait_id(fac, "line", oname)
+		return {
+			"portrait_id": opid,
+			"faction": fac,
+			"name": oname,
+			"scarred": bool(od.get("scarred", false)),
+			"is_spotlight": bool(od.get("is_spotlight", false)),
+			"casualty": str(od.get("casualty", "")),
+			"dossier": {
+				"title": oname,
+				"subtitle": "%s (%s) · %s" % [OfficerTraitsType.role_title(stn), stn, _shown_name(ship)],
+				"portrait_caption": "Grade: %s" % str(od.get("grade", "AVG")),
+				"traits": Array(od.get("traits", [])),
+				"show_battle_record": true,
+				"battles_total": int(od.get("battles", (od.get("battle_record", []) as Array).size())),
+				"battle_record": Array(od.get("battle_record", [])),
+			},
+		}
+	var cap: Dictionary = ship.get("captain", {})
+	var cname := str(cap.get("name", "Commanding Officer"))
+	var cpid := str(cap.get("portrait_id", ""))
+	if cpid == "":
+		cpid = PortraitLibraryType.assign_portrait_id(fac, "line", cname)
+	return {
+		"portrait_id": cpid,
+		"faction": fac,
+		"name": cname,
+		"scarred": bool(cap.get("scarred", false)),
+		"is_spotlight": bool(cap.get("is_spotlight", false)),
+		"casualty": str(cap.get("casualty", "")),
+		"dossier": {
+			"title": "Capt. %s" % cname,
+			"subtitle": "CO · %s" % _shown_name(ship),
+			"portrait_caption": OfficerPersonalityType.display_name(str(cap.get("personality", "steady"))),
+			"show_battle_record": true,
+			"battles_total": int(cap.get("battles", (cap.get("battle_record", []) as Array).size())),
+			"battle_record": Array(cap.get("battle_record", [])),
+		},
+	}
+
+
 func _chatter_emit(event_id: String, ship: Dictionary, ctx: Dictionary = {}) -> void:
 	if bridge_chatter == null or ship.is_empty() or _is_hostile(ship):
 		return
 	var entry := bridge_chatter.emit_event(event_id, ship, game_time, ctx)
 	if entry.is_empty():
 		return
+	entry["speaker_portrait"] = _build_speaker_portrait(ship, str(entry.get("station", "CO")))
 	if comms_panel != null:
 		comms_panel.append_entry(entry)
 	if tactical_audio != null:
