@@ -1540,6 +1540,10 @@ func auto_resolve_pending() -> Dictionary:
 	var h_lost: Array = []
 	var p_surv := 0
 	var h_surv := 0
+	var enc_sys_name := str(enc.get("system_name", "Deep Space"))
+	var enc_hf_fac := str(enc.get("hostile_faction", ""))
+	var opp_short_p := str((FACTION_DEFS.get(enc_hf_fac, {}) as Dictionary).get("short", enc_hf_fac.capitalize())) if enc_hf_fac != "" else "Hostiles"
+	var opp_short_h := str((FACTION_DEFS.get(player_faction, {}) as Dictionary).get("short", player_faction.capitalize()))
 	for pf_item in p_flts:
 		var pf: Dictionary = pf_item
 		FleetSyncType.cancel_fleet_sync(pf)
@@ -1550,8 +1554,9 @@ func auto_resolve_pending() -> Dictionary:
 			fleets.erase(str(pf["id"]))
 		else:
 			p_surv += (pf["ships"] as Array).size()
+			BuPersType.record_fleet_admiral_battle(self, pf, won, enc_sys_name, opp_short_p)
 			for surv_p in (pf["ships"] as Array):
-				BuPersType.award_post_battle_officer_growth(self, surv_p as Dictionary, won, true)
+				BuPersType.award_post_battle_officer_growth(self, surv_p as Dictionary, won, true, enc_sys_name, opp_short_p)
 	for hf_item in h_flts:
 		var hf: Dictionary = hf_item
 		var h_res := _damage_fleet_auto(hf, h_sev, true)
@@ -1561,8 +1566,9 @@ func auto_resolve_pending() -> Dictionary:
 			fleets.erase(str(hf["id"]))
 		else:
 			h_surv += (hf["ships"] as Array).size()
+			BuPersType.record_fleet_admiral_battle(self, hf, not won, enc_sys_name, opp_short_h)
 			for surv_h in (hf["ships"] as Array):
-				BuPersType.award_post_battle_officer_growth(self, surv_h as Dictionary, not won, false)
+				BuPersType.award_post_battle_officer_growth(self, surv_h as Dictionary, not won, false, enc_sys_name, opp_short_h)
 	BuShipsType.cleanup_orphaned_jobs(self)
 	if not p_flts.is_empty() and p_surv == 0:
 		won = false
@@ -1659,11 +1665,16 @@ func apply_tactical_result(enc: Dictionary, result: Dictionary) -> String:
 			_handle_fleet_wiped_admiral(pf)
 			fleets.erase(pf_id)
 	var won := str(result.get("outcome", "lost")) == "won"
+	var tac_sys_name := str(enc_d.get("system_name", "Deep Space"))
+	var tac_hf_fac := str(enc_d.get("hostile_faction", ""))
+	var tac_opp_p := str((FACTION_DEFS.get(tac_hf_fac, {}) as Dictionary).get("short", tac_hf_fac.capitalize())) if tac_hf_fac != "" else "Hostiles"
+	var tac_opp_h := str((FACTION_DEFS.get(player_faction, {}) as Dictionary).get("short", player_faction.capitalize()))
 	for pf_id_xp in pf_ids:
 		if fleets.has(pf_id_xp):
 			var pf_xp: Dictionary = fleets[pf_id_xp]
+			BuPersType.record_fleet_admiral_battle(self, pf_xp, won, tac_sys_name, tac_opp_p)
 			for sh_xp in (pf_xp.get("ships", []) as Array):
-				BuPersType.award_post_battle_officer_growth(self, sh_xp as Dictionary, won, true)
+				BuPersType.award_post_battle_officer_growth(self, sh_xp as Dictionary, won, true, tac_sys_name, tac_opp_p)
 	var dest_pf: Dictionary = {}
 	for pf_id2 in pf_ids:
 		if fleets.has(pf_id2):
@@ -1743,8 +1754,9 @@ func apply_tactical_result(enc: Dictionary, result: Dictionary) -> String:
 			wiped_names.append(hf_name)
 		else:
 			enemy_fleets_left += 1
+			BuPersType.record_fleet_admiral_battle(self, hf, not won, tac_sys_name, tac_opp_h)
 			for sh_hxp in updated_h:
-				BuPersType.award_post_battle_officer_growth(self, sh_hxp as Dictionary, not won, false)
+				BuPersType.award_post_battle_officer_growth(self, sh_hxp as Dictionary, not won, false, tac_sys_name, tac_opp_h)
 	BuShipsType.cleanup_orphaned_jobs(self)
 	var prize_note := ""
 	if not captured_prizes.is_empty() and not dest_pf.is_empty():

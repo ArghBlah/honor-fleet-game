@@ -500,7 +500,26 @@ func refresh(st: StrategicStateType) -> void:
 		b_row.add_theme_constant_override("separation", 8)
 		bcard.add_child(b_row)
 		var bp_frame := PortraitFrameType.new()
-		bp_frame.configure(str(b.get("portrait_id", DomesticFactionsType.BLOC_PORTRAITS.get(bid, ""))), pf, str(b.get("name", bid.capitalize())), b_col, Vector2(36.0, 45.0), c_act, false)
+		var b_disp := str(b.get("name", bid.capitalize()))
+		bp_frame.configure(str(b.get("portrait_id", DomesticFactionsType.BLOC_PORTRAITS.get(bid, ""))), pf, b_disp, b_col, Vector2(36.0, 45.0), c_act, false, false, bid)
+		var b_axis: Dictionary = DomesticFactionsType.BLOC_LEAN_AXES.get(bid, {})
+		var b_lsc := float(b.get("lean_score", adm_lean_sc if bid == "admiralty" else 0.0))
+		var b_doc: Dictionary = DomesticFactionsType.bloc_doctrine_info(bid, b_lsc)
+		var b_stats: Array = [
+			{"text": "Active Doctrine (%s): %s" % [str(b_doc.get("tier_tag", "Neutral")), str(b_doc.get("title", "Drifting"))], "color": Color(0.58, 0.90, 1.0)},
+			{"text": str(b_doc.get("summary", "")), "color": Color(0.84, 0.92, 0.98)},
+		]
+		if not b_axis.is_empty():
+			b_stats.append({"text": "Axis: %s (-100)  <->  %s (+100) · Current: %+d" % [str(b_axis.get("left", "Left")), str(b_axis.get("right", "Right")), roundi(b_lsc)], "color": Color(0.76, 0.84, 0.92)})
+		if c_act:
+			b_stats.append({"text": "CRACK ACTIVE (%dd): %s" % [c_days, str(DomesticFactionsType.CRACK_EFFECT_LABELS.get(bid, "Unrest"))], "color": Color(1.0, 0.45, 0.38)})
+		bp_frame.set_dossier({
+			"title": b_disp,
+			"subtitle": "Domestic Political Bloc · %d%% Cabinet Weight" % wt,
+			"meta": "Loyalty: %d%%" % roundi(loy),
+			"portrait_caption": "CRACK ACTIVE" if c_act else ("LOYALTY %d%%" % roundi(loy)),
+			"stats": b_stats,
+		})
 		b_row.add_child(bp_frame)
 		var bvb := VBoxContainer.new()
 		bvb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -817,7 +836,23 @@ func _refresh_minor_polities(pf: String) -> void:
 		p_row.add_theme_constant_override("separation", 8)
 		pc.add_child(p_row)
 		var mp_frame := PortraitFrameType.new()
-		mp_frame.configure(str(pdef.get("portrait_id", "")), "", str(pdef.get("short", sid)), border_c, Vector2(40.0, 50.0), is_hostile, is_ally)
+		mp_frame.configure(str(pdef.get("portrait_id", "")), "", str(pdef.get("short", sid)), border_c, Vector2(40.0, 50.0), is_hostile, is_ally, false, sid)
+		var mp_stats: Array = []
+		if status_s == "conquered":
+			mp_stats.append({"text": "Subjugated by force — Patron Boons permanently lost.", "color": Color(1.0, 0.56, 0.48)})
+		else:
+			mp_stats.append({"text": "Ally Boon (100 Inf): %s" % str(pdef.get("ally_summary", "")), "color": Color(0.45, 1.0, 0.72)})
+			mp_stats.append({"text": "Friendly Boon (50 Inf): %s" % str(pdef.get("friendly_summary", "")), "color": Color(0.76, 0.90, 1.0)})
+		var mp_q: Dictionary = mp.get("active_quest", {})
+		if status_s == "independent" and not mp_q.is_empty():
+			mp_stats.append({"text": "Active Request: %s — %s" % [str(mp_q.get("title", "")), str(mp_q.get("desc", ""))], "color": Color(1.0, 0.88, 0.45)})
+		mp_frame.set_dossier({
+			"title": str(pdef.get("name", sid)),
+			"subtitle": "Minor Star Polity · %s" % str(sys_d.get("name", sid)),
+			"meta": "Status: %s · Our Influence: %d / 100" % [status_s.capitalize(), roundi(my_inf)],
+			"portrait_caption": "ALLY" if is_ally else ("HOSTILE" if is_hostile else status_s.to_upper()),
+			"stats": mp_stats,
+		})
 		p_row.add_child(mp_frame)
 		var vb := VBoxContainer.new()
 		vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL

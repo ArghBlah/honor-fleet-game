@@ -342,7 +342,17 @@ func refresh(st: StrategicStateType) -> void:
 		if fsl_portrait != null:
 			var fsl_pid := str(fsl.get("portrait_id", "%s/flag_01" % pf)) if not fsl.is_empty() else ("%s/flag_01" % pf)
 			var fsl_name := str(fsl.get("name", "Admiral")) if not fsl.is_empty() else "FSL"
-			fsl_portrait.configure(fsl_pid, pf, fsl_name, Color(1.0, 0.84, 0.34, 0.92), Vector2(38.0, 48.0), false, true)
+			fsl_portrait.configure(fsl_pid, pf, fsl_name, Color(1.0, 0.84, 0.34, 0.92), Vector2(38.0, 48.0), false, true, false, fsl_name)
+			if not fsl.is_empty():
+				fsl_portrait.set_dossier({
+					"title": fsl_name,
+					"subtitle": "%s · %s" % [HighCommandType.title_for_faction(pf), str(fsl.get("trait", "High Command"))],
+					"meta": "%d mo in office · Appointed by %s" % [int(fsl.get("tenure_months", 0)), HighCommandType.appointing_body(pf)],
+					"portrait_caption": "HIGH COMMAND",
+					"stats": [{"text": "Empire-Wide Doctrine: %s" % str(fsl.get("summary", "")), "color": Color(1.0, 0.90, 0.56)}],
+				})
+			else:
+				fsl_portrait.set_dossier({})
 		if not fsl.is_empty():
 			fsl_lbl.text = "%s: %s (%s · %d mo in office · Appointed by %s)  —  Empire-Wide: %s" % [
 				HighCommandType.title_for_faction(pf).to_upper(),
@@ -534,7 +544,12 @@ func _add_billet_row(ship_uid: String, role: String, off: Dictionary, ship_name:
 	var b_sp := SpotlightChronicleType.get_spotlight_officer(state, str(off.get("id", ""))) if state != null else {}
 	var b_pframe := PortraitFrameType.new()
 	var b_col := Color(1.0, 0.86, 0.36, 0.92) if (is_rare or not b_sp.is_empty()) else StrategicStateType.faction_color(pf_b)
-	b_pframe.configure(str(off.get("portrait_id", "")), pf_b, str(off.get("name", role)), b_col, Vector2(36.0, 45.0), str(off.get("casualty", "")) == "wia" or bool(b_sp.get("scarred", false)), not b_sp.is_empty())
+	var b_wia := str(off.get("casualty", "")) == "wia"
+	var b_scar := bool(b_sp.get("scarred", false)) or bool(off.get("scarred", false))
+	var b_seed := str(off.get("id", str(off.get("name", role))))
+	b_pframe.configure(str(off.get("portrait_id", "")), pf_b, str(off.get("name", role)), b_col, Vector2(36.0, 45.0), b_scar, not b_sp.is_empty(), b_wia, b_seed)
+	if not off.is_empty():
+		b_pframe.set_dossier(_build_officer_dossier(off, role, ship_name))
 	hb.add_child(b_pframe)
 	var vb := VBoxContainer.new()
 	vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -641,6 +656,14 @@ func _add_flag_officer_card(fleet_id: String, bp: Dictionary) -> void:
 	hdr_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hdr_lbl.add_theme_font_size_override("font_size", 12)
 	if not adm.is_empty():
+		var adm_sp := SpotlightChronicleType.get_spotlight_officer(state, str(adm.get("id", "")))
+		var adm_pf := PortraitFrameType.new()
+		var adm_wia := str(adm.get("casualty", "")) == "wia"
+		var adm_scar := bool(adm_sp.get("scarred", false)) or bool(adm.get("scarred", false))
+		var adm_seed := str(adm.get("id", str(adm.get("name", "ADM"))))
+		adm_pf.configure(str(adm.get("portrait_id", "%s/flag_01" % state.player_faction)), state.player_faction, str(adm.get("name", "Admiral")), Color(1.0, 0.86, 0.36, 0.95), Vector2(38.0, 48.0), adm_scar, not adm_sp.is_empty(), adm_wia, adm_seed)
+		adm_pf.set_dossier(_build_officer_dossier(adm, "ADM", str(flt.get("name", "Fleet"))))
+		top_hb.add_child(adm_pf)
 		hdr_lbl.text = "FLAG OFFICER (FLEET ADMIRAL): RADM %s%s · %s" % [str(adm.get("name", "Admiral")), BuPersType.alignment_badge(adm), str(adm.get("doctrine_label", "Flag"))]
 		hdr_lbl.add_theme_color_override("font_color", Color(1.0, 0.88, 0.38))
 		top_hb.add_child(hdr_lbl)
@@ -797,10 +820,21 @@ func _refresh_reserve(bp: Dictionary) -> void:
 		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		card.add_theme_stylebox_override("panel", _card_style(border_col))
 		reserve_box.add_child(card)
+		var card_hb := HBoxContainer.new()
+		card_hb.add_theme_constant_override("separation", 8)
+		card.add_child(card_hb)
+		var r_sp := SpotlightChronicleType.get_spotlight_officer(state, str(o.get("id", "")))
+		var r_pframe := PortraitFrameType.new()
+		var r_pcol := Color(1.0, 0.86, 0.36, 0.92) if (is_adm or is_rare or not r_sp.is_empty()) else StrategicStateType.faction_color(state.player_faction)
+		var r_wia := (cas == "wia")
+		var r_scar := bool(r_sp.get("scarred", false)) or bool(o.get("scarred", false))
+		r_pframe.configure(str(o.get("portrait_id", "")), state.player_faction, str(o.get("name", role_s)), r_pcol, Vector2(34.0, 42.0), r_scar, not r_sp.is_empty(), r_wia, str(o.get("id", str(o.get("name", role_s)))))
+		r_pframe.set_dossier(_build_officer_dossier(o, role_s, "Reserve @ %s" % off_sname))
+		card_hb.add_child(r_pframe)
 		var cv := VBoxContainer.new()
 		cv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		cv.add_theme_constant_override("separation", 4)
-		card.add_child(cv)
+		card_hb.add_child(cv)
 		var lbl := Label.new()
 		lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		lbl.custom_minimum_size = Vector2(10.0, 0.0)
@@ -909,7 +943,8 @@ func _refresh_candidates(bp: Dictionary) -> void:
 		pc.add_child(hb)
 		var c_pframe := PortraitFrameType.new()
 		var c_pcol := Color(1.0, 0.86, 0.36, 0.92) if is_rare else StrategicStateType.faction_color(pf)
-		c_pframe.configure(str(c.get("portrait_id", "")), pf, str(c.get("name", c_role)), c_pcol, Vector2(38.0, 48.0), false, is_rare)
+		c_pframe.configure(str(c.get("portrait_id", "")), pf, str(c.get("name", c_role)), c_pcol, Vector2(38.0, 48.0), false, is_rare, false, str(c.get("id", str(c.get("name", c_role)))))
+		c_pframe.set_dossier(_build_officer_dossier(c, c_role, "Academy Candidate (%d Cr hire)" % cost))
 		hb.add_child(c_pframe)
 		var vb := VBoxContainer.new()
 		vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -958,6 +993,95 @@ func _refresh_candidates(bp: Dictionary) -> void:
 			changed.emit(str(res.get("msg", "")))
 		)
 		hb.add_child(hbtn)
+
+
+func _build_officer_dossier(off: Dictionary, role: String, assignment_label: String = "") -> Dictionary:
+	if off.is_empty():
+		return {}
+	var oid := str(off.get("id", ""))
+	var oname := str(off.get("name", "Officer"))
+	var grade := str(off.get("grade", "AVG"))
+	var is_rare := str(off.get("character_id", "")) != ""
+	var is_adm := (role == "ADM")
+	var cas := str(off.get("casualty", ""))
+	var sp_rec := SpotlightChronicleType.get_spotlight_officer(state, oid) if state != null else {}
+	var is_sp := not sp_rec.is_empty()
+	var is_scar := bool(sp_rec.get("scarred", false)) or bool(off.get("scarred", false))
+	var align_raw := BuPersType.officer_alignment(off)
+	var align_txt := align_raw.capitalize() if align_raw != "" else "Apolitical"
+	var rank_prefix := "RADM " if is_adm else ("CAPT " if role == "CO" else "")
+	var sub_parts := PackedStringArray()
+	sub_parts.append("Flag Officer" if is_adm else ("%s (%s)" % [role, grade]))
+	if is_rare:
+		sub_parts.append(str(off.get("rarity", "Rare")))
+	sub_parts.append(align_txt)
+	if assignment_label != "":
+		sub_parts.append(assignment_label)
+
+	var meta_parts := PackedStringArray()
+	meta_parts.append("Salary: %d Cr/yr" % int(off.get("salary", 8)))
+	meta_parts.append("XP: %d" % int(off.get("xp", 0)))
+	meta_parts.append("Battles: %d" % int(off.get("battles", 0)))
+	if cas == "wia":
+		meta_parts.append("WIA (%d mo)" % int(off.get("wia_months", 1)))
+	elif is_scar:
+		meta_parts.append("Battle-Scarred")
+
+	var stats_list: Array = []
+	if is_adm:
+		var doc_lbl := str(off.get("doctrine_label", "Flag Doctrine"))
+		var doc_sum := str(off.get("doctrine_summary", ""))
+		stats_list.append({"text": "Doctrine: %s" % doc_lbl, "color": Color(1.0, 0.88, 0.42)})
+		if doc_sum != "":
+			stats_list.append({"text": doc_sum, "color": Color(0.84, 0.92, 0.98)})
+	elif role == "CO":
+		var pers := str(off.get("personality", "steady"))
+		stats_list.append({"text": "Command Style: %s" % OfficerPersonalityType.display_name(pers), "color": Color(0.76, 0.90, 1.0)})
+		if is_rare:
+			var perk_s := str(off.get("perk", ""))
+			var draw_s := str(off.get("drawback", ""))
+			if perk_s != "":
+				stats_list.append({"text": "+ Perk: %s" % perk_s, "color": Color(0.50, 0.96, 0.72)})
+			if draw_s != "":
+				stats_list.append({"text": "- Drawback: %s" % draw_s, "color": Color(1.0, 0.56, 0.48)})
+	else:
+		stats_list.append({"text": OfficerTraitsType.role_grade_effect(role, grade), "color": Color(0.80, 0.90, 0.98)})
+	if BuPersType.is_fast_learner(off):
+		stats_list.append({"text": "Fast Learner: +1 bonus XP/battle & higher trait chance", "color": Color(0.48, 0.94, 0.88)})
+
+	var tr_out: Array = []
+	var raw_traits: Array = off.get("traits", []) if typeof(off.get("traits", [])) == TYPE_ARRAY else []
+	for tid_v in raw_traits:
+		var tinfo: Dictionary = OfficerTraitsType.trait_info(str(tid_v))
+		var tname := str(tinfo.get("name", str(tid_v)))
+		var tdesc := str(tinfo.get("desc", tinfo.get("summary", "")))
+		tr_out.append("%s: %s" % [tname, tdesc] if tdesc != "" else tname)
+
+	var nems_out: Array = []
+	if state != null and oid != "":
+		var ch := SpotlightChronicleType.ensure_chronicle(state)
+		for n_v in (ch.get("nemeses", []) as Array):
+			var nd: Dictionary = n_v
+			if str(nd.get("rivalry_officer_id", "")) == oid:
+				nems_out.append("Nemesis: %s (%s) — %dW/%dL vs player" % [
+					str(nd.get("name", "Nemesis")), str(nd.get("title", "")),
+					int(nd.get("wins_against_player", 0)), int(nd.get("losses_to_player", 0))])
+
+	var cap_s := "★ SPOTLIGHT CAST" if is_sp else ("STATUS: WIA" if cas == "wia" else ("%s · %s" % [role, grade]))
+	return {
+		"title": "%s%s" % [rank_prefix, oname],
+		"subtitle": " · ".join(sub_parts),
+		"meta": " · ".join(meta_parts),
+		"portrait_caption": cap_s,
+		"stats": stats_list,
+		"traits": tr_out,
+		"show_battle_record": true,
+		"battles_total": int(off.get("battles", 0)),
+		"battle_record": off.get("battle_record", []),
+		"ties": sp_rec.get("ties", []) if is_sp else [],
+		"nemeses": nems_out,
+		"timeline": sp_rec.get("timeline", []) if is_sp else [],
+	}
 
 
 func _refresh_spotlight_drawer() -> void:

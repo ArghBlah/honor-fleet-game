@@ -33,6 +33,7 @@ const OFFICER_ANNUAL_SALARY := {"POOR": 4, "AVG": 8, "VETERAN": 14, "ELITE": 22}
 const REFRESH_CANDIDATES_COST := 35
 const CANDIDATE_POOL_SIZE := 5
 const ADMIRAL_PROMOTION_COST_CR := 100
+const MAX_BATTLE_RECORD_ENTRIES := 8
 const FAST_LEARNER_TRAIT_CHANCE := 0.38
 const STANDARD_TRAIT_CHANCE := 0.20
 const FAST_LEARNER_BONUS_XP := 1
@@ -299,6 +300,7 @@ static func _make_officer(state, faction_id: String, role: String, grade: String
 			"traits": [],
 			"xp": 0,
 			"battles": 0,
+			"battle_record": [],
 			"casualty": "",
 			"wia_months": 0,
 			"hire_cost": cost_cr,
@@ -336,6 +338,7 @@ static func _make_officer(state, faction_id: String, role: String, grade: String
 		"traits": tr_arr,
 		"xp": 0,
 		"battles": 0,
+		"battle_record": [],
 		"casualty": "",
 		"wia_months": 0,
 		"hire_cost": base_hire,
@@ -1416,7 +1419,56 @@ static func is_fast_learner(off: Dictionary) -> bool:
 	return true
 
 
-static func award_post_battle_officer_growth(state, ship: Dictionary, won: bool, is_player_ship: bool) -> Array:
+static func _date_str(state) -> String:
+	if state == null:
+		return "1905 PD"
+	var d := int(floor(float(state.day_float)))
+	var yr := 1905 + int(d / 360)
+	var rem := d % 360
+	var mo := 1 + int(rem / 30)
+	var dy := 1 + (rem % 30)
+	return "%d PD M%02d D%02d" % [yr, mo, dy]
+
+
+static func append_battle_record(off: Dictionary, state, sys_name: String, ship_name: String, won: bool, opponent_label: String = "") -> void:
+	if off.is_empty():
+		return
+	if not off.has("battle_record") or typeof(off["battle_record"]) != TYPE_ARRAY:
+		off["battle_record"] = []
+	var arr: Array = off["battle_record"]
+	arr.append({
+		"date": _date_str(state),
+		"system": sys_name if sys_name != "" else "Deep Space",
+		"ship": ship_name if ship_name != "" else "Warship",
+		"outcome": "VICTORY" if won else "DEFEAT",
+		"opponent": opponent_label,
+	})
+	if arr.size() > MAX_BATTLE_RECORD_ENTRIES:
+		off["battle_record"] = arr.slice(arr.size() - MAX_BATTLE_RECORD_ENTRIES)
+
+
+static func record_fleet_admiral_battle(state, flt: Dictionary, won: bool, sys_name: String = "", opponent_label: String = "") -> void:
+	if flt.is_empty():
+		return
+	var raw_adm: Variant = flt.get("admiral", {})
+	if typeof(raw_adm) != TYPE_DICTIONARY or (raw_adm as Dictionary).is_empty():
+		return
+	var adm: Dictionary = raw_adm
+	if str(adm.get("casualty", "")) == "kia":
+		return
+	adm["battles"] = int(adm.get("battles", 0)) + 1
+	var flt_label := str(flt.get("name", "Fleet Flag"))
+	var fuid := str(flt.get("flagship_uid", ""))
+	if fuid != "":
+		for sh_v in (flt.get("ships", []) as Array):
+			var sh: Dictionary = sh_v
+			if str(sh.get("uid", "")) == fuid:
+				flt_label = str(sh.get("name", flt_label))
+				break
+	append_battle_record(adm, state, sys_name, flt_label, won, opponent_label)
+
+
+static func award_post_battle_officer_growth(state, ship: Dictionary, won: bool, is_player_ship: bool, sys_name: String = "", opponent_label: String = "") -> Array:
 	var events: Array = []
 	if ship.is_empty():
 		return events
@@ -1444,6 +1496,7 @@ static func award_post_battle_officer_growth(state, ship: Dictionary, won: bool,
 		var fl := is_fast_learner(o)
 		var xp_gain := base_xp + (FAST_LEARNER_BONUS_XP if fl else 0)
 		o["battles"] = int(o.get("battles", 0)) + 1
+		append_battle_record(o, state, sys_name, ship_name, won, opponent_label)
 		var change := CampaignStateType.add_xp(o, xp_gain)
 		if change == "promoted":
 			var new_grade := str(o.get("grade", "AVG"))
