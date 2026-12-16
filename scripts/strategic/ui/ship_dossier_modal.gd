@@ -14,6 +14,8 @@ const HighCommandType = preload("res://scripts/strategic/high_command.gd")
 const SpotlightChronicleType = preload("res://scripts/strategic/spotlight_chronicle.gd")
 const HitGridPreviewType = preload("res://scripts/strategic/ui/hit_grid_preview.gd")
 const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
+const CicWidgetsType = preload("res://scripts/ui/cic_widgets.gd")
+const CicThemeType = preload("res://scripts/ui/cic_theme.gd")
 
 signal open_bupers_requested(ship_uid: String)
 signal state_changed(msg: String)
@@ -85,23 +87,28 @@ func _build_ui() -> void:
 
 	var card := PanelContainer.new()
 	card.custom_minimum_size = Vector2(820.0, 560.0)
-	card.add_theme_stylebox_override("panel", _style_box(Color(0.03, 0.05, 0.095, 0.98), Color(0.36, 0.76, 0.98, 0.92)))
+	card.add_theme_stylebox_override("panel", CicWidgetsType.make_card_style(Color(0.36, 0.76, 0.98, 0.92), 0.24, 3, 14.0, 12.0))
 	center.add_child(card)
 
 	var root := VBoxContainer.new()
 	root.add_theme_constant_override("separation", 10)
 	card.add_child(root)
 
+	var hdr_strip := CicWidgetsType.make_header_strip(Color(0.45, 0.88, 1.0), 10.0, 6.0)
+	root.add_child(hdr_strip)
 	var hdr := HBoxContainer.new()
-	root.add_child(hdr)
+	hdr.add_theme_constant_override("separation", 8)
+	hdr_strip.add_child(hdr)
 	title_lbl = Label.new()
 	title_lbl.text = "SHIP STATUS DOSSIER"
 	title_lbl.add_theme_font_size_override("font_size", 18)
 	title_lbl.add_theme_color_override("font_color", Color(0.55, 0.92, 1.0))
 	title_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	CicThemeType.apply_bold(title_lbl)
 	hdr.add_child(title_lbl)
 	var bup_btn := Button.new()
 	bup_btn.text = "Manage Wardroom (BuPers)"
+	CicThemeType.apply_bold(bup_btn)
 	bup_btn.pressed.connect(func() -> void:
 		var uid_c := ship_uid
 		close_modal()
@@ -110,6 +117,7 @@ func _build_ui() -> void:
 	hdr.add_child(bup_btn)
 	var close_b := Button.new()
 	close_b.text = "Close (Esc)"
+	CicThemeType.apply_bold(close_b)
 	close_b.pressed.connect(close_modal)
 	hdr.add_child(close_b)
 
@@ -137,11 +145,14 @@ func _build_ui() -> void:
 	tech_box.scroll_active = false
 	tech_box.add_theme_font_size_override("normal_font_size", 12)
 	lv.add_child(tech_box)
+	var gl_strip := CicWidgetsType.make_header_strip(Color(0.45, 0.88, 1.0), 8.0, 4.0)
+	lv.add_child(gl_strip)
 	var gl := Label.new()
 	gl.text = "INTERNAL HIT-LOCATION LAYOUT"
-	gl.add_theme_font_size_override("font_size", 11)
+	gl.add_theme_font_size_override("font_size", 12)
 	gl.add_theme_color_override("font_color", Color(0.62, 0.88, 1.0))
-	lv.add_child(gl)
+	CicThemeType.apply_bold(gl)
+	gl_strip.add_child(gl)
 	grid_preview = HitGridPreviewType.new()
 	lv.add_child(grid_preview)
 
@@ -151,10 +162,14 @@ func _build_ui() -> void:
 	rv.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	rv.add_theme_constant_override("separation", 6)
 	cols.add_child(rv)
+	var rl_strip := CicWidgetsType.make_header_strip(Color(1.0, 0.88, 0.45), 8.0, 4.0)
+	rv.add_child(rl_strip)
 	var rl := Label.new()
 	rl.text = "BRIDGE WARDROOM & SHIP'S COMPANY"
+	rl.add_theme_font_size_override("font_size", 13)
 	rl.add_theme_color_override("font_color", Color(1.0, 0.88, 0.45))
-	rv.add_child(rl)
+	CicThemeType.apply_bold(rl)
+	rl_strip.add_child(rl)
 	crew_box = RichTextLabel.new()
 	crew_box.bbcode_enabled = true
 	crew_box.size_flags_vertical = Control.SIZE_EXPAND_FILL

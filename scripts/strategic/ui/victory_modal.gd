@@ -9,6 +9,8 @@ const ConquestSystemType = preload("res://scripts/strategic/conquest_system.gd")
 const SpotlightChronicleType = preload("res://scripts/strategic/spotlight_chronicle.gd")
 const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
 const CicPagedListType = preload("res://scripts/ui/cic_paged_list.gd")
+const CicWidgetsType = preload("res://scripts/ui/cic_widgets.gd")
+const CicThemeType = preload("res://scripts/ui/cic_theme.gd")
 
 var state = null
 var is_proclamation_mode := false
@@ -45,30 +47,31 @@ func _ready() -> void:
 
 	card_panel = PanelContainer.new()
 	card_panel.custom_minimum_size = Vector2(740, 520)
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.05, 0.08, 0.14, 0.98)
-	sb.border_color = Color(0.35, 0.85, 1.0, 0.90)
-	sb.set_border_width_all(2)
-	sb.set_corner_radius_all(8)
-	sb.set_content_margin_all(18)
-	card_panel.add_theme_stylebox_override("panel", sb)
+	card_panel.add_theme_stylebox_override("panel", CicWidgetsType.make_card_style(Color(0.35, 0.85, 1.0, 0.92), 0.28, 3, 16.0, 14.0))
 	center.add_child(card_panel)
 
 	var root_v := VBoxContainer.new()
 	root_v.add_theme_constant_override("separation", 10)
 	card_panel.add_child(root_v)
 
+	var hdr_strip := CicWidgetsType.make_header_strip(Color(1.0, 0.88, 0.42), 12.0, 8.0)
+	root_v.add_child(hdr_strip)
+	var hdr_v := VBoxContainer.new()
+	hdr_v.add_theme_constant_override("separation", 2)
+	hdr_strip.add_child(hdr_v)
+
 	title_lbl = Label.new()
 	title_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	title_lbl.add_theme_font_size_override("font_size", 22)
 	title_lbl.add_theme_color_override("font_color", Color(1.0, 0.90, 0.45))
-	root_v.add_child(title_lbl)
+	CicThemeType.apply_bold(title_lbl)
+	hdr_v.add_child(title_lbl)
 
 	subtitle_lbl = Label.new()
 	subtitle_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	subtitle_lbl.add_theme_font_size_override("font_size", 13)
 	subtitle_lbl.add_theme_color_override("font_color", Color(0.72, 0.86, 0.98))
-	root_v.add_child(subtitle_lbl)
+	hdr_v.add_child(subtitle_lbl)
 
 	summary_lbl = RichTextLabel.new()
 	summary_lbl.bbcode_enabled = true

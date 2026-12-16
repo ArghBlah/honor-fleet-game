@@ -9,6 +9,7 @@ const LogisticsConvoysType = preload("res://scripts/strategic/logistics_convoys.
 const BuLogType = preload("res://scripts/strategic/bulog_system.gd")
 const BuPersType = preload("res://scripts/strategic/bupers_system.gd")
 const CicThemeType = preload("res://scripts/ui/cic_theme.gd")
+const CicWidgetsType = preload("res://scripts/ui/cic_widgets.gd")
 const MilspecPanelType = preload("res://scripts/ui/milspec_panel.gd")
 const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
 
@@ -64,12 +65,15 @@ func _build_ui() -> void:
 	vb.add_theme_constant_override("separation", 10)
 	_card.add_child(vb)
 
+	var hdr_strip := CicWidgetsType.make_header_strip(Color(1.0, 0.84, 0.40), 10.0, 6.0)
+	vb.add_child(hdr_strip)
 	var hdr := HBoxContainer.new()
-	vb.add_child(hdr)
+	hdr_strip.add_child(hdr)
 	_hdr_lbl = Label.new()
 	_hdr_lbl.text = "BuLog: FAST TRANSPORT DISPATCH"
 	_hdr_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_hdr_lbl.add_theme_font_size_override("font_size", 15)
+	CicThemeType.apply_bold(_hdr_lbl)
 	hdr.add_child(_hdr_lbl)
 	var x_btn := Button.new()
 	x_btn.text = "✕"
@@ -86,6 +90,7 @@ func _build_ui() -> void:
 	var dl_hdr := Label.new()
 	dl_hdr.text = "DESTINATION:"
 	dl_hdr.add_theme_font_size_override("font_size", 11)
+	CicThemeType.apply_bold(dl_hdr)
 	vb.add_child(dl_hdr)
 
 	var dest_card := MilspecPanelType.new(true, false, 10.0, 6.0)
@@ -94,6 +99,7 @@ func _build_ui() -> void:
 	_dest_lbl = Label.new()
 	_dest_lbl.text = "—"
 	_dest_lbl.add_theme_font_size_override("font_size", 13)
+	CicThemeType.apply_bold(_dest_lbl)
 	dest_card.add_child(_dest_lbl)
 
 	var grid := GridContainer.new()

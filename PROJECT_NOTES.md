@@ -89,7 +89,7 @@ Working with the owner
 
 ## 1. Status
 
-- Latest build: 170 (**Wave 2: Remaining ONI Tabs Visual Polish & Flush Portraits**; `BUILD_LABEL` in playtest.gd reads 170; upgraded ONI Monthly Intel Dossiers with flush full-height `4:5` rival leader portraits, tinted header strips, and telemetry pills; upgraded Covert Ops & Naval Prep Quests with tinted headers, success/risk pills, and live infiltration progress bars; upgraded Pirate Ops & Black Market with Pirate Nemesis Syndicate escalation portrait/bar, captured-officer flush ransom cards, and emblem-badged Black Market lots; verified via Godot 4.8 `--check-only`, live scene boot, zero `ScrollContainer`s, and hygiene checks, ready for Godot visual check).
+- Latest build: 171 (**Wave 3: Strategic Modals & Bureau Drawer Chrome Visual Polish**; `BUILD_LABEL` in playtest.gd reads 171; applied `CicWidgets` glow frames, tinted header strips, and bold `CicTheme` hierarchy across `bureau_drawer.gd`, `ship_dossier_modal.gd`, `fleet_org_modal.gd`, `quick_convoy_modal.gd`, and `victory_modal.gd`; verified via Godot 4.8 `--check-only`, live scene boot, zero `ScrollContainer`s, and hygiene checks, ready for Godot visual check).
 - Agreed Upcoming Roadmap & Owner Ideas (recorded 2026-12-09 / 2026-12-10):
   1. **Star System Conquest, Orbital Blockades & Campaign Victory Conditions** — **BUILT in Build 118!**
   2. **Neutral Third Parties / Minor Polities (Grayson, Erewhon, Torch, Zanzibar, Alizon, Trevor's Star) — City-State System** — **BUILT in Build 119!** (Physical BuLog convoy delivery quest completion fixed in **Build 120!**)
@@ -158,6 +158,10 @@ Working with the owner
 
 ### Build history since the notes were consolidated
 
+- Build 171 (Wave 3: Strategic Modals & Bureau Drawer Chrome Visual Polish; 2026-12-16; verified via Godot 4.8 `--check-only`, `ScrollContainer` audit, and live scene boot, not yet visually verified in Godot):
+  - **Bureau Drawer Terminal Header (`scripts/strategic/ui/bureau_drawer.gd`)**: Upgraded terminal title to `16px` bold and applied `CicThemeType.apply_bold` to live feedback status text and Return-to-Map CTA.
+  - **Ship Status Dossier Modal (`scripts/strategic/ui/ship_dossier_modal.gd`)**: Upgraded outer card to `CicWidgetsType.make_card_style` with cyan outer glow, wrapped main modal header in a tinted header strip with bold buttons, and framed `INTERNAL HIT-LOCATION LAYOUT` and `BRIDGE WARDROOM & SHIP'S COMPANY` inside tinted section headers.
+  - **Fleet Reorganization, Quick Convoy & Victory Modals (`fleet_org_modal.gd`, `quick_convoy_modal.gd`, `victory_modal.gd`)**: Applied `CicWidgets` glow card frames (`0.24`–`0.28` outer glow), tinted header strips, and bold titles/section labels so all strategic modals match the Build 167–170 Bureau CIC visual language.
 - Build 170 (Wave 2: Remaining ONI Tabs Visual Polish & Flush Portraits; 2026-12-16; verified via Godot 4.8 `--check-only`, `ScrollContainer` audit, and live scene boot, not yet visually verified in Godot):
   - **Monthly Intel Dossiers (`scripts/strategic/ui/oni_panel.gd`)**: Upgraded dossier cards with flush full-height `4:5` rival leader portraits (`set_fill_height_aspect` + faction ribbons + hover dossiers), tinted header strips with intent and freshness pills, 5-pill telemetry rows (Systems/Shipyards, Fleets/Ships, Power, Treasury, R&D Focus), and home-front fissure glows.
   - **Covert Ops & Naval Prep Quests (`scripts/strategic/ui/oni_panel.gd`)**: Added tinted section headers to staging, active operations, and after-action report panels; upgraded staged op cards with tinted headers, `% Success` and `% Risk` telemetry pills, live infiltration `ProgressBar`s while executing, and status glows.

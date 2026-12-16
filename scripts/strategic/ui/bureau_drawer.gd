@@ -89,7 +89,8 @@ func _build_ui() -> void:
 
 	terminal_title_lbl = Label.new()
 	terminal_title_lbl.text = "ADMIRALTY BUREAU TERMINAL"
-	terminal_title_lbl.add_theme_font_size_override("font_size", 15)
+	terminal_title_lbl.add_theme_font_size_override("font_size", 16)
+	CicThemeType.apply_bold(terminal_title_lbl)
 	top_line.add_child(terminal_title_lbl)
 
 	feedback_lbl = Label.new()
@@ -100,11 +101,13 @@ func _build_ui() -> void:
 	feedback_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	feedback_lbl.mouse_filter = Control.MOUSE_FILTER_STOP
 	feedback_lbl.add_theme_color_override("font_color", Color(1.0, 0.90, 0.45))
+	CicThemeType.apply_bold(feedback_lbl)
 	top_line.add_child(feedback_lbl)
 
 	_close_btn = Button.new()
 	_close_btn.text = "✕ Return to Tactical Map (ESC)"
 	_close_btn.custom_minimum_size = Vector2(220.0, 30.0)
+	CicThemeType.apply_bold(_close_btn)
 	_close_btn.pressed.connect(close_drawer)
 	top_line.add_child(_close_btn)
 

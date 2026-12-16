@@ -6,6 +6,8 @@ const StrategicStateType = preload("res://scripts/strategic/strategic_state.gd")
 const FleetOpsType = preload("res://scripts/strategic/fleet_ops.gd")
 const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
 const CicPagedListType = preload("res://scripts/ui/cic_paged_list.gd")
+const CicWidgetsType = preload("res://scripts/ui/cic_widgets.gd")
+const CicThemeType = preload("res://scripts/ui/cic_theme.gd")
 
 signal changed(msg: String)
 signal closed()
@@ -66,7 +68,7 @@ func _build_ui() -> void:
 
 	var card := PanelContainer.new()
 	card.custom_minimum_size = Vector2(760.0, 500.0)
-	card.add_theme_stylebox_override("panel", _style_box(Color(0.03, 0.055, 0.10, 0.98), Color(0.36, 0.78, 0.98, 0.92)))
+	card.add_theme_stylebox_override("panel", CicWidgetsType.make_card_style(Color(0.36, 0.78, 0.98, 0.92), 0.24, 3, 14.0, 12.0))
 	center.add_child(card)
 
 	var root := VBoxContainer.new()
@@ -74,9 +76,11 @@ func _build_ui() -> void:
 	card.add_child(root)
 
 	# Header
+	var hdr_strip := CicWidgetsType.make_header_strip(Color(0.45, 0.88, 1.0), 10.0, 6.0)
+	root.add_child(hdr_strip)
 	var hdr := HBoxContainer.new()
 	hdr.add_theme_constant_override("separation", 10)
-	root.add_child(hdr)
+	hdr_strip.add_child(hdr)
 	var hdr_v := VBoxContainer.new()
 	hdr_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hdr_v.add_theme_constant_override("separation", 2)
@@ -85,6 +89,7 @@ func _build_ui() -> void:
 	title_lbl.text = "FLEET REORGANIZATION"
 	title_lbl.add_theme_font_size_override("font_size", 17)
 	title_lbl.add_theme_color_override("font_color", Color(0.55, 0.92, 1.0))
+	CicThemeType.apply_bold(title_lbl)
 	hdr_v.add_child(title_lbl)
 	subtitle_lbl = Label.new()
 	subtitle_lbl.text = ""
@@ -105,6 +110,7 @@ func _build_ui() -> void:
 	var ren_lbl := Label.new()
 	ren_lbl.text = "Fleet Name:"
 	ren_lbl.add_theme_color_override("font_color", Color(0.76, 0.88, 0.96))
+	CicThemeType.apply_bold(ren_lbl)
 	ren_row.add_child(ren_lbl)
 	rename_edit = LineEdit.new()
 	rename_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
