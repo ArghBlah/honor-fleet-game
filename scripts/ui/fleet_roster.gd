@@ -103,7 +103,8 @@ func _hull_color(fraction: float, accent: Color) -> Color:
 
 
 func _draw() -> void:
-	var font := ThemeDB.fallback_font
+	var font: Font = CicThemeType.regular_font()
+	var bold_f: Font = CicThemeType.bold_font()
 	var c_bg: Color = CicThemeType.token("bg_panel")
 	var c_edge: Color = CicThemeType.token("border_main")
 	var c_title: Color = CicThemeType.token("text_main")
@@ -116,6 +117,8 @@ func _draw() -> void:
 	var c_grp: Color = CicThemeType.token("bg_elevated").lerp(c_warn, 0.12)
 	draw_rect(Rect2(Vector2.ZERO, size), c_bg)
 	draw_rect(Rect2(Vector2.ZERO, size), c_edge, false, 1.0)
+	draw_rect(Rect2(0.0, 0.0, size.x, HEADER_H), Color(c_friendly.r * 0.24, c_friendly.g * 0.24, c_friendly.b * 0.24, 0.34))
+	draw_line(Vector2(0.0, HEADER_H), Vector2(size.x, HEADER_H), Color(c_friendly.r, c_friendly.g, c_friendly.b, 0.42), 1.0)
 	var friendly_count := 0
 	var hostile_count := 0
 	for row in rows:
@@ -123,7 +126,7 @@ func _draw() -> void:
 			hostile_count += 1
 		else:
 			friendly_count += 1
-	draw_string(font, Vector2(12.0, 18.0), "FLEET   %d vs %d" % [friendly_count, hostile_count], HORIZONTAL_ALIGNMENT_LEFT, -1.0, 12, c_label)
+	draw_string(bold_f, Vector2(12.0, 18.0), "FLEET   %d vs %d" % [friendly_count, hostile_count], HORIZONTAL_ALIGNMENT_LEFT, -1.0, 12, c_label)
 	var row_h := row_height()
 	var y := HEADER_H
 	for i in range(rows.size()):
@@ -180,7 +183,7 @@ func _draw() -> void:
 					type_col = c_dim
 				draw_string(font, Vector2(cur_x, y + 15.0), type_prefix, HORIZONTAL_ALIGNMENT_LEFT, maxf(0.0, max_right - cur_x), 11, type_col)
 				cur_x += font.get_string_size(type_prefix, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 11).x
-			draw_string(font, Vector2(cur_x, y + 15.0), str(row.get("name", "")), HORIZONTAL_ALIGNMENT_LEFT, maxf(20.0, max_right - cur_x), 12, name_color)
+			draw_string(bold_f, Vector2(cur_x, y + 15.0), str(row.get("name", "")), HORIZONTAL_ALIGNMENT_LEFT, maxf(20.0, max_right - cur_x), 12, name_color)
 			var small_bar := Rect2(176.0, y + 8.0, 62.0, 5.0)
 			draw_rect(small_bar, BAR_TRACK)
 			if hull_shown and alive:
@@ -204,7 +207,7 @@ func _draw() -> void:
 				full_type_col = c_dim
 			draw_string(font, Vector2(full_x, y + 16.0), type_prefix, HORIZONTAL_ALIGNMENT_LEFT, maxf(0.0, full_max_right - full_x), 12, full_type_col)
 			full_x += font.get_string_size(type_prefix, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 12).x
-		draw_string(font, Vector2(full_x, y + 16.0), str(row.get("name", "")), HORIZONTAL_ALIGNMENT_LEFT, maxf(24.0, full_max_right - full_x), 14, name_color)
+		draw_string(bold_f, Vector2(full_x, y + 16.0), str(row.get("name", "")), HORIZONTAL_ALIGNMENT_LEFT, maxf(24.0, full_max_right - full_x), 14, name_color)
 		if status_text != "":
 			draw_string(font, Vector2(size.x - 12.0 - 150.0, y + 16.0), status_text, HORIZONTAL_ALIGNMENT_RIGHT, 150.0, 11, status_color)
 		elif alive:

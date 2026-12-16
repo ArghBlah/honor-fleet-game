@@ -39,28 +39,33 @@ func _build_ui() -> void:
 
 	_phase_lbl = Label.new()
 	_phase_lbl.text = "[● PLANNING · CYCLE 01]"
-	_phase_lbl.add_theme_font_size_override("font_size", 11)
+	_phase_lbl.add_theme_font_size_override("font_size", 12)
+	CicThemeType.apply_bold(_phase_lbl)
 	row.add_child(_phase_lbl)
 
 	_met_lbl = Label.new()
 	_met_lbl.text = "MET 00:00.0"
-	_met_lbl.add_theme_font_size_override("font_size", 11)
+	_met_lbl.add_theme_font_size_override("font_size", 12)
+	CicThemeType.apply_bold(_met_lbl)
 	row.add_child(_met_lbl)
 
 	_tally_lbl = Label.new()
 	_tally_lbl.text = "RMN 0/0 vs PRN 0/0"
-	_tally_lbl.add_theme_font_size_override("font_size", 11)
+	_tally_lbl.add_theme_font_size_override("font_size", 12)
+	CicThemeType.apply_bold(_tally_lbl)
 	row.add_child(_tally_lbl)
 
 	_incoming_lbl = Label.new()
 	_incoming_lbl.text = ""
-	_incoming_lbl.add_theme_font_size_override("font_size", 11)
+	_incoming_lbl.add_theme_font_size_override("font_size", 12)
+	CicThemeType.apply_bold(_incoming_lbl)
 	_incoming_lbl.visible = false
 	row.add_child(_incoming_lbl)
 
 	_pods_lbl = Label.new()
 	_pods_lbl.text = ""
-	_pods_lbl.add_theme_font_size_override("font_size", 11)
+	_pods_lbl.add_theme_font_size_override("font_size", 12)
+	CicThemeType.apply_bold(_pods_lbl)
 	_pods_lbl.visible = false
 	row.add_child(_pods_lbl)
 
@@ -94,7 +99,8 @@ func _make_toggle_btn(txt: String, tip: String) -> Button:
 	b.tooltip_text = tip
 	b.focus_mode = Control.FOCUS_NONE
 	b.custom_minimum_size = Vector2(0.0, 22.0)
-	b.add_theme_font_size_override("font_size", 10)
+	b.add_theme_font_size_override("font_size", 11)
+	CicThemeType.apply_bold(b)
 	return b
 
 

@@ -251,7 +251,8 @@ func _percent(current, maximum) -> int:
 func _draw() -> void:
 	_tooltips = []
 	_tab_rects = {}
-	var font := ThemeDB.fallback_font
+	var font: Font = CicThemeType.regular_font()
+	var bold_f: Font = CicThemeType.bold_font()
 	var c_bg: Color = CicThemeType.token("bg_panel")
 	var c_elev: Color = CicThemeType.token("bg_elevated")
 	var c_edge: Color = CicThemeType.token("border_main")
@@ -265,17 +266,19 @@ func _draw() -> void:
 
 	draw_rect(Rect2(Vector2.ZERO, size), c_bg)
 	draw_rect(Rect2(Vector2.ZERO, size), c_edge, false, 1.0)
-	draw_rect(Rect2(0.0, 0.0, size.x, 52.0), Color(c_elev.r, c_elev.g, c_elev.b, 0.55))
 	if data.is_empty():
+		draw_rect(Rect2(0.0, 0.0, size.x, 52.0), Color(c_elev.r, c_elev.g, c_elev.b, 0.55))
 		return
 	var side_color := c_friendly if str(data.get("side", "friendly")) == "friendly" else c_hostile
+	draw_rect(Rect2(0.0, 0.0, size.x, 52.0), Color(side_color.r * 0.26, side_color.g * 0.26, side_color.b * 0.26, 0.42))
+	draw_line(Vector2(0.0, 52.0), Vector2(size.x, 52.0), Color(side_color.r, side_color.g, side_color.b, 0.48), 1.0)
 	draw_rect(Rect2(0.0, 0.0, 4.0, size.y), side_color)
-	draw_string(font, Vector2(14.0, 24.0), str(data.get("name", "")), HORIZONTAL_ALIGNMENT_LEFT, size.x - 146.0, HEADER_SIZE, c_title)
-	_condition(font, str(data.get("condition", "OPERATIONAL")), side_color, c_warn, c_good, c_hostile)
+	draw_string(bold_f, Vector2(14.0, 24.0), str(data.get("name", "")), HORIZONTAL_ALIGNMENT_LEFT, size.x - 146.0, HEADER_SIZE, c_title)
+	_condition(bold_f, str(data.get("condition", "OPERATIONAL")), side_color, c_warn, c_good, c_hostile)
 	draw_string(font, Vector2(14.0, 42.0), str(data.get("navy_type", "")), HORIZONTAL_ALIGNMENT_LEFT, size.x - 146.0, SMALL_SIZE, c_label)
 	var groups_text: String = str(data.get("groups", ""))
 	if groups_text != "":
-		_right(font, size.x - 12.0, 42.0, "GROUP " + groups_text, 130.0, SMALL_SIZE, c_friendly)
+		_right(bold_f, size.x - 12.0, 42.0, "GROUP " + groups_text, 130.0, SMALL_SIZE, c_friendly)
 
 	var base_chips: Array = data.get("chips", [])
 	var draw_chips: Array = []
@@ -321,7 +324,7 @@ func _draw() -> void:
 	_chips(font, draw_chips, Vector2(14.0, 54.0), size.x - 24.0)
 
 	# Build 132: Clickable CIC Tab Bar (STATUS / WEAPONS / CREW).
-	_draw_tab_bar(font, c_elev, c_edge, c_friendly, c_title, c_label)
+	_draw_tab_bar(bold_f, c_elev, c_edge, c_friendly, c_title, c_label)
 
 	var intel := str(data.get("intel", "full"))
 	var binfo: Dictionary = data.get("boarding", {})

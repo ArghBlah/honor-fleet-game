@@ -54,6 +54,7 @@ func _build_ui() -> void:
 	_all_btn.button_pressed = true
 	_all_btn.focus_mode = Control.FOCUS_NONE
 	_all_btn.add_theme_font_size_override("font_size", 10)
+	CicThemeType.apply_bold(_all_btn)
 	_all_btn.tooltip_text = "Show all bridge chatter (orders, contacts, salvos, and alerts)."
 	_all_btn.pressed.connect(func() -> void:
 		alerts_only = false
@@ -68,6 +69,7 @@ func _build_ui() -> void:
 	_alerts_btn.button_pressed = false
 	_alerts_btn.focus_mode = Control.FOCUS_NONE
 	_alerts_btn.add_theme_font_size_override("font_size", 10)
+	CicThemeType.apply_bold(_alerts_btn)
 	_alerts_btn.tooltip_text = "Show only warnings and critical alerts (incoming salvos, damage, abandon ship)."
 	_alerts_btn.pressed.connect(func() -> void:
 		alerts_only = true
@@ -81,12 +83,14 @@ func _build_ui() -> void:
 	_count_lbl.add_theme_font_size_override("font_size", 10)
 	_count_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_count_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	CicThemeType.apply_bold(_count_lbl)
 	_bar.add_child(_count_lbl)
 
 	_clear_btn = Button.new()
 	_clear_btn.text = "Clear"
 	_clear_btn.focus_mode = Control.FOCUS_NONE
 	_clear_btn.add_theme_font_size_override("font_size", 10)
+	CicThemeType.apply_bold(_clear_btn)
 	_clear_btn.tooltip_text = "Clear visible comms display."
 	_clear_btn.pressed.connect(func() -> void:
 		_cached_entries = []
@@ -98,6 +102,7 @@ func _build_ui() -> void:
 	_mode_btn.text = "▲ Log"
 	_mode_btn.focus_mode = Control.FOCUS_NONE
 	_mode_btn.add_theme_font_size_override("font_size", 10)
+	CicThemeType.apply_bold(_mode_btn)
 	_mode_btn.tooltip_text = "Expand full Bridge Comms history or collapse to compact scrollable ticker."
 	_mode_btn.pressed.connect(func() -> void:
 		set_compact_mode(not compact_mode)
@@ -112,7 +117,7 @@ func _build_ui() -> void:
 
 	_speaker_box = VBoxContainer.new()
 	_speaker_box.add_theme_constant_override("separation", 2)
-	_speaker_box.custom_minimum_size = Vector2(52.0, 0.0)
+	_speaker_box.custom_minimum_size = Vector2(56.0, 0.0)
 	_speaker_box.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_speaker_box.visible = false
 	_body_hb.add_child(_speaker_box)
@@ -128,10 +133,11 @@ func _build_ui() -> void:
 
 	_speaker_lbl = Label.new()
 	_speaker_lbl.text = ""
-	_speaker_lbl.custom_minimum_size = Vector2(52.0, 0.0)
+	_speaker_lbl.custom_minimum_size = Vector2(56.0, 0.0)
 	_speaker_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_speaker_lbl.clip_text = true
 	_speaker_lbl.add_theme_font_size_override("font_size", 9)
+	CicThemeType.apply_bold(_speaker_lbl)
 	_speaker_box.add_child(_speaker_lbl)
 
 	_feed = RichTextLabel.new()
@@ -350,11 +356,12 @@ func _update_speaker_portrait(e: Dictionary) -> void:
 	var scarred := bool(sp.get("scarred", false))
 	var spotlight := bool(sp.get("is_spotlight", false))
 	var is_wia := str(sp.get("casualty", "")) == "wia"
-	_speaker_pf.configure(pid, fac, dname, bcol, Vector2(44.0, 55.0), scarred, spotlight, is_wia, dname)
+	_speaker_pf.configure(pid, fac, dname, bcol, Vector2(52.0, 65.0), scarred, spotlight, is_wia, dname)
+	var stn := str(e.get("station", "CO"))
+	_speaker_pf.set_ribbon(stn, bcol)
 	var doss: Dictionary = sp.get("dossier", {}) if typeof(sp.get("dossier", {})) == TYPE_DICTIONARY else {}
 	_speaker_pf.set_dossier(doss)
 	if _speaker_lbl != null:
-		var stn := str(e.get("station", "CO"))
 		_speaker_lbl.text = stn
 		_speaker_lbl.add_theme_color_override("font_color", bcol)
 	_speaker_box.visible = true

@@ -89,7 +89,7 @@ Working with the owner
 
 ## 1. Status
 
-- Latest build: 171 (**Wave 3: Strategic Modals & Bureau Drawer Chrome Visual Polish**; `BUILD_LABEL` in playtest.gd reads 171; applied `CicWidgets` glow frames, tinted header strips, and bold `CicTheme` hierarchy across `bureau_drawer.gd`, `ship_dossier_modal.gd`, `fleet_org_modal.gd`, `quick_convoy_modal.gd`, and `victory_modal.gd`; verified via Godot 4.8 `--check-only`, live scene boot, zero `ScrollContainer`s, and hygiene checks, ready for Godot visual check).
+- Latest build: 172 (**Wave 4: Tactical Battle HUD Visual Cohesion**; `BUILD_LABEL` in playtest.gd reads 172; upgraded `ship_card.gd` with tinted side-colored header strip + `CicTheme.bold_font()` ship names/conditions/tabs/groups and `regular_font()` telemetry, `fleet_roster.gd` with tinted header strip + bold ship names, `meter.gd` with `bold_font()`, `tactical_header_bar.gd` with `12px` bold readouts & `11px` bold buttons, and `comms_log_panel.gd` with `52×65` speaker portraits + bold filter/station labels; verified via Godot 4.8 `--check-only`, live scene boot, zero strategic `ScrollContainer`s, and hygiene checks, ready for Godot visual check).
 - Agreed Upcoming Roadmap & Owner Ideas (recorded 2026-12-09 / 2026-12-10):
   1. **Star System Conquest, Orbital Blockades & Campaign Victory Conditions** — **BUILT in Build 118!**
   2. **Neutral Third Parties / Minor Polities (Grayson, Erewhon, Torch, Zanzibar, Alizon, Trevor's Star) — City-State System** — **BUILT in Build 119!** (Physical BuLog convoy delivery quest completion fixed in **Build 120!**)
@@ -158,6 +158,10 @@ Working with the owner
 
 ### Build history since the notes were consolidated
 
+- Build 172 (Wave 4: Tactical Battle HUD Visual Cohesion; 2026-12-16; verified via Godot 4.8 `--check-only`, `ScrollContainer` audit, and live scene boot, not yet visually verified in Godot):
+  - **Tactical Ship Card & Meters (`scripts/ui/ship_card.gd`, `meter.gd`)**: Switched from `ThemeDB.fallback_font` to `CicTheme.regular_font()` / `bold_font()`, added a tinted side-colored header strip across the top `52px` of `ShipCard`, bolded ship names, condition pills, group badges, `STATUS / WEAPONS / CREW` tab labels, and `ShipMeter` hull/magazine/CM bar readouts.
+  - **Fleet Roster (`scripts/ui/fleet_roster.gd`)**: Added a tinted `26px` header strip (`FLEET X vs Y`) and rendered fleet headers and compact/full-row ship names with `CicTheme.bold_font()`.
+  - **Tactical Header Bar & Bridge Comms (`scripts/ui/tactical_header_bar.gd`, `comms_log_panel.gd`)**: Bumped header phase/MET/force/incoming/pod telemetry to `12px` bold and toggle buttons to `11px` bold; bolded comms net filters/counts/station tags and enlarged the live speaking-officer portrait to `52×65` with station ribbons.
 - Build 171 (Wave 3: Strategic Modals & Bureau Drawer Chrome Visual Polish; 2026-12-16; verified via Godot 4.8 `--check-only`, `ScrollContainer` audit, and live scene boot, not yet visually verified in Godot):
   - **Bureau Drawer Terminal Header (`scripts/strategic/ui/bureau_drawer.gd`)**: Upgraded terminal title to `16px` bold and applied `CicThemeType.apply_bold` to live feedback status text and Return-to-Map CTA.
   - **Ship Status Dossier Modal (`scripts/strategic/ui/ship_dossier_modal.gd`)**: Upgraded outer card to `CicWidgetsType.make_card_style` with cyan outer glow, wrapped main modal header in a tinted header strip with bold buttons, and framed `INTERNAL HIT-LOCATION LAYOUT` and `BRIDGE WARDROOM & SHIP'S COMPANY` inside tinted section headers.

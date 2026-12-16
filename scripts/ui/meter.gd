@@ -3,6 +3,8 @@
 class_name ShipMeter
 extends Control
 
+const CicThemeType = preload("res://scripts/ui/cic_theme.gd")
+
 const FONT_SIZE := 14
 const LABEL_COLOR := Color(0.62, 0.72, 0.8)
 const VALUE_COLOR := Color(0.94, 0.93, 0.88)
@@ -35,7 +37,7 @@ static func fill_count(current: float, maximum: float, segment_count: int) -> in
 
 
 func _draw() -> void:
-	var font := ThemeDB.fallback_font
+	var font: Font = CicThemeType.bold_font()
 	draw_string(font, Vector2(0.0, FONT_SIZE), label_text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, FONT_SIZE, LABEL_COLOR)
 	draw_string(font, Vector2(0.0, FONT_SIZE), value_text, HORIZONTAL_ALIGNMENT_RIGHT, size.x, FONT_SIZE, VALUE_COLOR)
 	var bar := Rect2(0.0, 20.0, size.x, maxf(4.0, size.y - 20.0))
