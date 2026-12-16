@@ -12711,7 +12711,7 @@ func _co_card_data(sh: Dictionary) -> Dictionary:
 	var cname := str(cap.get("name", "Captain"))
 	var pid := str(cap.get("portrait_id", ""))
 	if pid == "":
-		pid = PortraitLibraryType.assign_portrait_id(sh_fac, "line", cname)
+		pid = PortraitLibraryType.assign_officer_portrait_id(sh_fac, "CO", cid, cname)
 	var doss_stats: Array = ["Personality: %s — %s" % [pname, blurb]]
 	if is_rare:
 		doss_stats.append("Perk: %s" % str(rchar.get("perk", "")))
@@ -12734,7 +12734,7 @@ func _co_card_data(sh: Dictionary) -> Dictionary:
 		var arank := str(adm_src.get("rank", "Adm."))
 		var apid := str(adm_src.get("portrait_id", ""))
 		if apid == "":
-			apid = PortraitLibraryType.assign_portrait_id(sh_fac, "nemesis" if sh_fac == "pirates" else "flag", aname)
+			apid = PortraitLibraryType.assign_officer_portrait_id(sh_fac, "ADMIRAL", "", aname)
 		adm_out = {
 			"name": "%s %s" % [arank, aname],
 			"portrait_id": apid,
@@ -13906,7 +13906,7 @@ func _build_speaker_portrait(ship: Dictionary, station: String) -> Dictionary:
 		var oname := str(od.get("name", stn))
 		var opid := str(od.get("portrait_id", ""))
 		if opid == "":
-			opid = PortraitLibraryType.assign_portrait_id(fac, "line", oname)
+			opid = PortraitLibraryType.assign_officer_portrait_id(fac, stn, "", oname)
 		return {
 			"portrait_id": opid,
 			"faction": fac,
@@ -13928,7 +13928,7 @@ func _build_speaker_portrait(ship: Dictionary, station: String) -> Dictionary:
 	var cname := str(cap.get("name", "Commanding Officer"))
 	var cpid := str(cap.get("portrait_id", ""))
 	if cpid == "":
-		cpid = PortraitLibraryType.assign_portrait_id(fac, "line", cname)
+		cpid = PortraitLibraryType.assign_officer_portrait_id(fac, "CO", str(cap.get("character_id", "")), cname)
 	return {
 		"portrait_id": cpid,
 		"faction": fac,

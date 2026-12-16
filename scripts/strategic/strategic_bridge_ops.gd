@@ -536,7 +536,7 @@ func _apply_strategic_fleet_state(tac_ships: Array, strat_ships: Array, faction_
 			var cname := str(scap.get("name", "Captain"))
 			var cpid := str(scap.get("portrait_id", ""))
 			if cpid == "":
-				cpid = PortraitLibraryType.assign_portrait_id(faction_id, "line", cname)
+				cpid = PortraitLibraryType.assign_officer_portrait_id(faction_id, "CO", str(scap.get("character_id", "")), cname)
 			ts["captain"] = {
 				"name": cname,
 				"personality": str(scap.get("personality", "steady")),
@@ -557,7 +557,7 @@ func _apply_strategic_fleet_state(tac_ships: Array, strat_ships: Array, faction_
 				var oname := str(so.get("name", r))
 				var opid := str(so.get("portrait_id", ""))
 				if opid == "":
-					opid = PortraitLibraryType.assign_portrait_id(faction_id, "line", oname)
+					opid = PortraitLibraryType.assign_officer_portrait_id(faction_id, r, "", oname)
 				toffs[r] = {
 					"name": oname,
 					"grade": str(so.get("grade", "AVG")),
@@ -689,7 +689,7 @@ func _populate_debrief_portraits(won: bool, all_withdrew: bool, h_surv: int) -> 
 		var fa_rank := str(fa.get("rank", "Adm."))
 		var fa_pid := str(fa.get("portrait_id", ""))
 		if fa_pid == "":
-			fa_pid = PortraitLibraryType.assign_portrait_id(p_fac, "flag", fa_name)
+			fa_pid = PortraitLibraryType.assign_officer_portrait_id(p_fac, "ADMIRAL", "", fa_name)
 		var fa_badge := "★ VICTORY" if won else ("WITHDRAWN" if all_withdrew else "DEFEAT")
 		var fa_bcol := Color(0.45, 1.0, 0.68) if won else (Color(1.0, 0.85, 0.42) if all_withdrew else Color(1.0, 0.45, 0.38))
 		var fa_doss := {
@@ -727,7 +727,7 @@ func _populate_debrief_portraits(won: bool, all_withdrew: bool, h_surv: int) -> 
 		var cfac := str(s.get("faction", p_fac))
 		var cpid := str(cap.get("portrait_id", ""))
 		if cpid == "":
-			cpid = PortraitLibraryType.assign_portrait_id(cfac, "line", cname)
+			cpid = PortraitLibraryType.assign_officer_portrait_id(cfac, "CO", str(cap.get("character_id", "")), cname)
 		var kills_n := int(item["kills"])
 		var cas := str(item["cas"])
 		var lost := bool(item["lost"])
@@ -752,8 +752,7 @@ func _populate_debrief_portraits(won: bool, all_withdrew: bool, h_surv: int) -> 
 		var ha_rank := str(ha.get("rank", "Adm."))
 		var ha_pid := str(ha.get("portrait_id", ""))
 		if ha_pid == "":
-			var h_role := "nemesis" if h_fac == "pirates" else "flag"
-			ha_pid = PortraitLibraryType.assign_portrait_id(h_fac, h_role, ha_name)
+			ha_pid = PortraitLibraryType.assign_officer_portrait_id(h_fac, "ADMIRAL", "", ha_name)
 		var h_badge := "DEFEATED" if h_surv == 0 else ("RETREATED" if won else "ENEMY CMD")
 		var h_bcol := Color(0.50, 1.0, 0.72) if h_surv == 0 else Color(1.0, 0.45, 0.38)
 		var ha_doss := {
