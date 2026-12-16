@@ -11,6 +11,8 @@ const SpotlightChronicleType = preload("res://scripts/strategic/spotlight_chroni
 const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
 const StrategicIconsType = preload("res://scripts/strategic/ui/strategic_icons.gd")
 const PortraitFrameType = preload("res://scripts/ui/portrait_frame.gd")
+const CicPagedListType = preload("res://scripts/ui/cic_paged_list.gd")
+const CicWidgetsType = preload("res://scripts/ui/cic_widgets.gd")
 
 signal changed(msg: String)
 
@@ -18,18 +20,22 @@ var state: StrategicStateType
 var _bound_state_id := 0
 var selected_ship_uid := ""
 
-var header_lbl: Label
+var header_pills_box: HBoxContainer
 var fsl_portrait: PortraitFrame
 var fsl_lbl: Label
+var fsl_doctrine_box: HBoxContainer
 var _spotlight_toggle_btn: Button
 var _spotlight_panel: PanelContainer
 var _spotlight_rt: RichTextLabel
 var _spotlight_open := false
 var academy_row: HBoxContainer
+var ship_list_pager: CicPagedListType
 var ship_list_box: VBoxContainer
 var wardroom_title: Label
 var wardroom_box: VBoxContainer
+var reserve_pager: CicPagedListType
 var reserve_box: VBoxContainer
+var cand_pager: CicPagedListType
 var cand_box: VBoxContainer
 
 
@@ -43,16 +49,16 @@ func _ready() -> void:
 	_build_ui()
 
 
-func _card_style(border: Color = Color(0.24, 0.48, 0.68, 0.7)) -> StyleBoxFlat:
+func _card_style(border: Color = Color(0.24, 0.48, 0.68, 0.7), pad_h: float = 8.0, pad_v: float = 6.0) -> StyleBoxFlat:
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = Color(0.03, 0.05, 0.09, 0.92)
 	sb.border_color = border
 	sb.set_border_width_all(1)
 	sb.set_corner_radius_all(4)
-	sb.content_margin_left = 8.0
-	sb.content_margin_right = 8.0
-	sb.content_margin_top = 6.0
-	sb.content_margin_bottom = 6.0
+	sb.content_margin_left = pad_h
+	sb.content_margin_right = pad_h
+	sb.content_margin_top = pad_v
+	sb.content_margin_bottom = pad_v
 	return sb
 
 
@@ -152,12 +158,10 @@ func _build_ui() -> void:
 	var top := HBoxContainer.new()
 	top.add_theme_constant_override("separation", 14)
 	add_child(top)
-	header_lbl = Label.new()
-	header_lbl.text = "BUREAU OF PERSONNEL (BuPers)"
-	header_lbl.add_theme_font_size_override("font_size", 14)
-	header_lbl.add_theme_color_override("font_color", Color(0.55, 0.90, 1.0))
-	header_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	top.add_child(header_lbl)
+	header_pills_box = HBoxContainer.new()
+	header_pills_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	header_pills_box.add_theme_constant_override("separation", 6)
+	top.add_child(header_pills_box)
 
 	academy_row = HBoxContainer.new()
 	academy_row.add_theme_constant_override("separation", 6)
@@ -172,12 +176,19 @@ func _build_ui() -> void:
 	fsl_p.add_child(fsl_hb)
 	fsl_portrait = PortraitFrameType.new()
 	fsl_hb.add_child(fsl_portrait)
+	var fsl_vb := VBoxContainer.new()
+	fsl_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	fsl_vb.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	fsl_vb.add_theme_constant_override("separation", 4)
+	fsl_hb.add_child(fsl_vb)
 	fsl_lbl = Label.new()
-	fsl_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	fsl_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	fsl_lbl.add_theme_font_size_override("font_size", 12)
+	fsl_lbl.add_theme_font_size_override("font_size", 13)
 	fsl_lbl.add_theme_color_override("font_color", Color(1.0, 0.90, 0.56))
-	fsl_hb.add_child(fsl_lbl)
+	fsl_vb.add_child(fsl_lbl)
+	fsl_doctrine_box = HBoxContainer.new()
+	fsl_doctrine_box.add_theme_constant_override("separation", 6)
+	fsl_vb.add_child(fsl_doctrine_box)
 	_spotlight_toggle_btn = Button.new()
 	_spotlight_toggle_btn.text = "★ Spotlight Cast & Nemeses"
 	_spotlight_toggle_btn.add_theme_color_override("font_color", Color(1.0, 0.88, 0.42))
@@ -215,17 +226,20 @@ func _build_ui() -> void:
 	c1.add_theme_stylebox_override("panel", _card_style())
 	cols.add_child(c1)
 	var v1 := VBoxContainer.new()
+	v1.add_theme_constant_override("separation", 4)
 	c1.add_child(v1)
+	var h1 := HBoxContainer.new()
+	h1.add_theme_constant_override("separation", 6)
+	v1.add_child(h1)
 	var l1 := Label.new()
 	l1.text = "ACTIVE WARSHIPS"
+	l1.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	l1.add_theme_color_override("font_color", Color(0.58, 0.88, 1.0))
-	v1.add_child(l1)
-	var sc1 := ScrollContainer.new()
-	sc1.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	v1.add_child(sc1)
-	ship_list_box = VBoxContainer.new()
-	ship_list_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	sc1.add_child(ship_list_box)
+	h1.add_child(l1)
+	ship_list_pager = CicPagedListType.new(13, 1, 3)
+	ship_list_pager.attach_pager_to(h1)
+	v1.add_child(ship_list_pager)
+	ship_list_box = ship_list_pager.content_box as VBoxContainer
 
 	# Column 2: Selected Ship Wardroom & Crew
 	var c2 := PanelContainer.new()
@@ -234,19 +248,17 @@ func _build_ui() -> void:
 	c2.add_theme_stylebox_override("panel", _card_style(Color(0.32, 0.62, 0.82, 0.8)))
 	cols.add_child(c2)
 	var v2 := VBoxContainer.new()
+	v2.add_theme_constant_override("separation", 4)
 	c2.add_child(v2)
 	wardroom_title = Label.new()
 	wardroom_title.text = "SHIP WARDROOM"
 	wardroom_title.add_theme_color_override("font_color", Color(1.0, 0.90, 0.52))
 	v2.add_child(wardroom_title)
-	var sc2 := ScrollContainer.new()
-	sc2.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	sc2.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	v2.add_child(sc2)
 	wardroom_box = VBoxContainer.new()
 	wardroom_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	wardroom_box.add_theme_constant_override("separation", 6)
-	sc2.add_child(wardroom_box)
+	wardroom_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	wardroom_box.add_theme_constant_override("separation", 5)
+	v2.add_child(wardroom_box)
 
 	# Column 3: Reserve Pool + Academy Recruitment Desk
 	var c3 := VBoxContainer.new()
@@ -260,27 +272,30 @@ func _build_ui() -> void:
 	r_panel.add_theme_stylebox_override("panel", _card_style())
 	c3.add_child(r_panel)
 	var rv := VBoxContainer.new()
+	rv.add_theme_constant_override("separation", 4)
 	r_panel.add_child(rv)
+	var r_hdr := HBoxContainer.new()
+	r_hdr.add_theme_constant_override("separation", 6)
+	rv.add_child(r_hdr)
 	var r_lbl := Label.new()
 	r_lbl.text = "BuPers OFFICER RESERVE (Assign to Selected Ship)"
+	r_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	r_lbl.add_theme_color_override("font_color", Color(0.55, 1.0, 0.72))
-	rv.add_child(r_lbl)
-	var sc3a := ScrollContainer.new()
-	sc3a.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	sc3a.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	rv.add_child(sc3a)
-	reserve_box = VBoxContainer.new()
-	reserve_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	reserve_box.add_theme_constant_override("separation", 5)
-	sc3a.add_child(reserve_box)
+	r_hdr.add_child(r_lbl)
+	reserve_pager = CicPagedListType.new(3, 1, 4)
+	reserve_pager.attach_pager_to(r_hdr)
+	rv.add_child(reserve_pager)
+	reserve_box = reserve_pager.content_box as VBoxContainer
 
 	var d_panel := PanelContainer.new()
 	d_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	d_panel.add_theme_stylebox_override("panel", _card_style(Color(0.75, 0.58, 0.28, 0.75)))
 	c3.add_child(d_panel)
 	var dv := VBoxContainer.new()
+	dv.add_theme_constant_override("separation", 4)
 	d_panel.add_child(dv)
 	var d_hdr := HBoxContainer.new()
+	d_hdr.add_theme_constant_override("separation", 6)
 	dv.add_child(d_hdr)
 	var d_lbl := Label.new()
 	d_lbl.text = "ACADEMY & RARE CO RECRUITMENT DESK"
@@ -296,20 +311,22 @@ func _build_ui() -> void:
 		changed.emit(str(res.get("msg", "")))
 	)
 	d_hdr.add_child(ref_btn)
-	var sc3b := ScrollContainer.new()
-	sc3b.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	sc3b.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	dv.add_child(sc3b)
-	cand_box = VBoxContainer.new()
-	cand_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	cand_box.add_theme_constant_override("separation", 5)
-	sc3b.add_child(cand_box)
+	cand_pager = CicPagedListType.new(3, 1, 4)
+	cand_pager.attach_pager_to(d_hdr)
+	dv.add_child(cand_pager)
+	cand_box = cand_pager.content_box as VBoxContainer
 
 
 func reset_for_state(st: StrategicStateType) -> void:
 	state = st
 	_bound_state_id = st.get_instance_id() if st != null else 0
 	selected_ship_uid = ""
+	if ship_list_pager != null:
+		ship_list_pager.reset_page()
+	if reserve_pager != null:
+		reserve_pager.reset_page()
+	if cand_pager != null:
+		cand_pager.reset_page()
 
 
 func refresh(st: StrategicStateType) -> void:
@@ -328,8 +345,12 @@ func refresh(st: StrategicStateType) -> void:
 	var bp := BuPersType.ensure_empire_bupers(state, pf)
 	var grads := BuPersType.annual_crew_graduation(state, pf)
 	var payroll := BuPersType.annual_payroll(state, pf)
-	header_lbl.text = "Crew Pool: %d ratings (+%d/yr graduation)   ·   Officers: %d (%d Cr/yr)   ·   Academy: %d Cr/yr" % [
-		int(bp["crew_pool"]), grads, int(payroll["officer_count"]), int(payroll["officers_cr"]), int(payroll["academy_cr"])]
+	if header_pills_box != null:
+		for ch in header_pills_box.get_children():
+			ch.queue_free()
+		header_pills_box.add_child(CicWidgetsType.make_stat_pill("crew", "Crew: %d (+%d/yr)" % [int(bp["crew_pool"]), grads], Color(0.55, 0.92, 1.0), "Available ratings in reserve pool and annual Naval Academy graduations."))
+		header_pills_box.add_child(CicWidgetsType.make_stat_pill("bupers", "Officers: %d (%d Cr/yr)" % [int(payroll["officer_count"]), int(payroll["officers_cr"])], Color(0.55, 1.0, 0.78), "Total commissioned officers on active roster and annual officer payroll."))
+		header_pills_box.add_child(CicWidgetsType.make_stat_pill("credits", "Academy: %d Cr/yr" % int(payroll["academy_cr"]), Color(1.0, 0.86, 0.44), "Annual Naval Academy funding tier cost."))
 	if _spotlight_toggle_btn != null:
 		SpotlightChronicleType.sync_cast_from_state(state)
 		var ch_bp := SpotlightChronicleType.ensure_chronicle(state)
@@ -342,7 +363,7 @@ func refresh(st: StrategicStateType) -> void:
 		if fsl_portrait != null:
 			var fsl_pid := str(fsl.get("portrait_id", "%s/flag_01" % pf)) if not fsl.is_empty() else ("%s/flag_01" % pf)
 			var fsl_name := str(fsl.get("name", "Admiral")) if not fsl.is_empty() else "FSL"
-			fsl_portrait.configure(fsl_pid, pf, fsl_name, Color(1.0, 0.84, 0.34, 0.92), Vector2(38.0, 48.0), false, true, false, fsl_name)
+			fsl_portrait.configure(fsl_pid, pf, fsl_name, Color(1.0, 0.84, 0.34, 0.92), Vector2(64.0, 80.0), false, true, false, fsl_name)
 			if not fsl.is_empty():
 				fsl_portrait.set_dossier({
 					"title": fsl_name,
@@ -353,16 +374,23 @@ func refresh(st: StrategicStateType) -> void:
 				})
 			else:
 				fsl_portrait.set_dossier({})
+		if fsl_doctrine_box != null:
+			for ch in fsl_doctrine_box.get_children():
+				ch.queue_free()
 		if not fsl.is_empty():
-			fsl_lbl.text = "%s: %s (%s · %d mo in office · Appointed by %s)  —  Empire-Wide: %s" % [
+			fsl_lbl.text = "%s — %s (%s · %d mo · %s)" % [
 				HighCommandType.title_for_faction(pf).to_upper(),
 				str(fsl.get("name", "Admiral")),
 				str(fsl.get("trait", "High Command")),
 				int(fsl.get("tenure_months", 0)),
-				HighCommandType.appointing_body(pf),
-				str(fsl.get("summary", ""))]
+				HighCommandType.appointing_body(pf)]
+			if fsl_doctrine_box != null:
+				fsl_doctrine_box.visible = true
+				fsl_doctrine_box.add_child(CicWidgetsType.make_stat_pill("star_ally", "Empire-Wide: %s" % str(fsl.get("summary", "")), Color(1.0, 0.88, 0.42), "Empire-wide High Command doctrinal bonus granted while this officer holds office."))
 		else:
 			fsl_lbl.text = "%s: Pending appointment by %s" % [HighCommandType.title_for_faction(pf).to_upper(), HighCommandType.appointing_body(pf)]
+			if fsl_doctrine_box != null:
+				fsl_doctrine_box.visible = false
 
 	# Academy funding tier buttons
 	for ch in academy_row.get_children():
@@ -441,6 +469,8 @@ func refresh(st: StrategicStateType) -> void:
 	_refresh_wardroom(selected_ship, selected_fleet_name, selected_fleet_id, bp)
 	_refresh_reserve(bp)
 	_refresh_candidates(bp)
+	if ship_list_pager != null:
+		ship_list_pager.sync_pages()
 	GameSettingsType.apply_scale_to_tree(self)
 
 
@@ -483,14 +513,21 @@ func _refresh_wardroom(ship: Dictionary, fleet_name: String, fleet_id: String = 
 			pax_v.add_child(pl)
 	var cap: Dictionary = ship.get("captain", {})
 	var sname := str(ship.get("name", "Warship"))
-	_add_billet_row(uid, "CO", cap, sname)
+	var billet_grid := GridContainer.new()
+	billet_grid.columns = 2
+	billet_grid.add_theme_constant_override("h_separation", 6)
+	billet_grid.add_theme_constant_override("v_separation", 6)
+	billet_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	billet_grid.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	wardroom_box.add_child(billet_grid)
+	_add_billet_row(uid, "CO", cap, sname, billet_grid)
 	var offs: Dictionary = ship.get("officers", {})
 	for role in BuPersType.STATION_ROLES:
-		_add_billet_row(uid, role, offs.get(role, {}) as Dictionary, sname)
+		_add_billet_row(uid, role, offs.get(role, {}) as Dictionary, sname, billet_grid)
 
 	# Ship's company (Crew) card
 	var cp := PanelContainer.new()
-	cp.add_theme_stylebox_override("panel", _card_style(Color(0.25, 0.65, 0.50, 0.8)))
+	cp.add_theme_stylebox_override("panel", _card_style(Color(0.25, 0.65, 0.50, 0.8), 7.0, 5.0))
 	wardroom_box.add_child(cp)
 	var cv := VBoxContainer.new()
 	cp.add_child(cv)
@@ -532,11 +569,14 @@ func _refresh_wardroom(ship: Dictionary, fleet_name: String, fleet_id: String = 
 	brow.add_child(drill_btn)
 
 
-func _add_billet_row(ship_uid: String, role: String, off: Dictionary, ship_name: String = "") -> void:
+func _add_billet_row(ship_uid: String, role: String, off: Dictionary, ship_name: String = "", target_box: Container = null) -> void:
 	var pc := PanelContainer.new()
 	var is_rare := str(off.get("character_id", "")) != ""
-	pc.add_theme_stylebox_override("panel", _card_style(Color(0.95, 0.78, 0.30, 0.85) if is_rare else Color(0.22, 0.38, 0.54, 0.7)))
-	wardroom_box.add_child(pc)
+	pc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	pc.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	pc.add_theme_stylebox_override("panel", _card_style(Color(0.95, 0.78, 0.30, 0.85) if is_rare else Color(0.22, 0.38, 0.54, 0.7), 6.0, 5.0))
+	var host_box: Container = target_box if target_box != null else wardroom_box
+	host_box.add_child(pc)
 	var hb := HBoxContainer.new()
 	hb.add_theme_constant_override("separation", 8)
 	pc.add_child(hb)
@@ -797,6 +837,8 @@ func _refresh_reserve(bp: Dictionary) -> void:
 		e.add_theme_font_size_override("font_size", 11)
 		e.add_theme_color_override("font_color", Color(0.62, 0.72, 0.82))
 		reserve_box.add_child(e)
+		if reserve_pager != null:
+			reserve_pager.sync_pages()
 		return
 	var sel_loc := BuPersType.find_ship_by_uid(state, state.player_faction, selected_ship_uid) if selected_ship_uid != "" else {}
 	var sel_flt: Dictionary = sel_loc.get("fleet", {}) if not sel_loc.is_empty() else {}
@@ -912,6 +954,8 @@ func _refresh_reserve(bp: Dictionary) -> void:
 			changed.emit(str(res.get("msg", "")))
 		)
 		row2.add_child(btn)
+	if reserve_pager != null:
+		reserve_pager.sync_pages()
 
 
 func _refresh_candidates(bp: Dictionary) -> void:
@@ -928,6 +972,8 @@ func _refresh_candidates(bp: Dictionary) -> void:
 		e.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		e.add_theme_font_size_override("font_size", 11)
 		cand_box.add_child(e)
+		if cand_pager != null:
+			cand_pager.sync_pages()
 		return
 	for item in cands:
 		var c: Dictionary = item
@@ -993,6 +1039,8 @@ func _refresh_candidates(bp: Dictionary) -> void:
 			changed.emit(str(res.get("msg", "")))
 		)
 		hb.add_child(hbtn)
+	if cand_pager != null:
+		cand_pager.sync_pages()
 
 
 func _build_officer_dossier(off: Dictionary, role: String, assignment_label: String = "") -> Dictionary:

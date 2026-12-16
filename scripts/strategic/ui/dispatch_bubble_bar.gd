@@ -9,6 +9,7 @@ const CicThemeType = preload("res://scripts/ui/cic_theme.gd")
 const MilspecPanelType = preload("res://scripts/ui/milspec_panel.gd")
 const StrategicStateType = preload("res://scripts/strategic/strategic_state.gd")
 const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
+const CicPagedListType = preload("res://scripts/ui/cic_paged_list.gd")
 
 signal focus_system_requested(sys_id: String)
 signal open_bureau_requested(tab_id: String)
@@ -42,7 +43,8 @@ var _card_hdr_lbl: Label
 var _card_body_lbl: RichTextLabel
 var _card_action_btn: Button
 var history_card: MilspecPanelType
-var _history_body_lbl: RichTextLabel
+var _history_pager: CicPagedListType
+var _history_box: VBoxContainer
 var _history_open := false
 var filter_card: MilspecPanelType
 var _filter_open := false
@@ -204,10 +206,10 @@ func _build_ui() -> void:
 	)
 	c_foot.add_child(c_dis)
 
-	# Compact history popover (toggled via Log button)
+	# Compact history popover (toggled via Log button — zero scroll!)
 	history_card = MilspecPanelType.new(true, true, 12.0, 10.0)
 	history_card.bracket_length = 7.0
-	history_card.custom_minimum_size = Vector2(490.0, 230.0)
+	history_card.custom_minimum_size = Vector2(500.0, 0.0)
 	history_card.visible = false
 	root_v.add_child(history_card)
 
@@ -215,12 +217,18 @@ func _build_ui() -> void:
 	hv.add_theme_constant_override("separation", 6)
 	history_card.add_child(hv)
 	var hh := HBoxContainer.new()
+	hh.add_theme_constant_override("separation", 6)
 	hv.add_child(hh)
 	var hl := Label.new()
 	hl.text = "ADMIRALTY DISPATCH HISTORY (RECENT %d)" % MAX_HISTORY_LINES
 	hl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hl.add_theme_font_size_override("font_size", 11)
 	hh.add_child(hl)
+	_history_pager = CicPagedListType.new(10, 1, 3)
+	_history_pager.custom_minimum_size = Vector2(470.0, 0.0)
+	_history_pager.size_flags_vertical = Control.SIZE_FILL
+	_history_pager.content_box.size_flags_vertical = Control.SIZE_FILL
+	_history_pager.attach_pager_to(hh)
 	var h_close := Button.new()
 	h_close.text = "✕"
 	h_close.pressed.connect(func() -> void:
@@ -229,17 +237,8 @@ func _build_ui() -> void:
 	)
 	hh.add_child(h_close)
 
-	var h_scroll := ScrollContainer.new()
-	h_scroll.custom_minimum_size = Vector2(465.0, 190.0)
-	h_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	hv.add_child(h_scroll)
-	_history_body_lbl = RichTextLabel.new()
-	_history_body_lbl.bbcode_enabled = true
-	_history_body_lbl.fit_content = true
-	_history_body_lbl.scroll_active = false
-	_history_body_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_history_body_lbl.add_theme_font_size_override("normal_font_size", 11)
-	h_scroll.add_child(_history_body_lbl)
+	hv.add_child(_history_pager)
+	_history_box = _history_pager.content_box as VBoxContainer
 
 	# Build 148: Opt-In Alert Filter Popover (toggled via Alerts button — zero scroll!)
 	filter_card = MilspecPanelType.new(true, true, 12.0, 10.0)
@@ -446,6 +445,8 @@ func reset_for_state(st: StrategicStateType) -> void:
 		history_card.visible = false
 	if filter_card != null:
 		filter_card.visible = false
+	if _history_pager != null:
+		_history_pager.reset_page()
 	_sync_filter_checkboxes()
 	if st == null:
 		_rebuild_strip()
@@ -638,16 +639,34 @@ func _toggle_filter() -> void:
 
 
 func _refresh_history() -> void:
-	if _history_body_lbl == null or state == null:
+	if _history_box == null or state == null:
 		return
-	var out := PackedStringArray()
-	var cnt := mini(MAX_HISTORY_LINES, state.events_log.size())
-	for i in range(cnt):
-		var ev: Dictionary = state.events_log[i]
-		var info := _classify_event(ev, state)
-		var col_hex := "#" + _category_color(str(info["category"])).to_html(false)
-		out.append("[color=%s][%s][/color] %s" % [col_hex, str(ev.get("date", "")), str(ev.get("text", ""))])
-	_history_body_lbl.text = "\n".join(out) if not out.is_empty() else "[i]No admiralty dispatches recorded yet.[/i]"
+	for ch in _history_box.get_children():
+		ch.queue_free()
+	var cnt: int = mini(MAX_HISTORY_LINES, state.events_log.size())
+	if cnt <= 0:
+		var empty_l := Label.new()
+		empty_l.text = "No admiralty dispatches recorded yet."
+		empty_l.add_theme_font_size_override("font_size", 11)
+		empty_l.add_theme_color_override("font_color", CicThemeType.token("text_dim"))
+		_history_box.add_child(empty_l)
+	else:
+		for i in range(cnt):
+			var ev_raw: Variant = state.events_log[i]
+			if typeof(ev_raw) != TYPE_DICTIONARY:
+				continue
+			var ev: Dictionary = ev_raw
+			var info: Dictionary = _classify_event(ev, state)
+			var col: Color = _category_color(str(info.get("category", "intel")))
+			var lbl := Label.new()
+			lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			lbl.add_theme_font_size_override("font_size", 11)
+			lbl.add_theme_color_override("font_color", col)
+			lbl.text = "[%s] %s" % [str(ev.get("date", "")), str(ev.get("text", ""))]
+			_history_box.add_child(lbl)
+	if _history_pager != null:
+		_history_pager.sync_pages()
 
 
 func _category_color(cat: String) -> Color:

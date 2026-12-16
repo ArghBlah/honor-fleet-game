@@ -7,6 +7,7 @@ const ShipDesignerType = preload("res://scripts/strategic/ship_designer.gd")
 const BuResType = preload("res://scripts/strategic/bures_system.gd")
 const HitGridPreviewType = preload("res://scripts/strategic/ui/hit_grid_preview.gd")
 const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
+const CicPagedListType = preload("res://scripts/ui/cic_paged_list.gd")
 
 signal design_saved(msg: String)
 
@@ -14,6 +15,7 @@ var state: StrategicStateType
 var _bound_state_id := 0
 var working_design: Dictionary = {}
 
+var saved_pager: CicPagedListType
 var saved_list_box: VBoxContainer
 var clone_opt: OptionButton
 var name_edit: LineEdit
@@ -159,17 +161,18 @@ func _build_ui() -> void:
 	cl_row.add_child(cl_btn)
 
 	lv.add_child(HSeparator.new())
+	var lh3_hdr := HBoxContainer.new()
+	lh3_hdr.add_theme_constant_override("separation", 6)
+	lv.add_child(lh3_hdr)
 	var lh3 := Label.new()
 	lh3.text = "SAVED EMPIRE DESIGNS"
+	lh3.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	lh3.add_theme_color_override("font_color", Color(0.50, 1.0, 0.72))
-	lv.add_child(lh3)
-	var sc_saved := ScrollContainer.new()
-	sc_saved.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	lv.add_child(sc_saved)
-	saved_list_box = VBoxContainer.new()
-	saved_list_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	saved_list_box.add_theme_constant_override("separation", 4)
-	sc_saved.add_child(saved_list_box)
+	lh3_hdr.add_child(lh3)
+	saved_pager = CicPagedListType.new(6, 1, 4)
+	saved_pager.attach_pager_to(lh3_hdr)
+	lv.add_child(saved_pager)
+	saved_list_box = saved_pager.content_box as VBoxContainer
 
 	# Center Column: Name, Space Budget & Modular Slot Counters
 	var cp := PanelContainer.new()
@@ -264,6 +267,8 @@ func _build_ui() -> void:
 func reset_working_design() -> void:
 	working_design = {}
 	_bound_state_id = 0
+	if saved_pager != null:
+		saved_pager.reset_page()
 
 
 func refresh(st: StrategicStateType) -> void:
@@ -317,6 +322,8 @@ func _refresh_saved_list() -> void:
 		e.add_theme_font_size_override("font_size", 11)
 		e.add_theme_color_override("font_color", Color(0.66, 0.76, 0.86))
 		saved_list_box.add_child(e)
+	if saved_pager != null:
+		saved_pager.sync_pages()
 
 
 func _refresh_editor() -> void:

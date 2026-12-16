@@ -8,6 +8,7 @@ signal return_to_menu_requested
 const ConquestSystemType = preload("res://scripts/strategic/conquest_system.gd")
 const SpotlightChronicleType = preload("res://scripts/strategic/spotlight_chronicle.gd")
 const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
+const CicPagedListType = preload("res://scripts/ui/cic_paged_list.gd")
 
 var state = null
 var is_proclamation_mode := false
@@ -21,6 +22,7 @@ var summary_lbl: RichTextLabel
 var stats_lbl: RichTextLabel
 var tab_objectives_btn: Button
 var tab_history_btn: Button
+var tracks_pager: CicPagedListType
 var tracks_box: VBoxContainer
 var continue_btn: Button
 var menu_btn: Button
@@ -85,6 +87,8 @@ func _ready() -> void:
 	tab_objectives_btn.custom_minimum_size = Vector2(190, 30)
 	tab_objectives_btn.pressed.connect(func() -> void:
 		_active_tab = "objectives"
+		if tracks_pager != null:
+			tracks_pager.page_idx = 0
 		refresh()
 	)
 	tab_row.add_child(tab_objectives_btn)
@@ -94,19 +98,16 @@ func _ready() -> void:
 	tab_history_btn.custom_minimum_size = Vector2(190, 30)
 	tab_history_btn.pressed.connect(func() -> void:
 		_active_tab = "history"
+		if tracks_pager != null:
+			tracks_pager.page_idx = 0
 		refresh()
 	)
 	tab_row.add_child(tab_history_btn)
 
-	var scroll := ScrollContainer.new()
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	root_v.add_child(scroll)
-
-	tracks_box = VBoxContainer.new()
-	tracks_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	tracks_box.add_theme_constant_override("separation", 8)
-	scroll.add_child(tracks_box)
+	tracks_pager = CicPagedListType.new(4, 1, 8)
+	root_v.add_child(tracks_pager)
+	tracks_pager.attach_pager_to(tab_row)
+	tracks_box = tracks_pager.content_box as VBoxContainer
 
 	stats_lbl = RichTextLabel.new()
 	stats_lbl.bbcode_enabled = true
@@ -138,6 +139,8 @@ func open_objectives(st, start_tab: String = "objectives") -> void:
 	state = st
 	is_proclamation_mode = false
 	_active_tab = start_tab if start_tab in ["objectives", "history"] else "objectives"
+	if tracks_pager != null:
+		tracks_pager.page_idx = 0
 	refresh()
 	visible = true
 	move_to_front()
@@ -148,6 +151,8 @@ func open_proclamation(st) -> void:
 	state = st
 	is_proclamation_mode = true
 	_active_tab = "objectives"
+	if tracks_pager != null:
+		tracks_pager.page_idx = 0
 	refresh()
 	visible = true
 	move_to_front()
@@ -255,6 +260,10 @@ func refresh() -> void:
 		owned_sys, int(obj["total_systems"]), int(obj["systems_conquered"]), int(obj["capitals_captured"]),
 		int(obj["empires_eliminated"]), int(obj["fleet_count"]), int(obj["ship_count"]),
 		int(obj["active_sieges_ours"]), int(obj["blockaded_ours"])]
+
+	if tracks_pager != null:
+		tracks_pager.items_per_page = 4 if _active_tab == "objectives" else 8
+		tracks_pager.sync_pages()
 
 
 func _render_naval_history() -> void:

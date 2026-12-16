@@ -7,6 +7,8 @@ const BuLogType = preload("res://scripts/strategic/bulog_system.gd")
 const LogisticsConvoysType = preload("res://scripts/strategic/logistics_convoys.gd")
 const MissileTypesType = preload("res://scripts/combat/missile_types.gd")
 const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
+const CicPagedListType = preload("res://scripts/ui/cic_paged_list.gd")
+const CicWidgetsType = preload("res://scripts/ui/cic_widgets.gd")
 
 signal changed(msg: String)
 
@@ -16,14 +18,16 @@ var updating_ui := false
 
 var mode_prod_btn: Button
 var mode_conv_btn: Button
-var summary_lbl: Label
+var summary_pills_box: HBoxContainer
 var stocks_lbl: Label
 var buy_msl_btn: Button
 var buy_spr_btn: Button
 
 # Mode 1: Production & Depots
 var prod_root: VBoxContainer
+var sys_pager: CicPagedListType
 var sys_list_box: VBoxContainer
+var resupply_pager: CicPagedListType
 var resupply_box: VBoxContainer
 
 # Mode 2: Military Supply Convoys
@@ -39,6 +43,7 @@ var custom_ord_tot_lbl: Label
 var repeat_chk: CheckBox
 var cargo_desc_lbl: Label
 var dispatch_btn: Button
+var convoy_pager: CicPagedListType
 var active_convoys_box: VBoxContainer
 var civ_summary_lbl: Label
 
@@ -95,11 +100,10 @@ func _build_ui() -> void:
 	)
 	mode_row.add_child(mode_conv_btn)
 
-	summary_lbl = Label.new()
-	summary_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	summary_lbl.add_theme_font_size_override("font_size", 13)
-	summary_lbl.add_theme_color_override("font_color", Color(0.62, 0.92, 1.0))
-	mode_row.add_child(summary_lbl)
+	summary_pills_box = HBoxContainer.new()
+	summary_pills_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	summary_pills_box.add_theme_constant_override("separation", 6)
+	mode_row.add_child(summary_pills_box)
 
 	buy_msl_btn = Button.new()
 	buy_msl_btn.text = "Buy +%d Msl (%d Cr)" % [BuLogType.EMERGENCY_MISSILES_QTY, BuLogType.EMERGENCY_MISSILES_CR]
@@ -145,36 +149,40 @@ func _build_ui() -> void:
 	sys_panel.add_theme_stylebox_override("panel", _card_style(Color(0.28, 0.56, 0.78, 0.78)))
 	prod_root.add_child(sys_panel)
 	var sv := VBoxContainer.new()
+	sv.add_theme_constant_override("separation", 4)
 	sys_panel.add_child(sv)
+	var sh := HBoxContainer.new()
+	sh.add_theme_constant_override("separation", 6)
+	sv.add_child(sh)
 	var sl := Label.new()
 	sl.text = "OWNED STAR SYSTEMS — PRODUCTION FOCUS & NAVAL DEPOTS"
+	sl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	sl.add_theme_color_override("font_color", Color(0.55, 0.90, 1.0))
-	sv.add_child(sl)
-	var sc := ScrollContainer.new()
-	sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	sv.add_child(sc)
-	sys_list_box = VBoxContainer.new()
-	sys_list_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	sys_list_box.add_theme_constant_override("separation", 6)
-	sc.add_child(sys_list_box)
+	sh.add_child(sl)
+	sys_pager = CicPagedListType.new(5, 1, 5)
+	sys_pager.attach_pager_to(sh)
+	sv.add_child(sys_pager)
+	sys_list_box = sys_pager.content_box as VBoxContainer
 
 	var res_panel := PanelContainer.new()
-	res_panel.custom_minimum_size = Vector2(0.0, 125.0)
+	res_panel.custom_minimum_size = Vector2(0.0, 138.0)
 	res_panel.add_theme_stylebox_override("panel", _card_style(Color(0.35, 0.72, 0.55, 0.78)))
 	prod_root.add_child(res_panel)
 	var rv := VBoxContainer.new()
+	rv.add_theme_constant_override("separation", 4)
 	res_panel.add_child(rv)
+	var rh := HBoxContainer.new()
+	rh.add_theme_constant_override("separation", 6)
+	rv.add_child(rh)
 	var rl := Label.new()
 	rl.text = "ORBITING FLEET ORDNANCE RESUPPLY (Instant Rearm at Friendly Systems)"
+	rl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	rl.add_theme_color_override("font_color", Color(0.52, 1.0, 0.72))
-	rv.add_child(rl)
-	var rsc := ScrollContainer.new()
-	rsc.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	rv.add_child(rsc)
-	resupply_box = VBoxContainer.new()
-	resupply_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	resupply_box.add_theme_constant_override("separation", 4)
-	rsc.add_child(resupply_box)
+	rh.add_child(rl)
+	resupply_pager = CicPagedListType.new(3, 1, 4)
+	resupply_pager.attach_pager_to(rh)
+	rv.add_child(resupply_pager)
+	resupply_box = resupply_pager.content_box as VBoxContainer
 
 	# --- MODE 2: PHYSICAL MILITARY SUPPLY CONVOYS ---
 	convoy_root = VBoxContainer.new()
@@ -289,18 +297,20 @@ func _build_ui() -> void:
 	act_panel.add_theme_stylebox_override("panel", _card_style(Color(0.32, 0.62, 0.85, 0.78)))
 	convoy_root.add_child(act_panel)
 	var av := VBoxContainer.new()
+	av.add_theme_constant_override("separation", 4)
 	act_panel.add_child(av)
+	var ah := HBoxContainer.new()
+	ah.add_theme_constant_override("separation", 6)
+	av.add_child(ah)
 	var al := Label.new()
 	al.text = "ACTIVE MILITARY SUPPLY CONVOYS IN TRANSIT"
+	al.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	al.add_theme_color_override("font_color", Color(0.58, 0.92, 1.0))
-	av.add_child(al)
-	var asc := ScrollContainer.new()
-	asc.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	av.add_child(asc)
-	active_convoys_box = VBoxContainer.new()
-	active_convoys_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	active_convoys_box.add_theme_constant_override("separation", 5)
-	asc.add_child(active_convoys_box)
+	ah.add_child(al)
+	convoy_pager = CicPagedListType.new(6, 1, 4)
+	convoy_pager.attach_pager_to(ah)
+	av.add_child(convoy_pager)
+	active_convoys_box = convoy_pager.content_box as VBoxContainer
 
 	var civ_panel := PanelContainer.new()
 	civ_panel.add_theme_stylebox_override("panel", _card_style(Color(0.32, 0.68, 0.64, 0.72)))
@@ -407,6 +417,18 @@ func _on_dispatch_pressed() -> void:
 	changed.emit(str(res.get("msg", "")))
 
 
+func reset_for_state(st: StrategicStateType) -> void:
+	state = st
+	active_mode = "production"
+	_sync_mode_visibility()
+	if sys_pager != null:
+		sys_pager.reset_page()
+	if resupply_pager != null:
+		resupply_pager.reset_page()
+	if convoy_pager != null:
+		convoy_pager.reset_page()
+
+
 func refresh(st: StrategicStateType) -> void:
 	state = st
 	if state == null or sys_list_box == null:
@@ -417,8 +439,15 @@ func refresh(st: StrategicStateType) -> void:
 	var emp_st := BuLogType.ensure_missile_stocks(emp)
 	var proj := BuLogType.projected_monthly_output(state, pf)
 	var pbd: Dictionary = proj.get("missile_breakdown", {})
-	summary_lbl.text = "Yield: +%d Cr · +%d Msl · +%d Spr /mo" % [
-		roundi(float(proj["econ_cr"])), int(proj["missiles"]), int(proj["spares"])]
+	var cr_mo := roundi(float(proj["econ_cr"]))
+	var msl_mo := int(proj["missiles"])
+	var spr_mo := int(proj["spares"])
+	if summary_pills_box != null:
+		for ch in summary_pills_box.get_children():
+			ch.queue_free()
+		summary_pills_box.add_child(CicWidgetsType.make_stat_pill("credits", "+%d Cr/mo" % cr_mo, Color(1.0, 0.86, 0.44), "Projected monthly Empire economic yield from controlled star systems."))
+		summary_pills_box.add_child(CicWidgetsType.make_stat_pill("missiles", "+%d Msl/mo" % msl_mo, Color(0.55, 0.92, 1.0), "Projected monthly total Missile production across all Naval Depots."))
+		summary_pills_box.add_child(CicWidgetsType.make_stat_pill("spares", "+%d Spr/mo" % spr_mo, Color(0.55, 1.0, 0.78), "Projected monthly Spares production across controlled systems and depots."))
 	if stocks_lbl != null:
 		stocks_lbl.text = "ORDNANCE STOCKPILES:  Standard %d (+%d/mo)  ·  EXT %d (+%d)  ·  Stealth %d (+%d)  ·  EW %d (+%d)  ·  Probe %d (+%d)" % [
 			int(emp_st["standard"]), int(pbd.get("standard", 0)),
@@ -629,6 +658,8 @@ func _refresh_production(pf: String, emp: Dictionary, proj: Dictionary) -> void:
 				changed.emit(str(res.get("msg", "")))
 			)
 			ord_row.add_child(pbtn)
+	if sys_pager != null:
+		sys_pager.sync_pages()
 
 	# Orbiting fleet resupply list
 	for ch in resupply_box.get_children():
@@ -668,6 +699,8 @@ func _refresh_production(pf: String, emp: Dictionary, proj: Dictionary) -> void:
 		ok.add_theme_font_size_override("font_size", 11)
 		ok.add_theme_color_override("font_color", Color(0.58, 0.86, 0.70))
 		resupply_box.add_child(ok)
+	if resupply_pager != null:
+		resupply_pager.sync_pages()
 
 
 func _refresh_convoys(pf: String) -> void:
@@ -786,6 +819,8 @@ func _refresh_convoys(pf: String) -> void:
 		none_l.add_theme_font_size_override("font_size", 11)
 		none_l.add_theme_color_override("font_color", Color(0.68, 0.82, 0.92))
 		active_convoys_box.add_child(none_l)
+	if convoy_pager != null:
+		convoy_pager.sync_pages()
 
 	# Civilian traffic overview
 	var my_traders := 0

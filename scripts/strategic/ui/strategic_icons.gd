@@ -159,6 +159,58 @@ static func get_icon(kind: String, tint: Color = Color.WHITE) -> ImageTexture:
 			_draw_line(img, 13, 9, 8, 4, tint, 2)
 			_draw_rect(img, 14, 1, 1, 5, Color(1.0, 0.90, 0.45, 1.0))
 			_draw_rect(img, 12, 3, 5, 1, Color(1.0, 0.90, 0.45, 1.0))
+		"radar_dish":
+			# SIGINT & FTL Recon Nets — angled dish + signal arcs
+			_draw_line(img, 4, 14, 10, 8, tint, 2)
+			_draw_rect(img, 3, 14, 6, 2, tint)
+			_draw_line(img, 3, 7, 10, 14, tint, 2)
+			_draw_line(img, 10, 4, 13, 4, tint, 1)
+			_draw_line(img, 13, 4, 14, 8, tint, 1)
+			_draw_line(img, 12, 2, 16, 2, tint, 1)
+			_draw_line(img, 16, 2, 16, 6, tint, 1)
+			_draw_disc(img, 9, 8, 2, tint)
+		"spy_mask":
+			# Deep-Cover Station Chiefs — hooded visor silhouette
+			_draw_line(img, 9, 2, 15, 7, tint, 2)
+			_draw_line(img, 9, 2, 3, 7, tint, 2)
+			_draw_rect(img, 3, 7, 2, 8, tint)
+			_draw_rect(img, 13, 7, 2, 8, tint)
+			_draw_rect(img, 4, 14, 10, 2, tint)
+			_draw_rect(img, 5, 8, 3, 2, Color(0.98, 0.84, 0.42, 1.0))
+			_draw_rect(img, 10, 8, 3, 2, Color(0.98, 0.84, 0.42, 1.0))
+		"shield_check":
+			# Counter-Intelligence & Grayson Armor — armored shield with bright chevron
+			_draw_line(img, 9, 2, 15, 5, tint, 2)
+			_draw_line(img, 9, 2, 3, 5, tint, 2)
+			_draw_rect(img, 3, 5, 2, 6, tint)
+			_draw_rect(img, 13, 5, 2, 6, tint)
+			_draw_line(img, 3, 11, 9, 16, tint, 2)
+			_draw_line(img, 14, 11, 9, 16, tint, 2)
+			_draw_line(img, 6, 9, 8, 11, tint, 2)
+			_draw_line(img, 8, 11, 12, 7, tint, 2)
+		"lightning_ops":
+			# Black-Ops & Covert Action — sharp covert lightning bolt
+			_draw_line(img, 11, 2, 5, 9, tint, 2)
+			_draw_rect(img, 5, 8, 7, 2, tint)
+			_draw_line(img, 11, 9, 6, 15, tint, 2)
+			_draw_rect(img, 10, 2, 2, 2, tint)
+		"star_ally":
+			# Minor Polity Ally / Milestone Star
+			_draw_line(img, 9, 2, 9, 15, tint, 2)
+			_draw_line(img, 2, 9, 15, 9, tint, 2)
+			_draw_line(img, 4, 4, 13, 13, tint, 1)
+			_draw_line(img, 13, 4, 4, 13, tint, 1)
+			_draw_disc(img, 9, 9, 3, tint)
+		"clock_days":
+			# Duration / Countdown Clock
+			_draw_ring(img, 9, 9, 7, 2, tint)
+			_draw_rect(img, 8, 4, 2, 6, tint)
+			_draw_rect(img, 8, 8, 5, 2, tint)
+		"dock_ring":
+			# Orbital Docking Starbase Ring
+			_draw_ring(img, 9, 9, 6, 2, tint)
+			_draw_rect(img, 1, 8, 16, 2, tint)
+			_draw_disc(img, 9, 9, 2, tint)
 		_:
 			_draw_disc(img, 9, 9, 5, tint)
 	var tex := ImageTexture.create_from_image(img)

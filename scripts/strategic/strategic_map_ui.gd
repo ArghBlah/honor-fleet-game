@@ -36,6 +36,7 @@ const InSystemMovementType = preload("res://scripts/strategic/in_system_movement
 const TradeLanesType = preload("res://scripts/strategic/trade_lanes.gd")
 const FlashpointOpsType = preload("res://scripts/strategic/flashpoint_ops.gd")
 const GalacticEventsType = preload("res://scripts/strategic/galactic_events.gd")
+const CicPagedListType = preload("res://scripts/ui/cic_paged_list.gd")
 
 const FAST_HEAVY_INTERVAL := 0.28
 
@@ -113,7 +114,9 @@ var oni_dossier_cue_btn: Button
 var speed_btns: Dictionary = {}
 var sync_banner: PanelContainer
 var sync_banner_lbl: Label
+var fleet_list_pager: CicPagedListType
 var fleet_list_box: VBoxContainer
+var _fleet_list_hdr_lbl: Label
 var dispatch_bubble_bar: DispatchBubbleBarType
 var left_fleet_panel: MilspecPanelType
 var fleet_panel_title: Label
@@ -136,10 +139,16 @@ var sys_panel_title: Label
 var sys_panel_sub: Label
 var sys_panel_owner: Label
 var system_infra_body: RichTextLabel
+var system_orbit_pager: CicPagedListType
 var system_orbit_box: VBoxContainer
+var _system_orbit_hdr_lbl: Label
 var inspector_title: Label
 var inspector_body: RichTextLabel
+var inspector_ships_pager: CicPagedListType
 var inspector_ships_box: VBoxContainer
+var _inspector_ships_hdr_lbl: Label
+var _last_inspected_fleet_id: String = ""
+var _last_inspected_sys_id: String = ""
 var inspector_actions_box: VBoxContainer
 var cancel_route_btn: Button
 var log_box: RichTextLabel
@@ -737,13 +746,22 @@ func _build_hud() -> void:
 	)
 	sb_hb.add_child(sb_clr)
 
-	var fl_scroll := ScrollContainer.new()
-	fl_scroll.custom_minimum_size = Vector2(0.0, 108.0)
-	lfp_v.add_child(fl_scroll)
-	fleet_list_box = VBoxContainer.new()
-	fleet_list_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	fleet_list_box.add_theme_constant_override("separation", 4)
-	fl_scroll.add_child(fleet_list_box)
+	var fl_hdr_row := HBoxContainer.new()
+	fl_hdr_row.add_theme_constant_override("separation", 6)
+	lfp_v.add_child(fl_hdr_row)
+	_fleet_list_hdr_lbl = Label.new()
+	_fleet_list_hdr_lbl.text = "ACTIVE TASK FORCES"
+	_fleet_list_hdr_lbl.clip_text = true
+	_fleet_list_hdr_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_fleet_list_hdr_lbl.add_theme_font_size_override("font_size", 11)
+	_fleet_list_hdr_lbl.add_theme_color_override("font_color", CicThemeType.token("text_muted"))
+	fl_hdr_row.add_child(_fleet_list_hdr_lbl)
+
+	fleet_list_pager = CicPagedListType.new(4, 1, 4)
+	fleet_list_pager.size_flags_vertical = Control.SIZE_FILL
+	lfp_v.add_child(fleet_list_pager)
+	fleet_list_pager.attach_pager_to(fl_hdr_row)
+	fleet_list_box = fleet_list_pager.content_box as VBoxContainer
 
 	lfp_v.add_child(HSeparator.new())
 
@@ -844,14 +862,21 @@ func _build_hud() -> void:
 	)
 	fleet_entry_row.add_child(fleet_entry_option)
 
-	var sh_scroll := ScrollContainer.new()
-	sh_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	sh_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	fleet_detail_box.add_child(sh_scroll)
-	inspector_ships_box = VBoxContainer.new()
-	inspector_ships_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	inspector_ships_box.add_theme_constant_override("separation", 3)
-	sh_scroll.add_child(inspector_ships_box)
+	var sh_hdr_row := HBoxContainer.new()
+	sh_hdr_row.add_theme_constant_override("separation", 6)
+	fleet_detail_box.add_child(sh_hdr_row)
+	_inspector_ships_hdr_lbl = Label.new()
+	_inspector_ships_hdr_lbl.text = "COMBAT ROSTER"
+	_inspector_ships_hdr_lbl.clip_text = true
+	_inspector_ships_hdr_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_inspector_ships_hdr_lbl.add_theme_font_size_override("font_size", 11)
+	_inspector_ships_hdr_lbl.add_theme_color_override("font_color", CicThemeType.token("accent_primary"))
+	sh_hdr_row.add_child(_inspector_ships_hdr_lbl)
+
+	inspector_ships_pager = CicPagedListType.new(6, 1, 3)
+	fleet_detail_box.add_child(inspector_ships_pager)
+	inspector_ships_pager.attach_pager_to(sh_hdr_row)
+	inspector_ships_box = inspector_ships_pager.content_box as VBoxContainer
 
 	fleet_convoy_btn = Button.new()
 	fleet_convoy_btn.text = "Request Supply Convoy (BuLog)"
@@ -949,32 +974,40 @@ func _build_hud() -> void:
 	bsp_v.add_child(bsp_cols)
 
 	# Column 1: Infrastructure & Output Telemetry
-	var col1_sc := ScrollContainer.new()
-	col1_sc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	col1_sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	col1_sc.size_flags_stretch_ratio = 1.25
-	bsp_cols.add_child(col1_sc)
 	system_infra_body = RichTextLabel.new()
 	system_infra_body.bbcode_enabled = true
 	system_infra_body.fit_content = true
 	system_infra_body.scroll_active = false
 	system_infra_body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	system_infra_body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	system_infra_body.size_flags_stretch_ratio = 1.25
 	system_infra_body.add_theme_font_size_override("normal_font_size", 12)
-	col1_sc.add_child(system_infra_body)
+	bsp_cols.add_child(system_infra_body)
 	inspector_body = system_infra_body
 
 	bsp_cols.add_child(VSeparator.new())
 
 	# Column 2: Fleets in Orbit
-	var col2_sc := ScrollContainer.new()
-	col2_sc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	col2_sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	col2_sc.size_flags_stretch_ratio = 1.0
-	bsp_cols.add_child(col2_sc)
-	system_orbit_box = VBoxContainer.new()
-	system_orbit_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	system_orbit_box.add_theme_constant_override("separation", 4)
-	col2_sc.add_child(system_orbit_box)
+	var col2_v := VBoxContainer.new()
+	col2_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	col2_v.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	col2_v.size_flags_stretch_ratio = 1.0
+	col2_v.add_theme_constant_override("separation", 4)
+	bsp_cols.add_child(col2_v)
+	var col2_hdr_row := HBoxContainer.new()
+	col2_hdr_row.add_theme_constant_override("separation", 6)
+	col2_v.add_child(col2_hdr_row)
+	_system_orbit_hdr_lbl = Label.new()
+	_system_orbit_hdr_lbl.text = "FLEETS IN ORBIT:"
+	_system_orbit_hdr_lbl.clip_text = true
+	_system_orbit_hdr_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_system_orbit_hdr_lbl.add_theme_font_size_override("font_size", 11)
+	_system_orbit_hdr_lbl.add_theme_color_override("font_color", CicThemeType.token("accent_primary"))
+	col2_hdr_row.add_child(_system_orbit_hdr_lbl)
+	system_orbit_pager = CicPagedListType.new(4, 1, 4)
+	col2_v.add_child(system_orbit_pager)
+	system_orbit_pager.attach_pager_to(col2_hdr_row)
+	system_orbit_box = system_orbit_pager.content_box as VBoxContainer
 
 	bsp_cols.add_child(VSeparator.new())
 
@@ -1880,6 +1913,12 @@ func refresh_cic_theme() -> void:
 			(mp as MilspecPanelType).refresh_cic_theme()
 	if fleet_panel_title != null:
 		fleet_panel_title.add_theme_color_override("font_color", prim)
+	if _fleet_list_hdr_lbl != null:
+		_fleet_list_hdr_lbl.add_theme_color_override("font_color", muted)
+	if _inspector_ships_hdr_lbl != null:
+		_inspector_ships_hdr_lbl.add_theme_color_override("font_color", prim)
+	if _system_orbit_hdr_lbl != null:
+		_system_orbit_hdr_lbl.add_theme_color_override("font_color", prim)
 	if sys_panel_title != null:
 		sys_panel_title.add_theme_color_override("font_color", main_c)
 	if sys_panel_sub != null:
@@ -3035,6 +3074,8 @@ func _refresh_fleet_list() -> void:
 			queue_redraw()
 		)
 		row.add_child(btn)
+	if fleet_list_pager != null:
+		fleet_list_pager.sync_pages()
 	GameSettingsType.apply_scale_to_tree(fleet_list_box)
 
 
@@ -3135,11 +3176,9 @@ func _refresh_inspector() -> void:
 				fleet_qship_btn.text = "Merchant Transponder [%s]" % ("ON" if is_disg else "OFF")
 				fleet_qship_btn.visible = true
 			if inspector_ships_box != null:
-				var sh_hdr := Label.new()
-				sh_hdr.text = "COMBAT ROSTER (%d Ships) — Click for Dossier:" % ships_arr.size()
-				sh_hdr.add_theme_font_size_override("font_size", 11)
-				sh_hdr.add_theme_color_override("font_color", CicThemeType.token("accent_primary"))
-				inspector_ships_box.add_child(sh_hdr)
+				if _inspector_ships_hdr_lbl != null:
+					_inspector_ships_hdr_lbl.text = "COMBAT ROSTER (%d) — Dossier:" % ships_arr.size()
+					_inspector_ships_hdr_lbl.add_theme_color_override("font_color", CicThemeType.token("accent_primary"))
 				for sh in ships_arr:
 					var sd: Dictionary = sh
 					var st_tags := ""
@@ -3159,10 +3198,9 @@ func _refresh_inspector() -> void:
 					sbtn.pressed.connect(func() -> void: _open_ship_dossier(cap_uid))
 					inspector_ships_box.add_child(sbtn)
 		elif inspector_ships_box != null:
-			var ehdr := Label.new()
-			ehdr.text = "OBSERVED ORDER OF BATTLE (%d Ships):" % ships_arr.size()
-			ehdr.add_theme_font_size_override("font_size", 11)
-			inspector_ships_box.add_child(ehdr)
+			if _inspector_ships_hdr_lbl != null:
+				_inspector_ships_hdr_lbl.text = "OBSERVED ORDER OF BATTLE (%d):" % ships_arr.size()
+				_inspector_ships_hdr_lbl.add_theme_color_override("font_color", CicThemeType.token("text_main"))
 			for sh in ships_arr:
 				var sd: Dictionary = sh
 				var elbl := Label.new()
@@ -3260,11 +3298,6 @@ func _refresh_inspector() -> void:
 
 		# Column 2: Orbiting Fleets
 		if system_orbit_box != null:
-			var orb_hdr := Label.new()
-			orb_hdr.text = "FLEETS IN ORBIT:"
-			orb_hdr.add_theme_font_size_override("font_size", 11)
-			orb_hdr.add_theme_color_override("font_color", CicThemeType.token("accent_primary"))
-			system_orbit_box.add_child(orb_hdr)
 			var sys_vis: Dictionary = FogOfWarType.system_visibility(state, state.player_faction, selected_sys_id)
 			var raw_orbit: Array = state.fleets_in_system(selected_sys_id)
 			var orbit: Array = []
@@ -3392,6 +3425,16 @@ func _refresh_inspector() -> void:
 
 	if system_infra_body != null:
 		system_infra_body.text = "\n".join(sys_parts)
+	if inspector_ships_pager != null:
+		if selected_fleet_id != _last_inspected_fleet_id:
+			_last_inspected_fleet_id = selected_fleet_id
+			inspector_ships_pager.page_idx = 0
+		inspector_ships_pager.sync_pages()
+	if system_orbit_pager != null:
+		if selected_sys_id != _last_inspected_sys_id:
+			_last_inspected_sys_id = selected_sys_id
+			system_orbit_pager.page_idx = 0
+		system_orbit_pager.sync_pages()
 	if inspector_ships_box != null:
 		GameSettingsType.apply_scale_to_tree(inspector_ships_box)
 	if system_orbit_box != null:

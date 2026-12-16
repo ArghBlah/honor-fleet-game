@@ -6,6 +6,7 @@ class_name PortraitFrame
 extends PanelContainer
 
 const PortraitLibraryType = preload("res://scripts/ui/portrait_library.gd")
+const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
 
 var _tex_rect: TextureRect
 var _fallback: _FallbackBust
@@ -284,22 +285,22 @@ func _make_custom_tooltip(_for_text: String) -> Object:
 	sb.border_color = Color(_border_col.r, _border_col.g, _border_col.b, 0.92)
 	sb.set_border_width_all(1)
 	sb.set_corner_radius_all(5)
-	sb.content_margin_left = 10
-	sb.content_margin_right = 10
-	sb.content_margin_top = 10
-	sb.content_margin_bottom = 10
+	sb.content_margin_left = 12
+	sb.content_margin_right = 12
+	sb.content_margin_top = 12
+	sb.content_margin_bottom = 12
 	panel.add_theme_stylebox_override("panel", sb)
 
 	var root_hb := HBoxContainer.new()
-	root_hb.add_theme_constant_override("separation", 12)
+	root_hb.add_theme_constant_override("separation", 14)
 	panel.add_child(root_hb)
 
 	# Left column: 160x200 expanded portrait + status strip
 	var left_vb := VBoxContainer.new()
-	left_vb.add_theme_constant_override("separation", 4)
+	left_vb.add_theme_constant_override("separation", 6)
 	root_hb.add_child(left_vb)
 
-	var big_pf := get_script().new() as PortraitFrame
+	var big_pf: PortraitFrame = get_script().new() as PortraitFrame
 	big_pf.configure(_portrait_id, _faction_id, _display_name, _border_col, Vector2(160.0, 200.0), _is_scarred, _is_spotlight, _is_wia, _variant_seed)
 	left_vb.add_child(big_pf)
 
@@ -310,20 +311,21 @@ func _make_custom_tooltip(_for_text: String) -> Object:
 		cap_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		cap_lbl.custom_minimum_size = Vector2(160.0, 0.0)
 		cap_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		cap_lbl.add_theme_font_size_override("font_size", 10)
+		cap_lbl.add_theme_font_size_override("font_size", GameSettingsType.scaled_px(12))
 		cap_lbl.add_theme_color_override("font_color", Color(0.86, 0.92, 0.98))
 		left_vb.add_child(cap_lbl)
 
-	# Right column: Dossier breakdown
+	# Right column: Dossier breakdown (scaled cleanly with UI Text Size setting)
+	var sc := GameSettingsType.text_scale()
 	var right_vb := VBoxContainer.new()
-	right_vb.custom_minimum_size = Vector2(285.0, 0.0)
-	right_vb.add_theme_constant_override("separation", 4)
+	right_vb.custom_minimum_size = Vector2(roundf(370.0 * clampf(sc, 0.95, 1.35)), 0.0)
+	right_vb.add_theme_constant_override("separation", 6)
 	root_hb.add_child(right_vb)
 
 	var title_lbl := Label.new()
 	title_lbl.text = str(_dossier.get("title", _display_name))
 	title_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	title_lbl.add_theme_font_size_override("font_size", 14)
+	title_lbl.add_theme_font_size_override("font_size", GameSettingsType.scaled_px(17))
 	title_lbl.add_theme_color_override("font_color", Color(1.0, 0.90, 0.48) if _is_spotlight else Color(0.94, 0.97, 1.0))
 	right_vb.add_child(title_lbl)
 
@@ -332,7 +334,7 @@ func _make_custom_tooltip(_for_text: String) -> Object:
 		var sub_lbl := Label.new()
 		sub_lbl.text = sub_txt
 		sub_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		sub_lbl.add_theme_font_size_override("font_size", 11)
+		sub_lbl.add_theme_font_size_override("font_size", GameSettingsType.scaled_px(14))
 		sub_lbl.add_theme_color_override("font_color", Color(0.56, 0.86, 1.0))
 		right_vb.add_child(sub_lbl)
 
@@ -341,8 +343,8 @@ func _make_custom_tooltip(_for_text: String) -> Object:
 		var meta_lbl := Label.new()
 		meta_lbl.text = meta_txt
 		meta_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		meta_lbl.add_theme_font_size_override("font_size", 10)
-		meta_lbl.add_theme_color_override("font_color", Color(0.72, 0.80, 0.88))
+		meta_lbl.add_theme_font_size_override("font_size", GameSettingsType.scaled_px(13))
+		meta_lbl.add_theme_color_override("font_color", Color(0.76, 0.84, 0.92))
 		right_vb.add_child(meta_lbl)
 
 	# Stats / doctrine / perk / drawback lines
@@ -434,7 +436,7 @@ func _make_custom_tooltip(_for_text: String) -> Object:
 static func _section_hdr(title: String, col: Color) -> Label:
 	var lbl := Label.new()
 	lbl.text = title
-	lbl.add_theme_font_size_override("font_size", 10)
+	lbl.add_theme_font_size_override("font_size", GameSettingsType.scaled_px(13))
 	lbl.add_theme_color_override("font_color", col)
 	return lbl
 
@@ -443,6 +445,6 @@ static func _body_lbl(txt: String, col: Color) -> Label:
 	var lbl := Label.new()
 	lbl.text = txt
 	lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	lbl.add_theme_font_size_override("font_size", 11)
+	lbl.add_theme_font_size_override("font_size", GameSettingsType.scaled_px(14))
 	lbl.add_theme_color_override("font_color", col)
 	return lbl

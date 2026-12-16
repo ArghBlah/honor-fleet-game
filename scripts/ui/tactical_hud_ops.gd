@@ -1,0 +1,1735 @@
+extends RefCounted
+# Tactical HUD Construction & Layout subsystem (extracted from playtest.gd).
+
+const CommandIconsType = preload("res://scripts/ui/command_icons.gd")
+const TacticalHeaderBarType = preload("res://scripts/ui/tactical_header_bar.gd")
+const ReadoutStripType = preload("res://scripts/ui/readout_strip.gd")
+const MissileTypesType = preload("res://scripts/combat/missile_types.gd")
+const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
+const MapOverlayConfigType = preload("res://scripts/ui/map_overlay_config.gd")
+const LightSpeedType = preload("res://scripts/combat/light_speed.gd")
+const SilentRunningType = preload("res://scripts/combat/silent_running.gd")
+const BoardingType = preload("res://scripts/combat/boarding.gd")
+const StrategicIconsType = preload("res://scripts/strategic/ui/strategic_icons.gd")
+const FleetRosterType = preload("res://scripts/ui/fleet_roster.gd")
+const TimelineStripType = preload("res://scripts/ui/timeline_strip.gd")
+const ShipCardType = preload("res://scripts/ui/ship_card.gd")
+const SalvoCardType = preload("res://scripts/ui/salvo_card.gd")
+const FloatingPanelType = preload("res://scripts/ui/floating_panel.gd")
+const CommsLogPanelType = preload("res://scripts/ui/comms_log_panel.gd")
+
+const CMD_ICON_PX := 20
+const CMD_WEAPONS_COL := Color(1.0, 0.5, 0.42)
+const CMD_SENSORS_COL := Color(0.4, 0.95, 1.0)
+const CMD_TURN_COL := Color(0.55, 1.0, 0.62)
+const CMD_GROUPS_COL := Color(0.62, 0.86, 0.8)
+const CMD_SHIP_COL := Color(1.0, 0.78, 0.4)
+const CMD_FORM_COL := Color(0.8, 0.72, 1.0)
+const CMD_QUEUED_COL := Color(1.0, 0.76, 0.28)
+const CMD_SILENT_COL := Color(0.72, 0.62, 1.0)
+const CMD_DEFENSE_COL := Color(1.0, 0.75, 0.35)   # Build 78: defense compartments of the options drawer
+const ALERT_LAMP := {"action": Color(1.0, 0.38, 0.3), "high": Color(1.0, 0.76, 0.28), "ease": Color(0.5, 1.0, 0.6)}
+const ROSTER_W := 300.0
+
+var g
+# Icons are drawn once in white and tinted per button, so a state change only swaps colours.
+var cmd_icon_cache: Dictionary = {}
+
+
+func _init(host) -> void:
+	g = host
+
+
+# ---------- setup ----------
+
+# Dark track with a visible extent, and a lit fill up to the grabber.
+func _style_slider(slider: HSlider, fill_color: Color = Color(0.35, 0.9, 1.0, 0.5)) -> void:
+	var track := StyleBoxFlat.new()
+	track.bg_color = Color(0.1, 0.15, 0.21)
+	track.border_color = Color(0.3, 0.42, 0.52)
+	track.set_border_width_all(1)
+	track.set_corner_radius_all(2)
+	track.content_margin_top = 5.0
+	track.content_margin_bottom = 5.0
+	var fill := StyleBoxFlat.new()
+	fill.bg_color = fill_color
+	fill.set_corner_radius_all(2)
+	fill.content_margin_top = 5.0
+	fill.content_margin_bottom = 5.0
+	slider.add_theme_stylebox_override("slider", track)
+	slider.add_theme_stylebox_override("grabber_area", fill)
+	slider.add_theme_stylebox_override("grabber_area_highlight", fill)
+
+
+func _icon(icon_name: String) -> ImageTexture:
+	if not cmd_icon_cache.has(icon_name):
+		cmd_icon_cache[icon_name] = CommandIconsType.texture(icon_name, Color(1, 1, 1))
+	return cmd_icon_cache[icon_name]
+
+
+# One labelled compartment of the command bar: a small coloured caption, then its controls.
+func _compartment(parent: Container, caption: String, color: Color) -> HBoxContainer:
+	var inner := HBoxContainer.new()
+	inner.add_theme_constant_override("separation", 4)
+	var cap := Label.new()
+	cap.text = caption
+	cap.add_theme_color_override("font_color", Color(color, 0.85))
+	cap.add_theme_font_size_override("font_size", 11)
+	cap.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	inner.add_child(cap)
+	var box := _section_panel(inner, Color(0, 0, 0, 0))
+	var style := box.get_theme_stylebox("panel") as StyleBoxFlat
+	if style != null:
+		style.border_color = Color(color, 0.4)
+		style.border_width_left = 3
+		style.content_margin_left = 6.0
+		style.content_margin_right = 6.0
+		style.content_margin_top = 3.0
+		style.content_margin_bottom = 3.0
+	parent.add_child(box)
+	return inner
+
+
+# Build 119: full-width wrapping compartment for the compact tabbed WEAPONS OPTIONS drawer.
+func _compartment_flow(parent: Container, caption: String, color: Color) -> HFlowContainer:
+	var wrap := VBoxContainer.new()
+	wrap.add_theme_constant_override("separation", 4)
+	wrap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var cap := Label.new()
+	cap.text = caption
+	cap.add_theme_color_override("font_color", Color(color, 0.88))
+	cap.add_theme_font_size_override("font_size", 11)
+	wrap.add_child(cap)
+	var inner := HFlowContainer.new()
+	inner.add_theme_constant_override("h_separation", 8)
+	inner.add_theme_constant_override("v_separation", 4)
+	inner.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	wrap.add_child(inner)
+	var box := _section_panel(wrap, Color(0, 0, 0, 0))
+	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var style := box.get_theme_stylebox("panel") as StyleBoxFlat
+	if style != null:
+		style.border_color = Color(color, 0.4)
+		style.border_width_left = 3
+		style.content_margin_left = 8.0
+		style.content_margin_right = 8.0
+		style.content_margin_top = 4.0
+		style.content_margin_bottom = 4.0
+	parent.add_child(box)
+	return inner
+
+
+func _style_options_tab_btn(btn: Button, active: bool, accent: Color) -> void:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(accent.r * 0.22, accent.g * 0.22, accent.b * 0.22, 0.92) if active else Color(0.06, 0.09, 0.14, 0.85)
+	sb.border_color = Color(accent, 0.95) if active else Color(0.24, 0.34, 0.44, 0.65)
+	sb.set_border_width_all(1)
+	sb.border_width_bottom = 2 if active else 1
+	sb.set_corner_radius_all(3)
+	sb.content_margin_left = 10.0
+	sb.content_margin_right = 10.0
+	sb.content_margin_top = 4.0
+	sb.content_margin_bottom = 4.0
+	for state_key in ["normal", "hover", "pressed", "focus"]:
+		btn.add_theme_stylebox_override(state_key, sb)
+	btn.add_theme_color_override("font_color", accent if active else Color(0.74, 0.82, 0.9))
+	btn.add_theme_color_override("font_hover_color", accent if active else Color(0.92, 0.96, 1.0))
+
+
+func _select_options_tab(idx: int) -> void:
+	if g.options_tab_pages.is_empty():
+		return
+	g.options_active_tab = clampi(idx, 0, g.options_tab_pages.size() - 1)
+	var accents: Array[Color] = [CMD_WEAPONS_COL, CMD_DEFENSE_COL, Color(0.55, 0.88, 1.0)]
+	var hints: Array[String] = [
+		"Missile settings apply to the next salvo you queue.",
+		"Countermissile and escort point-defense settings apply to the selected ship or formation.",
+		"Standing ship orders, engineering abilities, and display/audio toggles.",
+	]
+	for i in range(g.options_tab_pages.size()):
+		var page: Control = g.options_tab_pages[i]
+		page.visible = (i == g.options_active_tab)
+		if i < g.options_tab_btns.size():
+			var tb: Button = g.options_tab_btns[i]
+			_style_options_tab_btn(tb, i == g.options_active_tab, accents[mini(i, accents.size() - 1)])
+	if g.options_tab_hint != null and g.options_active_tab < hints.size():
+		g.options_tab_hint.text = hints[g.options_active_tab]
+
+
+func _style_cmd(btn: Button, icon_name: String, color: Color) -> void:
+	btn.icon = _icon(icon_name)
+	btn.add_theme_constant_override("icon_max_width", CMD_ICON_PX)
+	btn.add_theme_constant_override("h_separation", 5)
+	btn.set_meta("cmd_color", color)
+	_tint_button(btn, Color(0, 0, 0, 0))
+
+
+func _style_option(opt: OptionButton, color: Color) -> void:
+	opt.add_theme_constant_override("icon_max_width", CMD_ICON_PX)
+	opt.add_theme_constant_override("h_separation", 5)
+	opt.get_popup().add_theme_constant_override("icon_max_width", CMD_ICON_PX)
+	for key in ["icon_normal_color", "icon_hover_color", "icon_focus_color", "icon_pressed_color"]:
+		opt.add_theme_color_override(key, color)
+
+
+# Show a button's state by colour: pass a tint (amber = queued, violet = silent), or alpha 0 for its
+# normal look (icon in its compartment colour, standard text).
+func _tint_button(btn: Button, tint: Color) -> void:
+	var base: Color = btn.get_meta("cmd_color", Color(1, 1, 1))
+	for key in ["icon_normal_color", "icon_hover_color", "icon_focus_color", "icon_pressed_color"]:
+		btn.add_theme_color_override(key, tint if tint.a > 0.0 else base)
+	for key in ["font_color", "font_hover_color", "font_focus_color", "font_pressed_color"]:
+		if tint.a > 0.0:
+			btn.add_theme_color_override(key, tint)
+		else:
+			btn.remove_theme_color_override(key)
+
+
+# A small coloured caption at the start of an options row.
+func _group_heading(text: String, color: Color) -> Label:
+	var label := Label.new()
+	label.text = text
+	label.custom_minimum_size = Vector2(84, 0)
+	label.add_theme_color_override("font_color", color)
+	label.add_theme_font_size_override("font_size", 12)
+	return label
+
+
+# Build 78: an options checkbox with a tinted icon beside its text, like the command bar buttons.
+func _style_check(cb: CheckBox, icon_name: String, color: Color) -> void:
+	cb.icon = _icon(icon_name)
+	cb.add_theme_constant_override("icon_max_width", CMD_ICON_PX)
+	cb.add_theme_constant_override("h_separation", 5)
+	for key in ["icon_normal_color", "icon_hover_color", "icon_focus_color", "icon_pressed_color", "icon_hover_pressed_color"]:
+		cb.add_theme_color_override(key, color)
+
+
+# Build 78: a small icon and caption in front of a number box in the options drawer.
+func _option_caption(parent: Container, icon_name: String, text: String, color: Color, tip: String) -> void:
+	var pair := HBoxContainer.new()
+	pair.add_theme_constant_override("separation", 4)
+	pair.tooltip_text = tip
+	pair.mouse_filter = Control.MOUSE_FILTER_PASS
+	var pic := TextureRect.new()
+	pic.texture = _icon(icon_name)
+	pic.modulate = color
+	pic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	pic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	pic.custom_minimum_size = Vector2(CMD_ICON_PX, CMD_ICON_PX)
+	pic.mouse_filter = Control.MOUSE_FILTER_PASS
+	pair.add_child(pic)
+	var label := Label.new()
+	label.text = text
+	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	label.mouse_filter = Control.MOUSE_FILTER_PASS
+	pair.add_child(label)
+	parent.add_child(pair)
+
+
+# Build 119: keep an option's icon+caption glued to its control when wrapping inside an HFlowContainer.
+func _option_item(parent: Container, icon_name: String, text: String, color: Color, ctrl: Control) -> HBoxContainer:
+	var group := HBoxContainer.new()
+	group.add_theme_constant_override("separation", 5)
+	_option_caption(group, icon_name, text, color, ctrl.tooltip_text)
+	group.add_child(ctrl)
+	parent.add_child(group)
+	return group
+
+
+func _section_panel(content: Control, tint: Color, filled: bool = false) -> PanelContainer:
+	var box := PanelContainer.new()
+	var style := StyleBoxFlat.new()
+	# Controls sit on a dark backing sized to their own rows, so they stay legible over the stars.
+	style.bg_color = tint if filled else Color(0.03, 0.05, 0.08, 0.85)
+	style.border_color = Color(0.2, 0.34, 0.45, 0.6)
+	style.set_border_width_all(1)
+	style.set_corner_radius_all(3)
+	style.content_margin_left = 8.0
+	style.content_margin_right = 8.0
+	style.content_margin_top = 4.0
+	style.content_margin_bottom = 4.0
+	box.add_theme_stylebox_override("panel", style)
+	box.add_child(content)
+	return box
+
+
+func _build_ui() -> void:
+	var panel := VBoxContainer.new()
+	# Build 119: clamp strictly across viewport width so command rows wrap inside 1920x1080 at 100%-145% scale.
+	panel.anchor_left = 0.0
+	panel.anchor_right = 1.0
+	panel.anchor_top = 1.0
+	panel.anchor_bottom = 1.0
+	panel.offset_left = 8.0
+	panel.offset_right = -8.0
+	panel.offset_top = -float(g.PANEL_H) - 46.0
+	panel.offset_bottom = -46.0
+	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	# Rows sit on the bottom edge, so rows that hide (incoming, replay) leave no gap.
+	panel.alignment = BoxContainer.ALIGNMENT_END
+	# Build 82: the panel's own box (PANEL_H tall) no longer catches clicks; only its visible rows do.
+	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	g.cmd_panel = panel
+	g.add_child(panel)
+
+	# Build 133: Unified 30px Top Tactical Header Bar (Flag Bridge Plot Tank).
+	g.tactical_header = TacticalHeaderBarType.new()
+	g.tactical_header.anchor_left = 0.0
+	g.tactical_header.anchor_right = 1.0
+	g.tactical_header.anchor_top = 0.0
+	g.tactical_header.anchor_bottom = 0.0
+	g.tactical_header.offset_left = 0.0
+	g.tactical_header.offset_right = 0.0
+	g.tactical_header.offset_top = 0.0
+	g.tactical_header.offset_bottom = 30.0
+	g.tactical_header.cycle_view_pressed.connect(g._cycle_map_preset)
+	g.tactical_header.toggle_arcs_pressed.connect(func() -> void:
+		var currently_on: bool = bool(g.arcs_pinned) or (g.map_overlay != null and bool(g.map_overlay.layer_enabled("firing_arcs")))
+		var next_on: bool = not currently_on
+		g.arcs_pinned = next_on
+		if g.map_overlay != null:
+			g.map_overlay.set_layer("firing_arcs", next_on)
+			g.map_overlay.set_layer("range_rings", next_on)
+			g._sync_map_overlay_ui()
+		g._refresh_tactical_header()
+		g.queue_redraw()
+	)
+	g.tactical_header.toggle_clear_view_pressed.connect(g._toggle_clear_view)
+	g.tactical_header.menu_pressed.connect(func() -> void: g.strategic_bridge_ops._open_pause_menu("tactical"))
+	g.add_child(g.tactical_header)
+
+	# Build 133: Floating Top-Center Target Telemetry Pill beneath the 30px header.
+	g.estimate_strip = ReadoutStripType.new()
+	g.estimate_strip.anchor_left = 0.0
+	g.estimate_strip.anchor_right = 1.0
+	g.estimate_strip.anchor_top = 0.0
+	g.estimate_strip.anchor_bottom = 0.0
+	g.estimate_strip.offset_left = 220.0
+	g.estimate_strip.offset_right = -220.0
+	g.estimate_strip.offset_top = 34.0
+	g.estimate_strip.offset_bottom = 70.0
+	g.estimate_strip.clip_contents = true
+	g.add_child(g.estimate_strip)
+
+	# Build 134: Centered, balanced 3-tier CIC Flag Bridge Bottom Console (zero dead space).
+	var row := HFlowContainer.new()
+	row.alignment = FlowContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("h_separation", 8)
+	row.add_theme_constant_override("v_separation", 4)
+	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	panel.add_child(row)
+	var weapons := _compartment(row, "WEAPONS", CMD_WEAPONS_COL)
+	var sensors := _compartment(row, "SENSORS", CMD_SENSORS_COL)
+	# turn_left & turn_right flank TimelineStrip on the unified bottom-center WEGO Execution Deck.
+	var turn_left := HBoxContainer.new()
+	turn_left.add_theme_constant_override("separation", 6)
+	var turn_right := HBoxContainer.new()
+	turn_right.add_theme_constant_override("separation", 6)
+	var line2 := HFlowContainer.new()
+	line2.visible = false
+	var groups_box := HBoxContainer.new()
+	groups_box.add_theme_constant_override("separation", 2)
+	var ship_box := _compartment(line2, "SHIP", CMD_SHIP_COL)
+	var form_box := _compartment(line2, "FORMATION", CMD_FORM_COL)
+	# Build 119: compact 3-tab WEAPONS OPTIONS drawer (max ~700px wide, zero horizontal overflow).
+	var options_box := VBoxContainer.new()
+	options_box.add_theme_constant_override("separation", 6)
+	options_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var opt_header := HBoxContainer.new()
+	opt_header.add_theme_constant_override("separation", 6)
+	opt_header.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	g.options_tab_btns = []
+	g.options_tab_pages = []
+	var tab_titles: Array[String] = ["Missile Fire", "Defenses & Escort", "Orders & Visuals"]
+	for ti in range(tab_titles.size()):
+		var tab_btn := Button.new()
+		tab_btn.text = tab_titles[ti]
+		tab_btn.focus_mode = Control.FOCUS_NONE
+		tab_btn.add_theme_font_size_override("font_size", 12)
+		tab_btn.pressed.connect(_select_options_tab.bind(ti))
+		opt_header.add_child(tab_btn)
+		g.options_tab_btns.append(tab_btn)
+	var opt_spacer := Control.new()
+	opt_spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	opt_header.add_child(opt_spacer)
+	var opt_close := Button.new()
+	opt_close.text = "×"
+	opt_close.flat = true
+	opt_close.tooltip_text = "Close the options (the Options button does the same)."
+	opt_header.add_child(opt_close)
+	options_box.add_child(opt_header)
+	g.options_tab_hint = Label.new()
+	g.options_tab_hint.text = "Missile settings apply to the next salvo you queue."
+	g.options_tab_hint.add_theme_color_override("font_color", Color(0.62, 0.7, 0.78))
+	g.options_tab_hint.add_theme_font_size_override("font_size", 11)
+	g.options_tab_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	g.options_tab_hint.custom_minimum_size = Vector2(200.0, 0.0)
+	g.options_tab_hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	options_box.add_child(g.options_tab_hint)
+	# Tab 1: Missile Fire (LAUNCH + TIMING & FLEET FIRE in 2 compact rows).
+	var opt_tab_missile := VBoxContainer.new()
+	opt_tab_missile.add_theme_constant_override("separation", 6)
+	opt_tab_missile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	options_box.add_child(opt_tab_missile)
+	var opt_launch := _compartment_flow(opt_tab_missile, "LAUNCH", CMD_WEAPONS_COL)
+	var opt_timing := _compartment_flow(opt_tab_missile, "TIMING & FLEET FIRE", CMD_WEAPONS_COL)
+	var opt_fleet := opt_timing
+	g.options_missile_row = opt_timing
+	# Tab 2: Defenses & Escort (COUNTERMISSILES + ESCORT in 2 compact rows).
+	var opt_tab_defense := VBoxContainer.new()
+	opt_tab_defense.add_theme_constant_override("separation", 6)
+	opt_tab_defense.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	options_box.add_child(opt_tab_defense)
+	var opt_cms := _compartment_flow(opt_tab_defense, "COUNTERMISSILES", CMD_DEFENSE_COL)
+	var opt_escort := _compartment_flow(opt_tab_defense, "ESCORT", CMD_DEFENSE_COL)
+	g.options_defense_row = opt_cms
+	# Tab 3: Orders & Visuals (AUTOMATION on row 1, SHIP & VISUALS on row 2).
+	var opt_tab_orders := VBoxContainer.new()
+	opt_tab_orders.add_theme_constant_override("separation", 6)
+	opt_tab_orders.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	options_box.add_child(opt_tab_orders)
+	var opt_auto := _compartment_flow(opt_tab_orders, "AUTOMATION", CMD_DEFENSE_COL)
+	var opt_ship_vis := _compartment_flow(opt_tab_orders, "SHIP & VISUALS", CMD_DEFENSE_COL)
+	g.options_tab_pages = [opt_tab_missile, opt_tab_defense, opt_tab_orders]
+	_select_options_tab(0)
+	g.advanced_row = opt_launch
+	g.advanced_panel = _section_panel(options_box, Color(0.04, 0.07, 0.11, 0.95), true)
+	g.advanced_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var drawer_style: StyleBoxFlat = g.advanced_panel.get_theme_stylebox("panel") as StyleBoxFlat
+	if drawer_style != null:
+		drawer_style.border_color = Color(CMD_WEAPONS_COL, 0.55)
+		drawer_style.border_width_top = 2
+		drawer_style.content_margin_left = 10.0
+		drawer_style.content_margin_right = 10.0
+		drawer_style.content_margin_top = 6.0
+		drawer_style.content_margin_bottom = 6.0
+	g.advanced_panel.visible = false
+	# Build 79: the drawer lives in a movable frame (see _build_panel_frames), not anchored here.
+	g.add_child(g.advanced_panel)
+
+	var t_label := Label.new()
+	t_label.text = "Thrust"
+
+	g.thrust_slider = HSlider.new()
+	g.thrust_slider.min_value = 0
+	g.thrust_slider.max_value = 100
+	g.thrust_slider.step = 1
+	g.thrust_slider.custom_minimum_size = Vector2(150, 0)
+	_style_slider(g.thrust_slider)
+	g.thrust_slider.value_changed.connect(g._on_thrust_changed)
+	g.thrust_slider.tooltip_text = "Planned thrust. When the ship is coasting (after a broadside), moving this restarts the drive."
+
+	var salvo_icon := TextureRect.new()
+	salvo_icon.texture = _icon("salvo")
+	salvo_icon.modulate = CMD_WEAPONS_COL
+	salvo_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	salvo_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	salvo_icon.custom_minimum_size = Vector2(CMD_ICON_PX, CMD_ICON_PX)
+	salvo_icon.tooltip_text = "Missiles in the salvo, queued on the time bar with Fire."
+	weapons.add_child(salvo_icon)
+
+	g.launch_spin = SpinBox.new()
+	g.launch_spin.min_value = 1
+	g.launch_spin.max_value = 1
+	g.launch_spin.value = 1
+	g.launch_spin.value_changed.connect(func(v: float) -> void:
+		g.launch_spin_user_val = int(v)
+		g.launch_spin_auto_full = int(v) >= int(g.launch_spin.max_value)
+		g._update_status()
+	)
+	g.launch_spin.tooltip_text = "Missiles in the salvo. The most the selected ship or linked group can fire at the marked time."
+	weapons.add_child(g.launch_spin)
+
+	# Build 99 (Option B): Special missile type selector on the launch bar.
+	g.missile_type_option = OptionButton.new()
+	for mt_id in MissileTypesType.ORDER:
+		g.missile_type_option.add_item(MissileTypesType.display_name(mt_id))
+	_style_option(g.missile_type_option, CMD_WEAPONS_COL)
+	g.missile_type_option.tooltip_text = "Missile loadout for queued & manual salvos:\nStandard: balanced.\nExtended-Range: +60%% endurance (2 mag/tube, +1 MQL, +25%% reload).\nStealth: detected at 30%% range (-35%% endurance).\nEW / Jammer: EM burst at 14 hx fouls enemy sensors 15 s & disrupts CMs.\nIntel Probe: +1 intel on hit (inside sensor range)."
+	g.missile_type_option.item_selected.connect(func(idx: int) -> void:
+		var sel_t: String = str(MissileTypesType.ORDER[clampi(idx, 0, MissileTypesType.ORDER.size() - 1)])
+		if g.probe_check != null:
+			g.probe_check.set_pressed_no_signal(sel_t == "probe")
+		if g.launch_spin != null:
+			var le: LineEdit = g.launch_spin.get_line_edit()
+			if le != null and le.has_focus():
+				le.release_focus()
+		g._sync_launch_spin(g._current_launch_capacity(), true)
+		g._update_status()
+	)
+	weapons.add_child(g.missile_type_option)
+
+	g.probe_check = CheckBox.new()
+	g.probe_check.text = "Probe salvo"
+	g.probe_check.tooltip_text = "Fire this salvo as intelligence probes at the target (one landed probe = +1 intel)."
+	# Hidden for now (owner request, Build 60): special missile types will come back as their own feature.
+	g.probe_check.visible = false
+	g.advanced_row.add_child(g.probe_check)
+
+	g.ballistic_check = CheckBox.new()
+	g.ballistic_check.text = "Ballistic coast"
+	g.ballistic_check.tooltip_text = "Launch inert. The salvo inherits the ship's velocity and activates later."
+	_style_check(g.ballistic_check, "ballistic", CMD_WEAPONS_COL)
+	g.advanced_row.add_child(g.ballistic_check)
+
+	g.off_bore_check = CheckBox.new()
+	g.off_bore_check.text = "Off-bore tubes"
+	g.off_bore_check.tooltip_text = "House rule: tubes that don't bear on the enemy fire too, as a separate salvo. Powered: +%d MQL while the missiles turn. With Ballistic coast: they drift out along their tubes and lie in wait, then set up their attack when they activate." % int(g.OFF_BORE_MQL_PENALTY)
+	_style_check(g.off_bore_check, "off_bore", CMD_WEAPONS_COL)
+	g.advanced_row.add_child(g.off_bore_check)
+
+	g.wait_arc_check = CheckBox.new()
+	g.wait_arc_check.text = "Wait until tubes bear"
+	g.wait_arc_check.button_pressed = true
+	g.wait_arc_check.tooltip_text = "A queued salvo holds until enough tubes bear on the enemy, then fires. It fires with whatever bears by the end of the cycle. Linked salvos wait for each other."
+	_style_check(g.wait_arc_check, "wait_bear", CMD_WEAPONS_COL)
+	g.advanced_row.add_child(g.wait_arc_check)
+
+	g.spread_spin = SpinBox.new()
+	g.spread_spin.min_value = 0
+	g.spread_spin.max_value = 100
+	g.spread_spin.step = 10
+	g.spread_spin.value = round(float(g.FIRE_SPREAD_SHARE) * 100.0)
+	g.spread_spin.suffix = "%"
+	g.spread_spin.tooltip_text = "When a linked group fires together (Fire or Manual Fire), it spreads its missiles so each target gets about enough to destroy it, aiming to destroy at least this share of the enemy ships it can see.\nYour chosen target is always engaged first. A target too tough for one ship takes as many ships as it needs; one the whole group can't destroy takes everyone.\n0% = everyone fires on the chosen target."
+	_option_item(opt_fleet, "spread", "Spread fire", CMD_WEAPONS_COL, g.spread_spin)
+
+	g.cm_reserve_spin = SpinBox.new()
+	g.cm_reserve_spin.min_value = 0
+	g.cm_reserve_spin.max_value = 200
+	g.cm_reserve_spin.step = 1
+	g.cm_reserve_spin.tooltip_text = "Countermissiles the selected ship or formation keeps back. Automatic launches never dip into the reserve; manual ones can."
+	g.cm_reserve_spin.value_changed.connect(func(v: float) -> void:
+		for ship in g._posture_ships():
+			ship["cm_reserve"] = int(v)
+	)
+	_option_item(opt_cms, "reserve", "Reserve", CMD_DEFENSE_COL, g.cm_reserve_spin)
+	g.cm_cover_check = CheckBox.new()
+	g.cm_cover_check.text = "Cover escorts"
+	g.cm_cover_check.tooltip_text = "Automatic countermissiles also engage salvos aimed at the other friendly ship, not just this one."
+	g.cm_cover_check.toggled.connect(func(on: bool) -> void:
+		for ship in g._posture_ships():
+			ship["cm_cover"] = on
+	)
+	_style_check(g.cm_cover_check, "cm_2", CMD_DEFENSE_COL)
+	opt_cms.add_child(g.cm_cover_check)
+	g.escort_check = CheckBox.new()
+	g.escort_check.text = "Escort partner"
+	g.escort_check.tooltip_text = "Each cycle this ship makes a crew check to escort the other friendly ship (C5.143). While escorting and within %d hexes, on the side a salvo comes from, its point defense also fires at salvos hitting its partner." % int(g.ESCORT_PD_RANGE)
+	g.escort_check.toggled.connect(func(on: bool) -> void:
+		for ship in g._posture_ships():
+			ship["escort_partner"] = on
+	)
+	_style_check(g.escort_check, "escort", CMD_DEFENSE_COL)
+	opt_escort.add_child(g.escort_check)
+	g.escort_pd_reserve_spin = SpinBox.new()
+	g.escort_pd_reserve_spin.min_value = 0
+	g.escort_pd_reserve_spin.max_value = 75
+	g.escort_pd_reserve_spin.step = 25
+	g.escort_pd_reserve_spin.suffix = "%"
+	g.escort_pd_reserve_spin.tooltip_text = "C5.143: share of this escort's facing point defense held back for its own defense (never donated to the ward)."
+	g.escort_pd_reserve_spin.value_changed.connect(func(v: float) -> void:
+		for ship in g._posture_ships():
+			ship["escort_pd_reserve"] = int(v)
+		g._update_info()
+	)
+	_option_item(opt_escort, "reserve", "Hold PD", CMD_DEFENSE_COL, g.escort_pd_reserve_spin)
+	g.escort_pd_cap_spin = SpinBox.new()
+	g.escort_pd_cap_spin.min_value = 0
+	g.escort_pd_cap_spin.max_value = 20
+	g.escort_pd_cap_spin.step = 1
+	g.escort_pd_cap_spin.tooltip_text = "C5.143: maximum PD kills this escort will donate to one salvo (0 = donate all kills rolled)."
+	g.escort_pd_cap_spin.value_changed.connect(func(v: float) -> void:
+		for ship in g._posture_ships():
+			ship["escort_pd_cap"] = int(v)
+	)
+	_option_item(opt_escort, "escort", "Max donate", CMD_DEFENSE_COL, g.escort_pd_cap_spin)
+	g.auto_wedge_option = OptionButton.new()
+	for aw_lbl in ["Manual", "Aggressive", "Balanced", "Cautious"]:
+		g.auto_wedge_option.add_item(aw_lbl)
+	_style_option(g.auto_wedge_option, CMD_DEFENSE_COL)
+	g.auto_wedge_option.tooltip_text = "Auto-defense wedge roll posture for the selected ship or group.\nAggressive: rolls only on 10+ missiles inside 24 hx.\nBalanced: 6+ missiles inside 30 hx.\nCautious: 3+ missiles inside 40 hx."
+	g.auto_wedge_option.item_selected.connect(func(idx: int) -> void:
+		g._set_auto_wedge(str(["manual", "aggressive", "balanced", "cautious"][clampi(idx, 0, 3)]))
+	)
+	_option_item(opt_auto, "wedge_level", "Auto-wedge", CMD_DEFENSE_COL, g.auto_wedge_option)
+	g.standing_order_option = OptionButton.new()
+	for so_lbl in ["Manual", "Engage", "Screen flag", "Stand off"]:
+		g.standing_order_option.add_item(so_lbl)
+	_style_option(g.standing_order_option, CMD_DEFENSE_COL)
+	g.standing_order_option.tooltip_text = "Standing orders for the selected ship or group (manual move/fire orders always take priority):\nEngage: hold combat range, turn broadside and fire automatically.\nScreen flag: escort flagship within 3 hx with PD + CMs.\nStand off: kite at long range and fire."
+	g.standing_order_option.item_selected.connect(func(idx: int) -> void:
+		g._set_standing_order(str(["none", "engage", "screen", "standoff"][clampi(idx, 0, 3)]))
+	)
+	_option_item(opt_auto, "broadside", "Order", CMD_DEFENSE_COL, g.standing_order_option)
+	g.standing_posture_option = OptionButton.new()
+	for sp_lbl in ["Aggressive", "Balanced", "Cautious"]:
+		g.standing_posture_option.add_item(sp_lbl)
+	g.standing_posture_option.select(1)
+	_style_option(g.standing_posture_option, CMD_DEFENSE_COL)
+	g.standing_posture_option.tooltip_text = "Posture for Engage / Stand off orders (sets preferred range: Aggressive 35 hx, Balanced 65 hx, Cautious 95 hx)."
+	g.standing_posture_option.item_selected.connect(func(idx: int) -> void:
+		var p: String = str(["aggressive", "balanced", "cautious"][clampi(idx, 0, 2)])
+		for ship in g._posture_ships():
+			ship["standing_posture"] = p
+		g._update_info()
+	)
+	_option_item(opt_auto, "reserve", "Posture", CMD_DEFENSE_COL, g.standing_posture_option)
+	g.overthrust_check = CheckBox.new()
+	g.overthrust_check.text = "Overthrust"
+	g.overthrust_check.tooltip_text = "Engineer ability: +25%%..+50%% top speed & accel for this cycle (by ENG grade), with a 5%%..30%% impeller burnout check at cycle end."
+	g.overthrust_check.toggled.connect(func(on: bool) -> void:
+		for ship in g._posture_ships():
+			ship["overthrust"] = on
+		g._update_status()
+	)
+	_style_check(g.overthrust_check, "broadside", CMD_DEFENSE_COL)
+	opt_ship_vis.add_child(g.overthrust_check)
+	g.drive_prio_check = CheckBox.new()
+	g.drive_prio_check.text = "Drive DC"
+	g.drive_prio_check.tooltip_text = "Engineer ability: prioritize impeller nodes in damage control (+2 to drive repair rolls, -1 to other repairs)."
+	g.drive_prio_check.toggled.connect(func(on: bool) -> void:
+		for ship in g._posture_ships():
+			ship["eng_priority_drive"] = on
+		g._update_status()
+	)
+	_style_check(g.drive_prio_check, "reserve", CMD_DEFENSE_COL)
+	opt_ship_vis.add_child(g.drive_prio_check)
+	g.bloom_check = CheckBox.new()
+	g.bloom_check.text = "Neon Glow"
+	g.bloom_check.button_pressed = true
+	g.bloom_check.tooltip_text = "Enable GPU HDR 2D Bloom & additive neon vector lighting (Geometry Wars style)."
+	g.bloom_check.toggled.connect(func(on: bool) -> void:
+		if g.vector_vfx != null:
+			g.vector_vfx.set_bloom_enabled(on)
+	)
+	_style_check(g.bloom_check, "broadside", CMD_DEFENSE_COL)
+	opt_ship_vis.add_child(g.bloom_check)
+	g.warp_grid_check = CheckBox.new()
+	g.warp_grid_check.text = "Warp Grid"
+	g.warp_grid_check.button_pressed = true
+	g.warp_grid_check.tooltip_text = "Show the reactive space-time grid that ripples on impacts and ship explosions."
+	g.warp_grid_check.toggled.connect(func(on: bool) -> void:
+		if g.vector_vfx != null:
+			g.vector_vfx.set_warp_grid_enabled(on)
+	)
+	_style_check(g.warp_grid_check, "reserve", CMD_DEFENSE_COL)
+	opt_ship_vis.add_child(g.warp_grid_check)
+	var sfx_pair := HBoxContainer.new()
+	sfx_pair.add_theme_constant_override("separation", 5)
+	g.audio_check = CheckBox.new()
+	g.audio_check.text = "SFX"
+	g.audio_check.button_pressed = true
+	g.audio_check.tooltip_text = "Enable procedural tactical sound effects (hotkey: M to mute/unmute)."
+	g.audio_check.toggled.connect(func(on: bool) -> void:
+		if g.tactical_audio != null:
+			g.tactical_audio.set_enabled(on)
+	)
+	_style_check(g.audio_check, "broadside", CMD_DEFENSE_COL)
+	sfx_pair.add_child(g.audio_check)
+	g.audio_vol_slider = HSlider.new()
+	g.audio_vol_slider.min_value = 0.0
+	g.audio_vol_slider.max_value = 100.0
+	g.audio_vol_slider.step = 5.0
+	g.audio_vol_slider.value = roundf(GameSettingsType.sfx_volume() * 100.0)
+	g.audio_vol_slider.custom_minimum_size = Vector2(72.0, 0.0)
+	g.audio_vol_slider.tooltip_text = "Master SFX volume (0-100%)."
+	_style_slider(g.audio_vol_slider)
+	g.audio_vol_slider.value_changed.connect(func(v: float) -> void:
+		var vol: float = GameSettingsType.set_sfx_volume(v / 100.0, true)
+		if g.tactical_audio != null:
+			g.tactical_audio.set_master_volume(vol)
+	)
+	sfx_pair.add_child(g.audio_vol_slider)
+	opt_ship_vis.add_child(sfx_pair)
+	# Build 125: Battle Map De-Clutter preset button, Clear View (H), and per-layer toggles.
+	g.map_preset_btn = Button.new()
+	g.map_preset_btn.text = "Map: %s (V)" % MapOverlayConfigType.label_for(g.map_overlay.preset)
+	g.map_preset_btn.tooltip_text = "Cycle Battle Map Clutter preset: Clean (Recommended) -> Minimal -> Full.\nHotkey: V. Hold R anytime to peek Range Rings & Firing Arcs."
+	g.map_preset_btn.pressed.connect(g._cycle_map_preset)
+	opt_ship_vis.add_child(g.map_preset_btn)
+	g.clear_view_btn = Button.new()
+	g.clear_view_btn.text = "Clear View (H)"
+	g.clear_view_btn.tooltip_text = "Collapse or restore all floating HUD panels (Fleet Roster, Ship Card, Bridge Comms, Options) for an unobstructed map. Hotkey: H."
+	g.clear_view_btn.pressed.connect(g._toggle_clear_view)
+	opt_ship_vis.add_child(g.clear_view_btn)
+	for ml_spec in [
+		{"k": "range_rings", "lbl": "Rings", "tip": "Always show missile & beam range rings (also shown automatically while aiming or holding R)."},
+		{"k": "firing_arcs", "lbl": "Arcs", "tip": "Always show weapon firing arc wedges (also shown while aiming or holding R)."},
+		{"k": "ghost_paths", "lbl": "Ghosts", "tip": "Always show predicted movement ghost trails (in Clean mode, hover the timeline strip to peek)."},
+		{"k": "formation_guides", "lbl": "Form Guides", "tip": "Always show formation anchor crosses & settled station rings."},
+		{"k": "ship_labels", "lbl": "Labels", "tip": "Show name labels on all ships (selected & hovered ships always show labels)."},
+		{"k": "perf_readout", "lbl": "FPS", "tip": "Show bottom-right build & performance readout."},
+	]:
+		var mld: Dictionary = ml_spec
+		var lk: String = str(mld["k"])
+		var cb := CheckBox.new()
+		cb.text = str(mld["lbl"])
+		cb.button_pressed = bool(g.map_overlay.layer_enabled(lk))
+		cb.tooltip_text = str(mld["tip"])
+		cb.toggled.connect(func(on: bool) -> void:
+			g.map_overlay.set_layer(lk, on)
+			g.queue_redraw()
+		)
+		opt_ship_vis.add_child(cb)
+		g.map_layer_checks[lk] = cb
+
+	g.activation_spin = SpinBox.new()
+	g.activation_spin.min_value = 0.5
+	g.activation_spin.max_value = 60.0
+	g.activation_spin.step = 0.5
+	g.activation_spin.value = 10.0
+	g.activation_spin.suffix = " s"
+	g.activation_spin.tooltip_text = "Ballistic coast: how long the salvo drifts inert before its drive lights."
+	_option_item(opt_timing, "timer", "Activate after", CMD_WEAPONS_COL, g.activation_spin)
+
+	g.sync_mode_option = OptionButton.new()
+	g.sync_mode_option.add_icon_item(_icon("sync"), "Sync launch")
+	g.sync_mode_option.add_icon_item(_icon("salvo"), "Sync impact")
+	g.sync_mode_option.add_icon_item(_icon("sync"), "Linked salvo")
+	_style_option(g.sync_mode_option, CMD_WEAPONS_COL)
+	g.sync_mode_option.tooltip_text = "Sync launch: fire together.\nSync impact: stagger launches to arrive together.\nLinked salvo (C3.17): ships in light-speed comms range rendezvous and merge into ONE combined salvo."
+	g.sync_mode_option.item_selected.connect(func(_index: int) -> void: g._update_status())
+	weapons.add_child(g.sync_mode_option)
+	g.impact_delay_spin = SpinBox.new()
+	g.impact_delay_spin.min_value = 5.0
+	g.impact_delay_spin.max_value = 90.0
+	g.impact_delay_spin.step = 0.5
+	g.impact_delay_spin.value = 20.0
+	g.impact_delay_spin.suffix = " s"
+	g.impact_delay_spin.tooltip_text = "Sync impact: linked salvos time their launches to arrive together this long after the marked time."
+	g.impact_delay_spin.value_changed.connect(func(_value: float) -> void: g._update_status())
+	_option_item(opt_timing, "sync", "Impact after", CMD_WEAPONS_COL, g.impact_delay_spin)
+
+	g.launch_btn = Button.new()
+	g.launch_btn.text = "Fire"
+	_style_cmd(g.launch_btn, "salvo", CMD_WEAPONS_COL)
+	g.launch_btn.tooltip_text = "Queue this salvo on the time bar at the marked time."
+	g.launch_btn.pressed.connect(g._on_launch)
+	weapons.add_child(g.launch_btn)
+
+	g.pod_box = HBoxContainer.new()
+	g.pod_box.add_theme_constant_override("separation", 4)
+	g.pod_box.visible = false
+	g.pod_spin = SpinBox.new()
+	g.pod_spin.min_value = 1
+	g.pod_spin.max_value = 10
+	g.pod_spin.value = 10
+	g.pod_spin.suffix = " pods"
+	g.pod_spin.tooltip_text = "Number of missile pods to roll (10 missiles/pod)."
+	g.pod_spin.value_changed.connect(func(_v: float) -> void: g._refresh_pod_controls())
+	g.pod_box.add_child(g.pod_spin)
+	g.pod_hold_check = CheckBox.new()
+	g.pod_hold_check.text = "Hold"
+	g.pod_hold_check.button_pressed = true
+	g.pod_hold_check.tooltip_text = "Hold (Cold Stack): deployed pods wait silently in space until you click Ignite Pods.\nPods inherit your ship's exact momentum & heading — come to a complete stop to lay a stationary stealth minefield!\nUncheck to use timed auto-ignition (+Activate after)."
+	g.pod_hold_check.toggled.connect(func(_on: bool) -> void: g._refresh_pod_controls())
+	g.pod_box.add_child(g.pod_hold_check)
+	g.pod_roll_btn = Button.new()
+	g.pod_roll_btn.text = "Roll Pods"
+	_style_cmd(g.pod_roll_btn, "salvo", CMD_WEAPONS_COL)
+	g.pod_roll_btn.tooltip_text = "Roll missile pods (10 missiles/pod). With Hold checked, stack pods across cycles and ignite on command!"
+	g.pod_roll_btn.pressed.connect(g._on_roll_pods_pressed)
+	g.pod_box.add_child(g.pod_roll_btn)
+	g.pod_ignite_btn = Button.new()
+	g.pod_ignite_btn.text = "Ignite Pods"
+	g.pod_ignite_btn.visible = false
+	_style_cmd(g.pod_ignite_btn, "salvo", Color(1.0, 0.80, 0.25))
+	g.pod_ignite_btn.tooltip_text = "Ignite staged cold pods onto your current target! (Hold Shift/Cmd/Ctrl to ignite ALL fleet staged pods.)"
+	g.pod_ignite_btn.pressed.connect(g._on_ignite_pods_pressed)
+	g.pod_box.add_child(g.pod_ignite_btn)
+	weapons.add_child(g.pod_box)
+
+	g.lac_box = HBoxContainer.new()
+	g.lac_box.add_theme_constant_override("separation", 4)
+	g.lac_box.visible = false
+	g.lac_launch_btn = Button.new()
+	g.lac_launch_btn.text = "Launch LACs"
+	_style_cmd(g.lac_launch_btn, "salvo", Color(0.32, 0.94, 0.68))
+	g.lac_launch_btn.tooltip_text = "Launch up to this CLAC carrier's launch rate of embarked 6-craft LAC squadrons."
+	g.lac_launch_btn.pressed.connect(g._on_launch_lacs_pressed)
+	g.lac_box.add_child(g.lac_launch_btn)
+	g.lac_recover_btn = Button.new()
+	g.lac_recover_btn.text = "Recover LACs"
+	_style_cmd(g.lac_recover_btn, "escort", Color(0.32, 0.94, 0.68))
+	g.lac_recover_btn.tooltip_text = "Recover & rearm friendly LAC squadrons within 6 hexes into open hangar bays."
+	g.lac_recover_btn.pressed.connect(g._on_recover_lacs_pressed)
+	g.lac_box.add_child(g.lac_recover_btn)
+	weapons.add_child(g.lac_box)
+
+	g.unmask_qship_btn = Button.new()
+	g.unmask_qship_btn.text = "UNMASK Q-SHIP!"
+	g.unmask_qship_btn.visible = false
+	_style_cmd(g.unmask_qship_btn, "manual_fire", Color(1.0, 0.74, 0.16))
+	g.unmask_qship_btn.add_theme_color_override("font_color", Color(1.0, 0.88, 0.36))
+	g.unmask_qship_btn.tooltip_text = "Jettison false merchant hull panels to reveal concealed warship batteries!\nGrants 1 cycle of SURPRISE ALPHA-STRIKE (-2 MQL & +25% close-range damage) and shocks enemies within 40 hexes."
+	g.unmask_qship_btn.pressed.connect(g._on_unmask_qship_pressed)
+	weapons.add_child(g.unmask_qship_btn)
+
+	g.options_btn = Button.new()
+	g.options_btn.text = "Options"
+	g.options_btn.toggle_mode = true
+	_style_cmd(g.options_btn, "options", CMD_WEAPONS_COL)
+	g.options_btn.tooltip_text = "Toggle Weapons, Defense & Ship AI Options Drawer"
+	g.options_btn.toggled.connect(func(on: bool) -> void:
+		g.advanced_panel.visible = on
+		if g.options_frame != null:
+			g.options_frame.visible = on
+			if on:
+				g.options_frame.minimized = false
+				_layout_tactical_hud()
+				g.options_frame.move_to_front()
+	)
+	opt_close.pressed.connect(func() -> void: g.options_btn.button_pressed = false)
+
+	# Campaign menu: a small popover (above the command bar, on the right) for the battle and
+	# campaign buttons, so they don't crowd the Options drawer.
+	var camp_flow := HFlowContainer.new()
+	camp_flow.add_theme_constant_override("h_separation", 6)
+	camp_flow.add_theme_constant_override("v_separation", 4)
+	camp_flow.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	g.campaign_row = camp_flow
+	g.campaign_row.add_child(_group_heading("CAMPAIGN", Color(0.85, 0.75, 1.0)))
+	g.campaign_panel = _section_panel(g.campaign_row, Color(0.12, 0.1, 0.2, 0.95), true)
+	g.campaign_panel.visible = false
+	g.campaign_panel.anchor_left = 1.0
+	g.campaign_panel.anchor_right = 1.0
+	g.campaign_panel.anchor_top = 1.0
+	g.campaign_panel.anchor_bottom = 1.0
+	g.campaign_panel.offset_right = -10.0
+	g.campaign_panel.offset_left = -970.0
+	g.campaign_panel.offset_top = -float(g.PANEL_H) - 6.0
+	g.campaign_panel.offset_bottom = -float(g.PANEL_H) - 6.0
+	g.campaign_panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	g.campaign_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	g.add_child(g.campaign_panel)
+	var campaign_btn := Button.new()
+	campaign_btn.toggle_mode = true
+	_style_cmd(campaign_btn, "campaign", CMD_TURN_COL)
+	campaign_btn.tooltip_text = "Campaign: deploy, new game, strike colors, demand surrender, drydock, wardroom and campaign reset."
+	campaign_btn.toggled.connect(func(on: bool) -> void:
+		g.campaign_panel.visible = on
+		if on:
+			_layout_tactical_hud()
+	)
+
+	g.wedge_option = OptionButton.new()
+	g.wedge_option.add_icon_item(_icon("wedge_level"), "Level", 0)
+	g.wedge_option.add_icon_item(_icon("wedge_port"), "Port", 1)
+	g.wedge_option.add_icon_item(_icon("wedge_starboard"), "Stbd", 2)
+	_style_option(g.wedge_option, CMD_SHIP_COL)
+	g.wedge_option.tooltip_text = "Wedge: roll the selected ship so its impeller wedge covers one broadside. Missiles hitting the wedge face a much harder ECM roll, but that broadside cannot fire or launch countermissiles."
+	g.wedge_option.item_selected.connect(func(index: int) -> void:
+		var side: String = ["", "port", "starboard"][index]
+		g._order_wedge(g._active_friendly(), side)
+		g.queue_redraw()
+	)
+	ship_box.add_child(g.wedge_option)
+
+	g.cm_posture_option = OptionButton.new()
+	g.cm_posture_option.add_icon_item(_icon("cm_0"), "CM manual", 0)
+	g.cm_posture_option.add_icon_item(_icon("cm_1"), "CM light", 1)
+	g.cm_posture_option.add_icon_item(_icon("cm_2"), "CM standard", 2)
+	g.cm_posture_option.add_icon_item(_icon("cm_3"), "CM heavy", 3)
+	_style_option(g.cm_posture_option, CMD_SHIP_COL)
+	g.cm_posture_option.select(2)
+	g.cm_posture_option.tooltip_text = "Countermissile posture for the selected ship or formation. Manual: the game pauses and you launch. Light / standard / heavy: the ship launches by itself once it has a good track, committing more of its array against bigger salvos."
+	g.cm_posture_option.item_selected.connect(g._on_cm_posture_selected)
+	ship_box.add_child(g.cm_posture_option)
+
+	g.alert_option = OptionButton.new()
+	for level in g.ALERT_LEVELS:
+		# The lamp's colour carries the level; the popup keeps the full names.
+		g.alert_option.add_icon_item(CommandIconsType.texture("alert", ALERT_LAMP.get(level, Color.WHITE)), str(g.ALERT_NAMES[level]))
+	g.alert_option.get_popup().add_theme_constant_override("icon_max_width", CMD_ICON_PX)
+	g.alert_option.add_theme_constant_override("icon_max_width", CMD_ICON_PX)
+	g.alert_option.select(1)
+	g.alert_option.tooltip_text = "Crew alert level for the selected ship or formation. The bar under the ship is crew stamina.\nAction stations: +1 to crew actions, tires out in 5 minutes (then -1).\nHigh alert: no bonus, tires out in 10 minutes (then -1).\nAt ease: rests fully in 2.5 minutes, but a salvo that appears within %d hexes is a surprise: no ECM, PD or CMs against it." % int(g.SURPRISE_RANGE)
+	g.alert_option.item_selected.connect(g._on_alert_selected)
+	ship_box.add_child(g.alert_option)
+
+	g.ping_btn = Button.new()
+	g.ping_btn.text = "Ping"
+	_style_cmd(g.ping_btn, "ping", CMD_SENSORS_COL)
+	g.ping_btn.tooltip_text = "Full active ping from the selected ship at the start of the next cycle (press again to cancel).\nThe pulse spreads at light speed (%d hexes/s) out to %d hexes. Each enemy ship it touches shows up once its echo gets back, and stays tracked for %d s.\nEvery enemy ship the pulse reaches learns where your pinging ship is and goes to action stations. One ping per ship every %d s." % [int(LightSpeedType.LIGHT_HEXES_PER_S), int(LightSpeedType.PING_RADIUS_HEXES), int(g.PING_HOLD_S), int(g.PING_COOLDOWN_S)]
+	g.ping_btn.pressed.connect(g._on_ping_pressed)
+	sensors.add_child(g.ping_btn)
+
+	g.silent_btn = Button.new()
+	g.silent_btn.text = "Run silent"
+	_style_cmd(g.silent_btn, "silent", CMD_SENSORS_COL)
+	g.silent_btn.tooltip_text = "Run silent: the selected ship or formation cuts its emissions. Enemy passive sensors find it only within %d hexes instead of %d.\nThe drive is held to %d%% of top thrust while silent.\nPress again to go loud: it takes %d s, and until then the drive stays low and the crew is at -1.\nFiring a missile salvo, firing beams or pinging ends silent running at once. A silent ship holds its beams until the enemy has found it.\nCountermissiles, point defense, probes, satellites and minefields stay quiet." % [int(SilentRunningType.detect_range(float(g.PASSIVE_SHIP_RANGE), {"silent": "silent"})), int(g.PASSIVE_SHIP_RANGE), int(round(SilentRunningType.DRIVE_FACTOR * 100.0)), int(SilentRunningType.WAKE_S)]
+	g.silent_btn.pressed.connect(g._on_silent_pressed)
+	sensors.add_child(g.silent_btn)
+
+	g.fire_btn = Button.new()
+	g.fire_btn.text = "Manual Fire"
+	_style_cmd(g.fire_btn, "manual_fire", CMD_WEAPONS_COL)
+	g.fire_btn.tooltip_text = "Manual Fire: a full salvo at the commit from the selected ship, or from every ship in the linked group.\nPress, then right-click an enemy ship to choose the target. Right-click anywhere else and each ship fires at its own target.\nEvery ready, loaded tube that bears fires (off-bore too if that option is on). Tubes held for queued time-bar salvos are left alone.\nAmber means a salvo is set for the commit; press again to cancel."
+	g.fire_btn.pressed.connect(g._on_fire_pressed)
+	weapons.add_child(g.fire_btn)
+	# Build 76: Marine boarding craft.
+	g.board_btn = Button.new()
+	g.board_btn.text = "Board"
+	_style_cmd(g.board_btn, "board", CMD_WEAPONS_COL)
+	g.board_btn.tooltip_text = "Board: send every boarding craft of the selected ship at an enemy ship at the commit.\nPress, then right-click an enemy ship (one that has struck its colours counts). It must be within %d hexes.\nEach craft carries %d Marines, %d decoy countermissiles and ECM. Ships within %d hexes of a craft shoot at it with their point defence; a ship at ease or one that has struck does not.\nBoarders get a slight bonus against a ship that has struck, is disabled, or was at ease when they launched.\nAboard, Marines and crew fight in rounds every %d s. Holding half the ship takes its bridge; holding all of it takes the ship. The crew fights back, and holdouts can rise even after a capture.\nA captured ship is out of the battle, joins your prizes, and its tactical plot shows you the enemy fleet for %d s.\nAmber means craft are set to launch; press again to cancel." % [int(BoardingType.LAUNCH_RANGE), BoardingType.MARINES_PER_CRAFT, BoardingType.CRAFT_CMS, int(BoardingType.DEFENSE_RANGE), int(BoardingType.ROUND_S), int(BoardingType.INTEL_HOLD_S)]
+	g.board_btn.pressed.connect(g.boarding_ops._on_board_pressed)
+	weapons.add_child(g.board_btn)
+	weapons.add_child(g.options_btn)
+
+	g.probe_btn = Button.new()
+	g.probe_btn.text = "Probe"
+	_style_cmd(g.probe_btn, "probe", CMD_SENSORS_COL)
+	g.probe_btn.tooltip_text = "Launch a recon probe from the selected ship. Press, then right-click the map to aim it; it launches at the next commit.\nThe probe coasts with no drive (the enemy only notices it within %d hexes) and watches %d hexes around it. Its reports reach your ship by laser at light speed, so distant probe data arrives late.\n%d probes per ship; a probe runs for %d minutes." % [int(g.PROBE_DETECT_RANGE), int(g.PROBE_SENSOR_RANGE), int(g.PROBES_PER_SHIP), int(float(g.PROBE_LIFE_S) / 60.0)]
+	g.probe_btn.pressed.connect(g.sensor_assets_ops._on_probe_pressed)
+	sensors.add_child(g.probe_btn)
+
+	# Pulse is a menu (Build 67): every one of your probes and satellites that can pulse is listed,
+	# not only the selected ship's newest.
+	var pulse_menu_btn := MenuButton.new()
+	g.pulse_btn = pulse_menu_btn
+	g.pulse_btn.text = "Pulse"
+	_style_cmd(g.pulse_btn, "pulse", CMD_SENSORS_COL)
+	g.pulse_btn.tooltip_text = "Choose which of your probes or satellites sends an active pulse at the next commit (choose it again to cancel).\nThe order reaches it at light speed. The pulse works like a ping from its position, and the echoes are relayed back to your ships.\nThe enemy learns where the probe is, not where your ship is. A probe can pulse once; a satellite once a minute.\nAmber means pulses are set for the commit."
+	g.pulse_menu = pulse_menu_btn.get_popup()
+	g.pulse_menu.add_theme_constant_override("icon_max_width", CMD_ICON_PX)
+	g.pulse_menu.about_to_popup.connect(g.sensor_assets_ops._fill_pulse_menu)
+	g.pulse_menu.id_pressed.connect(g.sensor_assets_ops._on_pulse_menu_chosen)
+	g.pulse_menu.hide_on_checkable_item_selection = false
+	sensors.add_child(g.pulse_btn)
+
+	g.sat_btn = Button.new()
+	g.sat_btn.text = "Satellite"
+	_style_cmd(g.sat_btn, "satellite", CMD_SENSORS_COL)
+	g.sat_btn.tooltip_text = "Drop a recon satellite where the selected ship is at the next commit (press again to cancel).\nIt holds station, runs for the whole battle and is only noticed within %d hexes. It watches %d hexes and reports by laser at light speed.\nUse Pulse to make it ping (once a minute); each pulse gives its position away. %d per ship." % [int(g.SAT_DETECT_RANGE), int(g.PROBE_SENSOR_RANGE), int(g.SATS_PER_SHIP)]
+	g.sat_btn.pressed.connect(g._on_sat_pressed)
+	sensors.add_child(g.sat_btn)
+
+	g.mine_btn = Button.new()
+	g.mine_btn.text = "Minefield"
+	_style_cmd(g.mine_btn, "mine", CMD_SENSORS_COL)
+	g.mine_btn.tooltip_text = "Lay a minefield where the selected ship is at the next commit (press again to cancel).\n%d pods of %d missiles. It identifies enemy ships within %d hexes (the red ring) and fires one pod at the nearest every %d s.\nPartly stealthy: the enemy only finds it within %d hexes, or once it fires. An enemy commander who knows of it may shoot at it before passing through. %d per ship." % [int(g.MINE_PODS), int(g.MINE_POD_MISSILES), int(g.MINE_SENSOR_RANGE), int(g.MINE_VOLLEY_GAP), int(g.MINE_DETECT_RANGE), int(g.MINES_PER_SHIP)]
+	g.mine_btn.pressed.connect(g.sensor_assets_ops._on_mine_pressed)
+	sensors.add_child(g.mine_btn)
+
+	g.formation_option = OptionButton.new()
+	for entry in g.FORMATION_TYPES:
+		g.formation_option.add_icon_item(_icon("formation"), str(entry[1]))
+	_style_option(g.formation_option, CMD_FORM_COL)
+	g.formation_option.tooltip_text = "Formation for the selected group (Cmd-click or box-select ships first), or the whole fleet if one ship is selected.\nThe flagship guides: the wheel and throttle steer the guide and the others keep station on it.\nTo take one ship out: Option-click it, then give it a move, heading or throttle order.\nScreen at 3 hexes or less lets escorts share point defense."
+	g.formation_option.item_selected.connect(g._on_formation_selected)
+	form_box.add_child(g.formation_option)
+	g.formation_spacing_spin = SpinBox.new()
+	g.formation_spacing_spin.min_value = 2.0
+	g.formation_spacing_spin.max_value = 40.0
+	g.formation_spacing_spin.step = 1.0
+	g.formation_spacing_spin.value = float(g.FORMATION_DEFAULT_SPACING)
+	g.formation_spacing_spin.suffix = " hx"
+	g.formation_spacing_spin.tooltip_text = "Hexes between ships in the formation."
+	g.formation_spacing_spin.value_changed.connect(g._on_formation_spacing_changed)
+	form_box.add_child(g.formation_spacing_spin)
+	g.formation_preset_btn = MenuButton.new()
+	g.formation_preset_btn.text = "Presets ▾"
+	g.formation_preset_btn.tooltip_text = "1-click tactical formation presets (Wall of Battle, Tight Escort Screen, Assault Wedge, Breakthrough Column) or save your current formation."
+	g.formation_preset_btn.about_to_popup.connect(func() -> void: g._refresh_formation_presets_menu(g.formation_preset_btn, false))
+	g.formation_preset_btn.get_popup().id_pressed.connect(func(id: int) -> void: g._on_formation_preset_picked(id, false))
+	form_box.add_child(g.formation_preset_btn)
+
+	g.broadside_btn = Button.new()
+	g.broadside_btn.text = "Broadside"
+	_style_cmd(g.broadside_btn, "broadside", CMD_FORM_COL)
+	g.broadside_btn.tooltip_text = "Plan the heading that brings the most tubes to bear on the enemy, choosing the turn closest to your current plan. In a linked group, every ship in the group turns."
+	g.broadside_btn.pressed.connect(g._on_broadside)
+	form_box.add_child(g.broadside_btn)
+
+	g.resume_btn = Button.new()
+	g.resume_btn.text = "Resume"
+	g.resume_btn.custom_minimum_size = Vector2(76.0, 34.0)
+	_style_cmd(g.resume_btn, "resume", CMD_TURN_COL)
+	g.resume_btn.tooltip_text = "Carry on with the cycle after a pause for an incoming salvo."
+	g.resume_btn.disabled = true
+	g.resume_btn.pressed.connect(g._on_resume)
+	turn_left.add_child(g.resume_btn)
+
+	g.commit_btn = Button.new()
+	g.commit_btn.text = "Commit 10 s"
+	g.commit_btn.custom_minimum_size = Vector2(118.0, 34.0)
+	_style_cmd(g.commit_btn, "commit", CMD_TURN_COL)
+	g.commit_btn.tooltip_text = "Run the next 10 s with the orders you have set. Amber buttons are what happens at the commit."
+	g.commit_btn.pressed.connect(g._on_commit)
+	turn_left.add_child(g.commit_btn)
+	# Build 132/134: Instant 1-click CIC speed toggle buttons (0.5x / 1x / 2x / 4x / 8x) flanking right of TimelineStrip.
+	var speed_row := HBoxContainer.new()
+	speed_row.add_theme_constant_override("separation", 2)
+	g.speed_btns.clear()
+	for sp_raw in g.SPEED_CHOICES:
+		var sp: float = float(sp_raw)
+		var sb_btn := Button.new()
+		sb_btn.text = str(g.speed_label(sp))
+		sb_btn.focus_mode = Control.FOCUS_NONE
+		sb_btn.custom_minimum_size = Vector2(34.0, 28.0)
+		sb_btn.add_theme_font_size_override("font_size", 11)
+		sb_btn.tooltip_text = "Set execution speed to %s (hotkeys: [ and ])." % str(g.speed_label(sp))
+		sb_btn.pressed.connect(func() -> void:
+			g._set_sim_speed(sp, "CIC toggle")
+		)
+		speed_row.add_child(sb_btn)
+		g.speed_btns[sp] = sb_btn
+	turn_right.add_child(speed_row)
+	g._sync_speed_buttons()
+	g.auto_slow_check = CheckBox.new()
+	g.auto_slow_check.text = "Auto 1x"
+	g.auto_slow_check.button_pressed = bool(g.auto_slow_enabled)
+	g.auto_slow_check.tooltip_text = "Drop back to 1x automatically when a new enemy ship is spotted or an incoming salvo is detected within 40 hexes."
+	g.auto_slow_check.toggled.connect(func(on: bool) -> void:
+		g.auto_slow_enabled = on
+	)
+	_style_check(g.auto_slow_check, "commit", CMD_TURN_COL)
+	turn_right.add_child(g.auto_slow_check)
+	turn_right.add_child(campaign_btn)
+
+	g.new_game_btn = Button.new()
+	g.new_game_btn.text = "New game..."
+	g.new_game_btn.tooltip_text = "Ends this battle and starts a new one. Press again within 3 seconds to confirm."
+	g.new_game_btn.pressed.connect(g._on_new_game_pressed)
+	var deploy_btn := Button.new()
+	deploy_btn.text = "Deploy..."
+	deploy_btn.tooltip_text = "Choose the ships for each side and the starting distance, then start a new battle."
+	deploy_btn.pressed.connect(g.deployment_ops._on_deploy_pressed)
+	g.campaign_row.add_child(deploy_btn)
+	g.campaign_row.add_child(g.new_game_btn)
+
+	g.strike_btn = Button.new()
+	g.strike_btn.text = "Strike colors..."
+	g.strike_btn.tooltip_text = "Surrender the selected ship. It leaves the battle, and the enemy scores fewer points than for destroying it (D2.224). Press again within 3 seconds to confirm."
+	g.strike_btn.pressed.connect(g.strike_ops._on_strike_pressed)
+	g.campaign_row.add_child(g.strike_btn)
+
+	g.demand_btn = Button.new()
+	g.demand_btn.text = "Demand surrender"
+	g.demand_btn.tooltip_text = "Hail the enemy at the next commit and demand that their whole fleet strike.\nThe message goes from your flagship to the enemy's senior officer at light speed, and the answer comes back the same way.\nThey weigh the state of both fleets, and their commander's personality shifts the odds. Nobody surrenders at even odds.\nNeeds at least one enemy ship on your sensors. One demand every %d s; each refusal makes the next one harder." % int(g.DEMAND_COOLDOWN_S)
+	g.demand_btn.pressed.connect(g.strike_ops._on_demand_pressed)
+	g.campaign_row.add_child(g.demand_btn)
+
+	g.withdraw_btn = Button.new()
+	g.withdraw_btn.text = "Withdraw fleet"
+	g.withdraw_btn.tooltip_text = "Your flagship orders every ship to withdraw. The order reaches each ship at light speed; it then makes at full burn for the closest map edge that is not toward the enemy (ships of a formation go together). A ship that touches the white edge leaves the battle: safe, and worth a quarter of its points to the enemy (half if it left disabled).\nPress again (it reads Cancel withdrawal) to call it off; ships then coast until you give new orders. Giving a ship new helm orders also ends its withdrawal."
+	g.withdraw_btn.pressed.connect(g.withdraw_ops._on_withdraw_pressed)
+	g.campaign_row.add_child(g.withdraw_btn)
+
+	g.drydock_btn = Button.new()
+	g.drydock_btn.text = "Drydock"
+	g.drydock_btn.tooltip_text = "Repair systems destroyed in earlier battles, then restart this battle. Only before the first cycle. (Build 83: repairs are free between battles, so there is normally nothing to do here.)"
+	g.drydock_btn.pressed.connect(g.wardroom_campaign_ops._on_drydock_pressed)
+	g.campaign_row.add_child(g.drydock_btn)
+	g.wardroom_btn = Button.new()
+	g.wardroom_btn.text = "Wardroom"
+	g.wardroom_btn.tooltip_text = "Officer roster: transfer officers to BuPers or spend requisition points on better ones. Changes allowed before the first cycle or after the battle."
+	g.wardroom_btn.pressed.connect(g.wardroom_campaign_ops._on_wardroom_pressed)
+	g.campaign_row.add_child(g.wardroom_btn)
+	g.reset_campaign_btn = Button.new()
+	g.reset_campaign_btn.text = "Reset campaign..."
+	g.reset_campaign_btn.tooltip_text = "Erase the saved campaign: officers, XP, drydock list and requisition points. Press again within 3 seconds to confirm."
+	g.reset_campaign_btn.pressed.connect(g.wardroom_campaign_ops._on_reset_campaign_pressed)
+	g.campaign_row.add_child(g.reset_campaign_btn)
+	var tac_menu_btn := Button.new()
+	tac_menu_btn.text = "Menu"
+	tac_menu_btn.icon = StrategicIconsType.get_icon("menu", Color(0.84, 0.90, 0.96))
+	tac_menu_btn.tooltip_text = "Game Menu (ESC) — Save, Load, Settings, Quick Skirmish, Main Menu, Exit."
+	tac_menu_btn.pressed.connect(func() -> void: g.strategic_bridge_ops._open_pause_menu("tactical"))
+	g.campaign_row.add_child(tac_menu_btn)
+
+	g.strategic_return_btn = Button.new()
+	g.strategic_return_btn.text = "Return to Strategic Map ->"
+	g.strategic_return_btn.anchor_left = 0.5
+	g.strategic_return_btn.anchor_right = 0.5
+	g.strategic_return_btn.anchor_top = 0.0
+	g.strategic_return_btn.anchor_bottom = 0.0
+	g.strategic_return_btn.offset_left = 276.0
+	g.strategic_return_btn.offset_right = 466.0
+	g.strategic_return_btn.offset_top = 14.0
+	g.strategic_return_btn.offset_bottom = 48.0
+	g.strategic_return_btn.clip_text = true
+	g.strategic_return_btn.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	g.strategic_return_btn.add_theme_color_override("font_color", Color(0.45, 1.0, 0.68))
+	g.strategic_return_btn.visible = false
+	g.strategic_return_btn.pressed.connect(g.strategic_bridge_ops._finish_strategic_battle)
+	g.add_child(g.strategic_return_btn)
+
+	# Build 109: Centered After-Action Battle Report popup when a Strategic Campaign battle ends
+	g.strategic_result_panel = PanelContainer.new()
+	g.strategic_result_panel.anchor_left = 0.5
+	g.strategic_result_panel.anchor_right = 0.5
+	g.strategic_result_panel.anchor_top = 0.5
+	g.strategic_result_panel.anchor_bottom = 0.5
+	g.strategic_result_panel.offset_left = -350.0
+	g.strategic_result_panel.offset_right = 350.0
+	g.strategic_result_panel.offset_top = -255.0
+	g.strategic_result_panel.offset_bottom = 255.0
+	var r_sb := StyleBoxFlat.new()
+	r_sb.bg_color = Color(0.03, 0.05, 0.10, 0.97)
+	r_sb.border_color = Color(0.42, 0.90, 1.0, 0.92)
+	r_sb.set_border_width_all(2)
+	r_sb.set_corner_radius_all(6)
+	r_sb.content_margin_left = 16.0
+	r_sb.content_margin_right = 16.0
+	r_sb.content_margin_top = 14.0
+	r_sb.content_margin_bottom = 14.0
+	g.strategic_result_panel.add_theme_stylebox_override("panel", r_sb)
+	g.strategic_result_panel.visible = false
+	g.add_child(g.strategic_result_panel)
+	var sr_v := VBoxContainer.new()
+	sr_v.add_theme_constant_override("separation", 8)
+	g.strategic_result_panel.add_child(sr_v)
+	g.strategic_result_title = Label.new()
+	g.strategic_result_title.text = "STRATEGIC BATTLE COMPLETE"
+	g.strategic_result_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	g.strategic_result_title.add_theme_font_size_override("font_size", 18)
+	sr_v.add_child(g.strategic_result_title)
+	g.strategic_result_portraits = HBoxContainer.new()
+	g.strategic_result_portraits.alignment = BoxContainer.ALIGNMENT_CENTER
+	g.strategic_result_portraits.add_theme_constant_override("separation", 10)
+	g.strategic_result_portraits.visible = false
+	sr_v.add_child(g.strategic_result_portraits)
+	g.strategic_result_body = RichTextLabel.new()
+	g.strategic_result_body.bbcode_enabled = true
+	g.strategic_result_body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	g.strategic_result_body.add_theme_font_size_override("normal_font_size", 12)
+	sr_v.add_child(g.strategic_result_body)
+	var sr_btns := HBoxContainer.new()
+	sr_btns.alignment = BoxContainer.ALIGNMENT_CENTER
+	sr_btns.add_theme_constant_override("separation", 14)
+	sr_v.add_child(sr_btns)
+	var sr_apply := Button.new()
+	sr_apply.text = "Apply Results & Return to Strategic Map"
+	sr_apply.custom_minimum_size = Vector2(275.0, 40.0)
+	sr_apply.add_theme_color_override("font_color", Color(0.45, 1.0, 0.68))
+	sr_apply.pressed.connect(g.strategic_bridge_ops._finish_strategic_battle)
+	sr_btns.add_child(sr_apply)
+	var sr_review := Button.new()
+	sr_review.text = "Stay & Review Replay"
+	sr_review.custom_minimum_size = Vector2(165.0, 40.0)
+	sr_review.pressed.connect(func() -> void:
+		g.strategic_result_panel.visible = false
+		if g.strategic_return_btn != null:
+			g.strategic_return_btn.visible = true
+			g.move_child(g.strategic_return_btn, g.get_child_count() - 1)
+			_layout_tactical_hud()
+	)
+	sr_btns.add_child(sr_review)
+
+	var row3 := HFlowContainer.new()
+	row3.alignment = FlowContainer.ALIGNMENT_CENTER
+	row3.add_theme_constant_override("h_separation", 10)
+	row3.add_theme_constant_override("v_separation", 4)
+	row3.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var grp_lbl := Label.new()
+	grp_lbl.text = "GRP"
+	grp_lbl.add_theme_font_size_override("font_size", 10)
+	grp_lbl.add_theme_color_override("font_color", Color(CMD_GROUPS_COL, 0.85))
+	groups_box.add_child(grp_lbl)
+	var groups_row := groups_box
+	for n in range(1, 10):
+		var pair := HBoxContainer.new()
+		pair.add_theme_constant_override("separation", 0)
+		var chip := Button.new()
+		chip.text = str(n)
+		chip.focus_mode = Control.FOCUS_NONE
+		chip.custom_minimum_size = Vector2(24, 0)
+		chip.add_theme_font_size_override("font_size", 11)
+		chip.tooltip_text = "Tactical Fleet / Control Group %d. Cmd/Ctrl+%d assigns selection, %d recalls fleet (double-tap focuses), Alt+%d or right-click disbands." % [n, n, n, n]
+		chip.pressed.connect(g._recall_group.bind(n))
+		chip.gui_input.connect(g._on_chip_input.bind(n))
+		pair.add_child(chip)
+		g.group_chips.append(chip)
+		var lead_btn := Button.new()
+		lead_btn.text = "L"
+		lead_btn.focus_mode = Control.FOCUS_NONE
+		lead_btn.custom_minimum_size = Vector2(18, 0)
+		lead_btn.add_theme_font_size_override("font_size", 10)
+		lead_btn.tooltip_text = "Make the selected ship the lead of control group %d. Recalling the group selects its lead." % n
+		lead_btn.pressed.connect(g._set_group_lead.bind(n))
+		pair.add_child(lead_btn)
+		groups_row.add_child(pair)
+	panel.add_child(line2)
+	var row3_panel := _section_panel(row3, Color(0.05, 0.08, 0.12, 0.92))
+	row3_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	g.helm_bar_panel = row3_panel
+	panel.add_child(row3_panel)
+	# Build 77: wedge, CM posture, alert, formation, spacing, broadside and silent running moved to
+	# the ship menu (right-click one of your ships). The controls stay, hidden, holding the choices.
+	ship_box.get_parent().visible = false
+	form_box.get_parent().visible = false
+	g.silent_btn.visible = false
+	g.ship_menu_ops._build_ship_menu()
+
+	var thrust_grp := HBoxContainer.new()
+	thrust_grp.add_theme_constant_override("separation", 5)
+	thrust_grp.add_child(t_label)
+	thrust_grp.add_child(g.thrust_slider)
+	g.throttle_label = Label.new()
+	thrust_grp.add_child(g.throttle_label)
+	row3.add_child(thrust_grp)
+	var tl := Label.new()
+	tl.text = "Time in turn:"
+
+	g.time_slider = HSlider.new()
+	g.time_slider.min_value = 0.0
+	g.time_slider.max_value = float(g.CYCLE_SECONDS)
+	g.time_slider.step = 0.5
+	g.time_slider.value = 5.0
+	g.time_slider.custom_minimum_size = Vector2(260, 0)
+	_style_slider(g.time_slider)
+	g.time_slider.value_changed.connect(g._on_time_changed)
+	g.time_slider.visible = false   # planned time is set on the timeline strip; the slider only holds the value
+	row3.add_child(g.time_slider)
+	g.early_btn = Button.new()
+	g.early_btn.text = "Early"
+	g.early_btn.pressed.connect(func() -> void: g.time_slider.value = 0.0)
+	row3.add_child(g.early_btn)
+	g.middle_btn = Button.new()
+	g.middle_btn.text = "Middle"
+	g.middle_btn.pressed.connect(func() -> void: g.time_slider.value = 5.0)
+	row3.add_child(g.middle_btn)
+	g.late_btn = Button.new()
+	g.late_btn.text = "Late"
+	g.late_btn.pressed.connect(func() -> void: g.time_slider.value = 10.0)
+	row3.add_child(g.late_btn)
+	# The time bar at the top sets the time now; these stay as hidden holders.
+	for timing_btn in [g.early_btn, g.middle_btn, g.late_btn]:
+		timing_btn.visible = false
+
+	g.time_label = Label.new()
+	row3.add_child(g.time_label)
+
+	var maneuver_grp := HBoxContainer.new()
+	maneuver_grp.add_theme_constant_override("separation", 5)
+	g.maneuver_option = OptionButton.new()
+	for entry in g.MANEUVERS:
+		g.maneuver_option.add_item(str(entry[1]))
+	g.maneuver_option.tooltip_text = "A maneuver to queue on the time bar, at the time the slider shows. It applies to the selected ship, or to every ship in its formation."
+	maneuver_grp.add_child(g.maneuver_option)
+	g.maneuver_btn = Button.new()
+	g.maneuver_btn.text = "+ Maneuver"
+	g.maneuver_btn.tooltip_text = "Add the chosen maneuver to the time bar at the slider time. Example: T+0 Broadside, T+4 salvo, T+6 Turn back, T+6 Resume thrust."
+	g.maneuver_btn.pressed.connect(g._on_queue_maneuver)
+	maneuver_grp.add_child(g.maneuver_btn)
+	g.carryover_check = CheckBox.new()
+	g.carryover_check.text = "+10s Next"
+	g.carryover_check.tooltip_text = "Carryover: schedule this maneuver for the next cycle (T+10..T+20 s); it automatically shifts into next turn's timeline."
+	maneuver_grp.add_child(g.carryover_check)
+	row3.add_child(maneuver_grp)
+
+	var order_grp := HBoxContainer.new()
+	order_grp.add_theme_constant_override("separation", 5)
+	var clear_btn := Button.new()
+	clear_btn.text = "Clear"
+	clear_btn.tooltip_text = "Remove every queued order for this cycle."
+	clear_btn.pressed.connect(g._on_clear_queue)
+	order_grp.add_child(clear_btn)
+
+	g.order_list = OptionButton.new()
+	g.order_list.custom_minimum_size = Vector2(160, 0)
+	g.order_list.tooltip_text = "Queued orders, in time order. Pick one and press Remove to take it off the time bar."
+	order_grp.add_child(g.order_list)
+	g.remove_order_btn = Button.new()
+	g.remove_order_btn.text = "Remove"
+	g.remove_order_btn.tooltip_text = "Remove the order picked in the list. Its tubes or countermissiles are freed for other orders."
+	g.remove_order_btn.pressed.connect(g._on_remove_order)
+	order_grp.add_child(g.remove_order_btn)
+	row3.add_child(order_grp)
+
+	g.fleet_roster = FleetRosterType.new()
+	g.fleet_roster.custom_minimum_size = Vector2(ROSTER_W, 26.0 + 44.0 * 3.0 + 6.0 + 26.0)
+	g.fleet_roster.picked_with_mods.connect(g._on_roster_picked_ex)
+	g.add_child(g.fleet_roster)
+	g.place_panel = PanelContainer.new()
+	g.place_panel.anchor_left = 0.5
+	g.place_panel.anchor_right = 0.5
+	g.place_panel.offset_left = -300.0
+	g.place_panel.offset_right = 300.0
+	g.place_panel.offset_top = 90.0
+	g.place_panel.offset_bottom = 140.0
+	g.place_panel.visible = false
+	var place_row := HBoxContainer.new()
+	g.place_panel.add_child(place_row)
+	g.place_formation_option = OptionButton.new()
+	for i in range(1, g.FORMATION_TYPES.size()):
+		g.place_formation_option.add_item(str(g.FORMATION_TYPES[i][1]), i)
+	place_row.add_child(g.place_formation_option)
+	g.place_spacing_spin = SpinBox.new()
+	g.place_spacing_spin.min_value = 4.0
+	g.place_spacing_spin.max_value = 60.0
+	g.place_spacing_spin.step = 1.0
+	g.place_spacing_spin.value = float(g.FORMATION_DEFAULT_SPACING)
+	place_row.add_child(g.place_spacing_spin)
+	g.place_preset_btn = MenuButton.new()
+	g.place_preset_btn.text = "Presets ▾"
+	g.place_preset_btn.tooltip_text = "Apply a 1-click formation preset during pre-battle placement."
+	g.place_preset_btn.about_to_popup.connect(func() -> void: g._refresh_formation_presets_menu(g.place_preset_btn, true))
+	g.place_preset_btn.get_popup().id_pressed.connect(func(id: int) -> void: g._on_formation_preset_picked(id, true))
+	place_row.add_child(g.place_preset_btn)
+	var form_btn := Button.new()
+	form_btn.text = "Form up selected"
+	form_btn.tooltip_text = "Ctrl/Cmd-click two or more ships, pick a formation, then press this."
+	form_btn.pressed.connect(g._on_place_form_pressed)
+	place_row.add_child(form_btn)
+	var start_btn := Button.new()
+	start_btn.text = "Start battle"
+	start_btn.pressed.connect(g._on_start_battle_pressed)
+	place_row.add_child(start_btn)
+	g.add_child(g.place_panel)
+	# Build 133: TimelineStrip is docked bottom-center below the Command Rail inside cmd_panel.
+	g.timeline_strip = TimelineStripType.new()
+	g.timeline_strip.custom_minimum_size = Vector2(540.0, 62.0)
+	g.timeline_strip.scrubbed.connect(g._on_timeline_scrubbed)
+	g.ship_card = ShipCardType.new()
+	g.ship_card.custom_minimum_size = Vector2(340.0, 560.0)
+	g.ship_card.visible = false
+	g.add_child(g.ship_card)
+	g.salvo_card = SalvoCardType.new()
+	g.salvo_card.custom_minimum_size = Vector2(340.0, 420.0)
+	g.salvo_card.visible = false
+	g.add_child(g.salvo_card)
+	_build_panel_frames()
+
+	var row2 := HBoxContainer.new()
+	row2.add_theme_constant_override("separation", 8)
+	row2.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	g.cm_section_panel = _section_panel(row2, Color(0.12, 0.09, 0.05, 0.92))
+	g.cm_section_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	panel.add_child(g.cm_section_panel)
+	var cm_header := Label.new()
+	cm_header.text = "INCOMING"
+	cm_header.add_theme_color_override("font_color", Color(1.0, 0.75, 0.35))
+	row2.add_child(cm_header)
+	g.selected_label = Label.new()
+	g.selected_label.text = "Select an incoming salvo."
+	g.selected_label.custom_minimum_size = Vector2(120, 0)
+	g.selected_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	g.selected_label.clip_text = true
+	g.selected_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	row2.add_child(g.selected_label)
+	var next_btn := Button.new()
+	next_btn.text = "Next"
+	next_btn.tooltip_text = "Select the next incoming enemy salvo."
+	next_btn.pressed.connect(g._select_next)
+	row2.add_child(next_btn)
+	var cm_launch_grp := HBoxContainer.new()
+	cm_launch_grp.add_theme_constant_override("separation", 5)
+	var cm_label := Label.new()
+	cm_label.text = "CM"
+	cm_launch_grp.add_child(cm_label)
+	g.cm_spin = SpinBox.new()
+	g.cm_spin.min_value = 10
+	g.cm_spin.max_value = 100
+	g.cm_spin.step = 10
+	g.cm_spin.value = 50
+	g.cm_spin.suffix = "%"
+	g.cm_spin.tooltip_text = "Percentage of the selected ship's surviving CM array committed to this incoming salvo."
+	cm_launch_grp.add_child(g.cm_spin)
+	g.cm_btn = Button.new()
+	g.cm_btn.text = "Queue CM"
+	g.cm_btn.pressed.connect(g._on_launch_cm)
+	cm_launch_grp.add_child(g.cm_btn)
+	row2.add_child(cm_launch_grp)
+
+	# Build 134: Compact Groups + Replay trigger live cleanly on Tier 2 (row3); full Replay transport only opens in replay_mode.
+	row3.add_child(groups_box)
+	var replay_compact := HBoxContainer.new()
+	replay_compact.add_theme_constant_override("separation", 4)
+	g.replay_review_btn = Button.new()
+	g.replay_review_btn.text = "Replay"
+	g.replay_review_btn.focus_mode = Control.FOCUS_NONE
+	g.replay_review_btn.tooltip_text = "Watch a finished cycle again. Pick which one in the list."
+	g.replay_review_btn.disabled = true
+	g.replay_review_btn.pressed.connect(g._enter_replay)
+	replay_compact.add_child(g.replay_review_btn)
+	g.replay_cycle_option = OptionButton.new()
+	g.replay_cycle_option.focus_mode = Control.FOCUS_NONE
+	g.replay_cycle_option.tooltip_text = "Select any completed cycle from this battle"
+	g.replay_cycle_option.add_item("No cycles")
+	g.replay_cycle_option.disabled = true
+	replay_compact.add_child(g.replay_cycle_option)
+	row3.add_child(replay_compact)
+
+	var replay_row := HFlowContainer.new()
+	replay_row.alignment = FlowContainer.ALIGNMENT_CENTER
+	replay_row.add_theme_constant_override("h_separation", 6)
+	replay_row.add_theme_constant_override("v_separation", 4)
+	replay_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	g.replay_section_panel = _section_panel(replay_row, Color(0.05, 0.07, 0.06, 0.92))
+	g.replay_section_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	g.replay_section_panel.visible = false
+	panel.add_child(g.replay_section_panel)
+	var replay_transport := HBoxContainer.new()
+	replay_transport.add_theme_constant_override("separation", 4)
+	g.replay_start_btn = Button.new()
+	g.replay_start_btn.text = "|<"
+	g.replay_start_btn.pressed.connect(func() -> void: g._set_replay_time(0.0))
+	replay_transport.add_child(g.replay_start_btn)
+	g.replay_prev_btn = Button.new()
+	g.replay_prev_btn.text = "< Event"
+	g.replay_prev_btn.pressed.connect(g._replay_previous_event)
+	replay_transport.add_child(g.replay_prev_btn)
+	g.replay_play_btn = Button.new()
+	g.replay_play_btn.text = "Play"
+	g.replay_play_btn.pressed.connect(g._toggle_replay_play)
+	replay_transport.add_child(g.replay_play_btn)
+	g.replay_next_btn = Button.new()
+	g.replay_next_btn.text = "Event >"
+	g.replay_next_btn.pressed.connect(g._replay_next_event)
+	replay_transport.add_child(g.replay_next_btn)
+	g.replay_end_btn = Button.new()
+	g.replay_end_btn.text = ">|"
+	g.replay_end_btn.pressed.connect(func() -> void: g._set_replay_time(float(g.CYCLE_SECONDS)))
+	replay_transport.add_child(g.replay_end_btn)
+	replay_row.add_child(replay_transport)
+	g.replay_slider = HSlider.new()
+	g.replay_slider.min_value = 0.0
+	g.replay_slider.max_value = float(g.CYCLE_SECONDS)
+	g.replay_slider.step = 0.05
+	g.replay_slider.custom_minimum_size = Vector2(200, 0)
+	_style_slider(g.replay_slider, Color(1.0, 0.72, 0.2, 0.55))
+	g.replay_slider.value_changed.connect(g._on_replay_slider_changed)
+	replay_row.add_child(g.replay_slider)
+	g.replay_label = Label.new()
+	g.replay_label.text = "Replay unavailable"
+	replay_row.add_child(g.replay_label)
+	g.replay_speed_option = OptionButton.new()
+	for speed_text in ["0.25x", "0.5x", "1x", "2x", "4x"]:
+		g.replay_speed_option.add_item(speed_text)
+	g.replay_speed_option.select(2)
+	g.replay_speed_option.item_selected.connect(g._on_replay_speed_selected)
+	replay_row.add_child(g.replay_speed_option)
+	g.replay_reset_camera_btn = Button.new()
+	g.replay_reset_camera_btn.text = "Reset camera"
+	g.replay_reset_camera_btn.disabled = true
+	g.replay_reset_camera_btn.pressed.connect(g._reset_replay_camera)
+	replay_row.add_child(g.replay_reset_camera_btn)
+	g.replay_exit_btn = Button.new()
+	g.replay_exit_btn.text = "Exit replay"
+	g.replay_exit_btn.disabled = true
+	g.replay_exit_btn.pressed.connect(g._exit_replay)
+	replay_row.add_child(g.replay_exit_btn)
+	# Amber replay controls. This must run after the buttons above exist.
+	for amber_button in [g.replay_review_btn, g.replay_start_btn, g.replay_prev_btn, g.replay_play_btn, g.replay_next_btn, g.replay_end_btn, g.replay_reset_camera_btn, g.replay_exit_btn]:
+		amber_button.add_theme_color_override("font_color", Color(1.0, 0.8, 0.45))
+	g.replay_label.add_theme_color_override("font_color", Color(1.0, 0.8, 0.45))
+	g.replay_event_detail = RichTextLabel.new()
+	g.replay_event_detail.bbcode_enabled = true
+	g.replay_event_detail.fit_content = false
+	g.replay_event_detail.custom_minimum_size = Vector2(0, 62)
+	g.replay_event_detail.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	panel.add_child(g.replay_event_detail)
+	# Build 134: Unified Bottom-Center WEGO Execution Deck — Commit/Resume | TimelineStrip | Speed/Auto/Campaign.
+	var wego_row := HBoxContainer.new()
+	wego_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	wego_row.add_theme_constant_override("separation", 12)
+	wego_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	wego_row.add_child(turn_left)
+	wego_row.add_child(g.timeline_strip)
+	wego_row.add_child(turn_right)
+	g.timeline_holder = _section_panel(wego_row, Color(0.04, 0.07, 0.11, 0.94))
+	g.timeline_holder.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	panel.add_child(g.timeline_holder)
+
+	g.log_box = RichTextLabel.new()
+	g.log_box.bbcode_enabled = true
+	g.log_box.selection_enabled = true
+	g.log_box.focus_mode = Control.FOCUS_ALL
+	g.log_box.mouse_filter = Control.MOUSE_FILTER_STOP
+	g.log_box.scroll_following = true
+	# A dark backing so the log reads over the map, and a visible scroll bar for going back through it.
+	var log_style := StyleBoxFlat.new()
+	log_style.bg_color = Color(0.03, 0.05, 0.08, 0.93)
+	log_style.border_color = Color(0.2, 0.34, 0.45, 0.8)
+	log_style.set_border_width_all(1)
+	log_style.set_corner_radius_all(4)
+	log_style.content_margin_left = 10
+	log_style.content_margin_right = 6
+	log_style.content_margin_top = 8
+	log_style.content_margin_bottom = 8
+	g.log_box.add_theme_stylebox_override("normal", log_style)
+	g.log_box.add_theme_stylebox_override("focus", log_style)
+	g.log_box.add_theme_constant_override("line_separation", 3)
+	g.log_box.gui_input.connect(g._on_log_input)
+	# Log opens upward from the Messages button, on the right, clear of the fleet roster and the ship card.
+	g.log_box.anchor_left = 1.0
+	g.log_box.anchor_right = 1.0
+	g.log_box.anchor_top = 1.0
+	g.log_box.anchor_bottom = 1.0
+	g.log_box.offset_left = -630.0
+	g.log_box.offset_top = -372.0
+	g.log_box.offset_right = -10.0
+	g.log_box.offset_bottom = -52.0
+	g.log_box.visible = false
+	g.add_child(g.log_box)
+
+	g.msg_btn = Button.new()
+	g.msg_btn.text = "Messages"
+	g.msg_btn.toggle_mode = true
+	g.msg_btn.anchor_left = 1.0
+	g.msg_btn.anchor_right = 1.0
+	g.msg_btn.anchor_top = 1.0
+	g.msg_btn.anchor_bottom = 1.0
+	g.msg_btn.offset_left = -130.0
+	g.msg_btn.offset_top = -42.0
+	g.msg_btn.offset_right = -10.0
+	g.msg_btn.offset_bottom = -10.0
+	g.msg_btn.toggled.connect(g._on_messages_toggled)
+	g.last_log_label = Label.new()
+	g.last_log_label.anchor_left = 1.0
+	g.last_log_label.anchor_right = 1.0
+	g.last_log_label.anchor_top = 1.0
+	g.last_log_label.anchor_bottom = 1.0
+	g.last_log_label.offset_left = -760.0
+	g.last_log_label.offset_right = -140.0
+	g.last_log_label.offset_top = -42.0
+	g.last_log_label.offset_bottom = -10.0
+	g.last_log_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	g.last_log_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	g.last_log_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	g.last_log_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	g.last_log_label.add_theme_color_override("font_color", Color(0.62, 0.72, 0.8))
+	g.add_child(g.last_log_label)
+	g.add_child(g.msg_btn)
+
+	g.copy_btn = Button.new()
+	g.copy_btn.text = "Copy all"
+	g.copy_btn.anchor_left = 1.0
+	g.copy_btn.anchor_right = 1.0
+	g.copy_btn.anchor_top = 1.0
+	g.copy_btn.anchor_bottom = 1.0
+	g.copy_btn.offset_left = -250.0
+	g.copy_btn.offset_top = -42.0
+	g.copy_btn.offset_right = -138.0
+	g.copy_btn.offset_bottom = -10.0
+	g.copy_btn.pressed.connect(g._on_copy_messages)
+	g.copy_btn.visible = false
+	g.add_child(g.copy_btn)
+	_layout_tactical_hud()
+	_layout_tactical_hud.call_deferred()
+
+
+# ---------- movable HUD panels (Build 79, owner request; ui/floating_panel.gd) ----------
+# The fleet roster, the selected ship/salvo card and the weapons options drawer each sit in a frame
+# with a title bar: drag to move, corner grip to resize, "-" to minimise, Lock to fix it in place,
+# double-click the title to reset it. Layouts are remembered between sessions.
+
+func _build_panel_frames() -> void:
+	var view: Vector2 = g.get_viewport_rect().size
+	var free_h: float = maxf(200.0, view.y - float(g.PANEL_H) - 78.0)
+	g.roster_frame = FloatingPanelType.new()
+	g.add_child(g.roster_frame)
+	g.roster_frame.setup("roster", "FLEET", Color(0.62, 0.86, 0.8), g.fleet_roster, Vector2(30.0, 38.0), ROSTER_W)
+	g.roster_frame.max_auto_h = free_h * 0.6
+	# Build 132: Collapsible left-edge Fleet Roster drawer toggle.
+	g.roster_toggle_btn = Button.new()
+	g.roster_toggle_btn.text = "◀"
+	g.roster_toggle_btn.focus_mode = Control.FOCUS_NONE
+	g.roster_toggle_btn.position = Vector2(2.0, 38.0)
+	g.roster_toggle_btn.custom_minimum_size = Vector2(24.0, 46.0)
+	g.roster_toggle_btn.add_theme_font_size_override("font_size", 12)
+	g.roster_toggle_btn.tooltip_text = "Collapse or expand the left Fleet Roster drawer."
+	g.roster_toggle_btn.pressed.connect(g._toggle_roster_drawer)
+	g.add_child(g.roster_toggle_btn)
+	g._sync_roster_toggle_btn()
+	var cards := VBoxContainer.new()
+	cards.add_theme_constant_override("separation", 0)
+	g.add_child(cards)
+	g.remove_child(g.ship_card)
+	g.remove_child(g.salvo_card)
+	cards.add_child(g.ship_card)
+	cards.add_child(g.salvo_card)
+	g.card_frame = FloatingPanelType.new()
+	g.add_child(g.card_frame)
+	g.card_frame.setup("cards", "SELECTED", Color(1.0, 0.78, 0.4), cards, Vector2(maxf(10.0, view.x - 354.0), 38.0), 344.0, [g.ship_card, g.salvo_card])
+	g.card_frame.max_auto_h = free_h
+	var opt_max_w: float = minf(700.0, maxf(320.0, view.x - 24.0))
+	g.options_frame = FloatingPanelType.new()
+	g.add_child(g.options_frame)
+	g.options_frame.setup("weapons_options", "WEAPONS OPTIONS", CMD_WEAPONS_COL, g.advanced_panel, Vector2(10.0, maxf(38.0, view.y - float(g.PANEL_H) - 220.0)), opt_max_w, [g.advanced_panel])
+	g.options_frame.max_auto_h = minf(free_h, 420.0)
+	if g.options_frame.size.x > opt_max_w + 40.0 or not g.options_frame.user_sized:
+		g.options_frame.size.x = opt_max_w
+		g.options_frame.user_sized = false
+	g.options_frame.visible = false
+	# Build 124 / Build 133: Compact 3-line fade Bridge Comms ticker in lower-left (click ▲ Log to expand).
+	g.comms_panel = CommsLogPanelType.new()
+	g.comms_panel.ship_clicked.connect(g._focus_on_ship_id)
+	g.comms_frame = FloatingPanelType.new()
+	g.add_child(g.comms_frame)
+	var comms_w: float = clampf(view.x * 0.28, 340.0, 460.0)
+	var comms_h: float = 156.0
+	var comms_y: float = maxf(60.0, view.y - float(g.PANEL_H) - comms_h - 54.0)
+	g.comms_frame.setup("comms", "BRIDGE COMMS", Color(0.42, 0.88, 1.0), g.comms_panel, Vector2(10.0, comms_y), comms_w, [], comms_h)
+	g.comms_frame.max_auto_h = minf(free_h * 0.55, 340.0)
+	if bool(g.comms_panel.compact_mode):
+		g.comms_frame.size.y = 156.0
+	g.comms_panel.compact_toggled.connect(func(is_compact: bool) -> void:
+		if g.comms_frame == null:
+			return
+		var target_h: float = 156.0 if is_compact else 280.0
+		var bottom_y: float = g.comms_frame.position.y + g.comms_frame.size.y
+		g.comms_frame.size.y = target_h
+		g.comms_frame.position.y = maxf(38.0, bottom_y - target_h)
+		_layout_tactical_hud()
+	)
+
+
+# Build 119: keep top bar, bottom command dock, footer, and floating frames strictly inside the viewport
+# with zero horizontal overflow across 100%-145% UI text scale.
+func _layout_tactical_hud() -> void:
+	var view: Vector2 = g.size
+	if view.x <= 0.0 or view.y <= 0.0:
+		view = g.get_viewport_rect().size
+	if view.x <= 0.0 or view.y <= 0.0:
+		return
+	var footer_h: float = 32.0
+	var msg_w: float = 120.0
+	var copy_w: float = 104.0
+	if g.msg_btn != null:
+		var m_min: Vector2 = g.msg_btn.get_combined_minimum_size()
+		msg_w = clampf(maxf(120.0, m_min.x + 14.0), 120.0, minf(220.0, view.x * 0.25))
+		footer_h = clampf(maxf(32.0, m_min.y + 4.0), 32.0, 48.0)
+		g.msg_btn.anchor_left = 1.0
+		g.msg_btn.anchor_right = 1.0
+		g.msg_btn.anchor_top = 1.0
+		g.msg_btn.anchor_bottom = 1.0
+		g.msg_btn.offset_right = -10.0
+		g.msg_btn.offset_left = -10.0 - msg_w
+		g.msg_btn.offset_bottom = -8.0
+		g.msg_btn.offset_top = -8.0 - footer_h
+	if g.copy_btn != null:
+		var c_min: Vector2 = g.copy_btn.get_combined_minimum_size()
+		copy_w = clampf(maxf(104.0, c_min.x + 14.0), 104.0, minf(190.0, view.x * 0.25))
+		g.copy_btn.anchor_left = 1.0
+		g.copy_btn.anchor_right = 1.0
+		g.copy_btn.anchor_top = 1.0
+		g.copy_btn.anchor_bottom = 1.0
+		g.copy_btn.offset_right = -10.0 - msg_w - 8.0
+		g.copy_btn.offset_left = g.copy_btn.offset_right - copy_w
+		g.copy_btn.offset_bottom = -8.0
+		g.copy_btn.offset_top = -8.0 - footer_h
+	if g.last_log_label != null:
+		var right_reserve: float = 10.0 + msg_w + (copy_w + 16.0 if (g.copy_btn != null and g.copy_btn.visible) else 12.0)
+		g.last_log_label.anchor_left = 0.0
+		g.last_log_label.anchor_right = 1.0
+		g.last_log_label.anchor_top = 1.0
+		g.last_log_label.anchor_bottom = 1.0
+		g.last_log_label.offset_left = 10.0
+		g.last_log_label.offset_right = -right_reserve
+		g.last_log_label.offset_bottom = -8.0
+		g.last_log_label.offset_top = -8.0 - footer_h
+	if g.log_box != null:
+		var log_w: float = minf(630.0, maxf(280.0, view.x - 20.0))
+		var log_h: float = minf(340.0, maxf(180.0, view.y - footer_h - 120.0))
+		g.log_box.anchor_left = 1.0
+		g.log_box.anchor_right = 1.0
+		g.log_box.anchor_top = 1.0
+		g.log_box.anchor_bottom = 1.0
+		g.log_box.offset_right = -10.0
+		g.log_box.offset_left = -10.0 - log_w
+		g.log_box.offset_bottom = -(footer_h + 16.0)
+		g.log_box.offset_top = -(footer_h + 16.0 + log_h)
+	var cmd_bottom_pad: float = footer_h + 14.0
+	if g.cmd_panel != null:
+		g.cmd_panel.anchor_left = 0.0
+		g.cmd_panel.anchor_right = 1.0
+		g.cmd_panel.anchor_top = 1.0
+		g.cmd_panel.anchor_bottom = 1.0
+		g.cmd_panel.offset_left = 8.0
+		g.cmd_panel.offset_right = -8.0
+		g.cmd_panel.offset_bottom = -cmd_bottom_pad
+		g.cmd_panel.offset_top = -(cmd_bottom_pad + maxf(float(g.PANEL_H), view.y * 0.45))
+	var cmd_h: float = float(g._cmd_panel_h())
+	if g.campaign_panel != null:
+		var camp_w: float = minf(980.0, maxf(320.0, view.x - 20.0))
+		var camp_y: float = -cmd_h - 6.0
+		g.campaign_panel.anchor_left = 1.0
+		g.campaign_panel.anchor_right = 1.0
+		g.campaign_panel.anchor_top = 1.0
+		g.campaign_panel.anchor_bottom = 1.0
+		g.campaign_panel.offset_right = -10.0
+		g.campaign_panel.offset_left = -10.0 - camp_w
+		g.campaign_panel.offset_top = camp_y
+		g.campaign_panel.offset_bottom = camp_y
+	if g.tactical_header != null:
+		g.tactical_header.anchor_left = 0.0
+		g.tactical_header.anchor_right = 1.0
+		g.tactical_header.anchor_top = 0.0
+		g.tactical_header.anchor_bottom = 0.0
+		g.tactical_header.offset_left = 0.0
+		g.tactical_header.offset_right = 0.0
+		g.tactical_header.offset_top = 0.0
+		g.tactical_header.offset_bottom = 30.0
+	if g.estimate_strip != null:
+		var side_pad: float = 360.0 if view.x >= 1280.0 else 140.0
+		g.estimate_strip.anchor_left = 0.0
+		g.estimate_strip.anchor_right = 1.0
+		g.estimate_strip.anchor_top = 0.0
+		g.estimate_strip.anchor_bottom = 0.0
+		g.estimate_strip.offset_left = side_pad
+		g.estimate_strip.offset_right = -side_pad
+		g.estimate_strip.offset_top = 34.0
+		g.estimate_strip.offset_bottom = 70.0
+	# Build 133: TimelineStrip is docked bottom-center inside cmd_panel.
+	if g.timeline_strip != null:
+		var tl_w: float = clampf(view.x * 0.46, 400.0, 620.0)
+		g.timeline_strip.custom_minimum_size = Vector2(tl_w, 62.0)
+	if g.strategic_return_btn != null:
+		var s_min: Vector2 = g.strategic_return_btn.get_combined_minimum_size()
+		var btn_w: float = clampf(maxf(190.0, s_min.x + 16.0), 190.0, 310.0)
+		var btn_h: float = clampf(maxf(32.0, s_min.y + 4.0), 32.0, 44.0)
+		g.strategic_return_btn.anchor_left = 0.5
+		g.strategic_return_btn.anchor_right = 0.5
+		g.strategic_return_btn.anchor_top = 0.0
+		g.strategic_return_btn.anchor_bottom = 0.0
+		g.strategic_return_btn.offset_left = -btn_w * 0.5
+		g.strategic_return_btn.offset_right = btn_w * 0.5
+		g.strategic_return_btn.offset_top = 76.0
+		g.strategic_return_btn.offset_bottom = 76.0 + btn_h
+	var free_h: float = maxf(200.0, view.y - cmd_h - 68.0)
+	if g.roster_frame != null:
+		g.roster_frame.max_auto_h = free_h * 0.65
+		g.roster_frame.default_pos = Vector2(30.0, 38.0)
+		if g.roster_frame.position.x + g.roster_frame.size.x > view.x:
+			g.roster_frame.position.x = maxf(0.0, view.x - g.roster_frame.size.x)
+		if g.roster_frame.position.y < 34.0 or g.roster_frame.position.y > maxf(38.0, view.y - 40.0):
+			g.roster_frame.position.y = 38.0
+	if g.roster_toggle_btn != null:
+		g.roster_toggle_btn.position = Vector2(2.0, 38.0)
+	if g.card_frame != null:
+		g.card_frame.max_auto_h = free_h
+		g.card_frame.default_pos = Vector2(maxf(10.0, view.x - 354.0), 38.0)
+		if g.card_frame.position.x + g.card_frame.size.x > view.x:
+			g.card_frame.position.x = maxf(0.0, view.x - g.card_frame.size.x)
+		if g.card_frame.position.y < 34.0 or g.card_frame.position.y > maxf(38.0, view.y - 40.0):
+			g.card_frame.position.y = 38.0
+	if g.options_frame != null:
+		var opt_max_w: float = minf(700.0, maxf(320.0, view.x - 24.0))
+		g.options_frame.default_w = opt_max_w
+		g.options_frame.max_auto_h = minf(free_h, 420.0)
+		g.options_frame.default_pos = Vector2(10.0, maxf(10.0, view.y - cmd_h - 240.0))
+		if g.options_frame.size.x > opt_max_w + 40.0:
+			g.options_frame.size.x = opt_max_w
+			g.options_frame.user_sized = false
+		elif not g.options_frame.user_sized:
+			g.options_frame.size.x = opt_max_w
+		if g.options_frame.position.x + g.options_frame.size.x > view.x:
+			g.options_frame.position.x = maxf(8.0, view.x - g.options_frame.size.x - 8.0)
+		if g.options_frame.position.y + 40.0 > view.y - cmd_h:
+			g.options_frame.position.y = maxf(10.0, view.y - cmd_h - minf(g.options_frame.size.y, 260.0) - 8.0)
+	if g.comms_frame != null:
+		var cw: float = clampf(view.x * 0.28, 320.0, minf(460.0, view.x - 24.0))
+		var ch: float = g.comms_frame.size.y if not g.comms_frame.minimized else 190.0
+		var cy: float = maxf(54.0, view.y - cmd_h - ch - 12.0)
+		g.comms_frame.default_w = cw
+		g.comms_frame.default_pos = Vector2(10.0, cy)
+		g.comms_frame.max_auto_h = minf(free_h * 0.55, 320.0)
+		if g.comms_frame.position.x + g.comms_frame.size.x > view.x:
+			g.comms_frame.position.x = maxf(8.0, view.x - g.comms_frame.size.x - 8.0)
+		if g.comms_frame.position.y + 40.0 > view.y - cmd_h:
+			g.comms_frame.position.y = maxf(54.0, view.y - cmd_h - minf(g.comms_frame.size.y, 220.0) - 8.0)

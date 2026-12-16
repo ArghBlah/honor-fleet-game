@@ -8,6 +8,8 @@ const OniType = preload("res://scripts/strategic/oni_system.gd")
 const PirateOpsType = preload("res://scripts/strategic/pirate_ops.gd")
 const MissileTypesType = preload("res://scripts/combat/missile_types.gd")
 const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
+const CicPagedListType = preload("res://scripts/ui/cic_paged_list.gd")
+const CicWidgetsType = preload("res://scripts/ui/cic_widgets.gd")
 
 signal changed(msg: String)
 
@@ -18,16 +20,20 @@ var mode_dos_btn: Button
 var mode_ops_btn: Button
 var mode_upg_btn: Button
 var mode_pir_btn: Button
-var sensor_lbl: Label
+var telemetry_pills_box: HBoxContainer
 var upg_root: VBoxContainer
-var upg_box: VBoxContainer
+var upg_pager: CicPagedListType
+var upg_box: Container
 var pir_root: VBoxContainer
 var pir_tier_lbl: Label
+var ransom_pager: CicPagedListType
 var ransom_box: VBoxContainer
+var bm_pager: CicPagedListType
 var bm_box: VBoxContainer
 
 # Mode 1: Monthly Intelligence Dossiers
 var dos_root: VBoxContainer
+var dos_pager: CicPagedListType
 var dos_list_box: VBoxContainer
 var pirate_summary_lbl: Label
 
@@ -41,7 +47,9 @@ var tgt_sys_opt: OptionButton
 var fund_opt: OptionButton
 var op_preview_lbl: Label
 var stage_btn: Button
+var staged_pager: CicPagedListType
 var staged_ops_box: VBoxContainer
+var history_pager: CicPagedListType
 var history_box: VBoxContainer
 
 var _tgt_emp_ids: Array = []
@@ -115,12 +123,11 @@ func _build_ui() -> void:
 	)
 	top.add_child(mode_pir_btn)
 
-	sensor_lbl = Label.new()
-	sensor_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	sensor_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	sensor_lbl.add_theme_font_size_override("font_size", 12)
-	sensor_lbl.add_theme_color_override("font_color", Color(0.84, 0.68, 1.0))
-	top.add_child(sensor_lbl)
+	telemetry_pills_box = HBoxContainer.new()
+	telemetry_pills_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	telemetry_pills_box.alignment = BoxContainer.ALIGNMENT_END
+	telemetry_pills_box.add_theme_constant_override("separation", 6)
+	top.add_child(telemetry_pills_box)
 
 	# --- MODE 1: MONTHLY INTEL DOSSIERS ---
 	dos_root = VBoxContainer.new()
@@ -129,13 +136,19 @@ func _build_ui() -> void:
 	dos_root.add_theme_constant_override("separation", 8)
 	add_child(dos_root)
 
-	var dsc := ScrollContainer.new()
-	dsc.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	dos_root.add_child(dsc)
-	dos_list_box = VBoxContainer.new()
-	dos_list_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	dos_list_box.add_theme_constant_override("separation", 8)
-	dsc.add_child(dos_list_box)
+	var dos_hdr := HBoxContainer.new()
+	dos_hdr.add_theme_constant_override("separation", 6)
+	dos_root.add_child(dos_hdr)
+	var dos_hl := Label.new()
+	dos_hl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	dos_hl.text = "MONTHLY INTELLIGENCE DOSSIERS"
+	dos_hl.add_theme_font_size_override("font_size", 11)
+	dos_hl.add_theme_color_override("font_color", Color(0.84, 0.68, 1.0))
+	dos_hdr.add_child(dos_hl)
+	dos_pager = CicPagedListType.new(3, 1, 6)
+	dos_pager.attach_pager_to(dos_hdr)
+	dos_root.add_child(dos_pager)
+	dos_list_box = dos_pager.content_box as VBoxContainer
 
 	var pir_p := PanelContainer.new()
 	pir_p.add_theme_stylebox_override("panel", _card_style(Color(0.95, 0.42, 0.85, 0.78)))
@@ -239,17 +252,18 @@ func _build_ui() -> void:
 	var stv := VBoxContainer.new()
 	stv.add_theme_constant_override("separation", 5)
 	st_p.add_child(stv)
+	var st_hdr := HBoxContainer.new()
+	st_hdr.add_theme_constant_override("separation", 6)
+	stv.add_child(st_hdr)
 	var stl := Label.new()
+	stl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	stl.text = "ACTIVE STAGED OPERATIONS & NAVAL PREP QUESTS"
 	stl.add_theme_color_override("font_color", Color(0.58, 0.92, 1.0))
-	stv.add_child(stl)
-	var st_sc := ScrollContainer.new()
-	st_sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	stv.add_child(st_sc)
-	staged_ops_box = VBoxContainer.new()
-	staged_ops_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	staged_ops_box.add_theme_constant_override("separation", 6)
-	st_sc.add_child(staged_ops_box)
+	st_hdr.add_child(stl)
+	staged_pager = CicPagedListType.new(3, 1, 5)
+	staged_pager.attach_pager_to(st_hdr)
+	stv.add_child(staged_pager)
+	staged_ops_box = staged_pager.content_box as VBoxContainer
 
 	var h_p := PanelContainer.new()
 	h_p.custom_minimum_size = Vector2(340.0, 0.0)
@@ -259,17 +273,18 @@ func _build_ui() -> void:
 	var hv := VBoxContainer.new()
 	hv.add_theme_constant_override("separation", 4)
 	h_p.add_child(hv)
+	var h_hdr := HBoxContainer.new()
+	h_hdr.add_theme_constant_override("separation", 6)
+	hv.add_child(h_hdr)
 	var hl := Label.new()
+	hl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hl.text = "RECENT ONI AFTER-ACTION REPORTS"
 	hl.add_theme_color_override("font_color", Color(0.84, 0.72, 1.0))
-	hv.add_child(hl)
-	var h_sc := ScrollContainer.new()
-	h_sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	hv.add_child(h_sc)
-	history_box = VBoxContainer.new()
-	history_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	history_box.add_theme_constant_override("separation", 4)
-	h_sc.add_child(history_box)
+	h_hdr.add_child(hl)
+	history_pager = CicPagedListType.new(5, 1, 4)
+	history_pager.attach_pager_to(h_hdr)
+	hv.add_child(history_pager)
+	history_box = history_pager.content_box as VBoxContainer
 
 	# --- MODE 3: PIRATE RANSOMS, RESCUE OPS & BLACK MARKET (Build 136) ---
 	pir_root = VBoxContainer.new()
@@ -301,18 +316,19 @@ func _build_ui() -> void:
 	var rnv := VBoxContainer.new()
 	rnv.add_theme_constant_override("separation", 6)
 	rn_p.add_child(rnv)
+	var rn_hdr := HBoxContainer.new()
+	rn_hdr.add_theme_constant_override("separation", 6)
+	rnv.add_child(rn_hdr)
 	var rnl := Label.new()
+	rnl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	rnl.text = "ONI RANSOM COMMUNIQUES & RESCUE OPS"
 	rnl.add_theme_font_size_override("font_size", 12)
 	rnl.add_theme_color_override("font_color", Color(1.0, 0.62, 0.58))
-	rnv.add_child(rnl)
-	var rn_sc := ScrollContainer.new()
-	rn_sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	rnv.add_child(rn_sc)
-	ransom_box = VBoxContainer.new()
-	ransom_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	ransom_box.add_theme_constant_override("separation", 6)
-	rn_sc.add_child(ransom_box)
+	rn_hdr.add_child(rnl)
+	ransom_pager = CicPagedListType.new(3, 1, 5)
+	ransom_pager.attach_pager_to(rn_hdr)
+	rnv.add_child(ransom_pager)
+	ransom_box = ransom_pager.content_box as VBoxContainer
 
 	var bm_p := PanelContainer.new()
 	bm_p.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -322,18 +338,19 @@ func _build_ui() -> void:
 	var bmv := VBoxContainer.new()
 	bmv.add_theme_constant_override("separation", 6)
 	bm_p.add_child(bmv)
+	var bm_hdr := HBoxContainer.new()
+	bm_hdr.add_theme_constant_override("separation", 6)
+	bmv.add_child(bm_hdr)
 	var bml := Label.new()
+	bml.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	bml.text = "SILESIAN BLACK MARKET (SEIZED BOOTY — BUYING ARMS PIRATES)"
 	bml.add_theme_font_size_override("font_size", 12)
 	bml.add_theme_color_override("font_color", Color(1.0, 0.85, 0.44))
-	bmv.add_child(bml)
-	var bm_sc := ScrollContainer.new()
-	bm_sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	bmv.add_child(bm_sc)
-	bm_box = VBoxContainer.new()
-	bm_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	bm_box.add_theme_constant_override("separation", 6)
-	bm_sc.add_child(bm_box)
+	bm_hdr.add_child(bml)
+	bm_pager = CicPagedListType.new(4, 1, 5)
+	bm_pager.attach_pager_to(bm_hdr)
+	bmv.add_child(bm_pager)
+	bm_box = bm_pager.content_box as VBoxContainer
 
 	# --- MODE 4 (Build 143): ONI DIRECTORATES & INSTITUTIONAL UPGRADES ---
 	upg_root = VBoxContainer.new()
@@ -341,13 +358,19 @@ func _build_ui() -> void:
 	upg_root.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	upg_root.add_theme_constant_override("separation", 8)
 	add_child(upg_root)
-	var upg_sc := ScrollContainer.new()
-	upg_sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	upg_root.add_child(upg_sc)
-	upg_box = VBoxContainer.new()
-	upg_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	upg_box.add_theme_constant_override("separation", 8)
-	upg_sc.add_child(upg_box)
+	var upg_hdr := HBoxContainer.new()
+	upg_hdr.add_theme_constant_override("separation", 6)
+	upg_root.add_child(upg_hdr)
+	var upg_hl := Label.new()
+	upg_hl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	upg_hl.text = "ONI DIRECTORATES & INSTITUTIONAL UPGRADES"
+	upg_hl.add_theme_font_size_override("font_size", 12)
+	upg_hl.add_theme_color_override("font_color", Color(0.55, 0.90, 1.0))
+	upg_hdr.add_child(upg_hl)
+	upg_pager = CicPagedListType.new(4, 2, 8)
+	upg_pager.attach_pager_to(upg_hdr)
+	upg_root.add_child(upg_pager)
+	upg_box = upg_pager.content_box as Container
 
 	_sync_mode()
 
@@ -424,6 +447,24 @@ func _on_stage_pressed() -> void:
 	changed.emit(str(res.get("msg", "")))
 
 
+func reset_for_state(st: StrategicStateType) -> void:
+	state = st
+	active_mode = "dossiers"
+	_sync_mode()
+	if dos_pager != null:
+		dos_pager.reset_page()
+	if staged_pager != null:
+		staged_pager.reset_page()
+	if history_pager != null:
+		history_pager.reset_page()
+	if ransom_pager != null:
+		ransom_pager.reset_page()
+	if bm_pager != null:
+		bm_pager.reset_page()
+	if upg_pager != null:
+		upg_pager.reset_page()
+
+
 func refresh(st: StrategicStateType) -> void:
 	state = st
 	if state == null or dos_list_box == null:
@@ -433,7 +474,17 @@ func refresh(st: StrategicStateType) -> void:
 	var slv := OniType.sensors_level(state, pf)
 	var err_p := OniType.intel_error_band_pct(state, pf)
 	var slots := OniType.max_concurrent_ops(state)
-	sensor_lbl.text = "Sensors Lv %d · Intel +/-%d%% · Op Slots: %d" % [slv, err_p, slots]
+	var active_ops: Array = OniType.ensure_oni(state).get("staged_ops", []) as Array
+	var active_cnt: int = active_ops.size()
+	var emp_d: Dictionary = state.empires.get(pf, {})
+	var treas_i := roundi(float(emp_d.get("treasury", 0.0)))
+	if telemetry_pills_box != null:
+		for ch in telemetry_pills_box.get_children():
+			ch.queue_free()
+		telemetry_pills_box.add_child(CicWidgetsType.make_stat_pill("radar_dish", "Sensors Lv %d" % slv, Color(0.50, 0.90, 1.0), "Effective ONI Intelligence & Recon tier (Naval Sensors BuRes + SIGINT bonuses)."))
+		telemetry_pills_box.add_child(CicWidgetsType.make_stat_pill("oni", "Intel ±%d%%" % err_p, Color(0.82, 0.64, 1.0), "Current monthly dossier estimate error band (lower = sharper intel)."))
+		telemetry_pills_box.add_child(CicWidgetsType.make_stat_pill("spy_mask", "Ops %d/%d" % [active_cnt, slots], Color(0.55, 1.0, 0.78), "Active covert operations / concurrent ONI slot capacity."))
+		telemetry_pills_box.add_child(CicWidgetsType.make_stat_pill("credits", "%d Cr" % treas_i, Color(1.0, 0.86, 0.42), "Available Imperial Treasury for ONI budgets & Directorate upgrades."))
 
 	var r_cnt: int = PirateOpsType.pending_ransom_count(state, pf)
 	mode_pir_btn.text = "Pirate Ops & Black Market (%d)" % r_cnt if r_cnt > 0 else "Pirate Ops & Black Market"
@@ -483,6 +534,76 @@ func _directorate_tooltip(cid: String, lv: int) -> String:
 	return "\n".join(lines)
 
 
+func _directorate_card_meta(cid: String, lv: int, is_max: bool, cost: int) -> Dictionary:
+	var icon_kind := "radar_dish"
+	var accent := Color(0.45, 0.90, 1.0)
+	var active_pills: Array = []
+	var next_summary := ""
+	var unlock_pills: Array = []
+	if cid == "sigint":
+		icon_kind = "radar_dish"
+		accent = Color(0.42, 0.90, 1.0)
+		if lv > 0:
+			active_pills.append(["oni", "-%d%% Error" % [lv * 4]])
+			active_pills.append(["clock_days", "+%d%% Intercept Dur" % [lv * 20]])
+		if not is_max:
+			var nlv := lv + 1
+			next_summary = "-%d%% Dossier Error Band · +%d%% Intercept & Sensor Fouling Duration" % [nlv * 4, nlv * 20]
+	elif cid == "deep_cover":
+		icon_kind = "spy_mask"
+		accent = Color(0.78, 0.62, 1.0)
+		var cur_slots := OniType.MAX_STAGED_OPS + (2 if lv >= 3 else (1 if lv >= 1 else 0))
+		if lv > 0:
+			active_pills.append(["oni", "+%d%% Op Odds" % [lv * 5]])
+			active_pills.append(["spy_mask", "%d Op Slots" % cur_slots])
+		unlock_pills.append(["diplomacy", "False-Flag Lure", lv >= 1])
+		if not is_max:
+			var nlv2 := lv + 1
+			var nslots := OniType.MAX_STAGED_OPS + (2 if nlv2 >= 3 else (1 if nlv2 >= 1 else 0))
+			next_summary = "+%d%% Op Success · %d Op Slots%s" % [nlv2 * 5, nslots, " · Unlocks False-Flag Lure" if nlv2 == 1 else ""]
+	elif cid == "counter_intel":
+		icon_kind = "shield_check"
+		accent = Color(0.45, 0.96, 0.72)
+		if lv > 0:
+			active_pills.append(["shield_check", "-%d%% Blown Risk" % [lv * 6]])
+			active_pills.append(["approval", "-%d%% Retaliation" % [lv * 25]])
+		if not is_max:
+			var nlv3 := lv + 1
+			next_summary = "-%d%% Cover-Blown Risk · -%d%% Retaliation & Blowback" % [nlv3 * 6, nlv3 * 25]
+	else:
+		icon_kind = "lightning_ops"
+		accent = Color(1.0, 0.78, 0.36)
+		if lv > 0:
+			active_pills.append(["lightning_ops", "+%d%% Sabotage" % [lv * 6]])
+			active_pills.append(["clock_days", "-%d%% Op Time" % [lv * 12]])
+		unlock_pills.append(["buships", "Slipway Sabotage", lv >= 1])
+		unlock_pills.append(["approval", "Parl. Pressure", lv >= 1])
+		if not is_max:
+			var nlv4 := lv + 1
+			next_summary = "+%d%% Sabotage · -%d%% Time%s" % [nlv4 * 6, nlv4 * 12, " · Unlocks 2 Black Ops" if nlv4 == 1 else ""]
+	return {
+		"icon": icon_kind,
+		"accent": accent,
+		"active_pills": active_pills,
+		"next_summary": next_summary,
+		"unlock_pills": unlock_pills,
+		"next_cost": cost,
+	}
+
+
+func _sub_box_style(border: Color, bg_alpha: float = 0.75) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.02, 0.035, 0.068, bg_alpha)
+	sb.border_color = border
+	sb.set_border_width_all(1)
+	sb.set_corner_radius_all(4)
+	sb.content_margin_left = 10.0
+	sb.content_margin_right = 10.0
+	sb.content_margin_top = 7.0
+	sb.content_margin_bottom = 7.0
+	return sb
+
+
 func _refresh_upgrades(pf: String) -> void:
 	if upg_box == null:
 		return
@@ -495,47 +616,139 @@ func _refresh_upgrades(pf: String) -> void:
 		var cdef: Dictionary = OniType.CAP_DEFS[cid]
 		var lv := OniType.capability_level(state, cid)
 		var is_max := lv >= OniType.MAX_CAP_LEVEL
+		var cost := 0 if is_max else int((cdef["costs"] as Array)[lv])
+		var can_afford := (not is_max) and treas >= float(cost)
 		var tip := _directorate_tooltip(cid, lv)
+		var meta: Dictionary = _directorate_card_meta(cid, lv, is_max, cost)
+		var accent: Color = meta["accent"] as Color
+
 		var pc := PanelContainer.new()
+		pc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		pc.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		pc.tooltip_text = tip
-		pc.add_theme_stylebox_override("panel", _card_style(Color(0.45, 0.85, 1.0, 0.78) if lv > 0 else Color(0.50, 0.42, 0.72, 0.65)))
+		var card_sb := _card_style(Color(accent.r, accent.g, accent.b, 0.85 if lv > 0 or can_afford else 0.50))
+		card_sb.border_width_left = 3
+		card_sb.content_margin_left = 12.0
+		card_sb.content_margin_right = 12.0
+		card_sb.content_margin_top = 10.0
+		card_sb.content_margin_bottom = 10.0
+		pc.add_theme_stylebox_override("panel", card_sb)
 		upg_box.add_child(pc)
-		var row := HBoxContainer.new()
-		row.add_theme_constant_override("separation", 10)
-		pc.add_child(row)
-		var vb := VBoxContainer.new()
-		vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		vb.add_theme_constant_override("separation", 3)
-		row.add_child(vb)
+
+		# Strict 3-zone vertical anatomy (Header / Body / fixed Footer) — zero stretched buttons!
+		var card_v := VBoxContainer.new()
+		card_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		card_v.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		card_v.add_theme_constant_override("separation", 10)
+		pc.add_child(card_v)
+
+		# Zone 1: Header Strip (Emblem + Title + 3-Segment Level Pips)
+		var hdr := HBoxContainer.new()
+		hdr.add_theme_constant_override("separation", 10)
+		card_v.add_child(hdr)
+		hdr.add_child(CicWidgetsType.make_emblem_badge(str(meta["icon"]), accent, 32.0))
 		var title := Label.new()
-		title.text = "%s  —  Level %d / %d" % [str(cdef["label"]), lv, OniType.MAX_CAP_LEVEL]
-		title.tooltip_text = tip
-		title.mouse_filter = Control.MOUSE_FILTER_PASS
-		title.add_theme_color_override("font_color", Color(0.65, 0.92, 1.0) if lv > 0 else Color(0.90, 0.86, 1.0))
-		vb.add_child(title)
+		title.text = str(cdef["label"])
+		title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		title.add_theme_font_size_override("font_size", 14)
+		title.add_theme_color_override("font_color", Color(0.92, 0.97, 1.0) if lv > 0 else accent)
+		hdr.add_child(title)
+		var pips := CicWidgetsType.LevelPips.new(lv, OniType.MAX_CAP_LEVEL, accent)
+		pips.tooltip_text = tip
+		hdr.add_child(pips)
+
+		# Zone 2: Body (Active Pills + Next Level Preview Box + concise flavor line)
+		var body_v := VBoxContainer.new()
+		body_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		body_v.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		body_v.add_theme_constant_override("separation", 8)
+		card_v.add_child(body_v)
+
+		var act_row := HBoxContainer.new()
+		act_row.add_theme_constant_override("separation", 6)
+		body_v.add_child(act_row)
+		var act_lbl := Label.new()
+		act_lbl.text = "ACTIVE:"
+		act_lbl.add_theme_font_size_override("font_size", 11)
+		act_lbl.add_theme_color_override("font_color", Color(0.62, 0.72, 0.84))
+		act_row.add_child(act_lbl)
+		var act_arr: Array = meta["active_pills"] as Array
+		if act_arr.is_empty():
+			act_row.add_child(CicWidgetsType.make_stat_pill("", "Dormant · Lv 0", Color(0.55, 0.64, 0.76), tip, false))
+		else:
+			for ap in act_arr:
+				var pair: Array = ap
+				act_row.add_child(CicWidgetsType.make_stat_pill(str(pair[0]), str(pair[1]), accent, tip, true))
+
+		var next_box := PanelContainer.new()
+		var next_border := Color(0.45, 1.0, 0.72, 0.82) if is_max else (Color(accent.r, accent.g, accent.b, 0.85) if can_afford else Color(0.32, 0.42, 0.56, 0.65))
+		next_box.add_theme_stylebox_override("panel", _sub_box_style(next_border, 0.85))
+		next_box.tooltip_text = tip
+		body_v.add_child(next_box)
+		var nb_v := VBoxContainer.new()
+		nb_v.add_theme_constant_override("separation", 3)
+		next_box.add_child(nb_v)
+		var nb_h := Label.new()
+		if is_max:
+			nb_h.text = "FULL CAPABILITY · MAX LEVEL REACHED"
+			nb_h.add_theme_color_override("font_color", Color(0.48, 1.0, 0.74))
+		else:
+			nb_h.text = "NEXT: LEVEL %d  (%d Cr)" % [lv + 1, cost]
+			nb_h.add_theme_color_override("font_color", Color(0.55, 0.94, 1.0) if can_afford else Color(0.84, 0.86, 0.92))
+		nb_h.add_theme_font_size_override("font_size", 11)
+		nb_v.add_child(nb_h)
+		var nb_b := Label.new()
+		nb_b.text = "All tier bonuses active. Hover pips for full breakdown." if is_max else str(meta["next_summary"])
+		nb_b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		nb_b.add_theme_font_size_override("font_size", 12)
+		nb_b.add_theme_color_override("font_color", Color(0.88, 0.95, 1.0))
+		nb_v.add_child(nb_b)
+
 		var desc := Label.new()
 		desc.text = str(cdef["desc"])
-		desc.tooltip_text = tip
-		desc.mouse_filter = Control.MOUSE_FILTER_PASS
 		desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		desc.add_theme_font_size_override("font_size", 12)
-		desc.add_theme_color_override("font_color", Color(0.78, 0.86, 0.94))
-		vb.add_child(desc)
+		desc.add_theme_font_size_override("font_size", 11)
+		desc.add_theme_color_override("font_color", Color(0.64, 0.74, 0.86))
+		body_v.add_child(desc)
+
+		# Zone 3: Fixed-Height Footer Bar (Unlocks + Crisp Fixed Upgrade Button)
+		var foot := HBoxContainer.new()
+		foot.size_flags_vertical = Control.SIZE_SHRINK_END
+		foot.add_theme_constant_override("separation", 6)
+		card_v.add_child(foot)
+		var unl_row := HBoxContainer.new()
+		unl_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		unl_row.add_theme_constant_override("separation", 6)
+		foot.add_child(unl_row)
+		var unl_arr: Array = meta["unlock_pills"] as Array
+		for up in unl_arr:
+			var up_d: Array = up
+			var u_on := bool(up_d[2])
+			var u_col := Color(0.45, 1.0, 0.72) if u_on else Color(1.0, 0.82, 0.42)
+			var u_txt := ("Unlocked: %s" % str(up_d[1])) if u_on else ("Lv 1: %s" % str(up_d[1]))
+			unl_row.add_child(CicWidgetsType.make_stat_pill(str(up_d[0]), u_txt, u_col, tip, u_on))
+
 		var btn := Button.new()
-		btn.custom_minimum_size = Vector2(165, 34)
+		btn.custom_minimum_size = Vector2(190.0, 32.0)
+		btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		btn.tooltip_text = tip
 		if is_max:
 			btn.text = "MAXED (Lv %d)" % OniType.MAX_CAP_LEVEL
 			btn.disabled = true
 		else:
-			var cost := int((cdef["costs"] as Array)[lv])
-			btn.text = "Upgrade Lv %d (%d Cr)" % [lv + 1, cost]
-			btn.disabled = treas < float(cost)
+			btn.text = "Upgrade → Lv %d (%d Cr)" % [lv + 1, cost]
+			btn.disabled = not can_afford
+			if can_afford:
+				btn.modulate = Color(0.55, 1.0, 0.85)
+			btn.mouse_entered.connect(func() -> void: pips.set_preview_next(true))
+			btn.mouse_exited.connect(func() -> void: pips.set_preview_next(false))
 			btn.pressed.connect(func() -> void:
 				var res := OniType.upgrade_capability(state, pf, cid)
 				changed.emit(str(res.get("msg", "")))
 			)
-		row.add_child(btn)
+		foot.add_child(btn)
+	if upg_pager != null:
+		upg_pager.sync_pages()
 
 
 func _refresh_dossiers() -> void:
@@ -596,6 +809,8 @@ func _refresh_dossiers() -> void:
 			pir_fleets += 1
 	pirate_summary_lbl.text = "Frontier Corsair Threat: %d Active Raider Pack(s)  ·  %d Confirmed Pirate Base(s)  ·  %d Suspected Uncharted Hideout(s)" % [
 		pir_fleets, disc_bases, hidden_bases]
+	if dos_pager != null:
+		dos_pager.sync_pages()
 
 
 func _refresh_ops(pf: String) -> void:
@@ -687,6 +902,8 @@ func _refresh_ops(pf: String) -> void:
 				changed.emit(str(res.get("msg", "")))
 			)
 			bhb.add_child(ab_b)
+	if staged_pager != null:
+		staged_pager.sync_pages()
 
 	for ch in history_box.get_children():
 		ch.queue_free()
@@ -706,6 +923,8 @@ func _refresh_ops(pf: String) -> void:
 			l.add_theme_font_size_override("font_size", 11)
 			l.add_theme_color_override("font_color", Color(1.0, 0.52, 0.48) if bool(hd["blown"]) else (Color(0.55, 1.0, 0.76) if bool(hd["success"]) else Color(0.84, 0.84, 0.90)))
 			history_box.add_child(l)
+	if history_pager != null:
+		history_pager.sync_pages()
 
 
 func _refresh_pirate_ops(pf: String) -> void:
@@ -781,6 +1000,8 @@ func _refresh_pirate_ops(pf: String) -> void:
 		nr.add_theme_font_size_override("font_size", 11)
 		nr.add_theme_color_override("font_color", Color(0.68, 0.76, 0.86))
 		ransom_box.add_child(nr)
+	if ransom_pager != null:
+		ransom_pager.sync_pages()
 
 	for ch in bm_box.get_children():
 		ch.queue_free()
@@ -823,3 +1044,5 @@ func _refresh_pirate_ops(pf: String) -> void:
 				changed.emit(str(res.get("msg", "")))
 			)
 			hb2.add_child(buy_b)
+	if bm_pager != null:
+		bm_pager.sync_pages()

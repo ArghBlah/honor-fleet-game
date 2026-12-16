@@ -5,6 +5,7 @@ extends Control
 const StrategicStateType = preload("res://scripts/strategic/strategic_state.gd")
 const FleetOpsType = preload("res://scripts/strategic/fleet_ops.gd")
 const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
+const CicPagedListType = preload("res://scripts/ui/cic_paged_list.gd")
 
 signal changed(msg: String)
 signal closed()
@@ -17,7 +18,8 @@ var _peer_fleet_ids: Array = []
 var title_lbl: Label
 var subtitle_lbl: Label
 var rename_edit: LineEdit
-var ship_list_box: VBoxContainer
+var ship_list_pager: CicPagedListType
+var ship_list_box: Container
 var split_name_edit: LineEdit
 var split_btn: Button
 var transfer_opt: OptionButton
@@ -63,7 +65,7 @@ func _build_ui() -> void:
 	add_child(center)
 
 	var card := PanelContainer.new()
-	card.custom_minimum_size = Vector2(700.0, 520.0)
+	card.custom_minimum_size = Vector2(760.0, 500.0)
 	card.add_theme_stylebox_override("panel", _style_box(Color(0.03, 0.055, 0.10, 0.98), Color(0.36, 0.78, 0.98, 0.92)))
 	center.add_child(card)
 
@@ -139,14 +141,10 @@ func _build_ui() -> void:
 	list_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	list_panel.add_theme_stylebox_override("panel", _style_box(Color(0.02, 0.035, 0.065, 0.94), Color(0.22, 0.44, 0.64, 0.75), 1))
 	root.add_child(list_panel)
-	var sc := ScrollContainer.new()
-	sc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	list_panel.add_child(sc)
-	ship_list_box = VBoxContainer.new()
-	ship_list_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	ship_list_box.add_theme_constant_override("separation", 4)
-	sc.add_child(ship_list_box)
+	ship_list_pager = CicPagedListType.new(12, 2, 6)
+	list_panel.add_child(ship_list_pager)
+	ship_list_pager.attach_pager_to(sh_hdr_row)
+	ship_list_box = ship_list_pager.content_box
 
 	# Split Row
 	var split_row := HBoxContainer.new()
@@ -210,6 +208,8 @@ func open_for_fleet(st: StrategicStateType, fid: String) -> void:
 	state = st
 	fleet_id = fid
 	_selected_uids.clear()
+	if ship_list_pager != null:
+		ship_list_pager.page_idx = 0
 	if feedback_lbl != null:
 		feedback_lbl.text = ""
 	if split_name_edit != null:
@@ -285,9 +285,13 @@ func refresh() -> void:
 			tags += " [REFIT]"
 		var cb := CheckBox.new()
 		cb.button_pressed = _selected_uids.has(uid)
-		cb.text = "%s  (%s)  —  %d%% Hull · %d%% Ammo%s" % [
+		cb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		cb.clip_text = true
+		var cb_lbl := "%s  (%s)  —  %d%% Hull · %d%% Ammo%s" % [
 			str(sd.get("name", uid)), state.class_label_for(str(sd.get("class_id", ""))),
 			roundi(float(sd.get("hull_pct", 100.0))), roundi(float(sd.get("mag_pct", 100.0))), tags]
+		cb.text = cb_lbl
+		cb.tooltip_text = cb_lbl
 		var cap_uid := uid
 		cb.toggled.connect(func(on: bool) -> void:
 			if on:
@@ -297,6 +301,8 @@ func refresh() -> void:
 			_update_action_buttons()
 		)
 		ship_list_box.add_child(cb)
+	if ship_list_pager != null:
+		ship_list_pager.sync_pages()
 
 	# Populate same-system stationary peer friendly fleets
 	var prev_tr_id := _selected_peer_id(transfer_opt)

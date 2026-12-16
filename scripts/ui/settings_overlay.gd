@@ -8,6 +8,7 @@ const HotkeyConfigType = preload("res://scripts/ui/hotkey_config.gd")
 const CicThemeType = preload("res://scripts/ui/cic_theme.gd")
 const MilspecPanelType = preload("res://scripts/ui/milspec_panel.gd")
 const TacticalAudioType = preload("res://scripts/audio/tactical_audio.gd")
+const CicPagedListType = preload("res://scripts/ui/cic_paged_list.gd")
 
 signal scale_changed(new_scale: float)
 signal sfx_volume_changed(new_vol: float)
@@ -32,9 +33,12 @@ var _tab_display_btn: Button
 var _tab_hotkeys_btn: Button
 var _display_page: VBoxContainer
 var _hotkeys_page: VBoxContainer
+var _hk_pager: CicPagedListType
 var _hotkey_hint_lbl: Label
 var _hotkey_btns: Dictionary = {}
 var _hotkey_cat_lbls: Array[Label] = []
+var _hotkey_cards: Array[PanelContainer] = []
+var _hotkey_desc_lbls: Array[Label] = []
 
 var scale_slider: HSlider
 var pct_lbl: Label
@@ -127,7 +131,7 @@ func _build_ui() -> void:
 	add_child(center)
 
 	_main_card = MilspecPanelType.new(false, true, 18.0, 16.0)
-	_main_card.custom_minimum_size = Vector2(700.0, 0.0)
+	_main_card.custom_minimum_size = Vector2(760.0, 0.0)
 	center.add_child(_main_card)
 
 	var vb := VBoxContainer.new()
@@ -379,65 +383,77 @@ func _build_ui() -> void:
 	_hotkeys_page.visible = false
 	vb.add_child(_hotkeys_page)
 
+	var hk_hdr_row := HBoxContainer.new()
+	hk_hdr_row.add_theme_constant_override("separation", 8)
+	_hotkeys_page.add_child(hk_hdr_row)
+
 	_hotkey_hint_lbl = Label.new()
 	_hotkey_hint_lbl.text = "Click any binding to remap. Supports all keyboard keys including NUMPAD (0-9, +, -, *, /, Enter). Esc cancels."
+	_hotkey_hint_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_hotkey_hint_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_hotkey_hint_lbl.add_theme_font_size_override("font_size", 12)
 	_hotkey_hint_lbl.add_theme_color_override("font_color", CicThemeType.token("text_muted"))
-	_hotkeys_page.add_child(_hotkey_hint_lbl)
+	hk_hdr_row.add_child(_hotkey_hint_lbl)
 
-	var hk_scroll := ScrollContainer.new()
-	hk_scroll.custom_minimum_size = Vector2(660.0, 420.0)
-	hk_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	hk_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_hotkeys_page.add_child(hk_scroll)
+	_hk_pager = CicPagedListType.new(10, 2, 8)
+	_hotkeys_page.add_child(_hk_pager)
+	_hk_pager.attach_pager_to(hk_hdr_row)
+	var hk_grid: Container = _hk_pager.content_box
 
-	var hk_list := VBoxContainer.new()
-	hk_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	hk_list.add_theme_constant_override("separation", 5)
-	hk_scroll.add_child(hk_list)
+	for act in HotkeyConfigType.ACTIONS:
+		var aid := str(act["id"])
+		var cat := str(act["category"])
+		var card := PanelContainer.new()
+		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		card.add_theme_stylebox_override("panel", CicThemeType.make_panel_style(true, false, 8.0, 6.0))
+		card.tooltip_text = str(act["desc"])
+		hk_grid.add_child(card)
+		_hotkey_cards.append(card)
 
-	for cat in HotkeyConfigType.categories():
+		var card_v := VBoxContainer.new()
+		card_v.add_theme_constant_override("separation", 3)
+		card.add_child(card_v)
+
+		var top_row := HBoxContainer.new()
+		top_row.add_theme_constant_override("separation", 6)
+		card_v.add_child(top_row)
+
+		var title_v := VBoxContainer.new()
+		title_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		title_v.add_theme_constant_override("separation", 1)
+		top_row.add_child(title_v)
+
 		var cat_lbl := Label.new()
 		cat_lbl.text = cat.to_upper()
-		cat_lbl.add_theme_font_size_override("font_size", 12)
+		cat_lbl.add_theme_font_size_override("font_size", 10)
 		cat_lbl.add_theme_color_override("font_color", CicThemeType.token("accent_primary"))
-		hk_list.add_child(cat_lbl)
+		title_v.add_child(cat_lbl)
 		_hotkey_cat_lbls.append(cat_lbl)
 
-		for act in HotkeyConfigType.ACTIONS:
-			if str(act["category"]) != cat:
-				continue
-			var aid := str(act["id"])
-			var row := HBoxContainer.new()
-			row.add_theme_constant_override("separation", 8)
-			hk_list.add_child(row)
+		var name_lbl := Label.new()
+		name_lbl.text = str(act["label"])
+		name_lbl.add_theme_font_size_override("font_size", 12)
+		name_lbl.clip_text = true
+		title_v.add_child(name_lbl)
 
-			var text_col := VBoxContainer.new()
-			text_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			text_col.add_theme_constant_override("separation", 1)
-			row.add_child(text_col)
+		var bind_btn := Button.new()
+		bind_btn.custom_minimum_size = Vector2(124.0, 28.0)
+		bind_btn.focus_mode = Control.FOCUS_NONE
+		bind_btn.tooltip_text = "Click, then press any key (including Numpad) to remap."
+		bind_btn.pressed.connect(func() -> void: _begin_hotkey_capture(aid))
+		top_row.add_child(bind_btn)
+		_hotkey_btns[aid] = bind_btn
 
-			var name_lbl := Label.new()
-			name_lbl.text = str(act["label"])
-			name_lbl.add_theme_font_size_override("font_size", 13)
-			text_col.add_child(name_lbl)
+		var desc_lbl := Label.new()
+		desc_lbl.text = str(act["desc"])
+		desc_lbl.add_theme_font_size_override("font_size", 10)
+		desc_lbl.add_theme_color_override("font_color", CicThemeType.token("text_muted"))
+		desc_lbl.clip_text = true
+		desc_lbl.tooltip_text = str(act["desc"])
+		card_v.add_child(desc_lbl)
+		_hotkey_desc_lbls.append(desc_lbl)
 
-			var desc_lbl := Label.new()
-			desc_lbl.text = str(act["desc"])
-			desc_lbl.add_theme_font_size_override("font_size", 11)
-			desc_lbl.add_theme_color_override("font_color", CicThemeType.token("text_muted"))
-			text_col.add_child(desc_lbl)
-
-			var bind_btn := Button.new()
-			bind_btn.custom_minimum_size = Vector2(148.0, 30.0)
-			bind_btn.focus_mode = Control.FOCUS_NONE
-			bind_btn.tooltip_text = "Click, then press any key (including Numpad) to remap."
-			bind_btn.pressed.connect(func() -> void: _begin_hotkey_capture(aid))
-			row.add_child(bind_btn)
-			_hotkey_btns[aid] = bind_btn
-
-		hk_list.add_child(HSeparator.new())
+	_hk_pager.sync_pages()
 
 	# Control groups note (non-remapped chord reference)
 	var cg_note := Label.new()
@@ -493,6 +509,8 @@ func set_active_tab(tab_id: String) -> void:
 		_display_page.visible = _active_tab == "display"
 	if _hotkeys_page != null:
 		_hotkeys_page.visible = _active_tab == "hotkeys"
+	if _active_tab == "hotkeys" and _hk_pager != null:
+		_hk_pager.reset_page()
 	refresh()
 
 
@@ -526,6 +544,13 @@ func refresh_cic_theme() -> void:
 	for cl in _hotkey_cat_lbls:
 		if cl != null:
 			cl.add_theme_color_override("font_color", prim)
+	for dl in _hotkey_desc_lbls:
+		if dl != null:
+			dl.add_theme_color_override("font_color", muted)
+	var card_sb := CicThemeType.make_panel_style(true, false, 8.0, 6.0)
+	for hc in _hotkey_cards:
+		if hc != null:
+			hc.add_theme_stylebox_override("panel", card_sb)
 	if _tab_display_btn != null:
 		var d_act := _active_tab == "display"
 		_tab_display_btn.add_theme_stylebox_override("normal", CicThemeType.make_button_style("normal", d_act))
@@ -599,6 +624,8 @@ func open_modal(initial_tab: String = "") -> void:
 		_display_page.visible = _active_tab == "display"
 	if _hotkeys_page != null:
 		_hotkeys_page.visible = _active_tab == "hotkeys"
+	if _active_tab == "hotkeys" and _hk_pager != null:
+		_hk_pager.reset_page()
 	visible = true
 	_sync_open_count()
 	refresh()

@@ -7,6 +7,8 @@ const BuShipsType = preload("res://scripts/strategic/buships_system.gd")
 const BuPersType = preload("res://scripts/strategic/bupers_system.gd")
 const ShipDesignerPanelType = preload("res://scripts/strategic/ui/ship_designer_panel.gd")
 const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
+const CicPagedListType = preload("res://scripts/ui/cic_paged_list.gd")
+const CicWidgetsType = preload("res://scripts/ui/cic_widgets.gd")
 
 signal changed(msg: String)
 signal inspect_ship_requested(ship_uid: String)
@@ -23,11 +25,15 @@ var yards_view: VBoxContainer
 var designer_panel: ShipDesignerPanelType
 var yard_selector_row: HBoxContainer
 var yard_info_lbl: Label
+var slipway_pips: CicWidgetsType.LevelPips
 var expand_btn: Button
 var tier_btn: Button
 var fleet_opt: OptionButton
+var cat_pager: CicPagedListType
 var catalog_box: VBoxContainer
+var queue_pager: CicPagedListType
 var queue_box: VBoxContainer
+var drydock_pager: CicPagedListType
 var drydock_box: VBoxContainer
 
 
@@ -97,6 +103,10 @@ func _build_ui() -> void:
 	yard_info_lbl.add_theme_color_override("font_color", Color(0.65, 0.92, 1.0))
 	top.add_child(yard_info_lbl)
 
+	slipway_pips = CicWidgetsType.LevelPips.new(0, BuShipsType.MAX_SLIPS_PER_YARD, Color(0.50, 1.0, 0.72))
+	slipway_pips.visible = false
+	top.add_child(slipway_pips)
+
 	expand_btn = Button.new()
 	expand_btn.text = "Expand Slipways (+1)"
 	expand_btn.add_theme_color_override("font_color", Color(0.45, 1.0, 0.68))
@@ -151,13 +161,10 @@ func _build_ui() -> void:
 		selected_target_fleet = str(fleet_opt.get_item_metadata(idx))
 	)
 	lh.add_child(fleet_opt)
-	var sc_cat := ScrollContainer.new()
-	sc_cat.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	lv.add_child(sc_cat)
-	catalog_box = VBoxContainer.new()
-	catalog_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	catalog_box.add_theme_constant_override("separation", 5)
-	sc_cat.add_child(catalog_box)
+	cat_pager = CicPagedListType.new(7, 1, 4)
+	cat_pager.attach_pager_to(lh)
+	lv.add_child(cat_pager)
+	catalog_box = cat_pager.content_box as VBoxContainer
 
 	# Right: Active Slipways Queue + Drydock Repairs
 	var right_v := VBoxContainer.new()
@@ -171,36 +178,40 @@ func _build_ui() -> void:
 	qp.add_theme_stylebox_override("panel", _card_style(Color(0.32, 0.72, 0.56, 0.8)))
 	right_v.add_child(qp)
 	var qv := VBoxContainer.new()
+	qv.add_theme_constant_override("separation", 4)
 	qp.add_child(qv)
+	var qh := HBoxContainer.new()
+	qh.add_theme_constant_override("separation", 6)
+	qv.add_child(qh)
 	var ql := Label.new()
 	ql.text = "ACTIVE SLIPWAYS & CONSTRUCTION QUEUE"
+	ql.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	ql.add_theme_color_override("font_color", Color(0.50, 1.0, 0.72))
-	qv.add_child(ql)
-	var sc_q := ScrollContainer.new()
-	sc_q.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	qv.add_child(sc_q)
-	queue_box = VBoxContainer.new()
-	queue_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	queue_box.add_theme_constant_override("separation", 5)
-	sc_q.add_child(queue_box)
+	qh.add_child(ql)
+	queue_pager = CicPagedListType.new(4, 1, 4)
+	queue_pager.attach_pager_to(qh)
+	qv.add_child(queue_pager)
+	queue_box = queue_pager.content_box as VBoxContainer
 
 	var dp := PanelContainer.new()
 	dp.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	dp.add_theme_stylebox_override("panel", _card_style(Color(0.85, 0.55, 0.30, 0.78)))
 	right_v.add_child(dp)
 	var dv := VBoxContainer.new()
+	dv.add_theme_constant_override("separation", 4)
 	dp.add_child(dv)
+	var dh := HBoxContainer.new()
+	dh.add_theme_constant_override("separation", 6)
+	dv.add_child(dh)
 	var dl := Label.new()
 	dl.text = "DRYDOCK & ORBITING FLEET REPAIRS"
+	dl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	dl.add_theme_color_override("font_color", Color(1.0, 0.82, 0.45))
-	dv.add_child(dl)
-	var sc_d := ScrollContainer.new()
-	sc_d.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	dv.add_child(sc_d)
-	drydock_box = VBoxContainer.new()
-	drydock_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	drydock_box.add_theme_constant_override("separation", 5)
-	sc_d.add_child(drydock_box)
+	dh.add_child(dl)
+	drydock_pager = CicPagedListType.new(4, 1, 4)
+	drydock_pager.attach_pager_to(dh)
+	dv.add_child(drydock_pager)
+	drydock_box = drydock_pager.content_box as VBoxContainer
 
 
 func reset_for_state(st: StrategicStateType) -> void:
@@ -211,6 +222,12 @@ func reset_for_state(st: StrategicStateType) -> void:
 	mode = "yards"
 	if designer_panel != null:
 		designer_panel.reset_working_design()
+	if cat_pager != null:
+		cat_pager.reset_page()
+	if queue_pager != null:
+		queue_pager.reset_page()
+	if drydock_pager != null:
+		drydock_pager.reset_page()
 
 
 func refresh(st: StrategicStateType) -> void:
@@ -249,6 +266,8 @@ func refresh(st: StrategicStateType) -> void:
 		selected_yard_sys = ""
 		selected_target_fleet = ""
 		yard_info_lbl.text = "No friendly shipyards under your control!"
+		if slipway_pips != null:
+			slipway_pips.visible = false
 		expand_btn.visible = false
 		tier_btn.visible = false
 		if fleet_opt != null:
@@ -274,6 +293,12 @@ func refresh(st: StrategicStateType) -> void:
 		no_d.add_theme_font_size_override("font_size", 11)
 		no_d.add_theme_color_override("font_color", Color(0.65, 0.75, 0.84))
 		drydock_box.add_child(no_d)
+		if cat_pager != null:
+			cat_pager.sync_pages()
+		if queue_pager != null:
+			queue_pager.sync_pages()
+		if drydock_pager != null:
+			drydock_pager.sync_pages()
 		GameSettingsType.apply_scale_to_tree(self)
 		return
 	var found_cur := false
@@ -305,6 +330,13 @@ func refresh(st: StrategicStateType) -> void:
 	var bp := BuPersType.ensure_empire_bupers(state, pf)
 	yard_info_lbl.text = "Tier %d %s  ·  Slipways: %d/%d active (Max %d)  ·  Build Speed: %.0f%%  ·  Crew Pool: %d" % [
 		tier, "Capital Yard" if tier >= 2 else "Cruiser Yard", used, slips, BuShipsType.MAX_SLIPS_PER_YARD, spd * 100.0, int(bp["crew_pool"])]
+	if slipway_pips != null:
+		slipway_pips.level = used
+		slipway_pips.max_level = maxi(1, slips)
+		slipway_pips.accent = Color(0.50, 1.0, 0.72) if used < slips else Color(1.0, 0.80, 0.36)
+		slipway_pips.tooltip_text = "Slipway Occupancy: %d of %d slipways active at %s." % [used, slips, str(sys.get("yard_name", sys.get("name", "Shipyard")))]
+		slipway_pips.visible = true
+		slipway_pips.queue_redraw()
 
 	var exp_c := BuShipsType.expand_slip_cost(slips)
 	expand_btn.visible = true
@@ -400,6 +432,8 @@ func _refresh_catalog(sys: Dictionary, emp: Dictionary, bp: Dictionary, spd: flo
 			changed.emit(str(res.get("msg", "")))
 		)
 		hb.add_child(qbtn)
+	if cat_pager != null:
+		cat_pager.sync_pages()
 
 
 func _refresh_queue(sys: Dictionary, spd: float) -> void:
@@ -412,6 +446,8 @@ func _refresh_queue(sys: Dictionary, spd: float) -> void:
 		e.add_theme_font_size_override("font_size", 11)
 		e.add_theme_color_override("font_color", Color(0.65, 0.75, 0.84))
 		queue_box.add_child(e)
+		if queue_pager != null:
+			queue_pager.sync_pages()
 		return
 	var max_slips := int(sys.get("build_slips", 2))
 	var used_s := 0
@@ -471,6 +507,8 @@ func _refresh_queue(sys: Dictionary, spd: float) -> void:
 			changed.emit(str(res.get("msg", "")))
 		)
 		hb.add_child(cn_b)
+	if queue_pager != null:
+		queue_pager.sync_pages()
 
 
 func _refresh_drydock(sys: Dictionary, spd: float) -> void:
@@ -551,3 +589,5 @@ func _refresh_drydock(sys: Dictionary, spd: float) -> void:
 		ok_l.add_theme_font_size_override("font_size", 11)
 		ok_l.add_theme_color_override("font_color", Color(0.58, 0.86, 0.70))
 		drydock_box.add_child(ok_l)
+	if drydock_pager != null:
+		drydock_pager.sync_pages()
