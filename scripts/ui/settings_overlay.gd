@@ -14,6 +14,7 @@ const CicPagedListType = preload("res://scripts/ui/cic_paged_list.gd")
 signal scale_changed(new_scale: float)
 signal sfx_volume_changed(new_vol: float)
 signal map_preset_changed(new_preset: String)
+signal ship_cad_changed(enabled: bool)
 signal palette_changed(new_palette: String)
 signal hotkeys_changed()
 signal closed()
@@ -50,6 +51,7 @@ var sfx_slider: HSlider
 var sfx_pct_lbl: Label
 var chatter_callouts_check: CheckBox
 var chatter_sfx_check: CheckBox
+var ship_cad_check: CheckBox
 var map_preset_btns: Dictionary = {}
 var palette_btns: Dictionary = {}
 var palette_desc_lbl: Label
@@ -372,6 +374,16 @@ func _build_ui() -> void:
 		GameSettingsType.set_chatter_sfx_enabled(on, true)
 	)
 	chat_row.add_child(chatter_sfx_check)
+	ship_cad_check = CheckBox.new()
+	ship_cad_check.text = "High-Detail CAD Ships"
+	ship_cad_check.tooltip_text = "Render tactical warships with faction-distinct multi-layer CAD hulls (uncheck for Legacy Dumbbells)."
+	ship_cad_check.toggled.connect(func(on: bool) -> void:
+		if updating_ui:
+			return
+		var next_cad := GameSettingsType.set_ship_cad_enabled(on, true)
+		ship_cad_changed.emit(next_cad)
+	)
+	chat_row.add_child(ship_cad_check)
 
 	var map_row := HBoxContainer.new()
 	map_row.add_theme_constant_override("separation", 6)
@@ -509,10 +521,12 @@ func _build_ui() -> void:
 		_apply_scale(GameSettingsType.DEFAULT_TEXT_SCALE, false)
 		GameSettingsType.set_chatter_callouts_enabled(GameSettingsType.DEFAULT_CHATTER_CALLOUTS, false)
 		GameSettingsType.set_chatter_sfx_enabled(GameSettingsType.DEFAULT_CHATTER_SFX, false)
+		var def_cad := GameSettingsType.set_ship_cad_enabled(GameSettingsType.DEFAULT_SHIP_CAD, false)
 		var def_mp := GameSettingsType.set_map_preset(GameSettingsType.DEFAULT_MAP_PRESET, false)
 		var def_pal := GameSettingsType.set_ui_palette(GameSettingsType.DEFAULT_UI_PALETTE, false)
 		GameSettingsType.reset_hotkeys(false)
 		_apply_sfx_volume(GameSettingsType.DEFAULT_SFX_VOLUME, true)
+		ship_cad_changed.emit(def_cad)
 		map_preset_changed.emit(def_mp)
 		palette_changed.emit(def_pal)
 		hotkeys_changed.emit()
@@ -736,6 +750,8 @@ func refresh() -> void:
 		chatter_callouts_check.set_pressed_no_signal(GameSettingsType.chatter_callouts_enabled())
 	if chatter_sfx_check != null:
 		chatter_sfx_check.set_pressed_no_signal(GameSettingsType.chatter_sfx_enabled())
+	if ship_cad_check != null:
+		ship_cad_check.set_pressed_no_signal(GameSettingsType.ship_cad_enabled())
 	var cur_mp := GameSettingsType.map_preset()
 	for mpid in map_preset_btns.keys():
 		var mb: Button = map_preset_btns[mpid]

@@ -649,6 +649,11 @@ func _build_ui() -> void:
 	g.map_preset_btn.tooltip_text = "Cycle Battle Map Clutter preset: Clean (Recommended) -> Minimal -> Full.\nHotkey: V. Hold R anytime to peek Range Rings & Firing Arcs."
 	g.map_preset_btn.pressed.connect(g._cycle_map_preset)
 	opt_ship_vis.add_child(g.map_preset_btn)
+	g.ship_cad_btn = Button.new()
+	g.ship_cad_btn.text = "Ships: CAD" if GameSettingsType.ship_cad_enabled() else "Ships: Legacy"
+	g.ship_cad_btn.tooltip_text = "Toggle Battle Map ship graphics between High-Detail Faction CAD schematics and Legacy Dumbbell silhouettes for side-by-side comparison."
+	g.ship_cad_btn.pressed.connect(g._toggle_ship_cad_mode)
+	opt_ship_vis.add_child(g.ship_cad_btn)
 	g.clear_view_btn = Button.new()
 	g.clear_view_btn.text = "Clear View (H)"
 	g.clear_view_btn.tooltip_text = "Collapse or restore all floating HUD panels (Fleet Roster, Ship Card, Bridge Comms, Options) for an unobstructed map. Hotkey: H."

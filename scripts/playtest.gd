@@ -103,6 +103,7 @@ const SilentRunningType = preload("res://scripts/combat/silent_running.gd")
 const StealthType = preload("res://scripts/combat/stealth.gd")   # Build 89: running dark
 const SpatialGridType = preload("res://scripts/combat/spatial_grid.gd")   # Build 140: Titanic 2D spatial hash grid
 const TitanicMultiMeshLayerType = preload("res://scripts/ui/titanic_multimesh_layer.gd")   # Build 140: GPU MultiMesh glow pass
+const ShipCadRendererType = preload("res://scripts/ui/ship_cad_renderer.gd")   # Build 180: Cached procedural CAD ship meshes
 
 var damage_rng := RandomNumberGenerator.new()
 var engineering_ops: EngineeringOpsType
@@ -213,7 +214,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "179"
+const BUILD_LABEL := "180"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -407,6 +408,7 @@ var map_overlay = MapOverlayConfigType.new(GameSettingsType.map_preset())  # Bui
 var clear_view_active := false                # Build 125: Hotkey H toggles floating HUD panels collapsed
 var clear_view_saved_min: Dictionary = {}
 var map_preset_btn: Button
+var ship_cad_btn: Button
 var clear_view_btn: Button
 var map_layer_checks: Dictionary = {}
 var _frame_ship_labels: Array = []
@@ -864,6 +866,10 @@ func _ready() -> void:
 	settings_ui.scale_changed.connect(func(_s: float) -> void: strategic_bridge_ops._apply_ui_text_scale())
 	settings_ui.sfx_volume_changed.connect(func(_v: float) -> void: _sync_audio_volume_from_settings())
 	settings_ui.map_preset_changed.connect(_on_map_preset_changed)
+	settings_ui.ship_cad_changed.connect(func(_enabled: bool) -> void:
+		_sync_map_overlay_ui()
+		queue_redraw()
+	)
 	settings_ui.palette_changed.connect(_on_ui_palette_changed)
 	settings_ui.hotkeys_changed.connect(func() -> void:
 		_update_status()
@@ -11696,6 +11702,7 @@ func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font, lag_s: float
 		return   # Build 85: gone from the map
 	var use_facing := float(s["facing"]) if is_nan(facing_override) else facing_override
 	var lag_note := " (-%ds)" % roundi(lag_s) if lag_s >= 1.0 else ""
+	var use_cad := GameSettingsType.ship_cad_enabled()
 	# Build 76: struck and captured ships stay on the map as dimmed hulls (they can be boarded).
 	if _is_hulk(s):
 		var hulk_tons := _ship_tons(s)
@@ -11704,7 +11711,10 @@ func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font, lag_s: float
 		if _is_hostile(s) and _id_stage(s) == ID_NONE:
 			draw_colored_polygon(ShipSilhouetteType.diamond(sc, maxf(6.0, hulk_len * 0.7)), Color(dim, 0.4))
 		else:
-			_draw_silhouette(hulk_tons, sc, use_facing, hulk_len, dim)
+			if use_cad:
+				ShipCadRendererType.draw_ship(self, s, hulk_tons, sc, use_facing, hulk_len, dim, _side_faction(_is_hostile(s)), QShipOpsType.is_disguised(s))
+			else:
+				_draw_silhouette(hulk_tons, sc, use_facing, hulk_len, dim)
 			if vector_vfx != null:
 				vector_vfx.draw_hull_breaches(self, s, sc, use_facing, hulk_len)
 		var hulk_ring := maxf(14.0, hulk_len + 4.0)
@@ -11742,7 +11752,17 @@ func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font, lag_s: float
 	var tons := _ship_tons(s)
 	var half_len := _ship_half_length(tons, ship_scale)
 	var is_q_disg := QShipOpsType.is_disguised(s)
-	if is_q_disg:
+	if use_cad:
+		if is_q_disg:
+			var merch_tint := Color(0.95, 0.78, 0.38, 0.96) if not _is_hostile(s) else Color(0.92, 0.62, 0.34, 0.96)
+			ShipCadRendererType.draw_ship(self, s, tons, sc, use_facing, half_len, merch_tint, _side_faction(_is_hostile(s)), true)
+		elif bool(s.get("is_lac_squadron", false)):
+			var lac_hl := clampf(half_len * 0.72, 5.5, 16.0)
+			ShipCadRendererType.draw_ship(self, s, tons, sc, use_facing, lac_hl, col, _side_faction(_is_hostile(s)), false)
+		else:
+			_draw_wedge_glow(s, tons, sc, half_len)
+			ShipCadRendererType.draw_ship(self, s, tons, sc, use_facing, half_len, col, _side_faction(_is_hostile(s)), false)
+	elif is_q_disg:
 		var merch_pts := ShipSilhouetteType.place_points(QShipOpsType.merchant_outline(), sc, use_facing, half_len)
 		var merch_fill := Color(0.86, 0.70, 0.34, 0.90) if not _is_hostile(s) else Color(0.84, 0.56, 0.30, 0.90)
 		draw_colored_polygon(merch_pts, merch_fill)
@@ -11829,10 +11849,21 @@ func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font, lag_s: float
 func _sync_map_overlay_ui() -> void:
 	if map_preset_btn != null:
 		map_preset_btn.text = "Map: %s (V)" % MapOverlayConfigType.label_for(map_overlay.preset)
+	if ship_cad_btn != null:
+		ship_cad_btn.text = "Ships: CAD" if GameSettingsType.ship_cad_enabled() else "Ships: Legacy"
 	for lk in map_layer_checks.keys():
 		var cb: CheckBox = map_layer_checks[lk]
 		if cb != null:
 			cb.set_pressed_no_signal(map_overlay.layer_enabled(str(lk)))
+
+
+func _toggle_ship_cad_mode() -> void:
+	var next_on := GameSettingsType.set_ship_cad_enabled(not GameSettingsType.ship_cad_enabled(), true)
+	_sync_map_overlay_ui()
+	if settings_ui != null:
+		settings_ui.refresh()
+	_log("[color=#9fd8ff]Ship Graphics Mode: %s.[/color]" % ("High-Detail Faction CAD" if next_on else "Legacy Dumbbell"))
+	queue_redraw()
 
 
 func _on_map_preset_changed(new_preset: String) -> void:
