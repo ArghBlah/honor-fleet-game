@@ -1,6 +1,7 @@
 extends RefCounted
 
 const SpotlightChronicleType = preload("res://scripts/strategic/spotlight_chronicle.gd")
+const BattleCarryoverType = preload("res://scripts/strategic/battle_carryover.gd")
 const PortraitLibraryType = preload("res://scripts/ui/portrait_library.gd")
 const PortraitFrameType = preload("res://scripts/ui/portrait_frame.gd")
 # Main menu, pause/settings overlays, and 4X strategic <-> tactical battle bridge (extracted from playtest.gd, Build 146).
@@ -294,19 +295,15 @@ func _start_strategic_battle(enc: Dictionary) -> void:
 		h_classes.append(_fallback_class_for_ship(sh as Dictionary))
 	var p_label := ", ".join(p_names)
 	var h_label := ", ".join(h_names)
-	# Build a tailored tactical system scenario using ScenarioData's canonical zones & terrain schema
-	var sc_terrain: Array = []
-	var t_kind := str(sys_d.get("terrain", "open"))
-	if t_kind == "asteroid":
-		sc_terrain.append({"id": "ast_sys", "kind": "asteroid", "name": "%s Belt" % str(enc["system_name"]), "shape": "ellipse", "density": "standard", "pos": {"x": 0.0, "y": -10.0}, "radius": 32.0, "radius_x": 38.0, "radius_y": 24.0, "rotation_deg": 12.0})
-	elif t_kind == "nebula":
-		sc_terrain.append({"id": "neb_sys", "kind": "nebula", "name": "%s Veil" % str(enc["system_name"]), "shape": "ellipse", "density": "standard", "pos": {"x": 0.0, "y": 5.0}, "radius": 44.0, "radius_x": 52.0, "radius_y": 36.0, "rotation_deg": -10.0})
-	if bool(sys_d.get("station", false)):
-		var st_name := str(sys_d.get("yard_name", "")) if str(sys_d.get("yard_name", "")) != "" else "%s Orbital" % str(enc["system_name"])
-		sc_terrain.append({"id": "sys_st", "kind": "station", "name": st_name, "pos": {"x": -22.0 if str(sys_d.get("owner", "")) == g.strategic_state.player_faction else 26.0, "y": 0.0}, "radius": 14.0})
-	if bool(sys_d.get("wormhole_hub", false)):
-		sc_terrain.append({"id": "wh_jp", "kind": "jump_point", "name": "%s Junction" % str(enc["system_name"]), "pos": {"x": 0.0, "y": -58.0}, "radius": 18.0})
-	var dir_plan = g.FleetSyncType.compute_directional_zones(g.strategic_state, str(enc["system_id"]), pf_ids)
+	# Build a tailored tactical system scenario using ScenarioData's canonical zones & terrain schema,
+	# plus Build 174 Orrery Sensor Satellite & Orbital Infrastructure carryover.
+	var dir_plan: Dictionary = g.FleetSyncType.compute_directional_zones(g.strategic_state, str(enc["system_id"]), pf_ids)
+	var carryover: Dictionary = BattleCarryoverType.build_battle_carryover(g.strategic_state, enc, dir_plan)
+	var sc_terrain: Array = carryover.get("terrain", []) as Array
+	var carry_sats: Array = carryover.get("satellites", []) as Array
+	g.active_strategic_encounter["carryover_sat_spawned"] = carry_sats.size()
+	g.active_strategic_encounter["carryover_sat_lost"] = 0
+	g.active_strategic_encounter["carryover_owner_side"] = str(carryover.get("owner_side", ""))
 	var sc_name := "Flashpoint: %s" % str(enc.get("flashpoint_title", enc["system_name"])) if enc_kind == "flashpoint" else "Battle of %s" % str(enc["system_name"])
 	var sc_desc := str(enc.get("flashpoint_brief", "Detached Flashpoint engagement in %s." % str(enc["system_name"]))) if enc_kind == "flashpoint" else "Strategic engagement between %s and %s in %s." % [p_label, h_label, str(enc["system_name"])]
 	var sc := {
@@ -376,6 +373,11 @@ func _start_strategic_battle(enc: Dictionary) -> void:
 	g.active_hostile_admiral = best_h_adm.duplicate(true)
 	_apply_strategic_fleet_state(g.friendlies, p_ships_all, p_faction)
 	_apply_strategic_fleet_state(g.hostiles, h_ships_all, h_faction)
+	if not carry_sats.is_empty():
+		g.sensor_assets_ops.spawn_system_satellites(carry_sats)
+	for note_line in (carryover.get("summary_notes", PackedStringArray()) as PackedStringArray):
+		g._log(str(note_line))
+	g._update_contacts(0.01)
 	# Build 124: Auto-assign each arriving strategic fleet to its own Unified Tactical Fleet / Control Group (1..9).
 	g.control_groups = {}
 	g.group_leads = {}
@@ -628,6 +630,9 @@ func _show_strategic_after_action_modal() -> void:
 	if not g.active_hostile_admiral.is_empty():
 		var ha_name := "%s %s" % [str(g.active_hostile_admiral.get("rank", "Adm.")), str(g.active_hostile_admiral.get("name", "Commander"))]
 		officer_notes.append("  • Enemy Commander %s: %s" % [ha_name, "[color=#80ff99]Defeated / Flagship Lost[/color]" if h_surv == 0 else ("[color=#ffd657]Retreating[/color]" if won else "[color=#ff6b5e]Holds the field[/color]")])
+	var sat_lost_cnt := int(g.active_strategic_encounter.get("carryover_sat_lost", 0))
+	if sat_lost_cnt > 0:
+		officer_notes.append("  • Orbital Sensor Net: [color=#ff9e66]%d system recon buoy%s destroyed[/color] (replace via Star System Orrery)" % [sat_lost_cnt, "" if sat_lost_cnt == 1 else "s"])
 	_populate_debrief_portraits(won, all_withdrew, h_surv)
 	var sections := PackedStringArray([
 		"[color=#66e0ff][b]YOUR TASK FORCE[/b][/color]",
@@ -825,6 +830,7 @@ func _finish_strategic_battle() -> void:
 		"outcome": "won" if won else "lost",
 		"friendly_status": f_stat,
 		"hostile_status": h_stat,
+		"system_sats_lost": int(g.active_strategic_encounter.get("carryover_sat_lost", 0)),
 	})
 	g.active_strategic_encounter.clear()
 	if g.strategic_result_panel != null:

@@ -213,7 +213,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "173"
+const BUILD_LABEL := "174"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -5610,6 +5610,8 @@ func _step_probes(dt: float) -> void:
 	if probes.is_empty():
 		return
 	for pr in probes:
+		if bool(pr.get("fouled", false)):
+			continue
 		pr["pos"] = Vector2(pr["pos"]) + Vector2(pr["vel"]) * dt
 		var side := str(pr["side"])
 		var watched: Array = hostiles if side == "friendly" else friendlies
@@ -5648,8 +5650,9 @@ func _step_probes(dt: float) -> void:
 			continue
 		pr["sample_acc"] = 0.0
 		var seen_ids: Array = []
+		var pr_sensor_r: float = float(pr.get("sensor_range", PROBE_SENSOR_RANGE))
 		for t in watched:
-			if bool(t["alive"]) and Vector2(t["pos"]).distance_to(Vector2(pr["pos"])) <= _detect_range(PROBE_SENSOR_RANGE, t):
+			if bool(t["alive"]) and Vector2(t["pos"]).distance_to(Vector2(pr["pos"])) <= _detect_range(pr_sensor_r, t):
 				seen_ids.append(str(t["id"]))
 		if not seen_ids.is_empty():
 			var lag := LightSpeedType.lag_seconds(Vector2(receiver["pos"]).distance_to(Vector2(pr["pos"])))
@@ -5687,7 +5690,7 @@ func _probe_known_to_enemy(pr: Dictionary) -> bool:
 func _step_probe_killers(dt: float) -> void:
 	# Launch at any detected probe that has nothing on its way to it yet.
 	for pr in probes:
-		if bool(pr.get("killer_out", false)) or not _probe_known_to_enemy(pr):
+		if bool(pr.get("fouled", false)) or bool(pr.get("killer_out", false)) or not _probe_known_to_enemy(pr):
 			continue
 		var shooters: Array = hostiles if str(pr["side"]) == "friendly" else friendlies
 		var best := {}
@@ -5742,6 +5745,12 @@ func _step_probe_killers(dt: float) -> void:
 		# once, so restarting the battle doesn't bring it back.
 		for pid in destroyed:
 			var gone := sensor_assets_ops._probe_by_id(str(pid))
+			if not gone.is_empty() and bool(gone.get("system_sat", false)) and not active_strategic_encounter.is_empty():
+				active_strategic_encounter["carryover_sat_lost"] = int(active_strategic_encounter.get("carryover_sat_lost", 0)) + 1
+				if str(gone.get("side", "")) == "friendly":
+					_log("[color=orange]System Recon Buoy %s destroyed — replace via the Star System Orrery.[/color]" % str(gone["id"]))
+				else:
+					_log("[color=cyan]Enemy System Recon Buoy %s destroyed![/color]" % str(gone["id"]))
 			if not gone.is_empty() and bool(gone.get("inherited", false)):
 				var saved: Array = sensor_assets_ops._map_record().get("satellites", [])
 				for i in range(saved.size() - 1, -1, -1):
@@ -5867,17 +5876,21 @@ func _draw_probe(pr: Dictionary, mid_world: Vector2, mid_screen: Vector2, px: fl
 	if not friendly and not bool(pr["spotted"]) and float(pr["revealed_until"]) <= game_time and state != "over":
 		return
 	var at: Vector2 = mid_screen + (Vector2(pr["pos"]) - mid_world) * px
-	var col := Color(0.4, 0.95, 1.0) if friendly else Color(1.0, 0.55, 0.3)
+	var is_sys_sat: bool = bool(pr.get("system_sat", false))
+	var is_fouled: bool = bool(pr.get("fouled", false))
+	var pr_sensor_r: float = float(pr.get("sensor_range", PROBE_SENSOR_RANGE))
+	var col := Color(0.84, 0.42, 0.86, 0.85) if is_fouled else (Color(0.4, 0.95, 1.0) if friendly else Color(1.0, 0.55, 0.3))
 	if friendly:
 		var p_clip := Rect2(-VIEW_MARGIN, -VIEW_MARGIN, size.x + 2.0 * VIEW_MARGIN, size.y + 2.0 * VIEW_MARGIN)
-		if VectorVfxType.circle_perimeter_intersects_rect(at, PROBE_SENSOR_RANGE * px, p_clip):
-			draw_arc(at, PROBE_SENSOR_RANGE * px, 0.0, TAU, 64, Color(col, 0.12), 1.0)
-		var receiver := sensor_assets_ops._probe_receiver(pr)
-		if not receiver.is_empty():
-			var rs: Vector2 = mid_screen + (Vector2(receiver["pos"]) - mid_world) * px
-			var p_seg := VectorVfxType.clip_segment_to_rect(at, rs, p_clip)
-			if p_seg.size() >= 2:
-				draw_dashed_line(Vector2(p_seg[0]), Vector2(p_seg[1]), Color(col, 0.25), 1.0, 6.0, false)
+		if VectorVfxType.circle_perimeter_intersects_rect(at, pr_sensor_r * px, p_clip):
+			draw_arc(at, pr_sensor_r * px, 0.0, TAU, 64, Color(col, 0.08 if is_fouled else 0.12), 1.0)
+		if not is_fouled:
+			var receiver := sensor_assets_ops._probe_receiver(pr)
+			if not receiver.is_empty():
+				var rs: Vector2 = mid_screen + (Vector2(receiver["pos"]) - mid_world) * px
+				var p_seg := VectorVfxType.clip_segment_to_rect(at, rs, p_clip)
+				if p_seg.size() >= 2:
+					draw_dashed_line(Vector2(p_seg[0]), Vector2(p_seg[1]), Color(col, 0.25), 1.0, 6.0, false)
 	var r := 5.0
 	var is_sat := str(pr.get("kind", "probe")) == "sat"
 	# Probes are diamonds, satellites small squares.
@@ -5885,8 +5898,16 @@ func _draw_probe(pr: Dictionary, mid_world: Vector2, mid_screen: Vector2, px: fl
 	draw_colored_polygon(shape, Color(col, 0.35))
 	shape.append(shape[0])
 	draw_polyline(shape, col, 1.5)
+	if is_sys_sat:
+		var tick := r * 1.35
+		draw_line(at + Vector2(-tick, 0.0), at + Vector2(-r * 0.8, 0.0), col, 1.2)
+		draw_line(at + Vector2(r * 0.8, 0.0), at + Vector2(tick, 0.0), col, 1.2)
+		draw_line(at + Vector2(0.0, -tick), at + Vector2(0.0, -r * 0.8), col, 1.2)
+		draw_line(at + Vector2(0.0, r * 0.8), at + Vector2(0.0, tick), col, 1.2)
 	var tag := str(pr["id"])
-	if friendly and bool(pr.get("pulse_queued", false)):
+	if is_fouled:
+		tag += " [FOULED]"
+	elif friendly and bool(pr.get("pulse_queued", false)):
 		tag += "  PULSE SET"
 	elif is_sat and bool(pr.get("inherited", false)):
 		tag += "  left from an earlier battle"
@@ -5894,6 +5915,8 @@ func _draw_probe(pr: Dictionary, mid_world: Vector2, mid_screen: Vector2, px: fl
 		tag += " (recharging %d s)" % int(ceil(float(pr["next_pulse_t"]) - game_time))
 	elif bool(pr["pulse_used"]):
 		tag += " (pulsed)"
+	elif is_sys_sat and str(pr.get("role", "")) != "":
+		tag += " · %s" % str(pr.get("role", "System Buoy"))
 	draw_string(font, at + Vector2(7, -6), tag, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(col, 0.9))
 
 
@@ -9022,7 +9045,7 @@ func _launch(shooter: Dictionary, target: Dictionary, n_req: int, probe: bool = 
 		combined_tubes.append_array(loaded_off.slice(0, n_off))
 	var off_penalty := 0 if (ballistic or n_off <= 0) else roundi(float(OFF_BORE_MQL_PENALTY) * float(n_off) / float(maxi(1, n)))
 	var off_only := n_arc == 0 and n_off > 0
-	var type_mql := MissileTypesType.mql_mod(missile_type) + (scenario_rt.missile_mql_mod(Vector2(shooter["pos"]), Vector2(target["pos"])) if scenario_rt != null else 0)
+	var type_mql := MissileTypesType.mql_mod(missile_type) + (scenario_rt.missile_mql_mod(Vector2(shooter["pos"]), Vector2(target["pos"])) if scenario_rt != null else 0) + (scenario_rt.fort_mql_bonus(Vector2(shooter["pos"]), "hostile" if _is_hostile(shooter) else "friendly") if scenario_rt != null else 0)
 	_spawn_salvo(shooter, target, combined_tubes, probe, ballistic, activation_delay, maxi(1, mql + off_penalty + type_mql), off_only, link_id, missile_type)
 
 

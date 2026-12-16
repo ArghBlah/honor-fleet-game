@@ -14,6 +14,9 @@ const CicThemeType = preload("res://scripts/ui/cic_theme.gd")
 const INTERACT_RANGE := 22.0
 const STATION_DOCK_RANGE := 16.0
 const RESCUE_TRANSFER_S := 4.0
+const FORT_AURA_RANGE := 36.0
+const FORT_PD_RANGE := 32.0
+const FORT_PD_COOLDOWN_S := 3.5
 
 var g
 var active: Dictionary = {}
@@ -22,6 +25,7 @@ var traders: Array = []
 var crippled_ships: Array = []
 var reinforcements: Array = []
 var reinf_flashes: Array = []       # {"pos": Vector2, "age": float, "duration": float, "side": String}
+var fort_pd_flashes: Array = []     # {"from": Vector2, "to": Vector2, "side": String, "age": float, "duration": float}
 var objectives: Array = []
 var primary_status := "active"      # "active" | "won" | "lost"
 var scenario_end_reason := ""
@@ -51,6 +55,7 @@ func clear() -> void:
 	crippled_ships = []
 	reinforcements = []
 	reinf_flashes = []
+	fort_pd_flashes = []
 	objectives = []
 	primary_status = "active"
 	scenario_end_reason = ""
@@ -83,6 +88,13 @@ func load_scenario(sc: Dictionary) -> void:
 			"radius": maxf(radii.x, radii.y),
 			"radii": radii,
 			"rotation_deg": rot_deg,
+			"infra_kind": str(t_item.get("infra_kind", "")),
+			"owner_side": str(t_item.get("owner_side", "neutral")),
+			"tier": int(t_item.get("tier", 1)),
+			"sensor_range": float(t_item.get("sensor_range", 0.0)),
+			"fouled": bool(t_item.get("fouled", false)),
+			"pd_cooldown": 0.0,
+			"pd_logged": false,
 		}
 		if kind == "asteroid":
 			var rocks: Array = []
@@ -411,6 +423,77 @@ func missile_mql_mod(shooter_pos: Vector2, target_pos: Vector2) -> int:
 	return worst
 
 
+func fort_mql_bonus(shooter_pos: Vector2, shooter_side: String) -> int:
+	if terrain.is_empty() or (shooter_side != "friendly" and shooter_side != "hostile"):
+		return 0
+	for t_item in terrain:
+		var td: Dictionary = t_item
+		if str(td.get("kind", "")) != "station" or str(td.get("infra_kind", "")) != "fort":
+			continue
+		if str(td.get("owner_side", "neutral")) != shooter_side or bool(td.get("fouled", false)):
+			continue
+		if Vector2(td["pos"]).distance_to(shooter_pos) <= FORT_AURA_RANGE:
+			return -1
+	return 0
+
+
+func _step_orbital_infrastructure(dt: float) -> void:
+	for t_item in terrain:
+		var td: Dictionary = t_item
+		if str(td.get("kind", "")) != "station":
+			continue
+		var o_side: String = str(td.get("owner_side", "neutral"))
+		if o_side != "friendly" and o_side != "hostile":
+			continue
+		var st_pos: Vector2 = Vector2(td["pos"])
+		var is_fouled: bool = bool(td.get("fouled", false))
+		var s_rng: float = float(td.get("sensor_range", 0.0))
+		if not is_fouled and s_rng > 1.0:
+			var targets: Array = g.hostiles if o_side == "friendly" else g.friendlies
+			for e_item in targets:
+				var e: Dictionary = e_item
+				if not bool(e.get("alive", false)):
+					continue
+				if Vector2(e["pos"]).distance_to(st_pos) <= g._detect_range(s_rng, e):
+					g._record_sensor_hold(o_side, str(e["id"]), st_pos, g.game_time + 1.0)
+		if str(td.get("infra_kind", "")) == "fort" and not is_fouled:
+			var cd: float = maxf(0.0, float(td.get("pd_cooldown", 0.0)) - dt)
+			if cd <= 0.0:
+				var best_m: Dictionary = {}
+				var best_d: float = FORT_PD_RANGE
+				for m_item in g.missiles:
+					var m: Dictionary = m_item
+					if bool(m.get("dead", false)) or int(m.get("n", 0)) <= 0:
+						continue
+					if str(m.get("side", "")) == o_side:
+						continue
+					var md: float = Vector2(m["pos"]).distance_to(st_pos)
+					if md <= best_d:
+						best_d = md
+						best_m = m
+				if not best_m.is_empty():
+					var shot: int = mini(int(best_m["n"]), 2)
+					best_m["n"] = int(best_m["n"]) - shot
+					if int(best_m["n"]) <= 0:
+						best_m["dead"] = true
+					td["pd_cooldown"] = FORT_PD_COOLDOWN_S
+					fort_pd_flashes.append({
+						"from": st_pos,
+						"to": Vector2(best_m["pos"]),
+						"side": o_side,
+						"age": 0.0,
+						"duration": 0.45,
+					})
+					if not bool(td.get("pd_logged", false)):
+						td["pd_logged"] = true
+						var l_col: String = "cyan" if o_side == "friendly" else "orange"
+						g._log("[color=%s]%s orbital point-defense engages incoming salvo (-%d missile%s)![/color]" % [l_col, str(td.get("name", "Orbital Fort")), shot, "" if shot == 1 else "s"])
+				else:
+					td["pd_cooldown"] = 0.0
+			else:
+				td["pd_cooldown"] = cd
+
+
 # ---------- Per-Tick Step (Traders, Reinforcements, Transfers, Objectives) ----------
 
 func step(dt: float) -> void:
@@ -420,6 +503,11 @@ func step(dt: float) -> void:
 		rf_fx["age"] = float(rf_fx["age"]) + dt
 	if not reinf_flashes.is_empty():
 		reinf_flashes = reinf_flashes.filter(func(e) -> bool: return float(e["age"]) < float(e["duration"]))
+	for pd_fx in fort_pd_flashes:
+		pd_fx["age"] = float(pd_fx["age"]) + dt
+	if not fort_pd_flashes.is_empty():
+		fort_pd_flashes = fort_pd_flashes.filter(func(e) -> bool: return float(e["age"]) < float(e["duration"]))
+	_step_orbital_infrastructure(dt)
 
 	for trader in traders:
 		if not bool(trader["alive"]) or bool(trader["docked"]) or bool(trader["detained"]):
@@ -936,14 +1024,58 @@ func draw_terrain_and_entities(mid_world: Vector2, mid_screen: Vector2, px: floa
 				g.draw_string(font, c + Vector2(-42.0, -r_px.y - 6.0), "%s (%s Asteroids · +%d MQL)" % [str(t_item["name"]), dens.capitalize(), mql_p], HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.88, 0.80, 0.70, 0.88))
 			"station":
 				var sr := maxf(8.0, minf(22.0, max_r_px * 0.45))
-				var pts := PackedVector2Array()
-				for k in range(8):
-					pts.append(c + Vector2.from_angle(TAU * float(k) / 8.0) * sr)
-				g.draw_colored_polygon(pts, Color(0.28, 0.62, 0.75, 0.45))
-				pts.append(pts[0])
-				g.draw_polyline(pts, Color(0.65, 0.95, 1.0, 0.95), 1.8, true)
-				g.draw_arc(c, STATION_DOCK_RANGE * px, 0.0, TAU, 48, Color(0.55, 0.95, 0.85, 0.30), 1.0, true)
-				g.draw_string(font, c + Vector2(sr + 6, 4), "STATION: %s" % str(t_item["name"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.72, 0.96, 1.0, 0.95))
+				var ikind: String = str(t_item.get("infra_kind", ""))
+				var o_side: String = str(t_item.get("owner_side", "neutral"))
+				var s_rng: float = float(t_item.get("sensor_range", 0.0))
+				var is_f: bool = bool(t_item.get("fouled", false))
+				if o_side == "friendly" and s_rng > 1.0 and not is_f:
+					g.draw_arc(c, s_rng * px, 0.0, TAU, 64, Color(0.36, 0.88, 1.0, 0.09), 1.0, true)
+				if ikind == "shipyard":
+					var y_col := Color(0.98, 0.82, 0.34, 0.96) if o_side != "hostile" else Color(1.0, 0.56, 0.32, 0.96)
+					var d_pts := PackedVector2Array([c + Vector2(0.0, -sr), c + Vector2(sr, 0.0), c + Vector2(0.0, sr), c + Vector2(-sr, 0.0)])
+					g.draw_colored_polygon(d_pts, Color(y_col.r, y_col.g, y_col.b, 0.24))
+					d_pts.append(d_pts[0])
+					g.draw_polyline(d_pts, y_col, 1.8, true)
+					var g_pts := PackedVector2Array([c + Vector2(-sr * 0.55, -sr * 0.55), c + Vector2(sr * 0.55, -sr * 0.55), c + Vector2(sr * 0.55, sr * 0.55), c + Vector2(-sr * 0.55, sr * 0.55), c + Vector2(-sr * 0.55, -sr * 0.55)])
+					g.draw_polyline(g_pts, Color(y_col, 0.72), 1.2, true)
+					g.draw_string(font, c + Vector2(sr + 6.0, 4.0), "SHIPYARD: %s" % str(t_item["name"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, y_col)
+				elif ikind == "depot":
+					var d_col := Color(0.34, 0.94, 0.64, 0.95) if o_side != "hostile" else Color(1.0, 0.58, 0.36, 0.95)
+					var box_r := Rect2(c - Vector2(sr * 0.78, sr * 0.78), Vector2(sr * 1.56, sr * 1.56))
+					g.draw_rect(box_r, Color(d_col.r, d_col.g, d_col.b, 0.22), true)
+					g.draw_rect(box_r, d_col, false, 1.8)
+					g.draw_arc(c, sr * 0.42, 0.0, TAU, 16, d_col, 1.3, true)
+					g.draw_string(font, c + Vector2(sr + 6.0, 4.0), "DEPOT: %s" % str(t_item["name"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, d_col)
+				elif ikind == "fort":
+					var f_col := Color(0.45, 0.92, 1.0, 0.98) if o_side == "friendly" else (Color(1.0, 0.45, 0.36, 0.98) if o_side == "hostile" else Color(0.76, 0.86, 0.96, 0.92))
+					if is_f:
+						f_col = Color(0.88, 0.45, 0.88, 0.92)
+					var f_pts := PackedVector2Array()
+					for k in range(8):
+						f_pts.append(c + Vector2.from_angle(TAU * float(k) / 8.0) * (sr * 1.08))
+					g.draw_colored_polygon(f_pts, Color(f_col.r, f_col.g, f_col.b, 0.34))
+					f_pts.append(f_pts[0])
+					g.draw_polyline(f_pts, f_col, 2.0, true)
+					g.draw_circle(c, 3.0, f_col)
+					if not is_f and (o_side == "friendly" or o_side == "hostile"):
+						g.draw_arc(c, FORT_AURA_RANGE * px, 0.0, TAU, 56, Color(f_col, 0.16), 1.0, true)
+					var f_tag := "%s [FOULED]" % str(t_item["name"]) if is_f else "ORBITAL FORT: %s [PD · -1 MQL]" % str(t_item["name"])
+					g.draw_string(font, c + Vector2(sr + 6.0, 4.0), f_tag, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, f_col)
+				elif ikind == "claim_station":
+					var c_col := Color(0.42, 0.94, 0.98, 0.95) if o_side != "hostile" else Color(1.0, 0.56, 0.36, 0.95)
+					g.draw_arc(c, sr * 0.9, 0.0, TAU, 24, c_col, 1.7, true)
+					g.draw_line(c + Vector2(-sr * 0.5, 0.0), c + Vector2(sr * 0.5, 0.0), c_col, 1.3)
+					g.draw_line(c + Vector2(0.0, -sr * 0.5), c + Vector2(0.0, sr * 0.5), c_col, 1.3)
+					g.draw_string(font, c + Vector2(sr + 6.0, 4.0), "CLAIM STATION: %s" % str(t_item["name"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, c_col)
+				else:
+					var pts := PackedVector2Array()
+					for k in range(8):
+						pts.append(c + Vector2.from_angle(TAU * float(k) / 8.0) * sr)
+					g.draw_colored_polygon(pts, Color(0.28, 0.62, 0.75, 0.45))
+					pts.append(pts[0])
+					g.draw_polyline(pts, Color(0.65, 0.95, 1.0, 0.95), 1.8, true)
+					g.draw_arc(c, STATION_DOCK_RANGE * px, 0.0, TAU, 48, Color(0.55, 0.95, 0.85, 0.30), 1.0, true)
+					g.draw_string(font, c + Vector2(sr + 6, 4), "STATION: %s" % str(t_item["name"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.72, 0.96, 1.0, 0.95))
 			"jump_point":
 				g.draw_circle(c, max_r_px, Color(0.25, 0.85, 1.0, 0.08))
 				g.draw_arc(c, max_r_px, 0.0, TAU, 64, Color(0.45, 0.95, 1.0, 0.72), 2.0, true)
@@ -956,6 +1088,14 @@ func draw_terrain_and_entities(mid_world: Vector2, mid_screen: Vector2, px: floa
 		var fcol := Color(0.45, 0.92, 1.0) if str(rf_fx["side"]) == "friendly" else Color(1.0, 0.48, 0.35)
 		g.draw_arc(rc, lerpf(6.0, 48.0, t_f), 0.0, TAU, 48, Color(fcol, 1.0 - t_f), 2.5, true)
 		g.draw_string(font, rc + Vector2(12, -8), "HYPER TRANSLATION!", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(fcol, 1.0 - t_f))
+	# Orbital Defense Station point-defense laser flashes
+	for pd_fx in fort_pd_flashes:
+		var p_from: Vector2 = mid_screen + (Vector2(pd_fx["from"]) - mid_world) * px
+		var p_to: Vector2 = mid_screen + (Vector2(pd_fx["to"]) - mid_world) * px
+		var alpha_pd: float = 1.0 - clampf(float(pd_fx["age"]) / maxf(0.05, float(pd_fx["duration"])), 0.0, 1.0)
+		var pcol: Color = Color(0.42, 0.95, 1.0, alpha_pd) if str(pd_fx["side"]) == "friendly" else Color(1.0, 0.45, 0.32, alpha_pd)
+		g.draw_line(p_from, p_to, pcol, 2.2, true)
+		g.draw_circle(p_to, 3.5 * alpha_pd, Color(1.0, 0.95, 0.72, alpha_pd))
 	# Crippled ships
 	for crp in crippled_ships:
 		if not bool(crp["alive"]):

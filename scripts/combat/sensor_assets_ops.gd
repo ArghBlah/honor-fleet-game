@@ -114,6 +114,8 @@ func _map_record() -> Dictionary:
 
 # Called when the battle ends (before the campaign is saved).
 func _save_map_satellites() -> void:
+	if not g.active_strategic_encounter.is_empty():
+		return
 	# HOUSE (owner request): the side that wins the battle takes over the loser's satellites on this map.
 	var won = not g._any_alive(g.hostiles) and g._any_alive(g.friendlies)
 	var lost = not g._any_alive(g.friendlies) and g._any_alive(g.hostiles)
@@ -143,6 +145,8 @@ func _save_map_satellites() -> void:
 # Called at battle start: puts back the satellites left on this map. Yours report to your flagship;
 # the enemy's are hidden like any satellite.
 func _load_map_satellites() -> void:
+	if not g.active_strategic_encounter.is_empty():
+		return
 	var saved: Array = _map_record().get("satellites", [])
 	var ours := 0
 	for k in saved:
@@ -159,6 +163,46 @@ func _load_map_satellites() -> void:
 			ours += 1
 	if ours > 0:
 		g._log("[color=cyan]%d satellite%s left on this map in an earlier battle %s still in place and now report%s to %s.[/color]" % [ours, "" if ours == 1 else "s", "is" if ours == 1 else "are", "s" if ours == 1 else "", g._flagship()["name"]])
+
+
+func spawn_system_satellites(sat_specs: Array) -> int:
+	var spawned := 0
+	for item in sat_specs:
+		var spec: Dictionary = item
+		var side: String = str(spec.get("side", "friendly"))
+		var owner_ship: Dictionary = g._flagship() if side == "friendly" else (g._side_decider(g.hostiles) if not g.hostiles.is_empty() else {})
+		if owner_ship.is_empty():
+			continue
+		g.probes.append({
+			"id": "S%d" % g.next_probe_id,
+			"kind": "sat",
+			"system_sat": true,
+			"system_id": str(spec.get("system_id", "")),
+			"orrery_sat_id": str(spec.get("orrery_sat_id", "")),
+			"role": str(spec.get("role", "Recon Buoy")),
+			"tier": int(spec.get("tier", 1)),
+			"sensor_range": float(spec.get("sensor_range", g.PROBE_SENSOR_RANGE)),
+			"fouled": bool(spec.get("fouled", false)),
+			"side": side,
+			"parent_id": str(owner_ship["id"]),
+			"parent_name": str(owner_ship["name"]),
+			"pos": Vector2(spec.get("pos", Vector2.ZERO)),
+			"vel": Vector2.ZERO,
+			"t0": g.game_time,
+			"sample_acc": 0.0,
+			"reports": [],
+			"known": {},
+			"pulse_used": false,
+			"pulse_queued": false,
+			"pulse_at": -1.0,
+			"revealed_until": -1.0,
+			"spotted": false,
+			"next_pulse_t": -1.0,
+			"inherited": false,
+		})
+		g.next_probe_id += 1
+		spawned += 1
+	return spawned
 
 
 # HOUSE: the enemy flagship drops a satellite at the first commit of a battle, where it starts.
@@ -464,7 +508,7 @@ func _pulsable_devices() -> Array:
 	var mine: Array = []
 	var others: Array = []
 	for pr in g.probes:
-		if str(pr["side"]) != "friendly" or bool(pr["pulse_used"]):
+		if str(pr["side"]) != "friendly" or bool(pr["pulse_used"]) or bool(pr.get("fouled", false)):
 			continue
 		if str(pr["parent_id"]) == own_id:
 			mine.append(pr)
@@ -492,6 +536,8 @@ func _fill_pulse_menu() -> void:
 		var idx = g.probes.find(pr)
 		var is_sat := str(pr.get("kind", "probe")) == "sat"
 		var label := "%s  %s from %s" % [pr["id"], "satellite" if is_sat else "probe", pr.get("parent_name", "?")]
+		if bool(pr.get("system_sat", false)) and str(pr.get("role", "")) != "":
+			label = "%s  %s (%s)" % [pr["id"], str(pr.get("role", "System Buoy")), pr.get("parent_name", "?")]
 		var lag_note := ""
 		var receiver := _probe_receiver(pr)
 		if not receiver.is_empty():

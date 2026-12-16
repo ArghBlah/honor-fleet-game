@@ -29,6 +29,7 @@ const DomesticFactionsType = preload("res://scripts/strategic/domestic_factions.
 const SpotlightChronicleType = preload("res://scripts/strategic/spotlight_chronicle.gd")
 const FlashpointOpsType = preload("res://scripts/strategic/flashpoint_ops.gd")
 const GalacticEventsType = preload("res://scripts/strategic/galactic_events.gd")
+const BattleCarryoverType = preload("res://scripts/strategic/battle_carryover.gd")
 
 const SAVE_PATH := "user://strategic_campaign.json"
 const PREBATTLE_SAVE_PATH := "user://strategic_campaign_prebattle.json"
@@ -2229,6 +2230,9 @@ func apply_tactical_result(enc: Dictionary, result: Dictionary) -> String:
 			OniSystemType.notify_trojan_capture(self, sys_ow2)
 	if pirate_cleared or (won and str(enc_d.get("hostile_faction", "")) == "pirates"):
 		MinorPolitiesType.notify_event(self, player_faction, "clear_pirates")
+	var sat_losses: int = int(result.get("system_sats_lost", 0))
+	if sat_losses > 0:
+		special_note += BattleCarryoverType.apply_post_battle_satellite_losses(self, str(enc_d.get("system_id", "")), sat_losses)
 	var emp: Dictionary = empires[player_faction]
 	var prev_appr := float(emp.get("approval", 60.0))
 	var hf_fac2 := str(enc_d.get("hostile_faction", ""))
