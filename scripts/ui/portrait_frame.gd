@@ -341,8 +341,8 @@ func _make_custom_tooltip(_for_text: String) -> Object:
 	left_vb.add_theme_constant_override("separation", 6)
 	root_hb.add_child(left_vb)
 
-	var big_pf: PortraitFrame = get_script().new() as PortraitFrame
-	big_pf.configure(_portrait_id, _faction_id, _display_name, _border_col, Vector2(160.0, 200.0), _is_scarred, _is_spotlight, _is_wia, _variant_seed)
+	var big_pf: Control = get_script().new() as Control
+	big_pf.call("configure", _portrait_id, _faction_id, _display_name, _border_col, Vector2(160.0, 200.0), _is_scarred, _is_spotlight, _is_wia, _variant_seed)
 	left_vb.add_child(big_pf)
 
 	var cap_txt := str(_dossier.get("portrait_caption", ""))

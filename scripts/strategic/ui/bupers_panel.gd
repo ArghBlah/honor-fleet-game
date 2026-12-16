@@ -22,7 +22,7 @@ var _bound_state_id := 0
 var selected_ship_uid := ""
 
 var header_pills_box: HBoxContainer
-var fsl_portrait: PortraitFrame
+var fsl_portrait: PortraitFrameType
 var fsl_lbl: Label
 var fsl_doctrine_box: HBoxContainer
 var _spotlight_toggle_btn: Button

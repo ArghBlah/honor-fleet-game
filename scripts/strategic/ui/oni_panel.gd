@@ -29,7 +29,7 @@ var upg_box: Container
 var pir_root: VBoxContainer
 var pir_tier_lbl: Label
 var pir_tier_pb: ProgressBar
-var pir_nem_pf: PortraitFrame
+var pir_nem_pf: PortraitFrameType
 var ransom_pager: CicPagedListType
 var ransom_box: VBoxContainer
 var bm_pager: CicPagedListType
