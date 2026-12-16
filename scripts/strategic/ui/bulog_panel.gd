@@ -9,6 +9,7 @@ const MissileTypesType = preload("res://scripts/combat/missile_types.gd")
 const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
 const CicPagedListType = preload("res://scripts/ui/cic_paged_list.gd")
 const CicWidgetsType = preload("res://scripts/ui/cic_widgets.gd")
+const CicThemeType = preload("res://scripts/ui/cic_theme.gd")
 
 signal changed(msg: String)
 
@@ -129,11 +130,12 @@ func _build_ui() -> void:
 
 	# Build 115: 5 Individual Empire Missile Stockpiles Strip
 	var st_panel := PanelContainer.new()
-	st_panel.add_theme_stylebox_override("panel", _card_style(Color(0.28, 0.56, 0.80, 0.72)))
+	st_panel.add_theme_stylebox_override("panel", CicWidgetsType.make_card_style(Color(0.28, 0.56, 0.80, 0.78), 0.0, 3, 10.0, 8.0))
 	add_child(st_panel)
 	stocks_lbl = Label.new()
 	stocks_lbl.add_theme_font_size_override("font_size", 12)
 	stocks_lbl.add_theme_color_override("font_color", Color(0.76, 0.94, 1.0))
+	CicThemeType.apply_bold(stocks_lbl)
 	st_panel.add_child(stocks_lbl)
 
 	# --- MODE 1: WORLD PRODUCTION & DEPOTS ---
@@ -146,18 +148,22 @@ func _build_ui() -> void:
 	var sys_panel := PanelContainer.new()
 	sys_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	sys_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	sys_panel.add_theme_stylebox_override("panel", _card_style(Color(0.28, 0.56, 0.78, 0.78)))
+	sys_panel.add_theme_stylebox_override("panel", CicWidgetsType.make_card_style(Color(0.28, 0.56, 0.78, 0.82), 0.0, 3, 10.0, 8.0))
 	prod_root.add_child(sys_panel)
 	var sv := VBoxContainer.new()
-	sv.add_theme_constant_override("separation", 4)
+	sv.add_theme_constant_override("separation", 6)
 	sys_panel.add_child(sv)
+	var sh_strip := CicWidgetsType.make_header_strip(Color(0.45, 0.88, 1.0), 8.0, 5.0)
+	sv.add_child(sh_strip)
 	var sh := HBoxContainer.new()
 	sh.add_theme_constant_override("separation", 6)
-	sv.add_child(sh)
+	sh_strip.add_child(sh)
 	var sl := Label.new()
 	sl.text = "OWNED STAR SYSTEMS — PRODUCTION FOCUS & NAVAL DEPOTS"
 	sl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sl.add_theme_font_size_override("font_size", 14)
 	sl.add_theme_color_override("font_color", Color(0.55, 0.90, 1.0))
+	CicThemeType.apply_bold(sl)
 	sh.add_child(sl)
 	sys_pager = CicPagedListType.new(5, 1, 5)
 	sys_pager.attach_pager_to(sh)
@@ -166,18 +172,22 @@ func _build_ui() -> void:
 
 	var res_panel := PanelContainer.new()
 	res_panel.custom_minimum_size = Vector2(0.0, 138.0)
-	res_panel.add_theme_stylebox_override("panel", _card_style(Color(0.35, 0.72, 0.55, 0.78)))
+	res_panel.add_theme_stylebox_override("panel", CicWidgetsType.make_card_style(Color(0.35, 0.72, 0.55, 0.82), 0.0, 3, 10.0, 8.0))
 	prod_root.add_child(res_panel)
 	var rv := VBoxContainer.new()
-	rv.add_theme_constant_override("separation", 4)
+	rv.add_theme_constant_override("separation", 6)
 	res_panel.add_child(rv)
+	var rh_strip := CicWidgetsType.make_header_strip(Color(0.52, 1.0, 0.72), 8.0, 5.0)
+	rv.add_child(rh_strip)
 	var rh := HBoxContainer.new()
 	rh.add_theme_constant_override("separation", 6)
-	rv.add_child(rh)
+	rh_strip.add_child(rh)
 	var rl := Label.new()
 	rl.text = "ORBITING FLEET ORDNANCE RESUPPLY (Instant Rearm at Friendly Systems)"
 	rl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rl.add_theme_font_size_override("font_size", 14)
 	rl.add_theme_color_override("font_color", Color(0.52, 1.0, 0.72))
+	CicThemeType.apply_bold(rl)
 	rh.add_child(rl)
 	resupply_pager = CicPagedListType.new(3, 1, 4)
 	resupply_pager.attach_pager_to(rh)
@@ -193,15 +203,19 @@ func _build_ui() -> void:
 	add_child(convoy_root)
 
 	var disp_panel := PanelContainer.new()
-	disp_panel.add_theme_stylebox_override("panel", _card_style(Color(0.95, 0.74, 0.32, 0.82)))
+	disp_panel.add_theme_stylebox_override("panel", CicWidgetsType.make_card_style(Color(0.95, 0.74, 0.32, 0.84), 0.0, 3, 10.0, 8.0))
 	convoy_root.add_child(disp_panel)
 	var dv := VBoxContainer.new()
 	dv.add_theme_constant_override("separation", 6)
 	disp_panel.add_child(dv)
+	var dl_strip := CicWidgetsType.make_header_strip(Color(1.0, 0.86, 0.44), 8.0, 5.0)
+	dv.add_child(dl_strip)
 	var dl := Label.new()
 	dl.text = "DISPATCH PHYSICAL MILITARY LOGISTICS CONVOY (Resupply Deployed Fleets & Forward Systems)"
+	dl.add_theme_font_size_override("font_size", 14)
 	dl.add_theme_color_override("font_color", Color(1.0, 0.86, 0.44))
-	dv.add_child(dl)
+	CicThemeType.apply_bold(dl)
+	dl_strip.add_child(dl)
 
 	var grid := GridContainer.new()
 	grid.columns = 4
@@ -294,18 +308,22 @@ func _build_ui() -> void:
 	var act_panel := PanelContainer.new()
 	act_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	act_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	act_panel.add_theme_stylebox_override("panel", _card_style(Color(0.32, 0.62, 0.85, 0.78)))
+	act_panel.add_theme_stylebox_override("panel", CicWidgetsType.make_card_style(Color(0.32, 0.62, 0.85, 0.82), 0.0, 3, 10.0, 8.0))
 	convoy_root.add_child(act_panel)
 	var av := VBoxContainer.new()
-	av.add_theme_constant_override("separation", 4)
+	av.add_theme_constant_override("separation", 6)
 	act_panel.add_child(av)
+	var ah_strip := CicWidgetsType.make_header_strip(Color(0.58, 0.92, 1.0), 8.0, 5.0)
+	av.add_child(ah_strip)
 	var ah := HBoxContainer.new()
 	ah.add_theme_constant_override("separation", 6)
-	av.add_child(ah)
+	ah_strip.add_child(ah)
 	var al := Label.new()
 	al.text = "ACTIVE MILITARY SUPPLY CONVOYS IN TRANSIT"
 	al.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	al.add_theme_font_size_override("font_size", 14)
 	al.add_theme_color_override("font_color", Color(0.58, 0.92, 1.0))
+	CicThemeType.apply_bold(al)
 	ah.add_child(al)
 	convoy_pager = CicPagedListType.new(6, 1, 4)
 	convoy_pager.attach_pager_to(ah)
@@ -313,11 +331,12 @@ func _build_ui() -> void:
 	active_convoys_box = convoy_pager.content_box as VBoxContainer
 
 	var civ_panel := PanelContainer.new()
-	civ_panel.add_theme_stylebox_override("panel", _card_style(Color(0.32, 0.68, 0.64, 0.72)))
+	civ_panel.add_theme_stylebox_override("panel", CicWidgetsType.make_card_style(Color(0.32, 0.68, 0.64, 0.78), 0.0, 3, 10.0, 8.0))
 	convoy_root.add_child(civ_panel)
 	civ_summary_lbl = Label.new()
 	civ_summary_lbl.add_theme_font_size_override("font_size", 12)
 	civ_summary_lbl.add_theme_color_override("font_color", Color(0.76, 0.95, 0.92))
+	CicThemeType.apply_bold(civ_summary_lbl)
 	civ_panel.add_child(civ_summary_lbl)
 
 	_sync_mode_visibility()

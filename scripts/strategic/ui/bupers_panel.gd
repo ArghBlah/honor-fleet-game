@@ -13,6 +13,7 @@ const StrategicIconsType = preload("res://scripts/strategic/ui/strategic_icons.g
 const PortraitFrameType = preload("res://scripts/ui/portrait_frame.gd")
 const CicPagedListType = preload("res://scripts/ui/cic_paged_list.gd")
 const CicWidgetsType = preload("res://scripts/ui/cic_widgets.gd")
+const CicThemeType = preload("res://scripts/ui/cic_theme.gd")
 
 signal changed(msg: String)
 
@@ -169,10 +170,10 @@ func _build_ui() -> void:
 
 	# Build 138 / 149: Government-Appointed First Space Lord Banner + Inline Spotlight Cast Toggle
 	var fsl_p := PanelContainer.new()
-	fsl_p.add_theme_stylebox_override("panel", _card_style(Color(1.0, 0.84, 0.34, 0.82)))
+	fsl_p.add_theme_stylebox_override("panel", CicWidgetsType.make_card_style(Color(1.0, 0.84, 0.34, 0.86), 0.20, 3, 12.0, 8.0))
 	add_child(fsl_p)
 	var fsl_hb := HBoxContainer.new()
-	fsl_hb.add_theme_constant_override("separation", 8)
+	fsl_hb.add_theme_constant_override("separation", 10)
 	fsl_p.add_child(fsl_hb)
 	fsl_portrait = PortraitFrameType.new()
 	fsl_hb.add_child(fsl_portrait)
@@ -183,8 +184,9 @@ func _build_ui() -> void:
 	fsl_hb.add_child(fsl_vb)
 	fsl_lbl = Label.new()
 	fsl_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	fsl_lbl.add_theme_font_size_override("font_size", 13)
+	fsl_lbl.add_theme_font_size_override("font_size", 14)
 	fsl_lbl.add_theme_color_override("font_color", Color(1.0, 0.90, 0.56))
+	CicThemeType.apply_bold(fsl_lbl)
 	fsl_vb.add_child(fsl_lbl)
 	fsl_doctrine_box = HBoxContainer.new()
 	fsl_doctrine_box.add_theme_constant_override("separation", 6)
@@ -223,18 +225,22 @@ func _build_ui() -> void:
 	var c1 := PanelContainer.new()
 	c1.custom_minimum_size = Vector2(260.0, 0.0)
 	c1.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	c1.add_theme_stylebox_override("panel", _card_style())
+	c1.add_theme_stylebox_override("panel", CicWidgetsType.make_card_style(Color(0.28, 0.56, 0.80, 0.80), 0.0, 3, 10.0, 8.0))
 	cols.add_child(c1)
 	var v1 := VBoxContainer.new()
-	v1.add_theme_constant_override("separation", 4)
+	v1.add_theme_constant_override("separation", 6)
 	c1.add_child(v1)
+	var h1_strip := CicWidgetsType.make_header_strip(Color(0.45, 0.86, 1.0), 8.0, 5.0)
+	v1.add_child(h1_strip)
 	var h1 := HBoxContainer.new()
 	h1.add_theme_constant_override("separation", 6)
-	v1.add_child(h1)
+	h1_strip.add_child(h1)
 	var l1 := Label.new()
 	l1.text = "ACTIVE WARSHIPS"
 	l1.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	l1.add_theme_font_size_override("font_size", 14)
 	l1.add_theme_color_override("font_color", Color(0.58, 0.88, 1.0))
+	CicThemeType.apply_bold(l1)
 	h1.add_child(l1)
 	ship_list_pager = CicPagedListType.new(13, 1, 3)
 	ship_list_pager.attach_pager_to(h1)
@@ -245,15 +251,19 @@ func _build_ui() -> void:
 	var c2 := PanelContainer.new()
 	c2.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	c2.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	c2.add_theme_stylebox_override("panel", _card_style(Color(0.32, 0.62, 0.82, 0.8)))
+	c2.add_theme_stylebox_override("panel", CicWidgetsType.make_card_style(Color(0.32, 0.62, 0.82, 0.84), 0.0, 3, 10.0, 8.0))
 	cols.add_child(c2)
 	var v2 := VBoxContainer.new()
-	v2.add_theme_constant_override("separation", 4)
+	v2.add_theme_constant_override("separation", 6)
 	c2.add_child(v2)
+	var w_strip := CicWidgetsType.make_header_strip(Color(1.0, 0.86, 0.42), 8.0, 5.0)
+	v2.add_child(w_strip)
 	wardroom_title = Label.new()
 	wardroom_title.text = "SHIP WARDROOM"
+	wardroom_title.add_theme_font_size_override("font_size", 14)
 	wardroom_title.add_theme_color_override("font_color", Color(1.0, 0.90, 0.52))
-	v2.add_child(wardroom_title)
+	CicThemeType.apply_bold(wardroom_title)
+	w_strip.add_child(wardroom_title)
 	wardroom_box = VBoxContainer.new()
 	wardroom_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	wardroom_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -269,18 +279,22 @@ func _build_ui() -> void:
 
 	var r_panel := PanelContainer.new()
 	r_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	r_panel.add_theme_stylebox_override("panel", _card_style())
+	r_panel.add_theme_stylebox_override("panel", CicWidgetsType.make_card_style(Color(0.32, 0.72, 0.58, 0.80), 0.0, 3, 10.0, 8.0))
 	c3.add_child(r_panel)
 	var rv := VBoxContainer.new()
-	rv.add_theme_constant_override("separation", 4)
+	rv.add_theme_constant_override("separation", 6)
 	r_panel.add_child(rv)
+	var r_strip := CicWidgetsType.make_header_strip(Color(0.45, 1.0, 0.72), 8.0, 5.0)
+	rv.add_child(r_strip)
 	var r_hdr := HBoxContainer.new()
 	r_hdr.add_theme_constant_override("separation", 6)
-	rv.add_child(r_hdr)
+	r_strip.add_child(r_hdr)
 	var r_lbl := Label.new()
 	r_lbl.text = "BuPers OFFICER RESERVE (Assign to Selected Ship)"
 	r_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	r_lbl.add_theme_font_size_override("font_size", 14)
 	r_lbl.add_theme_color_override("font_color", Color(0.55, 1.0, 0.72))
+	CicThemeType.apply_bold(r_lbl)
 	r_hdr.add_child(r_lbl)
 	reserve_pager = CicPagedListType.new(3, 1, 4)
 	reserve_pager.attach_pager_to(r_hdr)
@@ -289,18 +303,22 @@ func _build_ui() -> void:
 
 	var d_panel := PanelContainer.new()
 	d_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	d_panel.add_theme_stylebox_override("panel", _card_style(Color(0.75, 0.58, 0.28, 0.75)))
+	d_panel.add_theme_stylebox_override("panel", CicWidgetsType.make_card_style(Color(0.85, 0.66, 0.30, 0.80), 0.0, 3, 10.0, 8.0))
 	c3.add_child(d_panel)
 	var dv := VBoxContainer.new()
-	dv.add_theme_constant_override("separation", 4)
+	dv.add_theme_constant_override("separation", 6)
 	d_panel.add_child(dv)
+	var d_strip := CicWidgetsType.make_header_strip(Color(1.0, 0.85, 0.42), 8.0, 5.0)
+	dv.add_child(d_strip)
 	var d_hdr := HBoxContainer.new()
 	d_hdr.add_theme_constant_override("separation", 6)
-	dv.add_child(d_hdr)
+	d_strip.add_child(d_hdr)
 	var d_lbl := Label.new()
 	d_lbl.text = "ACADEMY & RARE CO RECRUITMENT DESK"
+	d_lbl.add_theme_font_size_override("font_size", 14)
 	d_lbl.add_theme_color_override("font_color", Color(1.0, 0.85, 0.42))
 	d_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	CicThemeType.apply_bold(d_lbl)
 	d_hdr.add_child(d_lbl)
 	var ref_btn := Button.new()
 	ref_btn.text = "Refresh (%d Cr)" % BuPersType.REFRESH_CANDIDATES_COST
@@ -363,7 +381,8 @@ func refresh(st: StrategicStateType) -> void:
 		if fsl_portrait != null:
 			var fsl_pid := str(fsl.get("portrait_id", "%s/flag_01" % pf)) if not fsl.is_empty() else ("%s/flag_01" % pf)
 			var fsl_name := str(fsl.get("name", "Admiral")) if not fsl.is_empty() else "FSL"
-			fsl_portrait.configure(fsl_pid, pf, fsl_name, Color(1.0, 0.84, 0.34, 0.92), Vector2(64.0, 80.0), false, true, false, fsl_name)
+			fsl_portrait.configure(fsl_pid, pf, fsl_name, Color(1.0, 0.84, 0.34, 0.92), Vector2(72.0, 90.0), false, true, false, fsl_name)
+			fsl_portrait.set_ribbon("FSL", Color(1.0, 0.88, 0.42))
 			if not fsl.is_empty():
 				fsl_portrait.set_dossier({
 					"title": fsl_name,
@@ -572,28 +591,35 @@ func _refresh_wardroom(ship: Dictionary, fleet_name: String, fleet_id: String = 
 func _add_billet_row(ship_uid: String, role: String, off: Dictionary, ship_name: String = "", target_box: Container = null) -> void:
 	var pc := PanelContainer.new()
 	var is_rare := str(off.get("character_id", "")) != ""
+	var pf_b := state.player_faction if state != null else "manticore"
+	var b_sp := SpotlightChronicleType.get_spotlight_officer(state, str(off.get("id", ""))) if state != null else {}
+	var is_sp := not b_sp.is_empty()
 	pc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	pc.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	pc.add_theme_stylebox_override("panel", _card_style(Color(0.95, 0.78, 0.30, 0.85) if is_rare else Color(0.22, 0.38, 0.54, 0.7), 6.0, 5.0))
+	var card_border := Color(0.95, 0.78, 0.30, 0.88) if (is_rare or is_sp) else Color(0.24, 0.44, 0.64, 0.78)
+	pc.add_theme_stylebox_override("panel", CicWidgetsType.make_card_style(card_border, 0.22 if (is_rare or is_sp) else 0.0, 3, 10.0, 8.0))
 	var host_box: Container = target_box if target_box != null else wardroom_box
 	host_box.add_child(pc)
 	var hb := HBoxContainer.new()
-	hb.add_theme_constant_override("separation", 8)
+	hb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hb.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	hb.add_theme_constant_override("separation", 10)
 	pc.add_child(hb)
-	var pf_b := state.player_faction if state != null else "manticore"
-	var b_sp := SpotlightChronicleType.get_spotlight_officer(state, str(off.get("id", ""))) if state != null else {}
 	var b_pframe := PortraitFrameType.new()
-	var b_col := Color(1.0, 0.86, 0.36, 0.92) if (is_rare or not b_sp.is_empty()) else StrategicStateType.faction_color(pf_b)
+	var b_col := Color(1.0, 0.86, 0.36, 0.92) if (is_rare or is_sp) else StrategicStateType.faction_color(pf_b)
 	var b_wia := str(off.get("casualty", "")) == "wia"
 	var b_scar := bool(b_sp.get("scarred", false)) or bool(off.get("scarred", false))
 	var b_seed := str(off.get("id", str(off.get("name", role))))
-	b_pframe.configure(str(off.get("portrait_id", "")), pf_b, str(off.get("name", role)), b_col, Vector2(36.0, 45.0), b_scar, not b_sp.is_empty(), b_wia, b_seed)
+	b_pframe.configure(str(off.get("portrait_id", "")), pf_b, str(off.get("name", role)), b_col, Vector2(88.0, 110.0), b_scar, is_sp, b_wia, b_seed)
+	b_pframe.set_fill_height_aspect(true, 88.0, 128.0)
+	b_pframe.set_ribbon(role, b_col)
 	if not off.is_empty():
 		b_pframe.set_dossier(_build_officer_dossier(off, role, ship_name))
 	hb.add_child(b_pframe)
 	var vb := VBoxContainer.new()
 	vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	vb.add_theme_constant_override("separation", 3)
+	vb.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	vb.add_theme_constant_override("separation", 4)
 	hb.add_child(vb)
 	var grade := str(off.get("grade", "AVG"))
 	var cas := str(off.get("casualty", ""))
@@ -611,7 +637,9 @@ func _add_billet_row(ship_uid: String, role: String, off: Dictionary, ship_name:
 	l_top.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	l_top.custom_minimum_size = Vector2(10.0, 0.0)
 	l_top.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	l_top.add_theme_font_size_override("font_size", 13)
 	l_top.add_theme_color_override("font_color", Color(1.0, 0.42, 0.42) if cas != "" else (_grade_color(grade) if not is_rare else Color(1.0, 0.88, 0.38)))
+	CicThemeType.apply_bold(l_top)
 	vb.add_child(l_top)
 	var detail_parts := PackedStringArray()
 	if role == "CO":
@@ -644,13 +672,20 @@ func _add_billet_row(ship_uid: String, role: String, off: Dictionary, ship_name:
 			badge_flow.add_child(_make_fast_learner_badge(role))
 		vb.add_child(badge_flow)
 
+	var v_spacer := Control.new()
+	v_spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	vb.add_child(v_spacer)
+
 	var can_prom := (role == "CO" and BuPersType.can_promote_captain(off))
 	var can_rel := (not bool(off.get("acting", false)) and not off.is_empty())
 	if can_prom or can_rel:
-		var act_col := VBoxContainer.new()
-		act_col.add_theme_constant_override("separation", 4)
-		act_col.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		hb.add_child(act_col)
+		var act_hb := HBoxContainer.new()
+		act_hb.add_theme_constant_override("separation", 6)
+		act_hb.size_flags_vertical = Control.SIZE_SHRINK_END
+		vb.add_child(act_hb)
+		var h_spacer := Control.new()
+		h_spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		act_hb.add_child(h_spacer)
 		if can_prom:
 			var treas_p := float((state.empires[state.player_faction] as Dictionary).get("treasury", 0.0))
 			var prom_btn := Button.new()
@@ -664,7 +699,7 @@ func _add_billet_row(ship_uid: String, role: String, off: Dictionary, ship_name:
 				var res := BuPersType.promote_to_admiral(state, state.player_faction, cap_oid_p, ship_uid)
 				changed.emit(str(res.get("msg", "")))
 			)
-			act_col.add_child(prom_btn)
+			act_hb.add_child(prom_btn)
 		if can_rel:
 			var rel_btn := Button.new()
 			rel_btn.text = "Relieve"
@@ -673,7 +708,7 @@ func _add_billet_row(ship_uid: String, role: String, off: Dictionary, ship_name:
 				var res := BuPersType.unassign_officer(state, state.player_faction, ship_uid, cap_r)
 				changed.emit(str(res.get("msg", "")))
 			)
-			act_col.add_child(rel_btn)
+			act_hb.add_child(rel_btn)
 
 
 func _add_flag_officer_card(fleet_id: String, bp: Dictionary) -> void:
@@ -682,26 +717,28 @@ func _add_flag_officer_card(fleet_id: String, bp: Dictionary) -> void:
 	var pax_adm := BuPersType.pending_admiral_transfer_for_fleet(state, fleet_id)
 	var pc := PanelContainer.new()
 	var border_col := Color(1.0, 0.86, 0.36, 0.90) if not adm.is_empty() else (Color(0.32, 0.90, 1.0, 0.88) if not pax_adm.is_empty() else Color(0.55, 0.48, 0.24, 0.72))
-	pc.add_theme_stylebox_override("panel", _card_style(border_col))
+	pc.add_theme_stylebox_override("panel", CicWidgetsType.make_card_style(border_col, 0.22 if not adm.is_empty() else 0.0, 3, 10.0, 8.0))
 	wardroom_box.add_child(pc)
 	var vb := VBoxContainer.new()
 	vb.add_theme_constant_override("separation", 4)
 	pc.add_child(vb)
 	var top_hb := HBoxContainer.new()
-	top_hb.add_theme_constant_override("separation", 8)
+	top_hb.add_theme_constant_override("separation", 10)
 	vb.add_child(top_hb)
 	var hdr_lbl := Label.new()
 	hdr_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	hdr_lbl.custom_minimum_size = Vector2(10.0, 0.0)
 	hdr_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	hdr_lbl.add_theme_font_size_override("font_size", 12)
+	hdr_lbl.add_theme_font_size_override("font_size", 13)
+	CicThemeType.apply_bold(hdr_lbl)
 	if not adm.is_empty():
 		var adm_sp := SpotlightChronicleType.get_spotlight_officer(state, str(adm.get("id", "")))
 		var adm_pf := PortraitFrameType.new()
 		var adm_wia := str(adm.get("casualty", "")) == "wia"
 		var adm_scar := bool(adm_sp.get("scarred", false)) or bool(adm.get("scarred", false))
 		var adm_seed := str(adm.get("id", str(adm.get("name", "ADM"))))
-		adm_pf.configure(str(adm.get("portrait_id", "%s/flag_01" % state.player_faction)), state.player_faction, str(adm.get("name", "Admiral")), Color(1.0, 0.86, 0.36, 0.95), Vector2(38.0, 48.0), adm_scar, not adm_sp.is_empty(), adm_wia, adm_seed)
+		adm_pf.configure(str(adm.get("portrait_id", "%s/flag_01" % state.player_faction)), state.player_faction, str(adm.get("name", "Admiral")), Color(1.0, 0.86, 0.36, 0.95), Vector2(64.0, 80.0), adm_scar, not adm_sp.is_empty(), adm_wia, adm_seed)
+		adm_pf.set_ribbon("RADM", Color(1.0, 0.88, 0.38))
 		adm_pf.set_dossier(_build_officer_dossier(adm, "ADM", str(flt.get("name", "Fleet"))))
 		top_hb.add_child(adm_pf)
 		hdr_lbl.text = "FLAG OFFICER (FLEET ADMIRAL): RADM %s%s · %s" % [str(adm.get("name", "Admiral")), BuPersType.alignment_badge(adm), str(adm.get("doctrine_label", "Flag"))]
@@ -860,28 +897,35 @@ func _refresh_reserve(bp: Dictionary) -> void:
 		var border_col := Color(1.0, 0.86, 0.36, 0.85) if (is_adm or is_rare) else Color(0.20, 0.36, 0.52, 0.68)
 		var card := PanelContainer.new()
 		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		card.add_theme_stylebox_override("panel", _card_style(border_col))
+		card.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		card.add_theme_stylebox_override("panel", CicWidgetsType.make_card_style(border_col, 0.18 if (is_adm or is_rare) else 0.0, 3, 10.0, 8.0))
 		reserve_box.add_child(card)
 		var card_hb := HBoxContainer.new()
-		card_hb.add_theme_constant_override("separation", 8)
+		card_hb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		card_hb.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		card_hb.add_theme_constant_override("separation", 10)
 		card.add_child(card_hb)
 		var r_sp := SpotlightChronicleType.get_spotlight_officer(state, str(o.get("id", "")))
 		var r_pframe := PortraitFrameType.new()
 		var r_pcol := Color(1.0, 0.86, 0.36, 0.92) if (is_adm or is_rare or not r_sp.is_empty()) else StrategicStateType.faction_color(state.player_faction)
 		var r_wia := (cas == "wia")
 		var r_scar := bool(r_sp.get("scarred", false)) or bool(o.get("scarred", false))
-		r_pframe.configure(str(o.get("portrait_id", "")), state.player_faction, str(o.get("name", role_s)), r_pcol, Vector2(34.0, 42.0), r_scar, not r_sp.is_empty(), r_wia, str(o.get("id", str(o.get("name", role_s)))))
+		r_pframe.configure(str(o.get("portrait_id", "")), state.player_faction, str(o.get("name", role_s)), r_pcol, Vector2(60.0, 75.0), r_scar, not r_sp.is_empty(), r_wia, str(o.get("id", str(o.get("name", role_s)))))
+		r_pframe.set_fill_height_aspect(true, 56.0, 84.0)
+		r_pframe.set_ribbon("RADM" if is_adm else role_s, r_pcol)
 		r_pframe.set_dossier(_build_officer_dossier(o, role_s, "Reserve @ %s" % off_sname))
 		card_hb.add_child(r_pframe)
 		var cv := VBoxContainer.new()
 		cv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		cv.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		cv.add_theme_constant_override("separation", 4)
 		card_hb.add_child(cv)
 		var lbl := Label.new()
 		lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		lbl.custom_minimum_size = Vector2(10.0, 0.0)
 		lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		lbl.add_theme_font_size_override("font_size", 12)
+		lbl.add_theme_font_size_override("font_size", 13)
+		CicThemeType.apply_bold(lbl)
 		var row2 := HFlowContainer.new()
 		row2.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		row2.add_theme_constant_override("h_separation", 6)
@@ -982,18 +1026,24 @@ func _refresh_candidates(bp: Dictionary) -> void:
 		var c_role := str(c.get("role", "CO"))
 		var pc := PanelContainer.new()
 		pc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		pc.add_theme_stylebox_override("panel", _card_style(Color(0.95, 0.78, 0.30, 0.85) if is_rare else Color(0.20, 0.35, 0.50, 0.65)))
+		pc.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		pc.add_theme_stylebox_override("panel", CicWidgetsType.make_card_style(Color(0.95, 0.78, 0.30, 0.88) if is_rare else Color(0.24, 0.42, 0.60, 0.72), 0.22 if is_rare else 0.0, 3, 10.0, 8.0))
 		cand_box.add_child(pc)
 		var hb := HBoxContainer.new()
-		hb.add_theme_constant_override("separation", 8)
+		hb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		hb.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		hb.add_theme_constant_override("separation", 10)
 		pc.add_child(hb)
 		var c_pframe := PortraitFrameType.new()
 		var c_pcol := Color(1.0, 0.86, 0.36, 0.92) if is_rare else StrategicStateType.faction_color(pf)
-		c_pframe.configure(str(c.get("portrait_id", "")), pf, str(c.get("name", c_role)), c_pcol, Vector2(38.0, 48.0), false, is_rare, false, str(c.get("id", str(c.get("name", c_role)))))
+		c_pframe.configure(str(c.get("portrait_id", "")), pf, str(c.get("name", c_role)), c_pcol, Vector2(60.0, 75.0), false, is_rare, false, str(c.get("id", str(c.get("name", c_role)))))
+		c_pframe.set_fill_height_aspect(true, 56.0, 84.0)
+		c_pframe.set_ribbon("RARE" if is_rare else c_role, c_pcol)
 		c_pframe.set_dossier(_build_officer_dossier(c, c_role, "Academy Candidate (%d Cr hire)" % cost))
 		hb.add_child(c_pframe)
 		var vb := VBoxContainer.new()
 		vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		vb.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		vb.add_theme_constant_override("separation", 3)
 		hb.add_child(vb)
 		var t1 := Label.new()
@@ -1004,8 +1054,9 @@ func _refresh_candidates(bp: Dictionary) -> void:
 		t1.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		t1.custom_minimum_size = Vector2(10.0, 0.0)
 		t1.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		t1.add_theme_font_size_override("font_size", 12)
+		t1.add_theme_font_size_override("font_size", 13)
 		t1.add_theme_color_override("font_color", Color(1.0, 0.88, 0.38) if is_rare else _grade_color(str(c["grade"])))
+		CicThemeType.apply_bold(t1)
 		vb.add_child(t1)
 		if is_rare:
 			var t2 := Label.new()

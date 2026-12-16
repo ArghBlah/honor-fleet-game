@@ -9,6 +9,7 @@ const ShipDesignerPanelType = preload("res://scripts/strategic/ui/ship_designer_
 const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
 const CicPagedListType = preload("res://scripts/ui/cic_paged_list.gd")
 const CicWidgetsType = preload("res://scripts/ui/cic_widgets.gd")
+const CicThemeType = preload("res://scripts/ui/cic_theme.gd")
 
 signal changed(msg: String)
 signal inspect_ship_requested(ship_uid: String)
@@ -139,17 +140,22 @@ func _build_ui() -> void:
 	var left_p := PanelContainer.new()
 	left_p.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	left_p.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	left_p.add_theme_stylebox_override("panel", _card_style(Color(0.28, 0.56, 0.78, 0.8)))
+	left_p.add_theme_stylebox_override("panel", CicWidgetsType.make_card_style(Color(0.28, 0.56, 0.78, 0.82), 0.0, 3, 10.0, 8.0))
 	cols.add_child(left_p)
 	var lv := VBoxContainer.new()
 	lv.add_theme_constant_override("separation", 6)
 	left_p.add_child(lv)
+	var lh_strip := CicWidgetsType.make_header_strip(Color(0.45, 0.88, 1.0), 8.0, 5.0)
+	lv.add_child(lh_strip)
 	var lh := HBoxContainer.new()
-	lv.add_child(lh)
+	lh.add_theme_constant_override("separation", 6)
+	lh_strip.add_child(lh)
 	var ll := Label.new()
 	ll.text = "COMMISSION NEW WARSHIPS"
+	ll.add_theme_font_size_override("font_size", 14)
 	ll.add_theme_color_override("font_color", Color(0.55, 0.90, 1.0))
 	ll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	CicThemeType.apply_bold(ll)
 	lh.add_child(ll)
 	var fl_lbl := Label.new()
 	fl_lbl.text = "Assign to:"
@@ -175,18 +181,22 @@ func _build_ui() -> void:
 
 	var qp := PanelContainer.new()
 	qp.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	qp.add_theme_stylebox_override("panel", _card_style(Color(0.32, 0.72, 0.56, 0.8)))
+	qp.add_theme_stylebox_override("panel", CicWidgetsType.make_card_style(Color(0.32, 0.72, 0.56, 0.82), 0.0, 3, 10.0, 8.0))
 	right_v.add_child(qp)
 	var qv := VBoxContainer.new()
-	qv.add_theme_constant_override("separation", 4)
+	qv.add_theme_constant_override("separation", 6)
 	qp.add_child(qv)
+	var qh_strip := CicWidgetsType.make_header_strip(Color(0.50, 1.0, 0.72), 8.0, 5.0)
+	qv.add_child(qh_strip)
 	var qh := HBoxContainer.new()
 	qh.add_theme_constant_override("separation", 6)
-	qv.add_child(qh)
+	qh_strip.add_child(qh)
 	var ql := Label.new()
 	ql.text = "ACTIVE SLIPWAYS & CONSTRUCTION QUEUE"
 	ql.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ql.add_theme_font_size_override("font_size", 14)
 	ql.add_theme_color_override("font_color", Color(0.50, 1.0, 0.72))
+	CicThemeType.apply_bold(ql)
 	qh.add_child(ql)
 	queue_pager = CicPagedListType.new(4, 1, 4)
 	queue_pager.attach_pager_to(qh)
@@ -195,18 +205,22 @@ func _build_ui() -> void:
 
 	var dp := PanelContainer.new()
 	dp.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	dp.add_theme_stylebox_override("panel", _card_style(Color(0.85, 0.55, 0.30, 0.78)))
+	dp.add_theme_stylebox_override("panel", CicWidgetsType.make_card_style(Color(0.85, 0.55, 0.30, 0.82), 0.0, 3, 10.0, 8.0))
 	right_v.add_child(dp)
 	var dv := VBoxContainer.new()
-	dv.add_theme_constant_override("separation", 4)
+	dv.add_theme_constant_override("separation", 6)
 	dp.add_child(dv)
+	var dh_strip := CicWidgetsType.make_header_strip(Color(1.0, 0.82, 0.45), 8.0, 5.0)
+	dv.add_child(dh_strip)
 	var dh := HBoxContainer.new()
 	dh.add_theme_constant_override("separation", 6)
-	dv.add_child(dh)
+	dh_strip.add_child(dh)
 	var dl := Label.new()
 	dl.text = "DRYDOCK & ORBITING FLEET REPAIRS"
 	dl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	dl.add_theme_font_size_override("font_size", 14)
 	dl.add_theme_color_override("font_color", Color(1.0, 0.82, 0.45))
+	CicThemeType.apply_bold(dl)
 	dh.add_child(dl)
 	drydock_pager = CicPagedListType.new(4, 1, 4)
 	drydock_pager.attach_pager_to(dh)
@@ -401,7 +415,7 @@ func _refresh_catalog(sys: Dictionary, emp: Dictionary, bp: Dictionary, spd: flo
 		var eff_days := roundi(float(spec["build_days"]) / maxf(0.25, spd))
 		var slip_w := int(spec["slip_weight"])
 		var pc := PanelContainer.new()
-		pc.add_theme_stylebox_override("panel", _card_style(Color(0.85, 0.72, 0.30, 0.82) if is_custom else Color(0.22, 0.42, 0.58, 0.72)))
+		pc.add_theme_stylebox_override("panel", CicWidgetsType.make_card_style(Color(0.85, 0.72, 0.30, 0.86) if is_custom else Color(0.24, 0.44, 0.62, 0.76), 0.18 if is_custom else 0.0, 3, 10.0, 7.0))
 		catalog_box.add_child(pc)
 		var hb := HBoxContainer.new()
 		pc.add_child(hb)
@@ -413,7 +427,9 @@ func _refresh_catalog(sys: Dictionary, emp: Dictionary, bp: Dictionary, spd: flo
 		l1.text = "%s%s  (%d kt · %d slip%s · %dd)" % [
 			state.class_label_for(cid), ctag, roundi(float(spec["tons"]) / 1000.0),
 			slip_w, "" if slip_w == 1 else "s", eff_days]
+		l1.add_theme_font_size_override("font_size", 13)
 		l1.add_theme_color_override("font_color", Color(1.0, 0.90, 0.45) if is_custom else Color(0.88, 0.95, 1.0))
+		CicThemeType.apply_bold(l1)
 		vb.add_child(l1)
 		var l2 := Label.new()
 		l2.text = "Cost: %d Cr · %d Spares · %d Crew   |   Upkeep: %d Cr/yr%s" % [
@@ -462,7 +478,7 @@ func _refresh_queue(sys: Dictionary, spd: float) -> void:
 		var pct := clampf(100.0 * done / tot, 0.0, 100.0)
 		var eta := roundi(maxf(0.0, tot - done) / maxf(0.25, spd))
 		var pc := PanelContainer.new()
-		pc.add_theme_stylebox_override("panel", _card_style(Color(0.38, 0.85, 0.58, 0.8) if active else Color(0.35, 0.42, 0.52, 0.65)))
+		pc.add_theme_stylebox_override("panel", CicWidgetsType.make_card_style(Color(0.38, 0.85, 0.58, 0.86) if active else Color(0.35, 0.42, 0.52, 0.68), 0.18 if active else 0.0, 3, 10.0, 7.0))
 		queue_box.add_child(pc)
 		var hb := HBoxContainer.new()
 		hb.add_theme_constant_override("separation", 6)
@@ -473,7 +489,9 @@ func _refresh_queue(sys: Dictionary, spd: float) -> void:
 		var st_tag := "BUILDING (%d%% · %dd left)" % [roundi(pct), eta] if active else "WAITING FOR SLIPWAY"
 		var l1 := Label.new()
 		l1.text = "#%d  %s  —  %s" % [i + 1, state.class_label_for(str(job["class_id"])), st_tag]
+		l1.add_theme_font_size_override("font_size", 13)
 		l1.add_theme_color_override("font_color", Color(0.50, 1.0, 0.72) if active else Color(0.80, 0.84, 0.90))
+		CicThemeType.apply_bold(l1)
 		vb.add_child(l1)
 		var pb := ProgressBar.new()
 		pb.min_value = 0.0
