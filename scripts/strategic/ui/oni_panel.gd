@@ -11,6 +11,7 @@ const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
 const CicPagedListType = preload("res://scripts/ui/cic_paged_list.gd")
 const CicWidgetsType = preload("res://scripts/ui/cic_widgets.gd")
 const CicThemeType = preload("res://scripts/ui/cic_theme.gd")
+const PortraitFrameType = preload("res://scripts/ui/portrait_frame.gd")
 
 signal changed(msg: String)
 
@@ -27,6 +28,8 @@ var upg_pager: CicPagedListType
 var upg_box: Container
 var pir_root: VBoxContainer
 var pir_tier_lbl: Label
+var pir_tier_pb: ProgressBar
+var pir_nem_pf: PortraitFrame
 var ransom_pager: CicPagedListType
 var ransom_box: VBoxContainer
 var bm_pager: CicPagedListType
@@ -137,14 +140,17 @@ func _build_ui() -> void:
 	dos_root.add_theme_constant_override("separation", 8)
 	add_child(dos_root)
 
+	var dos_hdr_strip := CicWidgetsType.make_header_strip(Color(0.84, 0.68, 1.0), 8.0, 5.0)
+	dos_root.add_child(dos_hdr_strip)
 	var dos_hdr := HBoxContainer.new()
 	dos_hdr.add_theme_constant_override("separation", 6)
-	dos_root.add_child(dos_hdr)
+	dos_hdr_strip.add_child(dos_hdr)
 	var dos_hl := Label.new()
 	dos_hl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	dos_hl.text = "MONTHLY INTELLIGENCE DOSSIERS"
-	dos_hl.add_theme_font_size_override("font_size", 11)
+	dos_hl.add_theme_font_size_override("font_size", 14)
 	dos_hl.add_theme_color_override("font_color", Color(0.84, 0.68, 1.0))
+	CicThemeType.apply_bold(dos_hl)
 	dos_hdr.add_child(dos_hl)
 	dos_pager = CicPagedListType.new(3, 1, 6)
 	dos_pager.attach_pager_to(dos_hdr)
@@ -152,11 +158,12 @@ func _build_ui() -> void:
 	dos_list_box = dos_pager.content_box as VBoxContainer
 
 	var pir_p := PanelContainer.new()
-	pir_p.add_theme_stylebox_override("panel", _card_style(Color(0.95, 0.42, 0.85, 0.78)))
+	pir_p.add_theme_stylebox_override("panel", CicWidgetsType.make_card_style(Color(0.95, 0.42, 0.85, 0.82), 0.0, 3, 12.0, 8.0))
 	dos_root.add_child(pir_p)
 	pirate_summary_lbl = Label.new()
 	pirate_summary_lbl.add_theme_font_size_override("font_size", 12)
 	pirate_summary_lbl.add_theme_color_override("font_color", Color(1.0, 0.68, 0.94))
+	CicThemeType.apply_bold(pirate_summary_lbl)
 	pir_p.add_child(pirate_summary_lbl)
 
 	# --- MODE 2: COVERT OPS & TIMED NAVAL PREP QUESTS ---
@@ -168,15 +175,19 @@ func _build_ui() -> void:
 	add_child(ops_root)
 
 	var stage_p := PanelContainer.new()
-	stage_p.add_theme_stylebox_override("panel", _card_style(Color(0.82, 0.46, 1.0, 0.85)))
+	stage_p.add_theme_stylebox_override("panel", CicWidgetsType.make_card_style(Color(0.82, 0.46, 1.0, 0.86), 0.0, 3, 12.0, 9.0))
 	ops_root.add_child(stage_p)
 	var sv := VBoxContainer.new()
 	sv.add_theme_constant_override("separation", 6)
 	stage_p.add_child(sv)
+	var sh_strip := CicWidgetsType.make_header_strip(Color(0.84, 0.62, 1.0), 8.0, 5.0)
+	sv.add_child(sh_strip)
 	var sh := Label.new()
 	sh.text = "STAGE HIGH-STAKES ONI COVERT OPERATION (Optional Timed Naval Prep Quest Massively Boosts Success!)"
+	sh.add_theme_font_size_override("font_size", 14)
 	sh.add_theme_color_override("font_color", Color(0.88, 0.68, 1.0))
-	sv.add_child(sh)
+	CicThemeType.apply_bold(sh)
+	sh_strip.add_child(sh)
 
 	var g := GridContainer.new()
 	g.columns = 4
@@ -234,7 +245,9 @@ func _build_ui() -> void:
 
 	stage_btn = Button.new()
 	stage_btn.text = "Stage Operation & Issue Quest"
+	stage_btn.custom_minimum_size = Vector2(0.0, 32.0)
 	stage_btn.modulate = Color(0.75, 1.0, 0.72)
+	CicThemeType.apply_bold(stage_btn)
 	stage_btn.pressed.connect(_on_stage_pressed)
 	fhb.add_child(stage_btn)
 
@@ -248,18 +261,22 @@ func _build_ui() -> void:
 	var st_p := PanelContainer.new()
 	st_p.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	st_p.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	st_p.add_theme_stylebox_override("panel", _card_style(Color(0.45, 0.85, 0.95, 0.80)))
+	st_p.add_theme_stylebox_override("panel", CicWidgetsType.make_card_style(Color(0.45, 0.85, 0.95, 0.82), 0.0, 3, 12.0, 9.0))
 	bot.add_child(st_p)
 	var stv := VBoxContainer.new()
-	stv.add_theme_constant_override("separation", 5)
+	stv.add_theme_constant_override("separation", 6)
 	st_p.add_child(stv)
+	var st_hdr_strip := CicWidgetsType.make_header_strip(Color(0.58, 0.92, 1.0), 8.0, 5.0)
+	stv.add_child(st_hdr_strip)
 	var st_hdr := HBoxContainer.new()
 	st_hdr.add_theme_constant_override("separation", 6)
-	stv.add_child(st_hdr)
+	st_hdr_strip.add_child(st_hdr)
 	var stl := Label.new()
 	stl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	stl.text = "ACTIVE STAGED OPERATIONS & NAVAL PREP QUESTS"
+	stl.add_theme_font_size_override("font_size", 14)
 	stl.add_theme_color_override("font_color", Color(0.58, 0.92, 1.0))
+	CicThemeType.apply_bold(stl)
 	st_hdr.add_child(stl)
 	staged_pager = CicPagedListType.new(3, 1, 5)
 	staged_pager.attach_pager_to(st_hdr)
@@ -269,18 +286,22 @@ func _build_ui() -> void:
 	var h_p := PanelContainer.new()
 	h_p.custom_minimum_size = Vector2(340.0, 0.0)
 	h_p.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	h_p.add_theme_stylebox_override("panel", _card_style(Color(0.55, 0.45, 0.72, 0.72)))
+	h_p.add_theme_stylebox_override("panel", CicWidgetsType.make_card_style(Color(0.55, 0.45, 0.72, 0.78), 0.0, 3, 12.0, 9.0))
 	bot.add_child(h_p)
 	var hv := VBoxContainer.new()
-	hv.add_theme_constant_override("separation", 4)
+	hv.add_theme_constant_override("separation", 6)
 	h_p.add_child(hv)
+	var h_hdr_strip := CicWidgetsType.make_header_strip(Color(0.84, 0.72, 1.0), 8.0, 5.0)
+	hv.add_child(h_hdr_strip)
 	var h_hdr := HBoxContainer.new()
 	h_hdr.add_theme_constant_override("separation", 6)
-	hv.add_child(h_hdr)
+	h_hdr_strip.add_child(h_hdr)
 	var hl := Label.new()
 	hl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hl.text = "RECENT ONI AFTER-ACTION REPORTS"
+	hl.add_theme_font_size_override("font_size", 14)
 	hl.add_theme_color_override("font_color", Color(0.84, 0.72, 1.0))
+	CicThemeType.apply_bold(hl)
 	h_hdr.add_child(hl)
 	history_pager = CicPagedListType.new(5, 1, 4)
 	history_pager.attach_pager_to(h_hdr)
@@ -295,13 +316,30 @@ func _build_ui() -> void:
 	add_child(pir_root)
 
 	var tier_p := PanelContainer.new()
-	tier_p.add_theme_stylebox_override("panel", _card_style(Color(1.0, 0.56, 0.24, 0.85)))
+	tier_p.add_theme_stylebox_override("panel", CicWidgetsType.make_card_style(Color(1.0, 0.56, 0.24, 0.86), 0.0, 3, 12.0, 8.0))
 	pir_root.add_child(tier_p)
+	var tier_hb := HBoxContainer.new()
+	tier_hb.add_theme_constant_override("separation", 10)
+	tier_p.add_child(tier_hb)
+	pir_nem_pf = PortraitFrameType.new()
+	tier_hb.add_child(pir_nem_pf)
+	var tier_vb := VBoxContainer.new()
+	tier_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tier_vb.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	tier_vb.add_theme_constant_override("separation", 5)
+	tier_hb.add_child(tier_vb)
 	pir_tier_lbl = Label.new()
 	pir_tier_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	pir_tier_lbl.add_theme_font_size_override("font_size", 12)
+	pir_tier_lbl.add_theme_font_size_override("font_size", 13)
 	pir_tier_lbl.add_theme_color_override("font_color", Color(1.0, 0.82, 0.48))
-	tier_p.add_child(pir_tier_lbl)
+	CicThemeType.apply_bold(pir_tier_lbl)
+	tier_vb.add_child(pir_tier_lbl)
+	pir_tier_pb = ProgressBar.new()
+	pir_tier_pb.min_value = 0.0
+	pir_tier_pb.max_value = 100.0
+	pir_tier_pb.show_percentage = false
+	pir_tier_pb.custom_minimum_size = Vector2(0.0, 8.0)
+	tier_vb.add_child(pir_tier_pb)
 
 	var p_cols := HBoxContainer.new()
 	p_cols.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -312,19 +350,22 @@ func _build_ui() -> void:
 	var rn_p := PanelContainer.new()
 	rn_p.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	rn_p.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	rn_p.add_theme_stylebox_override("panel", _card_style(Color(0.95, 0.42, 0.42, 0.78)))
+	rn_p.add_theme_stylebox_override("panel", CicWidgetsType.make_card_style(Color(0.95, 0.42, 0.42, 0.82), 0.0, 3, 10.0, 8.0))
 	p_cols.add_child(rn_p)
 	var rnv := VBoxContainer.new()
 	rnv.add_theme_constant_override("separation", 6)
 	rn_p.add_child(rnv)
+	var rn_hdr_strip := CicWidgetsType.make_header_strip(Color(1.0, 0.62, 0.58), 8.0, 5.0)
+	rnv.add_child(rn_hdr_strip)
 	var rn_hdr := HBoxContainer.new()
 	rn_hdr.add_theme_constant_override("separation", 6)
-	rnv.add_child(rn_hdr)
+	rn_hdr_strip.add_child(rn_hdr)
 	var rnl := Label.new()
 	rnl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	rnl.text = "ONI RANSOM COMMUNIQUES & RESCUE OPS"
-	rnl.add_theme_font_size_override("font_size", 12)
+	rnl.add_theme_font_size_override("font_size", 14)
 	rnl.add_theme_color_override("font_color", Color(1.0, 0.62, 0.58))
+	CicThemeType.apply_bold(rnl)
 	rn_hdr.add_child(rnl)
 	ransom_pager = CicPagedListType.new(3, 1, 5)
 	ransom_pager.attach_pager_to(rn_hdr)
@@ -334,19 +375,22 @@ func _build_ui() -> void:
 	var bm_p := PanelContainer.new()
 	bm_p.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	bm_p.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	bm_p.add_theme_stylebox_override("panel", _card_style(Color(0.88, 0.68, 0.25, 0.78)))
+	bm_p.add_theme_stylebox_override("panel", CicWidgetsType.make_card_style(Color(0.88, 0.68, 0.25, 0.82), 0.0, 3, 10.0, 8.0))
 	p_cols.add_child(bm_p)
 	var bmv := VBoxContainer.new()
 	bmv.add_theme_constant_override("separation", 6)
 	bm_p.add_child(bmv)
+	var bm_hdr_strip := CicWidgetsType.make_header_strip(Color(1.0, 0.85, 0.44), 8.0, 5.0)
+	bmv.add_child(bm_hdr_strip)
 	var bm_hdr := HBoxContainer.new()
 	bm_hdr.add_theme_constant_override("separation", 6)
-	bmv.add_child(bm_hdr)
+	bm_hdr_strip.add_child(bm_hdr)
 	var bml := Label.new()
 	bml.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	bml.text = "SILESIAN BLACK MARKET (SEIZED BOOTY — BUYING ARMS PIRATES)"
-	bml.add_theme_font_size_override("font_size", 12)
+	bml.add_theme_font_size_override("font_size", 14)
 	bml.add_theme_color_override("font_color", Color(1.0, 0.85, 0.44))
+	CicThemeType.apply_bold(bml)
 	bm_hdr.add_child(bml)
 	bm_pager = CicPagedListType.new(4, 1, 5)
 	bm_pager.attach_pager_to(bm_hdr)
@@ -825,37 +869,82 @@ func _refresh_dossiers() -> void:
 	for ch in dos_list_box.get_children():
 		ch.queue_free()
 	for fid in dos.keys():
+		var fid_s := str(fid)
 		var d: Dictionary = dos[fid]
-		var fcol := StrategicStateType.faction_color(str(fid))
-		var pc := PanelContainer.new()
-		pc.add_theme_stylebox_override("panel", _card_style(Color(fcol.r, fcol.g, fcol.b, 0.78)))
-		dos_list_box.add_child(pc)
-		var vb := VBoxContainer.new()
-		vb.add_theme_constant_override("separation", 4)
-		pc.add_child(vb)
-		var h1 := Label.new()
-		h1.text = "%s (%s)  —  %s  [Updated %s]" % [str(d["name"]), str(d["short"]), str(d["intent"]), str(d["updated_date"])]
-		h1.add_theme_color_override("font_color", fcol)
-		vb.add_child(h1)
-		var h2 := Label.new()
-		h2.text = "Systems: %d (%d Shipyards)  ·  Active Fleets: %d (~%d Warships)  ·  Est. Naval Power: ~%d (+/-%d%%)" % [
-			int(d["systems"]), int(d["shipyards"]), int(d["est_fleets"]), int(d["est_ships"]), int(d["est_power"]), int(d["error_pct"])]
-		h2.add_theme_font_size_override("font_size", 12)
-		vb.add_child(h2)
-		var h3 := Label.new()
-		h3.text = "Treasury Health: %s  ·  Suspected BuRes Focus: %s" % [str(d["treasury_health"]), str(d["suspected_rd"])]
-		h3.add_theme_font_size_override("font_size", 11)
-		h3.add_theme_color_override("font_color", Color(0.82, 0.88, 0.96))
-		vb.add_child(h3)
+		var fcol := StrategicStateType.faction_color(fid_s)
 		var hf_stat := str(d.get("home_front_status", "Cohesive"))
 		var hf_txt := str(d.get("home_front_cracks", "No major domestic fissures detected."))
 		var hf_cracked := int(d.get("cracked_count", 0))
 		var age_d := maxi(0, roundi(float(state.day_float) - float(d.get("updated_day", float(state.day_float)))))
 		var fresh_tag := "Fresh" if age_d <= 21 else ("Aging" if age_d <= 60 else "Stale")
+		var fresh_col := Color(0.45, 1.0, 0.72) if age_d <= 21 else (Color(1.0, 0.82, 0.38) if age_d <= 60 else Color(1.0, 0.50, 0.44))
+
+		var pc := PanelContainer.new()
+		pc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		pc.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		pc.add_theme_stylebox_override("panel", CicWidgetsType.make_card_style(Color(fcol.r, fcol.g, fcol.b, 0.84), 0.22 if hf_cracked > 0 else 0.0, 3, 12.0, 9.0))
+		dos_list_box.add_child(pc)
+
+		var outer_hb := HBoxContainer.new()
+		outer_hb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		outer_hb.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		outer_hb.add_theme_constant_override("separation", 12)
+		pc.add_child(outer_hb)
+
+		var emp_pf := PortraitFrameType.new()
+		emp_pf.configure("%s/flag_01" % fid_s, fid_s, str(d["short"]), fcol, Vector2(104.0, 130.0), hf_cracked > 0, false, false, fid_s)
+		emp_pf.set_fill_height_aspect(true, 96.0, 148.0)
+		emp_pf.set_ribbon(str(d["short"]), fcol)
+		emp_pf.set_dossier({
+			"title": str(d["name"]),
+			"subtitle": "ONI Strategic Assessment · %s" % str(d["intent"]),
+			"meta": "Updated %s (%dd ago)" % [str(d["updated_date"]), age_d],
+			"portrait_caption": str(d["short"]),
+			"stats": [
+				{"text": "%d Systems (%d Shipyards)" % [int(d["systems"]), int(d["shipyards"])], "color": Color(0.76, 0.90, 1.0)},
+				{"text": "~%d Fleets (~%d Ships) · ~%d Est. Power (+/-%d%%)" % [int(d["est_fleets"]), int(d["est_ships"]), int(d["est_power"]), int(d["error_pct"])], "color": Color(0.58, 0.92, 1.0)},
+				{"text": "Treasury: %s · R&D Focus: %s" % [str(d["treasury_health"]), str(d["suspected_rd"])], "color": Color(1.0, 0.88, 0.45)},
+				{"text": "Home-Front: %s — %s" % [hf_stat, hf_txt], "color": Color(1.0, 0.45, 0.38) if hf_cracked > 0 else Color(0.68, 0.92, 0.78)},
+			],
+		})
+		outer_hb.add_child(emp_pf)
+
+		var vb := VBoxContainer.new()
+		vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		vb.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		vb.add_theme_constant_override("separation", 6)
+		outer_hb.add_child(vb)
+
+		var hdr_strip := CicWidgetsType.make_header_strip(fcol, 8.0, 5.0)
+		vb.add_child(hdr_strip)
+		var hdr_hb := HBoxContainer.new()
+		hdr_hb.add_theme_constant_override("separation", 6)
+		hdr_strip.add_child(hdr_hb)
+		var h1 := Label.new()
+		h1.text = "%s (%s)" % [str(d["name"]), str(d["short"])]
+		h1.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		h1.clip_text = true
+		h1.add_theme_font_size_override("font_size", 15)
+		h1.add_theme_color_override("font_color", fcol)
+		CicThemeType.apply_bold(h1)
+		hdr_hb.add_child(h1)
+		hdr_hb.add_child(CicWidgetsType.make_stat_pill("", str(d["intent"]), fcol, "Assessment Updated: %s" % str(d["updated_date"]), true))
+		hdr_hb.add_child(CicWidgetsType.make_stat_pill("clock_days", "%s · %dd" % [fresh_tag, age_d], fresh_col, "Dossier updated %s (%d days ago)." % [str(d["updated_date"]), age_d], age_d <= 60))
+
+		var tel_hb := HBoxContainer.new()
+		tel_hb.add_theme_constant_override("separation", 6)
+		vb.add_child(tel_hb)
+		tel_hb.add_child(CicWidgetsType.make_stat_pill("dock_ring", "%d Sys (%d Yds)" % [int(d["systems"]), int(d["shipyards"])], Color(0.55, 0.88, 1.0), "Estimated controlled star systems and orbital shipyards."))
+		tel_hb.add_child(CicWidgetsType.make_stat_pill("lightning_ops", "~%d Flt (~%d Ships)" % [int(d["est_fleets"]), int(d["est_ships"])], Color(0.48, 0.96, 0.84), "Estimated deployed fleet formations and warships."))
+		tel_hb.add_child(CicWidgetsType.make_stat_pill("radar_dish", "~%d Pwr (±%d%%)" % [int(d["est_power"]), int(d["error_pct"])], Color(1.0, 0.84, 0.42), "Estimated combined naval combat power within ONI uncertainty band."))
+		tel_hb.add_child(CicWidgetsType.make_stat_pill("credits", "Treas: %s" % str(d["treasury_health"]), Color(0.95, 0.86, 0.48), "Assessed fiscal liquidity of %s." % str(d["name"])))
+		tel_hb.add_child(CicWidgetsType.make_stat_pill("bures", "R&D: %s" % str(d["suspected_rd"]), Color(0.76, 0.62, 1.0), "Suspected BuRes naval research priority."))
+
 		var h4 := Label.new()
-		h4.text = "Home-Front: %s — %s (%s · %dd ago)" % [hf_stat, hf_txt, fresh_tag, age_d]
+		h4.text = "Home-Front: %s — %s" % [hf_stat, hf_txt]
 		h4.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		h4.add_theme_font_size_override("font_size", 11)
+		h4.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		h4.add_theme_font_size_override("font_size", 12)
 		h4.add_theme_color_override("font_color", Color(1.0, 0.45, 0.38) if hf_cracked > 0 else (Color(0.98, 0.78, 0.36) if hf_stat == "Strained" else Color(0.66, 0.84, 0.72)))
 		vb.add_child(h4)
 
@@ -915,17 +1004,30 @@ func _refresh_ops(pf: String) -> void:
 			var q_exp := bool(op.get("quest_expired", false))
 			var bcol := Color(0.68, 0.56, 1.0, 0.95) if is_exec else (Color(0.42, 1.0, 0.72, 0.90) if q_done else (Color(0.65, 0.45, 0.50, 0.75) if q_exp else Color(1.0, 0.82, 0.36, 0.88)))
 			var pc := PanelContainer.new()
-			pc.add_theme_stylebox_override("panel", _card_style(bcol))
+			pc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			pc.add_theme_stylebox_override("panel", CicWidgetsType.make_card_style(bcol, 0.24 if (is_exec or q_done) else 0.0, 3, 12.0, 8.0))
 			staged_ops_box.add_child(pc)
 			var vb := VBoxContainer.new()
-			vb.add_theme_constant_override("separation", 4)
+			vb.add_theme_constant_override("separation", 5)
 			pc.add_child(vb)
 			var tgt_lbl := str((state.systems.get(str(op["target_sys_id"]), {}) as Dictionary).get("name", str(op["target_faction"]).capitalize()))
+			var op_hdr_strip := CicWidgetsType.make_header_strip(bcol, 8.0, 4.0)
+			vb.add_child(op_hdr_strip)
+			var op_hdr_hb := HBoxContainer.new()
+			op_hdr_hb.add_theme_constant_override("separation", 6)
+			op_hdr_strip.add_child(op_hdr_hb)
 			var h1 := Label.new()
-			h1.text = "%s (%s)  —  Odds: %d%% Success / %d%% Blown-Cover Risk" % [
-				str(op["label"]), tgt_lbl, int(odds["success_pct"]), int(odds["risk_pct"])]
+			h1.text = "%s (%s)" % [str(op["label"]), tgt_lbl]
+			h1.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			h1.clip_text = true
+			h1.add_theme_font_size_override("font_size", 13)
 			h1.add_theme_color_override("font_color", Color(0.94, 0.96, 1.0))
-			vb.add_child(h1)
+			CicThemeType.apply_bold(h1)
+			op_hdr_hb.add_child(h1)
+			var succ_pct := int(odds["success_pct"])
+			var risk_pct := int(odds["risk_pct"])
+			op_hdr_hb.add_child(CicWidgetsType.make_stat_pill("lightning_ops", "%d%% Success" % succ_pct, Color(0.45, 1.0, 0.72) if succ_pct >= 65 else Color(0.48, 0.88, 1.0), "Estimated chance of mission success."))
+			op_hdr_hb.add_child(CicWidgetsType.make_stat_pill("spy_mask", "%d%% Risk" % risk_pct, Color(1.0, 0.42, 0.36) if risk_pct >= 25 else Color(1.0, 0.82, 0.38), "Estimated blown-cover and diplomatic retaliation risk."))
 			var q_lbl := Label.new()
 			q_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			q_lbl.add_theme_font_size_override("font_size", 11)
@@ -934,27 +1036,38 @@ func _refresh_ops(pf: String) -> void:
 				var e_tot := roundi(float(op.get("exec_days_total", 25.0)))
 				q_lbl.text = "OPERATION UNDERWAY — ONI operatives infiltrating target (%d of %d days remaining)..." % [e_rem, e_tot]
 				q_lbl.add_theme_color_override("font_color", Color(0.76, 0.68, 1.0))
-			elif q_done:
-				q_lbl.text = "PREP QUEST COMPLETE! Massive ONI stealth & success bonus locked in — ready to launch!"
-				q_lbl.add_theme_color_override("font_color", Color(0.45, 1.0, 0.72))
-			elif q_exp:
-				q_lbl.text = "PREP QUEST EXPIRED — operation can still launch at base funded odds."
-				q_lbl.add_theme_color_override("font_color", Color(1.0, 0.58, 0.52))
+				vb.add_child(q_lbl)
+				var infil_pb := ProgressBar.new()
+				infil_pb.min_value = 0.0
+				infil_pb.max_value = 100.0
+				infil_pb.value = 100.0 * clampf((float(e_tot) - float(op.get("exec_days_left", 1.0))) / maxf(1.0, float(e_tot)), 0.0, 1.0)
+				infil_pb.show_percentage = false
+				infil_pb.custom_minimum_size = Vector2(0.0, 7.0)
+				infil_pb.modulate = Color(0.68, 0.56, 1.0)
+				vb.add_child(infil_pb)
 			else:
-				var rem_d := ceili(maxf(0.0, float(op["quest_deadline_day"]) - float(state.day_float)))
-				var prog_txt := " (%.1f/%.0fd on station)" % [float(op["quest_progress"]), float(op["quest_target"])] if str(op["quest_kind"]) == "recon_loiter" else ""
-				q_lbl.text = "%s%s  [Deadline: %dd left]" % [str(op["quest_desc"]), prog_txt, rem_d]
-				q_lbl.add_theme_color_override("font_color", Color(1.0, 0.88, 0.45))
-			vb.add_child(q_lbl)
+				if q_done:
+					q_lbl.text = "PREP QUEST COMPLETE! Massive ONI stealth & success bonus locked in — ready to launch!"
+					q_lbl.add_theme_color_override("font_color", Color(0.45, 1.0, 0.72))
+				elif q_exp:
+					q_lbl.text = "PREP QUEST EXPIRED — operation can still launch at base funded odds."
+					q_lbl.add_theme_color_override("font_color", Color(1.0, 0.58, 0.52))
+				else:
+					var rem_d := ceili(maxf(0.0, float(op["quest_deadline_day"]) - float(state.day_float)))
+					var prog_txt := " (%.1f/%.0fd on station)" % [float(op["quest_progress"]), float(op["quest_target"])] if str(op["quest_kind"]) == "recon_loiter" else ""
+					q_lbl.text = "%s%s  [Deadline: %dd left]" % [str(op["quest_desc"]), prog_txt, rem_d]
+					q_lbl.add_theme_color_override("font_color", Color(1.0, 0.88, 0.45))
+				vb.add_child(q_lbl)
 			var bhb := HBoxContainer.new()
 			bhb.add_theme_constant_override("separation", 8)
 			vb.add_child(bhb)
 			var cap_oid := str(op["id"])
 			var ex_b := Button.new()
 			var exec_d := roundi(float(op.get("exec_days_total", 25.0)))
-			ex_b.text = "Infiltrating (%dd left)..." % ceili(maxf(0.1, float(op.get("exec_days_left", 1.0)))) if is_exec else "Launch Operation (~%dd · %d%%)" % [exec_d, int(odds["success_pct"])]
+			ex_b.text = "Infiltrating (%dd left)..." % ceili(maxf(0.1, float(op.get("exec_days_left", 1.0)))) if is_exec else "Launch Operation (~%dd · %d%%)" % [exec_d, succ_pct]
 			ex_b.disabled = is_exec
 			ex_b.modulate = Color(0.48, 1.0, 0.72) if q_done else Color(1.0, 0.86, 0.48)
+			CicThemeType.apply_bold(ex_b)
 			ex_b.pressed.connect(func() -> void:
 				var res := OniType.execute_operation(state, cap_oid)
 				changed.emit(str(res.get("msg", "")))
@@ -962,6 +1075,7 @@ func _refresh_ops(pf: String) -> void:
 			bhb.add_child(ex_b)
 			var ab_b := Button.new()
 			ab_b.text = "Abort (50% Refund)"
+			CicThemeType.apply_bold(ab_b)
 			ab_b.pressed.connect(func() -> void:
 				var res := OniType.abort_operation(state, cap_oid)
 				changed.emit(str(res.get("msg", "")))
@@ -1000,6 +1114,12 @@ func _refresh_pirate_ops(pf: String) -> void:
 	pir_tier_lbl.text = "SYNDICATE ESCALATION: Tier %d — %s (%.0f / 100)  ·  Crews: %s  ·  Black Market Spent: %d Cr  ·  Rescues: %d OK / %d Failed" % [
 		tier_i, str(tinfo.get("name", "Corsairs")), score_f, str(tinfo.get("crew_grade", "regular")).capitalize(),
 		int(po.get("total_bm_spent", 0)), int(po.get("rescues_succeeded", 0)), int(po.get("rescues_failed", 0))]
+	if pir_nem_pf != null:
+		pir_nem_pf.configure("pirates/nemesis_01", "pirates", "Syndicate", Color(1.0, 0.56, 0.24, 0.92), Vector2(56.0, 70.0), tier_i >= 2, tier_i >= 3, false, "pirate_syndicate")
+		pir_nem_pf.set_ribbon("TIER %d" % tier_i, Color(1.0, 0.80, 0.42))
+	if pir_tier_pb != null:
+		pir_tier_pb.value = clampf(score_f, 0.0, 100.0)
+		pir_tier_pb.modulate = Color(1.0, 0.36, 0.32) if tier_i >= 3 else Color(1.0, 0.68, 0.28)
 
 	for ch in ransom_box.get_children():
 		ch.queue_free()
@@ -1016,16 +1136,30 @@ func _refresh_pirate_ops(pf: String) -> void:
 		var rem_d: int = ceili(maxf(0.0, float(rec.get("deadline_day", 0.0)) - float(state.day_float)))
 		var st: String = str(rec.get("status", "pending"))
 		var odds: int = PirateOpsType.compute_rescue_odds(state, rec)
+		var r_col := Color(0.55, 0.82, 1.0, 0.88) if st == "rescue_active" else Color(1.0, 0.45, 0.45, 0.88)
 		var pc := PanelContainer.new()
-		pc.add_theme_stylebox_override("panel", _card_style(Color(0.55, 0.82, 1.0, 0.85) if st == "rescue_active" else Color(1.0, 0.45, 0.45, 0.85)))
+		pc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		pc.add_theme_stylebox_override("panel", CicWidgetsType.make_card_style(r_col, 0.24, 3, 10.0, 8.0))
 		ransom_box.add_child(pc)
+		var r_hb := HBoxContainer.new()
+		r_hb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		r_hb.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		r_hb.add_theme_constant_override("separation", 10)
+		pc.add_child(r_hb)
+		var off_pf := PortraitFrameType.new()
+		off_pf.configure(str(off.get("portrait_id", "")), pf, str(off.get("name", "Officer")), r_col, Vector2(60.0, 75.0), st != "rescue_active", false, false, str(rec.get("id", "ransom")))
+		off_pf.set_fill_height_aspect(true, 56.0, 80.0)
+		off_pf.set_ribbon("RESCUE" if st == "rescue_active" else "HELD", r_col)
+		r_hb.add_child(off_pf)
 		var vb := VBoxContainer.new()
+		vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		vb.add_theme_constant_override("separation", 4)
-		pc.add_child(vb)
+		r_hb.add_child(vb)
 		var h1 := Label.new()
 		h1.text = "%s (%s) — Held near %s" % [str(off.get("name", "Officer")), str(off.get("role", rec.get("officer_kind", "officer"))), den_n]
-		h1.add_theme_font_size_override("font_size", 12)
+		h1.add_theme_font_size_override("font_size", 13)
 		h1.add_theme_color_override("font_color", Color(1.0, 0.82, 0.72))
+		CicThemeType.apply_bold(h1)
 		vb.add_child(h1)
 		var h2 := Label.new()
 		if st == "rescue_active":
@@ -1046,6 +1180,7 @@ func _refresh_pirate_ops(pf: String) -> void:
 			var cap_rid: String = str(rec.get("id", ""))
 			var pay_b := Button.new()
 			pay_b.text = "Pay Ransom (%d Cr · Arms Pirates)" % int(rec.get("ransom_cr", 250))
+			CicThemeType.apply_bold(pay_b)
 			pay_b.pressed.connect(func() -> void:
 				var res := PirateOpsType.pay_ransom(state, pf, cap_rid)
 				changed.emit(str(res.get("msg", "")))
@@ -1053,6 +1188,7 @@ func _refresh_pirate_ops(pf: String) -> void:
 			bhb.add_child(pay_b)
 			var res_b := Button.new()
 			res_b.text = "Launch ONI Rescue (%d Cr · 14d · %d%%)" % [PirateOpsType.RESCUE_OP_COST_CR, odds]
+			CicThemeType.apply_bold(res_b)
 			res_b.pressed.connect(func() -> void:
 				var res := PirateOpsType.launch_rescue_op(state, pf, cap_rid)
 				changed.emit(str(res.get("msg", "")))
@@ -1082,7 +1218,7 @@ func _refresh_pirate_ops(pf: String) -> void:
 		for l_item in lots:
 			var lot: Dictionary = l_item
 			var pc2 := PanelContainer.new()
-			pc2.add_theme_stylebox_override("panel", _card_style(Color(0.86, 0.66, 0.24, 0.72)))
+			pc2.add_theme_stylebox_override("panel", CicWidgetsType.make_card_style(Color(0.86, 0.66, 0.24, 0.80), 0.0, 3, 10.0, 7.0))
 			bm_box.add_child(pc2)
 			var hb2 := HBoxContainer.new()
 			hb2.add_theme_constant_override("separation", 8)
@@ -1093,16 +1229,19 @@ func _refresh_pirate_ops(pf: String) -> void:
 			var mspec2: Dictionary = MissileTypesType.SPECS.get(mt_s, {}) as Dictionary
 			var item_txt: String = "%d %s Missiles" % [qty_i, str(mspec2.get("name", mt_s))] if kind_s == "missiles" else "%d Ship Spares" % qty_i
 			var exp_d: int = ceili(maxf(0.0, float(lot.get("expires_day", 0.0)) - float(state.day_float)))
+			hb2.add_child(CicWidgetsType.make_emblem_badge("missiles" if kind_s == "missiles" else "spares", Color(1.0, 0.82, 0.38), 28.0))
 			var info_l := Label.new()
 			info_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			info_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			info_l.text = "%s  ·  %s (%dd left)" % [item_txt, str(lot.get("source_note", "Seized loot")), exp_d]
-			info_l.add_theme_font_size_override("font_size", 11)
+			info_l.add_theme_font_size_override("font_size", 12)
 			info_l.add_theme_color_override("font_color", Color(0.95, 0.90, 0.76))
+			CicThemeType.apply_bold(info_l)
 			hb2.add_child(info_l)
 			var cap_lid: String = str(lot.get("id", ""))
 			var buy_b := Button.new()
 			buy_b.text = "Buy (%d Cr)" % int(lot.get("price_cr", 50))
+			CicThemeType.apply_bold(buy_b)
 			buy_b.tooltip_text = "Purchase seized booty below emergency prices — warning: enriches and escalates Silesian pirates!"
 			buy_b.pressed.connect(func() -> void:
 				var res := PirateOpsType.buy_black_market_lot(state, pf, cap_lid)
