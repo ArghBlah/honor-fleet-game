@@ -2634,7 +2634,7 @@ func _minor_polity_delivery_quest_info(sid: String) -> Dictionary:
 	if kind != "deliver_spares" and kind != "deliver_missiles":
 		return {}
 	var emp: Dictionary = state.empires.get(pf, {})
-	var need := int(q.get("target_amount", 0))
+	var need := maxi(1, int(q.get("need_amt", q.get("target_amount", 50))))
 	var have := 0
 	var res_short := "Spr"
 	var res_name := "Spares"

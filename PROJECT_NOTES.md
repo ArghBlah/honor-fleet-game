@@ -89,7 +89,7 @@ Working with the owner
 
 ## 1. Status
 
-- Latest build: 156 (**Buildable Timed Naval Depots, Economy & Shipbuilding Rebalance, Stockpile Storage Upkeep, ONI Intel Freshness & Plain-English Bloc Ladders** [Tier 0–3 buildable timed naval depots at doubled cost, ~1.8–2.0x ship costs / ~1.5x upkeep / ~1.30–1.35x build times, annual missile & spares stockpile storage maintenance, trimmed passive Cr & missile output, ONI dossier freshness age & slipway sabotage fix, and plain-English bloc wing tags + ladder tooltips]; not yet run in Godot). `BUILD_LABEL` in playtest.gd reads 156.
+- Latest build: 157 (**Minor Polity Quest Charm Fix, Day-1 Budget Calibration & Organic Cold-War Start** [Fixed `★ 0 Msl/Spr` star-map quest charm reading `need_amt`, re-calibrated starting `annual_budget` across all 4 playable empires to breakeven `~0 Cr/yr` under Build 156 costs, and started Manticore/Haven at peace with `-35` cold-war relations so Haven declares war organically]; not yet run in Godot). `BUILD_LABEL` in playtest.gd reads 157.
 - Agreed Upcoming Roadmap & Owner Ideas (recorded 2026-12-09 / 2026-12-10):
   1. **Star System Conquest, Orbital Blockades & Campaign Victory Conditions** — **BUILT in Build 118!**
   2. **Neutral Third Parties / Minor Polities (Grayson, Erewhon, Torch, Zanzibar, Alizon, Trevor's Star) — City-State System** — **BUILT in Build 119!** (Physical BuLog convoy delivery quest completion fixed in **Build 120!**)
@@ -157,6 +157,10 @@ Working with the owner
 
 ### Build history since the notes were consolidated
 
+- Build 157 (Minor Polity Quest Charm Fix, Day-1 Budget Calibration & Organic Cold-War Start; 2026-12-15; not yet run in Godot):
+  - **Star-Map Quest Charm Fix (`strategic_map_ui.gd`)**: Fixed `_minor_polity_delivery_quest_info()` reading `q.get("target_amount", 0)` instead of `q.get("need_amt", 50)`, resolving `★ 0 Msl (+35)` / `★ 0 Spr (+35)` labels and restoring accurate green/amber affordability coloring.
+  - **Day-1 Naval Appropriation Calibration (`strategic_state.gd`)**: Raised default `annual_budget` across all 4 playable empires (`manticore: 1800`, `haven: 3850`, `andermani: 2350`, `silesia: 1600`) so every empire starts right around breakeven (`~0 Cr/yr` combined full-year net) under Build 156's higher hull, depot, and stockpile upkeep.
+  - **Organic Manticore–Haven Cold-War Start (`strategic_state.gd`, `diplomacy_system.gd`)**: Removed the hardcoded Day-1 `manticore <-> haven` war state; both empires now begin at peace with `-35` frosty relations so Haven decides whether to go to war on its own.
 - Build 156 (Buildable Timed Naval Depots, Economy & Shipbuilding Rebalance, Stockpile Storage Upkeep, ONI Intel Freshness & Plain-English Bloc Ladders; 2026-12-15; not yet run in Godot):
   - **ONI Intel Freshness & Slipway Sabotage Fix (`oni_system.gd`, `oni_panel.gd`)**: Recorded `updated_day` on generated dossiers and appended `(Fresh · Xd ago)` / `(Aging · Xd ago)` / `(Stale · Xd ago)` to the Home-Front report line; fixed `slipway_sabotage` to delay `ts_sl["build_queue"]` via `days_total += 45.0`.
   - **Buildable Timed Naval Depots (`bulog_system.gd`, `bulog_panel.gd`, `strategic_state.gd`)**: Non-shipyard systems now start at Tier 0 (`No Depot`); building/upgrading Tier 1–3 depots costs `1800/2800/4400 Cr` and `360/520/840 Spares` with `150/180/240d` timed construction (`BuLogSystem.step_days`) and `180/360/540 Cr/yr` upkeep.

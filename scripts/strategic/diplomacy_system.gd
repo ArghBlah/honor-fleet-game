@@ -71,6 +71,8 @@ static func init_diplomacy(state) -> void:
 				var base_rel := 0
 				if str(state.treaties[k]) == "war":
 					base_rel = -75
+				elif (f1 == "manticore" and f2 == "haven") or (f1 == "haven" and f2 == "manticore"):
+					base_rel = -35
 				elif (f1 == "manticore" and f2 == "andermani") or (f1 == "andermani" and f2 == "manticore"):
 					base_rel = 15
 				elif (f1 == "manticore" and f2 == "silesia") or (f1 == "silesia" and f2 == "manticore"):

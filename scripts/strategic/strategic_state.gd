@@ -48,7 +48,7 @@ const FACTION_DEFS := {
 		"color": Color(0.28, 0.86, 1.0),
 		"pros": "Wormhole Junction Trade (+35% income)  ·  Elite Naval Academy (+1 crew quality)  ·  Advanced Missiles",
 		"cons": "Small starting fleet  ·  Expensive hulls  ·  Sensitive Parliamentary oversight",
-		"annual_budget": 1450,
+		"annual_budget": 1800,
 		"start_treasury": 900,
 		"start_missiles": 2400,
 		"start_spares": 420,
@@ -66,7 +66,7 @@ const FACTION_DEFS := {
 		"color": Color(1.0, 0.34, 0.30),
 		"pros": "Massive Shipyard Throughput (+35% build/repair)  ·  Largest starting fleet  ·  Heavy Wallers",
 		"cons": "Strained economy (-15% trade)  ·  High fleet upkeep  ·  Restless domestic politics",
-		"annual_budget": 1650,
+		"annual_budget": 3850,
 		"start_treasury": 750,
 		"start_missiles": 3200,
 		"start_spares": 520,
@@ -84,7 +84,7 @@ const FACTION_DEFS := {
 		"color": Color(0.96, 0.74, 0.26),
 		"pros": "Disciplined Cruiser Doctrine (+15% patrol speed)  ·  Steady Imperial budget  ·  Balanced industry",
 		"cons": "No native Wormhole Junction  ·  Moderate capital ship tonnage",
-		"annual_budget": 1350,
+		"annual_budget": 2350,
 		"start_treasury": 850,
 		"start_missiles": 2200,
 		"start_spares": 440,
@@ -102,7 +102,7 @@ const FACTION_DEFS := {
 		"color": Color(0.38, 0.88, 0.54),
 		"pros": "Sprawling commercial trade lanes  ·  Low upkeep  ·  Central galactic position",
 		"cons": "Heavy pirate infestation  ·  Decentralized government  ·  Lighter ship classes",
-		"annual_budget": 1150,
+		"annual_budget": 1600,
 		"start_treasury": 820,
 		"start_missiles": 1900,
 		"start_spares": 380,
@@ -494,13 +494,11 @@ func _init_empires() -> void:
 
 
 func _init_diplomacy() -> void:
-	# Manticore and Haven start on a tense cold-war footing (or open war for immediate action if desired);
-	# start in tense peace with Pirates hostile to all, plus Haven-Silesia border skirmishes.
+	# Build 157: All major empires start at peace (Manticore & Haven begin in a tense cold war;
+	# Haven decides organically whether to declare war). Pirates remain hostile to all.
 	for i in range(PLAYABLE_FACTIONS.size()):
 		for j in range(i + 1, PLAYABLE_FACTIONS.size()):
 			diplomacy[diplo_key(PLAYABLE_FACTIONS[i], PLAYABLE_FACTIONS[j])] = "peace"
-	# Haven & Manticore start in active hostilities so major fleet battles are immediately reachable!
-	diplomacy[diplo_key("manticore", "haven")] = "war"
 
 
 func _generate_galaxy() -> void:
