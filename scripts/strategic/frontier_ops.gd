@@ -339,8 +339,22 @@ static func step_days(state, dt_days: float) -> void:
 		if state.empires.has(fac):
 			var emp: Dictionary = state.empires[fac]
 			emp["approval"] = clampf(float(emp["approval"]) + 4.0, 5.0, 100.0)
+		# Frontier expansion friction with rival empires bordering the newly claimed system
+		var nudged_rivals: Dictionary = {}
+		for nb in state.neighbors_of(dsid):
+			var nsid := str((nb as Dictionary).get("to", ""))
+			if not state.systems.has(nsid):
+				continue
+			var n_own := str((state.systems[nsid] as Dictionary).get("owner", ""))
+			if n_own != "" and n_own != fac and state.PLAYABLE_FACTIONS.has(n_own) and not nudged_rivals.has(n_own):
+				nudged_rivals[n_own] = true
+				var dk := str(state.diplo_key(fac, n_own))
+				state.relations[dk] = clampi(int(state.relations.get(dk, 0)) - 3, -100, 100)
 		if fac == str(state.player_faction):
 			state.add_log("SYSTEM CLAIMED: Claim Space Station completed in %s! System joined your empire (+4%% Gov Approval)." % str(s["name"]), "econ")
+		else:
+			var fac_short := str((state.FACTION_DEFS.get(fac, {}) as Dictionary).get("short", fac.capitalize()))
+			state.add_log("FRONTIER EXPANSION: %s completed a Claim Space Station in %s." % [fac_short, str(s["name"])], "info")
 		state.claim_projects.erase(dsid)
 
 	# 2. Periodic Pirate Base raider pack spawning
@@ -388,6 +402,72 @@ static func monthly_tick(state) -> void:
 		if bool(chk["ok"]) and float(state.rng.randf()) < raid_chance:
 			var kind := "munitions" if float(state.rng.randf()) < 0.55 else "spares"
 			raid_enemy_depot(state, ff, sid, kind)
+	# 3. AI playable empires organically claim adjacent unclaimed frontier stars
+	_ai_frontier_claim_tick(state)
+
+
+static func _ai_frontier_claim_tick(state) -> void:
+	var max_concurrent := 2 if state.systems.size() >= 50 else 1
+	for fid in state.PLAYABLE_FACTIONS:
+		var f_str := str(fid)
+		if f_str == str(state.player_faction) or not state.empires.has(f_str):
+			continue
+		var emp: Dictionary = state.empires[f_str]
+		if float(emp.get("debt_cr", 0.0)) > 0.01:
+			continue
+		var treas := float(emp.get("treasury", 0.0))
+		if treas < float(CLAIM_COST_CR) + 380.0 or int(emp.get("spares", 0)) < CLAIM_COST_SPARES + 45:
+			continue
+		var active_claims := 0
+		for csid in state.claim_projects.keys():
+			if str((state.claim_projects[csid] as Dictionary).get("faction", "")) == f_str:
+				active_claims += 1
+		if active_claims >= max_concurrent:
+			continue
+		var span_info: Dictionary = state.command_span_info(f_str)
+		var excess := int(span_info.get("excess", 0))
+		if excess >= 4 and treas < 1800.0:
+			continue
+		# Find unclaimed, non-pirate-den systems adjacent to owned territory
+		var border_cands: Array = []
+		var seen_cands: Dictionary = {}
+		for sid in state.systems.keys():
+			if str((state.systems[sid] as Dictionary).get("owner", "")) != f_str:
+				continue
+			for nb in state.neighbors_of(str(sid)):
+				var nsid := str((nb as Dictionary).get("to", ""))
+				if seen_cands.has(nsid) or not state.systems.has(nsid) or state.claim_projects.has(nsid):
+					continue
+				var ns: Dictionary = state.systems[nsid]
+				if str(ns.get("owner", "")) != "" or bool(ns.get("pirate_base_alive", false)):
+					continue
+				seen_cands[nsid] = true
+				border_cands.append(nsid)
+		if border_cands.is_empty():
+			continue
+		# First try starting a claim where an AI fleet is already on station
+		var started := false
+		for csid in border_cands:
+			var chk := can_start_claim_station(state, f_str, str(csid))
+			if bool(chk["ok"]) and float(state.rng.randf()) < 0.65:
+				start_claim_station(state, f_str, str(csid))
+				started = true
+				break
+		if started or float(state.rng.randf()) > 0.45:
+			continue
+		# Otherwise dispatch one idle patrol fleet to an adjacent unclaimed frontier star
+		var target_sid := str(border_cands[state.rng.randi_range(0, border_cands.size() - 1)])
+		for flt_id in state.fleets.keys():
+			var flt: Dictionary = state.fleets[flt_id]
+			if str(flt.get("faction", "")) != f_str or str(flt.get("role", "")) != "patrol":
+				continue
+			if str(flt.get("transit_to", "")) != "" or not (flt.get("route", []) as Array).is_empty():
+				continue
+			var cur_s := str(flt.get("system_id", ""))
+			if state.claim_projects.has(cur_s):
+				continue
+			state.order_fleet_move(str(flt_id), target_sid)
+			break
 
 
 static func sanitize_claims(state, raw_dict: Dictionary) -> Dictionary:

@@ -287,6 +287,10 @@ func bind_state(st: StrategicStateType) -> void:
 	state = st
 	sim_paused = true
 	sim_speed = 1.0
+	var sys_n := st.systems.size() if st != null else 30
+	var init_zoom := 1.0 if sys_n <= 40 else (0.74 if sys_n <= 60 else 0.58)
+	map_zoom = init_zoom
+	target_map_zoom = init_zoom
 	selected_sys_id = ""
 	selected_fleet_id = ""
 	fleet_drawer_open = false
@@ -633,21 +637,22 @@ func _build_hud() -> void:
 	var z_in := Button.new()
 	z_in.text = "+"
 	z_in.pressed.connect(func() -> void:
-		target_map_zoom = clampf(target_map_zoom * 1.18, 0.55, 2.6)
+		target_map_zoom = clampf(target_map_zoom * 1.18, 0.34, 2.6)
 		queue_redraw()
 	)
 	tools_hb.add_child(z_in)
 	var z_out := Button.new()
 	z_out.text = "-"
 	z_out.pressed.connect(func() -> void:
-		target_map_zoom = clampf(target_map_zoom / 1.18, 0.55, 2.6)
+		target_map_zoom = clampf(target_map_zoom / 1.18, 0.34, 2.6)
 		queue_redraw()
 	)
 	tools_hb.add_child(z_out)
 	var z_rst := Button.new()
 	z_rst.text = "Center"
 	z_rst.pressed.connect(func() -> void:
-		target_map_zoom = 1.0
+		var sn := state.systems.size() if state != null else 30
+		target_map_zoom = 1.0 if sn <= 40 else (0.74 if sn <= 60 else 0.58)
 		_center_on_capital(false)
 		queue_redraw()
 	)
@@ -2445,7 +2450,7 @@ func _gui_input(event: InputEvent) -> void:
 		return
 	if event is InputEventMagnifyGesture:
 		var mg: InputEventMagnifyGesture = event
-		target_map_zoom = clampf(target_map_zoom * mg.factor, 0.55, 2.6)
+		target_map_zoom = clampf(target_map_zoom * mg.factor, 0.34, 2.6)
 		if mg.factor > 1.0 and hover_sys_id != "" and target_map_zoom >= 2.52:
 			open_system_view(hover_sys_id)
 			return
@@ -2454,7 +2459,7 @@ func _gui_input(event: InputEvent) -> void:
 		var mb: InputEventMouseButton = event
 		if mb.button_index == MOUSE_BUTTON_WHEEL_UP and mb.pressed:
 			var z_step := pow(1.12, maxf(0.25, mb.factor))
-			target_map_zoom = clampf(target_map_zoom * z_step, 0.55, 2.6)
+			target_map_zoom = clampf(target_map_zoom * z_step, 0.34, 2.6)
 			if hover_sys_id != "" and target_map_zoom >= 2.30:
 				_zoom_in_star_notches += 1
 				if _zoom_in_star_notches >= 2 or target_map_zoom >= 2.55:
@@ -2466,7 +2471,7 @@ func _gui_input(event: InputEvent) -> void:
 		elif mb.button_index == MOUSE_BUTTON_WHEEL_DOWN and mb.pressed:
 			_zoom_in_star_notches = 0
 			var z_step_d := pow(1.12, maxf(0.25, mb.factor))
-			target_map_zoom = clampf(target_map_zoom / z_step_d, 0.55, 2.6)
+			target_map_zoom = clampf(target_map_zoom / z_step_d, 0.34, 2.6)
 			queue_redraw()
 		elif mb.pressed and ((mb.button_index == MOUSE_BUTTON_RIGHT and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)) or (mb.button_index == MOUSE_BUTTON_LEFT and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT))):
 			_both_cam_pan = true

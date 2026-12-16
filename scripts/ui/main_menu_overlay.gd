@@ -8,7 +8,7 @@ const CicThemeType = preload("res://scripts/ui/cic_theme.gd")
 const MilspecPanelType = preload("res://scripts/ui/milspec_panel.gd")
 const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
 
-signal new_campaign_requested(faction_id: String)
+signal new_campaign_requested(faction_id: String, galaxy_opts: Dictionary)
 signal continue_campaign_requested()
 signal quick_tactical_requested()
 signal scenario_editor_requested()
@@ -19,6 +19,8 @@ signal palette_changed(new_palette: String)
 var build_tag := "126"
 var active_stage := "idle"
 var selected_faction := "manticore"
+var galaxy_mode := "canonical"
+var galaxy_target_systems := 50
 var anim_t := 0.0
 var _starfield: Array = []
 
@@ -58,6 +60,13 @@ var emp_cons_lbl: Label
 var stat_budget_lbl: Label
 var stat_missiles_lbl: Label
 var stat_approval_lbl: Label
+var _gal_canon_btn: Button
+var _gal_rand_btn: Button
+var _gal_opts_row: HBoxContainer
+var _gal_preset_btns: Dictionary = {}
+var _gal_count_lbl: Label
+var _gal_seed_edit: LineEdit
+var _foot_hint_lbl: Label
 var _launch_campaign_btn: Button
 var _deploy_skirmish_btn: Button
 
@@ -516,21 +525,155 @@ func _build_campaign_stage(parent: Control) -> void:
 
 	vb.add_child(HSeparator.new())
 
+	# Galaxy Generation & Frontier Setup (Build 160)
+	var gal_bar := HBoxContainer.new()
+	gal_bar.add_theme_constant_override("separation", 6)
+	vb.add_child(gal_bar)
+	var gal_lbl := Label.new()
+	gal_lbl.text = "GALAXY:"
+	gal_lbl.add_theme_font_size_override("font_size", 11)
+	gal_lbl.add_theme_color_override("font_color", CicThemeType.token("accent"))
+	gal_bar.add_child(gal_lbl)
+
+	_gal_canon_btn = Button.new()
+	_gal_canon_btn.text = "Canonical (30)"
+	_gal_canon_btn.custom_minimum_size = Vector2(118.0, 26.0)
+	_gal_canon_btn.add_theme_font_size_override("font_size", 11)
+	_gal_canon_btn.pressed.connect(func() -> void: _set_galaxy_mode("canonical"))
+	gal_bar.add_child(_gal_canon_btn)
+
+	_gal_rand_btn = Button.new()
+	_gal_rand_btn.text = "Randomized + Frontier"
+	_gal_rand_btn.custom_minimum_size = Vector2(158.0, 26.0)
+	_gal_rand_btn.add_theme_font_size_override("font_size", 11)
+	_gal_rand_btn.pressed.connect(func() -> void: _set_galaxy_mode("random"))
+	gal_bar.add_child(_gal_rand_btn)
+
+	var gal_spacer := Control.new()
+	gal_spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	gal_bar.add_child(gal_spacer)
+
+	var seed_lbl := Label.new()
+	seed_lbl.text = "Seed:"
+	seed_lbl.add_theme_font_size_override("font_size", 11)
+	gal_bar.add_child(seed_lbl)
+	_gal_seed_edit = LineEdit.new()
+	_gal_seed_edit.placeholder_text = "Random"
+	_gal_seed_edit.custom_minimum_size = Vector2(92.0, 26.0)
+	_gal_seed_edit.add_theme_font_size_override("font_size", 11)
+	_gal_seed_edit.text_changed.connect(func(_t: String) -> void: _refresh_galaxy_setup_ui())
+	gal_bar.add_child(_gal_seed_edit)
+
+	_gal_opts_row = HBoxContainer.new()
+	_gal_opts_row.add_theme_constant_override("separation", 5)
+	vb.add_child(_gal_opts_row)
+	var sys_lbl := Label.new()
+	sys_lbl.text = "STAR SYSTEMS:"
+	sys_lbl.add_theme_font_size_override("font_size", 11)
+	_gal_opts_row.add_child(sys_lbl)
+
+	var minus_btn := Button.new()
+	minus_btn.text = "−"
+	minus_btn.custom_minimum_size = Vector2(26.0, 24.0)
+	minus_btn.pressed.connect(func() -> void: _set_galaxy_systems(galaxy_target_systems - 2))
+	_gal_opts_row.add_child(minus_btn)
+
+	_gal_count_lbl = Label.new()
+	_gal_count_lbl.text = "50"
+	_gal_count_lbl.custom_minimum_size = Vector2(28.0, 0.0)
+	_gal_count_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_gal_count_lbl.add_theme_font_size_override("font_size", 12)
+	_gal_opts_row.add_child(_gal_count_lbl)
+
+	var plus_btn := Button.new()
+	plus_btn.text = "+"
+	plus_btn.custom_minimum_size = Vector2(26.0, 24.0)
+	plus_btn.pressed.connect(func() -> void: _set_galaxy_systems(galaxy_target_systems + 2))
+	_gal_opts_row.add_child(plus_btn)
+
+	_gal_preset_btns.clear()
+	for preset_n in [24, 36, 50, 64, 80]:
+		var p_n: int = int(preset_n)
+		var pb := Button.new()
+		pb.text = "%d" % p_n
+		pb.custom_minimum_size = Vector2(36.0, 24.0)
+		pb.add_theme_font_size_override("font_size", 11)
+		pb.pressed.connect(func() -> void: _set_galaxy_systems(p_n))
+		_gal_opts_row.add_child(pb)
+		_gal_preset_btns[p_n] = pb
+
+	var span_hint := Label.new()
+	span_hint.text = "· Span: 7 sys (+8% R&D & +45 Cr/yr per extra)"
+	span_hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	span_hint.add_theme_font_size_override("font_size", 10)
+	span_hint.add_theme_color_override("font_color", Color(0.76, 0.84, 0.94, 0.85))
+	_gal_opts_row.add_child(span_hint)
+
 	# Launch Footer
 	var foot_hb := HBoxContainer.new()
 	foot_hb.add_theme_constant_override("separation", 10)
 	vb.add_child(foot_hb)
-	var foot_hint := Label.new()
-	foot_hint.text = "30 Star Systems · Pausable Real-Time 4X + SITS Tactical Combat"
-	foot_hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	foot_hint.add_theme_font_size_override("font_size", 11)
-	foot_hb.add_child(foot_hint)
+	_foot_hint_lbl = Label.new()
+	_foot_hint_lbl.text = "30 Star Systems · Pausable Real-Time 4X + SITS Tactical Combat"
+	_foot_hint_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_foot_hint_lbl.add_theme_font_size_override("font_size", 11)
+	foot_hb.add_child(_foot_hint_lbl)
 
 	_launch_campaign_btn = Button.new()
 	_launch_campaign_btn.text = "Commission Command →"
 	_launch_campaign_btn.custom_minimum_size = Vector2(215.0, 38.0)
-	_launch_campaign_btn.pressed.connect(func() -> void: new_campaign_requested.emit(selected_faction))
+	_launch_campaign_btn.pressed.connect(func() -> void: new_campaign_requested.emit(selected_faction, _build_galaxy_opts()))
 	foot_hb.add_child(_launch_campaign_btn)
+	_refresh_galaxy_setup_ui()
+
+
+func _set_galaxy_mode(mode: String) -> void:
+	galaxy_mode = "random" if mode == "random" else "canonical"
+	_refresh_galaxy_setup_ui()
+
+
+func _set_galaxy_systems(cnt: int) -> void:
+	galaxy_target_systems = clampi(cnt, StrategicStateType.GALAXY_SYSTEMS_MIN, StrategicStateType.GALAXY_SYSTEMS_MAX)
+	_refresh_galaxy_setup_ui()
+
+
+func _parse_seed_val() -> int:
+	if _gal_seed_edit == null:
+		return 0
+	var s := _gal_seed_edit.text.strip_edges()
+	if s.is_valid_int():
+		return maxi(0, int(s))
+	return 0
+
+
+func _build_galaxy_opts() -> Dictionary:
+	return {
+		"mode": galaxy_mode,
+		"target_systems": galaxy_target_systems if galaxy_mode == "random" else 30,
+		"seed": _parse_seed_val(),
+	}
+
+
+func _refresh_galaxy_setup_ui() -> void:
+	var is_rand := galaxy_mode == "random"
+	if _gal_canon_btn != null:
+		_gal_canon_btn.modulate = Color(0.55, 1.0, 0.78) if not is_rand else Color(0.72, 0.78, 0.86)
+	if _gal_rand_btn != null:
+		_gal_rand_btn.modulate = Color(0.55, 1.0, 0.78) if is_rand else Color(0.72, 0.78, 0.86)
+	if _gal_opts_row != null:
+		_gal_opts_row.visible = is_rand
+	if _gal_count_lbl != null:
+		_gal_count_lbl.text = "%d" % galaxy_target_systems
+	for k in _gal_preset_btns.keys():
+		var pb: Button = _gal_preset_btns[k]
+		pb.modulate = Color(1.0, 0.88, 0.45) if int(k) == galaxy_target_systems else Color(0.76, 0.82, 0.90)
+	if _foot_hint_lbl != null:
+		var sd := _parse_seed_val()
+		var sd_txt := ("Seed #%d" % sd) if sd > 0 else "Random Seed"
+		if is_rand:
+			_foot_hint_lbl.text = "%d Star Systems (Randomized + Expanded Frontier · %s) · Real-Time 4X + SITS" % [galaxy_target_systems, sd_txt]
+		else:
+			_foot_hint_lbl.text = "30 Star Systems (Canonical Honorverse · %s) · Real-Time 4X + SITS" % sd_txt
 
 
 func _make_capability_bar(cap_title: String) -> Dictionary:

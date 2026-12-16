@@ -238,7 +238,11 @@ func _refresh_slider_readouts() -> void:
 	var br := BuResType.ensure_empire_bures(emp, pf)
 	var rd_pct := float(br["rd_budget_pct"])
 	var m_cost := BuResType.monthly_rd_cost(emp, pf)
-	budget_lbl.text = "R&D Allocation: %d%% of Base Budget (%d Cr/mo · %d Cr/yr)" % [roundi(rd_pct), roundi(m_cost), roundi(m_cost * 12.0)]
+	var span_info: Dictionary = state.command_span_info(pf)
+	var span_mult := float(span_info.get("bures_cost_mult", 1.0))
+	var span_excess := int(span_info.get("excess", 0))
+	var span_suffix := " · Span %d/%d (+%d%% R&D cost)" % [int(span_info.get("owned", 0)), int(span_info.get("span", 7)), roundi((span_mult - 1.0) * 100.0)] if span_excess > 0 else ""
+	budget_lbl.text = "R&D Allocation: %d%% of Base Budget (%d Cr/mo · %d Cr/yr)%s" % [roundi(rd_pct), roundi(m_cost), roundi(m_cost * 12.0), span_suffix]
 	if not _dragging_budget:
 		budget_slider.value = rd_pct
 	stall_lbl.visible = bool(br.get("stalled", false))
@@ -259,7 +263,7 @@ func _refresh_slider_readouts() -> void:
 		(w["slider"] as HSlider).editable = not locked
 		(w["pct"] as Label).text = "%d%%" % roundi(pct)
 		(w["lock"] as CheckBox).button_pressed = locked
-		var band := BuResType.progress_band(inv, lv, pct)
+		var band := BuResType.progress_band(inv, lv, pct, span_mult)
 		var rp_mo := m_cost * (pct / 100.0)
 		var bl: Label = w["band"]
 		bl.text = "Momentum: %s   (Funding: %.1f RP/mo)" % [band, rp_mo]

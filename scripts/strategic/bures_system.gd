@@ -270,16 +270,16 @@ static func monthly_rd_cost(emp: Dictionary, faction_id: String) -> float:
 	return annual_rd_cost(emp, faction_id) / 12.0
 
 
-static func next_level_threshold(current_level: int) -> float:
-	return 65.0 * pow(1.65, float(maxi(0, current_level)))
+static func next_level_threshold(current_level: int, cost_mult: float = 1.0) -> float:
+	return 65.0 * pow(1.65, float(maxi(0, current_level))) * maxf(1.0, cost_mult)
 
 
-static func progress_band(invested_rp: float, current_level: int, alloc_pct: float = 10.0) -> String:
+static func progress_band(invested_rp: float, current_level: int, alloc_pct: float = 10.0, cost_mult: float = 1.0) -> String:
 	if current_level >= MAX_LEVEL:
 		return "Mastered"
 	if invested_rp <= 0.1 and alloc_pct <= 0.1:
 		return "Idle"
-	var ratio := invested_rp / maxf(1.0, next_level_threshold(current_level))
+	var ratio := invested_rp / maxf(1.0, next_level_threshold(current_level, cost_mult))
 	if ratio < 0.25:
 		return "Early Theory"
 	if ratio < 0.60:
@@ -289,10 +289,10 @@ static func progress_band(invested_rp: float, current_level: int, alloc_pct: flo
 	return "Breakthrough Imminent"
 
 
-static func monthly_breakthrough_chance(invested_rp: float, current_level: int) -> float:
+static func monthly_breakthrough_chance(invested_rp: float, current_level: int, cost_mult: float = 1.0) -> float:
 	if current_level >= MAX_LEVEL:
 		return 0.0
-	var ratio := invested_rp / maxf(1.0, next_level_threshold(current_level))
+	var ratio := invested_rp / maxf(1.0, next_level_threshold(current_level, cost_mult))
 	if ratio < 0.20:
 		return 0.0
 	return clampf(0.015 + 0.24 * pow(ratio, 2.2), 0.01, 0.72)
@@ -354,11 +354,12 @@ static func monthly_tick(state) -> void:
 				var cur_inv := float(invested[f])
 				if cur_inv <= 0.0:
 					continue
-				var prob := monthly_breakthrough_chance(cur_inv, lv)
+				var span_mult := float((state.command_span_info(fid) as Dictionary).get("bures_cost_mult", 1.0))
+				var prob := monthly_breakthrough_chance(cur_inv, lv, span_mult)
 				if prob > 0.0 and state.rng.randf() <= prob:
 					var next_lv := lv + 1
 					levels[f] = next_lv
-					var thresh := next_level_threshold(lv)
+					var thresh := next_level_threshold(lv, span_mult)
 					invested[f] = maxf(0.0, (cur_inv - thresh) * 0.25)
 					var bt_list: Array = BREAKTHROUGHS.get(f, [])
 					var bt_info: Dictionary = bt_list[mini(lv, bt_list.size() - 1)] if not bt_list.is_empty() else {"name": "Breakthrough Mk.%d" % next_lv, "effect": "+1 tier"}

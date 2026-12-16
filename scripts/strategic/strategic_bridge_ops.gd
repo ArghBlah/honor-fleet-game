@@ -29,8 +29,8 @@ func _open_main_menu() -> void:
 		g.move_child(g.main_menu_ui, g.get_child_count() - 1)
 
 
-func _on_menu_new_strategic_campaign(faction_id: String) -> void:
-	g.strategic_state.new_campaign(faction_id)
+func _on_menu_new_strategic_campaign(faction_id: String, galaxy_opts: Dictionary = {}) -> void:
+	g.strategic_state.new_campaign(faction_id, int(galaxy_opts.get("seed", 0)), galaxy_opts)
 	g.strategic_state.save_to_disk()
 	g.main_menu_ui.visible = false
 	g.strategic_ui.bind_state(g.strategic_state)

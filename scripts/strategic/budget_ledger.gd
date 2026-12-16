@@ -113,8 +113,10 @@ static func compute_projection(state, faction_id: String) -> Dictionary:
 	var stored_missiles := BuLogType.sync_empire_missile_total(emp)
 	var stored_spares := maxi(0, int(emp.get("spares", 0)))
 	var stockpile_upkeep_cr := (float(stored_missiles) / 100.0) * MISSILE_STORAGE_CR_PER_100 + (float(stored_spares) / 100.0) * SPARES_STORAGE_CR_PER_100
+	var span_info: Dictionary = state.command_span_info(faction_id)
+	var overextension_cr := float(span_info.get("admin_cr", 0.0))
 	var rd_annual_cr := BuResType.annual_rd_cost(emp, faction_id)
-	var annual_fixed_expenses := hull_upkeep_cr + bupers_cr + yard_upkeep_cr + depot_upkeep_cr + sensor_net_upkeep_cr + stockpile_upkeep_cr
+	var annual_fixed_expenses := hull_upkeep_cr + bupers_cr + yard_upkeep_cr + depot_upkeep_cr + sensor_net_upkeep_cr + stockpile_upkeep_cr + overextension_cr
 	var annual_settlement_net := grant_cr - annual_fixed_expenses
 	var full_year_net_est := annual_settlement_net + annual_trade_est - rd_annual_cr
 	var treas := float(emp.get("treasury", 0.0))
@@ -147,6 +149,11 @@ static func compute_projection(state, faction_id: String) -> Dictionary:
 		"stockpile_upkeep_cr": stockpile_upkeep_cr,
 		"stored_missiles": stored_missiles,
 		"stored_spares": stored_spares,
+		"overextension_cr": overextension_cr,
+		"owned_systems": int(span_info.get("owned", 0)),
+		"command_span": int(span_info.get("span", 7)),
+		"excess_systems": int(span_info.get("excess", 0)),
+		"bures_cost_mult": float(span_info.get("bures_cost_mult", 1.0)),
 		"rd_annual_cr": rd_annual_cr,
 		"rd_monthly_cr": rd_annual_cr / 12.0,
 		"annual_fixed_expenses": annual_fixed_expenses,
@@ -217,6 +224,7 @@ static func run_annual_tick(state, year_num: int) -> void:
 			"depot_upkeep_cr": float(proj["depot_upkeep_cr"]),
 			"sensor_net_upkeep_cr": float(proj["sensor_net_upkeep_cr"]),
 			"stockpile_upkeep_cr": float(proj["stockpile_upkeep_cr"]),
+			"overextension_cr": float(proj["overextension_cr"]),
 			"rd_annual_cr": float(proj["rd_annual_cr"]),
 			"annual_settlement_net": net,
 			"full_year_net_est": float(proj["full_year_net_est"]),
