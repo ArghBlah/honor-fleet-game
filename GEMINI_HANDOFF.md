@@ -1,20 +1,19 @@
 # Honor of the Fleet — Compact Handoff Guide (Build 195)
 
-Use this lightweight file alongside `AGENTS.md` when starting a new chat (such as basic Gemini) so you do **not** have to attach the ~448 KB `PROJECT_NOTES.md`.
+Read this lightweight file alongside `AGENTS.md` when starting a new chat (such as Gemini Desktop) so you do **not** have to load the ~448 KB `PROJECT_NOTES.md`.
 
 ## 1. Project Overview & Current State
 - **Game:** *Honor of the Fleet* — Godot 4.8 2D vector-graphics Honorverse naval warfare game combining a SITS 2.0 tactical engine (`scripts/playtest.gd`, `scripts/combat/*`, `scripts/ui/*`) with a 4X grand-strategy campaign layer (`scripts/strategic/*`, `scripts/strategic/ui/*`).
 - **Repository:** `eriksr/honor-fleet-game` (private), local path `~/Documents/GitHub/honor-fleet-game`.
 - **Current Build:** `BUILD_LABEL := "195"` in `scripts/playtest.gd` (Build 195 code at commit `9721156`, pushed to `ssh-origin/main`).
 
-## 2. How to Work With the Owner (Basic Gemini Workflow)
+## 2. How to Work With the Owner (Gemini Desktop Workflow)
 - **Plain English:** The owner is not a software developer. Keep explanations clear and non-technical, ask before making major design changes, and make reasonable small choices directly (stating what you chose).
-- **Always Get Attached Source First:** Basic Gemini cannot read the local workspace directly. Ask the owner to attach the exact current `.gd` files before editing them — never guess code from memory or copy from GitHub web UI (which strips tabs).
-- **Deliver Whole Files (Ideally as a `.zip`):** Never deliver partial diffs or snippets. Deliver complete replacement `.gd` files (and an updated `PROJECT_NOTES.md` top block if needed), ideally bundled in a `.zip` matching the repository folder layout (`scripts/...`) so the owner can drag-and-drop into `~/Documents/GitHub/honor-fleet-game` and commit via GitHub Desktop.
-- **New File Instructions:** If adding a new script, tell the owner the exact folder path (`res://scripts/...`) where it belongs.
+- **Read Local Source First:** Always read the exact current `.gd` file(s) directly from `~/Documents/GitHub/honor-fleet-game` before making edits — never guess existing code from memory or copy from GitHub web UI (which strips tabs).
+- **Edit Files In Place Cleanly:** Edit `.gd` files directly in the workspace using tabs-only indentation and Unix LF (`\n`) line endings, and keep changes verified (e.g., Godot `--check-only` / `--quit-after 3 res://scenes/playtest.tscn` if terminal tools are available).
 - **Every Build Checklist:**
   1. Bump `BUILD_LABEL` in `scripts/playtest.gd` (e.g., `"195"` -> `"196"`).
-  2. Provide a concise Build History bullet + updated `Latest build:` line to prepend to `PROJECT_NOTES.md`.
+  2. Prepend a concise Build History bullet + update the `Latest build:` line in `PROJECT_NOTES.md` (reading/editing only the top ~250 lines).
   3. Explicitly note that visual/runtime behavior is unconfirmed until run in Godot, and include a short, plain-English **"What to Check in Godot"** list.
 
 ## 3. Strict Engineering & UI Rules (Non-Negotiable)
@@ -49,7 +48,7 @@ Use this lightweight file alongside `AGENTS.md` when starting a new chat (such a
 - **Unscheduled Tactical / Campaign Polish:** Maneuver carry-over across turn boundary, surprise-attack & amber-stamina crew alert rules, officer bridge casualties & escape pods, ship/officer XP trait expansion, enemy tactical parity (mines/silent running/pulses/ToT), and 4X campaign balance tuning after Builds 189–195 playtesting.
 - **Explicitly Dropped:** In-battle fleet resupply/repair (supply ships may appear in battle, but must **not** resupply missiles or repair ships mid-battle).
 
-## 7. Quick "Which Files to Attach" Guide
-- **Finishing Ship Art Plates (`13/19 -> 19/19`):** Attach `GEMINI_HANDOFF.md` + `AGENTS.md` + `scripts/ui/ship_art_library.gd` (no `playtest.gd` edit needed unless bumping `BUILD_LABEL`).
-- **`playtest.gd` Modularization / Tactical Combat:** Attach `GEMINI_HANDOFF.md` + `AGENTS.md` + `scripts/playtest.gd` + target `scripts/combat/*.gd` or `scripts/ui/*.gd` file(s).
-- **4X Campaign / AI / Bureau UI Tuning:** Attach `GEMINI_HANDOFF.md` + `AGENTS.md` + `scripts/strategic/strategic_state.gd` + relevant `scripts/strategic/*.gd` or `scripts/strategic/ui/*.gd`.
+## 7. Quick "Where to Look First" Guide
+- **Finishing Ship Art Plates (`13/19 -> 19/19`):** Read `GEMINI_HANDOFF.md` + `AGENTS.md` + `scripts/ui/ship_art_library.gd` + inspect `assets/ships/` (no `playtest.gd` edit needed unless bumping `BUILD_LABEL`).
+- **`playtest.gd` Modularization / Tactical Combat:** Read `GEMINI_HANDOFF.md` + `AGENTS.md` + relevant sections of `scripts/playtest.gd` + target `scripts/combat/*.gd` or `scripts/ui/*.gd` file(s).
+- **4X Campaign / AI / Bureau UI Tuning:** Read `GEMINI_HANDOFF.md` + `AGENTS.md` + relevant sections of `scripts/strategic/strategic_state.gd` + target `scripts/strategic/*.gd` or `scripts/strategic/ui/*.gd`.
