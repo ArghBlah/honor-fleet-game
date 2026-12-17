@@ -218,7 +218,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "190"
+const BUILD_LABEL := "191"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -507,6 +507,7 @@ var maneuver_btn: Button
 var order_list: OptionButton
 var remove_order_btn: Button
 var cm_posture_option: OptionButton
+var cm_rules_btn: Button
 var cm_reserve_spin: SpinBox
 var cm_cover_check: CheckBox
 var escort_check: CheckBox
@@ -531,6 +532,7 @@ var activation_spin: SpinBox
 var sync_mode_option: OptionButton
 var wedge_option: OptionButton
 var impact_delay_spin: SpinBox
+var tot_auto_btn: Button
 var early_btn: Button
 var middle_btn: Button
 var late_btn: Button
@@ -1393,6 +1395,8 @@ func _make_ship(path: String, pos: Vector2, facing: float) -> Dictionary:
 		"cm_posture": "standard",
 		"cm_reserve": 0,
 		"cm_cover": false,
+		"cm_table": CmPlannerType.default_custom_table(),
+		"overthrust_streak": 0,
 		"escort_partner": false,
 		"escort_ok": false,
 		"escort_pd_reserve": 0,
@@ -2944,19 +2948,53 @@ func _sync_launch_spin(capacity: int, force_full: bool = false) -> void:
 	launch_spin.set_block_signals(false)
 
 
-func _impact_plan_for_ship(ship: Dictionary) -> Dictionary:
+func _impact_plan_for_ship(ship: Dictionary, aim_override: Dictionary = {}) -> Dictionary:
 	var desired := float(impact_delay_spin.value)
-	var aim := _target_of(ship)
+	var aim: Dictionary = aim_override if not aim_override.is_empty() else _target_of(ship)
 	if aim.is_empty():
-		return {"feasible": false, "within_cycle": false, "within_endurance": false, "launch_delay": 0.0, "powered_time": 0.0, "endurance": 0.0}
-	var plan := MissileControllerType.launch_delay_for_impact(
-		Vector2(ship["pos"]), Vector2(ship["vel"]), Vector2(aim["pos"]), Vector2(aim["vel"]),
-		desired, ballistic_check.button_pressed, float(activation_spin.value), MISSILE_SPEED, BALLISTIC_LAUNCH_SPEED)
+		return {"feasible": false, "within_cycle": false, "within_endurance": false, "launch_delay": 0.0, "powered_time": 0.0, "endurance": 0.0, "use_ballistic": false, "use_activation": 0.0, "stagger_mode": "none"}
 	var missile_endurance := MissileControllerType.powered_endurance_for_size(int(ship["missile_size"]))
-	plan["endurance"] = missile_endurance
-	plan["within_cycle"] = float(plan["launch_delay"]) <= CYCLE_SECONDS + QUEUE_EPSILON
-	plan["within_endurance"] = float(plan["powered_time"]) <= missile_endurance
-	return plan
+	return MissileControllerType.tot_launch_plan(
+		Vector2(ship["pos"]), Vector2(ship["vel"]), Vector2(aim["pos"]), Vector2(aim["vel"]),
+		desired, ballistic_check.button_pressed, float(activation_spin.value),
+		MISSILE_SPEED, BALLISTIC_LAUNCH_SPEED, CYCLE_SECONDS + QUEUE_EPSILON, missile_endurance)
+
+
+func _auto_compute_tot(log_note: bool = false) -> void:
+	if impact_delay_spin == null:
+		return
+	var entries_for_tot: Array = []
+	var ship_names_arr := PackedStringArray()
+	var aim_fallback: Dictionary = _target_of(_active_friendly())
+	for entry in _launch_group_ships():
+		var sh: Dictionary = entry["ship"]
+		if sh.is_empty() or not bool(sh.get("alive", false)):
+			continue
+		var tgt: Dictionary = _target_of(sh)
+		if tgt.is_empty():
+			tgt = aim_fallback
+		if tgt.is_empty():
+			continue
+		entries_for_tot.append({
+			"pos": Vector2(sh["pos"]),
+			"vel": Vector2(sh["vel"]),
+			"target_pos": Vector2(tgt["pos"]),
+			"target_vel": Vector2(tgt["vel"]),
+		})
+		ship_names_arr.append(str(sh["name"]))
+	if entries_for_tot.is_empty():
+		if log_note:
+			_log("[color=orange]Auto ToT requires at least one tracked enemy target.[/color]")
+		return
+	var base_t: float = float(time_slider.value) if time_slider != null else 0.0
+	var is_bal: bool = ballistic_check != null and ballistic_check.button_pressed
+	var act_v: float = float(activation_spin.value) if activation_spin != null else 0.0
+	var best_t := MissileControllerType.auto_tot_impact_delay(entries_for_tot, base_t, is_bal, act_v, MISSILE_SPEED, BALLISTIC_LAUNCH_SPEED)
+	impact_delay_spin.set_value_no_signal(best_t)
+	if log_note:
+		_log("[color=#80f0ff]Auto ToT synced: simultaneous impact at T+%.1f s (%s).[/color]" % [best_t, ", ".join(ship_names_arr)])
+	_update_status()
+	queue_redraw()
 
 
 func _impact_plan_summary() -> String:
@@ -2965,8 +3003,10 @@ func _impact_plan_summary() -> String:
 		var ship: Dictionary = entry["ship"]
 		var plan := _impact_plan_for_ship(ship)
 		var status := "OK" if bool(plan["feasible"]) and bool(plan["within_cycle"]) and bool(plan["within_endurance"]) else "UNAVAILABLE"
+		if status == "OK" and str(plan.get("stagger_mode", "")) == "coast":
+			status = "coast %.1fs" % float(plan.get("use_activation", 0.0))
 		parts.append("%s T+%.1f (%s)" % [ship["name"], float(plan["launch_delay"]), status])
-	return ", ".join(parts)
+	return "IMP T+%.1fs | %s" % [float(impact_delay_spin.value), ", ".join(parts)]
 
 
 func _on_launch(blind_at = null, focus_target_id: String = "") -> void:
@@ -3008,6 +3048,7 @@ func _on_launch(blind_at = null, focus_target_id: String = "") -> void:
 	var chosen_mtype := _selected_missile_type()
 	var link_requested := sync_mode_option.selected == 2 and not blind and chosen_mtype in ["standard", "extended"] and entries.size() > 1
 	var launch_times: Dictionary = {}
+	var launch_plans: Dictionary = {}
 	if blind and sync_mode_option.selected in [1, 2]:
 		_log("%s needs a target; the blind salvo launches together at T+%.1f instead." % ["Linked salvo" if sync_mode_option.selected == 2 else "Sync impact", float(time_slider.value)])
 	var link_lead := _active_friendly()
@@ -3028,11 +3069,12 @@ func _on_launch(blind_at = null, focus_target_id: String = "") -> void:
 				continue
 			launch_times[key] = float(time_slider.value)
 		elif sync_mode_option.selected == 1 and not blind:
-			var plan := _impact_plan_for_ship(entry["ship"])
+			var plan := _impact_plan_for_ship(entry["ship"], focus_target)
 			if not bool(plan["feasible"]) or not bool(plan["within_cycle"]) or not bool(plan["within_endurance"]):
 				_log("%s cannot meet synchronized impact: launch T+%.1f, powered need %.1fs / %.1fs available." % [entry["ship"]["name"], float(plan["launch_delay"]), float(plan["powered_time"]), float(plan["endurance"])])
 				continue
 			launch_times[key] = snappedf(float(plan["launch_delay"]), 0.05)
+			launch_plans[key] = plan
 		else:
 			launch_times[key] = float(time_slider.value)
 	var remaining := requested_total
@@ -3106,7 +3148,10 @@ func _on_launch(blind_at = null, focus_target_id: String = "") -> void:
 		var launch_time := float(launch_times[key])
 		var before := queue.size()
 		var mode_str := "linked" if active_link_id > 0 else ("impact" if sync_mode_option.selected == 1 and not blind else "launch")
-		var order := {"t": launch_time, "kind": "salvo", "shooter": key, "n": count, "probe": chosen_mtype == "probe", "missile_type": chosen_mtype, "ballistic": ballistic_check.button_pressed, "off_bore": off_bore_check.button_pressed, "wait_for_arc": wait_arc_check.button_pressed, "activation_delay": float(activation_spin.value), "sync_group": group_id, "sync_mode": mode_str, "desired_impact_delay": float(impact_delay_spin.value), "link_id": active_link_id}
+		var plan_d: Dictionary = launch_plans.get(key, {})
+		var ord_bal: bool = bool(plan_d.get("use_ballistic", ballistic_check.button_pressed))
+		var ord_act: float = float(plan_d.get("use_activation", float(activation_spin.value)))
+		var order := {"t": launch_time, "kind": "salvo", "shooter": key, "n": count, "probe": chosen_mtype == "probe", "missile_type": chosen_mtype, "ballistic": ord_bal, "off_bore": off_bore_check.button_pressed, "wait_for_arc": wait_arc_check.button_pressed, "activation_delay": ord_act, "sync_group": group_id, "sync_mode": mode_str, "desired_impact_delay": float(impact_delay_spin.value), "link_id": active_link_id}
 		var spread_target := ""
 		if blind:
 			order["blind_point"] = Vector2(blind_at)
@@ -6822,8 +6867,12 @@ func _pivot_fraction(s: Dictionary) -> float:
 
 func _step_ship(s: Dictionary, dt: float) -> void:
 	# Turn rate falls as speed rises: changing course at speed takes longer.
+	var quiet_factor := _drive_factor(s)
+	var eng_g := _grade(s, "ENG")
+	var ot_factor := EngineeringOpsType.overthrust_factor(s, eng_g) if quiet_factor >= 0.99 else 1.0
+	var ot_turn := EngineeringOpsType.overthrust_turn_factor(s, eng_g) if quiet_factor >= 0.99 else 1.0
 	var speed: float = s["vel"].length()
-	var turn_rate: float = (deg_to_rad(BASE_TURN_DEG) * _pivot_fraction(s)) / (1.0 + speed / SPEED_KNEE)
+	var turn_rate: float = (deg_to_rad(BASE_TURN_DEG) * _pivot_fraction(s) * ot_turn) / (1.0 + speed / SPEED_KNEE)
 	var diff: float = wrapf(s["plan_facing"] - s["facing"], -PI, PI)
 	var step_turn: float = turn_rate * dt
 	# Build 89: a dark ship has no drive to turn with; it holds its heading until the drive is lit.
@@ -6832,8 +6881,6 @@ func _step_ship(s: Dictionary, dt: float) -> void:
 	s["facing"] = wrapf(s["facing"] + clampf(diff, -step_turn, step_turn), -PI, PI)
 	# Throttle sets a target speed (plan_thrust x max_speed) along the facing. Acceleration limits how fast it is reached.
 	# Silent running (and going loud) holds the drive to a share of top speed and acceleration.
-	var quiet_factor := _drive_factor(s)
-	var ot_factor := EngineeringOpsType.overthrust_factor(s, _grade(s, "ENG")) if quiet_factor >= 0.99 else 1.0
 	var drive_fraction := _remaining_impeller_fraction(s) * quiet_factor * ot_factor
 	var target_speed: float = minf(float(s["plan_thrust"]), quiet_factor) * float(s["max_speed"]) * ot_factor
 	if not bool(s.get("coast", false)) and quiet_factor > 0.0:
@@ -6915,10 +6962,13 @@ func _toggle_overthrust() -> void:
 	var on := not bool(ships[0].get("overthrust", false))
 	for ship in ships:
 		ship["overthrust"] = on
-	_log("[color=#ffd27a]%s: Emergency Overthrust %s (+%d%% drive, %d%% burnout risk at cycle end).[/color]" % [
+	var lead_eng: String = str(_grade(ships[0], "ENG"))
+	var lead_streak: int = maxi(0, int(ships[0].get("overthrust_streak", 0)))
+	_log("[color=#ffd27a]%s: Emergency Overthrust %s (+%d%% drive, +%d%% turn, %d%% burnout risk at cycle end).[/color]" % [
 		_ship_names(ships), "ENGAGED" if on else "cancelled",
-		roundi((EngineeringOpsType.overthrust_factor(ships[0], _grade(ships[0], "ENG")) - 1.0) * 100.0) if on else 0,
-		EngineeringOpsType.overthrust_burnout_chance(_grade(ships[0], "ENG"))])
+		roundi((EngineeringOpsType.overthrust_factor(ships[0], lead_eng) - 1.0) * 100.0) if on else 0,
+		roundi((EngineeringOpsType.overthrust_turn_factor(ships[0], lead_eng) - 1.0) * 100.0) if on else 0,
+		EngineeringOpsType.overthrust_burnout_chance(lead_eng, lead_streak)])
 	_update_status()
 	queue_redraw()
 
@@ -7590,6 +7640,10 @@ func _needs_manual_prompt(salvo: Dictionary) -> bool:
 
 func _on_cm_posture_selected(index: int) -> void:
 	countermissile_ops._on_cm_posture_selected(index)
+
+
+func _open_cm_table_popup() -> void:
+	countermissile_ops._open_cm_table_popup()
 
 
 func _posture_ships() -> Array:

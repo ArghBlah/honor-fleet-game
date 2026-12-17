@@ -16,6 +16,7 @@ const ShipCadRendererType = preload("res://scripts/ui/ship_cad_renderer.gd")
 const BoardingType = preload("res://scripts/combat/boarding.gd")
 const SilentRunningType = preload("res://scripts/combat/silent_running.gd")
 const StealthType = preload("res://scripts/combat/stealth.gd")
+const EngineeringOpsType = preload("res://scripts/combat/engineering_ops.gd")
 
 var g
 
@@ -237,6 +238,8 @@ func _ship_chips(sh: Dictionary) -> Array:
 		chips.append({"text": "ESCORT" if e_res <= 0 else "ESCORT (HOLD %d%%)" % e_res, "kind": "good"})
 	if bool(sh.get("overthrust", false)):
 		chips.append({"text": "OVERTHRUST", "kind": "warn"})
+	if int(sh.get("overthrust_streak", 0)) > 0 and not bool(g._is_hostile(sh)):
+		chips.append({"text": "NODES HOT (+%d%%)" % (int(sh["overthrust_streak"]) * 10), "kind": "warn"})
 	if bool(sh.get("eng_priority_drive", false)):
 		chips.append({"text": "DRIVE DC", "kind": "info"})
 	if bool(g._sensors_fouled(sh)):
@@ -748,7 +751,7 @@ func _update_status() -> void:
 			estimate_tiles.append({"label": "POWER SHORT", "value": "%.0f / %.0f s" % [endurance, powered_needed], "warn": true})
 		if g.sync_mode_option.selected == 1:
 			var impact_summary: String = str(g._impact_plan_summary())
-			estimate_tiles.append({"label": "SYNC IMPACT", "value": impact_summary, "warn": "UNAVAILABLE" in impact_summary})
+			estimate_tiles.append({"label": "ToT SYNC", "value": impact_summary, "warn": "UNAVAILABLE" in impact_summary})
 		elif g.sync_mode_option.selected == 2:
 			var link_ok: int = 0
 			var link_group: Array = g._launch_group_ships()
@@ -838,16 +841,21 @@ func _update_status() -> void:
 	g.activation_spin.editable = not rep_mode
 	g.sync_mode_option.disabled = rep_mode
 	g.impact_delay_spin.editable = not rep_mode
+	if g.tot_auto_btn != null:
+		g.tot_auto_btn.disabled = rep_mode or g.sync_mode_option.selected != 1
 	g.early_btn.disabled = rep_mode
 	g.middle_btn.disabled = rep_mode
 	g.late_btn.disabled = rep_mode
 	if g.cm_posture_option != null:
 		var pf: Dictionary = active_f
-		var want: int = ["manual", "light", "standard", "heavy"].find(str(pf.get("cm_posture", "manual")))
+		var want: int = ["manual", "light", "standard", "heavy", "custom"].find(str(pf.get("cm_posture", "manual")))
 		if want >= 0 and g.cm_posture_option.selected != want:
 			g.cm_posture_option.select(want)
 		g.cm_posture_option.disabled = rep_mode
+		if g.cm_rules_btn != null:
+			g.cm_rules_btn.disabled = rep_mode
 		g.cm_reserve_spin.set_value_no_signal(float(pf.get("cm_reserve", 0)))
+		g.cm_reserve_spin.visible = str(pf.get("cm_posture", "manual")) != "custom"
 		g.cm_cover_check.set_pressed_no_signal(bool(pf.get("cm_cover", false)))
 		g.escort_check.set_pressed_no_signal(bool(pf.get("escort_partner", false)))
 		g.escort_check.disabled = rep_mode
@@ -875,6 +883,13 @@ func _update_status() -> void:
 		if g.overthrust_check != null:
 			g.overthrust_check.set_pressed_no_signal(bool(pf.get("overthrust", false)))
 			g.overthrust_check.disabled = rep_mode
+			var eng_g: String = str(g._grade(pf, "ENG"))
+			var streak_o: int = maxi(0, int(pf.get("overthrust_streak", 0)))
+			var drv_pct: int = roundi((EngineeringOpsType.overthrust_factor({"overthrust": true}, eng_g) - 1.0) * 100.0)
+			var trn_pct: int = roundi((EngineeringOpsType.overthrust_turn_factor({"overthrust": true}, eng_g) - 1.0) * 100.0)
+			var risk_pct: int = EngineeringOpsType.overthrust_burnout_chance(eng_g, streak_o)
+			var hot_note: String = "\nThermal stress streak %d (+%d%% risk — rest 1 cycle to cool)." % [streak_o, streak_o * 10] if streak_o > 0 else ""
+			g.overthrust_check.tooltip_text = "Emergency Overthrust (%s ENG): +%d%% speed/accel, +%d%% turn rate, %d%% burnout risk at cycle end.%s" % [eng_g, drv_pct, trn_pct, risk_pct, hot_note]
 		if g.drive_prio_check != null:
 			g.drive_prio_check.set_pressed_no_signal(bool(pf.get("eng_priority_drive", false)))
 			g.drive_prio_check.disabled = rep_mode

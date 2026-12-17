@@ -7,11 +7,20 @@ const OfficerTraitsType = preload("res://scripts/combat/officer_traits.gd")
 const CmPlannerType = preload("res://scripts/combat/cm_planner.gd")
 const StealthType = preload("res://scripts/combat/stealth.gd")
 const MissileTypesType = preload("res://scripts/combat/missile_types.gd")
+const CicThemeType = preload("res://scripts/ui/cic_theme.gd")
 
 const CM_POSTURES := DefenseResolverType.CM_POSTURES
 const AUTO_CM_RANGE := DefenseResolverType.AUTO_CM_RANGE
 
 var g
+var _cm_popup: PopupPanel = null
+var _cm_hdr_lbl: Label = null
+var _cm_small_spin: SpinBox = null
+var _cm_med_spin: SpinBox = null
+var _cm_large_spin: SpinBox = null
+var _cm_res_spin: SpinBox = null
+var _cm_res_preview: Label = null
+var _cm_cover_chk: CheckBox = null
 
 
 func _init(host) -> void:
@@ -69,7 +78,11 @@ func _auto_cm_respond() -> void:
 			continue   # Build 89: dark or still waking, its countermissiles are off
 		if float(ship.get("cm_ready_at", 0.0)) > now:
 			continue
-		var options := _cm_options(ship, bool(ship.get("cm_cover", false)), "")
+		var cover_on: bool = bool(ship.get("cm_cover", false))
+		if posture == "custom":
+			var tbl_c: Dictionary = CmPlannerType.sanitize_custom_table(ship.get("cm_table", {}))
+			cover_on = bool(tbl_c["cover_escorts"])
+		var options := _cm_options(ship, cover_on, "")
 		if options.is_empty():
 			continue
 		var cands: Array = []
@@ -357,6 +370,12 @@ func _cm_share_for(ship: Dictionary, m: Dictionary, posture: String, leakers: fl
 		var share := (i + 1) * 10
 		kills.append(_cm_expected_kills(ship, m, share, left))
 		costs.append(int(g._cm_cost(share)))
+	if posture == "custom":
+		var tbl: Dictionary = CmPlannerType.sanitize_custom_table(ship.get("cm_table", {}))
+		var cm_max_v: int = maxi(1, int(ship.get("cm_magazine_max", ship["cm_magazine"])))
+		var res_cnt: int = roundi(float(cm_max_v) * float(tbl["reserve_pct"]) / 100.0)
+		var spare_custom: int = int(ship["cm_magazine"]) - res_cnt
+		return CmPlannerType.choose_share_custom(tbl, int(m["n"]), leakers, kills, costs, spare_custom)
 	var spare := int(ship["cm_magazine"]) - int(ship.get("cm_reserve", 0))
 	return CmPlannerType.choose_share(posture, leakers, kills, costs, spare)
 
@@ -385,12 +404,207 @@ func _needs_manual_prompt(salvo: Dictionary) -> bool:
 
 
 func _on_cm_posture_selected(index: int) -> void:
-	var posture: String = ["manual", "light", "standard", "heavy"][index]
-	for ship in _posture_ships():
+	var postures: Array = ["manual", "light", "standard", "heavy", "custom"]
+	var posture: String = str(postures[clampi(index, 0, postures.size() - 1)])
+	for ship_item in _posture_ships():
+		var ship: Dictionary = ship_item
+		if ship.is_empty():
+			continue
 		ship["cm_posture"] = posture
-		g._log("%s countermissile posture: %s%s." % [ship["name"], posture,
-			"" if posture == "manual" else " (%d / %d / %d%% of the array for salvos of up to 4 / 5-10 / more)" % CM_POSTURES[posture]])
+		if posture == "custom":
+			var tbl: Dictionary = CmPlannerType.sanitize_custom_table(ship.get("cm_table", {}))
+			ship["cm_table"] = tbl
+			g._log("%s countermissile posture: custom (%d%% / %d%% / %d%% cap, %d%% reserve, cover=%s)." % [
+				ship["name"], int(tbl["small_pct"]), int(tbl["med_pct"]), int(tbl["large_pct"]),
+				int(tbl["reserve_pct"]), "on" if bool(tbl["cover_escorts"]) else "off"])
+		else:
+			g._log("%s countermissile posture: %s%s." % [ship["name"], posture,
+				"" if posture == "manual" else " (%d / %d / %d%% of the array for salvos of up to 4 / 5-10 / more)" % CM_POSTURES[posture]])
 	g._update_status()
+	if posture == "custom":
+		_open_cm_table_popup()
+
+
+func _open_cm_table_popup() -> void:
+	if bool(g.replay_mode):
+		return
+	var ships := _posture_ships()
+	if ships.is_empty() or (ships[0] as Dictionary).is_empty():
+		return
+	if _cm_popup == null:
+		_build_cm_table_popup()
+	var lead: Dictionary = ships[0]
+	var tbl: Dictionary = CmPlannerType.sanitize_custom_table(lead.get("cm_table", {}))
+	var target_txt: String = str(lead.get("name", "Ship")) if ships.size() == 1 else "%d selected ships" % ships.size()
+	_cm_hdr_lbl.text = "Auto-CM Response Table — %s" % target_txt
+	_cm_small_spin.set_value_no_signal(float(tbl["small_pct"]))
+	_cm_med_spin.set_value_no_signal(float(tbl["med_pct"]))
+	_cm_large_spin.set_value_no_signal(float(tbl["large_pct"]))
+	_cm_res_spin.set_value_no_signal(float(tbl["reserve_pct"]))
+	_cm_cover_chk.set_pressed_no_signal(bool(tbl["cover_escorts"]))
+	_refresh_cm_reserve_preview()
+	_cm_popup.popup_centered()
+
+
+func _refresh_cm_reserve_preview() -> void:
+	if _cm_res_preview == null or _cm_res_spin == null:
+		return
+	var ships := _posture_ships()
+	if ships.is_empty() or (ships[0] as Dictionary).is_empty():
+		_cm_res_preview.text = ""
+		return
+	var lead: Dictionary = ships[0]
+	var cm_max_v: int = maxi(1, int(lead.get("cm_magazine_max", lead.get("cm_magazine", 100))))
+	var res_pct: float = float(_cm_res_spin.value)
+	var keep_n: int = roundi(float(cm_max_v) * res_pct / 100.0)
+	_cm_res_preview.text = "(%d of %d CMs)" % [keep_n, cm_max_v]
+
+
+func _apply_cm_table_preset(sm: int, md: int, lg: int, res_p: int, cov: bool) -> void:
+	_cm_small_spin.set_value_no_signal(float(sm))
+	_cm_med_spin.set_value_no_signal(float(md))
+	_cm_large_spin.set_value_no_signal(float(lg))
+	_cm_res_spin.set_value_no_signal(float(res_p))
+	_cm_cover_chk.set_pressed_no_signal(cov)
+	_refresh_cm_reserve_preview()
+
+
+func _apply_cm_table_confirm() -> void:
+	var raw_tbl: Dictionary = {
+		"small_pct": int(_cm_small_spin.value),
+		"med_pct": int(_cm_med_spin.value),
+		"large_pct": int(_cm_large_spin.value),
+		"reserve_pct": int(_cm_res_spin.value),
+		"cover_escorts": _cm_cover_chk.button_pressed,
+	}
+	var clean_tbl: Dictionary = CmPlannerType.sanitize_custom_table(raw_tbl)
+	var ships := _posture_ships()
+	for s_item in ships:
+		var s: Dictionary = s_item
+		if s.is_empty():
+			continue
+		s["cm_table"] = clean_tbl.duplicate(true)
+		s["cm_posture"] = "custom"
+		s["cm_cover"] = bool(clean_tbl["cover_escorts"])
+	g._log("[color=#80f0ff]%s Auto-CM Table set: 1-4 msl <= %d%%, 5-10 msl <= %d%%, 11+ msl <= %d%%, keep %d%% reserve, cover nearby=%s.[/color]" % [
+		g._ship_names(ships), int(clean_tbl["small_pct"]), int(clean_tbl["med_pct"]), int(clean_tbl["large_pct"]),
+		int(clean_tbl["reserve_pct"]), "ON" if bool(clean_tbl["cover_escorts"]) else "OFF"])
+	if _cm_popup != null:
+		_cm_popup.hide()
+	g._update_status()
+	g.queue_redraw()
+
+
+func _build_cm_table_popup() -> void:
+	_cm_popup = PopupPanel.new()
+	var box := VBoxContainer.new()
+	box.custom_minimum_size = Vector2(450, 0)
+	box.add_theme_constant_override("separation", 10)
+	_cm_popup.add_child(box)
+
+	_cm_hdr_lbl = Label.new()
+	_cm_hdr_lbl.text = "Auto-CM Response Table"
+	_cm_hdr_lbl.add_theme_font_size_override("font_size", 16)
+	_cm_hdr_lbl.add_theme_color_override("font_color", Color(0.45, 0.90, 1.0))
+	box.add_child(_cm_hdr_lbl)
+
+	var sub_lbl := Label.new()
+	sub_lbl.text = "Set the maximum CM array share committed per incoming salvo size and protected reserve."
+	sub_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	sub_lbl.add_theme_color_override("font_color", Color(0.75, 0.82, 0.90))
+	box.add_child(sub_lbl)
+
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation", 14)
+	grid.add_theme_constant_override("v_separation", 6)
+	box.add_child(grid)
+
+	var sm_lbl := Label.new()
+	sm_lbl.text = "Small salvo (1-4 missiles):"
+	grid.add_child(sm_lbl)
+	_cm_small_spin = SpinBox.new()
+	_cm_small_spin.min_value = 0.0
+	_cm_small_spin.max_value = 100.0
+	_cm_small_spin.step = 10.0
+	_cm_small_spin.suffix = "% array"
+	grid.add_child(_cm_small_spin)
+
+	var md_lbl := Label.new()
+	md_lbl.text = "Medium salvo (5-10 missiles):"
+	grid.add_child(md_lbl)
+	_cm_med_spin = SpinBox.new()
+	_cm_med_spin.min_value = 0.0
+	_cm_med_spin.max_value = 100.0
+	_cm_med_spin.step = 10.0
+	_cm_med_spin.suffix = "% array"
+	grid.add_child(_cm_med_spin)
+
+	var lg_lbl := Label.new()
+	lg_lbl.text = "Large salvo (11+ missiles):"
+	grid.add_child(lg_lbl)
+	_cm_large_spin = SpinBox.new()
+	_cm_large_spin.min_value = 0.0
+	_cm_large_spin.max_value = 100.0
+	_cm_large_spin.step = 10.0
+	_cm_large_spin.suffix = "% array"
+	grid.add_child(_cm_large_spin)
+
+	var res_lbl := Label.new()
+	res_lbl.text = "Protected CM Reserve:"
+	grid.add_child(res_lbl)
+	var res_row := HBoxContainer.new()
+	res_row.add_theme_constant_override("separation", 8)
+	_cm_res_spin = SpinBox.new()
+	_cm_res_spin.min_value = 0.0
+	_cm_res_spin.max_value = 80.0
+	_cm_res_spin.step = 5.0
+	_cm_res_spin.suffix = "% mag"
+	_cm_res_spin.value_changed.connect(func(_v: float) -> void: _refresh_cm_reserve_preview())
+	res_row.add_child(_cm_res_spin)
+	_cm_res_preview = Label.new()
+	_cm_res_preview.add_theme_color_override("font_color", Color(0.75, 0.88, 0.96))
+	res_row.add_child(_cm_res_preview)
+	grid.add_child(res_row)
+
+	_cm_cover_chk = CheckBox.new()
+	_cm_cover_chk.text = "Cover escorted / nearby friendly ships (C5.143)"
+	box.add_child(_cm_cover_chk)
+
+	var presets_row := HBoxContainer.new()
+	presets_row.add_theme_constant_override("separation", 6)
+	var p_lbl := Label.new()
+	p_lbl.text = "Presets:"
+	presets_row.add_child(p_lbl)
+	var p_light := Button.new()
+	p_light.text = "Light (20/40/60, 20%)"
+	p_light.pressed.connect(func() -> void: _apply_cm_table_preset(20, 40, 60, 20, true))
+	presets_row.add_child(p_light)
+	var p_std := Button.new()
+	p_std.text = "Std (30/60/100, 15%)"
+	p_std.pressed.connect(func() -> void: _apply_cm_table_preset(30, 60, 100, 15, true))
+	presets_row.add_child(p_std)
+	var p_heavy := Button.new()
+	p_heavy.text = "Heavy (50/80/100, 5%)"
+	p_heavy.pressed.connect(func() -> void: _apply_cm_table_preset(50, 80, 100, 5, true))
+	presets_row.add_child(p_heavy)
+	box.add_child(presets_row)
+
+	var btns := HBoxContainer.new()
+	btns.alignment = BoxContainer.ALIGNMENT_END
+	btns.add_theme_constant_override("separation", 8)
+	var cancel_b := Button.new()
+	cancel_b.text = "Cancel"
+	cancel_b.pressed.connect(func() -> void: _cm_popup.hide())
+	btns.add_child(cancel_b)
+	var apply_b := Button.new()
+	apply_b.text = "Apply Table"
+	apply_b.add_theme_color_override("font_color", Color(0.5, 1.0, 0.6))
+	apply_b.pressed.connect(_apply_cm_table_confirm)
+	btns.add_child(apply_b)
+	box.add_child(btns)
+	CicThemeType.refresh_milspec_tree(_cm_popup)
+	g.add_child(_cm_popup)
 
 
 func _posture_ships() -> Array:

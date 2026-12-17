@@ -89,7 +89,7 @@ Working with the owner
 
 ## 1. Status
 
-- Latest build: 190 (**Further `scripts/playtest.gd` Modularization — Tactical Map Rendering & Sensor/Contact Systems Extracted**; `BUILD_LABEL` in playtest.gd reads 190; extracted `scripts/combat/sensor_contact_ops.gd` [active pings, silent running, stealth/dark mode, contact tracking, light-speed intel pulses, blind-salvo seekers] and `scripts/ui/tactical_map_draw_ops.gd` [tactical canvas rendering, replay snapshot drawing, trails/CM/missile batching, firing arcs, wedge glow, stealth rings], shrinking `scripts/playtest.gd` from `12,109` lines down to `9,941` lines cleanly with zero behavior change; verified via Godot 4.8 `--check-only`, live scene boot, and hygiene checks).
+- Latest build: 191 (**Tactical Combat Depth Pack — Auto Time-on-Target (ToT) Sync, Emergency Overthrust Turn/Thermal Overstress & Custom Per-Ship Auto-CM Response Table**; `BUILD_LABEL` in playtest.gd reads 191; added `MissileController.tot_launch_plan` + `auto_tot_impact_delay` and `Auto ToT` button with automatic ballistic-coast stagger for close-range ships; upgraded `EngineeringOps` Overthrust with `+15%..+30%` ENG-graded turn-rate boost and sustained-cycle thermal stress (`+10%/cycle`, cooling off on rest cycles) surfaced in ship cards & menus; added `CmPlanner` Custom Auto-CM Response Table (`CM custom` + `CM Rules` modal without scrolling) supporting per-salvo-size % caps, `% mag` protected reserves, and escort coverage; verified via Godot 4.8 `--check-only`, live scene boot, and hygiene checks).
 - Agreed Upcoming Roadmap & Owner Ideas (recorded 2026-12-09 / 2026-12-10):
   1. **Star System Conquest, Orbital Blockades & Campaign Victory Conditions** — **BUILT in Build 118!**
   2. **Neutral Third Parties / Minor Polities (Grayson, Erewhon, Torch, Zanzibar, Alizon, Trevor's Star) — City-State System** — **BUILT in Build 119!** (Physical BuLog convoy delivery quest completion fixed in **Build 120!**)
@@ -152,6 +152,10 @@ Working with the owner
 
 ### Build history since the notes were consolidated
 
+- Build 191 (Tactical Combat Depth Pack — Auto Time-on-Target Sync, Emergency Overthrust Turn/Thermal Overstress & Custom Auto-CM Response Table; 2026-12-16; verified via Godot 4.8 `--check-only`, live scene boot, and hygiene checks, not yet confirmed in Godot):
+  - **Auto Time-on-Target (ToT) Sync Mode (`combat/missile_controller.gd`, `ui/tactical_hud_ops.gd`, `ui/ship_card_ops.gd`, `playtest.gd`)**: Renamed sync option 1 to `Sync impact (ToT)`, added an `Auto ToT` button beside `Impact after` (and auto-solved optimal impact timing when switching to ToT), and added `tot_launch_plan()` so ships too close to stall until impact within one 10s cycle automatically convert to a half-cycle ballistic coast stagger (`use_ballistic = true`) while respecting focus targets.
+  - **Emergency Overthrust Turn-Rate Boost & Thermal Overstress (`combat/engineering_ops.gd`, `combat/ship_menu_ops.gd`, `ui/ship_card_ops.gd`, `playtest.gd`)**: Added ENG-graded turn-rate boost (`+15%..+30%`) when running Overthrust at full quiet drive, plus sustained thermal stress (`+10%` burnout risk per consecutive Overthrust cycle, resetting cleanly to `0` on a rest cycle) with live `NODES HOT` ship-card chips and dynamic menu/tooltip stats.
+  - **Custom Per-Ship Auto-CM Response Table (`combat/cm_planner.gd`, `combat/countermissile_ops.gd`, `ui/tactical_hud_ops.gd`, `ui/ship_card_ops.gd`, `combat/ship_menu_ops.gd`, `playtest.gd`)**: Added `CM custom` posture (`MENU_CM + 4`) and `CM Rules` modal (zero `ScrollContainer`s) so players can edit per-salvo-size array caps (`1-4`, `5-10`, `11+` missiles), percentage protected CM reserve, and `C5.143` escort coverage per ship or launch group with 1-click presets.
 - Build 190 (Further `scripts/playtest.gd` Modularization — Tactical Map Rendering & Sensor/Contact Systems; 2026-12-16; verified via Godot 4.8 `--check-only`, live scene boot, and hygiene checks, not yet confirmed in Godot):
   - **Sensors, Stealth & Contacts Module (`scripts/combat/sensor_contact_ops.gd` [NEW])**: Extracted active pings, silent running, dark/stealth mode, contact detection & identification updates, light-speed sighting relays & continuous `INTEL` pulses, target history sampling, and blind-salvo seeker/loiter logic from `scripts/playtest.gd` behind thin 1-line forwarding wrappers.
   - **Tactical Map Rendering Module (`scripts/ui/tactical_map_draw_ops.gd` [NEW])**: Extracted `_draw()` (`draw_map()`), replay snapshot drawing, batched CM/missile/trail GPU arrays, firing arcs, wedge glow, ship hulls/labels, marquee selection boxes, bridge chatter callout pills, starfield/nebula painters, and stealth/ping overlays from `scripts/playtest.gd`.
@@ -2959,21 +2963,11 @@ Still open:
 - Damage leaking around the sidewall (C6.113) and the SI core cascade (C circles, C6.4212): BUILT in Build 96 — verify in Godot.
 - Escorts: PD sharing built in Build 34; AI escorts built in Build 79; PD self-defense reserve and
   per-salvo kill donation cap (C5.143) BUILT in Build 96 — verify in Godot.
-- Time-on-target sync mode.
+- Time-on-target sync mode: **BUILT in Build 191** (`Sync impact (ToT)` + `Auto ToT` solver + automatic ballistic-coast stagger for close-range ships).
 - Maneuver timeline: built in Build 29; single-order removal in Build 31. Still to do:
   (maneuver markers got their own colour in Build 49); let a maneuver order
   carry into the next cycle instead of finishing late.
-- Automatic countermissiles: first version in Build 33 (see section 2). Still to do: crew grades in
-  the data so crew quality matters; sensor-damage codes; a per-ship response table the player can
-  edit, instead of three fixed postures. Original request (2026-12-03): ships launch CMs when they judge
-  best; the player sets the response, not the timing. Player settings per ship or formation: how
-  much of the CM array to commit per salvo (by salvo size, e.g. "up to 4 missiles: 30%, 5-10: 60%,
-  more: 100%"), a CM reserve to keep back, and whether to cover escorted ships (C5.143). The ship
-  decides when: launch once the salvo is tracked well enough, sooner with better sensors (active vs
-  passive, ECM and sensor damage) and a better crew (ATO grade, D1.143; crews are all Average now),
-  later or with a worse lock when sensors or crew are poor. Reuse the AI CM response (50% of the
-  array per salvo) as the starting point. Manual CM orders stay available as an override; the pause
-  prompt becomes optional.
+- Automatic countermissiles: first version in Build 33 (see section 2); crew grades & sensor-fouling integrated in Builds 70–177; **Custom per-ship response table (`CM custom` + `CM Rules` popup) BUILT in Build 191** (per-salvo-size % caps for `1–4 / 5–10 / 11+` missiles, `%` CM reserve, and `C5.143` escort coverage). Manual CM orders stay available as an override.
 - Crew alert levels: built in Build 41 (see section 2). Still to do: surprise from an enemy SHIP first
   detected within 100 hexes (needs hidden ships; the enemy is tracked from the start now); the
   automatic wedge roll on a surprise; enemy alert choices and surprise against the enemy; an
@@ -3004,8 +2998,7 @@ Still open:
   in Build 43.
 - Crew mistake demotion (requested 2026-12-03): crews that make more than one mistake per mission
   may be demoted (lose XP). The counting and log are built (Build 36); the XP loss needs the save.
-- Engineer uses: damage control built in Build 37 (all systems, not just propulsion). Still proposed: recover from
-  impeller damage faster; emergency overthrust for a short burst at the risk of drive damage.
+- Engineer uses: damage control built in Build 37; Priority Impeller Repair & Emergency Overthrust built in Build 99; **Turn-rate boost (`+15%..+30%`) + sustained thermal overstress (`+10%/cycle`) BUILT in Build 191**.
 - Officer roster management: transfers and requisitions built in Build 40 (Wardroom). Still to do:
   requisition points for special mission objectives (only wins and captures earn them so far);
   officer traits, positive and negative, earned over time (to be designed); officers transferring

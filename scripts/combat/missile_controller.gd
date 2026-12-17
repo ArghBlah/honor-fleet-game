@@ -66,6 +66,66 @@ static func launch_delay_for_impact(shooter_pos: Vector2, shooter_vel: Vector2, 
 	}
 
 
+static func tot_launch_plan(shooter_pos: Vector2, shooter_vel: Vector2, target_pos: Vector2, target_vel: Vector2, desired_impact_delay: float, ballistic: bool, activation_delay: float, drive_speed: float, ballistic_launch_speed: float, cycle_seconds: float, endurance: float) -> Dictionary:
+	var plan: Dictionary = launch_delay_for_impact(
+		shooter_pos, shooter_vel, target_pos, target_vel,
+		desired_impact_delay, ballistic, activation_delay, drive_speed, ballistic_launch_speed)
+	plan["endurance"] = endurance
+	plan["use_ballistic"] = ballistic
+	plan["use_activation"] = activation_delay
+	plan["stagger_mode"] = "launch" if bool(plan["feasible"]) else "none"
+	var l_delay: float = float(plan["launch_delay"])
+	var p_time: float = float(plan["powered_time"])
+	if bool(plan["feasible"]) and l_delay <= cycle_seconds + 0.01:
+		plan["within_cycle"] = true
+		plan["within_endurance"] = p_time <= endurance
+		return plan
+	# If this ship is much closer than the farthest salvo target, hold at half-cycle and stagger via ballistic coast.
+	if bool(plan["feasible"]) and l_delay > cycle_seconds + 0.01:
+		var clamped_launch: float = snappedf(clampf(cycle_seconds * 0.5, 0.0, cycle_seconds), 0.05)
+		var coast_guess: float = clampf(l_delay - clamped_launch + (activation_delay if ballistic else 0.0), 0.5, 60.0)
+		var est: Dictionary = {}
+		for _it in range(6):
+			est = estimate_flight_time(shooter_pos, shooter_vel, target_pos, target_vel, clamped_launch, true, coast_guess, drive_speed, ballistic_launch_speed)
+			var delta_t: float = desired_impact_delay - (clamped_launch + float(est["flight_time"]))
+			coast_guess = clampf(coast_guess + delta_t, 0.5, 60.0)
+		est = estimate_flight_time(shooter_pos, shooter_vel, target_pos, target_vel, clamped_launch, true, coast_guess, drive_speed, ballistic_launch_speed)
+		var coast_snapped: float = snappedf(coast_guess, 0.1)
+		var est_p_time: float = float(est["powered_time"])
+		return {
+			"launch_delay": clamped_launch,
+			"estimated_impact_delay": clamped_launch + float(est["flight_time"]),
+			"powered_time": est_p_time,
+			"powered_distance": float(est["powered_distance"]),
+			"feasible": true,
+			"within_cycle": true,
+			"within_endurance": est_p_time <= endurance,
+			"endurance": endurance,
+			"use_ballistic": true,
+			"use_activation": coast_snapped,
+			"stagger_mode": "coast",
+		}
+	plan["within_cycle"] = l_delay <= cycle_seconds + 0.01
+	plan["within_endurance"] = p_time <= endurance
+	return plan
+
+
+static func auto_tot_impact_delay(ship_entries: Array, base_launch_t: float, ballistic: bool, activation_delay: float, drive_speed: float, ballistic_launch_speed: float) -> float:
+	if ship_entries.is_empty():
+		return 20.0
+	var max_imp: float = 0.0
+	for item in ship_entries:
+		var e: Dictionary = item
+		var est: Dictionary = estimate_flight_time(
+			Vector2(e["pos"]), Vector2(e["vel"]),
+			Vector2(e["target_pos"]), Vector2(e["target_vel"]),
+			base_launch_t, ballistic, activation_delay, drive_speed, ballistic_launch_speed)
+		var imp_t: float = maxf(0.0, base_launch_t) + float(est["flight_time"])
+		if imp_t > max_imp:
+			max_imp = imp_t
+	return snappedf(clampf(max_imp + 0.5, 5.0, 90.0), 0.5)
+
+
 # Advances one salvo by dt seconds toward target_pos / target_vel.
 # Build 93: when powered endurance runs out, the salvo keeps its current flight velocity and heading
 # (turning ballistic under inertia) until it hits a ship or leaves the battle map (checked in playtest.gd).

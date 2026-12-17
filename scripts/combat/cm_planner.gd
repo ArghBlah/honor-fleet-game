@@ -69,6 +69,40 @@ static func choose_share(posture: String, leakers: float, kills_by_share: Array,
 	return best_affordable
 
 
+static func default_custom_table() -> Dictionary:
+	return {"small_pct": 30, "med_pct": 60, "large_pct": 100, "reserve_pct": 15, "cover_escorts": true}
+
+
+static func sanitize_custom_table(raw: Variant) -> Dictionary:
+	var d: Dictionary = (raw as Dictionary) if typeof(raw) == TYPE_DICTIONARY else {}
+	var sm: int = clampi(int(round(float(d.get("small_pct", 30)) / 10.0)) * 10, 0, 100)
+	var md: int = clampi(int(round(float(d.get("med_pct", 60)) / 10.0)) * 10, 0, 100)
+	var lg: int = clampi(int(round(float(d.get("large_pct", 100)) / 10.0)) * 10, 0, 100)
+	var rv: int = clampi(int(d.get("reserve_pct", 15)), 0, 80)
+	var cov: bool = bool(d.get("cover_escorts", true))
+	return {"small_pct": sm, "med_pct": md, "large_pct": lg, "reserve_pct": rv, "cover_escorts": cov}
+
+
+static func choose_share_custom(table: Dictionary, salvo_n: int, leakers: float, kills_by_share: Array, cost_by_share: Array, spare: int) -> int:
+	var cap: int = int(table.get("small_pct", 30))
+	if salvo_n >= 11:
+		cap = int(table.get("large_pct", 100))
+	elif salvo_n >= 5:
+		cap = int(table.get("med_pct", 60))
+	if cap <= 0 or leakers <= 0.0 or spare <= 0:
+		return 0
+	var goal: float = maxf(1.0, leakers * 0.85)
+	var best_affordable: int = 0
+	for i in range(kills_by_share.size()):
+		var share: int = (i + 1) * 10
+		if share > cap or int(cost_by_share[i]) > spare:
+			break
+		best_affordable = share
+		if float(kills_by_share[i]) >= goal:
+			return share
+	return best_affordable
+
+
 static func lose_lock_chance(ato_grade: String, fouled: bool) -> int:
 	return int(LOSE_LOCK_PCT.get(ato_grade, 12)) + (FOULED_LOCK_PCT if fouled else 0)
 

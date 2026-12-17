@@ -691,21 +691,36 @@ func _build_ui() -> void:
 
 	g.sync_mode_option = OptionButton.new()
 	g.sync_mode_option.add_icon_item(_icon("sync"), "Sync launch")
-	g.sync_mode_option.add_icon_item(_icon("salvo"), "Sync impact")
+	g.sync_mode_option.add_icon_item(_icon("salvo"), "Sync impact (ToT)")
 	g.sync_mode_option.add_icon_item(_icon("sync"), "Linked salvo")
 	_style_option(g.sync_mode_option, CMD_WEAPONS_COL)
-	g.sync_mode_option.tooltip_text = "Sync launch: fire together.\nSync impact: stagger launches to arrive together.\nLinked salvo (C3.17): ships in light-speed comms range rendezvous and merge into ONE combined salvo."
-	g.sync_mode_option.item_selected.connect(func(_index: int) -> void: g._update_status())
+	g.sync_mode_option.tooltip_text = "Sync launch: fire together.\nSync impact (ToT): auto-staggers launch delays (or uses ballistic coast) so salvos arrive on target together.\nLinked salvo (C3.17): ships in light-speed comms range rendezvous and merge into ONE combined salvo."
+	g.sync_mode_option.item_selected.connect(func(index: int) -> void:
+		if index == 1:
+			g._auto_compute_tot(false)
+		else:
+			g._update_status()
+	)
 	weapons.add_child(g.sync_mode_option)
+	var tot_row := HBoxContainer.new()
+	tot_row.add_theme_constant_override("separation", 4)
+	tot_row.tooltip_text = "Sync impact (ToT): salvos automatically time their launches (or ballistic coast) to arrive together at this delay."
 	g.impact_delay_spin = SpinBox.new()
 	g.impact_delay_spin.min_value = 5.0
 	g.impact_delay_spin.max_value = 90.0
 	g.impact_delay_spin.step = 0.5
 	g.impact_delay_spin.value = 20.0
 	g.impact_delay_spin.suffix = " s"
-	g.impact_delay_spin.tooltip_text = "Sync impact: linked salvos time their launches to arrive together this long after the marked time."
+	g.impact_delay_spin.tooltip_text = tot_row.tooltip_text
 	g.impact_delay_spin.value_changed.connect(func(_value: float) -> void: g._update_status())
-	_option_item(opt_timing, "sync", "Impact after", CMD_WEAPONS_COL, g.impact_delay_spin)
+	tot_row.add_child(g.impact_delay_spin)
+	g.tot_auto_btn = Button.new()
+	g.tot_auto_btn.text = "Auto ToT"
+	_style_cmd(g.tot_auto_btn, "salvo", CMD_WEAPONS_COL)
+	g.tot_auto_btn.tooltip_text = "Compute earliest simultaneous Time-on-Target impact time for the selected ships."
+	g.tot_auto_btn.pressed.connect(func() -> void: g._auto_compute_tot(true))
+	tot_row.add_child(g.tot_auto_btn)
+	_option_item(opt_timing, "sync", "Impact after", CMD_WEAPONS_COL, tot_row)
 
 	g.launch_btn = Button.new()
 	g.launch_btn.text = "Fire"
@@ -837,11 +852,19 @@ func _build_ui() -> void:
 	g.cm_posture_option.add_icon_item(_icon("cm_1"), "CM light", 1)
 	g.cm_posture_option.add_icon_item(_icon("cm_2"), "CM standard", 2)
 	g.cm_posture_option.add_icon_item(_icon("cm_3"), "CM heavy", 3)
+	g.cm_posture_option.add_icon_item(_icon("cm_3"), "CM custom", 4)
 	_style_option(g.cm_posture_option, CMD_SHIP_COL)
 	g.cm_posture_option.select(2)
-	g.cm_posture_option.tooltip_text = "Countermissile posture for the selected ship or formation. Manual: the game pauses and you launch. Light / standard / heavy: the ship launches by itself once it has a good track, committing more of its array against bigger salvos."
+	g.cm_posture_option.tooltip_text = "Countermissile posture for the selected ship or formation. Manual: pause and launch yourself. Light / standard / heavy: preset automatic defense. Custom: edit per-salvo thresholds and CM reserve %."
 	g.cm_posture_option.item_selected.connect(g._on_cm_posture_selected)
 	ship_box.add_child(g.cm_posture_option)
+
+	g.cm_rules_btn = Button.new()
+	g.cm_rules_btn.text = "CM Rules"
+	_style_cmd(g.cm_rules_btn, "cm_2", CMD_SHIP_COL)
+	g.cm_rules_btn.tooltip_text = "Edit per-ship Auto-CM salvo thresholds, protected CM reserve %, and escort coverage."
+	g.cm_rules_btn.pressed.connect(g._open_cm_table_popup)
+	ship_box.add_child(g.cm_rules_btn)
 
 	g.alert_option = OptionButton.new()
 	for level in g.ALERT_LEVELS:

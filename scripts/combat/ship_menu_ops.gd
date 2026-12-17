@@ -9,6 +9,7 @@ const CommandIconsType = preload("res://scripts/ui/command_icons.gd")
 const SilentRunningType = preload("res://scripts/combat/silent_running.gd")
 const StealthType = preload("res://scripts/combat/stealth.gd")   # Build 89
 const MissileTypesType = preload("res://scripts/combat/missile_types.gd") # Build 115
+const EngineeringOpsType = preload("res://scripts/combat/engineering_ops.gd")
 
 const EMENU_ENGAGE := 1
 const EMENU_STANDOFF := 2
@@ -147,9 +148,11 @@ func _open_ship_menu(key: String, at: Vector2) -> void:
 	g.ship_menu.add_submenu_node_item("Standing order: %s" % so_short, order_sub)
 
 	var posture = str(active.get("cm_posture", "standard"))
-	var postures = ["manual", "light", "standard", "heavy"]
-	for i in range(4):
-		cm_sub.add_icon_radio_check_item(g._icon("cm_%d" % i), "CM %s" % postures[i], g.MENU_CM + i)
+	var postures = ["manual", "light", "standard", "heavy", "custom"]
+	for i in range(5):
+		var icon_idx: int = mini(3, i)
+		var lbl_p: String = "CM custom..." if i == 4 else "CM %s" % postures[i]
+		cm_sub.add_icon_radio_check_item(g._icon("cm_%d" % icon_idx), lbl_p, g.MENU_CM + i)
 		cm_sub.set_item_checked(cm_sub.get_item_index(g.MENU_CM + i), posture == postures[i])
 	g.ship_menu.add_submenu_node_item("Countermissiles: %s" % posture.capitalize(), cm_sub)
 
@@ -163,7 +166,13 @@ func _open_ship_menu(key: String, at: Vector2) -> void:
 
 	var ot_on = bool(active.get("overthrust", false))
 	var dp_on = bool(active.get("eng_priority_drive", false))
-	eng_sub.add_check_item("Emergency Overthrust (+35%% drive, burnout risk)", g.MENU_ENG_OVERTHRUST)
+	var eng_g: String = str(g._grade(active, "ENG"))
+	var streak_m: int = maxi(0, int(active.get("overthrust_streak", 0)))
+	var drv_pct: int = roundi((EngineeringOpsType.overthrust_factor({"overthrust": true}, eng_g) - 1.0) * 100.0)
+	var trn_pct: int = roundi((EngineeringOpsType.overthrust_turn_factor({"overthrust": true}, eng_g) - 1.0) * 100.0)
+	var risk_pct: int = EngineeringOpsType.overthrust_burnout_chance(eng_g, streak_m)
+	var hot_tag: String = " [HOT +%d%%]" % (streak_m * 10) if streak_m > 0 else ""
+	eng_sub.add_check_item("Emergency Overthrust (+%d%% drive, +%d%% turn, %d%% risk%s)" % [drv_pct, trn_pct, risk_pct, hot_tag], g.MENU_ENG_OVERTHRUST)
 	eng_sub.set_item_checked(eng_sub.get_item_index(g.MENU_ENG_OVERTHRUST), ot_on)
 	eng_sub.add_check_item("Priority Impeller Repair (+2 drive DC, -1 other)", g.MENU_ENG_DRIVE_PRIO)
 	eng_sub.set_item_checked(eng_sub.get_item_index(g.MENU_ENG_DRIVE_PRIO), dp_on)

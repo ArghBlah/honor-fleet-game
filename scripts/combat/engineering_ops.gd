@@ -6,7 +6,9 @@ extends RefCounted
 # Moved out of playtest.gd (Build 80); expanded in Build 99.
 
 const OVERTHRUST_BOOST := {"POOR": 1.25, "AVG": 1.35, "VETERAN": 1.45, "ELITE": 1.50}
+const OVERTHRUST_TURN_BOOST := {"POOR": 1.15, "AVG": 1.20, "VETERAN": 1.25, "ELITE": 1.30}
 const OVERTHRUST_RISK_PCT := {"POOR": 30, "AVG": 20, "VETERAN": 10, "ELITE": 5}
+const OVERTHRUST_STREAK_RISK_PER_CYCLE := 10
 const DRIVE_PRIORITY_BONUS := 2
 const DRIVE_PRIORITY_OTHER_PENALTY := -1
 
@@ -53,8 +55,14 @@ static func overthrust_factor(ship: Dictionary, eng_grade: String = "AVG") -> fl
 	return float(OVERTHRUST_BOOST.get(eng_grade, 1.35))
 
 
-static func overthrust_burnout_chance(eng_grade: String = "AVG") -> int:
-	return int(OVERTHRUST_RISK_PCT.get(eng_grade, 20))
+static func overthrust_turn_factor(ship: Dictionary, eng_grade: String = "AVG") -> float:
+	if not bool(ship.get("overthrust", false)):
+		return 1.0
+	return float(OVERTHRUST_TURN_BOOST.get(eng_grade, 1.20))
+
+
+static func overthrust_burnout_chance(eng_grade: String = "AVG", streak: int = 0) -> int:
+	return clampi(int(OVERTHRUST_RISK_PCT.get(eng_grade, 20)) + maxi(0, streak) * OVERTHRUST_STREAK_RISK_PER_CYCLE, 5, 85)
 
 
 static func is_impeller_repair(key: String) -> bool:
@@ -68,19 +76,25 @@ static func impeller_dc_mod(ship: Dictionary, repair_key: String) -> int:
 
 
 func _resolve_overthrust_burnout(s: Dictionary) -> void:
-	if not bool(s.get("alive", false)) or not bool(s.get("overthrust", false)):
+	if not bool(s.get("alive", false)):
+		return
+	if not bool(s.get("overthrust", false)):
+		s["overthrust_streak"] = 0
 		return
 	var eng_g: String = str(g._grade(s, "ENG"))
-	var risk: int = overthrust_burnout_chance(eng_g)
+	var streak: int = maxi(0, int(s.get("overthrust_streak", 0)))
+	var risk: int = overthrust_burnout_chance(eng_g, streak)
 	if g.damage_rng.randi_range(1, 100) <= risk:
 		var code: String = "fwd" if g.damage_rng.randi_range(0, 1) == 0 else "aft"
 		var dstate = g.DamageResolverType.ensure_state(s)
 		dstate.record_hit(code, 0, 0)
 		g._record_event("overthrust_burnout", {"ship_id": str(s["id"]), "node": code})
 		if not g._is_hostile(s) or g.contact_manager.is_currently_detected("friendly", str(s["id"])):
-			g._log("[color=orange]%s's %s impeller node burns out under Emergency Overthrust![/color]" % [g._shown_name(s), "forward" if code == "fwd" else "aft"])
+			var stress_note: String = " (sustained thermal stress +%d%%)" % (streak * OVERTHRUST_STREAK_RISK_PER_CYCLE) if streak > 0 else ""
+			g._log("[color=orange]%s's %s impeller node burns out under Emergency Overthrust%s![/color]" % [g._shown_name(s), "forward" if code == "fwd" else "aft", stress_note])
 	else:
 		g._xp(s, "ENG", 1)
+	s["overthrust_streak"] = streak + 1
 	s["overthrust"] = false
 
 
