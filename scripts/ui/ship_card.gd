@@ -22,6 +22,7 @@ const TAB_BAR_Y := 98.0
 const TAB_BAR_H := 24.0
 const CONTENT_Y := 128.0
 const SCHEMATIC_H := 102.0
+const HERO_ART_H := 176.0
 const BOARDING_H := 92.0
 const BAR_TRACK := Color(0.08, 0.12, 0.18, 0.95)
 
@@ -42,6 +43,8 @@ var _pd_extra_h: float = 0.0
 var _pod_extra_h: float = 0.0
 var _tooltips: Array = []          # Build 97: [{"rect": Rect2, "text": String}] hit regions for hover tooltips
 var _tab_rects: Dictionary = {}    # Build 132: tab_id -> Rect2
+var show_hero_art: bool = false    # Build 188: click viewer to toggle CAD Status vs full-clarity Oil-on-Linen Art
+var _viewer_rect: Rect2 = Rect2()
 
 
 func _init() -> void:
@@ -74,6 +77,19 @@ func _get_tooltip(at_position: Vector2) -> String:
 	return ""
 
 
+func _has_hero_plate() -> bool:
+	if data.is_empty() or str(data.get("intel", "full")) == "none":
+		return false
+	var ship_fac := str(data.get("ship_faction", "manticore"))
+	var ship_tier := str(data.get("ship_tier", "cruiser"))
+	var ship_cid := str(data.get("class_id", ""))
+	return ShipArtLibraryType.load_ship_plate(ship_fac, ship_tier, ship_cid) != null
+
+
+func _viewer_h() -> float:
+	return HERO_ART_H if (show_hero_art and _has_hero_plate()) else SCHEMATIC_H
+
+
 func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton:
 		var mb: InputEventMouseButton = event
@@ -85,12 +101,18 @@ func _gui_input(event: InputEvent) -> void:
 						set_tab(tid)
 						accept_event()
 						return
+			if active_tab == "status" and _viewer_rect.has_point(mb.position) and _has_hero_plate():
+				show_hero_art = not show_hero_art
+				_sync_tab_layout()
+				queue_redraw()
+				accept_event()
+				return
 
 
 func _ready() -> void:
-	hull_meter = _meter(Vector2(12.0, CONTENT_Y + SCHEMATIC_H + 8.0), Vector2(316.0, 40.0))
-	magazine_meter = _meter(Vector2(12.0, CONTENT_Y + SCHEMATIC_H + 54.0), Vector2(316.0, 40.0))
-	cm_meter = _meter(Vector2(12.0, CONTENT_Y + SCHEMATIC_H + 100.0), Vector2(316.0, 40.0))
+	hull_meter = _meter(Vector2(12.0, CONTENT_Y + _viewer_h() + 8.0), Vector2(316.0, 40.0))
+	magazine_meter = _meter(Vector2(12.0, CONTENT_Y + _viewer_h() + 54.0), Vector2(316.0, 40.0))
+	cm_meter = _meter(Vector2(12.0, CONTENT_Y + _viewer_h() + 100.0), Vector2(316.0, 40.0))
 	tube_grid = TubeGridType.new()
 	tube_grid.position = Vector2(12.0, CONTENT_Y + 24.0)
 	tube_grid.size = Vector2(316.0, 96.0)
@@ -124,15 +146,16 @@ func _meter(pos: Vector2, meter_size: Vector2) -> Control:
 func _sync_tab_layout() -> void:
 	var is_status := active_tab == "status"
 	var is_weapons := active_tab == "weapons"
+	var vh := _viewer_h()
 	if hull_meter != null:
 		hull_meter.visible = is_status
-		hull_meter.position = Vector2(12.0, CONTENT_Y + SCHEMATIC_H + 8.0)
+		hull_meter.position = Vector2(12.0, CONTENT_Y + vh + 8.0)
 	if magazine_meter != null:
 		magazine_meter.visible = is_status
-		magazine_meter.position = Vector2(12.0, CONTENT_Y + SCHEMATIC_H + 54.0)
+		magazine_meter.position = Vector2(12.0, CONTENT_Y + vh + 54.0)
 	if cm_meter != null:
 		cm_meter.visible = is_status
-		cm_meter.position = Vector2(12.0, CONTENT_Y + SCHEMATIC_H + 100.0)
+		cm_meter.position = Vector2(12.0, CONTENT_Y + vh + 100.0)
 	if tube_grid != null:
 		tube_grid.visible = is_weapons
 		tube_grid.position = Vector2(12.0, CONTENT_Y + 24.0 + _pod_extra_h)
@@ -144,7 +167,7 @@ func _sync_tab_layout() -> void:
 	var has_b := not binfo.is_empty()
 	var want_h := 412.0
 	if is_status:
-		want_h = CONTENT_Y + SCHEMATIC_H + 178.0 + _pod_extra_h + (BOARDING_H if has_b else 0.0)
+		want_h = CONTENT_Y + vh + 178.0 + _pod_extra_h + (BOARDING_H if has_b else 0.0)
 	elif is_weapons:
 		want_h = CONTENT_Y + 224.0 + _pod_extra_h + _pd_extra_h
 	else:
@@ -253,6 +276,7 @@ func _percent(current, maximum) -> int:
 func _draw() -> void:
 	_tooltips = []
 	_tab_rects = {}
+	_viewer_rect = Rect2()
 	var font: Font = CicThemeType.regular_font()
 	var bold_f: Font = CicThemeType.bold_font()
 	var c_bg: Color = CicThemeType.token("bg_panel")
@@ -331,12 +355,13 @@ func _draw() -> void:
 	var intel := str(data.get("intel", "full"))
 	var binfo: Dictionary = data.get("boarding", {})
 	if active_tab == "status":
-		_draw_wedge_schematic(font, intel, CONTENT_Y, c_elev, c_edge, c_friendly, c_warn, c_hostile, c_good, c_title, c_label, c_dim)
+		var vh_draw := _viewer_h()
+		_draw_wedge_schematic(font, bold_f, intel, CONTENT_Y, vh_draw, c_elev, c_edge, c_friendly, c_warn, c_hostile, c_good, c_title, c_label, c_dim)
 		if int(data.get("pods_max", 0)) > 0:
-			_draw_pod_bar(font, intel, CONTENT_Y + SCHEMATIC_H + 146.0, c_friendly, c_warn, c_hostile, c_dim)
+			_draw_pod_bar(font, intel, CONTENT_Y + vh_draw + 146.0, c_friendly, c_warn, c_hostile, c_dim)
 		elif int(data.get("lac_bays_max", 0)) > 0:
-			_draw_lac_bar(font, intel, CONTENT_Y + SCHEMATIC_H + 146.0, c_good, c_warn, c_hostile, c_dim)
-		var lamp_div_y := CONTENT_Y + SCHEMATIC_H + 148.0 + _pod_extra_h
+			_draw_lac_bar(font, intel, CONTENT_Y + vh_draw + 146.0, c_good, c_warn, c_hostile, c_dim)
+		var lamp_div_y := CONTENT_Y + vh_draw + 148.0 + _pod_extra_h
 		var lamp_y := lamp_div_y + 20.0
 		draw_line(Vector2(12.0, lamp_div_y), Vector2(size.x - 12.0, lamp_div_y), c_edge, 1.0)
 		if intel == "full":
@@ -399,66 +424,97 @@ func _draw_tab_bar(font: Font, c_elev: Color, c_edge: Color, c_acc: Color, c_tit
 		draw_string(font, Vector2(r.position.x + (r.size.x - tw) * 0.5, r.position.y + 16.0), lbl, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 11, c_title if is_act else c_label)
 
 
-# Build 132: Top-down Hammerhead Wedge & Sidewall tactical schematic.
-func _draw_wedge_schematic(font: Font, intel: String, top: float, c_elev: Color, c_edge: Color, c_acc: Color, c_warn: Color, c_alert: Color, c_good: Color, c_title: Color, c_label: Color, c_dim: Color) -> void:
-	var box := Rect2(12.0, top, size.x - 24.0, SCHEMATIC_H)
-	draw_rect(box, Color(c_elev.r, c_elev.g, c_elev.b, 0.58))
-	if intel != "none":
-		var ship_fac := str(data.get("ship_faction", "manticore"))
-		var ship_tier := str(data.get("ship_tier", "cruiser"))
-		var ship_cid := str(data.get("class_id", ""))
-		var hero_plate := ShipArtLibraryType.load_ship_plate(ship_fac, ship_tier, ship_cid)
-		if hero_plate != null:
-			ShipArtLibraryType.draw_cover_texture(self, hero_plate, box.grow(-1.0), Color(0.95, 0.96, 1.0, 0.88))
-			draw_rect(box.grow(-1.0), Color(0.03, 0.05, 0.09, 0.56))
-			draw_rect(Rect2(box.position.x + 1.0, box.position.y + 1.0, 78.0, box.size.y - 2.0), Color(0.02, 0.04, 0.07, 0.36))
-			draw_rect(Rect2(box.end.x - 79.0, box.position.y + 1.0, 78.0, box.size.y - 2.0), Color(0.02, 0.04, 0.07, 0.36))
+static func _format_tons_short(tons: int) -> String:
+	if tons >= 1000000:
+		return "%.1fM t" % (float(tons) / 1000000.0)
+	if tons >= 1000:
+		return "%dK t" % roundi(float(tons) / 1000.0)
+	return "%d t" % tons
+
+
+# Build 132/188: Click-to-toggle Top-Down CAD Wedge/Sidewall Status vs. Full-Clarity Oil-on-Linen Hero Art.
+func _draw_wedge_schematic(font: Font, bold_f: Font, intel: String, top: float, viewer_h: float, c_elev: Color, c_edge: Color, c_acc: Color, c_warn: Color, c_alert: Color, c_good: Color, c_title: Color, c_label: Color, c_dim: Color) -> void:
+	var box := Rect2(12.0, top, size.x - 24.0, viewer_h)
+	_viewer_rect = box
+	var ship_fac := str(data.get("ship_faction", "manticore"))
+	var ship_tier := str(data.get("ship_tier", "cruiser"))
+	var ship_cid := str(data.get("class_id", ""))
+	var hero_plate: Texture2D = ShipArtLibraryType.load_ship_plate(ship_fac, ship_tier, ship_cid) if intel != "none" else null
+	var alive := bool(data.get("alive", true))
+
+	if show_hero_art and hero_plate != null:
+		draw_rect(box, Color(0.02, 0.03, 0.06, 0.98))
+		ShipArtLibraryType.draw_contained_texture(self, hero_plate, box.grow(-1.0), Color.WHITE)
+		draw_rect(box, c_edge, false, 1.0)
+		var bar_r := Rect2(box.position.x + 1.0, box.end.y - 23.0, box.size.x - 2.0, 22.0)
+		draw_rect(bar_r, Color(0.02, 0.04, 0.08, 0.82))
+		var tier_txt := ShipArtLibraryType.tier_label(ship_tier)
+		var tons_n := int(data.get("ship_tons", 0))
+		var cap_left := "%s · %s" % [tier_txt, _format_tons_short(tons_n)] if tons_n > 0 else tier_txt
+		draw_string(bold_f, Vector2(box.position.x + 8.0, box.end.y - 7.0), cap_left, HORIZONTAL_ALIGNMENT_LEFT, box.size.x - 108.0, 10, c_title)
+		var pill_r := Rect2(box.end.x - 94.0, box.end.y - 19.0, 86.0, 15.0)
+		draw_rect(pill_r, Color(c_acc.r * 0.18, c_acc.g * 0.18, c_acc.b * 0.18, 0.92))
+		draw_rect(pill_r, Color(c_acc, 0.82), false, 1.0)
+		draw_string(bold_f, Vector2(pill_r.position.x, pill_r.position.y + 11.0), "CAD STATUS", HORIZONTAL_ALIGNMENT_CENTER, pill_r.size.x, 9, c_acc)
+		if intel == "full":
+			var sw_h: Dictionary = data.get("sidewalls", {})
+			var tip_art := "Port Sidewall: %+d (%d%%) · Starboard Sidewall: %+d (%d%%)\nBow Armor: %+d · Stern Armor: %+d\nClick image to switch to CAD Wedge/Sidewall Status." % [
+				int(sw_h.get("port", 0)), roundi(clampf(float(sw_h.get("port_frac", 1.0)), 0.0, 1.0) * 100.0),
+				int(sw_h.get("starboard", 0)), roundi(clampf(float(sw_h.get("stbd_frac", 1.0)), 0.0, 1.0) * 100.0),
+				int(sw_h.get("forward", 0)), int(sw_h.get("aft", 0))
+			]
+			_tooltips.append({"rect": box, "text": tip_art})
 		else:
-			var mock_ship := {
-				"id": "card_%s_%s" % [ship_fac, ship_tier],
-				"alive": bool(data.get("alive", true)),
-				"pod_layer": ship_tier == "podnought",
-				"pods_max": int(data.get("pods_max", 0)),
-				"pods_left": int(data.get("pods_left", 0)),
-				"clac_carrier": ship_tier == "clac",
-				"is_lac_squadron": ship_tier == "lac",
-				"data": {"navy": ship_fac, "type": ship_tier.to_upper()},
-			}
-			var bg_tons := maxi(40000, int(data.get("ship_tons", 350000)))
-			ShipCadRendererType.draw_ship(self, mock_ship, bg_tons, Vector2(box.position.x + box.size.x * 0.50, box.position.y + box.size.y * 0.52), 0.0, box.size.x * 0.32, Color(c_acc.r, c_acc.g, c_acc.b, 0.24), ship_fac, ship_tier == "merchant", 0.5, 0.0, 1.0)
-	draw_rect(box, c_edge, false, 1.0)
-	draw_string(font, Vector2(box.position.x + 8.0, box.position.y + 14.0), "WEDGE / SIDEWALLS", HORIZONTAL_ALIGNMENT_LEFT, -1.0, 10, c_label)
+			_tooltips.append({"rect": box, "text": "Click image to switch to CAD Wedge/Sidewall Status."})
+		return
+
+	draw_rect(box, Color(c_elev.r * 0.82, c_elev.g * 0.82, c_elev.b * 0.86, 0.78))
+	var grid_c := Color(c_acc.r, c_acc.g, c_acc.b, 0.06)
+	var gx := box.position.x + 18.0
+	while gx < box.end.x:
+		draw_line(Vector2(gx, box.position.y + 2.0), Vector2(gx, box.end.y - 2.0), grid_c, 1.0)
+		gx += 18.0
+	var gy := box.position.y + 18.0
+	while gy < box.end.y:
+		draw_line(Vector2(box.position.x + 2.0, gy), Vector2(box.end.x - 2.0, gy), grid_c, 1.0)
+		gy += 18.0
 
 	var cx := box.position.x + box.size.x * 0.5
-	var cy := box.position.y + box.size.y * 0.54
-	# Hammerhead top-down hull silhouette (pointing UP).
-	var hull_pts := PackedVector2Array([
-		Vector2(cx - 11.0, cy - 26.0),
-		Vector2(cx + 11.0, cy - 26.0),
-		Vector2(cx + 11.0, cy - 17.0),
-		Vector2(cx + 6.0, cy - 12.0),
-		Vector2(cx + 6.0, cy + 14.0),
-		Vector2(cx + 10.0, cy + 19.0),
-		Vector2(cx + 10.0, cy + 27.0),
-		Vector2(cx - 10.0, cy + 27.0),
-		Vector2(cx - 10.0, cy + 19.0),
-		Vector2(cx - 6.0, cy + 14.0),
-		Vector2(cx - 6.0, cy - 12.0),
-		Vector2(cx - 11.0, cy - 17.0),
-	])
-	var alive := bool(data.get("alive", true))
-	var hull_fill := Color(c_acc.r, c_acc.g, c_acc.b, 0.22) if alive else Color(c_dim.r, c_dim.g, c_dim.b, 0.16)
-	var hull_edge := c_title if alive else c_dim
-	draw_colored_polygon(hull_pts, hull_fill)
-	draw_polyline(hull_pts + PackedVector2Array([hull_pts[0]]), hull_edge, 1.2, true)
-	# Bow chevron
-	draw_line(Vector2(cx - 4.0, cy - 22.0), Vector2(cx, cy - 26.0), c_acc, 1.2)
-	draw_line(Vector2(cx + 4.0, cy - 22.0), Vector2(cx, cy - 26.0), c_acc, 1.2)
+	var cy := box.position.y + box.size.y * 0.50
+	if intel != "none":
+		var hull_frac := clampf(float(data.get("hull", 100)) / maxf(1.0, float(data.get("hull_max", 100))), 0.0, 1.0) if intel == "full" else 1.0
+		var mock_ship := {
+			"id": "card_%s_%s" % [ship_fac, ship_tier],
+			"alive": alive,
+			"pod_layer": ship_tier == "podnought",
+			"pods_max": int(data.get("pods_max", 0)),
+			"pods_left": int(data.get("pods_left", 0)),
+			"clac_carrier": ship_tier == "clac",
+			"is_lac_squadron": ship_tier == "lac",
+			"data": {"navy": ship_fac, "type": ship_tier.to_upper()},
+		}
+		var bg_tons := maxi(20000, int(data.get("ship_tons", 350000)))
+		var cad_col := Color(c_acc.r, c_acc.g, c_acc.b, 0.84) if alive else Color(c_dim.r, c_dim.g, c_dim.b, 0.55)
+		ShipCadRendererType.draw_ship(self, mock_ship, bg_tons, Vector2(cx, cy), -PI * 0.5, 29.0, cad_col, ship_fac, ship_tier == "merchant", 0.70, 0.0, hull_frac)
+	else:
+		var unk_pts := PackedVector2Array([Vector2(cx, cy - 16.0), Vector2(cx + 14.0, cy), Vector2(cx, cy + 16.0), Vector2(cx - 14.0, cy)])
+		draw_colored_polygon(unk_pts, Color(c_dim.r, c_dim.g, c_dim.b, 0.22))
+		draw_polyline(unk_pts + PackedVector2Array([unk_pts[0]]), c_dim, 1.3, true)
+
+	draw_rect(box, c_edge, false, 1.0)
+	draw_string(font, Vector2(box.position.x + 8.0, box.position.y + 14.0), "WEDGE / SIDEWALLS", HORIZONTAL_ALIGNMENT_LEFT, -1.0, 10, c_label)
 
 	if intel != "full":
 		var msg := "CLASS TELEMETRY ONLY" if intel == "class" else "TELEMETRY UNKNOWN"
 		_right(font, box.end.x - 8.0, box.position.y + 14.0, msg, 160.0, 10, c_dim)
-		draw_string(font, Vector2(box.position.x + 8.0, box.end.y - 8.0), "Identify contact for sidewall & wedge telemetry", HORIZONTAL_ALIGNMENT_LEFT, box.size.x - 16.0, 10, c_dim)
+		if hero_plate != null:
+			var art_p_unk := Rect2(box.position.x + box.size.x * 0.5 - 38.0, box.end.y - 18.0, 76.0, 15.0)
+			draw_rect(art_p_unk, Color(c_acc.r * 0.16, c_acc.g * 0.16, c_acc.b * 0.16, 0.90))
+			draw_rect(art_p_unk, Color(c_acc, 0.78), false, 1.0)
+			draw_string(bold_f, Vector2(art_p_unk.position.x, art_p_unk.position.y + 11.0), "ART VIEW", HORIZONTAL_ALIGNMENT_CENTER, art_p_unk.size.x, 9, c_acc)
+			_tooltips.append({"rect": box, "text": "Identify contact for sidewall & wedge telemetry.\nClick to view Oil-on-Linen Ship Art."})
+		else:
+			draw_string(font, Vector2(box.position.x + 8.0, box.end.y - 8.0), "Identify contact for sidewall & wedge telemetry", HORIZONTAL_ALIGNMENT_LEFT, box.size.x - 16.0, 10, c_dim)
 		return
 
 	var sw: Dictionary = data.get("sidewalls", {})
@@ -513,10 +569,17 @@ func _draw_wedge_schematic(font: Font, intel: String, top: float, c_elev: Color,
 	_right(font, box.end.x - 8.0, cy + 4.0, s_lbl, 96.0, 11, stbd_col)
 	draw_string(font, Vector2(box.position.x + 8.0, box.end.y - 7.0), "BOW %+d" % fore_val, HORIZONTAL_ALIGNMENT_LEFT, 96.0, 10, c_label)
 	_right(font, box.end.x - 8.0, box.end.y - 7.0, "STERN %+d" % aft_val, 96.0, 10, c_label)
+	if hero_plate != null:
+		var art_pill := Rect2(box.position.x + box.size.x * 0.5 - 38.0, box.end.y - 18.0, 76.0, 15.0)
+		draw_rect(art_pill, Color(c_acc.r * 0.16, c_acc.g * 0.16, c_acc.b * 0.16, 0.90))
+		draw_rect(art_pill, Color(c_acc, 0.78), false, 1.0)
+		draw_string(bold_f, Vector2(art_pill.position.x, art_pill.position.y + 11.0), "ART VIEW", HORIZONTAL_ALIGNMENT_CENTER, art_pill.size.x, 9, c_acc)
 
 	var sw_tip := "Port Sidewall: %+d (%d%%) · Starboard Sidewall: %+d (%d%%)\nBow Armor: %+d · Stern Armor: %+d\nWedge: %s" % [
 		port_val, roundi(port_frac * 100.0), stbd_val, roundi(stbd_frac * 100.0), fore_val, aft_val, w_badge
 	]
+	if hero_plate != null:
+		sw_tip += "\nClick viewer to show full Oil-on-Linen Ship Art."
 	_tooltips.append({"rect": box, "text": sw_tip})
 
 

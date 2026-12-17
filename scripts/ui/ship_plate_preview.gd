@@ -17,12 +17,23 @@ var _accent := Color(0.35, 0.88, 1.0)
 var _is_pod := false
 var _is_clac := false
 var _is_lac := false
+var _force_cad := false
 
 
 func _init() -> void:
 	clip_contents = true
 	custom_minimum_size = Vector2(280.0, 114.0)
-	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	mouse_filter = Control.MOUSE_FILTER_STOP
+	tooltip_text = "Click to toggle between Oil-on-Linen Ship Art and CAD Holo-Plate."
+
+
+func _gui_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton:
+		var mb: InputEventMouseButton = event
+		if mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT:
+			_force_cad = not _force_cad
+			queue_redraw()
+			accept_event()
 
 
 func configure(faction_id: String, tier_id: String, class_id: String, title: String, subtitle: String, accent: Color, is_pod: bool = false, is_clac: bool = false, is_lac: bool = false) -> void:
@@ -48,11 +59,12 @@ func _draw() -> void:
 	draw_rect(rect, Color(bg.r * 0.65, bg.g * 0.65, bg.b * 0.72, 0.96))
 
 	var tex := ShipArtLibraryType.load_ship_plate(_faction, _tier, _class_id)
-	if tex != null:
-		ShipArtLibraryType.draw_cover_texture(self, tex, rect.grow(-1.0), Color(0.96, 0.97, 1.0, 0.94))
-		# Scrim gradient bottom & top-left so caption text remains legible over oil art.
-		draw_rect(Rect2(1.0, size.y - 34.0, size.x - 2.0, 33.0), Color(0.02, 0.04, 0.07, 0.78))
-		draw_rect(Rect2(1.0, 1.0, size.x - 2.0, 20.0), Color(0.02, 0.04, 0.07, 0.45))
+	var showing_art := (tex != null and not _force_cad)
+	if showing_art:
+		draw_rect(rect.grow(-1.0), Color(0.02, 0.03, 0.06, 0.98))
+		ShipArtLibraryType.draw_contained_texture(self, tex, rect.grow(-1.0), Color.WHITE)
+		draw_rect(Rect2(1.0, size.y - 23.0, size.x - 2.0, 22.0), Color(0.02, 0.04, 0.08, 0.80))
+		draw_string(font, Vector2(size.x - 56.0, 14.0), "[ CAD ]", HORIZONTAL_ALIGNMENT_RIGHT, 48.0, 9, _accent)
 	else:
 		# Subtle technical grid + crisp centered Holographic CAD blueprint fallback.
 		var grid_col := Color(_accent.r, _accent.g, _accent.b, 0.08)
@@ -88,6 +100,8 @@ func _draw() -> void:
 		var center := Vector2(size.x * 0.50, size.y * 0.44)
 		ShipCadRendererType.draw_ship(self, mock_ship, mock_tons, center, 0.0, half_len, _accent, _faction, _tier == "merchant", 0.75, 0.0, 1.0)
 		draw_string(font, Vector2(8.0, 14.0), "CAD HOLO-PLATE", HORIZONTAL_ALIGNMENT_LEFT, 150.0, 9, Color(_accent.r, _accent.g, _accent.b, 0.72))
+		if tex != null:
+			draw_string(font, Vector2(size.x - 56.0, 14.0), "[ ART ]", HORIZONTAL_ALIGNMENT_RIGHT, 48.0, 9, _accent)
 
 	# Crisp bottom caption + tier badge + milspec frame
 	draw_rect(rect, Color(_accent.r, _accent.g, _accent.b, 0.65), false, 1.2)

@@ -157,3 +157,24 @@ static func draw_cover_texture(canvas: CanvasItem, tex: Texture2D, dest: Rect2, 
 		src.position.y = (th - want_h) * 0.5
 		src.size.y = want_h
 	canvas.draw_texture_rect_region(tex, dest, src, modulate)
+
+
+static func draw_contained_texture(canvas: CanvasItem, tex: Texture2D, dest: Rect2, modulate: Color = Color.WHITE) -> void:
+	if canvas == null or tex == null or dest.size.x <= 1.0 or dest.size.y <= 1.0:
+		return
+	var tw := float(tex.get_width())
+	var th := float(tex.get_height())
+	if tw <= 0.0 or th <= 0.0:
+		return
+	var dest_aspect := dest.size.x / dest.size.y
+	var tex_aspect := tw / th
+	var fit := dest
+	if tex_aspect > dest_aspect:
+		var fit_h := dest.size.x / tex_aspect
+		fit.position.y = dest.position.y + (dest.size.y - fit_h) * 0.5
+		fit.size.y = fit_h
+	elif tex_aspect < dest_aspect:
+		var fit_w := dest.size.y * tex_aspect
+		fit.position.x = dest.position.x + (dest.size.x - fit_w) * 0.5
+		fit.size.x = fit_w
+	canvas.draw_texture_rect(tex, fit, false, modulate)

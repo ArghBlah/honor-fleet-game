@@ -214,7 +214,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "187"
+const BUILD_LABEL := "188"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -11750,7 +11750,7 @@ func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font, lag_s: float
 			draw_arc(sc, mark_ring, 0.0, TAU, 40, Color(1, 1, 1), 1.5)
 		if ship_key in launch_group:
 			draw_arc(sc, mark_ring + 4.0, 0.0, TAU, 40, Color(1.0, 0.8, 0.2), 2.0)
-		draw_string(font, sc + Vector2(maxf(12.0, r + 6.0), 4), _shown_name(s) + lag_note, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, col)
+		draw_string(font, sc + Vector2(maxf(14.0, mark_ring + 8.0), 4), _shown_name(s) + lag_note, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, col)
 		return
 	# Build 69/121: disguised Q-Ships draw as a boxy merchant freighter with [MERCH] tag until unmasked.
 	var tons := _ship_tons(s)
@@ -11818,7 +11818,7 @@ func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font, lag_s: float
 				draw_line(sc + qd * (ret_r - 3.5), sc + qd * (ret_r + 3.5), ret_col, 1.5)
 		else:
 			draw_arc(sc, ring, 0.0, TAU, 40, Color(1, 1, 1), 1.5)
-	var label_dx := maxf(12.0, half_len * 0.6 + 6.0)
+	var label_dx := maxf(14.0, ring + 10.0)
 	var q_tag := " [MERCH]" if is_q_disg else (" [ALPHA!]" if int(s.get("q_alpha_cycles", 0)) > 0 else "")
 	var g_badge := ""
 	if not _is_hostile(s):
