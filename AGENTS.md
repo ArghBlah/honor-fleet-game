@@ -3,7 +3,7 @@
 Honor of the Fleet is a Godot 4.8 2D vector-graphics Honorverse naval warfare game combining a SITS-inspired tactical engine (`scripts/playtest.gd`, `scripts/combat/*`) with a 4X grand-strategy campaign layer (`scripts/strategic/*`).
 
 ## 1. Context & Documentation Hygiene
-- `PROJECT_NOTES.md` is a ~395 KB archive. **Never load the full file into context.** Read only the top ~250–300 lines for current status and recent builds, or `grep` for specific sections.
+- `PROJECT_NOTES.md` is a ~448 KB archive (~4,400 lines). **Never load the full file into context.** Read only the top ~250–300 lines for current status and recent builds, or `grep` for specific sections. Use `GEMINI_HANDOFF.md` as the compact current-state summary for new chats.
 - Keep project rules in this local `AGENTS.md` (under 8 KB); do not rely on global `~/.gemini/GEMINI.md`.
 
 ## 2. Strict GDScript & File Rules (Godot 4.8)
@@ -23,9 +23,9 @@ Honor of the Fleet is a Godot 4.8 2D vector-graphics Honorverse naval warfare ga
 - **Zero new top-level Bureaus:** Integrate new strategic systems into existing Bureaus rather than adding new top-level Bureau tabs.
 - **Flashpoint rank rule:** Never assign Flag Officers to small-unit Flashpoints.
 - **Portrait preservation:** Preserve `portrait_id`, `scarred`, `is_spotlight`, `battles`, and `battle_record` on officers, Nemeses, Minor Polity envoys, and Domestic Bloc reps.
-- **Decouple 4X simulation from UI:** All new strategic 4X rules and simulation logic MUST live in pure `RefCounted` classes under `scripts/strategic/` with zero `SceneTree`/`Control` dependencies, full JSON serialization (`to_dict()` / `from_dict()`), and headless unit tests in `scripts/tests/headless_tests.gd`.
+- **Decouple 4X simulation from UI:** All new strategic 4X rules and simulation logic MUST live in pure `RefCounted` classes under `scripts/strategic/` with zero `SceneTree`/`Control` dependencies and full JSON serialization (`to_dict()` / `from_dict()`), so it stays testable without writing new headless test scripts.
 - **Keep strategic UI modular:** Place Bureau overlays and sub-panels in `scripts/strategic/ui/` rather than inflating `scripts/strategic/strategic_map_ui.gd`.
-- **Protect `scripts/playtest.gd` (~14.5k lines):** Avoid growing `scripts/playtest.gd` except for minimal integration hooks (wiring strategic signals, tactical battle bridge sync, bumping `BUILD_LABEL`). Extract non-trivial logic into `scripts/combat/` or `scripts/strategic/`.
+- **Protect `scripts/playtest.gd` (~10.0k lines, down from ~14.5k):** Avoid growing `scripts/playtest.gd` except for minimal integration hooks (wiring strategic signals, tactical battle bridge sync, bumping `BUILD_LABEL`). Extract non-trivial logic into `scripts/combat/` or `scripts/strategic/`.
 - **Single-owner concurrency rule:** Never let two parallel agents edit `scripts/playtest.gd` or `scripts/strategic/strategic_state.gd` at the same time. Treat both as single-owner files and assign explicit non-overlapping folders/files to parallel workers.
 
 ## 4. Build Verification, Git & Completion Checklist
