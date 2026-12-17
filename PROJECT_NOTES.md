@@ -3211,9 +3211,10 @@ Answered 2026-12-06: search time is 5 to 10 game minutes (30 to 60 ten-second tu
    at stake). Exceptions: Hard-liners ("die-hards") and Glory-seekers ("glory hounds"). Plan: a
    battle stakes setting (Ordinary / Must hold) on the deployment screen; Must hold makes striking
    rare; Hard-liners and Glory-seekers rarely strike whatever the stakes.
-11. Fleet logistics (owner, 2026-12-06: Daedalus "doubles as a fleet logistics and supply vessel").
-   Daedalus has cargo_tons in its data but nothing uses it yet. Ideas: resupply missiles and
-   countermissiles to ships alongside, spares for damage control, carried between battles.
+11. Fleet logistics (owner, 2026-12-06; **in-battle resupply/repair DROPPED by owner 2026-12-16**):
+    `Daedalus` has `cargo_tons` in its data; supply vessels may still appear in tactical battles,
+    but will **not** resupply missiles/CMs or repair ships mid-battle (resupply and repairs stay strictly
+    on the strategic 4X layer between battles).
 12. Adjustable game speed (owner, 2026-12-07; BUILT in Build 93 — verify in Godot). Speed multiplier (e.g. 1x / 2x / 4x / 8x) during
    cycle execution so quiet stretches like scouting and long approaches pass quickly without
    changing the underlying 0.05 s physics step; optional auto-drop to 1x on new contact or incoming
@@ -3416,6 +3417,7 @@ Battle map (requested 2026-12-05, "soon"):
 1. **Automated Fleet Patrol Schedules — BUILT in Build 184!** Players can right-click stars to build multi-system `Loop` or `Ping-Pong` patrol routes, monitor/pause/clear them from the Fleet Inspector Mission Strip, automatically intercept hostiles, and auto-return to friendly ports when readiness falls below `60%`.
 2. **Right-Click "Investigate System" Order — BUILT in Build 184!** Right-clicking a star (or Orrery empty space) dispatches an active-sensor gravitic sweep (`1.65x` reach) that uncovers concealed Pirate Bases, unmasks Q-ships and skirting raiders, purges ONI sensor fouling, and logs an ONI Recon report.
 3. **Pirate & Raider Backline Skirt-Past AI — BUILT in Build 184!** Pirates and bold/fast AI raider task forces use risk-weighted multi-hop routing to bypass forts, sensor nets, and active patrol pickets, arrive on off-axis flank bearings, skirt around in-system defenders/sensor domes to hit backline depots and convoys, and disengage if heavier warships close in.
+4. **Follow-up (owner, 2026-12-16, queued for next session):** Add a physical sublight **"Burn to Departure Point"** phase before patrolling/departing player fleets start hyperspace or wormhole transit, so fleets across the star system fly at normal sublight speed to the Hyper-Limit/Wormhole Terminus instead of visibly rocketing across the Orrery inside the departure interpolation window.
 
 ## 6b. Future scenarios: officer casualties (noted 2026-12-04, not scheduled)
 
