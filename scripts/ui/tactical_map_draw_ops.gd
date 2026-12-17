@@ -1,0 +1,1362 @@
+extends RefCounted
+# Tactical map canvas rendering, replay visualization, silhouettes, trails, arcs, wedge glow,
+# and stealth/ping overlays (extracted from playtest.gd, Build 190).
+
+const ContactManagerType = preload("res://scripts/sensors/contact_manager.gd")
+const ControlGroupsType = preload("res://scripts/combat/control_groups.gd")
+const DamageResolverType = preload("res://scripts/damage_resolver.gd")
+const FiringArcsType = preload("res://scripts/combat/firing_arcs.gd")
+const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
+const LightSpeedType = preload("res://scripts/combat/light_speed.gd")
+const MapOverlayConfigType = preload("res://scripts/ui/map_overlay_config.gd")
+const MissileTypesType = preload("res://scripts/combat/missile_types.gd")
+const QShipOpsType = preload("res://scripts/combat/qship_ops.gd")
+const ShipCadRendererType = preload("res://scripts/ui/ship_cad_renderer.gd")
+const ShipSilhouetteType = preload("res://scripts/ui/ship_silhouette.gd")
+const SilentRunningType = preload("res://scripts/combat/silent_running.gd")
+const StealthType = preload("res://scripts/combat/stealth.gd")
+const VectorVfxType = preload("res://scripts/ui/vector_vfx.gd")
+
+const CONTACT_PULSE_COL_FRIENDLY := Color(0.55, 0.85, 1.0)
+
+var g
+
+
+func _init(host) -> void:
+	g = host
+
+
+func draw_map() -> void:
+	var draw_start_us: int = Time.get_ticks_usec()
+	var g_size: Vector2 = g.size
+	var map_h: float = g_size.y - float(g._cmd_panel_h())
+	if g.titanic_vfx_layer != null:
+		var show_tmm: bool = (g.main_menu_ui == null or not bool(g.main_menu_ui.visible)) and (g.strategic_ui == null or not bool(g.strategic_ui.visible)) and not bool(g.replay_mode)
+		g.titanic_vfx_layer.visible = show_tmm
+		g.titanic_vfx_layer.begin_frame()
+	var fleet_arr: Array = g.fleet
+	var framed: Array = g._living(fleet_arr)
+	if framed.is_empty():
+		framed = fleet_arr
+	var bounds: Rect2 = Rect2(Vector2((framed[0] as Dictionary)["pos"]), Vector2.ZERO) if not framed.is_empty() else Rect2()
+	for s_item in framed:
+		var s_f: Dictionary = s_item
+		bounds = bounds.expand(Vector2(s_f["pos"]))
+	var cur_state: String = str(g.state)
+	if cur_state == "place":
+		if g.scenario_rt != null and not (g.scenario_rt.friendly_zones() as Array).is_empty():
+			for zp in (g.scenario_rt.all_zone_and_terrain_points() as Array):
+				bounds = bounds.expand(Vector2(zp))
+		else:
+			for zp2 in (g._zone_corners() as Array):
+				bounds = bounds.expand(Vector2(zp2))
+	if bool(g.cam_follow):
+		g.cam_pos = bounds.get_center()
+	var mid_world: Vector2 = Vector2(g.cam_pos)
+	var span: float = maxf(60.0, maxf(bounds.size.x, bounds.size.y) * 1.4)
+	var px: float = minf(g_size.x, map_h) * 0.8 / span * float(g.zoom)
+	var mid_screen: Vector2 = Vector2(g_size.x * 0.5, map_h * 0.5)
+	var font: Font = ThemeDB.fallback_font
+
+	_draw_background(g_size.y, mid_world, px)
+	if g.vector_vfx != null and not bool(g.replay_mode) and cur_state != "edit_scenario":
+		g.vector_vfx.draw_warp_grid(g, mid_world, mid_screen, px, map_h)
+	if bool(g.replay_mode) and g.replay_log != null:
+		_draw_replay_snapshot(map_h, mid_screen, px, font)
+		return
+
+	g.last_px = px
+	g.last_mid_world = mid_world
+	g.last_mid_screen = mid_screen
+	if cur_state == "place":
+		g._draw_friendly_zones()
+	var screen: Dictionary = {}
+	var enemy_intel_map: Dictionary = {}
+	var det_cache: Dictionary = g.frame_detected_cache
+	det_cache.clear()
+	for s_item2 in fleet_arr:
+		var s: Dictionary = s_item2
+		var sid_k: String = str(s["id"])
+		if bool(g._is_hostile(s)):
+			var einfo: Dictionary = g._viewer_sighting_info(s)
+			enemy_intel_map[sid_k] = einfo
+			det_cache[sid_k] = bool(einfo["held"])
+			var e_wpos: Vector2 = Vector2(einfo["pos"]) if (bool(einfo["held"]) and float(einfo["lag"]) >= 1.0) else Vector2(s["pos"])
+			screen[sid_k] = mid_screen + (e_wpos - mid_world) * px
+		else:
+			screen[sid_k] = mid_screen + (Vector2(s["pos"]) - mid_world) * px
+	var sel_ship: String = str(g.selected_ship)
+	var lg: Array = g.launch_group
+	g.frame_detected_frame = Engine.get_process_frames()
+	g.frame_detected_sel = sel_ship
+	g.frame_detected_lg_size = lg.size()
+	var active: Dictionary = g._active_friendly()
+	var active_screen: Vector2 = Vector2(screen.get(str(active.get("id", "")), mid_screen))
+	g.last_player_screen = active_screen
+	var v_margin: float = float(g.VIEW_MARGIN)
+	var view: Rect2 = Rect2(-v_margin, -v_margin, g_size.x + 2.0 * v_margin, g_size.y + 2.0 * v_margin)
+
+	if bool(g.map_overlay.layer_enabled("selection_web")) and lg.size() > 1 and screen.has(str(lg[0])):
+		for i in range(1, lg.size()):
+			if screen.has(str(lg[i])):
+				_draw_dotted_link(Vector2(screen[str(lg[0])]), Vector2(screen[str(lg[i])]), Color(0.9, 0.75, 0.2, 0.9))
+
+	var is_aiming_now: bool = bool(g.fire_aiming) or bool(g.blind_aiming) or bool(g.probe_aiming) or bool(g.board_aiming)
+	var peek_rings: bool = bool(g.arcs_pinned) or (GameSettingsType.hotkey_held("peek_arcs") and not bool(g._typing_in_field()))
+	var ringed: Dictionary = g._ship(sel_ship)
+	if bool(g.map_overlay.show_range_rings(is_aiming_now, peek_rings)) and not ringed.is_empty() and (not bool(g._is_hostile(ringed)) or bool(g._detected_ship(ringed))):
+		var rc: Vector2 = Vector2(screen[str(ringed["id"])])
+		_draw_range_ring(ringed, 28.0, Color(0.3, 1.0, 0.3), "28: book band limit", rc, mid_world, mid_screen, px, font)
+		_draw_range_ring(ringed, 56.0, Color(1.0, 0.9, 0.3), "56", rc, mid_world, mid_screen, px, font)
+		_draw_range_ring(ringed, 90.0, Color(1.0, 0.4, 0.3), "90", rc, mid_world, mid_screen, px, font)
+		var b_reach: int = int(g._beam_reach(ringed))
+		_draw_range_ring(ringed, float(b_reach), Color(0.6, 0.9, 1.0), "beam reach %d" % b_reach, rc, mid_world, mid_screen, px, font)
+
+	for p_item in (g.pings as Array):
+		_draw_ping(p_item as Dictionary, mid_world, mid_screen, px, font)
+	for pr_item in (g.probes as Array):
+		g._draw_probe(pr_item as Dictionary, mid_world, mid_screen, px, font)
+	g._draw_probe_killers(mid_world, mid_screen, px)
+	g.withdraw_ops._draw_edge(mid_world, mid_screen, px, font)
+	g.sensor_assets_ops._draw_light_signals(mid_world, mid_screen, px, font)
+	if g.scenario_rt != null:
+		g.scenario_rt.draw_terrain_and_entities(mid_world, mid_screen, px, font)
+	g.sensor_assets_ops._draw_minefields(mid_world, mid_screen, px, font)
+	_draw_move_orders(mid_world, mid_screen, px, font)
+
+	var ship_trail_pts := PackedVector2Array()
+	var ship_trail_cols := PackedColorArray()
+	for s_tr in fleet_arr:
+		var s_t: Dictionary = s_tr
+		if not bool(g._is_hostile(s_t)) or bool(g._detected_ship(s_t)):
+			_append_trail_batch(str(s_t["id"]), mid_world, mid_screen, px, Color(g._ship_color(s_t)), view, ship_trail_pts, ship_trail_cols)
+	if not ship_trail_pts.is_empty():
+		g.draw_multiline_colors(ship_trail_pts, ship_trail_cols, 1.5)
+
+	var cms_arr: Array = g.cms
+	var tri_pts: PackedVector2Array = g._batch_tri_pts
+	var tri_cols: PackedColorArray = g._batch_tri_cols
+	var tri_idx: PackedInt32Array = g._batch_tri_idx
+	if not cms_arr.is_empty():
+		var cm_trail_pts := PackedVector2Array()
+		var cm_trail_cols := PackedColorArray()
+		var cm_cross_pts := PackedVector2Array()
+		var cm_cross_cols := PackedColorArray()
+		var cm_halo_pts := PackedVector2Array()
+		var cm_halo_cols := PackedColorArray()
+		tri_pts.clear()
+		tri_cols.clear()
+		tri_idx.clear()
+		var cm_r: float = 3.5
+		var cm_cross_col := Color(1.0, 1.0, 1.0, 0.6)
+		var host_cm_col: Color = g.HOSTILE_CM_COL
+		var frnd_cm_col: Color = g.FRIENDLY_CM_COL
+		for cm_item in cms_arr:
+			var cm: Dictionary = cm_item
+			var cs: Vector2 = mid_screen + (Vector2(cm["pos"]) - mid_world) * px
+			if not view.has_point(cs):
+				continue
+			var cm_hostile: bool = str(cm.get("side", "friendly")) == "hostile"
+			var cm_col: Color = host_cm_col if cm_hostile else frnd_cm_col
+			var cm_vel: Vector2 = Vector2(cm["vel"])
+			if cm_vel.length_squared() > 0.0001:
+				var cm_back: Vector2 = cs - cm_vel.normalized() * 12.0
+				cm_trail_pts.append(cs)
+				cm_trail_pts.append(cm_back)
+				cm_trail_cols.append(Color(cm_col, 0.65))
+			cm_halo_pts.append(cs + Vector2(-5.5, 0.0))
+			cm_halo_pts.append(cs + Vector2(5.5, 0.0))
+			cm_halo_cols.append(Color(cm_col, 0.22))
+			_append_quad_tri(cs + Vector2(0.0, -cm_r), cs + Vector2(cm_r, 0.0), cs + Vector2(0.0, cm_r), cs + Vector2(-cm_r, 0.0), cm_col)
+			cm_cross_pts.append(cs + Vector2(-5.0, 0.0))
+			cm_cross_pts.append(cs + Vector2(5.0, 0.0))
+			cm_cross_cols.append(cm_cross_col)
+			cm_cross_pts.append(cs + Vector2(0.0, -5.0))
+			cm_cross_pts.append(cs + Vector2(0.0, 5.0))
+			cm_cross_cols.append(cm_cross_col)
+		if not cm_halo_pts.is_empty():
+			g.draw_multiline_colors(cm_halo_pts, cm_halo_cols, 10.0)
+		if not cm_trail_pts.is_empty():
+			g.draw_multiline_colors(cm_trail_pts, cm_trail_cols, 1.5)
+		if not tri_idx.is_empty():
+			RenderingServer.canvas_item_add_triangle_array(g.get_canvas_item(), tri_idx, tri_pts, tri_cols)
+		if not cm_cross_pts.is_empty():
+			g.draw_multiline_colors(cm_cross_pts, cm_cross_cols, 1.0)
+
+	var missiles_arr: Array = g.missiles
+	var salvos_in_view: int = 0
+	for m_v in missiles_arr:
+		var mv_d: Dictionary = m_v
+		if not bool(mv_d["dead"]) and view.has_point(mid_screen + (Vector2(mv_d["pos"]) - mid_world) * px):
+			salvos_in_view += 1
+	var crowded: bool = salvos_in_view > int(g.map_overlay.salvo_label_limit())
+	var msl_trail_pts := PackedVector2Array()
+	var msl_trail_cols := PackedColorArray()
+	var msl_outline_pts := PackedVector2Array()
+	var msl_outline_cols := PackedColorArray()
+	tri_pts.clear()
+	tri_cols.clear()
+	tri_idx.clear()
+	var missile_len: float = clampf(5.0 + px * 0.13, 5.0, 19.0)
+	var missile_w: float = clampf(2.4 + px * 0.045, 2.4, 7.5)
+	var msl_labels: Array = []
+	var sel_id: int = int(g.selected_id)
+	var m_speed: float = float(g.MISSILE_SPEED)
+	var hover_pt: Vector2 = Vector2(g.map_hover)
+	var frnd_msl_col: Color = g.FRIENDLY_MSL_COL
+	var frnd_coast_col: Color = g.FRIENDLY_MSL_COAST_COL
+	var host_close_col: Color = g.HOSTILE_MSL_CLOSE_COL
+	var host_mid_col: Color = g.HOSTILE_MSL_MID_COL
+	var host_far_col: Color = g.HOSTILE_MSL_FAR_COL
+	var host_coast_col: Color = g.HOSTILE_MSL_COAST_COL
+	var frnd_trail_col: Color = g.FRIENDLY_MSL_TRAIL_COL
+	var host_trail_col: Color = g.HOSTILE_MSL_TRAIL_COL
+	for m_item in missiles_arr:
+		var m: Dictionary = m_item
+		if bool(m["dead"]) or (bool(g._is_hostile_salvo(m)) and not bool(g._detected(m))):
+			continue
+		var ms: Vector2 = mid_screen + (Vector2(m["pos"]) - mid_world) * px
+		if not view.has_point(ms):
+			continue
+		if int(m["id"]) == sel_id:
+			g.draw_arc(ms, 9.5, 0.0, TAU, 24, Color(1, 1, 1), 1.5)
+		var tgt: Dictionary = m["target"]
+		var d: float = Vector2(m["pos"]).distance_to(Vector2(tgt["pos"]))
+		var hostile_msl: bool = bool(g._is_hostile_salvo(m))
+		var m_powered: bool = bool(m.get("powered", true))
+		var col: Color = frnd_msl_col
+		if hostile_msl:
+			if not m_powered:
+				col = host_coast_col
+			elif d <= 28.0:
+				col = host_close_col
+			elif d <= 56.0:
+				col = host_mid_col
+			else:
+				col = host_far_col
+		else:
+			col = frnd_msl_col if m_powered else frnd_coast_col
+		var trail_base_col: Color = host_trail_col if hostile_msl else frnd_trail_col
+		var m_vel: Vector2 = Vector2(m["vel"])
+		var missile_dir: Vector2 = m_vel.normalized() if m_vel.length_squared() > 0.000001 else Vector2.RIGHT
+		var missile_perp := Vector2(-missile_dir.y, missile_dir.x)
+		var trail: Array = m.get("trail", [])
+		if not trail.is_empty():
+			var t_count: int = trail.size()
+			var prev_tp: Vector2 = mid_screen + (Vector2(trail[0]) - mid_world) * px
+			for ti in range(1, t_count):
+				var cur_tp: Vector2 = mid_screen + (Vector2(trail[ti]) - mid_world) * px
+				msl_trail_pts.append(prev_tp)
+				msl_trail_pts.append(cur_tp)
+				msl_trail_cols.append(Color(trail_base_col, 0.55 * float(ti) / float(t_count)))
+				prev_tp = cur_tp
+			msl_trail_pts.append(prev_tp)
+			msl_trail_pts.append(ms)
+			msl_trail_cols.append(Color(trail_base_col, 0.55))
+		if g.titanic_vfx_layer != null and bool(g.titanic_vfx_layer.visible) and m_powered:
+			g.titanic_vfx_layer.add_salvo_glow(ms, missile_len * 1.15, Color(col.r, col.g, col.b, 0.34))
+		if hostile_msl:
+			var e_w: float = missile_w * 1.25
+			var v0: Vector2 = ms + missile_dir * (missile_len * 1.1)
+			var v1: Vector2 = ms - missile_dir * (missile_len * 0.65) + missile_perp * e_w
+			var v2: Vector2 = ms - missile_dir * (missile_len * 0.25)
+			var v3: Vector2 = ms - missile_dir * (missile_len * 0.65) - missile_perp * e_w
+			_append_quad_tri(v0, v1, v2, v3, col)
+			var ocol: Color = Color(1.0, 0.92, 0.45, 0.95) if d <= 28.0 else Color(1.0, 0.72, 0.55, 0.65)
+			msl_outline_pts.append(v0)
+			msl_outline_pts.append(v1)
+			msl_outline_cols.append(ocol)
+			msl_outline_pts.append(v1)
+			msl_outline_pts.append(v2)
+			msl_outline_cols.append(ocol)
+			msl_outline_pts.append(v2)
+			msl_outline_pts.append(v3)
+			msl_outline_cols.append(ocol)
+			msl_outline_pts.append(v3)
+			msl_outline_pts.append(v0)
+			msl_outline_cols.append(ocol)
+		else:
+			var f0: Vector2 = ms + missile_dir * missile_len
+			var f1: Vector2 = ms - missile_dir * (missile_len * 0.55) + missile_perp * missile_w
+			var f2: Vector2 = ms - missile_dir * (missile_len * 0.35)
+			var f3: Vector2 = ms - missile_dir * (missile_len * 0.55) - missile_perp * missile_w
+			_append_quad_tri(f0, f1, f2, f3, col)
+		var eta: float = d / m_speed
+		var mt_t: String = MissileTypesType.short_tag(str(m.get("missile_type", "standard")))
+		var m_pfx: String = (mt_t + " ") if mt_t != "" else ""
+		var ltag: String = m_pfx + ("LINK " if bool(m.get("linked", false)) else ("RV " if (int(m.get("link_id", 0)) > 0 and not bool(m.get("link_merged", false))) else ""))
+		if bool(m.get("linked", false)):
+			var link_ring_col: Color = Color(1.0, 0.42, 0.3, 0.9) if hostile_msl else Color(0.5, 0.94, 1.0, 0.85)
+			g.draw_arc(ms, 7.5, 0.0, TAU, 16, link_ring_col, 1.5)
+		if int(m["id"]) == sel_id or ms.distance_to(hover_pt) <= 14.0:
+			msl_labels.append([ms + Vector2(8, -6), "%s#%d  ×%d  %d hexes  %.0f s" % [ltag, int(m["id"]), int(m["n"]), int(round(d)), eta], col])
+		elif not crowded or bool(m.get("linked", false)) or str(tgt.get("id", "")) == sel_ship or str((m["shooter"] as Dictionary).get("id", "")) == sel_ship:
+			msl_labels.append([ms + Vector2(8, -6), "%s×%d" % [ltag, int(m["n"])], col])
+
+	if not msl_trail_pts.is_empty():
+		g.draw_multiline_colors(msl_trail_pts, msl_trail_cols, clampf(1.2 + px * 0.02, 1.2, 2.6))
+	if not tri_idx.is_empty():
+		RenderingServer.canvas_item_add_triangle_array(g.get_canvas_item(), tri_idx, tri_pts, tri_cols)
+	if not msl_outline_pts.is_empty():
+		g.draw_multiline_colors(msl_outline_pts, msl_outline_cols, 1.2)
+	for lbl_item in msl_labels:
+		var lbl_arr: Array = lbl_item
+		g.draw_string(font, lbl_arr[0] as Vector2, str(lbl_arr[1]), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, lbl_arr[2] as Color)
+
+	var l_groups: Dictionary = g.link_groups
+	for lid_k in l_groups.keys():
+		var lgrp: Dictionary = l_groups[lid_k]
+		if bool(lgrp.get("merged", false)) or str(lgrp.get("side", "friendly")) == "hostile":
+			continue
+		var rv_s: Vector2 = mid_screen + (Vector2(lgrp["rv"]) - mid_world) * px
+		if view.has_point(rv_s):
+			g.draw_arc(rv_s, 10.0, 0.0, TAU, 24, Color(0.5, 0.94, 1.0, 0.65), 1.5)
+			g.draw_string(font, rv_s + Vector2(12, 4), "RV #%d" % int(lid_k), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.5, 0.94, 1.0, 0.85))
+	var neon_beams_active: bool = g.vector_vfx != null and g.vector_vfx.neon_canvas != null and bool(g.vector_vfx.neon_canvas.visible)
+	for fx_b in (g.beam_effects as Array):
+		var effect: Dictionary = fx_b
+		var from_ship: Dictionary = effect["from"]
+		var to_ship: Dictionary = effect["to"]
+		var a: Vector2 = mid_screen + (Vector2(from_ship["pos"]) - mid_world) * px
+		var b: Vector2 = mid_screen + (Vector2(to_ship["pos"]) - mid_world) * px
+		if not view.intersects(Rect2(a, Vector2.ZERO).expand(b)):
+			continue
+		var shooter_half: float = float(g._ship_screen_half_length(from_ship, px))
+		a = Vector2(g._muzzle_screen(from_ship, Vector2(to_ship["pos"]), a, float(from_ship["facing"]), shooter_half, int(g._ship_tons(from_ship))))
+		if not neon_beams_active:
+			var alpha: float = 1.0 - float(effect["age"]) / float(effect["duration"])
+			var is_graser: bool = bool(effect.get("graser", false))
+			var beam_col: Color = Color(1.0, 0.86, 0.35, alpha) if is_graser else Color(0.3, 0.85, 1.0, alpha)
+			for beam_index in range(mini(5, int(effect["count"]))):
+				var offset := Vector2(0, float(beam_index - 2) * 2.0)
+				g.draw_line(a + offset, b + offset, beam_col, 2.4 if is_graser else 2.0)
+		if not bool(g._is_hostile(from_ship)) or bool(g._detected_ship(from_ship)):
+			g._draw_muzzle_flash(a, float(effect["age"]), shooter_half)
+	g._draw_explosions(mid_world, mid_screen, px)
+	g._draw_ew_bursts_pods_and_debris(mid_world, mid_screen, px, view, font)
+	if g.pod_ops != null:
+		g.pod_ops.draw_pods(g)
+	if g.lac_ops != null:
+		g.lac_ops.draw_lacs(g)
+	if g.vector_vfx != null:
+		g.vector_vfx.draw_wreck_chunks(g, mid_world, mid_screen, px, view, font)
+
+	var frame_lbls: Array = g._frame_ship_labels
+	frame_lbls.clear()
+	var friendlies_arr: Array = g.friendlies
+	var hostiles_arr: Array = g.hostiles
+	for s_fr in friendlies_arr:
+		var sf: Dictionary = s_fr
+		var sf_id: String = str(sf["id"])
+		if view.has_point(Vector2(screen[sf_id])):
+			_draw_ship(sf, Vector2(screen[sf_id]), Color(g._ship_color(sf)), font)
+	for e_hs in hostiles_arr:
+		var e: Dictionary = e_hs
+		var e_id: String = str(e["id"])
+		if bool(g._detected_ship(e)) and view.has_point(Vector2(screen[e_id])):
+			var einfo2: Dictionary = enemy_intel_map.get(e_id, {})
+			var e_lag: float = float(einfo2.get("lag", 0.0)) if bool(einfo2.get("held", false)) else 0.0
+			var e_face: float = float(einfo2.get("facing", float(e["facing"]))) if e_lag >= 1.0 else NAN
+			_draw_ship(e, Vector2(screen[e_id]), Color(g._ship_color(e)), font, e_lag, e_face)
+		elif int(g.contact_manager.quality("friendly", e_id)) == ContactManagerType.Quality.LOST:
+			var e_contact: Dictionary = g.contact_manager.get_contact("friendly", e_id)
+			var estimated: Vector2 = Vector2(e_contact.get("estimated_position", e["pos"]))
+			var lost_screen: Vector2 = mid_screen + (estimated - mid_world) * px
+			var uncertainty: float = maxf(10.0, float(e_contact.get("uncertainty", 0.0)) * px)
+			if VectorVfxType.circle_perimeter_intersects_rect(lost_screen, uncertainty, view):
+				g.draw_arc(lost_screen, uncertainty, 0.0, TAU, 48, Color(1.0, 0.5, 0.3, 0.35), 2.0)
+			if view.has_point(lost_screen):
+				g.draw_string(font, lost_screen + Vector2(10, -10), "LOST: %s" % g._shown_name(e), HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(1.0, 0.65, 0.4, 0.7))
+	if not frame_lbls.is_empty():
+		var placed_lbls: Dictionary = MapOverlayConfigType.layout_non_overlapping_labels(frame_lbls)
+		for lbl_raw in frame_lbls:
+			var litem: Dictionary = lbl_raw
+			var lid: String = str(litem["id"])
+			var lpos: Vector2 = Vector2(placed_lbls.get(lid, litem["pos"]))
+			g.draw_string(font, lpos, str(litem["text"]), HORIZONTAL_ALIGNMENT_LEFT, -1, int(litem["font_size"]), litem["color"] as Color)
+	for fx_sh in (g.shimmer_effects as Array):
+		var fx: Dictionary = fx_sh
+		var hit_ship: Dictionary = fx["ship"]
+		if not bool(hit_ship["alive"]) or (bool(g._is_hostile(hit_ship)) and (not bool(g._detected_ship(hit_ship)) or int(g._id_stage(hit_ship)) == int(g.ID_NONE))):
+			continue
+		var hit_screen: Vector2 = Vector2(screen[str(hit_ship["id"])])
+		if not view.has_point(hit_screen):
+			continue
+		g._draw_shimmer(str(fx["side"]), int(g._ship_tons(hit_ship)), hit_screen, float(hit_ship["facing"]), float(g._ship_screen_half_length(hit_ship, px)),
+			clampf(float(fx["age"]) / float(fx["duration"]), 0.0, 1.0), float(fx["strength"]))
+	if g.vector_vfx == null or g.vector_vfx.neon_canvas == null:
+		g.light_show_ops._draw_light_show(mid_world, mid_screen, px)
+	g.boarding_ops._draw_boarding(mid_world, mid_screen, px, font)
+	if g.scenario_editor != null:
+		g.scenario_editor.draw_editor(mid_world, mid_screen, px, font)
+	if g.scenario_rt != null:
+		g.scenario_rt.draw_objectives_hud(font)
+
+	var forms: Dictionary = g.formations
+	if bool(g.map_overlay.layer_enabled("formation_guides")):
+		for fid_f in forms.keys():
+			var f_dict: Dictionary = forms[fid_f]
+			if bool(g._is_hostile(g._ship(str(f_dict.get("lead_id", ""))))):
+				continue
+			var centre: Vector2 = mid_screen + (Vector2((f_dict["anchor"] as Dictionary)["pos"]) - mid_world) * px
+			g.draw_line(centre + Vector2(-5, 0), centre + Vector2(5, 0), Color(0.6, 0.85, 1.0, 0.5), 1.0)
+			g.draw_line(centre + Vector2(0, -5), centre + Vector2(0, 5), Color(0.6, 0.85, 1.0, 0.5), 1.0)
+	for s_st in friendlies_arr:
+		var ss: Dictionary = s_st
+		var station: Variant = g._formation_station(ss)
+		if station == null or not bool(ss["alive"]):
+			continue
+		var on_station: bool = bool(ss.get("formation_settled", false))
+		if not bool(g.map_overlay.show_formation_station(on_station)):
+			continue
+		var st_vec: Vector2 = Vector2(station)
+		var station_screen: Vector2 = mid_screen + (st_vec - mid_world) * px
+		var ring_color: Color = Color(0.6, 0.85, 1.0, 0.35) if on_station else Color(1.0, 0.72, 0.2, 0.7)
+		g.draw_arc(station_screen, 5.0, 0.0, TAU, 16, ring_color, 1.0 if on_station else 1.5)
+		if Vector2(ss["pos"]).distance_to(st_vec) > 1.5:
+			g.draw_line(Vector2(screen[str(ss["id"])]), station_screen, Color(ring_color.r, ring_color.g, ring_color.b, 0.3), 1.0)
+
+	for e_esc in hostiles_arr:
+		var ee: Dictionary = e_esc
+		var ward_key: String = str(ee.get("ai_escort_of", ""))
+		if ward_key != "" and bool(ee["alive"]) and screen.has(ward_key) and bool(g._detected_ship(ee)) and bool(g._detected_ship(g._ship(ward_key))):
+			_draw_dotted_link(Vector2(screen[str(ee["id"])]), Vector2(screen[ward_key]), Color(1.0, 0.55, 0.35, 0.55))
+
+	var aim: Dictionary = g._target_of(active) if not active.is_empty() else {}
+	if not aim.is_empty() and bool(g._detected_ship(aim)) and bool(g._is_hostile(aim)):
+		var tc: Vector2 = Vector2(screen[str(aim["id"])])
+		for k in range(4):
+			var a0: float = PI / 4.0 + float(k) * PI / 2.0 - 0.35
+			g.draw_arc(tc, 22.0, a0, a0 + 0.7, 8, Color(1.0, 0.3, 0.25, 0.9), 2.0)
+
+	for fl_item in (g.flash as Array):
+		var fl: Dictionary = fl_item
+		var fs: Vector2 = mid_screen + (Vector2(fl["pos"]) - mid_world) * px + Vector2(-8, -18 - 14.0 * float(fl["age"]))
+		g.draw_string(font, fs, str(fl["text"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(1, 0.3, 0.3, clampf(1.0 - float(fl["age"]) / 2.5, 0.0, 1.0)))
+
+	if GameSettingsType.chatter_callouts_enabled() and g.bridge_chatter != null and not (g.bridge_chatter.active_callouts as Array).is_empty():
+		_draw_bridge_callouts(mid_world, mid_screen, px, view, font)
+	if bool(g.box_active):
+		_draw_marquee_box(mid_world, mid_screen, px, font)
+
+	if bool(g.map_overlay.show_firing_arcs(is_aiming_now, peek_rings)) and not ringed.is_empty() and (not bool(g._is_hostile(ringed)) or bool(g._detected_ship(ringed))):
+		_draw_arcs(ringed, Vector2(screen[str(ringed["id"])]), px, Color(g._ship_color(ringed)))
+	for s_w in fleet_arr:
+		var sw: Dictionary = s_w
+		if not bool(g._is_hostile(sw)) or bool(g._detected_ship(sw)):
+			_draw_wedge(sw, Vector2(screen[str(sw["id"])]))
+	if cur_state == "plan" and bool(active.get("alive", false)) and not ringed.is_empty() and not bool(g._is_hostile(ringed)):
+		_draw_wheel(mid_screen + (Vector2((g._helm_ship() as Dictionary)["pos"]) - mid_world) * px, font)
+	var tl_hover: bool = g.timeline_strip != null and bool(g.timeline_strip.visible) and (g.timeline_strip.get_global_rect() as Rect2).has_point(g.get_global_mouse_position())
+	if cur_state == "plan" and bool(g._any_alive(friendlies_arr)) and bool(g.map_overlay.show_ghost_paths(tl_hover)):
+		_draw_ghosts(mid_world, mid_screen, px, font)
+
+	var p_draw_ms: float = lerpf(float(g.perf_draw_ms), float(Time.get_ticks_usec() - draw_start_us) / 1000.0, 0.15)
+	g.perf_draw_ms = p_draw_ms
+	if bool(g.map_overlay.layer_enabled("perf_readout")):
+		var s_spd: float = float(g.sim_speed)
+		var spd_tag: String = "   %s" % str(g.speed_label(s_spd)) if not is_equal_approx(s_spd, 1.0) else ""
+		var view_tag: String = "   [%s]" % MapOverlayConfigType.label_for(str(g.map_overlay.preset))
+		var p_sim_ms: float = float(g.perf_sim_ms)
+		var p_pred_ms: float = float(g.perf_predict_ms)
+		var perf_text: String = "Build %s%s%s   %d fps   sim %.1f ms   draw %.1f ms   preview %.1f ms   %d ships" % [str(g.BUILD_LABEL), view_tag, spd_tag, Engine.get_frames_per_second(), p_sim_ms, p_draw_ms, p_pred_ms, (g._living(fleet_arr) as Array).size()]
+		var perf_color: Color = Color(0.62, 0.72, 0.8, 0.8) if p_sim_ms < 10.0 and p_draw_ms < 12.0 and Engine.get_frames_per_second() >= 30 else Color(1.0, 0.72, 0.2, 0.9)
+		g.draw_string(font, Vector2(g_size.x - 590.0, map_h - 8.0), perf_text, HORIZONTAL_ALIGNMENT_RIGHT, 580.0, 11, perf_color)
+	if g.titanic_vfx_layer != null:
+		g.titanic_vfx_layer.commit_frame()
+	if g.vector_vfx != null:
+		g.vector_vfx.sync_overlay(mid_world, mid_screen, px, map_h)
+
+
+func _draw_move_orders(mid_world: Vector2, mid_screen: Vector2, px: float, font: Font) -> void:
+	if bool(g.replay_mode):
+		return
+	var blind_col: Color = g.BLIND_AIM_COL
+	for s_item in (g.friendlies as Array):
+		var s: Dictionary = s_item
+		if bool(s.get("probe_queued", false)) and bool(s["alive"]):
+			var from_s: Vector2 = mid_screen + (Vector2(s["pos"]) - mid_world) * px
+			g.draw_dashed_line(from_s, from_s + Vector2.from_angle(float(s.get("probe_aim", 0.0))) * 60.0, Color(0.4, 0.95, 1.0, 0.8), 1.5, 5.0)
+		if bool(s.get("fire_queued", false)) and bool(s["alive"]):
+			var aim_at: Dictionary = g._manual_fire_target(s)
+			if not aim_at.is_empty():
+				var from_f: Vector2 = mid_screen + (Vector2(s["pos"]) - mid_world) * px
+				var to_f: Vector2 = mid_screen + (Vector2(aim_at["pos"]) - mid_world) * px
+				g.draw_dashed_line(from_f, to_f, Color(1.0, 0.35, 0.3, 0.75), 1.5, 6.0)
+				if bool(g._is_blind_point(aim_at)):
+					g._draw_aim_cross(to_f, Color(blind_col, 0.75))
+	for q_item in (g.queue as Array):
+		var q: Dictionary = q_item
+		if q.get("kind") != "salvo" or not q.has("blind_point"):
+			continue
+		var blind_ship: Dictionary = g._ship(str(q.get("shooter", "")))
+		if blind_ship.is_empty() or not bool(blind_ship["alive"]):
+			continue
+		var blind_from: Vector2 = mid_screen + (Vector2(blind_ship["pos"]) - mid_world) * px
+		var blind_to: Vector2 = mid_screen + (Vector2(q["blind_point"]) - mid_world) * px
+		g.draw_dashed_line(blind_from, blind_to, Color(blind_col, 0.6), 1.5, 6.0)
+		g._draw_aim_cross(blind_to, Color(blind_col, 0.7))
+	var f_aiming: bool = bool(g.fire_aiming)
+	var b_aiming: bool = bool(g.blind_aiming)
+	var m_pending: bool = bool(g.move_pending)
+	if (f_aiming or b_aiming) and str(g.state) == "plan":
+		var aim_screen: Vector2 = Vector2(g.move_end_screen) if m_pending else Vector2(g.map_hover)
+		var aim_col: Color = blind_col if b_aiming else Color(1.0, 0.35, 0.3)
+		var aimers: Array = []
+		if b_aiming:
+			for entry_i in (g._launch_group_ships() as Array):
+				var entry_d: Dictionary = entry_i
+				aimers.append(entry_d["ship"])
+		else:
+			aimers = g._posture_ships()
+		for aimer_i in aimers:
+			var aimer: Dictionary = aimer_i
+			if aimer.is_empty() or not bool(aimer["alive"]):
+				continue
+			var aim_from: Vector2 = mid_screen + (Vector2(aimer["pos"]) - mid_world) * px
+			g.draw_dashed_line(aim_from, aim_screen, Color(aim_col, 0.9), 1.5, 6.0)
+		g._draw_aim_cross(aim_screen, aim_col)
+		var aim_world: Vector2 = Vector2(g._screen_to_world(aim_screen))
+		var aim_lead: Dictionary = aimers[0] if not aimers.is_empty() else {}
+		if not aim_lead.is_empty():
+			var aim_range: float = Vector2(aim_lead["pos"]).distance_to(aim_world)
+			g.draw_string(font, aim_screen + Vector2(10, -8), "%s%d hexes" % ["BLIND  " if b_aiming or not bool(g._held_any(aim_lead)) else "", int(round(aim_range))], HORIZONTAL_ALIGNMENT_LEFT, -1, 12, aim_col)
+		if m_pending:
+			return
+	if bool(g.probe_aiming) and m_pending:
+		var ship_s: Vector2 = mid_screen + (Vector2((g._active_friendly() as Dictionary)["pos"]) - mid_world) * px
+		g.draw_dashed_line(ship_s, Vector2(g.move_end_screen), Color(0.4, 0.95, 1.0, 0.9), 1.5, 5.0)
+		return
+	var col := Color(0.55, 1.0, 0.62)
+	var forms: Dictionary = g.formations
+	for entry_m in (g._friendly_move_orders() as Array):
+		var m_arr: Array = entry_m
+		var h: Dictionary = m_arr[0]
+		var fid: int = int(m_arr[1])
+		var dest: Vector2 = Vector2(h["dest"])
+		var from: Vector2 = mid_screen + (Vector2(h["pos"]) - mid_world) * px
+		var to: Vector2 = mid_screen + (dest - mid_world) * px
+		var has_facing: bool = bool(h.get("dest_has_facing", false))
+		var heading: float = float(h["dest_facing"]) if has_facing else (dest - Vector2(h["pos"])).angle()
+		g.draw_dashed_line(from, to, Color(col, 0.6), 1.5, 8.0)
+		g._draw_move_marker(to, heading, has_facing, col)
+		if fid != 0:
+			for offset_i in ((forms[fid] as Dictionary).get("offsets", []) as Array):
+				var station: Vector2 = mid_screen + (dest + (offset_i as Vector2).rotated(heading) - mid_world) * px
+				g.draw_arc(station, 5.0, 0.0, TAU, 16, Color(col, 0.55), 1.5)
+		g.draw_string(font, to + Vector2(10, -8), "MOVE %d hx" % roundi(Vector2(h["pos"]).distance_to(dest)), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(col, 0.85))
+	if m_pending:
+		var m_start: Vector2 = Vector2(g.move_start_screen)
+		var m_end: Vector2 = Vector2(g.move_end_screen)
+		var drag: Vector2 = m_end - m_start
+		var dragged: bool = drag.length() >= float(g.MOVE_DRAG_MIN)
+		g._draw_move_marker(m_start, drag.angle(), dragged, Color(1.0, 1.0, 0.6))
+		if dragged:
+			g.draw_dashed_line(m_start, m_end, Color(1.0, 1.0, 0.6, 0.6), 1.0, 5.0)
+
+
+func _draw_ping(p: Dictionary, mid_world: Vector2, mid_screen: Vector2, px: float, font: Font) -> void:
+	var friendly: bool = str(p["side"]) == "friendly"
+	if not friendly and not bool(p["heard"]):
+		return
+	var age: float = float(g.game_time) - float(p["t0"])
+	var reach: float = LightSpeedType.PING_RADIUS_HEXES
+	var front: float = LightSpeedType.front_radius(age)
+	var centre: Vector2 = mid_screen + (Vector2(p["origin"]) - mid_world) * px
+	var base: Color = Color(0.4, 0.95, 1.0) if friendly else Color(1.0, 0.55, 0.3)
+	var fade: float = clampf(1.0 - age / (LightSpeedType.echo_seconds(reach) + 3.0), 0.0, 1.0)
+	var g_size: Vector2 = g.size
+	var v_margin: float = float(g.VIEW_MARGIN)
+	var ping_clip: Rect2 = Rect2(-v_margin, -v_margin, g_size.x + 2.0 * v_margin, g_size.y + 2.0 * v_margin)
+	var reach_px: float = reach * px
+	if VectorVfxType.circle_perimeter_intersects_rect(centre, reach_px, ping_clip):
+		g.draw_arc(centre, reach_px, 0.0, TAU, 128, Color(base, 0.15 * fade), 1.0)
+	if front < reach:
+		var front_px: float = maxf(1.0, front * px)
+		if VectorVfxType.circle_perimeter_intersects_rect(centre, front_px, ping_clip):
+			g.draw_arc(centre, front_px, 0.0, TAU, 128, Color(base, 0.9 - 0.5 * front / reach), 2.5)
+	var label: String = ("PING  " + str(p["emitter_name"])) if friendly else "ENEMY PING"
+	if ping_clip.has_point(centre):
+		g.draw_string(font, centre + Vector2(8, 14), label, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(base, 0.9 * fade))
+
+
+func _replay_ship_screen(snapshot: Dictionary, ship_id: String, center: Vector2, pixels: float, mid_screen: Vector2) -> Vector2:
+	for ship_item in (snapshot.get("ships", []) as Array):
+		var ship: Dictionary = ship_item
+		if str(ship.get("id", "")) == ship_id:
+			return mid_screen + (Vector2(ship.get("pos", Vector2.ZERO)) - center) * pixels
+	return Vector2(-10000, -10000)
+
+
+func _replay_ship_entry(snapshot: Dictionary, ship_id: String) -> Dictionary:
+	for ship_item in (snapshot.get("ships", []) as Array):
+		var ship: Dictionary = ship_item
+		if str(ship.get("id", "")) == ship_id:
+			return ship
+	return {}
+
+
+func _draw_replay_shimmer(snapshot: Dictionary, ship_id: String, side: String, hits: int, age: float, at: Vector2, replay_px: float) -> void:
+	var shim_s: float = float(g.SHIMMER_S)
+	if age >= shim_s or hits <= 0 or not (side in ["port", "starboard", "wedge"]):
+		return
+	var entry: Dictionary = _replay_ship_entry(snapshot, ship_id)
+	var live: Dictionary = g._ship(ship_id)
+	if entry.is_empty() or live.is_empty() or not bool(entry.get("alive", true)):
+		return
+	var tons: int = int(g._ship_tons(live))
+	var half_len: float = float(g._ship_half_length(tons, float(g._ship_scale(replay_px))))
+	g._draw_shimmer(side, tons, at, float(entry.get("facing", 0.0)), half_len, age / shim_s, clampf(float(hits) / 6.0, 0.35, 1.0))
+
+
+func _replay_missile_screen(snapshot: Dictionary, salvo_id: int, center: Vector2, pixels: float, mid_screen: Vector2) -> Vector2:
+	for m_item in (snapshot.get("missiles", []) as Array):
+		var missile: Dictionary = m_item
+		if int(missile.get("id", -1)) == salvo_id:
+			return mid_screen + (Vector2(missile.get("pos", Vector2.ZERO)) - center) * pixels
+	return Vector2(-10000, -10000)
+
+
+func _draw_marquee_box(mid_world: Vector2, mid_screen: Vector2, px: float, font: Font) -> void:
+	var b_start: Vector2 = Vector2(g.box_start)
+	var b_end: Vector2 = Vector2(g.box_end)
+	var rect: Rect2 = Rect2(b_start, b_end - b_start).abs()
+	var is_rem: bool = Input.is_key_pressed(KEY_ALT) or bool(g.box_press_remove)
+	var is_add: bool = (not is_rem) and (Input.is_key_pressed(KEY_CTRL) or Input.is_key_pressed(KEY_META) or Input.is_key_pressed(KEY_SHIFT) or bool(g.box_press_toggle))
+	var border_col: Color = Color(1.0, 0.62, 0.28, 0.94) if is_rem else (Color(0.38, 1.0, 0.66, 0.94) if is_add else Color(0.35, 0.92, 1.0, 0.94))
+	var fill_col := Color(border_col.r, border_col.g, border_col.b, 0.14)
+	g.draw_rect(rect, fill_col, true)
+	g.draw_rect(rect, border_col, false, 1.75)
+	var inside_cnt: int = 0
+	for s_item in (g.friendlies as Array):
+		var s: Dictionary = s_item
+		if not bool(s.get("alive", false)):
+			continue
+		var sc: Vector2 = mid_screen + (Vector2(s["pos"]) - mid_world) * px
+		if rect.has_point(sc):
+			inside_cnt += 1
+			g.draw_arc(sc, 20.0, 0.0, TAU, 32, border_col, 2.0)
+	var tag: String = ("-%d remove" % inside_cnt) if is_rem else (("+%d add" % inside_cnt) if is_add else ("%d ship%s" % [inside_cnt, "" if inside_cnt == 1 else "s"]))
+	var badge_pos: Vector2 = rect.end + Vector2(6.0, -4.0)
+	g.draw_string(font, badge_pos, tag, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, border_col)
+
+
+func _draw_bridge_callouts(mid_world: Vector2, mid_screen: Vector2, px: float, view: Rect2, font: Font) -> void:
+	var placed_rects: Array = []
+	var font_sz: int = 11
+	for item in (g.bridge_chatter.active_callouts as Array):
+		var c: Dictionary = item
+		var sid: String = str(c.get("ship_id", ""))
+		var sh: Dictionary = g._ship(sid)
+		var wp: Vector2 = Vector2(sh["pos"]) if (not sh.is_empty() and bool(sh.get("alive", false))) else Vector2(c.get("world_pos", Vector2.ZERO))
+		var sc: Vector2 = mid_screen + (wp - mid_world) * px
+		if not view.grow(80.0).has_point(sc):
+			continue
+		var age: float = float(c.get("age", 0.0))
+		var dur: float = maxf(0.5, float(c.get("duration", 2.6)))
+		var fade_in: float = clampf(age / 0.16, 0.0, 1.0)
+		var fade_out: float = clampf((dur - age) / 0.55, 0.0, 1.0)
+		var alpha: float = minf(fade_in, fade_out)
+		if alpha <= 0.02:
+			continue
+		var drift_y: float = -10.0 * clampf((age - (dur - 0.55)) / 0.55, 0.0, 1.0)
+		var txt: String = str(c.get("short_text", ""))
+		var sev: String = str(c.get("severity", "order"))
+		var accent_col: Color = Color(1.0, 0.36, 0.32) if sev == "critical" else (Color(1.0, 0.78, 0.28) if sev == "warning" else (Color(0.42, 0.92, 1.0) if sev == "combat" else Color(0.54, 0.94, 0.68)))
+		var text_sz: Vector2 = font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, font_sz)
+		var pill_w: float = clampf(text_sz.x + 18.0, 74.0, 240.0)
+		var pill_h: float = 20.0
+		var pill_pos := Vector2(sc.x - pill_w * 0.5, sc.y - 36.0 - pill_h + drift_y)
+		var pill_rect := Rect2(pill_pos, Vector2(pill_w, pill_h))
+		for _step in range(5):
+			var hit_prev: bool = false
+			for pr in placed_rects:
+				if (pr as Rect2).grow(2.0).intersects(pill_rect):
+					pill_rect.position.y = (pr as Rect2).position.y - pill_h - 4.0
+					hit_prev = true
+					break
+			if not hit_prev:
+				break
+		placed_rects.append(pill_rect)
+		var bg_col := Color(0.03, 0.06, 0.10, 0.88 * alpha)
+		var brd_col := Color(accent_col.r, accent_col.g, accent_col.b, 0.85 * alpha)
+		g.draw_rect(pill_rect, bg_col, true)
+		g.draw_rect(Rect2(pill_rect.position, Vector2(3.0, pill_h)), brd_col, true)
+		g.draw_rect(pill_rect, Color(brd_col.r, brd_col.g, brd_col.b, 0.55 * alpha), false, 1.0)
+		var stem_x: float = clampf(sc.x, pill_rect.position.x + 8.0, pill_rect.end.x - 8.0)
+		g.draw_line(Vector2(stem_x, pill_rect.end.y), Vector2(sc.x, minf(sc.y - 16.0, pill_rect.end.y + 8.0)), Color(brd_col.r, brd_col.g, brd_col.b, 0.65 * alpha), 1.0)
+		g.draw_string(font, pill_rect.position + Vector2(8.0, 14.0), txt, HORIZONTAL_ALIGNMENT_LEFT, pill_w - 12.0, font_sz, Color(accent_col.r, accent_col.g, accent_col.b, alpha))
+
+
+func _draw_replay_snapshot(map_h: float, mid_screen: Vector2, _base_px: float, font: Font) -> void:
+	var snapshot: Dictionary = g._replay_snapshot()
+	var r_time: float = float(g.replay_time)
+	if snapshot.is_empty():
+		g.draw_string(font, Vector2(30, 40), "Replay snapshot unavailable at T+%.2f" % r_time, HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(1.0, 0.4, 0.4))
+		return
+	var replay_mid_screen: Vector2 = mid_screen + Vector2(g.replay_pan)
+	var replay_ships: Array = snapshot.get("ships", [])
+	var replay_missiles: Array = snapshot.get("missiles", [])
+	var frame_points: Array[Vector2] = []
+	for fs_item in [g.replay_log.start_snapshot, g.replay_log.end_snapshot]:
+		var frame_snapshot: Dictionary = fs_item
+		for sh_i in (frame_snapshot.get("ships", []) as Array):
+			frame_points.append(Vector2((sh_i as Dictionary).get("pos", Vector2.ZERO)))
+		for ms_i in (frame_snapshot.get("missiles", []) as Array):
+			frame_points.append(Vector2((ms_i as Dictionary).get("pos", Vector2.ZERO)))
+	var replay_center := Vector2.ZERO
+	for point in frame_points:
+		replay_center += point
+	if not frame_points.is_empty():
+		replay_center /= float(frame_points.size())
+	var max_span: float = 60.0
+	for point in frame_points:
+		max_span = maxf(max_span, replay_center.distance_to(point) * 2.4)
+	var g_size: Vector2 = g.size
+	var replay_px: float = minf(g_size.x, map_h) * 0.8 / max_span * float(g.zoom)
+	for sh_item in replay_ships:
+		var ship: Dictionary = sh_item
+		var ship_id: String = str(ship.get("id", ""))
+		var live_ship: Dictionary = g._ship(ship_id)
+		var color: Color = Color(g._ship_color(live_ship)) if not live_ship.is_empty() else Color(0.7, 0.7, 0.7)
+		var screen_pos: Vector2 = replay_mid_screen + (Vector2(ship.get("pos", Vector2.ZERO)) - replay_center) * replay_px
+		_draw_replay_ship(ship, screen_pos, color, font, replay_px)
+	for cr_item in (snapshot.get("craft", []) as Array):
+		var craft: Dictionary = cr_item
+		var craft_at: Vector2 = replay_mid_screen + (Vector2(craft.get("pos", Vector2.ZERO)) - replay_center) * replay_px
+		var craft_vel: Vector2 = Vector2(craft.get("vel", Vector2.RIGHT))
+		var craft_dir: Vector2 = craft_vel.normalized() if craft_vel.length() > 0.001 else Vector2.RIGHT
+		var craft_perp: Vector2 = craft_dir.orthogonal()
+		var craft_col := Color(0.45, 1.0, 0.6) if str(craft.get("side", "")) == "friendly" else Color(1.0, 0.55, 0.3)
+		g.draw_colored_polygon(PackedVector2Array([craft_at + craft_dir * 6.0, craft_at - craft_dir * 4.0 + craft_perp * 4.0, craft_at - craft_dir * 4.0 - craft_perp * 4.0]), craft_col)
+	var m_speed: float = float(g.MISSILE_SPEED)
+	var host_mid_c: Color = g.HOSTILE_MSL_MID_COL
+	var host_coast_c: Color = g.HOSTILE_MSL_COAST_COL
+	var frnd_msl_c: Color = g.FRIENDLY_MSL_COL
+	var frnd_coast_c: Color = g.FRIENDLY_MSL_COAST_COL
+	var host_trail_c: Color = g.HOSTILE_MSL_TRAIL_COL
+	var frnd_trail_c: Color = g.FRIENDLY_MSL_TRAIL_COL
+	for m_item in replay_missiles:
+		var missile: Dictionary = m_item
+		var screen_pos: Vector2 = replay_mid_screen + (Vector2(missile.get("pos", Vector2.ZERO)) - replay_center) * replay_px
+		var velocity: Vector2 = Vector2(missile.get("vel", Vector2.RIGHT))
+		var direction: Vector2 = velocity.normalized() if velocity.length() > 0.001 else Vector2.RIGHT
+		var r_perp: Vector2 = direction.rotated(PI / 2.0)
+		var r_hostile: bool = str(missile.get("side", "friendly")) == "hostile"
+		var r_powered: bool = bool(missile.get("powered", true))
+		var color: Color = (host_mid_c if r_powered else host_coast_c) if r_hostile else (frnd_msl_c if r_powered else frnd_coast_c)
+		var r_trail: Color = host_trail_c if r_hostile else frnd_trail_c
+		var length: float = clampf(5.0 + replay_px * 0.13, 5.0, 19.0)
+		var width: float = clampf(2.4 + replay_px * 0.045, 2.4, 7.5)
+		if r_powered and not bool(missile.get("drive_exhausted", false)):
+			var streak_end: Vector2 = screen_pos - direction * clampf(m_speed * replay_px, 10.0, 70.0)
+			g.draw_polyline_colors(PackedVector2Array([streak_end, screen_pos]), PackedColorArray([Color(r_trail, 0.0), Color(r_trail, 0.55)]), clampf(1.2 + replay_px * 0.02, 1.2, 3.0), true)
+		var w_eff: float = width * (1.25 if r_hostile else 1.0)
+		var poly := PackedVector2Array([screen_pos + direction * length, screen_pos - direction * length * 0.6 + r_perp * w_eff, screen_pos - direction * length * 0.3, screen_pos - direction * length * 0.6 - r_perp * w_eff])
+		g.draw_colored_polygon(poly, color)
+		var replay_missile_note: String = " PWR %.1fs" % float(missile.get("powered_seconds_remaining", 0.0))
+		if bool(missile.get("drive_exhausted", false)):
+			replay_missile_note = " EXHAUSTED"
+		elif not bool(missile.get("powered", true)):
+			replay_missile_note = " A@%.1f" % float(missile.get("activation_time", 0.0))
+		g.draw_string(font, screen_pos + Vector2(7, -7), "#%d x%d%s" % [int(missile.get("id", -1)), int(missile.get("n", 0)), replay_missile_note], HORIZONTAL_ALIGNMENT_LEFT, -1, 11, color)
+	for ev_item in (g.replay_log.events as Array):
+		var event: Dictionary = ev_item
+		var event_time: float = float(event["time"])
+		var age: float = r_time - event_time
+		if age < 0.0 or age > 1.0:
+			continue
+		var event_type: String = str(event["type"])
+		var payload: Dictionary = event["payload"]
+		var fade: float = clampf(1.0 - age, 0.0, 1.0)
+		if event_type == "beam_fire":
+			var from_pos: Vector2 = _replay_ship_screen(snapshot, str(payload.get("ship_id", "")), replay_center, replay_px, replay_mid_screen)
+			var to_pos: Vector2 = _replay_ship_screen(snapshot, str(payload.get("target_id", "")), replay_center, replay_px, replay_mid_screen)
+			if from_pos.x > -9000 and to_pos.x > -9000:
+				var shooter_entry: Dictionary = _replay_ship_entry(snapshot, str(payload.get("ship_id", "")))
+				var shooter_live: Dictionary = g._ship(str(payload.get("ship_id", "")))
+				var muzzle: Vector2 = from_pos
+				var shooter_half: float = 0.0
+				if not shooter_live.is_empty():
+					var shooter_tons: int = int(g._ship_tons(shooter_live))
+					shooter_half = float(g._ship_half_length(shooter_tons, float(g._ship_scale(replay_px))))
+					var shooter_facing: float = float(shooter_entry.get("facing", 0.0))
+					var local: Vector2 = (to_pos - from_pos).rotated(-shooter_facing)
+					if local.length() > 0.001:
+						muzzle = ShipSilhouetteType.place_points(PackedVector2Array([ShipSilhouetteType.muzzle_point(shooter_tons, local.normalized())]), from_pos, shooter_facing, shooter_half)[0]
+				for beam_index in range(mini(5, int(payload.get("beams", 1)))):
+					var offset := Vector2(0, float(beam_index - 2) * 2.0)
+					g.draw_line(muzzle + offset, to_pos + offset, Color(0.3, 0.85, 1.0, fade), 2.0)
+				g._draw_muzzle_flash(muzzle, age, shooter_half)
+				_draw_replay_shimmer(snapshot, str(payload.get("target_id", "")), str(payload.get("side", "")), int(payload.get("beams", 1)), age, to_pos, replay_px)
+		elif event_type == "blast_damage":
+			var hit_pos: Vector2 = _replay_ship_screen(snapshot, str(payload.get("ship_id", "")), replay_center, replay_px, replay_mid_screen)
+			if hit_pos.x > -9000:
+				_draw_replay_shimmer(snapshot, str(payload.get("ship_id", "")), str(payload.get("side", "")), int(payload.get("hits", 1)), age, hit_pos, replay_px)
+		elif event_type == "ecm_fire":
+			var center_pos: Vector2 = _replay_ship_screen(snapshot, str(payload.get("ship_id", "")), replay_center, replay_px, replay_mid_screen)
+			if center_pos.x > -9000:
+				for ring_index in range(3):
+					g.draw_arc(center_pos, 16.0 + age * 28.0 + ring_index * 9.0, 0.0, TAU, 48, Color(0.75, 0.3, 1.0, fade * 0.7), 2.0)
+		elif event_type == "point_defense_fire":
+			var center_pos2: Vector2 = _replay_ship_screen(snapshot, str(payload.get("ship_id", "")), replay_center, replay_px, replay_mid_screen)
+			if center_pos2.x > -9000:
+				var shots: int = mini(12, int(payload.get("boxes", 1)))
+				for shot_index in range(shots):
+					var angle: float = TAU * float(shot_index) / float(maxi(1, shots)) + age * 5.0
+					g.draw_line(center_pos2, center_pos2 + Vector2.from_angle(angle) * 45.0, Color(1.0, 0.75, 0.2, fade), 1.5)
+		elif event_type == "missile_activation":
+			var missile_pos: Vector2 = _replay_missile_screen(snapshot, int(payload.get("salvo_id", -1)), replay_center, replay_px, replay_mid_screen)
+			if missile_pos.x > -9000:
+				g.draw_arc(missile_pos, 8.0 + age * 24.0, 0.0, TAU, 32, Color(0.2, 1.0, 0.8, fade), 2.0)
+		elif event_type == "countermissile_launch":
+			var from_pos2: Vector2 = _replay_ship_screen(snapshot, str(payload.get("ship_id", "")), replay_center, replay_px, replay_mid_screen)
+			var to_pos2: Vector2 = _replay_missile_screen(snapshot, int(payload.get("salvo_id", -1)), replay_center, replay_px, replay_mid_screen)
+			if from_pos2.x > -9000 and to_pos2.x > -9000:
+				g.draw_line(from_pos2, from_pos2.lerp(to_pos2, minf(1.0, age * 2.0)), Color(0.4, 1.0, 1.0, fade), 2.0)
+		elif event_type == "missile_impact":
+			var target_pos: Vector2 = _replay_ship_screen(snapshot, str(payload.get("target_id", "")), replay_center, replay_px, replay_mid_screen)
+			if target_pos.x > -9000:
+				g.draw_circle(target_pos, 8.0 + age * 24.0, Color(1.0, 0.35, 0.1, fade * 0.55))
+				g.draw_string(font, target_pos + Vector2(12, -14), "-%d HULL" % int(payload.get("hull_damage", 0)), HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(1.0, 0.7, 0.3, fade))
+				if int(payload.get("hits", 0)) > 0:
+					_draw_replay_shimmer(snapshot, str(payload.get("target_id", "")), str(payload.get("side", "")), int(payload.get("hits", 0)), age, target_pos, replay_px)
+		elif event_type == "ship_exploded":
+			var blast_pos: Vector2 = _replay_ship_screen(snapshot, str(payload.get("ship_id", "")), replay_center, replay_px, replay_mid_screen)
+			if blast_pos.x > -9000:
+				var reach: float = float(payload.get("radius", 28.0)) * replay_px
+				g.draw_circle(blast_pos, maxf(4.0, reach * 0.35 * minf(1.0, age * 2.0)), Color(1.0, 0.55, 0.15, fade * 0.5))
+				g.draw_arc(blast_pos, maxf(6.0, reach * minf(1.0, age * 1.5)), 0.0, TAU, 96, Color(1.0, 0.45, 0.2, fade * 0.85), 2.5)
+		elif event_type == "ship_destroyed":
+			var target_pos2: Vector2 = _replay_ship_screen(snapshot, str(payload.get("ship_id", "")), replay_center, replay_px, replay_mid_screen)
+			if target_pos2.x > -9000:
+				g.draw_arc(target_pos2, 12.0 + age * 45.0, 0.0, TAU, 48, Color(1.0, 0.15, 0.05, fade), 4.0)
+				g.draw_line(target_pos2 + Vector2(-14, -14), target_pos2 + Vector2(14, 14), Color(1.0, 0.3, 0.1, fade), 3.0)
+				g.draw_line(target_pos2 + Vector2(-14, 14), target_pos2 + Vector2(14, -14), Color(1.0, 0.3, 0.1, fade), 3.0)
+
+	var visible_events: Array[Dictionary] = g.replay_log.events_at_or_before(r_time)
+	var latest_text: String = "No events yet"
+	if not visible_events.is_empty():
+		var latest: Dictionary = visible_events[-1]
+		latest_text = "T+%.2f  %s" % [float(latest["time"]), str(latest["type"]).replace("_", " ")]
+	g.draw_rect(Rect2(10, 10, 460, 58), Color(0.05, 0.02, 0.08, 0.9), true)
+	g.draw_string(font, Vector2(22, 34), "REPLAY MODE - SEALED CYCLE %d - NO COMMANDS" % int(g.replay_log.cycle_number), HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(1.0, 0.8, 0.2))
+	g.draw_string(font, Vector2(22, 56), latest_text + "   Drag map to pan; wheel or pinch to zoom", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.9, 0.9, 1.0))
+
+
+func _draw_replay_ship(ship: Dictionary, screen_pos: Vector2, color: Color, font: Font, replay_px: float) -> void:
+	if not bool(ship.get("alive", true)):
+		g.draw_circle(screen_pos, 8.0, Color(0.3, 0.3, 0.3))
+		g.draw_string(font, screen_pos + Vector2(12, 4), "%s (destroyed)" % str(ship.get("name", "Ship")), HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.6, 0.6, 0.6))
+		return
+	var ship_scale: float = float(g._ship_scale(replay_px))
+	var live: Dictionary = g._ship(str(ship.get("id", "")))
+	var tons: int = int(g._ship_tons(live)) if not live.is_empty() else 0
+	var half_len: float = float(g._ship_half_length(tons, ship_scale))
+	_draw_silhouette(tons, screen_pos, float(ship.get("facing", 0.0)), half_len, color)
+	g.draw_string(font, screen_pos + Vector2(maxf(12.0, half_len * 0.6 + 6.0), 4), "%s H:%d M:%d" % [str(ship.get("name", "Ship")), int(ship.get("hull", 0)), int(ship.get("magazine", 0))], HORIZONTAL_ALIGNMENT_LEFT, -1, 13, color)
+
+
+func _draw_dotted_link(a: Vector2, b: Vector2, col: Color) -> void:
+	if a.distance_squared_to(b) <= 0.01:
+		return
+	var g_size: Vector2 = g.size
+	var v_margin: float = float(g.VIEW_MARGIN)
+	var clip_rect: Rect2 = Rect2(-v_margin, -v_margin, g_size.x + 2.0 * v_margin, g_size.y + 2.0 * v_margin)
+	var seg: PackedVector2Array = VectorVfxType.clip_segment_to_rect(a, b, clip_rect)
+	if seg.size() < 2:
+		return
+	g.draw_dashed_line(Vector2(seg[0]), Vector2(seg[1]), col, 2.0, 5.0, false)
+
+
+func _draw_background(map_h: float, mid_world: Vector2, _px: float) -> void:
+	var g_size: Vector2 = g.size
+	g.draw_rect(Rect2(0, 0, g_size.x, map_h), Color(0.012, 0.012, 0.03))
+	if g.nebula_texture == null:
+		g.nebula_texture = _paint_nebula()
+	g.draw_texture_rect(g.nebula_texture, Rect2(0, 0, g_size.x, map_h), false)
+	if g.star_tex_far == null or g.star_tex_near == null:
+		_paint_star_textures()
+	_draw_scrolling_star_layer(g.star_tex_far, map_h, mid_world * 0.30)
+	_draw_scrolling_star_layer(g.star_tex_near, map_h, mid_world * 0.75)
+
+
+func _paint_star_textures() -> void:
+	var st_sz: Vector2i = g.STAR_TEXTURE_SIZE
+	var w: int = st_sz.x
+	var h: int = st_sz.y
+	var img_far := Image.create_empty(w, h, false, Image.FORMAT_RGBA8)
+	var img_near := Image.create_empty(w, h, false, Image.FORMAT_RGBA8)
+	img_far.fill(Color(0, 0, 0, 0))
+	img_near.fill(Color(0, 0, 0, 0))
+	for st_item in (g.stars as Array):
+		var st: Dictionary = st_item
+		var depth: float = float(st["d"])
+		var img: Image = img_near if depth >= 0.6 else img_far
+		var cx: int = clampi(int(float(st["x"]) * float(w)), 0, w - 1)
+		var cy: int = clampi(int(float(st["y"]) * float(h)), 0, h - 1)
+		var a: float = clampf(0.3 + 0.6 * depth, 0.25, 0.95)
+		var col := Color(1.0, 1.0, 1.0, a)
+		var span: int = 1 if float(st["r"]) >= 1.05 else 0
+		for dy in range(span + 1):
+			for dx in range(span + 1):
+				var px_i: int = (cx + dx) % w
+				var py_i: int = (cy + dy) % h
+				img.set_pixel(px_i, py_i, col)
+	g.star_tex_far = ImageTexture.create_from_image(img_far)
+	g.star_tex_near = ImageTexture.create_from_image(img_near)
+
+
+func _draw_scrolling_star_layer(tex: ImageTexture, map_h: float, scroll: Vector2) -> void:
+	var g_size: Vector2 = g.size
+	if tex == null or g_size.x <= 1.0 or map_h <= 1.0:
+		return
+	var ox: float = fposmod(-scroll.x, g_size.x)
+	var oy: float = fposmod(-scroll.y, map_h)
+	g.draw_texture_rect(tex, Rect2(ox - g_size.x, oy - map_h, g_size.x, map_h), false)
+	g.draw_texture_rect(tex, Rect2(ox, oy - map_h, g_size.x, map_h), false)
+	g.draw_texture_rect(tex, Rect2(ox - g_size.x, oy, g_size.x, map_h), false)
+	g.draw_texture_rect(tex, Rect2(ox, oy, g_size.x, map_h), false)
+
+
+func _paint_nebula() -> ImageTexture:
+	var neb_sz: Vector2i = g.NEBULA_TEXTURE_SIZE
+	var w: int = neb_sz.x
+	var h: int = neb_sz.y
+	var img := Image.create_empty(w, h, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0, 0, 0, 0))
+	var aspect: float = 16.0 / 9.0
+	for n_item in (g.nebulae as Array):
+		var n: Dictionary = n_item
+		var col: Color = n["c"]
+		var cx: float = float(n["x"]) * float(w)
+		var cy: float = float(n["y"]) * float(h)
+		var rad: float = float(n["r"]) * float(w)
+		var x0: int = maxi(0, int(cx - rad))
+		var x1: int = mini(w - 1, int(cx + rad))
+		var y0: int = maxi(0, int(cy - rad / aspect))
+		var y1: int = mini(h - 1, int(cy + rad / aspect))
+		for y in range(y0, y1 + 1):
+			for x in range(x0, x1 + 1):
+				var dist: float = Vector2(float(x) - cx, (float(y) - cy) * aspect).length() / maxf(1.0, rad)
+				var layers: int = 0
+				for layer in range(6):
+					if dist <= 1.0 - float(layer) * 0.14:
+						layers += 1
+				if layers == 0:
+					continue
+				var add: float = 1.0 - pow(1.0 - 0.035, float(layers))
+				var under: Color = img.get_pixel(x, y)
+				var a: float = under.a + add * (1.0 - under.a)
+				var mix_f: float = add / maxf(0.0001, a)
+				img.set_pixel(x, y, Color(lerpf(under.r, col.r, mix_f), lerpf(under.g, col.g, mix_f), lerpf(under.b, col.b, mix_f), a))
+	return ImageTexture.create_from_image(img)
+
+
+func _append_trail_batch(who: String, mid_world: Vector2, mid_screen: Vector2, px: float, col: Color, view: Rect2, out_pts: PackedVector2Array, out_cols: PackedColorArray) -> void:
+	var tr_dict: Dictionary = g.trails
+	if not tr_dict.has(who):
+		return
+	var t: Array = tr_dict[who]
+	var n: int = t.size()
+	if n < 2:
+		return
+	var inv_n: float = 0.7 / float(n - 1)
+	var prev_s: Vector2 = mid_screen + (Vector2(t[0]) - mid_world) * px
+	for i in range(1, n):
+		var cur_s: Vector2 = mid_screen + (Vector2(t[i]) - mid_world) * px
+		if view.has_point(prev_s) or view.has_point(cur_s):
+			out_pts.append(prev_s)
+			out_pts.append(cur_s)
+			out_cols.append(Color(col.r, col.g, col.b, float(i) * inv_n))
+		prev_s = cur_s
+
+
+func _append_quad_tri(v0: Vector2, v1: Vector2, v2: Vector2, v3: Vector2, col: Color) -> void:
+	var tri_pts: PackedVector2Array = g._batch_tri_pts
+	var tri_cols: PackedColorArray = g._batch_tri_cols
+	var tri_idx: PackedInt32Array = g._batch_tri_idx
+	var base: int = tri_pts.size()
+	tri_pts.append(v0)
+	tri_pts.append(v1)
+	tri_pts.append(v2)
+	tri_pts.append(v3)
+	tri_cols.append(col)
+	tri_cols.append(col)
+	tri_cols.append(col)
+	tri_cols.append(col)
+	tri_idx.append(base)
+	tri_idx.append(base + 1)
+	tri_idx.append(base + 2)
+	tri_idx.append(base)
+	tri_idx.append(base + 2)
+	tri_idx.append(base + 3)
+
+
+func _draw_arcs(sh: Dictionary, sc: Vector2, px: float, col: Color) -> void:
+	var rad: float = clampf(maxf(28.0 * px, 118.0), 96.0, 260.0)
+	var f: float = float(sh["facing"])
+	var font: Font = ThemeDB.fallback_font
+	var arcs: Dictionary = {}
+	for mname in FiringArcsType.MOUNT_SECTORS.keys():
+		var spec: Array = FiringArcsType.MOUNT_SECTORS[mname]
+		arcs[mname] = [f + float(spec[0]), float(spec[1])]
+	var label_map := {"forward": "BOW", "aft": "STERN", "port": "PORT", "starboard": "STBD"}
+	var mounts_dict: Dictionary = (sh["data"] as Dictionary).get("mounts", {})
+	for mname in arcs.keys():
+		if not mounts_dict.has(mname):
+			continue
+		var m: Dictionary = mounts_dict[mname]
+		if not (m.has("laser_damage") or m.has("graser_damage") or m.has("missile_tubes")):
+			continue
+		var arc_entry: Array = arcs[mname]
+		var half_deg: float = float(arc_entry[1])
+		var is_broad: bool = (str(mname) == "port" or str(mname) == "starboard")
+		var arc_col: Color = col if is_broad else Color(1.0, 0.80, 0.34)
+		if half_deg >= 180.0:
+			g.draw_circle(sc, rad * 0.65, Color(arc_col.r, arc_col.g, arc_col.b, 0.10))
+			g.draw_arc(sc, rad * 0.65, 0.0, TAU, 48, Color(arc_col.r, arc_col.g, arc_col.b, 0.55), 1.4, true)
+			continue
+		var arc_r: float = rad if is_broad else rad * 0.72
+		var centre: float = float(arc_entry[0])
+		var half: float = deg_to_rad(half_deg)
+		var pts := PackedVector2Array([sc])
+		for i in range(25):
+			var a: float = centre - half + (2.0 * half) * float(i) / 24.0
+			pts.append(sc + Vector2.from_angle(a) * arc_r)
+		g.draw_colored_polygon(pts, Color(arc_col.r, arc_col.g, arc_col.b, 0.11 if is_broad else 0.09))
+		var loop := pts.duplicate()
+		loop.append(sc)
+		g.draw_polyline(loop, Color(arc_col.r, arc_col.g, arc_col.b, 0.62), 1.3, true)
+		var lbl: String = str(label_map.get(str(mname), str(mname).to_upper()))
+		var lp: Vector2 = sc + Vector2.from_angle(centre) * (arc_r - 18.0)
+		g.draw_string(font, lp + Vector2(-18.0, 4.0), lbl, HORIZONTAL_ALIGNMENT_CENTER, 36.0, 10, Color(arc_col.r, arc_col.g, arc_col.b, 0.92))
+
+
+func _draw_wedge(sh: Dictionary, sc: Vector2) -> void:
+	if not bool(sh.get("alive", false)):
+		return
+	var covered: String = str(sh.get("wedge_side", ""))
+	var rolling: bool = float(sh.get("wedge_roll_left", 0.0)) > 0.0
+	var side: String = str(sh.get("wedge_target", "")) if rolling else covered
+	if side == "":
+		return
+	var centre: float = float(g._broadside_angle(sh, side))
+	var half: float = deg_to_rad(60.0)
+	if rolling:
+		for i in range(6):
+			var a0: float = centre - half + (2.0 * half) * float(i) / 6.0
+			g.draw_arc(sc, 24.0, a0, a0 + half / 6.0, 4, Color(1.0, 0.95, 0.6, 0.45), 2.0)
+	else:
+		g.draw_arc(sc, 24.0, centre - half, centre + half, 24, Color(1.0, 0.95, 0.6, 0.9), 4.0)
+
+
+func _draw_range_ring(_s: Dictionary, radius: float, col: Color, label: String, c: Vector2, _mid_world: Vector2, _mid_screen: Vector2, px: float, font: Font) -> void:
+	var r_px: float = radius * px
+	var g_size: Vector2 = g.size
+	var v_margin: float = float(g.VIEW_MARGIN)
+	var clip_rect: Rect2 = Rect2(-v_margin, -v_margin, g_size.x + 2.0 * v_margin, g_size.y + 2.0 * v_margin)
+	if not VectorVfxType.circle_perimeter_intersects_rect(c, r_px, clip_rect):
+		return
+	g.draw_arc(c, r_px, 0.0, TAU, 64, Color(col.r, col.g, col.b, 0.5), 1.5)
+	if label != "":
+		var lbl_pos: Vector2 = c + Vector2(0.0, -r_px - 4.0)
+		if clip_rect.has_point(lbl_pos):
+			g.draw_string(font, lbl_pos, label, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, col)
+
+
+func _draw_ghosts(mid_world: Vector2, mid_screen: Vector2, px: float, font: Font) -> void:
+	var t: float = float(g.time_slider.value)
+	var plans := PackedStringArray()
+	var fleet_arr: Array = g.fleet
+	for s_item in fleet_arr:
+		var s: Dictionary = s_item
+		plans.append("%d%.3f%.2f%s%s" % [int(s["alive"]), float(s["plan_facing"]), float(s["plan_thrust"]), str(s.get("coast", false)), str(s.get("dest", "")) + str(s.get("dest_facing", ""))])
+	var forms: Dictionary = g.formations
+	for fid in forms.keys():
+		var f_d: Dictionary = forms[fid]
+		var fa: Dictionary = f_d["anchor"]
+		plans.append("F%d:%.3f%.2f%s%.1f%s" % [int(fid), float(fa["plan_facing"]), float(fa["plan_thrust"]), str(fa.get("coast", false)), float(f_d["spacing"]), str(fa.get("dest", "")) + str(fa.get("dest_facing", ""))])
+	var key: String = "%.2f|%d|%d|%d|%d|%s" % [t, (g.missiles as Array).size(), (g.queue as Array).size(), int(g.next_order_id), int(g.next_formation_id) * 100 + forms.size(), "".join(plans)]
+	if key != str(g.predict_key):
+		g.predict_key = key
+		var predict_start: int = Time.get_ticks_usec()
+		g.predict_val = g._predict(t)
+		g.perf_predict_ms = float(Time.get_ticks_usec() - predict_start) / 1000.0
+	var pred: Dictionary = g.predict_val
+	var pred_pos: Dictionary = pred["pos"]
+	var pred_paths: Dictionary = pred["paths"]
+	var active_id: String = str((g._active_friendly() as Dictionary).get("id", ""))
+	for s_item2 in fleet_arr:
+		var s2: Dictionary = s_item2
+		var sid: String = str(s2["id"])
+		if not pred_pos.has(sid) or not bool(g._detected_ship(s2)):
+			continue
+		var hostile: bool = bool(g._is_hostile(s2))
+		var col: Color = Color(g._ship_color(s2))
+		var line := PackedVector2Array()
+		for point in (pred_paths[sid] as Array):
+			line.append(mid_screen + (Vector2(point) - mid_world) * px)
+		if line.size() > 1:
+			g.draw_polyline(line, Color(col.r, col.g, col.b, 0.45 if hostile else 0.6), 1.5 if hostile else 2.0)
+		var ghost: Vector2 = mid_screen + (Vector2(pred_pos[sid]) - mid_world) * px
+		g.draw_circle(ghost, 8.0, Color(col.r, col.g, col.b, 0.35))
+		if sid == active_id:
+			g.draw_string(font, ghost + Vector2(12, -10), "T+%.1fs" % t, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(1, 1, 1, 0.65))
+	for sp in (pred["missiles"] as Array):
+		g.draw_circle(mid_screen + (Vector2(sp) - mid_world) * px, 2.5, Color(1, 0.9, 0.2, 0.35))
+
+
+func _draw_wheel(sc: Vector2, font: Font) -> void:
+	var hship: Dictionary = g._helm_ship()
+	var wheel_r: float = float(g.WHEEL_R)
+	var full_w: bool = bool(g.map_overlay.layer_enabled("wheel_full")) or Vector2(g.map_hover).distance_to(sc) <= wheel_r + 28.0
+	var ring_col := Color(0.42, 0.50, 0.58, 0.85 if full_w else 0.28)
+	g.draw_arc(sc, wheel_r, 0.0, TAU, 64, ring_col, 1.0)
+	var cur_ang: float = float(hship["facing"])
+	var plan_ang: float = float(hship["plan_facing"])
+	if full_w:
+		for deg in range(0, 360, 10):
+			var a: float = deg_to_rad(float(deg))
+			var is_major: bool = deg % 30 == 0
+			var inner: Vector2 = sc + Vector2.from_angle(a) * (wheel_r - (6.0 if is_major else 3.0))
+			g.draw_line(inner, sc + Vector2.from_angle(a) * wheel_r, Color(0.6, 0.65, 0.7, 0.85), 1.0)
+			if is_major:
+				var lbl: Vector2 = sc + Vector2.from_angle(a) * (wheel_r + 14.0)
+				g.draw_string(font, lbl + Vector2(-10, 4), "%d" % deg, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.8, 0.84, 0.88, 0.88))
+		var plan_deg: int = int(round(fposmod(rad_to_deg(plan_ang), 360.0))) % 360
+		g.draw_string(font, sc + Vector2(-30, wheel_r + 30), "planned %d°" % plan_deg, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1, 0.9, 0.2))
+	else:
+		for deg_c in [0, 90, 180, 270]:
+			var ac: float = deg_to_rad(float(deg_c))
+			g.draw_line(sc + Vector2.from_angle(ac) * (wheel_r - 4.0), sc + Vector2.from_angle(ac) * wheel_r, Color(0.55, 0.68, 0.78, 0.45), 1.0)
+	var plan_pt: Vector2 = sc + Vector2.from_angle(plan_ang) * wheel_r
+	g.draw_circle(plan_pt, 4.5, Color(1, 0.9, 0.2, 0.92))
+	g.draw_line(sc, sc + Vector2.from_angle(cur_ang) * (wheel_r if full_w else wheel_r * 0.78), Color(0.3, 0.8, 1.0, 0.85 if full_w else 0.55), 1.8)
+	if full_w or absf(angle_difference(cur_ang, plan_ang)) > 0.03:
+		g.draw_line(sc, sc + Vector2.from_angle(plan_ang) * (wheel_r - 8.0), Color(1, 0.9, 0.2, 0.88), 1.8)
+
+
+func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font, lag_s: float = 0.0, facing_override: float = NAN) -> void:
+	if bool(s.get("withdrawn", false)):
+		return
+	var use_facing: float = float(s["facing"]) if is_nan(facing_override) else facing_override
+	var lag_note: String = " (-%ds)" % roundi(lag_s) if lag_s >= 1.0 else ""
+	var use_cad: bool = GameSettingsType.ship_cad_enabled()
+	var cad_flash: float = clampf(float(int(s.get("cad_hit_until_ms", 0)) - Time.get_ticks_msec()) / 360.0, 0.0, 1.0)
+	var cad_hull_frac: float = float(g._health_fraction(s))
+	var l_px: float = float(g.last_px)
+	var sel_ship: String = str(g.selected_ship)
+	var is_host: bool = bool(g._is_hostile(s))
+	if bool(g._is_hulk(s)):
+		var hulk_tons: int = int(g._ship_tons(s))
+		var hulk_len: float = float(g._ship_half_length(hulk_tons, float(g._ship_scale(l_px))))
+		var dim := Color(col.r * 0.55 + 0.15, col.g * 0.55 + 0.15, col.b * 0.55 + 0.15, 0.75)
+		if is_host and int(g._id_stage(s)) == int(g.ID_NONE):
+			g.draw_colored_polygon(ShipSilhouetteType.diamond(sc, maxf(6.0, hulk_len * 0.7)), Color(dim, 0.4))
+		else:
+			if use_cad:
+				ShipCadRendererType.draw_ship(g, s, hulk_tons, sc, use_facing, hulk_len, dim, str(g._side_faction(is_host)), QShipOpsType.is_disguised(s), 0.0, cad_flash, 0.15)
+			else:
+				_draw_silhouette(hulk_tons, sc, use_facing, hulk_len, dim)
+			if g.vector_vfx != null:
+				g.vector_vfx.draw_hull_breaches(g, s, sc, use_facing, hulk_len)
+		var hulk_ring: float = maxf(14.0, hulk_len + 4.0)
+		if sel_ship == str(s["id"]):
+			g.draw_arc(sc, hulk_ring, 0.0, TAU, 40, Color(1, 1, 1), 1.5)
+		var tag: String = "captured" if bool(s.get("captured", false)) else "struck"
+		g.draw_string(font, sc + Vector2(hulk_ring + 2.0, 4), "%s (%s)%s" % [g._shown_name(s), tag, lag_note], HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(dim, 0.9))
+		return
+	if not bool(s["alive"]):
+		if g.vector_vfx != null and bool(g.vector_vfx.has_wreck(str(s["id"]))):
+			return
+		g.draw_circle(sc, 8.0, Color(0.3, 0.3, 0.3))
+		g.draw_string(font, sc + Vector2(12, 4), "%s (destroyed)" % g._shown_name(s), HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.6, 0.6, 0.6))
+		return
+	var ship_scale: float = float(g._ship_scale(l_px))
+	var ship_key: String = str(s["id"])
+	var lg: Array = g.launch_group
+	if int(g._id_stage(s)) == int(g.ID_NONE):
+		var r: float = ship_scale * 0.7
+		var mark: PackedVector2Array = ShipSilhouetteType.diamond(sc, r)
+		g.draw_colored_polygon(mark, Color(col.r, col.g, col.b, 0.35))
+		var mark_closed := mark.duplicate()
+		mark_closed.append(mark[0])
+		g.draw_polyline(mark_closed, Color(col, 0.95), 1.5, true)
+		var mark_ring: float = maxf(14.0, r + 4.0)
+		if lag_s >= 1.0:
+			g.draw_arc(sc, mark_ring + 2.0, 0.0, TAU, 24, Color(CONTACT_PULSE_COL_FRIENDLY, 0.55), 1.0)
+		if sel_ship == ship_key:
+			g.draw_arc(sc, mark_ring, 0.0, TAU, 40, Color(1, 1, 1), 1.5)
+		if ship_key in lg:
+			g.draw_arc(sc, mark_ring + 4.0, 0.0, TAU, 40, Color(1.0, 0.8, 0.2), 2.0)
+		g.draw_string(font, sc + Vector2(maxf(14.0, mark_ring + 8.0), 4), str(g._shown_name(s)) + lag_note, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, col)
+		return
+	var tons: int = int(g._ship_tons(s))
+	var half_len: float = float(g._ship_half_length(tons, ship_scale))
+	var is_q_disg: bool = QShipOpsType.is_disguised(s)
+	var fac_str: String = str(g._side_faction(is_host))
+	if use_cad:
+		var cad_wedge: float = float(g._wedge_strength(s))
+		if is_q_disg:
+			var merch_tint := Color(0.95, 0.78, 0.38, 0.96) if not is_host else Color(0.92, 0.62, 0.34, 0.96)
+			ShipCadRendererType.draw_ship(g, s, tons, sc, use_facing, half_len, merch_tint, fac_str, true, cad_wedge, cad_flash, cad_hull_frac)
+		elif bool(s.get("is_lac_squadron", false)):
+			var lac_hl: float = clampf(half_len * 0.72, 5.5, 16.0)
+			ShipCadRendererType.draw_ship(g, s, tons, sc, use_facing, lac_hl, col, fac_str, false, 0.85, cad_flash, cad_hull_frac)
+		else:
+			_draw_wedge_glow(s, tons, sc, half_len)
+			ShipCadRendererType.draw_ship(g, s, tons, sc, use_facing, half_len, col, fac_str, false, cad_wedge, cad_flash, cad_hull_frac)
+	elif is_q_disg:
+		var merch_pts: PackedVector2Array = ShipSilhouetteType.place_points(QShipOpsType.merchant_outline(), sc, use_facing, half_len)
+		var merch_fill := Color(0.86, 0.70, 0.34, 0.90) if not is_host else Color(0.84, 0.56, 0.30, 0.90)
+		g.draw_colored_polygon(merch_pts, merch_fill)
+		var merch_closed := merch_pts.duplicate()
+		merch_closed.append(merch_pts[0])
+		g.draw_polyline(merch_closed, Color(col.r, col.g, col.b, 0.95), 1.4, true)
+		var fwd_m := Vector2.from_angle(use_facing)
+		g.draw_line(sc + fwd_m * half_len * 0.96, sc + fwd_m * (half_len * 0.96 + maxf(3.0, half_len * 0.2)), Color(1.0, 0.92, 0.62, 0.8), 1.4, true)
+	elif bool(s.get("is_lac_squadron", false)):
+		var lac_hl2: float = clampf(half_len * 0.72, 5.5, 16.0)
+		var lac_pts: PackedVector2Array = ShipSilhouetteType.place_points(ShipSilhouetteType.lac_outline(), sc, use_facing, lac_hl2)
+		g.draw_colored_polygon(lac_pts, col)
+		var lac_cl := lac_pts.duplicate()
+		lac_cl.append(lac_pts[0])
+		g.draw_polyline(lac_cl, Color(1.0, 1.0, 1.0, 0.75), 1.1, true)
+	elif bool(s.get("clac_carrier", false)):
+		_draw_wedge_glow(s, tons, sc, half_len)
+		var clac_pts: PackedVector2Array = ShipSilhouetteType.place_points(ShipSilhouetteType.clac_outline(), sc, use_facing, half_len)
+		g.draw_colored_polygon(clac_pts, col)
+		var clac_cl := clac_pts.duplicate()
+		clac_cl.append(clac_pts[0])
+		g.draw_polyline(clac_cl, Color(0.55, 0.96, 0.80, 0.85), 1.3, true)
+		if half_len >= float(g.IMPELLER_MARK_MIN_PX):
+			var bay_pts: PackedVector2Array = ShipSilhouetteType.place_points(ShipSilhouetteType.clac_bay_marks(), sc, use_facing, half_len)
+			for bi in range(0, bay_pts.size() - 1, 2):
+				g.draw_line(bay_pts[bi], bay_pts[bi + 1], Color(0.10, 0.24, 0.20, 0.85), 1.6, true)
+	else:
+		_draw_wedge_glow(s, tons, sc, half_len)
+		_draw_silhouette(tons, sc, use_facing, half_len, col)
+	if g.vector_vfx != null:
+		g.vector_vfx.draw_hull_breaches(g, s, sc, use_facing, half_len)
+	var ring: float = maxf(14.0, half_len + 4.0)
+	if int(s.get("q_alpha_cycles", 0)) > 0:
+		g.draw_arc(sc, ring + 2.5, 0.0, TAU, 36, Color(1.0, 0.86, 0.25, 0.90), 2.0)
+	if lag_s >= 1.0:
+		g.draw_arc(sc, ring + 2.0, 0.0, TAU, 24, Color(CONTACT_PULSE_COL_FRIENDLY, 0.55), 1.0)
+	if ship_key in lg:
+		g.draw_arc(sc, ring + (0.0 if use_cad else 4.0), 0.0, TAU, 40, Color(1.0, 0.8, 0.2), 2.0)
+	if sel_ship == ship_key:
+		if use_cad:
+			var ret_r: float = ring + (5.0 if ship_key in lg else 2.0)
+			var ret_col := Color(0.55, 0.95, 1.0, 0.92)
+			for qi in range(4):
+				var qa: float = float(qi) * (PI * 0.5)
+				g.draw_arc(sc, ret_r, qa + 0.16, qa + PI * 0.5 - 0.16, 12, ret_col, 1.8)
+				var qd := Vector2.from_angle(qa)
+				g.draw_line(sc + qd * (ret_r - 3.5), sc + qd * (ret_r + 3.5), ret_col, 1.5)
+		else:
+			g.draw_arc(sc, ring, 0.0, TAU, 40, Color(1, 1, 1), 1.5)
+	var label_dx: float = maxf(14.0, ring + 10.0)
+	var q_tag: String = " [MERCH]" if is_q_disg else (" [ALPHA!]" if int(s.get("q_alpha_cycles", 0)) > 0 else "")
+	var g_badge: String = ""
+	if not is_host:
+		var gnum: int = ControlGroupsType.group_of(g.control_groups, ship_key)
+		if gnum > 0:
+			var is_gl: bool = str((g.group_leads as Dictionary).get(gnum, "")) == ship_key
+			g_badge = "[%d%s] " % [gnum, "*" if is_gl else ""]
+	var label_col: Color = Color(1.0, 0.82, 0.36) if is_q_disg else (Color(1.0, 0.90, 0.35) if int(s.get("q_alpha_cycles", 0)) > 0 else col)
+	var is_sel_s: bool = (sel_ship == ship_key) or (ship_key in lg)
+	var is_hov_s: bool = Vector2(g.map_hover).distance_to(sc) <= maxf(24.0, ring + 8.0)
+	var titanic_lod_hide: bool = ((g.fleet as Array).size() >= 20 and l_px < 4.5 and not is_sel_s and not is_hov_s and int(s.get("slot", 1)) != 0)
+	if not titanic_lod_hide and bool(g.map_overlay.show_ship_label(is_sel_s, is_hov_s)):
+		var full_lbl: String = g_badge + str(g._shown_name(s)) + q_tag + lag_note
+		var lsz: Vector2 = font.get_string_size(full_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 14)
+		(g._frame_ship_labels as Array).append({
+			"id": ship_key,
+			"pos": sc + Vector2(label_dx, 4.0),
+			"text": full_lbl,
+			"w": lsz.x + 6.0,
+			"h": 16.0,
+			"font_size": 14,
+			"color": label_col,
+			"priority": 3 if sel_ship == ship_key else (2 if is_hov_s else (1 if is_sel_s else 0)),
+		})
+	if bool(g.map_overlay.show_stamina_bar(float(g._stamina(s)), sel_ship == ship_key)):
+		g._draw_stamina(s, sc)
+	_draw_silence(s, sc, font)
+	if bool(g._sensors_fouled(s)):
+		var jam_left: int = int(ceil(float(s["sensors_fouled_until"]) - float(g.game_time)))
+		var jam_r: float = ring + 5.5
+		var jam_rot: float = float(Time.get_ticks_msec()) * 0.0025
+		var jam_col := Color(0.84, 0.45, 1.0, 0.85)
+		for ji in range(6):
+			var ja0: float = jam_rot + float(ji) * (TAU / 6.0)
+			g.draw_arc(sc, jam_r, ja0, ja0 + 0.55, 8, jam_col, 1.8)
+		var jam_y: float = 46.0 if (not is_host and (StealthType.active(s) or SilentRunningType.mode(s) != "loud")) else 32.0
+		g.draw_string(font, sc + Vector2(12, jam_y), "EW JAM %ds" % maxi(1, jam_left), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.88, 0.56, 1.0, 0.95))
+
+
+func _draw_silhouette(tons: int, centre: Vector2, facing: float, half_len: float, col: Color) -> void:
+	var hull: PackedVector2Array = ShipSilhouetteType.placed(tons, centre, facing, half_len)
+	g.draw_colored_polygon(hull, Color(col.r, col.g, col.b, 0.9))
+	var closed := hull.duplicate()
+	closed.append(hull[0])
+	g.draw_polyline(closed, Color(1, 1, 1, 0.65), 1.0, true)
+	if half_len >= float(g.IMPELLER_MARK_MIN_PX):
+		var bars: PackedVector2Array = ShipSilhouetteType.place_points(ShipSilhouetteType.impeller_bars(tons), centre, facing, half_len)
+		var bar_col: Color = col.darkened(0.5)
+		for i in range(0, bars.size() - 1, 2):
+			g.draw_line(bars[i], bars[i + 1], Color(bar_col, 0.9), maxf(1.0, half_len * 0.07), true)
+	var fwd := Vector2.from_angle(facing)
+	g.draw_line(centre + fwd * half_len, centre + fwd * (half_len + maxf(3.0, half_len * 0.25)), Color(1, 1, 1, 0.75), 1.5, true)
+
+
+func _draw_wedge_glow(s: Dictionary, tons: int, centre: Vector2, half_len: float) -> void:
+	var strength: float = float(g._wedge_strength(s))
+	if strength <= 0.0:
+		return
+	var pulse: float = 0.85 + 0.15 * sin(float(Time.get_ticks_msec()) / 450.0)
+	var facing: float = float(s["facing"])
+	var w_col: Color = g.WEDGE_GLOW_COL
+	var w_alpha: float = float(g.WEDGE_GLOW_ALPHA)
+	if g.titanic_vfx_layer != null and bool(g.titanic_vfx_layer.visible):
+		var wcol := Color(w_col.r, w_col.g, w_col.b, w_alpha * 1.35 * strength * pulse)
+		g.titanic_vfx_layer.add_wedge_glow(centre, facing, half_len, wcol)
+		return
+	var outer: PackedVector2Array = ShipSilhouetteType.place_points(ShipSilhouetteType.wedge(tons), centre, facing, half_len * 1.1)
+	var inner: PackedVector2Array = ShipSilhouetteType.place_points(ShipSilhouetteType.wedge(tons), centre, facing, half_len * 0.9)
+	g.draw_colored_polygon(outer, Color(w_col, w_alpha * 0.5 * strength * pulse))
+	g.draw_colored_polygon(inner, Color(w_col, w_alpha * strength * pulse))
+
+
+func _draw_silence(s: Dictionary, sc: Vector2, font: Font) -> void:
+	if bool(g._is_hostile(s)):
+		return
+	var g_size: Vector2 = g.size
+	var v_margin: float = float(g.VIEW_MARGIN)
+	var s_clip := Rect2(-v_margin, -v_margin, g_size.x + 2.0 * v_margin, g_size.y + 2.0 * v_margin)
+	var p_range: float = float(g.PASSIVE_SHIP_RANGE)
+	var l_px: float = float(g.last_px)
+	var gt: float = float(g.game_time)
+	if StealthType.active(s):
+		var steel := Color(0.62, 0.74, 0.86)
+		var dark_r: float = float(g._detect_range(p_range, s)) * l_px
+		if VectorVfxType.circle_perimeter_intersects_rect(sc, dark_r, s_clip):
+			g.draw_arc(sc, dark_r, 0.0, TAU, 96, Color(steel, 0.28), 1.0)
+		if StealthType.is_dark(s):
+			g.draw_string(font, sc + Vector2(12, 32), "DARK", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(steel, 0.95))
+		else:
+			var wake_step: Dictionary = StealthType.next_step(s, gt)
+			g.draw_string(font, sc + Vector2(12, 32), "WAKING: %s in %d s" % [str(wake_step.get("what", "")), int(ceil(float(wake_step.get("left", 0.0))))], HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(1.0, 0.72, 0.2, 0.9))
+		return
+	if SilentRunningType.mode(s) == "loud":
+		return
+	var violet := Color(0.72, 0.62, 1.0)
+	if SilentRunningType.is_silent(s):
+		var sil_r: float = SilentRunningType.detect_range(p_range, s) * l_px
+		if VectorVfxType.circle_perimeter_intersects_rect(sc, sil_r, s_clip):
+			g.draw_arc(sc, sil_r, 0.0, TAU, 96, Color(violet, 0.18), 1.0)
+		g.draw_string(font, sc + Vector2(12, 32), "SILENT", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(violet, 0.9))
+	else:
+		g.draw_string(font, sc + Vector2(12, 32), "GOING LOUD %d s" % int(ceil(SilentRunningType.wake_left(s, gt))), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(1.0, 0.72, 0.2, 0.9))
