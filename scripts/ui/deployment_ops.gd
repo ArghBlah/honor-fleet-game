@@ -1,7 +1,11 @@
 extends RefCounted
 # Deployment dialog, ship catalog, and scenario fleet pickers (extracted from playtest.gd, Build 146).
 
+const ShipPlatePreviewType = preload("res://scripts/ui/ship_plate_preview.gd")
+
 var g
+var _deploy_previews: Dictionary = {}
+var _deploy_preview_slot: Dictionary = {"friendly": 0, "hostile": 0}
 
 
 func _init(host) -> void:
@@ -257,6 +261,8 @@ func _build_deploy_popup() -> void:
 	sides_row.add_theme_constant_override("separation", 18)
 	box.add_child(sides_row)
 	g.deploy_options = {}
+	_deploy_previews = {}
+	_deploy_preview_slot = {"friendly": 0, "hostile": 0}
 	for side_entry in DEPLOY_SIDES:
 		var side := str(side_entry[0])
 		var side_color := Color(1.0, 0.5, 0.4) if side == "hostile" else Color(0.45, 0.85, 1.0)
@@ -292,7 +298,13 @@ func _build_deploy_popup() -> void:
 				var pod_tag: String = "  %dpod" % int(ship_entry.get("pods_max", 0)) if bool(ship_entry.get("pod_layer", false)) else ""
 				option.add_item("%s  %s %s  %dt%s %dh %dp  %s" % [ship_entry["navy"], ship_entry["name"], ship_entry["type"], int(ship_entry["launchers"]), pod_tag, int(ship_entry["hull"]), int(ship_entry["points"]), "detailed" if bool(ship_entry["detailed"]) else "simple"])
 			option.tooltip_text = "Navy, class, type, missile tubes (t), hull boxes (h), points (p), damage model."
-			option.item_selected.connect(func(_index: int) -> void: _refresh_deploy_info())
+			var side_key: String = side
+			var slot_idx: int = i
+			option.item_selected.connect(func(sel_index: int) -> void:
+				if sel_index > 0:
+					_deploy_preview_slot[side_key] = slot_idx
+				_refresh_deploy_info()
+			)
 			list.add_child(option)
 			options.append(option)
 		g.deploy_options[side] = options
@@ -344,6 +356,16 @@ func _build_deploy_popup() -> void:
 		tools.add_child(clear)
 		g.deploy_side_tools[side] = [fill12, fill24, fill, clear]
 		column.add_child(tools)
+	var preview_row := HBoxContainer.new()
+	preview_row.add_theme_constant_override("separation", 18)
+	box.add_child(preview_row)
+	for p_side_entry in DEPLOY_SIDES:
+		var p_side: String = str(p_side_entry[0])
+		var prev := ShipPlatePreviewType.new()
+		prev.custom_minimum_size = Vector2(490.0, 108.0)
+		prev.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		preview_row.add_child(prev)
+		_deploy_previews[p_side] = prev
 	var grid := GridContainer.new()
 	grid.columns = 2
 	grid.add_theme_constant_override("h_separation", 14)
@@ -449,6 +471,72 @@ func _refresh_deploy_info() -> void:
 	var warning := "" if ready_to_go else "[color=#ff8070]Pick at least one ship for each side.[/color]\n"
 	g.deploy_info.text = "%s%d vs %d ships.   Points: friendly [b]%d[/b] vs enemy [b]%d[/b] (%s).   A missile crosses %d hexes in about %.0f s.\n[color=gray]Each friendly ship keeps its own officers, traits and drydock list in the campaign (a second ship of a class gets its own record). Deploying restarts the battle.[/color]" % [
 		warning, ours.size(), theirs.size(), friendly_points, enemy_points, balance, int(g.deploy_range_spin.value), crossing]
+	_update_deploy_previews()
+
+
+static func _navy_to_art_faction(navy_str: String) -> String:
+	var n := navy_str.strip_edges().to_lower()
+	if n.find("rmn") >= 0 or n.find("manticore") >= 0:
+		return "manticore"
+	if n.find("prh") >= 0 or n.find("haven") >= 0 or n.find("rhn") >= 0:
+		return "haven"
+	if n.find("ian") >= 0 or n.find("andermani") >= 0:
+		return "andermani"
+	if n.find("sc") == 0 or n.find("silesia") >= 0:
+		return "silesia"
+	if n.find("gsn") >= 0 or n.find("grayson") >= 0:
+		return "grayson"
+	if n.find("sln") >= 0 or n.find("solarian") >= 0:
+		return "solarian"
+	if n.find("pir") >= 0 or n.find("corsair") >= 0:
+		return "pirates"
+	if n.find("q") >= 0 or n.find("merch") >= 0 or n.find("merc") >= 0:
+		return "manticore"
+	return "manticore"
+
+
+func _update_deploy_previews() -> void:
+	if _deploy_previews.is_empty():
+		return
+	for side_entry in DEPLOY_SIDES:
+		var side: String = str(side_entry[0])
+		if not _deploy_previews.has(side):
+			continue
+		var prev: ShipPlatePreviewType = _deploy_previews[side]
+		var opts: Array = g.deploy_options.get(side, [])
+		var pick_cat_idx: int = -1
+		var pref_slot: int = clampi(int(_deploy_preview_slot.get(side, 0)), 0, maxi(0, opts.size() - 1))
+		if pref_slot < opts.size():
+			var sel_i: int = (opts[pref_slot] as OptionButton).selected - 1
+			if sel_i >= 0 and sel_i < g.ship_catalog.size():
+				pick_cat_idx = sel_i
+		if pick_cat_idx < 0:
+			for o in opts:
+				var idx_o: int = (o as OptionButton).selected - 1
+				if idx_o >= 0 and idx_o < g.ship_catalog.size():
+					pick_cat_idx = idx_o
+					break
+		var accent: Color = Color(1.0, 0.45, 0.38) if side == "hostile" else Color(0.35, 0.88, 1.0)
+		var side_lbl: String = "Enemy Preview" if side == "hostile" else "Friendly Preview"
+		if pick_cat_idx < 0:
+			var blank_fac: String = "haven" if side == "hostile" else "manticore"
+			prev.configure(blank_fac, "cruiser", "", "No Ship Selected (%s)" % side_lbl, "Pick a hull above", accent, false, false, false)
+			continue
+		var entry: Dictionary = g.ship_catalog[pick_cat_idx]
+		var p_str: String = str(entry.get("path", ""))
+		var cls_id: String = p_str.get_file().trim_suffix("_pilot.json").to_lower()
+		var type_s: String = str(entry.get("type", "CL"))
+		var navy_s: String = str(entry.get("navy", ""))
+		var cname: String = str(entry.get("name", "Warship"))
+		var fac: String = _navy_to_art_faction(navy_s)
+		var is_pod: bool = bool(entry.get("pod_layer", false))
+		var type_u: String = type_s.to_upper()
+		var cname_l: String = cname.to_lower()
+		var is_clac: bool = (type_u == "CLAC" or cname_l.find("minotaur") >= 0 or cname_l.find("clac") >= 0 or cls_id.find("clac") >= 0)
+		var is_lac: bool = (type_u == "LAC" or cls_id.ends_with("_lac"))
+		var title_str: String = "%s %s (%s)" % [navy_s, cname, type_s]
+		var sub_str: String = "%dt  %dh  %d pts" % [int(entry.get("launchers", 0)), int(entry.get("hull", 0)), int(entry.get("points", 0))]
+		prev.configure(fac, type_s, cls_id, title_str, sub_str, accent, is_pod, is_clac, is_lac)
 
 
 # Starting formation chosen on the deployment screen: the friendly ships start already on station

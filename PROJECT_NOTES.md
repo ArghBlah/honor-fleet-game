@@ -89,7 +89,7 @@ Working with the owner
 
 ## 1. Status
 
-- Latest build: 188 (**Click-to-Toggle CAD vs. Full-Clarity Oil-on-Linen Ship Viewer, Battle-Map Max-Zoom Name Clearance & `misc/clac` Hero Plate**; `BUILD_LABEL` in playtest.gd reads 188; installed `assets/ships/misc/clac.webp` [13/19 plates complete; remaining 6 plates + colossal Medusa/Haven Podnought re-renders hit ~1h36m `429` quota cooldown]; upgraded `ShipCard` & `ShipPlatePreview` with left-click toggle between live faction CAD Wedge/Sidewall status and uncropped full-brightness `16:9` Oil-on-Linen hero art (`draw_contained_texture`), and pushed tactical ship labels (`label_dx = maxf(14.0, ring + 10.0)`) cleanly clear of prows/reticles at max zoom; verified via Godot 4.8 `--check-only`, live scene boot, and hygiene checks).
+- Latest build: 189 (**Full-Campaign 4X AI & Balance Pass, Patrol Sublight Departure Burn, Deployment Ship Preview & Tactical Surrender Tuning**; `BUILD_LABEL` in playtest.gd reads 189; added `scripts/strategic/empire_ai.gd` for goal-driven major-empire AI [RTB repair/rearm, siege/pirate-den completion, homeland defense, warfront offense/concentration, peacetime border security], upgraded `BuShipsSystem` AI fleet caps/doctrine hull ratios/Tier-2 yard upgrades, `FrontierOps` strategic border claim scoring, `DiplomacySystem` AI-vs-AI wars/armistices/trade pacts + fiscal war holds, `BudgetLedger` AI austerity mothballing & surplus reactivation, `OfficerPersonality`/`StrikeOps` tactical surrender odds tuning, `PatrolOps` sublight `"Burn to Hyper-Limit/Wormhole"` departure phase before patrol jumps, and side-by-side clickable `ShipPlatePreview` viewers in pre-battle `DeploymentOps`; verified via Godot 4.8 `--check-only`, live scene boot, and hygiene checks).
 - Agreed Upcoming Roadmap & Owner Ideas (recorded 2026-12-09 / 2026-12-10):
   1. **Star System Conquest, Orbital Blockades & Campaign Victory Conditions** — **BUILT in Build 118!**
   2. **Neutral Third Parties / Minor Polities (Grayson, Erewhon, Torch, Zanzibar, Alizon, Trevor's Star) — City-State System** — **BUILT in Build 119!** (Physical BuLog convoy delivery quest completion fixed in **Build 120!**)
@@ -151,6 +151,12 @@ Working with the owner
 
 ### Build history since the notes were consolidated
 
+- Build 189 (Full-Campaign 4X AI & Balance Pass, Patrol Sublight Departure Burn, Deployment Ship Preview & Tactical Surrender Tuning; 2026-12-16; verified via Godot 4.8 `--check-only`, live scene boot, and hygiene checks, not yet confirmed in Godot):
+  - **Goal-Driven Major-Empire 4X AI (`scripts/strategic/empire_ai.gd` [NEW], `scripts/strategic/strategic_state.gd`)**: Replaced random neighbor wandering on Manticore, Haven, Andermani, and Silesia patrol fleets with a 5-priority strategic planner: (1) repair/rearm RTB below `62%` hull / `45%` ammo, (2) finish in-system orbital sieges or storm unguarded Corsair Pirate Bases (`200+` power), (3) relieve besieged/invaded homeworlds and shipyards, (4) prosecute warfront offensives with committed-power force superiority or rally into stronger task forces, and (5) guard frontier claims, hunt nearby pirates, and patrol border/wormhole chokepoints.
+  - **4X Shipbuilding, Frontier, Diplomacy & Economy Balance (`buships_system.gd`, `frontier_ops.gd`, `diplomacy_system.gd`, `budget_ledger.gd`)**: Scaled AI fleet caps dynamically (`12 + owned*2`, capped `16..32`), weighted keels toward empire doctrine hull ratios (`escort/cruiser/capital/CLAC`) with LAC-to-CLAC gating and prosperous Tier-2 yard upgrades, ranked frontier claims toward wormholes/hubs/rich worlds (and paused expansion during tight wartime budgets), added AI-vs-AI wars, armistices, and Trade Pacts with debt/exhaustion peace checks, and taught indebted AI empires to mothball surplus heavy hulls in port (and reactivate reserves once back in surplus).
+  - **Patrol Sublight Departure Burn (`patrol_ops.gd`, `in_system_movement.gd`)**: Patrolling player fleets now execute an explicit sublight `depart_burn` leg out to the Hyper-Limit or Wormhole Terminus before jumping to the next waypoint (breaking off immediately to intercept if hostiles appear), eliminating high-speed cross-system departure snaps.
+  - **Deployment Screen Hero-Plate Preview (`scripts/ui/deployment_ops.gd`)**: Added side-by-side clickable Friendly/Enemy `ShipPlatePreview` frames below the slot pickers so players inspect oil-on-linen ship paintings or CAD holo-plates directly during skirmish/scenario setup without adding any scrolling.
+  - **Tactical AI Surrender Odds Tuning (`officer_personality.gd`, `strike_ops.gd`)**: Adjusted ordinary surrender ratio slope (`NO_SURRENDER_RATIO := 0.68`, `ORDINARY_CREW_LIFE_BONUS := 14`, fleet ratio gate `0.42` vs `0.30` must-hold) and allowed hopeless ammo-dry hulks with failing SI (`AI_SURRENDER_DISABLED`) or zero able ships to strike cleanly while keeping `must_hold` / Hard-liners / Glory-seekers defiant.
 - Build 188 (Click-to-Toggle CAD vs. Full-Clarity Oil-on-Linen Ship Viewer, Max-Zoom Name Clearance & `misc/clac` Plate; 2026-12-16; verified via Godot 4.8 `--check-only`, live scene boot, and hygiene checks, not yet confirmed in Godot):
   - **Installed CLAC Carrier Hero Plate (`assets/ships/misc/clac.webp`)**: Generated and installed the twin-deck open-hangar `640x360` Keith Parkinson oil-on-linen CLAC plate with swarming LAC darts (13 of 19 plates now installed). Remaining 6 plates (`misc/lac`, `misc/merchant`, `silesia/{escort,cruiser,waller,podnought}`) plus scale-distinct colossal Podnought upgrades (`manticore/podnought`, `haven/podnought`) hit image-generation `429` quota cooldown (`~1h36m`) and remain queued.
   - **Click-to-Toggle CAD Status vs. Full-Clarity Oil-on-Linen Art (`ship_art_library.gd`, `ship_card.gd`, `ship_plate_preview.gd`)**: Added `ShipArtLibrary.draw_contained_texture()` so `16:9` ship paintings render bright, uncropped, and without dark scrims or overlaid schematic lines. Clicking the `ShipCard` viewer toggles smoothly between live faction-accurate **CAD Wedge/Sidewall Status** (`[ ART VIEW ]`) and full-clarity `16:9` **Oil-on-Linen Hero Art** (`[ CAD STATUS ]` + tier/tonnage caption); `ShipPlatePreview` in BuShips also toggles cleanly on click.
@@ -2912,7 +2918,7 @@ Answered by the owner 2026-12-06 (kept for the record):
 - Fight length: keep the book numbers; judge after balanced battles.
 
 Still open:
-1. AI surrender odds: tune after the Build 83 surrender rework has been played.
+1. AI surrender odds: **TUNED in Build 189** (verify feel in Godot after playtesting).
 
 ## 5. Data to verify
 
@@ -3216,9 +3222,9 @@ Answered 2026-12-06: search time is 5 to 10 game minutes (30 to 60 ten-second tu
    battle stakes setting (Ordinary / Must hold) on the deployment screen; Must hold makes striking
    rare; Hard-liners and Glory-seekers rarely strike whatever the stakes.
 11. Fleet logistics (owner, 2026-12-06; **in-battle resupply/repair DROPPED by owner 2026-12-16**):
-    `Daedalus` has `cargo_tons` in its data; supply vessels may still appear in tactical battles,
-    but will **not** resupply missiles/CMs or repair ships mid-battle (resupply and repairs stay strictly
-    on the strategic 4X layer between battles).
+	`Daedalus` has `cargo_tons` in its data; supply vessels may still appear in tactical battles,
+	but will **not** resupply missiles/CMs or repair ships mid-battle (resupply and repairs stay strictly
+	on the strategic 4X layer between battles).
 12. Adjustable game speed (owner, 2026-12-07; BUILT in Build 93 — verify in Godot). Speed multiplier (e.g. 1x / 2x / 4x / 8x) during
    cycle execution so quiet stretches like scouting and long approaches pass quickly without
    changing the underlying 0.05 s physics step; optional auto-drop to 1x on new contact or incoming
@@ -3421,7 +3427,7 @@ Battle map (requested 2026-12-05, "soon"):
 1. **Automated Fleet Patrol Schedules — BUILT in Build 184!** Players can right-click stars to build multi-system `Loop` or `Ping-Pong` patrol routes, monitor/pause/clear them from the Fleet Inspector Mission Strip, automatically intercept hostiles, and auto-return to friendly ports when readiness falls below `60%`.
 2. **Right-Click "Investigate System" Order — BUILT in Build 184!** Right-clicking a star (or Orrery empty space) dispatches an active-sensor gravitic sweep (`1.65x` reach) that uncovers concealed Pirate Bases, unmasks Q-ships and skirting raiders, purges ONI sensor fouling, and logs an ONI Recon report.
 3. **Pirate & Raider Backline Skirt-Past AI — BUILT in Build 184!** Pirates and bold/fast AI raider task forces use risk-weighted multi-hop routing to bypass forts, sensor nets, and active patrol pickets, arrive on off-axis flank bearings, skirt around in-system defenders/sensor domes to hit backline depots and convoys, and disengage if heavier warships close in.
-4. **Follow-up (owner, 2026-12-16, queued for next session):** Add a physical sublight **"Burn to Departure Point"** phase before patrolling/departing player fleets start hyperspace or wormhole transit, so fleets across the star system fly at normal sublight speed to the Hyper-Limit/Wormhole Terminus instead of visibly rocketing across the Orrery inside the departure interpolation window.
+4. **Physical Sublight "Burn to Departure Point" — BUILT in Build 189!** Patrolling fleets now burn at sublight speed (`depart_burn`) to the Hyper-Limit or Wormhole Terminus before jumping to their next waypoint, while breaking off cleanly to intercept any hostiles detected en route.
 
 ## 6b. Future scenarios: officer casualties (noted 2026-12-04, not scheduled)
 

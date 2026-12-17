@@ -1,0 +1,296 @@
+# Build 189: Goal-Driven Major-Empire 4X Strategic AI.
+# Pure RefCounted module — zero SceneTree/Control dependencies.
+class_name EmpireAi
+extends RefCounted
+
+const PatrolOpsType = preload("res://scripts/strategic/patrol_ops.gd")
+const ConquestSystemType = preload("res://scripts/strategic/conquest_system.gd")
+const FrontierOpsType = preload("res://scripts/strategic/frontier_ops.gd")
+
+
+static func _hostile_power_in(state, fid: String, sid: String) -> float:
+	var tot: float = 0.0
+	for oflt_item in state.fleets_in_system(sid):
+		var ofd: Dictionary = oflt_item
+		var ofac: String = str(ofd.get("faction", ""))
+		if ofac == fid:
+			continue
+		if bool(state.is_hostile_in_system(fid, ofac, sid)):
+			tot += float(state.fleet_power(ofd))
+	return tot
+
+
+static func _friendly_committed_power(state, fid: String, target_sid: String, exclude_flt_id: String) -> float:
+	var tot: float = 0.0
+	for f_k in state.fleets.keys():
+		var f_id: String = str(f_k)
+		if f_id == exclude_flt_id:
+			continue
+		var f_d: Dictionary = state.fleets[f_k]
+		if str(f_d.get("faction", "")) != fid:
+			continue
+		var ships_arr: Array = f_d.get("ships", []) as Array
+		if ships_arr.is_empty():
+			continue
+		var tr_to: String = str(f_d.get("transit_to", ""))
+		var rt: Array = f_d.get("route", []) as Array
+		var dest_sid: String = ""
+		if not rt.is_empty():
+			dest_sid = str(rt[rt.size() - 1])
+		elif tr_to != "":
+			dest_sid = tr_to
+		else:
+			dest_sid = str(f_d.get("system_id", ""))
+		if dest_sid == target_sid:
+			tot += float(state.fleet_power(f_d))
+	return tot
+
+
+static func _borders_faction(state, sid: String, fid: String) -> bool:
+	for nb_item in state.neighbors_of(sid):
+		var nb: Dictionary = nb_item
+		var to_sid: String = str(nb.get("to", ""))
+		if state.systems.has(to_sid) and str((state.systems[to_sid] as Dictionary).get("owner", "")) == fid:
+			return true
+	return false
+
+
+static func _bfs_hops(state, start_sid: String, max_hops: int) -> Dictionary:
+	var hop_map: Dictionary = {start_sid: 0}
+	var queue: Array = [start_sid]
+	while not queue.is_empty():
+		var head: String = str(queue.pop_front())
+		var depth: int = int(hop_map[head])
+		if depth >= max_hops:
+			continue
+		for nb_i in state.neighbors_of(head):
+			var nb: Dictionary = nb_i
+			var nxt: String = str(nb.get("to", ""))
+			if nxt != "" and state.systems.has(nxt) and not hop_map.has(nxt):
+				hop_map[nxt] = depth + 1
+				queue.append(nxt)
+	return hop_map
+
+
+static func pick_major_fleet_move(state, flt: Dictionary) -> bool:
+	if state == null or flt.is_empty():
+		return false
+	var fid: String = str(flt.get("faction", ""))
+	if fid == "" or fid == "pirates" or fid == str(state.player_faction):
+		return false
+	if str(flt.get("role", "patrol")) == "guard":
+		return false
+	var flt_id: String = str(flt.get("id", ""))
+	var cur_s: String = str(flt.get("system_id", ""))
+	if flt_id == "" or cur_s == "" or not state.systems.has(cur_s):
+		return false
+	if PatrolOpsType._fleet_departure_blocker(flt) != "":
+		flt["ai_wait"] = 12.0
+		return true
+
+	var emp: Dictionary = state.empires.get(fid, {}) as Dictionary
+	var our_pwr: float = maxf(1.0, float(state.fleet_power(flt)))
+	var cur_sys: Dictionary = state.systems[cur_s] as Dictionary
+
+	# Priority 1: Repair & Rearm Return-to-Base (RTB)
+	var ready: Dictionary = PatrolOpsType.fleet_readiness_pct(flt)
+	var h_pct: float = float(ready.get("hull", 100.0))
+	var a_pct: float = float(ready.get("ammo", 100.0))
+	var min_pct: float = float(ready.get("min", 100.0))
+	if bool(state.is_system_friendly_port(fid, cur_s)) and min_pct < 88.0:
+		flt["ai_wait"] = 14.0
+		return true
+	if h_pct < 62.0 or a_pct < 45.0:
+		var need_yard: bool = (h_pct < 62.0)
+		var port_sid: String = PatrolOpsType.find_nearest_friendly_port(state, fid, cur_s, need_yard)
+		if port_sid != "" and port_sid != cur_s:
+			if state.order_fleet_move(flt_id, port_sid):
+				flt["ai_wait"] = 12.0
+				return true
+
+	# Priority 2: Finish In-System Siege / Pirate Base Assault
+	var cur_enemy_pwr: float = _hostile_power_in(state, fid, cur_s)
+	if cur_enemy_pwr <= 0.01:
+		var cur_owner: String = str(cur_sys.get("owner", ""))
+		var cur_sg: Dictionary = cur_sys.get("siege", {}) as Dictionary
+		if not cur_sg.is_empty() and str(cur_sg.get("attacker", "")) == fid:
+			flt["ai_wait"] = 14.0
+			return true
+		if cur_owner != "" and cur_owner != fid and bool(state.is_hostile(fid, cur_owner)):
+			var s_chk: Dictionary = ConquestSystemType.can_start_siege(state, fid, cur_s)
+			if bool(s_chk.get("ok", false)):
+				ConquestSystemType.start_siege(state, fid, cur_s)
+				flt["ai_wait"] = 14.0
+				return true
+		if bool(cur_sys.get("pirate_base_alive", false)) and our_pwr >= 200.0:
+			cur_sys["den_discovered"] = true
+			for sh_item in (flt.get("ships", []) as Array):
+				var sh_d: Dictionary = sh_item
+				if bool(sh_d.get("mothballed", false)):
+					continue
+				sh_d["hull_pct"] = maxf(60.0, float(sh_d.get("hull_pct", 100.0)) - 6.0)
+				sh_d["mag_pct"] = maxf(25.0, float(sh_d.get("mag_pct", 100.0)) - 12.0)
+			FrontierOpsType.resolve_pirate_base_destroyed(state, cur_s, fid)
+			var fshort: String = str((state.FACTION_DEFS.get(fid, {}) as Dictionary).get("short", fid))
+			state.add_log("GALACTIC INTEL: %s warships stormed and destroyed the Corsair Pirate Base in %s!" % [fshort, str(cur_sys.get("name", cur_s))], "info")
+			flt["ai_wait"] = 14.0
+			return true
+
+	# Priority 3: Homeland & Besieged System Defense
+	var cap_sid: String = str(emp.get("capital", ""))
+	var best_def: String = ""
+	var best_def_score: float = -9999.0
+	for sid_k in state.systems.keys():
+		var sid: String = str(sid_k)
+		var s: Dictionary = state.systems[sid] as Dictionary
+		if str(s.get("owner", "")) != fid:
+			continue
+		var sg_d: Dictionary = s.get("siege", {}) as Dictionary
+		var has_siege: bool = not sg_d.is_empty()
+		var epwr: float = _hostile_power_in(state, fid, sid)
+		if not has_siege and epwr <= 0.01:
+			continue
+		var hops: int = 0
+		if sid != cur_s:
+			var spath: Array = state.shortest_path(cur_s, sid, fid)
+			if spath.is_empty():
+				continue
+			hops = spath.size()
+		var combined_def: float = our_pwr + _friendly_committed_power(state, fid, sid, flt_id)
+		var is_cap: bool = (sid == cap_sid)
+		if not is_cap and combined_def < epwr * 0.68:
+			continue
+		var d_score: float = (85.0 if is_cap else 0.0) + (60.0 if has_siege else 0.0) + (45.0 if bool(s.get("shipyard", false)) else 0.0) + 35.0 - float(hops) * 8.0
+		if d_score > best_def_score:
+			best_def_score = d_score
+			best_def = sid
+	if best_def != "":
+		if best_def == cur_s:
+			flt["ai_wait"] = 8.0
+			return true
+		if state.order_fleet_move(flt_id, best_def):
+			flt["ai_wait"] = float(state.rng.randf_range(8.0, 14.0))
+			return true
+
+	# Priority 4: Warfront Offense & Fleet Concentration
+	var at_war: bool = false
+	for other_f in state.PLAYABLE_FACTIONS:
+		var o_str: String = str(other_f)
+		if o_str != fid and state.empires.has(o_str) and bool(state.is_hostile(fid, o_str)):
+			at_war = true
+			break
+	if at_war:
+		var war_hops: Dictionary = _bfs_hops(state, cur_s, 5)
+		var best_off: String = ""
+		var best_off_score: float = -9999.0
+		for tid_k in war_hops.keys():
+			var tid: String = str(tid_k)
+			var hops_w: int = int(war_hops[tid])
+			var ts: Dictionary = state.systems[tid] as Dictionary
+			var towner: String = str(ts.get("owner", ""))
+			if towner == "" or towner == fid or not bool(state.is_hostile(fid, towner)):
+				continue
+			var enemy_p: float = _hostile_power_in(state, fid, tid)
+			var def_p: float = enemy_p + (140.0 if bool(ts.get("fort", false)) else 0.0)
+			var combined_off: float = our_pwr + _friendly_committed_power(state, fid, tid, flt_id)
+			if combined_off < maxf(55.0, def_p * 1.05):
+				continue
+			var ts_sg: Dictionary = ts.get("siege", {}) as Dictionary
+			var active_my_siege: bool = (not ts_sg.is_empty() and str(ts_sg.get("attacker", "")) == fid)
+			var is_border: bool = _borders_faction(state, tid, fid)
+			var off_sc: float = (30.0 if is_border else 0.0) + (40.0 if active_my_siege else 0.0) + (28.0 if bool(ts.get("shipyard", false)) else 0.0) + (18.0 if not bool(ts.get("fort", false)) else 0.0) + float(ts.get("econ", 0)) * 0.35 - float(hops_w) * 7.5 + float(state.rng.randf_range(0.0, 5.0))
+			if off_sc > best_off_score:
+				best_off_score = off_sc
+				best_off = tid
+		if best_off != "" and best_off != cur_s:
+			if state.order_fleet_move(flt_id, best_off):
+				flt["ai_wait"] = float(state.rng.randf_range(10.0, 16.0))
+				return true
+		elif best_off == "":
+			# No single target safe alone: concentrate with another friendly patrol squadron at a border system
+			var rally_hops: Dictionary = _bfs_hops(state, cur_s, 3)
+			var best_rally: String = ""
+			var best_rally_score: float = -9999.0
+			var my_ships: int = (flt.get("ships", []) as Array).size()
+			for r_k in state.fleets.keys():
+				var r_id: String = str(r_k)
+				if r_id == flt_id:
+					continue
+				var r_flt: Dictionary = state.fleets[r_k]
+				if str(r_flt.get("faction", "")) != fid or str(r_flt.get("role", "patrol")) == "guard":
+					continue
+				if str(r_flt.get("transit_to", "")) != "":
+					continue
+				var r_sid: String = str(r_flt.get("system_id", ""))
+				if r_sid == cur_s or not rally_hops.has(r_sid):
+					continue
+				var r_sys: Dictionary = state.systems.get(r_sid, {}) as Dictionary
+				if str(r_sys.get("owner", "")) != fid:
+					continue
+				var r_ships: int = (r_flt.get("ships", []) as Array).size()
+				if my_ships + r_ships > 16:
+					continue
+				var r_sc: float = 24.0 - float(int(rally_hops[r_sid])) * 6.0 + float(state.fleet_power(r_flt)) * 0.03
+				if r_sc > best_rally_score:
+					best_rally_score = r_sc
+					best_rally = r_sid
+			if best_rally != "":
+				if state.order_fleet_move(flt_id, best_rally):
+					flt["ai_wait"] = float(state.rng.randf_range(10.0, 16.0))
+					return true
+
+	# Priority 5: Peacetime Security, Anti-Piracy & Border Patrol
+	var sec_hops: Dictionary = _bfs_hops(state, cur_s, 4)
+	var best_sec: String = ""
+	var best_sec_score: float = -9999.0
+	for sid_k2 in sec_hops.keys():
+		var sec_sid: String = str(sid_k2)
+		var hops_s: int = int(sec_hops[sec_sid])
+		var sec_sys: Dictionary = state.systems[sec_sid] as Dictionary
+		var sec_own: String = str(sec_sys.get("owner", ""))
+		var sec_sc: float = -9999.0
+
+		# Active friendly frontier claim needing guard
+		if state.claim_projects.has(sec_sid):
+			var cp: Dictionary = state.claim_projects[sec_sid] as Dictionary
+			if str(cp.get("faction", "")) == fid and _friendly_committed_power(state, fid, sec_sid, flt_id) < 40.0:
+				sec_sc = maxf(sec_sc, 38.0 - float(hops_s) * 6.0)
+
+		# Hunt pirates threatening owned or adjacent systems
+		var pir_pwr: float = 0.0
+		for oflt_i in state.fleets_in_system(sec_sid):
+			var ofd: Dictionary = oflt_i
+			if str(ofd.get("faction", "")) == "pirates":
+				pir_pwr += float(state.fleet_power(ofd))
+		if pir_pwr > 0.01 and (sec_own == fid or _borders_faction(state, sec_sid, fid)) and our_pwr >= pir_pwr * 0.90:
+			sec_sc = maxf(sec_sc, 52.0 - float(hops_s) * 7.0)
+
+		# Clear nearby pirate den if strong enough
+		if bool(sec_sys.get("pirate_base_alive", false)) and our_pwr >= 200.0:
+			sec_sc = maxf(sec_sc, 32.0 - float(hops_s) * 7.0)
+
+		# Owned border or wormhole patrol
+		if sec_own == fid and hops_s > 0:
+			var is_wh_hub: bool = false
+			var is_frontier_edge: bool = false
+			for nb_s in state.neighbors_of(sec_sid):
+				var nbd: Dictionary = nb_s
+				if bool(nbd.get("wormhole", false)):
+					is_wh_hub = true
+				var nb_to: String = str(nbd.get("to", ""))
+				if state.systems.has(nb_to) and str((state.systems[nb_to] as Dictionary).get("owner", "")) != fid:
+					is_frontier_edge = true
+			if (is_frontier_edge or is_wh_hub) and _friendly_committed_power(state, fid, sec_sid, flt_id) <= 0.01:
+				sec_sc = maxf(sec_sc, 24.0 - float(hops_s) * 5.0)
+
+		if sec_sc > -9000.0:
+			sec_sc += float(state.rng.randf_range(0.0, 5.0))
+			if sec_sc > best_sec_score:
+				best_sec_score = sec_sc
+				best_sec = sec_sid
+
+	if best_sec != "" and best_sec != cur_s:
+		if state.order_fleet_move(flt_id, best_sec):
+			flt["ai_wait"] = float(state.rng.randf_range(12.0, 22.0))
+			return true
+	return false

@@ -95,15 +95,21 @@ func _ai_consider_surrender(ai: Dictionary) -> void:
 	if disabled != "":
 		reasons.append(disabled)
 		base_chance = maxi(base_chance, g.AI_SURRENDER_DISABLED)
+	var si_low := false
 	var si_track: Array = ai["data"].get("internals", {}).get("structural_integrity", [])
 	if not si_track.is_empty() and DamageResolverType.uses_book_model(ai):
 		var si_left = si_track.size() - int(ai.get("si_hits", 0))
 		if si_left * 3 <= si_track.size():
 			reasons.append("structure failing, %d of %d left" % [si_left, si_track.size()])
 			base_chance = maxi(base_chance, g.AI_SURRENDER_CRIPPLED)
+			si_low = true
+	var ammo_dry := false
 	if int(ai["magazine"]) <= 0 and g._effective_launcher_boxes(ai).is_empty():
 		reasons.append("no missiles left")
 		base_chance = maxi(base_chance, g.AI_SURRENDER_CRIPPLED)
+		ammo_dry = true
+	if si_low and ammo_dry:
+		base_chance = maxi(base_chance, g.AI_SURRENDER_DISABLED)
 	if reasons.is_empty():
 		return
 	var personality = str(ai.get("captain", {}).get("personality", "steady"))
@@ -144,11 +150,12 @@ func _ai_consider_fleet_surrender() -> void:
 	var ratio = their_str / our_str
 	var start_n = maxi(1, g.hostiles.size())
 	var lost_or_crippled = start_n - able
-	# Don't surrender a largely intact fleet: must be heavily outmatched AND have taken real fleet losses.
-	if ratio >= 0.35 or (lost_or_crippled * 2 < start_n and unhurt > 0):
+	var stakes = str(g.battle_stakes)
+	var ratio_gate: float = 0.30 if stakes == "must_hold" else 0.42
+	# Don't surrender a largely intact fleet: must be heavily outmatched AND have taken real fleet losses (or have zero able ships).
+	if able > 0 and (ratio >= ratio_gate or (lost_or_crippled * 2 < start_n and unhurt > 0)):
 		return
 	var personality = str(flag.get("captain", {}).get("personality", "steady"))
-	var stakes = str(g.battle_stakes)
 	if stakes == "must_hold" and OfficerPersonalityType.is_diehard(personality):
 		return
 	var chance = OfficerPersonalityType.surrender_chance(their_str, our_str, able, total, personality, g.enemy_refusals, "", stakes)

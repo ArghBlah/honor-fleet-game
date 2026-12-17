@@ -922,51 +922,160 @@ static func _ensure_ai_pod_design(state, faction_id: String, emp: Dictionary) ->
 	return ""
 
 
+static func _ai_role_bucket(sp: Dictionary) -> String:
+	if bool(sp.get("clac_carrier", false)):
+		return "clac"
+	if bool(sp.get("is_lac_squadron", false)):
+		return "lac"
+	if bool(sp.get("q_ship", false)):
+		return "qship"
+	var role_s: String = str(sp.get("role", "CL"))
+	if role_s == "FG" or role_s == "DD":
+		return "escort"
+	if role_s == "BC" or role_s == "BB" or role_s == "SD" or bool(sp.get("pod_layer", false)):
+		return "capital"
+	return "cruiser"
+
+
 static func monthly_ai_production(state) -> void:
-	for fid in state.PLAYABLE_FACTIONS:
-		if fid == state.player_faction or not state.empires.has(fid):
+	var doc_targets: Dictionary = {
+		"manticore": {"escort": 0.20, "cruiser": 0.40, "capital": 0.32, "clac": 0.08},
+		"haven": {"escort": 0.22, "cruiser": 0.38, "capital": 0.36, "clac": 0.04},
+		"andermani": {"escort": 0.18, "cruiser": 0.48, "capital": 0.30, "clac": 0.04},
+		"silesia": {"escort": 0.32, "cruiser": 0.46, "capital": 0.18, "clac": 0.04},
+	}
+	for fid_raw in state.PLAYABLE_FACTIONS:
+		var fid: String = str(fid_raw)
+		if fid == str(state.player_faction) or not state.empires.has(fid):
 			continue
 		var emp: Dictionary = state.empires[fid]
-		var ai_pod_id := _ensure_ai_pod_design(state, str(fid), emp)
+		if float(emp.get("debt_cr", 0.0)) > 0.01:
+			continue
+		var ai_pod_id: String = _ensure_ai_pod_design(state, fid, emp)
 		if float(emp.get("treasury", 0.0)) < 1000.0 or int(emp.get("spares", 0)) < 220:
 			continue
-		var ship_total := 0
+
+		var owned_sys_cnt: int = 0
+		var yard_ids: Array = []
+		for sid_k in state.systems.keys():
+			var sid_s: String = str(sid_k)
+			var sd: Dictionary = state.systems[sid_s] as Dictionary
+			if str(sd.get("owner", "")) == fid:
+				owned_sys_cnt += 1
+				if bool(sd.get("shipyard", false)):
+					yard_ids.append(sid_s)
+		if owned_sys_cnt <= 0 or yard_ids.is_empty():
+			continue
+
+		var at_war: bool = false
+		for other_f in state.PLAYABLE_FACTIONS:
+			var o_str: String = str(other_f)
+			if o_str != fid and state.empires.has(o_str) and bool(state.is_hostile(fid, o_str)):
+				at_war = true
+				break
+
+		var cap_ships: int = clampi(12 + owned_sys_cnt * 2, 16, 32)
+		var counts: Dictionary = {"escort": 0, "cruiser": 0, "capital": 0, "clac": 0, "lac": 0, "qship": 0}
+		var ship_total: int = 0
 		for flt_id in state.fleets.keys():
 			var flt: Dictionary = state.fleets[flt_id]
-			if str(flt.get("faction", "")) == fid:
-				ship_total += (flt["ships"] as Array).size()
-		if ship_total >= 18:
+			if str(flt.get("faction", "")) != fid:
+				continue
+			for sh_item in (flt.get("ships", []) as Array):
+				var sh_d: Dictionary = sh_item
+				var sp_sh: Dictionary = class_spec_for_state(state, str(sh_d.get("class_id", "falcon")), fid)
+				var bkt_sh: String = _ai_role_bucket(sp_sh)
+				counts[bkt_sh] = int(counts.get(bkt_sh, 0)) + 1
+				ship_total += 1
+		for y_sid in yard_ids:
+			var ys: Dictionary = state.systems[y_sid] as Dictionary
+			for q_item in (ys.get("build_queue", []) as Array):
+				var qd: Dictionary = q_item
+				var sp_q: Dictionary = class_spec_for_state(state, str(qd.get("class_id", "falcon")), fid)
+				var bkt_q: String = _ai_role_bucket(sp_q)
+				counts[bkt_q] = int(counts.get(bkt_q, 0)) + 1
+				ship_total += 1
+		if ship_total >= cap_ships:
 			continue
+
+		# AI Tier-2 shipyard expansion when prosperous
+		if float(emp.get("treasury", 0.0)) >= 2400.0 and int(emp.get("spares", 0)) >= 380 and state.rng.randf() < 0.15:
+			for y_up in yard_ids:
+				var ys_up: Dictionary = state.systems[y_up] as Dictionary
+				if int(ys_up.get("yard_tier", 1)) < 2:
+					upgrade_shipyard_tier(state, fid, str(y_up))
+					break
+
 		var pool: Array = ((state.FACTION_DEFS[fid] as Dictionary).get("ship_pool", []) as Array).duplicate()
 		if ai_pod_id != "":
-			# Weight Pod-Layers slightly so late-game AI navies visibly field Podnoughts
-			pool.append(ai_pod_id)
 			pool.append(ai_pod_id)
 		if pool.is_empty():
 			continue
+
+		var base_ratio: Dictionary = doc_targets.get(fid, {"escort": 0.24, "cruiser": 0.44, "capital": 0.28, "clac": 0.04}) as Dictionary
+		var target_r: Dictionary = {
+			"escort": float(base_ratio.get("escort", 0.24)) - (0.06 if at_war else 0.0),
+			"cruiser": float(base_ratio.get("cruiser", 0.44)),
+			"capital": float(base_ratio.get("capital", 0.28)) + (0.06 if at_war else 0.0),
+			"clac": float(base_ratio.get("clac", 0.04)),
+		}
+
 		var bp: Dictionary = BuPersType.ensure_empire_bupers(state, fid)
-		var avail_cr := float(emp.get("treasury", 0.0))
-		var avail_sp := int(emp.get("spares", 0))
-		var avail_crew := int(bp.get("crew_pool", 0))
-		for sid in state.systems.keys():
-			var s: Dictionary = state.systems[sid]
-			if str(s.get("owner", "")) == fid and bool(s.get("shipyard", false)):
-				if (s.get("build_queue", []) as Array).size() < 2:
-					var yard_t := clampi(int(s.get("yard_tier", 1)), 1, 2)
-					var valid_cands: Array = []
-					for raw_cid in pool:
-						var cid_s := str(raw_cid)
-						var sp := class_spec_for_state(state, cid_s, fid)
-						if bool(sp.get("requires_clac", false)) and not BuResType.clac_unlocked(emp):
-							continue
-						if yard_t >= int(sp["min_yard_tier"]) and avail_cr >= float(sp["cost_cr"]) and avail_sp >= int(sp["cost_spares"]) and avail_crew >= int(sp["crew_req"]):
-							valid_cands.append(cid_s)
-					if valid_cands.is_empty():
-						continue
-					var pick_cid := str(valid_cands[state.rng.randi_range(0, valid_cands.size() - 1)])
-					var q_res := queue_ship(state, fid, str(sid), pick_cid, "")
-					if bool(q_res.get("ok", false)):
-						break
+		var clac_unlocked: bool = BuResType.clac_unlocked(emp)
+		for sid in yard_ids:
+			if ship_total >= cap_ships:
+				break
+			var s: Dictionary = state.systems[sid] as Dictionary
+			var q_cap: int = mini(3, int(s.get("build_slips", 2))) if at_war else 2
+			if (s.get("build_queue", []) as Array).size() >= q_cap:
+				continue
+			var avail_cr: float = float(emp.get("treasury", 0.0))
+			var avail_sp: int = int(emp.get("spares", 0))
+			var avail_crew: int = int(bp.get("crew_pool", 0))
+			var yard_t: int = clampi(int(s.get("yard_tier", 1)), 1, 2)
+			var denom: float = maxf(1.0, float(ship_total))
+			var clac_cnt: int = int(counts.get("clac", 0))
+			var lac_cnt: int = int(counts.get("lac", 0))
+			var qship_cnt: int = int(counts.get("qship", 0))
+
+			var pick_cid: String = ""
+			var pick_bkt: String = ""
+			var pick_cost: float = 0.0
+			var best_score: float = -9999.0
+			for raw_cid in pool:
+				var cid_s: String = str(raw_cid)
+				var sp: Dictionary = class_spec_for_state(state, cid_s, fid)
+				if bool(sp.get("requires_clac", false)) and not clac_unlocked:
+					continue
+				if bool(sp.get("is_lac_squadron", false)) and (clac_cnt <= 0 or lac_cnt >= clac_cnt * 2):
+					continue
+				if bool(sp.get("q_ship", false)) and (at_war or qship_cnt >= 1):
+					continue
+				var cost_cr: float = float(sp["cost_cr"])
+				if yard_t < int(sp["min_yard_tier"]) or avail_cr < cost_cr or avail_sp < int(sp["cost_spares"]) or avail_crew < int(sp["crew_req"]):
+					continue
+				var bkt: String = _ai_role_bucket(sp)
+				var t_share: float = float(target_r.get(bkt, 0.05))
+				var cur_share: float = float(int(counts.get(bkt, 0))) / denom
+				var sc: float = (t_share - cur_share) * 100.0
+				if bool(sp.get("pod_layer", false)) or str(cid_s) == ai_pod_id:
+					sc += 22.0
+				if bool(sp.get("clac_carrier", false)) and clac_cnt == 0:
+					sc += 18.0
+				sc += float(state.rng.randf_range(0.0, 12.0))
+				if sc > best_score:
+					best_score = sc
+					pick_cid = cid_s
+					pick_bkt = bkt
+					pick_cost = cost_cr
+			if pick_cid == "":
+				continue
+			var q_res: Dictionary = queue_ship(state, fid, str(sid), pick_cid, "")
+			if bool(q_res.get("ok", false)):
+				counts[pick_bkt] = int(counts.get(pick_bkt, 0)) + 1
+				ship_total += 1
+				if not at_war or float(emp.get("treasury", 0.0)) < pick_cost + 550.0:
+					break
 
 
 static func annual_yard_upkeep(state, faction_id: String) -> int:

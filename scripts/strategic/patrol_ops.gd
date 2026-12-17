@@ -666,6 +666,23 @@ static func _auto_intercept_for_player_fleet(state, flt: Dictionary, fid: String
 	return true
 
 
+static func _patrol_departure_target(state, orr: Dictionary, cur_sid: String, next_hop: String, cur_pos: Vector2, fac: String) -> Dictionary:
+	var leg: Dictionary = state.leg_travel_days(cur_sid, next_hop, fac)
+	var is_wh: bool = bool(leg.get("wormhole", false))
+	var hl_r: float = float(orr.get("hyper_limit_radius", SystemOrreryDataType.HYPER_LIMIT_RADIUS))
+	if is_wh:
+		var wh_node: Dictionary = orr.get("wormhole_node", {}) as Dictionary
+		if not wh_node.is_empty():
+			return {"pos": Vector2(wh_node.get("pos", Vector2.ZERO)), "is_wh": true, "hl_r": hl_r}
+	var out_dir: Vector2 = cur_pos.normalized() if cur_pos.length() > 8.0 else Vector2.RIGHT
+	if cur_pos.length() <= 8.0 and state.systems.has(cur_sid) and state.systems.has(next_hop):
+		var p_cur: Vector2 = Vector2((state.systems[cur_sid] as Dictionary).get("pos", Vector2.ZERO))
+		var p_nxt: Vector2 = Vector2((state.systems[next_hop] as Dictionary).get("pos", Vector2.ZERO))
+		if p_cur.distance_to(p_nxt) > 1.0:
+			out_dir = (p_nxt - p_cur).normalized()
+	return {"pos": out_dir * (hl_r + 2.0), "is_wh": false, "hl_r": hl_r}
+
+
 static func _step_patrol(state, flt: Dictionary, fid: String, dt_days: float, orr_cache: Dictionary, hostile_engaged: bool = false) -> void:
 	var p: Dictionary = ensure_patrol(state, flt)
 	if not bool(p.get("active", false)):
@@ -738,6 +755,25 @@ static func _step_patrol(state, flt: Dictionary, fid: String, dt_days: float, or
 		p["dwell_left"] = float(p.get("dwell_days", DEFAULT_DWELL_DAYS))
 		target_sid = str(wps[clampi(int(p["idx"]), 0, wps.size() - 1)])
 	if target_sid != "" and target_sid != cur_sid and _fleet_departure_blocker(flt) == "":
+		var p_path: Array = state.shortest_path(cur_sid, target_sid, fac)
+		if p_path.is_empty():
+			return
+		var next_hop: String = str(p_path[0])
+		var dep: Dictionary = _patrol_departure_target(state, orr, cur_sid, next_hop, cur_pos, fac)
+		var dep_pos: Vector2 = Vector2(dep["pos"])
+		var is_wh: bool = bool(dep["is_wh"])
+		var hl_r_dep: float = float(dep["hl_r"])
+		var at_boundary: bool = (cur_pos.distance_to(dep_pos) <= 24.0) if is_wh else (cur_pos.length() >= hl_r_dep - 16.0)
+		if not at_boundary:
+			var nxt_name: String = str((state.systems.get(next_hop, {}) as Dictionary).get("name", next_hop))
+			flt["sys_order"] = {
+				"kind": "depart_burn",
+				"target_id": target_sid,
+				"target_pos": dep_pos,
+				"label": "Burn to %s -> %s" % [("Wormhole" if is_wh else "Hyper-Limit"), nxt_name],
+			}
+			return
+		flt["sys_order"] = {}
 		state.order_fleet_move(fid, target_sid, true)
 
 

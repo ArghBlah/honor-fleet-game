@@ -552,38 +552,53 @@ static func respond_to_proposal(state, proposal_id: String, accept: bool) -> Dic
 	return {"ok": false, "msg": "Unknown proposal type."}
 
 
+static func _empire_has_systems(state, fid: String) -> bool:
+	for sid_k in state.systems.keys():
+		if str((state.systems[sid_k] as Dictionary).get("owner", "")) == fid:
+			return true
+	return false
+
+
 static func monthly_tick(state) -> void:
 	# 1. Expire finished truces back to Peace & natural slight relation drift
 	var pf_list: Array = state.PLAYABLE_FACTIONS
+	var active_wars: int = 0
 	for i in range(pf_list.size()):
 		for j in range(i + 1, pf_list.size()):
 			var f1 := str(pf_list[i])
 			var f2 := str(pf_list[j])
 			var tr_now := get_treaty(state, f1, f2)
-			if tr_now == "truce" and truce_remaining_days(state, f1, f2) <= 0.1:
-				set_treaty(state, f1, f2, "peace")
+			if tr_now == "truce":
+				if truce_remaining_days(state, f1, f2) <= 0.1:
+					set_treaty(state, f1, f2, "peace")
+				elif get_relation(state, f1, f2) < -20:
+					adjust_relation(state, f1, f2, 2)
 			elif tr_now == "trade":
 				adjust_relation(state, f1, f2, 1)
 			elif tr_now == "war":
 				adjust_relation(state, f1, f2, -1)
+				active_wars += 1
 
 	# 2. Active & Reactive AI Diplomacy toward the Player
 	var pf := str(state.player_faction)
 	var p_pow := empire_total_power(state, pf)
 	for other in pf_list:
 		var ai_f := str(other)
-		if ai_f == pf:
+		if ai_f == pf or not state.empires.has(ai_f):
 			continue
+		var ai_emp: Dictionary = state.empires[ai_f]
+		var ai_in_debt := float(ai_emp.get("debt_cr", 0.0)) > 0.01
+		var ai_debt_mo := int(ai_emp.get("debt_months", 0))
 		var ai_pow := empire_total_power(state, ai_f)
 		var tr_now := get_treaty(state, pf, ai_f)
 		var rel := get_relation(state, pf, ai_f)
 		var ai_name := str((state.FACTION_DEFS[ai_f] as Dictionary)["name"])
 		if tr_now == "war":
-			# Losing AI empire proposes peace
-			if ai_pow < p_pow * 0.65 and float(state.rng.randf()) < 0.30:
+			# Losing or financially exhausted AI empire proposes peace
+			if (ai_pow < p_pow * 0.65 and float(state.rng.randf()) < 0.30) or (ai_debt_mo >= 4 and float(state.rng.randf()) < 0.20):
 				push_inbox_proposal(state, ai_f, "peace_offer",
 					"%s Offers Peace Treaty" % ai_name,
-					"%s seeks a 6-month Truce to end hostilities after heavy naval losses." % ai_name)
+					"%s seeks a 6-month Truce to end hostilities after heavy losses." % ai_name)
 		elif tr_now == "peace" or tr_now == "nap":
 			# Friendly AI offers Trade Pact
 			if rel >= 25 and float(state.rng.randf()) < 0.25:
@@ -591,13 +606,63 @@ static func monthly_tick(state) -> void:
 					"%s Proposes Trade Pact" % ai_name,
 					"%s proposes a mutual Trade Pact (+12%% monthly trade income for both empires)." % ai_name)
 			# Hostile AI issues Border Demand or Declares War
-			elif rel <= -65 and truce_remaining_days(state, pf, ai_f) <= 0.1 and ai_pow >= p_pow * 0.78 and float(state.rng.randf()) < 0.30:
-				declare_war(state, ai_f, pf, true)
-			elif rel <= -35 and float(state.rng.randf()) < 0.22:
+			elif rel <= -65 and truce_remaining_days(state, pf, ai_f) <= 0.1 and ai_pow >= p_pow * 0.78:
+				var multi_war_other := is_at_war_with_any_major(state, ai_f)
+				var fiscal_hold := ai_in_debt or multi_war_other
+				if (not fiscal_hold or rel <= -85) and float(state.rng.randf()) < 0.30:
+					declare_war(state, ai_f, pf, true)
+					active_wars += 1
+			elif rel <= -35 and not ai_in_debt and float(state.rng.randf()) < 0.22:
 				push_inbox_proposal(state, ai_f, "border_demand",
 					"%s Issues Border Threat & Demand" % ai_name,
 					"%s demands 150 Cr in transit tariffs & border concessions. Refusing will sharply escalate tensions!" % ai_name,
 					150)
+
+	# 3. AI-vs-AI Major-Empire Diplomacy (Wars, Armistices, Trade Pacts)
+	for i in range(pf_list.size()):
+		var f1 := str(pf_list[i])
+		if f1 == pf or not state.empires.has(f1) or not _empire_has_systems(state, f1):
+			continue
+		for j in range(i + 1, pf_list.size()):
+			var f2 := str(pf_list[j])
+			if f2 == pf or not state.empires.has(f2) or not _empire_has_systems(state, f2):
+				continue
+			var tr_ai := get_treaty(state, f1, f2)
+			var rel_ai := get_relation(state, f1, f2)
+			var emp1: Dictionary = state.empires[f1]
+			var emp2: Dictionary = state.empires[f2]
+			var p1 := empire_total_power(state, f1)
+			var p2 := empire_total_power(state, f2)
+			var dm1 := int(emp1.get("debt_months", 0))
+			var dm2 := int(emp2.get("debt_months", 0))
+			var n1 := str((state.FACTION_DEFS[f1] as Dictionary)["name"])
+			var n2 := str((state.FACTION_DEFS[f2] as Dictionary)["name"])
+			if tr_ai == "war":
+				var imbalanced := (p1 < p2 * 0.52) or (p2 < p1 * 0.52)
+				var exhausted := (dm1 >= 4) or (dm2 >= 4)
+				if (imbalanced or exhausted) and float(state.rng.randf()) < 0.22:
+					set_treaty(state, f1, f2, "truce")
+					var k_tr: String = str(state.diplo_key(f1, f2))
+					state.truce_until_day[k_tr] = float(state.day_float) + TRUCE_DAYS
+					ConquestSystemType.clear_hostilities_between(state, f1, f2)
+					_purge_incompatible_diplomacy(state, f1, f2, "truce")
+					active_wars = maxi(0, active_wars - 1)
+					state.add_log("GALACTIC NEWS: %s and %s signed an armistice (6-month Truce)." % [n1, n2], "info")
+			elif tr_ai == "peace" or tr_ai == "nap":
+				if rel_ai >= 22 and dm1 < 7 and dm2 < 7 and float(state.rng.randf()) < 0.12:
+					set_treaty(state, f1, f2, "trade")
+					state.add_log("GALACTIC NEWS: %s and %s concluded a bilateral Trade Pact." % [n1, n2], "econ")
+				elif active_wars < 2 and truce_remaining_days(state, f1, f2) <= 0.1 and rel_ai <= -55:
+					var atk := f1 if p1 >= p2 else f2
+					var dfn := f2 if atk == f1 else f1
+					var atk_emp: Dictionary = state.empires[atk]
+					var atk_pow := p1 if atk == f1 else p2
+					var dfn_pow := p2 if atk == f1 else p1
+					if float(atk_emp.get("approval", 50.0)) >= WAR_APPROVAL_MIN and float(atk_emp.get("debt_cr", 0.0)) <= 0.01 and atk_pow >= dfn_pow * 0.90 and not is_at_war_with_any_major(state, atk):
+						if float(state.rng.randf()) < 0.10:
+							var w_res := declare_war(state, atk, dfn, false)
+							if bool(w_res.get("ok", false)):
+								active_wars += 1
 
 
 static func sanitize_state(state, d: Dictionary) -> void:

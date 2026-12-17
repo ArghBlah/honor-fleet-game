@@ -32,6 +32,7 @@ const GalacticEventsType = preload("res://scripts/strategic/galactic_events.gd")
 const BattleCarryoverType = preload("res://scripts/strategic/battle_carryover.gd")
 const PatrolOpsType = preload("res://scripts/strategic/patrol_ops.gd")
 const SystemOrreryDataType = preload("res://scripts/strategic/system_orrery_data.gd")
+const EmpireAiType = preload("res://scripts/strategic/empire_ai.gd")
 
 const SAVE_PATH := "user://strategic_campaign.json"
 const PREBATTLE_SAVE_PATH := "user://strategic_campaign_prebattle.json"
@@ -1529,6 +1530,8 @@ func _ai_pick_next_move(flt: Dictionary) -> void:
 	if PatrolOpsType.is_raider_fleet(self, flt):
 		if PatrolOpsType.pick_raider_move(self, flt):
 			return
+	if fid != "pirates" and EmpireAiType.pick_major_fleet_move(self, flt):
+		return
 	var cur_s := str(flt["system_id"])
 	var nbs := neighbors_of(cur_s)
 	if nbs.is_empty():

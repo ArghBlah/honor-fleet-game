@@ -253,6 +253,59 @@ static func run_annual_tick(state, year_num: int) -> void:
 				roundi(float(proj["annual_fixed_expenses"])), roundi(net), extra_notes], "alert" if (deficit or debt_after > 0.01) else "econ")
 
 
+static func _ai_reactivate_mothball_step(state, faction_id: String) -> void:
+	if float((state.empires[faction_id] as Dictionary).get("treasury", 0.0)) < 1200.0:
+		return
+	var proj := compute_projection(state, faction_id)
+	if float(proj.get("full_year_net_est", 0.0)) <= 150.0:
+		return
+	for flt_id in state.fleets.keys():
+		var flt: Dictionary = state.fleets[flt_id]
+		if str(flt.get("faction", "")) != faction_id or str(flt.get("transit_to", "")) != "":
+			continue
+		for sh_item in (flt.get("ships", []) as Array):
+			var sh_d: Dictionary = sh_item
+			if bool(sh_d.get("mothballed", false)) and not bool(sh_d.get("refitting", false)):
+				sh_d["mothballed"] = false
+				return
+
+
+static func _ai_austerity_mothball_step(state, faction_id: String) -> void:
+	var proj := compute_projection(state, faction_id)
+	if float(proj.get("full_year_net_est", 0.0)) >= 0.0:
+		return
+	var active_ships: int = 0
+	var best_ship: Dictionary = {}
+	var best_upkeep: float = -1.0
+	for flt_id in state.fleets.keys():
+		var flt: Dictionary = state.fleets[flt_id]
+		if str(flt.get("faction", "")) != faction_id:
+			continue
+		var ships: Array = flt.get("ships", []) as Array
+		var flt_active: int = 0
+		for sh_item in ships:
+			var sd: Dictionary = sh_item
+			if not bool(sd.get("mothballed", false)):
+				flt_active += 1
+				active_ships += 1
+		if str(flt.get("transit_to", "")) != "" or flt_active <= 1:
+			continue
+		var sid: String = str(flt.get("system_id", ""))
+		if not bool(state.is_system_friendly_port(faction_id, sid)):
+			continue
+		for sh_item in ships:
+			var sd: Dictionary = sh_item
+			if bool(sd.get("mothballed", false)) or bool(sd.get("refitting", false)):
+				continue
+			var spec := BuShipsType.class_spec_for_state(state, str(sd.get("class_id", "falcon")), faction_id)
+			var upk: float = float(spec.get("upkeep_cr", 40.0))
+			if upk > best_upkeep:
+				best_upkeep = upk
+				best_ship = sd
+	if active_ships > 6 and not best_ship.is_empty():
+		best_ship["mothballed"] = true
+
+
 static func monthly_fiscal_tick(state) -> void:
 	for fid in state.PLAYABLE_FACTIONS:
 		var f_str := str(fid)
@@ -264,6 +317,8 @@ static func monthly_fiscal_tick(state) -> void:
 		if debt <= 0.01:
 			emp["debt_cr"] = 0.0
 			emp["debt_months"] = 0
+			if f_str != str(state.player_faction):
+				_ai_reactivate_mothball_step(state, f_str)
 			continue
 		# AI empires automatically sweep excess monthly treasury (> 200 Cr) to recover cleanly from debt
 		if f_str != str(state.player_faction) and float(emp.get("treasury", 0.0)) > 200.0:
@@ -276,6 +331,8 @@ static func monthly_fiscal_tick(state) -> void:
 		emp["debt_months"] = dm
 		var stage := fiscal_stage(emp)
 		var is_player := (f_str == str(state.player_faction))
+		if not is_player and stage >= 2:
+			_ai_austerity_mothball_step(state, f_str)
 		if stage == 1:
 			emp["approval"] = clampf(float(emp.get("approval", 50.0)) - 0.5, 5.0, 100.0)
 			if is_player and dm == 1:

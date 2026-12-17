@@ -37,7 +37,7 @@ const PERSONALITIES := {
 const ORDER := ["steady", "honourable", "cautious", "compassionate", "hardline", "glory"]
 
 const EVEN_ODDS_RATIO := 1.0     # never surrenders while its fleet is at least as strong as yours
-const NO_SURRENDER_RATIO := 0.6  # at or above this strength ratio the base chance is zero
+const NO_SURRENDER_RATIO := 0.68 # at or above this strength ratio the base chance is zero
 const RATIO_SLOPE := 125.0       # % chance per unit of strength ratio below NO_SURRENDER_RATIO
 const DISABLED_WEIGHT := 25.0    # % added when every ship in its fleet is crippled
 const REFUSAL_STIFFEN := 5       # % lost per earlier refusal this battle (pride), except Compassionate
@@ -45,7 +45,7 @@ const MAX_CHANCE := 95
 # Build 93 (section 6d item 10): battle stakes ("ordinary" vs "must_hold").
 const MUST_HOLD_DEMAND_PENALTY := 35
 const MUST_HOLD_STRIKE_PENALTY := 4
-const ORDINARY_CREW_LIFE_BONUS := 10   # ordinary officers value their people's lives once the fight is lost
+const ORDINARY_CREW_LIFE_BONUS := 14   # ordinary officers value their people's lives once the fight is lost
 
 
 # Picks a personality from a roll of 1..total weight (pass randi_range(1, total_weight())).

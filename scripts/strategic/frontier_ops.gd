@@ -420,7 +420,15 @@ static func _ai_frontier_claim_tick(state) -> void:
 		var emp: Dictionary = state.empires[f_str]
 		if float(emp.get("debt_cr", 0.0)) > 0.01:
 			continue
+		var at_war := false
+		for other_f in state.PLAYABLE_FACTIONS:
+			var o_str := str(other_f)
+			if o_str != f_str and state.empires.has(o_str) and bool(state.is_hostile(f_str, o_str)):
+				at_war = true
+				break
 		var treas := float(emp.get("treasury", 0.0))
+		if at_war and treas < float(CLAIM_COST_CR) + 1200.0:
+			continue
 		if treas < float(CLAIM_COST_CR) + 380.0 or int(emp.get("spares", 0)) < CLAIM_COST_SPARES + 45:
 			continue
 		var active_claims := 0
@@ -434,7 +442,7 @@ static func _ai_frontier_claim_tick(state) -> void:
 		if excess >= 4 and treas < 1800.0:
 			continue
 		# Find unclaimed, non-pirate-den systems adjacent to owned territory
-		var border_cands: Array = []
+		var border_scored: Array = []
 		var seen_cands: Dictionary = {}
 		for sid in state.systems.keys():
 			if str((state.systems[sid] as Dictionary).get("owner", "")) != f_str:
@@ -447,21 +455,44 @@ static func _ai_frontier_claim_tick(state) -> void:
 				if str(ns.get("owner", "")) != "" or bool(ns.get("pirate_base_alive", false)):
 					continue
 				seen_cands[nsid] = true
-				border_cands.append(nsid)
-		if border_cands.is_empty():
+				var has_wh := false
+				var ns_nbs: Array = state.neighbors_of(nsid)
+				for n2 in ns_nbs:
+					if bool((n2 as Dictionary).get("wormhole", false)):
+						has_wh = true
+						break
+				var has_friendly := false
+				for flt_i in state.fleets_in_system(nsid):
+					if str((flt_i as Dictionary).get("faction", "")) == f_str:
+						has_friendly = true
+						break
+				var c_sc: float = float(ns.get("econ", 0)) * 1.2 + float(ns.get("spares", 0)) * 0.6 + float(ns.get("missiles", 0)) * 0.3
+				if has_wh:
+					c_sc += 35.0
+				if ns_nbs.size() >= 4:
+					c_sc += 12.0
+				if has_friendly:
+					c_sc += 25.0
+				c_sc += float(state.rng.randf_range(0.0, 6.0))
+				border_scored.append({"sid": nsid, "score": c_sc})
+		if border_scored.is_empty():
 			continue
-		# First try starting a claim where an AI fleet is already on station
+		border_scored.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+			return float(a["score"]) > float(b["score"])
+		)
+		# First try starting a claim where an AI fleet is already on station (highest value first)
 		var started := false
-		for csid in border_cands:
-			var chk := can_start_claim_station(state, f_str, str(csid))
-			if bool(chk["ok"]) and float(state.rng.randf()) < 0.65:
-				start_claim_station(state, f_str, str(csid))
+		for cs_item in border_scored:
+			var csid := str((cs_item as Dictionary)["sid"])
+			var chk := can_start_claim_station(state, f_str, csid)
+			if bool(chk["ok"]) and float(state.rng.randf()) < 0.72:
+				start_claim_station(state, f_str, csid)
 				started = true
 				break
 		if started or float(state.rng.randf()) > 0.45:
 			continue
-		# Otherwise dispatch one idle patrol fleet to an adjacent unclaimed frontier star
-		var target_sid := str(border_cands[state.rng.randi_range(0, border_cands.size() - 1)])
+		# Otherwise dispatch one idle patrol fleet to the highest-scoring adjacent unclaimed star
+		var target_sid := str((border_scored[0] as Dictionary)["sid"])
 		for flt_id in state.fleets.keys():
 			var flt: Dictionary = state.fleets[flt_id]
 			if str(flt.get("faction", "")) != f_str or str(flt.get("role", "")) != "patrol":

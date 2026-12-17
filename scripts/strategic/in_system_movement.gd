@@ -378,7 +378,7 @@ static func step_days(state, dt_days: float) -> void:
 
 			# Check arrival actions for POI orders
 			var new_dist := Vector2(flt["sys_pos"]).distance_to(dest)
-			if kind == "move" or kind == "orbit" or kind == "retreat_hyper" or kind == "sweep" or kind == "skirt":
+			if kind == "move" or kind == "orbit" or kind == "retreat_hyper" or kind == "sweep" or kind == "skirt" or kind == "depart_burn":
 				if new_dist <= 10.0:
 					flt["sys_order"] = {}
 			elif kind == "dock" and new_dist <= DOCK_ORBIT_RADIUS:
