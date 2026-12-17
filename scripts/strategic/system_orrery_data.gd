@@ -396,7 +396,7 @@ static func build_system_orrery(state, sys_id: String) -> Dictionary:
 		})
 
 	if bool(sys.get("pirate_den", false)) and bool(sys.get("pirate_base_alive", false)) and bool(sys.get("den_discovered", false)):
-		var pb_ang := rng.randf_range(0.0, TAU)
+		var pb_ang := float(abs(hash(sys_id + "::pirate_base_pos")) % 360) * (PI / 180.0)
 		var pb_r := hyper_limit_r * 0.84
 		installations.append({
 			"id": "%s_pirate_base" % sys_id,
@@ -514,7 +514,8 @@ static func collect_live_entities(state, sys_id: String, orrery: Dictionary, sim
 			var ring_r := clampf(prim_r + (64.0 if is_hostile else 38.0), 96.0, hl_r - 44.0)
 			var base_a := (float(idx) / float(maxi(1, orb_count))) * TAU + (0.45 if is_hostile else -0.35)
 			pos = Vector2.from_angle(base_a + sim_time * 0.008) * ring_r
-		if not FogOfWarType.is_entity_detected_in_system(state, pf, sys_id, pos, fac, orrery, sim_time):
+		var stealth_m: float = 0.62 if (fac != pf and str(flt.get("raider_mode", "")) == "skirt" and not bool(flt.get("raider_exposed", false))) else 1.0
+		if not FogOfWarType.is_entity_detected_in_system(state, pf, sys_id, pos, fac, orrery, sim_time, stealth_m):
 			continue
 		var vdir := Vector2.UP
 		var raw_vd = flt.get("sys_vel_dir", null)
@@ -522,6 +523,14 @@ static func collect_live_entities(state, sys_id: String, orrery: Dictionary, sim
 			vdir = (raw_vd as Vector2).normalized()
 		var raw_ord = flt.get("sys_order", {})
 		var ord_copy: Dictionary = (raw_ord as Dictionary).duplicate(true) if typeof(raw_ord) == TYPE_DICTIONARY else {}
+		var raw_inv: Variant = flt.get("investigate", {})
+		var is_swp: bool = typeof(raw_inv) == TYPE_DICTIONARY and bool((raw_inv as Dictionary).get("active", false)) and str((raw_inv as Dictionary).get("phase", "")) == "sweeping" and str((raw_inv as Dictionary).get("target_sys_id", "")) == sys_id
+		var swp_pct: int = 0
+		if is_swp:
+			var inv_d: Dictionary = raw_inv as Dictionary
+			swp_pct = roundi(clampf(float(inv_d.get("days_done", 0.0)) / maxf(1.0, float(inv_d.get("days_total", 8.0))), 0.0, 1.0) * 100.0)
+		var raw_pat: Variant = flt.get("patrol", {})
+		var is_pat: bool = typeof(raw_pat) == TYPE_DICTIONARY and bool((raw_pat as Dictionary).get("active", false)) and not bool((raw_pat as Dictionary).get("paused", false))
 		out_fleets.append({
 			"id": fid,
 			"name": str(flt.get("name", fid)),
@@ -535,6 +544,10 @@ static func collect_live_entities(state, sys_id: String, orrery: Dictionary, sim
 			"transit_label": "",
 			"qship_disguised": bool(flt.get("qship_disguised", false)),
 			"has_admiral": not (flt.get("admiral", {}) as Dictionary).is_empty(),
+			"sweeping": is_swp,
+			"sweep_pct": swp_pct,
+			"patrolling": is_pat,
+			"raider_skirt": str(flt.get("raider_mode", "")) == "skirt",
 		})
 
 	# Also include fleets currently departing from or arriving at sys_id near the Hyper-Limit / Wormhole.
@@ -574,7 +587,8 @@ static func collect_live_entities(state, sys_id: String, orrery: Dictionary, sim
 			var radial := lerpf(hl_r * 0.72, hl_r + 14.0, frac / 0.22) if departing else lerpf(hl_r + 14.0, hl_r - 8.0, (frac - 0.85) / 0.15)
 			pos_t = Vector2.from_angle(ex_ang + (0.06 if departing else -0.06)) * radial
 		var tfac := str(flt_t.get("faction", ""))
-		if not FogOfWarType.is_entity_detected_in_system(state, pf, sys_id, pos_t, tfac, orrery, sim_time):
+		var t_stealth: float = 0.62 if (tfac != pf and str(flt_t.get("raider_mode", "")) == "skirt" and not bool(flt_t.get("raider_exposed", false))) else 1.0
+		if not FogOfWarType.is_entity_detected_in_system(state, pf, sys_id, pos_t, tfac, orrery, sim_time, t_stealth):
 			continue
 		var other_name := str((state.systems.get(other_id, {}) as Dictionary).get("name", other_id))
 		out_fleets.append({

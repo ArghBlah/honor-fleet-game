@@ -30,6 +30,7 @@ const SpotlightChronicleType = preload("res://scripts/strategic/spotlight_chroni
 const FlashpointOpsType = preload("res://scripts/strategic/flashpoint_ops.gd")
 const GalacticEventsType = preload("res://scripts/strategic/galactic_events.gd")
 const BattleCarryoverType = preload("res://scripts/strategic/battle_carryover.gd")
+const PatrolOpsType = preload("res://scripts/strategic/patrol_ops.gd")
 
 const SAVE_PATH := "user://strategic_campaign.json"
 const PREBATTLE_SAVE_PATH := "user://strategic_campaign_prebattle.json"
@@ -1133,7 +1134,12 @@ func _create_fleet(faction_id: String, fleet_name: String, sys_id: String, role:
 		"sync_route": [],
 		"qship_disguised": false,
 		"admiral": {},
+		"raider_mode": "",
+		"raider_target_sys": "",
+		"raider_exposed": false,
+		"raider_detected_by_player": true,
 	}
+	PatrolOpsType.sanitize_fleet(self, flt)
 	fleets[fid] = flt
 	return flt
 
@@ -1265,7 +1271,7 @@ func shortest_path(from_id: String, to_id: String, faction_id: String = "") -> A
 	return path
 
 
-func order_fleet_move(fleet_id: String, target_sys_id: String) -> bool:
+func order_fleet_move(fleet_id: String, target_sys_id: String, keep_mission: bool = false) -> bool:
 	if not fleets.has(fleet_id) or not systems.has(target_sys_id):
 		return false
 	var flt: Dictionary = fleets[fleet_id]
@@ -1284,6 +1290,11 @@ func order_fleet_move(fleet_id: String, target_sys_id: String) -> bool:
 				add_log("%s cannot depart while %s is reactivating from reserve (%.0fd left)." % [str(flt["name"]), str(sh_d["name"]), ceilf(float(sh_d.get("reactivate_days", 0.0)))], "alert")
 			return false
 	FleetSyncType.cancel_fleet_sync(flt)
+	if not keep_mission and str(flt.get("faction", "")) == player_faction:
+		PatrolOpsType.cancel_investigate(flt)
+		if PatrolOpsType.is_patrolling(flt):
+			PatrolOpsType.set_patrol_paused(self, fleet_id, true, "manual")
+			add_log("%s patrol paused for manual transit." % str(flt["name"]), "move")
 	var start_sys := str(flt["transit_to"]) if str(flt["transit_to"]) != "" else str(flt["system_id"])
 	if start_sys == target_sys_id:
 		flt["route"] = []
@@ -1297,11 +1308,40 @@ func order_fleet_move(fleet_id: String, target_sys_id: String) -> bool:
 	return true
 
 
+func order_fleet_path(fleet_id: String, custom_path: Array, keep_mission: bool = false) -> bool:
+	if not fleets.has(fleet_id) or custom_path.is_empty():
+		return false
+	var flt: Dictionary = fleets[fleet_id]
+	for sh in (flt.get("ships", []) as Array):
+		var sh_d: Dictionary = sh
+		if bool(sh_d.get("refitting", false)) or bool(sh_d.get("mothballed", false)) or bool(sh_d.get("reactivating", false)):
+			return false
+	FleetSyncType.cancel_fleet_sync(flt)
+	if not keep_mission and str(flt.get("faction", "")) == player_faction:
+		PatrolOpsType.cancel_investigate(flt)
+		if PatrolOpsType.is_patrolling(flt):
+			PatrolOpsType.set_patrol_paused(self, fleet_id, true, "manual")
+	var clean_p: Array = []
+	for hop in custom_path:
+		var hs: String = str(hop)
+		if systems.has(hs):
+			clean_p.append(hs)
+	if clean_p.is_empty():
+		return false
+	flt["route"] = clean_p
+	if str(flt["transit_to"]) == "":
+		_begin_next_leg(flt)
+	return true
+
+
 func cancel_fleet_route(fleet_id: String) -> void:
 	if fleets.has(fleet_id):
 		var flt: Dictionary = fleets[fleet_id]
 		flt["route"] = []
 		FleetSyncType.cancel_fleet_sync(flt)
+		PatrolOpsType.cancel_investigate(flt)
+		if PatrolOpsType.is_patrolling(flt):
+			PatrolOpsType.set_patrol_paused(self, fleet_id, true, "manual")
 
 
 func _begin_next_leg(flt: Dictionary) -> void:
@@ -1371,9 +1411,13 @@ func step_days(dt_days: float) -> Dictionary:
 				var flt_fac := str(flt["faction"])
 				if flt_fac == player_faction:
 					add_log("%s arrived in %s (%s)." % [str(flt["name"]), s_name, "Wormhole Terminus" if was_wh else "Hyper-Limit"], "move")
-					if bool(arr_sys.get("pirate_den", false)) and not bool(arr_sys.get("den_discovered", false)):
-						arr_sys["den_discovered"] = true
-						add_log("SCOUTING ALERT: %s discovered a hidden Pirate Base in %s!" % [str(flt["name"]), s_name], "alert")
+					if bool(arr_sys.get("pirate_den", false)) and bool(arr_sys.get("pirate_base_alive", false)) and not bool(arr_sys.get("den_discovered", false)):
+						var s_terr: String = str(arr_sys.get("terrain", "open"))
+						if (s_terr == "nebula" or s_terr == "asteroid") and not PatrolOpsType.is_investigating(flt):
+							add_log("SENSORS: Faint anomalous emissions in %s (%s) — use 'Investigate System' to sweep for hidden bases." % [s_name, s_terr], "intel")
+						else:
+							arr_sys["den_discovered"] = true
+							add_log("SCOUTING ALERT: %s discovered a hidden Pirate Base in %s!" % [str(flt["name"]), s_name], "alert")
 				elif is_hostile_in_system(player_faction, flt_fac, arrived_id):
 					var player_interest := (str(arr_sys.get("owner", "")) == player_faction) or _has_faction_fleet_in_system(player_faction, arrived_id)
 					if player_interest and FogOfWarType.is_entity_detected_in_system(self, player_faction, arrived_id, arr_pos, flt_fac):
@@ -1439,6 +1483,7 @@ func step_days(dt_days: float) -> Dictionary:
 	MinorPolitiesType.step_days(self, dt_days)
 	ConquestSystemType.step_days(self, dt_days)
 	SensorNetSystemType.step_days(self, dt_days)
+	PatrolOpsType.step_days(self, dt_days)
 	InSystemMovementType.step_days(self, dt_days)
 	if not pending_encounter.is_empty():
 		return pending_encounter
@@ -1470,6 +1515,9 @@ func _ai_pick_next_move(flt: Dictionary) -> void:
 	if role == "guard":
 		flt["ai_wait"] = 25.0
 		return
+	if PatrolOpsType.is_raider_fleet(self, flt):
+		if PatrolOpsType.pick_raider_move(self, flt):
+			return
 	var cur_s := str(flt["system_id"])
 	var nbs := neighbors_of(cur_s)
 	if nbs.is_empty():
@@ -1786,7 +1834,11 @@ func _check_system_encounter(sys_id: String, prebuilt_here = null) -> Dictionary
 			var has_friendly_net := str(enc_sys.get("owner", "")) == player_faction and SensorNetSystemType.effective_sat_count(enc_sys) > 0
 			var player_initiating := false
 			for pf_o in player_flts:
-				var raw_o = (pf_o as Dictionary).get("sys_order", {})
+				var pf_d: Dictionary = pf_o as Dictionary
+				if PatrolOpsType.is_actively_sweeping_system(pf_d, sys_id) or PatrolOpsType.is_patrolling(pf_d):
+					player_initiating = true
+					break
+				var raw_o = pf_d.get("sys_order", {})
 				if typeof(raw_o) == TYPE_DICTIONARY:
 					var okind := str((raw_o as Dictionary).get("kind", ""))
 					if okind == "attack" or okind == "attack_fleet":
@@ -2580,6 +2632,7 @@ func from_dict(d: Dictionary) -> bool:
 					clean_ships.append(sd)
 		flt["ships"] = clean_ships
 		InSystemMovementType.deserialize_fleet_in_system(flt)
+		PatrolOpsType.sanitize_fleet(self, flt)
 		fleets[str(fid)] = flt
 	var raw_dip = d.get("diplomacy", {})
 	diplomacy = (raw_dip as Dictionary).duplicate(true) if typeof(raw_dip) == TYPE_DICTIONARY else {}

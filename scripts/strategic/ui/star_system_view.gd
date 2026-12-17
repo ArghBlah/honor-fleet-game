@@ -1459,11 +1459,19 @@ func _draw() -> void:
 		var fcol := StrategicStateType.faction_color(fac)
 		var is_sel := (fid == selected_fleet_id)
 		var is_hov := (fid == hover_fleet_id)
-		# Build 129: Friendly fleet sensor ring when Sensors toggle is active
+		# Build 129/184: Friendly fleet sensor ring & active-sweep sonar arc
 		var srad := float(fd.get("sensor_radius", 0.0))
-		if show_sensors and srad > 1.0:
+		var is_swp := bool(fd.get("sweeping", false))
+		if is_swp and srad > 1.0:
+			var sr_px: float = srad * cam_zoom
+			draw_arc(fp, sr_px, 0.0, TAU, 48, Color(0.35, 0.96, 1.0, 0.34), 1.4, true)
+			var scan_a: float = fmod(anim_time * 2.4, TAU)
+			draw_arc(fp, sr_px * 0.94, scan_a, scan_a + 0.72, 16, Color(1.0, 0.88, 0.42, 0.62), 2.4, true)
+			var ping_frac: float = fmod(anim_time * 0.55, 1.0)
+			draw_arc(fp, sr_px * ping_frac, 0.0, TAU, 32, Color(0.35, 0.96, 1.0, 0.45 * (1.0 - ping_frac)), 1.3, true)
+		elif show_sensors and srad > 1.0:
 			draw_arc(fp, srad * cam_zoom, 0.0, TAU, 36, Color(fcol.r, fcol.g, fcol.b, 0.24 if is_sel else 0.12), 1.0, true)
-		# Build 129: Active in-system order vector & reticle
+		# Build 129/184: Active in-system order vector & reticle
 		var ord_d: Dictionary = fd.get("sys_order", {})
 		var ord_kind := str(ord_d.get("kind", ""))
 		if ord_kind != "" and ord_kind != "hold":
@@ -1474,7 +1482,7 @@ func _draw() -> void:
 				if typeof(tf_raw) == TYPE_VECTOR2:
 					t_wpos = tf_raw as Vector2
 			var tp_scr := _world_to_screen(t_wpos)
-			var ocol := Color(1.0, 0.36, 0.32, 0.85) if (ord_kind == "attack" or ord_kind == "attack_fleet" or ord_kind == "raid" or ord_kind == "capture") else (Color(1.0, 0.84, 0.34, 0.82) if (ord_kind == "hyper" or ord_kind == "retreat_hyper") else Color(0.42, 0.92, 1.0, 0.72))
+			var ocol := Color(1.0, 0.36, 0.32, 0.85) if (ord_kind == "attack" or ord_kind == "attack_fleet" or ord_kind == "raid" or ord_kind == "capture") else (Color(1.0, 0.84, 0.34, 0.82) if (ord_kind == "hyper" or ord_kind == "retreat_hyper") else (Color(0.98, 0.56, 0.28, 0.82) if ord_kind == "skirt" else (Color(0.45, 1.0, 0.86, 0.85) if ord_kind == "sweep" else Color(0.42, 0.92, 1.0, 0.72))))
 			draw_dashed_line(fp, tp_scr, ocol, 1.5 if is_sel else 1.1, 6.0)
 			draw_arc(tp_scr, 6.5, 0.0, TAU, 16, ocol, 1.3, true)
 		var sz := 9.0 if (is_sel or is_hov) else 7.5
@@ -1500,6 +1508,10 @@ func _draw() -> void:
 		var f_lbl := "%s (%d)" % [str(fd.get("name", fid)), int(fd.get("ship_count", 0))]
 		if str(fd.get("transit_label", "")) != "":
 			f_lbl += " " + str(fd["transit_label"])
+		elif is_swp:
+			f_lbl += " [SWEEP %d%%]" % int(fd.get("sweep_pct", 0))
+		elif bool(fd.get("patrolling", false)) and (ord_kind == "" or ord_kind == "move"):
+			f_lbl += " [PATROL]"
 		elif ord_kind != "" and ord_kind != "hold":
 			f_lbl += " [%s]" % ord_kind.to_upper()
 		draw_string(font_bold, fp + Vector2(12.0, 4.0), f_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 11 if is_sel else 10, txt_main if is_sel else fcol)

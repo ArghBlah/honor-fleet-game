@@ -142,6 +142,13 @@ static func fleet_sensor_radius(state, flt: Dictionary) -> float:
 	var adm_b := BuPersType.admiral_bonuses_for_fleet(flt)
 	var sens_m := maxf(1.0, float(adm_b.get("sensor_mult", 1.0)))
 	r *= sens_m
+	var raw_inv: Variant = flt.get("investigate", {})
+	if typeof(raw_inv) == TYPE_DICTIONARY and bool((raw_inv as Dictionary).get("active", false)) and str((raw_inv as Dictionary).get("phase", "")) == "sweeping":
+		r *= 1.65
+	else:
+		var raw_pat: Variant = flt.get("patrol", {})
+		if typeof(raw_pat) == TYPE_DICTIONARY and bool((raw_pat as Dictionary).get("active", false)) and not bool((raw_pat as Dictionary).get("paused", false)) and float((raw_pat as Dictionary).get("dwell_left", 0.0)) > 0.001:
+			r *= 1.25
 	return r
 
 
@@ -178,7 +185,7 @@ static func system_visibility(state, viewer_faction: String, sys_id: String) -> 
 	return {"visible": false, "level": "dark", "reason": "dark", "label": "No Intel", "fouled": false}
 
 
-static func is_entity_detected_in_system(state, viewer_faction: String, sys_id: String, entity_pos: Vector2, entity_faction: String, orrery: Dictionary = {}, sim_time: float = 0.0) -> bool:
+static func is_entity_detected_in_system(state, viewer_faction: String, sys_id: String, entity_pos: Vector2, entity_faction: String, orrery: Dictionary = {}, sim_time: float = 0.0, entity_stealth_mult: float = 1.0) -> bool:
 	if state == null or not state.systems.has(sys_id):
 		return false
 	if entity_faction == viewer_faction:
@@ -189,6 +196,7 @@ static func is_entity_detected_in_system(state, viewer_faction: String, sys_id: 
 			return true
 	var sys: Dictionary = state.systems[sys_id]
 	var owner := str(sys.get("owner", ""))
+	var s_mult: float = clampf(entity_stealth_mult, 0.35, 1.0)
 
 	# Active ONI intercept on this system or the entity's faction reveals everything
 	if has_active_intercept(state, viewer_faction, sys_id, entity_faction):
@@ -202,14 +210,17 @@ static func is_entity_detected_in_system(state, viewer_faction: String, sys_id: 
 	# Diplomatic Sensor Sharing Pact with system owner (if system net isn't fouled for this attacker)
 	var shared_owner := (owner != "" and DiplomacySystemType.has_sensor_pact(state, viewer_faction, owner))
 
-	# Friendly fleets physically in system check direct sensor radius
+	# Friendly fleets physically in system check direct sensor radius (active sweeps pierce stealth)
 	for flt_item in state.fleets_in_system(sys_id):
 		var fd: Dictionary = flt_item
 		if str(fd.get("faction", "")) != viewer_faction:
 			continue
 		var f_pos := Vector2(fd.get("sys_pos", Vector2.ZERO))
 		var s_rad := fleet_sensor_radius(state, fd)
-		if f_pos.distance_to(entity_pos) <= s_rad:
+		var raw_inv: Variant = fd.get("investigate", {})
+		var is_sweeping: bool = typeof(raw_inv) == TYPE_DICTIONARY and bool((raw_inv as Dictionary).get("active", false)) and str((raw_inv as Dictionary).get("phase", "")) == "sweeping"
+		var eff_rad: float = s_rad if is_sweeping else s_rad * lerpf(s_mult, 1.0, 0.35)
+		if f_pos.distance_to(entity_pos) <= eff_rad:
 			return true
 
 	# Owned (or Sensor-Pact) System Baseline Sensors (Planets, Depots, Shipyards, Forts, Wormhole) + Sensor Satellites
@@ -223,7 +234,7 @@ static func is_entity_detected_in_system(state, viewer_faction: String, sys_id: 
 					var pr_orb := float(pd.get("orbit_r", 120.0))
 					var p_ang := float(pd.get("base_angle", 0.0)) + float(pd.get("angular_speed", 0.02)) * sim_time
 					var p_pos := Vector2.from_angle(p_ang) * pr_orb
-					if p_pos.distance_to(entity_pos) <= PLANET_SENSOR_RADIUS:
+					if p_pos.distance_to(entity_pos) <= PLANET_SENSOR_RADIUS * s_mult:
 						return true
 			# 2. Owned installations (Shipyards, Forts, BuLog Depots, Claim Stations)
 			for inst_item in (orrery.get("installations", []) as Array):
@@ -231,11 +242,11 @@ static func is_entity_detected_in_system(state, viewer_faction: String, sys_id: 
 				var i_owner := str(inst.get("owner", ""))
 				if i_owner == owner or i_owner == viewer_faction:
 					var i_rad := installation_sensor_radius(str(inst.get("kind", "")))
-					if i_rad > 0.0 and Vector2(inst.get("pos", Vector2.ZERO)).distance_to(entity_pos) <= i_rad:
+					if i_rad > 0.0 and Vector2(inst.get("pos", Vector2.ZERO)).distance_to(entity_pos) <= i_rad * s_mult:
 						return true
 			# 3. Owned Wormhole Junction / Terminus traffic-control sensors
 			var wh_n: Dictionary = orrery.get("wormhole_node", {})
-			if not wh_n.is_empty() and Vector2(wh_n.get("pos", Vector2.ZERO)).distance_to(entity_pos) <= WORMHOLE_SENSOR_RADIUS:
+			if not wh_n.is_empty() and Vector2(wh_n.get("pos", Vector2.ZERO)).distance_to(entity_pos) <= WORMHOLE_SENSOR_RADIUS * s_mult:
 				return true
 			# 4. Active-ping Sensor Satellite Domes (disabled if ONI-fouled for this attacker!)
 			if not fouled_for_attacker:
@@ -243,12 +254,13 @@ static func is_entity_detected_in_system(state, viewer_faction: String, sys_id: 
 					var sat: Dictionary = sat_item
 					var sp := Vector2(sat.get("pos", Vector2.ZERO))
 					var pr := float(sat.get("ping_radius", 110.0))
-					if sp.distance_to(entity_pos) <= pr:
+					if sp.distance_to(entity_pos) <= pr * s_mult:
 						return true
 		else:
-			# Fallback when no full orrery dict was passed: active tier >= 1 detects unless fouled
+			# Fallback when no full orrery dict was passed: active tier >= 1 detects unless fouled (stealth raiders can slip past T1)
 			if not fouled_for_attacker and SensorNetSystemType.effective_sat_count(sys) > 0:
-				return true
+				if s_mult >= 0.99 or int(sys.get("sensor_net_tier", 0)) >= 2:
+					return true
 
 	return false
 
@@ -279,6 +291,10 @@ static func is_fleet_visible_galaxy(state, viewer_faction: String, flt: Dictiona
 	var sv := system_visibility(state, viewer_faction, sid)
 	if not bool(sv["visible"]):
 		return false
+	# Skirting raiders stay concealed from Galaxy passive intel until spotted by sensor domes, patrols, or active sweeps
+	if str(flt.get("raider_mode", "")) == "skirt" and not bool(flt.get("raider_exposed", false)) and viewer_faction == str(state.player_faction):
+		if flt.has("raider_detected_by_player") and not bool(flt["raider_detected_by_player"]):
+			return false
 	# If system's sensor net is ONI-fouled for this attacker, only reveal if a friendly fleet is close in-system
 	var sys: Dictionary = state.systems.get(sid, {})
 	if SensorNetSystemType.is_system_fouled_for(sys, f_fac):

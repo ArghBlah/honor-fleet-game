@@ -181,6 +181,10 @@ static func split_fleet(state, faction_id: String, from_fleet_id: String, ship_u
 		"sync_route": [],
 		"qship_disguised": false,
 		"admiral": {},
+		"raider_mode": "",
+		"raider_target_sys": "",
+		"raider_exposed": false,
+		"raider_detected_by_player": true,
 	}
 	from_flt["ships"] = remain_ships
 	state.fleets[new_fid] = new_flt

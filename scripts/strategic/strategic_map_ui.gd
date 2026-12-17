@@ -37,6 +37,7 @@ const InSystemMovementType = preload("res://scripts/strategic/in_system_movement
 const TradeLanesType = preload("res://scripts/strategic/trade_lanes.gd")
 const FlashpointOpsType = preload("res://scripts/strategic/flashpoint_ops.gd")
 const GalacticEventsType = preload("res://scripts/strategic/galactic_events.gd")
+const PatrolOpsType = preload("res://scripts/strategic/patrol_ops.gd")
 const CicPagedListType = preload("res://scripts/ui/cic_paged_list.gd")
 
 const FAST_HEAVY_INTERVAL := 0.28
@@ -149,6 +150,12 @@ var fleet_entry_option: OptionButton
 var fleet_convoy_btn: Button
 var fleet_reorg_btn: Button
 var fleet_qship_btn: Button
+var fleet_mission_box: VBoxContainer
+var fleet_mission_lbl: Label
+var fleet_sweep_btn: Button
+var fleet_patrol_mode_btn: Button
+var fleet_patrol_pause_btn: Button
+var fleet_patrol_clear_btn: Button
 var bottom_system_panel: MilspecPanelType
 var sys_panel_title: Label
 var sys_panel_sub: Label
@@ -886,6 +893,72 @@ func _build_hud() -> void:
 	)
 	fleet_entry_row.add_child(fleet_entry_option)
 
+	fleet_mission_box = VBoxContainer.new()
+	fleet_mission_box.add_theme_constant_override("separation", 4)
+	fleet_mission_box.visible = false
+	fleet_detail_box.add_child(fleet_mission_box)
+	fleet_mission_lbl = Label.new()
+	fleet_mission_lbl.text = "Patrol: None"
+	fleet_mission_lbl.clip_text = true
+	fleet_mission_lbl.add_theme_font_size_override("font_size", 11)
+	fleet_mission_lbl.add_theme_color_override("font_color", CicThemeType.token("accent_primary"))
+	fleet_mission_box.add_child(fleet_mission_lbl)
+	var m_btn_row := HBoxContainer.new()
+	m_btn_row.add_theme_constant_override("separation", 4)
+	fleet_mission_box.add_child(m_btn_row)
+	fleet_sweep_btn = Button.new()
+	fleet_sweep_btn.text = "Sweep Here"
+	fleet_sweep_btn.tooltip_text = "Sweep current system with active gravitic sensors (reveals hidden pirate bases, Q-ships & raiders)."
+	fleet_sweep_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	fleet_sweep_btn.pressed.connect(func() -> void:
+		if state == null or selected_fleet_id == "" or not state.fleets.has(selected_fleet_id):
+			return
+		var flt_s: Dictionary = state.fleets[selected_fleet_id]
+		if PatrolOpsType.is_investigating(flt_s):
+			PatrolOpsType.cancel_investigate(flt_s)
+			_show_toast("%s active sweep cancelled." % str(flt_s.get("name", "Fleet")))
+		else:
+			var cur_sid: String = str(flt_s["transit_to"]) if str(flt_s.get("transit_to", "")) != "" else str(flt_s.get("system_id", ""))
+			var res: Dictionary = PatrolOpsType.order_investigate_system(state, selected_fleet_id, cur_sid)
+			_show_toast(str(res.get("msg", "")))
+		_refresh_all(true)
+		queue_redraw()
+	)
+	m_btn_row.add_child(fleet_sweep_btn)
+	fleet_patrol_mode_btn = Button.new()
+	fleet_patrol_mode_btn.text = "Loop"
+	fleet_patrol_mode_btn.tooltip_text = "Toggle between circular Loop and Back-and-Forth patrol."
+	fleet_patrol_mode_btn.pressed.connect(func() -> void:
+		if state != null and selected_fleet_id != "":
+			var res: Dictionary = PatrolOpsType.toggle_patrol_mode(state, selected_fleet_id)
+			_show_toast(str(res.get("msg", "")))
+			_refresh_inspector()
+			queue_redraw()
+	)
+	m_btn_row.add_child(fleet_patrol_mode_btn)
+	fleet_patrol_pause_btn = Button.new()
+	fleet_patrol_pause_btn.text = "Pause"
+	fleet_patrol_pause_btn.pressed.connect(func() -> void:
+		if state == null or selected_fleet_id == "" or not state.fleets.has(selected_fleet_id):
+			return
+		var flt_p: Dictionary = state.fleets[selected_fleet_id]
+		var res: Dictionary = PatrolOpsType.set_patrol_paused(state, selected_fleet_id, PatrolOpsType.is_patrolling(flt_p))
+		_show_toast(str(res.get("msg", "")))
+		_refresh_all(true)
+		queue_redraw()
+	)
+	m_btn_row.add_child(fleet_patrol_pause_btn)
+	fleet_patrol_clear_btn = Button.new()
+	fleet_patrol_clear_btn.text = "Clear"
+	fleet_patrol_clear_btn.pressed.connect(func() -> void:
+		if state != null and selected_fleet_id != "":
+			var res: Dictionary = PatrolOpsType.clear_patrol(state, selected_fleet_id)
+			_show_toast(str(res.get("msg", "")))
+			_refresh_all(true)
+			queue_redraw()
+	)
+	m_btn_row.add_child(fleet_patrol_clear_btn)
+
 	var sh_hdr_row := HBoxContainer.new()
 	sh_hdr_row.add_theme_constant_override("separation", 6)
 	fleet_detail_box.add_child(sh_hdr_row)
@@ -897,7 +970,7 @@ func _build_hud() -> void:
 	_inspector_ships_hdr_lbl.add_theme_color_override("font_color", CicThemeType.token("accent_primary"))
 	sh_hdr_row.add_child(_inspector_ships_hdr_lbl)
 
-	inspector_ships_pager = CicPagedListType.new(6, 1, 3)
+	inspector_ships_pager = CicPagedListType.new(5, 1, 3)
 	fleet_detail_box.add_child(inspector_ships_pager)
 	inspector_ships_pager.attach_pager_to(sh_hdr_row)
 	inspector_ships_box = inspector_ships_pager.content_box as VBoxContainer
@@ -1753,6 +1826,13 @@ func _open_map_context_menu(mpos: Vector2, kind: String, target_id: String, extr
 					var cur_dest := str(sel_flt["transit_to"]) if str(sel_flt["transit_to"]) != "" else str(sel_flt["system_id"])
 					if cur_dest != sys_id:
 						map_context_menu.add_item("Plot Hyper Route (%s -> %s)" % [str(sel_flt["name"]), sname], 1)
+					map_context_menu.add_item("Investigate System (%s)" % sname, 6)
+					var pat_d: Dictionary = PatrolOpsType.ensure_patrol(state, sel_flt)
+					var wps_ctx: Array = pat_d.get("waypoints", []) as Array
+					if wps_ctx.has(sys_id):
+						map_context_menu.add_item("Remove from Patrol (%s)" % sname, 7)
+					else:
+						map_context_menu.add_item("Add to Patrol Route (%s)" % sname, 7)
 			var owner_id := str(s.get("owner", ""))
 			var can_convoy := (owner_id == state.player_faction) or (not state.is_hostile(state.player_faction, owner_id))
 			if not can_convoy:
@@ -1778,8 +1858,11 @@ func _open_map_context_menu(mpos: Vector2, kind: String, target_id: String, extr
 				map_context_menu.add_item("Request Supply Convoy (BuLog)", 10)
 			if is_mine and str(flt["transit_to"]) == "":
 				map_context_menu.add_item("Split / Reorganize Fleet", 12)
-			if is_mine and (str(flt["transit_to"]) != "" or float(flt.get("sync_hold_days", 0.0)) > 0.01):
+			if is_mine and (str(flt["transit_to"]) != "" or float(flt.get("sync_hold_days", 0.0)) > 0.01 or PatrolOpsType.is_investigating(flt)):
 				map_context_menu.add_item("Hold / Cancel Route", 13)
+			if is_mine and PatrolOpsType.has_patrol(flt):
+				map_context_menu.add_item("Pause Patrol" if PatrolOpsType.is_patrolling(flt) else "Resume Patrol", 14)
+				map_context_menu.add_item("Clear Patrol Route", 15)
 	if map_context_menu.item_count <= 0:
 		return
 	map_context_menu.reset_size()
@@ -1859,6 +1942,7 @@ func _open_poi_context_menu(mpos: Vector2, poi_info: Dictionary) -> void:
 	else:
 		if has_local_flt:
 			map_context_menu.add_item("Move Here", 25)
+			map_context_menu.add_item("Investigate System (Active Sweep)", 28)
 			map_context_menu.add_item("Burn for Hyper-Limit (Retreat)", 26)
 			map_context_menu.add_item("Hold Position", 27)
 	if pkind != "fleet":
@@ -1906,6 +1990,23 @@ func _on_context_menu_id_pressed(id: int) -> void:
 		5:
 			if state.systems.has(sid_ctx):
 				open_system_view(sid_ctx)
+		6:
+			if selected_fleet_id != "" and state.fleets.has(selected_fleet_id) and state.systems.has(sid_ctx):
+				var res_i: Dictionary = PatrolOpsType.order_investigate_system(state, selected_fleet_id, sid_ctx)
+				_invalidate_hover_route_cache()
+				_show_toast(str(res_i.get("msg", "")))
+				_refresh_all(true)
+				queue_redraw()
+		7:
+			if selected_fleet_id != "" and state.fleets.has(selected_fleet_id) and state.systems.has(sid_ctx):
+				var p_flt: Dictionary = state.fleets[selected_fleet_id]
+				var p_d: Dictionary = PatrolOpsType.ensure_patrol(state, p_flt)
+				var wps_p: Array = p_d.get("waypoints", []) as Array
+				var res_p: Dictionary = PatrolOpsType.remove_patrol_waypoint(state, selected_fleet_id, sid_ctx) if wps_p.has(sid_ctx) else PatrolOpsType.add_patrol_waypoint(state, selected_fleet_id, sid_ctx)
+				_invalidate_hover_route_cache()
+				_show_toast(str(res_p.get("msg", "")))
+				_refresh_all(true)
+				queue_redraw()
 		10:
 			if state.fleets.has(fid_ctx):
 				selected_fleet_id = fid_ctx
@@ -1928,6 +2029,26 @@ func _on_context_menu_id_pressed(id: int) -> void:
 			if state.fleets.has(fid_ctx):
 				state.cancel_fleet_route(fid_ctx)
 				_invalidate_hover_route_cache()
+				_refresh_all(true)
+				queue_redraw()
+		14:
+			if state.fleets.has(fid_ctx):
+				var f_p: Dictionary = state.fleets[fid_ctx]
+				var res_pp: Dictionary = PatrolOpsType.set_patrol_paused(state, fid_ctx, PatrolOpsType.is_patrolling(f_p))
+				_show_toast(str(res_pp.get("msg", "")))
+				_refresh_all(true)
+				queue_redraw()
+		15:
+			if state.fleets.has(fid_ctx):
+				var res_cp: Dictionary = PatrolOpsType.clear_patrol(state, fid_ctx)
+				_show_toast(str(res_cp.get("msg", "")))
+				_refresh_all(true)
+				queue_redraw()
+		28:
+			if selected_fleet_id != "" and state.fleets.has(selected_fleet_id):
+				var sid_swp: String = str(_ctx_poi_info.get("sys_id", system_view_sys_id))
+				var res_swp: Dictionary = PatrolOpsType.order_investigate_system(state, selected_fleet_id, sid_swp)
+				_show_toast(str(res_swp.get("msg", "")))
 				_refresh_all(true)
 				queue_redraw()
 		20, 21, 22, 23, 24, 25, 26, 27:
@@ -3222,6 +3343,10 @@ func _refresh_fleet_list() -> void:
 			loc = "HOLD %.1fd -> %s" % [hold_d, str((state.systems[str(flt["sync_target"])] as Dictionary)["name"])]
 		else:
 			loc = "@ %s" % str((state.systems[str(flt["system_id"])] as Dictionary)["name"])
+		if PatrolOpsType.is_investigating(flt):
+			loc += " [SWP]"
+		elif PatrolOpsType.has_patrol(flt):
+			loc += " [PAT]" if PatrolOpsType.is_patrolling(flt) else " [PAT·P]"
 		btn.text = "%s (%d) %s" % [str(flt["name"]), (flt["ships"] as Array).size(), loc]
 		if str(fid) == selected_fleet_id:
 			btn.modulate = Color(0.55, 1.0, 0.82)
@@ -3256,6 +3381,8 @@ func _refresh_inspector() -> void:
 		fleet_entry_row.visible = false
 	if fleet_convoy_btn != null:
 		fleet_convoy_btn.visible = false
+	if fleet_mission_box != null:
+		fleet_mission_box.visible = false
 	if inspector_ships_box != null:
 		for ch in inspector_ships_box.get_children():
 			ch.queue_free()
@@ -3330,6 +3457,30 @@ func _refresh_inspector() -> void:
 				var cur_ev := str(flt.get("entry_vector", "direct"))
 				var ev_idx := InSystemMovementType.ENTRY_VECTOR_ORDER.find(cur_ev)
 				fleet_entry_option.select(maxi(0, ev_idx))
+			if fleet_mission_box != null:
+				fleet_mission_box.visible = true
+				var is_swp_m := PatrolOpsType.is_investigating(flt)
+				var has_pat_m := PatrolOpsType.has_patrol(flt)
+				var is_pat_run := PatrolOpsType.is_patrolling(flt)
+				if fleet_mission_lbl != null:
+					fleet_mission_lbl.text = PatrolOpsType.patrol_status_summary(state, flt)
+					var m_col := Color(0.45, 1.0, 0.88) if is_swp_m else (Color(0.48, 0.94, 0.78) if is_pat_run else (Color(1.0, 0.80, 0.36) if has_pat_m else CicThemeType.token("text_muted")))
+					fleet_mission_lbl.add_theme_color_override("font_color", m_col)
+				if fleet_sweep_btn != null:
+					fleet_sweep_btn.text = "Stop Sweep" if is_swp_m else "Sweep Here"
+				if fleet_patrol_mode_btn != null:
+					fleet_patrol_mode_btn.visible = has_pat_m
+					if has_pat_m:
+						var p_cfg: Dictionary = PatrolOpsType.ensure_patrol(state, flt)
+						fleet_patrol_mode_btn.text = "Ping-Pong" if str(p_cfg.get("mode", "loop")) == "pingpong" else "Loop"
+				if fleet_patrol_pause_btn != null:
+					fleet_patrol_pause_btn.visible = has_pat_m
+					if has_pat_m:
+						fleet_patrol_pause_btn.text = "Pause" if is_pat_run else "Resume"
+				if fleet_patrol_clear_btn != null:
+					fleet_patrol_clear_btn.visible = has_pat_m
+				if cancel_route_btn != null and is_swp_m:
+					cancel_route_btn.visible = true
 			if fleet_convoy_btn != null:
 				fleet_convoy_btn.visible = true
 			if fleet_reorg_btn != null:
@@ -3988,6 +4139,34 @@ func _draw() -> void:
 					var cur_s := _world_to_screen(Vector2((state.systems[str(ph)] as Dictionary)["pos"]))
 					draw_dashed_line(prev_s, cur_s, Color(1.0, 0.90, 0.45, 0.75), 2.0, 6.0, false)
 					prev_s = cur_s
+	# Build 184: Automated Fleet Patrol Schedules (dashed teal loop + P1..Pn badges for selected fleet)
+	for fid_pat in state.fleets.keys():
+		var flt_pat: Dictionary = state.fleets[fid_pat]
+		if str(flt_pat.get("faction", "")) != state.player_faction or not PatrolOpsType.has_patrol(flt_pat):
+			continue
+		var pat_d: Dictionary = flt_pat["patrol"] as Dictionary
+		var pat_wps: Array = pat_d.get("waypoints", []) as Array
+		if pat_wps.size() < 2:
+			continue
+		var is_sel_pat: bool = (str(fid_pat) == selected_fleet_id)
+		var is_paused_pat: bool = bool(pat_d.get("paused", false))
+		var pat_alpha: float = (0.78 if is_sel_pat else 0.28) * (0.55 if is_paused_pat else 1.0)
+		var pat_col := Color(0.32, 0.94, 0.88, pat_alpha) if not is_paused_pat else Color(0.95, 0.74, 0.34, pat_alpha)
+		var is_loop_pat: bool = str(pat_d.get("mode", "loop")) == "loop"
+		var pat_lim: int = pat_wps.size() if is_loop_pat else pat_wps.size() - 1
+		for wi in range(pat_lim):
+			var sid_a: String = str(pat_wps[wi])
+			var sid_b: String = str(pat_wps[(wi + 1) % pat_wps.size()])
+			if state.systems.has(sid_a) and state.systems.has(sid_b):
+				var pa_pat := _world_to_screen(Vector2((state.systems[sid_a] as Dictionary)["pos"]))
+				var pb_pat := _world_to_screen(Vector2((state.systems[sid_b] as Dictionary)["pos"]))
+				draw_dashed_line(pa_pat, pb_pat, pat_col, 2.1 if is_sel_pat else 1.3, 7.0, false)
+		if is_sel_pat:
+			for wi_b in range(pat_wps.size()):
+				var sid_w: String = str(pat_wps[wi_b])
+				if state.systems.has(sid_w):
+					var wp_scr := _world_to_screen(Vector2((state.systems[sid_w] as Dictionary)["pos"]))
+					draw_string(font_bold, wp_scr + Vector2(-24.0, -14.0), "P%d" % (wi_b + 1), HORIZONTAL_ALIGNMENT_CENTER, 48.0, GameSettingsType.scaled_px(9), pat_col)
 	# Star system nodes
 	for sid in state.systems.keys():
 		var s: Dictionary = state.systems[sid]
@@ -4171,6 +4350,26 @@ func _draw() -> void:
 			var qcol := Color(0.78, 0.52, 1.0, 0.92)
 			draw_arc(qsp, qr, 0.0, TAU, 24, qcol, 1.8)
 			draw_string(font, qsp + Vector2(-42.0, -qr - 5.0), "ONI QUEST", HORIZONTAL_ALIGNMENT_CENTER, 84.0, GameSettingsType.scaled_px(9), qcol)
+	# Build 184: Active "Investigate System" gravitic sweep rings on target stars
+	for fid_swp in state.fleets.keys():
+		var flt_swp: Dictionary = state.fleets[fid_swp]
+		if str(flt_swp.get("faction", "")) != state.player_faction or not PatrolOpsType.is_investigating(flt_swp):
+			continue
+		var inv_swp: Dictionary = flt_swp["investigate"] as Dictionary
+		var t_sid_swp: String = str(inv_swp.get("target_sys_id", ""))
+		if t_sid_swp != "" and state.systems.has(t_sid_swp):
+			var swp_sp := _world_to_screen(Vector2((state.systems[t_sid_swp] as Dictionary)["pos"]))
+			if str(inv_swp.get("phase", "")) == "sweeping":
+				var swp_frac: float = clampf(float(inv_swp.get("days_done", 0.0)) / maxf(1.0, float(inv_swp.get("days_total", 8.0))), 0.0, 1.0)
+				var ping_r: float = 14.0 + 11.0 * fmod(anim_t * 0.85, 1.0)
+				var swp_col := Color(0.35, 0.98, 1.0, 0.92)
+				draw_arc(swp_sp, 17.5, -PI * 0.5, -PI * 0.5 + TAU * swp_frac, 26, Color(1.0, 0.88, 0.36, 0.95), 2.2)
+				draw_arc(swp_sp, ping_r, 0.0, TAU, 24, Color(swp_col.r, swp_col.g, swp_col.b, 0.55 * (1.0 - fmod(anim_t * 0.85, 1.0))), 1.5)
+				draw_string(font_bold, swp_sp + Vector2(-46.0, -25.0), "SWEEP %d%%" % roundi(swp_frac * 100.0), HORIZONTAL_ALIGNMENT_CENTER, 92.0, GameSettingsType.scaled_px(9), swp_col)
+			else:
+				var tgt_r: float = 15.0 + 2.5 * sin(anim_t * 4.0)
+				draw_arc(swp_sp, tgt_r, 0.0, TAU, 22, Color(1.0, 0.86, 0.38, 0.78), 1.5)
+				draw_string(font, swp_sp + Vector2(-46.0, -24.0), "SWEEP TGT", HORIZONTAL_ALIGNMENT_CENTER, 92.0, GameSettingsType.scaled_px(8), Color(1.0, 0.86, 0.38, 0.88))
 	# Fleets (orbiting & in transit)
 	for fid in state.fleets.keys():
 		var flt: Dictionary = state.fleets[fid]
@@ -4211,7 +4410,13 @@ func _draw() -> void:
 		if is_q_disg:
 			draw_string(font, fp + Vector2(11.0, 4.0), "%d Q-MERCH" % (flt["ships"] as Array).size(), HORIZONTAL_ALIGNMENT_LEFT, -1, GameSettingsType.scaled_px(9), Color(1.0, 0.82, 0.34, 0.98))
 		else:
-			draw_string(font, fp + Vector2(9.0, 4.0), "%d" % (flt["ships"] as Array).size(), HORIZONTAL_ALIGNMENT_LEFT, -1, GameSettingsType.scaled_px(10), fcol)
+			var m_tag := ""
+			if str(flt.get("faction", "")) == state.player_faction:
+				if PatrolOpsType.is_investigating(flt):
+					m_tag = " SWP"
+				elif PatrolOpsType.is_patrolling(flt):
+					m_tag = " PAT"
+			draw_string(font, fp + Vector2(9.0, 4.0), "%d%s" % [(flt["ships"] as Array).size(), m_tag], HORIZONTAL_ALIGNMENT_LEFT, -1, GameSettingsType.scaled_px(10), fcol)
 	# Build 176: Seamless miniature Star System Orrery preview as the player zooms in on a star
 	if map_zoom > ORRERY_PREVIEW_START:
 		var focus_sid: String = _focus_preview_system_id()

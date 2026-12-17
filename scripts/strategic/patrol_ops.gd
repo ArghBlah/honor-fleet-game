@@ -1,0 +1,1149 @@
+# Build 184: Automated Fleet Patrol Schedules, Active "Investigate System" Sweeps & Pirate/Raider Backline Skirt-Past AI.
+# Pure RefCounted simulation module — zero SceneTree/Control dependencies.
+class_name PatrolOps
+extends RefCounted
+
+const InSystemMovementType = preload("res://scripts/strategic/in_system_movement.gd")
+const FogOfWarType = preload("res://scripts/strategic/fog_of_war.gd")
+const BuPersType = preload("res://scripts/strategic/bupers_system.gd")
+const BuResType = preload("res://scripts/strategic/bures_system.gd")
+const SensorNetSystemType = preload("res://scripts/strategic/sensor_net_system.gd")
+const SystemOrreryDataType = preload("res://scripts/strategic/system_orrery_data.gd")
+const TradeLanesType = preload("res://scripts/strategic/trade_lanes.gd")
+const FrontierOpsType = preload("res://scripts/strategic/frontier_ops.gd")
+const PirateOpsType = preload("res://scripts/strategic/pirate_ops.gd")
+
+const MAX_PATROL_WAYPOINTS := 8
+const DEFAULT_DWELL_DAYS := 4.0
+const DEFAULT_MIN_READINESS := 60.0
+const PATROL_ACTIVE_SENSOR_MULT := 1.25
+const INVESTIGATE_BASE_DAYS := 8.0
+const INVESTIGATE_SENSOR_MULT := 1.65
+const RAIDER_STEALTH_SIGNATURE := 0.62
+const SKIRT_THREAT_RADIUS := 115.0
+const SKIRT_FORT_RADIUS := 95.0
+
+
+static func sanitize_fleet(state, flt: Dictionary) -> void:
+	if flt.is_empty():
+		return
+	ensure_patrol(state, flt)
+	ensure_investigate(state, flt)
+	var rmode: String = str(flt.get("raider_mode", ""))
+	if rmode != "" and rmode != "skirt":
+		rmode = ""
+	flt["raider_mode"] = rmode
+	var r_tgt: String = str(flt.get("raider_target_sys", ""))
+	if r_tgt != "" and state != null and not state.systems.has(r_tgt):
+		r_tgt = ""
+	flt["raider_target_sys"] = r_tgt
+	flt["raider_exposed"] = bool(flt.get("raider_exposed", false))
+	if flt.has("raider_detected_by_player"):
+		flt["raider_detected_by_player"] = bool(flt["raider_detected_by_player"])
+	else:
+		flt["raider_detected_by_player"] = true
+
+
+static func ensure_patrol(state, flt: Dictionary) -> Dictionary:
+	var raw_p: Variant = flt.get("patrol", {})
+	var p: Dictionary = (raw_p as Dictionary) if typeof(raw_p) == TYPE_DICTIONARY else {}
+	var clean_wps: Array = []
+	var raw_wps: Variant = p.get("waypoints", [])
+	if typeof(raw_wps) == TYPE_ARRAY:
+		for wp_item in (raw_wps as Array):
+			var sid: String = str(wp_item)
+			if sid == "" or clean_wps.has(sid):
+				continue
+			if state != null and not state.systems.has(sid):
+				continue
+			clean_wps.append(sid)
+			if clean_wps.size() >= MAX_PATROL_WAYPOINTS:
+				break
+	var mode_str: String = str(p.get("mode", "loop"))
+	if mode_str != "loop" and mode_str != "pingpong":
+		mode_str = "loop"
+	var p_reason: String = str(p.get("pause_reason", ""))
+	if p_reason != "" and p_reason != "manual" and p_reason != "low_readiness" and p_reason != "investigate":
+		p_reason = "manual"
+	var wp_cnt: int = clean_wps.size()
+	var active_flag: bool = bool(p.get("active", false)) and wp_cnt >= 2
+	var idx_val: int = clampi(int(p.get("idx", 0)), 0, maxi(0, wp_cnt - 1))
+	var dir_val: int = -1 if int(p.get("dir", 1)) < 0 else 1
+	var dwell_d: float = clampf(float(p.get("dwell_days", DEFAULT_DWELL_DAYS)), 1.0, 15.0)
+	var dwell_l: float = clampf(float(p.get("dwell_left", 0.0)), 0.0, 15.0)
+	var min_r: float = clampf(float(p.get("min_readiness_pct", DEFAULT_MIN_READINESS)), 30.0, 90.0)
+	var clean: Dictionary = {
+		"active": active_flag,
+		"paused": bool(p.get("paused", false)) if active_flag else false,
+		"pause_reason": p_reason if (active_flag and bool(p.get("paused", false))) else "",
+		"waypoints": clean_wps,
+		"mode": mode_str,
+		"idx": idx_val,
+		"dir": dir_val,
+		"dwell_days": dwell_d,
+		"dwell_left": dwell_l,
+		"min_readiness_pct": min_r,
+	}
+	flt["patrol"] = clean
+	return clean
+
+
+static func ensure_investigate(state, flt: Dictionary) -> Dictionary:
+	var raw_inv: Variant = flt.get("investigate", {})
+	var inv: Dictionary = (raw_inv as Dictionary) if typeof(raw_inv) == TYPE_DICTIONARY else {}
+	var tid: String = str(inv.get("target_sys_id", ""))
+	if tid != "" and state != null and not state.systems.has(tid):
+		tid = ""
+	var phase_s: String = str(inv.get("phase", ""))
+	if phase_s != "" and phase_s != "transit" and phase_s != "sweeping":
+		phase_s = ""
+	var active_f: bool = bool(inv.get("active", false)) and tid != "" and phase_s != ""
+	var days_tot: float = clampf(float(inv.get("days_total", INVESTIGATE_BASE_DAYS)), 3.0, 12.0)
+	var days_d: float = clampf(float(inv.get("days_done", 0.0)), 0.0, days_tot)
+	var leg_i: int = clampi(int(inv.get("sweep_leg", 0)), 0, 3)
+	var clean_find: Array = []
+	var raw_f: Variant = inv.get("findings", [])
+	if typeof(raw_f) == TYPE_ARRAY:
+		for f_item in (raw_f as Array):
+			var fs: String = str(f_item)
+			if fs != "":
+				clean_find.append(fs)
+	var clean: Dictionary = {
+		"active": active_f,
+		"target_sys_id": tid if active_f else "",
+		"phase": phase_s if active_f else "",
+		"days_done": days_d if active_f else 0.0,
+		"days_total": days_tot,
+		"sweep_leg": leg_i if active_f else 0,
+		"findings": clean_find if active_f else [],
+	}
+	flt["investigate"] = clean
+	return clean
+
+
+static func has_patrol(flt: Dictionary) -> bool:
+	var raw_p: Variant = flt.get("patrol", {})
+	if typeof(raw_p) != TYPE_DICTIONARY:
+		return false
+	var p: Dictionary = raw_p as Dictionary
+	var wps: Array = p.get("waypoints", []) as Array
+	return bool(p.get("active", false)) and wps.size() >= 2
+
+
+static func is_patrolling(flt: Dictionary) -> bool:
+	if not has_patrol(flt):
+		return false
+	var p: Dictionary = flt["patrol"] as Dictionary
+	return not bool(p.get("paused", false))
+
+
+static func is_investigating(flt: Dictionary) -> bool:
+	var raw_i: Variant = flt.get("investigate", {})
+	if typeof(raw_i) != TYPE_DICTIONARY:
+		return false
+	var inv: Dictionary = raw_i as Dictionary
+	return bool(inv.get("active", false)) and str(inv.get("target_sys_id", "")) != ""
+
+
+static func is_actively_sweeping_system(flt: Dictionary, sys_id: String = "") -> bool:
+	if not is_investigating(flt):
+		return false
+	var inv: Dictionary = flt["investigate"] as Dictionary
+	if str(inv.get("phase", "")) != "sweeping":
+		return false
+	if sys_id != "" and str(inv.get("target_sys_id", "")) != sys_id:
+		return false
+	return true
+
+
+static func system_on_active_patrol(state, sys_id: String, faction_id: String = "") -> bool:
+	if state == null or sys_id == "":
+		return false
+	var fac: String = faction_id if faction_id != "" else str(state.player_faction)
+	for fid_k in state.fleets.keys():
+		var flt: Dictionary = state.fleets[fid_k]
+		if str(flt.get("faction", "")) != fac:
+			continue
+		if not is_patrolling(flt):
+			continue
+		var p: Dictionary = flt["patrol"] as Dictionary
+		var wps: Array = p.get("waypoints", []) as Array
+		if wps.has(sys_id):
+			return true
+	return false
+
+
+static func _fleet_departure_blocker(flt: Dictionary) -> String:
+	for sh_item in (flt.get("ships", []) as Array):
+		var sh: Dictionary = sh_item
+		if bool(sh.get("refitting", false)):
+			return "%s cannot depart while %s is undergoing drydock refit." % [str(flt.get("name", "Fleet")), str(sh.get("name", "ship"))]
+		if bool(sh.get("mothballed", false)):
+			return "%s cannot depart while %s is mothballed in reserve." % [str(flt.get("name", "Fleet")), str(sh.get("name", "ship"))]
+		if bool(sh.get("reactivating", false)):
+			return "%s cannot depart while %s is reactivating from reserve." % [str(flt.get("name", "Fleet")), str(sh.get("name", "ship"))]
+	return ""
+
+
+static func fleet_readiness_pct(flt: Dictionary) -> Dictionary:
+	var ships_arr: Array = flt.get("ships", []) as Array
+	var hull_sum: float = 0.0
+	var ammo_sum: float = 0.0
+	var cnt: int = 0
+	for sh_item in ships_arr:
+		var sh: Dictionary = sh_item
+		if bool(sh.get("mothballed", false)):
+			continue
+		hull_sum += float(sh.get("hull_pct", 100.0))
+		ammo_sum += float(sh.get("mag_pct", 100.0))
+		cnt += 1
+	if cnt <= 0:
+		return {"hull": 100.0, "ammo": 100.0, "min": 100.0}
+	var avg_h: float = hull_sum / float(cnt)
+	var avg_a: float = ammo_sum / float(cnt)
+	return {"hull": avg_h, "ammo": avg_a, "min": minf(avg_h, avg_a)}
+
+
+static func find_nearest_friendly_port(state, faction_id: String, from_sys_id: String, need_yard: bool) -> String:
+	if state == null or from_sys_id == "":
+		return ""
+	var best_sid: String = ""
+	var best_score: float = INF
+	for sid_k in state.systems.keys():
+		var sid: String = str(sid_k)
+		var sys: Dictionary = state.systems[sid]
+		if str(sys.get("owner", "")) != faction_id:
+			continue
+		var has_yard: bool = bool(sys.get("shipyard", false))
+		if need_yard and not has_yard:
+			continue
+		var dist_hops: float = 0.0
+		if sid != from_sys_id:
+			var p_arr: Array = state.shortest_path(from_sys_id, sid, faction_id)
+			if p_arr.is_empty():
+				continue
+			dist_hops = float(p_arr.size())
+		var score: float = dist_hops - (0.35 if has_yard else 0.0)
+		if score < best_score:
+			best_score = score
+			best_sid = sid
+	if best_sid == "" and need_yard:
+		return find_nearest_friendly_port(state, faction_id, from_sys_id, false)
+	return best_sid
+
+
+static func _advance_patrol_index(p: Dictionary) -> void:
+	var wps: Array = p.get("waypoints", []) as Array
+	var n: int = wps.size()
+	if n <= 1:
+		p["idx"] = 0
+		return
+	var cur_idx: int = clampi(int(p.get("idx", 0)), 0, n - 1)
+	if str(p.get("mode", "loop")) == "pingpong":
+		var d: int = -1 if int(p.get("dir", 1)) < 0 else 1
+		var nxt: int = cur_idx + d
+		if nxt >= n:
+			d = -1
+			nxt = maxi(0, n - 2)
+		elif nxt < 0:
+			d = 1
+			nxt = mini(n - 1, 1)
+		p["dir"] = d
+		p["idx"] = nxt
+	else:
+		p["idx"] = (cur_idx + 1) % n
+
+
+static func add_patrol_waypoint(state, fleet_id: String, sys_id: String) -> Dictionary:
+	if state == null or not state.fleets.has(fleet_id) or not state.systems.has(sys_id):
+		return {"ok": false, "msg": "Invalid fleet or star system."}
+	var flt: Dictionary = state.fleets[fleet_id]
+	if str(flt.get("faction", "")) != str(state.player_faction):
+		return {"ok": false, "msg": "Only friendly fleets can be assigned patrol schedules."}
+	var p: Dictionary = ensure_patrol(state, flt)
+	var wps: Array = p["waypoints"] as Array
+	if wps.has(sys_id):
+		return {"ok": false, "msg": "%s is already on this patrol route." % str((state.systems[sys_id] as Dictionary).get("name", sys_id))}
+	if wps.size() >= MAX_PATROL_WAYPOINTS:
+		return {"ok": false, "msg": "Patrol route is at the %d-system maximum." % MAX_PATROL_WAYPOINTS}
+	var start_sys: String = str(flt["transit_to"]) if str(flt.get("transit_to", "")) != "" else str(flt.get("system_id", ""))
+	if wps.is_empty() and start_sys != "" and start_sys != sys_id and state.systems.has(start_sys):
+		wps.append(start_sys)
+	wps.append(sys_id)
+	p["waypoints"] = wps
+	var fname: String = str(flt.get("name", fleet_id))
+	var sname: String = str((state.systems[sys_id] as Dictionary).get("name", sys_id))
+	if wps.size() >= 2:
+		var was_active: bool = bool(p.get("active", false))
+		p["active"] = true
+		p["paused"] = false
+		p["pause_reason"] = ""
+		cancel_investigate(flt)
+		if not was_active:
+			p["idx"] = 1 if wps.size() > 1 else 0
+			p["dwell_left"] = float(p.get("dwell_days", DEFAULT_DWELL_DAYS))
+		var tgt_sid: String = str(wps[clampi(int(p["idx"]), 0, wps.size() - 1)])
+		if str(flt.get("transit_to", "")) == "" and (flt.get("route", []) as Array).is_empty() and str(flt.get("system_id", "")) != tgt_sid:
+			var blk: String = _fleet_departure_blocker(flt)
+			if blk == "":
+				state.order_fleet_move(fleet_id, tgt_sid, true)
+		state.add_log("PATROL SCHEDULE: %s route updated (%d stops -> %s)." % [fname, wps.size(), sname], "move")
+		return {"ok": true, "msg": "%s patrol: %d stops (added %s)." % [fname, wps.size(), sname]}
+	return {"ok": true, "msg": "Added %s as patrol stop 1. Add one more star to start patrol." % sname}
+
+
+static func remove_patrol_waypoint(state, fleet_id: String, sys_id: String) -> Dictionary:
+	if state == null or not state.fleets.has(fleet_id):
+		return {"ok": false, "msg": "Fleet not found."}
+	var flt: Dictionary = state.fleets[fleet_id]
+	var p: Dictionary = ensure_patrol(state, flt)
+	var wps: Array = p["waypoints"] as Array
+	var rm_idx: int = wps.find(sys_id)
+	if rm_idx < 0:
+		return {"ok": false, "msg": "System is not on this patrol route."}
+	wps.remove_at(rm_idx)
+	p["waypoints"] = wps
+	var sname: String = str((state.systems.get(sys_id, {}) as Dictionary).get("name", sys_id))
+	if wps.size() < 2:
+		p["active"] = false
+		p["paused"] = false
+		p["pause_reason"] = ""
+		p["idx"] = 0
+		p["dwell_left"] = 0.0
+		return {"ok": true, "msg": "Removed %s — patrol cleared (fewer than 2 stops)." % sname}
+	p["idx"] = clampi(int(p.get("idx", 0)), 0, wps.size() - 1)
+	return {"ok": true, "msg": "Removed %s from %s patrol (%d stops left)." % [sname, str(flt.get("name", "Fleet")), wps.size()]}
+
+
+static func toggle_patrol_mode(state, fleet_id: String) -> Dictionary:
+	if state == null or not state.fleets.has(fleet_id):
+		return {"ok": false, "msg": "Fleet not found."}
+	var flt: Dictionary = state.fleets[fleet_id]
+	var p: Dictionary = ensure_patrol(state, flt)
+	var nxt_mode: String = "pingpong" if str(p.get("mode", "loop")) == "loop" else "loop"
+	p["mode"] = nxt_mode
+	p["dir"] = 1
+	var lbl: String = "Back-and-Forth" if nxt_mode == "pingpong" else "Loop"
+	return {"ok": true, "msg": "%s patrol mode: %s." % [str(flt.get("name", "Fleet")), lbl]}
+
+
+static func set_patrol_paused(state, fleet_id: String, should_pause: bool, reason: String = "manual") -> Dictionary:
+	if state == null or not state.fleets.has(fleet_id):
+		return {"ok": false, "msg": "Fleet not found."}
+	var flt: Dictionary = state.fleets[fleet_id]
+	var p: Dictionary = ensure_patrol(state, flt)
+	if not bool(p.get("active", false)):
+		return {"ok": false, "msg": "No active patrol schedule on this fleet."}
+	p["paused"] = should_pause
+	p["pause_reason"] = reason if should_pause else ""
+	var fname: String = str(flt.get("name", "Fleet"))
+	if should_pause:
+		return {"ok": true, "msg": "%s patrol paused." % fname}
+	cancel_investigate(flt)
+	var wps: Array = p["waypoints"] as Array
+	if not wps.is_empty():
+		var tgt_sid: String = str(wps[clampi(int(p.get("idx", 0)), 0, wps.size() - 1)])
+		if str(flt.get("transit_to", "")) == "" and (flt.get("route", []) as Array).is_empty() and str(flt.get("system_id", "")) != tgt_sid:
+			var blk: String = _fleet_departure_blocker(flt)
+			if blk == "":
+				state.order_fleet_move(fleet_id, tgt_sid, true)
+	return {"ok": true, "msg": "%s patrol resumed." % fname}
+
+
+static func clear_patrol(state, fleet_id: String) -> Dictionary:
+	if state == null or not state.fleets.has(fleet_id):
+		return {"ok": false, "msg": "Fleet not found."}
+	var flt: Dictionary = state.fleets[fleet_id]
+	var p: Dictionary = ensure_patrol(state, flt)
+	p["active"] = false
+	p["paused"] = false
+	p["pause_reason"] = ""
+	p["waypoints"] = []
+	p["idx"] = 0
+	p["dir"] = 1
+	p["dwell_left"] = 0.0
+	return {"ok": true, "msg": "%s patrol schedule cleared." % str(flt.get("name", "Fleet"))}
+
+
+static func patrol_status_summary(state, flt: Dictionary) -> String:
+	if is_investigating(flt):
+		var inv: Dictionary = flt["investigate"] as Dictionary
+		var tsid: String = str(inv.get("target_sys_id", ""))
+		var tname: String = str((state.systems.get(tsid, {}) as Dictionary).get("name", tsid)) if state != null else tsid
+		if str(inv.get("phase", "")) == "transit":
+			return "Investigate -> %s (En Route)" % tname
+		var pct: int = roundi(clampf(float(inv.get("days_done", 0.0)) / maxf(1.0, float(inv.get("days_total", INVESTIGATE_BASE_DAYS))), 0.0, 1.0) * 100.0)
+		return "Sweeping %s (%d%% · Active Sensors)" % [tname, pct]
+	if has_patrol(flt):
+		var p: Dictionary = flt["patrol"] as Dictionary
+		var wps: Array = p["waypoints"] as Array
+		var names_arr := PackedStringArray()
+		for wp_i in wps:
+			var sid: String = str(wp_i)
+			var sn: String = str((state.systems.get(sid, {}) as Dictionary).get("name", sid)) if state != null else sid
+			names_arr.append(sn)
+		var route_str: String = " → ".join(names_arr)
+		var mode_tag: String = "Ping-Pong" if str(p.get("mode", "loop")) == "pingpong" else "Loop"
+		if bool(p.get("paused", false)):
+			var pr: String = str(p.get("pause_reason", "manual"))
+			var why: String = "Low Readiness" if pr == "low_readiness" else ("Sweeping" if pr == "investigate" else "Paused")
+			return "Patrol [%s · %s]: %s" % [why, mode_tag, route_str]
+		return "Patrol [%s]: %s" % [mode_tag, route_str]
+	return "Patrol: None (right-click stars to add stops)"
+
+
+static func cancel_investigate(flt: Dictionary) -> void:
+	if flt.is_empty():
+		return
+	flt["investigate"] = {
+		"active": false,
+		"target_sys_id": "",
+		"phase": "",
+		"days_done": 0.0,
+		"days_total": INVESTIGATE_BASE_DAYS,
+		"sweep_leg": 0,
+		"findings": [],
+	}
+	var raw_ord: Variant = flt.get("sys_order", {})
+	if typeof(raw_ord) == TYPE_DICTIONARY and str((raw_ord as Dictionary).get("kind", "")) == "sweep":
+		flt["sys_order"] = {}
+
+
+static func _sweep_waypoint_pos(orr: Dictionary, leg: int) -> Vector2:
+	var hl_r: float = float(orr.get("hyper_limit_radius", SystemOrreryDataType.HYPER_LIMIT_RADIUS))
+	var r: float = clampf(hl_r * 0.56, 130.0, hl_r - 36.0)
+	var ang: float = (PI * 0.25) + float(leg % 4) * (PI * 0.5)
+	return Vector2.from_angle(ang) * r
+
+
+static func order_investigate_system(state, fleet_id: String, target_sys_id: String) -> Dictionary:
+	if state == null or not state.fleets.has(fleet_id) or not state.systems.has(target_sys_id):
+		return {"ok": false, "msg": "Invalid fleet or star system."}
+	var flt: Dictionary = state.fleets[fleet_id]
+	var fac: String = str(flt.get("faction", ""))
+	if fac != str(state.player_faction):
+		return {"ok": false, "msg": "Only friendly fleets can execute an Investigate System sweep."}
+	var cur_sid: String = str(flt.get("system_id", ""))
+	var in_transit: bool = str(flt.get("transit_to", "")) != ""
+	var already_orbiting: bool = (not in_transit and cur_sid == target_sys_id)
+	if not already_orbiting:
+		var blk: String = _fleet_departure_blocker(flt)
+		if blk != "":
+			return {"ok": false, "msg": blk}
+	var s_lvl: int = 0
+	if state.empires.has(fac):
+		s_lvl = BuResType.field_level(state.empires[fac] as Dictionary, "sensors")
+	var adm_b: Dictionary = BuPersType.admiral_bonuses_for_fleet(flt)
+	var sens_m: float = maxf(1.0, float(adm_b.get("sensor_mult", 1.0)))
+	var days_tot: float = clampf(INVESTIGATE_BASE_DAYS / ((1.0 + 0.08 * float(s_lvl)) * sens_m), 5.0, 8.5)
+	var p: Dictionary = ensure_patrol(state, flt)
+	if bool(p.get("active", false)) and not bool(p.get("paused", false)):
+		p["paused"] = true
+		p["pause_reason"] = "investigate"
+	var sname: String = str((state.systems[target_sys_id] as Dictionary).get("name", target_sys_id))
+	var fname: String = str(flt.get("name", fleet_id))
+	if already_orbiting:
+		flt["route"] = []
+		flt["investigate"] = {
+			"active": true,
+			"target_sys_id": target_sys_id,
+			"phase": "sweeping",
+			"days_done": 0.0,
+			"days_total": days_tot,
+			"sweep_leg": 0,
+			"findings": [],
+		}
+		var orr: Dictionary = SystemOrreryDataType.build_system_orrery(state, target_sys_id)
+		var wp0: Vector2 = _sweep_waypoint_pos(orr, 0)
+		flt["sys_order"] = {
+			"kind": "sweep",
+			"target_id": target_sys_id,
+			"target_pos": wp0,
+			"label": "Active Sensor Sweep (%s)" % sname,
+		}
+		state.add_log("ACTIVE SWEEP: %s commenced gravitic sweep of %s (~%.1fd)." % [fname, sname, days_tot], "intel")
+		return {"ok": true, "msg": "%s sweeping %s with active sensors (~%.1fd)." % [fname, sname, days_tot]}
+	if not state.order_fleet_move(fleet_id, target_sys_id, true):
+		return {"ok": false, "msg": "No valid hyper-route to %s." % sname}
+	flt["investigate"] = {
+		"active": true,
+		"target_sys_id": target_sys_id,
+		"phase": "transit",
+		"days_done": 0.0,
+		"days_total": days_tot,
+		"sweep_leg": 0,
+		"findings": [],
+	}
+	state.add_log("INVESTIGATE ORDER: %s dispatched to sweep %s." % [fname, sname], "move")
+	return {"ok": true, "msg": "%s en route to investigate %s." % [fname, sname]}
+
+
+static func _hidden_pirate_base_pos(sys_id: String, orr: Dictionary) -> Vector2:
+	var hl_r: float = float(orr.get("hyper_limit_radius", SystemOrreryDataType.HYPER_LIMIT_RADIUS))
+	var pb_ang: float = float(abs(hash(sys_id + "::pirate_base_pos")) % 360) * (PI / 180.0)
+	return Vector2.from_angle(pb_ang) * (hl_r * 0.84)
+
+
+static func _step_investigate(state, flt: Dictionary, fid: String, dt_days: float, orr_cache: Dictionary) -> void:
+	var inv: Dictionary = ensure_investigate(state, flt)
+	if not bool(inv.get("active", false)):
+		return
+	var tgt_sid: String = str(inv.get("target_sys_id", ""))
+	if tgt_sid == "" or not state.systems.has(tgt_sid):
+		cancel_investigate(flt)
+		return
+	var phase_s: String = str(inv.get("phase", ""))
+	var in_transit: bool = str(flt.get("transit_to", "")) != ""
+	var cur_sid: String = str(flt.get("system_id", ""))
+	var fname: String = str(flt.get("name", fid))
+	var sname: String = str((state.systems[tgt_sid] as Dictionary).get("name", tgt_sid))
+	if not orr_cache.has(tgt_sid):
+		orr_cache[tgt_sid] = SystemOrreryDataType.build_system_orrery(state, tgt_sid)
+	var orr: Dictionary = orr_cache[tgt_sid] as Dictionary
+	if phase_s == "transit":
+		if not in_transit and cur_sid == tgt_sid and (flt.get("route", []) as Array).is_empty():
+			inv["phase"] = "sweeping"
+			inv["days_done"] = 0.0
+			inv["sweep_leg"] = 0
+			var wp0: Vector2 = _sweep_waypoint_pos(orr, 0)
+			flt["sys_order"] = {
+				"kind": "sweep",
+				"target_id": tgt_sid,
+				"target_pos": wp0,
+				"label": "Active Sensor Sweep (%s)" % sname,
+			}
+			state.add_log("ACTIVE SWEEP: %s began active-sensor sweep of %s." % [fname, sname], "intel")
+		return
+	if in_transit or cur_sid != tgt_sid:
+		return
+	inv["days_done"] = float(inv.get("days_done", 0.0)) + dt_days
+	var cur_pos: Vector2 = InSystemMovementType.ensure_fleet_pos(state, flt, orr_cache)
+	var raw_ord: Variant = flt.get("sys_order", {})
+	var cur_ord: Dictionary = (raw_ord as Dictionary) if typeof(raw_ord) == TYPE_DICTIONARY else {}
+	var ord_kind: String = str(cur_ord.get("kind", ""))
+	if ord_kind == "" or (ord_kind == "sweep" and cur_pos.distance_to(Vector2(cur_ord.get("target_pos", cur_pos))) <= 24.0):
+		var nxt_leg: int = (int(inv.get("sweep_leg", 0)) + 1) % 4
+		inv["sweep_leg"] = nxt_leg
+		var wp_n: Vector2 = _sweep_waypoint_pos(orr, nxt_leg)
+		flt["sys_order"] = {
+			"kind": "sweep",
+			"target_id": tgt_sid,
+			"target_pos": wp_n,
+			"label": "Active Sensor Sweep (%s)" % sname,
+		}
+	var sys: Dictionary = state.systems[tgt_sid]
+	var fac: String = str(flt.get("faction", ""))
+	var sens_r: float = FogOfWarType.fleet_sensor_radius(state, flt)
+	var days_done: float = float(inv["days_done"])
+	var days_tot: float = maxf(1.0, float(inv.get("days_total", INVESTIGATE_BASE_DAYS)))
+	var findings: Array = inv["findings"] as Array
+
+	# 1. Flush hidden Pirate Base
+	if bool(sys.get("pirate_den", false)) and bool(sys.get("pirate_base_alive", false)) and not bool(sys.get("den_discovered", false)):
+		var pb_pos: Vector2 = _hidden_pirate_base_pos(tgt_sid, orr)
+		if days_done >= days_tot * 0.45 or cur_pos.distance_to(pb_pos) <= sens_r:
+			sys["den_discovered"] = true
+			findings.append("Hidden Pirate Base")
+			state.add_log("SWEEP DISCOVERY: %s pinpointed a concealed Pirate Base in %s!" % [fname, sname], "alert")
+
+	# 2. Unmask disguised Q-ships & skirting raiders in-system
+	for oflt_item in state.fleets_in_system(tgt_sid):
+		var ofd: Dictionary = oflt_item
+		var ofac: String = str(ofd.get("faction", ""))
+		if ofac == fac:
+			continue
+		var opos: Vector2 = InSystemMovementType.ensure_fleet_pos(state, ofd, orr_cache)
+		if cur_pos.distance_to(opos) <= sens_r:
+			if bool(ofd.get("qship_disguised", false)):
+				ofd["qship_disguised"] = false
+				var q_lbl: String = "Unmasked Q-Ship (%s)" % str(ofd.get("name", "Raider"))
+				if not findings.has(q_lbl):
+					findings.append(q_lbl)
+				state.add_log("SWEEP DISCOVERY: %s burned through false merchant transponders on %s in %s!" % [fname, str(ofd.get("name", "vessel")), sname], "alert")
+			if str(ofd.get("raider_mode", "")) == "skirt" and not bool(ofd.get("raider_exposed", false)):
+				ofd["raider_exposed"] = true
+				ofd["raider_detected_by_player"] = true
+				var r_lbl: String = "Exposed Raider (%s)" % str(ofd.get("name", "Raider"))
+				if not findings.has(r_lbl):
+					findings.append(r_lbl)
+				state.add_log("SWEEP DISCOVERY: %s locked active gravitic sensors onto skirting raider %s in %s!" % [fname, str(ofd.get("name", "raider")), sname], "alert")
+
+	# 3. Counter ONI Telemetry Spoofing on owned systems
+	if str(sys.get("owner", "")) == fac and float(sys.get("sensor_fouled_days", 0.0)) > 0.01:
+		var rem_f: float = maxf(0.0, float(sys["sensor_fouled_days"]) - dt_days * 3.0)
+		sys["sensor_fouled_days"] = rem_f
+		if rem_f <= 0.01:
+			sys["sensor_fouled_days"] = 0.0
+			sys["sensor_fouled_by"] = ""
+			if not findings.has("Purged ONI Spoof"):
+				findings.append("Purged ONI Spoof")
+			state.add_log("COUNTER-EW: %s active sweep purged ONI sensor fouling in %s." % [fname, sname], "intel")
+
+	# 4. Survey frontier stars
+	if not bool(sys.get("surveyed", false)) and days_done >= days_tot * 0.50:
+		sys["surveyed"] = true
+		if not findings.has("System Surveyed"):
+			findings.append("System Surveyed")
+
+	# 5. Completion
+	if days_done >= days_tot:
+		var summary: String = ""
+		if findings.is_empty():
+			summary = "sector clear — no concealed bases or raiders detected."
+		else:
+			var f_psa := PackedStringArray()
+			for fi in findings:
+				f_psa.append(str(fi))
+			summary = "contacts logged: %s." % ", ".join(f_psa)
+		state.add_log("ONI RECON COMPLETE (%s in %s): %s" % [fname, sname, summary], "intel")
+		cancel_investigate(flt)
+		var p: Dictionary = ensure_patrol(state, flt)
+		if bool(p.get("active", false)) and bool(p.get("paused", false)) and str(p.get("pause_reason", "")) == "investigate":
+			set_patrol_paused(state, fid, false)
+
+
+static func _step_patrol(state, flt: Dictionary, fid: String, dt_days: float, orr_cache: Dictionary) -> void:
+	var p: Dictionary = ensure_patrol(state, flt)
+	if not bool(p.get("active", false)):
+		return
+	if is_investigating(flt):
+		return
+	if str(flt.get("transit_to", "")) != "" or float(flt.get("sync_hold_days", 0.0)) > 0.01:
+		return
+	var fac: String = str(flt.get("faction", ""))
+	var cur_sid: String = str(flt.get("system_id", ""))
+	var fname: String = str(flt.get("name", fid))
+	var ready: Dictionary = fleet_readiness_pct(flt)
+	var min_r: float = float(p.get("min_readiness_pct", DEFAULT_MIN_READINESS))
+	if bool(p.get("paused", false)):
+		if str(p.get("pause_reason", "")) == "low_readiness" and float(ready["min"]) >= 92.0:
+			set_patrol_paused(state, fid, false)
+			state.add_log("PATROL RESUMED: %s repairs/rearming complete — returning to patrol route." % fname, "move")
+		return
+	if float(ready["min"]) < min_r:
+		var need_yard: bool = float(ready["hull"]) < min_r
+		var port_sid: String = find_nearest_friendly_port(state, fac, cur_sid, need_yard)
+		p["paused"] = true
+		p["pause_reason"] = "low_readiness"
+		var msg_tail: String = "holding for resupply."
+		if port_sid != "" and port_sid != cur_sid and _fleet_departure_blocker(flt) == "":
+			state.order_fleet_move(fid, port_sid, true)
+			msg_tail = "routing to %s for %s." % [str((state.systems[port_sid] as Dictionary).get("name", port_sid)), "drydock repair" if need_yard else "resupply"]
+		state.add_log("PATROL SAFETY: %s readiness %d%% (<%d%%) — patrol paused, %s" % [fname, roundi(float(ready["min"])), roundi(min_r), msg_tail], "alert")
+		return
+	if not (flt.get("route", []) as Array).is_empty():
+		return
+
+	# Check for detected hostiles in current system first
+	if not orr_cache.has(cur_sid):
+		orr_cache[cur_sid] = SystemOrreryDataType.build_system_orrery(state, cur_sid)
+	var orr: Dictionary = orr_cache[cur_sid] as Dictionary
+	var cur_pos: Vector2 = InSystemMovementType.ensure_fleet_pos(state, flt, orr_cache)
+	var nearest_hostile: Dictionary = {}
+	var best_hd: float = INF
+	for oflt_item in state.fleets_in_system(cur_sid):
+		var ofd: Dictionary = oflt_item
+		var ofac: String = str(ofd.get("faction", ""))
+		if ofac == fac or not bool(state.is_hostile_in_system(fac, ofac, cur_sid)):
+			continue
+		var opos: Vector2 = InSystemMovementType.ensure_fleet_pos(state, ofd, orr_cache)
+		var stealth_m: float = RAIDER_STEALTH_SIGNATURE if (str(ofd.get("raider_mode", "")) == "skirt" and not bool(ofd.get("raider_exposed", false))) else 1.0
+		if FogOfWarType.is_entity_detected_in_system(state, fac, cur_sid, opos, ofac, orr, float(state.day_float), stealth_m):
+			var d_val: float = cur_pos.distance_to(opos)
+			if d_val < best_hd:
+				best_hd = d_val
+				nearest_hostile = ofd
+	if not nearest_hostile.is_empty():
+		var raw_o: Variant = flt.get("sys_order", {})
+		var cur_o_kind: String = str((raw_o as Dictionary).get("kind", "")) if typeof(raw_o) == TYPE_DICTIONARY else ""
+		if cur_o_kind == "" or cur_o_kind == "move" or cur_o_kind == "dock":
+			InSystemMovementType.order_fleet_in_system(state, fid, "attack_fleet", str(nearest_hostile.get("id", "")), InSystemMovementType.ensure_fleet_pos(state, nearest_hostile, orr_cache), "Intercept %s" % str(nearest_hostile.get("name", "Hostile")))
+		return
+
+	var wps: Array = p["waypoints"] as Array
+	var wp_idx: int = clampi(int(p.get("idx", 0)), 0, wps.size() - 1)
+	var target_sid: String = str(wps[wp_idx])
+	if cur_sid == target_sid:
+		var dl: float = float(p.get("dwell_left", 0.0))
+		if dl <= 0.001:
+			dl = float(p.get("dwell_days", DEFAULT_DWELL_DAYS))
+		dl -= dt_days
+		p["dwell_left"] = maxf(0.0, dl)
+		var raw_ord: Variant = flt.get("sys_order", {})
+		var ord_k: String = str((raw_ord as Dictionary).get("kind", "")) if typeof(raw_ord) == TYPE_DICTIONARY else ""
+		if dl > 0.001:
+			if ord_k == "":
+				var hl_r: float = float(orr.get("hyper_limit_radius", SystemOrreryDataType.HYPER_LIMIT_RADIUS))
+				var pat_ang: float = cur_pos.angle() + 1.15
+				var pat_pt: Vector2 = Vector2.from_angle(pat_ang) * clampf(hl_r * 0.48, 110.0, hl_r - 45.0)
+				flt["sys_order"] = {
+					"kind": "move",
+					"target_id": cur_sid,
+					"target_pos": pat_pt,
+					"label": "Sector Patrol",
+				}
+			return
+		_advance_patrol_index(p)
+		p["dwell_left"] = float(p.get("dwell_days", DEFAULT_DWELL_DAYS))
+		target_sid = str(wps[clampi(int(p["idx"]), 0, wps.size() - 1)])
+	if target_sid != "" and target_sid != cur_sid and _fleet_departure_blocker(flt) == "":
+		state.order_fleet_move(fid, target_sid, true)
+
+
+# --- 3. PIRATE & RAIDER BACKLINE SKIRT-PAST AI ---
+
+static func is_raider_fleet(state, flt: Dictionary) -> bool:
+	if flt.is_empty():
+		return false
+	var fac: String = str(flt.get("faction", ""))
+	if fac == "pirates":
+		return true
+	if state == null or fac == str(state.player_faction):
+		return false
+	var role_s: String = str(flt.get("role", "patrol"))
+	if role_s == "guard":
+		return false
+	if role_s == "raider":
+		return true
+	var adm_b: Dictionary = BuPersType.admiral_bonuses_for_fleet(flt)
+	var doc_id: String = str(adm_b.get("doctrine", ""))
+	if doc_id == "offensive" or doc_id == "maneuver":
+		return true
+	var ships_arr: Array = flt.get("ships", []) as Array
+	if ships_arr.size() <= 4 and InSystemMovementType.fleet_class_speed_mult(flt) >= 1.08:
+		return true
+	return false
+
+
+static func _system_danger_for_raider(state, sys_id: String, flt: Dictionary, raider_pwr: float) -> float:
+	if state == null or not state.systems.has(sys_id):
+		return 0.0
+	var fac: String = str(flt.get("faction", ""))
+	var sys: Dictionary = state.systems[sys_id]
+	var owner_id: String = str(sys.get("owner", ""))
+	var penalty: float = 0.0
+	var enemy_pwr: float = 0.0
+	for oflt_item in state.fleets_in_system(sys_id):
+		var ofd: Dictionary = oflt_item
+		var ofac: String = str(ofd.get("faction", ""))
+		if ofac == fac or not bool(state.is_hostile_in_system(fac, ofac, sys_id)):
+			continue
+		enemy_pwr += float(state.fleet_power(ofd))
+	if enemy_pwr > raider_pwr * 1.15:
+		penalty += 95.0
+	elif enemy_pwr > raider_pwr * 0.75:
+		penalty += 55.0
+	if owner_id != "" and bool(state.is_hostile(fac, owner_id)):
+		if bool(sys.get("fort", false)):
+			penalty += 28.0
+		if not SensorNetSystemType.is_system_fouled_for(sys, fac):
+			penalty += 14.0 * float(SensorNetSystemType.effective_sat_count(sys))
+		if owner_id == str(state.player_faction) and system_on_active_patrol(state, sys_id, owner_id):
+			penalty += 22.0
+	return penalty
+
+
+static func raider_skirt_path(state, from_sys: String, to_sys: String, flt: Dictionary) -> Array:
+	if state == null or from_sys == to_sys or not state.systems.has(from_sys) or not state.systems.has(to_sys):
+		return []
+	var fac: String = str(flt.get("faction", ""))
+	var raider_pwr: float = maxf(1.0, float(state.fleet_power(flt)))
+	var dist_map: Dictionary = {from_sys: 0.0}
+	var prev_map: Dictionary = {}
+	var unvisited: Array = state.systems.keys()
+	while not unvisited.is_empty():
+		var cur: String = ""
+		var cur_d: float = INF
+		for u_item in unvisited:
+			var u: String = str(u_item)
+			var dv: float = float(dist_map.get(u, INF))
+			if dv < cur_d:
+				cur_d = dv
+				cur = u
+		if cur == "" or cur == to_sys or cur_d == INF:
+			break
+		unvisited.erase(cur)
+		for nb_item in state.neighbors_of(cur):
+			var nb: Dictionary = nb_item
+			var nxt: String = str(nb.get("to", ""))
+			if nxt == "":
+				continue
+			var leg: Dictionary = state.leg_travel_days(cur, nxt, fac)
+			var edge_cost: float = float(leg.get("days", 5.0))
+			if nxt != to_sys:
+				edge_cost += _system_danger_for_raider(state, nxt, flt, raider_pwr)
+			var alt: float = cur_d + edge_cost
+			if alt < float(dist_map.get(nxt, INF)):
+				dist_map[nxt] = alt
+				prev_map[nxt] = cur
+	if not prev_map.has(to_sys):
+		return []
+	var path: Array = []
+	var step_id: String = to_sys
+	while step_id != from_sys:
+		path.push_front(step_id)
+		step_id = str(prev_map[step_id])
+	return path
+
+
+static func _score_raider_target(state, flt: Dictionary, tid: String, hops: int) -> float:
+	var fac: String = str(flt.get("faction", ""))
+	var raider_pwr: float = maxf(1.0, float(state.fleet_power(flt)))
+	var ts: Dictionary = state.systems[tid]
+	var towner: String = str(ts.get("owner", ""))
+	var score: float = -float(hops) * 6.5
+
+	var enemy_pwr: float = 0.0
+	var weak_prey: bool = false
+	for oflt_i in state.fleets_in_system(tid):
+		var ofd: Dictionary = oflt_i
+		var ofac: String = str(ofd.get("faction", ""))
+		if ofac == fac or not bool(state.is_hostile_in_system(fac, ofac, tid)):
+			continue
+		var fp: float = float(state.fleet_power(ofd))
+		enemy_pwr += fp
+		if fp > 0.0 and fp < raider_pwr * 0.65:
+			weak_prey = true
+
+	var is_hostile_owner: bool = (towner != "" and bool(state.is_hostile(fac, towner)))
+	if enemy_pwr > raider_pwr * 1.05:
+		score -= 52.0
+	elif weak_prey and enemy_pwr <= raider_pwr * 0.80:
+		score += 24.0
+
+	if bool(ts.get("shipyard", false)):
+		if is_hostile_owner and enemy_pwr < raider_pwr * 0.45:
+			score += 30.0
+		elif enemy_pwr > raider_pwr * 0.60:
+			score -= 38.0
+
+	if is_hostile_owner:
+		if bool(ts.get("fort", false)):
+			score -= 22.0
+		if not SensorNetSystemType.is_system_fouled_for(ts, fac):
+			score -= 8.0 * float(clampi(int(ts.get("sensor_net_tier", 0)), 0, 3))
+		if towner == str(state.player_faction) and system_on_active_patrol(state, tid, towner):
+			score -= 18.0
+		var raid_cd_rem: float = FrontierOpsType.RAID_COOLDOWN_DAYS - (float(state.day_float) - float(ts.get("raid_cooldown_day", -999.0)))
+		if enemy_pwr < raider_pwr * 0.55 and raid_cd_rem <= 0.5:
+			score += 38.0
+		elif enemy_pwr < raider_pwr * 0.50:
+			score += 18.0
+	elif fac != "pirates" and towner != "" and not bool(state.is_hostile(fac, towner)):
+		score -= 40.0
+
+	# Backline trade lanes & convoys
+	var tb: Dictionary = TradeLanesType.system_trade_bonus(state, tid, "")
+	var best_stg: int = int(tb.get("best_stage", 0))
+	if best_stg >= 1:
+		score += 11.0 * float(best_stg)
+
+	for cid in state.convoys.keys():
+		var cnv: Dictionary = state.convoys[cid]
+		if str(cnv.get("faction", "")) == fac:
+			continue
+		if str(cnv.get("system_id", "")) == tid or str(cnv.get("transit_to", "")) == tid:
+			var is_pax: bool = bool(cnv.get("is_pax", false))
+			score += (48.0 if is_pax else 36.0)
+			if enemy_pwr > raider_pwr * 0.90:
+				score -= 22.0
+
+	for civ_i in (state.civilian_ships as Array):
+		if typeof(civ_i) != TYPE_DICTIONARY:
+			continue
+		var cd: Dictionary = civ_i
+		if str(cd.get("kind", "")) != "colony":
+			continue
+		if str(cd.get("system_id", "")) == tid or str(cd.get("transit_to", "")) == tid:
+			score += 40.0
+
+	if state.claim_projects.has(tid) and enemy_pwr < raider_pwr * 0.85:
+		score += 26.0
+
+	score += float(state.rng.randf_range(0.0, 8.0))
+	return score
+
+
+static func pick_raider_move(state, flt: Dictionary) -> bool:
+	if state == null or flt.is_empty():
+		return false
+	var cur_s: String = str(flt.get("system_id", ""))
+	var nbs: Array = state.neighbors_of(cur_s)
+	if nbs.is_empty():
+		return false
+	var fac: String = str(flt.get("faction", ""))
+
+	# Pirates still take disguised Q-ship bait if adjacent
+	if fac == "pirates":
+		var lure_targets: Array = []
+		for nb_l in nbs:
+			var l_tid: String = str((nb_l as Dictionary).get("to", ""))
+			for oflt in state.fleets_in_system(l_tid):
+				var ofd: Dictionary = oflt
+				if str(ofd.get("faction", "")) != "pirates" and bool(ofd.get("qship_disguised", false)) and state.is_qship_fleet(ofd):
+					if not lure_targets.has(l_tid):
+						lure_targets.append(l_tid)
+					break
+		if not lure_targets.is_empty():
+			var lure_pick: String = str(lure_targets[int(state.rng.randi_range(0, lure_targets.size() - 1))])
+			flt["raider_mode"] = "skirt"
+			flt["raider_target_sys"] = lure_pick
+			flt["raider_exposed"] = false
+			state.order_fleet_move(str(flt["id"]), lure_pick, true)
+			flt["ai_wait"] = float(state.rng.randf_range(10.0, 16.0))
+			return true
+
+	# BFS up to 4 hops to discover soft backline targets
+	var hop_map: Dictionary = {cur_s: 0}
+	var queue: Array = [cur_s]
+	while not queue.is_empty():
+		var head: String = str(queue.pop_front())
+		var h_depth: int = int(hop_map[head])
+		if h_depth >= 4:
+			continue
+		for nb_i in state.neighbors_of(head):
+			var nxt: String = str((nb_i as Dictionary).get("to", ""))
+			if nxt != "" and not hop_map.has(nxt):
+				hop_map[nxt] = h_depth + 1
+				queue.append(nxt)
+
+	var best_tid: String = ""
+	var best_score: float = -9999.0
+	var scored: Array = []
+	for sid_k in hop_map.keys():
+		var tid: String = str(sid_k)
+		var hops: int = int(hop_map[tid])
+		if hops <= 0:
+			continue
+		var sc: float = _score_raider_target(state, flt, tid, hops)
+		scored.append({"tid": tid, "score": sc})
+		if sc > best_score:
+			best_score = sc
+			best_tid = tid
+
+	var top_cands: Array = []
+	for sc_i in scored:
+		var scd: Dictionary = sc_i
+		if float(scd["score"]) >= best_score - 6.0:
+			top_cands.append(str(scd["tid"]))
+	if not top_cands.is_empty():
+		best_tid = str(top_cands[int(state.rng.randi_range(0, top_cands.size() - 1))])
+	if best_tid == "":
+		return false
+
+	var path: Array = raider_skirt_path(state, cur_s, best_tid, flt)
+	if path.is_empty():
+		return false
+	var t_sys: Dictionary = state.systems.get(best_tid, {}) as Dictionary
+	var t_own: String = str(t_sys.get("owner", ""))
+	if t_own != "" and bool(state.is_hostile(fac, t_own)):
+		var flk_pool: Array = ["flank_port", "flank_stbd", "deep_flank"]
+		flt["entry_vector"] = str(flk_pool[int(state.rng.randi_range(0, flk_pool.size() - 1))])
+	else:
+		flt["entry_vector"] = "direct"
+	flt["raider_mode"] = "skirt"
+	flt["raider_target_sys"] = best_tid
+	flt["raider_exposed"] = false
+	state.order_fleet_path(str(flt["id"]), path, true)
+	flt["ai_wait"] = float(state.rng.randf_range(9.0, 16.0))
+	return true
+
+
+static func _seg_min_dist(a: Vector2, b: Vector2, p: Vector2) -> float:
+	var ab: Vector2 = b - a
+	var l2: float = ab.length_squared()
+	if l2 <= 0.001:
+		return a.distance_to(p)
+	var t: float = clampf((p - a).dot(ab) / l2, 0.0, 1.0)
+	return (a + ab * t).distance_to(p)
+
+
+static func _step_raider_in_system(state, flt: Dictionary, fid: String, orr: Dictionary, orr_cache: Dictionary) -> void:
+	var fac: String = str(flt.get("faction", ""))
+	if fac == str(state.player_faction) or str(flt.get("transit_to", "")) != "":
+		return
+	if not is_raider_fleet(state, flt):
+		return
+	var sid: String = str(flt.get("system_id", ""))
+	var sys: Dictionary = state.systems.get(sid, {}) as Dictionary
+	var cur_p: Vector2 = InSystemMovementType.ensure_fleet_pos(state, flt, orr_cache)
+	var raider_pwr: float = maxf(1.0, float(state.fleet_power(flt)))
+	var hl_r: float = float(orr.get("hyper_limit_radius", SystemOrreryDataType.HYPER_LIMIT_RADIUS))
+
+	# Gather in-system threats & soft targets
+	var strong_threats: Array = []
+	var weak_targets: Array = []
+	var closest_strong_p: Vector2 = Vector2.ZERO
+	var closest_strong_d: float = INF
+	for oflt_item in state.fleets_in_system(sid):
+		var ofd: Dictionary = oflt_item
+		var ofac: String = str(ofd.get("faction", ""))
+		if ofac == fac or not bool(state.is_hostile_in_system(fac, ofac, sid)):
+			continue
+		var op: Vector2 = InSystemMovementType.ensure_fleet_pos(state, ofd, orr_cache)
+		var fp: float = float(state.fleet_power(ofd))
+		if fp > raider_pwr * 0.85:
+			strong_threats.append({"pos": op, "r": SKIRT_THREAT_RADIUS})
+			var d_s: float = cur_p.distance_to(op)
+			if d_s < closest_strong_d:
+				closest_strong_d = d_s
+				closest_strong_p = op
+		elif fp < raider_pwr * 0.72 or (fac == "pirates" and bool(ofd.get("qship_disguised", false))):
+			weak_targets.append(ofd)
+
+	# 1. Evade / break off if a stronger defender closes in
+	if closest_strong_d <= 112.0:
+		flt["raider_mode"] = "skirt"
+		var away: Vector2 = (cur_p - closest_strong_p).normalized() if cur_p.distance_to(closest_strong_p) > 1.0 else cur_p.normalized()
+		if cur_p.length() >= hl_r - 18.0 and (flt.get("route", []) as Array).is_empty():
+			pick_raider_move(state, flt)
+			return
+		var escape_p: Vector2 = (cur_p + away * 120.0)
+		if escape_p.length() > hl_r + 8.0:
+			escape_p = escape_p.normalized() * (hl_r + 8.0)
+		flt["sys_order"] = {
+			"kind": "retreat_hyper",
+			"target_id": "",
+			"target_pos": escape_p,
+			"label": "Evade Defender",
+		}
+		return
+
+	if not (flt.get("route", []) as Array).is_empty():
+		return
+
+	# Add fort & active unfouled sensor domes as skirt-past hazards
+	var hazards: Array = strong_threats.duplicate()
+	var sys_owner: String = str(sys.get("owner", ""))
+	var fouled_for_me: bool = SensorNetSystemType.is_system_fouled_for(sys, fac)
+	for inst_item in (orr.get("installations", []) as Array):
+		var inst: Dictionary = inst_item
+		var ik: String = str(inst.get("kind", ""))
+		var iow: String = str(inst.get("owner", ""))
+		if ik == "fort" and iow != "" and bool(state.is_hostile_in_system(fac, iow, sid)):
+			hazards.append({"pos": Vector2(inst.get("pos", Vector2.ZERO)), "r": SKIRT_FORT_RADIUS})
+	if sys_owner != "" and bool(state.is_hostile(fac, sys_owner)) and not fouled_for_me:
+		for sat_item in (orr.get("satellites", []) as Array):
+			var sat: Dictionary = sat_item
+			hazards.append({"pos": Vector2(sat.get("pos", Vector2.ZERO)), "r": float(sat.get("ping_radius", 98.0)) * RAIDER_STEALTH_SIGNATURE + 10.0})
+
+	# 2. Sneak around hazards to raid hostile backline depot
+	var raid_chk: Dictionary = FrontierOpsType.can_raid_depot(state, fac, sid, cur_p)
+	if bool(raid_chk.get("ok", false)):
+		var depot_inst: Dictionary = {}
+		for inst_i in (orr.get("installations", []) as Array):
+			var idict: Dictionary = inst_i
+			var ikind: String = str(idict.get("kind", ""))
+			if ikind == "depot" or (depot_inst.is_empty() and ikind == "shipyard"):
+				depot_inst = idict
+				if ikind == "depot":
+					break
+		if not depot_inst.is_empty():
+			var d_pos: Vector2 = Vector2(depot_inst.get("pos", Vector2.ZERO))
+			var guarded_close: bool = false
+			for th_item in strong_threats:
+				var thd: Dictionary = th_item
+				if d_pos.distance_to(Vector2(thd["pos"])) <= SKIRT_THREAT_RADIUS:
+					guarded_close = true
+					break
+			if not guarded_close:
+				flt["raider_mode"] = "skirt"
+				var blocked_by: Dictionary = {}
+				for hz_item in hazards:
+					var hz: Dictionary = hz_item
+					var hp: Vector2 = Vector2(hz["pos"])
+					var hr: float = float(hz["r"])
+					if cur_p.distance_to(d_pos) > 95.0 and _seg_min_dist(cur_p, d_pos, hp) < hr:
+						blocked_by = hz
+						break
+				if not blocked_by.is_empty():
+					var raw_o: Variant = flt.get("sys_order", {})
+					var okind: String = str((raw_o as Dictionary).get("kind", "")) if typeof(raw_o) == TYPE_DICTIONARY else ""
+					if okind != "skirt":
+						var dir_to: Vector2 = (d_pos - cur_p).normalized()
+						var perp: Vector2 = dir_to.orthogonal()
+						var bp: Vector2 = Vector2(blocked_by["pos"])
+						var br: float = float(blocked_by["r"]) + 28.0
+						var cand_a: Vector2 = bp + perp * br
+						var cand_b: Vector2 = bp - perp * br
+						var best_wp: Vector2 = cand_a if cand_a.length() <= cand_b.length() else cand_b
+						if best_wp.length() > hl_r - 12.0:
+							best_wp = best_wp.normalized() * (hl_r - 12.0)
+						flt["sys_order"] = {
+							"kind": "skirt",
+							"target_id": str(depot_inst.get("id", "")),
+							"target_pos": best_wp,
+							"label": "Skirt Defenses",
+						}
+					return
+				var raid_kind: String = "munitions" if (int(state.day_float) % 2 == 0) else "spares"
+				flt["sys_order"] = {
+					"kind": "raid",
+					"target_id": raid_kind,
+					"target_pos": d_pos,
+					"label": "Raid %s" % str(depot_inst.get("name", "Depot")),
+				}
+				return
+
+	# 3. Opportunistically attack weaker prey if safe
+	if not weak_targets.is_empty():
+		var prey: Dictionary = weak_targets[0] as Dictionary
+		flt["sys_order"] = {
+			"kind": "attack_fleet",
+			"target_id": str(prey.get("id", "")),
+			"target_pos": InSystemMovementType.ensure_fleet_pos(state, prey, orr_cache),
+			"label": "Ambush %s" % str(prey.get("name", "Target")),
+		}
+		return
+
+	# 4. Nothing soft left here — shorten wait so raider exfiltrates quickly
+	flt["ai_wait"] = minf(float(flt.get("ai_wait", 8.0)), 3.0)
+
+
+static func step_days(state, dt_days: float) -> void:
+	if state == null or dt_days <= 0.0:
+		return
+	var orr_cache: Dictionary = {}
+	var pf: String = str(state.player_faction)
+	for fid_k in state.fleets.keys():
+		var fid: String = str(fid_k)
+		var flt: Dictionary = state.fleets[fid]
+		if (flt.get("ships", []) as Array).is_empty():
+			continue
+		sanitize_fleet(state, flt)
+		var fac: String = str(flt.get("faction", ""))
+		if fac == pf:
+			_step_investigate(state, flt, fid, dt_days, orr_cache)
+			_step_patrol(state, flt, fid, dt_days, orr_cache)
+			# Close-range passive discovery of hidden pirate base if player flies right over it
+			if str(flt.get("transit_to", "")) == "":
+				var psid: String = str(flt.get("system_id", ""))
+				if state.systems.has(psid):
+					var psys: Dictionary = state.systems[psid]
+					if bool(psys.get("pirate_den", false)) and bool(psys.get("pirate_base_alive", false)) and not bool(psys.get("den_discovered", false)):
+						if not orr_cache.has(psid):
+							orr_cache[psid] = SystemOrreryDataType.build_system_orrery(state, psid)
+						var porr: Dictionary = orr_cache[psid] as Dictionary
+						var ppos: Vector2 = InSystemMovementType.ensure_fleet_pos(state, flt, orr_cache)
+						var pb_p: Vector2 = _hidden_pirate_base_pos(psid, porr)
+						if ppos.distance_to(pb_p) <= FogOfWarType.fleet_sensor_radius(state, flt) * 0.65:
+							psys["den_discovered"] = true
+							state.add_log("SCOUTING ALERT: %s sensors located a hidden Pirate Base in %s!" % [str(flt.get("name", fid)), str(psys.get("name", psid))], "alert")
+		else:
+			if str(flt.get("transit_to", "")) == "":
+				var esid: String = str(flt.get("system_id", ""))
+				if state.systems.has(esid):
+					if not orr_cache.has(esid):
+						orr_cache[esid] = SystemOrreryDataType.build_system_orrery(state, esid)
+					var eorr: Dictionary = orr_cache[esid] as Dictionary
+					_step_raider_in_system(state, flt, fid, eorr, orr_cache)
+					if str(flt.get("raider_mode", "")) == "skirt":
+						var epos: Vector2 = InSystemMovementType.ensure_fleet_pos(state, flt, orr_cache)
+						var smult: float = 1.0 if bool(flt.get("raider_exposed", false)) else RAIDER_STEALTH_SIGNATURE
+						flt["raider_detected_by_player"] = FogOfWarType.is_entity_detected_in_system(state, pf, esid, epos, fac, eorr, float(state.day_float), smult)
+					else:
+						flt["raider_detected_by_player"] = true
+				else:
+					flt["raider_detected_by_player"] = true
+			else:
+				flt["raider_detected_by_player"] = true

@@ -306,8 +306,8 @@ static func step_days(state, dt_days: float) -> void:
 			var ord: Dictionary = flt.get("sys_order", {}) if typeof(flt.get("sys_order", {})) == TYPE_DICTIONARY else {}
 			var kind := str(ord.get("kind", ""))
 
-			# AI fleets automatically close on hostile fleets in the same system when idle
-			if kind == "" and fac != str(state.player_faction):
+			# AI fleets automatically close on hostile fleets in the same system when idle (skirting raiders are steered by PatrolOps)
+			if kind == "" and fac != str(state.player_faction) and str(flt.get("raider_mode", "")) != "skirt":
 				var nearest_enemy: Dictionary = {}
 				var best_d := 1e9
 				for other_item in here:
@@ -366,8 +366,8 @@ static func step_days(state, dt_days: float) -> void:
 
 			# Check arrival actions for POI orders
 			var new_dist := Vector2(flt["sys_pos"]).distance_to(dest)
-			if kind == "move" or kind == "orbit" or kind == "retreat_hyper":
-				if new_dist <= 8.0:
+			if kind == "move" or kind == "orbit" or kind == "retreat_hyper" or kind == "sweep" or kind == "skirt":
+				if new_dist <= 10.0:
 					flt["sys_order"] = {}
 			elif kind == "dock" and new_dist <= DOCK_ORBIT_RADIUS:
 				var st_lbl: String = str(ord.get("label", "Station")).replace("Dock at ", "")
@@ -386,8 +386,8 @@ static func step_days(state, dt_days: float) -> void:
 							"station_name": st_lbl,
 						}
 			elif kind == "raid" and new_dist <= POI_ARRIVE_RADIUS:
-				var raid_kind := target_id if (target_id == "missiles" or target_id == "spares") else "missiles"
-				var r_res: Dictionary = FrontierOpsType.raid_enemy_depot(state, fac, sid, raid_kind)
+				var raid_kind := target_id if (target_id == "munitions" or target_id == "spares") else "munitions"
+				var r_res: Dictionary = FrontierOpsType.raid_enemy_depot(state, fac, sid, raid_kind, Vector2(flt["sys_pos"]))
 				if not bool(r_res.get("ok", false)) and fac == str(state.player_faction):
 					state.add_log("RAID ABORTED: %s" % str(r_res.get("msg", "")), "alert")
 				flt["sys_order"] = {}

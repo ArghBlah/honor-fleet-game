@@ -48,7 +48,7 @@ static func init_frontier(state) -> void:
 			s["pirate_base_alive"] = false
 
 
-static func can_raid_depot(state, faction_id: String, sys_id: String) -> Dictionary:
+static func can_raid_depot(state, faction_id: String, sys_id: String, raider_pos: Variant = null) -> Dictionary:
 	if not state.systems.has(sys_id):
 		return {"ok": false, "msg": "Unknown star system."}
 	var s: Dictionary = state.systems[sys_id]
@@ -62,6 +62,10 @@ static func can_raid_depot(state, faction_id: String, sys_id: String) -> Diction
 		if ff == faction_id:
 			has_friendly = true
 		elif ff == owner_id or state.is_hostile(faction_id, ff):
+			if typeof(raider_pos) == TYPE_VECTOR2:
+				var def_raw: Variant = flt.get("sys_pos", null)
+				if typeof(def_raw) == TYPE_VECTOR2 and (def_raw as Vector2).distance_to(raider_pos as Vector2) > 115.0:
+					continue
 			return {"ok": false, "msg": "Clear defending warships from orbit before raiding depots."}
 	if not has_friendly:
 		return {"ok": false, "msg": "Station a friendly fleet in orbit to raid enemy depots."}
@@ -72,8 +76,8 @@ static func can_raid_depot(state, faction_id: String, sys_id: String) -> Diction
 	return {"ok": true, "msg": "Ready to raid %s depots." % str(s["name"])}
 
 
-static func raid_enemy_depot(state, faction_id: String, sys_id: String, target_kind: String) -> Dictionary:
-	var chk := can_raid_depot(state, faction_id, sys_id)
+static func raid_enemy_depot(state, faction_id: String, sys_id: String, target_kind: String, raider_pos: Variant = null) -> Dictionary:
+	var chk := can_raid_depot(state, faction_id, sys_id, raider_pos)
 	if not bool(chk["ok"]):
 		return chk
 	if target_kind != "munitions" and target_kind != "spares":
