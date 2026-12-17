@@ -929,7 +929,7 @@ func _spawn_scenario_reinforcement(wave: Dictionary) -> void:
 		if side_s == "friendly":
 			wave_fac = str(g.strategic_state.player_faction) if g.strategic_state != null else "manticore"
 		elif not (g.active_strategic_encounter as Dictionary).is_empty():
-			wave_fac = str((g.active_strategic_encounter as Dictionary).get("enemy_faction", "haven"))
+			wave_fac = str((g.active_strategic_encounter as Dictionary).get("hostile_faction", (g.active_strategic_encounter as Dictionary).get("enemy_faction", "haven")))
 		s["captain"] = {"name": g.CampaignStateType.random_name(wave_fac), "personality": g.OfficerPersonalityType.pick(randi_range(1, g.OfficerPersonalityType.total_weight())), "known": side_s == "friendly", "casualty": ""}
 		var r_offs := {}
 		for role in g.GRADE_ROLES:

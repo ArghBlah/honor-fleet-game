@@ -39,6 +39,7 @@ const FlashpointOpsType = preload("res://scripts/strategic/flashpoint_ops.gd")
 const GalacticEventsType = preload("res://scripts/strategic/galactic_events.gd")
 const PatrolOpsType = preload("res://scripts/strategic/patrol_ops.gd")
 const CicPagedListType = preload("res://scripts/ui/cic_paged_list.gd")
+const CicWidgetsType = preload("res://scripts/ui/cic_widgets.gd")
 const BattleDossierType = preload("res://scripts/strategic/battle_dossier.gd")
 const BattleDossierPanelType = preload("res://scripts/strategic/ui/battle_dossier_panel.gd")
 
@@ -187,6 +188,7 @@ var neutral_supply_panel: MilspecPanelType
 var neutral_supply_lbl: Label
 var neutral_supply_buy_btn: Button
 var _neutral_supply_fleet_id: String = ""
+var modal_dim_backdrop: ColorRect
 var encounter_panel: MilspecPanelType
 var encounter_hdr: Label
 var encounter_dossier_panel: BattleDossierPanelType
@@ -1242,6 +1244,14 @@ func _build_hud() -> void:
 	status_toast_lbl.visible = false
 	add_child(status_toast_lbl)
 
+	# Click-blocking dim backdrop for inline modals (Encounter, Flashpoint, Galactic Event, Neutral Supply)
+	modal_dim_backdrop = ColorRect.new()
+	modal_dim_backdrop.set_anchors_preset(Control.PRESET_FULL_RECT)
+	modal_dim_backdrop.color = Color(0.01, 0.02, 0.04, 0.54)
+	modal_dim_backdrop.mouse_filter = Control.MOUSE_FILTER_STOP
+	modal_dim_backdrop.visible = false
+	add_child(modal_dim_backdrop)
+
 	# Battle Encounter Modal (Command Battle vs. Auto-Resolve)
 	encounter_panel = MilspecPanelType.new(false, true, 16.0, 14.0)
 	encounter_panel.anchor_left = 0.5
@@ -1387,6 +1397,7 @@ func _build_hud() -> void:
 	flashpoint_close_btn.pressed.connect(func() -> void:
 		if flashpoint_panel != null:
 			flashpoint_panel.visible = false
+		_sync_modal_backdrop()
 	)
 	fp_btns2.add_child(flashpoint_close_btn)
 
@@ -1434,6 +1445,7 @@ func _build_hud() -> void:
 	galactic_event_close_btn.pressed.connect(func() -> void:
 		if galactic_event_panel != null:
 			galactic_event_panel.visible = false
+		_sync_modal_backdrop()
 	)
 	ge_foot.add_child(galactic_event_close_btn)
 
@@ -1522,10 +1534,20 @@ func _check_victory_proclamation() -> void:
 		victory_modal.open_proclamation(state)
 
 
+func _sync_modal_backdrop() -> void:
+	if modal_dim_backdrop == null:
+		return
+	modal_dim_backdrop.visible = (encounter_panel != null and encounter_panel.visible) \
+		or (flashpoint_panel != null and flashpoint_panel.visible) \
+		or (galactic_event_panel != null and galactic_event_panel.visible) \
+		or (neutral_supply_panel != null and neutral_supply_panel.visible)
+
+
 func _enforce_modal_z_order() -> void:
 	var n := get_child_count()
 	if n <= 0:
 		return
+	_sync_modal_backdrop()
 	if bureau_drawer != null and bureau_drawer.get_parent() == self:
 		move_child(bureau_drawer, n - 1)
 	if quick_convoy_modal != null and quick_convoy_modal.get_parent() == self:
@@ -1536,12 +1558,16 @@ func _enforce_modal_z_order() -> void:
 		move_child(fleet_org_modal, n - 1)
 	if encounter_recon_banner != null and encounter_recon_banner.get_parent() == self:
 		move_child(encounter_recon_banner, n - 1)
+	if modal_dim_backdrop != null and modal_dim_backdrop.get_parent() == self:
+		move_child(modal_dim_backdrop, n - 1)
 	if encounter_panel != null and encounter_panel.get_parent() == self:
 		move_child(encounter_panel, n - 1)
 	if flashpoint_panel != null and flashpoint_panel.get_parent() == self:
 		move_child(flashpoint_panel, n - 1)
 	if galactic_event_panel != null and galactic_event_panel.get_parent() == self:
 		move_child(galactic_event_panel, n - 1)
+	if neutral_supply_panel != null and neutral_supply_panel.get_parent() == self:
+		move_child(neutral_supply_panel, n - 1)
 	if victory_modal != null and victory_modal.get_parent() == self:
 		move_child(victory_modal, n - 1)
 
@@ -1550,6 +1576,7 @@ func _is_modal_blocking() -> bool:
 	return (encounter_panel != null and encounter_panel.visible) \
 		or (flashpoint_panel != null and flashpoint_panel.visible) \
 		or (galactic_event_panel != null and galactic_event_panel.visible) \
+		or (neutral_supply_panel != null and neutral_supply_panel.visible) \
 		or (bureau_drawer != null and bureau_drawer.visible) \
 		or (quick_convoy_modal != null and quick_convoy_modal.visible) \
 		or (ship_dossier != null and ship_dossier.visible) \
@@ -1775,12 +1802,15 @@ func open_system_view(sys_id: String, seamless: bool = false) -> void:
 				break
 	var s: Dictionary = state.systems[sys_id]
 	cam_world = Vector2(s["pos"])
+	var modal_busy: bool = _is_modal_blocking()
 	if star_system_view != null:
 		star_system_view.clock_paused = sim_paused
 		star_system_view.clock_speed = sim_speed
+		star_system_view.modal_blocking = modal_busy
 		star_system_view.open_system(state, sys_id, selected_fleet_id, seamless)
 		if top_bar != null:
 			star_system_view.layout_bars(top_bar.offset_bottom + 6.0)
+	_sync_modal_backdrop()
 	_sync_panel_visibility()
 	_refresh_inspector()
 	queue_redraw()
@@ -2248,9 +2278,12 @@ func _set_clock(spd: float) -> void:
 	else:
 		sim_paused = false
 		sim_speed = spd
+	var modal_busy: bool = _is_modal_blocking()
 	if star_system_view != null:
 		star_system_view.clock_paused = sim_paused
 		star_system_view.clock_speed = sim_speed
+		star_system_view.modal_blocking = modal_busy
+	_sync_modal_backdrop()
 	_update_speed_buttons()
 
 
@@ -2360,7 +2393,6 @@ func _show_neutral_supply_modal(prompt: Dictionary) -> void:
 		neutral_supply_panel.offset_right = 255
 		neutral_supply_panel.offset_top = -130
 		neutral_supply_panel.offset_bottom = 130
-		neutral_supply_panel.z_index = 95
 		add_child(neutral_supply_panel)
 		var vb := VBoxContainer.new()
 		vb.add_theme_constant_override("separation", 10)
@@ -2368,12 +2400,12 @@ func _show_neutral_supply_modal(prompt: Dictionary) -> void:
 		var hdr := Label.new()
 		hdr.text = "NEUTRAL PORT — COMMERCIAL SUPPLY MARKUP"
 		hdr.add_theme_font_size_override("font_size", 13)
-		hdr.add_theme_color_override("font_color", CicThemeType.token("accent_warn"))
+		hdr.add_theme_color_override("font_color", CicThemeType.token("accent_secondary"))
 		vb.add_child(hdr)
 		neutral_supply_lbl = Label.new()
 		neutral_supply_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		neutral_supply_lbl.add_theme_font_size_override("font_size", 12)
-		neutral_supply_lbl.add_theme_color_override("font_color", CicThemeType.token("text_primary"))
+		neutral_supply_lbl.add_theme_color_override("font_color", CicThemeType.token("text_main"))
 		vb.add_child(neutral_supply_lbl)
 		var hb := HBoxContainer.new()
 		hb.alignment = BoxContainer.ALIGNMENT_END
@@ -2383,6 +2415,7 @@ func _show_neutral_supply_modal(prompt: Dictionary) -> void:
 		skip_b.text = "Decline (Self-Repair Only)"
 		skip_b.pressed.connect(func() -> void:
 			neutral_supply_panel.visible = false
+			_sync_modal_backdrop()
 			_show_toast("Declined neutral commercial supplies — crews will conduct self-repairs only.")
 		)
 		hb.add_child(skip_b)
@@ -2390,6 +2423,7 @@ func _show_neutral_supply_modal(prompt: Dictionary) -> void:
 		neutral_supply_buy_btn.pressed.connect(func() -> void:
 			var res: Dictionary = BuLogType.purchase_neutral_supplies(state, state.player_faction, _neutral_supply_fleet_id)
 			neutral_supply_panel.visible = false
+			_sync_modal_backdrop()
 			_show_toast(str(res.get("msg", "")))
 			_refresh_all(true)
 		)
@@ -2400,8 +2434,13 @@ func _show_neutral_supply_modal(prompt: Dictionary) -> void:
 		str(prompt.get("sys_name", "System")),
 		int(est.get("missing_missiles", 0)),
 		cost_cr]
+	var emp_ns: Dictionary = state.empires.get(state.player_faction, {})
+	var treas_ns: float = float(emp_ns.get("treasury", 0.0))
 	neutral_supply_buy_btn.text = "Buy Supplies at Markup (%d Cr)" % cost_cr
+	neutral_supply_buy_btn.disabled = treas_ns < float(cost_cr)
+	neutral_supply_buy_btn.tooltip_text = "Need %d Cr in treasury." % cost_cr if neutral_supply_buy_btn.disabled else "Purchase commercial ordnance replenishment at neutral port markup."
 	neutral_supply_panel.visible = true
+	_enforce_modal_z_order()
 
 
 func _show_encounter_modal(enc: Dictionary) -> void:
@@ -2458,9 +2497,12 @@ func _process(delta: float) -> void:
 	if not visible or state == null:
 		return
 	anim_t += delta
+	var modal_busy: bool = _is_modal_blocking()
 	if star_system_view != null:
 		star_system_view.clock_paused = sim_paused
 		star_system_view.clock_speed = sim_speed
+		star_system_view.modal_blocking = modal_busy
+	_sync_modal_backdrop()
 	if not is_equal_approx(GameSettingsType.text_scale(), _last_layout_scale):
 		_apply_responsive_layout(false)
 	if toast_timer > 0.0:
@@ -2474,7 +2516,7 @@ func _process(delta: float) -> void:
 	if oni_dossier_cue_btn != null and oni_dossier_cue_btn.visible:
 		var cue_pulse := 0.84 + 0.16 * sin(anim_t * 4.5)
 		oni_dossier_cue_btn.modulate = Color(1.0, cue_pulse, 1.0, 1.0)
-	if _is_modal_blocking():
+	if modal_busy:
 		drag_panning = false
 		return
 	if not system_view_active:
@@ -2577,6 +2619,27 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		var kev: InputEventKey = event
 		if kev.keycode == KEY_ESCAPE:
+			if neutral_supply_panel != null and neutral_supply_panel.visible:
+				neutral_supply_panel.visible = false
+				_sync_modal_backdrop()
+				get_viewport().set_input_as_handled()
+				return
+			if flashpoint_panel != null and flashpoint_panel.visible:
+				flashpoint_panel.visible = false
+				_sync_modal_backdrop()
+				get_viewport().set_input_as_handled()
+				return
+			if galactic_event_panel != null and galactic_event_panel.visible:
+				galactic_event_panel.visible = false
+				_sync_modal_backdrop()
+				get_viewport().set_input_as_handled()
+				return
+			if encounter_panel != null and encounter_panel.visible:
+				sim_paused = true
+				_update_speed_buttons()
+				pause_menu_requested.emit()
+				get_viewport().set_input_as_handled()
+				return
 			if bureau_drawer != null and bureau_drawer.visible:
 				bureau_drawer.close_drawer()
 				get_viewport().set_input_as_handled()
@@ -3016,8 +3079,7 @@ func _show_galactic_event_modal() -> void:
 	galactic_event_hdr.text = "✦ %s" % str(ev.get("title", "GALACTIC EVENT")).to_upper()
 	galactic_event_sub.text = "%s   |   %s   |   Sector: %s   |   %dd window" % [pips, str(brief.get("act_label", "ACT")), str(ev.get("system_name", "Frontier")), d_left]
 	galactic_event_body.text = str(brief.get("body", ""))
-	for ch_n in galactic_event_choices_box.get_children():
-		ch_n.queue_free()
+	CicWidgetsType.clear_children(galactic_event_choices_box)
 	for c_item in (brief.get("choices", []) as Array):
 		var cd: Dictionary = c_item
 		var cid: String = str(cd.get("id", ""))
@@ -3257,8 +3319,7 @@ func _refresh_all(force_heavy: bool = true) -> void:
 
 
 func _refresh_fleet_list() -> void:
-	for ch in fleet_list_box.get_children():
-		ch.queue_free()
+	CicWidgetsType.clear_children(fleet_list_box)
 	if sync_banner != null:
 		sync_banner.visible = sync_selected_ids.size() >= 2
 		if sync_banner.visible:
@@ -3338,14 +3399,11 @@ func _refresh_inspector() -> void:
 	if fleet_mission_box != null:
 		fleet_mission_box.visible = false
 	if inspector_ships_box != null:
-		for ch in inspector_ships_box.get_children():
-			ch.queue_free()
+		CicWidgetsType.clear_children(inspector_ships_box)
 	if inspector_actions_box != null:
-		for ch in inspector_actions_box.get_children():
-			ch.queue_free()
+		CicWidgetsType.clear_children(inspector_actions_box)
 	if system_orbit_box != null:
-		for ch in system_orbit_box.get_children():
-			ch.queue_free()
+		CicWidgetsType.clear_children(system_orbit_box)
 
 	if selected_fleet_id != "" and state.fleets.has(selected_fleet_id):
 		var flt: Dictionary = state.fleets[selected_fleet_id]
@@ -3577,7 +3635,7 @@ func _refresh_inspector() -> void:
 				var none_l := Label.new()
 				if not bool(sys_vis.get("visible", false)):
 					none_l.text = "No sensor coverage — orbital contacts unknown."
-					none_l.add_theme_color_override("font_color", CicThemeType.token("accent_warn"))
+					none_l.add_theme_color_override("font_color", CicThemeType.token("accent_secondary"))
 				else:
 					none_l.text = "No task forces currently in orbit."
 					none_l.add_theme_color_override("font_color", CicThemeType.token("text_dim"))

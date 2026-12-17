@@ -218,7 +218,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "193"
+const BUILD_LABEL := "194"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -5235,7 +5235,7 @@ func _side_faction(is_hostile_side: bool) -> String:
 	if not is_hostile_side:
 		return str(strategic_state.player_faction) if strategic_state != null else "manticore"
 	if not active_strategic_encounter.is_empty():
-		return str(active_strategic_encounter.get("enemy_faction", "haven"))
+		return str(active_strategic_encounter.get("hostile_faction", active_strategic_encounter.get("enemy_faction", "haven")))
 	return "haven"
 
 
@@ -9869,7 +9869,7 @@ func _refresh_tactical_header() -> void:
 		elif pf == "silesia":
 			f_tag = "SCN"
 	if not active_strategic_encounter.is_empty():
-		var ef: String = str(active_strategic_encounter.get("enemy_faction", ""))
+		var ef: String = str(active_strategic_encounter.get("hostile_faction", active_strategic_encounter.get("enemy_faction", "")))
 		if ef == "pirate" or ef == "pirates":
 			e_tag = "PIR"
 		elif ef == "manticore":

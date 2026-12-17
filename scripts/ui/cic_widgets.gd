@@ -8,6 +8,14 @@ const CicThemeType = preload("res://scripts/ui/cic_theme.gd")
 const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
 
 
+static func clear_children(parent: Node) -> void:
+	if parent == null:
+		return
+	for ch in parent.get_children():
+		parent.remove_child(ch)
+		ch.queue_free()
+
+
 static func make_stat_pill(icon_kind: String, text: String, tint: Color, tip: String = "", active: bool = true) -> PanelContainer:
 	var pill := PanelContainer.new()
 	var sb := StyleBoxFlat.new()
@@ -87,9 +95,17 @@ class LevelPips extends Control:
 		level = clampi(p_level, 0, maxi(1, p_max))
 		max_level = maxi(1, p_max)
 		accent = p_accent
-		custom_minimum_size = Vector2(150.0, 22.0)
+		_sync_min_width()
 		size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		mouse_filter = Control.MOUSE_FILTER_PASS
+
+	func _sync_min_width() -> void:
+		var lbl_w: float = roundf(50.0 * GameSettingsType.text_scale())
+		custom_minimum_size = Vector2(maxf(150.0, roundf(92.0 + lbl_w)), 22.0)
+
+	func _notification(what: int) -> void:
+		if what == NOTIFICATION_THEME_CHANGED:
+			_sync_min_width()
 
 	func set_preview_next(on: bool) -> void:
 		if preview_next != on:
@@ -101,7 +117,6 @@ class LevelPips extends Control:
 		var h := size.y
 		var sc := GameSettingsType.text_scale()
 		var lbl_w := roundf(50.0 * sc)
-		custom_minimum_size.x = maxf(150.0, roundf(92.0 + lbl_w))
 		var bar_w := maxf(40.0, w - lbl_w - 8.0)
 		var gap := 5.0
 		var seg_w := (bar_w - gap * float(maxi(0, max_level - 1))) / float(max_level)

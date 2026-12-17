@@ -15,6 +15,7 @@ var _next_btn: Button
 var _page_lbl: Label
 var _external_pager: bool = false
 var _total_pages: int = 1
+var _spacers: Array[Control] = []
 
 
 func _init(p_items_per_page: int = 6, p_columns: int = 1, p_separation: int = 5) -> void:
@@ -61,7 +62,7 @@ func _init(p_items_per_page: int = 6, p_columns: int = 1, p_separation: int = 5)
 	_page_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_page_lbl.custom_minimum_size = Vector2(36.0, 0.0)
 	_page_lbl.add_theme_font_size_override("font_size", 11)
-	_page_lbl.add_theme_color_override("font_color", CicThemeType.token("text_secondary"))
+	_page_lbl.add_theme_color_override("font_color", CicThemeType.token("text_muted"))
 	pager_bar.add_child(_page_lbl)
 
 	_next_btn = Button.new()
@@ -95,6 +96,12 @@ func reset_page() -> void:
 func sync_pages(reset_if_oob: bool = true) -> void:
 	if content_box == null:
 		return
+	for sp_old in _spacers:
+		if is_instance_valid(sp_old):
+			if sp_old.get_parent() == content_box:
+				content_box.remove_child(sp_old)
+			sp_old.queue_free()
+	_spacers.clear()
 	var live: Array[Control] = []
 	for ch in content_box.get_children():
 		if ch is Control and not ch.is_queued_for_deletion():
@@ -108,9 +115,26 @@ func sync_pages(reset_if_oob: bool = true) -> void:
 		page_idx = maxi(0, mini(page_idx, _total_pages - 1))
 	var start_i := page_idx * per_page
 	var end_i := start_i + per_page
+	var vis_count := 0
+	var any_v_expand := false
 	for i in range(total_items):
 		var c: Control = live[i]
-		c.visible = (i >= start_i and i < end_i)
+		var is_vis: bool = (i >= start_i and i < end_i)
+		c.visible = is_vis
+		if is_vis:
+			vis_count += 1
+			if (c.size_flags_vertical & Control.SIZE_EXPAND) != 0:
+				any_v_expand = true
+	# Preserve uniform card height on sparse trailing pages (e.g. 1 item left on page 2/2)
+	if any_v_expand and vis_count > 0 and vis_count < per_page:
+		var need_pads: int = per_page - vis_count
+		for _p in range(need_pads):
+			var pad := Control.new()
+			pad.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			pad.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			pad.size_flags_vertical = Control.SIZE_EXPAND_FILL
+			content_box.add_child(pad)
+			_spacers.append(pad)
 	if pager_bar != null:
 		pager_bar.visible = (_total_pages > 1)
 	if _page_lbl != null:

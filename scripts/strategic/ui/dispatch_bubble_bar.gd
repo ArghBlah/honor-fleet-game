@@ -10,6 +10,7 @@ const MilspecPanelType = preload("res://scripts/ui/milspec_panel.gd")
 const StrategicStateType = preload("res://scripts/strategic/strategic_state.gd")
 const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
 const CicPagedListType = preload("res://scripts/ui/cic_paged_list.gd")
+const CicWidgetsType = preload("res://scripts/ui/cic_widgets.gd")
 
 signal focus_system_requested(sys_id: String)
 signal open_bureau_requested(tab_id: String)
@@ -641,8 +642,7 @@ func _toggle_filter() -> void:
 func _refresh_history() -> void:
 	if _history_box == null or state == null:
 		return
-	for ch in _history_box.get_children():
-		ch.queue_free()
+	CicWidgetsType.clear_children(_history_box)
 	var cnt: int = mini(MAX_HISTORY_LINES, state.events_log.size())
 	if cnt <= 0:
 		var empty_l := Label.new()
@@ -730,6 +730,8 @@ func _rebuild_strip() -> void:
 	for sig_k in _bubble_btns.keys():
 		var ob: Button = _bubble_btns[sig_k]
 		if ob != null and is_instance_valid(ob):
+			if ob.get_parent() != null:
+				ob.get_parent().remove_child(ob)
 			ob.queue_free()
 	_bubble_btns.clear()
 	_blink_sigs.clear()

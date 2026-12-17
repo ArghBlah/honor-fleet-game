@@ -278,8 +278,7 @@ func _refresh_statement_and_rd() -> Dictionary:
 		debt_stage_lbl.text = stage_hdr
 		debt_stage_lbl.add_theme_color_override("font_color", stage_col)
 		if summary_pills_hb != null:
-			for ch in summary_pills_hb.get_children():
-				ch.queue_free()
+			CicWidgetsType.clear_children(summary_pills_hb)
 			summary_pills_hb.add_child(CicWidgetsType.make_stat_pill("credits", "%d Cr" % roundi(treas), Color(1.0, 0.86, 0.42), "Current Imperial Treasury reserve.", true))
 			var net_pill_col := Color(0.45, 1.0, 0.72) if full_net >= 0.0 else Color(1.0, 0.40, 0.36)
 			summary_pills_hb.add_child(CicWidgetsType.make_stat_pill("budget", "%+d Cr/yr" % roundi(full_net), net_pill_col, "Projected combined full-year net cashflow (Settlement + Monthly Trade - R&D).", true))
@@ -390,8 +389,7 @@ func refresh(st: StrategicStateType) -> void:
 	var p := _refresh_statement_and_rd()
 	updating_ui = true
 
-	for ch in acad_row.get_children():
-		ch.queue_free()
+	CicWidgetsType.clear_children(acad_row)
 	var al := Label.new()
 	al.text = "BuPers Academy:"
 	al.add_theme_font_size_override("font_size", 12)

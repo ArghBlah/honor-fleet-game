@@ -380,10 +380,12 @@ func refresh(st: StrategicStateType) -> void:
 		var inst_id := st.get_instance_id()
 		if _bound_state_id != 0 and inst_id != _bound_state_id:
 			_confirm_war_fid = ""
+			_confirm_subjugate_sid = ""
 		_bound_state_id = inst_id
 	else:
 		_bound_state_id = 0
 		_confirm_war_fid = ""
+		_confirm_subjugate_sid = ""
 	state = st
 	if state == null or empires_box == null:
 		return

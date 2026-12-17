@@ -8,6 +8,8 @@ const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
 const CicPagedListType = preload("res://scripts/ui/cic_paged_list.gd")
 const CicWidgetsType = preload("res://scripts/ui/cic_widgets.gd")
 const CicThemeType = preload("res://scripts/ui/cic_theme.gd")
+const SettingsOverlayType = preload("res://scripts/ui/settings_overlay.gd")
+const PauseMenuOverlayType = preload("res://scripts/ui/pause_menu_overlay.gd")
 
 signal changed(msg: String)
 signal closed()
@@ -362,7 +364,18 @@ func _update_action_buttons() -> void:
 	split_btn.disabled = in_transit or sel_cnt < 1 or sel_cnt >= ships_cnt
 	var has_peers := not _peer_fleet_ids.is_empty()
 	transfer_opt.disabled = not has_peers
-	transfer_btn.disabled = in_transit or not has_peers or sel_cnt < 1
+	var tr_over := false
+	var tr_tip := "Transfer selected ships to another friendly fleet in this system."
+	if has_peers:
+		var tr_fid := _selected_peer_id(transfer_opt)
+		if tr_fid != "" and state.fleets.has(tr_fid):
+			var tr_flt: Dictionary = state.fleets[tr_fid]
+			var tr_cnt := (tr_flt.get("ships", []) as Array).size()
+			if tr_cnt + sel_cnt > FleetOpsType.MAX_FLEET_SHIPS:
+				tr_over = true
+				tr_tip = "Destination fleet cannot exceed %d ships (%d + %d = %d)." % [FleetOpsType.MAX_FLEET_SHIPS, tr_cnt, sel_cnt, tr_cnt + sel_cnt]
+	transfer_btn.disabled = in_transit or not has_peers or sel_cnt < 1 or tr_over
+	transfer_btn.tooltip_text = tr_tip
 	merge_opt.disabled = not has_peers
 	if has_peers:
 		var mg_fid := _selected_peer_id(merge_opt)
@@ -469,6 +482,8 @@ func _gui_input(event: InputEvent) -> void:
 
 func _input(event: InputEvent) -> void:
 	if not visible:
+		return
+	if SettingsOverlayType.is_open() or PauseMenuOverlayType.is_open():
 		return
 	if event is InputEventKey:
 		var kev: InputEventKey = event

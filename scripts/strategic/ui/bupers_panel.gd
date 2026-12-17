@@ -20,6 +20,7 @@ signal changed(msg: String)
 var state: StrategicStateType
 var _bound_state_id := 0
 var selected_ship_uid := ""
+var _jump_ship_page := false
 
 var header_pills_box: HBoxContainer
 var fsl_portrait: PortraitFrameType
@@ -170,7 +171,7 @@ func _build_ui() -> void:
 
 	# Build 138 / 149: Government-Appointed First Space Lord Banner + Inline Spotlight Cast Toggle
 	var fsl_p := PanelContainer.new()
-	fsl_p.add_theme_stylebox_override("panel", CicWidgetsType.make_card_style(Color(1.0, 0.84, 0.34, 0.86), 0.20, 3, 12.0, 8.0))
+	fsl_p.add_theme_stylebox_override("panel", CicWidgetsType.make_card_style(Color(1.0, 0.84, 0.34, 0.86), 0.20, 3, 10.0, 6.0))
 	add_child(fsl_p)
 	var fsl_hb := HBoxContainer.new()
 	fsl_hb.add_theme_constant_override("separation", 10)
@@ -267,7 +268,7 @@ func _build_ui() -> void:
 	wardroom_box = VBoxContainer.new()
 	wardroom_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	wardroom_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	wardroom_box.add_theme_constant_override("separation", 5)
+	wardroom_box.add_theme_constant_override("separation", 4)
 	v2.add_child(wardroom_box)
 
 	# Column 3: Reserve Pool + Academy Recruitment Desk
@@ -335,6 +336,11 @@ func _build_ui() -> void:
 	cand_box = cand_pager.content_box as VBoxContainer
 
 
+func select_ship(uid: String) -> void:
+	selected_ship_uid = uid
+	_jump_ship_page = true
+
+
 func reset_for_state(st: StrategicStateType) -> void:
 	state = st
 	_bound_state_id = st.get_instance_id() if st != null else 0
@@ -364,8 +370,7 @@ func refresh(st: StrategicStateType) -> void:
 	var grads := BuPersType.annual_crew_graduation(state, pf)
 	var payroll := BuPersType.annual_payroll(state, pf)
 	if header_pills_box != null:
-		for ch in header_pills_box.get_children():
-			ch.queue_free()
+		CicWidgetsType.clear_children(header_pills_box)
 		header_pills_box.add_child(CicWidgetsType.make_stat_pill("crew", "Crew: %d (+%d/yr)" % [int(bp["crew_pool"]), grads], Color(0.55, 0.92, 1.0), "Available ratings in reserve pool and annual Naval Academy graduations."))
 		header_pills_box.add_child(CicWidgetsType.make_stat_pill("bupers", "Officers: %d (%d Cr/yr)" % [int(payroll["officer_count"]), int(payroll["officers_cr"])], Color(0.55, 1.0, 0.78), "Total commissioned officers on active roster and annual officer payroll."))
 		header_pills_box.add_child(CicWidgetsType.make_stat_pill("credits", "Academy: %d Cr/yr" % int(payroll["academy_cr"]), Color(1.0, 0.86, 0.44), "Annual Naval Academy funding tier cost."))
@@ -381,7 +386,7 @@ func refresh(st: StrategicStateType) -> void:
 		if fsl_portrait != null:
 			var fsl_pid := str(fsl.get("portrait_id", "%s/flag_01" % pf)) if not fsl.is_empty() else ("%s/flag_01" % pf)
 			var fsl_name := str(fsl.get("name", "Admiral")) if not fsl.is_empty() else "FSL"
-			fsl_portrait.configure(fsl_pid, pf, fsl_name, Color(1.0, 0.84, 0.34, 0.92), Vector2(72.0, 90.0), false, true, false, fsl_name)
+			fsl_portrait.configure(fsl_pid, pf, fsl_name, Color(1.0, 0.84, 0.34, 0.92), Vector2(56.0, 70.0), false, true, false, fsl_name)
 			fsl_portrait.set_ribbon("FSL", Color(1.0, 0.88, 0.42))
 			if not fsl.is_empty():
 				fsl_portrait.set_dossier({
@@ -394,8 +399,7 @@ func refresh(st: StrategicStateType) -> void:
 			else:
 				fsl_portrait.set_dossier({})
 		if fsl_doctrine_box != null:
-			for ch in fsl_doctrine_box.get_children():
-				ch.queue_free()
+			CicWidgetsType.clear_children(fsl_doctrine_box)
 		if not fsl.is_empty():
 			fsl_lbl.text = "%s — %s (%s · %d mo · %s)" % [
 				HighCommandType.title_for_faction(pf).to_upper(),
@@ -412,8 +416,7 @@ func refresh(st: StrategicStateType) -> void:
 				fsl_doctrine_box.visible = false
 
 	# Academy funding tier buttons
-	for ch in academy_row.get_children():
-		ch.queue_free()
+	CicWidgetsType.clear_children(academy_row)
 	var al := Label.new()
 	al.text = "Academy:"
 	al.add_theme_color_override("font_color", Color(0.70, 0.80, 0.90))
@@ -436,12 +439,12 @@ func refresh(st: StrategicStateType) -> void:
 		academy_row.add_child(tb)
 
 	# Build ship list & pick default ship
-	for ch in ship_list_box.get_children():
-		ch.queue_free()
+	CicWidgetsType.clear_children(ship_list_box)
 	var first_uid := ""
 	var selected_ship: Dictionary = {}
 	var selected_fleet_name := ""
 	var selected_fleet_id := ""
+	var selected_child_idx := -1
 	for flt_id in state.fleets.keys():
 		var flt: Dictionary = state.fleets[flt_id]
 		if str(flt["faction"]) != pf:
@@ -462,6 +465,7 @@ func refresh(st: StrategicStateType) -> void:
 				selected_ship = sd
 				selected_fleet_name = str(flt["name"])
 				selected_fleet_id = str(flt_id)
+				selected_child_idx = ship_list_box.get_child_count()
 			var cap: Dictionary = sd.get("captain", {})
 			var rare_star := " *" if str(cap.get("character_id", "")) != "" else ""
 			var btn := Button.new()
@@ -489,13 +493,15 @@ func refresh(st: StrategicStateType) -> void:
 	_refresh_reserve(bp)
 	_refresh_candidates(bp)
 	if ship_list_pager != null:
+		if _jump_ship_page and selected_child_idx >= 0:
+			ship_list_pager.page_idx = int(selected_child_idx / maxi(1, ship_list_pager.items_per_page))
+		_jump_ship_page = false
 		ship_list_pager.sync_pages()
 	GameSettingsType.apply_scale_to_tree(self)
 
 
 func _refresh_wardroom(ship: Dictionary, fleet_name: String, fleet_id: String = "", bp: Dictionary = {}) -> void:
-	for ch in wardroom_box.get_children():
-		ch.queue_free()
+	CicWidgetsType.clear_children(wardroom_box)
 	if ship.is_empty():
 		wardroom_title.text = "SHIP WARDROOM (No Ship Selected)"
 		return
@@ -535,7 +541,7 @@ func _refresh_wardroom(ship: Dictionary, fleet_name: String, fleet_id: String = 
 	var billet_grid := GridContainer.new()
 	billet_grid.columns = 2
 	billet_grid.add_theme_constant_override("h_separation", 6)
-	billet_grid.add_theme_constant_override("v_separation", 6)
+	billet_grid.add_theme_constant_override("v_separation", 4)
 	billet_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	billet_grid.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	wardroom_box.add_child(billet_grid)
@@ -597,21 +603,21 @@ func _add_billet_row(ship_uid: String, role: String, off: Dictionary, ship_name:
 	pc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	pc.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	var card_border := Color(0.95, 0.78, 0.30, 0.88) if (is_rare or is_sp) else Color(0.24, 0.44, 0.64, 0.78)
-	pc.add_theme_stylebox_override("panel", CicWidgetsType.make_card_style(card_border, 0.22 if (is_rare or is_sp) else 0.0, 3, 10.0, 8.0))
+	pc.add_theme_stylebox_override("panel", CicWidgetsType.make_card_style(card_border, 0.22 if (is_rare or is_sp) else 0.0, 3, 8.0, 5.0))
 	var host_box: Container = target_box if target_box != null else wardroom_box
 	host_box.add_child(pc)
 	var hb := HBoxContainer.new()
 	hb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hb.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	hb.add_theme_constant_override("separation", 10)
+	hb.add_theme_constant_override("separation", 8)
 	pc.add_child(hb)
 	var b_pframe := PortraitFrameType.new()
 	var b_col := Color(1.0, 0.86, 0.36, 0.92) if (is_rare or is_sp) else StrategicStateType.faction_color(pf_b)
 	var b_wia := str(off.get("casualty", "")) == "wia"
 	var b_scar := bool(b_sp.get("scarred", false)) or bool(off.get("scarred", false))
 	var b_seed := str(off.get("id", str(off.get("name", role))))
-	b_pframe.configure(str(off.get("portrait_id", "")), pf_b, str(off.get("name", role)), b_col, Vector2(88.0, 110.0), b_scar, is_sp, b_wia, b_seed)
-	b_pframe.set_fill_height_aspect(true, 88.0, 128.0)
+	b_pframe.configure(str(off.get("portrait_id", "")), pf_b, str(off.get("name", role)), b_col, Vector2(60.0, 75.0), b_scar, is_sp, b_wia, b_seed)
+	b_pframe.set_fill_height_aspect(true, 60.0, 94.0)
 	b_pframe.set_ribbon(role, b_col)
 	if not off.is_empty():
 		b_pframe.set_dossier(_build_officer_dossier(off, role, ship_name))
@@ -619,7 +625,7 @@ func _add_billet_row(ship_uid: String, role: String, off: Dictionary, ship_name:
 	var vb := VBoxContainer.new()
 	vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	vb.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	vb.add_theme_constant_override("separation", 4)
+	vb.add_theme_constant_override("separation", 2)
 	hb.add_child(vb)
 	var grade := str(off.get("grade", "AVG"))
 	var cas := str(off.get("casualty", ""))
@@ -737,7 +743,7 @@ func _add_flag_officer_card(fleet_id: String, bp: Dictionary) -> void:
 		var adm_wia := str(adm.get("casualty", "")) == "wia"
 		var adm_scar := bool(adm_sp.get("scarred", false)) or bool(adm.get("scarred", false))
 		var adm_seed := str(adm.get("id", str(adm.get("name", "ADM"))))
-		adm_pf.configure(str(adm.get("portrait_id", "%s/flag_01" % state.player_faction)), state.player_faction, str(adm.get("name", "Admiral")), Color(1.0, 0.86, 0.36, 0.95), Vector2(64.0, 80.0), adm_scar, not adm_sp.is_empty(), adm_wia, adm_seed)
+		adm_pf.configure(str(adm.get("portrait_id", "%s/flag_01" % state.player_faction)), state.player_faction, str(adm.get("name", "Admiral")), Color(1.0, 0.86, 0.36, 0.95), Vector2(52.0, 65.0), adm_scar, not adm_sp.is_empty(), adm_wia, adm_seed)
 		adm_pf.set_ribbon("RADM", Color(1.0, 0.88, 0.38))
 		adm_pf.set_dossier(_build_officer_dossier(adm, "ADM", str(flt.get("name", "Fleet"))))
 		top_hb.add_child(adm_pf)
@@ -862,8 +868,7 @@ func _add_flag_officer_card(fleet_id: String, bp: Dictionary) -> void:
 
 
 func _refresh_reserve(bp: Dictionary) -> void:
-	for ch in reserve_box.get_children():
-		ch.queue_free()
+	CicWidgetsType.clear_children(reserve_box)
 	var pool: Array = bp["officer_pool"]
 	if pool.is_empty():
 		var e := Label.new()
@@ -1003,8 +1008,7 @@ func _refresh_reserve(bp: Dictionary) -> void:
 
 
 func _refresh_candidates(bp: Dictionary) -> void:
-	for ch in cand_box.get_children():
-		ch.queue_free()
+	CicWidgetsType.clear_children(cand_box)
 	var cands: Array = bp["candidate_pool"]
 	var pf := state.player_faction
 	var treas := float((state.empires[pf] as Dictionary)["treasury"])

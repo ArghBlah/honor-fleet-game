@@ -11,6 +11,8 @@ const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
 const CicPagedListType = preload("res://scripts/ui/cic_paged_list.gd")
 const CicWidgetsType = preload("res://scripts/ui/cic_widgets.gd")
 const CicThemeType = preload("res://scripts/ui/cic_theme.gd")
+const SettingsOverlayType = preload("res://scripts/ui/settings_overlay.gd")
+const PauseMenuOverlayType = preload("res://scripts/ui/pause_menu_overlay.gd")
 
 var state = null
 var is_proclamation_mode := false
@@ -473,6 +475,8 @@ func _on_menu_pressed() -> void:
 
 func _input(event: InputEvent) -> void:
 	if not visible:
+		return
+	if SettingsOverlayType.is_open() or PauseMenuOverlayType.is_open():
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		var kev: InputEventKey = event

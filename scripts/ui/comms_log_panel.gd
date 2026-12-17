@@ -322,8 +322,10 @@ func append_entry(e: Dictionary) -> void:
 	if e.is_empty():
 		return
 	_cached_entries.append(e)
+	var trimmed_oldest := false
 	if _cached_entries.size() > BridgeChatterType.MAX_LOG_ENTRIES:
 		_cached_entries.remove_at(0)
+		trimmed_oldest = true
 	if _feed == null:
 		return
 	if alerts_only and not compact_mode:
@@ -335,6 +337,9 @@ func append_entry(e: Dictionary) -> void:
 		_feed.clear()
 	elif _feed.get_parsed_text().begins_with("CIC tactical net open"):
 		_feed.clear()
+	if trimmed_oldest:
+		while _feed.get_paragraph_count() > BridgeChatterType.MAX_LOG_ENTRIES:
+			_feed.remove_paragraph(0)
 	_append_entry_to_feed(e, 1.0)
 	_update_speaker_portrait(e)
 	_update_count_label()

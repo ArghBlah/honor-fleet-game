@@ -524,8 +524,7 @@ func refresh(st: StrategicStateType) -> void:
 	var emp_d: Dictionary = state.empires.get(pf, {})
 	var treas_i := roundi(float(emp_d.get("treasury", 0.0)))
 	if telemetry_pills_box != null:
-		for ch in telemetry_pills_box.get_children():
-			ch.queue_free()
+		CicWidgetsType.clear_children(telemetry_pills_box)
 		telemetry_pills_box.add_child(CicWidgetsType.make_stat_pill("radar_dish", "Sensors Lv %d" % slv, Color(0.50, 0.90, 1.0), "Effective ONI Intelligence & Recon tier (Naval Sensors BuRes + SIGINT bonuses)."))
 		telemetry_pills_box.add_child(CicWidgetsType.make_stat_pill("oni", "Intel ±%d%%" % err_p, Color(0.82, 0.64, 1.0), "Current monthly dossier estimate error band (lower = sharper intel)."))
 		telemetry_pills_box.add_child(CicWidgetsType.make_stat_pill("spy_mask", "Ops %d/%d" % [active_cnt, slots], Color(0.55, 1.0, 0.78), "Active covert operations / concurrent ONI slot capacity."))
@@ -679,8 +678,7 @@ func _sub_box_style(border: Color, bg_col: Color = Color(0.022, 0.038, 0.072, 0.
 func _refresh_upgrades(pf: String) -> void:
 	if upg_box == null:
 		return
-	for ch in upg_box.get_children():
-		ch.queue_free()
+	CicWidgetsType.clear_children(upg_box)
 	var emp: Dictionary = state.empires.get(pf, {})
 	var treas := float(emp.get("treasury", 0.0))
 	for ck in OniType.CAP_ORDER:
@@ -866,8 +864,7 @@ func _refresh_dossiers() -> void:
 	if dos.is_empty():
 		dos = OniType.generate_monthly_dossiers(state)
 	OniType.mark_dossiers_read(state)
-	for ch in dos_list_box.get_children():
-		ch.queue_free()
+	CicWidgetsType.clear_children(dos_list_box)
 	for fid in dos.keys():
 		var fid_s := str(fid)
 		var d: Dictionary = dos[fid]
@@ -985,9 +982,8 @@ func _refresh_ops(pf: String) -> void:
 
 	var o := OniType.ensure_oni(state)
 	var staged: Array = o["staged_ops"]
-	stage_btn.disabled = staged.size() >= OniType.MAX_STAGED_OPS
-	for ch in staged_ops_box.get_children():
-		ch.queue_free()
+	stage_btn.disabled = staged.size() >= OniType.max_concurrent_ops(state)
+	CicWidgetsType.clear_children(staged_ops_box)
 	if staged.is_empty():
 		var nl := Label.new()
 		nl.text = "No staged ONI operations. Stage one above to launch covert sabotage or espionage — complete its optional Naval Prep Quest before the deadline for a huge odds boost!"
@@ -1084,8 +1080,7 @@ func _refresh_ops(pf: String) -> void:
 	if staged_pager != null:
 		staged_pager.sync_pages()
 
-	for ch in history_box.get_children():
-		ch.queue_free()
+	CicWidgetsType.clear_children(history_box)
 	var hist: Array = o["history"]
 	if hist.is_empty():
 		var hl := Label.new()
@@ -1121,8 +1116,9 @@ func _refresh_pirate_ops(pf: String) -> void:
 		pir_tier_pb.value = clampf(score_f, 0.0, 100.0)
 		pir_tier_pb.modulate = Color(1.0, 0.36, 0.32) if tier_i >= 3 else Color(1.0, 0.68, 0.28)
 
-	for ch in ransom_box.get_children():
-		ch.queue_free()
+	CicWidgetsType.clear_children(ransom_box)
+	var emp_p: Dictionary = state.empires.get(pf, {})
+	var treas_p: float = float(emp_p.get("treasury", 0.0))
 	var ransoms: Array = po.get("ransoms", []) as Array
 	var shown_r: int = 0
 	for r_item in ransoms:
@@ -1178,8 +1174,12 @@ func _refresh_pirate_ops(pf: String) -> void:
 			bhb.add_theme_constant_override("separation", 6)
 			vb.add_child(bhb)
 			var cap_rid: String = str(rec.get("id", ""))
+			var r_cost: int = int(rec.get("ransom_cr", 250))
 			var pay_b := Button.new()
-			pay_b.text = "Pay Ransom (%d Cr · Arms Pirates)" % int(rec.get("ransom_cr", 250))
+			pay_b.text = "Pay Ransom (%d Cr · Arms Pirates)" % r_cost
+			pay_b.disabled = treas_p < float(r_cost)
+			if pay_b.disabled:
+				pay_b.tooltip_text = "Need %d Cr to pay pirate ransom." % r_cost
 			CicThemeType.apply_bold(pay_b)
 			pay_b.pressed.connect(func() -> void:
 				var res := PirateOpsType.pay_ransom(state, pf, cap_rid)
@@ -1188,6 +1188,9 @@ func _refresh_pirate_ops(pf: String) -> void:
 			bhb.add_child(pay_b)
 			var res_b := Button.new()
 			res_b.text = "Launch ONI Rescue (%d Cr · 14d · %d%%)" % [PirateOpsType.RESCUE_OP_COST_CR, odds]
+			res_b.disabled = treas_p < float(PirateOpsType.RESCUE_OP_COST_CR)
+			if res_b.disabled:
+				res_b.tooltip_text = "Need %d Cr to launch ONI rescue operation." % PirateOpsType.RESCUE_OP_COST_CR
 			CicThemeType.apply_bold(res_b)
 			res_b.pressed.connect(func() -> void:
 				var res := PirateOpsType.launch_rescue_op(state, pf, cap_rid)
@@ -1204,8 +1207,7 @@ func _refresh_pirate_ops(pf: String) -> void:
 	if ransom_pager != null:
 		ransom_pager.sync_pages()
 
-	for ch in bm_box.get_children():
-		ch.queue_free()
+	CicWidgetsType.clear_children(bm_box)
 	var lots: Array = po.get("black_market", []) as Array
 	if lots.is_empty():
 		var nb := Label.new()
@@ -1239,10 +1241,12 @@ func _refresh_pirate_ops(pf: String) -> void:
 			CicThemeType.apply_bold(info_l)
 			hb2.add_child(info_l)
 			var cap_lid: String = str(lot.get("id", ""))
+			var b_cost: int = int(lot.get("price_cr", 50))
 			var buy_b := Button.new()
-			buy_b.text = "Buy (%d Cr)" % int(lot.get("price_cr", 50))
+			buy_b.text = "Buy (%d Cr)" % b_cost
+			buy_b.disabled = treas_p < float(b_cost)
 			CicThemeType.apply_bold(buy_b)
-			buy_b.tooltip_text = "Purchase seized booty below emergency prices — warning: enriches and escalates Silesian pirates!"
+			buy_b.tooltip_text = "Need %d Cr to purchase this Black Market lot." % b_cost if buy_b.disabled else "Purchase seized booty below emergency prices — warning: enriches and escalates Silesian pirates!"
 			buy_b.pressed.connect(func() -> void:
 				var res := PirateOpsType.buy_black_market_lot(state, pf, cap_lid)
 				changed.emit(str(res.get("msg", "")))

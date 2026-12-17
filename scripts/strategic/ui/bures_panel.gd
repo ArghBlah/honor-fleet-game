@@ -330,8 +330,7 @@ func _refresh_slider_readouts() -> void:
 		budget_slider.value = rd_pct
 
 	if top_pills_hb != null:
-		for ch in top_pills_hb.get_children():
-			ch.queue_free()
+		CicWidgetsType.clear_children(top_pills_hb)
 		var fund_tip := "R&D Allocation: %d%% of Base Budget (%d Cr/mo · %d Cr/yr)" % [roundi(rd_pct), roundi(m_cost), roundi(m_cost * 12.0)]
 		top_pills_hb.add_child(CicWidgetsType.make_stat_pill("bures", "%d%% · %d Cr/mo (%d/yr)" % [roundi(rd_pct), roundi(m_cost), roundi(m_cost * 12.0)], Color(1.0, 0.86, 0.42), fund_tip, true))
 		var span_txt := "Span %d/%d (+%d%% R&D)" % [span_owned, span_max, roundi((span_mult - 1.0) * 100.0)] if span_excess > 0 else "Span %d/%d (Nominal)" % [span_owned, span_max]

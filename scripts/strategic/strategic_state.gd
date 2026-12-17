@@ -2096,7 +2096,7 @@ func auto_resolve_pending() -> Dictionary:
 		for sh_s in ((pf_s as Dictionary).get("ships", []) as Array):
 			var sd_s: Dictionary = sh_s
 			auto_surv_ships.append(sd_s)
-			if float(sd_s.get("hull_pct", 1.0)) < 0.30:
+			if float(sd_s.get("hull_pct", 100.0)) < 30.0:
 				auto_hero_ships.append(sd_s)
 	SpotlightChronicleType.on_battle_resolved(self, str(enc["system_name"]), hf_fac, won, auto_surv_ships, auto_hero_ships)
 	var appr_delta := float(emp.get("approval", 60.0)) - prev_appr
@@ -2312,7 +2312,7 @@ func apply_tactical_result(enc: Dictionary, result: Dictionary) -> String:
 			for sh_c in ((fleets[pf_id_c] as Dictionary).get("ships", []) as Array):
 				var sd_c: Dictionary = sh_c
 				tac_surv_ships.append(sd_c)
-				if float(sd_c.get("hull_pct", 1.0)) < 0.30:
+				if float(sd_c.get("hull_pct", 100.0)) < 30.0:
 					tac_hero_ships.append(sd_c)
 	SpotlightChronicleType.on_battle_resolved(self, str(enc_d.get("system_name", "?")), hf_fac2, won, tac_surv_ships, tac_hero_ships)
 	var appr_delta := float(emp.get("approval", 60.0)) - prev_appr

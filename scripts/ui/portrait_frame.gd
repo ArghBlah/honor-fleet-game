@@ -9,6 +9,7 @@ const PortraitLibraryType = preload("res://scripts/ui/portrait_library.gd")
 const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
 const CicThemeType = preload("res://scripts/ui/cic_theme.gd")
 
+var _host: Control
 var _tex_rect: TextureRect
 var _fallback: _FallbackBust
 var _overlay: _PortraitOverlay
@@ -173,6 +174,7 @@ class _PortraitOverlay extends Control:
 
 
 func _init() -> void:
+	clip_contents = true
 	size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	mouse_filter = Control.MOUSE_FILTER_PASS
@@ -181,28 +183,30 @@ func _init() -> void:
 func _ensure_nodes() -> void:
 	if _tex_rect != null:
 		return
-	var host := Control.new()
-	host.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	host.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	host.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(host)
+	_host = Control.new()
+	_host.clip_contents = true
+	_host.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_host.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_host.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_host)
 
 	_fallback = _FallbackBust.new()
 	_fallback.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_fallback.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	host.add_child(_fallback)
+	_host.add_child(_fallback)
 
 	_tex_rect = TextureRect.new()
+	_tex_rect.clip_contents = true
 	_tex_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_tex_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_tex_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
 	_tex_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	host.add_child(_tex_rect)
+	_host.add_child(_tex_rect)
 
 	_overlay = _PortraitOverlay.new()
 	_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	host.add_child(_overlay)
+	_host.add_child(_overlay)
 
 	_badge_lbl = Label.new()
 	_badge_lbl.set_anchors_preset(Control.PRESET_TOP_RIGHT)
@@ -211,7 +215,7 @@ func _ensure_nodes() -> void:
 	_badge_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_badge_lbl.add_theme_font_size_override("font_size", 9)
 	_badge_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	host.add_child(_badge_lbl)
+	_host.add_child(_badge_lbl)
 
 
 static func _initials_for(display_name: String) -> String:
@@ -295,17 +299,45 @@ func set_fill_height_aspect(enabled: bool, min_w: float = 96.0, max_w: float = 1
 		size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 		size_flags_vertical = Control.SIZE_EXPAND_FILL
 		var cur_h: float = size.y if size.y > 10.0 else custom_minimum_size.y
-		var target_w: float = clampf(cur_h * 0.8, _fill_min_w, _fill_max_w)
+		var eff_h: float = minf(cur_h, _fill_max_w * 1.25)
+		var target_w: float = clampf(eff_h * 0.8, _fill_min_w, _fill_max_w)
 		custom_minimum_size = Vector2(target_w, _fill_min_w * 1.25)
+		_layout_aspect_fill()
 	else:
 		size_flags_vertical = Control.SIZE_SHRINK_CENTER
 
 
+func _layout_aspect_fill() -> void:
+	if _host == null:
+		return
+	var max_h: float = _fill_max_w * 1.25
+	var cur_h: float = size.y if size.y > 10.0 else custom_minimum_size.y
+	var eff_h: float = minf(cur_h, max_h)
+	var target_w: float = clampf(eff_h * 0.8, _fill_min_w, _fill_max_w)
+	if absf(custom_minimum_size.x - target_w) >= 2.0:
+		custom_minimum_size.x = target_w
+	var layers: Array[Control] = [_fallback, _tex_rect, _overlay]
+	if _host.size.y > max_h + 1.0:
+		var top_pad: float = floorf((_host.size.y - max_h) * 0.5)
+		for lay in layers:
+			if lay != null:
+				lay.anchor_left = 0.0
+				lay.anchor_right = 1.0
+				lay.anchor_top = 0.0
+				lay.anchor_bottom = 0.0
+				lay.offset_left = 0.0
+				lay.offset_right = 0.0
+				lay.offset_top = top_pad
+				lay.offset_bottom = top_pad + max_h
+	else:
+		for lay in layers:
+			if lay != null:
+				lay.set_anchors_preset(Control.PRESET_FULL_RECT)
+
+
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_RESIZED and _fill_height_aspect:
-		var target_w: float = clampf(size.y * 0.8, _fill_min_w, _fill_max_w)
-		if absf(custom_minimum_size.x - target_w) >= 2.0:
-			custom_minimum_size.x = target_w
+		_layout_aspect_fill()
 
 
 func set_dossier(data: Dictionary) -> void:

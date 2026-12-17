@@ -389,6 +389,9 @@ func _update_custom_ord_total() -> void:
 	custom_ord_tot_lbl.add_theme_color_override("font_color", Color(1.0, 0.45, 0.40) if tot > cap else Color(0.55, 1.0, 0.76))
 	if dispatch_btn != null and cargo_opt != null and str(LogisticsConvoysType.CARGO_ORDER[clampi(cargo_opt.selected, 0, LogisticsConvoysType.CARGO_ORDER.size() - 1)]) == "custom_ordnance":
 		dispatch_btn.text = "Load & Dispatch (%.1fd)" % load_d
+		dispatch_btn.disabled = (tot <= 0 or tot > cap)
+	elif dispatch_btn != null:
+		dispatch_btn.disabled = false
 
 
 func _refresh_escort_picker() -> void:

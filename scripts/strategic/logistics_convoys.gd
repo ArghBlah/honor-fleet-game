@@ -1180,7 +1180,7 @@ static func resolve_convoy_after_battle(state, enc_d: Dictionary, convoy_survive
 		return ""
 	var cnv: Dictionary = state.convoys[cid]
 	var c_side := str(enc_d.get("convoy_side", "hostile"))
-	var enemy_is_pirate: bool = (str(enc_d.get("enemy_faction", "")) == "pirates")
+	var enemy_is_pirate: bool = (str(enc_d.get("hostile_faction", enc_d.get("enemy_faction", ""))) == "pirates")
 	if convoy_survived:
 		return " %s escaped intact." % str(cnv["name"])
 	var ckind := str(cnv.get("cargo_kind", ""))

@@ -117,6 +117,7 @@ func _build_ui() -> void:
 	root.add_child(_content_card)
 
 	var content := Control.new()
+	content.clip_contents = true
 	content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	content.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_content_card.add_child(content)
@@ -173,7 +174,7 @@ func open_tab(tab_id: String, st: StrategicStateType = null) -> void:
 
 func open_bupers_ship(ship_uid: String, st: StrategicStateType = null) -> void:
 	if panels.has("bupers"):
-		(panels["bupers"] as BuPersPanelType).selected_ship_uid = ship_uid
+		(panels["bupers"] as BuPersPanelType).select_ship(ship_uid)
 	open_tab("bupers", st)
 
 

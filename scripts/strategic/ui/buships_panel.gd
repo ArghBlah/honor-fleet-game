@@ -331,6 +331,10 @@ func refresh(st: StrategicStateType) -> void:
 		var cap_sid := ysid
 		yb.pressed.connect(func() -> void:
 			selected_yard_sys = cap_sid
+			if queue_pager != null:
+				queue_pager.reset_page()
+			if drydock_pager != null:
+				drydock_pager.reset_page()
 			refresh(state)
 		)
 		yard_selector_row.add_child(yb)

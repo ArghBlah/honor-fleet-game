@@ -207,6 +207,7 @@ func open_for_target(st: StrategicStateType, p_fleet_id: String = "", p_sys_id: 
 	_refresh_escort_options()
 	_refresh_preview()
 	visible = true
+	move_to_front()
 	refresh_cic_theme()
 	GameSettingsType.apply_scale_to_tree(self)
 

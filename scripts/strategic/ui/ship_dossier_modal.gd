@@ -332,6 +332,8 @@ func _update_ord_selected_readout() -> void:
 		ord_sel_lbl.add_theme_color_override("font_color", Color(0.45, 1.0, 0.72))
 	else:
 		ord_sel_lbl.add_theme_color_override("font_color", Color(1.0, 0.88, 0.45))
+	if ord_apply_btn != null:
+		ord_apply_btn.disabled = (not _cur_at_friendly) or _cur_mag_cap <= 0 or over
 
 
 func open_for_ship(st: StrategicStateType, uid: String) -> void:
@@ -342,6 +344,7 @@ func open_for_ship(st: StrategicStateType, uid: String) -> void:
 		feedback_lbl.text = ""
 		feedback_lbl.visible = false
 	visible = true
+	move_to_front()
 	refresh()
 
 
@@ -520,7 +523,11 @@ func refresh() -> void:
 		ord_status_lbl.text = "Cap: %d/%d · Emp Std:%d EXT:%d STL:%d EW:%d PRB:%d" % [
 			ord_tot, m_max, int(emp_msl["standard"]), int(emp_msl["extended"]), int(emp_msl["stealth"]), int(emp_msl["ew"]), int(emp_msl["probe"])]
 	if ord_apply_btn != null:
-		ord_apply_btn.disabled = (not at_friendly) or m_max <= 0
+		var sel_chk := 0
+		for mt2 in MissileTypesType.ORDER:
+			if ord_spins.has(mt2):
+				sel_chk += int((ord_spins[mt2] as SpinBox).value)
+		ord_apply_btn.disabled = (not at_friendly) or m_max <= 0 or sel_chk > m_max
 		ord_apply_btn.tooltip_text = "Load custom missile quantities from your empire's individual stockpiles." if at_friendly else "Orbit a friendly star system to change onboard missile loadout."
 
 	_refresh_lac_roster(ship, flt, prof, emp, at_friendly)

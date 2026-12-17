@@ -45,6 +45,8 @@ var _tooltips: Array = []          # Build 97: [{"rect": Rect2, "text": String}]
 var _tab_rects: Dictionary = {}    # Build 132: tab_id -> Rect2
 var show_hero_art: bool = false    # Build 188: click viewer to toggle CAD Status vs full-clarity Oil-on-Linen Art
 var _viewer_rect: Rect2 = Rect2()
+var _last_co_port_sig: String = ""
+var _last_adm_port_sig: String = ""
 
 
 func _init() -> void:
@@ -185,37 +187,41 @@ func _sync_tab_layout() -> void:
 	if co_portrait != null:
 		co_portrait.visible = show_co_p
 		if show_co_p:
-			var bcol: Color = Color(1.0, 0.84, 0.35) if bool(co_info.get("rare", false)) else (CicThemeType.token("hostile") if str(data.get("side", "friendly")) == "hostile" else CicThemeType.token("accent_primary"))
-			co_portrait.configure(
-				str(co_info.get("portrait_id", "")),
-				str(co_info.get("faction", "manticore")),
-				str(co_info.get("label", "CO")),
-				bcol,
-				Vector2(44.0, 55.0),
-				bool(co_info.get("scarred", false)),
-				bool(co_info.get("is_spotlight", false)) or bool(co_info.get("rare", false)),
-				str(co_info.get("casualty", "")) == "wia",
-				str(co_info.get("label", "CO"))
-			)
-			co_portrait.set_dossier(co_info.get("dossier", {}) if typeof(co_info.get("dossier", {})) == TYPE_DICTIONARY else {})
+			var co_pid := str(co_info.get("portrait_id", ""))
+			var co_fac := str(co_info.get("faction", "manticore"))
+			var co_lbl := str(co_info.get("label", "CO"))
+			var co_scar := bool(co_info.get("scarred", false))
+			var co_spot := bool(co_info.get("is_spotlight", false)) or bool(co_info.get("rare", false))
+			var co_cas := str(co_info.get("casualty", ""))
+			var co_side := str(data.get("side", "friendly"))
+			var co_sig := "%s|%s|%s|%s|%s|%s|%s|%s" % [co_pid, co_fac, co_lbl, co_scar, co_spot, co_cas, co_side, str(bool(co_info.get("rare", false)))]
+			if co_sig != _last_co_port_sig:
+				_last_co_port_sig = co_sig
+				var bcol: Color = Color(1.0, 0.84, 0.35) if bool(co_info.get("rare", false)) else (CicThemeType.token("alert") if co_side == "hostile" else CicThemeType.token("accent_primary"))
+				co_portrait.configure(co_pid, co_fac, co_lbl, bcol, Vector2(44.0, 55.0), co_scar, co_spot, co_cas == "wia", co_lbl)
+				co_portrait.set_dossier(co_info.get("dossier", {}) if typeof(co_info.get("dossier", {})) == TYPE_DICTIONARY else {})
+		else:
+			_last_co_port_sig = ""
 	var adm_info: Dictionary = co_info.get("admiral", {}) if typeof(co_info.get("admiral", {})) == TYPE_DICTIONARY else {}
 	var show_adm_p := show_co_p and not adm_info.is_empty() and str(adm_info.get("portrait_id", "")) != ""
 	if adm_portrait != null:
 		adm_portrait.visible = show_adm_p
 		if show_adm_p:
-			var acol := Color(1.0, 0.86, 0.36) if str(data.get("side", "friendly")) != "hostile" else Color(1.0, 0.45, 0.38)
-			adm_portrait.configure(
-				str(adm_info.get("portrait_id", "")),
-				str(adm_info.get("faction", "manticore")),
-				str(adm_info.get("name", "Admiral")),
-				acol,
-				Vector2(36.0, 45.0),
-				bool(adm_info.get("scarred", false)),
-				bool(adm_info.get("is_spotlight", false)),
-				str(adm_info.get("casualty", "")) == "wia",
-				str(adm_info.get("name", "Admiral"))
-			)
-			adm_portrait.set_dossier(adm_info.get("dossier", {}) if typeof(adm_info.get("dossier", {})) == TYPE_DICTIONARY else {})
+			var adm_pid := str(adm_info.get("portrait_id", ""))
+			var adm_fac := str(adm_info.get("faction", "manticore"))
+			var adm_name := str(adm_info.get("name", "Admiral"))
+			var adm_scar := bool(adm_info.get("scarred", false))
+			var adm_spot := bool(adm_info.get("is_spotlight", false))
+			var adm_cas := str(adm_info.get("casualty", ""))
+			var adm_side := str(data.get("side", "friendly"))
+			var adm_sig := "%s|%s|%s|%s|%s|%s|%s" % [adm_pid, adm_fac, adm_name, adm_scar, adm_spot, adm_cas, adm_side]
+			if adm_sig != _last_adm_port_sig:
+				_last_adm_port_sig = adm_sig
+				var acol := Color(1.0, 0.86, 0.36) if adm_side != "hostile" else Color(1.0, 0.45, 0.38)
+				adm_portrait.configure(adm_pid, adm_fac, adm_name, acol, Vector2(36.0, 45.0), adm_scar, adm_spot, adm_cas == "wia", adm_name)
+				adm_portrait.set_dossier(adm_info.get("dossier", {}) if typeof(adm_info.get("dossier", {})) == TYPE_DICTIONARY else {})
+		else:
+			_last_adm_port_sig = ""
 	custom_minimum_size = Vector2(340.0, want_h)
 
 
@@ -331,7 +337,7 @@ func _draw() -> void:
 				"kind": "gold",
 				"tooltip": "Apollo FTL Grav-Relay Fire-Control active: +75% missile control-link capacity, -1/-2/-3 MQL at short/medium/extreme range, 140 hx escort link-sharing radius, and 24 s linked-salvo coordination window.",
 			})
-		var l_kind := "alert" if l_used > l_cap else ("warn" if l_used > int(float(l_cap) * 0.85) else "info")
+		var l_kind := "bad" if l_used > l_cap else ("warn" if l_used > int(float(l_cap) * 0.85) else "info")
 		draw_chips.append({
 			"text": "LINKS %d (%d/%d)" % [l_own, l_used, l_cap],
 			"kind": l_kind,
@@ -343,7 +349,7 @@ func _draw() -> void:
 		var cm := maxi(1, int(data.get("craft_max", 6)))
 		draw_chips.append({
 			"text": "LAC SQN %d/%d" % [ca, cm],
-			"kind": "good" if ca >= cm else ("warn" if ca >= 3 else "alert"),
+			"kind": "good" if ca >= cm else ("warn" if ca >= 3 else "bad"),
 			"tooltip": "Multi-Crew LAC Squadron: %d of %d craft operational. Return within 6 hx of a friendly CLAC carrier to recover & rearm." % [ca, cm],
 		})
 	draw_chips.append_array(base_chips)
@@ -401,7 +407,8 @@ func _draw() -> void:
 			var crew_known := bool(crew_dict.get("known", true))
 			var co_d: Dictionary = crew_dict.get("co", {})
 			var co_known := not co_d.is_empty() and bool(co_d.get("known", false))
-			var b_top := CONTENT_Y + (136.0 if crew_known else (56.0 if co_known else 38.0))
+			var has_port := co_known and str(co_d.get("portrait_id", "")) != ""
+			var b_top := CONTENT_Y + ((180.0 if has_port else 136.0) if crew_known else (92.0 if has_port else (56.0 if co_known else 38.0)))
 			_boarding(font, binfo, b_top, c_edge, c_label, c_title, c_good, c_hostile)
 
 

@@ -535,9 +535,9 @@ func _fill_pulse_menu() -> void:
 	for pr in devices:
 		var idx = g.probes.find(pr)
 		var is_sat := str(pr.get("kind", "probe")) == "sat"
-		var label := "%s  %s from %s" % [pr["id"], "satellite" if is_sat else "probe", pr.get("parent_name", "?")]
+		var label: String = "%s  %s from %s" % [str(pr["id"]), "satellite" if is_sat else "probe", str(pr.get("parent_name", "?"))]
 		if bool(pr.get("system_sat", false)) and str(pr.get("role", "")) != "":
-			label = "%s  %s (%s)" % [pr["id"], str(pr.get("role", "System Buoy")), pr.get("parent_name", "?")]
+			label = "%s  %s (%s)" % [str(pr["id"]), str(pr.get("role", "System Buoy")), str(pr.get("parent_name", "?"))]
 		var lag_note := ""
 		var receiver := _probe_receiver(pr)
 		if not receiver.is_empty():

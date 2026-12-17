@@ -53,6 +53,7 @@ var _rmb_down: bool = false
 var _both_cam_pan: bool = false
 var clock_paused: bool = true
 var clock_speed: float = 1.0
+var modal_blocking: bool = false
 var anim_time: float = 0.0
 var _zoom_out_notches: int = 0
 var _zoom_anchor_screen: Vector2 = Vector2.ZERO
@@ -752,6 +753,8 @@ func _refresh_sensor_hud() -> void:
 
 func _process(delta: float) -> void:
 	if not visible or state == null or active_sys_id == "":
+		return
+	if modal_blocking:
 		return
 	if not clock_paused:
 		anim_time += delta * maxf(0.25, clock_speed)
