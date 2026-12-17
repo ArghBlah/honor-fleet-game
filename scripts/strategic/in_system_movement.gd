@@ -205,8 +205,11 @@ static func place_on_arrival(state, flt: Dictionary, sys_id: String, from_sys_id
 	flt["sys_pos"] = spawn_pos
 	flt["sys_vel_dir"] = (-spawn_pos).normalized() if spawn_pos.length() > 1.0 else Vector2.UP
 	flt["sys_order"] = {}
+	flt["hyper_cooldown_days"] = 0.6 if via_wormhole else 2.8
+	flt["hold_station"] = false
+	flt.erase("_last_intercept_id")
 	flt.erase("_neutral_supply_prompted_sys")
-	# Build 137: On entering a non-hostile system, automatically head to the station best equipped for repairs/supplies
+	# Build 137/185: On entering a non-hostile system, head to a service station unless an active healthy patrol or investigate sweep is underway
 	if state != null and state.systems.has(sys_id):
 		var flt_fac: String = str(flt.get("faction", ""))
 		var sys_owner: String = str((state.systems[sys_id] as Dictionary).get("owner", ""))
@@ -218,7 +221,11 @@ static func place_on_arrival(state, flt: Dictionary, sys_id: String, from_sys_id
 				if ofac != flt_fac and bool(state.is_hostile(flt_fac, ofac)):
 					is_hostile_sys = true
 					break
-		if not is_hostile_sys:
+		var raw_pat: Variant = flt.get("patrol", {})
+		var active_healthy_patrol: bool = typeof(raw_pat) == TYPE_DICTIONARY and bool((raw_pat as Dictionary).get("active", false)) and not bool((raw_pat as Dictionary).get("paused", false)) and not fleet_needs_repair(flt) and not fleet_needs_supplies(flt)
+		var raw_inv: Variant = flt.get("investigate", {})
+		var active_sweep_here: bool = typeof(raw_inv) == TYPE_DICTIONARY and bool((raw_inv as Dictionary).get("active", false)) and str((raw_inv as Dictionary).get("target_sys_id", "")) == sys_id
+		if not is_hostile_sys and not active_healthy_patrol and not active_sweep_here:
 			var best_st: Dictionary = pick_best_service_station(state, flt, sys_id, cache)
 			if not best_st.is_empty():
 				flt["sys_order"] = {
@@ -249,7 +256,9 @@ static func order_fleet_in_system(state, fleet_id: String, kind: String, target_
 		kind = "retreat_hyper"
 	if kind == "hold" or kind == "idle":
 		flt["sys_order"] = {}
+		flt["hold_station"] = true
 		return {"ok": true, "msg": "%s holding current in-system station." % str(flt["name"])}
+	flt["hold_station"] = (kind == "retreat_hyper")
 	var dest := target_pos
 	var lbl := label
 	var sid := str(flt.get("system_id", ""))
@@ -408,6 +417,9 @@ static func serialize_fleet_in_system(flt: Dictionary) -> void:
 	if flt.has("sys_pos") and typeof(flt["sys_pos"]) == TYPE_VECTOR2:
 		var sp := Vector2(flt["sys_pos"])
 		flt["sys_pos"] = {"x": sp.x, "y": sp.y}
+	if flt.has("depart_sys_pos") and typeof(flt["depart_sys_pos"]) == TYPE_VECTOR2:
+		var dp := Vector2(flt["depart_sys_pos"])
+		flt["depart_sys_pos"] = {"x": dp.x, "y": dp.y}
 	if flt.has("sys_vel_dir") and typeof(flt["sys_vel_dir"]) == TYPE_VECTOR2:
 		var sv := Vector2(flt["sys_vel_dir"])
 		flt["sys_vel_dir"] = {"x": sv.x, "y": sv.y}
@@ -426,6 +438,14 @@ static func deserialize_fleet_in_system(flt: Dictionary) -> void:
 		flt["sys_pos"] = Vector2(float(spd.get("x", 0.0)), float(spd.get("y", 0.0)))
 	elif typeof(sp_raw) != TYPE_VECTOR2:
 		flt.erase("sys_pos")
+	var dp_raw = flt.get("depart_sys_pos", null)
+	if typeof(dp_raw) == TYPE_DICTIONARY:
+		var dpd: Dictionary = dp_raw
+		flt["depart_sys_pos"] = Vector2(float(dpd.get("x", 0.0)), float(dpd.get("y", 0.0)))
+	elif typeof(dp_raw) != TYPE_VECTOR2:
+		flt.erase("depart_sys_pos")
+	flt["hyper_cooldown_days"] = clampf(float(flt.get("hyper_cooldown_days", 0.0)), 0.0, 15.0)
+	flt["hold_station"] = bool(flt.get("hold_station", false))
 	var sv_raw = flt.get("sys_vel_dir", null)
 	if typeof(sv_raw) == TYPE_DICTIONARY:
 		var svd: Dictionary = sv_raw

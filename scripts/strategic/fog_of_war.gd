@@ -293,7 +293,8 @@ static func is_fleet_visible_galaxy(state, viewer_faction: String, flt: Dictiona
 		return false
 	# Skirting raiders stay concealed from Galaxy passive intel until spotted by sensor domes, patrols, or active sweeps
 	if str(flt.get("raider_mode", "")) == "skirt" and not bool(flt.get("raider_exposed", false)) and viewer_faction == str(state.player_faction):
-		if flt.has("raider_detected_by_player") and not bool(flt["raider_detected_by_player"]):
+		var spotted_ok: bool = float(flt.get("spotted_until_day", -1.0)) >= float(state.day_float)
+		if not spotted_ok and flt.has("raider_detected_by_player") and not bool(flt["raider_detected_by_player"]):
 			return false
 	# If system's sensor net is ONI-fouled for this attacker, only reveal if a friendly fleet is close in-system
 	var sys: Dictionary = state.systems.get(sid, {})

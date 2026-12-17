@@ -14,7 +14,7 @@ const FrontierOpsType = preload("res://scripts/strategic/frontier_ops.gd")
 const PirateOpsType = preload("res://scripts/strategic/pirate_ops.gd")
 
 const MAX_PATROL_WAYPOINTS := 8
-const DEFAULT_DWELL_DAYS := 4.0
+const DEFAULT_DWELL_DAYS := 7.0
 const DEFAULT_MIN_READINESS := 60.0
 const PATROL_ACTIVE_SENSOR_MULT := 1.25
 const INVESTIGATE_BASE_DAYS := 8.0
@@ -42,6 +42,9 @@ static func sanitize_fleet(state, flt: Dictionary) -> void:
 		flt["raider_detected_by_player"] = bool(flt["raider_detected_by_player"])
 	else:
 		flt["raider_detected_by_player"] = true
+	flt["hyper_cooldown_days"] = clampf(float(flt.get("hyper_cooldown_days", 0.0)), 0.0, 15.0)
+	flt["spotted_until_day"] = float(flt.get("spotted_until_day", -1.0))
+	flt["hold_station"] = bool(flt.get("hold_station", false))
 
 
 static func ensure_patrol(state, flt: Dictionary) -> Dictionary:
@@ -69,8 +72,8 @@ static func ensure_patrol(state, flt: Dictionary) -> Dictionary:
 	var active_flag: bool = bool(p.get("active", false)) and wp_cnt >= 2
 	var idx_val: int = clampi(int(p.get("idx", 0)), 0, maxi(0, wp_cnt - 1))
 	var dir_val: int = -1 if int(p.get("dir", 1)) < 0 else 1
-	var dwell_d: float = clampf(float(p.get("dwell_days", DEFAULT_DWELL_DAYS)), 1.0, 15.0)
-	var dwell_l: float = clampf(float(p.get("dwell_left", 0.0)), 0.0, 15.0)
+	var dwell_d: float = clampf(float(p.get("dwell_days", DEFAULT_DWELL_DAYS)), 2.0, 20.0)
+	var dwell_l: float = clampf(float(p.get("dwell_left", 0.0)), 0.0, 20.0)
 	var min_r: float = clampf(float(p.get("min_readiness_pct", DEFAULT_MIN_READINESS)), 30.0, 90.0)
 	var clean: Dictionary = {
 		"active": active_flag,
@@ -484,7 +487,7 @@ static func _hidden_pirate_base_pos(sys_id: String, orr: Dictionary) -> Vector2:
 	return Vector2.from_angle(pb_ang) * (hl_r * 0.84)
 
 
-static func _step_investigate(state, flt: Dictionary, fid: String, dt_days: float, orr_cache: Dictionary) -> void:
+static func _step_investigate(state, flt: Dictionary, fid: String, dt_days: float, orr_cache: Dictionary, hostile_engaged: bool = false) -> void:
 	var inv: Dictionary = ensure_investigate(state, flt)
 	if not bool(inv.get("active", false)):
 		return
@@ -521,7 +524,7 @@ static func _step_investigate(state, flt: Dictionary, fid: String, dt_days: floa
 	var raw_ord: Variant = flt.get("sys_order", {})
 	var cur_ord: Dictionary = (raw_ord as Dictionary) if typeof(raw_ord) == TYPE_DICTIONARY else {}
 	var ord_kind: String = str(cur_ord.get("kind", ""))
-	if ord_kind == "" or (ord_kind == "sweep" and cur_pos.distance_to(Vector2(cur_ord.get("target_pos", cur_pos))) <= 24.0):
+	if not hostile_engaged and (ord_kind == "" or (ord_kind == "sweep" and cur_pos.distance_to(Vector2(cur_ord.get("target_pos", cur_pos))) <= 24.0)):
 		var nxt_leg: int = (int(inv.get("sweep_leg", 0)) + 1) % 4
 		inv["sweep_leg"] = nxt_leg
 		var wp_n: Vector2 = _sweep_waypoint_pos(orr, nxt_leg)
@@ -602,7 +605,63 @@ static func _step_investigate(state, flt: Dictionary, fid: String, dt_days: floa
 			set_patrol_paused(state, fid, false)
 
 
-static func _step_patrol(state, flt: Dictionary, fid: String, dt_days: float, orr_cache: Dictionary) -> void:
+static func _auto_intercept_for_player_fleet(state, flt: Dictionary, fid: String, orr_cache: Dictionary) -> bool:
+	if state == null or flt.is_empty():
+		return false
+	if str(flt.get("transit_to", "")) != "" or not (flt.get("route", []) as Array).is_empty():
+		return false
+	if bool(flt.get("hold_station", false)) or bool(flt.get("qship_disguised", false)):
+		return false
+	if _fleet_departure_blocker(flt) != "":
+		return false
+	var raw_o: Variant = flt.get("sys_order", {})
+	var cur_o_kind: String = str((raw_o as Dictionary).get("kind", "")) if typeof(raw_o) == TYPE_DICTIONARY else ""
+	if cur_o_kind == "retreat_hyper" or cur_o_kind == "capture" or cur_o_kind == "raid" or cur_o_kind == "escort":
+		return false
+	var cur_sid: String = str(flt.get("system_id", ""))
+	var fac: String = str(flt.get("faction", ""))
+	if cur_sid == "" or not state.systems.has(cur_sid):
+		return false
+	if not orr_cache.has(cur_sid):
+		orr_cache[cur_sid] = SystemOrreryDataType.build_system_orrery(state, cur_sid)
+	var orr: Dictionary = orr_cache[cur_sid] as Dictionary
+	var cur_pos: Vector2 = InSystemMovementType.ensure_fleet_pos(state, flt, orr_cache)
+	var nearest_h: Dictionary = {}
+	var best_hd: float = INF
+	for oflt_item in state.fleets_in_system(cur_sid):
+		var ofd: Dictionary = oflt_item
+		var ofac: String = str(ofd.get("faction", ""))
+		if ofac == fac or not bool(state.is_hostile_in_system(fac, ofac, cur_sid)):
+			continue
+		var opos: Vector2 = InSystemMovementType.ensure_fleet_pos(state, ofd, orr_cache)
+		var is_spotted: bool = float(ofd.get("spotted_until_day", -1.0)) >= float(state.day_float)
+		var stealth_m: float = 1.0 if is_spotted else (RAIDER_STEALTH_SIGNATURE if (str(ofd.get("raider_mode", "")) == "skirt" and not bool(ofd.get("raider_exposed", false))) else 1.0)
+		if is_spotted or FogOfWarType.is_entity_detected_in_system(state, fac, cur_sid, opos, ofac, orr, float(state.day_float), stealth_m):
+			var d_val: float = cur_pos.distance_to(opos)
+			if d_val < best_hd:
+				best_hd = d_val
+				nearest_h = ofd
+	if nearest_h.is_empty():
+		flt.erase("_last_intercept_id")
+		return false
+	var h_id: String = str(nearest_h.get("id", ""))
+	var h_name: String = str(nearest_h.get("name", "Hostile"))
+	nearest_h["spotted_until_day"] = maxf(float(nearest_h.get("spotted_until_day", -1.0)), float(state.day_float) + 2.0)
+	var h_pos: Vector2 = InSystemMovementType.ensure_fleet_pos(state, nearest_h, orr_cache)
+	flt["sys_order"] = {
+		"kind": "attack_fleet",
+		"target_id": h_id,
+		"target_pos": h_pos,
+		"label": "Intercept %s" % h_name,
+	}
+	if str(flt.get("_last_intercept_id", "")) != h_id:
+		flt["_last_intercept_id"] = h_id
+		var sname: String = str((state.systems[cur_sid] as Dictionary).get("name", cur_sid))
+		state.add_log("INTERCEPT: %s moving to engage hostile %s in %s!" % [str(flt.get("name", fid)), h_name, sname], "alert")
+	return true
+
+
+static func _step_patrol(state, flt: Dictionary, fid: String, dt_days: float, orr_cache: Dictionary, hostile_engaged: bool = false) -> void:
 	var p: Dictionary = ensure_patrol(state, flt)
 	if not bool(p.get("active", false)):
 		return
@@ -634,31 +693,12 @@ static func _step_patrol(state, flt: Dictionary, fid: String, dt_days: float, or
 	if not (flt.get("route", []) as Array).is_empty():
 		return
 
-	# Check for detected hostiles in current system first
+	if hostile_engaged:
+		return
 	if not orr_cache.has(cur_sid):
 		orr_cache[cur_sid] = SystemOrreryDataType.build_system_orrery(state, cur_sid)
 	var orr: Dictionary = orr_cache[cur_sid] as Dictionary
 	var cur_pos: Vector2 = InSystemMovementType.ensure_fleet_pos(state, flt, orr_cache)
-	var nearest_hostile: Dictionary = {}
-	var best_hd: float = INF
-	for oflt_item in state.fleets_in_system(cur_sid):
-		var ofd: Dictionary = oflt_item
-		var ofac: String = str(ofd.get("faction", ""))
-		if ofac == fac or not bool(state.is_hostile_in_system(fac, ofac, cur_sid)):
-			continue
-		var opos: Vector2 = InSystemMovementType.ensure_fleet_pos(state, ofd, orr_cache)
-		var stealth_m: float = RAIDER_STEALTH_SIGNATURE if (str(ofd.get("raider_mode", "")) == "skirt" and not bool(ofd.get("raider_exposed", false))) else 1.0
-		if FogOfWarType.is_entity_detected_in_system(state, fac, cur_sid, opos, ofac, orr, float(state.day_float), stealth_m):
-			var d_val: float = cur_pos.distance_to(opos)
-			if d_val < best_hd:
-				best_hd = d_val
-				nearest_hostile = ofd
-	if not nearest_hostile.is_empty():
-		var raw_o: Variant = flt.get("sys_order", {})
-		var cur_o_kind: String = str((raw_o as Dictionary).get("kind", "")) if typeof(raw_o) == TYPE_DICTIONARY else ""
-		if cur_o_kind == "" or cur_o_kind == "move" or cur_o_kind == "dock":
-			InSystemMovementType.order_fleet_in_system(state, fid, "attack_fleet", str(nearest_hostile.get("id", "")), InSystemMovementType.ensure_fleet_pos(state, nearest_hostile, orr_cache), "Intercept %s" % str(nearest_hostile.get("name", "Hostile")))
-		return
 
 	var wps: Array = p["waypoints"] as Array
 	var wp_idx: int = clampi(int(p.get("idx", 0)), 0, wps.size() - 1)
@@ -806,10 +846,14 @@ static func _score_raider_target(state, flt: Dictionary, tid: String, hops: int)
 			weak_prey = true
 
 	var is_hostile_owner: bool = (towner != "" and bool(state.is_hostile(fac, towner)))
-	if enemy_pwr > raider_pwr * 1.05:
-		score -= 52.0
+	if enemy_pwr > raider_pwr * 1.45:
+		score -= 115.0
+	elif enemy_pwr > raider_pwr * 1.05:
+		score -= 62.0
 	elif weak_prey and enemy_pwr <= raider_pwr * 0.80:
 		score += 24.0
+	if is_hostile_owner and state.empires.has(towner) and str((state.empires[towner] as Dictionary).get("capital", "")) == tid and enemy_pwr > raider_pwr * 0.80:
+		score -= 35.0
 
 	if bool(ts.get("shipyard", false)):
 		if is_hostile_owner and enemy_pwr < raider_pwr * 0.45:
@@ -991,16 +1035,17 @@ static func _step_raider_in_system(state, flt: Dictionary, fid: String, orr: Dic
 		elif fp < raider_pwr * 0.72 or (fac == "pirates" and bool(ofd.get("qship_disguised", false))):
 			weak_targets.append(ofd)
 
-	# 1. Evade / break off if a stronger defender closes in
-	if closest_strong_d <= 112.0:
+	# 1. Evade / break off if a stronger defender closes in (respect hyper-drive recharge cooldown & clear the HL before jumping)
+	if closest_strong_d <= 120.0:
 		flt["raider_mode"] = "skirt"
 		var away: Vector2 = (cur_p - closest_strong_p).normalized() if cur_p.distance_to(closest_strong_p) > 1.0 else cur_p.normalized()
-		if cur_p.length() >= hl_r - 18.0 and (flt.get("route", []) as Array).is_empty():
+		var can_emergency_jump: bool = float(flt.get("hyper_cooldown_days", 0.0)) <= 0.01 and cur_p.length() >= hl_r + 2.0 and closest_strong_d > InSystemMovementType.CONTACT_RADIUS + 18.0
+		if can_emergency_jump and (flt.get("route", []) as Array).is_empty():
 			pick_raider_move(state, flt)
 			return
 		var escape_p: Vector2 = (cur_p + away * 120.0)
-		if escape_p.length() > hl_r + 8.0:
-			escape_p = escape_p.normalized() * (hl_r + 8.0)
+		if escape_p.length() > hl_r + 12.0:
+			escape_p = escape_p.normalized() * (hl_r + 12.0)
 		flt["sys_order"] = {
 			"kind": "retreat_hyper",
 			"target_id": "",
@@ -1111,10 +1156,13 @@ static func step_days(state, dt_days: float) -> void:
 		if (flt.get("ships", []) as Array).is_empty():
 			continue
 		sanitize_fleet(state, flt)
+		if str(flt.get("transit_to", "")) == "" and float(flt.get("hyper_cooldown_days", 0.0)) > 0.0:
+			flt["hyper_cooldown_days"] = maxf(0.0, float(flt["hyper_cooldown_days"]) - dt_days)
 		var fac: String = str(flt.get("faction", ""))
 		if fac == pf:
-			_step_investigate(state, flt, fid, dt_days, orr_cache)
-			_step_patrol(state, flt, fid, dt_days, orr_cache)
+			var hostile_engaged: bool = _auto_intercept_for_player_fleet(state, flt, fid, orr_cache)
+			_step_investigate(state, flt, fid, dt_days, orr_cache, hostile_engaged)
+			_step_patrol(state, flt, fid, dt_days, orr_cache, hostile_engaged)
 			# Close-range passive discovery of hidden pirate base if player flies right over it
 			if str(flt.get("transit_to", "")) == "":
 				var psid: String = str(flt.get("system_id", ""))
@@ -1139,8 +1187,12 @@ static func step_days(state, dt_days: float) -> void:
 					_step_raider_in_system(state, flt, fid, eorr, orr_cache)
 					if str(flt.get("raider_mode", "")) == "skirt":
 						var epos: Vector2 = InSystemMovementType.ensure_fleet_pos(state, flt, orr_cache)
-						var smult: float = 1.0 if bool(flt.get("raider_exposed", false)) else RAIDER_STEALTH_SIGNATURE
-						flt["raider_detected_by_player"] = FogOfWarType.is_entity_detected_in_system(state, pf, esid, epos, fac, eorr, float(state.day_float), smult)
+						var is_spot_e: bool = float(flt.get("spotted_until_day", -1.0)) >= float(state.day_float)
+						var smult: float = 1.0 if (bool(flt.get("raider_exposed", false)) or is_spot_e) else RAIDER_STEALTH_SIGNATURE
+						var det_now: bool = FogOfWarType.is_entity_detected_in_system(state, pf, esid, epos, fac, eorr, float(state.day_float), smult)
+						flt["raider_detected_by_player"] = det_now
+						if det_now:
+							flt["spotted_until_day"] = maxf(float(flt.get("spotted_until_day", -1.0)), float(state.day_float) + 2.0)
 					else:
 						flt["raider_detected_by_player"] = true
 				else:

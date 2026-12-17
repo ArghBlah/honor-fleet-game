@@ -486,6 +486,18 @@ static func _exit_angle_for_neighbor(orrery: Dictionary, neighbor_id: String) ->
 	return 0.0
 
 
+static func _entry_vector_angle_deg(vec_id: String) -> float:
+	match vec_id:
+		"flank_port":
+			return -65.0
+		"flank_stbd":
+			return 65.0
+		"deep_flank":
+			return 180.0
+		_:
+			return 0.0
+
+
 static func collect_live_entities(state, sys_id: String, orrery: Dictionary, sim_time: float = 0.0) -> Dictionary:
 	var out_fleets: Array = []
 	var out_convoys: Array = []
@@ -514,7 +526,8 @@ static func collect_live_entities(state, sys_id: String, orrery: Dictionary, sim
 			var ring_r := clampf(prim_r + (64.0 if is_hostile else 38.0), 96.0, hl_r - 44.0)
 			var base_a := (float(idx) / float(maxi(1, orb_count))) * TAU + (0.45 if is_hostile else -0.35)
 			pos = Vector2.from_angle(base_a + sim_time * 0.008) * ring_r
-		var stealth_m: float = 0.62 if (fac != pf and str(flt.get("raider_mode", "")) == "skirt" and not bool(flt.get("raider_exposed", false))) else 1.0
+		var is_spotted: bool = float(flt.get("spotted_until_day", -1.0)) >= float(state.day_float)
+		var stealth_m: float = 1.0 if is_spotted else (0.62 if (fac != pf and str(flt.get("raider_mode", "")) == "skirt" and not bool(flt.get("raider_exposed", false))) else 1.0)
 		if not FogOfWarType.is_entity_detected_in_system(state, pf, sys_id, pos, fac, orrery, sim_time, stealth_m):
 			continue
 		var vdir := Vector2.UP
@@ -576,18 +589,50 @@ static func collect_live_entities(state, sys_id: String, orrery: Dictionary, sim
 				continue
 		var other_id := t_to if departing else t_from
 		var pos_t := Vector2.ZERO
-		if is_wh_t and not wh_node.is_empty():
-			var wh_p := Vector2(wh_node["pos"])
-			var dir := wh_p.normalized() if wh_p.length() > 1.0 else Vector2.RIGHT
-			var local_f := (frac / 0.50) if departing else ((frac - 0.50) / 0.50)
-			var offset_r := lerpf(28.0, 4.0, local_f) if departing else lerpf(4.0, 22.0, local_f)
-			pos_t = wh_p + dir.orthogonal() * (offset_r if departing else -offset_r)
+		var vel_t := Vector2.UP
+		if departing:
+			var exit_pos := Vector2.ZERO
+			if is_wh_t and not wh_node.is_empty():
+				exit_pos = Vector2(wh_node["pos"])
+			else:
+				var ex_ang_d := _exit_angle_for_neighbor(orrery, other_id)
+				exit_pos = Vector2.from_angle(ex_ang_d + 0.06) * (hl_r + 14.0)
+			var dep_start := Vector2.ZERO
+			var dep_raw: Variant = flt_t.get("depart_sys_pos", null)
+			if typeof(dep_raw) == TYPE_VECTOR2 and (dep_raw as Vector2).length() > 1.0:
+				dep_start = dep_raw as Vector2
+			elif is_wh_t and not wh_node.is_empty():
+				var wh_pd := Vector2(wh_node["pos"])
+				var dir_d := wh_pd.normalized() if wh_pd.length() > 1.0 else Vector2.RIGHT
+				dep_start = wh_pd + dir_d.orthogonal() * 28.0
+			else:
+				var ex_ang_fb := _exit_angle_for_neighbor(orrery, other_id)
+				dep_start = Vector2.from_angle(ex_ang_fb + 0.06) * (hl_r * 0.72)
+			var dep_t := clampf(frac / (0.50 if is_wh_t else 0.22), 0.0, 1.0)
+			pos_t = dep_start.lerp(exit_pos, dep_t)
+			var d_vec := exit_pos - dep_start
+			vel_t = d_vec.normalized() if d_vec.length_squared() > 0.01 else pos_t.normalized()
 		else:
-			var ex_ang := _exit_angle_for_neighbor(orrery, other_id)
-			var radial := lerpf(hl_r * 0.72, hl_r + 14.0, frac / 0.22) if departing else lerpf(hl_r + 14.0, hl_r - 8.0, (frac - 0.85) / 0.15)
-			pos_t = Vector2.from_angle(ex_ang + (0.06 if departing else -0.06)) * radial
+			var fid_t := str(flt_t.get("id", fid_k))
+			var jitter_t := float((abs(hash(fid_t)) % 19) - 9) * 1.8
+			if is_wh_t and not wh_node.is_empty():
+				var wh_pa := Vector2(wh_node["pos"])
+				var dir_a := wh_pa.normalized() if wh_pa.length() > 1.0 else Vector2.RIGHT
+				var local_fa := clampf((frac - 0.50) / 0.50, 0.0, 1.0)
+				var arr_wh := wh_pa + dir_a.orthogonal() * (14.0 + jitter_t * 0.6)
+				pos_t = wh_pa.lerp(arr_wh, local_fa)
+				vel_t = (-pos_t).normalized() if pos_t.length() > 1.0 else Vector2.UP
+			else:
+				var ex_ang_a := _exit_angle_for_neighbor(orrery, other_id)
+				var off_rad := deg_to_rad(_entry_vector_angle_deg(str(flt_t.get("entry_vector", "direct")))) if (flt_t.get("route", []) as Array).is_empty() else 0.0
+				var arr_ang := ex_ang_a + off_rad + jitter_t * 0.008
+				var local_fa2 := clampf((frac - 0.85) / 0.15, 0.0, 1.0)
+				var radial := lerpf(hl_r + 16.0, hl_r - 8.0, local_fa2)
+				pos_t = Vector2.from_angle(arr_ang) * radial
+				vel_t = (-pos_t).normalized() if pos_t.length() > 1.0 else Vector2.UP
 		var tfac := str(flt_t.get("faction", ""))
-		var t_stealth: float = 0.62 if (tfac != pf and str(flt_t.get("raider_mode", "")) == "skirt" and not bool(flt_t.get("raider_exposed", false))) else 1.0
+		var t_spotted: bool = float(flt_t.get("spotted_until_day", -1.0)) >= float(state.day_float)
+		var t_stealth: float = 1.0 if t_spotted else (0.62 if (tfac != pf and str(flt_t.get("raider_mode", "")) == "skirt" and not bool(flt_t.get("raider_exposed", false))) else 1.0)
 		if not FogOfWarType.is_entity_detected_in_system(state, pf, sys_id, pos_t, tfac, orrery, sim_time, t_stealth):
 			continue
 		var other_name := str((state.systems.get(other_id, {}) as Dictionary).get("name", other_id))
@@ -597,7 +642,7 @@ static func collect_live_entities(state, sys_id: String, orrery: Dictionary, sim
 			"faction": tfac,
 			"ship_count": (flt_t.get("ships", []) as Array).size(),
 			"pos": pos_t,
-			"vel_dir": pos_t.normalized() if departing else -pos_t.normalized(),
+			"vel_dir": vel_t,
 			"sys_order": {},
 			"sensor_radius": FogOfWarType.fleet_sensor_radius(state, flt_t) if tfac == pf else 0.0,
 			"in_transit": true,

@@ -31,6 +31,7 @@ const FlashpointOpsType = preload("res://scripts/strategic/flashpoint_ops.gd")
 const GalacticEventsType = preload("res://scripts/strategic/galactic_events.gd")
 const BattleCarryoverType = preload("res://scripts/strategic/battle_carryover.gd")
 const PatrolOpsType = preload("res://scripts/strategic/patrol_ops.gd")
+const SystemOrreryDataType = preload("res://scripts/strategic/system_orrery_data.gd")
 
 const SAVE_PATH := "user://strategic_campaign.json"
 const PREBATTLE_SAVE_PATH := "user://strategic_campaign_prebattle.json"
@@ -1354,6 +1355,10 @@ func _begin_next_leg(flt: Dictionary) -> void:
 	if float(leg["days"]) == INF:
 		flt["route"] = []
 		return
+	var dep_pos: Vector2 = InSystemMovementType.ensure_fleet_pos(self, flt)
+	flt["depart_sys_pos"] = dep_pos
+	flt["hold_station"] = false
+	flt.erase("_last_intercept_id")
 	var leg_days := float(leg["days"])
 	if not bool(leg["wormhole"]):
 		var adm_b := BuPersType.admiral_bonuses_for_fleet(flt)
@@ -1420,7 +1425,10 @@ func step_days(dt_days: float) -> Dictionary:
 							add_log("SCOUTING ALERT: %s discovered a hidden Pirate Base in %s!" % [str(flt["name"]), s_name], "alert")
 				elif is_hostile_in_system(player_faction, flt_fac, arrived_id):
 					var player_interest := (str(arr_sys.get("owner", "")) == player_faction) or _has_faction_fleet_in_system(player_faction, arrived_id)
-					if player_interest and FogOfWarType.is_entity_detected_in_system(self, player_faction, arrived_id, arr_pos, flt_fac):
+					var arr_orr: Dictionary = SystemOrreryDataType.build_system_orrery(self, arrived_id) if player_interest else {}
+					var arr_stealth: float = PatrolOpsType.RAIDER_STEALTH_SIGNATURE if (str(flt.get("raider_mode", "")) == "skirt" and not bool(flt.get("raider_exposed", false))) else 1.0
+					if player_interest and FogOfWarType.is_entity_detected_in_system(self, player_faction, arrived_id, arr_pos, flt_fac, arr_orr, day_float, arr_stealth):
+						flt["spotted_until_day"] = day_float + 2.0
 						var entry_lbl := "Wormhole Terminus" if was_wh else "Hyper-Limit"
 						add_log("SENSOR CONTACT: Hostile %s entered %s via %s!" % [str(flt["name"]), s_name, entry_lbl], "alert")
 						if pending_system_alert.is_empty():
@@ -1442,10 +1450,11 @@ func step_days(dt_days: float) -> Dictionary:
 					arrived_systems.append(cur_sid)
 				arrived_fleets.append(flt)
 			elif str(flt["faction"]) != player_faction:
-				# Simple strategic AI patrol / raid movement
-				flt["ai_wait"] = float(flt.get("ai_wait", 10.0)) - dt_days
-				if float(flt["ai_wait"]) <= 0.0:
-					_ai_pick_next_move(flt)
+				# Simple strategic AI patrol / raid movement (respect hyper-drive recharge cooldown)
+				if float(flt.get("hyper_cooldown_days", 0.0)) <= 0.01:
+					flt["ai_wait"] = float(flt.get("ai_wait", 10.0)) - dt_days
+					if float(flt["ai_wait"]) <= 0.0:
+						_ai_pick_next_move(flt)
 	# 1a. Advance physical military supply convoys BEFORE fleet encounters so escorts & convoys arrive together!
 	var c_enc := LogisticsConvoysType.step_days(self, dt_days)
 	if not c_enc.is_empty():
