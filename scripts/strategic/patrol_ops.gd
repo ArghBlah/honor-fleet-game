@@ -755,10 +755,17 @@ static func _step_patrol(state, flt: Dictionary, fid: String, dt_days: float, or
 		p["dwell_left"] = float(p.get("dwell_days", DEFAULT_DWELL_DAYS))
 		target_sid = str(wps[clampi(int(p["idx"]), 0, wps.size() - 1)])
 	if target_sid != "" and target_sid != cur_sid and _fleet_departure_blocker(flt) == "":
-		var p_path: Array = state.shortest_path(cur_sid, target_sid, fac)
-		if p_path.is_empty():
-			return
-		var next_hop: String = str(p_path[0])
+		var next_hop: String = ""
+		if str(p.get("depart_from", "")) == cur_sid and str(p.get("depart_to", "")) == target_sid and str(p.get("depart_next_hop", "")) != "":
+			next_hop = str(p["depart_next_hop"])
+		else:
+			var p_path: Array = state.shortest_path(cur_sid, target_sid, fac)
+			if p_path.is_empty():
+				return
+			next_hop = str(p_path[0])
+			p["depart_from"] = cur_sid
+			p["depart_to"] = target_sid
+			p["depart_next_hop"] = next_hop
 		var dep: Dictionary = _patrol_departure_target(state, orr, cur_sid, next_hop, cur_pos, fac)
 		var dep_pos: Vector2 = Vector2(dep["pos"])
 		var is_wh: bool = bool(dep["is_wh"])
@@ -1230,8 +1237,7 @@ static func try_ai_depart_from_hyper_limit(state, flt: Dictionary, dt_days: floa
 		return true
 	var fac: String = str(flt.get("faction", ""))
 	var cur_p: Vector2 = InSystemMovementType.ensure_fleet_pos(state, flt)
-	var orr: Dictionary = SystemOrreryDataType.build_system_orrery(state, sid)
-	var hl_r: float = float(orr.get("hyper_limit_radius", SystemOrreryDataType.HYPER_LIMIT_RADIUS))
+	var hl_r: float = SystemOrreryDataType.hyper_limit_radius_for(state, sid)
 	var flt_pwr: float = maxf(1.0, float(state.fleet_power(flt)))
 	var any_hostile_in_sys: bool = false
 	for oflt_item in state.fleets_in_system(sid):

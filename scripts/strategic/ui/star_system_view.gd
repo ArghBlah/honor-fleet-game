@@ -756,6 +756,7 @@ func _process(delta: float) -> void:
 		return
 	if modal_blocking:
 		return
+	var moved_cam := false
 	if not clock_paused:
 		anim_time += delta * maxf(0.25, clock_speed)
 	var focus_ctrl := get_viewport().gui_get_focus_owner()
@@ -772,8 +773,10 @@ func _process(delta: float) -> void:
 		if pan_v != Vector2.ZERO:
 			_zoom_anchor_active = false
 			cam_center += pan_v.normalized() * (ORRERY_PAN_PX_PER_S * delta / maxf(0.25, cam_zoom))
+			moved_cam = true
 	if _entry_fade < 1.0:
 		_entry_fade = minf(1.0, _entry_fade + delta * 5.2)
+		moved_cam = true
 	if absf(cam_zoom - target_cam_zoom) > 0.0008:
 		cam_zoom = lerpf(cam_zoom, target_cam_zoom, 1.0 - exp(-14.0 * delta))
 		if absf(cam_zoom - target_cam_zoom) <= 0.0008:
@@ -781,6 +784,7 @@ func _process(delta: float) -> void:
 			_zoom_anchor_active = false
 		if _zoom_anchor_active:
 			cam_center = _zoom_anchor_world - (_zoom_anchor_screen - size * 0.5) / maxf(0.05, cam_zoom)
+		moved_cam = true
 	var fit_z_p: float = _fit_zoom()
 	var exit_z_p: float = fit_z_p * 0.58
 	var fade_start_z_p: float = fit_z_p * 0.80
@@ -790,9 +794,10 @@ func _process(delta: float) -> void:
 		_exiting_to_galaxy = true
 		emit_signal("exit_to_galaxy_seamless")
 		return
-	live_entities = SystemOrreryDataType.collect_live_entities(state, active_sys_id, orrery, anim_time)
-	_refresh_sensor_hud()
-	queue_redraw()
+	if not clock_paused or moved_cam or live_entities.is_empty():
+		if not clock_paused or live_entities.is_empty():
+			live_entities = SystemOrreryDataType.collect_live_entities(state, active_sys_id, orrery, anim_time)
+		queue_redraw()
 
 
 func _world_to_screen(w: Vector2) -> Vector2:

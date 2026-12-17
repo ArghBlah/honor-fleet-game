@@ -6,6 +6,8 @@ extends RefCounted
 
 var cell_size: float = 24.0
 var _cells: Dictionary = {}
+var _items: Array = []
+var _positions: PackedVector2Array = PackedVector2Array()
 var _count: int = 0
 
 
@@ -15,6 +17,8 @@ func _init(p_cell_size: float = 24.0) -> void:
 
 func clear() -> void:
 	_cells.clear()
+	_items.clear()
+	_positions.clear()
 	_count = 0
 
 
@@ -31,6 +35,8 @@ func insert(pos: Vector2, item: Dictionary) -> void:
 	if not _cells.has(k):
 		_cells[k] = []
 	(_cells[k] as Array).append(item)
+	_items.append(item)
+	_positions.append(pos)
 	_count += 1
 
 
@@ -66,15 +72,21 @@ func query_radius(center: Vector2, radius: float) -> Array:
 
 
 func nearest(center: Vector2, max_radius: float = 240.0) -> Dictionary:
-	if _count == 0:
+	if _count == 0 or max_radius < 0.0:
 		return {}
 	var best: Dictionary = {}
 	var best_d2 := max_radius * max_radius
+	if _count <= 64:
+		for i in range(_count):
+			var d2: float = center.distance_squared_to(_positions[i])
+			if d2 < best_d2:
+				best_d2 = d2
+				best = _items[i] as Dictionary
+		return best
 	var span := maxi(1, int(ceil(max_radius / cell_size)))
 	var ckey := _cell_key(center)
 	# Expand in concentric cell rings so nearby hits terminate quickly.
 	for ring in range(span + 1):
-		var found_in_ring := false
 		for gx in range(ckey.x - ring, ckey.x + ring + 1):
 			for gy in range(ckey.y - ring, ckey.y + ring + 1):
 				if ring > 0 and absi(gx - ckey.x) < ring and absi(gy - ckey.y) < ring:
@@ -88,8 +100,7 @@ func nearest(center: Vector2, max_radius: float = 240.0) -> Dictionary:
 					if d2 < best_d2:
 						best_d2 = d2
 						best = item
-						found_in_ring = true
-		if found_in_ring and not best.is_empty():
+		if not best.is_empty():
 			# One extra ring check guarantees true Euclidean nearest across cell corners.
 			var min_next_d := maxf(0.0, (float(ring) - 0.5) * cell_size)
 			if best_d2 <= min_next_d * min_next_d:

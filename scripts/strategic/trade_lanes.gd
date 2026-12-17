@@ -130,6 +130,12 @@ static func lane_stage_info(state, a: String, b: String) -> Dictionary:
 	return def
 
 
+static func lane_stage_readonly(state, a: String, b: String) -> Dictionary:
+	var val := lane_value(state, a, b)
+	var stg := stage_for_value(val)
+	return {"stage": stg, "value": val, "sdef": stage_def(stg)}
+
+
 static func init_lanes(state) -> void:
 	if state == null:
 		return
@@ -331,15 +337,17 @@ static func system_trade_bonus(state, sys_id: String, faction_id: String) -> Dic
 	if str(sys.get("blockaded_by", "")) != "":
 		return out
 	var tlanes: Dictionary = state.trade_lanes
-	for k in tlanes.keys():
+	var seen_other: Dictionary = {}
+	for nb_item in state.neighbors_of(sys_id):
+		var nb: Dictionary = nb_item
+		var other_id := str(nb.get("to", ""))
+		if other_id == "" or other_id == sys_id or seen_other.has(other_id) or not state.systems.has(other_id):
+			continue
+		seen_other[other_id] = true
+		var k := lane_key(sys_id, other_id)
+		if not tlanes.has(k):
+			continue
 		var rec: Dictionary = tlanes[k]
-		var a := str(rec.get("a", ""))
-		var b := str(rec.get("b", ""))
-		if a != sys_id and b != sys_id:
-			continue
-		var other_id := b if a == sys_id else a
-		if not state.systems.has(other_id):
-			continue
 		var other_sys: Dictionary = state.systems[other_id]
 		var other_owner := str(other_sys.get("owner", ""))
 		if other_owner != "" and faction_id != "" and state.is_hostile(faction_id, other_owner):

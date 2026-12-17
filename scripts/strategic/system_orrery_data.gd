@@ -126,16 +126,19 @@ static func _make_system_rng(sys_id: String, galaxy_seed: int) -> RandomNumberGe
 	return rng
 
 
-static func build_system_orrery(state, sys_id: String) -> Dictionary:
-	if state == null or not state.systems.has(sys_id):
-		return {}
-	var sys: Dictionary = state.systems[sys_id]
-	var sys_name := str(sys.get("name", sys_id))
+static var _static_geo_cache: Dictionary = {}
+
+
+static func _get_or_build_static_geo(state, sys_id: String, sys: Dictionary) -> Dictionary:
 	var owner := str(sys.get("owner", ""))
 	var terrain := str(sys.get("terrain", "open"))
-	var sys_pos := Vector2(sys.get("pos", Vector2.ZERO))
+	var cache_key := "%d|%s|%s|%d|%s" % [int(state.galaxy_seed), sys_id, terrain, 1 if owner != "" else 0, str(state.systems.size())]
+	if _static_geo_cache.has(cache_key):
+		return _static_geo_cache[cache_key] as Dictionary
+	if _static_geo_cache.size() > 160:
+		_static_geo_cache.clear()
+	var sys_name := str(sys.get("name", sys_id))
 	var rng := _make_system_rng(sys_id, int(state.galaxy_seed))
-
 	var stars: Array = []
 	var planets: Array = []
 	var hyper_limit_r := HYPER_LIMIT_RADIUS
@@ -162,7 +165,6 @@ static func build_system_orrery(state, sys_id: String) -> Dictionary:
 			planets.append(pd)
 			p_idx += 1
 	else:
-		# Deterministic procedural star(s)
 		var is_binary := rng.randf() < 0.20
 		var st0: Dictionary = STAR_SPECTRAL_POOL[rng.randi_range(0, STAR_SPECTRAL_POOL.size() - 1)]
 		if is_binary:
@@ -190,8 +192,6 @@ static func build_system_orrery(state, sys_id: String) -> Dictionary:
 				"radius": float(st0["radius"]),
 				"offset": Vector2.ZERO,
 			})
-
-		# Deterministic procedural planets (3 to 5 bodies)
 		var body_count := rng.randi_range(3, 5)
 		var primary_idx := 0 if owner != "" else -1
 		if owner != "" and body_count >= 3:
@@ -247,7 +247,6 @@ static func build_system_orrery(state, sys_id: String) -> Dictionary:
 				"color": PLANET_TYPE_COLORS.get(ptype, Color(0.68, 0.72, 0.78, 1.0)),
 			})
 
-	# Find primary planet orbit for placing orbital infrastructure
 	var prim_planet: Dictionary = planets[0] if not planets.is_empty() else {}
 	for p_item in planets:
 		var pd: Dictionary = p_item
@@ -256,6 +255,60 @@ static func build_system_orrery(state, sys_id: String) -> Dictionary:
 			break
 	var prim_orbit_r := float(prim_planet.get("orbit_r", 132.0))
 	var prim_base_ang := float(prim_planet.get("base_angle", 0.6))
+
+	var hazards: Array = []
+	if terrain == "asteroid":
+		var belt_r := clampf(prim_orbit_r + 74.0, 170.0, hyper_limit_r - 58.0)
+		var rocks: Array = []
+		for r_i in range(44):
+			var ra := float(r_i) * (TAU / 44.0) + rng.randf_range(-0.06, 0.06)
+			var rr := belt_r + rng.randf_range(-14.0, 14.0)
+			rocks.append({"angle": ra, "r": rr, "size": rng.randf_range(1.6, 3.8)})
+		hazards.append({"kind": "asteroid_belt", "name": "%s Asteroid Belt" % sys_name, "inner_r": belt_r - 16.0, "outer_r": belt_r + 16.0, "rocks": rocks})
+	elif terrain == "nebula":
+		var clouds: Array = []
+		for c_i in range(4):
+			var ca := float(c_i) * (TAU / 4.0) + rng.randf_range(-0.4, 0.4)
+			var cr := rng.randf_range(115.0, hyper_limit_r * 0.72)
+			clouds.append({"pos": Vector2.from_angle(ca) * cr, "radius": rng.randf_range(68.0, 108.0), "alpha": rng.randf_range(0.09, 0.16)})
+		hazards.append({"kind": "nebula", "name": "%s Dust Nebula" % sys_name, "clouds": clouds})
+
+	var geo: Dictionary = {
+		"stars": stars,
+		"planets": planets,
+		"primary_orbit_r": prim_orbit_r,
+		"prim_base_ang": prim_base_ang,
+		"hyper_limit_radius": hyper_limit_r,
+		"hyper_limit_lm": hyper_limit_lm,
+		"hazards": hazards,
+	}
+	_static_geo_cache[cache_key] = geo
+	return geo
+
+
+static func hyper_limit_radius_for(state, sys_id: String) -> float:
+	if state == null or not state.systems.has(sys_id):
+		return HYPER_LIMIT_RADIUS
+	var geo: Dictionary = _get_or_build_static_geo(state, sys_id, state.systems[sys_id] as Dictionary)
+	return float(geo.get("hyper_limit_radius", HYPER_LIMIT_RADIUS))
+
+
+static func build_system_orrery(state, sys_id: String) -> Dictionary:
+	if state == null or not state.systems.has(sys_id):
+		return {}
+	var sys: Dictionary = state.systems[sys_id]
+	var sys_name := str(sys.get("name", sys_id))
+	var owner := str(sys.get("owner", ""))
+	var terrain := str(sys.get("terrain", "open"))
+	var sys_pos := Vector2(sys.get("pos", Vector2.ZERO))
+	var geo: Dictionary = _get_or_build_static_geo(state, sys_id, sys)
+	var stars: Array = geo["stars"] as Array
+	var planets: Array = geo["planets"] as Array
+	var hyper_limit_r := float(geo["hyper_limit_radius"])
+	var hyper_limit_lm := float(geo["hyper_limit_lm"])
+	var prim_orbit_r := float(geo["primary_orbit_r"])
+	var prim_base_ang := float(geo["prim_base_ang"])
+	var hazards: Array = geo["hazards"] as Array
 
 	# Directional Hyper-Lane Exit Arrows on the Hyper-Limit Perimeter
 	var hyper_exits: Array = []
@@ -408,43 +461,7 @@ static func build_system_orrery(state, sys_id: String) -> Dictionary:
 			"pos": Vector2.from_angle(pb_ang) * pb_r,
 		})
 
-	# Navigational Hazards (Asteroid Belt / Nebula Clouds)
-	var hazards: Array = []
-	if terrain == "asteroid":
-		var belt_r := clampf(prim_orbit_r + 74.0, 170.0, hyper_limit_r - 58.0)
-		var rocks: Array = []
-		for r_i in range(44):
-			var ra := float(r_i) * (TAU / 44.0) + rng.randf_range(-0.06, 0.06)
-			var rr := belt_r + rng.randf_range(-14.0, 14.0)
-			rocks.append({
-				"angle": ra,
-				"r": rr,
-				"size": rng.randf_range(1.6, 3.8),
-			})
-		hazards.append({
-			"kind": "asteroid_belt",
-			"name": "%s Asteroid Belt" % sys_name,
-			"inner_r": belt_r - 16.0,
-			"outer_r": belt_r + 16.0,
-			"rocks": rocks,
-		})
-	elif terrain == "nebula":
-		var clouds: Array = []
-		for c_i in range(4):
-			var ca := float(c_i) * (TAU / 4.0) + rng.randf_range(-0.4, 0.4)
-			var cr := rng.randf_range(115.0, hyper_limit_r * 0.72)
-			clouds.append({
-				"pos": Vector2.from_angle(ca) * cr,
-				"radius": rng.randf_range(68.0, 108.0),
-				"alpha": rng.randf_range(0.09, 0.16),
-			})
-		hazards.append({
-			"kind": "nebula",
-			"name": "%s Dust Nebula" % sys_name,
-			"clouds": clouds,
-		})
-
-	var satellites: Array = SensorNetSystemType.build_orrery_satellites(sys, sys_id, hyper_limit_r, prim_orbit_r, wormhole_node, rng)
+	var satellites: Array = SensorNetSystemType.build_orrery_satellites(sys, sys_id, hyper_limit_r, prim_orbit_r, wormhole_node)
 
 	return {
 		"system_id": sys_id,

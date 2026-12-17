@@ -218,7 +218,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "194"
+const BUILD_LABEL := "195"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -756,12 +756,14 @@ func _export_replay_debug(replay_record) -> void:
 		return
 	latest.store_string(json_text)
 	latest.close()
-	# Build 105: cache each cycle's serialized JSON once so Turn 25 doesn't re-stringify 11+ MB every turn!
-	replay_cycle_json_cache.append(json_text)
+	# Build 195: pack all cycles lazily once at battle end instead of every 10s turn to eliminate per-turn hitches.
+	replay_cycle_json_cache.clear()
 	var total_dur := 0.0
 	for rec in replay_history:
 		if rec != null:
 			total_dur += float(rec.duration)
+			var c_text := json_text if rec == replay_record else JSON.stringify(_json_safe(_pack_replay_cycle(rec)))
+			replay_cycle_json_cache.append(c_text)
 	var battle_path := "user://honor_fleet_battle_replay.json"
 	var battle_kb := 0
 	if not replay_cycle_json_cache.is_empty():
@@ -3501,14 +3503,18 @@ func _queue_add(item: Dictionary, defer_ui: bool = false) -> void:
 func _detected(salvo: Dictionary) -> bool:
 	if not _is_hostile_salvo(salvo):
 		return false
+	if salvo.has("_det_f"):
+		return bool(salvo["_det_f"])
 	var contact_id := "salvo-%d" % int(salvo["id"])
 	if contact_manager.is_currently_detected("friendly", contact_id):
 		return true
 	# Immediate geometry fallback before the next simulation contact update (respects Stealth detect_mult).
 	var base_range := SENSOR_RANGE if bool(salvo.get("powered", true)) else PASSIVE_BALLISTIC_MISSILE_RANGE
 	var detection_range := base_range * MissileTypesType.detect_mult(str(salvo.get("missile_type", "standard")))
+	var det_r_sq := detection_range * detection_range
+	var s_pos := Vector2(salvo["pos"])
 	for observer in _friendly_ships():
-		if observer["alive"] and salvo["pos"].distance_to(observer["pos"]) <= detection_range:
+		if observer["alive"] and s_pos.distance_squared_to(Vector2(observer["pos"])) <= det_r_sq:
 			return true
 	return false
 
@@ -5059,7 +5065,7 @@ func _process(delta: float) -> void:
 	if overlay_blocks_tac or PauseMenuOverlayType.is_open() or SettingsOverlayType.is_open():
 		return
 	status_refresh_accum += delta
-	var status_interval := 0.25 if state == "exec" else 0.10
+	var status_interval := 0.25 if state == "exec" else 0.30
 	if status_refresh_accum >= status_interval:
 		status_refresh_accum = 0.0
 		_update_status()
@@ -7506,13 +7512,16 @@ func _finish_cycle() -> void:
 	_log_formation_status()
 	cycle_event_log.finish(_battle_snapshot())
 	replay_history.append(cycle_event_log)
+	if replay_history.size() > 40:
+		replay_history.remove_at(0)
+		if replay_cycle_option != null and replay_cycle_option.item_count > 0:
+			replay_cycle_option.remove_item(0)
 	if replay_cycle_option != null:
-		if replay_history.size() == 1:
+		if replay_cycle_option.item_count == 0:
 			replay_cycle_option.clear()
 		replay_cycle_option.add_item("Cycle %d" % int(cycle_event_log.cycle_number))
-		replay_cycle_option.select(replay_history.size() - 1)
+		replay_cycle_option.select(replay_cycle_option.item_count - 1)
 		replay_cycle_option.disabled = false
-	_export_replay_debug(cycle_event_log)
 	_log("[color=gray]Recorded %s.[/color]" % cycle_event_log.summary())
 	for s in fleet:
 		engineering_ops._resolve_overthrust_burnout(s)
@@ -7607,6 +7616,8 @@ func _end_game() -> void:
 		strategic_bridge_ops._show_strategic_after_action_modal()
 		_log("[color=#66ff99][b]Strategic engagement complete! Use the After-Action Report or top-center Return button to apply outcomes on the Star Map.[/b][/color]")
 	_log("[color=yellow]Battle complete. Select any recorded cycle and choose Review battle cycle.[/color]")
+	if not replay_history.is_empty():
+		_export_replay_debug(replay_history[replay_history.size() - 1])
 	_update_status()
 	queue_redraw()
 
@@ -9522,10 +9533,14 @@ func _flush_log() -> void:
 	var bar := log_box.get_v_scroll_bar()
 	log_box.scroll_following = bar == null or bar.value + bar.page >= bar.max_value - 4.0
 	log_box.append_text(batch)
+	while log_box.get_paragraph_count() > 400:
+		log_box.remove_paragraph(0)
 	if _plain_regex == null:
 		_plain_regex = RegEx.new()
 		_plain_regex.compile("\\[[^\\]]*\\]")
 	banner += _plain_regex.sub(batch, "", true)
+	if banner.length() > 36000:
+		banner = banner.right(32000)
 	if last_log_label != null:
 		var plain_last := _plain_regex.sub(last_raw, "", true).strip_edges().split("\n")
 		last_log_label.text = plain_last[0] if plain_last.size() == 1 else "%s ..." % plain_last[0]

@@ -100,6 +100,9 @@ var _preview_refresh_accum := 0.0
 var _hover_route_key := ""
 var _hover_route_cache: Dictionary = {}
 var _heavy_refresh_accum := 0.0
+var _obj_cache_day := -999
+var _fleet_list_dirty := true
+var _last_fleets_btn_active := false
 var _last_log_head_sig := ""
 var _last_layout_scale := -1.0
 var _seen_log_count := 0
@@ -347,7 +350,12 @@ func bind_state(st: StrategicStateType) -> void:
 	tooltip_text = ""
 	drag_panning = false
 	_heavy_refresh_accum = 0.0
+	_obj_cache_day = -999
+	_fleet_list_dirty = true
 	_last_log_head_sig = ""
+	if neutral_supply_panel != null:
+		neutral_supply_panel.visible = false
+	_sync_modal_backdrop()
 	_invalidate_hover_route_cache()
 	if star_system_view != null:
 		star_system_view.close_system()
@@ -1764,6 +1772,8 @@ func _sync_panel_visibility() -> void:
 	if left_fleet_panel != null:
 		left_fleet_panel.visible = show_left
 		left_fleet_panel.offset_top = bubble_top + 40.0
+	if fleet_drawer_open and _fleet_list_dirty and state != null:
+		_refresh_fleet_list()
 	if fleet_detail_box != null:
 		fleet_detail_box.visible = has_flt
 	if bottom_system_panel != null:
@@ -2519,6 +2529,7 @@ func _process(delta: float) -> void:
 	if modal_busy:
 		drag_panning = false
 		return
+	var need_galaxy_redraw := not sim_paused or drag_panning or _auto_enter_sys_id != "" or absf(map_zoom - target_map_zoom) > 0.0008
 	if not system_view_active:
 		_preview_refresh_accum += delta
 		if _auto_enter_sys_id != "" and state.systems.has(_auto_enter_sys_id):
@@ -2597,7 +2608,8 @@ func _process(delta: float) -> void:
 			if do_heavy:
 				_heavy_refresh_accum = 0.0
 			_refresh_all(do_heavy)
-	queue_redraw()
+	if not system_view_active and need_galaxy_redraw:
+		queue_redraw()
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -3206,7 +3218,7 @@ func _refresh_top_bar() -> void:
 	var m_out := BuLogType.projected_monthly_output(state, state.player_faction)
 	var bp := BuPersType.ensure_empire_bupers(state, state.player_faction)
 	var ann_grads := BuPersType.annual_crew_graduation(state, state.player_faction)
-	var b_proj := BudgetLedgerType.compute_projection(state, state.player_faction)
+	var b_proj := BudgetLedgerType.compute_projection(state, state.player_faction, m_out)
 	empire_lbl.text = "%s (%s)" % [state.player_faction.to_upper(), str(emp["short"])]
 	empire_lbl.tooltip_text = "%s (%s)\nPros: %s\nCons: %s" % [str(emp["name"]), str(emp["short"]), str(fdef["pros"]), str(fdef["cons"])]
 	empire_lbl.add_theme_color_override("font_color", fcol)
@@ -3270,7 +3282,9 @@ func _refresh_top_bar() -> void:
 			if oni_dossier_cue_btn.visible != want_cue:
 				oni_dossier_cue_btn.visible = want_cue
 				_reposition_top_banners()
-	if objectives_btn != null:
+	var cur_day_i: int = int(floor(state.day_float))
+	if objectives_btn != null and (_obj_cache_day < 0 or abs(cur_day_i - _obj_cache_day) >= 5):
+		_obj_cache_day = cur_day_i
 		var vs := ConquestSystemType.ensure_victory_state(state)
 		var obj := ConquestSystemType.evaluate_objectives(state, state.player_faction)
 		var best_pct := roundi(maxf(float(obj["dominion_pct"]), maxf(float(obj["hegemony_pct"]), float(obj["diplomatic_pct"]))) * 100.0)
@@ -3287,7 +3301,10 @@ func _refresh_top_bar() -> void:
 			if str((state.fleets[fid_c] as Dictionary).get("faction", "")) == state.player_faction:
 				flt_cnt += 1
 		fleets_toggle_btn.text = "Fleets (%d)" % flt_cnt
-		fleets_toggle_btn.add_theme_stylebox_override("normal", CicThemeType.make_button_style("normal", fleet_drawer_open or selected_fleet_id != ""))
+		var want_f_active := fleet_drawer_open or selected_fleet_id != ""
+		if want_f_active != _last_fleets_btn_active:
+			_last_fleets_btn_active = want_f_active
+			fleets_toggle_btn.add_theme_stylebox_override("normal", CicThemeType.make_button_style("normal", want_f_active))
 	_update_speed_buttons()
 
 
@@ -3319,11 +3336,15 @@ func _refresh_all(force_heavy: bool = true) -> void:
 
 
 func _refresh_fleet_list() -> void:
-	CicWidgetsType.clear_children(fleet_list_box)
 	if sync_banner != null:
 		sync_banner.visible = sync_selected_ids.size() >= 2
 		if sync_banner.visible:
 			sync_banner_lbl.text = "SYNC (%d fleets): Right-click target star!" % sync_selected_ids.size()
+	if not fleet_drawer_open:
+		_fleet_list_dirty = true
+		return
+	_fleet_list_dirty = false
+	CicWidgetsType.clear_children(fleet_list_box)
 	for fid in state.fleets.keys():
 		var flt: Dictionary = state.fleets[fid]
 		if str(flt["faction"]) != state.player_faction:
@@ -4001,6 +4022,7 @@ func _draw() -> void:
 				draw_line(Vector2(0.0, gy), Vector2(size.x, gy), grid_col, 1.0)
 			gy += step
 	# Subtle background stars
+	var cull_r := Rect2(Vector2(-120.0, -120.0), size + Vector2(240.0, 240.0))
 	for st in star_dots:
 		var sp := _world_to_screen(Vector2(st["pos"]))
 		if sp.x >= -4.0 and sp.x <= size.x + 4.0 and sp.y >= -4.0 and sp.y <= size.y + 4.0:
@@ -4009,6 +4031,8 @@ func _draw() -> void:
 	for sid in state.systems.keys():
 		var s: Dictionary = state.systems[sid]
 		var sp := _world_to_screen(Vector2(s["pos"]))
+		if not cull_r.has_point(sp):
+			continue
 		var owner_id := str(s["owner"])
 		if owner_id != "":
 			var fcol := StrategicStateType.faction_color(owner_id)
@@ -4043,8 +4067,9 @@ func _draw() -> void:
 		var pa := _world_to_screen(Vector2((state.systems[la] as Dictionary)["pos"]))
 		var pb := _world_to_screen(Vector2((state.systems[lb] as Dictionary)["pos"]))
 		var is_wh := bool(lane["wormhole"])
-		var linfo := TradeLanesType.lane_stage_info(state, la, lb)
-		var stg := clampi(int(linfo.get("stage", 0)), 0, 4)
+		var linfo := TradeLanesType.lane_stage_readonly(state, la, lb)
+		var stg := clampi(int(linfo["stage"]), 0, 4)
+		var sdef := linfo["sdef"] as Dictionary
 		if is_wh:
 			wh_pts.append(pa)
 			wh_pts.append(pb)
@@ -4073,8 +4098,8 @@ func _draw() -> void:
 				pulse_cols.append(Color(0.45, 0.96, 1.0, 0.80))
 			else:
 				var dash_frac := minf(0.14, 12.0 / seg_len)
-				var p_spd := float(linfo.get("pulse_speed", 0.12))
-				var p_col: Color = linfo.get("pulse_color", Color(0.48, 0.82, 0.98, 0.44))
+				var p_spd := float(sdef.get("pulse_speed", 0.12))
+				var p_col: Color = sdef.get("pulse_color", Color(0.48, 0.82, 0.98, 0.44))
 				var ts := fmod(anim_t * p_spd + phase_off, 1.0)
 				var ts_end := minf(1.0, ts + dash_frac)
 				var p_a := pa if (lane_idx % 2) == 0 else pb
@@ -4179,14 +4204,21 @@ func _draw() -> void:
 				if state.systems.has(sid_w):
 					var wp_scr := _world_to_screen(Vector2((state.systems[sid_w] as Dictionary)["pos"]))
 					draw_string(font_bold, wp_scr + Vector2(-24.0, -14.0), "P%d" % (wi_b + 1), HORIZONTAL_ALIGNMENT_CENTER, 48.0, GameSettingsType.scaled_px(9), pat_col)
-	# Star system nodes
+	# Star system nodes (precompute visibility once & hoist active Flashpoint outside loop)
+	var vis_by_sys: Dictionary = {}
+	for sid_v in state.systems.keys():
+		var sv_k := str(sid_v)
+		vis_by_sys[sv_k] = FogOfWarType.system_visibility(state, state.player_faction, sv_k)
+	var fp_d := FlashpointOpsType.active_flashpoint(state)
 	for sid in state.systems.keys():
 		var s: Dictionary = state.systems[sid]
 		var sp := _world_to_screen(Vector2(s["pos"]))
+		if not cull_r.has_point(sp):
+			continue
 		var owner_id := str(s["owner"])
 		var col := Color(0.48, 0.56, 0.66) if owner_id == "" else StrategicStateType.faction_color(owner_id)
 		var base_r := 8.5 if bool(s["shipyard"]) else (6.5 if owner_id != "" else 5.0)
-		var vis_g: Dictionary = FogOfWarType.system_visibility(state, state.player_faction, str(sid))
+		var vis_g: Dictionary = vis_by_sys.get(str(sid), {}) as Dictionary
 		var sys_vis := bool(vis_g.get("visible", false))
 		var vis_reason := str(vis_g.get("reason", "dark"))
 		var vis_alpha := 0.92 if sys_vis else 0.44
@@ -4243,7 +4275,6 @@ func _draw() -> void:
 				draw_rect(q_rect, q_bg, true)
 				draw_rect(q_rect, q_bd, false, 1.8 if q_hov else 1.2)
 				draw_string(font, Vector2(q_rect.position.x, q_rect.position.y + q_h * 0.5 + float(q_fsize) * 0.36), q_txt, HORIZONTAL_ALIGNMENT_CENTER, q_w, q_fsize, q_fg)
-		var fp_d := FlashpointOpsType.active_flashpoint(state)
 		if not fp_d.is_empty() and str(fp_d.get("system_id", "")) == str(sid):
 			var fp_txt := "⚡ %s (%dd)" % [str(fp_d.get("short_title", "Flashpoint")), ceili(float(fp_d.get("days_left", 0.0)))]
 			var fp_fsize := GameSettingsType.scaled_px(9)
@@ -4317,11 +4348,13 @@ func _draw() -> void:
 	# Build 112/129: Physical Military Logistics Convoys (FoW-filtered)
 	for cid in state.convoys.keys():
 		var cnv: Dictionary = state.convoys[cid]
+		var cp_s := _world_to_screen(Vector2(cnv.get("world_pos", Vector2.ZERO)))
+		if not cull_r.has_point(cp_s):
+			continue
 		if not FogOfWarType.is_convoy_visible_galaxy(state, state.player_faction, cnv):
 			continue
 		var c_fac := str(cnv.get("faction", ""))
 		var c_col := StrategicStateType.faction_color(c_fac)
-		var cp_s := _world_to_screen(Vector2(cnv.get("world_pos", Vector2.ZERO)))
 		if str(cnv.get("transit_to", "")) == "":
 			cp_s += Vector2(0.0, 14.0)
 		if c_fac == state.player_faction and str(cnv.get("target_sys_id", "")) != "" and state.systems.has(str(cnv["target_sys_id"])):

@@ -255,6 +255,12 @@ var pending_neutral_supply_prompt: Dictionary = {} # Build 137: player prompt fo
 var pending_breakthrough_pause: bool = false # Build 153: auto-pause on player BuRes breakthrough
 var rng := RandomNumberGenerator.new()
 var _adj_cache: Dictionary = {}
+var _sys_fleets_cache: Dictionary = {}
+var _sys_fleets_frame: int = -1
+
+
+func invalidate_fleet_cache() -> void:
+	_sys_fleets_frame = -1
 
 
 static func has_save() -> bool:
@@ -487,6 +493,7 @@ func new_campaign(chosen_faction: String = "manticore", seed_val: int = 0, galax
 	pending_system_alert.clear()
 	pending_neutral_supply_prompt.clear()
 	pending_breakthrough_pause = false
+	invalidate_fleet_cache()
 	_init_empires()
 	_generate_galaxy()
 	_init_diplomacy()
@@ -1307,6 +1314,7 @@ func order_fleet_move(fleet_id: String, target_sys_id: String, keep_mission: boo
 	flt["route"] = path
 	if str(flt["transit_to"]) == "":
 		_begin_next_leg(flt)
+	invalidate_fleet_cache()
 	return true
 
 
@@ -1379,6 +1387,7 @@ func _begin_next_leg(flt: Dictionary) -> void:
 	flt["transit_wormhole"] = bool(leg["wormhole"])
 	flt["transit_progress"] = 0.0
 	flt["transit_days"] = leg_days
+	invalidate_fleet_cache()
 
 
 func step_days(dt_days: float) -> Dictionary:
@@ -1413,6 +1422,7 @@ func step_days(dt_days: float) -> Dictionary:
 				flt["world_pos"] = p1
 				# Build 129: Physically spawn arriving fleet at Hyper-Limit or Wormhole Terminus
 				var arr_pos: Vector2 = InSystemMovementType.place_on_arrival(self, flt, arrived_id, prev_from, was_wh)
+				invalidate_fleet_cache()
 				var arr_sys: Dictionary = systems[arrived_id]
 				var s_name := str(arr_sys["name"])
 				var flt_fac := str(flt["faction"])
@@ -1755,12 +1765,11 @@ func _build_system_fleets_map() -> Dictionary:
 
 
 func fleets_in_system(sys_id: String) -> Array:
-	var out: Array = []
-	for fid in fleets.keys():
-		var flt: Dictionary = fleets[fid]
-		if str(flt["transit_to"]) == "" and str(flt["system_id"]) == sys_id and not (flt["ships"] as Array).is_empty():
-			out.append(flt)
-	return out
+	var cur_f: int = Engine.get_process_frames()
+	if _sys_fleets_frame != cur_f or cur_f <= 0:
+		_sys_fleets_cache = _build_system_fleets_map()
+		_sys_fleets_frame = cur_f
+	return (_sys_fleets_cache.get(sys_id, []) as Array).duplicate()
 
 
 func _has_faction_fleet_in_system(fac: String, sys_id: String) -> bool:
@@ -1902,6 +1911,7 @@ func _resolve_ai_skirmish(a: Dictionary, b: Dictionary, sys_id: String) -> void:
 		fleets.erase(str(loser["id"]))
 	else:
 		_retreat_fleet(loser, sys_id)
+	invalidate_fleet_cache()
 	BuShipsType.cleanup_orphaned_jobs(self)
 
 
@@ -2059,6 +2069,7 @@ func auto_resolve_pending() -> Dictionary:
 			BuPersType.record_fleet_admiral_battle(self, hf, not won, enc_sys_name, opp_short_h)
 			for surv_h in (hf["ships"] as Array):
 				BuPersType.award_post_battle_officer_growth(self, surv_h as Dictionary, not won, false, enc_sys_name, opp_short_h)
+	invalidate_fleet_cache()
 	BuShipsType.cleanup_orphaned_jobs(self)
 	if not p_flts.is_empty() and p_surv == 0:
 		won = false
@@ -2324,6 +2335,7 @@ func apply_tactical_result(enc: Dictionary, result: Dictionary) -> String:
 	add_log(msg, "battle")
 	record_naval_history("battle_win" if won else "battle_loss", "Battle of %s — %s" % [str(enc_d.get("system_name", "?")), "VICTORY" if won else "DEFEAT"], "Commanded: lost %d friendly, destroyed %d hostile.%s%s%s" % [p_lost, h_lost, wipe_note, prize_note, special_note], {"won": won, "p_lost": p_lost, "h_lost": h_lost, "prizes": captured_prizes.size(), "system": str(enc_d.get("system_name", "?"))})
 	_dispatch_post_battle_couriers(pf_ids, hf_ids)
+	invalidate_fleet_cache()
 	save_to_disk()
 	return msg
 
@@ -2689,6 +2701,7 @@ func from_dict(d: Dictionary) -> bool:
 	pending_system_alert.clear()
 	pending_neutral_supply_prompt.clear()
 	pending_breakthrough_pause = false
+	invalidate_fleet_cache()
 	# Idempotently initialize / migrate Build 108–128 (v1–v6) saves to Build 129 (v7) schemas
 	_init_slice2_systems()
 	return true

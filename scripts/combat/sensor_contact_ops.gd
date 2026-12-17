@@ -13,6 +13,8 @@ const CONTACT_PULSE_COL_FRIENDLY := Color(0.55, 0.85, 1.0)
 const CONTACT_PULSE_COL_HOSTILE := Color(1.0, 0.55, 0.4)
 
 var g
+var _sight_cache_t: float = -999.0
+var _sight_cache: Dictionary = {}
 
 
 func _init(host) -> void:
@@ -477,11 +479,13 @@ func _update_contacts(dt: float) -> void:
 						seen = true
 						_note_sighting(side, sight_id, w_id[wi])
 			if not seen and (bool(target["alive"]) or is_hulk):
-				for watcher_item in watchers:
-					var watcher: Dictionary = watcher_item
-					if _ship_holds(watcher, target):
-						seen = true
-						break
+				var has_relayed_data: bool = (not (((g.sightings as Dictionary)[side] as Dictionary).get(sight_id, {}) as Dictionary).is_empty()) or (not (((g.sensor_holds as Dictionary)[side] as Dictionary).get(sight_id, []) as Array).is_empty()) or (float(p_holds_side.get(sight_id, -1.0)) > gt)
+				if has_relayed_data:
+					for watcher_item in watchers:
+						var watcher: Dictionary = watcher_item
+						if _ship_holds(watcher, target):
+							seen = true
+							break
 			g.contact_manager.update_contact(side, sight_id, seen, tgt_pos, Vector2(target["vel"]), gt, dt)
 			if seen and bool(target["alive"]) and not spotted_side.has(sight_id):
 				spotted_side[sight_id] = true
@@ -544,6 +548,10 @@ func _update_contacts(dt: float) -> void:
 					detected = true
 					break
 		g.contact_manager.update_contact(side_m, cid, detected, m_pos_v, Vector2(missile["vel"]), gt, dt, bool(missile.get("powered", true)))
+		if side_m == "friendly":
+			missile["_det_f"] = detected
+		else:
+			missile["_det_f"] = false
 		if side_m == "hostile" and detected and not missile.has("enemy_saw_at"):
 			missile["enemy_saw_at"] = gt
 			g._check_surprise(missile)
@@ -575,6 +583,7 @@ func _update_contacts(dt: float) -> void:
 # ---------- each ship's own sensor picture (Build 81, HOUSE; owner 2026-12-06) ----------
 
 func _note_sighting(side: String, target_id: String, observer_id: String) -> void:
+	_sight_cache.clear()
 	var gt: float = float(g.game_time)
 	var by_target: Dictionary = (g.sightings as Dictionary)[side]
 	if not by_target.has(target_id):
@@ -697,6 +706,7 @@ func _enemy_state_at(target: Dictionary, at_t: float) -> Dictionary:
 
 
 func _record_sensor_hold(side: String, target_id: String, origin_pos: Vector2, expire_t: float) -> void:
+	_sight_cache.clear()
 	var gt: float = float(g.game_time)
 	var p_holds: Dictionary = (g.ping_holds as Dictionary)[side]
 	p_holds[target_id] = maxf(float(p_holds.get(target_id, -1.0)), expire_t)
@@ -801,12 +811,18 @@ func _ship_sighting_info(ship: Dictionary, target: Dictionary) -> Dictionary:
 	if ship.is_empty() or target.is_empty() or _is_blind_point(target):
 		return {"held": false, "lag": INF, "pos": Vector2.ZERO, "facing": 0.0, "direct": false}
 	var gt: float = float(g.game_time)
+	if not is_equal_approx(gt, _sight_cache_t):
+		_sight_cache_t = gt
+		_sight_cache.clear()
 	var eps: float = float(g.QUEUE_EPSILON)
 	var join_s: float = float(g.SIGHT_JOIN_S)
 	var side: String = "hostile" if bool(g._is_hostile(ship)) else "friendly"
 	var target_id: String = str(target.get("id", ""))
-	var here: Vector2 = Vector2(ship["pos"])
 	var own_id: String = str(ship["id"])
+	var cache_key: String = "%s|%s|%s" % [side, own_id, target_id]
+	if _sight_cache.has(cache_key):
+		return _sight_cache[cache_key] as Dictionary
+	var here: Vector2 = Vector2(ship["pos"])
 	var best_lag: float = INF
 	var is_direct: bool = false
 	var per_target: Dictionary = ((g.sightings as Dictionary)[side] as Dictionary).get(target_id, {})
@@ -815,7 +831,9 @@ func _ship_sighting_info(ship: Dictionary, target: Dictionary) -> Dictionary:
 		for oi in range(own_spans.size() - 1, -1, -1):
 			var ospan: Array = own_spans[oi]
 			if gt >= float(ospan[0]) - eps and gt <= float(ospan[1]) + join_s:
-				return {"held": true, "lag": 0.0, "pos": Vector2(target["pos"]), "facing": float(target["facing"]), "direct": true}
+				var res_dir: Dictionary = {"held": true, "lag": 0.0, "pos": Vector2(target["pos"]), "facing": float(target["facing"]), "direct": true}
+				_sight_cache[cache_key] = res_dir
+				return res_dir
 	for observer_id in per_target.keys():
 		if str(observer_id) == own_id:
 			continue
@@ -823,8 +841,9 @@ func _ship_sighting_info(ship: Dictionary, target: Dictionary) -> Dictionary:
 		var observer: Dictionary = g._ship(str(observer_id))
 		if not observer.is_empty():
 			fallback_pos = Vector2(observer["pos"])
-		for span_item in (per_target[observer_id] as Array):
-			var span: Array = span_item
+		var obs_spans: Array = per_target[observer_id] as Array
+		for si in range(obs_spans.size() - 1, -1, -1):
+			var span: Array = obs_spans[si]
 			var tx_pos: Vector2 = fallback_pos if span.size() < 3 else Vector2(span[2])
 			var lag: float = LightSpeedType.lag_seconds(here.distance_to(tx_pos))
 			if lag >= best_lag:
@@ -833,10 +852,11 @@ func _ship_sighting_info(ship: Dictionary, target: Dictionary) -> Dictionary:
 			if news_from >= float(span[0]) - eps and news_from <= float(span[1]) + join_s:
 				best_lag = lag
 				is_direct = false
+				break
 	var s_list: Array = ((g.sensor_holds as Dictionary)[side] as Dictionary).get(target_id, [])
 	var max_sensor_t1: float = -1.0
-	for h_item in s_list:
-		var hold: Dictionary = h_item
+	for hi in range(s_list.size() - 1, -1, -1):
+		var hold: Dictionary = s_list[hi]
 		max_sensor_t1 = maxf(max_sensor_t1, float(hold["t1"]))
 		var h_lag: float = LightSpeedType.lag_seconds(here.distance_to(Vector2(hold["origin"])))
 		var h_news: float = gt - h_lag
@@ -849,9 +869,13 @@ func _ship_sighting_info(ship: Dictionary, target: Dictionary) -> Dictionary:
 		best_lag = 0.0
 		is_direct = true
 	if best_lag == INF:
-		return {"held": false, "lag": INF, "pos": Vector2(target["pos"]), "facing": float(target["facing"]), "direct": false}
+		var res_miss: Dictionary = {"held": false, "lag": INF, "pos": Vector2(target["pos"]), "facing": float(target["facing"]), "direct": false}
+		_sight_cache[cache_key] = res_miss
+		return res_miss
 	var reported: Dictionary = _enemy_state_at(target, gt - best_lag)
-	return {"held": true, "lag": best_lag, "pos": reported["pos"], "facing": reported["facing"], "direct": is_direct}
+	var res_hit: Dictionary = {"held": true, "lag": best_lag, "pos": reported["pos"], "facing": reported["facing"], "direct": is_direct}
+	_sight_cache[cache_key] = res_hit
+	return res_hit
 
 
 func _ship_holds(ship: Dictionary, target: Dictionary) -> bool:
@@ -863,8 +887,31 @@ func _viewer_sighting_info(e: Dictionary) -> Dictionary:
 		return {"held": true, "lag": 0.0, "pos": Vector2(e["pos"]), "facing": float(e["facing"]), "direct": true}
 	if (e.has("boarding") and str((e["boarding"] as Dictionary).get("side", "")) == "friendly") or (bool(e.get("captured", false)) and str(e.get("captured_by", "")) == "friendly"):
 		return {"held": true, "lag": 0.0, "pos": Vector2(e["pos"]), "facing": float(e["facing"]), "direct": true}
+	var target_id: String = str(e.get("id", ""))
+	var per_target: Dictionary = ((g.sightings as Dictionary)["friendly"] as Dictionary).get(target_id, {})
+	var s_list: Array = ((g.sensor_holds as Dictionary)["friendly"] as Dictionary).get(target_id, [])
+	var gt: float = float(g.game_time)
+	var raw_ping_t1: float = float(((g.ping_holds as Dictionary)["friendly"] as Dictionary).get(target_id, -1.0))
+	if per_target.is_empty() and s_list.is_empty() and raw_ping_t1 <= gt:
+		return {"held": false, "lag": INF, "pos": Vector2(e["pos"]), "facing": float(e["facing"]), "direct": false}
+	var p_ships: Array = g._posture_ships() as Array
+	# Fast direct-hold pass avoids relayed light-lag computation when any selected viewer sees the target directly.
+	var eps: float = float(g.QUEUE_EPSILON)
+	var join_s: float = float(g.SIGHT_JOIN_S)
+	if not per_target.is_empty():
+		for v_fast in p_ships:
+			var vf: Dictionary = v_fast
+			if vf.is_empty():
+				continue
+			var vfid: String = str(vf.get("id", ""))
+			if per_target.has(vfid):
+				var ospans: Array = per_target[vfid] as Array
+				for oi in range(ospans.size() - 1, -1, -1):
+					var ospan: Array = ospans[oi]
+					if gt >= float(ospan[0]) - eps and gt <= float(ospan[1]) + join_s:
+						return {"held": true, "lag": 0.0, "pos": Vector2(e["pos"]), "facing": float(e["facing"]), "direct": true}
 	var best: Dictionary = {"held": false, "lag": INF, "pos": Vector2(e["pos"]), "facing": float(e["facing"]), "direct": false}
-	for v_item in (g._posture_ships() as Array):
+	for v_item in p_ships:
 		var viewer: Dictionary = v_item
 		if viewer.is_empty():
 			continue

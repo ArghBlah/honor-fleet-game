@@ -91,7 +91,7 @@ static func approval_multiplier(approval: float) -> float:
 	return clampf(0.60 + (clampf(approval, 0.0, 100.0) / 100.0) * 0.80, 0.55, 1.45)
 
 
-static func compute_projection(state, faction_id: String) -> Dictionary:
+static func compute_projection(state, faction_id: String, cached_monthly_out: Dictionary = {}) -> Dictionary:
 	if not state.empires.has(faction_id):
 		return {}
 	var emp: Dictionary = state.empires[faction_id]
@@ -100,7 +100,7 @@ static func compute_projection(state, faction_id: String) -> Dictionary:
 	var appr_mult := approval_multiplier(appr)
 	var base_budget := float(emp.get("annual_budget", 1000.0))
 	var grant_cr := base_budget * appr_mult
-	var monthly_out := BuLogType.projected_monthly_output(state, faction_id)
+	var monthly_out: Dictionary = cached_monthly_out if not cached_monthly_out.is_empty() else BuLogType.projected_monthly_output(state, faction_id)
 	var monthly_trade_cr := float(monthly_out["econ_cr"])
 	var annual_trade_est := monthly_trade_cr * 12.0
 	var hull_info := BuShipsType.annual_hull_upkeep(state, faction_id)

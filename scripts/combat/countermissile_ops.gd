@@ -194,29 +194,29 @@ func _cm_options(ship: Dictionary, cover: bool, ward_id: String) -> Array:
 	var hostile_ship: bool = bool(g._is_hostile(ship))
 	var self_threatened := _ship_under_threat(ship, AUTO_CM_RANGE)
 	var now: float = float(g.game_time)
+	var ship_pos: Vector2 = Vector2(ship["pos"])
+	var auto_range_sq: float = AUTO_CM_RANGE * AUTO_CM_RANGE
 	var missiles: Array = g.missiles
 	for m in missiles:
 		if m["dead"] or bool(m.get("lost", false)) or bool(m.get("probe", false)):
 			continue
 		if bool(g._is_hostile_salvo(m)) == hostile_ship:
 			continue   # our own side's salvo
-		if bool(m.get("auto_cm_skip_%s" % sid, false)):
+		if not hostile_ship and not m.has("detected_at"):
 			continue
 		var target: Dictionary = m["target"]
-		if bool(g._is_blind_point(target)):
-			continue   # Build 81: a blind salvo threatens no ship until its seekers find one
+		if bool(g._is_blind_point(target)) or not bool(target.get("alive", false)):
+			continue
 		var tid := str(target.get("id", ""))
 		var aimed_self := tid == sid
 		var screening := (not aimed_self) and (not cover) and (tid != ward_id) and (not self_threatened)
 		if not aimed_self and not cover and tid != ward_id and not screening:
 			continue
-		if not bool(target.get("alive", false)):
+		if Vector2(m["pos"]).distance_squared_to(ship_pos) > auto_range_sq:
 			continue
-		if Vector2(m["pos"]).distance_to(Vector2(ship["pos"])) > AUTO_CM_RANGE:
+		if bool(m.get("auto_cm_skip_%s" % sid, false)):
 			continue
 		if not hostile_ship:
-			if not m.has("detected_at"):
-				continue
 			var lock_req := DefenseResolverType.cm_lock_time(ship, bool(m.get("powered", true)), str(g._grade(ship, "ATO")), int(g._alert_mod(ship)), bool(g._has_trait(ship, "hawkeye")), OfficerTraitsType.ato_lock_mod(ship) + (MissileTypesType.EW_FOUL_CM_LOCK_BONUS_S if _sensors_fouled(ship) else 0.0))
 			if now - float(m["detected_at"]) < lock_req:
 				continue
