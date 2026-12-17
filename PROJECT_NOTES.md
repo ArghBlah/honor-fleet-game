@@ -89,7 +89,7 @@ Working with the owner
 
 ## 1. Status
 
-- Latest build: 192 (**Auto-Coast Range Extension & Clear Status Reasons for Time-on-Target (ToT)**; `BUILD_LABEL` in playtest.gd reads 192; added `MissileController.min_coast_for_endurance` so ships just outside direct powered missile range automatically convert ToT shots into a shortest-needed ballistic coast (`coast X.Xs`), included endurance in `Auto ToT` calculations (`5..120 s`), cleared false `POWER SHORT` warnings when ToT auto-coasts cleanly, and replaced generic `UNAVAILABLE` with explicit `OUT OF FUEL RANGE` / `TOO FAR — CLICK AUTO ToT` / `LATE — CLICK AUTO ToT` reasons; verified via Godot 4.8 `--check-only`, live scene boot, and hygiene checks).
+- Latest build: 193 (**Pre-Battle ONI Intel Dossiers**; `BUILD_LABEL` in playtest.gd reads 193; added pure simulation module `scripts/strategic/battle_dossier.gd` and zero-scroll `scripts/strategic/ui/battle_dossier_panel.gd` inside the Pre-Battle Encounter Modal, synthesizing opposing Flag/Nemesis/CO portraits & profiles, ship-by-ship OOB/CO rosters, special threat badges, and error-bounded force estimates driven by ONI SIGINT, BuRes Sensors, Traffic Intercepts, system sensor nets, and active sweeps — with realistic Fog-of-War redactions, unverified rumors, and blackout screens when intel is low; verified via Godot 4.8 `--check-only`, live scene boot, and hygiene checks).
 - Agreed Upcoming Roadmap & Owner Ideas (recorded 2026-12-09 / 2026-12-10):
   1. **Star System Conquest, Orbital Blockades & Campaign Victory Conditions** — **BUILT in Build 118!**
   2. **Neutral Third Parties / Minor Polities (Grayson, Erewhon, Torch, Zanzibar, Alizon, Trevor's Star) — City-State System** — **BUILT in Build 119!** (Physical BuLog convoy delivery quest completion fixed in **Build 120!**)
@@ -152,6 +152,9 @@ Working with the owner
 
 ### Build history since the notes were consolidated
 
+- Build 193 (Pre-Battle ONI Intel Dossiers; 2026-12-16; verified via Godot 4.8 `--check-only`, live scene boot, and hygiene checks, not yet confirmed in Godot):
+  - **Pre-Battle ONI Dossier Simulation (`scripts/strategic/battle_dossier.gd` [NEW])**: Deterministic Fog-of-War dossier generator scoring active intel (`0..100` across `CONFIRMED`, `PARTIAL`, `FRAGMENTARY`, and `BLACKOUT`) from ONI SIGINT level, BuRes Sensors, active Traffic Intercepts, friendly system sensor nets, active Investigation sweeps, Patrol pickets, Flag sensor staff, and stealth/ambush/Q-ship/pirate penalties; outputs estimated balance ranges, Enemy Commander dossiers (preserving `portrait_id`, `scarred`, `is_spotlight`, `battles`, `battle_record`, and Nemesis watchfiles), capped OOB/CO tables with realistic partial redactions or wrong unverified rumors at low intel, and special threat badges.
+  - **Zero-Scroll Encounter Dossier Panel (`scripts/strategic/ui/battle_dossier_panel.gd` [NEW], `scripts/strategic/strategic_map_ui.gd`, `scripts/strategic/strategic_bridge_ops.gd`)**: Upgraded the Pre-Battle Encounter Modal into a 2-column Mil-Spec CIC briefing showing our Task Force & embarked Flag Officer on the left and the ONI Hostile Dossier on the right (zero `ScrollContainer`s, capped ship/contact rows with overflow counts), plus a concise 1-line ONI dossier brief logged at tactical battle launch.
 - Build 192 (Auto-Coast Range Extension & Clear Status Reasons for Time-on-Target; 2026-12-16; verified via Godot 4.8 `--check-only`, live scene boot, and hygiene checks, not yet confirmed in Godot):
   - **Auto-Coast Fuel Extension (`combat/missile_controller.gd`, `playtest.gd`, `ui/tactical_hud_ops.gd`, `ui/ship_card_ops.gd`)**: Added `min_coast_for_endurance()` so ships slightly beyond direct powered missile range (e.g. `28 / 29 s`) automatically get the minimum ballistic coast delay in `Sync impact (ToT)` mode to reach the target under power without manual `Ballistic` box toggling, raised `impact_delay_spin` max to `120 s`, factored ship endurance into `Auto ToT`, suppressed false `POWER SHORT` alarms when ToT auto-coasted the shot, and surfaced specific reasons (`OUT OF FUEL RANGE`, `TOO FAR — CLICK AUTO ToT`, `LATE — CLICK AUTO ToT`) instead of generic `UNAVAILABLE`.
 - Build 191 (Tactical Combat Depth Pack — Auto Time-on-Target Sync, Emergency Overthrust Turn/Thermal Overstress & Custom Auto-CM Response Table; 2026-12-16; verified via Godot 4.8 `--check-only`, live scene boot, and hygiene checks, not yet confirmed in Godot):
@@ -3067,7 +3070,7 @@ Not started. Listed here so they can be scheduled against the rest of section 6.
   surviving ship movement, and the probe pulse. Depends on the hex-scale decision below.
 - E. Scouts (request 4). Probes plus crew, officers, XP and manual control. Depends on D and on
   the crew and campaign systems already in place.
-- F. Intelligence dossiers (request 7). After the strategic layer starts. Not in the near term.
+- F. **BUILT in Build 193!** Intelligence dossiers (request 7): pre-battle ONI dossiers wired into the 4X Encounter Modal via `battle_dossier.gd` and `battle_dossier_panel.gd`.
 
 Why this order: A and B use the most code that already exists and give visible playtest value soon.
 C adds personality, which the campaign and dossier work will need later. D and E are the largest

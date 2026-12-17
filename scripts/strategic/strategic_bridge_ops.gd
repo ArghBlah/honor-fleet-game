@@ -385,6 +385,9 @@ func _start_strategic_battle(enc: Dictionary) -> void:
 			g.move_child(g.strategic_return_btn, g.get_child_count() - 1)
 		g._layout_tactical_hud()
 	g._log("[color=#66e0ff][b]Strategic Battle: %s vs %s in %s.[/b][/color]" % [p_label, h_label, str(enc["system_name"])])
+	var oni_log: String = str(enc.get("oni_dossier_log", ""))
+	if oni_log != "":
+		g._log(oni_log)
 	if is_fw:
 		g._log("[color=#ff8844][b]FIGHTING WITHDRAWAL: Caught off guard! Burn for the map edge to disengage and return to the Star Map.[/b][/color]")
 	if not g.active_friendly_admiral.is_empty():

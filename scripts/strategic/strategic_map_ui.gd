@@ -39,6 +39,8 @@ const FlashpointOpsType = preload("res://scripts/strategic/flashpoint_ops.gd")
 const GalacticEventsType = preload("res://scripts/strategic/galactic_events.gd")
 const PatrolOpsType = preload("res://scripts/strategic/patrol_ops.gd")
 const CicPagedListType = preload("res://scripts/ui/cic_paged_list.gd")
+const BattleDossierType = preload("res://scripts/strategic/battle_dossier.gd")
+const BattleDossierPanelType = preload("res://scripts/strategic/ui/battle_dossier_panel.gd")
 
 const FAST_HEAVY_INTERVAL := 0.28
 const GALAXY_ZOOM_MIN := 0.34
@@ -187,7 +189,7 @@ var neutral_supply_buy_btn: Button
 var _neutral_supply_fleet_id: String = ""
 var encounter_panel: MilspecPanelType
 var encounter_hdr: Label
-var encounter_body: RichTextLabel
+var encounter_dossier_panel: BattleDossierPanelType
 var encounter_cmd_btn: Button
 var encounter_auto_btn: Button
 var encounter_inspect_btn: Button
@@ -1246,10 +1248,10 @@ func _build_hud() -> void:
 	encounter_panel.anchor_right = 0.5
 	encounter_panel.anchor_top = 0.5
 	encounter_panel.anchor_bottom = 0.5
-	encounter_panel.offset_left = -300.0
-	encounter_panel.offset_right = 300.0
-	encounter_panel.offset_top = -205.0
-	encounter_panel.offset_bottom = 205.0
+	encounter_panel.offset_left = -415.0
+	encounter_panel.offset_right = 415.0
+	encounter_panel.offset_top = -275.0
+	encounter_panel.offset_bottom = 275.0
 	encounter_panel.visible = false
 	add_child(encounter_panel)
 
@@ -1262,10 +1264,10 @@ func _build_hud() -> void:
 	encounter_hdr.add_theme_font_size_override("font_size", 17)
 	encounter_hdr.add_theme_color_override("font_color", Color(1.0, 0.45, 0.35))
 	enc_v.add_child(encounter_hdr)
-	encounter_body = RichTextLabel.new()
-	encounter_body.bbcode_enabled = true
-	encounter_body.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	enc_v.add_child(encounter_body)
+	encounter_dossier_panel = BattleDossierPanelType.new()
+	encounter_dossier_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	encounter_dossier_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	enc_v.add_child(encounter_dossier_panel)
 	var enc_btns := HBoxContainer.new()
 	enc_btns.alignment = BoxContainer.ALIGNMENT_CENTER
 	enc_btns.add_theme_constant_override("separation", 14)
@@ -1565,6 +1567,7 @@ func _apply_responsive_layout(force: bool = false) -> void:
 		return
 	_last_layout_scale = sc
 	var vp_w := get_viewport_rect().size.x if get_viewport() != null and get_viewport_rect().size.x > 640.0 else 1920.0
+	var vp_h := get_viewport_rect().size.y if get_viewport() != null and get_viewport_rect().size.y > 480.0 else 1080.0
 	var bar_h := maxf(34.0, roundf(32.0 * sc))
 	top_bar.offset_top = 6.0
 	top_bar.offset_bottom = 6.0 + bar_h
@@ -1617,8 +1620,8 @@ func _apply_responsive_layout(force: bool = false) -> void:
 		status_toast_lbl.offset_top = toast_top
 		status_toast_lbl.offset_bottom = toast_top + toast_h
 	if encounter_panel != null:
-		var ew := minf(vp_w - 60.0, maxf(540.0, roundf(520.0 * sc)))
-		var eh := maxf(370.0, roundf(360.0 * sc))
+		var ew := minf(vp_w - 44.0, maxf(780.0, roundf(830.0 * sc)))
+		var eh := minf(vp_h - 40.0, maxf(520.0, roundf(555.0 * sc)))
 		encounter_panel.offset_left = -ew * 0.5
 		encounter_panel.offset_right = ew * 0.5
 		encounter_panel.offset_top = -eh * 0.5
@@ -2426,59 +2429,7 @@ func _show_encounter_modal(enc: Dictionary) -> void:
 		else:
 			encounter_hdr.text = "HOSTILE FLEET ENGAGEMENT"
 			encounter_hdr.add_theme_color_override("font_color", Color(1.0, 0.45, 0.35))
-	var pf_ids := state._encounter_fleet_ids(enc, "player_fleet_ids", "player_fleet_id")
-	var hf_ids := state._encounter_fleet_ids(enc, "hostile_fleet_ids", "hostile_fleet_id")
-	var p_names := PackedStringArray()
-	var p_lines := PackedStringArray()
-	for fid in pf_ids:
-		var pf: Dictionary = state.fleets.get(str(fid), {})
-		if pf.is_empty():
-			continue
-		p_names.append(str(pf["name"]))
-		for sh in (pf.get("ships", []) as Array):
-			p_lines.append("  • %s (%s) — %d%% hull, %d%% ammo" % [str(sh["name"]), state.class_label_for(str(sh["class_id"])), roundi(float(sh["hull_pct"])), roundi(float(sh["mag_pct"]))])
-	var h_names := PackedStringArray()
-	var h_lines := PackedStringArray()
-	for fid in hf_ids:
-		var hf: Dictionary = state.fleets.get(str(fid), {})
-		if hf.is_empty():
-			continue
-		h_names.append(str(hf["name"]))
-		for sh in (hf.get("ships", []) as Array):
-			h_lines.append("  • %s (%s) — %d%% hull" % [str(sh["name"]), state.class_label_for(str(sh["class_id"])), roundi(float(sh["hull_pct"]))])
-	var extra_brief := ""
-	if enc_kind == "convoy_ambush":
-		var c_side := str(enc.get("convoy_side", "hostile"))
-		var c_line := "  • [CARGO] %s (%s)" % [str(enc.get("convoy_name", "Supply Convoy")), str(enc.get("convoy_cargo", ""))]
-		if c_side == "friendly":
-			p_lines.append(c_line)
-			p_names.append(str(enc.get("convoy_name", "Supply Convoy")))
-			extra_brief = "\n[color=#ffd266][b]Mission:[/b] Defend our supply convoy [%s] from enemy raiders![/color]" % str(enc.get("convoy_cargo", ""))
-		else:
-			h_lines.append(c_line)
-			h_names.append(str(enc.get("convoy_name", "Supply Convoy")))
-			extra_brief = "\n[color=#66ffaa][b]Raiding Opportunity:[/b] Destroy the enemy convoy to seize 60%% of its cargo (%s)![/color]" % str(enc.get("convoy_cargo", ""))
-	elif enc_kind == "pirate_base":
-		h_names.append("Pirate Base Garrison")
-		for bsh in (enc.get("base_ships", []) as Array):
-			var bd: Dictionary = bsh
-			h_lines.append("  • %s (%s)" % [str(bd["name"]), state.class_label_for(str(bd["class_id"]))])
-		extra_brief = "\n[color=#ff88ee][b]Bounty:[/b] Destroying the Pirate Base yields +%d Cr, +%d Spares, +%d Missiles & +%.0f%% Gov Approval — and opens %s to claim![/color]" % [
-			FrontierOpsType.PIRATE_BASE_LOOT_CR, FrontierOpsType.PIRATE_BASE_LOOT_SPARES, FrontierOpsType.PIRATE_BASE_LOOT_MISSILES,
-			FrontierOpsType.PIRATE_BASE_APPROVAL_BONUS, str(enc["system_name"])]
-	var hf_name := str((StrategicStateType.FACTION_DEFS.get(str(enc["hostile_faction"]), {}) as Dictionary).get("name", "Hostiles"))
-	var pp := float(enc.get("player_power", 1.0))
-	var hp := float(enc.get("hostile_power", 1.0))
-	var odds_pct := roundi(100.0 * pp / maxf(1.0, pp + hp))
-	var p_hdr := ", ".join(p_names) if not p_names.is_empty() else "Your Force"
-	if p_names.size() >= 2:
-		p_hdr = "COMBINED FORCE (%d Groups: %s)" % [p_names.size(), p_hdr]
-	var h_hdr := ", ".join(h_names) if not h_names.is_empty() else "Hostile Force"
 	var is_ambushed := bool(enc.get("caught_off_guard", false)) or (bool(enc.get("convoy_ambush", false)) and str(enc.get("convoy_side", "")) == "friendly")
-	var ambush_brief := ""
-	if is_ambushed:
-		var a_rsn := str(enc.get("caught_off_guard_reason", "Hostiles closed inside disengagement range."))
-		ambush_brief = "\n[color=#ff7b47][b]CAUGHT OFF GUARD:[/b] %s Retreat requires a Fighting Withdrawal to the tactical map edge.[/color]" % a_rsn
 	if encounter_retreat_btn != null:
 		if is_ambushed:
 			encounter_retreat_btn.text = "Fighting Withdrawal (Battle)"
@@ -2491,10 +2442,13 @@ func _show_encounter_modal(enc: Dictionary) -> void:
 	_encounter_recon_active = false
 	if encounter_recon_banner != null:
 		encounter_recon_banner.visible = false
-	var oni_brief := OniSystemType.build_pre_battle_dossier(state, enc)
-	encounter_body.text = "[b]System:[/b] %s\n[b]Estimated Balance:[/b] %d%% friendly advantage%s%s\n%s\n\n[color=#66e0ff][b]%s[/b][/color]\n%s\n\n[color=#ff7a6b][b]%s (%s)[/b][/color]\n%s" % [
-		str(enc["system_name"]), odds_pct, extra_brief, ambush_brief, oni_brief, p_hdr, "\n".join(p_lines),
-		h_hdr, hf_name, "\n".join(h_lines)]
+	var dossier: Dictionary = BattleDossierType.build_dossier(state, enc)
+	var oni_log_line: String = str(dossier.get("tactical_log_line", ""))
+	enc["oni_dossier_log"] = oni_log_line
+	if state != null and not state.pending_encounter.is_empty():
+		state.pending_encounter["oni_dossier_log"] = oni_log_line
+	if encounter_dossier_panel != null:
+		encounter_dossier_panel.populate(state, enc, dossier)
 	encounter_panel.visible = true
 	_enforce_modal_z_order()
 	GameSettingsType.apply_scale_to_tree(encounter_panel)
