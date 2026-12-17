@@ -22,6 +22,8 @@ const INVESTIGATE_SENSOR_MULT := 1.65
 const RAIDER_STEALTH_SIGNATURE := 0.62
 const SKIRT_THREAT_RADIUS := 115.0
 const SKIRT_FORT_RADIUS := 95.0
+const HYPER_SPOOL_DAYS := 1.6
+const RAIDER_EVADE_RADIUS := 105.0
 
 
 static func sanitize_fleet(state, flt: Dictionary) -> void:
@@ -43,6 +45,7 @@ static func sanitize_fleet(state, flt: Dictionary) -> void:
 	else:
 		flt["raider_detected_by_player"] = true
 	flt["hyper_cooldown_days"] = clampf(float(flt.get("hyper_cooldown_days", 0.0)), 0.0, 15.0)
+	flt["hyper_spool_days"] = clampf(float(flt.get("hyper_spool_days", 0.0)), 0.0, 5.0)
 	flt["spotted_until_day"] = float(flt.get("spotted_until_day", -1.0))
 	flt["hold_station"] = bool(flt.get("hold_station", false))
 
@@ -1010,7 +1013,7 @@ static func _seg_min_dist(a: Vector2, b: Vector2, p: Vector2) -> float:
 	return (a + ab * t).distance_to(p)
 
 
-static func _step_raider_in_system(state, flt: Dictionary, fid: String, orr: Dictionary, orr_cache: Dictionary) -> void:
+static func _step_raider_in_system(state, flt: Dictionary, fid: String, dt_days: float, orr: Dictionary, orr_cache: Dictionary) -> void:
 	var fac: String = str(flt.get("faction", ""))
 	if fac == str(state.player_faction) or str(flt.get("transit_to", "")) != "":
 		return
@@ -1043,14 +1046,31 @@ static func _step_raider_in_system(state, flt: Dictionary, fid: String, orr: Dic
 		elif fp < raider_pwr * 0.72 or (fac == "pirates" and bool(ofd.get("qship_disguised", false))):
 			weak_targets.append(ofd)
 
-	# 1. Evade / break off if a stronger defender closes in (respect hyper-drive recharge cooldown & clear the HL before jumping)
-	if closest_strong_d <= 145.0:
+	# 1. Evade / break off if a stronger defender closes in (burn to HL, then spool hyper-drive for 1.6d before jumping)
+	if cur_p.length() < hl_r - 16.0:
+		flt["hyper_spool_days"] = 0.0
+	var raw_ev_o: Variant = flt.get("sys_order", {})
+	var ev_okind: String = str((raw_ev_o as Dictionary).get("kind", "")) if typeof(raw_ev_o) == TYPE_DICTIONARY else ""
+	var already_evading: bool = (ev_okind == "retreat_hyper" or ev_okind == "spool_hyper")
+	if closest_strong_d <= RAIDER_EVADE_RADIUS or (already_evading and closest_strong_d <= 155.0):
 		flt["raider_mode"] = "skirt"
 		var away: Vector2 = (cur_p - closest_strong_p).normalized() if cur_p.distance_to(closest_strong_p) > 1.0 else cur_p.normalized()
-		var can_emergency_jump: bool = float(flt.get("hyper_cooldown_days", 0.0)) <= 0.01 and cur_p.length() >= hl_r - 6.0 and closest_strong_d > InSystemMovementType.CONTACT_RADIUS + 18.0
-		if can_emergency_jump and (flt.get("route", []) as Array).is_empty():
-			pick_raider_move(state, flt)
-			return
+		if cur_p.length() >= hl_r - 8.0 and float(flt.get("hyper_cooldown_days", 0.0)) <= 0.01 and (flt.get("route", []) as Array).is_empty():
+			if closest_strong_d > InSystemMovementType.CONTACT_RADIUS + 10.0:
+				var sp_d: float = float(flt.get("hyper_spool_days", 0.0)) + dt_days
+				flt["hyper_spool_days"] = sp_d
+				flt["_spool_ticked_day"] = float(state.day_float)
+				if sp_d >= HYPER_SPOOL_DAYS:
+					flt["hyper_spool_days"] = 0.0
+					pick_raider_move(state, flt)
+					return
+				flt["sys_order"] = {
+					"kind": "spool_hyper",
+					"target_id": "",
+					"target_pos": cur_p,
+					"label": "Spooling Hyper-Drive",
+				}
+				return
 		var escape_p: Vector2 = (cur_p + away * 120.0)
 		if escape_p.length() > hl_r + 12.0:
 			escape_p = escape_p.normalized() * (hl_r + 12.0)
@@ -1164,7 +1184,7 @@ static func _step_raider_in_system(state, flt: Dictionary, fid: String, orr: Dic
 	flt["ai_wait"] = minf(float(flt.get("ai_wait", 8.0)), 3.0)
 
 
-static func try_ai_depart_from_hyper_limit(state, flt: Dictionary) -> bool:
+static func try_ai_depart_from_hyper_limit(state, flt: Dictionary, dt_days: float = 0.0) -> bool:
 	if state == null or flt.is_empty():
 		return true
 	if str(flt.get("role", "patrol")) == "guard":
@@ -1177,15 +1197,18 @@ static func try_ai_depart_from_hyper_limit(state, flt: Dictionary) -> bool:
 	var orr: Dictionary = SystemOrreryDataType.build_system_orrery(state, sid)
 	var hl_r: float = float(orr.get("hyper_limit_radius", SystemOrreryDataType.HYPER_LIMIT_RADIUS))
 	var flt_pwr: float = maxf(1.0, float(state.fleet_power(flt)))
+	var any_hostile_in_sys: bool = false
 	for oflt_item in state.fleets_in_system(sid):
 		var ofd: Dictionary = oflt_item
 		var ofac: String = str(ofd.get("faction", ""))
 		if ofac == fac or not bool(state.is_hostile_in_system(fac, ofac, sid)):
 			continue
+		any_hostile_in_sys = true
 		var opos: Vector2 = InSystemMovementType.ensure_fleet_pos(state, ofd)
-		if cur_p.distance_to(opos) <= InSystemMovementType.CONTACT_RADIUS + 18.0 and float(state.fleet_power(ofd)) > flt_pwr * 0.65:
+		if cur_p.distance_to(opos) <= InSystemMovementType.CONTACT_RADIUS + 10.0 and float(state.fleet_power(ofd)) > flt_pwr * 0.65:
 			return false
 	if cur_p.length() < hl_r - 14.0:
+		flt["hyper_spool_days"] = 0.0
 		var raw_o: Variant = flt.get("sys_order", {})
 		var okind: String = str((raw_o as Dictionary).get("kind", "")) if typeof(raw_o) == TYPE_DICTIONARY else ""
 		if okind != "retreat_hyper" and okind != "attack_fleet" and okind != "raid" and okind != "skirt":
@@ -1197,6 +1220,22 @@ static func try_ai_depart_from_hyper_limit(state, flt: Dictionary) -> bool:
 				"label": "Burn to Hyper-Limit",
 			}
 		return false
+	if any_hostile_in_sys:
+		var sp_d: float = float(flt.get("hyper_spool_days", 0.0))
+		if sp_d < HYPER_SPOOL_DAYS:
+			if absf(float(flt.get("_spool_ticked_day", -999.0)) - float(state.day_float)) > 0.0001:
+				sp_d += dt_days
+				flt["hyper_spool_days"] = sp_d
+				flt["_spool_ticked_day"] = float(state.day_float)
+			if sp_d < HYPER_SPOOL_DAYS:
+				flt["sys_order"] = {
+					"kind": "spool_hyper",
+					"target_id": "",
+					"target_pos": cur_p,
+					"label": "Spooling Hyper-Drive",
+				}
+				return false
+	flt["hyper_spool_days"] = 0.0
 	return true
 
 
@@ -1239,7 +1278,7 @@ static func step_days(state, dt_days: float) -> void:
 					if not orr_cache.has(esid):
 						orr_cache[esid] = SystemOrreryDataType.build_system_orrery(state, esid)
 					var eorr: Dictionary = orr_cache[esid] as Dictionary
-					_step_raider_in_system(state, flt, fid, eorr, orr_cache)
+					_step_raider_in_system(state, flt, fid, dt_days, eorr, orr_cache)
 					if str(flt.get("raider_mode", "")) == "skirt":
 						var epos: Vector2 = InSystemMovementType.ensure_fleet_pos(state, flt, orr_cache)
 						var is_spot_e: bool = float(flt.get("spotted_until_day", -1.0)) >= float(state.day_float)
@@ -1253,4 +1292,5 @@ static func step_days(state, dt_days: float) -> void:
 				else:
 					flt["raider_detected_by_player"] = true
 			else:
+				flt["hyper_spool_days"] = 0.0
 				flt["raider_detected_by_player"] = true

@@ -1505,9 +1505,16 @@ func _draw() -> void:
 			var br := 14.0
 			var bcol := accent_s if is_sel else accent_p
 			draw_arc(fp, br, 0.0, TAU, 24, bcol, 1.8 if is_sel else 1.2, true)
+		var is_spool := bool(fd.get("spooling", false))
+		if is_spool:
+			var sp_frac: float = clampf(float(fd.get("spool_pct", 0)) / 100.0, 0.08, 1.0)
+			var sp_pulse: float = 0.68 + 0.32 * sin(anim_time * 7.0)
+			draw_arc(fp, 17.5, -PI * 0.5, -PI * 0.5 + TAU * sp_frac, 24, Color(0.98, 0.62, 1.0, 0.90 * sp_pulse), 2.1, true)
 		var f_lbl := "%s (%d)" % [str(fd.get("name", fid)), int(fd.get("ship_count", 0))]
 		if str(fd.get("transit_label", "")) != "":
 			f_lbl += " " + str(fd["transit_label"])
+		elif is_spool:
+			f_lbl += " [HYPER %d%%]" % int(fd.get("spool_pct", 0))
 		elif is_swp:
 			f_lbl += " [SWEEP %d%%]" % int(fd.get("sweep_pct", 0))
 		elif bool(fd.get("patrolling", false)) and (ord_kind == "" or ord_kind == "move"):

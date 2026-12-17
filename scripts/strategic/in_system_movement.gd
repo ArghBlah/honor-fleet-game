@@ -206,6 +206,7 @@ static func place_on_arrival(state, flt: Dictionary, sys_id: String, from_sys_id
 	flt["sys_vel_dir"] = (-spawn_pos).normalized() if spawn_pos.length() > 1.0 else Vector2.UP
 	flt["sys_order"] = {}
 	flt["hyper_cooldown_days"] = 0.6 if via_wormhole else 2.8
+	flt["hyper_spool_days"] = 0.0
 	flt["hold_station"] = false
 	flt.erase("_last_intercept_id")
 	flt.erase("_neutral_supply_prompted_sys")
@@ -341,7 +342,7 @@ static func step_days(state, dt_days: float) -> void:
 					}
 					flt["sys_order"] = ord
 
-			if kind == "":
+			if kind == "" or kind == "spool_hyper":
 				continue
 
 			# Resolve dynamic target position for tracking orders
@@ -363,6 +364,8 @@ static func step_days(state, dt_days: float) -> void:
 			var delta := dest - cur_p
 			var dist := delta.length()
 			var max_step := fleet_in_system_speed(flt) * dt_days
+			if kind == "attack_fleet" and fac == str(state.player_faction):
+				max_step *= 1.18
 			if dist > 2.0:
 				var dir := delta / dist
 				flt["sys_vel_dir"] = dir
@@ -445,6 +448,7 @@ static func deserialize_fleet_in_system(flt: Dictionary) -> void:
 	elif typeof(dp_raw) != TYPE_VECTOR2:
 		flt.erase("depart_sys_pos")
 	flt["hyper_cooldown_days"] = clampf(float(flt.get("hyper_cooldown_days", 0.0)), 0.0, 15.0)
+	flt["hyper_spool_days"] = clampf(float(flt.get("hyper_spool_days", 0.0)), 0.0, 5.0)
 	flt["hold_station"] = bool(flt.get("hold_station", false))
 	var sv_raw = flt.get("sys_vel_dir", null)
 	if typeof(sv_raw) == TYPE_DICTIONARY:

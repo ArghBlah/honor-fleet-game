@@ -1357,6 +1357,7 @@ func _begin_next_leg(flt: Dictionary) -> void:
 		return
 	var dep_pos: Vector2 = InSystemMovementType.ensure_fleet_pos(self, flt)
 	flt["depart_sys_pos"] = dep_pos
+	flt["hyper_spool_days"] = 0.0
 	flt["hold_station"] = false
 	flt.erase("_last_intercept_id")
 	var leg_days := float(leg["days"])
@@ -1454,7 +1455,7 @@ func step_days(dt_days: float) -> Dictionary:
 				if float(flt.get("hyper_cooldown_days", 0.0)) <= 0.01:
 					flt["ai_wait"] = maxf(0.0, float(flt.get("ai_wait", 10.0)) - dt_days)
 					if float(flt["ai_wait"]) <= 0.0:
-						if PatrolOpsType.try_ai_depart_from_hyper_limit(self, flt):
+						if PatrolOpsType.try_ai_depart_from_hyper_limit(self, flt, dt_days):
 							_ai_pick_next_move(flt)
 	# 1a. Advance physical military supply convoys BEFORE fleet encounters so escorts & convoys arrive together!
 	var c_enc := LogisticsConvoysType.step_days(self, dt_days)

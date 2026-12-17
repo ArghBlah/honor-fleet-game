@@ -544,6 +544,7 @@ static func collect_live_entities(state, sys_id: String, orrery: Dictionary, sim
 			swp_pct = roundi(clampf(float(inv_d.get("days_done", 0.0)) / maxf(1.0, float(inv_d.get("days_total", 8.0))), 0.0, 1.0) * 100.0)
 		var raw_pat: Variant = flt.get("patrol", {})
 		var is_pat: bool = typeof(raw_pat) == TYPE_DICTIONARY and bool((raw_pat as Dictionary).get("active", false)) and not bool((raw_pat as Dictionary).get("paused", false))
+		var sp_days: float = float(flt.get("hyper_spool_days", 0.0))
 		out_fleets.append({
 			"id": fid,
 			"name": str(flt.get("name", fid)),
@@ -561,6 +562,8 @@ static func collect_live_entities(state, sys_id: String, orrery: Dictionary, sim
 			"sweep_pct": swp_pct,
 			"patrolling": is_pat,
 			"raider_skirt": str(flt.get("raider_mode", "")) == "skirt",
+			"spooling": sp_days > 0.01,
+			"spool_pct": roundi(clampf(sp_days / 1.6, 0.0, 1.0) * 100.0),
 		})
 
 	# Also include fleets currently departing from or arriving at sys_id near the Hyper-Limit / Wormhole.
@@ -591,12 +594,6 @@ static func collect_live_entities(state, sys_id: String, orrery: Dictionary, sim
 		var pos_t := Vector2.ZERO
 		var vel_t := Vector2.UP
 		if departing:
-			var exit_pos := Vector2.ZERO
-			if is_wh_t and not wh_node.is_empty():
-				exit_pos = Vector2(wh_node["pos"])
-			else:
-				var ex_ang_d := _exit_angle_for_neighbor(orrery, other_id)
-				exit_pos = Vector2.from_angle(ex_ang_d + 0.06) * (hl_r + 14.0)
 			var dep_start := Vector2.ZERO
 			var dep_raw: Variant = flt_t.get("depart_sys_pos", null)
 			if typeof(dep_raw) == TYPE_VECTOR2 and (dep_raw as Vector2).length() > 1.0:
@@ -608,6 +605,14 @@ static func collect_live_entities(state, sys_id: String, orrery: Dictionary, sim
 			else:
 				var ex_ang_fb := _exit_angle_for_neighbor(orrery, other_id)
 				dep_start = Vector2.from_angle(ex_ang_fb + 0.06) * (hl_r * 0.72)
+			var exit_pos := Vector2.ZERO
+			if is_wh_t and not wh_node.is_empty():
+				exit_pos = Vector2(wh_node["pos"])
+			elif dep_start.length() >= hl_r - 22.0:
+				exit_pos = dep_start.normalized() * (hl_r + 24.0)
+			else:
+				var ex_ang_d := _exit_angle_for_neighbor(orrery, other_id)
+				exit_pos = Vector2.from_angle(ex_ang_d + 0.06) * (hl_r + 14.0)
 			var dep_t := clampf(frac / (0.50 if is_wh_t else 0.22), 0.0, 1.0)
 			pos_t = dep_start.lerp(exit_pos, dep_t)
 			var d_vec := exit_pos - dep_start
