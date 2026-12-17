@@ -214,7 +214,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "181"
+const BUILD_LABEL := "182"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -10171,6 +10171,8 @@ func _draw_ew_bursts_pods_and_debris(mid_world: Vector2, mid_screen: Vector2, px
 
 
 func _add_shimmer(target: Dictionary, side: String, hits: int) -> void:
+	if hits > 0 and not target.is_empty():
+		target["cad_hit_until_ms"] = Time.get_ticks_msec() + 360
 	if hits <= 0 or not (side in ["port", "starboard", "wedge"]):
 		return
 	# Keep the list short in big fights: one shimmer per ship and side, refreshed by new hits.
@@ -11703,6 +11705,8 @@ func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font, lag_s: float
 	var use_facing := float(s["facing"]) if is_nan(facing_override) else facing_override
 	var lag_note := " (-%ds)" % roundi(lag_s) if lag_s >= 1.0 else ""
 	var use_cad := GameSettingsType.ship_cad_enabled()
+	var cad_flash := clampf(float(int(s.get("cad_hit_until_ms", 0)) - Time.get_ticks_msec()) / 360.0, 0.0, 1.0)
+	var cad_hull_frac := _health_fraction(s)
 	# Build 76: struck and captured ships stay on the map as dimmed hulls (they can be boarded).
 	if _is_hulk(s):
 		var hulk_tons := _ship_tons(s)
@@ -11712,7 +11716,7 @@ func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font, lag_s: float
 			draw_colored_polygon(ShipSilhouetteType.diamond(sc, maxf(6.0, hulk_len * 0.7)), Color(dim, 0.4))
 		else:
 			if use_cad:
-				ShipCadRendererType.draw_ship(self, s, hulk_tons, sc, use_facing, hulk_len, dim, _side_faction(_is_hostile(s)), QShipOpsType.is_disguised(s))
+				ShipCadRendererType.draw_ship(self, s, hulk_tons, sc, use_facing, hulk_len, dim, _side_faction(_is_hostile(s)), QShipOpsType.is_disguised(s), 0.0, cad_flash, 0.15)
 			else:
 				_draw_silhouette(hulk_tons, sc, use_facing, hulk_len, dim)
 			if vector_vfx != null:
@@ -11753,15 +11757,16 @@ func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font, lag_s: float
 	var half_len := _ship_half_length(tons, ship_scale)
 	var is_q_disg := QShipOpsType.is_disguised(s)
 	if use_cad:
+		var cad_wedge := _wedge_strength(s)
 		if is_q_disg:
 			var merch_tint := Color(0.95, 0.78, 0.38, 0.96) if not _is_hostile(s) else Color(0.92, 0.62, 0.34, 0.96)
-			ShipCadRendererType.draw_ship(self, s, tons, sc, use_facing, half_len, merch_tint, _side_faction(_is_hostile(s)), true)
+			ShipCadRendererType.draw_ship(self, s, tons, sc, use_facing, half_len, merch_tint, _side_faction(_is_hostile(s)), true, cad_wedge, cad_flash, cad_hull_frac)
 		elif bool(s.get("is_lac_squadron", false)):
 			var lac_hl := clampf(half_len * 0.72, 5.5, 16.0)
-			ShipCadRendererType.draw_ship(self, s, tons, sc, use_facing, lac_hl, col, _side_faction(_is_hostile(s)), false)
+			ShipCadRendererType.draw_ship(self, s, tons, sc, use_facing, lac_hl, col, _side_faction(_is_hostile(s)), false, 0.85, cad_flash, cad_hull_frac)
 		else:
 			_draw_wedge_glow(s, tons, sc, half_len)
-			ShipCadRendererType.draw_ship(self, s, tons, sc, use_facing, half_len, col, _side_faction(_is_hostile(s)), false)
+			ShipCadRendererType.draw_ship(self, s, tons, sc, use_facing, half_len, col, _side_faction(_is_hostile(s)), false, cad_wedge, cad_flash, cad_hull_frac)
 	elif is_q_disg:
 		var merch_pts := ShipSilhouetteType.place_points(QShipOpsType.merchant_outline(), sc, use_facing, half_len)
 		var merch_fill := Color(0.86, 0.70, 0.34, 0.90) if not _is_hostile(s) else Color(0.84, 0.56, 0.30, 0.90)

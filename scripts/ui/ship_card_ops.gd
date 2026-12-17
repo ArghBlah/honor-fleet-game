@@ -12,6 +12,7 @@ const MissileTypesType = preload("res://scripts/combat/missile_types.gd")
 const QShipOpsType = preload("res://scripts/combat/qship_ops.gd")
 const FireControlLinksType = preload("res://scripts/combat/fire_control_links.gd")
 const PortraitLibraryType = preload("res://scripts/ui/portrait_library.gd")
+const ShipCadRendererType = preload("res://scripts/ui/ship_cad_renderer.gd")
 const BoardingType = preload("res://scripts/combat/boarding.gd")
 const SilentRunningType = preload("res://scripts/combat/silent_running.gd")
 const StealthType = preload("res://scripts/combat/stealth.gd")
@@ -125,6 +126,10 @@ func _ship_card_data(sh: Dictionary) -> Dictionary:
 		"wedge_side": str(sh.get("wedge_side", "")),
 		"wedge_rolling": float(sh.get("wedge_roll_left", 0.0)) > 0.0,
 		"wedge_target": str(sh.get("wedge_target", "")),
+		"class_id": str(d.get("class_id", "")),
+		"ship_faction": ShipCadRendererType.resolve_faction(sh, str(g._side_faction(bool(g._is_hostile(sh))))),
+		"ship_tier": ShipCadRendererType.resolve_tier(sh, int(g._ship_tons(sh)), QShipOpsType.is_disguised(sh)),
+		"ship_tons": int(g._ship_tons(sh)),
 	}
 
 

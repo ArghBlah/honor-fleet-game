@@ -10,6 +10,8 @@ const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
 const CicPagedListType = preload("res://scripts/ui/cic_paged_list.gd")
 const CicThemeType = preload("res://scripts/ui/cic_theme.gd")
 const CicWidgetsType = preload("res://scripts/ui/cic_widgets.gd")
+const ShipPlatePreviewType = preload("res://scripts/ui/ship_plate_preview.gd")
+const ShipArtLibraryType = preload("res://scripts/ui/ship_art_library.gd")
 
 signal design_saved(msg: String)
 
@@ -31,6 +33,7 @@ var space_bar: ProgressBar
 var slots_box: VBoxContainer
 var specs_box: RichTextLabel
 var grid_preview: HitGridPreviewType
+var plate_preview: ShipPlatePreviewType
 var err_lbl: Label
 var save_btn: Button
 
@@ -273,6 +276,9 @@ func _build_ui() -> void:
 	rh.add_theme_color_override("font_color", Color(1.0, 0.88, 0.45))
 	CicThemeType.apply_bold(rh)
 	rh_strip.add_child(rh)
+	plate_preview = ShipPlatePreviewType.new()
+	plate_preview.custom_minimum_size = Vector2(290.0, 114.0)
+	rv.add_child(plate_preview)
 	specs_box = RichTextLabel.new()
 	specs_box.bbcode_enabled = true
 	specs_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -537,6 +543,19 @@ func _refresh_editor() -> void:
 			)
 			hb.add_child(plus_b)
 
+	if plate_preview != null:
+		var p_col := Color(0.28, 0.92, 0.68) if (is_clac or is_lac) else (Color(0.35, 0.90, 1.0) if is_pod else Color(0.95, 0.80, 0.36))
+		plate_preview.configure(
+			str(state.player_faction),
+			hf,
+			str(d.get("class_id", "")),
+			str(d.get("name", "Custom Design")),
+			str(ev["role"]),
+			p_col,
+			is_pod,
+			is_clac,
+			is_lac
+		)
 	var spec_lines := PackedStringArray([
 		"[b]Displacement:[/b] %d kt  (%s · Scale %d · %d Hull Boxes)" % [roundi(float(ev["tons"]) / 1000.0), str(ev["role"]), int(ev["scale"]), int(ev["hull_boxes"])],
 		"[b]Broadside:[/b] %dM · %dL · %dG   |   [b]Chase:[/b] %dM · %dL · %dG" % [

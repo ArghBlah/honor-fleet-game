@@ -8,6 +8,8 @@ const ShipMeterType = preload("res://scripts/ui/meter.gd")
 const TubeGridType = preload("res://scripts/ui/tube_grid.gd")
 const CicThemeType = preload("res://scripts/ui/cic_theme.gd")
 const PortraitFrameType = preload("res://scripts/ui/portrait_frame.gd")
+const ShipArtLibraryType = preload("res://scripts/ui/ship_art_library.gd")
+const ShipCadRendererType = preload("res://scripts/ui/ship_cad_renderer.gd")
 
 const TAB_ORDER: Array[String] = ["status", "weapons", "crew"]
 const TAB_LABELS := {"status": "STATUS", "weapons": "WEAPONS", "crew": "CREW"}
@@ -401,6 +403,29 @@ func _draw_tab_bar(font: Font, c_elev: Color, c_edge: Color, c_acc: Color, c_tit
 func _draw_wedge_schematic(font: Font, intel: String, top: float, c_elev: Color, c_edge: Color, c_acc: Color, c_warn: Color, c_alert: Color, c_good: Color, c_title: Color, c_label: Color, c_dim: Color) -> void:
 	var box := Rect2(12.0, top, size.x - 24.0, SCHEMATIC_H)
 	draw_rect(box, Color(c_elev.r, c_elev.g, c_elev.b, 0.58))
+	if intel != "none":
+		var ship_fac := str(data.get("ship_faction", "manticore"))
+		var ship_tier := str(data.get("ship_tier", "cruiser"))
+		var ship_cid := str(data.get("class_id", ""))
+		var hero_plate := ShipArtLibraryType.load_ship_plate(ship_fac, ship_tier, ship_cid)
+		if hero_plate != null:
+			ShipArtLibraryType.draw_cover_texture(self, hero_plate, box.grow(-1.0), Color(0.95, 0.96, 1.0, 0.88))
+			draw_rect(box.grow(-1.0), Color(0.03, 0.05, 0.09, 0.56))
+			draw_rect(Rect2(box.position.x + 1.0, box.position.y + 1.0, 78.0, box.size.y - 2.0), Color(0.02, 0.04, 0.07, 0.36))
+			draw_rect(Rect2(box.end.x - 79.0, box.position.y + 1.0, 78.0, box.size.y - 2.0), Color(0.02, 0.04, 0.07, 0.36))
+		else:
+			var mock_ship := {
+				"id": "card_%s_%s" % [ship_fac, ship_tier],
+				"alive": bool(data.get("alive", true)),
+				"pod_layer": ship_tier == "podnought",
+				"pods_max": int(data.get("pods_max", 0)),
+				"pods_left": int(data.get("pods_left", 0)),
+				"clac_carrier": ship_tier == "clac",
+				"is_lac_squadron": ship_tier == "lac",
+				"data": {"navy": ship_fac, "type": ship_tier.to_upper()},
+			}
+			var bg_tons := maxi(40000, int(data.get("ship_tons", 350000)))
+			ShipCadRendererType.draw_ship(self, mock_ship, bg_tons, Vector2(box.position.x + box.size.x * 0.50, box.position.y + box.size.y * 0.52), 0.0, box.size.x * 0.32, Color(c_acc.r, c_acc.g, c_acc.b, 0.24), ship_fac, ship_tier == "merchant", 0.5, 0.0, 1.0)
 	draw_rect(box, c_edge, false, 1.0)
 	draw_string(font, Vector2(box.position.x + 8.0, box.position.y + 14.0), "WEDGE / SIDEWALLS", HORIZONTAL_ALIGNMENT_LEFT, -1.0, 10, c_label)
 
