@@ -747,11 +747,18 @@ func _update_status() -> void:
 		]
 		if cm_visible:
 			estimate_tiles.append({"label": "CM %d%%" % int(g.cm_spin.value), "value": "%d of %d   ~%.1f kills" % [cm_cost, cm_available, float(g._cm_probable(estimate_shooter, float(g.cm_spin.value)))], "warn": not cm_ready_at_selected})
-		if not bool(g.ballistic_check.button_pressed) and powered_needed > endurance:
+		var tot_auto_coasted: bool = false
+		var impact_summary: String = ""
+		if g.sync_mode_option.selected == 1:
+			var cur_plan: Dictionary = g._impact_plan_for_ship(estimate_shooter)
+			if bool(cur_plan["feasible"]) and bool(cur_plan["within_cycle"]) and bool(cur_plan["within_endurance"]) and str(cur_plan.get("stagger_mode", "")) == "coast":
+				tot_auto_coasted = true
+			impact_summary = str(g._impact_plan_summary())
+		if not bool(g.ballistic_check.button_pressed) and powered_needed > endurance and not tot_auto_coasted:
 			estimate_tiles.append({"label": "POWER SHORT", "value": "%.0f / %.0f s" % [endurance, powered_needed], "warn": true})
 		if g.sync_mode_option.selected == 1:
-			var impact_summary: String = str(g._impact_plan_summary())
-			estimate_tiles.append({"label": "ToT SYNC", "value": impact_summary, "warn": "UNAVAILABLE" in impact_summary})
+			var tot_warn: bool = ("OUT OF FUEL" in impact_summary) or ("TOO FAR" in impact_summary) or ("LATE" in impact_summary) or ("UNAVAILABLE" in impact_summary)
+			estimate_tiles.append({"label": "ToT SYNC", "value": impact_summary, "warn": tot_warn})
 		elif g.sync_mode_option.selected == 2:
 			var link_ok: int = 0
 			var link_group: Array = g._launch_group_ships()

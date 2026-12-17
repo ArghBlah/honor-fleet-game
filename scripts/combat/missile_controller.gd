@@ -66,6 +66,59 @@ static func launch_delay_for_impact(shooter_pos: Vector2, shooter_vel: Vector2, 
 	}
 
 
+static func min_coast_for_endurance(shooter_pos: Vector2, shooter_vel: Vector2, target_pos: Vector2, target_vel: Vector2, launch_delay: float, drive_speed: float, ballistic_launch_speed: float, endurance: float, base_coast: float = 0.0) -> Dictionary:
+	var est0: Dictionary = estimate_flight_time(
+		shooter_pos, shooter_vel, target_pos, target_vel,
+		launch_delay, base_coast > 0.0, base_coast, drive_speed, ballistic_launch_speed)
+	if float(est0["powered_time"]) <= endurance:
+		return {"ok": true, "coast": base_coast, "est": est0}
+	var lo: float = maxf(0.5, base_coast)
+	var hi: float = -1.0
+	for p_item in [2.0, 5.0, 10.0, 16.0, 24.0, 34.0, 46.0, 60.0]:
+		var probe: float = float(p_item)
+		if probe <= base_coast:
+			continue
+		var est_p: Dictionary = estimate_flight_time(
+			shooter_pos, shooter_vel, target_pos, target_vel,
+			launch_delay, true, probe, drive_speed, ballistic_launch_speed)
+		if float(est_p["powered_time"]) <= endurance * 0.98:
+			hi = probe
+			break
+		lo = probe
+	if hi < 0.0:
+		return {"ok": false, "coast": base_coast, "est": est0}
+	for _it in range(6):
+		var mid: float = (lo + hi) * 0.5
+		var est_m: Dictionary = estimate_flight_time(
+			shooter_pos, shooter_vel, target_pos, target_vel,
+			launch_delay, true, mid, drive_speed, ballistic_launch_speed)
+		if float(est_m["powered_time"]) <= endurance * 0.98:
+			hi = mid
+		else:
+			lo = mid
+	var best_coast: float = clampf(ceilf(hi * 2.0) * 0.5, maxf(0.5, base_coast), 60.0)
+	var est_best: Dictionary = estimate_flight_time(
+		shooter_pos, shooter_vel, target_pos, target_vel,
+		launch_delay, true, best_coast, drive_speed, ballistic_launch_speed)
+	return {"ok": float(est_best["powered_time"]) <= endurance, "coast": best_coast, "est": est_best}
+
+
+static func _finish_tot_fail_plan(plan: Dictionary, cycle_seconds: float) -> Dictionary:
+	var within_cyc: bool = float(plan["launch_delay"]) <= cycle_seconds + 0.01
+	var within_end: bool = float(plan["powered_time"]) <= float(plan.get("endurance", 999.0))
+	plan["within_cycle"] = within_cyc
+	plan["within_endurance"] = within_end
+	if not within_end:
+		plan["reason"] = "OUT OF FUEL RANGE"
+	elif not bool(plan["feasible"]):
+		plan["reason"] = "TOO FAR — CLICK AUTO ToT"
+	elif not within_cyc:
+		plan["reason"] = "LATE — CLICK AUTO ToT"
+	else:
+		plan["reason"] = ""
+	return plan
+
+
 static func tot_launch_plan(shooter_pos: Vector2, shooter_vel: Vector2, target_pos: Vector2, target_vel: Vector2, desired_impact_delay: float, ballistic: bool, activation_delay: float, drive_speed: float, ballistic_launch_speed: float, cycle_seconds: float, endurance: float) -> Dictionary:
 	var plan: Dictionary = launch_delay_for_impact(
 		shooter_pos, shooter_vel, target_pos, target_vel,
@@ -74,11 +127,12 @@ static func tot_launch_plan(shooter_pos: Vector2, shooter_vel: Vector2, target_p
 	plan["use_ballistic"] = ballistic
 	plan["use_activation"] = activation_delay
 	plan["stagger_mode"] = "launch" if bool(plan["feasible"]) else "none"
+	plan["reason"] = ""
 	var l_delay: float = float(plan["launch_delay"])
 	var p_time: float = float(plan["powered_time"])
-	if bool(plan["feasible"]) and l_delay <= cycle_seconds + 0.01:
+	if bool(plan["feasible"]) and l_delay <= cycle_seconds + 0.01 and p_time <= endurance:
 		plan["within_cycle"] = true
-		plan["within_endurance"] = p_time <= endurance
+		plan["within_endurance"] = true
 		return plan
 	# If this ship is much closer than the farthest salvo target, hold at half-cycle and stagger via ballistic coast.
 	if bool(plan["feasible"]) and l_delay > cycle_seconds + 0.01:
@@ -92,22 +146,74 @@ static func tot_launch_plan(shooter_pos: Vector2, shooter_vel: Vector2, target_p
 		est = estimate_flight_time(shooter_pos, shooter_vel, target_pos, target_vel, clamped_launch, true, coast_guess, drive_speed, ballistic_launch_speed)
 		var coast_snapped: float = snappedf(coast_guess, 0.1)
 		var est_p_time: float = float(est["powered_time"])
-		return {
-			"launch_delay": clamped_launch,
-			"estimated_impact_delay": clamped_launch + float(est["flight_time"]),
-			"powered_time": est_p_time,
-			"powered_distance": float(est["powered_distance"]),
-			"feasible": true,
-			"within_cycle": true,
-			"within_endurance": est_p_time <= endurance,
-			"endurance": endurance,
-			"use_ballistic": true,
-			"use_activation": coast_snapped,
-			"stagger_mode": "coast",
-		}
-	plan["within_cycle"] = l_delay <= cycle_seconds + 0.01
-	plan["within_endurance"] = p_time <= endurance
-	return plan
+		if est_p_time <= endurance:
+			return {
+				"launch_delay": clamped_launch,
+				"estimated_impact_delay": clamped_launch + float(est["flight_time"]),
+				"powered_time": est_p_time,
+				"powered_distance": float(est["powered_distance"]),
+				"feasible": true,
+				"within_cycle": true,
+				"within_endurance": true,
+				"endurance": endurance,
+				"use_ballistic": true,
+				"use_activation": coast_snapped,
+				"stagger_mode": "coast",
+				"reason": "",
+			}
+	# Auto-coast range extension: if powered flight exceeds endurance (or launch was tight), coast closer first.
+	var base_c: float = activation_delay if ballistic else 0.0
+	var mc: Dictionary = min_coast_for_endurance(
+		shooter_pos, shooter_vel, target_pos, target_vel,
+		0.0, drive_speed, ballistic_launch_speed, endurance, base_c)
+	if bool(mc["ok"]):
+		var need_coast: float = maxf(0.5, float(mc["coast"]))
+		var ext_plan: Dictionary = launch_delay_for_impact(
+			shooter_pos, shooter_vel, target_pos, target_vel,
+			desired_impact_delay, true, need_coast, drive_speed, ballistic_launch_speed)
+		var ext_ld: float = float(ext_plan["launch_delay"])
+		var ext_pt: float = float(ext_plan["powered_time"])
+		if bool(ext_plan["feasible"]) and ext_ld <= cycle_seconds + 0.01 and ext_pt <= endurance:
+			ext_plan["endurance"] = endurance
+			ext_plan["within_cycle"] = true
+			ext_plan["within_endurance"] = true
+			ext_plan["use_ballistic"] = true
+			ext_plan["use_activation"] = snappedf(need_coast, 0.1)
+			ext_plan["stagger_mode"] = "coast"
+			ext_plan["reason"] = ""
+			return ext_plan
+		if bool(ext_plan["feasible"]) and ext_ld > cycle_seconds + 0.01:
+			var cl2: float = snappedf(clampf(cycle_seconds * 0.5, 0.0, cycle_seconds), 0.05)
+			var cg2: float = clampf(maxf(need_coast, ext_ld - cl2 + need_coast), 0.5, 60.0)
+			var est2: Dictionary = {}
+			for _it2 in range(6):
+				est2 = estimate_flight_time(shooter_pos, shooter_vel, target_pos, target_vel, cl2, true, cg2, drive_speed, ballistic_launch_speed)
+				var dt2: float = desired_impact_delay - (cl2 + float(est2["flight_time"]))
+				cg2 = clampf(cg2 + dt2, need_coast, 60.0)
+			est2 = estimate_flight_time(shooter_pos, shooter_vel, target_pos, target_vel, cl2, true, cg2, drive_speed, ballistic_launch_speed)
+			var pt2: float = float(est2["powered_time"])
+			if pt2 <= endurance:
+				return {
+					"launch_delay": cl2,
+					"estimated_impact_delay": cl2 + float(est2["flight_time"]),
+					"powered_time": pt2,
+					"powered_distance": float(est2["powered_distance"]),
+					"feasible": true,
+					"within_cycle": true,
+					"within_endurance": true,
+					"endurance": endurance,
+					"use_ballistic": true,
+					"use_activation": snappedf(cg2, 0.1),
+					"stagger_mode": "coast",
+					"reason": "",
+				}
+		ext_plan["endurance"] = endurance
+		ext_plan["use_ballistic"] = true
+		ext_plan["use_activation"] = snappedf(need_coast, 0.1)
+		ext_plan["stagger_mode"] = "coast"
+		if ext_pt <= endurance:
+			return _finish_tot_fail_plan(ext_plan, cycle_seconds)
+	return _finish_tot_fail_plan(plan, cycle_seconds)
 
 
 static func auto_tot_impact_delay(ship_entries: Array, base_launch_t: float, ballistic: bool, activation_delay: float, drive_speed: float, ballistic_launch_speed: float) -> float:
@@ -116,14 +222,20 @@ static func auto_tot_impact_delay(ship_entries: Array, base_launch_t: float, bal
 	var max_imp: float = 0.0
 	for item in ship_entries:
 		var e: Dictionary = item
-		var est: Dictionary = estimate_flight_time(
-			Vector2(e["pos"]), Vector2(e["vel"]),
-			Vector2(e["target_pos"]), Vector2(e["target_vel"]),
-			base_launch_t, ballistic, activation_delay, drive_speed, ballistic_launch_speed)
+		var sp: Vector2 = Vector2(e["pos"])
+		var sv: Vector2 = Vector2(e["vel"])
+		var tp: Vector2 = Vector2(e["target_pos"])
+		var tv: Vector2 = Vector2(e["target_vel"])
+		var endur: float = float(e.get("endurance", 999.0))
+		var est: Dictionary = estimate_flight_time(sp, sv, tp, tv, base_launch_t, ballistic, activation_delay, drive_speed, ballistic_launch_speed)
+		if float(est["powered_time"]) > endur:
+			var mc: Dictionary = min_coast_for_endurance(sp, sv, tp, tv, base_launch_t, drive_speed, ballistic_launch_speed, endur, activation_delay if ballistic else 0.0)
+			if bool(mc["ok"]):
+				est = mc["est"] as Dictionary
 		var imp_t: float = maxf(0.0, base_launch_t) + float(est["flight_time"])
 		if imp_t > max_imp:
 			max_imp = imp_t
-	return snappedf(clampf(max_imp + 0.5, 5.0, 90.0), 0.5)
+	return snappedf(clampf(max_imp + 0.5, 5.0, 120.0), 0.5)
 
 
 # Advances one salvo by dt seconds toward target_pos / target_vel.

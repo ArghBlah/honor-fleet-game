@@ -707,7 +707,7 @@ func _build_ui() -> void:
 	tot_row.tooltip_text = "Sync impact (ToT): salvos automatically time their launches (or ballistic coast) to arrive together at this delay."
 	g.impact_delay_spin = SpinBox.new()
 	g.impact_delay_spin.min_value = 5.0
-	g.impact_delay_spin.max_value = 90.0
+	g.impact_delay_spin.max_value = 120.0
 	g.impact_delay_spin.step = 0.5
 	g.impact_delay_spin.value = 20.0
 	g.impact_delay_spin.suffix = " s"

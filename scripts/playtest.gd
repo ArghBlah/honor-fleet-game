@@ -218,7 +218,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "191"
+const BUILD_LABEL := "192"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -2980,6 +2980,7 @@ func _auto_compute_tot(log_note: bool = false) -> void:
 			"vel": Vector2(sh["vel"]),
 			"target_pos": Vector2(tgt["pos"]),
 			"target_vel": Vector2(tgt["vel"]),
+			"endurance": MissileControllerType.powered_endurance_for_size(int(sh["missile_size"])),
 		})
 		ship_names_arr.append(str(sh["name"]))
 	if entries_for_tot.is_empty():
@@ -3002,8 +3003,9 @@ func _impact_plan_summary() -> String:
 	for entry in _launch_group_ships():
 		var ship: Dictionary = entry["ship"]
 		var plan := _impact_plan_for_ship(ship)
-		var status := "OK" if bool(plan["feasible"]) and bool(plan["within_cycle"]) and bool(plan["within_endurance"]) else "UNAVAILABLE"
-		if status == "OK" and str(plan.get("stagger_mode", "")) == "coast":
+		var ok: bool = bool(plan["feasible"]) and bool(plan["within_cycle"]) and bool(plan["within_endurance"])
+		var status: String = "OK" if ok else str(plan.get("reason", "UNAVAILABLE"))
+		if ok and str(plan.get("stagger_mode", "")) == "coast":
 			status = "coast %.1fs" % float(plan.get("use_activation", 0.0))
 		parts.append("%s T+%.1f (%s)" % [ship["name"], float(plan["launch_delay"]), status])
 	return "IMP T+%.1fs | %s" % [float(impact_delay_spin.value), ", ".join(parts)]
@@ -3071,7 +3073,7 @@ func _on_launch(blind_at = null, focus_target_id: String = "") -> void:
 		elif sync_mode_option.selected == 1 and not blind:
 			var plan := _impact_plan_for_ship(entry["ship"], focus_target)
 			if not bool(plan["feasible"]) or not bool(plan["within_cycle"]) or not bool(plan["within_endurance"]):
-				_log("%s cannot meet synchronized impact: launch T+%.1f, powered need %.1fs / %.1fs available." % [entry["ship"]["name"], float(plan["launch_delay"]), float(plan["powered_time"]), float(plan["endurance"])])
+				_log("%s cannot meet synchronized impact (%s): launch T+%.1f, powered need %.1fs / %.1fs available." % [entry["ship"]["name"], str(plan.get("reason", "cannot sync")), float(plan["launch_delay"]), float(plan["powered_time"]), float(plan["endurance"])])
 				continue
 			launch_times[key] = snappedf(float(plan["launch_delay"]), 0.05)
 			launch_plans[key] = plan
