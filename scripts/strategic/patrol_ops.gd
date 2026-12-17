@@ -14,7 +14,7 @@ const FrontierOpsType = preload("res://scripts/strategic/frontier_ops.gd")
 const PirateOpsType = preload("res://scripts/strategic/pirate_ops.gd")
 
 const MAX_PATROL_WAYPOINTS := 8
-const DEFAULT_DWELL_DAYS := 7.0
+const DEFAULT_DWELL_DAYS := 10.0
 const DEFAULT_MIN_READINESS := 60.0
 const PATROL_ACTIVE_SENSOR_MULT := 1.25
 const INVESTIGATE_BASE_DAYS := 8.0
@@ -73,6 +73,8 @@ static func ensure_patrol(state, flt: Dictionary) -> Dictionary:
 	var idx_val: int = clampi(int(p.get("idx", 0)), 0, maxi(0, wp_cnt - 1))
 	var dir_val: int = -1 if int(p.get("dir", 1)) < 0 else 1
 	var dwell_d: float = clampf(float(p.get("dwell_days", DEFAULT_DWELL_DAYS)), 2.0, 20.0)
+	if dwell_d < 9.5:
+		dwell_d = DEFAULT_DWELL_DAYS
 	var dwell_l: float = clampf(float(p.get("dwell_left", 0.0)), 0.0, 20.0)
 	var min_r: float = clampf(float(p.get("min_readiness_pct", DEFAULT_MIN_READINESS)), 30.0, 90.0)
 	var clean: Dictionary = {
@@ -712,10 +714,16 @@ static func _step_patrol(state, flt: Dictionary, fid: String, dt_days: float, or
 		var raw_ord: Variant = flt.get("sys_order", {})
 		var ord_k: String = str((raw_ord as Dictionary).get("kind", "")) if typeof(raw_ord) == TYPE_DICTIONARY else ""
 		if dl > 0.001:
-			if ord_k == "":
+			var need_next_leg: bool = (ord_k == "")
+			if not need_next_leg and ord_k == "move":
+				var cur_tgt_p: Vector2 = Vector2((raw_ord as Dictionary).get("target_pos", cur_pos))
+				if cur_pos.distance_to(cur_tgt_p) <= 24.0:
+					need_next_leg = true
+			if need_next_leg:
 				var hl_r: float = float(orr.get("hyper_limit_radius", SystemOrreryDataType.HYPER_LIMIT_RADIUS))
-				var pat_ang: float = cur_pos.angle() + 1.15
-				var pat_pt: Vector2 = Vector2.from_angle(pat_ang) * clampf(hl_r * 0.48, 110.0, hl_r - 45.0)
+				var pat_ang: float = cur_pos.angle() + (PI / 3.0)
+				var pat_r: float = clampf(hl_r * 0.56, 125.0, hl_r - 42.0)
+				var pat_pt: Vector2 = Vector2.from_angle(pat_ang) * pat_r
 				flt["sys_order"] = {
 					"kind": "move",
 					"target_id": cur_sid,
@@ -1036,10 +1044,10 @@ static func _step_raider_in_system(state, flt: Dictionary, fid: String, orr: Dic
 			weak_targets.append(ofd)
 
 	# 1. Evade / break off if a stronger defender closes in (respect hyper-drive recharge cooldown & clear the HL before jumping)
-	if closest_strong_d <= 120.0:
+	if closest_strong_d <= 145.0:
 		flt["raider_mode"] = "skirt"
 		var away: Vector2 = (cur_p - closest_strong_p).normalized() if cur_p.distance_to(closest_strong_p) > 1.0 else cur_p.normalized()
-		var can_emergency_jump: bool = float(flt.get("hyper_cooldown_days", 0.0)) <= 0.01 and cur_p.length() >= hl_r + 2.0 and closest_strong_d > InSystemMovementType.CONTACT_RADIUS + 18.0
+		var can_emergency_jump: bool = float(flt.get("hyper_cooldown_days", 0.0)) <= 0.01 and cur_p.length() >= hl_r - 6.0 and closest_strong_d > InSystemMovementType.CONTACT_RADIUS + 18.0
 		if can_emergency_jump and (flt.get("route", []) as Array).is_empty():
 			pick_raider_move(state, flt)
 			return
@@ -1141,8 +1149,55 @@ static func _step_raider_in_system(state, flt: Dictionary, fid: String, orr: Dic
 		}
 		return
 
-	# 4. Nothing soft left here — shorten wait so raider exfiltrates quickly
+	# 4. Nothing soft left here — burn toward Hyper-Limit so raider exfiltrates physically
+	if cur_p.length() < hl_r - 14.0:
+		var raw_idle_o: Variant = flt.get("sys_order", {})
+		var idle_okind: String = str((raw_idle_o as Dictionary).get("kind", "")) if typeof(raw_idle_o) == TYPE_DICTIONARY else ""
+		if idle_okind == "":
+			var out_v: Vector2 = cur_p.normalized() if cur_p.length() > 1.0 else Vector2.RIGHT
+			flt["sys_order"] = {
+				"kind": "retreat_hyper",
+				"target_id": "",
+				"target_pos": out_v * (hl_r + 12.0),
+				"label": "Burn to Hyper-Limit",
+			}
 	flt["ai_wait"] = minf(float(flt.get("ai_wait", 8.0)), 3.0)
+
+
+static func try_ai_depart_from_hyper_limit(state, flt: Dictionary) -> bool:
+	if state == null or flt.is_empty():
+		return true
+	if str(flt.get("role", "patrol")) == "guard":
+		return true
+	var sid: String = str(flt.get("system_id", ""))
+	if sid == "" or not state.systems.has(sid):
+		return true
+	var fac: String = str(flt.get("faction", ""))
+	var cur_p: Vector2 = InSystemMovementType.ensure_fleet_pos(state, flt)
+	var orr: Dictionary = SystemOrreryDataType.build_system_orrery(state, sid)
+	var hl_r: float = float(orr.get("hyper_limit_radius", SystemOrreryDataType.HYPER_LIMIT_RADIUS))
+	var flt_pwr: float = maxf(1.0, float(state.fleet_power(flt)))
+	for oflt_item in state.fleets_in_system(sid):
+		var ofd: Dictionary = oflt_item
+		var ofac: String = str(ofd.get("faction", ""))
+		if ofac == fac or not bool(state.is_hostile_in_system(fac, ofac, sid)):
+			continue
+		var opos: Vector2 = InSystemMovementType.ensure_fleet_pos(state, ofd)
+		if cur_p.distance_to(opos) <= InSystemMovementType.CONTACT_RADIUS + 18.0 and float(state.fleet_power(ofd)) > flt_pwr * 0.65:
+			return false
+	if cur_p.length() < hl_r - 14.0:
+		var raw_o: Variant = flt.get("sys_order", {})
+		var okind: String = str((raw_o as Dictionary).get("kind", "")) if typeof(raw_o) == TYPE_DICTIONARY else ""
+		if okind != "retreat_hyper" and okind != "attack_fleet" and okind != "raid" and okind != "skirt":
+			var out_dir: Vector2 = cur_p.normalized() if cur_p.length() > 1.0 else Vector2.RIGHT
+			flt["sys_order"] = {
+				"kind": "retreat_hyper",
+				"target_id": "",
+				"target_pos": out_dir * (hl_r + 12.0),
+				"label": "Burn to Hyper-Limit",
+			}
+		return false
+	return true
 
 
 static func step_days(state, dt_days: float) -> void:

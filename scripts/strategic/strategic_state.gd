@@ -1450,11 +1450,12 @@ func step_days(dt_days: float) -> Dictionary:
 					arrived_systems.append(cur_sid)
 				arrived_fleets.append(flt)
 			elif str(flt["faction"]) != player_faction:
-				# Simple strategic AI patrol / raid movement (respect hyper-drive recharge cooldown)
+				# Simple strategic AI patrol / raid movement (respect hyper-drive recharge cooldown & Hyper-Limit physics)
 				if float(flt.get("hyper_cooldown_days", 0.0)) <= 0.01:
-					flt["ai_wait"] = float(flt.get("ai_wait", 10.0)) - dt_days
+					flt["ai_wait"] = maxf(0.0, float(flt.get("ai_wait", 10.0)) - dt_days)
 					if float(flt["ai_wait"]) <= 0.0:
-						_ai_pick_next_move(flt)
+						if PatrolOpsType.try_ai_depart_from_hyper_limit(self, flt):
+							_ai_pick_next_move(flt)
 	# 1a. Advance physical military supply convoys BEFORE fleet encounters so escorts & convoys arrive together!
 	var c_enc := LogisticsConvoysType.step_days(self, dt_days)
 	if not c_enc.is_empty():
