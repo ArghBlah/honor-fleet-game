@@ -214,7 +214,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "180"
+const BUILD_LABEL := "181"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -11800,10 +11800,19 @@ func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font, lag_s: float
 	if lag_s >= 1.0:
 		# Build 95: faint cyan relay halo shows this enemy position is light-delayed intel from another fleet.
 		draw_arc(sc, ring + 2.0, 0.0, TAU, 24, Color(CONTACT_PULSE_COL_FRIENDLY, 0.55), 1.0)
-	if selected_ship == ship_key:
-		draw_arc(sc, ring, 0.0, TAU, 40, Color(1, 1, 1), 1.5)
 	if ship_key in launch_group:
-		draw_arc(sc, ring + 4.0, 0.0, TAU, 40, Color(1.0, 0.8, 0.2), 2.0)
+		draw_arc(sc, ring + (0.0 if use_cad else 4.0), 0.0, TAU, 40, Color(1.0, 0.8, 0.2), 2.0)
+	if selected_ship == ship_key:
+		if use_cad:
+			var ret_r := ring + (5.0 if ship_key in launch_group else 2.0)
+			var ret_col := Color(0.55, 0.95, 1.0, 0.92)
+			for qi in range(4):
+				var qa := float(qi) * (PI * 0.5)
+				draw_arc(sc, ret_r, qa + 0.16, qa + PI * 0.5 - 0.16, 12, ret_col, 1.8)
+				var qd := Vector2.from_angle(qa)
+				draw_line(sc + qd * (ret_r - 3.5), sc + qd * (ret_r + 3.5), ret_col, 1.5)
+		else:
+			draw_arc(sc, ring, 0.0, TAU, 40, Color(1, 1, 1), 1.5)
 	var label_dx := maxf(12.0, half_len * 0.6 + 6.0)
 	var q_tag := " [MERCH]" if is_q_disg else (" [ALPHA!]" if int(s.get("q_alpha_cycles", 0)) > 0 else "")
 	var g_badge := ""
