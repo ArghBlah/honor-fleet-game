@@ -32,6 +32,7 @@ const FILTER_TABS := [
 var _state: StrategicStateType
 var _briefing: Dictionary = {}
 var _active_filter: String = "all"
+var _expanded_key: String = ""
 
 var _panel: MilspecPanelType
 var _title_lbl: Label
@@ -128,6 +129,7 @@ func _build_ui() -> void:
 		btn.add_theme_font_size_override("font_size", 11)
 		btn.pressed.connect(func() -> void:
 			_active_filter = tid
+			_expanded_key = ""
 			_rebuild_list()
 		)
 		_filter_row.add_child(btn)
@@ -206,7 +208,11 @@ func _resize_to_viewport() -> void:
 	_panel.offset_bottom = h * 0.5
 
 
-func _sync_page_capacity() -> void:
+func _row_key(d: Dictionary, idx: int) -> String:
+	return "%d|%s|%s|%s" % [idx, str(d.get("category", "")), str(d.get("date", "")), str(d.get("title", ""))]
+
+
+func _sync_page_capacity(has_expanded: bool = false) -> void:
 	if _paged_list == null or _panel == null:
 		return
 	var sc: float = GameSettingsType.text_scale()
@@ -215,7 +221,10 @@ func _sync_page_capacity() -> void:
 	var chrome_h: float = (132.0 * sc) + desk_h + 24.0
 	var avail_h: float = maxf(180.0, panel_h - chrome_h)
 	var row_h: float = maxf(30.0, roundf(32.0 * sc)) + 5.0
-	_paged_list.items_per_page = clampi(int(floor(avail_h / row_h)), 5, 14)
+	var fit_rows: int = clampi(int(floor(avail_h / row_h)), 5, 14)
+	if has_expanded and fit_rows > 5:
+		fit_rows -= 2 if panel_h < 520.0 else 1
+	_paged_list.items_per_page = maxi(5, fit_rows)
 
 
 func open_briefing(st: StrategicStateType, briefing: Dictionary) -> void:
@@ -227,6 +236,7 @@ func open_briefing(st: StrategicStateType, briefing: Dictionary) -> void:
 		if typeof(last_b) == TYPE_DICTIONARY:
 			_briefing = (last_b as Dictionary).duplicate(true)
 	_active_filter = "all"
+	_expanded_key = ""
 	_mark_briefing_seen()
 	_resize_to_viewport()
 	_populate()
@@ -381,9 +391,11 @@ func _category_tag(cat: String) -> String:
 	return "CIC"
 
 
-func _rebuild_list() -> void:
+func _rebuild_list(preserve_page: bool = false) -> void:
 	if _paged_list == null or _paged_list.content_box == null:
 		return
+	var saved_page: int = _paged_list.page_idx
+	_sync_page_capacity(_expanded_key != "")
 	var raw_items = _briefing.get("items", [])
 	var items: Array = raw_items if typeof(raw_items) == TYPE_ARRAY else []
 
@@ -426,28 +438,62 @@ func _rebuild_list() -> void:
 
 	_paged_list.visible = true
 	_empty_lbl.visible = false
-	for item_d in filtered:
-		var d: Dictionary = item_d
-		_paged_list.content_box.add_child(_make_item_row(d))
-	_paged_list.reset_page()
+	for i in range(filtered.size()):
+		var d: Dictionary = filtered[i]
+		_paged_list.content_box.add_child(_make_item_row(d, i))
+	if preserve_page:
+		_paged_list.page_idx = saved_page
+		_paged_list.sync_pages(true)
+	else:
+		_paged_list.reset_page()
 	GameSettingsType.apply_scale_to_tree(_paged_list)
 
 
-func _make_item_row(d: Dictionary) -> Control:
+func _make_item_row(d: Dictionary, idx: int) -> Control:
 	var cat: String = str(d.get("category", "intel"))
 	var sev: String = str(d.get("severity", "info"))
 	var col: Color = _category_color(cat, sev)
+	var rkey: String = _row_key(d, idx)
+	var is_exp: bool = (_expanded_key == rkey)
+	var title_s: String = str(d.get("title", ""))
+	var det_s: String = str(d.get("detail", ""))
+
 	var card := PanelContainer.new()
 	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	card.add_theme_stylebox_override("panel", CicWidgetsType.make_card_style(col, 0.08 if sev == "alert" else 0.02, 3, 10.0, 4.0))
+	card.mouse_filter = Control.MOUSE_FILTER_STOP
+	card.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	card.add_theme_stylebox_override("panel", CicWidgetsType.make_card_style(col, 0.14 if is_exp else (0.08 if sev == "alert" else 0.02), 3, 10.0, 4.0))
+	card.gui_input.connect(func(ev: InputEvent) -> void:
+		if ev is InputEventMouseButton:
+			var mb: InputEventMouseButton = ev
+			if mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT:
+				_expanded_key = "" if is_exp else rkey
+				_rebuild_list(true)
+				card.accept_event()
+	)
+
+	var outer_v := VBoxContainer.new()
+	outer_v.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	outer_v.add_theme_constant_override("separation", 3)
+	card.add_child(outer_v)
 
 	var hb := HBoxContainer.new()
-	hb.add_theme_constant_override("separation", 8)
-	card.add_child(hb)
+	hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hb.add_theme_constant_override("separation", 6)
+	outer_v.add_child(hb)
+
+	var caret_lbl := Label.new()
+	caret_lbl.text = "▾" if is_exp else "▸"
+	caret_lbl.custom_minimum_size = Vector2(14.0, 0.0)
+	caret_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	caret_lbl.add_theme_font_size_override("font_size", 11)
+	caret_lbl.add_theme_color_override("font_color", col)
+	hb.add_child(caret_lbl)
 
 	var tag_lbl := Label.new()
 	tag_lbl.text = "[%s]" % _category_tag(cat)
 	tag_lbl.custom_minimum_size = Vector2(44.0, 0.0)
+	tag_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	tag_lbl.add_theme_font_size_override("font_size", 11)
 	tag_lbl.add_theme_color_override("font_color", col)
 	hb.add_child(tag_lbl)
@@ -455,20 +501,20 @@ func _make_item_row(d: Dictionary) -> Control:
 	var date_lbl := Label.new()
 	date_lbl.text = str(d.get("date", ""))
 	date_lbl.custom_minimum_size = Vector2(96.0, 0.0)
+	date_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	date_lbl.add_theme_font_size_override("font_size", 10)
 	date_lbl.add_theme_color_override("font_color", CicThemeType.token("text_muted"))
 	hb.add_child(date_lbl)
 
 	var msg_lbl := Label.new()
-	var title_s: String = str(d.get("title", ""))
-	var det_s: String = str(d.get("detail", ""))
-	msg_lbl.text = det_s if det_s != "" else title_s
+	msg_lbl.text = (title_s if title_s != "" else det_s) if is_exp else (det_s if det_s != "" else title_s)
 	msg_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	msg_lbl.clip_text = true
 	msg_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	msg_lbl.tooltip_text = "%s\n%s" % [title_s, det_s] if (title_s != "" and det_s != "") else msg_lbl.text
+	msg_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	msg_lbl.tooltip_text = "Click row to collapse" if is_exp else "Click row to expand full dispatch"
 	msg_lbl.add_theme_font_size_override("font_size", 12)
-	msg_lbl.add_theme_color_override("font_color", CicThemeType.token("text_main"))
+	msg_lbl.add_theme_color_override("font_color", col if is_exp else CicThemeType.token("text_main"))
 	hb.add_child(msg_lbl)
 
 	var sid: String = str(d.get("system_id", ""))
@@ -493,6 +539,24 @@ func _make_item_row(d: Dictionary) -> Control:
 			open_bureau_requested.emit(tab)
 		)
 		hb.add_child(open_btn)
+
+	if is_exp:
+		var body_pad := MarginContainer.new()
+		body_pad.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		body_pad.add_theme_constant_override("margin_left", 22)
+		body_pad.add_theme_constant_override("margin_right", 6)
+		body_pad.add_theme_constant_override("margin_top", 2)
+		body_pad.add_theme_constant_override("margin_bottom", 2)
+		outer_v.add_child(body_pad)
+
+		var full_lbl := Label.new()
+		full_lbl.text = det_s if det_s != "" else title_s
+		full_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		full_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		full_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		full_lbl.add_theme_font_size_override("font_size", 12)
+		full_lbl.add_theme_color_override("font_color", CicThemeType.token("text_main"))
+		body_pad.add_child(full_lbl)
 	return card
 
 
