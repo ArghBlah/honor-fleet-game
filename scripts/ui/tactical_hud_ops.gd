@@ -754,12 +754,24 @@ func _build_ui() -> void:
 	g.pod_hold_check.text = "Hold"
 	g.pod_hold_check.button_pressed = true
 	g.pod_hold_check.tooltip_text = "Hold (Cold Stack): deployed pods wait silently in space until you click Ignite Pods.\nPods inherit your ship's exact momentum & heading — come to a complete stop to lay a stationary stealth minefield!\nUncheck to use timed auto-ignition (+Activate after)."
-	g.pod_hold_check.toggled.connect(func(_on: bool) -> void: g._refresh_pod_controls())
+	g.pod_hold_check.toggled.connect(func(on: bool) -> void:
+		for sh_item in g._posture_ships():
+			var sh: Dictionary = sh_item
+			if bool(sh.get("auto_roll_pods", false)):
+				sh["auto_roll_hold"] = on
+		g._refresh_pod_controls()
+	)
 	g.pod_box.add_child(g.pod_hold_check)
+	g.pod_auto_check = CheckBox.new()
+	g.pod_auto_check.text = "Auto"
+	g.pod_auto_check.button_pressed = false
+	g.pod_auto_check.tooltip_text = "Auto-Roll Pods: automatically roll as many pods as each selected ship can deploy every single turn (uses current Hold & missile-type settings)."
+	g.pod_auto_check.toggled.connect(g._on_auto_roll_pods_toggled)
+	g.pod_box.add_child(g.pod_auto_check)
 	g.pod_roll_btn = Button.new()
 	g.pod_roll_btn.text = "Roll Pods"
 	_style_cmd(g.pod_roll_btn, "salvo", CMD_WEAPONS_COL)
-	g.pod_roll_btn.tooltip_text = "Roll missile pods (10 missiles/pod). With Hold checked, stack pods across cycles and ignite on command!"
+	g.pod_roll_btn.tooltip_text = "Roll missile pods (10 missiles/pod). Applies per ship across your selected group. With Hold checked, stack pods across cycles and ignite on command!"
 	g.pod_roll_btn.pressed.connect(g._on_roll_pods_pressed)
 	g.pod_box.add_child(g.pod_roll_btn)
 	g.pod_ignite_btn = Button.new()

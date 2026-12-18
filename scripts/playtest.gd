@@ -225,7 +225,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "219"
+const BUILD_LABEL := "220"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -496,6 +496,7 @@ var missile_type_option: OptionButton   # Build 99 (Option B): Standard / Extend
 var pod_box: HBoxContainer              # Build 120 / 125: compact PODS controls (Roll Hold/Timed + Ignite Staged)
 var pod_spin: SpinBox
 var pod_hold_check: CheckBox
+var pod_auto_check: CheckBox
 var pod_roll_btn: Button
 var pod_ignite_btn: Button
 var _pod_ui_ship_id: String = ""
@@ -3439,6 +3440,7 @@ func _on_commit() -> void:
 	_ai_qship_bait_override()
 	if pod_ops != null:
 		pod_ops.ai_plan_hostile_pods()
+		_auto_roll_friendly_pods()
 	if lac_ops != null:
 		lac_ops.ai_step()
 	_fire_queued_pings()
@@ -7422,6 +7424,8 @@ func _refresh_pod_controls() -> void:
 	pod_spin.visible = is_pod_ship
 	if pod_hold_check != null:
 		pod_hold_check.visible = is_pod_ship
+	if pod_auto_check != null:
+		pod_auto_check.visible = is_pod_ship
 	pod_roll_btn.visible = is_pod_ship
 	if is_pod_ship:
 		var chosen_mt: String = _selected_missile_type()
@@ -7436,22 +7440,40 @@ func _refresh_pod_controls() -> void:
 			pod_spin.set_value_no_signal(float(max_v))
 		elif int(pod_spin.value) < 1:
 			pod_spin.set_value_no_signal(1.0)
+		var grp_pod_ships: int = 0
+		var grp_pod_total: int = 0
 		var n_sel: int = mini(int(pod_spin.value), avail)
+		for ge_item in _launch_group_ships():
+			var gsh: Dictionary = (ge_item as Dictionary)["ship"]
+			if bool(gsh.get("pod_layer", false)) and bool(gsh.get("alive", false)):
+				grp_pod_ships += 1
+				var ga: int = pod_ops.available_pods_to_queue(gsh, chosen_mt) if pod_ops != null else 0
+				grp_pod_total += mini(int(pod_spin.value), ga)
+		pod_spin.suffix = " /ship" if grp_pod_ships > 1 else " pods"
 		var mpp: int = maxi(1, int(act.get("missiles_per_pod", 10)))
 		var hold_on: bool = pod_hold_check != null and pod_hold_check.button_pressed
+		var auto_on: bool = bool(act.get("auto_roll_pods", false))
+		if pod_auto_check != null:
+			pod_auto_check.set_pressed_no_signal(auto_on)
+			pod_auto_check.disabled = replay_mode or not bool(act.get("alive", false))
+			if auto_on:
+				pod_auto_check.add_theme_color_override("font_color", Color(0.45, 0.96, 1.0))
+			else:
+				pod_auto_check.remove_theme_color_override("font_color")
 		pod_roll_btn.text = "Roll Hold" if hold_on else "Roll Pods"
-		pod_roll_btn.disabled = replay_mode or state != "plan" or not bool(act.get("alive", false)) or avail <= 0
+		pod_roll_btn.disabled = replay_mode or state != "plan" or not bool(act.get("alive", false)) or (grp_pod_total <= 0 and avail <= 0)
 		pod_spin.editable = not pod_roll_btn.disabled
+		var group_note: String = ("Group total: %d pods (%d missiles) across %d pod-layers.\n" % [grp_pod_total, grp_pod_total * mpp, grp_pod_ships]) if grp_pod_ships > 1 else ""
 		if hold_on:
 			var spd_now: float = Vector2(act.get("vel", Vector2.ZERO)).length()
 			var drift_hint: String = "Ship is STOPPED -> pods will form a stationary stealth minefield!" if spd_now < PodOpsType.MINEFIELD_STOP_SPEED else ("Ship speed %.1f hx/s -> pods will coast along your current momentum & heading." % spd_now)
-			pod_roll_btn.tooltip_text = "Roll %d pod%s (%d missiles) COLD at T+%.1f s — stays silent until you click Ignite Pods.\n%s\nAvailable this cycle: %d / %d roll rate (%d pods left)." % [
-				n_sel, "" if n_sel == 1 else "s", n_sel * mpp, float(time_slider.value), drift_hint,
+			pod_roll_btn.tooltip_text = "Roll %d pod%s/ship (%d missiles) COLD at T+%.1f s — stays silent until you click Ignite Pods.\n%s%s\nThis ship's roll rate: %d / %d per turn (%d pods left)." % [
+				n_sel, "" if n_sel == 1 else "s", n_sel * mpp, float(time_slider.value), group_note, drift_hint,
 				avail, int(act.get("pod_roll_rate", 0)), int(act.get("pods_left", 0))
 			]
 		else:
-			pod_roll_btn.tooltip_text = "Roll %d pod%s (%d missiles) at T+%.1f s (timed auto-ignite +%.1f s).\nAvailable this cycle: %d / %d roll rate (%d pods left)." % [
-				n_sel, "" if n_sel == 1 else "s", n_sel * mpp, float(time_slider.value), float(activation_spin.value),
+			pod_roll_btn.tooltip_text = "Roll %d pod%s/ship (%d missiles) at T+%.1f s (timed auto-ignite +%.1f s).\n%sThis ship's roll rate: %d / %d per turn (%d pods left)." % [
+				n_sel, "" if n_sel == 1 else "s", n_sel * mpp, float(time_slider.value), float(activation_spin.value), group_note,
 				avail, int(act.get("pod_roll_rate", 0)), int(act.get("pods_left", 0))
 			]
 	if pod_ignite_btn != null:
@@ -7524,6 +7546,66 @@ func _on_roll_pods_pressed() -> void:
 		_log("[color=orange]Cannot queue pod roll: no available pods, roll rate, or %s missile stock remaining this cycle.[/color]" % MissileTypesType.display_name(chosen_mt))
 	_update_status()
 	queue_redraw()
+
+
+func _on_auto_roll_pods_toggled(on: bool) -> void:
+	var hold_on: bool = pod_hold_check != null and pod_hold_check.button_pressed
+	var chosen_mt: String = _selected_missile_type()
+	var targets: Array = _posture_ships()
+	var affected: int = 0
+	for sh_item in targets:
+		var sh: Dictionary = sh_item
+		if not bool(sh.get("pod_layer", false)) or not bool(sh.get("alive", false)):
+			continue
+		sh["auto_roll_pods"] = on
+		sh["auto_roll_hold"] = hold_on
+		sh["auto_roll_mt"] = chosen_mt
+		affected += 1
+	if affected > 0:
+		if on:
+			var mode_lbl: String = "COLD (Hold)" if hold_on else "timed auto-ignite"
+			_log("[color=#70e8ff]Auto-Roll Pods ON (%s, %s) for %d ship%s — will roll max pods every turn.[/color]" % [mode_lbl, MissileTypesType.display_name(chosen_mt), affected, "" if affected == 1 else "s"])
+		else:
+			_log("[color=#9aa8b8]Auto-Roll Pods OFF for %d ship%s.[/color]" % [affected, "" if affected == 1 else "s"])
+	_refresh_pod_controls()
+	_update_status()
+
+
+func _auto_roll_friendly_pods() -> void:
+	if pod_ops == null:
+		return
+	var queued_ships: int = 0
+	var total_pods: int = 0
+	var total_msl: int = 0
+	var hold_cnt: int = 0
+	for s_item in friendlies:
+		var sh: Dictionary = s_item
+		if not bool(sh.get("alive", false)) or not bool(sh.get("pod_layer", false)) or not bool(sh.get("auto_roll_pods", false)):
+			continue
+		var hold_on: bool = bool(sh.get("auto_roll_hold", true))
+		var chosen_mt: String = str(sh.get("auto_roll_mt", "standard"))
+		var avail_s: int = pod_ops.available_pods_to_queue(sh, chosen_mt)
+		if avail_s <= 0:
+			continue
+		var tgt: Dictionary = _target_of(sh)
+		if tgt.is_empty():
+			tgt = _nearest_enemy(sh)
+		if not hold_on and tgt.is_empty():
+			continue
+		var ig_delay: float = float(activation_spin.value) if activation_spin != null else 10.0
+		var ord: Dictionary = pod_ops.queue_pod_roll(sh, tgt, avail_s, chosen_mt, 0.0, ig_delay, 0, hold_on)
+		if not ord.is_empty():
+			queued_ships += 1
+			var cnt: int = int(ord.get("count", 0))
+			total_pods += cnt
+			total_msl += cnt * maxi(1, int(sh.get("missiles_per_pod", 10)))
+			if hold_on:
+				hold_cnt += 1
+	if queued_ships > 0:
+		var tag: String = "COLD (Hold)" if hold_cnt == queued_ships else ("timed" if hold_cnt == 0 else "mixed Hold/timed")
+		_log("[color=#70e8ff]Auto-Roll Pods: rolling %d pod%s (%d missiles, %s) across %d ship%s.[/color]" % [
+			total_pods, "" if total_pods == 1 else "s", total_msl, tag, queued_ships, "" if queued_ships == 1 else "s"
+		])
 
 
 func _on_ignite_pods_pressed() -> void:

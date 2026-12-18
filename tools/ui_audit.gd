@@ -1,0 +1,227 @@
+extends SceneTree
+
+# Reusable UI/UX screenshot & layout bounds audit tool for Honor of the Fleet.
+# Run via: bash tools/run_ui_audit.sh
+# Outputs PNG screenshots + JSON bounds/ScrollContainer/whitespace reports to tools/ui_audit_out/ (gitignored).
+
+const OUT_DIR := "res://tools/ui_audit_out"
+const PLAYTEST_SCENE := "res://scenes/playtest.tscn"
+const ScenarioDataType = preload("res://scripts/scenarios/scenario_data.gd")
+const CicPagedListType = preload("res://scripts/ui/cic_paged_list.gd")
+
+var _res_tag := "1280x720"
+var _target_size := Vector2i(1280, 720)
+
+
+func _initialize() -> void:
+	_parse_args()
+	_run_audit.call_deferred()
+
+
+func _parse_args() -> void:
+	var args: PackedStringArray = OS.get_cmdline_user_args()
+	for i in range(args.size()):
+		if args[i] == "--res" and i + 1 < args.size():
+			var parts: PackedStringArray = args[i + 1].split("x")
+			if parts.size() == 2:
+				var w: int = maxi(800, int(parts[0]))
+				var h: int = maxi(600, int(parts[1]))
+				_target_size = Vector2i(w, h)
+				_res_tag = "%dx%d" % [w, h]
+
+
+func _wait_frames(n: int) -> void:
+	for _i in range(n):
+		await process_frame
+
+
+func _ensure_out_dir() -> void:
+	var abs_dir: String = ProjectSettings.globalize_path(OUT_DIR)
+	DirAccess.make_dir_recursive_absolute(abs_dir)
+
+
+func _run_audit() -> void:
+	_ensure_out_dir()
+	var win: Window = root
+	win.mode = Window.MODE_WINDOWED
+	win.size = _target_size
+	await _wait_frames(4)
+
+	var packed: PackedScene = load(PLAYTEST_SCENE) as PackedScene
+	if packed == null:
+		push_error("ui_audit: failed to load %s" % PLAYTEST_SCENE)
+		quit(1)
+		return
+	var playtest: Control = packed.instantiate() as Control
+	root.add_child(playtest)
+	# Override _fit_window_to_screen maximizing in case monitor is smaller than 1920x1080
+	await _wait_frames(8)
+	win.mode = Window.MODE_WINDOWED
+	win.size = _target_size
+	await _wait_frames(6)
+
+	var screens: Array = []
+
+	# 1. Intro Main Menu
+	screens.append(await _capture_screen("01_intro_menu", playtest, false))
+
+	# 2. Intro Quick Battle Scenario Browser
+	var mm: Variant = playtest.get("main_menu_ui")
+	if mm != null and mm.has_method("open_stage"):
+		mm.call("open_stage", "skirmish")
+		await _wait_frames(6)
+		screens.append(await _capture_screen("02_intro_quick_battle", playtest, false))
+
+	# 3. Quick Battle Deployment Overlay (opaque setup screen)
+	if mm != null and mm is CanvasItem:
+		(mm as CanvasItem).visible = false
+	var dep_ops: Variant = playtest.get("deployment_ops")
+	if dep_ops != null and dep_ops.has_method("_on_deploy_pressed"):
+		playtest.set("selected_scenario", {})
+		dep_ops.call("_on_deploy_pressed")
+		await _wait_frames(6)
+		screens.append(await _capture_screen("03_deploy_overlay", playtest, false))
+		var dep_pop: Variant = playtest.get("deploy_popup")
+		if dep_pop != null and dep_pop is CanvasItem:
+			(dep_pop as CanvasItem).visible = false
+
+	# 4. Tactical Battle: The Basilisk Station Sweep (orbital planet backdrop + Auto-Roll HUD)
+	var all_sc: Array = ScenarioDataType.load_all_scenarios()
+	var basilisk_sc: Dictionary = {}
+	for sc_raw in all_sc:
+		var sc: Dictionary = sc_raw
+		if str(sc.get("id", "")) == "basilisk_station_sweep":
+			basilisk_sc = sc
+			break
+	var sbridge: Variant = playtest.get("strategic_bridge_ops")
+	if not basilisk_sc.is_empty() and sbridge != null and sbridge.has_method("_start_scenario_battle"):
+		sbridge.call("_start_scenario_battle", basilisk_sc)
+		await _wait_frames(8)
+		screens.append(await _capture_screen("04_tactical_basilisk", playtest, true))
+
+	# 5. 4X Strategic Map (Manticore campaign)
+	if sbridge != null and sbridge.has_method("_on_menu_new_strategic_campaign"):
+		sbridge.call("_on_menu_new_strategic_campaign", "manticore", {})
+		await _wait_frames(10)
+		screens.append(await _capture_screen("05_strategic_4x", playtest, false))
+
+	var report: Dictionary = {
+		"resolution": _res_tag,
+		"viewport_size": {"x": int(win.size.x), "y": int(win.size.y)},
+		"build_label": str(playtest.get("BUILD_LABEL")),
+		"screens": screens,
+	}
+	var report_path: String = ProjectSettings.globalize_path(OUT_DIR.path_join("report_%s.json" % _res_tag))
+	var f: FileAccess = FileAccess.open(report_path, FileAccess.WRITE)
+	if f != null:
+		f.store_string(JSON.stringify(report, "\t"))
+		f.close()
+	print("UI_AUDIT_DONE %s -> %s" % [_res_tag, report_path])
+	for scr_raw in screens:
+		var scr: Dictionary = scr_raw
+		print("  [%s] overflows=%d scroll_violations=%d sparse_pagers=%d -> %s" % [
+			str(scr.get("name", "")),
+			(scr.get("overflows", []) as Array).size(),
+			(scr.get("scroll_violations", []) as Array).size(),
+			(scr.get("sparse_pagers", []) as Array).size(),
+			str(scr.get("screenshot", "")),
+		])
+	quit(0)
+
+
+func _capture_screen(screen_name: String, root_ctrl: Control, is_battle_mode: bool) -> Dictionary:
+	await _wait_frames(3)
+	var vp: Viewport = root
+	var vp_rect: Rect2 = Rect2(Vector2.ZERO, vp.get_visible_rect().size)
+	var png_rel: String = "%s_%s.png" % [_res_tag, screen_name]
+	var png_abs: String = ProjectSettings.globalize_path(OUT_DIR.path_join(png_rel))
+	var tex: ViewportTexture = vp.get_texture()
+	if tex != null:
+		var img: Image = tex.get_image()
+		if img != null:
+			img.save_png(png_abs)
+
+	var overflows: Array = []
+	var scroll_violations: Array = []
+	var sparse_pagers: Array = []
+	_walk_controls(root_ctrl, vp_rect, is_battle_mode, false, overflows, scroll_violations, sparse_pagers)
+
+	return {
+		"name": screen_name,
+		"screenshot": png_rel,
+		"viewport": {"w": int(vp_rect.size.x), "h": int(vp_rect.size.y)},
+		"overflows": overflows,
+		"scroll_violations": scroll_violations,
+		"sparse_pagers": sparse_pagers,
+	}
+
+
+func _walk_controls(
+	node: Node,
+	vp_rect: Rect2,
+	is_battle_mode: bool,
+	inside_clipped: bool,
+	overflows: Array,
+	scroll_violations: Array,
+	sparse_pagers: Array
+) -> void:
+	if node is CanvasItem and not (node as CanvasItem).is_visible_in_tree():
+		return
+	var next_clipped: bool = inside_clipped
+	if node is Control:
+		var ctrl: Control = node as Control
+		var r: Rect2 = ctrl.get_global_rect()
+		if ctrl is ScrollContainer:
+			if not is_battle_mode:
+				scroll_violations.append({
+					"path": str(ctrl.get_path()),
+					"size": [int(r.size.x), int(r.size.y)],
+				})
+		if ctrl is CicPagedListType:
+			var pager: CicPagedListType = ctrl as CicPagedListType
+			var total_pages: int = int(pager.get("_total_pages"))
+			var avail_h: float = r.size.y
+			var used_h: float = 0.0
+			var cbox: Container = pager.content_box
+			if cbox != null:
+				for ch in cbox.get_children():
+					if ch is Control and (ch as Control).is_visible_in_tree():
+						used_h += (ch as Control).get_combined_minimum_size().y
+			var fill_pct: float = (used_h / maxf(1.0, avail_h)) * 100.0
+			if total_pages > 1 and avail_h > 120.0 and fill_pct < 72.0:
+				sparse_pagers.append({
+					"path": str(ctrl.get_path()),
+					"pages": total_pages,
+					"avail_h": int(avail_h),
+					"used_h": int(used_h),
+					"fill_pct": snappedf(fill_pct, 0.1),
+				})
+		var interesting: bool = (ctrl is Button) or (ctrl is Label) or (ctrl is RichTextLabel) \
+			or (ctrl is SpinBox) or (ctrl is OptionButton) or (ctrl is LineEdit)
+		if interesting and not inside_clipped and r.size.x > 2.0 and r.size.y > 2.0:
+			var dx_right: float = r.end.x - vp_rect.end.x
+			var dy_bottom: float = r.end.y - vp_rect.end.y
+			var dx_left: float = vp_rect.position.x - r.position.x
+			var dy_top: float = vp_rect.position.y - r.position.y
+			if dx_right > 3.0 or dy_bottom > 3.0 or dx_left > 3.0 or dy_top > 3.0:
+				if overflows.size() < 40:
+					var text_snip: String = ""
+					if ctrl is Button:
+						text_snip = (ctrl as Button).text.substr(0, 40)
+					elif ctrl is Label:
+						text_snip = (ctrl as Label).text.substr(0, 40)
+					overflows.append({
+						"class": ctrl.get_class(),
+						"text": text_snip,
+						"rect": [int(r.position.x), int(r.position.y), int(r.size.x), int(r.size.y)],
+						"over_px": {
+							"left": int(maxf(0.0, dx_left)),
+							"top": int(maxf(0.0, dy_top)),
+							"right": int(maxf(0.0, dx_right)),
+							"bottom": int(maxf(0.0, dy_bottom)),
+						},
+					})
+		if ctrl.clip_contents:
+			next_clipped = true
+	for child in node.get_children():
+		_walk_controls(child, vp_rect, is_battle_mode, next_clipped, overflows, scroll_violations, sparse_pagers)
