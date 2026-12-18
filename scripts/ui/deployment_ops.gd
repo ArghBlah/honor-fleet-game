@@ -196,17 +196,46 @@ func _on_deploy_pressed() -> void:
 		g.deploy_stakes_option.select(1 if str(g.deploy.get("stakes", "ordinary")) == "must_hold" else 0)
 	_refresh_scenario_picker()
 	_refresh_deploy_info()
-	g.deploy_popup.popup_centered()
+	g.deploy_popup.visible = true
+	g.move_child(g.deploy_popup, g.get_child_count() - 1)
 
 
 func _build_deploy_popup() -> void:
 	if g.ship_catalog.is_empty():
 		_load_ship_catalog()
-	g.deploy_popup = PopupPanel.new()
+	# Build 219: Persistent, 100% opaque full-screen overlay instead of a transient PopupPanel,
+	# so clicking away to another macOS window never dismisses the Quick Battle setup screen
+	# and nothing behind it bleeds through.
+	var overlay := ColorRect.new()
+	overlay.name = "DeployOverlay"
+	overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	overlay.color = Color(0.018, 0.028, 0.050, 1.0)
+	overlay.mouse_filter = Control.MOUSE_FILTER_STOP
+	overlay.visible = false
+	g.deploy_popup = overlay
+
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	center.mouse_filter = Control.MOUSE_FILTER_STOP
+	overlay.add_child(center)
+
+	var panel := PanelContainer.new()
+	var panel_sb := StyleBoxFlat.new()
+	panel_sb.bg_color = Color(0.040, 0.064, 0.108, 1.0)
+	panel_sb.border_color = Color(0.220, 0.741, 0.973, 0.85)
+	panel_sb.set_border_width_all(2)
+	panel_sb.set_corner_radius_all(4)
+	panel_sb.content_margin_left = 20.0
+	panel_sb.content_margin_right = 20.0
+	panel_sb.content_margin_top = 16.0
+	panel_sb.content_margin_bottom = 16.0
+	panel.add_theme_stylebox_override("panel", panel_sb)
+	center.add_child(panel)
+
 	var box := VBoxContainer.new()
 	box.custom_minimum_size = Vector2(1040, 0)
 	box.add_theme_constant_override("separation", 10)
-	g.deploy_popup.add_child(box)
+	panel.add_child(box)
 	var title := Label.new()
 	title.text = "DEPLOYMENT"
 	title.add_theme_font_size_override("font_size", 20)
@@ -245,10 +274,28 @@ func _build_deploy_popup() -> void:
 	)
 	scen_row.add_child(g.deploy_scenario_del_btn)
 	box.add_child(scen_row)
+	var desc_frame := PanelContainer.new()
+	var desc_sb := StyleBoxFlat.new()
+	desc_sb.bg_color = Color(0.024, 0.040, 0.072, 1.0)
+	desc_sb.border_color = Color(0.220, 0.741, 0.973, 0.40)
+	desc_sb.border_width_left = 3
+	desc_sb.border_width_top = 1
+	desc_sb.border_width_right = 1
+	desc_sb.border_width_bottom = 1
+	desc_sb.set_corner_radius_all(3)
+	desc_sb.content_margin_left = 12.0
+	desc_sb.content_margin_right = 12.0
+	desc_sb.content_margin_top = 8.0
+	desc_sb.content_margin_bottom = 8.0
+	desc_frame.add_theme_stylebox_override("panel", desc_sb)
 	g.deploy_scenario_desc = Label.new()
 	g.deploy_scenario_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	g.deploy_scenario_desc.add_theme_color_override("font_color", Color(0.74, 0.82, 0.90))
-	box.add_child(g.deploy_scenario_desc)
+	g.deploy_scenario_desc.custom_minimum_size = Vector2(1012, 0)
+	g.deploy_scenario_desc.add_theme_font_size_override("font_size", 15)
+	g.deploy_scenario_desc.add_theme_constant_override("line_spacing", 4)
+	g.deploy_scenario_desc.add_theme_color_override("font_color", Color(0.90, 0.94, 0.98, 1.0))
+	desc_frame.add_child(g.deploy_scenario_desc)
+	box.add_child(desc_frame)
 	g.deploy_override_fleets_check = CheckBox.new()
 	g.deploy_override_fleets_check.text = "Override scenario fleets (let me customize ships for both sides)"
 	g.deploy_override_fleets_check.tooltip_text = "Unchecked: uses the scenario's pre-defined curated fleets. Check this box to freely swap or add ships on either side."
@@ -413,6 +460,8 @@ func _build_deploy_popup() -> void:
 	g.deploy_info.fit_content = true
 	g.deploy_info.scroll_active = false
 	g.deploy_info.custom_minimum_size = Vector2(1020, 0)
+	g.deploy_info.add_theme_font_size_override("normal_font_size", 14)
+	g.deploy_info.add_theme_font_size_override("bold_font_size", 14)
 	box.add_child(g.deploy_info)
 	var buttons := HBoxContainer.new()
 	buttons.alignment = BoxContainer.ALIGNMENT_END

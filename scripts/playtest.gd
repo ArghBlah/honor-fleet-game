@@ -225,7 +225,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "218"
+const BUILD_LABEL := "219"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -380,7 +380,7 @@ var start_range := DEFAULT_START_RANGE
 var deploy := {"friendly": [FALCON_PATH, APOLLO_PATH], "hostile": [CHANSON_PATH], "range": DEFAULT_START_RANGE, "stakes": "ordinary"}
 var battle_stakes := "ordinary"   # Build 93: "ordinary" or "must_hold"
 var ship_catalog: Array = []      # every *_pilot.json under res://data, read once
-var deploy_popup: PopupPanel
+var deploy_popup: Control
 var deploy_options := {}          # "friendly"|"hostile" -> Array of OptionButton (one per slot)
 var deploy_range_spin: SpinBox
 var deploy_formation_option: OptionButton

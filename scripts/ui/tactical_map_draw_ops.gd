@@ -2,6 +2,7 @@ extends RefCounted
 # Tactical map canvas rendering, replay visualization, silhouettes, trails, arcs, wedge glow,
 # and stealth/ping overlays (extracted from playtest.gd, Build 190).
 
+const BattlespaceBackdropType = preload("res://scripts/ui/battlespace_backdrop.gd")
 const ContactManagerType = preload("res://scripts/sensors/contact_manager.gd")
 const ControlGroupsType = preload("res://scripts/combat/control_groups.gd")
 const DamageResolverType = preload("res://scripts/damage_resolver.gd")
@@ -20,6 +21,7 @@ const VectorVfxType = preload("res://scripts/ui/vector_vfx.gd")
 const CONTACT_PULSE_COL_FRIENDLY := Color(0.55, 0.85, 1.0)
 
 var g
+var _backdrop: BattlespaceBackdropType = null
 
 
 func _init(host) -> void:
@@ -874,16 +876,11 @@ func _draw_dotted_link(a: Vector2, b: Vector2, col: Color) -> void:
 	g.draw_dashed_line(Vector2(seg[0]), Vector2(seg[1]), col, 2.0, 5.0, false)
 
 
-func _draw_background(map_h: float, mid_world: Vector2, _px: float) -> void:
+func _draw_background(map_h: float, mid_world: Vector2, px: float) -> void:
 	var g_size: Vector2 = g.size
-	g.draw_rect(Rect2(0, 0, g_size.x, map_h), Color(0.012, 0.012, 0.03))
-	if g.nebula_texture == null:
-		g.nebula_texture = _paint_nebula()
-	g.draw_texture_rect(g.nebula_texture, Rect2(0, 0, g_size.x, map_h), false)
-	if g.star_tex_far == null or g.star_tex_near == null:
-		_paint_star_textures()
-	_draw_scrolling_star_layer(g.star_tex_far, map_h, mid_world * 0.30)
-	_draw_scrolling_star_layer(g.star_tex_near, map_h, mid_world * 0.75)
+	if _backdrop == null:
+		_backdrop = BattlespaceBackdropType.new()
+	_backdrop.draw_background(g, g_size, map_h, mid_world, px)
 
 
 func _paint_star_textures() -> void:

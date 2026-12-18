@@ -286,6 +286,9 @@ static func bold_font() -> Font:
 		sf.font_names = PackedStringArray(["Inter", "SF Pro Display", "Segoe UI", "Helvetica Neue", "Arial", "sans-serif"])
 		sf.font_weight = 700
 		sf.antialiasing = TextServer.FONT_ANTIALIASING_GRAY
+		sf.generate_mipmaps = true
+		sf.hinting = TextServer.HINTING_LIGHT
+		sf.subpixel_positioning = TextServer.SUBPIXEL_POSITIONING_AUTO
 		_bold_font = sf
 	return _bold_font
 
@@ -296,6 +299,9 @@ static func regular_font() -> Font:
 		sf.font_names = PackedStringArray(["Inter", "SF Pro Text", "Segoe UI", "Helvetica Neue", "Arial", "sans-serif"])
 		sf.font_weight = 400
 		sf.antialiasing = TextServer.FONT_ANTIALIASING_GRAY
+		sf.generate_mipmaps = true
+		sf.hinting = TextServer.HINTING_LIGHT
+		sf.subpixel_positioning = TextServer.SUBPIXEL_POSITIONING_AUTO
 		_regular_font = sf
 	return _regular_font
 
