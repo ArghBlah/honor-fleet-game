@@ -1,0 +1,231 @@
+# Build 221 (Option 1): Top-Down Orthographic Hull Sprite Library & Tactical Map Renderer.
+# Loads transparent RGBA WebP hull sprites from assets/ship_sprites/<faction>/<class_or_tier>.webp
+# with deterministic fallback chains so every class/type/faction renders cleanly at 24v24-50v50+.
+class_name ShipSpriteLibrary
+extends RefCounted
+
+const SPRITE_ROOT := "res://assets/ship_sprites/"
+const EXTENSIONS := [".webp", ".png"]
+
+static var _tex_cache: Dictionary = {}
+
+
+static func clear_cache() -> void:
+	_tex_cache.clear()
+
+
+static func sanitize_token(raw: String) -> String:
+	var s: String = raw.strip_edges().to_lower()
+	if s == "" or s.contains("..") or s.contains("/") or s.contains("\\"):
+		return ""
+	var out: String = ""
+	for i in range(s.length()):
+		var ch: int = s.unicode_at(i)
+		var ok: bool = (ch >= 97 and ch <= 122) or (ch >= 48 and ch <= 57) or ch == 95 or ch == 45
+		if ok:
+			out += s.substr(i, 1)
+	return out
+
+
+static func resolve_faction(ship: Dictionary, fallback_faction: String = "manticore") -> String:
+	var data_raw = ship.get("data", {})
+	var data_d: Dictionary = data_raw if typeof(data_raw) == TYPE_DICTIONARY else {}
+	var raw_navy: String = str(data_d.get("navy", ship.get("faction", ""))).strip_edges().to_lower()
+	var fk: String = _normalize_navy_key(raw_navy)
+	if fk != "":
+		return fk
+	var fb: String = _normalize_navy_key(fallback_faction.strip_edges().to_lower())
+	return fb if fb != "" else "manticore"
+
+
+static func _normalize_navy_key(raw: String) -> String:
+	if raw.contains("pirate") or raw.contains("lif") or raw == "pir" or raw == "corsair":
+		return "pirates"
+	if raw.contains("civilian") or raw.contains("registered") or raw == "civ" or raw == "misc":
+		return "misc"
+	match raw:
+		"rmn", "manticore", "grayson", "gsn":
+			return "manticore"
+		"prn", "rhn", "haven", "pn", "sln", "solarian", "solarian_league":
+			return "haven"
+		"ian", "andermani":
+			return "andermani"
+		"scn", "silesia":
+			return "silesia"
+		_:
+			return ""
+
+
+static func resolve_tier(ship: Dictionary, tons: int, is_disguised_qship: bool = false) -> String:
+	if is_disguised_qship:
+		return "merchant"
+	if bool(ship.get("is_lac_squadron", false)):
+		return "lac"
+	if bool(ship.get("clac_carrier", false)):
+		return "clac"
+	var data_raw = ship.get("data", {})
+	var data_d: Dictionary = data_raw if typeof(data_raw) == TYPE_DICTIONARY else {}
+	var stype: String = str(data_d.get("type", "")).strip_edges().to_upper()
+	var sname: String = str(data_d.get("name", ship.get("name", ""))).strip_edges().to_lower()
+	if stype == "SB" or sname.contains("station") or sname.contains("schronienie"):
+		return "station"
+	if sname.contains("missile platform") or sname.contains("platform"):
+		return "platform"
+	if stype == "LAC":
+		return "lac"
+	if stype == "CLAC":
+		return "clac"
+	if stype in ["M", "P", "AMC", "MERCH", "FREIGHTER", "TRANSPORT", "TENDER", "COLLIER", "QSHIP"]:
+		return "merchant"
+	if stype.begins_with("SDP") or stype.begins_with("SD(P)") or (bool(ship.get("pod_layer", false)) and (tons >= 1200000 or stype.begins_with("SD") or stype.begins_with("DN"))):
+		return "podnought"
+	if stype.begins_with("SD") or stype.begins_with("DN") or stype.begins_with("BB") or tons >= 1500000:
+		return "waller"
+	if stype.begins_with("BC") or tons >= 650000:
+		return "battlecruiser"
+	if stype.begins_with("CA") or stype == "CL" or tons >= 180000:
+		return "cruiser"
+	return "escort"
+
+
+static func _try_load_exact(rel_id: String) -> Texture2D:
+	if rel_id == "":
+		return null
+	if _tex_cache.has(rel_id):
+		var cached = _tex_cache[rel_id]
+		return cached as Texture2D if cached != null else null
+	for ext in EXTENSIONS:
+		var res_path: String = "%s%s%s" % [SPRITE_ROOT, rel_id, ext]
+		if ResourceLoader.exists(res_path):
+			var loaded = ResourceLoader.load(res_path)
+			if loaded is Texture2D:
+				_tex_cache[rel_id] = loaded
+				return loaded as Texture2D
+		var abs_path: String = ProjectSettings.globalize_path(res_path)
+		if FileAccess.file_exists(abs_path):
+			var img := Image.new()
+			if img.load(abs_path) == OK:
+				var tex := ImageTexture.create_from_image(img)
+				_tex_cache[rel_id] = tex
+				return tex
+	_tex_cache[rel_id] = null
+	return null
+
+
+static func load_sprite(faction_id: String, tier_id: String, class_id: String = "") -> Texture2D:
+	var fac: String = _normalize_navy_key(faction_id.strip_edges().to_lower())
+	if fac == "":
+		fac = "manticore"
+	var tier: String = sanitize_token(tier_id)
+	var cid: String = sanitize_token(class_id)
+	# 1. Exact class override (<faction>/<class_id>.webp)
+	if cid != "":
+		var exact_tex: Texture2D = _try_load_exact("%s/%s" % [fac, cid])
+		if exact_tex != null:
+			return exact_tex
+	# 2. Exact faction + tier
+	var ft_tex: Texture2D = _try_load_exact("%s/%s" % [fac, tier])
+	if ft_tex != null:
+		return ft_tex
+	# 3. Special shared types (merchant, platform, station)
+	if tier == "merchant" or tier == "platform":
+		var shared_tex: Texture2D = _try_load_exact("misc/%s" % tier)
+		if shared_tex != null:
+			return shared_tex
+	if tier == "station":
+		var st_tex: Texture2D = _try_load_exact("pirates/station")
+		if st_tex != null:
+			return st_tex
+	# 4. Tier downgrade chain within the same faction
+	var fallbacks: Array = []
+	match tier:
+		"podnought":
+			fallbacks = ["waller", "battlecruiser", "cruiser", "escort"]
+		"waller":
+			fallbacks = ["battlecruiser", "cruiser", "escort"]
+		"battlecruiser":
+			fallbacks = ["cruiser", "escort"]
+		"cruiser":
+			fallbacks = ["escort"]
+		"clac":
+			fallbacks = ["waller", "battlecruiser", "cruiser"]
+		"lac":
+			fallbacks = []
+	for fb_item in fallbacks:
+		var fb_tier: String = str(fb_item)
+		var fb_tex: Texture2D = _try_load_exact("%s/%s" % [fac, fb_tier])
+		if fb_tex != null:
+			return fb_tex
+	# 5. Cross-faction fallback for rare specialized classes (CLAC / LAC / podnought)
+	var m_tex: Texture2D = _try_load_exact("manticore/%s" % tier)
+	if m_tex != null:
+		return m_tex
+	if tier == "merchant" or tier == "platform":
+		return _try_load_exact("misc/merchant")
+	return _try_load_exact("manticore/escort")
+
+
+static func draw_ship(
+	canvas: CanvasItem,
+	ship: Dictionary,
+	tons: int,
+	center: Vector2,
+	facing: float,
+	half_len: float,
+	tint_col: Color,
+	fallback_faction: String = "manticore",
+	is_disguised_qship: bool = false,
+	_wedge_frac: float = 0.0,
+	hit_flash: float = 0.0,
+	hull_frac: float = 1.0
+) -> bool:
+	if canvas == null or half_len <= 0.5:
+		return false
+	var fac: String = resolve_faction(ship, fallback_faction)
+	var tier: String = resolve_tier(ship, tons, is_disguised_qship)
+	var data_raw = ship.get("data", {})
+	var data_d: Dictionary = data_raw if typeof(data_raw) == TYPE_DICTIONARY else {}
+	var cid: String = str(data_d.get("id", ship.get("class_id", "")))
+	var tex: Texture2D = load_sprite(fac, tier, cid)
+	if tex == null:
+		return false
+	var tw: float = float(tex.get_width())
+	var th: float = float(tex.get_height())
+	if tw <= 0.0 or th <= 0.0:
+		return false
+
+	# Keep sprite proportions exact while scaling longest axis to match tactical half_len
+	var draw_w: float = half_len * 2.18
+	var draw_h: float = draw_w * (th / tw)
+	if tier == "station" or tier == "platform":
+		var side: float = half_len * 1.95
+		draw_w = side
+		draw_h = side * (th / tw)
+	elif tier == "lac":
+		var lac_side: float = half_len * 2.05
+		draw_w = lac_side
+		draw_h = lac_side * (th / tw)
+
+	# Gentle IFF/ship-color blend so painted hull colors shine through clearly
+	var mod := Color(
+		lerpf(1.0, tint_col.r, 0.22),
+		lerpf(1.0, tint_col.g, 0.22),
+		lerpf(1.0, tint_col.b, 0.22),
+		clampf(tint_col.a, 0.25, 1.0)
+	)
+	if hull_frac < 0.75:
+		var dmg: float = clampf((0.75 - hull_frac) / 0.75, 0.0, 1.0)
+		mod.r = lerpf(mod.r, mod.r * 0.85, dmg)
+		mod.g = lerpf(mod.g, mod.g * 0.58, dmg)
+		mod.b = lerpf(mod.b, mod.b * 0.52, dmg)
+	if hit_flash > 0.01:
+		var hf: float = clampf(hit_flash, 0.0, 1.0)
+		mod.r = minf(2.2, mod.r + hf * 1.15)
+		mod.g = minf(2.2, mod.g + hf * 1.05)
+		mod.b = minf(2.2, mod.b + hf * 0.85)
+
+	var dest := Rect2(Vector2(-draw_w * 0.5, -draw_h * 0.5), Vector2(draw_w, draw_h))
+	canvas.draw_set_transform(center, facing, Vector2.ONE)
+	canvas.draw_texture_rect(tex, dest, false, mod)
+	canvas.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	return true

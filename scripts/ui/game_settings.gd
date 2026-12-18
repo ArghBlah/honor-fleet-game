@@ -18,6 +18,8 @@ const DEFAULT_MAP_PRESET := "clean"
 const VALID_MAP_PRESETS := ["clean", "minimal", "full"]
 const DEFAULT_UI_PALETTE := "manticore"
 const DEFAULT_SHIP_CAD := true
+const DEFAULT_SHIP_RENDER_MODE := "cad"
+const VALID_SHIP_RENDER_MODES := ["cad", "sprite", "legacy"]
 const BASE_THEME_FONT_SIZE := 14
 
 const DEFAULT_DISPATCH_FILTERS := {
@@ -58,6 +60,7 @@ static var _custom_formation_presets: Array = []
 static var _dispatch_filters: Dictionary = {}
 static var _oni_dossier_banner_enabled := true
 static var _ship_cad_enabled := DEFAULT_SHIP_CAD
+static var _ship_render_mode := DEFAULT_SHIP_RENDER_MODE
 
 
 static func load_settings() -> void:
@@ -73,6 +76,7 @@ static func load_settings() -> void:
 	_dispatch_filters = DEFAULT_DISPATCH_FILTERS.duplicate()
 	_oni_dossier_banner_enabled = true
 	_ship_cad_enabled = DEFAULT_SHIP_CAD
+	_ship_render_mode = DEFAULT_SHIP_RENDER_MODE
 	CicThemeType.set_active_palette(_ui_palette)
 	if not FileAccess.file_exists(SETTINGS_PATH):
 		return
@@ -108,6 +112,11 @@ static func load_settings() -> void:
 	_oni_dossier_banner_enabled = bool(raw_oni_b) if typeof(raw_oni_b) == TYPE_BOOL else true
 	var raw_cad = d.get("ship_cad_enabled", DEFAULT_SHIP_CAD)
 	_ship_cad_enabled = bool(raw_cad) if typeof(raw_cad) == TYPE_BOOL else DEFAULT_SHIP_CAD
+	var raw_srm: String = str(d.get("ship_render_mode", "")).strip_edges().to_lower()
+	if raw_srm in VALID_SHIP_RENDER_MODES:
+		_ship_render_mode = raw_srm
+	else:
+		_ship_render_mode = "cad" if _ship_cad_enabled else "legacy"
 	CicThemeType.set_active_palette(_ui_palette)
 
 
@@ -120,7 +129,7 @@ static func save_settings() -> bool:
 	if _dispatch_filters.is_empty():
 		_dispatch_filters = DEFAULT_DISPATCH_FILTERS.duplicate()
 	f.store_string(JSON.stringify({
-		"version": 10,
+		"version": 11,
 		"text_scale": _text_scale,
 		"sfx_volume": _sfx_volume,
 		"chatter_callouts": _chatter_callouts,
@@ -132,6 +141,7 @@ static func save_settings() -> bool:
 		"dispatch_filters": _dispatch_filters,
 		"oni_dossier_banner_enabled": _oni_dossier_banner_enabled,
 		"ship_cad_enabled": _ship_cad_enabled,
+		"ship_render_mode": _ship_render_mode,
 	}))
 	f.close()
 	return true
@@ -263,9 +273,26 @@ static func ship_cad_enabled() -> bool:
 static func set_ship_cad_enabled(on: bool, persist: bool = true) -> bool:
 	_loaded = true
 	_ship_cad_enabled = bool(on)
+	_ship_render_mode = "cad" if _ship_cad_enabled else "legacy"
 	if persist:
 		save_settings()
 	return _ship_cad_enabled
+
+
+static func ship_render_mode() -> String:
+	if not _loaded:
+		load_settings()
+	return _ship_render_mode
+
+
+static func set_ship_render_mode(mode: String, persist: bool = true) -> String:
+	_loaded = true
+	var clean_m: String = mode.strip_edges().to_lower()
+	_ship_render_mode = clean_m if clean_m in VALID_SHIP_RENDER_MODES else DEFAULT_SHIP_RENDER_MODE
+	_ship_cad_enabled = (_ship_render_mode != "legacy")
+	if persist:
+		save_settings()
+	return _ship_render_mode
 
 
 static func map_preset() -> String:

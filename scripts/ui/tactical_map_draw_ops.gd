@@ -14,6 +14,7 @@ const MissileTypesType = preload("res://scripts/combat/missile_types.gd")
 const QShipOpsType = preload("res://scripts/combat/qship_ops.gd")
 const ShipCadRendererType = preload("res://scripts/ui/ship_cad_renderer.gd")
 const ShipSilhouetteType = preload("res://scripts/ui/ship_silhouette.gd")
+const ShipSpriteLibraryType = preload("res://scripts/ui/ship_sprite_library.gd")
 const SilentRunningType = preload("res://scripts/combat/silent_running.gd")
 const StealthType = preload("res://scripts/combat/stealth.gd")
 const VectorVfxType = preload("res://scripts/ui/vector_vfx.gd")
@@ -1144,7 +1145,9 @@ func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font, lag_s: float
 		return
 	var use_facing: float = float(s["facing"]) if is_nan(facing_override) else facing_override
 	var lag_note: String = " (-%ds)" % roundi(lag_s) if lag_s >= 1.0 else ""
-	var use_cad: bool = GameSettingsType.ship_cad_enabled()
+	var ship_mode: String = GameSettingsType.ship_render_mode()
+	var use_cad: bool = (ship_mode == "cad")
+	var use_sprite: bool = (ship_mode == "sprite")
 	var cad_flash: float = clampf(float(int(s.get("cad_hit_until_ms", 0)) - Time.get_ticks_msec()) / 360.0, 0.0, 1.0)
 	var cad_hull_frac: float = float(g._health_fraction(s))
 	var l_px: float = float(g.last_px)
@@ -1157,7 +1160,10 @@ func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font, lag_s: float
 		if is_host and int(g._id_stage(s)) == int(g.ID_NONE):
 			g.draw_colored_polygon(ShipSilhouetteType.diamond(sc, maxf(6.0, hulk_len * 0.7)), Color(dim, 0.4))
 		else:
-			if use_cad:
+			if use_sprite:
+				if not ShipSpriteLibraryType.draw_ship(g, s, hulk_tons, sc, use_facing, hulk_len, dim, str(g._side_faction(is_host)), QShipOpsType.is_disguised(s), 0.0, cad_flash, 0.15):
+					ShipCadRendererType.draw_ship(g, s, hulk_tons, sc, use_facing, hulk_len, dim, str(g._side_faction(is_host)), QShipOpsType.is_disguised(s), 0.0, cad_flash, 0.15)
+			elif use_cad:
 				ShipCadRendererType.draw_ship(g, s, hulk_tons, sc, use_facing, hulk_len, dim, str(g._side_faction(is_host)), QShipOpsType.is_disguised(s), 0.0, cad_flash, 0.15)
 			else:
 				_draw_silhouette(hulk_tons, sc, use_facing, hulk_len, dim)
@@ -1198,7 +1204,21 @@ func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font, lag_s: float
 	var half_len: float = float(g._ship_half_length(tons, ship_scale))
 	var is_q_disg: bool = QShipOpsType.is_disguised(s)
 	var fac_str: String = str(g._side_faction(is_host))
-	if use_cad:
+	if use_sprite:
+		var spr_wedge: float = float(g._wedge_strength(s))
+		if is_q_disg:
+			var merch_spr_tint := Color(0.95, 0.78, 0.38, 0.96) if not is_host else Color(0.92, 0.62, 0.34, 0.96)
+			if not ShipSpriteLibraryType.draw_ship(g, s, tons, sc, use_facing, half_len, merch_spr_tint, fac_str, true, spr_wedge, cad_flash, cad_hull_frac):
+				ShipCadRendererType.draw_ship(g, s, tons, sc, use_facing, half_len, merch_spr_tint, fac_str, true, spr_wedge, cad_flash, cad_hull_frac)
+		elif bool(s.get("is_lac_squadron", false)):
+			var lac_spr_hl: float = clampf(half_len * 0.72, 5.5, 16.0)
+			if not ShipSpriteLibraryType.draw_ship(g, s, tons, sc, use_facing, lac_spr_hl, col, fac_str, false, 0.85, cad_flash, cad_hull_frac):
+				ShipCadRendererType.draw_ship(g, s, tons, sc, use_facing, lac_spr_hl, col, fac_str, false, 0.85, cad_flash, cad_hull_frac)
+		else:
+			_draw_wedge_glow(s, tons, sc, half_len)
+			if not ShipSpriteLibraryType.draw_ship(g, s, tons, sc, use_facing, half_len, col, fac_str, false, spr_wedge, cad_flash, cad_hull_frac):
+				ShipCadRendererType.draw_ship(g, s, tons, sc, use_facing, half_len, col, fac_str, false, spr_wedge, cad_flash, cad_hull_frac)
+	elif use_cad:
 		var cad_wedge: float = float(g._wedge_strength(s))
 		if is_q_disg:
 			var merch_tint := Color(0.95, 0.78, 0.38, 0.96) if not is_host else Color(0.92, 0.62, 0.34, 0.96)

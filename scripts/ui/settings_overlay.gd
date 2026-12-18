@@ -51,7 +51,8 @@ var sfx_slider: HSlider
 var sfx_pct_lbl: Label
 var chatter_callouts_check: CheckBox
 var chatter_sfx_check: CheckBox
-var ship_cad_check: CheckBox
+var ship_cad_check: CheckBox = null
+var ship_mode_btns: Dictionary = {}
 var map_preset_btns: Dictionary = {}
 var palette_btns: Dictionary = {}
 var palette_desc_lbl: Label
@@ -374,16 +375,33 @@ func _build_ui() -> void:
 		GameSettingsType.set_chatter_sfx_enabled(on, true)
 	)
 	chat_row.add_child(chatter_sfx_check)
-	ship_cad_check = CheckBox.new()
-	ship_cad_check.text = "High-Detail CAD Ships"
-	ship_cad_check.tooltip_text = "Render tactical warships with faction-distinct multi-layer CAD hulls (uncheck for Legacy Dumbbells)."
-	ship_cad_check.toggled.connect(func(on: bool) -> void:
-		if updating_ui:
-			return
-		var next_cad := GameSettingsType.set_ship_cad_enabled(on, true)
-		ship_cad_changed.emit(next_cad)
-	)
-	chat_row.add_child(ship_cad_check)
+	var ship_mode_row := HBoxContainer.new()
+	ship_mode_row.add_theme_constant_override("separation", 6)
+	_display_page.add_child(ship_mode_row)
+	var sm_lbl := Label.new()
+	sm_lbl.text = "Ship Graphics:"
+	sm_lbl.add_theme_color_override("font_color", Color(0.76, 0.84, 0.92))
+	ship_mode_row.add_child(sm_lbl)
+	for sm_spec in [
+		{"id": "cad", "label": "Vector (CAD)", "tip": "Faction-distinct multi-layer holographic CAD vector hulls."},
+		{"id": "sprite", "label": "Hull Sprites", "tip": "Top-down painted orthographic hull sprites for all classes and factions."},
+		{"id": "legacy", "label": "Legacy", "tip": "Classic flat dumbbell tactical silhouettes."},
+	]:
+		var smd: Dictionary = sm_spec
+		var smid: String = str(smd["id"])
+		var sbtn := Button.new()
+		sbtn.text = str(smd["label"])
+		sbtn.tooltip_text = str(smd["tip"])
+		sbtn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		sbtn.pressed.connect(func() -> void:
+			if updating_ui:
+				return
+			var next_mode: String = GameSettingsType.set_ship_render_mode(smid, true)
+			ship_cad_changed.emit(next_mode != "legacy")
+			refresh()
+		)
+		ship_mode_row.add_child(sbtn)
+		ship_mode_btns[smid] = sbtn
 
 	var map_row := HBoxContainer.new()
 	map_row.add_theme_constant_override("separation", 6)
@@ -521,7 +539,8 @@ func _build_ui() -> void:
 		_apply_scale(GameSettingsType.DEFAULT_TEXT_SCALE, false)
 		GameSettingsType.set_chatter_callouts_enabled(GameSettingsType.DEFAULT_CHATTER_CALLOUTS, false)
 		GameSettingsType.set_chatter_sfx_enabled(GameSettingsType.DEFAULT_CHATTER_SFX, false)
-		var def_cad := GameSettingsType.set_ship_cad_enabled(GameSettingsType.DEFAULT_SHIP_CAD, false)
+		var def_mode: String = GameSettingsType.set_ship_render_mode(GameSettingsType.DEFAULT_SHIP_RENDER_MODE, false)
+		var def_cad: bool = (def_mode != "legacy")
 		var def_mp := GameSettingsType.set_map_preset(GameSettingsType.DEFAULT_MAP_PRESET, false)
 		var def_pal := GameSettingsType.set_ui_palette(GameSettingsType.DEFAULT_UI_PALETTE, false)
 		GameSettingsType.reset_hotkeys(false)
@@ -750,8 +769,11 @@ func refresh() -> void:
 		chatter_callouts_check.set_pressed_no_signal(GameSettingsType.chatter_callouts_enabled())
 	if chatter_sfx_check != null:
 		chatter_sfx_check.set_pressed_no_signal(GameSettingsType.chatter_sfx_enabled())
-	if ship_cad_check != null:
-		ship_cad_check.set_pressed_no_signal(GameSettingsType.ship_cad_enabled())
+	var cur_sm: String = GameSettingsType.ship_render_mode()
+	for smid in ship_mode_btns.keys():
+		var sb: Button = ship_mode_btns[smid]
+		var is_sm_sel: bool = str(smid) == cur_sm
+		sb.modulate = CicThemeType.token("good") if is_sm_sel else Color(0.84, 0.88, 0.92)
 	var cur_mp := GameSettingsType.map_preset()
 	for mpid in map_preset_btns.keys():
 		var mb: Button = map_preset_btns[mpid]
