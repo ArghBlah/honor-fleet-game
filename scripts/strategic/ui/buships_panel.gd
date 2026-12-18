@@ -591,6 +591,32 @@ func _refresh_drydock(sys: Dictionary, spd: float) -> void:
 				lbl.text = "%s (%s) — 100%% hull (Ready for Refit)" % [str(sd["name"]), state.class_label_for(str(sd["class_id"]))]
 				lbl.add_theme_color_override("font_color", Color(0.72, 0.86, 0.78))
 			hb.add_child(lbl)
+			if bool(sd.get("prize", false)) and not is_ref:
+				var cap_puid: String = uid
+				var comm_b := Button.new()
+				comm_b.text = "Commission"
+				comm_b.tooltip_text = "Commission captured prize into active fleet (requires 90d Shakedown)."
+				comm_b.pressed.connect(func() -> void:
+					var res_c: Dictionary = BuShipsType.commission_prize_ship(state, state.player_faction, selected_yard_sys, cap_puid)
+					changed.emit(str(res_c.get("msg", "")))
+				)
+				hb.add_child(comm_b)
+				var scrap_b := Button.new()
+				scrap_b.text = "Scrap"
+				scrap_b.tooltip_text = "Scrap prize hull for Credits & Spares."
+				scrap_b.pressed.connect(func() -> void:
+					var res_s: Dictionary = BuShipsType.scrap_prize_ship(state, state.player_faction, selected_yard_sys, cap_puid)
+					changed.emit(str(res_s.get("msg", "")))
+				)
+				hb.add_child(scrap_b)
+				var rev_b := Button.new()
+				rev_b.text = "Rev-Eng"
+				rev_b.tooltip_text = "Turn prize over to BuRes to Reverse-Engineer an enemy technology lead."
+				rev_b.pressed.connect(func() -> void:
+					var res_r: Dictionary = BuShipsType.reverse_engineer_prize_ship(state, state.player_faction, selected_yard_sys, cap_puid)
+					changed.emit(str(res_r.get("msg", "")))
+				)
+				hb.add_child(rev_b)
 			if hp < 99.5 and not is_ref:
 				var pbtn := Button.new()
 				pbtn.text = "Normal" if is_p else "Prioritize"

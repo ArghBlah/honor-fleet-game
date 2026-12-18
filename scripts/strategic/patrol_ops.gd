@@ -69,7 +69,7 @@ static func ensure_patrol(state, flt: Dictionary) -> Dictionary:
 	if mode_str != "loop" and mode_str != "pingpong":
 		mode_str = "loop"
 	var p_reason: String = str(p.get("pause_reason", ""))
-	if p_reason != "" and p_reason != "manual" and p_reason != "low_readiness" and p_reason != "investigate":
+	if p_reason != "" and p_reason != "manual" and p_reason != "low_readiness" and p_reason != "auto_rotate" and p_reason != "investigate":
 		p_reason = "manual"
 	var wp_cnt: int = clean_wps.size()
 	var active_flag: bool = bool(p.get("active", false)) and wp_cnt >= 2
@@ -91,6 +91,7 @@ static func ensure_patrol(state, flt: Dictionary) -> Dictionary:
 		"dwell_days": dwell_d,
 		"dwell_left": dwell_l,
 		"min_readiness_pct": min_r,
+		"auto_rotate": bool(p.get("auto_rotate", false)),
 	}
 	flt["patrol"] = clean
 	return clean
@@ -197,6 +198,8 @@ static func fleet_readiness_pct(flt: Dictionary) -> Dictionary:
 	var ships_arr: Array = flt.get("ships", []) as Array
 	var hull_sum: float = 0.0
 	var ammo_sum: float = 0.0
+	var fat_sum: float = 0.0
+	var fat_max: float = 0.0
 	var cnt: int = 0
 	for sh_item in ships_arr:
 		var sh: Dictionary = sh_item
@@ -204,12 +207,28 @@ static func fleet_readiness_pct(flt: Dictionary) -> Dictionary:
 			continue
 		hull_sum += float(sh.get("hull_pct", 100.0))
 		ammo_sum += float(sh.get("mag_pct", 100.0))
+		var f_v: float = clampf(float(sh.get("fatigue_pct", 0.0)), 0.0, 100.0)
+		fat_sum += f_v
+		fat_max = maxf(fat_max, f_v)
 		cnt += 1
 	if cnt <= 0:
-		return {"hull": 100.0, "ammo": 100.0, "min": 100.0}
+		return {"hull": 100.0, "ammo": 100.0, "min": 100.0, "fatigue": 0.0, "avg_fatigue": 0.0}
 	var avg_h: float = hull_sum / float(cnt)
 	var avg_a: float = ammo_sum / float(cnt)
-	return {"hull": avg_h, "ammo": avg_a, "min": minf(avg_h, avg_a)}
+	return {"hull": avg_h, "ammo": avg_a, "min": minf(avg_h, avg_a), "fatigue": fat_max, "avg_fatigue": fat_sum / float(cnt)}
+
+
+static func toggle_auto_rotate(state, fleet_id: String) -> Dictionary:
+	if state == null or not state.fleets.has(fleet_id):
+		return {"ok": false, "msg": "Invalid fleet."}
+	var flt: Dictionary = state.fleets[fleet_id]
+	var p: Dictionary = ensure_patrol(state, flt)
+	var next_v: bool = not bool(p.get("auto_rotate", false))
+	p["auto_rotate"] = next_v
+	var msg: String = "%s patrol Auto-Rotate (High Wear/Fatigue) %s." % [str(flt.get("name", fleet_id)), "ENABLED" if next_v else "DISABLED"]
+	if str(flt.get("faction", "")) == state.player_faction:
+		state.add_log(msg, "info")
+	return {"ok": true, "auto_rotate": next_v, "msg": msg}
 
 
 static func find_nearest_friendly_port(state, faction_id: String, from_sys_id: String, need_yard: bool) -> String:
@@ -704,9 +723,24 @@ static func _step_patrol(state, flt: Dictionary, fid: String, dt_days: float, or
 	var ready: Dictionary = fleet_readiness_pct(flt)
 	var min_r: float = float(p.get("min_readiness_pct", DEFAULT_MIN_READINESS))
 	if bool(p.get("paused", false)):
-		if str(p.get("pause_reason", "")) == "low_readiness" and float(ready["min"]) >= 92.0:
+		var pr_s: String = str(p.get("pause_reason", ""))
+		if pr_s == "low_readiness" and float(ready["min"]) >= 92.0:
 			set_patrol_paused(state, fid, false)
 			state.add_log("PATROL RESUMED: %s repairs/rearming complete — returning to patrol route." % fname, "move")
+		elif pr_s == "auto_rotate" and float(ready["hull"]) >= 95.0 and float(ready["ammo"]) >= 90.0 and float(ready.get("fatigue", 0.0)) <= 15.0:
+			set_patrol_paused(state, fid, false)
+			state.add_log("PATROL ROTATION COMPLETE: %s shore leave & overhaul finished — returning to patrol." % fname, "move")
+		return
+	if bool(p.get("auto_rotate", false)) and (float(ready["hull"]) < 80.0 or float(ready.get("fatigue", 0.0)) >= 60.0):
+		var need_y_rot: bool = float(ready["hull"]) < 80.0
+		var rot_sid: String = find_nearest_friendly_port(state, fac, cur_sid, need_y_rot)
+		p["paused"] = true
+		p["pause_reason"] = "auto_rotate"
+		var rot_tail: String = "standing down for shore leave & overhaul."
+		if rot_sid != "" and rot_sid != cur_sid and _fleet_departure_blocker(flt) == "":
+			state.order_fleet_move(fid, rot_sid, true)
+			rot_tail = "rotating to %s for shore leave & overhaul." % str((state.systems[rot_sid] as Dictionary).get("name", rot_sid))
+		state.add_log("PATROL AUTO-ROTATE: %s (%d%% hull, %d%% fatigue) — %s" % [fname, roundi(float(ready["hull"])), roundi(float(ready.get("fatigue", 0.0))), rot_tail], "logistics")
 		return
 	if float(ready["min"]) < min_r:
 		var need_yard: bool = float(ready["hull"]) < min_r

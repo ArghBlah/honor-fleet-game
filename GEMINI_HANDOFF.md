@@ -1,6 +1,6 @@
-# Honor of the Fleet — Compact Handoff Guide (Build 206)
+# Honor of the Fleet — Compact Handoff Guide (Build 207)
 
-Read this lightweight file alongside `AGENTS.md` when starting a new chat (such as Gemini Desktop). Full current status & recent builds (181–206) live in `PROJECT_NOTES.md`, while Builds 1–180 are archived in `docs/BUILD_HISTORY_ARCHIVE.md`.
+Read this lightweight file alongside `AGENTS.md` when starting a new chat (such as Gemini Desktop). Full current status & recent builds (181–207) live in `PROJECT_NOTES.md`, while Builds 1–180 are archived in `docs/BUILD_HISTORY_ARCHIVE.md`.
 
 ## 1. Project Overview & Current State
 - **Game:** *Honor of the Fleet* — Godot 4.8 2D vector-graphics Honorverse naval warfare game combining a SITS 2.0 tactical engine (`scripts/playtest.gd`, `scripts/combat/*`, `scripts/ui/*`) with a 4X grand-strategy campaign layer (`scripts/strategic/*`, `scripts/strategic/ui/*`).

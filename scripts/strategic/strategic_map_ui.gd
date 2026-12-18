@@ -77,6 +77,7 @@ var sync_selected_ids: Array = []
 var sim_paused := true
 var sim_speed := 1.0          # 1x = 1.5 game days / real second
 var anim_t := 0.0
+var ui_anim_t: float = 0.0
 var star_dots: Array = []
 var show_cic_grid := true
 var fleet_drawer_open := false
@@ -1931,6 +1932,8 @@ func _open_map_context_menu(mpos: Vector2, kind: String, target_id: String, extr
 				map_context_menu.add_item("Hold / Cancel Route", 13)
 			if is_mine and PatrolOpsType.has_patrol(flt):
 				map_context_menu.add_item("Pause Patrol" if PatrolOpsType.is_patrolling(flt) else "Resume Patrol", 14)
+				var pat_ar: Dictionary = PatrolOpsType.ensure_patrol(state, flt)
+				map_context_menu.add_item("Disable Auto-Rotate (Wear/Fatigue)" if bool(pat_ar.get("auto_rotate", false)) else "Enable Auto-Rotate (Wear/Fatigue)", 44)
 				map_context_menu.add_item("Clear Patrol Route", 15)
 			if is_mine:
 				var cur_ff_m: String = str(flt.get("false_flag_faction", ""))
@@ -2136,6 +2139,12 @@ func _on_context_menu_id_pressed(id: int) -> void:
 					_show_toast(str(r_res.get("msg", "")))
 					_refresh_all(true)
 					queue_redraw()
+		44:
+			if fid_ctx != "" and state.fleets.has(fid_ctx):
+				var ar_res: Dictionary = PatrolOpsType.toggle_auto_rotate(state, fid_ctx)
+				_show_toast(str(ar_res.get("msg", "")))
+				_refresh_all(true)
+				queue_redraw()
 		10:
 			if state.fleets.has(fid_ctx):
 				selected_fleet_id = fid_ctx
@@ -2592,8 +2601,10 @@ func _show_encounter_modal(enc: Dictionary) -> void:
 func _process(delta: float) -> void:
 	if not visible or state == null:
 		return
-	anim_t += delta
+	ui_anim_t += delta
 	var modal_busy: bool = _is_modal_blocking()
+	if not sim_paused and not modal_busy:
+		anim_t += delta
 	if star_system_view != null:
 		star_system_view.clock_paused = sim_paused
 		star_system_view.clock_speed = sim_speed
@@ -2610,7 +2621,7 @@ func _process(delta: float) -> void:
 		if _missing_prospector_timer <= 0.0:
 			_dismiss_missing_prospector_banner()
 	if oni_dossier_cue_btn != null and oni_dossier_cue_btn.visible:
-		var cue_pulse := 0.84 + 0.16 * sin(anim_t * 4.5)
+		var cue_pulse := 0.84 + 0.16 * sin(ui_anim_t * 4.5)
 		oni_dossier_cue_btn.modulate = Color(1.0, cue_pulse, 1.0, 1.0)
 	if modal_busy:
 		drag_panning = false
@@ -3628,6 +3639,9 @@ func _refresh_inspector() -> void:
 						st_tags += " [REFIT]"
 					if not bool(sd.get("shakedown_done", true)):
 						st_tags += " [SHAKEDOWN %d/90d]" % floori(float(sd.get("shakedown_days", 0.0)))
+					var fat_i: float = clampf(float(sd.get("fatigue_pct", 0.0)), 0.0, 100.0)
+					if fat_i >= 35.0:
+						st_tags += " [FATIGUE %d%%]" % roundi(fat_i)
 					var sbtn := Button.new()
 					sbtn.alignment = HORIZONTAL_ALIGNMENT_LEFT
 					sbtn.text = "%s (%s) · %d%%H %d%%M%s" % [

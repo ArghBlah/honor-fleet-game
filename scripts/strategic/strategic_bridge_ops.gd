@@ -565,6 +565,11 @@ func _apply_strategic_fleet_state(tac_ships: Array, strat_ships: Array, faction_
 		if is_shakedown:
 			ts["stamina"] = minf(float(ts.get("stamina", 100.0)), 88.0)
 			ts["max_accel"] = float(ts.get("max_accel", 1.0)) * 0.94
+		# Build 207: Extended-deployment Crew Fatigue lowers starting battle stamina
+		var fat_pct: float = clampf(float(ss.get("fatigue_pct", 0.0)), 0.0, 100.0)
+		ts["fatigue_pct"] = fat_pct
+		if fat_pct > 5.0:
+			ts["stamina"] = maxf(55.0, float(ts.get("stamina", 100.0)) - fat_pct * 0.35)
 		# Sync BuPers CO, station officers, portrait IDs & battle records onto the tactical ship
 		ts["faction"] = faction_id
 		var scap: Dictionary = ss.get("captain", {})

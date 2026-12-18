@@ -786,6 +786,22 @@ func refresh(st: StrategicStateType) -> void:
 				changed.emit(str(res.get("msg", "")))
 			)
 			act_hb.add_child(wbtn)
+		var pow_c: Dictionary = DiplomacyType.pow_counts_with(state, state.player_faction, fid)
+		var pow_we: int = int(pow_c.get("we_hold", 0))
+		var pow_they: int = int(pow_c.get("they_hold", 0))
+		if pow_we > 0 or pow_they > 0:
+			var pow_btn := Button.new()
+			pow_btn.text = "POW (%d/%d)" % [pow_they, pow_we]
+			pow_btn.custom_minimum_size = Vector2(0.0, 32.0)
+			pow_btn.add_theme_font_size_override("font_size", 12)
+			CicThemeType.apply_bold(pow_btn)
+			pow_btn.modulate = Color(0.70, 0.94, 1.0)
+			pow_btn.tooltip_text = "Propose Cartel POW Exchange (They hold %d of ours · We hold %d of theirs). Returns rescued officers to BuPers Reserve." % [pow_they, pow_we]
+			pow_btn.pressed.connect(func() -> void:
+				var pres: Dictionary = DiplomacyType.propose_pow_exchange(state, state.player_faction, cap_fid)
+				changed.emit(str(pres.get("msg", "")))
+			)
+			act_hb.add_child(pow_btn)
 	if empires_pager != null:
 		empires_pager.sync_pages()
 

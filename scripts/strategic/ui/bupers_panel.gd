@@ -205,22 +205,54 @@ func _build_ui() -> void:
 	)
 	fsl_hb.add_child(_spotlight_toggle_btn)
 
+	var body_host := Control.new()
+	body_host.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	body_host.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	body_host.clip_contents = true
+	add_child(body_host)
+
+	var cols := HBoxContainer.new()
+	cols.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	cols.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	cols.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	cols.add_theme_constant_override("separation", 10)
+	body_host.add_child(cols)
+
+	# Build 206 fix: Floating Spotlight & Nemeses overlay so expanding it never pushes the 3-column body offscreen.
 	_spotlight_panel = PanelContainer.new()
 	_spotlight_panel.visible = false
-	_spotlight_panel.add_theme_stylebox_override("panel", _card_style(Color(0.95, 0.78, 0.32, 0.78)))
-	add_child(_spotlight_panel)
+	_spotlight_panel.z_index = 20
+	_spotlight_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	_spotlight_panel.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+	var sp_sb := _card_style(Color(0.95, 0.78, 0.32, 0.90), 10.0, 8.0)
+	sp_sb.bg_color = Color(0.03, 0.06, 0.11, 0.97)
+	sp_sb.shadow_color = Color(0.0, 0.0, 0.0, 0.65)
+	sp_sb.shadow_size = 10
+	_spotlight_panel.add_theme_stylebox_override("panel", sp_sb)
+	body_host.add_child(_spotlight_panel)
+	var sp_hb := HBoxContainer.new()
+	sp_hb.add_theme_constant_override("separation", 8)
+	_spotlight_panel.add_child(sp_hb)
 	_spotlight_rt = RichTextLabel.new()
+	_spotlight_rt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_spotlight_rt.bbcode_enabled = true
 	_spotlight_rt.fit_content = true
 	_spotlight_rt.scroll_active = false
 	_spotlight_rt.add_theme_font_size_override("normal_font_size", 11)
-	_spotlight_panel.add_child(_spotlight_rt)
-
-	var cols := HBoxContainer.new()
-	cols.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	cols.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	cols.add_theme_constant_override("separation", 10)
-	add_child(cols)
+	sp_hb.add_child(_spotlight_rt)
+	var sp_close_btn := Button.new()
+	sp_close_btn.text = "×"
+	sp_close_btn.tooltip_text = "Close Spotlight Cast & Nemeses"
+	sp_close_btn.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	sp_close_btn.custom_minimum_size = Vector2(26.0, 24.0)
+	sp_close_btn.pressed.connect(func() -> void:
+		_spotlight_open = false
+		if _spotlight_panel != null:
+			_spotlight_panel.visible = false
+		if state != null:
+			_refresh_spotlight_drawer()
+	)
+	sp_hb.add_child(sp_close_btn)
 
 	# Column 1: Active Ships
 	var c1 := PanelContainer.new()
@@ -1192,6 +1224,8 @@ func _refresh_spotlight_drawer() -> void:
 		return
 	var ch := SpotlightChronicleType.ensure_chronicle(state)
 	var cast: Dictionary = ch.get("cast", {})
+	if _spotlight_toggle_btn != null:
+		_spotlight_toggle_btn.text = ("▼ " if _spotlight_open else "★ ") + "Spotlight (%d/%d) & Nemeses" % [cast.size(), SpotlightChronicleType.MAX_SPOTLIGHT_CAST]
 	var nems: Array = ch.get("nemeses", [])
 	var lines := PackedStringArray()
 	lines.append("[color=#ffd966][b]SPOTLIGHT CAST (%d / %d)[/b][/color]  [color=#8aa4bc](Earned via Flag Rank, Rare Commission, ELITE grade, or <30%% hull survival)[/color]" % [cast.size(), SpotlightChronicleType.MAX_SPOTLIGHT_CAST])

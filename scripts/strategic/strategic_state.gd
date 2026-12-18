@@ -260,6 +260,8 @@ var rng := RandomNumberGenerator.new()
 var _adj_cache: Dictionary = {}
 var _sys_fleets_cache: Dictionary = {}
 var _sys_fleets_frame: int = -1
+var pow_roster: Array = []
+var next_pow_id: int = 1
 
 
 func invalidate_fleet_cache() -> void:
@@ -1216,7 +1218,9 @@ func fleet_power(flt: Dictionary) -> float:
 		var ammo_m := 0.45 + 0.55 * clampf(float(sh_d.get("mag_pct", 100.0)) / 100.0, 0.0, 1.0)
 		var staff_m := BuPersType.ship_crew_power_mult(sh_d, self, fid)
 		var shake_m: float = 0.90 if not bool(sh_d.get("shakedown_done", true)) else 1.0
-		total += base_p * hp_m * ammo_m * crew_m * staff_m * tech_m * shake_m
+		var fat_p: float = clampf(float(sh_d.get("fatigue_pct", 0.0)), 0.0, 100.0)
+		var fat_m: float = 1.0 - maxf(0.0, (fat_p - 40.0) / 60.0) * 0.12
+		total += base_p * hp_m * ammo_m * crew_m * staff_m * tech_m * shake_m * fat_m
 	var adm_b := BuPersType.admiral_bonuses_for_fleet(flt)
 	var fsl_p: float = float(HighCommandType.fsl_bonuses(self, fid).get("power_mult", 1.0))
 	return total * float(adm_b.get("combat_mult", 1.0)) * fsl_p
@@ -1521,6 +1525,7 @@ func step_days(dt_days: float) -> Dictionary:
 	SensorNetSystemType.step_days(self, dt_days)
 	_step_false_flag_fleets(dt_days)
 	_step_shakedown_cruises(dt_days)
+	_step_crew_fatigue(dt_days)
 	PatrolOpsType.step_days(self, dt_days)
 	InSystemMovementType.step_days(self, dt_days)
 	if not pending_encounter.is_empty():
@@ -2190,6 +2195,12 @@ func apply_tactical_result(enc: Dictionary, result: Dictionary) -> String:
 				else:
 					p_lost += 1
 					HighCommandType.handle_flagship_destroyed(self, pf, uid, str(sh["name"]))
+					var p_won_chk: bool = str(result.get("outcome", "lost")) == "won"
+					var hf_captor: String = str(enc_d.get("hostile_faction", ""))
+					if not p_won_chk and hf_captor != "" and hf_captor != "pirates" and rng.randf() < 0.45:
+						var cap_p_v = sh.get("captain", {})
+						if typeof(cap_p_v) == TYPE_DICTIONARY and not (cap_p_v as Dictionary).is_empty() and str((cap_p_v as Dictionary).get("casualty", "")) != "kia":
+							_record_pow_capture(cap_p_v as Dictionary, "CO", player_faction, hf_captor, str(sh["name"]))
 			else:
 				updated_p.append(sh)
 		pf["ships"] = updated_p
@@ -2254,6 +2265,10 @@ func apply_tactical_result(enc: Dictionary, result: Dictionary) -> String:
 							BuLogType.ensure_ship_ordnance(self, prize_rec, player_faction)
 						BuPersType.ensure_ship_staffing(self, prize_rec, player_faction)
 						captured_prizes.append(prize_rec)
+						var e_cap_v = sh.get("captain", {})
+						var e_orig_f: String = str(enc_d.get("hostile_faction", "haven"))
+						if e_orig_f != "" and e_orig_f != "pirates" and typeof(e_cap_v) == TYPE_DICTIONARY and not (e_cap_v as Dictionary).is_empty():
+							_record_pow_capture(e_cap_v as Dictionary, "CO", e_orig_f, player_faction, str(sh["name"]))
 						h_lost += 1
 					else:
 						# Player did not hold the field (defeat/retreat/wipeout) — enemy reclaims stricken hull
@@ -2547,6 +2562,8 @@ func to_dict() -> Dictionary:
 		"victory_state": victory_state.duplicate(true),
 		"naval_history": naval_history.duplicate(true),
 		"chronicle": chronicle.duplicate(true),
+		"pow_roster": pow_roster.duplicate(true),
+		"next_pow_id": next_pow_id,
 		"events_log": events_log,
 	}
 
@@ -2700,6 +2717,7 @@ func from_dict(d: Dictionary) -> bool:
 					sd["shakedown_done"] = bool(sd.get("shakedown_done", true))
 					var def_sd: float = SHAKEDOWN_TARGET_DAYS if bool(sd["shakedown_done"]) else 0.0
 					sd["shakedown_days"] = clampf(float(sd.get("shakedown_days", def_sd)), 0.0, SHAKEDOWN_TARGET_DAYS)
+					sd["fatigue_pct"] = clampf(float(sd.get("fatigue_pct", 0.0)), 0.0, 100.0)
 					if bool(sd["mothballed"]):
 						sd["reactivating"] = false
 						sd["reactivate_days"] = 0.0
@@ -2709,6 +2727,13 @@ func from_dict(d: Dictionary) -> bool:
 		InSystemMovementType.deserialize_fleet_in_system(flt)
 		PatrolOpsType.sanitize_fleet(self, flt)
 		fleets[str(fid)] = flt
+	pow_roster = []
+	var raw_pows = d.get("pow_roster", [])
+	if typeof(raw_pows) == TYPE_ARRAY:
+		for p_it in (raw_pows as Array):
+			if typeof(p_it) == TYPE_DICTIONARY:
+				pow_roster.append((p_it as Dictionary).duplicate(true))
+	next_pow_id = maxi(1, int(d.get("next_pow_id", pow_roster.size() + 1)))
 	var raw_dip = d.get("diplomacy", {})
 	diplomacy = (raw_dip as Dictionary).duplicate(true) if typeof(raw_dip) == TYPE_DICTIONARY else {}
 	var raw_cc = d.get("claimed_characters", {})
@@ -3137,3 +3162,46 @@ func set_fleet_roe(fleet_id: String, new_roe: String) -> Dictionary:
 		return {"ok": false, "msg": "Invalid fleet or ROE."}
 	var flt: Dictionary = fleets[fleet_id]
 	return OniSystemType.dispatch_roe_order(self, flt, new_roe)
+
+
+# Build 207: Crew Fatigue & Automatic Shore Leave at Friendly Ports / Depots
+func _step_crew_fatigue(dt_days: float) -> void:
+	if dt_days <= 0.0:
+		return
+	for fid in fleets.keys():
+		var flt: Dictionary = fleets[fid]
+		var f_fac: String = str(flt.get("faction", ""))
+		var in_transit: bool = str(flt.get("transit_to", "")) != ""
+		var sid: String = str(flt.get("system_id", ""))
+		var at_port: bool = (not in_transit) and is_system_friendly_port(f_fac, sid)
+		var delta_f: float = (-1.25 * dt_days) if at_port else (0.30 * dt_days)
+		for sh_v in (flt.get("ships", []) as Array):
+			var sh: Dictionary = sh_v as Dictionary
+			if bool(sh.get("mothballed", false)) or bool(sh.get("refitting", false)):
+				sh["fatigue_pct"] = 0.0
+				continue
+			var cur_f: float = clampf(float(sh.get("fatigue_pct", 0.0)), 0.0, 100.0)
+			sh["fatigue_pct"] = clampf(cur_f + delta_f, 0.0, 100.0)
+
+
+func _record_pow_capture(officer: Dictionary, role: String, home_fac: String, held_by: String, ship_name: String) -> void:
+	if officer.is_empty() or home_fac == "" or held_by == "" or home_fac == held_by:
+		return
+	var oname: String = str(officer.get("name", "Officer"))
+	var rec: Dictionary = {
+		"id": "pow_%d" % next_pow_id,
+		"name": oname,
+		"role": role,
+		"grade": str(officer.get("grade", "AVG")),
+		"faction": home_fac,
+		"held_by": held_by,
+		"ship_name": ship_name,
+		"captured_day": day_float,
+		"officer_data": officer.duplicate(true),
+	}
+	next_pow_id += 1
+	pow_roster.append(rec)
+	if held_by == player_faction:
+		add_log("POW CAPTURED: %s %s (%s) taken prisoner from %s." % [role, oname, home_fac.capitalize(), ship_name], "info")
+	elif home_fac == player_faction:
+		add_log("POW ALERT: %s %s of %s was captured by %s! Negotiate a POW Exchange in Diplo." % [role, oname, ship_name, held_by.capitalize()], "alert")

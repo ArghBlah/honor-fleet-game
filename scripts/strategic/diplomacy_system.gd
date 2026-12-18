@@ -712,3 +712,79 @@ static func sanitize_state(state, d: Dictionary) -> void:
 			if bool((raw_sp as Dictionary)[sk]):
 				state.sensor_pacts[str(sk)] = true
 	init_diplomacy(state)
+
+
+# Build 207: POW Roster Queries & Diplomatic Cartel Prisoner Exchanges
+static func pow_counts_with(state, fac_a: String, fac_b: String) -> Dictionary:
+	var we_hold: int = 0
+	var they_hold: int = 0
+	var our_names := PackedStringArray()
+	var their_names := PackedStringArray()
+	if state == null:
+		return {"we_hold": 0, "they_hold": 0, "our_names": our_names, "their_names": their_names}
+	for p_v in state.pow_roster:
+		var pr: Dictionary = p_v as Dictionary
+		var p_fac: String = str(pr.get("faction", ""))
+		var p_held: String = str(pr.get("held_by", ""))
+		var label: String = "%s %s" % [str(pr.get("role", "CO")), str(pr.get("name", "Officer"))]
+		if p_held == fac_a and p_fac == fac_b:
+			we_hold += 1
+			their_names.append(label)
+		elif p_held == fac_b and p_fac == fac_a:
+			they_hold += 1
+			our_names.append(label)
+	return {"we_hold": we_hold, "they_hold": they_hold, "our_names": our_names, "their_names": their_names}
+
+
+static func propose_pow_exchange(state, from_fac: String, to_fac: String) -> Dictionary:
+	if state == null or from_fac == "" or to_fac == "" or from_fac == to_fac:
+		return {"ok": false, "msg": "Invalid POW exchange target."}
+	var counts: Dictionary = pow_counts_with(state, from_fac, to_fac)
+	var we_hold: int = int(counts.get("we_hold", 0))
+	var they_hold: int = int(counts.get("they_hold", 0))
+	if we_hold <= 0 and they_hold <= 0:
+		return {"ok": false, "msg": "No prisoners of war are held between your empires."}
+	var emp: Dictionary = state.empires.get(from_fac, {})
+	var rel: int = get_relation(state, from_fac, to_fac)
+	var extra_theirs: int = maxi(0, they_hold - we_hold)
+	var ransom_cr: int = extra_theirs * 25
+	if ransom_cr > 0 and int(emp.get("credits", 0)) < ransom_cr:
+		return {"ok": false, "msg": "Cartel exchange requires %d Cr compensation for %d unmatched officer%s." % [ransom_cr, extra_theirs, "" if extra_theirs == 1 else "s"]}
+	if they_hold > we_hold and rel < -65 and we_hold == 0:
+		return {"ok": false, "msg": "%s rejected our cartel proposal — capture enemy officers for leverage or improve relations." % str((state.FACTION_DEFS.get(to_fac, {}) as Dictionary).get("short", to_fac.capitalize()))}
+	if ransom_cr > 0 and not emp.is_empty():
+		emp["credits"] = maxi(0, int(emp.get("credits", 0)) - ransom_cr)
+	var keep_roster: Array = []
+	var returned_ours: int = 0
+	var released_theirs: int = 0
+	var res_arr: Array = emp.get("officer_reserve", []) as Array if not emp.is_empty() else []
+	for p_v in state.pow_roster:
+		var pr: Dictionary = p_v as Dictionary
+		var p_fac: String = str(pr.get("faction", ""))
+		var p_held: String = str(pr.get("held_by", ""))
+		if p_held == to_fac and p_fac == from_fac:
+			returned_ours += 1
+			var od_v = pr.get("officer_data", {})
+			if typeof(od_v) == TYPE_DICTIONARY and not (od_v as Dictionary).is_empty():
+				var od: Dictionary = (od_v as Dictionary).duplicate(true)
+				od["casualty"] = ""
+				od["wia_months"] = 0
+				res_arr.append(od)
+		elif p_held == from_fac and p_fac == to_fac:
+			released_theirs += 1
+		else:
+			keep_roster.append(pr)
+	state.pow_roster = keep_roster
+	if not emp.is_empty():
+		emp["officer_reserve"] = res_arr
+		if returned_ours > 0:
+			emp["approval"] = clampf(float(emp.get("approval", 60.0)) + minf(4.0, float(returned_ours) * 1.5), 10.0, 100.0)
+	var rel_gain: int = 6 if (released_theirs > 0 and returned_ours == 0) else 4
+	adjust_relation(state, from_fac, to_fac, rel_gain)
+	var o_short: String = str((state.FACTION_DEFS.get(to_fac, {}) as Dictionary).get("short", to_fac.capitalize()))
+	var fee_note: String = (" (-%d Cr cartel fee)" % ransom_cr) if ransom_cr > 0 else ""
+	var msg: String = "POW EXCHANGE (%s): %d of our officer%s returned to BuPers Reserve, %d enemy POW%s released%s (+%d Rel)." % [
+		o_short, returned_ours, "" if returned_ours == 1 else "s", released_theirs, "" if released_theirs == 1 else "s", fee_note, rel_gain]
+	if from_fac == state.player_faction:
+		state.add_log(msg, "diplomacy")
+	return {"ok": true, "returned": returned_ours, "released": released_theirs, "msg": msg}

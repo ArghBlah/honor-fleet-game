@@ -1118,3 +1118,132 @@ static func annual_hull_upkeep(state, faction_id: String) -> Dictionary:
 			"upkeep_cr": flt_cost,
 		})
 	return {"total_cr": total, "ship_count": ship_count, "by_fleet": by_fleet}
+
+
+# Build 207: Prize Ship Disposition (Commission / Scrap / Reverse-Engineer via BuRes)
+static func _locate_prize_in_yard(state, faction_id: String, sys_id: String, ship_uid: String) -> Dictionary:
+	if state == null or not state.systems.has(sys_id):
+		return {}
+	var sys: Dictionary = state.systems[sys_id]
+	if str(sys.get("owner", "")) != faction_id or not bool(sys.get("shipyard", false)):
+		return {}
+	for flt in state.fleets_in_system(sys_id):
+		if str(flt.get("faction", "")) != faction_id or str(flt.get("transit_to", "")) != "":
+			continue
+		var ships: Array = flt.get("ships", []) as Array
+		for i in range(ships.size()):
+			var sh: Dictionary = ships[i] as Dictionary
+			if str(sh.get("uid", "")) == ship_uid and bool(sh.get("prize", false)):
+				return {"fleet": flt, "ship": sh, "idx": i}
+	return {}
+
+
+static func _remove_prize_hull(state, flt: Dictionary, idx: int) -> void:
+	var ships: Array = flt.get("ships", []) as Array
+	if idx >= 0 and idx < ships.size():
+		ships.remove_at(idx)
+	flt["ships"] = ships
+	if ships.is_empty():
+		var fid: String = str(flt.get("id", ""))
+		if fid != "" and state.fleets.has(fid):
+			state.fleets.erase(fid)
+	state.invalidate_fleet_cache()
+
+
+static func commission_prize_ship(state, faction_id: String, sys_id: String, ship_uid: String) -> Dictionary:
+	var found: Dictionary = _locate_prize_in_yard(state, faction_id, sys_id, ship_uid)
+	if found.is_empty():
+		return {"ok": false, "msg": "Prize ship must be orbiting a friendly shipyard."}
+	var sh: Dictionary = found["ship"] as Dictionary
+	var clean_name: String = str(sh.get("name", "Prize")).replace(" [Prize]", "").strip_edges()
+	sh["name"] = clean_name
+	sh["prize"] = false
+	sh["shakedown_done"] = false
+	sh["shakedown_days"] = 0.0
+	var msg: String = "PRIZE COMMISSIONED: %s formally commissioned into active service ([SHAKEDOWN] required)." % clean_name
+	if faction_id == state.player_faction:
+		state.add_log(msg, "info")
+	return {"ok": true, "msg": msg}
+
+
+static func scrap_prize_ship(state, faction_id: String, sys_id: String, ship_uid: String) -> Dictionary:
+	var found: Dictionary = _locate_prize_in_yard(state, faction_id, sys_id, ship_uid)
+	if found.is_empty():
+		return {"ok": false, "msg": "Prize ship must be orbiting a friendly shipyard."}
+	var flt: Dictionary = found["fleet"] as Dictionary
+	var sh: Dictionary = found["ship"] as Dictionary
+	var idx: int = int(found["idx"])
+	var sname: String = str(sh.get("name", "Prize"))
+	var spec: Dictionary = class_spec_for_state(state, str(sh.get("class_id", "falcon")), faction_id)
+	var cr_gain: int = maxi(25, roundi(float(spec.get("cost_cr", 80.0)) * 0.35))
+	var sp_gain: int = maxi(8, roundi(float(spec.get("cost_cr", 80.0)) * 0.14))
+	var emp: Dictionary = state.empires.get(faction_id, {})
+	if not emp.is_empty():
+		emp["credits"] = int(emp.get("credits", 0)) + cr_gain
+		emp["spares"] = int(emp.get("spares", 0)) + sp_gain
+	_remove_prize_hull(state, flt, idx)
+	var msg: String = "PRIZE SCRAPPED: %s broken up at yard (+%d Cr, +%d Spares)." % [sname, cr_gain, sp_gain]
+	if faction_id == state.player_faction:
+		state.add_log(msg, "logistics")
+	return {"ok": true, "credits": cr_gain, "spares": sp_gain, "msg": msg}
+
+
+static func reverse_engineer_prize_ship(state, faction_id: String, sys_id: String, ship_uid: String) -> Dictionary:
+	var found: Dictionary = _locate_prize_in_yard(state, faction_id, sys_id, ship_uid)
+	if found.is_empty():
+		return {"ok": false, "msg": "Prize ship must be orbiting a friendly shipyard."}
+	var flt: Dictionary = found["fleet"] as Dictionary
+	var sh: Dictionary = found["ship"] as Dictionary
+	var idx: int = int(found["idx"])
+	var sname: String = str(sh.get("name", "Prize"))
+	var orig_fac: String = str(sh.get("orig_faction", "haven"))
+	var emp: Dictionary = state.empires.get(faction_id, {})
+	var o_emp: Dictionary = state.empires.get(orig_fac, {})
+	if emp.is_empty():
+		return {"ok": false, "msg": "Empire data unavailable."}
+	var my_br: Dictionary = BuResType.ensure_empire_bures(emp, faction_id)
+	var my_lv: Dictionary = my_br["levels"] as Dictionary
+	var my_inv: Dictionary = my_br["invested"] as Dictionary
+	var best_field: String = ""
+	var best_lead: int = 0
+	if not o_emp.is_empty():
+		var o_br: Dictionary = BuResType.ensure_empire_bures(o_emp, orig_fac)
+		var o_lv: Dictionary = o_br["levels"] as Dictionary
+		for f_k in BuResType.FIELD_ORDER:
+			var f_s: String = str(f_k)
+			var cur_m: int = int(my_lv.get(f_s, 0))
+			if cur_m >= BuResType.MAX_LEVEL:
+				continue
+			var lead: int = int(o_lv.get(f_s, 0)) - cur_m
+			if lead > best_lead:
+				best_lead = lead
+				best_field = f_s
+	if best_field == "":
+		for f_k2 in ["missiles", "sensors", "defenses", "propulsion", "energy", "logistics"]:
+			if int(my_lv.get(f_k2, 0)) < BuResType.MAX_LEVEL:
+				best_field = f_k2
+				break
+	if best_field == "":
+		return {"ok": false, "msg": "BuRes has already mastered all technology fields — consider Commissioning or Scrapping %s." % sname}
+	var cur_lv: int = int(my_lv.get(best_field, 0))
+	var thresh: float = BuResType.next_level_threshold(cur_lv, 1.0)
+	var rp_ratio: float = 0.62 if best_lead > 0 else 0.28
+	var rp_gain: float = thresh * rp_ratio
+	my_inv[best_field] = float(my_inv.get(best_field, 0.0)) + rp_gain
+	var f_lbl: String = str((BuResType.FIELD_DEFS.get(best_field, {}) as Dictionary).get("short", best_field.capitalize()))
+	var leveled_up: bool = false
+	if float(my_inv[best_field]) >= thresh and cur_lv < BuResType.MAX_LEVEL:
+		my_lv[best_field] = cur_lv + 1
+		my_inv[best_field] = maxf(0.0, float(my_inv[best_field]) - thresh)
+		leveled_up = true
+	_remove_prize_hull(state, flt, idx)
+	var msg: String = ""
+	if leveled_up:
+		msg = "BuRes REVERSE-ENGINEERING BREAKTHROUGH: Dismantling %s yielded %s Lv %d!" % [sname, f_lbl, int(my_lv[best_field])]
+	elif best_lead > 0:
+		msg = "BuRes REVERSE-ENGINEERING: Dismantled %s — enemy tech lead boosted %s research by +%d%%!" % [sname, f_lbl, roundi(rp_ratio * 100.0)]
+	else:
+		msg = "BuRes REVERSE-ENGINEERING: Dismantled %s — foreign engineering insights boosted %s by +%d%%." % [sname, f_lbl, roundi(rp_ratio * 100.0)]
+	if faction_id == state.player_faction:
+		state.add_log(msg, "info")
+	return {"ok": true, "field": best_field, "leveled_up": leveled_up, "msg": msg}
