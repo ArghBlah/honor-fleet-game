@@ -637,7 +637,8 @@
           "sdwl"
 		]
 	  }
-	]
+	],
+	"file": "daedalus_hit_location.csv"
   },
   "officers_and_crew": {
 	"game_effect": {

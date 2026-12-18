@@ -506,9 +506,9 @@ static func _exit_angle_for_neighbor(orrery: Dictionary, neighbor_id: String) ->
 static func _entry_vector_angle_deg(vec_id: String) -> float:
 	match vec_id:
 		"flank_port":
-			return -65.0
+			return -55.0
 		"flank_stbd":
-			return 65.0
+			return 55.0
 		"deep_flank":
 			return 180.0
 		_:
@@ -687,7 +687,7 @@ static func collect_live_entities(state, sys_id: String, orrery: Dictionary, sim
 		var c_status := str(cnv.get("status", "transit"))
 		if c_to == "":
 			var ca := 1.85 + float(c_idx) * 0.42 + sim_time * 0.0055
-			c_pos = Vector2.from_angle(ca) * clampf(prim_r + 22.0, 88.0, hl_r - 65.0)
+			c_pos = Vector2.from_angle(ca) * clampf(prim_r + 22.0, 88.0, hl_r - 55.0)
 		else:
 			var c_dep := (c_from == sys_id)
 			var c_frac := clampf(float(cnv.get("transit_progress", 0.0)) / maxf(0.05, float(cnv.get("transit_days", 1.0))), 0.0, 1.0)
@@ -832,7 +832,7 @@ static func collect_live_entities(state, sys_id: String, orrery: Dictionary, sim
 				elif si >= 0 and si < slots.size():
 					waypoints.append(Vector2((slots[si] as Dictionary)["pos"]))
 			if waypoints.size() < 2:
-				var fallback_dest := Vector2.from_angle(t_ang) * clampf(hl_r * 0.80, prim_r + 65.0, hl_r - 36.0)
+				var fallback_dest := Vector2.from_angle(t_ang) * clampf(hl_r * 0.80, prim_r + 55.0, hl_r - 36.0)
 				waypoints.append(fallback_dest)
 			var seg_count := waypoints.size() - 1
 			var b_idx := clampi(int(work.get("buoy_idx", 0)), 0, maxi(0, seg_count - 1))

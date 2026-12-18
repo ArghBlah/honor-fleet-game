@@ -33,6 +33,7 @@ const BattleCarryoverType = preload("res://scripts/strategic/battle_carryover.gd
 const PatrolOpsType = preload("res://scripts/strategic/patrol_ops.gd")
 const SystemOrreryDataType = preload("res://scripts/strategic/system_orrery_data.gd")
 const EmpireAiType = preload("res://scripts/strategic/empire_ai.gd")
+const CommandCycleType = preload("res://scripts/strategic/command_cycle.gd")
 
 const SAVE_PATH := "user://strategic_campaign.json"
 const PREBATTLE_SAVE_PATH := "user://strategic_campaign_prebattle.json"
@@ -256,6 +257,7 @@ var pending_encounter: Dictionary = {}
 var pending_system_alert: Dictionary = {} # Build 129: auto-pause alert on detected hostile arrival
 var pending_neutral_supply_prompt: Dictionary = {} # Build 137: player prompt for neutral-port markup supplies
 var pending_breakthrough_pause: bool = false # Build 153: auto-pause on player BuRes breakthrough
+var command_cycle: Dictionary = {} # Build 212: Phase 1 WEGO Command-Cycle state & batched briefing
 var rng := RandomNumberGenerator.new()
 var _adj_cache: Dictionary = {}
 var _sys_fleets_cache: Dictionary = {}
@@ -498,6 +500,7 @@ func new_campaign(chosen_faction: String = "manticore", seed_val: int = 0, galax
 	pending_system_alert.clear()
 	pending_neutral_supply_prompt.clear()
 	pending_breakthrough_pause = false
+	command_cycle = CommandCycleType.make_default()
 	invalidate_fleet_cache()
 	_init_empires()
 	_generate_galaxy()
@@ -1386,6 +1389,7 @@ func _begin_next_leg(flt: Dictionary) -> void:
 	flt["hyper_spool_days"] = 0.0
 	flt["hold_station"] = false
 	flt.erase("_last_intercept_id")
+	flt.erase("_return_dock")
 	var leg_days := float(leg["days"])
 	if not bool(leg["wormhole"]):
 		var adm_b := BuPersType.admiral_bonuses_for_fleet(flt)
@@ -1526,6 +1530,7 @@ func step_days(dt_days: float) -> Dictionary:
 	_step_false_flag_fleets(dt_days)
 	_step_shakedown_cruises(dt_days)
 	_step_crew_fatigue(dt_days)
+	_step_daily_rearming(dt_days)
 	PatrolOpsType.step_days(self, dt_days)
 	InSystemMovementType.step_days(self, dt_days)
 	if not pending_encounter.is_empty():
@@ -2564,6 +2569,7 @@ func to_dict() -> Dictionary:
 		"chronicle": chronicle.duplicate(true),
 		"pow_roster": pow_roster.duplicate(true),
 		"next_pow_id": next_pow_id,
+		"command_cycle": CommandCycleType.serialize_dict(command_cycle),
 		"events_log": events_log,
 	}
 
@@ -2775,6 +2781,8 @@ func from_dict(d: Dictionary) -> bool:
 	pending_system_alert.clear()
 	pending_neutral_supply_prompt.clear()
 	pending_breakthrough_pause = false
+	var raw_cmd_cycle = d.get("command_cycle", {})
+	command_cycle = CommandCycleType.deserialize_dict(raw_cmd_cycle as Dictionary if typeof(raw_cmd_cycle) == TYPE_DICTIONARY else {})
 	invalidate_fleet_cache()
 	# Idempotently initialize / migrate Build 108–128 (v1–v6) saves to Build 129 (v7) schemas
 	_init_slice2_systems()
@@ -3182,6 +3190,79 @@ func _step_crew_fatigue(dt_days: float) -> void:
 				continue
 			var cur_f: float = clampf(float(sh.get("fatigue_pct", 0.0)), 0.0, 100.0)
 			sh["fatigue_pct"] = clampf(cur_f + delta_f, 0.0, 100.0)
+
+
+
+# Build 210: Daily Docked Missile & Countermissile Replenishment at Friendly Shipyards / Depots
+func _step_daily_rearming(dt_days: float) -> void:
+	if dt_days <= 0.0:
+		return
+	for fid in fleets.keys():
+		var flt: Dictionary = fleets[fid]
+		if str(flt.get("transit_to", "")) != "":
+			continue
+		var flt_fac: String = str(flt.get("faction", ""))
+		var emp: Dictionary = empires.get(flt_fac, {}) as Dictionary
+		if emp.is_empty():
+			continue
+		var flt_sid: String = str(flt.get("system_id", ""))
+		var sys: Dictionary = systems.get(flt_sid, {}) as Dictionary
+		if sys.is_empty() or not is_system_friendly_port(flt_fac, flt_sid):
+			continue
+		var dock_i: Dictionary = is_fleet_docked_at_station(flt)
+		if not bool(dock_i.get("docked", false)):
+			continue
+		var is_yard: bool = bool(sys.get("shipyard", false))
+		var daily_pct: float = 5.0 if is_yard else 3.0
+		for sh_v in (flt.get("ships", []) as Array):
+			var sh_d: Dictionary = sh_v as Dictionary
+			if bool(sh_d.get("mothballed", false)):
+				continue
+			var ord: Dictionary = BuLogType.ensure_ship_ordnance(self, sh_d, flt_fac)
+			var cap_s: int = BuLogType.ship_magazine_capacity(self, sh_d)
+			var cur_m: int = MissileTypesType.total_stocks(ord)
+			var missing_m: int = maxi(0, cap_s - cur_m)
+			if missing_m > 0 and cap_s > 0:
+				var acc_m: float = float(sh_d.get("_rearm_acc", 0.0)) + (float(cap_s) * daily_pct / 100.0) * dt_days
+				var want_m: int = mini(missing_m, int(floorf(acc_m)))
+				if want_m > 0:
+					var loaded_m: int = 0
+					for mt_r in MissileTypesType.ORDER:
+						if loaded_m >= want_m:
+							break
+						var tk_m: int = BuLogType.take_empire_missiles(emp, str(mt_r), want_m - loaded_m)
+						if tk_m > 0:
+							ord[mt_r] = int(ord.get(mt_r, 0)) + tk_m
+							loaded_m += tk_m
+					if loaded_m > 0:
+						sh_d["ordnance"] = ord
+						sh_d["mag_pct"] = clampf(100.0 * float(MissileTypesType.total_stocks(ord)) / float(maxi(1, cap_s)), 0.0, 100.0)
+						acc_m = maxf(0.0, acc_m - float(loaded_m))
+				sh_d["_rearm_acc"] = acc_m
+			else:
+				sh_d["_rearm_acc"] = 0.0
+			var cm_def: float = maxf(0.0, 100.0 - float(sh_d.get("cm_pct", 100.0)))
+			if cm_def > 0.25:
+				var cm_step: float = minf(cm_def, daily_pct * dt_days)
+				var cm_acc: float = float(sh_d.get("_cm_rearm_acc", 0.0)) + cm_step * 0.35
+				var cm_cost: int = int(floorf(cm_acc))
+				var can_apply: bool = true
+				if cm_cost > 0:
+					var cm_paid: int = BuLogType.take_empire_missiles(emp, "standard", cm_cost)
+					if cm_paid < cm_cost and int(emp.get("spares", 0)) > 0:
+						var sp_need: int = maxi(1, ceili(float(cm_cost - cm_paid) / 4.0))
+						var sp_take: int = mini(sp_need, int(emp["spares"]))
+						emp["spares"] = int(emp["spares"]) - sp_take
+						cm_paid = mini(cm_cost, cm_paid + sp_take * 4)
+					if cm_paid <= 0:
+						can_apply = false
+					else:
+						cm_acc = maxf(0.0, cm_acc - float(cm_paid))
+				if can_apply:
+					sh_d["cm_pct"] = minf(100.0, float(sh_d.get("cm_pct", 100.0)) + cm_step)
+					sh_d["_cm_rearm_acc"] = cm_acc
+			else:
+				sh_d["_cm_rearm_acc"] = 0.0
 
 
 func _record_pow_capture(officer: Dictionary, role: String, home_fac: String, held_by: String, ship_name: String) -> void:

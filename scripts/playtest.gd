@@ -225,7 +225,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "207"
+const BUILD_LABEL := "214"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -816,7 +816,25 @@ func _ready() -> void:
 		active_strategic_encounter.clear()
 		if strategic_return_btn != null:
 			strategic_return_btn.visible = false
+		selected_scenario = {}
 		deployment_ops._on_deploy_pressed()
+	)
+	main_menu_ui.scenario_launch_requested.connect(func(sc: Dictionary) -> void:
+		main_menu_ui.visible = false
+		active_strategic_encounter.clear()
+		if strategic_return_btn != null:
+			strategic_return_btn.visible = false
+		strategic_bridge_ops._start_scenario_battle(sc)
+	)
+	main_menu_ui.scenario_customize_requested.connect(func(sc: Dictionary) -> void:
+		main_menu_ui.visible = false
+		active_strategic_encounter.clear()
+		if strategic_return_btn != null:
+			strategic_return_btn.visible = false
+		selected_scenario = sc.duplicate(true)
+		deployment_ops._on_deploy_pressed()
+		if deploy_override_fleets_check != null:
+			deploy_override_fleets_check.button_pressed = true
 	)
 	main_menu_ui.scenario_editor_requested.connect(func() -> void:
 		main_menu_ui.visible = false
@@ -5536,6 +5554,7 @@ func _step(dt: float) -> void:
 		var lost: bool = bool(s.get("destroyed", false)) or (int(s["hull"]) <= 0 and not bool(s.get("book_damage", false)))
 		if s["alive"] and lost:
 			s["alive"] = false
+			s["destroyed_turn"] = turn
 			battle_end_pending = not _any_alive(friendlies) or (not _any_alive(hostiles) and (scenario_rt == null or not scenario_rt.should_suppress_default_battle_end()))
 			_record_event("ship_destroyed", {"ship_id": str(s["id"]), "name": str(s["name"]), "battle_end_pending": battle_end_pending})
 			_log("[color=red]%s is destroyed at T+%.2f. The committed cycle will continue to T+10.00.[/color]" % [_shown_name(s), cycle_t])
@@ -5558,6 +5577,7 @@ func _step(dt: float) -> void:
 			# Build 77: missiles still in flight when she struck have finished the hulk off.
 			s["struck"] = false
 			s["captured"] = false
+			s["destroyed_turn"] = turn
 			s.erase("boarding")
 			_record_event("ship_destroyed", {"ship_id": str(s["id"]), "name": str(s["name"]), "battle_end_pending": battle_end_pending, "hulk": true})
 			_log("[color=red]The struck hulk of %s breaks up under fire that was already on its way.[/color]" % _shown_name(s))

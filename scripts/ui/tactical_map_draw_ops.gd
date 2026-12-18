@@ -326,10 +326,12 @@ func draw_map() -> void:
 		if not neon_beams_active:
 			var alpha: float = 1.0 - float(effect["age"]) / float(effect["duration"])
 			var is_graser: bool = bool(effect.get("graser", false))
-			var beam_col: Color = Color(1.0, 0.86, 0.35, alpha) if is_graser else Color(0.3, 0.85, 1.0, alpha)
+			var is_et: bool = bool(effect.get("energy_torpedo", false))
+			var is_gl: bool = bool(effect.get("grav_lance", false))
+			var beam_col: Color = Color(0.95, 0.35, 1.0, alpha) if is_et else (Color(0.65, 0.98, 1.0, alpha) if is_gl else (Color(1.0, 0.86, 0.35, alpha) if is_graser else Color(0.3, 0.85, 1.0, alpha)))
 			for beam_index in range(mini(5, int(effect["count"]))):
 				var offset := Vector2(0, float(beam_index - 2) * 2.0)
-				g.draw_line(a + offset, b + offset, beam_col, 2.4 if is_graser else 2.0)
+				g.draw_line(a + offset, b + offset, beam_col, 2.8 if (is_et or is_gl) else (2.4 if is_graser else 2.0))
 		if not bool(g._is_hostile(from_ship)) or bool(g._detected_ship(from_ship)):
 			g._draw_muzzle_flash(a, float(effect["age"]), shooter_half)
 	g._draw_explosions(mid_world, mid_screen, px)
@@ -359,6 +361,9 @@ func draw_map() -> void:
 			var e_face: float = float(einfo2.get("facing", float(e["facing"]))) if e_lag >= 1.0 else NAN
 			_draw_ship(e, Vector2(screen[e_id]), Color(g._ship_color(e)), font, e_lag, e_face)
 		elif int(g.contact_manager.quality("friendly", e_id)) == ContactManagerType.Quality.LOST:
+			var e_destroyed_turn: int = int(e.get("destroyed_turn", -1))
+			if not bool(e.get("alive", false)) and not bool(g._is_hulk(e)) and e_destroyed_turn > 0 and int(g.turn) >= e_destroyed_turn + 2:
+				continue
 			var e_contact: Dictionary = g.contact_manager.get_contact("friendly", e_id)
 			var estimated: Vector2 = Vector2(e_contact.get("estimated_position", e["pos"]))
 			var lost_screen: Vector2 = mid_screen + (estimated - mid_world) * px

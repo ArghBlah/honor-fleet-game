@@ -306,6 +306,7 @@ static func add_patrol_waypoint(state, fleet_id: String, sys_id: String) -> Dict
 		p["paused"] = false
 		p["pause_reason"] = ""
 		cancel_investigate(flt)
+		flt.erase("_return_dock")
 		if not was_active:
 			p["idx"] = 1 if wps.size() > 1 else 0
 			p["dwell_left"] = float(p.get("dwell_days", DEFAULT_DWELL_DAYS))
@@ -367,6 +368,7 @@ static func set_patrol_paused(state, fleet_id: String, should_pause: bool, reaso
 	if should_pause:
 		return {"ok": true, "msg": "%s patrol paused." % fname}
 	cancel_investigate(flt)
+	flt.erase("_return_dock")
 	var wps: Array = p["waypoints"] as Array
 	if not wps.is_empty():
 		var tgt_sid: String = str(wps[clampi(int(p.get("idx", 0)), 0, wps.size() - 1)])
@@ -674,7 +676,30 @@ static func _auto_intercept_for_player_fleet(state, flt: Dictionary, fid: String
 				nearest_h = ofd
 	if nearest_h.is_empty():
 		flt.erase("_last_intercept_id")
+		if flt.has("_return_dock") and typeof(flt["_return_dock"]) == TYPE_DICTIONARY:
+			var rd: Dictionary = flt["_return_dock"]
+			if str(rd.get("sys_id", "")) == cur_sid and not is_patrolling(flt) and not is_investigating(flt) and not bool(flt.get("hold_station", false)) and (cur_o_kind == "" or cur_o_kind == "attack_fleet"):
+				var st_info: Dictionary = InSystemMovementType.resolve_station_pos(state, cur_sid, str(rd.get("station_id", "")), Vector2(rd.get("pos", cur_pos)), orr_cache)
+				var st_pos: Vector2 = Vector2(st_info.get("pos", cur_pos))
+				var st_name: String = str(st_info.get("name", ""))
+				if st_name == "":
+					st_name = str(rd.get("station_name", "Station"))
+				var st_id: String = str(st_info.get("id", str(rd.get("station_id", ""))))
+				flt.erase("_return_dock")
+				if cur_pos.distance_to(st_pos) > InSystemMovementType.DOCK_ORBIT_RADIUS:
+					flt["sys_order"] = {
+						"kind": "dock",
+						"target_id": st_id,
+						"target_pos": st_pos,
+						"label": "Dock at %s" % st_name,
+					}
+					state.add_log("%s returning to %s in %s." % [str(flt.get("name", fid)), st_name, str((state.systems[cur_sid] as Dictionary).get("name", cur_sid))], "move")
+				elif cur_o_kind == "attack_fleet":
+					flt["sys_order"] = {}
+			elif str(rd.get("sys_id", "")) != cur_sid or is_patrolling(flt) or is_investigating(flt):
+				flt.erase("_return_dock")
 		return false
+	InSystemMovementType.save_return_dock_if_applicable(state, flt, cur_sid, orr_cache)
 	var h_id: String = str(nearest_h.get("id", ""))
 	var h_name: String = str(nearest_h.get("name", "Hostile"))
 	nearest_h["spotted_until_day"] = maxf(float(nearest_h.get("spotted_until_day", -1.0)), float(state.day_float) + 2.0)
@@ -1076,7 +1101,7 @@ static func pick_raider_move(state, flt: Dictionary) -> bool:
 	var t_sys: Dictionary = state.systems.get(best_tid, {}) as Dictionary
 	var t_own: String = str(t_sys.get("owner", ""))
 	if t_own != "" and bool(state.is_hostile(fac, t_own)):
-		var flk_pool: Array = ["flank_port", "flank_stbd", "deep_flank"]
+		var flk_pool: Array = ["direct", "flank_port", "flank_stbd"]
 		flt["entry_vector"] = str(flk_pool[int(state.rng.randi_range(0, flk_pool.size() - 1))])
 	else:
 		flt["entry_vector"] = "direct"

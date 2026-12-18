@@ -128,7 +128,7 @@ func fire_beams(shooter: Dictionary, target: Dictionary) -> void:
 						hits.append({"damage": et_dmg, "span": 5, "energy_torpedo": true, "double_depth": true})
 						total += et_dmg
 	if not hits.is_empty():
-		(g.beam_effects as Array).append({"from": shooter, "to": target, "age": 0.0, "duration": 0.45, "count": hits.size(), "graser": has_graser})
+		(g.beam_effects as Array).append({"from": shooter, "to": target, "age": 0.0, "duration": 0.45, "count": hits.size(), "graser": has_graser, "energy_torpedo": et_fired > 0, "grav_lance": gl_fired > 0})
 		if gl_fired > 0 or et_fired > 0:
 			var sp_tags: PackedStringArray = PackedStringArray()
 			if gl_fired > 0:

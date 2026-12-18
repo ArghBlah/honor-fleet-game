@@ -552,7 +552,8 @@ static func _resolve_book(ship: Dictionary, hits: Array, rng: RandomNumberGenera
 				_si_hit(ship, rng, result)
 			else:
 				_apply_cell(ship, "hull", mount, side, rng, result, state)
-		var depth := penetration_depth(base_dmg + depth_mod, scale, sidewall, roll)
+		var eff_sw: int = 0 if (broadside and (sidewalls_down(ship) or sidewall_boxes_left(ship, side) - pending_burns <= 0)) else sidewall
+		var depth := penetration_depth(base_dmg + depth_mod, scale, eff_sw, roll)
 		if depth < 1:
 			result["deflected"] += 1
 			continue
@@ -755,7 +756,18 @@ static func _si_hit(ship: Dictionary, rng: RandomNumberGenerator, result: Dictio
 					if bool(result["destroyed"]):
 						break
 		return
-	var threshold := int(box_val) if (typeof(box_val) == TYPE_INT or typeof(box_val) == TYPE_FLOAT) else 0
+	# Build 208 (SITS C6.4213): Support explicit octagon markers ("O4".."O10" or {"v": N, "octagon": true}) vs plain SI boxes (0 / "P" / octagon=false)
+	var threshold: int = 0
+	if typeof(box_val) == TYPE_INT or typeof(box_val) == TYPE_FLOAT:
+		threshold = int(box_val)
+	elif typeof(box_val) == TYPE_STRING:
+		var bs: String = str(box_val).strip_edges().to_upper()
+		if bs.begins_with("O") and bs.substr(1).is_valid_int():
+			threshold = int(bs.substr(1))
+	elif typeof(box_val) == TYPE_DICTIONARY:
+		var bd: Dictionary = box_val as Dictionary
+		if bool(bd.get("octagon", false)):
+			threshold = int(bd.get("v", 0))
 	if threshold > 0 and rng.randi_range(1, 10) < threshold:
 		ship["destroyed"] = true
 		result["destroyed"] = true

@@ -42,6 +42,8 @@ const CicPagedListType = preload("res://scripts/ui/cic_paged_list.gd")
 const CicWidgetsType = preload("res://scripts/ui/cic_widgets.gd")
 const BattleDossierType = preload("res://scripts/strategic/battle_dossier.gd")
 const BattleDossierPanelType = preload("res://scripts/strategic/ui/battle_dossier_panel.gd")
+const CommandCycleType = preload("res://scripts/strategic/command_cycle.gd")
+const CycleBriefingModalType = preload("res://scripts/strategic/ui/cycle_briefing_modal.gd")
 
 const FAST_HEAVY_INTERVAL := 0.28
 const GALAXY_ZOOM_MIN := 0.34
@@ -75,7 +77,7 @@ var _flashpoint_charm_rect: Rect2 = Rect2()
 var _hover_flashpoint_charm: bool = false
 var sync_selected_ids: Array = []
 var sim_paused := true
-var sim_speed := 1.0          # 1x = 1.5 game days / real second
+var sim_speed := 2.0          # Playback speed during Command Cycle execution (1x = 1.5 game days / real second)
 var anim_t := 0.0
 var ui_anim_t: float = 0.0
 var star_dots: Array = []
@@ -135,6 +137,10 @@ var _top_bureau_btns: Dictionary = {}
 var objectives_btn: Button
 var oni_dossier_cue_btn: Button
 var speed_btns: Dictionary = {}
+var exec_10d_btn: Button
+var exec_30d_btn: Button
+var cycle_speed_btn: Button
+var briefing_btn: Button
 var sync_banner: PanelContainer
 var sync_banner_lbl: Label
 var fleet_list_pager: CicPagedListType
@@ -227,6 +233,7 @@ var bureau_drawer: BureauDrawerType
 var ship_dossier: ShipDossierModalType
 var victory_modal: VictoryModalType
 var fleet_org_modal: FleetOrgModalType
+var cycle_briefing_modal: CycleBriefingModalType
 var star_system_view: StarSystemViewType
 
 
@@ -268,7 +275,7 @@ func _input(event: InputEvent) -> void:
 		return
 	if SettingsOverlayType.is_open() or PauseMenuOverlayType.is_open():
 		return
-	if (quick_convoy_modal != null and quick_convoy_modal.visible) or (neutral_supply_panel != null and neutral_supply_panel.visible) or (ship_dossier != null and ship_dossier.visible) or (fleet_org_modal != null and fleet_org_modal.visible) or (victory_modal != null and victory_modal.visible):
+	if (quick_convoy_modal != null and quick_convoy_modal.visible) or (neutral_supply_panel != null and neutral_supply_panel.visible) or (ship_dossier != null and ship_dossier.visible) or (fleet_org_modal != null and fleet_org_modal.visible) or (victory_modal != null and victory_modal.visible) or (cycle_briefing_modal != null and cycle_briefing_modal.visible):
 		return
 	var focus_owner: Control = get_viewport().gui_get_focus_owner()
 	if focus_owner is LineEdit or focus_owner is TextEdit:
@@ -279,7 +286,7 @@ func _input(event: InputEvent) -> void:
 			if kev.pressed and not kev.echo:
 				if focus_owner != null:
 					focus_owner.release_focus()
-				_set_clock(0.0 if not sim_paused else maxf(1.0, sim_speed))
+				_toggle_cycle_pause_or_start()
 			get_viewport().set_input_as_handled()
 			return
 		if kev.keycode == KEY_LEFT or kev.keycode == KEY_RIGHT or kev.keycode == KEY_UP or kev.keycode == KEY_DOWN:
@@ -325,7 +332,9 @@ func set_build_label(lbl: String) -> void:
 func bind_state(st: StrategicStateType) -> void:
 	state = st
 	sim_paused = true
-	sim_speed = 1.0
+	sim_speed = 2.0
+	if st != null:
+		CommandCycleType.ensure_state(st)
 	var sys_n := st.systems.size() if st != null else 30
 	var init_zoom := 1.0 if sys_n <= 40 else (0.74 if sys_n <= 60 else 0.58)
 	map_zoom = init_zoom
@@ -376,6 +385,8 @@ func bind_state(st: StrategicStateType) -> void:
 		galactic_event_cue_btn.visible = false
 	if victory_modal != null:
 		victory_modal.visible = false
+	if cycle_briefing_modal != null:
+		cycle_briefing_modal.visible = false
 	if bureau_drawer != null:
 		bureau_drawer.reset_for_state(st)
 	if dispatch_bubble_bar != null:
@@ -486,7 +497,7 @@ func _build_hud() -> void:
 	add_child(star_system_view)
 
 	# Top strategic ribbon — ultra-thin Milspec CIC bar with instant Bureau & Clock access
-	top_bar = MilspecPanelType.new(false, true, 10.0, 4.0)
+	top_bar = MilspecPanelType.new(false, true, 6.0, 4.0)
 	top_bar.bracket_length = 6.0
 	top_bar.anchor_left = 0.0
 	top_bar.anchor_right = 1.0
@@ -499,7 +510,7 @@ func _build_hud() -> void:
 	add_child(top_bar)
 
 	var top_row := HBoxContainer.new()
-	top_row.add_theme_constant_override("separation", 8)
+	top_row.add_theme_constant_override("separation", 4)
 	top_bar.add_child(top_row)
 
 	empire_lbl = Label.new()
@@ -591,7 +602,7 @@ func _build_hud() -> void:
 	top_row.add_child(objectives_btn)
 
 	clear_view_btn = Button.new()
-	clear_view_btn.text = "Clear View"
+	clear_view_btn.text = "Clear"
 	clear_view_btn.tooltip_text = "Retract open side/bottom panels to maximize the full-bleed galaxy map."
 	clear_view_btn.pressed.connect(_clear_selection)
 	top_row.add_child(clear_view_btn)
@@ -599,18 +610,38 @@ func _build_hud() -> void:
 	top_row.add_child(VSeparator.new())
 
 	date_lbl = Label.new()
-	date_lbl.text = "1905 PD · M01 D01"
-	date_lbl.add_theme_font_size_override("font_size", 12)
+	date_lbl.text = "1905·M01 D01"
+	date_lbl.add_theme_font_size_override("font_size", 11)
 	date_lbl.add_theme_color_override("font_color", Color(0.90, 0.96, 1.0))
 	top_row.add_child(date_lbl)
 
-	for spd_item in [[0.0, "||"], [1.0, "1x"], [2.0, "2x"], [4.0, "4x"], [8.0, "8x"]]:
-		var sb_btn := Button.new()
-		sb_btn.text = str(spd_item[1])
-		var sp_val := float(spd_item[0])
-		sb_btn.pressed.connect(func() -> void: _set_clock(sp_val))
-		top_row.add_child(sb_btn)
-		speed_btns[sp_val] = sb_btn
+	exec_10d_btn = Button.new()
+	exec_10d_btn.text = "▶ 10d"
+	exec_10d_btn.add_theme_font_size_override("font_size", 11)
+	exec_10d_btn.tooltip_text = "Execute a 10-Day Admiralty Command Cycle (3 cycles = 1 month). Press Space to pause/resume."
+	exec_10d_btn.pressed.connect(_toggle_cycle_pause_or_start)
+	top_row.add_child(exec_10d_btn)
+
+	exec_30d_btn = Button.new()
+	exec_30d_btn.text = "▶ 1M"
+	exec_30d_btn.add_theme_font_size_override("font_size", 11)
+	exec_30d_btn.tooltip_text = "Execute a 1-Month (30-Day) Cruise Cycle. Auto-halts on battles or Red Alerts."
+	exec_30d_btn.pressed.connect(func() -> void: _start_command_cycle(CommandCycleType.CYCLE_MONTH_DAYS))
+	top_row.add_child(exec_30d_btn)
+
+	cycle_speed_btn = Button.new()
+	cycle_speed_btn.text = "2x"
+	cycle_speed_btn.add_theme_font_size_override("font_size", 11)
+	cycle_speed_btn.tooltip_text = "Playback speed during Command Cycle execution (Keys 1-4)."
+	cycle_speed_btn.pressed.connect(_cycle_playback_speed)
+	top_row.add_child(cycle_speed_btn)
+
+	briefing_btn = Button.new()
+	briefing_btn.text = "Brief"
+	briefing_btn.add_theme_font_size_override("font_size", 11)
+	briefing_btn.tooltip_text = "Open latest End-of-Cycle Admiralty Briefing"
+	briefing_btn.pressed.connect(_open_cycle_briefing)
+	top_row.add_child(briefing_btn)
 
 	var set_btn := Button.new()
 	set_btn.text = "⚙"
@@ -1513,6 +1544,43 @@ func _build_hud() -> void:
 		main_menu_requested.emit()
 	)
 	add_child(victory_modal)
+
+	cycle_briefing_modal = CycleBriefingModalType.new()
+	cycle_briefing_modal.closed.connect(func() -> void:
+		_sync_modal_backdrop()
+		_update_speed_buttons()
+		queue_redraw()
+	)
+	cycle_briefing_modal.focus_system_requested.connect(func(sid: String) -> void:
+		_sync_modal_backdrop()
+		_update_speed_buttons()
+		if state != null and state.systems.has(sid):
+			if system_view_active:
+				open_system_view(sid)
+			else:
+				var s: Dictionary = state.systems[sid]
+				cam_world = Vector2(s["pos"])
+				selected_sys_id = sid
+				_refresh_inspector()
+				queue_redraw()
+	)
+	cycle_briefing_modal.open_bureau_requested.connect(func(tab_id: String) -> void:
+		_sync_modal_backdrop()
+		_open_bureau(tab_id)
+	)
+	cycle_briefing_modal.open_galactic_event_requested.connect(func() -> void:
+		_sync_modal_backdrop()
+		_show_galactic_event_modal()
+	)
+	cycle_briefing_modal.open_flashpoint_requested.connect(func() -> void:
+		_sync_modal_backdrop()
+		_show_flashpoint_modal()
+	)
+	cycle_briefing_modal.execute_cycle_requested.connect(func(days: float) -> void:
+		_start_command_cycle(days)
+	)
+	add_child(cycle_briefing_modal)
+
 	_enforce_modal_z_order()
 	_apply_responsive_layout(true)
 
@@ -1549,7 +1617,8 @@ func _sync_modal_backdrop() -> void:
 	modal_dim_backdrop.visible = (encounter_panel != null and encounter_panel.visible) \
 		or (flashpoint_panel != null and flashpoint_panel.visible) \
 		or (galactic_event_panel != null and galactic_event_panel.visible) \
-		or (neutral_supply_panel != null and neutral_supply_panel.visible)
+		or (neutral_supply_panel != null and neutral_supply_panel.visible) \
+		or (cycle_briefing_modal != null and cycle_briefing_modal.visible)
 
 
 func _enforce_modal_z_order() -> void:
@@ -1579,6 +1648,8 @@ func _enforce_modal_z_order() -> void:
 		move_child(neutral_supply_panel, n - 1)
 	if victory_modal != null and victory_modal.get_parent() == self:
 		move_child(victory_modal, n - 1)
+	if cycle_briefing_modal != null and cycle_briefing_modal.get_parent() == self:
+		move_child(cycle_briefing_modal, n - 1)
 
 
 func _is_modal_blocking() -> bool:
@@ -1586,6 +1657,7 @@ func _is_modal_blocking() -> bool:
 		or (flashpoint_panel != null and flashpoint_panel.visible) \
 		or (galactic_event_panel != null and galactic_event_panel.visible) \
 		or (neutral_supply_panel != null and neutral_supply_panel.visible) \
+		or (cycle_briefing_modal != null and cycle_briefing_modal.visible) \
 		or (bureau_drawer != null and bureau_drawer.visible) \
 		or (quick_convoy_modal != null and quick_convoy_modal.visible) \
 		or (ship_dossier != null and ship_dossier.visible) \
@@ -1870,6 +1942,17 @@ func _open_map_context_menu(mpos: Vector2, kind: String, target_id: String, extr
 					var cur_dest := str(sel_flt["transit_to"]) if str(sel_flt["transit_to"]) != "" else str(sel_flt["system_id"])
 					if cur_dest != sys_id:
 						map_context_menu.add_item("Plot Hyper Route (%s -> %s)" % [str(sel_flt["name"]), sname], 1)
+					var ctx_own_d: String = str(s.get("owner", ""))
+					if ctx_own_d == "" or not state.is_hostile(state.player_faction, ctx_own_d):
+						var best_st_ctx: Dictionary = InSystemMovementType.pick_best_service_station(state, sel_flt, sys_id)
+						if not best_st_ctx.is_empty():
+							var st_lbl_ctx: String = str(best_st_ctx.get("name", "Station"))
+							if str(sel_flt.get("transit_to", "")) == "" and str(sel_flt.get("system_id", "")) == sys_id:
+								var dk_now: Dictionary = state.is_fleet_docked_at_station(sel_flt)
+								if not bool(dk_now.get("docked", false)):
+									map_context_menu.add_item("Dock at %s" % st_lbl_ctx, 45)
+							else:
+								map_context_menu.add_item("Move & Dock at %s (%s)" % [st_lbl_ctx, sname], 45)
 					map_context_menu.add_item("Investigate System (%s)" % sname, 6)
 					var pat_d: Dictionary = PatrolOpsType.ensure_patrol(state, sel_flt)
 					var wps_ctx: Array = pat_d.get("waypoints", []) as Array
@@ -2139,6 +2222,28 @@ func _on_context_menu_id_pressed(id: int) -> void:
 					_show_toast(str(r_res.get("msg", "")))
 					_refresh_all(true)
 					queue_redraw()
+		45:
+			if selected_fleet_id != "" and state.fleets.has(selected_fleet_id) and state.systems.has(sid_ctx):
+				var d_flt: Dictionary = state.fleets[selected_fleet_id]
+				var d_st: Dictionary = InSystemMovementType.pick_best_service_station(state, d_flt, sid_ctx)
+				if not d_st.is_empty():
+					var st_nm: String = str(d_st.get("name", "Station"))
+					if str(d_flt.get("transit_to", "")) == "" and str(d_flt.get("system_id", "")) == sid_ctx:
+						d_flt["hold_station"] = false
+						d_flt["sys_order"] = {
+							"kind": "dock",
+							"target_id": str(d_st.get("id", "")),
+							"target_pos": Vector2(d_st.get("pos", Vector2.ZERO)),
+							"label": "Dock at %s" % st_nm,
+						}
+						_show_toast("%s moving to dock at %s." % [str(d_flt["name"]), st_nm])
+						_refresh_all(true)
+						queue_redraw()
+					elif state.order_fleet_move(selected_fleet_id, sid_ctx):
+						_invalidate_hover_route_cache()
+						_show_toast("%s dispatched to dock at %s (%s)." % [str(d_flt["name"]), st_nm, str((state.systems[sid_ctx] as Dictionary)["name"])])
+						_refresh_all(true)
+						queue_redraw()
 		44:
 			if fid_ctx != "" and state.fleets.has(fid_ctx):
 				var ar_res: Dictionary = PatrolOpsType.toggle_auto_rotate(state, fid_ctx)
@@ -2244,6 +2349,9 @@ func refresh_cic_theme() -> void:
 		bureau_drawer.refresh_cic_theme()
 	if star_system_view != null:
 		star_system_view.refresh_cic_theme()
+	if cycle_briefing_modal != null:
+		cycle_briefing_modal.refresh_cic_theme()
+	_update_speed_buttons()
 	queue_redraw()
 
 
@@ -2371,18 +2479,7 @@ func _show_toast(msg: String) -> void:
 	_reposition_top_banners()
 
 
-func _set_clock(spd: float) -> void:
-	if spd > 0.0 and _encounter_recon_active:
-		sim_paused = true
-		_show_toast("Resolve or disengage from the pending encounter first.")
-		_update_speed_buttons()
-		return
-	if spd <= 0.0:
-		sim_paused = true
-		_refresh_all(true)
-	else:
-		sim_paused = false
-		sim_speed = spd
+func _sync_orrery_clock() -> void:
 	var modal_busy: bool = _is_modal_blocking()
 	if star_system_view != null:
 		star_system_view.clock_paused = sim_paused
@@ -2392,11 +2489,149 @@ func _set_clock(spd: float) -> void:
 	_update_speed_buttons()
 
 
+func _start_command_cycle(days: float) -> void:
+	if state == null:
+		return
+	if _encounter_recon_active:
+		sim_paused = true
+		_show_toast("Resolve or disengage from the pending encounter first.")
+		_update_speed_buttons()
+		return
+	if cycle_briefing_modal != null:
+		cycle_briefing_modal.visible = false
+	if dispatch_bubble_bar != null:
+		dispatch_bubble_bar.close_popovers()
+	CommandCycleType.start_cycle(state, days)
+	sim_paused = false
+	_sync_orrery_clock()
+
+
+func _toggle_cycle_pause_or_start() -> void:
+	if state == null:
+		return
+	if not sim_paused:
+		sim_paused = true
+		var cc: Dictionary = CommandCycleType.ensure_state(state)
+		CommandCycleType.pause_mid_cycle(state, "manual_pause", "Manual Admiralty pause")
+		var rem: float = float(cc.get("remaining_days", 0.0))
+		_show_toast("CYCLE PAUSED (%.1fd left) — Tweak orders or press Space to resume." % rem)
+		_refresh_all(true)
+		_sync_orrery_clock()
+	else:
+		if _encounter_recon_active:
+			_show_toast("Resolve or disengage from the pending encounter first.")
+			_update_speed_buttons()
+			return
+		var cc: Dictionary = CommandCycleType.ensure_state(state)
+		if bool(cc.get("active", false)) and float(cc.get("remaining_days", 0.0)) > 0.001:
+			if cycle_briefing_modal != null:
+				cycle_briefing_modal.visible = false
+			sim_paused = false
+			_sync_orrery_clock()
+		else:
+			_start_command_cycle(CommandCycleType.CYCLE_SHORT_DAYS)
+
+
+func _cycle_playback_speed() -> void:
+	var choices := [1.0, 2.0, 4.0, 8.0]
+	var idx: int = 0
+	for i in range(choices.size()):
+		if is_equal_approx(float(choices[i]), sim_speed):
+			idx = (i + 1) % choices.size()
+			break
+	var next_spd: float = float(choices[idx])
+	_set_clock(next_spd)
+
+
+func _open_cycle_briefing() -> void:
+	if state == null or cycle_briefing_modal == null:
+		return
+	if encounter_panel != null and encounter_panel.visible:
+		return
+	if bureau_drawer != null and bureau_drawer.visible:
+		bureau_drawer.close_drawer()
+	if not sim_paused:
+		sim_paused = true
+		CommandCycleType.pause_mid_cycle(state, "manual_pause", "Opened Briefing")
+	var cc: Dictionary = CommandCycleType.ensure_state(state)
+	var raw_lb = cc.get("last_briefing", {})
+	var brief: Dictionary = (raw_lb as Dictionary) if typeof(raw_lb) == TYPE_DICTIONARY else {}
+	if brief.is_empty():
+		var raw_items = cc.get("batched_items", [])
+		var items_copy: Array = (raw_items as Array).duplicate(true) if typeof(raw_items) == TYPE_ARRAY else []
+		brief = {
+			"cycle_number": int(cc.get("cycle_number", 1)),
+			"start_date": str(cc.get("start_date", state.date_string())),
+			"end_date": state.date_string(),
+			"days_elapsed": maxf(0.0, state.day_float - float(cc.get("start_day", state.day_float))),
+			"halt_reason": str(cc.get("halt_reason", "")),
+			"halt_detail": str(cc.get("halt_detail", "")),
+			"items": items_copy,
+			"counts": {},
+		}
+	cycle_briefing_modal.open_briefing(state, brief)
+	_enforce_modal_z_order()
+	_sync_orrery_clock()
+
+
+func _set_clock(spd: float) -> void:
+	if spd <= 0.0:
+		if not sim_paused and state != null:
+			CommandCycleType.pause_mid_cycle(state, "manual_pause", "Paused")
+		sim_paused = true
+		_refresh_all(true)
+	else:
+		sim_speed = clampf(spd, 1.0, 8.0)
+		if sim_paused:
+			_show_toast("Cycle playback speed set to %dx." % roundi(sim_speed))
+	_sync_orrery_clock()
+
+
+func _make_compact_top_btn_style(active: bool) -> StyleBoxFlat:
+	var sb: StyleBoxFlat = CicThemeType.make_button_style("normal", active)
+	sb.content_margin_left = 6.0
+	sb.content_margin_right = 6.0
+	return sb
+
+
 func _update_speed_buttons() -> void:
-	for k in speed_btns.keys():
-		var btn: Button = speed_btns[k]
-		var active := (sim_paused and float(k) == 0.0) or (not sim_paused and is_equal_approx(float(k), sim_speed))
-		btn.modulate = Color(0.45, 1.0, 0.72) if active else Color(0.82, 0.86, 0.92)
+	var has_active := false
+	var rem_days := 0.0
+	var brief_pending := false
+	var has_brief := false
+	if state != null:
+		var cc: Dictionary = CommandCycleType.ensure_state(state)
+		rem_days = float(cc.get("remaining_days", 0.0))
+		has_active = bool(cc.get("active", false)) and rem_days > 0.001
+		brief_pending = bool(cc.get("briefing_pending", false))
+		var raw_lb = cc.get("last_briefing", {})
+		has_brief = (typeof(raw_lb) == TYPE_DICTIONARY and not (raw_lb as Dictionary).is_empty()) or not (cc.get("batched_items", []) as Array).is_empty()
+	if exec_10d_btn != null:
+		if not sim_paused:
+			exec_10d_btn.text = "|| %.1fd" % maxf(0.0, rem_days)
+			exec_10d_btn.add_theme_stylebox_override("normal", _make_compact_top_btn_style(true))
+			exec_10d_btn.add_theme_color_override("font_color", Color(1.0, 0.85, 0.42))
+		elif has_active:
+			exec_10d_btn.text = "▶ %.1fd" % rem_days
+			exec_10d_btn.add_theme_stylebox_override("normal", _make_compact_top_btn_style(true))
+			exec_10d_btn.add_theme_color_override("font_color", CicThemeType.token("accent_primary"))
+		else:
+			exec_10d_btn.text = "▶ 10d"
+			exec_10d_btn.add_theme_stylebox_override("normal", _make_compact_top_btn_style(true))
+			exec_10d_btn.add_theme_color_override("font_color", CicThemeType.token("good"))
+	if exec_30d_btn != null:
+		exec_30d_btn.disabled = has_active
+		exec_30d_btn.add_theme_stylebox_override("normal", _make_compact_top_btn_style(false))
+		exec_30d_btn.add_theme_color_override("font_color", CicThemeType.token("text_dim") if has_active else CicThemeType.token("accent_primary"))
+	if cycle_speed_btn != null:
+		cycle_speed_btn.text = "%dx" % roundi(sim_speed)
+		cycle_speed_btn.add_theme_stylebox_override("normal", _make_compact_top_btn_style(not sim_paused))
+		cycle_speed_btn.add_theme_color_override("font_color", CicThemeType.token("accent_primary") if not sim_paused else CicThemeType.token("text_main"))
+	if briefing_btn != null:
+		briefing_btn.text = "Brief ●" if brief_pending else "Brief"
+		briefing_btn.add_theme_stylebox_override("normal", _make_compact_top_btn_style(brief_pending))
+		var b_col: Color = Color(1.0, 0.86, 0.40) if brief_pending else (CicThemeType.token("text_main") if has_brief else CicThemeType.token("text_muted"))
+		briefing_btn.add_theme_color_override("font_color", b_col)
 
 
 func _on_command_battle_pressed() -> void:
@@ -2677,34 +2912,68 @@ func _process(delta: float) -> void:
 	if not sim_paused and state.pending_encounter.is_empty():
 		_heavy_refresh_accum += delta
 		var old_day := int(floor(state.day_float))
-		var enc := state.step_days(delta * 1.5 * sim_speed)
+		var cc_cur: Dictionary = CommandCycleType.ensure_state(state)
+		if not bool(cc_cur.get("active", false)):
+			CommandCycleType.start_cycle(state, CommandCycleType.CYCLE_SHORT_DAYS)
+		var prev_head_sig: String = CommandCycleType.event_sig(state.events_log[0] as Dictionary) if not state.events_log.is_empty() else ""
+		var clamp_res: Dictionary = CommandCycleType.clamp_step_days(state, delta * 1.5 * sim_speed)
+		var step_dt: float = float(clamp_res.get("dt", 0.0))
+		var enc := state.step_days(step_dt)
+		var log_scan: Dictionary = CommandCycleType.ingest_new_logs(state, prev_head_sig)
+		var halted_mid_cycle: bool = false
 		if state.pending_breakthrough_pause:
 			state.pending_breakthrough_pause = false
-			sim_paused = true
-			_update_speed_buttons()
-			_show_toast("BuRes BREAKTHROUGH (PAUSED) — Click the blinking dispatch bubble to inspect!")
-			_refresh_all(true)
+			CommandCycleType.record_item(state, "research", "info", "BuRes Breakthrough", "Research breakthrough achieved — inspect BuRes.", "", "bures")
+			_show_toast("BuRes Breakthrough logged for Cycle Briefing.")
 		if GalacticEventsType.has_pending_decision(state) and galactic_event_cue_btn != null and not galactic_event_cue_btn.visible:
 			_refresh_galactic_event_cue()
 		if not state.pending_system_alert.is_empty():
 			var alrt: Dictionary = state.pending_system_alert.duplicate(true)
 			state.pending_system_alert.clear()
+			var alrt_msg: String = "%s entered %s via %s." % [str(alrt.get("fleet_name", "Hostile")), str(alrt.get("system_name", "System")), str(alrt.get("entry", "Hyper-Limit"))]
+			var alrt_sid: String = str(alrt.get("system_id", ""))
+			if CommandCycleType.classify_system_alert_is_red(state, alrt):
+				CommandCycleType.record_item(state, "combat", "alert", "RED ALERT: Hostile Incursion", alrt_msg, alrt_sid, "")
+				CommandCycleType.pause_mid_cycle(state, "red_alert", alrt_msg)
+				sim_paused = true
+				halted_mid_cycle = true
+				_show_toast("RED ALERT (PAUSED): %s" % alrt_msg)
+			else:
+				CommandCycleType.record_item(state, "combat", "warn", "Sensor Contact", alrt_msg, alrt_sid, "")
+		if bool(log_scan.get("war_declared", false)) and not halted_mid_cycle:
+			CommandCycleType.pause_mid_cycle(state, "war_declared", str(log_scan.get("war_detail", "War declared!")))
 			sim_paused = true
-			_show_toast("ALERT (PAUSED): %s entered %s via %s!" % [str(alrt.get("fleet_name", "Hostile")), str(alrt.get("system_name", "System")), str(alrt.get("entry", "Hyper-Limit"))])
-			_refresh_all(true)
+			halted_mid_cycle = true
+			_show_toast("RED ALERT — WAR DECLARED! Cycle paused.")
 		if not state.pending_neutral_supply_prompt.is_empty():
 			var nsp: Dictionary = state.pending_neutral_supply_prompt.duplicate(true)
 			state.pending_neutral_supply_prompt.clear()
+			CommandCycleType.pause_mid_cycle(state, "supply_prompt", "Neutral port supply offer")
+			halted_mid_cycle = true
 			_show_neutral_supply_modal(nsp)
-			_refresh_all(true)
 		if not enc.is_empty():
+			CommandCycleType.pause_mid_cycle(state, "encounter", "Fleet engagement triggered")
+			halted_mid_cycle = true
 			_show_encounter_modal(enc)
+		var cycle_done: bool = CommandCycleType.consume_step(state, step_dt)
+		if halted_mid_cycle:
+			_sync_orrery_clock()
 			_refresh_all(true)
-		elif int(floor(state.day_float)) != old_day:
-			var do_heavy := (sim_speed < 4.0) or (_heavy_refresh_accum >= FAST_HEAVY_INTERVAL)
-			if do_heavy:
-				_heavy_refresh_accum = 0.0
-			_refresh_all(do_heavy)
+		elif cycle_done:
+			var brief: Dictionary = CommandCycleType.finish_cycle(state, "complete", "")
+			sim_paused = true
+			_refresh_all(true)
+			if cycle_briefing_modal != null:
+				cycle_briefing_modal.open_briefing(state, brief)
+				_enforce_modal_z_order()
+			_sync_orrery_clock()
+		else:
+			_update_speed_buttons()
+			if int(floor(state.day_float)) != old_day:
+				var do_heavy := (sim_speed < 4.0) or (_heavy_refresh_accum >= FAST_HEAVY_INTERVAL)
+				if do_heavy:
+					_heavy_refresh_accum = 0.0
+				_refresh_all(do_heavy)
 	if not system_view_active and need_galaxy_redraw:
 		queue_redraw()
 
@@ -2728,6 +2997,10 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		var kev: InputEventKey = event
 		if kev.keycode == KEY_ESCAPE:
+			if cycle_briefing_modal != null and cycle_briefing_modal.visible:
+				cycle_briefing_modal.close_briefing()
+				get_viewport().set_input_as_handled()
+				return
 			if neutral_supply_panel != null and neutral_supply_panel.visible:
 				neutral_supply_panel.visible = false
 				_sync_modal_backdrop()
@@ -3316,10 +3589,10 @@ func _refresh_top_bar() -> void:
 	var bp := BuPersType.ensure_empire_bupers(state, state.player_faction)
 	var ann_grads := BuPersType.annual_crew_graduation(state, state.player_faction)
 	var b_proj := BudgetLedgerType.compute_projection(state, state.player_faction, m_out)
-	empire_lbl.text = "%s (%s)" % [state.player_faction.to_upper(), str(emp["short"])]
+	empire_lbl.text = str(emp["short"])
 	empire_lbl.tooltip_text = "%s (%s)\nPros: %s\nCons: %s" % [str(emp["name"]), str(emp["short"]), str(fdef["pros"]), str(fdef["cons"])]
 	empire_lbl.add_theme_color_override("font_color", fcol)
-	date_lbl.text = state.date_string()
+	date_lbl.text = state.date_string().replace(" PD · ", "·")
 	var debt_cr := float(emp.get("debt_cr", 0.0))
 	var f_stage := BudgetLedgerType.fiscal_stage(emp)
 	if debt_cr > 0.01:

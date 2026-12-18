@@ -18,8 +18,8 @@ const SERVICE_STATION_KINDS := ["shipyard", "depot", "fort", "claim_station"]
 const ENTRY_VECTOR_ORDER := ["direct", "flank_port", "flank_stbd", "deep_flank"]
 const ENTRY_VECTORS := {
 	"direct": {"label": "Direct (1.0x)", "angle_deg": 0.0, "transit_mult": 1.00},
-	"flank_port": {"label": "Flank Port -65° (1.35x)", "angle_deg": -65.0, "transit_mult": 1.35},
-	"flank_stbd": {"label": "Flank Stbd +65° (1.35x)", "angle_deg": 65.0, "transit_mult": 1.35},
+	"flank_port": {"label": "Flank Port -55° (1.30x)", "angle_deg": -55.0, "transit_mult": 1.30},
+	"flank_stbd": {"label": "Flank Stbd +55° (1.30x)", "angle_deg": 55.0, "transit_mult": 1.30},
 	"deep_flank": {"label": "Deep Flank 180° (1.70x)", "angle_deg": 180.0, "transit_mult": 1.70},
 }
 
@@ -174,6 +174,67 @@ static func fleet_docked_station(state, flt: Dictionary, orrery_cache: Dictionar
 	return out
 
 
+static func save_return_dock_if_applicable(state, flt: Dictionary, sys_id: String, orr_cache: Dictionary = {}) -> void:
+	if state == null or flt.is_empty() or sys_id == "":
+		return
+	var raw_rd: Variant = flt.get("_return_dock", null)
+	if typeof(raw_rd) == TYPE_DICTIONARY and str((raw_rd as Dictionary).get("sys_id", "")) == sys_id:
+		return
+	var raw_pat: Variant = flt.get("patrol", {})
+	if typeof(raw_pat) == TYPE_DICTIONARY:
+		var pd: Dictionary = raw_pat
+		if bool(pd.get("active", false)) and not bool(pd.get("paused", false)):
+			return
+	var raw_inv: Variant = flt.get("investigate", {})
+	if typeof(raw_inv) == TYPE_DICTIONARY and bool((raw_inv as Dictionary).get("active", false)):
+		return
+	var dock_i: Dictionary = fleet_docked_station(state, flt, orr_cache)
+	if bool(dock_i.get("docked", false)):
+		flt["_return_dock"] = {
+			"sys_id": sys_id,
+			"station_id": str(dock_i.get("id", "")),
+			"station_name": str(dock_i.get("name", "Station")),
+			"station_kind": str(dock_i.get("kind", "depot")),
+			"pos": Vector2(dock_i.get("pos", ensure_fleet_pos(state, flt, orr_cache))),
+		}
+		return
+	var raw_o: Variant = flt.get("sys_order", {})
+	if typeof(raw_o) == TYPE_DICTIONARY:
+		var od: Dictionary = raw_o
+		if str(od.get("kind", "")) == "dock":
+			var st_lbl: String = str(od.get("label", "Station")).replace("Dock at ", "")
+			flt["_return_dock"] = {
+				"sys_id": sys_id,
+				"station_id": str(od.get("target_id", "")),
+				"station_name": st_lbl,
+				"station_kind": "station",
+				"pos": Vector2(od.get("target_pos", ensure_fleet_pos(state, flt, orr_cache))),
+			}
+
+
+static func resolve_station_pos(state, sys_id: String, station_id: String, fallback_pos: Vector2, orr_cache: Dictionary = {}) -> Dictionary:
+	var out: Dictionary = {"id": station_id, "name": "", "pos": fallback_pos}
+	if state == null or sys_id == "" or not state.systems.has(sys_id):
+		return out
+	var orr: Dictionary = _get_orrery(state, sys_id, orr_cache)
+	var best_d: float = 20.0
+	for inst_item in (orr.get("installations", []) as Array):
+		var inst: Dictionary = inst_item
+		var k: String = str(inst.get("kind", ""))
+		if not SERVICE_STATION_KINDS.has(k):
+			continue
+		var iid: String = str(inst.get("id", ""))
+		var ipos: Vector2 = Vector2(inst.get("pos", fallback_pos))
+		if station_id != "" and iid == station_id:
+			return {"id": iid, "name": str(inst.get("name", k.capitalize())), "pos": ipos}
+		if station_id == "":
+			var d: float = fallback_pos.distance_to(ipos)
+			if d <= best_d:
+				best_d = d
+				out = {"id": iid, "name": str(inst.get("name", k.capitalize())), "pos": ipos}
+	return out
+
+
 static func place_on_arrival(state, flt: Dictionary, sys_id: String, from_sys_id: String, via_wormhole: bool) -> Vector2:
 	var cache: Dictionary = {}
 	var orr := _get_orrery(state, sys_id, cache)
@@ -205,10 +266,11 @@ static func place_on_arrival(state, flt: Dictionary, sys_id: String, from_sys_id
 	flt["sys_pos"] = spawn_pos
 	flt["sys_vel_dir"] = (-spawn_pos).normalized() if spawn_pos.length() > 1.0 else Vector2.UP
 	flt["sys_order"] = {}
-	flt["hyper_cooldown_days"] = 0.6 if via_wormhole else 2.8
+	flt["hyper_cooldown_days"] = 0.6 if via_wormhole else 4.5
 	flt["hyper_spool_days"] = 0.0
 	flt["hold_station"] = false
 	flt.erase("_last_intercept_id")
+	flt.erase("_return_dock")
 	flt.erase("_neutral_supply_prompted_sys")
 	# Build 137/185: On entering a non-hostile system, head to a service station unless an active healthy patrol or investigate sweep is underway
 	if state != null and state.systems.has(sys_id):
@@ -258,11 +320,16 @@ static func order_fleet_in_system(state, fleet_id: String, kind: String, target_
 	if kind == "hold" or kind == "idle":
 		flt["sys_order"] = {}
 		flt["hold_station"] = true
+		flt.erase("_return_dock")
 		return {"ok": true, "msg": "%s holding current in-system station." % str(flt["name"])}
 	flt["hold_station"] = (kind == "retreat_hyper")
 	var dest := target_pos
 	var lbl := label
 	var sid := str(flt.get("system_id", ""))
+	if kind == "attack_fleet":
+		save_return_dock_if_applicable(state, flt, sid)
+	else:
+		flt.erase("_return_dock")
 	if kind == "retreat_hyper":
 		var orr := SystemOrreryDataType.build_system_orrery(state, sid)
 		var hl_r := float(orr.get("hyper_limit_radius", SystemOrreryDataType.HYPER_LIMIT_RADIUS))
@@ -432,6 +499,12 @@ static func serialize_fleet_in_system(flt: Dictionary) -> void:
 			var tp := Vector2(ord["target_pos"])
 			ord["target_pos"] = {"x": tp.x, "y": tp.y}
 		flt["sys_order"] = ord
+	if flt.has("_return_dock") and typeof(flt["_return_dock"]) == TYPE_DICTIONARY:
+		var rd: Dictionary = (flt["_return_dock"] as Dictionary).duplicate(true)
+		if rd.has("pos") and typeof(rd["pos"]) == TYPE_VECTOR2:
+			var rp := Vector2(rd["pos"])
+			rd["pos"] = {"x": rp.x, "y": rp.y}
+		flt["_return_dock"] = rd
 
 
 static func deserialize_fleet_in_system(flt: Dictionary) -> void:
@@ -466,3 +539,15 @@ static func deserialize_fleet_in_system(flt: Dictionary) -> void:
 		flt["sys_order"] = ord
 	else:
 		flt["sys_order"] = {}
+	var rd_raw = flt.get("_return_dock", null)
+	if typeof(rd_raw) == TYPE_DICTIONARY:
+		var rd: Dictionary = (rd_raw as Dictionary).duplicate(true)
+		var rp_raw = rd.get("pos", null)
+		if typeof(rp_raw) == TYPE_DICTIONARY:
+			var rpd: Dictionary = rp_raw
+			rd["pos"] = Vector2(float(rpd.get("x", 0.0)), float(rpd.get("y", 0.0)))
+		elif typeof(rp_raw) != TYPE_VECTOR2:
+			rd["pos"] = Vector2.ZERO
+		flt["_return_dock"] = rd
+	elif rd_raw != null:
+		flt.erase("_return_dock")

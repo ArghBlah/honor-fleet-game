@@ -733,10 +733,12 @@ func draw_neon_layer(canvas: CanvasItem) -> void:
 		a = g._muzzle_screen(from_ship, Vector2(to_ship["pos"]), a, float(from_ship["facing"]), shooter_half, int(g._ship_tons(from_ship)))
 		var alpha := 1.0 - float(effect["age"]) / float(effect["duration"])
 		var is_graser := bool(effect.get("graser", false))
-		var core_col := Color(2.1 * hdr_boost, 1.85 * hdr_boost, 0.95 * hdr_boost, alpha) if is_graser else Color(0.75 * hdr_boost, 1.55 * hdr_boost, 2.2 * hdr_boost, alpha)
-		var halo_col := Color(1.65 * hdr_boost, 0.95 * hdr_boost, 0.25 * hdr_boost, 0.48 * alpha) if is_graser else Color(0.22 * hdr_boost, 0.85 * hdr_boost, 1.65 * hdr_boost, 0.45 * alpha)
-		var beam_w := 2.4 if is_graser else 1.8
-		var halo_w := 7.5 if is_graser else 6.0
+		var is_et: bool = bool(effect.get("energy_torpedo", false))
+		var is_gl: bool = bool(effect.get("grav_lance", false))
+		var core_col: Color = Color(2.15 * hdr_boost, 0.55 * hdr_boost, 2.35 * hdr_boost, alpha) if is_et else (Color(1.45 * hdr_boost, 2.25 * hdr_boost, 2.45 * hdr_boost, alpha) if is_gl else (Color(2.1 * hdr_boost, 1.85 * hdr_boost, 0.95 * hdr_boost, alpha) if is_graser else Color(0.75 * hdr_boost, 1.55 * hdr_boost, 2.2 * hdr_boost, alpha)))
+		var halo_col: Color = Color(1.45 * hdr_boost, 0.25 * hdr_boost, 1.85 * hdr_boost, 0.52 * alpha) if is_et else (Color(0.55 * hdr_boost, 1.65 * hdr_boost, 2.15 * hdr_boost, 0.52 * alpha) if is_gl else (Color(1.65 * hdr_boost, 0.95 * hdr_boost, 0.25 * hdr_boost, 0.48 * alpha) if is_graser else Color(0.22 * hdr_boost, 0.85 * hdr_boost, 1.65 * hdr_boost, 0.45 * alpha)))
+		var beam_w: float = 2.8 if (is_et or is_gl) else (2.4 if is_graser else 1.8)
+		var halo_w: float = 8.5 if (is_et or is_gl) else (7.5 if is_graser else 6.0)
 		for bi in range(mini(5, int(effect["count"]))):
 			var off := Vector2(0.0, float(bi - 2) * 2.0)
 			canvas.draw_line(a + off, b + off, halo_col, halo_w)

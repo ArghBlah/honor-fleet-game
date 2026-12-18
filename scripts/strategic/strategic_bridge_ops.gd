@@ -1014,7 +1014,15 @@ func _on_deploy_confirmed() -> void:
 	if g.selected_scenario.is_empty():
 		g.deployment_ops._remember_deploy()
 	g.deploy_popup.hide()
+	g.gravitic_pulse_override = bool(g.selected_scenario.get("gravitic_pulse", false))
+	if g.gravitic_pulse_check != null:
+		g.gravitic_pulse_check.button_pressed = g.gravitic_pulse_override
 	g._new_game()
+	var sc_sats: Array = g.selected_scenario.get("starting_satellites", []) as Array
+	if not sc_sats.is_empty():
+		var spawned_sats: int = g.sensor_assets_ops.spawn_system_satellites(sc_sats)
+		if spawned_sats > 0 and g.gravitic_pulse_override:
+			g._log("[color=#66ffe6]GRAVITIC PULSE NETWORK ONLINE: %d pre-deployed sensor buoys active (0.0 s FTL pulse & telemetry lag).[/color]" % spawned_sats)
 	g._begin_placement()
 	g._log("[color=green]Deployed %s against %d enemy ship%s at %d hexes.[/color]" % [g._ship_names(g.friendlies), g.hostiles.size(), "" if g.hostiles.size() == 1 else "s", int(g.start_range)])
 
