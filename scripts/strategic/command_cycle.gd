@@ -98,6 +98,13 @@ static func pause_mid_cycle(st, reason: String, detail: String = "") -> void:
 	cc["halt_detail"] = detail
 
 
+static func is_mid_cycle(st) -> bool:
+	if st == null:
+		return false
+	var cc: Dictionary = ensure_state(st)
+	return bool(cc.get("active", false)) and float(cc.get("remaining_days", 0.0)) > 0.001
+
+
 static func record_item(st, category: String, severity: String, title: String, detail: String, system_id: String = "", bureau_tab: String = "") -> void:
 	var cc: Dictionary = ensure_state(st)
 	var items: Array = cc["batched_items"]
@@ -206,7 +213,7 @@ static func ingest_new_logs(st, prev_head_sig: String) -> Dictionary:
 		var tl: String = txt.to_lower()
 		if txt == "":
 			continue
-		if kind == "move" and not tl.contains("discovered") and not tl.contains("pirate base") and not tl.contains("intercept"):
+		if kind == "move" and not tl.contains("discovered") and not tl.contains("pirate base") and not tl.contains("intercept") and not tl.contains("autonomous") and not tl.contains("detachment rejoined") and not tl.contains("scout report"):
 			continue
 		if tl.contains("merchant") and tl.contains("docked"):
 			continue
@@ -247,6 +254,14 @@ static func ingest_new_logs(st, prev_head_sig: String) -> Dictionary:
 			sev = "warn" if kind == "alert" else "info"
 			title = "Domestic Politics"
 			tab = "diplomacy"
+		elif tl.contains("autonomous interdict"):
+			cat = "combat"
+			sev = "warn"
+			title = "Autonomous Interdiction"
+		elif tl.contains("autonomous scout") or tl.contains("scout report") or tl.contains("detachment rejoined") or tl.contains("autonomous patrol"):
+			cat = "intel" if tl.contains("scout") else "logistics"
+			sev = "info"
+			title = "Detached Task Force"
 		elif tl.contains("oni") or tl.contains("dossier") or tl.contains("courier") or tl.contains("messenger") or tl.contains("hack") or tl.contains("false flag") or tl.contains("discovered") or tl.contains("pirate base"):
 			cat = "intel"
 			sev = "warn" if (kind == "alert" or tl.contains("blown") or tl.contains("captured")) else "info"

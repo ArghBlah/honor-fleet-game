@@ -1518,6 +1518,25 @@ func _draw() -> void:
 			var sp_frac: float = clampf(float(fd.get("spool_pct", 0)) / 100.0, 0.08, 1.0)
 			var sp_pulse: float = 0.68 + 0.32 * sin(anim_time * 7.0)
 			draw_arc(fp, 17.5, -PI * 0.5, -PI * 0.5 + TAU * sp_frac, 24, Color(0.98, 0.62, 1.0, 0.90 * sp_pulse), 2.1, true)
+		var inb_kind := ""
+		var inb_days := 0.0
+		if state != null and typeof(state.oni) == TYPE_DICTIONARY and str(fd.get("faction", "")) == state.player_faction:
+			var oni_s: Dictionary = state.oni as Dictionary
+			for ro_v in (oni_s.get("pending_radio_orders", []) as Array):
+				if typeof(ro_v) == TYPE_DICTIONARY and str((ro_v as Dictionary).get("fleet_id", "")) == fid:
+					inb_kind = "radio"
+					inb_days = float((ro_v as Dictionary).get("days_left", 0.1))
+					break
+			if inb_kind == "":
+				for cr_v in (oni_s.get("pending_couriers", []) as Array):
+					if typeof(cr_v) == TYPE_DICTIONARY and str((cr_v as Dictionary).get("fleet_id", "")) == fid:
+						inb_kind = "courier"
+						inb_days = float((cr_v as Dictionary).get("days_left", 0.1))
+						break
+		if inb_kind != "":
+			var inb_col: Color = Color(0.32, 0.95, 1.0, 0.95) if inb_kind == "radio" else Color(0.98, 0.86, 0.42, 0.95)
+			var inb_pulse: float = 0.5 + 0.5 * sin(float(Time.get_ticks_msec()) * 0.0065)
+			draw_arc(fp, 19.0 + inb_pulse * 3.5, 0.0, TAU, 24, Color(inb_col.r, inb_col.g, inb_col.b, 0.35 + 0.55 * (1.0 - inb_pulse)), 1.6, true)
 		var f_lbl := "%s (%d)" % [str(fd.get("name", fid)), int(fd.get("ship_count", 0))]
 		if str(fd.get("transit_label", "")) != "":
 			f_lbl += " " + str(fd["transit_label"])
@@ -1529,6 +1548,10 @@ func _draw() -> void:
 			f_lbl += " [PATROL]"
 		elif ord_kind != "" and ord_kind != "hold":
 			f_lbl += " [%s]" % ord_kind.to_upper()
+		if inb_kind == "radio":
+			f_lbl += " [ORDERS INBOUND %.1fd]" % maxf(0.1, inb_days)
+		elif inb_kind == "courier":
+			f_lbl += " [COURIER INBOUND %.1fd]" % maxf(0.1, inb_days)
 		draw_string(font_bold, fp + Vector2(12.0, 4.0), f_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 11 if is_sel else 10, txt_main if is_sel else fcol)
 
 

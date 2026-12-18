@@ -790,6 +790,24 @@ static func sanitize_state(state, d: Dictionary) -> void:
 			op["target_sys_id"] = ""
 		clean_ops.append(op)
 	o["staged_ops"] = clean_ops
+	for cr_v in (o["pending_couriers"] as Array):
+		if typeof(cr_v) == TYPE_DICTIONARY:
+			var cr_d: Dictionary = cr_v
+			var wp_raw = cr_d.get("world_pos", null)
+			if typeof(wp_raw) == TYPE_DICTIONARY:
+				var wpd: Dictionary = wp_raw
+				cr_d["world_pos"] = Vector2(float(wpd.get("x", 0.0)), float(wpd.get("y", 0.0)))
+			elif typeof(wp_raw) != TYPE_VECTOR2:
+				cr_d["world_pos"] = Vector2.ZERO
+	for ro_v in (o["pending_radio_orders"] as Array):
+		if typeof(ro_v) == TYPE_DICTIONARY:
+			var ro_d: Dictionary = ro_v
+			var rwp_raw = ro_d.get("world_pos", null)
+			if typeof(rwp_raw) == TYPE_DICTIONARY:
+				var rwpd: Dictionary = rwp_raw
+				ro_d["world_pos"] = Vector2(float(rwpd.get("x", 0.0)), float(rwpd.get("y", 0.0)))
+			elif typeof(rwp_raw) != TYPE_VECTOR2:
+				ro_d["world_pos"] = Vector2.ZERO
 	if (o["dossiers"] as Dictionary).is_empty():
 		generate_monthly_dossiers(state)
 
@@ -813,6 +831,27 @@ static func set_comms_mode(state, mode: String) -> void:
 		state.add_log("Admiralty Comms Doctrine switched to Interceptable Radio (instant fleet orders; SIGINT intercept risk during war).", "intel")
 
 
+static func serialize_oni(raw_oni: Dictionary) -> Dictionary:
+	var out: Dictionary = raw_oni.duplicate(true)
+	for list_k in ["pending_couriers", "pending_radio_orders"]:
+		if out.has(list_k) and typeof(out[list_k]) == TYPE_ARRAY:
+			var arr: Array = out[list_k]
+			for item_v in arr:
+				if typeof(item_v) == TYPE_DICTIONARY:
+					var idict: Dictionary = item_v
+					if idict.has("world_pos") and typeof(idict["world_pos"]) == TYPE_VECTOR2:
+						var wp := Vector2(idict["world_pos"])
+						idict["world_pos"] = {"x": wp.x, "y": wp.y}
+	return out
+
+
+static func _is_mid_cycle(state) -> bool:
+	if state == null or typeof(state.command_cycle) != TYPE_DICTIONARY:
+		return false
+	var cc: Dictionary = state.command_cycle
+	return bool(cc.get("active", false)) and float(cc.get("remaining_days", 0.0)) > 0.001
+
+
 static func has_gravitic_pulse(state, faction_id: String = "") -> bool:
 	var fid: String = faction_id if faction_id != "" else str(state.player_faction)
 	if not state.empires.has(fid):
@@ -823,6 +862,69 @@ static func has_gravitic_pulse(state, faction_id: String = "") -> bool:
 	var br: Dictionary = emp["bures"]
 	var levels: Dictionary = br.get("levels", {}) if typeof(br.get("levels", null)) == TYPE_DICTIONARY else {}
 	return int(levels.get("sensors", 0)) >= 2
+
+
+static func has_empire_ftl_relay(state, faction_id: String = "") -> bool:
+	var fid: String = faction_id if faction_id != "" else str(state.player_faction)
+	if state == null or not state.empires.has(fid):
+		return false
+	var emp: Dictionary = state.empires[fid]
+	return BuResType.field_level(emp, "sensors") >= 4
+
+
+static func system_has_friendly_gp_link(state, faction_id: String, sys_id: String) -> bool:
+	if state == null or sys_id == "" or not state.systems.has(sys_id):
+		return false
+	var sys: Dictionary = state.systems[sys_id]
+	if not bool(sys.get("sensor_gravitic_pulse", false)):
+		return false
+	if SensorNetSystemType.is_system_fouled_for(sys, faction_id):
+		return false
+	var own: String = str(sys.get("owner", ""))
+	if own == faction_id:
+		return true
+	if own != "" and DiplomacyType.has_sensor_pact(state, faction_id, own):
+		return true
+	return false
+
+
+static func fleet_comms_status(state, flt: Dictionary) -> Dictionary:
+	var mid: bool = _is_mid_cycle(state)
+	if state == null or flt.is_empty():
+		return {"instant": true, "reason": "capital", "label": "CAPITAL LINK (Instant)", "delay_days": 0.0, "mid_cycle": mid}
+	var fid: String = str(flt.get("faction", state.player_faction))
+	var sys_id: String = str(flt.get("system_id", ""))
+	if has_direct_admiral(flt):
+		return {"instant": true, "reason": "admiral", "label": "ADMIRAL DIRECT (Instant)", "delay_days": 0.0, "mid_cycle": mid}
+	if sys_id != "" and sys_id == _capital_sys_id(state, fid):
+		return {"instant": true, "reason": "capital", "label": "CAPITAL LINK (Instant)", "delay_days": 0.0, "mid_cycle": mid}
+	if system_has_friendly_gp_link(state, fid, sys_id):
+		return {"instant": true, "reason": "gravitic_pulse", "label": "GRAVITIC PULSE NET (Instant FTL)", "delay_days": 0.0, "mid_cycle": mid}
+	var sys_fouled: bool = (sys_id != "" and state.systems.has(sys_id) and SensorNetSystemType.is_system_fouled_for(state.systems[sys_id], fid))
+	if has_empire_ftl_relay(state, fid) and not sys_fouled:
+		return {"instant": true, "reason": "apollo_relay", "label": "FTL GRAV-RELAY (Instant)", "delay_days": 0.0, "mid_cycle": mid}
+	if fid == str(state.player_faction) and get_comms_mode(state) == "messenger":
+		var cd: float = courier_delay_days(state, flt)
+		return {"instant": false, "reason": "messenger", "label": "MESSENGER BOAT (~%.1fd)" % cd, "delay_days": cd, "mid_cycle": mid}
+	var rd: float = maxf(0.25, radio_delay_days(state, flt))
+	return {"instant": false, "reason": "radio", "label": "RADIO RELAY (~%.1fd)" % rd, "delay_days": rd, "mid_cycle": mid}
+
+
+static func pending_order_summary(state, fleet_id: String) -> String:
+	if state == null or fleet_id == "":
+		return ""
+	var o: Dictionary = ensure_oni(state)
+	for cr_v in (o["pending_couriers"] as Array):
+		if typeof(cr_v) == TYPE_DICTIONARY:
+			var cr: Dictionary = cr_v
+			if str(cr.get("fleet_id", "")) == fleet_id:
+				return "Messenger ETA %.1fd" % maxf(0.1, float(cr.get("days_left", 0.0)))
+	for r_v in (o["pending_radio_orders"] as Array):
+		if typeof(r_v) == TYPE_DICTIONARY:
+			var rd: Dictionary = r_v
+			if str(rd.get("fleet_id", "")) == fleet_id:
+				return "Radio ETA %.1fd" % maxf(0.1, float(rd.get("days_left", 0.0)))
+	return ""
 
 
 static func _faction_at_war(state, fid: String) -> bool:
@@ -868,9 +970,9 @@ static func courier_delay_days(state, flt: Dictionary) -> float:
 			hops = p.size()
 		else:
 			hops = 3
-	var days: float = clampf(0.8 + 0.5 * float(hops), 1.0, 4.0)
+	var days: float = clampf(1.2 + 0.75 * float(hops), 1.5, 6.0)
 	if has_gravitic_pulse(state, fid):
-		days = maxf(0.5, days * 0.5)
+		days = maxf(0.75, days * 0.5)
 	return days
 
 
@@ -892,9 +994,9 @@ static func radio_delay_days(state, flt: Dictionary) -> float:
 		return 0.0
 	var p: Array = state.shortest_path(cap_id, sys_id, fid)
 	var hops: int = p.size() if not p.is_empty() else 3
-	var days: float = clampf(0.25 + 0.15 * float(hops), 0.25, 1.2)
+	var days: float = clampf(0.65 + 0.50 * float(hops), 0.75, 4.2)
 	if has_gravitic_pulse(state, fid):
-		days = maxf(0.10, days * 0.5)
+		days = maxf(0.35, days * 0.5)
 	return days
 
 
@@ -918,7 +1020,7 @@ static func cancel_pending_radio_order(state, fleet_id: String, kind_filter: Str
 				arr.remove_at(i)
 
 
-static func _enqueue_courier(state, flt: Dictionary, kind: String, route: Array, new_roe: String = "") -> float:
+static func _enqueue_courier(state, flt: Dictionary, kind: String, route: Array, new_roe: String = "", sys_order_payload: Dictionary = {}) -> float:
 	var fid: String = str(flt.get("faction", state.player_faction))
 	var fleet_id: String = str(flt.get("id", ""))
 	var delay: float = courier_delay_days(state, flt)
@@ -945,6 +1047,7 @@ static func _enqueue_courier(state, flt: Dictionary, kind: String, route: Array,
 		"fleet_name": str(flt.get("name", fleet_id)),
 		"route": route.duplicate(),
 		"roe": new_roe,
+		"sys_order_payload": sys_order_payload.duplicate(true),
 		"courier_path": c_path,
 		"cur_sys_id": start_sys,
 		"next_sys_id": next_sys,
@@ -959,10 +1062,10 @@ static func _enqueue_courier(state, flt: Dictionary, kind: String, route: Array,
 	return delay
 
 
-static func _enqueue_radio_order(state, flt: Dictionary, kind: String, route: Array, new_roe: String = "") -> float:
+static func _enqueue_radio_order(state, flt: Dictionary, kind: String, route: Array, new_roe: String = "", sys_order_payload: Dictionary = {}) -> float:
 	var fid: String = str(flt.get("faction", state.player_faction))
 	var fleet_id: String = str(flt.get("id", ""))
-	var r_delay: float = radio_delay_days(state, flt)
+	var r_delay: float = maxf(0.35, radio_delay_days(state, flt))
 	cancel_pending_courier(state, fleet_id, kind)
 	cancel_pending_radio_order(state, fleet_id, kind)
 	var cap_id: String = _capital_sys_id(state, fid)
@@ -970,6 +1073,12 @@ static func _enqueue_radio_order(state, flt: Dictionary, kind: String, route: Ar
 	var r_path: Array = []
 	if cap_id != "" and dst_sys != "" and cap_id != dst_sys:
 		r_path = state.shortest_path(cap_id, dst_sys, fid)
+	var start_sys: String = cap_id if cap_id != "" else dst_sys
+	var rem_path: Array = r_path.duplicate()
+	var next_sys: String = str(rem_path.pop_front()) if not rem_path.is_empty() else dst_sys
+	var leg_count: int = maxi(1, rem_path.size() + (1 if next_sys != start_sys else 0))
+	var hop_d: float = maxf(0.22, r_delay / float(leg_count))
+	var start_pos: Vector2 = Vector2((state.systems[start_sys] as Dictionary)["pos"]) if state.systems.has(start_sys) else Vector2.ZERO
 	var o: Dictionary = ensure_oni(state)
 	var rid_num: int = int(o.get("next_radio_id", 1))
 	o["next_radio_id"] = rid_num + 1
@@ -981,8 +1090,18 @@ static func _enqueue_radio_order(state, flt: Dictionary, kind: String, route: Ar
 		"fleet_name": str(flt.get("name", fleet_id)),
 		"route": route.duplicate(),
 		"roe": new_roe,
+		"sys_order_payload": sys_order_payload.duplicate(true),
+		"cur_sys_id": start_sys,
+		"next_sys_id": next_sys,
+		"remaining_path": rem_path,
+		"traversed_path": [start_sys],
 		"radio_path": r_path,
 		"target_sys_id": dst_sys,
+		"leg_progress": 0.0,
+		"hop_days": hop_d,
+		"world_pos": start_pos,
+		"pursuing": false,
+		"pursuit_hops": 0,
 		"days_left": r_delay,
 		"total_days": r_delay,
 	})
@@ -995,11 +1114,11 @@ static func dispatch_fleet_order(state, flt: Dictionary, path: Array) -> Diction
 		return {"delayed": false, "intercepted": false}
 	var fleet_id: String = str(flt.get("id", ""))
 	var is_player: bool = (fid == str(state.player_faction))
-	# Build 206: Flag-Officer Exception — Admiral directly attached executes immediately under player control
-	if has_direct_admiral(flt):
+	var cs: Dictionary = fleet_comms_status(state, flt)
+	if is_player and bool(cs.get("instant", false)):
 		cancel_pending_courier(state, fleet_id, "move")
 		cancel_pending_radio_order(state, fleet_id, "move")
-		return {"delayed": false, "intercepted": false, "direct_admiral": true}
+		return {"delayed": false, "intercepted": false, "direct_admiral": str(cs.get("reason", "")) == "admiral", "comms_reason": str(cs.get("reason", ""))}
 	var use_messenger: bool = false
 	if is_player:
 		use_messenger = (get_comms_mode(state) == "messenger")
@@ -1037,29 +1156,64 @@ static func dispatch_roe_order(state, flt: Dictionary, new_roe: String) -> Dicti
 	var fleet_id: String = str(flt.get("id", ""))
 	var is_player: bool = (fid == str(state.player_faction))
 	var r_lbl: String = str(state.roe_label(new_roe))
-	if has_direct_admiral(flt):
+	var cs: Dictionary = fleet_comms_status(state, flt)
+	var reason_s: String = str(cs.get("reason", ""))
+	if bool(cs.get("instant", false)):
 		cancel_pending_courier(state, fleet_id, "roe")
 		cancel_pending_radio_order(state, fleet_id, "roe")
 		flt["roe"] = new_roe
+		var link_lbl: String = "Admiral Direct Control" if reason_s == "admiral" else ("Gravitic Pulse FTL" if (reason_s == "gravitic_pulse" or reason_s == "apollo_relay") else "Homeworld Link")
 		if is_player:
-			state.add_log("%s (Admiral Direct Control): Standing ROE set immediately to %s." % [str(flt.get("name", fleet_id)), r_lbl], "info")
-		return {"ok": true, "delayed": false, "direct_admiral": true}
+			state.add_log("%s (%s): Standing ROE set immediately to %s." % [str(flt.get("name", fleet_id)), link_lbl, r_lbl], "info")
+		return {"ok": true, "delayed": false, "comms_reason": reason_s, "msg": "%s ROE -> %s [%s]" % [str(flt.get("name", fleet_id)), r_lbl, link_lbl]}
 	var use_messenger: bool = is_player and (get_comms_mode(state) == "messenger")
 	if use_messenger:
 		var delay: float = _enqueue_courier(state, flt, "roe", [], new_roe)
 		if is_player:
 			state.add_log("Homeworld Admiralty dispatched messenger boat with ROE [%s] to %s (ETA %.1fd)." % [r_lbl, str(flt.get("name", fleet_id)), delay], "info")
-		return {"ok": true, "delayed": true, "messenger": true, "days": delay}
-	var r_delay: float = radio_delay_days(state, flt)
-	if r_delay > 0.01:
-		_enqueue_radio_order(state, flt, "roe", [], new_roe)
-		if is_player:
-			state.add_log("Homeworld Admiralty transmitted ROE [%s] via radio to %s (ETA %.2fd)." % [r_lbl, str(flt.get("name", fleet_id)), r_delay], "info")
-		return {"ok": true, "delayed": true, "radio": true, "days": r_delay}
-	flt["roe"] = new_roe
+		return {"ok": true, "delayed": true, "messenger": true, "days": delay, "msg": "Messenger Boat dispatched with ROE [%s] -> %s (ETA %.1fd)." % [r_lbl, str(flt.get("name", fleet_id)), delay]}
+	var r_delay: float = maxf(0.25, radio_delay_days(state, flt))
+	_enqueue_radio_order(state, flt, "roe", [], new_roe)
 	if is_player:
-		state.add_log("%s (in Homeworld system): Standing ROE set to %s." % [str(flt.get("name", fleet_id)), r_lbl], "info")
-	return {"ok": true, "delayed": false}
+		state.add_log("Homeworld Admiralty transmitted ROE [%s] via radio to %s (ETA %.2fd)." % [r_lbl, str(flt.get("name", fleet_id)), r_delay], "info")
+	return {"ok": true, "delayed": true, "radio": true, "days": r_delay, "msg": "Radio ROE [%s] transmitted -> %s (ETA %.1fd)." % [r_lbl, str(flt.get("name", fleet_id)), r_delay]}
+
+
+static func dispatch_in_system_order(state, flt: Dictionary, kind: String, target_id: String = "", target_pos: Vector2 = Vector2.ZERO, label: String = "") -> Dictionary:
+	if state == null or flt.is_empty():
+		return {"ok": false, "immediate": true, "msg": "Fleet not found."}
+	var fleet_id: String = str(flt.get("id", ""))
+	if str(flt.get("transit_to", "")) != "":
+		return {"ok": false, "immediate": true, "msg": "%s is currently in hyperspace transit." % str(flt.get("name", fleet_id))}
+	var cs: Dictionary = fleet_comms_status(state, flt)
+	var is_player: bool = (str(flt.get("faction", "")) == str(state.player_faction))
+	var reason_s: String = str(cs.get("reason", ""))
+	if not is_player or not bool(cs.get("mid_cycle", false)) or bool(cs.get("instant", false)):
+		cancel_pending_courier(state, fleet_id, "sys_order")
+		cancel_pending_radio_order(state, fleet_id, "sys_order")
+		var tag_s: String = " [FTL Instant]" if (is_player and bool(cs.get("mid_cycle", false)) and (reason_s == "gravitic_pulse" or reason_s == "apollo_relay")) else ""
+		return {"ok": true, "immediate": true, "delayed": false, "comms_reason": reason_s, "tag": tag_s}
+	var payload := {
+		"kind": kind,
+		"target_id": target_id,
+		"target_pos": {"x": target_pos.x, "y": target_pos.y},
+		"label": label,
+	}
+	var use_msg: bool = (get_comms_mode(state) == "messenger")
+	var delay: float = _enqueue_courier(state, flt, "sys_order", [], "", payload) if use_msg else _enqueue_radio_order(state, flt, "sys_order", [], "", payload)
+	if not use_msg:
+		delay = maxf(0.25, delay)
+	var chan: String = "Messenger Boat" if use_msg else "Radio Relay"
+	var lbl_txt: String = label if label != "" else kind.capitalize()
+	state.add_log("Mid-cycle %s dispatched to %s (%s · ETA %.1fd)." % [chan, str(flt.get("name", fleet_id)), lbl_txt, delay], "move")
+	return {
+		"ok": true,
+		"immediate": false,
+		"delayed": true,
+		"days": delay,
+		"comms_reason": reason_s,
+		"msg": "MID-CYCLE %s -> %s: %s (ETA %.1fd · Upgrade Gravitic Pulse for instant FTL)" % [chan.to_upper(), str(flt.get("name", fleet_id)), lbl_txt, delay],
+	}
 
 
 static func attack_courier(state, attacker_fleet_id: String, courier_id: String, board_capture: bool = false) -> Dictionary:
@@ -1089,6 +1243,10 @@ static func attack_courier(state, attacker_fleet_id: String, courier_id: String,
 		var last_sid: String = str(route[route.size() - 1])
 		if state.systems.has(last_sid):
 			dest_name = str((state.systems[last_sid] as Dictionary)["name"])
+	elif str(item.get("kind", "")) == "sys_order":
+		var raw_pl = item.get("sys_order_payload", {})
+		if typeof(raw_pl) == TYPE_DICTIONARY:
+			dest_name = str((raw_pl as Dictionary).get("label", "In-System Directive"))
 	if board_capture:
 		var capture_ok: bool = randf() < 0.80
 		if capture_ok:
@@ -1170,6 +1328,13 @@ static func step_courier_dispatches(state, dt_days: float) -> void:
 			if c_fac == str(state.player_faction):
 				state.add_log("Messenger boat reached %s — Standing ROE updated to %s." % [str(flt.get("name", fleet_id)), str(state.roe_label(n_roe))], "info")
 			continue
+		if c_kind == "sys_order":
+			var raw_pl = item.get("sys_order_payload", {})
+			if typeof(raw_pl) == TYPE_DICTIONARY:
+				state.apply_delayed_in_system_order(fleet_id, raw_pl as Dictionary)
+				if c_fac == str(state.player_faction):
+					state.add_log("Messenger boat reached %s — executing %s." % [str(flt.get("name", fleet_id)), str((raw_pl as Dictionary).get("label", "in-system order"))], "move")
+			continue
 		var route: Array = (item.get("route", []) as Array).duplicate()
 		if route.is_empty():
 			continue
@@ -1191,19 +1356,79 @@ static func step_radio_dispatches(state, dt_days: float) -> void:
 	var pf: String = str(state.player_faction)
 	for i in range(r_arr.size() - 1, -1, -1):
 		var item: Dictionary = r_arr[i]
-		var rem: float = float(item.get("days_left", 0.0)) - dt_days
-		item["days_left"] = rem
-		if rem > 0.0:
-			continue
-		r_arr.remove_at(i)
+		var r_fac: String = str(item.get("faction", pf))
 		var fleet_id: String = str(item.get("fleet_id", ""))
 		if not state.fleets.has(fleet_id):
+			r_arr.remove_at(i)
 			continue
 		var flt: Dictionary = state.fleets[fleet_id]
-		var r_fac: String = str(item.get("faction", pf))
+		if not item.has("cur_sys_id") or str(item.get("cur_sys_id", "")) == "":
+			var fb_s: String = str(item.get("target_sys_id", str(flt.get("system_id", ""))))
+			item["cur_sys_id"] = fb_s
+			item["next_sys_id"] = fb_s
+			item["remaining_path"] = []
+			item["traversed_path"] = (item.get("radio_path", []) as Array).duplicate()
+			item["leg_progress"] = 1.0
+			item["hop_days"] = 0.45
+		var cur_sid: String = str(item.get("cur_sys_id", ""))
+		var nxt_sid: String = str(item.get("next_sys_id", cur_sid))
+		var rem_path: Array = item.get("remaining_path", []) as Array
+		var trav_path: Array = item.get("traversed_path", []) as Array
+		var hop_d: float = maxf(0.20, float(item.get("hop_days", 0.45)))
+		var prog: float = float(item.get("leg_progress", 0.0)) + dt_days / hop_d
+		while prog >= 1.0:
+			if cur_sid == nxt_sid and rem_path.is_empty():
+				prog = 1.0
+				break
+			cur_sid = nxt_sid
+			item["cur_sys_id"] = cur_sid
+			if cur_sid != "" and not trav_path.has(cur_sid):
+				trav_path.append(cur_sid)
+			if not rem_path.is_empty():
+				nxt_sid = str(rem_path.pop_front())
+				item["next_sys_id"] = nxt_sid
+				prog = maxf(0.0, prog - 1.0)
+			else:
+				nxt_sid = cur_sid
+				item["next_sys_id"] = cur_sid
+				prog = 1.0
+				break
+		item["remaining_path"] = rem_path
+		item["traversed_path"] = trav_path
+		item["leg_progress"] = clampf(prog, 0.0, 1.0)
+		if state.systems.has(cur_sid) and state.systems.has(nxt_sid):
+			var p0: Vector2 = Vector2((state.systems[cur_sid] as Dictionary)["pos"])
+			var p1: Vector2 = Vector2((state.systems[nxt_sid] as Dictionary)["pos"])
+			item["world_pos"] = p0.lerp(p1, clampf(prog, 0.0, 1.0))
+		var rem_hops_f: float = float(rem_path.size()) + ((1.0 - clampf(prog, 0.0, 1.0)) if cur_sid != nxt_sid else 0.0)
+		item["days_left"] = maxf(0.0, rem_hops_f * hop_d)
+		if cur_sid != nxt_sid or not rem_path.is_empty():
+			continue
+		# Signal reached current destination relay — verify whether fleet moved on!
+		var flt_transit_to: String = str(flt.get("transit_to", ""))
+		var flt_sys: String = str(flt.get("system_id", ""))
+		if flt_transit_to != "" and flt_transit_to == cur_sid:
+			item["days_left"] = maxf(0.20, float(flt.get("transit_days", 1.0)) - float(flt.get("transit_progress", 0.0)))
+			continue
+		var flt_now_sys: String = flt_transit_to if flt_transit_to != "" else flt_sys
+		if flt_now_sys != "" and flt_now_sys != cur_sid and int(item.get("pursuit_hops", 0)) < 8 and state.systems.has(flt_now_sys):
+			var chase: Array = state.shortest_path(cur_sid, flt_now_sys, r_fac)
+			if not chase.is_empty():
+				var first_hop: String = str(chase.pop_front())
+				item["next_sys_id"] = first_hop
+				item["remaining_path"] = chase
+				item["target_sys_id"] = flt_now_sys
+				item["leg_progress"] = 0.0
+				item["pursuing"] = true
+				item["pursuit_hops"] = int(item.get("pursuit_hops", 0)) + chase.size() + 1
+				item["days_left"] = float(chase.size() + 1) * hop_d
+				continue
+		r_arr.remove_at(i)
 		var r_kind: String = str(item.get("kind", "move"))
-		# Build 206: Check if any system along the radio path (or target system) has an active Lv 3 Signal Tampering hack
-		var check_sids: Array = (item.get("radio_path", []) as Array).duplicate()
+		# Build 206: Check if any system along the traversed radio path (or target system) has an active Lv 3 Signal Tampering hack
+		var check_sids: Array = trav_path.duplicate()
+		if check_sids.is_empty():
+			check_sids = (item.get("radio_path", []) as Array).duplicate()
 		var dst_sid: String = str(item.get("target_sys_id", str(flt.get("system_id", ""))))
 		if dst_sid != "" and not check_sids.has(dst_sid):
 			check_sids.append(dst_sid)
@@ -1231,6 +1456,11 @@ static func step_radio_dispatches(state, dt_days: float) -> void:
 					state.add_log("SIGNAL TAMPERING (%s): Altered %s ROE order to %s!" % [t_sys_name, str(flt.get("name", fleet_id)), str(state.roe_label(spoof_roe))], "intel")
 				elif r_fac == pf and exposed:
 					state.add_log("COMMS COMPROMISED (%s): Hostile Lv 3 hack corrupted ROE orders for %s!" % [t_sys_name, str(flt.get("name", fleet_id))], "alert")
+			elif r_kind == "sys_order":
+				if tamper_fac == pf:
+					state.add_log("SIGNAL TAMPERING (%s): Garbled enemy in-system directive to %s!" % [t_sys_name, str(flt.get("name", fleet_id))], "intel")
+				elif r_fac == pf:
+					state.add_log("ALERT: %s failed to acknowledge in-system radio directive — signal garbled via %s!" % [str(flt.get("name", fleet_id)), t_sys_name], "alert")
 			else:
 				var cur_sys: String = str(flt.get("system_id", ""))
 				var nbrs: Array = state.neighbors_of(cur_sys) if cur_sys != "" else []
@@ -1259,6 +1489,13 @@ static func step_radio_dispatches(state, dt_days: float) -> void:
 			flt["roe"] = ok_roe
 			if r_fac == pf:
 				state.add_log("%s acknowledged Homeworld radio — Standing ROE set to %s." % [str(flt.get("name", fleet_id)), str(state.roe_label(ok_roe))], "info")
+			continue
+		if r_kind == "sys_order":
+			var raw_rpl = item.get("sys_order_payload", {})
+			if typeof(raw_rpl) == TYPE_DICTIONARY:
+				state.apply_delayed_in_system_order(fleet_id, raw_rpl as Dictionary)
+				if r_fac == pf:
+					state.add_log("%s acknowledged radio directive — executing %s." % [str(flt.get("name", fleet_id)), str((raw_rpl as Dictionary).get("label", "in-system order"))], "move")
 			continue
 		var route: Array = (item.get("route", []) as Array).duplicate()
 		if route.is_empty():

@@ -82,9 +82,9 @@ const BREAKTHROUGHS := {
 	],
 	"sensors": [
 		{"name": "Gravitic Array Interferometry", "effect": "+10% tactical sensor range, pirate sweep Lv 1"},
-		{"name": "FTL Graviton Pulse Filtering", "effect": "+20% tactical sensor range, wider pirate sweep"},
+		{"name": "FTL Graviton Pulse Filtering", "effect": "+20% tactical sensor range; unlocks Gravitic Pulse Nets (instant FTL mid-cycle command in-system)"},
 		{"name": "Long-Baseline Recon Drones", "effect": "+30% tactical sensor range, 2-hop scouting"},
-		{"name": "Apollo FTL Grav-Relay Heuristics", "effect": "+40% sensor range; unlocks Apollo FTL Fire-Control (+75% missile links & long-range MQL) with Missiles Lv 3"},
+		{"name": "Apollo FTL Grav-Relay Heuristics", "effect": "+40% sensor range, empire-wide instant FTL fleet command; unlocks Apollo Fire-Control with Missiles Lv 3"},
 		{"name": "Ghost-Net Tactical Telemetry", "effect": "+50% tactical sensor range, deep sector sweep"},
 	],
 	"logistics": [

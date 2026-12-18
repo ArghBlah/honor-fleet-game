@@ -34,6 +34,7 @@ const PatrolOpsType = preload("res://scripts/strategic/patrol_ops.gd")
 const SystemOrreryDataType = preload("res://scripts/strategic/system_orrery_data.gd")
 const EmpireAiType = preload("res://scripts/strategic/empire_ai.gd")
 const CommandCycleType = preload("res://scripts/strategic/command_cycle.gd")
+const AutonomousDetachmentsType = preload("res://scripts/strategic/autonomous_detachments.gd")
 
 const SAVE_PATH := "user://strategic_campaign.json"
 const PREBATTLE_SAVE_PATH := "user://strategic_campaign_prebattle.json"
@@ -1312,6 +1313,7 @@ func order_fleet_move(fleet_id: String, target_sys_id: String, keep_mission: boo
 	FleetSyncType.cancel_fleet_sync(flt)
 	flt["shakedown_active"] = false
 	if not keep_mission and str(flt.get("faction", "")) == player_faction:
+		AutonomousDetachmentsType.clear_detachment_tag(flt)
 		PatrolOpsType.cancel_investigate(flt)
 		if PatrolOpsType.is_patrolling(flt):
 			PatrolOpsType.set_patrol_paused(self, fleet_id, true, "manual")
@@ -1343,6 +1345,7 @@ func order_fleet_path(fleet_id: String, custom_path: Array, keep_mission: bool =
 	FleetSyncType.cancel_fleet_sync(flt)
 	flt["shakedown_active"] = false
 	if not keep_mission and str(flt.get("faction", "")) == player_faction:
+		AutonomousDetachmentsType.clear_detachment_tag(flt)
 		PatrolOpsType.cancel_investigate(flt)
 		if PatrolOpsType.is_patrolling(flt):
 			PatrolOpsType.set_patrol_paused(self, fleet_id, true, "manual")
@@ -1366,7 +1369,7 @@ func cancel_fleet_route(fleet_id: String) -> void:
 		var flt: Dictionary = fleets[fleet_id]
 		flt["route"] = []
 		OniSystemType.cancel_pending_courier(self, fleet_id)
-		OniSystemType.cancel_pending_radio_order(self, fleet_id, "move")
+		OniSystemType.cancel_pending_radio_order(self, fleet_id)
 		flt["shakedown_active"] = false
 		FleetSyncType.cancel_fleet_sync(flt)
 		PatrolOpsType.cancel_investigate(flt)
@@ -1532,6 +1535,7 @@ func step_days(dt_days: float) -> Dictionary:
 	_step_crew_fatigue(dt_days)
 	_step_daily_rearming(dt_days)
 	PatrolOpsType.step_days(self, dt_days)
+	AutonomousDetachmentsType.step_days(self, dt_days)
 	InSystemMovementType.step_days(self, dt_days)
 	if not pending_encounter.is_empty():
 		return pending_encounter
@@ -2557,7 +2561,7 @@ func to_dict() -> Dictionary:
 		"pending_diplomacy": pending_diplomacy,
 		"sensor_pacts": sensor_pacts.duplicate(true),
 		"intel_intercepts": intel_intercepts.duplicate(true),
-		"oni": oni,
+		"oni": OniSystemType.serialize_oni(oni),
 		"claimed_characters": claimed_characters,
 		"custom_designs": custom_designs,
 		"civilian_ships": civ_out,
@@ -3170,6 +3174,38 @@ func set_fleet_roe(fleet_id: String, new_roe: String) -> Dictionary:
 		return {"ok": false, "msg": "Invalid fleet or ROE."}
 	var flt: Dictionary = fleets[fleet_id]
 	return OniSystemType.dispatch_roe_order(self, flt, new_roe)
+
+
+func order_fleet_in_system(fleet_id: String, kind: String, target_id: String = "", target_pos: Vector2 = Vector2.ZERO, label: String = "") -> Dictionary:
+	if not fleets.has(fleet_id):
+		return {"ok": false, "msg": "Fleet not found."}
+	var flt: Dictionary = fleets[fleet_id]
+	var gate: Dictionary = OniSystemType.dispatch_in_system_order(self, flt, kind, target_id, target_pos, label)
+	if not bool(gate.get("ok", true)):
+		return gate
+	if not bool(gate.get("immediate", true)):
+		return gate
+	var res: Dictionary = InSystemMovementType.order_fleet_in_system(self, fleet_id, kind, target_id, target_pos, label)
+	var tag: String = str(gate.get("tag", ""))
+	if bool(res.get("ok", false)) and tag != "":
+		res["msg"] = "%s%s" % [str(res.get("msg", "")), tag]
+	return res
+
+
+func apply_delayed_in_system_order(fleet_id: String, payload: Dictionary) -> Dictionary:
+	if not fleets.has(fleet_id) or payload.is_empty():
+		return {"ok": false}
+	var flt: Dictionary = fleets[fleet_id]
+	if str(flt.get("transit_to", "")) != "":
+		return {"ok": false}
+	var tpos := Vector2.ZERO
+	var raw_tp = payload.get("target_pos", null)
+	if typeof(raw_tp) == TYPE_DICTIONARY:
+		var tpd: Dictionary = raw_tp
+		tpos = Vector2(float(tpd.get("x", 0.0)), float(tpd.get("y", 0.0)))
+	elif typeof(raw_tp) == TYPE_VECTOR2:
+		tpos = Vector2(raw_tp)
+	return InSystemMovementType.order_fleet_in_system(self, fleet_id, str(payload.get("kind", "move")), str(payload.get("target_id", "")), tpos, str(payload.get("label", "")))
 
 
 # Build 207: Crew Fatigue & Automatic Shore Leave at Friendly Ports / Depots

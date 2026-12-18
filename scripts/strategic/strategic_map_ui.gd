@@ -44,6 +44,7 @@ const BattleDossierType = preload("res://scripts/strategic/battle_dossier.gd")
 const BattleDossierPanelType = preload("res://scripts/strategic/ui/battle_dossier_panel.gd")
 const CommandCycleType = preload("res://scripts/strategic/command_cycle.gd")
 const CycleBriefingModalType = preload("res://scripts/strategic/ui/cycle_briefing_modal.gd")
+const AutonomousDetachmentsType = preload("res://scripts/strategic/autonomous_detachments.gd")
 
 const FAST_HEAVY_INTERVAL := 0.28
 const GALAXY_ZOOM_MIN := 0.34
@@ -2019,6 +2020,10 @@ func _open_map_context_menu(mpos: Vector2, kind: String, target_id: String, extr
 				map_context_menu.add_item("Disable Auto-Rotate (Wear/Fatigue)" if bool(pat_ar.get("auto_rotate", false)) else "Enable Auto-Rotate (Wear/Fatigue)", 44)
 				map_context_menu.add_item("Clear Patrol Route", 15)
 			if is_mine:
+				if AutonomousDetachmentsType.is_detachment(flt):
+					map_context_menu.add_item("Recall Detachment to Parent Fleet", 47)
+				else:
+					map_context_menu.add_item("Disable Autonomous Detachments" if AutonomousDetachmentsType.is_enabled(flt) else "Enable Autonomous Detachments", 46)
 				var cur_ff_m: String = str(flt.get("false_flag_faction", ""))
 				var cand_ff_m: String = state.fleet_false_flag_candidate(flt)
 				if cur_ff_m != "":
@@ -2142,7 +2147,7 @@ func _on_context_menu_id_pressed(id: int) -> void:
 				var flt: Dictionary = state.fleets[selected_fleet_id]
 				if state.order_fleet_move(selected_fleet_id, sid_ctx):
 					_invalidate_hover_route_cache()
-					_show_toast("%s dispatched to %s." % [str(flt["name"]), str((state.systems[sid_ctx] as Dictionary)["name"])])
+					_dispatch_move_toast(flt, sid_ctx, "dispatched")
 					_refresh_all(true)
 					queue_redraw()
 		2:
@@ -2229,25 +2234,32 @@ func _on_context_menu_id_pressed(id: int) -> void:
 				if not d_st.is_empty():
 					var st_nm: String = str(d_st.get("name", "Station"))
 					if str(d_flt.get("transit_to", "")) == "" and str(d_flt.get("system_id", "")) == sid_ctx:
-						d_flt["hold_station"] = false
-						d_flt["sys_order"] = {
-							"kind": "dock",
-							"target_id": str(d_st.get("id", "")),
-							"target_pos": Vector2(d_st.get("pos", Vector2.ZERO)),
-							"label": "Dock at %s" % st_nm,
-						}
-						_show_toast("%s moving to dock at %s." % [str(d_flt["name"]), st_nm])
+						var d_res: Dictionary = state.order_fleet_in_system(selected_fleet_id, "dock", str(d_st.get("id", "")), Vector2(d_st.get("pos", Vector2.ZERO)), "Dock at %s" % st_nm)
+						_show_toast(str(d_res.get("msg", "")))
 						_refresh_all(true)
 						queue_redraw()
 					elif state.order_fleet_move(selected_fleet_id, sid_ctx):
 						_invalidate_hover_route_cache()
-						_show_toast("%s dispatched to dock at %s (%s)." % [str(d_flt["name"]), st_nm, str((state.systems[sid_ctx] as Dictionary)["name"])])
+						_dispatch_move_toast(d_flt, sid_ctx, "dispatched to dock at")
 						_refresh_all(true)
 						queue_redraw()
 		44:
 			if fid_ctx != "" and state.fleets.has(fid_ctx):
 				var ar_res: Dictionary = PatrolOpsType.toggle_auto_rotate(state, fid_ctx)
 				_show_toast(str(ar_res.get("msg", "")))
+				_refresh_all(true)
+				queue_redraw()
+		46:
+			if fid_ctx != "" and state.fleets.has(fid_ctx):
+				var ad_res: Dictionary = AutonomousDetachmentsType.toggle_enabled(state, fid_ctx)
+				_show_toast(str(ad_res.get("msg", "")))
+				_refresh_all(true)
+				queue_redraw()
+		47:
+			if fid_ctx != "" and state.fleets.has(fid_ctx):
+				var rec_res: Dictionary = AutonomousDetachmentsType.recall_detachment(state, fid_ctx)
+				_show_toast(str(rec_res.get("msg", "")))
+				_invalidate_hover_route_cache()
 				_refresh_all(true)
 				queue_redraw()
 		10:
@@ -2301,7 +2313,7 @@ func _on_context_menu_id_pressed(id: int) -> void:
 				var tid := str(_ctx_poi_info.get("id", ""))
 				var tpos := Vector2(_ctx_poi_info.get("pos", Vector2.ZERO))
 				var tlbl := str(_ctx_poi_info.get("name", okind.capitalize()))
-				var res := InSystemMovementType.order_fleet_in_system(state, selected_fleet_id, okind, tid, tpos, tlbl)
+				var res := state.order_fleet_in_system(selected_fleet_id, okind, tid, tpos, tlbl)
 				_show_toast(str(res.get("msg", "")))
 				_refresh_all(true)
 				queue_redraw()
@@ -2470,6 +2482,22 @@ func _open_oni_dossiers() -> void:
 	_refresh_top_bar()
 
 
+func _dispatch_move_toast(flt: Dictionary, target_sys_id: String, verb: String = "dispatched") -> void:
+	if state == null or not state.systems.has(target_sys_id):
+		return
+	var sname: String = str((state.systems[target_sys_id] as Dictionary)["name"])
+	var pend: String = OniSystemType.pending_order_summary(state, str(flt.get("id", "")))
+	if pend != "":
+		_show_toast("%s -> %s (%s — Upgrade Gravitic Pulse for instant orders)" % [str(flt["name"]), sname, pend])
+		return
+	var cs: Dictionary = OniSystemType.fleet_comms_status(state, flt)
+	var r_id: String = str(cs.get("reason", ""))
+	if r_id == "gravitic_pulse" or r_id == "apollo_relay":
+		_show_toast("%s %s to %s [FTL Instant]." % [str(flt["name"]), verb, sname])
+	else:
+		_show_toast("%s %s to %s." % [str(flt["name"]), verb, sname])
+
+
 func _show_toast(msg: String) -> void:
 	if status_toast_lbl == null:
 		return
@@ -2514,7 +2542,10 @@ func _toggle_cycle_pause_or_start() -> void:
 		var cc: Dictionary = CommandCycleType.ensure_state(state)
 		CommandCycleType.pause_mid_cycle(state, "manual_pause", "Manual Admiralty pause")
 		var rem: float = float(cc.get("remaining_days", 0.0))
-		_show_toast("CYCLE PAUSED (%.1fd left) — Tweak orders or press Space to resume." % rem)
+		if OniSystemType.has_empire_ftl_relay(state, state.player_faction):
+			_show_toast("CYCLE PAUSED (%.1fd left) — FTL Grav-Relay active: Instant real-time command!" % rem)
+		else:
+			_show_toast("CYCLE PAUSED (%.1fd left) — Instant in Capital/GP Nets/Admirals; frontier orders relay with lag." % rem)
 		_refresh_all(true)
 		_sync_orrery_clock()
 	else:
@@ -2862,6 +2893,10 @@ func _process(delta: float) -> void:
 		drag_panning = false
 		return
 	var need_galaxy_redraw := not sim_paused or drag_panning or _auto_enter_sys_id != "" or absf(map_zoom - target_map_zoom) > 0.0008
+	if not need_galaxy_redraw and not system_view_active and typeof(state.oni) == TYPE_DICTIONARY:
+		var oni_chk: Dictionary = state.oni as Dictionary
+		if not (oni_chk.get("pending_radio_orders", []) as Array).is_empty() or not (oni_chk.get("pending_couriers", []) as Array).is_empty():
+			need_galaxy_redraw = true
 	if not system_view_active:
 		_preview_refresh_accum += delta
 		if _auto_enter_sys_id != "" and state.systems.has(_auto_enter_sys_id):
@@ -3183,7 +3218,7 @@ func _gui_input(event: InputEvent) -> void:
 						var sflt: Dictionary = state.fleets[selected_fleet_id]
 						if str(sflt["faction"]) == state.player_faction and state.order_fleet_move(selected_fleet_id, target_sys):
 							_invalidate_hover_route_cache()
-							_show_toast("%s dispatched to %s." % [str(sflt["name"]), str((state.systems[target_sys] as Dictionary)["name"])])
+							_dispatch_move_toast(sflt, target_sys, "dispatched")
 							_refresh_all(true)
 							queue_redraw()
 					elif hit_flt_r != "":
@@ -3858,6 +3893,18 @@ func _refresh_inspector() -> void:
 				fleet_status_lbl.text += " · ROE: %s" % state.roe_label(state.get_fleet_roe(flt))
 			if bool(flt.get("shakedown_active", false)):
 				fleet_status_lbl.text += " · [SHAKEDOWN CRUISE]"
+			if is_mine:
+				var det_sum: String = AutonomousDetachmentsType.detachment_summary(flt)
+				if det_sum != "":
+					fleet_status_lbl.text += "\nDetachment: %s" % det_sum
+				else:
+					fleet_status_lbl.text += " · Auto-Detach: %s" % ("ON" if AutonomousDetachmentsType.is_enabled(flt) else "OFF")
+				var cs_lbl: String = str(OniSystemType.fleet_comms_status(state, flt).get("label", ""))
+				var pend_s: String = OniSystemType.pending_order_summary(state, selected_fleet_id)
+				if cs_lbl != "":
+					fleet_status_lbl.text += "\nComms: %s" % cs_lbl
+					if pend_s != "":
+						fleet_status_lbl.text += " · ORDERS INBOUND (%s)" % pend_s
 
 		if is_mine:
 			if fleet_entry_row != null and fleet_entry_option != null:
@@ -4009,7 +4056,7 @@ func _refresh_inspector() -> void:
 		var snet_alive := SensorNetSystemType.effective_sat_count(s)
 		var snet_max := int(snet_def["sat_count"])
 		var snet_upk := int(snet_def["monthly_upkeep"])
-		var gp_tag: String = " [GRAVITIC PULSE]" if bool(s.get("sensor_gravitic_pulse", false)) else ""
+		var gp_tag: String = " [GRAVITIC PULSE · Instant FTL Cmd]" if bool(s.get("sensor_gravitic_pulse", false)) else ""
 		var tend_d: Dictionary = s.get("sensor_tender", {}) as Dictionary
 		if not tend_d.is_empty() and str(tend_d.get("kind", "")) == "gravitic":
 			gp_tag = " · Converting to Gravitic Pulse (%.0fd)" % ceilf(float(tend_d.get("days_left", 0.0)))
@@ -4850,6 +4897,26 @@ func _draw() -> void:
 				var tgt_r: float = 15.0 + 2.5 * sin(anim_t * 4.0)
 				draw_arc(swp_sp, tgt_r, 0.0, TAU, 22, Color(1.0, 0.86, 0.38, 0.78), 1.5)
 				draw_string(font, swp_sp + Vector2(-46.0, -24.0), "SWEEP TGT", HORIZONTAL_ALIGNMENT_CENTER, 92.0, GameSettingsType.scaled_px(8), Color(1.0, 0.86, 0.38, 0.88))
+	# Build 216: Pending incoming radio/courier order lookup for destination fleet badges
+	var pending_comms_by_fleet: Dictionary = {}
+	var p_rad_list: Array = oni_d.get("pending_radio_orders", []) as Array
+	for ro_item in p_rad_list:
+		if typeof(ro_item) != TYPE_DICTIONARY:
+			continue
+		var rod: Dictionary = ro_item
+		if str(rod.get("faction", "")) == state.player_faction:
+			var rfid: String = str(rod.get("fleet_id", ""))
+			if rfid != "":
+				pending_comms_by_fleet[rfid] = {"kind": "radio", "days": float(rod.get("days_left", 0.1)), "pursuing": bool(rod.get("pursuing", false))}
+	var p_cour_list: Array = oni_d.get("pending_couriers", []) as Array
+	for cr_item in p_cour_list:
+		if typeof(cr_item) != TYPE_DICTIONARY:
+			continue
+		var crd: Dictionary = cr_item
+		if str(crd.get("faction", "")) == state.player_faction:
+			var cfid: String = str(crd.get("fleet_id", ""))
+			if cfid != "" and not pending_comms_by_fleet.has(cfid):
+				pending_comms_by_fleet[cfid] = {"kind": "courier", "days": float(crd.get("days_left", 0.1)), "pursuing": false}
 	# Fleets (orbiting & in transit)
 	for fid in state.fleets.keys():
 		var flt: Dictionary = state.fleets[fid]
@@ -4881,18 +4948,35 @@ func _draw() -> void:
 			draw_polyline(q_dia, q_col, 1.9)
 		if str(fid) == selected_fleet_id:
 			draw_arc(fp, 11.5, 0.0, TAU, 20, Color(1.0, 1.0, 1.0, 0.95), 1.6)
+			if AutonomousDetachmentsType.is_detachment(flt):
+				var par_fid: String = str((flt["detachment"] as Dictionary).get("parent_fleet_id", ""))
+				if par_fid != "" and state.fleets.has(par_fid):
+					var par_sp: Vector2 = _fleet_screen_pos(state.fleets[par_fid] as Dictionary)
+					draw_dashed_line(fp, par_sp, Color(0.42, 0.96, 0.88, 0.65), 1.4, 5.0)
 		elif str(fid) == hover_fleet_id:
 			draw_arc(fp, 12.5, 0.0, TAU, 20, Color(0.55, 0.96, 1.0, 0.94), 1.5)
 			var h_tag := "%s (%d)" % [str(flt.get("name", "Fleet")), (flt["ships"] as Array).size()]
-			draw_string(font_bold, fp + Vector2(-40.0, -16.0), h_tag, HORIZONTAL_ALIGNMENT_CENTER, 120.0, GameSettingsType.scaled_px(10), Color(0.88, 0.98, 1.0, 0.98))
+			var h_y := -28.0 if pending_comms_by_fleet.has(str(fid)) else -16.0
+			draw_string(font_bold, fp + Vector2(-40.0, h_y), h_tag, HORIZONTAL_ALIGNMENT_CENTER, 120.0, GameSettingsType.scaled_px(10), Color(0.88, 0.98, 1.0, 0.98))
 		elif str(flt.get("sync_op_id", "")) != "" or sync_selected_ids.has(str(fid)):
 			draw_arc(fp, 12.0, 0.0, TAU, 20, Color(1.0, 0.88, 0.38, 0.90), 1.5)
+		if pending_comms_by_fleet.has(str(fid)):
+			var pc: Dictionary = pending_comms_by_fleet[str(fid)]
+			var is_rad: bool = (str(pc.get("kind", "radio")) == "radio")
+			var pc_col: Color = Color(0.32, 0.94, 1.0, 0.95) if is_rad else Color(0.98, 0.86, 0.42, 0.95)
+			var pc_pulse: float = 0.5 + 0.5 * sin(ui_anim_t * 6.5)
+			draw_arc(fp, 14.0 + pc_pulse * 4.5, 0.0, TAU, 24, Color(pc_col.r, pc_col.g, pc_col.b, 0.35 + 0.55 * (1.0 - pc_pulse)), 1.6)
+			var inb_fmt: String = "⇣ ORDERS INBOUND (%.1fd)" if is_rad else "⇣ COURIER INBOUND (%.1fd)"
+			var inb_lbl: String = inb_fmt % maxf(0.1, float(pc.get("days", 0.1)))
+			draw_string(font_bold, fp + Vector2(-72.0, -16.0), inb_lbl, HORIZONTAL_ALIGNMENT_CENTER, 144.0, GameSettingsType.scaled_px(9), pc_col)
 		if is_q_disg:
 			draw_string(font, fp + Vector2(11.0, 4.0), "%d Q-MERCH" % (flt["ships"] as Array).size(), HORIZONTAL_ALIGNMENT_LEFT, -1, GameSettingsType.scaled_px(9), Color(1.0, 0.82, 0.34, 0.98))
 		else:
 			var m_tag := ""
 			if str(flt.get("faction", "")) == state.player_faction:
-				if PatrolOpsType.is_investigating(flt):
+				if AutonomousDetachmentsType.is_detachment(flt):
+					m_tag = " DET"
+				elif PatrolOpsType.is_investigating(flt):
 					m_tag = " SWP"
 				elif PatrolOpsType.is_patrolling(flt):
 					m_tag = " PAT"
@@ -4932,6 +5016,51 @@ func _draw() -> void:
 		])
 		draw_colored_polygon(dart_pts, cr_col)
 		draw_string(font, cr_sp + Vector2(8.0, 3.0), "COURIER", HORIZONTAL_ALIGNMENT_LEFT, -1, GameSettingsType.scaled_px(9), cr_col)
+	# Build 216: Hop-by-hop Radio Relay Signals moving along star-system sensor relays
+	var sig_pulse: float = 0.5 + 0.5 * sin(ui_anim_t * 8.0)
+	for ro_v in p_rad_list:
+		if typeof(ro_v) != TYPE_DICTIONARY:
+			continue
+		var ro: Dictionary = ro_v
+		if str(ro.get("faction", "")) != state.player_faction:
+			continue
+		var r_cur_s: String = str(ro.get("cur_sys_id", ""))
+		var r_nxt_s: String = str(ro.get("next_sys_id", ""))
+		var r_rem_p: Array = ro.get("remaining_path", []) as Array
+		var sig_wp: Vector2 = Vector2(ro.get("world_pos", Vector2.ZERO))
+		var sig_sp: Vector2 = _world_to_screen(sig_wp)
+		var sig_col := Color(0.32, 0.95, 1.0, 0.96)
+		var relay_col := Color(0.28, 0.92, 1.0, 0.48)
+		# Relay path preview from signal packet through remaining star hops
+		var prev_pt: Vector2 = sig_sp
+		if r_nxt_s != "" and r_nxt_s != r_cur_s and state.systems.has(r_nxt_s):
+			var nxt_sp_r: Vector2 = _world_to_screen(Vector2((state.systems[r_nxt_s] as Dictionary)["pos"]))
+			draw_dashed_line(prev_pt, nxt_sp_r, relay_col, 1.6, 6.0)
+			prev_pt = nxt_sp_r
+		for hop_raw in r_rem_p:
+			var h_sid: String = str(hop_raw)
+			if state.systems.has(h_sid):
+				var h_sp: Vector2 = _world_to_screen(Vector2((state.systems[h_sid] as Dictionary)["pos"]))
+				draw_dashed_line(prev_pt, h_sp, relay_col, 1.6, 6.0)
+				prev_pt = h_sp
+		# Sensor relay node rings on current & next relay stars
+		for relay_sid in [r_cur_s, r_nxt_s]:
+			if relay_sid != "" and state.systems.has(relay_sid):
+				var rel_sp: Vector2 = _world_to_screen(Vector2((state.systems[relay_sid] as Dictionary)["pos"]))
+				draw_arc(rel_sp, 14.0 + sig_pulse * 3.5, 0.0, TAU, 22, Color(0.32, 0.95, 1.0, 0.42 + 0.35 * sig_pulse), 1.4)
+		# Signal wavefront packet + directional tail + arcs
+		var sdir: Vector2 = Vector2.RIGHT
+		if r_nxt_s != "" and state.systems.has(r_nxt_s):
+			var s_nxt_sp: Vector2 = _world_to_screen(Vector2((state.systems[r_nxt_s] as Dictionary)["pos"]))
+			if s_nxt_sp.distance_to(sig_sp) > 1.0:
+				sdir = (s_nxt_sp - sig_sp).normalized()
+		var s_ang: float = sdir.angle()
+		draw_line(sig_sp - sdir * 18.0, sig_sp, Color(0.32, 0.95, 1.0, 0.55), 2.2)
+		draw_circle(sig_sp, 4.2, Color(0.86, 0.99, 1.0, 0.98))
+		draw_arc(sig_sp, 7.5, s_ang - 0.85, s_ang + 0.85, 14, sig_col, 1.7)
+		draw_arc(sig_sp, 11.5, s_ang - 0.70, s_ang + 0.70, 14, Color(0.32, 0.95, 1.0, 0.65), 1.4)
+		var sig_lbl: String = ("SIGNAL (PURSUING) %.1fd" if bool(ro.get("pursuing", false)) else "SIGNAL %.1fd") % maxf(0.1, float(ro.get("days_left", 0.1)))
+		draw_string(font_bold, sig_sp + Vector2(12.0, 3.0), sig_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, GameSettingsType.scaled_px(9), sig_col)
 	# Build 176: Seamless miniature Star System Orrery preview as the player zooms in on a star
 	if map_zoom > ORRERY_PREVIEW_START:
 		var focus_sid: String = _focus_preview_system_id()

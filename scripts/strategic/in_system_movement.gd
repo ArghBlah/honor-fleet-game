@@ -23,12 +23,29 @@ const ENTRY_VECTORS := {
 	"deep_flank": {"label": "Deep Flank 180° (1.70x)", "angle_deg": 180.0, "transit_mult": 1.70},
 }
 
-# Build 142: Variable Task-Force Transit Speed governed by the slowest hull class in the fleet
+# Build 142 / Build 217: Variable Task-Force Speed governed by the slowest hull class in the fleet
 const CLASS_SPEED_MULT := {
-	"dd": 1.22, "ff": 1.22, "lac": 1.25, "scout": 1.32, "sc": 1.32, "pathfinder": 1.32,
-	"cl": 1.15, "cl_p": 1.12, "ca": 1.08, "bc": 1.05, "bc_p": 1.02,
-	"bb": 0.95, "dn": 0.92, "sd": 0.85, "sd_p": 0.84, "clac": 0.85,
-	"freighter": 0.78, "tender": 0.80, "colony_ship": 0.75, "qship": 0.92,
+	"sc": 1.34, "scout": 1.34, "pathfinder": 1.34,
+	"lac": 1.28, "dd": 1.24, "ff": 1.24,
+	"cl": 1.14, "cl_p": 1.12,
+	"ca": 1.04,
+	"bc": 0.96, "bc_p": 0.94, "qship": 0.94,
+	"bb": 0.86, "dn": 0.84,
+	"sd": 0.78, "sd_p": 0.78, "clac": 0.78,
+	"freighter": 0.76, "tender": 0.78, "colony_ship": 0.74,
+}
+
+const BUILTIN_HULL_CLASS := {
+	"pathfinder": "sc",
+	"basic_lac": "lac", "shrike_lac": "lac", "ferret_lac": "lac", "katana_lac": "lac",
+	"falcon": "dd", "bastogne": "dd", "dolch": "dd", "gryf": "dd",
+	"courageous": "cl", "brilliance": "cl", "nachtschatten": "cl", "cheslav": "cl", "wroclaw": "cl", "apollo": "cl",
+	"crusader": "ca", "prince_consort": "ca", "conqueror": "ca", "telmach": "ca", "emden": "ca",
+	"star_knight": "bc", "sword": "bc", "jarmon": "bc",
+	"reliant": "bb", "mars_b": "bb", "mendelssohn": "bb", "silesia": "bb",
+	"astra": "sd", "minotaur_clac": "clac",
+	"liberator": "qship", "wayfarer_q": "qship",
+	"starhauler": "freighter", "pegasus": "freighter", "daedalus": "tender",
 }
 
 
@@ -36,32 +53,47 @@ static func entry_vector_def(vec_id: String) -> Dictionary:
 	return ENTRY_VECTORS.get(vec_id, ENTRY_VECTORS["direct"]) as Dictionary
 
 
+static func ship_hull_code(sh: Dictionary) -> String:
+	var htype: String = str(sh.get("hull_type", "")).to_lower()
+	if htype != "" and CLASS_SPEED_MULT.has(htype):
+		return htype
+	var hframe: String = str(sh.get("hull_frame", "")).to_lower()
+	if hframe != "" and CLASS_SPEED_MULT.has(hframe):
+		return hframe
+	var cid: String = str(sh.get("class_id", "")).to_lower()
+	if BUILTIN_HULL_CLASS.has(cid):
+		return str(BUILTIN_HULL_CLASS[cid])
+	if CLASS_SPEED_MULT.has(cid):
+		return cid
+	for k in CLASS_SPEED_MULT.keys():
+		var ks: String = str(k)
+		if cid.begins_with(ks + "_") or cid.ends_with("_" + ks):
+			return ks
+	return ""
+
+
 static func fleet_class_speed_mult(flt: Dictionary) -> float:
 	var ships: Array = flt.get("ships", [])
 	if ships.is_empty():
 		return 1.0
-	var slowest := 1.25
+	var slowest := 1.40
+	var any_active := false
 	var any_imp_dmg := false
 	for sh_item in ships:
 		var sh: Dictionary = sh_item
-		var cid := str(sh.get("class_id", "")).to_lower()
-		var htype := str(sh.get("hull_type", "")).to_lower()
-		var mult := 1.0
-		if CLASS_SPEED_MULT.has(htype):
-			mult = float(CLASS_SPEED_MULT[htype])
-		elif CLASS_SPEED_MULT.has(cid):
-			mult = float(CLASS_SPEED_MULT[cid])
-		else:
-			for k in CLASS_SPEED_MULT.keys():
-				if cid.begins_with(str(k) + "_") or cid.ends_with("_" + str(k)):
-					mult = float(CLASS_SPEED_MULT[k])
-					break
+		if bool(sh.get("mothballed", false)):
+			continue
+		any_active = true
+		var hc: String = ship_hull_code(sh)
+		var mult: float = float(CLASS_SPEED_MULT.get(hc, 1.0))
 		slowest = minf(slowest, mult)
 		if int(sh.get("impeller_damage", 0)) > 0:
 			any_imp_dmg = true
+	if not any_active:
+		return 1.0
 	if any_imp_dmg:
 		slowest *= 0.85
-	return clampf(slowest, 0.55, 1.30)
+	return clampf(slowest, 0.50, 1.38)
 
 
 static func _get_orrery(state, sys_id: String, cache: Dictionary) -> Dictionary:
