@@ -576,7 +576,14 @@ static func _step_investigate(state, flt: Dictionary, fid: String, dt_days: floa
 					findings.append(r_lbl)
 				state.add_log("SWEEP DISCOVERY: %s locked active gravitic sensors onto skirting raider %s in %s!" % [fname, str(ofd.get("name", "raider")), sname], "alert")
 
-	# 3. Counter ONI Telemetry Spoofing on owned systems
+	# 3. Counter ONI Telemetry Spoofing & Detect Compromised Sensor Nets on owned systems
+	if str(sys.get("owner", "")) == fac and str(sys.get("sensor_hacked_by", "")) != "" and not bool(sys.get("sensor_hack_detected", false)):
+		sys["sensor_hack_detected"] = true
+		if not findings.has("Detected Sensor Net Hack"):
+			findings.append("Detected Sensor Net Hack")
+		state.add_log("SWEEP DISCOVERY: %s detected a compromised sensor net in %s (%s by %s)! Purge & re-key in System Inspector." % [
+			fname, sname, str(sys.get("sensor_hack_mode", "tap")).to_upper(), str(sys.get("sensor_hacked_by", "unknown")).capitalize()
+		], "alert")
 	if str(sys.get("owner", "")) == fac and float(sys.get("sensor_fouled_days", 0.0)) > 0.01:
 		var rem_f: float = maxf(0.0, float(sys["sensor_fouled_days"]) - dt_days * 3.0)
 		sys["sensor_fouled_days"] = rem_f

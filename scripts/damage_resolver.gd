@@ -320,16 +320,36 @@ static func beam_key(code: String) -> String:
 	match code:
 		"L": return "laser"
 		"G": return "graser"
+		"ET": return "energy_torpedo"
+		"GL": return "grav_lance"
 	return ""
 
 
 static func beams_left(ship: Dictionary, mount: String, key: String) -> int:
-	var m: Dictionary = ship.get("data", {}).get("mounts", {}).get(mount, {})
-	var boxes_key := key + "_boxes"
-	if not m.has(key + "_damage"):
+	var m: Dictionary = (ship.get("data", {}) as Dictionary).get("mounts", {}).get(mount, {}) as Dictionary
+	var total: int = 0
+	if key == "energy_torpedo":
+		if m.has("energy_torpedo_boxes"):
+			total = (m["energy_torpedo_boxes"] as Array).size()
+		elif m.has("energy_torpedoes"):
+			total = int(m.get("energy_torpedoes", 0))
+		elif m.has("energy_torpedo_damage"):
+			total = 1
+	elif key == "grav_lance":
+		if m.has("grav_lance_boxes"):
+			total = (m["grav_lance_boxes"] as Array).size()
+		elif m.has("grav_lance") or m.has("grav_lances"):
+			total = int(m.get("grav_lances", m.get("grav_lance", 0)))
+		elif m.has("grav_lance_damage"):
+			total = 1
+	else:
+		if not m.has(key + "_damage"):
+			return 0
+		var boxes_key: String = key + "_boxes"
+		total = (m.get(boxes_key, [1]) as Array).size()
+	if total <= 0:
 		return 0
-	var total := int(m.get(boxes_key, [1]).size())
-	var lost := int(ship.get("beam_lost", {}).get(mount, {}).get(key, 0))
+	var lost: int = int(((ship.get("beam_lost", {}) as Dictionary).get(mount, {}) as Dictionary).get(key, 0))
 	return maxi(0, total - lost)
 
 
@@ -504,8 +524,24 @@ static func _resolve_book(ship: Dictionary, hits: Array, rng: RandomNumberGenera
 	var penetrating: Array = []
 	var depth_mod := MISSILE_DEPTH_MOD if kind == "missile" else 0
 	for hit in hits:
+		var hd: Dictionary = hit as Dictionary
+		# Build 204 (SITS C6.342): Grav Lance strips sidewall boxes directly at point-blank range.
+		if bool(hd.get("grav_lance", false)):
+			var strip_n: int = maxi(1, int(hd.get("strip_boxes", 2)))
+			if broadside and not sidewalls_down(ship) and sidewall_boxes_left(ship, side) - pending_burns > 0:
+				var avail_sw: int = maxi(0, sidewall_boxes_left(ship, side) - pending_burns)
+				pending_burns += mini(strip_n, avail_sw)
+				result["penetrated"] = int(result["penetrated"]) + 1
+			else:
+				_apply_cell(ship, "hull", mount, side, rng, result, state)
+			continue
+		# Build 204 (SITS C6.341): Energy Torpedo has no effect against an intact sidewall.
+		var is_et: bool = bool(hd.get("energy_torpedo", false))
+		if is_et and broadside and not sidewalls_down(ship) and sidewall_boxes_left(ship, side) - pending_burns > 0:
+			result["deflected"] = int(result["deflected"]) + 1
+			continue
 		var roll := roll_2d10_minus(rng)
-		var base_dmg := int(hit["damage"])
+		var base_dmg := int(hd["damage"])
 		if roll == 0:
 			# C6.213 + Build 92 guard: a natural 0 burns a sidewall box on an active broadside; on
 			# bow/stern or sidewall-down it only scores a direct SI hit when the warhead isn't heavily
@@ -520,7 +556,9 @@ static func _resolve_book(ship: Dictionary, hits: Array, rng: RandomNumberGenera
 		if depth < 1:
 			result["deflected"] += 1
 			continue
-		penetrating.append({"depth": depth, "span": maxi(1, int(hit.get("span", 1)))})
+		if is_et or bool(hd.get("double_depth", false)):
+			depth *= 2
+		penetrating.append({"depth": depth, "span": maxi(1, int(hd.get("span", 1)))})
 	# C6.22: resolve the deepest hits first.
 	penetrating.sort_custom(func(a, b) -> bool: return int(a["depth"]) > int(b["depth"]))
 	var leak_shift := sidewall_leak_shift(ship, from_point) if broadside else 0
@@ -772,9 +810,23 @@ static func _resolve_house_beams(ship: Dictionary, hits: Array, rng: RandomNumbe
 	var mount := facing_mount(ship, from_point)
 	var result := _new_result(hits.size(), "house")
 	result["facing_mount"] = mount
+	var side_h: String = incoming_side(ship, from_point)
+	var broad_h: bool = (side_h == "port" or side_h == "starboard")
 	for hit in hits:
-		# HOUSE: a beam costs half its damage in hull boxes; core hits double.
-		var boxes := maxi(1, floori(float(int(hit["damage"])) / 2.0))
+		var hd: Dictionary = hit as Dictionary
+		if bool(hd.get("grav_lance", false)):
+			if broad_h and not sidewalls_down(ship) and sidewall_boxes_left(ship, side_h) > 0:
+				var st_n: int = mini(maxi(1, int(hd.get("strip_boxes", 2))), sidewall_boxes_left(ship, side_h))
+				_lose_sidewall(ship, side_h, st_n)
+				result["sidewall_lost"] = int(result["sidewall_lost"]) + st_n
+				continue
+		if bool(hd.get("energy_torpedo", false)) and broad_h and not sidewalls_down(ship) and sidewall_boxes_left(ship, side_h) > 0:
+			result["deflected"] = int(result["deflected"]) + 1
+			continue
+		# HOUSE: a beam costs half its damage in hull boxes; core hits double (ET doubles depth/boxes).
+		var boxes := maxi(1, floori(float(int(hd["damage"])) / 2.0))
+		if bool(hd.get("energy_torpedo", false)) or bool(hd.get("double_depth", false)):
+			boxes *= 2
 		var code := "hull"
 		if grid != null and grid.has_method("roll_location"):
 			code = str(grid.roll_location(rng)["code"])

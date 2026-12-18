@@ -87,7 +87,7 @@ func _auto_cm_respond() -> void:
 			continue
 		var cands: Array = []
 		for opt in options:
-			cands.append({"leakers": opt["leakers"], "eta": opt["eta"], "self": opt["self"]})
+			cands.append({"leakers": opt["leakers"], "eta": opt["eta"], "self": opt["self"], "target_id": str(opt.get("target_id", ""))})
 		var pick := CmPlannerType.pick(cands)
 		if pick < 0:
 			continue
@@ -95,6 +95,12 @@ func _auto_cm_respond() -> void:
 		var m: Dictionary = o["salvo"]
 		var sid := str(ship["id"])
 		if _manual_cm_queued(ship, int(m["id"])):
+			continue
+		var trail_cap: int = CmPlannerType.trailing_salvo_cap(cands, pick)
+		if trail_cap <= 0:
+			if not bool(m.get("auto_cm_hold_trail_%s" % sid, false)):
+				m["auto_cm_hold_trail_%s" % sid] = true
+				g._log("%s holds countermissiles on small lead salvo #%d to save capacity for a larger trailing wave." % [str(ship["name"]), int(m["id"])])
 			continue
 		if not bool(m.get("auto_cm_checked_%s" % sid, false)):
 			m["auto_cm_checked_%s" % sid] = true
@@ -105,16 +111,17 @@ func _auto_cm_respond() -> void:
 			if slip.begins_with("delay:"):
 				ship["cm_ready_at"] = maxf(float(ship.get("cm_ready_at", 0.0)), now + float(slip.trim_prefix("delay:")))
 				continue
-		var share := _cm_share_for(ship, m, posture, float(o["leakers"]))
+		var share := _cm_share_for(ship, m, posture, float(o["leakers"]), trail_cap)
 		if share <= 0:
 			if not bool(m.get("auto_cm_short_%s" % sid, false)):
 				m["auto_cm_short_%s" % sid] = true
 				g._log("%s holds its last %d countermissiles in reserve against salvo #%d." % [str(g._shown_name(ship)), int(ship["cm_magazine"]), int(m["id"])])
 			continue
 		var cm_mode := "screen CM" if bool(o.get("screen", false)) else "auto CM"
-		g._log("%s (%s, %s): engages salvo #%d at %s, about %.0f of %d missiles expected to leak past ECM and PD, %d hexes and %.0f s out." % [
+		var trail_note: String = " (holding reserve for trailing wave)" if trail_cap < 100 else ""
+		g._log("%s (%s, %s): engages salvo #%d at %s, about %.0f of %d missiles expected to leak past ECM and PD, %d hexes and %.0f s out%s." % [
 			ship["name"], cm_mode, posture, int(m["id"]), (m["target"] as Dictionary).get("name", "?"), float(o["leakers"]), int(m["n"]),
-			int(round(Vector2(m["pos"]).distance_to(Vector2(ship["pos"])))), float(o["eta"])])
+			int(round(Vector2(m["pos"]).distance_to(Vector2(ship["pos"])))), float(o["eta"]), trail_note])
 		_launch_cm(ship, m, share)
 
 
@@ -234,7 +241,7 @@ func _cm_options(ship: Dictionary, cover: bool, ward_id: String) -> Array:
 			continue
 		var speed := maxf(1.0, Vector2(m.get("vel", Vector2.ZERO)).length())
 		var eta := Vector2(m["pos"]).distance_to(Vector2(target["pos"])) / speed
-		out.append({"salvo": m, "leakers": leakers, "eta": eta, "self": aimed_self, "screen": screening})
+		out.append({"salvo": m, "leakers": leakers, "eta": eta, "self": aimed_self, "screen": screening, "target_id": tid})
 	return out
 
 
@@ -362,7 +369,7 @@ func _cm_expected_kills(ship: Dictionary, m: Dictionary, share: int, left: int) 
 
 # The share of the array to commit against a salvo: enough for the posture's goal, within the
 # posture's cap and the countermissiles above the reserve. 0 = hold.
-func _cm_share_for(ship: Dictionary, m: Dictionary, posture: String, leakers: float) -> int:
+func _cm_share_for(ship: Dictionary, m: Dictionary, posture: String, leakers: float, max_share_override: int = 100) -> int:
 	var left := int(round(maxf(0.0, float(m["n"]) - _cm_in_flight_kills(int(m["id"])))))
 	var kills: Array = []
 	var costs: Array = []
@@ -375,9 +382,9 @@ func _cm_share_for(ship: Dictionary, m: Dictionary, posture: String, leakers: fl
 		var cm_max_v: int = maxi(1, int(ship.get("cm_magazine_max", ship["cm_magazine"])))
 		var res_cnt: int = roundi(float(cm_max_v) * float(tbl["reserve_pct"]) / 100.0)
 		var spare_custom: int = int(ship["cm_magazine"]) - res_cnt
-		return CmPlannerType.choose_share_custom(tbl, int(m["n"]), leakers, kills, costs, spare_custom)
+		return CmPlannerType.choose_share_custom(tbl, int(m["n"]), leakers, kills, costs, spare_custom, max_share_override)
 	var spare := int(ship["cm_magazine"]) - int(ship.get("cm_reserve", 0))
-	return CmPlannerType.choose_share(posture, leakers, kills, costs, spare)
+	return CmPlannerType.choose_share(posture, leakers, kills, costs, spare, max_share_override)
 
 
 # Same checks as the manual blocker, without the size of the manual array setting.
@@ -753,9 +760,12 @@ func _ai_respond(ai: Dictionary) -> void:
 		return
 	var cands: Array = []
 	for o in options:
-		cands.append({"leakers": o["leakers"], "eta": o["eta"], "self": o["self"]})
+		cands.append({"leakers": o["leakers"], "eta": o["eta"], "self": o["self"], "target_id": str(o.get("target_id", ""))})
 	var pick := CmPlannerType.pick(cands)
 	if pick < 0:
+		return
+	var trail_cap: int = CmPlannerType.trailing_salvo_cap(cands, pick)
+	if trail_cap <= 0:
 		return
 	var m: Dictionary = options[pick]["salvo"]
 	var answered: Dictionary = m.get("ai_responded_by", {})
@@ -769,7 +779,7 @@ func _ai_respond(ai: Dictionary) -> void:
 		if cm_slip.begins_with("delay:"):
 			ai["cm_ready_at"] = maxf(float(ai.get("cm_ready_at", 0.0)), now + float(cm_slip.trim_prefix("delay:")))
 			return
-	var share := _cm_share_for(ai, m, str(g.AI_CM_POSTURE), float(options[pick]["leakers"]))
+	var share := _cm_share_for(ai, m, str(g.AI_CM_POSTURE), float(options[pick]["leakers"]), trail_cap)
 	if share <= 0:
 		var short_logged: Dictionary = m.get("ai_cm_short_logged_by", {})
 		if not short_logged.has(my_id):

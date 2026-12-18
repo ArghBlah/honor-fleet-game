@@ -1,11 +1,20 @@
 extends RefCounted
 # Sensor assets, light-speed signals, recon probes/satellites, and minefields (extracted from playtest.gd, Build 146).
 
+const SAT_HACK_RANGE := 65.0
+const SAT_SPOOF_DURATION := 45.0
+const SAT_HACK_LOCKOUT := 30.0
+
 var g
+var pending_sat_hacks: Array = []
 
 
 func _init(host) -> void:
 	g = host
+
+
+func reset_sat_hacks() -> void:
+	pending_sat_hacks.clear()
 
 # ---------- light-speed signals on the map (owner request) ----------
 # Your laser messages (pulse orders, the surrender demand and its answer, probe reports) are drawn as
@@ -183,6 +192,7 @@ func spawn_system_satellites(sat_specs: Array) -> int:
 			"tier": int(spec.get("tier", 1)),
 			"sensor_range": float(spec.get("sensor_range", g.PROBE_SENSOR_RANGE)),
 			"fouled": bool(spec.get("fouled", false)),
+			"gravitic_pulse": bool(spec.get("gravitic_pulse", false)),
 			"side": side,
 			"parent_id": str(owner_ship["id"]),
 			"parent_name": str(owner_ship["name"]),
@@ -205,14 +215,118 @@ func spawn_system_satellites(sat_specs: Array) -> int:
 	return spawned
 
 
-# HOUSE: the enemy flagship drops a satellite at the first commit of a battle, where it starts.
+# HOUSE: the enemy flagship drops a satellite at the first commit of a battle, where it starts,
+# and Build 199: may drop a follow-up satellite later once the fleet has maneuvered >= 90 hexes away.
 func _ai_consider_satellite() -> void:
-	if g.turn > 1:
+	if int(g.turn) == 1:
+		for s in g.hostiles:
+			if bool(s["alive"]) and int(s.get("sats_left", 0)) > 0:
+				s["sat_queued"] = true
+				return
+		return
+	if int(g.turn) < 4 or int(g.turn) % 3 != 1:
 		return
 	for s in g.hostiles:
-		if bool(s["alive"]) and int(s.get("sats_left", 0)) > 0:
+		if not bool(s["alive"]) or int(s.get("sats_left", 0)) <= 0 or bool(s.get("sat_queued", false)):
+			continue
+		var spos: Vector2 = Vector2(s["pos"])
+		var too_close: bool = false
+		for pr in g.probes:
+			if str(pr["side"]) == "hostile" and str(pr.get("kind", "probe")) == "sat":
+				if Vector2(pr["pos"]).distance_to(spos) < 90.0:
+					too_close = true
+					break
+		if not too_close:
 			s["sat_queued"] = true
 			return
+
+
+# Build 199 enemy parity: enemy ships lay tactical minefields to cover withdrawals or ambush
+# approaching player ships along their closing lane (max 1 minefield per cycle, no stacking).
+func _ai_consider_minefield() -> void:
+	if int(g.turn) < 2:
+		return
+	var living_f: Array = g._living(g.friendlies)
+	if living_f.is_empty():
+		return
+	var min_sep: float = float(g.MINE_SENSOR_RANGE) * 1.15
+	var m_sens: float = float(g.MINE_SENSOR_RANGE)
+	var m_det: float = float(g.MINE_DETECT_RANGE)
+	var best_ship: Dictionary = {}
+	var best_score: float = 0.0
+	for s_item in (g.hostiles as Array):
+		var s: Dictionary = s_item
+		if not bool(s["alive"]) or int(s.get("mines_left", 0)) <= 0 or bool(s.get("mine_queued", false)):
+			continue
+		if str(g._disabled_reason(s)) != "":
+			continue
+		var spos: Vector2 = Vector2(s["pos"])
+		var stacked: bool = false
+		for mf_item in (g.minefields as Array):
+			var mf: Dictionary = mf_item
+			if str(mf["side"]) == "hostile" and Vector2(mf["pos"]).distance_to(spos) < min_sep:
+				stacked = true
+				break
+		if stacked:
+			continue
+		var nearest_f: Dictionary = {}
+		var nearest_d: float = INF
+		var nearest_closing: float = -INF
+		for f_item in living_f:
+			var f: Dictionary = f_item
+			if not bool(g.contact_manager.is_currently_detected("hostile", str(f["id"]))):
+				continue
+			var fpos: Vector2 = Vector2(f["pos"])
+			var d: float = spos.distance_to(fpos)
+			if d < nearest_d:
+				nearest_d = d
+				nearest_f = f
+				var to_s: Vector2 = (spos - fpos).normalized() if d > 0.1 else Vector2.RIGHT
+				nearest_closing = Vector2(f["vel"]).dot(to_s)
+		if nearest_f.is_empty():
+			continue
+		var score: float = 0.0
+		var damaged_or_retreating: bool = bool(s.get("ai_withdraw", false)) or bool(s.get("withdrawing", false)) or float(g._health_fraction(s)) < 0.72
+		if damaged_or_retreating and nearest_d <= m_sens + 55.0 and nearest_closing >= 0.2:
+			score = 2.0 + (1.0 - float(g._health_fraction(s)))
+		elif nearest_d >= m_det * 0.75 and nearest_d <= m_sens + 65.0 and nearest_closing >= 0.5:
+			score = 1.0 + clampf(nearest_closing * 0.2, 0.0, 0.8)
+		if score > best_score:
+			best_score = score
+			best_ship = s
+	if not best_ship.is_empty():
+		best_ship["mine_queued"] = true
+
+
+# Build 199 enemy parity: proactively pulse ready hostile satellites/probes when some player ships
+# are hidden or lost (not only when 100% blind), and keep pulse cadence disciplined.
+func _ai_consider_tactical_pulses() -> void:
+	if int(g.turn) < 2 or int(g.turn) % 2 != 0:
+		return
+	var unheld: Array = []
+	for f_item in (g.friendlies as Array):
+		var f: Dictionary = f_item
+		if bool(f["alive"]) and not bool(g.contact_manager.is_currently_detected("hostile", str(f["id"]))):
+			unheld.append(f)
+	if unheld.is_empty():
+		return
+	var gt: float = float(g.game_time)
+	var ping_r: float = float(g.LightSpeedType.PING_RADIUS_HEXES)
+	for pr_item in (g.probes as Array):
+		var pr: Dictionary = pr_item
+		if str(pr["side"]) != "hostile" or bool(pr.get("fouled", false)):
+			continue
+		if bool(pr.get("pulse_queued", false)) or not _pulse_ready(pr):
+			continue
+		if gt - float(pr.get("t0", gt)) < 20.0:
+			continue
+		var pr_pos: Vector2 = Vector2(pr["pos"])
+		for f_item2 in unheld:
+			var f2: Dictionary = f_item2
+			var believed: Vector2 = g._ai_believed_pos(f2)
+			if pr_pos.distance_to(believed) <= ping_r:
+				pr["pulse_queued"] = true
+				return
 
 
 # ---------- minefields (HOUSE; PROJECT_NOTES section 6d item 8, owner spec 2026-12-04) ----------
@@ -541,7 +655,10 @@ func _fill_pulse_menu() -> void:
 		var lag_note := ""
 		var receiver := _probe_receiver(pr)
 		if not receiver.is_empty():
-			lag_note = "  %.1f s away" % g.LightSpeedType.lag_seconds(Vector2(receiver["pos"]).distance_to(Vector2(pr["pos"])))
+			if g._has_gravitic_pulse("friendly"):
+				lag_note = "  instant (Gravitic Pulse)"
+			else:
+				lag_note = "  %.1f s away" % g.LightSpeedType.lag_seconds(Vector2(receiver["pos"]).distance_to(Vector2(pr["pos"])))
 		if float(pr.get("pulse_at", -1.0)) >= 0.0:
 			label += "  (order on its way)"
 		elif g.game_time < float(pr.get("next_pulse_t", -1.0)):
@@ -612,5 +729,308 @@ func _aim_probe(world: Vector2) -> void:
 	s["probe_queued"] = true
 	s["probe_aim"] = aim
 	g._log("[color=cyan]%s will launch a probe at the commit, heading %d deg. It coasts at about %.1f hex/s on top of the ship's own speed.[/color]" % [s["name"], int(round(rad_to_deg(wrapf(aim, 0.0, TAU)))), g.PROBE_LAUNCH_SPEED])
+
+
+# --- Build 202: Tactical Satellite Hacking (Takeover or Spoof) ---
+
+func _ewo_skill_bonus(sh: Dictionary) -> float:
+	var crew_d: Dictionary = sh.get("crew", {}) if typeof(sh.get("crew", null)) == TYPE_DICTIONARY else {}
+	var ewo_g: float = float(crew_d.get("ewo", sh.get("ewo_grade", 0.0)))
+	var tech_d: Dictionary = sh.get("strategic_tech", {}) if typeof(sh.get("strategic_tech", null)) == TYPE_DICTIONARY else {}
+	var sen_m: float = float(tech_d.get("sensor_mult", 1.0))
+	return ewo_g * 0.08 + maxf(0.0, sen_m - 1.0) * 0.25
+
+
+func _best_hacker_for(pr: Dictionary, side: String) -> Dictionary:
+	var ships: Array = g.friendlies if side == "friendly" else g.hostiles
+	var p_pos: Vector2 = Vector2(pr["pos"])
+	var best: Dictionary = {}
+	var best_score: float = -1e9
+	for item in ships:
+		var sh: Dictionary = item
+		if not bool(sh.get("alive", false)):
+			continue
+		var dist: float = Vector2(sh["pos"]).distance_to(p_pos)
+		if dist > SAT_HACK_RANGE:
+			continue
+		var score: float = _ewo_skill_bonus(sh) * 100.0 - dist * 0.25
+		if score > best_score:
+			best_score = score
+			best = sh
+	return best
+
+
+func _hack_chance(hacker: Dictionary, mode: String) -> float:
+	var base_p: float = 0.50 if mode == "takeover" else 0.68
+	var bonus: float = _ewo_skill_bonus(hacker)
+	return clampf(base_p + bonus, 0.25, 0.92 if mode == "takeover" else 0.96)
+
+
+func _sat_hack_locked(pr: Dictionary, side: String) -> bool:
+	return g.game_time < float(pr.get("hack_lockout_until_" + side, -1.0))
+
+
+func _sat_hack_in_flight(pr: Dictionary, side: String) -> bool:
+	var pid: String = str(pr.get("id", ""))
+	for item in pending_sat_hacks:
+		var h: Dictionary = item
+		if str(h.get("probe_id", "")) == pid and str(h.get("side", "")) == side:
+			return true
+	return false
+
+
+func _hackable_satellites() -> Array:
+	var out: Array = []
+	for item in g.probes:
+		var pr: Dictionary = item
+		if str(pr.get("kind", "probe")) != "sat" or str(pr.get("side", "")) != "hostile":
+			continue
+		if bool(pr.get("fouled", false)):
+			continue
+		if not bool(pr.get("spotted", false)) and float(pr.get("revealed_until", -1.0)) <= g.game_time:
+			continue
+		if _best_hacker_for(pr, "friendly").is_empty():
+			continue
+		out.append(pr)
+	return out
+
+
+func _fill_hack_menu() -> void:
+	g.hack_menu.clear()
+	var targets: Array = _hackable_satellites()
+	if targets.is_empty():
+		g.hack_menu.add_item("No spotted enemy satellites within %d hexes" % int(SAT_HACK_RANGE), -1)
+		g.hack_menu.set_item_disabled(0, true)
+		return
+	var gp_on: bool = g._has_gravitic_pulse("friendly")
+	for item in targets:
+		var pr: Dictionary = item
+		var idx: int = g.probes.find(pr)
+		if idx < 0:
+			continue
+		var hacker: Dictionary = _best_hacker_for(pr, "friendly")
+		var dist: float = Vector2(hacker["pos"]).distance_to(Vector2(pr["pos"]))
+		var lag_txt: String = "instant" if gp_on else "%.1fs" % g.LightSpeedType.lag_seconds(dist)
+		var locked: bool = _sat_hack_locked(pr, "friendly")
+		var in_flt: bool = _sat_hack_in_flight(pr, "friendly")
+		var q_mode: String = str(pr.get("hack_queued_mode", ""))
+		var status_s: String = ""
+		if in_flt:
+			status_s = " (HACK in flight)"
+		elif locked:
+			var rem_l: int = int(ceil(float(pr.get("hack_lockout_until_friendly", 0.0)) - g.game_time))
+			status_s = " (locked %ds)" % maxi(1, rem_l)
+		var p_take: int = roundi(_hack_chance(hacker, "takeover") * 100.0)
+		var p_spoof: int = roundi(_hack_chance(hacker, "spoof") * 100.0)
+		var take_id: int = idx * 2
+		var spoof_id: int = idx * 2 + 1
+		g.hack_menu.add_icon_check_item(g._icon("satellite"), "%s  Takeover (~%d%% · %s · %s)%s" % [str(pr["id"]), p_take, str(hacker["name"]), lag_txt, status_s], take_id)
+		var at_t: int = g.hack_menu.get_item_index(take_id)
+		g.hack_menu.set_item_checked(at_t, q_mode == "takeover")
+		g.hack_menu.set_item_disabled(at_t, (locked or in_flt) and q_mode != "takeover")
+		g.hack_menu.add_icon_check_item(g._icon("pulse"), "%s  Spoof %ds (~%d%% · %s · %s)%s" % [str(pr["id"]), int(SAT_SPOOF_DURATION), p_spoof, str(hacker["name"]), lag_txt, status_s], spoof_id)
+		var at_s: int = g.hack_menu.get_item_index(spoof_id)
+		g.hack_menu.set_item_checked(at_s, q_mode == "spoof")
+		g.hack_menu.set_item_disabled(at_s, (locked or in_flt) and q_mode != "spoof")
+
+
+func _on_hack_menu_chosen(id: int) -> void:
+	if g.state != "plan" or g.replay_mode or id < 0:
+		return
+	var idx: int = int(id / 2)
+	var mode: String = "takeover" if (id % 2) == 0 else "spoof"
+	if idx < 0 or idx >= g.probes.size():
+		return
+	var pr: Dictionary = g.probes[idx]
+	var cur_m: String = str(pr.get("hack_queued_mode", ""))
+	if cur_m == mode:
+		pr["hack_queued_mode"] = ""
+		g._log("Satellite %s hack order cancelled." % str(pr["id"]))
+	else:
+		if _sat_hack_locked(pr, "friendly") or _sat_hack_in_flight(pr, "friendly"):
+			return
+		pr["hack_queued_mode"] = mode
+		var verb: String = "takeover intrusion" if mode == "takeover" else "telemetry spoof (%ds)" % int(SAT_SPOOF_DURATION)
+		g._log("[color=cyan]Satellite %s queued for %s at commit.[/color]" % [str(pr["id"]), verb])
+	_fill_hack_menu()
+	g._update_status()
+	g.queue_redraw()
+
+
+func _fire_queued_sat_hacks() -> void:
+	for item in g.probes:
+		var pr: Dictionary = item
+		var mode: String = str(pr.get("hack_queued_mode", ""))
+		if mode == "":
+			continue
+		pr["hack_queued_mode"] = ""
+		if str(pr.get("side", "")) != "hostile":
+			continue
+		var hacker: Dictionary = _best_hacker_for(pr, "friendly")
+		if hacker.is_empty():
+			g._log("[color=#9fb4c8]Satellite %s drifted outside %d-hex hack range.[/color]" % [str(pr["id"]), int(SAT_HACK_RANGE)])
+			continue
+		_send_sat_hack(pr, hacker, "friendly", mode)
+
+
+func _send_sat_hack(pr: Dictionary, hacker: Dictionary, side: String, mode: String) -> void:
+	var dist: float = Vector2(hacker["pos"]).distance_to(Vector2(pr["pos"]))
+	var lag: float = 0.0 if g._has_gravitic_pulse(side) else g.LightSpeedType.lag_seconds(dist)
+	pending_sat_hacks.append({
+		"probe": pr,
+		"probe_id": str(pr["id"]),
+		"hacker": hacker,
+		"side": side,
+		"mode": mode,
+		"arrives_at": g.game_time + lag,
+	})
+	if side == "friendly":
+		if lag > 0.05:
+			_add_light_signal(Vector2(hacker["pos"]), "", str(pr["id"]), lag, Color(0.98, 0.72, 0.25), "HACK")
+			g._log("[color=cyan]%s transmitting %s intrusion to enemy satellite %s (arrives in %.1f s).[/color]" % [str(hacker["name"]), mode, str(pr["id"]), lag])
+		else:
+			g._log("[color=cyan]%s transmitting instant %s intrusion to enemy satellite %s (Gravitic Pulse).[/color]" % [str(hacker["name"]), mode, str(pr["id"])])
+
+
+func _step_sat_hacks() -> void:
+	if pending_sat_hacks.is_empty():
+		return
+	var keep: Array = []
+	for item in pending_sat_hacks:
+		var h: Dictionary = item
+		if g.game_time < float(h["arrives_at"]):
+			keep.append(h)
+			continue
+		var pr: Dictionary = h["probe"]
+		var side: String = str(h["side"])
+		var mode: String = str(h["mode"])
+		var hacker: Dictionary = h["hacker"]
+		if g.probes.find(pr) < 0 or str(pr.get("side", "")) == side:
+			continue
+		var chance: float = _hack_chance(hacker, mode)
+		if randf() < chance:
+			if mode == "takeover":
+				pr["side"] = side
+				pr["known"] = {}
+				pr["reports"] = []
+				pr["pulse_queued"] = false
+				pr["pulse_at"] = -1.0
+				pr["spoofed_until"] = -1.0
+				pr["hacked_by"] = side
+				pr["spotted"] = true
+				if side == "friendly":
+					g._log("[color=#6ee7b7]EWO SUCCESS: %s hijacked enemy satellite %s! It now reports to your fleet.[/color]" % [str(hacker["name"]), str(pr["id"])])
+				else:
+					g._log("[color=orange]COMMS BREACH: Enemy EWO hijacked your satellite %s![/color]" % str(pr["id"]))
+			else:
+				pr["spoofed_until"] = g.game_time + SAT_SPOOF_DURATION
+				pr["reports"] = []
+				if side == "friendly":
+					g._log("[color=#6ee7b7]EWO SUCCESS: %s spoofed enemy satellite %s — feeding false telemetry for %ds.[/color]" % [str(hacker["name"]), str(pr["id"]), int(SAT_SPOOF_DURATION)])
+				else:
+					g._log("[color=orange]EWO ALERT: Enemy jamming spoofed your satellite %s for %ds![/color]" % [str(pr["id"]), int(SAT_SPOOF_DURATION)])
+		else:
+			pr["hack_lockout_until_" + side] = g.game_time + SAT_HACK_LOCKOUT
+			if side == "friendly":
+				g._log("[color=#f59e0b]%s failed to breach satellite %s (%ds encryption lockout).[/color]" % [str(hacker["name"]), str(pr["id"]), int(SAT_HACK_LOCKOUT)])
+	pending_sat_hacks = keep
+
+
+func _ai_consider_sat_hack() -> void:
+	for item in g.probes:
+		var pr: Dictionary = item
+		if str(pr.get("kind", "probe")) != "sat" or str(pr.get("side", "")) != "friendly":
+			continue
+		if bool(pr.get("fouled", false)):
+			continue
+		if not bool(pr.get("spotted", false)) and float(pr.get("revealed_until", -1.0)) <= g.game_time:
+			continue
+		if _sat_hack_locked(pr, "hostile") or _sat_hack_in_flight(pr, "hostile"):
+			continue
+		if float(pr.get("spoofed_until", -1.0)) > g.game_time:
+			continue
+		var hacker: Dictionary = _best_hacker_for(pr, "hostile")
+		if hacker.is_empty():
+			continue
+		if randf() < 0.30:
+			var mode: String = "spoof" if randf() < 0.60 else "takeover"
+			_send_sat_hack(pr, hacker, "hostile", mode)
+			return
+
+
+# Build 204: Spawn persistent 4X star-system minefields into tactical combat
+func spawn_persistent_minefields(saved_fields: Array, player_faction: String) -> void:
+	var added: int = 0
+	for mf_v in saved_fields:
+		var mf: Dictionary = mf_v as Dictionary
+		var pods: int = int(mf.get("pods", 0))
+		if pods <= 0:
+			continue
+		var side: String = "friendly" if str(mf.get("faction", "")) == player_faction else "hostile"
+		var pos: Vector2 = Vector2(float(mf.get("pos_x", 0.0)), float(mf.get("pos_y", 0.0)))
+		var field: Dictionary = {
+			"id": "M%d" % g.next_mine_id,
+			"side": side,
+			"pos": pos,
+			"layer_id": "persistent",
+			"layer_name": str(mf.get("layer_name", "System Minefield")),
+			"pods": pods,
+			"next_volley_t": g.game_time + 5.0,
+			"known": side == "friendly",
+			"strike_out": false,
+		}
+		g.next_mine_id += 1
+		g.minefields.append(field)
+		added += 1
+	if added > 0:
+		g._log("[color=#ffd27a]%d persistent system minefield%s detected in the battlespace.[/color]" % [added, "" if added == 1 else "s"])
+
+
+# Build 204: Active Tactical Mine-Sweeping — fires a clearing volley at the nearest spotted enemy minefield
+func _on_sweep_mines_pressed() -> void:
+	var s: Dictionary = g._active_friendly()
+	if s.is_empty() or str(g.state) != "plan" or bool(g.replay_mode) or not bool(s["alive"]):
+		return
+	var best_field: Dictionary = {}
+	var best_d: float = INF
+	for mf_v in (g.minefields as Array):
+		var mf: Dictionary = mf_v as Dictionary
+		if str(mf.get("side", "")) == "friendly" or not bool(mf.get("known", false)) or int(mf.get("pods", 0)) <= 0:
+			continue
+		if bool(mf.get("strike_out", false)):
+			continue
+		var d: float = Vector2(s["pos"]).distance_to(Vector2(mf["pos"]))
+		if d < best_d:
+			best_d = d
+			best_field = mf
+	if best_field.is_empty():
+		g._log("[color=#9fb4c8]No spotted enemy minefield available to sweep.[/color]")
+		return
+	var fired: int = 0
+	for launcher in g._effective_launcher_boxes(s):
+		if fired >= g.MINE_STRIKE_MISSILES:
+			break
+		if float(launcher["ready_at"]) > g.game_time:
+			continue
+		var mount: String = g._mount_for_tube(s, str(launcher["id"]))
+		if g.DamageResolverType.mount_ammo(s, mount) <= 0:
+			continue
+		g.DamageResolverType.take_ammo(s, mount, 1)
+		launcher["ready_at"] = g.game_time + g.LAUNCHER_COOLDOWN
+		fired += 1
+	if fired <= 0:
+		g._log("[color=orange]%s has no ready launchers or missiles to sweep minefield %s.[/color]" % [str(s["name"]), str(best_field["id"])])
+		return
+	best_field["strike_out"] = true
+	g.mine_strikes.append({
+		"pos": Vector2(s["pos"]),
+		"field_id": str(best_field["id"]),
+		"n": fired,
+		"shooter_name": str(s["name"]),
+		"side": "friendly",
+	})
+	g._log("[color=#66f2ff]%s launches %d mine-sweeping missiles at enemy minefield %s (%d hexes)![/color]" % [str(s["name"]), fired, str(best_field["id"]), roundi(best_d)])
+	g._update_status()
+
 
 

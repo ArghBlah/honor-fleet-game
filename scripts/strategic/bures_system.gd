@@ -464,6 +464,10 @@ static func logistics_yield_mult(emp: Dictionary) -> float:
 	return 1.0 + 0.06 * float(field_level(emp, "logistics"))
 
 
+static func gravitic_pulse_unlocked(emp: Dictionary) -> bool:
+	return field_level(emp, "sensors") >= 2
+
+
 static func tactical_mods(emp: Dictionary) -> Dictionary:
 	var prop_lv := field_level(emp, "propulsion")
 	var msl_lv := field_level(emp, "missiles")
@@ -487,4 +491,5 @@ static func tactical_mods(emp: Dictionary) -> Dictionary:
 		"sensor_mult": sensor_mult,
 		"apollo": apollo_unlocked(emp),
 		"clac": clac_unlocked(emp),
+		"gravitic_pulse": gravitic_pulse_unlocked(emp),
 	}

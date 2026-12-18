@@ -347,6 +347,13 @@ func _start_strategic_battle(enc: Dictionary) -> void:
 	_apply_strategic_fleet_state(g.hostiles, h_ships_all, h_faction)
 	if not carry_sats.is_empty():
 		g.sensor_assets_ops.spawn_system_satellites(carry_sats)
+	# Build 204: Carry persistent 4X system minefields into the tactical battle
+	var enc_sys_id: String = str(g.active_strategic_encounter.get("system_id", ""))
+	if g.strategic_state != null and g.strategic_state.systems.has(enc_sys_id):
+		var sys_m_d: Dictionary = g.strategic_state.systems[enc_sys_id]
+		var pers_mfs: Array = sys_m_d.get("minefields", []) as Array
+		if not pers_mfs.is_empty():
+			g.sensor_assets_ops.spawn_persistent_minefields(pers_mfs, str(g.strategic_state.player_faction))
 	for note_line in (carryover.get("summary_notes", PackedStringArray()) as PackedStringArray):
 		g._log(str(note_line))
 	g._update_contacts(0.01)
@@ -552,6 +559,12 @@ func _apply_strategic_fleet_state(tac_ships: Array, strat_ships: Array, faction_
 		ts["cm_magazine"] = roundi(float(ts["cm_magazine_max"]) * c_pct)
 		ts["strategic_tech"] = tmods.duplicate()
 		ts["max_accel"] = float(ts.get("max_accel", 1.0)) * float(tmods.get("accel_mult", 1.0))
+		# Build 206: Mild combat teething penalties for unseasoned [SHAKEDOWN] ships
+		var is_shakedown: bool = not bool(ss.get("shakedown_done", true))
+		ts["shakedown"] = is_shakedown
+		if is_shakedown:
+			ts["stamina"] = minf(float(ts.get("stamina", 100.0)), 88.0)
+			ts["max_accel"] = float(ts.get("max_accel", 1.0)) * 0.94
 		# Sync BuPers CO, station officers, portrait IDs & battle records onto the tactical ship
 		ts["faction"] = faction_id
 		var scap: Dictionary = ss.get("captain", {})
@@ -847,11 +860,28 @@ func _finish_strategic_battle() -> void:
 		if uid != "":
 			h_stat[uid] = _pack_tactical_ship_status(e)
 	var won = ((not g._any_alive(g.hostiles)) and g._any_alive(g.friendlies)) or (g.scenario_rt != null and g.scenario_rt.is_active() and g.scenario_rt.primary_status == "won")
+	var rem_mfs_out: Array = []
+	var pf_id_mf: String = str(g.strategic_state.player_faction)
+	var hf_id_mf: String = str(g.active_strategic_encounter.get("hostile_faction", "pirates"))
+	for mf_i in (g.minefields as Array):
+		var mfd: Dictionary = mf_i as Dictionary
+		if int(mfd.get("pods", 0)) <= 0:
+			continue
+		var mf_pos: Vector2 = Vector2(mfd.get("pos", Vector2.ZERO))
+		rem_mfs_out.append({
+			"id": str(mfd.get("id", "M1")),
+			"faction": pf_id_mf if str(mfd.get("side", "")) == "friendly" else hf_id_mf,
+			"pos_x": mf_pos.x,
+			"pos_y": mf_pos.y,
+			"pods": int(mfd.get("pods", 1)),
+			"layer_name": str(mfd.get("layer_name", "Minefield")),
+		})
 	var summary = g.strategic_state.apply_tactical_result(g.active_strategic_encounter, {
 		"outcome": "won" if won else "lost",
 		"friendly_status": f_stat,
 		"hostile_status": h_stat,
 		"system_sats_lost": int(g.active_strategic_encounter.get("carryover_sat_lost", 0)),
+		"remaining_minefields": rem_mfs_out,
 	})
 	g.active_strategic_encounter.clear()
 	if g.strategic_result_panel != null:
@@ -875,7 +905,15 @@ func _start_scenario_battle(sc: Dictionary) -> void:
 		g.deploy["friendly"] = sf
 	if not sh.is_empty():
 		g.deploy["hostile"] = sh
+	g.gravitic_pulse_override = bool(g.selected_scenario.get("gravitic_pulse", false))
+	if g.gravitic_pulse_check != null:
+		g.gravitic_pulse_check.button_pressed = g.gravitic_pulse_override
 	g._new_game()
+	var sc_sats: Array = g.selected_scenario.get("starting_satellites", []) as Array
+	if not sc_sats.is_empty():
+		var spawned_sats: int = g.sensor_assets_ops.spawn_system_satellites(sc_sats)
+		if spawned_sats > 0 and g.gravitic_pulse_override:
+			g._log("[color=#66ffe6]GRAVITIC PULSE NETWORK ONLINE: %d pre-deployed sensor buoys active (0.0 s FTL pulse & telemetry lag).[/color]" % spawned_sats)
 	g._begin_placement()
 
 

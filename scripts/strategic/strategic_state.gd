@@ -61,7 +61,7 @@ const FACTION_DEFS := {
 		"yard_mult": 1.0,
 		"upkeep_mult": 1.05,
 		"crew_bonus": 1.15,
-		"ship_pool": ["minotaur_clac", "reliant", "star_knight", "prince_consort", "crusader", "apollo", "courageous", "falcon", "wayfarer_q", "shrike_lac", "ferret_lac", "katana_lac", "basic_lac"],
+		"ship_pool": ["minotaur_clac", "reliant", "star_knight", "prince_consort", "crusader", "apollo", "courageous", "falcon", "pathfinder", "wayfarer_q", "shrike_lac", "ferret_lac", "katana_lac", "basic_lac"],
 	},
 	"haven": {
 		"name": "People's Republic of Haven",
@@ -79,7 +79,7 @@ const FACTION_DEFS := {
 		"yard_mult": 1.35,
 		"upkeep_mult": 1.15,
 		"crew_bonus": 0.95,
-		"ship_pool": ["minotaur_clac", "astra", "mars_b", "sword", "conqueror", "brilliance", "bastogne", "wayfarer_q", "shrike_lac", "ferret_lac", "katana_lac", "basic_lac"],
+		"ship_pool": ["minotaur_clac", "astra", "mars_b", "sword", "conqueror", "brilliance", "bastogne", "pathfinder", "wayfarer_q", "shrike_lac", "ferret_lac", "katana_lac", "basic_lac"],
 	},
 	"andermani": {
 		"name": "Andermani Empire",
@@ -97,7 +97,7 @@ const FACTION_DEFS := {
 		"yard_mult": 1.10,
 		"upkeep_mult": 0.95,
 		"crew_bonus": 1.05,
-		"ship_pool": ["minotaur_clac", "mendelssohn", "emden", "nachtschatten", "dolch", "wayfarer_q", "shrike_lac", "ferret_lac", "katana_lac", "basic_lac"],
+		"ship_pool": ["minotaur_clac", "mendelssohn", "emden", "nachtschatten", "dolch", "pathfinder", "wayfarer_q", "shrike_lac", "ferret_lac", "katana_lac", "basic_lac"],
 	},
 	"silesia": {
 		"name": "Silesian Confederacy",
@@ -115,7 +115,7 @@ const FACTION_DEFS := {
 		"yard_mult": 0.95,
 		"upkeep_mult": 0.85,
 		"crew_bonus": 0.92,
-		"ship_pool": ["minotaur_clac", "silesia", "jarmon", "telmach", "wroclaw", "cheslav", "gryf", "wayfarer_q", "shrike_lac", "ferret_lac", "katana_lac", "basic_lac"],
+		"ship_pool": ["minotaur_clac", "silesia", "jarmon", "telmach", "wroclaw", "cheslav", "gryf", "pathfinder", "wayfarer_q", "shrike_lac", "ferret_lac", "katana_lac", "basic_lac"],
 	},
 	"neutral": {
 		"name": "Independent Star Polities",
@@ -163,12 +163,13 @@ const CLASS_POWER := {
 	"star_knight": 62.0, "sword": 58.0, "jarmon": 55.0,
 	"reliant": 88.0, "mars_b": 84.0, "mendelssohn": 86.0, "silesia": 80.0,
 	"astra": 130.0, "minotaur_clac": 142.0,
-	"wayfarer_q": 28.0,
+	"wayfarer_q": 28.0, "pathfinder": 15.0,
 	"starhauler": 4.0, "pegasus": 4.0, "daedalus": 8.0, "schronienie": 92.0,
 }
 
 const CLASS_LABELS := {
 	"basic_lac": "Patrol LAC Sqn", "shrike_lac": "Shrike LAC Sqn", "ferret_lac": "Ferret LAC Sqn", "katana_lac": "Katana LAC Sqn",
+	"pathfinder": "Pathfinder SC (Manned Scout)",
 	"falcon": "Falcon DD", "bastogne": "Bastogne DD", "dolch": "Dolch DD", "gryf": "Gryf DD", "liberator": "Liberator Q-Ship",
 	"courageous": "Courageous CL", "brilliance": "Brilliance CL", "nachtschatten": "Nachtschatten CL", "cheslav": "Cheslav CL", "wroclaw": "Wroclaw CL",
 	"apollo": "Apollo CL", "crusader": "Crusader CA", "prince_consort": "Prince Consort CA", "conqueror": "Conqueror CA", "telmach": "Telmach CA", "emden": "Emden CA",
@@ -195,6 +196,8 @@ const COMMAND_SPAN_ADMIN_CR_HIGH := 65.0
 const GALAXY_SYSTEMS_MIN := 24
 const GALAXY_SYSTEMS_MAX := 80
 const GALAXY_SYSTEMS_DEFAULT_RANDOM := 50
+const SHAKEDOWN_TARGET_DAYS := 90.0
+const ROE_ORDER := ["weapons_free", "defensive", "shadow", "inspect"]
 
 const RANDOM_FRONTIER_NAMES := [
 	"Kornatia", "Spindle", "Montana", "Nuncio", "Tiberian", "Vermeer", "Rembrandt", "Meyerdahl",
@@ -1212,7 +1215,8 @@ func fleet_power(flt: Dictionary) -> float:
 		var hp_m := clampf(float(sh_d.get("hull_pct", 100.0)) / 100.0, 0.15, 1.0)
 		var ammo_m := 0.45 + 0.55 * clampf(float(sh_d.get("mag_pct", 100.0)) / 100.0, 0.0, 1.0)
 		var staff_m := BuPersType.ship_crew_power_mult(sh_d, self, fid)
-		total += base_p * hp_m * ammo_m * crew_m * staff_m * tech_m
+		var shake_m: float = 0.90 if not bool(sh_d.get("shakedown_done", true)) else 1.0
+		total += base_p * hp_m * ammo_m * crew_m * staff_m * tech_m * shake_m
 	var adm_b := BuPersType.admiral_bonuses_for_fleet(flt)
 	var fsl_p: float = float(HighCommandType.fsl_bonuses(self, fid).get("power_mult", 1.0))
 	return total * float(adm_b.get("combat_mult", 1.0)) * fsl_p
@@ -1299,6 +1303,7 @@ func order_fleet_move(fleet_id: String, target_sys_id: String, keep_mission: boo
 				add_log("%s cannot depart while %s is reactivating from reserve (%.0fd left)." % [str(flt["name"]), str(sh_d["name"]), ceilf(float(sh_d.get("reactivate_days", 0.0)))], "alert")
 			return false
 	FleetSyncType.cancel_fleet_sync(flt)
+	flt["shakedown_active"] = false
 	if not keep_mission and str(flt.get("faction", "")) == player_faction:
 		PatrolOpsType.cancel_investigate(flt)
 		if PatrolOpsType.is_patrolling(flt):
@@ -1311,9 +1316,11 @@ func order_fleet_move(fleet_id: String, target_sys_id: String, keep_mission: boo
 	var path := shortest_path(start_sys, target_sys_id, str(flt["faction"]))
 	if path.is_empty():
 		return false
-	flt["route"] = path
-	if str(flt["transit_to"]) == "":
-		_begin_next_leg(flt)
+	var comms_res: Dictionary = OniSystemType.dispatch_fleet_order(self, flt, path)
+	if not bool(comms_res.get("delayed", false)):
+		flt["route"] = path
+		if str(flt["transit_to"]) == "":
+			_begin_next_leg(flt)
 	invalidate_fleet_cache()
 	return true
 
@@ -1327,6 +1334,7 @@ func order_fleet_path(fleet_id: String, custom_path: Array, keep_mission: bool =
 		if bool(sh_d.get("refitting", false)) or bool(sh_d.get("mothballed", false)) or bool(sh_d.get("reactivating", false)):
 			return false
 	FleetSyncType.cancel_fleet_sync(flt)
+	flt["shakedown_active"] = false
 	if not keep_mission and str(flt.get("faction", "")) == player_faction:
 		PatrolOpsType.cancel_investigate(flt)
 		if PatrolOpsType.is_patrolling(flt):
@@ -1338,9 +1346,11 @@ func order_fleet_path(fleet_id: String, custom_path: Array, keep_mission: bool =
 			clean_p.append(hs)
 	if clean_p.is_empty():
 		return false
-	flt["route"] = clean_p
-	if str(flt["transit_to"]) == "":
-		_begin_next_leg(flt)
+	var comms_res: Dictionary = OniSystemType.dispatch_fleet_order(self, flt, clean_p)
+	if not bool(comms_res.get("delayed", false)):
+		flt["route"] = clean_p
+		if str(flt["transit_to"]) == "":
+			_begin_next_leg(flt)
 	return true
 
 
@@ -1348,6 +1358,9 @@ func cancel_fleet_route(fleet_id: String) -> void:
 	if fleets.has(fleet_id):
 		var flt: Dictionary = fleets[fleet_id]
 		flt["route"] = []
+		OniSystemType.cancel_pending_courier(self, fleet_id)
+		OniSystemType.cancel_pending_radio_order(self, fleet_id, "move")
+		flt["shakedown_active"] = false
 		FleetSyncType.cancel_fleet_sync(flt)
 		PatrolOpsType.cancel_investigate(flt)
 		if PatrolOpsType.is_patrolling(flt):
@@ -1394,8 +1407,9 @@ func step_days(dt_days: float) -> Dictionary:
 	if dt_days <= 0.0 or not pending_encounter.is_empty():
 		return pending_encounter
 	day_float += dt_days
-	# 0. Tick coordinated fleet launch holds so synchronized task forces depart on schedule
+	# 0. Tick coordinated fleet launch holds & messenger boat courier dispatches
 	var sync_launched: Array = FleetSyncType.step_holds(self, dt_days)
+	OniSystemType.step_courier_dispatches(self, dt_days)
 	# 1. Advance all fleets in transit (keep transit_to == "" on arrival until encounters are checked!)
 	var arrived_systems: Array = []
 	var arrived_fleets: Array = []
@@ -1505,6 +1519,8 @@ func step_days(dt_days: float) -> Dictionary:
 	MinorPolitiesType.step_days(self, dt_days)
 	ConquestSystemType.step_days(self, dt_days)
 	SensorNetSystemType.step_days(self, dt_days)
+	_step_false_flag_fleets(dt_days)
+	_step_shakedown_cruises(dt_days)
 	PatrolOpsType.step_days(self, dt_days)
 	InSystemMovementType.step_days(self, dt_days)
 	if not pending_encounter.is_empty():
@@ -1870,6 +1886,17 @@ func _check_system_encounter(sys_id: String, prebuilt_here = null) -> Dictionary
 			if not has_friendly_net and not player_initiating:
 				caught_off_guard = true
 				caught_reason = "Blind contact outside friendly sensor net — enemy closed inside disengagement range."
+			if not caught_off_guard and not player_initiating:
+				var all_shadow: bool = not player_flts.is_empty()
+				for pf_s in player_flts:
+					if get_fleet_roe(pf_s as Dictionary) != "shadow":
+						all_shadow = false
+						break
+				if all_shadow:
+					for hf_s in hostile_flts:
+						var hf_d: Dictionary = hf_s as Dictionary
+						hf_d["spotted_until_day"] = day_float + 5.0
+					return {}
 		pending_encounter = {
 			"system_id": sys_id,
 			"system_name": str(enc_sys["name"]),
@@ -2155,6 +2182,10 @@ func apply_tactical_result(enc: Dictionary, result: Dictionary) -> String:
 					if st.has("lac_wings") and typeof(st["lac_wings"]) == TYPE_ARRAY:
 						sh["lac_wings"] = (st["lac_wings"] as Array).duplicate(true)
 					_sync_post_battle_staff(sh, st, true, pf_cas_mult)
+					if not bool(sh.get("shakedown_done", true)):
+						sh["shakedown_done"] = true
+						sh["shakedown_days"] = SHAKEDOWN_TARGET_DAYS
+						add_log("BAPTISM OF FIRE: %s completed combat shakedown and is now fully battle-seasoned!" % str(sh["name"]), "info")
 					updated_p.append(sh)
 				else:
 					p_lost += 1
@@ -2213,6 +2244,7 @@ func apply_tactical_result(enc: Dictionary, result: Dictionary) -> String:
 							"impeller_damage": 0,
 							"kills": 0,
 							"prize": true,
+							"orig_faction": str(enc_d.get("hostile_faction", "haven")),
 						}
 						next_ship_uid += 1
 						if st.has("missile_stocks") and typeof(st["missile_stocks"]) == TYPE_DICTIONARY:
@@ -2243,6 +2275,9 @@ func apply_tactical_result(enc: Dictionary, result: Dictionary) -> String:
 					if st.has("lac_wings") and typeof(st["lac_wings"]) == TYPE_ARRAY:
 						sh["lac_wings"] = (st["lac_wings"] as Array).duplicate(true)
 					_sync_post_battle_staff(sh, st, false, hf_cas_mult)
+					if not bool(sh.get("shakedown_done", true)):
+						sh["shakedown_done"] = true
+						sh["shakedown_days"] = SHAKEDOWN_TARGET_DAYS
 					updated_h.append(sh)
 				else:
 					h_lost += 1
@@ -2310,6 +2345,14 @@ func apply_tactical_result(enc: Dictionary, result: Dictionary) -> String:
 	var sat_losses: int = int(result.get("system_sats_lost", 0))
 	if sat_losses > 0:
 		special_note += BattleCarryoverType.apply_post_battle_satellite_losses(self, str(enc_d.get("system_id", "")), sat_losses)
+	# Build 204: Persist surviving/newly laid tactical minefields onto the star system
+	var sid_mf: String = str(enc_d.get("system_id", ""))
+	if systems.has(sid_mf) and result.has("remaining_minefields"):
+		var sys_mf: Dictionary = systems[sid_mf]
+		var rem_mfs: Array = result.get("remaining_minefields", []) as Array
+		sys_mf["minefields"] = rem_mfs.duplicate(true)
+		if not rem_mfs.is_empty():
+			special_note += " %d active minefield%s remain in %s." % [rem_mfs.size(), "" if rem_mfs.size() == 1 else "s", str(sys_mf["name"])]
 	var emp: Dictionary = empires[player_faction]
 	var prev_appr := float(emp.get("approval", 60.0))
 	var hf_fac2 := str(enc_d.get("hostile_faction", ""))
@@ -2632,6 +2675,9 @@ func from_dict(d: Dictionary) -> bool:
 					clean_sroute.append(shs)
 		flt["sync_route"] = clean_sroute
 		flt["qship_disguised"] = bool(flt.get("qship_disguised", false))
+		var raw_roe: String = str(flt.get("roe", "weapons_free"))
+		flt["roe"] = raw_roe if ROE_ORDER.has(raw_roe) else "weapons_free"
+		flt["shakedown_active"] = bool(flt.get("shakedown_active", false))
 		var raw_adm = flt.get("admiral", {})
 		if typeof(raw_adm) == TYPE_DICTIONARY and not (raw_adm as Dictionary).is_empty():
 			var adm_d: Dictionary = (raw_adm as Dictionary).duplicate(true)
@@ -2651,6 +2697,9 @@ func from_dict(d: Dictionary) -> bool:
 					sd["mothballed"] = bool(sd.get("mothballed", false))
 					sd["reactivating"] = bool(sd.get("reactivating", false))
 					sd["reactivate_days"] = maxf(0.0, float(sd.get("reactivate_days", 0.0)))
+					sd["shakedown_done"] = bool(sd.get("shakedown_done", true))
+					var def_sd: float = SHAKEDOWN_TARGET_DAYS if bool(sd["shakedown_done"]) else 0.0
+					sd["shakedown_days"] = clampf(float(sd.get("shakedown_days", def_sd)), 0.0, SHAKEDOWN_TARGET_DAYS)
 					if bool(sd["mothballed"]):
 						sd["reactivating"] = false
 						sd["reactivate_days"] = 0.0
@@ -2844,3 +2893,247 @@ func save_prebattle_checkpoint() -> bool:
 
 func load_prebattle_checkpoint() -> bool:
 	return _load_from_path(PREBATTLE_SAVE_PATH)
+
+
+# Build 204: False-Flag Captured Ships — a fleet composed solely of captured prize hulls from the same
+# former faction may fly its old colors to scout covertly, risking a diplomatic penalty if discovered.
+func fleet_false_flag_candidate(flt: Dictionary) -> String:
+	var ships_arr: Array = flt.get("ships", []) as Array
+	if ships_arr.is_empty():
+		return ""
+	var orig: String = ""
+	for sh_v in ships_arr:
+		var sh: Dictionary = sh_v as Dictionary
+		if not bool(sh.get("prize", false)):
+			return ""
+		var ofac: String = str(sh.get("orig_faction", ""))
+		if ofac == "" or ofac == str(flt.get("faction", "")):
+			return ""
+		if orig == "":
+			orig = ofac
+		elif orig != ofac:
+			return ""
+	return orig
+
+
+func toggle_fleet_false_flag(fleet_id: String) -> Dictionary:
+	if not fleets.has(fleet_id):
+		return {"ok": false, "msg": "Fleet not found."}
+	var flt: Dictionary = fleets[fleet_id]
+	var cur_ff: String = str(flt.get("false_flag_faction", ""))
+	if cur_ff != "":
+		flt["false_flag_faction"] = ""
+		var msg_off: String = "%s struck its false flag and resumed %s transponders." % [str(flt["name"]), str(flt["faction"]).capitalize()]
+		add_log(msg_off, "intel")
+		return {"ok": true, "active": false, "msg": msg_off}
+	var cand: String = fleet_false_flag_candidate(flt)
+	if cand == "":
+		return {"ok": false, "msg": "False-flag ops require a fleet made solely of captured prize hull(s) from the same former navy."}
+	flt["false_flag_faction"] = cand
+	var msg_on: String = "%s hoisted a FALSE FLAG (%s colors) — covert scouting active (diplomatic penalty if discovered)." % [str(flt["name"]), cand.capitalize()]
+	add_log(msg_on, "intel")
+	return {"ok": true, "active": true, "msg": msg_on}
+
+
+func _step_false_flag_fleets(dt_days: float) -> void:
+	for fid in fleets.keys():
+		var flt: Dictionary = fleets[fid]
+		var ff_fac: String = str(flt.get("false_flag_faction", ""))
+		if ff_fac == "":
+			continue
+		if fleet_false_flag_candidate(flt) != ff_fac:
+			flt["false_flag_faction"] = ""
+			continue
+		if str(flt.get("transit_to", "")) != "":
+			continue
+		var sid: String = str(flt.get("system_id", ""))
+		if not systems.has(sid):
+			continue
+		var sys: Dictionary = systems[sid]
+		var s_own: String = str(sys.get("owner", ""))
+		var f_fac: String = str(flt.get("faction", ""))
+		if s_own == "" or s_own == f_fac:
+			continue
+		# Scrutiny increases near hostile fleets or inner-system planetary/station traffic control
+		var risk_mult: float = 0.0
+		var f_pos: Vector2 = Vector2(flt.get("sys_pos", Vector2.ZERO))
+		if f_pos.length() <= 145.0:
+			risk_mult += 1.0
+		for oflt in fleets_in_system(sid):
+			var od: Dictionary = oflt as Dictionary
+			if str(od.get("faction", "")) == s_own or str(od.get("faction", "")) == ff_fac:
+				if Vector2(od.get("sys_pos", Vector2.ZERO)).distance_to(f_pos) <= 130.0:
+					risk_mult += 1.2
+		if risk_mult <= 0.0:
+			continue
+		var dc_lvl: int = 0
+		if f_fac == player_faction and typeof(oni) == TYPE_DICTIONARY:
+			var caps_ff: Dictionary = (oni as Dictionary).get("capabilities", {}) as Dictionary
+			dc_lvl = int(caps_ff.get("deep_cover", 0))
+		var det_p: float = clampf(0.035 * risk_mult * maxf(0.45, 1.0 - 0.15 * float(dc_lvl)) * dt_days, 0.0, 0.35)
+		if randf() < det_p:
+			flt["false_flag_faction"] = ""
+			if empires.has(ff_fac) and ff_fac != f_fac:
+				DiplomacySystemType.adjust_relation(self, f_fac, ff_fac, -18)
+			if empires.has(s_own) and s_own != f_fac and s_own != ff_fac:
+				DiplomacySystemType.adjust_relation(self, f_fac, s_own, -8)
+			if f_fac == player_faction:
+				add_log("FALSE FLAG BLOWN! %s was unmasked flying %s colors in %s (diplomatic penalty -18 with %s)!" % [str(flt["name"]), ff_fac.capitalize(), str(sys["name"]), ff_fac.capitalize()], "alert")
+
+
+# Build 204: Active 4X Minefield Sweeping — clears persistent enemy minefields in a star system
+func sweep_system_minefields(fleet_id: String, sys_id: String) -> Dictionary:
+	if not fleets.has(fleet_id) or not systems.has(sys_id):
+		return {"ok": false, "msg": "Invalid fleet or system."}
+	var flt: Dictionary = fleets[fleet_id]
+	var sys: Dictionary = systems[sys_id]
+	var f_fac: String = str(flt.get("faction", ""))
+	if str(flt.get("system_id", "")) != sys_id or str(flt.get("transit_to", "")) != "":
+		return {"ok": false, "msg": "%s must be in %s to sweep minefields." % [str(flt["name"]), str(sys["name"])]}
+	var mfs: Array = sys.get("minefields", []) as Array
+	var keep: Array = []
+	var cleared: int = 0
+	for mf_v in mfs:
+		var mf: Dictionary = mf_v as Dictionary
+		if str(mf.get("faction", "")) != f_fac:
+			cleared += 1
+		else:
+			keep.append(mf)
+	if cleared <= 0:
+		return {"ok": false, "msg": "No hostile minefields found in %s." % str(sys["name"])}
+	sys["minefields"] = keep
+	var msg: String = "%s swept and cleared %d hostile minefield%s in %s!" % [str(flt["name"]), cleared, "" if cleared == 1 else "s", str(sys["name"])]
+	if f_fac == player_faction:
+		add_log(msg, "combat")
+	return {"ok": true, "cleared": cleared, "msg": msg}
+
+
+# Build 206: 90-Day Shakedown Cruises & Standing Rules of Engagement (ROE)
+func fleet_needs_shakedown(flt: Dictionary) -> bool:
+	for sh_v in (flt.get("ships", []) as Array):
+		var sh: Dictionary = sh_v as Dictionary
+		if bool(sh.get("mothballed", false)):
+			continue
+		if not bool(sh.get("shakedown_done", true)):
+			return true
+	return false
+
+
+func fleet_shakedown_summary(flt: Dictionary) -> Dictionary:
+	var green_cnt: int = 0
+	var seasoned_cnt: int = 0
+	var min_days: float = SHAKEDOWN_TARGET_DAYS
+	for sh_v in (flt.get("ships", []) as Array):
+		var sh: Dictionary = sh_v as Dictionary
+		if bool(sh.get("mothballed", false)):
+			continue
+		if not bool(sh.get("shakedown_done", true)):
+			green_cnt += 1
+			min_days = minf(min_days, float(sh.get("shakedown_days", 0.0)))
+		else:
+			seasoned_cnt += 1
+	return {"count": green_cnt, "min_days": min_days if green_cnt > 0 else SHAKEDOWN_TARGET_DAYS, "seasoned_count": seasoned_cnt}
+
+
+func start_shakedown_cruise(fleet_id: String, sys_id: String) -> Dictionary:
+	if not fleets.has(fleet_id) or not systems.has(sys_id):
+		return {"ok": false, "msg": "Invalid fleet or system."}
+	var flt: Dictionary = fleets[fleet_id]
+	var sys: Dictionary = systems[sys_id]
+	var f_fac: String = str(flt.get("faction", ""))
+	if str(flt.get("system_id", "")) != sys_id or str(flt.get("transit_to", "")) != "":
+		return {"ok": false, "msg": "%s must be stationed in %s to conduct a shakedown cruise." % [str(flt["name"]), str(sys["name"])]}
+	if not is_system_friendly_port(f_fac, sys_id):
+		return {"ok": false, "msg": "Shakedown cruises must be conducted in a friendly star system."}
+	if not fleet_needs_shakedown(flt):
+		return {"ok": false, "msg": "All ships in %s are already battle-seasoned." % str(flt["name"])}
+	flt["route"] = []
+	OniSystemType.cancel_pending_courier(self, fleet_id)
+	OniSystemType.cancel_pending_radio_order(self, fleet_id, "move")
+	FleetSyncType.cancel_fleet_sync(flt)
+	PatrolOpsType.cancel_investigate(flt)
+	if PatrolOpsType.is_patrolling(flt):
+		PatrolOpsType.set_patrol_paused(self, fleet_id, true, "manual")
+	flt["shakedown_active"] = true
+	var summ: Dictionary = fleet_shakedown_summary(flt)
+	var green_c: int = int(summ.get("count", 1))
+	var seas_c: int = int(summ.get("seasoned_count", 0))
+	var mentor_note: String = " (+18% mentoring from seasoned escorts)" if seas_c > 0 else ""
+	var msg: String = "%s commenced 90-day shakedown cruise in %s (%d unseasoned hull%s)%s." % [
+		str(flt["name"]), str(sys["name"]), green_c, "" if green_c == 1 else "s", mentor_note]
+	if f_fac == player_faction:
+		add_log(msg, "info")
+	return {"ok": true, "msg": msg}
+
+
+func _step_shakedown_cruises(dt_days: float) -> void:
+	for fid in fleets.keys():
+		var flt: Dictionary = fleets[fid]
+		if not bool(flt.get("shakedown_active", false)):
+			continue
+		var f_fac: String = str(flt.get("faction", ""))
+		var sid: String = str(flt.get("system_id", ""))
+		if str(flt.get("transit_to", "")) != "" or not is_system_friendly_port(f_fac, sid):
+			flt["shakedown_active"] = false
+			continue
+		var seasoned_cnt: int = 0
+		var green_ships: Array = []
+		for sh_v in (flt.get("ships", []) as Array):
+			var sh: Dictionary = sh_v as Dictionary
+			if bool(sh.get("mothballed", false)):
+				continue
+			if bool(sh.get("shakedown_done", true)):
+				seasoned_cnt += 1
+			else:
+				green_ships.append(sh)
+		if green_ships.is_empty():
+			flt["shakedown_active"] = false
+			continue
+		var mentor_mult: float = 1.18 if seasoned_cnt > 0 else 1.0
+		var emp: Dictionary = empires.get(f_fac, {})
+		var sp_acc: float = float(flt.get("shakedown_spare_acc", 0.0)) + dt_days * float(green_ships.size())
+		var sp_burn: int = int(floor(sp_acc / 15.0))
+		if sp_burn > 0:
+			sp_acc -= float(sp_burn) * 15.0
+			if not emp.is_empty():
+				emp["spares"] = maxi(0, int(emp.get("spares", 0)) - sp_burn)
+		flt["shakedown_spare_acc"] = sp_acc
+		var still_green: int = 0
+		for gs_v in green_ships:
+			var gs: Dictionary = gs_v as Dictionary
+			var cur_d: float = float(gs.get("shakedown_days", 0.0)) + dt_days * mentor_mult
+			if cur_d >= SHAKEDOWN_TARGET_DAYS:
+				gs["shakedown_days"] = SHAKEDOWN_TARGET_DAYS
+				gs["shakedown_done"] = true
+				if f_fac == player_faction:
+					add_log("SHAKEDOWN COMPLETE: %s (%s) passed fleet trials and is combat-ready!" % [str(gs["name"]), str(flt["name"])], "info")
+			else:
+				gs["shakedown_days"] = cur_d
+				still_green += 1
+		if still_green == 0:
+			flt["shakedown_active"] = false
+
+
+func get_fleet_roe(flt: Dictionary) -> String:
+	var r: String = str(flt.get("roe", "weapons_free"))
+	return r if ROE_ORDER.has(r) else "weapons_free"
+
+
+func roe_label(roe: String) -> String:
+	match roe:
+		"weapons_free":
+			return "Weapons Free"
+		"defensive":
+			return "Defensive Only"
+		"shadow":
+			return "Shadow & Report"
+		"inspect":
+			return "Inspect / Boarding"
+	return "Weapons Free"
+
+
+func set_fleet_roe(fleet_id: String, new_roe: String) -> Dictionary:
+	if not fleets.has(fleet_id) or not ROE_ORDER.has(new_roe):
+		return {"ok": false, "msg": "Invalid fleet or ROE."}
+	var flt: Dictionary = fleets[fleet_id]
+	return OniSystemType.dispatch_roe_order(self, flt, new_roe)

@@ -563,6 +563,41 @@ static func builtin_scenarios() -> Array:
 			},
 			"optional_objectives": [],
 		},
+		{
+			"id": "gravitic_pulse_net",
+			"name": "Gravitic Pulse Sensor Net (FTL Recon Showcase)",
+			"description": "Build 205 Gravitic Pulse Showcase: 5 pre-deployed friendly [GP] satellites span the battlespace with zero light-speed lag for instant pulse orders and real-time sensor returns. Your RMN picket (Star Knight BC, Crusader CA, Apollo CL, and Pathfinder SC Manned Scout) faces a Havenite raiding group closing across a dust cloud — pulse your [GP] net, deploy extra GP Sats, and intercept them.",
+			"builtin": true,
+			"stakes": "ordinary",
+			"hidden_enemies": false,
+			"gravitic_pulse": true,
+			"friendly_fleet": ["star_knight", "crusader", "apollo", "pathfinder"],
+			"hostile_fleet": ["sword", "conqueror", "brilliance", "bastogne"],
+			"ship_overrides": {"friendly": [], "hostile": []},
+			"zones": [
+				{"id": "fz1", "side": "friendly", "name": "RMN Gravitic Picket", "facing_deg": 0.0, "rect": {"x": -115.0, "y": -45.0, "w": 45.0, "h": 90.0}},
+				{"id": "hz1", "side": "hostile", "name": "Havenite Raider Group", "facing_deg": 180.0, "rect": {"x": 115.0, "y": -55.0, "w": 45.0, "h": 110.0}},
+			],
+			"starting_satellites": [
+				{"side": "friendly", "role": "GP Recon Buoy N", "tier": 2, "gravitic_pulse": true, "pos": Vector2(-10.0, -80.0)},
+				{"side": "friendly", "role": "GP Recon Buoy NW", "tier": 2, "gravitic_pulse": true, "pos": Vector2(45.0, -42.0)},
+				{"side": "friendly", "role": "GP Recon Buoy C", "tier": 2, "gravitic_pulse": true, "pos": Vector2(62.0, 0.0)},
+				{"side": "friendly", "role": "GP Recon Buoy SW", "tier": 2, "gravitic_pulse": true, "pos": Vector2(45.0, 42.0)},
+				{"side": "friendly", "role": "GP Recon Buoy S", "tier": 2, "gravitic_pulse": true, "pos": Vector2(-10.0, 80.0)},
+				{"side": "hostile", "role": "PRN Recon Buoy", "tier": 1, "gravitic_pulse": false, "pos": Vector2(95.0, -24.0)},
+			],
+			"reinforcements": [],
+			"terrain": [
+				{"id": "neb_gp1", "kind": "nebula", "name": "Sensor Shadow Cloud", "shape": "ellipse", "density": "standard", "pos": {"x": 20.0, "y": -10.0}, "radius": 34.0, "radius_x": 26.0, "radius_y": 54.0, "rotation_deg": 10.0},
+			],
+			"traders": [],
+			"crippled_ships": [],
+			"primary_objective": {
+				"kind": "defeat_enemies", "target_id": "", "turns_needed": 1, "commander_id": "",
+				"label": "Use the Gravitic Pulse sensor net to defeat the Havenite raiders",
+			},
+			"optional_objectives": [],
+		},
 	]
 
 

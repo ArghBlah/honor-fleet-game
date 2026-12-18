@@ -111,6 +111,7 @@ const BOOK_CLASS_FRAME := {
 
 const BOOK_CLASS_PILOT_PATHS := {
 	"falcon": "res://data/rmn/falcon_pilot.json",
+	"pathfinder": "res://data/rmn/pathfinder_scout_pilot.json",
 	"roland_ddp": "res://data/rmn/roland_ddp_pilot.json",
 	"medusa_sdp": "res://data/rmn/medusa_sdp_pilot.json",
 	"minotaur_clac": "res://data/rmn/minotaur_clac_pilot.json",

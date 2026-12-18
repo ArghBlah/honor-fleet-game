@@ -39,6 +39,9 @@ var bm_box: VBoxContainer
 var dos_root: VBoxContainer
 var dos_pager: CicPagedListType
 var dos_list_box: VBoxContainer
+var comms_radio_btn: Button
+var comms_courier_btn: Button
+var comms_status_lbl: Label
 var pirate_summary_lbl: Label
 
 # Mode 2: Covert Operations & Timed Naval Prep Quests
@@ -156,6 +159,46 @@ func _build_ui() -> void:
 	dos_pager.attach_pager_to(dos_hdr)
 	dos_root.add_child(dos_pager)
 	dos_list_box = dos_pager.content_box as VBoxContainer
+
+	# Build 202: Compact 1-row Admiralty Comms Doctrine strip (Radio vs. Messenger Boats)
+	var comms_p := PanelContainer.new()
+	comms_p.add_theme_stylebox_override("panel", CicWidgetsType.make_card_style(Color(0.36, 0.82, 0.96, 0.85), 0.0, 3, 12.0, 6.0))
+	dos_root.add_child(comms_p)
+	var comms_hb := HBoxContainer.new()
+	comms_hb.add_theme_constant_override("separation", 8)
+	comms_p.add_child(comms_hb)
+	var comms_hdr := Label.new()
+	comms_hdr.text = "ADMIRALTY COMMS DOCTRINE"
+	comms_hdr.add_theme_font_size_override("font_size", 12)
+	comms_hdr.add_theme_color_override("font_color", Color(0.54, 0.92, 1.0))
+	CicThemeType.apply_bold(comms_hdr)
+	comms_hb.add_child(comms_hdr)
+	comms_radio_btn = Button.new()
+	comms_radio_btn.text = "Interceptable Radio"
+	comms_radio_btn.tooltip_text = "Dispatch fleet orders immediately via hyper-radio. Fast, but enemy SIGINT can intercept wartime orders."
+	comms_radio_btn.pressed.connect(func() -> void:
+		if state == null:
+			return
+		OniType.set_comms_mode(state, "radio")
+		_refresh_comms_strip()
+	)
+	comms_hb.add_child(comms_radio_btn)
+	comms_courier_btn = Button.new()
+	comms_courier_btn.text = "Messenger Boats"
+	comms_courier_btn.tooltip_text = "Dispatch fleet orders by physical courier boat. Zero radio intercept risk, at the cost of courier transit delay."
+	comms_courier_btn.pressed.connect(func() -> void:
+		if state == null:
+			return
+		OniType.set_comms_mode(state, "messenger")
+		_refresh_comms_strip()
+	)
+	comms_hb.add_child(comms_courier_btn)
+	comms_status_lbl = Label.new()
+	comms_status_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	comms_status_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	comms_status_lbl.add_theme_font_size_override("font_size", 12)
+	comms_status_lbl.add_theme_color_override("font_color", Color(0.84, 0.93, 1.0))
+	comms_hb.add_child(comms_status_lbl)
 
 	var pir_p := PanelContainer.new()
 	pir_p.add_theme_stylebox_override("panel", CicWidgetsType.make_card_style(Color(0.95, 0.42, 0.85, 0.82), 0.0, 3, 12.0, 8.0))
@@ -958,10 +1001,32 @@ func _refresh_dossiers() -> void:
 	for flt_id in state.fleets.keys():
 		if str((state.fleets[flt_id] as Dictionary).get("faction", "")) == "pirates":
 			pir_fleets += 1
+	_refresh_comms_strip()
 	pirate_summary_lbl.text = "Frontier Corsair Threat: %d Active Raider Pack(s)  ·  %d Confirmed Pirate Base(s)  ·  %d Suspected Uncharted Hideout(s)" % [
 		pir_fleets, disc_bases, hidden_bases]
 	if dos_pager != null:
 		dos_pager.sync_pages()
+
+
+func _refresh_comms_strip() -> void:
+	if state == null or comms_radio_btn == null or comms_courier_btn == null or comms_status_lbl == null:
+		return
+	var mode: String = OniType.get_comms_mode(state)
+	var gp_on: bool = OniType.has_gravitic_pulse(state)
+	var risk_pct: int = roundi(OniType.radio_intercept_chance(state) * 100.0)
+	var o: Dictionary = OniType.ensure_oni(state)
+	var pending_n: int = (o.get("pending_couriers", []) as Array).size()
+	comms_radio_btn.modulate = Color(1.0, 0.85, 0.45) if mode == "radio" else Color(0.68, 0.76, 0.86)
+	comms_courier_btn.modulate = Color(0.55, 1.0, 0.82) if mode == "messenger" else Color(0.68, 0.76, 0.86)
+	var gp_tag: String = "  [GRAVITIC PULSE]" if gp_on else ""
+	if mode == "messenger":
+		var eta_rng: String = "0.5–2.0d" if gp_on else "1.0–4.0d"
+		var pend_txt: String = "  ·  %d courier(s) in flight" % pending_n if pending_n > 0 else ""
+		comms_status_lbl.text = "Zero radio intercept  ·  Courier ETA %s%s%s" % [eta_rng, pend_txt, gp_tag]
+		comms_status_lbl.add_theme_color_override("font_color", Color(0.48, 0.96, 0.80))
+	else:
+		comms_status_lbl.text = "Instant orders  ·  Wartime SIGINT risk ~%d%%%s" % [risk_pct, gp_tag]
+		comms_status_lbl.add_theme_color_override("font_color", Color(1.0, 0.84, 0.44) if risk_pct >= 15 else Color(0.68, 0.90, 1.0))
 
 
 func _refresh_ops(pf: String) -> void:

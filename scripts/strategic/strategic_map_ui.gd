@@ -1876,6 +1876,30 @@ func _open_map_context_menu(mpos: Vector2, kind: String, target_id: String, extr
 						map_context_menu.add_item("Remove from Patrol (%s)" % sname, 7)
 					else:
 						map_context_menu.add_item("Add to Patrol Route (%s)" % sname, 7)
+					if str(sel_flt.get("transit_to", "")) == "" and str(sel_flt.get("system_id", "")) == sys_id:
+						var s_own_h: String = str(s.get("owner", ""))
+						if s_own_h != "" and s_own_h != state.player_faction and SensorNetSystemType.effective_sat_count(s) > 0:
+							map_context_menu.add_item("Hack %s Satellites (Lv 1: Ghost Transit)" % sname, 30)
+							if SensorNetSystemType.can_traffic_tap(state, state.player_faction):
+								map_context_menu.add_item("Hack %s Satellites (Lv 2: Ghost + Traffic Tap)" % sname, 31)
+							else:
+								map_context_menu.add_item("Hack %s Satellites (Lv 2 Tap — Needs ONI SIGINT Lv 2)" % sname, 31)
+							if SensorNetSystemType.can_signal_tamper(state, state.player_faction):
+								map_context_menu.add_item("Hack %s Satellites (Lv 3: Signal Tampering)" % sname, 38)
+							else:
+								map_context_menu.add_item("Hack %s Satellites (Lv 3 Tamper — Needs SIGINT Lv 3)" % sname, 38)
+						if state.is_system_friendly_port(state.player_faction, sys_id) and state.fleet_needs_shakedown(sel_flt) and not bool(sel_flt.get("shakedown_active", false)):
+							map_context_menu.add_item("Conduct Shakedown Cruise (90d) in %s" % sname, 37)
+						if _find_hostile_courier_in_sys(sys_id) != "":
+							map_context_menu.add_item("Attack & Destroy Enemy Messenger Boat", 32)
+							map_context_menu.add_item("Board & Capture Enemy Messenger Boat", 33)
+						var has_h_mf: bool = false
+						for mf_ctx in (s.get("minefields", []) as Array):
+							if str((mf_ctx as Dictionary).get("faction", "")) != state.player_faction:
+								has_h_mf = true
+								break
+						if has_h_mf:
+							map_context_menu.add_item("Sweep Hostile Minefields (%s)" % sname, 35)
 			var owner_id := str(s.get("owner", ""))
 			var can_convoy := (owner_id == state.player_faction) or (not state.is_hostile(state.player_faction, owner_id))
 			if not can_convoy:
@@ -1890,6 +1914,8 @@ func _open_map_context_menu(mpos: Vector2, kind: String, target_id: String, extr
 			map_context_menu.add_item("Inspect %s" % sname, 3)
 			if owner_id == state.player_faction and bool(s.get("shipyard", false)):
 				map_context_menu.add_item("Open BuShips (%s)" % str(s.get("yard_name", "Shipyard")), 4)
+			if owner_id == state.player_faction and str(s.get("sensor_hacked_by", "")) != "" and bool(s.get("sensor_hack_detected", false)):
+				map_context_menu.add_item("Purge Sensor Net Hack (%d Cr)" % SensorNetSystemType.HACK_PURGE_CR, 34)
 	if sys_id != "" and flt_id != "":
 		map_context_menu.add_separator()
 	if flt_id != "":
@@ -1906,6 +1932,19 @@ func _open_map_context_menu(mpos: Vector2, kind: String, target_id: String, extr
 			if is_mine and PatrolOpsType.has_patrol(flt):
 				map_context_menu.add_item("Pause Patrol" if PatrolOpsType.is_patrolling(flt) else "Resume Patrol", 14)
 				map_context_menu.add_item("Clear Patrol Route", 15)
+			if is_mine:
+				var cur_ff_m: String = str(flt.get("false_flag_faction", ""))
+				var cand_ff_m: String = state.fleet_false_flag_candidate(flt)
+				if cur_ff_m != "":
+					map_context_menu.add_item("Strike False Flag (%s)" % cur_ff_m.capitalize(), 36)
+				elif cand_ff_m != "":
+					map_context_menu.add_item("Hoist False Flag (%s Colors)" % cand_ff_m.capitalize(), 36)
+				map_context_menu.add_separator()
+				var cur_roe_m: String = state.get_fleet_roe(flt)
+				for r_idx in range(StrategicStateType.ROE_ORDER.size()):
+					var r_code: String = str(StrategicStateType.ROE_ORDER[r_idx])
+					var r_pfx: String = "✓ " if r_code == cur_roe_m else "   "
+					map_context_menu.add_item("%sROE: %s" % [r_pfx, state.roe_label(r_code)], 40 + r_idx)
 	if map_context_menu.item_count <= 0:
 		return
 	map_context_menu.reset_size()
@@ -2050,6 +2089,53 @@ func _on_context_menu_id_pressed(id: int) -> void:
 				_show_toast(str(res_p.get("msg", "")))
 				_refresh_all(true)
 				queue_redraw()
+		30, 31, 38:
+			if selected_fleet_id != "" and state.fleets.has(selected_fleet_id) and state.systems.has(sid_ctx):
+				var h_mode: String = "ghost" if id == 30 else ("tap" if id == 31 else "tamper")
+				var h_res: Dictionary = SensorNetSystemType.start_system_hack(state, selected_fleet_id, sid_ctx, h_mode)
+				_show_toast(str(h_res.get("msg", "")))
+				_refresh_all(true)
+				queue_redraw()
+		32, 33:
+			if selected_fleet_id != "" and state.fleets.has(selected_fleet_id) and state.systems.has(sid_ctx):
+				var cid_h: String = _find_hostile_courier_in_sys(sid_ctx)
+				if cid_h != "":
+					var c_res: Dictionary = OniSystemType.attack_courier(state, selected_fleet_id, cid_h, id == 33)
+					_show_toast(str(c_res.get("msg", "")))
+					_refresh_all(true)
+					queue_redraw()
+		34:
+			if state.systems.has(sid_ctx):
+				var p_res: Dictionary = SensorNetSystemType.purge_sensor_hack(state, state.player_faction, sid_ctx)
+				_show_toast(str(p_res.get("msg", "")))
+				_refresh_all(true)
+				queue_redraw()
+		35:
+			if selected_fleet_id != "" and state.fleets.has(selected_fleet_id) and state.systems.has(sid_ctx):
+				var sw_res: Dictionary = state.sweep_system_minefields(selected_fleet_id, sid_ctx)
+				_show_toast(str(sw_res.get("msg", "")))
+				_refresh_all(true)
+				queue_redraw()
+		36:
+			if fid_ctx != "" and state.fleets.has(fid_ctx):
+				var ff_res: Dictionary = state.toggle_fleet_false_flag(fid_ctx)
+				_show_toast(str(ff_res.get("msg", "")))
+				_refresh_all(true)
+				queue_redraw()
+		37:
+			if selected_fleet_id != "" and state.fleets.has(selected_fleet_id) and state.systems.has(sid_ctx):
+				var sh_res: Dictionary = state.start_shakedown_cruise(selected_fleet_id, sid_ctx)
+				_show_toast(str(sh_res.get("msg", "")))
+				_refresh_all(true)
+				queue_redraw()
+		40, 41, 42, 43:
+			if fid_ctx != "" and state.fleets.has(fid_ctx):
+				var r_idx_p: int = id - 40
+				if r_idx_p >= 0 and r_idx_p < StrategicStateType.ROE_ORDER.size():
+					var r_res: Dictionary = state.set_fleet_roe(fid_ctx, str(StrategicStateType.ROE_ORDER[r_idx_p]))
+					_show_toast(str(r_res.get("msg", "")))
+					_refresh_all(true)
+					queue_redraw()
 		10:
 			if state.fleets.has(fid_ctx):
 				selected_fleet_id = fid_ctx
@@ -3434,16 +3520,17 @@ func _refresh_inspector() -> void:
 			fleet_panel_title.text = "%s · PWR %.0f" % [str(flt["name"]).to_upper(), state.fleet_power(flt)]
 		var flt_adm: Dictionary = flt.get("admiral", {})
 		if fleet_officer_lbl != null:
+			var cmd_tag: String = "" if not is_mine else (" · [ADMIRAL DIRECT CONTROL]" if OniSystemType.has_direct_admiral(flt) else " · [HOMEWORLD COMMS]")
 			if not flt_adm.is_empty():
-				fleet_officer_lbl.text = "Flag Officer: RADM %s (%s)" % [str(flt_adm.get("name", "Admiral")), str(flt_adm.get("doctrine_label", "Flag"))]
+				fleet_officer_lbl.text = "Flag Officer: RADM %s (%s)%s" % [str(flt_adm.get("name", "Admiral")), str(flt_adm.get("doctrine_label", "Flag")), cmd_tag]
 				fleet_officer_lbl.add_theme_color_override("font_color", CicThemeType.token("accent_secondary"))
 			elif is_mine:
 				var pax_adm := BuPersType.pending_admiral_transfer_for_fleet(state, str(flt["id"]))
 				if not pax_adm.is_empty():
-					fleet_officer_lbl.text = "Flag Officer: PAX En Route — RADM %s (~%.1fd)" % [str(pax_adm.get("officer_name", "Admiral")), float(pax_adm.get("eta_days", 0.0))]
+					fleet_officer_lbl.text = "Flag Officer: PAX En Route — RADM %s (~%.1fd)%s" % [str(pax_adm.get("officer_name", "Admiral")), float(pax_adm.get("eta_days", 0.0)), cmd_tag]
 					fleet_officer_lbl.add_theme_color_override("font_color", CicThemeType.token("accent_primary"))
 				else:
-					fleet_officer_lbl.text = "Commanding Flag Officer: Senior Captain"
+					fleet_officer_lbl.text = "Commanding Flag Officer: Senior Captain%s" % cmd_tag
 					fleet_officer_lbl.add_theme_color_override("font_color", CicThemeType.token("text_muted"))
 			else:
 				var f_def_name := str((StrategicStateType.FACTION_DEFS.get(str(flt["faction"]), {}) as Dictionary).get("name", "?"))
@@ -3483,6 +3570,10 @@ func _refresh_inspector() -> void:
 					cancel_route_btn.visible = true
 			else:
 				fleet_status_lbl.text = "Orbiting %s%s · Right-click star for orders" % [str((state.systems[str(flt["system_id"])] as Dictionary)["name"]), spd_tag]
+			if is_mine:
+				fleet_status_lbl.text += " · ROE: %s" % state.roe_label(state.get_fleet_roe(flt))
+			if bool(flt.get("shakedown_active", false)):
+				fleet_status_lbl.text += " · [SHAKEDOWN CRUISE]"
 
 		if is_mine:
 			if fleet_entry_row != null and fleet_entry_option != null:
@@ -3535,6 +3626,8 @@ func _refresh_inspector() -> void:
 						st_tags += " [REACT %dd]" % maxi(1, ceili(float(sd.get("reactivate_days", 0.0))))
 					if bool(sd.get("refitting", false)):
 						st_tags += " [REFIT]"
+					if not bool(sd.get("shakedown_done", true)):
+						st_tags += " [SHAKEDOWN %d/90d]" % floori(float(sd.get("shakedown_days", 0.0)))
 					var sbtn := Button.new()
 					sbtn.alignment = HORIZONTAL_ALIGNMENT_LEFT
 					sbtn.text = "%s (%s) · %d%%H %d%%M%s" % [
@@ -3629,7 +3722,22 @@ func _refresh_inspector() -> void:
 		var snet_alive := SensorNetSystemType.effective_sat_count(s)
 		var snet_max := int(snet_def["sat_count"])
 		var snet_upk := int(snet_def["monthly_upkeep"])
-		sys_parts.append("[color=#5ce6dc][b]Sensor Net:[/b] %s (%d/%d sats · %d Cr/mo)[/color]" % [str(snet_def["label"]), snet_alive, snet_max, snet_upk])
+		var gp_tag: String = " [GRAVITIC PULSE]" if bool(s.get("sensor_gravitic_pulse", false)) else ""
+		var tend_d: Dictionary = s.get("sensor_tender", {}) as Dictionary
+		if not tend_d.is_empty() and str(tend_d.get("kind", "")) == "gravitic":
+			gp_tag = " · Converting to Gravitic Pulse (%.0fd)" % ceilf(float(tend_d.get("days_left", 0.0)))
+		sys_parts.append("[color=#5ce6dc][b]Sensor Net:[/b] %s (%d/%d sats · %d Cr/mo)%s[/color]" % [str(snet_def["label"]), snet_alive, snet_max, snet_upk, gp_tag])
+		var hack_by_i: String = str(s.get("sensor_hacked_by", ""))
+		var hack_rem_i: float = float(s.get("sensor_hack_days_left", 0.0))
+		if hack_by_i == state.player_faction and hack_rem_i > 0.01:
+			var h_m_i: String = str(s.get("sensor_hack_mode", "ghost"))
+			var hm_lbl: String = "LV 3 SIGNAL TAMPERING + TAP" if h_m_i == "tamper" else ("LV 2 GHOST + TRAFFIC TAP" if h_m_i == "tap" else "LV 1 GHOST TRANSIT (Sats Only)")
+			sys_parts.append("[color=#66f2ff][b]SATELLITES HACKED (%s):[/b] %.0fd left (avoid planets/stations)[/color]" % [hm_lbl, ceilf(hack_rem_i)])
+		elif str(s.get("owner", "")) == state.player_faction and hack_by_i != "" and bool(s.get("sensor_hack_detected", false)):
+			sys_parts.append("[color=#ff5a5a][b]SENSOR NET BREACH DETECTED![/b] Intrusion active (%.0fd) — Purge Hack to restore[/color]" % ceilf(hack_rem_i))
+		var pers_mfs_i: Array = s.get("minefields", []) as Array
+		if not pers_mfs_i.is_empty():
+			sys_parts.append("[color=#ffb866][b]Persistent Minefields:[/b] %d active field%s in system[/color]" % [pers_mfs_i.size(), "" if pers_mfs_i.size() == 1 else "s"])
 		var fouled_rem := float(s.get("sensor_fouled_days", 0.0))
 		if fouled_rem > 0.01:
 			sys_parts.append("[color=#ff7ee6][b]ONI SENSOR FOULING:[/b] Active (%.0fd remaining — early-warning net blinded)[/color]" % ceilf(fouled_rem))
@@ -3751,6 +3859,32 @@ func _refresh_inspector() -> void:
 						_refresh_all(true)
 					)
 					own_btns.append(upg_btn)
+				if snet_tier >= 1 and not bool(s.get("sensor_gravitic_pulse", false)) and OniSystemType.has_gravitic_pulse(state, state.player_faction):
+					var gp_btn := Button.new()
+					gp_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+					gp_btn.clip_text = true
+					gp_btn.text = "Gravitic Net (%dCr/%dSp)" % [SensorNetSystemType.GRAVITIC_CONVERT_CR, SensorNetSystemType.GRAVITIC_CONVERT_SPARES]
+					gp_btn.tooltip_text = "Convert this star system's sensor net to Gravitic Pulse tech (2x hack detection, +2 anti-hack resistance, zero-lag battle satellites)."
+					gp_btn.add_theme_color_override("font_color", Color(0.45, 0.98, 0.84))
+					gp_btn.pressed.connect(func() -> void:
+						var g_res: Dictionary = SensorNetSystemType.convert_to_gravitic_pulse(state, state.player_faction, cap_sid_btn)
+						_show_toast(str(g_res.get("msg", "")))
+						_refresh_all(true)
+					)
+					own_btns.append(gp_btn)
+				if str(s.get("sensor_hacked_by", "")) != "" and bool(s.get("sensor_hack_detected", false)):
+					var pg_btn := Button.new()
+					pg_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+					pg_btn.clip_text = true
+					pg_btn.text = "Purge Hack (%dCr)" % SensorNetSystemType.HACK_PURGE_CR
+					pg_btn.tooltip_text = "Scrub compromised encryption keys and undo the enemy hack on this system's sensor net."
+					pg_btn.add_theme_color_override("font_color", Color(1.0, 0.45, 0.45))
+					pg_btn.pressed.connect(func() -> void:
+						var pg_res: Dictionary = SensorNetSystemType.purge_sensor_hack(state, state.player_faction, cap_sid_btn)
+						_show_toast(str(pg_res.get("msg", "")))
+						_refresh_all(true)
+					)
+					own_btns.append(pg_btn)
 				if has_yard:
 					var yd_btn := Button.new()
 					yd_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -3761,13 +3895,15 @@ func _refresh_inspector() -> void:
 					yd_btn.pressed.connect(func() -> void: _open_bureau("buships"))
 					own_btns.append(yd_btn)
 				if not own_btns.is_empty():
-					var row2 := HBoxContainer.new()
-					row2.add_theme_constant_override("separation", 4)
-					inspector_actions_box.add_child(row2)
-					for ob_i in range(mini(2, own_btns.size())):
-						row2.add_child(own_btns[ob_i] as Button)
-					if own_btns.size() > 2:
-						inspector_actions_box.add_child(own_btns[2] as Button)
+					var row_i: int = 0
+					while row_i < own_btns.size():
+						var row_hb := HBoxContainer.new()
+						row_hb.add_theme_constant_override("separation", 4)
+						inspector_actions_box.add_child(row_hb)
+						row_hb.add_child(own_btns[row_i] as Button)
+						if row_i + 1 < own_btns.size():
+							row_hb.add_child(own_btns[row_i + 1] as Button)
+						row_i += 2
 		_populate_system_actions(selected_sys_id, s)
 
 	if system_infra_body != null:
@@ -4297,6 +4433,18 @@ func _draw() -> void:
 			var f_col := Color(0.98, 0.45, 0.90, f_pulse)
 			draw_arc(sp, base_r + 14.0, 0.0, TAU, 24, f_col, 2.0)
 			draw_string(font, sp + Vector2(-42.0, -base_r - 20.0), "SPOOF %.0fd" % ceilf(f_rem_g), HORIZONTAL_ALIGNMENT_CENTER, 84.0, GameSettingsType.scaled_px(9), Color(1.0, 0.54, 0.94, 0.98))
+		var own_s_g: String = str(s.get("owner", ""))
+		var h_by_g: String = str(s.get("sensor_hacked_by", ""))
+		if h_by_g == state.player_faction and float(s.get("sensor_hack_days_left", 0.0)) > 0.01:
+			var h_col := Color(0.38, 0.95, 1.0, 0.65 + 0.25 * sin(anim_t * 4.0))
+			draw_arc(sp, base_r + 16.0, 0.0, TAU, 24, h_col, 2.0)
+			draw_string(font, sp + Vector2(-46.0, -base_r - 32.0), "NET HACKED", HORIZONTAL_ALIGNMENT_CENTER, 92.0, GameSettingsType.scaled_px(9), Color(0.45, 0.98, 1.0, 0.96))
+		elif own_s_g == state.player_faction and h_by_g != "" and bool(s.get("sensor_hack_detected", false)):
+			var b_col := Color(1.0, 0.30, 0.34, 0.55 + 0.40 * sin(anim_t * 6.0))
+			draw_arc(sp, base_r + 16.0, 0.0, TAU, 24, b_col, 2.4)
+			draw_string(font, sp + Vector2(-46.0, -base_r - 32.0), "NET BREACH!", HORIZONTAL_ALIGNMENT_CENTER, 92.0, GameSettingsType.scaled_px(9), Color(1.0, 0.42, 0.42, 0.98))
+		if own_s_g == state.player_faction and bool(s.get("sensor_gravitic_pulse", false)):
+			draw_arc(sp, base_r + 10.0, 0.0, TAU, 20, Color(0.36, 0.96, 0.80, 0.55), 1.4)
 		var blk_s := str(s.get("blockaded_by", ""))
 		var sg_d: Dictionary = s.get("siege", {})
 		if not sg_d.is_empty():
@@ -4462,6 +4610,41 @@ func _draw() -> void:
 				elif PatrolOpsType.is_patrolling(flt):
 					m_tag = " PAT"
 			draw_string(font, fp + Vector2(9.0, 4.0), "%d%s" % [(flt["ships"] as Array).size(), m_tag], HORIZONTAL_ALIGNMENT_LEFT, -1, GameSettingsType.scaled_px(10), fcol)
+	# Build 203: Physical Messenger Boats moving on the 4X Galaxy Map
+	var pending_couriers: Array = oni_d.get("pending_couriers", []) as Array
+	for cr_v in pending_couriers:
+		var cr: Dictionary = cr_v as Dictionary
+		var cr_fac: String = str(cr.get("faction", ""))
+		var cur_s: String = str(cr.get("cur_sys_id", ""))
+		var nxt_s: String = str(cr.get("next_sys_id", ""))
+		var cr_vis: bool = (cr_fac == state.player_faction)
+		if not cr_vis:
+			var v_cur: Dictionary = vis_by_sys.get(cur_s, {}) as Dictionary
+			var v_nxt: Dictionary = vis_by_sys.get(nxt_s, {}) as Dictionary
+			cr_vis = bool(v_cur.get("visible", false)) or bool(v_nxt.get("visible", false))
+		if not cr_vis:
+			continue
+		var cr_wp: Vector2 = Vector2(cr.get("world_pos", Vector2.ZERO))
+		var cr_sp: Vector2 = _world_to_screen(cr_wp)
+		var cr_col: Color = Color(0.98, 0.86, 0.42, 0.96) if cr_fac == state.player_faction else Color(1.0, 0.48, 0.36, 0.96)
+		var tgt_s: String = str(cr.get("target_sys_id", ""))
+		if state.systems.has(tgt_s):
+			var tgt_sp: Vector2 = _world_to_screen(Vector2((state.systems[tgt_s] as Dictionary)["pos"]))
+			draw_dashed_line(cr_sp, tgt_sp, Color(cr_col.r, cr_col.g, cr_col.b, 0.40), 1.2, 5.0)
+		var dir_v: Vector2 = Vector2.RIGHT
+		if state.systems.has(nxt_s):
+			var nxt_sp: Vector2 = _world_to_screen(Vector2((state.systems[nxt_s] as Dictionary)["pos"]))
+			if nxt_sp.distance_to(cr_sp) > 1.0:
+				dir_v = (nxt_sp - cr_sp).normalized()
+		var perp_v: Vector2 = Vector2(-dir_v.y, dir_v.x)
+		var dart_pts := PackedVector2Array([
+			cr_sp + dir_v * 7.5,
+			cr_sp - dir_v * 4.5 + perp_v * 4.2,
+			cr_sp - dir_v * 2.0,
+			cr_sp - dir_v * 4.5 - perp_v * 4.2
+		])
+		draw_colored_polygon(dart_pts, cr_col)
+		draw_string(font, cr_sp + Vector2(8.0, 3.0), "COURIER", HORIZONTAL_ALIGNMENT_LEFT, -1, GameSettingsType.scaled_px(9), cr_col)
 	# Build 176: Seamless miniature Star System Orrery preview as the player zooms in on a star
 	if map_zoom > ORRERY_PREVIEW_START:
 		var focus_sid: String = _focus_preview_system_id()
@@ -4478,3 +4661,15 @@ func _draw() -> void:
 			var px_scale: float = lerpf(0.065, fit_z, pow(preview_t, 1.55))
 			var sp_focus: Vector2 = _world_to_screen(Vector2((state.systems[focus_sid] as Dictionary)["pos"]))
 			StarSystemViewType.draw_orrery_preview(self, _preview_orrery, live_prev, sp_focus, px_scale, smoothstep(0.0, 1.0, preview_t), anim_t)
+
+func _find_hostile_courier_in_sys(sys_id: String) -> String:
+	var oni_d: Dictionary = OniSystemType.ensure_oni(state)
+	var couriers: Array = oni_d.get("pending_couriers", []) as Array
+	for cr_v in couriers:
+		var cr: Dictionary = cr_v as Dictionary
+		var cr_fac: String = str(cr.get("faction", ""))
+		if cr_fac == state.player_faction:
+			continue
+		if str(cr.get("cur_sys_id", "")) == sys_id or str(cr.get("next_sys_id", "")) == sys_id:
+			return str(cr.get("id", ""))
+	return ""

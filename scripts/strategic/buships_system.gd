@@ -49,6 +49,7 @@ const SHIP_CATALOG := {
 	"shrike_lac": {"role": "LAC", "label": "Shrike Assault LAC Sqn", "tons": 22000, "cost_cr": 125, "cost_spares": 26, "crew_req": 16, "build_days": 96.0, "upkeep_cr": 18, "min_yard_tier": 1, "slip_weight": 1, "is_lac_squadron": true, "requires_clac": true},
 	"ferret_lac": {"role": "LAC", "label": "Ferret Missile LAC Sqn", "tons": 22500, "cost_cr": 130, "cost_spares": 28, "crew_req": 16, "build_days": 100.0, "upkeep_cr": 18, "min_yard_tier": 1, "slip_weight": 1, "is_lac_squadron": true, "requires_clac": true},
 	"katana_lac": {"role": "LAC", "label": "Katana Escort LAC Sqn", "tons": 21500, "cost_cr": 120, "cost_spares": 26, "crew_req": 16, "build_days": 92.0, "upkeep_cr": 17, "min_yard_tier": 1, "slip_weight": 1, "is_lac_squadron": true, "requires_clac": true},
+	"pathfinder": {"role": "SC", "label": "Pathfinder Manned Scout", "tons": 42000, "cost_cr": 215, "cost_spares": 42, "crew_req": 28, "build_days": 195.0, "upkeep_cr": 30, "min_yard_tier": 1, "slip_weight": 1, "is_manned_scout": true},
 	"minotaur_clac": {"role": "CLAC", "label": "Minotaur CLAC", "tons": 7800000, "cost_cr": 1800, "cost_spares": 390, "crew_req": 310, "build_days": 1120.0, "upkeep_cr": 192, "min_yard_tier": 2, "slip_weight": 2, "clac_carrier": true, "lac_bays_max": 6, "lac_launch_rate": 3, "requires_clac": true},
 }
 
@@ -827,6 +828,8 @@ static func _commission_ship(state, faction_id: String, sys_id: String, job: Dic
 	var new_ship: Dictionary = state._make_ship_record(faction_id, cid)
 	BuPersType.ensure_ship_staffing(state, new_ship, faction_id)
 	BuLogType.ensure_ship_ordnance(state, new_ship, faction_id)
+	new_ship["shakedown_done"] = false
+	new_ship["shakedown_days"] = 0.0
 	if is_clac_class(state, cid, faction_id):
 		ensure_clac_wings(state, new_ship, faction_id)
 		var max_b := clac_bays_max(state, cid, faction_id)
@@ -855,7 +858,7 @@ static func _commission_ship(state, faction_id: String, sys_id: String, job: Dic
 	(dest_flt["ships"] as Array).append(new_ship)
 	if faction_id == state.player_faction:
 		var yname := str((state.systems[sys_id] as Dictionary).get("yard_name", "Shipyard"))
-		state.add_log("BuShips COMMISSIONING: %s (%s) launched from %s into %s!" % [
+		state.add_log("BuShips COMMISSIONING: %s (%s) launched from %s into %s [SHAKEDOWN — right-click a friendly star for 90d shakedown cruise]!" % [
 			str(new_ship["name"]), state.class_label_for(cid), yname, str(dest_flt["name"])], "info")
 
 

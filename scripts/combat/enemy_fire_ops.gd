@@ -8,7 +8,10 @@ const FireDistributionType = preload("res://scripts/combat/fire_distribution.gd"
 const FleetCommanderType = preload("res://scripts/combat/fleet_commander.gd")
 const LightSpeedType = preload("res://scripts/combat/light_speed.gd")
 const SilentRunningType = preload("res://scripts/combat/silent_running.gd")
+const StealthType = preload("res://scripts/combat/stealth.gd")
+const MissileControllerType = preload("res://scripts/combat/missile_controller.gd")
 const MissileTypesType = preload("res://scripts/combat/missile_types.gd")
+const QShipOpsType = preload("res://scripts/combat/qship_ops.gd")
 
 var g
 
@@ -193,9 +196,9 @@ func _ai_plan(ai: Dictionary) -> void:
 		ai["ai_bs_waited"] = int(ai.get("ai_bs_waited", 0)) + 1
 	else:
 		ai["ai_bs_waited"] = 0
-	if bool(g._bridge_state(ai)["gone"]):
+	if bool(g._bridge_state(ai)["gone"]) or not StealthType.weapons_on(ai):
 		return
-	var range_now = int(round(ai["pos"].distance_to(target["pos"])))
+	var range_now: int = int(round(Vector2(ai["pos"]).distance_to(Vector2(target["pos"]))))
 	var target_contact = g.contact_manager.quality_name("hostile", str(target["id"]))
 	if not g.contact_manager.can_target("hostile", str(target["id"])):
 		if range_now <= g.AI_FIRE_RANGE:
@@ -278,13 +281,17 @@ func _run_ai_fire_plan(ai: Dictionary) -> void:
 			if target.is_empty():
 				continue
 		# The ballistic choice was made at cycle start. Re-check the range now that the salvo is fired.
-		var range_now = int(round(ai["pos"].distance_to(target["pos"])))
-		var mode = FleetCommanderType.resolve_fire_mode(
-			bool(order.get("ballistic", false)), float(order.get("activation_delay", 0.0)), float(range_now), g.AI_BALLISTIC_MIN_RANGE)
-		var ballistic = bool(mode["ballistic"])
-		var activation_delay = float(mode["activation_delay"])
-		if bool(mode["switched"]):
-			g._log("%s re-checks its salvo at range %d: too close for ballistic, launching powered." % [g._shown_name(ai), range_now])
+		var range_now: int = int(round(Vector2(ai["pos"]).distance_to(Vector2(target["pos"]))))
+		var is_tot_sync: bool = bool(order.get("tot_sync", false))
+		var ballistic: bool = bool(order.get("ballistic", false))
+		var activation_delay: float = float(order.get("activation_delay", 0.0))
+		if not is_tot_sync or float(range_now) < 18.0:
+			var mode: Dictionary = FleetCommanderType.resolve_fire_mode(
+				ballistic, activation_delay, float(range_now), g.AI_BALLISTIC_MIN_RANGE)
+			ballistic = bool(mode["ballistic"])
+			activation_delay = float(mode["activation_delay"])
+			if bool(mode["switched"]):
+				g._log("%s re-checks its salvo at range %d: too close for ballistic, launching powered." % [g._shown_name(ai), range_now])
 		# Build 83: a ship still swinging broadside holds the salvo until enough tubes bear, then fires.
 		var bearing := int(g._tubes_bearing(ai, target, float(ai["facing"]))["count"])
 		var wanted := int(ai.get("ai_bs_count", 0))
@@ -356,10 +363,11 @@ func _ai_plan_all() -> void:
 		s["escort_partner"] = s["ai_escort_of"] != ""
 		s["ai_withdraw"] = withdraw.has(sid)
 	_ai_spread_fire()
-	# Enemy formation: ships detached to escort or withdraw leave it; the rest steer as one body.
+	# Enemy formation: ships detached to escort or withdraw leave it; healthy detached ships rejoin.
 	for s in g.hostiles:
 		if not g._formation_of(s).is_empty() and (bool(s.get("ai_withdraw", false)) or str(s.get("ai_escort_of", "")) != ""):
 			g._leave_formation(s)
+	_ai_rejoin_formations()
 	g._ai_steer_formations()
 	_ai_manage_stealth_and_escorts()
 	g.engineering_ops._ai_manage_engineering()
@@ -367,6 +375,50 @@ func _ai_plan_all() -> void:
 		_ai_plan(s)
 	_ai_assign_special_missiles()
 	_ai_coordinate_linked_salvos()
+	_ai_coordinate_tot_salvos()
+
+
+# Build 200: Healthy enemy ships that previously detached (e.g. finished escorting or rallied)
+# smoothly rejoin the main hostile formation if within 70 hexes and not running dark/withdrawing.
+func _ai_rejoin_formations() -> void:
+	var target_fid: int = 0
+	var target_members: Array = []
+	for fid_raw in g.formations.keys():
+		var fid: int = int(fid_raw)
+		var form: Dictionary = g.formations[fid]
+		var mems: Array = g._formation_members(form, g.ship_index)
+		if mems.is_empty():
+			continue
+		if not g._is_hostile(mems[0]):
+			continue
+		if mems.size() > target_members.size():
+			target_fid = fid
+			target_members = mems
+	if target_fid <= 0 or target_members.is_empty():
+		return
+	var target_form: Dictionary = g.formations[target_fid]
+	var anchor: Dictionary = target_form.get("anchor", {})
+	var anchor_pos: Vector2 = Vector2(anchor.get("pos", target_members[0]["pos"]))
+	var rejoined: bool = false
+	for s in g.hostiles:
+		if not bool(s.get("alive", false)):
+			continue
+		if int(s.get("formation_id", 0)) > 0:
+			continue
+		if bool(s.get("ai_withdraw", false)) or str(s.get("ai_escort_of", "")) != "":
+			continue
+		if StealthType.active(s) or str(s.get("silent", "loud")) != "loud":
+			continue
+		if float(g._health_fraction(s)) < 0.60 or str(g._disabled_reason(s)) != "":
+			continue
+		if Vector2(s["pos"]).distance_to(anchor_pos) > 70.0:
+			continue
+		s["formation_id"] = target_fid
+		s.erase("dest")
+		target_members.append(s)
+		rejoined = true
+	if rejoined:
+		g._plan_formation(target_fid, target_members, true)
 
 
 # Build 99 enemy parity: pick special missile loadouts (Extended-Range, EW / Jammer, Stealth) for AI salvos.
@@ -393,32 +445,56 @@ func _ai_assign_special_missiles() -> void:
 				order["n"] = mini(int(order["n"]), 6)
 
 
-# Build 97 enemy parity: enemy ships in formations share CM cover, escorts adapt PD reserves,
-# and undetected light enemy ships can run silent while closing from long range.
+# Build 97 / 199 enemy parity: enemy ships in formations share CM cover, escorts adapt PD reserves,
+# and undetected light/medium enemy ships can run silent or go wedge-down dark for ambushes.
 func _ai_manage_stealth_and_escorts() -> void:
-	var any_seen: bool = false
-	for s in g.hostiles:
-		if bool(s["alive"]) and g.contact_manager.is_currently_detected("friendly", str(s["id"])):
-			any_seen = true
-			break
+	var live_hostiles: int = 0
+	for hs in g.hostiles:
+		if bool(hs["alive"]):
+			live_hostiles += 1
 	for s in g.hostiles:
 		if not bool(s["alive"]):
 			continue
+		var sid: String = str(s["id"])
 		var in_form: bool = not g._formation_of(s).is_empty()
 		var is_esc: bool = str(s.get("ai_escort_of", "")) != ""
 		s["cm_cover"] = in_form or is_esc
 		var self_threat: bool = g._ship_under_threat(s, g.SCREEN_SELF_THREAT_RANGE)
 		s["escort_pd_reserve"] = 50 if (is_esc and self_threat) else (25 if self_threat else 0)
-		# Light enemy ships starting far out and undetected may run silent until closing inside firing range.
-		var target = g._target_of(s)
-		var dist_t: float = Vector2(s["pos"]).distance_to(g._ai_believed_pos(target)) if not target.is_empty() else 999.0
-		var pers: String = str(s.get("captain", {}).get("personality", "steady"))
-		var light_hull: bool = int(s.get("hull_max", 200)) <= 160
-		if not any_seen and light_hull and dist_t > g.AI_FIRE_RANGE + 20.0 and pers in ["cautious", "steady", "compassionate"] and not _ai_under_fire(s):
+		var ship_seen: bool = bool(g.contact_manager.is_currently_detected("friendly", sid))
+		var target: Dictionary = g._target_of(s)
+		var believed: Vector2 = g._ai_believed_pos(target) if not target.is_empty() else Vector2(s["pos"])
+		var dist_t: float = Vector2(s["pos"]).distance_to(believed) if not target.is_empty() else 999.0
+		var to_tgt: Vector2 = (believed - Vector2(s["pos"])).normalized() if dist_t > 0.1 else Vector2.RIGHT
+		var closing: float = Vector2(s["vel"]).dot(to_tgt)
+		var pers: String = str((s.get("captain", {}) as Dictionary).get("personality", "steady"))
+		var light_hull: bool = int(s.get("hull_max", 200)) <= 180
+		var under_fire_ship: bool = float(g._health_fraction(s)) < 0.99 or self_threat
+		var withdrawing_ship: bool = bool(s.get("ai_withdraw", false)) or bool(s.get("withdrawing", false))
+		# Build 199: Wedge-down dark ambush for undetected lone flankers coasting toward the player.
+		if StealthType.is_dark(s):
+			if ship_seen or under_fire_ship or withdrawing_ship or dist_t <= float(g.AI_FIRE_RANGE) + 35.0:
+				if StealthType.wake(s, float(g.game_time)):
+					g._record_event("stealth", {"ship_id": sid, "mode": StealthType.mode(s)})
+			continue
+		if StealthType.is_waking(s):
+			continue
+		if not ship_seen and light_hull and not in_form and not is_esc and live_hostiles >= 2 \
+				and not withdrawing_ship and not under_fire_ship and not QShipOpsType.is_disguised(s) \
+				and dist_t > float(g.AI_FIRE_RANGE) + 45.0 and closing >= 0.8 and pers in ["cautious", "steady"]:
+			if StealthType.go_dark(s):
+				g.sensor_contact_ops._apply_dark(s)
+				g._record_event("stealth", {"ship_id": sid, "mode": StealthType.mode(s)})
+				continue
+		# Per-ship silent running while undetected outside firing range (even if heavier consorts are spotted).
+		if not ship_seen and light_hull and not withdrawing_ship and dist_t > float(g.AI_FIRE_RANGE) + 15.0 \
+				and pers in ["cautious", "steady", "compassionate"] and not under_fire_ship:
 			if SilentRunningType.mode(s) == "loud":
 				SilentRunningType.go_silent(s)
-		elif SilentRunningType.is_silent(s) and (dist_t <= g.AI_FIRE_RANGE or any_seen or _ai_under_fire(s)):
-			SilentRunningType.go_loud(s, g.game_time)
+				g._record_event("silent_running", {"ship_id": sid, "mode": "silent"})
+		elif SilentRunningType.is_silent(s) and (dist_t <= float(g.AI_FIRE_RANGE) or ship_seen or under_fire_ship or withdrawing_ship):
+			SilentRunningType.go_loud(s, float(g.game_time))
+			g._record_event("silent_running", {"ship_id": sid, "mode": "waking"})
 
 
 # Build 97 enemy parity (C3.17): when 2+ enemy ships in light-speed comms range plan to fire on the
@@ -487,3 +563,100 @@ func _ai_coordinate_linked_salvos() -> void:
 			entry["order"]["link_id"] = lid
 			entry["order"]["ballistic"] = any_ball
 			entry["order"]["activation_delay"] = act_d
+
+
+# Build 199 enemy parity: Time-on-Target (ToT) synchronization for 2+ unlinked enemy ships
+# engaging the same target from meaningfully different ranges using MissileController.tot_launch_plan().
+func _ai_coordinate_tot_salvos() -> void:
+	var by_target: Dictionary = {}
+	for s in g.hostiles:
+		if not bool(s["alive"]) or not StealthType.weapons_on(s):
+			continue
+		var first_order: Dictionary = {}
+		for order_item in (s.get("ai_fire_plan", []) as Array):
+			var order: Dictionary = order_item
+			if int(order.get("link_id", 0)) > 0:
+				continue
+			if str(order.get("missile_type", "standard")) in ["ew", "probe"]:
+				continue
+			if float(order.get("t", 99.0)) <= 1.0:
+				first_order = order
+				break
+		if first_order.is_empty():
+			continue
+		var tid: String = str(first_order.get("target_id", ""))
+		if tid == "":
+			continue
+		if not by_target.has(tid):
+			by_target[tid] = []
+		(by_target[tid] as Array).append({"ship": s, "order": first_order})
+	var drive_spd: float = float(g.MISSILE_SPEED)
+	var ball_spd: float = float(g.BALLISTIC_LAUNCH_SPEED)
+	var cyc_s: float = float(g.CYCLE_SECONDS)
+	var gt: float = float(g.game_time)
+	for tid_key in by_target.keys():
+		var entries: Array = by_target[tid_key]
+		if entries.size() < 2:
+			continue
+		var target: Dictionary = g._ship(str(tid_key))
+		if target.is_empty() or not bool(target.get("alive", false)):
+			continue
+		var tgt_pos: Vector2 = Vector2(target["pos"])
+		var tgt_vel: Vector2 = Vector2(target["vel"])
+		var min_d: float = INF
+		var max_d: float = 0.0
+		var ship_entries: Array = []
+		for item in entries:
+			var entry: Dictionary = item
+			var sh: Dictionary = entry["ship"]
+			var ord: Dictionary = entry["order"]
+			var sp: Vector2 = Vector2(sh["pos"])
+			var d: float = sp.distance_to(tgt_pos)
+			min_d = minf(min_d, d)
+			max_d = maxf(max_d, d)
+			var m_type: String = str(ord.get("missile_type", "standard"))
+			var m_size: int = int(sh.get("missile_size", 1))
+			var tech_d: Dictionary = sh.get("strategic_tech", {})
+			var endur: float = MissileControllerType.powered_endurance_for_size(m_size) * MissileTypesType.endurance_mult(m_type) * float(tech_d.get("endurance_mult", 1.0))
+			ship_entries.append({
+				"ship": sh,
+				"order": ord,
+				"pos": sp,
+				"vel": Vector2(sh["vel"]),
+				"target_pos": tgt_pos,
+				"target_vel": tgt_vel,
+				"endurance": endur,
+			})
+		if max_d - min_d < 12.0:
+			continue
+		var desired_imp: float = MissileControllerType.auto_tot_impact_delay(
+			ship_entries, 0.0, false, 0.0, drive_spd, ball_spd)
+		var planned: Array = []
+		for se_item in ship_entries:
+			var se: Dictionary = se_item
+			var plan: Dictionary = MissileControllerType.tot_launch_plan(
+				Vector2(se["pos"]), Vector2(se["vel"]), tgt_pos, tgt_vel,
+				desired_imp, false, 0.0, drive_spd, ball_spd, cyc_s, float(se["endurance"]))
+			if bool(plan["feasible"]) and bool(plan["within_cycle"]) and bool(plan["within_endurance"]):
+				planned.append({"ship": se["ship"], "order": se["order"], "plan": plan})
+		if planned.size() < 2:
+			continue
+		var detected_n: int = 0
+		for p_item in planned:
+			var p_rec: Dictionary = p_item
+			var sh_p: Dictionary = p_rec["ship"]
+			var ord_p: Dictionary = p_rec["order"]
+			var pl: Dictionary = p_rec["plan"]
+			var l_delay: float = float(pl["launch_delay"])
+			var use_ball: bool = bool(pl["use_ballistic"])
+			var use_act: float = float(pl["use_activation"]) if use_ball else 0.0
+			ord_p["t"] = l_delay
+			ord_p["ballistic"] = use_ball
+			ord_p["activation_delay"] = use_act
+			ord_p["activation_time"] = gt + l_delay + use_act
+			ord_p["tot_sync"] = true
+			if bool(g.contact_manager.is_currently_detected("friendly", str(sh_p["id"]))):
+				detected_n += 1
+		g._record_event("ai_tot_sync", {"target_id": str(tid_key), "ships": planned.size(), "impact_delay": desired_imp})
+		if detected_n >= 2:
+			g._log("[color=#ff9070]Enemy task group coordinates a Time-on-Target volley (%d ships) timed to impact %s together.[/color]" % [planned.size(), g._shown_name(target)])

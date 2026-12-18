@@ -25,7 +25,7 @@ const ENTRY_VECTORS := {
 
 # Build 142: Variable Task-Force Transit Speed governed by the slowest hull class in the fleet
 const CLASS_SPEED_MULT := {
-	"dd": 1.22, "ff": 1.22, "lac": 1.25, "scout": 1.25,
+	"dd": 1.22, "ff": 1.22, "lac": 1.25, "scout": 1.32, "sc": 1.32, "pathfinder": 1.32,
 	"cl": 1.15, "cl_p": 1.12, "ca": 1.08, "bc": 1.05, "bc_p": 1.02,
 	"bb": 0.95, "dn": 0.92, "sd": 0.85, "sd_p": 0.84, "clac": 0.85,
 	"freighter": 0.78, "tender": 0.80, "colony_ship": 0.75, "qship": 0.92,

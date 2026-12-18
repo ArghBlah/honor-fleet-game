@@ -26,15 +26,19 @@ static func beam_values(text: String) -> Array:
 	return out
 
 
-# The longest range at which any of this ship's beams still does damage.
+# The longest range at which any of this ship's beams (including ET / Grav Lance) still does damage.
 static func beam_reach(sh: Dictionary) -> int:
 	var best := 0
-	var mounts: Dictionary = sh.get("data", {}).get("mounts", {})
+	var mounts: Dictionary = (sh.get("data", {}) as Dictionary).get("mounts", {}) as Dictionary
 	for mname in mounts.keys():
 		var m: Dictionary = mounts[mname]
-		for key in ["laser_damage", "graser_damage"]:
+		for key in ["laser_damage", "graser_damage", "energy_torpedo_damage"]:
 			if m.has(key):
 				best = maxi(best, beam_values(str(m[key])).size())
+		if m.has("energy_torpedoes") and int(m.get("energy_torpedoes", 0)) > 0:
+			best = maxi(best, 3)
+		if m.has("grav_lance_damage") or int(m.get("grav_lances", m.get("grav_lance", 0))) > 0:
+			best = maxi(best, 1)
 	return best
 
 
@@ -75,11 +79,22 @@ func fire_beams(shooter: Dictionary, target: Dictionary) -> void:
 	var hits: Array = []
 	var total := 0
 	var has_graser := false
+	var gl_fired: int = 0
+	var et_fired: int = 0
 	var mounts: Dictionary = shooter["data"].get("mounts", {})
+	var tech_beam_bonus := int((shooter.get("strategic_tech", {}) as Dictionary).get("beam_bonus", 0))
 	for mname in mounts.keys():
 		var m: Dictionary = mounts[mname]
 		if not bool(g._mount_bears(shooter, str(mname), target)):
 			continue
+		# Build 204 (SITS C6.342): Grav Lance fires FIRST at point-blank range (0-1) to strip sidewalls before ETs/beams
+		if r <= 1:
+			var gl_cnt: int = DamageResolverType.beams_left(shooter, str(mname), "grav_lance")
+			for _gi in range(gl_cnt):
+				hits.append({"damage": 6 + tech_beam_bonus, "span": 1, "grav_lance": true, "strip_boxes": 2})
+				gl_fired += 1
+				has_graser = true
+				total += 6
 		for key in ["laser", "graser"]:
 			if not m.has(key + "_damage"):
 				continue
@@ -90,14 +105,37 @@ func fire_beams(shooter: Dictionary, target: Dictionary) -> void:
 				continue
 			if key == "graser" and count > 0:
 				has_graser = true
-			var tech_beam_bonus := int((shooter.get("strategic_tech", {}) as Dictionary).get("beam_bonus", 0))
 			for _i in range(count):
 				var dmg: int = int(vals[idx]) + tech_beam_bonus
 				# C6.33: lasers span 1 column, grasers 3.
 				hits.append({"damage": dmg, "span": 3 if key == "graser" else 1})
 				total += dmg
+		# Build 204 (SITS C6.341): Energy Torpedo — no range halving (C4.12), blocked by intact sidewalls, 3d10-low hits, span 5, double depth
+		var et_cnt: int = DamageResolverType.beams_left(shooter, str(mname), "energy_torpedo")
+		if et_cnt > 0:
+			var et_vals: Array = beam_values(str(m.get("energy_torpedo_damage", "8/6/4ET")))
+			var et_idx: int = 0 if r <= 1 else r - 1
+			if not et_vals.is_empty() and et_idx < et_vals.size():
+				var et_dmg: int = int(et_vals[et_idx]) + tech_beam_bonus
+				for _ei in range(et_cnt):
+					var r1: int = g.rng.randi_range(1, 10)
+					var r2: int = g.rng.randi_range(1, 10)
+					var r3: int = g.rng.randi_range(1, 10)
+					var sub_hits: int = mini(r1, mini(r2, r3))
+					et_fired += 1
+					has_graser = true
+					for _sh in range(sub_hits):
+						hits.append({"damage": et_dmg, "span": 5, "energy_torpedo": true, "double_depth": true})
+						total += et_dmg
 	if not hits.is_empty():
 		(g.beam_effects as Array).append({"from": shooter, "to": target, "age": 0.0, "duration": 0.45, "count": hits.size(), "graser": has_graser})
+		if gl_fired > 0 or et_fired > 0:
+			var sp_tags: PackedStringArray = PackedStringArray()
+			if gl_fired > 0:
+				sp_tags.append("%d Grav Lance%s" % [gl_fired, "" if gl_fired == 1 else "s"])
+			if et_fired > 0:
+				sp_tags.append("%d Energy Torpedo%s" % [et_fired, "" if et_fired == 1 else "es"])
+			g._log("[color=#ff9cff]%s fires %s at %s (range %d)!" % [str(shooter["name"]), " + ".join(sp_tags), str(target["name"]), r] + "[/color]")
 		if g.tactical_audio != null and (not bool(g._is_hostile(shooter)) or bool(g._detected_ship(shooter))):
 			g.tactical_audio.play("beam_graser" if has_graser else "beam_laser", Vector2(shooter["pos"]), clampf(0.85 + float(hits.size()) * 0.08, 0.85, 1.35))
 		if not bool(g._is_hostile(shooter)) and g.has_method("_chatter_emit"):

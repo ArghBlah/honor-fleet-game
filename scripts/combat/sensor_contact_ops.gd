@@ -169,9 +169,13 @@ func _stealth_ready_left(s: Dictionary) -> float:
 
 
 func _detect_range(base: float, t: Dictionary) -> float:
+	var eff_base: float = base
+	var t_data: Dictionary = t.get("data", {}) as Dictionary
+	if bool(t_data.get("is_manned_scout", false)) or str(t_data.get("type", "")) == "SC":
+		eff_base *= float(t_data.get("stealth_mult", 0.60))
 	if StealthType.active(t):
-		return StealthType.detect_range(base, t, float(g.game_time))
-	return SilentRunningType.detect_range(base, t)
+		return StealthType.detect_range(eff_base, t, float(g.game_time))
+	return SilentRunningType.detect_range(eff_base, t)
 
 
 func _ship_drive_factor(s: Dictionary) -> float:

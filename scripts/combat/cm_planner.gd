@@ -47,13 +47,49 @@ static func pick(candidates: Array) -> int:
 	return best
 
 
+# Build 200: Trailing-salvo reserve — if a much larger wave is arriving right behind the picked
+# salvo on the same target (within CM reload/engagement overlap), cap or hold CM array share so
+# the defender is not caught dry by the main wave. Returns 0..100 max share cap.
+static func trailing_salvo_cap(candidates: Array, pick_idx: int) -> int:
+	if pick_idx < 0 or pick_idx >= candidates.size():
+		return 100
+	var c1: Dictionary = candidates[pick_idx]
+	var leakers1: float = float(c1.get("leakers", 0.0))
+	var eta1: float = float(c1.get("eta", 0.0))
+	var tid1: String = str(c1.get("target_id", ""))
+	var self1: bool = bool(c1.get("self", false))
+	var cap: int = 100
+	for j in range(candidates.size()):
+		if j == pick_idx:
+			continue
+		var c2: Dictionary = candidates[j]
+		var tid2: String = str(c2.get("target_id", ""))
+		var same_tgt: bool = (tid1 != "" and tid1 == tid2) or (tid1 == "" and tid2 == "" and bool(c2.get("self", false)) == self1)
+		if not same_tgt:
+			continue
+		var eta2: float = float(c2.get("eta", 0.0))
+		var dt: float = eta2 - eta1
+		if dt <= 0.0 or dt > 12.0:
+			continue
+		var leakers2: float = float(c2.get("leakers", 0.0))
+		if leakers2 < maxf(leakers1 * 1.6, leakers1 + 3.0):
+			continue
+		if leakers1 <= 1.5 and dt <= 4.0:
+			return 0
+		if leakers2 >= leakers1 * 2.5:
+			cap = mini(cap, 30)
+		else:
+			cap = mini(cap, 50)
+	return cap
+
+
 # Share (10..100, steps of 10) to commit, or 0 to hold.
 #   kills_by_share: expected kills for shares 10, 20, ... 100 (10 entries)
 #   cost_by_share:  countermissiles each of those shares uses (10 entries)
 #   spare:          countermissiles above the reserve
-static func choose_share(posture: String, leakers: float, kills_by_share: Array, cost_by_share: Array, spare: int) -> int:
+static func choose_share(posture: String, leakers: float, kills_by_share: Array, cost_by_share: Array, spare: int, max_share_override: int = 100) -> int:
 	var row: Array = POSTURE_GOAL.get(posture, [0.0, 0])
-	var cap := int(row[1])
+	var cap: int = mini(int(row[1]), clampi(max_share_override, 0, 100))
 	if cap <= 0 or leakers <= 0.0:
 		return 0
 	var goal := maxf(1.0, leakers * float(row[0]))
@@ -83,12 +119,13 @@ static func sanitize_custom_table(raw: Variant) -> Dictionary:
 	return {"small_pct": sm, "med_pct": md, "large_pct": lg, "reserve_pct": rv, "cover_escorts": cov}
 
 
-static func choose_share_custom(table: Dictionary, salvo_n: int, leakers: float, kills_by_share: Array, cost_by_share: Array, spare: int) -> int:
+static func choose_share_custom(table: Dictionary, salvo_n: int, leakers: float, kills_by_share: Array, cost_by_share: Array, spare: int, max_share_override: int = 100) -> int:
 	var cap: int = int(table.get("small_pct", 30))
 	if salvo_n >= 11:
 		cap = int(table.get("large_pct", 100))
 	elif salvo_n >= 5:
 		cap = int(table.get("med_pct", 60))
+	cap = mini(cap, clampi(max_share_override, 0, 100))
 	if cap <= 0 or leakers <= 0.0 or spare <= 0:
 		return 0
 	var goal: float = maxf(1.0, leakers * 0.85)

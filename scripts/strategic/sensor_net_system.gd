@@ -55,6 +55,11 @@ const REPAIR_DAYS_PER_SAT := 10.0
 const REPOSITION_COST_CR_PER_SAT := 12
 const REPOSITION_DAYS_PER_SAT := 5.0
 const DEFAULT_FOULING_DAYS := 28.0
+const GRAVITIC_CONVERT_CR := 60
+const GRAVITIC_CONVERT_SPARES := 8
+const GRAVITIC_CONVERT_DAYS := 10.0
+const HACK_PURGE_CR := 20
+const HACK_DURATION_DAYS := 45.0
 
 
 static func tier_def(tier: int) -> Dictionary:
@@ -96,6 +101,18 @@ static func init_system_nets(state) -> void:
 			sys["sensor_fouled_total_days"] = 0.0
 		if not sys.has("sensor_fouled_by"):
 			sys["sensor_fouled_by"] = ""
+		if not sys.has("sensor_gravitic_pulse"):
+			sys["sensor_gravitic_pulse"] = false
+		if not sys.has("sensor_hacked_by"):
+			sys["sensor_hacked_by"] = ""
+		if not sys.has("sensor_hack_mode"):
+			sys["sensor_hack_mode"] = ""
+		if not sys.has("sensor_hack_days_left"):
+			sys["sensor_hack_days_left"] = 0.0
+		if not sys.has("sensor_hack_detected"):
+			sys["sensor_hack_detected"] = false
+		if not sys.has("sensor_hack_op") or typeof(sys["sensor_hack_op"]) != TYPE_DICTIONARY:
+			sys["sensor_hack_op"] = {}
 		if not sys.has("sensor_work") or typeof(sys["sensor_work"]) != TYPE_DICTIONARY:
 			sys["sensor_work"] = {}
 		if not sys.has("sensor_custom_slots") or typeof(sys["sensor_custom_slots"]) != TYPE_DICTIONARY:
@@ -428,7 +445,7 @@ static func step_days(state, dt_days: float) -> void:
 			var sname := str(sys["name"])
 			work["days_done"] = float(work.get("days_done", 0.0)) + dt_days
 			var b_queue: Array = work.get("buoy_queue", []) as Array
-			var def_d_per: float = UPGRADE_DAYS_PER_SAT if w_kind == "upgrade" else (REPOSITION_DAYS_PER_SAT if w_kind == "reposition" else REPAIR_DAYS_PER_SAT)
+			var def_d_per: float = UPGRADE_DAYS_PER_SAT if w_kind == "upgrade" else (REPOSITION_DAYS_PER_SAT if w_kind == "reposition" else (GRAVITIC_CONVERT_DAYS if w_kind == "gravitic" else REPAIR_DAYS_PER_SAT))
 			var d_per := maxf(1.0, float(work.get("days_per_buoy", def_d_per)))
 			var b_idx := int(work.get("buoy_idx", 0))
 			var b_done := float(work.get("buoy_days_done", 0.0)) + dt_days
@@ -475,10 +492,15 @@ static func step_days(state, dt_days: float) -> void:
 							var p_d: Dictionary = (pend_fin as Dictionary)[pk] as Dictionary
 							cslots_fin[str(pk)] = p_d.duplicate(true)
 					state.add_log("%s sensor buoy repositioning complete — updated constellation coverage online." % sname)
+				elif w_kind == "gravitic":
+					sys["sensor_gravitic_pulse"] = true
+					state.add_log("%s Sensor Net converted to Gravitic Pulse tech — zero-lag FTL telemetry & hardened encryption online!" % sname)
 				else:
 					sys["sensor_sats_damaged"] = 0
 					state.add_log("%s sensor satellite replacement complete — full early-warning coverage restored." % sname)
 				sys["sensor_work"] = {}
+		# 3. Build 203: Advance 4X system sensor-net hacking ops, discovery, and pirate/AI parity
+		_step_system_hacking(state, sid, sys, dt_days)
 
 
 static func monthly_upkeep_for_faction(state, faction_id: String) -> int:
@@ -553,6 +575,9 @@ static func build_orrery_satellites(sys: Dictionary, sys_id: String, hl_r: float
 	var owner := str(sys.get("owner", ""))
 	var fouled := float(sys.get("sensor_fouled_days", 0.0)) > 0.01
 	var fouled_by := str(sys.get("sensor_fouled_by", ""))
+	var gp_net: bool = bool(sys.get("sensor_gravitic_pulse", false))
+	var hacked_by: String = str(sys.get("sensor_hacked_by", ""))
+	var hack_det: bool = bool(sys.get("sensor_hack_detected", false))
 	var raw_cs = sys.get("sensor_custom_slots", {})
 	var cslots: Dictionary = raw_cs as Dictionary if typeof(raw_cs) == TYPE_DICTIONARY else {}
 	var slots := constellation_slots(slot_tier, sys_id, hl_r, prim_r, wh_node, cslots)
@@ -560,7 +585,7 @@ static func build_orrery_satellites(sys: Dictionary, sys_id: String, hl_r: float
 		var sl: Dictionary = slots[idx]
 		out.append({
 			"id": "%s_sat_%d" % [sys_id, idx + 1],
-			"name": "Recon Buoy #%d (%s)" % [idx + 1, str(sl["role"])],
+			"name": "%s #%d (%s)" % ["Gravitic Buoy" if gp_net else "Recon Buoy", idx + 1, str(sl["role"])],
 			"role": str(sl["role"]),
 			"owner": owner,
 			"tier": ping_tier,
@@ -569,5 +594,321 @@ static func build_orrery_satellites(sys: Dictionary, sys_id: String, hl_r: float
 			"phase": float(idx) * 0.95,
 			"fouled": fouled,
 			"fouled_by": fouled_by,
+			"gravitic_pulse": gp_net,
+			"hacked_by": hacked_by,
+			"hack_detected": hack_det,
 		})
 	return out
+
+
+# --- Build 203: Gravitic Pulse Net Conversion & 4X System Sensor-Net Hacking ---
+
+static func _emp_has_gravitic_pulse(state, faction_id: String) -> bool:
+	if state == null or not state.empires.has(faction_id):
+		return false
+	var emp: Dictionary = state.empires[faction_id]
+	if not emp.has("bures") or typeof(emp["bures"]) != TYPE_DICTIONARY:
+		return false
+	var br: Dictionary = emp["bures"]
+	var levels: Dictionary = br.get("levels", {}) if typeof(br.get("levels", null)) == TYPE_DICTIONARY else {}
+	return int(levels.get("sensors", 0)) >= 2
+
+
+static func convert_to_gravitic_pulse(state, faction_id: String, sys_id: String) -> Dictionary:
+	if state == null or not state.systems.has(sys_id) or not state.empires.has(faction_id):
+		return {"ok": false, "msg": "Invalid system or empire."}
+	var sys: Dictionary = state.systems[sys_id]
+	if str(sys.get("owner", "")) != faction_id:
+		return {"ok": false, "msg": "Only owned systems can convert their sensor net to Gravitic Pulse."}
+	if not _emp_has_gravitic_pulse(state, faction_id):
+		return {"ok": false, "msg": "Requires BuRes Sensors Lv 2 (FTL Graviton Pulse Filtering)."}
+	if clampi(int(sys.get("sensor_net_tier", 0)), 0, MAX_TIER) <= 0:
+		return {"ok": false, "msg": "Deploy at least a Tier 1 Sensor Net first."}
+	if bool(sys.get("sensor_gravitic_pulse", false)):
+		return {"ok": false, "msg": "%s Sensor Net already uses Gravitic Pulse tech." % str(sys["name"])}
+	if not active_work(sys).is_empty():
+		return {"ok": false, "msg": "%s already has a sensor maintenance tender deployed." % str(sys["name"])}
+	var emp: Dictionary = state.empires[faction_id]
+	if float(emp.get("treasury", 0.0)) < float(GRAVITIC_CONVERT_CR):
+		return {"ok": false, "msg": "Insufficient Treasury (%d Cr required)." % GRAVITIC_CONVERT_CR}
+	if int(emp.get("spares", 0)) < GRAVITIC_CONVERT_SPARES:
+		return {"ok": false, "msg": "Insufficient Spares (%d Sp required)." % GRAVITIC_CONVERT_SPARES}
+	emp["treasury"] = float(emp["treasury"]) - float(GRAVITIC_CONVERT_CR)
+	emp["spares"] = int(emp["spares"]) - GRAVITIC_CONVERT_SPARES
+	var sname: String = str(sys["name"])
+	sys["sensor_work"] = {
+		"kind": "gravitic",
+		"faction": faction_id,
+		"target_tier": clampi(int(sys.get("sensor_net_tier", 1)), 1, MAX_TIER),
+		"buoy_queue": [0],
+		"buoy_idx": 0,
+		"sats_deployed": 0,
+		"sats_to_deploy": 1,
+		"days_per_buoy": GRAVITIC_CONVERT_DAYS,
+		"buoy_days_done": 0.0,
+		"days_done": 0.0,
+		"days_total": GRAVITIC_CONVERT_DAYS,
+		"ship_name": "MV %s Gravitic Tender" % sname,
+		"target_angle": float(abs(hash(sys_id + "_gp")) % 360) * (PI / 180.0),
+	}
+	var msg: String = "%s dispatched MV %s Gravitic Tender to convert sensor net to Gravitic Pulse (%d Cr, %d Sp · %.0fd)." % [sname, sname, GRAVITIC_CONVERT_CR, GRAVITIC_CONVERT_SPARES, GRAVITIC_CONVERT_DAYS]
+	state.add_log(msg)
+	return {"ok": true, "msg": msg, "days": GRAVITIC_CONVERT_DAYS}
+
+
+static func best_fleet_ewo_officer(flt: Dictionary) -> Dictionary:
+	var best_name: String = "Fleet EWO"
+	var best_skill: float = 1.0
+	var adm: Dictionary = flt.get("admiral", {}) if typeof(flt.get("admiral", null)) == TYPE_DICTIONARY else {}
+	if not adm.is_empty():
+		var ask: float = float(adm.get("skill", adm.get("level", 1.0)))
+		if ask > best_skill:
+			best_skill = ask
+			best_name = str(adm.get("name", "Flag EWO"))
+	for sh_raw in (flt.get("ships", []) as Array):
+		if typeof(sh_raw) != TYPE_DICTIONARY:
+			continue
+		var sh: Dictionary = sh_raw
+		var crew_d: Dictionary = sh.get("crew", {}) if typeof(sh.get("crew", null)) == TYPE_DICTIONARY else {}
+		var ewo_v: float = float(crew_d.get("ewo", sh.get("ewo_grade", 0.0)))
+		var cap_d: Dictionary = sh.get("captain", {}) if typeof(sh.get("captain", null)) == TYPE_DICTIONARY else {}
+		var cap_sk: float = float(cap_d.get("skill", cap_d.get("level", 1.0)))
+		var eff_sk: float = maxf(ewo_v + 1.0, cap_sk)
+		if eff_sk > best_skill:
+			best_skill = eff_sk
+			best_name = "%s EWO" % str(sh.get("name", "Ship")) if ewo_v + 1.0 >= cap_sk else str(cap_d.get("name", str(sh.get("name", "Ship"))))
+	return {"name": best_name, "skill": clampf(best_skill, 0.5, 4.5)}
+
+
+static func intel_apparatus_score(state, faction_id: String, is_defender: bool) -> int:
+	if state == null:
+		return 1
+	if faction_id == "pirates":
+		return 2
+	var score: int = 0
+	if state.empires.has(faction_id):
+		var emp: Dictionary = state.empires[faction_id]
+		if emp.has("bures") and typeof(emp["bures"]) == TYPE_DICTIONARY:
+			var levels: Dictionary = (emp["bures"] as Dictionary).get("levels", {}) as Dictionary
+			score += int(levels.get("sensors", 0))
+	if faction_id == str(state.player_faction) and typeof(state.oni) == TYPE_DICTIONARY:
+		var caps: Dictionary = (state.oni as Dictionary).get("capabilities", {}) as Dictionary
+		score += int(caps.get("counter_intel" if is_defender else "sigint", 0))
+	else:
+		score += 1
+	return score
+
+
+static func is_sat_bypassed_for(sys: Dictionary, attacker_faction: String) -> bool:
+	if is_system_fouled_for(sys, attacker_faction):
+		return true
+	if attacker_faction == "":
+		return false
+	return str(sys.get("sensor_hacked_by", "")) == attacker_faction and float(sys.get("sensor_hack_days_left", 0.0)) > 0.01
+
+
+static func has_traffic_tap(sys: Dictionary, viewer_faction: String) -> bool:
+	if viewer_faction == "":
+		return false
+	var hm: String = str(sys.get("sensor_hack_mode", ""))
+	return str(sys.get("sensor_hacked_by", "")) == viewer_faction and float(sys.get("sensor_hack_days_left", 0.0)) > 0.01 and (hm == "tap" or hm == "tamper")
+
+
+static func has_signal_tamper(sys: Dictionary, viewer_faction: String) -> bool:
+	if viewer_faction == "":
+		return false
+	return str(sys.get("sensor_hacked_by", "")) == viewer_faction and float(sys.get("sensor_hack_days_left", 0.0)) > 0.01 and str(sys.get("sensor_hack_mode", "")) == "tamper"
+
+
+static func active_tamper_faction(sys: Dictionary, victim_faction: String) -> String:
+	if victim_faction == "":
+		return ""
+	var by: String = str(sys.get("sensor_hacked_by", ""))
+	if by == "" or by == victim_faction:
+		return ""
+	if float(sys.get("sensor_hack_days_left", 0.0)) <= 0.01:
+		return ""
+	if str(sys.get("sensor_hack_mode", "")) != "tamper":
+		return ""
+	return by
+
+
+static func can_traffic_tap(state, faction_id: String) -> bool:
+	if state == null:
+		return false
+	if faction_id == str(state.player_faction) and typeof(state.oni) == TYPE_DICTIONARY:
+		var caps: Dictionary = (state.oni as Dictionary).get("capabilities", {}) as Dictionary
+		return int(caps.get("sigint", 0)) >= 2
+	if faction_id != "" and faction_id != "pirates" and state.empires.has(faction_id):
+		var emp: Dictionary = state.empires[faction_id]
+		var br: Dictionary = emp.get("bures", {}) if typeof(emp.get("bures", null)) == TYPE_DICTIONARY else {}
+		var lvls: Dictionary = br.get("levels", {}) if typeof(br.get("levels", null)) == TYPE_DICTIONARY else {}
+		return int(lvls.get("sensors", 0)) >= 2
+	return false
+
+
+static func can_signal_tamper(state, faction_id: String) -> bool:
+	if state == null:
+		return false
+	if faction_id == str(state.player_faction) and typeof(state.oni) == TYPE_DICTIONARY:
+		var caps: Dictionary = (state.oni as Dictionary).get("capabilities", {}) as Dictionary
+		var sig_lv: int = int(caps.get("sigint", 0))
+		var bo_lv: int = int(caps.get("black_ops", 0))
+		return sig_lv >= 3 or (sig_lv >= 2 and bo_lv >= 1)
+	if faction_id != "" and faction_id != "pirates" and state.empires.has(faction_id):
+		var emp: Dictionary = state.empires[faction_id]
+		var br: Dictionary = emp.get("bures", {}) if typeof(emp.get("bures", null)) == TYPE_DICTIONARY else {}
+		var lvls: Dictionary = br.get("levels", {}) if typeof(br.get("levels", null)) == TYPE_DICTIONARY else {}
+		return int(lvls.get("sensors", 0)) >= 3
+	return false
+
+
+static func start_system_hack(state, fleet_id: String, sys_id: String, mode: String = "ghost") -> Dictionary:
+	if state == null or not state.fleets.has(fleet_id) or not state.systems.has(sys_id):
+		return {"ok": false, "msg": "Invalid fleet or star system."}
+	var flt: Dictionary = state.fleets[fleet_id]
+	var sys: Dictionary = state.systems[sys_id]
+	var f_fac: String = str(flt.get("faction", ""))
+	var s_owner: String = str(sys.get("owner", ""))
+	if s_owner == "" or s_owner == f_fac:
+		return {"ok": false, "msg": "No foreign sensor net to hack in %s." % str(sys["name"])}
+	if effective_sat_count(sys) <= 0:
+		return {"ok": false, "msg": "%s has no active sensor satellites to hack." % str(sys["name"])}
+	if str(flt.get("system_id", "")) != sys_id or str(flt.get("transit_to", "")) != "":
+		return {"ok": false, "msg": "%s must be in %s to hack a system sensor buoy." % [str(flt["name"]), str(sys["name"])]}
+	var cur_op: Dictionary = sys.get("sensor_hack_op", {}) as Dictionary
+	if not cur_op.is_empty():
+		return {"ok": false, "msg": "A sensor-net intrusion is already underway in %s." % str(sys["name"])}
+	var clean_m: String = "tamper" if mode == "tamper" else ("tap" if mode == "tap" else "ghost")
+	if clean_m == "tap" and not can_traffic_tap(state, f_fac):
+		return {"ok": false, "msg": "Level 2 Traffic Tap requires ONI SIGINT & FTL Recon Nets Lv 2."}
+	if clean_m == "tamper" and not can_signal_tamper(state, f_fac):
+		return {"ok": false, "msg": "Level 3 Signal Tampering requires ONI SIGINT Lv 3 (or SIGINT Lv 2 + Black-Ops Lv 1)."}
+	var off: Dictionary = best_fleet_ewo_officer(flt)
+	var sk: float = float(off["skill"])
+	var att_i: int = intel_apparatus_score(state, f_fac, false)
+	var def_i: int = intel_apparatus_score(state, s_owner, true) + (2 if bool(sys.get("sensor_gravitic_pulse", false)) else 0)
+	var mode_extra_d: float = 2.0 if clean_m == "tamper" else (1.0 if clean_m == "tap" else 0.0)
+	var mode_pen: float = 0.10 if clean_m == "tamper" else (0.05 if clean_m == "tap" else 0.0)
+	var days_tot: float = clampf(7.0 + mode_extra_d - 0.9 * sk - 0.5 * float(att_i), 2.0, 11.5)
+	var chance: float = clampf(0.45 + 0.10 * sk + 0.08 * float(att_i - def_i) - mode_pen, 0.12, 0.95)
+	sys["sensor_hack_op"] = {
+		"fleet_id": fleet_id,
+		"faction": f_fac,
+		"officer_name": str(off["name"]),
+		"officer_skill": sk,
+		"mode": clean_m,
+		"days_done": 0.0,
+		"days_total": days_tot,
+		"chance": chance,
+	}
+	var m_desc: String = "Lv 3 Ghost + Traffic Tap + Signal Tampering" if clean_m == "tamper" else ("Lv 2 Ghost + Traffic Tap" if clean_m == "tap" else "Lv 1 Ghost Transit (satellites only)")
+	var msg: String = "%s (%s) began %s hack on %s satellites (%.1fd · ~%d%% odds)." % [str(flt["name"]), str(off["name"]), m_desc, str(sys["name"]), days_tot, roundi(chance * 100.0)]
+	if f_fac == str(state.player_faction):
+		state.add_log(msg, "intel")
+	return {"ok": true, "msg": msg, "days": days_tot, "chance": chance}
+
+
+static func reveal_system_hack(state, sys_id: String, via_sweep: bool = false) -> bool:
+	if state == null or not state.systems.has(sys_id):
+		return false
+	var sys: Dictionary = state.systems[sys_id]
+	var by: String = str(sys.get("sensor_hacked_by", ""))
+	if by == "" or bool(sys.get("sensor_hack_detected", false)):
+		return false
+	sys["sensor_hack_detected"] = true
+	if str(sys.get("owner", "")) == str(state.player_faction):
+		var src: String = "Active Sweep" if via_sweep else "ONI Counter-Intel"
+		state.add_log("%s ALERT: %s sensor net compromised (%s by %s)! Purge & re-key in System Inspector." % [src, str(sys["name"]), str(sys.get("sensor_hack_mode", "tap")).to_upper(), by.capitalize()], "alert")
+	return true
+
+
+static func purge_sensor_hack(state, faction_id: String, sys_id: String) -> Dictionary:
+	if state == null or not state.systems.has(sys_id) or not state.empires.has(faction_id):
+		return {"ok": false, "msg": "Invalid system or empire."}
+	var sys: Dictionary = state.systems[sys_id]
+	if str(sys.get("owner", "")) != faction_id:
+		return {"ok": false, "msg": "Only the system owner can purge its sensor net."}
+	if str(sys.get("sensor_hacked_by", "")) == "":
+		return {"ok": false, "msg": "%s sensor net has no active intrusion to purge." % str(sys["name"])}
+	var emp: Dictionary = state.empires[faction_id]
+	if float(emp.get("treasury", 0.0)) < float(HACK_PURGE_CR):
+		return {"ok": false, "msg": "Insufficient Treasury (%d Cr required to re-key sensor net)." % HACK_PURGE_CR}
+	emp["treasury"] = float(emp["treasury"]) - float(HACK_PURGE_CR)
+	var old_by: String = str(sys.get("sensor_hacked_by", "unknown"))
+	sys["sensor_hacked_by"] = ""
+	sys["sensor_hack_mode"] = ""
+	sys["sensor_hack_days_left"] = 0.0
+	sys["sensor_hack_detected"] = false
+	sys["sensor_fouled_days"] = 0.0
+	sys["sensor_fouled_by"] = ""
+	var msg: String = "%s sensor net purged & re-keyed (%d Cr) — %s intrusion neutralized!" % [str(sys["name"]), HACK_PURGE_CR, old_by.capitalize()]
+	if faction_id == str(state.player_faction):
+		state.add_log(msg, "intel")
+	return {"ok": true, "msg": msg}
+
+
+static func _step_system_hacking(state, sid: String, sys: Dictionary, dt_days: float) -> void:
+	# A. Advance active fleet hacking operation
+	var op: Dictionary = sys.get("sensor_hack_op", {}) as Dictionary
+	if not op.is_empty():
+		var fid: String = str(op.get("fleet_id", ""))
+		if not state.fleets.has(fid):
+			sys["sensor_hack_op"] = {}
+		else:
+			var flt: Dictionary = state.fleets[fid]
+			if str(flt.get("system_id", "")) != sid or str(flt.get("transit_to", "")) != "":
+				sys["sensor_hack_op"] = {}
+			else:
+				op["days_done"] = float(op.get("days_done", 0.0)) + dt_days
+				if float(op["days_done"]) >= float(op.get("days_total", 5.0)):
+					var att_fac: String = str(op.get("faction", ""))
+					var h_mode: String = str(op.get("mode", "ghost"))
+					var chance: float = float(op.get("chance", 0.5))
+					sys["sensor_hack_op"] = {}
+					if randf() < chance:
+						sys["sensor_hacked_by"] = att_fac
+						sys["sensor_hack_mode"] = h_mode
+						sys["sensor_hack_days_left"] = HACK_DURATION_DAYS
+						sys["sensor_hack_detected"] = false
+						if att_fac == str(state.player_faction):
+							var m_txt: String = "LV 3 GHOST + TRAFFIC TAP + SIGNAL TAMPERING" if h_mode == "tamper" else ("GHOST + TRAFFIC TAP" if h_mode == "tap" else "GHOST TRANSIT (satellites bypassed; avoid planets & stations)")
+							state.add_log("SATELLITES COMPROMISED: %s hacked %s's sensor net (%s · %.0fd)!" % [str(flt["name"]), str(sys["name"]), m_txt, HACK_DURATION_DAYS], "intel")
+					else:
+						if att_fac == str(state.player_faction):
+							state.add_log("%s failed to breach the %s sensor net — encryption held." % [str(flt["name"]), str(sys["name"])], "alert")
+	# B. Tick down active hack duration & run passive Counter-Intel discovery
+	var h_rem: float = float(sys.get("sensor_hack_days_left", 0.0))
+	if h_rem > 0.0:
+		h_rem = maxf(0.0, h_rem - dt_days)
+		sys["sensor_hack_days_left"] = h_rem
+		if h_rem <= 0.001:
+			sys["sensor_hacked_by"] = ""
+			sys["sensor_hack_mode"] = ""
+			sys["sensor_hack_days_left"] = 0.0
+			sys["sensor_hack_detected"] = false
+		else:
+			var s_owner: String = str(sys.get("owner", ""))
+			if not bool(sys.get("sensor_hack_detected", false)):
+				var ci_sc: int = intel_apparatus_score(state, s_owner, true)
+				var gp_mult: float = 2.0 if bool(sys.get("sensor_gravitic_pulse", false)) else 1.0
+				var det_p: float = clampf((0.04 + 0.025 * float(ci_sc)) * gp_mult * dt_days, 0.0, 0.45)
+				if randf() < det_p:
+					reveal_system_hack(state, sid, false)
+			elif s_owner != str(state.player_faction) and state.empires.has(s_owner):
+				if randf() < 0.22 * dt_days:
+					purge_sensor_hack(state, s_owner, sid)
+	# C. Pirates & hostile AI fleets attempt to hack uncompromised system sensor nets
+	if effective_sat_count(sys) > 0 and str(sys.get("sensor_hacked_by", "")) == "" and (sys.get("sensor_hack_op", {}) as Dictionary).is_empty():
+		var s_own: String = str(sys.get("owner", ""))
+		if s_own != "":
+			for flt_item in state.fleets_in_system(sid):
+				var fd: Dictionary = flt_item
+				var f_fac: String = str(fd.get("faction", ""))
+				if f_fac == str(state.player_faction) or f_fac == s_own:
+					continue
+				if f_fac == "pirates" or bool(state.is_hostile(f_fac, s_own)):
+					if randf() < 0.14 * dt_days:
+						var ai_mode: String = "tamper" if (f_fac != "pirates" and can_signal_tamper(state, f_fac)) else ("tap" if (f_fac != "pirates" and can_traffic_tap(state, f_fac)) else "ghost")
+						start_system_hack(state, str(fd["id"]), sid, ai_mode)
+						break

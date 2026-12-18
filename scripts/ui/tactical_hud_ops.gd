@@ -438,7 +438,7 @@ func _build_ui() -> void:
 		g.launch_spin_auto_full = int(v) >= int(g.launch_spin.max_value)
 		g._update_status()
 	)
-	g.launch_spin.tooltip_text = "Missiles in the salvo. The most the selected ship or linked group can fire at the marked time."
+	g.launch_spin.tooltip_text = "Missiles in the salvo (applies to both Fire and Manual Fire). Automatically capped to what the selected ship or group can fire."
 	weapons.add_child(g.launch_spin)
 
 	# Build 99 (Option B): Special missile type selector on the launch bar.
@@ -596,6 +596,16 @@ func _build_ui() -> void:
 	)
 	_style_check(g.drive_prio_check, "reserve", CMD_DEFENSE_COL)
 	opt_ship_vis.add_child(g.drive_prio_check)
+	g.gravitic_pulse_check = CheckBox.new()
+	g.gravitic_pulse_check.text = "Gravitic Pulse"
+	g.gravitic_pulse_check.button_pressed = g.gravitic_pulse_override
+	g.gravitic_pulse_check.tooltip_text = "FTL Graviton Pulse Filtering (BuRes Sensors Lv 2): eliminates light-speed lag on friendly probe/satellite pulse orders, echoes, and sensor reports."
+	g.gravitic_pulse_check.toggled.connect(func(on: bool) -> void:
+		g.gravitic_pulse_override = on
+		g._update_status()
+	)
+	_style_check(g.gravitic_pulse_check, "pulse", CMD_SENSORS_COL)
+	opt_ship_vis.add_child(g.gravitic_pulse_check)
 	g.bloom_check = CheckBox.new()
 	g.bloom_check.text = "Neon Glow"
 	g.bloom_check.button_pressed = true
@@ -894,7 +904,7 @@ func _build_ui() -> void:
 	g.fire_btn = Button.new()
 	g.fire_btn.text = "Manual Fire"
 	_style_cmd(g.fire_btn, "manual_fire", CMD_WEAPONS_COL)
-	g.fire_btn.tooltip_text = "Manual Fire: a full salvo at the commit from the selected ship, or from every ship in the linked group.\nPress, then right-click an enemy ship to choose the target. Right-click anywhere else and each ship fires at its own target.\nEvery ready, loaded tube that bears fires (off-bore too if that option is on). Tubes held for queued time-bar salvos are left alone.\nAmber means a salvo is set for the commit; press again to cancel."
+	g.fire_btn.tooltip_text = "Manual Fire: fires at the commit from the selected ship, or from every ship in the linked group.\nPress, then right-click an enemy ship to choose the target. Right-click anywhere else and each ship fires at its own target.\nUses the salvo-size box on the left (at max = all ready bearing tubes; dial it down for a smaller salvo). Tubes held for queued time-bar salvos are left alone.\nAmber means a salvo is set for the commit; press again to cancel."
 	g.fire_btn.pressed.connect(g._on_fire_pressed)
 	weapons.add_child(g.fire_btn)
 	# Build 76: Marine boarding craft.
@@ -927,6 +937,18 @@ func _build_ui() -> void:
 	g.pulse_menu.hide_on_checkable_item_selection = false
 	sensors.add_child(g.pulse_btn)
 
+	var hack_menu_btn := MenuButton.new()
+	g.hack_btn = hack_menu_btn
+	g.hack_btn.text = "Hack"
+	_style_cmd(g.hack_btn, "satellite", CMD_SENSORS_COL)
+	g.hack_btn.tooltip_text = "Hack a spotted enemy satellite within 65 hexes (Takeover flips it to your side; Spoof feeds 45s of false telemetry).\nUses your best in-range ship's EWO grade and BuRes Sensors bonus. Failed attempts trigger a 30s encryption lockout."
+	g.hack_menu = hack_menu_btn.get_popup()
+	g.hack_menu.add_theme_constant_override("icon_max_width", CMD_ICON_PX)
+	g.hack_menu.about_to_popup.connect(g.sensor_assets_ops._fill_hack_menu)
+	g.hack_menu.id_pressed.connect(g.sensor_assets_ops._on_hack_menu_chosen)
+	g.hack_menu.hide_on_checkable_item_selection = false
+	sensors.add_child(g.hack_btn)
+
 	g.sat_btn = Button.new()
 	g.sat_btn.text = "Satellite"
 	_style_cmd(g.sat_btn, "satellite", CMD_SENSORS_COL)
@@ -940,6 +962,12 @@ func _build_ui() -> void:
 	g.mine_btn.tooltip_text = "Lay a minefield where the selected ship is at the next commit (press again to cancel).\n%d pods of %d missiles. It identifies enemy ships within %d hexes (the red ring) and fires one pod at the nearest every %d s.\nPartly stealthy: the enemy only finds it within %d hexes, or once it fires. An enemy commander who knows of it may shoot at it before passing through. %d per ship." % [int(g.MINE_PODS), int(g.MINE_POD_MISSILES), int(g.MINE_SENSOR_RANGE), int(g.MINE_VOLLEY_GAP), int(g.MINE_DETECT_RANGE), int(g.MINES_PER_SHIP)]
 	g.mine_btn.pressed.connect(g.sensor_assets_ops._on_mine_pressed)
 	sensors.add_child(g.mine_btn)
+	g.sweep_mine_btn = Button.new()
+	g.sweep_mine_btn.text = "Sweep"
+	_style_cmd(g.sweep_mine_btn, "mine", CMD_SENSORS_COL)
+	g.sweep_mine_btn.tooltip_text = "Fire a mine-sweeping missile volley from the selected ship at the nearest spotted enemy minefield to clear its pods."
+	g.sweep_mine_btn.pressed.connect(g.sensor_assets_ops._on_sweep_mines_pressed)
+	sensors.add_child(g.sweep_mine_btn)
 
 	g.formation_option = OptionButton.new()
 	for entry in g.FORMATION_TYPES:

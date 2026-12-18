@@ -31,7 +31,7 @@ const CLASS_MAG_CAPACITY := {
 	"courageous": 160, "brilliance": 170, "nachtschatten": 180, "wroclaw": 175, "apollo": 190, "conqueror": 200,
 	"telmach": 250, "crusader": 270, "prince_consort": 280, "emden": 290, "jarmon": 280, "sword": 320, "star_knight": 340,
 	"mars_b": 420, "silesia": 440, "reliant": 520, "mendelssohn": 520, "astra": 760,
-	"medusa_sdp": 1200, "roland_ddp": 240, "wayfarer_q": 260,
+	"medusa_sdp": 1200, "roland_ddp": 240, "wayfarer_q": 260, "pathfinder": 84,
 	"minotaur_clac": 368, "basic_lac": 62, "shrike_lac": 48, "ferret_lac": 228, "katana_lac": 52,
 	"starhauler": 0, "pegasus": 0, "daedalus": 80, "schronienie": 432,
 }

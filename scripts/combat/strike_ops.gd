@@ -10,10 +10,22 @@ const OfficerPersonalityType = preload("res://scripts/combat/officer_personality
 const OfficerTraitsType = preload("res://scripts/combat/officer_traits.gd")
 
 var g
+var enemy_pending_demand: Dictionary = {}
+var last_enemy_demand_t: float = -1000.0
+var enemy_demand_dialog: ConfirmationDialog = null
+var _enemy_demand_prev_state: String = ""
 
 
 func _init(host) -> void:
 	g = host
+
+
+func reset_enemy_demand() -> void:
+	enemy_pending_demand = {}
+	last_enemy_demand_t = -1000.0
+	_enemy_demand_prev_state = ""
+	if enemy_demand_dialog != null and is_instance_valid(enemy_demand_dialog):
+		enemy_demand_dialog.hide()
 
 func _strike_colors(s: Dictionary, reason: String, fleet_order: bool = true) -> void:
 	if not bool(s["alive"]):
@@ -323,3 +335,108 @@ func _step_demand() -> void:
 		if int(answer["chance"]) == 0:
 			g._log("[color=gray]They still think they can win. Weaken their fleet before you ask again.[/color]")
 	g._update_status()
+
+
+# Build 200: Enemy Surrender Demands — when the enemy decisively outmatches a battered player fleet,
+# the enemy commander transmits a light-speed demand for surrender.
+func _ai_consider_demand() -> void:
+	if bool(g.replay_mode) or not enemy_pending_demand.is_empty():
+		return
+	var now: float = float(g.game_time)
+	if now < 10.0 or now - last_enemy_demand_t < float(g.DEMAND_COOLDOWN_S) * 2.0:
+		return
+	var sender: Dictionary = g._side_decider(g.hostiles)
+	var target: Dictionary = g._side_decider(g.friendlies)
+	if sender.is_empty() or target.is_empty():
+		return
+	var sees_player: bool = false
+	var battered: bool = false
+	for f in g.friendlies:
+		if not bool(f.get("alive", false)):
+			battered = true
+			continue
+		if g.contact_manager.is_currently_detected("hostile", str(f["id"])):
+			sees_player = true
+		if str(g._disabled_reason(f)) != "" or float(g._health_fraction(f)) < 0.65:
+			battered = true
+	if not sees_player or not battered:
+		return
+	var our_str: float = float(g._side_strength(g.friendlies))
+	var their_str: float = float(g._side_strength(g.hostiles))
+	if their_str <= 0.0 or our_str <= 0.0:
+		return
+	if our_str / their_str >= 0.42:
+		return
+	var lag: float = LightSpeedType.lag_seconds(Vector2(sender["pos"]).distance_to(Vector2(target["pos"])))
+	last_enemy_demand_t = now
+	enemy_pending_demand = {"sender_id": str(sender["id"]), "target_id": str(target["id"]), "deliver_t": now + lag}
+	g._add_light_signal(Vector2(sender["pos"]), str(target["id"]), "", lag, Color(1.0, 0.56, 0.36), "DEMAND")
+	g.light_signals[g.light_signals.size() - 1]["src"] = str(sender["id"])
+
+
+func _step_enemy_demand() -> void:
+	if enemy_pending_demand.is_empty():
+		return
+	if float(g.game_time) < float(enemy_pending_demand.get("deliver_t", INF)):
+		return
+	var req: Dictionary = enemy_pending_demand
+	enemy_pending_demand = {}
+	if not g._any_alive(g.friendlies) or not g._any_alive(g.hostiles):
+		return
+	var sender: Dictionary = g._ship(str(req.get("sender_id", "")))
+	if sender.is_empty() or not bool(sender.get("alive", false)):
+		sender = g._side_decider(g.hostiles)
+	if sender.is_empty():
+		return
+	var cap: Dictionary = sender.get("captain", {})
+	cap["known"] = true
+	var personality_id: String = str(cap.get("personality", "steady"))
+	var rank_str: String = str(g._captain_rank(sender, g.hostiles))
+	var who: String = "%s %s of %s" % [rank_str, str(cap.get("name", "the enemy commander")), str(sender.get("name", "the enemy flagship"))]
+	g._log("[color=#ff9e66]INCOMING HAIL — %s demands your fleet's immediate surrender![/color]" % who)
+	g._record_event("enemy_demand_surrender", {"ship_id": str(sender["id"])})
+	_show_enemy_demand_dialog(who, OfficerPersonalityType.display_name(personality_id))
+
+
+func _show_enemy_demand_dialog(who: String, personality_label: String) -> void:
+	if str(g.state) == "exec":
+		_enemy_demand_prev_state = "exec"
+		g.state = "pause"
+	else:
+		_enemy_demand_prev_state = ""
+	if enemy_demand_dialog == null or not is_instance_valid(enemy_demand_dialog):
+		enemy_demand_dialog = ConfirmationDialog.new()
+		enemy_demand_dialog.title = "INCOMING SURRENDER DEMAND"
+		enemy_demand_dialog.ok_button_text = "Reject Demand"
+		enemy_demand_dialog.get_cancel_button().visible = false
+		enemy_demand_dialog.add_button("Strike Colors", false, "strike_colors")
+		enemy_demand_dialog.confirmed.connect(_on_enemy_demand_rejected)
+		enemy_demand_dialog.canceled.connect(_on_enemy_demand_rejected)
+		enemy_demand_dialog.custom_action.connect(_on_enemy_demand_custom)
+		g.add_child(enemy_demand_dialog)
+	enemy_demand_dialog.dialog_text = "%s (%s) is hailing on the open guard channel:\n\n\"Your force is outmatched and taking heavy damage. Strike your colors now to spare your crews, or we will continue the engagement.\"\n\nHow do you respond?" % [who, personality_label]
+	enemy_demand_dialog.popup_centered(Vector2i(480, 190))
+
+
+func _on_enemy_demand_rejected() -> void:
+	g._log("[color=#80ff99]You reject the enemy's surrender demand. All ships continue fighting.[/color]")
+	if _enemy_demand_prev_state == "exec" and str(g.state) == "pause":
+		g.state = "exec"
+	_enemy_demand_prev_state = ""
+	g._update_status()
+	g.queue_redraw()
+
+
+func _on_enemy_demand_custom(action: StringName) -> void:
+	if str(action) != "strike_colors":
+		return
+	if enemy_demand_dialog != null and is_instance_valid(enemy_demand_dialog):
+		enemy_demand_dialog.hide()
+	_enemy_demand_prev_state = ""
+	var flag: Dictionary = g._side_decider(g.friendlies)
+	if not flag.is_empty() and bool(flag.get("alive", false)):
+		_strike_colors(flag, "accepted enemy surrender demand", true)
+		if bool(g.battle_end_pending):
+			g._end_game()
+	g._update_status()
+	g.queue_redraw()

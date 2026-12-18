@@ -714,6 +714,43 @@ static func collect_live_entities(state, sys_id: String, orrery: Dictionary, sim
 		})
 		c_idx += 1
 
+	# 2b. Build 203: Physical Messenger Boats passing through or arriving in this system
+	if typeof(state.oni) == TYPE_DICTIONARY:
+		var m_couriers: Array = (state.oni as Dictionary).get("pending_couriers", []) as Array
+		for mc_raw in m_couriers:
+			if typeof(mc_raw) != TYPE_DICTIONARY:
+				continue
+			var mc: Dictionary = mc_raw
+			var mc_cur: String = str(mc.get("cur_sys_id", ""))
+			var mc_nxt: String = str(mc.get("next_sys_id", mc_cur))
+			if mc_cur != sys_id and mc_nxt != sys_id:
+				continue
+			var mc_fac: String = str(mc.get("faction", ""))
+			var mc_prog: float = clampf(float(mc.get("leg_progress", 0.0)), 0.0, 1.0)
+			var mc_pos: Vector2 = Vector2.ZERO
+			if mc_cur == sys_id and mc_nxt == sys_id:
+				var ang_c: float = float(abs(hash(str(mc.get("id", "")))) % 360) * (PI / 180.0) + sim_time * 0.04
+				mc_pos = Vector2.from_angle(ang_c) * lerpf(hl_r * 0.85, prim_r + 22.0, mc_prog)
+			elif mc_cur == sys_id:
+				var ex_a: float = _exit_angle_for_neighbor(orrery, mc_nxt)
+				mc_pos = Vector2.from_angle(ex_a) * lerpf(prim_r + 24.0, hl_r + 12.0, mc_prog)
+			else:
+				var in_a: float = _exit_angle_for_neighbor(orrery, mc_cur)
+				mc_pos = Vector2.from_angle(in_a) * lerpf(hl_r + 12.0, prim_r + 24.0, mc_prog)
+			if not FogOfWarType.is_entity_detected_in_system(state, pf, sys_id, mc_pos, mc_fac, orrery, sim_time):
+				continue
+			out_convoys.append({
+				"id": str(mc.get("id", "")),
+				"courier_id": str(mc.get("id", "")),
+				"name": "%s Messenger Boat" % mc_fac.capitalize(),
+				"faction": mc_fac,
+				"is_pax": false,
+				"is_courier": true,
+				"status": "dispatch",
+				"cargo": "sealed orders",
+				"pos": mc_pos,
+			})
+
 	# 3. Civilian Traders & Frontier Prospectors
 	var civ_idx := 0
 	for civ_item in (state.civilian_ships as Array):

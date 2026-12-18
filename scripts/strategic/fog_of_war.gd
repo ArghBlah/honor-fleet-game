@@ -142,6 +142,11 @@ static func fleet_sensor_radius(state, flt: Dictionary) -> float:
 	var adm_b := BuPersType.admiral_bonuses_for_fleet(flt)
 	var sens_m := maxf(1.0, float(adm_b.get("sensor_mult", 1.0)))
 	r *= sens_m
+	# Build 204: Dedicated Manned Scout (Pathfinder SC) boosts task-force sensor sweep radius +35%
+	for sh_s in (flt.get("ships", []) as Array):
+		if str((sh_s as Dictionary).get("class_id", "")) == "pathfinder":
+			r *= 1.35
+			break
 	var raw_inv: Variant = flt.get("investigate", {})
 	if typeof(raw_inv) == TYPE_DICTIONARY and bool((raw_inv as Dictionary).get("active", false)) and str((raw_inv as Dictionary).get("phase", "")) == "sweeping":
 		r *= 1.65
@@ -181,6 +186,10 @@ static func system_visibility(state, viewer_faction: String, sys_id: String) -> 
 	# 5. Active ONI Intel Intercept on system or system owner
 	if has_active_intercept(state, viewer_faction, sys_id, owner):
 		return {"visible": true, "level": "oni_intercept", "reason": "oni_intercept", "label": "ONI Intercept", "fouled": false}
+
+	# 6. Build 204: Level 2 Sensor-Net Traffic Tap (ONI SIGINT Lv 2+ — visibility only, no net ownership)
+	if SensorNetSystemType.has_traffic_tap(sys, viewer_faction):
+		return {"visible": true, "level": "hack_tap", "reason": "hack_tap", "label": "Sensor Traffic Tap", "fouled": false}
 
 	return {"visible": false, "level": "dark", "reason": "dark", "label": "No Intel", "fouled": false}
 
@@ -225,9 +234,9 @@ static func is_entity_detected_in_system(state, viewer_faction: String, sys_id: 
 
 	# Owned (or Sensor-Pact) System Baseline Sensors (Planets, Depots, Shipyards, Forts, Wormhole) + Sensor Satellites
 	if owner == viewer_faction or shared_owner:
-		var fouled_for_attacker := SensorNetSystemType.is_system_fouled_for(sys, entity_faction)
+		var sat_bypassed: bool = SensorNetSystemType.is_sat_bypassed_for(sys, entity_faction)
 		if not orrery.is_empty():
-			# 1. Habitable / primary planet orbital traffic-control sensors
+			# 1. Habitable / primary planet orbital traffic-control sensors (NEVER bypassed by satellite hacks)
 			for p_item in (orrery.get("planets", []) as Array):
 				var pd: Dictionary = p_item
 				if bool(pd.get("primary", false)) or bool(pd.get("habitable", false)):
@@ -236,7 +245,7 @@ static func is_entity_detected_in_system(state, viewer_faction: String, sys_id: 
 					var p_pos := Vector2.from_angle(p_ang) * pr_orb
 					if p_pos.distance_to(entity_pos) <= PLANET_SENSOR_RADIUS * s_mult:
 						return true
-			# 2. Owned installations (Shipyards, Forts, BuLog Depots, Claim Stations)
+			# 2. Owned installations (Shipyards, Forts, BuLog Depots, Claim Stations — NEVER bypassed by satellite hacks)
 			for inst_item in (orrery.get("installations", []) as Array):
 				var inst: Dictionary = inst_item
 				var i_owner := str(inst.get("owner", ""))
@@ -248,8 +257,8 @@ static func is_entity_detected_in_system(state, viewer_faction: String, sys_id: 
 			var wh_n: Dictionary = orrery.get("wormhole_node", {})
 			if not wh_n.is_empty() and Vector2(wh_n.get("pos", Vector2.ZERO)).distance_to(entity_pos) <= WORMHOLE_SENSOR_RADIUS * s_mult:
 				return true
-			# 4. Active-ping Sensor Satellite Domes (disabled if ONI-fouled for this attacker!)
-			if not fouled_for_attacker:
+			# 4. Active-ping Sensor Satellite Domes (bypassed if ONI-fouled OR hacked by this attacker!)
+			if not sat_bypassed:
 				for sat_item in (orrery.get("satellites", []) as Array):
 					var sat: Dictionary = sat_item
 					var sp := Vector2(sat.get("pos", Vector2.ZERO))
@@ -257,10 +266,24 @@ static func is_entity_detected_in_system(state, viewer_faction: String, sys_id: 
 					if sp.distance_to(entity_pos) <= pr * s_mult:
 						return true
 		else:
-			# Fallback when no full orrery dict was passed: active tier >= 1 detects unless fouled (stealth raiders can slip past T1)
-			if not fouled_for_attacker and SensorNetSystemType.effective_sat_count(sys) > 0:
+			# Fallback when no full orrery dict was passed: satellites detect unless bypassed; inner planets/stations still detect near core
+			if entity_pos.length() <= PLANET_SENSOR_RADIUS * s_mult:
+				return true
+			if not sat_bypassed and SensorNetSystemType.effective_sat_count(sys) > 0:
 				if s_mult >= 0.99 or int(sys.get("sensor_net_tier", 0)) >= 2:
 					return true
+
+	# Build 204: Level 2 Traffic Tap lets the hacker read satellite traffic in the compromised system (no net ownership)
+	if SensorNetSystemType.has_traffic_tap(sys, viewer_faction) and SensorNetSystemType.effective_sat_count(sys) > 0:
+		if not orrery.is_empty():
+			for sat_item in (orrery.get("satellites", []) as Array):
+				var sat: Dictionary = sat_item
+				var sp := Vector2(sat.get("pos", Vector2.ZERO))
+				var pr := float(sat.get("ping_radius", 110.0))
+				if sp.distance_to(entity_pos) <= pr * s_mult:
+					return true
+		else:
+			return true
 
 	return false
 
@@ -271,6 +294,10 @@ static func is_fleet_visible_galaxy(state, viewer_faction: String, flt: Dictiona
 	var f_fac := str(flt.get("faction", ""))
 	if f_fac == viewer_faction:
 		return true
+	# Build 204: False-flag captured hulls masquerade under their former colors until blown
+	var ff_fac: String = str(flt.get("false_flag_faction", ""))
+	if ff_fac != "" and (ff_fac == viewer_faction or not state.is_hostile(viewer_faction, ff_fac)):
+		return false
 	if has_active_intercept(state, viewer_faction, "", f_fac):
 		return true
 	var t_to := str(flt.get("transit_to", ""))
@@ -296,10 +323,12 @@ static func is_fleet_visible_galaxy(state, viewer_faction: String, flt: Dictiona
 		var spotted_ok: bool = float(flt.get("spotted_until_day", -1.0)) >= float(state.day_float)
 		if not spotted_ok and flt.has("raider_detected_by_player") and not bool(flt["raider_detected_by_player"]):
 			return false
-	# If system's sensor net is ONI-fouled for this attacker, only reveal if a friendly fleet is close in-system
+	# If system's satellites are bypassed (ONI-fouled or Lv 1/2 hacked) for this faction, only reveal if near a friendly fleet OR near inner planets/stations
 	var sys: Dictionary = state.systems.get(sid, {})
-	if SensorNetSystemType.is_system_fouled_for(sys, f_fac):
+	if SensorNetSystemType.is_sat_bypassed_for(sys, f_fac):
 		var e_pos := Vector2(flt.get("sys_pos", Vector2.ZERO))
+		if str(sys.get("owner", "")) == viewer_faction and e_pos.length() <= PLANET_SENSOR_RADIUS * 1.1:
+			return true
 		for friendly_item in state.fleets_in_system(sid):
 			var fd: Dictionary = friendly_item
 			if str(fd.get("faction", "")) == viewer_faction:

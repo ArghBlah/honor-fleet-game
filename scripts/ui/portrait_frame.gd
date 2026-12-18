@@ -297,46 +297,49 @@ func set_fill_height_aspect(enabled: bool, min_w: float = 96.0, max_w: float = 1
 	_fill_max_w = max_w
 	if enabled:
 		size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-		size_flags_vertical = Control.SIZE_EXPAND_FILL
-		var cur_h: float = size.y if size.y > 10.0 else custom_minimum_size.y
-		var eff_h: float = minf(cur_h, _fill_max_w * 1.25)
-		var target_w: float = clampf(eff_h * 0.8, _fill_min_w, _fill_max_w)
-		custom_minimum_size = Vector2(target_w, _fill_min_w * 1.25)
-		_layout_aspect_fill()
+		size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		var start_w: float = clampf(custom_minimum_size.x, _fill_min_w, _fill_max_w)
+		custom_minimum_size = Vector2(start_w, roundf(start_w * 1.25))
+		_reset_full_rect_layers()
 	else:
 		size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		_reset_full_rect_layers()
+
+
+func _reset_full_rect_layers() -> void:
+	var layers: Array[Control] = [_fallback, _tex_rect, _overlay]
+	for lay in layers:
+		if lay != null:
+			lay.anchor_left = 0.0
+			lay.anchor_top = 0.0
+			lay.anchor_right = 1.0
+			lay.anchor_bottom = 1.0
+			lay.offset_left = 0.0
+			lay.offset_top = 0.0
+			lay.offset_right = 0.0
+			lay.offset_bottom = 0.0
+	if _overlay != null:
+		_overlay.queue_redraw()
+	if _fallback != null:
+		_fallback.queue_redraw()
 
 
 func _layout_aspect_fill() -> void:
-	if _host == null:
+	if not _fill_height_aspect:
 		return
+	var parent_ctrl: Control = get_parent() as Control
+	var avail_h: float = parent_ctrl.size.y if (parent_ctrl != null and parent_ctrl.size.y > 20.0) else custom_minimum_size.y
 	var max_h: float = _fill_max_w * 1.25
-	var cur_h: float = size.y if size.y > 10.0 else custom_minimum_size.y
-	var eff_h: float = minf(cur_h, max_h)
-	var target_w: float = clampf(eff_h * 0.8, _fill_min_w, _fill_max_w)
-	if absf(custom_minimum_size.x - target_w) >= 2.0:
-		custom_minimum_size.x = target_w
-	var layers: Array[Control] = [_fallback, _tex_rect, _overlay]
-	if _host.size.y > max_h + 1.0:
-		var top_pad: float = floorf((_host.size.y - max_h) * 0.5)
-		for lay in layers:
-			if lay != null:
-				lay.anchor_left = 0.0
-				lay.anchor_right = 1.0
-				lay.anchor_top = 0.0
-				lay.anchor_bottom = 0.0
-				lay.offset_left = 0.0
-				lay.offset_right = 0.0
-				lay.offset_top = top_pad
-				lay.offset_bottom = top_pad + max_h
-	else:
-		for lay in layers:
-			if lay != null:
-				lay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	var eff_h: float = clampf(avail_h, _fill_min_w * 1.25, max_h)
+	var target_w: float = clampf(roundf(eff_h * 0.8), _fill_min_w, _fill_max_w)
+	var target_h: float = roundf(target_w * 1.25)
+	if absf(custom_minimum_size.x - target_w) >= 2.0 or absf(custom_minimum_size.y - target_h) >= 2.0:
+		custom_minimum_size = Vector2(target_w, target_h)
+	_reset_full_rect_layers()
 
 
 func _notification(what: int) -> void:
-	if what == NOTIFICATION_RESIZED and _fill_height_aspect:
+	if (what == NOTIFICATION_RESIZED or what == NOTIFICATION_SORT_CHILDREN) and _fill_height_aspect:
 		_layout_aspect_fill()
 
 
