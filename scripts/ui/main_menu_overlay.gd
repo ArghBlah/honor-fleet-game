@@ -121,6 +121,7 @@ var _starfield: Array = []
 
 # Showcase state
 var _auto_cycle := true
+var _intro_plate_cache: Dictionary = {}
 var _cycle_accum := 0.0
 var _backdrop_faction := "manticore"
 var _backdrop_tier := "podnought"
@@ -309,6 +310,37 @@ func _process(delta: float) -> void:
 	queue_redraw()
 
 
+func _set_auto_cycle(enabled: bool) -> void:
+	_auto_cycle = enabled
+	_cycle_accum = 0.0
+	if _auto_cycle_btn != null:
+		_auto_cycle_btn.text = "AUTO-CYCLE: ON" if _auto_cycle else "AUTO-CYCLE: OFF"
+
+
+func _load_intro_plate(fid: String, tier: String = "podnought") -> Texture2D:
+	if _intro_plate_cache.has(fid):
+		var cached = _intro_plate_cache[fid]
+		if cached is Texture2D:
+			return cached as Texture2D
+	var res_path := "res://assets/intro/%s.webp" % fid
+	var tex: Texture2D = null
+	if ResourceLoader.exists(res_path):
+		var loaded = ResourceLoader.load(res_path)
+		if loaded is Texture2D:
+			tex = loaded as Texture2D
+	if tex == null:
+		var abs_path := ProjectSettings.globalize_path(res_path)
+		if FileAccess.file_exists(abs_path):
+			var img := Image.load_from_file(abs_path)
+			if img != null and not img.is_empty():
+				tex = ImageTexture.create_from_image(img)
+	if tex == null:
+		tex = ShipArtLibraryType.load_ship_plate(fid, tier)
+	if tex != null:
+		_intro_plate_cache[fid] = tex
+	return tex
+
+
 func _set_backdrop(fid: String, tier: String = "podnought") -> void:
 	var clean_f := fid if SHOWCASE_DATA.has(fid) else "manticore"
 	var clean_t := tier if tier != "" else "podnought"
@@ -317,7 +349,7 @@ func _set_backdrop(fid: String, tier: String = "podnought") -> void:
 	_prev_backdrop_tex = _backdrop_tex
 	_backdrop_faction = clean_f
 	_backdrop_tier = clean_t
-	_backdrop_tex = ShipArtLibraryType.load_ship_plate(clean_f, clean_t)
+	_backdrop_tex = _load_intro_plate(clean_f, clean_t)
 	_backdrop_fade = 0.0 if _prev_backdrop_tex != null else 1.0
 	queue_redraw()
 
@@ -865,7 +897,7 @@ func _build_idle_stage(parent: Control) -> void:
 		nb.add_theme_font_size_override("font_size", 11)
 		CicThemeType.apply_bold(nb)
 		nb.pressed.connect(func() -> void:
-			_cycle_accum = 0.0
+			_set_auto_cycle(false)
 			_select_faction(fid)
 		)
 		top_row.add_child(nb)
@@ -881,9 +913,7 @@ func _build_idle_stage(parent: Control) -> void:
 	_auto_cycle_btn.add_theme_font_size_override("font_size", 10)
 	CicThemeType.apply_bold(_auto_cycle_btn)
 	_auto_cycle_btn.pressed.connect(func() -> void:
-		_auto_cycle = not _auto_cycle
-		_cycle_accum = 0.0
-		_auto_cycle_btn.text = "AUTO-CYCLE: ON" if _auto_cycle else "AUTO-CYCLE: OFF"
+		_set_auto_cycle(not _auto_cycle)
 	)
 	top_row.add_child(_auto_cycle_btn)
 
@@ -1481,7 +1511,7 @@ func _build_skirmish_stage(parent: Control) -> void:
 	CicThemeType.apply_bold(_skirmish_list_hdr_lbl)
 	list_hdr.add_child(_skirmish_list_hdr_lbl)
 
-	_skirmish_paged_list = CicPagedListType.new(8, 1, 5)
+	_skirmish_paged_list = CicPagedListType.new(11, 1, 4)
 	_skirmish_paged_list.attach_pager_to(list_hdr)
 	list_v.add_child(_skirmish_paged_list)
 
@@ -1661,7 +1691,7 @@ func _reload_skirmish_scenarios() -> void:
 		var btn := Button.new()
 		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		btn.clip_text = true
-		btn.custom_minimum_size = Vector2(0.0, 38.0)
+		btn.custom_minimum_size = Vector2(0.0, 36.0)
 		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		btn.add_theme_font_size_override("font_size", 11)
 		var s_name: String = str(sc.get("name", "Scenario"))
@@ -1974,6 +2004,8 @@ func open_stage(stage_id: String) -> void:
 		_reload_skirmish_scenarios()
 		_select_skirmish(_selected_skirmish_idx)
 	else:
+		if clean_s == "idle":
+			_set_auto_cycle(true)
 		_set_backdrop(selected_faction, "podnought")
 	refresh_cic_theme()
 
