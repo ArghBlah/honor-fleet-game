@@ -720,7 +720,17 @@ func _step_cms(dt: float) -> void:
 			var cm_owner: Dictionary = g._ship(str(cm.get("owner_id", "")))
 			var fouled := not cm_owner.is_empty() and _sensors_fouled(cm_owner)
 			var lock := CmPlannerType.roll_lock(str(cm.get("ato", "AVG")), fouled, g.damage_rng)
-			var probable := float(cm["probable"]) * lock
+			# Build 226: High relative closing speed shortens CM intercept windows (up to -35%).
+			var closure_mult := 1.0
+			if not cm_owner.is_empty():
+				var to_def: Vector2 = Vector2(cm_owner.get("pos", Vector2.ZERO)) - Vector2(salvo.get("pos", Vector2.ZERO))
+				var def_spd := Vector2(cm_owner.get("vel", Vector2.ZERO)).length()
+				var closing_spd := def_spd
+				if to_def.length_squared() > 0.01:
+					closing_spd = maxf(0.0, -Vector2(cm_owner.get("vel", Vector2.ZERO)).dot(to_def.normalized()))
+				if closing_spd > 6.0:
+					closure_mult = clampf(1.0 - (closing_spd - 6.0) * 0.035, 0.65, 1.0)
+			var probable := float(cm["probable"]) * lock * closure_mult
 			# The array's probable kills are looked up on the active defense table (C5.13).
 			var kills := DefenseResolverType.active_kills(active_rows, int(salvo["n"]), probable, int(salvo["mql"]) + DamageResolverType.roll_2d10_minus(g.damage_rng))
 			salvo["n"] = int(salvo["n"]) - kills
@@ -731,6 +741,8 @@ func _step_cms(dt: float) -> void:
 			if not cm_owner.is_empty():
 				g.wardroom_campaign_ops._xp(cm_owner, "ATO", kills)
 			var lock_note := "" if lock >= 1.0 else " (the array lost lock%s; only about %d%% reached the salvo)" % [" through fouled sensors" if fouled else "", int(round(lock * 100.0))]
+			if closure_mult < 0.99:
+				lock_note += " [high closure -%d%%]" % roundi((1.0 - closure_mult) * 100.0)
 			g._log("Countermissiles (%s) destroy %d missiles of salvo #%d%s; %d remain." % [
 				cm["owner"], kills, salvo["id"], lock_note, salvo["n"]])
 			if int(salvo["n"]) <= 0:

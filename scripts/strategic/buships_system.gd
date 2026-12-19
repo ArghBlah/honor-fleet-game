@@ -44,7 +44,7 @@ const SHIP_CATALOG := {
 	"reliant": {"role": "BC", "tons": 881250, "cost_cr": 1400, "cost_spares": 290, "crew_req": 235, "build_days": 980.0, "upkeep_cr": 158, "min_yard_tier": 2, "slip_weight": 2},
 	"mendelssohn": {"role": "BC", "tons": 896250, "cost_cr": 1360, "cost_spares": 285, "crew_req": 230, "build_days": 960.0, "upkeep_cr": 153, "min_yard_tier": 2, "slip_weight": 2},
 	"astra": {"role": "SD", "tons": 7579500, "cost_cr": 2100, "cost_spares": 460, "crew_req": 380, "build_days": 1200.0, "upkeep_cr": 218, "min_yard_tier": 2, "slip_weight": 2},
-	"wayfarer_q": {"role": "AMC", "label": "Wayfarer Q-Ship", "tons": 320000, "cost_cr": 440, "cost_spares": 95, "crew_req": 95, "build_days": 220.0, "upkeep_cr": 52, "min_yard_tier": 1, "slip_weight": 1, "q_ship": true},
+	"wayfarer_q": {"role": "AMC", "label": "Wayfarer Q-Ship", "tons": 320000, "cost_cr": 340, "cost_spares": 80, "crew_req": 90, "build_days": 190.0, "upkeep_cr": 26, "min_yard_tier": 1, "slip_weight": 1, "q_ship": true},
 	"basic_lac": {"role": "LAC", "label": "Patrol LAC Sqn (6x)", "tons": 18000, "cost_cr": 90, "cost_spares": 18, "crew_req": 12, "build_days": 75.0, "upkeep_cr": 12, "min_yard_tier": 1, "slip_weight": 1, "is_lac_squadron": true},
 	"shrike_lac": {"role": "LAC", "label": "Shrike Assault LAC Sqn", "tons": 22000, "cost_cr": 125, "cost_spares": 26, "crew_req": 16, "build_days": 96.0, "upkeep_cr": 18, "min_yard_tier": 1, "slip_weight": 1, "is_lac_squadron": true, "requires_clac": true},
 	"ferret_lac": {"role": "LAC", "label": "Ferret Missile LAC Sqn", "tons": 22500, "cost_cr": 130, "cost_spares": 28, "crew_req": 16, "build_days": 100.0, "upkeep_cr": 18, "min_yard_tier": 1, "slip_weight": 1, "is_lac_squadron": true, "requires_clac": true},

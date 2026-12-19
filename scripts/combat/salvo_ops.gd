@@ -785,7 +785,12 @@ func _resolve_salvo(m: Dictionary) -> void:
 	# Countermissiles are resolved in flight by _step_cms(). Do not apply the
 	# target's CM track again at impact, or the same defense is counted twice.
 	var cm: int = 0
-	var pd_result: Dictionary = {"kills": 0} if surprised else _fire_point_defense(target, n, mql, on_wedge, from_point)
+	var pd_closing := 0.0
+	if from_point != null:
+		var to_tgt: Vector2 = Vector2(target.get("pos", Vector2.ZERO)) - Vector2(from_point)
+		if to_tgt.length_squared() > 0.01:
+			pd_closing = maxf(0.0, -Vector2(target.get("vel", Vector2.ZERO)).dot(to_tgt.normalized()))
+	var pd_result: Dictionary = {"kills": 0} if surprised else _fire_point_defense(target, n, mql, on_wedge, from_point, false, 1.0, pd_closing)
 	var pd: int = int(pd_result["kills"])
 	n -= pd
 	var escort_pd: int = 0
@@ -869,7 +874,7 @@ func _fire_ecm(ship: Dictionary, missiles_n: int, mql: int, from_point = null) -
 	return {"kills": kills, "strength": strength, "fired": true}
 
 
-func _fire_point_defense(ship: Dictionary, missiles_n: int, mql: int, on_wedge: bool = false, from_point = null, silent_if_busy: bool = false, power_fraction: float = 1.0) -> Dictionary:
+func _fire_point_defense(ship: Dictionary, missiles_n: int, mql: int, on_wedge: bool = false, from_point = null, silent_if_busy: bool = false, power_fraction: float = 1.0, closing_speed: float = 0.0) -> Dictionary:
 	if missiles_n <= 0 or power_fraction <= 0.0:
 		return {"kills": 0, "boxes": 0, "power": 0.0, "mount": "", "fraction": 0.0}
 	var tech_pd: float = float((ship.get("strategic_tech", {}) as Dictionary).get("pd_mod", 0.0))
@@ -881,7 +886,10 @@ func _fire_point_defense(ship: Dictionary, missiles_n: int, mql: int, on_wedge: 
 		var base_pd_p: float = DefenseResolverType.mount_pd_power(ship, pd_m_prev, g._grade(ship, "ATO"))
 		if base_pd_p > 0.0:
 			extra_pd -= maxf(0.0, base_pd_p + extra_pd) * (1.0 - MissileTypesType.EW_FOUL_PD_MULT)
-	var result: Dictionary = DefenseResolverType.resolve_point_defense(ship, missiles_n, mql, g.game_time, g.active_rows, g.damage_rng, on_wedge, g.PD_COOLDOWN, g._grade(ship, "ATO"), g._alert_mod(ship), from_point, power_fraction, extra_pd)
+	# Build 226: High closing speed shortens point-defense tracking windows (up to -35%).
+	var pd_closure_mult := 1.0 if closing_speed <= 6.0 else clampf(1.0 - (closing_speed - 6.0) * 0.035, 0.65, 1.0)
+	var eff_power_fraction := power_fraction * pd_closure_mult
+	var result: Dictionary = DefenseResolverType.resolve_point_defense(ship, missiles_n, mql, g.game_time, g.active_rows, g.damage_rng, on_wedge, g.PD_COOLDOWN, g._grade(ship, "ATO"), g._alert_mod(ship), from_point, eff_power_fraction, extra_pd)
 	var boxes: int = int(result["boxes"])
 	var mount: String = str(result.get("mount", ""))
 	if boxes <= 0:
@@ -900,6 +908,8 @@ func _fire_point_defense(ship: Dictionary, missiles_n: int, mql: int, on_wedge: 
 	if not silent_if_busy:
 		var share_note: String = " (%d%% array)" % roundi(frac * 100.0) if frac < 0.99 else ""
 		var foul_pd: String = " [EW fouled -30%]" if ew_fouled else ""
+		if pd_closure_mult < 0.99:
+			foul_pd += " [high closure -%d%%]" % roundi((1.0 - pd_closure_mult) * 100.0)
 		g._log("%s %s point defense fires%s (power %.2f%s); %d missiles destroyed. Cooldown %.1f s." % [
 			g._shown_name(ship), mount.replace("_", " "), share_note, power, foul_pd, kills, g.PD_COOLDOWN])
 	return {"kills": kills, "boxes": boxes, "power": power, "mount": mount, "fraction": frac}

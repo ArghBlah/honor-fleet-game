@@ -225,7 +225,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "225"
+const BUILD_LABEL := "226"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -1381,7 +1381,7 @@ func _make_ship(path: String, pos: Vector2, facing: float) -> Dictionary:
 		"hull": int(data.get("hull_boxes", 100)),
 		"hull_max": int(data.get("hull_boxes", 100)),
 		"max_accel": top_thrust * 0.05 * speed_factor,        # HOUSE: hexes per second squared
-		"max_speed": top_thrust * 0.5 * speed_factor,         # HOUSE: hexes per second
+		"max_speed": top_thrust * 1.15 * speed_factor,        # Build 226: lifted 2.3x for Honorverse fast-pass runs
 		"pos": pos,
 		"vel": Vector2.ZERO,
 		"facing": facing,

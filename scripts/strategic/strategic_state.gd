@@ -1911,8 +1911,18 @@ func _check_system_encounter(sys_id: String, prebuilt_here = null) -> Dictionary
 						var hf_d: Dictionary = hf_s as Dictionary
 						hf_d["spotted_until_day"] = day_float + 5.0
 					return {}
+		var qship_ambush := false
+		if chosen_h_fac == "pirates":
+			for pf_q in player_flts:
+				var pqd: Dictionary = pf_q as Dictionary
+				if bool(pqd.get("qship_disguised", false)) and is_qship_fleet(pqd):
+					qship_ambush = true
+					caught_off_guard = false
+					caught_reason = ""
+					break
 		pending_encounter = {
 			"system_id": sys_id,
+			"qship_ambush": qship_ambush,
 			"system_name": str(enc_sys["name"]),
 			"player_fleet_id": str(pf["id"]),
 			"player_fleet_ids": pf_ids,
@@ -2073,6 +2083,9 @@ func auto_resolve_pending() -> Dictionary:
 			hp += 20.0
 	if (p_flts.is_empty() and enc_kind != "convoy_ambush") or (h_flts.is_empty() and enc_kind == "fleet"):
 		return {"outcome": "aborted", "summary": "Contact lost before engagement."}
+	var is_q_ambush := bool(enc.get("qship_ambush", false))
+	if is_q_ambush:
+		pp *= 1.40
 	var roll := (pp / maxf(1.0, hp)) * rng.randf_range(0.85, 1.15)
 	var won := roll >= 1.0
 	var p_sev := clampf(0.32 / maxf(0.4, roll), 0.08, 0.55) if won else clampf(0.55 + 0.25 / maxf(0.2, roll), 0.55, 0.95)
@@ -2136,6 +2149,12 @@ func auto_resolve_pending() -> Dictionary:
 			OniSystemType.notify_trojan_capture(self, sys_ow)
 	if won and (str(enc.get("hostile_faction", "")) == "pirates" or enc_kind == "pirate_base"):
 		MinorPolitiesType.notify_event(self, player_faction, "clear_pirates")
+		if is_q_ambush:
+			var bounty_cr := mini(260, maxi(65, h_lost.size() * 65))
+			var p_emp_q: Dictionary = empires[player_faction]
+			p_emp_q["treasury"] = float(p_emp_q.get("treasury", 0.0)) + float(bounty_cr)
+			extra_note += " Q-Ship ambush sprung! +%d Cr pirate prize bounty." % bounty_cr
+			add_log("ANTI-PIRACY: Disguised Q-Ship sprang ambush in %s — +%d Cr pirate prize bounty awarded." % [enc_sys_name, bounty_cr], "econ")
 	var emp: Dictionary = empires[player_faction]
 	var prev_appr := float(emp.get("approval", 60.0))
 	var hf_fac := str(enc.get("hostile_faction", ""))
