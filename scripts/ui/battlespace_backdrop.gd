@@ -6,6 +6,8 @@ extends RefCounted
 # distant star clusters, background parallax asteroid silhouettes, and a 3-layer spectral starfield.
 # All heavy procedural layers bake once per battle context into cached ImageTextures (~0.2 ms/frame).
 
+const SystemOrreryDataType = preload("res://scripts/strategic/system_orrery_data.gd")
+
 const NEBULA_W := 360
 const NEBULA_H := 202
 const STAR_W := 1280
@@ -106,10 +108,21 @@ func _compute_context_key(g: Control) -> String:
 	var enc_v: Variant = g.get("active_strategic_encounter")
 	if enc_v is Dictionary and not (enc_v as Dictionary).is_empty():
 		var enc: Dictionary = enc_v as Dictionary
-		return "4x|%s|%s|%s" % [
+		var bpos_key: String = ""
+		var st_k: Variant = g.get("strategic_state")
+		if st_k != null:
+			var flts_k: Variant = st_k.get("fleets")
+			if flts_k is Dictionary:
+				var pf_id_k: String = str(enc.get("player_fleet_id", ""))
+				if (flts_k as Dictionary).has(pf_id_k):
+					var pfk: Dictionary = (flts_k as Dictionary)[pf_id_k]
+					var pk_pos := Vector2(pfk.get("sys_pos", Vector2.ZERO))
+					bpos_key = "%d,%d" % [roundi(pk_pos.x * 0.1), roundi(pk_pos.y * 0.1)]
+		return "4x|%s|%s|%s|%s" % [
 			str(enc.get("system_id", "")),
 			str(enc.get("encounter_kind", "")),
 			str(enc.get("hostile_faction", "")),
+			bpos_key,
 		]
 	var sc_v: Variant = g.get("selected_scenario")
 	if sc_v is Dictionary and not (sc_v as Dictionary).is_empty():
@@ -170,6 +183,7 @@ func _classify_context(g: Control) -> Dictionary:
 	var star_type: String = "G"
 	var seed_str: String = _context_key
 	var forced_style: String = ""
+	var local_override: Dictionary = {}
 
 	var enc_v: Variant = g.get("active_strategic_encounter")
 	var enc: Dictionary = enc_v as Dictionary if enc_v is Dictionary else {}
@@ -202,6 +216,26 @@ func _classify_context(g: Control) -> Dictionary:
 			scale_tier = "close_orbit"
 		else:
 			scale_tier = "mid_system"
+		# Build 222: Inspect the real Orrery layout at the exact fleet contact coordinate
+		var terrain_sys: String = str(sys.get("terrain", "open")).to_lower()
+		if terrain_sys.find("nebula") >= 0 or terrain_sys.find("dust") >= 0:
+			has_nebula = true
+		if terrain_sys.find("asteroid") >= 0 or terrain_sys.find("belt") >= 0 or terrain_sys.find("debris") >= 0:
+			has_asteroids = true
+		if st_v != null and sys_id != "":
+			var orr: Dictionary = SystemOrreryDataType.build_system_orrery(st_v, sys_id)
+			if not orr.is_empty():
+				local_override = _resolve_4x_local_area(st_v, enc, orr)
+				if local_override.has("scale_tier"):
+					scale_tier = str(local_override["scale_tier"])
+				if bool(local_override.get("has_asteroids", false)):
+					has_asteroids = true
+				if bool(local_override.get("has_nebula", false)):
+					has_nebula = true
+				if local_override.has("inhabited"):
+					inhabited = bool(local_override["inhabited"])
+				if str(local_override.get("planet_style", "")) != "":
+					forced_style = str(local_override["planet_style"])
 	elif not sc.is_empty():
 		var sc_id: String = str(sc.get("id", "")).to_lower()
 		var sc_name: String = str(sc.get("name", "")).to_lower()
@@ -269,8 +303,15 @@ func _classify_context(g: Control) -> Dictionary:
 		]
 		sun_col = sun_choices[rng.randi_range(0, sun_choices.size() - 1)]
 	var is_binary: bool = rng.randf() < 0.24
+	if local_override.has("sun_color"):
+		sun_col = local_override["sun_color"] as Color
+	if local_override.has("is_binary"):
+		is_binary = bool(local_override["is_binary"])
 	if is_binary:
-		sun2_col = Color(1.0, 0.76, 0.50) if sun_col.b > 0.85 else Color(0.74, 0.88, 1.0)
+		if local_override.has("sun2_color"):
+			sun2_col = local_override["sun2_color"] as Color
+		else:
+			sun2_col = Color(1.0, 0.76, 0.50) if sun_col.b > 0.85 else Color(0.74, 0.88, 1.0)
 
 	# Complementary corner placement for planet vs. sun so lighting matches
 	var corner_idx: int = rng.randi_range(0, 3)
@@ -307,11 +348,12 @@ func _classify_context(g: Control) -> Dictionary:
 	if scale_tier == "close_orbit":
 		planet_diam_frac = rng.randf_range(1.42, 1.78)
 		planet_parallax = 0.022
-		has_rings = rng.randf() < 0.22
-		has_moon = rng.randf() < 0.55
+		has_rings = bool(local_override["has_rings"]) if local_override.has("has_rings") else (rng.randf() < 0.22)
+		has_moon = bool(local_override["has_moon"]) if local_override.has("has_moon") else (rng.randf() < 0.55)
 		if forced_style != "":
 			planet_style = forced_style
-			has_rings = false
+			if not local_override.has("has_rings"):
+				has_rings = false
 		else:
 			var orbit_styles: Array[String] = [
 				"terran_manticore", "oceanic_archipelago", "desert_dune",
@@ -321,15 +363,18 @@ func _classify_context(g: Control) -> Dictionary:
 	elif scale_tier == "mid_system":
 		planet_diam_frac = rng.randf_range(0.28, 0.44)
 		planet_parallax = 0.048
-		has_rings = rng.randf() < 0.58
-		has_moon = rng.randf() < 0.65
-		var mid_styles: Array[String] = [
-			"jovian_amber", "saturnian_gold", "neptunian_cobalt", "emerald_giant",
-			"terran_manticore", "martian_rust", "volcanic_ember", "cryo_europa"
-		]
-		planet_style = mid_styles[rng.randi_range(0, mid_styles.size() - 1)]
-		if planet_style == "saturnian_gold" or planet_style == "emerald_giant":
-			has_rings = true
+		has_rings = bool(local_override["has_rings"]) if local_override.has("has_rings") else (rng.randf() < 0.58)
+		has_moon = bool(local_override["has_moon"]) if local_override.has("has_moon") else (rng.randf() < 0.65)
+		if forced_style != "":
+			planet_style = forced_style
+		else:
+			var mid_styles: Array[String] = [
+				"jovian_amber", "saturnian_gold", "neptunian_cobalt", "emerald_giant",
+				"terran_manticore", "martian_rust", "volcanic_ember", "cryo_europa"
+			]
+			planet_style = mid_styles[rng.randi_range(0, mid_styles.size() - 1)]
+			if planet_style == "saturnian_gold" or planet_style == "emerald_giant":
+				has_rings = true
 	else:
 		has_planet = rng.randf() < 0.52
 		planet_diam_frac = rng.randf_range(0.11, 0.18)
@@ -1041,3 +1086,117 @@ func _draw_tiled_layer(g: Control, tex: ImageTexture, w: float, h: float, scroll
 	g.draw_texture_rect(tex, Rect2(ox, oy - h, w, h), false)
 	g.draw_texture_rect(tex, Rect2(ox - w, oy, w, h), false)
 	g.draw_texture_rect(tex, Rect2(ox, oy, w, h), false)
+
+
+static func _map_orrery_planet_style(ptype: String, ringed: bool) -> String:
+	match ptype.strip_edges().to_lower():
+		"terran":
+			return "terran_manticore"
+		"ocean":
+			return "oceanic_archipelago"
+		"alpine":
+			return "terran_manticore"
+		"arid":
+			return "desert_dune"
+		"rocky":
+			return "martian_rust"
+		"ice":
+			return "cryo_europa"
+		"gas_giant":
+			return "saturnian_gold" if ringed else "jovian_amber"
+		"ice_giant":
+			return "neptunian_cobalt"
+		_:
+			return "terran_manticore"
+
+
+static func _resolve_4x_local_area(state, enc: Dictionary, orrery: Dictionary) -> Dictionary:
+	var out: Dictionary = {}
+	var stars: Array = orrery.get("stars", []) as Array
+	if not stars.is_empty():
+		var s0: Dictionary = stars[0] as Dictionary
+		if s0.has("color") and typeof(s0["color"]) == TYPE_COLOR:
+			out["sun_color"] = s0["color"] as Color
+		out["is_binary"] = (stars.size() >= 2)
+		if stars.size() >= 2:
+			var s1: Dictionary = stars[1] as Dictionary
+			if s1.has("color") and typeof(s1["color"]) == TYPE_COLOR:
+				out["sun2_color"] = s1["color"] as Color
+
+	# Determine real Orrery contact position (midpoint of participating fleets)
+	var bpos := Vector2.ZERO
+	var got_pos: bool = false
+	var flts_v: Variant = state.get("fleets")
+	if flts_v is Dictionary:
+		var flts: Dictionary = flts_v as Dictionary
+		var pf_id: String = str(enc.get("player_fleet_id", ""))
+		var hf_id: String = str(enc.get("hostile_fleet_id", ""))
+		var has_pf: bool = flts.has(pf_id)
+		var has_hf: bool = flts.has(hf_id)
+		if has_pf and has_hf:
+			var p0 := Vector2((flts[pf_id] as Dictionary).get("sys_pos", Vector2.ZERO))
+			var h0 := Vector2((flts[hf_id] as Dictionary).get("sys_pos", Vector2.ZERO))
+			bpos = (p0 + h0) * 0.5
+			got_pos = true
+		elif has_pf:
+			bpos = Vector2((flts[pf_id] as Dictionary).get("sys_pos", Vector2.ZERO))
+			got_pos = true
+		elif has_hf:
+			bpos = Vector2((flts[hf_id] as Dictionary).get("sys_pos", Vector2.ZERO))
+			got_pos = true
+
+	var ekind: String = str(enc.get("encounter_kind", "fleet")).to_lower()
+	var sim_day: float = float(state.get("day_float")) if state.get("day_float") != null else 0.0
+	var planets: Array = orrery.get("planets", []) as Array
+	var nearest_planet: Dictionary = {}
+	var nearest_dist: float = 999999.0
+
+	if got_pos and not planets.is_empty():
+		for pl_item in planets:
+			if pl_item is Dictionary:
+				var pl: Dictionary = pl_item as Dictionary
+				var pl_pos: Vector2 = SystemOrreryDataType.planet_pos_at(pl, sim_day)
+				var d: float = bpos.distance_to(pl_pos)
+				if d < nearest_dist:
+					nearest_dist = d
+					nearest_planet = pl
+	elif not planets.is_empty():
+		# Fallback for siege/station encounters without explicit fleet sys_pos
+		for pl_item in planets:
+			if pl_item is Dictionary and bool((pl_item as Dictionary).get("primary", false)):
+				nearest_planet = pl_item as Dictionary
+				nearest_dist = 20.0
+				break
+
+	var hyper_r: float = float(orrery.get("hyper_limit_radius", 360.0))
+	var at_hyper_limit: bool = got_pos and bpos.length() >= (hyper_r - 58.0)
+
+	if ekind in ["siege", "orbital_siege", "station", "pirate_base"]:
+		out["scale_tier"] = "close_orbit"
+	elif at_hyper_limit and nearest_dist > 110.0:
+		out["scale_tier"] = "deep_space"
+	elif not nearest_planet.is_empty() and nearest_dist <= 62.0:
+		out["scale_tier"] = "close_orbit"
+	elif not nearest_planet.is_empty() and nearest_dist <= 155.0:
+		out["scale_tier"] = "mid_system"
+	else:
+		out["scale_tier"] = "deep_space"
+
+	if not nearest_planet.is_empty() and str(out.get("scale_tier", "deep_space")) != "deep_space":
+		var ptype: String = str(nearest_planet.get("type", "terran"))
+		var ringed: bool = bool(nearest_planet.get("ringed", false))
+		out["planet_style"] = _map_orrery_planet_style(ptype, ringed)
+		out["has_rings"] = ringed
+		out["has_moon"] = int(nearest_planet.get("moons", 0)) >= 1
+		out["inhabited"] = bool(nearest_planet.get("habitable", false)) or bool(nearest_planet.get("primary", false))
+
+	# Check Orrery hazard annotations (asteroid belt / dust nebula)
+	var hazards: Array = orrery.get("hazards", []) as Array
+	for hz_item in hazards:
+		var hz_s: String = str(hz_item).to_lower()
+		if hz_s.find("asteroid") >= 0 or hz_s.find("belt") >= 0 or hz_s.find("debris") >= 0:
+			out["has_asteroids"] = true
+		if hz_s.find("nebula") >= 0 or hz_s.find("dust") >= 0:
+			out["has_nebula"] = true
+
+	return out
