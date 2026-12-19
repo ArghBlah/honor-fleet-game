@@ -1146,26 +1146,138 @@ func _refresh_politics(pf: String, emp: Dictionary) -> void:
 	if not inqs_arr.is_empty():
 		var inq: Dictionary = inqs_arr[0]
 		var inq_id := str(inq.get("id", ""))
+		var inq_oid := str(inq.get("officer_id", ""))
+		var odos: Dictionary = SpotlightChronicleType.resolve_officer_dossier(state, inq_oid)
 		var icard := PanelContainer.new()
 		icard.add_theme_stylebox_override("panel", _card_style(Color(0.98, 0.74, 0.34, 0.88)))
 		petitions_box.add_child(icard)
-		var ivb := VBoxContainer.new()
-		ivb.add_theme_constant_override("separation", 4)
-		icard.add_child(ivb)
+		var i_outer := VBoxContainer.new()
+		i_outer.add_theme_constant_override("separation", 5)
+		icard.add_child(i_outer)
 		var ihdr_l := Label.new()
 		ihdr_l.text = "★ POLITICAL INQUIRY: %s  (%dd left)" % [str(inq.get("title", "Inquiry")), ceili(maxf(0.0, float(inq.get("days_left", 0.0))))]
 		ihdr_l.add_theme_font_size_override("font_size", 11)
 		ihdr_l.add_theme_color_override("font_color", Color(1.0, 0.86, 0.42))
-		ivb.add_child(ihdr_l)
+		CicThemeType.apply_bold(ihdr_l)
+		i_outer.add_child(ihdr_l)
+		if not odos.is_empty():
+			var o_row := HBoxContainer.new()
+			o_row.add_theme_constant_override("separation", 8)
+			i_outer.add_child(o_row)
+			var o_grade: String = str(odos.get("grade", "VETERAN"))
+			var o_role: String = str(odos.get("role", "CO"))
+			var o_col: Color = Color(1.0, 0.84, 0.36) if (o_grade == "ELITE" or bool(odos.get("is_fsl", false))) else (Color(0.45, 0.96, 0.76) if o_grade == "VETERAN" else Color(0.58, 0.86, 1.0))
+			var o_pf := PortraitFrameType.new()
+			var o_name_full: String = "%s %s" % [str(odos.get("rank_title", "Officer")), str(odos.get("name", "Officer"))]
+			o_pf.configure(str(odos.get("portrait_id", "")), pf, o_name_full, o_col, Vector2(68.0, 85.0), bool(odos.get("scarred", false)), o_grade == "ELITE", false, inq_oid)
+			var rib_t: String = "FSL" if bool(odos.get("is_fsl", false)) else ("RADM" if o_role == "ADM" else o_grade)
+			o_pf.set_ribbon(rib_t, o_col)
+			var dos_lines: Array = [
+				{"text": "Assignment: %s" % str(odos.get("assignment", "Active Duty")), "color": Color(0.74, 0.90, 1.0)},
+				{"text": "Grade: %s · Alignment: %s%s" % [o_grade, str(odos.get("alignment", "Non-Aligned")), (" · Personality: %s" % str(odos.get("personality", ""))) if str(odos.get("personality", "")) != "" else ""], "color": o_col},
+			]
+			if bool(odos.get("is_fsl", false)):
+				dos_lines.append({"text": "Trait: %s — %s" % [str(odos.get("fsl_trait", "")), str(odos.get("fsl_summary", ""))], "color": Color(0.52, 1.0, 0.78)})
+			else:
+				var o_bat: int = int(odos.get("battles", 0))
+				var o_w: int = int(odos.get("wins", 0))
+				var o_l: int = int(odos.get("losses", 0))
+				var o_xp: int = int(odos.get("xp", 0))
+				var rec_txt: String = ("%dW-%dL" % [o_w, o_l]) if (o_w + o_l) > 0 else "No recorded engagements"
+				dos_lines.append({"text": "Combat Record: %d Battles (%s) · XP: %d" % [o_bat, rec_txt, o_xp], "color": Color(0.84, 0.92, 0.98)})
+				if str(odos.get("doctrine_label", "")) != "":
+					dos_lines.append({"text": "Flag Doctrine (%s): %s" % [str(odos.get("doctrine_label", "")), str(odos.get("doctrine_summary", ""))], "color": Color(0.52, 1.0, 0.78)})
+				if str(odos.get("perk", "")) != "":
+					dos_lines.append({"text": "Signature Perk: %s" % str(odos.get("perk", "")), "color": Color(0.45, 1.0, 0.72)})
+				if str(odos.get("drawback", "")) != "":
+					dos_lines.append({"text": "Drawback: %s" % str(odos.get("drawback", "")), "color": Color(1.0, 0.66, 0.44)})
+				var tr_arr: Array = odos.get("traits", []) as Array
+				if not tr_arr.is_empty():
+					dos_lines.append({"text": "Traits: %s" % ", ".join(PackedStringArray(tr_arr)), "color": Color(0.68, 0.94, 1.0)})
+			var ties_arr: Array = odos.get("ties", []) as Array
+			if not ties_arr.is_empty():
+				dos_lines.append({"text": "Political Ties: %s" % " · ".join(PackedStringArray(ties_arr)), "color": Color(1.0, 0.86, 0.48)})
+			for tl_v in (odos.get("timeline", []) as Array):
+				if typeof(tl_v) == TYPE_DICTIONARY:
+					dos_lines.append({"text": "[%s] %s" % [str((tl_v as Dictionary).get("date", "")), str((tl_v as Dictionary).get("text", ""))], "color": Color(0.72, 0.80, 0.90)})
+			o_pf.set_dossier({
+				"title": o_name_full,
+				"subtitle": "%s · %s" % [str(odos.get("assignment", "Active Duty")), str(odos.get("rarity", "Standard"))],
+				"meta": "Click outside or ESC to close · %s" % str(odos.get("alignment", "Non-Aligned")),
+				"portrait_caption": rib_t,
+				"stats": dos_lines,
+			})
+			o_row.add_child(o_pf)
+			var o_vb := VBoxContainer.new()
+			o_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			o_vb.add_theme_constant_override("separation", 2)
+			o_row.add_child(o_vb)
+			var o_id_l := Label.new()
+			var cas_tag := ""
+			if str(odos.get("casualty", "")) == "wia":
+				cas_tag = " [WIA %dmo]" % int(odos.get("wia_months", 1))
+			elif str(odos.get("casualty", "")) == "kia":
+				cas_tag = " [KIA]"
+			var scar_tag := " [SCARRED]" if bool(odos.get("scarred", false)) else ""
+			var align_tag := " [%s]" % str(odos.get("alignment", "")) if str(odos.get("alignment", "Non-Aligned")) != "Non-Aligned" else ""
+			o_id_l.text = "%s · %s%s%s%s" % [o_name_full, o_grade, align_tag, scar_tag, cas_tag]
+			o_id_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			o_id_l.add_theme_font_size_override("font_size", 11)
+			o_id_l.add_theme_color_override("font_color", o_col)
+			CicThemeType.apply_bold(o_id_l)
+			o_vb.add_child(o_id_l)
+			var o_loc_l := Label.new()
+			var stat_parts := PackedStringArray()
+			stat_parts.append(str(odos.get("assignment", "Active Duty")))
+			if str(odos.get("personality", "")) != "":
+				stat_parts.append("Personality: %s" % str(odos.get("personality", "")))
+			if not bool(odos.get("is_fsl", false)):
+				var b_cnt: int = int(odos.get("battles", 0))
+				var w_cnt: int = int(odos.get("wins", 0))
+				var l_cnt: int = int(odos.get("losses", 0))
+				var rec_s: String = ("%dB (%dW-%dL)" % [b_cnt, w_cnt, l_cnt]) if (w_cnt + l_cnt) > 0 else ("%d Battles" % b_cnt)
+				stat_parts.append("%s · %d XP" % [rec_s, int(odos.get("xp", 0))])
+			o_loc_l.text = "  ·  ".join(stat_parts)
+			o_loc_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			o_loc_l.add_theme_font_size_override("font_size", 10)
+			o_loc_l.add_theme_color_override("font_color", Color(0.76, 0.90, 1.0))
+			o_vb.add_child(o_loc_l)
+			var bonus_parts := PackedStringArray()
+			if bool(odos.get("is_fsl", false)):
+				bonus_parts.append("%s (%s)" % [str(odos.get("fsl_trait", "")), str(odos.get("fsl_summary", ""))])
+			else:
+				if str(odos.get("doctrine_label", "")) != "":
+					bonus_parts.append("Flag: %s (%s)" % [str(odos.get("doctrine_label", "")), str(odos.get("doctrine_summary", ""))])
+				if str(odos.get("perk", "")) != "":
+					bonus_parts.append("Perk: %s" % str(odos.get("perk", "")))
+				if str(odos.get("drawback", "")) != "":
+					bonus_parts.append("Drawback: %s" % str(odos.get("drawback", "")))
+				var o_tr_arr: Array = odos.get("traits", []) as Array
+				if not o_tr_arr.is_empty():
+					bonus_parts.append("Traits: %s" % ", ".join(PackedStringArray(o_tr_arr)))
+			if not ties_arr.is_empty():
+				bonus_parts.append("Ties: %s" % " · ".join(PackedStringArray(ties_arr)))
+			if not bonus_parts.is_empty():
+				var o_bon_l := Label.new()
+				o_bon_l.text = "  |  ".join(bonus_parts)
+				o_bon_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+				o_bon_l.add_theme_font_size_override("font_size", 10)
+				o_bon_l.add_theme_color_override("font_color", Color(0.56, 0.96, 0.80))
+				o_vb.add_child(o_bon_l)
+			var o_tip_l := Label.new()
+			o_tip_l.text = "Click portrait for full Service Chronicle & Battle Record"
+			o_tip_l.add_theme_font_size_override("font_size", 9)
+			o_tip_l.add_theme_color_override("font_color", Color(0.60, 0.72, 0.84))
+			o_vb.add_child(o_tip_l)
 		var iwant := Label.new()
 		iwant.text = "%s  %s" % [str(inq.get("want", "")), str(inq.get("obstacle", ""))]
 		iwant.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		iwant.add_theme_font_size_override("font_size", 10)
 		iwant.add_theme_color_override("font_color", Color(0.84, 0.90, 0.96))
-		ivb.add_child(iwant)
+		i_outer.add_child(iwant)
 		var ibrow := HBoxContainer.new()
 		ibrow.add_theme_constant_override("separation", 4)
-		ivb.add_child(ibrow)
+		i_outer.add_child(ibrow)
 		var cap_iid := inq_id
 		for c_def in [
 			{"k": "back", "lbl": str(inq.get("back_label", "Back Officer")), "tip": str(inq.get("back_desc", "")), "col": Color(0.45, 1.0, 0.72)},

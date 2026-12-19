@@ -8,6 +8,8 @@ extends RefCounted
 
 const HighCommandType = preload("res://scripts/strategic/high_command.gd")
 const DomesticFactionsType = preload("res://scripts/strategic/domestic_factions.gd")
+const OfficerTraitsType = preload("res://scripts/combat/officer_traits.gd")
+const OfficerPersonalityType = preload("res://scripts/combat/officer_personality.gd")
 
 const MAX_SPOTLIGHT_CAST := 8
 const MAX_NEMESES := 3
@@ -398,6 +400,142 @@ static func get_spotlight_officer(state, officer_id: String) -> Dictionary:
 	if cast.has(officer_id):
 		return cast[officer_id] as Dictionary
 	return {}
+
+
+static func resolve_officer_dossier(state, officer_id: String) -> Dictionary:
+	if state == null or officer_id == "":
+		return {}
+	var pf: String = str(state.player_faction)
+	var spot: Dictionary = get_spotlight_officer(state, officer_id)
+	var live_off: Dictionary = {}
+	var assignment: String = str(spot.get("ship_name", ""))
+	var is_fsl: bool = false
+	var fsl_d: Dictionary = HighCommandType.get_fsl(state, pf)
+	if officer_id == ("fsl_%s" % pf) or (not fsl_d.is_empty() and str(fsl_d.get("id", "")) == officer_id):
+		is_fsl = true
+		live_off = fsl_d
+		assignment = "Admiralty House"
+	# Search active player fleets (Admirals, Ship COs, Station Officers)
+	if live_off.is_empty():
+		for fid in state.fleets.keys():
+			var flt: Dictionary = state.fleets[fid]
+			if str(flt.get("faction", "")) != pf:
+				continue
+			var flt_name: String = str(flt.get("name", "Task Force"))
+			var sys_id: String = str(flt.get("system_id", ""))
+			var sys_name: String = str((state.systems.get(sys_id, {}) as Dictionary).get("name", ""))
+			var raw_adm: Variant = flt.get("admiral", {})
+			if typeof(raw_adm) == TYPE_DICTIONARY and str((raw_adm as Dictionary).get("id", "")) == officer_id:
+				live_off = raw_adm as Dictionary
+				var f_uid: String = str(flt.get("flagship_uid", ""))
+				var flag_name: String = ""
+				for f_sh in (flt.get("ships", []) as Array):
+					if str((f_sh as Dictionary).get("uid", "")) == f_uid:
+						flag_name = str((f_sh as Dictionary).get("name", ""))
+						break
+				var loc_suf: String = (" @ %s" % sys_name) if sys_name != "" else ""
+				assignment = ("%s · %s%s" % [flag_name, flt_name, loc_suf]) if flag_name != "" else ("%s%s" % [flt_name, loc_suf])
+				break
+			for sh_raw in (flt.get("ships", []) as Array):
+				if typeof(sh_raw) != TYPE_DICTIONARY:
+					continue
+				var sh: Dictionary = sh_raw
+				var sh_name: String = str(sh.get("name", "Warship"))
+				var raw_cap: Variant = sh.get("captain", {})
+				if typeof(raw_cap) == TYPE_DICTIONARY and str((raw_cap as Dictionary).get("id", "")) == officer_id:
+					live_off = raw_cap as Dictionary
+					assignment = "%s · %s" % [sh_name, flt_name]
+					break
+				var raw_offs: Variant = sh.get("officers", {})
+				if typeof(raw_offs) == TYPE_DICTIONARY:
+					for rk in (raw_offs as Dictionary).keys():
+						var ro: Variant = (raw_offs as Dictionary)[rk]
+						if typeof(ro) == TYPE_DICTIONARY and str((ro as Dictionary).get("id", "")) == officer_id:
+							live_off = ro as Dictionary
+							assignment = "%s (%s) · %s" % [sh_name, str(rk), flt_name]
+							break
+				if not live_off.is_empty():
+					break
+			if not live_off.is_empty():
+				break
+	# Search BuPers Reserve
+	if live_off.is_empty() and state.empires.has(pf):
+		var emp: Dictionary = state.empires[pf]
+		var raw_bp: Variant = emp.get("bupers", {})
+		if typeof(raw_bp) == TYPE_DICTIONARY:
+			for p_item in ((raw_bp as Dictionary).get("officer_pool", []) as Array):
+				if typeof(p_item) == TYPE_DICTIONARY and str((p_item as Dictionary).get("id", "")) == officer_id:
+					live_off = p_item as Dictionary
+					var lsid: String = str(live_off.get("location_sys_id", ""))
+					var lname: String = str((state.systems.get(lsid, {}) as Dictionary).get("name", ""))
+					assignment = ("BuPers Reserve @ %s" % lname) if lname != "" else "BuPers Reserve"
+					break
+	if live_off.is_empty() and spot.is_empty():
+		return {}
+	var role_s: String = "FSL" if is_fsl else str(live_off.get("role", spot.get("role", "CO")))
+	var rank_title: String = HighCommandType.title_for_faction(pf) if is_fsl else str(spot.get("rank_title", "Rear Admiral" if role_s == "ADM" else "Captain"))
+	var oname: String = str(live_off.get("name", spot.get("name", "Officer")))
+	var pid: String = str(live_off.get("portrait_id", spot.get("portrait_id", "")))
+	if pid == "":
+		pid = "%s/flag_01" % pf if (is_fsl or role_s == "ADM" or role_s == "ADMIRAL") else "%s/co_01" % pf
+	var grade_s: String = "HIGH COMMAND" if is_fsl else str(live_off.get("grade", "VETERAN"))
+	var pers_id: String = str(live_off.get("personality", ""))
+	var pers_lbl: String = OfficerPersonalityType.display_name(pers_id) if pers_id != "" else ""
+	var align_s: String = str(live_off.get("alignment", ""))
+	var align_lbl: String = "Old Guard" if align_s == "conservative" else ("Modernizer" if align_s == "modernizer" else "Non-Aligned")
+	var trait_names: Array = []
+	var raw_tr: Variant = live_off.get("traits", [])
+	if typeof(raw_tr) == TYPE_ARRAY:
+		for tid_raw in (raw_tr as Array):
+			var tinfo: Dictionary = OfficerTraitsType.trait_info(str(tid_raw))
+			var tname: String = str(tinfo.get("name", str(tid_raw)))
+			var teff: String = str(tinfo.get("effect", ""))
+			trait_names.append(("%s (%s)" % [tname, teff]) if teff != "" else tname)
+	var brec: Array = live_off.get("battle_record", []) as Array if typeof(live_off.get("battle_record", null)) == TYPE_ARRAY else []
+	var wins: int = 0
+	var losses: int = 0
+	for br_v in brec:
+		if typeof(br_v) == TYPE_DICTIONARY:
+			if str((br_v as Dictionary).get("outcome", "")) == "VICTORY":
+				wins += 1
+			else:
+				losses += 1
+	var ties_lbls: Array = []
+	for t_raw in (spot.get("ties", []) as Array):
+		if typeof(t_raw) == TYPE_DICTIONARY:
+			ties_lbls.append(str((t_raw as Dictionary).get("label", "")))
+	return {
+		"id": officer_id,
+		"name": oname,
+		"rank_title": rank_title,
+		"role": role_s,
+		"is_fsl": is_fsl,
+		"grade": grade_s,
+		"rarity": str(live_off.get("rarity", "Standard")),
+		"personality": pers_lbl,
+		"alignment": align_lbl,
+		"portrait_id": pid,
+		"faction": pf,
+		"assignment": assignment if assignment != "" else "Active Duty",
+		"scarred": bool(spot.get("scarred", false)),
+		"casualty": str(live_off.get("casualty", "")),
+		"wia_months": int(live_off.get("wia_months", 0)),
+		"battles": int(live_off.get("battles", brec.size())),
+		"wins": wins,
+		"losses": losses,
+		"xp": int(live_off.get("xp", 0)),
+		"salary": int(live_off.get("salary", 0)),
+		"traits": trait_names,
+		"perk": str(live_off.get("perk", "")),
+		"drawback": str(live_off.get("drawback", "")),
+		"doctrine_label": str(live_off.get("doctrine_label", "")),
+		"doctrine_summary": str(live_off.get("doctrine_summary", "")),
+		"fsl_trait": str(live_off.get("trait", "")),
+		"fsl_summary": str(live_off.get("summary", "")),
+		"ties": ties_lbls,
+		"timeline": spot.get("timeline", []) as Array,
+		"battle_record": brec,
+	}
 
 
 static func _pick_patron_bloc(state, officer_id: String) -> String:
