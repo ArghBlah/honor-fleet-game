@@ -3,7 +3,7 @@
 class_name LightSpeed
 extends RefCounted
 
-const LIGHT_HEXES_PER_S := 10.0       # HOUSE: light covers 10 hexes per second in this game
+const LIGHT_HEXES_PER_S := 24.0       # HOUSE (Build 231): light covers 24 hexes/s (4x missile speed; 4.2s per 100 hexes)
 const PING_RADIUS_HEXES := 180.0      # HOUSE: twice the radius of the 90-hex ring (the ring's diameter)
 
 
