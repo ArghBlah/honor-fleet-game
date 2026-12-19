@@ -804,6 +804,10 @@ func _update_status() -> void:
 	g.replay_start_btn.disabled = not rep_mode
 	g.replay_end_btn.disabled = not rep_mode
 	g.commit_btn.disabled = st != "plan" or rep_mode
+	if g.to_contact_btn != null:
+		var app_on: bool = bool(g.approach_active)
+		g.to_contact_btn.text = "■ Stop" if app_on else "▶ To Contact"
+		g.to_contact_btn.disabled = rep_mode or (not app_on and (st != "plan" or g._approach_interrupt_reason() != ""))
 	g.launch_btn.disabled = st != "plan" or rep_mode
 	# Build 81: with no contact held by the firing ship(s), Fire aims a blind salvo at a point.
 	var blind_now: bool = true

@@ -225,7 +225,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "222"
+const BUILD_LABEL := "223"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -647,6 +647,12 @@ var launch_btn: Button
 var advanced_row: Container
 var advanced_panel: PanelContainer
 var commit_btn: Button
+const APPROACH_MAX_CYCLES := 48
+const APPROACH_SPEED := 8.0
+var to_contact_btn: Button
+var approach_active := false
+var approach_cycles := 0
+var approach_prev_speed := 1.0
 var log_box: RichTextLabel
 
 
@@ -1082,6 +1088,9 @@ func _new_game() -> void:
 	ai_start_formation = ""
 	battle_stakes = str(deploy.get("stakes", "ordinary"))
 	known_enemy_ships = {}
+	approach_active = false
+	approach_cycles = 0
+	approach_prev_speed = 1.0
 	next_link_id = 1
 	link_groups = {}
 	ai_ping_answers = []
@@ -3414,6 +3423,49 @@ func _on_resume() -> void:
 		_update_status()
 
 
+func _approach_interrupt_reason() -> String:
+	for e in hostiles:
+		if bool(e.get("alive", false)) and contact_manager.is_currently_detected("friendly", str(e["id"])):
+			return "enemy contact"
+	for m in missiles:
+		if not bool(m.get("dead", false)) and not bool(m.get("lost", false)) and not bool(m.get("probe", false)) and _is_hostile_salvo(m) and _detected(m):
+			return "incoming ordnance"
+	for p in pings:
+		if str(p.get("side", "")) == "hostile":
+			return "enemy active ping"
+	return ""
+
+
+func _on_to_contact() -> void:
+	if approach_active:
+		_stop_approach("manual stop", state == "exec")
+		return
+	if state != "plan" or replay_mode:
+		return
+	var reason := _approach_interrupt_reason()
+	if reason != "":
+		_log("[color=#ffd657]Already have %s — stay in 10s tactical mode.[/color]" % reason)
+		_update_status()
+		return
+	approach_active = true
+	approach_cycles = 0
+	approach_prev_speed = sim_speed
+	_set_sim_speed(APPROACH_SPEED, "Approach to Contact")
+	_log("[color=#9fd8ff]Approach to Contact engaged (8x, max %d cycles). Press Space to pause.[/color]" % APPROACH_MAX_CYCLES)
+	_on_commit()
+
+
+func _stop_approach(reason: String, pause_now: bool) -> void:
+	if not approach_active:
+		return
+	approach_active = false
+	_set_sim_speed(approach_prev_speed)
+	if pause_now and state == "exec":
+		state = "pause"
+	_log("[color=#ffd657]Approach to Contact halted: %s.[/color]" % reason)
+	_update_status()
+
+
 func _on_commit() -> void:
 	if state != "plan":
 		return
@@ -5536,6 +5588,13 @@ func _step(dt: float) -> void:
 	if lac_ops != null:
 		lac_ops.step(dt)
 	tick_caches_valid = false
+	if approach_active:
+		if battle_end_pending:
+			_stop_approach("battle ending", false)
+		else:
+			var a_reason := _approach_interrupt_reason()
+			if a_reason != "":
+				_stop_approach(a_reason, true)
 	for cl in escape_pods:
 		for pod in cl["pods"]:
 			pod["pos"] = Vector2(pod["pos"]) + Vector2(pod["vel"]) * dt
@@ -6680,6 +6739,8 @@ func _finish_cycle() -> void:
 	if scenario_rt != null:
 		scenario_rt.on_cycle_end()
 	if battle_end_pending:
+		if approach_active:
+			_stop_approach("battle ending", false)
 		_end_game()
 	else:
 		state = "plan"
@@ -6687,6 +6748,16 @@ func _finish_cycle() -> void:
 		_log("[b]Turn %d: planning.[/b] Range %d." % [turn, _range()])
 		time_slider.value = 0.0
 		_sync_launch_spin(_current_launch_capacity(), launch_spin_auto_full)
+		if approach_active:
+			approach_cycles += 1
+			var c_reason := _approach_interrupt_reason()
+			if c_reason != "":
+				_stop_approach(c_reason, false)
+			elif approach_cycles >= APPROACH_MAX_CYCLES:
+				_stop_approach("max approach window (%d cycles / 8 min)" % APPROACH_MAX_CYCLES, false)
+			else:
+				_on_commit()
+				return
 		# Refresh the controls for the new planning phase (the Pulse button stayed greyed out without this).
 		_update_status()
 

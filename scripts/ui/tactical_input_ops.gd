@@ -693,7 +693,9 @@ func _input(event: InputEvent) -> void:
 		return
 	if kev.pressed and not kev.echo and GameSettingsType.hotkey_matches(kev, "commit_turn"):
 		if not bool(g.replay_mode):
-			if cur_state == "plan":
+			if bool(g.approach_active) and (cur_state == "exec" or cur_state == "plan"):
+				g._stop_approach("Space pressed", cur_state == "exec")
+			elif cur_state == "plan":
 				g._on_commit()
 			elif cur_state == "pause":
 				g._on_resume()

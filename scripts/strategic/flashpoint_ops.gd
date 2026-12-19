@@ -358,6 +358,7 @@ static func build_tactical_encounter(state) -> Dictionary:
 	return {
 		"encounter_kind": "flashpoint",
 		"flashpoint_id": str(fp["id"]),
+		"flashpoint_kind": str(fp.get("kind", "")),
 		"flashpoint_title": str(fp["title"]),
 		"flashpoint_brief": str(fp["brief"]),
 		"system_id": str(fp["system_id"]),

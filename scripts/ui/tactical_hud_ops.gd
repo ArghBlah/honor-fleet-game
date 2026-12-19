@@ -1027,6 +1027,14 @@ func _build_ui() -> void:
 	g.commit_btn.tooltip_text = "Run the next 10 s with the orders you have set. Amber buttons are what happens at the commit."
 	g.commit_btn.pressed.connect(g._on_commit)
 	turn_left.add_child(g.commit_btn)
+
+	g.to_contact_btn = Button.new()
+	g.to_contact_btn.text = "▶ To Contact"
+	g.to_contact_btn.custom_minimum_size = Vector2(114.0, 34.0)
+	_style_cmd(g.to_contact_btn, "to_contact", CMD_TURN_COL)
+	g.to_contact_btn.tooltip_text = "Smoothly fast-forward cycles at 8x until first enemy contact, incoming ordnance, active enemy ping, or manual Space pause."
+	g.to_contact_btn.pressed.connect(g._on_to_contact)
+	turn_left.add_child(g.to_contact_btn)
 	# Build 132/134: Instant 1-click CIC speed toggle buttons (0.5x / 1x / 2x / 4x / 8x) flanking right of TimelineStrip.
 	var speed_row := HBoxContainer.new()
 	speed_row.add_theme_constant_override("separation", 2)

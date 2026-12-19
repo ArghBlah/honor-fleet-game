@@ -619,15 +619,40 @@ func _apply_strategic_fleet_state(tac_ships: Array, strat_ships: Array, faction_
 		ts["officers"] = toffs
 
 
+func _is_diplomatic_extraction_win() -> bool:
+	if g.active_strategic_encounter.is_empty():
+		return false
+	if str(g.active_strategic_encounter.get("encounter_kind", "")) != "flashpoint":
+		return false
+	if str(g.active_strategic_encounter.get("flashpoint_kind", "")) != "diplomatic_gauntlet":
+		return false
+	if g.friendlies.is_empty():
+		return false
+	var flagship: Dictionary = g.friendlies[0]
+	return bool(flagship.get("withdrawn", false))
+
+
+func _is_battle_victory() -> bool:
+	if (not g._any_alive(g.hostiles)) and g._any_alive(g.friendlies):
+		return true
+	if g.scenario_rt != null and g.scenario_rt.is_active() and g.scenario_rt.primary_status == "won":
+		return true
+	return _is_diplomatic_extraction_win()
+
+
 func _show_strategic_after_action_modal() -> void:
 	if g.strategic_result_panel == null or g.active_strategic_encounter.is_empty():
 		return
-	var won = (not g._any_alive(g.hostiles) and g._any_alive(g.friendlies)) or (g.scenario_rt != null and g.scenario_rt.is_active() and g.scenario_rt.primary_status == "won")
+	var extracted_admiral: bool = _is_diplomatic_extraction_win()
+	var won: bool = _is_battle_victory()
 	var all_withdrew = (not g._any_alive(g.friendlies)) and g.friendlies.all(func(s) -> bool: return bool(s.get("withdrawn", false)))
 	var is_fp := str(g.active_strategic_encounter.get("encounter_kind", "")) == "flashpoint"
 	var title_loc := str(g.active_strategic_encounter.get("flashpoint_title", "FLASHPOINT")).to_upper() if is_fp else str(g.active_strategic_encounter.get("system_name", "")).to_upper()
 	if won:
-		g.strategic_result_title.text = ("FLASHPOINT VICTORY — %s" if is_fp else "STRATEGIC VICTORY — %s") % title_loc
+		if extracted_admiral:
+			g.strategic_result_title.text = "FLASHPOINT VICTORY (ADMIRAL EXTRACTED) — %s" % title_loc
+		else:
+			g.strategic_result_title.text = ("FLASHPOINT VICTORY — %s" if is_fp else "STRATEGIC VICTORY — %s") % title_loc
 		g.strategic_result_title.add_theme_color_override("font_color", Color(0.45, 1.0, 0.68))
 	elif all_withdrew:
 		g.strategic_result_title.text = ("FLASHPOINT WITHDRAWN — %s" if is_fp else "FLEET WITHDRAWN — %s") % title_loc
@@ -864,7 +889,7 @@ func _finish_strategic_battle() -> void:
 		var uid := str(e.get("strategic_uid", ""))
 		if uid != "":
 			h_stat[uid] = _pack_tactical_ship_status(e)
-	var won = ((not g._any_alive(g.hostiles)) and g._any_alive(g.friendlies)) or (g.scenario_rt != null and g.scenario_rt.is_active() and g.scenario_rt.primary_status == "won")
+	var won: bool = _is_battle_victory()
 	var rem_mfs_out: Array = []
 	var pf_id_mf: String = str(g.strategic_state.player_faction)
 	var hf_id_mf: String = str(g.active_strategic_encounter.get("hostile_faction", "pirates"))
