@@ -118,9 +118,9 @@ func fire_beams(shooter: Dictionary, target: Dictionary) -> void:
 			if not et_vals.is_empty() and et_idx < et_vals.size():
 				var et_dmg: int = int(et_vals[et_idx]) + tech_beam_bonus
 				for _ei in range(et_cnt):
-					var r1: int = g.rng.randi_range(1, 10)
-					var r2: int = g.rng.randi_range(1, 10)
-					var r3: int = g.rng.randi_range(1, 10)
+					var r1: int = g.damage_rng.randi_range(1, 10)
+					var r2: int = g.damage_rng.randi_range(1, 10)
+					var r3: int = g.damage_rng.randi_range(1, 10)
 					var sub_hits: int = mini(r1, mini(r2, r3))
 					et_fired += 1
 					has_graser = true
