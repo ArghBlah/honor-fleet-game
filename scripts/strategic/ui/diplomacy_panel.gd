@@ -375,6 +375,24 @@ func reset_for_state(st: StrategicStateType) -> void:
 		polities_pager.reset_page()
 
 
+static func _apply_gov_rec_style(btn: Button, gov: Dictionary, base_label: String, base_tip: String) -> void:
+	var sc: int = int(gov.get("score", 50))
+	var ok: bool = bool(gov.get("approved", true))
+	btn.text = "Rec: %s [%d%%]" % [base_label, sc]
+	btn.modulate = Color(0.76, 1.0, 0.84) if ok else Color(1.0, 0.78, 0.56)
+	var reasons: Array = gov.get("reasons", [])
+	var lines := PackedStringArray()
+	lines.append("Admiralty Recommendation → Government Decision")
+	lines.append(str(gov.get("summary", "")))
+	for r in reasons:
+		lines.append("  • %s" % str(r))
+	if not ok:
+		lines.append("How to swing Cabinet: raise Admiralty Standing, fulfill Mandates, or use Coalition Policy Directives.")
+	lines.append("")
+	lines.append(base_tip)
+	btn.tooltip_text = "\n".join(lines)
+
+
 func refresh(st: StrategicStateType) -> void:
 	if st != null:
 		var inst_id := st.get_instance_id()
@@ -698,12 +716,11 @@ func refresh(st: StrategicStateType) -> void:
 		vb.add_child(act_hb)
 		if tr_s == "war":
 			var pbtn := Button.new()
-			pbtn.text = "Propose Peace (~%dd)" % int(DiplomacyType.ENVOY_DAYS["peace"])
 			pbtn.disabled = env_busy
 			pbtn.custom_minimum_size = Vector2(0.0, 32.0)
 			pbtn.add_theme_font_size_override("font_size", 12)
 			CicThemeType.apply_bold(pbtn)
-			pbtn.tooltip_text = "Dispatch an armistice envoy for a 6-month Peace Truce (~35 days transit & negotiations)."
+			_apply_gov_rec_style(pbtn, DiplomacyType.evaluate_government_approval(state, pf, fid, "peace"), "Peace", "Recommend an armistice envoy for a 6-month Peace Truce (~35 days transit & negotiations).")
 			pbtn.pressed.connect(func() -> void:
 				var res := DiplomacyType.propose_peace(state, state.player_faction, cap_fid)
 				changed.emit(str(res.get("msg", "")))
@@ -715,12 +732,11 @@ func refresh(st: StrategicStateType) -> void:
 		else:
 			if tr_s != "trade":
 				var tbtn := Button.new()
-				tbtn.text = "Trade (~%dd)" % int(DiplomacyType.ENVOY_DAYS["trade"])
 				tbtn.disabled = env_busy
 				tbtn.custom_minimum_size = Vector2(0.0, 32.0)
 				tbtn.add_theme_font_size_override("font_size", 12)
 				CicThemeType.apply_bold(tbtn)
-				tbtn.tooltip_text = "Send trade envoys to negotiate a mutual Trade Pact (+12% monthly trade income; ~28 days; requires Relations >= +10)."
+				_apply_gov_rec_style(tbtn, DiplomacyType.evaluate_government_approval(state, pf, fid, "trade"), "Trade", "Recommend a mutual Trade Pact (+12% monthly trade income; ~28 days; requires Relations >= +10).")
 				tbtn.pressed.connect(func() -> void:
 					var res := DiplomacyType.propose_trade_pact(state, state.player_faction, cap_fid)
 					changed.emit(str(res.get("msg", "")))
@@ -728,12 +744,11 @@ func refresh(st: StrategicStateType) -> void:
 				act_hb.add_child(tbtn)
 			if tr_s != "nap" and tr_s != "trade":
 				var nbtn := Button.new()
-				nbtn.text = "NAP (~%dd)" % int(DiplomacyType.ENVOY_DAYS["nap"])
 				nbtn.disabled = env_busy
 				nbtn.custom_minimum_size = Vector2(0.0, 32.0)
 				nbtn.add_theme_font_size_override("font_size", 12)
 				CicThemeType.apply_bold(nbtn)
-				nbtn.tooltip_text = "Send envoys to negotiate a Non-Aggression Pact (+15 Relations; ~18 days; requires Relations >= -10)."
+				_apply_gov_rec_style(nbtn, DiplomacyType.evaluate_government_approval(state, pf, fid, "nap"), "NAP", "Recommend a Non-Aggression Pact (+15 Relations; ~18 days; requires Relations >= -10).")
 				nbtn.pressed.connect(func() -> void:
 					var res := DiplomacyType.propose_nap(state, state.player_faction, cap_fid)
 					changed.emit(str(res.get("msg", "")))
@@ -741,23 +756,21 @@ func refresh(st: StrategicStateType) -> void:
 				act_hb.add_child(nbtn)
 			if not sp_active:
 				var sbtn := Button.new()
-				sbtn.text = "Sensors (~%dd)" % int(DiplomacyType.ENVOY_DAYS["sensor_pact"])
 				sbtn.disabled = env_busy
 				sbtn.custom_minimum_size = Vector2(0.0, 32.0)
 				sbtn.add_theme_font_size_override("font_size", 12)
 				CicThemeType.apply_bold(sbtn)
-				sbtn.tooltip_text = "Negotiate a mutual Sensor & Traffic Sharing Pact to see each other's star-system traffic through Fog of War (~14 days; requires Relations >= +15, or +5 with NAP/Trade)."
+				_apply_gov_rec_style(sbtn, DiplomacyType.evaluate_government_approval(state, pf, fid, "sensor_pact"), "Sensors", "Recommend a mutual Sensor & Traffic Sharing Pact (~14 days; requires Relations >= +15, or +5 with NAP/Trade).")
 				sbtn.pressed.connect(func() -> void:
 					var res := DiplomacyType.propose_sensor_pact(state, state.player_faction, cap_fid)
 					changed.emit(str(res.get("msg", "")))
 				)
 				act_hb.add_child(sbtn)
 			var dbtn := Button.new()
-			dbtn.text = "Threat (~%dd)" % int(DiplomacyType.ENVOY_DAYS["threat"])
 			dbtn.disabled = env_busy
 			dbtn.custom_minimum_size = Vector2(0.0, 32.0)
 			dbtn.add_theme_font_size_override("font_size", 12)
-			dbtn.tooltip_text = "Dispatch a border ultimatum leveraging naval superiority to extract Credit concessions (~10 days; -22 Relations; risks war!)."
+			_apply_gov_rec_style(dbtn, DiplomacyType.evaluate_government_approval(state, pf, fid, "threat"), "Threat", "Recommend a border ultimatum leveraging naval superiority to extract Credit concessions (~10 days; -22 Relations; risks war!).")
 			dbtn.pressed.connect(func() -> void:
 				var res := DiplomacyType.issue_threat_demand(state, state.player_faction, cap_fid)
 				changed.emit(str(res.get("msg", "")))

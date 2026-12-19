@@ -680,6 +680,8 @@ func _build_hud() -> void:
 	dispatch_bubble_bar.offset_top = 48.0
 	dispatch_bubble_bar.focus_system_requested.connect(func(sid: String) -> void:
 		if state != null and state.systems.has(sid):
+			if bureau_drawer != null and bureau_drawer.visible:
+				bureau_drawer.visible = false
 			if system_view_active:
 				open_system_view(sid)
 			else:

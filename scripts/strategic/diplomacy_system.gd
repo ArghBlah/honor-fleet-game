@@ -5,6 +5,7 @@ extends RefCounted
 
 const PoliticsSystemType = preload("res://scripts/strategic/politics_system.gd")
 const ConquestSystemType = preload("res://scripts/strategic/conquest_system.gd")
+const DomesticFactionsType = preload("res://scripts/strategic/domestic_factions.gd")
 
 const WAR_APPROVAL_MIN := 35.0
 const TRUCE_DAYS := 180.0
@@ -267,11 +268,96 @@ static func pending_envoy_for(state, proposer: String, target: String) -> Dictio
 	return {}
 
 
+static func evaluate_government_approval(state, proposer: String, target: String, kind: String) -> Dictionary:
+	var threshold := 50
+	if state == null or not state.empires.has(proposer):
+		return {"approved": true, "score": 60, "threshold": threshold, "reasons": ["Cabinet standing order"], "summary": "Cabinet Support: 60/50 (Approved)"}
+	var emp: Dictionary = state.empires[proposer]
+	var appr := float(emp.get("approval", 60.0))
+	var rel := float(get_relation(state, proposer, target))
+	var df: Dictionary = DomesticFactionsType.ensure_empire_factions(state, proposer)
+	var blocs: Dictionary = df.get("blocs", {})
+	var m_d: Dictionary = blocs.get("merchants", {})
+	var n_d: Dictionary = blocs.get("nobility", {})
+	var a_d: Dictionary = blocs.get("admiralty", {})
+	var p_d: Dictionary = blocs.get("public", {})
+	var m_lean := float(m_d.get("lean_score", 0.0))
+	var n_lean := float(n_d.get("lean_score", 0.0))
+	var a_lean := float(a_d.get("lean_score", 0.0))
+	var p_lean := float(p_d.get("lean_score", 0.0))
+	var a_loy := float(a_d.get("loyalty", appr))
+	var score_f := 42.0 + (appr - 50.0) * 0.45
+	var reasons: Array[String] = []
+	var stand_d := roundi((appr - 50.0) * 0.45)
+	reasons.append("Admiralty Standing (%d%%): %+d" % [roundi(appr), stand_d])
+	match kind:
+		"trade":
+			var m_mod := m_lean * 0.28
+			var r_mod := rel * 0.25
+			var h_mod := -maxf(0.0, p_lean) * 0.14
+			score_f += m_mod + r_mod + h_mod
+			reasons.append("Merchants (%s): %+d" % ["Free Trade" if m_lean >= 0.0 else "Protectionist", roundi(m_mod)])
+			reasons.append("Diplomatic Relations (%+d): %+d" % [roundi(rel), roundi(r_mod)])
+			if absf(h_mod) >= 1.0:
+				reasons.append("Public Hawks: %+d" % roundi(h_mod))
+		"nap":
+			var d_mod := -p_lean * 0.24
+			var r_mod := rel * 0.22
+			var n_mod := (float(n_d.get("loyalty", appr)) - 50.0) * 0.18
+			score_f += d_mod + r_mod + n_mod
+			reasons.append("Public Mood (%s): %+d" % ["Doves" if p_lean <= 0.0 else "Hawks", roundi(d_mod)])
+			reasons.append("Diplomatic Relations (%+d): %+d" % [roundi(rel), roundi(r_mod)])
+			reasons.append("Institutional Bloc: %+d" % roundi(n_mod))
+		"sensor_pact":
+			var ar_mod := a_lean * 0.24 + (a_loy - 50.0) * 0.18
+			var nm_mod := n_lean * 0.16
+			var r_mod := rel * 0.25
+			score_f += ar_mod + nm_mod + r_mod
+			reasons.append("Admiralty Alignment (%s): %+d" % ["Reformers" if a_lean >= 0.0 else "Old Guard", roundi(ar_mod)])
+			reasons.append("Modernizers vs Conservatives: %+d" % roundi(nm_mod))
+			reasons.append("Diplomatic Relations (%+d): %+d" % [roundi(rel), roundi(r_mod)])
+		"peace":
+			var d_mod := -p_lean * 0.30
+			var our_p := maxf(1.0, empire_total_power(state, proposer))
+			var their_p := maxf(1.0, empire_total_power(state, target))
+			var p_mod := clampf((their_p / our_p - 1.0) * 18.0, -12.0, 22.0)
+			var weary_mod := maxf(0.0, (55.0 - appr) * 0.45)
+			score_f += 8.0 + d_mod + p_mod + weary_mod
+			reasons.append("Public Mood (%s): %+d" % ["Doves" if p_lean <= 0.0 else "Hawks", roundi(d_mod)])
+			reasons.append("Fleet Balance Pressure: %+d" % roundi(p_mod))
+			if weary_mod >= 1.0:
+				reasons.append("War Weariness: %+d" % roundi(weary_mod))
+		"threat":
+			var h_mod := p_lean * 0.30
+			var m_mod := -maxf(0.0, m_lean) * 0.18
+			var our_p := maxf(1.0, empire_total_power(state, proposer))
+			var their_p := maxf(1.0, empire_total_power(state, target))
+			var p_mod := clampf((our_p / their_p - 1.0) * 16.0, -12.0, 20.0)
+			score_f += h_mod + m_mod + p_mod
+			reasons.append("Public Mood (%s): %+d" % ["Hawks" if p_lean >= 0.0 else "Doves", roundi(h_mod)])
+			reasons.append("Naval Superiority: %+d" % roundi(p_mod))
+			if absf(m_mod) >= 1.0:
+				reasons.append("Free-Trade Merchants: %+d" % roundi(m_mod))
+	var score := clampi(roundi(score_f), 0, 100)
+	var approved := score >= threshold
+	var sum_s := "Cabinet Support: %d/%d — %s" % [score, threshold, "APPROVED" if approved else "BLOCKED"]
+	return {"approved": approved, "score": score, "threshold": threshold, "reasons": reasons, "summary": sum_s}
+
+
 static func _queue_envoy(state, proposer: String, target: String, kind: String) -> Dictionary:
 	var existing := pending_envoy_for(state, proposer, target)
 	if not existing.is_empty():
 		return {"ok": false, "msg": "An envoy (%s) is already negotiating with %s (%dd left)." % [
 			str(existing["label"]), str((state.FACTION_DEFS[target] as Dictionary)["name"]), ceili(maxf(0.1, float(existing["days_left"])))]}
+	if proposer == str(state.player_faction):
+		var gov := evaluate_government_approval(state, proposer, target, kind)
+		if not bool(gov["approved"]):
+			var t_name_blk := str((state.FACTION_DEFS[target] as Dictionary)["name"])
+			var lbl_blk := str(ENVOY_LABELS.get(kind, kind.capitalize()))
+			var r_arr: Array = gov.get("reasons", [])
+			var r_txt := ", ".join(PackedStringArray(r_arr))
+			state.add_log("DIPLOMACY: Cabinet declined Admiralty recommendation for %s with %s (%d/50 — %s)." % [lbl_blk, t_name_blk, int(gov["score"]), r_txt], "info")
+			return {"ok": false, "gov_declined": true, "msg": "Cabinet declined %s (%d/50). Shift Coalition Blocs via Policy Directives or raise Admiralty Standing." % [lbl_blk, int(gov["score"])]}
 	var dur := float(ENVOY_DAYS.get(kind, 20.0))
 	var lbl := str(ENVOY_LABELS.get(kind, kind.capitalize()))
 	var rec := {
@@ -285,8 +371,8 @@ static func _queue_envoy(state, proposer: String, target: String, kind: String) 
 	(state.pending_diplomacy as Array).append(rec)
 	var t_name := str((state.FACTION_DEFS[target] as Dictionary)["name"])
 	if proposer == str(state.player_faction):
-		state.add_log("DIPLOMACY: Dispatched envoy to %s for %s (~%d days transit & negotiations)." % [t_name, lbl, roundi(dur)], "info")
-	return {"ok": true, "pending": true, "days": dur, "msg": "Dispatched envoy to %s for %s (~%dd)." % [t_name, lbl, roundi(dur)]}
+		state.add_log("DIPLOMACY: Government approved Admiralty recommendation — dispatched envoy to %s for %s (~%d days)." % [t_name, lbl, roundi(dur)], "info")
+	return {"ok": true, "pending": true, "days": dur, "msg": "Cabinet approved! Envoy dispatched to %s for %s (~%dd)." % [t_name, lbl, roundi(dur)]}
 
 
 static func propose_trade_pact(state, proposer: String, target: String) -> Dictionary:

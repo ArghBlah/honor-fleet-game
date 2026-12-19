@@ -43,6 +43,7 @@ var dispatch_card: MilspecPanelType
 var _card_hdr_lbl: Label
 var _card_body_lbl: RichTextLabel
 var _card_action_btn: Button
+var _card_bureau_btn: Button
 var history_card: MilspecPanelType
 var _history_pager: CicPagedListType
 var _history_box: VBoxContainer
@@ -190,10 +191,16 @@ func _build_ui() -> void:
 	c_foot.add_theme_constant_override("separation", 8)
 	cv.add_child(c_foot)
 	_card_action_btn = Button.new()
-	_card_action_btn.text = "Focus"
+	_card_action_btn.text = "Go to System →"
 	_card_action_btn.visible = false
 	_card_action_btn.pressed.connect(_on_card_action_pressed)
 	c_foot.add_child(_card_action_btn)
+
+	_card_bureau_btn = Button.new()
+	_card_bureau_btn.text = "Open Bureau →"
+	_card_bureau_btn.visible = false
+	_card_bureau_btn.pressed.connect(_on_card_bureau_pressed)
+	c_foot.add_child(_card_bureau_btn)
 
 	var spacer := Control.new()
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -375,6 +382,8 @@ static func _classify_event(ev: Dictionary, st: StrategicStateType) -> Dictionar
 		b_tab = "bulog"
 	elif cat == "yard":
 		b_tab = "buships"
+	elif up.contains("PIRATE") or up.contains("CONTACT") or up.contains("INTEL") or up.contains("SCOUT") or up.contains("SURVEY"):
+		b_tab = "oni"
 
 	var match_sid := ""
 	if st != null:
@@ -571,22 +580,40 @@ func open_bubble_card(sig: String) -> void:
 		_card_hdr_lbl.add_theme_color_override("font_color", hdr_col)
 	if _card_body_lbl != null:
 		_card_body_lbl.text = str(target_b["text"])
+	var sid := str(target_b.get("sys_id", ""))
+	var btab := str(target_b.get("bureau_tab", ""))
+	if btab == "" and sid == "":
+		btab = "oni"
+	var has_sys := sid != "" and state != null and state.systems.has(sid)
 	if _card_action_btn != null:
-		var sid := str(target_b.get("sys_id", ""))
-		var btab := str(target_b.get("bureau_tab", ""))
-		if sid != "" and state != null and state.systems.has(sid):
+		if has_sys:
 			var sname := str((state.systems[sid] as Dictionary)["name"])
-			_card_action_btn.text = "Focus %s" % sname
-			_card_action_btn.visible = true
-		elif btab != "":
-			_card_action_btn.text = "Open %s" % btab.to_upper()
+			_card_action_btn.text = "Go to %s →" % sname
 			_card_action_btn.visible = true
 		else:
 			_card_action_btn.visible = false
+	if _card_bureau_btn != null:
+		if btab != "":
+			_card_bureau_btn.text = "Open %s →" % _bureau_display_name(btab)
+			_card_bureau_btn.visible = true
+		else:
+			_card_bureau_btn.visible = false
 	if dispatch_card != null:
 		dispatch_card.visible = true
 		dispatch_card.refresh_cic_theme()
 		GameSettingsType.apply_scale_to_tree(dispatch_card)
+
+
+static func _bureau_display_name(btab: String) -> String:
+	match btab:
+		"diplomacy": return "Diplomacy"
+		"bures": return "BuRes"
+		"buships": return "BuShips"
+		"bulog": return "BuLog"
+		"bupers": return "BuPers"
+		"budget": return "Budget"
+		"oni": return "ONI"
+		_: return btab.to_upper()
 
 
 func _on_card_action_pressed() -> void:
@@ -594,15 +621,22 @@ func _on_card_action_pressed() -> void:
 		var bd: Dictionary = b
 		if str(bd["sig"]) == open_card_sig:
 			var sid := str(bd.get("sys_id", ""))
-			var btab := str(bd.get("bureau_tab", ""))
 			if sid != "":
 				focus_system_requested.emit(sid)
 				close_popovers()
 				return
-			elif btab != "":
-				open_bureau_requested.emit(btab)
-				close_popovers()
-				return
+
+
+func _on_card_bureau_pressed() -> void:
+	for b in active_bubbles:
+		var bd: Dictionary = b
+		if str(bd["sig"]) == open_card_sig:
+			var btab := str(bd.get("bureau_tab", ""))
+			if btab == "":
+				btab = "oni"
+			open_bureau_requested.emit(btab)
+			close_popovers()
+			return
 
 
 func _toggle_history() -> void:
