@@ -531,13 +531,17 @@ func _refresh_production(pf: String, emp: Dictionary, proj: Dictionary) -> void:
 		if raid_m > 0 or raid_s > 0:
 			var r_bits := PackedStringArray()
 			if raid_m > 0:
-				r_bits.append("Munitions Raided -50%% (%d mo)" % raid_m)
+				var m_days := maxf(1.0, float(r.get("raid_msl_days", float(raid_m) * 30.0)))
+				var m_pct := clampi(roundi(100.0 * (1.0 - m_days / 120.0)), 0, 99)
+				r_bits.append("Munitions -50%% (%dd · %d%% repaired)" % [ceili(m_days), m_pct])
 			if raid_s > 0:
-				r_bits.append("Spares/Yard Raided (%d mo)" % raid_s)
+				var s_days := maxf(1.0, float(r.get("raid_spr_days", float(raid_s) * 30.0)))
+				var s_pct := clampi(roundi(100.0 * (1.0 - s_days / 120.0)), 0, 99)
+				r_bits.append("Spares/Yard (%dd · %d%% repaired)" % [ceili(s_days), s_pct])
 			var l_raid := Label.new()
-			l_raid.text = "RAID DAMAGE: " + ", ".join(r_bits)
+			l_raid.text = "RAID DAMAGE (Auto-Repairing): " + ", ".join(r_bits)
 			l_raid.add_theme_font_size_override("font_size", 10)
-			l_raid.add_theme_color_override("font_color", Color(1.0, 0.48, 0.42))
+			l_raid.add_theme_color_override("font_color", Color(1.0, 0.56, 0.42))
 			vb.add_child(l_raid)
 
 		var f_row := HBoxContainer.new()

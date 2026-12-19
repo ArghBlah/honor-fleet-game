@@ -24,6 +24,7 @@ const FILTER_DEFS := [
 	{"id": "intel", "tag": "IN", "label": "ONI, Research & Surveys", "desc": "ONI dossiers/ops, BuRes breakthroughs, frontier surveys, general signals"},
 	{"id": "yard", "tag": "YD", "label": "BuShips & Claim Stations", "desc": "Ship commissions, refits, shipyard upgrades, frontier claims"},
 	{"id": "logistics", "tag": "LG", "label": "Military Convoys & PAX", "desc": "BuLog convoy deliveries, PAX officer transfers, colony convoys"},
+	{"id": "detachments", "tag": "DT", "label": "Autonomous Detachments & Rejoins", "desc": "Autonomous ship patrols/interdictions and detachment rejoin updates (also controls Admiralty Cycle Briefing)"},
 	{"id": "trade_routine", "tag": "TR", "label": "Merchant Arrivals & Monthly Econ", "desc": "Routine civilian merchant dockings, monthly BuLog ticks, convoy loading"},
 	{"id": "fleet_moves", "tag": "MV", "label": "Fleet Arrival Notices", "desc": "Routine task force hyper-limit and wormhole arrival logs"},
 ]
@@ -276,7 +277,7 @@ func _build_ui() -> void:
 	fh.add_child(f_close)
 
 	var f_sub := Label.new()
-	f_sub.text = "Unchecked categories stay silently recorded in Log without creating bubbles."
+	f_sub.text = "Unchecked categories stay silently recorded in Log without creating bubbles (Detachments also controls Cycle Briefing)."
 	f_sub.add_theme_font_size_override("font_size", 10)
 	f_sub.add_theme_color_override("font_color", CicThemeType.token("text_dim"))
 	fv.add_child(f_sub)
@@ -319,14 +320,14 @@ func _build_ui() -> void:
 	p_ess.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	p_ess.tooltip_text = "Threats, Politics & ONI/Research only."
 	p_ess.pressed.connect(func() -> void:
-		_apply_filter_preset({"threat": true, "politics": true, "intel": true, "yard": false, "logistics": false, "trade_routine": false, "fleet_moves": false})
+		_apply_filter_preset({"threat": true, "politics": true, "intel": true, "yard": false, "logistics": false, "detachments": false, "trade_routine": false, "fleet_moves": false})
 	)
 	preset_row.add_child(p_ess)
 
 	var p_bal := Button.new()
 	p_bal.text = "Balanced"
 	p_bal.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	p_bal.tooltip_text = "Default: hides routine merchant arrivals, monthly econ ticks & fleet moves."
+	p_bal.tooltip_text = "Default: hides routine merchant arrivals, monthly econ ticks, autonomous detachments & fleet moves."
 	p_bal.pressed.connect(func() -> void:
 		_apply_filter_preset(GameSettingsType.DEFAULT_DISPATCH_FILTERS.duplicate())
 	)
@@ -337,7 +338,7 @@ func _build_ui() -> void:
 	p_all.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	p_all.tooltip_text = "Enable bubbles for every dispatch category."
 	p_all.pressed.connect(func() -> void:
-		_apply_filter_preset({"threat": true, "politics": true, "intel": true, "yard": true, "logistics": true, "trade_routine": true, "fleet_moves": true})
+		_apply_filter_preset({"threat": true, "politics": true, "intel": true, "yard": true, "logistics": true, "detachments": true, "trade_routine": true, "fleet_moves": true})
 	)
 	preset_row.add_child(p_all)
 
@@ -352,7 +353,9 @@ static func _classify_event(ev: Dictionary, st: StrategicStateType) -> Dictionar
 	var up := raw_text.to_upper()
 
 	var cat := "intel"
-	if kind_s == "battle" or kind_s == "alert" or up.contains("PIRATE") or up.contains("SIEGE") or up.contains("BLOCKADE") or up.contains("MISSING PROSPECTOR") or up.contains("AMBUSH") or up.contains("RAID") or up.contains("WAR") or up.contains("CASUALTY") or up.contains("SENSOR CONTACT") or up.contains("DELAYED"):
+	if up.contains("DETACHMENT REJOINED") or up.begins_with("AUTONOMOUS "):
+		cat = "detachments"
+	elif kind_s == "battle" or kind_s == "alert" or up.contains("PIRATE") or up.contains("SIEGE") or up.contains("BLOCKADE") or up.contains("MISSING PROSPECTOR") or up.contains("AMBUSH") or up.contains("RAID") or up.contains("WAR") or up.contains("CASUALTY") or up.contains("SENSOR CONTACT") or up.contains("DELAYED"):
 		cat = "threat"
 	elif up.begins_with("TRADE ARRIVAL:") or up.begins_with("MONTHLY BULOG REPORT:") or up.begins_with("BULOG CONVOY LOADING:") or up.begins_with("BULOG CONVOY DEPARTED:") or up.begins_with("BULOG REQUEST RECEIVED:") or (up.begins_with("BULOG COURIER:") and not up.contains("FAILED")):
 		cat = "trade_routine"
@@ -711,6 +714,8 @@ func _category_color(cat: String) -> Color:
 			return Color(0.84, 0.66, 1.0)
 		"logistics":
 			return CicThemeType.token("accent_secondary")
+		"detachments":
+			return Color(0.45, 0.92, 0.86)
 		"trade_routine":
 			return Color(0.86, 0.72, 0.42)
 		"yard":
@@ -729,6 +734,8 @@ func _category_tag(cat: String) -> String:
 			return "PL"
 		"logistics":
 			return "LG"
+		"detachments":
+			return "DT"
 		"trade_routine":
 			return "TR"
 		"yard":
@@ -747,6 +754,8 @@ func _category_title(cat: String) -> String:
 			return "POLITICS & DIPLOMACY"
 		"logistics":
 			return "BULOG / PAX DISPATCH"
+		"detachments":
+			return "AUTONOMOUS DETACHMENT"
 		"trade_routine":
 			return "MERCHANT / ECON TICK"
 		"yard":

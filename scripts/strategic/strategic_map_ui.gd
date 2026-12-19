@@ -197,8 +197,14 @@ var map_context_menu: PopupMenu
 var quick_convoy_modal: QuickConvoyModalType
 var neutral_supply_panel: MilspecPanelType
 var neutral_supply_lbl: Label
+var neutral_supply_focus_btn: Button
 var neutral_supply_buy_btn: Button
+var neutral_supply_recon_banner: MilspecPanelType
+var neutral_supply_recon_btn: Button
 var _neutral_supply_fleet_id: String = ""
+var _neutral_supply_sys_id: String = ""
+var _neutral_supply_prompt: Dictionary = {}
+var _neutral_supply_recon_active: bool = false
 var modal_dim_backdrop: ColorRect
 var encounter_panel: MilspecPanelType
 var encounter_hdr: Label
@@ -364,8 +370,13 @@ func bind_state(st: StrategicStateType) -> void:
 	_obj_cache_day = -999
 	_fleet_list_dirty = true
 	_last_log_head_sig = ""
+	_neutral_supply_recon_active = false
+	_neutral_supply_prompt.clear()
+	_neutral_supply_sys_id = ""
 	if neutral_supply_panel != null:
 		neutral_supply_panel.visible = false
+	if neutral_supply_recon_banner != null:
+		neutral_supply_recon_banner.visible = false
 	_sync_modal_backdrop()
 	_invalidate_hover_route_cache()
 	if star_system_view != null:
@@ -1383,6 +1394,34 @@ func _build_hud() -> void:
 	encounter_recon_btn.pressed.connect(_return_to_encounter_decision)
 	recon_row.add_child(encounter_recon_btn)
 
+	# Build 228: Slim top-center banner while inspecting a neutral port supply decision (paused)
+	neutral_supply_recon_banner = MilspecPanelType.new(true, true, 12.0, 6.0)
+	neutral_supply_recon_banner.anchor_left = 0.5
+	neutral_supply_recon_banner.anchor_right = 0.5
+	neutral_supply_recon_banner.anchor_top = 0.0
+	neutral_supply_recon_banner.anchor_bottom = 0.0
+	neutral_supply_recon_banner.offset_left = -235.0
+	neutral_supply_recon_banner.offset_right = 235.0
+	neutral_supply_recon_banner.offset_top = 96.0
+	neutral_supply_recon_banner.offset_bottom = 140.0
+	neutral_supply_recon_banner.visible = false
+	add_child(neutral_supply_recon_banner)
+	var ns_recon_row := HBoxContainer.new()
+	ns_recon_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	ns_recon_row.add_theme_constant_override("separation", 12)
+	neutral_supply_recon_banner.add_child(ns_recon_row)
+	var ns_recon_lbl := Label.new()
+	ns_recon_lbl.text = "NEUTRAL PORT SUPPLY (PAUSED)"
+	ns_recon_lbl.add_theme_font_size_override("font_size", 12)
+	ns_recon_lbl.add_theme_color_override("font_color", Color(1.0, 0.84, 0.42))
+	ns_recon_row.add_child(ns_recon_lbl)
+	neutral_supply_recon_btn = Button.new()
+	neutral_supply_recon_btn.text = "RETURN TO SUPPLY DECISION"
+	neutral_supply_recon_btn.custom_minimum_size = Vector2(210.0, 28.0)
+	neutral_supply_recon_btn.add_theme_color_override("font_color", Color(0.45, 1.0, 0.65))
+	neutral_supply_recon_btn.pressed.connect(_return_to_neutral_supply_decision)
+	ns_recon_row.add_child(neutral_supply_recon_btn)
+
 	# Build 151: Detached Character Flashpoint Briefing Modal
 	flashpoint_panel = MilspecPanelType.new(false, true, 16.0, 14.0)
 	flashpoint_panel.anchor_left = 0.5
@@ -1639,6 +1678,8 @@ func _enforce_modal_z_order() -> void:
 		move_child(fleet_org_modal, n - 1)
 	if encounter_recon_banner != null and encounter_recon_banner.get_parent() == self:
 		move_child(encounter_recon_banner, n - 1)
+	if neutral_supply_recon_banner != null and neutral_supply_recon_banner.get_parent() == self:
+		move_child(neutral_supply_recon_banner, n - 1)
 	if modal_dim_backdrop != null and modal_dim_backdrop.get_parent() == self:
 		move_child(modal_dim_backdrop, n - 1)
 	if encounter_panel != null and encounter_panel.get_parent() == self:
@@ -2527,6 +2568,11 @@ func _start_command_cycle(days: float) -> void:
 		_show_toast("Resolve or disengage from the pending encounter first.")
 		_update_speed_buttons()
 		return
+	if _neutral_supply_recon_active:
+		sim_paused = true
+		_show_toast("Decide on the neutral port supply offer first (click Return to Supply Decision).")
+		_update_speed_buttons()
+		return
 	if cycle_briefing_modal != null:
 		cycle_briefing_modal.visible = false
 	if dispatch_bubble_bar != null:
@@ -2553,6 +2599,10 @@ func _toggle_cycle_pause_or_start() -> void:
 	else:
 		if _encounter_recon_active:
 			_show_toast("Resolve or disengage from the pending encounter first.")
+			_update_speed_buttons()
+			return
+		if _neutral_supply_recon_active:
+			_show_toast("Decide on the neutral port supply offer first (click Return to Supply Decision).")
 			_update_speed_buttons()
 			return
 		var cc: Dictionary = CommandCycleType.ensure_state(state)
@@ -2752,8 +2802,15 @@ func _show_neutral_supply_modal(prompt: Dictionary) -> void:
 		return
 	sim_paused = true
 	drag_panning = false
-	_update_speed_buttons()
+	_neutral_supply_recon_active = false
+	_neutral_supply_prompt = prompt.duplicate(true)
 	_neutral_supply_fleet_id = fid
+	_neutral_supply_sys_id = str(prompt.get("sys_id", ""))
+	if _neutral_supply_sys_id == "" and state.fleets.has(fid):
+		_neutral_supply_sys_id = str((state.fleets[fid] as Dictionary).get("system_id", ""))
+	if neutral_supply_recon_banner != null:
+		neutral_supply_recon_banner.visible = false
+	_update_speed_buttons()
 	if neutral_supply_panel == null:
 		neutral_supply_panel = MilspecPanelType.new()
 		neutral_supply_panel.elevated = true
@@ -2762,10 +2819,10 @@ func _show_neutral_supply_modal(prompt: Dictionary) -> void:
 		neutral_supply_panel.anchor_right = 0.5
 		neutral_supply_panel.anchor_top = 0.5
 		neutral_supply_panel.anchor_bottom = 0.5
-		neutral_supply_panel.offset_left = -255
-		neutral_supply_panel.offset_right = 255
-		neutral_supply_panel.offset_top = -130
-		neutral_supply_panel.offset_bottom = 130
+		neutral_supply_panel.offset_left = -295
+		neutral_supply_panel.offset_right = 295
+		neutral_supply_panel.offset_top = -135
+		neutral_supply_panel.offset_bottom = 135
 		add_child(neutral_supply_panel)
 		var vb := VBoxContainer.new()
 		vb.add_theme_constant_override("separation", 10)
@@ -2784,10 +2841,20 @@ func _show_neutral_supply_modal(prompt: Dictionary) -> void:
 		hb.alignment = BoxContainer.ALIGNMENT_END
 		hb.add_theme_constant_override("separation", 8)
 		vb.add_child(hb)
+		neutral_supply_focus_btn = Button.new()
+		neutral_supply_focus_btn.text = "Focus System (Pause)"
+		neutral_supply_focus_btn.tooltip_text = "Keep the simulation paused and zoom straight into this neutral system to inspect your fleet and surroundings before deciding."
+		neutral_supply_focus_btn.add_theme_color_override("font_color", Color(0.55, 0.92, 1.0))
+		neutral_supply_focus_btn.pressed.connect(_on_focus_neutral_supply_pressed)
+		hb.add_child(neutral_supply_focus_btn)
 		var skip_b := Button.new()
 		skip_b.text = "Decline (Self-Repair Only)"
 		skip_b.pressed.connect(func() -> void:
+			_neutral_supply_recon_active = false
+			_neutral_supply_prompt.clear()
 			neutral_supply_panel.visible = false
+			if neutral_supply_recon_banner != null:
+				neutral_supply_recon_banner.visible = false
 			_sync_modal_backdrop()
 			_show_toast("Declined neutral commercial supplies — crews will conduct self-repairs only.")
 		)
@@ -2795,7 +2862,11 @@ func _show_neutral_supply_modal(prompt: Dictionary) -> void:
 		neutral_supply_buy_btn = Button.new()
 		neutral_supply_buy_btn.pressed.connect(func() -> void:
 			var res: Dictionary = BuLogType.purchase_neutral_supplies(state, state.player_faction, _neutral_supply_fleet_id)
+			_neutral_supply_recon_active = false
+			_neutral_supply_prompt.clear()
 			neutral_supply_panel.visible = false
+			if neutral_supply_recon_banner != null:
+				neutral_supply_recon_banner.visible = false
 			_sync_modal_backdrop()
 			_show_toast(str(res.get("msg", "")))
 			_refresh_all(true)
@@ -2807,6 +2878,10 @@ func _show_neutral_supply_modal(prompt: Dictionary) -> void:
 		str(prompt.get("sys_name", "System")),
 		int(est.get("missing_missiles", 0)),
 		cost_cr]
+	if neutral_supply_focus_btn != null:
+		var sys_disp: String = str(prompt.get("sys_name", "System"))
+		neutral_supply_focus_btn.text = "Focus %s" % sys_disp
+		neutral_supply_focus_btn.visible = (_neutral_supply_sys_id != "" and state.systems.has(_neutral_supply_sys_id))
 	var emp_ns: Dictionary = state.empires.get(state.player_faction, {})
 	var treas_ns: float = float(emp_ns.get("treasury", 0.0))
 	neutral_supply_buy_btn.text = "Buy Supplies at Markup (%d Cr)" % cost_cr
@@ -2814,6 +2889,36 @@ func _show_neutral_supply_modal(prompt: Dictionary) -> void:
 	neutral_supply_buy_btn.tooltip_text = "Need %d Cr in treasury." % cost_cr if neutral_supply_buy_btn.disabled else "Purchase commercial ordnance replenishment at neutral port markup."
 	neutral_supply_panel.visible = true
 	_enforce_modal_z_order()
+
+
+func _on_focus_neutral_supply_pressed() -> void:
+	if state == null:
+		return
+	sim_paused = true
+	_neutral_supply_recon_active = true
+	if neutral_supply_panel != null:
+		neutral_supply_panel.visible = false
+	if _neutral_supply_fleet_id != "" and state.fleets.has(_neutral_supply_fleet_id):
+		selected_fleet_id = _neutral_supply_fleet_id
+	if _neutral_supply_sys_id != "" and state.systems.has(_neutral_supply_sys_id):
+		selected_sys_id = _neutral_supply_sys_id
+		var s_d: Dictionary = state.systems[_neutral_supply_sys_id]
+		cam_world = Vector2(float(s_d.get("x", 0.0)), float(s_d.get("y", 0.0)))
+		open_system_view(_neutral_supply_sys_id)
+	if neutral_supply_recon_banner != null:
+		neutral_supply_recon_banner.visible = true
+	_enforce_modal_z_order()
+	_update_speed_buttons()
+	_refresh_all(true)
+	queue_redraw()
+
+
+func _return_to_neutral_supply_decision() -> void:
+	_neutral_supply_recon_active = false
+	if neutral_supply_recon_banner != null:
+		neutral_supply_recon_banner.visible = false
+	if not _neutral_supply_prompt.is_empty():
+		_show_neutral_supply_modal(_neutral_supply_prompt)
 
 
 func _show_encounter_modal(enc: Dictionary) -> void:
@@ -3039,7 +3144,11 @@ func _unhandled_input(event: InputEvent) -> void:
 				get_viewport().set_input_as_handled()
 				return
 			if neutral_supply_panel != null and neutral_supply_panel.visible:
+				_neutral_supply_recon_active = false
+				_neutral_supply_prompt.clear()
 				neutral_supply_panel.visible = false
+				if neutral_supply_recon_banner != null:
+					neutral_supply_recon_banner.visible = false
 				_sync_modal_backdrop()
 				get_viewport().set_input_as_handled()
 				return
@@ -4022,7 +4131,16 @@ func _refresh_inspector() -> void:
 		var r_msl := int(s.get("raid_msl_months", 0))
 		var r_spr := int(s.get("raid_spr_months", 0))
 		if r_msl > 0 or r_spr > 0:
-			sys_parts.append("[color=#ff7a6b][b]DEPOT RAID DAMAGE:[/b] Msl -50%% (%dmo) · Spr/Yard (%dmo)[/color]" % [r_msl, r_spr])
+			var r_bits := PackedStringArray()
+			if r_msl > 0:
+				var md := maxf(1.0, float(s.get("raid_msl_days", float(r_msl) * 30.0)))
+				var mp := clampi(roundi(100.0 * (1.0 - md / 120.0)), 0, 99)
+				r_bits.append("Msl -50%% (%dd · %d%%)" % [ceili(md), mp])
+			if r_spr > 0:
+				var sd := maxf(1.0, float(s.get("raid_spr_days", float(r_spr) * 30.0)))
+				var sp := clampi(roundi(100.0 * (1.0 - sd / 120.0)), 0, 99)
+				r_bits.append("Spr/Yard (%dd · %d%%)" % [ceili(sd), sp])
+			sys_parts.append("[color=#ff8a6b][b]DEPOT RAID DAMAGE (Auto-Repairing):[/b] %s[/color]" % " · ".join(r_bits))
 		var blk_by := str(s.get("blockaded_by", ""))
 		if blk_by != "":
 			var b_sh := str((StrategicStateType.FACTION_DEFS.get(blk_by, {}) as Dictionary).get("short", blk_by))

@@ -7,6 +7,7 @@ const BuPersType = preload("res://scripts/strategic/bupers_system.gd")
 const GalacticEventsType = preload("res://scripts/strategic/galactic_events.gd")
 const FlashpointOpsType = preload("res://scripts/strategic/flashpoint_ops.gd")
 const OniSystemType = preload("res://scripts/strategic/oni_system.gd")
+const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
 
 const CYCLE_SHORT_DAYS := 10.0
 const CYCLE_MONTH_DAYS := 30.0
@@ -213,6 +214,9 @@ static func ingest_new_logs(st, prev_head_sig: String) -> Dictionary:
 		var tl: String = txt.to_lower()
 		if txt == "":
 			continue
+		if tl.contains("detachment rejoined") or tl.begins_with("autonomous ") or tl.contains("autonomous interdict") or tl.contains("autonomous scout") or tl.contains("autonomous patrol"):
+			if not GameSettingsType.is_dispatch_category_enabled("detachments"):
+				continue
 		if kind == "move" and not tl.contains("discovered") and not tl.contains("pirate base") and not tl.contains("intercept") and not tl.contains("autonomous") and not tl.contains("detachment rejoined") and not tl.contains("scout report"):
 			continue
 		if tl.contains("merchant") and tl.contains("docked"):

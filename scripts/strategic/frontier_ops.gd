@@ -14,6 +14,7 @@ const CLAIM_BUILD_DAYS := 360.0
 const COLONY_CONVOY_INTERVAL_DAYS := 22.0
 const RAID_COOLDOWN_DAYS := 30.0
 const RAID_PENALTY_MONTHS := 4
+const RAID_REPAIR_DAYS_PER_MONTH := 30.0
 const MAX_ACTIVE_PIRATE_FLEETS := 4
 const PIRATE_SPAWN_INTERVAL_DAYS := 75.0
 const PIRATE_BASE_LOOT_CR := 350
@@ -35,6 +36,14 @@ static func init_frontier(state) -> void:
 			s["raid_spr_months"] = 0
 		else:
 			s["raid_spr_months"] = clampi(int(s["raid_spr_months"]), 0, 12)
+		if not s.has("raid_msl_days") or float(s.get("raid_msl_days", 0.0)) <= 0.0:
+			s["raid_msl_days"] = float(int(s["raid_msl_months"])) * RAID_REPAIR_DAYS_PER_MONTH
+		else:
+			s["raid_msl_days"] = clampf(float(s["raid_msl_days"]), 0.0, 12.0 * RAID_REPAIR_DAYS_PER_MONTH)
+		if not s.has("raid_spr_days") or float(s.get("raid_spr_days", 0.0)) <= 0.0:
+			s["raid_spr_days"] = float(int(s["raid_spr_months"])) * RAID_REPAIR_DAYS_PER_MONTH
+		else:
+			s["raid_spr_days"] = clampf(float(s["raid_spr_days"]), 0.0, 12.0 * RAID_REPAIR_DAYS_PER_MONTH)
 		if not s.has("raid_cooldown_day"):
 			s["raid_cooldown_day"] = -999.0
 		if not s.has("surveyed"):
@@ -101,6 +110,7 @@ static func raid_enemy_depot(state, faction_id: String, sys_id: String, target_k
 		else:
 			destroyed = raw_dmg
 		s["raid_msl_months"] = RAID_PENALTY_MONTHS
+		s["raid_msl_days"] = float(RAID_PENALTY_MONTHS) * RAID_REPAIR_DAYS_PER_MONTH
 		if faction_id == "pirates" and destroyed > 0:
 			PirateOpsType.record_pirate_booty(state, "missiles", roundi(float(destroyed) * 0.65), "Raided from %s munitions depot" % sys_name)
 		if not a_emp.is_empty():
@@ -120,6 +130,7 @@ static func raid_enemy_depot(state, faction_id: String, sys_id: String, target_k
 		else:
 			destroyed = raw_spr
 		s["raid_spr_months"] = RAID_PENALTY_MONTHS
+		s["raid_spr_days"] = float(RAID_PENALTY_MONTHS) * RAID_REPAIR_DAYS_PER_MONTH
 		if faction_id == "pirates" and destroyed > 0:
 			PirateOpsType.record_pirate_booty(state, "spares", roundi(float(destroyed) * 0.65), "Raided from %s spares depot" % sys_name)
 		if not a_emp.is_empty():
@@ -386,16 +397,34 @@ static func step_days(state, dt_days: float) -> void:
 				if bool(s.get("den_discovered", false)):
 					state.add_log("PIRATE ALERT: %s Pirate Base launched fresh raider squadron (%s)!" % [str(s["name"]), pack_n], "alert")
 
-
-static func monthly_tick(state) -> void:
-	# 1. Tick down depot raid recovery timers
+	# 3. Daily automatic depot raid repairs (halved while blockaded; syncs integer months + logs restoration)
 	for sid in state.systems.keys():
 		var s: Dictionary = state.systems[sid]
-		if int(s.get("raid_msl_months", 0)) > 0:
-			s["raid_msl_months"] = maxi(0, int(s["raid_msl_months"]) - 1)
-		if int(s.get("raid_spr_months", 0)) > 0:
-			s["raid_spr_months"] = maxi(0, int(s["raid_spr_months"]) - 1)
-	# 2. AI raiders hit undefended hostile border depots (pirates raid aggressively)
+		var repair_rate := 0.5 if str(s.get("blockaded_by", "")) != "" else 1.0
+		var is_player_sys := str(s.get("owner", "")) == str(state.player_faction)
+		for pair in [["raid_msl_months", "raid_msl_days", "munitions"], ["raid_spr_months", "raid_spr_days", "spares"]]:
+			var mo_key := str(pair[0])
+			var day_key := str(pair[1])
+			var kind_lbl := str(pair[2])
+			var mo := clampi(int(s.get(mo_key, 0)), 0, 12)
+			var days := maxf(0.0, float(s.get(day_key, 0.0)))
+			if mo <= 0 and days <= 0.0:
+				continue
+			if mo > 0 and (days <= 0.0 or ceili(days / RAID_REPAIR_DAYS_PER_MONTH) < mo):
+				days = float(mo) * RAID_REPAIR_DAYS_PER_MONTH
+			days = maxf(0.0, days - dt_days * repair_rate)
+			s[day_key] = days
+			if days <= 0.001:
+				s[day_key] = 0.0
+				s[mo_key] = 0
+				if is_player_sys:
+					state.add_log("BuLog: %s %s depot completed automatic raid repairs (full output restored)." % [str(s.get("name", sid)), kind_lbl], "econ")
+			else:
+				s[mo_key] = maxi(1, ceili(days / RAID_REPAIR_DAYS_PER_MONTH))
+
+
+static func monthly_tick(state) -> void:
+	# 1. AI raiders hit undefended hostile border depots (pirates raid aggressively)
 	for flt_id in state.fleets.keys():
 		var flt: Dictionary = state.fleets[flt_id]
 		var ff := str(flt.get("faction", ""))

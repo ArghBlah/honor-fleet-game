@@ -6,6 +6,124 @@ extends RefCounted
 
 const FACTION_KEYS := ["manticore", "haven", "andermani", "silesia", "pirates", "solarian", "neutral"]
 
+# Build 228: Gender-tagged first-name pools so generated names always match officer portraits.
+const FIRST_NAMES_MALE_BY_FACTION := {
+	"manticore": [
+		"Alistair", "Andrew", "Angus", "Arthur", "Benedict", "Callum", "Cecil", "Cedric", "Ciaran", "Colin",
+		"Conor", "Declan", "Dermott", "Donald", "Douglas", "Duncan", "Edmund", "Edward", "Emrys", "Ewan",
+		"Fergus", "Francis", "Frederick", "Gareth", "Gavin", "Geoffrey", "Gilbert", "Gordon", "Graham", "Gregor",
+		"Hamish", "Henry", "Hugh", "Iain", "Jameson", "Julian", "Keith", "Kenneth", "Lachlan", "Laurence",
+		"Lawrence", "Liam", "Llewellyn", "Malcolm", "Merrick", "Murdock", "Neil", "Neville", "Nigel", "Oliver",
+		"Oswald", "Owen", "Quentin", "Reginald", "Richard", "Roderick", "Ronan", "Rowan", "Rupert", "Seamus",
+		"Stuart", "Thomas", "Trevor", "Wallace",
+	],
+	"haven": [
+		"Adrien", "Alain", "Alexandre", "Amos", "Andre", "Antoine", "Armand", "Arnaud", "Baptiste", "Bastien",
+		"Benoit", "Bernard", "Charles", "Christophe", "Claude", "Clement", "Damien", "Daniel", "Didier", "Edmond",
+		"Emile", "Etienne", "Eugene", "Fabien", "Florent", "Francois", "Gabriel", "Gaston", "Gerald", "Guillaume",
+		"Gustave", "Henri", "Herve", "Jacques", "Jean", "Jean-Luc", "Jerome", "Jose", "Jules", "Laurent",
+		"Leon", "Lionel", "Luc", "Lucien", "Marcel", "Mateo", "Mathieu", "Maurice", "Maxime", "Michel",
+		"Nicolas", "Olivier", "Pascal", "Philippe", "Pierre", "Rafael", "Raimond", "Remi", "Rene", "Sebastien",
+	],
+	"andermani": [
+		"Adalbert", "Albrecht", "Armin", "August", "Bao", "Bernd", "Bo", "Carsten", "Chen", "Cheng",
+		"Christoph", "Detlef", "Dieter", "Dietrich", "Eberhard", "Eckhard", "Erich", "Ernst", "Erwin", "Falk",
+		"Florian", "Friedrich", "Gang", "Gerd", "Gerhard", "Gottfried", "Gregor", "Gunther", "Gustav", "Hans",
+		"Harald", "Heinrich", "Heinz", "Helmut", "Henrik", "Hermann", "Holger", "Horst", "Jian", "Jian-Guo",
+		"Jin", "Joachim", "Johann", "Jorg", "Jun", "Jurgen", "Kai", "Karl", "Karsten", "Klaus",
+		"Konrad", "Kurt", "Lei", "Lothar", "Ludwig", "Lukas", "Manfred", "Matthias", "Ming", "Norbert",
+		"Otto", "Qiang", "Rainer", "Reinhard", "Rolf", "Rudolf", "Siegfried", "Stefan", "Ulrich", "Volker",
+		"Walther", "Wei", "Wolfgang",
+	],
+	"silesia": [
+		"Adam", "Aleksander", "Andrzej", "Antoni", "Arkadiusz", "Artur", "Balazs", "Bartosz", "Bence", "Bogdan",
+		"Bohdan", "Boleslaw", "Bronislaw", "Cezary", "Csaba", "Dalibor", "Damian", "Dariusz", "Darius", "Emil",
+		"Filip", "Frantisek", "Gabor", "Grzegorz", "Henryk", "Ireneusz", "Istvan", "Jacek", "Jakub", "Jan",
+		"Janusz", "Jaromir", "Jaroslaw", "Jerzy", "Jindrich", "Jiri", "Josef", "Kacper", "Kamil", "Karel",
+		"Kazimierz", "Krzysztof", "Laszlo", "Lech", "Leszek", "Lubomir", "Lukasz", "Maciej", "Marcin", "Marek",
+		"Marian", "Mariusz", "Mateusz", "Michal", "Miklos", "Milan", "Milosz", "Ondrej", "Oskar", "Patryk",
+		"Pawel", "Piotr", "Radek", "Radoslaw", "Roman", "Szymon", "Tomasz", "Vaclav", "Wojciech", "Zoltan",
+	],
+	"pirates": [
+		"Ace", "Ark", "Bane", "Beck", "Bram", "Briggs", "Brock", "Cade", "Cage", "Cairn",
+		"Cal", "Chase", "Cobb", "Cole", "Corvo", "Cross", "Crow", "Dax", "Deck", "Deke",
+		"Dorn", "Drago", "Drake", "Dusk", "Enzo", "Fenn", "Flint", "Gage", "Garth", "Grim",
+		"Gunn", "Hal", "Harlan", "Hawk", "Holt", "Hound", "Jace", "Jack", "Jax", "Jett",
+		"Kael", "Kane", "Karr", "Kip", "Knox", "Korr", "Locke", "Mace", "Mack", "Mire",
+		"Moss", "Nero", "Orin", "Pace", "Pike", "Rafe", "Raze", "Reno", "Rift", "Rook",
+		"Rourke", "Rust", "Shade", "Shard", "Stark", "Steele", "Stryker", "Talon", "Tark", "Thane",
+		"Thorne", "Trace", "Vance", "Varro", "Vex", "Voss", "Wade", "Ward", "Wulf", "Zane",
+		"Zeke",
+	],
+	"solarian": [
+		"Aarav", "Arjun", "Bilal", "Carlos", "Chidi", "Daiki", "Darius", "Deepak", "Diego", "Elias",
+		"Emeka", "Gabriel", "Gaurav", "Hassan", "Henrik", "Hiroshi", "Hugo", "Ibrahim", "Isaac", "Ishaan",
+		"Ivan", "Javier", "Ji-Hoon", "Jin", "Jonas", "Kaito", "Karim", "Kenji", "Kofi", "Kwame",
+		"Leonardo", "Liam", "Lucas", "Malik", "Marco", "Mateo", "Matteo", "Min-Jun", "Mohamed", "Nikhil",
+		"Nikolai", "Noah", "Omar", "Rafael", "Rajesh", "Ren", "Rohan", "Samir", "Santiago", "Satoshi",
+		"Siddharth", "Soren", "Takashi", "Tariq", "Thabo", "Tomas", "Vikram", "Wei", "Yusuf",
+	],
+	"neutral": [
+		"Aaron", "Aidan", "Amos", "Bryce", "Caleb", "Cyrus", "Daniel", "Eli", "Elias", "Elijah",
+		"Emrys", "Ephraim", "Ethan", "Ezra", "Garrick", "Gideon", "Hollis", "Ian", "Isaac", "Isaiah",
+		"Jacob", "Jared", "Jeremiah", "Jesse", "Joel", "Jonah", "Jonathan", "Jordan", "Joshua", "Josiah",
+		"Julian", "Levi", "Lucas", "Luke", "Malachi", "Marek", "Matthew", "Micah", "Nathan", "Nathaniel",
+		"Nehemiah", "Noah", "Orrin", "Owen", "Philip", "Quill", "Reuben", "Samuel", "Saul", "Seth",
+		"Simon", "Solomon", "Soren", "Timothy", "Titus", "Tobias", "Ulric", "Wendell", "Yusuf", "Zachariah",
+	],
+}
+
+const FIRST_NAMES_FEMALE_BY_FACTION := {
+	"manticore": [
+		"Alys", "Arabella", "Beatrice", "Bridget", "Bronwyn", "Caroline", "Catriona", "Charlotte", "Clara", "Cressida",
+		"Deirdre", "Eileen", "Eleanor", "Elspeth", "Evelyn", "Fiona", "Flora", "Genevieve", "Georgina", "Gwendolyn",
+		"Harriet", "Helena", "Imogen", "Iona", "Isobel", "Jocelyn", "Kirsten", "Kirsty", "Lavinia", "Lindsay",
+		"Lydia", "Maeve", "Margaret", "Millicent", "Miriam", "Moira", "Morag", "Nora", "Orla", "Penelope",
+		"Philippa", "Rhiannon", "Rosalind", "Siobhan", "Tamsin", "Waverly",
+	],
+	"haven": [
+		"Agathe", "Aline", "Amelie", "Aurelie", "Beatriz", "Bernadette", "Blanche", "Brigitte", "Camille", "Carmen",
+		"Cecile", "Celine", "Chantal", "Claire", "Colette", "Corinne", "Danielle", "Delphine", "Denise", "Dominique",
+		"Emilie", "Estelle", "Florence", "Francoise", "Gabrielle", "Genevieve", "Giselle", "Helene", "Henriette", "Ines",
+		"Irene", "Isabelle", "Jeanne", "Josephine", "Juliette", "Laure", "Louisa", "Lucie", "Madeleine", "Margot",
+		"Marianne", "Monique", "Nadine", "Nathalie", "Nicole", "Odette", "Paulette", "Sabine", "Sofia", "Valerie",
+	],
+	"andermani": [
+		"Anika", "Anneliese", "Astrid", "Bettina", "Birgit", "Brunhilde", "Clara", "Dorothea", "Fan", "Fei",
+		"Fen", "Franziska", "Frieda", "Gisela", "Gudrun", "Hannelore", "Heike", "Helga", "Hua", "Hui",
+		"Ilse", "Ingrid", "Jing", "Katrin", "Kerstin", "Kunigunde", "Lian", "Margarete", "Mei", "Mei-Ling",
+		"Monika", "Nora", "Ping", "Sabine", "Sigrid", "Susanne", "Ute",
+	],
+	"silesia": [
+		"Agnieszka", "Alena", "Aneta", "Anna", "Barbora", "Beata", "Dagmara", "Dorota", "Edyta", "Elzbieta",
+		"Erika", "Eszter", "Ewa", "Halina", "Hana", "Hanna", "Helena", "Ildiko", "Ilona", "Iwona",
+		"Janina", "Joanna", "Jolanta", "Justyna", "Kamila", "Karolina", "Katarzyna", "Kinga", "Klara", "Lenka",
+		"Lidia", "Lucie", "Magdalena", "Malgorzata", "Marketa", "Marta", "Martina", "Monika", "Natalia", "Nikola",
+		"Petra", "Rasa", "Zofia",
+	],
+	"pirates": [
+		"Ash", "Cass", "Cinder", "Jade", "Joss", "Kestrel", "Kyra", "Lark", "Lynx", "Mara",
+		"Maren", "Nora", "Nyx", "Orla", "Quinn", "Reese", "Remy", "Rhea", "Sable", "Sloan",
+		"Sloane", "Talia", "Vega", "Vesper", "Wren", "Zara", "Zora",
+	],
+	"solarian": [
+		"Amina", "Ananya", "Andrea", "Astrid", "Avery", "Ayaka", "Camila", "Chiara", "Claire", "Elena",
+		"Farah", "Fatima", "Freja", "Hana", "Haruka", "Imani", "Ines", "Jasmine", "Julia", "Kavita",
+		"Layla", "Leila", "Linh", "Lucia", "Mariana", "Maya", "Meera", "Mei", "Nadia", "Neha",
+		"Ngozi", "Noor", "Olivia", "Paloma", "Paula", "Priya", "Rosa", "Rumi", "Sadia", "Salma",
+		"Sara", "Selena", "Seo-Yeon", "Shreya", "Sofia", "Sora", "Tessa", "Valeria", "Yael", "Yuki",
+		"Zainab",
+	],
+	"neutral": [
+		"Abigail", "Alys", "Bethany", "Deborah", "Delia", "Eliza", "Esther", "Faith", "Fenna", "Grace",
+		"Hannah", "Hope", "Ines", "Joanna", "Judith", "Kestrel", "Leah", "Linnea", "Lydia", "Martha",
+		"Mary", "Miriam", "Morgan", "Naomi", "Nora", "Petra", "Priscilla", "Rachel", "Rebecca", "Rosalind",
+		"Ruth", "Sarah", "Susannah", "Tamar", "Tamsin", "Vesna", "Xanthe", "Zora",
+	],
+}
+
+static var _gender_lookup_cache: Dictionary = {}
+
 const FIRST_NAMES_BY_FACTION := {
 	"manticore": [
 		"Alistair", "Alys", "Andrew", "Angus", "Arabella", "Arthur", "Beatrice", "Benedict", "Bridget", "Bronwyn",
@@ -421,9 +539,67 @@ static func normalize_faction(faction_id: String) -> String:
 			return "neutral"
 
 
+static func normalize_gender(g: String) -> String:
+	var raw: String = g.strip_edges().to_lower()
+	if raw == "m" or raw == "male":
+		return "m"
+	if raw == "f" or raw == "female":
+		return "f"
+	return ""
+
+
+static func _ensure_gender_lookup() -> void:
+	if not _gender_lookup_cache.is_empty():
+		return
+	for fk in FACTION_KEYS:
+		var m_arr: Array = FIRST_NAMES_MALE_BY_FACTION.get(fk, []) as Array
+		for nm in m_arr:
+			_gender_lookup_cache[str(nm).to_lower()] = "m"
+		var f_arr: Array = FIRST_NAMES_FEMALE_BY_FACTION.get(fk, []) as Array
+		for nm in f_arr:
+			_gender_lookup_cache[str(nm).to_lower()] = "f"
+	# Common honorific / lore first names used in presets or rare characters
+	for m_extra in ["honor"]:
+		_gender_lookup_cache[str(m_extra)] = "f"
+	for m_ex in ["hamish", "alistair", "thomas", "javier", "klaus", "roderick", "edward", "arthur", "charles", "william", "james", "michael", "david", "robert", "john", "marcus", "victor", "gustav", "heinrich", "wolfgang", "pavel", "dmitri"]:
+		_gender_lookup_cache[str(m_ex)] = "m"
+	for f_ex in ["elizabeth", "victoria", "michelle", "sarah", "claire", "helen", "catherine", "katherine", "anne", "anna", "maria", "elena", "sophia", "sonja", "ester", "alice", "emily", "laura", "rachel", "hannah", "nadia"]:
+		_gender_lookup_cache[str(f_ex)] = "f"
+
+
+static func infer_gender_from_name(full_name: String) -> String:
+	_ensure_gender_lookup()
+	var cleaned: String = full_name.strip_edges()
+	if cleaned == "":
+		return ""
+	var parts: PackedStringArray = cleaned.split(" ", false)
+	if parts.is_empty():
+		return ""
+	var idx: int = 0
+	var titles := ["adm", "adm.", "radm", "vadm", "fadm", "capt", "capt.", "cdr", "cdr.", "lcdr", "lt", "lt.", "ens", "cmdr", "sir", "dame", "lady", "lord", "citizen", "gen", "gen."]
+	while idx < parts.size() and titles.has(str(parts[idx]).to_lower()):
+		idx += 1
+	if idx >= parts.size():
+		return ""
+	var first_tok: String = str(parts[idx]).strip_edges().to_lower()
+	if _gender_lookup_cache.has(first_tok):
+		return str(_gender_lookup_cache[first_tok])
+	return ""
+
+
 static func first_names_for(faction_id: String) -> Array:
 	var fk := normalize_faction(faction_id)
 	return FIRST_NAMES_BY_FACTION.get(fk, FIRST_NAMES_BY_FACTION["neutral"]) as Array
+
+
+static func first_names_for_gender(faction_id: String, gender: String) -> Array:
+	var fk := normalize_faction(faction_id)
+	var g := normalize_gender(gender)
+	if g == "m":
+		return FIRST_NAMES_MALE_BY_FACTION.get(fk, FIRST_NAMES_MALE_BY_FACTION["neutral"]) as Array
+	if g == "f":
+		return FIRST_NAMES_FEMALE_BY_FACTION.get(fk, FIRST_NAMES_FEMALE_BY_FACTION["neutral"]) as Array
+	return first_names_for(fk)
 
 
 static func last_names_for(faction_id: String) -> Array:
@@ -445,12 +621,15 @@ static func _roll_pct(rng: RandomNumberGenerator) -> int:
 	return (randi() % 100) + 1
 
 
-static func roll_name(faction_id: String = "", rng: RandomNumberGenerator = null, used_names: Dictionary = {}) -> String:
+static func roll_name_with_gender(faction_id: String = "", rng: RandomNumberGenerator = null, used_names: Dictionary = {}, forced_gender: String = "") -> Dictionary:
 	var fk := normalize_faction(faction_id)
-	var firsts: Array = first_names_for(fk)
+	var g := normalize_gender(forced_gender)
+	if g == "":
+		g = "m" if _roll_pct(rng) <= 50 else "f"
+	var firsts: Array = first_names_for_gender(fk, g)
 	var lasts: Array = last_names_for(fk)
 	if firsts.is_empty() or lasts.is_empty():
-		return "Alys Abernethy"
+		return {"name": "Alys Abernethy" if g == "f" else "Alistair Abernethy", "gender": g}
 	var best := ""
 	for _attempt in range(12):
 		var fn := str(firsts[_pick_idx(firsts.size(), rng)])
@@ -468,8 +647,13 @@ static func roll_name(faction_id: String = "", rng: RandomNumberGenerator = null
 			candidate = "%s %s" % [fn, ln]
 		best = candidate
 		if used_names.is_empty() or not used_names.has(candidate):
-			return candidate
-	return best
+			return {"name": candidate, "gender": g}
+	return {"name": best, "gender": g}
+
+
+static func roll_name(faction_id: String = "", rng: RandomNumberGenerator = null, used_names: Dictionary = {}, gender: String = "") -> String:
+	var res: Dictionary = roll_name_with_gender(faction_id, rng, used_names, gender)
+	return str(res.get("name", "Alys Abernethy"))
 
 
 static func pool_stats() -> Dictionary:

@@ -682,6 +682,8 @@ static func system_monthly_output(state, sys: Dictionary, faction_id: String) ->
 		"yard_mult": float(f_spec["yard_mult"]) * raid_yard_mult * (0.50 if is_blockaded else 1.0) * (0.65 if occ_mo > 0 else 1.0) * float(doc_m.get("yard_mult", 1.0)),
 		"raid_msl_months": raid_msl_mo,
 		"raid_spr_months": raid_spr_mo,
+		"raid_msl_days": maxf(0.0, float(sys.get("raid_msl_days", float(raid_msl_mo) * 30.0))),
+		"raid_spr_days": maxf(0.0, float(sys.get("raid_spr_days", float(raid_spr_mo) * 30.0))),
 		"blockaded": is_blockaded,
 		"occupied_months": occ_mo,
 	}

@@ -4,9 +4,54 @@
 class_name PortraitLibrary
 extends RefCounted
 
+const CharacterNamesType = preload("res://scripts/combat/character_names.gd")
+const OfficerTraitsType = preload("res://scripts/combat/officer_traits.gd")
+
 const PORTRAIT_ROOT := "res://assets/portraits/"
 const EXTENSIONS := [".webp", ".png", ".jpg", ".jpeg"]
 const CORE_FACTIONS := ["manticore", "haven", "andermani", "silesia"]
+
+# Visually verified gender mapping ("m" | "f") for every portrait asset under res://assets/portraits/.
+const PORTRAIT_GENDER := {
+	"andermani/flag_01": "m",
+	"andermani/flag_02": "f",
+	"andermani/line_01": "m",
+	"andermani/line_02": "f",
+	"andermani/wing_01": "m",
+	"andermani/wing_02": "f",
+	"civilians/admiralty_01": "m",
+	"civilians/merchants_01": "f",
+	"civilians/nobility_01": "m",
+	"civilians/parliament_01": "f",
+	"haven/flag_01": "m",
+	"haven/flag_02": "m",
+	"haven/line_01": "f",
+	"haven/line_02": "m",
+	"haven/wing_01": "m",
+	"haven/wing_02": "f",
+	"manticore/flag_01": "f",
+	"manticore/flag_02": "m",
+	"manticore/line_01": "f",
+	"manticore/line_02": "m",
+	"manticore/wing_01": "f",
+	"manticore/wing_02": "m",
+	"pirates/nemesis_01": "m",
+	"pirates/nemesis_02": "f",
+	"polities/alizon_01": "f",
+	"polities/erewhon_01": "f",
+	"polities/grayson_01": "m",
+	"polities/torch_01": "f",
+	"polities/trevors_star_01": "m",
+	"polities/zanzibar_01": "m",
+	"silesia/flag_01": "f",
+	"silesia/flag_02": "m",
+	"silesia/line_01": "f",
+	"silesia/line_02": "m",
+	"silesia/wing_01": "m",
+	"silesia/wing_02": "f",
+	"solarian/flag_01": "m",
+	"solarian/flag_02": "f",
+}
 
 static var _tex_cache: Dictionary = {}
 static var _folder_cache: Dictionary = {}
@@ -132,43 +177,88 @@ static func load_portrait_texture(portrait_id: String, faction_id: String = "", 
 	return null
 
 
-static func assign_officer_portrait_id(faction_id: String, role: String, char_id: String = "", officer_uid: String = "", used_ids: Dictionary = {}) -> String:
+static func portrait_gender(pid: String) -> String:
+	var key := pid.strip_edges().to_lower()
+	if key.ends_with("_scarred"):
+		key = key.left(key.length() - 8)
+	return str(PORTRAIT_GENDER.get(key, ""))
+
+
+static func is_portrait_gender_match(pid: String, gender: String) -> bool:
+	var g := CharacterNamesType.normalize_gender(gender)
+	if g == "":
+		return true
+	var pg := portrait_gender(pid)
+	if pg == "":
+		return true
+	return pg == g
+
+
+static func _filter_pool_by_gender(pool: Array, gender: String, fallback_folder: String) -> Array:
+	var g := CharacterNamesType.normalize_gender(gender)
+	if g == "":
+		return pool
+	var matched: Array = []
+	for raw_pid in pool:
+		var pid := str(raw_pid)
+		if portrait_gender(pid) == g:
+			matched.append(pid)
+	if not matched.is_empty():
+		return matched
+	var all_fac := scan_faction_portraits(fallback_folder)
+	for raw_pid2 in all_fac:
+		var pid2 := str(raw_pid2)
+		if portrait_gender(pid2) == g:
+			matched.append(pid2)
+	if not matched.is_empty():
+		return matched
+	return pool
+
+
+static func assign_officer_portrait_id(faction_id: String, role: String, char_id: String = "", officer_uid: String = "", used_ids: Dictionary = {}, gender: String = "") -> String:
 	var fac := faction_id.strip_edges().to_lower()
 	if fac not in CORE_FACTIONS and fac != "pirates" and fac != "solarian":
 		fac = "manticore"
+	var g := CharacterNamesType.normalize_gender(gender)
+	if g == "" and char_id != "" and OfficerTraitsType.RARE_CHARACTERS.has(char_id):
+		g = CharacterNamesType.normalize_gender(str((OfficerTraitsType.RARE_CHARACTERS[char_id] as Dictionary).get("gender", "")))
+	if g == "" and officer_uid != "":
+		g = CharacterNamesType.infer_gender_from_name(officer_uid)
 	var seed_str := char_id if char_id != "" else (officer_uid if officer_uid != "" else "%s_%s" % [fac, role])
 	if fac == "pirates":
 		var p_disc := list_tier_portraits("pirates", ["nemesis_", "flag_", "pirate_"])
 		if p_disc.is_empty():
 			p_disc = scan_faction_portraits("pirates")
 		if not p_disc.is_empty():
-			return _pick_from_pool(p_disc, seed_str, used_ids)
-		return "pirates/nemesis_01"
+			return _pick_from_pool(_filter_pool_by_gender(p_disc, g, "pirates"), seed_str, used_ids)
+		return "pirates/nemesis_02" if g == "f" else "pirates/nemesis_01"
 	if fac == "solarian":
 		var s_disc := list_tier_portraits("solarian", ["flag_", "line_"])
 		if s_disc.is_empty():
 			s_disc = scan_faction_portraits("solarian")
 		if not s_disc.is_empty():
-			return _pick_from_pool(s_disc, seed_str, used_ids)
-		return "solarian/flag_01"
+			return _pick_from_pool(_filter_pool_by_gender(s_disc, g, "solarian"), seed_str, used_ids)
+		return "solarian/flag_02" if g == "f" else "solarian/flag_01"
 
 	var pool: Array = []
-	if role == "ADM":
+	var role_up := role.strip_edges().to_upper()
+	if role_up == "ADM" or role_up == "ADMIRAL":
 		pool = list_tier_portraits(fac, ["flag_"])
 		if pool.is_empty():
-			pool = ["%s/flag_01" % fac, "%s/flag_02" % fac, "%s/flag_03" % fac]
+			pool = ["%s/flag_01" % fac, "%s/flag_02" % fac]
 	elif char_id != "":
 		pool = list_tier_portraits(fac, ["line_", "co_", "flag_"])
 		if pool.is_empty():
-			pool = ["%s/line_01" % fac, "%s/line_02" % fac, "%s/line_03" % fac, "%s/flag_02" % fac, "%s/flag_01" % fac]
-	elif role == "CO":
+			pool = ["%s/line_01" % fac, "%s/line_02" % fac, "%s/flag_02" % fac, "%s/flag_01" % fac]
+	elif role_up == "CO":
 		pool = list_tier_portraits(fac, ["line_", "co_", "wing_"])
 		if pool.is_empty():
-			pool = ["%s/line_01" % fac, "%s/line_02" % fac, "%s/line_03" % fac, "%s/line_04" % fac, "%s/wing_01" % fac, "%s/wing_02" % fac]
+			pool = ["%s/line_01" % fac, "%s/line_02" % fac, "%s/wing_01" % fac, "%s/wing_02" % fac]
 	else:
 		pool = list_tier_portraits(fac, ["wing_", "line_", "co_"])
 		if pool.is_empty():
-			pool = ["%s/wing_01" % fac, "%s/wing_02" % fac, "%s/wing_03" % fac, "%s/wing_04" % fac, "%s/line_01" % fac, "%s/line_02" % fac]
+			pool = ["%s/wing_01" % fac, "%s/wing_02" % fac, "%s/line_01" % fac, "%s/line_02" % fac]
+	pool = _filter_pool_by_gender(pool, g, fac)
 	return _pick_from_pool(pool, seed_str, used_ids)
 
 

@@ -30,6 +30,7 @@ const DEFAULT_DISPATCH_FILTERS := {
 	"logistics": true,
 	"trade_routine": false,
 	"fleet_moves": false,
+	"detachments": false,
 }
 
 const PRESETS := [

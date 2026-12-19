@@ -30,6 +30,7 @@ var slipway_pips: CicWidgetsType.LevelPips
 var expand_btn: Button
 var tier_btn: Button
 var fleet_opt: OptionButton
+var _catalog_panel: PanelContainer
 var cat_pager: CicPagedListType
 var catalog_box: VBoxContainer
 var queue_pager: CicPagedListType
@@ -46,6 +47,7 @@ func _init() -> void:
 
 func _ready() -> void:
 	_build_ui()
+	resized.connect(_on_panel_resized)
 
 
 func _card_style(border: Color = Color(0.24, 0.48, 0.68, 0.7)) -> StyleBoxFlat:
@@ -138,6 +140,7 @@ func _build_ui() -> void:
 
 	# Left: Hull Construction Catalog
 	var left_p := PanelContainer.new()
+	_catalog_panel = left_p
 	left_p.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	left_p.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	left_p.add_theme_stylebox_override("panel", CicWidgetsType.make_card_style(Color(0.28, 0.56, 0.78, 0.82), 0.0, 3, 10.0, 8.0))
@@ -453,6 +456,29 @@ func _refresh_catalog(sys: Dictionary, emp: Dictionary, bp: Dictionary, spd: flo
 		)
 		hb.add_child(qbtn)
 	if cat_pager != null:
+		_sync_catalog_page_capacity()
+		cat_pager.sync_pages()
+
+
+func _sync_catalog_page_capacity() -> void:
+	if cat_pager == null:
+		return
+	var avail_h: float = 0.0
+	if _catalog_panel != null and _catalog_panel.size.y > 120.0:
+		avail_h = _catalog_panel.size.y - 54.0
+	else:
+		avail_h = maxf(360.0, get_viewport_rect().size.y - 290.0)
+	var row_h: float = roundf(54.0 * GameSettingsType.text_scale()) + 4.0
+	var per_page: int = clampi(int(floor(avail_h / maxf(40.0, row_h))), 7, 18)
+	cat_pager.items_per_page = per_page
+
+
+func _on_panel_resized() -> void:
+	if cat_pager == null or not visible or mode != "yards":
+		return
+	var prev_cap: int = cat_pager.items_per_page
+	_sync_catalog_page_capacity()
+	if cat_pager.items_per_page != prev_cap:
 		cat_pager.sync_pages()
 
 

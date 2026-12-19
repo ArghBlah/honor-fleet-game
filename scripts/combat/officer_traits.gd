@@ -91,6 +91,7 @@ const RARE_CHARACTERS := {
 	"iron_duke": {
 		"id": "iron_duke",
 		"name": "Alistair Mercer",
+		"gender": "m",
 		"rarity": "Legendary",
 		"cost": 25,
 		"personality": "honourable",
@@ -101,6 +102,7 @@ const RARE_CHARACTERS := {
 	"ice_queen": {
 		"id": "ice_queen",
 		"name": "Helena Vance-Kerr",
+		"gender": "f",
 		"rarity": "Rare",
 		"cost": 15,
 		"personality": "steady",
@@ -111,6 +113,7 @@ const RARE_CHARACTERS := {
 	"mad_dog": {
 		"id": "mad_dog",
 		"name": "Viktor Korolev",
+		"gender": "m",
 		"rarity": "Rare",
 		"cost": 15,
 		"personality": "hardline",
@@ -121,6 +124,7 @@ const RARE_CHARACTERS := {
 	"ghost_captain": {
 		"id": "ghost_captain",
 		"name": "Linnea Solberg",
+		"gender": "f",
 		"rarity": "Rare",
 		"cost": 15,
 		"personality": "cautious",
@@ -131,6 +135,7 @@ const RARE_CHARACTERS := {
 	"gunnery_ace": {
 		"id": "gunnery_ace",
 		"name": "Marcus Sterling",
+		"gender": "m",
 		"rarity": "Rare",
 		"cost": 15,
 		"personality": "glory",
@@ -141,6 +146,7 @@ const RARE_CHARACTERS := {
 	"old_salt": {
 		"id": "old_salt",
 		"name": "Harriet Okafor",
+		"gender": "f",
 		"rarity": "Rare",
 		"cost": 15,
 		"personality": "compassionate",

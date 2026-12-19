@@ -123,9 +123,7 @@ static func ensure_empire_bupers(state, faction_id: String) -> Dictionary:
 	for pool_k in ["officer_pool", "candidate_pool"]:
 		for o_raw in (bp.get(pool_k, []) as Array):
 			if typeof(o_raw) == TYPE_DICTIONARY:
-				var od: Dictionary = o_raw
-				if str(od.get("portrait_id", "")) == "":
-					od["portrait_id"] = PortraitLibraryType.assign_officer_portrait_id(faction_id, str(od.get("role", "CO")), str(od.get("character_id", "")), str(od.get("id", "")))
+				_ensure_officer_gender_and_portrait(o_raw as Dictionary, faction_id)
 	if not bp.has("officer_pool") or typeof(bp["officer_pool"]) != TYPE_ARRAY:
 		bp["officer_pool"] = []
 	if not bp.has("candidate_pool") or typeof(bp["candidate_pool"]) != TYPE_ARRAY:
@@ -170,8 +168,30 @@ static func init_all_empires(state) -> void:
 	for flt_id in state.fleets.keys():
 		var flt: Dictionary = state.fleets[flt_id]
 		var ff := str(flt.get("faction", "neutral"))
+		var raw_adm: Variant = flt.get("admiral", {})
+		if typeof(raw_adm) == TYPE_DICTIONARY and not (raw_adm as Dictionary).is_empty():
+			_ensure_officer_gender_and_portrait(raw_adm as Dictionary, ff)
 		for sh in (flt.get("ships", []) as Array):
 			ensure_ship_staffing(state, sh, ff)
+
+
+static func _ensure_officer_gender_and_portrait(off: Dictionary, faction_id: String) -> void:
+	if off.is_empty() or bool(off.get("acting", false)):
+		return
+	var g := CharacterNamesType.normalize_gender(str(off.get("gender", "")))
+	var cid := str(off.get("character_id", ""))
+	if g == "" and cid != "" and OfficerTraitsType.RARE_CHARACTERS.has(cid):
+		g = CharacterNamesType.normalize_gender(str((OfficerTraitsType.RARE_CHARACTERS[cid] as Dictionary).get("gender", "")))
+	if g == "":
+		g = CharacterNamesType.infer_gender_from_name(str(off.get("name", "")))
+	if g == "":
+		g = PortraitLibraryType.portrait_gender(str(off.get("portrait_id", "")))
+	if g == "":
+		g = "m"
+	off["gender"] = g
+	var pid := str(off.get("portrait_id", ""))
+	if pid == "" or not PortraitLibraryType.is_portrait_gender_match(pid, g):
+		off["portrait_id"] = PortraitLibraryType.assign_officer_portrait_id(faction_id, str(off.get("role", "CO")), cid, str(off.get("id", off.get("name", ""))), {}, g)
 
 
 static func ensure_ship_staffing(state, ship: Dictionary, faction_id: String) -> void:
@@ -181,6 +201,8 @@ static func ensure_ship_staffing(state, ship: Dictionary, faction_id: String) ->
 	if not ship.has("captain") or typeof(ship["captain"]) != TYPE_DICTIONARY or (ship["captain"] as Dictionary).is_empty():
 		var co_grade := _roll_grade(state, faction_id, false)
 		ship["captain"] = _make_officer(state, faction_id, "CO", co_grade, "")
+	else:
+		_ensure_officer_gender_and_portrait(ship["captain"] as Dictionary, faction_id)
 	if not ship.has("officers") or typeof(ship["officers"]) != TYPE_DICTIONARY:
 		ship["officers"] = {}
 	var offs: Dictionary = ship["officers"]
@@ -188,6 +210,8 @@ static func ensure_ship_staffing(state, ship: Dictionary, faction_id: String) ->
 		if not offs.has(role) or typeof(offs[role]) != TYPE_DICTIONARY or (offs[role] as Dictionary).is_empty():
 			var og := _roll_grade(state, faction_id, false)
 			offs[role] = _make_officer(state, faction_id, role, og, "")
+		else:
+			_ensure_officer_gender_and_portrait(offs[role] as Dictionary, faction_id)
 
 
 static func _next_officer_uid(state, faction_id: String) -> String:
@@ -327,15 +351,17 @@ static func _make_officer(state, faction_id: String, role: String, grade: String
 		var cdef: Dictionary = OfficerTraitsType.RARE_CHARACTERS[char_id]
 		var cost_cr := 260 if str(cdef.get("rarity", "Rare")) == "Legendary" else 175
 		var r_align := "conservative" if (absi(char_id.hash()) % 2) == 0 else "modernizer"
+		var r_gender := CharacterNamesType.normalize_gender(str(cdef.get("gender", "m")))
 		return {
 			"id": oid,
 			"name": str(cdef["name"]),
+			"gender": r_gender,
 			"role": "CO",
 			"grade": "ELITE" if str(cdef.get("rarity", "")) == "Legendary" else "VETERAN",
 			"personality": str(cdef.get("personality", "steady")),
 			"alignment": r_align,
 			"character_id": char_id,
-			"portrait_id": PortraitLibraryType.assign_officer_portrait_id(faction_id, "CO", char_id, oid),
+			"portrait_id": PortraitLibraryType.assign_officer_portrait_id(faction_id, "CO", char_id, oid, {}, r_gender),
 			"rarity": str(cdef.get("rarity", "Rare")),
 			"perk": str(cdef.get("perk", "")),
 			"drawback": str(cdef.get("drawback", "")),
@@ -366,15 +392,19 @@ static func _make_officer(state, faction_id: String, role: String, grade: String
 		else:
 			base_hire = maxi(20, base_hire - 15)
 	var used_map := _existing_names_map(state, faction_id)
+	var rolled: Dictionary = CharacterNamesType.roll_name_with_gender(faction_id, state.rng, used_map)
+	var o_name := str(rolled.get("name", "Alys Abernethy"))
+	var o_gender := str(rolled.get("gender", "f"))
 	return {
 		"id": oid,
-		"name": _roll_name(state.rng, faction_id, used_map),
+		"name": o_name,
+		"gender": o_gender,
 		"role": role,
 		"grade": grade,
 		"personality": pers,
 		"alignment": o_align,
 		"character_id": "",
-		"portrait_id": PortraitLibraryType.assign_officer_portrait_id(faction_id, role, "", oid),
+		"portrait_id": PortraitLibraryType.assign_officer_portrait_id(faction_id, role, "", oid, {}, o_gender),
 		"rarity": "Standard",
 		"perk": "",
 		"drawback": "",
