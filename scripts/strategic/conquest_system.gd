@@ -27,11 +27,21 @@ const OCCUPIED_STABILIZE_MONTHS := 6
 
 const VICTORY_DOMINION_SYSTEMS := 16
 const VICTORY_HEGEMONY_SYSTEMS := 10
-const VICTORY_HEGEMONY_BUDGET := 2800.0
+const VICTORY_HEGEMONY_BUDGET := 4800.0
+const VICTORY_HEGEMONY_BUDGET_BY_SCALE := {
+	"quick": 4200.0,
+	"standard": 4800.0,
+	"grand": 5600.0,
+}
 const VICTORY_HEGEMONY_APPROVAL := 75.0
 const VICTORY_HEGEMONY_SHIPYARDS := 3
 const VICTORY_DIPLO_SYSTEMS := 8
 const VICTORY_DIPLO_APPROVAL := 80.0
+
+
+static func hegemony_budget_target(state) -> float:
+	var sc: String = str(state.campaign_scale) if (state != null and state.get("campaign_scale") != null) else "standard"
+	return float(VICTORY_HEGEMONY_BUDGET_BY_SCALE.get(sc, VICTORY_HEGEMONY_BUDGET))
 
 
 static func is_capital(sys_id: String) -> bool:
@@ -523,8 +533,9 @@ static func evaluate_objectives(state, faction_id: String = "") -> Dictionary:
 			if sc > 0:
 				flt_cnt += 1
 				ship_cnt += sc
+	var heg_budget: float = hegemony_budget_target(state)
 	var dom_met := (owned_sys >= VICTORY_DOMINION_SYSTEMS) or (surviving_rivals == 0 and owned_sys > 0)
-	var heg_met := (owned_sys >= VICTORY_HEGEMONY_SYSTEMS and est_annual_gross >= VICTORY_HEGEMONY_BUDGET and appr >= VICTORY_HEGEMONY_APPROVAL and owned_yards >= VICTORY_HEGEMONY_SHIPYARDS)
+	var heg_met := (owned_sys >= VICTORY_HEGEMONY_SYSTEMS and est_annual_gross >= heg_budget and appr >= VICTORY_HEGEMONY_APPROVAL and owned_yards >= VICTORY_HEGEMONY_SHIPYARDS)
 	var dip_met := (owned_sys >= VICTORY_DIPLO_SYSTEMS and appr >= VICTORY_DIPLO_APPROVAL and pirate_bases_left == 0 and surviving_rivals > 0 and allied_rivals == surviving_rivals)
 	var defeated := (owned_sys == 0)
 	var vs := ensure_victory_state(state)
@@ -539,6 +550,7 @@ static func evaluate_objectives(state, faction_id: String = "") -> Dictionary:
 		"allied_rivals": allied_rivals,
 		"pirate_bases_left": pirate_bases_left,
 		"est_annual_gross": est_annual_gross,
+		"hegemony_budget_target": heg_budget,
 		"approval": appr,
 		"fleet_count": flt_cnt,
 		"ship_count": ship_cnt,
@@ -554,7 +566,7 @@ static func evaluate_objectives(state, faction_id: String = "") -> Dictionary:
 		"dominion_pct": clampf(float(owned_sys) / float(VICTORY_DOMINION_SYSTEMS), 0.0, 1.0) if surviving_rivals > 0 else 1.0,
 		"hegemony_pct": clampf(
 			0.35 * minf(1.0, float(owned_sys) / float(VICTORY_HEGEMONY_SYSTEMS))
-			+ 0.30 * minf(1.0, est_annual_gross / VICTORY_HEGEMONY_BUDGET)
+			+ 0.30 * minf(1.0, est_annual_gross / heg_budget)
 			+ 0.20 * minf(1.0, appr / VICTORY_HEGEMONY_APPROVAL)
 			+ 0.15 * minf(1.0, float(owned_yards) / float(VICTORY_HEGEMONY_SHIPYARDS)),
 			0.0, 1.0),

@@ -10,37 +10,57 @@ const FIELD_ORDER := ["propulsion", "missiles", "energy", "defenses", "sensors",
 const MAX_LEVEL := 5
 const MIN_RD_BUDGET_PCT := 0.0
 const MAX_RD_BUDGET_PCT := 35.0
+const BASE_MONTHLY_LAB_FLOOR := 22.0
+
+const FACTION_RP_MULT := {
+	"manticore": 1.45,
+	"andermani": 1.12,
+	"silesia": 0.85,
+	"haven": 0.72,
+}
+
+const CAMPAIGN_SCALE_RP_MULT := {
+	"quick": 1.65,
+	"standard": 1.25,
+	"grand": 1.00,
+}
+
+const DIFFICULTY_AI_RD_MULT := {
+	"ensign": 0.80,
+	"commodore": 1.00,
+	"admiral": 1.20,
+}
 
 const FIELD_DEFS := {
 	"propulsion": {
 		"label": "Propulsion & Impellers",
 		"short": "Propulsion",
-		"summary": "+4% transit speed/lv; +5% accel Lv 2 & 4; Lv 3 (+Log Lv 2) unlocks CLACs & Advanced LACs",
+		"summary": "+4% transit speed/lv; Lv 1 unlocks Era II Heavy CL & BC; +5% accel Lv 2 & 4; Lv 3 (+Log Lv 2) unlocks CLACs & Strike LACs",
 	},
 	"missiles": {
 		"label": "Missiles & Pods",
 		"short": "Missiles",
-		"summary": "+5% fleet power / lv; -1 salvo MQL & Pod-Layer (P) hulls at Lv 3; +10% endurance at Lv 5",
+		"summary": "+5% fleet power/lv; Lv 3 unlocks Era III Pod-Layer (P) hulls (Roland DD-P, Medusa SD-P) & -1 MQL; +10% endurance Lv 5",
 	},
 	"energy": {
 		"label": "Energy Weapons",
 		"short": "Energy",
-		"summary": "+4% fleet power / lv; +1 tactical beam damage at Lv 2 & 4",
+		"summary": "+4% fleet power/lv; +1 tactical beam damage at Lv 2 & 4",
 	},
 	"defenses": {
 		"label": "Defenses & EW",
 		"short": "Defenses",
-		"summary": "+5% fleet survivability / lv; +1 ECM at Lv 2; +0.5 PD at Lv 4",
+		"summary": "+5% survivability/lv; Lv 1 (+Log Lv 1) unlocks Era II BB & SD; +1 ECM Lv 2; +0.5 PD Lv 4",
 	},
 	"sensors": {
 		"label": "Sensors & Comms",
 		"short": "Sensors",
-		"summary": "Pirate sweep +10% sensor range/lv; Lv 4 (+Missiles Lv 3) unlocks Apollo FTL Fire-Control",
+		"summary": "Pirate sweep +10% sensor range/lv; Lv 2 unlocks Gravitic Pulse; Lv 4 (+Missiles Lv 3) unlocks Apollo FTL Fire-Control",
 	},
 	"logistics": {
 		"label": "Logistics & Industry",
 		"short": "Logistics",
-		"summary": "+8% yard speed & +6% yield/lv; Lv 2 (+Prop Lv 3) unlocks CLAC Carriers & Carrier LACs",
+		"summary": "+8% yard speed & +6% yield/lv; Lv 1 (+Def Lv 1) unlocks Era II BB & SD; Lv 2 (+Prop Lv 3) unlocks CLACs & Strike LACs",
 	},
 }
 
@@ -53,7 +73,7 @@ const FACTION_DOCTRINE_ALLOC := {
 
 const BREAKTHROUGHS := {
 	"propulsion": [
-		{"name": "High-Efficiency Beta Nodes", "effect": "+4% hyper-lane transit speed"},
+		{"name": "High-Efficiency Beta Nodes", "effect": "+4% hyper-lane transit speed; unlocks Era II Heavy CL & Battlecruisers (T2 Yard)"},
 		{"name": "Compensator Harmonics", "effect": "+4% transit speed, +5% tactical acceleration"},
 		{"name": "Hyper-Band Translation Tuning", "effect": "+4% transit speed; unlocks CLAC Carriers & Advanced Multi-Crew LACs with Logistics Lv 2"},
 		{"name": "Rapid Wedge Alignment", "effect": "+4% transit speed, +10% total tactical accel"},
@@ -74,7 +94,7 @@ const BREAKTHROUGHS := {
 		{"name": "Heavy Broadside Graser Suite", "effect": "+20% total beam combat effectiveness"},
 	],
 	"defenses": [
-		{"name": "Layered Sidewall Harmonics", "effect": "+5% fleet defensive resilience"},
+		{"name": "Layered Sidewall Harmonics", "effect": "+5% fleet defensive resilience; unlocks Era II BB & SD with Logistics Lv 1"},
 		{"name": "Adaptive ECM Waveform Library", "effect": "+1 tactical ECM strength"},
 		{"name": "Automated Counter-Missile Triage", "effect": "+15% total fleet defensive resilience"},
 		{"name": "High-Cadence Laser Clusters", "effect": "+0.5 tactical point defense power"},
@@ -88,7 +108,7 @@ const BREAKTHROUGHS := {
 		{"name": "Ghost-Net Tactical Telemetry", "effect": "+50% tactical sensor range, deep sector sweep"},
 	],
 	"logistics": [
-		{"name": "Standardized Hull Sub-Assemblies", "effect": "+8% shipyard speed, +6% munitions/spares"},
+		{"name": "Standardized Hull Sub-Assemblies", "effect": "+8% shipyard speed, +6% spares; unlocks Era II BB & SD with Defenses Lv 1"},
 		{"name": "Carrier Hangar Logistics", "effect": "+16% yard speed, +12% yield; unlocks CLAC Carriers & Advanced LACs with Propulsion Lv 3"},
 		{"name": "Modular Drydock Gantries", "effect": "+24% shipyard speed, +18% munitions/spares"},
 		{"name": "Zero-G Fab Slipways", "effect": "+32% shipyard speed, +24% munitions/spares"},
@@ -270,6 +290,25 @@ static func monthly_rd_cost(emp: Dictionary, faction_id: String) -> float:
 	return annual_rd_cost(emp, faction_id) / 12.0
 
 
+static func effective_monthly_rp_pool(state, emp: Dictionary, faction_id: String) -> float:
+	var br := ensure_empire_bures(emp, faction_id)
+	var rd_pct := float(br.get("rd_budget_pct", 15.0))
+	if rd_pct <= 0.05:
+		return 0.0
+	var m_cost := monthly_rd_cost(emp, faction_id)
+	var raw_pool := BASE_MONTHLY_LAB_FLOOR * (rd_pct / 15.0) + m_cost * 0.35
+	var f_mult := float(FACTION_RP_MULT.get(faction_id, 1.0))
+	var scale_k := str(state.campaign_scale) if state != null else "standard"
+	var s_mult := float(CAMPAIGN_SCALE_RP_MULT.get(scale_k, 1.25))
+	var diff_mult := 1.0
+	if state != null and faction_id != str(state.player_faction):
+		var diff_k := str(state.difficulty)
+		diff_mult = float(DIFFICULTY_AI_RD_MULT.get(diff_k, 1.0))
+	var doc_m: Dictionary = DomesticFactionsType.empire_doctrine_modifiers(state, faction_id) if state != null else {}
+	var bures_doc_m := float(doc_m.get("bures_mult", 1.0))
+	return raw_pool * f_mult * s_mult * diff_mult * bures_doc_m
+
+
 static func next_level_threshold(current_level: int, cost_mult: float = 1.0) -> float:
 	return 65.0 * pow(1.65, float(maxi(0, current_level))) * maxf(1.0, cost_mult)
 
@@ -282,20 +321,67 @@ static func progress_band(invested_rp: float, current_level: int, alloc_pct: flo
 	var ratio := invested_rp / maxf(1.0, next_level_threshold(current_level, cost_mult))
 	if ratio < 0.25:
 		return "Early Theory"
-	if ratio < 0.60:
+	if ratio < 0.50:
 		return "Lab Trials"
-	if ratio < 1.00:
+	if ratio < 0.85:
 		return "Promising Leads"
 	return "Breakthrough Imminent"
 
 
+# Build 237: Lucky Early, Guaranteed On Time — 0% below 50%, ramping 4-45% at 50-99%, 100% deterministic at >= 100%.
 static func monthly_breakthrough_chance(invested_rp: float, current_level: int, cost_mult: float = 1.0) -> float:
 	if current_level >= MAX_LEVEL:
 		return 0.0
 	var ratio := invested_rp / maxf(1.0, next_level_threshold(current_level, cost_mult))
-	if ratio < 0.20:
+	if ratio < 0.50:
 		return 0.0
-	return clampf(0.015 + 0.24 * pow(ratio, 2.2), 0.01, 0.72)
+	if ratio >= 1.0:
+		return 1.0
+	var t := clampf((ratio - 0.50) / 0.50, 0.0, 1.0)
+	return clampf(0.04 + 0.41 * pow(t, 1.8), 0.04, 0.45)
+
+
+static func _update_ai_rd_policy(state, fid: String, emp: Dictionary, br: Dictionary) -> void:
+	var at_war := false
+	for other_f in state.PLAYABLE_FACTIONS:
+		var o_str := str(other_f)
+		if o_str != fid and state.empires.has(o_str) and bool(state.is_hostile(fid, o_str)):
+			at_war = true
+			break
+	var strained := float(emp.get("debt_cr", 0.0)) > 0.01 or float(emp.get("treasury", 0.0)) < 450.0
+	var diff_k := str(state.difficulty) if state != null else "commodore"
+	var target_pct := 18.0
+	if strained or at_war:
+		target_pct = 10.0 if diff_k == "ensign" else (14.0 if diff_k == "admiral" else 12.0)
+	else:
+		target_pct = 14.0 if diff_k == "ensign" else (24.0 if diff_k == "admiral" else 20.0)
+	br["rd_budget_pct"] = clampf(target_pct, MIN_RD_BUDGET_PCT, MAX_RD_BUDGET_PCT)
+
+	var doc: Dictionary = FACTION_DOCTRINE_ALLOC.get(fid, {})
+	var alloc: Dictionary = br["alloc"]
+	var locks: Dictionary = br["locks"]
+	var levels: Dictionary = br["levels"]
+	for f in FIELD_ORDER:
+		locks[f] = false
+		var base_w := float(doc.get(f, 100.0 / float(FIELD_ORDER.size())))
+		if int(levels.get(f, 0)) >= MAX_LEVEL:
+			base_w = 0.0
+		alloc[f] = base_w
+	if not era2_bc_unlocked(emp):
+		alloc["propulsion"] = float(alloc["propulsion"]) + 14.0
+	elif not era2_bb_unlocked(emp):
+		if field_level(emp, "defenses") < 1:
+			alloc["defenses"] = float(alloc["defenses"]) + 10.0
+		if field_level(emp, "logistics") < 1:
+			alloc["logistics"] = float(alloc["logistics"]) + 10.0
+	elif not pod_layers_unlocked(emp) and not clac_unlocked(emp):
+		if fid == "manticore" or fid == "haven":
+			alloc["missiles"] = float(alloc["missiles"]) + 14.0
+		else:
+			alloc["propulsion"] = float(alloc["propulsion"]) + 8.0
+			alloc["logistics"] = float(alloc["logistics"]) + 8.0
+			alloc["missiles"] = float(alloc["missiles"]) + 6.0
+	_normalize_alloc_dict(alloc, locks, "")
 
 
 static func monthly_tick(state) -> void:
@@ -304,6 +390,8 @@ static func monthly_tick(state) -> void:
 			continue
 		var emp: Dictionary = state.empires[fid]
 		var br := ensure_empire_bures(emp, fid)
+		if str(fid) != str(state.player_faction):
+			_update_ai_rd_policy(state, str(fid), emp, br)
 		var alloc: Dictionary = br["alloc"]
 		var levels: Dictionary = br["levels"]
 		var invested: Dictionary = br["invested"]
@@ -336,9 +424,7 @@ static func monthly_tick(state) -> void:
 					emp["treasury"] = maxf(0.0, treas - eff_cost)
 					funded = true
 		if not bool(br["stalled"]):
-			var rp_mult := 1.12 if fid == "manticore" else (1.05 if fid == "andermani" else 1.0)
-			var doc_m: Dictionary = DomesticFactionsType.empire_doctrine_modifiers(state, fid)
-			var bures_doc_m: float = float(doc_m.get("bures_mult", 1.0))
+			var rp_pool := effective_monthly_rp_pool(state, emp, str(fid))
 			var boons: Dictionary = MinorPolitiesType.boons_for(state, fid)
 			var def_msl_boon := float(boons.get("res_def_msl_mult", 1.0))
 			var sens_boon := float(boons.get("res_sens_mult", 1.0))
@@ -349,14 +435,14 @@ static func monthly_tick(state) -> void:
 				var pct := float(alloc[f])
 				if funded and pct > 0.01:
 					var field_boon := def_msl_boon if (f == "defenses" or f == "missiles") else (sens_boon if f == "sensors" else 1.0)
-					var gained_rp := m_cost * (pct / 100.0) * rp_mult * field_boon * bures_doc_m
+					var gained_rp := rp_pool * (pct / 100.0) * field_boon
 					invested[f] = float(invested[f]) + gained_rp
 				var cur_inv := float(invested[f])
 				if cur_inv <= 0.0:
 					continue
 				var span_mult := float((state.command_span_info(fid) as Dictionary).get("bures_cost_mult", 1.0))
 				var prob := monthly_breakthrough_chance(cur_inv, lv, span_mult)
-				if prob > 0.0 and state.rng.randf() <= prob:
+				if prob >= 1.0 or (prob > 0.0 and state.rng.randf() <= prob):
 					var next_lv := lv + 1
 					levels[f] = next_lv
 					var thresh := next_level_threshold(lv, span_mult)
@@ -431,6 +517,14 @@ static func field_level(emp: Dictionary, field: String) -> int:
 	return clampi(int(levels.get(field, 0)), 0, MAX_LEVEL)
 
 
+static func era2_bc_unlocked(emp: Dictionary) -> bool:
+	return field_level(emp, "propulsion") >= 1
+
+
+static func era2_bb_unlocked(emp: Dictionary) -> bool:
+	return field_level(emp, "defenses") >= 1 and field_level(emp, "logistics") >= 1
+
+
 static func pod_layers_unlocked(emp: Dictionary) -> bool:
 	return field_level(emp, "missiles") >= 3
 
@@ -443,6 +537,51 @@ static func apollo_unlocked(emp: Dictionary) -> bool:
 # CLAC Carriers & Advanced Multi-Crew LACs unlock at Propulsion Lv 3 + Logistics Lv 2.
 static func clac_unlocked(emp: Dictionary) -> bool:
 	return field_level(emp, "propulsion") >= 3 and field_level(emp, "logistics") >= 2
+
+
+# Build 237: Single source of truth for Era I-III warship construction & design gating.
+static func hull_unlock_status(emp: Dictionary, spec: Dictionary) -> Dictionary:
+	var gate := str(spec.get("unlock_gate", ""))
+	var era := clampi(int(spec.get("era_tier", 1)), 1, 4)
+	if gate == "":
+		if bool(spec.get("requires_clac", false)) or bool(spec.get("clac_carrier", false)):
+			gate = "clac"
+			era = maxi(era, 3)
+		elif bool(spec.get("pod_layer", false)):
+			gate = "pod"
+			era = maxi(era, 3)
+	if emp.is_empty():
+		return {"unlocked": true, "era": era, "reason": "", "badge": ""}
+	match gate:
+		"era2_bc":
+			if not era2_bc_unlocked(emp):
+				return {
+					"unlocked": false, "era": 2,
+					"reason": "Requires BuRes Propulsion Lv 1 (Era II Heavy CL / BC).",
+					"badge": "[Era II · Needs Prop Lv 1]",
+				}
+		"era2_bb":
+			if not era2_bb_unlocked(emp):
+				return {
+					"unlocked": false, "era": 2,
+					"reason": "Requires BuRes Defenses Lv 1 + Logistics Lv 1 (Era II BB / SD).",
+					"badge": "[Era II · Needs Def 1 + Log 1]",
+				}
+		"pod":
+			if not pod_layers_unlocked(emp):
+				return {
+					"unlocked": false, "era": 3,
+					"reason": "Requires BuRes Missiles Lv 3 (Era III Pod-Layer Doctrine).",
+					"badge": "[Era III · Needs Missiles Lv 3]",
+				}
+		"clac":
+			if not clac_unlocked(emp):
+				return {
+					"unlocked": false, "era": 3,
+					"reason": "Requires BuRes Propulsion Lv 3 + Logistics Lv 2 (Era III CLAC / Strike LACs).",
+					"badge": "[Era III · Needs Prop 3 + Log 2]",
+				}
+	return {"unlocked": true, "era": era, "reason": "", "badge": ""}
 
 
 static func transit_speed_mult(emp: Dictionary) -> float:

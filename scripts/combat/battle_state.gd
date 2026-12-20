@@ -116,7 +116,7 @@ static func reset_host(g: Control) -> void:
 	g.group_formation_layouts = {}
 	g.formations = {}
 	g.next_formation_id = 1
-	g.launch_group = []
+	g.launch_group.clear()
 	g.commander_plan = {}
 	g.chatter_ammo_warned = {}
 	g.chatter_hull_stage = {}

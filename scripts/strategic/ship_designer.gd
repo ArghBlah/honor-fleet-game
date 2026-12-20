@@ -373,9 +373,11 @@ static func evaluate_design(design: Dictionary, emp: Dictionary = {}) -> Diction
 	var prop_t := 1 if BuResType.field_level(emp, "propulsion") >= 2 else 0
 	var eng_t := 1 if BuResType.field_level(emp, "energy") >= 2 else 0
 	var msl_t := 1 if BuResType.field_level(emp, "missiles") >= 2 else 0
+	var e2_bc := 1 if (emp.is_empty() or BuResType.era2_bc_unlocked(emp)) else 0
+	var e2_bb := 1 if (emp.is_empty() or BuResType.era2_bb_unlocked(emp)) else 0
 	var pod_t := 1 if (emp.is_empty() or BuResType.pod_layers_unlocked(emp)) else 0
 	var clac_t := 1 if (emp.is_empty() or BuResType.clac_unlocked(emp)) else 0
-	var ck := "%s|%s|%s|%s|%s|%d,%d,%d,%d,%d,%d|%d,%d,%d,%d,%d,%d,%d,%d,%d|%d,%d|%d,%d|%d%d%d%d%d%d" % [
+	var ck := "%s|%s|%s|%s|%s|%d,%d,%d,%d,%d,%d|%d,%d,%d,%d,%d,%d,%d,%d,%d|%d,%d|%d,%d|%d%d%d%d%d%d%d%d" % [
 		str(design.get("id", "")), str(design.get("name", "")), str(design.get("faction", "")),
 		str(design.get("hull_frame", "")), str(design.get("architecture", "")),
 		int(design.get("broadside_missiles", 4)), int(design.get("broadside_lasers", 2)), int(design.get("broadside_grasers", 0)),
@@ -386,7 +388,7 @@ static func evaluate_design(design: Dictionary, emp: Dictionary = {}) -> Diction
 		int(design.get("sidewall_tier", 2)), int(design.get("core_armor", 1)), int(design.get("drive_tier", 1)),
 		int(design.get("pod_roll_rate", 0)), int(design.get("pod_capacity", 0)),
 		int(design.get("lac_bays", 0)), int(design.get("lac_launch_rate", 0)),
-		def_t, prop_t, eng_t, msl_t, pod_t, clac_t,
+		def_t, prop_t, eng_t, msl_t, e2_bc, e2_bb, pod_t, clac_t,
 	]
 	if _eval_cache.has(ck):
 		return (_eval_cache[ck] as Dictionary).duplicate(true)
@@ -473,15 +475,28 @@ static func evaluate_design(design: Dictionary, emp: Dictionary = {}) -> Diction
 	elif is_lac:
 		combat_power = clampf(combat_power * 0.55, 10.0, 32.0)
 
-	var pod_locked := is_pod and (not emp.is_empty()) and (not BuResType.pod_layers_unlocked(emp)) and str(d.get("id", "")) == ""
-	var clac_locked := is_clac and (not emp.is_empty()) and (not BuResType.clac_unlocked(emp)) and str(d.get("id", "")) == ""
+	var era_tier := 1
+	var unlock_gate := ""
+	if is_clac:
+		era_tier = 3
+		unlock_gate = "clac"
+	elif is_pod:
+		era_tier = 3
+		unlock_gate = "pod"
+	elif hf == "bb" or hf == "sd":
+		era_tier = 2
+		unlock_gate = "era2_bb"
+	elif hf == "bc":
+		era_tier = 2
+		unlock_gate = "era2_bc"
+	var gate_spec := {"era_tier": era_tier, "unlock_gate": unlock_gate, "pod_layer": is_pod, "clac_carrier": is_clac}
+	var u_stat := BuResType.hull_unlock_status(emp, gate_spec)
+	var tech_locked := (not bool(u_stat.get("unlocked", true))) and (not emp.is_empty()) and str(d.get("id", "")) == ""
 	var has_weapons := (total_launchers + 2 * (bl + bg + clw + cgw) + pod_roll + lac_bays) > 0
-	var valid := (not pod_locked) and (not clac_locked) and (space_used <= space_max) and has_weapons
+	var valid := (not tech_locked) and (space_used <= space_max) and has_weapons
 	var err_msg := ""
-	if pod_locked:
-		err_msg = "Requires BuRes Missiles Level 3 to design Pod-Layer hulls."
-	elif clac_locked:
-		err_msg = "Requires BuRes Propulsion Lv 3 + Logistics Lv 2 to design CLAC Carriers."
+	if tech_locked:
+		err_msg = str(u_stat.get("reason", "Requires additional BuRes research to design this hull."))
 	elif space_used > space_max:
 		err_msg = "Over internal space budget (%d / %d) — remove modules or pick a larger hull." % [space_used, space_max]
 	elif not has_weapons:
@@ -494,6 +509,9 @@ static func evaluate_design(design: Dictionary, emp: Dictionary = {}) -> Diction
 		"design": d,
 		"role": role_lbl,
 		"frame_label": str(fdef["label"]),
+		"era_tier": era_tier,
+		"unlock_gate": unlock_gate,
+		"requires_clac": is_clac,
 		"space_used": space_used,
 		"space_max": space_max,
 		"tons": mass_tons,

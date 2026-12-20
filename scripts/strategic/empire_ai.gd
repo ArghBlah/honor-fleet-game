@@ -122,7 +122,7 @@ static func pick_major_fleet_move(state, flt: Dictionary) -> bool:
 				ConquestSystemType.start_siege(state, fid, cur_s)
 				flt["ai_wait"] = 14.0
 				return true
-		if bool(cur_sys.get("pirate_base_alive", false)) and our_pwr >= 200.0:
+		if bool(cur_sys.get("pirate_base_alive", false)) and our_pwr >= 165.0:
 			cur_sys["den_discovered"] = true
 			for sh_item in (flt.get("ships", []) as Array):
 				var sh_d: Dictionary = sh_item
@@ -228,7 +228,7 @@ static func pick_major_fleet_move(state, flt: Dictionary) -> bool:
 				if str(r_sys.get("owner", "")) != fid:
 					continue
 				var r_ships: int = (r_flt.get("ships", []) as Array).size()
-				if my_ships + r_ships > 16:
+				if my_ships + r_ships > 20:
 					continue
 				var r_sc: float = 24.0 - float(int(rally_hops[r_sid])) * 6.0 + float(state.fleet_power(r_flt)) * 0.03
 				if r_sc > best_rally_score:
@@ -266,7 +266,7 @@ static func pick_major_fleet_move(state, flt: Dictionary) -> bool:
 			sec_sc = maxf(sec_sc, 52.0 - float(hops_s) * 7.0)
 
 		# Clear nearby pirate den if strong enough
-		if bool(sec_sys.get("pirate_base_alive", false)) and our_pwr >= 200.0:
+		if bool(sec_sys.get("pirate_base_alive", false)) and our_pwr >= 165.0:
 			sec_sc = maxf(sec_sc, 32.0 - float(hops_s) * 7.0)
 
 		# Owned border or wormhole patrol

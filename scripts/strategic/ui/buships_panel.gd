@@ -5,6 +5,7 @@ extends VBoxContainer
 const StrategicStateType = preload("res://scripts/strategic/strategic_state.gd")
 const BuShipsType = preload("res://scripts/strategic/buships_system.gd")
 const BuPersType = preload("res://scripts/strategic/bupers_system.gd")
+const BuResType = preload("res://scripts/strategic/bures_system.gd")
 const ShipDesignerPanelType = preload("res://scripts/strategic/ui/ship_designer_panel.gd")
 const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
 const CicPagedListType = preload("res://scripts/ui/cic_paged_list.gd")
@@ -19,6 +20,8 @@ var _bound_state_id := 0
 var selected_yard_sys := ""
 var selected_target_fleet := ""
 var mode := "yards"   # "yards" | "designer"
+var hide_unbuildable := false
+var era_filter := "all"   # "all" | "era1" | "era2" | "era3"
 
 var mode_yards_btn: Button
 var mode_designer_btn: Button
@@ -30,6 +33,8 @@ var slipway_pips: CicWidgetsType.LevelPips
 var expand_btn: Button
 var tier_btn: Button
 var fleet_opt: OptionButton
+var hide_locked_btn: Button
+var era_filter_btns: Dictionary = {}
 var _catalog_panel: PanelContainer
 var cat_pager: CicPagedListType
 var catalog_box: VBoxContainer
@@ -160,18 +165,59 @@ func _build_ui() -> void:
 	ll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	CicThemeType.apply_bold(ll)
 	lh.add_child(ll)
+	hide_locked_btn = Button.new()
+	hide_locked_btn.text = "Hide Locked"
+	hide_locked_btn.toggle_mode = true
+	hide_locked_btn.button_pressed = hide_unbuildable
+	hide_locked_btn.add_theme_font_size_override("font_size", 11)
+	hide_locked_btn.tooltip_text = "Hide ships that cannot yet be built due to BuRes tech or Tier 2 shipyard requirements."
+	hide_locked_btn.toggled.connect(func(pressed: bool) -> void:
+		hide_unbuildable = pressed
+		if state != null:
+			refresh(state)
+	)
+	lh.add_child(hide_locked_btn)
 	var fl_lbl := Label.new()
 	fl_lbl.text = "Assign to:"
 	fl_lbl.add_theme_font_size_override("font_size", 11)
 	lh.add_child(fl_lbl)
 	fleet_opt = OptionButton.new()
-	fleet_opt.custom_minimum_size = Vector2(180.0, 0.0)
+	fleet_opt.custom_minimum_size = Vector2(165.0, 0.0)
 	fleet_opt.item_selected.connect(func(idx: int) -> void:
 		selected_target_fleet = str(fleet_opt.get_item_metadata(idx))
 	)
 	lh.add_child(fleet_opt)
 	cat_pager = CicPagedListType.new(7, 1, 4)
 	cat_pager.attach_pager_to(lh)
+	var era_bar := HBoxContainer.new()
+	era_bar.add_theme_constant_override("separation", 5)
+	lv.add_child(era_bar)
+	var era_lbl := Label.new()
+	era_lbl.text = "Era Filter:"
+	era_lbl.add_theme_font_size_override("font_size", 11)
+	era_lbl.add_theme_color_override("font_color", Color(0.68, 0.80, 0.90))
+	era_bar.add_child(era_lbl)
+	var era_defs: Array = [
+		{"id": "all", "label": "All"},
+		{"id": "era1", "label": "Era I (Treaty)"},
+		{"id": "era2", "label": "Era II (Wallers)"},
+		{"id": "era3", "label": "Era III (Pods/CLAC)"},
+	]
+	for ed_raw in era_defs:
+		var ed: Dictionary = ed_raw
+		var eid := str(ed["id"])
+		var eb := Button.new()
+		eb.text = str(ed["label"])
+		eb.add_theme_font_size_override("font_size", 11)
+		eb.custom_minimum_size = Vector2(0.0, 22.0)
+		var cap_eid := eid
+		eb.pressed.connect(func() -> void:
+			era_filter = cap_eid
+			if state != null:
+				refresh(state)
+		)
+		era_bar.add_child(eb)
+		era_filter_btns[eid] = eb
 	lv.add_child(cat_pager)
 	catalog_box = cat_pager.content_box as VBoxContainer
 
@@ -410,19 +456,42 @@ func _refresh_catalog(sys: Dictionary, emp: Dictionary, bp: Dictionary, spd: flo
 			pool.append(str(did))
 	for raw_cid in (fdef.get("ship_pool", []) as Array):
 		pool.append(str(raw_cid))
+	if hide_locked_btn != null:
+		hide_locked_btn.set_pressed_no_signal(hide_unbuildable)
+		hide_locked_btn.add_theme_color_override("font_color", Color(0.45, 1.0, 0.72) if hide_unbuildable else Color(0.84, 0.90, 0.96))
+	for eid_k in era_filter_btns.keys():
+		var eb: Button = era_filter_btns[eid_k]
+		var is_sel: bool = (str(eid_k) == era_filter)
+		eb.add_theme_color_override("font_color", Color(1.0, 0.88, 0.42) if is_sel else Color(0.76, 0.86, 0.94))
 	var yard_t := int(sys.get("yard_tier", 1))
+	var crew_avail := int(bp.get("crew_pool", 0))
+	var shown_cnt := 0
 	for raw_cid in pool:
 		var cid := str(raw_cid)
 		var is_custom := state.custom_designs.has(cid)
 		var spec := BuShipsType.class_spec_for_state(state, cid, state.player_faction)
+		var u_stat: Dictionary = BuResType.hull_unlock_status(emp, spec)
+		var hull_era := int(u_stat.get("era", 1))
+		var tech_locked := not bool(u_stat.get("unlocked", true))
 		var req_t := int(spec["min_yard_tier"])
+		var yard_locked := yard_t < req_t
+		if hide_unbuildable and (tech_locked or yard_locked):
+			continue
+		if era_filter == "era1" and hull_era != 1:
+			continue
+		elif era_filter == "era2" and hull_era != 2:
+			continue
+		elif era_filter == "era3" and hull_era < 3:
+			continue
+		shown_cnt += 1
 		var cr_c := int(spec["cost_cr"])
 		var sp_c := int(spec["cost_spares"])
 		var crew_c := int(spec["crew_req"])
-		var eff_days := roundi(float(spec["build_days"]) / maxf(0.25, spd))
+		var eff_days := roundi(BuShipsType.effective_build_days(state, float(spec["build_days"])) / maxf(0.25, spd))
 		var slip_w := int(spec["slip_weight"])
 		var pc := PanelContainer.new()
-		pc.add_theme_stylebox_override("panel", CicWidgetsType.make_card_style(Color(0.85, 0.72, 0.30, 0.86) if is_custom else Color(0.24, 0.44, 0.62, 0.76), 0.18 if is_custom else 0.0, 3, 10.0, 7.0))
+		var card_col := Color(0.85, 0.72, 0.30, 0.86) if is_custom else (Color(0.54, 0.42, 0.24, 0.72) if (tech_locked or yard_locked) else Color(0.24, 0.44, 0.62, 0.76))
+		pc.add_theme_stylebox_override("panel", CicWidgetsType.make_card_style(card_col, 0.18 if is_custom else 0.0, 3, 10.0, 7.0))
 		catalog_box.add_child(pc)
 		var hb := HBoxContainer.new()
 		pc.add_child(hb)
@@ -435,26 +504,51 @@ func _refresh_catalog(sys: Dictionary, emp: Dictionary, bp: Dictionary, spd: flo
 			state.class_label_for(cid), ctag, roundi(float(spec["tons"]) / 1000.0),
 			slip_w, "" if slip_w == 1 else "s", eff_days]
 		l1.add_theme_font_size_override("font_size", 13)
-		l1.add_theme_color_override("font_color", Color(1.0, 0.90, 0.45) if is_custom else Color(0.88, 0.95, 1.0))
+		l1.add_theme_color_override("font_color", Color(1.0, 0.90, 0.45) if is_custom else (Color(0.76, 0.78, 0.82) if (tech_locked or yard_locked) else Color(0.88, 0.95, 1.0)))
 		CicThemeType.apply_bold(l1)
 		vb.add_child(l1)
+		var lock_tags := PackedStringArray()
+		if tech_locked:
+			var bdg := str(u_stat.get("badge", "[Tech Locked]"))
+			lock_tags.append(bdg)
+		if yard_locked:
+			lock_tags.append("[Needs T2 Yard]")
+		var crew_short := maxi(0, crew_c - crew_avail)
+		var crew_hint := "" if (tech_locked or yard_locked or crew_short <= 0) else ("   [Mothball old hull to free %d ratings]" % crew_short)
+		var lock_str: String = ("   " + " ".join(lock_tags)) if not lock_tags.is_empty() else crew_hint
 		var l2 := Label.new()
 		l2.text = "Cost: %d Cr · %d Spares · %d Crew   |   Upkeep: %d Cr/yr%s" % [
-			cr_c, sp_c, crew_c, int(spec["upkeep_cr"]),
-			"   [Requires Tier 2 Capital Yard]" if yard_t < req_t else ""]
+			cr_c, sp_c, crew_c, int(spec["upkeep_cr"]), lock_str]
 		l2.add_theme_font_size_override("font_size", 11)
-		l2.add_theme_color_override("font_color", Color(1.0, 0.58, 0.45) if yard_t < req_t else Color(0.70, 0.82, 0.92))
+		l2.add_theme_color_override("font_color", Color(1.0, 0.78, 0.32) if (not lock_tags.is_empty() or crew_short > 0) else Color(0.70, 0.82, 0.92))
 		vb.add_child(l2)
 		var qbtn := Button.new()
 		qbtn.text = "Queue Hull"
-		var can_afford := (yard_t >= req_t and float(emp["treasury"]) >= float(cr_c) and int(emp["spares"]) >= sp_c and int(bp["crew_pool"]) >= crew_c)
+		var can_afford: bool = (not tech_locked and not yard_locked and float(emp["treasury"]) >= float(cr_c) and int(emp["spares"]) >= sp_c and crew_avail >= crew_c)
 		qbtn.disabled = not can_afford
+		if not can_afford:
+			if tech_locked:
+				qbtn.tooltip_text = "Locked: %s" % str(u_stat.get("reason", "Requires additional BuRes research."))
+			elif yard_locked:
+				qbtn.tooltip_text = "Locked: requires a Tier 2 Capital Shipyard."
+			elif float(emp["treasury"]) < float(cr_c):
+				qbtn.tooltip_text = "Insufficient Treasury (%d Cr needed)." % cr_c
+			elif int(emp["spares"]) < sp_c:
+				qbtn.tooltip_text = "Insufficient Spares (%d needed)." % sp_c
+			else:
+				qbtn.tooltip_text = "Insufficient BuPers Crew Pool (%d needed — mothball an older hull to free %d ratings)." % [crew_c, crew_short]
 		var cap_cid := cid
 		qbtn.pressed.connect(func() -> void:
 			var res := BuShipsType.queue_ship(state, state.player_faction, selected_yard_sys, cap_cid, selected_target_fleet)
 			changed.emit(str(res.get("msg", "")))
 		)
 		hb.add_child(qbtn)
+	if shown_cnt == 0:
+		var empty_l := Label.new()
+		empty_l.text = "No warships match this filter — turn off 'Hide Locked' or switch Era Filter."
+		empty_l.add_theme_font_size_override("font_size", 12)
+		empty_l.add_theme_color_override("font_color", Color(0.70, 0.80, 0.90))
+		catalog_box.add_child(empty_l)
 	if cat_pager != null:
 		_sync_catalog_page_capacity()
 		cat_pager.sync_pages()
@@ -465,11 +559,11 @@ func _sync_catalog_page_capacity() -> void:
 		return
 	var avail_h: float = 0.0
 	if _catalog_panel != null and _catalog_panel.size.y > 120.0:
-		avail_h = _catalog_panel.size.y - 54.0
+		avail_h = _catalog_panel.size.y - 82.0
 	else:
-		avail_h = maxf(360.0, get_viewport_rect().size.y - 290.0)
+		avail_h = maxf(330.0, get_viewport_rect().size.y - 318.0)
 	var row_h: float = roundf(54.0 * GameSettingsType.text_scale()) + 4.0
-	var per_page: int = clampi(int(floor(avail_h / maxf(40.0, row_h))), 7, 18)
+	var per_page: int = clampi(int(floor(avail_h / maxf(40.0, row_h))), 6, 18)
 	cat_pager.items_per_page = per_page
 
 

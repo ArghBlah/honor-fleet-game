@@ -246,7 +246,7 @@ func refresh() -> void:
 			Color(1.0, 0.86, 0.38),
 			"Systems: %d/%d  ·  Annual Revenue: %.0f/%.0f Cr  ·  Approval: %.0f%%/%.0f%%  ·  Shipyards: %d/%d" % [
 				owned_sys, ConquestSystemType.VICTORY_HEGEMONY_SYSTEMS,
-				ann_g, ConquestSystemType.VICTORY_HEGEMONY_BUDGET,
+				ann_g, float(obj.get("hegemony_budget_target", ConquestSystemType.hegemony_budget_target(state))),
 				appr, ConquestSystemType.VICTORY_HEGEMONY_APPROVAL,
 				owned_y, ConquestSystemType.VICTORY_HEGEMONY_SHIPYARDS]
 		)

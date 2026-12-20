@@ -27,7 +27,7 @@ const ENTRY_VECTORS := {
 # Build 142 / Build 217: Variable Task-Force Speed governed by the slowest hull class in the fleet
 const CLASS_SPEED_MULT := {
 	"sc": 1.34, "scout": 1.34, "pathfinder": 1.34,
-	"lac": 1.28, "dd": 1.24, "ff": 1.24,
+	"lac": 1.28, "dd": 1.24, "ff": 1.24, "fg": 1.24,
 	"cl": 1.14, "cl_p": 1.12,
 	"ca": 1.04,
 	"bc": 0.96, "bc_p": 0.94, "qship": 0.94,
@@ -39,12 +39,13 @@ const CLASS_SPEED_MULT := {
 const BUILTIN_HULL_CLASS := {
 	"pathfinder": "sc",
 	"basic_lac": "lac", "shrike_lac": "lac", "ferret_lac": "lac", "katana_lac": "lac",
-	"falcon": "dd", "bastogne": "dd", "dolch": "dd", "gryf": "dd",
-	"courageous": "cl", "brilliance": "cl", "nachtschatten": "cl", "cheslav": "cl", "wroclaw": "cl", "apollo": "cl",
-	"crusader": "ca", "prince_consort": "ca", "conqueror": "ca", "telmach": "ca", "emden": "ca",
+	"gryf": "fg",
+	"falcon": "dd", "bastogne": "dd", "dolch": "dd", "cheslav": "dd", "roland_ddp": "dd",
+	"courageous": "cl", "brilliance": "cl", "nachtschatten": "cl", "wroclaw": "cl", "apollo": "cl", "conqueror": "cl",
+	"crusader": "ca", "prince_consort": "ca", "telmach": "ca", "emden": "ca",
 	"star_knight": "bc", "sword": "bc", "jarmon": "bc",
 	"reliant": "bb", "mars_b": "bb", "mendelssohn": "bb", "silesia": "bb",
-	"astra": "sd", "minotaur_clac": "clac",
+	"astra": "sd", "medusa_sdp": "sd_p", "minotaur_clac": "clac",
 	"liberator": "qship", "wayfarer_q": "qship",
 	"starhauler": "freighter", "pegasus": "freighter", "daedalus": "tender",
 }

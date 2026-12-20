@@ -63,7 +63,7 @@ const FACTION_DEFS := {
 		"yard_mult": 1.0,
 		"upkeep_mult": 1.05,
 		"crew_bonus": 1.15,
-		"ship_pool": ["minotaur_clac", "reliant", "star_knight", "prince_consort", "crusader", "apollo", "courageous", "falcon", "pathfinder", "wayfarer_q", "shrike_lac", "ferret_lac", "katana_lac", "basic_lac"],
+		"ship_pool": ["medusa_sdp", "minotaur_clac", "roland_ddp", "reliant", "star_knight", "prince_consort", "crusader", "apollo", "courageous", "falcon", "pathfinder", "wayfarer_q", "shrike_lac", "ferret_lac", "katana_lac", "basic_lac"],
 	},
 	"haven": {
 		"name": "People's Republic of Haven",
@@ -81,7 +81,7 @@ const FACTION_DEFS := {
 		"yard_mult": 1.35,
 		"upkeep_mult": 1.15,
 		"crew_bonus": 0.95,
-		"ship_pool": ["minotaur_clac", "astra", "mars_b", "sword", "conqueror", "brilliance", "bastogne", "pathfinder", "wayfarer_q", "shrike_lac", "ferret_lac", "katana_lac", "basic_lac"],
+		"ship_pool": ["medusa_sdp", "minotaur_clac", "roland_ddp", "astra", "mars_b", "sword", "conqueror", "brilliance", "bastogne", "pathfinder", "wayfarer_q", "shrike_lac", "ferret_lac", "katana_lac", "basic_lac"],
 	},
 	"andermani": {
 		"name": "Andermani Empire",
@@ -99,7 +99,7 @@ const FACTION_DEFS := {
 		"yard_mult": 1.10,
 		"upkeep_mult": 0.95,
 		"crew_bonus": 1.05,
-		"ship_pool": ["minotaur_clac", "mendelssohn", "emden", "nachtschatten", "dolch", "pathfinder", "wayfarer_q", "shrike_lac", "ferret_lac", "katana_lac", "basic_lac"],
+		"ship_pool": ["medusa_sdp", "minotaur_clac", "roland_ddp", "mendelssohn", "emden", "nachtschatten", "dolch", "pathfinder", "wayfarer_q", "shrike_lac", "ferret_lac", "katana_lac", "basic_lac"],
 	},
 	"silesia": {
 		"name": "Silesian Confederacy",
@@ -117,7 +117,7 @@ const FACTION_DEFS := {
 		"yard_mult": 0.95,
 		"upkeep_mult": 0.85,
 		"crew_bonus": 0.92,
-		"ship_pool": ["minotaur_clac", "silesia", "jarmon", "telmach", "wroclaw", "cheslav", "gryf", "pathfinder", "wayfarer_q", "shrike_lac", "ferret_lac", "katana_lac", "basic_lac"],
+		"ship_pool": ["medusa_sdp", "minotaur_clac", "roland_ddp", "silesia", "jarmon", "telmach", "wroclaw", "cheslav", "gryf", "pathfinder", "wayfarer_q", "shrike_lac", "ferret_lac", "katana_lac", "basic_lac"],
 	},
 	"neutral": {
 		"name": "Independent Star Polities",
@@ -164,7 +164,7 @@ const CLASS_POWER := {
 	"apollo": 36.0, "crusader": 42.0, "prince_consort": 44.0, "conqueror": 40.0, "telmach": 38.0, "emden": 42.0,
 	"star_knight": 62.0, "sword": 58.0, "jarmon": 55.0,
 	"reliant": 88.0, "mars_b": 84.0, "mendelssohn": 86.0, "silesia": 80.0,
-	"astra": 130.0, "minotaur_clac": 142.0,
+	"astra": 130.0, "minotaur_clac": 142.0, "medusa_sdp": 165.0, "roland_ddp": 46.0,
 	"wayfarer_q": 28.0, "pathfinder": 15.0,
 	"starhauler": 4.0, "pegasus": 4.0, "daedalus": 8.0, "schronienie": 92.0,
 }
@@ -172,12 +172,12 @@ const CLASS_POWER := {
 const CLASS_LABELS := {
 	"basic_lac": "Patrol LAC Sqn", "shrike_lac": "Shrike LAC Sqn", "ferret_lac": "Ferret LAC Sqn", "katana_lac": "Katana LAC Sqn",
 	"pathfinder": "Pathfinder SC (Manned Scout)",
-	"falcon": "Falcon DD", "bastogne": "Bastogne DD", "dolch": "Dolch DD", "gryf": "Gryf DD", "liberator": "Liberator Q-Ship",
-	"courageous": "Courageous CL", "brilliance": "Brilliance CL", "nachtschatten": "Nachtschatten CL", "cheslav": "Cheslav CL", "wroclaw": "Wroclaw CL",
-	"apollo": "Apollo CL", "crusader": "Crusader CA", "prince_consort": "Prince Consort CA", "conqueror": "Conqueror CA", "telmach": "Telmach CA", "emden": "Emden CA",
+	"falcon": "Falcon DD", "bastogne": "Bastogne DD", "dolch": "Dolch DD", "gryf": "Gryf FG", "liberator": "Liberator Q-Ship", "roland_ddp": "Roland DD(P)",
+	"courageous": "Courageous CL", "brilliance": "Brilliance CL", "nachtschatten": "Nachtschatten CL", "cheslav": "Cheslav DD", "wroclaw": "Wroclaw CL",
+	"apollo": "Apollo CL (Legacy)", "crusader": "Crusader CA", "prince_consort": "Prince Consort CA", "conqueror": "Conqueror Heavy CL", "telmach": "Telmach CA", "emden": "Emden CA",
 	"star_knight": "Star Knight BC", "sword": "Sword BC", "jarmon": "Jarmon BC",
 	"reliant": "Reliant BB", "mars_b": "Mars-B BB", "mendelssohn": "Mendelssohn BB", "silesia": "Silesia BB",
-	"astra": "Astra SD", "minotaur_clac": "Minotaur CLAC",
+	"astra": "Astra SD (Heavy Auxiliary)", "minotaur_clac": "Minotaur CLAC", "medusa_sdp": "Medusa SD(P)",
 	"wayfarer_q": "Wayfarer Q-Ship",
 	"starhauler": "Starhauler Freighter", "pegasus": "Pegasus Transport", "daedalus": "Daedalus Tender", "schronienie": "Schronienie Pirate Base",
 }
@@ -200,6 +200,8 @@ const GALAXY_SYSTEMS_MAX := 80
 const GALAXY_SYSTEMS_DEFAULT_RANDOM := 50
 const SHAKEDOWN_TARGET_DAYS := 90.0
 const ROE_ORDER := ["weapons_free", "defensive", "shadow", "inspect"]
+const CAMPAIGN_SCALE_ORDER := ["quick", "standard", "grand"]
+const DIFFICULTY_ORDER := ["ensign", "commodore", "admiral"]
 
 const RANDOM_FRONTIER_NAMES := [
 	"Kornatia", "Spindle", "Montana", "Nuncio", "Tiberian", "Vermeer", "Rembrandt", "Meyerdahl",
@@ -215,6 +217,9 @@ const RANDOM_FRONTIER_NAMES := [
 var galaxy_seed := 1905
 var galaxy_mode := "canonical"
 var galaxy_target_systems := 30
+var campaign_scale: String = "standard"
+var difficulty: String = "commodore"
+var randomize_wormholes: bool = false
 var player_faction := "manticore"
 var day_float := 0.0
 var last_month_tick := 0
@@ -454,6 +459,11 @@ func new_campaign(chosen_faction: String = "manticore", seed_val: int = 0, galax
 		galaxy_target_systems = clampi(int(galaxy_opts.get("target_systems", GALAXY_SYSTEMS_DEFAULT_RANDOM)), GALAXY_SYSTEMS_MIN, GALAXY_SYSTEMS_MAX)
 	else:
 		galaxy_target_systems = 30
+	var raw_scale: String = str(galaxy_opts.get("campaign_scale", "standard")).to_lower()
+	campaign_scale = raw_scale if CAMPAIGN_SCALE_ORDER.has(raw_scale) else "standard"
+	var raw_diff: String = str(galaxy_opts.get("difficulty", "commodore")).to_lower()
+	difficulty = raw_diff if DIFFICULTY_ORDER.has(raw_diff) else "commodore"
+	randomize_wormholes = bool(galaxy_opts.get("randomize_wormholes", false))
 	var opt_seed := int(galaxy_opts.get("seed", 0))
 	var eff_seed := seed_val if seed_val > 0 else opt_seed
 	galaxy_seed = eff_seed if eff_seed > 0 else int(Time.get_unix_time_from_system()) % 999999
@@ -678,15 +688,18 @@ func _generate_galaxy() -> void:
 	]
 	for pair in lane_pairs:
 		_add_lane(str(pair[0]), str(pair[1]), false)
-	# Manticore Wormhole Junction & secondary termini (near-instantaneous transit!)
-	var wh_pairs := [
-		["manticore", "basilisk"],
-		["manticore", "trevors_star"],
-		["manticore", "lynx"],
-		["silesia", "gregor"],
-	]
-	for wp in wh_pairs:
-		_add_lane(str(wp[0]), str(wp[1]), true)
+	# Manticore Wormhole Junction & secondary termini (or randomized hub when enabled)
+	if randomize_wormholes:
+		_generate_wormholes(30)
+	else:
+		var wh_pairs := [
+			["manticore", "basilisk"],
+			["manticore", "trevors_star"],
+			["manticore", "lynx"],
+			["silesia", "gregor"],
+		]
+		for wp in wh_pairs:
+			_add_lane(str(wp[0]), str(wp[1]), true)
 	_rebuild_adj_cache()
 
 
@@ -953,59 +966,103 @@ func _generate_random_galaxy(target_count: int) -> void:
 				_add_lane(a, b_id, false)
 				added += 1
 
-	# Manticore Wormhole Junction termini + secondary wormhole bridges
+	_generate_wormholes(n_target)
+	_rebuild_adj_cache()
+
+
+func _generate_wormholes(n_target: int) -> void:
+	var all_ids: Array = []
+	for k in systems.keys():
+		all_ids.append(str(k))
+	all_ids.sort()
+	if all_ids.size() < 2:
+		return
+	var existing_edges: Dictionary = {}
+	for lane_v in hyper_lanes:
+		if typeof(lane_v) != TYPE_DICTIONARY:
+			continue
+		var ld: Dictionary = lane_v as Dictionary
+		var la: String = str(ld.get("a", ""))
+		var lb: String = str(ld.get("b", ""))
+		var lek: String = "%s|%s" % [la, lb] if la < lb else "%s|%s" % [lb, la]
+		existing_edges[lek] = true
+	var hub_id: String = "manticore"
+	if randomize_wormholes:
+		var hub_cands: Array = []
+		for sid_v in all_ids:
+			var sid: String = str(sid_v)
+			var sd: Dictionary = systems[sid] as Dictionary
+			sd["wormhole_hub"] = false
+			if not bool(sd.get("pirate_den", false)):
+				hub_cands.append(sid)
+		if hub_cands.is_empty():
+			hub_cands = all_ids.duplicate()
+		hub_id = str(hub_cands[rng.randi_range(0, hub_cands.size() - 1)])
+		(systems[hub_id] as Dictionary)["wormhole_hub"] = true
 	var wh_used: Dictionary = {}
-	if systems.has("manticore"):
-		var m_pos := Vector2((systems["manticore"] as Dictionary)["pos"])
-		var wh_target := 3 if n_target < 40 else (4 if n_target < 64 else 5)
+	if hub_id != "" and systems.has(hub_id):
+		var hub_pos: Vector2 = Vector2((systems[hub_id] as Dictionary)["pos"])
+		var wh_target: int = 3 if n_target < 40 else (4 if n_target < 64 else 5)
 		var wh_cands: Array = []
-		for sid in all_ids:
-			if sid == "manticore":
+		for sid_v2 in all_ids:
+			var sid2: String = str(sid_v2)
+			if sid2 == hub_id:
 				continue
-			var s_d: Dictionary = systems[sid]
-			var owner_s := str(s_d.get("owner", ""))
-			if owner_s == "haven" or owner_s == "andermani" or owner_s == "silesia":
+			var s_d: Dictionary = systems[sid2] as Dictionary
+			var owner_s: String = str(s_d.get("owner", ""))
+			if not randomize_wormholes and (owner_s == "haven" or owner_s == "andermani" or owner_s == "silesia"):
 				continue
-			var d := m_pos.distance_to(Vector2(s_d["pos"]))
+			var d: float = hub_pos.distance_to(Vector2(s_d["pos"]))
 			if d < 180.0:
 				continue
-			var bonus := 65.0 if owner_s == "neutral" else (45.0 if owner_s == "" else 0.0)
-			wh_cands.append({"id": sid, "score": d + bonus + rng.randf_range(-40.0, 40.0)})
+			var bonus: float = 65.0 if owner_s == "neutral" else (45.0 if owner_s == "" else 0.0)
+			var ek_h: String = "%s|%s" % [hub_id, sid2] if hub_id < sid2 else "%s|%s" % [sid2, hub_id]
+			if existing_edges.has(ek_h):
+				bonus -= 120.0
+			wh_cands.append({"id": sid2, "score": d + bonus + rng.randf_range(-40.0, 40.0)})
 		wh_cands.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["score"]) > float(b["score"]))
 		var picked_wh: Array = []
 		for wc in wh_cands:
 			if picked_wh.size() >= wh_target:
 				break
-			var cid := str((wc as Dictionary)["id"])
-			var cp := Vector2((systems[cid] as Dictionary)["pos"])
-			var too_close := false
+			var cid: String = str((wc as Dictionary)["id"])
+			var cp: Vector2 = Vector2((systems[cid] as Dictionary)["pos"])
+			var too_close: bool = false
 			for prev_id in picked_wh:
-				if cp.distance_to(Vector2((systems[prev_id] as Dictionary)["pos"])) < 185.0:
+				if cp.distance_to(Vector2((systems[str(prev_id)] as Dictionary)["pos"])) < 185.0:
 					too_close = true
 					break
 			if too_close:
 				continue
 			picked_wh.append(cid)
 			wh_used[cid] = true
-			_add_lane("manticore", cid, true)
-	var sec_bridges := 1 if n_target < 50 else 2
+			_add_lane(hub_id, cid, true)
+			var ek_p: String = "%s|%s" % [hub_id, cid] if hub_id < cid else "%s|%s" % [cid, hub_id]
+			existing_edges[ek_p] = true
+	var sec_bridges: int = 1 if n_target < 50 else 2
 	for _bi in range(sec_bridges):
 		var best_pair: Array = []
-		var best_bd := 0.0
+		var best_bd: float = 0.0
 		for _try in range(28):
-			var a_id := str(all_ids[rng.randi_range(0, all_ids.size() - 1)])
-			var b_id := str(all_ids[rng.randi_range(0, all_ids.size() - 1)])
-			if a_id == b_id or a_id == "manticore" or b_id == "manticore" or wh_used.has(a_id) or wh_used.has(b_id):
+			var a_id: String = str(all_ids[rng.randi_range(0, all_ids.size() - 1)])
+			var b_id: String = str(all_ids[rng.randi_range(0, all_ids.size() - 1)])
+			if a_id == b_id or a_id == hub_id or b_id == hub_id or wh_used.has(a_id) or wh_used.has(b_id):
 				continue
-			var d := Vector2((systems[a_id] as Dictionary)["pos"]).distance_to(Vector2((systems[b_id] as Dictionary)["pos"]))
-			if d > best_bd and d >= 260.0:
-				best_bd = d
+			var ek_s: String = "%s|%s" % [a_id, b_id] if a_id < b_id else "%s|%s" % [b_id, a_id]
+			if existing_edges.has(ek_s):
+				continue
+			var d2: float = Vector2((systems[a_id] as Dictionary)["pos"]).distance_to(Vector2((systems[b_id] as Dictionary)["pos"]))
+			if d2 > best_bd and d2 >= 260.0:
+				best_bd = d2
 				best_pair = [a_id, b_id]
 		if best_pair.size() == 2:
-			wh_used[best_pair[0]] = true
-			wh_used[best_pair[1]] = true
-			_add_lane(str(best_pair[0]), str(best_pair[1]), true)
-	_rebuild_adj_cache()
+			var pa_id: String = str(best_pair[0])
+			var pb_id: String = str(best_pair[1])
+			wh_used[pa_id] = true
+			wh_used[pb_id] = true
+			_add_lane(pa_id, pb_id, true)
+			var ek_s2: String = "%s|%s" % [pa_id, pb_id] if pa_id < pb_id else "%s|%s" % [pb_id, pa_id]
+			existing_edges[ek_s2] = true
 
 
 func _add_lane(a: String, b: String, is_wormhole: bool) -> void:
@@ -2654,6 +2711,9 @@ func to_dict() -> Dictionary:
 		"galaxy_seed": galaxy_seed,
 		"galaxy_mode": galaxy_mode,
 		"galaxy_target_systems": galaxy_target_systems,
+		"campaign_scale": campaign_scale,
+		"difficulty": difficulty,
+		"randomize_wormholes": randomize_wormholes,
 		"rng_state_lo": int(rng.state & 0xFFFFFFFF),
 		"rng_state_hi": int((rng.state >> 32) & 0xFFFFFFFF),
 		"player_faction": player_faction,
@@ -2709,6 +2769,11 @@ func from_dict(d: Dictionary) -> bool:
 	galaxy_seed = maxi(1, int(d.get("galaxy_seed", 1905)))
 	galaxy_mode = "random" if str(d.get("galaxy_mode", "canonical")) == "random" else "canonical"
 	galaxy_target_systems = clampi(int(d.get("galaxy_target_systems", (d["systems"] as Dictionary).size())), GALAXY_SYSTEMS_MIN, GALAXY_SYSTEMS_MAX)
+	var raw_scale: String = str(d.get("campaign_scale", "standard")).to_lower()
+	campaign_scale = raw_scale if CAMPAIGN_SCALE_ORDER.has(raw_scale) else "standard"
+	var raw_diff: String = str(d.get("difficulty", "commodore")).to_lower()
+	difficulty = raw_diff if DIFFICULTY_ORDER.has(raw_diff) else "commodore"
+	randomize_wormholes = bool(d.get("randomize_wormholes", false))
 	rng.seed = galaxy_seed
 	if d.has("rng_state_lo") and d.has("rng_state_hi"):
 		var lo := int(d["rng_state_lo"]) & 0xFFFFFFFF

@@ -76,7 +76,7 @@ func _band_color(band: String) -> Color:
 
 func _build_ui() -> void:
 	var note := Label.new()
-	note.text = "UNDIRECTED RESEARCH: Allocate % budget across the six naval sciences. Scientists pursue stochastic breakthroughs—heavier funding accelerates discoveries without fixed tech-tree picking."
+	note.text = "UNDIRECTED RESEARCH: Allocate % budget across the six naval sciences. Early breakthroughs can occur above 50% momentum and are guaranteed at 100% — unlocking Era II–IV warships and Apollo FTL Fire-Control."
 	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	note.add_theme_font_size_override("font_size", 11)
 	note.add_theme_color_override("font_color", Color(0.72, 0.84, 0.94))
@@ -361,7 +361,7 @@ func _refresh_slider_readouts() -> void:
 		(w["lock"] as CheckBox).button_pressed = locked
 		var band := BuResType.progress_band(inv, lv, pct, span_mult)
 		var band_col := _band_color(band)
-		var rp_mo := m_cost * (pct / 100.0)
+		var rp_mo := BuResType.effective_monthly_rp_pool(state, emp, pf) * (pct / 100.0)
 		var bl: Label = w["band"]
 		bl.text = "Momentum: %s" % band
 		bl.add_theme_color_override("font_color", band_col)

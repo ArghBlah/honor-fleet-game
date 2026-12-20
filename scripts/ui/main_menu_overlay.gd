@@ -85,7 +85,7 @@ const SHOWCASE_DATA := {
 
 const SHIP_CLASS_LABELS := {
 	"courageous": "Courageous CL",
-	"apollo": "Apollo CL",
+	"apollo": "Apollo CL (Legacy)",
 	"falcon": "Falcon DD",
 	"star_knight": "Star Knight BC",
 	"crusader": "Crusader CA",
@@ -97,7 +97,7 @@ const SHIP_CLASS_LABELS := {
 	"wayfarer_q": "Wayfarer Q-Ship",
 	"pathfinder": "Pathfinder SC",
 	"daedalus": "Daedalus LAC",
-	"conqueror": "Conqueror CA",
+	"conqueror": "Conqueror Heavy CL",
 	"bastogne": "Bastogne DD",
 	"chanson": "Chanson CL",
 	"brilliance": "Brilliance CL",
@@ -116,6 +116,9 @@ var active_stage := "idle"
 var selected_faction := "manticore"
 var galaxy_mode := "canonical"
 var galaxy_target_systems := 50
+var campaign_scale: String = "standard"
+var campaign_difficulty: String = "commodore"
+var randomize_wormholes: bool = false
 var anim_t := 0.0
 var _starfield: Array = []
 
@@ -210,6 +213,11 @@ var _gal_opts_row: HBoxContainer
 var _gal_preset_btns: Dictionary = {}
 var _gal_count_lbl: Label
 var _gal_seed_edit: LineEdit
+var _scale_lbl: Label
+var _scale_btns: Dictionary = {}
+var _diff_lbl: Label
+var _diff_btns: Dictionary = {}
+var _rand_wh_btn: Button
 var _foot_hint_lbl: Label
 var _launch_campaign_btn: Button
 
@@ -1262,6 +1270,65 @@ func _build_campaign_stage(parent: Control) -> void:
 	_gal_seed_edit.text_changed.connect(func(_t: String) -> void: _refresh_galaxy_setup_ui())
 	gal_bar.add_child(_gal_seed_edit)
 
+	var match_bar := HBoxContainer.new()
+	match_bar.add_theme_constant_override("separation", 5)
+	vb.add_child(match_bar)
+
+	_scale_lbl = Label.new()
+	_scale_lbl.text = "SCALE:"
+	_scale_lbl.add_theme_font_size_override("font_size", 11)
+	CicThemeType.apply_bold(_scale_lbl)
+	match_bar.add_child(_scale_lbl)
+
+	_scale_btns.clear()
+	for sc_pair in [["quick", "Quick"], ["standard", "Standard"], ["grand", "Grand"]]:
+		var sc_id: String = str((sc_pair as Array)[0])
+		var sc_txt: String = str((sc_pair as Array)[1])
+		var sb_btn := Button.new()
+		sb_btn.text = sc_txt
+		sb_btn.custom_minimum_size = Vector2(58.0, 24.0)
+		sb_btn.add_theme_font_size_override("font_size", 10)
+		sb_btn.pressed.connect(func() -> void: _set_campaign_scale(sc_id))
+		match_bar.add_child(sb_btn)
+		_scale_btns[sc_id] = sb_btn
+
+	var mid_gap := Control.new()
+	mid_gap.custom_minimum_size = Vector2(6.0, 0.0)
+	match_bar.add_child(mid_gap)
+
+	_diff_lbl = Label.new()
+	_diff_lbl.text = "DIFFICULTY:"
+	_diff_lbl.add_theme_font_size_override("font_size", 11)
+	CicThemeType.apply_bold(_diff_lbl)
+	match_bar.add_child(_diff_lbl)
+
+	_diff_btns.clear()
+	for df_pair in [["ensign", "Ensign"], ["commodore", "Commodore"], ["admiral", "Admiral"]]:
+		var df_id: String = str((df_pair as Array)[0])
+		var df_txt: String = str((df_pair as Array)[1])
+		var db_btn := Button.new()
+		db_btn.text = df_txt
+		db_btn.custom_minimum_size = Vector2(68.0, 24.0)
+		db_btn.add_theme_font_size_override("font_size", 10)
+		db_btn.pressed.connect(func() -> void: _set_campaign_difficulty(df_id))
+		match_bar.add_child(db_btn)
+		_diff_btns[df_id] = db_btn
+
+	var match_sp := Control.new()
+	match_sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	match_bar.add_child(match_sp)
+
+	_rand_wh_btn = Button.new()
+	_rand_wh_btn.text = "Rand. Wormholes: OFF"
+	_rand_wh_btn.custom_minimum_size = Vector2(138.0, 24.0)
+	_rand_wh_btn.add_theme_font_size_override("font_size", 10)
+	_rand_wh_btn.tooltip_text = "Randomize which star system hosts the primary Wormhole Junction and termini"
+	_rand_wh_btn.pressed.connect(func() -> void:
+		randomize_wormholes = not randomize_wormholes
+		_refresh_galaxy_setup_ui()
+	)
+	match_bar.add_child(_rand_wh_btn)
+
 	_gal_opts_row = HBoxContainer.new()
 	_gal_opts_row.add_theme_constant_override("separation", 5)
 	vb.add_child(_gal_opts_row)
@@ -1337,6 +1404,20 @@ func _set_galaxy_systems(cnt: int) -> void:
 	_refresh_galaxy_setup_ui()
 
 
+func _set_campaign_scale(sc_id: String) -> void:
+	var clean: String = sc_id.to_lower()
+	if StrategicStateType.CAMPAIGN_SCALE_ORDER.has(clean):
+		campaign_scale = clean
+	_refresh_galaxy_setup_ui()
+
+
+func _set_campaign_difficulty(diff_id: String) -> void:
+	var clean: String = diff_id.to_lower()
+	if StrategicStateType.DIFFICULTY_ORDER.has(clean):
+		campaign_difficulty = clean
+	_refresh_galaxy_setup_ui()
+
+
 func _parse_seed_val() -> int:
 	if _gal_seed_edit == null:
 		return 0
@@ -1351,6 +1432,9 @@ func _build_galaxy_opts() -> Dictionary:
 		"mode": galaxy_mode,
 		"target_systems": galaxy_target_systems if galaxy_mode == "random" else 30,
 		"seed": _parse_seed_val(),
+		"campaign_scale": campaign_scale,
+		"difficulty": campaign_difficulty,
+		"randomize_wormholes": randomize_wormholes,
 	}
 
 
@@ -1367,13 +1451,24 @@ func _refresh_galaxy_setup_ui() -> void:
 	for k in _gal_preset_btns.keys():
 		var pb: Button = _gal_preset_btns[k]
 		pb.modulate = Color(1.0, 0.88, 0.45) if int(k) == galaxy_target_systems else Color(0.76, 0.82, 0.90)
+	for sk in _scale_btns.keys():
+		var sb: Button = _scale_btns[sk] as Button
+		sb.modulate = Color(0.55, 1.0, 0.78) if str(sk) == campaign_scale else Color(0.74, 0.80, 0.88)
+	for dk in _diff_btns.keys():
+		var db: Button = _diff_btns[dk] as Button
+		db.modulate = Color(1.0, 0.88, 0.45) if str(dk) == campaign_difficulty else Color(0.74, 0.80, 0.88)
+	if _rand_wh_btn != null:
+		_rand_wh_btn.text = "Rand. Wormholes: ON" if randomize_wormholes else "Rand. Wormholes: OFF"
+		_rand_wh_btn.modulate = Color(0.55, 1.0, 0.78) if randomize_wormholes else Color(0.74, 0.80, 0.88)
 	if _foot_hint_lbl != null:
 		var sd := _parse_seed_val()
 		var sd_txt := ("Seed #%d" % sd) if sd > 0 else "Random Seed"
+		var wh_txt: String = " · Rand. WH" if randomize_wormholes else ""
+		var cfg_txt: String = "%s · %s%s" % [campaign_scale.capitalize(), campaign_difficulty.capitalize(), wh_txt]
 		if is_rand:
-			_foot_hint_lbl.text = "%d Star Systems (Randomized + Expanded Frontier · %s) · Real-Time 4X + SITS" % [galaxy_target_systems, sd_txt]
+			_foot_hint_lbl.text = "%d Stars (Randomized · %s) · %s" % [galaxy_target_systems, sd_txt, cfg_txt]
 		else:
-			_foot_hint_lbl.text = "30 Star Systems (Canonical Honorverse · %s) · Real-Time 4X + SITS" % sd_txt
+			_foot_hint_lbl.text = "30 Stars (Canonical · %s) · %s" % [sd_txt, cfg_txt]
 
 
 func _make_capability_bar(cap_title: String) -> Dictionary:
@@ -2269,6 +2364,10 @@ func refresh_cic_theme() -> void:
 		_cons_hdr_lbl.add_theme_color_override("font_color", alert_c)
 	if _gal_lbl != null:
 		_gal_lbl.add_theme_color_override("font_color", prim)
+	if _scale_lbl != null:
+		_scale_lbl.add_theme_color_override("font_color", prim)
+	if _diff_lbl != null:
+		_diff_lbl.add_theme_color_override("font_color", prim)
 
 	for nk in nav_btns.keys():
 		var nb: Button = nav_btns[nk]
