@@ -507,15 +507,32 @@ func _draw_initial_bearing_cone(mid_world: Vector2, mid_screen: Vector2, px: flo
 	for i in range(steps + 1):
 		var a: float = bearing - half_a + (2.0 * half_a * float(i) / float(steps))
 		poly.append(origin_s + Vector2.from_angle(a) * cone_r_px)
-	g.draw_colored_polygon(poly, Color(0.28, 0.78, 0.92, 0.065))
+	var mode_s: String = str(intel.get("mode", "standard"))
+	var fill_c := Color(0.28, 0.78, 0.92, 0.065)
+	var ray_c := Color(0.45, 0.88, 1.0, 0.36)
+	var arc_c := Color(1.0, 0.78, 0.34, 0.42)
+	var lbl_c := Color(0.82, 0.94, 1.0, 0.82)
+	var lbl_txt: String = "INTEL EST. BEARING · ~%d hx (▶ To Contact / Probes)" % roundi(est_r)
+	if mode_s == "ambush":
+		fill_c = Color(0.28, 0.96, 0.62, 0.075)
+		ray_c = Color(0.42, 1.0, 0.68, 0.44)
+		arc_c = Color(0.48, 1.0, 0.74, 0.50)
+		lbl_c = Color(0.68, 1.0, 0.80, 0.90)
+		lbl_txt = "AMBUSH PLOT · ~%d hx (Enemy At Ease)" % roundi(est_r)
+	elif mode_s == "ambushed":
+		fill_c = Color(1.0, 0.46, 0.28, 0.07)
+		ray_c = Color(1.0, 0.58, 0.34, 0.38)
+		arc_c = Color(1.0, 0.48, 0.30, 0.46)
+		lbl_c = Color(1.0, 0.74, 0.58, 0.88)
+		lbl_txt = "BLIND CONTACT · ~%d hx (Ambushed — Probes / ▶)" % roundi(est_r)
+	g.draw_colored_polygon(poly, fill_c)
 	var left_tip: Vector2 = origin_s + Vector2.from_angle(bearing - half_a) * cone_r_px
 	var right_tip: Vector2 = origin_s + Vector2.from_angle(bearing + half_a) * cone_r_px
-	g.draw_dashed_line(origin_s, left_tip, Color(0.45, 0.88, 1.0, 0.36), 1.2, 6.0)
-	g.draw_dashed_line(origin_s, right_tip, Color(0.45, 0.88, 1.0, 0.36), 1.2, 6.0)
-	g.draw_arc(origin_s, cone_r_px, bearing - half_a, bearing + half_a, 24, Color(1.0, 0.78, 0.34, 0.42), 1.4, true)
+	g.draw_dashed_line(origin_s, left_tip, ray_c, 1.2, 6.0)
+	g.draw_dashed_line(origin_s, right_tip, ray_c, 1.2, 6.0)
+	g.draw_arc(origin_s, cone_r_px, bearing - half_a, bearing + half_a, 24, arc_c, 1.4, true)
 	var lbl_pos: Vector2 = origin_s + Vector2.from_angle(bearing) * (cone_r_px * 0.62)
-	var lbl_txt: String = "INTEL EST. BEARING · ~%d hx (▶ To Contact / Probes)" % roundi(est_r)
-	g.draw_string(font, lbl_pos + Vector2(-96.0, -6.0), lbl_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.82, 0.94, 1.0, 0.82))
+	g.draw_string(font, lbl_pos + Vector2(-96.0, -6.0), lbl_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, lbl_c)
 
 
 func _draw_move_orders(mid_world: Vector2, mid_screen: Vector2, px: float, font: Font) -> void:

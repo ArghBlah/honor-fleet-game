@@ -225,7 +225,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "232"
+const BUILD_LABEL := "233"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -1194,7 +1194,7 @@ func _new_game() -> void:
 	queue_redraw()
 
 
-func _init_initial_bearing_intel(dir_plan: Dictionary = {}) -> void:
+func _init_initial_bearing_intel(dir_plan: Dictionary = {}, enc: Dictionary = {}) -> void:
 	initial_bearing_intel = {"cleared": true}
 	var any_detected := false
 	var h_sum := Vector2.ZERO
@@ -1229,6 +1229,15 @@ func _init_initial_bearing_intel(dir_plan: Dictionary = {}) -> void:
 	rng_i.seed = hash("%d:%d:%d" % [roundi(f_c.x), roundi(h_c.x), h_n])
 	var scale_tier: String = str(dir_plan.get("scale_tier", "deep_space" if true_dist >= 210.0 else ("mid_system" if true_dist >= 145.0 else "close_orbit")))
 	var half_deg: float = 16.0 if scale_tier == "deep_space" else (13.0 if scale_tier == "mid_system" else 10.0)
+	var intel_mode := "standard"
+	if bool(enc.get("caught_off_guard", false)):
+		half_deg = 26.0
+		intel_mode = "ambushed"
+	elif str(enc.get("surprise_tier", "prepared")) == "unaware":
+		half_deg = 7.0
+		intel_mode = "ambush"
+	elif str(enc.get("surprise_tier", "prepared")) == "alerted":
+		half_deg = 10.0
 	var jitter_rad: float = deg_to_rad(rng_i.randf_range(-half_deg * 0.45, half_deg * 0.45))
 	var est_range: float = roundf((true_dist * rng_i.randf_range(0.92, 1.08)) / 10.0) * 10.0
 	initial_bearing_intel = {
@@ -1237,6 +1246,7 @@ func _init_initial_bearing_intel(dir_plan: Dictionary = {}) -> void:
 		"half_angle": deg_to_rad(half_deg),
 		"est_range": maxf(40.0, est_range),
 		"scale_tier": scale_tier,
+		"mode": intel_mode,
 	}
 
 

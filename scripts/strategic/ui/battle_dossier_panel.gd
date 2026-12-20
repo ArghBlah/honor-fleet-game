@@ -117,6 +117,18 @@ func populate(state, enc: Dictionary, dossier: Dictionary) -> void:
 		var a_rsn: String = str(enc.get("caught_off_guard_reason", "Hostiles closed inside disengagement range."))
 		sit_parts.append("CAUGHT OFF GUARD: %s Retreat requires a Fighting Withdrawal." % a_rsn)
 		sit_col = Color(1.0, 0.50, 0.32)
+	else:
+		var s_tier: String = str(enc.get("surprise_tier", "prepared"))
+		var s_rsn: String = str(enc.get("surprise_reason", ""))
+		if s_tier == "unaware":
+			sit_parts.append("SURPRISE — ENEMY UNAWARE (At Ease): %s" % s_rsn)
+			sit_col = Color(0.45, 1.0, 0.68)
+		elif s_tier == "alerted":
+			sit_parts.append("PARTIAL SURPRISE — ENEMY ALERTED: %s" % s_rsn)
+			sit_col = Color(1.0, 0.84, 0.38)
+		elif bool(enc.get("micro_drop_flash", false)):
+			sit_parts.append("HYPER-DROP FLASH: %s" % s_rsn)
+			sit_col = Color(1.0, 0.58, 0.32)
 	if not sit_parts.is_empty():
 		var sit_card := PanelContainer.new()
 		sit_card.add_theme_stylebox_override("panel", CicWidgetsType.make_card_style(Color(sit_col.r, sit_col.g, sit_col.b, 0.85), 0.10, 3, 10.0, 5.0))

@@ -14,13 +14,14 @@ const DOCK_ORBIT_RADIUS := 36.0 # Build 137: orbital envelope around stations/de
 const BASE_SYS_SPEED := 92.0 # Orrery units per day (~3 days Hyper-Limit -> inner orbit)
 const SERVICE_STATION_KINDS := ["shipyard", "depot", "fort", "claim_station"]
 
-# Build 142: Off-Axis / Alternate-Angle System Entry Vectors
-const ENTRY_VECTOR_ORDER := ["direct", "flank_port", "flank_stbd", "deep_flank"]
+# Build 142 / Build 233: Off-Axis Entry Vectors & Hyper-Limit Micro-Drop
+const ENTRY_VECTOR_ORDER := ["direct", "flank_port", "flank_stbd", "deep_flank", "micro_drop"]
 const ENTRY_VECTORS := {
 	"direct": {"label": "Direct (1.0x)", "angle_deg": 0.0, "transit_mult": 1.00},
 	"flank_port": {"label": "Flank Port -55° (1.30x)", "angle_deg": -55.0, "transit_mult": 1.30},
 	"flank_stbd": {"label": "Flank Stbd +55° (1.30x)", "angle_deg": 55.0, "transit_mult": 1.30},
 	"deep_flank": {"label": "Deep Flank 180° (1.70x)", "angle_deg": 180.0, "transit_mult": 1.70},
+	"micro_drop": {"label": "Hyper Micro-Drop (0.85x · Flash)", "angle_deg": 0.0, "transit_mult": 0.85, "micro_drop": true},
 }
 
 # Build 142 / Build 217: Variable Task-Force Speed governed by the slowest hull class in the fleet
@@ -336,6 +337,8 @@ static func fleet_in_system_speed(flt: Dictionary) -> float:
 	var spd := BASE_SYS_SPEED * fleet_class_speed_mult(flt)
 	var adm_b := BuPersType.admiral_bonuses_for_fleet(flt)
 	var t_mult := maxf(0.75, float(adm_b.get("transit_mult", 1.0)))
+	if bool(flt.get("silent_approach", false)):
+		spd *= 0.62
 	return spd * t_mult
 
 
@@ -393,6 +396,83 @@ static func order_fleet_in_system(state, fleet_id: String, kind: String, target_
 	return {"ok": true, "msg": "%s -> %s" % [str(flt["name"]), lbl]}
 
 
+static func _point_to_segment_dist(p: Vector2, a: Vector2, b: Vector2) -> float:
+	var ab := b - a
+	var l2 := ab.length_squared()
+	if l2 < 0.001:
+		return p.distance_to(a)
+	var t := clampf((p - a).dot(ab) / l2, 0.0, 1.0)
+	return p.distance_to(a + ab * t)
+
+
+# Build 233: Automatic passive Orrery terrain masking (star / gas giant / asteroid belt LOS occlusion).
+static func is_terrain_masked(orrery: Dictionary, pos_a: Vector2, pos_b: Vector2, sim_day: float) -> Dictionary:
+	if orrery.is_empty() or pos_a.distance_to(pos_b) < 28.0:
+		return {"masked": false, "reason": "", "mult": 1.0}
+	# 1. Primary star occultation (origin 0,0)
+	if _point_to_segment_dist(Vector2.ZERO, pos_a, pos_b) <= 26.0:
+		if pos_a.length() > 30.0 and pos_b.length() > 30.0:
+			return {"masked": true, "reason": "Star-disc gravitic masking", "mult": 0.58}
+	# 2. Gas giant / major planet occultation
+	for pl_item in (orrery.get("planets", []) as Array):
+		if pl_item is Dictionary:
+			var pl: Dictionary = pl_item as Dictionary
+			var pl_pos: Vector2 = SystemOrreryDataType.planet_pos_at(pl, sim_day)
+			var ptype: String = str(pl.get("type", "")).to_lower()
+			var occ_r: float = 24.0 if (ptype == "gas_giant" or ptype == "ice_giant") else 15.0
+			if pos_a.distance_to(pl_pos) > occ_r + 6.0 and pos_b.distance_to(pl_pos) > occ_r + 6.0:
+				if _point_to_segment_dist(pl_pos, pos_a, pos_b) <= occ_r:
+					var pname: String = str(pl.get("name", "Planet"))
+					return {"masked": true, "reason": "Planetary masking behind %s" % pname, "mult": 0.64}
+	# 3. Asteroid belt / dust nebula system clutter
+	for hz_item in (orrery.get("hazards", []) as Array):
+		var hz_s: String = str(hz_item).to_lower()
+		if hz_s.find("asteroid") >= 0 or hz_s.find("belt") >= 0 or hz_s.find("nebula") >= 0 or hz_s.find("dust") >= 0:
+			return {"masked": true, "reason": "Belt / dust clutter masking", "mult": 0.78}
+	return {"masked": false, "reason": "", "mult": 1.0}
+
+
+static func effective_detection_radius(state, sys_id: String, observer_flt: Dictionary, target_flt: Dictionary, orrery_cache: Dictionary = {}) -> Dictionary:
+	var pa := ensure_fleet_pos(state, observer_flt, orrery_cache)
+	var pb := ensure_fleet_pos(state, target_flt, orrery_cache)
+	var base_r := 155.0
+	var mult := 1.0
+	var reasons := PackedStringArray()
+	if bool(target_flt.get("silent_approach", false)):
+		mult *= 0.56
+		reasons.append("Silent Approach")
+	var orr: Dictionary = _get_orrery(state, sys_id, orrery_cache) if state != null and sys_id != "" else {}
+	var sim_day: float = float(state.day_float) if state != null and state.get("day_float") != null else 0.0
+	var tm: Dictionary = is_terrain_masked(orr, pa, pb, sim_day)
+	if bool(tm.get("masked", false)):
+		mult *= float(tm.get("mult", 0.72))
+		reasons.append(str(tm.get("reason", "Terrain masked")))
+	return {"radius": maxf(CONTACT_RADIUS + 8.0, base_r * mult), "masked": bool(tm.get("masked", false)), "reasons": reasons}
+
+
+# Build 233: Classify enemy CO temperament from admiral / flagship traits for diversion AI.
+static func _ai_co_temperament(flt: Dictionary) -> String:
+	var blob := ""
+	var adm_v = flt.get("admiral", null)
+	if typeof(adm_v) == TYPE_DICTIONARY:
+		var ad: Dictionary = adm_v as Dictionary
+		blob += " " + str(ad.get("trait", "")) + " " + str(ad.get("traits", "")) + " " + str(ad.get("attitude", "")) + " " + str(ad.get("doctrine", ""))
+	var ships_a: Array = flt.get("ships", []) as Array
+	if not ships_a.is_empty() and ships_a[0] is Dictionary:
+		var cap_v = (ships_a[0] as Dictionary).get("captain", null)
+		if typeof(cap_v) == TYPE_DICTIONARY:
+			var cd: Dictionary = cap_v as Dictionary
+			blob += " " + str(cd.get("trait", "")) + " " + str(cd.get("traits", "")) + " " + str(cd.get("attitude", ""))
+	var low := blob.to_lower()
+	if low.find("aggress") >= 0 or low.find("bold") >= 0 or low.find("reckless") >= 0 or low.find("glory") >= 0 or low.find("audacious") >= 0 or low.find("fiery") >= 0:
+		return "aggressive"
+	if low.find("cautious") >= 0 or low.find("methodical") >= 0 or low.find("analytic") >= 0 or low.find("prudent") >= 0 or low.find("careful") >= 0:
+		return "cautious"
+	if low.find("stubborn") >= 0 or low.find("defens") >= 0 or low.find("by-the-book") >= 0 or low.find("steadfast") >= 0 or low.find("rigid") >= 0:
+		return "stubborn"
+	return "balanced"
+
+
 static func has_hostile_in_contact(state, sys_id: String, flt_a: Dictionary, flt_b: Dictionary) -> bool:
 	var cache: Dictionary = {}
 	var pa := ensure_fleet_pos(state, flt_a, cache)
@@ -415,10 +495,16 @@ static func step_days(state, dt_days: float) -> void:
 			var ord: Dictionary = flt.get("sys_order", {}) if typeof(flt.get("sys_order", {})) == TYPE_DICTIONARY else {}
 			var kind := str(ord.get("kind", ""))
 
-			# AI fleets automatically close on hostile fleets in the same system when idle (skirting raiders are steered by PatrolOps)
+			# Build 233: AI fleets close on detected hostile fleets based on sensor/stealth masking & CO temperament (diversion AI).
 			if kind == "" and fac != str(state.player_faction) and str(flt.get("raider_mode", "")) != "skirt":
+				var co_temp: String = _ai_co_temperament(flt)
+				var own_pwr: float = maxf(1.0, float(state.fleet_power(flt)))
+				var sys_d: Dictionary = state.systems.get(sid, {}) as Dictionary
+				var has_ai_net: bool = str(sys_d.get("owner", "")) == fac and int(sys_d.get("satellites", 0)) > 0
+				var home_st: Dictionary = pick_best_service_station(state, flt, sid, orr_cache)
+				var home_anchor: Vector2 = Vector2(home_st["pos"]) if not home_st.is_empty() else Vector2.ZERO
 				var nearest_enemy: Dictionary = {}
-				var best_d := 1e9
+				var best_score := 1e9
 				for other_item in here:
 					var ofd: Dictionary = other_item
 					var ofac := str(ofd.get("faction", ""))
@@ -428,8 +514,27 @@ static func step_days(state, dt_days: float) -> void:
 						continue
 					var op := ensure_fleet_pos(state, ofd, orr_cache)
 					var d_val := cur_p.distance_to(op)
-					if d_val < best_d:
-						best_d = d_val
+					var det_info: Dictionary = effective_detection_radius(state, sid, flt, ofd, orr_cache)
+					var det_r: float = float(det_info["radius"])
+					if has_ai_net and not bool(ofd.get("silent_approach", false)):
+						det_r = maxf(det_r, 340.0)
+					elif has_ai_net:
+						det_r = maxf(det_r, 170.0)
+					if d_val > det_r:
+						continue
+					var e_pwr: float = maxf(1.0, float(state.fleet_power(ofd)))
+					var is_small_decoy: bool = (e_pwr < own_pwr * 0.35)
+					var dist_to_home: float = op.distance_to(home_anchor)
+					if co_temp == "cautious" and is_small_decoy and dist_to_home > 115.0:
+						continue
+					if co_temp == "stubborn" and dist_to_home > 125.0 and cur_p.distance_to(home_anchor) <= 95.0:
+						continue
+					var score: float = d_val
+					if co_temp == "aggressive":
+						# Aggressive COs eagerly take diversion bait on nearest contact
+						score = d_val * (0.78 if is_small_decoy else 1.0)
+					if score < best_score:
+						best_score = score
 						nearest_enemy = ofd
 				if not nearest_enemy.is_empty():
 					kind = "attack_fleet"

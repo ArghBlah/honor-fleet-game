@@ -161,6 +161,7 @@ var fleet_ammo_fill: ColorRect
 var fleet_status_lbl: Label
 var fleet_entry_row: HBoxContainer
 var fleet_entry_option: OptionButton
+var fleet_silent_btn: Button
 var fleet_convoy_btn: Button
 var fleet_reorg_btn: Button
 var fleet_qship_btn: Button
@@ -950,6 +951,19 @@ func _build_hud() -> void:
 				flt_d["entry_vector"] = str(InSystemMovementType.ENTRY_VECTOR_ORDER[idx])
 	)
 	fleet_entry_row.add_child(fleet_entry_option)
+	fleet_silent_btn = Button.new()
+	fleet_silent_btn.text = "Silent"
+	fleet_silent_btn.toggle_mode = true
+	fleet_silent_btn.tooltip_text = "Silent Approach: 0.62x in-system speed, -44% enemy detection range, unlocks Enemy At Ease ambush."
+	fleet_silent_btn.toggled.connect(func(on: bool) -> void:
+		if state == null or selected_fleet_id == "" or not state.fleets.has(selected_fleet_id):
+			return
+		var flt_d: Dictionary = state.fleets[selected_fleet_id]
+		if str(flt_d.get("faction", "")) == state.player_faction:
+			flt_d["silent_approach"] = on
+			_refresh_all()
+	)
+	fleet_entry_row.add_child(fleet_silent_btn)
 
 	fleet_mission_box = VBoxContainer.new()
 	fleet_mission_box.add_theme_constant_override("separation", 4)
@@ -4023,6 +4037,11 @@ func _refresh_inspector() -> void:
 				var cur_ev := str(flt.get("entry_vector", "direct"))
 				var ev_idx := InSystemMovementType.ENTRY_VECTOR_ORDER.find(cur_ev)
 				fleet_entry_option.select(maxi(0, ev_idx))
+				if fleet_silent_btn != null:
+					var is_sil := bool(flt.get("silent_approach", false))
+					fleet_silent_btn.set_pressed_no_signal(is_sil)
+					fleet_silent_btn.text = "Silent: ON" if is_sil else "Silent"
+					fleet_silent_btn.modulate = Color(0.55, 0.92, 1.0) if is_sil else Color(0.84, 0.88, 0.92)
 			if fleet_mission_box != null:
 				fleet_mission_box.visible = true
 				var is_swp_m := PatrolOpsType.is_investigating(flt)

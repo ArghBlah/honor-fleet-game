@@ -356,8 +356,72 @@ func _start_strategic_battle(enc: Dictionary) -> void:
 			g.sensor_assets_ops.spawn_persistent_minefields(pers_mfs, str(g.strategic_state.player_faction))
 	for note_line in (carryover.get("summary_notes", PackedStringArray()) as PackedStringArray):
 		g._log(str(note_line))
+	# Build 233: Phase 3 — Apply 3-Tier Surprise Posture (At Ease orbital/cruise spawns) & Hyper-Drop Turn-1 exit catch
+	var surprise_tier: String = str(enc.get("surprise_tier", "prepared"))
+	var is_caught: bool = bool(enc.get("caught_off_guard", false))
+	if not is_caught and (surprise_tier == "unaware" or surprise_tier == "alerted"):
+		var s_rng := RandomNumberGenerator.new()
+		s_rng.seed = hash("surprise:%s:%d" % [str(enc.get("system_id", "")), g.hostiles.size()])
+		var f_cent := Vector2.ZERO
+		var f_cnt := 0
+		for fs_i in g.friendlies:
+			if bool((fs_i as Dictionary).get("alive", false)):
+				f_cent += Vector2((fs_i as Dictionary)["pos"])
+				f_cnt += 1
+		if f_cnt > 0:
+			f_cent /= float(f_cnt)
+		# Check for a hostile/neutral station anchor to orbit when At Ease
+		var station_anchor := Vector2.ZERO
+		var has_station_anchor := false
+		if g.scenario_rt != null:
+			for t_it in (g.scenario_rt.terrain as Array):
+				var td: Dictionary = t_it as Dictionary
+				if str(td.get("kind", "")) == "station" and str(td.get("owner_side", "")) != "friendly":
+					station_anchor = Vector2(td.get("pos", Vector2.ZERO))
+					has_station_anchor = true
+					break
+		var h_idx_s := 0
+		for hs_i in g.hostiles:
+			var hs_d: Dictionary = hs_i as Dictionary
+			if not bool(hs_d.get("alive", false)):
+				continue
+			var to_player_ang: float = (f_cent - Vector2(hs_d["pos"])).angle()
+			if surprise_tier == "unaware":
+				if has_station_anchor:
+					var orb_ang: float = (TAU * float(h_idx_s) / float(maxi(1, g.hostiles.size()))) + s_rng.randf_range(-0.25, 0.25)
+					var orb_r: float = s_rng.randf_range(16.0, 32.0)
+					hs_d["pos"] = station_anchor + Vector2.from_angle(orb_ang) * orb_r
+					hs_d["heading"] = orb_ang + PI * 0.5
+				else:
+					var off_sign: float = 1.0 if (h_idx_s % 2 == 0) else -1.0
+					hs_d["heading"] = to_player_ang + off_sign * deg_to_rad(s_rng.randf_range(105.0, 165.0))
+				var spd_v: Vector2 = Vector2(hs_d.get("vel", Vector2.ZERO))
+				hs_d["vel"] = Vector2.from_angle(float(hs_d["heading"])) * minf(spd_v.length() * 0.35, 1.8)
+				hs_d["alert"] = "ease"
+			else:
+				var off_sign2: float = 1.0 if (h_idx_s % 2 == 0) else -1.0
+				hs_d["heading"] = to_player_ang + off_sign2 * deg_to_rad(s_rng.randf_range(40.0, 75.0))
+				hs_d["vel"] = Vector2(hs_d.get("vel", Vector2.ZERO)) * 0.60
+			h_idx_s += 1
+		if surprise_tier == "unaware":
+			g.ai_search_point = Vector2(s_rng.randf_range(-160.0, 160.0), s_rng.randf_range(-140.0, 140.0))
+			var loc_txt := "in relaxed station orbit" if has_station_anchor else "in relaxed cruise formation"
+			g._log("[color=#66ff99]SURPRISE — ENEMY AT EASE:[/color] Hostile task force caught %s (%s)." % [loc_txt, str(enc.get("surprise_reason", "stealth approach"))])
+		else:
+			g._log("[color=#ffd657]PARTIAL SURPRISE:[/color] Enemy squadron scrambling to action stations (%s)." % str(enc.get("surprise_reason", "flank approach")))
+	if bool(enc.get("micro_drop_penalty", false)):
+		var md_rng := RandomNumberGenerator.new()
+		md_rng.seed = hash("micro_drop:%s:%d" % [str(enc.get("system_id", "")), g.friendlies.size()])
+		for fs_md in g.friendlies:
+			var fmd: Dictionary = fs_md as Dictionary
+			if not bool(fmd.get("alive", false)):
+				continue
+			fmd["pos"] = Vector2(fmd["pos"]) + Vector2(md_rng.randf_range(-6.0, 6.0), md_rng.randf_range(-6.0, 6.0))
+			fmd["heading"] = float(fmd.get("heading", 0.0)) + deg_to_rad(md_rng.randf_range(-14.0, 14.0))
+			fmd["vel"] = Vector2(fmd.get("vel", Vector2.ZERO)) * 0.55
+		g._log("[color=#ffaa55]HYPER-DROP EXIT:[/color] Astrogation scatter & wedge spin-up active on Turn 1.")
 	g._update_contacts(0.01)
-	g._init_initial_bearing_intel(dir_plan)
+	g._init_initial_bearing_intel(dir_plan, enc)
 	# Build 124: Auto-assign each arriving strategic fleet to its own Unified Tactical Fleet / Control Group (1..9).
 	g.control_groups = {}
 	g.group_leads = {}

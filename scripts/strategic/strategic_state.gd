@@ -1920,6 +1920,60 @@ func _check_system_encounter(sys_id: String, prebuilt_here = null) -> Dictionary
 					caught_off_guard = false
 					caught_reason = ""
 					break
+		# Build 233: 3-Tier Surprise Dossier (Unaware / Alerted / Prepared) + Hyper-Limit Micro-Drop catch
+		var enemy_net_intact: bool = (str(enc_sys.get("owner", "")) == chosen_h_fac) and (SensorNetSystemType.effective_sat_count(enc_sys) > 0) and (not SensorNetSystemType.is_system_fouled_for(enc_sys, player_faction))
+		var any_silent := false
+		var any_flank := false
+		var any_micro_drop := false
+		for pf_s2 in player_flts:
+			var pfd2: Dictionary = pf_s2 as Dictionary
+			if bool(pfd2.get("silent_approach", false)):
+				any_silent = true
+			var ev_s: String = str(pfd2.get("entry_vector", "direct"))
+			if ev_s == "micro_drop":
+				any_micro_drop = true
+			elif ev_s != "direct":
+				any_flank = true
+		var orr_enc: Dictionary = SystemOrreryDataType.build_system_orrery(self, sys_id)
+		var p_pos_e: Vector2 = InSystemMovementType.ensure_fleet_pos(self, pf)
+		var h_pos_e: Vector2 = InSystemMovementType.ensure_fleet_pos(self, hf)
+		var tm_res: Dictionary = InSystemMovementType.is_terrain_masked(orr_enc, p_pos_e, h_pos_e, day_float)
+		var terrain_masked: bool = bool(tm_res.get("masked", false))
+		var tm_reason: String = str(tm_res.get("reason", ""))
+		var surprise_tier := "prepared"
+		var surprise_reason := "Standard sensor contact — both task forces at action stations."
+		var micro_drop_flash := false
+		var micro_drop_penalty := any_micro_drop
+		if caught_off_guard:
+			surprise_tier = "prepared"
+			surprise_reason = caught_reason
+		elif SensorNetSystemType.is_system_fouled_for(enc_sys, player_faction) or qship_ambush:
+			surprise_tier = "unaware"
+			surprise_reason = "Q-ship decoy ambush — enemy closed expecting a merchantman!" if qship_ambush else "Hostile sensor net fouled — enemy caught At Ease!"
+		elif any_micro_drop:
+			if enemy_net_intact:
+				surprise_tier = "prepared"
+				micro_drop_flash = true
+				surprise_reason = "Hyper-drop translation flash spotted by intact enemy sensor net! (Turn-1 wedge spin-up)"
+			else:
+				surprise_tier = "unaware"
+				surprise_reason = "Hyper-limit micro-drop beat fleet-only sensors — enemy At Ease! (Turn-1 wedge spin-up)"
+		elif any_silent and (terrain_masked or not enemy_net_intact):
+			surprise_tier = "unaware"
+			surprise_reason = "Silent Approach%s defeated enemy pickets — enemy At Ease!" % ((" + " + tm_reason) if terrain_masked else "")
+		elif terrain_masked and not enemy_net_intact:
+			surprise_tier = "unaware"
+			surprise_reason = "%s masked approach — enemy caught At Ease!" % tm_reason
+		elif any_silent or any_flank or terrain_masked:
+			surprise_tier = "alerted"
+			var parts_sr := PackedStringArray()
+			if any_silent:
+				parts_sr.append("Silent Approach")
+			if any_flank:
+				parts_sr.append("Off-Axis Flank")
+			if terrain_masked:
+				parts_sr.append(tm_reason)
+			surprise_reason = "%s yielded partial surprise — enemy scrambling to stations." % " + ".join(parts_sr)
 		pending_encounter = {
 			"system_id": sys_id,
 			"qship_ambush": qship_ambush,
@@ -1935,6 +1989,11 @@ func _check_system_encounter(sys_id: String, prebuilt_here = null) -> Dictionary
 			"hostile_power": total_hp,
 			"caught_off_guard": caught_off_guard,
 			"caught_off_guard_reason": caught_reason,
+			"surprise_tier": surprise_tier,
+			"surprise_reason": surprise_reason,
+			"micro_drop_flash": micro_drop_flash,
+			"micro_drop_penalty": micro_drop_penalty,
+			"terrain_masked": terrain_masked,
 		}
 		return pending_encounter
 	# AI vs AI / AI vs Pirate instant auto-resolve once fleets close within contact range
@@ -1985,36 +2044,81 @@ func _damage_fleet_auto(flt: Dictionary, severity: float, allow_losses: bool) ->
 
 
 func _retreat_fleet(flt: Dictionary, from_sys: String) -> void:
-	# Abort any active drydock refit so a defeated fleet can always break orbit (prevents infinite battle loops)
+	# Build 233: Emergency local withdrawal — captain breaks contact immediately into hyperspace
+	# WITHOUT waiting for Admiralty courier comms delay (prevents infinite battle re-trigger loops),
+	# and routes all the way back to the nearest reachable friendly-owned system.
 	for sh in (flt.get("ships", []) as Array):
 		var sh_d: Dictionary = sh
 		if bool(sh_d.get("refitting", false)):
 			BuShipsType.abort_ship_refit_for_retreat(self, str(sh_d.get("uid", "")))
-	var nbs := neighbors_of(from_sys)
-	if nbs.is_empty():
-		return
+	var fid := str(flt.get("id", ""))
 	var fac := str(flt.get("faction", ""))
-	var best_sys := ""
-	var best_rank := 99
-	for nb in nbs:
-		var tid := str(nb["to"])
-		var ts: Dictionary = systems.get(tid, {})
-		var towner := str(ts.get("owner", ""))
-		var rank := 4
-		if towner == fac:
-			rank = 0
-		elif towner == "" or towner == "neutral":
-			rank = 1
-		elif not is_hostile(fac, towner):
-			rank = 2
-		elif not bool(ts.get("shipyard", false)):
-			rank = 3
-		if rank < best_rank:
-			best_rank = rank
-			best_sys = tid
-	if best_sys == "":
-		best_sys = str((nbs[0] as Dictionary)["to"])
-	order_fleet_move(str(flt["id"]), best_sys)
+	FleetSyncType.cancel_fleet_sync(flt)
+	flt["shakedown_active"] = false
+	flt["silent_approach"] = false
+	flt["sys_order"] = {}
+	flt["hold_station"] = false
+	if fac == player_faction:
+		PatrolOpsType.cancel_investigate(flt)
+		if PatrolOpsType.is_patrolling(flt):
+			PatrolOpsType.set_patrol_paused(self, fid, true, "retreat")
+	# Cancel any pending courier/radio dispatches for this fleet so delayed orders cannot overwrite retreat
+	OniSystemType.cancel_pending_courier(self, fid)
+	OniSystemType.cancel_pending_radio_order(self, fid)
+	# 1. Prefer shortest path to the nearest reachable friendly-owned system (excluding from_sys)
+	var retreat_path: Array = []
+	var best_friendly_days := INF
+	for sid_k in systems.keys():
+		var sid := str(sid_k)
+		if sid == from_sys:
+			continue
+		var ts_f: Dictionary = systems[sid] as Dictionary
+		if str(ts_f.get("owner", "")) != fac:
+			continue
+		var cand_path := shortest_path(from_sys, sid, fac)
+		if cand_path.is_empty():
+			continue
+		var cand_days := FleetSyncType.path_travel_days(self, from_sys, cand_path, fac)
+		if cand_days < best_friendly_days:
+			best_friendly_days = cand_days
+			retreat_path = cand_path
+	# 2. Fallback to best immediate neighbor if no friendly-owned system is reachable
+	if retreat_path.is_empty():
+		var nbs := neighbors_of(from_sys)
+		if nbs.is_empty():
+			return
+		var best_sys := ""
+		var best_rank := 99
+		for nb in nbs:
+			var tid := str(nb["to"])
+			var ts: Dictionary = systems.get(tid, {})
+			var towner := str(ts.get("owner", ""))
+			var rank := 4
+			if towner == fac:
+				rank = 0
+			elif towner == "" or towner == "neutral":
+				rank = 1
+			elif not is_hostile(fac, towner):
+				rank = 2
+			elif not bool(ts.get("shipyard", false)):
+				rank = 3
+			if rank < best_rank:
+				best_rank = rank
+				best_sys = tid
+		if best_sys == "":
+			best_sys = str((nbs[0] as Dictionary)["to"])
+		retreat_path = [best_sys]
+	# Immediately execute emergency hyper-jump out of from_sys (bypassing courier comms delay)
+	flt["system_id"] = from_sys
+	flt["transit_from"] = ""
+	flt["transit_to"] = ""
+	flt["route"] = retreat_path.duplicate()
+	_begin_next_leg(flt)
+	if fac == player_faction and not retreat_path.is_empty():
+		var final_dest_id := str(retreat_path[retreat_path.size() - 1])
+		var final_name := str((systems.get(final_dest_id, {}) as Dictionary).get("name", final_dest_id))
+		var from_name := str((systems.get(from_sys, {}) as Dictionary).get("name", from_sys))
+		add_log("EMERGENCY RETREAT: %s broke contact in %s and jumped for %s." % [str(flt.get("name", "Task Force")), from_name, final_name], "move")
 
 
 func retreat_pending_encounter() -> Dictionary:
