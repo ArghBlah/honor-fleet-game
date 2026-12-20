@@ -8,11 +8,11 @@ const RECOVERY_RANGE_HEX := 6.0
 const AI_LAUNCH_RANGE_HEX := 135.0
 const DEFAULT_WING := ["shrike_lac", "shrike_lac", "ferret_lac", "ferret_lac", "katana_lac", "katana_lac"]
 
-var g
+var g: Control
 var _next_lac_seq: int = 1
 
 
-func _init(host = null) -> void:
+func _init(host: Control = null) -> void:
 	g = host
 
 

@@ -31,12 +31,12 @@ const CMD_DEFENSE_COL := Color(1.0, 0.75, 0.35)   # Build 78: defense compartmen
 const ALERT_LAMP := {"action": Color(1.0, 0.38, 0.3), "high": Color(1.0, 0.76, 0.28), "ease": Color(0.5, 1.0, 0.6)}
 const ROSTER_W := 300.0
 
-var g
+var g: Control
 # Icons are drawn once in white and tinted per button, so a state change only swaps colours.
 var cmd_icon_cache: Dictionary = {}
 
 
-func _init(host) -> void:
+func _init(host: Control) -> void:
 	g = host
 
 

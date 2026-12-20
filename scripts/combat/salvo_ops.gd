@@ -13,10 +13,8 @@ const BoardingType = preload("res://scripts/combat/boarding.gd")
 const StealthType = preload("res://scripts/combat/stealth.gd")
 const SpatialGridType = preload("res://scripts/combat/spatial_grid.gd")
 
-var g
-
-
-func _init(host) -> void:
+var g: Control
+func _init(host: Control) -> void:
 	g = host
 
 

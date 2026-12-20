@@ -13,10 +13,8 @@ const MissileControllerType = preload("res://scripts/combat/missile_controller.g
 const MissileTypesType = preload("res://scripts/combat/missile_types.gd")
 const QShipOpsType = preload("res://scripts/combat/qship_ops.gd")
 
-var g
-
-
-func _init(host) -> void:
+var g: Control
+func _init(host: Control) -> void:
 	g = host
 
 # Best single-salvo tube count an enemy ship can bring to bear (Build 90, Option 1: no artificial 10-missile cap).

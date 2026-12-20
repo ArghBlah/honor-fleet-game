@@ -18,7 +18,7 @@ const FORT_AURA_RANGE := 36.0
 const FORT_PD_RANGE := 32.0
 const FORT_PD_COOLDOWN_S := 3.5
 
-var g
+var g: Control
 var active: Dictionary = {}
 var terrain: Array = []
 var traders: Array = []
@@ -40,7 +40,7 @@ var back_editor_rect := Rect2()
 var test_mode_active := false
 
 
-func _init(host) -> void:
+func _init(host: Control) -> void:
 	g = host
 
 

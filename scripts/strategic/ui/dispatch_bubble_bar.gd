@@ -70,9 +70,12 @@ func _init() -> void:
 func _ready() -> void:
 	_build_ui()
 	refresh_cic_theme()
+	resized.connect(func() -> void: _bounce_base_y.clear())
 
 
 func _process(delta: float) -> void:
+	if not is_visible_in_tree():
+		return
 	if _blink_sigs.is_empty() and _bounce_sigs.is_empty():
 		return
 	_blink_t += delta
@@ -84,14 +87,14 @@ func _process(delta: float) -> void:
 			if btn != null and is_instance_valid(btn):
 				btn.modulate = col
 	if not _bounce_sigs.is_empty():
-		var hop: float = absf(sin(_blink_t * 5.2)) * 6.0
-		var glow: float = 0.86 + 0.14 * absf(sin(_blink_t * 5.2))
+		var wave: float = absf(sin(_blink_t * 5.2))
+		var pulse_scale: float = 1.0 + 0.08 * wave
+		var glow: float = 0.86 + 0.14 * wave
 		for sig_b in _bounce_sigs.keys():
 			var bbtn: Button = _bubble_btns.get(sig_b, null) as Button
 			if bbtn != null and is_instance_valid(bbtn):
-				if not _bounce_base_y.has(sig_b):
-					_bounce_base_y[sig_b] = bbtn.position.y
-				bbtn.position.y = float(_bounce_base_y[sig_b]) - hop
+				bbtn.pivot_offset = bbtn.size * 0.5
+				bbtn.scale = Vector2(pulse_scale, pulse_scale)
 				if not _blink_sigs.has(sig_b):
 					bbtn.modulate = Color(1.0, glow, glow, 1.0)
 

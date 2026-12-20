@@ -6,6 +6,7 @@ extends RefCounted
 
 const CharacterNamesType = preload("res://scripts/combat/character_names.gd")
 const OfficerTraitsType = preload("res://scripts/combat/officer_traits.gd")
+const TextureCacheLoaderType = preload("res://scripts/ui/texture_cache_loader.gd")
 
 const PORTRAIT_ROOT := "res://assets/portraits/"
 const EXTENSIONS := [".webp", ".png", ".jpg", ".jpeg"]
@@ -120,27 +121,7 @@ static func list_tier_portraits(folder: String, prefixes: Array) -> Array:
 
 
 static func _try_load_exact(cid: String) -> Texture2D:
-	if cid == "":
-		return null
-	if _tex_cache.has(cid):
-		var cached = _tex_cache[cid]
-		return cached as Texture2D if cached != null else null
-	for ext in EXTENSIONS:
-		var res_path := "%s%s%s" % [PORTRAIT_ROOT, cid, ext]
-		if ResourceLoader.exists(res_path):
-			var loaded := ResourceLoader.load(res_path)
-			if loaded is Texture2D:
-				_tex_cache[cid] = loaded
-				return loaded as Texture2D
-		var abs_path := ProjectSettings.globalize_path(res_path)
-		if FileAccess.file_exists(abs_path):
-			var img := Image.new()
-			if img.load(abs_path) == OK:
-				var tex := ImageTexture.create_from_image(img)
-				_tex_cache[cid] = tex
-				return tex
-	_tex_cache[cid] = null
-	return null
+	return TextureCacheLoaderType.try_load_cached(_tex_cache, PORTRAIT_ROOT, cid, EXTENSIONS)
 
 
 static func has_explicit_scarred_texture(portrait_id: String) -> bool:

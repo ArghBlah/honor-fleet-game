@@ -21,11 +21,11 @@ const VectorVfxType = preload("res://scripts/ui/vector_vfx.gd")
 
 const CONTACT_PULSE_COL_FRIENDLY := Color(0.55, 0.85, 1.0)
 
-var g
+var g: Control
 var _backdrop: BattlespaceBackdropType = null
 
 
-func _init(host) -> void:
+func _init(host: Control) -> void:
 	g = host
 
 

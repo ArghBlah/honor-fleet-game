@@ -4,6 +4,7 @@
 class_name ShipSpriteLibrary
 extends RefCounted
 
+const TextureCacheLoaderType = preload("res://scripts/ui/texture_cache_loader.gd")
 const SPRITE_ROOT := "res://assets/ship_sprites/"
 const EXTENSIONS := [".webp", ".png"]
 
@@ -89,27 +90,7 @@ static func resolve_tier(ship: Dictionary, tons: int, is_disguised_qship: bool =
 
 
 static func _try_load_exact(rel_id: String) -> Texture2D:
-	if rel_id == "":
-		return null
-	if _tex_cache.has(rel_id):
-		var cached = _tex_cache[rel_id]
-		return cached as Texture2D if cached != null else null
-	for ext in EXTENSIONS:
-		var res_path: String = "%s%s%s" % [SPRITE_ROOT, rel_id, ext]
-		if ResourceLoader.exists(res_path):
-			var loaded = ResourceLoader.load(res_path)
-			if loaded is Texture2D:
-				_tex_cache[rel_id] = loaded
-				return loaded as Texture2D
-		var abs_path: String = ProjectSettings.globalize_path(res_path)
-		if FileAccess.file_exists(abs_path):
-			var img := Image.new()
-			if img.load(abs_path) == OK:
-				var tex := ImageTexture.create_from_image(img)
-				_tex_cache[rel_id] = tex
-				return tex
-	_tex_cache[rel_id] = null
-	return null
+	return TextureCacheLoaderType.try_load_cached(_tex_cache, SPRITE_ROOT, rel_id, EXTENSIONS)
 
 
 static func load_sprite(faction_id: String, tier_id: String, class_id: String = "") -> Texture2D:

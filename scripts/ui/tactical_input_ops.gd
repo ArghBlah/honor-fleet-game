@@ -10,10 +10,8 @@ const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
 const SettingsOverlayType = preload("res://scripts/ui/settings_overlay.gd")
 const PauseMenuOverlayType = preload("res://scripts/ui/pause_menu_overlay.gd")
 
-var g
-
-
-func _init(host) -> void:
+var g: Control
+func _init(host: Control) -> void:
 	g = host
 
 

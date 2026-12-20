@@ -18,10 +18,8 @@ const SilentRunningType = preload("res://scripts/combat/silent_running.gd")
 const StealthType = preload("res://scripts/combat/stealth.gd")
 const EngineeringOpsType = preload("res://scripts/combat/engineering_ops.gd")
 
-var g
-
-
-func _init(host) -> void:
+var g: Control
+func _init(host: Control) -> void:
 	g = host
 
 

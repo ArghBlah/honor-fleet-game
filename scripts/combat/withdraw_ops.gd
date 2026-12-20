@@ -30,11 +30,11 @@ const AI_RATIO_SLOPE := 150.0        # % per cycle per unit of ratio below AI_MA
 const AI_CRIPPLED_WEIGHT := 25.0     # % added when every ship is crippled
 const AI_PERSONALITY := {"steady": 0, "honourable": -10, "cautious": 20, "compassionate": 15, "hardline": -100, "glory": -100}
 
-var g
+var g: Control
 var ai_start_strength := -1.0
 
 
-func _init(host) -> void:
+func _init(host: Control) -> void:
 	g = host
 
 

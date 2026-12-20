@@ -123,10 +123,11 @@ const PRIORITIES := {
 	"comms_order": 0,
 }
 
-var g
+var g: Control
 var enabled := true
 var master_volume := 0.85
 var streams: Dictionary = {}
+var _voice_cache: Dictionary = {}
 var players: Array = []
 var voice_priority := PackedInt32Array()
 var voice_started_ms := PackedInt64Array()
@@ -138,7 +139,7 @@ static func priority_of(kind: String) -> int:
 	return int(PRIORITIES.get(kind, 1))
 
 
-func _init(host = null) -> void:
+func _init(host: Control = null) -> void:
 	g = host
 	rng.randomize()
 
@@ -249,14 +250,23 @@ func play_chatter(entry: Dictionary) -> void:
 	var vpath := str(entry.get("voice_path", ""))
 	var chosen_vpath := ""
 	if vpath.begins_with("res://audio/voices/") and not vpath.contains(".."):
-		if ResourceLoader.exists(vpath):
+		if _voice_cache.has(vpath):
+			chosen_vpath = vpath
+		elif ResourceLoader.exists(vpath):
 			chosen_vpath = vpath
 		elif vpath.ends_with(".ogg"):
 			var wav_path := vpath.trim_suffix(".ogg") + ".wav"
-			if ResourceLoader.exists(wav_path):
+			if _voice_cache.has(wav_path) or ResourceLoader.exists(wav_path):
 				chosen_vpath = wav_path
+			else:
+				_voice_cache[vpath] = null
+		else:
+			_voice_cache[vpath] = null
 	if chosen_vpath != "":
-		var vstream = ResourceLoader.load(chosen_vpath)
+		var vstream: Variant = _voice_cache.get(chosen_vpath, null)
+		if not _voice_cache.has(chosen_vpath):
+			vstream = ResourceLoader.load(chosen_vpath)
+			_voice_cache[chosen_vpath] = vstream if vstream is AudioStream else null
 		if vstream is AudioStream:
 			var vprio := 3 if sev == "critical" else (2 if sev == "warning" else 1)
 			var vidx := _pick_voice_index(vprio)

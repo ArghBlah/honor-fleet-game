@@ -23,7 +23,7 @@ class NeonCanvas:
 			owner_vfx.draw_neon_layer(self)
 
 
-var g
+var g: Control
 var world_env: WorldEnvironment
 var neon_canvas: NeonCanvas
 var bloom_enabled := true
@@ -66,7 +66,7 @@ static func unit_circle(segs: int) -> PackedVector2Array:
 	return pts
 
 
-func _init(host = null) -> void:
+func _init(host: Control = null) -> void:
 	g = host
 	vfx_rng.randomize()
 
@@ -292,8 +292,16 @@ func add_warp_impulse(world_pos: Vector2, strength: float, radius_hx: float, col
 		return
 	var entry := {"pos": world_pos, "strength": strength, "radius": radius_hx, "col": col, "age": 0.0, "duration": 1.15}
 	if warp_waves.size() >= MAX_WARP_WAVES:
-		warp_waves.remove_at(0)
-	warp_waves.append(entry)
+		var oldest_idx := 0
+		var oldest_age := -1.0
+		for i in range(warp_waves.size()):
+			var a := float((warp_waves[i] as Dictionary).get("age", 0.0))
+			if a > oldest_age:
+				oldest_age = a
+				oldest_idx = i
+		warp_waves[oldest_idx] = entry
+	else:
+		warp_waves.append(entry)
 
 
 func record_hull_breach(ship: Dictionary, side: String, hull_damage: int, hits: int) -> void:

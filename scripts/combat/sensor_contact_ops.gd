@@ -12,12 +12,12 @@ const CONTACT_PULSE_GAP_S := 6.0
 const CONTACT_PULSE_COL_FRIENDLY := Color(0.55, 0.85, 1.0)
 const CONTACT_PULSE_COL_HOSTILE := Color(1.0, 0.55, 0.4)
 
-var g
+var g: Control
 var _sight_cache_t: float = -999.0
 var _sight_cache: Dictionary = {}
 
 
-func _init(host) -> void:
+func _init(host: Control) -> void:
 	g = host
 
 
@@ -448,6 +448,8 @@ func _update_contacts(dt: float) -> void:
 		w_pos.resize(w_count)
 		w_mult.resize(w_count)
 		w_id.resize(w_count)
+		var w_mult_by_id: Dictionary = {}
+		var max_w_mult: float = 1.0
 		for wi in range(w_count):
 			var obs: Dictionary = watchers[wi]
 			w_pos[wi] = Vector2(obs["pos"])
@@ -455,8 +457,15 @@ func _update_contacts(dt: float) -> void:
 			var adm_d: Dictionary = g.strategic_bridge_ops._active_admiral_for(obs)
 			var adm_sen: float = maxf(1.0, float(adm_d.get("sensor_mult", 1.0)))
 			var ew_sen: float = MissileTypesType.EW_FOUL_SENSOR_MULT if bool(g._sensors_fouled(obs)) else 1.0
-			w_mult[wi] = obs_tech_sen * adm_sen * ew_sen
-			w_id[wi] = str(obs["id"])
+			var wm: float = obs_tech_sen * adm_sen * ew_sen
+			w_mult[wi] = wm
+			var wid_s: String = str(obs["id"])
+			w_id[wi] = wid_s
+			w_mult_by_id[wid_s] = wm
+			if wm > max_w_mult:
+				max_w_mult = wm
+		var side_grid: SpatialGrid = g.spatial_grid_friendly if side == "friendly" else g.spatial_grid_hostile
+		var use_broadphase: bool = (side_grid != null and side_grid.size() > 12)
 		var p_holds_side: Dictionary = (g.ping_holds as Dictionary)[side]
 		var spotted_side: Dictionary = (g.spotted_ship_ids as Dictionary)[side]
 		var known_enemies: Dictionary = g.known_enemy_ships
@@ -468,20 +477,39 @@ func _update_contacts(dt: float) -> void:
 			var is_hulk: bool = bool(g._is_hulk(target))
 			if bool(target["alive"]):
 				var passive_range: float = _detect_range(p_range, target)
-				for wi in range(w_count):
-					var obs_pos: Vector2 = w_pos[wi]
-					var scen_m: float = float(g.scenario_rt.sensor_range_mult(obs_pos, tgt_pos)) if has_scenario_rt else 1.0
-					var eff_passive: float = passive_range * w_mult[wi] * scen_m
-					if obs_pos.distance_squared_to(tgt_pos) <= eff_passive * eff_passive:
-						seen = true
-						_note_sighting(side, sight_id, w_id[wi])
+				if use_broadphase:
+					var cand_watchers: Array = side_grid.query_radius(tgt_pos, passive_range * max_w_mult)
+					for cw_raw in cand_watchers:
+						var cw: Dictionary = cw_raw
+						var cw_id: String = str(cw["id"])
+						var obs_pos: Vector2 = Vector2(cw["pos"])
+						var scen_m: float = float(g.scenario_rt.sensor_range_mult(obs_pos, tgt_pos)) if has_scenario_rt else 1.0
+						var eff_passive: float = passive_range * float(w_mult_by_id.get(cw_id, 1.0)) * scen_m
+						if obs_pos.distance_squared_to(tgt_pos) <= eff_passive * eff_passive:
+							seen = true
+							_note_sighting(side, sight_id, cw_id)
+				else:
+					for wi in range(w_count):
+						var obs_pos: Vector2 = w_pos[wi]
+						var scen_m: float = float(g.scenario_rt.sensor_range_mult(obs_pos, tgt_pos)) if has_scenario_rt else 1.0
+						var eff_passive: float = passive_range * w_mult[wi] * scen_m
+						if obs_pos.distance_squared_to(tgt_pos) <= eff_passive * eff_passive:
+							seen = true
+							_note_sighting(side, sight_id, w_id[wi])
 				if not seen and float(p_holds_side.get(sight_id, -1.0)) > gt:
 					seen = true
 			elif is_hulk:
-				for wi in range(w_count):
-					if w_pos[wi].distance_squared_to(tgt_pos) <= passive_hulk_r2:
+				if use_broadphase:
+					var cand_h: Array = side_grid.query_radius(tgt_pos, p_range)
+					for ch_raw in cand_h:
+						var ch: Dictionary = ch_raw
 						seen = true
-						_note_sighting(side, sight_id, w_id[wi])
+						_note_sighting(side, sight_id, str(ch["id"]))
+				else:
+					for wi in range(w_count):
+						if w_pos[wi].distance_squared_to(tgt_pos) <= passive_hulk_r2:
+							seen = true
+							_note_sighting(side, sight_id, w_id[wi])
 			if not seen and (bool(target["alive"]) or is_hulk):
 				var has_relayed_data: bool = (not (((g.sightings as Dictionary)[side] as Dictionary).get(sight_id, {}) as Dictionary).is_empty()) or (not (((g.sensor_holds as Dictionary)[side] as Dictionary).get(sight_id, []) as Array).is_empty()) or (float(p_holds_side.get(sight_id, -1.0)) > gt)
 				if has_relayed_data:

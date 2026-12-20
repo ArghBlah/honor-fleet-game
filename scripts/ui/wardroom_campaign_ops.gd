@@ -1,10 +1,8 @@
 extends RefCounted
 # Campaign persistence (officers, XP, drydock) and Wardroom UI (extracted from playtest.gd, Build 146).
 
-var g
-
-
-func _init(host) -> void:
+var g: Control
+func _init(host: Control) -> void:
 	g = host
 
 # ---------- campaign: named officers, XP, drydock (saved between battles) ----------

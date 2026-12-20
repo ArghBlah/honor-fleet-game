@@ -20,7 +20,7 @@ const EMENU_DEMAND := 6
 const EMENU_PING := 7
 const EMENU_CLEAR := 8
 
-var g
+var g: Control
 var enemy_menu: PopupMenu
 var enemy_menu_target_id := ""
 var enemy_menu_screen_pos := Vector2.ZERO
@@ -34,7 +34,7 @@ var alert_sub: PopupMenu
 var eng_sub: PopupMenu
 
 
-func _init(host) -> void:
+func _init(host: Control) -> void:
 	g = host
 
 

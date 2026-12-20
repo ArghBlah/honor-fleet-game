@@ -4,6 +4,7 @@
 class_name ShipArtLibrary
 extends RefCounted
 
+const TextureCacheLoaderType = preload("res://scripts/ui/texture_cache_loader.gd")
 const SHIP_ART_ROOT := "res://assets/ships/"
 const EXTENSIONS := [".webp", ".png", ".jpg", ".jpeg"]
 const VALID_TIERS := ["escort", "cruiser", "waller", "podnought", "clac", "lac", "merchant"]
@@ -75,27 +76,7 @@ static func normalize_tier(raw_tier: String, is_pod: bool = false, is_clac: bool
 
 
 static func _try_load_exact(rel_id: String) -> Texture2D:
-	if rel_id == "":
-		return null
-	if _tex_cache.has(rel_id):
-		var cached = _tex_cache[rel_id]
-		return cached as Texture2D if cached != null else null
-	for ext in EXTENSIONS:
-		var res_path := "%s%s%s" % [SHIP_ART_ROOT, rel_id, ext]
-		if ResourceLoader.exists(res_path):
-			var loaded := ResourceLoader.load(res_path)
-			if loaded is Texture2D:
-				_tex_cache[rel_id] = loaded
-				return loaded as Texture2D
-		var abs_path := ProjectSettings.globalize_path(res_path)
-		if FileAccess.file_exists(abs_path):
-			var img := Image.new()
-			if img.load(abs_path) == OK:
-				var tex := ImageTexture.create_from_image(img)
-				_tex_cache[rel_id] = tex
-				return tex
-	_tex_cache[rel_id] = null
-	return null
+	return TextureCacheLoaderType.try_load_cached(_tex_cache, SHIP_ART_ROOT, rel_id, EXTENSIONS)
 
 
 static func load_ship_plate(faction_id: String, tier_id: String, class_id: String = "") -> Texture2D:

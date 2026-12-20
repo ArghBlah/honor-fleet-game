@@ -552,7 +552,7 @@ static func collect_live_entities(state, sys_id: String, orrery: Dictionary, sim
 		if typeof(raw_vd) == TYPE_VECTOR2 and (raw_vd as Vector2).length_squared() > 0.001:
 			vdir = (raw_vd as Vector2).normalized()
 		var raw_ord = flt.get("sys_order", {})
-		var ord_copy: Dictionary = (raw_ord as Dictionary).duplicate(true) if typeof(raw_ord) == TYPE_DICTIONARY else {}
+		var ord_copy: Dictionary = (raw_ord as Dictionary) if typeof(raw_ord) == TYPE_DICTIONARY else {}
 		var raw_inv: Variant = flt.get("investigate", {})
 		var is_swp: bool = typeof(raw_inv) == TYPE_DICTIONARY and bool((raw_inv as Dictionary).get("active", false)) and str((raw_inv as Dictionary).get("phase", "")) == "sweeping" and str((raw_inv as Dictionary).get("target_sys_id", "")) == sys_id
 		var swp_pct: int = 0

@@ -54,7 +54,9 @@ var _both_cam_pan: bool = false
 var clock_paused: bool = true
 var clock_speed: float = 1.0
 var modal_blocking: bool = false
+const ENTITY_REFRESH_INTERVAL := 0.08
 var anim_time: float = 0.0
+var _entity_refresh_accum: float = 0.0
 var _zoom_out_notches: int = 0
 var _zoom_anchor_screen: Vector2 = Vector2.ZERO
 var _zoom_anchor_world: Vector2 = Vector2.ZERO
@@ -795,8 +797,14 @@ func _process(delta: float) -> void:
 		emit_signal("exit_to_galaxy_seamless")
 		return
 	if not clock_paused or moved_cam or live_entities.is_empty():
-		if not clock_paused or live_entities.is_empty():
+		if live_entities.is_empty():
+			_entity_refresh_accum = 0.0
 			live_entities = SystemOrreryDataType.collect_live_entities(state, active_sys_id, orrery, anim_time)
+		elif not clock_paused:
+			_entity_refresh_accum += delta
+			if _entity_refresh_accum >= ENTITY_REFRESH_INTERVAL:
+				_entity_refresh_accum = 0.0
+				live_entities = SystemOrreryDataType.collect_live_entities(state, active_sys_id, orrery, anim_time)
 		queue_redraw()
 
 

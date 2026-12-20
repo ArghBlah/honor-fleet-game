@@ -3,12 +3,12 @@ extends RefCounted
 
 const ShipPlatePreviewType = preload("res://scripts/ui/ship_plate_preview.gd")
 
-var g
+var g: Control
 var _deploy_previews: Dictionary = {}
 var _deploy_preview_slot: Dictionary = {"friendly": 0, "hostile": 0}
 
 
-func _init(host) -> void:
+func _init(host: Control) -> void:
 	g = host
 
 # ---------- deployment: choose the ships and the starting distance ----------

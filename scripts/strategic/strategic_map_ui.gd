@@ -3039,7 +3039,7 @@ func _process(delta: float) -> void:
 						cam_world = cam_world.lerp(f_wpos, pull_t * (1.0 - exp(-5.5 * delta)))
 						_zoom_anchor_world = _screen_to_world(_zoom_anchor_screen)
 			queue_redraw()
-		elif map_zoom > ORRERY_PREVIEW_START:
+		elif map_zoom > ORRERY_PREVIEW_START and not sim_paused:
 			queue_redraw()
 		if map_zoom >= ORRERY_HANDOFF_ZOOM and target_map_zoom >= ORRERY_HANDOFF_ZOOM - 0.05:
 			var handoff_sid: String = _auto_enter_sys_id if _auto_enter_sys_id != "" else _focus_preview_system_id()
@@ -3048,20 +3048,22 @@ func _process(delta: float) -> void:
 				_zoom_anchor_active = false
 				open_system_view(handoff_sid, true)
 				return
-		var pan := Vector2.ZERO
-		if Input.is_key_pressed(KEY_LEFT) or Input.is_key_pressed(KEY_A):
-			pan.x -= 1.0
-		if Input.is_key_pressed(KEY_RIGHT) or Input.is_key_pressed(KEY_D):
-			pan.x += 1.0
-		if Input.is_key_pressed(KEY_UP) or Input.is_key_pressed(KEY_W):
-			pan.y -= 1.0
-		if Input.is_key_pressed(KEY_DOWN) or Input.is_key_pressed(KEY_S):
-			pan.y += 1.0
-		if pan != Vector2.ZERO:
-			_zoom_anchor_active = false
-			_auto_enter_sys_id = ""
-			cam_world += pan.normalized() * (340.0 / maxf(0.35, map_zoom)) * delta
-			queue_redraw()
+		var focus_ctrl := get_viewport().gui_get_focus_owner()
+		if not (focus_ctrl is LineEdit or focus_ctrl is TextEdit):
+			var pan := Vector2.ZERO
+			if Input.is_key_pressed(KEY_LEFT) or Input.is_key_pressed(KEY_A):
+				pan.x -= 1.0
+			if Input.is_key_pressed(KEY_RIGHT) or Input.is_key_pressed(KEY_D):
+				pan.x += 1.0
+			if Input.is_key_pressed(KEY_UP) or Input.is_key_pressed(KEY_W):
+				pan.y -= 1.0
+			if Input.is_key_pressed(KEY_DOWN) or Input.is_key_pressed(KEY_S):
+				pan.y += 1.0
+			if pan != Vector2.ZERO:
+				_zoom_anchor_active = false
+				_auto_enter_sys_id = ""
+				cam_world += pan.normalized() * (340.0 / maxf(0.35, map_zoom)) * minf(delta, 0.1)
+				queue_redraw()
 	if not state.pending_encounter.is_empty() and encounter_panel != null and not encounter_panel.visible and not _encounter_recon_active:
 		_show_encounter_modal(state.pending_encounter)
 		_refresh_all(true)
@@ -3072,7 +3074,8 @@ func _process(delta: float) -> void:
 		if not bool(cc_cur.get("active", false)):
 			CommandCycleType.start_cycle(state, CommandCycleType.CYCLE_SHORT_DAYS)
 		var prev_head_sig: String = CommandCycleType.event_sig(state.events_log[0] as Dictionary) if not state.events_log.is_empty() else ""
-		var clamp_res: Dictionary = CommandCycleType.clamp_step_days(state, delta * 1.5 * sim_speed)
+		var safe_dt := minf(delta, 0.1)
+		var clamp_res: Dictionary = CommandCycleType.clamp_step_days(state, safe_dt * 1.5 * sim_speed)
 		var step_dt: float = float(clamp_res.get("dt", 0.0))
 		var enc := state.step_days(step_dt)
 		var log_scan: Dictionary = CommandCycleType.ingest_new_logs(state, prev_head_sig)

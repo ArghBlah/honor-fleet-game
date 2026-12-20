@@ -23,7 +23,7 @@ const MAX_STAGED_PER_SHIP := 60       # performance safety cap per ship for cold
 const MINEFIELD_STOP_SPEED := 0.15    # speed (hex/s) below which a cold pod cloud counts as a stationary minefield
 const AI_POD_MAX_RANGE := 148.0
 
-var g
+var g: Control
 var active_pods: Array = []
 var queued_pod_rolls: Array = []
 var queued_pod_ignitions: Array = []
@@ -43,7 +43,7 @@ var _line_pts := PackedVector2Array()
 var _line_cols := PackedColorArray()
 
 
-func _init(host = null) -> void:
+func _init(host: Control = null) -> void:
 	g = host
 
 

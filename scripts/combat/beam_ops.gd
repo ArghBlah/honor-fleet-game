@@ -8,10 +8,8 @@ const DamageResolverType = preload("res://scripts/damage_resolver.gd")
 const SilentRunningType = preload("res://scripts/combat/silent_running.gd")
 const StealthType = preload("res://scripts/combat/stealth.gd")
 
-var g
-
-
-func _init(host = null) -> void:
+var g: Control
+func _init(host: Control = null) -> void:
 	g = host
 
 

@@ -12,7 +12,7 @@ const CicThemeType = preload("res://scripts/ui/cic_theme.gd")
 const CM_POSTURES := DefenseResolverType.CM_POSTURES
 const AUTO_CM_RANGE := DefenseResolverType.AUTO_CM_RANGE
 
-var g
+var g: Control
 var _cm_popup: PopupPanel = null
 var _cm_hdr_lbl: Label = null
 var _cm_small_spin: SpinBox = null
@@ -23,7 +23,7 @@ var _cm_res_preview: Label = null
 var _cm_cover_chk: CheckBox = null
 
 
-func _init(host) -> void:
+func _init(host: Control) -> void:
 	g = host
 
 

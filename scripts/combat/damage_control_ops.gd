@@ -1,10 +1,8 @@
 extends RefCounted
 # Damage control & in-battle system repairs (C7.1) (extracted from playtest.gd, Build 146).
 
-var g
-
-
-func _init(host) -> void:
+var g: Control
+func _init(host: Control) -> void:
 	g = host
 
 # ---------- damage control (C7.1) ----------

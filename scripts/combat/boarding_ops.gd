@@ -9,10 +9,8 @@ const DefenseResolverType = preload("res://scripts/combat/defense_resolver.gd")
 const LightSpeedType = preload("res://scripts/combat/light_speed.gd")
 const SilentRunningType = preload("res://scripts/combat/silent_running.gd")
 
-var g
-
-
-func _init(host) -> void:
+var g: Control
+func _init(host: Control) -> void:
 	g = host
 
 # A ship the given side can send craft at: an enemy ship that is fighting (and, for you, detected)

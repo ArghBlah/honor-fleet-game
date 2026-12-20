@@ -69,7 +69,7 @@ const CTX_CREW_240 := 88
 const CTX_SET_PRIM_TGT := 90
 const CTX_ADD_OPT_TGT := 91
 
-var g
+var g: Control
 var draft: Dictionary = {}
 var undo_stack: Array = []
 var test_return_draft: Dictionary = {}
@@ -121,7 +121,7 @@ var route_points: Array = []
 var id_seq := 1
 
 
-func _init(host) -> void:
+func _init(host: Control) -> void:
 	g = host
 
 

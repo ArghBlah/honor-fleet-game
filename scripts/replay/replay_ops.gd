@@ -2,10 +2,8 @@ extends RefCounted
 # Replay capture packing, disk export, playback controls, snapshot lookup, and event detail UI
 # (extracted from playtest.gd, Build 197).
 
-var g
-
-
-func _init(host) -> void:
+var g: Control
+func _init(host: Control) -> void:
 	g = host
 
 

@@ -5,11 +5,11 @@ const SAT_HACK_RANGE := 65.0
 const SAT_SPOOF_DURATION := 45.0
 const SAT_HACK_LOCKOUT := 30.0
 
-var g
+var g: Control
 var pending_sat_hacks: Array = []
 
 
-func _init(host) -> void:
+func _init(host: Control) -> void:
 	g = host
 
 

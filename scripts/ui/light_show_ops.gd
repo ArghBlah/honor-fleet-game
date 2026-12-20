@@ -1,10 +1,8 @@
 extends RefCounted
 # Geometry-Wars-style defensive light show (sparks, rings, ECM/PD/decoy bursts) (extracted from playtest.gd, Build 146).
 
-var g
-
-
-func _init(host) -> void:
+var g: Control
+func _init(host: Control) -> void:
 	g = host
 
 # ---------- light show (Build 89, owner: "a coloured light show around the ship", Geometry Wars) ----------

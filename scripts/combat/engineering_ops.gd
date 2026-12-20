@@ -12,10 +12,8 @@ const OVERTHRUST_STREAK_RISK_PER_CYCLE := 10
 const DRIVE_PRIORITY_BONUS := 2
 const DRIVE_PRIORITY_OTHER_PENALTY := -1
 
-var g
-
-
-func _init(host) -> void:
+var g: Control
+func _init(host: Control) -> void:
 	g = host
 
 

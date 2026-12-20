@@ -326,7 +326,7 @@ var star_tex_near: ImageTexture # Build 103: baked near parallax starfield
 var pending_log_lines := PackedStringArray()   # Build 103: frame-batched combat log buffer
 var fx_spark_cursor := 0        # Build 103: O(1) ring-buffer overwrite index for fx_sparks
 var fx_ring_cursor := 0         # Build 103: O(1) ring-buffer overwrite index for fx_rings
-const FRAME_SIM_BUDGET_US := 25000      # Build 105: cap sim CPU at 25 ms/frame to prevent 2 FPS death spirals
+const FRAME_SIM_BUDGET_US := 10000      # Build 234: cap sim CPU at 10 ms/frame to hold 60 FPS on Apple Silicon
 const CM_DECISION_INTERVAL := 0.20      # Build 105: run auto CM & auto wedge scans at 5 Hz instead of 20 Hz
 const CONTACT_UPDATE_INTERVAL := 0.20   # Build 141: run full sensor/contact scans at 5 Hz instead of 20 Hz
 const SIGHTING_PRUNE_INTERVAL := 5.0    # Build 141: prune expired sighting spans every 5 s
@@ -950,7 +950,18 @@ func _make_background() -> void:
 		nebulae.append({"x": rng.randf(), "y": rng.randf(), "r": rng.randf_range(0.18, 0.4), "c": tints[i % tints.size()]})
 
 
+func _reset_battle_caches() -> void:
+	spatial_grid_friendly.clear()
+	spatial_grid_hostile.clear()
+	tick_cm_kills_by_salvo.clear()
+	tick_queued_leakers.clear()
+	tick_threat_auto_cm.clear()
+	tick_threat_screen_pd.clear()
+	tick_caches_valid = false
+
+
 func _new_game() -> void:
+	_reset_battle_caches()
 	start_range = float(deploy.get("range", DEFAULT_START_RANGE))
 	_build_fleet()
 	battle_saved = false
@@ -1188,6 +1199,8 @@ func _new_game() -> void:
 	_log("Campaign: battle %d, %d requisition points." % [int(campaign.data.get("battles", 0)) + 1, int(campaign.data.get("requisition", 0))])
 	# Enemy grades stay hidden until the battle ends.
 	_log("Enemy: %d ship%s. Crew quality unknown." % [hostiles.size(), "" if hostiles.size() == 1 else "s"])
+	spatial_grid_friendly.rebuild_from_ships(friendlies)
+	spatial_grid_hostile.rebuild_from_ships(hostiles)
 	_update_contacts(0.01)
 	_init_initial_bearing_intel()
 	_update_status()
@@ -4327,11 +4340,17 @@ func _group_badge(sh: Dictionary) -> String:
 # Moves the camera onto a group's ships. Used by double-tapping its number.
 func _focus_on_group(keys: Array[String]) -> void:
 	var centre := Vector2.ZERO
+	var count := 0
 	for key in keys:
 		var ship: Dictionary = _ship(str(key))
+		if ship.is_empty():
+			continue
 		centre += Vector2(ship["pos"])
+		count += 1
+	if count == 0:
+		return
 	cam_follow = false
-	cam_pos = centre / float(keys.size())
+	cam_pos = centre / float(count)
 	queue_redraw()
 
 
@@ -4531,9 +4550,12 @@ func _process(delta: float) -> void:
 		need_fx_redraw = true
 	if bridge_chatter != null and bridge_chatter.step_callouts(delta):
 		need_fx_redraw = true
-	_step_timed_effects(beam_effects, delta)
-	_step_timed_effects(ecm_effects, delta)
-	_step_timed_effects(pd_effects, delta)
+	if _step_timed_effects(beam_effects, delta):
+		need_fx_redraw = true
+	if _step_timed_effects(ecm_effects, delta):
+		need_fx_redraw = true
+	if _step_timed_effects(pd_effects, delta):
+		need_fx_redraw = true
 	if need_fx_redraw:
 		queue_redraw()
 	light_show_ops._fx_step(delta)
@@ -4558,7 +4580,7 @@ func _process(delta: float) -> void:
 	if replay_mode:
 		if replay_playing:
 			_set_replay_time(replay_time + delta * replay_speed)
-		queue_redraw()
+			queue_redraw()
 		return
 	if state != "exec":
 		return

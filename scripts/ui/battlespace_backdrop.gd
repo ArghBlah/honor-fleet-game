@@ -12,10 +12,11 @@ const NEBULA_W := 480
 const NEBULA_H := 270
 const STAR_W := 1280
 const STAR_H := 720
-const ASTEROID_W := 1024
-const ASTEROID_H := 576
+const ASTEROID_W := 512
+const ASTEROID_H := 288
 const VISTA_W := 640
 const VISTA_H := 360
+const MAX_CACHED_CONTEXTS := 6
 
 var _context_key: String = ""
 var _spec: Dictionary = {}
@@ -35,10 +36,18 @@ var _vista_ring_tex: ImageTexture = null
 var _vista_wh_tex: ImageTexture = null
 var _ambient_traffic: Array = []
 
+# Build 234: LRU context cache + background WorkerThreadPool image baking to eliminate battle-entry hitches.
+var _context_cache: Dictionary = {}
+var _context_cache_order: Array[String] = []
+var _bake_task_id: int = -1
+var _bake_key: String = ""
+var _bake_result: Dictionary = {}
+
 
 func draw_background(g: Control, g_size: Vector2, map_h: float, mid_world: Vector2, _px: float) -> void:
 	if g_size.x <= 1.0 or map_h <= 1.0:
 		return
+	_poll_pending_bake(g)
 	var key: String = _compute_context_key(g)
 	if key != _context_key or _star_far_tex == null:
 		_context_key = key
@@ -179,6 +188,59 @@ func _compute_context_key(g: Control) -> String:
 	return "skirmish|%d|%dv%d|%s" % [dep_range, fr_n, hs_n, first_name]
 
 
+func _apply_cached_bundle(bundle: Dictionary) -> void:
+	_nebula_tex = bundle.get("nebula", null) as ImageTexture
+	_sun_tex = bundle.get("sun", null) as ImageTexture
+	_sun2_tex = bundle.get("sun2", null) as ImageTexture
+	_vista_ring_tex = bundle.get("vista_ring", null) as ImageTexture
+	_planet_tex = bundle.get("planet", null) as ImageTexture
+	_vista_wh_tex = bundle.get("vista_wh", null) as ImageTexture
+	_moon_tex = bundle.get("moon", null) as ImageTexture
+	_asteroid_far_tex = bundle.get("asteroid_far", null) as ImageTexture
+	_asteroid_tex = bundle.get("asteroid", null) as ImageTexture
+	_asteroid_near_tex = bundle.get("asteroid_near", null) as ImageTexture
+
+
+func _store_cached_bundle(key: String, bundle: Dictionary) -> void:
+	_context_cache[key] = bundle
+	_context_cache_order.erase(key)
+	_context_cache_order.append(key)
+	while _context_cache_order.size() > MAX_CACHED_CONTEXTS:
+		var oldest_key: String = _context_cache_order[0]
+		_context_cache_order.remove_at(0)
+		_context_cache.erase(oldest_key)
+
+
+func _poll_pending_bake(g: Control) -> void:
+	if _bake_task_id < 0:
+		return
+	if not WorkerThreadPool.is_task_completed(_bake_task_id):
+		return
+	WorkerThreadPool.wait_for_task_completion(_bake_task_id)
+	_bake_task_id = -1
+	var done_key: String = _bake_key
+	var imgs: Dictionary = _bake_result
+	_bake_result = {}
+	if done_key != _context_key:
+		return
+	var bundle := {
+		"nebula": ImageTexture.create_from_image(imgs["nebula"] as Image) if imgs.get("nebula", null) is Image else null,
+		"sun": _sun_tex,
+		"sun2": _sun2_tex,
+		"vista_ring": ImageTexture.create_from_image(imgs["vista_ring"] as Image) if imgs.get("vista_ring", null) is Image else null,
+		"planet": ImageTexture.create_from_image(imgs["planet"] as Image) if imgs.get("planet", null) is Image else null,
+		"vista_wh": ImageTexture.create_from_image(imgs["vista_wh"] as Image) if imgs.get("vista_wh", null) is Image else null,
+		"moon": ImageTexture.create_from_image(imgs["moon"] as Image) if imgs.get("moon", null) is Image else null,
+		"asteroid_far": ImageTexture.create_from_image(imgs["asteroid_far"] as Image) if imgs.get("asteroid_far", null) is Image else null,
+		"asteroid": ImageTexture.create_from_image(imgs["asteroid"] as Image) if imgs.get("asteroid", null) is Image else null,
+		"asteroid_near": ImageTexture.create_from_image(imgs["asteroid_near"] as Image) if imgs.get("asteroid_near", null) is Image else null,
+	}
+	_apply_cached_bundle(bundle)
+	_store_cached_bundle(done_key, bundle)
+	if is_instance_valid(g):
+		g.queue_redraw()
+
+
 func _rebuild_for_context(g: Control) -> void:
 	_spec = _classify_context(g)
 	var seed_val: int = int(_spec.get("seed", 1905))
@@ -186,52 +248,63 @@ func _rebuild_for_context(g: Control) -> void:
 	if _star_far_tex == null or _star_mid_tex == null or _star_near_tex == null:
 		_build_star_layers(1905042)
 
-	_nebula_tex = _paint_nebula_and_galaxy(seed_val, _spec)
+	_ambient_traffic.clear()
+	if str(_spec.get("scale_tier", "deep_space")) == "close_orbit" and bool(_spec.get("inhabited", false)):
+		_build_ambient_traffic(seed_val + 1237)
+
+	if _context_cache.has(_context_key):
+		_apply_cached_bundle(_context_cache[_context_key] as Dictionary)
+		return
+
+	# Fast synchronous layers (sun corona is small) so frame 1 is never blank.
 	_sun_tex = _paint_sun_corona(_spec.get("sun_color", Color(1.0, 0.90, 0.72)) as Color, float(_spec.get("sun_intensity", 0.65)))
 	if bool(_spec.get("is_binary", false)):
 		_sun2_tex = _paint_sun_corona(_spec.get("sun2_color", Color(0.74, 0.88, 1.0)) as Color, float(_spec.get("sun_intensity", 0.65)) * 0.75)
 	else:
 		_sun2_tex = null
+	_nebula_tex = null
+	_vista_ring_tex = null
+	_planet_tex = null
+	_vista_wh_tex = null
+	_moon_tex = null
+	_asteroid_far_tex = null
+	_asteroid_tex = null
+	_asteroid_near_tex = null
 
-	var vista_mode: String = str(_spec.get("vista_mode", "standard"))
-	var has_planet: bool = bool(_spec.get("has_planet", false))
+	# Finish any superseded background task before starting a new one.
+	if _bake_task_id >= 0:
+		WorkerThreadPool.wait_for_task_completion(_bake_task_id)
+		_bake_task_id = -1
 
-	if vista_mode == "ring_horizon":
-		_vista_ring_tex = _paint_ring_horizon_vista(seed_val + 419, _spec)
-		_planet_tex = null
-	else:
-		_vista_ring_tex = null
-		if has_planet:
-			var scale_tier: String = str(_spec.get("scale_tier", "mid_system"))
+	var spec_copy: Dictionary = _spec.duplicate(true)
+	var target_key: String = _context_key
+	var out_imgs: Dictionary = {}
+	_bake_key = target_key
+	_bake_result = out_imgs
+	var host_ref: Control = g
+	_bake_task_id = WorkerThreadPool.add_task(func() -> void:
+		out_imgs["nebula"] = _paint_nebula_and_galaxy_img(seed_val, spec_copy)
+		var vista_mode: String = str(spec_copy.get("vista_mode", "standard"))
+		var has_planet: bool = bool(spec_copy.get("has_planet", false))
+		if vista_mode == "ring_horizon":
+			out_imgs["vista_ring"] = _paint_ring_horizon_vista_img(seed_val + 419, spec_copy)
+		elif has_planet:
+			var scale_tier: String = str(spec_copy.get("scale_tier", "mid_system"))
 			var tex_sz: int = 640 if scale_tier == "close_orbit" else 420
-			_planet_tex = _paint_planet(seed_val + 77, tex_sz, _spec)
-		else:
-			_planet_tex = null
-
-	if vista_mode == "wormhole_junction" or bool(_spec.get("has_wormhole", false)):
-		_vista_wh_tex = _paint_wormhole_vista(seed_val + 617, _spec)
-	else:
-		_vista_wh_tex = null
-
-	if bool(_spec.get("has_moon", false)):
-		_moon_tex = _paint_moon(seed_val + 313, 144, _spec.get("light_dir", Vector2(0.75, -0.55)) as Vector2)
-	else:
-		_moon_tex = null
-
-	if bool(_spec.get("has_asteroids", false)):
-		var l2: Vector2 = _spec.get("light_dir", Vector2(0.75, -0.55)) as Vector2
-		var dens: float = float(_spec.get("asteroid_density", 1.0))
-		_asteroid_far_tex = _paint_asteroid_belt_layer(seed_val + 881, l2, dens * 1.15, 0)
-		_asteroid_tex = _paint_asteroid_belt_layer(seed_val + 911, l2, dens, 1)
-		_asteroid_near_tex = _paint_asteroid_belt_layer(seed_val + 947, l2, dens * 0.72, 2)
-	else:
-		_asteroid_far_tex = null
-		_asteroid_tex = null
-		_asteroid_near_tex = null
-
-	_ambient_traffic.clear()
-	if str(_spec.get("scale_tier", "deep_space")) == "close_orbit" and bool(_spec.get("inhabited", false)):
-		_build_ambient_traffic(seed_val + 1237)
+			out_imgs["planet"] = _paint_planet_img(seed_val + 77, tex_sz, spec_copy)
+		if vista_mode == "wormhole_junction" or bool(spec_copy.get("has_wormhole", false)):
+			out_imgs["vista_wh"] = _paint_wormhole_vista_img(seed_val + 617, spec_copy)
+		if bool(spec_copy.get("has_moon", false)):
+			out_imgs["moon"] = _paint_moon_img(seed_val + 313, 144, spec_copy.get("light_dir", Vector2(0.75, -0.55)) as Vector2)
+		if bool(spec_copy.get("has_asteroids", false)):
+			var l2: Vector2 = spec_copy.get("light_dir", Vector2(0.75, -0.55)) as Vector2
+			var dens: float = float(spec_copy.get("asteroid_density", 1.0))
+			out_imgs["asteroid_far"] = _paint_asteroid_belt_layer_img(seed_val + 881, l2, dens * 1.15, 0)
+			out_imgs["asteroid"] = _paint_asteroid_belt_layer_img(seed_val + 911, l2, dens, 1)
+			out_imgs["asteroid_near"] = _paint_asteroid_belt_layer_img(seed_val + 947, l2, dens * 0.72, 2)
+		if is_instance_valid(host_ref):
+			host_ref.call_deferred("queue_redraw")
+	)
 
 
 func _build_ambient_traffic(seed_val: int) -> void:
@@ -677,7 +750,7 @@ func _blend_pixel_wrap(img: Image, x: int, y: int, src: Color) -> void:
 	img.set_pixel(wx, wy, Color(r, g_c, b, out_a))
 
 
-func _paint_nebula_and_galaxy(seed_val: int, spec: Dictionary) -> ImageTexture:
+func _paint_nebula_and_galaxy_img(seed_val: int, spec: Dictionary) -> Image:
 	# Homeworld-inspired deep-contrast painterly color-field nebula with directional star-glow
 	# rim lighting and dark dust lanes, strictly capped in luminance for CIC vector clarity.
 	var n_main := FastNoiseLite.new()
@@ -754,10 +827,10 @@ func _paint_nebula_and_galaxy(seed_val: int, spec: Dictionary) -> ImageTexture:
 			var a: float = clampf((cloud_a + cloud_b * 0.84 + band_glow + filament * 0.45) * dust_cut, 0.0, 0.76)
 			out.set_pixel(x, y, Color(clampf(r, 0.0, 0.42), clampf(g_c, 0.0, 0.42), clampf(b, 0.0, 0.46), a))
 
-	return ImageTexture.create_from_image(out)
+	return out
 
 
-func _paint_ring_horizon_vista(seed_val: int, spec: Dictionary) -> ImageTexture:
+func _paint_ring_horizon_vista_img(seed_val: int, spec: Dictionary) -> Image:
 	# Above-the-ecliptic gas-giant horizon vista: towering curved planetary limb below/beside
 	# the battlespace with a sweeping perspective translucent multi-band ring plane + icy dust shimmer.
 	var img := Image.create_empty(VISTA_W, VISTA_H, false, Image.FORMAT_RGBA8)
@@ -874,10 +947,10 @@ func _paint_ring_horizon_vista(seed_val: int, spec: Dictionary) -> ImageTexture:
 
 			img.set_pixel(x, y, out_c)
 
-	return ImageTexture.create_from_image(img)
+	return img
 
 
-func _paint_wormhole_vista(seed_val: int, spec: Dictionary) -> ImageTexture:
+func _paint_wormhole_vista_img(seed_val: int, spec: Dictionary) -> Image:
 	# Subtle concentric grav-lensing shimmer & warped starlight halo for Honorverse wormhole junctions.
 	var sz: int = 256
 	var img := Image.create_empty(sz, sz, false, Image.FORMAT_RGBA8)
@@ -915,7 +988,7 @@ func _paint_wormhole_vista(seed_val: int, spec: Dictionary) -> ImageTexture:
 				out_c = _alpha_over(Color(0.005, 0.009, 0.022, void_well), out_c)
 			img.set_pixel(x, y, out_c)
 
-	return ImageTexture.create_from_image(img)
+	return img
 
 
 func _paint_sun_corona(sun_col: Color, intensity: float) -> ImageTexture:
@@ -966,7 +1039,7 @@ static func _hash_2d(ix: int, iy: int, seed_val: int) -> float:
 	return float((n ^ (n >> 16)) & 0xffff) / 65535.0
 
 
-func _paint_planet(seed_val: int, sz: int, spec: Dictionary) -> ImageTexture:
+func _paint_planet_img(seed_val: int, sz: int, spec: Dictionary) -> Image:
 	var img := Image.create_empty(sz, sz, false, Image.FORMAT_RGBA8)
 	img.fill(Color(0.0, 0.0, 0.0, 0.0))
 
@@ -1291,10 +1364,10 @@ func _paint_planet(seed_val: int, sz: int, spec: Dictionary) -> ImageTexture:
 
 			img.set_pixel(x, y, out_c)
 
-	return ImageTexture.create_from_image(img)
+	return img
 
 
-func _paint_moon(seed_val: int, sz: int, l2: Vector2) -> ImageTexture:
+func _paint_moon_img(seed_val: int, sz: int, l2: Vector2) -> Image:
 	var img := Image.create_empty(sz, sz, false, Image.FORMAT_RGBA8)
 	img.fill(Color(0.0, 0.0, 0.0, 0.0))
 	var n_moon := FastNoiseLite.new()
@@ -1325,10 +1398,10 @@ func _paint_moon(seed_val: int, sz: int, l2: Vector2) -> ImageTexture:
 			var aa: float = clampf((rad - dist) * 0.9, 0.0, 1.0)
 			img.set_pixel(x, y, Color(v * 0.94, v * 0.96, v, aa))
 
-	return ImageTexture.create_from_image(img)
+	return img
 
 
-func _paint_asteroid_belt_layer(seed_val: int, l2: Vector2, density: float, depth_layer: int) -> ImageTexture:
+func _paint_asteroid_belt_layer_img(seed_val: int, l2: Vector2, density: float, depth_layer: int) -> Image:
 	# 3-layer craggy asteroid belt:
 	# depth_layer 0 = distant dusty ribbon + fine rubble
 	# depth_layer 1 = mid sunlit craggy asteroid clusters
@@ -1354,7 +1427,7 @@ func _paint_asteroid_belt_layer(seed_val: int, l2: Vector2, density: float, dept
 					var dd: float = sqrt(float(ox * ox + oy * oy))
 					if dd <= r_dot:
 						_blend_pixel_wrap(img, dx_i + ox, dy_i + oy, Color(sh * 1.06, sh * 0.96, sh * 0.88, da * (1.0 - dd / r_dot)))
-		return ImageTexture.create_from_image(img)
+		return img
 
 	var count: int = int(round((34.0 if depth_layer == 1 else 14.0) * clampf(density, 0.5, 1.8)))
 	var min_r: float = 4.2 if depth_layer == 1 else 9.0
@@ -1387,7 +1460,7 @@ func _paint_asteroid_belt_layer(seed_val: int, l2: Vector2, density: float, dept
 				var shade: float = base_albedo * (0.48 + 0.72 * clampf(rim * 0.5 + 0.5, 0.0, 1.0)) + edge_rim
 				var aa: float = clampf((1.0 - nd) * 4.2, 0.0, 1.0) * base_alpha
 				_blend_pixel_wrap(img, cx + dx, cy + dy, Color(clampf(shade * 1.06, 0.0, 0.52), clampf(shade * 0.98, 0.0, 0.48), clampf(shade * 0.90, 0.0, 0.45), aa))
-	return ImageTexture.create_from_image(img)
+	return img
 
 
 func _alpha_over(src: Color, dst: Color) -> Color:

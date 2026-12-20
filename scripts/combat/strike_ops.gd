@@ -9,14 +9,14 @@ const LightSpeedType = preload("res://scripts/combat/light_speed.gd")
 const OfficerPersonalityType = preload("res://scripts/combat/officer_personality.gd")
 const OfficerTraitsType = preload("res://scripts/combat/officer_traits.gd")
 
-var g
+var g: Control
 var enemy_pending_demand: Dictionary = {}
 var last_enemy_demand_t: float = -1000.0
 var enemy_demand_dialog: ConfirmationDialog = null
 var _enemy_demand_prev_state: String = ""
 
 
-func _init(host) -> void:
+func _init(host: Control) -> void:
 	g = host
 
 
