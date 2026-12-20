@@ -109,6 +109,7 @@ const TacticalMapDrawOpsType = preload("res://scripts/ui/tactical_map_draw_ops.g
 const ReplayOpsType = preload("res://scripts/replay/replay_ops.gd")   # Build 197
 const TacticalInputOpsType = preload("res://scripts/ui/tactical_input_ops.gd")   # Build 197
 const SalvoOpsType = preload("res://scripts/combat/salvo_ops.gd")   # Build 198
+const BattleStateType = preload("res://scripts/combat/battle_state.gd")   # Build 235
 
 var damage_rng := RandomNumberGenerator.new()
 var engineering_ops: EngineeringOpsType
@@ -225,7 +226,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "233"
+const BUILD_LABEL := "235"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -950,21 +951,13 @@ func _make_background() -> void:
 		nebulae.append({"x": rng.randf(), "y": rng.randf(), "r": rng.randf_range(0.18, 0.4), "c": tints[i % tints.size()]})
 
 
-func _reset_battle_caches() -> void:
-	spatial_grid_friendly.clear()
-	spatial_grid_hostile.clear()
-	tick_cm_kills_by_salvo.clear()
-	tick_queued_leakers.clear()
-	tick_threat_auto_cm.clear()
-	tick_threat_screen_pd.clear()
-	tick_caches_valid = false
-
-
 func _new_game() -> void:
-	_reset_battle_caches()
+	BattleStateType.reset_host(self)
+	if log_box != null:
+		log_box.clear()
 	start_range = float(deploy.get("range", DEFAULT_START_RANGE))
+	battle_stakes = str(deploy.get("stakes", "ordinary"))
 	_build_fleet()
-	battle_saved = false
 	active_friendly_admiral = {}
 	active_hostile_admiral = {}
 	if campaign == null:
@@ -998,8 +991,6 @@ func _new_game() -> void:
 		SilentRunningType.reset(s)
 		StealthType.reset(s)
 		s["sidewalls_down"] = false
-	ai_last_seen = {}
-	ai_search_point = null
 	engineering_ops._assign_engineering_stores()
 	# Build 76: say which of your ships carry boarding craft.
 	var craft_parts := PackedStringArray()
@@ -1016,151 +1007,13 @@ func _new_game() -> void:
 				no_bands.append(cname)
 	if not no_bands.is_empty():
 		call_deferred("_log", "[color=orange]Data warning: %s ha%s no missile range bands (range_bands) in the ship data, so their missiles launch at MQL 99 and can't hit.[/color]" % [", ".join(no_bands), "s" if no_bands.size() == 1 else "ve"])
-	hit_damage_sum = 0.0
-	hit_damage_count = 0
-	ai_spread_note = ""
-	missiles = []
-	salvo_index.clear()
-	frame_detected_cache.clear()
-	frame_detected_frame = -1
-	last_ship_card_sig = ""
-	last_salvo_card_sig = ""
-	intel_pulse_accum = INTEL_PULSE_SCAN_INTERVAL
-	contact_update_accum = CONTACT_UPDATE_INTERVAL
-	sighting_prune_accum = 0.0
-	cms = []
-	queue = []
-	beam_effects = []
-	explosion_effects = []
-	ew_burst_effects = []
-	escape_pods = []
-	debris_pieces = []
-	spotted_ship_ids = {"friendly": {}, "hostile": {}}
-	pending_blasts = []
-	identified_contacts = {}
-	contact_numbers = {}
-	enemy_identified = {}
-	shimmer_effects = []
-	missile_trail_timer = 0.0
-	ecm_effects = []
-	pd_effects = []
-	fx_sparks = []
-	fx_rings = []
-	fx_spark_cursor = 0
-	fx_ring_cursor = 0
-	if vector_vfx != null:
-		vector_vfx.reset()
-	if pod_ops != null:
-		pod_ops.reset()
-		for s in fleet:
-			pod_ops.init_ship_pods(s, s.get("data", {}))
-	if lac_ops != null:
-		lac_ops.reset()
-		for s in fleet:
-			lac_ops.init_ship_lacs(s, s.get("data", {}))
-	flash = []
-	battle_end_pending = false
-	contact_manager.reset()
-	pings = []
-	ping_holds = {"friendly": {}, "hostile": {}}
-	sensor_holds = {"friendly": {}, "hostile": {}}
-	target_history = {}
-	target_hist_accum = 0.0
-	intel_relay_until = {}
-	ai_blind_cycles = 0
-	sightings = {"friendly": {}, "hostile": {}}
-	sighting_events = []
-	contact_pulse_until = {}
-	blind_aiming = false
-	solo_pick = ""
-	demand_queued = false
-	pending_demand = {}
-	if strike_ops != null:
-		strike_ops.reset_enemy_demand()
-		sensor_assets_ops.reset_sat_hacks()
-	last_demand_t = -1000.0
-	enemy_refusals = 0
-	probes = []
-	probe_reports = []
-	probe_known = {}
-	next_probe_id = 1
-	probe_aiming = false
-	fire_aiming = false
-	probe_killers = []
-	boarding_craft = []
-	battle_intel = []
-	next_craft_id = 1
-	board_aiming = false
-	craft_fire_acc = 0.0
-	light_signals = []
-	withdraw_orders = []
-	withdraw_ops.ai_start_strength = -1.0
-	strike_notices = []
-	fleet_strike_orders = []
-	ai_fleet_alerted = false
-	ai_start_formation = ""
-	battle_stakes = str(deploy.get("stakes", "ordinary"))
-	known_enemy_ships = {}
-	approach_active = false
-	approach_cycles = 0
-	approach_prev_speed = 1.0
-	next_link_id = 1
-	link_groups = {}
-	ai_ping_answers = []
-	minefields = []
-	mine_strikes = []
-	next_mine_id = 1
-	trails = {}
-	for s in fleet:
-		trails[str(s["id"])] = []
-	trail_timer = 0.0
-	cam_follow = true
-	selected_id = -1
-	next_order_id = 1
-	launch_group = []
-	control_groups = {}
-	group_leads = {}
-	group_names = {}
-	group_formations = {}
-	group_formation_layouts = {}
-	chatter_ammo_warned = {}
-	chatter_hull_stage = {}
-	if bridge_chatter != null:
-		bridge_chatter.reset()
-	if comms_panel != null:
-		comms_panel.rebuild([])
-	sync_launch_enabled = true
-	status_refresh_accum = 0.0
-	event_sample_accum = 0.0
-	replay_history = []
-	replay_cycle_json_cache.clear()
-	cm_decision_accum = CM_DECISION_INTERVAL
-	contact_update_accum = CONTACT_UPDATE_INTERVAL
-	sighting_prune_accum = 0.0
-	tick_caches_valid = false
-	replay_mode = false
-	replay_playing = false
-	replay_time = 0.0
-	replay_log = null
-	replay_pan = Vector2.ZERO
-	replay_dragging = false
+	BattleStateType.init_fleet_subsystems(self)
 	if replay_cycle_option != null:
 		replay_cycle_option.clear()
 		replay_cycle_option.add_item("No cycles")
 		replay_cycle_option.disabled = true
 	selected_ship = str(_flagship()["id"])
 	player_target_id = str(hostiles[0]["id"]) if not hostiles.is_empty() else ""
-	commander_plan = {}
-	formations = {}
-	next_formation_id = 1
-	turn = 1
-	cycle_t = 0.0
-	game_time = 0.0
-	ai_cooldown = 0.0
-	state = "plan"
-	banner = ""
-	pending_log_lines.clear()
-	log_box.clear()
 	deployment_ops._deploy_start_formation()
 	_init_default_control_group()
 	_ai_form_up(true)
@@ -1199,8 +1052,7 @@ func _new_game() -> void:
 	_log("Campaign: battle %d, %d requisition points." % [int(campaign.data.get("battles", 0)) + 1, int(campaign.data.get("requisition", 0))])
 	# Enemy grades stay hidden until the battle ends.
 	_log("Enemy: %d ship%s. Crew quality unknown." % [hostiles.size(), "" if hostiles.size() == 1 else "s"])
-	spatial_grid_friendly.rebuild_from_ships(friendlies)
-	spatial_grid_hostile.rebuild_from_ships(hostiles)
+	BattleStateType.rebuild_spatial_grids(self)
 	_update_contacts(0.01)
 	_init_initial_bearing_intel()
 	_update_status()

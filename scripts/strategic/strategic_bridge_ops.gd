@@ -418,8 +418,7 @@ func _start_strategic_battle(enc: Dictionary) -> void:
 			fmd["heading"] = float(fmd.get("heading", 0.0)) + deg_to_rad(md_rng.randf_range(-14.0, 14.0))
 			fmd["vel"] = Vector2(fmd.get("vel", Vector2.ZERO)) * 0.55
 		g._log("[color=#ffaa55]HYPER-DROP EXIT:[/color] Astrogation scatter & wedge spin-up active on Turn 1.")
-	g.spatial_grid_friendly.rebuild_from_ships(g.friendlies)
-	g.spatial_grid_hostile.rebuild_from_ships(g.hostiles)
+	g.BattleStateType.rebuild_spatial_grids(g)
 	g._update_contacts(0.01)
 	g._init_initial_bearing_intel(dir_plan, enc)
 	# Build 124: Auto-assign each arriving strategic fleet to its own Unified Tactical Fleet / Control Group (1..9).

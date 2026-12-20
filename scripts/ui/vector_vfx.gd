@@ -95,14 +95,17 @@ func setup_gpu_bloom() -> void:
 		var env := Environment.new()
 		env.background_mode = Environment.BG_CANVAS
 		env.glow_enabled = bloom_enabled
+		env.glow_normalized = true
 		env.glow_blend_mode = Environment.GLOW_BLEND_MODE_ADDITIVE
-		env.glow_hdr_threshold = 1.05
-		env.glow_intensity = 0.62
-		env.glow_strength = 0.82
-		env.glow_bloom = 0.12
+		# Build 235: Calibrated for Forward+ Metal linear HDR2D (crisp neon halos without blowing out CIC UI text).
+		env.glow_hdr_threshold = 1.15
+		env.glow_hdr_scale = 1.5
+		env.glow_intensity = 0.52
+		env.glow_strength = 0.78
+		env.glow_bloom = 0.08
 		# Build 105: 2 glow mip levels instead of 4 cuts GPU bloom downsample/blur cost nearly in half.
 		env.set_glow_level(0, 0.55)
-		env.set_glow_level(1, 0.90)
+		env.set_glow_level(1, 0.85)
 		env.set_glow_level(2, 0.0)
 		env.set_glow_level(3, 0.0)
 		world_env.environment = env
@@ -462,14 +465,17 @@ func _add_vent_body(pos: Vector2, vel: Vector2, is_body: bool) -> void:
 
 func step(delta: float, sim_running: bool) -> void:
 	visual_time += delta
-	# Step warp waves
+	# Step warp waves (in-place compaction — zero per-frame Array allocation)
 	if not warp_waves.is_empty():
-		var keep_w: Array = []
-		for w in warp_waves:
-			w["age"] = float(w["age"]) + delta
-			if float(w["age"]) < float(w["duration"]):
-				keep_w.append(w)
-		warp_waves = keep_w
+		var write_w := 0
+		for i in range(warp_waves.size()):
+			var w: Dictionary = warp_waves[i]
+			var next_age := float(w["age"]) + delta
+			w["age"] = next_age
+			if next_age < float(w["duration"]):
+				warp_waves[write_w] = w
+				write_w += 1
+		warp_waves.resize(write_w)
 	# Cool molten breach rims & spawn trailing hull-fire embers on damaged ships
 	var sim_dt := delta if sim_running else delta * 0.2
 	for sid in breaches_by_ship.keys():
@@ -513,24 +519,30 @@ func step(delta: float, sim_running: bool) -> void:
 			var bpos := Vector2(ch["pos"]) + Vector2(ch["burn_edge"]).rotated(float(ch["facing"])) * 0.6
 			var evel := Vector2(ch["vel"]) * 0.3 + Vector2.from_angle(vfx_rng.randf_range(0.0, TAU)) * vfx_rng.randf_range(0.15, 0.65)
 			_add_ember(bpos, evel, Color(2.4, vfx_rng.randf_range(0.7, 1.4), 0.2), vfx_rng.randf_range(0.8, 1.9))
-	# Step embers & venting bodies
+	# Step embers & venting bodies (in-place compaction — zero per-frame Array allocation)
 	if not embers.is_empty():
-		var keep_e: Array = []
-		for e in embers:
-			e["age"] = float(e["age"]) + delta
-			if float(e["age"]) < float(e["life"]):
+		var write_e := 0
+		for i in range(embers.size()):
+			var e: Dictionary = embers[i]
+			var next_age := float(e["age"]) + delta
+			e["age"] = next_age
+			if next_age < float(e["life"]):
 				e["pos"] = Vector2(e["pos"]) + Vector2(e["vel"]) * sim_dt
-				keep_e.append(e)
-		embers = keep_e
+				embers[write_e] = e
+				write_e += 1
+		embers.resize(write_e)
 	if not vent_bodies.is_empty():
-		var keep_v: Array = []
-		for vb in vent_bodies:
-			vb["age"] = float(vb["age"]) + sim_dt
-			if float(vb["age"]) < float(vb["life"]):
+		var write_v := 0
+		for i in range(vent_bodies.size()):
+			var vb: Dictionary = vent_bodies[i]
+			var next_age := float(vb["age"]) + sim_dt
+			vb["age"] = next_age
+			if next_age < float(vb["life"]):
 				vb["pos"] = Vector2(vb["pos"]) + Vector2(vb["vel"]) * sim_dt
 				vb["angle"] = float(vb["angle"]) + float(vb["spin"]) * delta
-				keep_v.append(vb)
-		vent_bodies = keep_v
+				vent_bodies[write_v] = vb
+				write_v += 1
+		vent_bodies.resize(write_v)
 	if g != null and (not warp_waves.is_empty() or not embers.is_empty() or not wreck_chunks.is_empty()):
 		if sim_running or not warp_waves.is_empty():
 			g.queue_redraw()
@@ -727,9 +739,13 @@ func draw_neon_layer(canvas: CanvasItem) -> void:
 	var mid_screen := cam_mid_screen
 	var px := cam_px
 	var view := Rect2(Vector2.ZERO, Vector2(g.size.x, cam_map_h)).grow(140.0)
-	var hdr_boost := 1.85 if bloom_enabled else 1.0
+	var hdr_boost := 1.55 if bloom_enabled else 1.0
 
-	# A. Additive HDR Beams & Muzzle Flares
+	# A. Additive HDR Beams & Muzzle Flares (batched into 2 draw_multiline_colors calls)
+	var beam_halo_pts := PackedVector2Array()
+	var beam_halo_cols := PackedColorArray()
+	var beam_core_pts := PackedVector2Array()
+	var beam_core_cols := PackedColorArray()
 	for effect in g.beam_effects:
 		var from_ship: Dictionary = effect["from"]
 		var to_ship: Dictionary = effect["to"]
@@ -745,13 +761,18 @@ func draw_neon_layer(canvas: CanvasItem) -> void:
 		var is_gl: bool = bool(effect.get("grav_lance", false))
 		var core_col: Color = Color(2.15 * hdr_boost, 0.55 * hdr_boost, 2.35 * hdr_boost, alpha) if is_et else (Color(1.45 * hdr_boost, 2.25 * hdr_boost, 2.45 * hdr_boost, alpha) if is_gl else (Color(2.1 * hdr_boost, 1.85 * hdr_boost, 0.95 * hdr_boost, alpha) if is_graser else Color(0.75 * hdr_boost, 1.55 * hdr_boost, 2.2 * hdr_boost, alpha)))
 		var halo_col: Color = Color(1.45 * hdr_boost, 0.25 * hdr_boost, 1.85 * hdr_boost, 0.52 * alpha) if is_et else (Color(0.55 * hdr_boost, 1.65 * hdr_boost, 2.15 * hdr_boost, 0.52 * alpha) if is_gl else (Color(1.65 * hdr_boost, 0.95 * hdr_boost, 0.25 * hdr_boost, 0.48 * alpha) if is_graser else Color(0.22 * hdr_boost, 0.85 * hdr_boost, 1.65 * hdr_boost, 0.45 * alpha)))
-		var beam_w: float = 2.8 if (is_et or is_gl) else (2.4 if is_graser else 1.8)
-		var halo_w: float = 8.5 if (is_et or is_gl) else (7.5 if is_graser else 6.0)
 		for bi in range(mini(5, int(effect["count"]))):
 			var off := Vector2(0.0, float(bi - 2) * 2.0)
-			canvas.draw_line(a + off, b + off, halo_col, halo_w)
-			canvas.draw_line(a + off, b + off, core_col, beam_w)
+			beam_halo_pts.append(a + off)
+			beam_halo_pts.append(b + off)
+			beam_halo_cols.append(halo_col)
+			beam_core_pts.append(a + off)
+			beam_core_pts.append(b + off)
+			beam_core_cols.append(core_col)
 		canvas.draw_circle(b, 5.5 * alpha, core_col)
+	if not beam_halo_pts.is_empty():
+		canvas.draw_multiline_colors(beam_halo_pts, beam_halo_cols, 7.5)
+		canvas.draw_multiline_colors(beam_core_pts, beam_core_cols, 2.3)
 
 	# B. Additive HDR Missile Drive Flares & Overthrust Impeller Surges
 	var msl_pts := PackedVector2Array()

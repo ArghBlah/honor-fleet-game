@@ -317,6 +317,8 @@ func draw_map() -> void:
 			g.draw_arc(rv_s, 10.0, 0.0, TAU, 24, Color(0.5, 0.94, 1.0, 0.65), 1.5)
 			g.draw_string(font, rv_s + Vector2(12, 4), "RV #%d" % int(lid_k), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.5, 0.94, 1.0, 0.85))
 	var neon_beams_active: bool = g.vector_vfx != null and g.vector_vfx.neon_canvas != null and bool(g.vector_vfx.neon_canvas.visible)
+	var fallback_beam_pts := PackedVector2Array()
+	var fallback_beam_cols := PackedColorArray()
 	for fx_b in (g.beam_effects as Array):
 		var effect: Dictionary = fx_b
 		var from_ship: Dictionary = effect["from"]
@@ -335,9 +337,13 @@ func draw_map() -> void:
 			var beam_col: Color = Color(0.95, 0.35, 1.0, alpha) if is_et else (Color(0.65, 0.98, 1.0, alpha) if is_gl else (Color(1.0, 0.86, 0.35, alpha) if is_graser else Color(0.3, 0.85, 1.0, alpha)))
 			for beam_index in range(mini(5, int(effect["count"]))):
 				var offset := Vector2(0, float(beam_index - 2) * 2.0)
-				g.draw_line(a + offset, b + offset, beam_col, 2.8 if (is_et or is_gl) else (2.4 if is_graser else 2.0))
+				fallback_beam_pts.append(a + offset)
+				fallback_beam_pts.append(b + offset)
+				fallback_beam_cols.append(beam_col)
 		if not bool(g._is_hostile(from_ship)) or bool(g._detected_ship(from_ship)):
 			g._draw_muzzle_flash(a, float(effect["age"]), shooter_half)
+	if not fallback_beam_pts.is_empty():
+		g.draw_multiline_colors(fallback_beam_pts, fallback_beam_cols, 2.4)
 	g._draw_explosions(mid_world, mid_screen, px)
 	g._draw_ew_bursts_pods_and_debris(mid_world, mid_screen, px, view, font)
 	if g.pod_ops != null:
