@@ -31,7 +31,7 @@ RTS-style command groups. Select friendly ships, assign them to a number, and re
 - Should box select include the AI ship when it is detected? My suggestion is no, since groups are for friendly command.
 - Should a group be kept between turns and campaign fights, or cleared at the start of each battle?
 
-## Status: implemented (patch 13)
+## Status: complete
 
 Decisions recorded:
 1. Control groups replace the ctrl-click launch group. A group drives the throttle and the synchronized launch, as the launch group did.
@@ -42,9 +42,8 @@ Controls as built:
 - Left-drag on empty ground selects every friendly ship inside the box. Shift-drag adds to the current selection.
 - Plain click selects one ship. Ctrl/Cmd-click adds or removes a ship from the selection.
 - Ctrl/Cmd+1 to 9 assigns the selection to a group. Plain 1 to 9 selects the group.
+- Double-tap 1 to 9 focuses the camera on the group (`_recall_group` -> `_focus_on_group` in `scripts/playtest.gd`).
 - Alt+1 to 9 (Option on Mac), or right-clicking a chip, clears a group.
 - Destroyed ships stay in a group, so the chip shows how many are alive, for example "3 (2/3)". They are skipped when the group is selected.
-
-Not yet built:
-- Group badges on the ship card.
-- Double-tap to move the camera to a group.
+- Group badges display on the ship card (`_group_badge` in `scripts/ui/ship_card_ops.gd`).
+- Saved formation layouts (`group_formation_layouts`, Build 200) persist per control group across recalls.
