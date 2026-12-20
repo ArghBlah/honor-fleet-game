@@ -4,6 +4,7 @@ class_name FleetSync
 extends RefCounted
 
 const InSystemMovementType = preload("res://scripts/strategic/in_system_movement.gd")
+const SystemOrreryDataType = preload("res://scripts/strategic/system_orrery_data.gd")
 
 const ARRIVAL_SYNC_WINDOW_DAYS := 0.45
 
@@ -289,13 +290,71 @@ static func _spread_angle(ang: float, used_angles: Array, min_sep: float) -> flo
 	return cur
 
 
-# Build 111 / Build 175: Compute directional tactical deployment zones when 2+ fleets arrive
-# simultaneously or a fleet uses an off-axis flanking entry vector (friendly AND hostile).
-static func compute_directional_zones(state, sys_id: String, player_fleet_ids: Array, hostile_fleet_ids: Array = []) -> Dictionary:
-	var default_fz := {"id": "fz1", "side": "friendly", "name": "Friendly Approach", "facing_deg": 0.0, "rect": {"x": -115.0, "y": -55.0, "w": 65.0, "h": 110.0}}
-	var default_hz := {"id": "hz1", "side": "hostile", "name": "Hostile Approach", "facing_deg": 180.0, "rect": {"x": 55.0, "y": -55.0, "w": 65.0, "h": 110.0}}
+# Build 232: Scale tactical starting separation by real 4X engagement context
+# (Close-Orbit/Siege ~126 hx, Mid-System ~180 hx, Deep-Space / Hyper-Limit ~250 hx).
+static func _resolve_engagement_scale(state, sys_id: String, player_fleet_ids: Array, hostile_fleet_ids: Array, enc: Dictionary) -> Dictionary:
+	var tier := "mid_system"
+	var ekind := str(enc.get("encounter_kind", "fleet")).to_lower()
+	if ekind in ["siege", "orbital_siege", "station", "pirate_base"]:
+		tier = "close_orbit"
+	elif state != null and state.systems.has(sys_id):
+		var orr: Dictionary = SystemOrreryDataType.build_system_orrery(state, sys_id)
+		var bpos := Vector2.ZERO
+		var got_pos := false
+		var pf_id: String = str(enc.get("player_fleet_id", player_fleet_ids[0] if not player_fleet_ids.is_empty() else ""))
+		var hf_id: String = str(enc.get("hostile_fleet_id", hostile_fleet_ids[0] if not hostile_fleet_ids.is_empty() else ""))
+		var has_pf: bool = state.fleets.has(pf_id)
+		var has_hf: bool = state.fleets.has(hf_id)
+		if has_pf and has_hf:
+			bpos = (Vector2((state.fleets[pf_id] as Dictionary).get("sys_pos", Vector2.ZERO)) + Vector2((state.fleets[hf_id] as Dictionary).get("sys_pos", Vector2.ZERO))) * 0.5
+			got_pos = true
+		elif has_pf:
+			bpos = Vector2((state.fleets[pf_id] as Dictionary).get("sys_pos", Vector2.ZERO))
+			got_pos = true
+		elif has_hf:
+			bpos = Vector2((state.fleets[hf_id] as Dictionary).get("sys_pos", Vector2.ZERO))
+			got_pos = true
+		var nearest_dist := 999999.0
+		var sim_day: float = float(state.day_float) if state.get("day_float") != null else 0.0
+		var planets: Array = orr.get("planets", []) as Array
+		if got_pos and not planets.is_empty():
+			for pl_item in planets:
+				if pl_item is Dictionary:
+					var pl_pos: Vector2 = SystemOrreryDataType.planet_pos_at(pl_item as Dictionary, sim_day)
+					nearest_dist = minf(nearest_dist, bpos.distance_to(pl_pos))
+		var hyper_r: float = float(orr.get("hyper_limit_radius", 360.0))
+		var at_hyper: bool = got_pos and bpos.length() >= (hyper_r - 58.0)
+		if at_hyper and nearest_dist > 110.0:
+			tier = "deep_space"
+		elif nearest_dist <= 62.0:
+			tier = "close_orbit"
+		elif nearest_dist <= 155.0:
+			tier = "mid_system"
+		else:
+			tier = "deep_space"
+	match tier:
+		"close_orbit":
+			return {"scale_tier": "close_orbit", "target_sep": 126.0, "fx": -88.0, "hx": 38.0, "w": 50.0, "h": 96.0, "multi_r": 96.0, "def_off": 20.0}
+		"deep_space":
+			return {"scale_tier": "deep_space", "target_sep": 250.0, "fx": -158.0, "hx": 92.0, "w": 66.0, "h": 120.0, "multi_r": 148.0, "def_off": 28.0}
+		_:
+			return {"scale_tier": "mid_system", "target_sep": 180.0, "fx": -120.0, "hx": 60.0, "w": 60.0, "h": 110.0, "multi_r": 118.0, "def_off": 24.0}
+
+
+# Build 111 / Build 175 / Build 232: Compute directional tactical deployment zones when 2+ fleets arrive
+# simultaneously or a fleet uses an off-axis flanking entry vector (friendly AND hostile), scaled by engagement tier.
+static func compute_directional_zones(state, sys_id: String, player_fleet_ids: Array, hostile_fleet_ids: Array = [], enc: Dictionary = {}) -> Dictionary:
+	var sc: Dictionary = _resolve_engagement_scale(state, sys_id, player_fleet_ids, hostile_fleet_ids, enc)
+	var scale_tier: String = str(sc["scale_tier"])
+	var target_sep: float = float(sc["target_sep"])
+	var multi_r: float = float(sc["multi_r"])
+	var def_off: float = float(sc["def_off"])
+	var sw: float = float(sc["w"])
+	var sh: float = float(sc["h"])
+	var default_fz := {"id": "fz1", "side": "friendly", "name": "Friendly Approach", "facing_deg": 0.0, "rect": {"x": float(sc["fx"]), "y": -sh * 0.5, "w": sw, "h": sh}}
+	var default_hz := {"id": "hz1", "side": "hostile", "name": "Hostile Approach", "facing_deg": 180.0, "rect": {"x": float(sc["hx"]), "y": -sh * 0.5, "w": sw, "h": sh}}
 	if state == null or not state.systems.has(sys_id):
-		return {"multi_vector": false, "friendly_multi": false, "hostile_multi": false, "zones": [default_fz, default_hz], "fleet_zones": [default_fz], "hostile_zones": [default_hz], "summary_notes": PackedStringArray()}
+		return {"multi_vector": false, "friendly_multi": false, "hostile_multi": false, "scale_tier": scale_tier, "target_sep": target_sep, "zones": [default_fz, default_hz], "fleet_zones": [default_fz], "hostile_zones": [default_hz], "summary_notes": PackedStringArray()}
 
 	var p_vecs: Array = []
 	for idx in range(player_fleet_ids.size()):
@@ -321,7 +380,7 @@ static func compute_directional_zones(state, sys_id: String, player_fleet_ids: A
 	var h_flank: bool = (hostile_fleet_ids.size() == 1 and not h_vecs.is_empty() and bool((h_vecs[0] as Dictionary).get("has_off_axis", false)))
 
 	if not p_multi and not h_multi and not p_flank and not h_flank:
-		return {"multi_vector": false, "friendly_multi": false, "hostile_multi": false, "zones": [default_fz, default_hz], "fleet_zones": [default_fz], "hostile_zones": [default_hz], "summary_notes": PackedStringArray()}
+		return {"multi_vector": false, "friendly_multi": false, "hostile_multi": false, "scale_tier": scale_tier, "target_sep": target_sep, "zones": [default_fz, default_hz], "fleet_zones": [default_fz], "hostile_zones": [default_hz], "summary_notes": PackedStringArray()}
 
 	var f_zones: Array = []
 	var h_zones: Array = []
@@ -335,7 +394,7 @@ static func compute_directional_zones(state, sys_id: String, player_fleet_ids: A
 			var vd: Dictionary = p_vecs[i]
 			var ang: float = _spread_angle(float(vd["angle"]), used_angles, 0.62)
 			used_angles.append(ang)
-			var zc: Vector2 = Vector2.from_angle(ang) * 112.0
+			var zc: Vector2 = Vector2.from_angle(ang) * multi_r
 			f_sum += zc
 			p_desc_parts.append("%s (%s)" % [str(vd["fleet_name"]), str(vd["label"])])
 			f_zones.append({
@@ -351,7 +410,7 @@ static func compute_directional_zones(state, sys_id: String, player_fleet_ids: A
 			var hvd: Dictionary = h_vecs[hi]
 			var hang: float = _spread_angle(float(hvd["angle"]), used_angles, 0.62)
 			used_angles.append(hang)
-			var hzc: Vector2 = Vector2.from_angle(hang) * 112.0
+			var hzc: Vector2 = Vector2.from_angle(hang) * multi_r
 			h_sum += hzc
 			h_desc_parts.append("%s (%s)" % [str(hvd["fleet_name"]), str(hvd["label"])])
 			h_zones.append({
@@ -382,7 +441,7 @@ static func compute_directional_zones(state, sys_id: String, player_fleet_ids: A
 			used_angles.append(ang)
 			var dir: Vector2 = Vector2.from_angle(ang)
 			avg_f_dir += dir
-			var zc: Vector2 = dir * 112.0
+			var zc: Vector2 = dir * multi_r
 			p_desc_parts.append("%s (%s)" % [str(vd["fleet_name"]), str(vd["label"])])
 			f_zones.append({
 				"id": "fz%d" % (i + 1),
@@ -392,7 +451,7 @@ static func compute_directional_zones(state, sys_id: String, player_fleet_ids: A
 				"rect": {"x": zc.x - 32.0, "y": zc.y - 32.0, "w": 64.0, "h": 64.0},
 				"fleet_id": str(vd["fleet_id"]),
 			})
-		var h_center: Vector2 = (-avg_f_dir.normalized() * 24.0) if avg_f_dir.length() > 0.2 else Vector2.ZERO
+		var h_center: Vector2 = (-avg_f_dir.normalized() * def_off) if avg_f_dir.length() > 0.2 else Vector2.ZERO
 		var h_facing_rad: float = float((p_vecs[0] as Dictionary)["direct_angle"]) if p_flank else (avg_f_dir.angle() if avg_f_dir.length() > 0.2 else 0.0)
 		for fz_item in f_zones:
 			var fzd: Dictionary = fz_item
@@ -414,7 +473,7 @@ static func compute_directional_zones(state, sys_id: String, player_fleet_ids: A
 			used_angles.append(hang)
 			var hdir: Vector2 = Vector2.from_angle(hang)
 			avg_h_dir += hdir
-			var hzc: Vector2 = hdir * 114.0
+			var hzc: Vector2 = hdir * multi_r
 			h_desc_parts.append("%s (%s)" % [str(hvd["fleet_name"]), str(hvd["label"])])
 			h_zones.append({
 				"id": "hz%d" % (hi + 1),
@@ -424,7 +483,7 @@ static func compute_directional_zones(state, sys_id: String, player_fleet_ids: A
 				"rect": {"x": hzc.x - 32.0, "y": hzc.y - 32.0, "w": 64.0, "h": 64.0},
 				"fleet_id": str(hvd["fleet_id"]),
 			})
-		var f_center: Vector2 = (-avg_h_dir.normalized() * 24.0) if avg_h_dir.length() > 0.2 else Vector2.ZERO
+		var f_center: Vector2 = (-avg_h_dir.normalized() * def_off) if avg_h_dir.length() > 0.2 else Vector2.ZERO
 		var f_facing_rad: float = float((h_vecs[0] as Dictionary)["direct_angle"]) if h_flank else (avg_h_dir.angle() if avg_h_dir.length() > 0.2 else PI)
 		for hz_item in h_zones:
 			var hzd: Dictionary = hz_item
@@ -454,6 +513,8 @@ static func compute_directional_zones(state, sys_id: String, player_fleet_ids: A
 		"multi_vector": true,
 		"friendly_multi": p_multi or p_flank,
 		"hostile_multi": h_multi or h_flank,
+		"scale_tier": scale_tier,
+		"target_sep": target_sep,
 		"zones": all_zones,
 		"fleet_zones": f_zones,
 		"hostile_zones": h_zones,

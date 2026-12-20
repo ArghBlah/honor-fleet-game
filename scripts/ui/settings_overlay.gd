@@ -14,6 +14,7 @@ const CicPagedListType = preload("res://scripts/ui/cic_paged_list.gd")
 signal scale_changed(new_scale: float)
 signal sfx_volume_changed(new_vol: float)
 signal map_preset_changed(new_preset: String)
+signal backdrop_intensity_changed(new_mode: String)
 signal ship_cad_changed(enabled: bool)
 signal palette_changed(new_palette: String)
 signal hotkeys_changed()
@@ -54,6 +55,7 @@ var chatter_sfx_check: CheckBox
 var ship_cad_check: CheckBox = null
 var ship_mode_btns: Dictionary = {}
 var map_preset_btns: Dictionary = {}
+var backdrop_intensity_btns: Dictionary = {}
 var palette_btns: Dictionary = {}
 var palette_desc_lbl: Label
 var _hdr_strip: PanelContainer = null
@@ -428,6 +430,31 @@ func _build_ui() -> void:
 		map_row.add_child(mbtn)
 		map_preset_btns[mpid] = mbtn
 
+	var backdrop_row := HBoxContainer.new()
+	backdrop_row.add_theme_constant_override("separation", 8)
+	_display_page.add_child(backdrop_row)
+	var bi_lbl := Label.new()
+	bi_lbl.text = "Backdrop Intensity:"
+	bi_lbl.custom_minimum_size = Vector2(148.0, 0.0)
+	backdrop_row.add_child(bi_lbl)
+	for bi_spec in [
+		{"id": "subtle", "label": "Subtle (CIC)"},
+		{"id": "standard", "label": "Standard"},
+		{"id": "vivid", "label": "Vivid"},
+	]:
+		var bid_d: Dictionary = bi_spec
+		var bi_id := str(bid_d["id"])
+		var bbtn := Button.new()
+		bbtn.text = str(bid_d["label"])
+		bbtn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		bbtn.pressed.connect(func() -> void:
+			var next_bi := GameSettingsType.set_backdrop_intensity(bi_id, true)
+			refresh()
+			backdrop_intensity_changed.emit(next_bi)
+		)
+		backdrop_row.add_child(bbtn)
+		backdrop_intensity_btns[bi_id] = bbtn
+
 	# --- Page 2: Hotkeys & Keybindings ---
 	_hotkeys_page = VBoxContainer.new()
 	_hotkeys_page.add_theme_constant_override("separation", 8)
@@ -542,11 +569,13 @@ func _build_ui() -> void:
 		var def_mode: String = GameSettingsType.set_ship_render_mode(GameSettingsType.DEFAULT_SHIP_RENDER_MODE, false)
 		var def_cad: bool = (def_mode != "legacy")
 		var def_mp := GameSettingsType.set_map_preset(GameSettingsType.DEFAULT_MAP_PRESET, false)
+		var def_bi := GameSettingsType.set_backdrop_intensity(GameSettingsType.DEFAULT_BACKDROP_INTENSITY, false)
 		var def_pal := GameSettingsType.set_ui_palette(GameSettingsType.DEFAULT_UI_PALETTE, false)
 		GameSettingsType.reset_hotkeys(false)
 		_apply_sfx_volume(GameSettingsType.DEFAULT_SFX_VOLUME, true)
 		ship_cad_changed.emit(def_cad)
 		map_preset_changed.emit(def_mp)
+		backdrop_intensity_changed.emit(def_bi)
 		palette_changed.emit(def_pal)
 		hotkeys_changed.emit()
 	)
@@ -778,6 +807,10 @@ func refresh() -> void:
 	for mpid in map_preset_btns.keys():
 		var mb: Button = map_preset_btns[mpid]
 		mb.modulate = CicThemeType.token("good") if str(mpid) == cur_mp else Color(0.84, 0.88, 0.92)
+	var cur_bi := GameSettingsType.backdrop_intensity()
+	for bi_id in backdrop_intensity_btns.keys():
+		var bb: Button = backdrop_intensity_btns[bi_id]
+		bb.modulate = CicThemeType.token("good") if str(bi_id) == cur_bi else Color(0.84, 0.88, 0.92)
 	var cur_pal := GameSettingsType.ui_palette()
 	for pal_id in palette_btns.keys():
 		var pb: Button = palette_btns[pal_id]

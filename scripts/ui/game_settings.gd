@@ -20,6 +20,8 @@ const DEFAULT_UI_PALETTE := "manticore"
 const DEFAULT_SHIP_CAD := true
 const DEFAULT_SHIP_RENDER_MODE := "cad"
 const VALID_SHIP_RENDER_MODES := ["cad", "sprite", "legacy"]
+const DEFAULT_BACKDROP_INTENSITY := "standard"
+const VALID_BACKDROP_INTENSITIES := ["subtle", "standard", "vivid"]
 const BASE_THEME_FONT_SIZE := 14
 
 const DEFAULT_DISPATCH_FILTERS := {
@@ -62,6 +64,7 @@ static var _dispatch_filters: Dictionary = {}
 static var _oni_dossier_banner_enabled := true
 static var _ship_cad_enabled := DEFAULT_SHIP_CAD
 static var _ship_render_mode := DEFAULT_SHIP_RENDER_MODE
+static var _backdrop_intensity := DEFAULT_BACKDROP_INTENSITY
 
 
 static func load_settings() -> void:
@@ -78,6 +81,7 @@ static func load_settings() -> void:
 	_oni_dossier_banner_enabled = true
 	_ship_cad_enabled = DEFAULT_SHIP_CAD
 	_ship_render_mode = DEFAULT_SHIP_RENDER_MODE
+	_backdrop_intensity = DEFAULT_BACKDROP_INTENSITY
 	CicThemeType.set_active_palette(_ui_palette)
 	if not FileAccess.file_exists(SETTINGS_PATH):
 		return
@@ -118,6 +122,8 @@ static func load_settings() -> void:
 		_ship_render_mode = raw_srm
 	else:
 		_ship_render_mode = "cad" if _ship_cad_enabled else "legacy"
+	var raw_bi := str(d.get("backdrop_intensity", DEFAULT_BACKDROP_INTENSITY)).strip_edges().to_lower()
+	_backdrop_intensity = raw_bi if raw_bi in VALID_BACKDROP_INTENSITIES else DEFAULT_BACKDROP_INTENSITY
 	CicThemeType.set_active_palette(_ui_palette)
 
 
@@ -130,7 +136,7 @@ static func save_settings() -> bool:
 	if _dispatch_filters.is_empty():
 		_dispatch_filters = DEFAULT_DISPATCH_FILTERS.duplicate()
 	f.store_string(JSON.stringify({
-		"version": 11,
+		"version": 12,
 		"text_scale": _text_scale,
 		"sfx_volume": _sfx_volume,
 		"chatter_callouts": _chatter_callouts,
@@ -143,6 +149,7 @@ static func save_settings() -> bool:
 		"oni_dossier_banner_enabled": _oni_dossier_banner_enabled,
 		"ship_cad_enabled": _ship_cad_enabled,
 		"ship_render_mode": _ship_render_mode,
+		"backdrop_intensity": _backdrop_intensity,
 	}))
 	f.close()
 	return true
@@ -309,6 +316,31 @@ static func set_map_preset(p: String, persist: bool = true) -> String:
 	if persist:
 		save_settings()
 	return _map_preset
+
+
+static func backdrop_intensity() -> String:
+	if not _loaded:
+		load_settings()
+	return _backdrop_intensity
+
+
+static func set_backdrop_intensity(mode: String, persist: bool = true) -> String:
+	_loaded = true
+	var clean_m := mode.strip_edges().to_lower()
+	_backdrop_intensity = clean_m if clean_m in VALID_BACKDROP_INTENSITIES else DEFAULT_BACKDROP_INTENSITY
+	if persist:
+		save_settings()
+	return _backdrop_intensity
+
+
+static func backdrop_intensity_mult() -> float:
+	match backdrop_intensity():
+		"subtle":
+			return 0.55
+		"vivid":
+			return 1.38
+		_:
+			return 1.0
 
 
 static func ui_palette() -> String:

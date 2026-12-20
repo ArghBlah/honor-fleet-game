@@ -303,7 +303,7 @@ func _start_strategic_battle(enc: Dictionary) -> void:
 	var h_label := ", ".join(h_names)
 	# Build a tailored tactical system scenario using ScenarioData's canonical zones & terrain schema,
 	# plus Build 174 Orrery Sensor Satellite & Orbital Infrastructure carryover.
-	var dir_plan: Dictionary = g.FleetSyncType.compute_directional_zones(g.strategic_state, str(enc["system_id"]), pf_ids, hf_ids)
+	var dir_plan: Dictionary = g.FleetSyncType.compute_directional_zones(g.strategic_state, str(enc["system_id"]), pf_ids, hf_ids, enc)
 	var carryover: Dictionary = BattleCarryoverType.build_battle_carryover(g.strategic_state, enc, dir_plan)
 	var sc_terrain: Array = carryover.get("terrain", []) as Array
 	var carry_sats: Array = carryover.get("satellites", []) as Array
@@ -357,6 +357,7 @@ func _start_strategic_battle(enc: Dictionary) -> void:
 	for note_line in (carryover.get("summary_notes", PackedStringArray()) as PackedStringArray):
 		g._log(str(note_line))
 	g._update_contacts(0.01)
+	g._init_initial_bearing_intel(dir_plan)
 	# Build 124: Auto-assign each arriving strategic fleet to its own Unified Tactical Fleet / Control Group (1..9).
 	g.control_groups = {}
 	g.group_leads = {}

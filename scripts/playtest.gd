@@ -225,7 +225,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "231"
+const BUILD_LABEL := "232"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -633,6 +633,7 @@ var sat_btn: Button
 var silent_btn: Button
 var ai_last_seen := {}          # friendly ship id -> [position, velocity, game time] when the enemy last held it
 var ai_search_point = null      # where the enemy expects your fleet before it has ever seen it (Vector2 or null)
+var initial_bearing_intel: Dictionary = {}   # Build 232: intel bearing cone shown when starting out of sensor contact
 var mine_btn: Button
 var sweep_mine_btn: Button
 var minefields: Array = []      # minefields on the map, both sides (see _step_minefields)
@@ -863,6 +864,7 @@ func _ready() -> void:
 	settings_ui.scale_changed.connect(func(_s: float) -> void: strategic_bridge_ops._apply_ui_text_scale())
 	settings_ui.sfx_volume_changed.connect(func(_v: float) -> void: _sync_audio_volume_from_settings())
 	settings_ui.map_preset_changed.connect(_on_map_preset_changed)
+	settings_ui.backdrop_intensity_changed.connect(func(_m: String) -> void: queue_redraw())
 	settings_ui.ship_cad_changed.connect(func(_enabled: bool) -> void:
 		_sync_map_overlay_ui()
 		queue_redraw()
@@ -1187,8 +1189,55 @@ func _new_game() -> void:
 	# Enemy grades stay hidden until the battle ends.
 	_log("Enemy: %d ship%s. Crew quality unknown." % [hostiles.size(), "" if hostiles.size() == 1 else "s"])
 	_update_contacts(0.01)
+	_init_initial_bearing_intel()
 	_update_status()
 	queue_redraw()
+
+
+func _init_initial_bearing_intel(dir_plan: Dictionary = {}) -> void:
+	initial_bearing_intel = {"cleared": true}
+	var any_detected := false
+	var h_sum := Vector2.ZERO
+	var h_n := 0
+	for hs_item in hostiles:
+		var hs: Dictionary = hs_item
+		if not bool(hs.get("alive", false)):
+			continue
+		if bool(_detected_ship(hs)):
+			any_detected = true
+			break
+		h_sum += Vector2(hs["pos"])
+		h_n += 1
+	if any_detected or h_n == 0:
+		return
+	var f_sum := Vector2.ZERO
+	var f_n := 0
+	for fs_item in friendlies:
+		var fs: Dictionary = fs_item
+		if bool(fs.get("alive", false)):
+			f_sum += Vector2(fs["pos"])
+			f_n += 1
+	if f_n == 0:
+		return
+	var f_c: Vector2 = f_sum / float(f_n)
+	var h_c: Vector2 = h_sum / float(h_n)
+	var delta: Vector2 = h_c - f_c
+	var true_dist: float = delta.length()
+	if true_dist < 8.0:
+		return
+	var rng_i := RandomNumberGenerator.new()
+	rng_i.seed = hash("%d:%d:%d" % [roundi(f_c.x), roundi(h_c.x), h_n])
+	var scale_tier: String = str(dir_plan.get("scale_tier", "deep_space" if true_dist >= 210.0 else ("mid_system" if true_dist >= 145.0 else "close_orbit")))
+	var half_deg: float = 16.0 if scale_tier == "deep_space" else (13.0 if scale_tier == "mid_system" else 10.0)
+	var jitter_rad: float = deg_to_rad(rng_i.randf_range(-half_deg * 0.45, half_deg * 0.45))
+	var est_range: float = roundf((true_dist * rng_i.randf_range(0.92, 1.08)) / 10.0) * 10.0
+	initial_bearing_intel = {
+		"cleared": false,
+		"bearing": delta.angle() + jitter_rad,
+		"half_angle": deg_to_rad(half_deg),
+		"est_range": maxf(40.0, est_range),
+		"scale_tier": scale_tier,
+	}
 
 
 # ---------- setup (delegated to scripts/ui/tactical_hud_ops.gd, Build 162) ----------
@@ -5533,6 +5582,11 @@ func _step(dt: float) -> void:
 		var contact_dt := contact_update_accum
 		contact_update_accum = 0.0
 		_update_contacts(contact_dt)
+		if not bool(initial_bearing_intel.get("cleared", true)):
+			for hs_c in hostiles:
+				if bool((hs_c as Dictionary).get("alive", false)) and bool(_detected_ship(hs_c as Dictionary)):
+					initial_bearing_intel["cleared"] = true
+					break
 	_step_silence()
 	_step_stealth()
 	_step_qship_scans()

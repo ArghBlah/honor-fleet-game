@@ -126,6 +126,7 @@ func draw_map() -> void:
 		g.scenario_rt.draw_terrain_and_entities(mid_world, mid_screen, px, font)
 	g.sensor_assets_ops._draw_minefields(mid_world, mid_screen, px, font)
 	_draw_move_orders(mid_world, mid_screen, px, font)
+	_draw_initial_bearing_cone(mid_world, mid_screen, px, font)
 
 	var ship_trail_pts := PackedVector2Array()
 	var ship_trail_cols := PackedColorArray()
@@ -474,6 +475,47 @@ func draw_map() -> void:
 		g.titanic_vfx_layer.commit_frame()
 	if g.vector_vfx != null:
 		g.vector_vfx.sync_overlay(mid_world, mid_screen, px, map_h)
+
+
+func _draw_initial_bearing_cone(mid_world: Vector2, mid_screen: Vector2, px: float, font: Font) -> void:
+	if bool(g.replay_mode):
+		return
+	var intel_v: Variant = g.get("initial_bearing_intel")
+	if not (intel_v is Dictionary):
+		return
+	var intel: Dictionary = intel_v as Dictionary
+	if bool(intel.get("cleared", true)):
+		return
+	var f_sum := Vector2.ZERO
+	var f_n := 0
+	for s_item in (g.friendlies as Array):
+		var s: Dictionary = s_item
+		if bool(s.get("alive", false)):
+			f_sum += Vector2(s["pos"])
+			f_n += 1
+	if f_n == 0:
+		return
+	var origin_w: Vector2 = f_sum / float(f_n)
+	var origin_s: Vector2 = mid_screen + (origin_w - mid_world) * px
+	var bearing: float = float(intel.get("bearing", 0.0))
+	var half_a: float = float(intel.get("half_angle", 0.22))
+	var est_r: float = float(intel.get("est_range", 180.0))
+	var cone_r_px: float = clampf(est_r * px, 90.0, 560.0)
+	var poly := PackedVector2Array()
+	poly.append(origin_s)
+	var steps: int = 20
+	for i in range(steps + 1):
+		var a: float = bearing - half_a + (2.0 * half_a * float(i) / float(steps))
+		poly.append(origin_s + Vector2.from_angle(a) * cone_r_px)
+	g.draw_colored_polygon(poly, Color(0.28, 0.78, 0.92, 0.065))
+	var left_tip: Vector2 = origin_s + Vector2.from_angle(bearing - half_a) * cone_r_px
+	var right_tip: Vector2 = origin_s + Vector2.from_angle(bearing + half_a) * cone_r_px
+	g.draw_dashed_line(origin_s, left_tip, Color(0.45, 0.88, 1.0, 0.36), 1.2, 6.0)
+	g.draw_dashed_line(origin_s, right_tip, Color(0.45, 0.88, 1.0, 0.36), 1.2, 6.0)
+	g.draw_arc(origin_s, cone_r_px, bearing - half_a, bearing + half_a, 24, Color(1.0, 0.78, 0.34, 0.42), 1.4, true)
+	var lbl_pos: Vector2 = origin_s + Vector2.from_angle(bearing) * (cone_r_px * 0.62)
+	var lbl_txt: String = "INTEL EST. BEARING · ~%d hx (▶ To Contact / Probes)" % roundi(est_r)
+	g.draw_string(font, lbl_pos + Vector2(-96.0, -6.0), lbl_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.82, 0.94, 1.0, 0.82))
 
 
 func _draw_move_orders(mid_world: Vector2, mid_screen: Vector2, px: float, font: Font) -> void:

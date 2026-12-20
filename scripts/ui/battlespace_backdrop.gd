@@ -1,19 +1,21 @@
 extends RefCounted
-# Build 220: High-craft, scale-aware procedural battlespace backdrop & spectral starfield renderer.
-# Features 10 distinct planetary themes (domain-warped clouds, smoothstep biomes, ocean specular
-# glint, twilight terminator scattering, Jovian/Saturnian/Neptunian storm bands, volcanic night
-# fissures, cryo ridges, Cassini rings), 8 nebula/galactic palettes, optional binary stars &
-# distant star clusters, background parallax asteroid silhouettes, and a 3-layer spectral starfield.
-# All heavy procedural layers bake once per battle context into cached ImageTextures (~0.2 ms/frame).
+# Build 220 / Build 232: High-craft, scale-aware procedural battlespace backdrop & Honorverse vista renderer.
+# Features deep-contrast Homeworld-style painterly color-field nebulae (capped in luminance for CIC vector clarity),
+# above-the-ecliptic gas-giant ring horizons, wormhole junction grav-lensing shimmer, 3-layer craggy asteroid belts,
+# binary star twilight/accretion bands, live subtle orbital traffic corridors, 10 planetary themes, and a 3-layer
+# spectral starfield. All heavy procedural layers bake once per battle context into cached ImageTextures (~0.25 ms/frame).
 
 const SystemOrreryDataType = preload("res://scripts/strategic/system_orrery_data.gd")
+const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
 
-const NEBULA_W := 360
-const NEBULA_H := 202
+const NEBULA_W := 480
+const NEBULA_H := 270
 const STAR_W := 1280
 const STAR_H := 720
 const ASTEROID_W := 1024
 const ASTEROID_H := 576
+const VISTA_W := 640
+const VISTA_H := 360
 
 var _context_key: String = ""
 var _spec: Dictionary = {}
@@ -26,7 +28,12 @@ var _moon_tex: ImageTexture = null
 var _star_far_tex: ImageTexture = null
 var _star_mid_tex: ImageTexture = null
 var _star_near_tex: ImageTexture = null
+var _asteroid_far_tex: ImageTexture = null
 var _asteroid_tex: ImageTexture = null
+var _asteroid_near_tex: ImageTexture = null
+var _vista_ring_tex: ImageTexture = null
+var _vista_wh_tex: ImageTexture = null
+var _ambient_traffic: Array = []
 
 
 func draw_background(g: Control, g_size: Vector2, map_h: float, mid_world: Vector2, _px: float) -> void:
@@ -37,21 +44,25 @@ func draw_background(g: Control, g_size: Vector2, map_h: float, mid_world: Vecto
 		_context_key = key
 		_rebuild_for_context(g)
 
+	var bi_mult: float = GameSettingsType.backdrop_intensity_mult()
+	var neb_mod := Color(1.0, 1.0, 1.0, clampf(bi_mult, 0.45, 1.38))
+	var vista_mod := Color(1.0, 1.0, 1.0, clampf(0.65 + 0.35 * bi_mult, 0.55, 1.18))
+
 	# 1. Deep void base fill
-	var void_col: Color = _spec.get("void_color", Color(0.008, 0.012, 0.024, 1.0)) as Color
+	var void_col: Color = _spec.get("void_color", Color(0.007, 0.011, 0.022, 1.0)) as Color
 	g.draw_rect(Rect2(0.0, 0.0, g_size.x, map_h), void_col, true)
 
-	# 2. Multi-octave nebula & galactic dust band (subtle parallax)
+	# 2. Homeworld-style deep-contrast painterly nebula & galactic dust band (subtle parallax)
 	if _nebula_tex != null:
 		var neb_ox: float = clampf(-mid_world.x * 0.03, -g_size.x * 0.06, g_size.x * 0.06)
 		var neb_oy: float = clampf(-mid_world.y * 0.03, -map_h * 0.06, map_h * 0.06)
 		var neb_rect := Rect2(-g_size.x * 0.07 + neb_ox, -map_h * 0.07 + neb_oy, g_size.x * 1.14, map_h * 1.14)
-		g.draw_texture_rect(_nebula_tex, neb_rect, false)
+		g.draw_texture_rect(_nebula_tex, neb_rect, false, neb_mod)
 
 	# 3. Far spectral star dust layer (slow parallax)
 	_draw_tiled_layer(g, _star_far_tex, g_size.x, map_h, mid_world * 0.14)
 
-	# 4. Distant sun / binary companion corona glow
+	# 4. Distant sun / binary companion corona glow (+ subtle binary accretion bridge)
 	var min_dim: float = minf(g_size.x, map_h)
 	if _sun_tex != null:
 		var sun_anchor: Vector2 = _spec.get("sun_anchor", Vector2(0.86, 0.14)) as Vector2
@@ -61,17 +72,35 @@ func draw_background(g: Control, g_size: Vector2, map_h: float, mid_world: Vecto
 			clampf(-mid_world.x * 0.022, -g_size.x * 0.08, g_size.x * 0.08),
 			clampf(-mid_world.y * 0.022, -map_h * 0.08, map_h * 0.08)
 		)
-		g.draw_texture_rect(_sun_tex, Rect2(sun_pos - Vector2(sun_diam * 0.5, sun_diam * 0.5), Vector2(sun_diam, sun_diam)), false)
+		g.draw_texture_rect(_sun_tex, Rect2(sun_pos - Vector2(sun_diam * 0.5, sun_diam * 0.5), Vector2(sun_diam, sun_diam)), false, vista_mod)
 		if _sun2_tex != null:
 			var s2_off: Vector2 = _spec.get("sun2_offset", Vector2(-0.07, 0.05)) as Vector2
 			var s2_diam: float = sun_diam * 0.56
 			var s2_pos: Vector2 = sun_pos + Vector2(g_size.x * s2_off.x, map_h * s2_off.y)
-			g.draw_texture_rect(_sun2_tex, Rect2(s2_pos - Vector2(s2_diam * 0.5, s2_diam * 0.5), Vector2(s2_diam, s2_diam)), false)
+			var bridge_col: Color = (_spec.get("sun_color", Color(1.0, 0.88, 0.72)) as Color).lerp(_spec.get("sun2_color", Color(0.74, 0.88, 1.0)) as Color, 0.5)
+			g.draw_line(sun_pos, s2_pos, Color(bridge_col.r, bridge_col.g, bridge_col.b, clampf(0.11 * bi_mult, 0.04, 0.18)), maxf(2.0, min_dim * 0.012), true)
+			g.draw_texture_rect(_sun2_tex, Rect2(s2_pos - Vector2(s2_diam * 0.5, s2_diam * 0.5), Vector2(s2_diam, s2_diam)), false, vista_mod)
 
 	# 5. Mid spectral star layer
 	_draw_tiled_layer(g, _star_mid_tex, g_size.x, map_h, mid_world * 0.34)
 
-	# 6. Scale-appropriate celestial backdrop (giant orbital planet limb OR mid-system planet/ringed giant)
+	# 5b. Honorverse Wormhole Junction grav-lensing shimmer vista (when near a wormhole terminus)
+	if _vista_wh_tex != null:
+		var wh_anchor: Vector2 = _spec.get("wh_anchor", Vector2(0.74, 0.30)) as Vector2
+		var wh_diam: float = min_dim * 0.62
+		var wh_center := Vector2(g_size.x * wh_anchor.x, map_h * wh_anchor.y) + Vector2(
+			clampf(-mid_world.x * 0.038, -g_size.x * 0.10, g_size.x * 0.10),
+			clampf(-mid_world.y * 0.038, -map_h * 0.10, map_h * 0.10)
+		)
+		g.draw_texture_rect(_vista_wh_tex, Rect2(wh_center - Vector2(wh_diam * 0.5, wh_diam * 0.5), Vector2(wh_diam, wh_diam)), false, vista_mod)
+
+	# 6. Scale-appropriate celestial backdrop (ring horizon vista OR orbital planet limb / mid-system planet)
+	if _vista_ring_tex != null:
+		var rh_ox: float = clampf(-mid_world.x * 0.032, -g_size.x * 0.07, g_size.x * 0.07)
+		var rh_oy: float = clampf(-mid_world.y * 0.028, -map_h * 0.06, map_h * 0.06)
+		var rh_rect := Rect2(-g_size.x * 0.06 + rh_ox, -map_h * 0.05 + rh_oy, g_size.x * 1.12, map_h * 1.10)
+		g.draw_texture_rect(_vista_ring_tex, rh_rect, false, vista_mod)
+
 	if _planet_tex != null:
 		var p_anchor: Vector2 = _spec.get("planet_anchor", Vector2(0.18, 0.85)) as Vector2
 		var p_diam_frac: float = float(_spec.get("planet_diam_frac", 0.36))
@@ -84,7 +113,7 @@ func draw_background(g: Control, g_size: Vector2, map_h: float, mid_world: Vecto
 			clampf(-mid_world.y * p_parallax, -max_shift_y, max_shift_y)
 		)
 		var p_rect := Rect2(p_center - Vector2(p_diam * 0.5, p_diam * 0.5), Vector2(p_diam, p_diam))
-		g.draw_texture_rect(_planet_tex, p_rect, false)
+		g.draw_texture_rect(_planet_tex, p_rect, false, vista_mod)
 
 	if _moon_tex != null:
 		var m_anchor: Vector2 = _spec.get("moon_anchor", Vector2(0.32, 0.24)) as Vector2
@@ -94,11 +123,19 @@ func draw_background(g: Control, g_size: Vector2, map_h: float, mid_world: Vecto
 			clampf(-mid_world.x * m_parallax, -g_size.x * 0.20, g_size.x * 0.20),
 			clampf(-mid_world.y * m_parallax, -map_h * 0.20, map_h * 0.20)
 		)
-		g.draw_texture_rect(_moon_tex, Rect2(m_center - Vector2(m_diam * 0.5, m_diam * 0.5), Vector2(m_diam, m_diam)), false)
+		g.draw_texture_rect(_moon_tex, Rect2(m_center - Vector2(m_diam * 0.5, m_diam * 0.5), Vector2(m_diam, m_diam)), false, vista_mod)
 
-	# 7. Background parallax asteroid / debris silhouettes (clearly below tactical plane)
+	# 6b. Subtle distant orbital traffic corridor & station beacons in close-orbit inhabited systems
+	if not _ambient_traffic.is_empty():
+		_draw_ambient_traffic(g, g_size, map_h, mid_world, bi_mult)
+
+	# 7. 3-Layer background parallax craggy asteroid / belt silhouettes (clearly below tactical plane)
+	if _asteroid_far_tex != null:
+		_draw_tiled_layer(g, _asteroid_far_tex, g_size.x, map_h, mid_world * 0.12, Color(1.0, 1.0, 1.0, clampf(0.75 * bi_mult, 0.35, 1.0)))
 	if _asteroid_tex != null:
-		_draw_tiled_layer(g, _asteroid_tex, g_size.x, map_h, mid_world * 0.22)
+		_draw_tiled_layer(g, _asteroid_tex, g_size.x, map_h, mid_world * 0.24, Color(1.0, 1.0, 1.0, clampf(0.88 * bi_mult, 0.45, 1.15)))
+	if _asteroid_near_tex != null:
+		_draw_tiled_layer(g, _asteroid_near_tex, g_size.x, map_h, mid_world * 0.42, Color(1.0, 1.0, 1.0, clampf(0.82 * bi_mult, 0.40, 1.10)))
 
 	# 8. Near hero star layer (crisp foreground parallax stars with subtle diffraction)
 	_draw_tiled_layer(g, _star_near_tex, g_size.x, map_h, mid_world * 0.64)
@@ -156,13 +193,25 @@ func _rebuild_for_context(g: Control) -> void:
 	else:
 		_sun2_tex = null
 
+	var vista_mode: String = str(_spec.get("vista_mode", "standard"))
 	var has_planet: bool = bool(_spec.get("has_planet", false))
-	if has_planet:
-		var scale_tier: String = str(_spec.get("scale_tier", "mid_system"))
-		var tex_sz: int = 640 if scale_tier == "close_orbit" else 420
-		_planet_tex = _paint_planet(seed_val + 77, tex_sz, _spec)
-	else:
+
+	if vista_mode == "ring_horizon":
+		_vista_ring_tex = _paint_ring_horizon_vista(seed_val + 419, _spec)
 		_planet_tex = null
+	else:
+		_vista_ring_tex = null
+		if has_planet:
+			var scale_tier: String = str(_spec.get("scale_tier", "mid_system"))
+			var tex_sz: int = 640 if scale_tier == "close_orbit" else 420
+			_planet_tex = _paint_planet(seed_val + 77, tex_sz, _spec)
+		else:
+			_planet_tex = null
+
+	if vista_mode == "wormhole_junction" or bool(_spec.get("has_wormhole", false)):
+		_vista_wh_tex = _paint_wormhole_vista(seed_val + 617, _spec)
+	else:
+		_vista_wh_tex = null
 
 	if bool(_spec.get("has_moon", false)):
 		_moon_tex = _paint_moon(seed_val + 313, 144, _spec.get("light_dir", Vector2(0.75, -0.55)) as Vector2)
@@ -170,15 +219,76 @@ func _rebuild_for_context(g: Control) -> void:
 		_moon_tex = null
 
 	if bool(_spec.get("has_asteroids", false)):
-		_asteroid_tex = _paint_asteroid_belt(seed_val + 911, _spec.get("light_dir", Vector2(0.75, -0.55)) as Vector2, float(_spec.get("asteroid_density", 1.0)))
+		var l2: Vector2 = _spec.get("light_dir", Vector2(0.75, -0.55)) as Vector2
+		var dens: float = float(_spec.get("asteroid_density", 1.0))
+		_asteroid_far_tex = _paint_asteroid_belt_layer(seed_val + 881, l2, dens * 1.15, 0)
+		_asteroid_tex = _paint_asteroid_belt_layer(seed_val + 911, l2, dens, 1)
+		_asteroid_near_tex = _paint_asteroid_belt_layer(seed_val + 947, l2, dens * 0.72, 2)
 	else:
+		_asteroid_far_tex = null
 		_asteroid_tex = null
+		_asteroid_near_tex = null
+
+	_ambient_traffic.clear()
+	if str(_spec.get("scale_tier", "deep_space")) == "close_orbit" and bool(_spec.get("inhabited", false)):
+		_build_ambient_traffic(seed_val + 1237)
+
+
+func _build_ambient_traffic(seed_val: int) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_val
+	# Subtle distant freighter / shuttle drive plumes & faint orbital beacon strobes (alpha <= 0.22)
+	for _i in range(10):
+		var lane_y: float = rng.randf_range(0.14, 0.86)
+		var dir_x: float = 1.0 if rng.randf() < 0.5 else -1.0
+		_ambient_traffic.append({
+			"kind": "ship",
+			"x0": rng.randf_range(0.0, 1.0),
+			"y0": lane_y,
+			"vx": dir_x * rng.randf_range(0.0025, 0.0065),
+			"vy": rng.randf_range(-0.0008, 0.0008),
+			"phase": rng.randf_range(0.0, 100.0),
+			"warm": rng.randf() < 0.45,
+		})
+	for _b in range(4):
+		_ambient_traffic.append({
+			"kind": "beacon",
+			"x0": rng.randf_range(0.12, 0.88),
+			"y0": rng.randf_range(0.16, 0.84),
+			"phase": rng.randf_range(0.0, TAU),
+			"period": rng.randf_range(2.6, 4.4),
+		})
+
+
+func _draw_ambient_traffic(g: Control, g_size: Vector2, map_h: float, mid_world: Vector2, bi_mult: float) -> void:
+	var t_s: float = float(Time.get_ticks_msec()) * 0.001
+	var alpha_cap: float = clampf(0.18 * bi_mult, 0.06, 0.22)
+	var par_x: float = clampf(-mid_world.x * 0.04, -g_size.x * 0.08, g_size.x * 0.08)
+	var par_y: float = clampf(-mid_world.y * 0.04, -map_h * 0.08, map_h * 0.08)
+	for item_v in _ambient_traffic:
+		var item: Dictionary = item_v as Dictionary
+		if str(item["kind"]) == "ship":
+			var sx: float = fposmod(float(item["x0"]) + float(item["vx"]) * (t_s + float(item["phase"])), 1.0) * g_size.x + par_x
+			var sy: float = fposmod(float(item["y0"]) + float(item["vy"]) * (t_s + float(item["phase"])), 1.0) * map_h + par_y
+			var col := Color(0.95, 0.78, 0.52, alpha_cap) if bool(item["warm"]) else Color(0.56, 0.84, 1.0, alpha_cap)
+			var tail_dir := Vector2(-signf(float(item["vx"])) * 8.0, 0.0)
+			g.draw_line(Vector2(sx, sy), Vector2(sx, sy) + tail_dir, Color(col.r, col.g, col.b, alpha_cap * 0.55), 1.0, true)
+			g.draw_circle(Vector2(sx, sy), 1.35, col)
+		else:
+			var bx: float = float(item["x0"]) * g_size.x + par_x
+			var by: float = float(item["y0"]) * map_h + par_y
+			var pulse: float = pow(0.5 + 0.5 * sin(t_s * (TAU / float(item["period"])) + float(item["phase"])), 4.0)
+			if pulse > 0.12:
+				var ba: float = alpha_cap * pulse
+				g.draw_circle(Vector2(bx, by), 2.8, Color(0.45, 0.85, 1.0, ba * 0.45))
+				g.draw_circle(Vector2(bx, by), 1.2, Color(0.85, 0.96, 1.0, ba))
 
 
 func _classify_context(g: Control) -> Dictionary:
 	var scale_tier: String = "deep_space"
 	var has_nebula: bool = false
 	var has_asteroids: bool = false
+	var has_wormhole: bool = false
 	var inhabited: bool = false
 	var star_type: String = "G"
 	var seed_str: String = _context_key
@@ -216,7 +326,6 @@ func _classify_context(g: Control) -> Dictionary:
 			scale_tier = "close_orbit"
 		else:
 			scale_tier = "mid_system"
-		# Build 222: Inspect the real Orrery layout at the exact fleet contact coordinate
 		var terrain_sys: String = str(sys.get("terrain", "open")).to_lower()
 		if terrain_sys.find("nebula") >= 0 or terrain_sys.find("dust") >= 0:
 			has_nebula = true
@@ -232,6 +341,8 @@ func _classify_context(g: Control) -> Dictionary:
 					has_asteroids = true
 				if bool(local_override.get("has_nebula", false)):
 					has_nebula = true
+				if bool(local_override.get("has_wormhole", false)):
+					has_wormhole = true
 				if local_override.has("inhabited"):
 					inhabited = bool(local_override["inhabited"])
 				if str(local_override.get("planet_style", "")) != "":
@@ -255,14 +366,15 @@ func _classify_context(g: Control) -> Dictionary:
 						has_jump_t = true
 					elif kind_s == "nebula":
 						has_nebula = true
-					elif kind_s == "asteroids":
+					elif kind_s == "asteroid" or kind_s == "asteroids":
 						has_asteroids = true
 		if blob.find("nebula") >= 0 or blob.find("dust") >= 0:
 			has_nebula = true
 		if blob.find("asteroid") >= 0 or blob.find("belt") >= 0 or blob.find("debris") >= 0 or blob.find("silesia") >= 0:
 			has_asteroids = true
+		if has_jump_t or blob.find("wormhole") >= 0 or blob.find("junction") >= 0 or blob.find("terminus") >= 0:
+			has_wormhole = true
 		if blob.find("basilisk") >= 0:
-			# Medusa (Basilisk II): lush amber-clouded frontier world in close orbit
 			scale_tier = "close_orbit"
 			inhabited = true
 			forced_style = "terran_manticore"
@@ -348,7 +460,7 @@ func _classify_context(g: Control) -> Dictionary:
 	if scale_tier == "close_orbit":
 		planet_diam_frac = rng.randf_range(1.42, 1.78)
 		planet_parallax = 0.022
-		has_rings = bool(local_override["has_rings"]) if local_override.has("has_rings") else (rng.randf() < 0.22)
+		has_rings = bool(local_override["has_rings"]) if local_override.has("has_rings") else (rng.randf() < 0.24)
 		has_moon = bool(local_override["has_moon"]) if local_override.has("has_moon") else (rng.randf() < 0.55)
 		if forced_style != "":
 			planet_style = forced_style
@@ -363,7 +475,7 @@ func _classify_context(g: Control) -> Dictionary:
 	elif scale_tier == "mid_system":
 		planet_diam_frac = rng.randf_range(0.28, 0.44)
 		planet_parallax = 0.048
-		has_rings = bool(local_override["has_rings"]) if local_override.has("has_rings") else (rng.randf() < 0.58)
+		has_rings = bool(local_override["has_rings"]) if local_override.has("has_rings") else (rng.randf() < 0.62)
 		has_moon = bool(local_override["has_moon"]) if local_override.has("has_moon") else (rng.randf() < 0.65)
 		if forced_style != "":
 			planet_style = forced_style
@@ -379,7 +491,7 @@ func _classify_context(g: Control) -> Dictionary:
 		has_planet = rng.randf() < 0.52
 		planet_diam_frac = rng.randf_range(0.11, 0.18)
 		planet_parallax = 0.032
-		has_rings = has_planet and (rng.randf() < 0.50)
+		has_rings = has_planet and (rng.randf() < 0.55)
 		has_moon = false
 		var deep_styles: Array[String] = [
 			"neptunian_cobalt", "saturnian_gold", "jovian_amber",
@@ -387,24 +499,40 @@ func _classify_context(g: Control) -> Dictionary:
 		]
 		planet_style = deep_styles[rng.randi_range(0, deep_styles.size() - 1)]
 
-	# 8 rich cosmic nebula palettes (deep & low-luminance so tactical ships & vectors stay razor-sharp)
+	# Select Honorverse vista mode:
+	# - ring_horizon: above-the-ecliptic ringed gas/ice giant horizon with sweeping perspective ring plane
+	# - wormhole_junction: grav-lensing shimmer near wormhole terminus / jump point
+	# - standard: classic planet + deep-contrast painterly nebula
+	var is_gas_style: bool = planet_style in ["saturnian_gold", "jovian_amber", "neptunian_cobalt", "emerald_giant"]
+	var vista_mode: String = "standard"
+	if has_wormhole:
+		vista_mode = "wormhole_junction"
+	elif has_planet and has_rings and is_gas_style and (scale_tier == "mid_system" or scale_tier == "close_orbit"):
+		vista_mode = "ring_horizon"
+
+	# 8 Homeworld-inspired rich cosmic color-field palettes (saturated deep tones, strict CIC luminance cap)
 	var neb_palettes: Array = [
-		[Color(0.05, 0.16, 0.30), Color(0.16, 0.08, 0.26), Color(0.08, 0.18, 0.24)], # Sapphire & Nebula Violet
-		[Color(0.05, 0.20, 0.24), Color(0.24, 0.14, 0.06), Color(0.10, 0.16, 0.26)], # Carina Teal & Gold Dust
-		[Color(0.14, 0.08, 0.25), Color(0.25, 0.08, 0.15), Color(0.08, 0.12, 0.26)], # Orion Violet & Rose
-		[Color(0.06, 0.18, 0.18), Color(0.08, 0.12, 0.28), Color(0.16, 0.20, 0.14)], # Veil Emerald & Indigo
-		[Color(0.20, 0.07, 0.12), Color(0.06, 0.14, 0.28), Color(0.22, 0.14, 0.08)], # Trifid Crimson & Cobalt
-		[Color(0.18, 0.11, 0.06), Color(0.10, 0.08, 0.20), Color(0.14, 0.16, 0.22)], # Horsehead Amber & Smoke
-		[Color(0.04, 0.12, 0.24), Color(0.06, 0.18, 0.28), Color(0.08, 0.10, 0.20)], # Manticore Deep Azure
-		[Color(0.06, 0.08, 0.15), Color(0.10, 0.08, 0.14), Color(0.08, 0.11, 0.18)], # Quiet Interstellar Void
+		[Color(0.05, 0.18, 0.36), Color(0.18, 0.08, 0.30), Color(0.08, 0.22, 0.30)], # Homeworld Sapphire & Violet
+		[Color(0.04, 0.22, 0.26), Color(0.28, 0.14, 0.05), Color(0.10, 0.18, 0.28)], # Carina Teal & Burnished Gold
+		[Color(0.18, 0.07, 0.28), Color(0.30, 0.08, 0.16), Color(0.08, 0.14, 0.30)], # Hiigara Crimson & Indigo
+		[Color(0.05, 0.22, 0.20), Color(0.08, 0.13, 0.32), Color(0.18, 0.24, 0.14)], # Veil Emerald & Deep Cobalt
+		[Color(0.26, 0.09, 0.06), Color(0.06, 0.15, 0.30), Color(0.26, 0.16, 0.07)], # Kharak Ochre & Void Blue
+		[Color(0.22, 0.12, 0.05), Color(0.12, 0.08, 0.24), Color(0.16, 0.18, 0.24)], # Horsehead Amber & Smoke
+		[Color(0.04, 0.14, 0.28), Color(0.06, 0.22, 0.32), Color(0.09, 0.12, 0.24)], # Manticore Deep Azure
+		[Color(0.06, 0.09, 0.18), Color(0.12, 0.09, 0.18), Color(0.09, 0.13, 0.22)], # Quiet Interstellar Void
 	]
 	var pal: Array = neb_palettes[rng.randi_range(0, neb_palettes.size() - 1)] as Array
-	var neb_strength: float = 0.56 if has_nebula else (0.36 if scale_tier == "deep_space" else 0.26)
+	var neb_strength: float = 0.62 if has_nebula else (0.44 if scale_tier == "deep_space" else 0.32)
+
+	var wh_anchor := Vector2(0.76, 0.28) if sun_anchor.x < 0.5 else Vector2(0.24, 0.28)
 
 	return {
 		"seed": seed_val,
 		"scale_tier": scale_tier,
-		"void_color": Color(0.007, 0.011, 0.022, 1.0),
+		"vista_mode": vista_mode,
+		"has_wormhole": has_wormhole,
+		"wh_anchor": wh_anchor,
+		"void_color": Color(0.006, 0.010, 0.020, 1.0),
 		"neb_col_a": pal[0] as Color,
 		"neb_col_b": pal[1] as Color,
 		"neb_col_band": pal[2] as Color,
@@ -417,7 +545,7 @@ func _classify_context(g: Control) -> Dictionary:
 		"sun2_color": sun2_col,
 		"sun2_offset": Vector2(rng.randf_range(-0.08, 0.08), rng.randf_range(0.04, 0.09)),
 		"sun_size_frac": 0.42 if scale_tier != "deep_space" else 0.34,
-		"sun_intensity": 0.58 if scale_tier != "deep_space" else 0.40,
+		"sun_intensity": 0.58 if scale_tier != "deep_space" else 0.42,
 		"light_dir": light_dir,
 		"has_planet": has_planet,
 		"planet_anchor": planet_anchor,
@@ -550,32 +678,44 @@ func _blend_pixel_wrap(img: Image, x: int, y: int, src: Color) -> void:
 
 
 func _paint_nebula_and_galaxy(seed_val: int, spec: Dictionary) -> ImageTexture:
+	# Homeworld-inspired deep-contrast painterly color-field nebula with directional star-glow
+	# rim lighting and dark dust lanes, strictly capped in luminance for CIC vector clarity.
 	var n_main := FastNoiseLite.new()
 	n_main.seed = seed_val
 	n_main.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
 	n_main.fractal_type = FastNoiseLite.FRACTAL_FBM
 	n_main.fractal_octaves = 4
-	n_main.frequency = 0.013
+	n_main.frequency = 0.009
 
 	var n_detail := FastNoiseLite.new()
 	n_detail.seed = seed_val + 409
 	n_detail.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
 	n_detail.fractal_type = FastNoiseLite.FRACTAL_FBM
-	n_detail.fractal_octaves = 3
-	n_detail.frequency = 0.026
+	n_detail.fractal_octaves = 4
+	n_detail.frequency = 0.020
+
+	var n_ridge := FastNoiseLite.new()
+	n_ridge.seed = seed_val + 733
+	n_ridge.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	n_ridge.fractal_type = FastNoiseLite.FRACTAL_RIDGED
+	n_ridge.fractal_octaves = 3
+	n_ridge.frequency = 0.015
 
 	var img_n1: Image = n_main.get_image(NEBULA_W, NEBULA_H)
 	var img_n2: Image = n_detail.get_image(NEBULA_W, NEBULA_H)
+	var img_n3: Image = n_ridge.get_image(NEBULA_W, NEBULA_H)
 	var out := Image.create_empty(NEBULA_W, NEBULA_H, false, Image.FORMAT_RGBA8)
 
-	var col_a: Color = spec.get("neb_col_a", Color(0.06, 0.16, 0.30)) as Color
-	var col_b: Color = spec.get("neb_col_b", Color(0.16, 0.08, 0.26)) as Color
-	var band_col: Color = spec.get("neb_col_band", Color(0.10, 0.16, 0.26)) as Color
-	var strength: float = float(spec.get("neb_strength", 0.34))
+	var col_a: Color = spec.get("neb_col_a", Color(0.05, 0.18, 0.34)) as Color
+	var col_b: Color = spec.get("neb_col_b", Color(0.18, 0.08, 0.28)) as Color
+	var band_col: Color = spec.get("neb_col_band", Color(0.10, 0.18, 0.28)) as Color
+	var sun_col: Color = spec.get("sun_color", Color(1.0, 0.90, 0.72)) as Color
+	var sun_anchor: Vector2 = spec.get("sun_anchor", Vector2(0.86, 0.14)) as Vector2
+	var strength: float = float(spec.get("neb_strength", 0.38))
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed_val + 17
-	var band_slope: float = rng.randf_range(-0.62, 0.62)
-	var band_offset: float = rng.randf_range(0.30, 0.70)
+	var band_slope: float = rng.randf_range(-0.58, 0.58)
+	var band_offset: float = rng.randf_range(0.28, 0.72)
 
 	for y in range(NEBULA_H):
 		var vy: float = float(y) / float(NEBULA_H)
@@ -583,22 +723,199 @@ func _paint_nebula_and_galaxy(seed_val: int, spec: Dictionary) -> ImageTexture:
 			var vx: float = float(x) / float(NEBULA_W)
 			var f1: float = img_n1.get_pixel(x, y).r
 			var f2: float = img_n2.get_pixel(x, y).r
+			var f3: float = img_n3.get_pixel(x, y).r
 
-			var band_y: float = band_offset + (vx - 0.5) * band_slope + (f1 - 0.5) * 0.12
+			# Sweeping painterly galactic dust band
+			var band_y: float = band_offset + (vx - 0.5) * band_slope + (f1 - 0.5) * 0.15
 			var band_dist: float = absf(vy - band_y)
-			var band_glow: float = exp(-band_dist * band_dist * 16.0) * (0.40 + 0.60 * f2) * 0.26
+			var band_glow: float = exp(-band_dist * band_dist * 14.0) * (0.38 + 0.62 * f2) * 0.30
 
-			var cloud_a: float = smoothstep(0.32, 0.84, f1) * strength
-			var cloud_b: float = smoothstep(0.40, 0.88, f2) * strength * 0.82
-			var dust_cut: float = clampf(1.0 - maxf(0.0, (0.40 - f1) * 1.9), 0.32, 1.0)
+			# Bold color-field clouds + dark absorption rifts for deep Homeworld contrast
+			var cloud_a: float = smoothstep(0.28, 0.84, f1) * strength
+			var cloud_b: float = smoothstep(0.36, 0.88, f2) * strength * 0.86
+			var filament: float = smoothstep(0.62, 0.94, f3) * strength * 0.52
+			var dust_cut: float = clampf(1.0 - maxf(0.0, (0.42 - f1) * 2.15), 0.24, 1.0)
 
-			var r: float = (col_a.r * cloud_a + col_b.r * cloud_b + band_col.r * band_glow) * dust_cut
-			var g_c: float = (col_a.g * cloud_a + col_b.g * cloud_b + band_col.g * band_glow) * dust_cut
-			var b: float = (col_a.b * cloud_a + col_b.b * cloud_b + band_col.b * band_glow) * dust_cut
-			var a: float = clampf((cloud_a + cloud_b * 0.88 + band_glow) * dust_cut, 0.0, 0.72)
-			out.set_pixel(x, y, Color(clampf(r, 0.0, 1.0), clampf(g_c, 0.0, 1.0), clampf(b, 0.0, 1.0), a))
+			# Subtle directional star-glow rim lighting on filament edges near the system star
+			var d_sun: float = Vector2(vx, vy).distance_to(sun_anchor)
+			var star_rim: float = exp(-d_sun * 2.2) * filament * 0.32
+
+			var r: float = (col_a.r * cloud_a + col_b.r * cloud_b + band_col.r * band_glow + sun_col.r * star_rim) * dust_cut
+			var g_c: float = (col_a.g * cloud_a + col_b.g * cloud_b + band_col.g * band_glow + sun_col.g * star_rim) * dust_cut
+			var b: float = (col_a.b * cloud_a + col_b.b * cloud_b + band_col.b * band_glow + sun_col.b * star_rim) * dust_cut
+
+			# Strict CIC luminance ceiling so tactical vector ships/missiles never wash out
+			var lum: float = r * 0.299 + g_c * 0.587 + b * 0.114
+			if lum > 0.24:
+				var sc_lum: float = 0.24 / lum
+				r *= sc_lum
+				g_c *= sc_lum
+				b *= sc_lum
+			var a: float = clampf((cloud_a + cloud_b * 0.84 + band_glow + filament * 0.45) * dust_cut, 0.0, 0.76)
+			out.set_pixel(x, y, Color(clampf(r, 0.0, 0.42), clampf(g_c, 0.0, 0.42), clampf(b, 0.0, 0.46), a))
 
 	return ImageTexture.create_from_image(out)
+
+
+func _paint_ring_horizon_vista(seed_val: int, spec: Dictionary) -> ImageTexture:
+	# Above-the-ecliptic gas-giant horizon vista: towering curved planetary limb below/beside
+	# the battlespace with a sweeping perspective translucent multi-band ring plane + icy dust shimmer.
+	var img := Image.create_empty(VISTA_W, VISTA_H, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0.0, 0.0, 0.0, 0.0))
+
+	var style: String = str(spec.get("planet_style", "saturnian_gold"))
+	var deep_c := Color(0.28, 0.24, 0.16)
+	var mid_c := Color(0.58, 0.50, 0.36)
+	var high_c := Color(0.76, 0.68, 0.52)
+	var atmo_c := Color(0.88, 0.78, 0.52)
+	var ring_c := Color(0.80, 0.74, 0.60)
+	match style:
+		"jovian_amber":
+			deep_c = Color(0.26, 0.14, 0.10)
+			mid_c = Color(0.54, 0.34, 0.20)
+			high_c = Color(0.74, 0.56, 0.40)
+			atmo_c = Color(0.90, 0.66, 0.40)
+			ring_c = Color(0.74, 0.64, 0.52)
+		"neptunian_cobalt":
+			deep_c = Color(0.05, 0.14, 0.34)
+			mid_c = Color(0.12, 0.30, 0.58)
+			high_c = Color(0.28, 0.56, 0.80)
+			atmo_c = Color(0.36, 0.78, 1.00)
+			ring_c = Color(0.58, 0.76, 0.90)
+		"emerald_giant":
+			deep_c = Color(0.04, 0.18, 0.22)
+			mid_c = Color(0.10, 0.36, 0.38)
+			high_c = Color(0.28, 0.58, 0.56)
+			atmo_c = Color(0.32, 0.86, 0.78)
+			ring_c = Color(0.62, 0.82, 0.80)
+
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_val
+	var flip_x: bool = rng.randf() < 0.5
+	var cx: float = float(VISTA_W) * (0.86 if flip_x else 0.14)
+	var cy: float = float(VISTA_H) * 1.38
+	var p_rad: float = float(VISTA_H) * 0.96
+	var tilt: float = rng.randf_range(-0.14, -0.05) if not flip_x else rng.randf_range(0.05, 0.14)
+	var cos_t: float = cos(tilt)
+	var sin_t: float = sin(tilt)
+	var l2: Vector2 = (spec.get("light_dir", Vector2(0.75, -0.55)) as Vector2).normalized()
+	var light3 := Vector3(l2.x, l2.y, 0.42).normalized()
+
+	var n_band := FastNoiseLite.new()
+	n_band.seed = seed_val + 31
+	n_band.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	n_band.fractal_type = FastNoiseLite.FRACTAL_FBM
+	n_band.fractal_octaves = 4
+	n_band.frequency = 0.018
+	var band_img: Image = n_band.get_image(VISTA_W, VISTA_H)
+
+	var ring_in: float = p_rad * 1.14
+	var ring_out: float = p_rad * 2.18
+
+	for y in range(VISTA_H):
+		for x in range(VISTA_W):
+			var dx: float = float(x) + 0.5 - cx
+			var dy: float = float(y) + 0.5 - cy
+			var dist: float = sqrt(dx * dx + dy * dy)
+			var out_c := Color(0.0, 0.0, 0.0, 0.0)
+
+			# Sweeping perspective ring plane (viewed from slightly above the ecliptic)
+			var rx: float = dx * cos_t - dy * sin_t
+			var ry: float = dx * sin_t + dy * cos_t
+			var r_ellip: float = sqrt(rx * rx + (ry * 3.85) * (ry * 3.85))
+			var has_ring_px: bool = false
+			var ring_front: bool = ry > -p_rad * 0.16
+			var ring_col := Color(0.0, 0.0, 0.0, 0.0)
+			if r_ellip >= ring_in and r_ellip <= ring_out:
+				var tr: float = (r_ellip - ring_in) / maxf(1.0, ring_out - ring_in)
+				var b_wave: float = 0.48 + 0.28 * sin(tr * 46.0) + 0.16 * cos(tr * 112.0) + 0.08 * sin(tr * 210.0)
+				var cassini: float = 0.12 if (tr > 0.52 and tr < 0.60) else (0.35 if (tr > 0.24 and tr < 0.27) else 1.0)
+				var edge_f: float = sin(clampf(tr, 0.0, 1.0) * PI)
+				var grain: float = 0.85 + 0.30 * _hash_2d(x, y, seed_val + 77)
+				var ra: float = clampf(b_wave * cassini * edge_f * grain * 0.44, 0.0, 0.56)
+				if ra > 0.012:
+					var proj_l: float = dx * l2.x + dy * l2.y
+					var perp_l: float = absf(-dx * l2.y + dy * l2.x)
+					var in_sh: bool = proj_l < 0.0 and perp_l < p_rad * 0.96
+					var sh: float = 0.18 if in_sh else 0.82
+					ring_col = Color(ring_c.r * sh, ring_c.g * sh, ring_c.b * sh, ra)
+					has_ring_px = true
+
+			if has_ring_px and not ring_front:
+				out_c = ring_col
+
+			# Soft outer atmospheric horizon glow
+			if dist > p_rad * 0.98 and dist < p_rad * 1.12:
+				var ht: float = clampf((dist - p_rad * 0.98) / (p_rad * 0.14), 0.0, 1.0)
+				var glow: float = pow(1.0 - ht, 2.7)
+				var ddot: float = clampf((dx * l2.x + dy * l2.y) / maxf(1.0, dist) * 0.55 + 0.50, 0.10, 1.0)
+				out_c = _alpha_over(Color(atmo_c.r, atmo_c.g, atmo_c.b, glow * ddot * 0.44), out_c)
+
+			# Giant planetary limb
+			if dist <= p_rad:
+				var nx: float = dx / p_rad
+				var ny: float = dy / p_rad
+				var nz: float = sqrt(maxf(0.0, 1.0 - nx * nx - ny * ny))
+				var nv: float = band_img.get_pixel(x, y).r
+				var lat_b: float = (ny * 10.5) + (nv - 0.5) * 1.55
+				var bw1: float = 0.5 + 0.5 * sin(lat_b * PI)
+				var bw2: float = 0.5 + 0.5 * cos(lat_b * 2.2 * PI + nv * 2.4)
+				var surf: Color = deep_c.lerp(mid_c, bw1).lerp(high_c, smoothstep(0.35, 0.85, bw2) * 0.65)
+				var ndotl: float = Vector3(nx, ny, nz).dot(light3)
+				var lit: float = 0.045 + smoothstep(-0.14, 0.78, ndotl) * 0.72
+				var shaded := Color(surf.r * lit, surf.g * lit, surf.b * lit, 1.0)
+				var fres: float = pow(1.0 - nz, 2.6)
+				shaded = shaded.lerp(atmo_c, clampf(fres * clampf(ndotl + 0.36, 0.08, 1.0) * 0.68, 0.0, 0.74))
+				shaded.a = clampf((p_rad - dist) * 0.85, 0.0, 1.0)
+				out_c = _alpha_over(shaded, out_c)
+
+			if has_ring_px and ring_front:
+				out_c = _alpha_over(ring_col, out_c)
+
+			img.set_pixel(x, y, out_c)
+
+	return ImageTexture.create_from_image(img)
+
+
+func _paint_wormhole_vista(seed_val: int, spec: Dictionary) -> ImageTexture:
+	# Subtle concentric grav-lensing shimmer & warped starlight halo for Honorverse wormhole junctions.
+	var sz: int = 256
+	var img := Image.create_empty(sz, sz, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0.0, 0.0, 0.0, 0.0))
+	var half: float = float(sz) * 0.5
+	var n_wh := FastNoiseLite.new()
+	n_wh.seed = seed_val
+	n_wh.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	n_wh.fractal_type = FastNoiseLite.FRACTAL_FBM
+	n_wh.fractal_octaves = 3
+	n_wh.frequency = 0.035
+	var n_img: Image = n_wh.get_image(sz, sz)
+	var col_core := Color(0.46, 0.86, 1.0)
+	var col_outer := Color(0.42, 0.32, 0.86)
+	var _unused: Variant = spec
+
+	for y in range(sz):
+		for x in range(sz):
+			var dx: float = (float(x) + 0.5 - half) / half
+			var dy: float = (float(y) + 0.5 - half) / half
+			var d: float = sqrt(dx * dx + dy * dy)
+			if d >= 1.0:
+				continue
+			var ang: float = atan2(dy, dx)
+			var nv: float = n_img.get_pixel(x, y).r
+			# Concentric gravitic lensing ripples + Einstein ring
+			var einstein: float = exp(-pow((d - 0.34) / 0.048, 2.0)) * 0.42
+			var ripple1: float = exp(-pow((d - 0.56) / 0.065, 2.0)) * (0.20 + 0.14 * sin(ang * 5.0 + nv * 4.0))
+			var ripple2: float = exp(-pow((d - 0.78) / 0.080, 2.0)) * 0.12
+			var void_well: float = smoothstep(0.28, 0.12, d) * 0.58
+			var glow: float = clampf((einstein + ripple1 + ripple2) * (0.72 + 0.45 * nv), 0.0, 0.52)
+			var mix_c: Color = col_core.lerp(col_outer, smoothstep(0.30, 0.82, d))
+			var out_c := Color(mix_c.r, mix_c.g, mix_c.b, glow)
+			if void_well > 0.01:
+				out_c = _alpha_over(Color(0.005, 0.009, 0.022, void_well), out_c)
+			img.set_pixel(x, y, out_c)
+
+	return ImageTexture.create_from_image(img)
 
 
 func _paint_sun_corona(sun_col: Color, intensity: float) -> ImageTexture:
@@ -665,7 +982,6 @@ func _paint_planet(seed_val: int, sz: int, spec: Dictionary) -> ImageTexture:
 	var half: float = float(sz) * 0.5
 	var p_rad: float = half * radius_frac
 
-	# Generate 3 seamless/rich C++ noise maps at full resolution for crisp domain-warped shading
 	var n_map_w: int = 256
 	var n_map_h: int = 256
 	var nw_f: float = float(n_map_w)
@@ -699,7 +1015,6 @@ func _paint_planet(seed_val: int, sz: int, spec: Dictionary) -> ImageTexture:
 	var det_img: Image = n_detail.get_image(n_map_w, n_map_h)
 	var cloud_img: Image = n_cloud.get_image(n_map_w, n_map_h)
 
-	# Theme palettes
 	var deep_c := Color(0.03, 0.11, 0.25)
 	var shallow_c := Color(0.07, 0.24, 0.42)
 	var land_low := Color(0.13, 0.27, 0.18)
@@ -811,7 +1126,6 @@ func _paint_planet(seed_val: int, sz: int, spec: Dictionary) -> ImageTexture:
 			atmo_c = Color(0.56, 0.84, 1.00)
 			twilight_c = Color(0.42, 0.62, 0.82)
 		_:
-			# terran_manticore
 			pass
 
 	var cos_t: float = cos(ring_tilt)
@@ -828,7 +1142,6 @@ func _paint_planet(seed_val: int, sz: int, spec: Dictionary) -> ImageTexture:
 
 			var out_c := Color(0.0, 0.0, 0.0, 0.0)
 
-			# Ring calculation (back half behind planet, front half in front)
 			var has_ring_px: bool = false
 			var ring_front: bool = false
 			var ring_px_col := Color(0.0, 0.0, 0.0, 0.0)
@@ -854,7 +1167,6 @@ func _paint_planet(seed_val: int, sz: int, spec: Dictionary) -> ImageTexture:
 			if has_ring_px and not ring_front:
 				out_c = ring_px_col
 
-			# Soft outer Rayleigh + Mie atmospheric halo
 			if dist > p_rad * 0.97 and dist < p_rad * 1.17:
 				var h_t: float = clampf((dist - p_rad * 0.97) / (p_rad * 0.20), 0.0, 1.0)
 				var glow: float = pow(1.0 - h_t, 2.8)
@@ -862,20 +1174,17 @@ func _paint_planet(seed_val: int, sz: int, spec: Dictionary) -> ImageTexture:
 				var a_halo := Color(atmo_c.r, atmo_c.g, atmo_c.b, glow * dir_dot * 0.50)
 				out_c = _alpha_over(a_halo, out_c)
 
-			# Planet sphere surface
 			if dist <= p_rad:
 				var nx: float = px_f / p_rad
 				var ny: float = py_f / p_rad
 				var nz: float = sqrt(maxf(0.0, 1.0 - nx * nx - ny * ny))
 				var norm := Vector3(nx, ny, nz)
 
-				# True spherical longitude/latitude projection (eliminates flat orthographic stretching)
 				var lon_u: float = atan2(nx, nz) / TAU + 0.5 + spin_off
 				var lat_v: float = asin(clampf(ny, -1.0, 1.0)) / PI + 0.5
 
 				var n_base: float = _sample_bilinear(surf_img, lon_u, lat_v, nw_f, nh_f)
 				var n_fine: float = _sample_bilinear(det_img, lon_u * 1.8, lat_v * 1.8, nw_f, nh_f)
-				# Domain-warped cloud sampling for realistic swirling weather fronts
 				var warp_u: float = lon_u + (n_base - 0.5) * 0.14
 				var warp_v: float = clampf(lat_v + (n_fine - 0.5) * 0.10, 0.0, 1.0)
 				var c_val: float = _sample_bilinear(cloud_img, warp_u, warp_v, nw_f, nh_f)
@@ -885,14 +1194,12 @@ func _paint_planet(seed_val: int, sz: int, spec: Dictionary) -> ImageTexture:
 				var is_ocean: bool = false
 
 				if is_gas:
-					# Multi-band turbulent gas giant with smooth swirling eddies
 					var lat_band: float = lat_v * 11.5 + (n_base - 0.5) * 1.65 + (n_fine - 0.5) * 0.55
 					var b1: float = 0.5 + 0.5 * sin(lat_band * PI)
 					var b2: float = 0.5 + 0.5 * cos(lat_band * 2.3 * PI + n_base * 3.0)
 					surf_col = deep_c.lerp(shallow_c, b1)
 					surf_col = surf_col.lerp(land_low, smoothstep(0.30, 0.78, b2))
 					surf_col = surf_col.lerp(land_mid, smoothstep(0.55, 0.92, c_val) * 0.65)
-					# Subtle oval anticyclone storm on Jovian/Neptunian giants
 					var storm_dx: float = (lon_u - (0.58 + spin_off)) * 6.5
 					var storm_dy: float = (lat_v - 0.62) * 12.0
 					var storm_d: float = sqrt(storm_dx * storm_dx + storm_dy * storm_dy)
@@ -900,7 +1207,6 @@ func _paint_planet(seed_val: int, sz: int, spec: Dictionary) -> ImageTexture:
 						var sw: float = smoothstep(1.0, 0.15, storm_d)
 						surf_col = surf_col.lerp(land_high, sw * 0.62)
 				elif style == "cryo_europa":
-					# Smooth fractured ice shell with dark tectonic lineae
 					surf_col = land_low.lerp(land_high, smoothstep(0.25, 0.85, n_base))
 					var crack: float = smoothstep(0.76, 0.93, n_fine)
 					surf_col = surf_col.lerp(deep_c, crack * 0.65)
@@ -908,7 +1214,6 @@ func _paint_planet(seed_val: int, sz: int, spec: Dictionary) -> ImageTexture:
 					surf_col = deep_c.lerp(land_mid, smoothstep(0.25, 0.80, elev))
 					surf_col = surf_col.lerp(land_high, smoothstep(0.68, 0.92, elev) * 0.6)
 				else:
-					# Smooth anti-aliased biome blending (zero jagged contour steps!)
 					var sea_lvl: float = 0.54 if style == "oceanic_archipelago" else (0.28 if (style == "martian_rust" or style == "desert_dune") else 0.49)
 					var coast_t: float = smoothstep(sea_lvl - 0.04, sea_lvl + 0.03, elev)
 					var ocean_c: Color = deep_c.lerp(shallow_c, smoothstep(sea_lvl - 0.16, sea_lvl, elev))
@@ -916,29 +1221,24 @@ func _paint_planet(seed_val: int, sz: int, spec: Dictionary) -> ImageTexture:
 					land_c = land_c.lerp(land_high, smoothstep(sea_lvl + 0.16, sea_lvl + 0.30, elev))
 					surf_col = ocean_c.lerp(land_c, coast_t)
 					is_ocean = (coast_t < 0.25) and has_ocean_spec
-					# Soft polar frost caps
 					var pole_f: float = smoothstep(0.76, 0.90, absf(ny) + (n_base - 0.5) * 0.10)
 					if pole_f > 0.01:
 						surf_col = surf_col.lerp(Color(0.86, 0.91, 0.96), pole_f * 0.78)
 
-				# Day / night terminator with subtle sunset twilight warmth
 				var ndotl: float = norm.dot(light3)
 				var diffuse: float = smoothstep(-0.12, 0.78, ndotl)
 				var lit: float = 0.038 + diffuse * 0.88
 
-				# Subtle ocean specular sun glint
 				var spec_add: float = 0.0
 				if is_ocean and ndotl > 0.05:
 					var ndoth: float = maxf(0.0, norm.dot(half_vec))
 					spec_add = pow(ndoth, 28.0) * 0.24 * diffuse
 
-				# Cloud layer with soft alpha & faint surface cloud shadow
 				var cloud_alpha: float = 0.0
 				if has_clouds:
 					var cloud_thresh: float = 0.56 if style == "desert_dune" else 0.48
 					cloud_alpha = smoothstep(cloud_thresh, cloud_thresh + 0.26, c_val) * (0.45 if style == "desert_dune" else 0.74)
 					if cloud_alpha > 0.02:
-						# Darken ground slightly under thick clouds
 						surf_col = surf_col.darkened(cloud_alpha * 0.14)
 						spec_add *= (1.0 - cloud_alpha)
 
@@ -954,11 +1254,9 @@ func _paint_planet(seed_val: int, sz: int, spec: Dictionary) -> ImageTexture:
 					var cl_col := Color(0.93 * cl_lit, 0.95 * cl_lit, 0.99 * cl_lit, 1.0)
 					shaded = shaded.lerp(cl_col, cloud_alpha)
 
-				# Warm atmospheric scattering right along the twilight terminator band
 				var twi: float = exp(-pow((ndotl - 0.02) / 0.13, 2.0)) * (0.35 + 0.65 * (1.0 - nz))
 				shaded = shaded.lerp(twilight_c, clampf(twi * 0.26, 0.0, 0.30))
 
-				# Crisp 1-pixel warm city-light pinpricks on night-side land of inhabited worlds
 				if inhabited and not is_gas and ndotl < -0.08 and elev > 0.51 and elev < 0.68 and cloud_alpha < 0.35:
 					var h_city: float = _hash_2d(x, y, seed_val + 99)
 					var cluster_mask: float = smoothstep(0.56, 0.74, n_fine)
@@ -972,7 +1270,6 @@ func _paint_planet(seed_val: int, sz: int, spec: Dictionary) -> ImageTexture:
 							1.0
 						)
 				elif style == "volcanic_ember" and ndotl < 0.12 and n_fine > 0.78:
-					# Subtle glowing magma veins on volcanic night side
 					var lava_i: float = smoothstep(0.78, 0.94, n_fine) * smoothstep(0.12, -0.22, ndotl) * 0.70
 					shaded = Color(
 						clampf(shaded.r + 1.00 * lava_i, 0.0, 1.0),
@@ -981,7 +1278,6 @@ func _paint_planet(seed_val: int, sz: int, spec: Dictionary) -> ImageTexture:
 						1.0
 					)
 
-				# Fresnel Rayleigh atmospheric limb glow
 				var fresnel: float = pow(1.0 - nz, 2.8)
 				var rim_lit: float = clampf(ndotl + 0.34, 0.05, 1.0)
 				shaded = shaded.lerp(atmo_c, clampf(fresnel * rim_lit * 0.74, 0.0, 0.80))
@@ -1032,36 +1328,65 @@ func _paint_moon(seed_val: int, sz: int, l2: Vector2) -> ImageTexture:
 	return ImageTexture.create_from_image(img)
 
 
-func _paint_asteroid_belt(seed_val: int, l2: Vector2, density: float) -> ImageTexture:
+func _paint_asteroid_belt_layer(seed_val: int, l2: Vector2, density: float, depth_layer: int) -> ImageTexture:
+	# 3-layer craggy asteroid belt:
+	# depth_layer 0 = distant dusty ribbon + fine rubble
+	# depth_layer 1 = mid sunlit craggy asteroid clusters
+	# depth_layer 2 = near rim-lit dark boulders (low count, crisp silhouette)
 	var img := Image.create_empty(ASTEROID_W, ASTEROID_H, false, Image.FORMAT_RGBA8)
 	img.fill(Color(0.0, 0.0, 0.0, 0.0))
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed_val
-	var count: int = int(round(40.0 * clampf(density, 0.5, 1.8)))
+
+	if depth_layer == 0:
+		# Subtle diagonal rocky dust ribbon + micro rubble
+		var slope: float = rng.randf_range(-0.32, 0.32)
+		var y_mid: float = rng.randf_range(0.35, 0.65) * float(ASTEROID_H)
+		for _d in range(int(round(260.0 * clampf(density, 0.5, 1.8)))):
+			var dx_i: int = rng.randi_range(0, ASTEROID_W - 1)
+			var band_c: float = y_mid + (float(dx_i) - float(ASTEROID_W) * 0.5) * slope
+			var dy_i: int = int(round(band_c + rng.randfn(0.0, float(ASTEROID_H) * 0.16)))
+			var r_dot: float = rng.randf_range(1.2, 3.0)
+			var sh: float = rng.randf_range(0.18, 0.30)
+			var da: float = rng.randf_range(0.16, 0.36)
+			for oy in range(-int(ceil(r_dot)), int(ceil(r_dot)) + 1):
+				for ox in range(-int(ceil(r_dot)), int(ceil(r_dot)) + 1):
+					var dd: float = sqrt(float(ox * ox + oy * oy))
+					if dd <= r_dot:
+						_blend_pixel_wrap(img, dx_i + ox, dy_i + oy, Color(sh * 1.06, sh * 0.96, sh * 0.88, da * (1.0 - dd / r_dot)))
+		return ImageTexture.create_from_image(img)
+
+	var count: int = int(round((34.0 if depth_layer == 1 else 14.0) * clampf(density, 0.5, 1.8)))
+	var min_r: float = 4.2 if depth_layer == 1 else 9.0
+	var max_r: float = 11.5 if depth_layer == 1 else 19.5
+	var base_alpha: float = 0.62 if depth_layer == 1 else 0.50
+
 	for _i in range(count):
 		var cx: int = rng.randi_range(0, ASTEROID_W - 1)
 		var cy: int = rng.randi_range(0, ASTEROID_H - 1)
-		var rx: float = rng.randf_range(3.5, 12.0)
-		var ry: float = rx * rng.randf_range(0.55, 0.95)
+		var rx: float = rng.randf_range(min_r, max_r)
+		var ry: float = rx * rng.randf_range(0.52, 0.92)
 		var ang: float = rng.randf_range(0.0, TAU)
 		var cos_a: float = cos(ang)
 		var sin_a: float = sin(ang)
 		var wobble_p: float = rng.randf_range(0.0, TAU)
-		var r_max: int = int(ceil(maxf(rx, ry) * 1.25))
-		var base_albedo: float = rng.randf_range(0.14, 0.24)
+		var wobble_p2: float = rng.randf_range(0.0, TAU)
+		var r_max: int = int(ceil(maxf(rx, ry) * 1.32))
+		var base_albedo: float = rng.randf_range(0.13, 0.22) if depth_layer == 1 else rng.randf_range(0.10, 0.17)
 		for dy in range(-r_max, r_max + 1):
 			for dx in range(-r_max, r_max + 1):
 				var lx: float = float(dx) * cos_a - float(dy) * sin_a
 				var ly: float = float(dx) * sin_a + float(dy) * cos_a
 				var theta: float = atan2(ly, lx)
-				var crag: float = 1.0 + 0.16 * sin(theta * 3.0 + wobble_p) + 0.10 * cos(theta * 5.0 - wobble_p)
+				var crag: float = 1.0 + 0.18 * sin(theta * 3.0 + wobble_p) + 0.12 * cos(theta * 5.0 - wobble_p2) + 0.06 * sin(theta * 7.0 + wobble_p)
 				var nd: float = sqrt((lx / (rx * crag)) * (lx / (rx * crag)) + (ly / (ry * crag)) * (ly / (ry * crag)))
 				if nd > 1.0:
 					continue
 				var rim: float = clampf((float(dx) * l2.x + float(dy) * l2.y) / maxf(1.0, rx), -1.0, 1.0)
-				var shade: float = base_albedo * (0.55 + 0.65 * clampf(rim * 0.5 + 0.5, 0.0, 1.0))
-				var aa: float = clampf((1.0 - nd) * 4.0, 0.0, 1.0) * 0.68
-				_blend_pixel_wrap(img, cx + dx, cy + dy, Color(shade * 1.05, shade * 0.98, shade * 0.92, aa))
+				var edge_rim: float = smoothstep(0.62, 0.98, nd) * maxf(0.0, rim) * 0.26
+				var shade: float = base_albedo * (0.48 + 0.72 * clampf(rim * 0.5 + 0.5, 0.0, 1.0)) + edge_rim
+				var aa: float = clampf((1.0 - nd) * 4.2, 0.0, 1.0) * base_alpha
+				_blend_pixel_wrap(img, cx + dx, cy + dy, Color(clampf(shade * 1.06, 0.0, 0.52), clampf(shade * 0.98, 0.0, 0.48), clampf(shade * 0.90, 0.0, 0.45), aa))
 	return ImageTexture.create_from_image(img)
 
 
@@ -1077,15 +1402,15 @@ func _alpha_over(src: Color, dst: Color) -> Color:
 	)
 
 
-func _draw_tiled_layer(g: Control, tex: ImageTexture, w: float, h: float, scroll: Vector2) -> void:
+func _draw_tiled_layer(g: Control, tex: ImageTexture, w: float, h: float, scroll: Vector2, modulate_col: Color = Color.WHITE) -> void:
 	if tex == null or w <= 1.0 or h <= 1.0:
 		return
 	var ox: float = fposmod(-scroll.x, w)
 	var oy: float = fposmod(-scroll.y, h)
-	g.draw_texture_rect(tex, Rect2(ox - w, oy - h, w, h), false)
-	g.draw_texture_rect(tex, Rect2(ox, oy - h, w, h), false)
-	g.draw_texture_rect(tex, Rect2(ox - w, oy, w, h), false)
-	g.draw_texture_rect(tex, Rect2(ox, oy, w, h), false)
+	g.draw_texture_rect(tex, Rect2(ox - w, oy - h, w, h), false, modulate_col)
+	g.draw_texture_rect(tex, Rect2(ox, oy - h, w, h), false, modulate_col)
+	g.draw_texture_rect(tex, Rect2(ox - w, oy, w, h), false, modulate_col)
+	g.draw_texture_rect(tex, Rect2(ox, oy, w, h), false, modulate_col)
 
 
 static func _map_orrery_planet_style(ptype: String, ringed: bool) -> String:
@@ -1123,7 +1448,6 @@ static func _resolve_4x_local_area(state, enc: Dictionary, orrery: Dictionary) -
 			if s1.has("color") and typeof(s1["color"]) == TYPE_COLOR:
 				out["sun2_color"] = s1["color"] as Color
 
-	# Determine real Orrery contact position (midpoint of participating fleets)
 	var bpos := Vector2.ZERO
 	var got_pos: bool = false
 	var flts_v: Variant = state.get("fleets")
@@ -1145,6 +1469,14 @@ static func _resolve_4x_local_area(state, enc: Dictionary, orrery: Dictionary) -
 			bpos = Vector2((flts[hf_id] as Dictionary).get("sys_pos", Vector2.ZERO))
 			got_pos = true
 
+	# Check proximity to system wormhole terminus node (if present)
+	var wh_node_v: Variant = orrery.get("wormhole_node", null)
+	if got_pos and wh_node_v is Dictionary and not (wh_node_v as Dictionary).is_empty():
+		var wh_d: Dictionary = wh_node_v as Dictionary
+		var wh_pos := Vector2(wh_d.get("pos", Vector2.ZERO))
+		if bpos.distance_to(wh_pos) <= 95.0:
+			out["has_wormhole"] = true
+
 	var ekind: String = str(enc.get("encounter_kind", "fleet")).to_lower()
 	var sim_day: float = float(state.get("day_float")) if state.get("day_float") != null else 0.0
 	var planets: Array = orrery.get("planets", []) as Array
@@ -1161,7 +1493,6 @@ static func _resolve_4x_local_area(state, enc: Dictionary, orrery: Dictionary) -
 					nearest_dist = d
 					nearest_planet = pl
 	elif not planets.is_empty():
-		# Fallback for siege/station encounters without explicit fleet sys_pos
 		for pl_item in planets:
 			if pl_item is Dictionary and bool((pl_item as Dictionary).get("primary", false)):
 				nearest_planet = pl_item as Dictionary
@@ -1190,7 +1521,6 @@ static func _resolve_4x_local_area(state, enc: Dictionary, orrery: Dictionary) -
 		out["has_moon"] = int(nearest_planet.get("moons", 0)) >= 1
 		out["inhabited"] = bool(nearest_planet.get("habitable", false)) or bool(nearest_planet.get("primary", false))
 
-	# Check Orrery hazard annotations (asteroid belt / dust nebula)
 	var hazards: Array = orrery.get("hazards", []) as Array
 	for hz_item in hazards:
 		var hz_s: String = str(hz_item).to_lower()

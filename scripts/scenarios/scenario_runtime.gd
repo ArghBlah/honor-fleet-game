@@ -98,16 +98,36 @@ func load_scenario(sc: Dictionary) -> void:
 		}
 		if kind == "asteroid":
 			var rocks: Array = []
+			var dust: Array = []
 			var r_rng := RandomNumberGenerator.new()
 			r_rng.seed = hash(entry["id"])
-			var rock_n := 22 if str(entry["density"]) == "dense" else (10 if str(entry["density"]) == "light" else 15)
+			var rock_n := 26 if str(entry["density"]) == "dense" else (12 if str(entry["density"]) == "light" else 18)
 			var rot_r := deg_to_rad(rot_deg)
 			for _i in range(rock_n):
 				var ang := r_rng.randf_range(0.0, TAU)
 				var rr := sqrt(r_rng.randf()) * 0.88
 				var local_off := Vector2(cos(ang) * radii.x * rr, sin(ang) * radii.y * rr).rotated(rot_r)
-				rocks.append({"off": local_off, "sz": r_rng.randf_range(2.2, 5.2)})
+				var v_count: int = r_rng.randi_range(7, 9)
+				var verts := PackedVector2Array()
+				var base_rot: float = r_rng.randf_range(0.0, TAU)
+				var aspect: float = r_rng.randf_range(0.66, 1.0)
+				for vi in range(v_count):
+					var va: float = base_rot + (TAU * float(vi) / float(v_count)) + r_rng.randf_range(-0.18, 0.18)
+					var vr: float = r_rng.randf_range(0.62, 1.18)
+					verts.append(Vector2(cos(va) * vr, sin(va) * vr * aspect))
+				rocks.append({
+					"off": local_off,
+					"sz": r_rng.randf_range(2.6, 6.4),
+					"verts": verts,
+					"tint": r_rng.randf_range(0.84, 1.14),
+				})
+			for _d in range(rock_n * 2):
+				var d_ang := r_rng.randf_range(0.0, TAU)
+				var d_rr := sqrt(r_rng.randf()) * 0.94
+				var d_off := Vector2(cos(d_ang) * radii.x * d_rr, sin(d_ang) * radii.y * d_rr).rotated(rot_r)
+				dust.append({"off": d_off, "sz": r_rng.randf_range(0.9, 2.0), "a": r_rng.randf_range(0.22, 0.48)})
 			entry["rocks"] = rocks
+			entry["dust"] = dust
 		terrain.append(entry)
 	for trader in active.get("traders", []):
 		var wps: Array = []
@@ -1013,13 +1033,39 @@ func draw_terrain_and_entities(mid_world: Vector2, mid_screen: Vector2, px: floa
 				g.draw_string(font, c + Vector2(-42.0, -r_px.y - 6.0), "%s (%s Nebula · %d%% sens)" % [str(t_item["name"]), dens.capitalize(), smult], HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.84, 0.68, 1.0, 0.88))
 			"asteroid":
 				var a_outer := ScenarioDataType.ellipse_points(c, r_px, rot, 48)
-				g.draw_colored_polygon(a_outer, Color(0.52, 0.46, 0.40, 0.11))
+				var a_inner := ScenarioDataType.ellipse_points(c, r_px * 0.72, rot, 40)
+				g.draw_colored_polygon(a_outer, Color(0.46, 0.40, 0.34, 0.085))
+				g.draw_colored_polygon(a_inner, Color(0.56, 0.48, 0.40, 0.065))
 				var a_ring := a_outer.duplicate()
 				a_ring.append(a_outer[0])
-				g.draw_polyline(a_ring, Color(0.75, 0.66, 0.54, 0.48), 1.4, true)
+				g.draw_polyline(a_ring, Color(0.76, 0.67, 0.55, 0.42), 1.3, true)
+				for dk in t_item.get("dust", []):
+					var dp: Vector2 = mid_screen + (Vector2(t_item["pos"]) + Vector2(dk["off"]) - mid_world) * px
+					g.draw_circle(dp, clampf(float(dk["sz"]) * (0.35 + px * 0.03), 0.9, 2.6), Color(0.68, 0.60, 0.52, float(dk["a"])))
+				var sun_rim := Vector2(0.72, -0.69)
 				for rk in t_item.get("rocks", []):
 					var rp: Vector2 = mid_screen + (Vector2(t_item["pos"]) + Vector2(rk["off"]) - mid_world) * px
-					g.draw_circle(rp, clampf(float(rk["sz"]) * (0.4 + px * 0.04), 1.5, 6.0), Color(0.74, 0.68, 0.60, 0.82))
+					var r_rad: float = clampf(float(rk["sz"]) * (0.48 + px * 0.055), 2.2, 8.8)
+					var r_verts_v: Variant = rk.get("verts", null)
+					if r_verts_v is PackedVector2Array and (r_verts_v as PackedVector2Array).size() >= 3:
+						var r_verts: PackedVector2Array = r_verts_v as PackedVector2Array
+						var poly := PackedVector2Array()
+						var lit_pts := PackedVector2Array()
+						for rv in r_verts:
+							var pt: Vector2 = rp + rv * r_rad
+							poly.append(pt)
+							if rv.normalized().dot(sun_rim) > 0.12:
+								lit_pts.append(pt)
+						var tint: float = float(rk.get("tint", 1.0))
+						var rock_col := Color(clampf(0.30 * tint, 0.16, 0.44), clampf(0.27 * tint, 0.14, 0.40), clampf(0.24 * tint, 0.12, 0.36), 0.92)
+						g.draw_colored_polygon(poly, rock_col)
+						var outline := poly.duplicate()
+						outline.append(poly[0])
+						g.draw_polyline(outline, Color(0.14, 0.12, 0.11, 0.85), 1.0, true)
+						if lit_pts.size() >= 2:
+							g.draw_polyline(lit_pts, Color(0.86, 0.78, 0.66, 0.78), 1.35, true)
+					else:
+						g.draw_circle(rp, r_rad * 0.75, Color(0.68, 0.62, 0.54, 0.82))
 				var mql_p := ScenarioDataType.terrain_mql_penalty("asteroid", dens)
 				g.draw_string(font, c + Vector2(-42.0, -r_px.y - 6.0), "%s (%s Asteroids · +%d MQL)" % [str(t_item["name"]), dens.capitalize(), mql_p], HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.88, 0.80, 0.70, 0.88))
 			"station":
