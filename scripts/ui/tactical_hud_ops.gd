@@ -17,6 +17,8 @@ const ShipCardType = preload("res://scripts/ui/ship_card.gd")
 const SalvoCardType = preload("res://scripts/ui/salvo_card.gd")
 const FloatingPanelType = preload("res://scripts/ui/floating_panel.gd")
 const CommsLogPanelType = preload("res://scripts/ui/comms_log_panel.gd")
+const FleetSilhouetteDockType = preload("res://scripts/ui/fleet_silhouette_dock.gd")
+const CicThemeType = preload("res://scripts/ui/cic_theme.gd")
 
 const CMD_ICON_PX := 20
 const CMD_WEAPONS_COL := Color(1.0, 0.5, 0.42)
@@ -34,6 +36,12 @@ const ROSTER_W := 300.0
 var g: Control
 # Icons are drawn once in white and tinted per button, so a state change only swaps colours.
 var cmd_icon_cache: Dictionary = {}
+var _orders_section: VBoxContainer
+var _orders_btns: Dictionary = {}
+var _drawer_title_lbl: Label
+var _drawer_pages: Dictionary = {}
+var _active_drawer: String = ""
+var _pause_auto_opened: bool = false
 
 
 func _init(host: Control) -> void:
@@ -68,6 +76,13 @@ func _icon(icon_name: String) -> ImageTexture:
 
 
 # One labelled compartment of the command bar: a small coloured caption, then its controls.
+func _flat_icon(icon_name: String) -> ImageTexture:
+	var key := "flat_" + icon_name
+	if not cmd_icon_cache.has(key):
+		cmd_icon_cache[key] = CommandIconsType.texture(icon_name, Color(0.76, 0.89, 0.91, 0.96), true)
+	return cmd_icon_cache[key]
+
+
 func _compartment(parent: Container, caption: String, color: Color) -> HBoxContainer:
 	var inner := HBoxContainer.new()
 	inner.add_theme_constant_override("separation", 4)
@@ -1510,6 +1525,7 @@ func _build_ui() -> void:
 	g.timeline_holder = _section_panel(wego_row, Color(0.04, 0.07, 0.11, 0.94))
 	g.timeline_holder.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	panel.add_child(g.timeline_holder)
+	_wire_command_drawers_and_slim_bar(panel, row, row3_panel, thrust_grp, maneuver_grp, order_grp, groups_box, replay_compact)
 
 	g.log_box = RichTextLabel.new()
 	g.log_box.bbcode_enabled = true
@@ -1619,10 +1635,18 @@ func _build_panel_frames() -> void:
 	g.remove_child(g.salvo_card)
 	cards.add_child(g.ship_card)
 	cards.add_child(g.salvo_card)
+	_orders_section = _build_orders_grid()
+	cards.add_child(_orders_section)
 	g.card_frame = FloatingPanelType.new()
 	g.add_child(g.card_frame)
-	g.card_frame.setup("cards", "SELECTED", Color(1.0, 0.78, 0.4), cards, Vector2(maxf(10.0, view.x - 354.0), 38.0), 344.0, [g.ship_card, g.salvo_card])
+	g.card_frame.setup("cards", "SELECTED", Color(1.0, 0.78, 0.4), cards, Vector2(maxf(10.0, view.x - 354.0), 38.0), 344.0, [g.ship_card, g.salvo_card, _orders_section])
 	g.card_frame.max_auto_h = free_h
+	g.fleet_silhouette_dock = FleetSilhouetteDockType.new()
+	g.fleet_silhouette_dock.ship_selected.connect(func(sid: String, shift_held: bool) -> void:
+		g._on_roster_picked_ex(sid, shift_held, false, false)
+	)
+	g.add_child(g.fleet_silhouette_dock)
+	_build_orders_drawer()
 	var opt_max_w: float = minf(700.0, maxf(320.0, view.x - 24.0))
 	g.options_frame = FloatingPanelType.new()
 	g.add_child(g.options_frame)
@@ -1798,14 +1822,350 @@ func _layout_tactical_hud() -> void:
 			g.options_frame.position.x = maxf(8.0, view.x - g.options_frame.size.x - 8.0)
 		if g.options_frame.position.y + 40.0 > view.y - cmd_h:
 			g.options_frame.position.y = maxf(10.0, view.y - cmd_h - minf(g.options_frame.size.y, 260.0) - 8.0)
+	var dock_top: float = view.y - cmd_h - 8.0
+	if g.fleet_silhouette_dock != null:
+		var dock_h: float = maxf(62.0, g.fleet_silhouette_dock.custom_minimum_size.y)
+		dock_top = maxf(60.0, view.y - cmd_h - dock_h - 6.0)
+		g.fleet_silhouette_dock.position = Vector2(10.0, dock_top)
 	if g.comms_frame != null:
 		var cw: float = clampf(view.x * 0.28, 320.0, minf(460.0, view.x - 24.0))
 		var ch: float = g.comms_frame.size.y if not g.comms_frame.minimized else 190.0
-		var cy: float = maxf(54.0, view.y - cmd_h - ch - 12.0)
+		var cy: float = maxf(54.0, dock_top - ch - 8.0)
 		g.comms_frame.default_w = cw
 		g.comms_frame.default_pos = Vector2(10.0, cy)
-		g.comms_frame.max_auto_h = minf(free_h * 0.55, 320.0)
+		g.comms_frame.max_auto_h = minf(free_h * 0.48, 280.0)
 		if g.comms_frame.position.x + g.comms_frame.size.x > view.x:
 			g.comms_frame.position.x = maxf(8.0, view.x - g.comms_frame.size.x - 8.0)
-		if g.comms_frame.position.y + 40.0 > view.y - cmd_h:
-			g.comms_frame.position.y = maxf(54.0, view.y - cmd_h - minf(g.comms_frame.size.y, 220.0) - 8.0)
+		if g.comms_frame.position.y + g.comms_frame.size.y > dock_top - 4.0:
+			g.comms_frame.position.y = maxf(54.0, dock_top - minf(g.comms_frame.size.y, 220.0) - 8.0)
+	if g.orders_drawer_panel != null and g.orders_drawer_panel.visible:
+		_position_orders_drawer()
+
+
+# ---------- Falling Frontier Right-Rail ORDERS Grid & Contextual Drawers ----------
+
+func _reparent_to(ctrl: Control, target: Node) -> void:
+	if ctrl == null or target == null:
+		return
+	var old_parent: Node = ctrl.get_parent()
+	if old_parent != null:
+		old_parent.remove_child(ctrl)
+	target.add_child(ctrl)
+
+
+func _build_orders_grid() -> VBoxContainer:
+	var sec := VBoxContainer.new()
+	sec.add_theme_constant_override("separation", 4)
+	sec.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var sep := HSeparator.new()
+	sec.add_child(sep)
+	var hdr := Label.new()
+	hdr.text = "ORDERS"
+	hdr.add_theme_font_size_override("font_size", 10)
+	hdr.add_theme_color_override("font_color", Color(0.56, 0.72, 0.75, 0.95))
+	sec.add_child(hdr)
+	var grid := GridContainer.new()
+	grid.columns = 4
+	grid.add_theme_constant_override("h_separation", 4)
+	grid.add_theme_constant_override("v_separation", 4)
+	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var specs: Array = [
+		["move", "MOVE", "maneuver", CMD_TURN_COL, "Thrust, maneuvers, queued orders, formations & alert level."],
+		["broadside", "BROADSIDE", "broadside", CMD_SHIP_COL, "Queue an immediate broadside turn toward the current target."],
+		["missiles", "MISSILES", "salvo", CMD_WEAPONS_COL, "Salvo size, missile type, sync mode, Manual Fire, pods, LACs & Q-ship unmask."],
+		["point_def", "POINT DEF", "cm_2", CMD_DEFENSE_COL, "Incoming salvos, manual countermissile launch, Auto-CM posture & CM Rules."],
+		["sensors", "SENSORS", "ping", CMD_SENSORS_COL, "Active ping, probes, pulses, EW hack, satellites, mines & silent running."],
+		["roll", "ROLL: LVL", "wedge_level", CMD_SHIP_COL, "Cycle impeller wedge roll (Level -> Port -> Starboard -> Level)."],
+		["board", "BOARD", "board", CMD_WEAPONS_COL, "Launch boarding craft at an enemy or struck ship in range."],
+		["options", "OPTIONS", "options", CMD_FORM_COL, "Toggle full Weapons, Defense & Ship AI Options window."],
+	]
+	_orders_btns.clear()
+	for sp_v in specs:
+		var sp: Array = sp_v
+		var btn := _make_order_tile(str(sp[0]), str(sp[1]), str(sp[2]), sp[3] as Color, str(sp[4]))
+		grid.add_child(btn)
+		_orders_btns[str(sp[0])] = btn
+	sec.add_child(grid)
+	return sec
+
+
+func _make_order_tile(key: String, label_txt: String, icon_name: String, accent: Color, tip: String) -> Button:
+	var btn := Button.new()
+	btn.text = label_txt
+	btn.icon = _flat_icon(icon_name)
+	btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	btn.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
+	btn.focus_mode = Control.FOCUS_NONE
+	btn.custom_minimum_size = Vector2(76.0, 50.0)
+	btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	btn.add_theme_font_size_override("font_size", 9)
+	btn.tooltip_text = tip
+	btn.set_meta("order_accent", accent)
+	_style_order_tile(btn, false, accent)
+	btn.pressed.connect(_on_order_tile_pressed.bind(key))
+	return btn
+
+
+func _style_order_tile(btn: Button, active: bool, accent: Color) -> void:
+	var st := StyleBoxFlat.new()
+	st.bg_color = Color(accent.r * 0.24, accent.g * 0.24, accent.b * 0.24, 0.94) if active else Color(0.05, 0.09, 0.12, 0.92)
+	st.border_color = Color(accent.r, accent.g, accent.b, 0.95) if active else Color(0.24, 0.38, 0.42, 0.72)
+	st.set_border_width_all(1)
+	st.set_corner_radius_all(3)
+	st.content_margin_left = 3
+	st.content_margin_right = 3
+	st.content_margin_top = 4
+	st.content_margin_bottom = 3
+	var hov := st.duplicate() as StyleBoxFlat
+	hov.bg_color = Color(accent.r * 0.18, accent.g * 0.18, accent.b * 0.18, 0.95)
+	hov.border_color = Color(accent.r, accent.g, accent.b, 0.88)
+	btn.add_theme_stylebox_override("normal", st)
+	btn.add_theme_stylebox_override("hover", hov)
+	btn.add_theme_stylebox_override("pressed", hov)
+	btn.add_theme_color_override("font_color", Color(0.95, 0.98, 0.99) if active else Color(0.80, 0.90, 0.92))
+
+
+func _build_orders_drawer() -> void:
+	g.orders_drawer_panel = PanelContainer.new()
+	g.orders_drawer_panel.visible = false
+	g.orders_drawer_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	var st := StyleBoxFlat.new()
+	st.bg_color = Color(0.04, 0.07, 0.10, 0.96)
+	st.border_color = Color(0.32, 0.62, 0.68, 0.88)
+	st.set_border_width_all(1)
+	st.set_corner_radius_all(4)
+	st.content_margin_left = 10
+	st.content_margin_right = 10
+	st.content_margin_top = 8
+	st.content_margin_bottom = 8
+	g.orders_drawer_panel.add_theme_stylebox_override("panel", st)
+	var root_v := VBoxContainer.new()
+	root_v.add_theme_constant_override("separation", 6)
+	g.orders_drawer_panel.add_child(root_v)
+	var hdr := HBoxContainer.new()
+	hdr.add_theme_constant_override("separation", 8)
+	_drawer_title_lbl = Label.new()
+	_drawer_title_lbl.text = "ORDERS"
+	_drawer_title_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_drawer_title_lbl.add_theme_font_size_override("font_size", 11)
+	_drawer_title_lbl.add_theme_color_override("font_color", Color(0.55, 0.92, 0.96))
+	hdr.add_child(_drawer_title_lbl)
+	var close_btn := Button.new()
+	close_btn.text = "×"
+	close_btn.flat = true
+	close_btn.focus_mode = Control.FOCUS_NONE
+	close_btn.tooltip_text = "Close order drawer"
+	close_btn.pressed.connect(close_orders_drawer)
+	hdr.add_child(close_btn)
+	root_v.add_child(hdr)
+	_drawer_pages.clear()
+	for key in ["move", "missiles", "point_def", "sensors"]:
+		var page := VBoxContainer.new()
+		page.add_theme_constant_override("separation", 6)
+		page.visible = false
+		root_v.add_child(page)
+		_drawer_pages[key] = page
+	g.add_child(g.orders_drawer_panel)
+
+
+func _wire_command_drawers_and_slim_bar(panel: VBoxContainer, old_row: Control, old_helm_panel: Control, thrust_grp: Control, maneuver_grp: Control, order_grp: Control, groups_box: Control, replay_compact: Control) -> void:
+	if _drawer_pages.is_empty():
+		return
+	# 1. MOVE drawer: thrust, alert, maneuvers, queued orders, formations
+	var move_page: VBoxContainer = _drawer_pages["move"]
+	var m_row1 := HBoxContainer.new()
+	m_row1.add_theme_constant_override("separation", 8)
+	_reparent_to(thrust_grp, m_row1)
+	_reparent_to(g.alert_option, m_row1)
+	move_page.add_child(m_row1)
+	_reparent_to(maneuver_grp, move_page)
+	_reparent_to(order_grp, move_page)
+	var m_row4 := HBoxContainer.new()
+	m_row4.add_theme_constant_override("separation", 6)
+	_reparent_to(g.formation_option, m_row4)
+	_reparent_to(g.formation_spacing_spin, m_row4)
+	_reparent_to(g.formation_preset_btn, m_row4)
+	move_page.add_child(m_row4)
+
+	# 2. MISSILES drawer: salvo size, missile type, sync mode, Fire, Manual Fire, pods, LACs, Q-ship
+	var msl_page: VBoxContainer = _drawer_pages["missiles"]
+	var w_row1 := HBoxContainer.new()
+	w_row1.add_theme_constant_override("separation", 6)
+	_reparent_to(g.launch_spin, w_row1)
+	_reparent_to(g.missile_type_option, w_row1)
+	_reparent_to(g.sync_mode_option, w_row1)
+	msl_page.add_child(w_row1)
+	var w_row2 := HBoxContainer.new()
+	w_row2.add_theme_constant_override("separation", 6)
+	_reparent_to(g.launch_btn, w_row2)
+	_reparent_to(g.fire_btn, w_row2)
+	_reparent_to(g.unmask_qship_btn, w_row2)
+	msl_page.add_child(w_row2)
+	_reparent_to(g.pod_box, msl_page)
+	_reparent_to(g.lac_box, msl_page)
+
+	# 3. POINT DEF drawer: incoming salvos + manual CM + Auto-CM posture & CM Rules
+	var pd_page: VBoxContainer = _drawer_pages["point_def"]
+	_reparent_to(g.cm_section_panel, pd_page)
+	var pd_row2 := HBoxContainer.new()
+	pd_row2.add_theme_constant_override("separation", 6)
+	_reparent_to(g.cm_posture_option, pd_row2)
+	_reparent_to(g.cm_rules_btn, pd_row2)
+	pd_page.add_child(pd_row2)
+
+	# 4. SENSORS drawer: active ping, probes, pulse, hack, sat, mines, sweep, silent running
+	var sens_page: VBoxContainer = _drawer_pages["sensors"]
+	var s_flow := HFlowContainer.new()
+	s_flow.add_theme_constant_override("h_separation", 6)
+	s_flow.add_theme_constant_override("v_separation", 6)
+	s_flow.custom_minimum_size = Vector2(360.0, 0.0)
+	for s_btn in [g.ping_btn, g.probe_btn, g.pulse_btn, g.hack_btn, g.sat_btn, g.mine_btn, g.sweep_mine_btn, g.silent_btn]:
+		_reparent_to(s_btn, s_flow)
+	if g.silent_btn != null:
+		g.silent_btn.visible = true
+	sens_page.add_child(s_flow)
+
+	# Auto-close drawer immediately after an order is queued
+	for q_btn in [g.launch_btn, g.fire_btn, g.pod_roll_btn, g.pod_ignite_btn, g.lac_launch_btn, g.lac_recover_btn, g.cm_btn, g.maneuver_btn, g.ping_btn, g.probe_btn, g.pulse_btn, g.hack_btn, g.sat_btn, g.mine_btn, g.sweep_mine_btn, g.silent_btn, g.unmask_qship_btn]:
+		if q_btn != null:
+			q_btn.pressed.connect(close_orders_drawer)
+
+	# Slim permanent bottom utility row (GRP + Replay + T+time) right above the WEGO Timeline Deck
+	var util_row := HBoxContainer.new()
+	util_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	util_row.add_theme_constant_override("separation", 12)
+	_reparent_to(groups_box, util_row)
+	_reparent_to(replay_compact, util_row)
+	_reparent_to(g.time_label, util_row)
+	var util_panel := _section_panel(util_row, Color(0.04, 0.07, 0.10, 0.90))
+	util_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	panel.add_child(util_panel)
+	panel.move_child(util_panel, g.timeline_holder.get_index())
+
+	# Hide legacy redundant bottom rows now housed inside the right-rail ORDERS drawers
+	if old_row != null:
+		old_row.visible = false
+	if old_helm_panel != null:
+		old_helm_panel.visible = false
+
+
+func _on_order_tile_pressed(key: String) -> void:
+	if key in ["move", "missiles", "point_def", "sensors"]:
+		toggle_orders_drawer(key)
+		return
+	if key == "broadside":
+		close_orders_drawer()
+		g._on_broadside()
+		return
+	if key == "roll":
+		var af: Dictionary = g._active_friendly()
+		if not af.is_empty() and bool(af.get("alive", false)):
+			var cur: String = str(af.get("wedge_target", ""))
+			var next_side: String = "port" if cur == "" else ("starboard" if cur == "port" else "")
+			g._order_wedge(af, next_side)
+			g.queue_redraw()
+			g._update_status()
+		return
+	if key == "board":
+		close_orders_drawer()
+		g.boarding_ops._on_board_pressed()
+		return
+	if key == "options":
+		close_orders_drawer()
+		if g.options_btn != null:
+			g.options_btn.button_pressed = not g.options_btn.button_pressed
+		return
+
+
+func toggle_orders_drawer(key: String) -> void:
+	if _active_drawer == key and g.orders_drawer_panel != null and g.orders_drawer_panel.visible:
+		close_orders_drawer()
+	else:
+		open_orders_drawer(key)
+
+
+func open_orders_drawer(key: String) -> void:
+	if g.orders_drawer_panel == null or not _drawer_pages.has(key):
+		return
+	_active_drawer = key
+	var titles := {
+		"move": "MOVE & FORMATION ORDERS",
+		"missiles": "MISSILES, PODS & LAC ORDERS",
+		"point_def": "POINT DEFENSE & COUNTERMISSILES",
+		"sensors": "SENSORS, EW & MINES",
+	}
+	if _drawer_title_lbl != null:
+		_drawer_title_lbl.text = str(titles.get(key, "ORDERS"))
+	for k in _drawer_pages.keys():
+		var pg: Control = _drawer_pages[k]
+		pg.visible = (k == key)
+	g.orders_drawer_panel.visible = true
+	g.move_child(g.orders_drawer_panel, g.get_child_count() - 1)
+	_position_orders_drawer()
+	_sync_order_tile_styles()
+
+
+func close_orders_drawer() -> void:
+	_active_drawer = ""
+	if g.orders_drawer_panel != null:
+		g.orders_drawer_panel.visible = false
+	_sync_order_tile_styles()
+
+
+func _position_orders_drawer() -> void:
+	if g.orders_drawer_panel == null or not g.orders_drawer_panel.visible:
+		return
+	var view: Vector2 = g.size
+	if view.x <= 0.0 or view.y <= 0.0:
+		view = g.get_viewport_rect().size
+	g.orders_drawer_panel.reset_size()
+	var dsz: Vector2 = g.orders_drawer_panel.get_combined_minimum_size()
+	dsz.x = clampf(maxf(380.0, dsz.x), 380.0, minf(560.0, view.x - 380.0))
+	g.orders_drawer_panel.size = dsz
+	var cmd_h: float = float(g._cmd_panel_h())
+	var card_x: float = g.card_frame.position.x if g.card_frame != null else (view.x - 354.0)
+	var card_bottom: float = (g.card_frame.position.y + g.card_frame.size.y) if g.card_frame != null else (view.y - cmd_h - 12.0)
+	var px: float = clampf(card_x - dsz.x - 10.0, 10.0, maxf(10.0, view.x - dsz.x - 10.0))
+	var py: float = clampf(card_bottom - dsz.y, 44.0, maxf(44.0, view.y - cmd_h - dsz.y - 8.0))
+	g.orders_drawer_panel.position = Vector2(px, py)
+
+
+func _sync_order_tile_styles() -> void:
+	for k in _orders_btns.keys():
+		var btn: Button = _orders_btns[k]
+		var accent: Color = btn.get_meta("order_accent", CMD_SENSORS_COL) as Color
+		var is_on: bool = (_active_drawer == k)
+		if k == "options" and g.options_btn != null:
+			is_on = bool(g.options_btn.button_pressed)
+		_style_order_tile(btn, is_on, accent)
+
+
+func refresh_orders_grid(incoming_count: int, is_cm_pause: bool) -> void:
+	if _orders_btns.is_empty():
+		return
+	var af: Dictionary = g._active_friendly()
+	var alive_f: bool = not af.is_empty() and bool(af.get("alive", false))
+	var rep_mode: bool = bool(g.replay_mode)
+	if _orders_btns.has("point_def"):
+		var pd_btn: Button = _orders_btns["point_def"]
+		pd_btn.text = "POINT DEF (%d)" % incoming_count if incoming_count > 0 else "POINT DEF"
+	if is_cm_pause and not _pause_auto_opened:
+		_pause_auto_opened = true
+		open_orders_drawer("point_def")
+	elif not is_cm_pause:
+		_pause_auto_opened = false
+	if _orders_btns.has("roll"):
+		var roll_btn: Button = _orders_btns["roll"]
+		var wt: String = str(af.get("wedge_target", "")) if alive_f else ""
+		roll_btn.text = "ROLL: PORT" if wt == "port" else ("ROLL: STBD" if wt == "starboard" else "ROLL: LVL")
+		roll_btn.disabled = rep_mode or not alive_f
+	if _orders_btns.has("broadside"):
+		var bs_btn: Button = _orders_btns["broadside"]
+		bs_btn.disabled = rep_mode or not alive_f
+	if _orders_btns.has("board") and g.board_btn != null:
+		var b_tile: Button = _orders_btns["board"]
+		b_tile.text = g.board_btn.text.to_upper()
+		b_tile.disabled = g.board_btn.disabled
+	_sync_order_tile_styles()
+	if g.orders_drawer_panel != null and g.orders_drawer_panel.visible:
+		_position_orders_drawer()

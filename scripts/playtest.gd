@@ -12,6 +12,7 @@ const DeploymentZoneType = preload("res://scripts/combat/deployment_zone.gd")
 const TimelineStripType = preload("res://scripts/ui/timeline_strip.gd")
 const ReadoutStripType = preload("res://scripts/ui/readout_strip.gd")
 const FleetRosterType = preload("res://scripts/ui/fleet_roster.gd")
+const FleetSilhouetteDockType = preload("res://scripts/ui/fleet_silhouette_dock.gd")
 const CampaignStateType = preload("res://scripts/campaign_state.gd")
 const ShipCardType = preload("res://scripts/ui/ship_card.gd")
 const SalvoCardType = preload("res://scripts/ui/salvo_card.gd")
@@ -582,6 +583,8 @@ var replay_dragging := false
 var replay_reset_camera_btn: Button
 
 var fleet_roster: FleetRosterType
+var fleet_silhouette_dock: FleetSilhouetteDockType
+var orders_drawer_panel: PanelContainer
 var last_log_label: Label
 var replay_section_panel: PanelContainer
 var cm_section_panel: PanelContainer
@@ -2452,6 +2455,10 @@ func _over_cmd_panel(p: Vector2) -> bool:
 		return true
 	if copy_btn != null and copy_btn.is_visible_in_tree() and copy_btn.get_global_rect().has_point(global_p):
 		return true
+	if fleet_silhouette_dock != null and fleet_silhouette_dock.is_visible_in_tree() and fleet_silhouette_dock.get_global_rect().has_point(global_p):
+		return true
+	if orders_drawer_panel != null and orders_drawer_panel.is_visible_in_tree() and orders_drawer_panel.get_global_rect().has_point(global_p):
+		return true
 	for child in cmd_panel.get_children():
 		if not (child is Control) or not (child as Control).is_visible_in_tree():
 			continue
@@ -2804,6 +2811,8 @@ func _on_commit() -> void:
 	probe_aiming = false
 	board_aiming = false
 	move_pending = false
+	if tactical_hud_ops != null:
+		tactical_hud_ops.close_orders_drawer()
 	cycle_t = 0.0
 	event_sample_accum = 0.0
 	cm_decision_accum = CM_DECISION_INTERVAL
@@ -3341,6 +3350,35 @@ func _refresh_roster() -> void:
 		last_roster_rows = rows
 		last_roster_footer = footer_text
 		fleet_roster.set_data(rows, footer_text)
+	_refresh_fleet_silhouette_dock()
+
+
+func _refresh_fleet_silhouette_dock() -> void:
+	if fleet_silhouette_dock == null:
+		return
+	var entries: Array = []
+	for ship in friendlies:
+		var key := str(ship["id"])
+		var d: Dictionary = ship.get("data", {}) as Dictionary
+		var cls_str := str(d.get("type", ""))
+		var tons_v: int = int(ship.get("tons", d.get("tons", 100000)))
+		var h_max: float = maxf(1.0, float(ship.get("hull_max", 1)))
+		var h_frac: float = clampf(float(ship.get("hull", 0)) / h_max, 0.0, 1.0)
+		entries.append({
+			"id": key,
+			"name": str(ship.get("name", "Ship")),
+			"cls": cls_str,
+			"tons": tons_v,
+			"alive": bool(ship.get("alive", true)),
+			"struck": bool(ship.get("struck", false)),
+			"withdrawn": bool(ship.get("withdrawn", false)),
+			"hull_frac": h_frac,
+			"selected": selected_ship == key,
+			"in_group": key in launch_group,
+		})
+	var af: Dictionary = _active_friendly()
+	var vel_val: float = float(Vector2(af.get("vel", Vector2.ZERO)).length()) if not af.is_empty() else 0.0
+	fleet_silhouette_dock.update_fleet(entries, "VEL: %.2f hx/s" % vel_val)
 
 
 # The roster grows with the fleet; past COMPACT_AFTER ships it switches to compact one-line rows.

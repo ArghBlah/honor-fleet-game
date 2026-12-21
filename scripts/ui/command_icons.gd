@@ -17,7 +17,7 @@ const GLOW_ALPHA := 0.22
 #   ["arc", centre, r, from, to] circle outline from angle `from` to `to` (radians, clockwise on screen)
 
 
-static func texture(icon: String, color: Color) -> ImageTexture:
+static func texture(icon: String, color: Color, flat: bool = false) -> ImageTexture:
 	var shapes := shapes_for(icon)
 	var img := Image.create_empty(SIZE, SIZE, false, Image.FORMAT_RGBA8)
 	img.fill(Color(0, 0, 0, 0))
@@ -26,7 +26,7 @@ static func texture(icon: String, color: Color) -> ImageTexture:
 			var p := Vector2(float(x) + 0.5, float(y) + 0.5)
 			var alpha := 0.0
 			for shape in shapes:
-				alpha = maxf(alpha, coverage(shape, p))
+				alpha = maxf(alpha, coverage(shape, p, flat))
 				if alpha >= 1.0:
 					break
 			if alpha > 0.0:
@@ -34,15 +34,16 @@ static func texture(icon: String, color: Color) -> ImageTexture:
 	return ImageTexture.create_from_image(img)
 
 
-# How much of the pixel at p a shape covers: 1 on the stroke, fading glow beside it, 0 far away.
-static func coverage(shape: Array, p: Vector2) -> float:
+# How much of the pixel at p a shape covers: 1 on the stroke, fading glow beside it (unless flat), 0 far away.
+static func coverage(shape: Array, p: Vector2, flat: bool = false) -> float:
 	var kind := str(shape[0])
 	if kind == "disc":
 		var inside := p.distance_to(Vector2(shape[1])) - float(shape[2])
-		return maxf(clampf(0.5 - inside, 0.0, 1.0), _glow(maxf(inside, 0.0)))
+		var sharp_d := clampf(0.5 - inside, 0.0, 1.0)
+		return sharp_d if flat else maxf(sharp_d, _glow(maxf(inside, 0.0)))
 	var d := distance(shape, p)
 	var sharp := clampf(STROKE * 0.5 + 0.5 - d, 0.0, 1.0)
-	return maxf(sharp, _glow(d - STROKE * 0.5))
+	return sharp if flat else maxf(sharp, _glow(d - STROKE * 0.5))
 
 
 static func _glow(d: float) -> float:

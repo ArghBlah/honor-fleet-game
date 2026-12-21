@@ -154,17 +154,20 @@ func _sync_tab_layout() -> void:
 	var co_info: Dictionary = crew_d.get("co", {}) if typeof(crew_d.get("co", {})) == TYPE_DICTIONARY else {}
 	var has_co_port: bool = not co_info.is_empty() and bool(co_info.get("known", false)) and str(co_info.get("portrait_id", "")) != ""
 	var show_status_co: bool = is_status and has_co_port and CicThemeType.active_palette() == "frontier"
-	_status_co_h = 62.0 if show_status_co else 0.0
+	_status_co_h = 72.0 if show_status_co else 0.0
+	var subsys_arr: Array = data.get("subsystems", [])
+	var is_fr_s: bool = CicThemeType.active_palette() == "frontier"
+	var use_subsys_matrix: bool = is_status and is_fr_s and not subsys_arr.is_empty()
 	var vh := _viewer_h()
 	var status_y := CONTENT_Y + _status_co_h
 	if hull_meter != null:
-		hull_meter.visible = is_status
+		hull_meter.visible = is_status and not use_subsys_matrix
 		hull_meter.position = Vector2(12.0, status_y + vh + 8.0)
 	if magazine_meter != null:
-		magazine_meter.visible = is_status
+		magazine_meter.visible = is_status and not use_subsys_matrix
 		magazine_meter.position = Vector2(12.0, status_y + vh + 54.0)
 	if cm_meter != null:
-		cm_meter.visible = is_status
+		cm_meter.visible = is_status and not use_subsys_matrix
 		cm_meter.position = Vector2(12.0, status_y + vh + 100.0)
 	if tube_grid != null:
 		tube_grid.visible = is_weapons
@@ -177,7 +180,8 @@ func _sync_tab_layout() -> void:
 	var has_b := not binfo.is_empty()
 	var want_h := 412.0
 	if is_status:
-		want_h = status_y + vh + 178.0 + _pod_extra_h + (BOARDING_H if has_b else 0.0)
+		var meters_block_h: float = (22.0 + float(subsys_arr.size()) * 17.0) if use_subsys_matrix else 148.0
+		want_h = status_y + vh + meters_block_h + 30.0 + _pod_extra_h + (BOARDING_H if has_b else 0.0)
 	elif is_weapons:
 		want_h = CONTENT_Y + 224.0 + _pod_extra_h + _pd_extra_h
 	else:
@@ -200,8 +204,9 @@ func _sync_tab_layout() -> void:
 			var co_sig := "%s|%s|%s|%s|%s|%s|%s|%s" % [co_pid, co_fac, co_lbl, co_scar, co_spot, co_cas, co_side, str(bool(co_info.get("rare", false)))]
 			if co_sig != _last_co_port_sig:
 				_last_co_port_sig = co_sig
-				var bcol: Color = Color(1.0, 0.84, 0.35) if bool(co_info.get("rare", false)) else (CicThemeType.token("alert") if co_side == "hostile" else CicThemeType.token("accent_primary"))
-				co_portrait.configure(co_pid, co_fac, co_lbl, bcol, Vector2(44.0, 55.0), co_scar, co_spot, co_cas == "wia", co_lbl)
+				var bcol: Color = Color(0.86, 0.72, 0.40) if show_status_co else (Color(1.0, 0.84, 0.35) if bool(co_info.get("rare", false)) else (CicThemeType.token("alert") if co_side == "hostile" else CicThemeType.token("accent_primary")))
+				var p_sz: Vector2 = Vector2(52.0, 64.0) if show_status_co else Vector2(44.0, 55.0)
+				co_portrait.configure(co_pid, co_fac, co_lbl, bcol, p_sz, co_scar, co_spot, co_cas == "wia", co_lbl)
 				co_portrait.set_dossier(co_info.get("dossier", {}) if typeof(co_info.get("dossier", {})) == TYPE_DICTIONARY else {})
 		else:
 			_last_co_port_sig = ""
@@ -371,24 +376,28 @@ func _draw() -> void:
 	if active_tab == "status":
 		var status_y_d := CONTENT_Y + _status_co_h
 		if _status_co_h > 0.0:
-			var co_box := Rect2(12.0, CONTENT_Y, size.x - 24.0, 58.0)
+			var co_box := Rect2(12.0, CONTENT_Y, size.x - 24.0, 68.0)
 			draw_rect(co_box, Color(c_elev.r, c_elev.g, c_elev.b, 0.72))
 			draw_rect(co_box, c_edge, false, 1.0)
 			var crew_s: Dictionary = data.get("crew", {})
 			var co_s: Dictionary = crew_s.get("co", {}) if typeof(crew_s.get("co", {})) == TYPE_DICTIONARY else {}
 			var co_name_s: String = str(co_s.get("label", "CO")).to_upper()
 			var co_trait_s: String = str(co_s.get("trait_line", co_s.get("grade", "")))
-			draw_string(font, Vector2(66.0, CONTENT_Y + 15.0), "COMMANDING OFFICER", HORIZONTAL_ALIGNMENT_LEFT, size.x - 84.0, 10, c_label)
-			draw_string(bold_f, Vector2(66.0, CONTENT_Y + 34.0), co_name_s, HORIZONTAL_ALIGNMENT_LEFT, size.x - 84.0, 14, c_title)
+			draw_string(font, Vector2(74.0, CONTENT_Y + 18.0), "COMMANDING OFFICER", HORIZONTAL_ALIGNMENT_LEFT, size.x - 92.0, 10, c_label)
+			draw_string(bold_f, Vector2(74.0, CONTENT_Y + 38.0), co_name_s, HORIZONTAL_ALIGNMENT_LEFT, size.x - 92.0, 14, c_title)
 			if co_trait_s != "":
-				draw_string(font, Vector2(66.0, CONTENT_Y + 50.0), co_trait_s, HORIZONTAL_ALIGNMENT_LEFT, size.x - 84.0, 10, c_friendly)
+				draw_string(font, Vector2(74.0, CONTENT_Y + 55.0), co_trait_s, HORIZONTAL_ALIGNMENT_LEFT, size.x - 92.0, 10, c_friendly)
 		var vh_draw := _viewer_h()
 		_draw_wedge_schematic(font, bold_f, intel, status_y_d, vh_draw, c_elev, c_edge, c_friendly, c_warn, c_hostile, c_good, c_title, c_label, c_dim)
+		var subsys_d: Array = data.get("subsystems", [])
+		var meters_h_d: float = 148.0
+		if CicThemeType.active_palette() == "frontier" and not subsys_d.is_empty():
+			meters_h_d = _draw_subsystems_matrix(font, bold_f, subsys_d, status_y_d + vh_draw + 8.0, c_edge, c_label, c_title, c_good, c_warn, c_hostile, c_dim)
 		if int(data.get("pods_max", 0)) > 0:
-			_draw_pod_bar(font, intel, status_y_d + vh_draw + 146.0, c_friendly, c_warn, c_hostile, c_dim)
+			_draw_pod_bar(font, intel, status_y_d + vh_draw + meters_h_d + 4.0, c_friendly, c_warn, c_hostile, c_dim)
 		elif int(data.get("lac_bays_max", 0)) > 0:
-			_draw_lac_bar(font, intel, status_y_d + vh_draw + 146.0, c_good, c_warn, c_hostile, c_dim)
-		var lamp_div_y := status_y_d + vh_draw + 148.0 + _pod_extra_h
+			_draw_lac_bar(font, intel, status_y_d + vh_draw + meters_h_d + 4.0, c_good, c_warn, c_hostile, c_dim)
+		var lamp_div_y := status_y_d + vh_draw + meters_h_d + 6.0 + _pod_extra_h
 		var lamp_y := lamp_div_y + 20.0
 		draw_line(Vector2(12.0, lamp_div_y), Vector2(size.x - 12.0, lamp_div_y), c_edge, 1.0)
 		if intel == "full":
@@ -507,6 +516,7 @@ func _draw_wedge_schematic(font: Font, bold_f: Font, intel: String, top: float, 
 		draw_line(Vector2(box.position.x + 2.0, gy), Vector2(box.end.x - 2.0, gy), grid_c, 1.0)
 		gy += 18.0
 
+	var is_fr_cad: bool = CicThemeType.active_palette() == "frontier"
 	var cx := box.position.x + box.size.x * 0.5
 	var cy := box.position.y + box.size.y * 0.50
 	if intel != "none":
@@ -522,15 +532,17 @@ func _draw_wedge_schematic(font: Font, bold_f: Font, intel: String, top: float, 
 			"data": {"navy": ship_fac, "type": ship_tier.to_upper()},
 		}
 		var bg_tons := maxi(20000, int(data.get("ship_tons", 350000)))
-		var cad_col := Color(c_acc.r, c_acc.g, c_acc.b, 0.84) if alive else Color(c_dim.r, c_dim.g, c_dim.b, 0.55)
-		ShipCadRendererType.draw_ship(self, mock_ship, bg_tons, Vector2(cx, cy), -PI * 0.5, 29.0, cad_col, ship_fac, ship_tier == "merchant", 0.70, 0.0, hull_frac)
+		var cad_col := Color(c_acc.r, c_acc.g, c_acc.b, 0.88) if alive else Color(c_dim.r, c_dim.g, c_dim.b, 0.55)
+		var cad_angle: float = PI if is_fr_cad else (-PI * 0.5)
+		var cad_hl: float = clampf(box.size.x * 0.25, 64.0, 82.0) if is_fr_cad else 29.0
+		ShipCadRendererType.draw_ship(self, mock_ship, bg_tons, Vector2(cx, cy), cad_angle, cad_hl, cad_col, ship_fac, ship_tier == "merchant", 0.70, 0.0, hull_frac)
 	else:
 		var unk_pts := PackedVector2Array([Vector2(cx, cy - 16.0), Vector2(cx + 14.0, cy), Vector2(cx, cy + 16.0), Vector2(cx - 14.0, cy)])
 		draw_colored_polygon(unk_pts, Color(c_dim.r, c_dim.g, c_dim.b, 0.22))
 		draw_polyline(unk_pts + PackedVector2Array([unk_pts[0]]), c_dim, 1.3, true)
 
 	draw_rect(box, c_edge, false, 1.0)
-	draw_string(font, Vector2(box.position.x + 8.0, box.position.y + 14.0), "WEDGE / SIDEWALLS", HORIZONTAL_ALIGNMENT_LEFT, -1.0, 10, c_label)
+	draw_string(font, Vector2(box.position.x + 8.0, box.position.y + 14.0), "UNIT STATUS" if is_fr_cad else "WEDGE / SIDEWALLS", HORIZONTAL_ALIGNMENT_LEFT, -1.0, 10, c_label)
 
 	if intel != "full":
 		var msg := "CLASS TELEMETRY ONLY" if intel == "class" else "TELEMETRY UNKNOWN"
@@ -561,42 +573,69 @@ func _draw_wedge_schematic(font: Font, bold_f: Font, intel: String, top: float, 
 	var port_col := c_dim if sw_down else (_sw_color(port_frac, c_good, c_warn, c_alert))
 	var stbd_col := c_dim if sw_down else (_sw_color(stbd_frac, c_good, c_warn, c_alert))
 
-	# Port sidewall arc (left) & Starboard sidewall arc (right)
-	draw_arc(Vector2(cx, cy), 34.0, deg_to_rad(132.0), deg_to_rad(228.0), 18, port_col, 3.0 if not sw_down else 1.5, true)
-	draw_arc(Vector2(cx, cy), 34.0, deg_to_rad(-48.0), deg_to_rad(48.0), 18, stbd_col, 3.0 if not sw_down else 1.5, true)
-	if sw_bubble and not sw_down:
-		draw_arc(Vector2(cx, cy), 34.0, deg_to_rad(236.0), deg_to_rad(304.0), 12, c_acc, 2.0, true)
-		draw_arc(Vector2(cx, cy), 34.0, deg_to_rad(56.0), deg_to_rad(124.0), 12, c_acc, 2.0, true)
-
-	# Wedge presentation barrier arc (impenetrable roof/belly rolled toward port or starboard)
 	var w_badge := "WEDGE LEVEL"
 	var w_badge_col := c_label
 	if wedge_rolling:
 		w_badge = "ROLLING -> %s" % ("PORT" if wedge_target == "port" else ("STBD" if wedge_target == "starboard" else "LEVEL"))
 		w_badge_col = c_warn
-		if wedge_target == "port":
-			draw_arc(Vector2(cx, cy), 42.0, deg_to_rad(126.0), deg_to_rad(234.0), 18, Color(c_warn.r, c_warn.g, c_warn.b, 0.75), 2.5, true)
-		elif wedge_target == "starboard":
-			draw_arc(Vector2(cx, cy), 42.0, deg_to_rad(-54.0), deg_to_rad(54.0), 18, Color(c_warn.r, c_warn.g, c_warn.b, 0.75), 2.5, true)
 	elif wedge_side == "port":
 		w_badge = "WEDGE PORT"
 		w_badge_col = c_acc
-		draw_arc(Vector2(cx, cy), 42.0, deg_to_rad(124.0), deg_to_rad(236.0), 20, c_acc, 3.5, true)
-		draw_arc(Vector2(cx, cy), 46.0, deg_to_rad(132.0), deg_to_rad(228.0), 16, Color(c_acc.r, c_acc.g, c_acc.b, 0.45), 1.5, true)
 	elif wedge_side == "starboard":
 		w_badge = "WEDGE STBD"
 		w_badge_col = c_acc
-		draw_arc(Vector2(cx, cy), 42.0, deg_to_rad(-56.0), deg_to_rad(56.0), 20, c_acc, 3.5, true)
-		draw_arc(Vector2(cx, cy), 46.0, deg_to_rad(-48.0), deg_to_rad(48.0), 16, Color(c_acc.r, c_acc.g, c_acc.b, 0.45), 1.5, true)
-	_right(font, box.end.x - 8.0, box.position.y + 14.0, w_badge, 140.0, 10, w_badge_col)
 
-	# Numeric telemetry callouts (Port left, Starboard right, Bow/Stern compact bottom corners)
 	var p_lbl := "PORT %+d" % port_val if not sw_down else "PORT OFF"
 	var s_lbl := "STBD %+d" % stbd_val if not sw_down else "STBD OFF"
-	draw_string(font, Vector2(box.position.x + 8.0, cy + 4.0), p_lbl, HORIZONTAL_ALIGNMENT_LEFT, 96.0, 11, port_col)
-	_right(font, box.end.x - 8.0, cy + 4.0, s_lbl, 96.0, 11, stbd_col)
-	draw_string(font, Vector2(box.position.x + 8.0, box.end.y - 7.0), "BOW %+d" % fore_val, HORIZONTAL_ALIGNMENT_LEFT, 96.0, 10, c_label)
-	_right(font, box.end.x - 8.0, box.end.y - 7.0, "STERN %+d" % aft_val, 96.0, 10, c_label)
+	if is_fr_cad:
+		# Sideways CAD orientation (bow left, stern right): Starboard along top, Port along bottom.
+		var stbd_y := cy - 30.0
+		var port_y := cy + 30.0
+		var sw_w: float = 2.6 if not sw_down else 1.4
+		draw_line(Vector2(cx - 48.0, stbd_y), Vector2(cx + 48.0, stbd_y), stbd_col, sw_w, true)
+		draw_line(Vector2(cx - 48.0, port_y), Vector2(cx + 48.0, port_y), port_col, sw_w, true)
+		if sw_bubble and not sw_down:
+			draw_line(Vector2(cx - 64.0, cy - 14.0), Vector2(cx - 64.0, cy + 14.0), c_acc, 2.0, true)
+			draw_line(Vector2(cx + 64.0, cy - 14.0), Vector2(cx + 64.0, cy + 14.0), c_acc, 2.0, true)
+		if wedge_rolling:
+			if wedge_target == "starboard":
+				draw_line(Vector2(cx - 60.0, stbd_y - 5.0), Vector2(cx + 60.0, stbd_y - 5.0), Color(c_warn.r, c_warn.g, c_warn.b, 0.78), 2.5, true)
+			elif wedge_target == "port":
+				draw_line(Vector2(cx - 60.0, port_y + 5.0), Vector2(cx + 60.0, port_y + 5.0), Color(c_warn.r, c_warn.g, c_warn.b, 0.78), 2.5, true)
+		elif wedge_side == "starboard":
+			draw_line(Vector2(cx - 60.0, stbd_y - 5.0), Vector2(cx + 60.0, stbd_y - 5.0), c_acc, 3.5, true)
+			draw_line(Vector2(cx - 52.0, stbd_y - 8.5), Vector2(cx + 52.0, stbd_y - 8.5), Color(c_acc.r, c_acc.g, c_acc.b, 0.45), 1.4, true)
+		elif wedge_side == "port":
+			draw_line(Vector2(cx - 60.0, port_y + 5.0), Vector2(cx + 60.0, port_y + 5.0), c_acc, 3.5, true)
+			draw_line(Vector2(cx - 52.0, port_y + 8.5), Vector2(cx + 52.0, port_y + 8.5), Color(c_acc.r, c_acc.g, c_acc.b, 0.45), 1.4, true)
+		_right(font, box.end.x - 8.0, box.position.y + 14.0, w_badge, 140.0, 10, w_badge_col)
+		draw_string(font, Vector2(box.position.x + 8.0, box.position.y + 28.0), s_lbl, HORIZONTAL_ALIGNMENT_LEFT, 90.0, 10, stbd_col)
+		_right(font, box.end.x - 8.0, box.position.y + 28.0, p_lbl, 90.0, 10, port_col)
+		draw_string(font, Vector2(box.position.x + 8.0, box.end.y - 7.0), "BOW %+d" % fore_val, HORIZONTAL_ALIGNMENT_LEFT, 90.0, 10, c_label)
+		_right(font, box.end.x - 8.0, box.end.y - 7.0, "STERN %+d" % aft_val, 90.0, 10, c_label)
+	else:
+		# Port sidewall arc (left) & Starboard sidewall arc (right)
+		draw_arc(Vector2(cx, cy), 34.0, deg_to_rad(132.0), deg_to_rad(228.0), 18, port_col, 3.0 if not sw_down else 1.5, true)
+		draw_arc(Vector2(cx, cy), 34.0, deg_to_rad(-48.0), deg_to_rad(48.0), 18, stbd_col, 3.0 if not sw_down else 1.5, true)
+		if sw_bubble and not sw_down:
+			draw_arc(Vector2(cx, cy), 34.0, deg_to_rad(236.0), deg_to_rad(304.0), 12, c_acc, 2.0, true)
+			draw_arc(Vector2(cx, cy), 34.0, deg_to_rad(56.0), deg_to_rad(124.0), 12, c_acc, 2.0, true)
+		if wedge_rolling:
+			if wedge_target == "port":
+				draw_arc(Vector2(cx, cy), 42.0, deg_to_rad(126.0), deg_to_rad(234.0), 18, Color(c_warn.r, c_warn.g, c_warn.b, 0.75), 2.5, true)
+			elif wedge_target == "starboard":
+				draw_arc(Vector2(cx, cy), 42.0, deg_to_rad(-54.0), deg_to_rad(54.0), 18, Color(c_warn.r, c_warn.g, c_warn.b, 0.75), 2.5, true)
+		elif wedge_side == "port":
+			draw_arc(Vector2(cx, cy), 42.0, deg_to_rad(124.0), deg_to_rad(236.0), 20, c_acc, 3.5, true)
+			draw_arc(Vector2(cx, cy), 46.0, deg_to_rad(132.0), deg_to_rad(228.0), 16, Color(c_acc.r, c_acc.g, c_acc.b, 0.45), 1.5, true)
+		elif wedge_side == "starboard":
+			draw_arc(Vector2(cx, cy), 42.0, deg_to_rad(-56.0), deg_to_rad(56.0), 20, c_acc, 3.5, true)
+			draw_arc(Vector2(cx, cy), 46.0, deg_to_rad(-48.0), deg_to_rad(48.0), 16, Color(c_acc.r, c_acc.g, c_acc.b, 0.45), 1.5, true)
+		_right(font, box.end.x - 8.0, box.position.y + 14.0, w_badge, 140.0, 10, w_badge_col)
+		draw_string(font, Vector2(box.position.x + 8.0, cy + 4.0), p_lbl, HORIZONTAL_ALIGNMENT_LEFT, 96.0, 11, port_col)
+		_right(font, box.end.x - 8.0, cy + 4.0, s_lbl, 96.0, 11, stbd_col)
+		draw_string(font, Vector2(box.position.x + 8.0, box.end.y - 7.0), "BOW %+d" % fore_val, HORIZONTAL_ALIGNMENT_LEFT, 96.0, 10, c_label)
+		_right(font, box.end.x - 8.0, box.end.y - 7.0, "STERN %+d" % aft_val, 96.0, 10, c_label)
 	if hero_plate != null:
 		var art_pill := Rect2(box.position.x + box.size.x * 0.5 - 38.0, box.end.y - 18.0, 76.0, 15.0)
 		draw_rect(art_pill, Color(c_acc.r * 0.16, c_acc.g * 0.16, c_acc.b * 0.16, 0.90))
@@ -609,6 +648,41 @@ func _draw_wedge_schematic(font: Font, bold_f: Font, intel: String, top: float, 
 	if hero_plate != null:
 		sw_tip += "\nClick viewer to show full Oil-on-Linen Ship Art."
 	_tooltips.append({"rect": box, "text": sw_tip})
+
+
+func _draw_subsystems_matrix(font: Font, bold_f: Font, subsystems: Array, top_y: float, c_edge: Color, c_label: Color, c_title: Color, c_good: Color, c_warn: Color, c_alert: Color, c_dim: Color) -> float:
+	draw_string(bold_f, Vector2(14.0, top_y + 11.0), "SUBSYSTEM STATUS", HORIZONTAL_ALIGNMENT_LEFT, size.x - 28.0, 10, c_label)
+	draw_line(Vector2(12.0, top_y + 16.0), Vector2(size.x - 12.0, top_y + 16.0), c_edge, 1.0)
+	var row_y: float = top_y + 22.0
+	var pip_count: int = 10
+	var pip_w: float = 8.0
+	var pip_h: float = 7.0
+	var pip_gap: float = 2.0
+	var pips_x: float = 126.0
+	for raw_item in subsystems:
+		var item: Dictionary = raw_item as Dictionary
+		var lbl: String = str(item.get("name", item.get("label", "")))
+		var val_txt: String = str(item.get("val", item.get("text", "")))
+		var tip_txt: String = str(item.get("tip", item.get("tooltip", lbl)))
+		var known: bool = bool(item.get("known", true))
+		var frac: float = clampf(float(item.get("frac", 0.0)), 0.0, 1.0)
+		var fill_col: Color = c_dim if not known else _sw_color(frac, c_good, c_warn, c_alert)
+		var lit_pips: int = 0 if not known else int(round(frac * float(pip_count)))
+		if known and frac > 0.0 and lit_pips == 0:
+			lit_pips = 1
+		draw_string(font, Vector2(14.0, row_y + 8.0), lbl, HORIZONTAL_ALIGNMENT_LEFT, 108.0, 11, c_title if known else c_dim)
+		for pi in range(pip_count):
+			var px: float = pips_x + float(pi) * (pip_w + pip_gap)
+			var pr := Rect2(px, row_y + 1.0, pip_w, pip_h)
+			if pi < lit_pips:
+				draw_rect(pr, fill_col)
+			else:
+				draw_rect(pr, BAR_TRACK)
+				draw_rect(pr, Color(c_edge.r, c_edge.g, c_edge.b, 0.45), false, 1.0)
+		_right(font, size.x - 14.0, row_y + 8.0, val_txt, 92.0, 10, fill_col if known else c_dim)
+		_tooltips.append({"rect": Rect2(12.0, row_y - 2.0, size.x - 24.0, 16.0), "text": tip_txt})
+		row_y += 17.0
+	return 22.0 + float(subsystems.size()) * 17.0
 
 
 func _sw_color(frac: float, c_good: Color, c_warn: Color, c_alert: Color) -> Color:

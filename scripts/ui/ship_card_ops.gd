@@ -129,7 +129,48 @@ func _ship_card_data(sh: Dictionary) -> Dictionary:
 		"ship_faction": ShipCadRendererType.resolve_faction(sh, str(g._side_faction(bool(g._is_hostile(sh))))),
 		"ship_tier": ShipCadRendererType.resolve_tier(sh, int(g._ship_tons(sh)), QShipOpsType.is_disguised(sh)),
 		"ship_tons": int(g._ship_tons(sh)),
+		"subsystems": _subsystems_card_data(sh, intel, launcher_status, tubes.size(), pd_status, pd.size(), ecm, link_budget),
 	}
+
+
+func _subsystems_card_data(sh: Dictionary, intel: String, launcher_status: Dictionary, total_tubes: int, pd_status: Dictionary, total_pd: int, ecm: Dictionary, link_budget: Dictionary) -> Array:
+	if intel != "full":
+		return []
+	var alive: bool = bool(sh.get("alive", true))
+	var hull_cur: int = int(sh["hull"])
+	var hull_max: int = maxi(1, int(sh["hull_max"]))
+	var hull_f: float = clampf(float(hull_cur) / float(hull_max), 0.0, 1.0) if alive else 0.0
+	var imp_f: float = clampf(float(g._remaining_impeller_fraction(sh)), 0.0, 1.0) if alive else 0.0
+	var sw: Dictionary = _sidewall_card_data(sh)
+	var sw_down: bool = bool(sw.get("down", false)) or not alive
+	var sw_f: float = 0.0 if sw_down else clampf((float(sw.get("port_frac", 1.0)) + float(sw.get("stbd_frac", 1.0))) * 0.5, 0.0, 1.0)
+	var r_tubes: int = int(launcher_status.get("ready", 0))
+	var tubes_f: float = (clampf(float(r_tubes) / float(maxi(1, total_tubes)), 0.0, 1.0) if total_tubes > 0 else 0.0) if alive else 0.0
+	var msl_cur: int = int(sh["magazine"])
+	var msl_max: int = maxi(1, int(sh["magazine_max"]))
+	var msl_f: float = clampf(float(msl_cur) / float(msl_max), 0.0, 1.0) if alive else 0.0
+	var r_pd: int = int(pd_status.get("ready", 0))
+	var pd_f: float = (clampf(float(r_pd) / float(maxi(1, total_pd)), 0.0, 1.0) if total_pd > 0 else 0.0) if alive else 0.0
+	var cm_cur: int = int(sh["cm_magazine"])
+	var cm_max: int = maxi(1, int(sh.get("cm_magazine_max", cm_cur)))
+	var fouled: bool = bool(g._sensors_fouled(sh))
+	var ecm_ok: bool = bool(ecm.get("ready", true))
+	var sen_f: float = 0.0 if not alive else (0.25 if fouled else (0.68 if not ecm_ok else 1.0))
+	var br: Dictionary = g._bridge_state(sh)
+	var br_f: float = 0.0 if (not alive or bool(br.get("gone", false))) else (0.50 if bool(br.get("impaired", false)) else 1.0)
+	var l_used: int = int(link_budget.get("used", 0))
+	var l_cap: int = maxi(1, int(link_budget.get("pool_cap", 1)))
+	var fc_f: float = 0.0 if not alive else (1.0 if l_used <= l_cap else clampf(float(l_cap) / float(maxi(1, l_used)), 0.25, 0.90))
+	return [
+		{"name": "Hull Integrity", "frac": hull_f, "val": "%d/%d" % [hull_cur, hull_max], "tip": "Hull Integrity: %d / %d (%d%%)" % [hull_cur, hull_max, roundi(hull_f * 100.0)]},
+		{"name": "Impellers", "frac": imp_f, "val": "%d%%" % roundi(imp_f * 100.0), "tip": "Impeller Drive Nodes: %d%% remaining thrust" % roundi(imp_f * 100.0)},
+		{"name": "Sidewalls", "frac": sw_f, "val": "OFF" if sw_down else "P%+d S%+d" % [int(sw.get("port", 0)), int(sw.get("starboard", 0))], "tip": "Sidewall Emitters: Port %+d · Stbd %+d" % [int(sw.get("port", 0)), int(sw.get("starboard", 0))]},
+		{"name": "Launchers", "frac": tubes_f, "val": "%d/%d" % [r_tubes, total_tubes], "tip": "Missile Launchers Ready: %d / %d" % [r_tubes, total_tubes]},
+		{"name": "Missile Bays", "frac": msl_f, "val": "%d/%d" % [msl_cur, msl_max], "tip": "Missile Magazine Stock: %d / %d (%d%%)" % [msl_cur, msl_max, roundi(msl_f * 100.0)]},
+		{"name": "Point Defense", "frac": pd_f, "val": "%d/%d · %d" % [r_pd, total_pd, cm_cur], "tip": "Point Defense: %d / %d ready · Countermissiles: %d / %d" % [r_pd, total_pd, cm_cur, cm_max]},
+		{"name": "Sensors / EW", "frac": sen_f, "val": "JAM" if fouled else ("CYC" if not ecm_ok else "OK"), "tip": "Sensors & Electronic Warfare: %s" % ("Fouled / Jammed" if fouled else ("ECM Cycling" if not ecm_ok else "Nominal · ECM Ready"))},
+		{"name": "Bridge / FC", "frac": minf(br_f, fc_f), "val": "OUT" if bool(br.get("gone", false)) else ("%d/%d" % [l_used, l_cap]), "tip": "Bridge: %s · Fire Control Links: %d / %d" % ["Destroyed" if bool(br.get("gone", false)) else ("Impaired" if bool(br.get("impaired", false)) else "Intact"), l_used, l_cap]},
+	]
 
 
 func _sidewall_card_data(sh: Dictionary) -> Dictionary:
@@ -689,9 +730,10 @@ func _update_status() -> void:
 	else:
 		g.selected_label.text = inc_summary
 	g.selected_label.tooltip_text = "Incoming salvos (sorted by ETA):\n" + "\n".join(incoming) if not incoming.is_empty() else ""
-	# The incoming row only shows while there is something incoming (or a salvo is selected).
+	# The incoming row only shows while there is something incoming (or stays visible inside the POINT DEF drawer).
+	var has_incoming: bool = not incoming.is_empty() or not sel.is_empty() or st == "pause"
 	if g.cm_section_panel != null:
-		g.cm_section_panel.visible = not incoming.is_empty() or not sel.is_empty() or st == "pause"
+		g.cm_section_panel.visible = true if g.orders_drawer_panel != null else has_incoming
 	g.time_label.text = "T+%.1f" % float(g.time_slider.value)
 	g.throttle_label.text = str(g._throttle_readout())
 	if g.missile_type_option != null:
@@ -737,7 +779,7 @@ func _update_status() -> void:
 		var powered_needed: float = MissileControllerType.estimated_powered_time(float(g._range()), msl_speed)
 		# Only the numbers that change a firing decision; the time is on the time bar, the CM
 		# numbers appear when a salvo is incoming, and warnings turn their tile amber.
-		var cm_visible: bool = g.cm_section_panel != null and bool(g.cm_section_panel.visible)
+		var cm_visible: bool = has_incoming
 		var estimate_tiles: Array = [
 			{"label": "SALVO", "value": "%d / %d   MQL %d" % [int(g.launch_spin.value), group_capacity, int(e["mql"])]},
 			{"label": "TUBES BEAR", "value": "%d / %d%s" % [int(bear_plan["count"]), int(bear_plan["total"]), " +off" if bool(g.off_bore_check.button_pressed) else ""], "warn": int(bear_plan["count"]) < int(g.launch_spin.value) and not bool(g.off_bore_check.button_pressed)},
@@ -954,7 +996,7 @@ func _update_status() -> void:
 		g.formation_option.disabled = rep_mode or st != "plan" or (g._living(g.friendlies) as Array).size() < 2
 	# Replay: the row appears once a cycle has been recorded; the playback controls only while replaying.
 	if g.replay_section_panel != null:
-		g.replay_section_panel.visible = not (g.replay_history as Array).is_empty()
+		g.replay_section_panel.visible = rep_mode
 		for replay_control in [g.replay_start_btn, g.replay_prev_btn, g.replay_play_btn, g.replay_next_btn, g.replay_end_btn, g.replay_slider, g.replay_label, g.replay_speed_option, g.replay_reset_camera_btn, g.replay_exit_btn]:
 			replay_control.visible = rep_mode
 		g.replay_review_btn.visible = not rep_mode
@@ -965,3 +1007,5 @@ func _update_status() -> void:
 		var wanted: int = ["", "port", "starboard"].find(str(wf.get("wedge_target", "")))
 		if wanted >= 0 and g.wedge_option.selected != wanted:
 			g.wedge_option.select(wanted)
+	if g.tactical_hud_ops != null:
+		g.tactical_hud_ops.refresh_orders_grid(incoming.size(), st == "pause")
