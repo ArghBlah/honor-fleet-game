@@ -1065,21 +1065,24 @@ func _draw_arcs(sh: Dictionary, sc: Vector2, px: float, col: Color) -> void:
 	var rad: float = clampf(maxf(28.0 * px, 118.0), 96.0, 260.0)
 	var f: float = float(sh["facing"])
 	var font: Font = ThemeDB.fallback_font
+	var s_data: Dictionary = sh.get("data", {}) if typeof(sh.get("data", null)) == TYPE_DICTIONARY else {}
 	var arcs: Dictionary = {}
 	for mname in FiringArcsType.MOUNT_SECTORS.keys():
-		var spec: Array = FiringArcsType.MOUNT_SECTORS[mname]
-		arcs[mname] = [f + float(spec[0]), float(spec[1])]
-	var label_map := {"forward": "BOW", "aft": "STERN", "port": "PORT", "starboard": "STBD"}
-	var mounts_dict: Dictionary = (sh["data"] as Dictionary).get("mounts", {})
+		var spec: Array = FiringArcsType.mount_sector(str(mname), s_data)
+		if spec.size() >= 2:
+			arcs[mname] = [f + float(spec[0]), float(spec[1])]
+	var label_map := {"forward_hammerhead": "BOW", "aft_hammerhead": "STERN", "port_broadside": "PORT", "starboard_broadside": "STBD"}
+	var mounts_dict: Dictionary = s_data.get("mounts", {})
 	for mname in arcs.keys():
 		if not mounts_dict.has(mname):
 			continue
 		var m: Dictionary = mounts_dict[mname]
-		if not (m.has("laser_damage") or m.has("graser_damage") or m.has("missile_tubes")):
+		if not (m.has("laser_damage") or m.has("graser_damage") or m.has("missile_tubes") or m.has("missile_launchers")):
 			continue
 		var arc_entry: Array = arcs[mname]
 		var half_deg: float = float(arc_entry[1])
-		var is_broad: bool = (str(mname) == "port" or str(mname) == "starboard")
+		var ms: String = str(mname)
+		var is_broad: bool = (ms == "port_broadside" or ms == "starboard_broadside")
 		var arc_col: Color = col if is_broad else Color(1.0, 0.80, 0.34)
 		if half_deg >= 180.0:
 			g.draw_circle(sc, rad * 0.65, Color(arc_col.r, arc_col.g, arc_col.b, 0.10))

@@ -104,9 +104,10 @@ static func facing_mount(ship: Dictionary, from_point) -> String:
 	var source := Vector2(from_point)
 	if origin.is_equal_approx(source):
 		return ""
-	var mounts: Dictionary = ship.get("data", {}).get("mounts", {})
+	var s_data: Dictionary = ship.get("data", {}) if typeof(ship.get("data", null)) == TYPE_DICTIONARY else {}
+	var mounts: Dictionary = s_data.get("mounts", {})
 	for mname in FiringArcsType.MOUNT_SECTORS.keys():
-		if mounts.has(mname) and FiringArcsType.mount_bears(float(ship["facing"]), origin, source, str(mname)):
+		if mounts.has(mname) and FiringArcsType.mount_bears(float(ship["facing"]), origin, source, str(mname), s_data):
 			return str(mname)
 	return ""
 

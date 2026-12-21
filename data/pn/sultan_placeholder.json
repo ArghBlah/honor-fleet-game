@@ -20,6 +20,10 @@
       "magazine": {
         "missile_size": 6,
         "dots": 20
+      },
+      "arc": {
+        "center_deg": 0.0,
+        "half_width_deg": 30.0
       }
     },
     "aft_hammerhead": {
@@ -33,6 +37,10 @@
       "magazine": {
         "missile_size": 6,
         "dots": 20
+      },
+      "arc": {
+        "center_deg": 180.0,
+        "half_width_deg": 30.0
       }
     },
     "port_broadside": {
@@ -48,6 +56,10 @@
       "magazine": {
         "missile_size": 6,
         "dots": 20
+      },
+      "arc": {
+        "center_deg": -90.0,
+        "half_width_deg": 60.0
       }
     },
     "starboard_broadside": {
@@ -63,6 +75,10 @@
       "magazine": {
         "missile_size": 6,
         "dots": 20
+      },
+      "arc": {
+        "center_deg": 90.0,
+        "half_width_deg": 60.0
       }
     }
   },

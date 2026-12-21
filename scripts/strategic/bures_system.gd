@@ -10,13 +10,13 @@ const FIELD_ORDER := ["propulsion", "missiles", "energy", "defenses", "sensors",
 const MAX_LEVEL := 5
 const MIN_RD_BUDGET_PCT := 0.0
 const MAX_RD_BUDGET_PCT := 35.0
-const BASE_MONTHLY_LAB_FLOOR := 22.0
+const BASE_MONTHLY_LAB_FLOOR := 18.0
 
 const FACTION_RP_MULT := {
-	"manticore": 1.45,
-	"andermani": 1.12,
-	"silesia": 0.85,
-	"haven": 0.72,
+	"manticore": 1.28,
+	"andermani": 1.08,
+	"silesia": 0.94,
+	"haven": 0.80,
 }
 
 const CAMPAIGN_SCALE_RP_MULT := {

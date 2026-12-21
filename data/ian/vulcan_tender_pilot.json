@@ -1,0 +1,748 @@
+{
+  "class_id": "vulcan_tender",
+  "name": "Vulcan",
+  "navy": "IAN",
+  "type": "AUX",
+  "source": "HOUSE (Build 238): Imperial Andermani Navy fleet engineering tender & minelayer (7 minefields, 7 recon satellites) supporting cruiser squadrons.",
+  "engineering": true,
+  "mines": 7,
+  "satellites": 7,
+  "point_value": 142,
+  "hull_boxes": 365,
+  "strategic_endurance_weeks": 40,
+  "crew": {
+    "total": 1180,
+    "officers": 72,
+    "enlisted": 950,
+    "marines": 158
+  },
+  "cargo_tons": 1200000,
+  "cargo_note": "HOUSE: fleet stores, missiles, spares and the minefield and satellite holds. Resupply rules are not built yet.",
+  "range_bands": [
+    {
+      "band": 1,
+      "range": "0-1",
+      "min": 0,
+      "max": 1,
+      "base_mql": 6,
+      "salvos": [
+        "early",
+        "middle",
+        "late"
+      ]
+    },
+    {
+      "band": 2,
+      "range": "2-4",
+      "min": 2,
+      "max": 4,
+      "base_mql": 4,
+      "salvos": [
+        "early",
+        "middle",
+        "late"
+      ]
+    },
+    {
+      "band": 3,
+      "range": "5-6",
+      "min": 5,
+      "max": 6,
+      "base_mql": 5,
+      "salvos": [
+        "early",
+        "middle",
+        "late"
+      ]
+    },
+    {
+      "band": 4,
+      "range": "7-10",
+      "min": 7,
+      "max": 10,
+      "base_mql": 6,
+      "salvos": [
+        "middle",
+        "late"
+      ]
+    },
+    {
+      "band": 5,
+      "range": "11-14",
+      "min": 11,
+      "max": 14,
+      "base_mql": 7,
+      "salvos": [
+        "middle",
+        "late"
+      ]
+    },
+    {
+      "band": 6,
+      "range": "15-19",
+      "min": 15,
+      "max": 19,
+      "base_mql": 8,
+      "salvos": [
+        "middle",
+        "late"
+      ]
+    },
+    {
+      "band": 7,
+      "range": "20-24",
+      "min": 20,
+      "max": 24,
+      "base_mql": 9,
+      "salvos": [
+        "late"
+      ]
+    },
+    {
+      "band": 8,
+      "range": "25-29",
+      "min": 25,
+      "max": 29,
+      "base_mql": 10,
+      "salvos": [
+        "late"
+      ]
+    }
+  ],
+  "mounts": {
+    "forward_hammerhead": {
+      "missile_launchers": 2,
+      "lasers": 2,
+      "fire_control_track": [
+        0,
+        1,
+        2,
+        4
+      ],
+      "magazine": {
+        "missile_size": 7,
+        "dots": 40,
+        "missile_boxes": [
+          2,
+          1
+        ]
+      },
+      "laser_damage": "11/7/5L",
+      "laser_boxes": [
+        2,
+        1
+      ],
+      "cm_track": [
+        5,
+        4,
+        3,
+        3,
+        2,
+        1,
+        "2/3"
+      ],
+      "pd_track": [
+        4,
+        3,
+        3,
+        2,
+        2,
+        1,
+        "1/3"
+      ],
+      "arc": {
+        "center_deg": 0.0,
+        "half_width_deg": 30.0
+      }
+    },
+    "aft_hammerhead": {
+      "missile_launchers": 2,
+      "lasers": 2,
+      "fire_control_track": [
+        0,
+        1,
+        2,
+        4
+      ],
+      "magazine": {
+        "missile_size": 7,
+        "dots": 40,
+        "missile_boxes": [
+          2,
+          1
+        ]
+      },
+      "laser_damage": "11/7/5L",
+      "laser_boxes": [
+        2,
+        1
+      ],
+      "cm_track": [
+        5,
+        4,
+        3,
+        3,
+        2,
+        1,
+        "2/3"
+      ],
+      "pd_track": [
+        4,
+        3,
+        3,
+        2,
+        2,
+        1,
+        "1/3"
+      ],
+      "arc": {
+        "center_deg": 180.0,
+        "half_width_deg": 30.0
+      }
+    },
+    "port_broadside": {
+      "missile_launchers": 6,
+      "lasers": 4,
+      "fire_control_track": [
+        0,
+        0,
+        1,
+        2,
+        2,
+        3
+      ],
+      "magazine": {
+        "missile_size": 7,
+        "dots": 60,
+        "missile_boxes": [
+          6,
+          5,
+          4,
+          3,
+          2,
+          1
+        ]
+      },
+      "laser_damage": "10/7/5L",
+      "laser_boxes": [
+        4,
+        3,
+        2,
+        1
+      ],
+      "cm_track": [
+        6,
+        5,
+        5,
+        4,
+        4,
+        3,
+        3,
+        2,
+        2,
+        1,
+        1,
+        "1/3"
+      ],
+      "pd_track": [
+        5,
+        5,
+        4,
+        4,
+        3,
+        3,
+        2,
+        2,
+        1,
+        1,
+        "2/3",
+        "1/3"
+      ],
+      "decoys": [
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3
+      ],
+      "arc": {
+        "center_deg": -90.0,
+        "half_width_deg": 60.0
+      }
+    },
+    "starboard_broadside": {
+      "missile_launchers": 6,
+      "lasers": 4,
+      "fire_control_track": [
+        0,
+        0,
+        1,
+        2,
+        2,
+        3
+      ],
+      "magazine": {
+        "missile_size": 7,
+        "dots": 60,
+        "missile_boxes": [
+          6,
+          5,
+          4,
+          3,
+          2,
+          1
+        ]
+      },
+      "laser_damage": "10/7/5L",
+      "laser_boxes": [
+        4,
+        3,
+        2,
+        1
+      ],
+      "cm_track": [
+        6,
+        5,
+        5,
+        4,
+        4,
+        3,
+        3,
+        2,
+        2,
+        1,
+        1,
+        "1/3"
+      ],
+      "pd_track": [
+        5,
+        5,
+        4,
+        4,
+        3,
+        3,
+        2,
+        2,
+        1,
+        1,
+        "2/3",
+        "1/3"
+      ],
+      "decoys": [
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3
+      ],
+      "arc": {
+        "center_deg": 90.0,
+        "half_width_deg": 60.0
+      }
+    }
+  },
+  "defenses_ship": {
+    "ecm_track": [
+      4,
+      3,
+      2,
+      1,
+      0
+    ]
+  },
+  "movement": {
+    "pivot": {
+      "track": [
+        3,
+        2,
+        2,
+        1
+      ],
+      "second_row": [
+        4,
+        6,
+        6,
+        12
+      ]
+    },
+    "roll": {
+      "track": [
+        3,
+        2,
+        2,
+        1
+      ]
+    },
+    "forward_impeller": {
+      "boxes": 5,
+      "W_marker": true
+    },
+    "aft_impeller": {
+      "boxes": 5,
+      "W_marker": true
+    },
+    "max_thrust_track": [
+      3,
+      3,
+      3,
+      2,
+      2,
+      2,
+      2,
+      2,
+      1,
+      1,
+      1,
+      1
+    ]
+  },
+  "internals": {
+    "bridge": [
+      0,
+      -1,
+      -2
+    ],
+    "structural_integrity": [
+      0,
+      0,
+      "C",
+      "C",
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10
+    ],
+    "life_support": 1,
+    "communications": 1,
+    "hyper_generator": 1
+  },
+  "hit_location": {
+    "scale": 5,
+    "core_armor": 2,
+    "sidewall": [
+      -6,
+      -4,
+      -3,
+      -1,
+      1,
+      3
+    ],
+    "rows": [
+      {
+        "roll": "2-3",
+        "cells": [
+          "sdwl",
+          "M",
+          "PD",
+          "L",
+          "CM",
+          "M",
+          "sdwl"
+        ]
+      },
+      {
+        "roll": "4-5",
+        "cells": [
+          "hull",
+          "ECM",
+          "M",
+          "hull",
+          "mag",
+          "hull",
+          "mag",
+          "hull",
+          "M",
+          "dcy",
+          "hull"
+        ]
+      },
+      {
+        "roll": "6-7",
+        "cells": [
+          "fwd",
+          "fwd",
+          "L",
+          "hull",
+          "PD",
+          "hull",
+          "hull",
+          "fcon",
+          "hull",
+          "hull",
+          "CM",
+          "hull",
+          "L",
+          "aft",
+          "aft"
+        ]
+      },
+      {
+        "roll": "8",
+        "cells": [
+          "M",
+          "PD",
+          "hull",
+          "hull",
+          "fwd",
+          "hull",
+          "hull",
+          "hull",
+          "hull",
+          "hull",
+          "hull",
+          "hull",
+          "hull",
+          "hull",
+          "aft",
+          "hull",
+          "hull",
+          "PD",
+          "M"
+        ]
+      },
+      {
+        "roll": "9-10",
+        "cells": [
+          "CM",
+          "hull",
+          "piv",
+          "rol",
+          "SI",
+          "hull",
+          "brg",
+          "hull",
+          "SI",
+          "hull",
+          "SI",
+          "hull",
+          "brg",
+          "hull",
+          "SI",
+          "rol",
+          "piv",
+          "hull",
+          "CM"
+        ]
+      },
+      {
+        "roll": "11",
+        "cells": [
+          "M",
+          "L",
+          "2fwd",
+          "SI",
+          "com",
+          "lif",
+          "SI",
+          "CIC",
+          "brg",
+          "hyp",
+          "brg",
+          "CIC",
+          "SI",
+          "lif",
+          "com",
+          "SI",
+          "2aft",
+          "L",
+          "M"
+        ]
+      },
+      {
+        "roll": "12-13",
+        "cells": [
+          "PD",
+          "hull",
+          "piv",
+          "rol",
+          "SI",
+          "hull",
+          "brg",
+          "hull",
+          "SI",
+          "hull",
+          "SI",
+          "hull",
+          "brg",
+          "hull",
+          "SI",
+          "rol",
+          "piv",
+          "hull",
+          "PD"
+        ]
+      },
+      {
+        "roll": "14",
+        "cells": [
+          "M",
+          "hull",
+          "hull",
+          "hull",
+          "fwd",
+          "hull",
+          "hull",
+          "ECM",
+          "hull",
+          "hull",
+          "hull",
+          "hull",
+          "hull",
+          "hull",
+          "aft",
+          "hull",
+          "hull",
+          "hull",
+          "M"
+        ]
+      },
+      {
+        "roll": "15-16",
+        "cells": [
+          "fwd",
+          "fwd",
+          "L",
+          "hull",
+          "PD",
+          "hull",
+          "hull",
+          "fcon",
+          "hull",
+          "hull",
+          "CM",
+          "hull",
+          "L",
+          "aft",
+          "aft"
+        ]
+      },
+      {
+        "roll": "17-18",
+        "cells": [
+          "hull",
+          "dcy",
+          "M",
+          "hull",
+          "mag",
+          "hull",
+          "mag",
+          "hull",
+          "M",
+          "ECM",
+          "hull"
+        ]
+      },
+      {
+        "roll": "19-20",
+        "cells": [
+          "sdwl",
+          "M",
+          "CM",
+          "L",
+          "PD",
+          "M",
+          "sdwl"
+        ]
+      }
+    ],
+    "file": "daedalus_hit_location.csv"
+  },
+  "officers_and_crew": {
+    "game_effect": {
+      "TAC": {
+        "POOR": "+1 MQL",
+        "AVG": "-",
+        "VETERAN": "-1 MQL",
+        "ELITE": "-2 MQL"
+      },
+      "EWO": {
+        "POOR": "-1 ECM",
+        "AVG": "-",
+        "VETERAN": "+1 ECM",
+        "ELITE": "+2 ECM"
+      },
+      "ATO": {
+        "POOR": "-1 CM",
+        "AVG": "-",
+        "VETERAN": "+1 CM",
+        "ELITE": "+1 CM & PD"
+      },
+      "HELM": {
+        "POOR": "-1 Piv & Rol",
+        "AVG": "-",
+        "VETERAN": "+1 Rol",
+        "ELITE": "+1 Piv or Rol"
+      },
+      "ENG": {
+        "POOR": "round down",
+        "AVG": "-",
+        "VETERAN": "round up",
+        "ELITE": "+1 thrust"
+      },
+      "CREW_check": {
+        "POOR": "<=2",
+        "AVG": "<=5",
+        "VETERAN": "<=7",
+        "ELITE": "<=9"
+      }
+    },
+    "cost_by_grade_P_A_V_E": {
+      "TAC": [
+        -1,
+        0,
+        1,
+        2
+      ],
+      "EWO": [
+        -1,
+        0,
+        1,
+        2
+      ],
+      "ATO": [
+        -1,
+        0,
+        1,
+        2
+      ],
+      "HELM": [
+        -3,
+        0,
+        2,
+        5
+      ],
+      "ENG": [
+        -7,
+        0,
+        7,
+        20
+      ],
+      "CREW": [
+        -1,
+        0,
+        1,
+        1
+      ]
+    }
+  },
+  "notes": [
+    "HOUSE (Build 81): a big, lightly armed support ship. 16 tubes (Reliant has 52) with size-7 missiles and deep magazines; countermissile, point defense, decoy and ECM tracks heavier than the Reliant's; scale 5, core armor 2.",
+    "Carries the fleet's minefields (6) and recon satellites (8). Thrust 3 when undamaged, like the Reliant, so she can keep up with the battle line.",
+    "Hit table: written into this file (hit_location.rows), the Starhauler grid with weapons, defenses, magazines and sidewall generators on the outer rows. Sidewall track is a house value (no SSD exists)."
+  ],
+  "magazines_total": {
+    "anti_ship_missiles": 880,
+    "countermissiles": 4800,
+    "recon_drones": 12,
+    "ew_drones": 10
+  }
+}

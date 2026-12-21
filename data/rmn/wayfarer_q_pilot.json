@@ -26,7 +26,11 @@
       "min": 0,
       "max": 1,
       "base_mql": 6,
-      "salvos": ["early", "middle", "late"]
+      "salvos": [
+        "early",
+        "middle",
+        "late"
+      ]
     },
     {
       "band": 2,
@@ -34,7 +38,11 @@
       "min": 2,
       "max": 4,
       "base_mql": 4,
-      "salvos": ["early", "middle", "late"]
+      "salvos": [
+        "early",
+        "middle",
+        "late"
+      ]
     },
     {
       "band": 3,
@@ -42,7 +50,11 @@
       "min": 5,
       "max": 6,
       "base_mql": 5,
-      "salvos": ["early", "middle", "late"]
+      "salvos": [
+        "early",
+        "middle",
+        "late"
+      ]
     },
     {
       "band": 4,
@@ -50,7 +62,10 @@
       "min": 7,
       "max": 10,
       "base_mql": 6,
-      "salvos": ["middle", "late"]
+      "salvos": [
+        "middle",
+        "late"
+      ]
     },
     {
       "band": 5,
@@ -58,7 +73,10 @@
       "min": 11,
       "max": 14,
       "base_mql": 7,
-      "salvos": ["middle", "late"]
+      "salvos": [
+        "middle",
+        "late"
+      ]
     },
     {
       "band": 6,
@@ -66,7 +84,10 @@
       "min": 15,
       "max": 19,
       "base_mql": 8,
-      "salvos": ["middle", "late"]
+      "salvos": [
+        "middle",
+        "late"
+      ]
     },
     {
       "band": 7,
@@ -74,7 +95,9 @@
       "min": 20,
       "max": 24,
       "base_mql": 9,
-      "salvos": ["late"]
+      "salvos": [
+        "late"
+      ]
     },
     {
       "band": 8,
@@ -82,74 +105,206 @@
       "min": 25,
       "max": 29,
       "base_mql": 10,
-      "salvos": ["late"]
+      "salvos": [
+        "late"
+      ]
     }
   ],
   "mounts": {
     "forward_hammerhead": {
       "missile_launchers": 0,
       "lasers": 0,
-      "fire_control_track": [0, 2, 4],
-      "cm_track": [1],
-      "pd_track": [2, 1]
+      "fire_control_track": [
+        0,
+        2,
+        4
+      ],
+      "cm_track": [
+        1
+      ],
+      "pd_track": [
+        2,
+        1
+      ],
+      "arc": {
+        "center_deg": 0.0,
+        "half_width_deg": 30.0
+      }
     },
     "aft_hammerhead": {
       "missile_launchers": 0,
       "lasers": 0,
-      "fire_control_track": [0, 2, 4],
-      "cm_track": [1],
-      "pd_track": [2, 1]
+      "fire_control_track": [
+        0,
+        2,
+        4
+      ],
+      "cm_track": [
+        1
+      ],
+      "pd_track": [
+        2,
+        1
+      ],
+      "arc": {
+        "center_deg": 180.0,
+        "half_width_deg": 30.0
+      }
     },
     "port_broadside": {
       "missile_launchers": 6,
       "lasers": 4,
       "grasers": 2,
-      "fire_control_track": [0, 0, 1, 2, 3],
+      "fire_control_track": [
+        0,
+        0,
+        1,
+        2,
+        3
+      ],
       "magazine": {
         "missile_size": 7,
         "dots": 22,
-        "missile_boxes": [6, 5, 4, 3, 2, 1]
+        "missile_boxes": [
+          6,
+          5,
+          4,
+          3,
+          2,
+          1
+        ]
       },
       "laser_damage": "10/7/5L",
-      "laser_boxes": [4, 3, 2, 1],
+      "laser_boxes": [
+        4,
+        3,
+        2,
+        1
+      ],
       "graser_damage": "12/8/4G",
-      "graser_boxes": [2, 1],
-      "cm_track": [2, 1],
-      "pd_track": [3, 2, 2, 1],
-      "decoys": [3, 3, 3, 3, 3, 3]
+      "graser_boxes": [
+        2,
+        1
+      ],
+      "cm_track": [
+        2,
+        1
+      ],
+      "pd_track": [
+        3,
+        2,
+        2,
+        1
+      ],
+      "decoys": [
+        3,
+        3,
+        3,
+        3,
+        3,
+        3
+      ],
+      "arc": {
+        "center_deg": -90.0,
+        "half_width_deg": 60.0
+      }
     },
     "starboard_broadside": {
       "missile_launchers": 6,
       "lasers": 4,
       "grasers": 2,
-      "fire_control_track": [0, 0, 1, 2, 3],
+      "fire_control_track": [
+        0,
+        0,
+        1,
+        2,
+        3
+      ],
       "magazine": {
         "missile_size": 7,
         "dots": 22,
-        "missile_boxes": [6, 5, 4, 3, 2, 1]
+        "missile_boxes": [
+          6,
+          5,
+          4,
+          3,
+          2,
+          1
+        ]
       },
       "laser_damage": "10/7/5L",
-      "laser_boxes": [4, 3, 2, 1],
+      "laser_boxes": [
+        4,
+        3,
+        2,
+        1
+      ],
       "graser_damage": "12/8/4G",
-      "graser_boxes": [2, 1],
-      "cm_track": [2, 1],
-      "pd_track": [3, 2, 2, 1],
-      "decoys": [3, 3, 3, 3, 3, 3]
+      "graser_boxes": [
+        2,
+        1
+      ],
+      "cm_track": [
+        2,
+        1
+      ],
+      "pd_track": [
+        3,
+        2,
+        2,
+        1
+      ],
+      "decoys": [
+        3,
+        3,
+        3,
+        3,
+        3,
+        3
+      ],
+      "arc": {
+        "center_deg": 90.0,
+        "half_width_deg": 60.0
+      }
     }
   },
   "defenses_ship": {
-    "ecm_track": [3, 2, 1, 0]
+    "ecm_track": [
+      3,
+      2,
+      1,
+      0
+    ]
   },
   "command": {
-    "bridge": [0, -1, -2]
+    "bridge": [
+      0,
+      -1,
+      -2
+    ]
   },
   "movement": {
     "pivot": {
-      "track": [4, 3, 2, 1],
-      "second_row": [3, 4, 6, 12]
+      "track": [
+        4,
+        3,
+        2,
+        1
+      ],
+      "second_row": [
+        3,
+        4,
+        6,
+        12
+      ]
     },
     "roll": {
-      "track": [4, 3, 2, 1]
+      "track": [
+        4,
+        3,
+        2,
+        1
+      ]
     },
     "forward_impeller": {
       "boxes": 5,
@@ -159,33 +314,288 @@
       "boxes": 5,
       "W_marker": true
     },
-    "max_thrust_track": [3, 3, 3, 2, 2, 2, 2, 1, 1, 1]
+    "max_thrust_track": [
+      3,
+      3,
+      3,
+      2,
+      2,
+      2,
+      2,
+      1,
+      1,
+      1
+    ]
   },
   "internals": {
-    "structural_integrity": [0, "C", "C", 4, 5, 6, 7, 8, 9, 10],
+    "structural_integrity": [
+      0,
+      "C",
+      "C",
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10
+    ],
     "hyper_generator": 1,
     "life_support": 1,
     "communications": 1,
-    "bridge": [0, -1, -2]
+    "bridge": [
+      0,
+      -1,
+      -2
+    ]
   },
   "hit_location": {
     "scale": 5,
     "core_armor": 1,
-    "sidewall": [-3, -2, -1, 0, 1, 2, 3],
+    "sidewall": [
+      -3,
+      -2,
+      -1,
+      0,
+      1,
+      2,
+      3
+    ],
     "bow_armor": 1,
     "stern_armor": 1,
     "rows": [
-      {"roll": "2-3", "cells": ["sdwl", "fcon", "M", "L", "G", "L", "M", "fcon", "sdwl"]},
-      {"roll": "4-5", "cells": ["dcy", "PD", "CM", "M", "hull", "L", "G", "L", "hull", "M", "CM", "PD", "dcy"]},
-      {"roll": "6-7", "cells": ["hull", "mag", "fwd", "hull", "PD", "ECM", "hull", "M", "L", "hull", "L", "M", "hull", "ECM", "PD", "hull", "aft", "mag", "hull"]},
-      {"roll": "8", "cells": ["PD", "hull", "hull", "fwd", "hull", "hull", "L", "hull", "hull", "hull", "hull", "hull", "L", "hull", "hull", "aft", "hull", "hull", "PD"]},
-      {"roll": "9-10", "cells": ["CM", "hull", "piv", "rol", "SI", "hull", "brg", "hull", "SI", "hull", "SI", "hull", "brg", "hull", "SI", "rol", "piv", "hull", "CM"]},
-      {"roll": "11", "cells": ["hull", "hull", "2fwd", "SI", "com", "lif", "SI", "CIC", "hull", "hyp", "hull", "CIC", "SI", "lif", "com", "SI", "2aft", "hull", "hull"]},
-      {"roll": "12-13", "cells": ["PD", "hull", "piv", "rol", "SI", "hull", "brg", "hull", "SI", "hull", "SI", "hull", "brg", "hull", "SI", "rol", "piv", "hull", "PD"]},
-      {"roll": "14", "cells": ["hull", "hull", "hull", "fwd", "hull", "hull", "G", "hull", "hull", "hull", "hull", "hull", "G", "hull", "hull", "aft", "hull", "hull", "hull"]},
-      {"roll": "15-16", "cells": ["hull", "mag", "fwd", "hull", "PD", "ECM", "hull", "M", "L", "hull", "L", "M", "hull", "ECM", "PD", "hull", "aft", "mag", "hull"]},
-      {"roll": "17-18", "cells": ["dcy", "PD", "CM", "M", "hull", "L", "G", "L", "hull", "M", "CM", "PD", "dcy"]},
-      {"roll": "19-20", "cells": ["sdwl", "fcon", "M", "L", "G", "L", "M", "fcon", "sdwl"]}
+      {
+        "roll": "2-3",
+        "cells": [
+          "sdwl",
+          "fcon",
+          "M",
+          "L",
+          "G",
+          "L",
+          "M",
+          "fcon",
+          "sdwl"
+        ]
+      },
+      {
+        "roll": "4-5",
+        "cells": [
+          "dcy",
+          "PD",
+          "CM",
+          "M",
+          "hull",
+          "L",
+          "G",
+          "L",
+          "hull",
+          "M",
+          "CM",
+          "PD",
+          "dcy"
+        ]
+      },
+      {
+        "roll": "6-7",
+        "cells": [
+          "hull",
+          "mag",
+          "fwd",
+          "hull",
+          "PD",
+          "ECM",
+          "hull",
+          "M",
+          "L",
+          "hull",
+          "L",
+          "M",
+          "hull",
+          "ECM",
+          "PD",
+          "hull",
+          "aft",
+          "mag",
+          "hull"
+        ]
+      },
+      {
+        "roll": "8",
+        "cells": [
+          "PD",
+          "hull",
+          "hull",
+          "fwd",
+          "hull",
+          "hull",
+          "L",
+          "hull",
+          "hull",
+          "hull",
+          "hull",
+          "hull",
+          "L",
+          "hull",
+          "hull",
+          "aft",
+          "hull",
+          "hull",
+          "PD"
+        ]
+      },
+      {
+        "roll": "9-10",
+        "cells": [
+          "CM",
+          "hull",
+          "piv",
+          "rol",
+          "SI",
+          "hull",
+          "brg",
+          "hull",
+          "SI",
+          "hull",
+          "SI",
+          "hull",
+          "brg",
+          "hull",
+          "SI",
+          "rol",
+          "piv",
+          "hull",
+          "CM"
+        ]
+      },
+      {
+        "roll": "11",
+        "cells": [
+          "hull",
+          "hull",
+          "2fwd",
+          "SI",
+          "com",
+          "lif",
+          "SI",
+          "CIC",
+          "hull",
+          "hyp",
+          "hull",
+          "CIC",
+          "SI",
+          "lif",
+          "com",
+          "SI",
+          "2aft",
+          "hull",
+          "hull"
+        ]
+      },
+      {
+        "roll": "12-13",
+        "cells": [
+          "PD",
+          "hull",
+          "piv",
+          "rol",
+          "SI",
+          "hull",
+          "brg",
+          "hull",
+          "SI",
+          "hull",
+          "SI",
+          "hull",
+          "brg",
+          "hull",
+          "SI",
+          "rol",
+          "piv",
+          "hull",
+          "PD"
+        ]
+      },
+      {
+        "roll": "14",
+        "cells": [
+          "hull",
+          "hull",
+          "hull",
+          "fwd",
+          "hull",
+          "hull",
+          "G",
+          "hull",
+          "hull",
+          "hull",
+          "hull",
+          "hull",
+          "G",
+          "hull",
+          "hull",
+          "aft",
+          "hull",
+          "hull",
+          "hull"
+        ]
+      },
+      {
+        "roll": "15-16",
+        "cells": [
+          "hull",
+          "mag",
+          "fwd",
+          "hull",
+          "PD",
+          "ECM",
+          "hull",
+          "M",
+          "L",
+          "hull",
+          "L",
+          "M",
+          "hull",
+          "ECM",
+          "PD",
+          "hull",
+          "aft",
+          "mag",
+          "hull"
+        ]
+      },
+      {
+        "roll": "17-18",
+        "cells": [
+          "dcy",
+          "PD",
+          "CM",
+          "M",
+          "hull",
+          "L",
+          "G",
+          "L",
+          "hull",
+          "M",
+          "CM",
+          "PD",
+          "dcy"
+        ]
+      },
+      {
+        "roll": "19-20",
+        "cells": [
+          "sdwl",
+          "fcon",
+          "M",
+          "L",
+          "G",
+          "L",
+          "M",
+          "fcon",
+          "sdwl"
+        ]
+      }
     ]
   },
   "magazines_total": {

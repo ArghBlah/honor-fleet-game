@@ -45,3 +45,6 @@ Our ship data already matches the books. Chanson's mounts give 2+2+3+3 = 10 Mod 
 Phase 1 (beams only): add a pure `ArcMath.in_sector(bearing, centre, half_width)` function with headless tests. Gate `_fire_beams` on it, using the per-mount sectors. The sector values can be taken from `_draw_arcs` for now.
 Phase 2 (missiles): apply the same gate to launches, using the midpoint and EoT positions for Middle and Late salvos.
 Phase 3 (calibration): replace the simple sectors with per-class arc tables transcribed from the ship book diagrams. Store them in each pilot JSON under `mounts.<name>.arc`.
+
+## Status (Build 238)
+- **Phases 1–3 Complete:** `FiringArcs.mount_sector(mount, ship_data)` and `FiringArcs.mount_bears(..., ship_data)` read per-class `mounts.<name>.arc` (`{"center_deg", "half_width_deg"}`) with fallback to `MOUNT_SECTORS`. All 42 pilot JSONs under `data/` now carry calibrated per-class mount arcs (LACs `±40°/±35°/±55°`, Escorts `±35°/±60°`, Cruisers/BCs/Aux `±30°/±60°`, Wallers/CLAC `±25°/±65°`, Stations `±180°`), and `_draw_arcs()` in `tactical_map_draw_ops.gd` renders the exact per-ship arcs.

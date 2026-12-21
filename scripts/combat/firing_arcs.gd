@@ -23,10 +23,28 @@ static func in_sector(relative_bearing: float, centre: float, half_width_deg: fl
 	return absf(diff) <= deg_to_rad(half_width_deg)
 
 
-# True if the named mount bears on the target. Unknown mount names do not bear.
-static func mount_bears(facing: float, from: Vector2, to: Vector2, mount: String) -> bool:
+# Returns [centre_rad, half_width_deg] for a mount, honoring per-class ship JSON overrides
+# under ship_data["mounts"][mount]["arc"] = {"center_deg": float, "half_width_deg": float} (Phase 3 calibration).
+static func mount_sector(mount: String, ship_data: Dictionary = {}) -> Array:
 	if not MOUNT_SECTORS.has(mount):
+		return []
+	var base: Array = MOUNT_SECTORS[mount]
+	var mounts_d: Dictionary = ship_data.get("mounts", {}) if typeof(ship_data.get("mounts", null)) == TYPE_DICTIONARY else {}
+	if mounts_d.has(mount) and typeof(mounts_d[mount]) == TYPE_DICTIONARY:
+		var m_d: Dictionary = mounts_d[mount]
+		var arc_v = m_d.get("arc", null)
+		if typeof(arc_v) == TYPE_DICTIONARY:
+			var arc_d: Dictionary = arc_v
+			var c_rad: float = deg_to_rad(float(arc_d.get("center_deg", rad_to_deg(float(base[0])))))
+			var hw_deg: float = clampf(float(arc_d.get("half_width_deg", float(base[1]))), 5.0, 180.0)
+			return [c_rad, hw_deg]
+	return base
+
+
+# True if the named mount bears on the target. Unknown mount names do not bear.
+static func mount_bears(facing: float, from: Vector2, to: Vector2, mount: String, ship_data: Dictionary = {}) -> bool:
+	var spec: Array = mount_sector(mount, ship_data)
+	if spec.size() < 2:
 		return false
-	var spec: Array = MOUNT_SECTORS[mount]
 	var relative := wrapf((to - from).angle() - facing, -PI, PI)
 	return in_sector(relative, float(spec[0]), float(spec[1]))

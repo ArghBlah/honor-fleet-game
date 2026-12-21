@@ -1,109 +1,331 @@
 {
-	"class_id": "basic_lac",
-	"name": "Patrol LAC Sqn",
-	"navy": "RMN",
-	"type": "LAC",
-	"is_lac_squadron": true,
-	"lac_role": "patrol",
-	"craft_max": 6,
-	"control_links": 12,
-	"mass_tons": 18000,
-	"point_value": 145,
-	"hull_boxes": 48,
-	"crew": {
-		"total": 72,
-		"officers": 12,
-		"enlisted": 60,
-		"marines": 0
-	},
-	"range_bands": [
-		{"band": 1, "range": "0-1", "min": 0, "max": 1, "base_mql": 6, "salvos": ["early", "middle", "late"]},
-		{"band": 2, "range": "2-4", "min": 2, "max": 4, "base_mql": 4, "salvos": ["early", "middle", "late"]},
-		{"band": 3, "range": "5-6", "min": 5, "max": 6, "base_mql": 5, "salvos": ["early", "middle", "late"]},
-		{"band": 4, "range": "7-10", "min": 7, "max": 10, "base_mql": 6, "salvos": ["middle", "late"]},
-		{"band": 5, "range": "11-15", "min": 11, "max": 15, "base_mql": 7, "salvos": ["middle", "late"]},
-		{"band": 6, "range": "16-20", "min": 16, "max": 20, "base_mql": 8, "salvos": ["late"]}
-	],
-	"mounts": {
-		"forward_hammerhead": {
-			"missile_launchers": 3,
-			"lasers": 4,
-			"grasers": 0,
-			"laser_damage": "7/5/3L",
-			"laser_boxes": [4, 3, 2, 1],
-			"fire_control_track": [0, 1, 2],
-			"magazine": {"missile_size": 4, "dots": 10, "missile_boxes": [3, 2, 1]},
-			"cm_track": [2, 1],
-			"pd_track": [2, 1]
-		},
-		"aft_hammerhead": {
-			"missile_launchers": 0,
-			"lasers": 2,
-			"grasers": 0,
-			"laser_damage": "6/4L",
-			"laser_boxes": [2, 1],
-			"fire_control_track": [0, 1],
-			"magazine": {"missile_size": 4, "dots": 0, "missile_boxes": []},
-			"cm_track": [1],
-			"pd_track": [2, 1]
-		},
-		"port_broadside": {
-			"missile_launchers": 2,
-			"lasers": 2,
-			"grasers": 0,
-			"laser_damage": "7/5/3L",
-			"laser_boxes": [2, 1],
-			"fire_control_track": [0, 1, 2],
-			"magazine": {"missile_size": 4, "dots": 8, "missile_boxes": [2, 1]},
-			"cm_track": [2, 1],
-			"pd_track": [2, 1],
-			"decoys": [2, 2]
-		},
-		"starboard_broadside": {
-			"missile_launchers": 2,
-			"lasers": 2,
-			"grasers": 0,
-			"laser_damage": "7/5/3L",
-			"laser_boxes": [2, 1],
-			"fire_control_track": [0, 1, 2],
-			"magazine": {"missile_size": 4, "dots": 8, "missile_boxes": [2, 1]},
-			"cm_track": [2, 1],
-			"pd_track": [2, 1],
-			"decoys": [2, 2]
-		}
-	},
-	"defenses_ship": {
-		"ecm_track": [2, 1, 0]
-	},
-	"command": {
-		"bridge": [0, -1],
-		"flag_bridge": []
-	},
-	"movement": {
-		"pivot": {"track": [6, 5, 4, 3], "second_row": [1, 2, 3, 4]},
-		"roll": {"track": [6, 5, 4, 3]},
-		"forward_impeller": {"boxes": 4, "W_marker": true},
-		"aft_impeller": {"boxes": 4, "W_marker": true},
-		"max_thrust_track": [6, 6, 5, 5, 4, 4, 3, 3, 2, 2, 1, 1]
-	},
-	"internals": {
-		"structural_integrity": [0, 0, 5, 7, 9],
-		"hyper_generator": 0,
-		"life_support": 1,
-		"communications": 1,
-		"bridge": [0, -1]
-	},
-	"hit_location": {
-		"scale": 2,
-		"core_armor": 0,
-		"sidewall": [-2, -1, 1, 3],
-		"bow_armor": 1,
-		"stern_armor": 1
-	},
-	"magazines_total": {
-		"anti_ship_missiles": 62,
-		"countermissiles": 96,
-		"recon_drones": 0,
-		"ew_drones": 0
-	}
+  "class_id": "basic_lac",
+  "name": "Patrol LAC Sqn",
+  "navy": "RMN",
+  "type": "LAC",
+  "is_lac_squadron": true,
+  "lac_role": "patrol",
+  "craft_max": 6,
+  "control_links": 12,
+  "mass_tons": 18000,
+  "point_value": 145,
+  "hull_boxes": 48,
+  "crew": {
+    "total": 72,
+    "officers": 12,
+    "enlisted": 60,
+    "marines": 0
+  },
+  "range_bands": [
+    {
+      "band": 1,
+      "range": "0-1",
+      "min": 0,
+      "max": 1,
+      "base_mql": 6,
+      "salvos": [
+        "early",
+        "middle",
+        "late"
+      ]
+    },
+    {
+      "band": 2,
+      "range": "2-4",
+      "min": 2,
+      "max": 4,
+      "base_mql": 4,
+      "salvos": [
+        "early",
+        "middle",
+        "late"
+      ]
+    },
+    {
+      "band": 3,
+      "range": "5-6",
+      "min": 5,
+      "max": 6,
+      "base_mql": 5,
+      "salvos": [
+        "early",
+        "middle",
+        "late"
+      ]
+    },
+    {
+      "band": 4,
+      "range": "7-10",
+      "min": 7,
+      "max": 10,
+      "base_mql": 6,
+      "salvos": [
+        "middle",
+        "late"
+      ]
+    },
+    {
+      "band": 5,
+      "range": "11-15",
+      "min": 11,
+      "max": 15,
+      "base_mql": 7,
+      "salvos": [
+        "middle",
+        "late"
+      ]
+    },
+    {
+      "band": 6,
+      "range": "16-20",
+      "min": 16,
+      "max": 20,
+      "base_mql": 8,
+      "salvos": [
+        "late"
+      ]
+    }
+  ],
+  "mounts": {
+    "forward_hammerhead": {
+      "missile_launchers": 3,
+      "lasers": 4,
+      "grasers": 0,
+      "laser_damage": "7/5/3L",
+      "laser_boxes": [
+        4,
+        3,
+        2,
+        1
+      ],
+      "fire_control_track": [
+        0,
+        1,
+        2
+      ],
+      "magazine": {
+        "missile_size": 4,
+        "dots": 10,
+        "missile_boxes": [
+          3,
+          2,
+          1
+        ]
+      },
+      "cm_track": [
+        2,
+        1
+      ],
+      "pd_track": [
+        2,
+        1
+      ],
+      "arc": {
+        "center_deg": 0.0,
+        "half_width_deg": 40.0
+      }
+    },
+    "aft_hammerhead": {
+      "missile_launchers": 0,
+      "lasers": 2,
+      "grasers": 0,
+      "laser_damage": "6/4L",
+      "laser_boxes": [
+        2,
+        1
+      ],
+      "fire_control_track": [
+        0,
+        1
+      ],
+      "magazine": {
+        "missile_size": 4,
+        "dots": 0,
+        "missile_boxes": []
+      },
+      "cm_track": [
+        1
+      ],
+      "pd_track": [
+        2,
+        1
+      ],
+      "arc": {
+        "center_deg": 180.0,
+        "half_width_deg": 35.0
+      }
+    },
+    "port_broadside": {
+      "missile_launchers": 2,
+      "lasers": 2,
+      "grasers": 0,
+      "laser_damage": "7/5/3L",
+      "laser_boxes": [
+        2,
+        1
+      ],
+      "fire_control_track": [
+        0,
+        1,
+        2
+      ],
+      "magazine": {
+        "missile_size": 4,
+        "dots": 8,
+        "missile_boxes": [
+          2,
+          1
+        ]
+      },
+      "cm_track": [
+        2,
+        1
+      ],
+      "pd_track": [
+        2,
+        1
+      ],
+      "decoys": [
+        2,
+        2
+      ],
+      "arc": {
+        "center_deg": -90.0,
+        "half_width_deg": 55.0
+      }
+    },
+    "starboard_broadside": {
+      "missile_launchers": 2,
+      "lasers": 2,
+      "grasers": 0,
+      "laser_damage": "7/5/3L",
+      "laser_boxes": [
+        2,
+        1
+      ],
+      "fire_control_track": [
+        0,
+        1,
+        2
+      ],
+      "magazine": {
+        "missile_size": 4,
+        "dots": 8,
+        "missile_boxes": [
+          2,
+          1
+        ]
+      },
+      "cm_track": [
+        2,
+        1
+      ],
+      "pd_track": [
+        2,
+        1
+      ],
+      "decoys": [
+        2,
+        2
+      ],
+      "arc": {
+        "center_deg": 90.0,
+        "half_width_deg": 55.0
+      }
+    }
+  },
+  "defenses_ship": {
+    "ecm_track": [
+      2,
+      1,
+      0
+    ]
+  },
+  "command": {
+    "bridge": [
+      0,
+      -1
+    ],
+    "flag_bridge": []
+  },
+  "movement": {
+    "pivot": {
+      "track": [
+        6,
+        5,
+        4,
+        3
+      ],
+      "second_row": [
+        1,
+        2,
+        3,
+        4
+      ]
+    },
+    "roll": {
+      "track": [
+        6,
+        5,
+        4,
+        3
+      ]
+    },
+    "forward_impeller": {
+      "boxes": 4,
+      "W_marker": true
+    },
+    "aft_impeller": {
+      "boxes": 4,
+      "W_marker": true
+    },
+    "max_thrust_track": [
+      6,
+      6,
+      5,
+      5,
+      4,
+      4,
+      3,
+      3,
+      2,
+      2,
+      1,
+      1
+    ]
+  },
+  "internals": {
+    "structural_integrity": [
+      0,
+      0,
+      5,
+      7,
+      9
+    ],
+    "hyper_generator": 0,
+    "life_support": 1,
+    "communications": 1,
+    "bridge": [
+      0,
+      -1
+    ]
+  },
+  "hit_location": {
+    "scale": 2,
+    "core_armor": 0,
+    "sidewall": [
+      -2,
+      -1,
+      1,
+      3
+    ],
+    "bow_armor": 1,
+    "stern_armor": 1
+  },
+  "magazines_total": {
+    "anti_ship_missiles": 62,
+    "countermissiles": 96,
+    "recon_drones": 0,
+    "ew_drones": 0
+  }
 }

@@ -151,7 +151,11 @@
         1,
         "1/3"
       ],
-      "note": "CM and PD read from overview; verify"
+      "note": "CM and PD read from overview; verify",
+      "arc": {
+        "center_deg": 0.0,
+        "half_width_deg": 30.0
+      }
     },
     "aft_hammerhead": {
       "missile_launchers": 6,
@@ -200,7 +204,11 @@
         1,
         "1/3"
       ],
-      "note": "CM and PD read from overview; verify"
+      "note": "CM and PD read from overview; verify",
+      "arc": {
+        "center_deg": 180.0,
+        "half_width_deg": 30.0
+      }
     },
     "port_broadside": {
       "missile_launchers": 25,
@@ -306,7 +314,11 @@
         3,
         3,
         3
-      ]
+      ],
+      "arc": {
+        "center_deg": -90.0,
+        "half_width_deg": 60.0
+      }
     },
     "starboard_broadside": {
       "missile_launchers": 25,
@@ -412,7 +424,11 @@
         3,
         3,
         3
-      ]
+      ],
+      "arc": {
+        "center_deg": 90.0,
+        "half_width_deg": 60.0
+      }
     }
   },
   "defenses_ship": {

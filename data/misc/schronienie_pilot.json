@@ -101,7 +101,11 @@
       "decoys": [
         4,
         4
-      ]
+      ],
+      "arc": {
+        "center_deg": 0.0,
+        "half_width_deg": 180.0
+      }
     }
   },
   "defenses_ship": {

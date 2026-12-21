@@ -63,7 +63,7 @@ const FACTION_DEFS := {
 		"yard_mult": 1.0,
 		"upkeep_mult": 1.05,
 		"crew_bonus": 1.15,
-		"ship_pool": ["medusa_sdp", "minotaur_clac", "roland_ddp", "reliant", "star_knight", "prince_consort", "crusader", "apollo", "courageous", "falcon", "pathfinder", "wayfarer_q", "shrike_lac", "ferret_lac", "katana_lac", "basic_lac"],
+		"ship_pool": ["medusa_sdp", "minotaur_clac", "roland_ddp", "reliant", "star_knight", "prince_consort", "crusader", "apollo", "courageous", "falcon", "pathfinder", "daedalus", "wayfarer_q", "shrike_lac", "ferret_lac", "katana_lac", "basic_lac"],
 	},
 	"haven": {
 		"name": "People's Republic of Haven",
@@ -81,7 +81,7 @@ const FACTION_DEFS := {
 		"yard_mult": 1.35,
 		"upkeep_mult": 1.15,
 		"crew_bonus": 0.95,
-		"ship_pool": ["medusa_sdp", "minotaur_clac", "roland_ddp", "astra", "mars_b", "sword", "conqueror", "brilliance", "bastogne", "pathfinder", "wayfarer_q", "shrike_lac", "ferret_lac", "katana_lac", "basic_lac"],
+		"ship_pool": ["medusa_sdp", "minotaur_clac", "roland_ddp", "astra", "mars_b", "sword", "conqueror", "brilliance", "bastogne", "pathfinder", "vauban_minelayer", "wayfarer_q", "shrike_lac", "ferret_lac", "katana_lac", "basic_lac"],
 	},
 	"andermani": {
 		"name": "Andermani Empire",
@@ -99,7 +99,7 @@ const FACTION_DEFS := {
 		"yard_mult": 1.10,
 		"upkeep_mult": 0.95,
 		"crew_bonus": 1.05,
-		"ship_pool": ["medusa_sdp", "minotaur_clac", "roland_ddp", "mendelssohn", "emden", "nachtschatten", "dolch", "pathfinder", "wayfarer_q", "shrike_lac", "ferret_lac", "katana_lac", "basic_lac"],
+		"ship_pool": ["medusa_sdp", "minotaur_clac", "roland_ddp", "mendelssohn", "emden", "nachtschatten", "dolch", "pathfinder", "vulcan_tender", "wayfarer_q", "shrike_lac", "ferret_lac", "katana_lac", "basic_lac"],
 	},
 	"silesia": {
 		"name": "Silesian Confederacy",
@@ -117,7 +117,7 @@ const FACTION_DEFS := {
 		"yard_mult": 0.95,
 		"upkeep_mult": 0.85,
 		"crew_bonus": 0.92,
-		"ship_pool": ["medusa_sdp", "minotaur_clac", "roland_ddp", "silesia", "jarmon", "telmach", "wroclaw", "cheslav", "gryf", "pathfinder", "wayfarer_q", "shrike_lac", "ferret_lac", "katana_lac", "basic_lac"],
+		"ship_pool": ["medusa_sdp", "minotaur_clac", "roland_ddp", "silesia", "jarmon", "telmach", "wroclaw", "cheslav", "gryf", "pathfinder", "korsarz_minelayer", "wayfarer_q", "shrike_lac", "ferret_lac", "katana_lac", "basic_lac"],
 	},
 	"neutral": {
 		"name": "Independent Star Polities",
@@ -166,7 +166,7 @@ const CLASS_POWER := {
 	"reliant": 88.0, "mars_b": 84.0, "mendelssohn": 86.0, "silesia": 80.0,
 	"astra": 130.0, "minotaur_clac": 142.0, "medusa_sdp": 165.0, "roland_ddp": 46.0,
 	"wayfarer_q": 28.0, "pathfinder": 15.0,
-	"starhauler": 4.0, "pegasus": 4.0, "daedalus": 8.0, "schronienie": 92.0,
+	"starhauler": 4.0, "pegasus": 4.0, "daedalus": 16.0, "vauban_minelayer": 16.0, "vulcan_tender": 16.0, "korsarz_minelayer": 15.0, "schronienie": 92.0,
 }
 
 const CLASS_LABELS := {
@@ -179,7 +179,7 @@ const CLASS_LABELS := {
 	"reliant": "Reliant BB", "mars_b": "Mars-B BB", "mendelssohn": "Mendelssohn BB", "silesia": "Silesia BB",
 	"astra": "Astra SD (Heavy Auxiliary)", "minotaur_clac": "Minotaur CLAC", "medusa_sdp": "Medusa SD(P)",
 	"wayfarer_q": "Wayfarer Q-Ship",
-	"starhauler": "Starhauler Freighter", "pegasus": "Pegasus Transport", "daedalus": "Daedalus Tender", "schronienie": "Schronienie Pirate Base",
+	"starhauler": "Starhauler Freighter", "pegasus": "Pegasus Transport", "daedalus": "Daedalus Tender (Eng)", "vauban_minelayer": "Vauban Minelayer (Eng)", "vulcan_tender": "Vulcan Tender (Eng)", "korsarz_minelayer": "Korsarz Minelayer (Eng)", "schronienie": "Schronienie Pirate Base",
 }
 
 const SHIP_NAMES := {

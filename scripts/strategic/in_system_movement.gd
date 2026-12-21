@@ -47,7 +47,7 @@ const BUILTIN_HULL_CLASS := {
 	"reliant": "bb", "mars_b": "bb", "mendelssohn": "bb", "silesia": "bb",
 	"astra": "sd", "medusa_sdp": "sd_p", "minotaur_clac": "clac",
 	"liberator": "qship", "wayfarer_q": "qship",
-	"starhauler": "freighter", "pegasus": "freighter", "daedalus": "tender",
+	"starhauler": "freighter", "pegasus": "freighter", "daedalus": "tender", "vauban_minelayer": "tender", "vulcan_tender": "tender", "korsarz_minelayer": "tender",
 }
 
 

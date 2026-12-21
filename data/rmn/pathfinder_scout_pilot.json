@@ -132,7 +132,11 @@
       ],
       "missile_boxes": [
         1
-      ]
+      ],
+      "arc": {
+        "center_deg": 0.0,
+        "half_width_deg": 35.0
+      }
     },
     "aft_hammerhead": {
       "missile_launchers": 1,
@@ -162,7 +166,11 @@
       ],
       "missile_boxes": [
         1
-      ]
+      ],
+      "arc": {
+        "center_deg": 180.0,
+        "half_width_deg": 35.0
+      }
     },
     "port_broadside": {
       "missile_launchers": 3,
@@ -203,7 +211,11 @@
       "decoys": [
         2,
         2
-      ]
+      ],
+      "arc": {
+        "center_deg": -90.0,
+        "half_width_deg": 60.0
+      }
     },
     "starboard_broadside": {
       "missile_launchers": 3,
@@ -244,7 +256,11 @@
       "decoys": [
         2,
         2
-      ]
+      ],
+      "arc": {
+        "center_deg": 90.0,
+        "half_width_deg": 60.0
+      }
     }
   },
   "defenses_ship": {

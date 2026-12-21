@@ -107,6 +107,7 @@ const BOOK_CLASS_FRAME := {
 	"astra": "sd", "medusa_sdp": "sd",
 	"minotaur_clac": "clac",
 	"basic_lac": "lac", "shrike_lac": "lac", "ferret_lac": "lac", "katana_lac": "lac",
+	"daedalus": "ca", "vauban_minelayer": "ca", "vulcan_tender": "ca", "korsarz_minelayer": "ca",
 }
 
 const BOOK_CLASS_PILOT_PATHS := {
@@ -142,6 +143,10 @@ const BOOK_CLASS_PILOT_PATHS := {
 	"jarmon": "res://data/scn/jarmon_pilot.json",
 	"silesia": "res://data/scn/silesia_pilot.json",
 	"liberator": "res://data/misc/liberator_pilot.json",
+	"daedalus": "res://data/rmn/daedalus_pilot.json",
+	"vauban_minelayer": "res://data/pn/vauban_minelayer_pilot.json",
+	"vulcan_tender": "res://data/ian/vulcan_tender_pilot.json",
+	"korsarz_minelayer": "res://data/scn/korsarz_minelayer_pilot.json",
 }
 
 const SIDEWALL_TRACKS := {

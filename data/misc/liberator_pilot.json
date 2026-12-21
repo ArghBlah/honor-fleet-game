@@ -129,7 +129,11 @@
         "1/3"
       ],
       "missile_launchers": 2,
-      "cm_track": []
+      "cm_track": [],
+      "arc": {
+        "center_deg": 0.0,
+        "half_width_deg": 30.0
+      }
     },
     "aft_hammerhead": {
       "missile_box_launchers": 2,
@@ -156,7 +160,11 @@
         "1/3"
       ],
       "missile_launchers": 2,
-      "cm_track": []
+      "cm_track": [],
+      "arc": {
+        "center_deg": 180.0,
+        "half_width_deg": 30.0
+      }
     },
     "port_broadside": {
       "missile_box_launchers": 12,
@@ -195,7 +203,11 @@
         1
       ],
       "missile_launchers": 12,
-      "cm_track": []
+      "cm_track": [],
+      "arc": {
+        "center_deg": -90.0,
+        "half_width_deg": 60.0
+      }
     },
     "starboard_broadside": {
       "missile_box_launchers": 12,
@@ -234,7 +246,11 @@
         1
       ],
       "missile_launchers": 12,
-      "cm_track": []
+      "cm_track": [],
+      "arc": {
+        "center_deg": 90.0,
+        "half_width_deg": 60.0
+      }
     }
   },
   "defenses_ship": {
