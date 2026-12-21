@@ -11,6 +11,15 @@ const OVERTHRUST_RISK_PCT := {"POOR": 30, "AVG": 20, "VETERAN": 10, "ELITE": 5}
 const OVERTHRUST_STREAK_RISK_PER_CYCLE := 10
 const DRIVE_PRIORITY_BONUS := 2
 const DRIVE_PRIORITY_OTHER_PENALTY := -1
+# Build 252: 5-way Damage Control Priority focus (generalizes Build 99 Drive DC).
+const DC_PRIORITIES := ["balanced", "drive", "sidewalls", "weapons", "sensors"]
+const DC_PRIORITY_DEFS := {
+	"balanced": {"label": "Balanced", "chip": "", "desc": "Standard damage control priority order across all damaged systems."},
+	"drive": {"label": "Drive & Impeller", "chip": "DC: DRIVE", "desc": "Prioritize impeller nodes and thrusters (+2 repair roll, -1 other systems)."},
+	"sidewalls": {"label": "Sidewalls", "chip": "DC: SIDEWALL", "desc": "Prioritize damaged sidewall emitters (+2 repair roll, -1 other systems)."},
+	"weapons": {"label": "Weapons & FC", "chip": "DC: WEAPONS", "desc": "Prioritize launchers, beams, fire control, and CIC (+2 repair roll, -1 other systems)."},
+	"sensors": {"label": "Sensors & EW", "chip": "DC: SENSORS", "desc": "Prioritize ECM, CM, PD, bridge, and comms (+2 repair roll, -1 others) and scrub 5s off EW sensor fouling each cycle."},
+}
 
 var g: Control
 func _init(host: Control) -> void:
@@ -63,14 +72,49 @@ static func overthrust_burnout_chance(eng_grade: String = "AVG", streak: int = 0
 	return clampi(int(OVERTHRUST_RISK_PCT.get(eng_grade, 20)) + maxi(0, streak) * OVERTHRUST_STREAK_RISK_PER_CYCLE, 5, 85)
 
 
+static func dc_priority(ship: Dictionary) -> String:
+	var p: String = str(ship.get("dc_priority", ""))
+	if DC_PRIORITY_DEFS.has(p):
+		return p
+	return "drive" if bool(ship.get("eng_priority_drive", false)) else "balanced"
+
+
+static func dc_priority_label(prio: String) -> String:
+	var d: Dictionary = DC_PRIORITY_DEFS.get(prio, DC_PRIORITY_DEFS["balanced"]) as Dictionary
+	return str(d.get("label", "Balanced"))
+
+
+static func dc_priority_chip(prio: String) -> String:
+	var d: Dictionary = DC_PRIORITY_DEFS.get(prio, DC_PRIORITY_DEFS["balanced"]) as Dictionary
+	return str(d.get("chip", ""))
+
+
 static func is_impeller_repair(key: String) -> bool:
-	return key == "code:fwd" or key == "code:aft" or key == "code:2fwd" or key == "code:2aft"
+	return key == "code:fwd" or key == "code:aft" or key == "code:2fwd" or key == "code:2aft" 		or key.begins_with("code:fwd:") or key.begins_with("code:aft:") 		or key.begins_with("code:2fwd:") or key.begins_with("code:2aft:")
+
+
+static func matches_dc_priority(prio: String, key: String) -> bool:
+	match prio:
+		"drive":
+			return is_impeller_repair(key) or key == "code:piv" or key == "code:rol" 				or key.begins_with("code:piv:") or key.begins_with("code:rol:")
+		"sidewalls":
+			return key.begins_with("sdwl:")
+		"weapons":
+			return key.begins_with("tube:") or key.begins_with("beam:") 				or key == "code:fcon" or key.begins_with("code:fcon:") 				or key == "code:CIC" or key.begins_with("code:CIC:")
+		"sensors":
+			return key == "code:ECM" or key.begins_with("code:ECM:") 				or key == "code:CM" or key.begins_with("code:CM:") 				or key == "code:PD" or key.begins_with("code:PD:") 				or key == "code:com" or key.begins_with("code:com:") 				or key == "code:brg" or key.begins_with("code:brg:")
+	return false
+
+
+static func dc_priority_mod(ship: Dictionary, repair_key: String) -> int:
+	var prio: String = dc_priority(ship)
+	if prio == "balanced":
+		return 0
+	return DRIVE_PRIORITY_BONUS if matches_dc_priority(prio, repair_key) else DRIVE_PRIORITY_OTHER_PENALTY
 
 
 static func impeller_dc_mod(ship: Dictionary, repair_key: String) -> int:
-	if not bool(ship.get("eng_priority_drive", false)):
-		return 0
-	return DRIVE_PRIORITY_BONUS if is_impeller_repair(repair_key) else DRIVE_PRIORITY_OTHER_PENALTY
+	return dc_priority_mod(ship, repair_key)
 
 
 func _resolve_overthrust_burnout(s: Dictionary) -> void:
@@ -101,6 +145,20 @@ func _ai_manage_engineering() -> void:
 		if not bool(s.get("alive", false)):
 			continue
 		var imp_frac: float = float(g._remaining_impeller_fraction(s))
-		s["eng_priority_drive"] = imp_frac < 0.99
+		var sw_d: Dictionary = s.get("sidewall_lost", {}) as Dictionary
+		var sw_lost_n: int = int(sw_d.get("port", 0)) + int(sw_d.get("starboard", 0))
+		var fouled_now: bool = bool(g._sensors_fouled(s))
+		var launchers_down: int = int(s.get("launchers_lost", 0))
+		var prio: String = "balanced"
+		if imp_frac < 0.85 or (bool(s.get("ai_withdraw", false)) and imp_frac < 0.99):
+			prio = "drive"
+		elif fouled_now:
+			prio = "sensors"
+		elif sw_lost_n >= 2:
+			prio = "sidewalls"
+		elif launchers_down >= 2:
+			prio = "weapons"
+		s["dc_priority"] = prio
+		s["eng_priority_drive"] = (prio == "drive")
 		var wants_boost: bool = (bool(s.get("ai_withdraw", false)) or bool(s.get("withdrawing", false))) and imp_frac > 0.35
 		s["overthrust"] = wants_boost and not bool(s.get("coast", false))

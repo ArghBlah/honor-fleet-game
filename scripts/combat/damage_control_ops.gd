@@ -212,6 +212,12 @@ func _damage_control(s: Dictionary) -> void:
 		else:
 			keep_rigs.append(rig)
 	s["jury_rigs"] = keep_rigs
+	var dc_prio: String = g.EngineeringOpsType.dc_priority(s)
+	if dc_prio == "sensors" and bool(g._sensors_fouled(s)):
+		var new_until: float = float(s.get("sensors_fouled_until", 0.0)) - 5.0
+		s["sensors_fouled_until"] = new_until
+		if new_until <= float(g.game_time):
+			g._log("[color=#74d8ff]%s damage control scrubs EW sensor fouling clean ahead of schedule.[/color]" % g._shown_name(s))
 	var candidates := _repair_candidates(s)
 	var fixable: Array = []
 	var drydock := PackedStringArray()
@@ -226,15 +232,15 @@ func _damage_control(s: Dictionary) -> void:
 		g._log("%s: destroyed, needs a drydock: %s." % [g._shown_name(s), ", ".join(drydock)])
 	if fixable.is_empty():
 		return
-	if bool(s.get("eng_priority_drive", false)):
-		var imp_first: Array = []
+	if dc_prio != "balanced":
+		var prio_first: Array = []
 		var other_items: Array = []
 		for item in fixable:
-			if g.EngineeringOpsType.is_impeller_repair(str(item["key"])):
-				imp_first.append(item)
+			if g.EngineeringOpsType.matches_dc_priority(dc_prio, str(item["key"])):
+				prio_first.append(item)
 			else:
 				other_items.append(item)
-		fixable = imp_first
+		fixable = prio_first
 		fixable.append_array(other_items)
 	var parties := _dc_parties(s)
 	var assignments: Array = []
@@ -248,14 +254,18 @@ func _damage_control(s: Dictionary) -> void:
 			break
 		a["tries"] = 2
 		spare -= 1
-	var adm_dc = 1 if float(g.strategic_bridge_ops._active_admiral_for(s).get("dc_bonus", 1.0)) > 1.05 else 0
-	var need = g._crew_number(s) + int(ENG_REPAIR_BONUS.get(g._grade(s, "ENG"), 0)) + g._trait_repair_mod(s) + g.OfficerTraitsType.eng_dc_mod(s) + adm_dc
+	var adm_dc: int = 1 if float(g.strategic_bridge_ops._active_admiral_for(s).get("dc_bonus", 1.0)) > 1.05 else 0
+	var stam_now: float = float(s.get("stamina", 100.0))
+	var stam_dc_mod: int = -1 if stam_now < 30.0 else 0
+	var eng_grade_s: String = str(g._grade(s, "ENG"))
+	var rig_life: int = DC_JURY_RIG_CYCLES + (2 if (eng_grade_s in ["VETERAN", "ELITE"] and stam_now >= 60.0) else 0)
+	var need: int = g._crew_number(s) + int(ENG_REPAIR_BONUS.get(eng_grade_s, 0)) + g._trait_repair_mod(s) + g.OfficerTraitsType.eng_dc_mod(s) + adm_dc + stam_dc_mod
 	var lines := PackedStringArray()
 	for a in assignments:
 		var item: Dictionary = a["item"]
 		var success := false
 		var rolls := PackedStringArray()
-		var item_need = need + g.EngineeringOpsType.impeller_dc_mod(s, str(item["key"]))
+		var item_need: int = need + g.EngineeringOpsType.dc_priority_mod(s, str(item["key"]))
 		for i in range(int(a["tries"])):
 			var roll := randi_range(1, 10)
 			rolls.append(str(roll))
@@ -264,7 +274,7 @@ func _damage_control(s: Dictionary) -> void:
 				break
 		if success and _apply_repair(s, str(item["key"])):
 			var rigs_now: Array = s.get("jury_rigs", [])
-			rigs_now.append({"key": str(item["key"]), "label": str(item["label"]), "fails_on": g.turn + DC_JURY_RIG_CYCLES})
+			rigs_now.append({"key": str(item["key"]), "label": str(item["label"]), "fails_on": g.turn + rig_life})
 			s["jury_rigs"] = rigs_now
 			lines.append("%s repaired (rolled %s)" % [item["label"], ", ".join(rolls)])
 			g.wardroom_campaign_ops._xp(s, "ENG", 2)
@@ -275,7 +285,8 @@ func _damage_control(s: Dictionary) -> void:
 			s["dc_failed"] = failed
 			lines.append("%s failed (rolled %s), can't be fixed this battle" % [item["label"], ", ".join(rolls)])
 		g._record_event("damage_control", {"ship_id": str(s["id"]), "system": str(item["label"]), "repaired": success, "need": need})
-	g._log("%s damage control (%d parties, %s engineer, needs %d or less): %s." % [
-		s["name"], parties, g.GRADE_NAMES.get(g._grade(s, "ENG"), "Average"), need, "; ".join(lines)])
+	var prio_tag: String = (", focus: %s" % g.EngineeringOpsType.dc_priority_label(dc_prio)) if dc_prio != "balanced" else ""
+	g._log("%s damage control (%d parties, %s engineer%s, needs %d or less): %s." % [
+		s["name"], parties, g.GRADE_NAMES.get(eng_grade_s, "Average"), prio_tag, need, "; ".join(lines)])
 
 

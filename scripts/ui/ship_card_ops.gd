@@ -279,8 +279,12 @@ func _ship_chips(sh: Dictionary) -> Array:
 		chips.append({"text": "OVERTHRUST", "kind": "warn"})
 	if int(sh.get("overthrust_streak", 0)) > 0 and not bool(g._is_hostile(sh)):
 		chips.append({"text": "NODES HOT (+%d%%)" % (int(sh["overthrust_streak"]) * 10), "kind": "warn"})
-	if bool(sh.get("eng_priority_drive", false)):
-		chips.append({"text": "DRIVE DC", "kind": "info"})
+	var dc_p: String = EngineeringOpsType.dc_priority(sh)
+	if dc_p != "balanced" and not bool(g._is_hostile(sh)):
+		chips.append({"text": EngineeringOpsType.dc_priority_chip(dc_p), "kind": "info"})
+	var rig_cnt: int = (sh.get("jury_rigs", []) as Array).size()
+	if rig_cnt > 0 and not bool(g._is_hostile(sh)):
+		chips.append({"text": "RIGS %d" % rig_cnt, "kind": "warn"})
 	if bool(g._sensors_fouled(sh)):
 		chips.append({"text": "FOULED %ds" % int(ceil(float(sh["sensors_fouled_until"]) - float(g.game_time))), "kind": "bad"})
 	var ewm: String = DefenseResolverType.ew_mode(sh)
@@ -668,7 +672,7 @@ func _ship_card_sig(sh: Dictionary) -> String:
 		str(sh.get("wedge_side", "")), str(sh.get("standing_order", "none")),
 		str(sh.get("auto_wedge", "manual")), str(g._group_badge(sh)),
 		1 if bool(sh.get("coast", false)) else 0, 1 if bool(sh.get("overthrust", false)) else 0,
-		1 if bool(sh.get("eng_priority_drive", false)) else 0, int(sh.get("formation_id", 0)),
+		EngineeringOpsType.DC_PRIORITIES.find(EngineeringOpsType.dc_priority(sh)) * 16 + (sh.get("jury_rigs", []) as Array).size(), int(sh.get("formation_id", 0)),
 		SilentRunningType.mode(sh), StealthType.mode(sh) + "|" + DefenseResolverType.ew_mode(sh),
 		int(sh.get("craft_left", 0)), (g.boarding_craft as Array).size(),
 		int(sw_lost.get("port", 0)), int(sw_lost.get("starboard", 0)), pd_lost_tot,
@@ -948,8 +952,13 @@ func _update_status() -> void:
 			var hot_note: String = "\nThermal stress streak %d (+%d%% risk — rest 1 cycle to cool)." % [streak_o, streak_o * 10] if streak_o > 0 else ""
 			g.overthrust_check.tooltip_text = "Emergency Overthrust (%s ENG): +%d%% speed/accel, +%d%% turn rate, %d%% burnout risk at cycle end.%s" % [eng_g, drv_pct, trn_pct, risk_pct, hot_note]
 		if g.drive_prio_check != null:
-			g.drive_prio_check.set_pressed_no_signal(bool(pf.get("eng_priority_drive", false)))
+			g.drive_prio_check.set_pressed_no_signal(EngineeringOpsType.dc_priority(pf) == "drive")
 			g.drive_prio_check.disabled = rep_mode
+		if g.dc_priority_option != null:
+			var dc_idx: int = EngineeringOpsType.DC_PRIORITIES.find(EngineeringOpsType.dc_priority(pf))
+			if dc_idx >= 0 and g.dc_priority_option.selected != dc_idx:
+				g.dc_priority_option.select(dc_idx)
+			g.dc_priority_option.disabled = rep_mode
 		if g.missile_type_option != null:
 			g.missile_type_option.disabled = rep_mode
 		if g.carryover_check != null:

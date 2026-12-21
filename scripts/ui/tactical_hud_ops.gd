@@ -5,6 +5,7 @@ const CommandIconsType = preload("res://scripts/ui/command_icons.gd")
 const TacticalHeaderBarType = preload("res://scripts/ui/tactical_header_bar.gd")
 const ReadoutStripType = preload("res://scripts/ui/readout_strip.gd")
 const DefenseResolverType = preload("res://scripts/combat/defense_resolver.gd")
+const EngineeringOpsType = preload("res://scripts/combat/engineering_ops.gd")
 const MissileTypesType = preload("res://scripts/combat/missile_types.gd")
 const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
 const MapOverlayConfigType = preload("res://scripts/ui/map_overlay_config.gd")
@@ -612,7 +613,25 @@ func _build_ui() -> void:
 		g._update_status()
 	)
 	_style_check(g.drive_prio_check, "reserve", CMD_DEFENSE_COL)
+	g.drive_prio_check.visible = false
 	opt_ship_vis.add_child(g.drive_prio_check)
+	g.dc_priority_option = OptionButton.new()
+	g.dc_priority_option.add_item("DC: Balanced", 0)
+	g.dc_priority_option.add_item("DC: Drive & Impeller", 1)
+	g.dc_priority_option.add_item("DC: Sidewalls", 2)
+	g.dc_priority_option.add_item("DC: Weapons & FC", 3)
+	g.dc_priority_option.add_item("DC: Sensors & EW", 4)
+	g.dc_priority_option.tooltip_text = "Damage Control Priority (Build 252):\n• Balanced: standard repair queue.\n• Drive / Sidewalls / Weapons / Sensors: assigns DC parties to that subsystem first (+2 repair roll, -1 to other systems).\n• Sensors & EW also scrubs 5s off EW sensor fouling each cycle."
+	g.dc_priority_option.item_selected.connect(func(idx: int) -> void:
+		var prio: String = str(EngineeringOpsType.DC_PRIORITIES[clampi(idx, 0, EngineeringOpsType.DC_PRIORITIES.size() - 1)])
+		for ship_item in (g._posture_ships() as Array):
+			var ship: Dictionary = ship_item
+			ship["dc_priority"] = prio
+			ship["eng_priority_drive"] = (prio == "drive")
+		g._update_status()
+	)
+	_style_option(g.dc_priority_option, CMD_DEFENSE_COL)
+	opt_ship_vis.add_child(g.dc_priority_option)
 	g.gravitic_pulse_check = CheckBox.new()
 	g.gravitic_pulse_check.text = "Gravitic Pulse"
 	g.gravitic_pulse_check.button_pressed = g.gravitic_pulse_override
@@ -2022,7 +2041,7 @@ func _wire_command_drawers_and_slim_bar(panel: VBoxContainer, old_row: Control, 
 	var eng_row := HBoxContainer.new()
 	eng_row.add_theme_constant_override("separation", 10)
 	_reparent_to(g.overthrust_check, eng_row)
-	_reparent_to(g.drive_prio_check, eng_row)
+	_reparent_to(g.dc_priority_option, eng_row)
 	move_page.add_child(eng_row)
 
 	# 2. MISSILES drawer: salvo size, missile type, sync mode, Fire, Manual Fire, pods, LACs, Q-ship + Launch & Timing

@@ -233,7 +233,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "251"
+const BUILD_LABEL := "252"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -515,6 +515,7 @@ var lac_recover_btn: Button
 var unmask_qship_btn: Button            # Build 121: bold amber UNMASK Q-SHIP! button (visible only on disguised Q-Ships)
 var overthrust_check: CheckBox          # Build 99 (Option C): Engineer Emergency Overthrust
 var drive_prio_check: CheckBox          # Build 99 (Option C): Engineer Priority Impeller Repair
+var dc_priority_option: OptionButton    # Build 252: 5-way Damage Control Priority selector
 var carryover_check: CheckBox           # Build 99 (Option C): Queue maneuver for next cycle (+10s)
 var ballistic_check: CheckBox
 var off_bore_check: CheckBox
@@ -1525,6 +1526,7 @@ func _make_ship(path: String, pos: Vector2, facing: float) -> Dictionary:
 		"ecm_ready_at": 0.0,
 		"ecm_recent": [],
 		"ew_mode": "passive",
+		"dc_priority": "balanced",
 		"cm_ready_at": 0.0,
 		"beam_ready_at": 0.0,
 		"launcher_boxes": launcher_boxes,
@@ -6082,6 +6084,7 @@ func _toggle_drive_priority() -> void:
 	var on := not bool(ships[0].get("eng_priority_drive", false))
 	for ship in ships:
 		ship["eng_priority_drive"] = on
+		ship["dc_priority"] = "drive" if on else "balanced"
 	_log("[color=#9fd8ff]%s: Priority Impeller Repair %s (+2 drive DC rolls, -1 other systems).[/color]" % [_ship_names(ships), "ON" if on else "OFF"])
 	_update_status()
 	queue_redraw()
