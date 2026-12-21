@@ -586,8 +586,19 @@ func refresh(st: StrategicStateType) -> void:
 		CicThemeType.apply_bold(nl)
 		hdr.add_child(nl)
 
+		var war_lev: Dictionary = {}
 		if tr_s == "war":
 			hdr.add_child(CicWidgetsType.make_stat_pill("", "AT WAR", Color(1.0, 0.36, 0.32), "Open hostilities — rival fleets engage on sight.", true))
+			war_lev = DiplomacyType.war_leverage(state, pf, fid)
+			var l_sc := float(war_lev.get("score", 0.0))
+			var l_lbl := str(war_lev.get("label", "Even"))
+			var l_col := Color(0.45, 1.0, 0.72) if l_sc >= 12.0 else (Color(0.42, 0.88, 1.0) if l_sc > -12.0 else (Color(1.0, 0.78, 0.34) if l_sc > -35.0 else Color(1.0, 0.38, 0.34)))
+			var rep_est := int(war_lev.get("reparations_cr", 0))
+			var rep_line := ("\n• Projected War Reparations: +%d Cr on peace" % rep_est) if rep_est >= 40 else ""
+			var l_tip := "Peace-Table Leverage: %+d (%s)\n• Enemy War Exhaustion: %d%% · Ours: %d%%\n• Blockades/Sieges: %d on enemy · %d on us%s" % [
+				roundi(l_sc), l_lbl, roundi(float(war_lev.get("we_b", 0.0))), roundi(float(war_lev.get("we_a", 0.0))),
+				int(war_lev.get("blk_on_b", 0)), int(war_lev.get("blk_on_a", 0)), rep_line]
+			hdr.add_child(CicWidgetsType.make_stat_pill("", "LEV %+d" % roundi(l_sc), l_col, l_tip, true))
 		elif tr_s == "truce":
 			var tr_tag := ("TRUCE %dd" % ceili(tr_rem)) if tr_rem > 0.5 else "TRUCE"
 			hdr.add_child(CicWidgetsType.make_stat_pill("", tr_tag, Color(1.0, 0.78, 0.34), "Armistice truce in effect — offensive war declarations blocked until expiry.", true))
@@ -664,8 +675,11 @@ func refresh(st: StrategicStateType) -> void:
 		mood_l.clip_text = true
 		mood_l.add_theme_font_size_override("font_size", 12)
 		if tr_s == "war":
-			mood_l.text = "Open fleet hostilities across contested hyper-lanes."
-			mood_l.add_theme_color_override("font_color", Color(1.0, 0.62, 0.56))
+			var l_sc_m := roundi(float(war_lev.get("score", 0.0)))
+			var we_them := roundi(float(war_lev.get("we_b", 0.0)))
+			var we_us := roundi(float(war_lev.get("we_a", 0.0)))
+			mood_l.text = "War Exhaustion: Enemy %d%% · Ours %d%% · Leverage: %s (%+d)" % [we_them, we_us, str(war_lev.get("label", "Even")), l_sc_m]
+			mood_l.add_theme_color_override("font_color", Color(0.58, 0.96, 0.78) if l_sc_m >= 12 else Color(1.0, 0.62, 0.56))
 		elif tr_s == "truce":
 			mood_l.text = "Armistice holds; patrols shadowing frontier limits."
 			mood_l.add_theme_color_override("font_color", Color(0.95, 0.84, 0.54))
@@ -720,7 +734,11 @@ func refresh(st: StrategicStateType) -> void:
 			pbtn.custom_minimum_size = Vector2(0.0, 32.0)
 			pbtn.add_theme_font_size_override("font_size", 12)
 			CicThemeType.apply_bold(pbtn)
-			_apply_gov_rec_style(pbtn, DiplomacyType.evaluate_government_approval(state, pf, fid, "peace"), "Peace", "Recommend an armistice envoy for a 6-month Peace Truce (~35 days transit & negotiations).")
+			var p_rep := int(war_lev.get("reparations_cr", 0))
+			var p_tip := "Recommend an armistice envoy for a 6-month Peace Truce (~35 days transit & negotiations).\nCurrent Leverage: %+d (%s)%s" % [
+				roundi(float(war_lev.get("score", 0.0))), str(war_lev.get("label", "Even")),
+				("\nStrong leverage — enemy may pay ~%d Cr war reparations." % p_rep) if p_rep >= 40 else ""]
+			_apply_gov_rec_style(pbtn, DiplomacyType.evaluate_government_approval(state, pf, fid, "peace"), "Peace", p_tip)
 			pbtn.pressed.connect(func() -> void:
 				var res := DiplomacyType.propose_peace(state, state.player_faction, cap_fid)
 				changed.emit(str(res.get("msg", "")))
@@ -849,6 +867,11 @@ func _refresh_politics(pf: String, emp: Dictionary) -> void:
 		var acad_col := Color(1.0, 0.78, 0.34) if acad_fast else Color(0.58, 0.90, 1.0)
 		var acad_tip := "Naval Academy: %s%s" % ["ACCELERATED WARTIME (6-month grads, greener starting crews)" if acad_fast else "Standard Peacetime (annual grads)", sub_note]
 		gov_pills_row.add_child(CicWidgetsType.make_stat_pill("bupers", "Academy: %s" % acad_txt, acad_col, acad_tip, true))
+		var my_we := DiplomacyType.get_war_exhaustion(state, pf)
+		if my_we >= 1.0 or DiplomacyType.is_at_war_with_any_major(state, pf):
+			var we_col := Color(1.0, 0.38, 0.34) if my_we >= 60.0 else (Color(1.0, 0.78, 0.34) if my_we >= 30.0 else Color(0.45, 1.0, 0.72))
+			var we_tip := "National War Exhaustion: %d%%\nBuilds monthly during major wars (accelerated by enemy blockades, debt, and multi-front fighting). At >= 60%%, war weariness drains monthly Government Approval. Recovers steadily in peacetime." % roundi(my_we)
+			gov_pills_row.add_child(CicWidgetsType.make_stat_pill("shield_check", "War Exhaustion %d%%" % roundi(my_we), we_col, we_tip, true))
 		if rescind_acad_btn != null:
 			rescind_acad_btn.visible = acad_fast
 			gov_pills_row.move_child(rescind_acad_btn, -1)

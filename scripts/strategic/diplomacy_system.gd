@@ -54,6 +54,11 @@ static func init_diplomacy(state) -> void:
 	if typeof(state.sensor_pacts) != TYPE_DICTIONARY:
 		state.sensor_pacts = {}
 	var pf_list: Array = state.PLAYABLE_FACTIONS
+	for fid_v in pf_list:
+		var fid_s := str(fid_v)
+		if state.empires.has(fid_s):
+			var emp_d: Dictionary = state.empires[fid_s]
+			emp_d["war_exhaustion"] = clampf(float(emp_d.get("war_exhaustion", 0.0)), 0.0, 100.0)
 	for i in range(pf_list.size()):
 		for j in range(i + 1, pf_list.size()):
 			var f1 := str(pf_list[i])
@@ -408,6 +413,92 @@ static func propose_sensor_pact(state, proposer: String, target: String) -> Dict
 	return _queue_envoy(state, proposer, target, "sensor_pact")
 
 
+# Build 245: War Exhaustion & Peace-Table Leverage
+static func get_war_exhaustion(state, fid: String) -> float:
+	if state == null or not state.empires.has(fid):
+		return 0.0
+	var emp: Dictionary = state.empires[fid]
+	return clampf(float(emp.get("war_exhaustion", 0.0)), 0.0, 100.0)
+
+
+static func adjust_war_exhaustion(state, fid: String, delta: float) -> float:
+	if state == null or not state.empires.has(fid):
+		return 0.0
+	var emp: Dictionary = state.empires[fid]
+	var cur := clampf(float(emp.get("war_exhaustion", 0.0)) + delta, 0.0, 100.0)
+	emp["war_exhaustion"] = cur
+	return cur
+
+
+static func _count_empire_systems(state, fid: String) -> int:
+	var cnt := 0
+	for sid_k in state.systems.keys():
+		if str((state.systems[sid_k] as Dictionary).get("owner", "")) == fid:
+			cnt += 1
+	return cnt
+
+
+static func _count_blockaded_by(state, victim: String, blockader: String = "") -> int:
+	var cnt := 0
+	for sid_k in state.systems.keys():
+		var s: Dictionary = state.systems[sid_k]
+		if str(s.get("owner", "")) != victim:
+			continue
+		var blk := str(s.get("blockaded_by", ""))
+		var sg_v = s.get("siege", {})
+		var sg_atk := str((sg_v as Dictionary).get("attacker", "")) if typeof(sg_v) == TYPE_DICTIONARY else ""
+		if blockader == "":
+			if blk != "" or sg_atk != "":
+				cnt += 1
+		else:
+			if blk == blockader or sg_atk == blockader:
+				cnt += 1
+	return cnt
+
+
+static func _count_recently_occupied(state, conqueror: String) -> int:
+	var cnt := 0
+	for sid_k in state.systems.keys():
+		var s: Dictionary = state.systems[sid_k]
+		if str(s.get("owner", "")) == conqueror and int(s.get("occupied_months", 0)) > 0:
+			cnt += 1
+	return cnt
+
+
+static func war_leverage(state, fa: String, fb: String) -> Dictionary:
+	var p_a := empire_total_power(state, fa)
+	var p_b := empire_total_power(state, fb)
+	var share_a := p_a / maxf(1.0, p_a + p_b)
+	var power_term := (share_a - 0.5) * 90.0
+	var blk_on_b := _count_blockaded_by(state, fb, fa)
+	var blk_on_a := _count_blockaded_by(state, fa, fb)
+	var blockade_term := clampf(float(blk_on_b - blk_on_a) * 18.0, -36.0, 36.0)
+	var we_a := get_war_exhaustion(state, fa)
+	var we_b := get_war_exhaustion(state, fb)
+	var exhaust_term := clampf((we_b - we_a) * 0.45, -35.0, 35.0)
+	var dm_a := clampi(int((state.empires[fa] as Dictionary).get("debt_months", 0)), 0, 8) if state.empires.has(fa) else 0
+	var dm_b := clampi(int((state.empires[fb] as Dictionary).get("debt_months", 0)), 0, 8) if state.empires.has(fb) else 0
+	var debt_term := float(dm_b - dm_a) * 3.0
+	var score := clampf(power_term + blockade_term + exhaust_term + debt_term, -100.0, 100.0)
+	var rep_cr := 0
+	if score >= 22.0 and state.empires.has(fb):
+		var avail_cr := maxi(0, floori(float((state.empires[fb] as Dictionary).get("treasury", 0.0))))
+		var pct := clampf(score / 220.0, 0.12, 0.35)
+		rep_cr = mini(avail_cr, mini(350, roundi(float(avail_cr) * pct)))
+	var label := "Commanding" if score >= 35.0 else ("Favorable" if score >= 12.0 else ("Even" if score > -12.0 else ("Strained" if score > -35.0 else "Critical")))
+	return {
+		"score": score,
+		"label": label,
+		"power_a": p_a,
+		"power_b": p_b,
+		"we_a": we_a,
+		"we_b": we_b,
+		"blk_on_b": blk_on_b,
+		"blk_on_a": blk_on_a,
+		"reparations_cr": rep_cr,
+	}
+
+
 static func propose_peace(state, proposer: String, target: String) -> Dictionary:
 	if proposer == target or not _is_major_empire(state, proposer) or not _is_major_empire(state, target):
 		return {"ok": false, "msg": "Invalid empire."}
@@ -426,9 +517,10 @@ static func _enact_peace_truce(state, f1: String, f2: String) -> void:
 	var n1 := str((state.FACTION_DEFS[f1] as Dictionary)["name"])
 	var n2 := str((state.FACTION_DEFS[f2] as Dictionary)["name"])
 	state.add_log("PEACE TREATY: %s and %s signed a 6-month Truce!" % [n1, n2], "info")
-	# Immediately revert wartime Accelerated Academy if this ended the empire's last active war
+	# Build 245: Immediate war-exhaustion relief on signing peace & revert wartime Accelerated Academy
 	for fid in [f1, f2]:
 		var f_s := str(fid)
+		adjust_war_exhaustion(state, f_s, -12.0)
 		if not is_at_war_with_any_major(state, f_s):
 			var pol: Dictionary = PoliticsSystemType.ensure_empire_politics(state, f_s)
 			if bool(pol.get("accelerated_academy", false)):
@@ -512,12 +604,31 @@ static func _resolve_envoy(state, d: Dictionary) -> void:
 	elif kind == "peace":
 		if tr_now != "war":
 			return
-		var p_pow := empire_total_power(state, proposer)
-		var t_pow := empire_total_power(state, target)
-		var ratio := p_pow / maxf(1.0, t_pow)
-		if ratio < 0.72 and float(state.rng.randf()) > 0.25:
-			state.add_log("DIPLOMACY: %s rejected our Peace Summit overture — they believe they hold the naval advantage!" % t_name, "alert")
+		var lev: Dictionary = war_leverage(state, proposer, target)
+		var l_score := float(lev.get("score", 0.0))
+		var we_t := float(lev.get("we_b", 0.0))
+		var we_p := float(lev.get("we_a", 0.0))
+		var accept_peace := false
+		if l_score >= 10.0 or we_t >= 65.0 or (we_p >= 70.0 and l_score >= -15.0):
+			accept_peace = true
+		elif l_score >= -18.0:
+			var accept_prob := clampf(0.55 + (l_score + 18.0) * 0.012 + we_t * 0.004, 0.25, 0.95)
+			accept_peace = float(state.rng.randf()) <= accept_prob
+		elif we_t >= 52.0 and float(state.rng.randf()) <= 0.45:
+			accept_peace = true
+		if not accept_peace:
+			var reason := "they hold the blockade and naval advantage" if int(lev.get("blk_on_a", 0)) > 0 else "they believe they hold the naval advantage"
+			state.add_log("DIPLOMACY: %s rejected our Peace Summit overture (Leverage %+d, Enemy Exhaustion %d%%) — %s!" % [t_name, roundi(l_score), roundi(we_t), reason], "alert")
 			return
+		var rep_cr := int(lev.get("reparations_cr", 0))
+		if l_score >= 22.0 and rep_cr >= 40 and state.empires.has(target) and state.empires.has(proposer):
+			var t_emp_p: Dictionary = state.empires[target]
+			var p_emp_p: Dictionary = state.empires[proposer]
+			var paid_rep := mini(rep_cr, maxi(0, floori(float(t_emp_p.get("treasury", 0.0)))))
+			if paid_rep > 0:
+				t_emp_p["treasury"] = maxf(0.0, float(t_emp_p["treasury"]) - float(paid_rep))
+				p_emp_p["treasury"] = float(p_emp_p["treasury"]) + float(paid_rep)
+				state.add_log("PEACE REPARATIONS: %s agreed to pay %d Cr war indemnity as part of the armistice!" % [t_name, paid_rep], "econ")
 		_enact_peace_truce(state, proposer, target)
 	elif kind == "threat":
 		if tr_now == "war" or tr_now == "truce" or truce_remaining_days(state, proposer, target) > 0.5:
@@ -599,7 +710,19 @@ static func respond_to_proposal(state, proposal_id: String, accept: bool) -> Dic
 		if tr_now != "war":
 			return {"ok": false, "msg": "Peace offer from %s is obsolete — you are no longer at war." % f_name}
 		if accept:
+			var rep_amt := maxi(0, int(prop.get("cr_amount", 0)))
+			var rep_paid := 0
+			if rep_amt > 0 and state.empires.has(ff) and state.empires.has(pf):
+				var f_emp_r: Dictionary = state.empires[ff]
+				var p_emp_r: Dictionary = state.empires[pf]
+				rep_paid = mini(rep_amt, maxi(0, floori(float(f_emp_r.get("treasury", 0.0)))))
+				if rep_paid > 0:
+					f_emp_r["treasury"] = maxf(0.0, float(f_emp_r["treasury"]) - float(rep_paid))
+					p_emp_r["treasury"] = float(p_emp_r["treasury"]) + float(rep_paid)
+					state.add_log("PEACE REPARATIONS: Received %d Cr war indemnity from %s!" % [rep_paid, f_name], "econ")
 			_enact_peace_truce(state, pf, ff)
+			if rep_paid > 0:
+				return {"ok": true, "msg": "Accepted Peace Treaty with %s (+%d Cr reparations, 6-month Truce)." % [f_name, rep_paid]}
 			return {"ok": true, "msg": "Accepted Peace Treaty with %s (6-month Truce)." % f_name}
 		adjust_relation(state, pf, ff, -8)
 		return {"ok": true, "msg": "Rejected %s peace offer — the war continues!" % f_name}
@@ -665,8 +788,77 @@ static func monthly_tick(state) -> void:
 				adjust_relation(state, f1, f2, -1)
 				active_wars += 1
 
-	# 2. Active & Reactive AI Diplomacy toward the Player
+	# 1b. Build 245: Monthly War Exhaustion Accrual / Peacetime Recovery & Home-Front Weariness
 	var pf := str(state.player_faction)
+	for fid_v in pf_list:
+		var fid_s := str(fid_v)
+		if not state.empires.has(fid_s):
+			continue
+		var emp_w: Dictionary = state.empires[fid_s]
+		var major_wars := 0
+		for other_v in pf_list:
+			var o_s := str(other_v)
+			if o_s != fid_s and get_treaty(state, fid_s, o_s) == "war":
+				major_wars += 1
+		var prev_we := get_war_exhaustion(state, fid_s)
+		if major_wars > 0:
+			var blk_cnt := _count_blockaded_by(state, fid_s, "")
+			var dm_w := int(emp_w.get("debt_months", 0))
+			var we_gain := 2.4 * float(major_wars) + 3.5 * float(blk_cnt)
+			if dm_w >= 5:
+				we_gain += 3.0
+			elif dm_w >= 2:
+				we_gain += 1.5
+			if empire_total_power(state, fid_s) < 120.0:
+				we_gain += 2.0
+			var new_we := adjust_war_exhaustion(state, fid_s, we_gain)
+			if new_we >= 60.0:
+				var appr_drag := 3.0 if new_we >= 80.0 else 1.5
+				emp_w["approval"] = clampf(float(emp_w.get("approval", 50.0)) - appr_drag, 5.0, 100.0)
+				if fid_s == pf and prev_we < 60.0:
+					state.add_log("WAR EXHAUSTION: Prolonged hostilities have reached %d%% weariness — domestic approval is slipping!" % roundi(new_we), "alert")
+		else:
+			if prev_we > 0.0:
+				adjust_war_exhaustion(state, fid_s, -6.5)
+
+	# 1c. Build 245: Anti-Snowball Hegemon Friction (neutral major empires grow wary of rapid conquerors)
+	var total_major_sys := 0
+	var total_major_pow := 0.0
+	var alive_majors := 0
+	for fid_v in pf_list:
+		var fid_s := str(fid_v)
+		if state.empires.has(fid_s) and _empire_has_systems(state, fid_s):
+			total_major_sys += _count_empire_systems(state, fid_s)
+			total_major_pow += empire_total_power(state, fid_s)
+			alive_majors += 1
+	var avg_major_pow := total_major_pow / maxf(1.0, float(alive_majors))
+	if alive_majors >= 3:
+		for fid_v in pf_list:
+			var heg := str(fid_v)
+			if not state.empires.has(heg) or not _empire_has_systems(state, heg):
+				continue
+			var h_sys := _count_empire_systems(state, heg)
+			var h_occ := _count_recently_occupied(state, heg)
+			var h_pow := empire_total_power(state, heg)
+			var is_hegemon := (h_occ >= 2) or (total_major_sys > 0 and float(h_sys) / float(total_major_sys) >= 0.45 and h_pow >= avg_major_pow * 1.45)
+			if is_hegemon:
+				var wary_others: Array = []
+				for o_v in pf_list:
+					var os := str(o_v)
+					if os == heg or not state.empires.has(os) or not _empire_has_systems(state, os):
+						continue
+					if get_treaty(state, heg, os) != "trade":
+						adjust_relation(state, heg, os, -2)
+						wary_others.append(os)
+				# Threatened bystanders drift slightly closer together (proto-coalition)
+				for wi in range(wary_others.size()):
+					for wj in range(wi + 1, wary_others.size()):
+						var wf1 := str(wary_others[wi])
+						var wf2 := str(wary_others[wj])
+						if get_treaty(state, wf1, wf2) != "war":
+							adjust_relation(state, wf1, wf2, 2)
+
+	# 2. Active & Reactive AI Diplomacy toward the Player
 	var p_pow := empire_total_power(state, pf)
 	for other in pf_list:
 		var ai_f := str(other)
@@ -680,11 +872,28 @@ static func monthly_tick(state) -> void:
 		var rel := get_relation(state, pf, ai_f)
 		var ai_name := str((state.FACTION_DEFS[ai_f] as Dictionary)["name"])
 		if tr_now == "war":
-			# Losing or financially exhausted AI empire proposes peace
-			if (ai_pow < p_pow * 0.65 and float(state.rng.randf()) < 0.30) or (ai_debt_mo >= 4 and float(state.rng.randf()) < 0.20):
-				push_inbox_proposal(state, ai_f, "peace_offer",
-					"%s Offers Peace Treaty" % ai_name,
-					"%s seeks a 6-month Truce to end hostilities after heavy losses." % ai_name)
+			# Build 245: Losing, blockaded, or war-exhausted AI empire proposes peace (with reparations if outmatched)
+			var lev_ai: Dictionary = war_leverage(state, pf, ai_f)
+			var l_sc := float(lev_ai.get("score", 0.0))
+			var ai_we := get_war_exhaustion(state, ai_f)
+			var rep_offer := int(lev_ai.get("reparations_cr", 0)) if l_sc >= 22.0 else 0
+			var peace_chance := 0.0
+			if l_sc >= 35.0 or ai_we >= 72.0:
+				peace_chance = 0.48
+			elif l_sc >= 18.0 or ai_we >= 55.0 or ai_debt_mo >= 4:
+				peace_chance = 0.28
+			elif ai_pow < p_pow * 0.65:
+				peace_chance = 0.22
+			if peace_chance > 0.0 and float(state.rng.randf()) < peace_chance:
+				if rep_offer >= 40:
+					push_inbox_proposal(state, ai_f, "peace_offer",
+						"%s Offers Peace & %d Cr Reparations" % [ai_name, rep_offer],
+						"%s (War Exhaustion %d%%) seeks a 6-month Truce and offers %d Cr in war reparations to halt hostilities." % [ai_name, roundi(ai_we), rep_offer],
+						rep_offer)
+				else:
+					push_inbox_proposal(state, ai_f, "peace_offer",
+						"%s Offers Peace Treaty" % ai_name,
+						"%s (War Exhaustion %d%%) seeks a 6-month Truce to end hostilities." % [ai_name, roundi(ai_we)])
 		elif tr_now == "peace" or tr_now == "nap":
 			# Friendly AI offers Trade Pact
 			if rel >= 25 and float(state.rng.randf()) < 0.25:
@@ -725,8 +934,10 @@ static func monthly_tick(state) -> void:
 			var n2 := str((state.FACTION_DEFS[f2] as Dictionary)["name"])
 			if tr_ai == "war":
 				var imbalanced := (p1 < p2 * 0.52) or (p2 < p1 * 0.52)
-				var exhausted := (dm1 >= 4) or (dm2 >= 4)
-				if (imbalanced or exhausted) and float(state.rng.randf()) < 0.22:
+				var we1 := get_war_exhaustion(state, f1)
+				var we2 := get_war_exhaustion(state, f2)
+				var exhausted := (dm1 >= 4) or (dm2 >= 4) or (we1 >= 65.0) or (we2 >= 65.0)
+				if (imbalanced or exhausted) and float(state.rng.randf()) < 0.26:
 					set_treaty(state, f1, f2, "truce")
 					var k_tr: String = str(state.diplo_key(f1, f2))
 					state.truce_until_day[k_tr] = float(state.day_float) + TRUCE_DAYS
