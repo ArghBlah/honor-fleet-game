@@ -13,6 +13,7 @@ const TimelineStripType = preload("res://scripts/ui/timeline_strip.gd")
 const ReadoutStripType = preload("res://scripts/ui/readout_strip.gd")
 const FleetRosterType = preload("res://scripts/ui/fleet_roster.gd")
 const FleetSilhouetteDockType = preload("res://scripts/ui/fleet_silhouette_dock.gd")
+const TacticalRadarType = preload("res://scripts/ui/tactical_radar.gd")
 const CampaignStateType = preload("res://scripts/campaign_state.gd")
 const ShipCardType = preload("res://scripts/ui/ship_card.gd")
 const SalvoCardType = preload("res://scripts/ui/salvo_card.gd")
@@ -194,7 +195,7 @@ const SPEED_KNEE := 2.0          # HOUSE: turn rate halves at this speed (hexes 
 const MISSILE_SPEED := 6.0
 const BALLISTIC_LAUNCH_SPEED := 3.0 # Ejection/coast speed relative to launching ship       # HOUSE: hexes per second (about 4x the fastest ship)
 const DEFAULT_START_RANGE := 200.0   # hexes between the two sides at the start, unless the deployment screen sets another
-const ZOOM_MAX := 60.0          # Build 79: was 12; zoom in close enough to see the hulls
+const ZOOM_MAX := 240.0         # Build 240: deep tactical close-up zoom for hull turrets & missile launches
 const ZOOM_MIN := 0.03   # Build 86: the map edge is 24 starting distances across; zoom out far enough to see it all
 const AI_SALVO_TIMES := [0.0, 4.0, 8.0] # HOUSE: Chanson firing opportunities per cycle
 const FIRE_SPREAD_SHARE := 0.3          # HOUSE (Build 68): a group volley aims to destroy at least 30% of the enemy group
@@ -584,7 +585,13 @@ var replay_reset_camera_btn: Button
 
 var fleet_roster: FleetRosterType
 var fleet_silhouette_dock: FleetSilhouetteDockType
+var tactical_radar: TacticalRadarType
 var orders_drawer_panel: PanelContainer
+var show_intel_overlay: bool = true
+var intel_btn: Button
+var intel_overlay_check: CheckBox
+var intel_briefing_panel: PanelContainer
+var intel_briefing_body: RichTextLabel
 var last_log_label: Label
 var replay_section_panel: PanelContainer
 var cm_section_panel: PanelContainer
@@ -2457,6 +2464,10 @@ func _over_cmd_panel(p: Vector2) -> bool:
 		return true
 	if fleet_silhouette_dock != null and fleet_silhouette_dock.is_visible_in_tree() and fleet_silhouette_dock.get_global_rect().has_point(global_p):
 		return true
+	if tactical_radar != null and tactical_radar.is_visible_in_tree() and tactical_radar.get_global_rect().has_point(global_p):
+		return true
+	if intel_briefing_panel != null and intel_briefing_panel.is_visible_in_tree() and intel_briefing_panel.get_global_rect().has_point(global_p):
+		return true
 	if orders_drawer_panel != null and orders_drawer_panel.is_visible_in_tree() and orders_drawer_panel.get_global_rect().has_point(global_p):
 		return true
 	for child in cmd_panel.get_children():
@@ -3379,6 +3390,53 @@ func _refresh_fleet_silhouette_dock() -> void:
 	var af: Dictionary = _active_friendly()
 	var vel_val: float = float(Vector2(af.get("vel", Vector2.ZERO)).length()) if not af.is_empty() else 0.0
 	fleet_silhouette_dock.update_fleet(entries, "VEL: %.2f hx/s" % vel_val)
+	_refresh_tactical_radar()
+
+
+func _refresh_tactical_radar() -> void:
+	if tactical_radar == null:
+		return
+	var f_pts: Array = []
+	var sum_pos := Vector2.ZERO
+	var count_f := 0
+	for s in friendlies:
+		if not bool(s.get("alive", false)):
+			continue
+		var p: Vector2 = Vector2(s.get("pos", Vector2.ZERO))
+		sum_pos += p
+		count_f += 1
+		f_pts.append({"pos": p, "selected": str(s.get("id", "")) == selected_ship})
+	var center_w: Vector2 = (sum_pos / float(count_f)) if count_f > 0 else last_mid_world
+	var max_r: float = 120.0
+	for s_f in f_pts:
+		max_r = maxf(max_r, (Vector2((s_f as Dictionary)["pos"]) - center_w).length() * 1.25)
+	var h_pts: Array = []
+	for h in hostiles:
+		if not bool(h.get("alive", false)):
+			continue
+		if not _detected_ship(h):
+			continue
+		var hp: Vector2 = Vector2(h.get("pos", Vector2.ZERO))
+		max_r = maxf(max_r, (hp - center_w).length() * 1.15)
+		h_pts.append({"pos": hp})
+	var t_pts: Array = []
+	if tactical_map_draw_ops != null and tactical_map_draw_ops._terrain_ops != null:
+		var hazards: Array = tactical_map_draw_ops._terrain_ops.get_occluders() if tactical_map_draw_ops._terrain_ops.has_method("get_occluders") else []
+		for hz in hazards:
+			if hz is Dictionary:
+				t_pts.append({"pos": Vector2((hz as Dictionary).get("pos", Vector2.ZERO)), "radius": float((hz as Dictionary).get("radius", 6.0))})
+	var view_rect_w := Rect2()
+	if last_px > 0.001:
+		var w_size: Vector2 = size / last_px
+		view_rect_w = Rect2(last_mid_world - w_size * 0.5, w_size)
+	tactical_radar.update_radar(f_pts, h_pts, t_pts, center_w, clampf(max_r, 120.0, 520.0), view_rect_w)
+
+
+func _pan_camera_to_world(world_pos: Vector2) -> void:
+	cam_follow = false
+	cam_pos = world_pos
+	_refresh_tactical_radar()
+	queue_redraw()
 
 
 # The roster grows with the fleet; past COMPACT_AFTER ships it switches to compact one-line rows.
@@ -3869,6 +3927,7 @@ func _process(delta: float) -> void:
 	if pan != Vector2.ZERO and last_px > 0.0:
 		cam_follow = false
 		cam_pos += pan.normalized() * (PAN_PX_PER_S / last_px) * delta
+		_refresh_tactical_radar()
 		queue_redraw()
 	_flush_log()
 	if replay_mode:
@@ -7473,7 +7532,7 @@ func _draw_ew_bursts_pods_and_debris(mid_world: Vector2, mid_screen: Vector2, px
 		if not deb_pts.is_empty():
 			draw_multiline_colors(deb_pts, deb_cols, 1.5)
 	if not escape_pods.is_empty():
-		var pulse := 0.55 + 0.45 * sin(Time.get_ticks_msec() * 0.006)
+		var pulse := 0.55 + 0.45 * sin(game_time * 6.0)
 		var pod_core_pts := PackedVector2Array()
 		var pod_core_cols := PackedColorArray()
 		var pod_halo_pts := PackedVector2Array()
@@ -8124,7 +8183,7 @@ func _ship_half_length(tons: int, ship_scale: float) -> float:
 
 # Build 79: ship drawing scale for a zoom (pixels per hex). It grows as you zoom in; the cap was
 # 24 px, now SHIP_SCALE_MAX, so close zoom shows the hulls in detail.
-const SHIP_SCALE_MAX := 160.0
+const SHIP_SCALE_MAX := 380.0
 
 
 func _ship_scale(pixels: float) -> float:

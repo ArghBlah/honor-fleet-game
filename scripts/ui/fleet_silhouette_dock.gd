@@ -12,6 +12,7 @@ const CicThemeType = preload("res://scripts/ui/cic_theme.gd")
 const ShipSilhouetteType = preload("res://scripts/ui/ship_silhouette.gd")
 
 signal ship_selected(ship_id: String, shift_held: bool)
+signal ship_double_clicked(ship_id: String)
 
 const TILE_W := 52.0
 const TILE_H := 34.0
@@ -69,7 +70,11 @@ func _gui_input(event: InputEvent) -> void:
 			for tr_v in _tile_rects:
 				var tr: Dictionary = tr_v
 				if (tr["rect"] as Rect2).has_point(mb.position):
-					ship_selected.emit(str(tr["id"]), mb.shift_pressed)
+					var sid: String = str(tr["id"])
+					if mb.double_click:
+						ship_double_clicked.emit(sid)
+					else:
+						ship_selected.emit(sid, mb.shift_pressed)
 					accept_event()
 					return
 

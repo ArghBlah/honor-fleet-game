@@ -18,6 +18,7 @@ const SalvoCardType = preload("res://scripts/ui/salvo_card.gd")
 const FloatingPanelType = preload("res://scripts/ui/floating_panel.gd")
 const CommsLogPanelType = preload("res://scripts/ui/comms_log_panel.gd")
 const FleetSilhouetteDockType = preload("res://scripts/ui/fleet_silhouette_dock.gd")
+const TacticalRadarType = preload("res://scripts/ui/tactical_radar.gd")
 const CicThemeType = preload("res://scripts/ui/cic_theme.gd")
 
 const CMD_ICON_PX := 20
@@ -159,7 +160,7 @@ func _select_options_tab(idx: int) -> void:
 	var hints: Array[String] = [
 		"Missile settings apply to the next salvo you queue.",
 		"Countermissile and escort point-defense settings apply to the selected ship or formation.",
-		"Standing ship orders, engineering abilities, and display/audio toggles.",
+		"Display, map overlays, and audio settings.",
 	]
 	for i in range(g.options_tab_pages.size()):
 		var page: Control = g.options_tab_pages[i]
@@ -405,7 +406,7 @@ func _build_ui() -> void:
 	opt_tab_orders.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	options_box.add_child(opt_tab_orders)
 	var opt_auto := _compartment_flow(opt_tab_orders, "AUTOMATION", CMD_DEFENSE_COL)
-	var opt_ship_vis := _compartment_flow(opt_tab_orders, "SHIP & VISUALS", CMD_DEFENSE_COL)
+	var opt_ship_vis := _compartment_flow(opt_tab_orders, "DISPLAY & VISUALS", CMD_DEFENSE_COL)
 	g.options_tab_pages = [opt_tab_missile, opt_tab_defense, opt_tab_orders]
 	_select_options_tab(0)
 	g.advanced_row = opt_launch
@@ -1641,16 +1642,21 @@ func _build_panel_frames() -> void:
 	g.add_child(g.card_frame)
 	g.card_frame.setup("cards", "SELECTED", Color(1.0, 0.78, 0.4), cards, Vector2(maxf(10.0, view.x - 354.0), 38.0), 344.0, [g.ship_card, g.salvo_card, _orders_section])
 	g.card_frame.max_auto_h = free_h
+	g.tactical_radar = TacticalRadarType.new()
+	g.tactical_radar.pan_requested.connect(g._pan_camera_to_world)
+	g.add_child(g.tactical_radar)
 	g.fleet_silhouette_dock = FleetSilhouetteDockType.new()
 	g.fleet_silhouette_dock.ship_selected.connect(func(sid: String, shift_held: bool) -> void:
 		g._on_roster_picked_ex(sid, shift_held, false, false)
 	)
+	g.fleet_silhouette_dock.ship_double_clicked.connect(g._focus_on_ship_id)
 	g.add_child(g.fleet_silhouette_dock)
 	_build_orders_drawer()
+	_build_intel_briefing_panel()
 	var opt_max_w: float = minf(700.0, maxf(320.0, view.x - 24.0))
 	g.options_frame = FloatingPanelType.new()
 	g.add_child(g.options_frame)
-	g.options_frame.setup("weapons_options", "WEAPONS OPTIONS", CMD_WEAPONS_COL, g.advanced_panel, Vector2(10.0, maxf(38.0, view.y - float(g.PANEL_H) - 220.0)), opt_max_w, [g.advanced_panel])
+	g.options_frame.setup("weapons_options", "DISPLAY & AUDIO", Color(0.55, 0.88, 1.0), g.advanced_panel, Vector2(10.0, maxf(38.0, view.y - float(g.PANEL_H) - 220.0)), opt_max_w, [g.advanced_panel])
 	g.options_frame.max_auto_h = minf(free_h, 420.0)
 	if g.options_frame.size.x > opt_max_w + 40.0 or not g.options_frame.user_sized:
 		g.options_frame.size.x = opt_max_w
@@ -1823,23 +1829,32 @@ func _layout_tactical_hud() -> void:
 		if g.options_frame.position.y + 40.0 > view.y - cmd_h:
 			g.options_frame.position.y = maxf(10.0, view.y - cmd_h - minf(g.options_frame.size.y, 260.0) - 8.0)
 	var dock_top: float = view.y - cmd_h - 8.0
+	var radar_top: float = dock_top
+	if g.tactical_radar != null:
+		var radar_h: float = maxf(96.0, g.tactical_radar.custom_minimum_size.y)
+		radar_top = maxf(60.0, view.y - cmd_h - radar_h - 6.0)
+		g.tactical_radar.position = Vector2(10.0, radar_top)
 	if g.fleet_silhouette_dock != null:
 		var dock_h: float = maxf(62.0, g.fleet_silhouette_dock.custom_minimum_size.y)
 		dock_top = maxf(60.0, view.y - cmd_h - dock_h - 6.0)
-		g.fleet_silhouette_dock.position = Vector2(10.0, dock_top)
+		var dock_x: float = 114.0 if g.tactical_radar != null else 10.0
+		g.fleet_silhouette_dock.position = Vector2(dock_x, dock_top)
+	var lower_left_top: float = minf(dock_top, radar_top)
 	if g.comms_frame != null:
 		var cw: float = clampf(view.x * 0.28, 320.0, minf(460.0, view.x - 24.0))
 		var ch: float = g.comms_frame.size.y if not g.comms_frame.minimized else 190.0
-		var cy: float = maxf(54.0, dock_top - ch - 8.0)
+		var cy: float = maxf(54.0, lower_left_top - ch - 8.0)
 		g.comms_frame.default_w = cw
 		g.comms_frame.default_pos = Vector2(10.0, cy)
 		g.comms_frame.max_auto_h = minf(free_h * 0.48, 280.0)
 		if g.comms_frame.position.x + g.comms_frame.size.x > view.x:
 			g.comms_frame.position.x = maxf(8.0, view.x - g.comms_frame.size.x - 8.0)
-		if g.comms_frame.position.y + g.comms_frame.size.y > dock_top - 4.0:
-			g.comms_frame.position.y = maxf(54.0, dock_top - minf(g.comms_frame.size.y, 220.0) - 8.0)
+		if g.comms_frame.position.y + g.comms_frame.size.y > lower_left_top - 4.0:
+			g.comms_frame.position.y = maxf(54.0, lower_left_top - minf(g.comms_frame.size.y, 220.0) - 8.0)
 	if g.orders_drawer_panel != null and g.orders_drawer_panel.visible:
 		_position_orders_drawer()
+	if g.intel_briefing_panel != null and g.intel_briefing_panel.visible:
+		_position_intel_briefing()
 
 
 # ---------- Falling Frontier Right-Rail ORDERS Grid & Contextual Drawers ----------
@@ -1971,7 +1986,7 @@ func _build_orders_drawer() -> void:
 func _wire_command_drawers_and_slim_bar(panel: VBoxContainer, old_row: Control, old_helm_panel: Control, thrust_grp: Control, maneuver_grp: Control, order_grp: Control, groups_box: Control, replay_compact: Control) -> void:
 	if _drawer_pages.is_empty():
 		return
-	# 1. MOVE drawer: thrust, alert, maneuvers, queued orders, formations
+	# 1. MOVE drawer: thrust, alert, maneuvers, queued orders, formations, automation, Overthrust & Drive DC
 	var move_page: VBoxContainer = _drawer_pages["move"]
 	var m_row1 := HBoxContainer.new()
 	m_row1.add_theme_constant_override("separation", 8)
@@ -1986,8 +2001,17 @@ func _wire_command_drawers_and_slim_bar(panel: VBoxContainer, old_row: Control, 
 	_reparent_to(g.formation_spacing_spin, m_row4)
 	_reparent_to(g.formation_preset_btn, m_row4)
 	move_page.add_child(m_row4)
+	if g.options_tab_pages.size() >= 3:
+		var tab_orders: Control = g.options_tab_pages[2]
+		if tab_orders.get_child_count() >= 1:
+			_reparent_to(tab_orders.get_child(0) as Control, move_page)
+	var eng_row := HBoxContainer.new()
+	eng_row.add_theme_constant_override("separation", 10)
+	_reparent_to(g.overthrust_check, eng_row)
+	_reparent_to(g.drive_prio_check, eng_row)
+	move_page.add_child(eng_row)
 
-	# 2. MISSILES drawer: salvo size, missile type, sync mode, Fire, Manual Fire, pods, LACs, Q-ship
+	# 2. MISSILES drawer: salvo size, missile type, sync mode, Fire, Manual Fire, pods, LACs, Q-ship + Launch & Timing
 	var msl_page: VBoxContainer = _drawer_pages["missiles"]
 	var w_row1 := HBoxContainer.new()
 	w_row1.add_theme_constant_override("separation", 6)
@@ -2003,8 +2027,12 @@ func _wire_command_drawers_and_slim_bar(panel: VBoxContainer, old_row: Control, 
 	msl_page.add_child(w_row2)
 	_reparent_to(g.pod_box, msl_page)
 	_reparent_to(g.lac_box, msl_page)
+	if g.options_tab_pages.size() >= 1:
+		var tab_msl: Control = g.options_tab_pages[0]
+		while tab_msl.get_child_count() > 0:
+			_reparent_to(tab_msl.get_child(0) as Control, msl_page)
 
-	# 3. POINT DEF drawer: incoming salvos + manual CM + Auto-CM posture & CM Rules
+	# 3. POINT DEF drawer: incoming salvos + manual CM + Auto-CM posture & inline CM Rules + Countermissiles & Escort
 	var pd_page: VBoxContainer = _drawer_pages["point_def"]
 	_reparent_to(g.cm_section_panel, pd_page)
 	var pd_row2 := HBoxContainer.new()
@@ -2012,8 +2040,14 @@ func _wire_command_drawers_and_slim_bar(panel: VBoxContainer, old_row: Control, 
 	_reparent_to(g.cm_posture_option, pd_row2)
 	_reparent_to(g.cm_rules_btn, pd_row2)
 	pd_page.add_child(pd_row2)
+	if g.options_tab_pages.size() >= 2:
+		var tab_def: Control = g.options_tab_pages[1]
+		while tab_def.get_child_count() > 0:
+			_reparent_to(tab_def.get_child(0) as Control, pd_page)
+	if g.countermissile_ops != null:
+		g.countermissile_ops.build_inline_cm_table(pd_page)
 
-	# 4. SENSORS drawer: active ping, probes, pulse, hack, sat, mines, sweep, silent running
+	# 4. SENSORS drawer: active ping, probes, pulse, hack, sat, mines, sweep, silent running + Gravitic Pulse
 	var sens_page: VBoxContainer = _drawer_pages["sensors"]
 	var s_flow := HFlowContainer.new()
 	s_flow.add_theme_constant_override("h_separation", 6)
@@ -2024,18 +2058,59 @@ func _wire_command_drawers_and_slim_bar(panel: VBoxContainer, old_row: Control, 
 	if g.silent_btn != null:
 		g.silent_btn.visible = true
 	sens_page.add_child(s_flow)
+	if g.gravitic_pulse_check != null:
+		_reparent_to(g.gravitic_pulse_check, sens_page)
+
+	# Strip Options panel down to Display & Audio only (zero duplication with ORDERS drawers)
+	if g.options_tab_btns.size() >= 3:
+		(g.options_tab_btns[0] as Control).visible = false
+		(g.options_tab_btns[1] as Control).visible = false
+		(g.options_tab_btns[2] as Button).text = "Display & Audio"
+	_select_options_tab(2)
 
 	# Auto-close drawer immediately after an order is queued
 	for q_btn in [g.launch_btn, g.fire_btn, g.pod_roll_btn, g.pod_ignite_btn, g.lac_launch_btn, g.lac_recover_btn, g.cm_btn, g.maneuver_btn, g.ping_btn, g.probe_btn, g.pulse_btn, g.hack_btn, g.sat_btn, g.mine_btn, g.sweep_mine_btn, g.silent_btn, g.unmask_qship_btn]:
 		if q_btn != null:
 			q_btn.pressed.connect(close_orders_drawer)
 
-	# Slim permanent bottom utility row (GRP + Replay + T+time) right above the WEGO Timeline Deck
+	# Slim permanent bottom utility row (GRP + Replay + Intelligence + Intel Arc + T+time) right above the WEGO Timeline Deck
 	var util_row := HBoxContainer.new()
 	util_row.alignment = BoxContainer.ALIGNMENT_CENTER
 	util_row.add_theme_constant_override("separation", 12)
 	_reparent_to(groups_box, util_row)
 	_reparent_to(replay_compact, util_row)
+	var intel_grp := HBoxContainer.new()
+	intel_grp.add_theme_constant_override("separation", 6)
+	g.intel_btn = Button.new()
+	g.intel_btn.text = "Intelligence"
+	g.intel_btn.focus_mode = Control.FOCUS_NONE
+	g.intel_btn.add_theme_font_size_override("font_size", 11)
+	g.intel_btn.tooltip_text = "Open the Battle Intelligence & Briefing dossier (battlespace, objectives, enemy officers & force composition)."
+	g.intel_btn.pressed.connect(toggle_intel_briefing)
+	var ib_st := StyleBoxFlat.new()
+	ib_st.bg_color = Color(0.06, 0.13, 0.18, 0.96)
+	ib_st.border_color = Color(0.32, 0.72, 0.84, 0.85)
+	ib_st.set_border_width_all(1)
+	ib_st.set_corner_radius_all(3)
+	ib_st.content_margin_left = 10.0
+	ib_st.content_margin_right = 10.0
+	ib_st.content_margin_top = 3.0
+	ib_st.content_margin_bottom = 3.0
+	g.intel_btn.add_theme_stylebox_override("normal", ib_st)
+	g.intel_btn.add_theme_color_override("font_color", Color(0.72, 0.94, 1.0))
+	intel_grp.add_child(g.intel_btn)
+	g.intel_overlay_check = CheckBox.new()
+	g.intel_overlay_check.text = "Intel Arc"
+	g.intel_overlay_check.button_pressed = bool(g.show_intel_overlay)
+	g.intel_overlay_check.focus_mode = Control.FOCUS_NONE
+	g.intel_overlay_check.add_theme_font_size_override("font_size", 11)
+	g.intel_overlay_check.tooltip_text = "Show or hide the Intel Est. Bearing cone and distance-to-contact overlay on the map."
+	g.intel_overlay_check.toggled.connect(func(on: bool) -> void:
+		g.show_intel_overlay = on
+		g.queue_redraw()
+	)
+	intel_grp.add_child(g.intel_overlay_check)
+	util_row.add_child(intel_grp)
 	_reparent_to(g.time_label, util_row)
 	var util_panel := _section_panel(util_row, Color(0.04, 0.07, 0.10, 0.90))
 	util_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -2169,3 +2244,156 @@ func refresh_orders_grid(incoming_count: int, is_cm_pause: bool) -> void:
 	_sync_order_tile_styles()
 	if g.orders_drawer_panel != null and g.orders_drawer_panel.visible:
 		_position_orders_drawer()
+
+
+# ---------- Post-Start Battle Intelligence & Briefing Dossier ----------
+
+func _build_intel_briefing_panel() -> void:
+	if g.intel_briefing_panel != null:
+		return
+	var root_vb := VBoxContainer.new()
+	root_vb.add_theme_constant_override("separation", 8)
+	var hdr := HBoxContainer.new()
+	hdr.add_theme_constant_override("separation", 8)
+	var title_lbl := Label.new()
+	title_lbl.text = "BATTLE INTELLIGENCE & BRIEFING"
+	title_lbl.add_theme_font_size_override("font_size", 13)
+	title_lbl.add_theme_color_override("font_color", Color(0.55, 0.92, 1.0))
+	title_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hdr.add_child(title_lbl)
+	var close_b := Button.new()
+	close_b.text = "×"
+	close_b.flat = true
+	close_b.focus_mode = Control.FOCUS_NONE
+	close_b.pressed.connect(func() -> void:
+		if g.intel_briefing_panel != null:
+			g.intel_briefing_panel.visible = false
+	)
+	hdr.add_child(close_b)
+	root_vb.add_child(hdr)
+	root_vb.add_child(HSeparator.new())
+	g.intel_briefing_body = RichTextLabel.new()
+	g.intel_briefing_body.bbcode_enabled = true
+	g.intel_briefing_body.fit_content = false
+	g.intel_briefing_body.scroll_active = true
+	g.intel_briefing_body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	g.intel_briefing_body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	g.intel_briefing_body.add_theme_font_size_override("normal_font_size", 12)
+	g.intel_briefing_body.add_theme_font_size_override("bold_font_size", 12)
+	root_vb.add_child(g.intel_briefing_body)
+	var pnl := PanelContainer.new()
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.03, 0.06, 0.09, 0.97)
+	sb.border_color = Color(0.32, 0.72, 0.84, 0.90)
+	sb.set_border_width_all(1)
+	sb.border_width_top = 2
+	sb.set_corner_radius_all(4)
+	sb.content_margin_left = 14.0
+	sb.content_margin_right = 14.0
+	sb.content_margin_top = 10.0
+	sb.content_margin_bottom = 12.0
+	pnl.add_theme_stylebox_override("panel", sb)
+	pnl.add_child(root_vb)
+	pnl.visible = false
+	pnl.z_index = 60
+	g.intel_briefing_panel = pnl
+	g.add_child(g.intel_briefing_panel)
+
+
+func toggle_intel_briefing() -> void:
+	if g.intel_briefing_panel == null:
+		_build_intel_briefing_panel()
+	var show_now: bool = not g.intel_briefing_panel.visible
+	if show_now:
+		refresh_intel_briefing()
+		g.intel_briefing_panel.visible = true
+		g.move_child(g.intel_briefing_panel, g.get_child_count() - 1)
+		_position_intel_briefing()
+	else:
+		g.intel_briefing_panel.visible = false
+
+
+func _position_intel_briefing() -> void:
+	if g.intel_briefing_panel == null:
+		return
+	var view: Vector2 = g.size
+	if view.x <= 0.0 or view.y <= 0.0:
+		view = g.get_viewport_rect().size
+	var w: float = clampf(view.x * 0.48, 460.0, 680.0)
+	var h: float = clampf(view.y * 0.58, 340.0, 520.0)
+	g.intel_briefing_panel.size = Vector2(w, h)
+	g.intel_briefing_panel.position = Vector2((view.x - w) * 0.5, maxf(46.0, (view.y - h) * 0.45))
+
+
+func refresh_intel_briefing() -> void:
+	if g.intel_briefing_body == null:
+		return
+	var lines: Array[String] = []
+	var scen: Dictionary = g.selected_scenario if g.selected_scenario is Dictionary else {}
+	var enc: Dictionary = g.active_strategic_encounter if g.active_strategic_encounter is Dictionary else {}
+	var battle_title: String = str(enc.get("title", scen.get("name", "Tactical Engagement")))
+	var sys_name: String = str(enc.get("system_name", scen.get("system", "Contested Battlespace")))
+	lines.append("[b][color=#7ce8ff]BATTLESPACE & ENVIRONMENT[/color][/b]")
+	lines.append("• [b]Engagement:[/b] %s (%s)" % [battle_title, sys_name])
+	var occ_count: int = 0
+	if g.tactical_map_draw_ops != null and g.tactical_map_draw_ops._terrain_ops != null:
+		occ_count = g.tactical_map_draw_ops._terrain_ops.get_occluders().size()
+	lines.append("• [b]Tactical Terrain:[/b] %d sensor-occluding bodies (asteroids / station / planetary limb)" % occ_count)
+	var ibi: Dictionary = g.initial_bearing_intel if g.initial_bearing_intel is Dictionary else {}
+	if not ibi.is_empty():
+		var est_r: int = roundi(float(ibi.get("range_hx", 0.0)))
+		var brg_deg: int = posmod(roundi(rad_to_deg(float(ibi.get("bearing_rad", 0.0)))), 360)
+		lines.append("• [b]ONI Initial Bearing Estimate:[/b] %03d° · ~%d hx (use Intel Arc checkbox to toggle map cone)" % [brg_deg, est_r])
+	lines.append("")
+	lines.append("[b][color=#7ce8ff]MISSION OBJECTIVES[/color][/b]")
+	var obj_text: String = ""
+	if g.scenario_rt != null and g.scenario_rt.has_method("get_hud_summary"):
+		obj_text = str(g.scenario_rt.get_hud_summary()).strip_edges()
+	if obj_text != "":
+		lines.append(obj_text)
+	else:
+		lines.append("• Engage and neutralize or drive off hostile naval units.")
+	lines.append("")
+	lines.append("[b][color=#ffb36b]ENEMY COMMAND & OFFICERS[/color][/b]")
+	var hadm: Dictionary = g.active_hostile_admiral if g.active_hostile_admiral is Dictionary else {}
+	if not hadm.is_empty():
+		var adm_name: String = str(hadm.get("name", "Unknown Flag Officer"))
+		var adm_rank: String = str(hadm.get("rank", "Admiral"))
+		var adm_trait: String = str(hadm.get("doctrine", hadm.get("trait", "")))
+		var trait_str: String = " · %s" % adm_trait if adm_trait != "" else ""
+		lines.append("• [b]Task Force Commander:[/b] %s %s%s" % [adm_rank, adm_name, trait_str])
+	else:
+		lines.append("• [b]Task Force Commander:[/b] Unidentified / No ONI flag dossier on file")
+	var spotted_cos: int = 0
+	for h in g.hostiles:
+		if not (h is Dictionary):
+			continue
+		var hd: Dictionary = h as Dictionary
+		if g._detected_ship(hd):
+			var co_name: String = str(hd.get("captain_name", hd.get("co_name", "")))
+			if co_name != "":
+				lines.append("• %s: CO %s" % [str(hd.get("name", "Hostile")), co_name])
+				spotted_cos += 1
+	if spotted_cos == 0:
+		lines.append("• Individual ship COs will populate as contacts are classified on sensors.")
+	lines.append("")
+	lines.append("[b][color=#ff7b7b]ENEMY FORCE COMPOSITION (%d units)[/color][/b]" % g.hostiles.size())
+	var idx := 0
+	for h in g.hostiles:
+		idx += 1
+		if not (h is Dictionary):
+			continue
+		var hd: Dictionary = h as Dictionary
+		var alive_h: bool = bool(hd.get("alive", true))
+		var struck_h: bool = bool(hd.get("struck", false))
+		var fled_h: bool = bool(hd.get("withdrawn", false))
+		var det: bool = g._detected_ship(hd) or not alive_h or struck_h
+		if det:
+			var d: Dictionary = hd.get("data", {}) as Dictionary
+			var cls_s: String = str(d.get("class_name", d.get("type", "Warship")))
+			var h_pct: int = roundi(100.0 * float(g._health_fraction(hd)))
+			var st_tag: String = "[color=#ff6666]DESTROYED[/color]" if not alive_h else ("[color=#ffd24c]STRUCK[/color]" if struck_h else ("[color=#ffd24c]WITHDRAWN[/color]" if fled_h else "Hull %d%%" % h_pct))
+			lines.append("• [b]%s[/b] (%s) — %s" % [str(hd.get("name", "Contact %d" % idx)), cls_s, st_tag])
+		else:
+			lines.append("• [color=#9aa8b8]Contact %d — UNDETECTED (no active sensor track)[/color]" % idx)
+	g.intel_briefing_body.text = "\n".join(lines)

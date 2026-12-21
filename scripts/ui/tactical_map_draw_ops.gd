@@ -287,6 +287,16 @@ func draw_map() -> void:
 				msl_smoke_pts.append(prev_sm)
 				msl_smoke_pts.append(ms - missile_dir * (missile_len * 0.45))
 				msl_smoke_cols.append(Color(0.92, 0.95, 0.97, 0.44))
+		var launch_age: float = maxf(0.0, float(g.game_time) - float(m.get("launch_time", 0.0)))
+		if m_powered and launch_age < 2.6 and px >= 1.2:
+			_draw_missile_launch_eruption(m, ms, missile_dir, mid_world, mid_screen, px, launch_age, col)
+		if m_powered and px >= 2.2 and not trail.is_empty():
+			var puff_step: int = maxi(1, int(trail.size() / 6))
+			for pi in range(0, trail.size(), puff_step):
+				var p_frac: float = float(pi + 1) / float(trail.size() + 1)
+				var pt_s: Vector2 = mid_screen + (Vector2(trail[pi]) - mid_world) * px
+				var puff_r: float = clampf((1.25 - p_frac * 0.65) * (1.8 + px * 0.05), 1.6, 8.5)
+				g.draw_circle(pt_s, puff_r, Color(0.84, 0.88, 0.92, 0.16 * p_frac))
 		if m_powered and px >= 2.0:
 			var motor_pt: Vector2 = ms - missile_dir * (missile_len * 0.48)
 			var flame_r: float = clampf(missile_w * 1.15, 1.8, 4.6)
@@ -582,7 +592,7 @@ func draw_map() -> void:
 
 
 func _draw_initial_bearing_cone(mid_world: Vector2, mid_screen: Vector2, px: float, font: Font) -> void:
-	if bool(g.replay_mode):
+	if bool(g.replay_mode) or not bool(g.show_intel_overlay):
 		return
 	var intel_v: Variant = g.get("initial_bearing_intel")
 	if not (intel_v is Dictionary):
@@ -1397,6 +1407,8 @@ func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font, lag_s: float
 			_draw_wedge_glow(s, tons, sc, half_len)
 			if not ShipSpriteLibraryType.draw_ship(g, s, tons, sc, use_facing, half_len, col, fac_str, false, spr_wedge, cad_flash, cad_hull_frac):
 				ShipCadRendererType.draw_ship(g, s, tons, sc, use_facing, half_len, col, fac_str, false, spr_wedge, cad_flash, cad_hull_frac)
+			if half_len >= 16.0:
+				_draw_ship_turrets(s, sc, use_facing, half_len, is_host, l_px)
 	elif use_cad:
 		var cad_wedge: float = float(g._wedge_strength(s))
 		if is_q_disg:
@@ -1408,6 +1420,8 @@ func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font, lag_s: float
 		else:
 			_draw_wedge_glow(s, tons, sc, half_len)
 			ShipCadRendererType.draw_ship(g, s, tons, sc, use_facing, half_len, col, fac_str, false, cad_wedge, cad_flash, cad_hull_frac)
+			if half_len >= 16.0:
+				_draw_ship_turrets(s, sc, use_facing, half_len, is_host, l_px)
 	elif is_q_disg:
 		var merch_pts: PackedVector2Array = ShipSilhouetteType.place_points(QShipOpsType.merchant_outline(), sc, use_facing, half_len)
 		var merch_fill := Color(0.86, 0.70, 0.34, 0.90) if not is_host else Color(0.84, 0.56, 0.30, 0.90)
@@ -1502,7 +1516,7 @@ func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font, lag_s: float
 	if bool(g._sensors_fouled(s)):
 		var jam_left: int = int(ceil(float(s["sensors_fouled_until"]) - float(g.game_time)))
 		var jam_r: float = ring + 5.5
-		var jam_rot: float = float(Time.get_ticks_msec()) * 0.0025
+		var jam_rot: float = float(g.game_time) * 2.5
 		var jam_col := Color(0.84, 0.45, 1.0, 0.85)
 		for ji in range(6):
 			var ja0: float = jam_rot + float(ji) * (TAU / 6.0)
@@ -1530,7 +1544,7 @@ func _draw_wedge_glow(s: Dictionary, tons: int, centre: Vector2, half_len: float
 	var strength: float = float(g._wedge_strength(s))
 	if strength <= 0.0:
 		return
-	var pulse: float = 0.85 + 0.15 * sin(float(Time.get_ticks_msec()) / 450.0)
+	var pulse: float = 0.85 + 0.15 * sin(float(g.game_time) * 2.2)
 	var facing: float = float(s["facing"])
 	var w_col: Color = g.WEDGE_GLOW_COL
 	var w_alpha: float = float(g.WEDGE_GLOW_ALPHA)
@@ -1574,3 +1588,175 @@ func _draw_silence(s: Dictionary, sc: Vector2, font: Font) -> void:
 		g.draw_string(font, sc + Vector2(12, 32), "SILENT", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(violet, 0.9))
 	else:
 		g.draw_string(font, sc + Vector2(12, 32), "GOING LOUD %d s" % int(ceil(SilentRunningType.wake_left(s, gt))), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(1.0, 0.72, 0.2, 0.9))
+
+
+# ---------- Mockup Close-Up VFX: Broadside Missile Eruption & Tracking Turrets ----------
+
+func _draw_missile_launch_eruption(m: Dictionary, ms: Vector2, missile_dir: Vector2, mid_world: Vector2, mid_screen: Vector2, px: float, launch_age: float, col: Color) -> void:
+	var shooter_v: Variant = m.get("shooter", {})
+	if not (shooter_v is Dictionary):
+		return
+	var shooter: Dictionary = shooter_v as Dictionary
+	if shooter.is_empty():
+		return
+	var origin_w: Vector2 = Vector2(m.get("launch_origin", shooter.get("pos", Vector2.ZERO)))
+	var origin_s: Vector2 = mid_screen + (origin_w - mid_world) * px
+	var out_dir: Vector2 = Vector2(m.get("launch_out_dir", missile_dir))
+	if out_dir.length_squared() < 0.0001:
+		out_dir = missile_dir
+	else:
+		out_dir = out_dir.normalized()
+	var facing: float = float(shooter.get("facing", 0.0))
+	var fwd := Vector2(cos(facing), sin(facing))
+	var half_len: float = float(g._ship_screen_half_length(shooter, px))
+	var fade: float = clampf(1.0 - launch_age / 2.6, 0.0, 1.0)
+	var sub_count: int = clampi(int(m.get("n", 4)), 2, 6)
+	var spread_len: float = clampf(half_len * 0.62, 6.0, 48.0)
+	var kick_dist: float = clampf(half_len * 0.95 + 14.0, 14.0, 72.0)
+	for si in range(sub_count):
+		var u: float = (float(si) / float(maxi(1, sub_count - 1))) - 0.5
+		var port_s: Vector2 = origin_s + fwd * (u * spread_len) + out_dir * clampf(half_len * 0.24, 3.0, 22.0)
+		var fan_angle: float = u * 0.45
+		var port_out: Vector2 = out_dir.rotated(fan_angle)
+		var p1: Vector2 = port_s + port_out * kick_dist
+		var p2: Vector2 = ms - missile_dir * clampf(kick_dist * 0.65, 10.0, 42.0) + port_out * (kick_dist * 0.25)
+		var pts := PackedVector2Array()
+		var steps: int = 8
+		for k in range(steps + 1):
+			var t: float = float(k) / float(steps)
+			var it: float = 1.0 - t
+			var bp: Vector2 = it * it * it * port_s + 3.0 * it * it * t * p1 + 3.0 * it * t * t * p2 + t * t * t * ms
+			pts.append(bp)
+		# Billowing smoke ribbon & puffs along the curved turn-in wake
+		g.draw_polyline(pts, Color(0.86, 0.90, 0.94, 0.34 * fade), clampf(1.4 + px * 0.04, 1.4, 4.5), true)
+		for k in range(1, steps):
+			var puff_t: float = float(k) / float(steps)
+			var pr: float = clampf((1.0 - puff_t * 0.5) * (2.2 + launch_age * 2.2), 1.8, 9.0)
+			g.draw_circle(pts[k], pr, Color(0.82, 0.86, 0.90, 0.16 * fade * (1.0 - puff_t * 0.4)))
+		# Tube-launch ignition flare at the broadside port during first 0.75s
+		if launch_age < 0.75:
+			var fl_a: float = clampf(1.0 - launch_age / 0.75, 0.0, 1.0)
+			var fl_r: float = clampf(half_len * 0.14, 2.5, 9.0) * fl_a
+			g.draw_circle(port_s, fl_r * 1.9, Color(1.0, 0.55, 0.18, 0.36 * fl_a))
+			g.draw_circle(port_s, fl_r, Color(1.0, 0.95, 0.80, 0.92 * fl_a))
+		# Individual streaking micro-missile dart near the front of the curve
+		if launch_age < 1.35:
+			var tip_p: Vector2 = pts[steps - 1]
+			var tip_d: Vector2 = (pts[steps] - pts[steps - 2]).normalized()
+			g.draw_line(tip_p - tip_d * 5.0, tip_p + tip_d * 4.0, Color(col, 0.92 * fade), 1.8, true)
+
+
+func _draw_ship_turrets(s: Dictionary, sc: Vector2, facing: float, half_len: float, is_host: bool, px: float) -> void:
+	var sid: String = str(s.get("id", ""))
+	var fwd := Vector2(cos(facing), sin(facing))
+	var right := Vector2(-fwd.y, fwd.x)
+	var ship_w: Vector2 = Vector2(s.get("pos", Vector2.ZERO))
+	var mid_world: Vector2 = Vector2(g.last_mid_world)
+	var mid_screen: Vector2 = Vector2(g.last_mid_screen)
+	# Resolve active beam target or nearest detected opposing warship
+	var beam_aim_w := Vector2.INF
+	var beam_firing: bool = false
+	var beam_flash_a: float = 0.0
+	for fx_v in (g.beam_effects as Array):
+		var fx: Dictionary = fx_v
+		var f_sh: Dictionary = fx.get("from", {}) as Dictionary
+		if str(f_sh.get("id", "")) == sid:
+			var t_sh: Dictionary = fx.get("to", {}) as Dictionary
+			if not t_sh.is_empty():
+				beam_aim_w = Vector2(t_sh.get("pos", Vector2.ZERO))
+				beam_firing = true
+				beam_flash_a = clampf(1.0 - float(fx.get("age", 0.0)) / maxf(0.05, float(fx.get("duration", 0.4))), 0.0, 1.0)
+				break
+	if beam_aim_w == Vector2.INF:
+		var opp_arr: Array = g.friendlies if is_host else g.hostiles
+		var best_d: float = 999999.0
+		for o_v in opp_arr:
+			var o: Dictionary = o_v
+			if not bool(o.get("alive", false)):
+				continue
+			if not is_host and not bool(g._detected_ship(o)):
+				continue
+			var od: float = ship_w.distance_to(Vector2(o.get("pos", Vector2.ZERO)))
+			if od < best_d:
+				best_d = od
+				beam_aim_w = Vector2(o.get("pos", Vector2.ZERO))
+	# Resolve active PD target or nearest incoming opposing missile salvo
+	var pd_aim_w := Vector2.INF
+	var pd_firing: bool = false
+	var pd_flash_a: float = 0.0
+	for pfx_v in (g.pd_effects as Array):
+		var pfx: Dictionary = pfx_v
+		var p_sh: Dictionary = pfx.get("ship", {}) as Dictionary
+		if str(p_sh.get("id", "")) == sid:
+			pd_firing = true
+			pd_flash_a = clampf(1.0 - float(pfx.get("age", 0.0)) / maxf(0.05, float(pfx.get("duration", 0.55))), 0.0, 1.0)
+			if pfx.has("target_pos"):
+				pd_aim_w = Vector2(pfx["target_pos"])
+			break
+	if pd_aim_w == Vector2.INF:
+		var best_md: float = 55.0
+		for m_v in (g.missiles as Array):
+			var m: Dictionary = m_v
+			if bool(m.get("dead", false)):
+				continue
+			var m_host: bool = bool(g._is_hostile_salvo(m))
+			if m_host == is_host:
+				continue
+			if m_host and not bool(g._detected(m)):
+				continue
+			var md: float = ship_w.distance_to(Vector2(m.get("pos", Vector2.ZERO)))
+			if md < best_md:
+				best_md = md
+				pd_aim_w = Vector2(m.get("pos", Vector2.ZERO))
+	var base_r: float = clampf(half_len * 0.095, 2.2, 8.5)
+	var barrel_len: float = clampf(half_len * 0.20, 4.5, 18.0)
+	var hull_fill := Color(0.22, 0.30, 0.36, 0.96) if not is_host else Color(0.36, 0.22, 0.20, 0.96)
+	var rim_col := Color(0.56, 0.88, 0.96, 0.92) if not is_host else Color(1.0, 0.56, 0.44, 0.92)
+	var barrel_col := Color(0.78, 0.92, 0.98, 0.95) if not is_host else Color(1.0, 0.78, 0.70, 0.95)
+	# 4 turret mounts: fore-port beam, fore-stbd beam, bow PD, stern PD
+	var mounts: Array = [
+		{"off": fwd * (half_len * 0.12) - right * (half_len * 0.24), "kind": "beam", "side": -1.0},
+		{"off": fwd * (half_len * 0.12) + right * (half_len * 0.24), "kind": "beam", "side": 1.0},
+		{"off": fwd * (half_len * 0.44), "kind": "pd", "side": 0.0},
+		{"off": -fwd * (half_len * 0.36), "kind": "pd", "side": 0.0},
+	]
+	for mt_v in mounts:
+		var mt: Dictionary = mt_v
+		var pos_s: Vector2 = sc + Vector2(mt["off"])
+		var kind: String = str(mt["kind"])
+		var aim_dir: Vector2 = fwd if kind == "pd" else (right * float(mt["side"]))
+		var is_firing_this: bool = false
+		var flash_a: float = 0.0
+		if kind == "beam" and beam_aim_w != Vector2.INF:
+			var to_t: Vector2 = (beam_aim_w - ship_w).normalized()
+			if to_t.dot(right * float(mt["side"])) >= -0.15:
+				aim_dir = to_t
+				if beam_firing:
+					is_firing_this = true
+					flash_a = beam_flash_a
+		elif kind == "pd" and pd_aim_w != Vector2.INF:
+			aim_dir = (pd_aim_w - ship_w).normalized()
+			if pd_firing:
+				is_firing_this = true
+				flash_a = pd_flash_a
+		var perp := Vector2(-aim_dir.y, aim_dir.x)
+		var tr_r: float = base_r if kind == "beam" else base_r * 0.78
+		var b_len: float = barrel_len if kind == "beam" else barrel_len * 0.76
+		var b_sep: float = tr_r * 0.45
+		g.draw_circle(pos_s, tr_r, hull_fill)
+		g.draw_arc(pos_s, tr_r, 0.0, TAU, 16, rim_col, 1.2)
+		var b1_a: Vector2 = pos_s + perp * b_sep
+		var b2_a: Vector2 = pos_s - perp * b_sep
+		var b1_b: Vector2 = b1_a + aim_dir * b_len
+		var b2_b: Vector2 = b2_a + aim_dir * b_len
+		g.draw_line(b1_a, b1_b, barrel_col, maxf(1.2, tr_r * 0.32), true)
+		g.draw_line(b2_a, b2_b, barrel_col, maxf(1.2, tr_r * 0.32), true)
+		if is_firing_this and flash_a > 0.02:
+			var muz: Vector2 = pos_s + aim_dir * (b_len + 2.0)
+			var f_col := Color(1.0, 0.88, 0.42, 0.90 * flash_a) if kind == "beam" else Color(0.55, 0.96, 1.0, 0.92 * flash_a)
+			g.draw_circle(muz, tr_r * 1.45 * flash_a, Color(f_col.r, f_col.g, f_col.b, 0.38 * flash_a))
+			g.draw_circle(muz, tr_r * 0.72 * flash_a, Color(1.0, 0.98, 0.90, 0.95 * flash_a))
+			if kind == "pd" and pd_aim_w != Vector2.INF and px > 0.001:
+				var tgt_s: Vector2 = mid_screen + (pd_aim_w - mid_world) * px
+				g.draw_line(muz, tgt_s, Color(0.65, 0.96, 1.0, 0.72 * flash_a), 1.6, true)
+				g.draw_circle(tgt_s, 3.2 * flash_a, Color(1.0, 0.85, 0.45, 0.85 * flash_a))

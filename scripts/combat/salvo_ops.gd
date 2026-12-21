@@ -591,6 +591,8 @@ func _spawn_salvo(shooter: Dictionary, target: Dictionary, tubes: Array, probe: 
 		"drift_velocity": Vector2(shooter["vel"]),
 		"powered": not ballistic,
 		"launch_time": g.game_time,
+		"launch_out_dir": out_dir.normalized() if out_dir.length() > 0.01 else dir,
+		"launch_origin": Vector2(shooter["pos"]),
 		"activation_time": g.game_time + maxf(0.0, activation_delay),
 		"ballistic": ballistic,
 		"off_bore": off_bore,
@@ -900,7 +902,7 @@ func _fire_point_defense(ship: Dictionary, missiles_n: int, mql: int, on_wedge: 
 	var frac: float = float(result.get("fraction", 1.0))
 	if g.tactical_audio != null and (not g._is_hostile(ship) or g._detected_ship(ship)):
 		g.tactical_audio.play("pd_chatter", Vector2(ship["pos"]), clampf(0.78 + float(boxes) * 0.08, 0.78, 1.30))
-	g.pd_effects.append({"ship": ship, "age": 0.0, "duration": 0.55, "shots": boxes})
+	g.pd_effects.append({"ship": ship, "age": 0.0, "duration": 0.55, "shots": boxes, "target_pos": from_point})
 	g.light_show_ops._fx_pd_show(ship, boxes, kills, from_point)
 	g._record_event("point_defense_fire", {"ship_id": str(ship["id"]), "boxes": boxes, "power": power, "kills": kills, "mount": mount, "share": roundi(frac * 100.0)})
 	if not silent_if_busy:

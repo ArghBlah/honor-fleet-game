@@ -340,7 +340,7 @@ func _build_ambient_traffic(seed_val: int) -> void:
 
 
 func _draw_ambient_traffic(g: Control, g_size: Vector2, map_h: float, mid_world: Vector2, bi_mult: float) -> void:
-	var t_s: float = float(Time.get_ticks_msec()) * 0.001
+	var t_s: float = float(g.get("game_time")) if g != null and g.get("game_time") != null else 0.0
 	var alpha_cap: float = clampf(0.18 * bi_mult, 0.06, 0.22)
 	var par_x: float = clampf(-mid_world.x * 0.04, -g_size.x * 0.08, g_size.x * 0.08)
 	var par_y: float = clampf(-mid_world.y * 0.04, -map_h * 0.08, map_h * 0.08)
