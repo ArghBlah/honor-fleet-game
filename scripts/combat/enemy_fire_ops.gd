@@ -4,6 +4,7 @@ extends RefCounted
 # Moved out of playtest.gd (Build 80). Same rules, same code; the only change is that it reaches
 # the battle state through `g` (the playtest scene). Calls and variables of playtest.gd read as g.something.
 
+const DefenseResolverType = preload("res://scripts/combat/defense_resolver.gd")
 const FireDistributionType = preload("res://scripts/combat/fire_distribution.gd")
 const FleetCommanderType = preload("res://scripts/combat/fleet_commander.gd")
 const LightSpeedType = preload("res://scripts/combat/light_speed.gd")
@@ -27,27 +28,37 @@ func _ai_doctrine(s: Dictionary) -> Dictionary:
 	var hold_thrust: float = float(g.AI_HOLD_THRUST)
 	var retreat_hp: float = 0.30
 	var prefer_crippled: bool = false
+	var ew_jam_threshold: int = 7
+	var ew_burn_pref: bool = false
 	if fac.contains("manticore") or fac == "rmn":
 		hold_mult = 1.22
 		spread_share = 0.65
 		hold_thrust = 0.55
 		retreat_hp = 0.34
+		ew_jam_threshold = 6
+		ew_burn_pref = true
 	elif fac.contains("haven") or fac == "prn":
 		hold_mult = 0.80
 		spread_share = 0.88
 		hold_thrust = 0.90
 		retreat_hp = 0.24
+		ew_jam_threshold = 9
+		ew_burn_pref = false
 	elif fac.contains("andermani") or fac == "ian":
 		hold_mult = 0.96
 		spread_share = 0.78
 		hold_thrust = 0.75
 		retreat_hp = 0.28
+		ew_jam_threshold = 7
+		ew_burn_pref = true
 	elif fac.contains("pirate") or fac.contains("silesia") or fac.contains("corsair"):
 		hold_mult = 1.12
 		spread_share = 0.92
 		hold_thrust = 0.65
 		retreat_hp = 0.45
 		prefer_crippled = true
+		ew_jam_threshold = 5
+		ew_burn_pref = false
 	var cap_d: Dictionary = s.get("captain", {}) as Dictionary
 	var pers: String = str(cap_d.get("personality", "steady"))
 	if pers == "hardline" or pers == "glory" or pers == "aggressive":
@@ -62,6 +73,8 @@ func _ai_doctrine(s: Dictionary) -> Dictionary:
 		"hold_thrust": hold_thrust,
 		"retreat_hp": retreat_hp,
 		"prefer_crippled": prefer_crippled,
+		"ew_jam_threshold": ew_jam_threshold,
+		"ew_burn_pref": ew_burn_pref,
 	}
 
 # Best single-salvo tube count an enemy ship can bring to bear (Build 90, Option 1: no artificial 10-missile cap).
@@ -441,6 +454,7 @@ func _ai_plan_all() -> void:
 	_ai_rejoin_formations()
 	g._ai_steer_formations()
 	_ai_manage_stealth_and_escorts()
+	_ai_manage_ew_modes()
 	g.engineering_ops._ai_manage_engineering()
 	for s in g.hostiles:
 		_ai_plan(s)
@@ -566,6 +580,58 @@ func _ai_manage_stealth_and_escorts() -> void:
 		elif SilentRunningType.is_silent(s) and (dist_t <= float(g.AI_FIRE_RANGE) or ship_seen or under_fire_ship or withdrawing_ship):
 			SilentRunningType.go_loud(s, float(g.game_time))
 			g._record_event("silent_running", {"ship_id": sid, "mode": "waking"})
+
+
+# Build 251: Faction-doctrine Active EW mode decisions for hostile AI ships.
+func _ai_manage_ew_modes() -> void:
+	var p_range: float = float(g.PASSIVE_SHIP_RANGE)
+	var fire_r: float = float(g.AI_FIRE_RANGE)
+	for s_item in (g.hostiles as Array):
+		var s: Dictionary = s_item
+		if not bool(s["alive"]):
+			continue
+		var sid: String = str(s["id"])
+		var cur_mode: String = DefenseResolverType.ew_mode(s)
+		var desired: String = "passive"
+		if StealthType.active(s) or SilentRunningType.is_silent(s) or QShipOpsType.is_disguised(s):
+			desired = "passive"
+		else:
+			var doc: Dictionary = _ai_doctrine(s)
+			var jam_thresh: int = int(doc.get("ew_jam_threshold", 7))
+			var burn_pref: bool = bool(doc.get("ew_burn_pref", false))
+			var s_pos: Vector2 = Vector2(s["pos"])
+			var inbound_n: int = 0
+			for m_item in (g.missiles as Array):
+				var m: Dictionary = m_item
+				if bool(m.get("dead", false)) or bool(g._is_hostile_salvo(m)):
+					continue
+				var mtgt: Dictionary = m.get("target", {}) as Dictionary
+				if str(mtgt.get("id", "")) == sid and s_pos.distance_to(Vector2(m["pos"])) <= 45.0:
+					inbound_n += int(m.get("n", 0))
+			var withdrawing_ship: bool = bool(s.get("ai_withdraw", false)) or bool(s.get("withdrawing", false))
+			var hp_frac: float = float(g._health_fraction(s))
+			var target: Dictionary = g._target_of(s)
+			var tgt_seen: bool = false
+			var tgt_jamming: bool = false
+			var dist_t: float = 999.0
+			if not target.is_empty():
+				var tid: String = str(target["id"])
+				tgt_seen = bool(g.contact_manager.is_currently_detected("hostile", tid))
+				tgt_jamming = DefenseResolverType.ew_mode(target) == "jamming"
+				dist_t = s_pos.distance_to(g._ai_believed_pos(target))
+			if inbound_n >= jam_thresh or (withdrawing_ship and inbound_n >= 3) or (hp_frac < 0.55 and inbound_n >= 4):
+				desired = "jamming"
+			elif inbound_n < 3 and not withdrawing_ship:
+				if not tgt_seen and not target.is_empty() and dist_t <= p_range * 1.35:
+					desired = "burn_through"
+				elif tgt_seen and dist_t <= fire_r + 12.0 and int(s.get("magazine", 0)) > 0 and (burn_pref or tgt_jamming):
+					desired = "burn_through"
+		if desired != cur_mode:
+			s["ew_mode"] = desired
+			g._record_event("ew_mode", {"ship_id": sid, "mode": desired})
+			if desired != "passive" and int(g._id_stage(s)) >= 2:
+				var tag: String = "Active Jamming (+2 ECM)" if desired == "jamming" else "Sensor Burn-Through (+30% sensors)"
+				g._log("[color=#ffb86c]EW CONTACT: %s shifts emissions to %s.[/color]" % [g._shown_name(s), tag])
 
 
 # Build 97 enemy parity (C3.17): when 2+ enemy ships in light-speed comms range plan to fire on the

@@ -7,6 +7,7 @@ const CicThemeType = preload("res://scripts/ui/cic_theme.gd")
 const ContactManagerType = preload("res://scripts/sensors/contact_manager.gd")
 const ControlGroupsType = preload("res://scripts/combat/control_groups.gd")
 const DamageResolverType = preload("res://scripts/damage_resolver.gd")
+const DefenseResolverType = preload("res://scripts/combat/defense_resolver.gd")
 const FiringArcsType = preload("res://scripts/combat/firing_arcs.gd")
 const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
 const LightSpeedType = preload("res://scripts/combat/light_speed.gd")
@@ -1566,6 +1567,24 @@ func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font, lag_s: float
 			g.draw_arc(sc, jam_r, ja0, ja0 + 0.55, 8, jam_col, 1.8)
 		var jam_y: float = 46.0 if (not is_host and (StealthType.active(s) or SilentRunningType.mode(s) != "loud")) else 32.0
 		g.draw_string(font, sc + Vector2(12, jam_y), "EW JAM %ds" % maxi(1, jam_left), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.88, 0.56, 1.0, 0.95))
+	var ewm: String = DefenseResolverType.ew_mode(s)
+	if ewm != "passive" and (not is_host or int(g._id_stage(s)) >= 2):
+		var ew_r: float = ring + 8.5
+		var ew_rot: float = float(g.game_time) * (-1.9 if ewm == "jamming" else 1.7)
+		if ewm == "jamming":
+			var ej_col := Color(1.0, 0.72, 0.24, 0.76)
+			for eji in range(4):
+				var ea0: float = ew_rot + float(eji) * (TAU / 4.0)
+				g.draw_arc(sc, ew_r, ea0, ea0 + 0.75, 10, ej_col, 1.6)
+			if not bool(g._sensors_fouled(s)):
+				g.draw_string(font, sc + Vector2(12, 32.0), "JAM +2", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(1.0, 0.78, 0.34, 0.92))
+		elif ewm == "burn_through":
+			var eb_col := Color(0.32, 0.90, 1.0, 0.76)
+			for ebi in range(2):
+				var eb0: float = ew_rot + float(ebi) * PI
+				g.draw_arc(sc, ew_r + 1.0, eb0, eb0 + 1.05, 12, eb_col, 1.6)
+			if not bool(g._sensors_fouled(s)):
+				g.draw_string(font, sc + Vector2(12, 32.0), "BURN", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.45, 0.94, 1.0, 0.92))
 
 
 func _draw_silhouette(tons: int, centre: Vector2, facing: float, half_len: float, col: Color) -> void:
