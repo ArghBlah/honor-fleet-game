@@ -4,6 +4,7 @@ extends RefCounted
 const CommandIconsType = preload("res://scripts/ui/command_icons.gd")
 const TacticalHeaderBarType = preload("res://scripts/ui/tactical_header_bar.gd")
 const ReadoutStripType = preload("res://scripts/ui/readout_strip.gd")
+const DefenseResolverType = preload("res://scripts/combat/defense_resolver.gd")
 const MissileTypesType = preload("res://scripts/combat/missile_types.gd")
 const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
 const MapOverlayConfigType = preload("res://scripts/ui/map_overlay_config.gd")
@@ -622,6 +623,17 @@ func _build_ui() -> void:
 	)
 	_style_check(g.gravitic_pulse_check, "pulse", CMD_SENSORS_COL)
 	opt_ship_vis.add_child(g.gravitic_pulse_check)
+	g.ew_mode_option = OptionButton.new()
+	g.ew_mode_option.add_item("EW: Passive", 0)
+	g.ew_mode_option.add_item("EW: Active Jamming (+2 ECM)", 1)
+	g.ew_mode_option.add_item("EW: Burn-Through (+30% Sen)", 2)
+	g.ew_mode_option.tooltip_text = "Active Electronic Warfare suite mode (Build 250):\n• Passive: baseline ECM, MQL, sensors, and emission signature.\n• Active Jamming: +2 ECM, but +1 outgoing MQL, -15% sensor range, +45% signature (breaks Silent Running).\n• Sensor Burn-Through: +30% sensor range, -1 outgoing MQL, -0.4s Auto-CM lock, but -1 ECM and +55% signature."
+	g.ew_mode_option.item_selected.connect(func(idx: int) -> void:
+		var mode_str: String = str(DefenseResolverType.EW_MODES[clampi(idx, 0, DefenseResolverType.EW_MODES.size() - 1)])
+		g.sensor_contact_ops._set_ew_mode(mode_str)
+	)
+	_style_option(g.ew_mode_option, CMD_SENSORS_COL)
+	opt_ship_vis.add_child(g.ew_mode_option)
 	g.bloom_check = CheckBox.new()
 	g.bloom_check.text = "Neon Glow"
 	g.bloom_check.button_pressed = true
@@ -2060,6 +2072,8 @@ func _wire_command_drawers_and_slim_bar(panel: VBoxContainer, old_row: Control, 
 	if g.silent_btn != null:
 		g.silent_btn.visible = true
 	sens_page.add_child(s_flow)
+	if g.ew_mode_option != null:
+		_reparent_to(g.ew_mode_option, sens_page)
 	if g.gravitic_pulse_check != null:
 		_reparent_to(g.gravitic_pulse_check, sens_page)
 

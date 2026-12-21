@@ -168,7 +168,7 @@ func _subsystems_card_data(sh: Dictionary, intel: String, launcher_status: Dicti
 		{"name": "Launchers", "frac": tubes_f, "val": "%d/%d" % [r_tubes, total_tubes], "tip": "Missile Launchers Ready: %d / %d" % [r_tubes, total_tubes]},
 		{"name": "Missile Bays", "frac": msl_f, "val": "%d/%d" % [msl_cur, msl_max], "tip": "Missile Magazine Stock: %d / %d (%d%%)" % [msl_cur, msl_max, roundi(msl_f * 100.0)]},
 		{"name": "Point Defense", "frac": pd_f, "val": "%d/%d · %d" % [r_pd, total_pd, cm_cur], "tip": "Point Defense: %d / %d ready · Countermissiles: %d / %d" % [r_pd, total_pd, cm_cur, cm_max]},
-		{"name": "Sensors / EW", "frac": sen_f, "val": "JAM" if fouled else ("CYC" if not ecm_ok else "OK"), "tip": "Sensors & Electronic Warfare: %s" % ("Fouled / Jammed" if fouled else ("ECM Cycling" if not ecm_ok else "Nominal · ECM Ready"))},
+		{"name": "Sensors / EW", "frac": sen_f, "val": "JAM" if fouled else ("CYC" if not ecm_ok else DefenseResolverType.ew_mode_short(DefenseResolverType.ew_mode(sh))), "tip": "Sensors & Electronic Warfare (%s): %s" % [DefenseResolverType.ew_mode_label(DefenseResolverType.ew_mode(sh)), ("Fouled / Jammed" if fouled else ("ECM Cycling" if not ecm_ok else "Nominal · ECM Ready"))]},
 		{"name": "Bridge / FC", "frac": minf(br_f, fc_f), "val": "OUT" if bool(br.get("gone", false)) else ("%d/%d" % [l_used, l_cap]), "tip": "Bridge: %s · Fire Control Links: %d / %d" % ["Destroyed" if bool(br.get("gone", false)) else ("Impaired" if bool(br.get("impaired", false)) else "Intact"), l_used, l_cap]},
 	]
 
@@ -283,6 +283,11 @@ func _ship_chips(sh: Dictionary) -> Array:
 		chips.append({"text": "DRIVE DC", "kind": "info"})
 	if bool(g._sensors_fouled(sh)):
 		chips.append({"text": "FOULED %ds" % int(ceil(float(sh["sensors_fouled_until"]) - float(g.game_time))), "kind": "bad"})
+	var ewm: String = DefenseResolverType.ew_mode(sh)
+	if ewm == "jamming" and (not bool(g._is_hostile(sh)) or int(g._id_stage(sh)) >= 2):
+		chips.append({"text": "EW: JAMMING", "kind": "good" if not bool(g._is_hostile(sh)) else "warn"})
+	elif ewm == "burn_through" and (not bool(g._is_hostile(sh)) or int(g._id_stage(sh)) >= 2):
+		chips.append({"text": "EW: BURN-THRU", "kind": "info"})
 	if bool(g._is_tired(sh)) and not bool(g._is_hostile(sh)):
 		chips.append({"text": "TIRED", "kind": "warn"})
 	var aw_chip: String = str(sh.get("auto_wedge", "manual"))
@@ -664,7 +669,7 @@ func _ship_card_sig(sh: Dictionary) -> String:
 		str(sh.get("auto_wedge", "manual")), str(g._group_badge(sh)),
 		1 if bool(sh.get("coast", false)) else 0, 1 if bool(sh.get("overthrust", false)) else 0,
 		1 if bool(sh.get("eng_priority_drive", false)) else 0, int(sh.get("formation_id", 0)),
-		SilentRunningType.mode(sh), StealthType.mode(sh),
+		SilentRunningType.mode(sh), StealthType.mode(sh) + "|" + DefenseResolverType.ew_mode(sh),
 		int(sh.get("craft_left", 0)), (g.boarding_craft as Array).size(),
 		int(sw_lost.get("port", 0)), int(sw_lost.get("starboard", 0)), pd_lost_tot,
 		int(sh.get("pods_left", 0)), int(sh.get("pod_roll_rate", 0)),
@@ -983,6 +988,11 @@ func _update_status() -> void:
 			g.silent_btn.icon = g._icon("silent")
 			g._tint_button(g.silent_btn, Color(0, 0, 0, 0))
 		g.silent_btn.disabled = rep_mode or st != "plan" or not bool(quiet.get("alive", false))
+	if g.ew_mode_option != null:
+		var ew_idx: int = DefenseResolverType.EW_MODES.find(DefenseResolverType.ew_mode(active_f))
+		if ew_idx >= 0 and g.ew_mode_option.selected != ew_idx:
+			g.ew_mode_option.select(ew_idx)
+		g.ew_mode_option.disabled = rep_mode or st != "plan" or not bool(active_f.get("alive", false))
 	if g.formation_option != null:
 		var form: Dictionary = g._formation_of(active_f)
 		var form_index: int = 0

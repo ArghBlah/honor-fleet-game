@@ -225,7 +225,7 @@ func _cm_options(ship: Dictionary, cover: bool, ward_id: String) -> Array:
 		if bool(m.get("auto_cm_skip_%s" % sid, false)):
 			continue
 		if not hostile_ship:
-			var lock_req := DefenseResolverType.cm_lock_time(ship, bool(m.get("powered", true)), str(g._grade(ship, "ATO")), int(g._alert_mod(ship)), bool(g._has_trait(ship, "hawkeye")), OfficerTraitsType.ato_lock_mod(ship) + (MissileTypesType.EW_FOUL_CM_LOCK_BONUS_S if _sensors_fouled(ship) else 0.0))
+			var lock_req := DefenseResolverType.cm_lock_time(ship, bool(m.get("powered", true)), str(g._grade(ship, "ATO")), int(g._alert_mod(ship)), bool(g._has_trait(ship, "hawkeye")), OfficerTraitsType.ato_lock_mod(ship) + (MissileTypesType.EW_FOUL_CM_LOCK_BONUS_S if _sensors_fouled(ship) else 0.0) + DefenseResolverType.ew_cm_lock_mod(ship))
 			if now - float(m["detected_at"]) < lock_req:
 				continue
 			if now < float(m.get("auto_cm_wait_%s" % sid, 0.0)):
@@ -257,6 +257,7 @@ func _terminal_leakers(m: Dictionary, target: Dictionary, left: float) -> float:
 	var on_wedge := DamageResolverType.is_wedge_hit(target, from_point)
 	var tgt_fouled := _sensors_fouled(target)
 	var ecm_str := DefenseResolverType.ecm_strength(target, str(g._grade(target, "EWO")), int(g._alert_mod(target)))
+	ecm_str = maxi(0, ecm_str + DefenseResolverType.ew_ecm_mod(target))
 	if tgt_fouled:
 		ecm_str = maxi(0, ecm_str + MissileTypesType.EW_FOUL_ECM_PENALTY)
 	var ecm_rows: Array = g.ecm_rows
@@ -297,6 +298,7 @@ func _queued_leakers(target: Dictionary) -> Dictionary:
 	var ecm_boxes_left: int = (target.get("data", {}).get("defenses_ship", {}).get("ecm_track", []) as Array).size() - int(DamageResolverType.ensure_state(target).defense_box_losses("ecm_track"))
 	var tgt_fouled := _sensors_fouled(target)
 	var ecm_str := DefenseResolverType.ecm_strength(target, str(g._grade(target, "EWO")), int(g._alert_mod(target)))
+	ecm_str = maxi(0, ecm_str + DefenseResolverType.ew_ecm_mod(target))
 	if tgt_fouled:
 		ecm_str = maxi(0, ecm_str + MissileTypesType.EW_FOUL_ECM_PENALTY)
 	var ecm_hits_t: Array = []

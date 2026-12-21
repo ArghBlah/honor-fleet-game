@@ -233,7 +233,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "249"
+const BUILD_LABEL := "250"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -648,6 +648,7 @@ var strike_notices: Array = []  # Build 77: "she has struck" messages on their w
 var ai_ping_answers: Array = [] # [due time, enemy ship id, where the heard ping came from]
 var sat_btn: Button
 var silent_btn: Button
+var ew_mode_option: OptionButton
 var ai_last_seen := {}          # friendly ship id -> [position, velocity, game time] when the enemy last held it
 var ai_search_point = null      # where the enemy expects your fleet before it has ever seen it (Vector2 or null)
 var initial_bearing_intel: Dictionary = {}   # Build 232: intel bearing cone shown when starting out of sensor contact
@@ -1523,6 +1524,7 @@ func _make_ship(path: String, pos: Vector2, facing: float) -> Dictionary:
 		"pd_mount_ready": {},
 		"ecm_ready_at": 0.0,
 		"ecm_recent": [],
+		"ew_mode": "passive",
 		"cm_ready_at": 0.0,
 		"beam_ready_at": 0.0,
 		"launcher_boxes": launcher_boxes,
@@ -7342,6 +7344,7 @@ func _estimate(shooter: Dictionary, target: Dictionary, n: int) -> Dictionary:
 	var left := n
 	var tgt_fouled := _sensors_fouled(target)
 	var ecm_str := DefenseResolverType.ecm_strength(target, _grade(target, "EWO"), _alert_mod(target))
+	ecm_str = maxi(0, ecm_str + DefenseResolverType.ew_ecm_mod(target))
 	if tgt_fouled:
 		ecm_str = maxi(0, ecm_str + MissileTypesType.EW_FOUL_ECM_PENALTY)
 	left -= DefenseResolverType.ecm_kills(ecm_rows, left, mql + 3 + (12 if on_wedge else ecm_str))

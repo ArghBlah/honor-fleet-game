@@ -2,6 +2,7 @@ extends RefCounted
 # Active pings, silent running, stealth/dark mode, contact tracking, light-speed intel pulses,
 # and blind-salvo seeker logic (extracted from playtest.gd, Build 190).
 
+const DefenseResolverType = preload("res://scripts/combat/defense_resolver.gd")
 const LightSpeedType = preload("res://scripts/combat/light_speed.gd")
 const MissileTypesType = preload("res://scripts/combat/missile_types.gd")
 const SilentRunningType = preload("res://scripts/combat/silent_running.gd")
@@ -48,6 +49,8 @@ func _on_silent_pressed() -> void:
 			continue
 		var did: bool = SilentRunningType.go_silent(ship) if to_silent else SilentRunningType.go_loud(ship, gt)
 		if did:
+			if to_silent:
+				ship["ew_mode"] = "passive"
 			changed.append(ship)
 			g._record_event("silent_running", {"ship_id": str(ship["id"]), "mode": SilentRunningType.mode(ship)})
 	if not changed.is_empty():
@@ -58,6 +61,43 @@ func _on_silent_pressed() -> void:
 		else:
 			g._log("[color=#b8a8ff]%s go%s loud. Full drive and a ready crew in %d s; %s can be seen at the full %d hexes from now.[/color]" % [
 				g._ship_names(changed), "es" if changed.size() == 1 else "", int(SilentRunningType.WAKE_S), "it" if changed.size() == 1 else "they", int(p_range)])
+	g._update_status()
+	g.queue_redraw()
+
+
+# Build 250: Active Electronic Warfare mode toggle (Passive / Active Jamming / Sensor Burn-Through).
+func _set_ew_mode(mode: String) -> void:
+	var active: Dictionary = g._active_friendly()
+	if active.is_empty() or str(g.state) != "plan" or bool(g.replay_mode) or not bool(active["alive"]):
+		return
+	var norm: String = mode if DefenseResolverType.EW_MODE_DEFS.has(mode) else "passive"
+	if norm != "passive" and StealthType.active(active):
+		g._log("[color=#9fb4c8]%s is running dark; active EW emissions cannot be engaged until awake.[/color]" % str(active["name"]))
+		g._update_status()
+		return
+	var changed: Array = []
+	for ship_item in (g._posture_ships() as Array):
+		var ship: Dictionary = ship_item
+		if ship.is_empty() or not bool(ship["alive"]):
+			continue
+		if norm != "passive" and StealthType.active(ship):
+			continue
+		if DefenseResolverType.ew_mode(ship) == norm:
+			continue
+		ship["ew_mode"] = norm
+		if norm != "passive":
+			_break_silence(ship, "active EW emissions")
+		changed.append(ship)
+		g._record_event("ew_mode", {"ship_id": str(ship["id"]), "mode": norm})
+	if not changed.is_empty():
+		var lbl: String = DefenseResolverType.ew_mode_label(norm)
+		var effect: String = "baseline ECM, MQL, sensors, and signature."
+		if norm == "jamming":
+			effect = "+2 ECM, +1 outgoing MQL, -15% passive sensor range, +45% emission signature."
+		elif norm == "burn_through":
+			effect = "+30% sensor range, -1 outgoing MQL, -0.4s Auto-CM lock, -1 ECM, +55% emission signature."
+		g._log("[color=#74d8ff]EW MODE (%s): %s switched to %s — %s[/color]" % [
+			lbl, g._ship_names(changed), lbl, effect])
 	g._update_status()
 	g.queue_redraw()
 
@@ -115,6 +155,7 @@ func _on_stealth_pressed() -> void:
 
 func _apply_dark(s: Dictionary) -> void:
 	SilentRunningType.reset(s)
+	s["ew_mode"] = "passive"
 	s["coast"] = true
 	s["sidewalls_down"] = true
 	s["wedge_side"] = ""
@@ -175,6 +216,7 @@ func _detect_range(base: float, t: Dictionary) -> float:
 		eff_base *= float(t_data.get("stealth_mult", 0.60))
 	if StealthType.active(t):
 		return StealthType.detect_range(eff_base, t, float(g.game_time))
+	eff_base *= DefenseResolverType.ew_signature_mult(t)
 	return SilentRunningType.detect_range(eff_base, t)
 
 
@@ -463,7 +505,8 @@ func _update_contacts(dt: float) -> void:
 			var adm_d: Dictionary = g.strategic_bridge_ops._active_admiral_for(obs)
 			var adm_sen: float = maxf(1.0, float(adm_d.get("sensor_mult", 1.0)))
 			var ew_sen: float = MissileTypesType.EW_FOUL_SENSOR_MULT if bool(g._sensors_fouled(obs)) else 1.0
-			var wm: float = obs_tech_sen * adm_sen * ew_sen
+			var ew_mode_sen: float = DefenseResolverType.ew_sensor_mult(obs)
+			var wm: float = obs_tech_sen * adm_sen * ew_sen * ew_mode_sen
 			w_mult[wi] = wm
 			var wid_s: String = str(obs["id"])
 			w_id[wi] = wid_s

@@ -382,6 +382,7 @@ func _launch_mql(shooter: Dictionary, r: int) -> int:
 	mql += QShipOpsType.alpha_mql_bonus(shooter)
 	if g._sensors_fouled(shooter):
 		mql += MissileTypesType.EW_FOUL_MQL_PENALTY
+	mql += DefenseResolverType.ew_mql_mod(shooter)
 	return maxi(1, mql)
 
 
@@ -846,7 +847,8 @@ func _resolve_salvo(m: Dictionary) -> void:
 func _fire_ecm(ship: Dictionary, missiles_n: int, mql: int, from_point = null) -> Dictionary:
 	var tech_ecm: int = int((ship.get("strategic_tech", {}) as Dictionary).get("ecm_mod", 0))
 	var ew_foul_ecm: int = MissileTypesType.EW_FOUL_ECM_PENALTY if g._sensors_fouled(ship) else 0
-	var result: Dictionary = DefenseResolverType.resolve_ecm(ship, missiles_n, mql, g.game_time, g.ecm_rows, g.damage_rng, from_point, g._grade(ship, "EWO"), g._alert_mod(ship), g.ECM_COOLDOWN, g.DECOY_MIN_SALVO, OfficerTraitsType.ewo_ecm_mod(ship) + tech_ecm + ew_foul_ecm)
+	var ew_mode_ecm: int = DefenseResolverType.ew_ecm_mod(ship)
+	var result: Dictionary = DefenseResolverType.resolve_ecm(ship, missiles_n, mql, g.game_time, g.ecm_rows, g.damage_rng, from_point, g._grade(ship, "EWO"), g._alert_mod(ship), g.ECM_COOLDOWN, g.DECOY_MIN_SALVO, OfficerTraitsType.ewo_ecm_mod(ship) + tech_ecm + ew_foul_ecm + ew_mode_ecm)
 	if float(result["busy_remaining"]) > 0.0:
 		g._log("%s ECM is processing another salvo; %.1f s until ready." % [g._shown_name(ship), float(result["busy_remaining"])])
 		return {"kills": 0, "strength": 0, "fired": false}
@@ -870,6 +872,8 @@ func _fire_ecm(ship: Dictionary, missiles_n: int, mql: int, from_point = null) -
 	var sat_n: int = int(result.get("saturated", 0))
 	var sat_note: String = " (-%d sat)" % sat_n if sat_n > 0 else ""
 	var foul_note: String = " [EW fouled %d]" % ew_foul_ecm if (ew_foul_ecm < 0 and str(result["side"]) != "wedge") else ""
+	if ew_mode_ecm != 0 and str(result["side"]) != "wedge":
+		foul_note += " [EW Jam +%d]" % ew_mode_ecm if ew_mode_ecm > 0 else " [Burn-Thru %d]" % ew_mode_ecm
 	g._log("%s ECM engages at %s; %d missiles defeated.%s" % [
 		g._shown_name(ship), "the wedge (+12)" if str(result["side"]) == "wedge" else "strength %d%s%s" % [strength, sat_note, foul_note], kills, decoy_note])
 	return {"kills": kills, "strength": strength, "fired": true}

@@ -28,6 +28,80 @@ const WEDGE_POSTURES := {
 	"balanced": {"enabled": true, "range": 30.0, "min_salvo": 6},
 	"cautious": {"enabled": true, "range": 40.0, "min_salvo": 3},
 }
+# Build 250: Active Electronic Warfare modes (Passive / Active Jamming / Sensor Burn-Through).
+const EW_MODES := ["passive", "jamming", "burn_through"]
+const EW_MODE_DEFS := {
+	"passive": {
+		"label": "Passive",
+		"short": "OK",
+		"ecm_mod": 0,
+		"mql_mod": 0,
+		"sensor_mult": 1.0,
+		"signature_mult": 1.0,
+		"cm_lock_mod": 0.0,
+		"desc": "Standard passive gravitic watch. Baseline ECM, MQL, sensors, and signature.",
+	},
+	"jamming": {
+		"label": "Active Jamming",
+		"short": "JAM+2",
+		"ecm_mod": 2,
+		"mql_mod": 1,
+		"sensor_mult": 0.85,
+		"signature_mult": 1.45,
+		"cm_lock_mod": 0.0,
+		"desc": "Broad-spectrum barrage jamming: +2 ECM strength, but +1 outgoing MQL (self-jamming), -15% passive sensor range, and +45% emission signature (breaks Silent Running).",
+	},
+	"burn_through": {
+		"label": "Sensor Burn-Through",
+		"short": "BURN",
+		"ecm_mod": -1,
+		"mql_mod": -1,
+		"sensor_mult": 1.30,
+		"signature_mult": 1.55,
+		"cm_lock_mod": -0.4,
+		"desc": "High-power active radar/gravitic burn-through: +30% passive/track sensor range, -1 outgoing MQL, and -0.4s Auto-CM lock time, but -1 ECM strength and +55% emission signature (breaks Silent Running).",
+	},
+}
+
+
+static func ew_mode(ship: Dictionary) -> String:
+	var m: String = str(ship.get("ew_mode", "passive"))
+	return m if EW_MODE_DEFS.has(m) else "passive"
+
+
+static func ew_mode_label(mode: String) -> String:
+	var d: Dictionary = EW_MODE_DEFS.get(mode, EW_MODE_DEFS["passive"]) as Dictionary
+	return str(d.get("label", "Passive"))
+
+
+static func ew_mode_short(mode: String) -> String:
+	var d: Dictionary = EW_MODE_DEFS.get(mode, EW_MODE_DEFS["passive"]) as Dictionary
+	return str(d.get("short", "OK"))
+
+
+static func ew_ecm_mod(ship: Dictionary) -> int:
+	var d: Dictionary = EW_MODE_DEFS.get(ew_mode(ship), EW_MODE_DEFS["passive"]) as Dictionary
+	return int(d.get("ecm_mod", 0))
+
+
+static func ew_mql_mod(ship: Dictionary) -> int:
+	var d: Dictionary = EW_MODE_DEFS.get(ew_mode(ship), EW_MODE_DEFS["passive"]) as Dictionary
+	return int(d.get("mql_mod", 0))
+
+
+static func ew_sensor_mult(ship: Dictionary) -> float:
+	var d: Dictionary = EW_MODE_DEFS.get(ew_mode(ship), EW_MODE_DEFS["passive"]) as Dictionary
+	return float(d.get("sensor_mult", 1.0))
+
+
+static func ew_signature_mult(ship: Dictionary) -> float:
+	var d: Dictionary = EW_MODE_DEFS.get(ew_mode(ship), EW_MODE_DEFS["passive"]) as Dictionary
+	return float(d.get("signature_mult", 1.0))
+
+
+static func ew_cm_lock_mod(ship: Dictionary) -> float:
+	var d: Dictionary = EW_MODE_DEFS.get(ew_mode(ship), EW_MODE_DEFS["passive"]) as Dictionary
+	return float(d.get("cm_lock_mod", 0.0))
 
 
 static func parse_fraction(s: String) -> float:
