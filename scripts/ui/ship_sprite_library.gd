@@ -176,29 +176,29 @@ static func draw_ship(
 		return false
 
 	# Keep sprite proportions exact while scaling longest axis to match tactical half_len
-	var draw_w: float = half_len * 2.18
+	var draw_w: float = half_len * 2.55
 	var draw_h: float = draw_w * (th / tw)
 	if tier == "station" or tier == "platform":
 		var side: float = half_len * 1.95
 		draw_w = side
 		draw_h = side * (th / tw)
 	elif tier == "lac":
-		var lac_side: float = half_len * 2.05
+		var lac_side: float = half_len * 2.25
 		draw_w = lac_side
 		draw_h = lac_side * (th / tw)
 
-	# Gentle IFF/ship-color blend so painted hull colors shine through clearly
+	# High-contrast stark lighting modulation so metallic armor plates catch directional starlight cleanly
 	var mod := Color(
-		lerpf(1.0, tint_col.r, 0.22),
-		lerpf(1.0, tint_col.g, 0.22),
-		lerpf(1.0, tint_col.b, 0.22),
+		lerpf(1.08, tint_col.r * 1.06, 0.22),
+		lerpf(1.08, tint_col.g * 1.06, 0.22),
+		lerpf(1.10, tint_col.b * 1.06, 0.22),
 		clampf(tint_col.a, 0.25, 1.0)
 	)
 	if hull_frac < 0.75:
 		var dmg: float = clampf((0.75 - hull_frac) / 0.75, 0.0, 1.0)
-		mod.r = lerpf(mod.r, mod.r * 0.85, dmg)
-		mod.g = lerpf(mod.g, mod.g * 0.58, dmg)
-		mod.b = lerpf(mod.b, mod.b * 0.52, dmg)
+		mod.r = lerpf(mod.r, mod.r * 0.84, dmg)
+		mod.g = lerpf(mod.g, mod.g * 0.56, dmg)
+		mod.b = lerpf(mod.b, mod.b * 0.50, dmg)
 	if hit_flash > 0.01:
 		var hf: float = clampf(hit_flash, 0.0, 1.0)
 		mod.r = minf(2.2, mod.r + hf * 1.15)
@@ -206,7 +206,18 @@ static func draw_ship(
 		mod.b = minf(2.2, mod.b + hf * 0.85)
 
 	var dest := Rect2(Vector2(-draw_w * 0.5, -draw_h * 0.5), Vector2(draw_w, draw_h))
+	# 1. Subtle 2.5D floating contact shadow opposite upper-right sunlight
+	var shadow_off := Vector2(-clampf(half_len * 0.10, 1.2, 4.5), clampf(half_len * 0.12, 1.5, 5.2))
+	canvas.draw_set_transform(center + shadow_off, facing, Vector2.ONE)
+	canvas.draw_texture_rect(tex, dest, false, Color(0.0, 0.012, 0.022, 0.44 * mod.a))
+	# 2. Main starkly lit hull sprite
 	canvas.draw_set_transform(center, facing, Vector2.ONE)
 	canvas.draw_texture_rect(tex, dest, false, mod)
+	# 3. Crisp sunlit bow/bridge highlight & impact rim flash when zoomed in
+	if half_len >= 13.0 and mod.a > 0.5:
+		var nav_col := Color(0.86, 0.96, 1.0, 0.52 * mod.a)
+		canvas.draw_circle(Vector2(half_len * 0.28, -draw_h * 0.06), clampf(half_len * 0.045, 0.9, 2.2), nav_col)
+		if hit_flash > 0.05:
+			canvas.draw_circle(Vector2.ZERO, half_len * 0.36, Color(1.0, 0.84, 0.56, 0.24 * clampf(hit_flash, 0.0, 1.0)))
 	canvas.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 	return true

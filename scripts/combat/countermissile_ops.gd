@@ -13,7 +13,8 @@ const CM_POSTURES := DefenseResolverType.CM_POSTURES
 const AUTO_CM_RANGE := DefenseResolverType.AUTO_CM_RANGE
 
 var g: Control
-var _cm_popup: PopupPanel = null
+var _cm_popup: PopupPanel
+var _cm_inline_box: VBoxContainer = null
 var _cm_hdr_lbl: Label = null
 var _cm_small_spin: SpinBox = null
 var _cm_med_spin: SpinBox = null
@@ -429,7 +430,13 @@ func _on_cm_posture_selected(index: int) -> void:
 				"" if posture == "manual" else " (%d / %d / %d%% of the array for salvos of up to 4 / 5-10 / more)" % CM_POSTURES[posture]])
 	g._update_status()
 	if posture == "custom":
-		_open_cm_table_popup()
+		if _cm_inline_box != null:
+			refresh_inline_cm_table()
+			_cm_inline_box.visible = true
+			if g.tactical_hud_ops != null:
+				g.tactical_hud_ops.open_orders_drawer("point_def")
+		else:
+			_open_cm_table_popup()
 
 
 func _open_cm_table_popup() -> void:
@@ -438,19 +445,134 @@ func _open_cm_table_popup() -> void:
 	var ships := _posture_ships()
 	if ships.is_empty() or (ships[0] as Dictionary).is_empty():
 		return
+	if _cm_inline_box != null:
+		refresh_inline_cm_table()
+		_cm_inline_box.visible = not _cm_inline_box.visible
+		if g.tactical_hud_ops != null:
+			g.tactical_hud_ops.open_orders_drawer("point_def")
+		return
 	if _cm_popup == null:
 		_build_cm_table_popup()
+	refresh_inline_cm_table()
+	_cm_popup.popup_centered()
+
+
+func refresh_inline_cm_table() -> void:
+	if _cm_small_spin == null:
+		return
+	var ships := _posture_ships()
+	if ships.is_empty() or (ships[0] as Dictionary).is_empty():
+		return
 	var lead: Dictionary = ships[0]
 	var tbl: Dictionary = CmPlannerType.sanitize_custom_table(lead.get("cm_table", {}))
 	var target_txt: String = str(lead.get("name", "Ship")) if ships.size() == 1 else "%d selected ships" % ships.size()
-	_cm_hdr_lbl.text = "Auto-CM Response Table — %s" % target_txt
+	if _cm_hdr_lbl != null:
+		_cm_hdr_lbl.text = "Auto-CM Response Table — %s" % target_txt
 	_cm_small_spin.set_value_no_signal(float(tbl["small_pct"]))
 	_cm_med_spin.set_value_no_signal(float(tbl["med_pct"]))
 	_cm_large_spin.set_value_no_signal(float(tbl["large_pct"]))
 	_cm_res_spin.set_value_no_signal(float(tbl["reserve_pct"]))
-	_cm_cover_chk.set_pressed_no_signal(bool(tbl["cover_escorts"]))
+	if _cm_cover_chk != null:
+		_cm_cover_chk.set_pressed_no_signal(bool(tbl["cover_escorts"]))
 	_refresh_cm_reserve_preview()
-	_cm_popup.popup_centered()
+
+
+func build_inline_cm_table(parent: Control) -> Control:
+	if _cm_inline_box != null:
+		return _cm_inline_box
+	_cm_inline_box = VBoxContainer.new()
+	_cm_inline_box.add_theme_constant_override("separation", 6)
+	_cm_inline_box.visible = false
+	var sep := HSeparator.new()
+	_cm_inline_box.add_child(sep)
+	_cm_hdr_lbl = Label.new()
+	_cm_hdr_lbl.text = "Auto-CM Response Table"
+	_cm_hdr_lbl.add_theme_font_size_override("font_size", 11)
+	_cm_hdr_lbl.add_theme_color_override("font_color", Color(0.55, 0.92, 0.96))
+	_cm_inline_box.add_child(_cm_hdr_lbl)
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation", 10)
+	grid.add_theme_constant_override("v_separation", 4)
+	_cm_inline_box.add_child(grid)
+	var sm_lbl := Label.new()
+	sm_lbl.text = "Small salvo (1-4 msl):"
+	sm_lbl.add_theme_font_size_override("font_size", 11)
+	grid.add_child(sm_lbl)
+	_cm_small_spin = SpinBox.new()
+	_cm_small_spin.min_value = 0.0
+	_cm_small_spin.max_value = 100.0
+	_cm_small_spin.step = 10.0
+	_cm_small_spin.suffix = "% array"
+	grid.add_child(_cm_small_spin)
+	var md_lbl := Label.new()
+	md_lbl.text = "Medium salvo (5-10 msl):"
+	md_lbl.add_theme_font_size_override("font_size", 11)
+	grid.add_child(md_lbl)
+	_cm_med_spin = SpinBox.new()
+	_cm_med_spin.min_value = 0.0
+	_cm_med_spin.max_value = 100.0
+	_cm_med_spin.step = 10.0
+	_cm_med_spin.suffix = "% array"
+	grid.add_child(_cm_med_spin)
+	var lg_lbl := Label.new()
+	lg_lbl.text = "Large salvo (11+ msl):"
+	lg_lbl.add_theme_font_size_override("font_size", 11)
+	grid.add_child(lg_lbl)
+	_cm_large_spin = SpinBox.new()
+	_cm_large_spin.min_value = 0.0
+	_cm_large_spin.max_value = 100.0
+	_cm_large_spin.step = 10.0
+	_cm_large_spin.suffix = "% array"
+	grid.add_child(_cm_large_spin)
+	var res_lbl := Label.new()
+	res_lbl.text = "Protected CM Reserve:"
+	res_lbl.add_theme_font_size_override("font_size", 11)
+	grid.add_child(res_lbl)
+	var res_row := HBoxContainer.new()
+	res_row.add_theme_constant_override("separation", 6)
+	_cm_res_spin = SpinBox.new()
+	_cm_res_spin.min_value = 0.0
+	_cm_res_spin.max_value = 80.0
+	_cm_res_spin.step = 5.0
+	_cm_res_spin.suffix = "% mag"
+	_cm_res_spin.value_changed.connect(func(_v: float) -> void: _refresh_cm_reserve_preview())
+	res_row.add_child(_cm_res_spin)
+	_cm_res_preview = Label.new()
+	_cm_res_preview.add_theme_font_size_override("font_size", 11)
+	_cm_res_preview.add_theme_color_override("font_color", Color(0.75, 0.88, 0.96))
+	res_row.add_child(_cm_res_preview)
+	grid.add_child(res_row)
+	# Bind to the single shared cm_cover_check in POINT DEF (zero duplication)
+	_cm_cover_chk = g.cm_cover_check
+	var presets_row := HBoxContainer.new()
+	presets_row.add_theme_constant_override("separation", 4)
+	var p_light := Button.new()
+	p_light.text = "Light"
+	p_light.tooltip_text = "Light preset: 20/40/60%, 20% reserve"
+	p_light.pressed.connect(func() -> void: _apply_cm_table_preset(20, 40, 60, 20, true))
+	presets_row.add_child(p_light)
+	var p_std := Button.new()
+	p_std.text = "Standard"
+	p_std.tooltip_text = "Standard preset: 30/60/100%, 15% reserve"
+	p_std.pressed.connect(func() -> void: _apply_cm_table_preset(30, 60, 100, 15, true))
+	presets_row.add_child(p_std)
+	var p_heavy := Button.new()
+	p_heavy.text = "Heavy"
+	p_heavy.tooltip_text = "Heavy preset: 50/80/100%, 5% reserve"
+	p_heavy.pressed.connect(func() -> void: _apply_cm_table_preset(50, 80, 100, 5, true))
+	presets_row.add_child(p_heavy)
+	var spc := Control.new()
+	spc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	presets_row.add_child(spc)
+	var apply_b := Button.new()
+	apply_b.text = "Apply Table"
+	apply_b.add_theme_color_override("font_color", Color(0.5, 1.0, 0.6))
+	apply_b.pressed.connect(_apply_cm_table_confirm)
+	presets_row.add_child(apply_b)
+	_cm_inline_box.add_child(presets_row)
+	parent.add_child(_cm_inline_box)
+	return _cm_inline_box
 
 
 func _refresh_cm_reserve_preview() -> void:
@@ -482,7 +604,7 @@ func _apply_cm_table_confirm() -> void:
 		"med_pct": int(_cm_med_spin.value),
 		"large_pct": int(_cm_large_spin.value),
 		"reserve_pct": int(_cm_res_spin.value),
-		"cover_escorts": _cm_cover_chk.button_pressed,
+		"cover_escorts": _cm_cover_chk.button_pressed if _cm_cover_chk != null else true,
 	}
 	var clean_tbl: Dictionary = CmPlannerType.sanitize_custom_table(raw_tbl)
 	var ships := _posture_ships()
@@ -498,6 +620,8 @@ func _apply_cm_table_confirm() -> void:
 		int(clean_tbl["reserve_pct"]), "ON" if bool(clean_tbl["cover_escorts"]) else "OFF"])
 	if _cm_popup != null:
 		_cm_popup.hide()
+	if _cm_inline_box != null:
+		_cm_inline_box.visible = false
 	g._update_status()
 	g.queue_redraw()
 
@@ -629,6 +753,7 @@ func _posture_ships() -> Array:
 # Pause for an incoming enemy salvo and select a friendly ship that can answer it.
 func _prompt_incoming(salvo: Dictionary, how: String) -> void:
 	g.state = "pause"
+	g.pause_reason = "countermissile decision"
 	g.selected_id = int(salvo["id"])
 	g.selection_focus = "salvo"
 	var target: Dictionary = salvo["target"]

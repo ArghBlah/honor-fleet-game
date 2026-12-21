@@ -136,7 +136,9 @@ func setup(id: String, title_text: String, color: Color, content: Control, pos: 
 func refresh_cic_theme() -> void:
 	_style_min_button()
 	if _title != null:
-		_title.add_theme_color_override("font_color", CicThemeType.token("accent_primary").lerp(accent, 0.45))
+		var is_frontier: bool = CicThemeType.active_palette() == "frontier"
+		var title_col: Color = Color(0.92, 0.96, 0.94, 1.0) if is_frontier else CicThemeType.token("accent_primary").lerp(accent, 0.45)
+		_title.add_theme_color_override("font_color", title_col)
 	queue_redraw()
 
 
@@ -280,11 +282,12 @@ func _apply() -> void:
 
 func _draw() -> void:
 	var th := _title_h()
+	var is_frontier: bool = CicThemeType.active_palette() == "frontier"
 	var bg_p: Color = CicThemeType.token("bg_panel")
-	var bg_e: Color = CicThemeType.token("bg_elevated")
+	var bg_e: Color = Color(0.28, 0.41, 0.40, 0.96) if is_frontier else CicThemeType.token("bg_elevated")
 	var border_c: Color = CicThemeType.token("border_main")
 	var brk_c: Color = CicThemeType.token("bracket")
-	var acc: Color = CicThemeType.token("accent_primary").lerp(accent, 0.45)
+	var acc: Color = Color(0.56, 0.84, 0.78, 1.0) if is_frontier else CicThemeType.token("accent_primary").lerp(accent, 0.45)
 	var box_sz := size if not minimized else Vector2(size.x, th)
 	if not minimized:
 		draw_rect(Rect2(Vector2.ZERO, size), bg_p)
@@ -292,16 +295,17 @@ func _draw() -> void:
 	draw_rect(Rect2(Vector2.ZERO, Vector2(3.0, th)), acc)
 	draw_line(Vector2(0.0, th), Vector2(size.x, th), border_c, 1.0)
 	draw_rect(Rect2(Vector2.ZERO, box_sz), border_c, false, 1.0)
-	# Build 132: Milspec CIC corner brackets.
-	var bl := 7.0
-	draw_line(Vector2(0.0, 0.0), Vector2(bl, 0.0), brk_c, 1.5)
-	draw_line(Vector2(0.0, 0.0), Vector2(0.0, bl), brk_c, 1.5)
-	draw_line(Vector2(box_sz.x - bl, 0.0), Vector2(box_sz.x, 0.0), brk_c, 1.5)
-	draw_line(Vector2(box_sz.x, 0.0), Vector2(box_sz.x, bl), brk_c, 1.5)
-	draw_line(Vector2(0.0, box_sz.y), Vector2(bl, box_sz.y), brk_c, 1.5)
-	draw_line(Vector2(0.0, box_sz.y - bl), Vector2(0.0, box_sz.y), brk_c, 1.5)
-	draw_line(Vector2(box_sz.x - bl, box_sz.y), Vector2(box_sz.x, box_sz.y), brk_c, 1.5)
-	draw_line(Vector2(box_sz.x, box_sz.y - bl), Vector2(box_sz.x, box_sz.y), brk_c, 1.5)
+	if not is_frontier:
+		# Legacy Milspec CIC corner brackets.
+		var bl := 7.0
+		draw_line(Vector2(0.0, 0.0), Vector2(bl, 0.0), brk_c, 1.5)
+		draw_line(Vector2(0.0, 0.0), Vector2(0.0, bl), brk_c, 1.5)
+		draw_line(Vector2(box_sz.x - bl, 0.0), Vector2(box_sz.x, 0.0), brk_c, 1.5)
+		draw_line(Vector2(box_sz.x, 0.0), Vector2(box_sz.x, bl), brk_c, 1.5)
+		draw_line(Vector2(0.0, box_sz.y), Vector2(bl, box_sz.y), brk_c, 1.5)
+		draw_line(Vector2(0.0, box_sz.y - bl), Vector2(0.0, box_sz.y), brk_c, 1.5)
+		draw_line(Vector2(box_sz.x - bl, box_sz.y), Vector2(box_sz.x, box_sz.y), brk_c, 1.5)
+		draw_line(Vector2(box_sz.x, box_sz.y - bl), Vector2(box_sz.x, box_sz.y), brk_c, 1.5)
 
 
 func _on_header_input(event: InputEvent) -> void:

@@ -12,11 +12,14 @@ signal toggle_arcs_pressed()
 signal toggle_clear_view_pressed()
 signal menu_pressed()
 
+var _sys_lbl: Label
 var _phase_lbl: Label
 var _met_lbl: Label
 var _tally_lbl: Label
 var _incoming_lbl: Label
 var _pods_lbl: Label
+var _brand_lbl: Label
+var _center_pill: PanelContainer
 var _view_btn: Button
 var _arcs_btn: Button
 var _clear_btn: Button
@@ -25,7 +28,7 @@ var _last_snapshot: Dictionary = {}
 
 
 func _init() -> void:
-	custom_minimum_size = Vector2(0.0, 30.0)
+	custom_minimum_size = Vector2(0.0, 32.0)
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	_build_ui()
 	refresh_cic_theme()
@@ -33,46 +36,75 @@ func _init() -> void:
 
 func _build_ui() -> void:
 	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 10)
+	row.add_theme_constant_override("separation", 8)
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
 	add_child(row)
 
-	_phase_lbl = Label.new()
-	_phase_lbl.text = "[● PLANNING · CYCLE 01]"
-	_phase_lbl.add_theme_font_size_override("font_size", 12)
-	CicThemeType.apply_bold(_phase_lbl)
-	row.add_child(_phase_lbl)
-
-	_met_lbl = Label.new()
-	_met_lbl.text = "MET 00:00.0"
-	_met_lbl.add_theme_font_size_override("font_size", 12)
-	CicThemeType.apply_bold(_met_lbl)
-	row.add_child(_met_lbl)
+	# Left group: Date | System + Force Tally (matches Falling Frontier top-left strip)
+	_sys_lbl = Label.new()
+	_sys_lbl.text = "1905 PD  |  TACTICAL PLOT"
+	_sys_lbl.add_theme_font_size_override("font_size", 11)
+	CicThemeType.apply_bold(_sys_lbl)
+	row.add_child(_sys_lbl)
 
 	_tally_lbl = Label.new()
-	_tally_lbl.text = "RMN 0/0 vs PRN 0/0"
-	_tally_lbl.add_theme_font_size_override("font_size", 12)
+	_tally_lbl.text = "|  RMN 0/0 vs PRN 0/0"
+	_tally_lbl.add_theme_font_size_override("font_size", 11)
 	CicThemeType.apply_bold(_tally_lbl)
 	row.add_child(_tally_lbl)
 
+	var spacer_l := Control.new()
+	spacer_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	spacer_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(spacer_l)
+
+	# Center telemetry pill: Phase · Cycle | MET | Incoming / Pods Alerts
+	_center_pill = PanelContainer.new()
+	_center_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(_center_pill)
+
+	var center_row := HBoxContainer.new()
+	center_row.add_theme_constant_override("separation", 10)
+	center_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	_center_pill.add_child(center_row)
+
+	_phase_lbl = Label.new()
+	_phase_lbl.text = "[● PLANNING · CYCLE 01]"
+	_phase_lbl.add_theme_font_size_override("font_size", 11)
+	CicThemeType.apply_bold(_phase_lbl)
+	center_row.add_child(_phase_lbl)
+
+	_met_lbl = Label.new()
+	_met_lbl.text = "MET 00:00.0"
+	_met_lbl.add_theme_font_size_override("font_size", 11)
+	CicThemeType.apply_bold(_met_lbl)
+	center_row.add_child(_met_lbl)
+
 	_incoming_lbl = Label.new()
 	_incoming_lbl.text = ""
-	_incoming_lbl.add_theme_font_size_override("font_size", 12)
+	_incoming_lbl.add_theme_font_size_override("font_size", 11)
 	CicThemeType.apply_bold(_incoming_lbl)
 	_incoming_lbl.visible = false
-	row.add_child(_incoming_lbl)
+	center_row.add_child(_incoming_lbl)
 
 	_pods_lbl = Label.new()
 	_pods_lbl.text = ""
-	_pods_lbl.add_theme_font_size_override("font_size", 12)
+	_pods_lbl.add_theme_font_size_override("font_size", 11)
 	CicThemeType.apply_bold(_pods_lbl)
 	_pods_lbl.visible = false
-	row.add_child(_pods_lbl)
+	center_row.add_child(_pods_lbl)
 
-	var spacer := Control.new()
-	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	row.add_child(spacer)
+	var spacer_r := Control.new()
+	spacer_r.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	spacer_r.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(spacer_r)
+
+	# Right group: Naval emblem + compact view/menu controls
+	_brand_lbl = Label.new()
+	_brand_lbl.text = "✦ HONOR OF THE FLEET"
+	_brand_lbl.add_theme_font_size_override("font_size", 11)
+	CicThemeType.apply_bold(_brand_lbl)
+	row.add_child(_brand_lbl)
 
 	_view_btn = _make_toggle_btn("[V] CLEAN", "Cycle tactical map overlay preset: Clean / Minimal / Full (hotkey V).")
 	_view_btn.pressed.connect(func() -> void: cycle_view_pressed.emit())
@@ -135,6 +167,18 @@ func update_state(snap: Dictionary) -> void:
 	var preset: String = str(snap.get("preset", "clean")).to_upper()
 	var arcs_on: bool = bool(snap.get("arcs_on", false))
 	var clear_on: bool = bool(snap.get("clear_on", false))
+	var date_str: String = str(snap.get("date_str", "1905 PD")).strip_edges()
+	if date_str == "":
+		date_str = "1905 PD"
+	var sys_title: String = str(snap.get("system_title", "TACTICAL PLOT")).strip_edges().to_upper()
+	if sys_title == "":
+		sys_title = "TACTICAL PLOT"
+	if sys_title.length() > 26:
+		sys_title = sys_title.substr(0, 25) + "…"
+
+	if _sys_lbl != null:
+		_sys_lbl.text = "%s  |  %s" % [date_str, sys_title]
+		_sys_lbl.add_theme_color_override("font_color", c_text)
 
 	if _phase_lbl != null:
 		match phase:
@@ -156,7 +200,7 @@ func update_state(snap: Dictionary) -> void:
 		_met_lbl.add_theme_color_override("font_color", c_text)
 
 	if _tally_lbl != null:
-		_tally_lbl.text = "|  %s %d/%d  vs  %s %d/%d" % [f_tag, f_alive, f_total, e_tag, e_alive, e_total]
+		_tally_lbl.text = "|  %s %d/%d vs %s %d/%d" % [f_tag, f_alive, f_total, e_tag, e_alive, e_total]
 		_tally_lbl.add_theme_color_override("font_color", c_muted)
 
 	if _incoming_lbl != null:
@@ -170,6 +214,9 @@ func update_state(snap: Dictionary) -> void:
 		if pods > 0:
 			_pods_lbl.text = "|  ◆ %d PODS" % pods
 			_pods_lbl.add_theme_color_override("font_color", c_sec)
+
+	if _brand_lbl != null:
+		_brand_lbl.add_theme_color_override("font_color", Color(c_muted.r, c_muted.g, c_muted.b, 0.88))
 
 	var v_key := GameSettingsType.hotkey_label("cycle_map_view")
 	var r_key := GameSettingsType.hotkey_label("peek_arcs")
@@ -193,14 +240,27 @@ func refresh_cic_theme() -> void:
 	var pal: Dictionary = CicThemeType.palette_def()
 	var sb := StyleBoxFlat.new()
 	var bg: Color = pal.get("bg_panel", Color(0.04, 0.07, 0.12, 0.94))
+	var b_acc: Color = pal.get("border_accent", Color(0.28, 0.85, 0.96, 0.85))
 	sb.bg_color = Color(bg.r, bg.g, bg.b, 0.95)
-	sb.border_color = pal.get("border_accent", Color(0.28, 0.85, 0.96, 0.85))
+	sb.border_color = Color(b_acc.r, b_acc.g, b_acc.b, 0.55)
 	sb.border_width_bottom = 1
 	sb.content_margin_left = 10.0
 	sb.content_margin_right = 10.0
 	sb.content_margin_top = 3.0
 	sb.content_margin_bottom = 3.0
 	add_theme_stylebox_override("panel", sb)
+
+	if _center_pill != null:
+		var psb := StyleBoxFlat.new()
+		psb.bg_color = Color(bg.r * 0.72, bg.g * 0.78, bg.b * 0.85, 0.92)
+		psb.border_color = Color(b_acc.r, b_acc.g, b_acc.b, 0.42)
+		psb.set_border_width_all(1)
+		psb.set_corner_radius_all(2)
+		psb.content_margin_left = 10.0
+		psb.content_margin_right = 10.0
+		psb.content_margin_top = 2.0
+		psb.content_margin_bottom = 2.0
+		_center_pill.add_theme_stylebox_override("panel", psb)
 
 	var btn_sb: StyleBoxFlat = CicThemeType.make_button_style("normal")
 	var btn_hov: StyleBoxFlat = CicThemeType.make_button_style("hover")

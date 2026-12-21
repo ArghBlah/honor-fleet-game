@@ -3,6 +3,7 @@ extends RefCounted
 # and stealth/ping overlays (extracted from playtest.gd, Build 190).
 
 const BattlespaceBackdropType = preload("res://scripts/ui/battlespace_backdrop.gd")
+const CicThemeType = preload("res://scripts/ui/cic_theme.gd")
 const ContactManagerType = preload("res://scripts/sensors/contact_manager.gd")
 const ControlGroupsType = preload("res://scripts/combat/control_groups.gd")
 const DamageResolverType = preload("res://scripts/damage_resolver.gd")
@@ -17,16 +18,24 @@ const ShipSilhouetteType = preload("res://scripts/ui/ship_silhouette.gd")
 const ShipSpriteLibraryType = preload("res://scripts/ui/ship_sprite_library.gd")
 const SilentRunningType = preload("res://scripts/combat/silent_running.gd")
 const StealthType = preload("res://scripts/combat/stealth.gd")
+const TacticalTerrainOpsType = preload("res://scripts/ui/tactical_terrain_ops.gd")
 const VectorVfxType = preload("res://scripts/ui/vector_vfx.gd")
 
 const CONTACT_PULSE_COL_FRIENDLY := Color(0.55, 0.85, 1.0)
 
 var g: Control
 var _backdrop: BattlespaceBackdropType = null
+var _terrain_ops: TacticalTerrainOpsType = null
 
 
 func _init(host: Control) -> void:
 	g = host
+
+
+func is_los_blocked(from_world: Vector2, to_world: Vector2) -> bool:
+	if _terrain_ops == null:
+		return false
+	return _terrain_ops.is_los_blocked(from_world, to_world)
 
 
 func draw_map() -> void:
@@ -59,7 +68,7 @@ func draw_map() -> void:
 	var span: float = maxf(60.0, maxf(bounds.size.x, bounds.size.y) * 1.4)
 	var px: float = minf(g_size.x, map_h) * 0.8 / span * float(g.zoom)
 	var mid_screen: Vector2 = Vector2(g_size.x * 0.5, map_h * 0.5)
-	var font: Font = ThemeDB.fallback_font
+	var font: Font = CicThemeType.mono_font()
 
 	_draw_background(g_size.y, mid_world, px)
 	if g.vector_vfx != null and not bool(g.replay_mode) and cur_state != "edit_scenario":
@@ -124,6 +133,11 @@ func draw_map() -> void:
 	g.sensor_assets_ops._draw_light_signals(mid_world, mid_screen, px, font)
 	if g.scenario_rt != null:
 		g.scenario_rt.draw_terrain_and_entities(mid_world, mid_screen, px, font)
+	if _backdrop != null:
+		if _terrain_ops == null:
+			_terrain_ops = TacticalTerrainOpsType.new()
+		_terrain_ops.ensure_for_context(g, _backdrop.get_context_key(), _backdrop.get_spec())
+		_terrain_ops.draw_terrain_and_los(g, mid_world, mid_screen, px, view, font)
 	g.sensor_assets_ops._draw_minefields(mid_world, mid_screen, px, font)
 	_draw_move_orders(mid_world, mid_screen, px, font)
 	_draw_initial_bearing_cone(mid_world, mid_screen, px, font)
@@ -194,6 +208,8 @@ func draw_map() -> void:
 		if not bool(mv_d["dead"]) and view.has_point(mid_screen + (Vector2(mv_d["pos"]) - mid_world) * px):
 			salvos_in_view += 1
 	var crowded: bool = salvos_in_view > int(g.map_overlay.salvo_label_limit())
+	var msl_smoke_pts := PackedVector2Array()
+	var msl_smoke_cols := PackedColorArray()
 	var msl_trail_pts := PackedVector2Array()
 	var msl_trail_cols := PackedColorArray()
 	var msl_outline_pts := PackedVector2Array()
@@ -247,16 +263,45 @@ func draw_map() -> void:
 		var trail: Array = m.get("trail", [])
 		if not trail.is_empty():
 			var t_count: int = trail.size()
+			var m_seed: float = float(int(m["id"])) * 1.13
 			var prev_tp: Vector2 = mid_screen + (Vector2(trail[0]) - mid_world) * px
+			var prev_sm: Vector2 = prev_tp
 			for ti in range(1, t_count):
+				var frac: float = float(ti) / float(t_count)
 				var cur_tp: Vector2 = mid_screen + (Vector2(trail[ti]) - mid_world) * px
 				msl_trail_pts.append(prev_tp)
 				msl_trail_pts.append(cur_tp)
-				msl_trail_cols.append(Color(trail_base_col, 0.55 * float(ti) / float(t_count)))
+				msl_trail_cols.append(Color(trail_base_col, 0.52 * frac))
+				if m_powered:
+					var curl_amp: float = (1.0 - frac) * clampf(2.0 + px * 0.065, 1.6, 5.4)
+					var cur_sm: Vector2 = cur_tp + missile_perp * (sin(float(ti) * 1.45 + m_seed) * curl_amp)
+					msl_smoke_pts.append(prev_sm)
+					msl_smoke_pts.append(cur_sm)
+					msl_smoke_cols.append(Color(0.86, 0.90, 0.92, 0.36 * frac))
+					prev_sm = cur_sm
 				prev_tp = cur_tp
 			msl_trail_pts.append(prev_tp)
 			msl_trail_pts.append(ms)
-			msl_trail_cols.append(Color(trail_base_col, 0.55))
+			msl_trail_cols.append(Color(trail_base_col, 0.72))
+			if m_powered:
+				msl_smoke_pts.append(prev_sm)
+				msl_smoke_pts.append(ms - missile_dir * (missile_len * 0.45))
+				msl_smoke_cols.append(Color(0.92, 0.95, 0.97, 0.44))
+		var launch_age: float = maxf(0.0, float(g.game_time) - float(m.get("launch_time", 0.0)))
+		if m_powered and launch_age < 2.6 and px >= 1.2:
+			_draw_missile_launch_eruption(m, ms, missile_dir, mid_world, mid_screen, px, launch_age, col)
+		if m_powered and px >= 2.2 and not trail.is_empty():
+			var puff_step: int = maxi(1, int(trail.size() / 6))
+			for pi in range(0, trail.size(), puff_step):
+				var p_frac: float = float(pi + 1) / float(trail.size() + 1)
+				var pt_s: Vector2 = mid_screen + (Vector2(trail[pi]) - mid_world) * px
+				var puff_r: float = clampf((1.25 - p_frac * 0.65) * (1.8 + px * 0.05), 1.6, 8.5)
+				g.draw_circle(pt_s, puff_r, Color(0.84, 0.88, 0.92, 0.16 * p_frac))
+		if m_powered and px >= 2.0:
+			var motor_pt: Vector2 = ms - missile_dir * (missile_len * 0.48)
+			var flame_r: float = clampf(missile_w * 1.15, 1.8, 4.6)
+			g.draw_circle(motor_pt, flame_r * 1.75, Color(1.0, 0.62, 0.22, 0.28))
+			g.draw_circle(motor_pt, flame_r * 0.85, Color(1.0, 0.94, 0.76, 0.92))
 		if g.titanic_vfx_layer != null and bool(g.titanic_vfx_layer.visible) and m_powered:
 			g.titanic_vfx_layer.add_salvo_glow(ms, missile_len * 1.15, Color(col.r, col.g, col.b, 0.34))
 		if hostile_msl:
@@ -297,8 +342,16 @@ func draw_map() -> void:
 		elif not crowded or bool(m.get("linked", false)) or str(tgt.get("id", "")) == sel_ship or str((m["shooter"] as Dictionary).get("id", "")) == sel_ship:
 			msl_labels.append([ms + Vector2(8, -6), "%s×%d" % [ltag, int(m["n"])], col])
 
+	if not msl_smoke_pts.is_empty():
+		var outer_smoke_cols := PackedColorArray()
+		outer_smoke_cols.resize(msl_smoke_cols.size())
+		for sm_i in range(msl_smoke_cols.size()):
+			var sc_c: Color = msl_smoke_cols[sm_i]
+			outer_smoke_cols[sm_i] = Color(sc_c.r, sc_c.g, sc_c.b, sc_c.a * 0.42)
+		g.draw_multiline_colors(msl_smoke_pts, outer_smoke_cols, clampf(6.2 + px * 0.11, 6.2, 13.5))
+		g.draw_multiline_colors(msl_smoke_pts, msl_smoke_cols, clampf(2.8 + px * 0.055, 2.8, 6.8))
 	if not msl_trail_pts.is_empty():
-		g.draw_multiline_colors(msl_trail_pts, msl_trail_cols, clampf(1.2 + px * 0.02, 1.2, 2.6))
+		g.draw_multiline_colors(msl_trail_pts, msl_trail_cols, clampf(1.3 + px * 0.022, 1.3, 2.8))
 	if not tri_idx.is_empty():
 		RenderingServer.canvas_item_add_triangle_array(g.get_canvas_item(), tri_idx, tri_pts, tri_cols)
 	if not msl_outline_pts.is_empty():
@@ -342,6 +395,8 @@ func draw_map() -> void:
 				fallback_beam_cols.append(beam_col)
 		if not bool(g._is_hostile(from_ship)) or bool(g._detected_ship(from_ship)):
 			g._draw_muzzle_flash(a, float(effect["age"]), shooter_half)
+		if not bool(g._is_hostile(to_ship)) or bool(g._detected_ship(to_ship)):
+			_draw_beam_impact_scorch(b, a, float(effect["age"]), float(effect["duration"]), bool(effect.get("graser", false)), bool(effect.get("energy_torpedo", false)), bool(effect.get("grav_lance", false)), int(effect.get("count", 1)), px)
 	if not fallback_beam_pts.is_empty():
 		g.draw_multiline_colors(fallback_beam_pts, fallback_beam_cols, 2.4)
 	g._draw_explosions(mid_world, mid_screen, px)
@@ -352,6 +407,7 @@ func draw_map() -> void:
 		g.lac_ops.draw_lacs(g)
 	if g.vector_vfx != null:
 		g.vector_vfx.draw_wreck_chunks(g, mid_world, mid_screen, px, view, font)
+		g.vector_vfx.draw_impact_puffs(g, mid_world, mid_screen, px, view)
 
 	var frame_lbls: Array = g._frame_ship_labels
 	frame_lbls.clear()
@@ -381,14 +437,58 @@ func draw_map() -> void:
 			if VectorVfxType.circle_perimeter_intersects_rect(lost_screen, uncertainty, view):
 				g.draw_arc(lost_screen, uncertainty, 0.0, TAU, 48, Color(1.0, 0.5, 0.3, 0.35), 2.0)
 			if view.has_point(lost_screen):
-				g.draw_string(font, lost_screen + Vector2(10, -10), "LOST: %s" % g._shown_name(e), HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(1.0, 0.65, 0.4, 0.7))
+				var los_hid: bool = (not active.is_empty()) and is_los_blocked(Vector2(active["pos"]), estimated)
+				var lost_lbl: String = "LOST: %s%s" % [g._shown_name(e), " [LOS SHADOW]" if los_hid else ""]
+				g.draw_string(font, lost_screen + Vector2(10, -10), lost_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1.0, 0.68, 0.42, 0.82))
 	if not frame_lbls.is_empty():
+		var is_frontier_lbl: bool = CicThemeType.active_palette() == "frontier"
 		var placed_lbls: Dictionary = MapOverlayConfigType.layout_non_overlapping_labels(frame_lbls)
 		for lbl_raw in frame_lbls:
 			var litem: Dictionary = lbl_raw
 			var lid: String = str(litem["id"])
 			var lpos: Vector2 = Vector2(placed_lbls.get(lid, litem["pos"]))
-			g.draw_string(font, lpos, str(litem["text"]), HORIZONTAL_ALIGNMENT_LEFT, -1, int(litem["font_size"]), litem["color"] as Color)
+			var ltxt: String = str(litem["text"])
+			var lfsize: int = int(litem["font_size"])
+			var lcol: Color = litem["color"] as Color
+			if is_frontier_lbl:
+				var box_w: float = float(litem.get("w", 80.0)) + 10.0
+				var box_h: float = float(litem.get("h", 16.0)) + 4.0
+				var box_rect := Rect2(lpos.x - 5.0, lpos.y - box_h + 4.0, box_w, box_h)
+				var is_host_l: bool = bool(litem.get("is_hostile", false))
+				var is_sel_l: bool = bool(litem.get("selected", false))
+				var pill_bg: Color = Color(0.11, 0.04, 0.05, 0.86) if is_host_l else Color(0.03, 0.07, 0.09, 0.86)
+				var pill_bdr: Color = Color(0.94, 0.34, 0.30, 0.90) if is_host_l else (Color(0.56, 0.96, 0.94, 0.95) if is_sel_l else Color(lcol.r, lcol.g, lcol.b, 0.65))
+				var txt_col: Color = Color(1.0, 0.64, 0.58, 0.98) if is_host_l else (Color(0.94, 0.99, 0.98, 1.0) if is_sel_l else Color(0.84, 0.94, 0.94, 0.94))
+				var anc: Vector2 = Vector2(litem.get("anchor", lpos))
+				var anc_r: float = float(litem.get("ring", 14.0))
+				var box_mid_l := Vector2(box_rect.position.x, box_rect.position.y + box_rect.size.y * 0.5)
+				if anc.distance_to(box_mid_l) > anc_r + 4.0 and anc.distance_to(box_mid_l) < 180.0:
+					var to_box: Vector2 = (box_mid_l - anc).normalized()
+					var stem_start: Vector2 = anc + to_box * (anc_r * 0.72)
+					var knee := Vector2(box_mid_l.x - 8.0, box_mid_l.y)
+					var stem_col := Color(pill_bdr.r, pill_bdr.g, pill_bdr.b, 0.62)
+					g.draw_line(stem_start, knee, stem_col, 1.0, true)
+					g.draw_line(knee, box_mid_l, stem_col, 1.0, true)
+					g.draw_circle(stem_start, 1.8, pill_bdr)
+				g.draw_rect(box_rect, pill_bg)
+				g.draw_rect(box_rect, pill_bdr, false, 1.15 if is_sel_l else 1.0)
+				g.draw_string(font, Vector2(box_rect.position.x + 5.0, lpos.y), ltxt, HORIZONTAL_ALIGNMENT_LEFT, -1, lfsize, txt_col)
+				if is_sel_l and not is_host_l and px >= 5.5:
+					var hp_pct: int = int(litem.get("hull_pct", 100))
+					var sw_pos := Vector2(anc.x + anc_r + 10.0, anc.y + anc_r * 0.72 + 12.0)
+					var sw_rect := Rect2(sw_pos.x, sw_pos.y - 12.0, 92.0, 20.0)
+					var sw_start := anc + Vector2(anc_r * 0.5, anc_r * 0.55)
+					g.draw_line(sw_start, Vector2(sw_rect.position.x - 6.0, sw_rect.position.y + 10.0), Color(0.56, 0.94, 0.90, 0.62), 1.0, true)
+					g.draw_line(Vector2(sw_rect.position.x - 6.0, sw_rect.position.y + 10.0), Vector2(sw_rect.position.x, sw_rect.position.y + 10.0), Color(0.56, 0.94, 0.90, 0.62), 1.0, true)
+					g.draw_circle(sw_start, 1.8, Color(0.56, 0.94, 0.90, 0.92))
+					g.draw_rect(sw_rect, Color(0.03, 0.07, 0.09, 0.86))
+					g.draw_rect(sw_rect, Color(0.45, 0.78, 0.76, 0.78), false, 1.0)
+					g.draw_string(font, Vector2(sw_rect.position.x + 5.0, sw_rect.position.y + 10.0), "HULL %d%%" % hp_pct, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.88, 0.96, 0.95, 0.95))
+					g.draw_rect(Rect2(sw_rect.position.x + 5.0, sw_rect.position.y + 14.0, 82.0, 3.0), Color(0.12, 0.22, 0.24, 0.90))
+					var hp_col: Color = Color(0.44, 0.92, 0.86, 0.95) if hp_pct >= 55 else (Color(0.95, 0.72, 0.24, 0.95) if hp_pct >= 25 else Color(0.95, 0.34, 0.28, 0.95))
+					g.draw_rect(Rect2(sw_rect.position.x + 5.0, sw_rect.position.y + 14.0, 82.0 * clampf(float(hp_pct) / 100.0, 0.0, 1.0), 3.0), hp_col)
+			else:
+				g.draw_string(font, lpos, ltxt, HORIZONTAL_ALIGNMENT_LEFT, -1, lfsize, lcol)
 	for fx_sh in (g.shimmer_effects as Array):
 		var fx: Dictionary = fx_sh
 		var hit_ship: Dictionary = fx["ship"]
@@ -440,9 +540,19 @@ func draw_map() -> void:
 	var aim: Dictionary = g._target_of(active) if not active.is_empty() else {}
 	if not aim.is_empty() and bool(g._detected_ship(aim)) and bool(g._is_hostile(aim)):
 		var tc: Vector2 = Vector2(screen[str(aim["id"])])
-		for k in range(4):
-			var a0: float = PI / 4.0 + float(k) * PI / 2.0 - 0.35
-			g.draw_arc(tc, 22.0, a0, a0 + 0.7, 8, Color(1.0, 0.3, 0.25, 0.9), 2.0)
+		var tr: float = maxf(18.0, float(g._ship_screen_half_length(aim, px)) + 8.0)
+		var t_arm: float = clampf(tr * 0.38, 6.0, 14.0)
+		var t_col := Color(1.0, 0.34, 0.28, 0.92)
+		var t_glow := Color(1.0, 0.30, 0.24, 0.26)
+		for sx in [-1.0, 1.0]:
+			for sy in [-1.0, 1.0]:
+				var corner := tc + Vector2(sx * tr, sy * tr)
+				var h_end := corner - Vector2(sx * t_arm, 0.0)
+				var v_end := corner - Vector2(0.0, sy * t_arm)
+				g.draw_line(corner, h_end, t_glow, 4.2, true)
+				g.draw_line(corner, v_end, t_glow, 4.2, true)
+				g.draw_line(corner, h_end, t_col, 1.8, true)
+				g.draw_line(corner, v_end, t_col, 1.8, true)
 
 	for fl_item in (g.flash as Array):
 		var fl: Dictionary = fl_item
@@ -484,7 +594,7 @@ func draw_map() -> void:
 
 
 func _draw_initial_bearing_cone(mid_world: Vector2, mid_screen: Vector2, px: float, font: Font) -> void:
-	if bool(g.replay_mode):
+	if bool(g.replay_mode) or not bool(g.show_intel_overlay):
 		return
 	var intel_v: Variant = g.get("initial_bearing_intel")
 	if not (intel_v is Dictionary):
@@ -600,7 +710,7 @@ func _draw_move_orders(mid_world: Vector2, mid_screen: Vector2, px: float, font:
 		var ship_s: Vector2 = mid_screen + (Vector2((g._active_friendly() as Dictionary)["pos"]) - mid_world) * px
 		g.draw_dashed_line(ship_s, Vector2(g.move_end_screen), Color(0.4, 0.95, 1.0, 0.9), 1.5, 5.0)
 		return
-	var col := Color(0.55, 1.0, 0.62)
+	var col := Color(0.46, 0.92, 0.96) if CicThemeType.active_palette() == "frontier" else Color(0.55, 1.0, 0.62)
 	var forms: Dictionary = g.formations
 	for entry_m in (g._friendly_move_orders() as Array):
 		var m_arr: Array = entry_m
@@ -611,7 +721,21 @@ func _draw_move_orders(mid_world: Vector2, mid_screen: Vector2, px: float, font:
 		var to: Vector2 = mid_screen + (dest - mid_world) * px
 		var has_facing: bool = bool(h.get("dest_has_facing", false))
 		var heading: float = float(h["dest_facing"]) if has_facing else (dest - Vector2(h["pos"])).angle()
-		g.draw_dashed_line(from, to, Color(col, 0.6), 1.5, 8.0)
+		var seg: Vector2 = to - from
+		var seg_len: float = seg.length()
+		if seg_len > 10.0:
+			var vdir: Vector2 = seg / seg_len
+			var vperp := Vector2(-vdir.y, vdir.x)
+			g.draw_line(from, to, Color(col.r, col.g, col.b, 0.24), 4.0, true)
+			g.draw_line(from, to, Color(col.r, col.g, col.b, 0.85), 1.7, true)
+			# Open-chevron arrowhead at destination & origin bracket
+			var chev: float = clampf(seg_len * 0.14, 7.0, 12.0)
+			g.draw_line(to, to - vdir * chev + vperp * (chev * 0.62), Color(col, 0.94), 1.8, true)
+			g.draw_line(to, to - vdir * chev - vperp * (chev * 0.62), Color(col, 0.94), 1.8, true)
+			var brk_p: Vector2 = from + vdir * minf(16.0, seg_len * 0.22)
+			g.draw_line(brk_p + vperp * 7.0, brk_p - vperp * 7.0, Color(col, 0.55), 1.4, true)
+		else:
+			g.draw_dashed_line(from, to, Color(col, 0.6), 1.5, 8.0)
 		g._draw_move_marker(to, heading, has_facing, col)
 		if fid != 0:
 			for offset_i in ((forms[fid] as Dictionary).get("offsets", []) as Array):
@@ -1064,7 +1188,8 @@ func _append_quad_tri(v0: Vector2, v1: Vector2, v2: Vector2, v3: Vector2, col: C
 func _draw_arcs(sh: Dictionary, sc: Vector2, px: float, col: Color) -> void:
 	var rad: float = clampf(maxf(28.0 * px, 118.0), 96.0, 260.0)
 	var f: float = float(sh["facing"])
-	var font: Font = ThemeDB.fallback_font
+	var font: Font = CicThemeType.mono_font()
+	var is_frontier: bool = CicThemeType.active_palette() == "frontier"
 	var s_data: Dictionary = sh.get("data", {}) if typeof(sh.get("data", null)) == TYPE_DICTIONARY else {}
 	var arcs: Dictionary = {}
 	for mname in FiringArcsType.MOUNT_SECTORS.keys():
@@ -1083,10 +1208,10 @@ func _draw_arcs(sh: Dictionary, sc: Vector2, px: float, col: Color) -> void:
 		var half_deg: float = float(arc_entry[1])
 		var ms: String = str(mname)
 		var is_broad: bool = (ms == "port_broadside" or ms == "starboard_broadside")
-		var arc_col: Color = col if is_broad else Color(1.0, 0.80, 0.34)
+		var arc_col: Color = (Color(0.88, 0.34, 0.27) if is_broad else Color(0.42, 0.88, 0.82)) if is_frontier else (col if is_broad else Color(1.0, 0.80, 0.34))
 		if half_deg >= 180.0:
-			g.draw_circle(sc, rad * 0.65, Color(arc_col.r, arc_col.g, arc_col.b, 0.10))
-			g.draw_arc(sc, rad * 0.65, 0.0, TAU, 48, Color(arc_col.r, arc_col.g, arc_col.b, 0.55), 1.4, true)
+			g.draw_circle(sc, rad * 0.65, Color(arc_col.r, arc_col.g, arc_col.b, 0.08))
+			g.draw_arc(sc, rad * 0.65, 0.0, TAU, 56, Color(arc_col.r, arc_col.g, arc_col.b, 0.58), 1.2, true)
 			continue
 		var arc_r: float = rad if is_broad else rad * 0.72
 		var centre: float = float(arc_entry[0])
@@ -1095,13 +1220,27 @@ func _draw_arcs(sh: Dictionary, sc: Vector2, px: float, col: Color) -> void:
 		for i in range(25):
 			var a: float = centre - half + (2.0 * half) * float(i) / 24.0
 			pts.append(sc + Vector2.from_angle(a) * arc_r)
-		g.draw_colored_polygon(pts, Color(arc_col.r, arc_col.g, arc_col.b, 0.11 if is_broad else 0.09))
+		g.draw_colored_polygon(pts, Color(arc_col.r, arc_col.g, arc_col.b, 0.14 if is_broad else 0.09))
 		var loop := pts.duplicate()
 		loop.append(sc)
-		g.draw_polyline(loop, Color(arc_col.r, arc_col.g, arc_col.b, 0.62), 1.3, true)
+		g.draw_polyline(loop, Color(arc_col.r, arc_col.g, arc_col.b, 0.72), 1.15, true)
+		# Inner 55% & 78% range bands + dense radar-graded degree ticks along both rims
+		g.draw_arc(sc, arc_r * 0.55, centre - half, centre + half, 24, Color(arc_col.r, arc_col.g, arc_col.b, 0.34), 1.1, true)
+		g.draw_arc(sc, arc_r * 0.78, centre - half, centre + half, 28, Color(arc_col.r, arc_col.g, arc_col.b, 0.22), 1.0, true)
+		var tick_steps: int = 16 if is_broad else 10
+		for ti in range(1, tick_steps):
+			var ta: float = centre - half + (2.0 * half) * float(ti) / float(tick_steps)
+			var dir_t := Vector2.from_angle(ta)
+			var is_major: bool = (ti % 4 == 0) or (ti == tick_steps / 2)
+			var t_len: float = 9.0 if is_major else 4.5
+			var t_alpha: float = 0.68 if is_major else 0.38
+			g.draw_line(sc + dir_t * (arc_r - t_len), sc + dir_t * arc_r, Color(arc_col.r, arc_col.g, arc_col.b, t_alpha), 1.1 if is_major else 0.9, true)
+			if is_broad and (ti % 2 == 0):
+				var in_len: float = 6.0 if is_major else 3.5
+				g.draw_line(sc + dir_t * (arc_r * 0.55 - in_len), sc + dir_t * (arc_r * 0.55), Color(arc_col.r, arc_col.g, arc_col.b, 0.42), 0.9, true)
 		var lbl: String = str(label_map.get(str(mname), str(mname).to_upper()))
 		var lp: Vector2 = sc + Vector2.from_angle(centre) * (arc_r - 18.0)
-		g.draw_string(font, lp + Vector2(-18.0, 4.0), lbl, HORIZONTAL_ALIGNMENT_CENTER, 36.0, 10, Color(arc_col.r, arc_col.g, arc_col.b, 0.92))
+		g.draw_string(font, lp + Vector2(-18.0, 4.0), lbl, HORIZONTAL_ALIGNMENT_CENTER, 36.0, 10, Color(arc_col.r, arc_col.g, arc_col.b, 0.94))
 
 
 func _draw_wedge(sh: Dictionary, sc: Vector2) -> void:
@@ -1129,11 +1268,15 @@ func _draw_range_ring(_s: Dictionary, radius: float, col: Color, label: String, 
 	var clip_rect: Rect2 = Rect2(-v_margin, -v_margin, g_size.x + 2.0 * v_margin, g_size.y + 2.0 * v_margin)
 	if not VectorVfxType.circle_perimeter_intersects_rect(c, r_px, clip_rect):
 		return
-	g.draw_arc(c, r_px, 0.0, TAU, 64, Color(col.r, col.g, col.b, 0.5), 1.5)
+	var ring_c: Color = Color(col.r, col.g, col.b, 0.24)
+	g.draw_arc(c, r_px, 0.0, TAU, 72, ring_c, 1.0, true)
+	for qi in range(4):
+		var qa := Vector2.from_angle(float(qi) * PI * 0.5)
+		g.draw_line(c + qa * (r_px - 4.0), c + qa * (r_px + 4.0), Color(col.r, col.g, col.b, 0.38), 1.0, true)
 	if label != "":
-		var lbl_pos: Vector2 = c + Vector2(0.0, -r_px - 4.0)
+		var lbl_pos: Vector2 = c + Vector2(6.0, -r_px - 4.0)
 		if clip_rect.has_point(lbl_pos):
-			g.draw_string(font, lbl_pos, label, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, col)
+			g.draw_string(font, lbl_pos, label, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(col.r, col.g, col.b, 0.68))
 
 
 func _draw_ghosts(mid_world: Vector2, mid_screen: Vector2, px: float, font: Font) -> void:
@@ -1286,6 +1429,8 @@ func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font, lag_s: float
 			_draw_wedge_glow(s, tons, sc, half_len)
 			if not ShipSpriteLibraryType.draw_ship(g, s, tons, sc, use_facing, half_len, col, fac_str, false, spr_wedge, cad_flash, cad_hull_frac):
 				ShipCadRendererType.draw_ship(g, s, tons, sc, use_facing, half_len, col, fac_str, false, spr_wedge, cad_flash, cad_hull_frac)
+			if half_len >= 16.0:
+				_draw_ship_turrets(s, sc, use_facing, half_len, is_host, l_px)
 	elif use_cad:
 		var cad_wedge: float = float(g._wedge_strength(s))
 		if is_q_disg:
@@ -1297,6 +1442,8 @@ func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font, lag_s: float
 		else:
 			_draw_wedge_glow(s, tons, sc, half_len)
 			ShipCadRendererType.draw_ship(g, s, tons, sc, use_facing, half_len, col, fac_str, false, cad_wedge, cad_flash, cad_hull_frac)
+			if half_len >= 16.0:
+				_draw_ship_turrets(s, sc, use_facing, half_len, is_host, l_px)
 	elif is_q_disg:
 		var merch_pts: PackedVector2Array = ShipSilhouetteType.place_points(QShipOpsType.merchant_outline(), sc, use_facing, half_len)
 		var merch_fill := Color(0.86, 0.70, 0.34, 0.90) if not is_host else Color(0.84, 0.56, 0.30, 0.90)
@@ -1329,25 +1476,49 @@ func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font, lag_s: float
 		_draw_silhouette(tons, sc, use_facing, half_len, col)
 	if g.vector_vfx != null:
 		g.vector_vfx.draw_hull_breaches(g, s, sc, use_facing, half_len)
+	if cad_hull_frac < 0.78 and half_len >= 18.0:
+		_draw_hull_damage_plumes(s, sc, use_facing, half_len, cad_hull_frac)
 	var ring: float = maxf(14.0, half_len + 4.0)
 	if int(s.get("q_alpha_cycles", 0)) > 0:
 		g.draw_arc(sc, ring + 2.5, 0.0, TAU, 36, Color(1.0, 0.86, 0.25, 0.90), 2.0)
 	if lag_s >= 1.0:
 		g.draw_arc(sc, ring + 2.0, 0.0, TAU, 24, Color(CONTACT_PULSE_COL_FRIENDLY, 0.55), 1.0)
-	if ship_key in lg:
+	var close_zoom_brackets: bool = (half_len >= 42.0)
+	if ship_key in lg and not close_zoom_brackets:
 		g.draw_arc(sc, ring + (0.0 if use_cad else 4.0), 0.0, TAU, 40, Color(1.0, 0.8, 0.2), 2.0)
-	if sel_ship == ship_key:
-		if use_cad:
-			var ret_r: float = ring + (5.0 if ship_key in lg else 2.0)
-			var ret_col := Color(0.55, 0.95, 1.0, 0.92)
-			for qi in range(4):
-				var qa: float = float(qi) * (PI * 0.5)
-				g.draw_arc(sc, ret_r, qa + 0.16, qa + PI * 0.5 - 0.16, 12, ret_col, 1.8)
-				var qd := Vector2.from_angle(qa)
-				g.draw_line(sc + qd * (ret_r - 3.5), sc + qd * (ret_r + 3.5), ret_col, 1.5)
+	if sel_ship == ship_key or (ship_key in lg and close_zoom_brackets):
+		var is_primary: bool = (sel_ship == ship_key)
+		var ret_col := Color(0.56, 0.96, 0.96, 0.96) if is_primary else Color(1.0, 0.80, 0.25, 0.85)
+		var ret_glow := Color(ret_col.r, ret_col.g, ret_col.b, 0.24)
+		if close_zoom_brackets:
+			var fwd_b := Vector2.from_angle(use_facing)
+			var right_b := Vector2(-fwd_b.y, fwd_b.x)
+			var bx: float = half_len * 0.96 + (8.0 if is_primary else 4.0)
+			var by: float = maxf(20.0, half_len * 0.34) + (6.0 if is_primary else 2.0)
+			var arm_x: float = clampf(bx * 0.24, 10.0, 26.0)
+			var arm_y: float = clampf(by * 0.42, 8.0, 20.0)
+			for sx in [-1.0, 1.0]:
+				for sy in [-1.0, 1.0]:
+					var crn: Vector2 = sc + fwd_b * (sx * bx) + right_b * (sy * by)
+					var h_pt: Vector2 = crn - fwd_b * (sx * arm_x)
+					var v_pt: Vector2 = crn - right_b * (sy * arm_y)
+					g.draw_line(crn, h_pt, ret_glow, 4.5, true)
+					g.draw_line(crn, v_pt, ret_glow, 4.5, true)
+					g.draw_line(crn, h_pt, ret_col, 1.9, true)
+					g.draw_line(crn, v_pt, ret_col, 1.9, true)
 		else:
-			g.draw_arc(sc, ring, 0.0, TAU, 40, Color(1, 1, 1), 1.5)
-	var label_dx: float = maxf(14.0, ring + 10.0)
+			var ret_r: float = ring + (5.0 if ship_key in lg else 3.0)
+			var ret_arm: float = clampf(ret_r * 0.42, 7.0, 16.0)
+			for sx in [-1.0, 1.0]:
+				for sy in [-1.0, 1.0]:
+					var crn := sc + Vector2(sx * ret_r, sy * ret_r)
+					var h_pt := crn - Vector2(sx * ret_arm, 0.0)
+					var v_pt := crn - Vector2(0.0, sy * ret_arm)
+					g.draw_line(crn, h_pt, ret_glow, 4.5, true)
+					g.draw_line(crn, v_pt, ret_glow, 4.5, true)
+					g.draw_line(crn, h_pt, ret_col, 1.85, true)
+					g.draw_line(crn, v_pt, ret_col, 1.85, true)
+	var label_dx: float = maxf(16.0, ring + 12.0)
 	var q_tag: String = " [MERCH]" if is_q_disg else (" [ALPHA!]" if int(s.get("q_alpha_cycles", 0)) > 0 else "")
 	var g_badge: String = ""
 	if not is_host:
@@ -1360,15 +1531,25 @@ func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font, lag_s: float
 	var is_hov_s: bool = Vector2(g.map_hover).distance_to(sc) <= maxf(24.0, ring + 8.0)
 	var titanic_lod_hide: bool = ((g.fleet as Array).size() >= 20 and l_px < 4.5 and not is_sel_s and not is_hov_s and int(s.get("slot", 1)) != 0)
 	if not titanic_lod_hide and bool(g.map_overlay.show_ship_label(is_sel_s, is_hov_s)):
-		var full_lbl: String = g_badge + str(g._shown_name(s)) + q_tag + lag_note
-		var lsz: Vector2 = font.get_string_size(full_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 14)
+		var cls_raw: String = str(g._class_label(s)) if (not is_host or int(g._id_stage(s)) >= 1) else ""
+		var cls_parts: PackedStringArray = cls_raw.split(" ", false)
+		var cls_tag: String = cls_parts[cls_parts.size() - 1] if not cls_parts.is_empty() else cls_raw
+		var cls_sfx: String = (" | " + cls_tag) if (cls_tag != "" and cls_tag != "?") else ""
+		var full_lbl: String = (g_badge + str(g._shown_name(s)) + cls_sfx + q_tag + lag_note).to_upper() if CicThemeType.active_palette() == "frontier" else (g_badge + str(g._shown_name(s)) + q_tag + lag_note)
+		var f_sz: int = 12 if CicThemeType.active_palette() == "frontier" else 14
+		var lsz: Vector2 = font.get_string_size(full_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, f_sz)
 		(g._frame_ship_labels as Array).append({
 			"id": ship_key,
-			"pos": sc + Vector2(label_dx, 4.0),
+			"anchor": sc,
+			"ring": ring,
+			"is_hostile": is_host,
+			"selected": sel_ship == ship_key,
+			"hull_pct": roundi(cad_hull_frac * 100.0),
+			"pos": sc + Vector2(label_dx, -maxf(12.0, ring * 0.62) if CicThemeType.active_palette() == "frontier" else 4.0),
 			"text": full_lbl,
 			"w": lsz.x + 6.0,
 			"h": 16.0,
-			"font_size": 14,
+			"font_size": f_sz,
 			"color": label_col,
 			"priority": 3 if sel_ship == ship_key else (2 if is_hov_s else (1 if is_sel_s else 0)),
 		})
@@ -1378,7 +1559,7 @@ func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font, lag_s: float
 	if bool(g._sensors_fouled(s)):
 		var jam_left: int = int(ceil(float(s["sensors_fouled_until"]) - float(g.game_time)))
 		var jam_r: float = ring + 5.5
-		var jam_rot: float = float(Time.get_ticks_msec()) * 0.0025
+		var jam_rot: float = float(g.game_time) * 2.5
 		var jam_col := Color(0.84, 0.45, 1.0, 0.85)
 		for ji in range(6):
 			var ja0: float = jam_rot + float(ji) * (TAU / 6.0)
@@ -1406,7 +1587,7 @@ func _draw_wedge_glow(s: Dictionary, tons: int, centre: Vector2, half_len: float
 	var strength: float = float(g._wedge_strength(s))
 	if strength <= 0.0:
 		return
-	var pulse: float = 0.85 + 0.15 * sin(float(Time.get_ticks_msec()) / 450.0)
+	var pulse: float = 0.85 + 0.15 * sin(float(g.game_time) * 2.2)
 	var facing: float = float(s["facing"])
 	var w_col: Color = g.WEDGE_GLOW_COL
 	var w_alpha: float = float(g.WEDGE_GLOW_ALPHA)
@@ -1450,3 +1631,251 @@ func _draw_silence(s: Dictionary, sc: Vector2, font: Font) -> void:
 		g.draw_string(font, sc + Vector2(12, 32), "SILENT", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(violet, 0.9))
 	else:
 		g.draw_string(font, sc + Vector2(12, 32), "GOING LOUD %d s" % int(ceil(SilentRunningType.wake_left(s, gt))), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(1.0, 0.72, 0.2, 0.9))
+
+
+# ---------- Mockup Close-Up VFX: Broadside Missile Eruption & Tracking Turrets ----------
+
+func _draw_missile_launch_eruption(m: Dictionary, ms: Vector2, missile_dir: Vector2, mid_world: Vector2, mid_screen: Vector2, px: float, launch_age: float, col: Color) -> void:
+	var shooter_v: Variant = m.get("shooter", {})
+	if not (shooter_v is Dictionary):
+		return
+	var shooter: Dictionary = shooter_v as Dictionary
+	if shooter.is_empty():
+		return
+	var origin_w: Vector2 = Vector2(m.get("launch_origin", shooter.get("pos", Vector2.ZERO)))
+	var origin_s: Vector2 = mid_screen + (origin_w - mid_world) * px
+	var out_dir: Vector2 = Vector2(m.get("launch_out_dir", missile_dir))
+	if out_dir.length_squared() < 0.0001:
+		out_dir = missile_dir
+	else:
+		out_dir = out_dir.normalized()
+	var facing: float = float(shooter.get("facing", 0.0))
+	var fwd := Vector2(cos(facing), sin(facing))
+	var half_len: float = float(g._ship_screen_half_length(shooter, px))
+	var fade: float = clampf(1.0 - launch_age / 2.6, 0.0, 1.0)
+	var sub_count: int = clampi(int(m.get("n", 4)), 2, 6)
+	var spread_len: float = clampf(half_len * 0.62, 6.0, 48.0)
+	var kick_dist: float = clampf(half_len * 0.95 + 14.0, 14.0, 72.0)
+	for si in range(sub_count):
+		var u: float = (float(si) / float(maxi(1, sub_count - 1))) - 0.5
+		var port_s: Vector2 = origin_s + fwd * (u * spread_len) + out_dir * clampf(half_len * 0.24, 3.0, 22.0)
+		var fan_angle: float = u * 0.45
+		var port_out: Vector2 = out_dir.rotated(fan_angle)
+		var p1: Vector2 = port_s + port_out * kick_dist
+		var p2: Vector2 = ms - missile_dir * clampf(kick_dist * 0.65, 10.0, 42.0) + port_out * (kick_dist * 0.25)
+		var pts := PackedVector2Array()
+		var steps: int = 8
+		for k in range(steps + 1):
+			var t: float = float(k) / float(steps)
+			var it: float = 1.0 - t
+			var bp: Vector2 = it * it * it * port_s + 3.0 * it * it * t * p1 + 3.0 * it * t * t * p2 + t * t * t * ms
+			pts.append(bp)
+		# Billowing smoke ribbon & puffs along the curved turn-in wake
+		g.draw_polyline(pts, Color(0.86, 0.90, 0.94, 0.34 * fade), clampf(1.4 + px * 0.04, 1.4, 4.5), true)
+		for k in range(1, steps):
+			var puff_t: float = float(k) / float(steps)
+			var pr: float = clampf((1.0 - puff_t * 0.5) * (2.2 + launch_age * 2.2), 1.8, 9.0)
+			g.draw_circle(pts[k], pr, Color(0.82, 0.86, 0.90, 0.16 * fade * (1.0 - puff_t * 0.4)))
+		# Tube-launch ignition flare at the broadside port during first 0.75s
+		if launch_age < 0.75:
+			var fl_a: float = clampf(1.0 - launch_age / 0.75, 0.0, 1.0)
+			var fl_r: float = clampf(half_len * 0.14, 2.5, 9.0) * fl_a
+			g.draw_circle(port_s, fl_r * 1.9, Color(1.0, 0.55, 0.18, 0.36 * fl_a))
+			g.draw_circle(port_s, fl_r, Color(1.0, 0.95, 0.80, 0.92 * fl_a))
+		# Individual streaking micro-missile dart near the front of the curve
+		if launch_age < 1.35:
+			var tip_p: Vector2 = pts[steps - 1]
+			var tip_d: Vector2 = (pts[steps] - pts[steps - 2]).normalized()
+			g.draw_line(tip_p - tip_d * 5.0, tip_p + tip_d * 4.0, Color(col, 0.92 * fade), 1.8, true)
+
+
+func _draw_ship_turrets(s: Dictionary, sc: Vector2, facing: float, half_len: float, is_host: bool, px: float) -> void:
+	var sid: String = str(s.get("id", ""))
+	var fwd := Vector2(cos(facing), sin(facing))
+	var right := Vector2(-fwd.y, fwd.x)
+	var ship_w: Vector2 = Vector2(s.get("pos", Vector2.ZERO))
+	var mid_world: Vector2 = Vector2(g.last_mid_world)
+	var mid_screen: Vector2 = Vector2(g.last_mid_screen)
+	# Resolve active beam target or nearest detected opposing warship
+	var beam_aim_w := Vector2.INF
+	var beam_firing: bool = false
+	var beam_flash_a: float = 0.0
+	for fx_v in (g.beam_effects as Array):
+		var fx: Dictionary = fx_v
+		var f_sh: Dictionary = fx.get("from", {}) as Dictionary
+		if str(f_sh.get("id", "")) == sid:
+			var t_sh: Dictionary = fx.get("to", {}) as Dictionary
+			if not t_sh.is_empty():
+				beam_aim_w = Vector2(t_sh.get("pos", Vector2.ZERO))
+				beam_firing = true
+				beam_flash_a = clampf(1.0 - float(fx.get("age", 0.0)) / maxf(0.05, float(fx.get("duration", 0.4))), 0.0, 1.0)
+				break
+	if beam_aim_w == Vector2.INF:
+		var opp_arr: Array = g.friendlies if is_host else g.hostiles
+		var best_d: float = 999999.0
+		for o_v in opp_arr:
+			var o: Dictionary = o_v
+			if not bool(o.get("alive", false)):
+				continue
+			if not is_host and not bool(g._detected_ship(o)):
+				continue
+			var od: float = ship_w.distance_to(Vector2(o.get("pos", Vector2.ZERO)))
+			if od < best_d:
+				best_d = od
+				beam_aim_w = Vector2(o.get("pos", Vector2.ZERO))
+	# Resolve active PD target or nearest incoming opposing missile salvo
+	var pd_aim_w := Vector2.INF
+	var pd_firing: bool = false
+	var pd_flash_a: float = 0.0
+	for pfx_v in (g.pd_effects as Array):
+		var pfx: Dictionary = pfx_v
+		var p_sh: Dictionary = pfx.get("ship", {}) as Dictionary
+		if str(p_sh.get("id", "")) == sid:
+			pd_firing = true
+			pd_flash_a = clampf(1.0 - float(pfx.get("age", 0.0)) / maxf(0.05, float(pfx.get("duration", 0.55))), 0.0, 1.0)
+			if pfx.has("target_pos"):
+				pd_aim_w = Vector2(pfx["target_pos"])
+			break
+	if pd_aim_w == Vector2.INF:
+		var best_md: float = 55.0
+		for m_v in (g.missiles as Array):
+			var m: Dictionary = m_v
+			if bool(m.get("dead", false)):
+				continue
+			var m_host: bool = bool(g._is_hostile_salvo(m))
+			if m_host == is_host:
+				continue
+			if m_host and not bool(g._detected(m)):
+				continue
+			var md: float = ship_w.distance_to(Vector2(m.get("pos", Vector2.ZERO)))
+			if md < best_md:
+				best_md = md
+				pd_aim_w = Vector2(m.get("pos", Vector2.ZERO))
+	var base_r: float = clampf(half_len * 0.095, 2.2, 8.5)
+	var barrel_len: float = clampf(half_len * 0.20, 4.5, 18.0)
+	var hull_fill := Color(0.22, 0.30, 0.36, 0.96) if not is_host else Color(0.36, 0.22, 0.20, 0.96)
+	var rim_col := Color(0.56, 0.88, 0.96, 0.92) if not is_host else Color(1.0, 0.56, 0.44, 0.92)
+	var barrel_col := Color(0.78, 0.92, 0.98, 0.95) if not is_host else Color(1.0, 0.78, 0.70, 0.95)
+	# Per-class turret mounts tucked squarely inside the hull beam & spine (DD: 2, CL/CA: 4, BC/BB/SD: 6)
+	var tons_t: int = int(g._ship_tons(s))
+	var mounts: Array = []
+	if tons_t < 120000:
+		mounts = [
+			{"off": fwd * (half_len * 0.34), "kind": "pd", "side": 0.0},
+			{"off": -fwd * (half_len * 0.18), "kind": "beam", "side": 1.0},
+		]
+	elif tons_t < 450000:
+		mounts = [
+			{"off": fwd * (half_len * 0.14) - right * (half_len * 0.085), "kind": "beam", "side": -1.0},
+			{"off": fwd * (half_len * 0.14) + right * (half_len * 0.085), "kind": "beam", "side": 1.0},
+			{"off": fwd * (half_len * 0.38), "kind": "pd", "side": 0.0},
+			{"off": -fwd * (half_len * 0.30), "kind": "pd", "side": 0.0},
+		]
+	else:
+		mounts = [
+			{"off": fwd * (half_len * 0.16) - right * (half_len * 0.082), "kind": "beam", "side": -1.0},
+			{"off": fwd * (half_len * 0.16) + right * (half_len * 0.082), "kind": "beam", "side": 1.0},
+			{"off": -fwd * (half_len * 0.12) - right * (half_len * 0.082), "kind": "beam", "side": -1.0},
+			{"off": -fwd * (half_len * 0.12) + right * (half_len * 0.082), "kind": "beam", "side": 1.0},
+			{"off": fwd * (half_len * 0.38), "kind": "pd", "side": 0.0},
+			{"off": -fwd * (half_len * 0.32), "kind": "pd", "side": 0.0},
+		]
+	for mt_v in mounts:
+		var mt: Dictionary = mt_v
+		var pos_s: Vector2 = sc + Vector2(mt["off"])
+		var kind: String = str(mt["kind"])
+		var aim_dir: Vector2 = fwd if kind == "pd" else (right * float(mt["side"]))
+		var is_firing_this: bool = false
+		var flash_a: float = 0.0
+		if kind == "beam" and beam_aim_w != Vector2.INF:
+			var to_t: Vector2 = (beam_aim_w - ship_w).normalized()
+			if to_t.dot(right * float(mt["side"])) >= -0.15:
+				aim_dir = to_t
+				if beam_firing:
+					is_firing_this = true
+					flash_a = beam_flash_a
+		elif kind == "pd" and pd_aim_w != Vector2.INF:
+			aim_dir = (pd_aim_w - ship_w).normalized()
+			if pd_firing:
+				is_firing_this = true
+				flash_a = pd_flash_a
+		var perp := Vector2(-aim_dir.y, aim_dir.x)
+		var tr_r: float = base_r if kind == "beam" else base_r * 0.78
+		var b_len: float = barrel_len if kind == "beam" else barrel_len * 0.76
+		var b_sep: float = tr_r * 0.45
+		g.draw_circle(pos_s, tr_r, hull_fill)
+		g.draw_arc(pos_s, tr_r, 0.0, TAU, 16, rim_col, 1.2)
+		var b1_a: Vector2 = pos_s + perp * b_sep
+		var b2_a: Vector2 = pos_s - perp * b_sep
+		var b1_b: Vector2 = b1_a + aim_dir * b_len
+		var b2_b: Vector2 = b2_a + aim_dir * b_len
+		g.draw_line(b1_a, b1_b, barrel_col, maxf(1.2, tr_r * 0.32), true)
+		g.draw_line(b2_a, b2_b, barrel_col, maxf(1.2, tr_r * 0.32), true)
+		if is_firing_this and flash_a > 0.02:
+			var muz: Vector2 = pos_s + aim_dir * (b_len + 2.0)
+			var f_col := Color(1.0, 0.88, 0.42, 0.90 * flash_a) if kind == "beam" else Color(0.55, 0.96, 1.0, 0.92 * flash_a)
+			g.draw_circle(muz, tr_r * 1.45 * flash_a, Color(f_col.r, f_col.g, f_col.b, 0.38 * flash_a))
+			g.draw_circle(muz, tr_r * 0.72 * flash_a, Color(1.0, 0.98, 0.90, 0.95 * flash_a))
+			if kind == "pd" and pd_aim_w != Vector2.INF and px > 0.001:
+				var tgt_s: Vector2 = mid_screen + (pd_aim_w - mid_world) * px
+				g.draw_line(muz, tgt_s, Color(0.65, 0.96, 1.0, 0.72 * flash_a), 1.6, true)
+				g.draw_circle(tgt_s, 3.2 * flash_a, Color(1.0, 0.85, 0.45, 0.85 * flash_a))
+
+
+func _draw_hull_damage_plumes(s: Dictionary, sc: Vector2, facing: float, half_len: float, hull_frac: float) -> void:
+	var dmg: float = clampf((0.78 - hull_frac) / 0.78, 0.0, 1.0)
+	var fwd := Vector2(cos(facing), sin(facing))
+	var right := Vector2(-fwd.y, fwd.x)
+	var gt: float = float(g.game_time)
+	var seed_v: float = float(str(s.get("id", "")).hash() & 255) * 0.17
+	var plume_count: int = 1 if hull_frac > 0.52 else (2 if hull_frac > 0.28 else 3)
+	var anchors: Array = [
+		fwd * (half_len * 0.18) + right * (half_len * 0.05),
+		-fwd * (half_len * 0.14) - right * (half_len * 0.06),
+		fwd * (half_len * 0.02) - right * (half_len * 0.04),
+	]
+	var drift_dir: Vector2 = (-fwd * 0.7 + right * 0.45).normalized()
+	for pi in range(plume_count):
+		var base_pt: Vector2 = sc + Vector2(anchors[pi])
+		var flick: float = 0.78 + 0.22 * sin(gt * 9.5 + seed_v + float(pi) * 2.1)
+		# Trailing dark-gray smoke puffs
+		for si in range(4):
+			var phase: float = fposmod(gt * 0.55 + float(si) * 0.25 + float(pi) * 0.31, 1.0)
+			var sp: Vector2 = base_pt + drift_dir * (phase * clampf(half_len * 0.52, 10.0, 56.0))
+			var sr: float = clampf((2.2 + phase * 6.5) * (0.65 + dmg * 0.6), 2.0, 12.0)
+			g.draw_circle(sp, sr, Color(0.24, 0.26, 0.30, 0.34 * (1.0 - phase) * (0.6 + 0.4 * dmg)))
+		# Glowing orange-amber hull fire core
+		var fr: float = clampf(half_len * 0.075, 2.2, 7.5) * (0.7 + 0.5 * dmg) * flick
+		g.draw_circle(base_pt, fr * 2.1, Color(1.0, 0.42, 0.12, 0.32 * flick))
+		g.draw_circle(base_pt, fr * 1.15, Color(1.0, 0.72, 0.24, 0.82 * flick))
+		g.draw_circle(base_pt, fr * 0.55, Color(1.0, 0.96, 0.80, 0.95))
+
+
+# Close-zoom beam/graser impact scorch bloom, plasma splash core, and radiating sparks.
+func _draw_beam_impact_scorch(impact_pt: Vector2, origin_pt: Vector2, age: float, duration: float, is_graser: bool, is_et: bool, is_gl: bool, count: int, px: float) -> void:
+	if duration <= 0.001 or age >= duration:
+		return
+	var t: float = clampf(age / duration, 0.0, 1.0)
+	var fade: float = pow(1.0 - t, 1.25)
+	var zoom_scale: float = clampf(px * 0.065, 0.65, 2.6)
+	var power_mult: float = (1.35 if is_graser else (1.25 if is_et else 1.0)) * clampf(0.85 + float(mini(count, 6)) * 0.10, 0.85, 1.45)
+	var base_r: float = 4.2 * zoom_scale * power_mult * (0.72 + 0.55 * sin(minf(1.0, t * 2.4) * PI * 0.5))
+	var outer_col: Color = Color(0.95, 0.32, 1.0, 0.30 * fade) if is_et else (Color(0.55, 0.96, 1.0, 0.32 * fade) if is_gl else (Color(1.0, 0.58, 0.16, 0.34 * fade) if is_graser else Color(0.28, 0.84, 1.0, 0.30 * fade)))
+	var mid_col: Color = Color(1.0, 0.68, 1.0, 0.62 * fade) if is_et else (Color(0.78, 1.0, 1.0, 0.66 * fade) if is_gl else (Color(1.0, 0.86, 0.38, 0.68 * fade) if is_graser else Color(0.62, 0.94, 1.0, 0.62 * fade)))
+	g.draw_circle(impact_pt, base_r * 2.35, outer_col)
+	g.draw_circle(impact_pt, base_r * 1.15, mid_col)
+	g.draw_circle(impact_pt, base_r * 0.52, Color(1.0, 0.99, 0.94, 0.95 * fade))
+	var back_dir: Vector2 = (origin_pt - impact_pt).normalized() if origin_pt.distance_squared_to(impact_pt) > 0.1 else Vector2.RIGHT
+	var base_ang: float = back_dir.angle()
+	if px >= 22.0:
+		g.draw_arc(impact_pt, base_r * (1.45 + t * 1.35), base_ang - 1.05, base_ang + 1.05, 14, Color(mid_col.r, mid_col.g, mid_col.b, 0.52 * fade), maxf(1.2, zoom_scale * 0.85), true)
+	var spark_n: int = 6 if (is_graser or is_et or px >= 40.0) else 4
+	for si in range(spark_n):
+		var spread: float = (float(si) / float(maxi(1, spark_n - 1)) - 0.5) * 1.95
+		var s_ang: float = base_ang + spread + sin(float(si) * 2.7 + age * 12.0) * 0.08
+		var s_dir: Vector2 = Vector2.from_angle(s_ang)
+		var travel: float = base_r * (1.2 + t * (3.1 + float(si % 3) * 0.75))
+		var tail_len: float = base_r * (0.65 + (1.0 - t) * 0.85)
+		var p_tip: Vector2 = impact_pt + s_dir * travel
+		var p_tail: Vector2 = impact_pt + s_dir * maxf(0.0, travel - tail_len)
+		g.draw_line(p_tail, p_tip, Color(1.0, 0.96, 0.86, 0.88 * fade), maxf(1.0, zoom_scale * 0.7), true)

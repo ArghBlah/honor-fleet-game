@@ -5,8 +5,8 @@
 class_name CicTheme
 extends RefCounted
 
-const DEFAULT_PALETTE := "manticore"
-const PALETTE_ORDER: Array[String] = ["manticore", "grayson", "haven", "phosphor"]
+const DEFAULT_PALETTE := "frontier"
+const PALETTE_ORDER: Array[String] = ["frontier", "manticore", "grayson", "haven", "phosphor"]
 
 const REQUIRED_TOKENS: Array[String] = [
 	"bg_space",
@@ -26,11 +26,31 @@ const REQUIRED_TOKENS: Array[String] = [
 ]
 
 const PALETTES := {
+	"frontier": {
+		"id": "frontier",
+		"label": "Frontier CIC Slate",
+		"short": "CIC",
+		"subtitle": "Default · Deep Petrol Slate, Seafoam Mint & Kinetic Amber",
+		"bg_space": Color(0.024, 0.055, 0.082, 1.0),       # #060e15
+		"bg_panel": Color(0.043, 0.086, 0.110, 0.84),      # #0b161c @ 84% glassmorphic
+		"bg_elevated": Color(0.067, 0.129, 0.161, 0.90),   # #112129 @ 90%
+		"border_main": Color(0.369, 0.788, 0.749, 0.34),   # #5ec9bf @ 34%
+		"border_accent": Color(0.455, 0.898, 0.835, 0.88), # #74e5d5 @ 88%
+		"accent_primary": Color(0.455, 0.898, 0.835, 1.0), # #74e5d5
+		"accent_secondary": Color(0.961, 0.643, 0.165, 1.0), # #f5a42a
+		"alert": Color(0.878, 0.353, 0.322, 1.0),          # #e05a52
+		"good": Color(0.329, 0.855, 0.647, 1.0),           # #54daa5
+		"text_main": Color(0.918, 0.957, 0.957, 1.0),      # #eaf4f4
+		"text_muted": Color(0.545, 0.659, 0.682, 1.0),     # #8ba8ae
+		"text_dim": Color(0.349, 0.459, 0.486, 1.0),       # #59757c
+		"bracket": Color(0.455, 0.898, 0.835, 0.85),       # #74e5d5
+		"grid_line": Color(0.369, 0.788, 0.749, 0.07),
+	},
 	"manticore": {
 		"id": "manticore",
 		"label": "Manticoran Navy",
 		"short": "RMN",
-		"subtitle": "Default · Void Navy, Vector Cyan & Crown Gold",
+		"subtitle": "Classic · Void Navy, Vector Cyan & Crown Gold",
 		"bg_space": Color(0.020, 0.031, 0.059, 1.0),       # #05080f
 		"bg_panel": Color(0.035, 0.063, 0.110, 0.94),      # #09101c
 		"bg_elevated": Color(0.059, 0.102, 0.173, 0.96),   # #0f1a2c
@@ -165,7 +185,23 @@ static func make_panel_style(elevated: bool = false, accent_border: bool = false
 	sb.bg_color = token("bg_elevated" if elevated else "bg_panel", pid)
 	sb.border_color = token("border_accent" if accent_border else "border_main", pid)
 	sb.set_border_width_all(1)
-	sb.set_corner_radius_all(3)
+	sb.set_corner_radius_all(1)
+	sb.content_margin_left = pad_h
+	sb.content_margin_right = pad_h
+	sb.content_margin_top = pad_v
+	sb.content_margin_bottom = pad_v
+	return sb
+
+
+static func make_header_bar_style(pad_h: float = 10.0, pad_v: float = 4.0, pid: String = "") -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	var accent_c: Color = token("accent_primary", pid)
+	var bg_base: Color = token("bg_elevated", pid)
+	sb.bg_color = bg_base.lerp(accent_c, 0.22)
+	sb.bg_color.a = 0.95
+	sb.border_color = Color(accent_c.r, accent_c.g, accent_c.b, 0.55)
+	sb.border_width_bottom = 1
+	sb.set_corner_radius_all(0)
 	sb.content_margin_left = pad_h
 	sb.content_margin_right = pad_h
 	sb.content_margin_top = pad_v
@@ -180,22 +216,22 @@ static func make_button_style(state_kind: String = "normal", highlighted: bool =
 	var border_c: Color = token("border_accent" if highlighted else "border_main", pid)
 	match state_kind:
 		"hover":
-			sb.bg_color = bg_base.lerp(accent_c, 0.16)
+			sb.bg_color = bg_base.lerp(accent_c, 0.18)
 			sb.bg_color.a = 0.96
 			sb.border_color = token("border_accent", pid)
 		"pressed":
-			sb.bg_color = bg_base.lerp(accent_c, 0.28)
+			sb.bg_color = bg_base.lerp(accent_c, 0.30)
 			sb.bg_color.a = 0.98
 			sb.border_color = accent_c
 		"disabled":
-			sb.bg_color = Color(bg_base.r, bg_base.g, bg_base.b, 0.50)
+			sb.bg_color = Color(bg_base.r, bg_base.g, bg_base.b, 0.45)
 			sb.border_color = Color(border_c.r, border_c.g, border_c.b, 0.18)
 		_:
-			sb.bg_color = bg_base.lerp(accent_c, 0.10) if highlighted else bg_base
-			sb.bg_color.a = 0.94
+			sb.bg_color = bg_base.lerp(accent_c, 0.12) if highlighted else bg_base
+			sb.bg_color.a = 0.92
 			sb.border_color = border_c
 	sb.set_border_width_all(1)
-	sb.set_corner_radius_all(3)
+	sb.set_corner_radius_all(1)
 	sb.content_margin_left = 10.0
 	sb.content_margin_right = 10.0
 	sb.content_margin_top = 5.0
@@ -276,34 +312,94 @@ static func refresh_milspec_tree(root: Node) -> void:
 		refresh_milspec_tree(child)
 
 
+const FONT_SANS_BOLD_PATH := "res://assets/fonts/Rajdhani-Bold.ttf"
+const FONT_SANS_REG_PATH := "res://assets/fonts/Rajdhani-SemiBold.ttf"
+const FONT_MONO_REG_PATH := "res://assets/fonts/JetBrainsMono-Regular.ttf"
+const FONT_MONO_BOLD_PATH := "res://assets/fonts/JetBrainsMono-Bold.ttf"
+
 static var _bold_font: Font = null
 static var _regular_font: Font = null
+static var _mono_font: Font = null
+static var _mono_bold_font: Font = null
+
+
+static func _load_bundled_font(res_path: String) -> Font:
+	if ResourceLoader.exists(res_path):
+		var loaded: Variant = load(res_path)
+		if loaded is Font:
+			return loaded as Font
+	var ff := FontFile.new()
+	var abs_path: String = ProjectSettings.globalize_path(res_path)
+	if FileAccess.file_exists(abs_path) and ff.load_dynamic_font(abs_path) == OK:
+		ff.antialiasing = TextServer.FONT_ANTIALIASING_GRAY
+		ff.generate_mipmaps = true
+		ff.hinting = TextServer.HINTING_LIGHT
+		ff.subpixel_positioning = TextServer.SUBPIXEL_POSITIONING_AUTO
+		return ff
+	return null
 
 
 static func bold_font() -> Font:
 	if _bold_font == null:
-		var sf := SystemFont.new()
-		sf.font_names = PackedStringArray(["Inter", "SF Pro Display", "Segoe UI", "Helvetica Neue", "Arial", "sans-serif"])
-		sf.font_weight = 700
-		sf.antialiasing = TextServer.FONT_ANTIALIASING_GRAY
-		sf.generate_mipmaps = true
-		sf.hinting = TextServer.HINTING_LIGHT
-		sf.subpixel_positioning = TextServer.SUBPIXEL_POSITIONING_AUTO
-		_bold_font = sf
+		_bold_font = _load_bundled_font(FONT_SANS_BOLD_PATH)
+		if _bold_font == null:
+			var sf := SystemFont.new()
+			sf.font_names = PackedStringArray(["Inter", "SF Pro Display", "Segoe UI", "Helvetica Neue", "Arial", "sans-serif"])
+			sf.font_weight = 700
+			sf.antialiasing = TextServer.FONT_ANTIALIASING_GRAY
+			sf.generate_mipmaps = true
+			sf.hinting = TextServer.HINTING_LIGHT
+			sf.subpixel_positioning = TextServer.SUBPIXEL_POSITIONING_AUTO
+			_bold_font = sf
 	return _bold_font
 
 
 static func regular_font() -> Font:
 	if _regular_font == null:
-		var sf := SystemFont.new()
-		sf.font_names = PackedStringArray(["Inter", "SF Pro Text", "Segoe UI", "Helvetica Neue", "Arial", "sans-serif"])
-		sf.font_weight = 400
-		sf.antialiasing = TextServer.FONT_ANTIALIASING_GRAY
-		sf.generate_mipmaps = true
-		sf.hinting = TextServer.HINTING_LIGHT
-		sf.subpixel_positioning = TextServer.SUBPIXEL_POSITIONING_AUTO
-		_regular_font = sf
+		_regular_font = _load_bundled_font(FONT_SANS_REG_PATH)
+		if _regular_font == null:
+			var sf := SystemFont.new()
+			sf.font_names = PackedStringArray(["Inter", "SF Pro Text", "Segoe UI", "Helvetica Neue", "Arial", "sans-serif"])
+			sf.font_weight = 400
+			sf.antialiasing = TextServer.FONT_ANTIALIASING_GRAY
+			sf.generate_mipmaps = true
+			sf.hinting = TextServer.HINTING_LIGHT
+			sf.subpixel_positioning = TextServer.SUBPIXEL_POSITIONING_AUTO
+			_regular_font = sf
 	return _regular_font
+
+
+static func mono_font() -> Font:
+	if _mono_font == null:
+		_mono_font = _load_bundled_font(FONT_MONO_REG_PATH)
+		if _mono_font == null:
+			var sf := SystemFont.new()
+			sf.font_names = PackedStringArray(["JetBrains Mono", "SF Mono", "Menlo", "Consolas", "monospace"])
+			sf.font_weight = 400
+			sf.antialiasing = TextServer.FONT_ANTIALIASING_GRAY
+			sf.generate_mipmaps = true
+			sf.hinting = TextServer.HINTING_LIGHT
+			_mono_font = sf
+	return _mono_font
+
+
+static func mono_bold_font() -> Font:
+	if _mono_bold_font == null:
+		_mono_bold_font = _load_bundled_font(FONT_MONO_BOLD_PATH)
+		if _mono_bold_font == null:
+			_mono_bold_font = mono_font()
+	return _mono_bold_font
+
+
+static func apply_mono(ctrl: Control, bold: bool = false) -> void:
+	if ctrl == null:
+		return
+	var f: Font = mono_bold_font() if bold else mono_font()
+	if ctrl is RichTextLabel:
+		ctrl.add_theme_font_override("normal_font", f)
+		ctrl.add_theme_font_override("bold_font", mono_bold_font())
+	else:
+		ctrl.add_theme_font_override("font", f)
 
 
 static func apply_bold(ctrl: Control) -> void:

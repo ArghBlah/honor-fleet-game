@@ -402,6 +402,7 @@ func _show_enemy_demand_dialog(who: String, personality_label: String) -> void:
 	if str(g.state) == "exec":
 		_enemy_demand_prev_state = "exec"
 		g.state = "pause"
+		g.pause_reason = "surrender demand"
 	else:
 		_enemy_demand_prev_state = ""
 	if enemy_demand_dialog == null or not is_instance_valid(enemy_demand_dialog):

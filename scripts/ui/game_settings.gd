@@ -16,9 +16,9 @@ const DEFAULT_CHATTER_CALLOUTS := true
 const DEFAULT_CHATTER_SFX := true
 const DEFAULT_MAP_PRESET := "clean"
 const VALID_MAP_PRESETS := ["clean", "minimal", "full"]
-const DEFAULT_UI_PALETTE := "manticore"
+const DEFAULT_UI_PALETTE := "frontier"
 const DEFAULT_SHIP_CAD := true
-const DEFAULT_SHIP_RENDER_MODE := "cad"
+const DEFAULT_SHIP_RENDER_MODE := "sprite"
 const VALID_SHIP_RENDER_MODES := ["cad", "sprite", "legacy"]
 const DEFAULT_BACKDROP_INTENSITY := "standard"
 const VALID_BACKDROP_INTENSITIES := ["subtle", "standard", "vivid"]
@@ -109,6 +109,7 @@ static func load_settings() -> void:
 	_chatter_sfx = bool(raw_csfx) if typeof(raw_csfx) == TYPE_BOOL else DEFAULT_CHATTER_SFX
 	var raw_mp := str(d.get("map_preset", DEFAULT_MAP_PRESET)).strip_edges().to_lower()
 	_map_preset = raw_mp if raw_mp in VALID_MAP_PRESETS else DEFAULT_MAP_PRESET
+	var saved_ver: int = int(d.get("version", 0))
 	_ui_palette = CicThemeType.sanitize_palette(str(d.get("ui_palette", DEFAULT_UI_PALETTE)))
 	_hotkeys = HotkeyConfigType.sanitize_bindings(d.get("hotkeys", {}))
 	_custom_formation_presets = _sanitize_formation_presets(d.get("formation_presets", []))
@@ -121,9 +122,16 @@ static func load_settings() -> void:
 	if raw_srm in VALID_SHIP_RENDER_MODES:
 		_ship_render_mode = raw_srm
 	else:
-		_ship_render_mode = "cad" if _ship_cad_enabled else "legacy"
+		_ship_render_mode = DEFAULT_SHIP_RENDER_MODE if _ship_cad_enabled else "legacy"
 	var raw_bi := str(d.get("backdrop_intensity", DEFAULT_BACKDROP_INTENSITY)).strip_edges().to_lower()
 	_backdrop_intensity = raw_bi if raw_bi in VALID_BACKDROP_INTENSITIES else DEFAULT_BACKDROP_INTENSITY
+	# One-time migration to v13 Frontier CIC Slate palette & starkly lit top-down ship sprites
+	if saved_ver < 13:
+		_ui_palette = DEFAULT_UI_PALETTE
+		_ship_render_mode = DEFAULT_SHIP_RENDER_MODE
+		CicThemeType.set_active_palette(_ui_palette)
+		save_settings()
+		return
 	CicThemeType.set_active_palette(_ui_palette)
 
 
@@ -136,7 +144,7 @@ static func save_settings() -> bool:
 	if _dispatch_filters.is_empty():
 		_dispatch_filters = DEFAULT_DISPATCH_FILTERS.duplicate()
 	f.store_string(JSON.stringify({
-		"version": 12,
+		"version": 13,
 		"text_scale": _text_scale,
 		"sfx_volume": _sfx_volume,
 		"chatter_callouts": _chatter_callouts,

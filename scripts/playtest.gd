@@ -12,6 +12,8 @@ const DeploymentZoneType = preload("res://scripts/combat/deployment_zone.gd")
 const TimelineStripType = preload("res://scripts/ui/timeline_strip.gd")
 const ReadoutStripType = preload("res://scripts/ui/readout_strip.gd")
 const FleetRosterType = preload("res://scripts/ui/fleet_roster.gd")
+const FleetSilhouetteDockType = preload("res://scripts/ui/fleet_silhouette_dock.gd")
+const TacticalRadarType = preload("res://scripts/ui/tactical_radar.gd")
 const CampaignStateType = preload("res://scripts/campaign_state.gd")
 const ShipCardType = preload("res://scripts/ui/ship_card.gd")
 const SalvoCardType = preload("res://scripts/ui/salvo_card.gd")
@@ -193,7 +195,7 @@ const SPEED_KNEE := 2.0          # HOUSE: turn rate halves at this speed (hexes 
 const MISSILE_SPEED := 6.0
 const BALLISTIC_LAUNCH_SPEED := 3.0 # Ejection/coast speed relative to launching ship       # HOUSE: hexes per second (about 4x the fastest ship)
 const DEFAULT_START_RANGE := 200.0   # hexes between the two sides at the start, unless the deployment screen sets another
-const ZOOM_MAX := 60.0          # Build 79: was 12; zoom in close enough to see the hulls
+const ZOOM_MAX := 240.0         # Build 240: deep tactical close-up zoom for hull turrets & missile launches
 const ZOOM_MIN := 0.03   # Build 86: the map edge is 24 starting distances across; zoom out far enough to see it all
 const AI_SALVO_TIMES := [0.0, 4.0, 8.0] # HOUSE: Chanson firing opportunities per cycle
 const FIRE_SPREAD_SHARE := 0.3          # HOUSE (Build 68): a group volley aims to destroy at least 30% of the enemy group
@@ -228,7 +230,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "239"
+const BUILD_LABEL := "240"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -366,7 +368,8 @@ var formation_spacing_spin: SpinBox
 var formation_preset_btn: MenuButton
 var missiles: Array = []
 var turn := 1
-var state := "plan"              # "plan", "exec", or "over"
+var state := "plan"              # "plan", "exec", "pause", or "over"
+var pause_reason: String = ""
 var cycle_t := 0.0
 var game_time := 0.0
 var ai_cooldown := 0.0
@@ -582,6 +585,14 @@ var replay_dragging := false
 var replay_reset_camera_btn: Button
 
 var fleet_roster: FleetRosterType
+var fleet_silhouette_dock: FleetSilhouetteDockType
+var tactical_radar: TacticalRadarType
+var orders_drawer_panel: PanelContainer
+var show_intel_overlay: bool = true
+var intel_btn: Button
+var intel_overlay_check: CheckBox
+var intel_briefing_panel: PanelContainer
+var intel_briefing_body: RichTextLabel
 var last_log_label: Label
 var replay_section_panel: PanelContainer
 var cm_section_panel: PanelContainer
@@ -955,6 +966,7 @@ func _make_background() -> void:
 
 
 func _new_game() -> void:
+	pause_reason = ""
 	BattleStateType.reset_host(self)
 	if log_box != null:
 		log_box.clear()
@@ -2452,6 +2464,14 @@ func _over_cmd_panel(p: Vector2) -> bool:
 		return true
 	if copy_btn != null and copy_btn.is_visible_in_tree() and copy_btn.get_global_rect().has_point(global_p):
 		return true
+	if fleet_silhouette_dock != null and fleet_silhouette_dock.is_visible_in_tree() and fleet_silhouette_dock.get_global_rect().has_point(global_p):
+		return true
+	if tactical_radar != null and tactical_radar.is_visible_in_tree() and tactical_radar.get_global_rect().has_point(global_p):
+		return true
+	if intel_briefing_panel != null and intel_briefing_panel.is_visible_in_tree() and intel_briefing_panel.get_global_rect().has_point(global_p):
+		return true
+	if orders_drawer_panel != null and orders_drawer_panel.is_visible_in_tree() and orders_drawer_panel.get_global_rect().has_point(global_p):
+		return true
 	for child in cmd_panel.get_children():
 		if not (child is Control) or not (child as Control).is_visible_in_tree():
 			continue
@@ -2747,6 +2767,7 @@ func _on_copy_messages() -> void:
 func _on_resume() -> void:
 	if state == "pause":
 		state = "exec"
+		pause_reason = ""
 		_log("Turn resumed.")
 		_update_status()
 
@@ -2790,6 +2811,7 @@ func _stop_approach(reason: String, pause_now: bool) -> void:
 	_set_sim_speed(approach_prev_speed)
 	if pause_now and state == "exec":
 		state = "pause"
+		pause_reason = reason
 	_log("[color=#ffd657]Approach to Contact halted: %s.[/color]" % reason)
 	_update_status()
 
@@ -2798,12 +2820,15 @@ func _on_commit() -> void:
 	if state != "plan":
 		return
 	state = "exec"
+	pause_reason = ""
 	# Build 82: every aiming mode ends at the commit (the aiming line used to stay on screen).
 	blind_aiming = false
 	fire_aiming = false
 	probe_aiming = false
 	board_aiming = false
 	move_pending = false
+	if tactical_hud_ops != null:
+		tactical_hud_ops.close_orders_drawer()
 	cycle_t = 0.0
 	event_sample_accum = 0.0
 	cm_decision_accum = CM_DECISION_INTERVAL
@@ -3305,7 +3330,7 @@ func _phase_tiles() -> Array:
 	elif state == "exec":
 		tiles.append({"label": "CYCLE", "value": "%.1f / %.0f s" % [cycle_t, CYCLE_SECONDS]})
 	elif state == "pause":
-		tiles.append({"label": "PAUSED", "value": "countermissile decision", "warn": true})
+		tiles.append({"label": "PAUSED", "value": pause_reason if pause_reason != "" else "paused", "warn": true})
 	return tiles
 
 
@@ -3341,6 +3366,82 @@ func _refresh_roster() -> void:
 		last_roster_rows = rows
 		last_roster_footer = footer_text
 		fleet_roster.set_data(rows, footer_text)
+	_refresh_fleet_silhouette_dock()
+
+
+func _refresh_fleet_silhouette_dock() -> void:
+	if fleet_silhouette_dock == null:
+		return
+	var entries: Array = []
+	for ship in friendlies:
+		var key := str(ship["id"])
+		var d: Dictionary = ship.get("data", {}) as Dictionary
+		var cls_str := str(d.get("type", ""))
+		var tons_v: int = int(ship.get("tons", d.get("tons", 100000)))
+		var h_max: float = maxf(1.0, float(ship.get("hull_max", 1)))
+		var h_frac: float = clampf(float(ship.get("hull", 0)) / h_max, 0.0, 1.0)
+		entries.append({
+			"id": key,
+			"name": str(ship.get("name", "Ship")),
+			"cls": cls_str,
+			"tons": tons_v,
+			"alive": bool(ship.get("alive", true)),
+			"struck": bool(ship.get("struck", false)),
+			"withdrawn": bool(ship.get("withdrawn", false)),
+			"hull_frac": h_frac,
+			"selected": selected_ship == key,
+			"in_group": key in launch_group,
+		})
+	var af: Dictionary = _active_friendly()
+	var vel_val: float = float(Vector2(af.get("vel", Vector2.ZERO)).length()) if not af.is_empty() else 0.0
+	fleet_silhouette_dock.update_fleet(entries, "VEL: %.2f hx/s" % vel_val)
+	_refresh_tactical_radar()
+
+
+func _refresh_tactical_radar() -> void:
+	if tactical_radar == null:
+		return
+	var f_pts: Array = []
+	var sum_pos := Vector2.ZERO
+	var count_f := 0
+	for s in friendlies:
+		if not bool(s.get("alive", false)):
+			continue
+		var p: Vector2 = Vector2(s.get("pos", Vector2.ZERO))
+		sum_pos += p
+		count_f += 1
+		f_pts.append({"pos": p, "selected": str(s.get("id", "")) == selected_ship})
+	var center_w: Vector2 = (sum_pos / float(count_f)) if count_f > 0 else last_mid_world
+	var max_r: float = 120.0
+	for s_f in f_pts:
+		max_r = maxf(max_r, (Vector2((s_f as Dictionary)["pos"]) - center_w).length() * 1.25)
+	var h_pts: Array = []
+	for h in hostiles:
+		if not bool(h.get("alive", false)):
+			continue
+		if not _detected_ship(h):
+			continue
+		var hp: Vector2 = Vector2(h.get("pos", Vector2.ZERO))
+		max_r = maxf(max_r, (hp - center_w).length() * 1.15)
+		h_pts.append({"pos": hp})
+	var t_pts: Array = []
+	if tactical_map_draw_ops != null and tactical_map_draw_ops._terrain_ops != null:
+		var hazards: Array = tactical_map_draw_ops._terrain_ops.get_occluders() if tactical_map_draw_ops._terrain_ops.has_method("get_occluders") else []
+		for hz in hazards:
+			if hz is Dictionary:
+				t_pts.append({"pos": Vector2((hz as Dictionary).get("pos", Vector2.ZERO)), "radius": float((hz as Dictionary).get("radius", 6.0))})
+	var view_rect_w := Rect2()
+	if last_px > 0.001:
+		var w_size: Vector2 = size / last_px
+		view_rect_w = Rect2(last_mid_world - w_size * 0.5, w_size)
+	tactical_radar.update_radar(f_pts, h_pts, t_pts, center_w, clampf(max_r, 120.0, 520.0), view_rect_w)
+
+
+func _pan_camera_to_world(world_pos: Vector2) -> void:
+	cam_follow = false
+	cam_pos = world_pos
+	_refresh_tactical_radar()
+	queue_redraw()
 
 
 # The roster grows with the fleet; past COMPACT_AFTER ships it switches to compact one-line rows.
@@ -3831,6 +3932,7 @@ func _process(delta: float) -> void:
 	if pan != Vector2.ZERO and last_px > 0.0:
 		cam_follow = false
 		cam_pos += pan.normalized() * (PAN_PX_PER_S / last_px) * delta
+		_refresh_tactical_radar()
 		queue_redraw()
 	_flush_log()
 	if replay_mode:
@@ -7360,21 +7462,45 @@ func _resolve_blast(b: Dictionary) -> void:
 	queue_redraw()
 
 
-# A white flash, then an orange fireball and a shock ring that runs out to the 28-hex blast edge.
+# Contained tactile explosion: sharp white-gold core flash, tight incandescent fireball,
+# expanding grey-white dust/vapor puff cloud, and crisp kinetic shockwave ring.
 func _draw_explosions(mid_world: Vector2, mid_screen: Vector2, px: float) -> void:
-	var max_fill_r := minf(size.x, size.y) * 0.45
+	var max_fill_r := minf(size.x, size.y) * 0.42
 	for fx in explosion_effects:
 		var c: Vector2 = mid_screen + (Vector2(fx["pos"]) - mid_world) * px
 		var t := clampf(float(fx["age"]) / float(fx["duration"]), 0.0, 1.0)
 		var edge := ShipExplosionType.BLAST_RADIUS * px
 		var grow := 1.0 - pow(1.0 - t, 3.0)
-		if t < 0.12:
-			draw_circle(c, minf(max_fill_r, lerpf(6.0, 26.0, t / 0.12) * (1.0 + float(fx["heft"]))), Color(1.0, 1.0, 0.9, 1.0 - t / 0.12 * 0.4))
-		var core := clampf(edge * 0.35 * grow, 4.0, max_fill_r)
-		draw_circle(c, core, Color(1.0, 0.55, 0.15, 0.55 * (1.0 - t)))
-		draw_circle(c, core * 0.55, Color(1.0, 0.85, 0.4, 0.6 * (1.0 - t)))
-		draw_arc(c, maxf(6.0, edge * grow), 0.0, TAU, 64, Color(1.0, 0.45, 0.2, 0.85 * (1.0 - t)), 2.5)
-		draw_arc(c, edge, 0.0, TAU, 64, Color(1.0, 0.45, 0.2, 0.25 * (1.0 - t)), 1.0)
+		var heft_f := 1.0 + float(fx["heft"])
+		# 1. Soft expanding dust & vapor cloud puff (persists gently as core fades)
+		var puff_r := clampf(lerpf(8.0, minf(max_fill_r * 0.65, edge * 0.48), grow) * (0.75 + 0.25 * heft_f), 6.0, max_fill_r)
+		var puff_a := 0.24 * sin(t * PI) * (1.0 - t * 0.35)
+		if puff_a > 0.01:
+			draw_circle(c, puff_r, Color(0.68, 0.74, 0.78, puff_a))
+			draw_circle(c + Vector2(puff_r * 0.22, -puff_r * 0.16), puff_r * 0.62, Color(0.58, 0.64, 0.70, puff_a * 0.78))
+		# 2. Sharp incandescent white-gold initial flash
+		if t < 0.18:
+			var flash_k := 1.0 - t / 0.18
+			draw_circle(c, minf(max_fill_r, lerpf(6.0, 28.0, t / 0.18) * heft_f), Color(1.0, 0.98, 0.90, 0.96 * flash_k))
+		# 3. Tight contained amber-orange core fireball + radial armor sparks
+		var core := clampf(edge * 0.26 * grow, 4.5, max_fill_r * 0.55)
+		var core_fade := pow(1.0 - t, 1.40)
+		draw_circle(c, core * 1.45, Color(1.0, 0.44, 0.10, 0.24 * core_fade))
+		draw_circle(c, core, Color(1.0, 0.56, 0.16, 0.62 * core_fade))
+		draw_circle(c, core * 0.52, Color(1.0, 0.94, 0.64, 0.86 * core_fade))
+		var spark_fade := pow(1.0 - t, 1.25)
+		if spark_fade > 0.04:
+			var fx_wpos: Vector2 = Vector2(fx["pos"])
+			var s_seed: float = fx_wpos.x * 0.37 + fx_wpos.y * 0.73
+			for si in range(12):
+				var sa := s_seed + float(si) * (TAU / 12.0) + sin(float(si) * 2.3) * 0.18
+				var sdir := Vector2.from_angle(sa)
+				var s_dist := lerpf(core * 0.4, maxf(14.0, edge * 0.78), grow) * (0.68 + 0.32 * fposmod(float(si) * 0.618, 1.0))
+				var s_len := clampf(6.0 + s_dist * 0.16, 5.0, 16.0) * spark_fade
+				draw_line(c + sdir * maxf(0.0, s_dist - s_len), c + sdir * s_dist, Color(1.0, 0.76, 0.34, 0.88 * spark_fade), 1.35, true)
+		# 4. Crisp shockwave ring & outer blast-radius indicator
+		draw_arc(c, maxf(6.0, edge * grow), 0.0, TAU, 64, Color(1.0, 0.58, 0.26, 0.76 * (1.0 - t)), 1.8, true)
+		draw_arc(c, edge, 0.0, TAU, 64, Color(0.95, 0.48, 0.24, 0.22 * (1.0 - t)), 1.0, true)
 
 
 # ---------- sidewall shimmer and beam muzzle flash (Build 75, section 6e item 10) ----------
@@ -7411,7 +7537,7 @@ func _draw_ew_bursts_pods_and_debris(mid_world: Vector2, mid_screen: Vector2, px
 		if not deb_pts.is_empty():
 			draw_multiline_colors(deb_pts, deb_cols, 1.5)
 	if not escape_pods.is_empty():
-		var pulse := 0.55 + 0.45 * sin(Time.get_ticks_msec() * 0.006)
+		var pulse := 0.55 + 0.45 * sin(game_time * 6.0)
 		var pod_core_pts := PackedVector2Array()
 		var pod_core_cols := PackedColorArray()
 		var pod_halo_pts := PackedVector2Array()
@@ -7466,19 +7592,32 @@ func _ship_screen_half_length(s: Dictionary, pixels: float) -> float:
 	return _ship_half_length(_ship_tons(s), _ship_scale(pixels))
 
 
-# One shimmer drawn on a hull: a flickering pale band standing off the struck flank that lifts away
-# as it fades, or a pale flare over the whole wedge. t runs 0..1 over the effect's life.
+# One shimmer drawn on a hull: layered electric sidewall flare arcs standing off the struck flank
+# that ripple outward as they fade, or a full-wedge plasma flash. t runs 0..1 over the effect's life.
 func _draw_shimmer(side: String, tons: int, centre: Vector2, facing: float, half_len: float, t: float, strength: float) -> void:
-	var fade := (1.0 - t) * strength
-	var flicker := 0.65 + 0.35 * sin(t * 38.0)
+	var fade := pow(maxf(0.0, 1.0 - t), 1.15) * strength
+	var flicker := 0.68 + 0.32 * sin(t * 42.0)
 	if side == "wedge":
-		var band := ShipSilhouetteType.place_points(ShipSilhouetteType.wedge(tons), centre, facing, half_len * (1.15 + 0.1 * t))
-		draw_colored_polygon(band, Color(SHIMMER_COL, 0.3 * fade * flicker))
+		var band := ShipSilhouetteType.place_points(ShipSilhouetteType.wedge(tons), centre, facing, half_len * (1.14 + 0.12 * t))
+		draw_colored_polygon(band, Color(SHIMMER_COL, 0.28 * fade * flicker))
+		draw_polyline(band, Color(0.86, 0.97, 1.0, 0.72 * fade * flicker), maxf(1.6, half_len * 0.06), true)
 		return
 	var flank := 1.0 if side == "starboard" else -1.0
-	var line := ShipSilhouetteType.place_points(ShipSilhouetteType.sidewall_band(tons, flank, 0.15 * t), centre, facing, half_len)
-	draw_polyline(line, Color(SHIMMER_COL, 0.18 * fade), maxf(5.0, half_len * 0.35), true)
-	draw_polyline(line, Color(SHIMMER_COL, 0.85 * fade * flicker), maxf(1.5, half_len * 0.08), true)
+	var line := ShipSilhouetteType.place_points(ShipSilhouetteType.sidewall_band(tons, flank, 0.14 * t), centre, facing, half_len)
+	# Wide ionized bloom + mid electric plasma halo + bright crackling inner filament
+	draw_polyline(line, Color(0.32, 0.82, 1.0, 0.16 * fade), maxf(7.0, half_len * 0.42), true)
+	draw_polyline(line, Color(SHIMMER_COL, 0.34 * fade * flicker), maxf(3.2, half_len * 0.18), true)
+	draw_polyline(line, Color(0.92, 0.98, 1.0, 0.92 * fade * flicker), maxf(1.5, half_len * 0.065), true)
+	# Secondary expanding energy ripple wave
+	var ripple_line := ShipSilhouetteType.place_points(ShipSilhouetteType.sidewall_band(tons, flank, 0.06 + 0.28 * t), centre, facing, half_len)
+	draw_polyline(ripple_line, Color(0.58, 0.92, 1.0, 0.42 * fade * (1.0 - t)), maxf(1.2, half_len * 0.045), true)
+	# Close-zoom tangential sidewall discharge nodes
+	if half_len >= 22.0 and line.size() >= 3:
+		var mid_idx: int = line.size() / 2
+		var mid_pt: Vector2 = line[mid_idx]
+		var glow_r: float = clampf(half_len * 0.11, 2.5, 9.0) * (0.7 + 0.3 * flicker)
+		draw_circle(mid_pt, glow_r * 1.9, Color(0.45, 0.88, 1.0, 0.24 * fade))
+		draw_circle(mid_pt, glow_r * 0.75, Color(0.95, 0.99, 1.0, 0.82 * fade * flicker))
 
 
 # Where a beam volley leaves the shooter's hull on screen. A contact still drawn as a diamond fires
@@ -7493,17 +7632,21 @@ func _muzzle_screen(shooter: Dictionary, target_pos: Vector2, centre: Vector2, f
 	return ShipSilhouetteType.place_points(PackedVector2Array([p]), centre, facing, half_len)[0]
 
 
-# A short white-blue flash with four spikes at the muzzle, over in MUZZLE_FLASH_S.
+# Crisp kinetic turret muzzle light-splash: soft bloom halo, tight white core,
+# directional cross-flare spikes, and brief local hull illumination ring.
 func _draw_muzzle_flash(at: Vector2, age: float, half_len: float) -> void:
 	if age >= MUZZLE_FLASH_S:
 		return
 	var k := 1.0 - age / MUZZLE_FLASH_S
-	var r := maxf(3.0, half_len * 0.3) * (0.6 + 0.4 * k)
-	draw_circle(at, r * 1.8, Color(0.5, 0.85, 1.0, 0.25 * k))
-	draw_circle(at, r * 0.7, Color(1.0, 1.0, 1.0, 0.9 * k))
-	for i in range(4):
-		var dir := Vector2.from_angle(PI / 4.0 + float(i) * PI / 2.0)
-		draw_line(at, at + dir * r * 2.2, Color(0.8, 0.95, 1.0, 0.7 * k), 1.0, true)
+	var r := maxf(3.8, half_len * 0.36) * (0.55 + 0.45 * k)
+	draw_circle(at, r * 3.1, Color(1.0, 0.72, 0.32, 0.20 * k))
+	draw_circle(at, r * 1.7, Color(1.0, 0.90, 0.62, 0.48 * k))
+	draw_circle(at, r * 0.78, Color(1.0, 1.0, 0.96, 0.98 * k))
+	for i in range(8):
+		var dir := Vector2.from_angle(float(i) * (PI * 0.25))
+		var spike_len := r * (3.6 if (i % 2 == 0) else 2.1)
+		var spike_col := Color(1.0, 0.96, 0.84, 0.86 * k) if (i % 2 == 0) else Color(1.0, 0.74, 0.38, 0.66 * k)
+		draw_line(at, at + dir * spike_len, spike_col, 1.5 if (i % 2 == 0) else 1.05, true)
 
 
 func _fire_ecm(ship: Dictionary, missiles_n: int, mql: int, from_point = null) -> Dictionary:
@@ -7972,6 +8115,18 @@ func _refresh_tactical_header() -> void:
 		elif ef == "silesia":
 			e_tag = "SCN"
 	var cycle_num: int = maxi(1, int(floor(game_time / maxf(1.0, CYCLE_SECONDS))) + 1)
+	var sys_title_s: String = ""
+	var date_str_s: String = "1905 PD"
+	if not active_strategic_encounter.is_empty():
+		sys_title_s = str(active_strategic_encounter.get("system_name", active_strategic_encounter.get("system_id", "")))
+		if sys_title_s != "" and not sys_title_s.to_upper().ends_with("SYSTEM"):
+			sys_title_s += " SYSTEM"
+		if strategic_state != null and strategic_state.has_method("date_string"):
+			date_str_s = str(strategic_state.date_string())
+	elif not selected_scenario.is_empty():
+		sys_title_s = str(selected_scenario.get("system", selected_scenario.get("name", "TACTICAL PLOT")))
+	else:
+		sys_title_s = "TACTICAL PLOT"
 	tactical_header.call("update_state", {
 		"state": state,
 		"cycle": cycle_num,
@@ -7987,6 +8142,8 @@ func _refresh_tactical_header() -> void:
 		"preset": map_overlay.preset if map_overlay != null else "clean",
 		"arcs_on": arcs_pinned or (map_overlay != null and map_overlay.layer_enabled("firing_arcs")),
 		"clear_on": clear_view_active,
+		"system_title": sys_title_s,
+		"date_str": date_str_s,
 	})
 
 
@@ -8058,7 +8215,7 @@ func _ship_half_length(tons: int, ship_scale: float) -> float:
 
 # Build 79: ship drawing scale for a zoom (pixels per hex). It grows as you zoom in; the cap was
 # 24 px, now SHIP_SCALE_MAX, so close zoom shows the hulls in detail.
-const SHIP_SCALE_MAX := 160.0
+const SHIP_SCALE_MAX := 380.0
 
 
 func _ship_scale(pixels: float) -> float:

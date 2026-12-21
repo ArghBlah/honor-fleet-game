@@ -13,6 +13,7 @@ const VOICE_POOL_SIZE := 14
 
 const SOUND_KINDS := [
 	"missile_launch",
+	"missile_ripple",
 	"cm_launch",
 	"cm_intercept",
 	"pd_chatter",
@@ -26,6 +27,7 @@ const SOUND_KINDS := [
 	"ship_explode",
 	"sensor_ping",
 	"ui_commit",
+	"ui_click",
 	"pod_roll",
 	"pod_ignite",
 	"qship_unmask",
@@ -48,6 +50,7 @@ const STATION_PITCH := {
 # Minimum milliseconds between repeated plays of the same sound kind (prevents 12v12 clipping).
 const COOLDOWNS_MS := {
 	"missile_launch": 85,
+	"missile_ripple": 95,
 	"cm_launch": 65,
 	"cm_intercept": 65,
 	"pd_chatter": 75,
@@ -61,6 +64,7 @@ const COOLDOWNS_MS := {
 	"ship_explode": 180,
 	"sensor_ping": 200,
 	"ui_commit": 70,
+	"ui_click": 35,
 	"pod_roll": 75,
 	"pod_ignite": 110,
 	"qship_unmask": 160,
@@ -74,6 +78,7 @@ const COOLDOWNS_MS := {
 # Base gain (linear 0..1) per sound kind so capital beams & explosions feel weighty without drowning UI cues.
 const BASE_GAINS := {
 	"missile_launch": 0.48,
+	"missile_ripple": 0.56,
 	"cm_launch": 0.34,
 	"cm_intercept": 0.48,
 	"pd_chatter": 0.68,
@@ -87,6 +92,7 @@ const BASE_GAINS := {
 	"ship_explode": 0.90,
 	"sensor_ping": 0.44,
 	"ui_commit": 0.36,
+	"ui_click": 0.24,
 	"pod_roll": 0.38,
 	"pod_ignite": 0.62,
 	"qship_unmask": 0.70,
@@ -107,6 +113,7 @@ const PRIORITIES := {
 	"beam_graser": 2,
 	"beam_laser": 2,
 	"missile_launch": 2,
+	"missile_ripple": 2,
 	"ew_burst": 2,
 	"sensor_ping": 2,
 	"pod_ignite": 2,
@@ -119,6 +126,7 @@ const PRIORITIES := {
 	"ecm_hum": 1,
 	"ui_commit": 1,
 	"pod_roll": 1,
+	"ui_click": 0,
 	"comms_chirp": 0,
 	"comms_order": 0,
 }
@@ -228,7 +236,7 @@ func play(kind: String, world_pos = null, intensity: float = 1.0, pitch_override
 		voice_started_ms[voice_idx] = now_ms
 	player.stream = streams[kind]
 	player.volume_db = linear_to_db(final_gain)
-	var tight_pitch := kind == "sensor_ping" or kind == "ui_commit" or kind == "qship_unmask" or kind == "comms_chirp" or kind == "comms_order" or kind == "comms_combat" or kind == "comms_warning" or kind == "comms_critical"
+	var tight_pitch := kind == "sensor_ping" or kind == "ui_commit" or kind == "ui_click" or kind == "qship_unmask" or kind == "comms_chirp" or kind == "comms_order" or kind == "comms_combat" or kind == "comms_warning" or kind == "comms_critical"
 	var pitch_spread := 0.015 if tight_pitch else 0.075
 	if pitch_override > 0.0:
 		player.pitch_scale = clampf(pitch_override * rng.randf_range(1.0 - pitch_spread, 1.0 + pitch_spread), 0.75, 1.35)
@@ -350,6 +358,7 @@ static func synth_clip(kind: String) -> AudioStreamWAV:
 		"beam_graser": dur = 1.05
 		"beam_laser": dur = 0.60
 		"missile_launch": dur = 0.56
+		"missile_ripple": dur = 0.72
 		"pod_ignite": dur = 0.78
 		"pod_roll": dur = 0.26
 		"pd_chatter": dur = 0.52
@@ -363,6 +372,7 @@ static func synth_clip(kind: String) -> AudioStreamWAV:
 		"ew_burst": dur = 0.58
 		"sensor_ping": dur = 0.55
 		"ui_commit": dur = 0.12
+		"ui_click": dur = 0.045
 		"qship_unmask": dur = 0.48
 		"comms_chirp": dur = 0.095
 		"comms_order": dur = 0.11
@@ -823,12 +833,43 @@ static func synth_clip(kind: String) -> AudioStreamWAV:
 				var ptt_tail := wn * (1.0 if t >= 0.368 else 0.0) * exp(-tail_t * 140.0) * 0.48
 				val = tanh((carrier + horn + ptt_tail) * 1.32)
 
+			"ui_click":
+				# 0.045s: Crisp CIC tactical console micro-switch snap (2.8 kHz bandpass tick + damped 185 Hz tactile thud).
+				var sv_f := clampf(TAU * 2800.0 * inv_sr, 0.05, 0.82)
+				sv1_low += sv_f * sv1_band
+				var sv_h := wn - sv1_low - 0.35 * sv1_band
+				sv1_band += sv_f * sv_h
+				var snap := sv1_band * exp(-t * 165.0) * 1.35
+				var thud := sin(TAU * lerpf(240.0, 145.0, u) * t) * exp(-t * 95.0) * 0.55
+				val = tanh((snap + thud) * 1.30)
+
+			"missile_ripple":
+				# 0.72s: Staggered 5-tube broadside VLS ignition ripple + sub-bass booster roar + swept plasma rush.
+				var rip_env := 0.0
+				var rip_pop := 0.0
+				var offsets: Array[float] = [0.00, 0.065, 0.135, 0.205, 0.285]
+				for off_t in offsets:
+					if t >= off_t:
+						var dt_r := t - off_t
+						rip_env += minf(1.0, dt_r / 0.010) * exp(-dt_r * 5.2) * 0.42
+						rip_pop += sin(TAU * lerpf(155.0, 58.0, minf(1.0, dt_r * 16.0)) * dt_r) * exp(-dt_r * 34.0) * 0.52
+				var bp_fc := lerpf(680.0, 2350.0, minf(1.0, u * 1.35)) * (1.0 - 0.38 * u)
+				var sv_f := clampf(TAU * clampf(bp_fc, 380.0, 2600.0) * inv_sr, 0.02, 0.80)
+				sv1_low += sv_f * sv1_band
+				var sv_h := (wn * 0.75 + pink * 0.95) - sv1_low - 0.48 * sv1_band
+				sv1_band += sv_f * sv_h
+				var sub_roar := sin(TAU * lerpf(74.0, 42.0, u) * t) * rip_env * 0.65
+				var fade_tail := minf(1.0, (1.0 - u) / 0.14)
+				val = tanh((sv1_band * rip_env * 1.55 + rip_pop + sub_roar) * fade_tail * 1.18)
+
 		buf[i] = val
 
 	# Subtle early-reflection comb delay for acoustic weight on capital weapons, hull impacts, explosions & bulkheads.
 	match kind:
 		"beam_graser":
 			_apply_early_reflections(buf, 18.0, 0.22, 37.0, 0.14)
+		"missile_ripple":
+			_apply_early_reflections(buf, 14.0, 0.18, 28.0, 0.11)
 		"pd_chatter":
 			_apply_early_reflections(buf, 11.0, 0.24, 23.0, 0.14)
 		"ship_explode":

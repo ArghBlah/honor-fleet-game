@@ -117,7 +117,7 @@ static func draw_ship(
 	var xform := Transform2D(Vector2(c * half_len, s * half_len), Vector2(-s * half_len, c * half_len), centre)
 
 	var phase := float(absi(str(ship.get("id", "0")).hash()) % 1000) * 0.017
-	var now_s := float(Time.get_ticks_msec()) * 0.001
+	var now_s: float = float(canvas.get("game_time")) if canvas != null and canvas.get("game_time") != null else 0.0
 	var draw_col := col
 
 	# Phase 2: Damaged hull electrical flicker (< 55% integrity on living ships).

@@ -767,6 +767,7 @@ Captain's decision:" % [str(ship["name"]), str(trader["name"]), finding]
 	g.add_child(inspect_popup)
 	if g.state == "exec":
 		g.state = "pause"
+		g.pause_reason = "merchant inspection"
 	inspect_popup.popup_centered()
 
 
@@ -1021,16 +1022,26 @@ func draw_terrain_and_entities(mid_world: Vector2, mid_screen: Vector2, px: floa
 		var max_r_px := maxf(r_px.x, r_px.y)
 		match kind:
 			"nebula":
+				var alpha_m: float = 0.065 if dens == "dense" else (0.032 if dens == "light" else 0.048)
 				var outer := ScenarioDataType.ellipse_points(c, r_px, rot, 56)
-				var inner := ScenarioDataType.ellipse_points(c, r_px * 0.65, rot, 48)
-				var alpha_m := 0.20 if dens == "dense" else (0.09 if dens == "light" else 0.14)
-				g.draw_colored_polygon(outer, Color(0.55, 0.28, 0.78, alpha_m))
-				g.draw_colored_polygon(inner, Color(0.70, 0.36, 0.94, alpha_m * 0.9))
-				var ring := outer.duplicate()
-				ring.append(outer[0])
-				g.draw_polyline(ring, Color(0.78, 0.52, 1.0, 0.48), 1.4, true)
+				var mid_a := ScenarioDataType.ellipse_points(c + Vector2(r_px.x * 0.06, -r_px.y * 0.04), r_px * 0.84, rot + 0.18, 48)
+				var mid_b := ScenarioDataType.ellipse_points(c + Vector2(-r_px.x * 0.07, r_px.y * 0.05), r_px * 0.66, rot - 0.22, 44)
+				var inner := ScenarioDataType.ellipse_points(c, r_px * 0.44, rot + 0.35, 36)
+				g.draw_colored_polygon(outer, Color(0.24, 0.36, 0.56, alpha_m))
+				g.draw_colored_polygon(mid_a, Color(0.36, 0.28, 0.64, alpha_m * 0.92))
+				g.draw_colored_polygon(mid_b, Color(0.28, 0.48, 0.62, alpha_m * 0.80))
+				g.draw_colored_polygon(inner, Color(0.52, 0.36, 0.78, alpha_m * 0.72))
+				var n_pts: int = outer.size()
+				for ni in range(0, n_pts, 2):
+					var p0: Vector2 = outer[ni]
+					var p1: Vector2 = outer[(ni + 1) % n_pts]
+					g.draw_line(p0, p1, Color(0.58, 0.72, 0.92, 0.28), 1.0, true)
 				var smult := roundi(ScenarioDataType.terrain_sensor_mult("nebula", dens) * 100.0)
-				g.draw_string(font, c + Vector2(-42.0, -r_px.y - 6.0), "%s (%s Nebula · %d%% sens)" % [str(t_item["name"]), dens.capitalize(), smult], HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.84, 0.68, 1.0, 0.88))
+				var n_lbl: String = "%s (%s Nebula · %d%% sens)" % [str(t_item["name"]), dens.capitalize(), smult]
+				var n_sz: Vector2 = font.get_string_size(n_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10)
+				var n_pos: Vector2 = c + Vector2(-n_sz.x * 0.5, -r_px.y - 6.0)
+				g.draw_rect(Rect2(n_pos.x - 4.0, n_pos.y - 11.0, n_sz.x + 8.0, 15.0), Color(0.016, 0.040, 0.062, 0.72), true)
+				g.draw_string(font, n_pos, n_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.76, 0.84, 0.96, 0.84))
 			"asteroid":
 				var a_outer := ScenarioDataType.ellipse_points(c, r_px, rot, 48)
 				var a_inner := ScenarioDataType.ellipse_points(c, r_px * 0.72, rot, 40)
@@ -1191,6 +1202,8 @@ func draw_objectives_hud(font: Font) -> void:
 	action_btn_info = {}
 	back_editor_rect = Rect2()
 	if not is_active() or g.state == "edit_scenario":
+		return
+	if bool(g.get("roster_drawer_collapsed")) and available_interaction().is_empty():
 		return
 	var pal: Dictionary = CicThemeType.palette_def()
 	var c_bg: Color = pal.get("bg_panel", Color(0.05, 0.09, 0.16, 0.90))
