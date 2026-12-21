@@ -782,7 +782,7 @@ static func evaluate_fleet_supply_line(state, flt: Dictionary) -> Dictionary:
 	var in_transit := str(flt.get("transit_to", "")) != ""
 	var convoy_sustained := float(flt.get("convoy_supply_until_day", 0.0)) >= float(state.day_float)
 	var sys: Dictionary = state.systems.get(sid, {})
-	var is_friendly_sys := (not sys.is_empty()) and (str(sys.get("owner", "")) == fac or state.is_system_friendly_port(fac, sid))
+	var is_friendly_sys: bool = (not sys.is_empty()) and (str(sys.get("owner", "")) == fac or bool(state.is_system_friendly_port(fac, sid)))
 	var sys_blockaded := (not sys.is_empty()) and str(sys.get("blockaded_by", "")) != "" and str(sys.get("blockaded_by", "")) != fac
 	var local_depot := int(sys.get("depot_level", 0)) if is_friendly_sys else 0
 	var local_yard := bool(sys.get("shipyard", false)) if is_friendly_sys else false
