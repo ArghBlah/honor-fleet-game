@@ -373,18 +373,23 @@ static func step_days(state, dt_days: float) -> void:
 			state.add_log("FRONTIER EXPANSION: %s completed a Claim Space Station in %s." % [fac_short, str(s["name"])], "info")
 		state.claim_projects.erase(dsid)
 
-	# 2. Periodic Pirate Base raider pack spawning
+	# 2. Periodic Pirate Base raider pack spawning (cap scales dynamically with living pirate dens)
 	var pirate_count := 0
 	for fid in state.fleets.keys():
 		if str((state.fleets[fid] as Dictionary).get("faction", "")) == "pirates":
 			pirate_count += 1
-	if pirate_count < MAX_ACTIVE_PIRATE_FLEETS:
+	var alive_dens := 0
+	for d_sid in state.systems.keys():
+		if bool((state.systems[d_sid] as Dictionary).get("pirate_base_alive", false)):
+			alive_dens += 1
+	var dyn_pirate_cap: int = clampi(alive_dens * 2, 0, MAX_ACTIVE_PIRATE_FLEETS)
+	if pirate_count < dyn_pirate_cap:
 		for sid in state.systems.keys():
 			var s: Dictionary = state.systems[sid]
 			if not bool(s.get("pirate_base_alive", false)):
 				continue
 			s["pirate_spawn_timer"] = float(s.get("pirate_spawn_timer", PIRATE_SPAWN_INTERVAL_DAYS)) - dt_days
-			if float(s["pirate_spawn_timer"]) <= 0.0 and pirate_count < MAX_ACTIVE_PIRATE_FLEETS:
+			if float(s["pirate_spawn_timer"]) <= 0.0 and pirate_count < dyn_pirate_cap:
 				s["pirate_spawn_timer"] = PIRATE_SPAWN_INTERVAL_DAYS + float(state.rng.randf_range(-10.0, 20.0))
 				var pack_n := "Corsair Pack %d" % int(state.next_fleet_id)
 				var p_hulls: Array = PirateOpsType.spawn_tier_hulls(state)

@@ -354,20 +354,50 @@ func _start_strategic_battle(enc: Dictionary) -> void:
 			g.sensor_assets_ops.spawn_persistent_minefields(pers_mfs, str(g.strategic_state.player_faction))
 	for note_line in (carryover.get("summary_notes", PackedStringArray()) as PackedStringArray):
 		g._log(str(note_line))
-	# Build 233: Phase 3 — Apply 3-Tier Surprise Posture (At Ease orbital/cruise spawns) & Hyper-Drop Turn-1 exit catch
+	# Build 233 / Build 241: Symmetric 3-Tier Surprise Posture, Crossing-the-T Flanking & Enemy Ambush Handoff
 	var surprise_tier: String = str(enc.get("surprise_tier", "prepared"))
 	var is_caught: bool = bool(enc.get("caught_off_guard", false))
-	if not is_caught and (surprise_tier == "unaware" or surprise_tier == "alerted"):
-		var s_rng := RandomNumberGenerator.new()
-		s_rng.seed = hash("surprise:%s:%d" % [str(enc.get("system_id", "")), g.hostiles.size()])
-		var f_cent := Vector2.ZERO
-		var f_cnt := 0
-		for fs_i in g.friendlies:
-			if bool((fs_i as Dictionary).get("alive", false)):
-				f_cent += Vector2((fs_i as Dictionary)["pos"])
-				f_cnt += 1
-		if f_cnt > 0:
-			f_cent /= float(f_cnt)
+	var ambush_geom: String = str(enc.get("ambush_geometry", "head_on"))
+	var s_rng := RandomNumberGenerator.new()
+	s_rng.seed = hash("surprise:%s:%d:%d" % [str(enc.get("system_id", "")), g.friendlies.size(), g.hostiles.size()])
+	var f_cent := Vector2.ZERO
+	var f_cnt := 0
+	for fs_i in g.friendlies:
+		if bool((fs_i as Dictionary).get("alive", false)):
+			f_cent += Vector2((fs_i as Dictionary)["pos"])
+			f_cnt += 1
+	if f_cnt > 0:
+		f_cent /= float(f_cnt)
+	var h_cent := Vector2.ZERO
+	var h_cnt := 0
+	for hs_c in g.hostiles:
+		if bool((hs_c as Dictionary).get("alive", false)):
+			h_cent += Vector2((hs_c as Dictionary)["pos"])
+			h_cnt += 1
+	if h_cnt > 0:
+		h_cent /= float(h_cnt)
+	if is_caught:
+		# Enemy ambushed the player: friendly task force caught off-axis in cruise posture scrambling to action stations
+		var f_idx_c := 0
+		for fs_c in g.friendlies:
+			var fcd: Dictionary = fs_c as Dictionary
+			if not bool(fcd.get("alive", false)):
+				continue
+			var to_enemy_ang: float = (h_cent - Vector2(fcd["pos"])).angle()
+			var off_sign_c: float = 1.0 if (f_idx_c % 2 == 0) else -1.0
+			fcd["heading"] = to_enemy_ang + off_sign_c * deg_to_rad(s_rng.randf_range(45.0, 85.0))
+			fcd["vel"] = Vector2(fcd.get("vel", Vector2.ZERO)) * 0.55
+			fcd["alert"] = "high"
+			f_idx_c += 1
+		# Hostile ambushers start pre-aligned broadside-on along the ambush vector
+		var amb_broadside: float = (f_cent - h_cent).angle() + PI * 0.5
+		for hs_a in g.hostiles:
+			var had: Dictionary = hs_a as Dictionary
+			if not bool(had.get("alive", false)):
+				continue
+			had["heading"] = amb_broadside
+		g._log("[color=#ff6666]AMBUSHED — CAUGHT OFF GUARD:[/color] Enemy task force closed on a flanking vector (%s)." % str(enc.get("caught_off_guard_reason", "unexpected contact")))
+	elif surprise_tier == "unaware" or surprise_tier == "alerted":
 		# Check for a hostile/neutral station anchor to orbit when At Ease
 		var station_anchor := Vector2.ZERO
 		var has_station_anchor := false
@@ -401,12 +431,25 @@ func _start_strategic_battle(enc: Dictionary) -> void:
 				hs_d["heading"] = to_player_ang + off_sign2 * deg_to_rad(s_rng.randf_range(40.0, 75.0))
 				hs_d["vel"] = Vector2(hs_d.get("vel", Vector2.ZERO)) * 0.60
 			h_idx_s += 1
+		# Translate 4X crossing-the-T / flanking approach into pre-aligned broadside posture & tighter opening range
+		if ambush_geom == "crossing_t":
+			var p_to_h: Vector2 = h_cent - f_cent
+			var broad_ang: float = p_to_h.angle() + PI * 0.5
+			var close_shift: Vector2 = p_to_h * (0.12 if surprise_tier == "unaware" else 0.05)
+			for fs_t in g.friendlies:
+				var ftd: Dictionary = fs_t as Dictionary
+				if not bool(ftd.get("alive", false)):
+					continue
+				ftd["pos"] = Vector2(ftd["pos"]) + close_shift
+				ftd["heading"] = broad_ang
 		if surprise_tier == "unaware":
 			g.ai_search_point = Vector2(s_rng.randf_range(-160.0, 160.0), s_rng.randf_range(-140.0, 140.0))
 			var loc_txt := "in relaxed station orbit" if has_station_anchor else "in relaxed cruise formation"
-			g._log("[color=#66ff99]SURPRISE — ENEMY AT EASE:[/color] Hostile task force caught %s (%s)." % [loc_txt, str(enc.get("surprise_reason", "stealth approach"))])
+			var geom_txt := " — task force crossing the T in broadside posture" if ambush_geom == "crossing_t" else ""
+			g._log("[color=#66ff99]SURPRISE — ENEMY AT EASE:[/color] Hostile task force caught %s%s (%s)." % [loc_txt, geom_txt, str(enc.get("surprise_reason", "stealth approach"))])
 		else:
-			g._log("[color=#ffd657]PARTIAL SURPRISE:[/color] Enemy squadron scrambling to action stations (%s)." % str(enc.get("surprise_reason", "flank approach")))
+			var geom_txt2 := " (flanking broadside alignment)" if ambush_geom == "crossing_t" else ""
+			g._log("[color=#ffd657]PARTIAL SURPRISE:[/color] Enemy squadron scrambling to action stations%s (%s)." % [geom_txt2, str(enc.get("surprise_reason", "flank approach"))])
 	if bool(enc.get("micro_drop_penalty", false)):
 		var md_rng := RandomNumberGenerator.new()
 		md_rng.seed = hash("micro_drop:%s:%d" % [str(enc.get("system_id", "")), g.friendlies.size()])

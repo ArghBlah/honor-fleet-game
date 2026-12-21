@@ -198,9 +198,22 @@ static func pick_pirate_target(state, flt: Dictionary, nbs: Array) -> String:
 			if fp > 0.0 and fp < pir_pwr * 0.65:
 				weak_naval_present = true
 
-		# Fortified major shipyards deter pirates
+		# Fortified major shipyards & core capitals strongly deter frontier corsairs
 		if bool(ts.get("shipyard", false)):
 			score -= 35.0
+		if towner != "" and state.empires.has(towner) and str((state.empires[towner] as Dictionary).get("capital", "")) == tid:
+			score -= 55.0
+		# Anti-dogpile: spread pirate pressure across frontier lanes instead of clumping in one system
+		var my_flt_id: String = str(flt.get("id", ""))
+		for pf_k in state.fleets.keys():
+			if str(pf_k) == my_flt_id:
+				continue
+			var pfd: Dictionary = state.fleets[pf_k] as Dictionary
+			if str(pfd.get("faction", "")) != "pirates":
+				continue
+			if str(pfd.get("system_id", "")) == tid or str(pfd.get("transit_to", "")) == tid:
+				score -= 28.0
+				break
 		if enemy_pwr > pir_pwr * 1.10:
 			score -= 45.0
 		elif weak_naval_present and enemy_pwr <= pir_pwr * 0.80:
@@ -256,7 +269,23 @@ static func pick_pirate_target(state, flt: Dictionary, nbs: Array) -> String:
 			top_cands.append(str(sc["tid"]))
 	if top_cands.is_empty():
 		return str((nbs[0] as Dictionary).get("to", ""))
-	return str(top_cands[int(state.rng.randi_range(0, top_cands.size() - 1))])
+	var chosen_tid: String = str(top_cands[int(state.rng.randi_range(0, top_cands.size() - 1))])
+	# ONI early warning when a pirate raider vectors toward a player convoy or unescorted player system
+	if chosen_tid != "" and state.systems.has(chosen_tid) and str(flt.get("oni_warn_sys", "")) != chosen_tid:
+		var c_sys: Dictionary = state.systems[chosen_tid] as Dictionary
+		var p_fac: String = str(state.player_faction)
+		var threatens_p_convoy: bool = false
+		for cid_w in state.convoys.keys():
+			var cw: Dictionary = state.convoys[cid_w] as Dictionary
+			if str(cw.get("faction", "")) == p_fac and (str(cw.get("system_id", "")) == chosen_tid or str(cw.get("transit_to", "")) == chosen_tid):
+				threatens_p_convoy = true
+				break
+		var threatens_p_sys: bool = (str(c_sys.get("owner", "")) == p_fac)
+		if threatens_p_convoy or threatens_p_sys:
+			flt["oni_warn_sys"] = chosen_tid
+			var reason_w: String = "convoy lane" if threatens_p_convoy else "frontier depot"
+			state.add_log("ONI PIRATE WARNING: Raider %s vectoring toward %s (threatens %s)!" % [str(flt.get("name", "Corsair Pack")), str(c_sys.get("name", chosen_tid)), reason_w], "alert")
+	return chosen_tid
 
 
 # --- 2. BLACK MARKET BOOTY & PURCHASES ---

@@ -2031,6 +2031,9 @@ func _check_system_encounter(sys_id: String, prebuilt_here = null) -> Dictionary
 			if terrain_masked:
 				parts_sr.append(tm_reason)
 			surprise_reason = "%s yielded partial surprise — enemy scrambling to stations." % " + ".join(parts_sr)
+		var approach_ang: float = (h_pos_e - p_pos_e).angle() if p_pos_e.distance_squared_to(h_pos_e) > 0.01 else 0.0
+		var lead_ev: String = str(pf.get("entry_vector", "direct"))
+		var ambush_geom: String = "flanked" if caught_off_guard else ("crossing_t" if (surprise_tier == "unaware" or any_flank) else "head_on")
 		pending_encounter = {
 			"system_id": sys_id,
 			"qship_ambush": qship_ambush,
@@ -2051,6 +2054,9 @@ func _check_system_encounter(sys_id: String, prebuilt_here = null) -> Dictionary
 			"micro_drop_flash": micro_drop_flash,
 			"micro_drop_penalty": micro_drop_penalty,
 			"terrain_masked": terrain_masked,
+			"approach_angle": approach_ang,
+			"entry_vector": lead_ev,
+			"ambush_geometry": ambush_geom,
 		}
 		return pending_encounter
 	# AI vs AI / AI vs Pirate instant auto-resolve once fleets close within contact range
