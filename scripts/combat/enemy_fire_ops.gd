@@ -17,6 +17,53 @@ var g: Control
 func _init(host: Control) -> void:
 	g = host
 
+# Build 243: Faction & captain-personality tactical doctrine profile for SITS AI.
+func _ai_doctrine(s: Dictionary) -> Dictionary:
+	var fac: String = str(s.get("faction", "")).to_lower()
+	if fac == "" and typeof(g.active_strategic_encounter) == TYPE_DICTIONARY and not (g.active_strategic_encounter as Dictionary).is_empty():
+		fac = str((g.active_strategic_encounter as Dictionary).get("hostile_faction", "")).to_lower()
+	var hold_mult: float = 1.0
+	var spread_share: float = float(g.FIRE_SPREAD_SHARE)
+	var hold_thrust: float = float(g.AI_HOLD_THRUST)
+	var retreat_hp: float = 0.30
+	var prefer_crippled: bool = false
+	if fac.contains("manticore") or fac == "rmn":
+		hold_mult = 1.22
+		spread_share = 0.65
+		hold_thrust = 0.55
+		retreat_hp = 0.34
+	elif fac.contains("haven") or fac == "prn":
+		hold_mult = 0.80
+		spread_share = 0.88
+		hold_thrust = 0.90
+		retreat_hp = 0.24
+	elif fac.contains("andermani") or fac == "ian":
+		hold_mult = 0.96
+		spread_share = 0.78
+		hold_thrust = 0.75
+		retreat_hp = 0.28
+	elif fac.contains("pirate") or fac.contains("silesia") or fac.contains("corsair"):
+		hold_mult = 1.12
+		spread_share = 0.92
+		hold_thrust = 0.65
+		retreat_hp = 0.45
+		prefer_crippled = true
+	var cap_d: Dictionary = s.get("captain", {}) as Dictionary
+	var pers: String = str(cap_d.get("personality", "steady"))
+	if pers == "hardline" or pers == "glory" or pers == "aggressive":
+		hold_mult = maxf(0.62, hold_mult - 0.12)
+		retreat_hp = maxf(0.16, retreat_hp - 0.06)
+	elif pers == "cautious" or pers == "compassionate":
+		hold_mult += 0.14
+		retreat_hp = minf(0.55, retreat_hp + 0.08)
+	return {
+		"hold_mult": hold_mult,
+		"spread_share": spread_share,
+		"hold_thrust": hold_thrust,
+		"retreat_hp": retreat_hp,
+		"prefer_crippled": prefer_crippled,
+	}
+
 # Best single-salvo tube count an enemy ship can bring to bear (Build 90, Option 1: no artificial 10-missile cap).
 func _ai_salvo_cap(s: Dictionary, target_pos: Vector2 = Vector2.INF) -> int:
 	var surviving = int(g._effective_launcher_boxes(s).size())
@@ -62,14 +109,23 @@ func _ai_spread_fire() -> void:
 			known.append(f)
 	if volley.size() < 2 or known.size() < 2:
 		return
+	var lead_doc: Dictionary = _ai_doctrine((volley[0] as Dictionary)["ship"] as Dictionary)
 	var chosen = g._ship(str(g.commander_plan.get("focus_id", "")))
+	if bool(lead_doc.get("prefer_crippled", false)):
+		# Raiders & pirates opportunistically focus the most damaged detected target
+		var weakest_hp: float = 2.0
+		for kf in known:
+			var khp: float = float(g._health_fraction(kf as Dictionary))
+			if khp < weakest_hp:
+				weakest_hp = khp
+				chosen = kf as Dictionary
 	if chosen.is_empty() or not bool(chosen["alive"]):
 		var best_pick = ""
 		for pick in picks.keys():
 			if best_pick == "" or int(picks[pick]) > int(picks[best_pick]):
 				best_pick = str(pick)
 		chosen = g._ship(best_pick)
-	var plan = g._spread_fire(volley, known, chosen, g.FIRE_SPREAD_SHARE)
+	var plan = g._spread_fire(volley, known, chosen, float(lead_doc.get("spread_share", g.FIRE_SPREAD_SHARE)))
 	if plan.is_empty():
 		return
 	var pairs = PackedStringArray()
@@ -103,6 +159,11 @@ func _ai_best_heading(ship: Dictionary, at: Vector2) -> Dictionary:
 		total += 1
 	var dummy := {"pos": at}
 	var current := float(ship["facing"])
+	var to_at_ang: float = (at - Vector2(ship["pos"])).angle()
+	var sw_lost_d: Dictionary = ship.get("sidewall_lost", {}) as Dictionary
+	var port_lost: int = int(sw_lost_d.get("port", 0))
+	var stbd_lost: int = int(sw_lost_d.get("starboard", 0))
+	var best_score := -9999.0
 	var best_count := -1
 	var best_turn := INF
 	var best := current
@@ -112,8 +173,15 @@ func _ai_best_heading(ship: Dictionary, at: Vector2) -> Dictionary:
 		for mount in per_mount.keys():
 			if g._mount_bears_at(ship, str(mount), dummy, heading):
 				count += int(per_mount[mount])
+		# Prefer presenting the fresher, less-damaged sidewall toward the enemy on equal or near-equal broadsides
+		var rel_ang: float = wrapf(to_at_ang - heading, -PI, PI)
+		var sw_pen: float = 0.0
+		if absf(rel_ang) > 0.35 and absf(rel_ang) < PI - 0.35:
+			sw_pen = float(stbd_lost if rel_ang > 0.0 else port_lost) * 0.65
+		var h_score: float = float(count) - sw_pen
 		var turn_amount := absf(wrapf(heading - current, -PI, PI))
-		if count > best_count or (count == best_count and turn_amount < best_turn):
+		if h_score > best_score + 0.01 or (absf(h_score - best_score) <= 0.01 and turn_amount < best_turn):
+			best_score = h_score
 			best_count = count
 			best_turn = turn_amount
 			best = heading
@@ -164,9 +232,13 @@ func _ai_plan(ai: Dictionary) -> void:
 		return
 	ai["ai_target_id"] = str(target["id"])
 	# Steering goes for where the enemy believes the target is (it may be hiding or lost).
+	var doc: Dictionary = _ai_doctrine(ai)
 	var believed = g._ai_believed_pos(target)
 	var range_to_target: float = Vector2(ai["pos"]).distance_to(believed)
 	ai["coast"] = false
+	if not bool(ai.get("ai_withdraw", false)) and float(g._health_fraction(ai)) <= float(doc.get("retreat_hp", 0.30)):
+		ai["ai_withdraw"] = true
+		g._log("[color=#ff9070]%s breaks off under heavy damage to preserve its hull.[/color]" % g._shown_name(ai))
 	if bool(ai.get("ai_withdraw", false)):
 		# Badly hurt: turn away at full thrust; keep countermissiles for self-defence, fire no salvos.
 		ai["plan_facing"] = (Vector2(ai["pos"]) - believed).angle()
@@ -174,9 +246,10 @@ func _ai_plan(ai: Dictionary) -> void:
 		return
 	ai["ai_bs_count"] = 0
 	if str(ai.get("ai_escort_of", "")) == "" and g._formation_of(ai).is_empty():
-		# Escorts are steered every tick by _ai_steer; everyone else closes, then eases off inside hold range.
+		# Escorts are steered every tick by _ai_steer; everyone else closes to doctrinal hold range.
+		var doc_hold_range: float = float(g.AI_HOLD_RANGE) * float(doc.get("hold_mult", 1.0))
 		ai["plan_facing"] = (believed - Vector2(ai["pos"])).angle()
-		ai["plan_thrust"] = 1.0 if range_to_target > g.AI_HOLD_RANGE else g.AI_HOLD_THRUST
+		ai["plan_thrust"] = 1.0 if range_to_target > doc_hold_range else float(doc.get("hold_thrust", g.AI_HOLD_THRUST))
 		# Build 83: close enough to shoot, the captain turns broadside and coasts (as the player's Broadside does).
 		var setup := _ai_broadside_setup(ai, target, range_to_target)
 		if bool(setup["active"]):

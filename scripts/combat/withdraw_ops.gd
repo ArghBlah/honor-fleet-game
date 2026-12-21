@@ -282,6 +282,14 @@ func _ai_consider_withdraw() -> void:
 	var personality := str(decider.get("captain", {}).get("personality", "steady"))
 	var chance := (AI_MAX_RATIO - ratio) * AI_RATIO_SLOPE + (1.0 - float(able) / float(living.size())) * AI_CRIPPLED_WEIGHT
 	chance += float(AI_PERSONALITY.get(personality, 0))
+	# Build 243: Pirates/raiders disengage sooner to preserve ships; Havenite battle lines hold longer
+	var h_fac_w: String = str(decider.get("faction", "")).to_lower()
+	if h_fac_w == "" and typeof(g.active_strategic_encounter) == TYPE_DICTIONARY and not (g.active_strategic_encounter as Dictionary).is_empty():
+		h_fac_w = str((g.active_strategic_encounter as Dictionary).get("hostile_faction", "")).to_lower()
+	if h_fac_w.contains("pirate") or h_fac_w.contains("silesia") or h_fac_w.contains("corsair"):
+		chance += 18.0
+	elif h_fac_w.contains("haven") or h_fac_w == "prn":
+		chance -= 10.0
 	if chance <= 0.0:
 		return
 	var roll := randi_range(1, 100)
