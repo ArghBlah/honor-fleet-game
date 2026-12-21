@@ -1794,17 +1794,19 @@ func _run_monthly_tick() -> void:
 						"station_name": str(dock_i.get("name", "Neutral Station")),
 					}
 			continue
-		var is_yard := bool(sys.get("shipyard", false))
-		var sup_rep_m := float(sup_i.get("repair_mult", 1.0))
-		var sup_rearm_m := float(sup_i.get("rearm_mult", 1.0))
-		var rearm_rate := (60.0 if is_yard else 35.0) * sup_rearm_m
+		var is_yard: bool = bool(sys.get("shipyard", false))
+		var sup_rep_m: float = float(sup_i.get("repair_mult", 1.0))
+		var sup_rearm_m: float = float(sup_i.get("rearm_mult", 1.0))
+		var rush_on: bool = bool(flt.get("emergency_turnaround", false))
+		var rearm_rate: float = (60.0 if is_yard else 35.0) * sup_rearm_m * (1.60 if rush_on else 1.0)
+		var patch_spares: int = 8 if rush_on else 5
 		for sh in (flt["ships"] as Array):
 			var sh_d: Dictionary = sh
 			# Shipyards perform continuous daily drydock repairs in BuShipsType.step_days();
 			# non-shipyard friendly stations perform supply-line-scaled field patches.
-			if not is_yard and not bool(sh_d.get("refitting", false)) and not bool(sh_d.get("mothballed", false)) and float(sh_d["hull_pct"]) < 100.0 and int(emp["spares"]) >= 5:
-				sh_d["hull_pct"] = minf(100.0, float(sh_d["hull_pct"]) + 8.0 * sup_rep_m)
-				emp["spares"] = maxi(0, int(emp["spares"]) - 5)
+			if not is_yard and not bool(sh_d.get("refitting", false)) and not bool(sh_d.get("mothballed", false)) and float(sh_d["hull_pct"]) < 100.0 and int(emp["spares"]) >= patch_spares:
+				sh_d["hull_pct"] = minf(100.0, float(sh_d["hull_pct"]) + 8.0 * sup_rep_m * (1.50 if rush_on else 1.0))
+				emp["spares"] = maxi(0, int(emp["spares"]) - patch_spares)
 			var ord := BuLogType.ensure_ship_ordnance(self, sh_d, flt_fac)
 			var cap_s := BuLogType.ship_magazine_capacity(self, sh_d)
 			var cur_m := MissileTypesType.total_stocks(ord)

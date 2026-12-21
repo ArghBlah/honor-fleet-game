@@ -178,6 +178,7 @@ var fleet_entry_row: HBoxContainer
 var fleet_entry_option: OptionButton
 var fleet_silent_btn: Button
 var fleet_convoy_btn: Button
+var fleet_turnaround_btn: Button
 var fleet_reorg_btn: Button
 var fleet_qship_btn: Button
 var fleet_mission_box: VBoxContainer
@@ -1181,6 +1182,18 @@ func _build_hud() -> void:
 			_open_convoy_modal(selected_fleet_id, "")
 	)
 	fleet_detail_box.add_child(fleet_convoy_btn)
+	fleet_turnaround_btn = Button.new()
+	fleet_turnaround_btn.text = "Emergency Turnaround (Rush Refit)"
+	fleet_turnaround_btn.tooltip_text = "Accelerate drydock repairs (+75%%) and magazine replenishment (+60%%) at 1.5x Spares cost and -12 readiness."
+	fleet_turnaround_btn.pressed.connect(func() -> void:
+		if state != null and selected_fleet_id != "" and state.fleets.has(selected_fleet_id):
+			var flt_t: Dictionary = state.fleets[selected_fleet_id]
+			var res: Dictionary = BuShipsType.toggle_emergency_turnaround(state, flt_t)
+			_show_toast(str(res.get("msg", "")), Color(1.0, 0.78, 0.32) if bool(res.get("ok", false)) else Color(1.0, 0.45, 0.40))
+			_refresh_inspector()
+	)
+	fleet_turnaround_btn.visible = false
+	fleet_detail_box.add_child(fleet_turnaround_btn)
 
 	var flt_btn_row := HBoxContainer.new()
 	flt_btn_row.add_theme_constant_override("separation", 6)
@@ -2549,6 +2562,9 @@ func refresh_cic_theme() -> void:
 	if fleet_convoy_btn != null:
 		fleet_convoy_btn.add_theme_stylebox_override("normal", CicThemeType.make_button_style("normal", true))
 		fleet_convoy_btn.add_theme_color_override("font_color", sec)
+	if fleet_turnaround_btn != null:
+		fleet_turnaround_btn.add_theme_stylebox_override("normal", CicThemeType.make_button_style("normal", true))
+		fleet_turnaround_btn.add_theme_color_override("font_color", Color(1.0, 0.80, 0.36))
 	if grid_toggle_btn != null:
 		grid_toggle_btn.add_theme_stylebox_override("normal", CicThemeType.make_button_style("normal", show_cic_grid))
 		grid_toggle_btn.add_theme_color_override("font_color", prim if show_cic_grid else muted)
@@ -4196,6 +4212,8 @@ func _refresh_inspector() -> void:
 		fleet_entry_row.visible = false
 	if fleet_convoy_btn != null:
 		fleet_convoy_btn.visible = false
+	if fleet_turnaround_btn != null:
+		fleet_turnaround_btn.visible = false
 	if fleet_mission_box != null:
 		fleet_mission_box.visible = false
 	if inspector_ships_box != null:
@@ -4303,6 +4321,11 @@ func _refresh_inspector() -> void:
 					fleet_status_lbl.text += "\nComms: %s" % cs_lbl
 					if pend_s != "":
 						fleet_status_lbl.text += " · ORDERS INBOUND (%s)" % pend_s
+				var refit_i: Dictionary = BuShipsType.fleet_refit_eta(state, flt)
+				var sup_lbl_f: String = str(refit_i.get("supply_label", ""))
+				var refit_sum: String = str(refit_i.get("summary", ""))
+				if sup_lbl_f != "" or refit_sum != "":
+					fleet_status_lbl.text += "\nSupply: %s%s" % [sup_lbl_f, (" · " + refit_sum) if refit_sum != "" else ""]
 
 		if is_mine:
 			if fleet_entry_row != null and fleet_entry_option != null:
@@ -4341,6 +4364,13 @@ func _refresh_inspector() -> void:
 					cancel_route_btn.visible = true
 			if fleet_convoy_btn != null:
 				fleet_convoy_btn.visible = true
+			if fleet_turnaround_btn != null:
+				var refit_b: Dictionary = BuShipsType.fleet_refit_eta(state, flt)
+				var show_rush: bool = bool(refit_b.get("at_friendly_port", false)) and (bool(refit_b.get("needs_repair", false)) or bool(refit_b.get("needs_rearm", false)))
+				fleet_turnaround_btn.visible = show_rush
+				if show_rush:
+					var r_on: bool = bool(refit_b.get("emergency_turnaround", false))
+					fleet_turnaround_btn.text = "Cancel Emergency Turnaround (RUSH ON)" if r_on else "Emergency Turnaround (Rush Refit)"
 			if fleet_reorg_btn != null:
 				fleet_reorg_btn.visible = (str(flt["transit_to"]) == "")
 			if fleet_qship_btn != null and StrategicStateType.is_qship_fleet(flt):

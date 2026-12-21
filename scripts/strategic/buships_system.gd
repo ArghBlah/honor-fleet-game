@@ -792,6 +792,12 @@ static func step_days(state, dt_days: float) -> void:
 			var dock_i: Dictionary = state.is_fleet_docked_at_station(flt)
 			if not bool(dock_i.get("docked", false)):
 				continue
+			var sup_i: Dictionary = BuLogType.fleet_supply_info(state, flt)
+			var sup_rep_m: float = maxf(0.25, float(sup_i.get("repair_mult", 1.0)))
+			var rush_on: bool = bool(flt.get("emergency_turnaround", false))
+			var rush_rep_m: float = 1.75 if rush_on else 1.0
+			var rush_spare_m: float = 1.50 if rush_on else 1.0
+			var any_needs_work: bool = false
 			for sh in (flt.get("ships", []) as Array):
 				var sh_d: Dictionary = sh
 				if bool(sh_d.get("refitting", false)) or bool(sh_d.get("mothballed", false)):
@@ -818,17 +824,130 @@ static func step_days(state, dt_days: float) -> void:
 					continue
 				if int(emp["spares"]) <= 0:
 					continue
-				var is_prio := prio.has(str(sh_d["uid"]))
-				var rate := (2.6 if is_prio else 1.2) * spd
-				var gain := minf(100.0 - hp, rate * dt_days)
+				any_needs_work = true
+				var is_prio: bool = prio.has(str(sh_d["uid"]))
+				var rate: float = (2.6 if is_prio else 1.2) * spd * sup_rep_m * rush_rep_m
+				var gain: float = minf(100.0 - hp, rate * dt_days)
 				sh_d["hull_pct"] = minf(100.0, hp + gain)
-				# Accumulate fractional spare spend (~1 spare per 4% hull repaired)
-				var acc := float(sh_d.get("_repair_spare_acc", 0.0)) + gain * 0.25
-				var whole := int(floor(acc))
+				# Accumulate fractional spare spend (~1 spare per 4% hull repaired, 1.5x during Emergency Turnaround)
+				var acc: float = float(sh_d.get("_repair_spare_acc", 0.0)) + gain * 0.25 * rush_spare_m
+				var whole: int = int(floor(acc))
 				if whole > 0:
 					emp["spares"] = maxi(0, int(emp["spares"]) - whole)
 					acc -= float(whole)
 				sh_d["_repair_spare_acc"] = acc
+			if rush_on and not any_needs_work:
+				var all_mags_full: bool = true
+				for sh_c in (flt.get("ships", []) as Array):
+					var sc_d: Dictionary = sh_c
+					if float(sc_d.get("mag_pct", 100.0)) < 99.5:
+						all_mags_full = false
+						break
+				if all_mags_full:
+					flt["emergency_turnaround"] = false
+					if owner_id == str(state.player_faction):
+						state.add_log("%s completed Emergency Turnaround and is combat-ready!" % str(flt.get("name", "Task Force")), "info")
+
+
+# Build 254: Fleet drydock refit & magazine replenishment ETA calculator + Emergency Turnaround toggle.
+static func fleet_refit_eta(state, flt: Dictionary) -> Dictionary:
+	var out: Dictionary = {
+		"at_friendly_port": false,
+		"is_yard": false,
+		"needs_repair": false,
+		"needs_rearm": false,
+		"damaged_ships": 0,
+		"low_mag_ships": 0,
+		"repair_days": 0.0,
+		"rearm_days": 0.0,
+		"total_days": 0.0,
+		"emergency_turnaround": bool(flt.get("emergency_turnaround", false)),
+		"supply_label": "",
+		"summary": "",
+	}
+	if state == null or flt.is_empty():
+		return out
+	var fac: String = str(flt.get("faction", ""))
+	var sid: String = str(flt.get("system_id", ""))
+	var in_transit: bool = str(flt.get("transit_to", "")) != ""
+	var sys: Dictionary = (state.systems.get(sid, {}) as Dictionary) if sid != "" else {}
+	var is_yard: bool = (not sys.is_empty()) and bool(sys.get("shipyard", false)) and str(sys.get("owner", "")) == fac
+	var is_friendly_port: bool = (not in_transit) and (not sys.is_empty()) and (str(sys.get("owner", "")) == fac or bool(state.is_system_friendly_port(fac, sid)))
+	var sup_i: Dictionary = BuLogType.fleet_supply_info(state, flt)
+	var sup_rep_m: float = maxf(0.25, float(sup_i.get("repair_mult", 1.0)))
+	var sup_rearm_m: float = maxf(0.25, float(sup_i.get("rearm_mult", 1.0)))
+	var rush_on: bool = bool(flt.get("emergency_turnaround", false))
+	var spd: float = yard_speed_mult(state, sys, fac) if is_yard else 1.0
+	var prio: Array = (sys.get("repair_priority_uids", []) as Array) if not sys.is_empty() else []
+	var max_rep_d: float = 0.0
+	var max_rearm_d: float = 0.0
+	var dmg_n: int = 0
+	var low_m_n: int = 0
+	for sh_item in (flt.get("ships", []) as Array):
+		var sh_d: Dictionary = sh_item
+		if bool(sh_d.get("refitting", false)) or bool(sh_d.get("mothballed", false)):
+			continue
+		var hp: float = float(sh_d.get("hull_pct", 100.0))
+		if hp < 99.5:
+			dmg_n += 1
+			if is_friendly_port:
+				var daily_hp: float = 0.0
+				if is_yard:
+					var is_prio: bool = prio.has(str(sh_d.get("uid", "")))
+					daily_hp = (2.6 if is_prio else 1.2) * spd * sup_rep_m * (1.75 if rush_on else 1.0)
+				else:
+					daily_hp = (8.0 / 30.0) * sup_rep_m * (1.50 if rush_on else 1.0)
+				max_rep_d = maxf(max_rep_d, (100.0 - hp) / maxf(0.05, daily_hp))
+		var mp: float = float(sh_d.get("mag_pct", 100.0))
+		if mp < 99.5:
+			low_m_n += 1
+			if is_friendly_port:
+				var rearm_per_mo: float = (60.0 if is_yard else 35.0) * sup_rearm_m * (1.60 if rush_on else 1.0)
+				var daily_mag: float = maxf(0.1, rearm_per_mo / 30.0)
+				max_rearm_d = maxf(max_rearm_d, (100.0 - mp) / daily_mag)
+	out["at_friendly_port"] = is_friendly_port
+	out["is_yard"] = is_yard
+	out["needs_repair"] = dmg_n > 0
+	out["needs_rearm"] = low_m_n > 0
+	out["damaged_ships"] = dmg_n
+	out["low_mag_ships"] = low_m_n
+	out["repair_days"] = max_rep_d
+	out["rearm_days"] = max_rearm_d
+	out["total_days"] = maxf(max_rep_d, max_rearm_d)
+	out["supply_label"] = str(sup_i.get("label", "In Supply"))
+	if dmg_n > 0 or low_m_n > 0:
+		var parts := PackedStringArray()
+		if dmg_n > 0:
+			parts.append("%d hull" % dmg_n)
+		if low_m_n > 0:
+			parts.append("%d rearm" % low_m_n)
+		if is_friendly_port:
+			out["summary"] = "Refit ETA ~%dd (%s)%s" % [maxi(1, roundi(maxf(max_rep_d, max_rearm_d))), ", ".join(parts), " [RUSH]" if rush_on else ""]
+		else:
+			out["summary"] = "Needs Yard/Depot (%s)" % ", ".join(parts)
+	return out
+
+
+static func toggle_emergency_turnaround(state, flt: Dictionary) -> Dictionary:
+	if state == null or flt.is_empty():
+		return {"ok": false, "msg": "No fleet selected."}
+	var cur: bool = bool(flt.get("emergency_turnaround", false))
+	if cur:
+		flt["emergency_turnaround"] = false
+		return {"ok": true, "active": false, "msg": "%s returned to standard drydock turnaround." % str(flt.get("name", "Task Force"))}
+	var eta: Dictionary = fleet_refit_eta(state, flt)
+	if not bool(eta.get("at_friendly_port", false)):
+		return {"ok": false, "msg": "Emergency Turnaround requires a friendly yard or port."}
+	if not bool(eta.get("needs_repair", false)) and not bool(eta.get("needs_rearm", false)):
+		return {"ok": false, "msg": "Fleet is already at full hull and ordnance."}
+	flt["emergency_turnaround"] = true
+	var r_now: float = float(flt.get("readiness", 100.0))
+	flt["readiness"] = maxf(55.0, r_now - 12.0)
+	var new_eta: Dictionary = fleet_refit_eta(state, flt)
+	var d_est: int = maxi(1, roundi(float(new_eta.get("total_days", 1.0))))
+	var msg: String = "%s ordered to EMERGENCY TURNAROUND (+75%% drydock / +60%% rearm, 1.5x Spares, -12 readiness; ETA ~%dd)." % [str(flt.get("name", "Task Force")), d_est]
+	state.add_log(msg, "info")
+	return {"ok": true, "active": true, "msg": msg}
 
 
 static func is_clac_class(state, class_id: String, faction_id: String = "") -> bool:
