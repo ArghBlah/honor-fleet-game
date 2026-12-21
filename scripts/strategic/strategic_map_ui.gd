@@ -3117,9 +3117,12 @@ func _show_encounter_modal(enc: Dictionary) -> void:
 		encounter_recon_banner.visible = false
 	var dossier: Dictionary = BattleDossierType.build_dossier(state, enc)
 	var oni_log_line: String = str(dossier.get("tactical_log_line", ""))
+	var oni_mods: Dictionary = dossier.get("tactical_mods", {}) as Dictionary
 	enc["oni_dossier_log"] = oni_log_line
+	enc["oni_tactical_mods"] = oni_mods
 	if state != null and not state.pending_encounter.is_empty():
 		state.pending_encounter["oni_dossier_log"] = oni_log_line
+		state.pending_encounter["oni_tactical_mods"] = oni_mods
 	if encounter_dossier_panel != null:
 		encounter_dossier_panel.populate(state, enc, dossier)
 	encounter_panel.visible = true

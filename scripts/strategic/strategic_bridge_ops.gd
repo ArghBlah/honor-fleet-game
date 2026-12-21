@@ -2,6 +2,7 @@ extends RefCounted
 
 const SpotlightChronicleType = preload("res://scripts/strategic/spotlight_chronicle.gd")
 const BattleCarryoverType = preload("res://scripts/strategic/battle_carryover.gd")
+const BattleDossierType = preload("res://scripts/strategic/battle_dossier.gd")
 const PortraitLibraryType = preload("res://scripts/ui/portrait_library.gd")
 const PortraitFrameType = preload("res://scripts/ui/portrait_frame.gd")
 # Main menu, pause/settings overlays, and 4X strategic <-> tactical battle bridge (extracted from playtest.gd, Build 146).
@@ -464,6 +465,34 @@ func _start_strategic_battle(enc: Dictionary) -> void:
 	g.BattleStateType.rebuild_spatial_grids(g)
 	g._update_contacts(0.01)
 	g._init_initial_bearing_intel(dir_plan, enc)
+	# Build 253: Apply ONI Pre-Battle Intel & Covert Ops Modifiers to SITS battle start.
+	var oni_mods: Dictionary = enc.get("oni_tactical_mods", {}) as Dictionary
+	if oni_mods.is_empty() and g.strategic_state != null:
+		var fresh_dossier: Dictionary = BattleDossierType.build_dossier(g.strategic_state, enc)
+		oni_mods = fresh_dossier.get("tactical_mods", {}) as Dictionary
+		enc["oni_tactical_mods"] = oni_mods
+	if not oni_mods.is_empty():
+		var pre_id: int = int(oni_mods.get("start_id_stage", 0))
+		var has_icpt: bool = bool(oni_mods.get("has_intercept", false))
+		var f_intel_b: int = int(oni_mods.get("friendly_intel_bonus", 0))
+		var h_foul_s: float = float(oni_mods.get("hostile_foul_s", 0.0))
+		var h_ammo_m: float = float(oni_mods.get("hostile_ammo_mult", 1.0))
+		if f_intel_b > 0:
+			for fs_item in (g.friendlies as Array):
+				var fs: Dictionary = fs_item
+				fs["intel"] = int(fs.get("intel", 0)) + f_intel_b
+		for hs_item in (g.hostiles as Array):
+			var hs: Dictionary = hs_item
+			var hsid: String = str(hs.get("id", ""))
+			if pre_id > 0 and (has_icpt or not bool(hs.get("qship_disguised", false))):
+				g._contact_number(hsid)
+				var cur_id: int = int(g.identified_contacts.get(hsid, 0))
+				if pre_id > cur_id:
+					g.identified_contacts[hsid] = pre_id
+			if h_foul_s > 0.0:
+				hs["sensors_fouled_until"] = maxf(float(hs.get("sensors_fouled_until", 0.0)), float(g.game_time) + h_foul_s)
+			if h_ammo_m < 0.99 and int(hs.get("magazine", 0)) > 0:
+				hs["magazine"] = maxi(1, int(round(float(hs["magazine"]) * h_ammo_m)))
 	# Build 124: Auto-assign each arriving strategic fleet to its own Unified Tactical Fleet / Control Group (1..9).
 	g.control_groups = {}
 	g.group_leads = {}
@@ -502,6 +531,10 @@ func _start_strategic_battle(enc: Dictionary) -> void:
 	var oni_log: String = str(enc.get("oni_dossier_log", ""))
 	if oni_log != "":
 		g._log(oni_log)
+	var oni_mods_log: Dictionary = enc.get("oni_tactical_mods", {}) as Dictionary
+	var oni_tags: PackedStringArray = oni_mods_log.get("summary_tags", PackedStringArray()) as PackedStringArray
+	if not oni_tags.is_empty():
+		g._log("[color=#88e8ff][b]ONI TACTICAL MODIFIERS:[/b][/color] %s." % ", ".join(oni_tags))
 	if is_fw:
 		g._log("[color=#ff8844][b]FIGHTING WITHDRAWAL: Caught off guard! Burn for the map edge to disengage and return to the Star Map.[/b][/color]")
 	if not g.active_friendly_admiral.is_empty():

@@ -727,6 +727,53 @@ static func _build_enemy_rows(state, enc: Dictionary, truth: Dictionary, intel: 
 	return {"rows": rows, "overflow": 0}
 
 
+# Build 253: Translate ONI intel tier & active covert ops into concrete SITS pre-battle modifiers.
+static func compute_tactical_intel_modifiers(state, enc: Dictionary, intel: Dictionary) -> Dictionary:
+	var tier_rank: int = int(intel.get("tier_rank", 0))
+	var p_fac: String = str(state.player_faction) if state != null else ""
+	var h_fac: String = str(enc.get("hostile_faction", ""))
+	var sys_id: String = str(enc.get("system_id", ""))
+	var sys_d: Dictionary = (state.systems.get(sys_id, {}) as Dictionary) if (state != null and sys_id != "") else {}
+	var has_intercept: bool = (state != null and FogOfWarType.has_active_intercept(state, p_fac, sys_id, h_fac))
+	var has_foul: bool = (not sys_d.is_empty() and SensorNetSystemType.is_system_fouled_for(sys_d, p_fac))
+	var has_msl_sab: bool = (not sys_d.is_empty() and str(sys_d.get("owner", "")) == h_fac and int(sys_d.get("raid_msl_months", 0)) > 0)
+	var start_id_stage: int = 0
+	if tier_rank >= 3 or has_intercept:
+		start_id_stage = 2
+	elif tier_rank == 2:
+		start_id_stage = 1
+	var friendly_intel_bonus: int = 0
+	if tier_rank >= 3:
+		friendly_intel_bonus += 1
+	if has_intercept:
+		friendly_intel_bonus += 1
+	friendly_intel_bonus = mini(2, friendly_intel_bonus)
+	var hostile_foul_s: float = 24.0 if has_foul else 0.0
+	var hostile_ammo_mult: float = 0.85 if has_msl_sab else 1.0
+	var tags := PackedStringArray()
+	if start_id_stage == 2:
+		tags.append("Pre-ID'd Hostile Contacts")
+	elif start_id_stage == 1:
+		tags.append("Pre-Classed Hull Profiles")
+	if friendly_intel_bonus > 0:
+		tags.append("+%d Opening Fire-Control Intel" % friendly_intel_bonus)
+	if hostile_foul_s > 0.0:
+		tags.append("Enemy Sensors Fouled (%ds)" % int(roundf(hostile_foul_s)))
+	if hostile_ammo_mult < 0.99:
+		tags.append("Sabotaged Enemy Magazines (-15%%)")
+	return {
+		"tier_rank": tier_rank,
+		"has_intercept": has_intercept,
+		"has_foul": has_foul,
+		"has_msl_sab": has_msl_sab,
+		"start_id_stage": start_id_stage,
+		"friendly_intel_bonus": friendly_intel_bonus,
+		"hostile_foul_s": hostile_foul_s,
+		"hostile_ammo_mult": hostile_ammo_mult,
+		"summary_tags": tags,
+	}
+
+
 static func build_dossier(state, enc: Dictionary) -> Dictionary:
 	if state == null or enc.is_empty():
 		return {}
@@ -777,10 +824,16 @@ static func build_dossier(state, enc: Dictionary) -> Dictionary:
 
 	var commander: Dictionary = _build_commander_brief(state, truth, intel, drng)
 	var threat_chips: Array = _build_threat_chips(enc, truth, intel)
+	var tac_mods: Dictionary = compute_tactical_intel_modifiers(state, enc, intel)
+	var mod_tags: PackedStringArray = tac_mods.get("summary_tags", PackedStringArray()) as PackedStringArray
+	if not mod_tags.is_empty() and threat_chips.size() < MAX_THREAT_CHIPS:
+		threat_chips.append({"text": "ONI EDGE: " + str(mod_tags[0]), "col": Color(0.55, 0.92, 1.0)})
 	var rows_res: Dictionary = _build_enemy_rows(state, enc, truth, intel, drng)
 	var sources: Array = intel["sources"] as Array
 	var src_txt: String = ", ".join(PackedStringArray(sources)) if not sources.is_empty() else "Passive long-range intercept only"
 	var analyst_note: String = "ONI Sources: %s." % src_txt
+	if not mod_tags.is_empty():
+		analyst_note += " SITS Tactical Edge: %s." % ", ".join(mod_tags)
 	if tier_rank <= 1:
 		analyst_note += " Upgrade ONI SIGINT, BuRes Sensors, deploy system sensor nets, or run Traffic Intercepts for clearer pre-battle dossiers."
 
@@ -807,4 +860,5 @@ static func build_dossier(state, enc: Dictionary) -> Dictionary:
 		"enemy_overflow": int(rows_res["overflow"]),
 		"analyst_note": analyst_note,
 		"tactical_log_line": tac_log_line,
+		"tactical_mods": tac_mods,
 	}
