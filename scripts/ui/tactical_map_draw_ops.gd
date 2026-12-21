@@ -708,7 +708,7 @@ func _draw_move_orders(mid_world: Vector2, mid_screen: Vector2, px: float, font:
 		var ship_s: Vector2 = mid_screen + (Vector2((g._active_friendly() as Dictionary)["pos"]) - mid_world) * px
 		g.draw_dashed_line(ship_s, Vector2(g.move_end_screen), Color(0.4, 0.95, 1.0, 0.9), 1.5, 5.0)
 		return
-	var col := Color(0.55, 1.0, 0.62)
+	var col := Color(0.46, 0.92, 0.96) if CicThemeType.active_palette() == "frontier" else Color(0.55, 1.0, 0.62)
 	var forms: Dictionary = g.formations
 	for entry_m in (g._friendly_move_orders() as Array):
 		var m_arr: Array = entry_m
@@ -719,7 +719,21 @@ func _draw_move_orders(mid_world: Vector2, mid_screen: Vector2, px: float, font:
 		var to: Vector2 = mid_screen + (dest - mid_world) * px
 		var has_facing: bool = bool(h.get("dest_has_facing", false))
 		var heading: float = float(h["dest_facing"]) if has_facing else (dest - Vector2(h["pos"])).angle()
-		g.draw_dashed_line(from, to, Color(col, 0.6), 1.5, 8.0)
+		var seg: Vector2 = to - from
+		var seg_len: float = seg.length()
+		if seg_len > 10.0:
+			var vdir: Vector2 = seg / seg_len
+			var vperp := Vector2(-vdir.y, vdir.x)
+			g.draw_line(from, to, Color(col.r, col.g, col.b, 0.24), 4.0, true)
+			g.draw_line(from, to, Color(col.r, col.g, col.b, 0.85), 1.7, true)
+			# Open-chevron arrowhead at destination & origin bracket
+			var chev: float = clampf(seg_len * 0.14, 7.0, 12.0)
+			g.draw_line(to, to - vdir * chev + vperp * (chev * 0.62), Color(col, 0.94), 1.8, true)
+			g.draw_line(to, to - vdir * chev - vperp * (chev * 0.62), Color(col, 0.94), 1.8, true)
+			var brk_p: Vector2 = from + vdir * minf(16.0, seg_len * 0.22)
+			g.draw_line(brk_p + vperp * 7.0, brk_p - vperp * 7.0, Color(col, 0.55), 1.4, true)
+		else:
+			g.draw_dashed_line(from, to, Color(col, 0.6), 1.5, 8.0)
 		g._draw_move_marker(to, heading, has_facing, col)
 		if fid != 0:
 			for offset_i in ((forms[fid] as Dictionary).get("offsets", []) as Array):
@@ -1208,14 +1222,20 @@ func _draw_arcs(sh: Dictionary, sc: Vector2, px: float, col: Color) -> void:
 		var loop := pts.duplicate()
 		loop.append(sc)
 		g.draw_polyline(loop, Color(arc_col.r, arc_col.g, arc_col.b, 0.72), 1.15, true)
-		# Inner 55% range band + tactical degree tick marks along the outer perimeter
-		g.draw_arc(sc, arc_r * 0.55, centre - half, centre + half, 18, Color(arc_col.r, arc_col.g, arc_col.b, 0.28), 1.0, true)
-		var tick_steps: int = 8 if is_broad else 6
+		# Inner 55% & 78% range bands + dense radar-graded degree ticks along both rims
+		g.draw_arc(sc, arc_r * 0.55, centre - half, centre + half, 24, Color(arc_col.r, arc_col.g, arc_col.b, 0.34), 1.1, true)
+		g.draw_arc(sc, arc_r * 0.78, centre - half, centre + half, 28, Color(arc_col.r, arc_col.g, arc_col.b, 0.22), 1.0, true)
+		var tick_steps: int = 16 if is_broad else 10
 		for ti in range(1, tick_steps):
 			var ta: float = centre - half + (2.0 * half) * float(ti) / float(tick_steps)
 			var dir_t := Vector2.from_angle(ta)
-			var t_len: float = 7.0 if (ti == tick_steps / 2) else 4.0
-			g.draw_line(sc + dir_t * (arc_r - t_len), sc + dir_t * arc_r, Color(arc_col.r, arc_col.g, arc_col.b, 0.52), 1.0, true)
+			var is_major: bool = (ti % 4 == 0) or (ti == tick_steps / 2)
+			var t_len: float = 9.0 if is_major else 4.5
+			var t_alpha: float = 0.68 if is_major else 0.38
+			g.draw_line(sc + dir_t * (arc_r - t_len), sc + dir_t * arc_r, Color(arc_col.r, arc_col.g, arc_col.b, t_alpha), 1.1 if is_major else 0.9, true)
+			if is_broad and (ti % 2 == 0):
+				var in_len: float = 6.0 if is_major else 3.5
+				g.draw_line(sc + dir_t * (arc_r * 0.55 - in_len), sc + dir_t * (arc_r * 0.55), Color(arc_col.r, arc_col.g, arc_col.b, 0.42), 0.9, true)
 		var lbl: String = str(label_map.get(str(mname), str(mname).to_upper()))
 		var lp: Vector2 = sc + Vector2.from_angle(centre) * (arc_r - 18.0)
 		g.draw_string(font, lp + Vector2(-18.0, 4.0), lbl, HORIZONTAL_ALIGNMENT_CENTER, 36.0, 10, Color(arc_col.r, arc_col.g, arc_col.b, 0.94))
@@ -1454,27 +1474,48 @@ func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font, lag_s: float
 		_draw_silhouette(tons, sc, use_facing, half_len, col)
 	if g.vector_vfx != null:
 		g.vector_vfx.draw_hull_breaches(g, s, sc, use_facing, half_len)
+	if cad_hull_frac < 0.78 and half_len >= 18.0:
+		_draw_hull_damage_plumes(s, sc, use_facing, half_len, cad_hull_frac)
 	var ring: float = maxf(14.0, half_len + 4.0)
 	if int(s.get("q_alpha_cycles", 0)) > 0:
 		g.draw_arc(sc, ring + 2.5, 0.0, TAU, 36, Color(1.0, 0.86, 0.25, 0.90), 2.0)
 	if lag_s >= 1.0:
 		g.draw_arc(sc, ring + 2.0, 0.0, TAU, 24, Color(CONTACT_PULSE_COL_FRIENDLY, 0.55), 1.0)
-	if ship_key in lg:
+	var close_zoom_brackets: bool = (half_len >= 42.0)
+	if ship_key in lg and not close_zoom_brackets:
 		g.draw_arc(sc, ring + (0.0 if use_cad else 4.0), 0.0, TAU, 40, Color(1.0, 0.8, 0.2), 2.0)
-	if sel_ship == ship_key:
-		var ret_r: float = ring + (5.0 if ship_key in lg else 3.0)
-		var ret_arm: float = clampf(ret_r * 0.42, 7.0, 16.0)
-		var ret_col := Color(0.56, 0.96, 0.96, 0.96)
-		var ret_glow := Color(0.45, 0.92, 0.92, 0.24)
-		for sx in [-1.0, 1.0]:
-			for sy in [-1.0, 1.0]:
-				var crn := sc + Vector2(sx * ret_r, sy * ret_r)
-				var h_pt := crn - Vector2(sx * ret_arm, 0.0)
-				var v_pt := crn - Vector2(0.0, sy * ret_arm)
-				g.draw_line(crn, h_pt, ret_glow, 4.5, true)
-				g.draw_line(crn, v_pt, ret_glow, 4.5, true)
-				g.draw_line(crn, h_pt, ret_col, 1.85, true)
-				g.draw_line(crn, v_pt, ret_col, 1.85, true)
+	if sel_ship == ship_key or (ship_key in lg and close_zoom_brackets):
+		var is_primary: bool = (sel_ship == ship_key)
+		var ret_col := Color(0.56, 0.96, 0.96, 0.96) if is_primary else Color(1.0, 0.80, 0.25, 0.85)
+		var ret_glow := Color(ret_col.r, ret_col.g, ret_col.b, 0.24)
+		if close_zoom_brackets:
+			var fwd_b := Vector2.from_angle(use_facing)
+			var right_b := Vector2(-fwd_b.y, fwd_b.x)
+			var bx: float = half_len * 0.96 + (8.0 if is_primary else 4.0)
+			var by: float = maxf(20.0, half_len * 0.34) + (6.0 if is_primary else 2.0)
+			var arm_x: float = clampf(bx * 0.24, 10.0, 26.0)
+			var arm_y: float = clampf(by * 0.42, 8.0, 20.0)
+			for sx in [-1.0, 1.0]:
+				for sy in [-1.0, 1.0]:
+					var crn: Vector2 = sc + fwd_b * (sx * bx) + right_b * (sy * by)
+					var h_pt: Vector2 = crn - fwd_b * (sx * arm_x)
+					var v_pt: Vector2 = crn - right_b * (sy * arm_y)
+					g.draw_line(crn, h_pt, ret_glow, 4.5, true)
+					g.draw_line(crn, v_pt, ret_glow, 4.5, true)
+					g.draw_line(crn, h_pt, ret_col, 1.9, true)
+					g.draw_line(crn, v_pt, ret_col, 1.9, true)
+		else:
+			var ret_r: float = ring + (5.0 if ship_key in lg else 3.0)
+			var ret_arm: float = clampf(ret_r * 0.42, 7.0, 16.0)
+			for sx in [-1.0, 1.0]:
+				for sy in [-1.0, 1.0]:
+					var crn := sc + Vector2(sx * ret_r, sy * ret_r)
+					var h_pt := crn - Vector2(sx * ret_arm, 0.0)
+					var v_pt := crn - Vector2(0.0, sy * ret_arm)
+					g.draw_line(crn, h_pt, ret_glow, 4.5, true)
+					g.draw_line(crn, v_pt, ret_glow, 4.5, true)
+					g.draw_line(crn, h_pt, ret_col, 1.85, true)
+					g.draw_line(crn, v_pt, ret_col, 1.85, true)
 	var label_dx: float = maxf(16.0, ring + 12.0)
 	var q_tag: String = " [MERCH]" if is_q_disg else (" [ALPHA!]" if int(s.get("q_alpha_cycles", 0)) > 0 else "")
 	var g_badge: String = ""
@@ -1713,13 +1754,30 @@ func _draw_ship_turrets(s: Dictionary, sc: Vector2, facing: float, half_len: flo
 	var hull_fill := Color(0.22, 0.30, 0.36, 0.96) if not is_host else Color(0.36, 0.22, 0.20, 0.96)
 	var rim_col := Color(0.56, 0.88, 0.96, 0.92) if not is_host else Color(1.0, 0.56, 0.44, 0.92)
 	var barrel_col := Color(0.78, 0.92, 0.98, 0.95) if not is_host else Color(1.0, 0.78, 0.70, 0.95)
-	# 4 turret mounts tucked squarely onto hull beam & spine across all ship classes (DD..SD)
-	var mounts: Array = [
-		{"off": fwd * (half_len * 0.14) - right * (half_len * 0.085), "kind": "beam", "side": -1.0},
-		{"off": fwd * (half_len * 0.14) + right * (half_len * 0.085), "kind": "beam", "side": 1.0},
-		{"off": fwd * (half_len * 0.38), "kind": "pd", "side": 0.0},
-		{"off": -fwd * (half_len * 0.30), "kind": "pd", "side": 0.0},
-	]
+	# Per-class turret mounts tucked squarely inside the hull beam & spine (DD: 2, CL/CA: 4, BC/BB/SD: 6)
+	var tons_t: int = int(g._ship_tons(s))
+	var mounts: Array = []
+	if tons_t < 120000:
+		mounts = [
+			{"off": fwd * (half_len * 0.34), "kind": "pd", "side": 0.0},
+			{"off": -fwd * (half_len * 0.18), "kind": "beam", "side": 1.0},
+		]
+	elif tons_t < 450000:
+		mounts = [
+			{"off": fwd * (half_len * 0.14) - right * (half_len * 0.085), "kind": "beam", "side": -1.0},
+			{"off": fwd * (half_len * 0.14) + right * (half_len * 0.085), "kind": "beam", "side": 1.0},
+			{"off": fwd * (half_len * 0.38), "kind": "pd", "side": 0.0},
+			{"off": -fwd * (half_len * 0.30), "kind": "pd", "side": 0.0},
+		]
+	else:
+		mounts = [
+			{"off": fwd * (half_len * 0.16) - right * (half_len * 0.082), "kind": "beam", "side": -1.0},
+			{"off": fwd * (half_len * 0.16) + right * (half_len * 0.082), "kind": "beam", "side": 1.0},
+			{"off": -fwd * (half_len * 0.12) - right * (half_len * 0.082), "kind": "beam", "side": -1.0},
+			{"off": -fwd * (half_len * 0.12) + right * (half_len * 0.082), "kind": "beam", "side": 1.0},
+			{"off": fwd * (half_len * 0.38), "kind": "pd", "side": 0.0},
+			{"off": -fwd * (half_len * 0.32), "kind": "pd", "side": 0.0},
+		]
 	for mt_v in mounts:
 		var mt: Dictionary = mt_v
 		var pos_s: Vector2 = sc + Vector2(mt["off"])
@@ -1760,3 +1818,32 @@ func _draw_ship_turrets(s: Dictionary, sc: Vector2, facing: float, half_len: flo
 				var tgt_s: Vector2 = mid_screen + (pd_aim_w - mid_world) * px
 				g.draw_line(muz, tgt_s, Color(0.65, 0.96, 1.0, 0.72 * flash_a), 1.6, true)
 				g.draw_circle(tgt_s, 3.2 * flash_a, Color(1.0, 0.85, 0.45, 0.85 * flash_a))
+
+
+func _draw_hull_damage_plumes(s: Dictionary, sc: Vector2, facing: float, half_len: float, hull_frac: float) -> void:
+	var dmg: float = clampf((0.78 - hull_frac) / 0.78, 0.0, 1.0)
+	var fwd := Vector2(cos(facing), sin(facing))
+	var right := Vector2(-fwd.y, fwd.x)
+	var gt: float = float(g.game_time)
+	var seed_v: float = float(str(s.get("id", "")).hash() & 255) * 0.17
+	var plume_count: int = 1 if hull_frac > 0.52 else (2 if hull_frac > 0.28 else 3)
+	var anchors: Array = [
+		fwd * (half_len * 0.18) + right * (half_len * 0.05),
+		-fwd * (half_len * 0.14) - right * (half_len * 0.06),
+		fwd * (half_len * 0.02) - right * (half_len * 0.04),
+	]
+	var drift_dir: Vector2 = (-fwd * 0.7 + right * 0.45).normalized()
+	for pi in range(plume_count):
+		var base_pt: Vector2 = sc + Vector2(anchors[pi])
+		var flick: float = 0.78 + 0.22 * sin(gt * 9.5 + seed_v + float(pi) * 2.1)
+		# Trailing dark-gray smoke puffs
+		for si in range(4):
+			var phase: float = fposmod(gt * 0.55 + float(si) * 0.25 + float(pi) * 0.31, 1.0)
+			var sp: Vector2 = base_pt + drift_dir * (phase * clampf(half_len * 0.52, 10.0, 56.0))
+			var sr: float = clampf((2.2 + phase * 6.5) * (0.65 + dmg * 0.6), 2.0, 12.0)
+			g.draw_circle(sp, sr, Color(0.24, 0.26, 0.30, 0.34 * (1.0 - phase) * (0.6 + 0.4 * dmg)))
+		# Glowing orange-amber hull fire core
+		var fr: float = clampf(half_len * 0.075, 2.2, 7.5) * (0.7 + 0.5 * dmg) * flick
+		g.draw_circle(base_pt, fr * 2.1, Color(1.0, 0.42, 0.12, 0.32 * flick))
+		g.draw_circle(base_pt, fr * 1.15, Color(1.0, 0.72, 0.24, 0.82 * flick))
+		g.draw_circle(base_pt, fr * 0.55, Color(1.0, 0.96, 0.80, 0.95))
