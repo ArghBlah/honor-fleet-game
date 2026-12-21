@@ -368,7 +368,8 @@ var formation_spacing_spin: SpinBox
 var formation_preset_btn: MenuButton
 var missiles: Array = []
 var turn := 1
-var state := "plan"              # "plan", "exec", or "over"
+var state := "plan"              # "plan", "exec", "pause", or "over"
+var pause_reason: String = ""
 var cycle_t := 0.0
 var game_time := 0.0
 var ai_cooldown := 0.0
@@ -965,6 +966,7 @@ func _make_background() -> void:
 
 
 func _new_game() -> void:
+	pause_reason = ""
 	BattleStateType.reset_host(self)
 	if log_box != null:
 		log_box.clear()
@@ -2765,6 +2767,7 @@ func _on_copy_messages() -> void:
 func _on_resume() -> void:
 	if state == "pause":
 		state = "exec"
+		pause_reason = ""
 		_log("Turn resumed.")
 		_update_status()
 
@@ -2808,6 +2811,7 @@ func _stop_approach(reason: String, pause_now: bool) -> void:
 	_set_sim_speed(approach_prev_speed)
 	if pause_now and state == "exec":
 		state = "pause"
+		pause_reason = reason
 	_log("[color=#ffd657]Approach to Contact halted: %s.[/color]" % reason)
 	_update_status()
 
@@ -2816,6 +2820,7 @@ func _on_commit() -> void:
 	if state != "plan":
 		return
 	state = "exec"
+	pause_reason = ""
 	# Build 82: every aiming mode ends at the commit (the aiming line used to stay on screen).
 	blind_aiming = false
 	fire_aiming = false
@@ -3325,7 +3330,7 @@ func _phase_tiles() -> Array:
 	elif state == "exec":
 		tiles.append({"label": "CYCLE", "value": "%.1f / %.0f s" % [cycle_t, CYCLE_SECONDS]})
 	elif state == "pause":
-		tiles.append({"label": "PAUSED", "value": "countermissile decision", "warn": true})
+		tiles.append({"label": "PAUSED", "value": pause_reason if pause_reason != "" else "paused", "warn": true})
 	return tiles
 
 

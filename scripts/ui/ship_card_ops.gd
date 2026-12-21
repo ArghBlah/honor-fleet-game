@@ -731,7 +731,8 @@ func _update_status() -> void:
 		g.selected_label.text = inc_summary
 	g.selected_label.tooltip_text = "Incoming salvos (sorted by ETA):\n" + "\n".join(incoming) if not incoming.is_empty() else ""
 	# The incoming row only shows while there is something incoming (or stays visible inside the POINT DEF drawer).
-	var has_incoming: bool = not incoming.is_empty() or not sel.is_empty() or st == "pause"
+	var is_cm_pause: bool = st == "pause" and str(g.get("pause_reason")) == "countermissile decision"
+	var has_incoming: bool = not incoming.is_empty() or not sel.is_empty() or is_cm_pause
 	if g.cm_section_panel != null:
 		g.cm_section_panel.visible = true if g.orders_drawer_panel != null else has_incoming
 	g.time_label.text = "T+%.1f" % float(g.time_slider.value)
@@ -1008,4 +1009,4 @@ func _update_status() -> void:
 		if wanted >= 0 and g.wedge_option.selected != wanted:
 			g.wedge_option.select(wanted)
 	if g.tactical_hud_ops != null:
-		g.tactical_hud_ops.refresh_orders_grid(incoming.size(), st == "pause")
+		g.tactical_hud_ops.refresh_orders_grid(incoming.size(), is_cm_pause)

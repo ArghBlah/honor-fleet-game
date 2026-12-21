@@ -753,6 +753,7 @@ func _posture_ships() -> Array:
 # Pause for an incoming enemy salvo and select a friendly ship that can answer it.
 func _prompt_incoming(salvo: Dictionary, how: String) -> void:
 	g.state = "pause"
+	g.pause_reason = "countermissile decision"
 	g.selected_id = int(salvo["id"])
 	g.selection_focus = "salvo"
 	var target: Dictionary = salvo["target"]

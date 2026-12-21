@@ -767,6 +767,7 @@ Captain's decision:" % [str(ship["name"]), str(trader["name"]), finding]
 	g.add_child(inspect_popup)
 	if g.state == "exec":
 		g.state = "pause"
+		g.pause_reason = "merchant inspection"
 	inspect_popup.popup_centered()
 
 
