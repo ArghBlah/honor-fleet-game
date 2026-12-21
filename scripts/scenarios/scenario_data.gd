@@ -642,6 +642,124 @@ static func builtin_scenarios() -> Array:
 			},
 			"optional_objectives": [],
 		},
+		{
+			"id": "crossing_the_t_ambush",
+			"name": "Crossing the T (Andermani Broadside Ambush)",
+			"description": "Build 246 Broadside Ambush: Your RMN fast battlecruiser division holds a perpendicular firing line across the hyper-limit exit vector, crossing the T of an Imperial Andermani Navy battle squadron emerging nose-first from the east. Punish their vulnerable forward throats with full broadsides before an Andermani flanking division translates from the south on Turn 5!",
+			"builtin": true,
+			"stakes": "ordinary",
+			"hidden_enemies": false,
+			"friendly_fleet": ["star_knight", "star_knight", "crusader", "apollo", "falcon", "falcon"],
+			"hostile_fleet": ["mendelssohn", "emden", "emden", "nachtschatten", "dolch", "dolch"],
+			"ship_overrides": {"friendly": [], "hostile": []},
+			"zones": [
+				{"id": "fz1", "side": "friendly", "name": "RMN Broadside Bar", "facing_deg": 90.0, "rect": {"x": -110.0, "y": -80.0, "w": 40.0, "h": 160.0}},
+				{"id": "hz1", "side": "hostile", "name": "IAN Hyper-Exit Column", "facing_deg": 180.0, "rect": {"x": 55.0, "y": -28.0, "w": 115.0, "h": 56.0}},
+			],
+			"reinforcements": [
+				{"id": "rf_ct1", "side": "hostile", "name": "IAN Southern Flank Division", "pos": {"x": 15.0, "y": 145.0}, "trigger": "turn", "trigger_turn": 5, "ships": ["emden", "nachtschatten", "dolch"]},
+			],
+			"terrain": [
+				{"id": "jp_ct1", "kind": "jump_point", "name": "Andermani Exit Vector", "pos": {"x": 120.0, "y": 0.0}, "radius": 26.0},
+				{"id": "ast_ct1", "kind": "asteroid", "name": "Northern Flank Ridge", "shape": "ellipse", "density": "standard", "pos": {"x": -10.0, "y": -110.0}, "radius": 44.0, "radius_x": 70.0, "radius_y": 22.0, "rotation_deg": 10.0},
+			],
+			"traders": [],
+			"crippled_ships": [],
+			"primary_objective": {
+				"kind": "defeat_enemies", "target_id": "", "turns_needed": 1, "commander_id": "",
+				"label": "Break the Imperial Andermani battle squadron",
+			},
+			"optional_objectives": [
+				{"kind": "capture_ship", "target_id": "", "reward_req": 20, "label": "Board and capture an Andermani flagship intact"},
+			],
+		},
+		{
+			"id": "qship_convoy_trap",
+			"name": "The Silesian Bait (Q-Ship Convoy Trap)",
+			"description": "Build 246 Q-Ship Convoy Trap: Two disguised RMN Wayfarer Q-Ships sail alongside VIP freighter MS Star of Silesia toward Station New Breslau while a silent-running escort pair shadows them in the dust. Lure the Silesian pirate raiders into close range, UNMASK your Q-Ships for a devastating alpha-strike, and survive the heavy raider reserve that springs halfway!",
+			"builtin": true,
+			"stakes": "ordinary",
+			"hidden_enemies": false,
+			"friendly_fleet": ["wayfarer_q", "wayfarer_q", "courageous", "falcon"],
+			"hostile_fleet": ["telmach", "wroclaw", "liberator", "gryf", "gryf"],
+			"ship_overrides": {
+				"friendly": [
+					{"hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": ""},
+					{"hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": ""},
+					{"hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "silent", "commander_id": ""},
+					{"hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "silent", "commander_id": ""},
+				],
+				"hostile": [],
+			},
+			"zones": [
+				{"id": "fz1", "side": "friendly", "name": "Q-Ship Convoy Core", "facing_deg": -20.0, "rect": {"x": -145.0, "y": 25.0, "w": 60.0, "h": 65.0}},
+				{"id": "hz1", "side": "hostile", "name": "Northern Raider Pack", "facing_deg": 125.0, "rect": {"x": 15.0, "y": -145.0, "w": 70.0, "h": 55.0}},
+				{"id": "hz2", "side": "hostile", "name": "Southern Cutout Pack", "facing_deg": -125.0, "rect": {"x": 55.0, "y": 85.0, "w": 65.0, "h": 55.0}},
+			],
+			"reinforcements": [
+				{"id": "rf_qs1", "side": "hostile", "name": "Pirate Heavy Cutout Wing", "pos": {"x": 145.0, "y": 45.0}, "trigger": "vip_halfway", "trigger_turn": 5, "ships": ["silesia", "cheslav", "gryf"]},
+			],
+			"terrain": [
+				{"id": "st_nb", "kind": "station", "name": "Station New Breslau", "pos": {"x": 165.0, "y": -95.0}, "radius": 18.0},
+				{"id": "neb_qs1", "kind": "nebula", "name": "Breslau Dust Ribbon", "shape": "ellipse", "density": "standard", "pos": {"x": -55.0, "y": -20.0}, "radius": 36.0, "radius_x": 52.0, "radius_y": 22.0, "rotation_deg": -25.0},
+				{"id": "ast_qs1", "kind": "asteroid", "name": "Smuggler's Shoal", "shape": "ellipse", "density": "light", "pos": {"x": 65.0, "y": -25.0}, "radius": 32.0, "radius_x": 42.0, "radius_y": 18.0, "rotation_deg": 20.0},
+			],
+			"traders": [
+				{
+					"id": "tr_vip_qs", "name": "MS Star of Silesia (VIP)", "role": "vip", "suspicious_truth": "innocent",
+					"speed": 1.05,
+					"waypoints": [{"x": -105.0, "y": 50.0}, {"x": 35.0, "y": -20.0}, {"x": 165.0, "y": -95.0}],
+				},
+			],
+			"crippled_ships": [],
+			"primary_objective": {
+				"kind": "escort_vip", "target_id": "st_nb", "vip_id": "tr_vip_qs", "turns_needed": 5, "commander_id": "",
+				"label": "Escort MS Star of Silesia safely to Station New Breslau",
+			},
+			"optional_objectives": [
+				{"kind": "defeat_enemies", "target_id": "", "reward_req": 18, "label": "Spring the Q-Ship trap and wipe out all raiders"},
+			],
+		},
+		{
+			"id": "multi_squadron_wall_of_battle",
+			"name": "Battle of the Twin Walls (Multi-Squadron Clash)",
+			"description": "Build 246 Multi-Squadron Fleet Engagement: Coordinate two distinct RMN divisions — a Heavy Battle Wall in the west and a Fast Battlecruiser Flanking Division in the northwest — against dual Havenite battle divisions split across an Ion Shoal nebula, with a Havenite Turn-5 Reserve Wall arriving from the northeast.",
+			"builtin": true,
+			"stakes": "must_hold",
+			"hidden_enemies": false,
+			"friendly_fleet": [
+				"medusa_sdp", "reliant", "reliant", "star_knight", "crusader", "apollo",
+				"star_knight", "crusader", "courageous", "roland_ddp", "falcon", "falcon",
+			],
+			"hostile_fleet": [
+				"astra", "mars_b", "mars_b", "sword", "conqueror", "conqueror", "brilliance",
+				"sword", "conqueror", "brilliance", "bastogne", "bastogne",
+			],
+			"ship_overrides": {"friendly": [], "hostile": []},
+			"zones": [
+				{"id": "fz1", "side": "friendly", "name": "RMN Main Battle Wall", "facing_deg": 0.0, "rect": {"x": -165.0, "y": -30.0, "w": 55.0, "h": 115.0}},
+				{"id": "fz2", "side": "friendly", "name": "RMN Fast Flank Division", "facing_deg": 28.0, "rect": {"x": -135.0, "y": -145.0, "w": 65.0, "h": 65.0}},
+				{"id": "hz1", "side": "hostile", "name": "PRN Central Battle Wall", "facing_deg": 180.0, "rect": {"x": 105.0, "y": -85.0, "w": 55.0, "h": 115.0}},
+				{"id": "hz2", "side": "hostile", "name": "PRN Southern Envelopment", "facing_deg": -150.0, "rect": {"x": 85.0, "y": 75.0, "w": 65.0, "h": 65.0}},
+			],
+			"reinforcements": [
+				{"id": "rf_tw1", "side": "hostile", "name": "PRN Northeast Reserve Wall", "pos": {"x": 125.0, "y": -155.0}, "trigger": "turn", "trigger_turn": 5, "ships": ["mars_b", "sword", "brilliance"]},
+			],
+			"terrain": [
+				{"id": "neb_tw1", "kind": "nebula", "name": "Central Ion Shoal", "shape": "ellipse", "density": "standard", "pos": {"x": 0.0, "y": 0.0}, "radius": 42.0, "radius_x": 34.0, "radius_y": 58.0, "rotation_deg": -15.0},
+				{"id": "ast_tw1", "kind": "asteroid", "name": "North Corridor Rocks", "shape": "ellipse", "density": "light", "pos": {"x": -15.0, "y": -115.0}, "radius": 34.0, "radius_x": 48.0, "radius_y": 18.0, "rotation_deg": 12.0},
+				{"id": "ast_tw2", "kind": "asteroid", "name": "South Corridor Rocks", "shape": "ellipse", "density": "light", "pos": {"x": 15.0, "y": 115.0}, "radius": 34.0, "radius_x": 48.0, "radius_y": 18.0, "rotation_deg": -12.0},
+			],
+			"traders": [],
+			"crippled_ships": [],
+			"primary_objective": {
+				"kind": "defeat_enemies", "target_id": "", "turns_needed": 1, "commander_id": "",
+				"label": "Shatter both Havenite battle divisions and reserves",
+			},
+			"optional_objectives": [
+				{"kind": "capture_ship", "target_id": "", "reward_req": 25, "label": "Capture an enemy capital ship intact with Marines"},
+			],
+		},
 	]
 
 
