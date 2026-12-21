@@ -353,6 +353,95 @@ static func queue_refit(state, faction_id: String, sys_id: String, fleet_id: Str
 	return {"ok": true, "job": job, "msg": "%s entered drydock for refit to %s." % [str(ship["name"]), state.class_label_for(target_design_id)]}
 
 
+# Build 244: Service Life Extension Program (SLEP) — direct BuRes tech modernization for veteran hulls.
+static func empire_slep_mark(emp: Dictionary) -> int:
+	if emp.is_empty():
+		return 1
+	var msl: int = BuResType.field_level(emp, "missiles")
+	var sns: int = BuResType.field_level(emp, "sensors")
+	var def_l: int = BuResType.field_level(emp, "defenses")
+	var prop: int = BuResType.field_level(emp, "propulsion")
+	return clampi(1 + int((msl + sns + def_l + prop) / 4), 1, 5)
+
+
+static func slep_preview(state, faction_id: String, ship: Dictionary) -> Dictionary:
+	var emp: Dictionary = state.empires.get(faction_id, {}) as Dictionary
+	var cur_mk: int = clampi(int(ship.get("slep_mark", 1)), 1, 5)
+	var tgt_mk: int = empire_slep_mark(emp)
+	if tgt_mk <= cur_mk or bool(ship.get("refitting", false)) or bool(ship.get("prize", false)):
+		return {"can_slep": false, "cur_mark": cur_mk, "target_mark": tgt_mk}
+	var cid: String = str(ship.get("class_id", "falcon"))
+	var spec: Dictionary = class_spec_for_state(state, cid, faction_id)
+	var gap: int = tgt_mk - cur_mk
+	var cg: String = str(ship.get("crew_grade", "AVG"))
+	var vet_disc: float = 0.85 if (cg == "VETERAN" or cg == "ELITE") else 1.0
+	var cost_cr: int = maxi(40, roundi(float(spec.get("cost_cr", 300)) * 0.22 * float(gap) * vet_disc))
+	var cost_sp: int = maxi(10, roundi(float(spec.get("cost_spares", 60)) * 0.22 * float(gap) * vet_disc))
+	var days: float = clampf((28.0 + float(gap) * 14.0) * vet_disc, 25.0, 75.0)
+	return {
+		"can_slep": true,
+		"cur_mark": cur_mk,
+		"target_mark": tgt_mk,
+		"cost_cr": cost_cr,
+		"cost_spares": cost_sp,
+		"refit_days": days,
+		"vet_discount": vet_disc < 0.99,
+	}
+
+
+static func queue_slep_modernization(state, faction_id: String, sys_id: String, fleet_id: String, ship_uid: String) -> Dictionary:
+	if not state.systems.has(sys_id) or not state.empires.has(faction_id):
+		return {"ok": false, "msg": "Invalid shipyard or empire."}
+	var s: Dictionary = state.systems[sys_id] as Dictionary
+	if str(s.get("owner", "")) != faction_id or not bool(s.get("shipyard", false)):
+		return {"ok": false, "msg": "System has no friendly shipyard."}
+	var loc: Dictionary = BuPersType.find_ship_by_uid(state, faction_id, ship_uid)
+	if loc.is_empty():
+		return {"ok": false, "msg": "Ship not found."}
+	var flt: Dictionary = loc["fleet"] as Dictionary
+	var ship: Dictionary = loc["ship"] as Dictionary
+	if str(flt.get("id", "")) != fleet_id or str(flt.get("system_id", "")) != sys_id or str(flt.get("transit_to", "")) != "":
+		return {"ok": false, "msg": "Ship must be orbiting this friendly shipyard to begin SLEP modernization."}
+	var prev: Dictionary = slep_preview(state, faction_id, ship)
+	if not bool(prev.get("can_slep", false)):
+		return {"ok": false, "msg": "%s is already at current BuRes tech standard (Mk.%d)." % [str(ship.get("name", "Ship")), int(prev.get("cur_mark", 1))]}
+	var emp: Dictionary = state.empires[faction_id] as Dictionary
+	var cr_c: float = float(prev["cost_cr"])
+	var sp_c: int = int(prev["cost_spares"])
+	if float(emp.get("treasury", 0.0)) < cr_c:
+		return {"ok": false, "msg": "Need %d Cr to begin SLEP Mk.%d modernization." % [roundi(cr_c), int(prev["target_mark"])]}
+	if int(emp.get("spares", 0)) < sp_c:
+		return {"ok": false, "msg": "Need %d Spares to begin SLEP Mk.%d modernization." % [sp_c, int(prev["target_mark"])]}
+	emp["treasury"] = float(emp["treasury"]) - cr_c
+	emp["spares"] = int(emp["spares"]) - sp_c
+	ship["refitting"] = true
+	var jn: int = int(s.get("next_job_id", 1))
+	s["next_job_id"] = jn + 1
+	var job_id: String = "slep_%s_%d" % [sys_id, jn]
+	var tgt_mk: int = int(prev["target_mark"])
+	var job: Dictionary = {
+		"id": job_id,
+		"kind": "slep",
+		"ship_uid": ship_uid,
+		"ship_name": str(ship.get("name", "Warship")),
+		"fleet_id": fleet_id,
+		"target_class": str(ship.get("class_id", "")),
+		"target_slep_mark": tgt_mk,
+		"days_done": 0.0,
+		"days_total": float(prev["refit_days"]),
+		"cost_cr": cr_c,
+		"cost_spares": sp_c,
+	}
+	var rq: Array = s.get("refit_queue", []) as Array
+	rq.append(job)
+	s["refit_queue"] = rq
+	if faction_id == state.player_faction:
+		var disc_txt: String = " [Vet -15%%]" if bool(prev.get("vet_discount", false)) else ""
+		state.add_log("BuShips SLEP: %s entered drydock at %s for Mk.%d modernization (%d Cr, %d spares%s)." % [
+			str(ship["name"]), str(s.get("yard_name", s["name"])), tgt_mk, roundi(cr_c), sp_c, disc_txt], "econ")
+	return {"ok": true, "job": job, "msg": "%s entered drydock for SLEP Mk.%d modernization." % [str(ship["name"]), tgt_mk]}
+
+
 static func cancel_refit(state, faction_id: String, sys_id: String, job_id: String) -> Dictionary:
 	if not state.systems.has(sys_id) or not state.empires.has(faction_id):
 		return {"ok": false, "msg": "Invalid shipyard."}
@@ -895,8 +984,11 @@ static func _complete_refit(state, faction_id: String, sys_id: String, job: Dict
 	if loc.is_empty():
 		return
 	var ship: Dictionary = loc["ship"]
+	var is_slep: bool = str(job.get("kind", "")) == "slep"
 	var tgt_cid := str(job.get("target_class", ""))
-	if tgt_cid != "":
+	if is_slep:
+		ship["slep_mark"] = clampi(int(job.get("target_slep_mark", 2)), 1, 5)
+	elif tgt_cid != "":
 		ship["class_id"] = tgt_cid
 	ship["hull_pct"] = 100.0
 	ship["refitting"] = false
@@ -924,8 +1016,12 @@ static func _complete_refit(state, faction_id: String, sys_id: String, job: Dict
 	ship["mag_pct"] = clampf(100.0 * float(MissileTypesType.total_stocks(final_ord)) / float(maxi(1, new_cap)), 0.0, 100.0) if new_cap > 0 else 100.0
 	if faction_id == state.player_faction:
 		var yname := str((state.systems[sys_id] as Dictionary).get("yard_name", "Shipyard"))
-		state.add_log("BuShips REFIT COMPLETE: %s exited %s modernized to %s (veteran crew & wardroom retained)!" % [
-			str(ship["name"]), yname, state.class_label_for(tgt_cid)], "info")
+		if is_slep:
+			state.add_log("BuShips SLEP COMPLETE: %s exited %s modernized to Mk.%d (veteran crew & wardroom retained)!" % [
+				str(ship["name"]), yname, int(ship.get("slep_mark", 2))], "info")
+		else:
+			state.add_log("BuShips REFIT COMPLETE: %s exited %s modernized to %s (veteran crew & wardroom retained)!" % [
+				str(ship["name"]), yname, state.class_label_for(tgt_cid)], "info")
 
 
 static func _ensure_ai_pod_design(state, faction_id: String, emp: Dictionary) -> String:

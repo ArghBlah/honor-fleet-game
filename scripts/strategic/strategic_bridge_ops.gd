@@ -608,6 +608,20 @@ func _apply_strategic_fleet_state(tac_ships: Array, strat_ships: Array, faction_
 				ts["sidewall_port"] = roundi(float(ts["sidewall_port"]) * sw_boon_mult)
 			if ts.has("sidewall_stbd"):
 				ts["sidewall_stbd"] = roundi(float(ts["sidewall_stbd"]) * sw_boon_mult)
+		# Build 244: SLEP Modernization bonuses carried into SITS tactical combat
+		var slep_mk: int = clampi(int(ss.get("slep_mark", 1)), 1, 5)
+		ts["slep_mark"] = slep_mk
+		if slep_mk > 1:
+			var slep_steps: int = slep_mk - 1
+			var slep_hull_mult: float = 1.0 + 0.05 * float(slep_steps)
+			ts["hull_max"] = maxi(1, roundi(float(ts["hull_max"]) * slep_hull_mult))
+			var sw_add: int = int(ceilf(float(slep_steps) * 0.5))
+			if ts.has("sidewall_port"):
+				ts["sidewall_port"] = int(ts["sidewall_port"]) + sw_add
+			if ts.has("sidewall_stbd"):
+				ts["sidewall_stbd"] = int(ts["sidewall_stbd"]) + sw_add
+			ts["slep_pd_bonus"] = 0.04 * float(slep_steps)
+			ts["slep_ecm_bonus"] = 0.04 * float(slep_steps)
 		if brd_boon_mult > 1.001 and ts.has("boarding_craft"):
 			# Torch Ally Boon: +20% marine boarding strength / extra assault shuttles
 			ts["boarding_craft"] = maxi(int(ts["boarding_craft"]), roundi(float(ts["boarding_craft"]) * brd_boon_mult))

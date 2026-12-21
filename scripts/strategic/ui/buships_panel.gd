@@ -669,8 +669,12 @@ func _refresh_drydock(sys: Dictionary, spd: float) -> void:
 		drydock_box.add_child(rhb)
 		var rl := Label.new()
 		rl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		rl.text = "REFIT: %s -> %s (%d%% · %dd left)" % [
-			str(rjob["ship_name"]), state.class_label_for(str(rjob["target_class"])), roundi(pct), eta]
+		if str(rjob.get("kind", "")) == "slep":
+			rl.text = "SLEP: %s -> Mk.%d (%d%% · %dd left)" % [
+				str(rjob["ship_name"]), int(rjob.get("target_slep_mark", 2)), roundi(pct), eta]
+		else:
+			rl.text = "REFIT: %s -> %s (%d%% · %dd left)" % [
+				str(rjob["ship_name"]), state.class_label_for(str(rjob["target_class"])), roundi(pct), eta]
 		rl.add_theme_color_override("font_color", Color(0.55, 0.92, 1.0))
 		rhb.add_child(rl)
 		var cbtn := Button.new()
@@ -699,16 +703,19 @@ func _refresh_drydock(sys: Dictionary, spd: float) -> void:
 			drydock_box.add_child(hb)
 			var lbl := Label.new()
 			lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			var cg_tag: String = str(sd.get("crew_grade", "AVG"))
+			var mk_n: int = clampi(int(sd.get("slep_mark", 1)), 1, 5)
+			var badge_txt: String = " [%s · Mk.%d]" % [cg_tag, mk_n]
 			if is_ref:
-				lbl.text = "%s (%s) — [IN REFIT DRYDOCK]" % [str(sd["name"]), state.class_label_for(str(sd["class_id"]))]
+				lbl.text = "%s (%s)%s — [IN REFIT DRYDOCK]" % [str(sd["name"]), state.class_label_for(str(sd["class_id"])), badge_txt]
 				lbl.add_theme_color_override("font_color", Color(0.55, 0.92, 1.0))
 			elif hp < 99.5:
 				var rate := (2.6 if is_p else 1.2) * spd
 				var eta := maxi(1, roundi((100.0 - hp) / maxf(0.1, rate)))
-				lbl.text = "%s — %d%% hull · ETA %dd%s" % [str(sd["name"]), roundi(hp), eta, " [PRIORITY 2x]" if is_p else ""]
+				lbl.text = "%s%s — %d%% hull · ETA %dd%s" % [str(sd["name"]), badge_txt, roundi(hp), eta, " [PRIORITY 2x]" if is_p else ""]
 				lbl.add_theme_color_override("font_color", Color(1.0, 0.85, 0.42) if is_p else Color(0.95, 0.72, 0.55))
 			else:
-				lbl.text = "%s (%s) — 100%% hull (Ready for Refit)" % [str(sd["name"]), state.class_label_for(str(sd["class_id"]))]
+				lbl.text = "%s (%s)%s — 100%% hull" % [str(sd["name"]), state.class_label_for(str(sd["class_id"])), badge_txt]
 				lbl.add_theme_color_override("font_color", Color(0.72, 0.86, 0.78))
 			hb.add_child(lbl)
 			if bool(sd.get("prize", false)) and not is_ref:
@@ -746,6 +753,20 @@ func _refresh_drydock(sys: Dictionary, spd: float) -> void:
 					changed.emit("Drydock priority %s." % ("enabled" if now_p else "cleared"))
 				)
 				hb.add_child(pbtn)
+			var slep_p: Dictionary = BuShipsType.slep_preview(state, state.player_faction, sd)
+			if bool(slep_p.get("can_slep", false)):
+				var sbtn := Button.new()
+				sbtn.text = "SLEP Mk.%d" % int(slep_p["target_mark"])
+				var v_note: String = " (Veteran -15% discount)" if bool(slep_p.get("vet_discount", false)) else ""
+				sbtn.tooltip_text = "Modernize hull to BuRes Mk.%d (%d Cr, %d spares, ~%dd)%s — keeps veteran crew & wardroom!" % [
+					int(slep_p["target_mark"]), int(slep_p["cost_cr"]), int(slep_p["cost_spares"]), roundi(float(slep_p["refit_days"])), v_note]
+				var cap_suid := uid
+				var cap_sfid := str(flt["id"])
+				sbtn.pressed.connect(func() -> void:
+					var res_slep: Dictionary = BuShipsType.queue_slep_modernization(state, state.player_faction, selected_yard_sys, cap_sfid, cap_suid)
+					changed.emit(str(res_slep.get("msg", "")))
+				)
+				hb.add_child(sbtn)
 			var ibtn := Button.new()
 			ibtn.text = "Inspect / Refit"
 			var cap_iuid := uid
