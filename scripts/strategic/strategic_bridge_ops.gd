@@ -764,6 +764,10 @@ func _is_battle_victory() -> bool:
 func _show_strategic_after_action_modal() -> void:
 	if g.strategic_result_panel == null or g.active_strategic_encounter.is_empty():
 		return
+	if g.strategic_result_apply_btn != null:
+		g.strategic_result_apply_btn.visible = true
+	if g.strategic_result_review_btn != null:
+		g.strategic_result_review_btn.text = "Stay & Review Replay"
 	var extracted_admiral: bool = _is_diplomatic_extraction_win()
 	var won: bool = _is_battle_victory()
 	var all_withdrew = (not g._any_alive(g.friendlies)) and g.friendlies.all(func(s) -> bool: return bool(s.get("withdrawn", false)))
@@ -828,6 +832,10 @@ func _show_strategic_after_action_modal() -> void:
 		"",
 		h_fate,
 	])
+	var aar_bb := str(g.build_tactical_aar_bbcode())
+	if aar_bb != "":
+		sections.append("")
+		sections.append(aar_bb)
 	if not officer_notes.is_empty():
 		sections.append("")
 		sections.append("[color=#ffd657][b]COMMAND & OFFICER HONORS / CASUALTIES[/b][/color]")

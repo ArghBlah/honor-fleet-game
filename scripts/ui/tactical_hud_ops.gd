@@ -1199,17 +1199,19 @@ func _build_ui() -> void:
 	sr_apply.add_theme_color_override("font_color", Color(0.45, 1.0, 0.68))
 	sr_apply.pressed.connect(g.strategic_bridge_ops._finish_strategic_battle)
 	sr_btns.add_child(sr_apply)
+	g.strategic_result_apply_btn = sr_apply
 	var sr_review := Button.new()
 	sr_review.text = "Stay & Review Replay"
 	sr_review.custom_minimum_size = Vector2(165.0, 40.0)
 	sr_review.pressed.connect(func() -> void:
 		g.strategic_result_panel.visible = false
-		if g.strategic_return_btn != null:
+		if g.strategic_return_btn != null and not g.active_strategic_encounter.is_empty():
 			g.strategic_return_btn.visible = true
 			g.move_child(g.strategic_return_btn, g.get_child_count() - 1)
 			_layout_tactical_hud()
 	)
 	sr_btns.add_child(sr_review)
+	g.strategic_result_review_btn = sr_review
 
 	var row3 := HFlowContainer.new()
 	row3.alignment = FlowContainer.ALIGNMENT_CENTER

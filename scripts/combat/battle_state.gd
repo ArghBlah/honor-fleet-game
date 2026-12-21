@@ -33,6 +33,7 @@ static func reset_host(g: Control) -> void:
 	g.link_groups = {}
 	g.hit_damage_sum = 0.0
 	g.hit_damage_count = 0
+	g._reset_battle_telemetry()
 
 	# 3. Sensors, contacts, intel, probes & mines
 	g.contact_manager.reset()

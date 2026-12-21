@@ -827,7 +827,7 @@ func _resolve_salvo(m: Dictionary) -> void:
 		g.tactical_audio.play("sidewall_hit", Vector2(target["pos"]), 0.95)
 	if hits > 0:
 		g._add_shimmer(target, str(result["side"]), hits)
-	g._record_event("missile_impact", {"salvo_id": int(m["id"]), "target_id": str(target["id"]), "arrived": int(m["n"]), "ecm_kills": ecm, "pd_kills": pd, "hits": hits, "hull_damage": int(result["hull_damage"]), "locations": result["locations"], "side": str(result["side"])})
+	g._record_event("missile_impact", {"salvo_id": int(m["id"]), "shooter_id": str((m.get("shooter", {}) as Dictionary).get("id", "")), "target_id": str(target["id"]), "arrived": int(m["n"]), "ecm_kills": ecm, "pd_kills": pd, "hits": hits, "hull_damage": int(result["hull_damage"]), "locations": result["locations"], "side": str(result["side"])})
 	g._flash(target, "-%d" % int(result["hull_damage"]))
 	var locations: PackedStringArray = result["locations"]
 	var location_text: String = ", ".join(locations) if not locations.is_empty() else "none"
