@@ -1247,7 +1247,13 @@ func _draw() -> void:
 		draw_arc(wh_p, wh_r, anim_time * 0.9, anim_time * 0.9 + TAU * 0.78, 24, Color(0.98, 0.86, 0.36, 0.95), 2.2 if wh_sel else 1.7, true)
 		draw_arc(wh_p, wh_r * 0.62, -anim_time * 1.3, -anim_time * 1.3 + TAU * 0.72, 18, Color(0.44, 0.96, 1.0, 0.92), 1.6, true)
 		draw_circle(wh_p, 3.6, Color(1.0, 0.98, 0.86, 1.0))
-		draw_string(font_bold, wh_p + Vector2(-58.0, wh_r + 14.0), str(wh_node.get("name", "Wormhole")).to_upper(), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.98, 0.88, 0.44, 0.95))
+		var wh_lbl := str(wh_node.get("name", "Wormhole")).to_upper()
+		var wh_w: float = font_bold.get_string_size(wh_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10).x
+		var wh_pos := Vector2(wh_p.x - wh_w * 0.5, wh_p.y + wh_r + 14.0)
+		var wh_rect := Rect2(wh_pos.x - 5.0, wh_pos.y - 10.5, wh_w + 10.0, 14.5)
+		draw_rect(wh_rect, Color(0.016, 0.040, 0.062, 0.86), true)
+		draw_rect(wh_rect, Color(0.98, 0.86, 0.36, 0.42), false, 1.0)
+		draw_string(font_bold, wh_pos, wh_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.98, 0.88, 0.44, 0.95))
 
 	# 6. Primary / Binary Star(s) with smooth radial starbloom corona
 	var stars: Array = orrery.get("stars", [])
@@ -1322,10 +1328,12 @@ func _draw() -> void:
 		var is_prim_p: bool = bool(pd.get("primary", false))
 		var pl_font: Font = font_bold if (is_prim_p or is_p_sel) else font_reg
 		var pl_sz: int = 11 if is_prim_p else 10
-		var pl_pos: Vector2 = pp + Vector2(pr + 7.0, 4.0)
+		var pl_pos: Vector2 = pp + Vector2(pr + 8.0, 4.0)
 		var pl_w: float = pl_font.get_string_size(pl_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, pl_sz).x
-		draw_rect(Rect2(pl_pos.x - 3.0, pl_pos.y - float(pl_sz), pl_w + 6.0, float(pl_sz) + 4.0), Color(0.016, 0.040, 0.062, 0.74), true)
-		draw_string(pl_font, pl_pos, pl_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, pl_sz, txt_main if is_p_sel else txt_muted)
+		var pl_rect := Rect2(pl_pos.x - 4.0, pl_pos.y - float(pl_sz) - 0.5, pl_w + 8.0, float(pl_sz) + 4.5)
+		draw_rect(pl_rect, Color(0.016, 0.040, 0.062, 0.86), true)
+		draw_rect(pl_rect, Color(accent_p.r, accent_p.g, accent_p.b, 0.38 if (is_prim_p or is_p_sel) else 0.20), false, 1.0)
+		draw_string(pl_font, pl_pos, pl_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, pl_sz, txt_main if (is_prim_p or is_p_sel) else txt_muted)
 
 	# 8. Orbital Installations (Shipyard, BuLog Depot, Fort, Claim Station, Discovered Pirate Base)
 	for inst_item in (orrery.get("installations", []) as Array):
@@ -1363,7 +1371,14 @@ func _draw() -> void:
 			draw_line(ip + Vector2(5, -5), ip + Vector2(-5, 5), icol, 1.8)
 		if i_sel:
 			draw_arc(ip, 14.0, 0.0, TAU, 20, accent_s, 1.4, true)
-		draw_string(font_bold if i_sel else font_reg, ip + Vector2(11.0, 4.0), str(inst.get("name", "")), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, icol)
+		var inst_lbl := str(inst.get("name", ""))
+		var inst_font: Font = font_bold if i_sel else font_reg
+		var inst_pos: Vector2 = ip + Vector2(12.0, 4.0)
+		var inst_w: float = inst_font.get_string_size(inst_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10).x
+		var inst_rect := Rect2(inst_pos.x - 4.0, inst_pos.y - 10.5, inst_w + 8.0, 14.5)
+		draw_rect(inst_rect, Color(0.016, 0.040, 0.062, 0.86), true)
+		draw_line(inst_rect.position, Vector2(inst_rect.position.x, inst_rect.end.y), icol, 2.0)
+		draw_string(inst_font, inst_pos, inst_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, txt_main if i_sel else icol)
 
 	# 8b. System Sensor Satellite Arrays, Baseline Planet/Depot/Station Sensors & Custom Placement Preview
 	var fouled_days := float(orrery.get("sensor_fouled_days", 0.0))
@@ -1396,10 +1411,20 @@ func _draw() -> void:
 			var pr_px := float(sat.get("ping_radius", 110.0)) * cam_zoom
 			var is_fouled := bool(sat.get("fouled", false)) or fouled_days > 0.01
 			var sat_col := Color(0.96, 0.42, 0.86, 0.95) if is_fouled else Color(0.32, 0.84, 0.80, 0.90)
-			draw_arc(sp_s, pr_px, 0.0, TAU, 40, Color(sat_col.r, sat_col.g, sat_col.b, 0.28 if not is_fouled else 0.40), 1.0, true)
-			for qi_s in range(4):
-				var qd_s := Vector2.from_angle(float(qi_s) * PI * 0.5)
-				draw_line(sp_s + qd_s * (pr_px - 3.5), sp_s + qd_s * (pr_px + 3.5), Color(sat_col.r, sat_col.g, sat_col.b, 0.42), 1.0, true)
+			var dash_segs := 32
+			var ring_a: float = 0.32 if not is_fouled else 0.44
+			for ds_i in range(dash_segs):
+				if ds_i % 2 == 1:
+					continue
+				var da0: float = (float(ds_i) / float(dash_segs)) * TAU
+				var da1: float = ((float(ds_i) + 0.68) / float(dash_segs)) * TAU
+				draw_arc(sp_s, pr_px, da0, da1, 3, Color(sat_col.r, sat_col.g, sat_col.b, ring_a), 1.1, true)
+			draw_arc(sp_s, pr_px * 0.5, 0.0, TAU, 32, Color(sat_col.r, sat_col.g, sat_col.b, 0.11), 1.0, true)
+			for qi_s in range(8):
+				var qd_s := Vector2.from_angle(float(qi_s) * (PI * 0.25))
+				var t_in: float = 4.5 if (qi_s % 2 == 0) else 2.5
+				var t_out: float = 4.0 if (qi_s % 2 == 0) else 2.0
+				draw_line(sp_s + qd_s * (pr_px - t_in), sp_s + qd_s * (pr_px + t_out), Color(sat_col.r, sat_col.g, sat_col.b, 0.50 if (qi_s % 2 == 0) else 0.30), 1.0, true)
 			var p_phase := fmod(anim_time * (0.42 if not is_fouled else 0.95) + float(sat.get("phase", 0.0)), 1.0)
 			var wave_r := maxf(6.0, pr_px * p_phase)
 			var wave_a := (1.0 - p_phase) * (0.42 if not is_fouled else 0.55)
@@ -1609,7 +1634,7 @@ func _draw() -> void:
 						break
 		if inb_kind != "":
 			var inb_col: Color = Color(0.32, 0.95, 1.0, 0.95) if inb_kind == "radio" else Color(0.98, 0.86, 0.42, 0.95)
-			var inb_pulse: float = 0.5 + 0.5 * sin(float(Time.get_ticks_msec()) * 0.0065)
+			var inb_pulse: float = 0.5 + 0.5 * sin(anim_time * 6.5)
 			draw_arc(fp, 19.0 + inb_pulse * 3.5, 0.0, TAU, 24, Color(inb_col.r, inb_col.g, inb_col.b, 0.35 + 0.55 * (1.0 - inb_pulse)), 1.6, true)
 		var f_lbl := "%s (%d)" % [str(fd.get("name", fid)), int(fd.get("ship_count", 0))]
 		if str(fd.get("transit_label", "")) != "":

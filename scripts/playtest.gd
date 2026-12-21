@@ -8097,6 +8097,18 @@ func _refresh_tactical_header() -> void:
 		elif ef == "silesia":
 			e_tag = "SCN"
 	var cycle_num: int = maxi(1, int(floor(game_time / maxf(1.0, CYCLE_SECONDS))) + 1)
+	var sys_title_s: String = ""
+	var date_str_s: String = "1905 PD"
+	if not active_strategic_encounter.is_empty():
+		sys_title_s = str(active_strategic_encounter.get("system_name", active_strategic_encounter.get("system_id", "")))
+		if sys_title_s != "" and not sys_title_s.to_upper().ends_with("SYSTEM"):
+			sys_title_s += " SYSTEM"
+		if strategic_state != null and strategic_state.has_method("date_string"):
+			date_str_s = str(strategic_state.date_string())
+	elif not selected_scenario.is_empty():
+		sys_title_s = str(selected_scenario.get("system", selected_scenario.get("name", "TACTICAL PLOT")))
+	else:
+		sys_title_s = "TACTICAL PLOT"
 	tactical_header.call("update_state", {
 		"state": state,
 		"cycle": cycle_num,
@@ -8112,6 +8124,8 @@ func _refresh_tactical_header() -> void:
 		"preset": map_overlay.preset if map_overlay != null else "clean",
 		"arcs_on": arcs_pinned or (map_overlay != null and map_overlay.layer_enabled("firing_arcs")),
 		"clear_on": clear_view_active,
+		"system_title": sys_title_s,
+		"date_str": date_str_s,
 	})
 
 
