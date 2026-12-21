@@ -8,6 +8,7 @@ extends RefCounted
 
 const SpotlightChronicleType = preload("res://scripts/strategic/spotlight_chronicle.gd")
 const DomesticFactionsType = preload("res://scripts/strategic/domestic_factions.gd")
+const DiplomacySystemType = preload("res://scripts/strategic/diplomacy_system.gd")
 
 const FIRST_ELIGIBLE_DAY := 120.0
 const COOLDOWN_MIN_DAYS := 240.0
@@ -40,6 +41,24 @@ const ARC_DEFS := [
 		"title": "Wormhole Junction Gravity Anomaly",
 		"short_title": "Junction Anomaly",
 		"preferred_systems": ["manticore", "trevors_star", "lynx", "gregor"],
+	},
+	{
+		"arc_id": "junction_toll_standoff",
+		"title": "The Junction Transit Toll Standoff",
+		"short_title": "Junction Toll Standoff",
+		"preferred_systems": ["manticore", "trevors_star", "lynx", "gregor"],
+	},
+	{
+		"arc_id": "silesian_secession_flashpoint",
+		"title": "Silesian Frontier Secession Flashpoint",
+		"short_title": "Silesian Secession",
+		"preferred_systems": ["silesia", "sidemore", "erewhon", "basilisk"],
+	},
+	{
+		"arc_id": "ghost_rider_breakthrough",
+		"title": "The Ghost Rider Recon Breakthrough",
+		"short_title": "Ghost Rider Recon",
+		"preferred_systems": ["manticore", "hancock", "trevors_star", "new_berlin"],
 	},
 ]
 
@@ -279,6 +298,111 @@ static func get_act_brief(ev: Dictionary) -> Dictionary:
 				],
 			}
 
+	elif arc_id == "junction_toll_standoff":
+		if act == 1:
+			return {
+				"act": 1,
+				"act_label": "ACT I — JUNCTION TARIFF ULTIMATUM",
+				"body": "Foreign merchant consortiums and rival transit authorities have staged a coordinated cargo boycott outside %s, demanding deep cuts to wormhole junction transit dues and threatening to reroute rim commerce through hyper-space lanes." % sys_n,
+				"choices": [
+					{"id": "hold_tolls", "label": "Enforce Full Junction Dues (+180 Cr)", "detail": "+6% Nobility · -5% Merchant Cartels · -4 Neutral Relations · +8 Protectionist", "color": Color(0.92, 0.80, 0.52)},
+					{"id": "broker_rebate", "label": "Offer Volume Transit Rebates (-90 Cr)", "detail": "+6% Merchant Cartels · +5 Neutral Relations · -3% War Exhaustion · +8 Free Trade", "color": Color(0.45, 1.0, 0.68)},
+					{"id": "customs_escort", "label": "Deploy Naval Customs Cutters (-70 Cr, -20 Msl)", "detail": "+5% Admiralty · +4% Public & Frontier · +6 Hawks · Detains boycott ringleaders", "color": Color(0.55, 0.92, 1.0)},
+				],
+			}
+		elif act == 2:
+			var lead_in: String = "Enforcing full dues at %s has filled the treasury, but rival armed merchantmen are now attempting unsanctioned transit approaches." % sys_n if c1 == "hold_tolls" else ("Your transit rebates at %s split the shipping guilds, yet hardline foreign captains are testing the customs perimeter anyway." % sys_n if c1 == "broker_rebate" else "Cutter patrols around %s rattled the boycott leaders, sparking a tense standoff with rival armed merchantmen." % sys_n)
+			return {
+				"act": 2,
+				"act_label": "ACT II — BLOCKADE RUNNERS IN THE APPROACH",
+				"body": lead_in + " How should the Admiralty handle the perimeter?",
+				"choices": [
+					{"id": "board_violators", "label": "Authorize Cutter Boarding Inspections (-60 Cr, -25 Msl)", "detail": "+6% Admiralty · +150 Cr seized duties · -5 Neutral Relations · +4% War Exhaustion", "color": Color(0.92, 0.80, 0.52)},
+					{"id": "convene_board", "label": "Convene Joint Maritime Arbitration (-110 Cr)", "detail": "+6% Merchant Cartels · +6 Neutral Relations · -5% War Exhaustion · +8 Doves", "color": Color(0.45, 1.0, 0.68)},
+					{"id": "selective_waiver", "label": "Grant Allied Flag Exemptions (-40 Cr, -25 Spr)", "detail": "+5% Nobility · +4% Public & Frontier · +3 Neutral Relations · Splits the boycott", "color": Color(0.55, 0.92, 1.0)},
+				],
+			}
+		else:
+			return {
+				"act": 3,
+				"act_label": "ACT III — THE JUNCTION CHARTER",
+				"body": "With commercial traffic normalizing across %s, shipping houses and foreign envoys await the permanent toll framework that will enter the Admiralty Chronicle." % sys_n,
+				"choices": [
+					{"id": "sovereign_tariff", "label": "Codify Sovereign Naval Toll Act (+300 Cr, +50 Spr)", "detail": "+6% Admiralty · +5% Nobility · Steady treasury windfall", "color": Color(0.55, 0.92, 1.0)},
+					{"id": "open_corridor", "label": "Sign Open Transit Accord (+240 Cr, +65 Crew)", "detail": "+7% Merchant Cartels · +6 Neutral Relations · -6% War Exhaustion · Booms rim trade", "color": Color(0.45, 1.0, 0.68)},
+				],
+			}
+
+	elif arc_id == "silesian_secession_flashpoint":
+		if act == 1:
+			return {
+				"act": 1,
+				"act_label": "ACT I — GOVERNOR'S DECLARATION OF AUTONOMY",
+				"body": "A wealthy Confederacy sector governor near %s has proclaimed unilateral independence, seizing local customs stations and appealing to major naval powers for immediate protectorate guarantees." % sys_n,
+				"choices": [
+					{"id": "back_protectorate", "label": "Offer Naval Protectorate Guarantee (-150 Cr, -35 Spr)", "detail": "+6% Admiralty · +5% Public & Frontier · -4 Neutral Relations · +10 Hawks", "color": Color(0.45, 1.0, 0.68)},
+					{"id": "mediate_autonomy", "label": "Broker Confederated Autonomy Talks (-80 Cr)", "detail": "+5% Merchant Cartels · +6 Neutral Relations · -4% War Exhaustion · +8 Doves", "color": Color(0.55, 0.92, 1.0)},
+					{"id": "hands_off", "label": "Declare Strict Non-Interference", "detail": "+4% Nobility · -4% Public & Frontier · -3% War Exhaustion · Avoids frontier entanglement", "color": Color(0.92, 0.80, 0.52)},
+				],
+			}
+		elif act == 2:
+			var lead_in: String = "Your protectorate pledge at %s has galvanized local militia, but a makeshift Confederacy battlecruiser squadron has translated in to crush the breakaway world." % sys_n if c1 == "back_protectorate" else ("Autonomy talks at %s stalled overnight as a makeshift Confederacy battlecruiser squadron translated in to force submission." % sys_n if c1 == "mediate_autonomy" else "With no great power intervening at %s, a Confederacy punitive squadron has arrived to bombard the breakaway orbital stations." % sys_n)
+			return {
+				"act": 2,
+				"act_label": "ACT II — CONFEDERACY PUNITIVE SQUADRON",
+				"body": lead_in + " Local anti-piracy pickets await your orders.",
+				"choices": [
+					{"id": "interpose_wall", "label": "Interpose Heavy Picket Squadron (-110 Cr, -40 Msl)", "detail": "+7% Admiralty · +5% Public & Frontier · +5% War Exhaustion · +8 Hawks", "color": Color(0.45, 1.0, 0.68)},
+					{"id": "evacuate_civilians", "label": "Run Humanitarian & VIP Extraction (-90 Cr, -30 Spr)", "detail": "+6% Public & Frontier · +75 Crew Pool · -4% War Exhaustion · +6 Doves", "color": Color(0.55, 0.92, 1.0)},
+					{"id": "supply_brokers", "label": "Sell Defensive Munitions via Cutouts (+190 Cr, -30 Msl)", "detail": "+6% Merchant Cartels · -3 Neutral Relations · +8 Free Trade", "color": Color(0.92, 0.80, 0.52)},
+				],
+			}
+		else:
+			return {
+				"act": 3,
+				"act_label": "ACT III — NEW BORDER REALIGNMENT",
+				"body": "The frontier standoff off %s has crystallized into a lasting regional settlement. Decide how the Admiralty cements its posture along the Silesian march." % sys_n,
+				"choices": [
+					{"id": "frontier_treaty", "label": "Ratify Frontier Mutual Security Pact (+230 Cr, +85 Crew)", "detail": "+6% Admiralty · +5% Public & Frontier · +5 Neutral Relations", "color": Color(0.45, 1.0, 0.68)},
+					{"id": "trade_monopoly", "label": "Secure Reconstruction Concessions (+350 Cr, +65 Spr)", "detail": "+7% Merchant Cartels · +4% Nobility · Lucrative frontier contracts", "color": Color(0.55, 0.92, 1.0)},
+				],
+			}
+
+	elif arc_id == "ghost_rider_breakthrough":
+		if act == 1:
+			return {
+				"act": 1,
+				"act_label": "ACT I — FTL RECON DRONE PROTOTYPE",
+				"body": "BuWeaps and ONI telemetry teams near %s report a breakthrough in miniaturized grav-pulse FTL recon drones capable of relaying real-time hyper-footprint data across a star system, provided the Admiralty funds live field trials." % sys_n,
+				"choices": [
+					{"id": "crash_program", "label": "Authorize Crash Field-Trial Program (-180 Cr, -45 Spr)", "detail": "+7% Admiralty · +10 Modernizers · Fastest path to full tactical telemetry", "color": Color(0.45, 1.0, 0.68)},
+					{"id": "joint_testbed", "label": "Co-Develop with Astrogation Guilds (-100 Cr, -25 Spr)", "detail": "+5% Merchant Cartels · +4% Admiralty · +6 Reformers · Lower upfront cost", "color": Color(0.55, 0.92, 1.0)},
+					{"id": "oni_black", "label": "Transfer Prototype to ONI Black Budget (-120 Cr)", "detail": "+5% Nobility · +8 Reformers · Preserves total operational secrecy", "color": Color(0.92, 0.80, 0.52)},
+				],
+			}
+		elif act == 2:
+			var lead_in: String = "Rapid live-fire trials near %s produced stunning sensor ranges, but rival listening posts detected the grav-pulse bursts and dispatched stealth sloops." % sys_n if c1 == "crash_program" else ("Commercial testbed relays around %s sped up calibration, yet rival agents have begun probing the beacon frequencies." % sys_n if c1 == "joint_testbed" else "Even under ONI black-budget cover at %s, foreign telemetry ships have picked up anomalous grav-pulse harmonics along the rim." % sys_n)
+			return {
+				"act": 2,
+				"act_label": "ACT II — LEAKED TELEMETRY SIGNATURES",
+				"body": lead_in + " How do you protect the breakthrough?",
+				"choices": [
+					{"id": "counter_sweep", "label": "Launch Counter-Intel Picket Trap (-85 Cr, -30 Msl)", "detail": "+6% Admiralty · +6% Public & Frontier · +8 Hawks · Captures rival recon gear", "color": Color(0.45, 1.0, 0.68)},
+					{"id": "spoof_decoys", "label": "Seed Falsified Telemetry Decoys (-75 Cr, -25 Spr)", "detail": "+6% Nobility · +8 Reformers · -3% War Exhaustion · Misleads rival analysts", "color": Color(0.55, 0.92, 1.0)},
+					{"id": "share_allies", "label": "Share Degraded Beacon Spec with Neutrals (-50 Cr)", "detail": "+6 Neutral Relations · +5% Merchant Cartels · -4% War Exhaustion · Defuses suspicion", "color": Color(0.92, 0.80, 0.52)},
+				],
+			}
+		else:
+			return {
+				"act": 3,
+				"act_label": "ACT III — FLEET-WIDE GHOST RIDER DOCTRINE",
+				"body": "Field trials around %s have concluded successfully. Decide whether to lock the Ghost Rider network into front-line naval doctrine or license its civilian astrogation spin-offs." % sys_n,
+				"choices": [
+					{"id": "combat_rollout", "label": "Deploy Full Combat Recon Network (+200 Cr, +75 Msl, +55 Crew)", "detail": "+8% Admiralty · +5% Public & Frontier · Decisive C3I advantage", "color": Color(0.45, 1.0, 0.68)},
+					{"id": "civilian_spinoff", "label": "License Hyper-Beacon Commercial Tech (+360 Cr, +70 Spr)", "detail": "+8% Merchant Cartels · +5 Neutral Relations · -5% War Exhaustion", "color": Color(0.55, 0.92, 1.0)},
+				],
+			}
+
 	else:
 		# junction_disruption
 		if act == 1:
@@ -380,6 +504,18 @@ static func _spend_or_grant(emp: Dictionary, cr: float = 0.0, spr: float = 0.0, 
 		emp["missiles"] = maxf(0.0, float(emp.get("missiles", 0.0)) + msl)
 	if crew != 0:
 		emp["crew_pool"] = maxi(0, int(emp.get("crew_pool", 0)) + crew)
+
+
+static func _adjust_neutral_relations(state, pf: String, delta: int) -> void:
+	if state == null or delta == 0:
+		return
+	for other_v in state.empires.keys():
+		var os: String = str(other_v)
+		if os == pf or os == "pirates":
+			continue
+		var tr: String = DiplomacySystemType.get_treaty(state, pf, os)
+		if tr != "war":
+			DiplomacySystemType.adjust_relation(state, pf, os, delta)
 
 
 static func _apply_choice_effects(state, pf: String, emp: Dictionary, arc_id: String, act: int, cid: String) -> String:
@@ -522,6 +658,165 @@ static func _apply_choice_effects(state, pf: String, emp: Dictionary, arc_id: St
 				DomesticFactionsType.adjust_bloc(state, pf, "merchants", 7.0)
 				DomesticFactionsType.nudge_bloc_lean(state, pf, "merchants", 8.0)
 				return "Locked in Bilateral Commercial Accord (+340 Cr, +40 Spr, +7% Merchants)."
+
+	elif arc_id == "junction_toll_standoff":
+		if act == 1:
+			if cid == "hold_tolls":
+				_spend_or_grant(emp, 180.0)
+				DomesticFactionsType.adjust_bloc(state, pf, "nobility", 6.0)
+				DomesticFactionsType.adjust_bloc(state, pf, "merchants", -5.0)
+				DomesticFactionsType.nudge_bloc_lean(state, pf, "merchants", -8.0)
+				_adjust_neutral_relations(state, pf, -4)
+				return "Enforced full junction dues (+180 Cr, +6% Nobility, -5% Merchants, -4 Neutral Rel)."
+			elif cid == "broker_rebate":
+				_spend_or_grant(emp, -90.0)
+				DomesticFactionsType.adjust_bloc(state, pf, "merchants", 6.0)
+				DomesticFactionsType.nudge_bloc_lean(state, pf, "merchants", 8.0)
+				_adjust_neutral_relations(state, pf, 5)
+				DiplomacySystemType.adjust_war_exhaustion(state, pf, -3.0)
+				return "Offered volume transit rebates (-90 Cr, +6% Merchants, +5 Neutral Rel, -3% Exh)."
+			else:
+				_spend_or_grant(emp, -70.0, 0.0, -20.0)
+				DomesticFactionsType.adjust_bloc(state, pf, "admiralty", 5.0)
+				DomesticFactionsType.adjust_bloc(state, pf, "public", 4.0)
+				DomesticFactionsType.nudge_bloc_lean(state, pf, "public", 6.0)
+				return "Deployed naval customs cutters (-70 Cr, -20 Msl, +5% Admiralty, +4% Public)."
+		elif act == 2:
+			if cid == "board_violators":
+				_spend_or_grant(emp, 90.0, 0.0, -25.0)
+				DomesticFactionsType.adjust_bloc(state, pf, "admiralty", 6.0)
+				_adjust_neutral_relations(state, pf, -5)
+				DiplomacySystemType.adjust_war_exhaustion(state, pf, 4.0)
+				return "Boarded blockade runners (+90 Cr net, -25 Msl, +6% Admiralty, -5 Neutral Rel)."
+			elif cid == "convene_board":
+				_spend_or_grant(emp, -110.0)
+				DomesticFactionsType.adjust_bloc(state, pf, "merchants", 6.0)
+				DomesticFactionsType.nudge_bloc_lean(state, pf, "public", -8.0)
+				_adjust_neutral_relations(state, pf, 6)
+				DiplomacySystemType.adjust_war_exhaustion(state, pf, -5.0)
+				return "Convened maritime arbitration (-110 Cr, +6% Merchants, +6 Neutral Rel, -5% Exh)."
+			else:
+				_spend_or_grant(emp, -40.0, -25.0)
+				DomesticFactionsType.adjust_bloc(state, pf, "nobility", 5.0)
+				DomesticFactionsType.adjust_bloc(state, pf, "public", 4.0)
+				_adjust_neutral_relations(state, pf, 3)
+				return "Granted allied flag exemptions (-40 Cr, -25 Spr, +5% Nobility, +3 Neutral Rel)."
+		else:
+			if cid == "sovereign_tariff":
+				_spend_or_grant(emp, 300.0, 50.0)
+				DomesticFactionsType.adjust_bloc(state, pf, "admiralty", 6.0)
+				DomesticFactionsType.adjust_bloc(state, pf, "nobility", 5.0)
+				return "Codified Sovereign Naval Toll Act (+300 Cr, +50 Spr, +6% Admiralty, +5% Nobility)."
+			else:
+				_spend_or_grant(emp, 240.0, 0.0, 0.0, 65)
+				DomesticFactionsType.adjust_bloc(state, pf, "merchants", 7.0)
+				_adjust_neutral_relations(state, pf, 6)
+				DiplomacySystemType.adjust_war_exhaustion(state, pf, -6.0)
+				return "Signed Open Transit Accord (+240 Cr, +65 Crew, +7% Merchants, -6% Exh)."
+
+	elif arc_id == "silesian_secession_flashpoint":
+		if act == 1:
+			if cid == "back_protectorate":
+				_spend_or_grant(emp, -150.0, -35.0)
+				DomesticFactionsType.adjust_bloc(state, pf, "admiralty", 6.0)
+				DomesticFactionsType.adjust_bloc(state, pf, "public", 5.0)
+				DomesticFactionsType.nudge_bloc_lean(state, pf, "public", 10.0)
+				_adjust_neutral_relations(state, pf, -4)
+				return "Offered Silesian protectorate guarantee (-150 Cr, -35 Spr, +6% Admiralty)."
+			elif cid == "mediate_autonomy":
+				_spend_or_grant(emp, -80.0)
+				DomesticFactionsType.adjust_bloc(state, pf, "merchants", 5.0)
+				DomesticFactionsType.nudge_bloc_lean(state, pf, "public", -8.0)
+				_adjust_neutral_relations(state, pf, 6)
+				DiplomacySystemType.adjust_war_exhaustion(state, pf, -4.0)
+				return "Brokered autonomy talks (-80 Cr, +5% Merchants, +6 Neutral Rel, -4% Exh)."
+			else:
+				DomesticFactionsType.adjust_bloc(state, pf, "nobility", 4.0)
+				DomesticFactionsType.adjust_bloc(state, pf, "public", -4.0)
+				DiplomacySystemType.adjust_war_exhaustion(state, pf, -3.0)
+				return "Declared strict non-interference (+4% Nobility, -4% Public, -3% Exh)."
+		elif act == 2:
+			if cid == "interpose_wall":
+				_spend_or_grant(emp, -110.0, 0.0, -40.0)
+				DomesticFactionsType.adjust_bloc(state, pf, "admiralty", 7.0)
+				DomesticFactionsType.adjust_bloc(state, pf, "public", 5.0)
+				DomesticFactionsType.nudge_bloc_lean(state, pf, "public", 8.0)
+				DiplomacySystemType.adjust_war_exhaustion(state, pf, 5.0)
+				return "Interposed heavy picket squadron (-110 Cr, -40 Msl, +7% Admiralty, +5% Exh)."
+			elif cid == "evacuate_civilians":
+				_spend_or_grant(emp, -90.0, -30.0, 0.0, 75)
+				DomesticFactionsType.adjust_bloc(state, pf, "public", 6.0)
+				DomesticFactionsType.nudge_bloc_lean(state, pf, "public", -6.0)
+				DiplomacySystemType.adjust_war_exhaustion(state, pf, -4.0)
+				return "Extracted civilians and VIPs (-90 Cr, -30 Spr, +75 Crew, +6% Public, -4% Exh)."
+			else:
+				_spend_or_grant(emp, 190.0, 0.0, -30.0)
+				DomesticFactionsType.adjust_bloc(state, pf, "merchants", 6.0)
+				DomesticFactionsType.nudge_bloc_lean(state, pf, "merchants", 8.0)
+				_adjust_neutral_relations(state, pf, -3)
+				return "Sold defensive munitions via cutouts (+190 Cr, -30 Msl, +6% Merchants)."
+		else:
+			if cid == "frontier_treaty":
+				_spend_or_grant(emp, 230.0, 0.0, 0.0, 85)
+				DomesticFactionsType.adjust_bloc(state, pf, "admiralty", 6.0)
+				DomesticFactionsType.adjust_bloc(state, pf, "public", 5.0)
+				_adjust_neutral_relations(state, pf, 5)
+				return "Ratified Frontier Mutual Security Pact (+230 Cr, +85 Crew, +6% Admiralty)."
+			else:
+				_spend_or_grant(emp, 350.0, 65.0)
+				DomesticFactionsType.adjust_bloc(state, pf, "merchants", 7.0)
+				DomesticFactionsType.adjust_bloc(state, pf, "nobility", 4.0)
+				return "Secured Silesian Reconstruction Concessions (+350 Cr, +65 Spr, +7% Merchants)."
+
+	elif arc_id == "ghost_rider_breakthrough":
+		if act == 1:
+			if cid == "crash_program":
+				_spend_or_grant(emp, -180.0, -45.0)
+				DomesticFactionsType.adjust_bloc(state, pf, "admiralty", 7.0)
+				DomesticFactionsType.nudge_bloc_lean(state, pf, "nobility", 10.0)
+				return "Authorized crash Ghost Rider trials (-180 Cr, -45 Spr, +7% Admiralty)."
+			elif cid == "joint_testbed":
+				_spend_or_grant(emp, -100.0, -25.0)
+				DomesticFactionsType.adjust_bloc(state, pf, "merchants", 5.0)
+				DomesticFactionsType.adjust_bloc(state, pf, "admiralty", 4.0)
+				DomesticFactionsType.nudge_bloc_lean(state, pf, "admiralty", 6.0)
+				return "Co-developed recon testbed with guilds (-100 Cr, -25 Spr, +5% Merchants)."
+			else:
+				_spend_or_grant(emp, -120.0)
+				DomesticFactionsType.adjust_bloc(state, pf, "nobility", 5.0)
+				DomesticFactionsType.nudge_bloc_lean(state, pf, "admiralty", 8.0)
+				return "Moved Ghost Rider to ONI black budget (-120 Cr, +5% Nobility)."
+		elif act == 2:
+			if cid == "counter_sweep":
+				_spend_or_grant(emp, -85.0, 0.0, -30.0)
+				DomesticFactionsType.adjust_bloc(state, pf, "admiralty", 6.0)
+				DomesticFactionsType.adjust_bloc(state, pf, "public", 6.0)
+				DomesticFactionsType.nudge_bloc_lean(state, pf, "public", 8.0)
+				return "Sprung counter-intel picket trap (-85 Cr, -30 Msl, +6% Admiralty, +6% Public)."
+			elif cid == "spoof_decoys":
+				_spend_or_grant(emp, -75.0, -25.0)
+				DomesticFactionsType.adjust_bloc(state, pf, "nobility", 6.0)
+				DomesticFactionsType.nudge_bloc_lean(state, pf, "admiralty", 8.0)
+				DiplomacySystemType.adjust_war_exhaustion(state, pf, -3.0)
+				return "Seeded falsified telemetry decoys (-75 Cr, -25 Spr, +6% Nobility, -3% Exh)."
+			else:
+				_spend_or_grant(emp, -50.0)
+				DomesticFactionsType.adjust_bloc(state, pf, "merchants", 5.0)
+				_adjust_neutral_relations(state, pf, 6)
+				DiplomacySystemType.adjust_war_exhaustion(state, pf, -4.0)
+				return "Shared degraded beacon spec (-50 Cr, +6 Neutral Rel, +5% Merchants, -4% Exh)."
+		else:
+			if cid == "combat_rollout":
+				_spend_or_grant(emp, 200.0, 0.0, 75.0, 55)
+				DomesticFactionsType.adjust_bloc(state, pf, "admiralty", 8.0)
+				DomesticFactionsType.adjust_bloc(state, pf, "public", 5.0)
+				return "Deployed full Ghost Rider combat network (+200 Cr, +75 Msl, +55 Crew, +8% Admiralty)."
+			else:
+				_spend_or_grant(emp, 360.0, 70.0)
+				DomesticFactionsType.adjust_bloc(state, pf, "merchants", 8.0)
+				_adjust_neutral_relations(state, pf, 5)
+				DiplomacySystemType.adjust_war_exhaustion(state, pf, -5.0)
+				return "Licensed Ghost Rider hyper-beacon tech (+360 Cr, +70 Spr, +8% Merchants, -5% Exh)."
 
 	else:
 		# junction_disruption
