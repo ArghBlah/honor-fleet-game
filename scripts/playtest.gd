@@ -230,7 +230,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "239"
+const BUILD_LABEL := "240"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -7592,19 +7592,32 @@ func _ship_screen_half_length(s: Dictionary, pixels: float) -> float:
 	return _ship_half_length(_ship_tons(s), _ship_scale(pixels))
 
 
-# One shimmer drawn on a hull: a flickering pale band standing off the struck flank that lifts away
-# as it fades, or a pale flare over the whole wedge. t runs 0..1 over the effect's life.
+# One shimmer drawn on a hull: layered electric sidewall flare arcs standing off the struck flank
+# that ripple outward as they fade, or a full-wedge plasma flash. t runs 0..1 over the effect's life.
 func _draw_shimmer(side: String, tons: int, centre: Vector2, facing: float, half_len: float, t: float, strength: float) -> void:
-	var fade := (1.0 - t) * strength
-	var flicker := 0.65 + 0.35 * sin(t * 38.0)
+	var fade := pow(maxf(0.0, 1.0 - t), 1.15) * strength
+	var flicker := 0.68 + 0.32 * sin(t * 42.0)
 	if side == "wedge":
-		var band := ShipSilhouetteType.place_points(ShipSilhouetteType.wedge(tons), centre, facing, half_len * (1.15 + 0.1 * t))
-		draw_colored_polygon(band, Color(SHIMMER_COL, 0.3 * fade * flicker))
+		var band := ShipSilhouetteType.place_points(ShipSilhouetteType.wedge(tons), centre, facing, half_len * (1.14 + 0.12 * t))
+		draw_colored_polygon(band, Color(SHIMMER_COL, 0.28 * fade * flicker))
+		draw_polyline(band, Color(0.86, 0.97, 1.0, 0.72 * fade * flicker), maxf(1.6, half_len * 0.06), true)
 		return
 	var flank := 1.0 if side == "starboard" else -1.0
-	var line := ShipSilhouetteType.place_points(ShipSilhouetteType.sidewall_band(tons, flank, 0.15 * t), centre, facing, half_len)
-	draw_polyline(line, Color(SHIMMER_COL, 0.18 * fade), maxf(5.0, half_len * 0.35), true)
-	draw_polyline(line, Color(SHIMMER_COL, 0.85 * fade * flicker), maxf(1.5, half_len * 0.08), true)
+	var line := ShipSilhouetteType.place_points(ShipSilhouetteType.sidewall_band(tons, flank, 0.14 * t), centre, facing, half_len)
+	# Wide ionized bloom + mid electric plasma halo + bright crackling inner filament
+	draw_polyline(line, Color(0.32, 0.82, 1.0, 0.16 * fade), maxf(7.0, half_len * 0.42), true)
+	draw_polyline(line, Color(SHIMMER_COL, 0.34 * fade * flicker), maxf(3.2, half_len * 0.18), true)
+	draw_polyline(line, Color(0.92, 0.98, 1.0, 0.92 * fade * flicker), maxf(1.5, half_len * 0.065), true)
+	# Secondary expanding energy ripple wave
+	var ripple_line := ShipSilhouetteType.place_points(ShipSilhouetteType.sidewall_band(tons, flank, 0.06 + 0.28 * t), centre, facing, half_len)
+	draw_polyline(ripple_line, Color(0.58, 0.92, 1.0, 0.42 * fade * (1.0 - t)), maxf(1.2, half_len * 0.045), true)
+	# Close-zoom tangential sidewall discharge nodes
+	if half_len >= 22.0 and line.size() >= 3:
+		var mid_idx: int = line.size() / 2
+		var mid_pt: Vector2 = line[mid_idx]
+		var glow_r: float = clampf(half_len * 0.11, 2.5, 9.0) * (0.7 + 0.3 * flicker)
+		draw_circle(mid_pt, glow_r * 1.9, Color(0.45, 0.88, 1.0, 0.24 * fade))
+		draw_circle(mid_pt, glow_r * 0.75, Color(0.95, 0.99, 1.0, 0.82 * fade * flicker))
 
 
 # Where a beam volley leaves the shooter's hull on screen. A contact still drawn as a diamond fires

@@ -622,7 +622,8 @@ func _spawn_salvo(shooter: Dictionary, target: Dictionary, tubes: Array, probe: 
 	g.missiles.append(salvo)
 	g.salvo_index[int(salvo["id"])] = salvo
 	if g.tactical_audio != null and (not g._is_hostile(shooter) or g._detected(salvo)):
-		g.tactical_audio.play("missile_launch", Vector2(shooter["pos"]), clampf(0.75 + float(n) * 0.03, 0.75, 1.25))
+		var launch_sfx: String = "missile_ripple" if n >= 6 else "missile_launch"
+		g.tactical_audio.play(launch_sfx, Vector2(shooter["pos"]), clampf(0.75 + float(n) * 0.03, 0.75, 1.25))
 	if not g._is_hostile(shooter):
 		g._chatter_emit("salvo_launched", shooter, {"count": n, "target_name": g._shown_name(target)})
 		var mag_left: int = int(shooter.get("magazine", 0))

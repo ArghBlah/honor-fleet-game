@@ -198,7 +198,9 @@ static func pick_major_fleet_move(state, flt: Dictionary) -> bool:
 			var ts_sg: Dictionary = ts.get("siege", {}) as Dictionary
 			var active_my_siege: bool = (not ts_sg.is_empty() and str(ts_sg.get("attacker", "")) == fid)
 			var is_border: bool = _borders_faction(state, tid, fid)
-			var off_sc: float = (30.0 if is_border else 0.0) + (40.0 if active_my_siege else 0.0) + (28.0 if bool(ts.get("shipyard", false)) else 0.0) + (18.0 if not bool(ts.get("fort", false)) else 0.0) + float(ts.get("econ", 0)) * 0.35 - float(hops_w) * 7.5 + float(state.rng.randf_range(0.0, 5.0))
+			var has_enemy_depot: bool = int(ts.get("depot_level", 0)) > 0
+			var has_enemy_convoy: bool = _has_hostile_convoy_at(state, fid, tid)
+			var off_sc: float = (30.0 if is_border else 0.0) + (40.0 if active_my_siege else 0.0) + (28.0 if bool(ts.get("shipyard", false)) else 0.0) + (22.0 if has_enemy_depot else 0.0) + (26.0 if has_enemy_convoy else 0.0) + (18.0 if not bool(ts.get("fort", false)) else 0.0) + float(ts.get("econ", 0)) * 0.35 - float(hops_w) * 7.5 + float(state.rng.randf_range(0.0, 5.0))
 			if off_sc > best_off_score:
 				best_off_score = off_sc
 				best_off = tid
@@ -207,6 +209,32 @@ static func pick_major_fleet_move(state, flt: Dictionary) -> bool:
 				flt["ai_wait"] = float(state.rng.randf_range(10.0, 16.0))
 				return true
 		elif best_off == "":
+			# Priority 4b: Commerce & Depot Raiding when main battle lines are too strong for a solo assault
+			if our_pwr >= 45.0:
+				var raid_hops: Dictionary = _bfs_hops(state, cur_s, 4)
+				var best_raid: String = ""
+				var best_raid_score: float = -9999.0
+				for r_tid_k in raid_hops.keys():
+					var r_tid: String = str(r_tid_k)
+					if r_tid == cur_s:
+						continue
+					var r_ts: Dictionary = state.systems[r_tid] as Dictionary
+					var r_own: String = str(r_ts.get("owner", ""))
+					var enemy_convoy_here: bool = _has_hostile_convoy_at(state, fid, r_tid)
+					var enemy_depot_here: bool = (r_own != "" and r_own != fid and bool(state.is_hostile(fid, r_own)) and int(r_ts.get("depot_level", 0)) > 0)
+					if not enemy_convoy_here and not enemy_depot_here:
+						continue
+					var r_epwr: float = _hostile_power_in(state, fid, r_tid) + (110.0 if bool(r_ts.get("fort", false)) else 0.0)
+					if our_pwr < maxf(40.0, r_epwr * 1.10):
+						continue
+					var r_score: float = (42.0 if enemy_convoy_here else 0.0) + (30.0 if enemy_depot_here else 0.0) - float(int(raid_hops[r_tid])) * 7.5 + float(state.rng.randf_range(0.0, 4.0))
+					if r_score > best_raid_score:
+						best_raid_score = r_score
+						best_raid = r_tid
+				if best_raid != "":
+					if state.order_fleet_move(flt_id, best_raid):
+						flt["ai_wait"] = float(state.rng.randf_range(8.0, 14.0))
+						return true
 			# No single target safe alone: concentrate with another friendly patrol squadron at a border system
 			var rally_hops: Dictionary = _bfs_hops(state, cur_s, 3)
 			var best_rally: String = ""
@@ -265,6 +293,15 @@ static func pick_major_fleet_move(state, flt: Dictionary) -> bool:
 		if pir_pwr > 0.01 and (sec_own == fid or _borders_faction(state, sec_sid, fid)) and our_pwr >= pir_pwr * 0.90:
 			sec_sc = maxf(sec_sc, 52.0 - float(hops_s) * 7.0)
 
+		# Friendly logistics convoy & forward depot escort doctrine
+		var friendly_convoy_here: bool = _has_friendly_convoy_at(state, fid, sec_sid)
+		var friendly_depot_here: bool = (sec_own == fid and int(sec_sys.get("depot_level", 0)) > 0)
+		if (friendly_convoy_here or friendly_depot_here) and _friendly_committed_power(state, fid, sec_sid, flt_id) < 45.0:
+			var threat_near: bool = (pir_pwr > 0.01 or _hostile_power_in(state, fid, sec_sid) > 0.01 or (at_war and _borders_hostile(state, sec_sid, fid)))
+			if threat_near:
+				var esc_base: float = 46.0 if friendly_convoy_here else 36.0
+				sec_sc = maxf(sec_sc, esc_base - float(hops_s) * 6.0)
+
 		# Clear nearby pirate den if strong enough
 		if bool(sec_sys.get("pirate_base_alive", false)) and our_pwr >= 165.0:
 			sec_sc = maxf(sec_sc, 32.0 - float(hops_s) * 7.0)
@@ -292,5 +329,38 @@ static func pick_major_fleet_move(state, flt: Dictionary) -> bool:
 	if best_sec != "" and best_sec != cur_s:
 		if state.order_fleet_move(flt_id, best_sec):
 			flt["ai_wait"] = float(state.rng.randf_range(12.0, 22.0))
+			return true
+	return false
+
+
+static func _has_hostile_convoy_at(state, fid: String, sid: String) -> bool:
+	for ck in state.convoys.keys():
+		var cnv: Dictionary = state.convoys[ck] as Dictionary
+		var cfid: String = str(cnv.get("faction", ""))
+		if cfid == "" or cfid == fid or not bool(state.is_hostile(fid, cfid)):
+			continue
+		if str(cnv.get("system_id", "")) == sid or str(cnv.get("transit_to", "")) == sid:
+			return true
+	return false
+
+
+static func _has_friendly_convoy_at(state, fid: String, sid: String) -> bool:
+	for ck in state.convoys.keys():
+		var cnv: Dictionary = state.convoys[ck] as Dictionary
+		if str(cnv.get("faction", "")) != fid:
+			continue
+		if str(cnv.get("system_id", "")) == sid or str(cnv.get("transit_to", "")) == sid:
+			return true
+	return false
+
+
+static func _borders_hostile(state, sid: String, fid: String) -> bool:
+	for nb_s in state.neighbors_of(sid):
+		var nbd: Dictionary = nb_s
+		var nb_to: String = str(nbd.get("to", ""))
+		if not state.systems.has(nb_to):
+			continue
+		var nb_own: String = str((state.systems[nb_to] as Dictionary).get("owner", ""))
+		if nb_own != "" and nb_own != fid and bool(state.is_hostile(fid, nb_own)):
 			return true
 	return false

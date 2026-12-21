@@ -395,6 +395,8 @@ func draw_map() -> void:
 				fallback_beam_cols.append(beam_col)
 		if not bool(g._is_hostile(from_ship)) or bool(g._detected_ship(from_ship)):
 			g._draw_muzzle_flash(a, float(effect["age"]), shooter_half)
+		if not bool(g._is_hostile(to_ship)) or bool(g._detected_ship(to_ship)):
+			_draw_beam_impact_scorch(b, a, float(effect["age"]), float(effect["duration"]), bool(effect.get("graser", false)), bool(effect.get("energy_torpedo", false)), bool(effect.get("grav_lance", false)), int(effect.get("count", 1)), px)
 	if not fallback_beam_pts.is_empty():
 		g.draw_multiline_colors(fallback_beam_pts, fallback_beam_cols, 2.4)
 	g._draw_explosions(mid_world, mid_screen, px)
@@ -1847,3 +1849,33 @@ func _draw_hull_damage_plumes(s: Dictionary, sc: Vector2, facing: float, half_le
 		g.draw_circle(base_pt, fr * 2.1, Color(1.0, 0.42, 0.12, 0.32 * flick))
 		g.draw_circle(base_pt, fr * 1.15, Color(1.0, 0.72, 0.24, 0.82 * flick))
 		g.draw_circle(base_pt, fr * 0.55, Color(1.0, 0.96, 0.80, 0.95))
+
+
+# Close-zoom beam/graser impact scorch bloom, plasma splash core, and radiating sparks.
+func _draw_beam_impact_scorch(impact_pt: Vector2, origin_pt: Vector2, age: float, duration: float, is_graser: bool, is_et: bool, is_gl: bool, count: int, px: float) -> void:
+	if duration <= 0.001 or age >= duration:
+		return
+	var t: float = clampf(age / duration, 0.0, 1.0)
+	var fade: float = pow(1.0 - t, 1.25)
+	var zoom_scale: float = clampf(px * 0.065, 0.65, 2.6)
+	var power_mult: float = (1.35 if is_graser else (1.25 if is_et else 1.0)) * clampf(0.85 + float(mini(count, 6)) * 0.10, 0.85, 1.45)
+	var base_r: float = 4.2 * zoom_scale * power_mult * (0.72 + 0.55 * sin(minf(1.0, t * 2.4) * PI * 0.5))
+	var outer_col: Color = Color(0.95, 0.32, 1.0, 0.30 * fade) if is_et else (Color(0.55, 0.96, 1.0, 0.32 * fade) if is_gl else (Color(1.0, 0.58, 0.16, 0.34 * fade) if is_graser else Color(0.28, 0.84, 1.0, 0.30 * fade)))
+	var mid_col: Color = Color(1.0, 0.68, 1.0, 0.62 * fade) if is_et else (Color(0.78, 1.0, 1.0, 0.66 * fade) if is_gl else (Color(1.0, 0.86, 0.38, 0.68 * fade) if is_graser else Color(0.62, 0.94, 1.0, 0.62 * fade)))
+	g.draw_circle(impact_pt, base_r * 2.35, outer_col)
+	g.draw_circle(impact_pt, base_r * 1.15, mid_col)
+	g.draw_circle(impact_pt, base_r * 0.52, Color(1.0, 0.99, 0.94, 0.95 * fade))
+	var back_dir: Vector2 = (origin_pt - impact_pt).normalized() if origin_pt.distance_squared_to(impact_pt) > 0.1 else Vector2.RIGHT
+	var base_ang: float = back_dir.angle()
+	if px >= 22.0:
+		g.draw_arc(impact_pt, base_r * (1.45 + t * 1.35), base_ang - 1.05, base_ang + 1.05, 14, Color(mid_col.r, mid_col.g, mid_col.b, 0.52 * fade), maxf(1.2, zoom_scale * 0.85), true)
+	var spark_n: int = 6 if (is_graser or is_et or px >= 40.0) else 4
+	for si in range(spark_n):
+		var spread: float = (float(si) / float(maxi(1, spark_n - 1)) - 0.5) * 1.95
+		var s_ang: float = base_ang + spread + sin(float(si) * 2.7 + age * 12.0) * 0.08
+		var s_dir: Vector2 = Vector2.from_angle(s_ang)
+		var travel: float = base_r * (1.2 + t * (3.1 + float(si % 3) * 0.75))
+		var tail_len: float = base_r * (0.65 + (1.0 - t) * 0.85)
+		var p_tip: Vector2 = impact_pt + s_dir * travel
+		var p_tail: Vector2 = impact_pt + s_dir * maxf(0.0, travel - tail_len)
+		g.draw_line(p_tail, p_tip, Color(1.0, 0.96, 0.86, 0.88 * fade), maxf(1.0, zoom_scale * 0.7), true)

@@ -2125,6 +2125,8 @@ func _wire_command_drawers_and_slim_bar(panel: VBoxContainer, old_row: Control, 
 
 
 func _on_order_tile_pressed(key: String) -> void:
+	if g.tactical_audio != null:
+		g.tactical_audio.play("ui_click")
 	if key in ["move", "missiles", "point_def", "sensors"]:
 		toggle_orders_drawer(key)
 		return
