@@ -761,3 +761,155 @@ static func storage_caps(state, faction_id: String) -> Dictionary:
 				m_cap += int(DEPOT_TIER_MISSILE_CAP.get(lv, 0))
 				s_cap += int(DEPOT_TIER_SPARES_CAP.get(lv, 0))
 	return {"missiles_cap": m_cap, "spares_cap": s_cap}
+
+
+# Build 248: 4X Supply-Line Interdiction & Forward Fleet Readiness
+static func evaluate_fleet_supply_line(state, flt: Dictionary) -> Dictionary:
+	var out := {
+		"status": "depot",
+		"label": "In Supply (Depot)",
+		"repair_mult": 1.0,
+		"rearm_mult": 1.0,
+		"wear_mult": 0.0,
+		"supply_hops": 0,
+		"depot_tier": 1,
+		"blockaded": false,
+	}
+	if state == null or flt.is_empty():
+		return out
+	var fac := str(flt.get("faction", ""))
+	var sid := str(flt.get("system_id", ""))
+	var in_transit := str(flt.get("transit_to", "")) != ""
+	var convoy_sustained := float(flt.get("convoy_supply_until_day", 0.0)) >= float(state.day_float)
+	var sys: Dictionary = state.systems.get(sid, {})
+	var is_friendly_sys := (not sys.is_empty()) and (str(sys.get("owner", "")) == fac or state.is_system_friendly_port(fac, sid))
+	var sys_blockaded := (not sys.is_empty()) and str(sys.get("blockaded_by", "")) != "" and str(sys.get("blockaded_by", "")) != fac
+	var local_depot := int(sys.get("depot_level", 0)) if is_friendly_sys else 0
+	var local_yard := bool(sys.get("shipyard", false)) if is_friendly_sys else false
+	# Case 1: Friendly unblocked port with depot or shipyard
+	if (not in_transit) and is_friendly_sys and (not sys_blockaded) and (local_yard or local_depot >= 1):
+		var tier := maxi(1, local_depot) + (1 if local_yard else 0)
+		var bonus := 1.0 + 0.15 * float(tier - 1)
+		out["status"] = "depot"
+		out["label"] = "In Supply (T%d Depot)" % maxi(1, local_depot) if not local_yard else "In Supply (Shipyard)"
+		out["repair_mult"] = bonus
+		out["rearm_mult"] = bonus
+		out["wear_mult"] = 0.0
+		out["supply_hops"] = 0
+		out["depot_tier"] = tier
+		return out
+	# Case 2: Active convoy sustainment window (60d after friendly convoy delivery)
+	if convoy_sustained:
+		out["status"] = "convoy_sustained"
+		out["label"] = "Convoy Sustained"
+		out["repair_mult"] = 1.0
+		out["rearm_mult"] = 1.0
+		out["wear_mult"] = 0.35
+		out["blockaded"] = sys_blockaded
+		return out
+	# Case 3: Current system is actively blockaded by an enemy
+	if sys_blockaded:
+		out["status"] = "cut_off"
+		out["label"] = "CUT OFF (Blockaded)"
+		out["repair_mult"] = 0.25
+		out["rearm_mult"] = 0.25
+		out["wear_mult"] = 1.75
+		out["supply_hops"] = 99
+		out["blockaded"] = true
+		return out
+	# Case 4: Trace shortest unblocked path back to nearest friendly depot/shipyard
+	var best_hops := 999
+	var best_tier := 0
+	for d_sid_k in state.systems.keys():
+		var d_sid := str(d_sid_k)
+		var d_sys: Dictionary = state.systems[d_sid]
+		if str(d_sys.get("owner", "")) != fac:
+			continue
+		if str(d_sys.get("blockaded_by", "")) != "":
+			continue
+		var d_lv := int(d_sys.get("depot_level", 0))
+		var d_yd := bool(d_sys.get("shipyard", false))
+		if d_lv < 1 and not d_yd:
+			continue
+		if d_sid == sid:
+			best_hops = 0
+			best_tier = maxi(1, d_lv) + (1 if d_yd else 0)
+			break
+		var path: Array = state.shortest_path(sid, d_sid, fac)
+		if path.is_empty():
+			continue
+		var blocked_hop := false
+		for hop_v in path:
+			var hs := str(hop_v)
+			var h_sys: Dictionary = state.systems.get(hs, {})
+			if h_sys.is_empty():
+				continue
+			var h_own := str(h_sys.get("owner", ""))
+			if h_own != "" and h_own != fac and state.is_hostile(fac, h_own):
+				blocked_hop = true
+				break
+			if str(h_sys.get("blockaded_by", "")) != "" and str(h_sys.get("blockaded_by", "")) != fac:
+				blocked_hop = true
+				break
+		if blocked_hop:
+			continue
+		var hops := path.size()
+		var tier_d := maxi(1, d_lv) + (1 if d_yd else 0)
+		if hops < best_hops or (hops == best_hops and tier_d > best_tier):
+			best_hops = hops
+			best_tier = tier_d
+	if best_hops >= 999:
+		out["status"] = "cut_off"
+		out["label"] = "CUT OFF (No Supply Line)"
+		out["repair_mult"] = 0.25
+		out["rearm_mult"] = 0.25
+		out["wear_mult"] = 1.75
+		out["supply_hops"] = 99
+		return out
+	var reach := 2 + maxi(0, best_tier - 1)
+	out["supply_hops"] = best_hops
+	out["depot_tier"] = best_tier
+	if best_hops <= reach:
+		out["status"] = "extended"
+		out["label"] = "Extended Line (%d hop%s)" % [best_hops, "" if best_hops == 1 else "s"]
+		out["repair_mult"] = 0.85
+		out["rearm_mult"] = 0.80
+		out["wear_mult"] = 0.75
+	else:
+		out["status"] = "strained"
+		out["label"] = "Strained Line (%d hops)" % best_hops
+		out["repair_mult"] = 0.55
+		out["rearm_mult"] = 0.55
+		out["wear_mult"] = 1.25
+	return out
+
+
+static func empire_supply_summary(state, faction_id: String) -> Dictionary:
+	var total := 0
+	var in_supply := 0
+	var strained := 0
+	var cut_off := 0
+	var notes := PackedStringArray()
+	if state != null:
+		for flt_id in state.fleets.keys():
+			var flt: Dictionary = state.fleets[flt_id]
+			if str(flt.get("faction", "")) != faction_id:
+				continue
+			total += 1
+			var si := evaluate_fleet_supply_line(state, flt)
+			var st := str(si.get("status", "depot"))
+			if st == "cut_off":
+				cut_off += 1
+				notes.append("• %s — %s" % [str(flt.get("name", "Fleet")), str(si.get("label", "CUT OFF"))])
+			elif st == "strained":
+				strained += 1
+				notes.append("• %s — %s" % [str(flt.get("name", "Fleet")), str(si.get("label", "Strained"))])
+			else:
+				in_supply += 1
+	return {
+		"total": total,
+		"in_supply": in_supply,
+		"strained": strained,
+		"cut_off": cut_off,
+		"notes": notes,
+	}

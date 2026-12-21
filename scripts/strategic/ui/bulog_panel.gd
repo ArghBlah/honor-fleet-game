@@ -470,6 +470,19 @@ func refresh(st: StrategicStateType) -> void:
 		summary_pills_box.add_child(CicWidgetsType.make_stat_pill("credits", "+%d Cr/mo" % cr_mo, Color(1.0, 0.86, 0.44), "Projected monthly Empire economic yield from controlled star systems."))
 		summary_pills_box.add_child(CicWidgetsType.make_stat_pill("missiles", "+%d Msl/mo" % msl_mo, Color(0.55, 0.92, 1.0), "Projected monthly total Missile production across all Naval Depots."))
 		summary_pills_box.add_child(CicWidgetsType.make_stat_pill("spares", "+%d Spr/mo" % spr_mo, Color(0.55, 1.0, 0.78), "Projected monthly Spares production across controlled systems and depots."))
+		var sup_sum := BuLogType.empire_supply_summary(state, pf)
+		var s_tot := int(sup_sum.get("total", 0))
+		var s_cut := int(sup_sum.get("cut_off", 0))
+		var s_str := int(sup_sum.get("strained", 0))
+		if s_tot > 0:
+			var s_ok := int(sup_sum.get("in_supply", 0))
+			var s_lbl := ("CUT OFF: %d" % s_cut) if s_cut > 0 else (("Strained: %d" % s_str) if s_str > 0 else ("Supply: %d/%d OK" % [s_ok, s_tot]))
+			var s_col := Color(1.0, 0.38, 0.34) if s_cut > 0 else (Color(1.0, 0.78, 0.34) if s_str > 0 else Color(0.45, 1.0, 0.72))
+			var s_notes: PackedStringArray = sup_sum.get("notes", PackedStringArray())
+			var s_tip := "Fleet Supply-Line Readiness: %d In Supply · %d Strained · %d Cut Off\nUpgraded forward depots extend reach; delivered logistics convoys sustain forward fleets for 60 days." % [s_ok, s_str, s_cut]
+			if not s_notes.is_empty():
+				s_tip += "\n" + "\n".join(s_notes)
+			summary_pills_box.add_child(CicWidgetsType.make_stat_pill("logistics", s_lbl, s_col, s_tip))
 	if stocks_lbl != null:
 		stocks_lbl.text = "ORDNANCE STOCKPILES:  Standard %d (+%d/mo)  ·  EXT %d (+%d)  ·  Stealth %d (+%d)  ·  EW %d (+%d)  ·  Probe %d (+%d)" % [
 			int(emp_st["standard"]), int(pbd.get("standard", 0)),
@@ -708,7 +721,8 @@ func _refresh_production(pf: String, emp: Dictionary, proj: Dictionary) -> void:
 		resupply_box.add_child(rhb)
 		var rl := Label.new()
 		rl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		rl.text = "%s @ %s — lowest magazine %d%%" % [str(flt["name"]), str(sys["name"]), roundi(min_m)]
+		var f_sup := BuLogType.evaluate_fleet_supply_line(state, flt)
+		rl.text = "%s @ %s — lowest mag %d%% · %s" % [str(flt["name"]), str(sys["name"]), roundi(min_m), str(f_sup.get("label", "In Supply"))]
 		rhb.add_child(rl)
 		var rbtn := Button.new()
 		rbtn.text = "Rearm Fleet Now"

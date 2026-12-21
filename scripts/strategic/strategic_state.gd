@@ -1738,10 +1738,14 @@ func _run_monthly_tick() -> void:
 		var flt_sid := str(flt["system_id"])
 		var sys: Dictionary = systems.get(flt_sid, {})
 		var is_friendly_p: bool = (not in_transit) and (not sys.is_empty()) and is_system_friendly_port(flt_fac, flt_sid)
+		var sup_i: Dictionary = BuLogType.evaluate_fleet_supply_line(self, flt)
+		var sup_status := str(sup_i.get("status", "depot"))
+		var sup_wear_m := float(sup_i.get("wear_mult", 1.0))
 		var out_of_spares: bool = int(emp.get("spares", 0)) <= 0
-		if not is_friendly_p or out_of_spares:
+		if not is_friendly_p or out_of_spares or sup_status == "cut_off":
 			var doc_w: Dictionary = DomesticFactionsType.empire_doctrine_modifiers(self, flt_fac)
-			var wear_rate: float = (3.0 if out_of_spares else 1.5) * float(doc_w.get("wear_mult", 1.0))
+			var base_wear := 3.0 if out_of_spares else 1.5
+			var wear_rate: float = base_wear * maxf(0.35, sup_wear_m) * float(doc_w.get("wear_mult", 1.0))
 			var worn_any := false
 			var hull_sum := 0.0
 			var active_cnt := 0
@@ -1760,7 +1764,7 @@ func _run_monthly_tick() -> void:
 			if worn_any and active_cnt > 0 and flt_fac == player_faction:
 				var avg_h: float = hull_sum / float(active_cnt)
 				if avg_h < 85.0:
-					var why_s := "zero empire Spares" if out_of_spares else "extended deep-space deployment away from friendly port"
+					var why_s := "zero empire Spares" if out_of_spares else ("severed supply line (%s)" % str(sup_i.get("label", "CUT OFF")) if sup_status == "cut_off" else "extended deployment (%s)" % str(sup_i.get("label", "away from depot")))
 					add_log("BuLog WEAR: %s components degrading (avg %d%% hull due to %s) — return to friendly port or dispatch Spares." % [
 						str(flt.get("name", "Fleet")), roundi(avg_h), why_s], "logistics")
 		if in_transit or sys.is_empty():
@@ -1791,13 +1795,15 @@ func _run_monthly_tick() -> void:
 					}
 			continue
 		var is_yard := bool(sys.get("shipyard", false))
-		var rearm_rate := 60.0 if is_yard else 35.0
+		var sup_rep_m := float(sup_i.get("repair_mult", 1.0))
+		var sup_rearm_m := float(sup_i.get("rearm_mult", 1.0))
+		var rearm_rate := (60.0 if is_yard else 35.0) * sup_rearm_m
 		for sh in (flt["ships"] as Array):
 			var sh_d: Dictionary = sh
 			# Shipyards perform continuous daily drydock repairs in BuShipsType.step_days();
-			# non-shipyard friendly stations still perform slow 8%/mo field patches.
+			# non-shipyard friendly stations perform supply-line-scaled field patches.
 			if not is_yard and not bool(sh_d.get("refitting", false)) and not bool(sh_d.get("mothballed", false)) and float(sh_d["hull_pct"]) < 100.0 and int(emp["spares"]) >= 5:
-				sh_d["hull_pct"] = minf(100.0, float(sh_d["hull_pct"]) + 8.0)
+				sh_d["hull_pct"] = minf(100.0, float(sh_d["hull_pct"]) + 8.0 * sup_rep_m)
 				emp["spares"] = maxi(0, int(emp["spares"]) - 5)
 			var ord := BuLogType.ensure_ship_ordnance(self, sh_d, flt_fac)
 			var cap_s := BuLogType.ship_magazine_capacity(self, sh_d)

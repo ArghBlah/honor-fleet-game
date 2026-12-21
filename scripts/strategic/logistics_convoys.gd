@@ -999,6 +999,8 @@ static func _deliver_convoy(state, cnv: Dictionary) -> void:
 	var ships_helped := 0
 	for flt_item in targets:
 		var flt: Dictionary = flt_item
+		# Build 248: Delivered logistics convoy grants 60 days of forward Convoy Sustained readiness
+		flt["convoy_supply_until_day"] = maxf(float(flt.get("convoy_supply_until_day", 0.0)), float(state.day_float) + 60.0)
 		for sh_item in (flt.get("ships", []) as Array):
 			var sh: Dictionary = sh_item
 			var touched := false
