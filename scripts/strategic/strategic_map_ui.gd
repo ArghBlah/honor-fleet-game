@@ -5098,6 +5098,19 @@ func _draw() -> void:
 			var tgt_sc := _world_to_screen(Vector2((state.systems[hover_sys_id] as Dictionary)["pos"]))
 			var sync_txt := "SYNC ARRIVAL (%d fleets): %.1fd" % [(sprev["entries"] as Array).size(), float(sprev["max_days"])]
 			draw_string(font, tgt_sc + Vector2(-95.0, -22.0), sync_txt, HORIZONTAL_ALIGNMENT_CENTER, 190.0, GameSettingsType.scaled_px(11), Color(1.0, 0.92, 0.45, 0.98))
+	# Active player fleet transit lines with directional >>> chevrons (Falling Frontier mockup style)
+	for fid_tr in state.fleets.keys():
+		var flt_tr: Dictionary = state.fleets[fid_tr]
+		if str(flt_tr.get("faction", "")) != state.player_faction or str(flt_tr.get("transit_to", "")) == "":
+			continue
+		var dst_id_tr: String = str(flt_tr["transit_to"])
+		if not state.systems.has(dst_id_tr):
+			continue
+		var tr_a: Vector2 = _world_to_screen(Vector2(flt_tr["world_pos"]))
+		var tr_b: Vector2 = _world_to_screen(Vector2((state.systems[dst_id_tr] as Dictionary)["pos"]))
+		var tr_col := Color(0.56, 0.94, 0.96, 0.72) if str(fid_tr) == selected_fleet_id else Color(0.46, 0.84, 0.88, 0.45)
+		draw_dashed_line(tr_a, tr_b, tr_col, 1.4, 5.0, false)
+		_draw_transit_chevrons(tr_a, tr_b, Color(tr_col.r, tr_col.g, tr_col.b, 0.88))
 	# Selected fleet's queued route + hover preview route
 	if selected_fleet_id != "" and state.fleets.has(selected_fleet_id):
 		var sflt: Dictionary = state.fleets[selected_fleet_id]
@@ -5107,7 +5120,9 @@ func _draw() -> void:
 		for hop in (sflt["route"] as Array):
 			r_pts.append(_world_to_screen(Vector2((state.systems[str(hop)] as Dictionary)["pos"])))
 		if r_pts.size() >= 2:
-			draw_polyline(r_pts, Color(0.42, 1.0, 0.72, 0.85), 2.5)
+			draw_polyline(r_pts, Color(0.42, 1.0, 0.72, 0.85), 2.2, true)
+			for ri in range(r_pts.size() - 1):
+				_draw_transit_chevrons(r_pts[ri], r_pts[ri + 1], Color(0.55, 1.0, 0.82, 0.92))
 		if sync_selected_ids.size() < 2 and hover_sys_id != "" and str(sflt["faction"]) == state.player_faction:
 			var from_h := str(sflt["transit_to"]) if str(sflt["transit_to"]) != "" else str(sflt["system_id"])
 			var p_path := _get_cached_single_hover_path(from_h, hover_sys_id)
@@ -5605,3 +5620,24 @@ func _find_hostile_courier_in_sys(sys_id: String) -> String:
 		if str(cr.get("cur_sys_id", "")) == sys_id or str(cr.get("next_sys_id", "")) == sys_id:
 			return str(cr.get("id", ""))
 	return ""
+
+
+func _draw_transit_chevrons(a: Vector2, b: Vector2, col: Color) -> void:
+	var seg: Vector2 = b - a
+	var slen: float = seg.length()
+	if slen < 34.0:
+		return
+	var dir: Vector2 = seg / slen
+	var perp := Vector2(-dir.y, dir.x)
+	var clusters: int = clampi(int(slen / 95.0), 1, 3)
+	for ci in range(clusters):
+		var frac: float = float(ci + 1) / float(clusters + 1)
+		var base_p: Vector2 = a.lerp(b, frac)
+		for k in range(-1, 2):
+			var cp: Vector2 = base_p + dir * (float(k) * 5.2)
+			var pts := PackedVector2Array([
+				cp - dir * 3.8 + perp * 3.2,
+				cp + dir * 2.2,
+				cp - dir * 3.8 - perp * 3.2,
+			])
+			draw_polyline(pts, col, 1.35, true)

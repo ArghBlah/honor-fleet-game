@@ -1202,6 +1202,8 @@ func draw_objectives_hud(font: Font) -> void:
 	back_editor_rect = Rect2()
 	if not is_active() or g.state == "edit_scenario":
 		return
+	if bool(g.get("roster_drawer_collapsed")) and available_interaction().is_empty():
+		return
 	var pal: Dictionary = CicThemeType.palette_def()
 	var c_bg: Color = pal.get("bg_panel", Color(0.05, 0.09, 0.16, 0.90))
 	var c_edge: Color = pal.get("border_main", Color(0.28, 0.55, 0.82, 0.72))
