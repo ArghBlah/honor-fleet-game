@@ -5111,6 +5111,16 @@ func _draw() -> void:
 		var tr_col := Color(0.56, 0.94, 0.96, 0.72) if str(fid_tr) == selected_fleet_id else Color(0.46, 0.84, 0.88, 0.45)
 		draw_dashed_line(tr_a, tr_b, tr_col, 1.4, 5.0, false)
 		_draw_transit_chevrons(tr_a, tr_b, Color(tr_col.r, tr_col.g, tr_col.b, 0.88))
+		if tr_a.distance_to(tr_b) >= 54.0:
+			var rem_eta: float = maxf(0.1, float(flt_tr.get("transit_days", 1.0)) - float(flt_tr.get("transit_progress", 0.0)))
+			var eta_txt: String = ("WH %.1fd" % rem_eta) if bool(flt_tr.get("transit_wormhole", false)) else ("%.1fd" % rem_eta)
+			var mid_tr: Vector2 = tr_a.lerp(tr_b, 0.5)
+			var eta_sz: int = GameSettingsType.scaled_px(9)
+			var eta_w: float = font.get_string_size(eta_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, eta_sz).x
+			var eta_rect := Rect2(mid_tr.x - eta_w * 0.5 - 4.0, mid_tr.y - float(eta_sz) * 0.5 - 3.0, eta_w + 8.0, float(eta_sz) + 4.0)
+			draw_rect(eta_rect, Color(0.02, 0.06, 0.10, 0.84), true)
+			draw_rect(eta_rect, Color(tr_col.r, tr_col.g, tr_col.b, 0.55), false, 1.0)
+			draw_string(font, Vector2(eta_rect.position.x + 4.0, eta_rect.end.y - 3.0), eta_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, eta_sz, Color(0.82, 0.96, 0.98, 0.95))
 	# Selected fleet's queued route + hover preview route
 	if selected_fleet_id != "" and state.fleets.has(selected_fleet_id):
 		var sflt: Dictionary = state.fleets[selected_fleet_id]

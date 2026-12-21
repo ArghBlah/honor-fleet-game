@@ -2407,12 +2407,15 @@ func apply_tactical_result(enc: Dictionary, result: Dictionary) -> String:
 	var tac_hf_fac := str(enc_d.get("hostile_faction", ""))
 	var tac_opp_p := str((FACTION_DEFS.get(tac_hf_fac, {}) as Dictionary).get("short", tac_hf_fac.capitalize())) if tac_hf_fac != "" else "Hostiles"
 	var tac_opp_h := str((FACTION_DEFS.get(player_faction, {}) as Dictionary).get("short", player_faction.capitalize()))
+	var player_promo_events: Array = []
 	for pf_id_xp in pf_ids:
 		if fleets.has(pf_id_xp):
 			var pf_xp: Dictionary = fleets[pf_id_xp]
 			BuPersType.record_fleet_admiral_battle(self, pf_xp, won, tac_sys_name, tac_opp_p)
 			for sh_xp in (pf_xp.get("ships", []) as Array):
-				BuPersType.award_post_battle_officer_growth(self, sh_xp as Dictionary, won, true, tac_sys_name, tac_opp_p)
+				var ev_arr: Array = BuPersType.award_post_battle_officer_growth(self, sh_xp as Dictionary, won, true, tac_sys_name, tac_opp_p)
+				for ev_s in ev_arr:
+					player_promo_events.append(str(ev_s))
 	var dest_pf: Dictionary = {}
 	for pf_id2 in pf_ids:
 		if fleets.has(pf_id2):
@@ -2583,10 +2586,29 @@ func apply_tactical_result(enc: Dictionary, result: Dictionary) -> String:
 	var wipe_note := ""
 	if not wiped_names.is_empty():
 		wipe_note = " %s wiped out!" % ", ".join(wiped_names)
-	var msg := "Battle of %s (Commanded): %s! Friendly lost %d, Enemy lost %d.%s%s%s (Gov Approval %+.0f%%)" % [
-		str(enc_d.get("system_name", "?")), "VICTORY" if won else "DEFEAT", p_lost, h_lost, wipe_note, prize_note, special_note, appr_delta]
+	# Build 242: Campaign post-battle debrief (salvage spares, veteran promotions, estimated drydock repair)
+	var salvage_note := ""
+	if won and h_lost > 0:
+		var salv_spares: int = h_lost * 14
+		emp["spares"] = int(emp.get("spares", 0)) + salv_spares
+		salvage_note = " Salvage: +%d spares." % salv_spares
+	var promo_note := ""
+	if not player_promo_events.is_empty():
+		promo_note = " %d crew/officer promotion%s!" % [player_promo_events.size(), "" if player_promo_events.size() == 1 else "s"]
+	var damaged_hulls := 0
+	var est_rep_spares := 0
+	for surv_s in tac_surv_ships:
+		var s_hp: float = float((surv_s as Dictionary).get("hull_pct", 100.0))
+		if s_hp < 98.0:
+			damaged_hulls += 1
+			est_rep_spares += maxi(2, roundi((100.0 - s_hp) * 0.45))
+	var repair_note := ""
+	if damaged_hulls > 0:
+		repair_note = " Repairs: %d hull%s (~%d spares)." % [damaged_hulls, "" if damaged_hulls == 1 else "s", est_rep_spares]
+	var msg := "Battle of %s (Commanded): %s! Friendly lost %d, Enemy lost %d.%s%s%s%s%s%s (Gov Approval %+.0f%%)" % [
+		str(enc_d.get("system_name", "?")), "VICTORY" if won else "DEFEAT", p_lost, h_lost, wipe_note, prize_note, salvage_note, promo_note, repair_note, special_note, appr_delta]
 	add_log(msg, "battle")
-	record_naval_history("battle_win" if won else "battle_loss", "Battle of %s — %s" % [str(enc_d.get("system_name", "?")), "VICTORY" if won else "DEFEAT"], "Commanded: lost %d friendly, destroyed %d hostile.%s%s%s" % [p_lost, h_lost, wipe_note, prize_note, special_note], {"won": won, "p_lost": p_lost, "h_lost": h_lost, "prizes": captured_prizes.size(), "system": str(enc_d.get("system_name", "?"))})
+	record_naval_history("battle_win" if won else "battle_loss", "Battle of %s — %s" % [str(enc_d.get("system_name", "?")), "VICTORY" if won else "DEFEAT"], "Commanded: lost %d friendly, destroyed %d hostile.%s%s%s%s%s%s" % [p_lost, h_lost, wipe_note, prize_note, salvage_note, promo_note, repair_note, special_note], {"won": won, "p_lost": p_lost, "h_lost": h_lost, "prizes": captured_prizes.size(), "promotions": player_promo_events.size(), "system": str(enc_d.get("system_name", "?"))})
 	_dispatch_post_battle_couriers(pf_ids, hf_ids)
 	invalidate_fleet_cache()
 	save_to_disk()

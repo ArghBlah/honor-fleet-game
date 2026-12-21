@@ -1658,6 +1658,27 @@ func _draw() -> void:
 		draw_rect(fl_rect, Color(0.016, 0.040, 0.062, 0.82), true)
 		draw_line(fl_rect.position, Vector2(fl_rect.position.x, fl_rect.end.y), fcol, 2.0)
 		draw_string(font_bold, fl_pos, f_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, fl_sz, txt_main if is_sel else fcol)
+		if is_hov and state != null and state.fleets.has(fid):
+			var live_f: Dictionary = state.fleets[fid] as Dictionary
+			var pwr_val: int = roundi(float(state.fleet_power(live_f)))
+			var hov_txt: String = ""
+			if fac == str(state.player_faction):
+				var sh_arr_h: Array = live_f.get("ships", []) as Array
+				var h_sum := 0.0
+				var m_sum := 0.0
+				for sh_h in sh_arr_h:
+					h_sum += float((sh_h as Dictionary).get("hull_pct", 100.0))
+					m_sum += float((sh_h as Dictionary).get("mag_pct", 100.0))
+				var n_h: float = maxf(1.0, float(sh_arr_h.size()))
+				hov_txt = "PWR %d · HULL %d%% · AMMO %d%%" % [pwr_val, roundi(h_sum / n_h), roundi(m_sum / n_h)]
+			else:
+				hov_txt = "EST PWR %d · %s" % [pwr_val, fac.to_upper()]
+			var hs_pos := Vector2(fl_rect.position.x, fl_rect.end.y + 11.0)
+			var hs_w: float = font_reg.get_string_size(hov_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 9).x
+			var hs_rect := Rect2(hs_pos.x, fl_rect.end.y + 1.0, hs_w + 8.0, 13.0)
+			draw_rect(hs_rect, Color(0.014, 0.036, 0.056, 0.90), true)
+			draw_rect(hs_rect, Color(fcol.r, fcol.g, fcol.b, 0.55), false, 1.0)
+			draw_string(font_reg, Vector2(hs_rect.position.x + 4.0, hs_rect.end.y - 3.0), hov_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.84, 0.94, 0.96, 0.96))
 
 
 # Build 176: Seamless miniature Orrery preview drawn directly on the Galaxy canvas as the player zooms in.

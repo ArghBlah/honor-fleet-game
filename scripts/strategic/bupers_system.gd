@@ -1603,6 +1603,25 @@ static func award_post_battle_officer_growth(state, ship: Dictionary, won: bool,
 						events.append(tmsg)
 						if is_player_ship:
 							state.add_log(tmsg, "info")
+	# Build 242: Surviving warships accumulate combat XP and earn crew veterancy (POOR -> AVG -> VETERAN -> ELITE)
+	var cur_cg: String = str(ship.get("crew_grade", "AVG"))
+	var hull_after: float = float(ship.get("hull_pct", 100.0))
+	var ship_xp_gain: int = (3 if (won and hull_after < 65.0) else (2 if won else 1))
+	var new_cxp: int = int(ship.get("combat_xp", 0)) + ship_xp_gain
+	ship["combat_xp"] = new_cxp
+	var next_cg: String = ""
+	if cur_cg == "POOR" and new_cxp >= 2:
+		next_cg = "AVG"
+	elif cur_cg == "AVG" and new_cxp >= 5:
+		next_cg = "VETERAN"
+	elif cur_cg == "VETERAN" and new_cxp >= 10:
+		next_cg = "ELITE"
+	if next_cg != "":
+		ship["crew_grade"] = next_cg
+		var cmsg := "CREW VETERANCY: %s's crew earned %s rating after the Battle of %s!" % [ship_name, next_cg, sys_name if sys_name != "" else "Deep Space"]
+		events.append(cmsg)
+		if is_player_ship and state != null:
+			state.add_log(cmsg, "info")
 	return events
 
 
