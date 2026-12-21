@@ -41,6 +41,7 @@ var co_portrait: PortraitFrameType
 var adm_portrait: PortraitFrameType
 var _pd_extra_h: float = 0.0
 var _pod_extra_h: float = 0.0
+var _status_co_h: float = 0.0
 var _tooltips: Array = []          # Build 97: [{"rect": Rect2, "text": String}] hit regions for hover tooltips
 var _tab_rects: Dictionary = {}    # Build 132: tab_id -> Rect2
 var show_hero_art: bool = false    # Build 188: click viewer to toggle CAD Status vs full-clarity Oil-on-Linen Art
@@ -148,16 +149,23 @@ func _meter(pos: Vector2, meter_size: Vector2) -> Control:
 func _sync_tab_layout() -> void:
 	var is_status := active_tab == "status"
 	var is_weapons := active_tab == "weapons"
+	var is_crew := active_tab == "crew"
+	var crew_d: Dictionary = data.get("crew", {})
+	var co_info: Dictionary = crew_d.get("co", {}) if typeof(crew_d.get("co", {})) == TYPE_DICTIONARY else {}
+	var has_co_port: bool = not co_info.is_empty() and bool(co_info.get("known", false)) and str(co_info.get("portrait_id", "")) != ""
+	var show_status_co: bool = is_status and has_co_port and CicThemeType.active_palette() == "frontier"
+	_status_co_h = 62.0 if show_status_co else 0.0
 	var vh := _viewer_h()
+	var status_y := CONTENT_Y + _status_co_h
 	if hull_meter != null:
 		hull_meter.visible = is_status
-		hull_meter.position = Vector2(12.0, CONTENT_Y + vh + 8.0)
+		hull_meter.position = Vector2(12.0, status_y + vh + 8.0)
 	if magazine_meter != null:
 		magazine_meter.visible = is_status
-		magazine_meter.position = Vector2(12.0, CONTENT_Y + vh + 54.0)
+		magazine_meter.position = Vector2(12.0, status_y + vh + 54.0)
 	if cm_meter != null:
 		cm_meter.visible = is_status
-		cm_meter.position = Vector2(12.0, CONTENT_Y + vh + 100.0)
+		cm_meter.position = Vector2(12.0, status_y + vh + 100.0)
 	if tube_grid != null:
 		tube_grid.visible = is_weapons
 		tube_grid.position = Vector2(12.0, CONTENT_Y + 24.0 + _pod_extra_h)
@@ -169,23 +177,18 @@ func _sync_tab_layout() -> void:
 	var has_b := not binfo.is_empty()
 	var want_h := 412.0
 	if is_status:
-		want_h = CONTENT_Y + vh + 178.0 + _pod_extra_h + (BOARDING_H if has_b else 0.0)
+		want_h = status_y + vh + 178.0 + _pod_extra_h + (BOARDING_H if has_b else 0.0)
 	elif is_weapons:
 		want_h = CONTENT_Y + 224.0 + _pod_extra_h + _pd_extra_h
 	else:
-		var crew_dict: Dictionary = data.get("crew", {})
-		var crew_known := bool(crew_dict.get("known", true))
-		var co_d: Dictionary = crew_dict.get("co", {})
-		var co_known := not co_d.is_empty() and bool(co_d.get("known", false))
-		var has_port := co_known and str(co_d.get("portrait_id", "")) != ""
-		var base_crew_h := (186.0 if has_port else 142.0) if crew_known else (96.0 if has_port else (62.0 if co_known else 44.0))
+		var crew_known := bool(crew_d.get("known", true))
+		var co_known := not co_info.is_empty() and bool(co_info.get("known", false))
+		var base_crew_h := (186.0 if has_co_port else 142.0) if crew_known else (96.0 if has_co_port else (62.0 if co_known else 44.0))
 		want_h = CONTENT_Y + base_crew_h + (BOARDING_H if has_b else 0.0) + 14.0
-	var is_crew := active_tab == "crew"
-	var crew_d: Dictionary = data.get("crew", {})
-	var co_info: Dictionary = crew_d.get("co", {}) if typeof(crew_d.get("co", {})) == TYPE_DICTIONARY else {}
-	var show_co_p := is_crew and not co_info.is_empty() and bool(co_info.get("known", false)) and str(co_info.get("portrait_id", "")) != ""
+	var show_co_p := (is_crew or show_status_co) and has_co_port
 	if co_portrait != null:
 		co_portrait.visible = show_co_p
+		co_portrait.position = Vector2(14.0, CONTENT_Y + 2.0) if show_status_co else Vector2(14.0, CONTENT_Y + 26.0)
 		if show_co_p:
 			var co_pid := str(co_info.get("portrait_id", ""))
 			var co_fac := str(co_info.get("faction", "manticore"))
@@ -203,7 +206,7 @@ func _sync_tab_layout() -> void:
 		else:
 			_last_co_port_sig = ""
 	var adm_info: Dictionary = co_info.get("admiral", {}) if typeof(co_info.get("admiral", {})) == TYPE_DICTIONARY else {}
-	var show_adm_p := show_co_p and not adm_info.is_empty() and str(adm_info.get("portrait_id", "")) != ""
+	var show_adm_p := is_crew and show_co_p and not adm_info.is_empty() and str(adm_info.get("portrait_id", "")) != ""
 	if adm_portrait != null:
 		adm_portrait.visible = show_adm_p
 		if show_adm_p:
@@ -230,17 +233,22 @@ func set_data(snapshot: Dictionary) -> void:
 	if hull_meter == null or data.is_empty():
 		_sync_tab_layout()
 		return
+	var is_fr_m: bool = CicThemeType.active_palette() == "frontier"
 	hull_meter.label_text = "HULL"
+	hull_meter.segments = 20 if is_fr_m else 0
+	hull_meter.fill_color = Color(0.32, 0.80, 0.72, 1.0) if is_fr_m else ShipMeterType.FILL_COLOR
 	hull_meter.value = float(data.get("hull", 0))
 	hull_meter.max_value = maxf(1.0, float(data.get("hull_max", 1)))
 	hull_meter.value_text = "%d / %d   %d%%" % [int(data.get("hull", 0)), int(data.get("hull_max", 0)), _percent(data.get("hull", 0), data.get("hull_max", 1))]
 	magazine_meter.label_text = "MISSILES"
 	magazine_meter.segments = 24
+	magazine_meter.fill_color = Color(0.88, 0.62, 0.24, 1.0) if is_fr_m else ShipMeterType.FILL_COLOR
 	magazine_meter.value = float(data.get("magazine", 0))
 	magazine_meter.max_value = maxf(1.0, float(data.get("magazine_max", 1)))
 	magazine_meter.value_text = "%d / %d" % [int(data.get("magazine", 0)), int(data.get("magazine_max", 0))]
 	cm_meter.label_text = "COUNTERMISSILES"
 	cm_meter.segments = 16
+	cm_meter.fill_color = Color(0.45, 0.84, 0.88, 1.0) if is_fr_m else ShipMeterType.FILL_COLOR
 	cm_meter.value = float(data.get("cm", 0))
 	cm_meter.max_value = maxf(1.0, float(data.get("cm_max", 1)))
 	cm_meter.value_text = "%d / %d" % [int(data.get("cm", 0)), int(data.get("cm_max", 0))]
@@ -361,13 +369,26 @@ func _draw() -> void:
 	var intel := str(data.get("intel", "full"))
 	var binfo: Dictionary = data.get("boarding", {})
 	if active_tab == "status":
+		var status_y_d := CONTENT_Y + _status_co_h
+		if _status_co_h > 0.0:
+			var co_box := Rect2(12.0, CONTENT_Y, size.x - 24.0, 58.0)
+			draw_rect(co_box, Color(c_elev.r, c_elev.g, c_elev.b, 0.72))
+			draw_rect(co_box, c_edge, false, 1.0)
+			var crew_s: Dictionary = data.get("crew", {})
+			var co_s: Dictionary = crew_s.get("co", {}) if typeof(crew_s.get("co", {})) == TYPE_DICTIONARY else {}
+			var co_name_s: String = str(co_s.get("label", "CO")).to_upper()
+			var co_trait_s: String = str(co_s.get("trait_line", co_s.get("grade", "")))
+			draw_string(font, Vector2(66.0, CONTENT_Y + 15.0), "COMMANDING OFFICER", HORIZONTAL_ALIGNMENT_LEFT, size.x - 84.0, 10, c_label)
+			draw_string(bold_f, Vector2(66.0, CONTENT_Y + 34.0), co_name_s, HORIZONTAL_ALIGNMENT_LEFT, size.x - 84.0, 14, c_title)
+			if co_trait_s != "":
+				draw_string(font, Vector2(66.0, CONTENT_Y + 50.0), co_trait_s, HORIZONTAL_ALIGNMENT_LEFT, size.x - 84.0, 10, c_friendly)
 		var vh_draw := _viewer_h()
-		_draw_wedge_schematic(font, bold_f, intel, CONTENT_Y, vh_draw, c_elev, c_edge, c_friendly, c_warn, c_hostile, c_good, c_title, c_label, c_dim)
+		_draw_wedge_schematic(font, bold_f, intel, status_y_d, vh_draw, c_elev, c_edge, c_friendly, c_warn, c_hostile, c_good, c_title, c_label, c_dim)
 		if int(data.get("pods_max", 0)) > 0:
-			_draw_pod_bar(font, intel, CONTENT_Y + vh_draw + 146.0, c_friendly, c_warn, c_hostile, c_dim)
+			_draw_pod_bar(font, intel, status_y_d + vh_draw + 146.0, c_friendly, c_warn, c_hostile, c_dim)
 		elif int(data.get("lac_bays_max", 0)) > 0:
-			_draw_lac_bar(font, intel, CONTENT_Y + vh_draw + 146.0, c_good, c_warn, c_hostile, c_dim)
-		var lamp_div_y := CONTENT_Y + vh_draw + 148.0 + _pod_extra_h
+			_draw_lac_bar(font, intel, status_y_d + vh_draw + 146.0, c_good, c_warn, c_hostile, c_dim)
+		var lamp_div_y := status_y_d + vh_draw + 148.0 + _pod_extra_h
 		var lamp_y := lamp_div_y + 20.0
 		draw_line(Vector2(12.0, lamp_div_y), Vector2(size.x - 12.0, lamp_div_y), c_edge, 1.0)
 		if intel == "full":

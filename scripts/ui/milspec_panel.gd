@@ -7,8 +7,8 @@ const CicThemeType = preload("res://scripts/ui/cic_theme.gd")
 
 var elevated := false
 var accent_border := false
-var bracket_length := 8.0
-var bracket_width := 1.6
+var bracket_length := 7.0
+var bracket_width := 1.2
 var pad_h := 12.0
 var pad_v := 10.0
 var show_brackets := true

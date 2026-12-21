@@ -313,6 +313,72 @@ static func make_card_style(border: Color, glow_alpha: float = 0.0, left_accent_
 	return sb
 
 
+static var _radial_glow_cache: Dictionary = {}
+
+
+static func make_radial_glow_texture(inner_col: Color, mid_col: Color, outer_col: Color = Color(0.0, 0.0, 0.0, 0.0), tex_size: int = 128) -> GradientTexture2D:
+	var key := "%s|%s|%s|%d" % [inner_col.to_html(true), mid_col.to_html(true), outer_col.to_html(true), tex_size]
+	if _radial_glow_cache.has(key):
+		return _radial_glow_cache[key] as GradientTexture2D
+	var grad := Gradient.new()
+	grad.offsets = PackedFloat32Array([0.0, 0.36, 0.72, 1.0])
+	grad.colors = PackedColorArray([
+		inner_col,
+		mid_col,
+		Color(mid_col.r, mid_col.g, mid_col.b, mid_col.a * 0.28),
+		outer_col,
+	])
+	var tex := GradientTexture2D.new()
+	tex.gradient = grad
+	tex.width = tex_size
+	tex.height = tex_size
+	tex.fill = GradientTexture2D.FILL_RADIAL
+	tex.fill_from = Vector2(0.5, 0.5)
+	tex.fill_to = Vector2(1.0, 0.5)
+	_radial_glow_cache[key] = tex
+	return tex
+
+
+static func style_console_banner(strip: PanelContainer, title_lbl: Label = null, accent: Color = Color(0.32, 0.58, 0.55, 0.92)) -> void:
+	if strip == null:
+		return
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = accent
+	sb.border_color = accent.lightened(0.22)
+	sb.border_width_top = 1
+	sb.border_width_bottom = 1
+	sb.border_width_left = 0
+	sb.border_width_right = 0
+	sb.set_corner_radius_all(0)
+	sb.content_margin_left = 10.0
+	sb.content_margin_right = 8.0
+	sb.content_margin_top = 5.0
+	sb.content_margin_bottom = 5.0
+	strip.add_theme_stylebox_override("panel", sb)
+	if title_lbl != null:
+		title_lbl.add_theme_color_override("font_color", Color(0.03, 0.09, 0.12, 1.0))
+		CicThemeType.apply_bold(title_lbl)
+
+
+static func make_console_banner(title_text: String, accent: Color = Color(0.32, 0.58, 0.55, 0.92), right_widget: Control = null) -> Dictionary:
+	var strip := PanelContainer.new()
+	strip.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	strip.mouse_filter = Control.MOUSE_FILTER_PASS
+	var hb := HBoxContainer.new()
+	hb.add_theme_constant_override("separation", 6)
+	strip.add_child(hb)
+	var lbl := Label.new()
+	lbl.text = title_text
+	lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	lbl.clip_text = true
+	lbl.add_theme_font_size_override("font_size", 12)
+	hb.add_child(lbl)
+	if right_widget != null:
+		hb.add_child(right_widget)
+	style_console_banner(strip, lbl, accent)
+	return {"panel": strip, "label": lbl, "hbox": hb}
+
+
 static func make_header_strip(accent: Color, pad_x: float = 10.0, pad_y: float = 6.0) -> PanelContainer:
 	var strip := PanelContainer.new()
 	var sb := StyleBoxFlat.new()
@@ -329,3 +395,148 @@ static func make_header_strip(accent: Color, pad_x: float = 10.0, pad_y: float =
 	strip.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	strip.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	return strip
+
+
+class SegmentedPipBar extends Control:
+	var value_pct: float = 100.0
+	var pip_count: int = 18
+	var fill_col: Color = Color(0.34, 0.78, 0.68, 1.0)
+	var empty_col: Color = Color(0.08, 0.14, 0.18, 0.95)
+	var label_text: String = ""
+	var show_header: bool = false
+	var bar_height: float = 9.0
+
+	func _init(p_pct: float = 100.0, p_pips: int = 18, p_fill: Color = Color(0.34, 0.78, 0.68, 1.0), p_label: String = "", p_show_header: bool = false, p_bar_h: float = 9.0) -> void:
+		value_pct = clampf(p_pct, 0.0, 100.0)
+		pip_count = maxi(4, p_pips)
+		fill_col = p_fill
+		label_text = p_label
+		show_header = p_show_header
+		bar_height = maxf(6.0, p_bar_h)
+		size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		custom_minimum_size = Vector2(96.0, (bar_height + 18.0) if show_header else (bar_height + 4.0))
+
+	func set_state(p_pct: float, p_fill: Color = Color(0.0, 0.0, 0.0, 0.0), p_label: String = "__KEEP__") -> void:
+		value_pct = clampf(p_pct, 0.0, 100.0)
+		if p_fill.a > 0.01:
+			fill_col = p_fill
+		if p_label != "__KEEP__":
+			label_text = p_label
+		queue_redraw()
+
+	func _draw() -> void:
+		var w: float = size.x
+		var h: float = size.y
+		if w < 18.0:
+			return
+		var y0: float = 2.0
+		if show_header:
+			var f_mono: Font = CicThemeType.mono_font()
+			var f_bold: Font = CicThemeType.mono_bold_font()
+			var txt_c: Color = CicThemeType.token("text_main")
+			var mut_c: Color = CicThemeType.token("text_muted")
+			if f_mono != null and label_text != "":
+				draw_string(f_mono, Vector2(0.0, 11.0), label_text, HORIZONTAL_ALIGNMENT_LEFT, w - 42.0, 10, mut_c)
+			if f_bold != null:
+				draw_string(f_bold, Vector2(w - 42.0, 11.0), "%d%%" % int(roundf(value_pct)), HORIZONTAL_ALIGNMENT_RIGHT, 42.0, 10, txt_c)
+			y0 = 16.0
+		else:
+			y0 = (h - bar_height) * 0.5
+		var gap: float = 2.0
+		var seg_w: float = maxf(2.0, (w - gap * float(pip_count - 1)) / float(pip_count))
+		var lit_count: int = int(roundf((value_pct / 100.0) * float(pip_count)))
+		var active_col: Color = fill_col
+		if value_pct < 35.0:
+			active_col = Color(0.94, 0.36, 0.30, 1.0)
+		for i in range(pip_count):
+			var sx: float = float(i) * (seg_w + gap)
+			var r := Rect2(sx, y0, seg_w, bar_height)
+			if i < lit_count:
+				draw_rect(r, active_col, true)
+				draw_rect(Rect2(sx, y0, seg_w, 1.5), active_col.lightened(0.28), true)
+			else:
+				draw_rect(r, empty_col, true)
+				draw_rect(r, Color(active_col.r, active_col.g, active_col.b, 0.24), false, 1.0)
+
+
+class ShipSilhouetteStrip extends Control:
+	var hull_classes: Array = []
+	var tint: Color = Color(0.68, 0.78, 0.84, 0.92)
+	var max_per_row: int = 6
+	var max_rows: int = 2
+
+	func _init(p_classes: Array = [], p_tint: Color = Color(0.68, 0.78, 0.84, 0.92), p_max_per_row: int = 6, p_max_rows: int = 2) -> void:
+		hull_classes = p_classes
+		tint = p_tint
+		max_per_row = maxi(3, p_max_per_row)
+		max_rows = maxi(1, p_max_rows)
+		size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_sync_height()
+
+	func set_classes(p_classes: Array, p_tint: Color = Color(0.0, 0.0, 0.0, 0.0)) -> void:
+		hull_classes = p_classes
+		if p_tint.a > 0.01:
+			tint = p_tint
+		_sync_height()
+		queue_redraw()
+
+	func _sync_height() -> void:
+		var cnt: int = hull_classes.size()
+		var rows: int = clampi(int(ceilf(float(maxi(1, cnt)) / float(max_per_row))), 1, max_rows)
+		custom_minimum_size = Vector2(120.0, float(rows) * 16.0 + 4.0)
+
+	func _hull_weight(hc: String) -> int:
+		var u: String = hc.to_upper()
+		if u.begins_with("SD") or u.begins_with("DN") or u.begins_with("CLAC") or u.begins_with("CV"):
+			return 3
+		if u.begins_with("BB") or u.begins_with("BC") or u.begins_with("CA"):
+			return 2
+		return 1
+
+	func _draw() -> void:
+		var w: float = size.x
+		if w < 30.0 or hull_classes.is_empty():
+			return
+		var max_icons: int = max_per_row * max_rows
+		var total: int = hull_classes.size()
+		var show_cnt: int = mini(total, max_icons)
+		var cell_w: float = minf(38.0, w / float(max_per_row))
+		var row_h: float = 15.0
+		var hi_col: Color = tint.lightened(0.24)
+		var dark_col: Color = tint.darkened(0.42)
+		for idx in range(show_cnt):
+			var row: int = idx / max_per_row
+			var col_i: int = idx % max_per_row
+			var cx: float = float(col_i) * cell_w + cell_w * 0.46
+			var cy: float = float(row) * row_h + 9.0
+			var wt: int = _hull_weight(str(hull_classes[idx]))
+			var half_l: float = 13.0 if wt == 3 else (10.5 if wt == 2 else 7.8)
+			var half_h: float = 3.2 if wt == 3 else (2.5 if wt == 2 else 1.8)
+			# Honorverse spindle-and-hammerhead side silhouette facing right
+			var pts := PackedVector2Array([
+				Vector2(cx - half_l, cy - half_h * 1.15),
+				Vector2(cx - half_l * 0.58, cy - half_h * 0.65),
+				Vector2(cx - half_l * 0.25, cy - half_h * 1.10),
+				Vector2(cx + half_l * 0.12, cy - half_h * 0.72),
+				Vector2(cx + half_l * 0.55, cy - half_h * 0.95),
+				Vector2(cx + half_l, cy),
+				Vector2(cx + half_l * 0.55, cy + half_h * 0.95),
+				Vector2(cx + half_l * 0.12, cy + half_h * 0.72),
+				Vector2(cx - half_l * 0.58, cy + half_h * 0.65),
+				Vector2(cx - half_l, cy + half_h * 1.15),
+			])
+			draw_colored_polygon(pts, tint)
+			draw_line(Vector2(cx - half_l * 0.85, cy - 0.5), Vector2(cx + half_l * 0.78, cy - 0.5), hi_col, 1.0, false)
+			# Superstructure dorsal pip
+			draw_rect(Rect2(cx - half_l * 0.22, cy - half_h * 1.65, half_l * 0.36, half_h * 0.75), hi_col, true)
+			# Stern impeller glow notch
+			draw_line(Vector2(cx - half_l - 1.0, cy - half_h * 0.7), Vector2(cx - half_l - 1.0, cy + half_h * 0.7), dark_col, 1.5, false)
+		if total > max_icons:
+			var f_mono: Font = CicThemeType.mono_bold_font()
+			if f_mono != null:
+				var rem_txt: String = "+%d" % (total - max_icons)
+				draw_string(f_mono, Vector2(w - 28.0, float(max_rows - 1) * row_h + 13.0), rem_txt, HORIZONTAL_ALIGNMENT_RIGHT, 28.0, 10, CicThemeType.token("accent_primary"))

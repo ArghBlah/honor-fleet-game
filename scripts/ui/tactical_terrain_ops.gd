@@ -1,0 +1,401 @@
+# Falling Frontier-inspired context-driven tactical space terrain & unclosed LOS sensor shadows.
+# Spawns deterministic terrain occluders (asteroids, moons) based on 4X/scenario battle context
+# (leaving open deep-space battles uncluttered) and renders crisp sensor perimeters that bend
+# around occluders and break open behind them without closing across the blind zone.
+class_name TacticalTerrainOps
+extends RefCounted
+
+const TextureCacheLoaderType = preload("res://scripts/ui/texture_cache_loader.gd")
+const CicThemeType = preload("res://scripts/ui/cic_theme.gd")
+const VectorVfxType = preload("res://scripts/ui/vector_vfx.gd")
+
+const TERRAIN_ROOT := "res://assets/terrain/"
+const EXTENSIONS := [".webp", ".png"]
+
+static var _tex_cache: Dictionary = {}
+
+var _context_key: String = ""
+var _occluders: Array = []   # Array of {pos: Vector2, radius: float, tex_id: String, rot: float, kind: String}
+
+
+func reset() -> void:
+	_context_key = ""
+	_occluders.clear()
+
+
+func get_occluders() -> Array:
+	return _occluders
+
+
+func is_los_blocked(from_world: Vector2, to_world: Vector2) -> bool:
+	if _occluders.is_empty():
+		return false
+	var seg: Vector2 = to_world - from_world
+	var seg_len2: float = seg.length_squared()
+	if seg_len2 <= 0.0001:
+		return false
+	for occ_v in _occluders:
+		var occ: Dictionary = occ_v as Dictionary
+		var c: Vector2 = Vector2(occ["pos"])
+		var r: float = float(occ["radius"]) * 0.94
+		var r2: float = r * r
+		# Skip if either endpoint sits inside the occluder radius.
+		if from_world.distance_squared_to(c) <= r2 or to_world.distance_squared_to(c) <= r2:
+			continue
+		var t: float = clampf((c - from_world).dot(seg) / seg_len2, 0.0, 1.0)
+		var closest: Vector2 = from_world + seg * t
+		if closest.distance_squared_to(c) < r2:
+			return true
+	return false
+
+
+static func _load_tex(rel_id: String) -> Texture2D:
+	return TextureCacheLoaderType.try_load_cached(_tex_cache, TERRAIN_ROOT, rel_id, EXTENSIONS)
+
+
+static func _to_vec2(val: Variant) -> Vector2:
+	if val is Vector2:
+		return val as Vector2
+	if val is Vector2i:
+		return Vector2(val as Vector2i)
+	if val is Dictionary:
+		var d: Dictionary = val as Dictionary
+		return Vector2(float(d.get("x", 0.0)), float(d.get("y", 0.0)))
+	if val is Array:
+		var a: Array = val as Array
+		if a.size() >= 2:
+			return Vector2(float(a[0]), float(a[1]))
+	return Vector2.ZERO
+
+
+func ensure_for_context(g: Control, context_key: String, spec: Dictionary) -> void:
+	if context_key == "" or context_key == _context_key:
+		return
+	_context_key = context_key
+	_occluders.clear()
+
+	var scale_tier: String = str(spec.get("scale_tier", "deep_space"))
+	var has_asteroids: bool = bool(spec.get("has_asteroids", false))
+
+	# Open interstellar deep space stays clean and uncluttered (no random rocks in the void).
+	if scale_tier == "deep_space" and not has_asteroids:
+		return
+
+	# Collect living ship positions to determine battle center, span, and spawn clearance.
+	var fleet_v: Variant = g.get("fleet")
+	var ship_positions: Array[Vector2] = []
+	var b_center := Vector2.ZERO
+	var b_span: float = 120.0
+	if fleet_v is Array and not (fleet_v as Array).is_empty():
+		var first_pos: Vector2 = _to_vec2(((fleet_v as Array)[0] as Dictionary).get("pos", Vector2.ZERO))
+		var rect := Rect2(first_pos, Vector2.ZERO)
+		for s_raw in (fleet_v as Array):
+			if s_raw is Dictionary:
+				var sp: Vector2 = _to_vec2((s_raw as Dictionary).get("pos", Vector2.ZERO))
+				ship_positions.append(sp)
+				rect = rect.expand(sp)
+		b_center = rect.get_center()
+		b_span = clampf(maxf(rect.size.x, rect.size.y), 90.0, 320.0)
+
+	var seed_val: int = absi((context_key + "|tactical_terrain_v1").hash())
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_val
+
+	# Also include any explicit scenario asteroid/planet terrain objects if present.
+	var sc_v: Variant = g.get("selected_scenario")
+	if sc_v is Dictionary and not (sc_v as Dictionary).is_empty():
+		var t_list_v: Variant = (sc_v as Dictionary).get("terrain", [])
+		if t_list_v is Array:
+			for t_raw in (t_list_v as Array):
+				if t_raw is Dictionary:
+					var td: Dictionary = t_raw as Dictionary
+					var tkind: String = str(td.get("kind", "")).to_lower()
+					if tkind == "asteroid" or tkind == "asteroids" or tkind == "moon" or tkind == "planetoid":
+						var tpos: Vector2 = _to_vec2(td.get("pos", Vector2.ZERO))
+						var rx: float = float(td.get("radius_x", td.get("radius", 10.0)))
+						var ry: float = float(td.get("radius_y", td.get("radius", 10.0)))
+						var rot_rad: float = deg_to_rad(float(td.get("rotation_deg", 0.0)))
+						if (tkind == "asteroid" or tkind == "asteroids") and rx >= 26.0:
+							# Populate 3 crisp rock occluders inside the scenario's asteroid belt ellipse
+							var offsets: Array[float] = [-0.48, 0.0, 0.48]
+							for oi in range(offsets.size()):
+								var local_p := Vector2(rx * offsets[oi], rng.randf_range(-ry * 0.35, ry * 0.35))
+								var w_p: Vector2 = tpos + local_p.rotated(rot_rad)
+								var r_rock: float = clampf(minf(ry * 0.48, 12.5) * rng.randf_range(0.75, 1.15), 5.0, 13.0)
+								_occluders.append({
+									"pos": w_p,
+									"radius": r_rock,
+									"tex_id": "asteroid_a" if (oi % 2 == 0) else "asteroid_b",
+									"rot": rng.randf_range(0.0, TAU),
+									"kind": "asteroid",
+								})
+						else:
+							var trad: float = clampf(float(td.get("radius", 10.0)), 4.5, 18.0)
+							var tid: String = "moon_cratered" if (tkind == "moon" or tkind == "planetoid") else ("asteroid_a" if rng.randf() < 0.5 else "asteroid_b")
+							_occluders.append({
+								"pos": tpos,
+								"radius": trad,
+								"tex_id": tid,
+								"rot": rng.randf_range(0.0, TAU),
+								"kind": "moon" if tid == "moon_cratered" else "asteroid",
+							})
+
+	# Context-driven procedural occluder clusters when scenario didn't already populate them.
+	if _occluders.is_empty():
+		var target_moons: int = 0
+		var target_rocks: int = 0
+		if has_asteroids:
+			target_rocks = rng.randi_range(5, 8)
+			if scale_tier == "close_orbit":
+				target_moons = 1
+		elif scale_tier == "close_orbit":
+			target_moons = rng.randi_range(1, 2)
+			target_rocks = rng.randi_range(2, 3)
+		elif scale_tier == "mid_system":
+			target_rocks = rng.randi_range(2, 4)
+
+		var min_ship_clear: float = clampf(b_span * 0.14, 14.0, 28.0)
+		var ring_min: float = b_span * 0.16
+		var ring_max: float = b_span * 0.62
+
+		for _m in range(target_moons):
+			var m_rad: float = clampf(b_span * rng.randf_range(0.075, 0.11), 8.5, 19.0)
+			var m_pos: Vector2 = _pick_clear_pos(rng, b_center, ring_min * 1.2, ring_max * 1.15, m_rad, ship_positions, min_ship_clear)
+			if m_pos.is_finite():
+				_occluders.append({
+					"pos": m_pos,
+					"radius": m_rad,
+					"tex_id": "moon_cratered",
+					"rot": rng.randf_range(0.0, TAU),
+					"kind": "moon",
+				})
+
+		for _r in range(target_rocks):
+			var r_rad: float = clampf(b_span * rng.randf_range(0.042, 0.078), 4.8, 13.5)
+			var r_pos: Vector2 = _pick_clear_pos(rng, b_center, ring_min, ring_max, r_rad, ship_positions, min_ship_clear)
+			if r_pos.is_finite():
+				_occluders.append({
+					"pos": r_pos,
+					"radius": r_rad,
+					"tex_id": "asteroid_a" if rng.randf() < 0.5 else "asteroid_b",
+					"rot": rng.randf_range(0.0, TAU),
+					"kind": "asteroid",
+				})
+
+
+func _pick_clear_pos(rng: RandomNumberGenerator, center: Vector2, r_min: float, r_max: float, obj_rad: float, ship_positions: Array[Vector2], ship_clear: float) -> Vector2:
+	for _attempt in range(36):
+		var ang: float = rng.randf_range(0.0, TAU)
+		var dist: float = rng.randf_range(r_min, r_max)
+		var cand: Vector2 = center + Vector2.from_angle(ang) * dist
+		var ok: bool = true
+		for sp in ship_positions:
+			if cand.distance_to(sp) < (ship_clear + obj_rad):
+				ok = false
+				break
+		if not ok:
+			continue
+		for prev_v in _occluders:
+			var prev: Dictionary = prev_v as Dictionary
+			var ppos: Vector2 = Vector2(prev["pos"])
+			var prad: float = float(prev["radius"])
+			if cand.distance_to(ppos) < (prad + obj_rad + 6.0):
+				ok = false
+				break
+		if ok:
+			return cand
+	return Vector2.INF
+
+
+func draw_terrain_and_los(g: Control, mid_world: Vector2, mid_screen: Vector2, px: float, view: Rect2, font: Font) -> void:
+	if _occluders.is_empty() or px <= 0.01:
+		return
+
+	# 1. Compute unclosed LOS sensor shadow wedges & perimeter arcs for the selected/active friendly ship.
+	var active_ship: Dictionary = _resolve_sensor_ship(g)
+	if not active_ship.is_empty():
+		_draw_unclosed_sensor_los(g, active_ship, mid_world, mid_screen, px, view, font)
+
+	# 2. Draw realistic starkly lit terrain sprites on top of the sensor shadow base so rock limbs
+	# cleanly anchor the tangent rays.
+	var is_frontier: bool = CicThemeType.active_palette() == "frontier"
+	var hover_pt: Vector2 = Vector2(g.map_hover)
+	for occ_v in _occluders:
+		var occ: Dictionary = occ_v as Dictionary
+		var wpos: Vector2 = Vector2(occ["pos"])
+		var wrad: float = float(occ["radius"])
+		var sc: Vector2 = mid_screen + (wpos - mid_world) * px
+		var r_px: float = maxf(3.0, wrad * px)
+		if not view.grow(r_px + 20.0).has_point(sc):
+			continue
+		var tex: Texture2D = _load_tex(str(occ["tex_id"]))
+		var rot: float = float(occ["rot"])
+		# Subtle drop shadow opposite upper-right sunlight for 2.5D depth
+		g.draw_circle(sc + Vector2(-r_px * 0.12, r_px * 0.14), r_px * 0.94, Color(0.005, 0.014, 0.022, 0.42))
+		if tex != null:
+			var side: float = r_px * 2.18
+			var dest := Rect2(Vector2(-side * 0.5, -side * 0.5), Vector2(side, side))
+			g.draw_set_transform(sc, rot, Vector2.ONE)
+			g.draw_texture_rect(tex, dest, false, Color(0.94, 0.97, 1.0, 0.96))
+			g.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+		else:
+			g.draw_circle(sc, r_px, Color(0.24, 0.28, 0.32, 0.92))
+			g.draw_arc(sc, r_px, 0.0, TAU, 28, Color(0.55, 0.65, 0.72, 0.65), 1.2, true)
+
+		# Subtle tactical contour ring & label when hovered or zoomed close
+		var ring_col: Color = Color(0.45, 0.90, 0.86, 0.24) if is_frontier else Color(0.55, 0.75, 0.92, 0.22)
+		g.draw_arc(sc, r_px * 1.03, 0.0, TAU, 36, ring_col, 1.0, true)
+		if sc.distance_to(hover_pt) <= maxf(22.0, r_px + 8.0):
+			var tag: String = "PLANETOID · LOS BLOCK" if str(occ["kind"]) == "moon" else "ASTEROID · LOS BLOCK"
+			var tag_sz: Vector2 = font.get_string_size(tag, HORIZONTAL_ALIGNMENT_LEFT, -1, 10)
+			var tag_pos: Vector2 = sc + Vector2(r_px + 8.0, 4.0)
+			var tag_rect: Rect2 = Rect2(tag_pos.x - 4.0, tag_pos.y - 11.0, tag_sz.x + 8.0, 15.0)
+			g.draw_rect(tag_rect, Color(0.016, 0.040, 0.062, 0.82), true)
+			g.draw_rect(tag_rect, Color(0.45, 0.82, 0.86, 0.38), false, 1.0)
+			g.draw_string(font, tag_pos, tag, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.76, 0.92, 0.94, 0.90))
+
+
+func _resolve_sensor_ship(g: Control) -> Dictionary:
+	var sel_id: String = str(g.get("selected_ship"))
+	if sel_id != "" and g.has_method("_ship"):
+		var s: Dictionary = g._ship(sel_id)
+		if not s.is_empty() and bool(s.get("alive", false)) and not bool(g._is_hostile(s)):
+			return s
+	if g.has_method("_active_friendly"):
+		var af: Dictionary = g._active_friendly()
+		if not af.is_empty() and bool(af.get("alive", false)):
+			return af
+	return {}
+
+
+func _draw_unclosed_sensor_los(g: Control, ship: Dictionary, mid_world: Vector2, mid_screen: Vector2, px: float, view: Rect2, font: Font) -> void:
+	var s_world: Vector2 = Vector2(ship["pos"])
+	var s_screen: Vector2 = mid_screen + (s_world - mid_world) * px
+	var base_range: float = float(g.get("PASSIVE_SHIP_RANGE")) if g.get("PASSIVE_SHIP_RANGE") != null else 120.0
+	if g.has_method("_detect_range"):
+		base_range = float(g._detect_range(base_range, ship))
+	# Clamp tactical display radius so LOS occlusion reads clearly across the terrain field.
+	var r_world: float = clampf(base_range, 65.0, 260.0)
+	var r_px: float = r_world * px
+	if r_px < 18.0:
+		return
+
+	var is_frontier: bool = CicThemeType.active_palette() == "frontier"
+	var arc_col: Color = Color(0.58, 0.94, 0.90, 0.62) if is_frontier else Color(0.45, 0.85, 1.0, 0.54)
+	var ray_col: Color = Color(0.84, 0.98, 0.96, 0.80) if is_frontier else Color(0.68, 0.92, 1.0, 0.72)
+	var rim_col: Color = Color(0.86, 0.99, 0.97, 0.88) if is_frontier else Color(0.66, 0.92, 1.0, 0.78)
+	var shadow_fill: Color = Color(0.004, 0.012, 0.020, 0.54)
+
+	# Collect angular occlusion intervals [a0, a1] in [0, TAU] and draw each shadow wedge + tangent rays.
+	var blocked_intervals: Array = []
+	for occ_v in _occluders:
+		var occ: Dictionary = occ_v as Dictionary
+		var c_world: Vector2 = Vector2(occ["pos"])
+		var r_occ: float = float(occ["radius"])
+		var delta_w: Vector2 = c_world - s_world
+		var dist_w: float = delta_w.length()
+		if dist_w <= r_occ * 1.02 or dist_w >= r_world:
+			continue
+		var theta: float = delta_w.angle()
+		var half_a: float = asin(clampf(r_occ / dist_w, 0.0, 0.996))
+		var a_lo: float = theta - half_a
+		var a_hi: float = theta + half_a
+		_append_wrapped_interval(blocked_intervals, a_lo, a_hi)
+
+		# Exact tangent contact points on the rock's limb and projected outer shadow-ray endpoints.
+		var t_dist_w: float = sqrt(maxf(0.0, dist_w * dist_w - r_occ * r_occ))
+		var dir_lo := Vector2.from_angle(a_lo)
+		var dir_hi := Vector2.from_angle(a_hi)
+		var t1_s: Vector2 = s_screen + dir_lo * (t_dist_w * px)
+		var t2_s: Vector2 = s_screen + dir_hi * (t_dist_w * px)
+		var p1_s: Vector2 = s_screen + dir_lo * r_px
+		var p2_s: Vector2 = s_screen + dir_hi * r_px
+
+		# 1) Subtle dark shadow cone behind the occluder (open at the outer perimeter).
+		var wedge_pts := PackedVector2Array()
+		wedge_pts.append(t1_s)
+		wedge_pts.append(p1_s)
+		var arc_steps: int = maxi(4, int(ceil((a_hi - a_lo) / 0.12)))
+		for si in range(1, arc_steps):
+			var sa: float = lerpf(a_lo, a_hi, float(si) / float(arc_steps))
+			wedge_pts.append(s_screen + Vector2.from_angle(sa) * r_px)
+		wedge_pts.append(p2_s)
+		wedge_pts.append(t2_s)
+		g.draw_colored_polygon(wedge_pts, shadow_fill)
+
+		# 2) Two crisp tangent rays peeling off the asteroid toward the sensor ring (unclosed!).
+		var ray_glow := Color(ray_col.r, ray_col.g, ray_col.b, 0.22)
+		g.draw_line(t1_s, p1_s, ray_glow, 4.2, true)
+		g.draw_line(t2_s, p2_s, ray_glow, 4.2, true)
+		g.draw_line(t1_s, p1_s, ray_col, 1.35, true)
+		g.draw_line(t2_s, p2_s, ray_col, 1.35, true)
+
+		# 3) Lit-side sensor rim hugging the front contour of the asteroid between T1 and T2.
+		var c_screen: Vector2 = mid_screen + (c_world - mid_world) * px
+		var occ_r_px: float = r_occ * px
+		var front_a1: float = (t1_s - c_screen).angle()
+		var front_a2: float = (t2_s - c_screen).angle()
+		var diff_front: float = wrapf(front_a2 - front_a1, -PI, PI)
+		# Pick the shorter arc facing the sensor ship.
+		var mid_front: Vector2 = c_screen + Vector2.from_angle(front_a1 + diff_front * 0.5) * occ_r_px
+		if mid_front.distance_squared_to(s_screen) > c_screen.distance_squared_to(s_screen):
+			diff_front = (diff_front - TAU) if diff_front > 0.0 else (diff_front + TAU)
+		g.draw_arc(c_screen, occ_r_px * 1.02, front_a1, front_a1 + diff_front, 16, Color(rim_col.r, rim_col.g, rim_col.b, 0.24), 4.5, true)
+		g.draw_arc(c_screen, occ_r_px * 1.02, front_a1, front_a1 + diff_front, 16, rim_col, 1.5, true)
+
+	# Draw the sensor perimeter ONLY along unoccluded angular segments (leaves open gaps behind rocks!).
+	if not VectorVfxType.circle_perimeter_intersects_rect(s_screen, r_px, view):
+		return
+	var arc_glow := Color(arc_col.r, arc_col.g, arc_col.b, 0.18 if is_frontier else 0.12)
+	var merged: Array = _merge_intervals(blocked_intervals)
+	if merged.is_empty():
+		g.draw_arc(s_screen, r_px, 0.0, TAU, 96, arc_glow, 4.4, true)
+		g.draw_arc(s_screen, r_px, 0.0, TAU, 96, Color(arc_col.r, arc_col.g, arc_col.b, arc_col.a * 0.85), 1.35, true)
+	else:
+		var cursor: float = 0.0
+		for iv_v in merged:
+			var iv: Vector2 = iv_v as Vector2
+			if iv.x > cursor + 0.004:
+				var segs: int = maxi(4, int(ceil((iv.x - cursor) * 20.0)))
+				g.draw_arc(s_screen, r_px, cursor, iv.x, segs, arc_glow, 4.6, true)
+				g.draw_arc(s_screen, r_px, cursor, iv.x, segs, arc_col, 1.45, true)
+			cursor = maxf(cursor, iv.y)
+		if cursor < TAU - 0.004:
+			var tail_segs: int = maxi(4, int(ceil((TAU - cursor) * 20.0)))
+			g.draw_arc(s_screen, r_px, cursor, TAU, tail_segs, arc_glow, 4.6, true)
+			g.draw_arc(s_screen, r_px, cursor, TAU, tail_segs, arc_col, 1.45, true)
+
+	# Crisp sensor perimeter label near top of ring
+	var lbl_pt: Vector2 = s_screen + Vector2(8.0, -r_px - 5.0)
+	if view.has_point(lbl_pt):
+		var occ_note: String = "  [%d LOS SHADOWS]" % blocked_intervals.size() if not blocked_intervals.is_empty() else ""
+		g.draw_string(font, lbl_pt, "SENSOR LOS · %d hx%s" % [roundi(r_world), occ_note], HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(arc_col.r, arc_col.g, arc_col.b, 0.85))
+
+
+static func _append_wrapped_interval(out: Array, a_lo: float, a_hi: float) -> void:
+	var lo: float = fposmod(a_lo, TAU)
+	var hi: float = fposmod(a_hi, TAU)
+	if a_hi - a_lo >= TAU - 0.001:
+		out.append(Vector2(0.0, TAU))
+		return
+	if lo <= hi:
+		out.append(Vector2(lo, hi))
+	else:
+		out.append(Vector2(lo, TAU))
+		out.append(Vector2(0.0, hi))
+
+
+static func _merge_intervals(intervals: Array) -> Array:
+	if intervals.is_empty():
+		return []
+	var sorted: Array = intervals.duplicate()
+	sorted.sort_custom(func(a: Vector2, b: Vector2) -> bool: return a.x < b.x)
+	var merged: Array = [sorted[0]]
+	for i in range(1, sorted.size()):
+		var cur: Vector2 = sorted[i] as Vector2
+		var last: Vector2 = merged[merged.size() - 1] as Vector2
+		if cur.x <= last.y + 0.002:
+			merged[merged.size() - 1] = Vector2(last.x, maxf(last.y, cur.y))
+		else:
+			merged.append(cur)
+	return merged

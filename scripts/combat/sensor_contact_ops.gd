@@ -427,6 +427,12 @@ func _prune_old_sightings() -> void:
 					spans.resize(w)
 
 
+func _los_blocked(obs_pos: Vector2, tgt_pos: Vector2) -> bool:
+	if g.tactical_map_draw_ops == null:
+		return false
+	return bool(g.tactical_map_draw_ops.is_los_blocked(obs_pos, tgt_pos))
+
+
 func _update_contacts(dt: float) -> void:
 	g.sighting_prune_accum = float(g.sighting_prune_accum) + dt
 	if float(g.sighting_prune_accum) >= float(g.SIGHTING_PRUNE_INTERVAL):
@@ -485,7 +491,7 @@ func _update_contacts(dt: float) -> void:
 						var obs_pos: Vector2 = Vector2(cw["pos"])
 						var scen_m: float = float(g.scenario_rt.sensor_range_mult(obs_pos, tgt_pos)) if has_scenario_rt else 1.0
 						var eff_passive: float = passive_range * float(w_mult_by_id.get(cw_id, 1.0)) * scen_m
-						if obs_pos.distance_squared_to(tgt_pos) <= eff_passive * eff_passive:
+						if obs_pos.distance_squared_to(tgt_pos) <= eff_passive * eff_passive and not _los_blocked(obs_pos, tgt_pos):
 							seen = true
 							_note_sighting(side, sight_id, cw_id)
 				else:
@@ -493,7 +499,7 @@ func _update_contacts(dt: float) -> void:
 						var obs_pos: Vector2 = w_pos[wi]
 						var scen_m: float = float(g.scenario_rt.sensor_range_mult(obs_pos, tgt_pos)) if has_scenario_rt else 1.0
 						var eff_passive: float = passive_range * w_mult[wi] * scen_m
-						if obs_pos.distance_squared_to(tgt_pos) <= eff_passive * eff_passive:
+						if obs_pos.distance_squared_to(tgt_pos) <= eff_passive * eff_passive and not _los_blocked(obs_pos, tgt_pos):
 							seen = true
 							_note_sighting(side, sight_id, w_id[wi])
 				if not seen and float(p_holds_side.get(sight_id, -1.0)) > gt:
@@ -503,11 +509,12 @@ func _update_contacts(dt: float) -> void:
 					var cand_h: Array = side_grid.query_radius(tgt_pos, p_range)
 					for ch_raw in cand_h:
 						var ch: Dictionary = ch_raw
-						seen = true
-						_note_sighting(side, sight_id, str(ch["id"]))
+						if not _los_blocked(Vector2(ch["pos"]), tgt_pos):
+							seen = true
+							_note_sighting(side, sight_id, str(ch["id"]))
 				else:
 					for wi in range(w_count):
-						if w_pos[wi].distance_squared_to(tgt_pos) <= passive_hulk_r2:
+						if w_pos[wi].distance_squared_to(tgt_pos) <= passive_hulk_r2 and not _los_blocked(w_pos[wi], tgt_pos):
 							seen = true
 							_note_sighting(side, sight_id, w_id[wi])
 			if not seen and (bool(target["alive"]) or is_hulk):

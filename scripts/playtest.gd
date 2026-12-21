@@ -7360,21 +7360,45 @@ func _resolve_blast(b: Dictionary) -> void:
 	queue_redraw()
 
 
-# A white flash, then an orange fireball and a shock ring that runs out to the 28-hex blast edge.
+# Contained tactile explosion: sharp white-gold core flash, tight incandescent fireball,
+# expanding grey-white dust/vapor puff cloud, and crisp kinetic shockwave ring.
 func _draw_explosions(mid_world: Vector2, mid_screen: Vector2, px: float) -> void:
-	var max_fill_r := minf(size.x, size.y) * 0.45
+	var max_fill_r := minf(size.x, size.y) * 0.42
 	for fx in explosion_effects:
 		var c: Vector2 = mid_screen + (Vector2(fx["pos"]) - mid_world) * px
 		var t := clampf(float(fx["age"]) / float(fx["duration"]), 0.0, 1.0)
 		var edge := ShipExplosionType.BLAST_RADIUS * px
 		var grow := 1.0 - pow(1.0 - t, 3.0)
-		if t < 0.12:
-			draw_circle(c, minf(max_fill_r, lerpf(6.0, 26.0, t / 0.12) * (1.0 + float(fx["heft"]))), Color(1.0, 1.0, 0.9, 1.0 - t / 0.12 * 0.4))
-		var core := clampf(edge * 0.35 * grow, 4.0, max_fill_r)
-		draw_circle(c, core, Color(1.0, 0.55, 0.15, 0.55 * (1.0 - t)))
-		draw_circle(c, core * 0.55, Color(1.0, 0.85, 0.4, 0.6 * (1.0 - t)))
-		draw_arc(c, maxf(6.0, edge * grow), 0.0, TAU, 64, Color(1.0, 0.45, 0.2, 0.85 * (1.0 - t)), 2.5)
-		draw_arc(c, edge, 0.0, TAU, 64, Color(1.0, 0.45, 0.2, 0.25 * (1.0 - t)), 1.0)
+		var heft_f := 1.0 + float(fx["heft"])
+		# 1. Soft expanding dust & vapor cloud puff (persists gently as core fades)
+		var puff_r := clampf(lerpf(8.0, minf(max_fill_r * 0.65, edge * 0.48), grow) * (0.75 + 0.25 * heft_f), 6.0, max_fill_r)
+		var puff_a := 0.24 * sin(t * PI) * (1.0 - t * 0.35)
+		if puff_a > 0.01:
+			draw_circle(c, puff_r, Color(0.68, 0.74, 0.78, puff_a))
+			draw_circle(c + Vector2(puff_r * 0.22, -puff_r * 0.16), puff_r * 0.62, Color(0.58, 0.64, 0.70, puff_a * 0.78))
+		# 2. Sharp incandescent white-gold initial flash
+		if t < 0.18:
+			var flash_k := 1.0 - t / 0.18
+			draw_circle(c, minf(max_fill_r, lerpf(6.0, 28.0, t / 0.18) * heft_f), Color(1.0, 0.98, 0.90, 0.96 * flash_k))
+		# 3. Tight contained amber-orange core fireball + radial armor sparks
+		var core := clampf(edge * 0.26 * grow, 4.5, max_fill_r * 0.55)
+		var core_fade := pow(1.0 - t, 1.40)
+		draw_circle(c, core * 1.45, Color(1.0, 0.44, 0.10, 0.24 * core_fade))
+		draw_circle(c, core, Color(1.0, 0.56, 0.16, 0.62 * core_fade))
+		draw_circle(c, core * 0.52, Color(1.0, 0.94, 0.64, 0.86 * core_fade))
+		var spark_fade := pow(1.0 - t, 1.25)
+		if spark_fade > 0.04:
+			var fx_wpos: Vector2 = Vector2(fx["pos"])
+			var s_seed: float = fx_wpos.x * 0.37 + fx_wpos.y * 0.73
+			for si in range(12):
+				var sa := s_seed + float(si) * (TAU / 12.0) + sin(float(si) * 2.3) * 0.18
+				var sdir := Vector2.from_angle(sa)
+				var s_dist := lerpf(core * 0.4, maxf(14.0, edge * 0.78), grow) * (0.68 + 0.32 * fposmod(float(si) * 0.618, 1.0))
+				var s_len := clampf(6.0 + s_dist * 0.16, 5.0, 16.0) * spark_fade
+				draw_line(c + sdir * maxf(0.0, s_dist - s_len), c + sdir * s_dist, Color(1.0, 0.76, 0.34, 0.88 * spark_fade), 1.35, true)
+		# 4. Crisp shockwave ring & outer blast-radius indicator
+		draw_arc(c, maxf(6.0, edge * grow), 0.0, TAU, 64, Color(1.0, 0.58, 0.26, 0.76 * (1.0 - t)), 1.8, true)
+		draw_arc(c, edge, 0.0, TAU, 64, Color(0.95, 0.48, 0.24, 0.22 * (1.0 - t)), 1.0, true)
 
 
 # ---------- sidewall shimmer and beam muzzle flash (Build 75, section 6e item 10) ----------
@@ -7493,17 +7517,21 @@ func _muzzle_screen(shooter: Dictionary, target_pos: Vector2, centre: Vector2, f
 	return ShipSilhouetteType.place_points(PackedVector2Array([p]), centre, facing, half_len)[0]
 
 
-# A short white-blue flash with four spikes at the muzzle, over in MUZZLE_FLASH_S.
+# Crisp kinetic turret muzzle light-splash: soft bloom halo, tight white core,
+# directional cross-flare spikes, and brief local hull illumination ring.
 func _draw_muzzle_flash(at: Vector2, age: float, half_len: float) -> void:
 	if age >= MUZZLE_FLASH_S:
 		return
 	var k := 1.0 - age / MUZZLE_FLASH_S
-	var r := maxf(3.0, half_len * 0.3) * (0.6 + 0.4 * k)
-	draw_circle(at, r * 1.8, Color(0.5, 0.85, 1.0, 0.25 * k))
-	draw_circle(at, r * 0.7, Color(1.0, 1.0, 1.0, 0.9 * k))
-	for i in range(4):
-		var dir := Vector2.from_angle(PI / 4.0 + float(i) * PI / 2.0)
-		draw_line(at, at + dir * r * 2.2, Color(0.8, 0.95, 1.0, 0.7 * k), 1.0, true)
+	var r := maxf(3.8, half_len * 0.36) * (0.55 + 0.45 * k)
+	draw_circle(at, r * 3.1, Color(1.0, 0.72, 0.32, 0.20 * k))
+	draw_circle(at, r * 1.7, Color(1.0, 0.90, 0.62, 0.48 * k))
+	draw_circle(at, r * 0.78, Color(1.0, 1.0, 0.96, 0.98 * k))
+	for i in range(8):
+		var dir := Vector2.from_angle(float(i) * (PI * 0.25))
+		var spike_len := r * (3.6 if (i % 2 == 0) else 2.1)
+		var spike_col := Color(1.0, 0.96, 0.84, 0.86 * k) if (i % 2 == 0) else Color(1.0, 0.74, 0.38, 0.66 * k)
+		draw_line(at, at + dir * spike_len, spike_col, 1.5 if (i % 2 == 0) else 1.05, true)
 
 
 func _fire_ecm(ship: Dictionary, missiles_n: int, mql: int, from_point = null) -> Dictionary:

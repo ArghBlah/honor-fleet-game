@@ -38,26 +38,37 @@ static func fill_count(current: float, maximum: float, segment_count: int) -> in
 
 func _draw() -> void:
 	var font: Font = CicThemeType.bold_font()
-	draw_string(font, Vector2(0.0, FONT_SIZE), label_text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, FONT_SIZE, LABEL_COLOR)
-	draw_string(font, Vector2(0.0, FONT_SIZE), value_text, HORIZONTAL_ALIGNMENT_RIGHT, size.x, FONT_SIZE, VALUE_COLOR)
+	var is_frontier: bool = CicThemeType.active_palette() == "frontier"
+	var lbl_col: Color = CicThemeType.token("text_muted") if is_frontier else LABEL_COLOR
+	var val_col: Color = CicThemeType.token("text_main") if is_frontier else VALUE_COLOR
+	var trk_col: Color = Color(0.05, 0.09, 0.11, 0.94) if is_frontier else TRACK_COLOR
+	var emp_col: Color = Color(0.18, 0.28, 0.30, 0.65) if is_frontier else EMPTY_SEGMENT
+	draw_string(font, Vector2(0.0, FONT_SIZE), label_text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, FONT_SIZE, lbl_col)
+	draw_string(font, Vector2(0.0, FONT_SIZE), value_text, HORIZONTAL_ALIGNMENT_RIGHT, size.x, FONT_SIZE, val_col)
 	var bar := Rect2(0.0, 20.0, size.x, maxf(4.0, size.y - 20.0))
 	var fraction := 0.0 if max_value <= 0.0 else clampf(value / max_value, 0.0, 1.0)
 	var color := WARN_COLOR if fraction < warn_below else fill_color
-	draw_rect(bar, TRACK_COLOR)
+	draw_rect(bar, trk_col)
 	if segments > 0:
 		var lit := fill_count(value, max_value, segments)
-		var gap := 3.0
+		var gap := 2.5 if is_frontier else 3.0
 		var seg_w := (bar.size.x - gap * float(segments - 1)) / float(segments)
 		for i in range(segments):
 			var r := Rect2(bar.position.x + float(i) * (seg_w + gap), bar.position.y, seg_w, bar.size.y)
 			if i < lit:
-				_glow(r, color)
+				if is_frontier:
+					draw_rect(r, color)
+				else:
+					_glow(r, color)
 			else:
-				draw_rect(r, EMPTY_SEGMENT, false, 1.0)
+				draw_rect(r, emp_col, false, 1.0)
 	else:
 		var filled := Rect2(bar.position, Vector2(bar.size.x * fraction, bar.size.y))
 		if filled.size.x > 0.0:
-			_glow(filled, color)
+			if is_frontier:
+				draw_rect(filled, color)
+			else:
+				_glow(filled, color)
 		draw_rect(bar, OUTLINE_COLOR, false, 1.0)
 
 

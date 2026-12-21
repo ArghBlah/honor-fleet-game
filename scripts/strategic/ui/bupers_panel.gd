@@ -362,7 +362,7 @@ func _build_ui() -> void:
 		changed.emit(str(res.get("msg", "")))
 	)
 	d_hdr.add_child(ref_btn)
-	cand_pager = CicPagedListType.new(3, 1, 4)
+	cand_pager = CicPagedListType.new(2, 1, 4)
 	cand_pager.attach_pager_to(d_hdr)
 	dv.add_child(cand_pager)
 	cand_box = cand_pager.content_box as VBoxContainer

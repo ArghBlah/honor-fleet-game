@@ -6,10 +6,11 @@ extends RefCounted
 const ShipSilhouetteType = preload("res://scripts/ui/ship_silhouette.gd")
 
 const MAX_BREACHES_PER_SHIP := 14
-const MAX_EMBERS := 360
+const MAX_EMBERS := 420
 const MAX_VENT_BODIES := 90
 const MAX_WRECK_CHUNKS := 80
 const MAX_WARP_WAVES := 16
+const MAX_IMPACT_PUFFS := 96
 const CLOSE_ZOOM_PX := 32.0        # zoom threshold for venting frost & tumbling EVA/crew silhouettes
 const BREACH_COOL_S := 18.0        # molten crater rim cools to scorched steel over 18 s
 
@@ -46,6 +47,8 @@ var vent_cursor := 0
 var wreck_chunks: Array = []            # multi-piece broken vector hull sections of destroyed ships
 var wrecked_ship_ids: Dictionary = {}   # ship_id -> true (suppresses legacy grey circle)
 var warp_waves: Array = []              # Geometry Wars space-time ripple impulses
+var impact_puffs: Array = []            # tactile contained dust/vapor puffs + core flash on hull impact
+var puff_cursor := 0
 var vfx_rng := RandomNumberGenerator.new()
 
 static var _unit_circle_cache: Dictionary = {}
@@ -80,6 +83,8 @@ func reset() -> void:
 	wreck_chunks = []
 	wrecked_ship_ids = {}
 	warp_waves = []
+	impact_puffs = []
+	puff_cursor = 0
 
 
 # ---------- GPU HDR 2D Bloom & Additive Neon Layer Setup ----------
@@ -341,10 +346,19 @@ func record_hull_breach(ship: Dictionary, side: String, hull_damage: int, hits: 
 			list[vfx_rng.randi_range(0, list.size() - 1)] = breach
 		else:
 			list.append(breach)
-		# Spawn immediate close-zoom venting frost & EVA/crew silhouettes from the fresh hull puncture!
+		# Spawn immediate close-zoom venting frost, tactile dust/vapor puff & flying ablative armor shards!
 		var ship_pos := Vector2(ship.get("pos", Vector2.ZERO))
 		var ship_vel := Vector2(ship.get("vel", Vector2.ZERO))
 		var out_dir := lpos.rotated(float(ship.get("facing", 0.0))).normalized()
+		var impact_w := ship_pos + out_dir * 0.45
+		_add_impact_puff(impact_w, ship_vel * 0.35 + out_dir * vfx_rng.randf_range(0.08, 0.32), clampf(6.0 + float(hull_damage) * 0.14, 6.0, 18.0), vfx_rng.randf_range(0.85, 1.45))
+		var shard_n := clampi(4 + int(hull_damage / 10), 4, 9)
+		for _sh in range(shard_n):
+			var spread_a := out_dir.angle() + vfx_rng.randf_range(-0.95, 0.95)
+			var s_vel := ship_vel * 0.4 + Vector2.from_angle(spread_a) * vfx_rng.randf_range(0.65, 2.45)
+			var is_hot := vfx_rng.randf() < 0.62
+			var s_col := Color(2.5, vfx_rng.randf_range(1.15, 1.85), 0.38) if is_hot else Color(0.85, 0.92, 0.98)
+			_add_ember(impact_w, s_vel, s_col, vfx_rng.randf_range(0.45, 1.15))
 		for _v in range(3):
 			_add_vent_body(ship_pos, ship_vel + out_dir * vfx_rng.randf_range(0.18, 0.75) + Vector2.from_angle(vfx_rng.randf_range(0.0, TAU)) * 0.15, _v == 0)
 	add_warp_impulse(Vector2(ship.get("pos", Vector2.ZERO)), clampf(8.0 + float(hull_damage) * 0.35, 8.0, 26.0), 22.0, Color(1.0, 0.55, 0.25))
@@ -396,6 +410,15 @@ func spawn_ship_breakup(ship: Dictionary, col: Color, exploded: bool) -> void:
 	for j in range(8 if exploded else 5):
 		var a := vfx_rng.randf_range(0.0, TAU)
 		_add_vent_body(pos, vel * 0.5 + Vector2.from_angle(a) * vfx_rng.randf_range(0.25, 1.1), j < 3)
+
+
+func _add_impact_puff(pos: Vector2, vel: Vector2, max_r_px: float, life: float) -> void:
+	var pf := {"pos": pos, "vel": vel, "max_r": max_r_px, "age": 0.0, "life": life, "seed": vfx_rng.randf_range(0.0, TAU)}
+	if impact_puffs.size() >= MAX_IMPACT_PUFFS:
+		impact_puffs[puff_cursor % MAX_IMPACT_PUFFS] = pf
+		puff_cursor = (puff_cursor + 1) % MAX_IMPACT_PUFFS
+	else:
+		impact_puffs.append(pf)
 
 
 func _add_ember(pos: Vector2, vel: Vector2, col: Color, life: float) -> void:
@@ -543,8 +566,19 @@ func step(delta: float, sim_running: bool) -> void:
 				vent_bodies[write_v] = vb
 				write_v += 1
 		vent_bodies.resize(write_v)
-	if g != null and (not warp_waves.is_empty() or not embers.is_empty() or not wreck_chunks.is_empty()):
-		if sim_running or not warp_waves.is_empty():
+	if not impact_puffs.is_empty():
+		var write_p := 0
+		for i in range(impact_puffs.size()):
+			var pf: Dictionary = impact_puffs[i]
+			var next_age := float(pf["age"]) + delta
+			pf["age"] = next_age
+			if next_age < float(pf["life"]):
+				pf["pos"] = Vector2(pf["pos"]) + Vector2(pf["vel"]) * sim_dt
+				impact_puffs[write_p] = pf
+				write_p += 1
+		impact_puffs.resize(write_p)
+	if g != null and (not warp_waves.is_empty() or not embers.is_empty() or not wreck_chunks.is_empty() or not impact_puffs.is_empty()):
+		if sim_running or not warp_waves.is_empty() or not impact_puffs.is_empty():
 			g.queue_redraw()
 		else:
 			# Build 105: throttle idle ember/wreck redraws during planning to ~20 Hz.
@@ -562,7 +596,7 @@ func draw_warp_grid(canvas: CanvasItem, mid_world: Vector2, mid_screen: Vector2,
 	if not warp_grid_enabled or px <= 0.01:
 		return
 	var sz: Vector2 = g.size
-	var base_col := Color(0.14, 0.32, 0.58, 0.11)
+	var base_col := Color(0.16, 0.38, 0.48, 0.028)
 	if warp_waves.is_empty():
 		var spacing_idle := 80.0
 		var step_idle := spacing_idle / px
@@ -730,6 +764,31 @@ func draw_wreck_chunks(canvas: CanvasItem, mid_world: Vector2, mid_screen: Vecto
 			canvas.draw_string(font, cs + Vector2(maxf(12.0, half_len * 0.5), 4.0), "%s (wreck)" % label_name, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.62, 0.66, 0.72, 0.78))
 
 
+func draw_impact_puffs(canvas: CanvasItem, mid_world: Vector2, mid_screen: Vector2, px: float, view: Rect2) -> void:
+	if impact_puffs.is_empty():
+		return
+	for pf_v in impact_puffs:
+		var pf: Dictionary = pf_v as Dictionary
+		var ps: Vector2 = mid_screen + (Vector2(pf["pos"]) - mid_world) * px
+		if not view.has_point(ps):
+			continue
+		var t: float = clampf(float(pf["age"]) / maxf(0.05, float(pf["life"])), 0.0, 1.0)
+		var max_r: float = float(pf["max_r"]) * clampf(px / 18.0, 0.65, 1.8)
+		var cur_r: float = lerpf(2.5, max_r, 1.0 - pow(1.0 - t, 2.2))
+		var smoke_a: float = 0.30 * sin(clampf(t, 0.0, 1.0) * PI) * (1.0 - t * 0.35)
+		if smoke_a > 0.01:
+			var ang: float = float(pf["seed"])
+			var off1 := Vector2.from_angle(ang) * (cur_r * 0.28)
+			var off2 := Vector2.from_angle(ang + 2.2) * (cur_r * 0.24)
+			canvas.draw_circle(ps, cur_r, Color(0.70, 0.76, 0.80, smoke_a))
+			canvas.draw_circle(ps + off1, cur_r * 0.68, Color(0.60, 0.66, 0.72, smoke_a * 0.75))
+			canvas.draw_circle(ps + off2, cur_r * 0.55, Color(0.76, 0.82, 0.86, smoke_a * 0.65))
+		if t < 0.22:
+			var fk: float = 1.0 - t / 0.22
+			canvas.draw_circle(ps, maxf(2.4, max_r * 0.42 * fk), Color(1.0, 0.82, 0.42, 0.82 * fk))
+			canvas.draw_circle(ps, maxf(1.4, max_r * 0.22 * fk), Color(1.0, 0.98, 0.92, 0.95 * fk))
+
+
 # ---------- 4. Additive HDR Neon Layer (GPU Bloom Target — Drawn via NeonCanvas) ----------
 
 func draw_neon_layer(canvas: CanvasItem) -> void:
@@ -769,7 +828,13 @@ func draw_neon_layer(canvas: CanvasItem) -> void:
 			beam_core_pts.append(a + off)
 			beam_core_pts.append(b + off)
 			beam_core_cols.append(core_col)
-		canvas.draw_circle(b, 5.5 * alpha, core_col)
+		# Directional turret muzzle light-splash & tight contained impact flash
+		var b_dir: Vector2 = (b - a).normalized() if a.distance_squared_to(b) > 1.0 else Vector2.RIGHT
+		var muzzle_r: float = clampf(shooter_half * 0.28, 3.5, 11.0) * alpha
+		canvas.draw_circle(a, muzzle_r * 1.45, Color(halo_col.r, halo_col.g, halo_col.b, 0.34 * alpha))
+		canvas.draw_circle(a + b_dir * (muzzle_r * 0.5), muzzle_r * 0.62, core_col)
+		canvas.draw_circle(b, 7.0 * alpha, Color(halo_col.r, halo_col.g, halo_col.b, 0.42 * alpha))
+		canvas.draw_circle(b, 4.2 * alpha, core_col)
 	if not beam_halo_pts.is_empty():
 		canvas.draw_multiline_colors(beam_halo_pts, beam_halo_cols, 7.5)
 		canvas.draw_multiline_colors(beam_core_pts, beam_core_cols, 2.3)

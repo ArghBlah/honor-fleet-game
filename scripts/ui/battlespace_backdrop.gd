@@ -44,6 +44,14 @@ var _bake_key: String = ""
 var _bake_result: Dictionary = {}
 
 
+func get_spec() -> Dictionary:
+	return _spec
+
+
+func get_context_key() -> String:
+	return _context_key
+
+
 func draw_background(g: Control, g_size: Vector2, map_h: float, mid_world: Vector2, _px: float) -> void:
 	if g_size.x <= 1.0 or map_h <= 1.0:
 		return
@@ -58,7 +66,7 @@ func draw_background(g: Control, g_size: Vector2, map_h: float, mid_world: Vecto
 	var vista_mod := Color(1.0, 1.0, 1.0, clampf(0.65 + 0.35 * bi_mult, 0.55, 1.18))
 
 	# 1. Deep void base fill
-	var void_col: Color = _spec.get("void_color", Color(0.007, 0.011, 0.022, 1.0)) as Color
+	var void_col: Color = _spec.get("void_color", Color(0.024, 0.055, 0.082, 1.0)) as Color
 	g.draw_rect(Rect2(0.0, 0.0, g_size.x, map_h), void_col, true)
 
 	# 2. Homeworld-style deep-contrast painterly nebula & galactic dust band (subtle parallax)
@@ -138,13 +146,11 @@ func draw_background(g: Control, g_size: Vector2, map_h: float, mid_world: Vecto
 	if not _ambient_traffic.is_empty():
 		_draw_ambient_traffic(g, g_size, map_h, mid_world, bi_mult)
 
-	# 7. 3-Layer background parallax craggy asteroid / belt silhouettes (clearly below tactical plane)
+	# 7. Subtle background parallax asteroid belt depth (suppressing blurry near-layer wash)
 	if _asteroid_far_tex != null:
-		_draw_tiled_layer(g, _asteroid_far_tex, g_size.x, map_h, mid_world * 0.12, Color(1.0, 1.0, 1.0, clampf(0.75 * bi_mult, 0.35, 1.0)))
+		_draw_tiled_layer(g, _asteroid_far_tex, g_size.x, map_h, mid_world * 0.12, Color(1.0, 1.0, 1.0, clampf(0.45 * bi_mult, 0.22, 0.62)))
 	if _asteroid_tex != null:
-		_draw_tiled_layer(g, _asteroid_tex, g_size.x, map_h, mid_world * 0.24, Color(1.0, 1.0, 1.0, clampf(0.88 * bi_mult, 0.45, 1.15)))
-	if _asteroid_near_tex != null:
-		_draw_tiled_layer(g, _asteroid_near_tex, g_size.x, map_h, mid_world * 0.42, Color(1.0, 1.0, 1.0, clampf(0.82 * bi_mult, 0.40, 1.10)))
+		_draw_tiled_layer(g, _asteroid_tex, g_size.x, map_h, mid_world * 0.24, Color(1.0, 1.0, 1.0, clampf(0.38 * bi_mult, 0.18, 0.55)))
 
 	# 8. Near hero star layer (crisp foreground parallax stars with subtle diffraction)
 	_draw_tiled_layer(g, _star_near_tex, g_size.x, map_h, mid_world * 0.64)
@@ -605,7 +611,7 @@ func _classify_context(g: Control) -> Dictionary:
 		"vista_mode": vista_mode,
 		"has_wormhole": has_wormhole,
 		"wh_anchor": wh_anchor,
-		"void_color": Color(0.006, 0.010, 0.020, 1.0),
+		"void_color": Color(0.024, 0.055, 0.082, 1.0),
 		"neb_col_a": pal[0] as Color,
 		"neb_col_b": pal[1] as Color,
 		"neb_col_band": pal[2] as Color,
@@ -1351,6 +1357,12 @@ func _paint_planet_img(seed_val: int, sz: int, spec: Dictionary) -> Image:
 						1.0
 					)
 
+				# Subtle CIC topographic contour overlay on close-orbit planets (Falling Frontier tactical look)
+				if sz >= 500 and not is_gas:
+					var topo_band: float = absf(fposmod(elev * 14.0, 1.0) - 0.5)
+					if topo_band < 0.042:
+						var topo_a: float = (1.0 - topo_band / 0.042) * 0.16 * clampf(nz * 1.1, 0.25, 1.0)
+						shaded = shaded.lerp(Color(0.38, 0.86, 0.88, 1.0), topo_a)
 				var fresnel: float = pow(1.0 - nz, 2.8)
 				var rim_lit: float = clampf(ndotl + 0.34, 0.05, 1.0)
 				shaded = shaded.lerp(atmo_c, clampf(fresnel * rim_lit * 0.74, 0.0, 0.80))

@@ -43,14 +43,15 @@ func _draw() -> void:
 	var c_warn: Color = pal.get("accent_secondary", Color(1.0, 0.72, 0.2))
 	var c_warn_bg := Color(c_warn.r * 0.22, c_warn.g * 0.16, c_warn.b * 0.06, 0.94)
 
-	var font := ThemeDB.fallback_font
+	var lbl_font: Font = CicThemeType.bold_font()
+	var val_font: Font = CicThemeType.mono_bold_font()
 	var widths: Array[float] = []
 	var total_w: float = 0.0
 	for tile in tiles:
 		var label: String = str(tile.get("label", ""))
 		var value: String = str(tile.get("value", ""))
-		var label_w: float = font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, LABEL_SIZE).x
-		var value_w: float = font.get_string_size(value, HORIZONTAL_ALIGNMENT_LEFT, -1, VALUE_SIZE).x
+		var label_w: float = lbl_font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, LABEL_SIZE).x
+		var value_w: float = val_font.get_string_size(value, HORIZONTAL_ALIGNMENT_LEFT, -1, VALUE_SIZE).x
 		var w: float = maxf(label_w, value_w) + PAD * 2.0
 		widths.append(w)
 		total_w += w
@@ -65,19 +66,20 @@ func _draw() -> void:
 		var warn: bool = bool(tile.get("warn", false))
 		var accent: Color = tile.get("color", c_val)
 		var w: float = widths[i]
-		var bg: Color = c_warn_bg if warn else Color(c_bg.r, c_bg.g, c_bg.b, 0.93)
+		var bg: Color = c_warn_bg if warn else Color(c_bg.r, c_bg.g, c_bg.b, 0.86)
 		var edge: Color = c_warn if warn else c_edge
 		var value_color: Color = c_warn if warn else accent
 		var r := Rect2(x, 0.0, w, size.y)
 		draw_rect(r, bg)
 		draw_rect(r, edge, false, 1.0)
-		# Crisp top-left / bottom-right milspec corner ticks
+		# Crisp top accent rule + milspec corner ticks
 		var k := 4.5
 		var tick_col: Color = c_warn if warn else c_accent
+		draw_line(Vector2(x, 0.5), Vector2(x + w, 0.5), Color(tick_col.r, tick_col.g, tick_col.b, 0.42), 1.0)
 		draw_line(Vector2(x, 0.0), Vector2(x + k, 0.0), tick_col, 1.5)
 		draw_line(Vector2(x, 0.0), Vector2(x, k), tick_col, 1.5)
 		draw_line(Vector2(x + w, size.y), Vector2(x + w - k, size.y), tick_col, 1.5)
 		draw_line(Vector2(x + w, size.y), Vector2(x + w, size.y - k), tick_col, 1.5)
-		draw_string(font, Vector2(x + PAD, 12.0), label, HORIZONTAL_ALIGNMENT_LEFT, w - PAD * 2.0, LABEL_SIZE, c_label)
-		draw_string(font, Vector2(x + PAD, size.y - 7.0), value, HORIZONTAL_ALIGNMENT_LEFT, w - PAD * 2.0, VALUE_SIZE, value_color)
+		draw_string(lbl_font, Vector2(x + PAD, 12.0), label, HORIZONTAL_ALIGNMENT_LEFT, w - PAD * 2.0, LABEL_SIZE, c_label)
+		draw_string(val_font, Vector2(x + PAD, size.y - 7.0), value, HORIZONTAL_ALIGNMENT_LEFT, w - PAD * 2.0, VALUE_SIZE, value_color)
 		x += w + GAP

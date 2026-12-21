@@ -242,10 +242,11 @@ func configure(portrait_id: String, faction_id: String, display_name: String, bo
 
 	custom_minimum_size = frame_size
 	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.03, 0.05, 0.09, 0.96)
-	sb.border_color = border_col
+	var is_frontier: bool = CicThemeType.active_palette() == "frontier"
+	sb.bg_color = Color(0.035, 0.055, 0.072, 0.96) if is_frontier else Color(0.03, 0.05, 0.09, 0.96)
+	sb.border_color = Color(0.76, 0.62, 0.34, 0.88) if (is_frontier and border_col.b > border_col.r) else border_col
 	sb.set_border_width_all(1)
-	sb.set_corner_radius_all(3)
+	sb.set_corner_radius_all(1)
 	sb.content_margin_left = 2
 	sb.content_margin_right = 2
 	sb.content_margin_top = 2

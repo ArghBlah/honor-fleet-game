@@ -40,6 +40,8 @@ const GalacticEventsType = preload("res://scripts/strategic/galactic_events.gd")
 const PatrolOpsType = preload("res://scripts/strategic/patrol_ops.gd")
 const CicPagedListType = preload("res://scripts/ui/cic_paged_list.gd")
 const CicWidgetsType = preload("res://scripts/ui/cic_widgets.gd")
+const PortraitLibraryType = preload("res://scripts/ui/portrait_library.gd")
+const PortraitFrameType = preload("res://scripts/ui/portrait_frame.gd")
 const BattleDossierType = preload("res://scripts/strategic/battle_dossier.gd")
 const BattleDossierPanelType = preload("res://scripts/strategic/ui/battle_dossier_panel.gd")
 const CommandCycleType = preload("res://scripts/strategic/command_cycle.gd")
@@ -82,7 +84,8 @@ var sim_speed := 2.0          # Playback speed during Command Cycle execution (1
 var anim_t := 0.0
 var ui_anim_t: float = 0.0
 var star_dots: Array = []
-var show_cic_grid := true
+var show_cic_grid := false
+var _hover_world_pos: Vector2 = Vector2.ZERO
 var fleet_drawer_open := false
 var _ctx_target_kind := ""
 var _ctx_target_id := ""
@@ -117,6 +120,9 @@ var _missing_prospector_timer := 0.0
 
 # HUD Nodes
 var top_bar: MilspecPanelType
+var _top_crest_badge: PanelContainer
+var _top_title_lbl: Label
+var _top_row_divider: ColorRect
 var empire_lbl: Label
 var date_lbl: Label
 var treasury_pill: HBoxContainer
@@ -149,7 +155,16 @@ var fleet_list_box: VBoxContainer
 var _fleet_list_hdr_lbl: Label
 var dispatch_bubble_bar: DispatchBubbleBarType
 var left_fleet_panel: MilspecPanelType
+var _left_fleet_banner: PanelContainer
 var fleet_panel_title: Label
+var right_command_panel: MilspecPanelType
+var _right_cmd_banner: PanelContainer
+var right_cmd_title_lbl: Label
+var _cmd_portrait_frame: PortraitFrameType
+var _cmd_flagship_lbl: Label
+var _cmd_readiness_bar: CicWidgetsType.SegmentedPipBar
+var _cmd_ordnance_bar: CicWidgetsType.SegmentedPipBar
+var _cmd_silhouette_strip: CicWidgetsType.ShipSilhouetteStrip
 var fleet_detail_box: VBoxContainer
 var fleet_officer_card: MilspecPanelType
 var fleet_officer_lbl: Label
@@ -194,6 +209,9 @@ var map_tools_panel: MilspecPanelType
 var grid_toggle_btn: Button
 var map_hint_panel: MilspecPanelType
 var map_hint_lbl: Label
+var bottom_telemetry_bar: PanelContainer
+var _telem_left_lbl: Label
+var _telem_right_lbl: Label
 var map_context_menu: PopupMenu
 var quick_convoy_modal: QuickConvoyModalType
 var neutral_supply_panel: MilspecPanelType
@@ -334,7 +352,9 @@ func _init_seen_log_tracking() -> void:
 func set_build_label(lbl: String) -> void:
 	_build_label_str = lbl
 	if build_version_lbl != null:
-		build_version_lbl.text = ("Build %s" % lbl) if lbl != "" else ""
+		build_version_lbl.text = ""
+		build_version_lbl.visible = false
+	_refresh_bottom_telemetry()
 
 
 func bind_state(st: StrategicStateType) -> void:
@@ -426,12 +446,13 @@ func _center_on_capital(select_sys: bool = false) -> void:
 	cam_world = Vector2.ZERO
 
 
-func _panel_style(bg: Color = Color(0.04, 0.06, 0.10, 0.90), border: Color = Color(0.24, 0.46, 0.65, 0.72)) -> StyleBoxFlat:
+func _panel_style(bg: Color = Color(0.0, 0.0, 0.0, 0.0), border: Color = Color(0.0, 0.0, 0.0, 0.0)) -> StyleBoxFlat:
 	var sb := StyleBoxFlat.new()
-	sb.bg_color = bg
-	sb.border_color = border
+	sb.bg_color = CicThemeType.token("bg_panel") if bg.a <= 0.001 else bg
+	sb.border_color = CicThemeType.token("border_main") if border.a <= 0.001 else border
 	sb.set_border_width_all(1)
-	sb.set_corner_radius_all(4)
+	sb.border_width_top = 2
+	sb.set_corner_radius_all(1)
 	sb.content_margin_left = 10.0
 	sb.content_margin_right = 10.0
 	sb.content_margin_top = 8.0
@@ -509,30 +530,127 @@ func _build_hud() -> void:
 	)
 	add_child(star_system_view)
 
-	# Top strategic ribbon — ultra-thin Milspec CIC bar with instant Bureau & Clock access
-	top_bar = MilspecPanelType.new(false, true, 6.0, 4.0)
-	top_bar.bracket_length = 6.0
+	# 2-Tier Full-Width Strategic Console Header (Falling Frontier CIC aesthetic)
+	top_bar = MilspecPanelType.new(false, false, 10.0, 4.0)
+	top_bar.bracket_length = 0.0
 	top_bar.anchor_left = 0.0
 	top_bar.anchor_right = 1.0
 	top_bar.anchor_top = 0.0
 	top_bar.anchor_bottom = 0.0
-	top_bar.offset_left = 10.0
-	top_bar.offset_right = -10.0
-	top_bar.offset_top = 6.0
-	top_bar.offset_bottom = 42.0
+	top_bar.offset_left = 0.0
+	top_bar.offset_right = 0.0
+	top_bar.offset_top = 0.0
+	top_bar.offset_bottom = 66.0
 	add_child(top_bar)
 
-	var top_row := HBoxContainer.new()
-	top_row.add_theme_constant_override("separation", 4)
-	top_bar.add_child(top_row)
+	var top_vbox := VBoxContainer.new()
+	top_vbox.add_theme_constant_override("separation", 3)
+	top_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top_bar.add_child(top_vbox)
+
+	# Row 1: Faction Crest + Title Banner | Date & Command Cycle Playback
+	var top_row_1 := HBoxContainer.new()
+	top_row_1.add_theme_constant_override("separation", 8)
+	top_vbox.add_child(top_row_1)
+
+	_top_crest_badge = PanelContainer.new()
+	var crest_sb := StyleBoxFlat.new()
+	crest_sb.bg_color = Color(0.05, 0.11, 0.15, 0.96)
+	crest_sb.border_color = Color(0.76, 0.66, 0.38, 0.88)
+	crest_sb.set_border_width_all(1)
+	crest_sb.set_corner_radius_all(2)
+	crest_sb.content_margin_left = 7.0
+	crest_sb.content_margin_right = 7.0
+	crest_sb.content_margin_top = 2.0
+	crest_sb.content_margin_bottom = 2.0
+	_top_crest_badge.add_theme_stylebox_override("panel", crest_sb)
+	_top_crest_badge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	top_row_1.add_child(_top_crest_badge)
 
 	empire_lbl = Label.new()
 	empire_lbl.text = "RMN"
-	empire_lbl.add_theme_font_size_override("font_size", 14)
+	empire_lbl.add_theme_font_size_override("font_size", 12)
 	empire_lbl.mouse_filter = Control.MOUSE_FILTER_STOP
-	top_row.add_child(empire_lbl)
+	CicThemeType.apply_bold(empire_lbl)
+	_top_crest_badge.add_child(empire_lbl)
 
-	top_row.add_child(VSeparator.new())
+	_top_title_lbl = Label.new()
+	_top_title_lbl.text = "HONOR OF THE FLEET // ROYAL MANTICORAN NAVY"
+	_top_title_lbl.add_theme_font_size_override("font_size", 15)
+	_top_title_lbl.add_theme_color_override("font_color", Color(0.88, 0.94, 0.95))
+	CicThemeType.apply_bold(_top_title_lbl)
+	_top_title_lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	top_row_1.add_child(_top_title_lbl)
+
+	var spacer_r1 := Control.new()
+	spacer_r1.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top_row_1.add_child(spacer_r1)
+
+	date_lbl = Label.new()
+	date_lbl.text = "DATE: 1905 P.D. · M01 D01 · PAUSED"
+	date_lbl.add_theme_font_size_override("font_size", 12)
+	date_lbl.add_theme_color_override("font_color", Color(0.84, 0.92, 0.94))
+	CicThemeType.apply_mono(date_lbl)
+	date_lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	top_row_1.add_child(date_lbl)
+
+	exec_10d_btn = Button.new()
+	exec_10d_btn.text = "▶ 10d"
+	exec_10d_btn.add_theme_font_size_override("font_size", 11)
+	exec_10d_btn.tooltip_text = "Execute a 10-Day Admiralty Command Cycle (3 cycles = 1 month). Press Space to pause/resume."
+	exec_10d_btn.pressed.connect(_toggle_cycle_pause_or_start)
+	top_row_1.add_child(exec_10d_btn)
+
+	exec_30d_btn = Button.new()
+	exec_30d_btn.text = "▶ 1M"
+	exec_30d_btn.add_theme_font_size_override("font_size", 11)
+	exec_30d_btn.tooltip_text = "Execute a 1-Month (30-Day) Cruise Cycle. Auto-halts on battles or Red Alerts."
+	exec_30d_btn.pressed.connect(func() -> void: _start_command_cycle(CommandCycleType.CYCLE_MONTH_DAYS))
+	top_row_1.add_child(exec_30d_btn)
+
+	cycle_speed_btn = Button.new()
+	cycle_speed_btn.text = "2x"
+	cycle_speed_btn.add_theme_font_size_override("font_size", 11)
+	cycle_speed_btn.tooltip_text = "Playback speed during Command Cycle execution (Keys 1-4)."
+	cycle_speed_btn.pressed.connect(_cycle_playback_speed)
+	top_row_1.add_child(cycle_speed_btn)
+
+	briefing_btn = Button.new()
+	briefing_btn.text = "Brief"
+	briefing_btn.add_theme_font_size_override("font_size", 11)
+	briefing_btn.tooltip_text = "Open latest End-of-Cycle Admiralty Briefing"
+	briefing_btn.pressed.connect(_open_cycle_briefing)
+	top_row_1.add_child(briefing_btn)
+
+	var set_btn := Button.new()
+	set_btn.text = "⚙"
+	set_btn.tooltip_text = "Settings & CIC Theme Palette"
+	set_btn.pressed.connect(func() -> void:
+		sim_paused = true
+		_update_speed_buttons()
+		settings_requested.emit()
+	)
+	top_row_1.add_child(set_btn)
+
+	var menu_btn := Button.new()
+	menu_btn.icon = StrategicIconsType.get_icon("menu", Color(0.84, 0.90, 0.96))
+	menu_btn.tooltip_text = "Game Menu (ESC) — Save, Load, Settings, Quick Skirmish, Main Menu, Exit"
+	menu_btn.pressed.connect(func() -> void:
+		sim_paused = true
+		_update_speed_buttons()
+		pause_menu_requested.emit()
+	)
+	top_row_1.add_child(menu_btn)
+
+	_top_row_divider = ColorRect.new()
+	_top_row_divider.custom_minimum_size = Vector2(0.0, 1.0)
+	_top_row_divider.color = Color(0.28, 0.50, 0.54, 0.42)
+	top_vbox.add_child(_top_row_divider)
+
+	# Row 2: Resource Telemetry Strip + Admiralty Bureau Console
+	var top_row := HBoxContainer.new()
+	top_row.add_theme_constant_override("separation", 5)
+	top_vbox.add_child(top_row)
 
 	var p_cr := _make_stat_pill("credits", Color(0.98, 0.86, 0.40), "budget")
 	treasury_pill = p_cr["box"]
@@ -620,62 +738,6 @@ func _build_hud() -> void:
 	clear_view_btn.pressed.connect(_clear_selection)
 	top_row.add_child(clear_view_btn)
 
-	top_row.add_child(VSeparator.new())
-
-	date_lbl = Label.new()
-	date_lbl.text = "1905·M01 D01"
-	date_lbl.add_theme_font_size_override("font_size", 11)
-	date_lbl.add_theme_color_override("font_color", Color(0.90, 0.96, 1.0))
-	top_row.add_child(date_lbl)
-
-	exec_10d_btn = Button.new()
-	exec_10d_btn.text = "▶ 10d"
-	exec_10d_btn.add_theme_font_size_override("font_size", 11)
-	exec_10d_btn.tooltip_text = "Execute a 10-Day Admiralty Command Cycle (3 cycles = 1 month). Press Space to pause/resume."
-	exec_10d_btn.pressed.connect(_toggle_cycle_pause_or_start)
-	top_row.add_child(exec_10d_btn)
-
-	exec_30d_btn = Button.new()
-	exec_30d_btn.text = "▶ 1M"
-	exec_30d_btn.add_theme_font_size_override("font_size", 11)
-	exec_30d_btn.tooltip_text = "Execute a 1-Month (30-Day) Cruise Cycle. Auto-halts on battles or Red Alerts."
-	exec_30d_btn.pressed.connect(func() -> void: _start_command_cycle(CommandCycleType.CYCLE_MONTH_DAYS))
-	top_row.add_child(exec_30d_btn)
-
-	cycle_speed_btn = Button.new()
-	cycle_speed_btn.text = "2x"
-	cycle_speed_btn.add_theme_font_size_override("font_size", 11)
-	cycle_speed_btn.tooltip_text = "Playback speed during Command Cycle execution (Keys 1-4)."
-	cycle_speed_btn.pressed.connect(_cycle_playback_speed)
-	top_row.add_child(cycle_speed_btn)
-
-	briefing_btn = Button.new()
-	briefing_btn.text = "Brief"
-	briefing_btn.add_theme_font_size_override("font_size", 11)
-	briefing_btn.tooltip_text = "Open latest End-of-Cycle Admiralty Briefing"
-	briefing_btn.pressed.connect(_open_cycle_briefing)
-	top_row.add_child(briefing_btn)
-
-	var set_btn := Button.new()
-	set_btn.text = "⚙"
-	set_btn.tooltip_text = "Settings & CIC Theme Palette"
-	set_btn.pressed.connect(func() -> void:
-		sim_paused = true
-		_update_speed_buttons()
-		settings_requested.emit()
-	)
-	top_row.add_child(set_btn)
-
-	var menu_btn := Button.new()
-	menu_btn.icon = StrategicIconsType.get_icon("menu", Color(0.84, 0.90, 0.96))
-	menu_btn.tooltip_text = "Game Menu (ESC) — Save, Load, Settings, Quick Skirmish, Main Menu, Exit"
-	menu_btn.pressed.connect(func() -> void:
-		sim_paused = true
-		_update_speed_buttons()
-		pause_menu_requested.emit()
-	)
-	top_row.add_child(menu_btn)
-
 	# Overlay pass-through layer (stays below modals & BureauDrawer)
 	floating_layer = Control.new()
 	floating_layer.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -757,28 +819,59 @@ func _build_hud() -> void:
 	)
 	tools_hb.add_child(z_rst)
 
-	# Bottom-left Subtle Interaction Hint (auto-hides when bottom System Dock is visible)
+	# Full-Width Bottom 1px Console Telemetry Bar (Falling Frontier status strip)
+	bottom_telemetry_bar = PanelContainer.new()
+	bottom_telemetry_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bottom_telemetry_bar.anchor_left = 0.0
+	bottom_telemetry_bar.anchor_right = 1.0
+	bottom_telemetry_bar.anchor_top = 1.0
+	bottom_telemetry_bar.anchor_bottom = 1.0
+	bottom_telemetry_bar.offset_left = 0.0
+	bottom_telemetry_bar.offset_right = 0.0
+	bottom_telemetry_bar.offset_top = -24.0
+	bottom_telemetry_bar.offset_bottom = 0.0
+	var telem_sb := StyleBoxFlat.new()
+	telem_sb.bg_color = Color(0.020, 0.048, 0.068, 0.96)
+	telem_sb.border_color = Color(0.28, 0.50, 0.54, 0.52)
+	telem_sb.border_width_top = 1
+	telem_sb.content_margin_left = 12.0
+	telem_sb.content_margin_right = 12.0
+	telem_sb.content_margin_top = 3.0
+	telem_sb.content_margin_bottom = 3.0
+	bottom_telemetry_bar.add_theme_stylebox_override("panel", telem_sb)
+	add_child(bottom_telemetry_bar)
+	var telem_hb := HBoxContainer.new()
+	telem_hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	telem_hb.add_theme_constant_override("separation", 12)
+	bottom_telemetry_bar.add_child(telem_hb)
+	_telem_left_lbl = Label.new()
+	_telem_left_lbl.text = "COORDINATES: 00.000 : 00.000  |  MAP VIEW: STRATEGIC NAVAL NETWORK"
+	_telem_left_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_telem_left_lbl.add_theme_font_size_override("font_size", 10)
+	_telem_left_lbl.add_theme_color_override("font_color", Color(0.58, 0.72, 0.76))
+	CicThemeType.apply_mono(_telem_left_lbl)
+	telem_hb.add_child(_telem_left_lbl)
+	_telem_right_lbl = Label.new()
+	_telem_right_lbl.text = "GRID SCALE: 4.2 LY  |  STATUS: PAUSED  |  SECTOR: MANTICORE"
+	_telem_right_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_telem_right_lbl.add_theme_font_size_override("font_size", 10)
+	_telem_right_lbl.add_theme_color_override("font_color", Color(0.58, 0.72, 0.76))
+	CicThemeType.apply_mono(_telem_right_lbl)
+	telem_hb.add_child(_telem_right_lbl)
+
+	# Keep map_hint_panel unobtrusively hidden (telemetry bar replaces it cleanly)
 	map_hint_panel = MilspecPanelType.new(false, false, 8.0, 4.0)
 	map_hint_panel.bracket_length = 4.0
 	map_hint_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	map_hint_panel.anchor_left = 0.0
-	map_hint_panel.anchor_right = 0.0
-	map_hint_panel.anchor_top = 1.0
-	map_hint_panel.anchor_bottom = 1.0
-	map_hint_panel.offset_left = 12.0
-	map_hint_panel.offset_right = 640.0
-	map_hint_panel.offset_top = -38.0
-	map_hint_panel.offset_bottom = -10.0
+	map_hint_panel.visible = false
 	add_child(map_hint_panel)
 	map_hint_lbl = Label.new()
-	map_hint_lbl.text = "• Left-click star/fleet to inspect · Double-click or zoom into a star for System View · Right-click for orders & BuLog convoys"
-	map_hint_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	map_hint_lbl.add_theme_font_size_override("font_size", 11)
+	map_hint_lbl.text = ""
 	map_hint_panel.add_child(map_hint_lbl)
 
-	# AUTO-RETRACTING LEFT PANEL: TASK FORCE INSPECTOR & FLEET OUTLINER
-	left_fleet_panel = MilspecPanelType.new(false, true, 10.0, 8.0)
-	left_fleet_panel.bracket_length = 7.0
+	# LEFT PANEL: [ FLEET STATUS | <FACTION> ] — Task Force Cards
+	left_fleet_panel = MilspecPanelType.new(false, true, 8.0, 8.0)
+	left_fleet_panel.bracket_length = 0.0
 	left_fleet_panel.visible = false
 	left_fleet_panel.mouse_filter = Control.MOUSE_FILTER_STOP
 	left_fleet_panel.anchor_left = 0.0
@@ -786,9 +879,9 @@ func _build_hud() -> void:
 	left_fleet_panel.anchor_top = 0.0
 	left_fleet_panel.anchor_bottom = 1.0
 	left_fleet_panel.offset_left = 12.0
-	left_fleet_panel.offset_right = 336.0
-	left_fleet_panel.offset_top = 86.0
-	left_fleet_panel.offset_bottom = -12.0
+	left_fleet_panel.offset_right = 326.0
+	left_fleet_panel.offset_top = 108.0
+	left_fleet_panel.offset_bottom = -30.0
 	add_child(left_fleet_panel)
 
 	var lfp_v := VBoxContainer.new()
@@ -797,21 +890,16 @@ func _build_hud() -> void:
 	lfp_v.add_theme_constant_override("separation", 6)
 	left_fleet_panel.add_child(lfp_v)
 
-	var lfp_hdr := HBoxContainer.new()
-	lfp_v.add_child(lfp_hdr)
-	fleet_panel_title = Label.new()
-	fleet_panel_title.text = "TASK FORCE COMMAND"
-	fleet_panel_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	fleet_panel_title.add_theme_font_size_override("font_size", 13)
-	lfp_hdr.add_child(fleet_panel_title)
-	inspector_title = fleet_panel_title
 	var lfp_close := Button.new()
 	lfp_close.text = "✕"
-	lfp_close.tooltip_text = "Retract Fleet Inspector panel"
+	lfp_close.custom_minimum_size = Vector2(22.0, 20.0)
+	lfp_close.tooltip_text = "Retract Fleet Status panel"
 	lfp_close.pressed.connect(_close_fleet_panel)
-	lfp_hdr.add_child(lfp_close)
-
-	lfp_v.add_child(HSeparator.new())
+	var lfp_bdict: Dictionary = CicWidgetsType.make_console_banner("[ FLEET STATUS | ROYAL MANTICORAN NAVY ]", Color(0.32, 0.58, 0.55, 0.92), lfp_close)
+	_left_fleet_banner = lfp_bdict["panel"] as PanelContainer
+	fleet_panel_title = lfp_bdict["label"] as Label
+	inspector_title = fleet_panel_title
+	lfp_v.add_child(_left_fleet_banner)
 
 	# Sync banner & compact multi-fleet switcher
 	sync_banner = PanelContainer.new()
@@ -840,104 +928,143 @@ func _build_hud() -> void:
 	fl_hdr_row.add_theme_constant_override("separation", 6)
 	lfp_v.add_child(fl_hdr_row)
 	_fleet_list_hdr_lbl = Label.new()
-	_fleet_list_hdr_lbl.text = "ACTIVE TASK FORCES"
+	_fleet_list_hdr_lbl.text = "ACTIVE TASK FORCES (CHECK TO SYNC)"
 	_fleet_list_hdr_lbl.clip_text = true
 	_fleet_list_hdr_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_fleet_list_hdr_lbl.add_theme_font_size_override("font_size", 11)
+	_fleet_list_hdr_lbl.add_theme_font_size_override("font_size", 10)
 	_fleet_list_hdr_lbl.add_theme_color_override("font_color", CicThemeType.token("text_muted"))
 	fl_hdr_row.add_child(_fleet_list_hdr_lbl)
 
-	fleet_list_pager = CicPagedListType.new(4, 1, 4)
-	fleet_list_pager.size_flags_vertical = Control.SIZE_FILL
+	fleet_list_pager = CicPagedListType.new(5, 1, 6)
+	fleet_list_pager.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	lfp_v.add_child(fleet_list_pager)
 	fleet_list_pager.attach_pager_to(fl_hdr_row)
 	fleet_list_box = fleet_list_pager.content_box as VBoxContainer
 
-	lfp_v.add_child(HSeparator.new())
+	# RIGHT PANEL: [ <SELECTED FLEET> | COMMAND CARD ] — Portrait, Segmented Pips, Silhouettes & Orders
+	right_command_panel = MilspecPanelType.new(false, true, 8.0, 8.0)
+	right_command_panel.bracket_length = 0.0
+	right_command_panel.visible = false
+	right_command_panel.clip_contents = true
+	right_command_panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	right_command_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	right_command_panel.anchor_left = 1.0
+	right_command_panel.anchor_right = 1.0
+	right_command_panel.anchor_top = 0.0
+	right_command_panel.anchor_bottom = 1.0
+	right_command_panel.offset_left = -356.0
+	right_command_panel.offset_right = -12.0
+	right_command_panel.offset_top = 108.0
+	right_command_panel.offset_bottom = -30.0
+	add_child(right_command_panel)
+
+	var rcp_v := VBoxContainer.new()
+	rcp_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rcp_v.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	rcp_v.add_theme_constant_override("separation", 6)
+	right_command_panel.add_child(rcp_v)
+
+	var rcp_close := Button.new()
+	rcp_close.text = "✕"
+	rcp_close.custom_minimum_size = Vector2(22.0, 20.0)
+	rcp_close.tooltip_text = "Close Command Card"
+	rcp_close.pressed.connect(func() -> void:
+		selected_fleet_id = ""
+		_invalidate_hover_route_cache()
+		_refresh_fleet_list()
+		_refresh_inspector()
+		_sync_panel_visibility()
+		queue_redraw()
+	)
+	var rcp_bdict: Dictionary = CicWidgetsType.make_console_banner("[ HOME FLEET | COMMAND CARD ]", Color(0.32, 0.58, 0.55, 0.92), rcp_close)
+	_right_cmd_banner = rcp_bdict["panel"] as PanelContainer
+	right_cmd_title_lbl = rcp_bdict["label"] as Label
+	rcp_v.add_child(_right_cmd_banner)
 
 	fleet_detail_box = VBoxContainer.new()
 	fleet_detail_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	fleet_detail_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	fleet_detail_box.add_theme_constant_override("separation", 6)
-	lfp_v.add_child(fleet_detail_box)
+	fleet_detail_box.add_theme_constant_override("separation", 5)
+	rcp_v.add_child(fleet_detail_box)
 
-	fleet_officer_card = MilspecPanelType.new(true, false, 8.0, 6.0)
-	fleet_officer_card.bracket_length = 4.0
+	# Framed Flag Officer Portrait + Officer/Flagship identity block
+	var port_center := CenterContainer.new()
+	port_center.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	fleet_detail_box.add_child(port_center)
+	_cmd_portrait_frame = PortraitFrameType.new()
+	_cmd_portrait_frame.configure("", "manticore", "FLAG OFFICER", Color(0.74, 0.62, 0.36, 0.95), Vector2(126.0, 148.0))
+	port_center.add_child(_cmd_portrait_frame)
+
+	fleet_officer_card = MilspecPanelType.new(true, false, 6.0, 4.0)
+	fleet_officer_card.bracket_length = 0.0
 	fleet_detail_box.add_child(fleet_officer_card)
+	var off_v := VBoxContainer.new()
+	off_v.add_theme_constant_override("separation", 1)
+	fleet_officer_card.add_child(off_v)
 	fleet_officer_lbl = Label.new()
-	fleet_officer_lbl.text = "Commanding Flag Officer: Standard Fleet CO"
+	fleet_officer_lbl.text = "SENIOR CAPTAIN"
 	fleet_officer_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	fleet_officer_lbl.add_theme_font_size_override("font_size", 11)
-	fleet_officer_card.add_child(fleet_officer_lbl)
+	fleet_officer_lbl.add_theme_font_size_override("font_size", 12)
+	CicThemeType.apply_bold(fleet_officer_lbl)
+	off_v.add_child(fleet_officer_lbl)
+	_cmd_flagship_lbl = Label.new()
+	_cmd_flagship_lbl.text = "FLAGSHIP: —"
+	_cmd_flagship_lbl.clip_text = true
+	_cmd_flagship_lbl.add_theme_font_size_override("font_size", 10)
+	_cmd_flagship_lbl.add_theme_color_override("font_color", CicThemeType.token("text_muted"))
+	CicThemeType.apply_mono(_cmd_flagship_lbl)
+	off_v.add_child(_cmd_flagship_lbl)
 
-	fleet_stats_card = MilspecPanelType.new(true, false, 8.0, 6.0)
-	fleet_stats_card.bracket_length = 4.0
+	fleet_stats_card = MilspecPanelType.new(true, false, 6.0, 5.0)
+	fleet_stats_card.bracket_length = 0.0
 	fleet_detail_box.add_child(fleet_stats_card)
 	var st_v := VBoxContainer.new()
-	st_v.add_theme_constant_override("separation", 4)
+	st_v.add_theme_constant_override("separation", 5)
 	fleet_stats_card.add_child(st_v)
 
-	var h_row := HBoxContainer.new()
-	st_v.add_child(h_row)
-	var hl_t := Label.new()
-	hl_t.text = "HULL READINESS"
-	hl_t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	hl_t.add_theme_font_size_override("font_size", 10)
-	h_row.add_child(hl_t)
-	fleet_hull_lbl = Label.new()
-	fleet_hull_lbl.text = "100%"
-	fleet_hull_lbl.add_theme_font_size_override("font_size", 10)
-	h_row.add_child(fleet_hull_lbl)
-	var h_track := ColorRect.new()
-	h_track.custom_minimum_size = Vector2(0.0, 5.0)
-	h_track.color = Color(0.10, 0.14, 0.22, 0.90)
-	st_v.add_child(h_track)
-	fleet_hull_fill = ColorRect.new()
-	fleet_hull_fill.anchor_left = 0.0
-	fleet_hull_fill.anchor_top = 0.0
-	fleet_hull_fill.anchor_bottom = 1.0
-	fleet_hull_fill.anchor_right = 1.0
-	fleet_hull_fill.color = CicThemeType.token("good")
-	h_track.add_child(fleet_hull_fill)
+	_cmd_readiness_bar = CicWidgetsType.SegmentedPipBar.new(100.0, 20, Color(0.32, 0.80, 0.72, 1.0), "FLEET READINESS", true, 9.0)
+	st_v.add_child(_cmd_readiness_bar)
+	_cmd_ordnance_bar = CicWidgetsType.SegmentedPipBar.new(100.0, 20, Color(0.88, 0.62, 0.24, 1.0), "ORDNANCE CAPACITY", true, 9.0)
+	st_v.add_child(_cmd_ordnance_bar)
 
-	var a_row := HBoxContainer.new()
-	st_v.add_child(a_row)
-	var al_t := Label.new()
-	al_t.text = "MISSILE BINS"
-	al_t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	al_t.add_theme_font_size_override("font_size", 10)
-	a_row.add_child(al_t)
+	# Hidden legacy label/fill handles kept so zero external refs break
+	fleet_hull_lbl = Label.new()
+	fleet_hull_lbl.visible = false
+	st_v.add_child(fleet_hull_lbl)
+	fleet_hull_fill = ColorRect.new()
+	fleet_hull_fill.visible = false
+	st_v.add_child(fleet_hull_fill)
 	fleet_ammo_lbl = Label.new()
-	fleet_ammo_lbl.text = "100%"
-	fleet_ammo_lbl.add_theme_font_size_override("font_size", 10)
-	a_row.add_child(fleet_ammo_lbl)
-	var a_track := ColorRect.new()
-	a_track.custom_minimum_size = Vector2(0.0, 5.0)
-	a_track.color = Color(0.10, 0.14, 0.22, 0.90)
-	st_v.add_child(a_track)
+	fleet_ammo_lbl.visible = false
+	st_v.add_child(fleet_ammo_lbl)
 	fleet_ammo_fill = ColorRect.new()
-	fleet_ammo_fill.anchor_left = 0.0
-	fleet_ammo_fill.anchor_top = 0.0
-	fleet_ammo_fill.anchor_bottom = 1.0
-	fleet_ammo_fill.anchor_right = 1.0
-	fleet_ammo_fill.color = CicThemeType.token("accent_primary")
-	a_track.add_child(fleet_ammo_fill)
+	fleet_ammo_fill.visible = false
+	st_v.add_child(fleet_ammo_fill)
 
 	fleet_status_lbl = Label.new()
 	fleet_status_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	fleet_status_lbl.add_theme_font_size_override("font_size", 11)
+	fleet_status_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	fleet_status_lbl.custom_minimum_size = Vector2(220.0, 0.0)
+	fleet_status_lbl.add_theme_font_size_override("font_size", 10)
+	CicThemeType.apply_mono(fleet_status_lbl)
 	st_v.add_child(fleet_status_lbl)
 
+	_cmd_silhouette_strip = CicWidgetsType.ShipSilhouetteStrip.new([], Color(0.68, 0.78, 0.84, 0.92), 6, 2)
+	st_v.add_child(_cmd_silhouette_strip)
+
 	fleet_entry_row = HBoxContainer.new()
-	fleet_entry_row.add_theme_constant_override("separation", 6)
+	fleet_entry_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	fleet_entry_row.add_theme_constant_override("separation", 4)
 	fleet_entry_row.visible = false
 	st_v.add_child(fleet_entry_row)
 	var ev_lbl := Label.new()
-	ev_lbl.text = "Entry Vector:"
+	ev_lbl.text = "Entry:"
 	ev_lbl.add_theme_font_size_override("font_size", 11)
 	fleet_entry_row.add_child(ev_lbl)
 	fleet_entry_option = OptionButton.new()
 	fleet_entry_option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	fleet_entry_option.clip_text = true
+	fleet_entry_option.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	fleet_entry_option.tooltip_text = "Choose hyper-limit arrival bearing. Off-axis flank entries bypass direct pickets at the cost of longer transit time."
 	for ev_id in InSystemMovementType.ENTRY_VECTOR_ORDER:
 		var ev_d: Dictionary = InSystemMovementType.entry_vector_def(str(ev_id))
@@ -1246,21 +1373,10 @@ func _build_hud() -> void:
 	galactic_event_cue_btn.pressed.connect(_show_galactic_event_modal)
 	add_child(galactic_event_cue_btn)
 
-	# Build 153: Subtle build number badge in lower-right corner of 4X view
+	# Hidden legacy build badge (build number now renders cleanly inside bottom_telemetry_bar)
 	build_version_lbl = Label.new()
-	build_version_lbl.anchor_left = 1.0
-	build_version_lbl.anchor_right = 1.0
-	build_version_lbl.anchor_top = 1.0
-	build_version_lbl.anchor_bottom = 1.0
-	build_version_lbl.offset_left = -120.0
-	build_version_lbl.offset_right = -16.0
-	build_version_lbl.offset_top = -26.0
-	build_version_lbl.offset_bottom = -8.0
-	build_version_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	build_version_lbl.visible = false
 	build_version_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	build_version_lbl.add_theme_font_size_override("font_size", 11)
-	build_version_lbl.add_theme_color_override("font_color", Color(0.55, 0.72, 0.86, 0.72))
-	build_version_lbl.text = ("Build %s" % _build_label_str) if _build_label_str != "" else ""
 	add_child(build_version_lbl)
 
 	# Build 117: Missing Prospector Amber Alert Banner
@@ -1734,9 +1850,11 @@ func _apply_responsive_layout(force: bool = false) -> void:
 	_last_layout_scale = sc
 	var vp_w := get_viewport_rect().size.x if get_viewport() != null and get_viewport_rect().size.x > 640.0 else 1920.0
 	var vp_h := get_viewport_rect().size.y if get_viewport() != null and get_viewport_rect().size.y > 480.0 else 1080.0
-	var bar_h := maxf(34.0, roundf(32.0 * sc))
-	top_bar.offset_top = 6.0
-	top_bar.offset_bottom = 6.0 + bar_h
+	var bar_h := maxf(66.0, roundf(64.0 * sc))
+	top_bar.offset_left = 0.0
+	top_bar.offset_right = 0.0
+	top_bar.offset_top = 0.0
+	top_bar.offset_bottom = bar_h
 	var cue_top := top_bar.offset_bottom + 6.0
 	if bureau_drawer != null:
 		bureau_drawer.offset_top = cue_top
@@ -1753,15 +1871,21 @@ func _apply_responsive_layout(force: bool = false) -> void:
 		map_tools_panel.offset_top = cue_top
 		map_tools_panel.offset_bottom = cue_top + th
 	if left_fleet_panel != null:
-		var lfw := minf(360.0, maxf(318.0, roundf(318.0 * sc)))
+		var lfw := minf(344.0, maxf(308.0, roundf(312.0 * sc)))
 		left_fleet_panel.offset_left = 12.0
 		left_fleet_panel.offset_right = 12.0 + lfw
 		left_fleet_panel.offset_top = bubble_top + 40.0
-		left_fleet_panel.offset_bottom = -12.0
+		left_fleet_panel.offset_bottom = -30.0
+	if right_command_panel != null:
+		var rcw := minf(372.0, maxf(336.0, roundf(348.0 * sc)))
+		right_command_panel.offset_left = -12.0 - rcw
+		right_command_panel.offset_right = -12.0
+		right_command_panel.offset_top = cue_top + (44.0 if system_view_active else 38.0)
+		right_command_panel.offset_bottom = -30.0
 	if bottom_system_panel != null:
-		var bsh := minf(248.0, maxf(198.0, roundf(198.0 * sc)))
-		bottom_system_panel.offset_top = -bsh - 10.0
-		bottom_system_panel.offset_bottom = -10.0
+		var bsh := minf(242.0, maxf(192.0, roundf(194.0 * sc)))
+		bottom_system_panel.offset_top = -bsh - 30.0
+		bottom_system_panel.offset_bottom = -30.0
 	var cue_w := minf(vp_w - 40.0, maxf(390.0, roundf(390.0 * sc)))
 	var cue_h := maxf(34.0, roundf(34.0 * sc))
 	if oni_dossier_cue_btn != null:
@@ -1797,8 +1921,12 @@ func _apply_responsive_layout(force: bool = false) -> void:
 		GameSettingsType.apply_scale_to_tree(map_tools_panel)
 	if left_fleet_panel != null:
 		GameSettingsType.apply_scale_to_tree(left_fleet_panel)
+	if right_command_panel != null:
+		GameSettingsType.apply_scale_to_tree(right_command_panel)
 	if bottom_system_panel != null:
 		GameSettingsType.apply_scale_to_tree(bottom_system_panel)
+	if bottom_telemetry_bar != null:
+		GameSettingsType.apply_scale_to_tree(bottom_telemetry_bar)
 	if oni_dossier_cue_btn != null:
 		GameSettingsType.apply_scale_to_tree(oni_dossier_cue_btn)
 	if missing_prospector_banner != null:
@@ -1894,7 +2022,7 @@ func _sync_panel_visibility() -> void:
 	var has_flt := (state != null and selected_fleet_id != "" and state.fleets.has(selected_fleet_id))
 	var has_sys := (state != null and selected_sys_id != "" and state.systems.has(selected_sys_id))
 	var show_left := fleet_drawer_open or has_flt
-	var cue_top := (top_bar.offset_bottom + 6.0) if top_bar != null else 48.0
+	var cue_top := (top_bar.offset_bottom + 6.0) if top_bar != null else 72.0
 	var bubble_top := cue_top + (56.0 if system_view_active else 0.0)
 	if dispatch_bubble_bar != null:
 		dispatch_bubble_bar.offset_top = bubble_top
@@ -1903,18 +2031,29 @@ func _sync_panel_visibility() -> void:
 	if left_fleet_panel != null:
 		left_fleet_panel.visible = show_left
 		left_fleet_panel.offset_top = bubble_top + 40.0
-	if fleet_drawer_open and _fleet_list_dirty and state != null:
+	if show_left and _fleet_list_dirty and state != null:
 		_refresh_fleet_list()
+	if right_command_panel != null:
+		right_command_panel.visible = has_flt
+		right_command_panel.offset_top = cue_top + (44.0 if system_view_active else 38.0)
 	if fleet_detail_box != null:
 		fleet_detail_box.visible = has_flt
+	if star_system_view != null:
+		var rc_w: float = absf(right_command_panel.offset_left - right_command_panel.offset_right) if right_command_panel != null else 312.0
+		star_system_view.set_right_inset((rc_w + 22.0) if has_flt else 12.0)
 	if bottom_system_panel != null:
 		bottom_system_panel.visible = has_sys
 		if left_fleet_panel != null and show_left:
 			bottom_system_panel.offset_left = left_fleet_panel.offset_right + 10.0
 		else:
 			bottom_system_panel.offset_left = 12.0
+		if right_command_panel != null and has_flt:
+			bottom_system_panel.offset_right = right_command_panel.offset_left - 10.0
+		else:
+			bottom_system_panel.offset_right = -12.0
 	if map_hint_panel != null:
-		map_hint_panel.visible = not system_view_active and not has_sys and not show_left
+		map_hint_panel.visible = false
+	_refresh_bottom_telemetry()
 
 
 func open_system_view(sys_id: String, seamless: bool = false) -> void:
@@ -2381,11 +2520,14 @@ func refresh_cic_theme() -> void:
 	var sec: Color = CicThemeType.token("accent_secondary")
 	var muted: Color = CicThemeType.token("text_muted")
 	var main_c: Color = CicThemeType.token("text_main")
-	for mp in [top_bar, map_tools_panel, map_hint_panel, left_fleet_panel, bottom_system_panel, fleet_officer_card, fleet_stats_card, encounter_panel, missing_prospector_banner]:
+	for mp in [top_bar, map_tools_panel, map_hint_panel, left_fleet_panel, right_command_panel, bottom_system_panel, fleet_officer_card, fleet_stats_card, encounter_panel, missing_prospector_banner]:
 		if mp != null:
 			(mp as MilspecPanelType).refresh_cic_theme()
-	if fleet_panel_title != null:
-		fleet_panel_title.add_theme_color_override("font_color", prim)
+	var banner_col: Color = Color(0.32, 0.58, 0.55, 0.92) if CicThemeType.active_palette() == "frontier" else Color(prim.r * 0.62, prim.g * 0.62, prim.b * 0.62, 0.90)
+	if _left_fleet_banner != null:
+		CicWidgetsType.style_console_banner(_left_fleet_banner, fleet_panel_title, banner_col)
+	if _right_cmd_banner != null:
+		CicWidgetsType.style_console_banner(_right_cmd_banner, right_cmd_title_lbl, banner_col)
 	if _fleet_list_hdr_lbl != null:
 		_fleet_list_hdr_lbl.add_theme_color_override("font_color", muted)
 	if _inspector_ships_hdr_lbl != null:
@@ -3382,6 +3524,8 @@ func _gui_input(event: InputEvent) -> void:
 			cam_world = drag_start_cam - (mm.position - drag_start_mouse) / maxf(0.35, map_zoom)
 			queue_redraw()
 		else:
+			_hover_world_pos = _screen_to_world(mm.position)
+			_refresh_bottom_telemetry()
 			var nh := _pick_system_at(mm.position)
 			var nf := _pick_fleet_at(mm.position)
 			var nqc := _pick_quest_charm_at(mm.position)
@@ -3755,7 +3899,12 @@ func _refresh_top_bar() -> void:
 	empire_lbl.text = str(emp["short"])
 	empire_lbl.tooltip_text = "%s (%s)\nPros: %s\nCons: %s" % [str(emp["name"]), str(emp["short"]), str(fdef["pros"]), str(fdef["cons"])]
 	empire_lbl.add_theme_color_override("font_color", fcol)
-	date_lbl.text = state.date_string().replace(" PD · ", "·")
+	if _top_title_lbl != null:
+		_top_title_lbl.text = "HONOR OF THE FLEET // %s" % str(emp["name"]).to_upper()
+	if fleet_panel_title != null:
+		fleet_panel_title.text = "[ FLEET STATUS | %s ]" % str(emp["name"]).to_upper()
+	var run_tag: String = "PAUSED" if sim_paused else "RUNNING %.0fx" % sim_speed
+	date_lbl.text = "DATE: %s  ·  %s" % [state.date_string().replace(" PD · ", " P.D. · "), run_tag]
 	var debt_cr := float(emp.get("debt_cr", 0.0))
 	var f_stage := BudgetLedgerType.fiscal_stage(emp)
 	if debt_cr > 0.01:
@@ -3839,6 +3988,31 @@ func _refresh_top_bar() -> void:
 			_last_fleets_btn_active = want_f_active
 			fleets_toggle_btn.add_theme_stylebox_override("normal", CicThemeType.make_button_style("normal", want_f_active))
 	_update_speed_buttons()
+	_refresh_bottom_telemetry()
+
+
+func _refresh_bottom_telemetry() -> void:
+	if _telem_left_lbl == null or _telem_right_lbl == null:
+		return
+	var cx: float = _hover_world_pos.x * 0.08
+	var cy: float = _hover_world_pos.y * 0.08
+	var view_tag: String = "STRATEGIC NAVAL NETWORK"
+	if system_view_active and state != null and state.systems.has(system_view_sys_id):
+		view_tag = "SYSTEM ORRERY · %s" % str((state.systems[system_view_sys_id] as Dictionary).get("name", system_view_sys_id)).to_upper()
+	_telem_left_lbl.text = "COORDINATES: %6.3f : %6.3f  |  MAP VIEW: %s" % [cx, cy, view_tag]
+	var grid_ly: float = clampf(4.2 / maxf(0.25, map_zoom), 0.4, 24.0)
+	var st_tag: String = "PAUSED" if sim_paused else "ACTIVE %.0fx" % sim_speed
+	var sec_tag: String = "SECTOR CORE"
+	if state != null:
+		var sid_t: String = selected_sys_id if selected_sys_id != "" else (system_view_sys_id if system_view_active else "")
+		if sid_t != "" and state.systems.has(sid_t):
+			sec_tag = str((state.systems[sid_t] as Dictionary).get("name", sid_t)).to_upper()
+		else:
+			var cap_id: String = str((state.empires.get(state.player_faction, {}) as Dictionary).get("capital", ""))
+			if cap_id != "" and state.systems.has(cap_id):
+				sec_tag = str((state.systems[cap_id] as Dictionary).get("name", cap_id)).to_upper()
+	var b_sfx: String = ("  |  Build %s" % _build_label_str) if _build_label_str != "" else ""
+	_telem_right_lbl.text = "GRID SCALE: %.1f LY  |  STATUS: %s  |  SECTOR: %s%s" % [grid_ly, st_tag, sec_tag, b_sfx]
 
 
 func _refresh_all(force_heavy: bool = true) -> void:
@@ -3873,7 +4047,7 @@ func _refresh_fleet_list() -> void:
 		sync_banner.visible = sync_selected_ids.size() >= 2
 		if sync_banner.visible:
 			sync_banner_lbl.text = "SYNC (%d fleets): Right-click target star!" % sync_selected_ids.size()
-	if not fleet_drawer_open:
+	if not fleet_drawer_open and selected_fleet_id == "":
 		_fleet_list_dirty = true
 		return
 	_fleet_list_dirty = false
@@ -3883,9 +4057,40 @@ func _refresh_fleet_list() -> void:
 		if str(flt["faction"]) != state.player_faction:
 			continue
 		var cap_fid := str(fid)
-		var row := HBoxContainer.new()
-		row.add_theme_constant_override("separation", 4)
-		fleet_list_box.add_child(row)
+		var is_sel_c: bool = (cap_fid == selected_fleet_id)
+		var is_sync_c: bool = str(flt.get("sync_op_id", "")) != ""
+		var ships_a: Array = flt.get("ships", []) as Array
+		var hull_s: float = 0.0
+		var h_classes: Array = []
+		for sh_i in ships_a:
+			var sh_d: Dictionary = sh_i
+			hull_s += float(sh_d.get("hull_pct", 100.0))
+			h_classes.append(str(sh_d.get("hull_class", sh_d.get("class", "DD"))))
+		var avg_rdy: float = hull_s / maxf(1.0, float(ships_a.size()))
+
+		var card := PanelContainer.new()
+		var border_c: Color = Color(0.42, 0.88, 0.80, 0.94) if is_sel_c else (Color(0.95, 0.82, 0.38, 0.78) if is_sync_c else Color(0.24, 0.44, 0.48, 0.52))
+		var card_sb := StyleBoxFlat.new()
+		card_sb.bg_color = Color(0.036, 0.082, 0.106, 0.94) if is_sel_c else Color(0.022, 0.052, 0.072, 0.90)
+		card_sb.border_color = border_c
+		card_sb.set_border_width_all(1)
+		card_sb.border_width_left = 3 if is_sel_c else 1
+		card_sb.set_corner_radius_all(2)
+		card_sb.content_margin_left = 7.0
+		card_sb.content_margin_right = 7.0
+		card_sb.content_margin_top = 5.0
+		card_sb.content_margin_bottom = 5.0
+		card.add_theme_stylebox_override("panel", card_sb)
+		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		fleet_list_box.add_child(card)
+
+		var cv := VBoxContainer.new()
+		cv.add_theme_constant_override("separation", 3)
+		card.add_child(cv)
+
+		var top_r := HBoxContainer.new()
+		top_r.add_theme_constant_override("separation", 4)
+		cv.add_child(top_r)
 		var cb := CheckBox.new()
 		cb.button_pressed = sync_selected_ids.has(cap_fid)
 		cb.tooltip_text = "Select 2+ fleets, then right-click a star system to synchronize their simultaneous arrival."
@@ -3898,29 +4103,16 @@ func _refresh_fleet_list() -> void:
 			_refresh_fleet_list()
 			queue_redraw()
 		)
-		row.add_child(cb)
+		top_r.add_child(cb)
+
 		var btn := Button.new()
+		btn.flat = true
 		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		var loc := ""
-		var hold_d := float(flt.get("sync_hold_days", 0.0))
-		if str(flt["transit_to"]) != "":
-			var rem := maxf(0.1, float(flt["transit_days"]) - float(flt["transit_progress"]))
-			var s_tag := " [SYNC]" if str(flt.get("sync_op_id", "")) != "" else ""
-			loc = "-> %s (%.1fd)%s" % [str((state.systems[str(flt["transit_to"])] as Dictionary)["name"]), rem, s_tag]
-		elif hold_d > 0.01 and str(flt.get("sync_target", "")) != "":
-			loc = "HOLD %.1fd -> %s" % [hold_d, str((state.systems[str(flt["sync_target"])] as Dictionary)["name"])]
-		else:
-			loc = "@ %s" % str((state.systems[str(flt["system_id"])] as Dictionary)["name"])
-		if PatrolOpsType.is_investigating(flt):
-			loc += " [SWP]"
-		elif PatrolOpsType.has_patrol(flt):
-			loc += " [PAT]" if PatrolOpsType.is_patrolling(flt) else " [PAT·P]"
-		btn.text = "%s (%d) %s" % [str(flt["name"]), (flt["ships"] as Array).size(), loc]
-		if str(fid) == selected_fleet_id:
-			btn.modulate = Color(0.55, 1.0, 0.82)
-		elif str(flt.get("sync_op_id", "")) != "":
-			btn.modulate = Color(1.0, 0.88, 0.45)
+		btn.text = str(flt["name"]).to_upper()
+		btn.add_theme_font_size_override("font_size", 11)
+		btn.add_theme_color_override("font_color", Color(0.92, 0.98, 0.98) if is_sel_c else Color(0.80, 0.90, 0.92))
+		CicThemeType.apply_bold(btn)
 		btn.pressed.connect(func() -> void:
 			selected_fleet_id = cap_fid
 			fleet_drawer_open = true
@@ -3930,7 +4122,58 @@ func _refresh_fleet_list() -> void:
 			_refresh_inspector()
 			queue_redraw()
 		)
-		row.add_child(btn)
+		top_r.add_child(btn)
+
+		var st_lbl := Label.new()
+		var st_txt := "READY ●"
+		var st_col := Color(0.36, 0.88, 0.72)
+		var loc := ""
+		var hold_d := float(flt.get("sync_hold_days", 0.0))
+		if str(flt["transit_to"]) != "":
+			var rem := maxf(0.1, float(flt["transit_days"]) - float(flt["transit_progress"]))
+			st_txt = "TRANSIT ●"
+			st_col = Color(0.48, 0.86, 0.98)
+			loc = "→ %s (%.1fd)" % [str((state.systems[str(flt["transit_to"])] as Dictionary)["name"]), rem]
+		elif hold_d > 0.01 and str(flt.get("sync_target", "")) != "":
+			st_txt = "SYNC ●"
+			st_col = Color(0.96, 0.84, 0.36)
+			loc = "HOLD %.1fd → %s" % [hold_d, str((state.systems[str(flt["sync_target"])] as Dictionary)["name"])]
+		else:
+			loc = "@ %s" % str((state.systems[str(flt["system_id"])] as Dictionary)["name"])
+		if PatrolOpsType.is_investigating(flt):
+			st_txt = "SWEEP ●"
+			st_col = Color(0.96, 0.78, 0.34)
+		elif PatrolOpsType.has_patrol(flt):
+			st_txt = "PATROL ●" if PatrolOpsType.is_patrolling(flt) else "PAUSED ●"
+			st_col = Color(0.40, 0.92, 0.82) if PatrolOpsType.is_patrolling(flt) else Color(0.84, 0.68, 0.36)
+		st_lbl.text = st_txt
+		st_lbl.add_theme_font_size_override("font_size", 10)
+		st_lbl.add_theme_color_override("font_color", st_col)
+		CicThemeType.apply_mono(st_lbl)
+		top_r.add_child(st_lbl)
+
+		var sub_lbl := Label.new()
+		sub_lbl.text = "%d Ships · %s" % [ships_a.size(), loc]
+		sub_lbl.clip_text = true
+		sub_lbl.add_theme_font_size_override("font_size", 10)
+		sub_lbl.add_theme_color_override("font_color", Color(0.62, 0.74, 0.78))
+		CicThemeType.apply_mono(sub_lbl)
+		cv.add_child(sub_lbl)
+
+		var strip := CicWidgetsType.ShipSilhouetteStrip.new(h_classes, Color(0.66, 0.78, 0.84, 0.88), 6, 1)
+		cv.add_child(strip)
+
+		var rdy_row := HBoxContainer.new()
+		rdy_row.add_theme_constant_override("separation", 6)
+		cv.add_child(rdy_row)
+		var r_lbl := Label.new()
+		r_lbl.text = "Readiness: %d%%" % roundi(avg_rdy)
+		r_lbl.add_theme_font_size_override("font_size", 10)
+		r_lbl.add_theme_color_override("font_color", Color(0.66, 0.78, 0.80))
+		CicThemeType.apply_mono(r_lbl)
+		rdy_row.add_child(r_lbl)
+		var pip_b := CicWidgetsType.SegmentedPipBar.new(avg_rdy, 12, Color(0.32, 0.78, 0.70, 1.0), "", false, 7.0)
+		rdy_row.add_child(pip_b)
 	if fleet_list_pager != null:
 		fleet_list_pager.sync_pages()
 	GameSettingsType.apply_scale_to_tree(fleet_list_box)
@@ -3963,36 +4206,60 @@ func _refresh_inspector() -> void:
 		var flt: Dictionary = state.fleets[selected_fleet_id]
 		var is_mine := str(flt["faction"]) == state.player_faction
 		var ships_arr: Array = flt.get("ships", [])
-		if fleet_panel_title != null:
-			fleet_panel_title.text = "%s · PWR %.0f" % [str(flt["name"]).to_upper(), state.fleet_power(flt)]
+		if right_cmd_title_lbl != null:
+			right_cmd_title_lbl.text = "[ %s | COMMAND CARD ]" % str(flt["name"]).to_upper()
 		var flt_adm: Dictionary = flt.get("admiral", {})
+		var flt_fac: String = str(flt.get("faction", state.player_faction))
+		if _cmd_portrait_frame != null:
+			var p_id: String = str(flt_adm.get("portrait_id", ""))
+			var p_name: String = str(flt_adm.get("name", "Senior Captain"))
+			var p_uid: String = str(flt_adm.get("uid", flt.get("id", "")))
+			if p_id == "":
+				p_id = PortraitLibraryType.assign_officer_portrait_id(flt_fac, "ADM" if not flt_adm.is_empty() else "CO", str(flt_adm.get("char_id", "")), p_uid, {}, str(flt_adm.get("gender", "")))
+			var p_border: Color = Color(0.76, 0.64, 0.36, 0.96) if is_mine else StrategicStateType.faction_color(flt_fac)
+			_cmd_portrait_frame.configure(p_id, flt_fac, p_name, p_border, Vector2(126.0, 148.0), bool(flt_adm.get("scarred", false)), bool(flt_adm.get("rare", false)))
+		if _cmd_flagship_lbl != null:
+			if not ships_arr.is_empty():
+				var flag_d: Dictionary = ships_arr[0]
+				var flag_cls: String = state.class_label_for(str(flag_d.get("class_id", "")))
+				_cmd_flagship_lbl.text = "FLAGSHIP: %s (%s) · PWR %.0f" % [str(flag_d.get("name", "Flagship")).to_upper(), flag_cls, state.fleet_power(flt)]
+			else:
+				_cmd_flagship_lbl.text = "FLAGSHIP: NONE"
 		if fleet_officer_lbl != null:
-			var cmd_tag: String = "" if not is_mine else (" · [ADMIRAL DIRECT CONTROL]" if OniSystemType.has_direct_admiral(flt) else " · [HOMEWORLD COMMS]")
+			var cmd_tag: String = "" if not is_mine else (" · DIRECT" if OniSystemType.has_direct_admiral(flt) else " · HQ COMMS")
 			if not flt_adm.is_empty():
-				fleet_officer_lbl.text = "Flag Officer: RADM %s (%s)%s" % [str(flt_adm.get("name", "Admiral")), str(flt_adm.get("doctrine_label", "Flag")), cmd_tag]
-				fleet_officer_lbl.add_theme_color_override("font_color", CicThemeType.token("accent_secondary"))
+				fleet_officer_lbl.text = "RADM %s (%s)%s" % [str(flt_adm.get("name", "Admiral")).to_upper(), str(flt_adm.get("doctrine_label", "Flag")), cmd_tag]
+				fleet_officer_lbl.add_theme_color_override("font_color", Color(0.94, 0.96, 0.92))
 			elif is_mine:
 				var pax_adm := BuPersType.pending_admiral_transfer_for_fleet(state, str(flt["id"]))
 				if not pax_adm.is_empty():
-					fleet_officer_lbl.text = "Flag Officer: PAX En Route — RADM %s (~%.1fd)%s" % [str(pax_adm.get("officer_name", "Admiral")), float(pax_adm.get("eta_days", 0.0)), cmd_tag]
+					fleet_officer_lbl.text = "PAX EN ROUTE: RADM %s (~%.1fd)" % [str(pax_adm.get("officer_name", "Admiral")).to_upper(), float(pax_adm.get("eta_days", 0.0))]
 					fleet_officer_lbl.add_theme_color_override("font_color", CicThemeType.token("accent_primary"))
 				else:
-					fleet_officer_lbl.text = "Commanding Flag Officer: Senior Captain%s" % cmd_tag
-					fleet_officer_lbl.add_theme_color_override("font_color", CicThemeType.token("text_muted"))
+					fleet_officer_lbl.text = "SENIOR CAPTAIN%s" % cmd_tag
+					fleet_officer_lbl.add_theme_color_override("font_color", CicThemeType.token("text_main"))
 			else:
 				var f_def_name := str((StrategicStateType.FACTION_DEFS.get(str(flt["faction"]), {}) as Dictionary).get("name", "?"))
-				fleet_officer_lbl.text = "Faction: %s" % f_def_name
+				fleet_officer_lbl.text = "HOSTILE: %s" % f_def_name.to_upper()
 				fleet_officer_lbl.add_theme_color_override("font_color", CicThemeType.token("alert"))
 
 		var hull_sum := 0.0
 		var mag_sum := 0.0
+		var cmd_classes: Array = []
 		for sh in ships_arr:
 			var sd_m: Dictionary = sh
 			hull_sum += float(sd_m.get("hull_pct", 100.0))
 			mag_sum += float(sd_m.get("mag_pct", 100.0))
+			cmd_classes.append(str(sd_m.get("hull_class", sd_m.get("class", "DD"))))
 		var cnt_sh := maxf(1.0, float(ships_arr.size()))
 		var avg_hull := hull_sum / cnt_sh
 		var avg_mag := mag_sum / cnt_sh
+		if _cmd_readiness_bar != null:
+			_cmd_readiness_bar.set_state(avg_hull, Color(0.32, 0.80, 0.72, 1.0), "FLEET READINESS")
+		if _cmd_ordnance_bar != null:
+			_cmd_ordnance_bar.set_state(avg_mag, Color(0.88, 0.62, 0.24, 1.0), "ORDNANCE CAPACITY")
+		if _cmd_silhouette_strip != null:
+			_cmd_silhouette_strip.set_classes(cmd_classes, Color(0.68, 0.78, 0.84, 0.92))
 		if fleet_hull_lbl != null and fleet_hull_fill != null:
 			fleet_hull_lbl.text = "%d%%" % roundi(avg_hull)
 			fleet_hull_fill.anchor_right = clampf(avg_hull / 100.0, 0.0, 1.0)
@@ -4097,6 +4364,9 @@ func _refresh_inspector() -> void:
 						st_tags += " [FATIGUE %d%%]" % roundi(fat_i)
 					var sbtn := Button.new()
 					sbtn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+					sbtn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+					sbtn.clip_text = true
+					sbtn.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 					sbtn.text = "%s (%s) · %d%%H %d%%M%s" % [
 						str(sd["name"]), state.class_label_for(str(sd["class_id"])),
 						roundi(float(sd["hull_pct"])), roundi(float(sd["mag_pct"])), st_tags]
@@ -4615,10 +4885,17 @@ func _draw() -> void:
 	_flashpoint_charm_rect = Rect2()
 	if not visible or state == null or system_view_active:
 		return
-	var font: Font = CicThemeType.regular_font()
-	var font_bold: Font = CicThemeType.bold_font()
-	# Deep galactic backdrop following active CIC palette
+	var font: Font = CicThemeType.mono_font()
+	var font_bold: Font = CicThemeType.mono_bold_font()
+	var is_frontier: bool = CicThemeType.active_palette() == "frontier"
+	# Deep galactic petrol-slate backdrop + subtle nebula vignette washes
 	draw_rect(Rect2(Vector2.ZERO, size), CicThemeType.token("bg_space"))
+	if is_frontier:
+		var neb_a: GradientTexture2D = CicWidgetsType.make_radial_glow_texture(Color(0.08, 0.23, 0.27, 0.26), Color(0.04, 0.13, 0.17, 0.12), Color(0.0, 0.0, 0.0, 0.0), 128)
+		var neb_b: GradientTexture2D = CicWidgetsType.make_radial_glow_texture(Color(0.14, 0.15, 0.20, 0.20), Color(0.05, 0.09, 0.14, 0.09), Color(0.0, 0.0, 0.0, 0.0), 128)
+		draw_texture_rect(neb_a, Rect2(size * Vector2(0.05, 0.02), size * Vector2(0.72, 0.80)), false)
+		draw_texture_rect(neb_b, Rect2(size * Vector2(0.32, 0.22), size * Vector2(0.64, 0.72)), false)
+	# Clean dark space backdrop (no polar reticle or concentric rings)
 	# Optional subtle CIC tactical azimuth grid
 	if show_cic_grid:
 		var grid_col: Color = CicThemeType.token("grid_line")
@@ -4639,7 +4916,7 @@ func _draw() -> void:
 		var sp := _world_to_screen(Vector2(st["pos"]))
 		if sp.x >= -4.0 and sp.x <= size.x + 4.0 and sp.y >= -4.0 and sp.y <= size.y + 4.0:
 			draw_circle(sp, float(st["r"]), Color(0.72, 0.84, 1.0, float(st["a"])))
-	# Track D: Soft Faction Territory Halos (2 subtle concentric circles) & Nebula / Wormhole Atmosphere
+	# Restrained Naval-Chart Starbloom Halos (zero heavy territory blobs in frontier palette)
 	for sid in state.systems.keys():
 		var s: Dictionary = state.systems[sid]
 		var sp := _world_to_screen(Vector2(s["pos"]))
@@ -4649,12 +4926,28 @@ func _draw() -> void:
 		if owner_id != "":
 			var fcol := StrategicStateType.faction_color(owner_id)
 			var is_yard := bool(s["shipyard"])
-			var rad_out := (74.0 if is_yard else 54.0) * map_zoom
-			var rad_in := (46.0 if is_yard else 34.0) * map_zoom
-			var a_out := 0.05 if owner_id != "neutral" else 0.032
-			var a_in := 0.09 if owner_id != "neutral" else 0.052
-			draw_circle(sp, rad_out, Color(fcol.r, fcol.g, fcol.b, a_out))
-			draw_circle(sp, rad_in, Color(fcol.r, fcol.g, fcol.b, a_in))
+			var is_contested := (str(s.get("blockaded_by", "")) != "") or (not (s.get("siege", {}) as Dictionary).is_empty())
+			if is_frontier:
+				var bloom_col := Color(0.95, 0.68, 0.24, 1.0) if is_contested else Color(fcol.r, fcol.g, fcol.b, 1.0)
+				var bloom_r := (34.0 if (is_yard or is_contested) else 22.0) * clampf(map_zoom, 0.65, 1.45)
+				var b_tex: GradientTexture2D = CicWidgetsType.make_radial_glow_texture(Color(bloom_col.r, bloom_col.g, bloom_col.b, 0.34 if is_contested else 0.22), Color(bloom_col.r, bloom_col.g, bloom_col.b, 0.10), Color(0.0, 0.0, 0.0, 0.0), 64)
+				draw_texture_rect(b_tex, Rect2(sp - Vector2(bloom_r, bloom_r), Vector2(bloom_r * 2.0, bloom_r * 2.0)), false)
+				if owner_id != "neutral":
+					var orbit_r: float = (22.0 if is_yard else 16.0) * clampf(map_zoom, 0.72, 1.35)
+					draw_arc(sp, orbit_r, 0.0, TAU, 36, Color(fcol.r, fcol.g, fcol.b, 0.36), 1.0, true)
+			else:
+				var rad_out := (74.0 if is_yard else 54.0) * map_zoom
+				var rad_in := (46.0 if is_yard else 34.0) * map_zoom
+				var a_out: float = 0.022 if owner_id != "neutral" else 0.014
+				var a_in: float = 0.036 if owner_id != "neutral" else 0.022
+				draw_circle(sp, rad_out, Color(fcol.r, fcol.g, fcol.b, a_out))
+				draw_circle(sp, rad_in, Color(fcol.r, fcol.g, fcol.b, a_in))
+				var ring_a: float = 0.24 if owner_id != "neutral" else 0.15
+				var ring_col := Color(fcol.r, fcol.g, fcol.b, ring_a)
+				for seg_i in range(16):
+					var a0: float = (float(seg_i) / 16.0) * TAU
+					var a1: float = (float(seg_i) + 0.62) / 16.0 * TAU
+					draw_arc(sp, rad_out, a0, a1, 4, ring_col, 1.0, true)
 		if str(s.get("terrain", "open")) == "nebula":
 			draw_circle(sp + Vector2(-10.0, -6.0) * map_zoom, 26.0 * map_zoom, Color(0.48, 0.22, 0.74, 0.14))
 			draw_circle(sp + Vector2(11.0, 5.0) * map_zoom, 22.0 * map_zoom, Color(0.68, 0.24, 0.62, 0.12))
@@ -4725,18 +5018,54 @@ func _draw() -> void:
 		if pts_s.is_empty():
 			continue
 		var sdef := TradeLanesType.stage_def(s_idx)
-		var base_col: Color = sdef["color"]
-		var glow_w := float(sdef["glow_width"])
-		var glow_a := float(sdef["glow_alpha"])
-		if glow_w > 0.0 and glow_a > 0.0:
-			draw_multiline(pts_s, Color(base_col.r, base_col.g, base_col.b, glow_a), glow_w)
-		draw_multiline(pts_s, base_col, float(sdef["line_width"]))
-	if not wh_rich_pts.is_empty():
-		draw_multiline(wh_rich_pts, Color(0.28, 0.92, 0.56, 0.16), 4.6)
+		if is_frontier:
+			var lane_a: float = 0.28 + float(s_idx) * 0.07
+			var lane_c := Color(0.56, 0.74, 0.78, lane_a)
+			var i_pt: int = 0
+			while i_pt + 1 < pts_s.size():
+				draw_dashed_line(pts_s[i_pt], pts_s[i_pt + 1], lane_c, 1.0, 4.0, false)
+				i_pt += 2
+		else:
+			var base_col: Color = sdef["color"]
+			var glow_w := float(sdef["glow_width"])
+			var glow_a := float(sdef["glow_alpha"])
+			if glow_w > 0.0 and glow_a > 0.0:
+				draw_multiline(pts_s, Color(base_col.r, base_col.g, base_col.b, glow_a), glow_w)
+			draw_multiline(pts_s, base_col, float(sdef["line_width"]))
+	if not wh_rich_pts.is_empty() and not is_frontier:
+		draw_multiline(wh_rich_pts, Color(0.28, 0.92, 0.56, 0.14), 3.6)
 	if not wh_pts.is_empty():
-		var wh_pulse := 0.55 + 0.35 * sin(anim_t * 3.0)
-		draw_multiline(wh_pts, Color(0.35, 0.92, 1.0, 0.25 * wh_pulse), 6.0)
-		draw_multiline(wh_pts, Color(1.0, 0.88, 0.42, 0.85), 2.0)
+		if is_frontier:
+			# Double-parallel wormhole conduit rails + directional chevrons + sleek conduit tag
+			var wh_col := Color(0.76, 0.92, 0.94, 0.74)
+			var wh_sub := Color(0.46, 0.76, 0.80, 0.44)
+			var wi: int = 0
+			var labeled_wh := false
+			while wi + 1 < wh_pts.size():
+				var wa: Vector2 = wh_pts[wi]
+				var wb: Vector2 = wh_pts[wi + 1]
+				var wdir: Vector2 = (wb - wa).normalized() if wa.distance_to(wb) > 1.0 else Vector2.RIGHT
+				var wperp: Vector2 = wdir.orthogonal() * 2.1
+				draw_line(wa + wperp, wb + wperp, wh_col, 1.0, true)
+				draw_line(wa - wperp, wb - wperp, wh_sub, 1.0, true)
+				if wa.distance_to(wb) > 64.0:
+					var mid_w: Vector2 = wa.lerp(wb, 0.46)
+					for ci_w in range(3):
+						var cp_w: Vector2 = mid_w + wdir * (float(ci_w - 1) * 5.0)
+						var chev := PackedVector2Array([cp_w - wdir * 3.5 + wperp * 1.9, cp_w + wdir * 2.0, cp_w - wdir * 3.5 - wperp * 1.9])
+						draw_polyline(chev, wh_col, 1.1, true)
+					if not labeled_wh and map_zoom >= 0.75 and wa.distance_to(wb) > 110.0:
+						labeled_wh = true
+						var tag_p: Vector2 = wa.lerp(wb, 0.56) + wperp * 5.5
+						var tag_r := Rect2(tag_p.x - 54.0, tag_p.y - 8.0, 108.0, 15.0)
+						draw_rect(tag_r, Color(0.020, 0.052, 0.074, 0.86), true)
+						draw_rect(tag_r, Color(0.46, 0.76, 0.80, 0.55), false, 1.0)
+						draw_string(font, Vector2(tag_r.position.x, tag_r.position.y + 11.0), "WORMHOLE CONDUIT", HORIZONTAL_ALIGNMENT_CENTER, tag_r.size.x, 9, Color(0.76, 0.90, 0.92, 0.92))
+				wi += 2
+		else:
+			var wh_pulse := 0.55 + 0.35 * sin(anim_t * 3.0)
+			draw_multiline(wh_pts, Color(0.38, 0.92, 0.88, 0.20 * wh_pulse), 3.4)
+			draw_multiline(wh_pts, Color(1.0, 0.88, 0.42, 0.88), 1.5)
 	if not pulse_pts.is_empty():
 		draw_multiline_colors(pulse_pts, pulse_cols, 2.0)
 	# Active synchronized fleet holding routes + multi-fleet hover preview
@@ -4834,12 +5163,20 @@ func _draw() -> void:
 		var sys_vis := bool(vis_g.get("visible", false))
 		var vis_reason := str(vis_g.get("reason", "dark"))
 		var vis_alpha := 0.92 if sys_vis else 0.44
+		# Crisp outer orbital telemetry ring around each star system node
+		draw_arc(sp, base_r + 3.2, 0.0, TAU, 28, Color(col.r, col.g, col.b, vis_alpha * 0.48), 1.0, true)
 		if str(sid) == selected_sys_id:
-			draw_arc(sp, base_r + 7.0, 0.0, TAU, 28, Color(1.0, 1.0, 1.0, 0.9), 1.8)
+			var br: float = base_r + 8.5
+			var bc: Color = CicThemeType.token("border_accent")
+			for qi in range(4):
+				var qa: float = float(qi) * (PI * 0.5)
+				draw_arc(sp, br, qa + 0.22, qa + PI * 0.5 - 0.22, 10, bc, 1.6, true)
+				var qd := Vector2.from_angle(qa)
+				draw_line(sp + qd * (br - 3.0), sp + qd * (br + 3.5), bc, 1.3, true)
 		elif str(sid) == hover_sys_id:
-			draw_arc(sp, base_r + 5.0, 0.0, TAU, 24, Color(1.0, 0.90, 0.45, 0.8), 1.4)
+			draw_arc(sp, base_r + 6.5, 0.0, TAU, 28, Color(0.95, 0.78, 0.34, 0.88), 1.3, true)
 		draw_circle(sp, base_r, Color(col.r, col.g, col.b, vis_alpha))
-		draw_circle(sp, base_r * 0.45, Color(1.0, 1.0, 1.0, 0.95 if sys_vis else 0.48))
+		draw_circle(sp, base_r * 0.48, Color(0.95, 0.99, 1.0, 0.96 if sys_vis else 0.52))
 		if vis_reason == "oni_intercept":
 			draw_string(font, sp + Vector2(-30.0, -base_r - 12.0), "[ONI]", HORIZONTAL_ALIGNMENT_CENTER, 60.0, GameSettingsType.scaled_px(8), Color(0.95, 0.52, 1.0, 0.92))
 		elif vis_reason == "sensor_pact":
@@ -4947,8 +5284,36 @@ func _draw() -> void:
 			draw_line(sp + Vector2(-pr - 3.0, 0.0), sp + Vector2(-pr + 3.0, 0.0), pcol, 1.5)
 			draw_line(sp + Vector2(pr - 3.0, 0.0), sp + Vector2(pr + 3.0, 0.0), pcol, 1.5)
 			draw_string(font, sp + Vector2(-42.0, -base_r - 12.0), "PIRATE BASE", HORIZONTAL_ALIGNMENT_CENTER, 84.0, GameSettingsType.scaled_px(9), Color(1.0, 0.48, 0.92, 0.95))
-		var lbl := str(s["name"])
-		draw_string(font, sp + Vector2(-42.0, base_r + 14.0), lbl, HORIZONTAL_ALIGNMENT_CENTER, 84.0, GameSettingsType.scaled_px(11), Color(0.92, 0.96, 1.0, 0.92 if sys_vis else 0.55))
+		var lbl_raw := str(s["name"])
+		if is_frontier:
+			var lbl_u := lbl_raw.to_upper()
+			var lbl_sz: int = GameSettingsType.scaled_px(11)
+			var sub_sz: int = GameSettingsType.scaled_px(8)
+			var sub_tag := ""
+			if not (s.get("siege", {}) as Dictionary).is_empty() or str(s.get("blockaded_by", "")) != "":
+				sub_tag = "// CONTESTED"
+			elif bool(s.get("wormhole_hub", false)):
+				sub_tag = "// TERMINUS"
+			elif bool(s.get("shipyard", false)):
+				sub_tag = "// SHIPYARD"
+			elif owner_id == "neutral":
+				sub_tag = "// NEUTRAL"
+			elif owner_id != "":
+				sub_tag = "// %s" % str((StrategicStateType.FACTION_DEFS.get(owner_id, {}) as Dictionary).get("short", owner_id.to_upper()))
+			var tx_x: float = sp.x + base_r + 9.0
+			var tx_y: float = sp.y + 3.0
+			draw_string(font_bold, Vector2(tx_x, tx_y), lbl_u, HORIZONTAL_ALIGNMENT_LEFT, -1, lbl_sz, Color(0.90, 0.96, 0.98, 0.96 if sys_vis else 0.60))
+			if sub_tag != "" and map_zoom >= 0.65:
+				draw_string(font, Vector2(tx_x, tx_y + float(sub_sz) + 2.0), sub_tag, HORIZONTAL_ALIGNMENT_LEFT, -1, sub_sz, Color(0.58, 0.72, 0.76, 0.78 if sys_vis else 0.44))
+		else:
+			var lbl_sz_o: int = GameSettingsType.scaled_px(11)
+			var tw_o: float = font.get_string_size(lbl_raw, HORIZONTAL_ALIGNMENT_LEFT, -1, lbl_sz_o).x
+			var plate_w: float = tw_o + 10.0
+			var plate_h: float = float(lbl_sz_o) + 5.0
+			var plate_r := Rect2(sp.x - plate_w * 0.5, sp.y + base_r + 3.0, plate_w, plate_h)
+			draw_rect(plate_r, Color(0.018, 0.045, 0.068, 0.78), true)
+			draw_line(plate_r.position, Vector2(plate_r.end.x, plate_r.position.y), Color(col.r, col.g, col.b, 0.42 if sys_vis else 0.20), 1.0)
+			draw_string(font, Vector2(plate_r.position.x, plate_r.position.y + float(lbl_sz_o) + 1.0), lbl_raw, HORIZONTAL_ALIGNMENT_CENTER, plate_w, lbl_sz_o, Color(0.92, 0.96, 1.0, 0.94 if sys_vis else 0.58))
 	# Build 112/129: Autonomous Civilian Traders & Frontier Prospectors (FoW-filtered)
 	for civ_item in state.civilian_ships:
 		if typeof(civ_item) != TYPE_DICTIONARY:
@@ -5122,7 +5487,16 @@ func _draw() -> void:
 					m_tag = " SWP"
 				elif PatrolOpsType.is_patrolling(flt):
 					m_tag = " PAT"
-			draw_string(font, fp + Vector2(9.0, 4.0), "%d%s" % [(flt["ships"] as Array).size(), m_tag], HORIZONTAL_ALIGNMENT_LEFT, -1, GameSettingsType.scaled_px(10), fcol)
+			var f_pill_txt := "%d%s" % [(flt["ships"] as Array).size(), m_tag]
+			if is_frontier:
+				var pill_sz: int = GameSettingsType.scaled_px(9)
+				var pw: float = font_bold.get_string_size(f_pill_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, pill_sz).x + 10.0
+				var pr_f := Rect2(fp.x + 10.0, fp.y - 7.0, pw, 14.0)
+				draw_rect(pr_f, Color(0.022, 0.056, 0.078, 0.90), true)
+				draw_rect(pr_f, Color(fcol.r, fcol.g, fcol.b, 0.68), false, 1.0)
+				draw_string(font_bold, Vector2(pr_f.position.x, pr_f.position.y + 10.5), f_pill_txt, HORIZONTAL_ALIGNMENT_CENTER, pw, pill_sz, Color(0.90, 0.96, 0.98, 0.96))
+			else:
+				draw_string(font, fp + Vector2(9.0, 4.0), f_pill_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, GameSettingsType.scaled_px(10), fcol)
 	# Build 203: Physical Messenger Boats moving on the 4X Galaxy Map
 	var pending_couriers: Array = oni_d.get("pending_couriers", []) as Array
 	for cr_v in pending_couriers:

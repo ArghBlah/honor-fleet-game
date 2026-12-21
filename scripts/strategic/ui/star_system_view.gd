@@ -110,6 +110,7 @@ var _selected_repo_slot: int = -1
 var _hover_sat_idx: int = -1
 var _queued_repo_positions: Dictionary = {}
 var _repo_ping_r: float = 98.0
+var _right_inset: float = 12.0
 
 
 func _init() -> void:
@@ -266,10 +267,9 @@ func _build_overlay_bars() -> void:
 	fv.add_child(_fouling_hdr_strip)
 	fouling_title_lbl = Label.new()
 	fouling_title_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	fouling_title_lbl.add_theme_font_size_override("font_size", 13)
-	fouling_title_lbl.add_theme_color_override("font_color", Color(1.0, 0.50, 0.92))
-	CicThemeType.apply_bold(fouling_title_lbl)
+	fouling_title_lbl.add_theme_font_size_override("font_size", 12)
 	_fouling_hdr_strip.add_child(fouling_title_lbl)
+	CicWidgetsType.style_console_banner(_fouling_hdr_strip, fouling_title_lbl, Color(0.84, 0.34, 0.76, 0.92))
 	fouling_bar = ProgressBar.new()
 	fouling_bar.custom_minimum_size = Vector2(0.0, 8.0)
 	fouling_bar.show_percentage = false
@@ -312,11 +312,10 @@ func _build_overlay_bars() -> void:
 	_sensor_hdr_strip = CicWidgetsType.make_header_strip(Color(0.30, 0.92, 0.88), 8.0, 5.0)
 	sv.add_child(_sensor_hdr_strip)
 	sensor_hdr_lbl = Label.new()
-	sensor_hdr_lbl.text = "SENSOR CONSTELLATION"
+	sensor_hdr_lbl.text = "[ SENSOR CONSTELLATION ]"
 	sensor_hdr_lbl.add_theme_font_size_override("font_size", 12)
-	sensor_hdr_lbl.add_theme_color_override("font_color", Color(0.36, 0.94, 0.90))
-	CicThemeType.apply_bold(sensor_hdr_lbl)
 	_sensor_hdr_strip.add_child(sensor_hdr_lbl)
+	CicWidgetsType.style_console_banner(_sensor_hdr_strip, sensor_hdr_lbl, Color(0.32, 0.58, 0.55, 0.92))
 	sensor_pips = CicWidgetsType.LevelPips.new(0, SensorNetSystemType.MAX_TIER, Color(0.32, 0.94, 0.90))
 	sv.add_child(sensor_pips)
 	sensor_status_lbl = Label.new()
@@ -452,6 +451,13 @@ func layout_bars(top_offset: float) -> void:
 		toggles_panel.offset_top = top_offset
 	if fouling_panel != null:
 		fouling_panel.offset_top = top_offset
+
+
+func set_right_inset(px: float) -> void:
+	_right_inset = maxf(12.0, px)
+	if sensor_panel != null:
+		sensor_panel.offset_right = -_right_inset
+		sensor_panel.offset_left = -_right_inset
 
 
 func _apply_chrome_alpha(a: float) -> void:
@@ -1089,8 +1095,8 @@ func _gui_input(event: InputEvent) -> void:
 func _draw() -> void:
 	if not visible or orrery.is_empty():
 		return
-	var font_reg: Font = CicThemeType.regular_font()
-	var font_bold: Font = CicThemeType.bold_font()
+	var font_reg: Font = CicThemeType.mono_font()
+	var font_bold: Font = CicThemeType.mono_bold_font()
 	var bg_col: Color = CicThemeType.token("bg_space")
 	var grid_col: Color = CicThemeType.token("grid_line")
 	var accent_p: Color = CicThemeType.token("accent_primary")
@@ -1100,24 +1106,45 @@ func _draw() -> void:
 	var alert_col: Color = CicThemeType.token("alert")
 	var good_col: Color = CicThemeType.token("good")
 
-	# 1. Deep-space CIC backdrop & faint parallax starfield
+	# 1. Deep-space petrol-slate backdrop, subtle nebula vignette & sparse crisp starfield
 	draw_rect(Rect2(Vector2.ZERO, size), bg_col, true)
+	var neb_tex_a: GradientTexture2D = CicWidgetsType.make_radial_glow_texture(Color(0.08, 0.22, 0.26, 0.24), Color(0.04, 0.13, 0.17, 0.11), Color(0.0, 0.0, 0.0, 0.0), 128)
+	var neb_tex_b: GradientTexture2D = CicWidgetsType.make_radial_glow_texture(Color(0.14, 0.16, 0.22, 0.18), Color(0.06, 0.10, 0.15, 0.08), Color(0.0, 0.0, 0.0, 0.0), 128)
+	draw_texture_rect(neb_tex_a, Rect2(size * Vector2(0.08, 0.04), size * Vector2(0.68, 0.78)), false)
+	draw_texture_rect(neb_tex_b, Rect2(size * Vector2(0.32, 0.22), size * Vector2(0.62, 0.72)), false)
 	for st_i in _stars_bg:
 		var sd: Dictionary = st_i
 		var sp := Vector2(float(sd["nx"]) * size.x, float(sd["ny"]) * size.y)
-		draw_circle(sp, float(sd["sz"]), Color(0.84, 0.92, 1.0, float(sd["al"])))
+		draw_circle(sp, float(sd["sz"]) * 0.85, Color(0.84, 0.92, 0.96, float(sd["al"]) * 0.85))
 
 	var center := _world_to_screen(Vector2.ZERO)
 	var hl_r := float(orrery.get("hyper_limit_radius", SystemOrreryDataType.HYPER_LIMIT_RADIUS))
 	var hl_px := hl_r * cam_zoom
 
-	# Subtle polar azimuth spokes & range ticks
-	var spoke_col := Color(grid_col.r, grid_col.g, grid_col.b, 0.30)
+	# Graduated polar astrolabe: 12 azimuth spokes + perpendicular ruler ticks on cardinal axes
+	var spoke_col := Color(grid_col.r, grid_col.g, grid_col.b, 0.24)
+	var card_col := Color(accent_p.r, accent_p.g, accent_p.b, 0.22)
 	for spk in range(12):
 		var sa := float(spk) * (TAU / 12.0)
-		var p_in := center + Vector2.from_angle(sa) * (36.0 * cam_zoom)
-		var p_out := center + Vector2.from_angle(sa) * (hl_px + 18.0 * cam_zoom)
-		draw_line(p_in, p_out, spoke_col, 1.0, false)
+		var is_card := (spk % 3 == 0)
+		var s_dir := Vector2.from_angle(sa)
+		var p_in := center + s_dir * (36.0 * cam_zoom)
+		var p_out := center + s_dir * (hl_px + (26.0 if is_card else 14.0) * cam_zoom)
+		draw_line(p_in, p_out, card_col if is_card else spoke_col, 1.0, false)
+		if is_card:
+			var s_perp := s_dir.orthogonal()
+			var tick_step: float = maxf(24.0, hl_px / 8.0)
+			var t_dist: float = tick_step
+			while t_dist < hl_px - 6.0:
+				var tp := center + s_dir * t_dist
+				draw_line(tp - s_perp * 4.5, tp + s_perp * 4.5, Color(accent_p.r, accent_p.g, accent_p.b, 0.30), 1.0, false)
+				t_dist += tick_step
+	# Cardinal degree callouts (00° / 90° / 180° / 270°)
+	var deg_col := Color(txt_muted.r, txt_muted.g, txt_muted.b, 0.72)
+	draw_string(font_reg, center + Vector2(-10.0, -hl_px - 26.0), "00°", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, deg_col)
+	draw_string(font_reg, center + Vector2(hl_px + 12.0, 4.0), "90°", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, deg_col)
+	draw_string(font_reg, center + Vector2(-13.0, hl_px + 20.0), "180°", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, deg_col)
+	draw_string(font_reg, center + Vector2(-hl_px - 34.0, 4.0), "270°", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, deg_col)
 
 	# 2. Navigational Hazards (Nebula Clouds & Asteroid Belts)
 	for hz_item in (orrery.get("hazards", []) as Array):
@@ -1162,8 +1189,14 @@ func _draw() -> void:
 			var a0 := (float(s_i) / float(segs)) * TAU
 			var a1 := (float(s_i) + 0.72) / float(segs) * TAU
 			draw_arc(center, hl_px, a0, a1, 4, hl_col, 1.6, true)
+		# Crisp degree ticks around the Hyper-Limit Perimeter ring (Falling Frontier orbital telemetry)
+		for d_i in range(24):
+			var da: float = float(d_i) * (TAU / 24.0)
+			var dd := Vector2.from_angle(da)
+			var t_len: float = 7.0 if (d_i % 3 == 0) else 3.5
+			draw_line(center + dd * (hl_px - t_len), center + dd * (hl_px + 2.0), Color(accent_p.r, accent_p.g, accent_p.b, 0.52 if (d_i % 3 == 0) else 0.28), 1.0, true)
 		var hl_lbl := "HYPER-LIMIT PERIMETER · %.1f LM" % float(orrery.get("hyper_limit_lm", 20.0))
-		draw_string(font_bold, center + Vector2(-98.0, -hl_px - 10.0), hl_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(accent_p.r, accent_p.g, accent_p.b, 0.78))
+		draw_string(font_bold, center + Vector2(-98.0, -hl_px - 12.0), hl_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(accent_p.r, accent_p.g, accent_p.b, 0.85))
 
 		# Directional Exit Arrows to Neighboring Star Systems
 		for ex_item in (orrery.get("hyper_exits", []) as Array):
@@ -1216,40 +1249,69 @@ func _draw() -> void:
 		draw_circle(wh_p, 3.6, Color(1.0, 0.98, 0.86, 1.0))
 		draw_string(font_bold, wh_p + Vector2(-58.0, wh_r + 14.0), str(wh_node.get("name", "Wormhole")).to_upper(), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.98, 0.88, 0.44, 0.95))
 
-	# 6. Primary / Binary Star(s)
+	# 6. Primary / Binary Star(s) with smooth radial starbloom corona
 	var stars: Array = orrery.get("stars", [])
 	for s_item in stars:
 		var sd: Dictionary = s_item
 		var sp := _world_to_screen(Vector2(sd.get("offset", Vector2.ZERO)))
 		var sr := maxf(8.0, float(sd.get("radius", 22.0)) * cam_zoom)
 		var scol := Color(sd.get("color", Color(1.0, 0.92, 0.68, 1.0)))
-		draw_circle(sp, sr * 2.1, Color(scol.r, scol.g, scol.b, 0.08))
-		draw_circle(sp, sr * 1.45, Color(scol.r, scol.g, scol.b, 0.18))
-		draw_circle(sp, sr, scol)
-		draw_circle(sp, sr * 0.56, Color(1.0, 1.0, 0.96, 0.92))
+		var bloom_r: float = sr * 3.4
+		var s_tex: GradientTexture2D = CicWidgetsType.make_radial_glow_texture(Color(1.0, 0.99, 0.94, 0.92), Color(scol.r, scol.g, scol.b, 0.42), Color(scol.r, scol.g, scol.b, 0.0), 128)
+		draw_texture_rect(s_tex, Rect2(sp - Vector2(bloom_r, bloom_r), Vector2(bloom_r * 2.0, bloom_r * 2.0)), false)
+		draw_circle(sp, sr * 0.92, scol)
+		draw_circle(sp, sr * 0.54, Color(1.0, 1.0, 0.97, 0.96))
+		draw_arc(sp, sr * 1.42, 0.0, TAU, 36, Color(accent_p.r, accent_p.g, accent_p.b, 0.30), 1.0, true)
 	if not stars.is_empty():
 		var s0: Dictionary = stars[0]
 		var star_lbl := "%s · %s" % [str(orrery.get("system_name", "")).to_upper(), str(s0.get("spectral", "G2V"))]
 		if stars.size() >= 2:
 			star_lbl = "%s A/B · BINARY" % str(orrery.get("system_name", "")).to_upper()
-		draw_string(font_bold, center + Vector2(-46.0, 36.0 * cam_zoom + 12.0), star_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, txt_muted)
+		var sl_w: float = font_bold.get_string_size(star_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10).x
+		var sl_y: float = center.y + maxf(28.0, 36.0 * cam_zoom) + 18.0
+		var sl_rect := Rect2(center.x - sl_w * 0.5 - 5.0, sl_y - 11.0, sl_w + 10.0, 15.0)
+		draw_rect(sl_rect, Color(0.016, 0.040, 0.062, 0.82), true)
+		draw_rect(sl_rect, Color(accent_p.r, accent_p.g, accent_p.b, 0.30), false, 1.0)
+		draw_string(font_bold, Vector2(center.x - sl_w * 0.5, sl_y), star_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, txt_muted)
 
-	# 7. Planets & Moons
+	# 7. Planets & Moons (with directional day/night shading facing the primary star)
 	for p_item in (orrery.get("planets", []) as Array):
 		var pd: Dictionary = p_item
 		var pid := str(pd.get("id", ""))
 		var pp := _world_to_screen(SystemOrreryDataType.planet_pos_at(pd, anim_time))
-		var pr := maxf(4.5, float(pd.get("radius", 8.0)) * cam_zoom)
+		var pr := maxf(4.8, float(pd.get("radius", 8.0)) * cam_zoom)
 		var pcol := Color(pd.get("color", Color(0.55, 0.78, 0.92, 1.0)))
 		var is_p_sel := (pid == selected_body_id) or (pid == hover_planet_id)
+		var to_star: Vector2 = (center - pp).normalized() if center.distance_to(pp) > 1.0 else Vector2(-0.7, -0.7)
+		var sun_ang: float = to_star.angle()
 		if bool(pd.get("ringed", false)):
-			draw_arc(pp, pr * 1.65, 0.15, TAU - 0.15, 24, Color(pcol.r, pcol.g, pcol.b, 0.52), 1.6, true)
-		draw_circle(pp, pr, pcol)
-		draw_arc(pp, pr, 0.0, TAU, 24, pcol.lightened(0.35), 1.2, true)
+			draw_arc(pp, pr * 1.72, 0.18, TAU - 0.18, 28, Color(pcol.r, pcol.g, pcol.b, 0.44), 1.8, true)
+		# Nightside base sphere
+		draw_circle(pp, pr, pcol.darkened(0.68))
+		# Dayside lit hemisphere facing the system star
+		var lit_pts := PackedVector2Array()
+		var seg_p: int = 16
+		for k in range(seg_p + 1):
+			var a_k: float = sun_ang - PI * 0.5 + (float(k) / float(seg_p)) * PI
+			lit_pts.append(pp + Vector2.from_angle(a_k) * pr)
+		for k in range(seg_p, -1, -1):
+			var t_k: float = -1.0 + 2.0 * (float(k) / float(seg_p))
+			var perp_v := to_star.orthogonal()
+			var term_pt: Vector2 = pp + perp_v * (t_k * pr) + to_star * (sqrt(maxf(0.0, 1.0 - t_k * t_k)) * pr * 0.18)
+			lit_pts.append(term_pt)
+		draw_colored_polygon(lit_pts, pcol)
+		# Bright specular crescent on starward limb
+		draw_arc(pp, pr * 0.94, sun_ang - 1.15, sun_ang + 1.15, 16, pcol.lightened(0.45), 1.4, true)
+		# Subtle outer silhouette ring
+		draw_arc(pp, pr, 0.0, TAU, 24, Color(pcol.r, pcol.g, pcol.b, 0.48), 1.0, true)
+		if bool(pd.get("primary", false)) or bool(pd.get("habitable", false)):
+			var atmo_tex: GradientTexture2D = CicWidgetsType.make_radial_glow_texture(Color(0.36, 0.84, 0.92, 0.0), Color(0.36, 0.84, 0.92, 0.22), Color(0.0, 0.0, 0.0, 0.0), 64)
+			var ar_p: float = pr * 1.45
+			draw_texture_rect(atmo_tex, Rect2(pp - Vector2(ar_p, ar_p), Vector2(ar_p * 2.0, ar_p * 2.0)), false)
 		if bool(pd.get("primary", false)):
-			draw_arc(pp, pr + 4.0, 0.0, TAU, 24, Color(accent_p.r, accent_p.g, accent_p.b, 0.55), 1.0, true)
+			draw_arc(pp, pr + 4.5, 0.0, TAU, 24, Color(accent_p.r, accent_p.g, accent_p.b, 0.55), 1.0, true)
 		if is_p_sel:
-			draw_arc(pp, pr + 7.0, 0.0, TAU, 24, accent_s, 1.8, true)
+			draw_arc(pp, pr + 7.5, 0.0, TAU, 24, accent_s, 1.8, true)
 		# Moons
 		var m_cnt := int(pd.get("moons", 0))
 		for m_i in range(m_cnt):
@@ -1258,7 +1320,12 @@ func _draw() -> void:
 			draw_circle(mp, 1.9, Color(0.84, 0.88, 0.92, 0.85))
 		var pl_lbl := str(pd.get("name", ""))
 		var is_prim_p: bool = bool(pd.get("primary", false))
-		draw_string(font_bold if (is_prim_p or is_p_sel) else font_reg, pp + Vector2(pr + 7.0, 4.0), pl_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 11 if is_prim_p else 10, txt_main if is_p_sel else txt_muted)
+		var pl_font: Font = font_bold if (is_prim_p or is_p_sel) else font_reg
+		var pl_sz: int = 11 if is_prim_p else 10
+		var pl_pos: Vector2 = pp + Vector2(pr + 7.0, 4.0)
+		var pl_w: float = pl_font.get_string_size(pl_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, pl_sz).x
+		draw_rect(Rect2(pl_pos.x - 3.0, pl_pos.y - float(pl_sz), pl_w + 6.0, float(pl_sz) + 4.0), Color(0.016, 0.040, 0.062, 0.74), true)
+		draw_string(pl_font, pl_pos, pl_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, pl_sz, txt_main if is_p_sel else txt_muted)
 
 	# 8. Orbital Installations (Shipyard, BuLog Depot, Fort, Claim Station, Discovered Pirate Base)
 	for inst_item in (orrery.get("installations", []) as Array):
@@ -1310,30 +1377,29 @@ func _draw() -> void:
 				if bool(pd_s.get("primary", false)) or bool(pd_s.get("habitable", false)):
 					var p_sc := _world_to_screen(SystemOrreryDataType.planet_pos_at(pd_s, anim_time))
 					var p_sr := FogOfWarType.PLANET_SENSOR_RADIUS * cam_zoom
-					draw_circle(p_sc, p_sr, Color(base_s_col.r, base_s_col.g, base_s_col.b, 0.028))
-					draw_arc(p_sc, p_sr, 0.0, TAU, 32, Color(base_s_col.r, base_s_col.g, base_s_col.b, 0.19), 1.0, true)
+					draw_arc(p_sc, p_sr, 0.0, TAU, 36, Color(base_s_col.r, base_s_col.g, base_s_col.b, 0.18), 1.0, true)
 			for inst_s in (orrery.get("installations", []) as Array):
 				var id_s: Dictionary = inst_s
 				var irad := FogOfWarType.installation_sensor_radius(str(id_s.get("kind", "")))
 				if irad > 0.0 and str(id_s.get("owner", "")) == sys_ow:
 					var i_sc := _world_to_screen(Vector2(id_s["pos"]))
 					var i_sr := irad * cam_zoom
-					draw_circle(i_sc, i_sr, Color(base_s_col.r, base_s_col.g, base_s_col.b, 0.025))
-					draw_arc(i_sc, i_sr, 0.0, TAU, 28, Color(base_s_col.r, base_s_col.g, base_s_col.b, 0.17), 1.0, true)
+					draw_arc(i_sc, i_sr, 0.0, TAU, 28, Color(base_s_col.r, base_s_col.g, base_s_col.b, 0.16), 1.0, true)
 			if not wh_node.is_empty():
 				var wh_sc := _world_to_screen(Vector2(wh_node["pos"]))
 				var wh_sr := FogOfWarType.WORMHOLE_SENSOR_RADIUS * cam_zoom
-				draw_circle(wh_sc, wh_sr, Color(0.96, 0.84, 0.42, 0.028))
-				draw_arc(wh_sc, wh_sr, 0.0, TAU, 28, Color(0.96, 0.84, 0.42, 0.20), 1.0, true)
+				draw_arc(wh_sc, wh_sr, 0.0, TAU, 28, Color(0.96, 0.84, 0.42, 0.18), 1.0, true)
 		var sats: Array = orrery.get("satellites", [])
 		for sat_item in sats:
 			var sat: Dictionary = sat_item
 			var sp_s := _world_to_screen(Vector2(sat["pos"]))
 			var pr_px := float(sat.get("ping_radius", 110.0)) * cam_zoom
 			var is_fouled := bool(sat.get("fouled", false)) or fouled_days > 0.01
-			var sat_col := Color(0.96, 0.42, 0.86, 0.95) if is_fouled else Color(0.28, 0.92, 0.88, 0.92)
-			draw_circle(sp_s, pr_px, Color(sat_col.r, sat_col.g, sat_col.b, 0.045 if not is_fouled else 0.035))
-			draw_arc(sp_s, pr_px, 0.0, TAU, 36, Color(sat_col.r, sat_col.g, sat_col.b, 0.24 if not is_fouled else 0.34), 1.0, true)
+			var sat_col := Color(0.96, 0.42, 0.86, 0.95) if is_fouled else Color(0.32, 0.84, 0.80, 0.90)
+			draw_arc(sp_s, pr_px, 0.0, TAU, 40, Color(sat_col.r, sat_col.g, sat_col.b, 0.28 if not is_fouled else 0.40), 1.0, true)
+			for qi_s in range(4):
+				var qd_s := Vector2.from_angle(float(qi_s) * PI * 0.5)
+				draw_line(sp_s + qd_s * (pr_px - 3.5), sp_s + qd_s * (pr_px + 3.5), Color(sat_col.r, sat_col.g, sat_col.b, 0.42), 1.0, true)
 			var p_phase := fmod(anim_time * (0.42 if not is_fouled else 0.95) + float(sat.get("phase", 0.0)), 1.0)
 			var wave_r := maxf(6.0, pr_px * p_phase)
 			var wave_a := (1.0 - p_phase) * (0.42 if not is_fouled else 0.55)
@@ -1560,7 +1626,13 @@ func _draw() -> void:
 			f_lbl += " [ORDERS INBOUND %.1fd]" % maxf(0.1, inb_days)
 		elif inb_kind == "courier":
 			f_lbl += " [COURIER INBOUND %.1fd]" % maxf(0.1, inb_days)
-		draw_string(font_bold, fp + Vector2(12.0, 4.0), f_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 11 if is_sel else 10, txt_main if is_sel else fcol)
+		var fl_sz: int = 11 if is_sel else 10
+		var fl_pos: Vector2 = fp + Vector2(12.0, -4.0)
+		var fl_w: float = font_bold.get_string_size(f_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, fl_sz).x
+		var fl_rect := Rect2(fl_pos.x - 4.0, fl_pos.y - float(fl_sz), fl_w + 8.0, float(fl_sz) + 4.0)
+		draw_rect(fl_rect, Color(0.016, 0.040, 0.062, 0.82), true)
+		draw_line(fl_rect.position, Vector2(fl_rect.position.x, fl_rect.end.y), fcol, 2.0)
+		draw_string(font_bold, fl_pos, f_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, fl_sz, txt_main if is_sel else fcol)
 
 
 # Build 176: Seamless miniature Orrery preview drawn directly on the Galaxy canvas as the player zooms in.
