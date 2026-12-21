@@ -1713,12 +1713,12 @@ func _draw_ship_turrets(s: Dictionary, sc: Vector2, facing: float, half_len: flo
 	var hull_fill := Color(0.22, 0.30, 0.36, 0.96) if not is_host else Color(0.36, 0.22, 0.20, 0.96)
 	var rim_col := Color(0.56, 0.88, 0.96, 0.92) if not is_host else Color(1.0, 0.56, 0.44, 0.92)
 	var barrel_col := Color(0.78, 0.92, 0.98, 0.95) if not is_host else Color(1.0, 0.78, 0.70, 0.95)
-	# 4 turret mounts: fore-port beam, fore-stbd beam, bow PD, stern PD
+	# 4 turret mounts tucked squarely onto hull beam & spine across all ship classes (DD..SD)
 	var mounts: Array = [
-		{"off": fwd * (half_len * 0.12) - right * (half_len * 0.24), "kind": "beam", "side": -1.0},
-		{"off": fwd * (half_len * 0.12) + right * (half_len * 0.24), "kind": "beam", "side": 1.0},
-		{"off": fwd * (half_len * 0.44), "kind": "pd", "side": 0.0},
-		{"off": -fwd * (half_len * 0.36), "kind": "pd", "side": 0.0},
+		{"off": fwd * (half_len * 0.14) - right * (half_len * 0.085), "kind": "beam", "side": -1.0},
+		{"off": fwd * (half_len * 0.14) + right * (half_len * 0.085), "kind": "beam", "side": 1.0},
+		{"off": fwd * (half_len * 0.38), "kind": "pd", "side": 0.0},
+		{"off": -fwd * (half_len * 0.30), "kind": "pd", "side": 0.0},
 	]
 	for mt_v in mounts:
 		var mt: Dictionary = mt_v

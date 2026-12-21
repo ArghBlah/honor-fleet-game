@@ -2224,10 +2224,10 @@ func refresh_orders_grid(incoming_count: int, is_cm_pause: bool) -> void:
 	if _orders_btns.has("point_def"):
 		var pd_btn: Button = _orders_btns["point_def"]
 		pd_btn.text = "POINT DEF (%d)" % incoming_count if incoming_count > 0 else "POINT DEF"
-	if is_cm_pause and not _pause_auto_opened:
+	if is_cm_pause and incoming_count > 0 and not _pause_auto_opened:
 		_pause_auto_opened = true
 		open_orders_drawer("point_def")
-	elif not is_cm_pause:
+	elif not is_cm_pause or incoming_count <= 0:
 		_pause_auto_opened = false
 	if _orders_btns.has("roll"):
 		var roll_btn: Button = _orders_btns["roll"]
