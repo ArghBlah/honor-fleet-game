@@ -4567,6 +4567,32 @@ func _refresh_inspector() -> void:
 						queue_redraw()
 					)
 					system_orbit_box.add_child(obtn)
+			# Build 265 tweak: Show ONI Last-Known Fleet Sightings (LKS) cleanly inside System Details
+			var oni_sys: Dictionary = OniSystemType.ensure_oni(state)
+			var lks_all: Dictionary = oni_sys.get("fleet_sightings", {}) as Dictionary
+			var lks_max_d: float = OniSystemType.sighting_max_age_days(state)
+			for lfid_k in lks_all.keys():
+				var lfid_s: String = str(lfid_k)
+				if not state.fleets.has(lfid_s):
+					continue
+				var lflt_d: Dictionary = state.fleets[lfid_s]
+				if FogOfWarType.is_fleet_visible_galaxy(state, state.player_faction, lflt_d):
+					continue
+				var lrec_d: Dictionary = lks_all[lfid_s] as Dictionary
+				if str(lrec_d.get("sys_id", "")) != selected_sys_id:
+					continue
+				var age_d: float = maxf(0.0, float(state.day_float) - float(lrec_d.get("last_seen_day", 0.0)))
+				if age_d > lks_max_d:
+					continue
+				var lfac_s: String = str(lrec_d.get("faction", ""))
+				var lf_short: String = str((StrategicStateType.FACTION_DEFS.get(lfac_s, {}) as Dictionary).get("short", "?"))
+				var lks_l := Label.new()
+				lks_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+				lks_l.text = "ONI LKS: [%s] %s · %d ships (~%d pwr) · %dd ago" % [lf_short, str(lrec_d.get("name", "Hostile")), int(lrec_d.get("ship_count", 0)), int(lrec_d.get("est_power", 0)), maxi(1, roundi(age_d))]
+				lks_l.add_theme_font_size_override("font_size", 11)
+				lks_l.add_theme_color_override("font_color", StrategicStateType.faction_color(lfac_s).lightened(0.25))
+				lks_l.tooltip_text = "Last-Known Fleet Sighting logged by ONI Recon Network (contact has since slipped back into Fog of War)."
+				system_orbit_box.add_child(lks_l)
 
 		# Column 3: Compact Zero-Scroll Admiralty Orders & Contextual Actions
 		if inspector_actions_box != null:
@@ -5560,10 +5586,10 @@ func _draw() -> void:
 				draw_string(font_bold, Vector2(pr_f.position.x, pr_f.position.y + 10.5), f_pill_txt, HORIZONTAL_ALIGNMENT_CENTER, pw, pill_sz, Color(0.90, 0.96, 0.98, 0.96))
 			else:
 				draw_string(font, fp + Vector2(9.0, 4.0), f_pill_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, GameSettingsType.scaled_px(10), fcol)
-	# Build 264: Last-Known Fleet Sighting (LKS) ghost pips for recently spotted enemy fleets now in Fog of War
+	# Build 265 tweak: Clean, uncluttered Last-Known Fleet Sighting (LKS) diamond badge per system (full details in System panel on click)
 	var lks_dict: Dictionary = oni_d.get("fleet_sightings", {}) as Dictionary
 	var lks_max_age: float = OniSystemType.sighting_max_age_days(state)
-	var lks_slot_by_sys: Dictionary = {}
+	var lks_best_by_sys: Dictionary = {}
 	for lfid_raw in lks_dict.keys():
 		var lfid: String = str(lfid_raw)
 		if not state.fleets.has(lfid):
@@ -5578,15 +5604,21 @@ func _draw() -> void:
 		var age_f: float = maxf(0.0, float(state.day_float) - float(lrec.get("last_seen_day", 0.0)))
 		if age_f > lks_max_age:
 			continue
-		var fade: float = clampf(1.0 - (age_f / maxf(1.0, lks_max_age)) * 0.72, 0.25, 0.85)
-		var slot_i: int = int(lks_slot_by_sys.get(lsid, 0))
-		lks_slot_by_sys[lsid] = slot_i + 1
-		var sp_g: Vector2 = _world_to_screen(Vector2((state.systems[lsid] as Dictionary)["pos"])) + Vector2(-24.0, 14.0 + float(slot_i) * 14.0)
-		var lcol: Color = StrategicStateType.faction_color(str(lrec.get("faction", "")))
-		lcol.a = fade
-		var dia := PackedVector2Array([sp_g + Vector2(0.0, -5.0), sp_g + Vector2(5.0, 0.0), sp_g + Vector2(0.0, 5.0), sp_g + Vector2(-5.0, 0.0), sp_g + Vector2(0.0, -5.0)])
-		draw_polyline(dia, lcol, 1.3)
-		draw_string(font, sp_g + Vector2(8.0, 3.5), "?%d [%dd]" % [int(lrec.get("ship_count", 0)), maxi(1, roundi(age_f))], HORIZONTAL_ALIGNMENT_LEFT, -1, GameSettingsType.scaled_px(8), lcol)
+		if not lks_best_by_sys.has(lsid) or age_f < float((lks_best_by_sys[lsid] as Dictionary)["age"]):
+			lks_best_by_sys[lsid] = {"faction": str(lrec.get("faction", "")), "age": age_f}
+	for lsid_k in lks_best_by_sys.keys():
+		var lsid_s: String = str(lsid_k)
+		var linfo: Dictionary = lks_best_by_sys[lsid_s] as Dictionary
+		var age_b: float = float(linfo["age"])
+		var alpha_b: float = clampf(1.0 - (age_b / maxf(1.0, lks_max_age)) * 0.50, 0.45, 0.95)
+		var sp_g: Vector2 = _world_to_screen(Vector2((state.systems[lsid_s] as Dictionary)["pos"])) + Vector2(-20.0, -10.0)
+		var lcol: Color = StrategicStateType.faction_color(str(linfo["faction"])).lightened(0.20)
+		lcol.a = alpha_b
+		var dia_fill := PackedVector2Array([sp_g + Vector2(0.0, -6.5), sp_g + Vector2(6.5, 0.0), sp_g + Vector2(0.0, 6.5), sp_g + Vector2(-6.5, 0.0)])
+		var dia_out := PackedVector2Array([sp_g + Vector2(0.0, -6.5), sp_g + Vector2(6.5, 0.0), sp_g + Vector2(0.0, 6.5), sp_g + Vector2(-6.5, 0.0), sp_g + Vector2(0.0, -6.5)])
+		draw_colored_polygon(dia_fill, Color(0.03, 0.05, 0.09, 0.92 * alpha_b))
+		draw_polyline(dia_out, lcol, 1.8)
+		draw_string(font_bold, sp_g + Vector2(-3.0, 3.5), "?", HORIZONTAL_ALIGNMENT_LEFT, -1, GameSettingsType.scaled_px(9), lcol)
 	# Build 203: Physical Messenger Boats moving on the 4X Galaxy Map
 	var pending_couriers: Array = oni_d.get("pending_couriers", []) as Array
 	for cr_v in pending_couriers:

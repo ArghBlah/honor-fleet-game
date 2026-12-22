@@ -233,7 +233,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "264"
+const BUILD_LABEL := "265"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -652,6 +652,7 @@ var ai_ping_answers: Array = [] # [due time, enemy ship id, where the heard ping
 var sat_btn: Button
 var silent_btn: Button
 var ew_mode_option: OptionButton
+var decoy_mode_option: OptionButton
 var ai_last_seen := {}          # friendly ship id -> [position, velocity, game time] when the enemy last held it
 var ai_search_point = null      # where the enemy expects your fleet before it has ever seen it (Vector2 or null)
 var initial_bearing_intel: Dictionary = {}   # Build 232: intel bearing cone shown when starting out of sensor contact

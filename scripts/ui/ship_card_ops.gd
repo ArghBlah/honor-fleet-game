@@ -292,6 +292,12 @@ func _ship_chips(sh: Dictionary) -> Array:
 		chips.append({"text": "EW: JAMMING", "kind": "good" if not bool(g._is_hostile(sh)) else "warn"})
 	elif ewm == "burn_through" and (not bool(g._is_hostile(sh)) or int(g._id_stage(sh)) >= 2):
 		chips.append({"text": "EW: BURN-THRU", "kind": "info"})
+	if not bool(g._is_hostile(sh)):
+		var dec_m: String = DefenseResolverType.decoy_mode(sh)
+		if dec_m == "heavy":
+			chips.append({"text": "DECOY: HVY", "kind": "info"})
+		elif dec_m == "hold":
+			chips.append({"text": "DECOY: HOLD", "kind": "warn"})
 	if bool(g._is_tired(sh)) and not bool(g._is_hostile(sh)):
 		chips.append({"text": "TIRED", "kind": "warn"})
 	var aw_chip: String = str(sh.get("auto_wedge", "manual"))
@@ -688,7 +694,7 @@ func _ship_card_sig(sh: Dictionary) -> String:
 		str(sh.get("auto_wedge", "manual")), str(g._group_badge(sh)),
 		1 if bool(sh.get("coast", false)) else 0, 1 if bool(sh.get("overthrust", false)) else 0,
 		EngineeringOpsType.DC_PRIORITIES.find(EngineeringOpsType.dc_priority(sh)) * 16 + (sh.get("jury_rigs", []) as Array).size(), int(sh.get("formation_id", 0)),
-		SilentRunningType.mode(sh), StealthType.mode(sh) + "|" + DefenseResolverType.ew_mode(sh),
+		SilentRunningType.mode(sh), StealthType.mode(sh) + "|" + DefenseResolverType.ew_mode(sh) + "|" + DefenseResolverType.decoy_mode(sh),
 		int(sh.get("craft_left", 0)), (g.boarding_craft as Array).size(),
 		int(sw_lost.get("port", 0)), int(sw_lost.get("starboard", 0)), pd_lost_tot,
 		int(sh.get("pods_left", 0)), int(sh.get("pod_roll_rate", 0)),
@@ -1017,6 +1023,11 @@ func _update_status() -> void:
 		if ew_idx >= 0 and g.ew_mode_option.selected != ew_idx:
 			g.ew_mode_option.select(ew_idx)
 		g.ew_mode_option.disabled = rep_mode or st != "plan" or not bool(active_f.get("alive", false))
+	if g.decoy_mode_option != null:
+		var dec_idx: int = DefenseResolverType.DECOY_MODES.find(DefenseResolverType.decoy_mode(active_f))
+		if dec_idx >= 0 and g.decoy_mode_option.selected != dec_idx:
+			g.decoy_mode_option.select(dec_idx)
+		g.decoy_mode_option.disabled = rep_mode or st != "plan" or not bool(active_f.get("alive", false))
 	if g.formation_option != null:
 		var form: Dictionary = g._formation_of(active_f)
 		var form_index: int = 0

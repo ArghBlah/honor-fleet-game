@@ -97,11 +97,42 @@ func _set_ew_mode(mode: String) -> void:
 		var lbl: String = DefenseResolverType.ew_mode_label(norm)
 		var effect: String = "baseline ECM, MQL, sensors, and signature."
 		if norm == "jamming":
-			effect = "+2 ECM, +1 outgoing MQL, -15% passive sensor range, +45% emission signature."
+			effect = "+2 ECM (+1 umbrella to allies within 6 hx), +1 outgoing MQL, -15% passive sensor range, +45% emission signature."
 		elif norm == "burn_through":
-			effect = "+30% sensor range, -1 outgoing MQL, -0.4s Auto-CM lock, -1 ECM, +55% emission signature."
+			effect = "+30% sensor range, -1 outgoing MQL, -0.4s Auto-CM lock, -1 ECM punch vs enemy active jamming, -1 own ECM, +55% signature."
 		g._log("[color=#74d8ff]EW MODE (%s): %s switched to %s — %s[/color]" % [
 			lbl, g._ship_names(changed), lbl, effect])
+	g._update_status()
+	g.queue_redraw()
+
+
+func _set_decoy_mode(mode: String) -> void:
+	if g.replay_mode or g.state != "plan":
+		return
+	var norm: String = mode.strip_edges().to_lower()
+	if not DefenseResolverType.DECOY_MODES.has(norm):
+		norm = "auto"
+	var changed: Array = []
+	for sh in g._posture_ships():
+		var ship: Dictionary = sh as Dictionary
+		if not bool(ship.get("alive", false)):
+			continue
+		if DefenseResolverType.decoy_mode(ship) == norm:
+			continue
+		ship["decoy_mode"] = norm
+		changed.append(ship)
+		g._record_event("decoy_mode", {"ship_id": str(ship["id"]), "mode": norm})
+	if not changed.is_empty():
+		var lbl: String = "Auto (4+)"
+		var effect: String = "deploys decoys automatically against incoming salvos of 4+ missiles."
+		if norm == "heavy":
+			lbl = "Heavy Only (10+)"
+			effect = "conserves decoys for heavy salvos of 10+ missiles."
+		elif norm == "hold":
+			lbl = "Hold Fire"
+			effect = "holds all decoys in reserve until re-authorized."
+		g._log("[color=#74d8ff]DECOY DOCTRINE (%s): %s — %s[/color]" % [
+			lbl, g._ship_names(changed), effect])
 	g._update_status()
 	g.queue_redraw()
 

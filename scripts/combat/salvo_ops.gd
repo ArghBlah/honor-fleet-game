@@ -787,7 +787,7 @@ func _resolve_salvo(m: Dictionary) -> void:
 	# Build 89: a dark ship (or one whose defences aren't back yet) has no ECM, decoys or point defense.
 	if not StealthType.defenses_on(target, g.game_time):
 		surprised = true
-	var ecm_result: Dictionary = {"kills": 0} if surprised else _fire_ecm(target, n, mql, from_point)
+	var ecm_result: Dictionary = {"kills": 0} if surprised else _fire_ecm(target, n, mql, from_point, m.get("shooter", {}) as Dictionary)
 	var ecm: int = int(ecm_result["kills"])
 	n -= ecm
 	# Countermissiles are resolved in flight by _step_cms(). Do not apply the
@@ -872,11 +872,15 @@ func _resolve_salvo(m: Dictionary) -> void:
 	m["dead"] = true
 
 
-func _fire_ecm(ship: Dictionary, missiles_n: int, mql: int, from_point = null) -> Dictionary:
+func _fire_ecm(ship: Dictionary, missiles_n: int, mql: int, from_point = null, shooter: Dictionary = {}) -> Dictionary:
 	var tech_ecm: int = int((ship.get("strategic_tech", {}) as Dictionary).get("ecm_mod", 0))
 	var ew_foul_ecm: int = MissileTypesType.EW_FOUL_ECM_PENALTY if g._sensors_fouled(ship) else 0
 	var ew_mode_ecm: int = DefenseResolverType.ew_ecm_mod(ship)
-	var result: Dictionary = DefenseResolverType.resolve_ecm(ship, missiles_n, mql, g.game_time, g.ecm_rows, g.damage_rng, from_point, g._grade(ship, "EWO"), g._alert_mod(ship), g.ECM_COOLDOWN, g.DECOY_MIN_SALVO, OfficerTraitsType.ewo_ecm_mod(ship) + tech_ecm + ew_foul_ecm + ew_mode_ecm)
+	var allies: Array = g._allies_of(ship)
+	var umbrella_ecm: int = DefenseResolverType.ew_umbrella_ecm_bonus(ship, allies)
+	var burn_punch: int = -1 if (not shooter.is_empty() and bool(shooter.get("alive", false)) and DefenseResolverType.ew_mode(shooter) == "burn_through" and (DefenseResolverType.ew_mode(ship) == "jamming" or umbrella_ecm > 0)) else 0
+	var decoy_min: int = DefenseResolverType.decoy_min_salvo_for(ship, int(g.DECOY_MIN_SALVO))
+	var result: Dictionary = DefenseResolverType.resolve_ecm(ship, missiles_n, mql, g.game_time, g.ecm_rows, g.damage_rng, from_point, g._grade(ship, "EWO"), g._alert_mod(ship), g.ECM_COOLDOWN, decoy_min, OfficerTraitsType.ewo_ecm_mod(ship) + tech_ecm + ew_foul_ecm + ew_mode_ecm + umbrella_ecm + burn_punch)
 	if float(result["busy_remaining"]) > 0.0:
 		g._log("%s ECM is processing another salvo; %.1f s until ready." % [g._shown_name(ship), float(result["busy_remaining"])])
 		return {"kills": 0, "strength": 0, "fired": false}
@@ -902,6 +906,10 @@ func _fire_ecm(ship: Dictionary, missiles_n: int, mql: int, from_point = null) -
 	var foul_note: String = " [EW fouled %d]" % ew_foul_ecm if (ew_foul_ecm < 0 and str(result["side"]) != "wedge") else ""
 	if ew_mode_ecm != 0 and str(result["side"]) != "wedge":
 		foul_note += " [EW Jam +%d]" % ew_mode_ecm if ew_mode_ecm > 0 else " [Burn-Thru %d]" % ew_mode_ecm
+	if umbrella_ecm > 0 and str(result["side"]) != "wedge":
+		foul_note += " [Escort Jam +%d]" % umbrella_ecm
+	if burn_punch < 0 and str(result["side"]) != "wedge":
+		foul_note += " [Burn-Thru Punch -1]"
 	g._log("%s ECM engages at %s; %d missiles defeated.%s" % [
 		g._shown_name(ship), "the wedge (+12)" if str(result["side"]) == "wedge" else "strength %d%s%s" % [strength, sat_note, foul_note], kills, decoy_note])
 	return {"kills": kills, "strength": strength, "fired": true}

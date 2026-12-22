@@ -1751,6 +1751,15 @@ func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font, lag_s: float
 				g.draw_arc(sc, ew_r, ea0, ea0 + 0.75, 10, ej_col, 1.6)
 			if not bool(g._sensors_fouled(s)):
 				g.draw_string(font, sc + Vector2(12, 32.0), "JAM +2", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(1.0, 0.78, 0.34, 0.92))
+			if not is_host and (sel_ship == ship_key or is_hov_s):
+				var umb_px: float = DefenseResolverType.EW_UMBRELLA_RANGE * l_px
+				if umb_px >= 18.0 and umb_px <= 2600.0:
+					var umb_col := Color(1.0, 0.74, 0.26, 0.38)
+					var umb_segs: int = 28
+					for ui in range(umb_segs):
+						var ua0: float = float(ui) * (TAU / float(umb_segs))
+						g.draw_arc(sc, umb_px, ua0, ua0 + (TAU / float(umb_segs)) * 0.52, 4, umb_col, 1.35)
+					g.draw_string(font, sc + Vector2(-umb_px * 0.68, -umb_px * 0.68), "JAM UMBRELLA +1 ECM (%d)" % int(DefenseResolverType.EW_UMBRELLA_RANGE), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(1.0, 0.80, 0.38, 0.86))
 		elif ewm == "burn_through":
 			var eb_col := Color(0.32, 0.90, 1.0, 0.76)
 			for ebi in range(2):
@@ -1758,6 +1767,13 @@ func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font, lag_s: float
 				g.draw_arc(sc, ew_r + 1.0, eb0, eb0 + 1.05, 12, eb_col, 1.6)
 			if not bool(g._sensors_fouled(s)):
 				g.draw_string(font, sc + Vector2(12, 32.0), "BURN", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.45, 0.94, 1.0, 0.92))
+	if not is_host:
+		var dmode_map: String = DefenseResolverType.decoy_mode(s)
+		if dmode_map != "auto":
+			var dec_tag: String = "DEC:HVY" if dmode_map == "heavy" else "DEC:HOLD"
+			var dec_col := Color(0.54, 0.88, 1.0, 0.88) if dmode_map == "heavy" else Color(1.0, 0.72, 0.32, 0.90)
+			var dec_y: float = 44.0 if (ewm != "passive" or bool(g._sensors_fouled(s))) else 32.0
+			g.draw_string(font, sc + Vector2(12, dec_y), dec_tag, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, dec_col)
 	# Build 257: Contextual Flagship Command Aura ring (when flagship selected/hovered) & active Command Moment badge.
 	if not is_host:
 		var faura_d: Dictionary = g._flagship_aura_for(s)

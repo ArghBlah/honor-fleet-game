@@ -11,6 +11,8 @@ const CM_COOLDOWN := 2.0
 const CM_PER_ARRAY := 20        # HOUSE: countermissiles used by a full (100%) array per salvo
 const DECOY_MIN_SALVO := 4      # HOUSE: decoys are spent automatically on salvos at least this big
 const ESCORT_PD_RANGE := 3.0    # HOUSE: escorts share PD within this many hexes (book: adjacent, C5.143)
+const EW_UMBRELLA_RANGE := 6.0  # Build 265: Active Jamming projects +1 cooperative ECM within 6 hexes
+const DECOY_MODES := ["auto", "heavy", "hold"]
 
 # Share of the array (%) a posture commits, by salvo size: [up to 4, 5-10, more than 10].
 const CM_POSTURES := {
@@ -102,6 +104,35 @@ static func ew_signature_mult(ship: Dictionary) -> float:
 static func ew_cm_lock_mod(ship: Dictionary) -> float:
 	var d: Dictionary = EW_MODE_DEFS.get(ew_mode(ship), EW_MODE_DEFS["passive"]) as Dictionary
 	return float(d.get("cm_lock_mod", 0.0))
+
+
+static func decoy_mode(ship: Dictionary) -> String:
+	var m: String = str(ship.get("decoy_mode", "auto"))
+	return m if m in DECOY_MODES else "auto"
+
+
+static func decoy_min_salvo_for(ship: Dictionary, default_min: int = DECOY_MIN_SALVO) -> int:
+	var m: String = decoy_mode(ship)
+	if m == "hold":
+		return 9999
+	if m == "heavy":
+		return 10
+	return default_min
+
+
+static func ew_umbrella_ecm_bonus(ship: Dictionary, allies: Array) -> int:
+	if ship.is_empty() or not bool(ship.get("alive", false)):
+		return 0
+	var sid: String = str(ship.get("id", ""))
+	var pos: Vector2 = Vector2(ship.get("pos", Vector2.ZERO))
+	var r2: float = EW_UMBRELLA_RANGE * EW_UMBRELLA_RANGE
+	for a_raw in allies:
+		var a: Dictionary = a_raw as Dictionary
+		if str(a.get("id", "")) == sid or not bool(a.get("alive", false)):
+			continue
+		if ew_mode(a) == "jamming" and Vector2(a.get("pos", Vector2.ZERO)).distance_squared_to(pos) <= r2:
+			return 1
+	return 0
 
 
 static func parse_fraction(s: String) -> float:
