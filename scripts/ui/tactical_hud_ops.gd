@@ -513,6 +513,22 @@ func _build_ui() -> void:
 	g.spread_spin.tooltip_text = "When a linked group fires together (Fire or Manual Fire), it spreads its missiles so each target gets about enough to destroy it, aiming to destroy at least this share of the enemy ships it can see.\nYour chosen target is always engaged first. A target too tough for one ship takes as many ships as it needs; one the whole group can't destroy takes everyone.\n0% = everyone fires on the chosen target."
 	_option_item(opt_fleet, "spread", "Spread fire", CMD_WEAPONS_COL, g.spread_spin)
 
+	# Build 263: Target Priority Doctrine selector for squadron fire distribution.
+	g.fire_priority_option = OptionButton.new()
+	g.fire_priority_option.add_item("Balanced")
+	g.fire_priority_option.add_item("Capital Killers")
+	g.fire_priority_option.add_item("Finish Wounded")
+	g.fire_priority_option.add_item("Screen Clear")
+	_style_option(g.fire_priority_option, CMD_WEAPONS_COL)
+	g.fire_priority_option.tooltip_text = "Target Priority Doctrine when spreading squadron fire:\nBalanced: wounded + high-threat mix.\nCapital Killers: prioritize heaviest enemy tube counts.\nFinish Wounded: concentrate on already-damaged hulls.\nScreen Clear: sweep lighter escorts and flankers first."
+	g.fire_priority_option.item_selected.connect(func(idx: int) -> void:
+		var modes := ["balanced", "capitals", "cripple", "screen"]
+		g.fire_priority_mode = modes[clampi(idx, 0, modes.size() - 1)]
+		g._log("[color=#80f0ff]Fire-Control Doctrine set: %s.[/color]" % g.fire_priority_option.get_item_text(idx))
+		g._update_status()
+	)
+	_option_item(opt_fleet, "salvo", "Priority", CMD_WEAPONS_COL, g.fire_priority_option)
+
 	g.cm_reserve_spin = SpinBox.new()
 	g.cm_reserve_spin.min_value = 0
 	g.cm_reserve_spin.max_value = 200

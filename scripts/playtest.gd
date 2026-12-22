@@ -233,7 +233,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "262"
+const BUILD_LABEL := "263"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -322,6 +322,8 @@ var ship_index: Dictionary = {}
 var player_target_id := ""      # the enemy ship friendly orders aim at (click an enemy to change it)
 var commander_plan := {}        # last enemy fleet commander decision (FleetCommander.plan)
 var spread_spin: SpinBox        # Build 68: share of the enemy group a group volley aims to destroy
+var fire_priority_option: OptionButton   # Build 263: Target Priority Doctrine selector
+var fire_priority_mode: String = "balanced"
 var hit_damage_sum := 0.0       # Build 68: hull damage done by penetrating missile hits so far...
 var hit_damage_count := 0       # ...and how many hits, so the fire planner learns what a hit is worth
 var ai_spread_note := ""        # last enemy fire spread logged (logged again only when it changes)
@@ -6800,19 +6802,85 @@ func _through_fraction(shooter: Dictionary, target: Dictionary, salvo_size: int)
 	return clampf(float(e["hits"]) / float(n), 0.0, 1.0)
 
 
-# Who is engaged first: the chosen target, then (like the enemy commander) hurt ships, then the
-# biggest threats, nearer ones breaking ties.
-func _fire_priority(target: Dictionary, chosen_id: String, centre: Vector2, most_tubes: int) -> float:
+# Build 263: Broadside Fire-Control readiness & penetration telemetry for the active tracked target.
+func _broadside_fc_summary(target: Dictionary) -> Dictionary:
+	var out: Dictionary = {"bearing_tubes": 0, "total_tubes": 0, "ships_bearing": 0, "ships_total": 0, "planned_msl": 0, "est_hits": 0, "sync_tag": "SYNC", "eta_s": 0.0, "synchronized": false}
+	if target.is_empty() or not bool(target.get("alive", false)):
+		return out
+	var entries: Array = _launch_group_ships()
+	if entries.is_empty():
+		return out
+	var sync_idx: int = sync_mode_option.selected if sync_mode_option != null else 0
+	var sync_tag: String = "ToT" if sync_idx == 1 else ("LINK" if sync_idx == 2 else "SYNC")
+	var bearing_tot: int = 0
+	var tubes_tot: int = 0
+	var ships_bear: int = 0
+	var planned_cap: int = 0
+	var launch_t: float = float(time_slider.value) if time_slider != null else 0.0
+	var per_ship_cap: Array = []
+	for e_raw in entries:
+		var ed: Dictionary = e_raw as Dictionary
+		var sh: Dictionary = ed["ship"] as Dictionary
+		var tb: Dictionary = _tubes_bearing(sh, target, float(sh.get("facing", 0.0)))
+		var bc: int = int(tb.get("count", 0))
+		var tc: int = int(tb.get("total", 0))
+		bearing_tot += bc
+		tubes_tot += tc
+		if bc > 0:
+			ships_bear += 1
+		var cap_s: int = _ship_launch_capacity_at(sh, launch_t)
+		planned_cap += cap_s
+		per_ship_cap.append({"ship": sh, "cap": cap_s})
+	var req_n: int = int(launch_spin.value) if launch_spin != null else planned_cap
+	var total_msl: int = mini(req_n, planned_cap)
+	var est_hits_sum: int = 0
+	var rem: int = total_msl
+	var max_eta: float = 0.0
+	for item_raw in per_ship_cap:
+		var item: Dictionary = item_raw as Dictionary
+		var sh2: Dictionary = item["ship"] as Dictionary
+		var c2: int = int(item["cap"])
+		if rem <= 0 or c2 <= 0:
+			continue
+		var share_n: int = mini(rem, c2)
+		rem -= share_n
+		var est: Dictionary = _estimate(sh2, target, share_n)
+		est_hits_sum += int(est.get("hits", 0))
+		var dist_h: float = Vector2(sh2["pos"]).distance_to(Vector2(target["pos"]))
+		max_eta = maxf(max_eta, launch_t + dist_h / MISSILE_SPEED)
+	if sync_idx == 1 and impact_delay_spin != null:
+		max_eta = float(impact_delay_spin.value)
+	out["bearing_tubes"] = bearing_tot
+	out["total_tubes"] = tubes_tot
+	out["ships_bearing"] = ships_bear
+	out["ships_total"] = entries.size()
+	out["planned_msl"] = total_msl
+	out["est_hits"] = est_hits_sum
+	out["sync_tag"] = sync_tag
+	out["eta_s"] = max_eta
+	out["synchronized"] = (sync_idx in [1, 2]) and entries.size() >= 2
+	return out
+
+
+# Who is engaged first: the chosen target, then doctrine-weighted threat / damage / range.
+func _fire_priority(target: Dictionary, chosen_id: String, centre: Vector2, most_tubes: int, mode: String = "balanced") -> float:
 	if str(target["id"]) == chosen_id:
 		return 1000.0
 	var hurt := 1.0 - _apparent_health(target)
 	var threat := _apparent_threat(target) / float(maxi(1, most_tubes))
-	return hurt * 3.0 + threat * 1.5 - Vector2(target["pos"]).distance_to(centre) / 200.0
+	var dist_pen := Vector2(target["pos"]).distance_to(centre) / 200.0
+	if mode == "capitals":
+		return threat * 3.6 + hurt * 1.0 - dist_pen
+	elif mode == "cripple":
+		return hurt * 5.0 + threat * 0.8 - dist_pen
+	elif mode == "screen":
+		return (1.0 - threat) * 3.2 + hurt * 1.4 - dist_pen * 1.4
+	return hurt * 3.0 + threat * 1.5 - dist_pen
 
 
 # Spread a volley. volley: [{"ship": Dictionary, "missiles": int}]; candidates: enemy ships that may
 # be fired on. Returns {ship_id: target_id}; {} when there is nothing to spread.
-func _spread_fire(volley: Array, candidates: Array, chosen: Dictionary, share: float) -> Dictionary:
+func _spread_fire(volley: Array, candidates: Array, chosen: Dictionary, share: float, mode: String = "balanced") -> Dictionary:
 	if volley.size() < 2 or candidates.is_empty():
 		return {}
 	var chosen_id := str(chosen.get("id", ""))
@@ -6841,7 +6909,7 @@ func _spread_fire(volley: Array, candidates: Array, chosen: Dictionary, share: f
 			through["%s|%s" % [sh["id"], t["id"]]] = _through_fraction(sh, t, int(v["missiles"]))
 	var targets: Array = []
 	for t in candidates:
-		targets.append({"id": str(t["id"]), "need": _hits_to_destroy(t, size_avg), "priority": _fire_priority(t, chosen_id, centre, most_tubes)})
+		targets.append({"id": str(t["id"]), "need": _hits_to_destroy(t, size_avg), "priority": _fire_priority(t, chosen_id, centre, most_tubes, mode)})
 	return FireDistributionType.plan(shooters, targets, through, share)
 
 
@@ -6854,7 +6922,7 @@ func _spread_player_fire(volley: Array, chosen: Dictionary) -> Dictionary:
 	for e in hostiles:
 		if bool(e["alive"]) and contact_manager.is_currently_detected("friendly", str(e["id"])) and not _boarders_aboard(e, "friendly"):
 			known.append(e)
-	var plan := _spread_fire(volley, known, chosen, share)
+	var plan := _spread_fire(volley, known, chosen, share, fire_priority_mode)
 	if FireDistributionType.targets_engaged(plan) > 1:
 		var by_target := {}
 		for sid in plan.keys():

@@ -902,6 +902,28 @@ func _draw_move_orders(mid_world: Vector2, mid_screen: Vector2, px: float, font:
 		g._draw_move_marker(m_start, drag.angle(), dragged, prev_col)
 		if dragged:
 			g.draw_dashed_line(m_start, m_end, Color(prev_col, 0.65), 1.0, 5.0)
+	# Build 263: Broadside Fire-Control Readiness & ToT Penetration Callout on active tracked target.
+	if str(g.state) == "plan" and not f_aiming and not b_aiming and not bool(g.probe_aiming):
+		var act_f: Dictionary = g._active_friendly()
+		if not act_f.is_empty() and bool(act_f.get("alive", false)):
+			var fc_tgt: Dictionary = g._target_of(act_f)
+			if not fc_tgt.is_empty() and bool(fc_tgt.get("alive", false)) and bool(g._ship_holds(act_f, fc_tgt)):
+				var fc: Dictionary = g._broadside_fc_summary(fc_tgt)
+				var p_msl: int = int(fc.get("planned_msl", 0))
+				if p_msl > 0:
+					var tgt_sc: Vector2 = mid_screen + (Vector2(fc_tgt["pos"]) - mid_world) * px
+					var est_h: int = int(fc.get("est_hits", 0))
+					var b_t: int = int(fc.get("bearing_tubes", 0))
+					var tot_t: int = int(fc.get("total_tubes", 0))
+					var s_tag: String = str(fc.get("sync_tag", "SYNC"))
+					var eta_v: float = float(fc.get("eta_s", 0.0))
+					var is_sync: bool = bool(fc.get("synchronized", false))
+					var fc_col: Color = Color(0.45, 1.0, 0.78, 0.92) if est_h >= 4 else (Color(1.0, 0.84, 0.36, 0.92) if est_h >= 1 else Color(1.0, 0.52, 0.45, 0.88))
+					if is_sync:
+						g.draw_arc(tgt_sc, 22.0, 0.0, TAU, 28, Color(0.48, 0.94, 1.0, 0.55), 1.5, true)
+					var hit_txt: String = "~%d leakers" % est_h if est_h > 0 else "PD HEAVY (~0 leakers)"
+					var fc_txt: String = "FC [%s T+%.0fs] · %d/%d tubes · %d msl -> %s" % [s_tag, eta_v, b_t, tot_t, p_msl, hit_txt]
+					g.draw_string(font, tgt_sc + Vector2(14, 24), fc_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, fc_col)
 
 
 func _draw_ping(p: Dictionary, mid_world: Vector2, mid_screen: Vector2, px: float, font: Font) -> void:

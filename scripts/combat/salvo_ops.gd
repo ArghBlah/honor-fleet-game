@@ -798,7 +798,29 @@ func _resolve_salvo(m: Dictionary) -> void:
 		var to_tgt: Vector2 = Vector2(target.get("pos", Vector2.ZERO)) - Vector2(from_point)
 		if to_tgt.length_squared() > 0.01:
 			pd_closing = maxf(0.0, -Vector2(target.get("vel", Vector2.ZERO)).dot(to_tgt.normalized()))
-	var pd_result: Dictionary = {"kills": 0} if surprised else _fire_point_defense(target, n, mql, on_wedge, from_point, false, 1.0, pd_closing)
+	# Build 263: Simultaneous Time-on-Target (ToT) PD Saturation — overlapping waves within 2.0s swamp defender PD.
+	var pd_sat_scale: float = 1.0
+	if not surprised and not bool(m.get("probe", false)) and n > 0:
+		var raw_hits: Array = target.get("_tot_hits", []) as Array
+		var recent_hits: Array = []
+		var now_t: float = float(g.game_time)
+		for ht_raw in raw_hits:
+			var ht: float = float(ht_raw)
+			if now_t - ht <= 2.0:
+				recent_hits.append(ht)
+		var prior_waves: int = recent_hits.size()
+		recent_hits.append(now_t)
+		target["_tot_hits"] = recent_hits
+		if prior_waves >= 1:
+			pd_sat_scale = maxf(0.55, 1.0 - 0.15 * float(prior_waves))
+			if prior_waves >= 2:
+				mql = maxi(1, mql - 1)
+			var sat_pct: int = roundi((1.0 - pd_sat_scale) * 100.0)
+			var is_friendly_wave: bool = not g._is_hostile_salvo(m)
+			var sat_col: String = "#7cf0ff" if is_friendly_wave else "#ff9966"
+			g._log("[color=%s]ToT SATURATION (Wave %d): %s's point defense overloaded (-%d%% PD%s)![/color]" % [
+				sat_col, prior_waves + 1, g._shown_name(target), sat_pct, ", -1 MQL" if prior_waves >= 2 else ""])
+	var pd_result: Dictionary = {"kills": 0} if surprised else _fire_point_defense(target, n, mql, on_wedge, from_point, false, pd_sat_scale, pd_closing)
 	var pd: int = int(pd_result["kills"])
 	n -= pd
 	var escort_pd: int = 0
