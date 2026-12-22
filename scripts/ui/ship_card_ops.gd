@@ -312,7 +312,12 @@ func _ship_chips(sh: Dictionary) -> Array:
 		chips.append({"text": "AUTO-WEDGE %s" % aw_chip.substr(0, 3).to_upper(), "kind": "info"})
 	var so_chip: String = str(sh.get("standing_order", "none"))
 	if so_chip != "none" and not bool(g._is_hostile(sh)):
-		chips.append({"text": "ORDER: %s" % so_chip.to_upper(), "kind": "good"})
+		if so_chip == "screen":
+			var scr_ward: Dictionary = g._escort_partner(sh)
+			var ward_lbl: String = str(scr_ward.get("name", "FLAG")).to_upper() if not scr_ward.is_empty() else "FLAG"
+			chips.append({"text": "SCRN: %s" % ward_lbl, "kind": "good"})
+		else:
+			chips.append({"text": "ORDER: %s" % so_chip.to_upper(), "kind": "good"})
 	if bool(sh.get("ai_withdraw", false)):
 		chips.append({"text": "WITHDRAWING", "kind": "warn"})
 	var form: Dictionary = g._formation_of(sh)

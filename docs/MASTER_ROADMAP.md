@@ -1,6 +1,6 @@
 # *Honor of the Fleet* — Master Development Roadmap (Builds 268–282)
 
-*Last Updated: 2026-12-22 (Current Live Build: **Build 276**)*  
+*Last Updated: 2026-12-22 (Current Live Build: **Build 277**)*  
 *Canonical References: `docs/HONORVERSE_LORE_BIBLE.md` · `docs/HONORVERSE_CANON_ROADMAP.md`*
 
 ### Standing Architecture & Repo Rules
@@ -64,7 +64,7 @@
 - **Build 276 — Phase C4-A (Part 2): Q-Ship & Light Cruiser Canon Scenarios (2 Battles)** *(Completed — Build 276)*
   - *The Silesian Q-Ship Trap* (`HMAMC Wayfarer` disguised merchantman vs. Warnecke's raiders) and *Battle of Monica* (`HMS Hexapuma` + light squadron vs. Monican ex-SLN battlecruisers).
 
-- **Build 277 — SITS Escort Screening, Consort Protection Orders & Active Ping Missile Detection**
+- **Build 277 — SITS Escort Screening, Consort Protection Orders & Active Ping Missile Detection** *(Completed — Build 277)*
   - Assign destroyers/cruisers to actively screen a capital ship's vulnerable aspect and maintain automatic 6-hex EW Jamming Umbrella & PD overlap.
   - Active sensor pings immediately reveal any undetected enemy missiles caught inside the active ping radius on the tactical map.
 

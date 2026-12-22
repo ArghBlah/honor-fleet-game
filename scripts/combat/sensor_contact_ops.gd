@@ -393,6 +393,10 @@ func _step_pings() -> void:
 		var listener_side: String = "hostile" if side == "friendly" else "friendly"
 		var reached: Dictionary = p["reached"]
 		var returned: Dictionary = p["returned"]
+		var reached_m: Dictionary = p.get("reached_missiles", {}) as Dictionary
+		var returned_m: Dictionary = p.get("returned_missiles", {}) as Dictionary
+		p["reached_missiles"] = reached_m
+		p["returned_missiles"] = returned_m
 		var target_pool: Array = (g.hostiles as Array) if side == "friendly" else (g.friendlies as Array)
 		for t_item in target_pool:
 			var t: Dictionary = t_item
@@ -407,21 +411,51 @@ func _step_pings() -> void:
 			if listener_side == "hostile" and not bool(p.get("answered", false)):
 				p["answered"] = true
 				answers.append([t, Vector2(p["origin"])])
+		# Build 277: Active pings also sweep opposing undetected missile salvos within PING_RADIUS_HEXES.
+		for m_item in (g.missiles as Array):
+			var m: Dictionary = m_item
+			if bool(m.get("dead", false)) or int(m.get("n", 0)) <= 0:
+				continue
+			if bool(g._is_hostile_salvo(m)) != (side == "friendly"):
+				continue
+			var mcid: String = "salvo-%d" % int(m["id"])
+			if reached_m.has(mcid):
+				continue
+			var md: float = origin.distance_to(Vector2(m["pos"]))
+			if md <= front and md <= LightSpeedType.PING_RADIUS_HEXES:
+				reached_m[mcid] = gt + LightSpeedType.lag_seconds(md)
 		var ping_rx: Dictionary = g._ship(str(p.get("emitter_id", "")))
 		var ping_origin: Vector2 = Vector2(ping_rx["pos"]) if not ping_rx.is_empty() else Vector2(p["origin"])
+		var relay_d: float = float(p.get("relay_delay", 0.0))
 		for tid_k in reached.keys():
-			if not returned.has(tid_k) and gt >= float(reached[tid_k]) + float(p.get("relay_delay", 0.0)):
+			if not returned.has(tid_k) and gt >= float(reached[tid_k]) + relay_d:
 				returned[tid_k] = true
 				_record_sensor_hold(side, str(tid_k), ping_origin, gt + p_hold_s)
-		if age >= echo_all + float(p.get("relay_delay", 0.0)) and returned.size() == reached.size():
+		for mcid_k in reached_m.keys():
+			if not returned_m.has(mcid_k) and gt >= float(reached_m[mcid_k]) + relay_d:
+				returned_m[mcid_k] = true
+				var ms: Dictionary = g._find_salvo(int(str(mcid_k).trim_prefix("salvo-")))
+				if not ms.is_empty() and not bool(ms.get("dead", false)):
+					var rev_key: String = "ping_reveal_until_%s" % side
+					ms[rev_key] = maxf(float(ms.get(rev_key, 0.0)), gt + p_hold_s)
+					if side == "friendly" and not bool(ms.get("_det_f", false)):
+						ms["_det_f"] = true
+						g.contact_manager.update_contact("friendly", str(mcid_k), true, Vector2(ms["pos"]), Vector2(ms["vel"]), gt, 0.0, bool(ms.get("powered", true)))
+						var mn: int = int(ms.get("n", 0))
+						g._log("[color=cyan]%s's active ping revealed undetected Salvo #%d (%d missile%s)![/color]" % [str(p["emitter_name"]), int(ms["id"]), mn, "" if mn == 1 else "s"])
+		if age >= echo_all + relay_d and returned.size() == reached.size() and returned_m.size() == reached_m.size():
 			p["done"] = true
 			if side == "hostile" and returned.is_empty() and p.has("reply_to"):
 				g._ai_probe_toward(Vector2(p["reply_to"]))
 			if side == "friendly":
-				if returned.is_empty():
-					g._log("%s's ping is back: no enemy ships within %d hexes." % [p["emitter_name"], int(LightSpeedType.PING_RADIUS_HEXES)])
+				var m_cnt: int = returned_m.size()
+				if returned.is_empty() and m_cnt == 0:
+					g._log("%s's ping is back: no enemy ships or missiles within %d hexes." % [p["emitter_name"], int(LightSpeedType.PING_RADIUS_HEXES)])
+				elif returned.is_empty():
+					g._log("[color=cyan]%s's ping is back: %d enemy missile salvo%s illuminated for the next %d s.[/color]" % [p["emitter_name"], m_cnt, "" if m_cnt == 1 else "s", int(p_hold_s)])
 				else:
-					g._log("[color=cyan]%s's ping is back: %d enemy ship%s found, tracked for the next %d s.[/color]" % [p["emitter_name"], returned.size(), "" if returned.size() == 1 else "s", int(p_hold_s)])
+					var m_note: String = " and %d missile salvo%s" % [m_cnt, "" if m_cnt == 1 else "s"] if m_cnt > 0 else ""
+					g._log("[color=cyan]%s's ping is back: %d enemy ship%s%s found, tracked for the next %d s.[/color]" % [p["emitter_name"], returned.size(), "" if returned.size() == 1 else "s", m_note, int(p_hold_s)])
 	for ans_item in answers:
 		var answer: Array = ans_item
 		var ans_ship: Dictionary = answer[0]
@@ -713,6 +747,8 @@ func _update_contacts(dt: float) -> void:
 				if m_pos_v.distance_squared_to(Vector2(observer["pos"])) <= det_r_sq:
 					detected = true
 					break
+		if not detected and gt <= float(missile.get("ping_reveal_until_%s" % side_m, -1.0)):
+			detected = true
 		g.contact_manager.update_contact(side_m, cid, detected, m_pos_v, Vector2(missile["vel"]), gt, dt, bool(missile.get("powered", true)))
 		if side_m == "friendly":
 			missile["_det_f"] = detected

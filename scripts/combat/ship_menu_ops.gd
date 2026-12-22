@@ -29,6 +29,8 @@ var spacing_sub: PopupMenu
 var wedge_sub: PopupMenu
 var auto_wedge_sub: PopupMenu
 var order_sub: PopupMenu
+var screen_sub: PopupMenu
+var _screen_consort_ids: Array[String] = []
 var cm_sub: PopupMenu
 var alert_sub: PopupMenu
 var eng_sub: PopupMenu
@@ -61,6 +63,7 @@ func _build_ship_menu() -> void:
 	wedge_sub = _make_submenu("WedgeSub")
 	auto_wedge_sub = _make_submenu("AutoWedgeSub")
 	order_sub = _make_submenu("OrderSub")
+	screen_sub = _make_submenu("ScreenConsortSub")
 	cm_sub = _make_submenu("CmSub")
 	alert_sub = _make_submenu("AlertSub")
 	eng_sub = _make_submenu("EngSub")
@@ -82,6 +85,8 @@ func _open_ship_menu(key: String, at: Vector2) -> void:
 	wedge_sub.clear()
 	auto_wedge_sub.clear()
 	order_sub.clear()
+	screen_sub.clear()
+	_screen_consort_ids.clear()
 	cm_sub.clear()
 	alert_sub.clear()
 	eng_sub.clear()
@@ -156,6 +161,34 @@ func _open_ship_menu(key: String, at: Vector2) -> void:
 		if is_so:
 			so_short = ["Manual", "Engage", "Screen", "Stand off"][i]
 	g.ship_menu.add_submenu_node_item("Standing order: %s" % so_short, order_sub)
+
+	# Build 277: Consort Protection submenu — assign escort to screen a specific friendly ship.
+	var cur_consort_id: String = str(active.get("consort_id", ""))
+	var scr_lbl: String = "None"
+	var active_id: String = str(active.get("id", ""))
+	_screen_consort_ids.append("")
+	screen_sub.add_radio_check_item("Auto: Flagship", g.MENU_SCREEN_CONSORT)
+	var is_auto_scr: bool = (so_cur == "screen" and cur_consort_id == "")
+	screen_sub.set_item_checked(screen_sub.get_item_index(g.MENU_SCREEN_CONSORT), is_auto_scr)
+	if is_auto_scr:
+		scr_lbl = "Flagship"
+	for fr_item in (g.friendlies as Array):
+		var fr_d: Dictionary = fr_item
+		if not bool(fr_d.get("alive", false)):
+			continue
+		var fid: String = str(fr_d.get("id", ""))
+		if fid == active_id:
+			continue
+		var sidx: int = _screen_consort_ids.size()
+		_screen_consort_ids.append(fid)
+		var ftype: String = str((fr_d.get("data", {}) as Dictionary).get("type", ""))
+		var flbl: String = "%s (%s)" % [str(fr_d.get("name", fid)), ftype] if ftype != "" else str(fr_d.get("name", fid))
+		screen_sub.add_radio_check_item(flbl, g.MENU_SCREEN_CONSORT + sidx)
+		var is_cur_c: bool = (so_cur == "screen" and cur_consort_id == fid)
+		screen_sub.set_item_checked(screen_sub.get_item_index(g.MENU_SCREEN_CONSORT + sidx), is_cur_c)
+		if is_cur_c:
+			scr_lbl = str(fr_d.get("name", fid))
+	g.ship_menu.add_submenu_node_item("Screen consort: %s" % scr_lbl, screen_sub)
 
 	var posture = str(active.get("cm_posture", "standard"))
 	var postures = ["manual", "light", "standard", "heavy", "custom"]
@@ -398,6 +431,10 @@ func _on_ship_menu(id: int) -> void:
 		g._toggle_drive_priority()
 	elif id == g.MENU_ENG_OVERTHRUST:
 		g._toggle_overthrust()
+	elif id >= g.MENU_SCREEN_CONSORT:
+		var c_idx: int = id - g.MENU_SCREEN_CONSORT
+		if c_idx >= 0 and c_idx < _screen_consort_ids.size():
+			g._assign_consort_screen(_screen_consort_ids[c_idx])
 	elif id >= g.MENU_STANDING_ORDER:
 		g._set_standing_order(["none", "engage", "screen", "standoff"][id - g.MENU_STANDING_ORDER])
 	elif id >= g.MENU_AUTO_WEDGE:

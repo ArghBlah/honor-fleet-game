@@ -233,7 +233,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "276"
+const BUILD_LABEL := "277"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -2191,6 +2191,7 @@ const MENU_AUTO_WEDGE := 800     # Build 96: + 0 manual, 1 aggressive, 2 balance
 const MENU_STANDING_ORDER := 900 # Build 96: + 0 none, 1 engage, 2 screen, 3 standoff
 const MENU_ENG_OVERTHRUST := 950 # Build 99: Engineer Emergency Overthrust
 const MENU_ENG_DRIVE_PRIO := 951 # Build 99: Engineer Priority Impeller Repair
+const MENU_SCREEN_CONSORT := 1000 # Build 277: Assign friendly escort to screen a specific consort
 
 
 func _steer_destinations(lookup: Dictionary, live: bool, anchors: Dictionary) -> void:
@@ -3018,6 +3019,8 @@ func _detected(salvo: Dictionary) -> bool:
 		return bool(salvo["_det_f"])
 	var contact_id := "salvo-%d" % int(salvo["id"])
 	if contact_manager.is_currently_detected("friendly", contact_id):
+		return true
+	if game_time <= float(salvo.get("ping_reveal_until_friendly", -1.0)):
 		return true
 	# Immediate geometry fallback before the next simulation contact update (respects Stealth detect_mult).
 	var base_range := SENSOR_RANGE if bool(salvo.get("powered", true)) else PASSIVE_BALLISTIC_MISSILE_RANGE
@@ -6261,11 +6264,40 @@ func _set_standing_order(order_kind: String) -> void:
 			ship["cm_cover"] = true
 			if str(ship.get("auto_wedge", "manual")) == "manual":
 				ship["auto_wedge"] = "balanced"
-		elif order_kind != "none" and str(ship.get("auto_wedge", "manual")) == "manual":
-			ship["auto_wedge"] = str(ship.get("standing_posture", "balanced"))
+		else:
+			ship.erase("consort_id")
+			if order_kind != "none" and str(ship.get("auto_wedge", "manual")) == "manual":
+				ship["auto_wedge"] = str(ship.get("standing_posture", "balanced"))
 	var label := str({"none": "Manual", "engage": "Engage target", "screen": "Screen flagship", "standoff": "Stand off"}.get(order_kind, order_kind))
 	_log("[color=#9fd8ff]%s standing order: %s.[/color]" % [_ship_names(ships), label])
 	_update_status()
+
+
+# Build 277: Assign selected friendly escort(s) to screen a specific consort (or auto-flagship when consort_id == "").
+func _assign_consort_screen(consort_id: String) -> void:
+	var ships := _posture_ships()
+	var assigned: Array = []
+	for ship_item in ships:
+		var ship: Dictionary = ship_item
+		if consort_id != "" and str(ship.get("id", "")) == consort_id:
+			continue
+		ship["standing_order"] = "screen"
+		ship["escort_partner"] = true
+		ship["cm_cover"] = true
+		if consort_id != "":
+			ship["consort_id"] = consort_id
+		else:
+			ship.erase("consort_id")
+		if str(ship.get("auto_wedge", "manual")) == "manual":
+			ship["auto_wedge"] = "balanced"
+		assigned.append(ship)
+	if assigned.is_empty():
+		return
+	var consort_d: Dictionary = _ship(consort_id) if consort_id != "" else {}
+	var consort_name: String = str(consort_d.get("name", "Flagship")) if not consort_d.is_empty() else "Flagship"
+	_log("[color=#74f0d0]%s assigned to screen %s (2.4 hx threat-aspect station, PD overlap & auto 6 hx EW Jamming Umbrella).[/color]" % [_ship_names(assigned), consort_name])
+	_update_status()
+	queue_redraw()
 
 
 # Build 96: unified auto-defense wedge roll logic shared by AI ships and player ships with an auto-wedge posture.
@@ -6335,20 +6367,54 @@ func _step_standing_orders() -> void:
 		var free_helm: bool = not s.has("dest") and (not in_form or is_guide)
 		if order_kind == "screen":
 			var ward := _escort_partner(s)
-			if not ward.is_empty() and bool(ward["alive"]) and not s.has("dest"):
-				if in_form:
-					_leave_formation(s)
-				var threat := _nearest_held(ward)
-				var toward := (Vector2(threat["pos"]) - Vector2(ward["pos"])).normalized() if not threat.is_empty() else Vector2.RIGHT.rotated(float(ward["facing"]))
-				var station: Vector2 = Vector2(ward["pos"]) + toward * 2.4
-				var desired: Vector2 = Vector2(ward["vel"]) + (station - Vector2(s["pos"])) * AI_ESCORT_GAIN
-				var top := float(s["max_speed"])
-				if desired.length() > top:
-					desired = desired.normalized() * top
-				if desired.length() > 0.05:
-					s["plan_facing"] = desired.angle()
-				s["plan_thrust"] = clampf(desired.length() / maxf(0.001, top), 0.0, 1.0)
-				s["coast"] = false
+			if not ward.is_empty() and bool(ward["alive"]):
+				# Build 277: Maintain automatic +1 EW Jamming Umbrella within 6 hexes of the screened consort.
+				var ward_pos: Vector2 = Vector2(ward["pos"])
+				if not SilentRunningType.is_silent(s) and Vector2(s["pos"]).distance_to(ward_pos) <= DefenseResolverType.EW_UMBRELLA_RANGE:
+					if DefenseResolverType.ew_mode(s) == "passive":
+						s["ew_mode"] = "jamming"
+				if not s.has("dest"):
+					if in_form:
+						_leave_formation(s)
+					var ward_id: String = str(ward["id"])
+					var toward: Vector2 = Vector2.ZERO
+					var best_salvo_d: float = INF
+					for m_item in missiles:
+						var ms_d: Dictionary = m_item
+						if bool(ms_d.get("dead", false)) or bool(ms_d.get("lost", false)) or not _is_hostile_salvo(ms_d) or not _detected(ms_d):
+							continue
+						if str((ms_d.get("target", {}) as Dictionary).get("id", "")) != ward_id:
+							continue
+						var m_vec: Vector2 = Vector2(ms_d["pos"]) - ward_pos
+						var m_len: float = m_vec.length()
+						if m_len > 0.05 and m_len < best_salvo_d:
+							best_salvo_d = m_len
+							toward = m_vec / m_len
+					if toward == Vector2.ZERO:
+						var threat := _nearest_held(ward)
+						toward = (Vector2(threat["pos"]) - ward_pos).normalized() if not threat.is_empty() else Vector2.RIGHT.rotated(float(ward["facing"]))
+					# Fan out multiple escorts screening the same consort across a +/-26 deg arc.
+					var esc_idx: int = 0
+					var esc_count: int = 0
+					for f_other in friendlies:
+						var fo: Dictionary = f_other
+						if not bool(fo.get("alive", false)) or str(fo.get("standing_order", "none")) != "screen":
+							continue
+						var fo_ward: Dictionary = _escort_partner(fo)
+						if str(fo_ward.get("id", "")) == ward_id:
+							if str(fo["id"]) == str(s["id"]):
+								esc_idx = esc_count
+							esc_count += 1
+					var fan_angle: float = (float(esc_idx) - float(maxi(1, esc_count) - 1) * 0.5) * deg_to_rad(26.0)
+					var station: Vector2 = ward_pos + toward.rotated(fan_angle) * 2.4
+					var desired: Vector2 = Vector2(ward["vel"]) + (station - Vector2(s["pos"])) * AI_ESCORT_GAIN
+					var top := float(s["max_speed"])
+					if desired.length() > top:
+						desired = desired.normalized() * top
+					if desired.length() > 0.05:
+						s["plan_facing"] = desired.angle()
+					s["plan_thrust"] = clampf(desired.length() / maxf(0.001, top), 0.0, 1.0)
+					s["coast"] = false
 		elif free_helm and not target.is_empty() and _ship_holds(s, target):
 			var to_e := Vector2(target["pos"]) - Vector2(s["pos"])
 			var dist := to_e.length()
@@ -8079,6 +8145,11 @@ func _screen_passing_salvo(m: Dictionary) -> void:
 func _escort_partner(s: Dictionary) -> Dictionary:
 	if _is_hostile(s):
 		return _ship(str(s.get("ai_escort_of", "")))
+	var cid := str(s.get("consort_id", ""))
+	if cid != "" and cid != str(s.get("id", "")):
+		var consort := _ship(cid)
+		if not consort.is_empty() and bool(consort.get("alive", false)):
+			return consort
 	var flag := _flagship()
 	if not flag.is_empty() and str(flag["id"]) != str(s["id"]):
 		return flag

@@ -635,6 +635,23 @@ func draw_map() -> void:
 		if ward_key != "" and bool(ee["alive"]) and screen.has(ward_key) and bool(g._detected_ship(ee)) and bool(g._detected_ship(g._ship(ward_key))):
 			_draw_dotted_link(Vector2(screen[str(ee["id"])]), Vector2(screen[ward_key]), Color(1.0, 0.55, 0.35, 0.55))
 
+	# Build 277: Cyan-emerald screening tether between friendly escorts and their assigned consort.
+	for f_esc in friendlies_arr:
+		var fe: Dictionary = f_esc
+		if not bool(fe.get("alive", false)) or str(fe.get("standing_order", "none")) != "screen":
+			continue
+		var f_ward: Dictionary = g._escort_partner(fe)
+		if f_ward.is_empty() or not bool(f_ward.get("alive", false)):
+			continue
+		var fe_id: String = str(fe.get("id", ""))
+		var fw_id: String = str(f_ward.get("id", ""))
+		if screen.has(fe_id) and screen.has(fw_id):
+			var p_esc: Vector2 = Vector2(screen[fe_id])
+			var p_ward: Vector2 = Vector2(screen[fw_id])
+			_draw_dotted_link(p_esc, p_ward, Color(0.32, 0.94, 0.80, 0.62))
+			var mid_s: Vector2 = (p_esc + p_ward) * 0.5
+			g.draw_string(font, mid_s + Vector2(-12.0, -4.0), "SCRN", HORIZONTAL_ALIGNMENT_CENTER, 24.0, 9, Color(0.45, 0.98, 0.86, 0.82))
+
 	var aim: Dictionary = g._target_of(active) if not active.is_empty() else {}
 	if not aim.is_empty() and bool(g._detected_ship(aim)) and bool(g._is_hostile(aim)):
 		var tc: Vector2 = Vector2(screen[str(aim["id"])])
