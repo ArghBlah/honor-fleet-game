@@ -255,13 +255,18 @@ func _build_ui() -> void:
 	)
 	sp_hb.add_child(sp_close_btn)
 
-	# Column 1: Active Ships
+	# Column 1: Active Ships (Build 273: locked proportional width + clipped ship labels)
 	var c1 := PanelContainer.new()
-	c1.custom_minimum_size = Vector2(260.0, 0.0)
+	c1.custom_minimum_size = Vector2(250.0, 0.0)
+	c1.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	c1.size_flags_stretch_ratio = 0.72
 	c1.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	c1.clip_contents = true
 	c1.add_theme_stylebox_override("panel", CicWidgetsType.make_card_style(Color(0.28, 0.56, 0.80, 0.80), 0.0, 3, 10.0, 8.0))
 	cols.add_child(c1)
 	var v1 := VBoxContainer.new()
+	v1.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	v1.clip_contents = true
 	v1.add_theme_constant_override("separation", 6)
 	c1.add_child(v1)
 	var h1_strip := CicWidgetsType.make_header_strip(Color(0.45, 0.86, 1.0), 8.0, 5.0)
@@ -271,6 +276,9 @@ func _build_ui() -> void:
 	h1_strip.add_child(h1)
 	var l1 := Label.new()
 	l1.text = "ACTIVE WARSHIPS"
+	l1.clip_text = true
+	l1.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	l1.custom_minimum_size = Vector2(10.0, 0.0)
 	l1.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	l1.add_theme_font_size_override("font_size", 14)
 	l1.add_theme_color_override("font_color", Color(0.58, 0.88, 1.0))
@@ -284,16 +292,24 @@ func _build_ui() -> void:
 	# Column 2: Selected Ship Wardroom & Crew
 	var c2 := PanelContainer.new()
 	c2.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	c2.size_flags_stretch_ratio = 1.18
 	c2.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	c2.clip_contents = true
 	c2.add_theme_stylebox_override("panel", CicWidgetsType.make_card_style(Color(0.32, 0.62, 0.82, 0.84), 0.0, 3, 10.0, 8.0))
 	cols.add_child(c2)
 	var v2 := VBoxContainer.new()
+	v2.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	v2.clip_contents = true
 	v2.add_theme_constant_override("separation", 6)
 	c2.add_child(v2)
 	var w_strip := CicWidgetsType.make_header_strip(Color(1.0, 0.86, 0.42), 8.0, 5.0)
 	v2.add_child(w_strip)
 	wardroom_title = Label.new()
 	wardroom_title.text = "SHIP WARDROOM"
+	wardroom_title.clip_text = true
+	wardroom_title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	wardroom_title.custom_minimum_size = Vector2(10.0, 0.0)
+	wardroom_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	wardroom_title.add_theme_font_size_override("font_size", 14)
 	wardroom_title.add_theme_color_override("font_color", Color(1.0, 0.90, 0.52))
 	CicThemeType.apply_bold(wardroom_title)
@@ -307,15 +323,21 @@ func _build_ui() -> void:
 	# Column 3: Reserve Pool + Academy Recruitment Desk
 	var c3 := VBoxContainer.new()
 	c3.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	c3.size_flags_stretch_ratio = 1.10
 	c3.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	c3.clip_contents = true
 	c3.add_theme_constant_override("separation", 8)
 	cols.add_child(c3)
 
 	var r_panel := PanelContainer.new()
+	r_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	r_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	r_panel.clip_contents = true
 	r_panel.add_theme_stylebox_override("panel", CicWidgetsType.make_card_style(Color(0.32, 0.72, 0.58, 0.80), 0.0, 3, 10.0, 8.0))
 	c3.add_child(r_panel)
 	var rv := VBoxContainer.new()
+	rv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rv.clip_contents = true
 	rv.add_theme_constant_override("separation", 6)
 	r_panel.add_child(rv)
 	var r_strip := CicWidgetsType.make_header_strip(Color(0.45, 1.0, 0.72), 8.0, 5.0)
@@ -324,7 +346,11 @@ func _build_ui() -> void:
 	r_hdr.add_theme_constant_override("separation", 6)
 	r_strip.add_child(r_hdr)
 	var r_lbl := Label.new()
-	r_lbl.text = "BuPers OFFICER RESERVE (Assign to Selected Ship)"
+	r_lbl.text = "OFFICER RESERVE"
+	r_lbl.tooltip_text = "BuPers Officer Reserve — Assign to Selected Ship"
+	r_lbl.clip_text = true
+	r_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	r_lbl.custom_minimum_size = Vector2(10.0, 0.0)
 	r_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	r_lbl.add_theme_font_size_override("font_size", 14)
 	r_lbl.add_theme_color_override("font_color", Color(0.55, 1.0, 0.72))
@@ -336,19 +362,27 @@ func _build_ui() -> void:
 	reserve_box = reserve_pager.content_box as VBoxContainer
 
 	var d_panel := PanelContainer.new()
+	d_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	d_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	d_panel.clip_contents = true
 	d_panel.add_theme_stylebox_override("panel", CicWidgetsType.make_card_style(Color(0.85, 0.66, 0.30, 0.80), 0.0, 3, 10.0, 8.0))
 	c3.add_child(d_panel)
 	var dv := VBoxContainer.new()
+	dv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	dv.clip_contents = true
 	dv.add_theme_constant_override("separation", 6)
 	d_panel.add_child(dv)
 	var d_strip := CicWidgetsType.make_header_strip(Color(1.0, 0.85, 0.42), 8.0, 5.0)
 	dv.add_child(d_strip)
 	var d_hdr := HBoxContainer.new()
-	d_hdr.add_theme_constant_override("separation", 6)
+	d_hdr.add_theme_constant_override("separation", 4)
 	d_strip.add_child(d_hdr)
 	var d_lbl := Label.new()
-	d_lbl.text = "ACADEMY & RARE CO RECRUITMENT DESK"
+	d_lbl.text = "RECRUITMENT DESK"
+	d_lbl.tooltip_text = "Naval Academy & Rare CO Recruitment Desk"
+	d_lbl.clip_text = true
+	d_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	d_lbl.custom_minimum_size = Vector2(10.0, 0.0)
 	d_lbl.add_theme_font_size_override("font_size", 14)
 	d_lbl.add_theme_color_override("font_color", Color(1.0, 0.85, 0.42))
 	d_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -361,7 +395,7 @@ func _build_ui() -> void:
 	recall_vet_btn.pressed.connect(_open_veteran_recall_dialog)
 	d_hdr.add_child(recall_vet_btn)
 	var ref_btn := Button.new()
-	ref_btn.text = "Refresh (%d Cr)" % BuPersType.REFRESH_CANDIDATES_COST
+	ref_btn.text = "Refresh (%dCr)" % BuPersType.REFRESH_CANDIDATES_COST
 	ref_btn.pressed.connect(func() -> void:
 		if state == null:
 			return
@@ -477,7 +511,7 @@ func refresh(st: StrategicStateType) -> void:
 		var tdef: Dictionary = BuPersType.ACADEMY_TIERS[tid]
 		var tb := Button.new()
 		tb.text = "%s (%d/yr)" % [str(tdef["label"]), int(tdef["annual_cost"])]
-		var rare_pct := roundi((0.35 + float(tdef.get("rare_bonus", 0.0))) * 100.0)
+		var rare_pct := roundi((0.45 + float(tdef.get("rare_bonus", 0.0))) * 100.0)
 		tb.tooltip_text = "%s Naval Academy (%d Cr/yr):\n• Annual graduation crew intake: %.0f%% (+%d/yr)\n• Chance of a Rare/Legendary CO at annual graduation / desk refresh: %d%%" % [
 			str(tdef["label"]), int(tdef["annual_cost"]), float(tdef["intake_mult"]) * 100.0,
 			roundi(float(grads) * float(tdef["intake_mult"]) / maxf(0.1, float((BuPersType.ACADEMY_TIERS[cur_tier] as Dictionary)["intake_mult"]))), rare_pct]
@@ -504,6 +538,10 @@ func refresh(st: StrategicStateType) -> void:
 		var fl_adm_tag := "  [RADM %s]" % str(fl_adm.get("name", "")) if not fl_adm.is_empty() else ""
 		var fl_lbl := Label.new()
 		fl_lbl.text = str(flt["name"]).to_upper() + fl_adm_tag
+		fl_lbl.clip_text = true
+		fl_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		fl_lbl.custom_minimum_size = Vector2(10.0, 0.0)
+		fl_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		fl_lbl.add_theme_font_size_override("font_size", 11)
 		fl_lbl.add_theme_color_override("font_color", Color(1.0, 0.88, 0.42) if not fl_adm.is_empty() else Color(0.55, 0.78, 0.92))
 		ship_list_box.add_child(fl_lbl)
@@ -521,9 +559,20 @@ func refresh(st: StrategicStateType) -> void:
 			var rare_star := " *" if str(cap.get("character_id", "")) != "" else ""
 			var scs: Dictionary = BuPersType.ship_crew_status(sd)
 			var crew_warn_tag: String = (" " + str(scs.get("tag", ""))) if bool(scs.get("undercrewed", false)) else ""
+			var full_class_lbl: String = state.class_label_for(str(sd["class_id"]))
+			var short_role_tag: String = str(sd.get("role", "")).to_upper()
+			if short_role_tag == "":
+				short_role_tag = str(sd.get("class_id", "")).to_upper()
+			var crew_grade_s: String = str(sd.get("crew_grade", "AVG"))
+			var crew_pct_i: int = roundi(float(sd.get("crew_pct", 100.0)))
 			var btn := Button.new()
 			btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
-			btn.text = "%s%s (%s · %s %d%%)%s" % [str(sd["name"]), rare_star, state.class_label_for(str(sd["class_id"])), str(sd.get("crew_grade", "AVG")), roundi(float(sd.get("crew_pct", 100.0))), crew_warn_tag]
+			btn.clip_text = true
+			btn.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+			btn.custom_minimum_size = Vector2(10.0, 0.0)
+			btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			btn.text = "%s%s (%s · %s %d%%)%s" % [str(sd["name"]), rare_star, short_role_tag, crew_grade_s, crew_pct_i, crew_warn_tag]
+			btn.tooltip_text = "%s%s\n%s · Crew: %s (%d%%)%s" % [str(sd["name"]), rare_star, full_class_lbl, crew_grade_s, crew_pct_i, crew_warn_tag]
 			if uid == selected_ship_uid:
 				btn.modulate = Color(0.55, 1.0, 0.82)
 			elif bool(scs.get("undercrewed", false)):
@@ -1100,34 +1149,101 @@ func _refresh_reserve(bp: Dictionary) -> void:
 		reserve_pager.sync_pages()
 
 
+func _make_cic_modal_shell(accent: Color, width_px: float) -> Dictionary:
+	var overlay := Control.new()
+	overlay.top_level = true
+	overlay.z_index = 60
+	overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	overlay.mouse_filter = Control.MOUSE_FILTER_STOP
+	var dim := ColorRect.new()
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	dim.color = Color(0.01, 0.03, 0.06, 0.74)
+	dim.mouse_filter = Control.MOUSE_FILTER_STOP
+	dim.gui_input.connect(func(ev: InputEvent) -> void:
+		if ev is InputEventMouseButton and (ev as InputEventMouseButton).pressed and (ev as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
+			overlay.queue_free()
+	)
+	overlay.add_child(dim)
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	overlay.add_child(center)
+	var card := PanelContainer.new()
+	card.custom_minimum_size = Vector2(width_px, 0.0)
+	card.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	card.mouse_filter = Control.MOUSE_FILTER_STOP
+	var card_sb: StyleBoxFlat = CicWidgetsType.make_card_style(accent, 0.22, 4, 16.0, 14.0)
+	card_sb.bg_color = Color(0.025, 0.055, 0.095, 0.98)
+	card_sb.shadow_color = Color(0.0, 0.0, 0.0, 0.72)
+	card_sb.shadow_size = 16
+	card.add_theme_stylebox_override("panel", card_sb)
+	center.add_child(card)
+	var body := VBoxContainer.new()
+	body.add_theme_constant_override("separation", 10)
+	card.add_child(body)
+	return {"overlay": overlay, "card": card, "body": body}
+
+
 func _prompt_rename_officer(officer_id: String, current_name: String) -> void:
 	if state == null or officer_id == "":
 		return
-	var dlg := ConfirmationDialog.new()
-	dlg.title = "Rename Officer"
-	dlg.ok_button_text = "Save Name"
-	dlg.cancel_button_text = "Cancel"
-	dlg.min_size = Vector2i(360, 120)
-	var vb := VBoxContainer.new()
-	vb.add_theme_constant_override("separation", 6)
+	var shell: Dictionary = _make_cic_modal_shell(Color(0.45, 0.86, 1.0, 0.92), 440.0)
+	var overlay: Control = shell["overlay"] as Control
+	var vb: VBoxContainer = shell["body"] as VBoxContainer
+
+	var hdr_strip := CicWidgetsType.make_header_strip(Color(0.45, 0.86, 1.0), 10.0, 6.0)
+	vb.add_child(hdr_strip)
+	var hdr_hb := HBoxContainer.new()
+	hdr_hb.add_theme_constant_override("separation", 8)
+	hdr_strip.add_child(hdr_hb)
+	var title_lbl := Label.new()
+	title_lbl.text = "BuPers ROSTER — RENAME OFFICER"
+	title_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title_lbl.add_theme_font_size_override("font_size", 14)
+	title_lbl.add_theme_color_override("font_color", Color(0.62, 0.92, 1.0))
+	CicThemeType.apply_bold(title_lbl)
+	hdr_hb.add_child(title_lbl)
+	var close_x := Button.new()
+	close_x.text = "×"
+	close_x.custom_minimum_size = Vector2(28.0, 24.0)
+	close_x.pressed.connect(func() -> void: overlay.queue_free())
+	hdr_hb.add_child(close_x)
+
 	var lbl := Label.new()
-	lbl.text = "Enter new name for %s:" % current_name
+	lbl.text = "Enter new service name for %s:" % current_name
+	lbl.add_theme_font_size_override("font_size", 12)
+	lbl.add_theme_color_override("font_color", Color(0.80, 0.88, 0.96))
 	vb.add_child(lbl)
 	var le := LineEdit.new()
 	le.text = current_name
 	le.max_length = 40
 	le.select_all_on_focus = true
+	le.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	vb.add_child(le)
-	dlg.add_child(vb)
+
+	var btn_row := HBoxContainer.new()
+	btn_row.add_theme_constant_override("separation", 8)
+	vb.add_child(btn_row)
+	var sp := Control.new()
+	sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	btn_row.add_child(sp)
+	var cancel_btn := Button.new()
+	cancel_btn.text = "Cancel"
+	cancel_btn.pressed.connect(func() -> void: overlay.queue_free())
+	btn_row.add_child(cancel_btn)
+	var save_btn := Button.new()
+	save_btn.text = "Save Name"
+	save_btn.modulate = Color(0.55, 1.0, 0.82)
 	var do_save := func() -> void:
 		var res: Dictionary = BuPersType.rename_officer(state, state.player_faction, officer_id, le.text)
 		changed.emit(str(res.get("msg", "")))
-		dlg.queue_free()
-	dlg.confirmed.connect(do_save)
-	dlg.canceled.connect(func() -> void: dlg.queue_free())
+		overlay.queue_free()
+	save_btn.pressed.connect(do_save)
 	le.text_submitted.connect(func(_t: String) -> void: do_save.call())
-	add_child(dlg)
-	dlg.popup_centered()
+	btn_row.add_child(save_btn)
+
+	add_child(overlay)
+	GameSettingsType.apply_scale_to_tree(overlay)
 	le.grab_focus()
 	le.select_all()
 
@@ -1137,31 +1253,60 @@ func _open_veteran_recall_dialog() -> void:
 		return
 	var pf: String = state.player_faction
 	var qinfo: Dictionary = BuPersType.veteran_recall_remaining(state, pf)
-	var dlg := ConfirmationDialog.new()
-	dlg.title = "BuPers Inactive Reserve — Recall Veteran (Custom)"
-	dlg.ok_button_text = "Recall Veteran"
-	dlg.cancel_button_text = "Cancel"
-	dlg.min_size = Vector2i(460, 310)
-	var vb := VBoxContainer.new()
-	vb.add_theme_constant_override("separation", 8)
-	dlg.add_child(vb)
+	var shell: Dictionary = _make_cic_modal_shell(Color(0.95, 0.78, 0.34, 0.94), 560.0)
+	var overlay: Control = shell["overlay"] as Control
+	var vb: VBoxContainer = shell["body"] as VBoxContainer
+
+	var hdr_strip := CicWidgetsType.make_header_strip(Color(1.0, 0.85, 0.42), 10.0, 6.0)
+	vb.add_child(hdr_strip)
+	var hdr_hb := HBoxContainer.new()
+	hdr_hb.add_theme_constant_override("separation", 8)
+	hdr_strip.add_child(hdr_hb)
+	var title_lbl := Label.new()
+	title_lbl.text = "BuPers INACTIVE RESERVE — RECALL VETERAN"
+	title_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title_lbl.add_theme_font_size_override("font_size", 15)
+	title_lbl.add_theme_color_override("font_color", Color(1.0, 0.90, 0.52))
+	CicThemeType.apply_bold(title_lbl)
+	hdr_hb.add_child(title_lbl)
+	var close_x := Button.new()
+	close_x.text = "×"
+	close_x.tooltip_text = "Close Veteran Recall"
+	close_x.custom_minimum_size = Vector2(28.0, 24.0)
+	close_x.pressed.connect(func() -> void: overlay.queue_free())
+	hdr_hb.add_child(close_x)
+
 	var intro := Label.new()
-	intro.text = "Call up a former active-duty officer from the civilian sector matching your exact criteria. Higher buyout fee and retention salary apply."
+	intro.text = "Call up a former active-duty officer from the civilian sector matching your exact billet criteria. Recalled veterans command a premium buyout fee and higher retention salary."
 	intro.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	intro.add_theme_font_size_override("font_size", 11)
+	intro.custom_minimum_size = Vector2(10.0, 0.0)
+	intro.add_theme_font_size_override("font_size", 12)
 	intro.add_theme_color_override("font_color", Color(0.76, 0.86, 0.94))
 	vb.add_child(intro)
 
+	var form_panel := PanelContainer.new()
+	form_panel.add_theme_stylebox_override("panel", _card_style(Color(0.24, 0.46, 0.66, 0.72), 12.0, 10.0))
+	vb.add_child(form_panel)
 	var grid := GridContainer.new()
 	grid.columns = 2
-	grid.add_theme_constant_override("h_separation", 10)
-	grid.add_theme_constant_override("v_separation", 6)
-	vb.add_child(grid)
+	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	grid.add_theme_constant_override("h_separation", 12)
+	grid.add_theme_constant_override("v_separation", 8)
+	form_panel.add_child(grid)
 
-	var role_lbl := Label.new()
-	role_lbl.text = "Billet Role:"
+	var make_field_label := func(txt: String) -> Label:
+		var fl := Label.new()
+		fl.text = txt
+		fl.custom_minimum_size = Vector2(130.0, 0.0)
+		fl.add_theme_font_size_override("font_size", 12)
+		fl.add_theme_color_override("font_color", Color(0.66, 0.86, 0.98))
+		CicThemeType.apply_bold(fl)
+		return fl
+
+	var role_lbl: Label = make_field_label.call("Billet Role:")
 	grid.add_child(role_lbl)
 	var role_opt := OptionButton.new()
+	role_opt.clip_text = true
 	role_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var role_labels := {
 		"CO": "CO — Commanding Officer",
@@ -1177,10 +1322,10 @@ func _open_veteran_recall_dialog() -> void:
 		role_opt.set_item_metadata(ri, rk)
 	grid.add_child(role_opt)
 
-	var grade_lbl := Label.new()
-	grade_lbl.text = "Service Grade:"
+	var grade_lbl: Label = make_field_label.call("Service Grade:")
 	grid.add_child(grade_lbl)
 	var grade_opt := OptionButton.new()
+	grade_opt.clip_text = true
 	grade_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var grade_defs := [
 		{"id": "AVG", "label": "AVG — Experienced Regular (115 Cr base)"},
@@ -1194,10 +1339,10 @@ func _open_veteran_recall_dialog() -> void:
 	grade_opt.select(1)
 	grid.add_child(grade_opt)
 
-	var pers_lbl := Label.new()
-	pers_lbl.text = "Command Style:"
+	var pers_lbl: Label = make_field_label.call("Command Style:")
 	grid.add_child(pers_lbl)
 	var pers_opt := OptionButton.new()
+	pers_opt.clip_text = true
 	pers_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	for pi in range(OfficerPersonalityType.ORDER.size()):
 		var pk: String = str(OfficerPersonalityType.ORDER[pi])
@@ -1205,10 +1350,10 @@ func _open_veteran_recall_dialog() -> void:
 		pers_opt.set_item_metadata(pi, pk)
 	grid.add_child(pers_opt)
 
-	var align_lbl := Label.new()
-	align_lbl.text = "Alignment:"
+	var align_lbl: Label = make_field_label.call("Alignment:")
 	grid.add_child(align_lbl)
 	var align_opt := OptionButton.new()
+	align_opt.clip_text = true
 	align_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var align_defs := [
 		{"id": "", "label": "Apolitical"},
@@ -1221,15 +1366,14 @@ func _open_veteran_recall_dialog() -> void:
 		align_opt.set_item_metadata(ai, str(ad["id"]))
 	grid.add_child(align_opt)
 
-	var trait_lbl := Label.new()
-	trait_lbl.text = "Specialist Trait:"
+	var trait_lbl: Label = make_field_label.call("Specialist Trait:")
 	grid.add_child(trait_lbl)
 	var trait_opt := OptionButton.new()
+	trait_opt.clip_text = true
 	trait_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	grid.add_child(trait_opt)
 
-	var name_lbl := Label.new()
-	name_lbl.text = "Officer Name:"
+	var name_lbl: Label = make_field_label.call("Officer Name:")
 	grid.add_child(name_lbl)
 	var name_edit := LineEdit.new()
 	name_edit.placeholder_text = "Optional — leave blank for BuPers registry match"
@@ -1237,10 +1381,44 @@ func _open_veteran_recall_dialog() -> void:
 	name_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	grid.add_child(name_edit)
 
-	var quote_lbl := Label.new()
-	quote_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	quote_lbl.add_theme_font_size_override("font_size", 12)
-	vb.add_child(quote_lbl)
+	var quote_panel := PanelContainer.new()
+	vb.add_child(quote_panel)
+	var quote_vb := VBoxContainer.new()
+	quote_vb.add_theme_constant_override("separation", 4)
+	quote_panel.add_child(quote_vb)
+	var quote_top := Label.new()
+	quote_top.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	quote_top.custom_minimum_size = Vector2(10.0, 0.0)
+	quote_top.add_theme_font_size_override("font_size", 13)
+	CicThemeType.apply_bold(quote_top)
+	quote_vb.add_child(quote_top)
+	var quote_sub := Label.new()
+	quote_sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	quote_sub.custom_minimum_size = Vector2(10.0, 0.0)
+	quote_sub.add_theme_font_size_override("font_size", 11)
+	quote_sub.add_theme_color_override("font_color", Color(0.80, 0.88, 0.96))
+	quote_vb.add_child(quote_sub)
+	var quote_eff := Label.new()
+	quote_eff.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	quote_eff.custom_minimum_size = Vector2(10.0, 0.0)
+	quote_eff.add_theme_font_size_override("font_size", 11)
+	quote_eff.add_theme_color_override("font_color", Color(0.68, 0.88, 0.98))
+	quote_vb.add_child(quote_eff)
+
+	var foot_hb := HBoxContainer.new()
+	foot_hb.add_theme_constant_override("separation", 8)
+	vb.add_child(foot_hb)
+	var foot_sp := Control.new()
+	foot_sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	foot_hb.add_child(foot_sp)
+	var cancel_btn := Button.new()
+	cancel_btn.text = "Cancel"
+	cancel_btn.pressed.connect(func() -> void: overlay.queue_free())
+	foot_hb.add_child(cancel_btn)
+	var ok_btn := Button.new()
+	ok_btn.text = "Recall Veteran"
+	ok_btn.modulate = Color(1.0, 0.88, 0.42)
+	foot_hb.add_child(ok_btn)
 
 	var sync_quote := func() -> void:
 		var cur_role: String = str(role_opt.get_item_metadata(role_opt.selected))
@@ -1260,11 +1438,19 @@ func _open_veteran_recall_dialog() -> void:
 		var sal_c: int = int(qd["salary_cr"])
 		var treas_now: float = float((state.empires[pf] as Dictionary).get("treasury", 0.0))
 		var can_pay: bool = treas_now >= float(cost_c) and int(qinfo["remaining"]) > 0
-		quote_lbl.text = "Buyout Fee: %d Cr (%s)\nRetention Salary: %d Cr/yr  ·  Quarterly Quota: %d/%d left (resets in %dd)" % [
-			cost_c, str(qd["breakdown"]), sal_c, int(qinfo["remaining"]), int(qinfo["cap"]), int(qinfo["days_to_reset"])]
-		quote_lbl.add_theme_color_override("font_color", Color(0.50, 1.0, 0.78) if can_pay else Color(1.0, 0.48, 0.42))
-		dlg.get_ok_button().disabled = not can_pay
-		dlg.get_ok_button().text = "Recall Veteran (%d Cr)" % cost_c
+		var status_col := Color(0.45, 0.96, 0.72) if can_pay else Color(1.0, 0.48, 0.44)
+		quote_panel.add_theme_stylebox_override("panel", _card_style(Color(0.32, 0.78, 0.58, 0.88) if can_pay else Color(0.95, 0.42, 0.38, 0.88), 10.0, 8.0))
+		quote_top.text = "Buyout Fee: %d Cr  (%s)" % [cost_c, str(qd["breakdown"])]
+		quote_top.add_theme_color_override("font_color", status_col)
+		quote_sub.text = "Retention Salary: %d Cr/yr  ·  Treasury: %d Cr  ·  Quarterly Quota: %d/%d left (resets in %dd)" % [
+			sal_c, roundi(treas_now), int(qinfo["remaining"]), int(qinfo["cap"]), int(qinfo["days_to_reset"])]
+		if is_co:
+			var p_key: String = str(pers_opt.get_item_metadata(pers_opt.selected))
+			quote_eff.text = "Profile: %s Captain (%s command style) — delivered immediately to BuPers Reserve." % [cur_grade, OfficerPersonalityType.display_name(p_key)]
+		else:
+			quote_eff.text = "Station Baseline: %s" % OfficerTraitsType.role_grade_effect(cur_role, cur_grade)
+		ok_btn.disabled = not can_pay
+		ok_btn.text = "Recall Veteran (%d Cr)" % cost_c
 
 	var rebuild_traits := func() -> void:
 		var cur_role: String = str(role_opt.get_item_metadata(role_opt.selected))
@@ -1281,8 +1467,9 @@ func _open_veteran_recall_dialog() -> void:
 
 	role_opt.item_selected.connect(func(_idx: int) -> void: rebuild_traits.call())
 	grade_opt.item_selected.connect(func(_idx: int) -> void: sync_quote.call())
+	pers_opt.item_selected.connect(func(_idx: int) -> void: sync_quote.call())
 	trait_opt.item_selected.connect(func(_idx: int) -> void: sync_quote.call())
-	dlg.confirmed.connect(func() -> void:
+	ok_btn.pressed.connect(func() -> void:
 		var r_sel: String = str(role_opt.get_item_metadata(role_opt.selected))
 		var g_sel: String = str(grade_opt.get_item_metadata(grade_opt.selected))
 		var p_sel: String = str(pers_opt.get_item_metadata(pers_opt.selected)) if r_sel == "CO" else ""
@@ -1290,12 +1477,11 @@ func _open_veteran_recall_dialog() -> void:
 		var t_sel: String = str(trait_opt.get_item_metadata(trait_opt.selected)) if (r_sel != "CO" and trait_opt.selected >= 0) else ""
 		var res: Dictionary = BuPersType.recall_custom_veteran(state, pf, r_sel, g_sel, p_sel, t_sel, name_edit.text, a_sel)
 		changed.emit(str(res.get("msg", "")))
-		dlg.queue_free()
+		overlay.queue_free()
 	)
-	dlg.canceled.connect(func() -> void: dlg.queue_free())
 	rebuild_traits.call()
-	add_child(dlg)
-	dlg.popup_centered()
+	add_child(overlay)
+	GameSettingsType.apply_scale_to_tree(overlay)
 
 
 func _refresh_candidates(bp: Dictionary) -> void:
@@ -1322,12 +1508,13 @@ func _refresh_candidates(bp: Dictionary) -> void:
 		var pc := PanelContainer.new()
 		pc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		pc.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		pc.clip_contents = true
 		pc.add_theme_stylebox_override("panel", CicWidgetsType.make_card_style(Color(0.95, 0.78, 0.30, 0.88) if is_rare else Color(0.24, 0.42, 0.60, 0.72), 0.22 if is_rare else 0.0, 3, 10.0, 8.0))
 		cand_box.add_child(pc)
 		var hb := HBoxContainer.new()
 		hb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		hb.size_flags_vertical = Control.SIZE_EXPAND_FILL
-		hb.add_theme_constant_override("separation", 10)
+		hb.add_theme_constant_override("separation", 8)
 		pc.add_child(hb)
 		var c_pframe := PortraitFrameType.new()
 		var c_pcol := Color(1.0, 0.86, 0.36, 0.92) if is_rare else StrategicStateType.faction_color(pf)
@@ -1339,10 +1526,11 @@ func _refresh_candidates(bp: Dictionary) -> void:
 		var vb := VBoxContainer.new()
 		vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		vb.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		vb.clip_contents = true
 		vb.add_theme_constant_override("separation", 3)
 		hb.add_child(vb)
 		var t1 := Label.new()
-		t1.text = "[%s] %s%s (%s)%s — %d Cr/yr salary" % [
+		t1.text = "[%s] %s%s (%s)%s — %d Cr/yr" % [
 			c_role, str(c["name"]), BuPersType.alignment_badge(c), str(c["grade"]),
 			"  ★ %s CO" % str(c.get("rarity", "Rare")) if is_rare else "",
 			int(c.get("salary", 8))]
@@ -1377,6 +1565,7 @@ func _refresh_candidates(bp: Dictionary) -> void:
 				vb.add_child(c_flow)
 		var hbtn := Button.new()
 		hbtn.text = "Recruit (%d Cr)" % cost
+		hbtn.size_flags_horizontal = Control.SIZE_SHRINK_END
 		hbtn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		hbtn.disabled = treas < float(cost)
 		var cap_cid := str(c["id"])
@@ -1422,6 +1611,12 @@ func _build_officer_dossier(off: Dictionary, role: String, assignment_label: Str
 		meta_parts.append("Battle-Scarred")
 
 	var stats_list: Array = []
+	var canon_bio := str(off.get("bio", ""))
+	if canon_bio != "":
+		stats_list.append({"text": canon_bio, "color": Color(0.95, 0.91, 0.76)})
+	var pref_flag := str(off.get("preferred_flagship", ""))
+	if pref_flag != "":
+		stats_list.append({"text": "Signature Command: %s" % pref_flag, "color": Color(0.62, 0.90, 1.0)})
 	if is_adm:
 		var doc_lbl := str(off.get("doctrine_label", "Flag Doctrine"))
 		var doc_sum := str(off.get("doctrine_summary", ""))

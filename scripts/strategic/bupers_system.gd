@@ -365,6 +365,8 @@ static func _make_officer(state, faction_id: String, role: String, grade: String
 			"rarity": str(cdef.get("rarity", "Rare")),
 			"perk": str(cdef.get("perk", "")),
 			"drawback": str(cdef.get("drawback", "")),
+			"bio": str(cdef.get("bio", "")),
+			"preferred_flagship": str(cdef.get("preferred_flagship", "")),
 			"traits": [],
 			"xp": 0,
 			"battles": 0,
@@ -420,20 +422,28 @@ static func _make_officer(state, faction_id: String, role: String, grade: String
 	}
 
 
-static func _unclaimed_rare_ids(state) -> Array:
-	var out: Array = []
+static func _unclaimed_rare_ids(state, faction_id: String = "") -> Array:
+	var fac_matches: Array = []
+	var generic_matches: Array = []
 	for cid in OfficerTraitsType.RARE_ORDER:
-		if not state.claimed_characters.has(cid):
-			out.append(str(cid))
-	return out
+		if state.claimed_characters.has(cid):
+			continue
+		var cdef: Dictionary = OfficerTraitsType.RARE_CHARACTERS.get(cid, {})
+		var cfac: String = str(cdef.get("faction", ""))
+		if cfac != "":
+			if faction_id == "" or cfac == faction_id:
+				fac_matches.append(str(cid))
+		else:
+			generic_matches.append(str(cid))
+	return fac_matches if not fac_matches.is_empty() else generic_matches
 
 
 static func _generate_candidates(state, faction_id: String, guarantee_rare: bool = false) -> void:
 	var bp := ensure_empire_bupers(state, faction_id)
 	var cands: Array = []
 	var tier_def: Dictionary = ACADEMY_TIERS.get(str(bp["academy_tier"]), ACADEMY_TIERS["standard"])
-	var rare_chance := 0.35 + float(tier_def.get("rare_bonus", 0.0))
-	var unclaimed := _unclaimed_rare_ids(state)
+	var rare_chance := 0.45 + float(tier_def.get("rare_bonus", 0.0))
+	var unclaimed := _unclaimed_rare_ids(state, faction_id)
 	# Also exclude Rare COs already sitting in another empire's candidate desk? No, claiming happens on hire!
 	if not unclaimed.is_empty() and (guarantee_rare or state.rng.randf() <= rare_chance):
 		var pick_cid := str(unclaimed[state.rng.randi_range(0, unclaimed.size() - 1)])

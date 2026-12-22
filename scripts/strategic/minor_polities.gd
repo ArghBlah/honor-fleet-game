@@ -36,8 +36,9 @@ const POLITY_DEFS := {
 	"grayson": {
 		"name": "Protectorate of Grayson",
 		"short": "Grayson",
+		"leader": "Protector Benjamin Mayhew IX",
 		"portrait_id": "polities/grayson_01",
-		"flavor": "Steadfast orbital engineers and hard-charging missile-defense tacticians.",
+		"flavor": "Steadfast orbital engineers and hard-charging missile-defense tacticians led by Protector Benjamin Mayhew IX.",
 		"ally_summary": "+15% Tactical Sidewall & Hull Armor · +20% BuRes Defenses/Missiles RP · +1 Free Veteran Officer/yr",
 		"friendly_summary": "+10% BuRes Defenses/Missiles RP",
 		"defenders": ["star_knight", "courageous", "falcon"],

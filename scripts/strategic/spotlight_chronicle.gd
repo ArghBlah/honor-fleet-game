@@ -27,25 +27,25 @@ const TIE_LABELS := {
 
 const NEMESIS_PRESETS := {
 	"pirates": {
-		"name": "Commodore 'Red' Vane",
-		"title": "Corsair Lord",
+		"name": "Commodore Andre Warnecke",
+		"title": "Silesian Pirate Commodore",
 		"portrait_id": "pirates/nemesis_01",
-		"tagline": "Notorious Silesian raider who targets unescorted hyper-limit freighters.",
+		"tagline": "Ruthless Silesian raider who commands disguised commerce raiders against hyper-limit freighters.",
 	},
 	"haven": {
-		"name": "Citizen-Admiral Henri Moreau",
-		"title": "Task Force Commander",
+		"name": "Admiral Lester Tourville",
+		"title": "Havenite Task Force Commander",
 		"portrait_id": "haven/flag_02",
-		"tagline": "Relentless Havenite wolfpack tactician known for bold missile ambushes.",
+		"tagline": "Cigar-chomping Havenite tactician famous for audacious missile ambushes and unorthodox gambits.",
 	},
 	"manticore": {
-		"name": "Vice Admiral Alistair Vance",
-		"title": "Home Fleet Strategist",
+		"name": "Admiral Hamish Alexander",
+		"title": "Earl of White Haven",
 		"portrait_id": "manticore/flag_02",
-		"tagline": "Cool-headed Manticoran tactician who excels at long-range salvo duels.",
+		"tagline": "Cool-headed Manticoran strategist who excels at disciplined Wall-of-Battle salvo duels.",
 	},
 	"andermani": {
-		"name": "Konteradmiral Katrin von Falken",
+		"name": "Grand Duke Chien-lu Anderman",
 		"title": "Imperial Cruiser Chief",
 		"portrait_id": "andermani/flag_02",
 		"tagline": "Aristocratic Andermani duelist who punishes overextended frontier patrols.",
@@ -61,10 +61,10 @@ const NEMESIS_PRESETS := {
 const NEMESIS_POOLS := {
 	"pirates": [
 		{
-			"name": "Commodore 'Red' Vane",
-			"title": "Corsair Lord",
+			"name": "Commodore Andre Warnecke",
+			"title": "Silesian Pirate Commodore",
 			"portrait_id": "pirates/nemesis_01",
-			"tagline": "Notorious Silesian raider who targets unescorted hyper-limit freighters.",
+			"tagline": "Ruthless Silesian raider who commands disguised commerce raiders against hyper-limit freighters.",
 		},
 		{
 			"name": "Captain Orla 'Ghost' Briggs",

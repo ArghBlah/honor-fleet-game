@@ -52,20 +52,20 @@ const BLOC_PORTRAITS := {
 
 const EMPIRE_BLOC_META := {
 	"manticore": {
-		"merchants": {"name": "Merchant Cartels", "weight": 0.30},
-		"nobility": {"name": "Nobility & Great Houses", "weight": 0.25},
-		"admiralty": {"name": "Admiralty Board", "weight": 0.20},
+		"merchants": {"name": "Merchant Cartels (Klaus Hauptman)", "weight": 0.30},
+		"nobility": {"name": "House of Lords (Baron High Ridge)", "weight": 0.25},
+		"admiralty": {"name": "Admiralty Board (Crown & RMN)", "weight": 0.20},
 		"public": {"name": "Commons & Frontier Worlds", "weight": 0.25},
 	},
 	"haven": {
 		"merchants": {"name": "Commercial Syndicates", "weight": 0.20},
-		"nobility": {"name": "Legislaturist Oligarchs", "weight": 0.20},
-		"admiralty": {"name": "Naval High Command", "weight": 0.30},
-		"public": {"name": "Citizens & Frontier", "weight": 0.30},
+		"nobility": {"name": "Committee of Public Safety (Saint-Just)", "weight": 0.20},
+		"admiralty": {"name": "Naval High Command (Theisman)", "weight": 0.30},
+		"public": {"name": "Citizens & Frontier (Pritchart)", "weight": 0.30},
 	},
 	"andermani": {
 		"merchants": {"name": "Imperial Trade Guilds", "weight": 0.20},
-		"nobility": {"name": "Imperial Aristocracy", "weight": 0.30},
+		"nobility": {"name": "Imperial Aristocracy (Gustav XI)", "weight": 0.30},
 		"admiralty": {"name": "Grossadmiralitat", "weight": 0.30},
 		"public": {"name": "Imperial Subjects", "weight": 0.20},
 	},
