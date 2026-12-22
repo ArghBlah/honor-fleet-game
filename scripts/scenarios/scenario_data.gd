@@ -1029,6 +1029,186 @@ static func builtin_scenarios() -> Array:
 				{"kind": "capture_ship", "target_id": "", "reward_req": 22, "label": "Board and capture a Monican ex-SLN battlecruiser intact"},
 			],
 		},
+		{
+			"id": "canon_fourth_yeltsin",
+			"name": "Canon: Fourth Battle of Yeltsin (1907 PD)",
+			"description": "Flag in Exile — Steadholder Admiral Honor Harrington anchors the Grayson/RMN Wall of Battle (GNS Jason Alvarez, GNS Benjamin the Great, GNS Courvosier, HMS Nike) beneath Grayson's upgraded orbital fortresses against Admiral Lester Tourville's massive Havenite assault wave and a Turn-5 flanking reserve.",
+			"builtin": true,
+			"canon": true,
+			"stakes": "must_hold",
+			"hidden_enemies": false,
+			"friendly_fleet": ["reliant", "reliant", "reliant", "star_knight", "crusader", "apollo", "falcon", "falcon"],
+			"hostile_fleet": ["astra", "astra", "mars_b", "mars_b", "sword", "sword", "conqueror", "brilliance", "bastogne"],
+			"side_grade_presets": {
+				"friendly": {"TAC": "ELITE", "EWO": "VETERAN", "ATO": "ELITE", "HELM": "VETERAN", "ENG": "VETERAN", "CREW": "ELITE"},
+				"hostile": {"TAC": "VETERAN", "EWO": "AVG", "ATO": "AVG", "HELM": "AVG", "ENG": "AVG", "CREW": "AVG"},
+			},
+			"ship_overrides": {
+				"friendly": [
+					{"name": "GNS Jason Alvarez (SD)", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": "honor_harrington"},
+					{"name": "GNS Benjamin the Great (SD)", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": "alistair_mckeon"},
+					{"name": "GNS Courvosier (SD)", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": ""},
+					{"name": "HMS Nike (BC)", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": "michelle_henke"},
+					{"name": "GNS Honor Harrington (CA)", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": ""},
+					{"name": "HMS Apollo (CL)", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": ""},
+					{"name": "GNS Vigilant (DD)", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": ""},
+					{"name": "GNS Protector (DD)", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": ""},
+				],
+				"hostile": [
+					{"name": "PNS Count Tilly (SD)", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": "lester_tourville"},
+					{"name": "PNS Sovereign (SD)", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": "javier_giscard"},
+					{"name": "PNS Mars (BC)", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": ""},
+					{"name": "PNS Vaillant (BC)", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": ""},
+					{"name": "PNS Sabre (BC)", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": ""},
+					{"name": "PNS Scimitar (BC)", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": ""},
+					{"name": "PNS Conqueror (CA)", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": ""},
+					{"name": "PNS Brilliance (CL)", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": ""},
+					{"name": "PNS Bastogne (DD)", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": ""},
+				],
+			},
+			"zones": [
+				{"id": "fz_fy1", "side": "friendly", "name": "GSN / RMN Grayson Wall of Battle", "facing_deg": 0.0, "rect": {"x": -130.0, "y": -65.0, "w": 55.0, "h": 130.0}},
+				{"id": "hz_fy1", "side": "hostile", "name": "PRN Assault Wall", "facing_deg": 180.0, "rect": {"x": 95.0, "y": -70.0, "w": 60.0, "h": 140.0}},
+			],
+			"reinforcements": [
+				{"id": "rf_fy1", "side": "hostile", "name": "PRN Second Assault Wave", "pos": {"x": 135.0, "y": 135.0}, "trigger": "turn", "trigger_turn": 5, "ships": ["mars_b", "sword", "conqueror", "brilliance"]},
+			],
+			"terrain": [
+				{"id": "st_fy_fa", "kind": "station", "infra_kind": "fort", "owner_side": "friendly", "tier": 3, "name": "Grayson Orbital Fort Alpha", "pos": {"x": -92.0, "y": -38.0}, "radius": 18.0, "sensor_range": 155.0},
+				{"id": "st_fy_fb", "kind": "station", "infra_kind": "fort", "owner_side": "friendly", "tier": 2, "name": "Blackbird Orbital Fort", "pos": {"x": -92.0, "y": 42.0}, "radius": 17.0, "sensor_range": 145.0},
+				{"id": "st_fy_yd", "kind": "station", "infra_kind": "shipyard", "owner_side": "friendly", "name": "Blackbird Yard", "pos": {"x": -158.0, "y": 0.0}, "radius": 16.0, "sensor_range": 120.0},
+				{"id": "mf_fy1", "kind": "minefield", "side": "friendly", "pos": {"x": -30.0, "y": -26.0}, "pods": 6, "known": true},
+				{"id": "ast_fy1", "kind": "asteroid", "name": "Yeltsin Debris Belt", "shape": "ellipse", "density": "light", "pos": {"x": 24.0, "y": -88.0}, "radius": 38.0, "radius_x": 54.0, "radius_y": 18.0, "rotation_deg": -14.0},
+			],
+			"traders": [],
+			"crippled_ships": [],
+			"primary_objective": {
+				"kind": "defeat_enemies", "target_id": "", "turns_needed": 1, "commander_id": "",
+				"label": "Break both Havenite assault waves and defend Grayson orbit",
+			},
+			"optional_objectives": [
+				{"kind": "duel_commander", "target_id": "", "reward_req": 22, "commander_id": "lester_tourville", "label": "Defeat Admiral Lester Tourville aboard PNS Count Tilly"},
+			],
+		},
+		{
+			"id": "canon_breakout_cerberus",
+			"name": "Canon: Breakout from Cerberus (1914 PD)",
+			"description": "Echoes of Honor — Seizing a battered StateSec cruiser and two prize escorts over the prison world Hades, Honor Harrington must embark 340 escaped prisoners from a crippled shuttle tender and execute a fighting withdrawal past StateSec pickets and a Turn-4 hunter-killer patrol.",
+			"builtin": true,
+			"canon": true,
+			"stakes": "ordinary",
+			"hidden_enemies": false,
+			"friendly_fleet": ["sword", "brilliance", "bastogne"],
+			"hostile_fleet": ["conqueror", "conqueror", "brilliance", "bastogne", "bastogne"],
+			"side_grade_presets": {
+				"friendly": {"TAC": "ELITE", "EWO": "VETERAN", "ATO": "VETERAN", "HELM": "ELITE", "ENG": "VETERAN", "CREW": "ELITE"},
+				"hostile": {"TAC": "AVG", "EWO": "AVG", "ATO": "AVG", "HELM": "AVG", "ENG": "POOR", "CREW": "AVG"},
+			},
+			"ship_overrides": {
+				"friendly": [
+					{"name": "ENS Hades Breakout (Captured BC)", "hull_pct": 72, "impeller_damage": 1, "mag_pct": 65, "start_mode": "normal", "commander_id": "honor_harrington"},
+					{"name": "ENS Liberty Prize (Captured CL)", "hull_pct": 80, "impeller_damage": 0, "mag_pct": 75, "start_mode": "silent", "commander_id": "alistair_mckeon"},
+					{"name": "ENS Spark (Captured DD)", "hull_pct": 78, "impeller_damage": 0, "mag_pct": 70, "start_mode": "silent", "commander_id": ""},
+				],
+				"hostile": [
+					{"name": "SSNS Saint-Just's Fist (CA)", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": ""},
+					{"name": "SSNS Cerberus Guard (CA)", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": ""},
+					{"name": "SSNS Vigilance (CL)", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": ""},
+					{"name": "SSNS Hound (DD)", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": ""},
+					{"name": "SSNS Warden (DD)", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": ""},
+				],
+			},
+			"zones": [
+				{"id": "fz_cerb1", "side": "friendly", "name": "Hades Escape Orbit", "facing_deg": 0.0, "rect": {"x": -115.0, "y": -35.0, "w": 45.0, "h": 70.0}},
+				{"id": "hz_cerb1", "side": "hostile", "name": "StateSec Inner Picket", "facing_deg": 180.0, "rect": {"x": 80.0, "y": -65.0, "w": 55.0, "h": 130.0}},
+			],
+			"reinforcements": [
+				{"id": "rf_cerb1", "side": "hostile", "name": "StateSec System Patrol", "pos": {"x": -110.0, "y": -135.0}, "trigger": "turn", "trigger_turn": 4, "ships": ["sword", "conqueror", "bastogne"]},
+			],
+			"terrain": [
+				{"id": "st_cerb_f", "kind": "station", "infra_kind": "fort", "owner_side": "hostile", "tier": 1, "name": "Hades Orbital Lockup", "pos": {"x": -142.0, "y": 42.0}, "radius": 16.0, "sensor_range": 105.0},
+				{"id": "neb_cerb1", "kind": "nebula", "name": "Cerberus Dust Shroud", "shape": "ellipse", "density": "standard", "pos": {"x": 15.0, "y": -42.0}, "radius": 38.0, "radius_x": 52.0, "radius_y": 24.0, "rotation_deg": -18.0},
+				{"id": "ast_cerb1", "kind": "asteroid", "name": "Styx Asteroid Ridge", "shape": "ellipse", "density": "standard", "pos": {"x": 32.0, "y": 62.0}, "radius": 36.0, "radius_x": 50.0, "radius_y": 20.0, "rotation_deg": 16.0},
+			],
+			"traders": [],
+			"crippled_ships": [
+				{"id": "crp_hades", "name": "Hades Prisoner Shuttle Tender", "pos": {"x": -15.0, "y": 14.0}, "crew_count": 340},
+			],
+			"primary_objective": {
+				"kind": "rescue_extract", "target_id": "crp_hades", "turns_needed": 1, "commander_id": "",
+				"label": "Embark the Hades prisoners & withdraw off the Cerberus map edge",
+			},
+			"optional_objectives": [
+				{"kind": "defeat_enemies", "target_id": "", "reward_req": 20, "label": "Smash the StateSec Cerberus orbital pickets"},
+			],
+		},
+		{
+			"id": "canon_battle_of_sidemore",
+			"name": "Canon: Battle of Sidemore (1919 PD)",
+			"description": "War of Honor — Operation Thunderbolt hits Silesia! Admiral Honor Harrington's outnumbered Sidemore Station command (HMS Werewolf, HMS Crusade, HMAMC Wayfarer, and escorts) fights a desperate delaying action to cover two civilian evacuation liners racing to the Sidemore Hyper-Limit against Admiral Thomas Theisman and Shannon Foraker.",
+			"builtin": true,
+			"canon": true,
+			"stakes": "must_hold",
+			"hidden_enemies": false,
+			"friendly_fleet": ["star_knight", "crusader", "wayfarer_q", "apollo", "falcon", "falcon"],
+			"hostile_fleet": ["astra", "mars_b", "sword", "sword", "conqueror", "brilliance", "bastogne"],
+			"side_grade_presets": {
+				"friendly": {"TAC": "ELITE", "EWO": "ELITE", "ATO": "VETERAN", "HELM": "ELITE", "ENG": "VETERAN", "CREW": "ELITE"},
+				"hostile": {"TAC": "VETERAN", "EWO": "VETERAN", "ATO": "AVG", "HELM": "VETERAN", "ENG": "AVG", "CREW": "VETERAN"},
+			},
+			"ship_overrides": {
+				"friendly": [
+					{"name": "HMS Werewolf (BC)", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": "honor_harrington"},
+					{"name": "HMS Crusade (CA)", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": "michelle_henke"},
+					{"name": "HMAMC Wayfarer (Q-Ship)", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": "alistair_mckeon"},
+					{"name": "HMS Apollo (CL)", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": ""},
+					{"name": "HMS Talon (DD)", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": ""},
+					{"name": "HMS Lance (DD)", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": ""},
+				],
+				"hostile": [
+					{"name": "PNS Saladin (SD)", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": "thomas_theisman"},
+					{"name": "PNS Mars (BC)", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": "shannon_foraker"},
+					{"name": "PNS Thunderbolt (BC)", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": ""},
+					{"name": "PNS Tempest (BC)", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": ""},
+					{"name": "PNS Conqueror (CA)", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": ""},
+					{"name": "PNS Brilliance (CL)", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": ""},
+					{"name": "PNS Bastogne (DD)", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": ""},
+				],
+			},
+			"zones": [
+				{"id": "fz_sid1", "side": "friendly", "name": "Sidemore Covering Screen", "facing_deg": -20.0, "rect": {"x": -10.0, "y": 20.0, "w": 55.0, "h": 75.0}},
+				{"id": "hz_sid1", "side": "hostile", "name": "RHN Thunderbolt Vanguard", "facing_deg": 165.0, "rect": {"x": 115.0, "y": -55.0, "w": 60.0, "h": 115.0}},
+			],
+			"reinforcements": [
+				{"id": "rf_sid1", "side": "hostile", "name": "RHN Pursuit Cutout", "pos": {"x": 125.0, "y": -125.0}, "trigger": "vip_halfway", "trigger_turn": 5, "ships": ["sword", "conqueror", "brilliance"]},
+			],
+			"terrain": [
+				{"id": "st_sid_hl", "kind": "station", "infra_kind": "station", "owner_side": "friendly", "name": "Sidemore Hyper-Limit Extraction", "pos": {"x": -162.0, "y": -95.0}, "radius": 18.0, "sensor_range": 110.0},
+				{"id": "st_sid_st", "kind": "station", "infra_kind": "fort", "owner_side": "friendly", "tier": 1, "name": "Sidemore Station", "pos": {"x": 45.0, "y": 78.0}, "radius": 16.0, "sensor_range": 125.0},
+				{"id": "neb_sid1", "kind": "nebula", "name": "Sidemore Dust Veil", "shape": "ellipse", "density": "standard", "pos": {"x": -35.0, "y": -15.0}, "radius": 38.0, "radius_x": 54.0, "radius_y": 24.0, "rotation_deg": -28.0},
+				{"id": "ast_sid1", "kind": "asteroid", "name": "Marsh Outer Shoal", "shape": "ellipse", "density": "light", "pos": {"x": 15.0, "y": -72.0}, "radius": 34.0, "radius_x": 48.0, "radius_y": 18.0, "rotation_deg": 18.0},
+			],
+			"traders": [
+				{
+					"id": "tr_sid_vip1", "name": "MS Sidemore Evacuation Liner (VIP 1)", "role": "vip", "suspicious_truth": "innocent",
+					"speed": 1.05,
+					"waypoints": [{"x": 28.0, "y": 66.0}, {"x": -48.0, "y": -18.0}, {"x": -162.0, "y": -95.0}],
+				},
+				{
+					"id": "tr_sid_vip2", "name": "MS Marsh Refugee Freighter (VIP 2)", "role": "vip", "suspicious_truth": "innocent",
+					"speed": 0.94,
+					"waypoints": [{"x": 52.0, "y": 54.0}, {"x": -30.0, "y": -32.0}, {"x": -162.0, "y": -95.0}],
+				},
+			],
+			"crippled_ships": [],
+			"primary_objective": {
+				"kind": "escort_vip", "target_id": "st_sid_hl", "vip_id": "", "turns_needed": 1, "commander_id": "",
+				"label": "Cover Sidemore Station's evacuation liners to the Hyper-Limit",
+			},
+			"optional_objectives": [
+				{"kind": "duel_commander", "target_id": "", "reward_req": 24, "commander_id": "thomas_theisman", "label": "Force Admiral Thomas Theisman's flagship PNS Saladin out of action"},
+			],
+		},
 	]
 
 

@@ -1,6 +1,6 @@
 # *Honor of the Fleet* — Master Development Roadmap (Builds 268–282)
 
-*Last Updated: 2026-12-22 (Current Live Build: **Build 277**)*  
+*Last Updated: 2026-12-22 (Current Live Build: **Build 278**)*  
 *Canonical References: `docs/HONORVERSE_LORE_BIBLE.md` · `docs/HONORVERSE_CANON_ROADMAP.md`*
 
 ### Standing Architecture & Repo Rules
@@ -68,7 +68,7 @@
   - Assign destroyers/cruisers to actively screen a capital ship's vulnerable aspect and maintain automatic 6-hex EW Jamming Umbrella & PD overlap.
   - Active sensor pings immediately reveal any undetected enemy missiles caught inside the active ping radius on the tactical map.
 
-- **Build 278 — Phase C4-B (Part 1): Mid/Late-War Blockbuster Scenarios (3 Battles)**
+- **Build 278 — Phase C4-B (Part 1): Mid/Late-War Blockbuster Scenarios (3 Battles)** *(Completed — Build 278)*
   - *Fourth Battle of Yeltsin* (Grayson/RMN Wall + orbital forts vs. Havenite wave), *Breakout from Cerberus* (fighting withdrawal in a captured/damaged hull), *Battle of Sidemore* (outnumbered delaying action covering station evacuation).
 
 - **Build 279 — 4X Defense Industry Investment & Private Yard Charters**
