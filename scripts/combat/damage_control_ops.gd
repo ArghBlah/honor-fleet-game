@@ -255,11 +255,14 @@ func _damage_control(s: Dictionary) -> void:
 		a["tries"] = 2
 		spare -= 1
 	var adm_dc: int = 1 if float(g.strategic_bridge_ops._active_admiral_for(s).get("dc_bonus", 1.0)) > 1.05 else 0
+	var flag_aura_dc: Dictionary = g._flagship_aura_for(s)
+	var flag_dc: int = int(flag_aura_dc.get("dc_bonus", 0)) if bool(flag_aura_dc.get("active", false)) else 0
+	var cmd_dc: int = int(g._active_command_moment(s).get("dc_mod", 0))
 	var stam_now: float = float(s.get("stamina", 100.0))
 	var stam_dc_mod: int = -1 if stam_now < 30.0 else 0
 	var eng_grade_s: String = str(g._grade(s, "ENG"))
 	var rig_life: int = DC_JURY_RIG_CYCLES + (2 if (eng_grade_s in ["VETERAN", "ELITE"] and stam_now >= 60.0) else 0)
-	var need: int = g._crew_number(s) + int(ENG_REPAIR_BONUS.get(eng_grade_s, 0)) + g._trait_repair_mod(s) + g.OfficerTraitsType.eng_dc_mod(s) + adm_dc + stam_dc_mod
+	var need: int = g._crew_number(s) + int(ENG_REPAIR_BONUS.get(eng_grade_s, 0)) + g._trait_repair_mod(s) + g.OfficerTraitsType.eng_dc_mod(s) + adm_dc + flag_dc + cmd_dc + stam_dc_mod
 	var lines := PackedStringArray()
 	for a in assignments:
 		var item: Dictionary = a["item"]

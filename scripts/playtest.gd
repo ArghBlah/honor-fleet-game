@@ -233,7 +233,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "256"
+const BUILD_LABEL := "257"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -1823,6 +1823,111 @@ func _flagship() -> Dictionary:
 		if bool(s["alive"]):
 			return s
 	return friendlies[0] if not friendlies.is_empty() else {}
+
+
+# Build 257: Living flagship for either side, plus Flagship Command Aura & Mid-Battle Command Moments.
+func _side_flagship(is_hostile_side: bool) -> Dictionary:
+	var side_list: Array = hostiles if is_hostile_side else friendlies
+	for s in side_list:
+		if bool((s as Dictionary).get("alive", false)):
+			return s
+	return {}
+
+
+func _flagship_aura_for(s: Dictionary) -> Dictionary:
+	if s.is_empty() or not bool(s.get("alive", false)):
+		return {"active": false}
+	var flag: Dictionary = _side_flagship(_is_hostile(s))
+	if flag.is_empty() or not bool(flag.get("alive", false)):
+		return {"active": false}
+	var f_bridge: Dictionary = _bridge_state(flag)
+	if bool(f_bridge.get("gone", false)):
+		return {"active": false}
+	var dist: float = Vector2(s.get("pos", Vector2.ZERO)).distance_to(Vector2(flag.get("pos", Vector2.ZERO)))
+	if dist > OfficerPersonalityType.FLAGSHIP_AURA_RANGE:
+		return {"active": false}
+	var f_cap: Dictionary = flag.get("captain", {}) if typeof(flag.get("captain", {})) == TYPE_DICTIONARY else {}
+	var pers: String = str(f_cap.get("personality", "steady"))
+	var prof: Dictionary = OfficerPersonalityType.flagship_aura_profile(pers)
+	prof["active"] = true
+	prof["is_flagship"] = (str(s.get("id", "")) == str(flag.get("id", "")))
+	prof["flagship_id"] = str(flag.get("id", ""))
+	prof["flagship_name"] = _shown_name(flag)
+	prof["personality"] = pers
+	return prof
+
+
+func _active_command_moment(s: Dictionary) -> Dictionary:
+	if s.is_empty() or not bool(s.get("alive", false)):
+		return {}
+	var raw_cm = s.get("cmd_moment", {})
+	if typeof(raw_cm) != TYPE_DICTIONARY:
+		return {}
+	var cm: Dictionary = raw_cm
+	if cm.is_empty():
+		return {}
+	if int(cm.get("until_turn", -1)) < turn:
+		s.erase("cmd_moment")
+		return {}
+	return cm
+
+
+func _trigger_command_moment(s: Dictionary, moment_id: String, ctx: Dictionary = {}) -> bool:
+	if s.is_empty() or not bool(s.get("alive", false)):
+		return false
+	var used: Dictionary = s.get("cmd_moments_used", {}) if typeof(s.get("cmd_moments_used", {})) == TYPE_DICTIONARY else {}
+	if moment_id != "command_flagship_lost" and bool(used.get(moment_id, false)):
+		return false
+	var cap: Dictionary = s.get("captain", {}) if typeof(s.get("captain", {})) == TYPE_DICTIONARY else {}
+	var pers: String = str(cap.get("personality", "steady"))
+	var prof: Dictionary = OfficerPersonalityType.command_moment_profile(moment_id, pers)
+	if prof.is_empty():
+		return false
+	used[moment_id] = true
+	s["cmd_moments_used"] = used
+	var s_delta: float = float(prof.get("stamina_delta", 0.0))
+	if absf(s_delta) > 0.01:
+		s["stamina"] = clampf(_stamina(s) + s_delta, 0.0, 100.0)
+	var dur_c: int = int(prof.get("duration_cycles", 0))
+	if dur_c > 0:
+		s["cmd_moment"] = {
+			"id": moment_id,
+			"label": str(prof.get("label", "")),
+			"tag": str(prof.get("tag", "")),
+			"until_turn": turn + dur_c,
+			"dc_mod": int(prof.get("dc_mod", 0)),
+			"mql_mod": int(prof.get("mql_mod", 0)),
+			"pd_mod": float(prof.get("pd_mod", 0.0)),
+		}
+	if not _is_hostile(s):
+		var co_n: String = str(cap.get("name", "CO"))
+		var stam_note: String = " (%+d%% stamina)" % roundi(s_delta) if absf(s_delta) > 0.01 else ""
+		_log("[color=#ffd666]COMMAND MOMENT · %s (%s): %s%s.[/color]" % [_shown_name(s), co_n, str(prof.get("label", moment_id)), stam_note])
+		_chatter_emit(moment_id, s, ctx)
+	return true
+
+
+func _on_flagship_lost(lost_ship: Dictionary) -> void:
+	var is_h: bool = _is_hostile(lost_ship)
+	var new_flag: Dictionary = _side_flagship(is_h)
+	if new_flag.is_empty():
+		return
+	var side_list: Array = hostiles if is_h else friendlies
+	for s_i in side_list:
+		var sh: Dictionary = s_i
+		if not bool(sh.get("alive", false)):
+			continue
+		var sh_cap: Dictionary = sh.get("captain", {}) if typeof(sh.get("captain", {})) == TYPE_DICTIONARY else {}
+		var prof: Dictionary = OfficerPersonalityType.command_moment_profile("command_flagship_lost", str(sh_cap.get("personality", "steady")))
+		var shock: float = float(prof.get("stamina_delta", -8.0))
+		sh["stamina"] = clampf(_stamina(sh) + shock, 0.0, 100.0)
+	if not is_h:
+		var nf_cap: Dictionary = new_flag.get("captain", {}) if typeof(new_flag.get("captain", {})) == TYPE_DICTIONARY else {}
+		var nf_aura: Dictionary = OfficerPersonalityType.flagship_aura_profile(str(nf_cap.get("personality", "steady")))
+		_log("[color=#ff9e44]FLAGSHIP LOST · %s assumes command! New Flagship Aura: %s (%s). Surviving crews shaken.[/color]" % [_shown_name(new_flag), str(nf_aura.get("name", "")), str(nf_aura.get("short", ""))])
+		_chatter_emit("command_flagship_lost", new_flag, {"target_name": _shown_name(lost_ship), "force": true})
+	elif _detected_ship(lost_ship):
+		_log("[color=#9fd8ff]Enemy flagship %s is out of action — hostile command cohesion shaken![/color]" % _shown_name(lost_ship))
 
 
 # Nearest living enemy of a ship. With only_known, friendlies only consider enemies their sensors hold.
@@ -5232,6 +5337,7 @@ func _step(dt: float) -> void:
 		# Book damage kills through Structural Integrity (C6.421); the simple model still uses hull.
 		var lost: bool = bool(s.get("destroyed", false)) or (int(s["hull"]) <= 0 and not bool(s.get("book_damage", false)))
 		if s["alive"] and lost:
+			var was_side_flag: bool = (str(s.get("id", "")) == str(_side_flagship(_is_hostile(s)).get("id", "")))
 			s["alive"] = false
 			s["destroyed_turn"] = turn
 			battle_end_pending = not _any_alive(friendlies) or (not _any_alive(hostiles) and (scenario_rt == null or not scenario_rt.should_suppress_default_battle_end()))
@@ -5246,6 +5352,9 @@ func _step(dt: float) -> void:
 				var killer_rep := _nearest_living_friendly(Vector2(s["pos"]))
 				if not killer_rep.is_empty():
 					_chatter_emit("enemy_destroyed", killer_rep, {"target_name": _shown_name(s)})
+					_trigger_command_moment(killer_rep, "command_press_advantage", {"target_name": _shown_name(s)})
+			if was_side_flag:
+				_on_flagship_lost(s)
 			# Build 70/71: the wreck may blow up and damage everything within the green ring. A ship
 			# killed by a blast doesn't explode itself (no chain reactions).
 			var did_explode := ShipExplosionType.explodes_on_death(bool(s.get("blast_victim", false)), damage_rng) or bool(s.get("reactor_breach", false))
@@ -5560,8 +5669,14 @@ func _update_stamina(s: Dictionary) -> void:
 		if _has_trait(s, "shaken"):
 			change *= 1.25
 		change *= OfficerTraitsType.stamina_drain_mult(s)
+		var aura_st: Dictionary = _flagship_aura_for(s)
+		if bool(aura_st.get("active", false)):
+			change *= float(aura_st.get("stamina_drain_mult", 1.0))
 	var after := clampf(before + change, 0.0, 100.0)
 	s["stamina"] = after
+	if after > 0.0 and after <= 20.0 and _alert(s) != "ease":
+		if _trigger_command_moment(s, "command_second_wind"):
+			after = _stamina(s)
 	if _is_hostile(s):
 		return
 	if before > 0.0 and after <= 0.0:
@@ -7498,6 +7613,8 @@ func _log_damage(target: Dictionary, result: Dictionary, location_text: String) 
 				if cur_stage > prev_stage or dmg_hull >= maxi(3, int(target.get("hull_max", 10)) / 5):
 					chatter_hull_stage[t_sid] = maxi(prev_stage, cur_stage)
 					_chatter_emit("damage_heavy", target, {"hull_pct": hp_pct})
+				if hp_pct <= 55 or (sw_lost > 0 and hp_pct <= 75):
+					_trigger_command_moment(target, "command_rally", {"hull_pct": hp_pct})
 			var locs_c: PackedStringArray = result.get("locations", PackedStringArray())
 			if locs_c.has("imp") or locs_c.has("brg") or locs_c.has("flg"):
 				var sys_lbl := "Bridge" if (locs_c.has("brg") or locs_c.has("flg")) else "Impeller drive"

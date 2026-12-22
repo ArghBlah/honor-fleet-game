@@ -13,6 +13,7 @@ const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
 const LightSpeedType = preload("res://scripts/combat/light_speed.gd")
 const MapOverlayConfigType = preload("res://scripts/ui/map_overlay_config.gd")
 const MissileTypesType = preload("res://scripts/combat/missile_types.gd")
+const OfficerPersonalityType = preload("res://scripts/combat/officer_personality.gd")
 const QShipOpsType = preload("res://scripts/combat/qship_ops.gd")
 const ShipCadRendererType = preload("res://scripts/ui/ship_cad_renderer.gd")
 const ShipSilhouetteType = preload("res://scripts/ui/ship_silhouette.gd")
@@ -1628,6 +1629,25 @@ func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font, lag_s: float
 				g.draw_arc(sc, ew_r + 1.0, eb0, eb0 + 1.05, 12, eb_col, 1.6)
 			if not bool(g._sensors_fouled(s)):
 				g.draw_string(font, sc + Vector2(12, 32.0), "BURN", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.45, 0.94, 1.0, 0.92))
+	# Build 257: Contextual Flagship Command Aura ring (when flagship selected/hovered) & active Command Moment badge.
+	if not is_host:
+		var faura_d: Dictionary = g._flagship_aura_for(s)
+		if bool(faura_d.get("active", false)) and bool(faura_d.get("is_flagship", false)) and (sel_ship == ship_key or is_hov_s):
+			var aura_px: float = OfficerPersonalityType.FLAGSHIP_AURA_RANGE * l_px
+			if aura_px >= 18.0 and aura_px <= 2600.0:
+				var aura_col := Color(0.98, 0.84, 0.36, 0.34)
+				var segs: int = 36
+				for ai in range(segs):
+					var aa0: float = float(ai) * (TAU / float(segs))
+					g.draw_arc(sc, aura_px, aa0, aa0 + (TAU / float(segs)) * 0.52, 4, aura_col, 1.35)
+				var albl: String = "FLAG AURA · %s (%d)" % [str(faura_d.get("name", "")).to_upper(), int(OfficerPersonalityType.FLAGSHIP_AURA_RANGE)]
+				g.draw_string(font, sc + Vector2(aura_px * 0.68, -aura_px * 0.68), albl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(1.0, 0.88, 0.44, 0.82))
+		var cm_d: Dictionary = g._active_command_moment(s)
+		if not cm_d.is_empty():
+			var cm_tag: String = str(cm_d.get("tag", ""))
+			if cm_tag != "":
+				var cm_y: float = 46.0 if (ewm != "passive" or bool(g._sensors_fouled(s))) else 32.0
+				g.draw_string(font, sc + Vector2(12, cm_y), cm_tag, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(1.0, 0.88, 0.42, 0.95))
 
 
 func _draw_silhouette(tons: int, centre: Vector2, facing: float, half_len: float, col: Color) -> void:

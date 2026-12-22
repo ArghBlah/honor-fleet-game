@@ -123,3 +123,122 @@ static func surrender_chance(their_strength: float, our_strength: float, able: i
 		chance -= float(REFUSAL_STIFFEN * refusals)
 	var cap := 25 if (stakes == "must_hold" and is_diehard(personality)) else MAX_CHANCE
 	return clampi(roundi(chance), 0, cap)
+
+
+# Build 257: Flagship Command Aura & Mid-Battle Command Moments.
+const FLAGSHIP_AURA_RANGE := 45.0   # hexes around living flagship with intact bridge
+
+const FLAGSHIP_AURAS := {
+	"steady": {
+		"name": "Steady Hand",
+		"short": "-15% fatigue, +1 DC",
+		"stamina_drain_mult": 0.85,
+		"dc_bonus": 1,
+		"mql_bonus": 0,
+		"pd_bonus": 0.0,
+	},
+	"honourable": {
+		"name": "Stand Fast",
+		"short": "-18% fatigue, +1 DC",
+		"stamina_drain_mult": 0.82,
+		"dc_bonus": 1,
+		"mql_bonus": 0,
+		"pd_bonus": 0.0,
+	},
+	"cautious": {
+		"name": "Iron Screen",
+		"short": "+1.5 PD, -10% fatigue",
+		"stamina_drain_mult": 0.90,
+		"dc_bonus": 0,
+		"mql_bonus": 0,
+		"pd_bonus": 1.5,
+	},
+	"compassionate": {
+		"name": "Crew First",
+		"short": "-22% fatigue, +1 DC",
+		"stamina_drain_mult": 0.78,
+		"dc_bonus": 1,
+		"mql_bonus": 0,
+		"pd_bonus": 0.0,
+	},
+	"hardline": {
+		"name": "No Quarter",
+		"short": "-1 MQL",
+		"stamina_drain_mult": 1.0,
+		"dc_bonus": 0,
+		"mql_bonus": -1,
+		"pd_bonus": 0.0,
+	},
+	"glory": {
+		"name": "Press Home",
+		"short": "-1 MQL",
+		"stamina_drain_mult": 1.0,
+		"dc_bonus": 0,
+		"mql_bonus": -1,
+		"pd_bonus": 0.0,
+	},
+}
+
+
+static func flagship_aura_profile(personality: String) -> Dictionary:
+	var key: String = personality.strip_edges().to_lower()
+	if not FLAGSHIP_AURAS.has(key):
+		key = "steady"
+	return (FLAGSHIP_AURAS[key] as Dictionary).duplicate()
+
+
+static func command_moment_profile(moment_id: String, personality: String) -> Dictionary:
+	var p: String = personality.strip_edges().to_lower()
+	if not PERSONALITIES.has(p):
+		p = "steady"
+	match moment_id:
+		"command_rally":
+			var stam_r: float = 15.0 if p == "compassionate" else 12.0
+			var pd_r: float = 0.5 if p == "cautious" else 0.0
+			var lbl_r: String = "RALLIED (+1 DC, +0.5 PD)" if pd_r > 0.0 else "RALLIED (+1 DC)"
+			return {
+				"id": "command_rally",
+				"label": lbl_r,
+				"tag": "RALLIED",
+				"duration_cycles": 2,
+				"stamina_delta": stam_r,
+				"dc_mod": 1,
+				"mql_mod": 0,
+				"pd_mod": pd_r,
+			}
+		"command_press_advantage":
+			return {
+				"id": "command_press_advantage",
+				"label": "SURGE (-1 MQL)",
+				"tag": "SURGE",
+				"duration_cycles": 2,
+				"stamina_delta": 8.0,
+				"dc_mod": 0,
+				"mql_mod": -1,
+				"pd_mod": 0.0,
+			}
+		"command_second_wind":
+			var stam_sw: float = 18.0 if (p == "compassionate" or p == "honourable") else 15.0
+			return {
+				"id": "command_second_wind",
+				"label": "SECOND WIND",
+				"tag": "2ND WIND",
+				"duration_cycles": 1,
+				"stamina_delta": stam_sw,
+				"dc_mod": 0,
+				"mql_mod": 0,
+				"pd_mod": 0.0,
+			}
+		"command_flagship_lost":
+			var shock: float = -4.0 if (p == "hardline" or p == "honourable") else -8.0
+			return {
+				"id": "command_flagship_lost",
+				"label": "FLAG DOWN",
+				"tag": "FLAG DOWN",
+				"duration_cycles": 1,
+				"stamina_delta": shock,
+				"dc_mod": 0,
+				"mql_mod": 0,
+				"pd_mod": 0.0,
+			}
+	return {}

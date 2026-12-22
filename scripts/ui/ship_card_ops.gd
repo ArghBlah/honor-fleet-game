@@ -346,6 +346,8 @@ func _co_card_data(sh: Dictionary) -> Dictionary:
 	var tip_lines: PackedStringArray = PackedStringArray()
 	tip_lines.append("[CHARACTER / CO] %s %s" % [rank_str, str(cap.get("name", ""))])
 	tip_lines.append("Personality: %s — %s" % [pname, blurb])
+	var aura_prof: Dictionary = OfficerPersonalityType.flagship_aura_profile(pname_id)
+	tip_lines.append("Flagship Aura (within %d hx): %s (%s)" % [int(OfficerPersonalityType.FLAGSHIP_AURA_RANGE), str(aura_prof.get("name", "Steady Hand")), str(aura_prof.get("short", ""))])
 	if is_rare:
 		tip_lines.append("Rarity: %s" % str(rchar.get("rarity", "Rare")))
 		tip_lines.append("Perk: %s" % str(rchar.get("perk", "")))
@@ -552,6 +554,15 @@ func _ship_status_text(sh: Dictionary) -> String:
 		if not tags.is_empty():
 			parts.append(" ".join(tags))
 		parts.append("%s %d%%%s" % [str((g.ALERT_TAGS as Dictionary).get(g._alert(sh), "")), int(round(float(g._stamina(sh)))), "  WORN OUT" if int(g._alert_level_mod(sh)) < 0 else ""])
+		var faura: Dictionary = g._flagship_aura_for(sh)
+		if bool(faura.get("active", false)):
+			if bool(faura.get("is_flagship", false)):
+				parts.append("★ FLAG AURA: %s" % str(faura.get("name", "")))
+			else:
+				parts.append("AURA: %s" % str(faura.get("name", "")))
+		var cm_act: Dictionary = g._active_command_moment(sh)
+		if not cm_act.is_empty():
+			parts.append("[%s]" % str(cm_act.get("label", "")))
 	var bridge: Dictionary = g._bridge_state(sh)
 	if not bool(bridge["gone"]) and bool(bridge["impaired"]):
 		parts.append("BRIDGE %+d" % int(bridge["penalty"]))

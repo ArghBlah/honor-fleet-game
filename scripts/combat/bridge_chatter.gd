@@ -44,6 +44,10 @@ const EVENT_SPECS := {
 	"abandon_ship": {"station": "CO", "severity": "critical", "ship_cd": 0.0, "global_cd": 0.0, "bypass": true},
 	"enemy_destroyed": {"station": "TAC", "severity": "combat", "ship_cd": 2.5, "global_cd": 1.2, "bypass": false},
 	"order_ack": {"station": "HELM", "severity": "order", "ship_cd": 2.5, "global_cd": 1.0, "bypass": false},
+	"command_rally": {"station": "CO", "severity": "warning", "ship_cd": 0.0, "global_cd": 0.0, "bypass": true},
+	"command_press_advantage": {"station": "CO", "severity": "combat", "ship_cd": 0.0, "global_cd": 0.0, "bypass": true},
+	"command_second_wind": {"station": "CO", "severity": "order", "ship_cd": 0.0, "global_cd": 0.0, "bypass": true},
+	"command_flagship_lost": {"station": "CO", "severity": "critical", "ship_cd": 0.0, "global_cd": 0.0, "bypass": true},
 }
 
 const VALID_PERSONALITIES := ["steady", "honourable", "cautious", "compassionate", "hardline", "glory"]
@@ -463,6 +467,100 @@ static func _compose_line(event_id: String, personality: String, ctx: Dictionary
 				"variant": 1,
 				"short": "AYE, ADMIRAL",
 				"full": "Aye, Admiral — %s." % ord_txt,
+			}
+
+		"command_rally":
+			match personality:
+				"hardline":
+					return {
+						"variant": 1,
+						"short": "HOLD THE LINE!",
+						"full": "Hold the line! Seal those bulkheads and keep the tubes cycling!",
+					}
+				"compassionate":
+					return {
+						"variant": 1,
+						"short": "STEADY, CREW!",
+						"full": "Steady, people — damage control first, we're bringing everyone home!",
+					}
+				"honourable":
+					return {
+						"variant": 1,
+						"short": "STAND FAST!",
+						"full": "Stand to your posts! Show them how this navy takes a punch!",
+					}
+				"cautious":
+					return {
+						"variant": 1,
+						"short": "BRACE & SEAL!",
+						"full": "Brace and seal! Trim power to sidewalls and keep her intact!",
+					}
+				"glory":
+					return {
+						"variant": 1,
+						"short": "GIVE IT BACK!",
+						"full": "Just a scratch! Give them twice as much back!",
+					}
+				_:
+					return {
+						"variant": 1,
+						"short": "RALLY STATIONS!",
+						"full": "All hands, stay sharp — damage control on the breaches, hold formation.",
+					}
+
+		"command_press_advantage":
+			match personality:
+				"glory":
+					return {
+						"variant": 1,
+						"short": "PRESS THE ATTACK!",
+						"full": "%s is gone! Press home while they're reeling!" % tgt,
+					}
+				"hardline":
+					return {
+						"variant": 1,
+						"short": "NO QUARTER!",
+						"full": "One down — shift fire and finish the rest of them!",
+					}
+				"honourable":
+					return {
+						"variant": 1,
+						"short": "SEIZE THE MOMENT",
+						"full": "Well struck! Shift target and press our advantage cleanly.",
+					}
+				_:
+					return {
+						"variant": 1,
+						"short": "MOMENTUM! -1 MQL",
+						"full": "Good kill on %s — fire control riding the momentum, shift fire!" % tgt,
+					}
+
+		"command_second_wind":
+			match personality:
+				"compassionate":
+					return {
+						"variant": 1,
+						"short": "ROTATE WATCHES!",
+						"full": "Rotate the bridge watches and get stims to DC — stay with me, people!",
+					}
+				"hardline":
+					return {
+						"variant": 1,
+						"short": "STAY SHARP!",
+						"full": "No one quits on my bridge — dig deep and hold Action Stations!",
+					}
+				_:
+					return {
+						"variant": 1,
+						"short": "SECOND WIND!",
+						"full": "All stations, steady breathing — catch your second wind and hold the plot!",
+					}
+
+		"command_flagship_lost":
+			return {
+				"variant": 1,
+				"short": "ASSUMING FLAG!",
+				"full": "%s is down — assuming tactical command! Close up the line!" % tgt,
 			}
 
 	return {"variant": 1, "short": event_id.to_upper(), "full": event_id}

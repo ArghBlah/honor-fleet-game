@@ -383,6 +383,12 @@ func _launch_mql(shooter: Dictionary, r: int) -> int:
 	if g._sensors_fouled(shooter):
 		mql += MissileTypesType.EW_FOUL_MQL_PENALTY
 	mql += DefenseResolverType.ew_mql_mod(shooter)
+	var flag_aura: Dictionary = g._flagship_aura_for(shooter)
+	if bool(flag_aura.get("active", false)):
+		mql += int(flag_aura.get("mql_bonus", 0))
+	var cmd_m: Dictionary = g._active_command_moment(shooter)
+	if not cmd_m.is_empty():
+		mql += int(cmd_m.get("mql_mod", 0))
 	return maxi(1, mql)
 
 
@@ -884,7 +890,10 @@ func _fire_point_defense(ship: Dictionary, missiles_n: int, mql: int, on_wedge: 
 		return {"kills": 0, "boxes": 0, "power": 0.0, "mount": "", "fraction": 0.0}
 	var tech_pd: float = float((ship.get("strategic_tech", {}) as Dictionary).get("pd_mod", 0.0))
 	var adm_pd: float = maxf(0.0, float(g.strategic_bridge_ops._active_admiral_for(ship).get("pd_bonus", 0.0)))
-	var extra_pd: float = OfficerTraitsType.ato_pd_mod(ship) + tech_pd + adm_pd
+	var flag_aura_pd: Dictionary = g._flagship_aura_for(ship)
+	var flag_pd: float = float(flag_aura_pd.get("pd_bonus", 0.0)) if bool(flag_aura_pd.get("active", false)) else 0.0
+	var cmd_pd: float = float(g._active_command_moment(ship).get("pd_mod", 0.0))
+	var extra_pd: float = OfficerTraitsType.ato_pd_mod(ship) + tech_pd + adm_pd + flag_pd + cmd_pd
 	var ew_fouled: bool = g._sensors_fouled(ship)
 	if ew_fouled:
 		var pd_m_prev: String = DefenseResolverType.pd_mount_for(ship, from_point, on_wedge)
