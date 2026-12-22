@@ -14,6 +14,7 @@ const CORE_FACTIONS := ["manticore", "haven", "andermani", "silesia"]
 
 # Visually verified gender mapping ("m" | "f") for every portrait asset under res://assets/portraits/.
 const PORTRAIT_GENDER := {
+	"andermani/chien_lu_anderman": "m",
 	"andermani/flag_01": "m",
 	"andermani/flag_02": "f",
 	"andermani/line_01": "m",
@@ -21,37 +22,102 @@ const PORTRAIT_GENDER := {
 	"andermani/wing_01": "m",
 	"andermani/wing_02": "f",
 	"civilians/admiralty_01": "m",
+	"civilians/high_ridge": "m",
+	"civilians/klaus_hauptman": "m",
 	"civilians/merchants_01": "f",
 	"civilians/nobility_01": "m",
 	"civilians/parliament_01": "f",
+	"haven/cordelia_ransom": "f",
+	"haven/eloise_pritchart": "f",
 	"haven/flag_01": "m",
 	"haven/flag_02": "m",
+	"haven/javier_giscard": "m",
+	"haven/lester_tourville": "m",
 	"haven/line_01": "f",
 	"haven/line_02": "m",
+	"haven/oscar_saint_just": "m",
+	"haven/rhn_01": "m",
+	"haven/shannon_foraker": "f",
+	"haven/statesec_01": "f",
+	"haven/thomas_theisman": "m",
+	"haven/victor_cachat": "m",
 	"haven/wing_01": "m",
 	"haven/wing_02": "f",
+	"manticore/abigail_hearns": "f",
+	"manticore/aivars_terekhov": "m",
+	"manticore/alistair_mckeon": "m",
 	"manticore/flag_01": "f",
 	"manticore/flag_02": "m",
+	"manticore/honor_harrington": "f",
 	"manticore/line_01": "f",
 	"manticore/line_02": "m",
+	"manticore/mark_sarnow": "m",
+	"manticore/michelle_henke": "f",
+	"manticore/queen_elizabeth": "f",
+	"manticore/rmmc_01": "m",
+	"manticore/white_haven": "m",
 	"manticore/wing_01": "f",
 	"manticore/wing_02": "m",
+	"pirates/andre_warnecke": "m",
 	"pirates/nemesis_01": "m",
 	"pirates/nemesis_02": "f",
+	"pirates/raider_01": "m",
+	"polities/alfredo_yu": "m",
 	"polities/alizon_01": "f",
+	"polities/anton_zilwicki": "m",
 	"polities/erewhon_01": "f",
 	"polities/grayson_01": "m",
+	"polities/grayson_02": "f",
+	"polities/protector_benjamin": "m",
 	"polities/torch_01": "f",
 	"polities/trevors_star_01": "m",
+	"polities/wesley_matthews": "m",
 	"polities/zanzibar_01": "m",
+	"silesia/corsair_01": "m",
 	"silesia/flag_01": "f",
 	"silesia/flag_02": "m",
 	"silesia/line_01": "f",
 	"silesia/line_02": "m",
 	"silesia/wing_01": "m",
 	"silesia/wing_02": "f",
+	"solarian/albrecht_detweiler": "m",
 	"solarian/flag_01": "m",
 	"solarian/flag_02": "f",
+	"solarian/josef_byng": "m",
+	"solarian/line_01": "m",
+	"solarian/line_02": "f",
+	"solarian/sandra_crandall": "f",
+}
+
+# Build 283 (Phase C2): Pinned canon character portraits (1-to-1 deterministic mapping).
+const CANON_CHARACTER_PORTRAITS := {
+	"honor_harrington": "manticore/honor_harrington",
+	"white_haven": "manticore/white_haven",
+	"michelle_henke": "manticore/michelle_henke",
+	"alistair_mckeon": "manticore/alistair_mckeon",
+	"mark_sarnow": "manticore/mark_sarnow",
+	"aivars_terekhov": "manticore/aivars_terekhov",
+	"abigail_hearns": "manticore/abigail_hearns",
+	"queen_elizabeth": "manticore/queen_elizabeth",
+	"klaus_hauptman": "civilians/klaus_hauptman",
+	"high_ridge": "civilians/high_ridge",
+	"thomas_theisman": "haven/thomas_theisman",
+	"lester_tourville": "haven/lester_tourville",
+	"javier_giscard": "haven/javier_giscard",
+	"eloise_pritchart": "haven/eloise_pritchart",
+	"oscar_saint_just": "haven/oscar_saint_just",
+	"cordelia_ransom": "haven/cordelia_ransom",
+	"shannon_foraker": "haven/shannon_foraker",
+	"protector_benjamin": "polities/protector_benjamin",
+	"wesley_matthews": "polities/wesley_matthews",
+	"alfredo_yu": "polities/alfredo_yu",
+	"chien_lu_anderman": "andermani/chien_lu_anderman",
+	"sandra_crandall": "solarian/sandra_crandall",
+	"josef_byng": "solarian/josef_byng",
+	"andre_warnecke": "pirates/andre_warnecke",
+	"anton_zilwicki": "polities/anton_zilwicki",
+	"victor_cachat": "haven/victor_cachat",
+	"albrecht_detweiler": "solarian/albrecht_detweiler",
 }
 
 static var _tex_cache: Dictionary = {}
@@ -197,6 +263,14 @@ static func _filter_pool_by_gender(pool: Array, gender: String, fallback_folder:
 
 
 static func assign_officer_portrait_id(faction_id: String, role: String, char_id: String = "", officer_uid: String = "", used_ids: Dictionary = {}, gender: String = "") -> String:
+	var cid_key := char_id.strip_edges().to_lower()
+	if cid_key != "":
+		if CANON_CHARACTER_PORTRAITS.has(cid_key):
+			return str(CANON_CHARACTER_PORTRAITS[cid_key])
+		if OfficerTraitsType.RARE_CHARACTERS.has(cid_key):
+			var pinned_pid := str((OfficerTraitsType.RARE_CHARACTERS[cid_key] as Dictionary).get("portrait_id", "")).strip_edges()
+			if pinned_pid != "":
+				return pinned_pid
 	var fac := faction_id.strip_edges().to_lower()
 	if fac not in CORE_FACTIONS and fac != "pirates" and fac != "solarian":
 		fac = "manticore"
@@ -207,7 +281,7 @@ static func assign_officer_portrait_id(faction_id: String, role: String, char_id
 		g = CharacterNamesType.infer_gender_from_name(officer_uid)
 	var seed_str := char_id if char_id != "" else (officer_uid if officer_uid != "" else "%s_%s" % [fac, role])
 	if fac == "pirates":
-		var p_disc := list_tier_portraits("pirates", ["nemesis_", "flag_", "pirate_"])
+		var p_disc := list_tier_portraits("pirates", ["nemesis_", "raider_", "flag_", "pirate_"])
 		if p_disc.is_empty():
 			p_disc = scan_faction_portraits("pirates")
 		if not p_disc.is_empty():
@@ -224,19 +298,19 @@ static func assign_officer_portrait_id(faction_id: String, role: String, char_id
 	var pool: Array = []
 	var role_up := role.strip_edges().to_upper()
 	if role_up == "ADM" or role_up == "ADMIRAL":
-		pool = list_tier_portraits(fac, ["flag_"])
+		pool = list_tier_portraits(fac, ["flag_", "rhn_"])
 		if pool.is_empty():
 			pool = ["%s/flag_01" % fac, "%s/flag_02" % fac]
 	elif char_id != "":
-		pool = list_tier_portraits(fac, ["line_", "co_", "flag_"])
+		pool = list_tier_portraits(fac, ["line_", "co_", "flag_", "rhn_", "corsair_"])
 		if pool.is_empty():
 			pool = ["%s/line_01" % fac, "%s/line_02" % fac, "%s/flag_02" % fac, "%s/flag_01" % fac]
 	elif role_up == "CO":
-		pool = list_tier_portraits(fac, ["line_", "co_", "wing_"])
+		pool = list_tier_portraits(fac, ["line_", "co_", "wing_", "rmmc_", "rhn_", "statesec_", "corsair_"])
 		if pool.is_empty():
 			pool = ["%s/line_01" % fac, "%s/line_02" % fac, "%s/wing_01" % fac, "%s/wing_02" % fac]
 	else:
-		pool = list_tier_portraits(fac, ["wing_", "line_", "co_"])
+		pool = list_tier_portraits(fac, ["wing_", "line_", "co_", "rmmc_", "rhn_", "statesec_", "corsair_"])
 		if pool.is_empty():
 			pool = ["%s/wing_01" % fac, "%s/wing_02" % fac, "%s/line_01" % fac, "%s/line_02" % fac]
 	pool = _filter_pool_by_gender(pool, g, fac)

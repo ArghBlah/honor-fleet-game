@@ -29,25 +29,25 @@ const NEMESIS_PRESETS := {
 	"pirates": {
 		"name": "Commodore Andre Warnecke",
 		"title": "Silesian Pirate Commodore",
-		"portrait_id": "pirates/nemesis_01",
+		"portrait_id": "pirates/andre_warnecke",
 		"tagline": "Ruthless Silesian raider who commands disguised commerce raiders against hyper-limit freighters.",
 	},
 	"haven": {
 		"name": "Admiral Lester Tourville",
 		"title": "Havenite Task Force Commander",
-		"portrait_id": "haven/flag_02",
+		"portrait_id": "haven/lester_tourville",
 		"tagline": "Cigar-chomping Havenite tactician famous for audacious missile ambushes and unorthodox gambits.",
 	},
 	"manticore": {
 		"name": "Admiral Hamish Alexander",
 		"title": "Earl of White Haven",
-		"portrait_id": "manticore/flag_02",
+		"portrait_id": "manticore/white_haven",
 		"tagline": "Cool-headed Manticoran strategist who excels at disciplined Wall-of-Battle salvo duels.",
 	},
 	"andermani": {
 		"name": "Grand Duke Chien-lu Anderman",
 		"title": "Imperial Cruiser Chief",
-		"portrait_id": "andermani/flag_02",
+		"portrait_id": "andermani/chien_lu_anderman",
 		"tagline": "Aristocratic Andermani duelist who punishes overextended frontier patrols.",
 	},
 	"silesia": {
@@ -63,7 +63,7 @@ const NEMESIS_POOLS := {
 		{
 			"name": "Commodore Andre Warnecke",
 			"title": "Silesian Pirate Commodore",
-			"portrait_id": "pirates/nemesis_01",
+			"portrait_id": "pirates/andre_warnecke",
 			"tagline": "Ruthless Silesian raider who commands disguised commerce raiders against hyper-limit freighters.",
 		},
 		{
@@ -337,7 +337,7 @@ static func sync_cast_from_state(state) -> void:
 				"rank_title": fsl_title,
 				"ship_name": "Admiralty House",
 				"faction": pf,
-				"portrait_id": "%s/flag_01" % pf,
+				"portrait_id": str(fsl.get("portrait_id", "%s/flag_01" % pf)),
 				"scarred": false,
 				"promoted_reason": "Appointed %s" % fsl_title,
 				"promoted_date": _date_str(state),
@@ -350,6 +350,7 @@ static func sync_cast_from_state(state) -> void:
 			var rec: Dictionary = cast[fsl_id]
 			rec["name"] = fsl_name
 			rec["rank_title"] = fsl_title
+			rec["portrait_id"] = str(fsl.get("portrait_id", "%s/flag_01" % pf))
 
 	# 2. Sync Fleet Admirals & Rare COs aboard player fleets
 	for fid in state.fleets.keys():

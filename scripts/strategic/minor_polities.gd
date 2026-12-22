@@ -37,7 +37,7 @@ const POLITY_DEFS := {
 		"name": "Protectorate of Grayson",
 		"short": "Grayson",
 		"leader": "Protector Benjamin Mayhew IX",
-		"portrait_id": "polities/grayson_01",
+		"portrait_id": "polities/protector_benjamin",
 		"flavor": "Steadfast orbital engineers and hard-charging missile-defense tacticians led by Protector Benjamin Mayhew IX.",
 		"ally_summary": "+15% Tactical Sidewall & Hull Armor · +5% Tactical Accel (High-G Compensators) · +20% BuRes Def/Msl & +15% Prop RP · +1 Free Veteran Officer/yr",
 		"friendly_summary": "+10% BuRes Def/Msl & +8% Prop RP (Grayson Compensator Lend-Lease)",
@@ -82,7 +82,7 @@ const POLITY_DEFS := {
 	"torch": {
 		"name": "Kingdom of Torch",
 		"short": "Torch",
-		"portrait_id": "polities/torch_01",
+		"portrait_id": "polities/anton_zilwicki",
 		"flavor": "Clandestine specialty ordnance workshops and elite assault marine cadres.",
 		"ally_summary": "+25% Stealth & EW Missile Production · +20% Marine Boarding Strength",
 		"friendly_summary": "+12% Stealth & EW Missile Production",

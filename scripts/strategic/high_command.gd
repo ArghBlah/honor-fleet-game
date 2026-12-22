@@ -35,6 +35,7 @@ const FSL_ROSTERS := {
 		{
 			"id": "fsl_whitehaven",
 			"name": "Admiral Hamish Alexander, Earl of White Haven",
+			"portrait_id": "manticore/white_haven",
 			"trait": "Master of Fleet Battle",
 			"style": "warfighter",
 			"power_mult": 1.10,
@@ -103,6 +104,7 @@ const FSL_ROSTERS := {
 		{
 			"id": "fsl_theisman",
 			"name": "Admiral Thomas Theisman",
+			"portrait_id": "haven/thomas_theisman",
 			"trait": "Reformer & Tactician",
 			"style": "warfighter",
 			"power_mult": 1.08,
@@ -136,6 +138,7 @@ const FSL_ROSTERS := {
 		{
 			"id": "fsl_stjust",
 			"name": "Commissioner-Admiral Henri Danton",
+			"portrait_id": "haven/oscar_saint_just",
 			"trait": "Political Commissar",
 			"style": "political",
 			"power_mult": 0.95,
@@ -182,6 +185,7 @@ const FSL_ROSTERS := {
 		{
 			"id": "fsl_chienlu",
 			"name": "Grossadmiral Chien-Lu Anderman",
+			"portrait_id": "andermani/chien_lu_anderman",
 			"trait": "Imperial Strategist",
 			"style": "warfighter",
 			"power_mult": 1.08,

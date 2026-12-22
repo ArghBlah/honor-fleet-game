@@ -1,6 +1,6 @@
-# *Honor of the Fleet* — Master Development Roadmap (Builds 268–282)
+# *Honor of the Fleet* — Master Development Roadmap (Builds 268–283)
 
-*Last Updated: 2026-12-22 (Current Live Build: **Build 282**)*  
+*Last Updated: 2026-12-22 (Current Live Build: **Build 283**)*  
 *Canonical References: `docs/HONORVERSE_LORE_BIBLE.md` · `docs/HONORVERSE_CANON_ROADMAP.md`*
 
 ### Standing Architecture & Repo Rules
@@ -12,10 +12,10 @@
 
 ---
 
-## Parallel Art Track — Phase C2 (Canon Uniform & Character Portraits)
-*Runs offline / between code builds; feeds directly into Build 273 (Phase C3).*
-- **Wave C2-A:** Remaining faction, polity, pirate, and civilian uniform templates aligned to `docs/HONORVERSE_LORE_BIBLE.md` Section 1 (RMN/RMMC, Haven PN/StateSec/RHN, Grayson blue-on-blue, Andermani gray/crimson, Silesian patchwork, Solarian gilded blue/white, Pirate combat skinsuits, Domestic Blocs).
-- **Wave C2-B:** Named canon character portraits matching verbatim book descriptions (Honor Harrington + `_scarred.webp`, White Haven, Michelle Henke, Alistair McKeon, Mark Sarnow, Aivars Terekhov, Abigail Hearns, Queen Elizabeth III, Klaus Hauptman, High Ridge, Thomas Theisman, Lester Tourville, Javier Giscard, Eloise Pritchart, Oscar Saint-Just, Cordelia Ransom, Shannon Foraker, Protector Benjamin, Wesley Matthews, Alfredo Yu, Chien-lu Anderman, Sandra Crandall, Josef Byng, Andre Warnecke, Anton Zilwicki, Victor Cachat, Albrecht Detweiler).
+## Parallel Art Track — Phase C2 (Canon Uniform & Character Portraits) *(Completed — Build 283)*
+*36 new `320x400` WEBP chiaroscuro oil-on-linen portraits (74 total in `assets/portraits/`) wired into `PortraitLibrary`, `OfficerTraits`, `HighCommand`, `DomesticFactions`, `MinorPolities`, and `SpotlightChronicle`.*
+- **Wave C2-A *(Completed — Build 283)*:** 8 remaining uniform-accurate generic/tier templates aligned to `docs/HONORVERSE_LORE_BIBLE.md` Section 1 (`manticore/rmmc_01`, `haven/statesec_01`, `haven/rhn_01`, `solarian/line_01`, `solarian/line_02`, `polities/grayson_02`, `pirates/raider_01`, `silesia/corsair_01`).
+- **Wave C2-B *(Completed — Build 283)*:** 28 named canon character portraits matching verbatim book descriptions (Honor Harrington + `_scarred.webp`, White Haven, Michelle Henke, Alistair McKeon, Mark Sarnow, Aivars Terekhov, Abigail Hearns, Queen Elizabeth III, Klaus Hauptman, High Ridge, Thomas Theisman, Lester Tourville, Javier Giscard, Eloise Pritchart, Oscar Saint-Just, Cordelia Ransom, Shannon Foraker, Protector Benjamin, Wesley Matthews, Alfredo Yu, Chien-lu Anderman, Sandra Crandall, Josef Byng, Andre Warnecke, Anton Zilwicki, Victor Cachat, Albrecht Detweiler).
 
 ---
 
@@ -23,38 +23,38 @@
 
 ### Near-Term Quick Wins & UX / QoL Wave (Builds 268–272)
 
-- **Build 268 — Phase C1: Canon 4X Galaxy, Orrery & Ship Naming Foundation** *(Recommended Next)*
+- **Build 268 — Phase C1: Canon 4X Galaxy, Orrery & Ship Naming Foundation** *(Completed — Build 268)*
   - Expand `SHIP_NAMES` across all factions in `strategic_state.gd` with verified book registries (`HMS`, `PNS`/`RHNS`, `GNS`, `SLNS`, `ENS`, `MNS`, Pirate raiders).
   - Replace non-canon Earth battle names in `RANDOM_FRONTIER_NAMES` with 50+ verified Honorverse star systems.
   - Enrich Manticore Binary & Wormhole Junction orrery metadata (`system_orrery_data.gd`: Manticore/Hephaestus, Sphinx/Vulcan, Gryphon/Weyland, Unicorn Belt, Basilisk/Medusa, Trevor's Star/San Martin, Yeltsin/Grayson, Lynx/Talbott) and support all 7 canonical Junction termini in large galaxy presets.
 
-- **Build 269 — Tactical & 4X Input/Visual Polish Pack + Crew Experience Benchmark**
+- **Build 269 — Tactical & 4X Input/Visual Polish Pack + Crew Experience Benchmark** *(Completed — Build 269)*
   - Keep the SITS Missile Fire dialog open after pressing **Fire** (refreshing remaining tubes/salvos) until explicitly dismissed or `Esc`.
   - Remove the inner glow halo on ships in Battle View while preserving crisp selection/target/EW indicators.
   - Click empty space in both **4X Galaxy Map** and **SITS Battle View** to deselect current fleet/ship/system.
   - Add a dedicated **Veteran vs. Raw** Quick Battle scenario (`scenario_data.gd`) with mirrored ships (`VETERAN`/`ELITE` vs. `RAW`/`POOR` officers & crew) to benchmark crew experience impact.
 
-- **Build 270 — 4X Multi-Fleet Selection & 3-Tier Undercrewed Indicators**
+- **Build 270 — 4X Multi-Fleet Selection & 3-Tier Undercrewed Indicators** *(Completed — Build 270)*
   - Left-click-and-drag marquee box selection + `Shift+Click` additive/subtractive multi-fleet selection on the 4X Galaxy Map.
   - 3-tier **Insufficient Ratings / Undercrewed** visual alerts: Galaxy Map amber/red `!CREW` fleet badge, Fleet Command Card / Roster `[XX% CREW]` tags, and BuShips/BuPers hull staffing badges.
 
-- **Build 271 — Expanded Ship Classifications, Custom Renaming & Commission Delivery**
+- **Build 271 — Expanded Ship Classifications, Custom Renaming & Commission Delivery** *(Completed — Build 271)*
   - Expand ship class abbreviations (`DD` → `Destroyer (DD)`, `CL` → `Light Cruiser (CL)`, `SD` → `Superdreadnought (SD)`, etc.) in ship names, tooltips, and BuShips.
   - Inline rename support for player ships and officers (persisted in saves and battle carryover).
   - Update BuShips **"Assign To"** in Commission New Warships to list all active player fleets, automatically plotting a delivery transit on completion — with automatic fallback to a **Reserve Fleet** if the target fleet no longer exists.
 
-- **Build 272 — BuPers Veteran Recall (Custom Former-Military Officers)**
+- **Build 272 — BuPers Veteran Recall (Custom Former-Military Officers)** *(Completed — Build 272)*
   - Add **"Recall Veteran (Custom)"** inside the existing BuPers Recruit/Pool tab (zero new Bureau tabs): pick exact Role, Grade (`AVG`/`VETERAN`/`ELITE`), Personality, Trait, and optional Name for a premium recall fee + quarterly recall cap.
 
 ---
 
-### Canon Integration & Deep 4X / SITS Wave (Builds 273–282)
+### Canon Integration & Deep 4X / SITS Wave (Builds 273–283)
 
-- **Build 273 — Phase C3: Canon Officers, Leaders & Rivalries (4X + SITS)**
+- **Build 273 — Phase C3: Canon Officers, Leaders & Rivalries (4X + SITS)** *(Completed — Build 273)*
   - Wire canon COs/Admirals into `BuPersSystem` & `SpotlightChronicle` with Build 266 Standing Order affinities, canon bios, preferred flagships, and pinned C2 `portrait_id`s.
   - Pin canon leaders to First Space Lord candidates, Domestic Blocs, Minor Polities, and Pirate Nemeses, plus book-inspired rivalry/Flashpoint arcs.
 
-- **Build 274 — Phase C4-A (Part 1): Early-War Canon Scenarios (3 Battles)**
+- **Build 274 — Phase C4-A (Part 1): Early-War Canon Scenarios (3 Battles)** *(Completed — Build 274)*
   - *First Battle of Basilisk* (`HMS Fearless` vs. `PNS Sirius`), *First Battle of Yeltsin* (Grayson orbital defense vs. `Thunder of God`), *Battle of Hancock Station* (Sarnow's BC ambush & sensor feint).
 
 - **Build 275 — 4X System Fortification, Orbital Defenses & Station Sprite Models** *(Completed — Build 275)*
@@ -83,3 +83,7 @@
 
 - **Build 282 — 4X Defense Industry Investment & Private Yard Charters** *(Completed — Build 282)*
   - "Ships now vs. industrial base later": Ordnance Works & Spares Foundry upgrades on major hubs (`BuLog`) + 1-year Private Yard Charters (`BuShips`, faction-named cartels/guilds) + Budget Ledger upkeep & AI wartime/peacetime economic behavior (zero new top-level tabs/scrollbars).
+
+- **Build 283 — Phase C2: Complete Canon Uniform & Character Portrait Pipeline (Wave C2-A + C2-B)** *(Completed — Build 283)*
+  - Generated and verified all 36 remaining `320x400` WEBP portraits (8 uniform-accurate faction/polity/pirate templates + 28 named canon character portraits including `honor_harrington_scarred.webp`), bringing `assets/portraits/` to 74 portraits total.
+  - Wired deterministic `CANON_CHARACTER_PORTRAITS` & `PORTRAIT_GENDER` registries in `PortraitLibrary` and pinned canon portrait IDs across `OfficerTraits`, `HighCommand`, `DomesticFactions`, `MinorPolities`, and `SpotlightChronicle`.

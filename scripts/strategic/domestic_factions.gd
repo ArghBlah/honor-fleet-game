@@ -50,6 +50,30 @@ const BLOC_PORTRAITS := {
 	"public": "civilians/parliament_01",
 }
 
+# Build 283 (Phase C2): Faction-specific canon Domestic Bloc portraits.
+const EMPIRE_BLOC_PORTRAITS := {
+	"manticore": {
+		"merchants": "civilians/klaus_hauptman",
+		"nobility": "civilians/high_ridge",
+		"admiralty": "manticore/queen_elizabeth",
+	},
+	"haven": {
+		"nobility": "haven/oscar_saint_just",
+		"admiralty": "haven/thomas_theisman",
+		"public": "haven/eloise_pritchart",
+	},
+	"andermani": {
+		"admiralty": "andermani/chien_lu_anderman",
+	},
+}
+
+
+static func portrait_for_bloc(faction_id: String, bloc_id: String) -> String:
+	var fmap: Dictionary = EMPIRE_BLOC_PORTRAITS.get(faction_id, {}) as Dictionary
+	if fmap.has(bloc_id):
+		return str(fmap[bloc_id])
+	return str(BLOC_PORTRAITS.get(bloc_id, ""))
+
 const EMPIRE_BLOC_META := {
 	"manticore": {
 		"merchants": {"name": "Merchant Cartels (Klaus Hauptman)", "weight": 0.30},
@@ -125,7 +149,7 @@ static func ensure_empire_factions(state, faction_id: String) -> Dictionary:
 				"loyalty": clampf(base_appr + jitter, LOYALTY_FLOOR, 100.0),
 				"weight": float(meta["weight"]),
 				"lean_score": init_b_lean,
-				"portrait_id": str(BLOC_PORTRAITS.get(bid, "")),
+				"portrait_id": portrait_for_bloc(faction_id, bid),
 				"crack_fuse_days": 0.0,
 				"crack_active": false,
 				"crack_days_left": 0.0,
@@ -156,7 +180,7 @@ static func ensure_empire_factions(state, faction_id: String) -> Dictionary:
 				"loyalty": base_appr,
 				"weight": float(meta2["weight"]),
 				"lean_score": 0.0,
-				"portrait_id": str(BLOC_PORTRAITS.get(bid2, "")),
+				"portrait_id": portrait_for_bloc(faction_id, bid2),
 				"crack_fuse_days": 0.0,
 				"crack_active": false,
 				"crack_days_left": 0.0,
@@ -170,8 +194,9 @@ static func ensure_empire_factions(state, faction_id: String) -> Dictionary:
 			bd["weight"] = clampf(float(bd.get("weight", meta2["weight"])), 0.10, 0.50)
 			var def_l := float(df.get("admiralty_lean_score", -15.0)) if bid2 == "admiralty" else 0.0
 			bd["lean_score"] = clampf(float(bd.get("lean_score", def_l)), -100.0, 100.0)
-			if str(bd.get("portrait_id", "")) == "":
-				bd["portrait_id"] = str(BLOC_PORTRAITS.get(bid2, ""))
+			var cur_bpid := str(bd.get("portrait_id", ""))
+			if cur_bpid == "" or cur_bpid == str(BLOC_PORTRAITS.get(bid2, "")):
+				bd["portrait_id"] = portrait_for_bloc(faction_id, bid2)
 			bd["crack_fuse_days"] = clampf(float(bd.get("crack_fuse_days", 0.0)), 0.0, 120.0)
 			bd["crack_active"] = bool(bd.get("crack_active", false))
 			bd["crack_days_left"] = clampf(float(bd.get("crack_days_left", 0.0)), 0.0, 180.0)
