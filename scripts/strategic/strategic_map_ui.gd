@@ -178,6 +178,8 @@ var fleet_status_lbl: Label
 var fleet_entry_row: HBoxContainer
 var fleet_entry_option: OptionButton
 var fleet_silent_btn: Button
+var fleet_doctrine_row: HBoxContainer
+var fleet_doctrine_option: OptionButton
 var fleet_convoy_btn: Button
 var fleet_turnaround_btn: Button
 var fleet_reorg_btn: Button
@@ -1093,6 +1095,35 @@ func _build_hud() -> void:
 			_refresh_all()
 	)
 	fleet_entry_row.add_child(fleet_silent_btn)
+	fleet_doctrine_row = HBoxContainer.new()
+	fleet_doctrine_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	fleet_doctrine_row.add_theme_constant_override("separation", 4)
+	fleet_doctrine_row.visible = false
+	st_v.add_child(fleet_doctrine_row)
+	var doc_lbl := Label.new()
+	doc_lbl.text = "Order:"
+	doc_lbl.add_theme_font_size_override("font_size", 11)
+	fleet_doctrine_row.add_child(doc_lbl)
+	fleet_doctrine_option = OptionButton.new()
+	fleet_doctrine_option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	fleet_doctrine_option.clip_text = true
+	fleet_doctrine_option.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	fleet_doctrine_option.tooltip_text = "Fleet Standing Order (Build 266): shapes 4X fleet modifiers, opening SITS EW/Decoy posture, and unlocks Admiral Doctrine Alignment Synergy when matched to the assigned Admiral."
+	for so_id in BuPersType.STANDING_ORDER_ORDER:
+		var so_d: Dictionary = BuPersType.standing_order_def(str(so_id))
+		fleet_doctrine_option.add_item(str(so_d.get("label", so_id)))
+	fleet_doctrine_option.item_selected.connect(func(idx: int) -> void:
+		if state == null or selected_fleet_id == "" or not state.fleets.has(selected_fleet_id):
+			return
+		if idx >= 0 and idx < BuPersType.STANDING_ORDER_ORDER.size():
+			var flt_d: Dictionary = state.fleets[selected_fleet_id]
+			if str(flt_d.get("faction", "")) == state.player_faction:
+				var res: Dictionary = state.set_fleet_standing_order(selected_fleet_id, str(BuPersType.STANDING_ORDER_ORDER[idx]))
+				if bool(res.get("ok", false)):
+					_show_toast(str(res.get("msg", "")))
+					_refresh_all()
+	)
+	fleet_doctrine_row.add_child(fleet_doctrine_option)
 
 	fleet_mission_box = VBoxContainer.new()
 	fleet_mission_box.add_theme_constant_override("separation", 4)
@@ -4211,6 +4242,8 @@ func _refresh_inspector() -> void:
 		fleet_reorg_btn.visible = false
 	if fleet_entry_row != null:
 		fleet_entry_row.visible = false
+	if fleet_doctrine_row != null:
+		fleet_doctrine_row.visible = false
 	if fleet_convoy_btn != null:
 		fleet_convoy_btn.visible = false
 	if fleet_turnaround_btn != null:
@@ -4327,6 +4360,14 @@ func _refresh_inspector() -> void:
 				var refit_sum: String = str(refit_i.get("summary", ""))
 				if sup_lbl_f != "" or refit_sum != "":
 					fleet_status_lbl.text += "\nSupply: %s%s" % [sup_lbl_f, (" · " + refit_sum) if refit_sum != "" else ""]
+				var doc_al: Dictionary = BuPersType.doctrine_alignment(flt)
+				var so_short: String = str(doc_al.get("order_short", "Standard"))
+				if bool(doc_al.get("aligned", false)):
+					fleet_status_lbl.text += "\nDoctrine: %s · ★ %s (%s)" % [so_short, str(doc_al.get("synergy_label", "Aligned")), str(doc_al.get("synergy_summary", ""))]
+				elif str(doc_al.get("admiral_doctrine_label", "")) != "":
+					fleet_status_lbl.text += "\nDoctrine: %s · Adm: %s" % [so_short, str(doc_al.get("admiral_doctrine_label", ""))]
+				else:
+					fleet_status_lbl.text += "\nDoctrine: %s" % so_short
 
 		if is_mine:
 			if fleet_entry_row != null and fleet_entry_option != null:
@@ -4339,6 +4380,13 @@ func _refresh_inspector() -> void:
 					fleet_silent_btn.set_pressed_no_signal(is_sil)
 					fleet_silent_btn.text = "Silent: ON" if is_sil else "Silent"
 					fleet_silent_btn.modulate = Color(0.55, 0.92, 1.0) if is_sil else Color(0.84, 0.88, 0.92)
+			if fleet_doctrine_row != null and fleet_doctrine_option != null:
+				fleet_doctrine_row.visible = true
+				var cur_so: String = BuPersType.get_fleet_standing_order(flt)
+				var so_idx: int = BuPersType.STANDING_ORDER_ORDER.find(cur_so)
+				fleet_doctrine_option.select(maxi(0, so_idx))
+				var so_def_t: Dictionary = BuPersType.standing_order_def(cur_so)
+				fleet_doctrine_option.tooltip_text = "Standing Order: %s\n%s" % [str(so_def_t.get("label", cur_so)), str(so_def_t.get("summary", ""))]
 			if fleet_mission_box != null:
 				fleet_mission_box.visible = true
 				var is_swp_m := PatrolOpsType.is_investigating(flt)

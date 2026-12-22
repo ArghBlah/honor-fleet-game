@@ -1425,8 +1425,158 @@ static func pending_admiral_transfer_for_fleet(state, fleet_id: String) -> Dicti
 	return {}
 
 
+const STANDING_ORDER_ORDER := ["standard", "wall_defense", "hunter_killer", "raider_recon"]
+
+
+static func get_fleet_standing_order(flt: Dictionary) -> String:
+	var raw: String = str(flt.get("standing_order", "standard")).strip_edges().to_lower()
+	return raw if STANDING_ORDER_ORDER.has(raw) else "standard"
+
+
+static func standing_order_def(order_id: String) -> Dictionary:
+	var norm: String = order_id.strip_edges().to_lower()
+	match norm:
+		"wall_defense":
+			return {
+				"id": "wall_defense",
+				"label": "Wall & Point Defense",
+				"short": "Wall & PD",
+				"preferred_admiral": "wall",
+				"synergy_label": "Iron Wall",
+				"synergy_summary": "+5% Fleet Power · +0.4 PD",
+				"combat_mult": 1.05,
+				"transit_mult": 0.92,
+				"sensor_mult": 1.0,
+				"siege_mult": 1.0,
+				"pd_bonus": 0.4,
+				"dc_bonus": 1.05,
+				"casualty_mult": 0.92,
+				"sits_ew": "jamming",
+				"sits_decoy": "auto",
+				"summary": "+5% Fleet Power, +0.4 PD, -8% transit speed. SITS: Escorts open in Active Jamming. Aligns with Wall of Battle.",
+			}
+		"hunter_killer":
+			return {
+				"id": "hunter_killer",
+				"label": "Hunter-Killer Strike",
+				"short": "Hunter-Killer",
+				"preferred_admiral": "offensive",
+				"synergy_label": "Shock Doctrine",
+				"synergy_summary": "+5% Fleet Power · +8% Siege",
+				"combat_mult": 1.06,
+				"transit_mult": 1.06,
+				"sensor_mult": 0.95,
+				"siege_mult": 1.10,
+				"pd_bonus": -0.2,
+				"dc_bonus": 0.96,
+				"casualty_mult": 1.06,
+				"sits_ew": "burn_through",
+				"sits_decoy": "heavy",
+				"summary": "+6% Fleet Power, +6% Transit, +10% Siege (-5% Sensors). SITS: Lead Burn-Through & Heavy Decoys. Aligns with Offensive Strike.",
+			}
+		"raider_recon":
+			return {
+				"id": "raider_recon",
+				"label": "Raider & Recon Screen",
+				"short": "Raider/Recon",
+				"preferred_admiral": "maneuver",
+				"synergy_label": "Ghost Squadron",
+				"synergy_summary": "+10% Sensors · +6% Transit",
+				"combat_mult": 0.96,
+				"transit_mult": 1.10,
+				"sensor_mult": 1.15,
+				"siege_mult": 0.92,
+				"pd_bonus": 0.0,
+				"dc_bonus": 1.0,
+				"casualty_mult": 0.94,
+				"sits_ew": "passive",
+				"sits_decoy": "heavy",
+				"summary": "+15% Sensors, +10% Transit (-4% Power). SITS: Heavy Decoys for raiding endurance. Aligns with Maneuver Warfare.",
+			}
+		_:
+			return {
+				"id": "standard",
+				"label": "Standard Doctrine",
+				"short": "Standard",
+				"preferred_admiral": "logistics",
+				"synergy_label": "Sustained Ops",
+				"synergy_summary": "+10% DC · -10% Casualties",
+				"combat_mult": 1.0,
+				"transit_mult": 1.0,
+				"sensor_mult": 1.0,
+				"siege_mult": 1.0,
+				"pd_bonus": 0.0,
+				"dc_bonus": 1.0,
+				"casualty_mult": 1.0,
+				"sits_ew": "passive",
+				"sits_decoy": "auto",
+				"summary": "Balanced fleet posture. Aligns with Fleet Logistics (+10% DC, -10% casualties).",
+			}
+
+
+static func doctrine_alignment(flt: Dictionary) -> Dictionary:
+	var order_id: String = get_fleet_standing_order(flt)
+	var odef: Dictionary = standing_order_def(order_id)
+	var out: Dictionary = {
+		"aligned": false,
+		"order_id": order_id,
+		"order_label": str(odef.get("label", "Standard Doctrine")),
+		"order_short": str(odef.get("short", "Standard")),
+		"synergy_label": "",
+		"synergy_summary": "",
+		"admiral_doctrine": "",
+		"admiral_doctrine_label": "",
+		"admiral_name": "",
+		"combat_mult": 1.0,
+		"transit_mult": 1.0,
+		"sensor_mult": 1.0,
+		"siege_mult": 1.0,
+		"pd_bonus": 0.0,
+		"dc_bonus": 1.0,
+		"casualty_mult": 1.0,
+	}
+	if flt.is_empty():
+		return out
+	var raw_adm = flt.get("admiral", {})
+	if typeof(raw_adm) != TYPE_DICTIONARY or (raw_adm as Dictionary).is_empty():
+		return out
+	var adm: Dictionary = raw_adm
+	if str(adm.get("casualty", "")) != "":
+		return out
+	if not adm.has("doctrine") or str(adm.get("doctrine", "")) == "":
+		var stamped: Dictionary = adm.duplicate(true)
+		build_admiral_doctrine(stamped)
+		adm = stamped
+	var adm_doc: String = str(adm.get("doctrine", "wall"))
+	out["admiral_doctrine"] = adm_doc
+	out["admiral_doctrine_label"] = str(adm.get("doctrine_label", "Wall of Battle"))
+	out["admiral_name"] = str(adm.get("name", ""))
+	if adm_doc == str(odef.get("preferred_admiral", "")):
+		out["aligned"] = true
+		out["synergy_label"] = str(odef.get("synergy_label", ""))
+		out["synergy_summary"] = str(odef.get("synergy_summary", ""))
+		match order_id:
+			"wall_defense":
+				out["combat_mult"] = 1.05
+				out["pd_bonus"] = 0.4
+			"hunter_killer":
+				out["combat_mult"] = 1.05
+				out["siege_mult"] = 1.08
+			"raider_recon":
+				out["sensor_mult"] = 1.10
+				out["transit_mult"] = 1.06
+			_:
+				out["dc_bonus"] = 1.10
+				out["casualty_mult"] = 0.90
+	return out
+
+
 static func admiral_bonuses_for_fleet(flt: Dictionary) -> Dictionary:
-	var neutral := {
+	var order_id: String = get_fleet_standing_order(flt)
+	var odef: Dictionary = standing_order_def(order_id)
+	var align: Dictionary = doctrine_alignment(flt)
+	var aligned: bool = bool(align.get("aligned", false))
+	var res: Dictionary = {
 		"has_admiral": false,
 		"name": "",
 		"rank": "",
@@ -1434,44 +1584,47 @@ static func admiral_bonuses_for_fleet(flt: Dictionary) -> Dictionary:
 		"doctrine": "",
 		"doctrine_label": "",
 		"doctrine_summary": "",
+		"standing_order": order_id,
+		"standing_order_label": str(odef.get("label", "Standard Doctrine")),
+		"doctrine_aligned": aligned,
+		"synergy_label": str(align.get("synergy_label", "")),
 		"mql_bonus": 0,
-		"siege_mult": 1.0,
-		"combat_mult": 1.0,
-		"pd_bonus": 0.0,
-		"transit_mult": 1.0,
-		"sensor_mult": 1.0,
-		"dc_bonus": 1.0,
-		"casualty_mult": 1.0,
+		"siege_mult": float(odef.get("siege_mult", 1.0)),
+		"combat_mult": float(odef.get("combat_mult", 1.0)),
+		"pd_bonus": float(odef.get("pd_bonus", 0.0)),
+		"transit_mult": float(odef.get("transit_mult", 1.0)),
+		"sensor_mult": float(odef.get("sensor_mult", 1.0)),
+		"dc_bonus": float(odef.get("dc_bonus", 1.0)),
+		"casualty_mult": float(odef.get("casualty_mult", 1.0)),
 	}
 	if flt.is_empty():
-		return neutral
+		return res
 	var raw_adm = flt.get("admiral", {})
 	if typeof(raw_adm) != TYPE_DICTIONARY or (raw_adm as Dictionary).is_empty():
-		return neutral
+		return res
 	var adm: Dictionary = raw_adm
 	if str(adm.get("casualty", "")) != "":
-		return neutral
+		return res
 	if not adm.has("doctrine") or str(adm.get("doctrine", "")) == "":
-		var stamped := adm.duplicate(true)
+		var stamped: Dictionary = adm.duplicate(true)
 		build_admiral_doctrine(stamped)
 		adm = stamped
-	return {
-		"has_admiral": true,
-		"name": str(adm.get("name", "")),
-		"rank": str(adm.get("rank", "RADM")),
-		"role": "ADM",
-		"doctrine": str(adm.get("doctrine", "wall")),
-		"doctrine_label": str(adm.get("doctrine_label", "Wall of Battle")),
-		"doctrine_summary": str(adm.get("doctrine_summary", "")),
-		"mql_bonus": int(adm.get("mql_bonus", 0)),
-		"siege_mult": float(adm.get("siege_mult", 1.0)),
-		"combat_mult": float(adm.get("combat_mult", 1.04)),
-		"pd_bonus": float(adm.get("pd_bonus", 0.0)),
-		"transit_mult": float(adm.get("transit_mult", 1.0)),
-		"sensor_mult": float(adm.get("sensor_mult", 1.0)),
-		"dc_bonus": float(adm.get("dc_bonus", 1.0)),
-		"casualty_mult": float(adm.get("casualty_mult", 1.0)),
-	}
+	res["has_admiral"] = true
+	res["name"] = str(adm.get("name", ""))
+	res["rank"] = str(adm.get("rank", "RADM"))
+	res["role"] = "ADM"
+	res["doctrine"] = str(adm.get("doctrine", "wall"))
+	res["doctrine_label"] = str(adm.get("doctrine_label", "Wall of Battle"))
+	res["doctrine_summary"] = str(adm.get("doctrine_summary", ""))
+	res["mql_bonus"] = int(adm.get("mql_bonus", 0))
+	res["siege_mult"] = float(adm.get("siege_mult", 1.0)) * float(odef.get("siege_mult", 1.0)) * float(align.get("siege_mult", 1.0))
+	res["combat_mult"] = float(adm.get("combat_mult", 1.04)) * float(odef.get("combat_mult", 1.0)) * float(align.get("combat_mult", 1.0))
+	res["pd_bonus"] = float(adm.get("pd_bonus", 0.0)) + float(odef.get("pd_bonus", 0.0)) + float(align.get("pd_bonus", 0.0))
+	res["transit_mult"] = float(adm.get("transit_mult", 1.0)) * float(odef.get("transit_mult", 1.0)) * float(align.get("transit_mult", 1.0))
+	res["sensor_mult"] = float(adm.get("sensor_mult", 1.0)) * float(odef.get("sensor_mult", 1.0)) * float(align.get("sensor_mult", 1.0))
+	res["dc_bonus"] = float(adm.get("dc_bonus", 1.0)) * float(odef.get("dc_bonus", 1.0)) * float(align.get("dc_bonus", 1.0))
+	res["casualty_mult"] = float(adm.get("casualty_mult", 1.0)) * float(odef.get("casualty_mult", 1.0)) * float(align.get("casualty_mult", 1.0))
+	return res
 
 
 static func is_fast_learner(off: Dictionary) -> bool:

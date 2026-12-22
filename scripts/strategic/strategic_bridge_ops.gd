@@ -2,6 +2,7 @@ extends RefCounted
 
 const SpotlightChronicleType = preload("res://scripts/strategic/spotlight_chronicle.gd")
 const BattleCarryoverType = preload("res://scripts/strategic/battle_carryover.gd")
+const BuPersType = preload("res://scripts/strategic/bupers_system.gd")
 const BattleDossierType = preload("res://scripts/strategic/battle_dossier.gd")
 const PortraitLibraryType = preload("res://scripts/ui/portrait_library.gd")
 const PortraitFrameType = preload("res://scripts/ui/portrait_frame.gd")
@@ -542,6 +543,36 @@ func _start_strategic_battle(enc: Dictionary) -> void:
 			str(g.active_friendly_admiral.get("rank", "RADM")),
 			str(g.active_friendly_admiral.get("name", "Admiral")),
 			str(g.active_friendly_admiral.get("doctrine_label", g.active_friendly_admiral.get("doctrine", "Fleet Command")))])
+	# Build 266: Apply Fleet Standing Order opening EW / Decoy posture and log Admiral Doctrine Alignment
+	if g.strategic_state != null and not pf_ids.is_empty():
+		var applied_orders: Array = []
+		var bucket_seen: Dictionary = {}
+		for si in range(g.friendlies.size()):
+			var f_sh: Dictionary = g.friendlies[si]
+			var b_i: int = int(p_ship_fleet_idx[si]) if si < p_ship_fleet_idx.size() else 0
+			if b_i < 0 or b_i >= pf_ids.size():
+				continue
+			var pf_d: Dictionary = g.strategic_state.fleets.get(str(pf_ids[b_i]), {})
+			if pf_d.is_empty():
+				continue
+			var so_id: String = BuPersType.get_fleet_standing_order(pf_d)
+			var so_def: Dictionary = BuPersType.standing_order_def(so_id)
+			var dec_pref: String = str(so_def.get("sits_decoy", "auto"))
+			if dec_pref != "auto":
+				f_sh["decoy_mode"] = dec_pref
+			var seen_n: int = int(bucket_seen.get(b_i, 0))
+			bucket_seen[b_i] = seen_n + 1
+			if so_id == "wall_defense" and seen_n == 1:
+				f_sh["ew_mode"] = "jamming"
+			elif so_id == "hunter_killer" and seen_n == 0:
+				f_sh["ew_mode"] = "burn_through"
+			if seen_n == 0:
+				var al_d: Dictionary = BuPersType.doctrine_alignment(pf_d)
+				var al_tag: String = " · ★ ALIGNED: %s" % str(al_d.get("synergy_label", "")) if bool(al_d.get("aligned", false)) else ""
+				if so_id != "standard" or bool(al_d.get("aligned", false)):
+					applied_orders.append("%s [%s%s]" % [str(pf_d.get("name", "Fleet")), str(so_def.get("label", so_id)), al_tag])
+		if not applied_orders.is_empty():
+			g._log("[color=#88e8ff][b]STANDING ORDERS:[/b][/color] %s." % "; ".join(PackedStringArray(applied_orders)))
 	# Build 149 (Slice B): Ambient Spotlight Cast / Nemesis BRIDGE COMMS flavor
 	if g.strategic_state != null:
 		var lead_cap_id := ""

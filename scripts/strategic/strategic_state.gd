@@ -2942,6 +2942,7 @@ func from_dict(d: Dictionary) -> bool:
 		flt["qship_disguised"] = bool(flt.get("qship_disguised", false))
 		var raw_roe: String = str(flt.get("roe", "weapons_free"))
 		flt["roe"] = raw_roe if ROE_ORDER.has(raw_roe) else "weapons_free"
+		flt["standing_order"] = BuPersType.get_fleet_standing_order(flt)
 		flt["shakedown_active"] = bool(flt.get("shakedown_active", false))
 		var raw_adm = flt.get("admiral", {})
 		if typeof(raw_adm) == TYPE_DICTIONARY and not (raw_adm as Dictionary).is_empty():
@@ -3412,6 +3413,23 @@ func set_fleet_roe(fleet_id: String, new_roe: String) -> Dictionary:
 		return {"ok": false, "msg": "Invalid fleet or ROE."}
 	var flt: Dictionary = fleets[fleet_id]
 	return OniSystemType.dispatch_roe_order(self, flt, new_roe)
+
+
+func set_fleet_standing_order(fleet_id: String, order_id: String) -> Dictionary:
+	if not fleets.has(fleet_id):
+		return {"ok": false, "msg": "Fleet not found."}
+	var norm: String = order_id.strip_edges().to_lower()
+	if not BuPersType.STANDING_ORDER_ORDER.has(norm):
+		return {"ok": false, "msg": "Invalid standing order."}
+	var flt: Dictionary = fleets[fleet_id]
+	flt["standing_order"] = norm
+	invalidate_fleet_cache()
+	var odef: Dictionary = BuPersType.standing_order_def(norm)
+	var align: Dictionary = BuPersType.doctrine_alignment(flt)
+	var msg: String = "%s standing order set to %s." % [str(flt.get("name", "Fleet")), str(odef.get("label", norm))]
+	if bool(align.get("aligned", false)):
+		msg += " ★ Aligned with %s (%s: %s)" % [str(align.get("admiral_name", "Admiral")), str(align.get("synergy_label", "")), str(align.get("synergy_summary", ""))]
+	return {"ok": true, "msg": msg, "aligned": bool(align.get("aligned", false)), "synergy_label": str(align.get("synergy_label", ""))}
 
 
 func order_fleet_in_system(fleet_id: String, kind: String, target_id: String = "", target_pos: Vector2 = Vector2.ZERO, label: String = "") -> Dictionary:
