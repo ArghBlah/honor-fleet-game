@@ -124,6 +124,22 @@ func draw_map() -> void:
 		_draw_range_ring(ringed, 90.0, Color(1.0, 0.4, 0.3), "90", rc, mid_world, mid_screen, px, font)
 		var b_reach: int = int(g._beam_reach(ringed))
 		_draw_range_ring(ringed, float(b_reach), Color(0.6, 0.9, 1.0), "beam reach %d" % b_reach, rc, mid_world, mid_screen, px, font)
+	# Build 255: Contextual Auto-CM & Screen-PD Intercept Envelope rings around the active friendly ship
+	# whenever hostile salvos are inbound (or when range rings are pinned/peeked).
+	if not active.is_empty() and bool(active.get("alive", false)):
+		var any_hostile_salvo: bool = false
+		for hm_item in (g.missiles as Array):
+			var hm: Dictionary = hm_item
+			if not bool(hm.get("dead", false)) and bool(g._is_hostile_salvo(hm)) and bool(g._detected(hm)):
+				any_hostile_salvo = true
+				break
+		if any_hostile_salvo or peek_rings:
+			var pd_r_hex: float = float(g.SCREEN_PD_RANGE)
+			var cm_r_hex: float = float(g.SCREEN_SELF_THREAT_RANGE)
+			if pd_r_hex * px >= 16.0:
+				_draw_range_ring(active, pd_r_hex, Color(0.32, 0.94, 0.78, 0.55), "PD screen %.0f" % pd_r_hex, active_screen, mid_world, mid_screen, px, font)
+			if cm_r_hex * px >= 28.0:
+				_draw_range_ring(active, cm_r_hex, Color(0.45, 0.82, 1.0, 0.42), "Auto-CM envelope %.0f" % cm_r_hex, active_screen, mid_world, mid_screen, px, font)
 
 	for p_item in (g.pings as Array):
 		_draw_ping(p_item as Dictionary, mid_world, mid_screen, px, font)
@@ -338,9 +354,36 @@ func draw_map() -> void:
 		if bool(m.get("linked", false)):
 			var link_ring_col: Color = Color(1.0, 0.42, 0.3, 0.9) if hostile_msl else Color(0.5, 0.94, 1.0, 0.85)
 			g.draw_arc(ms, 7.5, 0.0, TAU, 16, link_ring_col, 1.5)
-		if int(m["id"]) == sel_id or ms.distance_to(hover_pt) <= 14.0:
-			msl_labels.append([ms + Vector2(8, -6), "%s#%d  ×%d  %d hexes  %.0f s" % [ltag, int(m["id"]), int(m["n"]), int(round(d)), eta], col])
-		elif not crowded or bool(m.get("linked", false)) or str(tgt.get("id", "")) == sel_ship or str((m["shooter"] as Dictionary).get("id", "")) == sel_ship:
+		# Build 255: Inbound hostile salvo TTI countdown, projected terminal leaker badge, and threat vector line.
+		var is_sel_or_hover: bool = (int(m["id"]) == sel_id or ms.distance_to(hover_pt) <= 14.0)
+		var tgt_is_sel: bool = (str(tgt.get("id", "")) == sel_ship)
+		var leak_tag: String = ""
+		var lbl_col: Color = col
+		if hostile_msl and not tgt.is_empty() and bool(tgt.get("alive", false)) and (d <= 56.0 or is_sel_or_hover or tgt_is_sel):
+			var rem_m: float = maxf(0.0, float(m["n"]) - float(g.countermissile_ops._cm_in_flight_kills(int(m["id"]))))
+			var proj_leakers: float = float(g.countermissile_ops._terminal_leakers(m, tgt, rem_m))
+			var leak_n: int = roundi(proj_leakers)
+			if leak_n >= 4:
+				leak_tag = " [~%d LEAK]" % leak_n
+				lbl_col = Color(1.0, 0.36, 0.32, 0.96)
+			elif leak_n >= 1:
+				leak_tag = " [~%d LEAK]" % leak_n
+				lbl_col = Color(1.0, 0.80, 0.34, 0.95)
+			else:
+				leak_tag = " [OK]"
+				lbl_col = Color(0.52, 0.94, 0.78, 0.90)
+			if d <= 36.0 or tgt_is_sel or is_sel_or_hover:
+				var tgt_s: Vector2 = mid_screen + (Vector2(tgt["pos"]) - mid_world) * px
+				var vec_a: float = 0.34 if (leak_n >= 1 and eta <= 10.0) else 0.16
+				g.draw_line(ms, tgt_s, Color(lbl_col.r, lbl_col.g, lbl_col.b, vec_a), 1.1)
+			if leak_n >= 1 and eta <= 6.0:
+				var pulse_r: float = 8.5 + 3.0 * sin(float(g.game_time) * 9.0)
+				g.draw_arc(ms, pulse_r, 0.0, TAU, 16, Color(lbl_col.r, lbl_col.g, lbl_col.b, 0.85), 1.6)
+		if is_sel_or_hover:
+			msl_labels.append([ms + Vector2(8, -6), "%s#%d  ×%d  %d hexes  %.0fs%s" % [ltag, int(m["id"]), int(m["n"]), int(round(d)), eta, leak_tag], lbl_col])
+		elif hostile_msl and (d <= 56.0 or tgt_is_sel):
+			msl_labels.append([ms + Vector2(8, -6), "%s×%d · %.0fs%s" % [ltag, int(m["n"]), eta, leak_tag], lbl_col])
+		elif not crowded or bool(m.get("linked", false)) or tgt_is_sel or str((m["shooter"] as Dictionary).get("id", "")) == sel_ship:
 			msl_labels.append([ms + Vector2(8, -6), "%s×%d" % [ltag, int(m["n"])], col])
 
 	if not msl_smoke_pts.is_empty():
