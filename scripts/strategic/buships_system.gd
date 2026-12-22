@@ -792,7 +792,7 @@ static func step_days(state, dt_days: float) -> void:
 			var dock_i: Dictionary = state.is_fleet_docked_at_station(flt)
 			if not bool(dock_i.get("docked", false)):
 				continue
-			var sup_i: Dictionary = BuLogType.fleet_supply_info(state, flt)
+			var sup_i: Dictionary = BuLogType.evaluate_fleet_supply_line(state, flt)
 			var sup_rep_m: float = maxf(0.25, float(sup_i.get("repair_mult", 1.0)))
 			var rush_on: bool = bool(flt.get("emergency_turnaround", false))
 			var rush_rep_m: float = 1.75 if rush_on else 1.0
@@ -873,7 +873,7 @@ static func fleet_refit_eta(state, flt: Dictionary) -> Dictionary:
 	var sys: Dictionary = (state.systems.get(sid, {}) as Dictionary) if sid != "" else {}
 	var is_yard: bool = (not sys.is_empty()) and bool(sys.get("shipyard", false)) and str(sys.get("owner", "")) == fac
 	var is_friendly_port: bool = (not in_transit) and (not sys.is_empty()) and (str(sys.get("owner", "")) == fac or bool(state.is_system_friendly_port(fac, sid)))
-	var sup_i: Dictionary = BuLogType.fleet_supply_info(state, flt)
+	var sup_i: Dictionary = BuLogType.evaluate_fleet_supply_line(state, flt)
 	var sup_rep_m: float = maxf(0.25, float(sup_i.get("repair_mult", 1.0)))
 	var sup_rearm_m: float = maxf(0.25, float(sup_i.get("rearm_mult", 1.0)))
 	var rush_on: bool = bool(flt.get("emergency_turnaround", false))

@@ -5135,7 +5135,7 @@ func _draw_probe(pr: Dictionary, mid_world: Vector2, mid_screen: Vector2, px: fl
 				if not bool(eh.get("alive", false)):
 					continue
 				var eh_det_r: float = _detect_range(pr_sensor_r, eh)
-				if pr_pos_w.distance_to(Vector2(eh["pos"])) <= eh_det_r and not _los_blocked(pr_pos_w, Vector2(eh["pos"])):
+				if pr_pos_w.distance_to(Vector2(eh["pos"])) <= eh_det_r and not sensor_contact_ops._los_blocked(pr_pos_w, Vector2(eh["pos"])):
 					spotted_cnt += 1
 			var receiver := sensor_assets_ops._probe_receiver(pr)
 			if not receiver.is_empty():

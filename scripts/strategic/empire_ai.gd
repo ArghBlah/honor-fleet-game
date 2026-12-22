@@ -99,7 +99,7 @@ static func pick_major_fleet_move(state, flt: Dictionary) -> bool:
 	var h_pct: float = float(ready.get("hull", 100.0))
 	var a_pct: float = float(ready.get("ammo", 100.0))
 	var min_pct: float = float(ready.get("min", 100.0))
-	var sup_i: Dictionary = BuLogType.fleet_supply_info(state, flt)
+	var sup_i: Dictionary = BuLogType.evaluate_fleet_supply_line(state, flt)
 	var sup_status: String = str(sup_i.get("status", "depot"))
 	var flt_readiness: float = float(flt.get("readiness", 100.0))
 	var at_war_now: bool = false

@@ -9,6 +9,7 @@ const StrategicStateType = preload("res://scripts/strategic/strategic_state.gd")
 const BureauDrawerType = preload("res://scripts/strategic/ui/bureau_drawer.gd")
 const StrategicIconsType = preload("res://scripts/strategic/ui/strategic_icons.gd")
 const BuPersType = preload("res://scripts/strategic/bupers_system.gd")
+const BuShipsType = preload("res://scripts/strategic/buships_system.gd")
 const BuLogType = preload("res://scripts/strategic/bulog_system.gd")
 const BudgetLedgerType = preload("res://scripts/strategic/budget_ledger.gd")
 const FleetSyncType = preload("res://scripts/strategic/fleet_sync.gd")
@@ -1189,7 +1190,7 @@ func _build_hud() -> void:
 		if state != null and selected_fleet_id != "" and state.fleets.has(selected_fleet_id):
 			var flt_t: Dictionary = state.fleets[selected_fleet_id]
 			var res: Dictionary = BuShipsType.toggle_emergency_turnaround(state, flt_t)
-			_show_toast(str(res.get("msg", "")), Color(1.0, 0.78, 0.32) if bool(res.get("ok", false)) else Color(1.0, 0.45, 0.40))
+			_show_toast(str(res.get("msg", "")))
 			_refresh_inspector()
 	)
 	fleet_turnaround_btn.visible = false
