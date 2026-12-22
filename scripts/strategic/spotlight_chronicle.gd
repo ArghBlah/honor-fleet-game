@@ -8,6 +8,7 @@ extends RefCounted
 
 const HighCommandType = preload("res://scripts/strategic/high_command.gd")
 const DomesticFactionsType = preload("res://scripts/strategic/domestic_factions.gd")
+const DiplomacySystemType = preload("res://scripts/strategic/diplomacy_system.gd")
 const OfficerTraitsType = preload("res://scripts/combat/officer_traits.gd")
 const OfficerPersonalityType = preload("res://scripts/combat/officer_personality.gd")
 
@@ -724,6 +725,14 @@ static func on_battle_resolved(state, sys_name: String, hostile_faction: String,
 	})
 	if b_list.size() > 40:
 		b_list.remove_at(0)
+	# Build 260: Tie major-empire battle casualties directly into War Exhaustion.
+	var pf_wl: String = str(state.player_faction)
+	if (state.PLAYABLE_FACTIONS as Array).has(hf_key) and hf_key != pf_wl:
+		var win_fac: String = pf_wl if won else hf_key
+		var los_fac: String = hf_key if won else pf_wl
+		var win_lost: int = p_lost_n if won else h_lost_n
+		var los_lost: int = h_lost_n if won else p_lost_n
+		DiplomacySystemType.record_battle_exhaustion(state, win_fac, los_fac, win_lost, los_lost, prizes_n if won else 0, sys_name)
 
 	# 1. Promote <30% hull survivors into Spotlight Cast (within cap)
 	for hs_item in hero_low_hull_ships:

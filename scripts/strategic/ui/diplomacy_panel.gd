@@ -593,11 +593,15 @@ func refresh(st: StrategicStateType) -> void:
 			var l_sc := float(war_lev.get("score", 0.0))
 			var l_lbl := str(war_lev.get("label", "Even"))
 			var l_col := Color(0.45, 1.0, 0.72) if l_sc >= 12.0 else (Color(0.42, 0.88, 1.0) if l_sc > -12.0 else (Color(1.0, 0.78, 0.34) if l_sc > -35.0 else Color(1.0, 0.38, 0.34)))
-			var rep_est := int(war_lev.get("reparations_cr", 0))
-			var rep_line := ("\n• Projected War Reparations: +%d Cr on peace" % rep_est) if rep_est >= 40 else ""
-			var l_tip := "Peace-Table Leverage: %+d (%s)\n• Enemy War Exhaustion: %d%% · Ours: %d%%\n• Blockades/Sieges: %d on enemy · %d on us%s" % [
-				roundi(l_sc), l_lbl, roundi(float(war_lev.get("we_b", 0.0))), roundi(float(war_lev.get("we_a", 0.0))),
-				int(war_lev.get("blk_on_b", 0)), int(war_lev.get("blk_on_a", 0)), rep_line]
+			var rep_est: int = int(war_lev.get("reparations_cr", 0))
+			var sunk_l: int = int(war_lev.get("ships_sunk", 0))
+			var lost_l: int = int(war_lev.get("ships_lost", 0))
+			var cas_line: String = ("\n• War Ledger Toll: %d enemy sunk · %d friendly lost (%+d lev)" % [sunk_l, lost_l, roundi(float(war_lev.get("casualty_term", 0.0)))]) if (sunk_l + lost_l) > 0 else ""
+			var rep_line: String = ("\n• Projected War Reparations: +%d Cr on peace" % rep_est) if rep_est >= 40 else ""
+			var we_b_t: String = str(DiplomacyType.war_exhaustion_tier(float(war_lev.get("we_b", 0.0))).get("label", "Steady"))
+			var l_tip: String = "Peace-Table Leverage: %+d (%s)\n• Enemy War Exhaustion: %d%% (%s) · Ours: %d%%\n• Blockades/Sieges: %d on enemy · %d on us%s%s" % [
+				roundi(l_sc), l_lbl, roundi(float(war_lev.get("we_b", 0.0))), we_b_t, roundi(float(war_lev.get("we_a", 0.0))),
+				int(war_lev.get("blk_on_b", 0)), int(war_lev.get("blk_on_a", 0)), cas_line, rep_line]
 			hdr.add_child(CicWidgetsType.make_stat_pill("", "LEV %+d" % roundi(l_sc), l_col, l_tip, true))
 		elif tr_s == "truce":
 			var tr_tag := ("TRUCE %dd" % ceili(tr_rem)) if tr_rem > 0.5 else "TRUCE"
@@ -675,10 +679,14 @@ func refresh(st: StrategicStateType) -> void:
 		mood_l.clip_text = true
 		mood_l.add_theme_font_size_override("font_size", 12)
 		if tr_s == "war":
-			var l_sc_m := roundi(float(war_lev.get("score", 0.0)))
-			var we_them := roundi(float(war_lev.get("we_b", 0.0)))
-			var we_us := roundi(float(war_lev.get("we_a", 0.0)))
-			mood_l.text = "War Exhaustion: Enemy %d%% · Ours %d%% · Leverage: %s (%+d)" % [we_them, we_us, str(war_lev.get("label", "Even")), l_sc_m]
+			var l_sc_m: int = roundi(float(war_lev.get("score", 0.0)))
+			var we_them: int = roundi(float(war_lev.get("we_b", 0.0)))
+			var we_them_lbl: String = str(DiplomacyType.war_exhaustion_tier(float(war_lev.get("we_b", 0.0))).get("label", "Steady"))
+			var we_us: int = roundi(float(war_lev.get("we_a", 0.0)))
+			var sunk_m: int = int(war_lev.get("ships_sunk", 0))
+			var lost_m: int = int(war_lev.get("ships_lost", 0))
+			var toll_s: String = (" · Toll %d/%d" % [sunk_m, lost_m]) if (sunk_m + lost_m) > 0 else ""
+			mood_l.text = "Exhaustion: Enemy %d%% (%s) · Ours %d%% · Lev %s (%+d)%s" % [we_them, we_them_lbl, we_us, str(war_lev.get("label", "Even")), l_sc_m, toll_s]
 			mood_l.add_theme_color_override("font_color", Color(0.58, 0.96, 0.78) if l_sc_m >= 12 else Color(1.0, 0.62, 0.56))
 		elif tr_s == "truce":
 			mood_l.text = "Armistice holds; patrols shadowing frontier limits."
@@ -867,11 +875,23 @@ func _refresh_politics(pf: String, emp: Dictionary) -> void:
 		var acad_col := Color(1.0, 0.78, 0.34) if acad_fast else Color(0.58, 0.90, 1.0)
 		var acad_tip := "Naval Academy: %s%s" % ["ACCELERATED WARTIME (6-month grads, greener starting crews)" if acad_fast else "Standard Peacetime (annual grads)", sub_note]
 		gov_pills_row.add_child(CicWidgetsType.make_stat_pill("bupers", "Academy: %s" % acad_txt, acad_col, acad_tip, true))
-		var my_we := DiplomacyType.get_war_exhaustion(state, pf)
+		var my_we: float = DiplomacyType.get_war_exhaustion(state, pf)
 		if my_we >= 1.0 or DiplomacyType.is_at_war_with_any_major(state, pf):
-			var we_col := Color(1.0, 0.38, 0.34) if my_we >= 60.0 else (Color(1.0, 0.78, 0.34) if my_we >= 30.0 else Color(0.45, 1.0, 0.72))
-			var we_tip := "National War Exhaustion: %d%%\nBuilds monthly during major wars (accelerated by enemy blockades, debt, and multi-front fighting). At >= 60%%, war weariness drains monthly Government Approval. Recovers steadily in peacetime." % roundi(my_we)
-			gov_pills_row.add_child(CicWidgetsType.make_stat_pill("shield_check", "War Exhaustion %d%%" % roundi(my_we), we_col, we_tip, true))
+			var we_tier: Dictionary = DiplomacyType.war_exhaustion_tier(my_we)
+			var we_col: Color = we_tier.get("color", Color(0.45, 1.0, 0.72)) as Color
+			var we_lbl: String = str(we_tier.get("label", "Steady"))
+			var we_tip: String = "National War Exhaustion: %d%% (%s)\n• Driven by battle casualties, enemy blockades, debt, and prolonged multi-front wars.\n• >= 60%% drains monthly Government Approval (-1.5%%/mo; -3%%/mo at >= 80%%).\n• >= 85%% blocks new offensive war declarations; boosts Cabinet Peace support." % [roundi(my_we), we_lbl]
+			gov_pills_row.add_child(CicWidgetsType.make_stat_pill("shield_check", "Exhaustion %d%% · %s" % [roundi(my_we), we_lbl], we_col, we_tip, true))
+		var heg_i: Dictionary = DiplomacyType.hegemon_threat_info(state, pf)
+		if bool(heg_i.get("is_hegemon", false)):
+			var wary_a: Array = heg_i.get("wary_empires", []) as Array
+			var w_names: PackedStringArray = PackedStringArray()
+			for wf_raw in wary_a:
+				w_names.append(str((state.FACTION_DEFS.get(str(wf_raw), {}) as Dictionary).get("short", str(wf_raw).to_upper())))
+			var c_risk: String = str(heg_i.get("coalition_risk", "Rising"))
+			var c_col: Color = Color(1.0, 0.38, 0.34) if c_risk == "Coalition Alert" else Color(1.0, 0.78, 0.36)
+			var c_tip: String = "Coalition Tension: %s\nRapid territorial expansion or dominant fleet strength has alarmed rival powers (%s).\nWary empires lose -2 Relations/mo and may sign mutual Non-Aggression Pacts." % [c_risk, ", ".join(w_names) if not w_names.is_empty() else "None"]
+			gov_pills_row.add_child(CicWidgetsType.make_stat_pill("oni", "Coalition: %s" % c_risk, c_col, c_tip, true))
 		if rescind_acad_btn != null:
 			rescind_acad_btn.visible = acad_fast
 			gov_pills_row.move_child(rescind_acad_btn, -1)
