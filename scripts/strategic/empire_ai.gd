@@ -6,6 +6,8 @@ extends RefCounted
 const PatrolOpsType = preload("res://scripts/strategic/patrol_ops.gd")
 const ConquestSystemType = preload("res://scripts/strategic/conquest_system.gd")
 const FrontierOpsType = preload("res://scripts/strategic/frontier_ops.gd")
+const BuLogType = preload("res://scripts/strategic/bulog_system.gd")
+const BuShipsType = preload("res://scripts/strategic/buships_system.gd")
 
 
 static func _hostile_power_in(state, fid: String, sid: String) -> float:
@@ -92,15 +94,27 @@ static func pick_major_fleet_move(state, flt: Dictionary) -> bool:
 	var our_pwr: float = maxf(1.0, float(state.fleet_power(flt)))
 	var cur_sys: Dictionary = state.systems[cur_s] as Dictionary
 
-	# Priority 1: Repair & Rearm Return-to-Base (RTB)
+	# Priority 1: Supply-Aware Repair, Rearm & Emergency Turnaround (Build 256)
 	var ready: Dictionary = PatrolOpsType.fleet_readiness_pct(flt)
 	var h_pct: float = float(ready.get("hull", 100.0))
 	var a_pct: float = float(ready.get("ammo", 100.0))
 	var min_pct: float = float(ready.get("min", 100.0))
+	var sup_i: Dictionary = BuLogType.fleet_supply_info(state, flt)
+	var sup_status: String = str(sup_i.get("status", "depot"))
+	var flt_readiness: float = float(flt.get("readiness", 100.0))
+	var at_war_now: bool = false
+	for wf_k in state.PLAYABLE_FACTIONS:
+		var wf_s: String = str(wf_k)
+		if wf_s != fid and state.empires.has(wf_s) and bool(state.is_hostile(fid, wf_s)):
+			at_war_now = true
+			break
 	if bool(state.is_system_friendly_port(fid, cur_s)) and min_pct < 88.0:
+		if at_war_now and not bool(flt.get("emergency_turnaround", false)) and int(emp.get("spares", 0)) >= 80 and min_pct < 76.0:
+			BuShipsType.toggle_emergency_turnaround(state, flt)
 		flt["ai_wait"] = 14.0
 		return true
-	if h_pct < 62.0 or a_pct < 45.0:
+	var supply_crisis: bool = (sup_status == "cut_off") or (sup_status == "strained" and flt_readiness < 72.0)
+	if h_pct < 62.0 or a_pct < 45.0 or supply_crisis:
 		var need_yard: bool = (h_pct < 62.0)
 		var port_sid: String = PatrolOpsType.find_nearest_friendly_port(state, fid, cur_s, need_yard)
 		if port_sid != "" and port_sid != cur_s:
@@ -160,7 +174,8 @@ static func pick_major_fleet_move(state, flt: Dictionary) -> bool:
 		var is_cap: bool = (sid == cap_sid)
 		if not is_cap and combined_def < epwr * 0.68:
 			continue
-		var d_score: float = (85.0 if is_cap else 0.0) + (60.0 if has_siege else 0.0) + (45.0 if bool(s.get("shipyard", false)) else 0.0) + 35.0 - float(hops) * 8.0
+		var is_blockaded_depot: bool = (int(s.get("depot_level", 0)) > 0 and str(s.get("blockaded_by", "")) != "")
+		var d_score: float = (85.0 if is_cap else 0.0) + (60.0 if has_siege else 0.0) + (45.0 if bool(s.get("shipyard", false)) else 0.0) + (28.0 if is_blockaded_depot else 0.0) + 35.0 - float(hops) * 8.0
 		if d_score > best_def_score:
 			best_def_score = d_score
 			best_def = sid
@@ -200,7 +215,8 @@ static func pick_major_fleet_move(state, flt: Dictionary) -> bool:
 			var is_border: bool = _borders_faction(state, tid, fid)
 			var has_enemy_depot: bool = int(ts.get("depot_level", 0)) > 0
 			var has_enemy_convoy: bool = _has_hostile_convoy_at(state, fid, tid)
-			var off_sc: float = (30.0 if is_border else 0.0) + (40.0 if active_my_siege else 0.0) + (28.0 if bool(ts.get("shipyard", false)) else 0.0) + (22.0 if has_enemy_depot else 0.0) + (26.0 if has_enemy_convoy else 0.0) + (18.0 if not bool(ts.get("fort", false)) else 0.0) + float(ts.get("econ", 0)) * 0.35 - float(hops_w) * 7.5 + float(state.rng.randf_range(0.0, 5.0))
+			var is_wh_choke: bool = _is_wormhole_hub(state, tid)
+			var off_sc: float = (30.0 if is_border else 0.0) + (40.0 if active_my_siege else 0.0) + (28.0 if bool(ts.get("shipyard", false)) else 0.0) + (32.0 if has_enemy_depot else 0.0) + (16.0 if is_wh_choke else 0.0) + (26.0 if has_enemy_convoy else 0.0) + (18.0 if not bool(ts.get("fort", false)) else 0.0) + float(ts.get("econ", 0)) * 0.35 - float(hops_w) * 7.5 + float(state.rng.randf_range(0.0, 5.0))
 			if off_sc > best_off_score:
 				best_off_score = off_sc
 				best_off = tid
@@ -221,13 +237,16 @@ static func pick_major_fleet_move(state, flt: Dictionary) -> bool:
 					var r_ts: Dictionary = state.systems[r_tid] as Dictionary
 					var r_own: String = str(r_ts.get("owner", ""))
 					var enemy_convoy_here: bool = _has_hostile_convoy_at(state, fid, r_tid)
-					var enemy_depot_here: bool = (r_own != "" and r_own != fid and bool(state.is_hostile(fid, r_own)) and int(r_ts.get("depot_level", 0)) > 0)
-					if not enemy_convoy_here and not enemy_depot_here:
+					var enemy_owned: bool = (r_own != "" and r_own != fid and bool(state.is_hostile(fid, r_own)))
+					var enemy_depot_here: bool = enemy_owned and int(r_ts.get("depot_level", 0)) > 0
+					var enemy_wh_here: bool = enemy_owned and _is_wormhole_hub(state, r_tid)
+					if not enemy_convoy_here and not enemy_depot_here and not enemy_wh_here:
 						continue
 					var r_epwr: float = _hostile_power_in(state, fid, r_tid) + (110.0 if bool(r_ts.get("fort", false)) else 0.0)
 					if our_pwr < maxf(40.0, r_epwr * 1.10):
 						continue
-					var r_score: float = (42.0 if enemy_convoy_here else 0.0) + (30.0 if enemy_depot_here else 0.0) - float(int(raid_hops[r_tid])) * 7.5 + float(state.rng.randf_range(0.0, 4.0))
+					var unblocked_bonus: float = 14.0 if (enemy_depot_here and str(r_ts.get("blockaded_by", "")) == "") else 0.0
+					var r_score: float = (42.0 if enemy_convoy_here else 0.0) + (34.0 if enemy_depot_here else 0.0) + unblocked_bonus + (22.0 if enemy_wh_here else 0.0) - float(int(raid_hops[r_tid])) * 7.5 + float(state.rng.randf_range(0.0, 4.0))
 					if r_score > best_raid_score:
 						best_raid_score = r_score
 						best_raid = r_tid
@@ -350,6 +369,14 @@ static func _has_friendly_convoy_at(state, fid: String, sid: String) -> bool:
 		if str(cnv.get("faction", "")) != fid:
 			continue
 		if str(cnv.get("system_id", "")) == sid or str(cnv.get("transit_to", "")) == sid:
+			return true
+	return false
+
+
+static func _is_wormhole_hub(state, sid: String) -> bool:
+	for nb_i in state.neighbors_of(sid):
+		var nbd: Dictionary = nb_i
+		if bool(nbd.get("wormhole", false)):
 			return true
 	return false
 
