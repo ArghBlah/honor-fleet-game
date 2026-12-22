@@ -1076,6 +1076,86 @@ static func ship_crew_power_mult(ship: Dictionary, state = null, faction_id: Str
 	return base_m
 
 
+const UNDERCREWED_WARN_PCT: float = 85.0
+const UNDERCREWED_CRIT_PCT: float = 65.0
+
+
+static func ship_crew_status(ship: Dictionary) -> Dictionary:
+	var pct: float = clampf(float(ship.get("crew_pct", 100.0)), 0.0, 100.0)
+	var pct_i: int = roundi(pct)
+	if bool(ship.get("mothballed", false)):
+		return {
+			"crew_pct": pct,
+			"severity": "ok",
+			"undercrewed": false,
+			"tag": "",
+			"color": Color(0.55, 0.88, 0.72),
+		}
+	if pct < UNDERCREWED_CRIT_PCT:
+		return {
+			"crew_pct": pct,
+			"severity": "crit",
+			"undercrewed": true,
+			"tag": "[!CREW %d%%]" % pct_i,
+			"color": Color(1.0, 0.40, 0.36),
+		}
+	if pct < UNDERCREWED_WARN_PCT:
+		return {
+			"crew_pct": pct,
+			"severity": "warn",
+			"undercrewed": true,
+			"tag": "[LOW CREW %d%%]" % pct_i,
+			"color": Color(1.0, 0.78, 0.30),
+		}
+	return {
+		"crew_pct": pct,
+		"severity": "ok",
+		"undercrewed": false,
+		"tag": "",
+		"color": Color(0.55, 0.88, 0.72),
+	}
+
+
+static func fleet_crew_status(flt: Dictionary) -> Dictionary:
+	var ships_a: Array = flt.get("ships", []) as Array
+	var active_n: int = 0
+	var under_n: int = 0
+	var crit_n: int = 0
+	var min_p: float = 100.0
+	var sum_p: float = 0.0
+	for sh in ships_a:
+		var sd: Dictionary = sh
+		if bool(sd.get("mothballed", false)):
+			continue
+		active_n += 1
+		var sc: Dictionary = ship_crew_status(sd)
+		var cp: float = float(sc.get("crew_pct", 100.0))
+		sum_p += cp
+		if cp < min_p:
+			min_p = cp
+		var sev: String = str(sc.get("severity", "ok"))
+		if sev == "crit":
+			crit_n += 1
+			under_n += 1
+		elif sev == "warn":
+			under_n += 1
+	var avg_p: float = sum_p / maxf(1.0, float(active_n)) if active_n > 0 else 100.0
+	var f_sev: String = "crit" if crit_n > 0 else ("warn" if under_n > 0 else "ok")
+	var f_col: Color = Color(1.0, 0.40, 0.36) if f_sev == "crit" else (Color(1.0, 0.78, 0.30) if f_sev == "warn" else Color(0.55, 0.88, 0.72))
+	var f_badge: String = "!CREW" if f_sev == "crit" else ("CREW" if f_sev == "warn" else "")
+	return {
+		"active_count": active_n,
+		"undercrewed_count": under_n,
+		"crit_count": crit_n,
+		"min_pct": min_p,
+		"avg_pct": avg_p,
+		"severity": f_sev,
+		"undercrewed": under_n > 0,
+		"badge": f_badge,
+		"color": f_col,
+	}
+
+
 static func annual_payroll(state, faction_id: String) -> Dictionary:
 	var bp := ensure_empire_bupers(state, faction_id)
 	var tier_def: Dictionary = ACADEMY_TIERS.get(str(bp["academy_tier"]), ACADEMY_TIERS["standard"])

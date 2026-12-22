@@ -505,11 +505,15 @@ func refresh(st: StrategicStateType) -> void:
 				selected_child_idx = ship_list_box.get_child_count()
 			var cap: Dictionary = sd.get("captain", {})
 			var rare_star := " *" if str(cap.get("character_id", "")) != "" else ""
+			var scs: Dictionary = BuPersType.ship_crew_status(sd)
+			var crew_warn_tag: String = (" " + str(scs.get("tag", ""))) if bool(scs.get("undercrewed", false)) else ""
 			var btn := Button.new()
 			btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
-			btn.text = "%s%s (%s · %s %d%%)" % [str(sd["name"]), rare_star, state.class_label_for(str(sd["class_id"])), str(sd.get("crew_grade", "AVG")), roundi(float(sd.get("crew_pct", 100.0)))]
+			btn.text = "%s%s (%s · %s %d%%)%s" % [str(sd["name"]), rare_star, state.class_label_for(str(sd["class_id"])), str(sd.get("crew_grade", "AVG")), roundi(float(sd.get("crew_pct", 100.0))), crew_warn_tag]
 			if uid == selected_ship_uid:
 				btn.modulate = Color(0.55, 1.0, 0.82)
+			elif bool(scs.get("undercrewed", false)):
+				btn.add_theme_color_override("font_color", scs.get("color", Color(1.0, 0.78, 0.30)) as Color)
 			var cap_uid := uid
 			btn.pressed.connect(func() -> void:
 				selected_ship_uid = cap_uid
@@ -589,17 +593,25 @@ func _refresh_wardroom(ship: Dictionary, fleet_name: String, fleet_id: String = 
 
 	# Ship's company (Crew) card
 	var cp := PanelContainer.new()
-	cp.add_theme_stylebox_override("panel", _card_style(Color(0.25, 0.65, 0.50, 0.8), 7.0, 5.0))
+	var scs_w: Dictionary = BuPersType.ship_crew_status(ship)
+	var is_under_w: bool = bool(scs_w.get("undercrewed", false))
+	var w_border_col: Color = (scs_w.get("color", Color(1.0, 0.78, 0.30)) as Color) if is_under_w else Color(0.25, 0.65, 0.50, 0.8)
+	cp.add_theme_stylebox_override("panel", _card_style(w_border_col, 7.0, 5.0))
 	wardroom_box.add_child(cp)
 	var cv := VBoxContainer.new()
 	cp.add_child(cv)
 	var cg := str(ship.get("crew_grade", "AVG"))
 	var cpct := roundi(float(ship.get("crew_pct", 100.0)))
 	var clbl := Label.new()
-	clbl.text = "SHIP'S COMPANY: %s  (%d%% strength)" % [cg, cpct]
+	var sev_suffix: String = ""
+	if str(scs_w.get("severity", "ok")) == "crit":
+		sev_suffix = " — CRITICALLY UNDERCREWED"
+	elif is_under_w:
+		sev_suffix = " — UNDERCREWED"
+	clbl.text = "SHIP'S COMPANY: %s  (%d%% strength)%s" % [cg, cpct, sev_suffix]
 	clbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	clbl.custom_minimum_size = Vector2(10.0, 0.0)
-	clbl.add_theme_color_override("font_color", _grade_color(cg))
+	clbl.add_theme_color_override("font_color", (scs_w.get("color", _grade_color(cg)) as Color) if is_under_w else _grade_color(cg))
 	cv.add_child(clbl)
 	var cdesc := Label.new()
 	cdesc.text = OfficerTraitsType.role_grade_effect("CREW", cg)
@@ -615,6 +627,8 @@ func _refresh_wardroom(ship: Dictionary, fleet_name: String, fleet_id: String = 
 	var rep_btn := Button.new()
 	rep_btn.text = "Replenish Crew to 100%"
 	rep_btn.disabled = cpct >= 100
+	if is_under_w and cpct < 100:
+		rep_btn.modulate = scs_w.get("color", Color(1.0, 0.80, 0.34)) as Color
 	rep_btn.pressed.connect(func() -> void:
 		var res := BuPersType.train_or_replenish_crew(state, state.player_faction, uid, "replenish")
 		changed.emit(str(res.get("msg", "")))

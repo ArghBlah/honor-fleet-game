@@ -798,7 +798,9 @@ func _refresh_drydock(sys: Dictionary, spd: float) -> void:
 			lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			var cg_tag: String = str(sd.get("crew_grade", "AVG"))
 			var mk_n: int = clampi(int(sd.get("slep_mark", 1)), 1, 5)
-			var badge_txt: String = " [%s · Mk.%d]" % [cg_tag, mk_n]
+			var scs_d: Dictionary = BuPersType.ship_crew_status(sd)
+			var crew_badge: String = (" " + str(scs_d.get("tag", ""))) if bool(scs_d.get("undercrewed", false)) else ""
+			var badge_txt: String = " [%s · Mk.%d]%s" % [cg_tag, mk_n, crew_badge]
 			if is_ref:
 				lbl.text = "%s (%s)%s — [IN REFIT DRYDOCK]" % [str(sd["name"]), state.class_label_for(str(sd["class_id"])), badge_txt]
 				lbl.add_theme_color_override("font_color", Color(0.55, 0.92, 1.0))
@@ -809,7 +811,7 @@ func _refresh_drydock(sys: Dictionary, spd: float) -> void:
 				lbl.add_theme_color_override("font_color", Color(1.0, 0.85, 0.42) if is_p else Color(0.95, 0.72, 0.55))
 			else:
 				lbl.text = "%s (%s)%s — 100%% hull" % [str(sd["name"]), state.class_label_for(str(sd["class_id"])), badge_txt]
-				lbl.add_theme_color_override("font_color", Color(0.72, 0.86, 0.78))
+				lbl.add_theme_color_override("font_color", (scs_d.get("color", Color(0.72, 0.86, 0.78)) as Color) if bool(scs_d.get("undercrewed", false)) else Color(0.72, 0.86, 0.78))
 			hb.add_child(lbl)
 			if bool(sd.get("prize", false)) and not is_ref:
 				var cap_puid: String = uid

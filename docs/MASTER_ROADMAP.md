@@ -1,6 +1,6 @@
 # *Honor of the Fleet* — Master Development Roadmap (Builds 268–282)
 
-*Last Updated: 2026-12-22 (Current Live Build: **Build 267** `066ed2f`)*  
+*Last Updated: 2026-12-22 (Current Live Build: **Build 270**)*  
 *Canonical References: `docs/HONORVERSE_LORE_BIBLE.md` · `docs/HONORVERSE_CANON_ROADMAP.md`*
 
 ### Standing Architecture & Repo Rules
@@ -64,8 +64,9 @@
 - **Build 276 — Phase C4-A (Part 2): Q-Ship & Light Cruiser Canon Scenarios (2 Battles)**
   - *The Silesian Q-Ship Trap* (`HMAMC Wayfarer` disguised merchantman vs. Warnecke's raiders) and *Battle of Monica* (`HMS Hexapuma` + light squadron vs. Monican ex-SLN battlecruisers).
 
-- **Build 277 — SITS Escort Screening & Consort Protection Orders**
+- **Build 277 — SITS Escort Screening, Consort Protection Orders & Active Ping Missile Detection**
   - Assign destroyers/cruisers to actively screen a capital ship's vulnerable aspect and maintain automatic 6-hex EW Jamming Umbrella & PD overlap.
+  - Active sensor pings immediately reveal any undetected enemy missiles caught inside the active ping radius on the tactical map.
 
 - **Build 278 — Phase C4-B (Part 1): Mid/Late-War Blockbuster Scenarios (3 Battles)**
   - *Fourth Battle of Yeltsin* (Grayson/RMN Wall + orbital forts vs. Havenite wave), *Breakout from Cerberus* (fighting withdrawal in a captured/damaged hull), *Battle of Sidemore* (outnumbered delaying action covering station evacuation).

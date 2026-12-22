@@ -68,6 +68,10 @@ var target_map_zoom := 1.0
 var drag_panning := false
 var drag_start_mouse := Vector2.ZERO
 var drag_start_cam := Vector2.ZERO
+var _box_selecting := false
+var _box_start := Vector2.ZERO
+var _box_end := Vector2.ZERO
+var _box_additive := false
 var _rmb_click_down := false
 var _rmb_press_shift := false
 var _both_cam_pan := false
@@ -3490,11 +3494,26 @@ func _gui_input(event: InputEvent) -> void:
 				var hit_flt := _pick_fleet_at(mb.position)
 				var hit_sys := _pick_system_at(mb.position)
 				if hit_flt != "":
-					selected_fleet_id = hit_flt
-					fleet_drawer_open = true
+					var is_player_flt: bool = state.fleets.has(hit_flt) and str((state.fleets[hit_flt] as Dictionary).get("faction", "")) == state.player_faction
+					if mb.shift_pressed and is_player_flt:
+						if sync_selected_ids.is_empty() and selected_fleet_id != "" and selected_fleet_id != hit_flt and state.fleets.has(selected_fleet_id) and str((state.fleets[selected_fleet_id] as Dictionary).get("faction", "")) == state.player_faction:
+							sync_selected_ids.append(selected_fleet_id)
+						if sync_selected_ids.has(hit_flt):
+							sync_selected_ids.erase(hit_flt)
+							if selected_fleet_id == hit_flt:
+								selected_fleet_id = str(sync_selected_ids[sync_selected_ids.size() - 1]) if not sync_selected_ids.is_empty() else ""
+						else:
+							sync_selected_ids.append(hit_flt)
+							selected_fleet_id = hit_flt
+						fleet_drawer_open = (selected_fleet_id != "" or not sync_selected_ids.is_empty())
+					else:
+						sync_selected_ids.clear()
+						selected_fleet_id = hit_flt
+						fleet_drawer_open = true
 					_invalidate_hover_route_cache()
 					_refresh_fleet_list()
 					_refresh_inspector()
+					_sync_panel_visibility()
 					queue_redraw()
 				elif hit_sys != "":
 					if mb.double_click:
@@ -3510,14 +3529,49 @@ func _gui_input(event: InputEvent) -> void:
 						_refresh_inspector()
 						queue_redraw()
 				else:
-					drag_panning = true
-					drag_start_mouse = mb.position
-					drag_start_cam = cam_world
+					_box_selecting = true
+					_box_start = mb.position
+					_box_end = mb.position
+					_box_additive = mb.shift_pressed
 			else:
-				var was_click := drag_panning and mb.position.distance_to(drag_start_mouse) < 5.0
+				if _box_selecting:
+					_box_selecting = false
+					var drag_dist: float = _box_start.distance_to(mb.position)
+					if drag_dist < 6.0:
+						if not _box_additive:
+							_clear_selection()
+					else:
+						var sel_rect: Rect2 = Rect2(_box_start, mb.position - _box_start).abs().grow(8.0)
+						var matched_ids: Array[String] = []
+						for fid_b in state.fleets.keys():
+							var flt_b: Dictionary = state.fleets[fid_b]
+							if str(flt_b.get("faction", "")) != state.player_faction:
+								continue
+							if sel_rect.has_point(_fleet_screen_pos(flt_b)):
+								matched_ids.append(str(fid_b))
+						if not _box_additive:
+							sync_selected_ids.clear()
+						elif sync_selected_ids.is_empty() and selected_fleet_id != "" and state.fleets.has(selected_fleet_id) and str((state.fleets[selected_fleet_id] as Dictionary).get("faction", "")) == state.player_faction:
+							sync_selected_ids.append(selected_fleet_id)
+						for mid in matched_ids:
+							if not sync_selected_ids.has(mid):
+								sync_selected_ids.append(mid)
+						if sync_selected_ids.size() >= 2:
+							selected_fleet_id = str(sync_selected_ids[0])
+							fleet_drawer_open = true
+							_show_toast("Selected %d fleets — Right-click a star to coordinate arrival." % sync_selected_ids.size())
+						elif sync_selected_ids.size() == 1:
+							selected_fleet_id = str(sync_selected_ids[0])
+							fleet_drawer_open = true
+							_show_toast("Selected %s (Shift+Click or drag to add fleets)." % str((state.fleets[selected_fleet_id] as Dictionary).get("name", "Fleet")))
+						elif not _box_additive:
+							_clear_selection()
+						_invalidate_hover_route_cache()
+						_refresh_fleet_list()
+						_refresh_inspector()
+						_sync_panel_visibility()
+					queue_redraw()
 				drag_panning = false
-				if was_click:
-					_clear_selection()
 		elif mb.button_index == MOUSE_BUTTON_RIGHT:
 			if mb.pressed:
 				_rmb_click_down = true
@@ -3564,10 +3618,15 @@ func _gui_input(event: InputEvent) -> void:
 		if _both_cam_pan or ((mm.button_mask & MOUSE_BUTTON_MASK_LEFT) != 0 and (mm.button_mask & MOUSE_BUTTON_MASK_RIGHT) != 0):
 			_both_cam_pan = true
 			_rmb_click_down = false
+			_box_selecting = false
 			drag_panning = false
 			_zoom_anchor_active = false
 			_auto_enter_sys_id = ""
 			cam_world -= mm.relative / maxf(0.35, map_zoom)
+			queue_redraw()
+			return
+		if _box_selecting:
+			_box_end = mm.position
 			queue_redraw()
 			return
 		if drag_panning:
@@ -4098,7 +4157,7 @@ func _refresh_fleet_list() -> void:
 	if sync_banner != null:
 		sync_banner.visible = sync_selected_ids.size() >= 2
 		if sync_banner.visible:
-			sync_banner_lbl.text = "SYNC (%d fleets): Right-click target star!" % sync_selected_ids.size()
+			sync_banner_lbl.text = "SYNC (%d fleets): Right-click star! (Drag / Shift+Click)" % sync_selected_ids.size()
 	if not fleet_drawer_open and selected_fleet_id == "":
 		_fleet_list_dirty = true
 		return
@@ -4110,7 +4169,7 @@ func _refresh_fleet_list() -> void:
 			continue
 		var cap_fid := str(fid)
 		var is_sel_c: bool = (cap_fid == selected_fleet_id)
-		var is_sync_c: bool = str(flt.get("sync_op_id", "")) != ""
+		var is_sync_c: bool = (str(flt.get("sync_op_id", "")) != "" or sync_selected_ids.has(cap_fid))
 		var ships_a: Array = flt.get("ships", []) as Array
 		var hull_s: float = 0.0
 		var h_classes: Array = []
@@ -4166,9 +4225,18 @@ func _refresh_fleet_list() -> void:
 		btn.add_theme_color_override("font_color", Color(0.92, 0.98, 0.98) if is_sel_c else Color(0.80, 0.90, 0.92))
 		CicThemeType.apply_bold(btn)
 		btn.pressed.connect(func() -> void:
-			selected_fleet_id = cap_fid
+			if Input.is_key_pressed(KEY_SHIFT):
+				if sync_selected_ids.is_empty() and selected_fleet_id != "" and selected_fleet_id != cap_fid and state.fleets.has(selected_fleet_id):
+					sync_selected_ids.append(selected_fleet_id)
+				if sync_selected_ids.has(cap_fid):
+					sync_selected_ids.erase(cap_fid)
+				else:
+					sync_selected_ids.append(cap_fid)
+					selected_fleet_id = cap_fid
+			else:
+				selected_fleet_id = cap_fid
+				cam_world = Vector2((state.fleets[cap_fid] as Dictionary)["world_pos"])
 			fleet_drawer_open = true
-			cam_world = Vector2((state.fleets[cap_fid] as Dictionary)["world_pos"])
 			_invalidate_hover_route_cache()
 			_refresh_fleet_list()
 			_refresh_inspector()
@@ -4226,6 +4294,15 @@ func _refresh_fleet_list() -> void:
 		rdy_row.add_child(r_lbl)
 		var pip_b := CicWidgetsType.SegmentedPipBar.new(avg_rdy, 12, Color(0.32, 0.78, 0.70, 1.0), "", false, 7.0)
 		rdy_row.add_child(pip_b)
+		var fcs_l: Dictionary = BuPersType.fleet_crew_status(flt)
+		if bool(fcs_l.get("undercrewed", false)):
+			var crew_l := Label.new()
+			crew_l.text = "%s %d%%" % [str(fcs_l.get("badge", "CREW")), roundi(float(fcs_l.get("min_pct", 100.0)))]
+			crew_l.add_theme_font_size_override("font_size", 10)
+			crew_l.add_theme_color_override("font_color", fcs_l.get("color", Color(1.0, 0.78, 0.30)) as Color)
+			crew_l.tooltip_text = "%d ship(s) undercrewed (lowest %d%% ratings) — replenish in BuPers." % [int(fcs_l.get("undercrewed_count", 1)), roundi(float(fcs_l.get("min_pct", 100.0)))]
+			CicThemeType.apply_bold(crew_l)
+			rdy_row.add_child(crew_l)
 	if fleet_list_pager != null:
 		fleet_list_pager.sync_pages()
 	GameSettingsType.apply_scale_to_tree(fleet_list_box)
@@ -4369,6 +4446,10 @@ func _refresh_inspector() -> void:
 					fleet_status_lbl.text += "\nDoctrine: %s · Adm: %s" % [so_short, str(doc_al.get("admiral_doctrine_label", ""))]
 				else:
 					fleet_status_lbl.text += "\nDoctrine: %s" % so_short
+				var fcs_i: Dictionary = BuPersType.fleet_crew_status(flt)
+				if bool(fcs_i.get("undercrewed", false)):
+					fleet_status_lbl.text += "\n⚠ Ratings Shortage: %d/%d hulls undercrewed (lowest %d%%) — Replenish in BuPers" % [
+						int(fcs_i.get("undercrewed_count", 1)), int(fcs_i.get("active_count", ships_arr.size())), roundi(float(fcs_i.get("min_pct", 100.0)))]
 
 		if is_mine:
 			if fleet_entry_row != null and fleet_entry_option != null:
@@ -4445,6 +4526,9 @@ func _refresh_inspector() -> void:
 					var fat_i: float = clampf(float(sd.get("fatigue_pct", 0.0)), 0.0, 100.0)
 					if fat_i >= 35.0:
 						st_tags += " [FATIGUE %d%%]" % roundi(fat_i)
+					var scs_r: Dictionary = BuPersType.ship_crew_status(sd)
+					if bool(scs_r.get("undercrewed", false)):
+						st_tags += " " + str(scs_r.get("tag", ""))
 					var sbtn := Button.new()
 					sbtn.alignment = HORIZONTAL_ALIGNMENT_LEFT
 					sbtn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -4453,7 +4537,11 @@ func _refresh_inspector() -> void:
 					sbtn.text = "%s (%s) · %d%%H %d%%M%s" % [
 						str(sd["name"]), state.class_label_for(str(sd["class_id"])),
 						roundi(float(sd["hull_pct"])), roundi(float(sd["mag_pct"])), st_tags]
-					sbtn.tooltip_text = "Open full Ship Status Dossier"
+					if bool(scs_r.get("undercrewed", false)):
+						sbtn.add_theme_color_override("font_color", scs_r.get("color", Color(1.0, 0.78, 0.30)) as Color)
+						sbtn.tooltip_text = "Undercrewed (%d%% ratings) — open Ship Dossier or replenish in BuPers." % roundi(float(scs_r.get("crew_pct", 100.0)))
+					else:
+						sbtn.tooltip_text = "Open full Ship Status Dossier"
 					var cap_uid := str(sd["uid"])
 					sbtn.pressed.connect(func() -> void: _open_ship_dossier(cap_uid))
 					inspector_ships_box.add_child(sbtn)
@@ -5635,6 +5723,19 @@ func _draw() -> void:
 				draw_string(font_bold, Vector2(pr_f.position.x, pr_f.position.y + 10.5), f_pill_txt, HORIZONTAL_ALIGNMENT_CENTER, pw, pill_sz, Color(0.90, 0.96, 0.98, 0.96))
 			else:
 				draw_string(font, fp + Vector2(9.0, 4.0), f_pill_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, GameSettingsType.scaled_px(10), fcol)
+		# Build 270: Tier 1 Galaxy Map undercrewed badge pill for player fleets
+		if str(flt.get("faction", "")) == state.player_faction:
+			var fcs_m: Dictionary = BuPersType.fleet_crew_status(flt)
+			if bool(fcs_m.get("undercrewed", false)):
+				var cb_txt: String = str(fcs_m.get("badge", "CREW"))
+				var cb_col: Color = fcs_m.get("color", Color(1.0, 0.78, 0.30)) as Color
+				var cb_sz: int = GameSettingsType.scaled_px(8)
+				var cb_w: float = font_bold.get_string_size(cb_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, cb_sz).x + 8.0
+				var cb_r := Rect2(fp.x + 10.0, fp.y + 9.0, cb_w, 12.5)
+				var cb_alpha: float = (0.72 + 0.28 * sin(ui_anim_t * 5.2)) if str(fcs_m.get("severity", "")) == "crit" else 0.94
+				draw_rect(cb_r, Color(0.08, 0.03, 0.03, 0.92), true)
+				draw_rect(cb_r, Color(cb_col.r, cb_col.g, cb_col.b, cb_alpha), false, 1.1)
+				draw_string(font_bold, Vector2(cb_r.position.x, cb_r.position.y + 9.5), cb_txt, HORIZONTAL_ALIGNMENT_CENTER, cb_w, cb_sz, Color(cb_col.r, cb_col.g, cb_col.b, cb_alpha))
 	# Build 265 tweak: Clean, uncluttered Last-Known Fleet Sighting (LKS) diamond badge per system (full details in System panel on click)
 	var lks_dict: Dictionary = oni_d.get("fleet_sightings", {}) as Dictionary
 	var lks_max_age: float = OniSystemType.sighting_max_age_days(state)
@@ -5764,6 +5865,29 @@ func _draw() -> void:
 			var px_scale: float = lerpf(0.065, fit_z, pow(preview_t, 1.55))
 			var sp_focus: Vector2 = _world_to_screen(Vector2((state.systems[focus_sid] as Dictionary)["pos"]))
 			StarSystemViewType.draw_orrery_preview(self, _preview_orrery, live_prev, sp_focus, px_scale, smoothstep(0.0, 1.0, preview_t), anim_t)
+	# Build 270: Left-click-drag marquee multi-fleet selection box
+	if _box_selecting and _box_start.distance_to(_box_end) >= 6.0:
+		var mrect: Rect2 = Rect2(_box_start, _box_end - _box_start).abs()
+		var mcol: Color = Color(1.0, 0.86, 0.36, 0.92) if _box_additive else Color(0.38, 0.94, 0.88, 0.92)
+		draw_rect(mrect, Color(mcol.r, mcol.g, mcol.b, 0.13), true)
+		draw_rect(mrect, mcol, false, 1.5)
+		var hit_cnt: int = 0
+		var hit_rect: Rect2 = mrect.grow(8.0)
+		for fid_m in state.fleets.keys():
+			var flt_m: Dictionary = state.fleets[fid_m]
+			if str(flt_m.get("faction", "")) != state.player_faction:
+				continue
+			var fsp_m: Vector2 = _fleet_screen_pos(flt_m)
+			if hit_rect.has_point(fsp_m):
+				hit_cnt += 1
+				draw_arc(fsp_m, 14.5, 0.0, TAU, 20, mcol, 1.8)
+		var m_txt: String = ("ADD %d FLEET%s" if _box_additive else "%d FLEET%s") % [hit_cnt, "" if hit_cnt == 1 else "S"]
+		var m_sz: int = GameSettingsType.scaled_px(10)
+		var m_w: float = font_bold.get_string_size(m_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, m_sz).x + 12.0
+		var m_pill := Rect2(mrect.end.x - m_w, mrect.end.y + 4.0, m_w, 16.0)
+		draw_rect(m_pill, Color(0.02, 0.05, 0.08, 0.92), true)
+		draw_rect(m_pill, mcol, false, 1.1)
+		draw_string(font_bold, Vector2(m_pill.position.x, m_pill.position.y + 12.0), m_txt, HORIZONTAL_ALIGNMENT_CENTER, m_w, m_sz, mcol)
 
 func _find_hostile_courier_in_sys(sys_id: String) -> String:
 	var oni_d: Dictionary = OniSystemType.ensure_oni(state)
