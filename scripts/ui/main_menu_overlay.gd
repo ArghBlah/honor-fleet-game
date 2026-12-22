@@ -13,6 +13,7 @@ const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
 const ShipArtLibraryType = preload("res://scripts/ui/ship_art_library.gd")
 const PortraitLibraryType = preload("res://scripts/ui/portrait_library.gd")
 const ScenarioDataType = preload("res://scripts/scenarios/scenario_data.gd")
+const CampaignBookmarksType = preload("res://scripts/strategic/campaign_bookmarks.gd")
 
 signal new_campaign_requested(faction_id: String, galaxy_opts: Dictionary)
 signal continue_campaign_requested()
@@ -220,6 +221,9 @@ var _gal_opts_row: HBoxContainer
 var _gal_preset_btns: Dictionary = {}
 var _gal_count_lbl: Label
 var _gal_seed_edit: LineEdit
+var campaign_bookmark: String = "1905_haven_war"
+var _bookmark_lbl: Label
+var _bookmark_btns: Dictionary = {}
 var _scale_lbl: Label
 var _scale_btns: Dictionary = {}
 var _diff_lbl: Label
@@ -1277,6 +1281,31 @@ func _build_campaign_stage(parent: Control) -> void:
 	_gal_seed_edit.text_changed.connect(func(_t: String) -> void: _refresh_galaxy_setup_ui())
 	gal_bar.add_child(_gal_seed_edit)
 
+	# Build 281 (Phase C6): Historical 4X Campaign Start Bookmarks row
+	var bm_bar := HBoxContainer.new()
+	bm_bar.add_theme_constant_override("separation", 5)
+	vb.add_child(bm_bar)
+
+	_bookmark_lbl = Label.new()
+	_bookmark_lbl.text = "ERA:"
+	_bookmark_lbl.add_theme_font_size_override("font_size", 11)
+	CicThemeType.apply_bold(_bookmark_lbl)
+	bm_bar.add_child(_bookmark_lbl)
+
+	_bookmark_btns.clear()
+	for raw_bid in CampaignBookmarksType.BOOKMARK_ORDER:
+		var bid: String = str(raw_bid)
+		var bdef: Dictionary = CampaignBookmarksType.bookmark_def(bid)
+		var bb := Button.new()
+		bb.text = str(bdef["short"])
+		bb.custom_minimum_size = Vector2(116.0, 24.0)
+		bb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		bb.add_theme_font_size_override("font_size", 10)
+		bb.tooltip_text = "%s\n%s" % [str(bdef["title"]), str(bdef["desc"])]
+		bb.pressed.connect(func() -> void: _set_campaign_bookmark(bid))
+		bm_bar.add_child(bb)
+		_bookmark_btns[bid] = bb
+
 	var match_bar := HBoxContainer.new()
 	match_bar.add_theme_constant_override("separation", 5)
 	vb.add_child(match_bar)
@@ -1411,6 +1440,11 @@ func _set_galaxy_systems(cnt: int) -> void:
 	_refresh_galaxy_setup_ui()
 
 
+func _set_campaign_bookmark(bid: String) -> void:
+	campaign_bookmark = CampaignBookmarksType.sanitize_id(bid)
+	_refresh_galaxy_setup_ui()
+
+
 func _set_campaign_scale(sc_id: String) -> void:
 	var clean: String = sc_id.to_lower()
 	if StrategicStateType.CAMPAIGN_SCALE_ORDER.has(clean):
@@ -1442,6 +1476,7 @@ func _build_galaxy_opts() -> Dictionary:
 		"campaign_scale": campaign_scale,
 		"difficulty": campaign_difficulty,
 		"randomize_wormholes": randomize_wormholes,
+		"bookmark": campaign_bookmark,
 	}
 
 
@@ -1458,6 +1493,9 @@ func _refresh_galaxy_setup_ui() -> void:
 	for k in _gal_preset_btns.keys():
 		var pb: Button = _gal_preset_btns[k]
 		pb.modulate = Color(1.0, 0.88, 0.45) if int(k) == galaxy_target_systems else Color(0.76, 0.82, 0.90)
+	for bk in _bookmark_btns.keys():
+		var bb_btn: Button = _bookmark_btns[bk] as Button
+		bb_btn.modulate = Color(0.58, 0.94, 1.0) if str(bk) == campaign_bookmark else Color(0.74, 0.80, 0.88)
 	for sk in _scale_btns.keys():
 		var sb: Button = _scale_btns[sk] as Button
 		sb.modulate = Color(0.55, 1.0, 0.78) if str(sk) == campaign_scale else Color(0.74, 0.80, 0.88)
@@ -1471,7 +1509,8 @@ func _refresh_galaxy_setup_ui() -> void:
 		var sd := _parse_seed_val()
 		var sd_txt := ("Seed #%d" % sd) if sd > 0 else "Random Seed"
 		var wh_txt: String = " · Rand. WH" if randomize_wormholes else ""
-		var cfg_txt: String = "%s · %s%s" % [campaign_scale.capitalize(), campaign_difficulty.capitalize(), wh_txt]
+		var bm_short: String = str(CampaignBookmarksType.bookmark_def(campaign_bookmark).get("short", "1905 · 1st War"))
+		var cfg_txt: String = "%s · %s · %s%s" % [bm_short, campaign_scale.capitalize(), campaign_difficulty.capitalize(), wh_txt]
 		if is_rand:
 			_foot_hint_lbl.text = "%d Stars (Randomized · %s) · %s" % [galaxy_target_systems, sd_txt, cfg_txt]
 		else:

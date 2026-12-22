@@ -1,6 +1,6 @@
 # *Honor of the Fleet* — Master Development Roadmap (Builds 268–282)
 
-*Last Updated: 2026-12-22 (Current Live Build: **Build 280**)*  
+*Last Updated: 2026-12-22 (Current Live Build: **Build 281**)*  
 *Canonical References: `docs/HONORVERSE_LORE_BIBLE.md` · `docs/HONORVERSE_CANON_ROADMAP.md`*
 
 ### Standing Architecture & Repo Rules
@@ -78,7 +78,7 @@
 - **Build 280 — Phase C4-B (Part 2): Late-War Climax Scenarios (2 Battles) + SITS Flagship Signals** *(Completed — Build 280)*
   - *Battle of Spindle* (MDM + Ghost Rider showcase vs. SLN Crandall) and *First Battle of Manticore* (grand multi-squadron Wall-of-Battle climax with SD(P)s & CLACs), paired with SITS Flagship Signals (coordinated turn-together, synchronized broadside rolls, emergency disengage).
 
-- **Build 281 — Phase C6: Historical 4X Campaign Start Bookmarks**
+- **Build 281 — Phase C6: Historical 4X Campaign Start Bookmarks** *(Completed — Build 281)*
   - Optional New Campaign era presets: **1900 PD** (*The Basilisk Crisis*), **1905 PD** (*First Havenite War*, default), **1919 PD** (*Operation Thunderbolt*), and **1921 PD** (*The Solarian Crisis*).
 
 - **Build 282 — 4X Defense Industry Investment & Private Yard Charters** *(Deferred from old Build 279)*

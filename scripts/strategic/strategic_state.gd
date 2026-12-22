@@ -34,6 +34,7 @@ const PatrolOpsType = preload("res://scripts/strategic/patrol_ops.gd")
 const SystemOrreryDataType = preload("res://scripts/strategic/system_orrery_data.gd")
 const EmpireAiType = preload("res://scripts/strategic/empire_ai.gd")
 const CommandCycleType = preload("res://scripts/strategic/command_cycle.gd")
+const CampaignBookmarksType = preload("res://scripts/strategic/campaign_bookmarks.gd")
 const AutonomousDetachmentsType = preload("res://scripts/strategic/autonomous_detachments.gd")
 
 const SAVE_PATH := "user://strategic_campaign.json"
@@ -284,6 +285,8 @@ var galaxy_target_systems := 30
 var campaign_scale: String = "standard"
 var difficulty: String = "commodore"
 var randomize_wormholes: bool = false
+var start_bookmark: String = "1905_haven_war"
+var start_year: int = START_YEAR
 var player_faction := "manticore"
 var day_float := 0.0
 var last_month_tick := 0
@@ -362,10 +365,11 @@ static func _summary_for_path(path: String) -> Dictionary:
 	var pf := str(d.get("player_faction", "manticore"))
 	var fdef: Dictionary = FACTION_DEFS.get(pf, FACTION_DEFS["manticore"])
 	var day_i := int(floor(float(d.get("day_float", 0.0))))
+	var sy := int(d.get("start_year", START_YEAR))
 	return {
 		"faction_id": pf,
 		"faction_name": str(fdef["name"]),
-		"date": format_day(day_i),
+		"date": format_day(day_i, sy),
 		"systems": (d.get("systems", {}) as Dictionary).size(),
 		"fleets": (d.get("fleets", {}) as Dictionary).size(),
 	}
@@ -379,8 +383,8 @@ static func prebattle_checkpoint_summary() -> Dictionary:
 	return _summary_for_path(PREBATTLE_SAVE_PATH)
 
 
-static func format_day(day_int: int) -> String:
-	var yr := START_YEAR + int(day_int / DAYS_PER_YEAR)
+static func format_day(day_int: int, base_year: int = START_YEAR) -> String:
+	var yr := base_year + int(day_int / DAYS_PER_YEAR)
 	var rem := day_int % DAYS_PER_YEAR
 	var mo := 1 + int(rem / DAYS_PER_MONTH)
 	var da := 1 + (rem % DAYS_PER_MONTH)
@@ -473,7 +477,7 @@ func register_custom_design(raw_design: Dictionary) -> Dictionary:
 
 
 func date_string() -> String:
-	return format_day(int(floor(day_float)))
+	return format_day(int(floor(day_float)), start_year)
 
 
 func is_hostile(f1: String, f2: String) -> bool:
@@ -555,6 +559,8 @@ func new_campaign(chosen_faction: String = "manticore", seed_val: int = 0, galax
 	var raw_diff: String = str(galaxy_opts.get("difficulty", "commodore")).to_lower()
 	difficulty = raw_diff if DIFFICULTY_ORDER.has(raw_diff) else "commodore"
 	randomize_wormholes = bool(galaxy_opts.get("randomize_wormholes", false))
+	start_bookmark = CampaignBookmarksType.sanitize_id(str(galaxy_opts.get("bookmark", CampaignBookmarksType.DEFAULT_BOOKMARK)))
+	start_year = CampaignBookmarksType.start_year_for(start_bookmark)
 	var opt_seed := int(galaxy_opts.get("seed", 0))
 	var eff_seed := seed_val if seed_val > 0 else opt_seed
 	galaxy_seed = eff_seed if eff_seed > 0 else int(Time.get_unix_time_from_system()) % 999999
@@ -608,12 +614,15 @@ func new_campaign(chosen_faction: String = "manticore", seed_val: int = 0, galax
 	_generate_galaxy()
 	_init_diplomacy()
 	_spawn_starting_fleets()
+	CampaignBookmarksType.apply_pre_slice2(self, start_bookmark)
 	_init_slice2_systems()
+	CampaignBookmarksType.apply_post_slice2(self, start_bookmark)
 	var pf_name := str((FACTION_DEFS[player_faction] as Dictionary)["name"])
+	var bm_title := str(CampaignBookmarksType.bookmark_def(start_bookmark).get("title", "1905 PD"))
 	if galaxy_mode == "random":
-		add_log("Command assumed over the %s (%d-star Randomized Galaxy, Seed #%d). Protect trade lanes, guard your shipyards, and chart the expanded frontier." % [pf_name, systems.size(), galaxy_seed], "info")
+		add_log("Command assumed over the %s [%s · %d-star Randomized Galaxy, Seed #%d]. Protect trade lanes, guard your shipyards, and chart the expanded frontier." % [pf_name, bm_title, systems.size(), galaxy_seed], "info")
 	else:
-		add_log("Command assumed over the %s. Protect trade lanes, guard your shipyards, and expand into the frontier." % pf_name, "info")
+		add_log("Command assumed over the %s [%s]. Protect trade lanes, guard your shipyards, and expand into the frontier." % [pf_name, bm_title], "info")
 
 
 func _init_slice2_systems() -> void:
@@ -1816,7 +1825,7 @@ func _run_monthly_tick() -> void:
 	ConquestSystemType.monthly_tick(self)
 	replenish_posture_minefields_monthly()
 	if last_month_tick > 0 and (last_month_tick % 12) == 6:
-		BuPersType.semi_annual_accelerated_tick(self, START_YEAR + int(last_month_tick / 12))
+		BuPersType.semi_annual_accelerated_tick(self, start_year + int(last_month_tick / 12))
 	# Build 137 / 153: Field repairs & monthly automatic rearming require orbiting a station or depot.
 	# Neutral ports allow self-repair only (no free supplies); player gets commercial markup prompt.
 	# Build 153: Active ships deployed away from a friendly port (or when the empire is out of Spares)
@@ -1934,7 +1943,7 @@ func _run_monthly_tick() -> void:
 
 
 func _run_annual_budget_tick() -> void:
-	var yr := START_YEAR + last_year_tick
+	var yr := start_year + last_year_tick
 	BudgetLedgerType.run_annual_tick(self, yr)
 	BuPersType.annual_graduation_tick(self, yr)
 	MinorPolitiesType.annual_tick(self, yr)
@@ -2857,6 +2866,8 @@ func to_dict() -> Dictionary:
 		"campaign_scale": campaign_scale,
 		"difficulty": difficulty,
 		"randomize_wormholes": randomize_wormholes,
+		"start_bookmark": start_bookmark,
+		"start_year": start_year,
 		"rng_state_lo": int(rng.state & 0xFFFFFFFF),
 		"rng_state_hi": int((rng.state >> 32) & 0xFFFFFFFF),
 		"player_faction": player_faction,
@@ -2917,6 +2928,8 @@ func from_dict(d: Dictionary) -> bool:
 	var raw_diff: String = str(d.get("difficulty", "commodore")).to_lower()
 	difficulty = raw_diff if DIFFICULTY_ORDER.has(raw_diff) else "commodore"
 	randomize_wormholes = bool(d.get("randomize_wormholes", false))
+	start_bookmark = CampaignBookmarksType.sanitize_id(str(d.get("start_bookmark", CampaignBookmarksType.DEFAULT_BOOKMARK)))
+	start_year = int(d.get("start_year", CampaignBookmarksType.start_year_for(start_bookmark)))
 	rng.seed = galaxy_seed
 	if d.has("rng_state_lo") and d.has("rng_state_hi"):
 		var lo := int(d["rng_state_lo"]) & 0xFFFFFFFF
