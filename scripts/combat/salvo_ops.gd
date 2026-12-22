@@ -383,6 +383,7 @@ func _launch_mql(shooter: Dictionary, r: int) -> int:
 	if g._sensors_fouled(shooter):
 		mql += MissileTypesType.EW_FOUL_MQL_PENALTY
 	mql += DefenseResolverType.ew_mql_mod(shooter)
+	mql += g.EngineeringOpsType.dc_triage_mql_mod(shooter)
 	var flag_aura: Dictionary = g._flagship_aura_for(shooter)
 	if bool(flag_aura.get("active", false)):
 		mql += int(flag_aura.get("mql_bonus", 0))

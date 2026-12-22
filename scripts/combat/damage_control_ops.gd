@@ -202,8 +202,33 @@ func _undo_repair(s: Dictionary, key: String) -> void:
 func _damage_control(s: Dictionary) -> void:
 	if not bool(s["alive"]):
 		return
-	# Jury rigs coming due fail first.
+	var triage: String = g.EngineeringOpsType.dc_triage_mode(s)
+	var eng_grade_s: String = str(g._grade(s, "ENG"))
+	var stam_now: float = float(s.get("stamina", 100.0))
+	var surge_active: bool = false
+	if triage == "surge":
+		if stam_now < g.EngineeringOpsType.DC_SURGE_MIN_STAMINA:
+			s["dc_triage_mode"] = "standard"
+			triage = "standard"
+			g._log("[color=orange]%s crew too exhausted (%.0f%% stamina) for All-Hands DC Surge — reverting to Standard triage.[/color]" % [g._shown_name(s), stam_now])
+		else:
+			surge_active = true
+	# Stabilize & Reinforce extends active jury-rigged repairs before expiry check (Build 267).
 	var rigs: Array = s.get("jury_rigs", [])
+	var reinforced_n: int = 0
+	if triage == "stabilize" and not rigs.is_empty():
+		for rig_raw in rigs:
+			var rig_d: Dictionary = rig_raw as Dictionary
+			var ext_so_far: int = int(rig_d.get("extended", 0))
+			var room: int = int(g.EngineeringOpsType.DC_STABILIZE_MAX_EXTEND) - ext_so_far
+			if room > 0 and g.turn < int(rig_d.get("fails_on", 0)):
+				var add_c: int = mini(int(g.EngineeringOpsType.DC_STABILIZE_RIG_EXTEND), room)
+				rig_d["fails_on"] = int(rig_d.get("fails_on", g.turn)) + add_c
+				rig_d["extended"] = ext_so_far + add_c
+				reinforced_n += 1
+		if reinforced_n > 0:
+			g._log("[color=#74d8ff]%s damage control reinforces %d active jury-rigged repair%s (+%d cycles).[/color]" % [g._shown_name(s), reinforced_n, "" if reinforced_n == 1 else "s", int(g.EngineeringOpsType.DC_STABILIZE_RIG_EXTEND)])
+	# Jury rigs coming due fail first.
 	var keep_rigs: Array = []
 	for rig in rigs:
 		if g.turn >= int(rig["fails_on"]):
@@ -242,7 +267,11 @@ func _damage_control(s: Dictionary) -> void:
 				other_items.append(item)
 		fixable = prio_first
 		fixable.append_array(other_items)
-	var parties := _dc_parties(s)
+	var surge_bonus_p: int = g.EngineeringOpsType.dc_triage_party_bonus(s, eng_grade_s) if surge_active else 0
+	if surge_active:
+		stam_now = maxf(0.0, stam_now - float(g.EngineeringOpsType.DC_SURGE_STAMINA_COST))
+		s["stamina"] = stam_now
+	var parties: int = _dc_parties(s) + surge_bonus_p
 	var assignments: Array = []
 	for item in fixable:
 		if assignments.size() >= parties:
@@ -258,9 +287,7 @@ func _damage_control(s: Dictionary) -> void:
 	var flag_aura_dc: Dictionary = g._flagship_aura_for(s)
 	var flag_dc: int = int(flag_aura_dc.get("dc_bonus", 0)) if bool(flag_aura_dc.get("active", false)) else 0
 	var cmd_dc: int = int(g._active_command_moment(s).get("dc_mod", 0))
-	var stam_now: float = float(s.get("stamina", 100.0))
 	var stam_dc_mod: int = -1 if stam_now < 30.0 else 0
-	var eng_grade_s: String = str(g._grade(s, "ENG"))
 	var rig_life: int = DC_JURY_RIG_CYCLES + (2 if (eng_grade_s in ["VETERAN", "ELITE"] and stam_now >= 60.0) else 0)
 	var need: int = g._crew_number(s) + int(ENG_REPAIR_BONUS.get(eng_grade_s, 0)) + g._trait_repair_mod(s) + g.OfficerTraitsType.eng_dc_mod(s) + adm_dc + flag_dc + cmd_dc + stam_dc_mod
 	var lines := PackedStringArray()
@@ -268,7 +295,7 @@ func _damage_control(s: Dictionary) -> void:
 		var item: Dictionary = a["item"]
 		var success := false
 		var rolls := PackedStringArray()
-		var item_need: int = need + g.EngineeringOpsType.dc_priority_mod(s, str(item["key"]))
+		var item_need: int = need + g.EngineeringOpsType.dc_priority_mod(s, str(item["key"])) + g.EngineeringOpsType.dc_triage_roll_mod(s, str(item["key"]))
 		for i in range(int(a["tries"])):
 			var roll := randi_range(1, 10)
 			rolls.append(str(roll))
@@ -277,7 +304,7 @@ func _damage_control(s: Dictionary) -> void:
 				break
 		if success and _apply_repair(s, str(item["key"])):
 			var rigs_now: Array = s.get("jury_rigs", [])
-			rigs_now.append({"key": str(item["key"]), "label": str(item["label"]), "fails_on": g.turn + rig_life})
+			rigs_now.append({"key": str(item["key"]), "label": str(item["label"]), "fails_on": g.turn + rig_life, "extended": 0})
 			s["jury_rigs"] = rigs_now
 			lines.append("%s repaired (rolled %s)" % [item["label"], ", ".join(rolls)])
 			g.wardroom_campaign_ops._xp(s, "ENG", 2)
@@ -287,9 +314,10 @@ func _damage_control(s: Dictionary) -> void:
 			failed[group] = int(failed.get(group, 0)) + 1
 			s["dc_failed"] = failed
 			lines.append("%s failed (rolled %s), can't be fixed this battle" % [item["label"], ", ".join(rolls)])
-		g._record_event("damage_control", {"ship_id": str(s["id"]), "system": str(item["label"]), "repaired": success, "need": need})
+		g._record_event("damage_control", {"ship_id": str(s["id"]), "system": str(item["label"]), "repaired": success, "need": item_need})
 	var prio_tag: String = (", focus: %s" % g.EngineeringOpsType.dc_priority_label(dc_prio)) if dc_prio != "balanced" else ""
-	g._log("%s damage control (%d parties, %s engineer%s, needs %d or less): %s." % [
-		s["name"], parties, g.GRADE_NAMES.get(eng_grade_s, "Average"), prio_tag, need, "; ".join(lines)])
+	var triage_tag: String = (", triage: %s" % g.EngineeringOpsType.dc_triage_label(triage)) if triage != "standard" else ""
+	g._log("%s damage control (%d parties, %s engineer%s%s, base %d): %s." % [
+		s["name"], parties, g.GRADE_NAMES.get(eng_grade_s, "Average"), prio_tag, triage_tag, need, "; ".join(lines)])
 
 

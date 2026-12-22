@@ -1774,6 +1774,22 @@ func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font, lag_s: float
 			var dec_col := Color(0.54, 0.88, 1.0, 0.88) if dmode_map == "heavy" else Color(1.0, 0.72, 0.32, 0.90)
 			var dec_y: float = 44.0 if (ewm != "passive" or bool(g._sensors_fouled(s))) else 32.0
 			g.draw_string(font, sc + Vector2(12, dec_y), dec_tag, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, dec_col)
+		var dc_tm_map: String = g.EngineeringOpsType.dc_triage_mode(s)
+		var soon_rig: int = 999
+		for rig_m in (s.get("jury_rigs", []) as Array):
+			var rem_t: int = int((rig_m as Dictionary).get("fails_on", 999)) - int(g.turn)
+			if rem_t < soon_rig:
+				soon_rig = rem_t
+		if dc_tm_map != "standard" or soon_rig <= 2:
+			var dc_parts: PackedStringArray = PackedStringArray()
+			if dc_tm_map == "surge":
+				dc_parts.append("DC:SURGE")
+			elif dc_tm_map == "stabilize":
+				dc_parts.append("DC:STAB")
+			if soon_rig <= 2 and soon_rig >= 0:
+				dc_parts.append("RIG!%dt" % soon_rig)
+			var dc_map_col := Color(1.0, 0.72, 0.28, 0.92) if (dc_tm_map == "surge" or soon_rig <= 2) else Color(0.50, 0.90, 1.0, 0.90)
+			g.draw_string(font, sc + Vector2(-12, 32.0), " ".join(dc_parts), HORIZONTAL_ALIGNMENT_RIGHT, -1, 9, dc_map_col)
 	# Build 257: Contextual Flagship Command Aura ring (when flagship selected/hovered) & active Command Moment badge.
 	if not is_host:
 		var faura_d: Dictionary = g._flagship_aura_for(s)

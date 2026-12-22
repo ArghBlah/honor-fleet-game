@@ -233,7 +233,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "266"
+const BUILD_LABEL := "267"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -518,6 +518,7 @@ var unmask_qship_btn: Button            # Build 121: bold amber UNMASK Q-SHIP! b
 var overthrust_check: CheckBox          # Build 99 (Option C): Engineer Emergency Overthrust
 var drive_prio_check: CheckBox          # Build 99 (Option C): Engineer Priority Impeller Repair
 var dc_priority_option: OptionButton    # Build 252: 5-way Damage Control Priority selector
+var dc_triage_option: OptionButton      # Build 267: 3-way Battle-Damage Triage selector
 var carryover_check: CheckBox           # Build 99 (Option C): Queue maneuver for next cycle (+10s)
 var ballistic_check: CheckBox
 var off_bore_check: CheckBox

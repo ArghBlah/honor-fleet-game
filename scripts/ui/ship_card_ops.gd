@@ -282,6 +282,13 @@ func _ship_chips(sh: Dictionary) -> Array:
 	var dc_p: String = EngineeringOpsType.dc_priority(sh)
 	if dc_p != "balanced" and not bool(g._is_hostile(sh)):
 		chips.append({"text": EngineeringOpsType.dc_priority_chip(dc_p), "kind": "info"})
+	if not bool(g._is_hostile(sh)):
+		var dc_tm: String = EngineeringOpsType.dc_triage_mode(sh)
+		if dc_tm == "stabilize":
+			chips.append({"text": "DC: STABILIZE", "kind": "info"})
+		elif dc_tm == "surge":
+			var sb_n: int = EngineeringOpsType.dc_triage_party_bonus(sh, str(g._grade(sh, "ENG")))
+			chips.append({"text": "DC: SURGE +%dP" % sb_n, "kind": "warn"})
 	var rig_cnt: int = (sh.get("jury_rigs", []) as Array).size()
 	if rig_cnt > 0 and not bool(g._is_hostile(sh)):
 		chips.append({"text": "RIGS %d" % rig_cnt, "kind": "warn"})
@@ -693,7 +700,7 @@ func _ship_card_sig(sh: Dictionary) -> String:
 		str(sh.get("wedge_side", "")), str(sh.get("standing_order", "none")),
 		str(sh.get("auto_wedge", "manual")), str(g._group_badge(sh)),
 		1 if bool(sh.get("coast", false)) else 0, 1 if bool(sh.get("overthrust", false)) else 0,
-		EngineeringOpsType.DC_PRIORITIES.find(EngineeringOpsType.dc_priority(sh)) * 16 + (sh.get("jury_rigs", []) as Array).size(), int(sh.get("formation_id", 0)),
+		EngineeringOpsType.DC_PRIORITIES.find(EngineeringOpsType.dc_priority(sh)) * 64 + EngineeringOpsType.DC_TRIAGE_MODES.find(EngineeringOpsType.dc_triage_mode(sh)) * 16 + (sh.get("jury_rigs", []) as Array).size(), int(sh.get("formation_id", 0)),
 		SilentRunningType.mode(sh), StealthType.mode(sh) + "|" + DefenseResolverType.ew_mode(sh) + "|" + DefenseResolverType.decoy_mode(sh),
 		int(sh.get("craft_left", 0)), (g.boarding_craft as Array).size(),
 		int(sw_lost.get("port", 0)), int(sw_lost.get("starboard", 0)), pd_lost_tot,
@@ -980,6 +987,11 @@ func _update_status() -> void:
 			if dc_idx >= 0 and g.dc_priority_option.selected != dc_idx:
 				g.dc_priority_option.select(dc_idx)
 			g.dc_priority_option.disabled = rep_mode
+		if g.dc_triage_option != null:
+			var tm_idx: int = EngineeringOpsType.DC_TRIAGE_MODES.find(EngineeringOpsType.dc_triage_mode(pf))
+			if tm_idx >= 0 and g.dc_triage_option.selected != tm_idx:
+				g.dc_triage_option.select(tm_idx)
+			g.dc_triage_option.disabled = rep_mode
 		if g.missile_type_option != null:
 			g.missile_type_option.disabled = rep_mode
 		if g.carryover_check != null:

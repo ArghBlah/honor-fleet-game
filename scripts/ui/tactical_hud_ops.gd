@@ -648,6 +648,27 @@ func _build_ui() -> void:
 	)
 	_style_option(g.dc_priority_option, CMD_DEFENSE_COL)
 	opt_ship_vis.add_child(g.dc_priority_option)
+	g.dc_triage_option = OptionButton.new()
+	g.dc_triage_option.add_item("Triage: Standard", 0)
+	g.dc_triage_option.add_item("Triage: Stabilize & Reinforce", 1)
+	g.dc_triage_option.add_item("Triage: All-Hands Surge (+DC)", 2)
+	g.dc_triage_option.tooltip_text = "Battle-Damage Triage Posture (Build 267):\n• Standard: normal DC parties and 10-cycle jury rigs.\n• Stabilize & Reinforce: extends active jury rigs (+3 cycles, max +6), +1 repair on survival systems (impellers/sidewalls/bridge/PD/ECM), -1 on weapons.\n• All-Hands Surge: +1 DC party (+2 w/ Veteran/Elite ENG) & +1 all repair rolls, but -12% stamina/cycle (min 25%) and +1 outgoing MQL."
+	g.dc_triage_option.item_selected.connect(func(idx: int) -> void:
+		var tm: String = str(EngineeringOpsType.DC_TRIAGE_MODES[clampi(idx, 0, EngineeringOpsType.DC_TRIAGE_MODES.size() - 1)])
+		var changed: Array = []
+		for ship_item in (g._posture_ships() as Array):
+			var ship: Dictionary = ship_item
+			if EngineeringOpsType.dc_triage_mode(ship) == tm:
+				continue
+			ship["dc_triage_mode"] = tm
+			changed.append(ship)
+		if not changed.is_empty():
+			g._log("[color=#74d8ff]DC TRIAGE (%s): %s set to %s.[/color]" % [EngineeringOpsType.dc_triage_label(tm), g._ship_names(changed), EngineeringOpsType.dc_triage_label(tm)])
+		g._update_status()
+		g.queue_redraw()
+	)
+	_style_option(g.dc_triage_option, CMD_DEFENSE_COL)
+	opt_ship_vis.add_child(g.dc_triage_option)
 	g.gravitic_pulse_check = CheckBox.new()
 	g.gravitic_pulse_check.text = "Gravitic Pulse"
 	g.gravitic_pulse_check.button_pressed = g.gravitic_pulse_override
@@ -2069,6 +2090,8 @@ func _wire_command_drawers_and_slim_bar(panel: VBoxContainer, old_row: Control, 
 	eng_row.add_theme_constant_override("separation", 10)
 	_reparent_to(g.overthrust_check, eng_row)
 	_reparent_to(g.dc_priority_option, eng_row)
+	if g.dc_triage_option != null:
+		_reparent_to(g.dc_triage_option, eng_row)
 	move_page.add_child(eng_row)
 
 	# 2. MISSILES drawer: salvo size, missile type, sync mode, Fire, Manual Fire, pods, LACs, Q-ship + Launch & Timing

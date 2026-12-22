@@ -20,6 +20,12 @@ const DC_PRIORITY_DEFS := {
 	"weapons": {"label": "Weapons & FC", "chip": "DC: WEAPONS", "desc": "Prioritize launchers, beams, fire control, and CIC (+2 repair roll, -1 other systems)."},
 	"sensors": {"label": "Sensors & EW", "chip": "DC: SENSORS", "desc": "Prioritize ECM, CM, PD, bridge, and comms (+2 repair roll, -1 others) and scrub 5s off EW sensor fouling each cycle."},
 }
+# Build 267: Battle-Damage Triage & Emergency DC Surge
+const DC_TRIAGE_MODES := ["standard", "stabilize", "surge"]
+const DC_SURGE_STAMINA_COST := 12.0
+const DC_SURGE_MIN_STAMINA := 25.0
+const DC_STABILIZE_RIG_EXTEND := 3
+const DC_STABILIZE_MAX_EXTEND := 6
 
 var g: Control
 func _init(host: Control) -> void:
@@ -117,6 +123,42 @@ static func impeller_dc_mod(ship: Dictionary, repair_key: String) -> int:
 	return dc_priority_mod(ship, repair_key)
 
 
+static func dc_triage_mode(ship: Dictionary) -> String:
+	var m: String = str(ship.get("dc_triage_mode", "standard")).strip_edges().to_lower()
+	return m if DC_TRIAGE_MODES.has(m) else "standard"
+
+
+static func dc_triage_label(mode: String) -> String:
+	match mode:
+		"stabilize":
+			return "Stabilize & Reinforce"
+		"surge":
+			return "All-Hands DC Surge"
+	return "Standard"
+
+
+static func dc_triage_party_bonus(ship: Dictionary, eng_grade: String = "AVG") -> int:
+	if dc_triage_mode(ship) != "surge":
+		return 0
+	return 2 if (eng_grade == "VETERAN" or eng_grade == "ELITE") else 1
+
+
+static func dc_triage_roll_mod(ship: Dictionary, repair_key: String) -> int:
+	var mode: String = dc_triage_mode(ship)
+	if mode == "surge":
+		return 1
+	if mode == "stabilize":
+		if is_impeller_repair(repair_key) or repair_key.begins_with("sdwl:") or repair_key.begins_with("code:brg") or repair_key.begins_with("code:lif") or repair_key.begins_with("code:PD") or repair_key.begins_with("code:ECM") or repair_key.begins_with("code:CM"):
+			return 1
+		if repair_key.begins_with("tube:") or repair_key.begins_with("beam:") or repair_key.begins_with("code:fcon"):
+			return -1
+	return 0
+
+
+static func dc_triage_mql_mod(ship: Dictionary) -> int:
+	return 1 if dc_triage_mode(ship) == "surge" else 0
+
+
 func _resolve_overthrust_burnout(s: Dictionary) -> void:
 	if not bool(s.get("alive", false)):
 		return
@@ -160,5 +202,13 @@ func _ai_manage_engineering() -> void:
 			prio = "weapons"
 		s["dc_priority"] = prio
 		s["eng_priority_drive"] = (prio == "drive")
+		var stam_ai: float = float(s.get("stamina", 100.0))
+		var rigs_ai: Array = s.get("jury_rigs", []) as Array
+		if (imp_frac < 0.55 or sw_lost_n >= 3) and stam_ai >= 45.0:
+			s["dc_triage_mode"] = "surge"
+		elif not rigs_ai.is_empty() and imp_frac < 0.85:
+			s["dc_triage_mode"] = "stabilize"
+		else:
+			s["dc_triage_mode"] = "standard"
 		var wants_boost: bool = (bool(s.get("ai_withdraw", false)) or bool(s.get("withdrawing", false))) and imp_frac > 0.35
 		s["overthrust"] = wants_boost and not bool(s.get("coast", false))
