@@ -87,7 +87,17 @@ func _open_ship_menu(key: String, at: Vector2) -> void:
 	eng_sub.clear()
 
 	g.ship_menu.add_separator("%s%s" % [active["name"], group_note])
-	g.ship_menu.add_item("Cancel move orders", g.MENU_CANCEL_MOVE)
+	var has_wps: bool = false
+	for mh_item in (g._move_helms() as Array):
+		var mh: Dictionary = mh_item
+		if not (mh.get("waypoints", []) as Array).is_empty():
+			has_wps = true
+			break
+	if has_wps:
+		g.ship_menu.add_item("Undo last waypoint", g.MENU_UNDO_WAYPOINT)
+		g.ship_menu.add_item("Clear course & waypoints", g.MENU_CANCEL_MOVE)
+	else:
+		g.ship_menu.add_item("Cancel move orders", g.MENU_CANCEL_MOVE)
 	g.ship_menu.add_icon_item(g._icon("broadside"), "Broadside to the enemy", g.MENU_BROADSIDE)
 
 	# Build 91: submenus keep the main menu compact (~9 rows) while showing current choices at a glance.
@@ -380,6 +390,8 @@ func _canvas_to_menu_pos(at: Vector2) -> Vector2i:
 func _on_ship_menu(id: int) -> void:
 	if id == g.MENU_CANCEL_MOVE:
 		g._cancel_move_orders()
+	elif id == g.MENU_UNDO_WAYPOINT:
+		g._undo_last_waypoint()
 	elif id == g.MENU_BROADSIDE:
 		g._on_broadside()
 	elif id == g.MENU_ENG_DRIVE_PRIO:

@@ -300,6 +300,7 @@ func _place_side_in_zones(ships: Array, zones: Array, auto_face: float, is_hosti
 		s["vel"] = Vector2.ZERO
 		s["plan_thrust"] = 0.0
 		s.erase("dest")
+		s.erase("waypoints")
 	var dist := ScenarioDataType.distribute_positions(ships.size(), zones, float(g.FORMATION_SPACING))
 	var buckets: Array = []
 	for _zi in range(zones.size()):

@@ -56,17 +56,21 @@ func _move_click(event: InputEventMouseButton) -> void:
 		g._update_status()
 		g.queue_redraw()
 		return
-	# Build 77/115: a plain right-click on your own ship opens the Ship Menu; a plain right-click on
-	# a detected (or struck/boardable) enemy ship opens the Enemy Target Command Menu (Engage, Kite, Fire, Board, Surrender)!
-	var f_under: String = _friendly_at(start_sc)
-	if not dragged and f_under != "":
-		g.ship_menu_ops._open_ship_menu(f_under, event.global_position)
+	# Build 261: Shift+Right-Click/Drag chains a waypoint onto the active course (bypassing ship/enemy menus).
+	if event.shift_pressed:
+		g._issue_move_order(_screen_to_world(start_sc), dragged, drag.angle(), true)
 	else:
-		var e_under: Dictionary = g._enemy_at_for_menu(start_sc)
-		if not dragged and not e_under.is_empty():
-			g.ship_menu_ops._open_enemy_target_menu(e_under, start_sc, event.global_position)
+		# Build 77/115: a plain right-click on your own ship opens the Ship Menu; a plain right-click on
+		# a detected (or struck/boardable) enemy ship opens the Enemy Target Command Menu (Engage, Kite, Fire, Board, Surrender)!
+		var f_under: String = _friendly_at(start_sc)
+		if not dragged and f_under != "":
+			g.ship_menu_ops._open_ship_menu(f_under, event.global_position)
 		else:
-			g._issue_move_order(_screen_to_world(start_sc), dragged, drag.angle())
+			var e_under: Dictionary = g._enemy_at_for_menu(start_sc)
+			if not dragged and not e_under.is_empty():
+				g.ship_menu_ops._open_enemy_target_menu(e_under, start_sc, event.global_position)
+			else:
+				g._issue_move_order(_screen_to_world(start_sc), dragged, drag.angle(), false)
 	g._update_status()
 	g.queue_redraw()
 
@@ -580,8 +584,9 @@ func _wheel_click(mouse: Vector2) -> bool:
 	for ship_item in ships:
 		var ship: Dictionary = ship_item
 		ship["plan_facing"] = deg_to_rad(float(deg))
-		# Steering by hand cancels a move order.
+		# Steering by hand cancels a move order and any queued waypoints.
 		ship.erase("dest")
+		ship.erase("waypoints")
 	var form_of: Dictionary = g._formation_of(helm)
 	if not form_of.is_empty():
 		g._log("Formation heading planned: %d deg (guide %s)." % [deg, str(helm["name"])])

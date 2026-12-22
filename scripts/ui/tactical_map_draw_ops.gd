@@ -810,44 +810,98 @@ func _draw_move_orders(mid_world: Vector2, mid_screen: Vector2, px: float, font:
 		return
 	var col := Color(0.46, 0.92, 0.96) if CicThemeType.active_palette() == "frontier" else Color(0.55, 1.0, 0.62)
 	var forms: Dictionary = g.formations
+	# Build 261: Formation Cohesion tactical tags near active friendly formations.
+	for fid_key in forms.keys():
+		var fid_int: int = int(fid_key)
+		var f_dict: Dictionary = forms[fid_key]
+		var lead_s: Dictionary = g._ship(str(f_dict.get("lead_id", "")))
+		if lead_s.is_empty() or bool(g._is_hostile(lead_s)):
+			continue
+		var coh: Dictionary = g._formation_cohesion(fid_int)
+		if int(coh.get("total", 0)) < 2:
+			continue
+		var anchor_d: Dictionary = f_dict.get("anchor", {})
+		if anchor_d.is_empty():
+			continue
+		var anc_sc: Vector2 = mid_screen + (Vector2(anchor_d["pos"]) - mid_world) * px
+		var coh_col: Color = Color(0.52, 0.96, 0.78, 0.82) if bool(coh.get("formed", false)) else Color(1.0, 0.82, 0.36, 0.88)
+		var coh_lbl: String = str(coh.get("label", ""))
+		if coh_lbl != "":
+			g.draw_string(font, anc_sc + Vector2(12, 22), coh_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, coh_col)
 	for entry_m in (g._friendly_move_orders() as Array):
 		var m_arr: Array = entry_m
 		var h: Dictionary = m_arr[0]
 		var fid: int = int(m_arr[1])
-		var dest: Vector2 = Vector2(h["dest"])
-		var from: Vector2 = mid_screen + (Vector2(h["pos"]) - mid_world) * px
-		var to: Vector2 = mid_screen + (dest - mid_world) * px
-		var has_facing: bool = bool(h.get("dest_has_facing", false))
-		var heading: float = float(h["dest_facing"]) if has_facing else (dest - Vector2(h["pos"])).angle()
-		var seg: Vector2 = to - from
-		var seg_len: float = seg.length()
-		if seg_len > 10.0:
-			var vdir: Vector2 = seg / seg_len
-			var vperp := Vector2(-vdir.y, vdir.x)
-			g.draw_line(from, to, Color(col.r, col.g, col.b, 0.24), 4.0, true)
-			g.draw_line(from, to, Color(col.r, col.g, col.b, 0.85), 1.7, true)
-			# Open-chevron arrowhead at destination & origin bracket
-			var chev: float = clampf(seg_len * 0.14, 7.0, 12.0)
-			g.draw_line(to, to - vdir * chev + vperp * (chev * 0.62), Color(col, 0.94), 1.8, true)
-			g.draw_line(to, to - vdir * chev - vperp * (chev * 0.62), Color(col, 0.94), 1.8, true)
-			var brk_p: Vector2 = from + vdir * minf(16.0, seg_len * 0.22)
-			g.draw_line(brk_p + vperp * 7.0, brk_p - vperp * 7.0, Color(col, 0.55), 1.4, true)
-		else:
-			g.draw_dashed_line(from, to, Color(col, 0.6), 1.5, 8.0)
-		g._draw_move_marker(to, heading, has_facing, col)
+		var wps: Array = h.get("waypoints", [])
+		var route_pts: Array[Vector2] = [Vector2(h["pos"]), Vector2(h["dest"])]
+		for wp_i in wps:
+			route_pts.append(Vector2((wp_i as Dictionary)["pos"]))
+		var total_dist: float = 0.0
+		var leg_count: int = route_pts.size() - 1
+		for leg_idx in range(leg_count):
+			var p_a_w: Vector2 = route_pts[leg_idx]
+			var p_b_w: Vector2 = route_pts[leg_idx + 1]
+			total_dist += p_a_w.distance_to(p_b_w)
+			var from_sc: Vector2 = mid_screen + (p_a_w - mid_world) * px
+			var to_sc: Vector2 = mid_screen + (p_b_w - mid_world) * px
+			var seg: Vector2 = to_sc - from_sc
+			var seg_len: float = seg.length()
+			var leg_alpha: float = 0.85 if leg_idx == 0 else 0.68
+			if seg_len > 10.0:
+				var vdir: Vector2 = seg / seg_len
+				var vperp := Vector2(-vdir.y, vdir.x)
+				g.draw_line(from_sc, to_sc, Color(col.r, col.g, col.b, 0.22), 4.0, true)
+				g.draw_line(from_sc, to_sc, Color(col.r, col.g, col.b, leg_alpha), 1.7, true)
+				var chev: float = clampf(seg_len * 0.14, 7.0, 12.0)
+				g.draw_line(to_sc, to_sc - vdir * chev + vperp * (chev * 0.62), Color(col, 0.92), 1.7, true)
+				g.draw_line(to_sc, to_sc - vdir * chev - vperp * (chev * 0.62), Color(col, 0.92), 1.7, true)
+				if leg_idx == 0:
+					var brk_p: Vector2 = from_sc + vdir * minf(16.0, seg_len * 0.22)
+					g.draw_line(brk_p + vperp * 7.0, brk_p - vperp * 7.0, Color(col, 0.55), 1.4, true)
+			else:
+				g.draw_dashed_line(from_sc, to_sc, Color(col, 0.6), 1.5, 8.0)
+			if leg_idx < leg_count - 1:
+				# Intermediate waypoint node diamond & label
+				var r_wp: float = 5.0
+				g.draw_polyline(PackedVector2Array([to_sc + Vector2(r_wp, 0), to_sc + Vector2(0, r_wp), to_sc + Vector2(-r_wp, 0), to_sc + Vector2(0, -r_wp), to_sc + Vector2(r_wp, 0)]), Color(col, 0.92), 1.6)
+				g.draw_string(font, to_sc + Vector2(8, -6), "WP%d" % (leg_idx + 1), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(col, 0.85))
+		var final_dest: Vector2 = route_pts[route_pts.size() - 1]
+		var prev_to_final: Vector2 = route_pts[route_pts.size() - 2]
+		var final_to_sc: Vector2 = mid_screen + (final_dest - mid_world) * px
+		var final_has_facing: bool = bool(h.get("dest_has_facing", false))
+		var final_heading: float = float(h.get("dest_facing", 0.0))
+		if not wps.is_empty():
+			var last_wp: Dictionary = wps[wps.size() - 1]
+			final_has_facing = bool(last_wp.get("has_facing", false))
+			final_heading = float(last_wp.get("facing", 0.0))
+		if not final_has_facing:
+			final_heading = (final_dest - prev_to_final).angle()
+		g._draw_move_marker(final_to_sc, final_heading, final_has_facing, col)
 		if fid != 0:
 			for offset_i in ((forms[fid] as Dictionary).get("offsets", []) as Array):
-				var station: Vector2 = mid_screen + (dest + (offset_i as Vector2).rotated(heading) - mid_world) * px
+				var station: Vector2 = mid_screen + (final_dest + (offset_i as Vector2).rotated(final_heading) - mid_world) * px
 				g.draw_arc(station, 5.0, 0.0, TAU, 16, Color(col, 0.55), 1.5)
-		g.draw_string(font, to + Vector2(10, -8), "MOVE %d hx" % roundi(Vector2(h["pos"]).distance_to(dest)), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(col, 0.85))
+		var move_lbl: String = "MOVE %d hx (%d legs)" % [roundi(total_dist), leg_count] if leg_count > 1 else "MOVE %d hx" % roundi(total_dist)
+		g.draw_string(font, final_to_sc + Vector2(10, -8), move_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(col, 0.88))
 	if m_pending:
 		var m_start: Vector2 = Vector2(g.move_start_screen)
 		var m_end: Vector2 = Vector2(g.move_end_screen)
 		var drag: Vector2 = m_end - m_start
 		var dragged: bool = drag.length() >= float(g.MOVE_DRAG_MIN)
-		g._draw_move_marker(m_start, drag.angle(), dragged, Color(1.0, 1.0, 0.6))
+		var shift_held: bool = Input.is_key_pressed(KEY_SHIFT)
+		var prev_col: Color = Color(0.55, 0.95, 1.0) if shift_held else Color(1.0, 1.0, 0.6)
+		if shift_held:
+			for mh_i in (g._move_helms() as Array):
+				var mh: Dictionary = mh_i
+				if mh.has("dest"):
+					var tail_w: Vector2 = g.formation_ops._helm_route_tail(mh)
+					var tail_sc: Vector2 = mid_screen + (tail_w - mid_world) * px
+					g.draw_dashed_line(tail_sc, m_start, Color(prev_col, 0.72), 1.5, 6.0)
+					break
+			g.draw_string(font, m_start + Vector2(10, -8), "WP +", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, prev_col)
+		g._draw_move_marker(m_start, drag.angle(), dragged, prev_col)
 		if dragged:
-			g.draw_dashed_line(m_start, m_end, Color(1.0, 1.0, 0.6, 0.6), 1.0, 5.0)
+			g.draw_dashed_line(m_start, m_end, Color(prev_col, 0.65), 1.0, 5.0)
 
 
 func _draw_ping(p: Dictionary, mid_world: Vector2, mid_screen: Vector2, px: float, font: Font) -> void:
@@ -1383,12 +1437,12 @@ func _draw_ghosts(mid_world: Vector2, mid_screen: Vector2, px: float, font: Font
 	var fleet_arr: Array = g.fleet
 	for s_item in fleet_arr:
 		var s: Dictionary = s_item
-		plans.append("%d%.3f%.2f%s%s" % [int(s["alive"]), float(s["plan_facing"]), float(s["plan_thrust"]), str(s.get("coast", false)), str(s.get("dest", "")) + str(s.get("dest_facing", ""))])
+		plans.append("%d%.3f%.2f%s%s%s" % [int(s["alive"]), float(s["plan_facing"]), float(s["plan_thrust"]), str(s.get("coast", false)), str(s.get("dest", "")) + str(s.get("dest_facing", "")), str(s.get("waypoints", ""))])
 	var forms: Dictionary = g.formations
 	for fid in forms.keys():
 		var f_d: Dictionary = forms[fid]
 		var fa: Dictionary = f_d["anchor"]
-		plans.append("F%d:%.3f%.2f%s%.1f%s" % [int(fid), float(fa["plan_facing"]), float(fa["plan_thrust"]), str(fa.get("coast", false)), float(f_d["spacing"]), str(fa.get("dest", "")) + str(fa.get("dest_facing", ""))])
+		plans.append("F%d:%.3f%.2f%s%.1f%s%s" % [int(fid), float(fa["plan_facing"]), float(fa["plan_thrust"]), str(fa.get("coast", false)), float(f_d["spacing"]), str(fa.get("dest", "")) + str(fa.get("dest_facing", "")), str(fa.get("waypoints", ""))])
 	var key: String = "%.2f|%d|%d|%d|%d|%s" % [t, (g.missiles as Array).size(), (g.queue as Array).size(), int(g.next_order_id), int(g.next_formation_id) * 100 + forms.size(), "".join(plans)]
 	if key != str(g.predict_key):
 		g.predict_key = key

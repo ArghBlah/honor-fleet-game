@@ -233,7 +233,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "260"
+const BUILD_LABEL := "261"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -2028,7 +2028,7 @@ func _friendly_ships() -> Array:
 # change formation or lose a member, FormationPlanner picks where the formation sits and which
 # ship takes which station so the total movement is as small as possible.
 const HELM_MANEUVERS := ["turn", "turn_back", "broadside", "coast", "thrust"]   # orders a formation carries out as one
-const FORMATION_TYPES := [["none", "No formation"], ["abreast", "Line abreast"], ["ahead", "Line ahead"], ["wedge", "Wedge"], ["echelon", "Echelon"], ["screen", "Screen"]]
+const FORMATION_TYPES := [["none", "No formation"], ["abreast", "Line abreast"], ["ahead", "Line ahead"], ["wedge", "Wedge"], ["echelon", "Echelon"], ["screen", "Screen"], ["wall", "Wall of Battle"], ["diamond", "Escort Diamond"]]
 const FORMATION_DEFAULT_SPACING := 12.0   # same as the starting line, so forming line abreast at the start moves nobody
 const FORMATION_ARRIVE := 1.5        # hexes: inside this (and matching the formation's speed) a ship is on station
 const FORMATION_DRIFT := 3.0         # ...and it only starts correcting again once it drifts past this
@@ -2043,6 +2043,8 @@ const FORMATION_MOVING := 0.5        # hex/s: above this the formation counts as
 const MOVE_ARRIVE := 2.0             # HOUSE: hexes: inside this a move order counts as there, and the helm stops
 const MOVE_STOPPED := 0.3            # hex/s: ...and once this slow the order is complete
 const MOVE_DRAG_MIN := 14.0          # pixels of right-drag that set an arrival heading
+const WAYPOINT_PASS_RADIUS := 4.5    # Build 261: hexes: pass-through radius for intermediate waypoints (keeps squadron momentum)
+const MAX_WAYPOINTS := 6             # Build 261: max queued follow-on waypoints beyond active dest
 var move_pending := false            # a right-click move order is being dragged out
 var move_start_screen := Vector2.ZERO
 var move_end_screen := Vector2.ZERO
@@ -2143,12 +2145,20 @@ func _move_click(event: InputEventMouseButton) -> void:
 	tactical_input_ops._move_click(event)
 
 
-func _issue_move_order(dest: Vector2, has_facing: bool, facing: float) -> void:
-	formation_ops._issue_move_order(dest, has_facing, facing)
+func _issue_move_order(dest: Vector2, has_facing: bool, facing: float, append_waypoint: bool = false) -> void:
+	formation_ops._issue_move_order(dest, has_facing, facing, append_waypoint)
 
 
 func _cancel_move_orders() -> void:
 	formation_ops._cancel_move_orders()
+
+
+func _undo_last_waypoint() -> void:
+	formation_ops._undo_last_waypoint()
+
+
+func _formation_cohesion(fid: int) -> Dictionary:
+	return formation_ops._formation_cohesion(fid)
 
 
 # ---------- ship menu (Build 77, owner's idea: fewer controls in the bottom bar) ----------
@@ -2160,6 +2170,7 @@ var ship_menu: PopupMenu
 const SPACING_CHOICES := [3, 5, 8, 12, 20, 30]
 const MENU_CANCEL_MOVE := 1
 const MENU_BROADSIDE := 2
+const MENU_UNDO_WAYPOINT := 3
 const MENU_FORMATION := 100      # + index into FORMATION_TYPES
 const MENU_SPACING := 200        # + index into SPACING_CHOICES
 const MENU_WEDGE := 300          # + 0 level, 1 port, 2 starboard
@@ -3494,6 +3505,7 @@ func _apply_maneuver(ship: Dictionary, q: Dictionary, live: bool) -> void:
 		# A helm order takes over from a move order when it runs.
 		if helm.has("dest"):
 			helm.erase("dest")
+			helm.erase("waypoints")
 			if live:
 				_log("%s: move order replaced by order #%d." % [helm.get("name", "ship"), int(q.get("order_id", 0))])
 	# Turning and thrust need a working bridge (C6.441). Cutting the drive and the wedge do not.
@@ -8295,6 +8307,11 @@ func _light(sh: Dictionary) -> Dictionary:
 		copy["dest"] = sh["dest"]
 		copy["dest_has_facing"] = sh.get("dest_has_facing", false)
 		copy["dest_facing"] = sh.get("dest_facing", 0.0)
+	if sh.has("waypoints"):
+		var wp_copies: Array = []
+		for wp_i in (sh["waypoints"] as Array):
+			wp_copies.append((wp_i as Dictionary).duplicate())
+		copy["waypoints"] = wp_copies
 	return copy
 
 
@@ -8320,7 +8337,13 @@ func _predict(t: float) -> Dictionary:
 	# Each formation's anchor is copied too, so the preview shows ships keeping station.
 	var anchor_copies := {}
 	for fid in formations:
-		anchor_copies[fid] = (formations[fid]["anchor"] as Dictionary).duplicate()
+		var ac: Dictionary = (formations[fid]["anchor"] as Dictionary).duplicate()
+		if ac.has("waypoints"):
+			var awps: Array = []
+			for awp_i in (ac["waypoints"] as Array):
+				awps.append((awp_i as Dictionary).duplicate())
+			ac["waypoints"] = awps
+		anchor_copies[fid] = ac
 	var sample_step: int = maxi(1, floori(float(n) / 20.0))
 	for i in range(n):
 		var elapsed := float(i) * dt

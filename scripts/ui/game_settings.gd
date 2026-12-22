@@ -44,12 +44,13 @@ const PRESETS := [
 ]
 
 const DEFAULT_FORMATION_PRESETS := [
-	{"name": "Wall of Battle", "type": "abreast", "spacing": 10.0, "builtin": true},
+	{"name": "Wall of Battle", "type": "wall", "spacing": 8.0, "builtin": true},
+	{"name": "Escort Diamond", "type": "diamond", "spacing": 6.0, "builtin": true},
 	{"name": "Tight Escort Screen", "type": "screen", "spacing": 3.0, "builtin": true},
 	{"name": "Assault Wedge", "type": "wedge", "spacing": 12.0, "builtin": true},
 	{"name": "Breakthrough Column", "type": "ahead", "spacing": 8.0, "builtin": true},
 ]
-const VALID_FORMATION_TYPES := ["abreast", "ahead", "wedge", "echelon", "screen"]
+const VALID_FORMATION_TYPES := ["abreast", "ahead", "wedge", "echelon", "screen", "wall", "diamond"]
 
 static var _loaded := false
 static var _text_scale := DEFAULT_TEXT_SCALE

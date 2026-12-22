@@ -500,6 +500,7 @@ func _ai_rejoin_formations() -> void:
 			continue
 		s["formation_id"] = target_fid
 		s.erase("dest")
+		s.erase("waypoints")
 		target_members.append(s)
 		rejoined = true
 	if rejoined:

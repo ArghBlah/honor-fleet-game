@@ -15,7 +15,7 @@
 #   enough that nobody has to turn round and back up (HOUSE).
 extends RefCounted
 
-const TYPES := ["none", "abreast", "ahead", "wedge", "echelon", "screen"]
+const TYPES := ["none", "abreast", "ahead", "wedge", "echelon", "screen", "wall", "diamond"]
 
 
 # Station offsets for count ships, in the formation's frame (x ahead, y to starboard). Slot 0 is the
@@ -38,6 +38,45 @@ static func slot_offsets(type: String, count: int, spacing: float) -> Array:
 			"screen":
 				if index > 0:
 					offset = Vector2.from_angle(TAU * float(index - 1) / float(maxi(1, count - 1))) * spacing
+			"wall":
+				# Build 261: Honorverse Wall of Battle — staggered double-rank broadside line.
+				if index > 0:
+					var back_row: bool = (index % 2) == 1
+					if back_row:
+						var pair_idx: int = int(floor(float(index - 1) / 2.0))
+						var lat_rank: float = float(int(floor(float(pair_idx) / 2.0))) + 0.5
+						var lat_side: float = 1.0 if (pair_idx % 2) == 0 else -1.0
+						offset = Vector2(-spacing * 0.55, lat_side * lat_rank * spacing)
+					else:
+						var front_idx: int = int(floor(float(index) / 2.0))
+						var front_rank: float = float(int(floor(float(front_idx + 1) / 2.0)))
+						var front_side: float = 1.0 if (front_idx % 2) == 1 else -1.0
+						offset = Vector2(0.0, front_side * front_rank * spacing)
+			"diamond":
+				# Build 261: Escort Diamond — flagship centered at (0,0) with 360-degree PD escort rings.
+				if index > 0:
+					var escort_idx: int = index - 1
+					var ring: int = int(floor(float(escort_idx) / 8.0)) + 1
+					var slot_in_ring: int = escort_idx % 8
+					var dist: float = spacing * float(ring)
+					var diag: float = dist * 0.72
+					match slot_in_ring:
+						0:
+							offset = Vector2(dist, 0.0)
+						1:
+							offset = Vector2(0.0, dist)
+						2:
+							offset = Vector2(0.0, -dist)
+						3:
+							offset = Vector2(-dist, 0.0)
+						4:
+							offset = Vector2(diag, diag)
+						5:
+							offset = Vector2(diag, -diag)
+						6:
+							offset = Vector2(-diag, diag)
+						_:
+							offset = Vector2(-diag, -diag)
 		out.append(offset)
 	return out
 

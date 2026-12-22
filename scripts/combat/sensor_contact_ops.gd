@@ -166,6 +166,7 @@ func _apply_dark(s: Dictionary) -> void:
 	s["wedge_target"] = ""
 	s["wedge_roll_left"] = 0.0
 	s.erase("dest")
+	s.erase("waypoints")
 	s.erase("move_arrived")
 	s["ping_queued"] = false
 	s["probe_queued"] = false

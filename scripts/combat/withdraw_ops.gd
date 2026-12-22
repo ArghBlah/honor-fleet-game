@@ -206,7 +206,9 @@ func _start_ship(s: Dictionary, enemy_at: Vector2) -> void:
 	s["withdrawing"] = true
 	s["wd_normal"] = normal
 	s.erase("dest")
+	s.erase("waypoints")
 	unit.erase("dest")
+	unit.erase("waypoints")
 	unit["plan_facing"] = normal.angle()
 	unit["plan_thrust"] = 1.0
 	unit["coast"] = false

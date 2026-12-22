@@ -167,6 +167,8 @@ func _sync_group_formation(group_num: int, keep_course: bool = true) -> void:
 					solo_s["dest"] = Vector2(old_anchor["dest"])
 					solo_s["dest_has_facing"] = bool(old_anchor.get("dest_has_facing", false))
 					solo_s["dest_facing"] = float(old_anchor.get("dest_facing", 0.0))
+					if old_anchor.has("waypoints"):
+						solo_s["waypoints"] = _copy_waypoints(old_anchor["waypoints"] as Array)
 					solo_s["coast"] = false
 		return
 	var members: Array = []
@@ -174,7 +176,7 @@ func _sync_group_formation(group_num: int, keep_course: bool = true) -> void:
 		var sh: Dictionary = g._ship(sid)
 		if not sh.is_empty() and bool(sh["alive"]) and not bool(g._is_hostile(sh)):
 			_leave_formation(sh)
-			sh.erase("dest")
+			_clear_move_route(sh)
 			members.append(sh)
 	if members.size() < 2:
 		return
@@ -245,7 +247,7 @@ func _detach_partial_group_selection() -> void:
 		var sh: Dictionary = g._ship(str(raw_sid))
 		if not sh.is_empty():
 			_leave_formation(sh)
-			sh.erase("dest")
+			_clear_move_route(sh)
 	for raw_gn in (rep.get("affected_groups", []) as Array):
 		_sync_group_formation(int(raw_gn), true)
 	g.solo_pick = ""
@@ -295,11 +297,81 @@ func _move_helms() -> Array:
 	return out
 
 
-func _issue_move_order(dest: Vector2, has_facing: bool, facing: float) -> void:
+func _copy_waypoints(raw_wps: Array) -> Array:
+	var out: Array = []
+	for wp_item in raw_wps:
+		if typeof(wp_item) == TYPE_DICTIONARY:
+			out.append((wp_item as Dictionary).duplicate())
+	return out
+
+
+func _clear_move_route(hd: Dictionary) -> void:
+	hd.erase("dest")
+	hd.erase("dest_has_facing")
+	hd.erase("dest_facing")
+	hd.erase("waypoints")
+
+
+func _helm_route_tail(hd: Dictionary) -> Vector2:
+	var wps: Array = hd.get("waypoints", [])
+	if not wps.is_empty():
+		return Vector2((wps[wps.size() - 1] as Dictionary)["pos"])
+	if hd.has("dest"):
+		return Vector2(hd["dest"])
+	return Vector2(hd["pos"])
+
+
+func _issue_move_order(dest: Vector2, has_facing: bool, facing: float, append_waypoint: bool = false) -> void:
 	_detach_partial_group_selection()
 	_detach_solo()
 	var helms: Array = _move_helms()
 	if helms.is_empty():
+		return
+	var any_active_route: bool = false
+	if append_waypoint:
+		for h in helms:
+			if (h as Dictionary).has("dest"):
+				any_active_route = true
+				break
+	if append_waypoint and any_active_route:
+		var tail_centre: Vector2 = Vector2.ZERO
+		for h in helms:
+			tail_centre += _helm_route_tail(h as Dictionary)
+		tail_centre /= float(helms.size())
+		var wp_names: PackedStringArray = PackedStringArray()
+		var wp_leg_dist: float = 0.0
+		var max_legs: int = 0
+		var capped: bool = false
+		var wp_cap: int = int(g.MAX_WAYPOINTS)
+		for h in helms:
+			var hd: Dictionary = h
+			var prev_pt: Vector2 = _helm_route_tail(hd)
+			var spot: Vector2 = dest + (prev_pt - tail_centre) if helms.size() > 1 else dest
+			if not hd.has("dest"):
+				hd["dest"] = spot
+				hd["dest_has_facing"] = has_facing
+				hd["dest_facing"] = facing
+				hd["coast"] = false
+				hd.erase("move_arrived")
+				wp_names.append(str(hd["name"]))
+				wp_leg_dist = maxf(wp_leg_dist, prev_pt.distance_to(spot))
+				max_legs = maxi(max_legs, 1)
+			else:
+				var wps: Array = hd.get("waypoints", [])
+				if wps.size() >= wp_cap:
+					capped = true
+					continue
+				wps.append({"pos": spot, "has_facing": has_facing, "facing": facing})
+				hd["waypoints"] = wps
+				wp_names.append(str(hd["name"]))
+				wp_leg_dist = maxf(wp_leg_dist, prev_pt.distance_to(spot))
+				max_legs = maxi(max_legs, wps.size() + 1)
+		if wp_names.is_empty():
+			g._log("[color=#ffd088]Waypoint limit reached (%d max legs). Right-click without Shift to start a new course.[/color]" % (wp_cap + 1))
+			return
+		var heading_wp: String = ", then face %d deg" % int(round(rad_to_deg(wrapf(facing, 0.0, TAU)))) if has_facing else ""
+		var cap_note: String = " (max legs reached on some units)" if capped else ""
+		g._log("[color=#8fffa0]Waypoint #%d plotted for %s (+%d hx%s)%s.[/color]" % [max_legs, ", ".join(wp_names), roundi(wp_leg_dist), heading_wp, cap_note])
 		return
 	# Several helms keep their spacing: each goes to the destination plus its offset from the group's centre.
 	var centre: Vector2 = Vector2.ZERO
@@ -316,27 +388,50 @@ func _issue_move_order(dest: Vector2, has_facing: bool, facing: float) -> void:
 		hd["dest_facing"] = facing
 		hd["coast"] = false
 		hd.erase("move_arrived")
+		hd.erase("waypoints")
 		names.append(str(hd["name"]))
 		farthest = maxf(farthest, Vector2(hd["pos"]).distance_to(spot))
 	var heading_text: String = ", then face %d deg" % int(round(rad_to_deg(wrapf(facing, 0.0, TAU)))) if has_facing else ""
-	g._log("[color=#8fffa0]Move order: %s to the marked point, %d hexes%s. Any helm order replaces it.[/color]" % [", ".join(names), roundi(farthest), heading_text])
+	g._log("[color=#8fffa0]Move order: %s to the marked point, %d hexes%s. Hold Shift+Right-Click to chain waypoints.[/color]" % [", ".join(names), roundi(farthest), heading_text])
 	var ack_ship: Dictionary = g._active_friendly()
 	if not ack_ship.is_empty() and bool(ack_ship.get("alive", false)):
 		g._chatter_emit("order_ack", ack_ship, {"detail": "coming to new course (%d hexes)" % roundi(farthest)})
+
+
+func _undo_last_waypoint() -> void:
+	var undone: PackedStringArray = PackedStringArray()
+	var had_any_wp: bool = false
+	for h in _move_helms():
+		var hd: Dictionary = h
+		var wps: Array = hd.get("waypoints", [])
+		if not wps.is_empty():
+			had_any_wp = true
+			wps.pop_back()
+			if wps.is_empty():
+				hd.erase("waypoints")
+			else:
+				hd["waypoints"] = wps
+			undone.append(str(hd["name"]))
+	if had_any_wp:
+		g._log("Removed last waypoint for %s." % ", ".join(undone))
+		g._update_status()
+		g.queue_redraw()
+	else:
+		_cancel_move_orders()
 
 
 func _cancel_move_orders() -> void:
 	var cancelled: PackedStringArray = PackedStringArray()
 	for h in _move_helms():
 		var hd: Dictionary = h
-		if hd.has("dest"):
-			hd.erase("dest")
+		if hd.has("dest") or hd.has("waypoints"):
+			_clear_move_route(hd)
 			hd["plan_thrust"] = 0.0
 			cancelled.append(str(hd["name"]))
 	if cancelled.is_empty():
 		g._log("No move order to cancel (right-click empty space to give one).")
 	else:
-		g._log("Move order cancelled: %s (throttle to zero)." % ", ".join(cancelled))
+		g._log("Course & waypoints cleared: %s (throttle to zero)." % ", ".join(cancelled))
 
 
 # Steers every helm that has a move order (live ships and anchors, or the prediction's copies).
@@ -362,19 +457,47 @@ func _steer_to_destination(h: Dictionary, live: bool) -> void:
 	var speed: float = Vector2(h["vel"]).length()
 	var top: float = maxf(0.001, float(h["max_speed"]))
 	h["coast"] = false
-	if d < float(g.MOVE_ARRIVE):
-		# There: cut the throttle, turn to the arrival heading, and finish once stopped.
+	var wps: Array = h.get("waypoints", [])
+	var has_next_wp: bool = not wps.is_empty()
+	# Build 261: pass smoothly through intermediate waypoints without braking to a full stop.
+	if has_next_wp and d <= float(g.WAYPOINT_PASS_RADIUS):
+		var next_wp: Dictionary = wps.pop_front()
+		h["dest"] = Vector2(next_wp["pos"])
+		h["dest_has_facing"] = bool(next_wp.get("has_facing", false))
+		h["dest_facing"] = float(next_wp.get("facing", 0.0))
+		if wps.is_empty():
+			h.erase("waypoints")
+		else:
+			h["waypoints"] = wps
+		if live:
+			g._log("[color=#8fffa0]%s passed waypoint — turning onto next leg (%d leg%s remaining).[/color]" % [h.get("name", "ship"), wps.size() + 1, "s" if wps.size() > 0 else ""])
+		to_dest = Vector2(h["dest"]) - Vector2(h["pos"])
+		d = to_dest.length()
+		has_next_wp = not wps.is_empty()
+	if not has_next_wp and d < float(g.MOVE_ARRIVE):
+		# Final destination reached: cut throttle, align arrival heading, finish once stopped.
 		h["plan_thrust"] = 0.0
 		if bool(h.get("dest_has_facing", false)):
 			h["plan_facing"] = float(h["dest_facing"])
 		if speed < float(g.MOVE_STOPPED):
-			h.erase("dest")
+			_clear_move_route(h)
 			if live:
 				g._log("[color=#8fffa0]%s has reached its move point.[/color]" % h.get("name", "ship"))
 		return
 	var drive_fac: float = float(g._drive_factor(h))
 	var accel: float = maxf(0.001, float(h["max_accel"]) * float(g._remaining_impeller_fraction(h)) * drive_fac)
-	var closing: float = minf(top * drive_fac, sqrt(2.0 * accel * d) * float(g.FORMATION_BRAKE_MARGIN))
+	var closing: float = top * drive_fac
+	if has_next_wp:
+		# Cruise through intermediate waypoints, easing slightly only for sharp corner turns.
+		var next_pos: Vector2 = Vector2((wps[0] as Dictionary)["pos"])
+		var next_seg: Vector2 = next_pos - Vector2(h["dest"])
+		if d < 18.0 and next_seg.length() > 0.1 and d > 0.1:
+			var corner_cos: float = clampf(to_dest.normalized().dot(next_seg.normalized()), -1.0, 1.0)
+			var corner_fac: float = lerpf(0.45, 1.0, clampf((corner_cos + 1.0) * 0.5, 0.0, 1.0))
+			var approach_t: float = clampf(d / 18.0, 0.0, 1.0)
+			closing = top * drive_fac * lerpf(corner_fac, 1.0, approach_t)
+	else:
+		closing = minf(top * drive_fac, sqrt(2.0 * accel * d) * float(g.FORMATION_BRAKE_MARGIN))
 	var heading: float = to_dest.angle()
 	h["plan_facing"] = heading
 	var off_course: float = absf(wrapf(heading - float(h["facing"]), -PI, PI))
@@ -399,6 +522,40 @@ func _friendly_move_orders() -> Array:
 		if bool(sd["alive"]) and sd.has("dest") and not (g.formations as Dictionary).has(int(sd.get("formation_id", 0))):
 			out.append([sd, 0])
 	return out
+
+
+# Build 261: Formation cohesion summary for tactical map badges and HUD readouts.
+func _formation_cohesion(fid: int) -> Dictionary:
+	var forms: Dictionary = g.formations
+	if not forms.has(fid):
+		return {"total": 0, "on_station": 0, "avg_gap": 0.0, "formed": false, "type": "none", "label": ""}
+	var form: Dictionary = forms[fid]
+	var members: Array = g._formation_members(form, g.ship_index)
+	var total: int = members.size()
+	if total == 0:
+		return {"total": 0, "on_station": 0, "avg_gap": 0.0, "formed": false, "type": str(form.get("type", "none")), "label": ""}
+	var on_station: int = 0
+	var sum_gap: float = 0.0
+	var drift: float = float(g.FORMATION_DRIFT)
+	for m_i in members:
+		var m: Dictionary = m_i
+		var gap: float = _formation_gap(m)
+		sum_gap += gap
+		if gap <= drift:
+			on_station += 1
+	var ft: String = str(form.get("type", "none"))
+	var short_tag: String = ft.to_upper()
+	if ft == "wall":
+		short_tag = "WALL"
+	elif ft == "diamond":
+		short_tag = "DIAMOND"
+	elif ft == "abreast":
+		short_tag = "ABREAST"
+	elif ft == "ahead":
+		short_tag = "COLUMN"
+	var formed: bool = on_station == total
+	var lbl: String = "%s · FORMED (%d/%d)" % [short_tag, on_station, total] if formed else "%s · FORMING %d/%d" % [short_tag, on_station, total]
+	return {"total": total, "on_station": on_station, "avg_gap": sum_gap / float(total), "formed": formed, "type": ft, "label": lbl}
 
 
 # How far each member is from its station, for the map ring and the cycle report.
@@ -505,6 +662,8 @@ func _plan_formation(fid: int, ships: Array, keep_course: bool) -> void:
 			anchor["dest"] = Vector2(old_anchor["dest"])
 			anchor["dest_has_facing"] = bool(old_anchor.get("dest_has_facing", false))
 			anchor["dest_facing"] = float(old_anchor.get("dest_facing", 0.0))
+		if old_anchor.has("waypoints"):
+			anchor["waypoints"] = _copy_waypoints(old_anchor["waypoints"] as Array)
 	form["anchor"] = anchor
 	for s in ships:
 		(s as Dictionary)["formation_settled"] = false
@@ -536,7 +695,7 @@ func _form_up(ships: Array, type: String, spacing: float, quiet: bool = false) -
 		var sd: Dictionary = s
 		_leave_formation(sd)
 		# Joining (or leaving) a formation ends a ship's own move order: the formation moves as one.
-		sd.erase("dest")
+		_clear_move_route(sd)
 	if type == "none" or members.size() < 2:
 		return
 	members.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return int(a["slot"]) < int(b["slot"]))
@@ -617,7 +776,7 @@ func _detach_solo() -> void:
 		return
 	var s: Dictionary = g._active_friendly()
 	_leave_formation(s)
-	s.erase("dest")
+	_clear_move_route(s)
 	g.solo_pick = ""
 	g._log("[color=#9fd8ff]%s leaves its formation to act on its own. To rejoin, select it with the fleet and assign its Control Group.[/color]" % s["name"])
 
