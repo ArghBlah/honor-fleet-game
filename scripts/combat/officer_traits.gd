@@ -309,12 +309,26 @@ const RARE_CHARACTERS := {
 		"drawback": "Cautious Hands: +1 MQL at close range (<= 28 hexes)",
 		"entourage": {},
 	},
+	"andre_warnecke": {
+		"id": "andre_warnecke",
+		"name": "Andre Warnecke",
+		"faction": "pirates",
+		"gender": "m",
+		"rarity": "Rare",
+		"cost": 18,
+		"personality": "hardline",
+		"preferred_flagship": "PSN Warnecke's Pride",
+		"bio": "Notorious Silesian corsair commodore who preyed on Manticoran merchant convoys until encountering HMAMC Wayfarer.",
+		"perk": "-1 MQL on salvos, -15% wedge roll time",
+		"drawback": "Raider Hubris: refuses fleet strike orders; +15% crew stamina drain under fire",
+		"entourage": {},
+	},
 }
 
 const RARE_ORDER := [
 	"honor_harrington", "michelle_henke", "alistair_mckeon", "mark_sarnow", "aivars_terekhov",
 	"thomas_theisman", "lester_tourville", "javier_giscard", "shannon_foraker",
-	"chien_lu_anderman", "alfredo_yu",
+	"chien_lu_anderman", "alfredo_yu", "andre_warnecke",
 	"iron_duke", "ice_queen", "mad_dog", "ghost_captain", "gunnery_ace", "old_salt",
 ]
 const BRIDGE_CASUALTY_CHANCE := 35   # % per bridge/flag-bridge hit
@@ -407,9 +421,9 @@ static func tac_mql_mod(ship: Dictionary, range_hexes: int = 100) -> int:
 	if has_officer_trait(ship, "TAC", "hesitant_tac"):
 		mod += 1
 	var cid := ship_character_id(ship)
-	if cid == "iron_duke" or cid == "gunnery_ace":
+	if cid in ["iron_duke", "gunnery_ace", "honor_harrington", "michelle_henke", "aivars_terekhov", "lester_tourville", "shannon_foraker", "chien_lu_anderman", "andre_warnecke"]:
 		mod -= 1
-	elif cid == "ghost_captain" and range_hexes <= 28:
+	elif cid in ["ghost_captain", "mark_sarnow", "alfredo_yu"] and range_hexes <= 28:
 		mod += 1
 	return mod
 
@@ -421,7 +435,7 @@ static func ewo_ecm_mod(ship: Dictionary) -> int:
 	if has_officer_trait(ship, "EWO", "noisy_array"):
 		mod -= 1
 	var cid := ship_character_id(ship)
-	if cid == "iron_duke" or cid == "ghost_captain":
+	if cid in ["iron_duke", "ghost_captain", "mark_sarnow", "thomas_theisman", "javier_giscard", "alfredo_yu"]:
 		mod += 1
 	return mod
 
@@ -430,7 +444,7 @@ static func ato_pd_mod(ship: Dictionary) -> float:
 	var mod := 0.0
 	if has_officer_trait(ship, "ATO", "steady_track"):
 		mod += 0.5
-	if ship_character_id(ship) == "mad_dog":
+	if ship_character_id(ship) in ["mad_dog", "honor_harrington", "javier_giscard", "chien_lu_anderman"]:
 		mod += 1.0
 	return mod
 
@@ -441,7 +455,7 @@ static func ato_lock_mod(ship: Dictionary) -> float:
 		mod -= 0.5
 	if has_officer_trait(ship, "ATO", "tunnel_vision"):
 		mod += 0.5
-	if ship_character_id(ship) == "ghost_captain":
+	if ship_character_id(ship) in ["ghost_captain", "mark_sarnow", "shannon_foraker"]:
 		mod -= 0.5
 	return mod
 
@@ -454,7 +468,7 @@ static func helm_roll_mult(ship: Dictionary) -> float:
 		mult *= 1.15
 	if Array(ship.get("traits", [])).has("nimble_hull"):
 		mult *= 0.90
-	if ship_character_id(ship) == "ice_queen":
+	if ship_character_id(ship) in ["ice_queen", "michelle_henke", "lester_tourville", "alfredo_yu", "andre_warnecke"]:
 		mult *= 0.85
 	return mult
 
@@ -466,7 +480,7 @@ static func eng_dc_mod(ship: Dictionary) -> int:
 	if has_officer_trait(ship, "ENG", "cautious_eng"):
 		mod -= 1
 	var cid := ship_character_id(ship)
-	if cid == "ice_queen" or cid == "old_salt":
+	if cid in ["ice_queen", "old_salt", "honor_harrington", "alistair_mckeon", "thomas_theisman"]:
 		mod += 1
 	return mod
 
@@ -474,16 +488,19 @@ static func eng_dc_mod(ship: Dictionary) -> int:
 static func mistake_mod(ship: Dictionary, role: String = "") -> int:
 	var mod := 0
 	var cid := ship_character_id(ship)
-	if cid == "mad_dog":
+	if cid in ["mad_dog", "alistair_mckeon", "thomas_theisman"]:
 		mod -= 2
-	elif cid == "gunnery_ace" and role == "TAC":
+	elif cid in ["gunnery_ace", "aivars_terekhov"] and role == "TAC":
 		mod -= 2
 	return mod
 
 
 static func stamina_drain_mult(ship: Dictionary) -> float:
-	if ship_character_id(ship) == "ice_queen":
+	var cid := ship_character_id(ship)
+	if cid == "ice_queen":
 		return 1.25
+	if cid in ["michelle_henke", "shannon_foraker"]:
+		return 1.15
 	return 1.0
 
 
@@ -491,20 +508,20 @@ static func stamina_hit_mult(ship: Dictionary) -> float:
 	var cid := ship_character_id(ship)
 	if cid == "old_salt":
 		return 0.75
-	if cid == "gunnery_ace":
+	if cid in ["gunnery_ace", "honor_harrington", "aivars_terekhov", "lester_tourville", "andre_warnecke"]:
 		return 1.15
 	return 1.0
 
 
 static func accel_mult(ship: Dictionary) -> float:
-	if ship_character_id(ship) == "old_salt":
+	if ship_character_id(ship) in ["old_salt", "alistair_mckeon", "thomas_theisman", "javier_giscard"]:
 		return 0.90
 	return 1.0
 
 
 static func refuses_strike_order(ship: Dictionary) -> bool:
 	var cid := ship_character_id(ship)
-	return cid == "mad_dog" or cid == "gunnery_ace"
+	return cid in ["mad_dog", "gunnery_ace", "honor_harrington", "aivars_terekhov", "chien_lu_anderman", "andre_warnecke"]
 
 
 # ---------- 3. Bridge Hit Officer Casualties ----------

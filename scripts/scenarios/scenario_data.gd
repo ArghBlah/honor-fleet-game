@@ -934,6 +934,101 @@ static func builtin_scenarios() -> Array:
 				{"kind": "duel_commander", "target_id": "", "reward_req": 20, "commander_id": "javier_giscard", "label": "Neutralize Havenite vanguard flagship PNS Vaillant"},
 			],
 		},
+		{
+			"id": "canon_silesian_qship_trap",
+			"name": "Canon: The Silesian Q-Ship Trap (1911 PD)",
+			"description": "Honor Among Enemies — Captain Honor Harrington's disguised armed merchant cruiser HMAMC Wayfarer cruises the Silesian trade lanes under a civilian transponder while pirate commodore Andre Warnecke's raider pack closes in for an easy prize. Hold your disguise until point-blank range, then UNMASK for a devastating Surprise Alpha-Strike!",
+			"builtin": true,
+			"canon": true,
+			"stakes": "ordinary",
+			"hidden_enemies": false,
+			"friendly_fleet": ["wayfarer_q"],
+			"hostile_fleet": ["telmach", "liberator", "cheslav", "gryf"],
+			"side_grade_presets": {
+				"friendly": {"TAC": "ELITE", "EWO": "ELITE", "ATO": "VETERAN", "HELM": "ELITE", "ENG": "VETERAN", "CREW": "ELITE"},
+				"hostile": {"TAC": "AVG", "EWO": "POOR", "ATO": "AVG", "HELM": "AVG", "ENG": "POOR", "CREW": "AVG"},
+			},
+			"ship_overrides": {
+				"friendly": [
+					{"name": "HMAMC Wayfarer (Q-Ship)", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": "honor_harrington"},
+				],
+				"hostile": [
+					{"name": "PSN Warnecke's Pride (CA)", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": "andre_warnecke"},
+					{"name": "PSN Cutlass (CL)", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": ""},
+					{"name": "PSN Corsair (DD)", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": ""},
+					{"name": "PSN Jackal (FG)", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": ""},
+				],
+			},
+			"zones": [
+				{"id": "fz_qst1", "side": "friendly", "name": "Wayfarer Merchant Track", "facing_deg": 0.0, "rect": {"x": -75.0, "y": -25.0, "w": 38.0, "h": 50.0}},
+				{"id": "hz_qst1", "side": "hostile", "name": "Warnecke's Corsair Pack", "facing_deg": 180.0, "rect": {"x": 38.0, "y": -45.0, "w": 45.0, "h": 90.0}},
+			],
+			"reinforcements": [],
+			"terrain": [
+				{"id": "st_qst_m", "kind": "station", "infra_kind": "station", "owner_side": "neutral", "name": "Marsh Trade Waystation", "pos": {"x": -120.0, "y": 48.0}, "radius": 15.0, "sensor_range": 60.0},
+				{"id": "ast_qst_1", "kind": "asteroid", "name": "Silesian Trade Drift", "shape": "ellipse", "density": "light", "pos": {"x": -5.0, "y": -72.0}, "radius": 36.0, "radius_x": 52.0, "radius_y": 18.0, "rotation_deg": -10.0},
+			],
+			"traders": [],
+			"crippled_ships": [],
+			"primary_objective": {
+				"kind": "defeat_enemies", "target_id": "", "turns_needed": 1, "commander_id": "",
+				"label": "Spring the Q-Ship trap and destroy Warnecke's raider pack",
+			},
+			"optional_objectives": [
+				{"kind": "duel_commander", "target_id": "", "reward_req": 18, "commander_id": "andre_warnecke", "label": "Defeat Corsair Commodore Andre Warnecke aboard PSN Warnecke's Pride"},
+			],
+		},
+		{
+			"id": "canon_battle_of_monica",
+			"name": "Canon: Battle of Monica (1920 PD)",
+			"description": "The Shadow of Saganami — Captain Aivars Terekhov leads heavy cruiser HMS Hexapuma and an outgunned RMN light cruiser/destroyer squadron straight into Eroica Station to shatter the Monican Navy's leased ex-Solarian battlecruisers using superior fire control, EW, and precision broadside focus.",
+			"builtin": true,
+			"canon": true,
+			"stakes": "must_hold",
+			"hidden_enemies": false,
+			"friendly_fleet": ["crusader", "apollo", "courageous", "falcon", "falcon"],
+			"hostile_fleet": ["mars_b", "mars_b", "sword", "conqueror", "brilliance", "bastogne"],
+			"side_grade_presets": {
+				"friendly": {"TAC": "ELITE", "EWO": "ELITE", "ATO": "VETERAN", "HELM": "ELITE", "ENG": "VETERAN", "CREW": "ELITE"},
+				"hostile": {"TAC": "POOR", "EWO": "POOR", "ATO": "POOR", "HELM": "AVG", "ENG": "POOR", "CREW": "POOR"},
+			},
+			"ship_overrides": {
+				"friendly": [
+					{"name": "HMS Hexapuma (CA-412)", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": "aivars_terekhov"},
+					{"name": "HMS Aegis (CL)", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": ""},
+					{"name": "HMS Anhur (CL)", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": ""},
+					{"name": "HMS Talon (DD)", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": ""},
+					{"name": "HMS Hawk (DD)", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": ""},
+				],
+				"hostile": [
+					{"name": "MNS Eroica (Ex-SLN BC)", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": ""},
+					{"name": "MNS Valiant (Ex-SLN BC)", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": ""},
+					{"name": "MNS Defiant (Ex-SLN BC)", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": ""},
+					{"name": "MNS Monica (CA)", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": ""},
+					{"name": "MNS Liberty (CL)", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": ""},
+					{"name": "MNS Vanguard (DD)", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": ""},
+				],
+			},
+			"zones": [
+				{"id": "fz_mon1", "side": "friendly", "name": "Terekhov's Strike Squadron", "facing_deg": 0.0, "rect": {"x": -130.0, "y": -50.0, "w": 50.0, "h": 100.0}},
+				{"id": "hz_mon1", "side": "hostile", "name": "Monican Ex-SLN Battle Line", "facing_deg": 180.0, "rect": {"x": 80.0, "y": -60.0, "w": 55.0, "h": 120.0}},
+			],
+			"reinforcements": [],
+			"terrain": [
+				{"id": "st_mon_f", "kind": "station", "infra_kind": "fort", "owner_side": "hostile", "tier": 1, "name": "Eroica Station", "pos": {"x": 148.0, "y": -28.0}, "radius": 16.0, "sensor_range": 95.0},
+				{"id": "st_mon_y", "kind": "station", "infra_kind": "shipyard", "owner_side": "hostile", "name": "Monica Orbital Yard", "pos": {"x": 152.0, "y": 44.0}, "radius": 16.0, "sensor_range": 70.0},
+				{"id": "ast_mon_1", "kind": "asteroid", "name": "Eroica Outer Debris", "shape": "ellipse", "density": "light", "pos": {"x": -5.0, "y": 76.0}, "radius": 36.0, "radius_x": 54.0, "radius_y": 18.0, "rotation_deg": 14.0},
+			],
+			"traders": [],
+			"crippled_ships": [],
+			"primary_objective": {
+				"kind": "defeat_enemies", "target_id": "", "turns_needed": 1, "commander_id": "",
+				"label": "Shatter the Monican ex-SLN battlecruiser force at Eroica Station",
+			},
+			"optional_objectives": [
+				{"kind": "capture_ship", "target_id": "", "reward_req": 22, "label": "Board and capture a Monican ex-SLN battlecruiser intact"},
+			],
+		},
 	]
 
 

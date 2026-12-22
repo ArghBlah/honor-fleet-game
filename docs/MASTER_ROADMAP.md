@@ -1,6 +1,6 @@
 # *Honor of the Fleet* — Master Development Roadmap (Builds 268–282)
 
-*Last Updated: 2026-12-22 (Current Live Build: **Build 275**)*  
+*Last Updated: 2026-12-22 (Current Live Build: **Build 276**)*  
 *Canonical References: `docs/HONORVERSE_LORE_BIBLE.md` · `docs/HONORVERSE_CANON_ROADMAP.md`*
 
 ### Standing Architecture & Repo Rules
@@ -61,7 +61,7 @@
   - Upgradeable orbital forts, persistent system minefield postures, and fortification upkeep inside existing system/bureau views.
   - Generate and wire painted top-down sprite models for orbital stations, forts, and supply depots so they render as real models in Battle View instead of vector shapes.
 
-- **Build 276 — Phase C4-A (Part 2): Q-Ship & Light Cruiser Canon Scenarios (2 Battles)**
+- **Build 276 — Phase C4-A (Part 2): Q-Ship & Light Cruiser Canon Scenarios (2 Battles)** *(Completed — Build 276)*
   - *The Silesian Q-Ship Trap* (`HMAMC Wayfarer` disguised merchantman vs. Warnecke's raiders) and *Battle of Monica* (`HMS Hexapuma` + light squadron vs. Monican ex-SLN battlecruisers).
 
 - **Build 277 — SITS Escort Screening, Consort Protection Orders & Active Ping Missile Detection**
