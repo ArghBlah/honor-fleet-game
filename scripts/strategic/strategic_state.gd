@@ -183,12 +183,45 @@ const CLASS_LABELS := {
 }
 
 const SHIP_NAMES := {
-	"manticore": ["Fearless", "Nike", "Hexapuma", "Valkyrie", "Gryphon", "Manticore", "Reliant", "Minotaur", "Intrepid", "Havoc", "Troubadour", "Hawkwing", "Broadsword", "Vigilant", "Pegasus", "Apollo", "Crusader"],
-	"haven": ["Saladin", "Tepes", "Sovereign", "DuQuesne", "Robespierre", "Conqueror", "Sword", "Mars", "Thunderer", "Bastogne", "Brilliance", "Vauban", "Danton", "Marat", "Vengeance", "Lorraine", "Austerlitz"],
-	"andermani": ["Derfflinger", "Prinz Adalbert", "Scharnhorst", "Gneisenau", "Blucher", "Emden", "Mendelssohn", "Potsdam", "Valkyr", "Breslau", "Nachtschatten", "Dolch", "Bismarck", "Lutzow"],
-	"silesia": ["Silesia", "Jarmon", "Telmach", "Wroclaw", "Cheslav", "Gryf", "Sidmore", "Breslau", "Saks", "Krakow", "Vistula", "Gdansk", "Pomerania"],
-	"pirates": ["Black Star", "Reaver", "Red Jack", "Viper", "Corsair", "Shadowblade", "Iron Fang", "Banshee", "Scythe", "Riptide"],
-	"neutral": ["Grayson's Hammer", "Defender", "Vanguard", "Sovereign Shield", "Sentinel", "Protector"],
+	"manticore": [
+		"Fearless", "Nike", "Hexapuma", "Imperator", "Warlock", "Rigel", "Prince Adrian", "Wayfarer",
+		"Artemis", "Quentin Saint-James", "Reprise", "Queen Adrienne", "Hercules", "War Maiden",
+		"Manticore", "Troubadour", "Defiant", "Minotaur", "Ambuscade", "Madrigal", "Werewolf",
+		"Unconquered", "Intransigent", "Broadsword", "Hawkwing", "Apollo", "Crusader", "Valkyrie",
+		"Gryphon", "Reliant", "Intrepid", "Havoc", "Vigilant", "Pegasus", "Scheherazade",
+		"Agamemnon", "King William", "Edward Saganami", "Sphinx", "Star Knight", "Majestic",
+		"Medusa", "Invictus", "Gauntlet", "Trident", "Courageous", "Daedalus"
+	],
+	"haven": [
+		"Saladin", "Tepes", "Vauban", "Schaumberg", "Napoleon", "Barnett", "Conquistador", "Achmed",
+		"Count Tilly", "Katana", "Nuada", "Farnese", "Sword", "Alexander", "Sultan", "Theban Warrior",
+		"Saracen", "Vindicator", "Breslau", "Guerriere", "Sovereign", "Racer", "Skylark", "Conquete",
+		"Canonnade", "Hecate", "Majestic", "Hero", "Cyrus", "Count Maresuke Nogi", "Douglas MacArthur",
+		"Victorieux", "Lancelot", "Peregrine", "Terror", "DuQuesne", "Robespierre", "Conqueror",
+		"Mars", "Thunderer", "Bastogne", "Brilliance", "Danton", "Marat", "Vengeance", "Lorraine", "Austerlitz"
+	],
+	"andermani": [
+		"Derfflinger", "Prinz Adalbert", "Scharnhorst", "Gneisenau", "Blucher", "Emden", "Mendelssohn",
+		"Potsdam", "Valkyr", "Breslau", "Nachtschatten", "Dolch", "Bismarck", "Lutzow", "Kaiser Gustav",
+		"Seydlitz", "Moltke", "Von der Tann", "Tirpitz", "Graf Spee", "Hindenburg", "Rabenstrange",
+		"Konigsberg", "Nurnberg", "Dresden", "Leipzig", "Brandenburg", "Kormoran", "Vulcan"
+	],
+	"silesia": [
+		"Silesia", "Jarmon", "Telmach", "Wroclaw", "Cheslav", "Gryf", "Sidemore", "Breslau", "Saks",
+		"Krakow", "Vistula", "Gdansk", "Pomerania", "Korsarz", "Poznan", "Lublin", "Torun", "Opole",
+		"Schronienie", "Glogow", "Legnica", "Bytom", "Kalisz", "Radom", "Bielsko"
+	],
+	"pirates": [
+		"Black Star", "Reaver", "Red Jack", "Viper", "Corsair", "Shadowblade", "Iron Fang", "Banshee",
+		"Scythe", "Riptide", "Warnecke's Bane", "Bloodhound", "Silesian Ghost", "Nightjar", "Cutlass",
+		"Jackal", "Carrion Crow", "Freebooter", "Maelstrom", "Kestrel's Claw"
+	],
+	"neutral": [
+		"Jason Alvarez", "Covington", "Terrible", "Benjamin", "Honor Harrington", "Raoul Courvosier",
+		"Isaiah MacKenzie", "Ararat", "Glory", "Glorious", "Austin Grayson", "Edward Esterhaus",
+		"Intrepid", "Erastus", "Saul", "Joseph", "Vengeance", "Krashnark", "Bacchante", "Huan-Ti",
+		"Kutuzov", "Thunder of God", "Cyclone", "Joseph Buckley", "Belle Poule", "Jean Bart"
+	],
 }
 
 const COMMAND_SPAN_BASE := 7
@@ -204,14 +237,14 @@ const CAMPAIGN_SCALE_ORDER := ["quick", "standard", "grand"]
 const DIFFICULTY_ORDER := ["ensign", "commodore", "admiral"]
 
 const RANDOM_FRONTIER_NAMES := [
-	"Kornatia", "Spindle", "Montana", "Nuncio", "Tiberian", "Vermeer", "Rembrandt", "Meyerdahl",
-	"Asgerd", "Bessarabia", "Kennesaw", "Kiev", "Tilsit", "Lubeck", "Grendelsbane", "Yeltsin Drift",
-	"Masada Verge", "Altona", "Caledonia", "Caspian", "Valhalla", "Kestrel", "Valkyrie", "Saratoga",
-	"Trafalgar", "Jutland", "Midway", "Chosin", "Peleliu", "Samar", "Leyte", "Kiska",
-	"Attu", "Bering", "Magellan", "Drake Passage", "Cape Horn", "Gambia", "Okinawa", "Saipan",
-	"Guam", "Tarawa", "Palau", "Halmahera", "Banda", "Sunda", "Malacca", "Ormuz",
-	"Aden", "Suez", "Gibraltar", "Skagerrak", "Kattegat", "Oresund", "Bosporus", "Dardanelles",
-	"Narvik", "Heligoland", "Tsushima", "Lepanto"
+	"Beowulf", "Lynx", "Matapan", "Hennesy", "Cerberus", "Adler", "Gaston", "Hera",
+	"Fordyce", "Chantilly", "Augusta", "Meyers", "Solon", "Tequila", "Zoraster", "Melchor",
+	"Maslow", "Ranier", "Dolist", "Walther", "Agueda", "Schiller", "Corrigan", "Danak",
+	"Brennan", "Horus", "Suarez", "Darius", "Seabring", "Blackbird", "Hyacinth", "Carson",
+	"Nightingale", "MacGregor", "Spindle", "Monica", "Montana", "Rembrandt", "Nuncio", "Kornatia",
+	"Tiberian", "Vermeer", "Meyerdahl", "New Tuscany", "Split", "Congo", "Mesa", "Pegasus",
+	"Kennesaw", "Asgerd", "Tasmania", "Bessarabia", "Grendelsbane", "Altona", "Caledonia", "Hancock",
+	"Silesia", "Sol", "Marsh", "Yeltsin Drift"
 ]
 
 var galaxy_seed := 1905

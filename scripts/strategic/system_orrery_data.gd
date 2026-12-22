@@ -54,10 +54,10 @@ const CURATED_SYSTEMS := {
 		],
 		"hyper_limit_lm": 22.8,
 		"planets": [
-			{"name": "Manticore", "type": "terran", "orbit_r": 112.0, "radius": 9.5, "moons": 1, "habitable": true, "primary": true},
-			{"name": "Sphinx", "type": "alpine", "orbit_r": 166.0, "radius": 8.8, "moons": 2, "habitable": true, "primary": false},
-			{"name": "Gryphon", "type": "ice", "orbit_r": 224.0, "radius": 7.6, "moons": 1, "habitable": true, "primary": false},
-			{"name": "Unicorn", "type": "gas_giant", "orbit_r": 292.0, "radius": 13.5, "moons": 3, "habitable": false, "primary": false, "ringed": true},
+			{"name": "Manticore (HMSS Hephaestus)", "type": "terran", "orbit_r": 112.0, "radius": 9.5, "moons": 1, "habitable": true, "primary": true},
+			{"name": "Sphinx (HMSS Vulcan)", "type": "alpine", "orbit_r": 166.0, "radius": 8.8, "moons": 2, "habitable": true, "primary": false},
+			{"name": "Gryphon (HMSS Weyland)", "type": "ice", "orbit_r": 224.0, "radius": 7.6, "moons": 1, "habitable": true, "primary": false},
+			{"name": "Unicorn Belt", "type": "gas_giant", "orbit_r": 292.0, "radius": 13.5, "moons": 3, "habitable": false, "primary": false, "ringed": true},
 		],
 	},
 	"haven": {
@@ -116,6 +116,108 @@ const CURATED_SYSTEMS := {
 			{"name": "Trevor III", "type": "ice_giant", "orbit_r": 276.0, "radius": 11.0, "moons": 2, "habitable": false, "primary": false},
 		],
 	},
+	"endicott": {
+		"stars": [
+			{"name": "Endicott", "spectral": "K1V", "color": Color(1.00, 0.80, 0.50, 1.0), "radius": 21.0, "offset": Vector2.ZERO},
+		],
+		"hyper_limit_lm": 19.2,
+		"planets": [
+			{"name": "Masada", "type": "arid", "orbit_r": 126.0, "radius": 8.4, "moons": 1, "habitable": true, "primary": true},
+			{"name": "Endicott III", "type": "rocky", "orbit_r": 208.0, "radius": 6.6, "moons": 0, "habitable": false, "primary": false},
+		],
+	},
+	"erewhon": {
+		"stars": [
+			{"name": "Erewhon", "spectral": "G2V", "color": Color(1.00, 0.91, 0.68, 1.0), "radius": 22.0, "offset": Vector2.ZERO},
+		],
+		"hyper_limit_lm": 20.8,
+		"planets": [
+			{"name": "Maytag", "type": "terran", "orbit_r": 132.0, "radius": 9.1, "moons": 1, "habitable": true, "primary": true},
+			{"name": "Erewhon IV", "type": "gas_giant", "orbit_r": 244.0, "radius": 12.6, "moons": 3, "habitable": false, "primary": false, "ringed": true},
+		],
+	},
+	"gregor": {
+		"stars": [
+			{"name": "Gregor A", "spectral": "G0V", "color": Color(1.00, 0.95, 0.76, 1.0), "radius": 22.0, "offset": Vector2(-12.0, -3.0)},
+			{"name": "Gregor B", "spectral": "K2V", "color": Color(1.00, 0.76, 0.46, 1.0), "radius": 15.0, "offset": Vector2(14.0, 4.0)},
+		],
+		"hyper_limit_lm": 21.8,
+		"planets": [
+			{"name": "Gregor", "type": "terran", "orbit_r": 134.0, "radius": 8.9, "moons": 1, "habitable": true, "primary": true},
+			{"name": "Gregor Outer", "type": "ice_giant", "orbit_r": 264.0, "radius": 11.4, "moons": 2, "habitable": false, "primary": false},
+		],
+	},
+	"beowulf": {
+		"stars": [
+			{"name": "Sigma Draconis", "spectral": "K0V", "color": Color(1.00, 0.84, 0.56, 1.0), "radius": 22.0, "offset": Vector2.ZERO},
+		],
+		"hyper_limit_lm": 20.4,
+		"planets": [
+			{"name": "Beowulf", "type": "terran", "orbit_r": 124.0, "radius": 9.4, "moons": 1, "habitable": true, "primary": true},
+			{"name": "Sigma Draconis IV", "type": "gas_giant", "orbit_r": 252.0, "radius": 13.0, "moons": 3, "habitable": false, "primary": false, "ringed": true},
+		],
+	},
+	"cerberus": {
+		"stars": [
+			{"name": "Cerberus", "spectral": "K4V", "color": Color(0.98, 0.64, 0.36, 1.0), "radius": 20.0, "offset": Vector2.ZERO},
+		],
+		"hyper_limit_lm": 18.6,
+		"planets": [
+			{"name": "Styx", "type": "rocky", "orbit_r": 88.0, "radius": 5.8, "moons": 0, "habitable": false, "primary": false},
+			{"name": "Hades", "type": "arid", "orbit_r": 154.0, "radius": 8.6, "moons": 1, "habitable": true, "primary": true},
+			{"name": "Charon", "type": "ice", "orbit_r": 246.0, "radius": 7.4, "moons": 0, "habitable": false, "primary": false},
+		],
+	},
+	"congo": {
+		"stars": [
+			{"name": "Congo", "spectral": "G1V", "color": Color(1.00, 0.92, 0.70, 1.0), "radius": 22.0, "offset": Vector2.ZERO},
+		],
+		"hyper_limit_lm": 20.0,
+		"planets": [
+			{"name": "Torch", "type": "terran", "orbit_r": 128.0, "radius": 9.0, "moons": 1, "habitable": true, "primary": true},
+			{"name": "Congo III", "type": "gas_giant", "orbit_r": 248.0, "radius": 12.2, "moons": 2, "habitable": false, "primary": false},
+		],
+	},
+	"lynx": {
+		"stars": [
+			{"name": "Lynx", "spectral": "F8V", "color": Color(0.96, 0.97, 1.00, 1.0), "radius": 24.0, "offset": Vector2.ZERO},
+		],
+		"hyper_limit_lm": 22.0,
+		"planets": [
+			{"name": "Lynx", "type": "terran", "orbit_r": 136.0, "radius": 8.8, "moons": 1, "habitable": true, "primary": true},
+			{"name": "Lynx Terminus Belt", "type": "rocky", "orbit_r": 232.0, "radius": 6.4, "moons": 0, "habitable": false, "primary": false},
+		],
+	},
+	"spindle": {
+		"stars": [
+			{"name": "Spindle", "spectral": "G2V", "color": Color(1.00, 0.92, 0.68, 1.0), "radius": 22.0, "offset": Vector2.ZERO},
+		],
+		"hyper_limit_lm": 20.5,
+		"planets": [
+			{"name": "Spindle (Talbott Capital)", "type": "terran", "orbit_r": 130.0, "radius": 9.2, "moons": 1, "habitable": true, "primary": true},
+			{"name": "Spindle IV", "type": "ice_giant", "orbit_r": 256.0, "radius": 11.0, "moons": 2, "habitable": false, "primary": false},
+		],
+	},
+	"monica": {
+		"stars": [
+			{"name": "Monica", "spectral": "G4V", "color": Color(1.00, 0.89, 0.64, 1.0), "radius": 21.0, "offset": Vector2.ZERO},
+		],
+		"hyper_limit_lm": 19.6,
+		"planets": [
+			{"name": "Monica", "type": "ocean", "orbit_r": 126.0, "radius": 8.7, "moons": 1, "habitable": true, "primary": true},
+			{"name": "Eroica Station Belt", "type": "rocky", "orbit_r": 214.0, "radius": 6.2, "moons": 0, "habitable": false, "primary": false},
+		],
+	},
+	"mesa": {
+		"stars": [
+			{"name": "Mesa", "spectral": "K1V", "color": Color(1.00, 0.78, 0.48, 1.0), "radius": 20.0, "offset": Vector2.ZERO},
+		],
+		"hyper_limit_lm": 19.0,
+		"planets": [
+			{"name": "Mesa", "type": "arid", "orbit_r": 122.0, "radius": 8.8, "moons": 1, "habitable": true, "primary": true},
+			{"name": "Mesa IV", "type": "gas_giant", "orbit_r": 242.0, "radius": 12.4, "moons": 2, "habitable": false, "primary": false},
+		],
+	},
 }
 
 
@@ -144,8 +246,10 @@ static func _get_or_build_static_geo(state, sys_id: String, sys: Dictionary) -> 
 	var hyper_limit_r := HYPER_LIMIT_RADIUS
 	var hyper_limit_lm := 18.0 + rng.randf_range(0.5, 8.2)
 
-	if CURATED_SYSTEMS.has(sys_id):
-		var cur: Dictionary = CURATED_SYSTEMS[sys_id]
+	var norm_name_key: String = sys_name.to_lower().replace("'", "").replace(" ", "_")
+	var cur_key: String = sys_id if CURATED_SYSTEMS.has(sys_id) else (norm_name_key if CURATED_SYSTEMS.has(norm_name_key) else "")
+	if cur_key != "":
+		var cur: Dictionary = CURATED_SYSTEMS[cur_key]
 		hyper_limit_lm = float(cur.get("hyper_limit_lm", 20.0))
 		for s_item in (cur.get("stars", []) as Array):
 			stars.append((s_item as Dictionary).duplicate(true))

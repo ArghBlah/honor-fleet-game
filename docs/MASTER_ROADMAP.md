@@ -1,0 +1,84 @@
+# *Honor of the Fleet* — Master Development Roadmap (Builds 268–282)
+
+*Last Updated: 2026-12-22 (Current Live Build: **Build 267** `066ed2f`)*  
+*Canonical References: `docs/HONORVERSE_LORE_BIBLE.md` · `docs/HONORVERSE_CANON_ROADMAP.md`*
+
+### Standing Architecture & Repo Rules
+- Strict GDScript 4.8 typing, tabs-only indentation, Unix LF, zero variable shadowing.
+- Zero new top-level Bureaus; zero-scroll strategic UI.
+- Locked Keith Parkinson chiaroscuro oil-on-linen `4:5` portrait pipeline (`assets/portraits/<faction>/`).
+- Never stage `.godot/`, `docs/Honor_Harrington_ePub/`, `data/rmn/daedalus_pilot.json`, or `.import`/`.uid` files.
+- Explicitly retired/dropped ideas (do not re-add): in-battle fleet resupply, Boards of Inquiry / Courts-Martial, Institutional Doctrine.
+
+---
+
+## Parallel Art Track — Phase C2 (Canon Uniform & Character Portraits)
+*Runs offline / between code builds; feeds directly into Build 273 (Phase C3).*
+- **Wave C2-A:** Remaining faction, polity, pirate, and civilian uniform templates aligned to `docs/HONORVERSE_LORE_BIBLE.md` Section 1 (RMN/RMMC, Haven PN/StateSec/RHN, Grayson blue-on-blue, Andermani gray/crimson, Silesian patchwork, Solarian gilded blue/white, Pirate combat skinsuits, Domestic Blocs).
+- **Wave C2-B:** Named canon character portraits matching verbatim book descriptions (Honor Harrington + `_scarred.webp`, White Haven, Michelle Henke, Alistair McKeon, Mark Sarnow, Aivars Terekhov, Abigail Hearns, Queen Elizabeth III, Klaus Hauptman, High Ridge, Thomas Theisman, Lester Tourville, Javier Giscard, Eloise Pritchart, Oscar Saint-Just, Cordelia Ransom, Shannon Foraker, Protector Benjamin, Wesley Matthews, Alfredo Yu, Chien-lu Anderman, Sandra Crandall, Josef Byng, Andre Warnecke, Anton Zilwicki, Victor Cachat, Albrecht Detweiler).
+
+---
+
+## Sequenced Build Roadmap
+
+### Near-Term Quick Wins & UX / QoL Wave (Builds 268–272)
+
+- **Build 268 — Phase C1: Canon 4X Galaxy, Orrery & Ship Naming Foundation** *(Recommended Next)*
+  - Expand `SHIP_NAMES` across all factions in `strategic_state.gd` with verified book registries (`HMS`, `PNS`/`RHNS`, `GNS`, `SLNS`, `ENS`, `MNS`, Pirate raiders).
+  - Replace non-canon Earth battle names in `RANDOM_FRONTIER_NAMES` with 50+ verified Honorverse star systems.
+  - Enrich Manticore Binary & Wormhole Junction orrery metadata (`system_orrery_data.gd`: Manticore/Hephaestus, Sphinx/Vulcan, Gryphon/Weyland, Unicorn Belt, Basilisk/Medusa, Trevor's Star/San Martin, Yeltsin/Grayson, Lynx/Talbott) and support all 7 canonical Junction termini in large galaxy presets.
+
+- **Build 269 — Tactical & 4X Input/Visual Polish Pack + Crew Experience Benchmark**
+  - Keep the SITS Missile Fire dialog open after pressing **Fire** (refreshing remaining tubes/salvos) until explicitly dismissed or `Esc`.
+  - Remove the inner glow halo on ships in Battle View while preserving crisp selection/target/EW indicators.
+  - Click empty space in both **4X Galaxy Map** and **SITS Battle View** to deselect current fleet/ship/system.
+  - Add a dedicated **Veteran vs. Raw** Quick Battle scenario (`scenario_data.gd`) with mirrored ships (`VETERAN`/`ELITE` vs. `RAW`/`POOR` officers & crew) to benchmark crew experience impact.
+
+- **Build 270 — 4X Multi-Fleet Selection & 3-Tier Undercrewed Indicators**
+  - Left-click-and-drag marquee box selection + `Shift+Click` additive/subtractive multi-fleet selection on the 4X Galaxy Map.
+  - 3-tier **Insufficient Ratings / Undercrewed** visual alerts: Galaxy Map amber/red `!CREW` fleet badge, Fleet Command Card / Roster `[XX% CREW]` tags, and BuShips/BuPers hull staffing badges.
+
+- **Build 271 — Expanded Ship Classifications, Custom Renaming & Commission Delivery**
+  - Expand ship class abbreviations (`DD` → `Destroyer (DD)`, `CL` → `Light Cruiser (CL)`, `SD` → `Superdreadnought (SD)`, etc.) in ship names, tooltips, and BuShips.
+  - Inline rename support for player ships and officers (persisted in saves and battle carryover).
+  - Update BuShips **"Assign To"** in Commission New Warships to list all active player fleets, automatically plotting a delivery transit on completion — with automatic fallback to a **Reserve Fleet** if the target fleet no longer exists.
+
+- **Build 272 — BuPers Veteran Recall (Custom Former-Military Officers)**
+  - Add **"Recall Veteran (Custom)"** inside the existing BuPers Recruit/Pool tab (zero new Bureau tabs): pick exact Role, Grade (`AVG`/`VETERAN`/`ELITE`), Personality, Trait, and optional Name for a premium recall fee + quarterly recall cap.
+
+---
+
+### Canon Integration & Deep 4X / SITS Wave (Builds 273–282)
+
+- **Build 273 — Phase C3: Canon Officers, Leaders & Rivalries (4X + SITS)**
+  - Wire canon COs/Admirals into `BuPersSystem` & `SpotlightChronicle` with Build 266 Standing Order affinities, canon bios, preferred flagships, and pinned C2 `portrait_id`s.
+  - Pin canon leaders to First Space Lord candidates, Domestic Blocs, Minor Polities, and Pirate Nemeses, plus book-inspired rivalry/Flashpoint arcs.
+
+- **Build 274 — Phase C4-A (Part 1): Early-War Canon Scenarios (3 Battles)**
+  - *First Battle of Basilisk* (`HMS Fearless` vs. `PNS Sirius`), *First Battle of Yeltsin* (Grayson orbital defense vs. `Thunder of God`), *Battle of Hancock Station* (Sarnow's BC ambush & sensor feint).
+
+- **Build 275 — 4X System Fortification, Orbital Defenses & Station Sprite Models**
+  - Upgradeable orbital forts, persistent system minefield postures, and fortification upkeep inside existing system/bureau views.
+  - Generate and wire painted top-down sprite models for orbital stations, forts, and supply depots so they render as real models in Battle View instead of vector shapes.
+
+- **Build 276 — Phase C4-A (Part 2): Q-Ship & Light Cruiser Canon Scenarios (2 Battles)**
+  - *The Silesian Q-Ship Trap* (`HMAMC Wayfarer` disguised merchantman vs. Warnecke's raiders) and *Battle of Monica* (`HMS Hexapuma` + light squadron vs. Monican ex-SLN battlecruisers).
+
+- **Build 277 — SITS Escort Screening & Consort Protection Orders**
+  - Assign destroyers/cruisers to actively screen a capital ship's vulnerable aspect and maintain automatic 6-hex EW Jamming Umbrella & PD overlap.
+
+- **Build 278 — Phase C4-B (Part 1): Mid/Late-War Blockbuster Scenarios (3 Battles)**
+  - *Fourth Battle of Yeltsin* (Grayson/RMN Wall + orbital forts vs. Havenite wave), *Breakout from Cerberus* (fighting withdrawal in a captured/damaged hull), *Battle of Sidemore* (outnumbered delaying action covering station evacuation).
+
+- **Build 279 — 4X Defense Industry Investment & Private Yard Charters**
+  - "Ships now vs. industrial base later": Ordnance, Spares, and Slipway upgrades on 3–5 major hubs + Private Yard Charters inside existing Bureaus (zero new top-level tabs/scrollbars).
+
+- **Build 280 — Phase C5: Canon BuRes Tech Milestones & Asymmetric Faction Flavor**
+  - Anchor BuRes breakthroughs to book milestones (Grayson Compensators, Ghost Rider Recon Drones, Keyhole/Apollo FTL FC, MDMs, Podnoughts, CLACs, Bow Walls).
+  - Add asymmetric faction flavor: Manticore Parliament budget fights & Treecat Adoption perk, Haven StateSec Commissars, Grayson Steadholder Lend-Lease, Silesian Letters of Marque.
+
+- **Build 281 — Phase C4-B (Part 2): Late-War Climax Scenarios (2 Battles) + SITS Flagship Signals**
+  - *Battle of Spindle* (MDM + Ghost Rider showcase vs. SLN Crandall) and *First Battle of Manticore* (grand multi-squadron Wall-of-Battle climax with SD(P)s & CLACs), paired with SITS Flagship Signals (coordinated turn-together, synchronized broadside rolls, emergency disengage).
+
+- **Build 282 — Phase C6: Historical 4X Campaign Start Bookmarks**
+  - Optional New Campaign era presets: **1900 PD** (*The Basilisk Crisis*), **1905 PD** (*First Havenite War*, default), **1919 PD** (*Operation Thunderbolt*), and **1921 PD** (*The Solarian Crisis*).
