@@ -297,7 +297,9 @@ func _render_naval_history() -> void:
 	var ch_v := SpotlightChronicleType.ensure_chronicle(state)
 	var cast_v: Dictionary = ch_v.get("cast", {})
 	var nems_v: Array = ch_v.get("nemeses", [])
-	if not cast_v.is_empty() or not nems_v.is_empty():
+	var wl_v: Dictionary = ch_v.get("war_ledger", {})
+	var wl_fought_v: int = int(wl_v.get("battles_fought", 0))
+	if not cast_v.is_empty() or not nems_v.is_empty() or wl_fought_v > 0:
 		var ch_pc := PanelContainer.new()
 		var ch_sb := StyleBoxFlat.new()
 		ch_sb.bg_color = Color(0.06, 0.10, 0.17, 0.94)
@@ -314,13 +316,14 @@ func _render_naval_history() -> void:
 		ch_vb.add_child(ch_hdr)
 		var ch_title := Label.new()
 		ch_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		ch_title.text = "ADMIRALTY SERVICE CHRONICLE (%d SPOTLIGHT OFFICERS · %d NEMESES)" % [cast_v.size(), nems_v.size()]
+		var rec_sfx: String = (" · %dW-%dL" % [int(wl_v.get("victories", 0)), int(wl_v.get("defeats", 0))]) if wl_fought_v > 0 else ""
+		ch_title.text = "ADMIRALTY SERVICE CHRONICLE (%d SPOTLIGHT OFFICERS · %d NEMESES%s)" % [cast_v.size(), nems_v.size(), rec_sfx]
 		ch_title.add_theme_font_size_override("font_size", 12)
 		ch_title.add_theme_color_override("font_color", Color(1.0, 0.86, 0.42))
 		ch_hdr.add_child(ch_title)
 		var copy_btn := Button.new()
 		copy_btn.text = "Copy Chronicle"
-		copy_btn.tooltip_text = "Copy the formatted Service Chronicle & Nemesis Dossier to clipboard."
+		copy_btn.tooltip_text = "Copy the formatted Service Chronicle, War Ledger & Nemesis Dossier to clipboard."
 		copy_btn.add_theme_color_override("font_color", Color(0.55, 0.92, 1.0))
 		copy_btn.pressed.connect(func() -> void:
 			DisplayServer.clipboard_set(SpotlightChronicleType.build_shareable_chronicle_text(state))
@@ -328,6 +331,10 @@ func _render_naval_history() -> void:
 		)
 		ch_hdr.add_child(copy_btn)
 		var clines := PackedStringArray()
+		var wl_v_bb: String = SpotlightChronicleType.format_war_ledger_bbcode(state, 8)
+		if wl_v_bb != "":
+			clines.append(wl_v_bb)
+			clines.append("")
 		for oid_v in cast_v.keys():
 			var rv: Dictionary = cast_v[oid_v]
 			var tlv: Array = rv.get("timeline", [])

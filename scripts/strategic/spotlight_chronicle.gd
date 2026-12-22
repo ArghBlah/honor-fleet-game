@@ -231,6 +231,19 @@ static func ensure_chronicle(state) -> Dictionary:
 	ch["next_galactic_event_id"] = maxi(1, int(ch.get("next_galactic_event_id", 1)))
 	if typeof(ch.get("galactic_history", null)) != TYPE_ARRAY:
 		ch["galactic_history"] = []
+	if typeof(ch.get("war_ledger", null)) != TYPE_DICTIONARY:
+		ch["war_ledger"] = {}
+	var wl: Dictionary = ch["war_ledger"]
+	wl["battles_fought"] = maxi(0, int(wl.get("battles_fought", 0)))
+	wl["victories"] = maxi(0, int(wl.get("victories", 0)))
+	wl["defeats"] = maxi(0, int(wl.get("defeats", 0)))
+	wl["friendly_ships_lost"] = maxi(0, int(wl.get("friendly_ships_lost", 0)))
+	wl["hostile_ships_destroyed"] = maxi(0, int(wl.get("hostile_ships_destroyed", 0)))
+	wl["prizes_captured"] = maxi(0, int(wl.get("prizes_captured", 0)))
+	if typeof(wl.get("by_faction", null)) != TYPE_DICTIONARY:
+		wl["by_faction"] = {}
+	if typeof(wl.get("battles", null)) != TYPE_ARRAY:
+		wl["battles"] = []
 	if (ch["nemeses"] as Array).is_empty():
 		_seed_nemeses(state, ch)
 	return ch
@@ -661,13 +674,56 @@ static func on_officer_promoted_elite(state, off: Dictionary, ship_name: String)
 	promote_to_spotlight(state, off, "CO", "Promoted to ELITE Command Grade", ship_name, "", false)
 
 
-static func on_battle_resolved(state, sys_name: String, hostile_faction: String, won: bool, survived_ships: Array, hero_low_hull_ships: Array) -> void:
+static func on_battle_resolved(state, sys_name: String, hostile_faction: String, won: bool, survived_ships: Array, hero_low_hull_ships: Array, battle_meta: Dictionary = {}) -> void:
 	if state == null:
 		return
 	var ch := ensure_chronicle(state)
 	var cast: Dictionary = ch["cast"]
 	var nems: Array = ch["nemeses"]
 	var outcome_lbl := "Victory" if won else "Hard-Fought Action"
+
+	# Build 258: Record engagement in persistent 4X Campaign War Ledger & Battle History.
+	var wl: Dictionary = ch["war_ledger"]
+	var p_lost_n: int = maxi(0, int(battle_meta.get("p_lost", 0)))
+	var h_lost_n: int = maxi(0, int(battle_meta.get("h_lost", 0)))
+	var prizes_n: int = maxi(0, int(battle_meta.get("prizes", 0)))
+	var mode_s: String = str(battle_meta.get("mode", "Tactical"))
+	var flag_s: String = str(battle_meta.get("flagship", ""))
+	if flag_s == "" and not survived_ships.is_empty() and typeof(survived_ships[0]) == TYPE_DICTIONARY:
+		flag_s = str((survived_ships[0] as Dictionary).get("name", ""))
+	wl["battles_fought"] = int(wl.get("battles_fought", 0)) + 1
+	if won:
+		wl["victories"] = int(wl.get("victories", 0)) + 1
+	else:
+		wl["defeats"] = int(wl.get("defeats", 0)) + 1
+	wl["friendly_ships_lost"] = int(wl.get("friendly_ships_lost", 0)) + p_lost_n
+	wl["hostile_ships_destroyed"] = int(wl.get("hostile_ships_destroyed", 0)) + h_lost_n
+	wl["prizes_captured"] = int(wl.get("prizes_captured", 0)) + prizes_n
+	var hf_key: String = hostile_faction.strip_edges().to_lower()
+	if hf_key == "":
+		hf_key = "unknown"
+	var by_fac: Dictionary = wl["by_faction"]
+	var frow: Dictionary = by_fac.get(hf_key, {"wins": 0, "losses": 0, "f_lost": 0, "h_lost": 0, "prizes": 0})
+	frow["wins"] = int(frow.get("wins", 0)) + (1 if won else 0)
+	frow["losses"] = int(frow.get("losses", 0)) + (0 if won else 1)
+	frow["f_lost"] = int(frow.get("f_lost", 0)) + p_lost_n
+	frow["h_lost"] = int(frow.get("h_lost", 0)) + h_lost_n
+	frow["prizes"] = int(frow.get("prizes", 0)) + prizes_n
+	by_fac[hf_key] = frow
+	var b_list: Array = wl["battles"]
+	b_list.append({
+		"date": _date_str(state),
+		"system": sys_name,
+		"hostile_faction": hf_key,
+		"won": won,
+		"mode": mode_s,
+		"p_lost": p_lost_n,
+		"h_lost": h_lost_n,
+		"prizes": prizes_n,
+		"flagship": flag_s,
+	})
+	if b_list.size() > 40:
+		b_list.remove_at(0)
 
 	# 1. Promote <30% hull survivors into Spotlight Cast (within cap)
 	for hs_item in hero_low_hull_ships:
@@ -943,4 +999,73 @@ static func build_shareable_chronicle_text(state) -> String:
 				continue
 			var gd: Dictionary = gh_item
 			lines.append("- [%s] %s (%s) — %s" % [str(gd.get("date", "")), str(gd.get("title", "Event")), str(gd.get("system_name", "Frontier")), str(gd.get("ending", ""))])
+	var wl: Dictionary = ch.get("war_ledger", {})
+	var fought: int = int(wl.get("battles_fought", 0))
+	if fought > 0:
+		var w_n: int = int(wl.get("victories", 0))
+		var l_n: int = int(wl.get("defeats", 0))
+		var wpct: int = roundi(100.0 * float(w_n) / maxf(1.0, float(fought)))
+		lines.append("\n[CAMPAIGN WAR LEDGER]")
+		lines.append("Record: %dW-%dL (%d%%) | Friendly Lost: %d | Hostiles Destroyed: %d | Prizes Captured: %d" % [
+			w_n, l_n, wpct, int(wl.get("friendly_ships_lost", 0)), int(wl.get("hostile_ships_destroyed", 0)), int(wl.get("prizes_captured", 0))])
+		var by_fac: Dictionary = wl.get("by_faction", {})
+		for fk in by_fac.keys():
+			var fr: Dictionary = by_fac[fk]
+			lines.append("  vs %s: %dW-%dL (Lost %d / Sunk %d / Prizes %d)" % [
+				str(fk).to_upper(), int(fr.get("wins", 0)), int(fr.get("losses", 0)),
+				int(fr.get("f_lost", 0)), int(fr.get("h_lost", 0)), int(fr.get("prizes", 0))])
+		var b_arr: Array = wl.get("battles", [])
+		if not b_arr.is_empty():
+			lines.append("\n[BATTLE HISTORY]")
+			for bi in range(b_arr.size() - 1, -1, -1):
+				var bd: Dictionary = b_arr[bi]
+				var res_s: String = "VICTORY" if bool(bd.get("won", false)) else "DEFEAT"
+				var pz_s: String = " · %d prize%s" % [int(bd.get("prizes", 0)), "" if int(bd.get("prizes", 0)) == 1 else "s"] if int(bd.get("prizes", 0)) > 0 else ""
+				lines.append("- [%s] %s vs %s (%s) — %s | Lost %d / Sunk %d%s" % [
+					str(bd.get("date", "")), str(bd.get("system", "?")), str(bd.get("hostile_faction", "?")).to_upper(),
+					str(bd.get("mode", "Tactical")), res_s, int(bd.get("p_lost", 0)), int(bd.get("h_lost", 0)), pz_s])
+	return "\n".join(lines)
+
+
+# Build 258: Compact BBCode War Ledger & Recent Battle History for BuPers Chronicle Drawer & Victory Modal.
+static func format_war_ledger_bbcode(state, max_battles: int = 8) -> String:
+	if state == null:
+		return ""
+	var ch: Dictionary = ensure_chronicle(state)
+	var wl: Dictionary = ch.get("war_ledger", {})
+	var fought: int = int(wl.get("battles_fought", 0))
+	if fought <= 0:
+		return ""
+	var w_n: int = int(wl.get("victories", 0))
+	var l_n: int = int(wl.get("defeats", 0))
+	var wpct: int = roundi(100.0 * float(w_n) / maxf(1.0, float(fought)))
+	var lines: PackedStringArray = PackedStringArray()
+	lines.append("[color=#7ee0ff][b]CAMPAIGN WAR LEDGER[/b][/color]  [color=#ffe680]%dW-%dL (%d%%)[/color]  ·  Lost [color=#ff8a7a]%d[/color]  ·  Destroyed [color=#7ff2a6]%d[/color]  ·  Prizes [color=#ffd966]%d[/color]" % [
+		w_n, l_n, wpct, int(wl.get("friendly_ships_lost", 0)), int(wl.get("hostile_ships_destroyed", 0)), int(wl.get("prizes_captured", 0))])
+	var by_fac: Dictionary = wl.get("by_faction", {})
+	var fparts: PackedStringArray = PackedStringArray()
+	for fk in by_fac.keys():
+		var fr: Dictionary = by_fac[fk]
+		fparts.append("%s %dW-%dL (Sunk %d / Lost %d)" % [
+			str(fk).to_upper(), int(fr.get("wins", 0)), int(fr.get("losses", 0)),
+			int(fr.get("h_lost", 0)), int(fr.get("f_lost", 0))])
+	if not fparts.is_empty():
+		lines.append("[color=#9eb6cc]By Theater: %s[/color]" % "  |  ".join(fparts))
+	var b_arr: Array = wl.get("battles", [])
+	var shown: int = 0
+	for bi in range(b_arr.size() - 1, -1, -1):
+		if shown >= max_battles:
+			break
+		var bd: Dictionary = b_arr[bi]
+		var won_b: bool = bool(bd.get("won", false))
+		var col_s: String = "#7ff2a6" if won_b else "#ff8a7a"
+		var res_s: String = "WIN" if won_b else "LOSS"
+		var pz_n: int = int(bd.get("prizes", 0))
+		var pz_s: String = " · [color=#ffd966]+%d prize%s[/color]" % [pz_n, "" if pz_n == 1 else "s"] if pz_n > 0 else ""
+		var flg_s: String = " · Flag: %s" % str(bd.get("flagship", "")) if str(bd.get("flagship", "")) != "" else ""
+		lines.append("• [color=%s][b]%s[/b][/color] [color=#84a2bc][%s][/color] %s vs %s (%s) — Sunk %d / Lost %d%s%s" % [
+			col_s, res_s, str(bd.get("date", "")), str(bd.get("system", "?")),
+			str(bd.get("hostile_faction", "?")).to_upper(), str(bd.get("mode", "Tactical")),
+			int(bd.get("h_lost", 0)), int(bd.get("p_lost", 0)), pz_s, flg_s])
+		shown += 1
 	return "\n".join(lines)

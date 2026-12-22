@@ -348,6 +348,10 @@ func _co_card_data(sh: Dictionary) -> Dictionary:
 	tip_lines.append("Personality: %s — %s" % [pname, blurb])
 	var aura_prof: Dictionary = OfficerPersonalityType.flagship_aura_profile(pname_id)
 	tip_lines.append("Flagship Aura (within %d hx): %s (%s)" % [int(OfficerPersonalityType.FLAGSHIP_AURA_RANGE), str(aura_prof.get("name", "Steady Hand")), str(aura_prof.get("short", ""))])
+	if OfficerPersonalityType.can_trigger_command_moment(cap):
+		tip_lines.append("Command Moments: Unlocked (Veteran/Elite CO — Rally, Surge, Second Wind)")
+	else:
+		tip_lines.append("Command Moments: Locked (requires Veteran/Elite CO or 3+ battles)")
 	if is_rare:
 		tip_lines.append("Rarity: %s" % str(rchar.get("rarity", "Rare")))
 		tip_lines.append("Perk: %s" % str(rchar.get("perk", "")))

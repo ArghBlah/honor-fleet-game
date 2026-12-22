@@ -233,7 +233,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "257"
+const BUILD_LABEL := "258"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -1879,6 +1879,8 @@ func _trigger_command_moment(s: Dictionary, moment_id: String, ctx: Dictionary =
 	if moment_id != "command_flagship_lost" and bool(used.get(moment_id, false)):
 		return false
 	var cap: Dictionary = s.get("captain", {}) if typeof(s.get("captain", {})) == TYPE_DICTIONARY else {}
+	if moment_id != "command_flagship_lost" and not OfficerPersonalityType.can_trigger_command_moment(cap):
+		return false
 	var pers: String = str(cap.get("personality", "steady"))
 	var prof: Dictionary = OfficerPersonalityType.command_moment_profile(moment_id, pers)
 	if prof.is_empty():

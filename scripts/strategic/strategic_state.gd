@@ -2344,7 +2344,14 @@ func auto_resolve_pending() -> Dictionary:
 			auto_surv_ships.append(sd_s)
 			if float(sd_s.get("hull_pct", 100.0)) < 30.0:
 				auto_hero_ships.append(sd_s)
-	SpotlightChronicleType.on_battle_resolved(self, str(enc["system_name"]), hf_fac, won, auto_surv_ships, auto_hero_ships)
+	var auto_flag_name: String = str((auto_surv_ships[0] as Dictionary).get("name", "")) if not auto_surv_ships.is_empty() else ""
+	SpotlightChronicleType.on_battle_resolved(self, str(enc["system_name"]), hf_fac, won, auto_surv_ships, auto_hero_ships, {
+		"mode": "Auto",
+		"p_lost": p_lost.size(),
+		"h_lost": h_lost.size(),
+		"prizes": 0,
+		"flagship": auto_flag_name,
+	})
 	var appr_delta := float(emp.get("approval", 60.0)) - prev_appr
 	var outcome_txt := "VICTORY" if won else "DEFEAT"
 	var summary := "Battle of %s (Auto-Resolve): %s! Friendly lost %d, Enemy lost %d.%s (Gov Approval %+.0f%%)." % [
@@ -2589,7 +2596,14 @@ func apply_tactical_result(enc: Dictionary, result: Dictionary) -> String:
 				tac_surv_ships.append(sd_c)
 				if float(sd_c.get("hull_pct", 100.0)) < 30.0:
 					tac_hero_ships.append(sd_c)
-	SpotlightChronicleType.on_battle_resolved(self, str(enc_d.get("system_name", "?")), hf_fac2, won, tac_surv_ships, tac_hero_ships)
+	var tac_flag_name: String = str((tac_surv_ships[0] as Dictionary).get("name", "")) if not tac_surv_ships.is_empty() else ""
+	SpotlightChronicleType.on_battle_resolved(self, str(enc_d.get("system_name", "?")), hf_fac2, won, tac_surv_ships, tac_hero_ships, {
+		"mode": "Tactical",
+		"p_lost": p_lost,
+		"h_lost": h_lost,
+		"prizes": captured_prizes.size(),
+		"flagship": tac_flag_name,
+	})
 	var appr_delta := float(emp.get("approval", 60.0)) - prev_appr
 	var wipe_note := ""
 	if not wiped_names.is_empty():

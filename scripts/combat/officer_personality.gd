@@ -187,6 +187,25 @@ static func flagship_aura_profile(personality: String) -> Dictionary:
 	return (FLAGSHIP_AURAS[key] as Dictionary).duplicate()
 
 
+# Build 258: Mid-battle Command Moments are reserved for senior / seasoned COs
+# (VETERAN or ELITE grade, named Rare COs, Spotlight officers, or 3+ battles), and require an active CO.
+static func can_trigger_command_moment(cap: Dictionary) -> bool:
+	if cap.is_empty():
+		return false
+	if str(cap.get("casualty", "")) != "":
+		return false
+	var grade: String = str(cap.get("grade", "")).strip_edges().to_upper()
+	if grade == "VETERAN" or grade == "ELITE":
+		return true
+	if str(cap.get("character_id", "")).strip_edges() != "":
+		return true
+	if bool(cap.get("is_spotlight", false)):
+		return true
+	if int(cap.get("battles", 0)) >= 3:
+		return true
+	return false
+
+
 static func command_moment_profile(moment_id: String, personality: String) -> Dictionary:
 	var p: String = personality.strip_edges().to_lower()
 	if not PERSONALITIES.has(p):

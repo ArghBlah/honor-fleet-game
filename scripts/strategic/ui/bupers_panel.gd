@@ -195,7 +195,7 @@ func _build_ui() -> void:
 	_spotlight_toggle_btn = Button.new()
 	_spotlight_toggle_btn.text = "★ Spotlight Cast & Nemeses"
 	_spotlight_toggle_btn.add_theme_color_override("font_color", Color(1.0, 0.88, 0.42))
-	_spotlight_toggle_btn.tooltip_text = "View your Spotlight Officers (ties & career timeline) and recurring Enemy/Pirate Nemeses."
+	_spotlight_toggle_btn.tooltip_text = "View your Campaign War Ledger & Battle History, Spotlight Officers (ties & career timeline), and recurring Enemy/Pirate Nemeses."
 	_spotlight_toggle_btn.pressed.connect(func() -> void:
 		_spotlight_open = not _spotlight_open
 		if _spotlight_panel != null:
@@ -408,9 +408,14 @@ func refresh(st: StrategicStateType) -> void:
 		header_pills_box.add_child(CicWidgetsType.make_stat_pill("credits", "Academy: %d Cr/yr" % int(payroll["academy_cr"]), Color(1.0, 0.86, 0.44), "Annual Naval Academy funding tier cost."))
 	if _spotlight_toggle_btn != null:
 		SpotlightChronicleType.sync_cast_from_state(state)
-		var ch_bp := SpotlightChronicleType.ensure_chronicle(state)
-		var cast_cnt := (ch_bp.get("cast", {}) as Dictionary).size()
-		_spotlight_toggle_btn.text = ("▼ " if _spotlight_open else "★ ") + "Spotlight (%d/%d) & Nemeses" % [cast_cnt, SpotlightChronicleType.MAX_SPOTLIGHT_CAST]
+		var ch_bp: Dictionary = SpotlightChronicleType.ensure_chronicle(state)
+		var cast_cnt: int = (ch_bp.get("cast", {}) as Dictionary).size()
+		var wl_bp: Dictionary = ch_bp.get("war_ledger", {})
+		var wl_fought: int = int(wl_bp.get("battles_fought", 0))
+		if wl_fought > 0:
+			_spotlight_toggle_btn.text = ("▼ " if _spotlight_open else "★ ") + "Spotlight (%d/%d) · War Ledger (%dW-%dL)" % [cast_cnt, SpotlightChronicleType.MAX_SPOTLIGHT_CAST, int(wl_bp.get("victories", 0)), int(wl_bp.get("defeats", 0))]
+		else:
+			_spotlight_toggle_btn.text = ("▼ " if _spotlight_open else "★ ") + "Spotlight (%d/%d) & Nemeses" % [cast_cnt, SpotlightChronicleType.MAX_SPOTLIGHT_CAST]
 		if _spotlight_open:
 			_refresh_spotlight_drawer()
 	if fsl_lbl != null:
@@ -1224,10 +1229,19 @@ func _refresh_spotlight_drawer() -> void:
 		return
 	var ch := SpotlightChronicleType.ensure_chronicle(state)
 	var cast: Dictionary = ch.get("cast", {})
+	var wl_bp: Dictionary = ch.get("war_ledger", {})
+	var wl_fought: int = int(wl_bp.get("battles_fought", 0))
 	if _spotlight_toggle_btn != null:
-		_spotlight_toggle_btn.text = ("▼ " if _spotlight_open else "★ ") + "Spotlight (%d/%d) & Nemeses" % [cast.size(), SpotlightChronicleType.MAX_SPOTLIGHT_CAST]
+		if wl_fought > 0:
+			_spotlight_toggle_btn.text = ("▼ " if _spotlight_open else "★ ") + "Spotlight (%d/%d) · War Ledger (%dW-%dL)" % [cast.size(), SpotlightChronicleType.MAX_SPOTLIGHT_CAST, int(wl_bp.get("victories", 0)), int(wl_bp.get("defeats", 0))]
+		else:
+			_spotlight_toggle_btn.text = ("▼ " if _spotlight_open else "★ ") + "Spotlight (%d/%d) & Nemeses" % [cast.size(), SpotlightChronicleType.MAX_SPOTLIGHT_CAST]
 	var nems: Array = ch.get("nemeses", [])
 	var lines := PackedStringArray()
+	var wl_bb: String = SpotlightChronicleType.format_war_ledger_bbcode(state, 6)
+	if wl_bb != "":
+		lines.append(wl_bb)
+		lines.append("")
 	lines.append("[color=#ffd966][b]SPOTLIGHT CAST (%d / %d)[/b][/color]  [color=#8aa4bc](Earned via Flag Rank, Rare Commission, ELITE grade, or <30%% hull survival)[/color]" % [cast.size(), SpotlightChronicleType.MAX_SPOTLIGHT_CAST])
 	for oid in cast.keys():
 		var rec: Dictionary = cast[oid]
