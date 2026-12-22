@@ -1,6 +1,6 @@
 # *Honor of the Fleet* — Master Development Roadmap (Builds 268–282)
 
-*Last Updated: 2026-12-22 (Current Live Build: **Build 279**)*  
+*Last Updated: 2026-12-22 (Current Live Build: **Build 280**)*  
 *Canonical References: `docs/HONORVERSE_LORE_BIBLE.md` · `docs/HONORVERSE_CANON_ROADMAP.md`*
 
 ### Standing Architecture & Repo Rules
@@ -75,7 +75,7 @@
   - Anchor BuRes breakthroughs to book milestones (Grayson High-G Inertial Compensators, Bow Walls & Layered Sidewall Harmonics, Ghost Rider Recon Drones, Apollo / Keyhole FTL Fire-Control, Multi-Drive Missiles, Podnoughts `SD(P)`/`DD(P)`, and CLACs / Shrike & Ferret LACs).
   - Add asymmetric faction flavor inside existing Bureaus: Manticore Parliamentary War Footing Act & rare Treecat Bond CO trait, Haven StateSec Commissars, Grayson Steadholder Lend-Lease (High-G Compensator RP + tactical accel), and Silesian Privateer Letters of Marque.
 
-- **Build 280 — Phase C4-B (Part 2): Late-War Climax Scenarios (2 Battles) + SITS Flagship Signals**
+- **Build 280 — Phase C4-B (Part 2): Late-War Climax Scenarios (2 Battles) + SITS Flagship Signals** *(Completed — Build 280)*
   - *Battle of Spindle* (MDM + Ghost Rider showcase vs. SLN Crandall) and *First Battle of Manticore* (grand multi-squadron Wall-of-Battle climax with SD(P)s & CLACs), paired with SITS Flagship Signals (coordinated turn-together, synchronized broadside rolls, emergency disengage).
 
 - **Build 281 — Phase C6: Historical 4X Campaign Start Bookmarks**

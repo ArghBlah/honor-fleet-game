@@ -10,6 +10,7 @@ const SilentRunningType = preload("res://scripts/combat/silent_running.gd")
 const StealthType = preload("res://scripts/combat/stealth.gd")   # Build 89
 const MissileTypesType = preload("res://scripts/combat/missile_types.gd") # Build 115
 const EngineeringOpsType = preload("res://scripts/combat/engineering_ops.gd")
+const FlagshipSignalsType = preload("res://scripts/combat/flagship_signals.gd")
 
 const EMENU_ENGAGE := 1
 const EMENU_STANDOFF := 2
@@ -34,6 +35,7 @@ var _screen_consort_ids: Array[String] = []
 var cm_sub: PopupMenu
 var alert_sub: PopupMenu
 var eng_sub: PopupMenu
+var signal_sub: PopupMenu
 
 
 func _init(host: Control) -> void:
@@ -67,6 +69,7 @@ func _build_ship_menu() -> void:
 	cm_sub = _make_submenu("CmSub")
 	alert_sub = _make_submenu("AlertSub")
 	eng_sub = _make_submenu("EngSub")
+	signal_sub = _make_submenu("FlagshipSignalSub")
 
 
 func _open_ship_menu(key: String, at: Vector2) -> void:
@@ -90,6 +93,7 @@ func _open_ship_menu(key: String, at: Vector2) -> void:
 	cm_sub.clear()
 	alert_sub.clear()
 	eng_sub.clear()
+	signal_sub.clear()
 
 	g.ship_menu.add_separator("%s%s" % [active["name"], group_note])
 	var has_wps: bool = false
@@ -104,6 +108,14 @@ func _open_ship_menu(key: String, at: Vector2) -> void:
 	else:
 		g.ship_menu.add_item("Cancel move orders", g.MENU_CANCEL_MOVE)
 	g.ship_menu.add_icon_item(g._icon("broadside"), "Broadside to the enemy", g.MENU_BROADSIDE)
+
+	# Build 280: SITS Flagship Signals submenu — coordinated fleet-wide orders.
+	var sig_rcpts: Array = FlagshipSignalsType.signal_recipients(g)
+	for si in range(FlagshipSignalsType.SIGNAL_ORDER.size()):
+		var sid_k: String = str(FlagshipSignalsType.SIGNAL_ORDER[si])
+		var sdef: Dictionary = FlagshipSignalsType.SIGNAL_DEFS[sid_k]
+		signal_sub.add_icon_item(g._icon(str(sdef.get("icon", "broadside"))), str(sdef["label"]), g.MENU_FLAGSHIP_SIGNAL + si)
+	g.ship_menu.add_submenu_node_item("Flagship signals (%d ships)" % sig_rcpts.size(), signal_sub)
 
 	# Build 91: submenus keep the main menu compact (~9 rows) while showing current choices at a glance.
 	g.ship_menu.add_separator("Ship & formation")
@@ -431,6 +443,10 @@ func _on_ship_menu(id: int) -> void:
 		g._toggle_drive_priority()
 	elif id == g.MENU_ENG_OVERTHRUST:
 		g._toggle_overthrust()
+	elif id >= g.MENU_FLAGSHIP_SIGNAL:
+		var sig_idx: int = id - g.MENU_FLAGSHIP_SIGNAL
+		if sig_idx >= 0 and sig_idx < FlagshipSignalsType.SIGNAL_ORDER.size():
+			g._issue_flagship_signal(str(FlagshipSignalsType.SIGNAL_ORDER[sig_idx]))
 	elif id >= g.MENU_SCREEN_CONSORT:
 		var c_idx: int = id - g.MENU_SCREEN_CONSORT
 		if c_idx >= 0 and c_idx < _screen_consort_ids.size():

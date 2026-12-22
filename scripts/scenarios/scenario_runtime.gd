@@ -247,6 +247,23 @@ func apply_after_fleet_build() -> void:
 	_apply_side_overrides(g.friendlies, overrides.get("friendly", []))
 	_apply_side_overrides(g.hostiles, overrides.get("hostile", []))
 
+	# Build 280: Apply optional scenario side_tech packages (e.g. Apollo FTL FC, Ghost Rider, MDM endurance, CLACs).
+	var side_tech: Dictionary = active.get("side_tech", {}) as Dictionary
+	for tech_side in ["friendly", "hostile"]:
+		var t_pkg: Dictionary = side_tech.get(tech_side, {}) as Dictionary
+		if t_pkg.is_empty():
+			continue
+		var s_arr: Array = g.friendlies if tech_side == "friendly" else g.hostiles
+		for sh_t in s_arr:
+			var sd: Dictionary = sh_t
+			var cur_t: Dictionary = sd.get("strategic_tech", {}) as Dictionary
+			var merged_t: Dictionary = cur_t.duplicate()
+			for tk in t_pkg.keys():
+				merged_t[tk] = t_pkg[tk]
+			sd["strategic_tech"] = merged_t
+			if t_pkg.has("accel_mult"):
+				sd["max_accel"] = float(sd.get("max_accel", 1.0)) * float(t_pkg["accel_mult"])
+
 	# Apply named enemy commander for Duel objectives.
 	for obj in objectives:
 		if str(obj["kind"]) == "duel_commander" and not g.hostiles.is_empty():

@@ -20,6 +20,7 @@ const SalvoCardType = preload("res://scripts/ui/salvo_card.gd")
 const FloatingPanelType = preload("res://scripts/ui/floating_panel.gd")   # Build 79: movable, resizable HUD panels
 const ContactManagerType = preload("res://scripts/sensors/contact_manager.gd")
 const FleetCommanderType = preload("res://scripts/combat/fleet_commander.gd")
+const FlagshipSignalsType = preload("res://scripts/combat/flagship_signals.gd")
 const FormationPlannerType = preload("res://scripts/combat/formation_planner.gd")
 const DefenseResolverType = preload("res://scripts/combat/defense_resolver.gd")
 const LightSpeedType = preload("res://scripts/combat/light_speed.gd")
@@ -233,7 +234,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "279"
+const BUILD_LABEL := "280"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -2192,6 +2193,7 @@ const MENU_STANDING_ORDER := 900 # Build 96: + 0 none, 1 engage, 2 screen, 3 sta
 const MENU_ENG_OVERTHRUST := 950 # Build 99: Engineer Emergency Overthrust
 const MENU_ENG_DRIVE_PRIO := 951 # Build 99: Engineer Priority Impeller Repair
 const MENU_SCREEN_CONSORT := 1000 # Build 277: Assign friendly escort to screen a specific consort
+const MENU_FLAGSHIP_SIGNAL := 1100 # Build 280: Coordinated SITS Flagship Signals
 
 
 func _steer_destinations(lookup: Dictionary, live: bool, anchors: Dictionary) -> void:
@@ -6298,6 +6300,13 @@ func _assign_consort_screen(consort_id: String) -> void:
 	_log("[color=#74f0d0]%s assigned to screen %s (2.4 hx threat-aspect station, PD overlap & auto 6 hx EW Jamming Umbrella).[/color]" % [_ship_names(assigned), consort_name])
 	_update_status()
 	queue_redraw()
+
+
+# Build 280: Dispatch a coordinated SITS Flagship Signal across the selected group or entire friendly fleet.
+func _issue_flagship_signal(signal_id: String) -> void:
+	if FlagshipSignalsType.execute_signal(self, signal_id):
+		_update_status()
+		queue_redraw()
 
 
 # Build 96: unified auto-defense wedge roll logic shared by AI ships and player ships with an auto-wedge posture.
