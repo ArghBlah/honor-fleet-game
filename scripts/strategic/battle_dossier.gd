@@ -301,7 +301,7 @@ static func _compute_intel_score(state, enc: Dictionary, truth: Dictionary) -> D
 	var score: int = 4 if is_ambushed else 14
 	var sources: Array = []
 
-	var sig_lv: int = OniSystemType.capability_level(state, pf)
+	var sig_lv: int = OniSystemType.capability_level(state, "sigint")
 	if sig_lv > 0:
 		var sig_pts: int = 14 * sig_lv
 		score += sig_pts
@@ -316,6 +316,10 @@ static func _compute_intel_score(state, enc: Dictionary, truth: Dictionary) -> D
 	if FogOfWarType.has_active_intercept(state, pf, sys_id, h_fac):
 		score += 32
 		sources.append("Traffic Intercept (+32)")
+
+	if OniSystemType.has_recon_beacon(state, pf, sys_id):
+		score += 20
+		sources.append("ONI Recon Beacon (+20)")
 
 	var net_tier: int = int(sys_d.get("sensor_net_tier", 0))
 	if str(sys_d.get("owner", "")) == pf and SensorNetSystemType.effective_sat_count(sys_d) > 0 and not SensorNetSystemType.is_system_fouled_for(sys_d, h_fac):

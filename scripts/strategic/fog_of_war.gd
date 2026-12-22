@@ -191,7 +191,24 @@ static func system_visibility(state, viewer_faction: String, sys_id: String) -> 
 	if SensorNetSystemType.has_traffic_tap(sys, viewer_faction):
 		return {"visible": true, "level": "hack_tap", "reason": "hack_tap", "label": "Sensor Traffic Tap", "fouled": false}
 
+	# 7. Build 264: Covert ONI Stealth Recon Beacon deployed in neutral/border system
+	if _has_oni_recon_beacon(state, viewer_faction, sys_id):
+		return {"visible": true, "level": "recon_beacon", "reason": "recon_beacon", "label": "ONI Recon Beacon", "fouled": false}
+
 	return {"visible": false, "level": "dark", "reason": "dark", "label": "No Intel", "fouled": false}
+
+
+static func _has_oni_recon_beacon(state, viewer_faction: String, sys_id: String) -> bool:
+	if state == null or sys_id == "" or typeof(state.oni) != TYPE_DICTIONARY:
+		return false
+	var raw_b: Variant = (state.oni as Dictionary).get("recon_beacons", {})
+	if typeof(raw_b) != TYPE_DICTIONARY:
+		return false
+	var bdict: Dictionary = raw_b as Dictionary
+	if not bdict.has(sys_id):
+		return false
+	var rec: Dictionary = bdict[sys_id] as Dictionary
+	return str(rec.get("faction", "")) == viewer_faction
 
 
 static func is_entity_detected_in_system(state, viewer_faction: String, sys_id: String, entity_pos: Vector2, entity_faction: String, orrery: Dictionary = {}, sim_time: float = 0.0, entity_stealth_mult: float = 1.0) -> bool:
@@ -284,6 +301,10 @@ static func is_entity_detected_in_system(state, viewer_faction: String, sys_id: 
 					return true
 		else:
 			return true
+
+	# Build 264: Covert ONI Recon Beacon monitors non-stealthed in-system traffic
+	if _has_oni_recon_beacon(state, viewer_faction, sys_id) and s_mult >= 0.70:
+		return true
 
 	return false
 

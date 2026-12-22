@@ -20,9 +20,19 @@ var active_mode := "dossiers" # "dossiers" | "ops" | "upgrades" | "pirate"
 
 var mode_dos_btn: Button
 var mode_ops_btn: Button
+var mode_rec_btn: Button
 var mode_upg_btn: Button
 var mode_pir_btn: Button
 var telemetry_pills_box: HBoxContainer
+var rec_root: VBoxContainer
+var rec_sys_opt: OptionButton
+var rec_deploy_btn: Button
+var rec_info_lbl: Label
+var rec_beacon_pager: CicPagedListType
+var rec_beacon_box: VBoxContainer
+var rec_sight_pager: CicPagedListType
+var rec_sight_box: VBoxContainer
+var _rec_sys_ids: Array = []
 var upg_root: VBoxContainer
 var upg_pager: CicPagedListType
 var upg_box: Container
@@ -109,6 +119,16 @@ func _build_ui() -> void:
 			refresh(state)
 	)
 	top.add_child(mode_ops_btn)
+	mode_rec_btn = Button.new()
+	mode_rec_btn.text = "Recon Network"
+	mode_rec_btn.tooltip_text = "Deploy stealth listening beacons in neutral/border systems and review Last-Known Fleet Sightings (LKS)."
+	mode_rec_btn.pressed.connect(func() -> void:
+		active_mode = "recon"
+		_sync_mode()
+		if state != null:
+			refresh(state)
+	)
+	top.add_child(mode_rec_btn)
 	mode_upg_btn = Button.new()
 	mode_upg_btn.text = "Directorates & Upgrades"
 	mode_upg_btn.tooltip_text = "Upgrade ONI institutional directorates (SIGINT, Deep-Cover, Counter-Intel, Black-Ops) to boost odds, expand slots, and unlock advanced ops."
@@ -460,18 +480,114 @@ func _build_ui() -> void:
 	upg_root.add_child(upg_pager)
 	upg_box = upg_pager.content_box as Container
 
+	# --- MODE 5 (Build 264): RECON NETWORK & LAST-KNOWN FLEET SIGHTINGS ---
+	rec_root = VBoxContainer.new()
+	rec_root.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rec_root.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	rec_root.add_theme_constant_override("separation", 8)
+	rec_root.visible = false
+	add_child(rec_root)
+
+	var rec_dep_p := PanelContainer.new()
+	rec_dep_p.add_theme_stylebox_override("panel", CicWidgetsType.make_card_style(Color(0.36, 0.88, 1.0, 0.86), 0.0, 3, 12.0, 8.0))
+	rec_root.add_child(rec_dep_p)
+	var rec_dep_v := VBoxContainer.new()
+	rec_dep_v.add_theme_constant_override("separation", 6)
+	rec_dep_p.add_child(rec_dep_v)
+	var rec_hb := HBoxContainer.new()
+	rec_hb.add_theme_constant_override("separation", 8)
+	rec_dep_v.add_child(rec_hb)
+	var rec_hl := Label.new()
+	rec_hl.text = "DEPLOY STEALTH RECON BEACON:"
+	rec_hl.add_theme_font_size_override("font_size", 12)
+	rec_hl.add_theme_color_override("font_color", Color(0.48, 0.94, 1.0))
+	CicThemeType.apply_bold(rec_hl)
+	rec_hb.add_child(rec_hl)
+	rec_sys_opt = OptionButton.new()
+	rec_sys_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rec_hb.add_child(rec_sys_opt)
+	rec_deploy_btn = Button.new()
+	rec_deploy_btn.text = "Deploy Beacon (%d Cr)" % OniType.RECON_BEACON_COST_CR
+	rec_deploy_btn.modulate = Color(0.48, 1.0, 0.82)
+	CicThemeType.apply_bold(rec_deploy_btn)
+	rec_deploy_btn.pressed.connect(_on_deploy_beacon_pressed)
+	rec_hb.add_child(rec_deploy_btn)
+	rec_info_lbl = Label.new()
+	rec_info_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	rec_info_lbl.add_theme_font_size_override("font_size", 11)
+	rec_info_lbl.add_theme_color_override("font_color", Color(0.78, 0.88, 0.96))
+	rec_dep_v.add_child(rec_info_lbl)
+
+	var rec_cols := HBoxContainer.new()
+	rec_cols.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rec_cols.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	rec_cols.add_theme_constant_override("separation", 8)
+	rec_root.add_child(rec_cols)
+
+	var rb_p := PanelContainer.new()
+	rb_p.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rb_p.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	rb_p.add_theme_stylebox_override("panel", CicWidgetsType.make_card_style(Color(0.38, 0.90, 1.0, 0.82), 0.0, 3, 10.0, 8.0))
+	rec_cols.add_child(rb_p)
+	var rb_v := VBoxContainer.new()
+	rb_v.add_theme_constant_override("separation", 6)
+	rb_p.add_child(rb_v)
+	var rb_hdr_s := CicWidgetsType.make_header_strip(Color(0.48, 0.94, 1.0), 8.0, 5.0)
+	rb_v.add_child(rb_hdr_s)
+	var rb_hdr := HBoxContainer.new()
+	rb_hdr.add_theme_constant_override("separation", 6)
+	rb_hdr_s.add_child(rb_hdr)
+	var rb_l := Label.new()
+	rb_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rb_l.text = "ACTIVE RECON BEACONS (PERSISTENT SURVEILLANCE)"
+	rb_l.add_theme_font_size_override("font_size", 13)
+	rb_l.add_theme_color_override("font_color", Color(0.55, 0.96, 1.0))
+	CicThemeType.apply_bold(rb_l)
+	rb_hdr.add_child(rb_l)
+	rec_beacon_pager = CicPagedListType.new(4, 1, 5)
+	rec_beacon_pager.attach_pager_to(rb_hdr)
+	rb_v.add_child(rec_beacon_pager)
+	rec_beacon_box = rec_beacon_pager.content_box as VBoxContainer
+
+	var rs_p := PanelContainer.new()
+	rs_p.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rs_p.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	rs_p.add_theme_stylebox_override("panel", CicWidgetsType.make_card_style(Color(0.84, 0.62, 1.0, 0.82), 0.0, 3, 10.0, 8.0))
+	rec_cols.add_child(rs_p)
+	var rs_v := VBoxContainer.new()
+	rs_v.add_theme_constant_override("separation", 6)
+	rs_p.add_child(rs_v)
+	var rs_hdr_s := CicWidgetsType.make_header_strip(Color(0.86, 0.68, 1.0), 8.0, 5.0)
+	rs_v.add_child(rs_hdr_s)
+	var rs_hdr := HBoxContainer.new()
+	rs_hdr.add_theme_constant_override("separation", 6)
+	rs_hdr_s.add_child(rs_hdr)
+	var rs_l := Label.new()
+	rs_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rs_l.text = "INTEL NETWORK SIGHTINGS (LAST-KNOWN ENEMY CONTACTS)"
+	rs_l.add_theme_font_size_override("font_size", 13)
+	rs_l.add_theme_color_override("font_color", Color(0.88, 0.72, 1.0))
+	CicThemeType.apply_bold(rs_l)
+	rs_hdr.add_child(rs_l)
+	rec_sight_pager = CicPagedListType.new(5, 1, 5)
+	rec_sight_pager.attach_pager_to(rs_hdr)
+	rs_v.add_child(rec_sight_pager)
+	rec_sight_box = rec_sight_pager.content_box as VBoxContainer
+
 	_sync_mode()
 
 
 func _sync_mode() -> void:
-	if dos_root == null or ops_root == null or pir_root == null or upg_root == null:
+	if dos_root == null or ops_root == null or pir_root == null or upg_root == null or rec_root == null:
 		return
 	dos_root.visible = (active_mode == "dossiers")
 	ops_root.visible = (active_mode == "ops")
+	rec_root.visible = (active_mode == "recon")
 	upg_root.visible = (active_mode == "upgrades")
 	pir_root.visible = (active_mode == "pirate")
 	mode_dos_btn.modulate = Color(0.85, 0.65, 1.0) if active_mode == "dossiers" else Color(0.78, 0.84, 0.90)
 	mode_ops_btn.modulate = Color(0.45, 1.0, 0.78) if active_mode == "ops" else Color(0.78, 0.84, 0.90)
+	mode_rec_btn.modulate = Color(0.45, 0.94, 1.0) if active_mode == "recon" else Color(0.78, 0.84, 0.90)
 	mode_upg_btn.modulate = Color(0.55, 0.90, 1.0) if active_mode == "upgrades" else Color(0.78, 0.84, 0.90)
 	mode_pir_btn.modulate = Color(1.0, 0.76, 0.36) if active_mode == "pirate" else Color(0.78, 0.84, 0.90)
 
@@ -551,6 +667,137 @@ func reset_for_state(st: StrategicStateType) -> void:
 		bm_pager.reset_page()
 	if upg_pager != null:
 		upg_pager.reset_page()
+	if rec_beacon_pager != null:
+		rec_beacon_pager.reset_page()
+	if rec_sight_pager != null:
+		rec_sight_pager.reset_page()
+
+
+func _on_deploy_beacon_pressed() -> void:
+	if state == null or rec_sys_opt == null or _rec_sys_ids.is_empty():
+		return
+	var idx: int = clampi(rec_sys_opt.selected, 0, _rec_sys_ids.size() - 1)
+	var sid: String = str(_rec_sys_ids[idx])
+	var res: Dictionary = OniType.deploy_recon_beacon(state, state.player_faction, sid)
+	changed.emit(str(res.get("msg", "")))
+
+
+func _refresh_recon(pf: String) -> void:
+	if rec_beacon_box == null or rec_sight_box == null:
+		return
+	var o: Dictionary = OniType.ensure_oni(state)
+	var beacons: Dictionary = o["recon_beacons"]
+	var max_b: int = OniType.max_recon_beacons(state)
+	var emp: Dictionary = state.empires.get(pf, {})
+	var treas: float = float(emp.get("treasury", 0.0))
+
+	var prev_sid: String = str(_rec_sys_ids[rec_sys_opt.selected]) if (rec_sys_opt.selected >= 0 and rec_sys_opt.selected < _rec_sys_ids.size()) else ""
+	rec_sys_opt.clear()
+	_rec_sys_ids.clear()
+	for sid_raw in state.systems.keys():
+		var sid: String = str(sid_raw)
+		var s: Dictionary = state.systems[sid]
+		var own: String = str(s.get("owner", ""))
+		if own == pf or beacons.has(sid):
+			continue
+		var own_s: String = "Neutral" if (own == "" or own == "neutral") else str((StrategicStateType.FACTION_DEFS.get(own, {}) as Dictionary).get("short", own.to_upper()))
+		var r_pct: int = OniType.beacon_monthly_compromise_pct(state, sid)
+		rec_sys_opt.add_item("%s [%s · %d%%/mo risk]" % [str(s["name"]), own_s, r_pct])
+		_rec_sys_ids.append(sid)
+	if prev_sid != "" and _rec_sys_ids.has(prev_sid):
+		rec_sys_opt.select(_rec_sys_ids.find(prev_sid))
+	elif not _rec_sys_ids.is_empty():
+		rec_sys_opt.select(0)
+	rec_deploy_btn.disabled = _rec_sys_ids.is_empty() or beacons.size() >= max_b or treas < float(OniType.RECON_BEACON_COST_CR)
+	rec_info_lbl.text = "Active Beacons: %d / %d (%d Cr/mo upkeep each) · Reveals system fleets & grants +20 Pre-Battle Dossier Intel & -2%% Dossier Error per beacon. Upgrade SIGINT for more slots & lower sweep risk." % [
+		beacons.size(), max_b, OniType.RECON_BEACON_UPKEEP_CR]
+
+	CicWidgetsType.clear_children(rec_beacon_box)
+	if beacons.is_empty():
+		var nb := Label.new()
+		nb.text = "No active ONI stealth recon beacons. Deploy one into a neutral chokepoint or rival border system above to establish persistent passive surveillance."
+		nb.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		nb.add_theme_font_size_override("font_size", 11)
+		nb.add_theme_color_override("font_color", Color(0.68, 0.78, 0.88))
+		rec_beacon_box.add_child(nb)
+	else:
+		for bsid_raw in beacons.keys():
+			var bsid: String = str(bsid_raw)
+			var s_d: Dictionary = state.systems.get(bsid, {})
+			var b_d: Dictionary = beacons[bsid] as Dictionary
+			var own2: String = str(s_d.get("owner", ""))
+			var own2_lbl: String = "Neutral" if (own2 == "" or own2 == "neutral") else str((StrategicStateType.FACTION_DEFS.get(own2, {}) as Dictionary).get("short", own2.to_upper()))
+			var risk2: int = OniType.beacon_monthly_compromise_pct(state, bsid)
+			var age_b: int = maxi(0, roundi(float(state.day_float) - float(b_d.get("deployed_day", float(state.day_float)))))
+			var pc := PanelContainer.new()
+			pc.add_theme_stylebox_override("panel", CicWidgetsType.make_card_style(Color(0.38, 0.90, 1.0, 0.80), 0.0, 3, 10.0, 7.0))
+			rec_beacon_box.add_child(pc)
+			var hb := HBoxContainer.new()
+			hb.add_theme_constant_override("separation", 8)
+			pc.add_child(hb)
+			var il := Label.new()
+			il.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			il.text = "%s (%s) · Active %dd · Sweep Risk %d%%/mo" % [str(s_d.get("name", bsid)), own2_lbl, age_b, risk2]
+			il.add_theme_font_size_override("font_size", 12)
+			il.add_theme_color_override("font_color", Color(0.86, 0.96, 1.0))
+			CicThemeType.apply_bold(il)
+			hb.add_child(il)
+			var cap_sid: String = bsid
+			var rec_b := Button.new()
+			rec_b.text = "Recall (+%d Cr)" % int(OniType.RECON_BEACON_COST_CR / 2)
+			rec_b.pressed.connect(func() -> void:
+				var res := OniType.recall_recon_beacon(state, pf, cap_sid)
+				changed.emit(str(res.get("msg", "")))
+			)
+			hb.add_child(rec_b)
+	if rec_beacon_pager != null:
+		rec_beacon_pager.sync_pages()
+
+	CicWidgetsType.clear_children(rec_sight_box)
+	var sightings: Dictionary = o["fleet_sightings"]
+	if sightings.is_empty():
+		var ns := Label.new()
+		ns.text = "No hostile fleet sightings logged yet. Patrol borders, deploy Recon Beacons, or run Traffic Intercepts to build the contact ledger."
+		ns.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		ns.add_theme_font_size_override("font_size", 11)
+		ns.add_theme_color_override("font_color", Color(0.68, 0.78, 0.88))
+		rec_sight_box.add_child(ns)
+	else:
+		var s_rows: Array = []
+		for sfid_raw in sightings.keys():
+			s_rows.append(sightings[sfid_raw] as Dictionary)
+		s_rows.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+			return float(a.get("last_seen_day", 0.0)) > float(b.get("last_seen_day", 0.0))
+		)
+		for sr_item in s_rows:
+			var sr: Dictionary = sr_item as Dictionary
+			var sfid: String = str(sr.get("fleet_id", ""))
+			var sfac: String = str(sr.get("faction", ""))
+			var s_col: Color = StrategicStateType.faction_color(sfac)
+			var s_sys: String = str((state.systems.get(str(sr.get("sys_id", "")), {}) as Dictionary).get("name", str(sr.get("sys_id", "?"))))
+			var age_s: int = maxi(0, roundi(float(state.day_float) - float(sr.get("last_seen_day", float(state.day_float)))))
+			var is_live: bool = (age_s == 0)
+			var spc := PanelContainer.new()
+			spc.add_theme_stylebox_override("panel", CicWidgetsType.make_card_style(Color(s_col.r, s_col.g, s_col.b, 0.78), 0.0, 3, 10.0, 6.0))
+			rec_sight_box.add_child(spc)
+			var shb := HBoxContainer.new()
+			shb.add_theme_constant_override("separation", 8)
+			spc.add_child(shb)
+			var sl := Label.new()
+			sl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			sl.text = "%s · %d ships (~%d pwr) near %s" % [str(sr.get("name", sfid)), int(sr.get("ship_count", 0)), int(sr.get("est_power", 0)), s_sys]
+			sl.add_theme_font_size_override("font_size", 11)
+			sl.add_theme_color_override("font_color", s_col.lightened(0.28))
+			CicThemeType.apply_bold(sl)
+			shb.add_child(sl)
+			var tag_l := Label.new()
+			tag_l.text = "LIVE" if is_live else "%dd ago" % age_s
+			tag_l.add_theme_font_size_override("font_size", 11)
+			tag_l.add_theme_color_override("font_color", Color(0.45, 1.0, 0.72) if is_live else Color(1.0, 0.82, 0.42))
+			CicThemeType.apply_bold(tag_l)
+			shb.add_child(tag_l)
+	if rec_sight_pager != null:
+		rec_sight_pager.sync_pages()
 
 
 func refresh(st: StrategicStateType) -> void:
@@ -562,22 +809,30 @@ func refresh(st: StrategicStateType) -> void:
 	var slv := OniType.sensors_level(state, pf)
 	var err_p := OniType.intel_error_band_pct(state, pf)
 	var slots := OniType.max_concurrent_ops(state)
-	var active_ops: Array = OniType.ensure_oni(state).get("staged_ops", []) as Array
+	var o_now: Dictionary = OniType.ensure_oni(state)
+	var active_ops: Array = o_now.get("staged_ops", []) as Array
 	var active_cnt: int = active_ops.size()
+	var b_cnt: int = (o_now.get("recon_beacons", {}) as Dictionary).size()
+	var b_max: int = OniType.max_recon_beacons(state)
 	var emp_d: Dictionary = state.empires.get(pf, {})
 	var treas_i := roundi(float(emp_d.get("treasury", 0.0)))
 	if telemetry_pills_box != null:
 		CicWidgetsType.clear_children(telemetry_pills_box)
 		telemetry_pills_box.add_child(CicWidgetsType.make_stat_pill("radar_dish", "Sensors Lv %d" % slv, Color(0.50, 0.90, 1.0), "Effective ONI Intelligence & Recon tier (Naval Sensors BuRes + SIGINT bonuses)."))
 		telemetry_pills_box.add_child(CicWidgetsType.make_stat_pill("oni", "Intel ±%d%%" % err_p, Color(0.82, 0.64, 1.0), "Current monthly dossier estimate error band (lower = sharper intel)."))
+		telemetry_pills_box.add_child(CicWidgetsType.make_stat_pill("radar_dish", "Beacons %d/%d" % [b_cnt, b_max], Color(0.45, 0.96, 1.0), "Active stealth ONI recon beacons / Recon Network capacity."))
 		telemetry_pills_box.add_child(CicWidgetsType.make_stat_pill("spy_mask", "Ops %d/%d" % [active_cnt, slots], Color(0.55, 1.0, 0.78), "Active covert operations / concurrent ONI slot capacity."))
 		telemetry_pills_box.add_child(CicWidgetsType.make_stat_pill("credits", "%d Cr" % treas_i, Color(1.0, 0.86, 0.42), "Available Imperial Treasury for ONI budgets & Directorate upgrades."))
 
 	var r_cnt: int = PirateOpsType.pending_ransom_count(state, pf)
 	mode_pir_btn.text = "Pirate Ops & Black Market (%d)" % r_cnt if r_cnt > 0 else "Pirate Ops & Black Market"
+	mode_rec_btn.text = "Recon Network (%d/%d)" % [b_cnt, b_max] if b_cnt > 0 else "Recon Network"
 	if active_mode == "dossiers":
 		_refresh_dossiers()
 		GameSettingsType.apply_scale_to_tree(dos_root)
+	elif active_mode == "recon":
+		_refresh_recon(pf)
+		GameSettingsType.apply_scale_to_tree(rec_root)
 	elif active_mode == "upgrades":
 		_refresh_upgrades(pf)
 		GameSettingsType.apply_scale_to_tree(upg_root)

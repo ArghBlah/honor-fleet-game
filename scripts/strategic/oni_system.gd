@@ -15,6 +15,10 @@ const DomesticFactionsType = preload("res://scripts/strategic/domestic_factions.
 const MAX_STAGED_OPS := 2
 const QUEST_DEADLINE_DAYS := 55.0
 const RECON_LOITER_TARGET_DAYS := 5.0
+const RECON_BEACON_COST_CR := 90
+const RECON_BEACON_BASE_SLOTS := 2
+const RECON_BEACON_UPKEEP_CR := 6
+const SIGHTING_MAX_AGE_DAYS := 21.0
 
 const FUNDING_ORDER := ["standard", "heavy", "black"]
 const FUNDING_TIERS := {
@@ -172,6 +176,8 @@ static func ensure_oni(state) -> Dictionary:
 			"pending_couriers": [],
 			"pending_radio_orders": [],
 			"next_radio_id": 1,
+			"recon_beacons": {},
+			"fleet_sightings": {},
 		}
 	var o: Dictionary = state.oni
 	o["next_op_id"] = maxi(1, int(o.get("next_op_id", 1)))
@@ -196,6 +202,10 @@ static func ensure_oni(state) -> Dictionary:
 	if not o.has("pending_radio_orders") or typeof(o["pending_radio_orders"]) != TYPE_ARRAY:
 		o["pending_radio_orders"] = []
 	o["next_radio_id"] = maxi(1, int(o.get("next_radio_id", 1)))
+	if not o.has("recon_beacons") or typeof(o["recon_beacons"]) != TYPE_DICTIONARY:
+		o["recon_beacons"] = {}
+	if not o.has("fleet_sightings") or typeof(o["fleet_sightings"]) != TYPE_DICTIONARY:
+		o["fleet_sightings"] = {}
 	return o
 
 
@@ -250,11 +260,135 @@ static func sensors_level(state, faction_id: String) -> int:
 	return clampi(int(lvls.get("sensors", 0)), 0, 5)
 
 
+static func max_recon_beacons(state) -> int:
+	return RECON_BEACON_BASE_SLOTS + capability_level(state, "sigint")
+
+
+static func has_recon_beacon(state, viewer_faction: String, sys_id: String) -> bool:
+	if state == null or sys_id == "":
+		return false
+	var o: Dictionary = ensure_oni(state)
+	var beacons: Dictionary = o["recon_beacons"]
+	if not beacons.has(sys_id):
+		return false
+	var bd: Dictionary = beacons[sys_id] as Dictionary
+	return str(bd.get("faction", "")) == viewer_faction
+
+
+static func beacon_monthly_compromise_pct(state, sys_id: String) -> int:
+	if state == null or not state.systems.has(sys_id):
+		return 10
+	var sys: Dictionary = state.systems[sys_id]
+	var owner: String = str(sys.get("owner", ""))
+	var base_risk: int = 4 if (owner == "" or owner == "neutral") else 14
+	var net_tier: int = int(sys.get("sensor_net_tier", 0))
+	var ci_lv: int = capability_level(state, "counter_intel")
+	var sig_lv: int = capability_level(state, "sigint")
+	return clampi(base_risk + net_tier * 4 - ci_lv * 3 - sig_lv * 2, 2, 45)
+
+
+static func deploy_recon_beacon(state, faction_id: String, sys_id: String) -> Dictionary:
+	if state == null or not state.systems.has(sys_id) or not state.empires.has(faction_id):
+		return {"ok": false, "msg": "Invalid star system or empire."}
+	var sys: Dictionary = state.systems[sys_id]
+	if str(sys.get("owner", "")) == faction_id:
+		return {"ok": false, "msg": "Owned systems already operate full orbital sensor nets."}
+	var o: Dictionary = ensure_oni(state)
+	var beacons: Dictionary = o["recon_beacons"]
+	if beacons.has(sys_id):
+		return {"ok": false, "msg": "An ONI stealth recon beacon is already active in %s." % str(sys["name"])}
+	var cap_b: int = max_recon_beacons(state)
+	if beacons.size() >= cap_b:
+		return {"ok": false, "msg": "Recon Network at capacity (%d/%d beacons — upgrade SIGINT for more slots)." % [beacons.size(), cap_b]}
+	var emp: Dictionary = state.empires[faction_id]
+	if float(emp.get("treasury", 0.0)) < float(RECON_BEACON_COST_CR):
+		return {"ok": false, "msg": "Need %d Cr to deploy a stealth recon beacon." % RECON_BEACON_COST_CR}
+	emp["treasury"] = float(emp["treasury"]) - float(RECON_BEACON_COST_CR)
+	beacons[sys_id] = {
+		"sys_id": sys_id,
+		"faction": faction_id,
+		"deployed_day": float(state.day_float),
+		"risk_pct": beacon_monthly_compromise_pct(state, sys_id),
+	}
+	update_fleet_sightings(state)
+	var msg: String = "ONI RECON NET: Deployed stealth listening beacon in %s (-%d Cr · %d/%d active)." % [str(sys["name"]), RECON_BEACON_COST_CR, beacons.size(), cap_b]
+	state.add_log(msg, "intel")
+	return {"ok": true, "msg": msg}
+
+
+static func recall_recon_beacon(state, faction_id: String, sys_id: String) -> Dictionary:
+	if state == null or not state.empires.has(faction_id):
+		return {"ok": false, "msg": "Invalid empire."}
+	var o: Dictionary = ensure_oni(state)
+	var beacons: Dictionary = o["recon_beacons"]
+	if not beacons.has(sys_id):
+		return {"ok": false, "msg": "No active beacon in that system."}
+	beacons.erase(sys_id)
+	var ref_cr: int = int(RECON_BEACON_COST_CR / 2)
+	var emp: Dictionary = state.empires[faction_id]
+	emp["treasury"] = float(emp["treasury"]) + float(ref_cr)
+	var s_name: String = str((state.systems.get(sys_id, {}) as Dictionary).get("name", sys_id))
+	var msg: String = "ONI RECON NET: Recalled stealth beacon from %s (+%d Cr recovered)." % [s_name, ref_cr]
+	state.add_log(msg, "intel")
+	return {"ok": true, "msg": msg}
+
+
+static func sighting_max_age_days(state) -> float:
+	return SIGHTING_MAX_AGE_DAYS + 5.0 * float(capability_level(state, "sigint"))
+
+
+static func update_fleet_sightings(state) -> void:
+	if state == null:
+		return
+	var o: Dictionary = ensure_oni(state)
+	var sightings: Dictionary = o["fleet_sightings"]
+	var pf: String = str(state.player_faction)
+	var now_d: float = float(state.day_float)
+	var max_age: float = sighting_max_age_days(state)
+	for fid_raw in state.fleets.keys():
+		var fid: String = str(fid_raw)
+		var flt: Dictionary = state.fleets[fid]
+		if str(flt.get("faction", "")) == pf:
+			continue
+		var ships: Array = flt.get("ships", []) as Array
+		if ships.is_empty():
+			sightings.erase(fid)
+			continue
+		if FogOfWarType.is_fleet_visible_galaxy(state, pf, flt):
+			var t_to: String = str(flt.get("transit_to", ""))
+			var sid: String = t_to if t_to != "" else str(flt.get("system_id", ""))
+			sightings[fid] = {
+				"fleet_id": fid,
+				"name": str(flt.get("name", fid)),
+				"faction": str(flt.get("faction", "")),
+				"sys_id": sid,
+				"ship_count": ships.size(),
+				"est_power": roundi(float(state.fleet_power(flt))),
+				"last_seen_day": now_d,
+				"in_transit": t_to != "",
+			}
+	var stale_ids: Array = []
+	for sfid_raw in sightings.keys():
+		var sfid: String = str(sfid_raw)
+		if not state.fleets.has(sfid) or (state.fleets[sfid].get("ships", []) as Array).is_empty():
+			stale_ids.append(sfid)
+			continue
+		var srec: Dictionary = sightings[sfid] as Dictionary
+		if now_d - float(srec.get("last_seen_day", 0.0)) > max_age:
+			stale_ids.append(sfid)
+	for rem_id in stale_ids:
+		sightings.erase(rem_id)
+
+
 static func intel_error_band_pct(state, faction_id: String) -> int:
-	# BuRes Sensors (-4%/lv) + ONI SIGINT (-4%/lv) down to +/-3% razor-sharp intel!
+	# BuRes Sensors (-4%/lv) + ONI SIGINT (-4%/lv) + Recon Beacons (-2% each) down to +/-3%!
 	var slv := sensors_level(state, faction_id)
 	var sig := capability_level(state, "sigint") if faction_id == str(state.player_faction) else 0
-	return maxi(3, 28 - slv * 4 - sig * 4)
+	var b_cnt: int = 0
+	if faction_id == str(state.player_faction):
+		var o: Dictionary = ensure_oni(state)
+		b_cnt = mini(4, (o["recon_beacons"] as Dictionary).size())
+	return maxi(3, 28 - slv * 4 - sig * 4 - b_cnt * 2)
 
 
 static func generate_monthly_dossiers(state) -> Dictionary:
@@ -569,6 +703,7 @@ static func step_days(state, dt_days: float) -> void:
 						str((state.systems[q_sys] as Dictionary)["name"]), str(op["label"])], "econ")
 	for cid_e in completed_exec_ids:
 		_finish_executing_operation(state, str(cid_e))
+	update_fleet_sightings(state)
 
 
 # Launch live covert infiltration phase (takes exec_days scaled by operation complexity!)
@@ -758,6 +893,31 @@ static func _finish_executing_operation(state, op_id: String) -> Dictionary:
 static func monthly_tick(state) -> void:
 	# Build 153: Refresh ONI Intel Dossiers quarterly (every 3 months) rather than every month.
 	var o := ensure_oni(state)
+	# Build 264: Recon Beacon monthly upkeep, liberation recall, and enemy counter-intel sweeps.
+	var pf: String = str(state.player_faction)
+	var beacons: Dictionary = o["recon_beacons"]
+	var rm_sids: Array = []
+	for bsid_raw in beacons.keys():
+		var bsid: String = str(bsid_raw)
+		if not state.systems.has(bsid):
+			rm_sids.append(bsid)
+			continue
+		var bsys: Dictionary = state.systems[bsid]
+		if str(bsys.get("owner", "")) == pf:
+			rm_sids.append(bsid)
+			if state.empires.has(pf):
+				(state.empires[pf] as Dictionary)["treasury"] = float((state.empires[pf] as Dictionary).get("treasury", 0.0)) + float(int(RECON_BEACON_COST_CR / 2))
+			continue
+		var risk_p: int = beacon_monthly_compromise_pct(state, bsid)
+		(beacons[bsid] as Dictionary)["risk_pct"] = risk_p
+		if int(state.rng.randi_range(1, 100)) <= risk_p:
+			rm_sids.append(bsid)
+			state.add_log("ONI RECON ALERT: Enemy counter-intel sweep located and destroyed our stealth beacon in %s!" % str(bsys["name"]), "alert")
+	for rsid in rm_sids:
+		beacons.erase(rsid)
+	if not beacons.is_empty() and state.empires.has(pf):
+		var upk: float = float(beacons.size() * RECON_BEACON_UPKEEP_CR)
+		(state.empires[pf] as Dictionary)["treasury"] = maxf(0.0, float((state.empires[pf] as Dictionary).get("treasury", 0.0)) - upk)
 	var last_m: int = int(o.get("last_dossier_month", -3))
 	if int(state.last_month_tick) - last_m >= 3 or (o["dossiers"] as Dictionary).is_empty():
 		generate_monthly_dossiers(state)
