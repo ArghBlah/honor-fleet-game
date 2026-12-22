@@ -2035,6 +2035,7 @@ func _open_convoy_modal(p_fleet_id: String = "", p_sys_id: String = "") -> void:
 func _clear_selection() -> void:
 	selected_fleet_id = ""
 	selected_sys_id = ""
+	sync_selected_ids.clear()
 	fleet_drawer_open = false
 	if dispatch_bubble_bar != null:
 		dispatch_bubble_bar.close_popovers()

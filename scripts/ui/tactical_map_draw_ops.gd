@@ -1826,22 +1826,9 @@ func _draw_silhouette(tons: int, centre: Vector2, facing: float, half_len: float
 	g.draw_line(centre + fwd * half_len, centre + fwd * (half_len + maxf(3.0, half_len * 0.25)), Color(1, 1, 1, 0.75), 1.5, true)
 
 
-func _draw_wedge_glow(s: Dictionary, tons: int, centre: Vector2, half_len: float) -> void:
-	var strength: float = float(g._wedge_strength(s))
-	if strength <= 0.0:
-		return
-	var pulse: float = 0.85 + 0.15 * sin(float(g.game_time) * 2.2)
-	var facing: float = float(s["facing"])
-	var w_col: Color = g.WEDGE_GLOW_COL
-	var w_alpha: float = float(g.WEDGE_GLOW_ALPHA)
-	if g.titanic_vfx_layer != null and bool(g.titanic_vfx_layer.visible):
-		var wcol := Color(w_col.r, w_col.g, w_col.b, w_alpha * 1.35 * strength * pulse)
-		g.titanic_vfx_layer.add_wedge_glow(centre, facing, half_len, wcol)
-		return
-	var outer: PackedVector2Array = ShipSilhouetteType.place_points(ShipSilhouetteType.wedge(tons), centre, facing, half_len * 1.1)
-	var inner: PackedVector2Array = ShipSilhouetteType.place_points(ShipSilhouetteType.wedge(tons), centre, facing, half_len * 0.9)
-	g.draw_colored_polygon(outer, Color(w_col, w_alpha * 0.5 * strength * pulse))
-	g.draw_colored_polygon(inner, Color(w_col, w_alpha * strength * pulse))
+func _draw_wedge_glow(_s: Dictionary, _tons: int, _centre: Vector2, _half_len: float) -> void:
+	# Build 269: Removed ship inner glow halo in Battle View for crisp hull readability.
+	return
 
 
 func _draw_silence(s: Dictionary, sc: Vector2, font: Font) -> void:

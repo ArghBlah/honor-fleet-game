@@ -760,6 +760,34 @@ static func builtin_scenarios() -> Array:
 				{"kind": "capture_ship", "target_id": "", "reward_req": 25, "label": "Capture an enemy capital ship intact with Marines"},
 			],
 		},
+		{
+			"id": "veteran_vs_raw_benchmark",
+			"name": "Crew Experience Benchmark: Veteran vs. Raw",
+			"description": "Mirrored 5-ship squadrons (1 Star Knight CA, 2 Courageous CLs, 2 Falcon DDs) in open space. Your squadron is crewed by Veteran/Elite officers and ratings; the opposing squadron is entirely Raw/Poor — built to directly benchmark MQL, ECM, PD, DC, and crew stamina effectiveness.",
+			"builtin": true,
+			"stakes": "ordinary",
+			"hidden_enemies": false,
+			"friendly_fleet": ["star_knight", "courageous", "courageous", "falcon", "falcon"],
+			"hostile_fleet": ["star_knight", "courageous", "courageous", "falcon", "falcon"],
+			"side_grade_presets": {
+				"friendly": {"TAC": "ELITE", "EWO": "ELITE", "ATO": "VETERAN", "HELM": "VETERAN", "ENG": "VETERAN", "CREW": "ELITE"},
+				"hostile": {"TAC": "POOR", "EWO": "POOR", "ATO": "POOR", "HELM": "POOR", "ENG": "POOR", "CREW": "POOR"},
+			},
+			"ship_overrides": {"friendly": [], "hostile": []},
+			"zones": [
+				{"id": "fz1", "side": "friendly", "name": "Veteran/Elite Squadron", "facing_deg": 0.0, "rect": {"x": -115.0, "y": -55.0, "w": 55.0, "h": 110.0}},
+				{"id": "hz1", "side": "hostile", "name": "Raw/Poor Squadron", "facing_deg": 180.0, "rect": {"x": 65.0, "y": -55.0, "w": 55.0, "h": 110.0}},
+			],
+			"reinforcements": [],
+			"terrain": [],
+			"traders": [],
+			"crippled_ships": [],
+			"primary_objective": {
+				"kind": "defeat_enemies", "target_id": "", "turns_needed": 1, "commander_id": "",
+				"label": "Defeat the mirrored Raw/Poor squadron",
+			},
+			"optional_objectives": [],
+		},
 	]
 
 

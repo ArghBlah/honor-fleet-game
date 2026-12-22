@@ -233,7 +233,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "268"
+const BUILD_LABEL := "269"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -1154,8 +1154,13 @@ func _new_game() -> void:
 	if campaign == null:
 		campaign = CampaignStateType.new()
 		campaign.load_from_disk()
+	var sc_grade_presets: Dictionary = selected_scenario.get("side_grade_presets", {}) as Dictionary
 	for s in fleet:
-		_roll_grades(s, wardroom_campaign_ops._campaign_preset(s))
+		var side_k_g: String = "hostile" if _is_hostile(s) else "friendly"
+		var grade_pre: Dictionary = sc_grade_presets.get(side_k_g, {}) as Dictionary
+		if grade_pre.is_empty():
+			grade_pre = wardroom_campaign_ops._campaign_preset(s)
+		_roll_grades(s, grade_pre)
 		s["alert"] = "high"
 		# HOUSE: an enemy that starts out of sensor range may not know you are coming.
 		if _is_hostile(s) and start_range > PASSIVE_SHIP_RANGE and randi_range(1, 100) <= AI_START_EASE_CHANCE:

@@ -279,6 +279,15 @@ func _gui_input(event: InputEvent) -> void:
 			if bool(af.get("alive", false)) and _wheel_click(b_start):
 				g.accept_event()
 				return
+			# Build 269: Clicking empty space in Battle View clears current ship/salvo selection.
+			if not bool(g.box_press_toggle) and not bool(g.box_press_remove) and not bool(g._over_cmd_panel(b_start)):
+				g.selected_ship = ""
+				(g.launch_group as Array).clear()
+				g.selected_id = -1
+				g._update_status()
+				g.queue_redraw()
+				g.accept_event()
+				return
 		return
 	if not mb.pressed or mb.button_index != MOUSE_BUTTON_LEFT:
 		return
