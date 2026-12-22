@@ -37,6 +37,7 @@ var wardroom_title: Label
 var wardroom_box: VBoxContainer
 var reserve_pager: CicPagedListType
 var reserve_box: VBoxContainer
+var recall_vet_btn: Button
 var cand_pager: CicPagedListType
 var cand_box: VBoxContainer
 
@@ -353,6 +354,12 @@ func _build_ui() -> void:
 	d_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	CicThemeType.apply_bold(d_lbl)
 	d_hdr.add_child(d_lbl)
+	recall_vet_btn = Button.new()
+	recall_vet_btn.text = "Recall Veteran"
+	recall_vet_btn.modulate = Color(1.0, 0.88, 0.42)
+	recall_vet_btn.tooltip_text = "Recall a former active-duty veteran from the civilian sector matching your exact Role, Grade, Personality/Trait, and Name (premium buyout + quarterly cap)."
+	recall_vet_btn.pressed.connect(_open_veteran_recall_dialog)
+	d_hdr.add_child(recall_vet_btn)
 	var ref_btn := Button.new()
 	ref_btn.text = "Refresh (%d Cr)" % BuPersType.REFRESH_CANDIDATES_COST
 	ref_btn.pressed.connect(func() -> void:
@@ -406,6 +413,13 @@ func refresh(st: StrategicStateType) -> void:
 		header_pills_box.add_child(CicWidgetsType.make_stat_pill("crew", "Crew: %d (+%d/yr)" % [int(bp["crew_pool"]), grads], Color(0.55, 0.92, 1.0), "Available ratings in reserve pool and annual Naval Academy graduations."))
 		header_pills_box.add_child(CicWidgetsType.make_stat_pill("bupers", "Officers: %d (%d Cr/yr)" % [int(payroll["officer_count"]), int(payroll["officers_cr"])], Color(0.55, 1.0, 0.78), "Total commissioned officers on active roster and annual officer payroll."))
 		header_pills_box.add_child(CicWidgetsType.make_stat_pill("credits", "Academy: %d Cr/yr" % int(payroll["academy_cr"]), Color(1.0, 0.86, 0.44), "Annual Naval Academy funding tier cost."))
+	if recall_vet_btn != null:
+		var q_rem: Dictionary = BuPersType.veteran_recall_remaining(state, pf)
+		var r_left: int = int(q_rem.get("remaining", 0))
+		var r_cap: int = int(q_rem.get("cap", BuPersType.VETERAN_RECALL_QUARTERLY_CAP))
+		recall_vet_btn.text = "Recall Veteran (%d/%d)" % [r_left, r_cap]
+		recall_vet_btn.disabled = (r_left <= 0)
+		recall_vet_btn.tooltip_text = "Recall a former active-duty veteran from the civilian sector matching your exact Role, Grade, Personality/Trait, and Name.\nQuarterly quota: %d/%d remaining (resets in %dd)." % [r_left, r_cap, int(q_rem.get("days_to_reset", 90))]
 	if _spotlight_toggle_btn != null:
 		SpotlightChronicleType.sync_cast_from_state(state)
 		var ch_bp: Dictionary = SpotlightChronicleType.ensure_chronicle(state)
@@ -1116,6 +1130,172 @@ func _prompt_rename_officer(officer_id: String, current_name: String) -> void:
 	dlg.popup_centered()
 	le.grab_focus()
 	le.select_all()
+
+
+func _open_veteran_recall_dialog() -> void:
+	if state == null:
+		return
+	var pf: String = state.player_faction
+	var qinfo: Dictionary = BuPersType.veteran_recall_remaining(state, pf)
+	var dlg := ConfirmationDialog.new()
+	dlg.title = "BuPers Inactive Reserve — Recall Veteran (Custom)"
+	dlg.ok_button_text = "Recall Veteran"
+	dlg.cancel_button_text = "Cancel"
+	dlg.min_size = Vector2i(460, 310)
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 8)
+	dlg.add_child(vb)
+	var intro := Label.new()
+	intro.text = "Call up a former active-duty officer from the civilian sector matching your exact criteria. Higher buyout fee and retention salary apply."
+	intro.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	intro.add_theme_font_size_override("font_size", 11)
+	intro.add_theme_color_override("font_color", Color(0.76, 0.86, 0.94))
+	vb.add_child(intro)
+
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation", 10)
+	grid.add_theme_constant_override("v_separation", 6)
+	vb.add_child(grid)
+
+	var role_lbl := Label.new()
+	role_lbl.text = "Billet Role:"
+	grid.add_child(role_lbl)
+	var role_opt := OptionButton.new()
+	role_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var role_labels := {
+		"CO": "CO — Commanding Officer",
+		"TAC": "TAC — Tactical Officer",
+		"EWO": "EWO — Electronic Warfare",
+		"ATO": "ATO — Astrogation / Defense",
+		"HELM": "HELM — Helmsman",
+		"ENG": "ENG — Chief Engineer",
+	}
+	for ri in range(BuPersType.ALL_ROLES.size()):
+		var rk: String = str(BuPersType.ALL_ROLES[ri])
+		role_opt.add_item(str(role_labels.get(rk, rk)))
+		role_opt.set_item_metadata(ri, rk)
+	grid.add_child(role_opt)
+
+	var grade_lbl := Label.new()
+	grade_lbl.text = "Service Grade:"
+	grid.add_child(grade_lbl)
+	var grade_opt := OptionButton.new()
+	grade_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var grade_defs := [
+		{"id": "AVG", "label": "AVG — Experienced Regular (115 Cr base)"},
+		{"id": "VETERAN", "label": "VETERAN — Battle-Tested (210 Cr base)"},
+		{"id": "ELITE", "label": "ELITE — Decorated Ace (340 Cr base)"},
+	]
+	for gi in range(grade_defs.size()):
+		var gd: Dictionary = grade_defs[gi]
+		grade_opt.add_item(str(gd["label"]))
+		grade_opt.set_item_metadata(gi, str(gd["id"]))
+	grade_opt.select(1)
+	grid.add_child(grade_opt)
+
+	var pers_lbl := Label.new()
+	pers_lbl.text = "Command Style:"
+	grid.add_child(pers_lbl)
+	var pers_opt := OptionButton.new()
+	pers_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	for pi in range(OfficerPersonalityType.ORDER.size()):
+		var pk: String = str(OfficerPersonalityType.ORDER[pi])
+		pers_opt.add_item(OfficerPersonalityType.display_name(pk))
+		pers_opt.set_item_metadata(pi, pk)
+	grid.add_child(pers_opt)
+
+	var align_lbl := Label.new()
+	align_lbl.text = "Alignment:"
+	grid.add_child(align_lbl)
+	var align_opt := OptionButton.new()
+	align_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var align_defs := [
+		{"id": "", "label": "Apolitical"},
+		{"id": "modernizer", "label": "Modernizer / Reformer"},
+		{"id": "conservative", "label": "Old Guard / Conservative"},
+	]
+	for ai in range(align_defs.size()):
+		var ad: Dictionary = align_defs[ai]
+		align_opt.add_item(str(ad["label"]))
+		align_opt.set_item_metadata(ai, str(ad["id"]))
+	grid.add_child(align_opt)
+
+	var trait_lbl := Label.new()
+	trait_lbl.text = "Specialist Trait:"
+	grid.add_child(trait_lbl)
+	var trait_opt := OptionButton.new()
+	trait_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	grid.add_child(trait_opt)
+
+	var name_lbl := Label.new()
+	name_lbl.text = "Officer Name:"
+	grid.add_child(name_lbl)
+	var name_edit := LineEdit.new()
+	name_edit.placeholder_text = "Optional — leave blank for BuPers registry match"
+	name_edit.max_length = 40
+	name_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	grid.add_child(name_edit)
+
+	var quote_lbl := Label.new()
+	quote_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	quote_lbl.add_theme_font_size_override("font_size", 12)
+	vb.add_child(quote_lbl)
+
+	var sync_quote := func() -> void:
+		var cur_role: String = str(role_opt.get_item_metadata(role_opt.selected))
+		var cur_grade: String = str(grade_opt.get_item_metadata(grade_opt.selected))
+		var is_co: bool = (cur_role == "CO")
+		pers_lbl.visible = is_co
+		pers_opt.visible = is_co
+		align_lbl.visible = is_co
+		align_opt.visible = is_co
+		trait_lbl.visible = not is_co
+		trait_opt.visible = not is_co
+		var cur_tid: String = ""
+		if not is_co and trait_opt.item_count > 0 and trait_opt.selected >= 0:
+			cur_tid = str(trait_opt.get_item_metadata(trait_opt.selected))
+		var qd: Dictionary = BuPersType.veteran_recall_quote(cur_role, cur_grade, cur_tid)
+		var cost_c: int = int(qd["cost_cr"])
+		var sal_c: int = int(qd["salary_cr"])
+		var treas_now: float = float((state.empires[pf] as Dictionary).get("treasury", 0.0))
+		var can_pay: bool = treas_now >= float(cost_c) and int(qinfo["remaining"]) > 0
+		quote_lbl.text = "Buyout Fee: %d Cr (%s)\nRetention Salary: %d Cr/yr  ·  Quarterly Quota: %d/%d left (resets in %dd)" % [
+			cost_c, str(qd["breakdown"]), sal_c, int(qinfo["remaining"]), int(qinfo["cap"]), int(qinfo["days_to_reset"])]
+		quote_lbl.add_theme_color_override("font_color", Color(0.50, 1.0, 0.78) if can_pay else Color(1.0, 0.48, 0.42))
+		dlg.get_ok_button().disabled = not can_pay
+		dlg.get_ok_button().text = "Recall Veteran (%d Cr)" % cost_c
+
+	var rebuild_traits := func() -> void:
+		var cur_role: String = str(role_opt.get_item_metadata(role_opt.selected))
+		trait_opt.clear()
+		trait_opt.add_item("None (Standard — +0 Cr)")
+		trait_opt.set_item_metadata(0, "")
+		var tlist: Array = BuPersType.positive_traits_for_role(cur_role)
+		for ti in range(tlist.size()):
+			var td: Dictionary = tlist[ti]
+			trait_opt.add_item("%s (+85 Cr) — %s" % [str(td["name"]), str(td["effect"])])
+			trait_opt.set_item_metadata(ti + 1, str(td["id"]))
+		trait_opt.select(0)
+		sync_quote.call()
+
+	role_opt.item_selected.connect(func(_idx: int) -> void: rebuild_traits.call())
+	grade_opt.item_selected.connect(func(_idx: int) -> void: sync_quote.call())
+	trait_opt.item_selected.connect(func(_idx: int) -> void: sync_quote.call())
+	dlg.confirmed.connect(func() -> void:
+		var r_sel: String = str(role_opt.get_item_metadata(role_opt.selected))
+		var g_sel: String = str(grade_opt.get_item_metadata(grade_opt.selected))
+		var p_sel: String = str(pers_opt.get_item_metadata(pers_opt.selected)) if r_sel == "CO" else ""
+		var a_sel: String = str(align_opt.get_item_metadata(align_opt.selected)) if r_sel == "CO" else ""
+		var t_sel: String = str(trait_opt.get_item_metadata(trait_opt.selected)) if (r_sel != "CO" and trait_opt.selected >= 0) else ""
+		var res: Dictionary = BuPersType.recall_custom_veteran(state, pf, r_sel, g_sel, p_sel, t_sel, name_edit.text, a_sel)
+		changed.emit(str(res.get("msg", "")))
+		dlg.queue_free()
+	)
+	dlg.canceled.connect(func() -> void: dlg.queue_free())
+	rebuild_traits.call()
+	add_child(dlg)
+	dlg.popup_centered()
 
 
 func _refresh_candidates(bp: Dictionary) -> void:

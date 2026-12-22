@@ -1209,6 +1209,144 @@ static func rename_officer(state, faction_id: String, officer_id: String, raw_na
 	return {"ok": true, "msg": "Renamed %s -> %s." % [old_name, clean_name]}
 
 
+const VETERAN_RECALL_QUARTERLY_CAP: int = 2
+const VETERAN_RECALL_BASE_COST := {
+	"AVG": 115,
+	"VETERAN": 210,
+	"ELITE": 340,
+}
+
+
+static func veteran_recall_remaining(state, faction_id: String) -> Dictionary:
+	var bp: Dictionary = ensure_empire_bupers(state, faction_id)
+	var cur_q: int = int(floor(float(state.day_float) / 90.0))
+	var saved_q: int = int(bp.get("recall_quarter_idx", -1))
+	var used: int = int(bp.get("recalls_used_quarter", 0)) if saved_q == cur_q else 0
+	var rem: int = maxi(0, VETERAN_RECALL_QUARTERLY_CAP - used)
+	var next_q_day: float = float(cur_q + 1) * 90.0
+	var days_left: int = maxi(1, ceili(next_q_day - float(state.day_float)))
+	return {
+		"used": used,
+		"cap": VETERAN_RECALL_QUARTERLY_CAP,
+		"remaining": rem,
+		"quarter_idx": cur_q,
+		"days_to_reset": days_left,
+	}
+
+
+static func positive_traits_for_role(role: String) -> Array:
+	var out: Array = []
+	for tid_raw in OfficerTraitsType.OFFICER_TRAITS.keys():
+		var tid: String = str(tid_raw)
+		var td: Dictionary = OfficerTraitsType.OFFICER_TRAITS[tid]
+		if str(td.get("role", "")) == role and bool(td.get("good", false)):
+			out.append({
+				"id": tid,
+				"name": str(td.get("name", tid)),
+				"effect": str(td.get("effect", "")),
+			})
+	return out
+
+
+static func veteran_recall_quote(role: String, grade: String, trait_id: String = "") -> Dictionary:
+	var g_key: String = grade if VETERAN_RECALL_BASE_COST.has(grade) else "VETERAN"
+	var base_c: int = int(VETERAN_RECALL_BASE_COST[g_key])
+	var role_c: int = 35 if role == "CO" else 0
+	var trait_c: int = 85 if (role != "CO" and trait_id != "") else 0
+	var tot_c: int = base_c + role_c + trait_c
+	var sal_c: int = int(OFFICER_ANNUAL_SALARY.get(g_key, 10)) + 2
+	var parts := PackedStringArray(["Base %s: %d Cr" % [g_key, base_c]])
+	if role_c > 0:
+		parts.append("Command Billet: +%d Cr" % role_c)
+	if trait_c > 0:
+		parts.append("Specialist Trait: +%d Cr" % trait_c)
+	return {
+		"cost_cr": tot_c,
+		"salary_cr": sal_c,
+		"breakdown": " · ".join(parts),
+	}
+
+
+static func recall_custom_veteran(state, faction_id: String, role: String, grade: String, personality: String = "steady", trait_id: String = "", custom_name: String = "", alignment: String = "") -> Dictionary:
+	if not ALL_ROLES.has(role):
+		return {"ok": false, "msg": "Invalid officer role."}
+	if not VETERAN_RECALL_BASE_COST.has(grade):
+		return {"ok": false, "msg": "Invalid veteran grade."}
+	var qinfo: Dictionary = veteran_recall_remaining(state, faction_id)
+	if int(qinfo["remaining"]) <= 0:
+		return {"ok": false, "msg": "Quarterly Veteran Recall cap (%d/%d) reached — resets in %dd." % [
+			int(qinfo["used"]), int(qinfo["cap"]), int(qinfo["days_to_reset"])]}
+	var clean_trait: String = ""
+	if role != "CO" and trait_id != "":
+		var tinfo: Dictionary = OfficerTraitsType.trait_info(trait_id)
+		if tinfo.is_empty() or str(tinfo.get("role", "")) != role or not bool(tinfo.get("good", false)):
+			return {"ok": false, "msg": "Selected trait does not match %s role." % role}
+		clean_trait = trait_id
+	var quote: Dictionary = veteran_recall_quote(role, grade, clean_trait)
+	var cost_cr: int = int(quote["cost_cr"])
+	var emp: Dictionary = state.empires[faction_id]
+	if float(emp.get("treasury", 0.0)) < float(cost_cr):
+		return {"ok": false, "msg": "Insufficient Treasury (%d Cr required for veteran recall)." % cost_cr}
+	emp["treasury"] = float(emp["treasury"]) - float(cost_cr)
+	var bp: Dictionary = ensure_empire_bupers(state, faction_id)
+	bp["recall_quarter_idx"] = int(qinfo["quarter_idx"])
+	bp["recalls_used_quarter"] = int(qinfo["used"]) + 1
+	var oid: String = _next_officer_uid(state, faction_id)
+	var def_loc: String = capital_of(state, faction_id)
+	var used_map: Dictionary = _existing_names_map(state, faction_id)
+	var rolled: Dictionary = CharacterNamesType.roll_name_with_gender(faction_id, state.rng, used_map)
+	var o_name: String = custom_name.strip_edges()
+	if o_name.is_empty():
+		o_name = str(rolled.get("name", "Alys Abernethy"))
+	elif o_name.length() > 40:
+		o_name = o_name.substr(0, 40).strip_edges()
+	var o_gender: String = str(rolled.get("gender", "f"))
+	var o_pers: String = personality if (role == "CO" and OfficerPersonalityType.PERSONALITIES.has(personality)) else ("steady" if role == "CO" else "")
+	var o_align: String = alignment if (role == "CO" and (alignment == "" or alignment == "conservative" or alignment == "modernizer")) else ""
+	var tr_arr: Array = [clean_trait] if clean_trait != "" else []
+	var prior_battles: int = 1 if grade == "AVG" else (3 if grade == "VETERAN" else 6)
+	var prior_xp: int = 0 if grade == "AVG" else (2 if grade == "VETERAN" else 4)
+	var vet_off: Dictionary = {
+		"id": oid,
+		"name": o_name,
+		"gender": o_gender,
+		"role": role,
+		"grade": grade,
+		"personality": o_pers,
+		"alignment": o_align,
+		"character_id": "",
+		"portrait_id": PortraitLibraryType.assign_officer_portrait_id(faction_id, role, "", oid, {}, o_gender),
+		"rarity": "Recalled Veteran",
+		"recalled_veteran": true,
+		"perk": "",
+		"drawback": "",
+		"traits": tr_arr,
+		"xp": prior_xp,
+		"battles": prior_battles,
+		"battle_record": [],
+		"casualty": "",
+		"wia_months": 0,
+		"hire_cost": cost_cr,
+		"salary": int(quote["salary_cr"]),
+		"location_sys_id": def_loc,
+	}
+	(bp["officer_pool"] as Array).append(vet_off)
+	var loc_name: String = str((state.systems.get(def_loc, {}) as Dictionary).get("name", def_loc))
+	if faction_id == state.player_faction:
+		var spec_tag: String = ""
+		if clean_trait != "":
+			spec_tag = " [%s]" % str(OfficerTraitsType.trait_info(clean_trait).get("name", clean_trait))
+		elif role == "CO":
+			spec_tag = " [%s]" % OfficerPersonalityType.display_name(o_pers)
+		state.add_log("BuPers VETERAN RECALL: %s (%s %s%s) recalled from civilian sector to %s Reserve (-%d Cr)." % [
+			o_name, grade, role, spec_tag, loc_name, cost_cr], "info")
+	return {
+		"ok": true,
+		"officer": vet_off,
+		"msg": "Recalled %s (%s %s) to %s Reserve (-%d Cr)." % [o_name, grade, role, loc_name, cost_cr],
+	}
+
+
 static func annual_payroll(state, faction_id: String) -> Dictionary:
 	var bp := ensure_empire_bupers(state, faction_id)
 	var tier_def: Dictionary = ACADEMY_TIERS.get(str(bp["academy_tier"]), ACADEMY_TIERS["standard"])
