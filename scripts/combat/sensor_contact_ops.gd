@@ -12,6 +12,10 @@ const VectorVfxType = preload("res://scripts/ui/vector_vfx.gd")
 const CONTACT_PULSE_GAP_S := 6.0
 const CONTACT_PULSE_COL_FRIENDLY := Color(0.55, 0.85, 1.0)
 const CONTACT_PULSE_COL_HOSTILE := Color(1.0, 0.55, 0.4)
+const SCOUT_SENSOR_MULT := 1.25
+const SCOUT_TRACK_RATE_MULT := 1.60
+const BURN_THROUGH_TRACK_RATE_MULT := 1.40
+const SCOUT_STEALTH_PENETRATION := 1.15
 
 var g: Control
 var _sight_cache_t: float = -999.0
@@ -207,6 +211,26 @@ func _stealth_weapons_on(s: Dictionary) -> bool:
 
 func _stealth_ready_left(s: Dictionary) -> float:
 	return StealthType.ready_left(s, float(g.game_time))
+
+
+func _is_scout_ship(s: Dictionary) -> bool:
+	var s_data: Dictionary = s.get("data", {}) as Dictionary
+	return bool(s_data.get("is_manned_scout", false)) or str(s_data.get("type", "")) == "SC"
+
+
+func effective_sensor_range(s: Dictionary) -> float:
+	var base_r: float = float(g.PASSIVE_SHIP_RANGE)
+	var tech_sen: float = float((s.get("strategic_tech", {}) as Dictionary).get("sensor_mult", 1.0))
+	var adm_d: Dictionary = g.strategic_bridge_ops._active_admiral_for(s)
+	var adm_sen: float = maxf(1.0, float(adm_d.get("sensor_mult", 1.0)))
+	var ew_foul: float = MissileTypesType.EW_FOUL_SENSOR_MULT if bool(g._sensors_fouled(s)) else 1.0
+	var ew_mode_sen: float = DefenseResolverType.ew_sensor_mult(s)
+	var scout_sen: float = SCOUT_SENSOR_MULT if _is_scout_ship(s) else 1.0
+	return base_r * tech_sen * adm_sen * ew_foul * ew_mode_sen * scout_sen
+
+
+func effective_signature_range(s: Dictionary) -> float:
+	return _detect_range(float(g.PASSIVE_SHIP_RANGE), s)
 
 
 func _detect_range(base: float, t: Dictionary) -> float:
@@ -493,10 +517,16 @@ func _update_contacts(dt: float) -> void:
 		var w_pos: PackedVector2Array = PackedVector2Array()
 		var w_mult: PackedFloat32Array = PackedFloat32Array()
 		var w_id: PackedStringArray = PackedStringArray()
+		var w_scout: PackedByteArray = PackedByteArray()
+		var w_burn: PackedByteArray = PackedByteArray()
 		w_pos.resize(w_count)
 		w_mult.resize(w_count)
 		w_id.resize(w_count)
+		w_scout.resize(w_count)
+		w_burn.resize(w_count)
 		var w_mult_by_id: Dictionary = {}
+		var w_scout_by_id: Dictionary = {}
+		var w_burn_by_id: Dictionary = {}
 		var max_w_mult: float = 1.0
 		for wi in range(w_count):
 			var obs: Dictionary = watchers[wi]
@@ -506,11 +536,18 @@ func _update_contacts(dt: float) -> void:
 			var adm_sen: float = maxf(1.0, float(adm_d.get("sensor_mult", 1.0)))
 			var ew_sen: float = MissileTypesType.EW_FOUL_SENSOR_MULT if bool(g._sensors_fouled(obs)) else 1.0
 			var ew_mode_sen: float = DefenseResolverType.ew_sensor_mult(obs)
-			var wm: float = obs_tech_sen * adm_sen * ew_sen * ew_mode_sen
+			var is_sc: bool = _is_scout_ship(obs)
+			var is_bt: bool = DefenseResolverType.ew_mode(obs) == "burn_through"
+			var sc_sen: float = SCOUT_SENSOR_MULT if is_sc else 1.0
+			var wm: float = obs_tech_sen * adm_sen * ew_sen * ew_mode_sen * sc_sen
 			w_mult[wi] = wm
+			w_scout[wi] = 1 if is_sc else 0
+			w_burn[wi] = 1 if is_bt else 0
 			var wid_s: String = str(obs["id"])
 			w_id[wi] = wid_s
 			w_mult_by_id[wid_s] = wm
+			w_scout_by_id[wid_s] = is_sc
+			w_burn_by_id[wid_s] = is_bt
 			if wm > max_w_mult:
 				max_w_mult = wm
 		var side_grid: SpatialGrid = g.spatial_grid_friendly if side == "friendly" else g.spatial_grid_hostile
@@ -521,29 +558,44 @@ func _update_contacts(dt: float) -> void:
 		for tgt_item in opp_list:
 			var target: Dictionary = tgt_item
 			var seen: bool = false
+			var best_track_rate: float = 1.0
 			var sight_id: String = str(target["id"])
 			var tgt_pos: Vector2 = Vector2(target["pos"])
 			var is_hulk: bool = bool(g._is_hulk(target))
+			var tgt_stealthy: bool = StealthType.active(target) or SilentRunningType.is_silent(target)
 			if bool(target["alive"]):
 				var passive_range: float = _detect_range(p_range, target)
 				if use_broadphase:
-					var cand_watchers: Array = side_grid.query_radius(tgt_pos, passive_range * max_w_mult)
+					var bp_radius: float = passive_range * max_w_mult * (SCOUT_STEALTH_PENETRATION if tgt_stealthy else 1.0)
+					var cand_watchers: Array = side_grid.query_radius(tgt_pos, bp_radius)
 					for cw_raw in cand_watchers:
 						var cw: Dictionary = cw_raw
 						var cw_id: String = str(cw["id"])
 						var obs_pos: Vector2 = Vector2(cw["pos"])
+						var obs_sc: bool = bool(w_scout_by_id.get(cw_id, false))
+						var obs_bt: bool = bool(w_burn_by_id.get(cw_id, false))
 						var scen_m: float = float(g.scenario_rt.sensor_range_mult(obs_pos, tgt_pos)) if has_scenario_rt else 1.0
-						var eff_passive: float = passive_range * float(w_mult_by_id.get(cw_id, 1.0)) * scen_m
+						var stealth_pen: float = SCOUT_STEALTH_PENETRATION if (tgt_stealthy and obs_sc) else 1.0
+						var eff_passive: float = passive_range * float(w_mult_by_id.get(cw_id, 1.0)) * scen_m * stealth_pen
 						if obs_pos.distance_squared_to(tgt_pos) <= eff_passive * eff_passive and not _los_blocked(obs_pos, tgt_pos):
 							seen = true
+							var tr_m: float = (SCOUT_TRACK_RATE_MULT if obs_sc else 1.0) * (BURN_THROUGH_TRACK_RATE_MULT if obs_bt else 1.0)
+							if tr_m > best_track_rate:
+								best_track_rate = tr_m
 							_note_sighting(side, sight_id, cw_id)
 				else:
 					for wi in range(w_count):
 						var obs_pos: Vector2 = w_pos[wi]
+						var obs_sc: bool = w_scout[wi] == 1
+						var obs_bt: bool = w_burn[wi] == 1
 						var scen_m: float = float(g.scenario_rt.sensor_range_mult(obs_pos, tgt_pos)) if has_scenario_rt else 1.0
-						var eff_passive: float = passive_range * w_mult[wi] * scen_m
+						var stealth_pen: float = SCOUT_STEALTH_PENETRATION if (tgt_stealthy and obs_sc) else 1.0
+						var eff_passive: float = passive_range * w_mult[wi] * scen_m * stealth_pen
 						if obs_pos.distance_squared_to(tgt_pos) <= eff_passive * eff_passive and not _los_blocked(obs_pos, tgt_pos):
 							seen = true
+							var tr_m: float = (SCOUT_TRACK_RATE_MULT if obs_sc else 1.0) * (BURN_THROUGH_TRACK_RATE_MULT if obs_bt else 1.0)
+							if tr_m > best_track_rate:
+								best_track_rate = tr_m
 							_note_sighting(side, sight_id, w_id[wi])
 				if not seen and float(p_holds_side.get(sight_id, -1.0)) > gt:
 					seen = true
@@ -568,7 +620,7 @@ func _update_contacts(dt: float) -> void:
 						if _ship_holds(watcher, target):
 							seen = true
 							break
-			g.contact_manager.update_contact(side, sight_id, seen, tgt_pos, Vector2(target["vel"]), gt, dt)
+			g.contact_manager.update_contact(side, sight_id, seen, tgt_pos, Vector2(target["vel"]), gt, dt, true, best_track_rate)
 			if seen and bool(target["alive"]) and not spotted_side.has(sight_id):
 				spotted_side[sight_id] = true
 				for watcher_item2 in watchers:

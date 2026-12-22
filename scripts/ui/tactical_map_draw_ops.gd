@@ -141,6 +141,22 @@ func draw_map() -> void:
 				_draw_range_ring(active, pd_r_hex, Color(0.32, 0.94, 0.78, 0.55), "PD screen %.0f" % pd_r_hex, active_screen, mid_world, mid_screen, px, font)
 			if cm_r_hex * px >= 28.0:
 				_draw_range_ring(active, cm_r_hex, Color(0.45, 0.82, 1.0, 0.42), "Auto-CM envelope %.0f" % cm_r_hex, active_screen, mid_world, mid_screen, px, font)
+		# Build 259: Contextual EW Burn-Through / Scout sensor reach & Emission Signature rings.
+		var act_ewm: String = DefenseResolverType.ew_mode(active)
+		var act_is_scout: bool = bool(g.sensor_contact_ops._is_scout_ship(active))
+		if act_ewm != "passive" or act_is_scout or peek_rings:
+			var sen_r_hex: float = float(g.sensor_contact_ops.effective_sensor_range(active))
+			var sen_col: Color = Color(0.38, 0.95, 1.0, 0.48) if act_ewm == "burn_through" else (Color(0.50, 0.92, 0.72, 0.42) if act_is_scout else Color(0.52, 0.82, 0.98, 0.30))
+			var sen_lbl: String = ("Burn-through %.0f" % sen_r_hex) if act_ewm == "burn_through" else (("Scout sensors %.0f" % sen_r_hex) if act_is_scout else ("Sensors %.0f" % sen_r_hex))
+			if sen_r_hex * px >= 32.0:
+				_draw_range_ring(active, sen_r_hex, sen_col, sen_lbl, active_screen, mid_world, mid_screen, px, font)
+			var act_silent: bool = StealthType.active(active) or SilentRunningType.is_silent(active)
+			if not act_silent and (act_ewm != "passive" or peek_rings):
+				var sig_r_hex: float = float(g.sensor_contact_ops.effective_signature_range(active))
+				var sig_col: Color = Color(1.0, 0.62, 0.28, 0.44) if act_ewm != "passive" else Color(1.0, 0.80, 0.48, 0.28)
+				var sig_lbl: String = ("EW signature %.0f" % sig_r_hex) if act_ewm != "passive" else ("Signature %.0f" % sig_r_hex)
+				if sig_r_hex * px >= 32.0:
+					_draw_range_ring(active, sig_r_hex, sig_col, sig_lbl, active_screen, mid_world, mid_screen, px, font)
 
 	for p_item in (g.pings as Array):
 		_draw_ping(p_item as Dictionary, mid_world, mid_screen, px, font)
@@ -475,16 +491,53 @@ func draw_map() -> void:
 			var e_destroyed_turn: int = int(e.get("destroyed_turn", -1))
 			if not bool(e.get("alive", false)) and not bool(g._is_hulk(e)) and e_destroyed_turn > 0 and int(g.turn) >= e_destroyed_turn + 2:
 				continue
-			var e_contact: Dictionary = g.contact_manager.get_contact("friendly", e_id)
-			var estimated: Vector2 = Vector2(e_contact.get("estimated_position", e["pos"]))
-			var lost_screen: Vector2 = mid_screen + (estimated - mid_world) * px
-			var uncertainty: float = maxf(10.0, float(e_contact.get("uncertainty", 0.0)) * px)
+			var g_info: Dictionary = g.contact_manager.ghost_decay_info("friendly", e_id, float(g.game_time))
+			if not bool(g_info.get("active", false)) or bool(g_info.get("stale", false)):
+				continue
+			var g_alpha: float = clampf(float(g_info.get("alpha", 0.5)), 0.14, 1.0)
+			var g_age_s: int = int(round(float(g_info.get("age_s", 0.0))))
+			var g_unc_hx: float = float(g_info.get("uncertainty_hx", 0.0))
+			var last_w: Vector2 = Vector2(g_info.get("last_pos", e["pos"]))
+			var est_w: Vector2 = Vector2(g_info.get("est_pos", e["pos"]))
+			var g_vel: Vector2 = Vector2(g_info.get("vel", Vector2.ZERO))
+			var last_screen: Vector2 = mid_screen + (last_w - mid_world) * px
+			var lost_screen: Vector2 = mid_screen + (est_w - mid_world) * px
+			var uncertainty: float = maxf(10.0, g_unc_hx * px)
+			var ghost_col: Color = Color(1.0, 0.56, 0.34, 0.78 * g_alpha)
+			# Last-known anchor X + dashed dead-reckoning drift vector
+			if last_screen.distance_to(lost_screen) >= 6.0:
+				var drift_seg: PackedVector2Array = VectorVfxType.clip_segment_to_rect(last_screen, lost_screen, view)
+				if drift_seg.size() >= 2:
+					g.draw_dashed_line(drift_seg[0], drift_seg[1], Color(1.0, 0.58, 0.34, 0.45 * g_alpha), 1.4, 5.0, false)
+				if view.has_point(last_screen):
+					var xr: float = 4.0
+					g.draw_line(last_screen + Vector2(-xr, -xr), last_screen + Vector2(xr, xr), Color(1.0, 0.58, 0.34, 0.52 * g_alpha), 1.2)
+					g.draw_line(last_screen + Vector2(-xr, xr), last_screen + Vector2(xr, -xr), Color(1.0, 0.58, 0.34, 0.52 * g_alpha), 1.2)
+			# Fading segmented uncertainty perimeter
 			if VectorVfxType.circle_perimeter_intersects_rect(lost_screen, uncertainty, view):
-				g.draw_arc(lost_screen, uncertainty, 0.0, TAU, 48, Color(1.0, 0.5, 0.3, 0.35), 2.0)
+				var seg_n: int = 24
+				var step_a: float = TAU / float(seg_n)
+				var arc_col: Color = Color(1.0, 0.52, 0.32, 0.42 * g_alpha)
+				for si in range(0, seg_n, 2):
+					var a0: float = float(si) * step_a
+					g.draw_arc(lost_screen, uncertainty, a0, a0 + step_a * 0.75, 4, arc_col, 1.8)
+			# Fading ghost diamond marker + velocity heading tick + age/uncertainty tag
 			if view.has_point(lost_screen):
-				var los_hid: bool = (not active.is_empty()) and is_los_blocked(Vector2(active["pos"]), estimated)
-				var lost_lbl: String = "LOST: %s%s" % [g._shown_name(e), " [LOS SHADOW]" if los_hid else ""]
-				g.draw_string(font, lost_screen + Vector2(10, -10), lost_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1.0, 0.68, 0.42, 0.82))
+				var dr: float = 6.0
+				var g_poly: PackedVector2Array = PackedVector2Array([
+					lost_screen + Vector2(0.0, -dr),
+					lost_screen + Vector2(dr, 0.0),
+					lost_screen + Vector2(0.0, dr),
+					lost_screen + Vector2(-dr, 0.0),
+					lost_screen + Vector2(0.0, -dr),
+				])
+				g.draw_polyline(g_poly, ghost_col, 1.5)
+				if g_vel.length() > 0.05:
+					var g_dir: Vector2 = g_vel.normalized()
+					g.draw_line(lost_screen + g_dir * dr, lost_screen + g_dir * (dr + 10.0), ghost_col, 1.3)
+				var los_hid: bool = (not active.is_empty()) and is_los_blocked(Vector2(active["pos"]), est_w)
+				var lost_lbl: String = "GHOST: %s (-%ds · ±%d hx)%s" % [g._shown_name(e), g_age_s, roundi(g_unc_hx), " [LOS SHADOW]" if los_hid else ""]
+				g.draw_string(font, lost_screen + Vector2(10, -10), lost_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(1.0, 0.70, 0.44, 0.88 * g_alpha))
 	if not frame_lbls.is_empty():
 		var is_frontier_lbl: bool = CicThemeType.active_palette() == "frontier"
 		var placed_lbls: Dictionary = MapOverlayConfigType.layout_non_overlapping_labels(frame_lbls)

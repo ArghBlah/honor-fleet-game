@@ -233,7 +233,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "258"
+const BUILD_LABEL := "259"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -1159,7 +1159,9 @@ func _new_game() -> void:
 		s["stamina"] = 100.0
 		s["ping_queued"] = false
 		s["last_ping_t"] = -1000.0
-		s["probes_left"] = PROBES_PER_SHIP
+		var s_ship_data: Dictionary = s.get("data", {}) as Dictionary
+		var s_is_scout: bool = bool(s_ship_data.get("is_manned_scout", false)) or str(s_ship_data.get("type", "")) == "SC"
+		s["probes_left"] = PROBES_PER_SHIP + 2 if s_is_scout else PROBES_PER_SHIP
 		s["probe_queued"] = false
 		s["fire_queued"] = false
 		s["fire_target_id"] = ""
@@ -5111,15 +5113,30 @@ func _draw_probe(pr: Dictionary, mid_world: Vector2, mid_screen: Vector2, px: fl
 	if not friendly and not bool(pr["spotted"]) and float(pr["revealed_until"]) <= game_time and state != "over":
 		return
 	var at: Vector2 = mid_screen + (Vector2(pr["pos"]) - mid_world) * px
+	var is_sat: bool = str(pr.get("kind", "probe")) == "sat"
 	var is_sys_sat: bool = bool(pr.get("system_sat", false))
 	var is_fouled: bool = bool(pr.get("fouled", false))
 	var pr_sensor_r: float = float(pr.get("sensor_range", PROBE_SENSOR_RANGE))
 	var col := Color(0.84, 0.42, 0.86, 0.85) if is_fouled else (Color(0.4, 0.95, 1.0) if friendly else Color(1.0, 0.55, 0.3))
+	var spotted_cnt: int = 0
 	if friendly:
 		var p_clip := Rect2(-VIEW_MARGIN, -VIEW_MARGIN, size.x + 2.0 * VIEW_MARGIN, size.y + 2.0 * VIEW_MARGIN)
 		if VectorVfxType.circle_perimeter_intersects_rect(at, pr_sensor_r * px, p_clip):
 			draw_arc(at, pr_sensor_r * px, 0.0, TAU, 64, Color(col, 0.08 if is_fouled else 0.12), 1.0)
+		var pr_hovered: bool = map_hover.distance_to(at) <= 22.0
+		if pr_hovered or arcs_pinned:
+			var det_r_px: float = (SAT_DETECT_RANGE if is_sat else PROBE_DETECT_RANGE) * px
+			if det_r_px >= 6.0 and VectorVfxType.circle_perimeter_intersects_rect(at, det_r_px, p_clip):
+				draw_arc(at, det_r_px, 0.0, TAU, 36, Color(1.0, 0.80, 0.42, 0.32), 1.0)
 		if not is_fouled:
+			var pr_pos_w: Vector2 = Vector2(pr["pos"])
+			for eh_raw in hostiles:
+				var eh: Dictionary = eh_raw
+				if not bool(eh.get("alive", false)):
+					continue
+				var eh_det_r: float = _detect_range(pr_sensor_r, eh)
+				if pr_pos_w.distance_to(Vector2(eh["pos"])) <= eh_det_r and not _los_blocked(pr_pos_w, Vector2(eh["pos"])):
+					spotted_cnt += 1
 			var receiver := sensor_assets_ops._probe_receiver(pr)
 			if not receiver.is_empty():
 				var rs: Vector2 = mid_screen + (Vector2(receiver["pos"]) - mid_world) * px
@@ -5127,7 +5144,6 @@ func _draw_probe(pr: Dictionary, mid_world: Vector2, mid_screen: Vector2, px: fl
 				if p_seg.size() >= 2:
 					draw_dashed_line(Vector2(p_seg[0]), Vector2(p_seg[1]), Color(col, 0.25), 1.0, 6.0, false)
 	var r := 5.0
-	var is_sat := str(pr.get("kind", "probe")) == "sat"
 	# Probes are diamonds, satellites small squares.
 	var shape := PackedVector2Array([at + Vector2(-r, -r) * 0.8, at + Vector2(r, -r) * 0.8, at + Vector2(r, r) * 0.8, at + Vector2(-r, r) * 0.8]) if is_sat else PackedVector2Array([at + Vector2(0, -r), at + Vector2(r, 0), at + Vector2(0, r), at + Vector2(-r, 0)])
 	draw_colored_polygon(shape, Color(col, 0.35))
@@ -5158,6 +5174,14 @@ func _draw_probe(pr: Dictionary, mid_world: Vector2, mid_screen: Vector2, px: fl
 		tag += " (pulsed)"
 	elif is_sys_sat and str(pr.get("role", "")) != "":
 		tag += " · %s" % str(pr.get("role", "System Buoy"))
+	if friendly and not is_fouled and spotted_cnt > 0:
+		tag += " [%d spotted]" % spotted_cnt
+	if friendly and not is_sat:
+		var rem_s: int = maxi(0, int(ceil(PROBE_LIFE_S - (game_time - float(pr.get("t0", game_time))))))
+		if rem_s >= 60:
+			tag += " (%dm%02ds)" % [rem_s / 60, rem_s % 60]
+		else:
+			tag += " (%ds)" % rem_s
 	draw_string(font, at + Vector2(7, -6), tag, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(col, 0.9))
 
 
