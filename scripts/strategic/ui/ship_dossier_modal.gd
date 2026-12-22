@@ -538,15 +538,13 @@ func refresh() -> void:
 	var at_yard := (str(flt.get("transit_to", "")) == "" and str(sys.get("owner", "")) == state.player_faction and bool(sys.get("shipyard", false)))
 	var compat_cnt := 0
 	if at_yard and not bool(ship.get("refitting", false)):
-		for did in state.custom_designs.keys():
-			var cd: Dictionary = state.custom_designs[did]
-			if str(cd.get("faction", "")) != state.player_faction:
-				continue
-			var chk := ShipDesignerType.can_refit_ship(ship, cd, state.custom_designs, emp)
-			if bool(chk["ok"]):
-				refit_opt.add_item("%s — %d Cr, %d Spr, %dd" % [state.class_label_for(str(did)), int(chk["cost_cr"]), int(chk["cost_spares"]), roundi(float(chk["refit_days"]))])
-				refit_opt.set_item_metadata(compat_cnt, str(did))
-				compat_cnt += 1
+		var ref_tgts: Array = BuShipsType.compatible_refit_targets(state, state.player_faction, str(flt["system_id"]), ship)
+		for rt_raw in ref_tgts:
+			var rt: Dictionary = rt_raw as Dictionary
+			var c_tag: String = " [Custom]" if bool(rt.get("is_custom", false)) else " [Class Upgrade]"
+			refit_opt.add_item("%s%s — %d Cr, %d Spr, %dd" % [str(rt["label"]), c_tag, int(rt["cost_cr"]), int(rt["cost_spares"]), roundi(float(rt["refit_days"]))])
+			refit_opt.set_item_metadata(compat_cnt, str(rt["target_class"]))
+			compat_cnt += 1
 	refit_row.visible = (compat_cnt > 0)
 	if bool(ship.get("refitting", false)):
 		refit_note.text = "Currently in drydock refit — fleet cannot depart until refit completes."

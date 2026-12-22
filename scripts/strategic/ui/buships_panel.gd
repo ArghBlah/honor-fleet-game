@@ -40,6 +40,8 @@ var cat_pager: CicPagedListType
 var catalog_box: VBoxContainer
 var queue_pager: CicPagedListType
 var queue_box: VBoxContainer
+var drydock_header_lbl: Label
+var pipeline_bar: HBoxContainer
 var drydock_pager: CicPagedListType
 var drydock_box: VBoxContainer
 
@@ -264,15 +266,19 @@ func _build_ui() -> void:
 	var dh := HBoxContainer.new()
 	dh.add_theme_constant_override("separation", 6)
 	dh_strip.add_child(dh)
-	var dl := Label.new()
-	dl.text = "DRYDOCK & ORBITING FLEET REPAIRS"
-	dl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	dl.add_theme_font_size_override("font_size", 14)
-	dl.add_theme_color_override("font_color", Color(1.0, 0.82, 0.45))
-	CicThemeType.apply_bold(dl)
-	dh.add_child(dl)
+	drydock_header_lbl = Label.new()
+	drydock_header_lbl.text = "DRYDOCK & REFIT PIPELINE"
+	drydock_header_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	drydock_header_lbl.add_theme_font_size_override("font_size", 14)
+	drydock_header_lbl.add_theme_color_override("font_color", Color(1.0, 0.82, 0.45))
+	CicThemeType.apply_bold(drydock_header_lbl)
+	dh.add_child(drydock_header_lbl)
 	drydock_pager = CicPagedListType.new(4, 1, 4)
 	drydock_pager.attach_pager_to(dh)
+	pipeline_bar = HBoxContainer.new()
+	pipeline_bar.add_theme_constant_override("separation", 6)
+	pipeline_bar.visible = false
+	dv.add_child(pipeline_bar)
 	dv.add_child(drydock_pager)
 	drydock_box = drydock_pager.content_box as VBoxContainer
 
@@ -656,30 +662,117 @@ func _refresh_queue(sys: Dictionary, spd: float) -> void:
 func _refresh_drydock(sys: Dictionary, spd: float) -> void:
 	for ch in drydock_box.get_children():
 		ch.queue_free()
-	# 1. Active Drydock Refits
+	var pipe: Dictionary = BuShipsType.fleet_upgrade_pipeline_summary(state, state.player_faction, selected_yard_sys)
+	var bays_used: int = int(pipe.get("bays_used", 0))
+	var bays_max: int = int(pipe.get("bays_max", 1))
+	var q_tot: int = int(pipe.get("queued_total", 0))
+	if drydock_header_lbl != null:
+		var wait_txt: String = " (+%d queued)" % (q_tot - bays_used) if q_tot > bays_used else ""
+		drydock_header_lbl.text = "DRYDOCK & REFIT PIPELINE  ·  Bays: %d/%d%s" % [bays_used, bays_max, wait_txt]
+	# Build 262: One-click Fleet Upgrade Pipeline bar (Batch SLEP + Class-to-Class / Custom Upgrades)
+	if pipeline_bar != null:
+		for pch in pipeline_bar.get_children():
+			pch.queue_free()
+		var slep_cnt: int = int(pipe.get("slep_count", 0))
+		var cpaths: Array = pipe.get("class_paths", []) as Array
+		if slep_cnt > 0 or not cpaths.is_empty():
+			pipeline_bar.visible = true
+			var plbl := Label.new()
+			plbl.text = "Pipeline:"
+			plbl.add_theme_font_size_override("font_size", 11)
+			plbl.add_theme_color_override("font_color", Color(0.62, 0.88, 0.96))
+			pipeline_bar.add_child(plbl)
+			if slep_cnt > 0:
+				var smk: int = int(pipe.get("slep_target_mark", 2))
+				var scr: int = int(pipe.get("slep_total_cr", 0))
+				var ssp: int = int(pipe.get("slep_total_spares", 0))
+				var bslep := Button.new()
+				bslep.text = "Batch SLEP %d -> Mk.%d (%d Cr)" % [slep_cnt, smk, scr]
+				bslep.add_theme_font_size_override("font_size", 11)
+				bslep.add_theme_color_override("font_color", Color(0.45, 1.0, 0.78))
+				bslep.tooltip_text = "Queue BuRes Mk.%d SLEP modernization for all %d eligible orbiting hulls (%d Cr, %d Spares total; queues as many as treasury/spares allow)." % [smk, slep_cnt, scr, ssp]
+				bslep.pressed.connect(func() -> void:
+					var bres: Dictionary = BuShipsType.queue_batch_slep(state, state.player_faction, selected_yard_sys)
+					changed.emit(str(bres.get("msg", "")))
+				)
+				pipeline_bar.add_child(bslep)
+			var shown_p: int = 0
+			for cp_raw in cpaths:
+				if shown_p >= 2:
+					break
+				var cp: Dictionary = cp_raw as Dictionary
+				var pcnt: int = int(cp.get("count", 0))
+				if pcnt <= 0:
+					continue
+				var ubtn := Button.new()
+				ubtn.text = "Upgrade %dx -> %s" % [pcnt, str(cp["target_label"])]
+				ubtn.add_theme_font_size_override("font_size", 11)
+				ubtn.add_theme_color_override("font_color", Color(1.0, 0.88, 0.45))
+				ubtn.tooltip_text = "Refit %d orbiting %s hull%s to %s (%d Cr, %d Spares total, ~%dd per hull; keeps veteran crew & wardroom)." % [
+					pcnt, str(cp["from_label"]), "" if pcnt == 1 else "s", str(cp["target_label"]), int(cp["total_cr"]), int(cp["total_spares"]), roundi(float(cp["refit_days"]) / maxf(0.25, spd))]
+				var cap_fc: String = str(cp["from_class"])
+				var cap_tc: String = str(cp["target_class"])
+				ubtn.pressed.connect(func() -> void:
+					var ures: Dictionary = BuShipsType.queue_batch_class_upgrade(state, state.player_faction, selected_yard_sys, cap_fc, cap_tc)
+					changed.emit(str(ures.get("msg", "")))
+				)
+				pipeline_bar.add_child(ubtn)
+				shown_p += 1
+		else:
+			pipeline_bar.visible = false
+	# 1. Active Drydock Refits (concurrent bays + queued waitlist with Up/Dn/Cancel)
 	var rq: Array = sys.get("refit_queue", [])
 	for ri in range(rq.size()):
 		var rjob: Dictionary = rq[ri]
+		var in_bay: bool = ri < bays_max
 		var done := float(rjob.get("days_done", 0.0))
 		var tot := maxf(1.0, float(rjob.get("days_total", 45.0)))
 		var pct := clampf(100.0 * done / tot, 0.0, 100.0)
 		var eta := roundi(maxf(0.0, tot - done) / maxf(0.25, spd))
 		var rhb := HBoxContainer.new()
-		rhb.add_theme_constant_override("separation", 6)
+		rhb.add_theme_constant_override("separation", 5)
 		drydock_box.add_child(rhb)
+		var rvb := VBoxContainer.new()
+		rvb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		rhb.add_child(rvb)
 		var rl := Label.new()
-		rl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var bay_tag: String = "[BAY %d] " % (ri + 1) if in_bay else "[QUEUED] "
 		if str(rjob.get("kind", "")) == "slep":
-			rl.text = "SLEP: %s -> Mk.%d (%d%% · %dd left)" % [
-				str(rjob["ship_name"]), int(rjob.get("target_slep_mark", 2)), roundi(pct), eta]
+			rl.text = "%sSLEP: %s -> Mk.%d (%d%% · %dd left)" % [
+				bay_tag, str(rjob["ship_name"]), int(rjob.get("target_slep_mark", 2)), roundi(pct), eta]
 		else:
-			rl.text = "REFIT: %s -> %s (%d%% · %dd left)" % [
-				str(rjob["ship_name"]), state.class_label_for(str(rjob["target_class"])), roundi(pct), eta]
-		rl.add_theme_color_override("font_color", Color(0.55, 0.92, 1.0))
-		rhb.add_child(rl)
+			rl.text = "%sREFIT: %s -> %s (%d%% · %dd left)" % [
+				bay_tag, str(rjob["ship_name"]), state.class_label_for(str(rjob["target_class"])), roundi(pct), eta]
+		rl.add_theme_font_size_override("font_size", 12)
+		rl.add_theme_color_override("font_color", Color(0.55, 0.94, 1.0) if in_bay else Color(0.76, 0.82, 0.88))
+		rvb.add_child(rl)
+		if in_bay:
+			var rpb := ProgressBar.new()
+			rpb.min_value = 0.0
+			rpb.max_value = 100.0
+			rpb.value = pct
+			rpb.show_percentage = false
+			rpb.custom_minimum_size = Vector2(0.0, 6.0)
+			rvb.add_child(rpb)
+		var cap_rid := str(rjob["id"])
+		var rup := Button.new()
+		rup.text = "Up"
+		rup.disabled = (ri == 0)
+		rup.pressed.connect(func() -> void:
+			BuShipsType.reorder_refit(state, selected_yard_sys, cap_rid, -1)
+			changed.emit("Reordered drydock refit queue.")
+		)
+		rhb.add_child(rup)
+		var rdn := Button.new()
+		rdn.text = "Dn"
+		rdn.disabled = (ri == rq.size() - 1)
+		rdn.pressed.connect(func() -> void:
+			BuShipsType.reorder_refit(state, selected_yard_sys, cap_rid, 1)
+			changed.emit("Reordered drydock refit queue.")
+		)
+		rhb.add_child(rdn)
 		var cbtn := Button.new()
 		cbtn.text = "Cancel"
-		var cap_rid := str(rjob["id"])
 		cbtn.pressed.connect(func() -> void:
 			var res := BuShipsType.cancel_refit(state, state.player_faction, selected_yard_sys, cap_rid)
 			changed.emit(str(res.get("msg", "")))
