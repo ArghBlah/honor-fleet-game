@@ -110,13 +110,14 @@ static func compute_projection(state, faction_id: String, cached_monthly_out: Di
 	var yard_upkeep_cr := float(BuShipsType.annual_yard_upkeep(state, faction_id))
 	var depot_upkeep_cr := float(BuLogType.annual_depot_upkeep(state, faction_id))
 	var sensor_net_upkeep_cr := float(SensorNetSystemType.annual_upkeep_for_faction(state, faction_id))
+	var fortification_upkeep_cr: float = float(state.annual_fortification_upkeep(faction_id)) if state.has_method("annual_fortification_upkeep") else 0.0
 	var stored_missiles := BuLogType.sync_empire_missile_total(emp)
 	var stored_spares := maxi(0, int(emp.get("spares", 0)))
 	var stockpile_upkeep_cr := (float(stored_missiles) / 100.0) * MISSILE_STORAGE_CR_PER_100 + (float(stored_spares) / 100.0) * SPARES_STORAGE_CR_PER_100
 	var span_info: Dictionary = state.command_span_info(faction_id)
 	var overextension_cr := float(span_info.get("admin_cr", 0.0))
 	var rd_annual_cr := BuResType.annual_rd_cost(emp, faction_id)
-	var annual_fixed_expenses := hull_upkeep_cr + bupers_cr + yard_upkeep_cr + depot_upkeep_cr + sensor_net_upkeep_cr + stockpile_upkeep_cr + overextension_cr
+	var annual_fixed_expenses := hull_upkeep_cr + bupers_cr + yard_upkeep_cr + depot_upkeep_cr + sensor_net_upkeep_cr + fortification_upkeep_cr + stockpile_upkeep_cr + overextension_cr
 	var annual_settlement_net := grant_cr - annual_fixed_expenses
 	var full_year_net_est := annual_settlement_net + annual_trade_est - rd_annual_cr
 	var treas := float(emp.get("treasury", 0.0))
@@ -146,6 +147,7 @@ static func compute_projection(state, faction_id: String, cached_monthly_out: Di
 		"yard_upkeep_cr": yard_upkeep_cr,
 		"depot_upkeep_cr": depot_upkeep_cr,
 		"sensor_net_upkeep_cr": sensor_net_upkeep_cr,
+		"fortification_upkeep_cr": fortification_upkeep_cr,
 		"stockpile_upkeep_cr": stockpile_upkeep_cr,
 		"stored_missiles": stored_missiles,
 		"stored_spares": stored_spares,
@@ -223,7 +225,8 @@ static func run_annual_tick(state, year_num: int) -> void:
 			"yard_upkeep_cr": float(proj["yard_upkeep_cr"]),
 			"depot_upkeep_cr": float(proj["depot_upkeep_cr"]),
 			"sensor_net_upkeep_cr": float(proj["sensor_net_upkeep_cr"]),
-			"stockpile_upkeep_cr": float(proj["stockpile_upkeep_cr"]),
+			"fortification_upkeep_cr": float(proj["fortification_upkeep_cr"]),
+			"stockpile_upkeep_cr": float(proj["stockpile_upkeep_cr"]), 
 			"overextension_cr": float(proj["overextension_cr"]),
 			"rd_annual_cr": float(proj["rd_annual_cr"]),
 			"annual_settlement_net": net,

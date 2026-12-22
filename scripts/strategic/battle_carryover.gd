@@ -178,6 +178,7 @@ static func build_battle_carryover(state, enc: Dictionary, dir_plan: Dictionary)
 		var infra_labels := PackedStringArray()
 		var has_active_fort := false
 		var fort_side_label := ""
+		var max_fort_tier: int = 1
 		for inst_item in insts:
 			var inst: Dictionary = inst_item
 			var ikind: String = str(inst.get("kind", ""))
@@ -200,7 +201,8 @@ static func build_battle_carryover(state, enc: Dictionary, dir_plan: Dictionary)
 				inst_side = "friendly"
 			elif i_ow != "" and i_ow == h_faction:
 				inst_side = "hostile"
-			var s_rng: float = 85.0 if ikind == "fort" else (65.0 if (ikind == "shipyard" or ikind == "depot") else 45.0)
+			var inst_tier: int = clampi(int(inst.get("tier", 1)), 1, 3)
+			var s_rng: float = (85.0 + float(inst_tier - 1) * 20.0) if ikind == "fort" else (65.0 if (ikind == "shipyard" or ikind == "depot") else 45.0)
 			var inst_fouled: bool = is_fouled if (inst_side == owner_side and owner_side != "") else false
 			var inst_name: String = str(inst.get("name", "%s Station" % sys_name))
 			sc_terrain.append({
@@ -209,7 +211,7 @@ static func build_battle_carryover(state, enc: Dictionary, dir_plan: Dictionary)
 				"infra_kind": ikind,
 				"name": inst_name,
 				"owner_side": inst_side,
-				"tier": int(inst.get("tier", 1)),
+				"tier": inst_tier,
 				"sensor_range": s_rng,
 				"fouled": inst_fouled,
 				"pos": {"x": tac_ip.x, "y": tac_ip.y},
@@ -219,11 +221,15 @@ static func build_battle_carryover(state, enc: Dictionary, dir_plan: Dictionary)
 				if not inst_fouled and (inst_side == "friendly" or inst_side == "hostile"):
 					has_active_fort = true
 					fort_side_label = "Friendly" if inst_side == "friendly" else "Enemy"
+					max_fort_tier = maxi(max_fort_tier, inst_tier)
 				infra_labels.append(inst_name)
 			elif ikind == "shipyard" or ikind == "depot":
 				infra_labels.append(inst_name)
 		if has_active_fort:
-			summary_notes.append("[color=#66e0ff]%s Orbital Defense Station on grid: active PD intercepts (<%dhx) and -1 MQL missile fire-control umbrella (<%dhx).[/color]" % [fort_side_label, int(FORT_PD_RANGE), int(FORT_AURA_RANGE)])
+			var pd_r_note: int = 32 + (max_fort_tier - 1) * 6
+			var aura_r_note: int = 36 + (max_fort_tier - 1) * 8
+			var mql_note: int = -2 if max_fort_tier >= 3 else -1
+			summary_notes.append("[color=#66e0ff]%s Orbital Defense Fort (T%d) on grid: active PD intercepts (<%dhx) and %d MQL missile fire-control umbrella (<%dhx).[/color]" % [fort_side_label, max_fort_tier, pd_r_note, mql_note, aura_r_note])
 		elif not infra_labels.is_empty():
 			summary_notes.append("[color=#99e6ff]Orbital infrastructure in battlespace: %s.[/color]" % ", ".join(infra_labels))
 

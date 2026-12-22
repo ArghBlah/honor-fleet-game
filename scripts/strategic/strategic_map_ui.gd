@@ -4652,6 +4652,11 @@ func _refresh_inspector() -> void:
 			sys_parts.append("[color=#66f2ff][b]SATELLITES HACKED (%s):[/b] %.0fd left (avoid planets/stations)[/color]" % [hm_lbl, ceilf(hack_rem_i)])
 		elif str(s.get("owner", "")) == state.player_faction and hack_by_i != "" and bool(s.get("sensor_hack_detected", false)):
 			sys_parts.append("[color=#ff5a5a][b]SENSOR NET BREACH DETECTED![/b] Intrusion active (%.0fd) — Purge Hack to restore[/color]" % ceilf(hack_rem_i))
+		var fort_tier_i: int = state.get_system_fort_tier(s)
+		var mine_posture_i: String = state.get_system_mine_posture(s)
+		var mp_lbl_i: String = str((StrategicStateType.MINE_POSTURES.get(mine_posture_i, {}) as Dictionary).get("label", mine_posture_i.capitalize()))
+		var fort_lbl_i: String = "T%d Fort" % fort_tier_i if fort_tier_i >= 1 else "No Fort"
+		sys_parts.append("[color=#88e2ff][b]Orbital Defenses:[/b] %s · Mine Posture: %s[/color]" % [fort_lbl_i, mp_lbl_i])
 		var pers_mfs_i: Array = s.get("minefields", []) as Array
 		if not pers_mfs_i.is_empty():
 			sys_parts.append("[color=#ffb866][b]Persistent Minefields:[/b] %d active field%s in system[/color]" % [pers_mfs_i.size(), "" if pers_mfs_i.size() == 1 else "s"])
@@ -4828,6 +4833,37 @@ func _refresh_inspector() -> void:
 						_refresh_all(true)
 					)
 					own_btns.append(pg_btn)
+				var fort_upg_i: Dictionary = state.fort_upgrade_info(s)
+				if not fort_upg_i.is_empty():
+					var ft_btn := Button.new()
+					ft_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+					ft_btn.clip_text = true
+					ft_btn.text = "Fort T%d (%dCr/%dSp)" % [int(fort_upg_i["next_tier"]), int(fort_upg_i["cr"]), int(fort_upg_i["spares"])]
+					ft_btn.tooltip_text = "Upgrade Orbital Defense Fort to Tier %d (%.0f Cr/yr upkeep). Boosts PD intercept volume/range and MQL fire-control umbrella." % [int(fort_upg_i["next_tier"]), float(fort_upg_i["upkeep_cr"])]
+					ft_btn.add_theme_color_override("font_color", Color(0.54, 0.92, 1.0))
+					ft_btn.pressed.connect(func() -> void:
+						var f_res: Dictionary = state.upgrade_system_fort(state.player_faction, cap_sid_btn)
+						_show_toast(str(f_res.get("msg", "")))
+						_refresh_all(true)
+					)
+					own_btns.append(ft_btn)
+				var cur_mp_b: String = state.get_system_mine_posture(s)
+				var mp_idx_b: int = StrategicStateType.MINE_POSTURE_ORDER.find(cur_mp_b)
+				var next_mp_b: String = str(StrategicStateType.MINE_POSTURE_ORDER[(mp_idx_b + 1) % StrategicStateType.MINE_POSTURE_ORDER.size()])
+				var cur_mp_lbl_b: String = str((StrategicStateType.MINE_POSTURES[cur_mp_b] as Dictionary)["label"])
+				var next_mp_lbl_b: String = str((StrategicStateType.MINE_POSTURES[next_mp_b] as Dictionary)["label"])
+				var mp_btn := Button.new()
+				mp_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				mp_btn.clip_text = true
+				mp_btn.text = "Mines: %s -> %s" % [cur_mp_lbl_b, next_mp_lbl_b]
+				mp_btn.tooltip_text = "Cycle persistent system minefield posture (None / Guarded 25Cr/yr / Mined 55Cr/yr). Auto-seeds & replenishes friendly minefields for SITS battles."
+				mp_btn.add_theme_color_override("font_color", Color(1.0, 0.78, 0.42))
+				mp_btn.pressed.connect(func() -> void:
+					var m_res: Dictionary = state.set_system_mine_posture(state.player_faction, cap_sid_btn, next_mp_b)
+					_show_toast(str(m_res.get("msg", "")))
+					_refresh_all(true)
+				)
+				own_btns.append(mp_btn)
 				if has_yard:
 					var yd_btn := Button.new()
 					yd_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL

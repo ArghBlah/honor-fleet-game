@@ -254,6 +254,18 @@ const SHAKEDOWN_TARGET_DAYS := 90.0
 const ROE_ORDER := ["weapons_free", "defensive", "shadow", "inspect"]
 const CAMPAIGN_SCALE_ORDER := ["quick", "standard", "grand"]
 const DIFFICULTY_ORDER := ["ensign", "commodore", "admiral"]
+const MAX_FORT_TIER := 3
+const FORT_TIERS := {
+	1: {"cr": 140.0, "spares": 35, "upkeep_cr": 20.0, "label": "Orbital Fort T1"},
+	2: {"cr": 240.0, "spares": 60, "upkeep_cr": 45.0, "label": "Orbital Fort T2"},
+	3: {"cr": 380.0, "spares": 95, "upkeep_cr": 80.0, "label": "Orbital Fort T3"},
+}
+const MINE_POSTURE_ORDER := ["none", "guarded", "mined"]
+const MINE_POSTURES := {
+	"none": {"label": "None", "fields": 0, "pods": 0, "upkeep_cr": 0.0, "setup_cr": 0.0, "setup_spares": 0},
+	"guarded": {"label": "Guarded", "fields": 1, "pods": 6, "upkeep_cr": 25.0, "setup_cr": 50.0, "setup_spares": 15},
+	"mined": {"label": "Mined", "fields": 2, "pods": 8, "upkeep_cr": 55.0, "setup_cr": 110.0, "setup_spares": 35},
+}
 
 const RANDOM_FRONTIER_NAMES := [
 	"Beowulf", "Lynx", "Matapan", "Hennesy", "Cerberus", "Adler", "Gaston", "Hera",
@@ -1802,6 +1814,7 @@ func _run_monthly_tick() -> void:
 	OniSystemType.monthly_tick(self)
 	MinorPolitiesType.monthly_tick(self)
 	ConquestSystemType.monthly_tick(self)
+	replenish_posture_minefields_monthly()
 	if last_month_tick > 0 and (last_month_tick % 12) == 6:
 		BuPersType.semi_annual_accelerated_tick(self, START_YEAR + int(last_month_tick / 12))
 	# Build 137 / 153: Field repairs & monthly automatic rearming require orbiting a station or depot.
@@ -3362,6 +3375,164 @@ func sweep_system_minefields(fleet_id: String, sys_id: String) -> Dictionary:
 	if f_fac == player_faction:
 		add_log(msg, "combat")
 	return {"ok": true, "cleared": cleared, "msg": msg}
+
+
+# Build 275: 4X System Fortification — Upgradeable Orbital Forts (T0-T3) & Persistent Minefield Posture
+func get_system_fort_tier(sys: Dictionary) -> int:
+	if sys.is_empty():
+		return 0
+	if sys.has("fort_tier"):
+		return clampi(int(sys.get("fort_tier", 0)), 0, MAX_FORT_TIER)
+	if bool(sys.get("station", false)) or str(sys.get("terrain", "")) == "station":
+		return 1
+	return 0
+
+
+func fort_upgrade_info(sys: Dictionary) -> Dictionary:
+	var cur_tier: int = get_system_fort_tier(sys)
+	if cur_tier >= MAX_FORT_TIER:
+		return {}
+	var next_tier: int = cur_tier + 1
+	var spec: Dictionary = FORT_TIERS.get(next_tier, {}) as Dictionary
+	if spec.is_empty():
+		return {}
+	return {
+		"cur_tier": cur_tier,
+		"next_tier": next_tier,
+		"cr": float(spec.get("cr", 140.0)),
+		"spares": int(spec.get("spares", 35)),
+		"upkeep_cr": float(spec.get("upkeep_cr", 20.0)),
+		"label": str(spec.get("label", "Orbital Fort T%d" % next_tier)),
+	}
+
+
+func upgrade_system_fort(faction_id: String, sys_id: String) -> Dictionary:
+	var sys: Dictionary = get_system(sys_id)
+	if sys.is_empty():
+		return {"ok": false, "msg": "System not found."}
+	if str(sys.get("owner", "")) != faction_id:
+		return {"ok": false, "msg": "You must control %s to fortify it." % str(sys.get("name", sys_id))}
+	var upg: Dictionary = fort_upgrade_info(sys)
+	if upg.is_empty():
+		return {"ok": false, "msg": "%s Orbital Fort is already at maximum Tier %d." % [str(sys.get("name", sys_id)), MAX_FORT_TIER]}
+	var emp: Dictionary = empires.get(faction_id, {}) as Dictionary
+	if emp.is_empty():
+		return {"ok": false, "msg": "Faction record not found."}
+	var cost_cr: float = float(upg["cr"])
+	var cost_sp: int = int(upg["spares"])
+	if float(emp.get("treasury", 0.0)) < cost_cr:
+		return {"ok": false, "msg": "Insufficient treasury: need %.0f Cr (have %.0f Cr)." % [cost_cr, float(emp.get("treasury", 0.0))]}
+	if int(emp.get("spares", 0)) < cost_sp:
+		return {"ok": false, "msg": "Insufficient Spares: need %d Sp (have %d Sp)." % [cost_sp, int(emp.get("spares", 0))]}
+	emp["treasury"] = float(emp.get("treasury", 0.0)) - cost_cr
+	emp["spares"] = int(emp.get("spares", 0)) - cost_sp
+	var next_tier: int = int(upg["next_tier"])
+	sys["fort_tier"] = next_tier
+	sys["station"] = true
+	var msg: String = "%s fortified to Orbital Defense Fort Tier %d (-%.0f Cr, -%d Spares)." % [str(sys.get("name", sys_id)), next_tier, cost_cr, cost_sp]
+	if faction_id == player_faction:
+		add_log(msg, "build")
+	return {"ok": true, "tier": next_tier, "msg": msg}
+
+
+func get_system_mine_posture(sys: Dictionary) -> String:
+	var raw: String = str(sys.get("mine_posture", "none")).strip_edges().to_lower()
+	return raw if MINE_POSTURE_ORDER.has(raw) else "none"
+
+
+func set_system_mine_posture(faction_id: String, sys_id: String, posture: String) -> Dictionary:
+	var sys: Dictionary = get_system(sys_id)
+	if sys.is_empty():
+		return {"ok": false, "msg": "System not found."}
+	if str(sys.get("owner", "")) != faction_id:
+		return {"ok": false, "msg": "You must control %s to set minefield posture." % str(sys.get("name", sys_id))}
+	var target_p: String = posture.strip_edges().to_lower()
+	if not MINE_POSTURE_ORDER.has(target_p):
+		return {"ok": false, "msg": "Invalid minefield posture."}
+	var cur_p: String = get_system_mine_posture(sys)
+	if cur_p == target_p:
+		return {"ok": true, "posture": target_p, "msg": "%s minefield posture already %s." % [str(sys.get("name", sys_id)), str((MINE_POSTURES[target_p] as Dictionary)["label"])]}
+	var cur_idx: int = MINE_POSTURE_ORDER.find(cur_p)
+	var tgt_idx: int = MINE_POSTURE_ORDER.find(target_p)
+	var emp: Dictionary = empires.get(faction_id, {}) as Dictionary
+	var cost_cr: float = 0.0
+	var cost_sp: int = 0
+	if tgt_idx > cur_idx and not emp.is_empty():
+		var cur_spec: Dictionary = MINE_POSTURES[cur_p] as Dictionary
+		var tgt_spec: Dictionary = MINE_POSTURES[target_p] as Dictionary
+		cost_cr = maxf(0.0, float(tgt_spec.get("setup_cr", 0.0)) - float(cur_spec.get("setup_cr", 0.0)))
+		cost_sp = maxi(0, int(tgt_spec.get("setup_spares", 0)) - int(cur_spec.get("setup_spares", 0)))
+		if float(emp.get("treasury", 0.0)) < cost_cr:
+			return {"ok": false, "msg": "Insufficient treasury: need %.0f Cr to deploy minefields." % cost_cr}
+		if int(emp.get("spares", 0)) < cost_sp:
+			return {"ok": false, "msg": "Insufficient Spares: need %d Sp to deploy minefields." % cost_sp}
+		emp["treasury"] = float(emp.get("treasury", 0.0)) - cost_cr
+		emp["spares"] = int(emp.get("spares", 0)) - cost_sp
+	sys["mine_posture"] = target_p
+	sync_system_posture_minefields(sys_id)
+	var p_lbl: String = str((MINE_POSTURES[target_p] as Dictionary)["label"])
+	var cost_note: String = " (-%.0f Cr, -%d Sp)" % [cost_cr, cost_sp] if (cost_cr > 0.0 or cost_sp > 0) else ""
+	var msg: String = "%s minefield posture set to %s%s." % [str(sys.get("name", sys_id)), p_lbl, cost_note]
+	if faction_id == player_faction:
+		add_log(msg, "build")
+	return {"ok": true, "posture": target_p, "msg": msg}
+
+
+func sync_system_posture_minefields(sys_id: String) -> void:
+	var sys: Dictionary = get_system(sys_id)
+	if sys.is_empty():
+		return
+	var owner_id: String = str(sys.get("owner", ""))
+	var posture: String = get_system_mine_posture(sys)
+	var spec: Dictionary = MINE_POSTURES.get(posture, MINE_POSTURES["none"]) as Dictionary
+	var want_fields: int = int(spec.get("fields", 0)) if owner_id != "" else 0
+	var pods_per: int = int(spec.get("pods", 0))
+	var existing: Array = sys.get("minefields", []) as Array
+	var kept: Array = []
+	for mf_v in existing:
+		var mf: Dictionary = mf_v
+		if not bool(mf.get("from_posture", false)):
+			kept.append(mf)
+	var coords: Array = [Vector2(0.0, 42.0), Vector2(0.0, -42.0)]
+	for idx in range(want_fields):
+		var cpos: Vector2 = coords[idx % coords.size()]
+		kept.append({
+			"id": "%s_posture_mf_%d" % [sys_id, idx + 1],
+			"faction": owner_id,
+			"pos_x": cpos.x,
+			"pos_y": cpos.y,
+			"pods": pods_per,
+			"layer_name": "%s Defense Minefield %d" % [str(sys.get("name", sys_id)), idx + 1],
+			"from_posture": true,
+		})
+	sys["minefields"] = kept
+
+
+func annual_fortification_upkeep(faction_id: String) -> float:
+	var total: float = 0.0
+	for sys_v in systems:
+		var sys: Dictionary = sys_v
+		if str(sys.get("owner", "")) != faction_id:
+			continue
+		var ft: int = get_system_fort_tier(sys)
+		if ft >= 1 and FORT_TIERS.has(ft):
+			total += float((FORT_TIERS[ft] as Dictionary).get("upkeep_cr", 0.0))
+		var mp: String = get_system_mine_posture(sys)
+		if MINE_POSTURES.has(mp):
+			total += float((MINE_POSTURES[mp] as Dictionary).get("upkeep_cr", 0.0))
+	return total
+
+
+func replenish_posture_minefields_monthly() -> void:
+	for sys_v in systems:
+		var sys: Dictionary = sys_v
+		var owner_id: String = str(sys.get("owner", ""))
+		if owner_id == "":
+			continue
+		var posture: String = get_system_mine_posture(sys)
+		if posture == "none":
+			continue
+		sync_system_posture_minefields(str(sys.get("id", "")))
 
 
 # Build 206: 90-Day Shakedown Cruises & Standing Rules of Engagement (ROE)

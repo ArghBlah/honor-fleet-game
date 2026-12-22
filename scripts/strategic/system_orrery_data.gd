@@ -520,13 +520,15 @@ static func build_system_orrery(state, sys_id: String) -> Dictionary:
 			"pos": Vector2.from_angle(d_ang) * d_r,
 		})
 
-	if bool(sys.get("station", false)) or terrain == "station":
+	var fort_tier: int = int(state.get_system_fort_tier(sys)) if state.has_method("get_system_fort_tier") else (1 if (bool(sys.get("station", false)) or terrain == "station") else 0)
+	if fort_tier >= 1:
 		var f_ang := prim_base_ang + 1.15
 		var f_r := clampf(prim_orbit_r + 36.0, INNER_ORBIT_MIN + 22.0, hyper_limit_r - 48.0)
 		installations.append({
 			"id": "%s_fort" % sys_id,
 			"kind": "fort",
-			"name": "%s Orbital Defense Station" % sys_name,
+			"tier": fort_tier,
+			"name": "%s Orbital Defense Fort (T%d)" % [sys_name, fort_tier],
 			"owner": owner,
 			"orbit_r": f_r,
 			"angle": f_ang,

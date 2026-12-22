@@ -1,6 +1,6 @@
 # *Honor of the Fleet* — Master Development Roadmap (Builds 268–282)
 
-*Last Updated: 2026-12-22 (Current Live Build: **Build 274**)*  
+*Last Updated: 2026-12-22 (Current Live Build: **Build 275**)*  
 *Canonical References: `docs/HONORVERSE_LORE_BIBLE.md` · `docs/HONORVERSE_CANON_ROADMAP.md`*
 
 ### Standing Architecture & Repo Rules
@@ -57,7 +57,7 @@
 - **Build 274 — Phase C4-A (Part 1): Early-War Canon Scenarios (3 Battles)**
   - *First Battle of Basilisk* (`HMS Fearless` vs. `PNS Sirius`), *First Battle of Yeltsin* (Grayson orbital defense vs. `Thunder of God`), *Battle of Hancock Station* (Sarnow's BC ambush & sensor feint).
 
-- **Build 275 — 4X System Fortification, Orbital Defenses & Station Sprite Models**
+- **Build 275 — 4X System Fortification, Orbital Defenses & Station Sprite Models** *(Completed — Build 275)*
   - Upgradeable orbital forts, persistent system minefield postures, and fortification upkeep inside existing system/bureau views.
   - Generate and wire painted top-down sprite models for orbital stations, forts, and supply depots so they render as real models in Battle View instead of vector shapes.
 

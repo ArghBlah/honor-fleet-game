@@ -221,3 +221,59 @@ static func draw_ship(
 			canvas.draw_circle(Vector2.ZERO, half_len * 0.36, Color(1.0, 0.84, 0.56, 0.24 * clampf(hit_flash, 0.0, 1.0)))
 	canvas.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 	return true
+
+
+static func load_station_sprite(infra_kind: String) -> Texture2D:
+	var key: String = "station"
+	match infra_kind.strip_edges().to_lower():
+		"fort":
+			key = "fort"
+		"shipyard":
+			key = "shipyard"
+		"depot":
+			key = "depot"
+		_:
+			key = "station"
+	var tex: Texture2D = _try_load_exact("stations/%s" % key)
+	if tex != null:
+		return tex
+	if key != "station":
+		return _try_load_exact("stations/station")
+	return null
+
+
+static func draw_station(
+	canvas: CanvasItem,
+	infra_kind: String,
+	center: Vector2,
+	radius_px: float,
+	tint_col: Color,
+	rot_rad: float = 0.0
+) -> bool:
+	if canvas == null or radius_px <= 0.5:
+		return false
+	var tex: Texture2D = load_station_sprite(infra_kind)
+	if tex == null:
+		return false
+	var tw: float = float(tex.get_width())
+	var th: float = float(tex.get_height())
+	if tw <= 0.0 or th <= 0.0:
+		return false
+	var side: float = radius_px * 2.55
+	var draw_w: float = side
+	var draw_h: float = side * (th / tw)
+	var mod := Color(
+		lerpf(1.06, tint_col.r * 1.06, 0.26),
+		lerpf(1.06, tint_col.g * 1.06, 0.26),
+		lerpf(1.08, tint_col.b * 1.06, 0.26),
+		clampf(tint_col.a, 0.25, 1.0)
+	)
+	var dest := Rect2(Vector2(-draw_w * 0.5, -draw_h * 0.5), Vector2(draw_w, draw_h))
+	var shadow_off := Vector2(-clampf(radius_px * 0.14, 1.5, 5.0), clampf(radius_px * 0.16, 1.8, 5.6))
+	canvas.draw_set_transform(center + shadow_off, rot_rad, Vector2.ONE)
+	canvas.draw_texture_rect(tex, dest, false, Color(0.0, 0.012, 0.022, 0.44 * mod.a))
+	canvas.draw_set_transform(center, rot_rad, Vector2.ONE)
+	canvas.draw_texture_rect(tex, dest, false, mod)
+	canvas.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	return true
+
