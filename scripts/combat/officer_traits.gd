@@ -61,6 +61,11 @@ const OFFICER_TRAITS := {
 		"effect": "-1 to damage control repair rolls",
 		"how": "Refuses risky field jury-rigs",
 	},
+	"treecat_bond": {
+		"name": "Treecat Bond", "role": "CO", "good": true,
+		"effect": "-2 crew mistake chance, -20% stamina hit drain (Sphinx treecat empathic warning)",
+		"how": "Rare Sphinx treecat adoption on Manticoran officers (always active on Honor Harrington)",
+	},
 }
 
 const ROLE_TRAIT_POOLS := {
@@ -83,6 +88,7 @@ const TRAIT_BADGE_META := {
 	"heavy_handed": {"icon": "trait_helm", "value": "+15%", "stat_label": "Roll"},
 	"miracle_worker": {"icon": "trait_dc", "value": "+1", "stat_label": "DC"},
 	"cautious_eng": {"icon": "trait_dc", "value": "-1", "stat_label": "DC"},
+	"treecat_bond": {"icon": "trait_dc", "value": "-2", "stat_label": "Empathy"},
 }
 
 # ---------- 2. Named Rare / Legendary Commanding Officers (Characters) ----------
@@ -485,6 +491,17 @@ static func eng_dc_mod(ship: Dictionary) -> int:
 	return mod
 
 
+static func has_co_trait(ship: Dictionary, trait_id: String) -> bool:
+	var cap: Dictionary = ship.get("captain", {}) as Dictionary
+	if cap.is_empty() or str(cap.get("casualty", "")) != "":
+		return false
+	if Array(cap.get("traits", [])).has(trait_id):
+		return true
+	if trait_id == "treecat_bond" and str(cap.get("character_id", "")) == "honor_harrington":
+		return true
+	return false
+
+
 static func mistake_mod(ship: Dictionary, role: String = "") -> int:
 	var mod := 0
 	var cid := ship_character_id(ship)
@@ -492,6 +509,10 @@ static func mistake_mod(ship: Dictionary, role: String = "") -> int:
 		mod -= 2
 	elif cid in ["gunnery_ace", "aivars_terekhov"] and role == "TAC":
 		mod -= 2
+	if has_co_trait(ship, "treecat_bond"):
+		mod -= 2
+	if bool(ship.get("statesec_commissar", false)):
+		mod += 4
 	return mod
 
 
@@ -506,11 +527,14 @@ static func stamina_drain_mult(ship: Dictionary) -> float:
 
 static func stamina_hit_mult(ship: Dictionary) -> float:
 	var cid := ship_character_id(ship)
+	var mult := 1.0
 	if cid == "old_salt":
-		return 0.75
-	if cid in ["gunnery_ace", "honor_harrington", "aivars_terekhov", "lester_tourville", "andre_warnecke"]:
-		return 1.15
-	return 1.0
+		mult = 0.75
+	elif cid in ["gunnery_ace", "honor_harrington", "aivars_terekhov", "lester_tourville", "andre_warnecke"]:
+		mult = 1.15
+	if has_co_trait(ship, "treecat_bond"):
+		mult *= 0.80
+	return mult
 
 
 static func accel_mult(ship: Dictionary) -> float:

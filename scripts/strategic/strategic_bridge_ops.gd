@@ -638,7 +638,10 @@ func _apply_strategic_fleet_state(tac_ships: Array, strat_ships: Array, faction_
 	var tmods = g.BuResType.tactical_mods(emp)
 	var mp_boons: Dictionary = g.MinorPolitiesType.boons_for(g.strategic_state, faction_id) if g.strategic_state != null and faction_id != "" else {}
 	var sw_boon_mult := float(mp_boons.get("tactical_sidewall_mult", 1.0))
+	var accel_boon_mult := float(mp_boons.get("tactical_accel_mult", 1.0))
 	var brd_boon_mult := float(mp_boons.get("tactical_boarding_mult", 1.0))
+	var emp_pol: Dictionary = emp.get("politics", {}) as Dictionary
+	var statesec_active := (faction_id == "haven" and int(emp_pol.get("statesec_commissar_months", 0)) > 0)
 	var strat_by_uid: Dictionary = {}
 	for ss_item in strat_ships:
 		var ss_d: Dictionary = ss_item
@@ -743,7 +746,8 @@ func _apply_strategic_fleet_state(tac_ships: Array, strat_ships: Array, faction_
 		var c_pct := clampf(float(ss.get("cm_pct", 100.0)), 0.0, 100.0) / 100.0
 		ts["cm_magazine"] = roundi(float(ts["cm_magazine_max"]) * c_pct)
 		ts["strategic_tech"] = tmods.duplicate()
-		ts["max_accel"] = float(ts.get("max_accel", 1.0)) * float(tmods.get("accel_mult", 1.0))
+		ts["max_accel"] = float(ts.get("max_accel", 1.0)) * float(tmods.get("accel_mult", 1.0)) * accel_boon_mult
+		ts["statesec_commissar"] = statesec_active
 		# Build 206: Mild combat teething penalties for unseasoned [SHAKEDOWN] ships
 		var is_shakedown: bool = not bool(ss.get("shakedown_done", true))
 		ts["shakedown"] = is_shakedown
@@ -767,6 +771,7 @@ func _apply_strategic_fleet_state(tac_ships: Array, strat_ships: Array, faction_
 				"name": cname,
 				"personality": str(scap.get("personality", "steady")),
 				"character_id": str(scap.get("character_id", "")),
+				"traits": Array(scap.get("traits", [])).duplicate(),
 				"casualty": str(scap.get("casualty", "")),
 				"portrait_id": cpid,
 				"scarred": bool(scap.get("scarred", false)),

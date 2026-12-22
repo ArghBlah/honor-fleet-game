@@ -14,8 +14,10 @@ const GOV_BODIES := {
 	"pirates": "Corsair Syndicate",
 }
 
-const PETITION_ORDER := ["accelerated_academy", "war_bonds", "trade_subsidy", "naval_triumph"]
+const PETITION_ORDER := ["accelerated_academy", "war_bonds", "trade_subsidy", "naval_triumph", "war_footing_act", "statesec_commissars", "letters_of_marque"]
 const NAVAL_TRIUMPH_COST_CR := 90
+const LETTERS_OF_MARQUE_COST_CR := 75
+const LETTERS_OF_MARQUE_MONTHLY_CR := 65.0
 
 const PETITION_DEFS := {
 	"accelerated_academy": {
@@ -46,6 +48,30 @@ const PETITION_DEFS := {
 		"deliberation_days": 14.0,
 		"desc": "Spend 90 Cr on state press coverage & fleet honors to rally public confidence (+8% Gov Approval; 6-month cooldown).",
 	},
+	"war_footing_act": {
+		"label": "Petition: Parliamentary War Footing Act (+220 Cr)",
+		"requires_faction": "manticore",
+		"requires_war": false,
+		"cooldown_days": 360.0,
+		"deliberation_days": 20.0,
+		"desc": "Challenge High Ridge austerity in Parliament to secure +220 Cr emergency naval appropriation and +10% Admiralty loyalty (-4% House of Lords loyalty; 1-year cooldown).",
+	},
+	"statesec_commissars": {
+		"label": "Directive: Deploy StateSec Commissars (12 mo)",
+		"requires_faction": "haven",
+		"requires_war": false,
+		"cooldown_days": 360.0,
+		"deliberation_days": 15.0,
+		"desc": "Attach StateSec political officers across domestic bureaus for 12 months: suppresses domestic bloc cracks and raises loyalty floor by +10% (25%), at the cost of +4% tactical crew mistake chance in battle.",
+	},
+	"letters_of_marque": {
+		"label": "Petition: Privateer Letters of Marque (+65 Cr/mo)",
+		"requires_faction": "silesia",
+		"requires_war": false,
+		"cooldown_days": 360.0,
+		"deliberation_days": 18.0,
+		"desc": "Spend 75 Cr upfront to charter Q-ship hunter contracts and anti-piracy bounties (+65 Cr/mo bounty revenue for 12 months & +5% Merchants loyalty).",
+	},
 }
 
 
@@ -57,6 +83,8 @@ static func ensure_empire_politics(state, faction_id: String) -> Dictionary:
 		emp["politics"] = {
 			"accelerated_academy": false,
 			"trade_subsidy_months": 0,
+			"statesec_commissar_months": 0,
+			"letters_of_marque_months": 0,
 			"petition_cooldowns": {},
 			"pending_petitions": [],
 			"last_decision": "",
@@ -64,6 +92,8 @@ static func ensure_empire_politics(state, faction_id: String) -> Dictionary:
 	var pol: Dictionary = emp["politics"]
 	pol["accelerated_academy"] = bool(pol.get("accelerated_academy", false))
 	pol["trade_subsidy_months"] = clampi(int(pol.get("trade_subsidy_months", 0)), 0, 24)
+	pol["statesec_commissar_months"] = clampi(int(pol.get("statesec_commissar_months", 0)), 0, 24)
+	pol["letters_of_marque_months"] = clampi(int(pol.get("letters_of_marque_months", 0)), 0, 24)
 	if not pol.has("petition_cooldowns") or typeof(pol["petition_cooldowns"]) != TYPE_DICTIONARY:
 		pol["petition_cooldowns"] = {}
 	if not pol.has("pending_petitions") or typeof(pol["pending_petitions"]) != TYPE_ARRAY:
@@ -123,14 +153,23 @@ static func estimate_petition_odds(state, faction_id: String, petition_id: Strin
 	var emp: Dictionary = state.empires[faction_id]
 	var appr := float(emp.get("approval", 55.0))
 	var at_war := _is_at_war(state, faction_id)
+	var req_f := str(pdef.get("requires_faction", ""))
+	if req_f != "" and req_f != faction_id:
+		return {"ok": false, "chance": 0, "reason": "Faction-specific petition."}
 	if bool(pdef["requires_war"]) and not at_war:
 		return {"ok": false, "chance": 0, "reason": "Only available while at war with a major empire."}
 	if petition_id == "accelerated_academy" and bool(pol["accelerated_academy"]):
 		return {"ok": false, "chance": 100, "reason": "Already authorized by %s." % gov_body_name(faction_id)}
+	if petition_id == "statesec_commissars" and int(pol["statesec_commissar_months"]) > 0:
+		return {"ok": false, "chance": 100, "reason": "StateSec Commissars already deployed (%d mo left)." % int(pol["statesec_commissar_months"])}
+	if petition_id == "letters_of_marque" and int(pol["letters_of_marque_months"]) > 0:
+		return {"ok": false, "chance": 100, "reason": "Letters of Marque charters already active (%d mo left)." % int(pol["letters_of_marque_months"])}
 	if petition_id == "trade_subsidy" and float(emp["treasury"]) < 120.0:
 		return {"ok": false, "chance": 0, "reason": "Need 120 Cr upfront to seed the Trade Protection Act."}
 	if petition_id == "naval_triumph" and float(emp["treasury"]) < float(NAVAL_TRIUMPH_COST_CR):
 		return {"ok": false, "chance": 0, "reason": "Need %d Cr upfront to fund Naval Triumph honors." % NAVAL_TRIUMPH_COST_CR}
+	if petition_id == "letters_of_marque" and float(emp["treasury"]) < float(LETTERS_OF_MARQUE_COST_CR):
+		return {"ok": false, "chance": 0, "reason": "Need %d Cr upfront to charter Letters of Marque." % LETTERS_OF_MARQUE_COST_CR}
 	var cd := petition_cooldown_left(state, faction_id, petition_id)
 	if cd > 0.5:
 		return {"ok": false, "chance": 0, "reason": "%s will not reconsider for %d more days." % [gov_body_name(faction_id), ceili(cd)]}
@@ -157,6 +196,16 @@ static func estimate_petition_odds(state, faction_id: String, petition_id: Strin
 	elif petition_id == "naval_triumph":
 		chance = clampi(roundi(30.0 + appr * 0.55), 25, 90)
 		note = "Public morale & Parliamentary confidence"
+	elif petition_id == "war_footing_act":
+		var war_b := 15 if at_war else 0
+		chance = clampi(roundi(28.0 + appr * 0.58) + war_b, 20, 95)
+		note = "Parliamentary debate vs. High Ridge austerity (Approval %d%%%s)" % [roundi(appr), " + War +15%" if at_war else ""]
+	elif petition_id == "statesec_commissars":
+		chance = clampi(roundi(45.0 + (100.0 - appr) * 0.40), 35, 95)
+		note = "Committee emergency decree (stronger under low Approval %d%%)" % roundi(appr)
+	elif petition_id == "letters_of_marque":
+		chance = clampi(roundi(38.0 + appr * 0.55), 25, 95)
+		note = "Confederacy Diet & merchant houses (Approval %d%%)" % roundi(appr)
 	return {"ok": true, "chance": chance, "reason": note}
 
 
@@ -171,6 +220,8 @@ static func submit_petition(state, faction_id: String, petition_id: String, forc
 		emp["treasury"] = maxf(0.0, float(emp["treasury"]) - 120.0)
 	elif petition_id == "naval_triumph":
 		emp["treasury"] = maxf(0.0, float(emp["treasury"]) - float(NAVAL_TRIUMPH_COST_CR))
+	elif petition_id == "letters_of_marque":
+		emp["treasury"] = maxf(0.0, float(emp["treasury"]) - float(LETTERS_OF_MARQUE_COST_CR))
 	var delib_days := float(pdef.get("deliberation_days", 25.0))
 	var chance := int(est["chance"])
 	var gov_n := gov_body_name(faction_id)
@@ -238,6 +289,8 @@ static func _resolve_pending_petition(state, faction_id: String, pd: Dictionary)
 			emp["treasury"] = float(emp["treasury"]) + 120.0 # Refund unspent lobbying/seed budget
 		elif petition_id == "naval_triumph":
 			emp["treasury"] = float(emp["treasury"]) + float(NAVAL_TRIUMPH_COST_CR)
+		elif petition_id == "letters_of_marque":
+			emp["treasury"] = float(emp["treasury"]) + float(LETTERS_OF_MARQUE_COST_CR)
 		pol["last_decision"] = "%s DENIED '%s' (%d%% odds)." % [gov_n, str(pdef["label"]), chance]
 		if faction_id == str(state.player_faction):
 			state.add_log("POLITICS: %s DENIED our request for %s (may re-petition in 60d)." % [gov_n, str(pdef["label"])], "alert")
@@ -256,6 +309,15 @@ static func _resolve_pending_petition(state, faction_id: String, pd: Dictionary)
 		effect_msg = "%s PASSED Maritime Trade Protection Act (+20%% trade revenue for 12 months)." % gov_n
 	elif petition_id == "naval_triumph":
 		effect_msg = "%s APPROVED Naval Triumph & Public Address (+8%% Gov Approval)!" % gov_n
+	elif petition_id == "war_footing_act":
+		emp["treasury"] = float(emp["treasury"]) + 220.0
+		effect_msg = "%s PASSED Parliamentary War Footing Act (+220 Cr Treasury, +10%% Admiralty, -4%% House of Lords)!" % gov_n
+	elif petition_id == "statesec_commissars":
+		pol["statesec_commissar_months"] = 12
+		effect_msg = "%s DEPLOYED StateSec Commissars (12 mo: domestic cracks suppressed & loyalty floor 25%%; +4%% tactical crew mistake chance)." % gov_n
+	elif petition_id == "letters_of_marque":
+		pol["letters_of_marque_months"] = 12
+		effect_msg = "%s CHARTERED Privateer Letters of Marque (+65 Cr/mo bounty revenue for 12 months & +5%% Merchants loyalty)!" % gov_n
 	DomesticFactionsType.on_petition_passed(state, faction_id, petition_id)
 	pol["last_decision"] = effect_msg
 	if faction_id == str(state.player_faction):
@@ -278,6 +340,16 @@ static func monthly_tick(state) -> void:
 		var pol := ensure_empire_politics(state, f_str)
 		if int(pol["trade_subsidy_months"]) > 0:
 			pol["trade_subsidy_months"] = maxi(0, int(pol["trade_subsidy_months"]) - 1)
+		if int(pol["statesec_commissar_months"]) > 0:
+			pol["statesec_commissar_months"] = maxi(0, int(pol["statesec_commissar_months"]) - 1)
+			if int(pol["statesec_commissar_months"]) == 0 and f_str == str(state.player_faction):
+				state.add_log("POLITICS: StateSec Commissar directive expired — domestic crack suppression & tactical mistake penalty ended.", "info")
+		if int(pol["letters_of_marque_months"]) > 0:
+			var emp_m: Dictionary = state.empires[f_str]
+			emp_m["treasury"] = float(emp_m["treasury"]) + LETTERS_OF_MARQUE_MONTHLY_CR
+			pol["letters_of_marque_months"] = maxi(0, int(pol["letters_of_marque_months"]) - 1)
+			if f_str == str(state.player_faction):
+				state.add_log("POLITICS: Letters of Marque anti-piracy bounties remitted +%d Cr (%d mo left)." % [roundi(LETTERS_OF_MARQUE_MONTHLY_CR), int(pol["letters_of_marque_months"])], "econ")
 		# Automatically revert wartime accelerated academy once peace returns
 		if bool(pol["accelerated_academy"]) and not _is_at_war(state, f_str):
 			pol["accelerated_academy"] = false

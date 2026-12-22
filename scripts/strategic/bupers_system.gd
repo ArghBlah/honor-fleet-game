@@ -367,7 +367,7 @@ static func _make_officer(state, faction_id: String, role: String, grade: String
 			"drawback": str(cdef.get("drawback", "")),
 			"bio": str(cdef.get("bio", "")),
 			"preferred_flagship": str(cdef.get("preferred_flagship", "")),
-			"traits": [],
+			"traits": ["treecat_bond"] if char_id == "honor_harrington" else [],
 			"xp": 0,
 			"battles": 0,
 			"battle_record": [],
@@ -379,6 +379,8 @@ static func _make_officer(state, faction_id: String, role: String, grade: String
 		}
 	var pers := OfficerPersonalityType.pick(state.rng.randi_range(1, OfficerPersonalityType.total_weight())) if role == "CO" else ""
 	var tr_arr: Array = [] if role == "CO" else OfficerTraitsType.roll_starting_traits(role, grade, state.rng)
+	if role == "CO" and faction_id == "manticore" and state != null and state.rng.randf() < 0.06:
+		tr_arr = ["treecat_bond"]
 	var o_align := ""
 	if role == "CO" or role == "ADM":
 		var a_roll: int = int(state.rng.randi_range(0, 9))

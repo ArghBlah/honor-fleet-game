@@ -1,6 +1,6 @@
 # *Honor of the Fleet* — Master Development Roadmap (Builds 268–282)
 
-*Last Updated: 2026-12-22 (Current Live Build: **Build 278**)*  
+*Last Updated: 2026-12-22 (Current Live Build: **Build 279**)*  
 *Canonical References: `docs/HONORVERSE_LORE_BIBLE.md` · `docs/HONORVERSE_CANON_ROADMAP.md`*
 
 ### Standing Architecture & Repo Rules
@@ -71,15 +71,15 @@
 - **Build 278 — Phase C4-B (Part 1): Mid/Late-War Blockbuster Scenarios (3 Battles)** *(Completed — Build 278)*
   - *Fourth Battle of Yeltsin* (Grayson/RMN Wall + orbital forts vs. Havenite wave), *Breakout from Cerberus* (fighting withdrawal in a captured/damaged hull), *Battle of Sidemore* (outnumbered delaying action covering station evacuation).
 
-- **Build 279 — 4X Defense Industry Investment & Private Yard Charters**
-  - "Ships now vs. industrial base later": Ordnance, Spares, and Slipway upgrades on 3–5 major hubs + Private Yard Charters inside existing Bureaus (zero new top-level tabs/scrollbars).
+- **Build 279 — Phase C5: Canon BuRes Tech Milestones & Asymmetric Faction Flavor** *(Completed — Build 279)*
+  - Anchor BuRes breakthroughs to book milestones (Grayson High-G Inertial Compensators, Bow Walls & Layered Sidewall Harmonics, Ghost Rider Recon Drones, Apollo / Keyhole FTL Fire-Control, Multi-Drive Missiles, Podnoughts `SD(P)`/`DD(P)`, and CLACs / Shrike & Ferret LACs).
+  - Add asymmetric faction flavor inside existing Bureaus: Manticore Parliamentary War Footing Act & rare Treecat Bond CO trait, Haven StateSec Commissars, Grayson Steadholder Lend-Lease (High-G Compensator RP + tactical accel), and Silesian Privateer Letters of Marque.
 
-- **Build 280 — Phase C5: Canon BuRes Tech Milestones & Asymmetric Faction Flavor**
-  - Anchor BuRes breakthroughs to book milestones (Grayson Compensators, Ghost Rider Recon Drones, Keyhole/Apollo FTL FC, MDMs, Podnoughts, CLACs, Bow Walls).
-  - Add asymmetric faction flavor: Manticore Parliament budget fights & Treecat Adoption perk, Haven StateSec Commissars, Grayson Steadholder Lend-Lease, Silesian Letters of Marque.
-
-- **Build 281 — Phase C4-B (Part 2): Late-War Climax Scenarios (2 Battles) + SITS Flagship Signals**
+- **Build 280 — Phase C4-B (Part 2): Late-War Climax Scenarios (2 Battles) + SITS Flagship Signals**
   - *Battle of Spindle* (MDM + Ghost Rider showcase vs. SLN Crandall) and *First Battle of Manticore* (grand multi-squadron Wall-of-Battle climax with SD(P)s & CLACs), paired with SITS Flagship Signals (coordinated turn-together, synchronized broadside rolls, emergency disengage).
 
-- **Build 282 — Phase C6: Historical 4X Campaign Start Bookmarks**
+- **Build 281 — Phase C6: Historical 4X Campaign Start Bookmarks**
   - Optional New Campaign era presets: **1900 PD** (*The Basilisk Crisis*), **1905 PD** (*First Havenite War*, default), **1919 PD** (*Operation Thunderbolt*), and **1921 PD** (*The Solarian Crisis*).
+
+- **Build 282 — 4X Defense Industry Investment & Private Yard Charters** *(Deferred from old Build 279)*
+  - "Ships now vs. industrial base later": Ordnance, Spares, and Slipway upgrades on 3–5 major hubs + Private Yard Charters inside existing Bureaus (zero new top-level tabs/scrollbars).

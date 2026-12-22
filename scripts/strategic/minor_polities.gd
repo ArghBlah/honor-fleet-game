@@ -39,8 +39,8 @@ const POLITY_DEFS := {
 		"leader": "Protector Benjamin Mayhew IX",
 		"portrait_id": "polities/grayson_01",
 		"flavor": "Steadfast orbital engineers and hard-charging missile-defense tacticians led by Protector Benjamin Mayhew IX.",
-		"ally_summary": "+15% Tactical Sidewall & Hull Armor · +20% BuRes Defenses/Missiles RP · +1 Free Veteran Officer/yr",
-		"friendly_summary": "+10% BuRes Defenses/Missiles RP",
+		"ally_summary": "+15% Tactical Sidewall & Hull Armor · +5% Tactical Accel (High-G Compensators) · +20% BuRes Def/Msl & +15% Prop RP · +1 Free Veteran Officer/yr",
+		"friendly_summary": "+10% BuRes Def/Msl & +8% Prop RP (Grayson Compensator Lend-Lease)",
 		"defenders": ["star_knight", "courageous", "falcon"],
 	},
 	"erewhon": {
@@ -776,11 +776,13 @@ static func boons_for(state, faction_id: String) -> Dictionary:
 		"convoy_speed_mult": 1.0,
 		"stealth_ew_prod_mult": 1.0,
 		"res_def_msl_mult": 1.0,
+		"res_prop_mult": 1.0,
 		"res_sens_mult": 1.0,
 		"oni_succ_bonus": 0,
 		"acad_grads_bonus": 0,
 		"crew_power_mult": 1.0,
 		"tactical_sidewall_mult": 1.0,
+		"tactical_accel_mult": 1.0,
 		"tactical_boarding_mult": 1.0,
 		"grayson_annual_officer": false,
 		"ally_names": [],
@@ -813,10 +815,13 @@ static func boons_for(state, faction_id: String) -> Dictionary:
 			"grayson":
 				if is_ally:
 					out["tactical_sidewall_mult"] = 1.15
+					out["tactical_accel_mult"] = 1.05
 					out["res_def_msl_mult"] = 1.20
+					out["res_prop_mult"] = 1.15
 					out["grayson_annual_officer"] = true
 				else:
 					out["res_def_msl_mult"] = 1.10
+					out["res_prop_mult"] = 1.08
 			"erewhon":
 				if is_ally:
 					out["econ_mult"] = 1.18

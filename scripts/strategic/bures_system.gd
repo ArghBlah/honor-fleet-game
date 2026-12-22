@@ -73,18 +73,18 @@ const FACTION_DOCTRINE_ALLOC := {
 
 const BREAKTHROUGHS := {
 	"propulsion": [
-		{"name": "High-Efficiency Beta Nodes", "effect": "+4% hyper-lane transit speed; unlocks Era II Heavy CL & Battlecruisers (T2 Yard)"},
-		{"name": "Compensator Harmonics", "effect": "+4% transit speed, +5% tactical acceleration"},
-		{"name": "Hyper-Band Translation Tuning", "effect": "+4% transit speed; unlocks CLAC Carriers & Advanced Multi-Crew LACs with Logistics Lv 2"},
+		{"name": "Beta-Node Impeller Rings", "effect": "+4% hyper-lane transit speed; unlocks Era II Heavy CL & Battlecruisers (T2 Yard)"},
+		{"name": "Grayson High-G Inertial Compensators", "effect": "+4% transit speed, +5% tactical acceleration"},
+		{"name": "CLAC Hyper-Band Translation Tuning", "effect": "+4% transit speed; unlocks CLAC Carriers & Shrike/Ferret LACs with Logistics Lv 2"},
 		{"name": "Rapid Wedge Alignment", "effect": "+4% transit speed, +10% total tactical accel"},
 		{"name": "Apex Impeller Metallurgy", "effect": "+20% total hyper-lane transit speed"},
 	],
 	"missiles": [
-		{"name": "Multi-Drive Telemetry Bus", "effect": "+5% missile combat effectiveness"},
-		{"name": "Fission-Pumped X-Ray Lenses", "effect": "+10% total missile combat effectiveness"},
-		{"name": "External Missile Pod Doctrine", "effect": "-1 tactical salvo MQL & unlocks Pod-Layer (P) hulls in BuShips"},
-		{"name": "Extended-Burn Booster Fuel", "effect": "+20% total missile combat effectiveness"},
-		{"name": "Keyhole Stand-Off Guidance", "effect": "+10% tactical missile powered endurance"},
+		{"name": "Multi-Drive Missile (MDM) Telemetry Bus", "effect": "+5% missile combat effectiveness"},
+		{"name": "Bomb-Pumped X-Ray Laser Heads", "effect": "+10% total missile combat effectiveness"},
+		{"name": "Podnought SD(P) / DD(P) External Pod Doctrine", "effect": "-1 tactical salvo MQL & unlocks Pod-Layer (P) hulls in BuShips"},
+		{"name": "Mark 16/23 Multi-Drive Boosters", "effect": "+20% total missile combat effectiveness"},
+		{"name": "Keyhole-II Stand-Off MDM Guidance", "effect": "+10% tactical missile powered endurance"},
 	],
 	"energy": [
 		{"name": "Graser Focusing Cavities", "effect": "+4% beam combat effectiveness"},
@@ -94,7 +94,7 @@ const BREAKTHROUGHS := {
 		{"name": "Heavy Broadside Graser Suite", "effect": "+20% total beam combat effectiveness"},
 	],
 	"defenses": [
-		{"name": "Layered Sidewall Harmonics", "effect": "+5% fleet defensive resilience; unlocks Era II BB & SD with Logistics Lv 1"},
+		{"name": "Bow Wall & Layered Sidewall Harmonics", "effect": "+5% fleet defensive resilience; unlocks Era II BB & SD with Logistics Lv 1"},
 		{"name": "Adaptive ECM Waveform Library", "effect": "+1 tactical ECM strength"},
 		{"name": "Automated Counter-Missile Triage", "effect": "+15% total fleet defensive resilience"},
 		{"name": "High-Cadence Laser Clusters", "effect": "+0.5 tactical point defense power"},
@@ -102,14 +102,14 @@ const BREAKTHROUGHS := {
 	],
 	"sensors": [
 		{"name": "Gravitic Array Interferometry", "effect": "+10% tactical sensor range, pirate sweep Lv 1"},
-		{"name": "FTL Graviton Pulse Filtering", "effect": "+20% tactical sensor range; unlocks Gravitic Pulse Nets (instant FTL mid-cycle command in-system)"},
-		{"name": "Long-Baseline Recon Drones", "effect": "+30% tactical sensor range, 2-hop scouting"},
-		{"name": "Apollo FTL Grav-Relay Heuristics", "effect": "+40% sensor range, empire-wide instant FTL fleet command; unlocks Apollo Fire-Control with Missiles Lv 3"},
+		{"name": "FTL Gravitic Pulse Sensor Net", "effect": "+20% tactical sensor range; unlocks Gravitic Pulse Nets (instant FTL mid-cycle command in-system)"},
+		{"name": "Ghost Rider Recon Drones", "effect": "+30% tactical sensor range, 2-hop scouting"},
+		{"name": "Apollo / Keyhole FTL Fire-Control", "effect": "+40% sensor range, empire-wide instant FTL fleet command; unlocks Apollo Fire-Control with Missiles Lv 3"},
 		{"name": "Ghost-Net Tactical Telemetry", "effect": "+50% tactical sensor range, deep sector sweep"},
 	],
 	"logistics": [
 		{"name": "Standardized Hull Sub-Assemblies", "effect": "+8% shipyard speed, +6% spares; unlocks Era II BB & SD with Defenses Lv 1"},
-		{"name": "Carrier Hangar Logistics", "effect": "+16% yard speed, +12% yield; unlocks CLAC Carriers & Advanced LACs with Propulsion Lv 3"},
+		{"name": "CLAC Strike-Carrier & LAC Hangar Doctrine", "effect": "+16% yard speed, +12% yield; unlocks CLAC Carriers & Shrike/Ferret LACs with Propulsion Lv 3"},
 		{"name": "Modular Drydock Gantries", "effect": "+24% shipyard speed, +18% munitions/spares"},
 		{"name": "Zero-G Fab Slipways", "effect": "+32% shipyard speed, +24% munitions/spares"},
 		{"name": "Integrated Fleet Supply Doctrine", "effect": "+40% shipyard speed, +30% munitions/spares"},
@@ -428,13 +428,14 @@ static func monthly_tick(state) -> void:
 			var boons: Dictionary = MinorPolitiesType.boons_for(state, fid)
 			var def_msl_boon := float(boons.get("res_def_msl_mult", 1.0))
 			var sens_boon := float(boons.get("res_sens_mult", 1.0))
+			var prop_boon := float(boons.get("res_prop_mult", 1.0))
 			for f in FIELD_ORDER:
 				var lv := int(levels[f])
 				if lv >= MAX_LEVEL:
 					continue
 				var pct := float(alloc[f])
 				if funded and pct > 0.01:
-					var field_boon := def_msl_boon if (f == "defenses" or f == "missiles") else (sens_boon if f == "sensors" else 1.0)
+					var field_boon := def_msl_boon if (f == "defenses" or f == "missiles") else (sens_boon if f == "sensors" else (prop_boon if f == "propulsion" else 1.0))
 					var gained_rp := rp_pool * (pct / 100.0) * field_boon
 					invested[f] = float(invested[f]) + gained_rp
 				var cur_inv := float(invested[f])

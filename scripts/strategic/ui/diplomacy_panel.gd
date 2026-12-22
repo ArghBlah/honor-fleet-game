@@ -892,6 +892,14 @@ func _refresh_politics(pf: String, emp: Dictionary) -> void:
 			var c_col: Color = Color(1.0, 0.38, 0.34) if c_risk == "Coalition Alert" else Color(1.0, 0.78, 0.36)
 			var c_tip: String = "Coalition Tension: %s\nRapid territorial expansion or dominant fleet strength has alarmed rival powers (%s).\nWary empires lose -2 Relations/mo and may sign mutual Non-Aggression Pacts." % [c_risk, ", ".join(w_names) if not w_names.is_empty() else "None"]
 			gov_pills_row.add_child(CicWidgetsType.make_stat_pill("oni", "Coalition: %s" % c_risk, c_col, c_tip, true))
+		var ss_mo := int(pol.get("statesec_commissar_months", 0))
+		if ss_mo > 0:
+			var ss_tip := "StateSec Commissars active (%d mo left): domestic bloc cracks suppressed & loyalty floor raised to 25%%, at the cost of +4%% tactical crew mistake chance." % ss_mo
+			gov_pills_row.add_child(CicWidgetsType.make_stat_pill("oni", "StateSec (%dmo)" % ss_mo, Color(1.0, 0.78, 0.34), ss_tip, true))
+		var lom_mo := int(pol.get("letters_of_marque_months", 0))
+		if lom_mo > 0:
+			var lom_tip := "Privateer Letters of Marque active (%d mo left): +65 Cr/mo anti-piracy bounty revenue." % lom_mo
+			gov_pills_row.add_child(CicWidgetsType.make_stat_pill("credits", "Letters of Marque (%dmo)" % lom_mo, Color(0.45, 1.0, 0.72), lom_tip, true))
 		if rescind_acad_btn != null:
 			rescind_acad_btn.visible = acad_fast
 			gov_pills_row.move_child(rescind_acad_btn, -1)
@@ -1408,6 +1416,9 @@ func _refresh_politics(pf: String, emp: Dictionary) -> void:
 	for pet_id in PoliticsType.PETITION_ORDER:
 		var pid := str(pet_id)
 		var pdef: Dictionary = PoliticsType.PETITION_DEFS[pid]
+		var req_f := str(pdef.get("requires_faction", ""))
+		if req_f != "" and req_f != pf:
+			continue
 		var est := PoliticsType.estimate_petition_odds(state, pf, pid)
 		var pc := PanelContainer.new()
 		pc.add_theme_stylebox_override("panel", _card_style(Color(0.36, 0.68, 0.56, 0.78) if bool(est["ok"]) else Color(0.26, 0.34, 0.44, 0.60)))
@@ -1461,11 +1472,11 @@ func _polity_boon_pills(sid: String, tier: String) -> Array:
 	match sid:
 		"grayson":
 			if tier == "friendly":
-				return [["bures", "+10% Def/Msl RP", "Friendly Boon (50 Inf): +10% BuRes Defenses & Missiles RP"]]
+				return [["bures", "+10% Def/Msl · +8% Prop", "Friendly Boon (50 Inf): +10% BuRes Defenses/Missiles RP & +8% Propulsion RP (Grayson Compensator Lend-Lease)"]]
 			elif tier == "ally":
 				return [
-					["shield_check", "+15% Armor", "Ally Boon (100 Inf): +15% Tactical Sidewall & Hull Armor"],
-					["bures", "+20% Def/Msl RP", "+20% BuRes Defenses & Missiles RP"],
+					["shield_check", "+15% Armor · +5% Accel", "Ally Boon (100 Inf): +15% Tactical Sidewall & Hull Armor + +5% Tactical Accel (High-G Compensators)"],
+					["bures", "+20% Def/Msl · +15% Prop", "+20% BuRes Defenses/Missiles RP & +15% Propulsion RP"],
 					["bupers", "+1 Vet CO/yr", "+1 Free Veteran Officer per year"],
 				]
 		"erewhon":

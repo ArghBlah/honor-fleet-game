@@ -549,6 +549,18 @@ static func issue_policy_directive(state, faction_id: String, bloc_id: String, d
 	return {"ok": true, "msg": msg}
 
 
+static func _statesec_active(state, faction_id: String) -> bool:
+	if state == null or not state.empires.has(faction_id):
+		return false
+	var emp: Dictionary = state.empires[faction_id]
+	var pol: Dictionary = emp.get("politics", {}) as Dictionary
+	return int(pol.get("statesec_commissar_months", 0)) > 0
+
+
+static func _effective_loyalty_floor(state, faction_id: String) -> float:
+	return LOYALTY_FLOOR + 10.0 if _statesec_active(state, faction_id) else LOYALTY_FLOOR
+
+
 static func adjust_bloc(state, faction_id: String, bloc_id: String, delta: float) -> void:
 	if state == null or not state.empires.has(faction_id) or not BLOC_ORDER.has(bloc_id):
 		return
@@ -556,7 +568,7 @@ static func adjust_bloc(state, faction_id: String, bloc_id: String, delta: float
 	var blocs: Dictionary = df["blocs"]
 	var bd: Dictionary = blocs[bloc_id]
 	var cur := float(bd.get("loyalty", 60.0))
-	var nxt := clampf(cur + delta, LOYALTY_FLOOR, 100.0)
+	var nxt := clampf(cur + delta, _effective_loyalty_floor(state, faction_id), 100.0)
 	bd["loyalty"] = nxt
 	# If rallied above threshold, clear any active crack warning fuse cleanly
 	if nxt >= RALLY_CLEAR_THRESHOLD and float(bd.get("crack_fuse_days", 0.0)) > 0.0:
@@ -577,7 +589,7 @@ static func apply_approval_delta(state, faction_id: String, delta: float, bloc_m
 		if absf(mult) < 0.001:
 			continue
 		var bd: Dictionary = blocs[bid]
-		var nxt := clampf(float(bd.get("loyalty", 60.0)) + delta * mult, LOYALTY_FLOOR, 100.0)
+		var nxt := clampf(float(bd.get("loyalty", 60.0)) + delta * mult, _effective_loyalty_floor(state, faction_id), 100.0)
 		bd["loyalty"] = nxt
 		if nxt >= RALLY_CLEAR_THRESHOLD and float(bd.get("crack_fuse_days", 0.0)) > 0.0:
 			bd["crack_fuse_days"] = 0.0
@@ -642,6 +654,23 @@ static func on_petition_passed(state, faction_id: String, petition_id: String) -
 	elif petition_id == "accelerated_academy":
 		adjust_bloc(state, faction_id, "admiralty", -2.5)
 		adjust_bloc(state, faction_id, "public", 2.0)
+	elif petition_id == "war_footing_act":
+		adjust_bloc(state, faction_id, "admiralty", 10.0)
+		adjust_bloc(state, faction_id, "nobility", -4.0)
+	elif petition_id == "statesec_commissars":
+		var df_ss := ensure_empire_factions(state, faction_id)
+		var blocs_ss: Dictionary = df_ss["blocs"]
+		var floor_ss := LOYALTY_FLOOR + 10.0
+		for bk_ss in BLOC_ORDER:
+			var bd_ss: Dictionary = blocs_ss[str(bk_ss)]
+			bd_ss["crack_active"] = false
+			bd_ss["crack_days_left"] = 0.0
+			bd_ss["crack_fuse_days"] = 0.0
+			if float(bd_ss.get("loyalty", 60.0)) < floor_ss:
+				bd_ss["loyalty"] = floor_ss
+		sync_empire_approval(state, faction_id)
+	elif petition_id == "letters_of_marque":
+		adjust_bloc(state, faction_id, "merchants", 5.0)
 
 
 static func trade_crack_mult(state, faction_id: String) -> float:
@@ -677,12 +706,18 @@ static func step_days(state, dt_days: float) -> void:
 			continue
 		var df := ensure_empire_factions(state, f_str)
 		var blocs: Dictionary = df["blocs"]
+		var statesec_on := _statesec_active(state, f_str)
 		var changed_any := false
 		for bk in BLOC_ORDER:
 			var bid := str(bk)
 			var bd: Dictionary = blocs[bid]
 			if float(bd["rally_shield_days"]) > 0.0:
 				bd["rally_shield_days"] = maxf(0.0, float(bd["rally_shield_days"]) - dt_days)
+			if statesec_on:
+				bd["crack_fuse_days"] = 0.0
+				if bool(bd["crack_active"]):
+					bd["crack_active"] = false
+					bd["crack_days_left"] = 0.0
 			if bool(bd["crack_active"]):
 				bd["crack_days_left"] = maxf(0.0, float(bd["crack_days_left"]) - dt_days)
 				if float(bd["crack_days_left"]) <= 0.0:
@@ -690,7 +725,7 @@ static func step_days(state, dt_days: float) -> void:
 					if f_str == pf:
 						state.add_log("POLITICS: %s home-front disruption has subsided." % str(bd["name"]), "info")
 			var loy := float(bd["loyalty"])
-			if loy < CRACK_THRESHOLD and float(bd["rally_shield_days"]) <= 0.0 and not bool(bd["crack_active"]):
+			if not statesec_on and loy < CRACK_THRESHOLD and float(bd["rally_shield_days"]) <= 0.0 and not bool(bd["crack_active"]):
 				var fuse := float(bd["crack_fuse_days"])
 				if fuse <= 0.0:
 					bd["crack_fuse_days"] = CRACK_FUSE_DAYS
