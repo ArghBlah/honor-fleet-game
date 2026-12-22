@@ -169,17 +169,36 @@ const CLASS_POWER := {
 	"starhauler": 4.0, "pegasus": 4.0, "daedalus": 16.0, "vauban_minelayer": 16.0, "vulcan_tender": 16.0, "korsarz_minelayer": 15.0, "schronienie": 92.0,
 }
 
+const ROLE_FULL_LABELS := {
+	"LAC": "Light Attack Craft (LAC)",
+	"SC": "Manned Scout (SC)",
+	"FG": "Frigate (FG)",
+	"DD": "Destroyer (DD)",
+	"DD(P)": "Pod Destroyer (DD(P))",
+	"CL": "Light Cruiser (CL)",
+	"CA": "Heavy Cruiser (CA)",
+	"BC": "Battlecruiser (BC)",
+	"BB": "Battleship (BB)",
+	"DN": "Dreadnought (DN)",
+	"SD": "Superdreadnought (SD)",
+	"SD(P)": "Pod Superdreadnought (SD(P))",
+	"CLAC": "LAC Carrier (CLAC)",
+	"Q-Ship": "Armed Merchant Cruiser (Q-Ship)",
+	"AR": "Fleet Tender (AR)",
+	"ML": "Fleet Minelayer (ML)",
+}
+
 const CLASS_LABELS := {
-	"basic_lac": "Patrol LAC Sqn", "shrike_lac": "Shrike LAC Sqn", "ferret_lac": "Ferret LAC Sqn", "katana_lac": "Katana LAC Sqn",
-	"pathfinder": "Pathfinder SC (Manned Scout)",
-	"falcon": "Falcon DD", "bastogne": "Bastogne DD", "dolch": "Dolch DD", "gryf": "Gryf FG", "liberator": "Liberator Q-Ship", "roland_ddp": "Roland DD(P)",
-	"courageous": "Courageous CL", "brilliance": "Brilliance CL", "nachtschatten": "Nachtschatten CL", "cheslav": "Cheslav DD", "wroclaw": "Wroclaw CL",
-	"apollo": "Apollo CL (Legacy)", "crusader": "Crusader CA", "prince_consort": "Prince Consort CA", "conqueror": "Conqueror Heavy CL", "telmach": "Telmach CA", "emden": "Emden CA",
-	"star_knight": "Star Knight BC", "sword": "Sword BC", "jarmon": "Jarmon BC",
-	"reliant": "Reliant BB", "mars_b": "Mars-B BB", "mendelssohn": "Mendelssohn BB", "silesia": "Silesia BB",
-	"astra": "Astra SD (Heavy Auxiliary)", "minotaur_clac": "Minotaur CLAC", "medusa_sdp": "Medusa SD(P)",
-	"wayfarer_q": "Wayfarer Q-Ship",
-	"starhauler": "Starhauler Freighter", "pegasus": "Pegasus Transport", "daedalus": "Daedalus Tender (Eng)", "vauban_minelayer": "Vauban Minelayer (Eng)", "vulcan_tender": "Vulcan Tender (Eng)", "korsarz_minelayer": "Korsarz Minelayer (Eng)", "schronienie": "Schronienie Pirate Base",
+	"basic_lac": "Patrol Light Attack Craft Sqn (LAC)", "shrike_lac": "Shrike Light Attack Craft Sqn (LAC)", "ferret_lac": "Ferret Recon LAC Sqn (LAC)", "katana_lac": "Katana Space Superiority LAC Sqn (LAC)",
+	"pathfinder": "Pathfinder Manned Scout (SC)",
+	"falcon": "Falcon Destroyer (DD)", "bastogne": "Bastogne Destroyer (DD)", "dolch": "Dolch Destroyer (DD)", "gryf": "Gryf Frigate (FG)", "liberator": "Liberator Armed Merchant Cruiser (Q-Ship)", "roland_ddp": "Roland Pod Destroyer (DD(P))",
+	"courageous": "Courageous Light Cruiser (CL)", "brilliance": "Brilliance Light Cruiser (CL)", "nachtschatten": "Nachtschatten Light Cruiser (CL)", "cheslav": "Cheslav Destroyer (DD)", "wroclaw": "Wroclaw Light Cruiser (CL)",
+	"apollo": "Apollo Legacy Light Cruiser (CL)", "crusader": "Crusader Heavy Cruiser (CA)", "prince_consort": "Prince Consort Heavy Cruiser (CA)", "conqueror": "Conqueror Heavy Light Cruiser (CL)", "telmach": "Telmach Heavy Cruiser (CA)", "emden": "Emden Heavy Cruiser (CA)",
+	"star_knight": "Star Knight Battlecruiser (BC)", "sword": "Sword Battlecruiser (BC)", "jarmon": "Jarmon Battlecruiser (BC)",
+	"reliant": "Reliant Battleship (BB)", "mars_b": "Mars-B Battleship (BB)", "mendelssohn": "Mendelssohn Battleship (BB)", "silesia": "Silesia Battleship (BB)",
+	"astra": "Astra Superdreadnought (SD)", "minotaur_clac": "Minotaur LAC Carrier (CLAC)", "medusa_sdp": "Medusa Pod Superdreadnought (SD(P))",
+	"wayfarer_q": "Wayfarer Armed Merchant Cruiser (Q-Ship)",
+	"starhauler": "Starhauler Freighter", "pegasus": "Pegasus Transport", "daedalus": "Daedalus Fleet Tender (AR)", "vauban_minelayer": "Vauban Fleet Minelayer (ML)", "vulcan_tender": "Vulcan Fleet Tender (AR)", "korsarz_minelayer": "Korsarz Fleet Minelayer (ML)", "schronienie": "Schronienie Pirate Base",
 }
 
 const SHIP_NAMES := {
@@ -365,6 +384,10 @@ static func faction_color(fid: String) -> Color:
 	return Color(fdef["color"])
 
 
+static func role_full_label(role_code: String) -> String:
+	return str(ROLE_FULL_LABELS.get(role_code, role_code))
+
+
 static func class_label(cid: String) -> String:
 	return str(CLASS_LABELS.get(cid, cid.capitalize()))
 
@@ -373,8 +396,31 @@ func class_label_for(cid: String) -> String:
 	if custom_designs.has(cid):
 		var cd: Dictionary = custom_designs[cid]
 		var fdef: Dictionary = ShipDesignerType.HULL_FRAMES.get(str(cd.get("hull_frame", "cl")), {})
-		return "%s %s" % [str(cd.get("name", cid)), str(fdef.get("role", "CL"))]
+		return "%s %s" % [str(cd.get("name", cid)), role_full_label(str(fdef.get("role", "CL")))]
 	return class_label(cid)
+
+
+func rename_ship(faction_id: String, ship_uid: String, raw_name: String) -> Dictionary:
+	var clean_name: String = raw_name.strip_edges()
+	if clean_name.is_empty():
+		return {"ok": false, "msg": "Ship name cannot be empty."}
+	if clean_name.length() > 42:
+		clean_name = clean_name.substr(0, 42).strip_edges()
+	for fid in fleets.keys():
+		var flt: Dictionary = fleets[fid]
+		if str(flt.get("faction", "")) != faction_id:
+			continue
+		for sh in (flt.get("ships", []) as Array):
+			var sd: Dictionary = sh
+			if str(sd.get("uid", "")) == ship_uid:
+				var old_name: String = str(sd.get("name", "Warship"))
+				if old_name == clean_name:
+					return {"ok": true, "msg": "Ship name unchanged."}
+				sd["name"] = clean_name
+				if faction_id == player_faction:
+					add_log("BuShips REGISTRY: %s officially recommissioned as %s." % [old_name, clean_name], "info")
+				return {"ok": true, "msg": "Renamed %s -> %s." % [old_name, clean_name]}
+	return {"ok": false, "msg": "Warship not found in active fleets."}
 
 
 func _is_design_in_use(design_id: String) -> bool:
@@ -1603,8 +1649,9 @@ func step_days(dt_days: float) -> Dictionary:
 				afd["route"] = []
 			else:
 				_begin_next_leg(afd)
-	# 1d. Daily shipyard construction slipways & drydock hull repairs (BuShips)
+	# 1d. Daily shipyard construction slipways, fleet deliveries & drydock hull repairs (BuShips)
 	BuShipsType.step_days(self, dt_days)
+	BuShipsType.process_fleet_deliveries(self)
 	BuLogType.step_days(self, dt_days)
 	# 1e. Build 112-129: Living Galaxy, Diplomacy, Sensor Nets, In-System Movement & Fog of War
 	CivilianTrafficType.step_days(self, dt_days)

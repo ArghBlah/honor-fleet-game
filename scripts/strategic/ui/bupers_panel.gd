@@ -743,6 +743,14 @@ func _add_billet_row(ship_uid: String, role: String, off: Dictionary, ship_name:
 		var h_spacer := Control.new()
 		h_spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		act_hb.add_child(h_spacer)
+		if can_rel and str(off.get("id", "")) != "":
+			var ren_btn := Button.new()
+			ren_btn.text = "Rename"
+			ren_btn.tooltip_text = "Rename this officer on the BuPers service roster."
+			var cap_oid_r := str(off.get("id", ""))
+			var cap_oname_r := str(off.get("name", "Officer"))
+			ren_btn.pressed.connect(func() -> void: _prompt_rename_officer(cap_oid_r, cap_oname_r))
+			act_hb.add_child(ren_btn)
 		if can_prom:
 			var treas_p := float((state.empires[state.player_faction] as Dictionary).get("treasury", 0.0))
 			var prom_btn := Button.new()
@@ -850,6 +858,14 @@ func _add_flag_officer_card(fleet_id: String, bp: Dictionary) -> void:
 					changed.emit(str(res.get("msg", "")))
 			)
 		fl_hb.add_child(fl_opt)
+		if str(adm.get("id", "")) != "":
+			var adm_ren_b := Button.new()
+			adm_ren_b.text = "Rename"
+			adm_ren_b.tooltip_text = "Rename this Flag Officer."
+			var cap_aoid := str(adm.get("id", ""))
+			var cap_aname := str(adm.get("name", "Admiral"))
+			adm_ren_b.pressed.connect(func() -> void: _prompt_rename_officer(cap_aoid, cap_aname))
+			fl_hb.add_child(adm_ren_b)
 	elif not pax_adm.is_empty():
 		var st_tag := "Embarking" if str(pax_adm.get("status", "")) == "loading" else "In Transit"
 		hdr_lbl.text = "FLAG OFFICER (PAX EN ROUTE): RADM %s (%s)" % [str(pax_adm.get("officer_name", "Admiral")), str(pax_adm.get("doctrine_label", "Flag"))]
@@ -1010,6 +1026,12 @@ func _refresh_reserve(bp: Dictionary) -> void:
 			abtn.tooltip_text = "Dispatch RADM %s aboard a Pegasus PAX courier from %s to hoist flag on %s." % [str(o["name"]), off_sname, str(sel_flt.get("name", "selected fleet"))] if needs_pax_a else "Instantly hoist RADM %s's flag aboard %s." % [str(o["name"]), str(sel_flt.get("name", "selected fleet"))]
 			abtn.disabled = (sel_flt_id == "" or sel_in_transit or cas != "")
 			var cap_aid := str(o["id"])
+			var cap_aname_r := str(o.get("name", "Admiral"))
+			var aren_b := Button.new()
+			aren_b.text = "Rename"
+			aren_b.tooltip_text = "Rename this Rear Admiral."
+			aren_b.pressed.connect(func() -> void: _prompt_rename_officer(cap_aid, cap_aname_r))
+			row2.add_child(aren_b)
 			var cap_sfid := sel_flt_id
 			abtn.pressed.connect(func() -> void:
 				var res := BuPersType.assign_admiral_to_fleet(state, state.player_faction, cap_aid, cap_sfid)
@@ -1044,6 +1066,12 @@ func _refresh_reserve(bp: Dictionary) -> void:
 				changed.emit(str(res.get("msg", "")))
 			)
 			row2.add_child(pbtn)
+		var rren_b := Button.new()
+		rren_b.text = "Rename"
+		rren_b.tooltip_text = "Rename this reserve officer."
+		var cap_rname := str(o.get("name", "Officer"))
+		rren_b.pressed.connect(func() -> void: _prompt_rename_officer(cap_oid, cap_rname))
+		row2.add_child(rren_b)
 		var btn := Button.new()
 		var needs_pax := (sel_sys_id != "" and off_sid != "" and off_sid != sel_sys_id)
 		btn.text = "Assign (PAX)" if needs_pax else "Assign"
@@ -1056,6 +1084,38 @@ func _refresh_reserve(bp: Dictionary) -> void:
 		row2.add_child(btn)
 	if reserve_pager != null:
 		reserve_pager.sync_pages()
+
+
+func _prompt_rename_officer(officer_id: String, current_name: String) -> void:
+	if state == null or officer_id == "":
+		return
+	var dlg := ConfirmationDialog.new()
+	dlg.title = "Rename Officer"
+	dlg.ok_button_text = "Save Name"
+	dlg.cancel_button_text = "Cancel"
+	dlg.min_size = Vector2i(360, 120)
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 6)
+	var lbl := Label.new()
+	lbl.text = "Enter new name for %s:" % current_name
+	vb.add_child(lbl)
+	var le := LineEdit.new()
+	le.text = current_name
+	le.max_length = 40
+	le.select_all_on_focus = true
+	vb.add_child(le)
+	dlg.add_child(vb)
+	var do_save := func() -> void:
+		var res: Dictionary = BuPersType.rename_officer(state, state.player_faction, officer_id, le.text)
+		changed.emit(str(res.get("msg", "")))
+		dlg.queue_free()
+	dlg.confirmed.connect(do_save)
+	dlg.canceled.connect(func() -> void: dlg.queue_free())
+	le.text_submitted.connect(func(_t: String) -> void: do_save.call())
+	add_child(dlg)
+	dlg.popup_centered()
+	le.grab_focus()
+	le.select_all()
 
 
 func _refresh_candidates(bp: Dictionary) -> void:

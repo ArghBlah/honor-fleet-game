@@ -427,18 +427,44 @@ func refresh(st: StrategicStateType) -> void:
 		tier_btn.text = "Upgrade -> Capital Yard (%d Cr, %d Spr)" % [BuShipsType.UPGRADE_TIER2_CR, BuShipsType.UPGRADE_TIER2_SPARES]
 		tier_btn.disabled = (float(emp["treasury"]) < float(BuShipsType.UPGRADE_TIER2_CR) or int(emp["spares"]) < BuShipsType.UPGRADE_TIER2_SPARES)
 
-	# Target fleet dropdown
+	# Build 271: Target fleet dropdown lists ALL active player fleets for automatic delivery (+ Reserve Fleet fallback)
 	fleet_opt.clear()
-	fleet_opt.add_item("Local Orbit / Reserve Squadron")
+	fleet_opt.tooltip_text = "Deliver newly commissioned warships to any active fleet. If the fleet is elsewhere, the ship transits automatically; if the fleet is lost before completion, it joins a Reserve Fleet."
+	fleet_opt.add_item("Local Orbit / Reserve Fleet")
 	fleet_opt.set_item_metadata(0, "")
+	var local_flts: Array = []
+	var remote_flts: Array = []
+	for fid_f in state.fleets.keys():
+		var flt_f: Dictionary = state.fleets[fid_f]
+		if str(flt_f.get("faction", "")) != pf:
+			continue
+		if str(flt_f.get("delivery_target_fleet_id", "")) != "":
+			continue
+		if str(flt_f.get("transit_to", "")) == "" and str(flt_f.get("system_id", "")) == selected_yard_sys:
+			local_flts.append(flt_f)
+		else:
+			remote_flts.append(flt_f)
 	var sel_idx := 0
 	var idx_i := 1
-	for flt in state.fleets_in_system(selected_yard_sys):
-		if str(flt.get("faction", "")) != pf:
-			continue
-		fleet_opt.add_item("%s (%d ships)" % [str(flt["name"]), (flt["ships"] as Array).size()])
-		fleet_opt.set_item_metadata(idx_i, str(flt["id"]))
-		if str(flt["id"]) == selected_target_fleet:
+	for flt_l in local_flts:
+		var fl_d: Dictionary = flt_l
+		fleet_opt.add_item("%s (%d · At Yard)" % [str(fl_d["name"]), (fl_d["ships"] as Array).size()])
+		fleet_opt.set_item_metadata(idx_i, str(fl_d["id"]))
+		if str(fl_d["id"]) == selected_target_fleet:
+			sel_idx = idx_i
+		idx_i += 1
+	for flt_r in remote_flts:
+		var fr_d: Dictionary = flt_r
+		var loc_tag: String = ""
+		if str(fr_d.get("transit_to", "")) != "":
+			var t_sys: String = str((state.systems.get(str(fr_d["transit_to"]), {}) as Dictionary).get("name", "Transit"))
+			loc_tag = "-> %s" % t_sys
+		else:
+			var c_sys: String = str((state.systems.get(str(fr_d["system_id"]), {}) as Dictionary).get("name", "?"))
+			loc_tag = "@ %s" % c_sys
+		fleet_opt.add_item("%s (%d · %s)" % [str(fr_d["name"]), (fr_d["ships"] as Array).size(), loc_tag])
+		fleet_opt.set_item_metadata(idx_i, str(fr_d["id"]))
+		if str(fr_d["id"]) == selected_target_fleet:
 			sel_idx = idx_i
 		idx_i += 1
 	fleet_opt.select(sel_idx)
@@ -617,8 +643,15 @@ func _refresh_queue(sys: Dictionary, spd: float) -> void:
 		vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		hb.add_child(vb)
 		var st_tag := "BUILDING (%d%% · %dd left)" % [roundi(pct), eta] if active else "WAITING FOR SLIPWAY"
+		var j_tfid := str(job.get("target_fleet_id", ""))
+		var del_tag := ""
+		if j_tfid != "" and j_tfid != "lac_pool":
+			if state.fleets.has(j_tfid):
+				del_tag = "  -> %s" % str((state.fleets[j_tfid] as Dictionary).get("name", "Fleet"))
+			else:
+				del_tag = "  -> Reserve Fleet (target lost)"
 		var l1 := Label.new()
-		l1.text = "#%d  %s  —  %s" % [i + 1, state.class_label_for(str(job["class_id"])), st_tag]
+		l1.text = "#%d  %s  —  %s%s" % [i + 1, state.class_label_for(str(job["class_id"])), st_tag, del_tag]
 		l1.add_theme_font_size_override("font_size", 13)
 		l1.add_theme_color_override("font_color", Color(0.50, 1.0, 0.72) if active else Color(0.80, 0.84, 0.90))
 		CicThemeType.apply_bold(l1)

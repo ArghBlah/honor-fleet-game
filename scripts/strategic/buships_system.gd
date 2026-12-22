@@ -1378,25 +1378,118 @@ static func _commission_ship(state, faction_id: String, sys_id: String, job: Dic
 			var def_w := ["shrike_lac", "shrike_lac", "ferret_lac", "ferret_lac", "katana_lac", "katana_lac"]
 			for wi in range(mini(max_b, def_w.size())):
 				(new_ship["lac_wings"] as Array).append({"class_id": def_w[wi], "craft_alive": 6, "mag_pct": 100.0})
+	var sys_name := str((state.systems[sys_id] as Dictionary)["name"])
+	var yname := str((state.systems[sys_id] as Dictionary).get("yard_name", "Shipyard"))
 	var dest_flt: Dictionary = {}
-	if target_fid != "" and state.fleets.has(target_fid):
-		var cand: Dictionary = state.fleets[target_fid]
-		if str(cand.get("faction", "")) == faction_id and str(cand.get("transit_to", "")) == "" and str(cand.get("system_id", "")) == sys_id:
-			dest_flt = cand
+	if target_fid != "":
+		if state.fleets.has(target_fid) and str((state.fleets[target_fid] as Dictionary).get("faction", "")) == faction_id:
+			var cand: Dictionary = state.fleets[target_fid]
+			if str(cand.get("transit_to", "")) == "" and str(cand.get("system_id", "")) == sys_id:
+				dest_flt = cand
+			else:
+				# Build 271: Target fleet is elsewhere or in transit — launch a delivery squadron and auto-plot transit!
+				var t_name := str(cand.get("name", "Task Force"))
+				var del_dest := str(cand.get("transit_to", "")) if str(cand.get("transit_to", "")) != "" else str(cand.get("system_id", ""))
+				var del_flt: Dictionary = state._create_fleet(faction_id, "Delivery -> %s" % t_name, sys_id, "guard", [new_ship])
+				del_flt["delivery_target_fleet_id"] = target_fid
+				del_flt["delivery_target_name"] = t_name
+				var routed: bool = false
+				if del_dest != "" and del_dest != sys_id and state.systems.has(del_dest):
+					routed = state.order_fleet_move(str(del_flt["id"]), del_dest)
+				if faction_id == state.player_faction:
+					var dest_lbl: String = str((state.systems[del_dest] as Dictionary).get("name", del_dest)) if state.systems.has(del_dest) else "target"
+					if routed:
+						state.add_log("BuShips DELIVERY: %s (%s) launched from %s — en route to join %s at %s!" % [
+							str(new_ship["name"]), state.class_label_for(cid), yname, t_name, dest_lbl], "info")
+					else:
+						state.add_log("BuShips DELIVERY: %s (%s) launched from %s awaiting safe route to %s." % [
+							str(new_ship["name"]), state.class_label_for(cid), yname, t_name], "info")
+				return
+		else:
+			# Build 271: Assigned fleet was lost/disbanded before commissioning — fall back to a Reserve Fleet!
+			for flt_r in state.fleets_in_system(sys_id):
+				if str(flt_r.get("faction", "")) == faction_id and bool(flt_r.get("is_reserve_fleet", false)) and (flt_r["ships"] as Array).size() < 48:
+					dest_flt = flt_r
+					break
+			if dest_flt.is_empty():
+				dest_flt = state._create_fleet(faction_id, "%s Reserve Fleet" % sys_name, sys_id, "guard", [])
+				dest_flt["is_reserve_fleet"] = true
+			(dest_flt["ships"] as Array).append(new_ship)
+			if faction_id == state.player_faction:
+				state.add_log("BuShips RESERVE FALLBACK: %s (%s) launched from %s — assigned fleet no longer exists; joined %s." % [
+					str(new_ship["name"]), state.class_label_for(cid), yname, str(dest_flt["name"])], "info")
+			return
 	if dest_flt.is_empty():
-		# Join first friendly orbiting fleet at this shipyard if under 48 ships
+		# Join existing Reserve Fleet or first friendly orbiting fleet at this shipyard if under 48 ships
 		for flt in state.fleets_in_system(sys_id):
-			if str(flt.get("faction", "")) == faction_id and (flt["ships"] as Array).size() < 48:
+			if str(flt.get("faction", "")) == faction_id and str(flt.get("delivery_target_fleet_id", "")) == "" and (flt["ships"] as Array).size() < 48:
 				dest_flt = flt
 				break
 	if dest_flt.is_empty():
-		var sys_name := str((state.systems[sys_id] as Dictionary)["name"])
-		dest_flt = state._create_fleet(faction_id, "%s Reserve Squadron" % sys_name, sys_id, "guard", [])
+		dest_flt = state._create_fleet(faction_id, "%s Reserve Fleet" % sys_name, sys_id, "guard", [])
+		dest_flt["is_reserve_fleet"] = true
 	(dest_flt["ships"] as Array).append(new_ship)
 	if faction_id == state.player_faction:
-		var yname := str((state.systems[sys_id] as Dictionary).get("yard_name", "Shipyard"))
 		state.add_log("BuShips COMMISSIONING: %s (%s) launched from %s into %s [SHAKEDOWN — right-click a friendly star for 90d shakedown cruise]!" % [
 			str(new_ship["name"]), state.class_label_for(cid), yname, str(dest_flt["name"])], "info")
+
+
+static func process_fleet_deliveries(state) -> void:
+	var fids: Array = state.fleets.keys()
+	for fid_raw in fids:
+		var fid: String = str(fid_raw)
+		if not state.fleets.has(fid):
+			continue
+		var flt: Dictionary = state.fleets[fid]
+		var tfid: String = str(flt.get("delivery_target_fleet_id", ""))
+		if tfid == "":
+			continue
+		if str(flt.get("transit_to", "")) != "" or not (flt.get("route", []) as Array).is_empty():
+			continue
+		var fac: String = str(flt.get("faction", ""))
+		var cur_sid: String = str(flt.get("system_id", ""))
+		var ships_d: Array = flt.get("ships", []) as Array
+		if ships_d.is_empty():
+			state.fleets.erase(fid)
+			state.invalidate_fleet_cache()
+			continue
+		var lead_name: String = str((ships_d[0] as Dictionary).get("name", "Warship"))
+		if state.fleets.has(tfid) and str((state.fleets[tfid] as Dictionary).get("faction", "")) == fac:
+			var tflt: Dictionary = state.fleets[tfid]
+			var t_sid: String = str(tflt.get("transit_to", "")) if str(tflt.get("transit_to", "")) != "" else str(tflt.get("system_id", ""))
+			if str(tflt.get("transit_to", "")) == "" and str(tflt.get("system_id", "")) == cur_sid:
+				for sh_d in ships_d:
+					(tflt["ships"] as Array).append(sh_d)
+				state.fleets.erase(fid)
+				state.invalidate_fleet_cache()
+				if fac == state.player_faction:
+					var sname_a: String = str((state.systems.get(cur_sid, {}) as Dictionary).get("name", cur_sid))
+					state.add_log("BuShips DELIVERY COMPLETE: %s joined %s at %s!" % [lead_name, str(tflt.get("name", "Fleet")), sname_a], "info")
+			elif t_sid != "" and t_sid != cur_sid and state.systems.has(t_sid):
+				state.order_fleet_move(fid, t_sid)
+		else:
+			# Target fleet was lost while delivery was en route -> join or become Reserve Fleet
+			var old_tname: String = str(flt.get("delivery_target_name", "assigned fleet"))
+			flt.erase("delivery_target_fleet_id")
+			flt.erase("delivery_target_name")
+			var res_flt: Dictionary = {}
+			for cand_r in state.fleets_in_system(cur_sid):
+				if str(cand_r.get("id", "")) != fid and str(cand_r.get("faction", "")) == fac and bool(cand_r.get("is_reserve_fleet", false)):
+					res_flt = cand_r
+					break
+			var cur_sname: String = str((state.systems.get(cur_sid, {}) as Dictionary).get("name", cur_sid))
+			if not res_flt.is_empty():
+				for sh_r in ships_d:
+					(res_flt["ships"] as Array).append(sh_r)
+				state.fleets.erase(fid)
+				state.invalidate_fleet_cache()
+				if fac == state.player_faction:
+					state.add_log("BuShips RESERVE FALLBACK: %s's target (%s) was lost; joined %s." % [lead_name, old_tname, str(res_flt["name"])], "info")
+			else:
+				flt["name"] = "%s Reserve Fleet" % cur_sname
+				flt["is_reserve_fleet"] = true
+				if fac == state.player_faction:
+					state.add_log("BuShips RESERVE FALLBACK: %s's target (%s) was lost; formed %s." % [lead_name, old_tname, str(flt["name"])], "info")
 
 
 static func _complete_refit(state, faction_id: String, sys_id: String, job: Dictionary) -> void:

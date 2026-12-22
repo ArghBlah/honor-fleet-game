@@ -25,6 +25,9 @@ var state: StrategicStateType
 var ship_uid := ""
 
 var title_lbl: Label
+var rename_btn: Button
+var rename_row: HBoxContainer
+var rename_edit: LineEdit
 var bars_box: VBoxContainer
 var tech_box: RichTextLabel
 var grid_preview: HitGridPreviewType
@@ -106,6 +109,11 @@ func _build_ui() -> void:
 	title_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	CicThemeType.apply_bold(title_lbl)
 	hdr.add_child(title_lbl)
+	rename_btn = Button.new()
+	rename_btn.text = "Rename"
+	rename_btn.tooltip_text = "Rename this warship in the fleet registry."
+	rename_btn.pressed.connect(_on_toggle_rename)
+	hdr.add_child(rename_btn)
 	var bup_btn := Button.new()
 	bup_btn.text = "Manage Wardroom (BuPers)"
 	CicThemeType.apply_bold(bup_btn)
@@ -120,6 +128,30 @@ func _build_ui() -> void:
 	CicThemeType.apply_bold(close_b)
 	close_b.pressed.connect(close_modal)
 	hdr.add_child(close_b)
+
+	rename_row = HBoxContainer.new()
+	rename_row.add_theme_constant_override("separation", 6)
+	rename_row.visible = false
+	root.add_child(rename_row)
+	var rlbl := Label.new()
+	rlbl.text = "New Ship Name:"
+	rlbl.add_theme_color_override("font_color", Color(0.65, 0.90, 1.0))
+	rename_row.add_child(rlbl)
+	rename_edit = LineEdit.new()
+	rename_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rename_edit.max_length = 42
+	rename_edit.placeholder_text = "e.g. HMS Fearless"
+	rename_edit.text_submitted.connect(func(_t: String) -> void: _on_save_rename())
+	rename_row.add_child(rename_edit)
+	var rsave := Button.new()
+	rsave.text = "Save Name"
+	rsave.modulate = Color(0.50, 1.0, 0.78)
+	rsave.pressed.connect(_on_save_rename)
+	rename_row.add_child(rsave)
+	var rcancel := Button.new()
+	rcancel.text = "Cancel"
+	rcancel.pressed.connect(func() -> void: rename_row.visible = false)
+	rename_row.add_child(rcancel)
 
 	root.add_child(HSeparator.new())
 
@@ -336,10 +368,41 @@ func _update_ord_selected_readout() -> void:
 		ord_apply_btn.disabled = (not _cur_at_friendly) or _cur_mag_cap <= 0 or over
 
 
+func _on_toggle_rename() -> void:
+	if rename_row == null or rename_edit == null or state == null or ship_uid == "":
+		return
+	if rename_row.visible:
+		rename_row.visible = false
+		return
+	var loc := BuPersType.find_ship_by_uid(state, state.player_faction, ship_uid)
+	if loc.is_empty():
+		return
+	var ship: Dictionary = loc["ship"]
+	rename_edit.text = str(ship.get("name", ""))
+	rename_row.visible = true
+	rename_edit.grab_focus()
+	rename_edit.select_all()
+
+
+func _on_save_rename() -> void:
+	if state == null or ship_uid == "" or rename_edit == null:
+		return
+	var res: Dictionary = state.rename_ship(state.player_faction, ship_uid, rename_edit.text)
+	if bool(res.get("ok", false)):
+		rename_row.visible = false
+		refresh()
+		_show_feedback(str(res.get("msg", "")), true)
+		state_changed.emit(str(res.get("msg", "")))
+	else:
+		_show_feedback(str(res.get("msg", "Could not rename ship.")), false)
+
+
 func open_for_ship(st: StrategicStateType, uid: String) -> void:
 	state = st
 	ship_uid = uid
 	_scrap_confirm_uid = ""
+	if rename_row != null:
+		rename_row.visible = false
 	if feedback_lbl != null:
 		feedback_lbl.text = ""
 		feedback_lbl.visible = false
@@ -350,6 +413,8 @@ func open_for_ship(st: StrategicStateType, uid: String) -> void:
 
 func close_modal() -> void:
 	_scrap_confirm_uid = ""
+	if rename_row != null:
+		rename_row.visible = false
 	if feedback_lbl != null:
 		feedback_lbl.text = ""
 		feedback_lbl.visible = false

@@ -1156,6 +1156,59 @@ static func fleet_crew_status(flt: Dictionary) -> Dictionary:
 	}
 
 
+static func rename_officer(state, faction_id: String, officer_id: String, raw_name: String) -> Dictionary:
+	var clean_name: String = raw_name.strip_edges()
+	if clean_name.is_empty():
+		return {"ok": false, "msg": "Officer name cannot be empty."}
+	if clean_name.length() > 40:
+		clean_name = clean_name.substr(0, 40).strip_edges()
+	var target_off: Dictionary = {}
+	for fid in state.fleets.keys():
+		var flt: Dictionary = state.fleets[fid]
+		if str(flt.get("faction", "")) != faction_id:
+			continue
+		var adm: Dictionary = flt.get("admiral", {})
+		if not adm.is_empty() and str(adm.get("id", "")) == officer_id:
+			target_off = adm
+			break
+		for sh in (flt.get("ships", []) as Array):
+			var sd: Dictionary = sh
+			var cap: Dictionary = sd.get("captain", {})
+			if not cap.is_empty() and str(cap.get("id", "")) == officer_id:
+				target_off = cap
+				break
+			var offs: Dictionary = sd.get("officers", {})
+			for r in STATION_ROLES:
+				if offs.has(r):
+					var o_d: Dictionary = offs[r]
+					if str(o_d.get("id", "")) == officer_id:
+						target_off = o_d
+						break
+			if not target_off.is_empty():
+				break
+		if not target_off.is_empty():
+			break
+	if target_off.is_empty():
+		var bp: Dictionary = ensure_empire_bupers(state, faction_id)
+		for o_raw in (bp.get("officer_pool", []) as Array):
+			var o_p: Dictionary = o_raw
+			if str(o_p.get("id", "")) == officer_id:
+				target_off = o_p
+				break
+	if target_off.is_empty():
+		return {"ok": false, "msg": "Officer not found."}
+	var old_name: String = str(target_off.get("name", "Officer"))
+	if old_name == clean_name:
+		return {"ok": true, "msg": "Officer name unchanged."}
+	target_off["name"] = clean_name
+	var sp_rec: Dictionary = SpotlightChronicleType.get_spotlight_officer(state, officer_id)
+	if not sp_rec.is_empty():
+		sp_rec["name"] = clean_name
+	if faction_id == state.player_faction:
+		state.add_log("BuPers ROSTER: Officer %s renamed to %s." % [old_name, clean_name], "info")
+	return {"ok": true, "msg": "Renamed %s -> %s." % [old_name, clean_name]}
+
+
 static func annual_payroll(state, faction_id: String) -> Dictionary:
 	var bp := ensure_empire_bupers(state, faction_id)
 	var tier_def: Dictionary = ACADEMY_TIERS.get(str(bp["academy_tier"]), ACADEMY_TIERS["standard"])
