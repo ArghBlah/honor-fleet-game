@@ -3391,6 +3391,10 @@ func sweep_system_minefields(fleet_id: String, sys_id: String) -> Dictionary:
 
 
 # Build 275: 4X System Fortification — Upgradeable Orbital Forts (T0-T3) & Persistent Minefield Posture
+func get_system(sys_id: String) -> Dictionary:
+	return systems.get(sys_id, {}) as Dictionary
+
+
 func get_system_fort_tier(sys: Dictionary) -> int:
 	if sys.is_empty():
 		return 0
@@ -3523,8 +3527,8 @@ func sync_system_posture_minefields(sys_id: String) -> void:
 
 func annual_fortification_upkeep(faction_id: String) -> float:
 	var total: float = 0.0
-	for sys_v in systems:
-		var sys: Dictionary = sys_v
+	for sys_v in systems.values():
+		var sys: Dictionary = sys_v as Dictionary
 		if str(sys.get("owner", "")) != faction_id:
 			continue
 		var ft: int = get_system_fort_tier(sys)
@@ -3537,8 +3541,8 @@ func annual_fortification_upkeep(faction_id: String) -> float:
 
 
 func replenish_posture_minefields_monthly() -> void:
-	for sys_v in systems:
-		var sys: Dictionary = sys_v
+	for sys_v in systems.values():
+		var sys: Dictionary = sys_v as Dictionary
 		var owner_id: String = str(sys.get("owner", ""))
 		if owner_id == "":
 			continue
