@@ -240,6 +240,12 @@ func apply_after_fleet_build() -> void:
 		g.next_mine_id += 1
 		g.minefields.append(field)
 
+	# Apply per-ship starting overrides (custom canon name, hull%, impeller damage, mag%, silent/dark start, Rare/Canon CO)
+	# before objective announcements so duel alerts reference the ship's exact canon name.
+	var overrides: Dictionary = active.get("ship_overrides", {})
+	_apply_side_overrides(g.friendlies, overrides.get("friendly", []))
+	_apply_side_overrides(g.hostiles, overrides.get("hostile", []))
+
 	# Apply named enemy commander for Duel objectives.
 	for obj in objectives:
 		if str(obj["kind"]) == "duel_commander" and not g.hostiles.is_empty():
@@ -269,11 +275,6 @@ func apply_after_fleet_build() -> void:
 		_place_side_in_zones(g.friendlies, f_zones, (h_center - f_center).angle(), false)
 	if not h_zones.is_empty():
 		_place_side_in_zones(g.hostiles, h_zones, (f_center - h_center).angle(), true)
-
-	# Apply per-ship starting overrides (hull%, impeller damage, mag%, silent/dark start, Rare CO).
-	var overrides: Dictionary = active.get("ship_overrides", {})
-	_apply_side_overrides(g.friendlies, overrides.get("friendly", []))
-	_apply_side_overrides(g.hostiles, overrides.get("hostile", []))
 
 	if bool(active.get("hidden_enemies", false)):
 		for hs in g.hostiles:
@@ -346,6 +347,9 @@ func _apply_side_overrides(ships: Array, ov_list: Array) -> void:
 		if ov.is_empty():
 			continue
 		var s: Dictionary = ships[i]
+		var custom_name := str(ov.get("name", "")).strip_edges()
+		if custom_name != "":
+			s["name"] = custom_name
 		var hull_pct := clampi(int(ov.get("hull_pct", 100)), 20, 100)
 		if hull_pct < 100:
 			var hmax := int(s.get("hull_max", s.get("hull", 100)))

@@ -88,6 +88,8 @@ const SHIP_CLASS_LABELS := {
 	"apollo": "Apollo CL (Legacy)",
 	"falcon": "Falcon DD",
 	"star_knight": "Star Knight BC",
+	"prince_consort": "Prince Consort CA",
+	"reliant": "Reliant BC",
 	"crusader": "Crusader CA",
 	"majestic": "Majestic DN",
 	"gryphon": "Gryphon SD",
@@ -100,13 +102,15 @@ const SHIP_CLASS_LABELS := {
 	"vauban_minelayer": "Vauban Minelayer (Aux)",
 	"vulcan_tender": "Vulcan Tender (Aux)",
 	"korsarz_minelayer": "Korsarz Minelayer (Aux)",
-	"conqueror": "Conqueror Heavy CL",
+	"conqueror": "Conqueror CA",
 	"bastogne": "Bastogne DD",
 	"chanson": "Chanson CL",
 	"brilliance": "Brilliance CL",
 	"sword": "Sword BC",
 	"sultan": "Sultan BC",
 	"mars": "Mars CA",
+	"mars_b": "Mars-B BC",
+	"astra": "Astra SD",
 	"duquesne": "Duquesne SD(P)",
 	"valkyrie": "Valkyrie DD",
 	"kaiser": "Kaiser SD(P)",
@@ -1956,6 +1960,10 @@ func _format_map_summary(sc: Dictionary) -> String:
 
 func _scenario_visual_hint(sc: Dictionary) -> Dictionary:
 	var sid := str(sc.get("id", "")).to_lower()
+	if sid.contains("canon_hancock"):
+		return {"faction": "manticore", "tier": "podnought"}
+	if sid.contains("canon_first_basilisk") or sid.contains("canon_first_yeltsin"):
+		return {"faction": "manticore", "tier": "cruiser"}
 	if sid.contains("podnought") or sid.contains("titanic") or sid.contains("minotaur"):
 		return {"faction": "manticore", "tier": "podnought"}
 	if sid.contains("wayfarer") or sid.contains("silesia") or sid.contains("double_blind"):
@@ -2029,7 +2037,10 @@ func _select_skirmish(idx: int) -> void:
 		_skirmish_portrait_tag.text = str(SHOWCASE_DATA.get(fid, SHOWCASE_DATA["manticore"])["short"])
 
 	var tags: PackedStringArray = PackedStringArray()
-	tags.append("SET-PIECE SCENARIO" if bool(sc.get("builtin", true)) else "CUSTOM SCENARIO")
+	if bool(sc.get("canon", false)):
+		tags.append("CANON BATTLE · HONORVERSE")
+	else:
+		tags.append("SET-PIECE SCENARIO" if bool(sc.get("builtin", true)) else "CUSTOM SCENARIO")
 	if str(sc.get("stakes", "ordinary")) == "must_hold":
 		tags.append("MUST HOLD")
 	if bool(sc.get("gravitic_pulse", false)):

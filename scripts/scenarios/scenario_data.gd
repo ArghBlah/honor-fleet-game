@@ -788,6 +788,152 @@ static func builtin_scenarios() -> Array:
 			},
 			"optional_objectives": [],
 		},
+		{
+			"id": "canon_first_basilisk",
+			"name": "Canon: First Battle of Basilisk (1900 PD)",
+			"description": "On Basilisk Station — Commander Honor Harrington's modified light cruiser HMS Fearless (CL-56), already scarred from the opening ambush near Basilisk Terminus, closes to knife-fight range against the disguised Havenite Q-ship PNS Sirius and her silent-running destroyer escort in the Medusa belt.",
+			"builtin": true,
+			"canon": true,
+			"stakes": "must_hold",
+			"hidden_enemies": false,
+			"friendly_fleet": ["courageous"],
+			"hostile_fleet": ["wayfarer_q", "bastogne"],
+			"side_grade_presets": {
+				"friendly": {"TAC": "ELITE", "EWO": "VETERAN", "ATO": "VETERAN", "HELM": "ELITE", "ENG": "VETERAN", "CREW": "ELITE"},
+				"hostile": {"TAC": "AVG", "EWO": "AVG", "ATO": "AVG", "HELM": "AVG", "ENG": "AVG", "CREW": "AVG"},
+			},
+			"ship_overrides": {
+				"friendly": [
+					{"name": "HMS Fearless (CL-56)", "hull_pct": 84, "impeller_damage": 1, "mag_pct": 75, "start_mode": "normal", "commander_id": "honor_harrington"},
+				],
+				"hostile": [
+					{"name": "PNS Sirius (Q-Ship)", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": ""},
+					{"name": "PNS Viper (DD)", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "silent", "commander_id": ""},
+				],
+			},
+			"zones": [
+				{"id": "fz_bas1", "side": "friendly", "name": "HMS Fearless Intercept Vector", "facing_deg": 0.0, "rect": {"x": -80.0, "y": -25.0, "w": 40.0, "h": 50.0}},
+				{"id": "hz_bas1", "side": "hostile", "name": "PNS Sirius Ambush Point", "facing_deg": 180.0, "rect": {"x": 30.0, "y": -35.0, "w": 45.0, "h": 70.0}},
+			],
+			"reinforcements": [],
+			"terrain": [
+				{"id": "st_bas_c", "kind": "station", "infra_kind": "depot", "owner_side": "friendly", "name": "Basilisk Terminus", "pos": {"x": -118.0, "y": 10.0}, "radius": 16.0, "sensor_range": 130.0},
+				{"id": "ast_bas_c", "kind": "asteroid", "name": "Medusa Belt Fringe", "shape": "ellipse", "density": "light", "pos": {"x": 5.0, "y": -64.0}, "radius": 34.0, "radius_x": 50.0, "radius_y": 18.0, "rotation_deg": -12.0},
+			],
+			"traders": [],
+			"crippled_ships": [],
+			"primary_objective": {
+				"kind": "defeat_enemies", "target_id": "", "turns_needed": 1, "commander_id": "",
+				"label": "Destroy or force the surrender of PNS Sirius and her escort",
+			},
+			"optional_objectives": [
+				{"kind": "capture_ship", "target_id": "", "reward_req": 20, "label": "Capture PNS Sirius intact to expose Haven's Basilisk plot"},
+			],
+		},
+		{
+			"id": "canon_first_yeltsin",
+			"name": "Canon: First Battle of Yeltsin (1903 PD)",
+			"description": "The Honor of the Queen — Captain Honor Harrington (HMS Fearless, CA-286) leads RMN cruisers HMS Troubadour and HMS Apollo alongside Grayson light cruisers GNS Covington and GNS Madrigal to shield Blackbird Yard and Grayson's orbital defenses from the Masadan/Havenite battlecruiser MNS Thunder of God.",
+			"builtin": true,
+			"canon": true,
+			"stakes": "must_hold",
+			"hidden_enemies": false,
+			"friendly_fleet": ["prince_consort", "crusader", "apollo", "courageous", "courageous"],
+			"hostile_fleet": ["sword", "conqueror", "brilliance", "bastogne", "bastogne"],
+			"side_grade_presets": {
+				"friendly": {"TAC": "VETERAN", "EWO": "VETERAN", "ATO": "VETERAN", "HELM": "VETERAN", "ENG": "VETERAN", "CREW": "VETERAN"},
+				"hostile": {"TAC": "AVG", "EWO": "AVG", "ATO": "AVG", "HELM": "AVG", "ENG": "AVG", "CREW": "AVG"},
+			},
+			"ship_overrides": {
+				"friendly": [
+					{"name": "HMS Fearless (CA-286)", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": "honor_harrington"},
+					{"name": "HMS Troubadour", "hull_pct": 92, "impeller_damage": 0, "mag_pct": 95, "start_mode": "normal", "commander_id": "alistair_mckeon"},
+					{"name": "HMS Apollo", "hull_pct": 95, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": ""},
+					{"name": "GNS Covington", "hull_pct": 85, "impeller_damage": 0, "mag_pct": 90, "start_mode": "normal", "commander_id": ""},
+					{"name": "GNS Madrigal", "hull_pct": 85, "impeller_damage": 0, "mag_pct": 90, "start_mode": "normal", "commander_id": ""},
+				],
+				"hostile": [
+					{"name": "MNS Thunder of God (BC)", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": "thomas_theisman"},
+					{"name": "MNS Principality", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": ""},
+					{"name": "MNS Brimstone", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": ""},
+					{"name": "MNS Wrath", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": ""},
+					{"name": "MNS Scourge", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": ""},
+				],
+			},
+			"zones": [
+				{"id": "fz_yel1", "side": "friendly", "name": "RMN / GSN Grayson Defense Line", "facing_deg": 0.0, "rect": {"x": -115.0, "y": -55.0, "w": 50.0, "h": 110.0}},
+				{"id": "hz_yel1", "side": "hostile", "name": "Masadan / PRN Strike Group", "facing_deg": 180.0, "rect": {"x": 95.0, "y": -60.0, "w": 55.0, "h": 120.0}},
+			],
+			"reinforcements": [],
+			"terrain": [
+				{"id": "st_bb_y", "kind": "station", "infra_kind": "shipyard", "owner_side": "friendly", "name": "Blackbird Yard", "pos": {"x": -148.0, "y": -44.0}, "radius": 16.0, "sensor_range": 130.0},
+				{"id": "st_gr_y", "kind": "station", "infra_kind": "fort", "owner_side": "friendly", "name": "Grayson Orbital Defense", "pos": {"x": -78.0, "y": 42.0}, "radius": 16.0, "sensor_range": 140.0},
+				{"id": "ast_yel1", "kind": "asteroid", "name": "Yeltsin Inner Debris", "shape": "ellipse", "density": "light", "pos": {"x": 10.0, "y": -78.0}, "radius": 38.0, "radius_x": 52.0, "radius_y": 18.0, "rotation_deg": -15.0},
+			],
+			"traders": [],
+			"crippled_ships": [],
+			"primary_objective": {
+				"kind": "defeat_enemies", "target_id": "", "turns_needed": 1, "commander_id": "",
+				"label": "Break MNS Thunder of God and her Masadan/Havenite strike group",
+			},
+			"optional_objectives": [
+				{"kind": "duel_commander", "target_id": "", "reward_req": 18, "commander_id": "thomas_theisman", "label": "Defeat Capt. Thomas Theisman aboard MNS Thunder of God"},
+			],
+		},
+		{
+			"id": "canon_hancock_station",
+			"name": "Canon: Battle of Hancock Station (1905 PD)",
+			"description": "The Short Victorious War — Rear Admiral Mark Sarnow's Battlecruiser Squadron One (HMS Nike, HMS Agamemnon, HMS Prince Consort, and escorts) executes high-speed battlecruiser maneuver warfare and a sensor-feint ambush around Hancock Station against a Havenite raid force and its Turn-5 reserve wing.",
+			"builtin": true,
+			"canon": true,
+			"stakes": "must_hold",
+			"hidden_enemies": false,
+			"friendly_fleet": ["star_knight", "star_knight", "prince_consort", "apollo", "falcon", "falcon"],
+			"hostile_fleet": ["mars_b", "sword", "sword", "conqueror", "brilliance", "bastogne"],
+			"side_grade_presets": {
+				"friendly": {"TAC": "VETERAN", "EWO": "ELITE", "ATO": "VETERAN", "HELM": "ELITE", "ENG": "VETERAN", "CREW": "VETERAN"},
+				"hostile": {"TAC": "AVG", "EWO": "AVG", "ATO": "AVG", "HELM": "AVG", "ENG": "AVG", "CREW": "AVG"},
+			},
+			"ship_overrides": {
+				"friendly": [
+					{"name": "HMS Nike (BC-413)", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": "mark_sarnow"},
+					{"name": "HMS Agamemnon (BC)", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": "honor_harrington"},
+					{"name": "HMS Prince Consort", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": "michelle_henke"},
+					{"name": "HMS Apollo", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": ""},
+					{"name": "HMS Hawkwing", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": ""},
+					{"name": "HMS Madrigal", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": ""},
+				],
+				"hostile": [
+					{"name": "PNS Vaillant (BC)", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": "javier_giscard"},
+					{"name": "PNS Sabre (BC)", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": ""},
+					{"name": "PNS Scimitar (BC)", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": ""},
+					{"name": "PNS Conqueror", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": ""},
+					{"name": "PNS Brilliance", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": ""},
+					{"name": "PNS Bastogne", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": ""},
+				],
+			},
+			"zones": [
+				{"id": "fz_han1", "side": "friendly", "name": "BatCruRon 1 — Hancock Orbit", "facing_deg": 0.0, "rect": {"x": -145.0, "y": -60.0, "w": 55.0, "h": 120.0}},
+				{"id": "hz_han1", "side": "hostile", "name": "PRN Vanguard Raid Force", "facing_deg": 180.0, "rect": {"x": 115.0, "y": -55.0, "w": 55.0, "h": 110.0}},
+			],
+			"reinforcements": [
+				{"id": "rf_han1", "side": "hostile", "name": "PRN Raid Reserve Wing", "pos": {"x": 115.0, "y": -145.0}, "trigger": "turn", "trigger_turn": 5, "ships": ["sword", "conqueror", "bastogne"]},
+			],
+			"terrain": [
+				{"id": "st_han_c", "kind": "station", "infra_kind": "depot", "owner_side": "friendly", "name": "Hancock Station", "pos": {"x": -165.0, "y": 5.0}, "radius": 18.0, "sensor_range": 150.0},
+				{"id": "neb_han_c", "kind": "nebula", "name": "Hancock Sensor Feint Cloud", "shape": "ellipse", "density": "standard", "pos": {"x": -5.0, "y": -55.0}, "radius": 44.0, "radius_x": 62.0, "radius_y": 26.0, "rotation_deg": 18.0},
+				{"id": "ast_han_c", "kind": "asteroid", "name": "Outer System Belt", "shape": "ellipse", "density": "light", "pos": {"x": 25.0, "y": 85.0}, "radius": 38.0, "radius_x": 56.0, "radius_y": 20.0, "rotation_deg": -14.0},
+			],
+			"traders": [],
+			"crippled_ships": [],
+			"primary_objective": {
+				"kind": "defeat_enemies", "target_id": "", "turns_needed": 1, "commander_id": "",
+				"label": "Smash the Havenite raid force and defend Hancock Station",
+			},
+			"optional_objectives": [
+				{"kind": "duel_commander", "target_id": "", "reward_req": 20, "commander_id": "javier_giscard", "label": "Neutralize Havenite vanguard flagship PNS Vaillant"},
+			],
+		},
 	]
 
 
