@@ -32,6 +32,7 @@ var yard_info_lbl: Label
 var slipway_pips: CicWidgetsType.LevelPips
 var expand_btn: Button
 var tier_btn: Button
+var charter_btn: Button
 var fleet_opt: OptionButton
 var hide_locked_btn: Button
 var era_filter_btns: Dictionary = {}
@@ -138,6 +139,17 @@ func _build_ui() -> void:
 		changed.emit(str(res.get("msg", "")))
 	)
 	top.add_child(tier_btn)
+
+	charter_btn = Button.new()
+	charter_btn.text = "Charter Yard"
+	charter_btn.add_theme_color_override("font_color", Color(0.55, 0.92, 1.0))
+	charter_btn.pressed.connect(func() -> void:
+		if state == null or selected_yard_sys == "":
+			return
+		var res := BuShipsType.charter_private_yard(state, state.player_faction, selected_yard_sys)
+		changed.emit(str(res.get("msg", "")))
+	)
+	top.add_child(charter_btn)
 
 	var cols := HBoxContainer.new()
 	cols.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -339,6 +351,8 @@ func refresh(st: StrategicStateType) -> void:
 			slipway_pips.visible = false
 		expand_btn.visible = false
 		tier_btn.visible = false
+		if charter_btn != null:
+			charter_btn.visible = false
 		if fleet_opt != null:
 			fleet_opt.clear()
 		for ch in catalog_box.get_children():
@@ -397,17 +411,21 @@ func refresh(st: StrategicStateType) -> void:
 	var sys: Dictionary = state.systems[selected_yard_sys]
 	var tier := int(sys.get("yard_tier", 1))
 	var slips := int(sys.get("build_slips", 2))
+	var eff_slips: int = BuShipsType.effective_slip_capacity(sys)
+	var ch_rem: float = float(sys.get("charter_days_left", 0.0))
+	var ch_active: bool = BuShipsType.is_charter_active(sys)
 	var used := BuShipsType.active_slips_used(sys)
 	var spd := BuShipsType.yard_speed_mult(state, sys, pf)
 	var emp: Dictionary = state.empires[pf]
 	var bp := BuPersType.ensure_empire_bupers(state, pf)
-	yard_info_lbl.text = "Tier %d %s  ·  Slipways: %d/%d active (Max %d)  ·  Build Speed: %.0f%%  ·  Crew Pool: %d" % [
-		tier, "Capital Yard" if tier >= 2 else "Cruiser Yard", used, slips, BuShipsType.MAX_SLIPS_PER_YARD, spd * 100.0, int(bp["crew_pool"])]
+	var ch_tag: String = " (+1 Charter %dd)" % ceili(ch_rem) if ch_active else ""
+	yard_info_lbl.text = "Tier %d %s  ·  Slipways: %d/%d%s  ·  Speed: %.0f%%  ·  Crew: %d" % [
+		tier, "Capital Yard" if tier >= 2 else "Cruiser Yard", used, eff_slips, ch_tag, spd * 100.0, int(bp["crew_pool"])]
 	if slipway_pips != null:
 		slipway_pips.level = used
-		slipway_pips.max_level = maxi(1, slips)
-		slipway_pips.accent = Color(0.50, 1.0, 0.72) if used < slips else Color(1.0, 0.80, 0.36)
-		slipway_pips.tooltip_text = "Slipway Occupancy: %d of %d slipways active at %s." % [used, slips, str(sys.get("yard_name", sys.get("name", "Shipyard")))]
+		slipway_pips.max_level = maxi(1, eff_slips)
+		slipway_pips.accent = Color(0.50, 1.0, 0.72) if used < eff_slips else Color(1.0, 0.80, 0.36)
+		slipway_pips.tooltip_text = "Slipway Occupancy: %d of %d slipways active at %s%s." % [used, eff_slips, str(sys.get("yard_name", sys.get("name", "Shipyard"))), ch_tag]
 		slipway_pips.visible = true
 		slipway_pips.queue_redraw()
 
@@ -426,6 +444,19 @@ func refresh(st: StrategicStateType) -> void:
 		tier_btn.visible = true
 		tier_btn.text = "Upgrade -> Capital Yard (%d Cr, %d Spr)" % [BuShipsType.UPGRADE_TIER2_CR, BuShipsType.UPGRADE_TIER2_SPARES]
 		tier_btn.disabled = (float(emp["treasury"]) < float(BuShipsType.UPGRADE_TIER2_CR) or int(emp["spares"]) < BuShipsType.UPGRADE_TIER2_SPARES)
+
+	if charter_btn != null:
+		charter_btn.visible = true
+		var cname: String = BuShipsType.private_charter_name(pf)
+		if ch_rem > BuShipsType.PRIVATE_CHARTER_RENEW_WINDOW:
+			charter_btn.text = "Charter Active (%dd)" % ceili(ch_rem)
+			charter_btn.disabled = true
+			charter_btn.tooltip_text = "%s contracted at %s (%d days left):\n• +1 temporary construction slipway\n• +20%% build & drydock repair speed\n• -10%% Credit cost on Era I/II escorts & cruisers (1-slip hulls)\nRenewable when <=60d remain." % [cname, str(sys.get("yard_name", "Shipyard")), ceili(ch_rem)]
+		else:
+			var act_lbl: String = "Renew Charter" if ch_active else "Charter Yard"
+			charter_btn.text = "%s (%d Cr)" % [act_lbl, BuShipsType.PRIVATE_CHARTER_CR]
+			charter_btn.disabled = float(emp["treasury"]) < float(BuShipsType.PRIVATE_CHARTER_CR)
+			charter_btn.tooltip_text = "Contract %s for 1 year (%d Cr, 360 days):\n• +1 temporary construction slipway\n• +20%% build & drydock repair speed\n• -10%% Credit cost on Era I/II escorts & cruisers (1-slip hulls)." % [cname, BuShipsType.PRIVATE_CHARTER_CR]
 
 	# Build 271: Target fleet dropdown lists ALL active player fleets for automatic delivery (+ Reserve Fleet fallback)
 	fleet_opt.clear()
@@ -516,7 +547,9 @@ func _refresh_catalog(sys: Dictionary, emp: Dictionary, bp: Dictionary, spd: flo
 		elif era_filter == "era3" and hull_era < 3:
 			continue
 		shown_cnt += 1
-		var cr_c := int(spec["cost_cr"])
+		var base_cr := int(spec["cost_cr"])
+		var cr_c := roundi(BuShipsType.ship_credit_cost_at_yard(state, sys, cid, state.player_faction))
+		var disc_tag := " [-10% Charter]" if cr_c < base_cr else ""
 		var sp_c := int(spec["cost_spares"])
 		var crew_c := int(spec["crew_req"])
 		var eff_days := roundi(BuShipsType.effective_build_days(state, float(spec["build_days"])) / maxf(0.25, spd))
@@ -549,8 +582,8 @@ func _refresh_catalog(sys: Dictionary, emp: Dictionary, bp: Dictionary, spd: flo
 		var crew_hint := "" if (tech_locked or yard_locked or crew_short <= 0) else ("   [Mothball old hull to free %d ratings]" % crew_short)
 		var lock_str: String = ("   " + " ".join(lock_tags)) if not lock_tags.is_empty() else crew_hint
 		var l2 := Label.new()
-		l2.text = "Cost: %d Cr · %d Spares · %d Crew   |   Upkeep: %d Cr/yr%s" % [
-			cr_c, sp_c, crew_c, int(spec["upkeep_cr"]), lock_str]
+		l2.text = "Cost: %d Cr%s · %d Spares · %d Crew   |   Upkeep: %d Cr/yr%s" % [
+			cr_c, disc_tag, sp_c, crew_c, int(spec["upkeep_cr"]), lock_str]
 		l2.add_theme_font_size_override("font_size", 11)
 		l2.add_theme_color_override("font_color", Color(1.0, 0.78, 0.32) if (not lock_tags.is_empty() or crew_short > 0) else Color(0.70, 0.82, 0.92))
 		vb.add_child(l2)
@@ -621,7 +654,7 @@ func _refresh_queue(sys: Dictionary, spd: float) -> void:
 		if queue_pager != null:
 			queue_pager.sync_pages()
 		return
-	var max_slips := int(sys.get("build_slips", 2))
+	var max_slips := BuShipsType.effective_slip_capacity(sys)
 	var used_s := 0
 	for i in range(q.size()):
 		var job: Dictionary = q[i]

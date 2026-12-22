@@ -21,6 +21,37 @@ const DEPOT_UPGRADE_COSTS := {
 	3: {"cr": 4400, "spares": 840, "days": 240.0},
 }
 const DEPOT_ANNUAL_UPKEEP_BY_TIER := {0: 0, 1: 180, 2: 360, 3: 540}
+# Build 282: 4X Defense Industry Investment (Ordnance Works & Spares Foundry on major industrial hubs)
+const MAX_INDUSTRY_LEVEL := 3
+const INDUSTRY_HUB_MIN_ECON := 70
+const INDUSTRY_DEFS := {
+	"ordnance": {
+		"label": "Ordnance Works",
+		"short": "Ord",
+		"field": "ordnance_works_lv",
+		"msl_bonus_per_lv": 0.22,
+		"spec_bonus_per_lv": 0.10,
+		"upkeep_per_lv": 65,
+		"costs": {
+			1: {"cr": 420, "spares": 70, "days": 120.0},
+			2: {"cr": 680, "spares": 115, "days": 150.0},
+			3: {"cr": 1050, "spares": 180, "days": 180.0},
+		},
+	},
+	"spares": {
+		"label": "Spares Foundry",
+		"short": "Spr",
+		"field": "spares_foundry_lv",
+		"spares_bonus_per_lv": 0.25,
+		"yard_bonus_per_lv": 0.06,
+		"upkeep_per_lv": 55,
+		"costs": {
+			1: {"cr": 380, "spares": 60, "days": 120.0},
+			2: {"cr": 620, "spares": 100, "days": 150.0},
+			3: {"cr": 960, "spares": 160, "days": 180.0},
+		},
+	},
+}
 const EMERGENCY_MISSILES_QTY := 250
 const EMERGENCY_MISSILES_CR := 140
 const EMERGENCY_SPARES_QTY := 60
@@ -118,6 +149,10 @@ static func init_systems(state) -> void:
 			s["depot_level"] = clampi(int(s.get("depot_level", def_depot)), 0, MAX_DEPOT_LEVEL)
 		if not s.has("depot_build_job") or typeof(s["depot_build_job"]) != TYPE_DICTIONARY:
 			s["depot_build_job"] = {}
+		s["ordnance_works_lv"] = clampi(int(s.get("ordnance_works_lv", 0)), 0, MAX_INDUSTRY_LEVEL)
+		s["spares_foundry_lv"] = clampi(int(s.get("spares_foundry_lv", 0)), 0, MAX_INDUSTRY_LEVEL)
+		if not s.has("industry_build_job") or typeof(s["industry_build_job"]) != TYPE_DICTIONARY:
+			s["industry_build_job"] = {}
 
 
 static func ensure_system_ordnance_alloc(sys: Dictionary) -> Dictionary:
@@ -420,26 +455,93 @@ static func upgrade_depot(state, faction_id: String, sys_id: String) -> Dictiona
 	return {"ok": true, "msg": "Started Tier %d Naval Depot construction at %s (%d days)." % [tgt_lv, str(s["name"]), roundi(days_c)]}
 
 
+static func is_industrial_hub(sys: Dictionary) -> bool:
+	if sys.is_empty():
+		return false
+	return bool(sys.get("shipyard", false)) or int(sys.get("depot_level", 0)) >= 1 or int(sys.get("econ", 0)) >= INDUSTRY_HUB_MIN_ECON
+
+
+static func industry_upgrade_cost(kind: String, cur_level: int) -> Dictionary:
+	if not INDUSTRY_DEFS.has(kind):
+		return {}
+	var costs: Dictionary = (INDUSTRY_DEFS[kind] as Dictionary).get("costs", {}) as Dictionary
+	return (costs.get(cur_level + 1, {}) as Dictionary).duplicate(true)
+
+
+static func upgrade_defense_industry(state, faction_id: String, sys_id: String, kind: String) -> Dictionary:
+	if state == null or not state.systems.has(sys_id) or not state.empires.has(faction_id):
+		return {"ok": false, "msg": "Invalid system or empire."}
+	if not INDUSTRY_DEFS.has(kind):
+		return {"ok": false, "msg": "Unknown defense industry type."}
+	var s: Dictionary = state.systems[sys_id]
+	if str(s.get("owner", "")) != faction_id:
+		return {"ok": false, "msg": "You do not control this star system."}
+	if not is_industrial_hub(s):
+		return {"ok": false, "msg": "%s is not a major industrial hub (requires Shipyard, Naval Depot, or Econ >= %d)." % [str(s.get("name", sys_id)), INDUSTRY_HUB_MIN_ECON]}
+	var cur_ijob: Dictionary = s.get("industry_build_job", {}) as Dictionary
+	if not cur_ijob.is_empty():
+		return {"ok": false, "msg": "%s already has an industrial expansion underway." % str(s.get("name", sys_id))}
+	var idef: Dictionary = INDUSTRY_DEFS[kind] as Dictionary
+	var field_k: String = str(idef["field"])
+	var cur_lv: int = clampi(int(s.get(field_k, 0)), 0, MAX_INDUSTRY_LEVEL)
+	if cur_lv >= MAX_INDUSTRY_LEVEL:
+		return {"ok": false, "msg": "%s %s is already at maximum Tier %d." % [str(s.get("name", sys_id)), str(idef["label"]), MAX_INDUSTRY_LEVEL]}
+	var cost: Dictionary = industry_upgrade_cost(kind, cur_lv)
+	var cr_c: float = float(cost.get("cr", 400))
+	var sp_c: int = int(cost.get("spares", 70))
+	var days_c: float = float(cost.get("days", 120.0))
+	var emp: Dictionary = state.empires[faction_id]
+	if float(emp.get("treasury", 0.0)) < cr_c:
+		return {"ok": false, "msg": "Need %d Cr to expand %s." % [roundi(cr_c), str(idef["label"])]}
+	if int(emp.get("spares", 0)) < sp_c:
+		return {"ok": false, "msg": "Need %d Spares to expand %s." % [sp_c, str(idef["label"])]}
+	emp["treasury"] = float(emp["treasury"]) - cr_c
+	emp["spares"] = int(emp["spares"]) - sp_c
+	var tgt_lv: int = cur_lv + 1
+	s["industry_build_job"] = {"kind": kind, "target_level": tgt_lv, "days_done": 0.0, "days_total": days_c}
+	var msg: String = "BuLog INDUSTRY: Expanding %s at %s to Tier %d (%dd, %d Cr / %d Spr)." % [
+		str(idef["label"]), str(s.get("name", sys_id)), tgt_lv, roundi(days_c), roundi(cr_c), sp_c]
+	if faction_id == str(state.player_faction):
+		state.add_log(msg, "econ")
+	return {"ok": true, "msg": msg}
+
+
 static func step_days(state, dt_days: float) -> void:
 	if state == null or dt_days <= 0.0:
 		return
 	for sid in state.systems.keys():
 		var s: Dictionary = state.systems[sid]
-		var job: Dictionary = s.get("depot_build_job", {})
-		if job.is_empty():
-			continue
-		if str(s.get("owner", "")) == "neutral":
-			s["depot_build_job"] = {}
-			continue
+		var owner_s: String = str(s.get("owner", ""))
 		var blk_mult := 0.25 if str(s.get("blockaded_by", "")) != "" else 1.0
 		var occ_mult := 0.50 if int(s.get("occupied_months", 0)) > 0 else 1.0
-		job["days_done"] = float(job.get("days_done", 0.0)) + dt_days * blk_mult * occ_mult
-		if float(job["days_done"]) >= float(job.get("days_total", 150.0)):
-			var tgt := clampi(int(job.get("target_level", 1)), 1, MAX_DEPOT_LEVEL)
-			s["depot_level"] = maxi(int(s.get("depot_level", 0)), tgt)
-			s["depot_build_job"] = {}
-			if str(s.get("owner", "")) == str(state.player_faction):
-				state.add_log("BuLog: Tier %d Naval Depot completed at %s!" % [tgt, str(s.get("name", sid))], "econ")
+		var job: Dictionary = s.get("depot_build_job", {})
+		if not job.is_empty():
+			if owner_s == "neutral" or owner_s == "":
+				s["depot_build_job"] = {}
+			else:
+				job["days_done"] = float(job.get("days_done", 0.0)) + dt_days * blk_mult * occ_mult
+				if float(job["days_done"]) >= float(job.get("days_total", 150.0)):
+					var tgt := clampi(int(job.get("target_level", 1)), 1, MAX_DEPOT_LEVEL)
+					s["depot_level"] = maxi(int(s.get("depot_level", 0)), tgt)
+					s["depot_build_job"] = {}
+					if owner_s == str(state.player_faction):
+						state.add_log("BuLog: Tier %d Naval Depot completed at %s!" % [tgt, str(s.get("name", sid))], "econ")
+		var ijob: Dictionary = s.get("industry_build_job", {}) as Dictionary
+		if not ijob.is_empty():
+			if owner_s == "neutral" or owner_s == "":
+				s["industry_build_job"] = {}
+			else:
+				ijob["days_done"] = float(ijob.get("days_done", 0.0)) + dt_days * blk_mult * occ_mult
+				if float(ijob["days_done"]) >= float(ijob.get("days_total", 120.0)):
+					var ikind: String = str(ijob.get("kind", "ordnance"))
+					var itgt: int = clampi(int(ijob.get("target_level", 1)), 1, MAX_INDUSTRY_LEVEL)
+					if INDUSTRY_DEFS.has(ikind):
+						var idef_c: Dictionary = INDUSTRY_DEFS[ikind] as Dictionary
+						var fk: String = str(idef_c["field"])
+						s[fk] = maxi(int(s.get(fk, 0)), itgt)
+						if owner_s == str(state.player_faction):
+							state.add_log("BuLog INDUSTRY: %s Tier %d completed at %s!" % [str(idef_c["label"]), itgt, str(s.get("name", sid))], "econ")
+					s["industry_build_job"] = {}
 
 
 static func emergency_procurement(state, faction_id: String, kind: String) -> Dictionary:
@@ -624,7 +726,9 @@ static func system_yard_mult(sys: Dictionary) -> float:
 	var raid_yard_mult := 0.65 if raid_spr_mo > 0 else 1.0
 	var blk_mult := 0.50 if str(sys.get("blockaded_by", "")) != "" else 1.0
 	var occ_mult := 0.65 if int(sys.get("occupied_months", 0)) > 0 else 1.0
-	return float(f_spec["yard_mult"]) * raid_yard_mult * blk_mult * occ_mult
+	var fnd_lv: int = clampi(int(sys.get("spares_foundry_lv", 0)), 0, MAX_INDUSTRY_LEVEL)
+	var fnd_yard_mult: float = 1.0 + 0.06 * float(fnd_lv)
+	return float(f_spec["yard_mult"]) * raid_yard_mult * blk_mult * occ_mult * fnd_yard_mult
 
 
 static func system_monthly_output(state, sys: Dictionary, faction_id: String) -> Dictionary:
@@ -636,6 +740,12 @@ static func system_monthly_output(state, sys: Dictionary, faction_id: String) ->
 	var alloc := ensure_system_ordnance_alloc(sys)
 	var def_depot := 1 if bool(sys.get("shipyard", false)) else 0
 	var depot_lv := clampi(int(sys.get("depot_level", def_depot)), 0, MAX_DEPOT_LEVEL)
+	var ord_lv: int = clampi(int(sys.get("ordnance_works_lv", 0)), 0, MAX_INDUSTRY_LEVEL)
+	var fnd_lv: int = clampi(int(sys.get("spares_foundry_lv", 0)), 0, MAX_INDUSTRY_LEVEL)
+	var ord_msl_mult: float = 1.0 + 0.22 * float(ord_lv)
+	var ord_spec_mult: float = 1.0 + 0.10 * float(ord_lv)
+	var fnd_spr_mult: float = 1.0 + 0.25 * float(fnd_lv)
+	var fnd_yard_mult: float = 1.0 + 0.06 * float(fnd_lv)
 	var depot_msl_mult := 0.0 if depot_lv <= 0 else (1.0 + 0.25 * float(depot_lv - 1))
 	var depot_spr_mult := 0.55 if depot_lv <= 0 else (1.0 + 0.25 * float(depot_lv - 1))
 	var tech_yield := BuResType.logistics_yield_mult(emp)
@@ -657,14 +767,15 @@ static func system_monthly_output(state, sys: Dictionary, faction_id: String) ->
 	var lane_b := TradeLanesType.system_trade_bonus(state, str(sys.get("id", "")), faction_id)
 	var lane_cr_eff: float = float(lane_b["econ_cr"]) * float(doc_m.get("trade_mult", 1.0))
 	var econ_cr := (float(sys.get("econ", 0)) * float(fdef.get("trade_mult", 1.0)) * 0.19 * float(f_spec["econ_mult"]) * status_mult * polity_econ * float(doc_m.get("econ_mult", 1.0))) + lane_cr_eff
-	var base_msl := float(sys.get("msl_prod", 0)) * float(f_spec["msl_mult"]) * depot_msl_mult * 0.75 * tech_yield * raid_msl_mult * status_mult * float(doc_m.get("msl_mult", 1.0))
+	var base_msl := float(sys.get("msl_prod", 0)) * float(f_spec["msl_mult"]) * depot_msl_mult * ord_msl_mult * 0.75 * tech_yield * raid_msl_mult * status_mult * float(doc_m.get("msl_mult", 1.0))
 	var bd := MissileTypesType.empty_stocks()
 	for mt in MissileTypesType.ORDER:
 		var pct := clampf(float(alloc.get(mt, 0.0)), 0.0, 100.0) / 100.0
 		var mt_boon := polity_sew if (mt == "stealth" or mt == "ew") else 1.0
-		bd[mt] = roundi(base_msl * pct * MissileTypesType.prod_mult(mt) * mt_boon)
+		var spec_m: float = ord_spec_mult if mt != "standard" else 1.0
+		bd[mt] = roundi(base_msl * pct * MissileTypesType.prod_mult(mt) * mt_boon * spec_m)
 	var msl := MissileTypesType.total_stocks(bd)
-	var spr := roundi(float(sys.get("spares_prod", 0)) * float(f_spec["spares_mult"]) * depot_spr_mult * tech_yield * raid_spr_mult * status_mult * polity_spr * float(doc_m.get("spares_mult", 1.0))) + int(lane_b["spares"])
+	var spr := roundi(float(sys.get("spares_prod", 0)) * float(f_spec["spares_mult"]) * depot_spr_mult * fnd_spr_mult * tech_yield * raid_spr_mult * status_mult * polity_spr * float(doc_m.get("spares_mult", 1.0))) + int(lane_b["spares"])
 	return {
 		"sys_id": str(sys.get("id", "")),
 		"name": str(sys.get("name", "")),
@@ -673,13 +784,17 @@ static func system_monthly_output(state, sys: Dictionary, faction_id: String) ->
 		"ordnance_alloc": alloc.duplicate(true),
 		"depot_level": depot_lv,
 		"depot_build_job": (sys.get("depot_build_job", {}) as Dictionary).duplicate(true),
+		"is_hub": is_industrial_hub(sys),
+		"ordnance_works_lv": ord_lv,
+		"spares_foundry_lv": fnd_lv,
+		"industry_build_job": (sys.get("industry_build_job", {}) as Dictionary).duplicate(true),
 		"econ_cr": econ_cr,
 		"trade_lane_cr": lane_cr_eff,
 		"trade_lane_spares": int(lane_b["spares"]),
 		"missiles": msl,
 		"missile_breakdown": bd,
 		"spares": spr,
-		"yard_mult": float(f_spec["yard_mult"]) * raid_yard_mult * (0.50 if is_blockaded else 1.0) * (0.65 if occ_mo > 0 else 1.0) * float(doc_m.get("yard_mult", 1.0)),
+		"yard_mult": float(f_spec["yard_mult"]) * fnd_yard_mult * raid_yard_mult * (0.50 if is_blockaded else 1.0) * (0.65 if occ_mo > 0 else 1.0) * float(doc_m.get("yard_mult", 1.0)),
 		"raid_msl_months": raid_msl_mo,
 		"raid_spr_months": raid_spr_mo,
 		"raid_msl_days": maxf(0.0, float(sys.get("raid_msl_days", float(raid_msl_mo) * 30.0))),
@@ -739,6 +854,18 @@ static func annual_depot_upkeep(state, faction_id: String) -> int:
 			var def_lv := 1 if bool(sys.get("shipyard", false)) else 0
 			var lv := clampi(int(sys.get("depot_level", def_lv)), 0, MAX_DEPOT_LEVEL)
 			total += int(DEPOT_ANNUAL_UPKEEP_BY_TIER.get(lv, 0))
+	return total
+
+
+static func annual_industry_upkeep(state, faction_id: String) -> int:
+	var total: int = 0
+	for sid in state.systems.keys():
+		var sys: Dictionary = state.systems[sid]
+		if str(sys.get("owner", "")) == faction_id:
+			var ord_lv: int = clampi(int(sys.get("ordnance_works_lv", 0)), 0, MAX_INDUSTRY_LEVEL)
+			var fnd_lv: int = clampi(int(sys.get("spares_foundry_lv", 0)), 0, MAX_INDUSTRY_LEVEL)
+			total += ord_lv * int((INDUSTRY_DEFS["ordnance"] as Dictionary).get("upkeep_per_lv", 65))
+			total += fnd_lv * int((INDUSTRY_DEFS["spares"] as Dictionary).get("upkeep_per_lv", 55))
 	return total
 
 

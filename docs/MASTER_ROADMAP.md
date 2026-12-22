@@ -1,6 +1,6 @@
 # *Honor of the Fleet* — Master Development Roadmap (Builds 268–282)
 
-*Last Updated: 2026-12-22 (Current Live Build: **Build 281**)*  
+*Last Updated: 2026-12-22 (Current Live Build: **Build 282**)*  
 *Canonical References: `docs/HONORVERSE_LORE_BIBLE.md` · `docs/HONORVERSE_CANON_ROADMAP.md`*
 
 ### Standing Architecture & Repo Rules
@@ -81,5 +81,5 @@
 - **Build 281 — Phase C6: Historical 4X Campaign Start Bookmarks** *(Completed — Build 281)*
   - Optional New Campaign era presets: **1900 PD** (*The Basilisk Crisis*), **1905 PD** (*First Havenite War*, default), **1919 PD** (*Operation Thunderbolt*), and **1921 PD** (*The Solarian Crisis*).
 
-- **Build 282 — 4X Defense Industry Investment & Private Yard Charters** *(Deferred from old Build 279)*
-  - "Ships now vs. industrial base later": Ordnance, Spares, and Slipway upgrades on 3–5 major hubs + Private Yard Charters inside existing Bureaus (zero new top-level tabs/scrollbars).
+- **Build 282 — 4X Defense Industry Investment & Private Yard Charters** *(Completed — Build 282)*
+  - "Ships now vs. industrial base later": Ordnance Works & Spares Foundry upgrades on major hubs (`BuLog`) + 1-year Private Yard Charters (`BuShips`, faction-named cartels/guilds) + Budget Ledger upkeep & AI wartime/peacetime economic behavior (zero new top-level tabs/scrollbars).

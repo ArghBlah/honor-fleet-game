@@ -528,12 +528,22 @@ func _refresh_production(pf: String, emp: Dictionary, proj: Dictionary) -> void:
 		var vb := VBoxContainer.new()
 		vb.custom_minimum_size = Vector2(248.0, 0.0)
 		hb.add_child(vb)
+		var is_hub: bool = bool(r.get("is_hub", false))
+		var ord_lv: int = int(r.get("ordnance_works_lv", 0))
+		var fnd_lv: int = int(r.get("spares_foundry_lv", 0))
+		var ijob: Dictionary = r.get("industry_build_job", {}) as Dictionary
 		var yard_tag := " [YARD]" if bool(sys.get("shipyard", false)) else ""
 		var blk_tag := " [BLOCKADED -75%%]" if is_blk else ""
 		var occ_tag := (" [OCCUPIED %dmo -50%%]" % occ_mo) if occ_mo > 0 else ""
 		var depot_tag := "No Depot (T0)" if depot_lv <= 0 else ("Depot Tier %d" % depot_lv)
+		var ind_bits := PackedStringArray()
+		if ord_lv > 0:
+			ind_bits.append("Ord Lv%d" % ord_lv)
+		if fnd_lv > 0:
+			ind_bits.append("Fnd Lv%d" % fnd_lv)
+		var ind_tag: String = ("  ·  " + " / ".join(ind_bits)) if not ind_bits.is_empty() else ""
 		var l1 := Label.new()
-		l1.text = "%s%s%s%s  —  %s" % [str(r["name"]), yard_tag, blk_tag, occ_tag, depot_tag]
+		l1.text = "%s%s%s%s  —  %s%s" % [str(r["name"]), yard_tag, blk_tag, occ_tag, depot_tag, ind_tag]
 		l1.add_theme_color_override("font_color", Color(0.88, 0.96, 1.0))
 		vb.add_child(l1)
 		var l2 := Label.new()
@@ -616,6 +626,42 @@ func _refresh_production(pf: String, emp: Dictionary, proj: Dictionary) -> void:
 				changed.emit(str(res.get("msg", "")))
 			)
 		hb.add_child(ubtn)
+
+		# Build 282: Inline Defense Industry Investment buttons (Ordnance Works & Spares Foundry) on major hubs
+		if is_hub:
+			var job_busy: bool = not ijob.is_empty()
+			var job_kind: String = str(ijob.get("kind", "")) if job_busy else ""
+			var job_dleft: int = ceili(maxf(0.0, float(ijob.get("days_total", 120.0)) - float(ijob.get("days_done", 0.0)))) if job_busy else 0
+			for ikind in ["ordnance", "spares"]:
+				var idef: Dictionary = BuLogType.INDUSTRY_DEFS[ikind]
+				var cur_ilv: int = ord_lv if ikind == "ordnance" else fnd_lv
+				var ibtn := Button.new()
+				ibtn.add_theme_font_size_override("font_size", 11)
+				if job_busy and job_kind == ikind:
+					var tgt_ilv: int = int(ijob.get("target_level", cur_ilv + 1))
+					ibtn.text = "%s Lv%d (%dd)" % [str(idef["short"]), tgt_ilv, job_dleft]
+					ibtn.tooltip_text = "Constructing %s Lv %d at %s (%d days remaining)." % [str(idef["label"]), tgt_ilv, str(r["name"]), job_dleft]
+					ibtn.disabled = true
+				elif cur_ilv >= BuLogType.MAX_INDUSTRY_LEVEL:
+					ibtn.text = "%s Max" % str(idef["short"])
+					ibtn.tooltip_text = "%s Lv %d (Maximum) at %s.\n• %s\n• Annual upkeep: %d Cr/yr." % [
+						str(idef["label"]), cur_ilv, str(r["name"]), str(idef["desc"]), cur_ilv * int(idef["upkeep_cr"])]
+					ibtn.disabled = true
+				else:
+					var ic: Dictionary = BuLogType.industry_upgrade_cost(ikind, cur_ilv)
+					var nxt_ilv: int = cur_ilv + 1
+					ibtn.text = "%s Lv%d (%dCr)" % [str(idef["short"]), nxt_ilv, int(ic["cr"])]
+					ibtn.tooltip_text = "Build %s Lv %d at %s (%d Cr, %d Spares, %d days):\n• %s\n• Annual upkeep: +%d Cr/yr (Total %d Cr/yr)." % [
+						str(idef["label"]), nxt_ilv, str(r["name"]), int(ic["cr"]), int(ic["spares"]), roundi(float(ic["days"])), str(idef["desc"]), int(idef["upkeep_cr"]), nxt_ilv * int(idef["upkeep_cr"])]
+					ibtn.add_theme_color_override("font_color", Color(0.55, 0.92, 1.0) if ikind == "ordnance" else Color(0.55, 1.0, 0.78))
+					ibtn.disabled = job_busy or float(emp["treasury"]) < float(ic["cr"]) or int(emp["spares"]) < int(ic["spares"])
+					var cap_isid: String = sid
+					var cap_ikind: String = ikind
+					ibtn.pressed.connect(func() -> void:
+						var ires := BuLogType.upgrade_defense_industry(state, state.player_faction, cap_isid, cap_ikind)
+						changed.emit(str(ires.get("msg", "")))
+					)
+				hb.add_child(ibtn)
 
 		# Build 116: Per-System Missile Production % Sliders (auto-normalizing to 100%, just like BuRes!)
 		var ord_row := HBoxContainer.new()

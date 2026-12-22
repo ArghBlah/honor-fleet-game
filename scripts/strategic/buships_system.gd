@@ -16,6 +16,19 @@ const YARD_BASE_ANNUAL_UPKEEP := 85
 const YARD_SLIP_ANNUAL_UPKEEP := 35
 const YARD_TIER2_ANNUAL_BONUS := 45
 
+# Build 282: Private Yard Charters (surge capacity vs. permanent industrial investment)
+const PRIVATE_CHARTER_CR := 480
+const PRIVATE_CHARTER_DAYS := 360.0
+const PRIVATE_CHARTER_RENEW_WINDOW := 60.0
+const PRIVATE_CHARTER_SPEED_MULT := 1.20
+const PRIVATE_CHARTER_ESCORT_DISCOUNT := 0.90
+const PRIVATE_CHARTER_NAMES := {
+	"manticore": "Hauptman Cartel Yards",
+	"haven": "State Commercial Consortium",
+	"andermani": "Imperial Guild Yards",
+	"silesia": "Free-Trader Shipwrights",
+}
+
 const CAMPAIGN_SCALE_BUILD_MULT := {
 	"quick": 0.55,
 	"standard": 0.75,
@@ -143,6 +156,7 @@ static func init_shipyards(state) -> void:
 			s["repair_priority_uids"] = []
 		if not s.has("next_job_id"):
 			s["next_job_id"] = 1
+		s["charter_days_left"] = maxf(0.0, float(s.get("charter_days_left", 0.0)))
 
 
 static func expand_slip_cost(current_slips: int) -> Dictionary:
@@ -200,6 +214,49 @@ static func upgrade_shipyard_tier(state, faction_id: String, sys_id: String) -> 
 	return {"ok": true, "msg": "%s upgraded to Tier 2 Capital Yard." % str(s["yard_name"])}
 
 
+static func private_charter_name(faction_id: String) -> String:
+	return str(PRIVATE_CHARTER_NAMES.get(faction_id, "Commercial Shipyards"))
+
+
+static func is_charter_active(sys: Dictionary) -> bool:
+	return float(sys.get("charter_days_left", 0.0)) > 0.01
+
+
+static func effective_slip_capacity(sys: Dictionary) -> int:
+	return clampi(int(sys.get("build_slips", 2)), 1, MAX_SLIPS_PER_YARD) + (1 if is_charter_active(sys) else 0)
+
+
+static func ship_credit_cost_at_yard(state, sys: Dictionary, class_id: String, faction_id: String = "") -> float:
+	var spec: Dictionary = class_spec_for_state(state, class_id, faction_id)
+	var base_cr: float = float(spec.get("cost_cr", 200.0))
+	if is_charter_active(sys) and int(spec.get("era_tier", 1)) <= 2 and int(spec.get("slip_weight", 1)) <= 1:
+		return float(roundi(base_cr * PRIVATE_CHARTER_ESCORT_DISCOUNT))
+	return base_cr
+
+
+static func charter_private_yard(state, faction_id: String, sys_id: String) -> Dictionary:
+	if state == null or not state.systems.has(sys_id) or not state.empires.has(faction_id):
+		return {"ok": false, "msg": "Invalid shipyard."}
+	var s: Dictionary = state.systems[sys_id]
+	if str(s.get("owner", "")) != faction_id or not bool(s.get("shipyard", false)):
+		return {"ok": false, "msg": "No friendly shipyard in this system."}
+	var rem: float = float(s.get("charter_days_left", 0.0))
+	if rem > PRIVATE_CHARTER_RENEW_WINDOW:
+		return {"ok": false, "msg": "Private charter at %s still has %dd left (renewable at <=%dd)." % [str(s.get("yard_name", s.get("name", "Shipyard"))), ceili(rem), int(PRIVATE_CHARTER_RENEW_WINDOW)]}
+	var emp: Dictionary = state.empires[faction_id]
+	if float(emp.get("debt_cr", 0.0)) > 0.01 and int(emp.get("debt_months", 0)) >= 4:
+		return {"ok": false, "msg": "Emergency Austerity active: Parliament has frozen new yard charters until debt is cleared!"}
+	if float(emp.get("treasury", 0.0)) < float(PRIVATE_CHARTER_CR):
+		return {"ok": false, "msg": "Need %d Cr to charter %s." % [PRIVATE_CHARTER_CR, private_charter_name(faction_id)]}
+	emp["treasury"] = float(emp["treasury"]) - float(PRIVATE_CHARTER_CR)
+	s["charter_days_left"] = PRIVATE_CHARTER_DAYS
+	var cname: String = private_charter_name(faction_id)
+	var yname: String = str(s.get("yard_name", s.get("name", "Shipyard")))
+	if faction_id == str(state.player_faction):
+		state.add_log("BuShips CHARTER: %s contracted at %s for 1 yr (+1 slipway, +20%% build/repair speed, -10%% escort/cruiser Cr)." % [cname, yname], "econ")
+	return {"ok": true, "msg": "%s chartered at %s (360d)." % [cname, yname]}
+
+
 static func yard_speed_mult(state, sys: Dictionary, faction_id: String) -> float:
 	var fdef: Dictionary = state.FACTION_DEFS.get(faction_id, state.FACTION_DEFS["neutral"])
 	var emp: Dictionary = state.empires.get(faction_id, {})
@@ -207,7 +264,8 @@ static func yard_speed_mult(state, sys: Dictionary, faction_id: String) -> float
 	var diff_mult: float = 1.0
 	if state != null and faction_id != str(state.player_faction):
 		diff_mult = float(DIFFICULTY_AI_BUILD_SPEED.get(str(state.difficulty), 1.0))
-	return float(fdef.get("yard_mult", 1.0)) * BuLogType.system_yard_mult(sys) * BuResType.yard_speed_mult(emp) * fsl_y * diff_mult
+	var charter_m: float = PRIVATE_CHARTER_SPEED_MULT if is_charter_active(sys) else 1.0
+	return float(fdef.get("yard_mult", 1.0)) * BuLogType.system_yard_mult(sys) * BuResType.yard_speed_mult(emp) * fsl_y * diff_mult * charter_m
 
 
 static func queue_ship(state, faction_id: String, sys_id: String, class_id: String, target_fleet_id: String = "") -> Dictionary:
@@ -233,7 +291,7 @@ static func queue_ship(state, faction_id: String, sys_id: String, class_id: Stri
 	if float(emp.get("debt_cr", 0.0)) > 0.01 and int(emp.get("debt_months", 0)) >= 4:
 		return {"ok": false, "msg": "Emergency Austerity active (Imperial Debt): Parliament has frozen new ship construction until debt is cleared!"}
 	var bp := BuPersType.ensure_empire_bupers(state, faction_id)
-	var cr_c := float(spec["cost_cr"])
+	var cr_c := ship_credit_cost_at_yard(state, s, class_id, faction_id)
 	var sp_c := int(spec["cost_spares"])
 	var crew_c := int(spec["crew_req"])
 	if float(emp["treasury"]) < cr_c:
@@ -951,7 +1009,7 @@ static func toggle_repair_priority(state, sys_id: String, ship_uid: String) -> b
 
 
 static func active_slips_used(sys: Dictionary) -> int:
-	var max_s := clampi(int(sys.get("build_slips", 2)), 1, MAX_SLIPS_PER_YARD)
+	var max_s := effective_slip_capacity(sys)
 	var used := 0
 	for job in (sys.get("build_queue", []) as Array):
 		var w := clampi(int((job as Dictionary).get("slip_weight", 1)), 1, 2)
@@ -1045,11 +1103,20 @@ static func step_days(state, dt_days: float) -> void:
 		if owner_id == "" or not state.empires.has(owner_id):
 			continue
 		var emp: Dictionary = state.empires[owner_id]
+		# Build 282: Tick Private Yard Charter duration
+		var ch_rem: float = float(s.get("charter_days_left", 0.0))
+		if ch_rem > 0.0:
+			var ch_next: float = maxf(0.0, ch_rem - dt_days)
+			s["charter_days_left"] = ch_next
+			if ch_next <= 0.001:
+				s["charter_days_left"] = 0.0
+				if owner_id == str(state.player_faction):
+					state.add_log("BuShips CHARTER EXPIRED: %s contract at %s ended (-1 bonus slipway)." % [private_charter_name(owner_id), str(s.get("yard_name", s.get("name", "Shipyard")))], "econ")
 		var spd := yard_speed_mult(state, s, owner_id)
-		# 1. Advance concurrent slipway jobs up to build_slips capacity
+		# 1. Advance concurrent slipway jobs up to effective slip capacity
 		var q: Array = s.get("build_queue", [])
 		if not q.is_empty():
-			var max_slips := clampi(int(s.get("build_slips", 2)), 1, MAX_SLIPS_PER_YARD)
+			var max_slips := effective_slip_capacity(s)
 			var used_slips := 0
 			var completed_indices: Array = []
 			for i in range(q.size()):
@@ -1674,6 +1741,29 @@ static func monthly_ai_production(state) -> void:
 				var ys_up: Dictionary = state.systems[y_up] as Dictionary
 				if int(ys_up.get("yard_tier", 1)) < 2:
 					upgrade_shipyard_tier(state, fid, str(y_up))
+					break
+		# Build 282: Wartime AI Private Yard Charter surge vs. Peacetime Defense Industry investment
+		if at_war and float(emp.get("treasury", 0.0)) >= 1400.0 and state.rng.randf() < 0.20:
+			for y_ch in yard_ids:
+				var ys_ch: Dictionary = state.systems[y_ch] as Dictionary
+				if float(ys_ch.get("charter_days_left", 0.0)) <= PRIVATE_CHARTER_RENEW_WINDOW:
+					charter_private_yard(state, fid, str(y_ch))
+					break
+		elif (not at_war) and float(emp.get("treasury", 0.0)) >= 1800.0 and int(emp.get("spares", 0)) >= 280 and state.rng.randf() < 0.18:
+			for sid_h_raw in state.systems.keys():
+				var sid_h: String = str(sid_h_raw)
+				var sh_sys: Dictionary = state.systems[sid_h] as Dictionary
+				if str(sh_sys.get("owner", "")) != fid or not BuLogType.is_industrial_hub(sh_sys):
+					continue
+				if not (sh_sys.get("industry_build_job", {}) as Dictionary).is_empty():
+					continue
+				var ord_l: int = int(sh_sys.get("ordnance_works_lv", 0))
+				var fnd_l: int = int(sh_sys.get("spares_foundry_lv", 0))
+				if ord_l >= BuLogType.MAX_INDUSTRY_LEVEL and fnd_l >= BuLogType.MAX_INDUSTRY_LEVEL:
+					continue
+				var pick_k: String = "ordnance" if ord_l <= fnd_l else "spares"
+				var i_res: Dictionary = BuLogType.upgrade_defense_industry(state, fid, sid_h, pick_k)
+				if bool(i_res.get("ok", false)):
 					break
 
 		var pool: Array = ((state.FACTION_DEFS[fid] as Dictionary).get("ship_pool", []) as Array).duplicate()
