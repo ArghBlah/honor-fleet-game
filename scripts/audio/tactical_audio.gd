@@ -166,6 +166,7 @@ var _enemy_hit_heat: float = 0.0
 var _friendly_hit_heat: float = 0.0
 var _chatter_timer: float = 5.5
 var _last_chatter_tier: String = ""
+var _last_chatter_idx: Dictionary = {}
 var voice_priority := PackedInt32Array()
 var voice_started_ms := PackedInt64Array()
 var last_played_ms: Dictionary = {}
@@ -206,8 +207,11 @@ func setup() -> void:
 	if chatter_bg_player == null:
 		for tier_k in ["calm", "active", "enemy_hit", "friendly_hit"]:
 			var list_c: Array = []
-			for vi in range(3):
-				list_c.append(synth_cic_murmur(str(tier_k), vi))
+			for vi in range(1, 8):
+				var wav_p: String = "res://assets/audio/cic_chatter/%s/chatter_%02d.wav" % [str(tier_k), vi]
+				var loaded_w: AudioStreamWAV = _load_wav_direct(wav_p)
+				if loaded_w != null:
+					list_c.append(loaded_w)
 			_chatter_clips[tier_k] = list_c
 		chatter_bg_player = AudioStreamPlayer.new()
 		chatter_bg_player.name = "CicChatterBgPlayer"
@@ -229,10 +233,11 @@ func step_cic_chatter(delta: float, in_battle: bool, sim_running: bool, missiles
 	_friendly_hit_heat = maxf(0.0, _friendly_hit_heat - delta * (decay_mult / 7.5))
 	if chatter_bg_player == null:
 		return
-	var allowed: bool = enabled and master_volume > 0.005 and in_battle and not (g != null and bool(g.replay_mode)) and GameSettingsType.chatter_sfx_enabled()
+	var allowed: bool = enabled and master_volume > 0.005 and in_battle and sim_running and not (g != null and bool(g.replay_mode)) and GameSettingsType.chatter_sfx_enabled()
 	if not allowed:
 		if chatter_bg_player.playing:
 			chatter_bg_player.stop()
+		_chatter_timer = maxf(_chatter_timer, 0.55)
 		return
 	var tier: String = "calm"
 	if _friendly_hit_heat > 0.20:
@@ -248,7 +253,7 @@ func step_cic_chatter(delta: float, in_battle: bool, sim_running: bool, missiles
 		elif tier == "enemy_hit":
 			_chatter_timer = minf(_chatter_timer, 0.65)
 		elif tier == "active" and _last_chatter_tier == "calm":
-			_chatter_timer = minf(_chatter_timer, 1.6)
+			_chatter_timer = minf(_chatter_timer, 1.4)
 		_last_chatter_tier = tier
 	_chatter_timer -= delta
 	if _chatter_timer > 0.0 or chatter_bg_player.playing:
@@ -256,38 +261,34 @@ func step_cic_chatter(delta: float, in_battle: bool, sim_running: bool, missiles
 	var pool: Array = _chatter_clips.get(tier, [])
 	if pool.is_empty():
 		return
+	var prev_idx: int = int(_last_chatter_idx.get(tier, -1))
 	var pick_idx: int = rng.randi_range(0, pool.size() - 1)
+	if pool.size() > 1 and pick_idx == prev_idx:
+		pick_idx = (pick_idx + 1 + rng.randi_range(0, pool.size() - 2)) % pool.size()
+	_last_chatter_idx[tier] = pick_idx
 	chatter_bg_player.stream = pool[pick_idx] as AudioStream
-	var gain_t: float = 0.13
-	var pitch_lo: float = 0.90
-	var pitch_hi: float = 1.02
-	var wait_lo: float = 9.0
-	var wait_hi: float = 16.0
+	var gain_t: float = 0.16
+	var wait_lo: float = 10.0
+	var wait_hi: float = 18.0
 	match tier:
 		"friendly_hit":
-			gain_t = 0.24
-			pitch_lo = 1.04
-			pitch_hi = 1.14
-			wait_lo = 1.1
-			wait_hi = 2.3
+			gain_t = 0.30
+			wait_lo = 0.9
+			wait_hi = 2.0
 		"enemy_hit":
-			gain_t = 0.20
-			pitch_lo = 0.98
-			pitch_hi = 1.08
-			wait_lo = 1.8
-			wait_hi = 3.5
+			gain_t = 0.25
+			wait_lo = 1.6
+			wait_hi = 3.2
 		"active":
-			gain_t = 0.17
-			pitch_lo = 0.95
-			pitch_hi = 1.05
-			wait_lo = 3.4
-			wait_hi = 6.2
+			gain_t = 0.21
+			wait_lo = 3.2
+			wait_hi = 6.0
 		_:
-			if not sim_running:
-				wait_lo = 13.0
-				wait_hi = 22.0
-	chatter_bg_player.volume_db = linear_to_db(clampf(gain_t * master_volume, 0.005, 0.45))
-	chatter_bg_player.pitch_scale = rng.randf_range(pitch_lo, pitch_hi)
+			gain_t = 0.16
+			wait_lo = 10.0
+			wait_hi = 18.0
+	chatter_bg_player.volume_db = linear_to_db(clampf(gain_t * master_volume, 0.005, 0.50))
+	chatter_bg_player.pitch_scale = rng.randf_range(0.98, 1.02)
 	chatter_bg_player.play()
 	_chatter_timer = rng.randf_range(wait_lo, wait_hi)
 
@@ -1168,119 +1169,44 @@ static func synth_ambient_cic() -> AudioStreamWAV:
 	return wav
 
 
-# Soft, muted radio-bandpass multi-formant CIC bridge chatter murmurs across 4 intensity tiers.
-static func synth_cic_murmur(tier: String, variant_idx: int) -> AudioStreamWAV:
-	var s_rng := RandomNumberGenerator.new()
-	s_rng.seed = hash("cic_murmur_%s_%d" % [tier, variant_idx]) ^ 0x3D91F
-	var syl_count: int = 3
-	var dur: float = 0.95
-	var f0_base: float = 128.0
-	var rate_mult: float = 1.0
-	match tier:
-		"friendly_hit":
-			syl_count = s_rng.randi_range(4, 5)
-			dur = s_rng.randf_range(0.68, 0.92)
-			f0_base = s_rng.randf_range(168.0, 212.0)
-			rate_mult = 1.38
-		"enemy_hit":
-			syl_count = s_rng.randi_range(3, 5)
-			dur = s_rng.randf_range(0.72, 1.02)
-			f0_base = s_rng.randf_range(142.0, 178.0)
-			rate_mult = 1.18
-		"active":
-			syl_count = s_rng.randi_range(3, 4)
-			dur = s_rng.randf_range(0.80, 1.10)
-			f0_base = s_rng.randf_range(122.0, 158.0)
-			rate_mult = 1.05
-		_:
-			syl_count = s_rng.randi_range(2, 3)
-			dur = s_rng.randf_range(0.88, 1.18)
-			f0_base = s_rng.randf_range(108.0, 146.0)
-			rate_mult = 0.88
-
-	var total: int = maxi(256, int(round(dur * float(MIX_RATE))))
-	var buf := PackedFloat32Array()
-	buf.resize(total)
-	var inv_sr: float = 1.0 / float(MIX_RATE)
-
-	var syl_starts: Array[float] = []
-	var syl_lens: Array[float] = []
-	var syl_f1: Array[float] = []
-	var syl_f2: Array[float] = []
-	var syl_pitch: Array[float] = []
-	var cursor: float = 0.04
-	var step_span: float = (dur - 0.12) / float(maxi(1, syl_count))
-	for si in range(syl_count):
-		var slen: float = clampf(step_span * s_rng.randf_range(0.58, 0.86) / rate_mult * 1.12, 0.08, 0.28)
-		syl_starts.append(cursor)
-		syl_lens.append(slen)
-		syl_f1.append(s_rng.randf_range(380.0, 680.0))
-		syl_f2.append(s_rng.randf_range(1120.0, 1960.0))
-		syl_pitch.append(s_rng.randf_range(0.90, 1.16))
-		cursor += step_span
-
-	var ph: float = 0.0
-	var f1_low: float = 0.0
-	var f1_band: float = 0.0
-	var f2_low: float = 0.0
-	var f2_band: float = 0.0
-	var rad_lp: float = 0.0
-	var rad_hp: float = 0.0
-	var prev_x: float = 0.0
-	var a_lp: float = clampf(TAU * 1950.0 * inv_sr, 0.02, 0.65)
-	var a_hp: float = clampf(TAU * 420.0 * inv_sr, 0.005, 0.20)
-
-	for i in range(total):
-		var t: float = float(i) * inv_sr
-		var env: float = 0.0
-		var fc1: float = 500.0
-		var fc2: float = 1400.0
-		var pm: float = 1.0
-		for si in range(syl_count):
-			var dt_s: float = t - syl_starts[si]
-			var sl: float = syl_lens[si]
-			if dt_s >= 0.0 and dt_s <= sl:
-				var su: float = dt_s / sl
-				var se: float = sin(su * PI)
-				se = se * se
-				if se > env:
-					env = se
-					fc1 = syl_f1[si]
-					fc2 = syl_f2[si]
-					pm = syl_pitch[si] * (1.0 - 0.08 * su + (0.06 if tier == "friendly_hit" else 0.0) * sin(su * PI))
-		var wn: float = s_rng.randf_range(-1.0, 1.0)
-		ph += TAU * (f0_base * pm) * inv_sr
-		# Soft glottal pulse + breathy radio consonant hiss
-		var exc: float = (sin(ph) * 0.55 + sin(ph * 2.0) * 0.28 + sin(ph * 3.0) * 0.14 + wn * 0.24) * env
-		var k1: float = clampf(TAU * fc1 * inv_sr, 0.02, 0.60)
-		f1_low += k1 * f1_band
-		var h1: float = exc - f1_low - 0.36 * f1_band
-		f1_band += k1 * h1
-		var k2: float = clampf(TAU * fc2 * inv_sr, 0.02, 0.72)
-		f2_low += k2 * f2_band
-		var h2: float = exc - f2_low - 0.42 * f2_band
-		f2_band += k2 * h2
-		# Subtle radio bandpass (420 - 1950 Hz) + gentle PTT squelch envelope
-		var raw_v: float = f1_band * 0.85 + f2_band * 0.58 + wn * 0.015
-		rad_lp += a_lp * (raw_v - rad_lp)
-		rad_hp = (1.0 - a_hp) * (rad_hp + rad_lp - prev_x)
-		prev_x = rad_lp
-		var ptt_click: float = wn * (exp(-t * 140.0) * 0.22 + exp(-maxf(0.0, dur - t) * 140.0) * 0.14)
-		buf[i] = tanh((rad_hp * 1.4 + ptt_click) * 1.2)
-
-	var peak: float = 0.001
-	for s in buf:
-		peak = maxf(peak, absf(s))
-	var norm: float = 0.72 / peak
-	var pcm := PackedByteArray()
-	pcm.resize(total * 2)
-	for i in range(total):
-		var sample_i: int = clampi(int(round(buf[i] * norm * 32767.0)), -32767, 32767)
-		pcm.encode_s16(i * 2, sample_i)
+# Direct RIFF/WAVE PCM loader so raw .wav radio chatter clips play immediately without .import files.
+static func _load_wav_direct(res_path: String) -> AudioStreamWAV:
+	if not FileAccess.file_exists(res_path):
+		return null
+	var f: FileAccess = FileAccess.open(res_path, FileAccess.READ)
+	if f == null or f.get_length() < 44:
+		return null
+	var bytes: PackedByteArray = f.get_buffer(f.get_length())
+	f.close()
+	if bytes.size() < 44:
+		return null
+	if bytes.slice(0, 4).get_string_from_ascii() != "RIFF" or bytes.slice(8, 12).get_string_from_ascii() != "WAVE":
+		return null
+	var channels: int = 1
+	var sample_rate: int = 16000
+	var bits_per_sample: int = 16
+	var data_offset: int = -1
+	var data_size: int = 0
+	var pos: int = 12
+	while pos + 8 <= bytes.size():
+		var chunk_id: String = bytes.slice(pos, pos + 4).get_string_from_ascii()
+		var chunk_sz: int = bytes.decode_u32(pos + 4)
+		pos += 8
+		if chunk_id == "fmt " and chunk_sz >= 16 and pos + 16 <= bytes.size():
+			channels = bytes.decode_u16(pos + 2)
+			sample_rate = bytes.decode_u32(pos + 4)
+			bits_per_sample = bytes.decode_u16(pos + 14)
+		elif chunk_id == "data" and pos + chunk_sz <= bytes.size():
+			data_offset = pos
+			data_size = chunk_sz
+			break
+		pos += chunk_sz + (chunk_sz & 1)
+	if data_offset < 0 or data_size <= 0 or sample_rate <= 0:
+		return null
 	var wav := AudioStreamWAV.new()
-	wav.format = AudioStreamWAV.FORMAT_16_BITS
-	wav.mix_rate = MIX_RATE
-	wav.stereo = false
+	wav.format = AudioStreamWAV.FORMAT_8_BITS if bits_per_sample == 8 else AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = sample_rate
+	wav.stereo = (channels >= 2)
 	wav.loop_mode = AudioStreamWAV.LOOP_DISABLED
-	wav.data = pcm
+	wav.data = bytes.slice(data_offset, data_offset + data_size)
 	return wav

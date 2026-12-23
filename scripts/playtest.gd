@@ -235,7 +235,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "293"
+const BUILD_LABEL := "294"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -1118,8 +1118,8 @@ func _new_game() -> void:
 		wait_arc_check.button_pressed = true
 	if options_btn != null:
 		options_btn.set_pressed_no_signal(false)
-	if advanced_panel != null:
-		advanced_panel.visible = false
+	if tactical_hud_ops != null:
+		tactical_hud_ops.close_orders_drawer()
 	if options_frame != null:
 		options_frame.visible = false
 	activation_spin.value = 10.0
@@ -3569,6 +3569,7 @@ func _refresh_roster() -> void:
 func _refresh_fleet_silhouette_dock() -> void:
 	if fleet_silhouette_dock == null:
 		return
+	var prev_dock_sz: Vector2 = fleet_silhouette_dock.custom_minimum_size
 	var entries: Array = []
 	for ship in friendlies:
 		var key := str(ship["id"])
@@ -3588,10 +3589,16 @@ func _refresh_fleet_silhouette_dock() -> void:
 			"hull_frac": h_frac,
 			"selected": selected_ship == key,
 			"in_group": key in launch_group,
+			"is_lac": bool(d.get("is_lac_squadron", false)),
+			"is_clac": bool(d.get("clac_carrier", false)),
+			"is_pod": bool(d.get("pod_layer", false)),
+			"is_merchant": bool(d.get("is_merchant", false)) or bool(d.get("qship_disguised", false)),
 		})
 	var af: Dictionary = _active_friendly()
 	var vel_val: float = float(Vector2(af.get("vel", Vector2.ZERO)).length()) if not af.is_empty() else 0.0
 	fleet_silhouette_dock.update_fleet(entries, "VEL: %.2f hx/s" % vel_val)
+	if fleet_silhouette_dock.custom_minimum_size != prev_dock_sz and tactical_hud_ops != null:
+		tactical_hud_ops._layout_tactical_hud()
 	_refresh_tactical_radar()
 
 
@@ -4755,7 +4762,9 @@ func _step_probes(dt: float) -> void:
 	for pr in probes:
 		if bool(pr.get("fouled", false)):
 			continue
-		pr["pos"] = Vector2(pr["pos"]) + Vector2(pr["vel"]) * dt
+		var next_p: Vector2 = Vector2(pr["pos"]) + Vector2(pr["vel"]) * dt
+		if next_p.is_finite():
+			pr["pos"] = next_p
 		var side := str(pr["side"])
 		var watched: Array = hostiles if side == "friendly" else friendlies
 		var receiver := sensor_assets_ops._probe_receiver(pr)
@@ -5037,7 +5046,12 @@ func _draw_probe(pr: Dictionary, mid_world: Vector2, mid_screen: Vector2, px: fl
 	var friendly := str(pr["side"]) == "friendly"
 	if not friendly and not bool(pr["spotted"]) and float(pr["revealed_until"]) <= game_time and state != "over":
 		return
-	var at: Vector2 = mid_screen + (Vector2(pr["pos"]) - mid_world) * px
+	var pr_pos_w_chk: Vector2 = Vector2(pr.get("pos", Vector2.ZERO))
+	if not pr_pos_w_chk.is_finite() or not is_finite(px) or px <= 0.0:
+		return
+	var at: Vector2 = mid_screen + (pr_pos_w_chk - mid_world) * px
+	if not at.is_finite():
+		return
 	var is_sat: bool = str(pr.get("kind", "probe")) == "sat"
 	var is_sys_sat: bool = bool(pr.get("system_sat", false))
 	var is_fouled: bool = bool(pr.get("fouled", false))
@@ -5068,6 +5082,9 @@ func _draw_probe(pr: Dictionary, mid_world: Vector2, mid_screen: Vector2, px: fl
 				var p_seg := VectorVfxType.clip_segment_to_rect(at, rs, p_clip)
 				if p_seg.size() >= 2:
 					draw_dashed_line(Vector2(p_seg[0]), Vector2(p_seg[1]), Color(col, 0.25), 1.0, 6.0, false)
+	var marker_clip := Rect2(-240.0, -240.0, size.x + 480.0, size.y + 480.0)
+	if not marker_clip.has_point(at):
+		return
 	var r := 5.0
 	# Probes are diamonds, satellites small squares.
 	var shape := PackedVector2Array([at + Vector2(-r, -r) * 0.8, at + Vector2(r, -r) * 0.8, at + Vector2(r, r) * 0.8, at + Vector2(-r, r) * 0.8]) if is_sat else PackedVector2Array([at + Vector2(0, -r), at + Vector2(r, 0), at + Vector2(0, r), at + Vector2(-r, 0)])

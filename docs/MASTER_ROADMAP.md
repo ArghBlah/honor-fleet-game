@@ -1,6 +1,6 @@
 # *Honor of the Fleet* — Master Development Roadmap (Builds 268–293)
 
-*Last Updated: 2026-12-23 (Current Live Build: **Build 293**)*  
+*Last Updated: 2026-12-23 (Current Live Build: **Build 294**)*  
 *Canonical References: `docs/HONORVERSE_LORE_BIBLE.md` · `docs/HONORVERSE_CANON_ROADMAP.md`*
 
 ### Standing Architecture & Repo Rules
@@ -143,5 +143,12 @@
   - Converted `OPTIONS` into a static, non-movable 5th drawer page (`DISPLAY & AUDIO OPTIONS`) inside `orders_drawer_panel`, keeping `options_frame` hidden.
   - Added dedicated `chatter_bg_player` in `scripts/audio/tactical_audio.gd` with 12 soft muted radio-bandpass multi-formant CIC murmur clips scaling dynamically across 4 tiers: **Calm** (`9–16s`) → **Missiles Flying** (`3.4–6.2s`) → **Hitting Enemy** (`1.8–3.5s`) → **Friendly Ships Hit** (worried/frantic elevated pitch, `1.1–2.3s`), plus wired `contact_alert` on first enemy warship detection.
 
-- **Build 294 — Balance & QA Pass (Queued after Deferred Features)**
+- **Build 294 — AAR Crash Fix, Probe Triangulation Fix, Restored Display & Audio Drawer, Authentic Radio Intercom CIC Chatter & Class-Scaled Fleet Dock** *(Completed — Build 294)*
+  - Fixed `BattleAar.evaluate_battle_summary()` `bool(String)` crash via `_is_officer_casualty()` handling `""`/`"wia"`/`"kia"` cleanly.
+  - Fixed `_draw_probe()` triangulation errors with finiteness & off-screen culling guards in `scripts/playtest.gd`.
+  - Restored `DISPLAY & AUDIO OPTIONS` static drawer by reparenting `DISPLAY & VISUALS` controls directly (no nested tab bar/hidden parent clash) and adding a `CIC Chatter` toggle.
+  - Fixed lower-left `FleetSilhouetteDock` / radar overlap above the bottom `GRP | Replay | Intelligence` bar (`_effective_bottom_bar_h()` + auto-relayout on row changes) and upgraded icons to class-scaled silhouettes (`LAC`, `CLAC`, `SD(P)`, Merchant/Q-Ship, warship log scale `9.5–24.0px` with class tags & impeller ticks).
+  - Replaced synthetic formant murmurs with 28 real spoken military VHF radio-intercom CIC clips (`tools/generate_cic_chatter.py`, `assets/audio/cic_chatter/`, direct RIFF/WAVE loader in `TacticalAudio`), strictly muted/stopped while paused (`not sim_running`) and escalating smoothly across `calm` → `active` → `enemy_hit` → `friendly_hit`.
+
+- **Build 295 (Queued) — Balance & QA Pass (after Deferred Features)**
   - Full playtest pass across all 4 historical bookmarks (1900–1921 PD), AI defense industry/charter tuning, and save/load regression checks.

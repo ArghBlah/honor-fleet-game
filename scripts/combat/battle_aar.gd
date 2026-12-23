@@ -238,6 +238,14 @@ static func _grade_idx(grade: String) -> int:
 	return idx if idx >= 0 else 1
 
 
+static func _is_officer_casualty(off: Dictionary) -> bool:
+	var v: Variant = off.get("casualty", "")
+	if typeof(v) == TYPE_BOOL:
+		return bool(v)
+	var s: String = str(v).strip_edges().to_lower()
+	return s != "" and s != "false" and s != "none" and s != "0"
+
+
 static func _project_officer_xp(off: Dictionary, xp_gain: int) -> Dictionary:
 	var old_grade: String = str(off.get("grade", "AVG")).to_upper()
 	if GRADE_ORDER.find(old_grade) < 0:
@@ -419,7 +427,7 @@ static func evaluate_battle_summary(g: Control, won_override: Variant = null) ->
 		var cap_xp_gain: int = base_xp + kills * 25 + captures * 20 + (20 if is_mvp else 0)
 
 		var cap: Dictionary = s.get("captain", {}) as Dictionary
-		var cap_dead: bool = bool(cap.get("casualty", false)) or not alive
+		var cap_dead: bool = _is_officer_casualty(cap) or not alive
 		if not cap.is_empty() and not cap_dead:
 			var proj: Dictionary = _project_officer_xp(cap, cap_xp_gain)
 			officer_highlights.append({
@@ -466,7 +474,7 @@ static func evaluate_battle_summary(g: Control, won_override: Variant = null) ->
 			if not offs.has(role) or not (offs[role] is Dictionary):
 				continue
 			var off: Dictionary = offs[role] as Dictionary
-			if bool(off.get("casualty", false)) or not alive:
+			if _is_officer_casualty(off) or not alive:
 				continue
 			var r_xp: int = int(round(float(base_xp) * 0.8))
 			if role == "TAC":

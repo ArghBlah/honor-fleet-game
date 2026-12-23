@@ -14,8 +14,8 @@ const ShipSilhouetteType = preload("res://scripts/ui/ship_silhouette.gd")
 signal ship_selected(ship_id: String, shift_held: bool)
 signal ship_double_clicked(ship_id: String)
 
-const TILE_W := 52.0
-const TILE_H := 34.0
+const TILE_W := 56.0
+const TILE_H := 40.0
 const TILE_GAP := 4.0
 const PAD_X := 6.0
 const PAD_Y := 4.0
@@ -114,7 +114,6 @@ func _draw() -> void:
 		var sid: String = str(s.get("id", ""))
 		var sname: String = str(s.get("name", "Ship"))
 		var scls: String = str(s.get("cls", ""))
-		var tons: int = int(s.get("tons", 100000))
 		var alive: bool = bool(s.get("alive", true))
 		var struck: bool = bool(s.get("struck", false))
 		var withdrawn: bool = bool(s.get("withdrawn", false))
@@ -149,10 +148,13 @@ func _draw() -> void:
 			sil_col = Color(0.76, 0.96, 0.94, 0.98) if is_sel else Color(0.56, 0.80, 0.82, 0.88)
 			status_str = "%d%% Hull" % roundi(hull_f * 100.0)
 
-		var half_len: float = clampf(14.5 + log(maxf(20000.0, float(tons)) / 20000.0) * 2.2, 14.5, 21.0)
-		var center := Vector2(trect.position.x + trect.size.x * 0.5, trect.position.y + trect.size.y * 0.44)
-		var hull_pts: PackedVector2Array = ShipSilhouetteType.placed(tons, center, 0.0, half_len)
-		draw_colored_polygon(hull_pts, sil_col)
+		var center := Vector2(trect.position.x + trect.size.x * 0.5, trect.position.y + trect.size.y * 0.52)
+		_draw_ship_class_silhouette(s, center, sil_col, tile_bg)
+
+		# Subtle compact class tag tucked in upper-left corner
+		if scls != "":
+			var tag_col: Color = Color(sil_col.r, sil_col.g, sil_col.b, 0.72)
+			draw_string(font, Vector2(trect.position.x + 3.0, trect.position.y + 9.0), scls, HORIZONTAL_ALIGNMENT_LEFT, trect.size.x - 6.0, 8, tag_col)
 
 		# Red diagonal line through fled/withdrawn ships
 		if withdrawn:
@@ -175,3 +177,48 @@ func _draw() -> void:
 		if col_idx >= 10:
 			col_idx = 0
 			row_idx += 1
+
+
+func _draw_ship_class_silhouette(s: Dictionary, center: Vector2, sil_col: Color, cut_col: Color) -> void:
+	var scls: String = str(s.get("cls", "")).to_upper()
+	var tons: int = int(s.get("tons", 100000))
+	var is_lac: bool = bool(s.get("is_lac", false)) or scls == "LAC"
+	var is_clac: bool = bool(s.get("is_clac", false)) or scls == "CLAC"
+	var is_pod: bool = bool(s.get("is_pod", false)) or scls.contains("(P)")
+	var is_merchant: bool = bool(s.get("is_merchant", false)) or scls in ["AMC", "MERCH", "FRT", "Q-SHIP"]
+	var detail_col := Color(cut_col.r, cut_col.g, cut_col.b, 0.78)
+	if is_lac:
+		var lac_pts: PackedVector2Array = ShipSilhouetteType.lac_outline()
+		draw_colored_polygon(ShipSilhouetteType.place_points(lac_pts, center + Vector2(-3.0, -3.2), 0.0, 7.5), sil_col)
+		draw_colored_polygon(ShipSilhouetteType.place_points(lac_pts, center + Vector2(3.5, 3.4), 0.0, 7.5), sil_col)
+		return
+	if is_merchant:
+		var m_half: float = clampf(12.5 + log(maxf(40000.0, float(tons)) / 40000.0) * 2.2, 12.5, 19.0)
+		var m_pts: PackedVector2Array = ShipSilhouetteType.place_points(ShipSilhouetteType.transport_outline(), center, 0.0, m_half)
+		draw_colored_polygon(m_pts, sil_col)
+		var ribs: PackedVector2Array = ShipSilhouetteType.place_points(ShipSilhouetteType.transport_cargo_ribs(), center, 0.0, m_half)
+		for ri in range(0, ribs.size() - 1, 2):
+			draw_line(ribs[ri], ribs[ri + 1], detail_col, 1.0)
+		return
+	if is_clac:
+		var c_half: float = 23.0
+		var c_pts: PackedVector2Array = ShipSilhouetteType.place_points(ShipSilhouetteType.clac_outline(), center, 0.0, c_half)
+		draw_colored_polygon(c_pts, sil_col)
+		var bays: PackedVector2Array = ShipSilhouetteType.place_points(ShipSilhouetteType.clac_bay_marks(), center, 0.0, c_half)
+		for bi in range(0, bays.size() - 1, 2):
+			draw_line(bays[bi], bays[bi + 1], detail_col, 1.1)
+		return
+	# Warships: wide unmistakable log scale from light escorts (9.5px) to superdreadnoughts (24.0px).
+	var log_t: float = clampf((log(maxf(20000.0, float(tons))) / log(10.0) - 4.4) / (6.9 - 4.4), 0.0, 1.0)
+	var half_len: float = lerpf(9.5, 24.0, log_t)
+	var hull_pts: PackedVector2Array = ShipSilhouetteType.placed(tons, center, 0.0, half_len)
+	draw_colored_polygon(hull_pts, sil_col)
+	if is_pod:
+		var pod_w: float = maxf(4.0, half_len * 0.42)
+		var pod_y: float = maxf(3.2, half_len * 0.24)
+		draw_line(center + Vector2(-pod_w, -pod_y), center + Vector2(pod_w, -pod_y), sil_col, 1.8)
+		draw_line(center + Vector2(-pod_w, pod_y), center + Vector2(pod_w, pod_y), sil_col, 1.8)
+	if half_len >= 13.0:
+		var bars: PackedVector2Array = ShipSilhouetteType.place_points(ShipSilhouetteType.impeller_bars(tons), center, 0.0, half_len)
+		for i in range(0, bars.size() - 1, 2):
+			draw_line(bars[i], bars[i + 1], detail_col, 1.0)

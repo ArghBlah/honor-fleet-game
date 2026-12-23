@@ -748,6 +748,17 @@ func _build_ui() -> void:
 	)
 	sfx_pair.add_child(g.audio_vol_slider)
 	opt_ship_vis.add_child(sfx_pair)
+	var chatter_cb := CheckBox.new()
+	chatter_cb.text = "CIC Chatter"
+	chatter_cb.button_pressed = GameSettingsType.chatter_sfx_enabled()
+	chatter_cb.tooltip_text = "Enable muted military radio intercom chatter while the simulation is running."
+	chatter_cb.toggled.connect(func(on: bool) -> void:
+		GameSettingsType.set_chatter_sfx_enabled(on, true)
+		if not on and g.tactical_audio != null and g.tactical_audio.chatter_bg_player != null:
+			g.tactical_audio.chatter_bg_player.stop()
+	)
+	_style_check(chatter_cb, "reserve", CMD_DEFENSE_COL)
+	opt_ship_vis.add_child(chatter_cb)
 	# Build 125: Battle Map De-Clutter preset button, Clear View (H), and per-layer toggles.
 	g.map_preset_btn = Button.new()
 	g.map_preset_btn.text = "Map: %s (V)" % MapOverlayConfigType.label_for(g.map_overlay.preset)
@@ -1923,15 +1934,16 @@ func _layout_tactical_hud() -> void:
 			g.options_frame.position.x = maxf(8.0, view.x - g.options_frame.size.x - 8.0)
 		if g.options_frame.position.y + 40.0 > view.y - cmd_h:
 			g.options_frame.position.y = maxf(10.0, view.y - cmd_h - minf(g.options_frame.size.y, 260.0) - 8.0)
-	var dock_top: float = view.y - cmd_h - 8.0
+	var bottom_bar_h: float = _effective_bottom_bar_h(view, cmd_h)
+	var dock_top: float = view.y - bottom_bar_h - 12.0
 	var radar_top: float = dock_top
 	if g.tactical_radar != null:
 		var radar_h: float = maxf(96.0, g.tactical_radar.custom_minimum_size.y)
-		radar_top = maxf(60.0, view.y - cmd_h - radar_h - 6.0)
+		radar_top = maxf(60.0, view.y - bottom_bar_h - radar_h - 12.0)
 		g.tactical_radar.position = Vector2(10.0, radar_top)
 	if g.fleet_silhouette_dock != null:
 		var dock_h: float = maxf(62.0, g.fleet_silhouette_dock.custom_minimum_size.y)
-		dock_top = maxf(60.0, view.y - cmd_h - dock_h - 6.0)
+		dock_top = maxf(60.0, view.y - bottom_bar_h - dock_h - 12.0)
 		var dock_x: float = 114.0 if g.tactical_radar != null else 10.0
 		g.fleet_silhouette_dock.position = Vector2(dock_x, dock_top)
 	var lower_left_top: float = minf(dock_top, radar_top)
@@ -1953,6 +1965,18 @@ func _layout_tactical_hud() -> void:
 
 
 # ---------- Falling Frontier Right-Rail ORDERS Grid & Contextual Drawers ----------
+
+func _effective_bottom_bar_h(view: Vector2, cmd_h: float) -> float:
+	var bottom_bar_h: float = cmd_h
+	if g.cmd_panel != null and g.cmd_panel.visible:
+		for c_v in g.cmd_panel.get_children():
+			if c_v is Control and (c_v as Control).visible:
+				var cc: Control = c_v as Control
+				var top_from_bottom: float = view.y - cc.global_position.y
+				if is_finite(top_from_bottom) and top_from_bottom > bottom_bar_h and top_from_bottom < view.y * 0.55:
+					bottom_bar_h = top_from_bottom
+	return bottom_bar_h
+
 
 func _reparent_to(ctrl: Control, target: Node) -> void:
 	if ctrl == null or target == null:
@@ -2162,15 +2186,19 @@ func _wire_command_drawers_and_slim_bar(panel: VBoxContainer, old_row: Control, 
 	if g.gravitic_pulse_check != null:
 		_reparent_to(g.gravitic_pulse_check, sens_page)
 
-	# Strip Options panel down to Display & Audio only and dock it as a static drawer page (zero movable popup)
-	if g.options_tab_btns.size() >= 3:
-		(g.options_tab_btns[0] as Control).visible = false
-		(g.options_tab_btns[1] as Control).visible = false
-		(g.options_tab_btns[2] as Button).text = "Display & Audio"
-	_select_options_tab(2)
-	if _drawer_pages.has("options") and g.advanced_panel != null:
-		_reparent_to(g.advanced_panel, _drawer_pages["options"])
-		g.advanced_panel.visible = true
+	# 5. OPTIONS drawer: reparent Display & Visuals + Audio controls directly (no nested tab bar / double border)
+	if _drawer_pages.has("options") and g.options_tab_pages.size() >= 3:
+		var opt_page: VBoxContainer = _drawer_pages["options"]
+		var tab_vis: Control = g.options_tab_pages[2]
+		while tab_vis.get_child_count() > 0:
+			var ch: Control = tab_vis.get_child(0) as Control
+			_reparent_to(ch, opt_page)
+			if ch != null:
+				ch.visible = true
+				ch.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				ch.custom_minimum_size.x = maxf(ch.custom_minimum_size.x, 460.0)
+	if g.advanced_panel != null:
+		g.advanced_panel.visible = false
 	if g.options_frame != null:
 		g.options_frame.visible = false
 
@@ -2226,6 +2254,7 @@ func _wire_command_drawers_and_slim_bar(panel: VBoxContainer, old_row: Control, 
 		old_row.visible = false
 	if old_helm_panel != null:
 		old_helm_panel.visible = false
+	call_deferred("_layout_tactical_hud")
 
 
 func _on_order_tile_pressed(key: String) -> void:
@@ -2279,6 +2308,10 @@ func open_orders_drawer(key: String) -> void:
 	for k in _drawer_pages.keys():
 		var pg: Control = _drawer_pages[k]
 		pg.visible = (k == key)
+		if k == key:
+			for ch_v in pg.get_children():
+				if ch_v is Control:
+					(ch_v as Control).visible = true
 	if g.options_btn != null:
 		g.options_btn.set_pressed_no_signal(key == "options")
 	if g.options_frame != null:
@@ -2313,11 +2346,11 @@ func _position_orders_drawer() -> void:
 	var actual_min: Vector2 = g.orders_drawer_panel.get_combined_minimum_size()
 	var actual_w: float = maxf(dsz.x, actual_min.x)
 	var actual_h: float = maxf(dsz.y, actual_min.y)
-	var cmd_h: float = float(g._cmd_panel_h())
+	var cmd_h: float = _effective_bottom_bar_h(view, float(g._cmd_panel_h()))
 	var card_x: float = g.card_frame.position.x if g.card_frame != null else (view.x - 354.0)
 	var card_bottom: float = (g.card_frame.position.y + g.card_frame.size.y) if g.card_frame != null else (view.y - cmd_h - 12.0)
 	var px: float = maxf(10.0, card_x - actual_w - 14.0)
-	var py: float = clampf(card_bottom - actual_h, 44.0, maxf(44.0, view.y - cmd_h - actual_h - 8.0))
+	var py: float = clampf(card_bottom - actual_h, 44.0, maxf(44.0, view.y - cmd_h - actual_h - 12.0))
 	g.orders_drawer_panel.position = Vector2(px, py)
 
 
