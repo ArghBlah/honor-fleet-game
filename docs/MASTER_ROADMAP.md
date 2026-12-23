@@ -1,6 +1,6 @@
-# *Honor of the Fleet* — Master Development Roadmap (Current Live Build: Build 297)
+# *Honor of the Fleet* — Master Development Roadmap (Current Live Build: Build 298)
 
-*Last Updated: 2026-12-23 (Current Live Build: **Build 297**)*  
+*Last Updated: 2026-12-23 (Current Live Build: **Build 298**)*  
 *Canonical References: `docs/HONORVERSE_LORE_BIBLE.md` · `docs/HONORVERSE_CANON_ROADMAP.md`*
 
 ### Standing Architecture & Repo Rules
@@ -160,18 +160,19 @@
   - Expanded authentic spoken VHF intercom chatter from `28` → `48` clips (`12` per intensity tier) with Honorverse callouts and alternating close-bridge vs. distant engineering/DC handset EQ profiles (`tools/generate_cic_chatter.py --only-missing`, `scripts/audio/tactical_audio.gd`).
   - Added gentle Admiralty CIC ambient hum on the 4X Galaxy Map (`0.085` gain, `0.965` pitch) plus subtle 4X audio feedback cues (`ui_click`, `ui_commit`, `comms_order`, `comms_chirp`, `contact_alert`) wired into `scripts/strategic/strategic_map_ui.gd`.
 
+- **Build 298 — Ship Sprite Library Wave 2B: 9 New `1024px` Hull Sprites (`52/52`, 100% Coverage)** *(Completed — Build 298)*
+  - Generated, processed, and visually verified the final 9 faction×tier hulls: `andermani/clac`, `silesia/{waller,podnought,clac}`, `solarian/{clac,lac}`, `grayson/{clac,lac}`, and `pirates/battlecruiser` (`43 → 52` total `.webp` sprites on disk; auto-routed via `ShipSpriteLibrary`).
+
 ---
 
-## What's Next — Visual & Audio First Roadmap (Build 298+)
+## What's Next — Visual & Audio First Roadmap (Build 299+)
 
 *Priority order updated per owner direction: **Visual & Audio development first**, gameplay/4X features deferred until after.*
 
 ### Priority 1 — Visual & Audio Track (Next Up)
-1. **Build 298 (Next) — Complete High-Res `1024px` Ship Sprite Library (Wave 2B)**
-   - Generate, process (`tools/process_ship_sprite.py`), and verify the remaining **9** faction×tier sprites (`43 → 52` total for 100% coverage): `andermani/clac`, `silesia/{waller,podnought,clac}`, `solarian/{clac,lac}`, `grayson/{clac,lac}`, and `pirates/battlecruiser`.
-2. **Build 299 — High-Res `1024px` Remaster of Original 26 Core Ship & Station Sprites**
+1. **Build 299 (Next) — High-Res `1024px` Remaster of Original 26 Core Ship & Station Sprites**
    - Upgrade legacy `512px`/`256px` Manticore, Haven, Andermani, Silesia, Pirate, Misc, and Station sprites up to crisp `1024px` parity with the new Wave 1/2 sprites.
-3. **Build 300 — Visual & Audio Finishing Pass (Live Playtest Driven)**
+2. **Build 300 — Visual & Audio Finishing Pass (Live Playtest Driven)**
    - Custom hero-class flagship sprites, UI/theme visual refinements, and SFX volume/balance tweaks from live playtesting.
 
 ### Priority 2 — Deferred Gameplay & 4X Strategy Track (Later)
