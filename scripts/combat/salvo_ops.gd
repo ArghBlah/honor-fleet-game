@@ -869,8 +869,10 @@ func _resolve_salvo(m: Dictionary) -> void:
 			g.vector_vfx.record_hull_breach(target, str(result["side"]), int(result["hull_damage"]), hits)
 		if g.tactical_audio != null and (not g._is_hostile(target) or g._detected_ship(target)):
 			g.tactical_audio.play("hull_impact", Vector2(target["pos"]), clampf(0.8 + float(result["hull_damage"]) * 0.018, 0.8, 1.35))
+			g.tactical_audio.notify_combat_hit(not bool(g._is_hostile(target)), 1.0)
 	elif hits > 0 and g.tactical_audio != null and (not g._is_hostile(target) or g._detected_ship(target)):
 		g.tactical_audio.play("sidewall_hit", Vector2(target["pos"]), 0.95)
+		g.tactical_audio.notify_combat_hit(not bool(g._is_hostile(target)), 0.55)
 	if hits > 0:
 		g._add_shimmer(target, str(result["side"]), hits)
 	var total_intercepted: int = maxi(0, n_init - hits)

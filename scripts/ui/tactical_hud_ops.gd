@@ -927,15 +927,12 @@ func _build_ui() -> void:
 	_style_cmd(g.options_btn, "options", CMD_WEAPONS_COL)
 	g.options_btn.tooltip_text = "Toggle Weapons, Defense & Ship AI Options Drawer"
 	g.options_btn.toggled.connect(func(on: bool) -> void:
-		g.advanced_panel.visible = on
-		if g.options_frame != null:
-			g.options_frame.visible = on
-			if on:
-				g.options_frame.minimized = false
-				_layout_tactical_hud()
-				g.options_frame.move_to_front()
+		if on:
+			open_orders_drawer("options")
+		elif _active_drawer == "options":
+			close_orders_drawer()
 	)
-	opt_close.pressed.connect(func() -> void: g.options_btn.button_pressed = false)
+	opt_close.pressed.connect(func() -> void: close_orders_drawer())
 
 	# Campaign menu: a small popover (above the command bar, on the right) for the battle and
 	# campaign buttons, so they don't crowd the Options drawer.
@@ -2072,7 +2069,7 @@ func _build_orders_drawer() -> void:
 	hdr.add_child(close_btn)
 	root_v.add_child(hdr)
 	_drawer_pages.clear()
-	for key in ["move", "missiles", "point_def", "sensors"]:
+	for key in ["move", "missiles", "point_def", "sensors", "options"]:
 		var page := VBoxContainer.new()
 		page.add_theme_constant_override("separation", 6)
 		page.visible = false
@@ -2165,12 +2162,17 @@ func _wire_command_drawers_and_slim_bar(panel: VBoxContainer, old_row: Control, 
 	if g.gravitic_pulse_check != null:
 		_reparent_to(g.gravitic_pulse_check, sens_page)
 
-	# Strip Options panel down to Display & Audio only (zero duplication with ORDERS drawers)
+	# Strip Options panel down to Display & Audio only and dock it as a static drawer page (zero movable popup)
 	if g.options_tab_btns.size() >= 3:
 		(g.options_tab_btns[0] as Control).visible = false
 		(g.options_tab_btns[1] as Control).visible = false
 		(g.options_tab_btns[2] as Button).text = "Display & Audio"
 	_select_options_tab(2)
+	if _drawer_pages.has("options") and g.advanced_panel != null:
+		_reparent_to(g.advanced_panel, _drawer_pages["options"])
+		g.advanced_panel.visible = true
+	if g.options_frame != null:
+		g.options_frame.visible = false
 
 	# Build 292 (Critic Fix #4): Keep ORDERS drawers open while chaining multi-ship/multi-step orders.
 	# Drawers close cleanly on Esc, clicking the tab/close button, or pressing Commit / To Contact.
@@ -2250,9 +2252,7 @@ func _on_order_tile_pressed(key: String) -> void:
 		g.boarding_ops._on_board_pressed()
 		return
 	if key == "options":
-		close_orders_drawer()
-		if g.options_btn != null:
-			g.options_btn.button_pressed = not g.options_btn.button_pressed
+		toggle_orders_drawer("options")
 		return
 
 
@@ -2272,20 +2272,28 @@ func open_orders_drawer(key: String) -> void:
 		"missiles": "MISSILES, PODS & LAC ORDERS",
 		"point_def": "POINT DEFENSE & COUNTERMISSILES",
 		"sensors": "SENSORS, EW & MINES",
+		"options": "DISPLAY & AUDIO OPTIONS",
 	}
 	if _drawer_title_lbl != null:
 		_drawer_title_lbl.text = str(titles.get(key, "ORDERS"))
 	for k in _drawer_pages.keys():
 		var pg: Control = _drawer_pages[k]
 		pg.visible = (k == key)
+	if g.options_btn != null:
+		g.options_btn.set_pressed_no_signal(key == "options")
+	if g.options_frame != null:
+		g.options_frame.visible = false
 	g.orders_drawer_panel.visible = true
 	g.move_child(g.orders_drawer_panel, g.get_child_count() - 1)
 	_position_orders_drawer()
+	call_deferred("_position_orders_drawer")
 	_sync_order_tile_styles()
 
 
 func close_orders_drawer() -> void:
 	_active_drawer = ""
+	if g.options_btn != null:
+		g.options_btn.set_pressed_no_signal(false)
 	if g.orders_drawer_panel != null:
 		g.orders_drawer_panel.visible = false
 	_sync_order_tile_styles()
@@ -2298,14 +2306,18 @@ func _position_orders_drawer() -> void:
 	if view.x <= 0.0 or view.y <= 0.0:
 		view = g.get_viewport_rect().size
 	g.orders_drawer_panel.reset_size()
-	var dsz: Vector2 = g.orders_drawer_panel.get_combined_minimum_size()
-	dsz.x = clampf(maxf(380.0, dsz.x), 380.0, minf(560.0, view.x - 380.0))
+	var min_sz: Vector2 = g.orders_drawer_panel.get_combined_minimum_size()
+	var max_w: float = maxf(380.0, minf(680.0, view.x - 376.0))
+	var dsz := Vector2(clampf(maxf(380.0, min_sz.x), 380.0, max_w), maxf(120.0, min_sz.y))
 	g.orders_drawer_panel.size = dsz
+	var actual_min: Vector2 = g.orders_drawer_panel.get_combined_minimum_size()
+	var actual_w: float = maxf(dsz.x, actual_min.x)
+	var actual_h: float = maxf(dsz.y, actual_min.y)
 	var cmd_h: float = float(g._cmd_panel_h())
 	var card_x: float = g.card_frame.position.x if g.card_frame != null else (view.x - 354.0)
 	var card_bottom: float = (g.card_frame.position.y + g.card_frame.size.y) if g.card_frame != null else (view.y - cmd_h - 12.0)
-	var px: float = clampf(card_x - dsz.x - 10.0, 10.0, maxf(10.0, view.x - dsz.x - 10.0))
-	var py: float = clampf(card_bottom - dsz.y, 44.0, maxf(44.0, view.y - cmd_h - dsz.y - 8.0))
+	var px: float = maxf(10.0, card_x - actual_w - 14.0)
+	var py: float = clampf(card_bottom - actual_h, 44.0, maxf(44.0, view.y - cmd_h - actual_h - 8.0))
 	g.orders_drawer_panel.position = Vector2(px, py)
 
 

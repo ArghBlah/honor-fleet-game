@@ -1,6 +1,6 @@
 # *Honor of the Fleet* — Master Development Roadmap (Builds 268–293)
 
-*Last Updated: 2026-12-23 (Current Live Build: **Build 292**)*  
+*Last Updated: 2026-12-23 (Current Live Build: **Build 293**)*  
 *Canonical References: `docs/HONORVERSE_LORE_BIBLE.md` · `docs/HONORVERSE_CANON_ROADMAP.md`*
 
 ### Standing Architecture & Repo Rules
@@ -138,5 +138,10 @@
   - Kept tactical `ORDERS` drawers open while chaining multi-ship orders (Critic Fix #4; closes on `Commit 10 s`, `Esc`, tab click, or `×`).
   - Added visually verified `assets/ship_sprites/andermani/lac.webp` (`959×686`, **43** total sprites on disk).
 
-- **Build 293 — 4X & SITS Balance / QA Pass**
+- **Build 293 — Tactical Drawer Overlap Fix, Static Options Drawer, Dynamic 4-Tier Muted CIC Bridge Chatter Audio & First-Contact Alert** *(Completed — Build 293)*
+  - Fixed `MOVE & FORMATION ORDERS` drawer overlapping the right-side `MOVE`/`SENSORS` buttons (guaranteed `14px` clearance left of `card_frame`, deferred layout measurement, raised max width to `680px`).
+  - Converted `OPTIONS` into a static, non-movable 5th drawer page (`DISPLAY & AUDIO OPTIONS`) inside `orders_drawer_panel`, keeping `options_frame` hidden.
+  - Added dedicated `chatter_bg_player` in `scripts/audio/tactical_audio.gd` with 12 soft muted radio-bandpass multi-formant CIC murmur clips scaling dynamically across 4 tiers: **Calm** (`9–16s`) → **Missiles Flying** (`3.4–6.2s`) → **Hitting Enemy** (`1.8–3.5s`) → **Friendly Ships Hit** (worried/frantic elevated pitch, `1.1–2.3s`), plus wired `contact_alert` on first enemy warship detection.
+
+- **Build 294 — Balance & QA Pass (Queued after Deferred Features)**
   - Full playtest pass across all 4 historical bookmarks (1900–1921 PD), AI defense industry/charter tuning, and save/load regression checks.

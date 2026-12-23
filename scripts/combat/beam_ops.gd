@@ -149,8 +149,10 @@ func fire_beams(shooter: Dictionary, target: Dictionary) -> void:
 				g.vector_vfx.record_hull_breach(target, str(result["side"]), int(result["hull_damage"]), hits.size())
 			if g.tactical_audio != null:
 				g.tactical_audio.play("hull_impact", Vector2(target["pos"]), clampf(0.75 + float(result["hull_damage"]) * 0.02, 0.75, 1.3))
+				g.tactical_audio.notify_combat_hit(not bool(g._is_hostile(target)), 0.85)
 		elif g.tactical_audio != null:
 			g.tactical_audio.play("sidewall_hit", Vector2(target["pos"]), 0.9)
+			g.tactical_audio.notify_combat_hit(not bool(g._is_hostile(target)), 0.40)
 		var locations: PackedStringArray = result["locations"]
 		g._log_damage(target, result, ", ".join(locations) if not locations.is_empty() else "none")
 	elif beam_reach(shooter) > 0:

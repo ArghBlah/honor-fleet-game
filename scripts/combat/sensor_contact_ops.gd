@@ -703,6 +703,8 @@ func _update_contacts(dt: float) -> void:
 				g._note_identification(sight_id)
 				if bool(target["alive"]) and not known_enemies.has(sight_id):
 					known_enemies[sight_id] = true
+					if g.tactical_audio != null:
+						g.tactical_audio.play("contact_alert", null, 0.95)
 					g._trigger_auto_slow("new contact %s" % g._shown_name(target))
 					var spotter: Dictionary = g._nearest_living_friendly(tgt_pos)
 					if not spotter.is_empty():
