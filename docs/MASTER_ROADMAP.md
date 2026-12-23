@@ -1,6 +1,6 @@
 # *Honor of the Fleet* — Master Development Roadmap (Builds 268–293)
 
-*Last Updated: 2026-12-22 (Current Live Build: **Build 290**)*  
+*Last Updated: 2026-12-23 (Current Live Build: **Build 291**)*  
 *Canonical References: `docs/HONORVERSE_LORE_BIBLE.md` · `docs/HONORVERSE_CANON_ROADMAP.md`*
 
 ### Standing Architecture & Repo Rules
@@ -122,7 +122,9 @@
   - Added reusable `tools/process_ship_sprite.py` (pure Python stdlib + `sips` + `cwebp`: edge-seeded BFS alpha removal, soft feathering, speckle-safe tight crop, WebP encoding).
   - Generated and visually verified 8 new `~1024px` right-facing top-down hulls: `solarian/{waller,battlecruiser,cruiser,escort}.webp` and `grayson/{waller,battlecruiser,cruiser,escort}.webp` (34 sprites total on disk, up from 26), auto-routed via Build 289's `ShipSpriteLibrary`.
   - Fixed pause-mode mouse-move animation twitching by driving `ship_hull`, `impeller_wedge`, `missile_body`, and `draw_neon_layer` strictly from `g.game_time` (and freezing idle `vector_vfx` drift); reshaped `impeller_wedge.gdshader` into sleek concentric curved shimmer arcs; added `shaders/missile_body.gdshader` multi-missile clusters/CMs/probes + smoke trails in **Hull Sprites** mode while preserving classic vector triangles/diamonds in **Vector (CAD)** / **Legacy** modes.
-  - *Next (Build 290 Wave 2):* Remaining specialized hulls (`solarian`/`grayson` `podnought`/`clac`/`lac`, `haven` `podnought`/`clac`/`lac`, `andermani`/`silesia` capitals, `pirates` cruisers) + `1024px` remaster of the original 26 `512px`/`256px` hulls & stations.
+- **Build 291 — Ship Sprite Expansion Wave 2A: 8 New `1024px` Podnought, CLAC, LAC & Raider Hulls** *(Completed — Build 291)*
+  - Generated, processed (`--hard-thresh 12 --soft-thresh 28`), and visually verified 8 new right-facing top-down hulls: `haven/{podnought,clac,lac}.webp`, `andermani/{waller,podnought}.webp`, `grayson/podnought.webp`, `solarian/podnought.webp`, and `pirates/cruiser.webp` (**42** sprites total on disk, up from 34).
+  - *Next (Build 292 / Wave 2B):* Remaining specialized hulls (`andermani` `clac`/`lac`, `silesia` `waller`/`podnought`/`clac`, `solarian`/`grayson` `clac`/`lac`, `pirates` `battlecruiser`) + `1024px` remaster of the original 26 `512px`/`256px` Manticore/Haven/Station assets.
 
 - **Build 291 (Deferred) — ONI / Espionage & Mesan Shadow-Ops**
   - Deepen intelligence inside existing Ops/Diplomacy views—recon probes, shipyard/fleet strength fog-of-war, tech espionage, and late-war Mesan destabilization events (especially for the 1921 PD Solarian bookmark).
