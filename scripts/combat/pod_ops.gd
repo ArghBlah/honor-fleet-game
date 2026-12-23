@@ -42,10 +42,16 @@ var _tri_cols := PackedColorArray()
 var _tri_idx := PackedInt32Array()
 var _line_pts := PackedVector2Array()
 var _line_cols := PackedColorArray()
+var _hex_pts := PackedVector2Array()
+var _det_cache_accum: float = 0.0
+
+const _HEX_COS := [1.0, 0.5, -0.5, -1.0, -0.5, 0.5]
+const _HEX_SIN := [0.0, 0.8660254, 0.8660254, 0.0, -0.8660254, -0.8660254]
 
 
 func _init(host: Control = null) -> void:
 	g = host
+	_hex_pts.resize(6)
 
 
 func reset() -> void:
@@ -58,6 +64,7 @@ func reset() -> void:
 	_next_ignite_id = 1
 	_cycle_rolled_by_ship = {}
 	_pod_intercept_cd = {}
+	_det_cache_accum = 0.0
 
 
 func on_cycle_end(cycle_seconds: float = 10.0) -> void:
@@ -659,11 +666,17 @@ func step(dt: float, sim_t: float) -> void:
 		pod_launch_streaks.resize(write_s)
 
 	# 3. Advance active pods (ejecting -> drifting -> igniting -> spent).
+	_det_cache_accum += dt
+	var refresh_det_cache: bool = _det_cache_accum >= 0.20
+	if refresh_det_cache:
+		_det_cache_accum = 0.0
 	var igniting_trigger_keys: Dictionary = {}
 	for p_item in active_pods:
 		var pod: Dictionary = p_item
 		if bool(pod.get("dead", false)):
 			continue
+		if str(pod.get("side", "friendly")) == "hostile" and (refresh_det_cache or not pod.has("_det_friendly")):
+			pod["_det_friendly"] = is_pod_detected_by_side(pod, "friendly")
 		var pstate: String = str(pod.get("state", "drifting"))
 		if pstate == "spent":
 			pod["pos"] = Vector2(pod["pos"]) + Vector2(pod["vel"]) * dt
@@ -797,7 +810,8 @@ func _step_pod_interceptions(sim_t: float) -> void:
 			var ppos: Vector2 = Vector2(pod.get("pos", Vector2.ZERO))
 			if def_pos.distance_squared_to(ppos) > r_sq:
 				continue
-			if not is_pod_detected_by_side(pod, def_side):
+			# POD_INTERCEPT_RANGE (12 hx) is strictly inside close detection unless defender sensors are fouled.
+			if bool(g._sensors_fouled(defender)) and not is_pod_detected_by_side(pod, def_side):
 				continue
 			pod["dead"] = true
 			killed_here += 1
@@ -940,12 +954,14 @@ func draw_pods(canvas: CanvasItem) -> void:
 		var pst: String = str(pod.get("state", "drifting"))
 		if pst == "ejecting" and float(pod.get("eject_age", 0.0)) < 0.0:
 			continue
-		if not is_pod_detected_by_side(pod, "friendly"):
-			continue
 		var sp: Vector2 = mid_screen + (Vector2(pod["pos"]) - mid_world) * px
 		if not view.has_point(sp):
 			continue
 		var is_hostile_p: bool = str(pod.get("side", "friendly")) == "hostile"
+		if is_hostile_p:
+			var det_f: bool = bool(pod["_det_friendly"]) if pod.has("_det_friendly") else is_pod_detected_by_side(pod, "friendly")
+			if not det_f:
+				continue
 		var facing: float = float(pod.get("facing", 0.0))
 		var fill_col: Color
 		var edge_col: Color
@@ -976,19 +992,17 @@ func draw_pods(canvas: CanvasItem) -> void:
 					fill_col = Color(0.18, 0.72, 0.88, 0.62 + 0.26 * pulse).lerp(Color(1.0, 0.92, 0.48, 0.96), hot)
 					edge_col = Color(0.65, 0.96, 1.0, 0.92).lerp(Color(1.0, 0.95, 0.65, 1.0), hot)
 
-		# Hexagonal capsule elongated slightly along facing axis.
+		# Hexagonal capsule elongated slightly along facing axis (zero per-pod alloc/trig).
 		var c_ang: float = cos(facing)
 		var s_ang: float = sin(facing)
 		var rx: float = pod_r * 1.25
 		var ry: float = pod_r * 0.82
-		var hex_pts := PackedVector2Array()
-		hex_pts.resize(6)
 		for k in range(6):
-			var a: float = float(k) * (TAU / 6.0)
-			var lx: float = cos(a) * rx
-			var ly: float = sin(a) * ry
-			hex_pts[k] = Vector2(sp.x + lx * c_ang - ly * s_ang, sp.y + lx * s_ang + ly * c_ang)
-			_tri_pts.append(hex_pts[k])
+			var lx: float = float(_HEX_COS[k]) * rx
+			var ly: float = float(_HEX_SIN[k]) * ry
+			var pt_k := Vector2(sp.x + lx * c_ang - ly * s_ang, sp.y + lx * s_ang + ly * c_ang)
+			_hex_pts[k] = pt_k
+			_tri_pts.append(pt_k)
 			_tri_cols.append(fill_col)
 		# Fan triangulation of convex hexagon (4 triangles).
 		_tri_idx.append(v_base)
@@ -1006,15 +1020,15 @@ func draw_pods(canvas: CanvasItem) -> void:
 		v_base += 6
 
 		for k in range(6):
-			_line_pts.append(hex_pts[k])
-			_line_pts.append(hex_pts[(k + 1) % 6])
+			_line_pts.append(_hex_pts[k])
+			_line_pts.append(_hex_pts[(k + 1) % 6])
 			_line_cols.append(edge_col)
 
 		if draw_nose:
 			var nose_dir: Vector2 = Vector2(c_ang, s_ang)
 			var nose_col: Color = Color(1.0, 0.94, 0.55, 0.95)
-			_line_pts.append(hex_pts[0])
-			_line_pts.append(hex_pts[0] + nose_dir * (pod_r * 0.72))
+			_line_pts.append(_hex_pts[0])
+			_line_pts.append(_hex_pts[0] + nose_dir * (pod_r * 0.72))
 			_line_cols.append(nose_col)
 
 	# Bright converging ignition launch streaks & close-in interception laser flashes.

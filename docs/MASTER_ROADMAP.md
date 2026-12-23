@@ -1,6 +1,6 @@
-# *Honor of the Fleet* — Master Development Roadmap (Current Live Build: Build 302)
+# *Honor of the Fleet* — Master Development Roadmap (Current Live Build: Build 303)
 
-*Last Updated: 2026-12-23 (Current Live Build: **Build 302**)*  
+*Last Updated: 2026-12-23 (Current Live Build: **Build 303**)*  
 *Canonical References: `docs/HONORVERSE_LORE_BIBLE.md` · `docs/HONORVERSE_CANON_ROADMAP.md`*
 
 ### Standing Architecture & Repo Rules
@@ -184,17 +184,20 @@
   - **Pod Ignition Origin Fix:** Stamped `"launch_origin": spawn_pos` and `"launch_out_dir": dir` on pod wave salvos (`SalvoOps._spawn_pod_wave_salvo`) and gave pod waves compact cluster-centered ignition plumes & starburst flares in `TacticalMapDrawOps._draw_missile_launch_eruption()` (never falling back to `shooter["pos"]`).
   - **Tactical High-Bug Sweep:** Fixed `playtest.gd` (`_ready()` load/init ordering, `_enemy_at()`/`_enemy_at_for_menu()` `_displayed_ship_pos()`, CM dead-shooter guard); `DamageResolver` (mount-decoupled `incoming_side()`, bubble sidewall facings); `SalvoOps` (silent undetected hostile pod waves, off-bore `retarget_mql` preservation); `LacOps` (`magazine_max`); `CountermissileOps` (dead/empty shooter & salvo guard); `SensorAssetsOps` (hijacked satellite ownership & side-verified `_probe_receiver()`); `FlagshipSignals` (clear `"dest"` keys, no stacking `sync_roll_*` bonus); `FormationOps`/`FormationPlanner` (`"abreast"` fallback); `SensorContactOps` (LAC standoff-recon multiplier in `_update_contacts()`); `TacticalInputOps` (no box-select throttle mutation, modal hotkey blocking, `Esc` drawer close); `ShipCardOps`/`ShipCard` (safe `alive` `.get()`, full palette-switch refresh); `ScenarioEditorOps` (drag release over panel, dynamic >6-ship fleet popup + clean import); `ScenarioRuntime` (`duel_commander` hidden-enemy leak & `ship_overrides` respect).
 
+- **Build 303 — Apple Silicon M3 60 FPS Performance Pass (All 8 High + 5 Core Tactical Medium Findings)** *(Completed — Build 303)*
+  - **0 Critical Bugs, 0 High Bugs, & 0 High Performance Bottlenecks Across All 168 Audited Files!**
+  - **Rendering & Shader Batching:** Converted `shaders/ship_hull.gdshader` to `instance uniform`s so `ShipSpriteLayer` uses **1 single shared `ShaderMaterial`** across all ships with per-slot dirty-checked uniform updates; pre-indexed `beam_effects` and `pd_effects` by `ship_id` per frame; hoisted CM kill sums & cached projected leakers in `TacticalMapDrawOps`; capped launch-eruption smoke puffs (`260/frame`) and clamped close-zoom `breakup_vfx` fireball/smoke radii in `VectorVfx`.
+  - **CPU & Allocations:** Throttled `_predict()` during interactive drags (`85 ms` / adaptive `5 Hz` substep for `>24` ships); cached probe `spotted_cnt` inside `_step_probes()` instead of running `O(probes * hostiles)` LOS inside `_draw_probe()`; cached hostile pod detection (`0.2 s`), culled off-screen pods first, and reused `_hex_pts` + trig tables in `PodOps`; added linear fast path to `SpatialGrid.query_radius()` for wide sensor sweeps; serialized sealed replay cycles incrementally in `ReplayOps` and removed redundant snapshot deep copies in `CycleEventLog`; precomputed unit ellipses, trig, bounding-radius rejects, and lit rock masks + reused scratch buffers in `ScenarioRuntime`; replaced `Rect2.grow().intersects()` + temp arrays with flat float AABBs in `MapOverlayConfig.layout_non_overlapping_labels()`; guarded `FloatingPanel._layout_children()` with dirty-state checks.
+
 ---
 
-## What's Next — Development Roadmap (Build 303+)
+## What's Next — Development Roadmap (Build 304+)
 
 *Art Status Clarification: **`52/52` (100% faction × tier coverage)** is complete (`74/74` portraits, `19/19` hero plates, `52/52` ship sprites, `4/4` intro paintings). **Queued after image quota resets (~5:17 PM local):** the `1024px` Remaster of the original 26 legacy `512px`/`256px` ship & station sprites (**Wave 3A:** 7 RMN Manticore hulls, **Wave 3B:** 11 Haven/Andermani/Silesia core hulls, **Wave 3C:** 8 Stations/Misc/Pirates).*
 
-### Priority 1 — Full Code Review Remediation & Apple Silicon M3 60 FPS Performance (`code_review_report.md`)
-1. **Build 303 (Next) — Apple Silicon M3 60 FPS Performance Pass**
-   - Resolve all 8 High + key Medium `_draw()`/`_process()`/material-batching/spatial/caching bottlenecks.
-2. **Build 304+ — Medium & Low Findings Cleanup Sweep**
-   - Systematically clear every remaining genuine Medium and Low finding in `code_review_report.md`.
+### Priority 1 — Remaining Code Review Cleanup (`code_review_report.md`)
+1. **Build 304+ (Next) — Medium & Low Findings Cleanup Sweep**
+   - Systematically clear remaining verified Medium Performance (4X/HUD/Orrery/Deployment), Medium Bug, and Low findings in `code_review_report.md`.
 
 ### Priority 2 — Queued Art Remaster (When Image Quota Resets ~5:17 PM Local)
 5. **1024px Legacy Sprite Remaster (Waves 3A / 3B / 3C — 26 Sprites)**

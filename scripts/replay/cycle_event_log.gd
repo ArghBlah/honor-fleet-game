@@ -14,7 +14,7 @@ func begin(new_cycle_number: int, new_start_game_time: float, snapshot: Dictiona
 	cycle_number = new_cycle_number
 	start_game_time = new_start_game_time
 	duration = cycle_duration
-	start_snapshot = snapshot.duplicate(true)
+	start_snapshot = snapshot
 	end_snapshot = {}
 	events.clear()
 	samples.clear()
@@ -36,13 +36,13 @@ func sample(cycle_time: float, snapshot: Dictionary) -> void:
 		return
 	samples.append({
 		"time": clampf(cycle_time, 0.0, duration),
-		"snapshot": snapshot.duplicate(true),
+		"snapshot": snapshot,
 	})
 
 func finish(snapshot: Dictionary) -> void:
 	if sealed:
 		return
-	end_snapshot = snapshot.duplicate(true)
+	end_snapshot = snapshot
 	# Guarantee an exact T+duration frame. Timed sampling can otherwise stop
 	# one physics step before the endpoint (for example T+9.927 of 10.0).
 	sample(duration, end_snapshot)
@@ -68,7 +68,7 @@ func snapshot_at(replay_time: float) -> Dictionary:
 			break
 	if replay_time >= duration and not end_snapshot.is_empty():
 		best = end_snapshot
-	return best.duplicate(true)
+	return best
 
 func summary() -> String:
 	return "Cycle %d: %d events, %d timeline samples" % [cycle_number, events.size(), samples.size()]

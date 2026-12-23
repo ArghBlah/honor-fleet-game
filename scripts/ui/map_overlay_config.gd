@@ -184,7 +184,11 @@ static func layout_non_overlapping_labels(items: Array, pad: float = 2.0, max_it
 		var yb := Vector2(b.get("pos", Vector2.ZERO)).y
 		return ya < yb
 	)
-	var placed: Array = []
+	var half_pad: float = pad * 0.5
+	var placed_x0 := PackedFloat32Array()
+	var placed_y0 := PackedFloat32Array()
+	var placed_x1 := PackedFloat32Array()
+	var placed_y1 := PackedFloat32Array()
 	var out: Dictionary = {}
 	for raw_item in ordered:
 		var it: Dictionary = raw_item
@@ -196,26 +200,33 @@ static func layout_non_overlapping_labels(items: Array, pad: float = 2.0, max_it
 		var h := maxf(12.0, float(it.get("h", 16.0)))
 		var step_y := h + pad + 1.0
 		var orig_top := base_pos.y - h + 3.0
-		var chosen := Rect2(Vector2(base_pos.x, orig_top), Vector2(w, h))
+		var cx0 := base_pos.x
+		var cx1 := cx0 + w
+		var chosen_y := orig_top
 		var found_free := false
+		var p_cnt := placed_x0.size()
 		for k in range(max_iters + 1):
-			var offsets: Array = [0.0] if k == 0 else [float(k) * step_y, -float(k) * step_y]
-			for raw_dy in offsets:
-				var dy: float = float(raw_dy)
-				var cand := Rect2(Vector2(base_pos.x, orig_top + dy), Vector2(w, h))
+			var tries: int = 1 if k == 0 else 2
+			for ti in range(tries):
+				var dy: float = 0.0 if k == 0 else (float(k) * step_y if ti == 0 else -float(k) * step_y)
+				var cy0: float = orig_top + dy
+				var cy1: float = cy0 + h
 				var collides := false
-				for prev_r in placed:
-					if (prev_r as Rect2).grow(pad * 0.5).intersects(cand):
+				for pi in range(p_cnt):
+					if cx0 < placed_x1[pi] and cx1 > placed_x0[pi] and cy0 < placed_y1[pi] and cy1 > placed_y0[pi]:
 						collides = true
 						break
 				if not collides:
-					chosen = cand
+					chosen_y = cy0
 					found_free = true
 					break
 			if found_free:
 				break
-		placed.append(chosen)
-		out[lid] = Vector2(chosen.position.x, chosen.position.y + h - 3.0)
+		placed_x0.append(cx0 - half_pad)
+		placed_y0.append(chosen_y - half_pad)
+		placed_x1.append(cx1 + half_pad)
+		placed_y1.append(chosen_y + h + half_pad)
+		out[lid] = Vector2(cx0, chosen_y + h - 3.0)
 	return out
 
 

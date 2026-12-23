@@ -984,14 +984,17 @@ func sync_gpu_vfx(titanic_layer: Node, mid_world: Vector2, mid_screen: Vector2, 
 	if breakup_vfx == null or g == null:
 		return
 	# 1. Push procedural turbulent smoke & HDR fireballs into TitanicMultiMeshLayer (2 draw calls total)
+	# Clamp screen-space radii so close-zoom detonations don't trigger full-screen fbm3 HDR overdraw.
 	if titanic_layer != null:
+		var max_vfx_r: float = minf(g.size.y * 0.45, 420.0)
+		var max_fb_r: float = max_vfx_r * 0.85
 		for sp_v in breakup_vfx.smoke_puffs:
 			var sp: Dictionary = sp_v as Dictionary
 			var s_pos: Vector2 = mid_screen + (Vector2(sp["pos"]) - mid_world) * px
 			if not view.has_point(s_pos):
 				continue
 			var t_s: float = clampf(float(sp["age"]) / maxf(0.1, float(sp["life"])), 0.0, 1.0)
-			var r_s: float = lerpf(float(sp["r0"]), float(sp["r1"]), 1.0 - pow(1.0 - t_s, 2.1)) * px
+			var r_s: float = minf(max_vfx_r, lerpf(float(sp["r0"]), float(sp["r1"]), 1.0 - pow(1.0 - t_s, 2.1)) * px)
 			titanic_layer.add_smoke_puff(s_pos, r_s, float(sp["rot"]), sp["col"] as Color, t_s, float(sp["seed"]), float(sp["ember"]))
 		for fb_v in breakup_vfx.fireballs:
 			var fb: Dictionary = fb_v as Dictionary
@@ -999,7 +1002,7 @@ func sync_gpu_vfx(titanic_layer: Node, mid_world: Vector2, mid_screen: Vector2, 
 			if not view.has_point(f_pos):
 				continue
 			var t_f: float = clampf(float(fb["age"]) / maxf(0.05, float(fb["life"])), 0.0, 1.0)
-			var r_f: float = lerpf(float(fb["r0"]), float(fb["r1"]), 1.0 - pow(1.0 - t_f, 2.4)) * px
+			var r_f: float = minf(max_fb_r, lerpf(float(fb["r0"]), float(fb["r1"]), 1.0 - pow(1.0 - t_f, 2.4)) * px)
 			titanic_layer.add_fireball(f_pos, r_f, float(fb["rot"]), fb["col"] as Color, t_f, float(fb["seed"]), float(fb["hdr"]), float(fb["mode"]))
 	# 2. Update screen-space shockwave refraction overlay (0 GPU cost when calm)
 	if back_buffer_copy == null or shockwave_canvas == null or shockwave_mat == null:

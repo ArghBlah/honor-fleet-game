@@ -58,6 +58,12 @@ func query_radius(center: Vector2, radius: float) -> Array:
 	var min_y := int(floor((center.y - radius) / cell_size))
 	var max_y := int(floor((center.y + radius) / cell_size))
 	var r2 := radius * radius
+	var cell_span: int = (max_x - min_x + 1) * (max_y - min_y + 1)
+	if _count <= 64 or cell_span > _count:
+		for i in range(_count):
+			if center.distance_squared_to(_positions[i]) <= r2:
+				out.append(_items[i])
+		return out
 	for gx in range(min_x, max_x + 1):
 		for gy in range(min_y, max_y + 1):
 			var bucket_v = _cells.get(Vector2i(gx, gy), null)

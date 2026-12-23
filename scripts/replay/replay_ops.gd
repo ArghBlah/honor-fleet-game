@@ -27,11 +27,30 @@ func _pack_replay_cycle(replay_record) -> Dictionary:
 	}
 
 
+func cache_sealed_cycle(rec) -> void:
+	if rec == null:
+		return
+	var cache: PackedStringArray = g.replay_cycle_json_cache
+	var c_text: String = JSON.stringify(g._json_safe(_pack_replay_cycle(rec)))
+	cache.append(c_text)
+	while cache.size() > 40:
+		cache.remove_at(0)
+	g.replay_cycle_json_cache = cache
+
+
 func _export_replay_debug(replay_record) -> void:
 	if replay_record == null:
 		return
-	var payload: Dictionary = _pack_replay_cycle(replay_record)
-	var json_text: String = JSON.stringify(g._json_safe(payload))
+	var history: Array = g.replay_history
+	var cache: PackedStringArray = g.replay_cycle_json_cache
+	# Build 303: reuse per-cycle JSON serialized lazily when each cycle sealed; only fill missing entries.
+	if cache.size() != history.size():
+		cache.clear()
+		for rec in history:
+			if rec != null:
+				cache.append(JSON.stringify(g._json_safe(_pack_replay_cycle(rec))))
+		g.replay_cycle_json_cache = cache
+	var json_text: String = cache[cache.size() - 1] if not cache.is_empty() else JSON.stringify(g._json_safe(_pack_replay_cycle(replay_record)))
 	var path: String = "user://honor_fleet_last_replay.json"
 	var latest: FileAccess = FileAccess.open(path, FileAccess.WRITE)
 	if latest == null:
@@ -39,16 +58,10 @@ func _export_replay_debug(replay_record) -> void:
 		return
 	latest.store_string(json_text)
 	latest.close()
-	# Build 195: pack all cycles lazily once at battle end instead of every 10s turn to eliminate per-turn hitches.
-	var cache: PackedStringArray = g.replay_cycle_json_cache
-	cache.clear()
 	var total_dur: float = 0.0
-	var history: Array = g.replay_history
 	for rec in history:
 		if rec != null:
 			total_dur += float(rec.duration)
-			var c_text: String = json_text if rec == replay_record else JSON.stringify(g._json_safe(_pack_replay_cycle(rec)))
-			cache.append(c_text)
 	var battle_path: String = "user://honor_fleet_battle_replay.json"
 	var battle_kb: int = 0
 	if not cache.is_empty():

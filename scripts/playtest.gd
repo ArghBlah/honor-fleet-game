@@ -235,7 +235,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "302"
+const BUILD_LABEL := "303"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -4837,12 +4837,18 @@ func _step_probes(dt: float) -> void:
 			continue
 		pr["sample_acc"] = 0.0
 		if float(pr.get("spoofed_until", -1.0)) > game_time:
+			pr["spotted_cnt"] = 0
 			continue
 		var seen_ids: Array = []
+		var spotted_n: int = 0
+		var pr_pos_w: Vector2 = Vector2(pr["pos"])
 		var pr_sensor_r: float = float(pr.get("sensor_range", PROBE_SENSOR_RANGE))
 		for t in watched:
-			if bool(t["alive"]) and Vector2(t["pos"]).distance_to(Vector2(pr["pos"])) <= _detect_range(pr_sensor_r, t):
+			if bool(t["alive"]) and Vector2(t["pos"]).distance_to(pr_pos_w) <= _detect_range(pr_sensor_r, t):
 				seen_ids.append(str(t["id"]))
+				if side == "friendly" and not sensor_contact_ops._los_blocked(pr_pos_w, Vector2(t["pos"])):
+					spotted_n += 1
+		pr["spotted_cnt"] = spotted_n
 		if not seen_ids.is_empty():
 			var gp_rep: bool = bool(pr.get("gravitic_pulse", false)) or _has_gravitic_pulse(side)
 			var lag: float = 0.0 if gp_rep else LightSpeedType.lag_seconds(Vector2(receiver["pos"]).distance_to(Vector2(pr["pos"])))
@@ -5099,14 +5105,7 @@ func _draw_probe(pr: Dictionary, mid_world: Vector2, mid_screen: Vector2, px: fl
 			if det_r_px >= 6.0 and VectorVfxType.circle_perimeter_intersects_rect(at, det_r_px, p_clip):
 				draw_arc(at, det_r_px, 0.0, TAU, 36, Color(1.0, 0.80, 0.42, 0.32), 1.0)
 		if not is_fouled:
-			var pr_pos_w: Vector2 = Vector2(pr["pos"])
-			for eh_raw in hostiles:
-				var eh: Dictionary = eh_raw
-				if not bool(eh.get("alive", false)):
-					continue
-				var eh_det_r: float = _detect_range(pr_sensor_r, eh)
-				if pr_pos_w.distance_to(Vector2(eh["pos"])) <= eh_det_r and not sensor_contact_ops._los_blocked(pr_pos_w, Vector2(eh["pos"])):
-					spotted_cnt += 1
+			spotted_cnt = int(pr.get("spotted_cnt", 0))
 			var receiver := sensor_assets_ops._probe_receiver(pr)
 			if not receiver.is_empty():
 				var rs: Vector2 = mid_screen + (Vector2(receiver["pos"]) - mid_world) * px
@@ -6494,6 +6493,8 @@ func _finish_cycle() -> void:
 	_log_formation_status()
 	cycle_event_log.finish(_battle_snapshot())
 	replay_history.append(cycle_event_log)
+	if replay_ops != null:
+		replay_ops.cache_sealed_cycle(cycle_event_log)
 	if replay_history.size() > 40:
 		replay_history.remove_at(0)
 		if replay_cycle_option != null and replay_cycle_option.item_count > 0:
@@ -8496,7 +8497,9 @@ func _predict(t: float) -> Dictionary:
 			var sid := str(s["id"])
 			copies[sid] = _light(s)
 			paths[sid] = PackedVector2Array([copies[sid]["pos"]])
-	var n := maxi(1, int(t * 10.0))
+	# Build 303: adaptive substep (0.2s in large 24+ ship battles) keeps _predict() smooth on M3.
+	var pred_hz: float = 5.0 if copies.size() > 24 else 10.0
+	var n := maxi(1, int(t * pred_hz))
 	var dt := t / float(n)
 	# Queued maneuvers change the friendly ships' plans part-way through, so the preview runs them too.
 	var pending: Array = []
@@ -8562,6 +8565,7 @@ var stars: Array = []
 var nebulae: Array = []
 var predict_key := ""
 var predict_val: Dictionary = {}
+var _predict_last_us: int = 0
 
 
 # Build 125: Battle Map De-Clutter preset cycling, Settings sync, and Clear View (H) panel toggle.

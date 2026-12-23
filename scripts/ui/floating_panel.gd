@@ -43,6 +43,10 @@ var _drag_from := Vector2.ZERO
 var _pos_from := Vector2.ZERO
 var _size_from := Vector2.ZERO
 var _last_title_h := 0.0
+var _last_layout_size := Vector2(-1.0, -1.0)
+var _last_layout_min := false
+var _last_layout_lock := false
+var _last_layout_th := -1.0
 
 
 func _title_h() -> float:
@@ -257,11 +261,16 @@ func _fit(want: Vector2) -> void:
 	p.y = clampf(p.y, 0.0, maxf(0.0, view.y - th))
 	if p != position:
 		position = p
-	_layout_children()
+	if size != _last_layout_size or minimized != _last_layout_min or locked != _last_layout_lock or not is_equal_approx(th, _last_layout_th):
+		_layout_children()
 
 
 func _layout_children() -> void:
 	var th := _title_h()
+	_last_layout_size = size
+	_last_layout_min = minimized
+	_last_layout_lock = locked
+	_last_layout_th = th
 	_header.size = Vector2(size.x, th)
 	_scroll.visible = not minimized
 	_scroll.position = Vector2(0.0, th)

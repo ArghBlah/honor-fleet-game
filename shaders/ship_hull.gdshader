@@ -5,13 +5,13 @@ render_mode unshaded;
 // shader for painted top-down Honorverse warship hull sprites.
 
 uniform vec2 light_dir_world = vec2(0.75, -0.55);
-uniform float ship_facing = 0.0;
-uniform float hull_frac = 1.0;
-uniform float hit_flash = 0.0;
-uniform float dmg_seed = 0.0;
+instance uniform float ship_facing = 0.0;
+instance uniform float hull_frac = 1.0;
+instance uniform float hit_flash = 0.0;
+instance uniform float dmg_seed = 0.0;
 uniform float sim_time = 0.0;
 uniform float hdr_emissive = 1.65;
-uniform vec4 tint_col = vec4(1.0, 1.0, 1.0, 1.0);
+instance uniform vec4 tint_col = vec4(1.0, 1.0, 1.0, 1.0);
 
 float hash21(vec2 p) {
 	p = fract(p * vec2(127.1, 311.7));

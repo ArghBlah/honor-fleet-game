@@ -40,6 +40,10 @@ var action_btn_rect := Rect2()
 var action_btn_info := {}
 var back_editor_rect := Rect2()
 var test_mode_active := false
+# Build 303: Reusable scratch vertex buffers for zero-alloc per-frame terrain drawing.
+var _scratch_poly := PackedVector2Array()
+var _scratch_ring := PackedVector2Array()
+var _scratch_lit := PackedVector2Array()
 
 
 func _init(host: Control) -> void:
@@ -87,6 +91,7 @@ func load_scenario(sc: Dictionary) -> void:
 		var pdict: Dictionary = t_item.get("pos", {})
 		var radii := ScenarioDataType.terrain_radii(t_item)
 		var rot_deg := float(t_item.get("rotation_deg", 0.0))
+		var rot_rad: float = deg_to_rad(rot_deg)
 		var entry := {
 			"id": str(t_item.get("id", "t_%d" % terrain.size())),
 			"kind": kind,
@@ -97,6 +102,8 @@ func load_scenario(sc: Dictionary) -> void:
 			"radius": maxf(radii.x, radii.y),
 			"radii": radii,
 			"rotation_deg": rot_deg,
+			"cos_rot": cos(rot_rad),
+			"sin_rot": sin(rot_rad),
 			"infra_kind": str(t_item.get("infra_kind", "")),
 			"owner_side": str(t_item.get("owner_side", "neutral")),
 			"tier": int(t_item.get("tier", 1)),
@@ -105,35 +112,47 @@ func load_scenario(sc: Dictionary) -> void:
 			"pd_cooldown": 0.0,
 			"pd_logged": false,
 		}
-		if kind == "asteroid":
+		if kind == "nebula":
+			entry["unit_outer"] = _build_unit_ellipse(radii, rot_rad, 56)
+			entry["unit_mid_a"] = _build_unit_ellipse(radii * 0.84, rot_rad + deg_to_rad(0.18), 48)
+			entry["unit_mid_b"] = _build_unit_ellipse(radii * 0.66, rot_rad - deg_to_rad(0.22), 44)
+			entry["unit_inner"] = _build_unit_ellipse(radii * 0.44, rot_rad + deg_to_rad(0.35), 36)
+		elif kind == "asteroid":
+			entry["unit_outer"] = _build_unit_ellipse(radii, rot_rad, 48)
+			entry["unit_inner"] = _build_unit_ellipse(radii * 0.72, rot_rad, 40)
 			var rocks: Array = []
 			var dust: Array = []
 			var r_rng := RandomNumberGenerator.new()
 			r_rng.seed = hash(entry["id"])
 			var rock_n := 26 if str(entry["density"]) == "dense" else (12 if str(entry["density"]) == "light" else 18)
-			var rot_r := deg_to_rad(rot_deg)
+			var sun_rim_pre := Vector2(0.72, -0.69)
 			for _i in range(rock_n):
 				var ang := r_rng.randf_range(0.0, TAU)
 				var rr := sqrt(r_rng.randf()) * 0.88
-				var local_off := Vector2(cos(ang) * radii.x * rr, sin(ang) * radii.y * rr).rotated(rot_r)
+				var local_off := Vector2(cos(ang) * radii.x * rr, sin(ang) * radii.y * rr).rotated(rot_rad)
 				var v_count: int = r_rng.randi_range(7, 9)
 				var verts := PackedVector2Array()
+				var lit_idx := PackedInt32Array()
 				var base_rot: float = r_rng.randf_range(0.0, TAU)
 				var aspect: float = r_rng.randf_range(0.66, 1.0)
 				for vi in range(v_count):
 					var va: float = base_rot + (TAU * float(vi) / float(v_count)) + r_rng.randf_range(-0.18, 0.18)
 					var vr: float = r_rng.randf_range(0.62, 1.18)
-					verts.append(Vector2(cos(va) * vr, sin(va) * vr * aspect))
+					var vv := Vector2(cos(va) * vr, sin(va) * vr * aspect)
+					verts.append(vv)
+					if vv.normalized().dot(sun_rim_pre) > 0.12:
+						lit_idx.append(vi)
 				rocks.append({
 					"off": local_off,
 					"sz": r_rng.randf_range(2.6, 6.4),
 					"verts": verts,
+					"lit_idx": lit_idx,
 					"tint": r_rng.randf_range(0.84, 1.14),
 				})
 			for _d in range(rock_n * 2):
 				var d_ang := r_rng.randf_range(0.0, TAU)
 				var d_rr := sqrt(r_rng.randf()) * 0.94
-				var d_off := Vector2(cos(d_ang) * radii.x * d_rr, sin(d_ang) * radii.y * d_rr).rotated(rot_r)
+				var d_off := Vector2(cos(d_ang) * radii.x * d_rr, sin(d_ang) * radii.y * d_rr).rotated(rot_rad)
 				dust.append({"off": d_off, "sz": r_rng.randf_range(0.9, 2.0), "a": r_rng.randf_range(0.22, 0.48)})
 			entry["rocks"] = rocks
 			entry["dust"] = dust
@@ -459,6 +478,27 @@ func all_zone_and_terrain_points() -> Array[Vector2]:
 
 # ---------- Terrain Combat & Sensor Modifiers (Supports Rotated Ellipses & Density) ----------
 
+static func _build_unit_ellipse(radii: Vector2, rot_rad: float, segments: int) -> PackedVector2Array:
+	var pts := PackedVector2Array()
+	pts.resize(segments)
+	var cr: float = cos(rot_rad)
+	var sr: float = sin(rot_rad)
+	for i in range(segments):
+		var a: float = TAU * float(i) / float(segments)
+		var lx: float = cos(a) * radii.x
+		var ly: float = sin(a) * radii.y
+		pts[i] = Vector2(lx * cr - ly * sr, lx * sr + ly * cr)
+	return pts
+
+
+func _transform_unit_ellipse(unit_pts: PackedVector2Array, center: Vector2, px: float, out_pts: PackedVector2Array) -> PackedVector2Array:
+	var n: int = unit_pts.size()
+	out_pts.resize(n)
+	for i in range(n):
+		out_pts[i] = center + unit_pts[i] * px
+	return out_pts
+
+
 func sensor_range_mult(observer_pos: Vector2, target_pos: Vector2) -> float:
 	if terrain.is_empty():
 		return 1.0
@@ -468,6 +508,13 @@ func sensor_range_mult(observer_pos: Vector2, target_pos: Vector2) -> float:
 		if kind != "nebula" and kind != "asteroid":
 			continue
 		var pos := Vector2(t_item["pos"])
+		var bound_r: float = float(t_item.get("radius", 0.0))
+		if pos.distance_to(target_pos) > bound_r and pos.distance_to(observer_pos) > bound_r:
+			var seg_d: Vector2 = target_pos - observer_pos
+			var len_sq: float = seg_d.length_squared()
+			var t_p: float = clampf((pos - observer_pos).dot(seg_d) / len_sq, 0.0, 1.0) if len_sq > 0.0001 else 0.0
+			if (observer_pos + seg_d * t_p).distance_squared_to(pos) > bound_r * bound_r:
+				continue
 		var radii := Vector2(t_item["radii"])
 		var rot := float(t_item.get("rotation_deg", 0.0))
 		var eff_radii := radii * 0.90 if kind == "nebula" else radii
@@ -482,7 +529,14 @@ func missile_mql_mod(shooter_pos: Vector2, target_pos: Vector2) -> int:
 	var worst := 0
 	for t_item in terrain:
 		if str(t_item["kind"]) == "asteroid":
-			if ScenarioDataType.segment_hits_terrain(shooter_pos, target_pos, Vector2(t_item["pos"]), Vector2(t_item["radii"]), float(t_item.get("rotation_deg", 0.0))):
+			var pos := Vector2(t_item["pos"])
+			var bound_r: float = float(t_item.get("radius", 0.0))
+			var seg_d: Vector2 = target_pos - shooter_pos
+			var len_sq: float = seg_d.length_squared()
+			var t_p: float = clampf((pos - shooter_pos).dot(seg_d) / len_sq, 0.0, 1.0) if len_sq > 0.0001 else 0.0
+			if (shooter_pos + seg_d * t_p).distance_squared_to(pos) > bound_r * bound_r:
+				continue
+			if ScenarioDataType.segment_hits_terrain(shooter_pos, target_pos, pos, Vector2(t_item["radii"]), float(t_item.get("rotation_deg", 0.0))):
 				worst = maxi(worst, ScenarioDataType.terrain_mql_penalty("asteroid", str(t_item.get("density", "standard"))))
 	return worst
 
@@ -1215,19 +1269,21 @@ func draw_terrain_and_entities(mid_world: Vector2, mid_screen: Vector2, px: floa
 		match kind:
 			"nebula":
 				var alpha_m: float = 0.065 if dens == "dense" else (0.032 if dens == "light" else 0.048)
-				var outer := ScenarioDataType.ellipse_points(c, r_px, rot, 56)
-				var mid_a := ScenarioDataType.ellipse_points(c + Vector2(r_px.x * 0.06, -r_px.y * 0.04), r_px * 0.84, rot + 0.18, 48)
-				var mid_b := ScenarioDataType.ellipse_points(c + Vector2(-r_px.x * 0.07, r_px.y * 0.05), r_px * 0.66, rot - 0.22, 44)
-				var inner := ScenarioDataType.ellipse_points(c, r_px * 0.44, rot + 0.35, 36)
+				var u_out: PackedVector2Array = t_item.get("unit_outer", PackedVector2Array())
+				var u_ma: PackedVector2Array = t_item.get("unit_mid_a", PackedVector2Array())
+				var u_mb: PackedVector2Array = t_item.get("unit_mid_b", PackedVector2Array())
+				var u_in: PackedVector2Array = t_item.get("unit_inner", PackedVector2Array())
+				var outer: PackedVector2Array = _transform_unit_ellipse(u_out, c, px, _scratch_poly) if not u_out.is_empty() else ScenarioDataType.ellipse_points(c, r_px, rot, 56)
 				g.draw_colored_polygon(outer, Color(0.24, 0.36, 0.56, alpha_m))
-				g.draw_colored_polygon(mid_a, Color(0.36, 0.28, 0.64, alpha_m * 0.92))
-				g.draw_colored_polygon(mid_b, Color(0.28, 0.48, 0.62, alpha_m * 0.80))
-				g.draw_colored_polygon(inner, Color(0.52, 0.36, 0.78, alpha_m * 0.72))
 				var n_pts: int = outer.size()
 				for ni in range(0, n_pts, 2):
-					var p0: Vector2 = outer[ni]
-					var p1: Vector2 = outer[(ni + 1) % n_pts]
-					g.draw_line(p0, p1, Color(0.58, 0.72, 0.92, 0.28), 1.0, true)
+					g.draw_line(outer[ni], outer[(ni + 1) % n_pts], Color(0.58, 0.72, 0.92, 0.28), 1.0, true)
+				var mid_a: PackedVector2Array = _transform_unit_ellipse(u_ma, c + Vector2(r_px.x * 0.06, -r_px.y * 0.04), px, _scratch_poly) if not u_ma.is_empty() else ScenarioDataType.ellipse_points(c + Vector2(r_px.x * 0.06, -r_px.y * 0.04), r_px * 0.84, rot + 0.18, 48)
+				g.draw_colored_polygon(mid_a, Color(0.36, 0.28, 0.64, alpha_m * 0.92))
+				var mid_b: PackedVector2Array = _transform_unit_ellipse(u_mb, c + Vector2(-r_px.x * 0.07, r_px.y * 0.05), px, _scratch_poly) if not u_mb.is_empty() else ScenarioDataType.ellipse_points(c + Vector2(-r_px.x * 0.07, r_px.y * 0.05), r_px * 0.66, rot - 0.22, 44)
+				g.draw_colored_polygon(mid_b, Color(0.28, 0.48, 0.62, alpha_m * 0.80))
+				var inner: PackedVector2Array = _transform_unit_ellipse(u_in, c, px, _scratch_poly) if not u_in.is_empty() else ScenarioDataType.ellipse_points(c, r_px * 0.44, rot + 0.35, 36)
+				g.draw_colored_polygon(inner, Color(0.52, 0.36, 0.78, alpha_m * 0.72))
 				var smult := roundi(ScenarioDataType.terrain_sensor_mult("nebula", dens) * 100.0)
 				var n_lbl: String = "%s (%s Nebula · %d%% sens)" % [str(t_item["name"]), dens.capitalize(), smult]
 				var n_sz: Vector2 = font.get_string_size(n_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10)
@@ -1235,38 +1291,46 @@ func draw_terrain_and_entities(mid_world: Vector2, mid_screen: Vector2, px: floa
 				g.draw_rect(Rect2(n_pos.x - 4.0, n_pos.y - 11.0, n_sz.x + 8.0, 15.0), Color(0.016, 0.040, 0.062, 0.72), true)
 				g.draw_string(font, n_pos, n_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.76, 0.84, 0.96, 0.84))
 			"asteroid":
-				var a_outer := ScenarioDataType.ellipse_points(c, r_px, rot, 48)
-				var a_inner := ScenarioDataType.ellipse_points(c, r_px * 0.72, rot, 40)
+				var au_out: PackedVector2Array = t_item.get("unit_outer", PackedVector2Array())
+				var au_in: PackedVector2Array = t_item.get("unit_inner", PackedVector2Array())
+				var a_outer: PackedVector2Array = _transform_unit_ellipse(au_out, c, px, _scratch_poly) if not au_out.is_empty() else ScenarioDataType.ellipse_points(c, r_px, rot, 48)
 				g.draw_colored_polygon(a_outer, Color(0.46, 0.40, 0.34, 0.085))
+				var ao_n: int = a_outer.size()
+				_scratch_ring.resize(ao_n + 1)
+				for ri_k in range(ao_n):
+					_scratch_ring[ri_k] = a_outer[ri_k]
+				_scratch_ring[ao_n] = a_outer[0]
+				g.draw_polyline(_scratch_ring, Color(0.76, 0.67, 0.55, 0.42), 1.3, true)
+				var a_inner: PackedVector2Array = _transform_unit_ellipse(au_in, c, px, _scratch_poly) if not au_in.is_empty() else ScenarioDataType.ellipse_points(c, r_px * 0.72, rot, 40)
 				g.draw_colored_polygon(a_inner, Color(0.56, 0.48, 0.40, 0.065))
-				var a_ring := a_outer.duplicate()
-				a_ring.append(a_outer[0])
-				g.draw_polyline(a_ring, Color(0.76, 0.67, 0.55, 0.42), 1.3, true)
 				for dk in t_item.get("dust", []):
 					var dp: Vector2 = mid_screen + (Vector2(t_item["pos"]) + Vector2(dk["off"]) - mid_world) * px
 					g.draw_circle(dp, clampf(float(dk["sz"]) * (0.35 + px * 0.03), 0.9, 2.6), Color(0.68, 0.60, 0.52, float(dk["a"])))
-				var sun_rim := Vector2(0.72, -0.69)
 				for rk in t_item.get("rocks", []):
 					var rp: Vector2 = mid_screen + (Vector2(t_item["pos"]) + Vector2(rk["off"]) - mid_world) * px
 					var r_rad: float = clampf(float(rk["sz"]) * (0.48 + px * 0.055), 2.2, 8.8)
 					var r_verts_v: Variant = rk.get("verts", null)
 					if r_verts_v is PackedVector2Array and (r_verts_v as PackedVector2Array).size() >= 3:
 						var r_verts: PackedVector2Array = r_verts_v as PackedVector2Array
-						var poly := PackedVector2Array()
-						var lit_pts := PackedVector2Array()
-						for rv in r_verts:
-							var pt: Vector2 = rp + rv * r_rad
-							poly.append(pt)
-							if rv.normalized().dot(sun_rim) > 0.12:
-								lit_pts.append(pt)
+						var rv_n: int = r_verts.size()
+						_scratch_poly.resize(rv_n)
+						_scratch_ring.resize(rv_n + 1)
+						for rvi in range(rv_n):
+							var pt: Vector2 = rp + r_verts[rvi] * r_rad
+							_scratch_poly[rvi] = pt
+							_scratch_ring[rvi] = pt
+						_scratch_ring[rv_n] = _scratch_poly[0]
 						var tint: float = float(rk.get("tint", 1.0))
 						var rock_col := Color(clampf(0.30 * tint, 0.16, 0.44), clampf(0.27 * tint, 0.14, 0.40), clampf(0.24 * tint, 0.12, 0.36), 0.92)
-						g.draw_colored_polygon(poly, rock_col)
-						var outline := poly.duplicate()
-						outline.append(poly[0])
-						g.draw_polyline(outline, Color(0.14, 0.12, 0.11, 0.85), 1.0, true)
-						if lit_pts.size() >= 2:
-							g.draw_polyline(lit_pts, Color(0.86, 0.78, 0.66, 0.78), 1.35, true)
+						g.draw_colored_polygon(_scratch_poly, rock_col)
+						g.draw_polyline(_scratch_ring, Color(0.14, 0.12, 0.11, 0.85), 1.0, true)
+						var lit_idx_v: Variant = rk.get("lit_idx", null)
+						if lit_idx_v is PackedInt32Array and (lit_idx_v as PackedInt32Array).size() >= 2:
+							var lit_idx_arr: PackedInt32Array = lit_idx_v as PackedInt32Array
+							_scratch_lit.resize(lit_idx_arr.size())
+							for li_k in range(lit_idx_arr.size()):
+								_scratch_lit[li_k] = _scratch_poly[lit_idx_arr[li_k]]
+							g.draw_polyline(_scratch_lit, Color(0.86, 0.78, 0.66, 0.78), 1.35, true)
 					else:
 						g.draw_circle(rp, r_rad * 0.75, Color(0.68, 0.62, 0.54, 0.82))
 				var mql_p := ScenarioDataType.terrain_mql_penalty("asteroid", dens)
@@ -1444,7 +1508,8 @@ func draw_objectives_hud(font: Font) -> void:
 	back_editor_rect = Rect2()
 	if not is_active() or g.state == "edit_scenario":
 		return
-	if bool(g.get("roster_drawer_collapsed")) and available_interaction().is_empty():
+	var interact := available_interaction()
+	if bool(g.get("roster_drawer_collapsed")) and interact.is_empty():
 		return
 	var pal: Dictionary = CicThemeType.palette_def()
 	var c_bg: Color = pal.get("bg_panel", Color(0.05, 0.09, 0.16, 0.90))
@@ -1458,7 +1523,6 @@ func draw_objectives_hud(font: Font) -> void:
 		panel_x = g.roster_frame.position.x
 		panel_y = g.roster_frame.position.y + g.roster_frame.size.y + 8.0
 	var panel_w := 300.0
-	var interact := available_interaction()
 	var line_h := 20.0
 	var extra_h := (32.0 if not interact.is_empty() else 0.0) + (32.0 if test_mode_active else 0.0)
 	var panel_h := 36.0 + float(objectives.size()) * (line_h + 14.0) + extra_h + 6.0

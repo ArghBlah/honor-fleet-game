@@ -33,6 +33,11 @@ var _deferred_labels: Array = []
 var _deferred_placed: Dictionary = {}
 var _deferred_font: Font = null
 var _deferred_px: float = 10.0
+# Build 303: per-frame FX lookup caches & leaker projection cache for M3 60 FPS in 48v48 brawls.
+var _frame_beams_by_ship: Dictionary = {}
+var _frame_pds_by_ship: Dictionary = {}
+var _frame_launch_puffs: int = 0
+var _leaker_cache: Dictionary = {}
 
 
 func _init(host: Control) -> void:
@@ -47,6 +52,25 @@ func is_los_blocked(from_world: Vector2, to_world: Vector2) -> bool:
 
 func draw_map() -> void:
 	var draw_start_us: int = Time.get_ticks_usec()
+	_frame_beams_by_ship.clear()
+	_frame_pds_by_ship.clear()
+	_frame_launch_puffs = 0
+	for fx_bi in (g.beam_effects as Array):
+		var fxb: Dictionary = fx_bi
+		var f_shb: Dictionary = fxb.get("from", {}) as Dictionary
+		var bid: String = str(f_shb.get("id", ""))
+		if bid != "":
+			if not _frame_beams_by_ship.has(bid):
+				_frame_beams_by_ship[bid] = []
+			(_frame_beams_by_ship[bid] as Array).append(fxb)
+	for fx_pi in (g.pd_effects as Array):
+		var fxp: Dictionary = fx_pi
+		var p_shb: Dictionary = fxp.get("ship", {}) as Dictionary
+		var pid: String = str(p_shb.get("id", ""))
+		if pid != "":
+			if not _frame_pds_by_ship.has(pid):
+				_frame_pds_by_ship[pid] = []
+			(_frame_pds_by_ship[pid] as Array).append(fxp)
 	var g_size: Vector2 = g.size
 	var map_h: float = g_size.y - float(g._cmd_panel_h())
 	var show_battle_layers: bool = (g.main_menu_ui == null or not bool(g.main_menu_ui.visible)) and (g.strategic_ui == null or not bool(g.strategic_ui.visible)) and not bool(g.replay_mode) and str(g.state) != "edit_scenario"
@@ -308,6 +332,14 @@ func draw_map() -> void:
 	var show_salvo_tel: bool = bool(g.map_overlay.layer_enabled("salvo_telemetry"))
 	var now_t: float = float(g.game_time)
 	var trail_life: float = maxf(0.4, float(g.MISSILE_TRAIL_MAX) * float(g.MISSILE_TRAIL_STEP))
+	var use_frame_cm_map: bool = not bool(g.tick_caches_valid) and not (g.cms as Array).is_empty()
+	var frame_cm_kills: Dictionary = {}
+	if use_frame_cm_map:
+		for cm_k_item in (g.cms as Array):
+			var cm_kd: Dictionary = cm_k_item
+			if bool(cm_kd.get("alive", true)):
+				var c_sid: int = int(cm_kd.get("salvo_id", -1))
+				frame_cm_kills[c_sid] = float(frame_cm_kills.get(c_sid, 0.0)) + float(cm_kd.get("expected", 0.0))
 	for m_item in missiles_arr:
 		var m: Dictionary = m_item
 		if bool(m["dead"]) or (bool(g._is_hostile_salvo(m)) and not bool(g._detected(m))):
@@ -468,8 +500,20 @@ func draw_map() -> void:
 		var leak_n: int = 0
 		var lbl_col: Color = col
 		if hostile_msl and not tgt.is_empty() and bool(tgt.get("alive", false)) and (d <= 56.0 or is_sel_or_hover or tgt_is_sel):
-			var rem_m: float = maxf(0.0, float(m["n"]) - float(g.countermissile_ops._cm_in_flight_kills(int(m["id"]))))
-			var proj_leakers: float = float(g.countermissile_ops._terminal_leakers(m, tgt, rem_m))
+			var m_id_k: int = int(m["id"])
+			var cm_kills_est: float = float(frame_cm_kills.get(m_id_k, 0.0)) if use_frame_cm_map else float(g.countermissile_ops._cm_in_flight_kills(m_id_k))
+			var rem_m: float = maxf(0.0, float(m["n"]) - cm_kills_est)
+			var rem_key: int = roundi(rem_m)
+			var proj_leakers: float = 0.0
+			var lc_hit: bool = false
+			if _leaker_cache.has(m_id_k):
+				var lc_e: Dictionary = _leaker_cache[m_id_k]
+				if int(lc_e.get("n", -1)) == int(m["n"]) and int(lc_e.get("cm", -1)) == rem_key and absf(now_t - float(lc_e.get("t", -99.0))) < 0.25:
+					proj_leakers = float(lc_e.get("val", 0.0))
+					lc_hit = true
+			if not lc_hit:
+				proj_leakers = float(g.countermissile_ops._terminal_leakers(m, tgt, rem_m))
+				_leaker_cache[m_id_k] = {"n": int(m["n"]), "cm": rem_key, "t": now_t, "val": proj_leakers}
 			leak_n = roundi(proj_leakers)
 			if leak_n >= 4:
 				leak_tag = " [~%d LEAK]" % leak_n
@@ -1815,10 +1859,14 @@ func _draw_ghosts(mid_world: Vector2, mid_screen: Vector2, px: float, font: Font
 		plans.append("F%d:%.3f%.2f%s%.1f%s%s" % [int(fid), float(fa["plan_facing"]), float(fa["plan_thrust"]), str(fa.get("coast", false)), float(f_d["spacing"]), str(fa.get("dest", "")) + str(fa.get("dest_facing", "")), str(fa.get("waypoints", ""))])
 	var key: String = "%.2f|%d|%d|%d|%d|%s" % [t, (g.missiles as Array).size(), (g.queue as Array).size(), int(g.next_order_id), int(g.next_formation_id) * 100 + forms.size(), "".join(plans)]
 	if key != str(g.predict_key):
-		g.predict_key = key
-		var predict_start: int = Time.get_ticks_usec()
-		g.predict_val = g._predict(t)
-		g.perf_predict_ms = float(Time.get_ticks_usec() - predict_start) / 1000.0
+		var now_us: int = Time.get_ticks_usec()
+		var dragging_now: bool = Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and not (g.predict_val as Dictionary).is_empty()
+		if not dragging_now or (now_us - int(g._predict_last_us)) >= 85000:
+			g.predict_key = key
+			g._predict_last_us = now_us
+			var predict_start: int = now_us
+			g.predict_val = g._predict(t)
+			g.perf_predict_ms = float(Time.get_ticks_usec() - predict_start) / 1000.0
 	var pred: Dictionary = g.predict_val
 	var pred_pos: Dictionary = pred["pos"]
 	var pred_paths: Dictionary = pred["paths"]
@@ -2293,7 +2341,10 @@ func _draw_missile_launch_eruption(m: Dictionary, ms: Vector2, missile_dir: Vect
 		var use_gpu_smoke: bool = g.titanic_vfx_layer != null and bool(g.titanic_vfx_layer.visible)
 		g.draw_polyline(pts, Color(0.76, 0.82, 0.88, 0.16 * fade), clampf(2.4 + px * 0.055, 2.4, 6.4), true)
 		g.draw_polyline(pts, Color(0.90, 0.93, 0.96, 0.30 * fade), clampf(1.2 + px * 0.030, 1.2, 3.2), true)
-		for k in range(1, steps):
+		var puff_k_step: int = 2 if (sub_count > 3 or _frame_launch_puffs > 120) else 1
+		for k in range(1, steps, puff_k_step):
+			if use_gpu_smoke and _frame_launch_puffs >= 260:
+				break
 			var puff_t: float = float(k) / float(steps)
 			var pr: float = clampf((1.0 - puff_t * 0.35) * (3.6 + launch_age * 3.8), 2.8, 18.0)
 			if use_gpu_smoke:
@@ -2301,6 +2352,7 @@ func _draw_missile_launch_eruption(m: Dictionary, ms: Vector2, missile_dir: Vect
 				var ember_k: float = clampf((1.0 - launch_age / 0.95) * (1.0 - puff_t * 0.62), 0.0, 0.85)
 				var smoke_col := Color(0.88, 0.90, 0.93, 0.48 * fade * (1.0 - puff_t * 0.32)).lerp(Color(0.68, 0.74, 0.82, 0.38 * fade), puff_t * 0.5)
 				g.titanic_vfx_layer.add_smoke_puff(pts[k], pr * 1.55, puff_seed, smoke_col, clampf(0.16 + launch_age * 0.30, 0.0, 0.94), puff_seed, ember_k)
+				_frame_launch_puffs += 1
 			else:
 				g.draw_circle(pts[k], pr, Color(0.84, 0.88, 0.92, 0.18 * fade * (1.0 - puff_t * 0.35)))
 		# Tube-launch directional starburst flare at the broadside port during first 0.75s
@@ -2334,15 +2386,13 @@ func _draw_sprite_weapon_flashes(s: Dictionary, sc: Vector2, facing: float, half
 	var use_gpu_fx: bool = g.titanic_vfx_layer != null and bool(g.titanic_vfx_layer.visible)
 	var base_r: float = clampf(half_len * 0.14, 3.2, 12.0)
 
-	# 1. Active multi-barrel broadside muzzle starbursts along the firing flank
+	# 1. Active multi-barrel broadside muzzle starbursts along the firing flank (pre-indexed O(1))
 	var beam_drawn: int = 0
-	for fx_v in (g.beam_effects as Array):
+	var ship_beams: Array = _frame_beams_by_ship.get(sid, [])
+	for fx_v in ship_beams:
 		if beam_drawn >= 3:
 			break
 		var fx: Dictionary = fx_v
-		var f_sh: Dictionary = fx.get("from", {}) as Dictionary
-		if str(f_sh.get("id", "")) != sid:
-			continue
 		var t_sh: Dictionary = fx.get("to", {}) as Dictionary
 		if t_sh.is_empty():
 			continue
@@ -2379,15 +2429,13 @@ func _draw_sprite_weapon_flashes(s: Dictionary, sc: Vector2, facing: float, half
 			g.draw_line(muz_s - perp_t * (tr_r * 1.25), muz_s + perp_t * (tr_r * 1.25), Color(core_col.r, core_col.g, core_col.b, 0.78 * flash_a), maxf(1.0, tr_r * 0.16), true)
 		beam_drawn += 1
 
-	# 2. Active multi-cluster PD intercept bursts & crisp laser tracer fans
+	# 2. Active multi-cluster PD intercept bursts & crisp laser tracer fans (pre-indexed O(1))
 	var pd_drawn: int = 0
-	for pfx_v in (g.pd_effects as Array):
+	var ship_pds: Array = _frame_pds_by_ship.get(sid, [])
+	for pfx_v in ship_pds:
 		if pd_drawn >= 2:
 			break
 		var pfx: Dictionary = pfx_v
-		var p_sh: Dictionary = pfx.get("ship", {}) as Dictionary
-		if str(p_sh.get("id", "")) != sid:
-			continue
 		var pd_a: float = clampf(1.0 - float(pfx.get("age", 0.0)) / maxf(0.05, float(pfx.get("duration", 0.55))), 0.0, 1.0)
 		if pd_a <= 0.04:
 			continue
@@ -2424,61 +2472,40 @@ func _draw_ship_turrets(s: Dictionary, sc: Vector2, facing: float, half_len: flo
 	var ship_w: Vector2 = Vector2(s.get("pos", Vector2.ZERO))
 	var mid_world: Vector2 = Vector2(g.last_mid_world)
 	var mid_screen: Vector2 = Vector2(g.last_mid_screen)
-	# Resolve active beam target or nearest detected opposing warship
+	# Resolve active beam target or nearest detected opposing warship (pre-indexed + SpatialGrid)
 	var beam_aim_w := Vector2.INF
 	var beam_firing: bool = false
 	var beam_flash_a: float = 0.0
-	for fx_v in (g.beam_effects as Array):
+	var t_beams: Array = _frame_beams_by_ship.get(sid, [])
+	for fx_v in t_beams:
 		var fx: Dictionary = fx_v
-		var f_sh: Dictionary = fx.get("from", {}) as Dictionary
-		if str(f_sh.get("id", "")) == sid:
-			var t_sh: Dictionary = fx.get("to", {}) as Dictionary
-			if not t_sh.is_empty():
-				beam_aim_w = Vector2(t_sh.get("pos", Vector2.ZERO))
-				beam_firing = true
-				beam_flash_a = clampf(1.0 - float(fx.get("age", 0.0)) / maxf(0.05, float(fx.get("duration", 0.4))), 0.0, 1.0)
-				break
+		var t_sh: Dictionary = fx.get("to", {}) as Dictionary
+		if not t_sh.is_empty():
+			beam_aim_w = Vector2(t_sh.get("pos", Vector2.ZERO))
+			beam_firing = true
+			beam_flash_a = clampf(1.0 - float(fx.get("age", 0.0)) / maxf(0.05, float(fx.get("duration", 0.4))), 0.0, 1.0)
+			break
 	if beam_aim_w == Vector2.INF:
-		var opp_arr: Array = g.friendlies if is_host else g.hostiles
-		var best_d: float = 999999.0
-		for o_v in opp_arr:
-			var o: Dictionary = o_v
-			if not bool(o.get("alive", false)):
-				continue
-			if not is_host and not bool(g._detected_ship(o)):
-				continue
-			var od: float = ship_w.distance_to(Vector2(o.get("pos", Vector2.ZERO)))
-			if od < best_d:
-				best_d = od
-				beam_aim_w = Vector2(o.get("pos", Vector2.ZERO))
-	# Resolve active PD target or nearest incoming opposing missile salvo
+		var tgt_idle: Dictionary = g._target_of(s)
+		if not tgt_idle.is_empty() and bool(tgt_idle.get("alive", false)) and (is_host or bool(g._detected_ship(tgt_idle))):
+			beam_aim_w = Vector2(tgt_idle.get("pos", Vector2.ZERO))
+		elif g.spatial_grid_friendly != null and g.spatial_grid_hostile != null:
+			var opp_grid: SpatialGrid = g.spatial_grid_friendly if is_host else g.spatial_grid_hostile
+			var near_o: Dictionary = opp_grid.nearest(ship_w, 160.0)
+			if not near_o.is_empty() and (is_host or bool(g._detected_ship(near_o))):
+				beam_aim_w = Vector2(near_o.get("pos", Vector2.ZERO))
+	# Resolve active PD target (pre-indexed; avoids O(Ships * Missiles) idle scan inside _draw)
 	var pd_aim_w := Vector2.INF
 	var pd_firing: bool = false
 	var pd_flash_a: float = 0.0
-	for pfx_v in (g.pd_effects as Array):
+	var t_pds: Array = _frame_pds_by_ship.get(sid, [])
+	for pfx_v in t_pds:
 		var pfx: Dictionary = pfx_v
-		var p_sh: Dictionary = pfx.get("ship", {}) as Dictionary
-		if str(p_sh.get("id", "")) == sid:
-			pd_firing = true
-			pd_flash_a = clampf(1.0 - float(pfx.get("age", 0.0)) / maxf(0.05, float(pfx.get("duration", 0.55))), 0.0, 1.0)
-			if pfx.has("target_pos"):
-				pd_aim_w = Vector2(pfx["target_pos"])
-			break
-	if pd_aim_w == Vector2.INF:
-		var best_md: float = 55.0
-		for m_v in (g.missiles as Array):
-			var m: Dictionary = m_v
-			if bool(m.get("dead", false)):
-				continue
-			var m_host: bool = bool(g._is_hostile_salvo(m))
-			if m_host == is_host:
-				continue
-			if m_host and not bool(g._detected(m)):
-				continue
-			var md: float = ship_w.distance_to(Vector2(m.get("pos", Vector2.ZERO)))
-			if md < best_md:
-				best_md = md
-				pd_aim_w = Vector2(m.get("pos", Vector2.ZERO))
+		pd_firing = true
+		pd_flash_a = clampf(1.0 - float(pfx.get("age", 0.0)) / maxf(0.05, float(pfx.get("duration", 0.55))), 0.0, 1.0)
+		if pfx.has("target_pos"):
+			pd_aim_w = Vector2(pfx["target_pos"])
+		break
 	var base_r: float = clampf(half_len * 0.095, 2.2, 8.5)
 	var barrel_len: float = clampf(half_len * 0.20, 4.5, 18.0)
 	var hull_fill := Color(0.22, 0.30, 0.36, 0.96) if not is_host else Color(0.36, 0.22, 0.20, 0.96)

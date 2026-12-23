@@ -1,7 +1,5 @@
-# Build 289 (Pass #2A): Pooled Sprite2D renderer applying shaders/ship_hull.gdshader
-# to painted top-down warship hull sprites with zero per-frame node allocations.
-# Supports 48v48+ engagements with directional starlight normals, HDR emissive strips,
-# progressive procedural battle damage, and crisp alpha edge-defringing.
+# Build 289 / Build 303: Pooled Sprite2D renderer using a SINGLE shared ShaderMaterial
+# with per-instance uniforms and dirty tracking for Metal 2D batching at 48v48+ scale.
 class_name ShipSpriteLayer
 extends Node2D
 
@@ -10,19 +8,29 @@ const INITIAL_POOL := 32
 
 var _shadows_root: Node2D = null
 var _hulls_root: Node2D = null
+var _shared_hull_mat: ShaderMaterial = null
 var _hull_sprites: Array[Sprite2D] = []
 var _shadow_sprites: Array[Sprite2D] = []
-var _hull_mats: Array[ShaderMaterial] = []
+var _slot_facing: PackedFloat32Array = PackedFloat32Array()
+var _slot_hull: PackedFloat32Array = PackedFloat32Array()
+var _slot_flash: PackedFloat32Array = PackedFloat32Array()
+var _slot_seed: PackedFloat32Array = PackedFloat32Array()
+var _slot_tint: PackedColorArray = PackedColorArray()
 var _used: int = 0
 
 var _light_dir: Vector2 = Vector2(0.75, -0.55).normalized()
 var _sim_time: float = 0.0
 var _hdr_emissive: float = 1.65
+var _last_light_dir: Vector2 = Vector2(999.0, 999.0)
+var _last_sim_time: float = -1.0
+var _last_hdr_emissive: float = -1.0
 
 
 func _init() -> void:
 	z_index = 0
 	top_level = false
+	_shared_hull_mat = ShaderMaterial.new()
+	_shared_hull_mat.shader = SHIP_HULL_SHADER
 	_shadows_root = Node2D.new()
 	_shadows_root.name = "ShipShadowsRoot"
 	_shadows_root.z_index = 0
@@ -44,17 +52,19 @@ func _ensure_capacity(needed: int) -> void:
 		_shadows_root.add_child(sh)
 		_shadow_sprites.append(sh)
 
-		var mat := ShaderMaterial.new()
-		mat.shader = SHIP_HULL_SHADER
 		var sp := Sprite2D.new()
 		sp.centered = true
 		sp.visible = false
-		sp.material = mat
+		sp.material = _shared_hull_mat
 		sp.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 		sp.z_index = 0
 		_hulls_root.add_child(sp)
 		_hull_sprites.append(sp)
-		_hull_mats.append(mat)
+		_slot_facing.append(-999.0)
+		_slot_hull.append(-1.0)
+		_slot_flash.append(-1.0)
+		_slot_seed.append(-999.0)
+		_slot_tint.append(Color(-1.0, -1.0, -1.0, -1.0))
 
 
 func begin_frame(light_dir: Vector2, sim_time: float, bloom_on: bool) -> void:
@@ -62,6 +72,15 @@ func begin_frame(light_dir: Vector2, sim_time: float, bloom_on: bool) -> void:
 	_light_dir = light_dir.normalized() if light_dir.length_squared() > 0.0001 else Vector2(0.75, -0.55).normalized()
 	_sim_time = sim_time
 	_hdr_emissive = 1.65 if bloom_on else 1.08
+	if not _light_dir.is_equal_approx(_last_light_dir):
+		_last_light_dir = _light_dir
+		_shared_hull_mat.set_shader_parameter("light_dir_world", _light_dir)
+	if not is_equal_approx(_sim_time, _last_sim_time):
+		_last_sim_time = _sim_time
+		_shared_hull_mat.set_shader_parameter("sim_time", _sim_time)
+	if not is_equal_approx(_hdr_emissive, _last_hdr_emissive):
+		_last_hdr_emissive = _hdr_emissive
+		_shared_hull_mat.set_shader_parameter("hdr_emissive", _hdr_emissive)
 
 
 func add_ship(
@@ -88,6 +107,9 @@ func add_ship(
 	var sp_scale := Vector2(draw_dims.x / tw, draw_dims.y / th)
 	var shadow_off := Vector2(-clampf(half_len * 0.10, 1.2, 4.5), clampf(half_len * 0.12, 1.5, 5.2))
 	var alpha_c: float = clampf(tint_col.a, 0.25, 1.0)
+	var hf_c: float = clampf(hull_frac, 0.0, 1.0)
+	var fl_c: float = clampf(hit_flash, 0.0, 1.0)
+	var tc_c := Color(tint_col.r, tint_col.g, tint_col.b, alpha_c)
 
 	var sh: Sprite2D = _shadow_sprites[idx]
 	sh.texture = tex
@@ -104,15 +126,21 @@ func add_ship(
 	sp.scale = sp_scale
 	sp.visible = true
 
-	var mat: ShaderMaterial = _hull_mats[idx]
-	mat.set_shader_parameter("light_dir_world", _light_dir)
-	mat.set_shader_parameter("ship_facing", facing)
-	mat.set_shader_parameter("hull_frac", clampf(hull_frac, 0.0, 1.0))
-	mat.set_shader_parameter("hit_flash", clampf(hit_flash, 0.0, 1.0))
-	mat.set_shader_parameter("dmg_seed", dmg_seed)
-	mat.set_shader_parameter("sim_time", _sim_time)
-	mat.set_shader_parameter("hdr_emissive", _hdr_emissive)
-	mat.set_shader_parameter("tint_col", Color(tint_col.r, tint_col.g, tint_col.b, alpha_c))
+	if not is_equal_approx(_slot_facing[idx], facing):
+		_slot_facing[idx] = facing
+		sp.set_instance_shader_parameter("ship_facing", facing)
+	if not is_equal_approx(_slot_hull[idx], hf_c):
+		_slot_hull[idx] = hf_c
+		sp.set_instance_shader_parameter("hull_frac", hf_c)
+	if not is_equal_approx(_slot_flash[idx], fl_c):
+		_slot_flash[idx] = fl_c
+		sp.set_instance_shader_parameter("hit_flash", fl_c)
+	if not is_equal_approx(_slot_seed[idx], dmg_seed):
+		_slot_seed[idx] = dmg_seed
+		sp.set_instance_shader_parameter("dmg_seed", dmg_seed)
+	if not _slot_tint[idx].is_equal_approx(tc_c):
+		_slot_tint[idx] = tc_c
+		sp.set_instance_shader_parameter("tint_col", tc_c)
 
 	_used = idx + 1
 
