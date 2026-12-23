@@ -474,7 +474,7 @@ func _nearest_carrier_for(sq: Dictionary) -> Dictionary:
 		return {}
 	var pid := str(sq.get("lac_parent_id", ""))
 	if pid != "":
-		var parent := g._ship(pid)
+		var parent: Dictionary = g._ship(pid)
 		if not parent.is_empty() and bool(parent.get("alive", false)) and bool(parent.get("clac_carrier", false)):
 			return parent
 	var pool: Array = g.friendlies if str(sq.get("side", "friendly")) == "friendly" else g.hostiles
@@ -807,7 +807,7 @@ func draw_lacs(canvas: CanvasItem) -> void:
 				if r_arc >= 18.0:
 					canvas.draw_arc(sp_c, r_arc, base_ang - deg_to_rad(46.0), base_ang + deg_to_rad(46.0), 28, Color(dcol.r, dcol.g, dcol.b, 0.42), 1.4, true)
 			elif doc == "alpha_strike":
-				var tgt := g._target_of(c_foc)
+				var tgt: Dictionary = g._target_of(c_foc)
 				if tgt.is_empty() or not bool(tgt.get("alive", false)) or not bool(g._detected_ship(tgt)):
 					tgt = _nearest_enemy_for(c_foc)
 				if not tgt.is_empty():

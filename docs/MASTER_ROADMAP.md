@@ -1,6 +1,6 @@
 # *Honor of the Fleet* — Master Development Roadmap (Builds 268–293)
 
-*Last Updated: 2026-12-22 (Current Live Build: **Build 285**)*  
+*Last Updated: 2026-12-22 (Current Live Build: **Build 286**)*  
 *Canonical References: `docs/HONORVERSE_LORE_BIBLE.md` · `docs/HONORVERSE_CANON_ROADMAP.md`*
 
 ### Standing Architecture & Repo Rules
@@ -101,8 +101,8 @@
   - Dedicated CLAC wing doctrines (**CAP Screen** 4.4-hx PD/CM/EW orbit, **Alpha Strike** V-chevron attack run with `-1 MQL` coherent wing strike bonus, **Standoff Recon** 18-hx forward picket with `+35%` sensor reach & `-25%` signature) plus **Wing Recall (RTB)** with automatic 6-hex carrier recovery & rearming.
   - Visual wing formation geometry, carrier-to-wing tethers, doctrine zone overlays, RTB return vectors, and per-squadron doctrine badges on the tactical map and ship cards, paired with smart AI carrier doctrine switching.
 
-- **Build 286 — Battle After-Action Report (AAR) Overhaul**
-  - Per-ship damage dealt/taken, missile expenditure & PD hit rates, officer XP/promotion highlights, and medal/citation awards feeding straight back into 4X chronicles.
+- **Build 286 — Battle After-Action Report (AAR) Overhaul** *(Completed — Build 286)*
+  - New `scripts/combat/battle_aar.gd` engine powering both skirmish and 4X strategic AAR modals with per-ship damage dealt/taken, missile & CM expenditure, layered CM/ECM/PD intercept rates, officer XP & grade promotion highlights, faction-flavored Medal & Citation awards (`PMV`/`MC`/`SC`, `HR`/`SO`, `EKI`/`KVK`, `CSC`/`BS`) persisted on officers and fed into `SpotlightChronicle` timelines and War Ledger, plus bundled `lac_ops.gd` Godot 4.8 strict-typing fix (`L477`/`L810`).
 
 - **Build 287 — 4X Convoy Warfare, Commerce Raiding & Q-Ship Patrols**
   - Active freighter lanes with raid/escort interception reports, Silesian/Havenite commerce-raider pressure, and automated Q-Ship ambush patrols inside BuOps/BuLog.

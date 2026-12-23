@@ -2698,13 +2698,58 @@ func apply_tactical_result(enc: Dictionary, result: Dictionary) -> String:
 				tac_surv_ships.append(sd_c)
 				if float(sd_c.get("hull_pct", 100.0)) < 30.0:
 					tac_hero_ships.append(sd_c)
+	var tac_sys_name: String = str(enc_d.get("system_name", "?"))
+	var aar_summary: Dictionary = result.get("aar_summary", {}) as Dictionary
+	var aar_medals: Array = aar_summary.get("medals", []) as Array
+	if not aar_medals.is_empty():
+		var award_date: String = date_string()
+		for m_item in aar_medals:
+			if typeof(m_item) != TYPE_DICTIONARY:
+				continue
+			var m: Dictionary = m_item
+			var m_uid: String = str(m.get("ship_uid", ""))
+			var m_role: String = str(m.get("role", "CO"))
+			var m_entry: Dictionary = {
+				"id": str(m.get("id", "")),
+				"name": str(m.get("name", "Citation")),
+				"short": str(m.get("short", "CIT")),
+				"reason": str(m.get("reason", "")),
+				"date": award_date,
+				"system": tac_sys_name,
+			}
+			for s_item in tac_surv_ships:
+				if typeof(s_item) != TYPE_DICTIONARY:
+					continue
+				var sh: Dictionary = s_item
+				if str(sh.get("uid", "")) != m_uid:
+					continue
+				var target_off: Dictionary = {}
+				if m_role == "CO":
+					target_off = sh.get("captain", {}) as Dictionary
+				else:
+					var sh_offs: Dictionary = sh.get("officers", {}) as Dictionary
+					if sh_offs.has(m_role) and typeof(sh_offs[m_role]) == TYPE_DICTIONARY:
+						target_off = sh_offs[m_role] as Dictionary
+				if not target_off.is_empty():
+					if not target_off.has("medals") or typeof(target_off["medals"]) != TYPE_ARRAY:
+						target_off["medals"] = []
+					var m_list: Array = target_off["medals"]
+					var dup := false
+					for ex in m_list:
+						if typeof(ex) == TYPE_DICTIONARY and str((ex as Dictionary).get("id", "")) == str(m_entry["id"]) and str((ex as Dictionary).get("date", "")) == award_date:
+							dup = true
+							break
+					if not dup:
+						m_list.append(m_entry)
+				break
 	var tac_flag_name: String = str((tac_surv_ships[0] as Dictionary).get("name", "")) if not tac_surv_ships.is_empty() else ""
-	SpotlightChronicleType.on_battle_resolved(self, str(enc_d.get("system_name", "?")), hf_fac2, won, tac_surv_ships, tac_hero_ships, {
+	SpotlightChronicleType.on_battle_resolved(self, tac_sys_name, hf_fac2, won, tac_surv_ships, tac_hero_ships, {
 		"mode": "Tactical",
 		"p_lost": p_lost,
 		"h_lost": h_lost,
 		"prizes": captured_prizes.size(),
 		"flagship": tac_flag_name,
+		"aar_summary": aar_summary,
 	})
 	var appr_delta := float(emp.get("approval", 60.0)) - prev_appr
 	var wipe_note := ""
@@ -2719,6 +2764,9 @@ func apply_tactical_result(enc: Dictionary, result: Dictionary) -> String:
 	var promo_note := ""
 	if not player_promo_events.is_empty():
 		promo_note = " %d crew/officer promotion%s!" % [player_promo_events.size(), "" if player_promo_events.size() == 1 else "s"]
+	var medal_note := ""
+	if not aar_medals.is_empty():
+		medal_note = " %d medal%s awarded." % [aar_medals.size(), "" if aar_medals.size() == 1 else "s"]
 	var damaged_hulls := 0
 	var est_rep_spares := 0
 	for surv_s in tac_surv_ships:
@@ -2729,10 +2777,10 @@ func apply_tactical_result(enc: Dictionary, result: Dictionary) -> String:
 	var repair_note := ""
 	if damaged_hulls > 0:
 		repair_note = " Repairs: %d hull%s (~%d spares)." % [damaged_hulls, "" if damaged_hulls == 1 else "s", est_rep_spares]
-	var msg := "Battle of %s (Commanded): %s! Friendly lost %d, Enemy lost %d.%s%s%s%s%s%s (Gov Approval %+.0f%%)" % [
-		str(enc_d.get("system_name", "?")), "VICTORY" if won else "DEFEAT", p_lost, h_lost, wipe_note, prize_note, salvage_note, promo_note, repair_note, special_note, appr_delta]
+	var msg := "Battle of %s (Commanded): %s! Friendly lost %d, Enemy lost %d.%s%s%s%s%s%s%s (Gov Approval %+.0f%%)" % [
+		tac_sys_name, "VICTORY" if won else "DEFEAT", p_lost, h_lost, wipe_note, prize_note, salvage_note, promo_note, medal_note, repair_note, special_note, appr_delta]
 	add_log(msg, "battle")
-	record_naval_history("battle_win" if won else "battle_loss", "Battle of %s — %s" % [str(enc_d.get("system_name", "?")), "VICTORY" if won else "DEFEAT"], "Commanded: lost %d friendly, destroyed %d hostile.%s%s%s%s%s%s" % [p_lost, h_lost, wipe_note, prize_note, salvage_note, promo_note, repair_note, special_note], {"won": won, "p_lost": p_lost, "h_lost": h_lost, "prizes": captured_prizes.size(), "promotions": player_promo_events.size(), "system": str(enc_d.get("system_name", "?"))})
+	record_naval_history("battle_win" if won else "battle_loss", "Battle of %s — %s" % [tac_sys_name, "VICTORY" if won else "DEFEAT"], "Commanded: lost %d friendly, destroyed %d hostile.%s%s%s%s%s%s%s" % [p_lost, h_lost, wipe_note, prize_note, salvage_note, promo_note, medal_note, repair_note, special_note], {"won": won, "p_lost": p_lost, "h_lost": h_lost, "prizes": captured_prizes.size(), "promotions": player_promo_events.size(), "medals_awarded": aar_medals.size(), "system": tac_sys_name})
 	_dispatch_post_battle_couriers(pf_ids, hf_ids)
 	invalidate_fleet_cache()
 	save_to_disk()

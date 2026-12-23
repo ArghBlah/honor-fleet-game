@@ -114,6 +114,7 @@ const TacticalInputOpsType = preload("res://scripts/ui/tactical_input_ops.gd")  
 const SalvoOpsType = preload("res://scripts/combat/salvo_ops.gd")   # Build 198
 const BattleStateType = preload("res://scripts/combat/battle_state.gd")   # Build 235
 const FormationOpsType = preload("res://scripts/combat/formation_ops.gd")   # Build 239
+const BattleAarType = preload("res://scripts/combat/battle_aar.gd")   # Build 286
 
 var damage_rng := RandomNumberGenerator.new()
 var engineering_ops: EngineeringOpsType
@@ -234,7 +235,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "285"
+const BUILD_LABEL := "286"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -742,11 +743,7 @@ func _battle_snapshot() -> Dictionary:
 
 
 func _reset_battle_telemetry() -> void:
-	battle_telemetry = {
-		"friendly": {"msl_arrived": 0, "cm_kills": 0, "ecm_kills": 0, "pd_kills": 0, "msl_hits_taken": 0, "msl_dmg_dealt": 0, "beam_volleys": 0, "beam_dmg_dealt": 0},
-		"hostile": {"msl_arrived": 0, "cm_kills": 0, "ecm_kills": 0, "pd_kills": 0, "msl_hits_taken": 0, "msl_dmg_dealt": 0, "beam_volleys": 0, "beam_dmg_dealt": 0},
-		"ship_dmg": {},
-	}
+	battle_telemetry = BattleAarType.reset_telemetry()
 
 
 func _side_for_ship_id(sid: String) -> String:
@@ -762,103 +759,11 @@ func _side_for_ship_id(sid: String) -> String:
 func _accumulate_battle_telemetry(event_type: String, payload: Dictionary) -> void:
 	if battle_telemetry.is_empty():
 		_reset_battle_telemetry()
-	var f_st: Dictionary = battle_telemetry["friendly"]
-	var h_st: Dictionary = battle_telemetry["hostile"]
-	var sd: Dictionary = battle_telemetry["ship_dmg"]
-	if event_type == "countermissile_resolve":
-		var own := str(payload.get("owner", ""))
-		var k := int(payload.get("kills", 0))
-		if own == "friendly":
-			f_st["cm_kills"] = int(f_st["cm_kills"]) + k
-		elif own == "hostile":
-			h_st["cm_kills"] = int(h_st["cm_kills"]) + k
-	elif event_type == "missile_impact":
-		var tid := str(payload.get("target_id", ""))
-		var shid := str(payload.get("shooter_id", ""))
-		var t_side := _side_for_ship_id(tid)
-		var arr := int(payload.get("arrived", 0))
-		var ecm_k := int(payload.get("ecm_kills", 0))
-		var pd_k := int(payload.get("pd_kills", 0))
-		var hits_n := int(payload.get("hits", 0))
-		var hdmg := int(payload.get("hull_damage", 0))
-		if t_side == "friendly":
-			f_st["msl_arrived"] = int(f_st["msl_arrived"]) + arr
-			f_st["ecm_kills"] = int(f_st["ecm_kills"]) + ecm_k
-			f_st["pd_kills"] = int(f_st["pd_kills"]) + pd_k
-			f_st["msl_hits_taken"] = int(f_st["msl_hits_taken"]) + hits_n
-			h_st["msl_dmg_dealt"] = int(h_st["msl_dmg_dealt"]) + hdmg
-		elif t_side == "hostile":
-			h_st["msl_arrived"] = int(h_st["msl_arrived"]) + arr
-			h_st["ecm_kills"] = int(h_st["ecm_kills"]) + ecm_k
-			h_st["pd_kills"] = int(h_st["pd_kills"]) + pd_k
-			h_st["msl_hits_taken"] = int(h_st["msl_hits_taken"]) + hits_n
-			f_st["msl_dmg_dealt"] = int(f_st["msl_dmg_dealt"]) + hdmg
-		if shid != "" and hdmg > 0:
-			sd[shid] = int(sd.get(shid, 0)) + hdmg
-	elif event_type == "beam_fire":
-		var shid_b := str(payload.get("ship_id", ""))
-		var bdmg := int(payload.get("damage", 0))
-		var s_side := _side_for_ship_id(shid_b)
-		if s_side == "friendly":
-			f_st["beam_volleys"] = int(f_st["beam_volleys"]) + 1
-			f_st["beam_dmg_dealt"] = int(f_st["beam_dmg_dealt"]) + bdmg
-		elif s_side == "hostile":
-			h_st["beam_volleys"] = int(h_st["beam_volleys"]) + 1
-			h_st["beam_dmg_dealt"] = int(h_st["beam_dmg_dealt"]) + bdmg
-		if shid_b != "" and bdmg > 0:
-			sd[shid_b] = int(sd.get(shid_b, 0)) + bdmg
+	BattleAarType.accumulate_event(self, event_type, payload)
 
 
-func build_tactical_aar_bbcode() -> String:
-	if battle_telemetry.is_empty():
-		return ""
-	var f_st: Dictionary = battle_telemetry["friendly"]
-	var h_st: Dictionary = battle_telemetry["hostile"]
-	var sd: Dictionary = battle_telemetry["ship_dmg"]
-	var f_cm := int(f_st["cm_kills"])
-	var f_ecm := int(f_st["ecm_kills"])
-	var f_pd := int(f_st["pd_kills"])
-	var f_def_tot := f_cm + f_ecm + f_pd
-	var f_in_tot := f_cm + int(f_st["msl_arrived"])
-	var f_def_pct := roundi(100.0 * float(f_def_tot) / float(f_in_tot)) if f_in_tot > 0 else 0
-	var h_cm := int(h_st["cm_kills"])
-	var h_ecm := int(h_st["ecm_kills"])
-	var h_pd := int(h_st["pd_kills"])
-	var h_def_tot := h_cm + h_ecm + h_pd
-	var h_in_tot := h_cm + int(h_st["msl_arrived"])
-	var h_def_pct := roundi(100.0 * float(h_def_tot) / float(h_in_tot)) if h_in_tot > 0 else 0
-	var lines := PackedStringArray([
-		"[color=#7be0ff][b]TACTICAL COMBAT TELEMETRY (AAR)[/b][/color]",
-		"  • Firepower (Yours): %d missile hits (%d hull dmg) · %d beam volleys (%d hull dmg)" % [
-			int(h_st["msl_hits_taken"]), int(f_st["msl_dmg_dealt"]), int(f_st["beam_volleys"]), int(f_st["beam_dmg_dealt"])],
-		"  • Firepower (Enemy): %d missile hits (%d hull dmg) · %d beam volleys (%d hull dmg)" % [
-			int(f_st["msl_hits_taken"]), int(h_st["msl_dmg_dealt"]), int(h_st["beam_volleys"]), int(h_st["beam_dmg_dealt"])],
-		"  • Defense Net (Yours): %d%% intercepted (%d CM · %d ECM · %d PD of %d incoming)" % [
-			f_def_pct, f_cm, f_ecm, f_pd, f_in_tot],
-		"  • Defense Net (Enemy): %d%% intercepted (%d CM · %d ECM · %d PD of %d incoming)" % [
-			h_def_pct, h_cm, h_ecm, h_pd, h_in_tot],
-	])
-	var best_ship: Dictionary = {}
-	var best_score := -1
-	for s in friendlies:
-		var sid := str(s.get("id", ""))
-		var d_val := int(sd.get(sid, 0))
-		var k_val := int(s.get("kills", 0))
-		var sc_val := k_val * 100 + d_val
-		if sc_val > best_score and (k_val > 0 or d_val > 0):
-			best_score = sc_val
-			best_ship = s
-	if not best_ship.is_empty():
-		var b_id := str(best_ship.get("id", ""))
-		var b_dmg := int(sd.get(b_id, 0))
-		var b_kills := int(best_ship.get("kills", 0))
-		var b_cap: Dictionary = best_ship.get("captain", {})
-		var co_str := (" · CO %s" % str(b_cap.get("name", ""))) if not b_cap.is_empty() and str(b_cap.get("name", "")) != "" else ""
-		var slep_mk := int(best_ship.get("slep_mk", 0))
-		var slep_tag := (" [SLEP Mk.%d]" % slep_mk) if slep_mk > 0 else ""
-		lines.append("  • [color=#ffd657]Battle MVP:[/color] %s%s%s — %d kill%s, %d hull dmg dealt" % [
-			str(best_ship.get("name", "Flagship")), slep_tag, co_str, b_kills, "" if b_kills == 1 else "s", b_dmg])
-	return "\n".join(lines)
+func build_tactical_aar_bbcode(won_override: Variant = null) -> String:
+	return BattleAarType.build_tactical_aar_bbcode(self, won_override)
 
 
 func _show_skirmish_after_action_modal(ours: float, theirs: float) -> void:
@@ -883,26 +788,7 @@ func _show_skirmish_after_action_modal(ours: float, theirs: float) -> void:
 	else:
 		strategic_result_title.text = "TACTICAL DEFEAT — VP %.1f vs %.1f" % [ours, theirs]
 		strategic_result_title.add_theme_color_override("font_color", Color(1.0, 0.42, 0.36))
-	var f_lines := PackedStringArray()
-	for s in friendlies:
-		var st_txt := "SURVIVED (%d%% hull)" % roundi(100.0 * float(s["hull"]) / maxf(1.0, float(s["hull_max"]))) if bool(s["alive"]) else ("WITHDRAWN" if bool(s.get("withdrawn", false)) else "[color=#ff6b5e]LOST[/color]")
-		var k_s := int(s.get("kills", 0))
-		var k_tag := (" [color=#ffd657](%d kill%s)[/color]" % [k_s, "" if k_s == 1 else "s"]) if k_s > 0 else ""
-		f_lines.append("  • %s — %s%s" % [str(s["name"]), st_txt, k_tag])
-	var h_lines := PackedStringArray()
-	for e in hostiles:
-		var st_e := "[color=#80ff99]CAPTURED[/color]" if bool(e.get("captured", false)) else ("WITHDRAWN" if bool(e.get("withdrawn", false)) else ("SURVIVED" if bool(e["alive"]) else ("STRUCK COLORS" if bool(e.get("struck", false)) else "DESTROYED")))
-		h_lines.append("  • %s — %s" % [str(e["name"]), st_e])
-	var secs := PackedStringArray([
-		build_tactical_aar_bbcode(),
-		"",
-		"[color=#66e0ff][b]YOUR TASK FORCE[/b][/color]",
-		"\n".join(f_lines),
-		"",
-		"[color=#ff8a75][b]ENEMY FORCES[/b][/color]",
-		"\n".join(h_lines),
-	])
-	strategic_result_body.text = "\n".join(secs)
+	strategic_result_body.text = build_tactical_aar_bbcode(won)
 	strategic_result_panel.visible = true
 	move_child(strategic_result_panel, get_child_count() - 1)
 

@@ -550,6 +550,7 @@ static func resolve_officer_dossier(state, officer_id: String) -> Dictionary:
 		"ties": ties_lbls,
 		"timeline": spot.get("timeline", []) as Array,
 		"battle_record": brec,
+		"medals": Array(live_off.get("medals", spot.get("medals", []))).duplicate(true),
 	}
 
 
@@ -712,6 +713,9 @@ static func on_battle_resolved(state, sys_name: String, hostile_faction: String,
 	frow["h_lost"] = int(frow.get("h_lost", 0)) + h_lost_n
 	frow["prizes"] = int(frow.get("prizes", 0)) + prizes_n
 	by_fac[hf_key] = frow
+	var aar_summary: Dictionary = battle_meta.get("aar_summary", {}) as Dictionary
+	var aar_mvp: Dictionary = aar_summary.get("mvp", {}) as Dictionary
+	var aar_medals: Array = aar_summary.get("medals", []) as Array
 	var b_list: Array = wl["battles"]
 	b_list.append({
 		"date": _date_str(state),
@@ -723,6 +727,11 @@ static func on_battle_resolved(state, sys_name: String, hostile_faction: String,
 		"h_lost": h_lost_n,
 		"prizes": prizes_n,
 		"flagship": flag_s,
+		"mvp": str(aar_mvp.get("ship_name", "")),
+		"medals_awarded": aar_medals.size(),
+		"f_msl_fired": int(aar_summary.get("f_msl_fired", 0)),
+		"f_def_pct": float(aar_summary.get("f_def_pct", 0.0)),
+		"f_dmg_dealt": int(aar_summary.get("f_dmg_dealt", 0)),
 	})
 	if b_list.size() > 40:
 		b_list.remove_at(0)
@@ -758,6 +767,46 @@ static func on_battle_resolved(state, sys_name: String, hostile_faction: String,
 			var rec: Dictionary = cast[cid]
 			rec["ship_name"] = str(ship.get("name", rec.get("ship_name", "Warship")))
 			add_timeline_entry(state, cid, "%s at %s aboard %s." % [outcome_lbl, sys_name, str(ship.get("name", "Warship"))])
+
+	# 2b. Build 286: Record AAR Medal & Citation awards into Spotlight Cast & timelines
+	if not aar_medals.is_empty():
+		var award_date_s: String = _date_str(state)
+		for am_item in aar_medals:
+			if typeof(am_item) != TYPE_DICTIONARY:
+				continue
+			var am: Dictionary = am_item
+			var am_id: String = str(am.get("id", ""))
+			var am_oid: String = str(am.get("officer_id", ""))
+			var am_name: String = str(am.get("name", "Citation"))
+			var am_short: String = str(am.get("short", "CIT"))
+			var am_reason: String = str(am.get("reason", ""))
+			var am_uid: String = str(am.get("ship_uid", ""))
+			var am_role: String = str(am.get("role", "CO"))
+			if (am_oid == "" or not cast.has(am_oid)) and (am_id == "multi_kill" or am_id == "battle_mvp") and am_role == "CO" and cast.size() < MAX_SPOTLIGHT_CAST:
+				for s_cand in survived_ships:
+					if typeof(s_cand) != TYPE_DICTIONARY:
+						continue
+					var sc_d: Dictionary = s_cand
+					if str(sc_d.get("uid", "")) == am_uid:
+						var sc_cap: Dictionary = sc_d.get("captain", {}) as Dictionary
+						if not sc_cap.is_empty() and str(sc_cap.get("casualty", "")) == "":
+							promote_to_spotlight(state, sc_cap, "CO", "%s (%s)" % [am_name, am_short], str(sc_d.get("name", "Warship")), sys_name, false)
+							am_oid = str(sc_cap.get("id", ""))
+						break
+			if am_oid != "" and cast.has(am_oid):
+				var spot_rec: Dictionary = cast[am_oid]
+				if not spot_rec.has("medals") or typeof(spot_rec["medals"]) != TYPE_ARRAY:
+					spot_rec["medals"] = []
+				var sm_arr: Array = spot_rec["medals"]
+				sm_arr.append({
+					"id": am_id,
+					"name": am_name,
+					"short": am_short,
+					"reason": am_reason,
+					"date": award_date_s,
+					"system": sys_name,
+				})
+				add_timeline_entry(state, am_oid, "Awarded %s (%s) at %s: %s." % [am_name, am_short, sys_name, am_reason])
 
 	# 3. Update matching Enemy / Pirate Nemesis dossier
 	for n_item in nems:
@@ -989,7 +1038,12 @@ static func build_shareable_chronicle_text(state) -> String:
 			tie_parts.append(str((t_item as Dictionary).get("label", "")))
 		var ties_s := " | ".join(tie_parts) if not tie_parts.is_empty() else "Independent"
 		var scar_tag := " [SCARRED]" if bool(rec.get("scarred", false)) else ""
-		lines.append("- %s %s%s (%s) — %s" % [str(rec.get("rank_title", "CO")), str(rec.get("name", "?")), scar_tag, str(rec.get("ship_name", "?")), ties_s])
+		var m_shorts := PackedStringArray()
+		for mr in (rec.get("medals", []) as Array):
+			if typeof(mr) == TYPE_DICTIONARY:
+				m_shorts.append(str((mr as Dictionary).get("short", "CIT")))
+		var medal_tag := (" [%s]" % ", ".join(m_shorts)) if not m_shorts.is_empty() else ""
+		lines.append("- %s %s%s%s (%s) — %s" % [str(rec.get("rank_title", "CO")), str(rec.get("name", "?")), medal_tag, scar_tag, str(rec.get("ship_name", "?")), ties_s])
 		for ev in (rec.get("timeline", []) as Array):
 			var ed: Dictionary = ev
 			lines.append("    [%s] %s" % [str(ed.get("date", "")), str(ed.get("text", ""))])
@@ -1031,9 +1085,12 @@ static func build_shareable_chronicle_text(state) -> String:
 				var bd: Dictionary = b_arr[bi]
 				var res_s: String = "VICTORY" if bool(bd.get("won", false)) else "DEFEAT"
 				var pz_s: String = " · %d prize%s" % [int(bd.get("prizes", 0)), "" if int(bd.get("prizes", 0)) == 1 else "s"] if int(bd.get("prizes", 0)) > 0 else ""
-				lines.append("- [%s] %s vs %s (%s) — %s | Lost %d / Sunk %d%s" % [
+				var mvp_s: String = (" · MVP: %s" % str(bd.get("mvp", ""))) if str(bd.get("mvp", "")) != "" else ""
+				var med_n: int = int(bd.get("medals_awarded", 0))
+				var med_s: String = (" · %d medal%s" % [med_n, "" if med_n == 1 else "s"]) if med_n > 0 else ""
+				lines.append("- [%s] %s vs %s (%s) — %s | Lost %d / Sunk %d%s%s%s" % [
 					str(bd.get("date", "")), str(bd.get("system", "?")), str(bd.get("hostile_faction", "?")).to_upper(),
-					str(bd.get("mode", "Tactical")), res_s, int(bd.get("p_lost", 0)), int(bd.get("h_lost", 0)), pz_s])
+					str(bd.get("mode", "Tactical")), res_s, int(bd.get("p_lost", 0)), int(bd.get("h_lost", 0)), pz_s, mvp_s, med_s])
 	return "\n".join(lines)
 
 
@@ -1073,9 +1130,12 @@ static func format_war_ledger_bbcode(state, max_battles: int = 8) -> String:
 		var pz_n: int = int(bd.get("prizes", 0))
 		var pz_s: String = " · [color=#ffd966]+%d prize%s[/color]" % [pz_n, "" if pz_n == 1 else "s"] if pz_n > 0 else ""
 		var flg_s: String = " · Flag: %s" % str(bd.get("flagship", "")) if str(bd.get("flagship", "")) != "" else ""
-		lines.append("• [color=%s][b]%s[/b][/color] [color=#84a2bc][%s][/color] %s vs %s (%s) — Sunk %d / Lost %d%s%s" % [
+		var mvp_s: String = " · [color=#ffd657]★ MVP: %s[/color]" % str(bd.get("mvp", "")) if str(bd.get("mvp", "")) != "" else ""
+		var med_n: int = int(bd.get("medals_awarded", 0))
+		var med_s: String = " · [color=#ffe082]🏅 %d medal%s[/color]" % [med_n, "" if med_n == 1 else "s"] if med_n > 0 else ""
+		lines.append("• [color=%s][b]%s[/b][/color] [color=#84a2bc][%s][/color] %s vs %s (%s) — Sunk %d / Lost %d%s%s%s%s" % [
 			col_s, res_s, str(bd.get("date", "")), str(bd.get("system", "?")),
 			str(bd.get("hostile_faction", "?")).to_upper(), str(bd.get("mode", "Tactical")),
-			int(bd.get("h_lost", 0)), int(bd.get("p_lost", 0)), pz_s, flg_s])
+			int(bd.get("h_lost", 0)), int(bd.get("p_lost", 0)), pz_s, flg_s, mvp_s, med_s])
 		shown += 1
 	return "\n".join(lines)

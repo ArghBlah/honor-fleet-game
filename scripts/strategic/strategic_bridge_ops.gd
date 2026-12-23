@@ -6,6 +6,7 @@ const BuPersType = preload("res://scripts/strategic/bupers_system.gd")
 const BattleDossierType = preload("res://scripts/strategic/battle_dossier.gd")
 const PortraitLibraryType = preload("res://scripts/ui/portrait_library.gd")
 const PortraitFrameType = preload("res://scripts/ui/portrait_frame.gd")
+const BattleAarType = preload("res://scripts/combat/battle_aar.gd")
 # Main menu, pause/settings overlays, and 4X strategic <-> tactical battle bridge (extracted from playtest.gd, Build 146).
 
 var g: Control
@@ -768,7 +769,11 @@ func _apply_strategic_fleet_state(tac_ships: Array, strat_ships: Array, faction_
 			if cpid == "":
 				cpid = PortraitLibraryType.assign_officer_portrait_id(faction_id, "CO", str(scap.get("character_id", "")), cname)
 			ts["captain"] = {
+				"id": str(scap.get("id", "")),
 				"name": cname,
+				"grade": str(scap.get("grade", "AVG")),
+				"xp": int(scap.get("xp", 0)),
+				"rarity": str(scap.get("rarity", "Standard")),
 				"personality": str(scap.get("personality", "steady")),
 				"character_id": str(scap.get("character_id", "")),
 				"traits": Array(scap.get("traits", [])).duplicate(),
@@ -778,6 +783,7 @@ func _apply_strategic_fleet_state(tac_ships: Array, strat_ships: Array, faction_
 				"is_spotlight": bool(scap.get("is_spotlight", false)),
 				"battles": int(scap.get("battles", 0)),
 				"battle_record": Array(scap.get("battle_record", [])).duplicate(true),
+				"medals": Array(scap.get("medals", [])).duplicate(true),
 				"known": (faction_id == g.strategic_state.player_faction),
 			}
 		var soffs: Dictionary = ss.get("officers", {})
@@ -790,9 +796,11 @@ func _apply_strategic_fleet_state(tac_ships: Array, strat_ships: Array, faction_
 				if opid == "":
 					opid = PortraitLibraryType.assign_officer_portrait_id(faction_id, r, "", oname)
 				toffs[r] = {
+					"id": str(so.get("id", "")),
 					"name": oname,
 					"grade": str(so.get("grade", "AVG")),
 					"xp": int(so.get("xp", 0)),
+					"rarity": str(so.get("rarity", "Standard")),
 					"traits": Array(so.get("traits", [])).duplicate(),
 					"casualty": str(so.get("casualty", "")),
 					"portrait_id": opid,
@@ -800,6 +808,7 @@ func _apply_strategic_fleet_state(tac_ships: Array, strat_ships: Array, faction_
 					"is_spotlight": bool(so.get("is_spotlight", false)),
 					"battles": int(so.get("battles", 0)),
 					"battle_record": Array(so.get("battle_record", [])).duplicate(true),
+					"medals": Array(so.get("medals", [])).duplicate(true),
 				}
 		var c_grade := str(ss.get("crew_grade", "AVG"))
 		if toffs.has("CREW") and typeof(toffs["CREW"]) == TYPE_DICTIONARY:
@@ -901,7 +910,7 @@ func _show_strategic_after_action_modal() -> void:
 		"",
 		h_fate,
 	])
-	var aar_bb := str(g.build_tactical_aar_bbcode())
+	var aar_bb := str(g.build_tactical_aar_bbcode(won))
 	if aar_bb != "":
 		sections.append("")
 		sections.append(aar_bb)
@@ -1110,6 +1119,7 @@ func _finish_strategic_battle() -> void:
 		"hostile_status": h_stat,
 		"system_sats_lost": int(g.active_strategic_encounter.get("carryover_sat_lost", 0)),
 		"remaining_minefields": rem_mfs_out,
+		"aar_summary": BattleAarType.build_chronicle_payload(g, won),
 	})
 	g.active_strategic_encounter.clear()
 	if g.strategic_result_panel != null:

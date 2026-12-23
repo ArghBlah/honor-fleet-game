@@ -638,6 +638,7 @@ func _spawn_salvo(shooter: Dictionary, target: Dictionary, tubes: Array, probe: 
 	g.next_id += 1
 	g.missiles.append(salvo)
 	g.salvo_index[int(salvo["id"])] = salvo
+	g._record_event("salvo_launch", {"ship_id": str(shooter.get("id", "")), "side": str(shooter.get("side", "friendly")), "count": n, "missile_type": missile_type, "pod_wave": false})
 	if g.tactical_audio != null and (not g._is_hostile(shooter) or g._detected(salvo)):
 		var launch_sfx: String = "missile_ripple" if n >= 6 else "missile_launch"
 		g.tactical_audio.play(launch_sfx, Vector2(shooter["pos"]), clampf(0.75 + float(n) * 0.03, 0.75, 1.25))
@@ -729,6 +730,7 @@ func _spawn_pod_wave_salvo(shooter: Dictionary, target: Dictionary, count: int, 
 	g.next_id += 1
 	g.missiles.append(salvo)
 	g.salvo_index[int(salvo["id"])] = salvo
+	g._record_event("salvo_launch", {"ship_id": str(shooter.get("id", "")), "side": str(shooter.get("side", "friendly")), "count": count, "missile_type": missile_type, "pod_wave": true})
 	if g._is_hostile(shooter) and g.state == "exec" and g._detected(salvo):
 		salvo["prompted"] = true
 		salvo["detected_at"] = g.game_time
