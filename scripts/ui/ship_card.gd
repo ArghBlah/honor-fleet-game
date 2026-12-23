@@ -357,14 +357,35 @@ func _draw() -> void:
 			"tooltip": "Ship Control Links: %d\nFleet Pooled Bandwidth (%d ship%s in link range): %d active / %d cap (%d free)\nExceeding pooled link cap adds +1..+3 MQL guidance penalty to overflow missiles." % [
 				l_own, l_cnt, "" if l_cnt == 1 else "s", l_used, l_cap, maxi(0, l_cap - l_used)],
 		})
+	if bool(data.get("alive", true)) and bool(data.get("clac_carrier", false)) and str(data.get("side", "friendly")) == "friendly":
+		var c_doc := str(data.get("lac_doctrine", "cap_screen"))
+		var c_rtb := bool(data.get("lac_rtb", false))
+		var doc_tag := "WING: CAP" if c_doc == "cap_screen" else ("WING: STRIKE" if c_doc == "alpha_strike" else "WING: RECON")
+		if c_rtb:
+			doc_tag = "WING: RTB"
+		draw_chips.append({
+			"text": doc_tag,
+			"kind": "warn" if c_rtb else ("good" if c_doc == "cap_screen" else ("gold" if c_doc == "alpha_strike" else "info")),
+			"tooltip": "Active CLAC Wing Command Doctrine. Change doctrine or recall squadrons in the MISSILES & LAC drawer.",
+		})
 	if bool(data.get("alive", true)) and bool(data.get("is_lac_squadron", false)):
 		var ca := int(data.get("craft_alive", 6))
 		var cm := maxi(1, int(data.get("craft_max", 6)))
+		var sq_doc := str(data.get("lac_doctrine", "cap_screen"))
+		var sq_rtb := bool(data.get("lac_rtb", false))
+		var sq_coh := bool(data.get("lac_alpha_coherent", false))
 		draw_chips.append({
 			"text": "LAC SQN %d/%d" % [ca, cm],
 			"kind": "good" if ca >= cm else ("warn" if ca >= 3 else "bad"),
 			"tooltip": "Multi-Crew LAC Squadron: %d of %d craft operational. Return within 6 hx of a friendly CLAC carrier to recover & rearm." % [ca, cm],
 		})
+		if str(data.get("side", "friendly")) == "friendly":
+			var sq_tag := "RTB" if sq_rtb else ("CAP SCREEN" if sq_doc == "cap_screen" else ("ALPHA STRIKE (-1 MQL)" if (sq_doc == "alpha_strike" and sq_coh) else ("ALPHA STRIKE" if sq_doc == "alpha_strike" else "RECON (+35% SEN)")))
+			draw_chips.append({
+				"text": sq_tag,
+				"kind": "warn" if sq_rtb else ("good" if sq_doc == "cap_screen" else ("gold" if sq_doc == "alpha_strike" else "info")),
+				"tooltip": "Current LAC Wing Doctrine assignment from parent CLAC carrier.",
+			})
 	draw_chips.append_array(base_chips)
 	_chips(font, draw_chips, Vector2(14.0, 54.0), size.x - 24.0)
 
@@ -888,7 +909,8 @@ func _draw_lac_bar(font: Font, intel: String, top: float, c_good: Color, c_warn:
 	draw_rect(pill, Color(bar_col.r, bar_col.g, bar_col.b, 0.78), false, 1.2)
 	var text_str: String
 	if intel == "full":
-		text_str = "LAC BAYS: %d/%d emb · %d out  (launch %d/cyc)" % [bemb, bmax, bdep, lrate]
+		var doc_short := "RTB" if bool(data.get("lac_rtb", false)) else ("CAP" if str(data.get("lac_doctrine", "cap_screen")) == "cap_screen" else ("STK" if str(data.get("lac_doctrine", "")) == "alpha_strike" else "RCN"))
+		text_str = "LAC BAYS: %d/%d emb · %d out [%s] (%d/cyc)" % [bemb, bmax, bdep, doc_short, lrate]
 	elif intel == "class":
 		text_str = "LAC BAYS: class %d sqns  (launch %d/cyc)" % [bmax, lmax]
 	else:

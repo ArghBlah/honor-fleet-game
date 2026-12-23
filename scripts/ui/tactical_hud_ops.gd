@@ -879,19 +879,35 @@ func _build_ui() -> void:
 	g.pod_box.add_child(g.pod_ignite_btn)
 	weapons.add_child(g.pod_box)
 
-	g.lac_box = HBoxContainer.new()
-	g.lac_box.add_theme_constant_override("separation", 4)
+	g.lac_box = HFlowContainer.new()
+	g.lac_box.add_theme_constant_override("h_separation", 5)
+	g.lac_box.add_theme_constant_override("v_separation", 4)
+	g.lac_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	g.lac_box.visible = false
+	g.lac_doctrine_option = OptionButton.new()
+	g.lac_doctrine_option.add_item("Wing: CAP Screen", 0)
+	g.lac_doctrine_option.add_item("Wing: Alpha Strike", 1)
+	g.lac_doctrine_option.add_item("Wing: Standoff Recon", 2)
+	_style_option(g.lac_doctrine_option, Color(0.32, 0.94, 0.68))
+	g.lac_doctrine_option.tooltip_text = "CLAC Wing Command Doctrine (Build 285):\n• CAP Screen: 4.4-hx protective orbit around carrier with escort PD, CM cover & EW jamming umbrella.\n• Alpha Strike: V-chevron attack run onto target (-1 MQL coherent wing strike bonus when 2+ squadrons fly together).\n• Standoff Recon: 18-hx forward sensor picket arc (+35% passive sensor reach, -25% signature, holds >=32 hx standoff)."
+	g.lac_doctrine_option.item_selected.connect(g._on_lac_doctrine_selected)
+	g.lac_box.add_child(g.lac_doctrine_option)
 	g.lac_launch_btn = Button.new()
 	g.lac_launch_btn.text = "Launch LACs"
 	_style_cmd(g.lac_launch_btn, "salvo", Color(0.32, 0.94, 0.68))
-	g.lac_launch_btn.tooltip_text = "Launch up to this CLAC carrier's launch rate of embarked 6-craft LAC squadrons."
+	g.lac_launch_btn.tooltip_text = "Launch up to this CLAC carrier's launch rate of embarked 6-craft LAC squadrons under the active Wing Doctrine."
 	g.lac_launch_btn.pressed.connect(g._on_launch_lacs_pressed)
 	g.lac_box.add_child(g.lac_launch_btn)
+	g.lac_recall_btn = Button.new()
+	g.lac_recall_btn.text = "Recall Wing"
+	_style_cmd(g.lac_recall_btn, "maneuver", Color(1.0, 0.80, 0.28))
+	g.lac_recall_btn.tooltip_text = "Order all deployed LAC squadrons of this CLAC to Return to Base (RTB) and automatically recover & rearm within 6 hexes."
+	g.lac_recall_btn.pressed.connect(g._on_recall_lacs_pressed)
+	g.lac_box.add_child(g.lac_recall_btn)
 	g.lac_recover_btn = Button.new()
 	g.lac_recover_btn.text = "Recover LACs"
 	_style_cmd(g.lac_recover_btn, "escort", Color(0.32, 0.94, 0.68))
-	g.lac_recover_btn.tooltip_text = "Recover & rearm friendly LAC squadrons within 6 hexes into open hangar bays."
+	g.lac_recover_btn.tooltip_text = "Immediately recover & rearm friendly LAC squadrons within 6 hexes into open hangar bays."
 	g.lac_recover_btn.pressed.connect(g._on_recover_lacs_pressed)
 	g.lac_box.add_child(g.lac_recover_btn)
 	weapons.add_child(g.lac_box)
@@ -2157,7 +2173,7 @@ func _wire_command_drawers_and_slim_bar(panel: VBoxContainer, old_row: Control, 
 	_select_options_tab(2)
 
 	# Auto-close drawer immediately after an order is queued (Build 269: keep Weapons/Missiles drawer open on Fire until dismissed)
-	for q_btn in [g.pod_roll_btn, g.pod_ignite_btn, g.lac_launch_btn, g.lac_recover_btn, g.cm_btn, g.maneuver_btn, g.ping_btn, g.probe_btn, g.pulse_btn, g.hack_btn, g.sat_btn, g.mine_btn, g.sweep_mine_btn, g.silent_btn, g.unmask_qship_btn]:
+	for q_btn in [g.pod_roll_btn, g.pod_ignite_btn, g.lac_launch_btn, g.lac_recall_btn, g.lac_recover_btn, g.cm_btn, g.maneuver_btn, g.ping_btn, g.probe_btn, g.pulse_btn, g.hack_btn, g.sat_btn, g.mine_btn, g.sweep_mine_btn, g.silent_btn, g.unmask_qship_btn]:
 		if q_btn != null:
 			q_btn.pressed.connect(close_orders_drawer)
 

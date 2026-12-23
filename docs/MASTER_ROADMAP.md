@@ -1,6 +1,6 @@
-# *Honor of the Fleet* — Master Development Roadmap (Builds 268–292)
+# *Honor of the Fleet* — Master Development Roadmap (Builds 268–293)
 
-*Last Updated: 2026-12-22 (Current Live Build: **Build 284**)*  
+*Last Updated: 2026-12-22 (Current Live Build: **Build 285**)*  
 *Canonical References: `docs/HONORVERSE_LORE_BIBLE.md` · `docs/HONORVERSE_CANON_ROADMAP.md`*
 
 ### Standing Architecture & Repo Rules
@@ -90,15 +90,16 @@
 
 ---
 
-### Wave 2: SITS Tactical Depth, 4X Strategic Polish & Visual/Audio Finish (Builds 284–292)
+### Wave 2: SITS Tactical Depth, 4X Strategic Polish & Visual/Audio Finish (Builds 284–293)
 
 - **Build 284 — SITS Missile Telemetry, Layered PD Breakdown & Ghost Rider / Apollo Relay Arcs** *(Completed — Build 284)*
   - Live dashed lead-intercept salvo flight paths, time-to-impact (`T-Xs`) intercept reticles, and amber drive burn-out (`BO`) ticks on the tactical map (`salvo_telemetry` toggleable overlay layer).
   - Full layered interception breakdown in the combat log and impact telemetry events (`Launched -> Arrived: CM -X · Screen PD -X · ECM -X · Ship PD -X · Escort PD -X => N hits, XX% intercepted`).
   - Clean curved FTL telemetry arcs for **Apollo** fire-control relays (`-2`/`-3 MQL`) and **Ghost Rider / Recon Probe** spotting & data-link nets.
 
-- **Build 285 — SITS LAC & Carrier Wing Command**
-  - Dedicated CLAC strike-wing launch/recovery doctrines (CAP screen vs. alpha strike vs. standoff recon) and visual wing formations.
+- **Build 285 — SITS LAC & Carrier Wing Command** *(Completed — Build 285)*
+  - Dedicated CLAC wing doctrines (**CAP Screen** 4.4-hx PD/CM/EW orbit, **Alpha Strike** V-chevron attack run with `-1 MQL` coherent wing strike bonus, **Standoff Recon** 18-hx forward picket with `+35%` sensor reach & `-25%` signature) plus **Wing Recall (RTB)** with automatic 6-hex carrier recovery & rearming.
+  - Visual wing formation geometry, carrier-to-wing tethers, doctrine zone overlays, RTB return vectors, and per-squadron doctrine badges on the tactical map and ship cards, paired with smart AI carrier doctrine switching.
 
 - **Build 286 — Battle After-Action Report (AAR) Overhaul**
   - Per-ship damage dealt/taken, missile expenditure & PD hit rates, officer XP/promotion highlights, and medal/citation awards feeding straight back into 4X chronicles.
@@ -115,8 +116,11 @@
 - **Build 290 — Ship Sprite Expansion**
   - Fill remaining faction/class sprite gaps beyond the current 26 painted `.webp` hulls (Solarian, Grayson, Haven podnoughts/CLACs, Andermani capital ships).
 
-- **Build 291 — Audio / SFX & Ambient CIC Polish**
+- **Build 291 — Ship Explosion VFX & Hull Breakup Physics**
+  - Multi-stage reactor/magazine detonation flashes, structural hull fracture into spinning physical debris chunks & drifting hull sections, secondary cook-off sparks, and shockwave distortion on the SITS tactical map.
+
+- **Build 292 — Audio / SFX & Ambient CIC Polish**
   - Procedural or curated UI clicks, radar pings, missile launch/PD chatter, and subtle CIC ambience.
 
-- **Build 292 — 4X & SITS Balance / QA Pass**
+- **Build 293 — 4X & SITS Balance / QA Pass**
   - Full playtest pass across all 4 historical bookmarks (1900–1921 PD), AI defense industry/charter tuning, and save/load regression checks.

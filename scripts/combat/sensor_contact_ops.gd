@@ -258,7 +258,8 @@ func effective_sensor_range(s: Dictionary) -> float:
 	var ew_foul: float = MissileTypesType.EW_FOUL_SENSOR_MULT if bool(g._sensors_fouled(s)) else 1.0
 	var ew_mode_sen: float = DefenseResolverType.ew_sensor_mult(s)
 	var scout_sen: float = SCOUT_SENSOR_MULT if _is_scout_ship(s) else 1.0
-	return base_r * tech_sen * adm_sen * ew_foul * ew_mode_sen * scout_sen
+	var lac_sen: float = g.LacOpsType.wing_sensor_mult(s)
+	return base_r * tech_sen * adm_sen * ew_foul * ew_mode_sen * scout_sen * lac_sen
 
 
 func effective_signature_range(s: Dictionary) -> float:
@@ -270,6 +271,7 @@ func _detect_range(base: float, t: Dictionary) -> float:
 	var t_data: Dictionary = t.get("data", {}) as Dictionary
 	if bool(t_data.get("is_manned_scout", false)) or str(t_data.get("type", "")) == "SC":
 		eff_base *= float(t_data.get("stealth_mult", 0.60))
+	eff_base *= g.LacOpsType.wing_signature_mult(t)
 	if StealthType.active(t):
 		return StealthType.detect_range(eff_base, t, float(g.game_time))
 	eff_base *= DefenseResolverType.ew_signature_mult(t)

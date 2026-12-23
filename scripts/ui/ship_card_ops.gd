@@ -109,6 +109,9 @@ func _ship_card_data(sh: Dictionary) -> Dictionary:
 		"lac_launch_rate": int(sh.get("lac_launch_rate", 0)),
 		"lac_launch_rate_max": int(sh.get("lac_launch_rate_max", 0)),
 		"lac_bays_damaged": int(sh.get("lac_bays_damaged", 0)),
+		"lac_doctrine": g.LacOpsType.wing_doctrine(sh),
+		"lac_rtb": bool(sh.get("lac_rtb", false)),
+		"lac_alpha_coherent": bool(sh.get("lac_alpha_coherent", false)),
 		"is_lac_squadron": bool(sh.get("is_lac_squadron", false)),
 		"craft_alive": int(sh.get("craft_alive", 6)),
 		"craft_max": int(sh.get("craft_max", 6)),
@@ -710,7 +713,7 @@ func _ship_card_sig(sh: Dictionary) -> String:
 		int(sh.get("craft_left", 0)), (g.boarding_craft as Array).size(),
 		int(sw_lost.get("port", 0)), int(sw_lost.get("starboard", 0)), pd_lost_tot,
 		int(sh.get("pods_left", 0)), int(sh.get("pod_roll_rate", 0)),
-		str(g._disabled_reason(sh)), b_sig + ("|qd:%d|qa:%d" % [1 if QShipOpsType.is_disguised(sh) else 0, int(sh.get("q_alpha_cycles", 0))]), int(floor(gt * 10.0)) if ticking else 0,
+		str(g._disabled_reason(sh)), b_sig + ("|qd:%d|qa:%d|ld:%s|lr:%d|lc:%d" % [1 if QShipOpsType.is_disguised(sh) else 0, int(sh.get("q_alpha_cycles", 0)), str(sh.get("lac_doctrine", "")), 1 if bool(sh.get("lac_rtb", false)) else 0, 1 if bool(sh.get("lac_alpha_coherent", false)) else 0]), int(floor(gt * 10.0)) if ticking else 0,
 	]
 
 

@@ -386,6 +386,7 @@ func _launch_mql(shooter: Dictionary, r: int) -> int:
 	if adm_mql < 0:
 		mql += adm_mql
 	mql += QShipOpsType.alpha_mql_bonus(shooter)
+	mql += g.LacOpsType.wing_mql_bonus(shooter)
 	if g._sensors_fouled(shooter):
 		mql += MissileTypesType.EW_FOUL_MQL_PENALTY
 	mql += DefenseResolverType.ew_mql_mod(shooter)

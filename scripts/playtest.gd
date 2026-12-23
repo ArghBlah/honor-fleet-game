@@ -234,7 +234,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "284"
+const BUILD_LABEL := "285"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -512,8 +512,10 @@ var pod_auto_check: CheckBox
 var pod_roll_btn: Button
 var pod_ignite_btn: Button
 var _pod_ui_ship_id: String = ""
-var lac_box: HBoxContainer              # Build 145: CLAC carrier Launch / Recover LAC squadron controls
+var lac_box: HFlowContainer             # Build 145 / Build 285: CLAC carrier Wing Doctrine, Launch, Recall & Recover controls
+var lac_doctrine_option: OptionButton
 var lac_launch_btn: Button
+var lac_recall_btn: Button
 var lac_recover_btn: Button
 var unmask_qship_btn: Button            # Build 121: bold amber UNMASK Q-SHIP! button (visible only on disguised Q-Ships)
 var overthrust_check: CheckBox          # Build 99 (Option C): Engineer Emergency Overthrust
@@ -7363,11 +7365,22 @@ func _refresh_lac_controls() -> void:
 	if not is_clac:
 		return
 	var emb_n: int = (act.get("lac_embarked", []) as Array).size()
+	var dep_n: int = lac_ops.deployed_count(act) if lac_ops != null else 0
+	var rtb_n: int = lac_ops.recalled_count(act) if lac_ops != null else 0
 	var bmax: int = int(act.get("lac_bays_max", 6))
 	var rate: int = lac_ops.effective_launch_rate(act) if lac_ops != null else 0
 	var can_act: bool = (state == "plan") and rate > 0
+	if lac_doctrine_option != null:
+		var doc_idx: int = LacOpsType.WING_DOCTRINES.find(LacOpsType.wing_doctrine(act))
+		if doc_idx >= 0 and lac_doctrine_option.selected != doc_idx:
+			lac_doctrine_option.select(doc_idx)
+		lac_doctrine_option.disabled = (state != "plan")
 	lac_launch_btn.text = "Launch LACs (%d/%d)" % [mini(emb_n, rate), emb_n]
 	lac_launch_btn.disabled = not can_act or emb_n <= 0
+	if lac_recall_btn != null:
+		var is_recalling: bool = bool(act.get("lac_rtb", false)) or (dep_n > 0 and rtb_n >= dep_n)
+		lac_recall_btn.text = "Cancel RTB (%d)" % rtb_n if is_recalling else ("Recall Wing (%d)" % dep_n if dep_n > 0 else "Recall Wing")
+		lac_recall_btn.disabled = (state != "plan") or dep_n <= 0
 	var cpos := Vector2(act.get("pos", Vector2.ZERO))
 	var rec_r2 := LacOpsType.RECOVERY_RANGE_HEX * LacOpsType.RECOVERY_RANGE_HEX
 	var near_n := 0
@@ -7380,6 +7393,18 @@ func _refresh_lac_controls() -> void:
 	lac_recover_btn.disabled = not can_act or near_n <= 0 or emb_n >= bmax
 
 
+func _on_lac_doctrine_selected(idx: int) -> void:
+	if state != "plan" or lac_ops == null:
+		return
+	var act: Dictionary = _active_friendly()
+	if act.is_empty() or not bool(act.get("clac_carrier", false)):
+		return
+	var doc: String = str(LacOpsType.WING_DOCTRINES[clampi(idx, 0, LacOpsType.WING_DOCTRINES.size() - 1)])
+	lac_ops.set_wing_doctrine(act, doc)
+	_update_status()
+	queue_redraw()
+
+
 func _on_launch_lacs_pressed() -> void:
 	if state != "plan" or lac_ops == null:
 		return
@@ -7390,6 +7415,17 @@ func _on_launch_lacs_pressed() -> void:
 	if n_launched > 0:
 		_update_status()
 		queue_redraw()
+
+
+func _on_recall_lacs_pressed() -> void:
+	if state != "plan" or lac_ops == null:
+		return
+	var act: Dictionary = _active_friendly()
+	if act.is_empty() or not bool(act.get("clac_carrier", false)):
+		return
+	lac_ops.toggle_wing_recall(act)
+	_update_status()
+	queue_redraw()
 
 
 func _on_recover_lacs_pressed() -> void:
