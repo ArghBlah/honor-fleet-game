@@ -2698,7 +2698,6 @@ func apply_tactical_result(enc: Dictionary, result: Dictionary) -> String:
 				tac_surv_ships.append(sd_c)
 				if float(sd_c.get("hull_pct", 100.0)) < 30.0:
 					tac_hero_ships.append(sd_c)
-	var tac_sys_name: String = str(enc_d.get("system_name", "?"))
 	var aar_summary: Dictionary = result.get("aar_summary", {}) as Dictionary
 	var aar_medals: Array = aar_summary.get("medals", []) as Array
 	if not aar_medals.is_empty():
