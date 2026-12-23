@@ -1,3 +1,5 @@
+> **Historical Archive Note:** This file documents the original **Playtest Build 1** prototype. All listed simplifications (momentum/pivots, Early/Middle/Late salvos, firing arcs, 2d10 defenses, C6 damage tables, beams, crews, officers, sensors, stealth) have long since been implemented. See `README.md`, `GEMINI_HANDOFF.md`, and `docs/MASTER_ROADMAP.md` for current **Build 295** status.
+
 # Playtest build 1
 
 Opens straight into a one-on-one fight: your Falcon against an AI Chanson.

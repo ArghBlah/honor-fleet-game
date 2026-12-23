@@ -1,6 +1,6 @@
 # Ship Progression, Campaign Scale & Match Setup Implementation Plan (Builds 236–237)
 
-> **Status:** Approved by owner on 2026-12-20 — **ready for implementation (no code edited yet).**
+> **Status:** **COMPLETED** across **Builds 236–238** (Build 236: foundations, bug fixes & 4X match setup; Build 237: Era I–IV hull gating, BuRes rebalance & AI modernization; Build 238: BuRes pacing balance pass). Retained as design & tuning reference.
 > **Base Build:** 235 (*Honor of the Fleet*, Godot 4.8, commit `fc6f387`).
 > **Origin:** Two-phase read-only design analysis comparing open-roster vs. tech-gated ship classes.
 > **Note vs. backlog:** This owner-approved *"Treaty Fleet & Wartime Modernization"* plan supersedes the earlier backlog wording in `GEMINI_HANDOFF.md` / `PROJECT_NOTES.md` (*"BuRes Tech Tree Overhaul & Early-Era Start"*). Keep the existing 6-field `BuRes` slider UI intact with the improvements below — do **not** replace it with a separate tech-tree matrix screen.
@@ -130,7 +130,7 @@ Pass all three through `_build_galaxy_opts()` (`main_menu_overlay.gd:1349-1354`)
 
 ## 6. Recommended Two-Build Split (Clean & Easy to Playtest)
 
-### Build 236 — Foundations, Bug Fixes & 4X Match Setup
+### Build 236 — Foundations, Bug Fixes & 4X Match Setup *(Completed)*
 1. Fix `scrap_prize_ship` (`emp["credits"]` → `emp["treasury"]`) in `scripts/strategic/buships_system.gd:1182`.
 2. Fix `VICTORY_HEGEMONY_BUDGET` scaling in `scripts/strategic/conquest_system.gd:30,515,527,557` (both the win check and progress meter).
 3. Normalize role labels across `data/ships.tsv`, `buships_system.gd`, `strategic_state.gd`, and `in_system_movement.gd` (including `astra`, `conqueror`, `Apollo CL (Legacy)`).
@@ -139,7 +139,7 @@ Pass all three through `_build_galaxy_opts()` (`main_menu_overlay.gd:1349-1354`)
 6. Fix `buships_panel.gd:442-451` so `requires_clac` (and existing gates) disable `Queue Hull` honestly.
 7. Bump `BUILD_LABEL` → `"236"`, prepend `PROJECT_NOTES.md`, verify with Godot `--headless --check-only`.
 
-### Build 237 — Era I–IV Hull Gating, BuRes Rebalance & AI Modernization
+### Build 237 — Era I–IV Hull Gating, BuRes Rebalance & AI Modernization *(Completed)*
 1. Implement `BuResSystem` flat lab floor, faction `rp_mult`, `campaign_scale` RP mult, `"lucky early 50–99%, guaranteed at 100%"` breakthrough curve, and `hull_unlock_status()`.
 2. Wire `era_tier` / `unlock_gate` into `SHIP_CATALOG`, add canonical `medusa_sdp` & `roland_ddp` blueprints (gated on `Missiles Lv 3`), apply `campaign_scale` build-time multiplier, and grandfather existing saves/designs.
 3. Sync `ship_designer.gd` to `hull_unlock_status()` (keep legacy saved designs buildable/refittable when unlocked; never delete existing ships).

@@ -1,4 +1,4 @@
-# *Honor of the Fleet* — Master Development Roadmap (Builds 268–293)
+# *Honor of the Fleet* — Master Development Roadmap (Current Live Build: Build 295)
 
 *Last Updated: 2026-12-23 (Current Live Build: **Build 295**)*  
 *Canonical References: `docs/HONORVERSE_LORE_BIBLE.md` · `docs/HONORVERSE_CANON_ROADMAP.md`*
@@ -90,7 +90,7 @@
 
 ---
 
-### Wave 2: SITS Tactical Depth, 4X Strategic Polish & Visual/Audio Finish (Builds 284–293)
+### Wave 2 Completed (Builds 284–295)
 
 - **Build 284 — SITS Missile Telemetry, Layered PD Breakdown & Ghost Rider / Apollo Relay Arcs** *(Completed — Build 284)*
   - Live dashed lead-intercept salvo flight paths, time-to-impact (`T-Xs`) intercept reticles, and amber drive burn-out (`BO`) ticks on the tactical map (`salvo_telemetry` toggleable overlay layer).
@@ -126,12 +126,6 @@
   - Generated, processed (`--hard-thresh 12 --soft-thresh 28`), and visually verified 8 new right-facing top-down hulls: `haven/{podnought,clac,lac}.webp`, `andermani/{waller,podnought}.webp`, `grayson/podnought.webp`, `solarian/podnought.webp`, and `pirates/cruiser.webp` (**42** sprites total on disk, up from 34).
   - *Completed in Build 292:* `andermani/lac.webp` (**43** sprites total on disk). *Remaining Wave 2B (image quota reset ~4h48m):* `andermani/clac`, `silesia/{waller,podnought,clac}`, `solarian/{clac,lac}`, `grayson/{clac,lac}`, `pirates/battlecruiser` (9 sprites) + optional `1024px` remaster of the original 26 `512px`/`256px` Manticore/Haven/Station assets.
 
-- **Build 291 (Deferred) — ONI / Espionage & Mesan Shadow-Ops**
-  - Deepen intelligence inside existing Ops/Diplomacy views—recon probes, shipyard/fleet strength fog-of-war, tech espionage, and late-war Mesan destabilization events (especially for the 1921 PD Solarian bookmark).
-
-- **Build 292 (Deferred) — Solarian League & Late-War Endgame**
-  - Full SLN Frontier Fleet escalation arcs, Talbott Cluster annexation crises, and multi-alliance coalition diplomacy for 1919/1921 PD eras.
-
 - **Build 292 — Quick Tactical UI Full-Height List & Larger Fonts, Ambient CIC & War Audio Polish, Drawer Anti-Auto-Close QoL & `andermani/lac` Sprite** *(Completed — Build 292)*
   - Quick Tactical Battle screen: `10` vertically-expanding rows fill 100% height (`30` scenarios = 3 exact full pages) with larger readable fonts (`14pt` list, `14–24pt` dossier, `82×100` portrait) and `CicPagedList.set_pager_font_size()`.
   - `scripts/audio/tactical_audio.gd`: Added seamless 8s looping procedural **Ambient CIC** warship soundscape synced to battle view + 5 new cues (`wedge_roll`, `lac_launch`, `cookoff`, `flag_signal`, `contact_alert`) wired into `playtest.gd`, `lac_ops.gd`, and `vector_vfx.gd`.
@@ -141,7 +135,7 @@
 - **Build 293 — Tactical Drawer Overlap Fix, Static Options Drawer, Dynamic 4-Tier Muted CIC Bridge Chatter Audio & First-Contact Alert** *(Completed — Build 293)*
   - Fixed `MOVE & FORMATION ORDERS` drawer overlapping the right-side `MOVE`/`SENSORS` buttons (guaranteed `14px` clearance left of `card_frame`, deferred layout measurement, raised max width to `680px`).
   - Converted `OPTIONS` into a static, non-movable 5th drawer page (`DISPLAY & AUDIO OPTIONS`) inside `orders_drawer_panel`, keeping `options_frame` hidden.
-  - Added dedicated `chatter_bg_player` in `scripts/audio/tactical_audio.gd` with 12 soft muted radio-bandpass multi-formant CIC murmur clips scaling dynamically across 4 tiers: **Calm** (`9–16s`) → **Missiles Flying** (`3.4–6.2s`) → **Hitting Enemy** (`1.8–3.5s`) → **Friendly Ships Hit** (worried/frantic elevated pitch, `1.1–2.3s`), plus wired `contact_alert` on first enemy warship detection.
+  - Added dedicated `chatter_bg_player` in `scripts/audio/tactical_audio.gd` scaling dynamically across 4 tiers: **Calm** → **Missiles Flying** → **Hitting Enemy** → **Friendly Ships Hit**, plus wired `contact_alert` on first enemy warship detection.
 
 - **Build 294 — AAR Crash Fix, Probe Triangulation Fix, Restored Display & Audio Drawer, Authentic Radio Intercom CIC Chatter & Class-Scaled Fleet Dock** *(Completed — Build 294)*
   - Fixed `BattleAar.evaluate_battle_summary()` `bool(String)` crash via `_is_officer_casualty()` handling `""`/`"wia"`/`"kia"` cleanly.
@@ -155,5 +149,20 @@
   - Added light-speed `DISARM` stand-down broadcasts from surrendering ships (`scripts/combat/strike_ops.gd`, `scripts/combat/sensor_assets_ops.gd`) to their active salvos (all side salvos on fleet surrender / last ship) and staged missile pods (`scripts/combat/pod_ops.gd`).
   - Deactivates salvos and unignited pods safely upon light-speed signal arrival (`scripts/combat/salvo_ops.gd`, `scripts/combat/pod_ops.gd`), and holds battle end briefly (`stand_down_resolve_until` in `scripts/playtest.gd` / `scripts/combat/battle_state.gd`) so final enemy stand-down signals visibly finish resolving.
 
-- **Build 296 (Queued) — Balance & QA Pass (after Deferred Features)**
-  - Full playtest pass across all 4 historical bookmarks (1900–1921 PD), AI defense industry/charter tuning, and save/load regression checks.
+---
+
+## What's Next — Upcoming Development Roadmap (Build 296+)
+
+1. **Complete High-Res `1024px` Ship Sprite Library (Wave 2B + Optional Remaster)**
+   - Generate, process (`tools/process_ship_sprite.py`), and verify the remaining **9** faction×tier sprites (`43 → 52` total for 100% coverage): `andermani/clac`, `silesia/{waller,podnought,clac}`, `solarian/{clac,lac}`, `grayson/{clac,lac}`, and `pirates/battlecruiser`.
+   - *Optional follow-up:* `1024px` remaster of the original 26 lower-res (`512px`/`256px`) Manticore, Haven, Andermani, Silesia, Pirate, Misc, and Station sprites.
+2. **4X Right-Click Menu Cleanup & Admiralty QoL (Critic Fix #3)**
+   - Group secondary fleet right-click commands into clean `Special Ops ▸` and `Fleet Doctrine ▸` sub-menus (pending owner sign-off on exact split) and streamline late-game repetitive admiralty chores.
+3. **ONI / Espionage & Mesan Shadow-Ops** *(formerly Deferred Build 291)*
+   - Deepen intelligence inside existing ONI/Diplomacy views (zero new top-level Bureaus, no scrolling): recon probes & deep-space listening posts, shipyard/fleet strength fog-of-war uncertainty, counter-intel & tech espionage operations, and late-war Mesan Alignment destabilization events (especially for the 1921 PD bookmark).
+4. **Solarian League & Late-War Endgame** *(formerly Deferred Build 292)*
+   - Full SLN Frontier Fleet & OFS escalation arcs, Talbott Cluster annexation crises, and multi-alliance coalition diplomacy for the 1919 PD (*Operation Thunderbolt*) and 1921 PD (*The Solarian Crisis*) eras.
+5. **Tactical Visual & Audio Finishing Touches (Optional Polish)**
+   - Mockup-inspired combat polish (turret-aligned muzzle glow, persistent beam/impact hull burn marks, further CIC radio/SFX volume tuning from live playtesting).
+6. **Full 4X + SITS Balance, Performance & 4-Bookmark QA Pass**
+   - Live playtest tuning across all 4 historical bookmarks (`1900 / 1905 / 1919 / 1921 PD`), AI defense industry & yard-charter balance, save/load regression checks, and large-fleet (`24v24–48v48`) M3 performance verification.

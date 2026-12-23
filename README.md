@@ -1,24 +1,30 @@
-# Honor Fleet Campaign
+# Honor of the Fleet
 
-A personal 2D turn-based naval campaign set in the Honorverse, built with Godot 4.
+A 2D Honorverse grand-strategy (4X WEGO) and SITS 2.0 tactical naval warfare game built with **Godot 4.8** (Forward+ / Metal 4).
 
-## Running it
+## Running It
 
-1. Open Godot 4.7 and choose Import.
-2. Select the project.godot file in this folder.
-3. Press F5 (Run). The first run may take a moment while Godot creates its cache.
+1. Open **Godot 4.8** and choose **Import**.
+2. Select `project.godot` in this folder.
+3. Press **F5** (Run). The first run may take a moment while Godot builds its local cache.
 
-## Folder layout
+## Folder Layout
 
-- project.godot: project settings. Edit through Godot, not by hand.
-- scenes/: scene files (.tscn). main.tscn is the starting scene.
-- scripts/: game code (.gd).
-- data/: game data as tab-separated files. Edit these in Numbers or Excel, then rerun.
+- `scenes/` — Scene files (`.tscn`), including `playtest.tscn` (the main game entry point).
+- `scripts/` — Strictly-typed GDScript 4.8 source (`combat/`, `strategic/`, `ui/`, `audio/`, `scenarios/`, `replay/`).
+- `shaders/` — Forward+/Metal 4 CanvasItem shaders (hull lighting, impeller wedges, sidewall ripples, GPU missiles, explosions, smoke, shockwaves).
+- `data/` — Ship specs, pilot JSONs, and rules data (`ships.tsv`, per-faction JSONs).
+- `assets/` — Installed art and audio (`portraits/` 74, `ships/` 19 hero plates, `ship_sprites/` 43 top-down hulls, `intro/` 4 fleet paintings, `audio/cic_chatter/` 28 VHF radio clips).
+- `tools/` — Offline asset & audit utilities (`process_ship_sprite.py`, `generate_cic_chatter.py`, `ui_audit.gd`).
+- `docs/` — Roadmaps, canon lore bible, design references, and build history archives.
 
-## Data files
+## Key Documentation
 
-- ships.tsv: one row per ship class, transcribed from the summary tables in Jayne's Fighting Ships of the Galaxy (Ship Book 1 and Ship Book 2, 1905 PD). Blank cells are values not printed in the books or classified.
+- **`docs/MASTER_ROADMAP.md`** — Current live build status (**Build 295**) and upcoming development roadmap.
+- **`GEMINI_HANDOFF.md`** — Compact architecture map, asset counts, and project summary.
+- **`AGENTS.md`** — Engineering, GDScript 4.8 strict typing, formatting, and UI rules.
+- **`PROJECT_NOTES.md`** — Living build history and status (top section; older Builds 1–180 live in `docs/BUILD_HISTORY_ARCHIVE.md`).
 
 ## Status
 
-Phase 0 (data and rules transcription). The fleet browser only reads and displays the data. Combat and movement start in Phase 2.
+**Live Build: 295** — Features a full 4X WEGO campaign across 4 historical bookmarks (`1900 / 1905 / 1919 / 1921 PD`), 30 Quick Tactical Battle scenarios, full canon Phases `C1`–`C6`, Forward+/Metal shader VFX & hull breakup physics, ambient CIC & VHF radio intercom chatter, and light-speed missile stand-down on surrender. See `docs/MASTER_ROADMAP.md` for upcoming Wave 2B/endgame milestones.

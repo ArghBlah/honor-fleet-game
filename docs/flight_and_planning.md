@@ -1,3 +1,5 @@
+> **Historical Archive Note:** This file documents early **Playtest Build 6** design notes. All items listed under "Simplifications still in place" and "Next after this" (C6 hit-location damage, per-mount Early/Middle/Late launch timing, firing arcs, full AI planning, continuous defense resolution) have since been implemented (light speed is also now `24 hex/s` per Build 231, and fast-pass speed cap was raised `2.3x` in Build 226). See `GEMINI_HANDOFF.md` and `docs/MASTER_ROADMAP.md` for current **Build 295** status.
+
 # Flight, planning, and long-range salvos (playtest build 6)
 
 Decisions recorded here so we can tune them later. Items marked HOUSE are not in the book.
