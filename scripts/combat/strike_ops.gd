@@ -51,7 +51,62 @@ func _strike_colors(s: Dictionary, reason: String, fleet_order: bool = true) -> 
 	_send_strike_notice(s)
 	if was_flag and fleet_order:
 		_order_fleet_strike(s, side_ships)
+	var include_all_side_salvos: bool = (was_flag and fleet_order) or (not g._any_alive(side_ships))
+	_broadcast_missile_stand_down(s, include_all_side_salvos)
 	g.battle_end_pending = not g._any_alive(g.friendlies) or not g._any_alive(g.hostiles)
+
+
+func _broadcast_missile_stand_down(s: Dictionary, include_all_side: bool) -> void:
+	var src_pos: Vector2 = Vector2(s.get("pos", Vector2.ZERO))
+	var s_id: String = str(s.get("id", ""))
+	var is_host: bool = g._is_hostile(s)
+	var s_name: String = g._shown_name(s) if is_host else str(s.get("name", "Ship"))
+	var side_str: String = "hostile" if is_host else "friendly"
+	var salvo_count: int = 0
+	var soonest_lag: float = INF
+	for m_v in g.missiles:
+		var m: Dictionary = m_v as Dictionary
+		if bool(m.get("dead", false)) or bool(m.get("probe", false)):
+			continue
+		var m_side: String = "hostile" if g._is_hostile_salvo(m) else "friendly"
+		if m_side != side_str:
+			continue
+		var shooter_id: String = str((m.get("shooter", {}) as Dictionary).get("id", ""))
+		if not include_all_side and shooter_id != s_id:
+			continue
+		var lag: float = LightSpeedType.lag_seconds(src_pos.distance_to(Vector2(m["pos"])))
+		var arrive_t: float = g.game_time + lag
+		if m.has("stand_down_t") and arrive_t >= float(m["stand_down_t"]):
+			continue
+		m["stand_down_t"] = arrive_t
+		m["stand_down_from"] = s_name
+		g._add_light_signal(src_pos, "", "", lag, Color(0.55, 0.96, 0.85), "DISARM")
+		var sig: Dictionary = g.light_signals[g.light_signals.size() - 1]
+		sig["salvo"] = str(int(m["id"]))
+		sig["src"] = s_id
+		sig["always_visible"] = true
+		salvo_count += 1
+		soonest_lag = minf(soonest_lag, lag)
+	var pod_count: int = 0
+	if g.pod_ops != null:
+		pod_count = int(g.pod_ops.schedule_pod_stand_down(side_str, s_id, include_all_side, src_pos, g.game_time, s_name))
+	if salvo_count > 0 or pod_count > 0:
+		g.flash.append({"pos": src_pos, "text": "STAND-DOWN SIGNAL", "age": 0.0})
+		g._record_event("missile_stand_down_broadcast", {
+			"ship_id": s_id,
+			"side": side_str,
+			"salvos": salvo_count,
+			"pods": pod_count,
+			"soonest_s": snappedf(soonest_lag if is_finite(soonest_lag) else 0.0, 0.1),
+		})
+		var pod_note: String = ""
+		if pod_count > 0:
+			pod_note = " and %d staged pod%s" % [pod_count, "" if pod_count == 1 else "s"]
+		var eta_note: String = ""
+		if is_finite(soonest_lag):
+			eta_note = " (nearest deactivates in %.1f s)" % soonest_lag
+		g._log("[color=#80f5d8]%s transmits light-speed missile stand-down codes to %d active salvo%s%s%s.[/color]" % [
+			s_name, salvo_count, "" if salvo_count == 1 else "s", pod_note, eta_note])
 
 func _order_fleet_strike(flag: Dictionary, side_ships: Array) -> void:
 	var sent = 0

@@ -84,10 +84,11 @@ func _draw_light_signals(mid_world: Vector2, mid_screen: Vector2, px: float, fon
 					break
 			if not seen_craft:
 				continue
-		# A message to an enemy ship you can't see doesn't give away where that ship is.
-		var dest_ship = g._ship(str(sig["ship"]) if not sig.has("src") else str(sig["src"]))
-		if not dest_ship.is_empty() and g._is_hostile(dest_ship) and not g.contact_manager.is_currently_detected("friendly", str(dest_ship["id"])):
-			continue
+		# A message to an enemy ship you can't see doesn't give away where that ship is (unless explicitly always visible, e.g. surrender disarm).
+		if not bool(sig.get("always_visible", false)):
+			var dest_ship = g._ship(str(sig["ship"]) if not sig.has("src") else str(sig["src"]))
+			if not dest_ship.is_empty() and g._is_hostile(dest_ship) and not g.contact_manager.is_currently_detected("friendly", str(dest_ship["id"])):
+				continue
 		var frac = (g.game_time - float(sig["t0"])) / maxf(0.01, float(sig["t1"]) - float(sig["t0"]))
 		var label = "%s %.1fs" % [sig["label"], maxf(0.0, float(sig["t1"]) - g.game_time)]
 		_draw_signal_dot(Vector2(sig["origin"]), _signal_dest(sig), frac, sig["color"], label, mid_world, mid_screen, px, font, bool(sig.get("faint", false)))

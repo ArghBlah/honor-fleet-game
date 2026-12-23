@@ -141,6 +141,20 @@ func _step_linked_rendezvous(dt: float) -> void:
 			master["mql"] = maxi(1, roundi(mql_weighted / float(total_n)))
 			master["size"] = maxi(1, roundi(size_weighted / float(total_n)))
 			master["powered_seconds_remaining"] = min_endur
+		var all_standing_down: bool = not members.is_empty()
+		var min_sd_t: float = INF
+		var min_sd_from: String = ""
+		for sd_sub in members:
+			if not (sd_sub as Dictionary).has("stand_down_t"):
+				all_standing_down = false
+				break
+			var sdt: float = float((sd_sub as Dictionary)["stand_down_t"])
+			if sdt < min_sd_t:
+				min_sd_t = sdt
+				min_sd_from = str((sd_sub as Dictionary).get("stand_down_from", "surrendering ship"))
+		if all_standing_down and is_finite(min_sd_t):
+			master["stand_down_t"] = min_sd_t
+			master["stand_down_from"] = min_sd_from
 		master["link_merged"] = true
 		master["rv_waiting"] = false
 		master["linked"] = members.size() > 1
@@ -169,6 +183,14 @@ func _step_missiles(dt: float) -> void:
 	var keep: Array = []
 	for m in g.missiles:
 		if bool(m["dead"]):
+			continue
+		if m.has("stand_down_t") and g.game_time >= float(m["stand_down_t"]):
+			m["dead"] = true
+			var m_cnt: int = int(m.get("n", 0))
+			var sd_from: String = str(m.get("stand_down_from", "surrendering ship"))
+			g.flash.append({"pos": Vector2(m["pos"]), "text": "DISARMED", "age": 0.0})
+			g._record_event("missile_deactivated", {"salvo_id": int(m["id"]), "count": m_cnt, "source": sd_from, "side": str(m.get("side", ""))})
+			g._log("[color=#80f5d8]Salvo #%d (%d missile%s) receives %s's stand-down signal and deactivates safely.[/color]" % [int(m["id"]), m_cnt, "" if m_cnt == 1 else "s", sd_from])
 			continue
 		# Sub-salvos still flying to / waiting at a linked-salvo rendezvous are stepped by _step_linked_rendezvous.
 		if int(m.get("link_id", 0)) > 0 and not bool(m.get("link_merged", false)):

@@ -1,6 +1,6 @@
 # *Honor of the Fleet* — Master Development Roadmap (Builds 268–293)
 
-*Last Updated: 2026-12-23 (Current Live Build: **Build 294**)*  
+*Last Updated: 2026-12-23 (Current Live Build: **Build 295**)*  
 *Canonical References: `docs/HONORVERSE_LORE_BIBLE.md` · `docs/HONORVERSE_CANON_ROADMAP.md`*
 
 ### Standing Architecture & Repo Rules
@@ -150,5 +150,10 @@
   - Fixed lower-left `FleetSilhouetteDock` / radar overlap above the bottom `GRP | Replay | Intelligence` bar (`_effective_bottom_bar_h()` + auto-relayout on row changes) and upgraded icons to class-scaled silhouettes (`LAC`, `CLAC`, `SD(P)`, Merchant/Q-Ship, warship log scale `9.5–24.0px` with class tags & impeller ticks).
   - Replaced synthetic formant murmurs with 28 real spoken military VHF radio-intercom CIC clips (`tools/generate_cic_chatter.py`, `assets/audio/cic_chatter/`, direct RIFF/WAVE loader in `TacticalAudio`), strictly muted/stopped while paused (`not sim_running`) and escalating smoothly across `calm` → `active` → `enemy_hit` → `friendly_hit`.
 
-- **Build 295 (Queued) — Balance & QA Pass (after Deferred Features)**
+- **Build 295 — 50% Quieter Point Defense Audio & Light-Speed Missile Stand-Down on Surrender** *(Completed — Build 295)*
+  - Reduced `pd_chatter` base gain by 50% (`0.68` → `0.34`) in `scripts/audio/tactical_audio.gd`.
+  - Added light-speed `DISARM` stand-down broadcasts from surrendering ships (`scripts/combat/strike_ops.gd`, `scripts/combat/sensor_assets_ops.gd`) to their active salvos (all side salvos on fleet surrender / last ship) and staged missile pods (`scripts/combat/pod_ops.gd`).
+  - Deactivates salvos and unignited pods safely upon light-speed signal arrival (`scripts/combat/salvo_ops.gd`, `scripts/combat/pod_ops.gd`), and holds battle end briefly (`stand_down_resolve_until` in `scripts/playtest.gd` / `scripts/combat/battle_state.gd`) so final enemy stand-down signals visibly finish resolving.
+
+- **Build 296 (Queued) — Balance & QA Pass (after Deferred Features)**
   - Full playtest pass across all 4 historical bookmarks (1900–1921 PD), AI defense industry/charter tuning, and save/load regression checks.

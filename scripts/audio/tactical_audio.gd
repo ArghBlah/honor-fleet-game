@@ -91,7 +91,7 @@ const BASE_GAINS := {
 	"missile_ripple": 0.56,
 	"cm_launch": 0.34,
 	"cm_intercept": 0.48,
-	"pd_chatter": 0.68,
+	"pd_chatter": 0.34,
 	"ecm_hum": 0.38,
 	"ew_burst": 0.62,
 	"beam_laser": 0.52,

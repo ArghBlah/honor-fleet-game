@@ -142,6 +142,7 @@ static func reset_host(g: Control) -> void:
 	g.state = "plan"
 	g.banner = ""
 	g.battle_end_pending = false
+	g.stand_down_resolve_until = -1.0
 	g.battle_saved = false
 	g.approach_active = false
 	g.approach_cycles = 0

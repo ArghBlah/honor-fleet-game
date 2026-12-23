@@ -235,7 +235,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "294"
+const BUILD_LABEL := "295"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -480,6 +480,7 @@ var last_click_ship_ms := 0
 var sync_launch_enabled := true
 var status_refresh_accum := 0.0
 var battle_end_pending := false
+var stand_down_resolve_until := -1.0
 var contact_manager = ContactManagerType.new()
 var beam_effects: Array = []
 var explosion_effects: Array = []
@@ -5342,6 +5343,11 @@ func _step(dt: float) -> void:
 		pending_blasts = []
 		for b in blasts:
 			_resolve_blast(b)
+	if stand_down_resolve_until > 0.0:
+		if not _has_pending_missile_stand_downs() or game_time >= stand_down_resolve_until:
+			stand_down_resolve_until = -1.0
+			_end_game()
+		return
 	if cycle_t >= CYCLE_SECONDS:
 		cycle_t = CYCLE_SECONDS
 		_run_queue()
@@ -6477,6 +6483,15 @@ func _drift_lost_salvo(m: Dictionary, dt: float) -> bool:
 	return salvo_ops._drift_lost_salvo(m, dt)
 
 
+func _has_pending_missile_stand_downs() -> bool:
+	for m in missiles:
+		if not bool(m.get("dead", false)) and m.has("stand_down_t") and game_time < float(m["stand_down_t"]) + 0.15:
+			return true
+	if pod_ops != null and pod_ops.has_pending_stand_downs(game_time):
+		return true
+	return false
+
+
 func _finish_cycle() -> void:
 	_log_formation_status()
 	cycle_event_log.finish(_battle_snapshot())
@@ -6515,6 +6530,11 @@ func _finish_cycle() -> void:
 	if scenario_rt != null:
 		scenario_rt.on_cycle_end()
 	if battle_end_pending:
+		if stand_down_resolve_until < 0.0 and _any_alive(friendlies) and not _any_alive(hostiles) and _has_pending_missile_stand_downs():
+			stand_down_resolve_until = game_time + 18.0
+			cycle_t = 0.0
+			_log("[color=#80f5d8]Enemy fleet has surrendered — awaiting light-speed missile stand-down signals...[/color]")
+			return
 		if approach_active:
 			_stop_approach("battle ending", false)
 		_end_game()

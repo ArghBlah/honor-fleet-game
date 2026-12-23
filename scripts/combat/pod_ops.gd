@@ -7,6 +7,7 @@ extends RefCounted
 
 const MissileTypesType = preload("res://scripts/combat/missile_types.gd")
 const MissileControllerType = preload("res://scripts/combat/missile_controller.gd")
+const LightSpeedType = preload("res://scripts/combat/light_speed.gd")
 
 const DEFAULT_MISSILES_PER_POD := 10
 const EJECT_DURATION := 1.6
@@ -554,6 +555,56 @@ func is_pod_detected_by_side(pod: Dictionary, viewer_side: String) -> bool:
 	return false
 
 
+func schedule_pod_stand_down(side: String, ship_id: String, include_all_side: bool, src_pos: Vector2, now_t: float, src_name: String) -> int:
+	for ord_v in queued_pod_rolls:
+		var ord: Dictionary = ord_v as Dictionary
+		if bool(ord.get("fired", false)):
+			continue
+		var ord_sid: String = str(ord.get("ship_id", ""))
+		var ord_ship: Dictionary = _resolve_ship(ord_sid)
+		var ord_side: String = "hostile" if (not ord_ship.is_empty() and g != null and g._is_hostile(ord_ship)) else "friendly"
+		if (include_all_side and ord_side == side) or ord_sid == ship_id:
+			ord["fired"] = true
+	for ig_v in queued_pod_ignitions:
+		var ig_ord: Dictionary = ig_v as Dictionary
+		if bool(ig_ord.get("fired", false)):
+			continue
+		if str(ig_ord.get("side", "friendly")) != side:
+			continue
+		if include_all_side or bool(ig_ord.get("all_fleet", false)):
+			ig_ord["fired"] = true
+			continue
+		var ids: Array = ig_ord.get("ship_ids", [])
+		if ids.has(ship_id) and ids.size() <= 1:
+			ig_ord["fired"] = true
+	var count: int = 0
+	for p_item in active_pods:
+		var pod: Dictionary = p_item as Dictionary
+		if bool(pod.get("dead", false)) or str(pod.get("state", "")) == "spent":
+			continue
+		if str(pod.get("side", "friendly")) != side:
+			continue
+		if not include_all_side and str(pod.get("ship_id", "")) != ship_id:
+			continue
+		var lag: float = LightSpeedType.lag_seconds(src_pos.distance_to(Vector2(pod["pos"])))
+		var arrive_t: float = now_t + lag
+		if not pod.has("stand_down_t") or arrive_t < float(pod["stand_down_t"]):
+			pod["stand_down_t"] = arrive_t
+			pod["stand_down_from"] = src_name
+		count += 1
+	return count
+
+
+func has_pending_stand_downs(now_t: float) -> bool:
+	for p_item in active_pods:
+		var pod: Dictionary = p_item as Dictionary
+		if bool(pod.get("dead", false)) or str(pod.get("state", "")) == "spent":
+			continue
+		if pod.has("stand_down_t") and now_t < float(pod["stand_down_t"]) + 0.1:
+			return true
+	return false
+
+
 func step(dt: float, sim_t: float) -> void:
 	# 1. Execute queued pod rolls whose roll_delay has been reached in the current cycle.
 	var due_time: float = float(g.cycle_t) if g != null else sim_t
@@ -619,6 +670,13 @@ func step(dt: float, sim_t: float) -> void:
 			pod["spent_age"] = float(pod.get("spent_age", 0.0)) + dt
 			if float(pod["spent_age"]) >= SPENT_FADE_S:
 				pod["dead"] = true
+			continue
+
+		if pod.has("stand_down_t") and sim_t >= float(pod["stand_down_t"]):
+			pod["dead"] = true
+			pod["state"] = "spent"
+			if g != null:
+				g.flash.append({"pos": Vector2(pod["pos"]), "text": "POD DISARMED", "age": 0.0})
 			continue
 
 		if pstate == "ejecting":
