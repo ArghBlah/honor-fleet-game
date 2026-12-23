@@ -1594,16 +1594,18 @@ func _build_skirmish_stage(parent: Control) -> void:
 	hdr.add_child(hdr_t)
 	_skirmish_k_lbl = Label.new()
 	_skirmish_k_lbl.text = "SITS 2.0 TACTICAL SIMULATOR"
-	_skirmish_k_lbl.add_theme_font_size_override("font_size", 10)
+	_skirmish_k_lbl.add_theme_font_size_override("font_size", 12)
 	CicThemeType.apply_bold(_skirmish_k_lbl)
 	hdr_t.add_child(_skirmish_k_lbl)
 	_skirmish_h_lbl = Label.new()
 	_skirmish_h_lbl.text = "QUICK TACTICAL BATTLE & SCENARIOS"
-	_skirmish_h_lbl.add_theme_font_size_override("font_size", 16)
+	_skirmish_h_lbl.add_theme_font_size_override("font_size", 20)
 	CicThemeType.apply_bold(_skirmish_h_lbl)
 	hdr_t.add_child(_skirmish_h_lbl)
 	var close_b := Button.new()
 	close_b.text = "← Showcase"
+	close_b.custom_minimum_size = Vector2(126.0, 36.0)
+	close_b.add_theme_font_size_override("font_size", 13)
 	close_b.pressed.connect(func() -> void: open_stage("idle"))
 	hdr.add_child(close_b)
 
@@ -1620,7 +1622,7 @@ func _build_skirmish_stage(parent: Control) -> void:
 	_skirmish_list_card.custom_minimum_size = Vector2(280.0, 0.0)
 	_skirmish_list_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_skirmish_list_card.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_skirmish_list_card.size_flags_stretch_ratio = 0.38
+	_skirmish_list_card.size_flags_stretch_ratio = 0.40
 	body_hb.add_child(_skirmish_list_card)
 
 	var list_v := VBoxContainer.new()
@@ -1632,9 +1634,9 @@ func _build_skirmish_stage(parent: Control) -> void:
 	# Pinned Custom Quick Battle option (always visible regardless of scenario page)
 	_skirmish_custom_btn = Button.new()
 	_skirmish_custom_btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	_skirmish_custom_btn.custom_minimum_size = Vector2(0.0, 44.0)
+	_skirmish_custom_btn.custom_minimum_size = Vector2(0.0, 56.0)
 	_skirmish_custom_btn.text = "★  CUSTOM QUICK BATTLE\n     Choose ships on both sides & deploy"
-	_skirmish_custom_btn.add_theme_font_size_override("font_size", 11)
+	_skirmish_custom_btn.add_theme_font_size_override("font_size", 14)
 	CicThemeType.apply_bold(_skirmish_custom_btn)
 	_skirmish_custom_btn.pressed.connect(func() -> void: _select_skirmish(-1))
 	list_v.add_child(_skirmish_custom_btn)
@@ -1648,11 +1650,12 @@ func _build_skirmish_stage(parent: Control) -> void:
 	_skirmish_list_hdr_lbl = Label.new()
 	_skirmish_list_hdr_lbl.text = "SCENARIOS"
 	_skirmish_list_hdr_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_skirmish_list_hdr_lbl.add_theme_font_size_override("font_size", 10)
+	_skirmish_list_hdr_lbl.add_theme_font_size_override("font_size", 13)
 	CicThemeType.apply_bold(_skirmish_list_hdr_lbl)
 	list_hdr.add_child(_skirmish_list_hdr_lbl)
 
-	_skirmish_paged_list = CicPagedListType.new(11, 1, 4)
+	_skirmish_paged_list = CicPagedListType.new(10, 1, 6)
+	_skirmish_paged_list.set_pager_font_size(13)
 	_skirmish_paged_list.attach_pager_to(list_hdr)
 	list_v.add_child(_skirmish_paged_list)
 
@@ -1661,21 +1664,21 @@ func _build_skirmish_stage(parent: Control) -> void:
 	_skirmish_brief_card.bracket_length = 7.0
 	_skirmish_brief_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_skirmish_brief_card.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_skirmish_brief_card.size_flags_stretch_ratio = 0.62
+	_skirmish_brief_card.size_flags_stretch_ratio = 0.60
 	body_hb.add_child(_skirmish_brief_card)
 
 	var dos_v := VBoxContainer.new()
 	dos_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	dos_v.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	dos_v.add_theme_constant_override("separation", 10)
+	dos_v.add_theme_constant_override("separation", 12)
 	_skirmish_brief_card.add_child(dos_v)
 
 	# Top Dossier Header: Flag Officer Portrait + Meta Badges + Title + Objective
 	var top_row := HBoxContainer.new()
-	top_row.add_theme_constant_override("separation", 12)
+	top_row.add_theme_constant_override("separation", 14)
 	dos_v.add_child(top_row)
 
-	var sp_frame := _make_portrait_frame(64.0, 78.0)
+	var sp_frame := _make_portrait_frame(82.0, 100.0)
 	_skirmish_portrait_rect = sp_frame["rect"] as TextureRect
 	_skirmish_portrait_tag = sp_frame["tag"] as Label
 	top_row.add_child(sp_frame["panel"] as Control)
@@ -1683,24 +1686,24 @@ func _build_skirmish_stage(parent: Control) -> void:
 	var title_v := VBoxContainer.new()
 	title_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	title_v.alignment = BoxContainer.ALIGNMENT_CENTER
-	title_v.add_theme_constant_override("separation", 3)
+	title_v.add_theme_constant_override("separation", 4)
 	top_row.add_child(title_v)
 
 	_skirmish_brief_meta = Label.new()
-	_skirmish_brief_meta.add_theme_font_size_override("font_size", 10)
+	_skirmish_brief_meta.add_theme_font_size_override("font_size", 12)
 	CicThemeType.apply_bold(_skirmish_brief_meta)
 	title_v.add_child(_skirmish_brief_meta)
 
 	_skirmish_brief_title = Label.new()
 	_skirmish_brief_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_skirmish_brief_title.add_theme_font_size_override("font_size", 18)
+	_skirmish_brief_title.add_theme_font_size_override("font_size", 24)
 	_skirmish_brief_title.add_theme_color_override("font_color", Color(0.97, 0.98, 1.0))
 	CicThemeType.apply_bold(_skirmish_brief_title)
 	title_v.add_child(_skirmish_brief_title)
 
 	_skirmish_obj_lbl = Label.new()
 	_skirmish_obj_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_skirmish_obj_lbl.add_theme_font_size_override("font_size", 11)
+	_skirmish_obj_lbl.add_theme_font_size_override("font_size", 14)
 	CicThemeType.apply_bold(_skirmish_obj_lbl)
 	title_v.add_child(_skirmish_obj_lbl)
 
@@ -1708,18 +1711,18 @@ func _build_skirmish_stage(parent: Control) -> void:
 
 	# Situation Briefing (Description)
 	var desc_v := VBoxContainer.new()
-	desc_v.add_theme_constant_override("separation", 3)
+	desc_v.add_theme_constant_override("separation", 4)
 	dos_v.add_child(desc_v)
 
 	_skirmish_desc_hdr = Label.new()
 	_skirmish_desc_hdr.text = "SITUATION BRIEFING"
-	_skirmish_desc_hdr.add_theme_font_size_override("font_size", 10)
+	_skirmish_desc_hdr.add_theme_font_size_override("font_size", 12)
 	CicThemeType.apply_bold(_skirmish_desc_hdr)
 	desc_v.add_child(_skirmish_desc_hdr)
 
 	_skirmish_brief_desc = Label.new()
 	_skirmish_brief_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_skirmish_brief_desc.add_theme_font_size_override("font_size", 12)
+	_skirmish_brief_desc.add_theme_font_size_override("font_size", 16)
 	_skirmish_brief_desc.add_theme_color_override("font_color", Color(0.84, 0.90, 0.96))
 	desc_v.add_child(_skirmish_brief_desc)
 
@@ -1729,58 +1732,58 @@ func _build_skirmish_stage(parent: Control) -> void:
 	forces_row.add_theme_constant_override("separation", 10)
 	dos_v.add_child(forces_row)
 
-	_skirmish_friendly_card = MilspecPanelType.new(true, false, 10.0, 8.0)
+	_skirmish_friendly_card = MilspecPanelType.new(true, false, 12.0, 10.0)
 	_skirmish_friendly_card.bracket_length = 4.0
 	_skirmish_friendly_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	forces_row.add_child(_skirmish_friendly_card)
 	var fv := VBoxContainer.new()
-	fv.add_theme_constant_override("separation", 4)
+	fv.add_theme_constant_override("separation", 5)
 	_skirmish_friendly_card.add_child(fv)
 	_skirmish_friendly_hdr = Label.new()
 	_skirmish_friendly_hdr.text = "FRIENDLY TASK FORCE"
-	_skirmish_friendly_hdr.add_theme_font_size_override("font_size", 10)
+	_skirmish_friendly_hdr.add_theme_font_size_override("font_size", 12)
 	CicThemeType.apply_bold(_skirmish_friendly_hdr)
 	fv.add_child(_skirmish_friendly_hdr)
 	_skirmish_friendly_lbl = Label.new()
 	_skirmish_friendly_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_skirmish_friendly_lbl.add_theme_font_size_override("font_size", 11)
+	_skirmish_friendly_lbl.add_theme_font_size_override("font_size", 14)
 	_skirmish_friendly_lbl.add_theme_color_override("font_color", Color(0.88, 0.94, 1.0))
 	fv.add_child(_skirmish_friendly_lbl)
 
-	_skirmish_hostile_card = MilspecPanelType.new(true, false, 10.0, 8.0)
+	_skirmish_hostile_card = MilspecPanelType.new(true, false, 12.0, 10.0)
 	_skirmish_hostile_card.bracket_length = 4.0
 	_skirmish_hostile_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	forces_row.add_child(_skirmish_hostile_card)
 	var hv := VBoxContainer.new()
-	hv.add_theme_constant_override("separation", 4)
+	hv.add_theme_constant_override("separation", 5)
 	_skirmish_hostile_card.add_child(hv)
 	_skirmish_hostile_hdr = Label.new()
 	_skirmish_hostile_hdr.text = "HOSTILE CONTACTS"
-	_skirmish_hostile_hdr.add_theme_font_size_override("font_size", 10)
+	_skirmish_hostile_hdr.add_theme_font_size_override("font_size", 12)
 	CicThemeType.apply_bold(_skirmish_hostile_hdr)
 	hv.add_child(_skirmish_hostile_hdr)
 	_skirmish_hostile_lbl = Label.new()
 	_skirmish_hostile_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_skirmish_hostile_lbl.add_theme_font_size_override("font_size", 11)
+	_skirmish_hostile_lbl.add_theme_font_size_override("font_size", 14)
 	_skirmish_hostile_lbl.add_theme_color_override("font_color", Color(0.95, 0.86, 0.86))
 	hv.add_child(_skirmish_hostile_lbl)
 
 	# Battlespace & Map Features
-	_skirmish_map_card = MilspecPanelType.new(true, false, 10.0, 8.0)
+	_skirmish_map_card = MilspecPanelType.new(true, false, 12.0, 10.0)
 	_skirmish_map_card.bracket_length = 4.0
 	_skirmish_map_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	dos_v.add_child(_skirmish_map_card)
 	var mv := VBoxContainer.new()
-	mv.add_theme_constant_override("separation", 4)
+	mv.add_theme_constant_override("separation", 5)
 	_skirmish_map_card.add_child(mv)
 	_skirmish_map_hdr = Label.new()
 	_skirmish_map_hdr.text = "BATTLESPACE & MAP FEATURES"
-	_skirmish_map_hdr.add_theme_font_size_override("font_size", 10)
+	_skirmish_map_hdr.add_theme_font_size_override("font_size", 12)
 	CicThemeType.apply_bold(_skirmish_map_hdr)
 	mv.add_child(_skirmish_map_hdr)
 	_skirmish_map_lbl = Label.new()
 	_skirmish_map_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_skirmish_map_lbl.add_theme_font_size_override("font_size", 11)
+	_skirmish_map_lbl.add_theme_font_size_override("font_size", 14)
 	_skirmish_map_lbl.add_theme_color_override("font_color", Color(0.80, 0.88, 0.96))
 	mv.add_child(_skirmish_map_lbl)
 
@@ -1796,16 +1799,16 @@ func _build_skirmish_stage(parent: Control) -> void:
 
 	_skirmish_customize_btn = Button.new()
 	_skirmish_customize_btn.text = "Customize Ships…"
-	_skirmish_customize_btn.custom_minimum_size = Vector2(158.0, 38.0)
-	_skirmish_customize_btn.add_theme_font_size_override("font_size", 11)
+	_skirmish_customize_btn.custom_minimum_size = Vector2(185.0, 44.0)
+	_skirmish_customize_btn.add_theme_font_size_override("font_size", 14)
 	CicThemeType.apply_bold(_skirmish_customize_btn)
 	_skirmish_customize_btn.pressed.connect(_on_skirmish_customize_pressed)
 	act_row.add_child(_skirmish_customize_btn)
 
 	_deploy_skirmish_btn = Button.new()
 	_deploy_skirmish_btn.text = "Deploy Scenario →"
-	_deploy_skirmish_btn.custom_minimum_size = Vector2(215.0, 38.0)
-	_deploy_skirmish_btn.add_theme_font_size_override("font_size", 12)
+	_deploy_skirmish_btn.custom_minimum_size = Vector2(235.0, 44.0)
+	_deploy_skirmish_btn.add_theme_font_size_override("font_size", 15)
 	CicThemeType.apply_bold(_deploy_skirmish_btn)
 	_deploy_skirmish_btn.pressed.connect(_on_skirmish_deploy_pressed)
 	act_row.add_child(_deploy_skirmish_btn)
@@ -1832,9 +1835,10 @@ func _reload_skirmish_scenarios() -> void:
 		var btn := Button.new()
 		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		btn.clip_text = true
-		btn.custom_minimum_size = Vector2(0.0, 36.0)
+		btn.custom_minimum_size = Vector2(0.0, 44.0)
 		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		btn.add_theme_font_size_override("font_size", 11)
+		btn.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		btn.add_theme_font_size_override("font_size", 14)
 		var s_name: String = str(sc.get("name", "Scenario"))
 		btn.text = "%s · %s\n      %d vs %d ships" % [prefix_tag, s_name, f_arr.size(), h_arr.size()]
 		btn.tooltip_text = s_name

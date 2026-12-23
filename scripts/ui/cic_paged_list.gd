@@ -88,6 +88,19 @@ func attach_pager_to(header_hb: HBoxContainer) -> void:
 	_external_pager = true
 
 
+func set_pager_font_size(sz: int) -> void:
+	var btn_sz := Vector2(30.0, 28.0) if sz >= 13 else Vector2(24.0, 22.0)
+	if _prev_btn != null:
+		_prev_btn.add_theme_font_size_override("font_size", sz)
+		_prev_btn.custom_minimum_size = btn_sz
+	if _next_btn != null:
+		_next_btn.add_theme_font_size_override("font_size", sz)
+		_next_btn.custom_minimum_size = btn_sz
+	if _page_lbl != null:
+		_page_lbl.add_theme_font_size_override("font_size", sz)
+		_page_lbl.custom_minimum_size = Vector2(46.0 if sz >= 13 else 36.0, 0.0)
+
+
 func reset_page() -> void:
 	page_idx = 0
 	sync_pages()

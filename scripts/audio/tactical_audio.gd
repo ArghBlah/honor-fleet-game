@@ -36,6 +36,11 @@ const SOUND_KINDS := [
 	"comms_combat",
 	"comms_warning",
 	"comms_critical",
+	"wedge_roll",
+	"lac_launch",
+	"cookoff",
+	"flag_signal",
+	"contact_alert",
 ]
 
 const STATION_PITCH := {
@@ -73,6 +78,11 @@ const COOLDOWNS_MS := {
 	"comms_combat": 460,
 	"comms_warning": 340,
 	"comms_critical": 260,
+	"wedge_roll": 160,
+	"lac_launch": 110,
+	"cookoff": 100,
+	"flag_signal": 220,
+	"contact_alert": 600,
 }
 
 # Base gain (linear 0..1) per sound kind so capital beams & explosions feel weighty without drowning UI cues.
@@ -101,6 +111,11 @@ const BASE_GAINS := {
 	"comms_combat": 0.34,
 	"comms_warning": 0.48,
 	"comms_critical": 0.64,
+	"wedge_roll": 0.44,
+	"lac_launch": 0.50,
+	"cookoff": 0.58,
+	"flag_signal": 0.42,
+	"contact_alert": 0.46,
 }
 
 # Priority tiers for voice stealing: high (3) explosions/breakups are never cut off by low (1) PD/CM bursts.
@@ -129,6 +144,11 @@ const PRIORITIES := {
 	"ui_click": 0,
 	"comms_chirp": 0,
 	"comms_order": 0,
+	"wedge_roll": 1,
+	"lac_launch": 2,
+	"cookoff": 2,
+	"flag_signal": 2,
+	"contact_alert": 2,
 }
 
 var g: Control
@@ -137,6 +157,9 @@ var master_volume := 0.85
 var streams: Dictionary = {}
 var _voice_cache: Dictionary = {}
 var players: Array = []
+var ambient_player: AudioStreamPlayer = null
+var _ambient_stream: AudioStreamWAV = null
+var _ambient_active: bool = false
 var voice_priority := PackedInt32Array()
 var voice_started_ms := PackedInt64Array()
 var last_played_ms: Dictionary = {}
@@ -168,20 +191,45 @@ func setup() -> void:
 			players.append(p)
 			voice_priority[i] = 0
 			voice_started_ms[i] = 0
+	if ambient_player == null:
+		_ambient_stream = synth_ambient_cic()
+		ambient_player = AudioStreamPlayer.new()
+		ambient_player.name = "CicAmbientPlayer"
+		ambient_player.stream = _ambient_stream
+		g.add_child(ambient_player)
+
+
+func sync_ambient(in_battle: bool) -> void:
+	_ambient_active = in_battle
+	if ambient_player == null:
+		return
+	var should_play: bool = enabled and master_volume > 0.005 and in_battle and not (g != null and bool(g.replay_mode))
+	if should_play:
+		ambient_player.volume_db = linear_to_db(clampf(0.15 * master_volume, 0.005, 0.25))
+		if not ambient_player.playing:
+			ambient_player.play()
+	elif ambient_player.playing:
+		ambient_player.stop()
 
 
 func set_enabled(on: bool) -> void:
 	enabled = on
 	if not on:
 		stop_all()
+	else:
+		sync_ambient(_ambient_active)
 
 
 func set_master_volume(v: float) -> void:
 	var clean_v: float = v if is_finite(v) else 0.85
 	master_volume = clampf(clean_v, 0.0, 1.0)
+	if ambient_player != null and ambient_player.playing:
+		ambient_player.volume_db = linear_to_db(clampf(0.15 * master_volume, 0.005, 0.25))
 
 
 func stop_all() -> void:
+	if ambient_player != null and ambient_player.playing:
+		ambient_player.stop()
 	for i in range(players.size()):
 		var p = players[i]
 		if p != null and p.playing:
@@ -379,6 +427,11 @@ static func synth_clip(kind: String) -> AudioStreamWAV:
 		"comms_combat": dur = 0.14
 		"comms_warning": dur = 0.24
 		"comms_critical": dur = 0.40
+		"wedge_roll": dur = 0.42
+		"lac_launch": dur = 0.32
+		"cookoff": dur = 0.48
+		"flag_signal": dur = 0.36
+		"contact_alert": dur = 0.38
 	var total := maxi(128, int(round(dur * float(MIX_RATE))))
 	var buf := PackedFloat32Array()
 	buf.resize(total)
@@ -862,6 +915,63 @@ static func synth_clip(kind: String) -> AudioStreamWAV:
 				var fade_tail := minf(1.0, (1.0 - u) / 0.14)
 				val = tanh((sv1_band * rip_env * 1.55 + rip_pop + sub_roar) * fade_tail * 1.18)
 
+			"wedge_roll":
+				# 0.42s: Deep gravitic harmonic sweep + resonant hull-turn air whoosh.
+				var wf: float = lerpf(72.0, 118.0, sin(u * PI))
+				ph1 += TAU * wf * inv_sr
+				ph2 += TAU * (wf * 1.503) * inv_sr
+				var sv_f := clampf(TAU * lerpf(240.0, 620.0, sin(u * PI)) * inv_sr, 0.02, 0.60)
+				sv1_low += sv_f * sv1_band
+				var sv_h := pink - sv1_low - 0.55 * sv1_band
+				sv1_band += sv_f * sv_h
+				var w_env: float = sin(u * PI)
+				val = tanh((sin(ph1) * 0.65 + sin(ph2) * 0.35 + sv1_low * 0.72) * w_env * 1.32)
+
+			"lac_launch":
+				# 0.32s: Electromagnetic catapult rail snap + rising strike-craft turbine whine.
+				var tf: float = lerpf(280.0, 960.0, pow(u, 0.72))
+				ph1 += TAU * tf * inv_sr
+				ph2 += TAU * (tf * 2.02) * inv_sr
+				var snap_e: float = exp(-t * 48.0)
+				var whine_e: float = minf(1.0, t / 0.02) * pow(maxf(0.0, 1.0 - u), 1.15)
+				val = tanh((wn * snap_e * 0.85 + (sin(ph1) * 0.55 + sin(ph2) * 0.25) * whine_e) * 1.28)
+
+			"cookoff":
+				# 0.48s: Secondary magazine thump + crackling metallic bulkhead debris.
+				var sub_f: float = lerpf(96.0, 34.0, pow(u, 0.65))
+				ph1 += TAU * sub_f * inv_sr
+				var thump: float = sin(ph1) * exp(-t * 8.5) * 0.95
+				var sv_f := clampf(TAU * lerpf(2400.0, 900.0, u) * inv_sr, 0.04, 0.80)
+				sv1_low += sv_f * sv1_band
+				var sv_h := (wn * 0.9 + pink * 0.4) - sv1_low - 0.45 * sv1_band
+				sv1_band += sv_f * sv_h
+				var crack: float = sv1_band * exp(-t * 5.8) * (0.55 + 0.45 * sin(t * 95.0))
+				val = tanh((thump + crack * 0.92) * 1.25)
+
+			"flag_signal":
+				# 0.36s: Crisp 2-tone naval FTL command broadcast chime (660 Hz -> 990 Hz).
+				var s_tone: float = 0.0
+				if t < 0.16:
+					var e1: float = minf(1.0, t / 0.008) * exp(-t * 14.0)
+					s_tone = (sin(TAU * 660.0 * t) * 0.72 + sin(TAU * 1320.0 * t) * 0.22) * e1
+				else:
+					var t2: float = t - 0.14
+					var e2: float = minf(1.0, t2 / 0.008) * exp(-t2 * 10.5)
+					s_tone = (sin(TAU * 990.0 * t2) * 0.72 + sin(TAU * 1980.0 * t2) * 0.18) * e2
+				val = tanh(s_tone * 1.18)
+
+			"contact_alert":
+				# 0.38s: Tasteful CIC double sonar ping (1180 Hz + 1480 Hz).
+				var ping_v: float = 0.0
+				if t < 0.17:
+					var pe1: float = minf(1.0, t / 0.005) * exp(-t * 18.0)
+					ping_v = sin(TAU * 1180.0 * t) * pe1
+				else:
+					var tp2: float = t - 0.15
+					var pe2: float = minf(1.0, tp2 / 0.005) * exp(-tp2 * 14.0)
+					ping_v = sin(TAU * 1480.0 * tp2) * pe2
+				val = tanh(ping_v * 1.15)
+
 		buf[i] = val
 
 	# Subtle early-reflection comb delay for acoustic weight on capital weapons, hull impacts, explosions & bulkheads.
@@ -882,6 +992,10 @@ static func synth_clip(kind: String) -> AudioStreamWAV:
 			_apply_early_reflections(buf, 20.0, 0.20, 41.0, 0.12)
 		"comms_critical":
 			_apply_early_reflections(buf, 14.0, 0.18, 29.0, 0.10)
+		"cookoff":
+			_apply_early_reflections(buf, 15.0, 0.22, 33.0, 0.12)
+		"flag_signal", "contact_alert":
+			_apply_early_reflections(buf, 26.0, 0.16, 52.0, 0.09)
 
 	# Peak-normalize cleanly to 0.84 so every clip hits hard without digital clipping.
 	var peak := 0.001
@@ -898,5 +1012,60 @@ static func synth_clip(kind: String) -> AudioStreamWAV:
 	wav.mix_rate = MIX_RATE
 	wav.stereo = false
 	wav.loop_mode = AudioStreamWAV.LOOP_DISABLED
+	wav.data = pcm
+	return wav
+
+
+# Seamless 8.0-second ambient CIC warship bed (exact integer-cycle harmonics + crossfaded lowpassed noise).
+static func synth_ambient_cic() -> AudioStreamWAV:
+	var dur: float = 8.0
+	var total: int = int(round(dur * float(MIX_RATE)))
+	var buf := PackedFloat32Array()
+	buf.resize(total)
+	var s_rng := RandomNumberGenerator.new()
+	s_rng.seed = 0xC1C8A07
+	var inv_sr: float = 1.0 / float(MIX_RATE)
+	var lp: float = 0.0
+	var pk0: float = 0.0
+	var pk1: float = 0.0
+	var pk2: float = 0.0
+	var alpha_lp: float = clampf(TAU * 210.0 * inv_sr, 0.005, 0.25)
+	for i in range(total):
+		var t: float = float(i) * inv_sr
+		var wn: float = s_rng.randf_range(-1.0, 1.0)
+		pk0 = 0.997 * pk0 + wn * 0.029
+		pk1 = 0.985 * pk1 + wn * 0.032
+		pk2 = 0.950 * pk2 + wn * 0.048
+		var pink: float = pk0 + pk1 + pk2 + wn * 0.02
+		lp += alpha_lp * (pink - lp)
+		# Integer cycles over 8.0s (440, 660, 880, 1760, 2640 cycles) -> zero loop seam click
+		var hum: float = sin(TAU * 55.0 * t) * 0.42 + sin(TAU * 82.5 * t) * 0.22 + sin(TAU * 110.0 * t) * 0.14
+		var holo: float = (sin(TAU * 220.0 * t) * 0.045 + sin(TAU * 330.0 * t) * 0.028) * (0.72 + 0.28 * sin(TAU * 0.25 * t))
+		var vent_lfo: float = 0.78 + 0.22 * sin(TAU * 0.125 * t)
+		buf[i] = hum * 0.55 + lp * 1.45 * vent_lfo + holo
+	# Crossfade tail 0.25s into head 0.25s so noise wraps seamlessly without any pop
+	var xf: int = int(round(0.25 * float(MIX_RATE)))
+	for j in range(xf):
+		var frac: float = float(j) / float(xf)
+		var tail_i: int = total - xf + j
+		var blended: float = buf[tail_i] * (1.0 - frac) + buf[j] * frac
+		buf[j] = blended
+		buf[tail_i] = blended
+	var peak: float = 0.001
+	for s in buf:
+		peak = maxf(peak, absf(s))
+	var norm: float = 0.78 / peak
+	var pcm := PackedByteArray()
+	pcm.resize(total * 2)
+	for i in range(total):
+		var sample_i: int = clampi(int(round(buf[i] * norm * 32767.0)), -32767, 32767)
+		pcm.encode_s16(i * 2, sample_i)
+	var wav := AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = MIX_RATE
+	wav.stereo = false
+	wav.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	wav.loop_begin = 0
+	wav.loop_end = total
 	wav.data = pcm
 	return wav

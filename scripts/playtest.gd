@@ -235,7 +235,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "291"
+const BUILD_LABEL := "292"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -4084,6 +4084,9 @@ func _step_timed_effects(arr: Array, dt: float, max_age: float = -1.0) -> bool:
 
 func _process(delta: float) -> void:
 	var overlay_blocks_tac: bool = (main_menu_ui != null and main_menu_ui.visible) or (strategic_ui != null and strategic_ui.visible)
+	if tactical_audio != null:
+		var in_tac_audio: bool = (not overlay_blocks_tac) and (not replay_mode) and state != "edit_scenario" and not PauseMenuOverlayType.is_open() and not SettingsOverlayType.is_open()
+		tactical_audio.sync_ambient(in_tac_audio)
 	if tactical_header != null:
 		tactical_header.visible = not overlay_blocks_tac
 	if overlay_blocks_tac and estimate_strip != null:
@@ -6086,6 +6089,8 @@ func _order_wedge(s: Dictionary, side: String) -> void:
 	var helm := _grade(s, "HELM")
 	var helm_note := "" if helm == "AVG" else " (%s helm)" % GRADE_NAMES.get(helm, helm)
 	_log("%s rolls to put its wedge %s; %.1f s%s." % [_shown_name(s), where, float(s["wedge_roll_left"]), helm_note])
+	if tactical_audio != null:
+		tactical_audio.play("wedge_roll", Vector2(s["pos"]), 0.90)
 	_record_event("wedge_order", {"ship_id": str(s["id"]), "side": side})
 
 
@@ -6195,6 +6200,8 @@ func _assign_consort_screen(consort_id: String) -> void:
 # Build 280: Dispatch a coordinated SITS Flagship Signal across the selected group or entire friendly fleet.
 func _issue_flagship_signal(signal_id: String) -> void:
 	if FlagshipSignalsType.execute_signal(self, signal_id):
+		if tactical_audio != null:
+			tactical_audio.play("flag_signal", null, 1.0)
 		_update_status()
 		queue_redraw()
 

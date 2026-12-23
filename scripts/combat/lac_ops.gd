@@ -309,6 +309,8 @@ func launch_squadrons(carrier: Dictionary, count: int = 0) -> int:
 	if launched > 0:
 		var side_s := str(carrier.get("side", "friendly"))
 		if side_s == "friendly" or bool(g._detected_ship(carrier)):
+			if g.tactical_audio != null:
+				g.tactical_audio.play("lac_launch", Vector2(carrier["pos"]), clampf(0.85 + float(launched) * 0.08, 0.85, 1.25))
 			g._log("[color=#55f0a8]%s launches %d LAC squadron%s on %s (%d embarked remaining).[/color]" % [
 				str(g._shown_name(carrier)), launched, "" if launched == 1 else "s", doctrine_label(doc), emb.size()])
 	return launched

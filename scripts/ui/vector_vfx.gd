@@ -640,7 +640,7 @@ func step(delta: float, sim_running: bool) -> void:
 			var aep: Vector2 = Vector2(ae.get("pos", Vector2.ZERO))
 			add_warp_impulse(aep, 14.0, 18.0, Color(1.0, 0.55, 0.2))
 			if g != null and g.tactical_audio != null:
-				g.tactical_audio.play("hull_impact", aep, 0.72)
+				g.tactical_audio.play("cookoff", aep, 0.85)
 			for _ak in range(8):
 				var aa: float = vfx_rng.randf_range(0.0, TAU)
 				_add_ember(aep, Vector2.from_angle(aa) * vfx_rng.randf_range(0.55, 2.2), Color(2.8, 1.4, 0.3), vfx_rng.randf_range(0.55, 1.35))

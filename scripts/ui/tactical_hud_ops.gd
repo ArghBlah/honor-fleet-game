@@ -2172,10 +2172,8 @@ func _wire_command_drawers_and_slim_bar(panel: VBoxContainer, old_row: Control, 
 		(g.options_tab_btns[2] as Button).text = "Display & Audio"
 	_select_options_tab(2)
 
-	# Auto-close drawer immediately after an order is queued (Build 269: keep Weapons/Missiles drawer open on Fire until dismissed)
-	for q_btn in [g.pod_roll_btn, g.pod_ignite_btn, g.lac_launch_btn, g.lac_recall_btn, g.lac_recover_btn, g.cm_btn, g.maneuver_btn, g.ping_btn, g.probe_btn, g.pulse_btn, g.hack_btn, g.sat_btn, g.mine_btn, g.sweep_mine_btn, g.silent_btn, g.unmask_qship_btn]:
-		if q_btn != null:
-			q_btn.pressed.connect(close_orders_drawer)
+	# Build 292 (Critic Fix #4): Keep ORDERS drawers open while chaining multi-ship/multi-step orders.
+	# Drawers close cleanly on Esc, clicking the tab/close button, or pressing Commit / To Contact.
 
 	# Slim permanent bottom utility row (GRP + Replay + Intelligence + Intel Arc + T+time) right above the WEGO Timeline Deck
 	var util_row := HBoxContainer.new()
