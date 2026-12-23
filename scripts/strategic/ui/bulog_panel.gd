@@ -5,6 +5,7 @@ extends VBoxContainer
 const StrategicStateType = preload("res://scripts/strategic/strategic_state.gd")
 const BuLogType = preload("res://scripts/strategic/bulog_system.gd")
 const LogisticsConvoysType = preload("res://scripts/strategic/logistics_convoys.gd")
+const ConvoyWarfareType = preload("res://scripts/strategic/convoy_warfare.gd")
 const MissileTypesType = preload("res://scripts/combat/missile_types.gd")
 const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
 const CicPagedListType = preload("res://scripts/ui/cic_paged_list.gd")
@@ -14,11 +15,12 @@ const CicThemeType = preload("res://scripts/ui/cic_theme.gd")
 signal changed(msg: String)
 
 var state: StrategicStateType
-var active_mode := "production" # "production" | "convoys"
+var active_mode := "production" # "production" | "convoys" | "warfare"
 var updating_ui := false
 
 var mode_prod_btn: Button
 var mode_conv_btn: Button
+var mode_warfare_btn: Button
 var summary_pills_box: HBoxContainer
 var stocks_lbl: Label
 var buy_msl_btn: Button
@@ -47,6 +49,16 @@ var dispatch_btn: Button
 var convoy_pager: CicPagedListType
 var active_convoys_box: VBoxContainer
 var civ_summary_lbl: Label
+
+# Mode 3 (Build 287): Convoy Warfare, Raider Pressure & Q-Ship Ambush Patrols
+var warfare_root: VBoxContainer
+var warfare_pressure_lbl: Label
+var qship_pager: CicPagedListType
+var qship_list_box: VBoxContainer
+var lane_pager: CicPagedListType
+var lane_list_box: VBoxContainer
+var report_pager: CicPagedListType
+var report_list_box: VBoxContainer
 
 var _origin_ids: Array = []
 var _dest_specs: Array = [] # [{"kind": "fleet"|"sys", "id": String}]
@@ -100,6 +112,16 @@ func _build_ui() -> void:
 			refresh(state)
 	)
 	mode_row.add_child(mode_conv_btn)
+	mode_warfare_btn = Button.new()
+	mode_warfare_btn.text = "Convoy Warfare & Q-Ships"
+	mode_warfare_btn.tooltip_text = "Monitor active freighter lanes, Silesian/Havenite commerce-raider pressure, interception reports, and automated Q-Ship Ambush Patrols."
+	mode_warfare_btn.pressed.connect(func() -> void:
+		active_mode = "warfare"
+		_sync_mode_visibility()
+		if state != null:
+			refresh(state)
+	)
+	mode_row.add_child(mode_warfare_btn)
 
 	summary_pills_box = HBoxContainer.new()
 	summary_pills_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -339,6 +361,105 @@ func _build_ui() -> void:
 	CicThemeType.apply_bold(civ_summary_lbl)
 	civ_panel.add_child(civ_summary_lbl)
 
+	# --- MODE 3 (Build 287): CONVOY WARFARE, RAIDER PRESSURE & Q-SHIP AMBUSH PATROLS ---
+	warfare_root = VBoxContainer.new()
+	warfare_root.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	warfare_root.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	warfare_root.add_theme_constant_override("separation", 8)
+	warfare_root.visible = false
+	add_child(warfare_root)
+
+	var wp_panel := PanelContainer.new()
+	wp_panel.add_theme_stylebox_override("panel", CicWidgetsType.make_card_style(Color(0.96, 0.56, 0.34, 0.84), 0.0, 3, 10.0, 8.0))
+	warfare_root.add_child(wp_panel)
+	warfare_pressure_lbl = Label.new()
+	warfare_pressure_lbl.add_theme_font_size_override("font_size", 12)
+	warfare_pressure_lbl.add_theme_color_override("font_color", Color(1.0, 0.86, 0.58))
+	warfare_pressure_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	CicThemeType.apply_bold(warfare_pressure_lbl)
+	wp_panel.add_child(warfare_pressure_lbl)
+
+	var mid_split := HBoxContainer.new()
+	mid_split.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	mid_split.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	mid_split.add_theme_constant_override("separation", 8)
+	warfare_root.add_child(mid_split)
+
+	var q_panel := PanelContainer.new()
+	q_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	q_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	q_panel.add_theme_stylebox_override("panel", CicWidgetsType.make_card_style(Color(0.36, 0.84, 0.92, 0.84), 0.0, 3, 10.0, 8.0))
+	mid_split.add_child(q_panel)
+	var qv := VBoxContainer.new()
+	qv.add_theme_constant_override("separation", 6)
+	q_panel.add_child(qv)
+	var qh_strip := CicWidgetsType.make_header_strip(Color(0.45, 0.94, 1.0), 8.0, 5.0)
+	qv.add_child(qh_strip)
+	var qh := HBoxContainer.new()
+	qh.add_theme_constant_override("separation", 6)
+	qh_strip.add_child(qh)
+	var ql := Label.new()
+	ql.text = "AUTOMATED Q-SHIP AMBUSH PATROLS"
+	ql.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ql.add_theme_font_size_override("font_size", 13)
+	ql.add_theme_color_override("font_color", Color(0.55, 0.96, 1.0))
+	CicThemeType.apply_bold(ql)
+	qh.add_child(ql)
+	qship_pager = CicPagedListType.new(4, 1, 4)
+	qship_pager.attach_pager_to(qh)
+	qv.add_child(qship_pager)
+	qship_list_box = qship_pager.content_box as VBoxContainer
+
+	var l_panel := PanelContainer.new()
+	l_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	l_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	l_panel.add_theme_stylebox_override("panel", CicWidgetsType.make_card_style(Color(0.92, 0.74, 0.34, 0.84), 0.0, 3, 10.0, 8.0))
+	mid_split.add_child(l_panel)
+	var lv := VBoxContainer.new()
+	lv.add_theme_constant_override("separation", 6)
+	l_panel.add_child(lv)
+	var lh_strip := CicWidgetsType.make_header_strip(Color(1.0, 0.86, 0.44), 8.0, 5.0)
+	lv.add_child(lh_strip)
+	var lh := HBoxContainer.new()
+	lh.add_theme_constant_override("separation", 6)
+	lh_strip.add_child(lh)
+	var ll := Label.new()
+	ll.text = "ACTIVE FREIGHTER LANES & RAIDER RISK"
+	ll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ll.add_theme_font_size_override("font_size", 13)
+	ll.add_theme_color_override("font_color", Color(1.0, 0.86, 0.44))
+	CicThemeType.apply_bold(ll)
+	lh.add_child(ll)
+	lane_pager = CicPagedListType.new(4, 1, 4)
+	lane_pager.attach_pager_to(lh)
+	lv.add_child(lane_pager)
+	lane_list_box = lane_pager.content_box as VBoxContainer
+
+	var rep_panel := PanelContainer.new()
+	rep_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rep_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	rep_panel.add_theme_stylebox_override("panel", CicWidgetsType.make_card_style(Color(0.42, 0.72, 0.62, 0.82), 0.0, 3, 10.0, 8.0))
+	warfare_root.add_child(rep_panel)
+	var repv := VBoxContainer.new()
+	repv.add_theme_constant_override("separation", 6)
+	rep_panel.add_child(repv)
+	var reph_strip := CicWidgetsType.make_header_strip(Color(0.55, 1.0, 0.78), 8.0, 5.0)
+	repv.add_child(reph_strip)
+	var reph := HBoxContainer.new()
+	reph.add_theme_constant_override("separation", 6)
+	reph_strip.add_child(reph)
+	var repl := Label.new()
+	repl.text = "RAID & ESCORT INTERCEPTION REPORTS"
+	repl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	repl.add_theme_font_size_override("font_size", 13)
+	repl.add_theme_color_override("font_color", Color(0.55, 1.0, 0.78))
+	CicThemeType.apply_bold(repl)
+	reph.add_child(repl)
+	report_pager = CicPagedListType.new(5, 1, 4)
+	report_pager.attach_pager_to(reph)
+	repv.add_child(report_pager)
+	report_list_box = report_pager.content_box as VBoxContainer
+
 	_sync_mode_visibility()
 
 
@@ -347,8 +468,12 @@ func _sync_mode_visibility() -> void:
 		return
 	prod_root.visible = (active_mode == "production")
 	convoy_root.visible = (active_mode == "convoys")
+	if warfare_root != null:
+		warfare_root.visible = (active_mode == "warfare")
 	mode_prod_btn.modulate = Color(0.45, 1.0, 0.72) if active_mode == "production" else Color(0.78, 0.84, 0.90)
 	mode_conv_btn.modulate = Color(1.0, 0.88, 0.42) if active_mode == "convoys" else Color(0.78, 0.84, 0.90)
+	if mode_warfare_btn != null:
+		mode_warfare_btn.modulate = Color(0.45, 0.94, 1.0) if active_mode == "warfare" else Color(0.78, 0.84, 0.90)
 
 
 func _update_cargo_desc() -> void:
@@ -449,6 +574,12 @@ func reset_for_state(st: StrategicStateType) -> void:
 		resupply_pager.reset_page()
 	if convoy_pager != null:
 		convoy_pager.reset_page()
+	if qship_pager != null:
+		qship_pager.reset_page()
+	if lane_pager != null:
+		lane_pager.reset_page()
+	if report_pager != null:
+		report_pager.reset_page()
 
 
 func refresh(st: StrategicStateType) -> void:
@@ -496,6 +627,9 @@ func refresh(st: StrategicStateType) -> void:
 	if active_mode == "production":
 		_refresh_production(pf, emp, proj)
 		GameSettingsType.apply_scale_to_tree(prod_root)
+	elif active_mode == "warfare":
+		_refresh_warfare(pf)
+		GameSettingsType.apply_scale_to_tree(warfare_root)
 	else:
 		_refresh_convoys(pf)
 		GameSettingsType.apply_scale_to_tree(convoy_root)
@@ -924,3 +1058,141 @@ func _refresh_convoys(pf: String) -> void:
 				my_traders += 1
 	civ_summary_lbl.text = "Autonomous Galaxy Shipping:  %d Friendly Merchants (%d Total Traders)  ·  %d Frontier Prospectors surveying unclaimed systems  ·  Keep patrol fleets on key lanes to deter pirates!" % [
 		my_traders, tot_traders, prospectors]
+
+
+func _refresh_warfare(_pf: String) -> void:
+	if warfare_root == null or state == null:
+		return
+	var cw: Dictionary = ConvoyWarfareType.ensure_warfare(state)
+	var st: Dictionary = cw.get("stats", {}) as Dictionary
+	var press: Dictionary = ConvoyWarfareType.raider_pressure_summary(state)
+	var t_lvl: String = str(press.get("threat_level", "LOW"))
+	var fac_bits := PackedStringArray()
+	for f_item in (press.get("by_faction", []) as Array):
+		var fd: Dictionary = f_item
+		fac_bits.append("%s: %d raider%s (P%d)" % [str(fd["name"]), int(fd["raiders"]), "" if int(fd["raiders"]) == 1 else "s", int(fd["pressure"])])
+	var fac_str: String = " · ".join(fac_bits) if not fac_bits.is_empty() else "No active hostile commerce raiders detected"
+	warfare_pressure_lbl.text = "COMMERCE-RAIDER THREAT: %s (%d active raiders — %s)  |  Escort Intercepts: %d  ·  Q-Ship Ambushes: %d (%d sunk)  ·  Raids Suffered: %d (-%d Cr)  ·  Protected: +%d Cr" % [
+		t_lvl, int(press.get("total_raiders", 0)), fac_str,
+		int(st.get("escort_interceptions", 0)), int(st.get("qship_ambushes", 0)), int(st.get("qship_raiders_sunk", 0)),
+		int(st.get("raids_suffered", 0)), roundi(float(st.get("cr_lost", 0.0))), roundi(float(st.get("cr_protected", 0.0)))]
+	var t_col: Color = Color(1.0, 0.38, 0.34) if t_lvl == "SEVERE" else (Color(1.0, 0.72, 0.34) if t_lvl == "ELEVATED" else (Color(1.0, 0.88, 0.52) if t_lvl == "MODERATE" else Color(0.55, 1.0, 0.76)))
+	warfare_pressure_lbl.add_theme_color_override("font_color", t_col)
+
+	# 1. Q-Ship Ambush Patrols
+	for ch in qship_list_box.get_children():
+		ch.queue_free()
+	var qships: Array = ConvoyWarfareType.player_qship_fleets(state)
+	for q_item in qships:
+		var qd: Dictionary = q_item
+		var q_active: bool = bool(qd.get("ambush_active", false))
+		var pc := PanelContainer.new()
+		pc.add_theme_stylebox_override("panel", _card_style(Color(0.36, 0.94, 0.82, 0.82) if q_active else Color(0.28, 0.52, 0.72, 0.74)))
+		qship_list_box.add_child(pc)
+		var hb := HBoxContainer.new()
+		hb.add_theme_constant_override("separation", 8)
+		pc.add_child(hb)
+		var vb := VBoxContainer.new()
+		vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		hb.add_child(vb)
+		var d_tag: String = "[DISGUISED]" if bool(qd.get("disguised", false)) else "[REVEALED]"
+		var l1 := Label.new()
+		l1.text = "%s (%d Q-Ship%s)  @ %s  %s" % [str(qd["name"]), int(qd["ship_count"]), "" if int(qd["ship_count"]) == 1 else "s", str(qd["loc_name"]), d_tag]
+		l1.add_theme_font_size_override("font_size", 12)
+		l1.add_theme_color_override("font_color", Color(0.55, 1.0, 0.84) if q_active else Color(0.86, 0.94, 1.0))
+		vb.add_child(l1)
+		var l2 := Label.new()
+		l2.text = "Ambush Patrol ACTIVE — %s" % str(qd.get("patrol_summary", "Patrolling")) if q_active else "Idle — Assign to patrol raided lanes disguised as a merchantman (+25%% ambush surprise)"
+		l2.add_theme_font_size_override("font_size", 10)
+		l2.add_theme_color_override("font_color", Color(0.74, 0.88, 0.94))
+		vb.add_child(l2)
+		var btn := Button.new()
+		var cap_qfid: String = str(qd["fleet_id"])
+		if q_active:
+			btn.text = "Stand Down"
+			btn.add_theme_color_override("font_color", Color(1.0, 0.78, 0.45))
+			btn.pressed.connect(func() -> void:
+				var res := ConvoyWarfareType.stop_qship_ambush_patrol(state, cap_qfid)
+				changed.emit(str(res.get("msg", "")))
+			)
+		else:
+			btn.text = "Launch Ambush Patrol"
+			btn.add_theme_color_override("font_color", Color(0.45, 1.0, 0.78))
+			btn.pressed.connect(func() -> void:
+				var res := ConvoyWarfareType.start_qship_ambush_patrol(state, cap_qfid)
+				changed.emit(str(res.get("msg", "")))
+			)
+		hb.add_child(btn)
+	if qships.is_empty():
+		var none_q := Label.new()
+		none_q.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		none_q.text = "No pure Q-Ship squadrons currently in commission. Construct Wayfarer-class Q-Ships via BuShips (requires Q-Ship Conversion tech) and assign them here to lure Havenite, Silesian, and Pirate raiders into ambush traps!"
+		none_q.add_theme_font_size_override("font_size", 11)
+		none_q.add_theme_color_override("font_color", Color(0.68, 0.82, 0.92))
+		qship_list_box.add_child(none_q)
+	if qship_pager != null:
+		qship_pager.sync_pages()
+
+	# 2. Active Freighter Lanes
+	for ch in lane_list_box.get_children():
+		ch.queue_free()
+	var lanes: Array = ConvoyWarfareType.active_freighter_lanes(state)
+	for l_item in lanes:
+		var ld: Dictionary = l_item
+		var r_lbl: String = str(ld.get("risk_label", "SECURED"))
+		var l_col: Color = Color(1.0, 0.42, 0.36, 0.84) if r_lbl == "CONTESTED" else (Color(1.0, 0.78, 0.34, 0.82) if r_lbl == "EXPOSED" else Color(0.32, 0.74, 0.62, 0.76))
+		var pc := PanelContainer.new()
+		pc.add_theme_stylebox_override("panel", _card_style(l_col))
+		lane_list_box.add_child(pc)
+		var vb := VBoxContainer.new()
+		pc.add_child(vb)
+		var wh_tag: String = " [WH]" if bool(ld.get("wormhole", false)) else ""
+		var l1 := Label.new()
+		l1.text = "%s <-> %s%s  [%s · %s]" % [str(ld["a_name"]), str(ld["b_name"]), wh_tag, str(ld["stage_short"]), r_lbl]
+		l1.add_theme_font_size_override("font_size", 12)
+		l1.add_theme_color_override("font_color", Color(1.0, 0.56, 0.48) if r_lbl == "CONTESTED" else (Color(1.0, 0.88, 0.48) if r_lbl == "EXPOSED" else Color(0.68, 0.96, 0.82)))
+		vb.add_child(l1)
+		var cov_bits := PackedStringArray()
+		if int(ld.get("qships_on", 0)) > 0:
+			cov_bits.append("%d Q-Ship" % int(ld["qships_on"]))
+		if bool(ld.get("patrolled", false)):
+			cov_bits.append("Patrolled")
+		if cov_bits.is_empty():
+			cov_bits.append("Unescorted")
+		var l2 := Label.new()
+		l2.text = "+%d Cr/mo  ·  %d traders  ·  Raiders: %d  ·  Raids: %d / Intercepts: %d  ·  %s" % [
+			int(ld["cr_mo"]), int(ld["traders_n"]), int(ld["raiders_near"]), int(ld["raids"]), int(ld["interceptions"]), ", ".join(cov_bits)]
+		l2.add_theme_font_size_override("font_size", 10)
+		l2.add_theme_color_override("font_color", Color(0.76, 0.86, 0.94))
+		vb.add_child(l2)
+	if lanes.is_empty():
+		var none_l := Label.new()
+		none_l.text = "No established freighter lanes yet. Civilian merchants will carve active trade lanes as they transit between friendly and neutral systems."
+		none_l.add_theme_font_size_override("font_size", 11)
+		none_l.add_theme_color_override("font_color", Color(0.68, 0.82, 0.92))
+		lane_list_box.add_child(none_l)
+	if lane_pager != null:
+		lane_pager.sync_pages()
+
+	# 3. Raid & Escort Interception Reports
+	for ch in report_list_box.get_children():
+		ch.queue_free()
+	var reps: Array = cw.get("reports", []) as Array
+	for r_item in reps:
+		var rd: Dictionary = r_item
+		var rk: String = str(rd.get("kind", ""))
+		var r_col: Color = Color(1.0, 0.48, 0.42) if rk == "raid_loss" else (Color(0.45, 1.0, 0.82) if rk == "qship_ambush" else (Color(0.55, 0.92, 1.0) if rk == "escort_intercept" else Color(1.0, 0.86, 0.46)))
+		var rl := Label.new()
+		rl.text = "[%s · %s]  %s" % [str(rd.get("date", "")), str(rd.get("outcome", "REPORT")), str(rd.get("summary", ""))]
+		rl.add_theme_font_size_override("font_size", 11)
+		rl.add_theme_color_override("font_color", r_col)
+		rl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		report_list_box.add_child(rl)
+	if reps.is_empty():
+		var none_r := Label.new()
+		none_r.text = "No raid or escort interception reports logged yet. Reports populate automatically as raiders strike trade lanes, escorts drive them off, or Q-Ships spring ambushes."
+		none_r.add_theme_font_size_override("font_size", 11)
+		none_r.add_theme_color_override("font_color", Color(0.68, 0.82, 0.92))
+		report_list_box.add_child(none_r)
+	if report_pager != null:
+		report_pager.sync_pages()

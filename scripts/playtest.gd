@@ -235,7 +235,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "286"
+const BUILD_LABEL := "287"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -4985,10 +4985,12 @@ func _refresh_probe_buttons() -> void:
 		fire_btn.disabled = replay_mode or state != "plan" or not alive or (int(s.get("magazine", 0)) <= 0 and not fire_set)
 	if board_btn != null:
 		var board_set := bool(s.get("board_queued", false))
+		var sc_board_set := str(s.get("scenario_interact_target_id", "")) != ""
+		var sc_board_avail := scenario_rt != null and scenario_rt.has_boardable_scenario_targets()
 		var craft_n := int(s.get("craft_left", 0))
-		board_btn.text = "Pick ship..." if board_aiming else "Board %d" % craft_n
-		_tint_button(board_btn, CMD_QUEUED_COL if board_set or board_aiming else Color(0, 0, 0, 0))
-		board_btn.disabled = replay_mode or state != "plan" or not alive or (craft_n <= 0 and not board_set)
+		board_btn.text = "Pick target..." if board_aiming else ("Board (Sc)" if (craft_n <= 0 and (sc_board_avail or sc_board_set)) else "Board %d" % craft_n)
+		_tint_button(board_btn, CMD_QUEUED_COL if board_set or sc_board_set or board_aiming else Color(0, 0, 0, 0))
+		board_btn.disabled = replay_mode or state != "plan" or not alive or (craft_n <= 0 and not board_set and not sc_board_avail and not sc_board_set)
 	# Pulse: how many of your probes and satellites could pulse now; amber while any are set.
 	var ready_n := 0
 	var set_n := 0

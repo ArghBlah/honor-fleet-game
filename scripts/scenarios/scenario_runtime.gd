@@ -617,7 +617,7 @@ func step(dt: float) -> void:
 					if Vector2(fs["pos"]).distance_to(Vector2(trader["pos"])) <= det_r:
 						trader["spotted"] = true
 						if str(trader["role"]) == "suspicious":
-							g._log("[color=#ffd27a]Suspicious contact spotted: %s! Close within %d hexes and click 'Board & Inspect'.[/color]" % [str(trader["name"]), int(INTERACT_RANGE)])
+							g._log("[color=#ffd27a]Suspicious contact spotted: %s! Select a ship, click Board and right-click it (or click 'Board & Inspect' within %d hexes).[/color]" % [str(trader["name"]), int(INTERACT_RANGE)])
 						break
 		if str(trader["role"]) == "vip" and not bool(trader["docked"]):
 			var st := _terrain_by_id(_vip_station_id())
@@ -634,6 +634,45 @@ func step(dt: float) -> void:
 				break
 
 	_check_reinforcements()
+
+	# Build 287: Auto-launch queued scenario boarding shuttles once a ship closes within INTERACT_RANGE.
+	for fs_q in g.friendlies:
+		var fsd: Dictionary = fs_q
+		if not bool(fsd.get("alive", false)):
+			continue
+		var q_tid: String = str(fsd.get("scenario_interact_target_id", ""))
+		if q_tid == "":
+			continue
+		var q_kind: String = str(fsd.get("scenario_interact_kind", ""))
+		var q_pos := Vector2.ZERO
+		var q_name := ""
+		var q_valid := false
+		if q_kind == "inspect":
+			var q_tr := _trader_by_id(q_tid)
+			if not q_tr.is_empty() and bool(q_tr.get("alive", false)) and bool(q_tr.get("spotted", false)) and not bool(q_tr.get("inspected", false)) and not _transfer_pending(q_tid):
+				q_pos = Vector2(q_tr["pos"])
+				q_name = str(q_tr["name"])
+				q_valid = true
+		elif q_kind == "rescue":
+			var q_crp := _crippled_by_id(q_tid)
+			if not q_crp.is_empty() and bool(q_crp.get("alive", false)) and not bool(q_crp.get("rescued", false)) and not _transfer_pending(q_tid):
+				q_pos = Vector2(q_crp["pos"])
+				q_name = str(q_crp["name"])
+				q_valid = true
+		if not q_valid:
+			fsd.erase("scenario_interact_target_id")
+			fsd.erase("scenario_interact_kind")
+			continue
+		if Vector2(fsd["pos"]).distance_to(q_pos) <= INTERACT_RANGE:
+			fsd.erase("scenario_interact_target_id")
+			fsd.erase("scenario_interact_kind")
+			trigger_interaction({
+				"kind": q_kind,
+				"ship_id": str(fsd["id"]),
+				"ship_name": str(fsd["name"]),
+				"target_id": q_tid,
+				"target_name": q_name,
+			})
 
 	var keep_tx: Array = []
 	for tx in active_transfers:
@@ -726,6 +765,73 @@ func available_interaction() -> Dictionary:
 				if fpos.distance_to(Vector2(trader["pos"])) <= INTERACT_RANGE:
 					return {"kind": "inspect", "ship_id": str(fs["id"]), "ship_name": str(fs["name"]), "target_id": str(trader["id"]), "target_name": str(trader["name"]), "label": "Board & Inspect (%s -> %s)" % [str(fs["name"]), str(trader["name"])]}
 	return {}
+
+
+# Build 287: Allow standard tactical Board mode + right-click to board suspicious merchants & crippled ships.
+func has_boardable_scenario_targets() -> bool:
+	if not is_active():
+		return false
+	for crp in crippled_ships:
+		if bool(crp["alive"]) and not bool(crp["rescued"]) and not _transfer_pending(str(crp["id"])):
+			return true
+	for trader in traders:
+		if bool(trader["alive"]) and str(trader["role"]) == "suspicious" and bool(trader["spotted"]) and not bool(trader["inspected"]) and not _transfer_pending(str(trader["id"])):
+			return true
+	return false
+
+
+func scenario_board_target_at(screen_pos: Vector2, pick_r: float = 28.0) -> Dictionary:
+	if not is_active():
+		return {}
+	var mid_scr: Vector2 = g.last_mid_screen
+	var mid_w: Vector2 = g.last_mid_world
+	var px_v: float = float(g.last_px)
+	var best: Dictionary = {}
+	var best_d: float = pick_r
+	for crp in crippled_ships:
+		if not bool(crp["alive"]) or bool(crp["rescued"]) or _transfer_pending(str(crp["id"])):
+			continue
+		var sp: Vector2 = mid_scr + (Vector2(crp["pos"]) - mid_w) * px_v
+		var dd: float = sp.distance_to(screen_pos)
+		if dd <= best_d:
+			best_d = dd
+			best = {"kind": "rescue", "target_id": str(crp["id"]), "target_name": str(crp["name"]), "pos": Vector2(crp["pos"])}
+	for trader in traders:
+		if not bool(trader["alive"]) or str(trader["role"]) != "suspicious" or not bool(trader["spotted"]) or bool(trader["inspected"]) or _transfer_pending(str(trader["id"])):
+			continue
+		var sp_t: Vector2 = mid_scr + (Vector2(trader["pos"]) - mid_w) * px_v
+		var dd_t: float = sp_t.distance_to(screen_pos)
+		if dd_t <= best_d:
+			best_d = dd_t
+			best = {"kind": "inspect", "target_id": str(trader["id"]), "target_name": str(trader["name"]), "pos": Vector2(trader["pos"])}
+	return best
+
+
+func queue_or_trigger_ship_interaction(ship: Dictionary, target_info: Dictionary) -> void:
+	if ship.is_empty() or target_info.is_empty():
+		return
+	var kind: String = str(target_info.get("kind", ""))
+	var tid: String = str(target_info.get("target_id", ""))
+	var tname: String = str(target_info.get("target_name", "target"))
+	var tpos: Vector2 = Vector2(target_info.get("pos", Vector2.ZERO))
+	if _transfer_pending(tid):
+		g._log("[color=#80f0ff]A boarding shuttle is already en route to %s.[/color]" % tname)
+		return
+	var dist_hx: float = Vector2(ship["pos"]).distance_to(tpos)
+	if dist_hx <= INTERACT_RANGE:
+		ship.erase("scenario_interact_target_id")
+		ship.erase("scenario_interact_kind")
+		trigger_interaction({
+			"kind": kind,
+			"ship_id": str(ship["id"]),
+			"ship_name": str(ship["name"]),
+			"target_id": tid,
+			"target_name": tname,
+		})
+	else:
+		ship["scenario_interact_target_id"] = tid
+		ship["scenario_interact_kind"] = kind
+		g._log("[color=#80f0ff]%s will auto-launch boarding shuttle at %s once within %d hexes (currently %d hexes away).[/color]" % [str(ship["name"]), tname, int(INTERACT_RANGE), roundi(dist_hx)])
 
 
 func _transfer_pending(target_id: String) -> bool:
@@ -1269,6 +1375,35 @@ func draw_terrain_and_entities(mid_world: Vector2, mid_screen: Vector2, px: floa
 		g.draw_circle(ts + fwd_vec * (half_len * 0.76), maxf(1.6, half_len * 0.10), Color(0.95, 0.98, 1.0, 0.92))
 		var state_tag := " [DOCKED]" if bool(trader["docked"]) else (" [INSPECTED]" if bool(trader["inspected"]) else (" [?]" if role == "suspicious" else ""))
 		g.draw_string(font, ts + Vector2(half_len + 6.0, 4.0), "%s%s" % [str(trader["name"]), state_tag], HORIZONTAL_ALIGNMENT_LEFT, -1, 11, tcol)
+	# Build 287: Draw queued & active scenario boarding tethers
+	for fs_t in g.friendlies:
+		var fsd_t: Dictionary = fs_t
+		if not bool(fsd_t.get("alive", false)):
+			continue
+		var q_tid_d: String = str(fsd_t.get("scenario_interact_target_id", ""))
+		if q_tid_d == "":
+			continue
+		var q_kind_d: String = str(fsd_t.get("scenario_interact_kind", ""))
+		var tgt_d: Dictionary = _trader_by_id(q_tid_d) if q_kind_d == "inspect" else _crippled_by_id(q_tid_d)
+		if tgt_d.is_empty() or not bool(tgt_d.get("alive", false)):
+			continue
+		var p_a: Vector2 = mid_screen + (Vector2(fsd_t["pos"]) - mid_world) * px
+		var p_b: Vector2 = mid_screen + (Vector2(tgt_d["pos"]) - mid_world) * px
+		g.draw_dashed_line(p_a, p_b, Color(0.45, 0.92, 1.0, 0.72), 1.6, 6.0)
+		var mid_ab: Vector2 = (p_a + p_b) * 0.5
+		g.draw_string(font, mid_ab + Vector2(6.0, -4.0), "BOARDING QUEUED (close to %d hx)" % int(INTERACT_RANGE), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.55, 0.95, 1.0, 0.90))
+	for tx_d in active_transfers:
+		var sh_tx: Dictionary = g._ship(str(tx_d["ship_id"]))
+		if sh_tx.is_empty() or not bool(sh_tx.get("alive", false)):
+			continue
+		var tgt_tx: Dictionary = _trader_by_id(str(tx_d["target_id"])) if str(tx_d["kind"]) == "inspect" else _crippled_by_id(str(tx_d["target_id"]))
+		if tgt_tx.is_empty():
+			continue
+		var tx_a: Vector2 = mid_screen + (Vector2(sh_tx["pos"]) - mid_world) * px
+		var tx_b: Vector2 = mid_screen + (Vector2(tgt_tx["pos"]) - mid_world) * px
+		g.draw_line(tx_a, tx_b, Color(0.42, 1.0, 0.78, 0.92), 2.2, true)
+		var tx_mid: Vector2 = (tx_a + tx_b) * 0.5
+		g.draw_string(font, tx_mid + Vector2(6.0, -4.0), "BOARDING (%.0fs)" % maxf(0.0, float(tx_d["left"])), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.55, 1.0, 0.80, 0.96))
 
 
 func draw_objectives_hud(font: Font) -> void:

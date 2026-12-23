@@ -23,6 +23,7 @@ const SensorNetSystemType = preload("res://scripts/strategic/sensor_net_system.g
 const FogOfWarType = preload("res://scripts/strategic/fog_of_war.gd")
 const InSystemMovementType = preload("res://scripts/strategic/in_system_movement.gd")
 const TradeLanesType = preload("res://scripts/strategic/trade_lanes.gd")
+const ConvoyWarfareType = preload("res://scripts/strategic/convoy_warfare.gd")
 const PirateOpsType = preload("res://scripts/strategic/pirate_ops.gd")
 const HighCommandType = preload("res://scripts/strategic/high_command.gd")
 const DomesticFactionsType = preload("res://scripts/strategic/domestic_factions.gd")
@@ -300,6 +301,7 @@ var next_civ_id := 1
 var systems: Dictionary = {}       # sys_id -> Dictionary
 var hyper_lanes: Array = []        # [{"a": sys_id, "b": sys_id, "wormhole": bool, "dist": float}]
 var trade_lanes: Dictionary = {}   # Build 135: "a|b" -> staged trade lane metrics
+var convoy_warfare: Dictionary = {}   # Build 287: Convoy warfare ledger, raider pressure & Q-Ship ambush stats
 var pirate_ops: Dictionary = {}    # Build 136: ransoms, Black Market lots & pirate escalation
 var high_command: Dictionary = {}  # Build 138: government-appointed First Space Lord per empire
 var domestic_factions: Dictionary = {}  # Build 147: 4 domestic blocs, Admiralty Mandates & AI home-front cracks
@@ -578,6 +580,7 @@ func new_campaign(chosen_faction: String = "manticore", seed_val: int = 0, galax
 	systems.clear()
 	hyper_lanes.clear()
 	trade_lanes.clear()
+	convoy_warfare.clear()
 	pirate_ops.clear()
 	high_command.clear()
 	domestic_factions.clear()
@@ -654,6 +657,7 @@ func _init_slice2_systems() -> void:
 	BuShipsType.cleanup_orphaned_jobs(self)
 	FrontierOpsType.init_frontier(self)
 	TradeLanesType.init_lanes(self)
+	ConvoyWarfareType.init_warfare(self)
 	PirateOpsType.init_pirate_ops(self)
 	HighCommandType.init_high_command(self)
 	if civilian_ships.is_empty():
@@ -1815,6 +1819,7 @@ func _run_monthly_tick() -> void:
 	check_command_span_dispatch()
 	CivilianTrafficType.monthly_replenish(self)
 	TradeLanesType.monthly_tick(self)
+	ConvoyWarfareType.monthly_tick(self)
 	LogisticsConvoysType.monthly_ai_convoys(self)
 	DiplomacySystemType.monthly_tick(self)
 	PoliticsSystemType.monthly_tick(self)
@@ -2079,7 +2084,13 @@ func _check_system_encounter(sys_id: String, prebuilt_here = null) -> Dictionary
 						hf_d["spotted_until_day"] = day_float + 5.0
 					return {}
 		var qship_ambush := false
-		if chosen_h_fac == "pirates":
+		var is_raider_opp := (chosen_h_fac == "pirates")
+		if not is_raider_opp:
+			for hf_q in hostile_flts:
+				if PatrolOpsType.is_raider_fleet(self, hf_q as Dictionary):
+					is_raider_opp = true
+					break
+		if is_raider_opp:
 			for pf_q in player_flts:
 				var pqd: Dictionary = pf_q as Dictionary
 				if bool(pqd.get("qship_disguised", false)) and is_qship_fleet(pqd):
@@ -2426,12 +2437,16 @@ func auto_resolve_pending() -> Dictionary:
 			OniSystemType.notify_trojan_capture(self, sys_ow)
 	if won and (str(enc.get("hostile_faction", "")) == "pirates" or enc_kind == "pirate_base"):
 		MinorPolitiesType.notify_event(self, player_faction, "clear_pirates")
-		if is_q_ambush:
-			var bounty_cr := mini(260, maxi(65, h_lost.size() * 65))
+	if is_q_ambush:
+		var bounty_cr := mini(260, maxi(65, h_lost.size() * 65)) if won else 0
+		if won and bounty_cr > 0:
 			var p_emp_q: Dictionary = empires[player_faction]
 			p_emp_q["treasury"] = float(p_emp_q.get("treasury", 0.0)) + float(bounty_cr)
-			extra_note += " Q-Ship ambush sprung! +%d Cr pirate prize bounty." % bounty_cr
-			add_log("ANTI-PIRACY: Disguised Q-Ship sprang ambush in %s — +%d Cr pirate prize bounty awarded." % [enc_sys_name, bounty_cr], "econ")
+			extra_note += " Q-Ship ambush sprung! +%d Cr raider prize bounty." % bounty_cr
+			add_log("Q-SHIP AMBUSH: Disguised Q-Ship sprang ambush in %s — +%d Cr prize bounty awarded." % [enc_sys_name, bounty_cr], "econ")
+		var q_nm := str((p_flts[0] as Dictionary).get("name", "Q-Ship")) if not p_flts.is_empty() else "Q-Ship"
+		var r_nm := str((h_flts[0] as Dictionary).get("name", "Raider")) if not h_flts.is_empty() else "Raider"
+		ConvoyWarfareType.record_qship_ambush(self, str(enc["system_id"]), q_nm, r_nm, enc_hf_fac, won, float(bounty_cr))
 	var emp: Dictionary = empires[player_faction]
 	var prev_appr := float(emp.get("approval", 60.0))
 	var hf_fac := str(enc.get("hostile_faction", ""))
@@ -2672,6 +2687,16 @@ func apply_tactical_result(enc: Dictionary, result: Dictionary) -> String:
 			OniSystemType.notify_trojan_capture(self, sys_ow2)
 	if pirate_cleared or (won and str(enc_d.get("hostile_faction", "")) == "pirates"):
 		MinorPolitiesType.notify_event(self, player_faction, "clear_pirates")
+	if bool(enc_d.get("qship_ambush", false)):
+		var q_bounty_t := mini(260, maxi(65, h_lost * 65)) if won else 0
+		if won and q_bounty_t > 0:
+			var p_emp_qt: Dictionary = empires[player_faction]
+			p_emp_qt["treasury"] = float(p_emp_qt.get("treasury", 0.0)) + float(q_bounty_t)
+			special_note += " Q-Ship ambush sprung! +%d Cr raider prize bounty." % q_bounty_t
+			add_log("Q-SHIP AMBUSH: Disguised Q-Ship sprang ambush in %s — +%d Cr prize bounty awarded." % [tac_sys_name, q_bounty_t], "econ")
+		var q_fname_t := str(dest_pf.get("name", "Q-Ship")) if not dest_pf.is_empty() else "Q-Ship"
+		var r_fname_t := str((fleets.get(str(enc_d.get("hostile_fleet_id", "")), {}) as Dictionary).get("name", "Raider"))
+		ConvoyWarfareType.record_qship_ambush(self, str(enc_d.get("system_id", "")), q_fname_t, r_fname_t, tac_hf_fac, won, float(q_bounty_t))
 	var sat_losses: int = int(result.get("system_sats_lost", 0))
 	if sat_losses > 0:
 		special_note += BattleCarryoverType.apply_post_battle_satellite_losses(self, str(enc_d.get("system_id", "")), sat_losses)
@@ -2931,6 +2956,7 @@ func to_dict() -> Dictionary:
 		"systems": sys_out,
 		"hyper_lanes": hyper_lanes,
 		"trade_lanes": trade_lanes.duplicate(true),
+		"convoy_warfare": convoy_warfare.duplicate(true),
 		"pirate_ops": pirate_ops.duplicate(true),
 		"high_command": high_command.duplicate(true),
 		"domestic_factions": domestic_factions.duplicate(true),
@@ -3015,6 +3041,8 @@ func from_dict(d: Dictionary) -> bool:
 	_rebuild_adj_cache()
 	var raw_tl = d.get("trade_lanes", {})
 	trade_lanes = TradeLanesType.sanitize_dict(self, raw_tl as Dictionary) if typeof(raw_tl) == TYPE_DICTIONARY else {}
+	var raw_cw = d.get("convoy_warfare", {})
+	convoy_warfare = ConvoyWarfareType.sanitize_dict(self, raw_cw as Dictionary) if typeof(raw_cw) == TYPE_DICTIONARY else {}
 	var raw_po = d.get("pirate_ops", {})
 	pirate_ops = PirateOpsType.sanitize_dict(self, raw_po as Dictionary) if typeof(raw_po) == TYPE_DICTIONARY else {}
 	var raw_hc = d.get("high_command", {})

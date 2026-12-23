@@ -26,14 +26,20 @@ func _on_board_pressed() -> void:
 	var s = g._active_friendly()
 	if s.is_empty() or g.state != "plan" or g.replay_mode or not bool(s["alive"]):
 		return
-	if bool(s.get("board_queued", false)):
+	var sc_has_targets: bool = g.scenario_rt != null and g.scenario_rt.has_boardable_scenario_targets()
+	if str(s.get("scenario_interact_target_id", "")) != "":
+		s.erase("scenario_interact_target_id")
+		s.erase("scenario_interact_kind")
+		g.board_aiming = false
+		g._log("%s's queued scenario boarding shuttle is cancelled." % s["name"])
+	elif bool(s.get("board_queued", false)):
 		s["board_queued"] = false
 		g.board_aiming = false
 		g._log("%s's boarding craft launch is cancelled." % s["name"])
 	elif g.board_aiming:
 		g.board_aiming = false
 		g._log("Boarding cancelled.")
-	elif int(s.get("craft_left", 0)) <= 0:
+	elif int(s.get("craft_left", 0)) <= 0 and not sc_has_targets:
 		g._log("%s has no boarding craft aboard (%d Marines; a craft carries %d)." % [s["name"], int(s.get("marines_aboard", 0)), BoardingType.MARINES_PER_CRAFT])
 	elif not g._stealth_weapons_on(s):
 		g._log("[color=#9fb4c8]%s is running dark; boarding craft can launch once it is fully awake (%d s).[/color]" % [s["name"], int(ceil(g._stealth_ready_left(s)))])
@@ -41,7 +47,10 @@ func _on_board_pressed() -> void:
 		g.probe_aiming = false
 		g.fire_aiming = false
 		g.board_aiming = true
-		g._log("[color=#80ff99]Right-click an enemy ship for %s's Marines to board (press Board again to cancel).[/color]" % s["name"])
+		if sc_has_targets:
+			g._log("[color=#80ff99]Right-click an enemy ship, suspicious merchant, or crippled vessel for %s's Marines to board (press Board again to cancel).[/color]" % s["name"])
+		else:
+			g._log("[color=#80ff99]Right-click an enemy ship for %s's Marines to board (press Board again to cancel).[/color]" % s["name"])
 	g._update_status()
 
 func _board_target_at(p: Vector2) -> Dictionary:
@@ -62,7 +71,15 @@ func _aim_board(screen_pos: Vector2) -> void:
 		return
 	var t := _board_target_at(screen_pos)
 	if t.is_empty():
-		g._log("No enemy ship there to board; boarding not set.")
+		if g.scenario_rt != null:
+			var sc_tgt: Dictionary = g.scenario_rt.scenario_board_target_at(screen_pos, float(g.SHIP_CLICK_RADIUS) + 12.0)
+			if not sc_tgt.is_empty():
+				g.scenario_rt.queue_or_trigger_ship_interaction(s, sc_tgt)
+				g.board_aiming = false
+				g._update_status()
+				g.queue_redraw()
+				return
+		g._log("No enemy ship or boardable merchant there; boarding not set.")
 		return
 	_queue_board_target(t, [s])
 

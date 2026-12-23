@@ -92,6 +92,7 @@ static func ensure_patrol(state, flt: Dictionary) -> Dictionary:
 		"dwell_left": dwell_l,
 		"min_readiness_pct": min_r,
 		"auto_rotate": bool(p.get("auto_rotate", false)),
+		"qship_ambush": bool(p.get("qship_ambush", false)),
 	}
 	flt["patrol"] = clean
 	return clean
@@ -742,6 +743,8 @@ static func _step_patrol(state, flt: Dictionary, fid: String, dt_days: float, or
 		return
 	if str(flt.get("transit_to", "")) != "" or float(flt.get("sync_hold_days", 0.0)) > 0.01:
 		return
+	if bool(p.get("qship_ambush", false)) and state.is_qship_fleet(flt):
+		flt["qship_disguised"] = true
 	var fac: String = str(flt.get("faction", ""))
 	var cur_sid: String = str(flt.get("system_id", ""))
 	var fname: String = str(flt.get("name", fid))
@@ -1000,7 +1003,7 @@ static func _score_raider_target(state, flt: Dictionary, tid: String, hops: int)
 	var tb: Dictionary = TradeLanesType.system_trade_bonus(state, tid, "")
 	var best_stg: int = int(tb.get("best_stage", 0))
 	if best_stg >= 1:
-		score += 11.0 * float(best_stg)
+		score += 14.0 * float(best_stg)
 
 	for cid in state.convoys.keys():
 		var cnv: Dictionary = state.convoys[cid]
@@ -1016,10 +1019,14 @@ static func _score_raider_target(state, flt: Dictionary, tid: String, hops: int)
 		if typeof(civ_i) != TYPE_DICTIONARY:
 			continue
 		var cd: Dictionary = civ_i
-		if str(cd.get("kind", "")) != "colony":
+		var ckind: String = str(cd.get("kind", ""))
+		if ckind != "colony" and ckind != "trader":
 			continue
 		if str(cd.get("system_id", "")) == tid or str(cd.get("transit_to", "")) == tid:
-			score += 40.0
+			if ckind == "colony":
+				score += 40.0
+			elif str(cd.get("faction", "")) != fac and state.is_hostile(fac, str(cd.get("faction", ""))):
+				score += (24.0 if enemy_pwr < raider_pwr * 0.70 else 8.0)
 
 	if state.claim_projects.has(tid) and enemy_pwr < raider_pwr * 0.85:
 		score += 26.0
@@ -1037,25 +1044,25 @@ static func pick_raider_move(state, flt: Dictionary) -> bool:
 		return false
 	var fac: String = str(flt.get("faction", ""))
 
-	# Pirates still take disguised Q-ship bait if adjacent
-	if fac == "pirates":
-		var lure_targets: Array = []
-		for nb_l in nbs:
-			var l_tid: String = str((nb_l as Dictionary).get("to", ""))
-			for oflt in state.fleets_in_system(l_tid):
-				var ofd: Dictionary = oflt
-				if str(ofd.get("faction", "")) != "pirates" and bool(ofd.get("qship_disguised", false)) and state.is_qship_fleet(ofd):
-					if not lure_targets.has(l_tid):
-						lure_targets.append(l_tid)
-					break
-		if not lure_targets.is_empty():
-			var lure_pick: String = str(lure_targets[int(state.rng.randi_range(0, lure_targets.size() - 1))])
-			flt["raider_mode"] = "skirt"
-			flt["raider_target_sys"] = lure_pick
-			flt["raider_exposed"] = false
-			state.order_fleet_move(str(flt["id"]), lure_pick, true)
-			flt["ai_wait"] = float(state.rng.randf_range(10.0, 16.0))
-			return true
+	# Build 287: Any hostile commerce raider (Havenite, Silesian, Pirate) takes disguised Q-ship bait if adjacent
+	var lure_targets: Array = []
+	for nb_l in nbs:
+		var l_tid: String = str((nb_l as Dictionary).get("to", ""))
+		for oflt in state.fleets_in_system(l_tid):
+			var ofd: Dictionary = oflt
+			var ofac_l: String = str(ofd.get("faction", ""))
+			if ofac_l != fac and bool(state.is_hostile_in_system(fac, ofac_l, l_tid)) and bool(ofd.get("qship_disguised", false)) and state.is_qship_fleet(ofd):
+				if not lure_targets.has(l_tid):
+					lure_targets.append(l_tid)
+				break
+	if not lure_targets.is_empty():
+		var lure_pick: String = str(lure_targets[int(state.rng.randi_range(0, lure_targets.size() - 1))])
+		flt["raider_mode"] = "skirt"
+		flt["raider_target_sys"] = lure_pick
+		flt["raider_exposed"] = false
+		state.order_fleet_move(str(flt["id"]), lure_pick, true)
+		flt["ai_wait"] = float(state.rng.randf_range(10.0, 16.0))
+		return true
 
 	# BFS up to 4 hops to discover soft backline targets
 	var hop_map: Dictionary = {cur_s: 0}
@@ -1152,7 +1159,7 @@ static func _step_raider_in_system(state, flt: Dictionary, fid: String, dt_days:
 			if d_s < closest_strong_d:
 				closest_strong_d = d_s
 				closest_strong_p = op
-		elif fp < raider_pwr * 0.72 or (fac == "pirates" and bool(ofd.get("qship_disguised", false))):
+		elif fp < raider_pwr * 0.72 or (bool(ofd.get("qship_disguised", false)) and state.is_qship_fleet(ofd)):
 			weak_targets.append(ofd)
 
 	# 1. Evade / break off if a stronger defender closes in (burn to HL, then spool hyper-drive for 1.6d before jumping)

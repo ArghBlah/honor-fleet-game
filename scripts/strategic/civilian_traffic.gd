@@ -6,6 +6,7 @@ extends RefCounted
 const OniSystemType = preload("res://scripts/strategic/oni_system.gd")
 const TradeLanesType = preload("res://scripts/strategic/trade_lanes.gd")
 const PirateOpsType = preload("res://scripts/strategic/pirate_ops.gd")
+const ConvoyWarfareType = preload("res://scripts/strategic/convoy_warfare.gd")
 
 const TARGET_TRADER_COUNT := 7
 const TARGET_PROSPECTOR_COUNT := 3
@@ -277,14 +278,20 @@ static func _check_raided_in_system(state, rec: Dictionary, sys_id: String) -> b
 	if orbiting.is_empty():
 		return false
 	var has_protector := false
+	var protector_flt: Dictionary = {}
 	var raider_flt: Dictionary = {}
 	for flt_item in orbiting:
 		var flt: Dictionary = flt_item
 		var ff := str(flt.get("faction", ""))
 		if ff == sponsor or (kind == "prospector" and sponsor == "neutral" and ff != "pirates"):
 			has_protector = true
+			if protector_flt.is_empty() or (bool(flt.get("qship_disguised", false)) and state.is_qship_fleet(flt)):
+				protector_flt = flt
 		elif state.is_hostile(sponsor, ff):
 			raider_flt = flt
+	if has_protector and not raider_flt.is_empty() and kind == "trader":
+		var is_q_esc: bool = bool(protector_flt.get("qship_disguised", false)) and state.is_qship_fleet(protector_flt)
+		ConvoyWarfareType.record_interception(state, sys_id, str(rec.get("name", "Merchant")), sponsor, str(protector_flt.get("name", "Escort")), str(raider_flt.get("name", "Raider")), str(raider_flt.get("faction", "pirates")), is_q_esc, float(rec.get("trade_cr", 24)))
 	if has_protector or raider_flt.is_empty():
 		return false
 	# Raider intercepts unprotected merchant or prospector!
@@ -313,6 +320,7 @@ static func _check_raided_in_system(state, rec: Dictionary, sys_id: String) -> b
 			p_emp_c["spares"] = int(p_emp_c["spares"]) + 25
 			state.add_log("COMMERCE RAIDING: %s captured enemy colony convoy %s in %s (+85 Cr, +25 Spares, delayed enemy claim)!" % [
 				str(raider_flt["name"]), str(rec["name"]), sys_name], "econ")
+		ConvoyWarfareType.record_raid(state, sys_id, str(rec.get("name", "Colony Convoy")), "colony", sponsor, str(raider_flt.get("name", "Raider")), r_fac, 65.0)
 		TradeLanesType.on_system_raided(state, sys_id)
 	elif sponsor == str(state.player_faction):
 		var emp: Dictionary = state.empires[sponsor]
@@ -327,6 +335,7 @@ static func _check_raided_in_system(state, rec: Dictionary, sys_id: String) -> b
 			str(raider_flt["name"]), str(rec["name"]), sys_name, prize], "econ")
 		OniSystemType.notify_trojan_capture(state, sponsor)
 	if kind == "trader":
+		ConvoyWarfareType.record_raid(state, sys_id, str(rec.get("name", "Merchant")), "trader", sponsor, str(raider_flt.get("name", "Raider")), r_fac, float(rec.get("trade_cr", 24)))
 		TradeLanesType.on_system_raided(state, sys_id)
 	return true
 
@@ -390,6 +399,7 @@ static func _complete_trade_run(state, rec: Dictionary, arr_id: String) -> void:
 		var lane_mult := 1.0 + float(lane_b.get("customs_bonus", 0.0))
 		var cr_gain := roundi(float(rec.get("trade_cr", 24)) * float(fdef.get("trade_mult", 1.0)) * lane_mult)
 		emp["treasury"] = float(emp["treasury"]) + float(cr_gain)
+		ConvoyWarfareType.record_safe_transit(state, arr_id, sponsor, float(cr_gain))
 		if sponsor == str(state.player_faction):
 			var sys_name := str((state.systems[arr_id] as Dictionary).get("name", arr_id))
 			state.add_log("Trade Arrival: %s docked at %s (+%d Cr customs & trade)." % [str(rec["name"]), sys_name, cr_gain], "econ")

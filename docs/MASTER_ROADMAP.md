@@ -1,6 +1,6 @@
 # *Honor of the Fleet* — Master Development Roadmap (Builds 268–293)
 
-*Last Updated: 2026-12-22 (Current Live Build: **Build 286**)*  
+*Last Updated: 2026-12-22 (Current Live Build: **Build 287**)*  
 *Canonical References: `docs/HONORVERSE_LORE_BIBLE.md` · `docs/HONORVERSE_CANON_ROADMAP.md`*
 
 ### Standing Architecture & Repo Rules
@@ -104,8 +104,10 @@
 - **Build 286 — Battle After-Action Report (AAR) Overhaul** *(Completed — Build 286)*
   - New `scripts/combat/battle_aar.gd` engine powering both skirmish and 4X strategic AAR modals with per-ship damage dealt/taken, missile & CM expenditure, layered CM/ECM/PD intercept rates, officer XP & grade promotion highlights, faction-flavored Medal & Citation awards (`PMV`/`MC`/`SC`, `HR`/`SO`, `EKI`/`KVK`, `CSC`/`BS`) persisted on officers and fed into `SpotlightChronicle` timelines and War Ledger, plus bundled `lac_ops.gd` Godot 4.8 strict-typing fix (`L477`/`L810`).
 
-- **Build 287 — 4X Convoy Warfare, Commerce Raiding & Q-Ship Patrols**
-  - Active freighter lanes with raid/escort interception reports, Silesian/Havenite commerce-raider pressure, and automated Q-Ship ambush patrols inside BuOps/BuLog.
+- **Build 287 — 4X Convoy Warfare, Commerce Raiding & Q-Ship Patrols** *(Completed — Build 287)*
+  - New `scripts/strategic/convoy_warfare.gd` ledger & BuLog **Convoy Warfare & Q-Ships** mode (zero scrollbars) displaying real-time commerce-raider pressure, active freighter lane threat status, structured raid & escort interception reports, and one-click automated **Q-Ship Ambush Patrols** (`wayfarer_q` squadrons auto-routed onto raided/high-value trade lanes with disguised merchant transponders).
+  - Expanded Silesian/Havenite/Pirate commerce-raider AI in `patrol_ops.gd` & `strategic_state.gd` to actively hunt matured freighter lanes and unescorted traders while taking disguised Q-Ship bait for surprise ambush battles and prize bounties.
+  - Bundled Basilisk Station Sweep fix in `boarding_ops.gd`, `scenario_runtime.gd`, and `playtest.gd`: standard **Board** button + right-click now targets suspicious merchants and crippled ships directly on the tactical map (auto-queuing shuttle launch once within 22 hexes, even for ships without assault craft).
 
 - **Build 288 — ONI / Espionage & Mesan Shadow-Ops**
   - Deepen intelligence inside existing Ops/Diplomacy views—recon probes, shipyard/fleet strength fog-of-war, tech espionage, and late-war Mesan destabilization events (especially for the 1921 PD Solarian bookmark).
