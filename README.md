@@ -27,4 +27,4 @@ A 2D Honorverse grand-strategy (4X WEGO) and SITS 2.0 tactical naval warfare gam
 
 ## Status
 
-**Live Build: 299** — Features a full 4X WEGO campaign across 4 historical bookmarks (`1900 / 1905 / 1919 / 1921 PD`), 30 Quick Tactical Battle scenarios, full canon Phases `C1`–`C6`, **52/52** top-down hull sprites (100% faction × tier coverage), Forward+/Metal shader VFX & hull breakup physics, 48-clip multi-station VHF radio intercom chatter + 4X Admiralty soundscape, polar chart grid, and light-speed missile stand-down on surrender. See `docs/MASTER_ROADMAP.md` for upcoming `1024px` remaster milestones.
+**Live Build: 299** — Features a full 4X WEGO campaign across 4 historical bookmarks (`1900 / 1905 / 1919 / 1921 PD`), 30 Quick Tactical Battle scenarios, full canon Phases `C1`–`C6`, **52/52** top-down hull sprites (100% faction × tier coverage, art complete/locked), Forward+/Metal shader VFX & hull breakup physics, 48-clip multi-station VHF radio intercom chatter + 4X Admiralty soundscape, polar chart grid, and light-speed missile stand-down on surrender. See `docs/MASTER_ROADMAP.md` for upcoming code-only bug/performance & 4X milestones.

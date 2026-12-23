@@ -171,22 +171,22 @@
 
 ---
 
-## What's Next — Visual & Audio First Roadmap (Build 300+)
+## What's Next — Code-Only Development Roadmap (Build 300+)
 
-*Priority order updated per owner direction: **Visual & Audio development first**, gameplay/4X features deferred until after.*
+*Updated per owner direction: **Raster Art is Complete & Locked — No Further Image Generation Planned** (`74/74` portraits, `19/19` hero plates, `52/52` faction × tier ship sprites, `4/4` intro paintings). Optional `1024px` remastering of the original 26 legacy sprites and custom hero-class flagship plates are paused / not planned.*
 
-### Priority 1 — Visual & Audio Track (Next Up)
-1. **Build 300+ (Awaits Image Quota Reset ~5:17 PM local) — High-Res `1024px` Remaster of Original 26 Core Ship & Station Sprites**
-   - Upgrade legacy `512px`/`256px` sprites in clean batches: Wave 3A (RMN Manticore `7`), Wave 3B (Haven/Andermani/Silesia core `11`), Wave 3C (Stations/Misc/Pirates `8`).
-2. **Visual & Audio Finishing Pass (Live Playtest Driven)**
-   - Custom hero-class flagship sprites, UI/theme visual refinements, and SFX volume/balance tweaks from live playtesting.
+### Priority 1 — Stability, Bug Fixes & Apple Silicon M3 60 FPS Performance
+1. **Build 300+ (Next) — Senior Code Review Bug & M3 60 FPS Performance Pass**
+   - Apply player-selected fixes from the Build 299 full-codebase audit (`code_review_report.md`): Critical 2D `z_index` pass-ordering & crash fixes, High-severity combat/4X dead-key & state bugs, and M3 `_draw()`/`_process()`/material-batching optimizations.
+2. **Code-Only Visual & Audio Polish**
+   - Shader, VFX, UI layout, and audio refinements driven by live playtesting (zero image generation).
 
 ### Priority 2 — Deferred Gameplay & 4X Strategy Track (Later)
-4. **4X Right-Click Menu Cleanup & Admiralty QoL (Critic Fix #3)**
+3. **4X Right-Click Menu Cleanup & Admiralty QoL (Critic Fix #3)**
    - Group secondary fleet right-click commands into clean `Special Ops ▸` and `Fleet Doctrine ▸` sub-menus (pending owner sign-off on exact split) and streamline late-game repetitive admiralty chores.
-5. **ONI / Espionage & Mesan Shadow-Ops** *(formerly Deferred Build 291)*
+4. **ONI / Espionage & Mesan Shadow-Ops** *(formerly Deferred Build 291)*
    - Deepen intelligence inside existing ONI/Diplomacy views (zero new top-level Bureaus, no scrolling): recon probes & deep-space listening posts, shipyard/fleet strength fog-of-war uncertainty, counter-intel & tech espionage operations, and late-war Mesan Alignment destabilization events (especially for the 1921 PD bookmark).
-6. **Solarian League & Late-War Endgame** *(formerly Deferred Build 292)*
+5. **Solarian League & Late-War Endgame** *(formerly Deferred Build 292)*
    - Full SLN Frontier Fleet & OFS escalation arcs, Talbott Cluster annexation crises, and multi-alliance coalition diplomacy for the 1919 PD (*Operation Thunderbolt*) and 1921 PD (*The Solarian Crisis*) eras.
-7. **Full 4X + SITS Balance, Performance & 4-Bookmark QA Pass**
+6. **Full 4X + SITS Balance, Performance & 4-Bookmark QA Pass**
    - Live playtest tuning across all 4 historical bookmarks (`1900 / 1905 / 1919 / 1921 PD`), AI defense industry & yard-charter balance, save/load regression checks, and large-fleet (`24v24–48v48`) M3 performance verification.
