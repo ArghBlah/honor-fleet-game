@@ -206,7 +206,8 @@ static func pick_major_fleet_move(state, flt: Dictionary) -> bool:
 			if towner == "" or towner == fid or not bool(state.is_hostile(fid, towner)):
 				continue
 			var enemy_p: float = _hostile_power_in(state, fid, tid)
-			var def_p: float = enemy_p + (140.0 if bool(ts.get("fort", false)) else 0.0)
+			var ft_off: int = int(state.get_system_fort_tier(ts))
+			var def_p: float = enemy_p + ((100.0 + 45.0 * float(ft_off)) if ft_off >= 1 else 0.0)
 			var combined_off: float = our_pwr + _friendly_committed_power(state, fid, tid, flt_id)
 			if combined_off < maxf(55.0, def_p * 1.05):
 				continue
@@ -216,7 +217,7 @@ static func pick_major_fleet_move(state, flt: Dictionary) -> bool:
 			var has_enemy_depot: bool = int(ts.get("depot_level", 0)) > 0
 			var has_enemy_convoy: bool = _has_hostile_convoy_at(state, fid, tid)
 			var is_wh_choke: bool = _is_wormhole_hub(state, tid)
-			var off_sc: float = (30.0 if is_border else 0.0) + (40.0 if active_my_siege else 0.0) + (28.0 if bool(ts.get("shipyard", false)) else 0.0) + (32.0 if has_enemy_depot else 0.0) + (16.0 if is_wh_choke else 0.0) + (26.0 if has_enemy_convoy else 0.0) + (18.0 if not bool(ts.get("fort", false)) else 0.0) + float(ts.get("econ", 0)) * 0.35 - float(hops_w) * 7.5 + float(state.rng.randf_range(0.0, 5.0))
+			var off_sc: float = (30.0 if is_border else 0.0) + (40.0 if active_my_siege else 0.0) + (28.0 if bool(ts.get("shipyard", false)) else 0.0) + (32.0 if has_enemy_depot else 0.0) + (16.0 if is_wh_choke else 0.0) + (26.0 if has_enemy_convoy else 0.0) + (18.0 if ft_off == 0 else 0.0) + float(ts.get("econ", 0)) * 0.35 - float(hops_w) * 7.5 + float(state.rng.randf_range(0.0, 5.0))
 			if off_sc > best_off_score:
 				best_off_score = off_sc
 				best_off = tid
@@ -242,7 +243,8 @@ static func pick_major_fleet_move(state, flt: Dictionary) -> bool:
 					var enemy_wh_here: bool = enemy_owned and _is_wormhole_hub(state, r_tid)
 					if not enemy_convoy_here and not enemy_depot_here and not enemy_wh_here:
 						continue
-					var r_epwr: float = _hostile_power_in(state, fid, r_tid) + (110.0 if bool(r_ts.get("fort", false)) else 0.0)
+					var ft_raid: int = int(state.get_system_fort_tier(r_ts))
+					var r_epwr: float = _hostile_power_in(state, fid, r_tid) + ((80.0 + 35.0 * float(ft_raid)) if ft_raid >= 1 else 0.0)
 					if our_pwr < maxf(40.0, r_epwr * 1.10):
 						continue
 					var unblocked_bonus: float = 14.0 if (enemy_depot_here and str(r_ts.get("blockaded_by", "")) == "") else 0.0

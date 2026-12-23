@@ -504,7 +504,7 @@ static func build_system_orrery(state, sys_id: String) -> Dictionary:
 			"pos": Vector2.from_angle(y_ang) * y_r,
 		})
 
-	var depot_tier := int(sys.get("depot_tier", 0))
+	var depot_tier: int = int(sys.get("depot_level", sys.get("depot_tier", 0)))
 	if owner != "" and (depot_tier >= 1 or owner != "neutral"):
 		var eff_depot := maxi(1, depot_tier)
 		var d_ang := prim_base_ang - 0.38

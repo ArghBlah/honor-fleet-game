@@ -217,10 +217,12 @@ func _start_strategic_battle(enc: Dictionary) -> void:
 	var hf_ids = g.strategic_state._encounter_fleet_ids(enc, "hostile_fleet_ids", "hostile_fleet_id")
 	var p_ships_all: Array = []
 	var p_ship_fleet_idx: Array = []
+	var p_ship_q_disguised: Array = []
 	var p_names := PackedStringArray()
 	var p_faction = g.strategic_state.player_faction
 	var h_ships_all: Array = []
 	var h_ship_fleet_idx: Array = []
+	var h_ship_q_disguised: Array = []
 	var h_names := PackedStringArray()
 	var h_faction := str(enc.get("hostile_faction", "pirates"))
 	var best_p_adm: Dictionary = {}
@@ -236,29 +238,34 @@ func _start_strategic_battle(enc: Dictionary) -> void:
 				if p_ships_all.size() < g.MAX_SHIPS_PER_SIDE:
 					p_ships_all.append(csh)
 					p_ship_fleet_idx.append(0)
+					p_ship_q_disguised.append(bool((csh as Dictionary).get("qship_disguised", (csh as Dictionary).get("q_disguised", true))))
 		else:
 			h_names.append(str(enc.get("convoy_name", "Supply Convoy")))
 			for csh in c_ships:
 				if h_ships_all.size() < g.MAX_SHIPS_PER_SIDE:
 					h_ships_all.append(csh)
 					h_ship_fleet_idx.append(0)
+					h_ship_q_disguised.append(bool((csh as Dictionary).get("qship_disguised", (csh as Dictionary).get("q_disguised", true))))
 	elif enc_kind == "pirate_base":
 		h_names.append("%s Pirate Base" % str(enc.get("system_name", "Frontier")))
 		for bsh in (enc.get("base_ships", []) as Array):
 			if h_ships_all.size() < g.MAX_SHIPS_PER_SIDE:
 				h_ships_all.append(bsh)
 				h_ship_fleet_idx.append(0)
+				h_ship_q_disguised.append(bool((bsh as Dictionary).get("qship_disguised", (bsh as Dictionary).get("q_disguised", true))))
 	elif enc_kind == "flashpoint":
 		p_names.append(str(enc.get("flashpoint_friendly_label", "Detached Squadron")))
 		for fsh in (enc.get("flashpoint_friendly_ships", []) as Array):
 			if p_ships_all.size() < g.MAX_SHIPS_PER_SIDE:
 				p_ships_all.append(fsh)
 				p_ship_fleet_idx.append(0)
+				p_ship_q_disguised.append(bool((fsh as Dictionary).get("qship_disguised", (fsh as Dictionary).get("q_disguised", true))))
 		h_names.append(str(enc.get("flashpoint_hostile_label", "Hostile Detachment")))
 		for hsh in (enc.get("flashpoint_hostile_ships", []) as Array):
 			if h_ships_all.size() < g.MAX_SHIPS_PER_SIDE:
 				h_ships_all.append(hsh)
 				h_ship_fleet_idx.append(0)
+				h_ship_q_disguised.append(bool((hsh as Dictionary).get("qship_disguised", (hsh as Dictionary).get("q_disguised", true))))
 	for f_idx in range(pf_ids.size()):
 		var pf: Dictionary = g.strategic_state.fleets.get(str(pf_ids[f_idx]), {})
 		if pf.is_empty():
@@ -270,10 +277,12 @@ func _start_strategic_battle(enc: Dictionary) -> void:
 			var p_adm: Dictionary = p_adm_v
 			if _admiral_rank_score(p_adm) > _admiral_rank_score(best_p_adm):
 				best_p_adm = p_adm
+		var pf_q_disg: bool = bool(pf.get("qship_disguised", true))
 		for sh in (pf["ships"] as Array):
 			if p_ships_all.size() < g.MAX_SHIPS_PER_SIDE:
 				p_ships_all.append(sh)
 				p_ship_fleet_idx.append(f_idx)
+				p_ship_q_disguised.append(pf_q_disg if pf.has("qship_disguised") else bool((sh as Dictionary).get("qship_disguised", (sh as Dictionary).get("q_disguised", true))))
 	for hf_idx in range(hf_ids.size()):
 		var fid: String = str(hf_ids[hf_idx])
 		var hf: Dictionary = g.strategic_state.fleets.get(fid, {})
@@ -286,10 +295,12 @@ func _start_strategic_battle(enc: Dictionary) -> void:
 			var h_adm: Dictionary = h_adm_v
 			if _admiral_rank_score(h_adm) > _admiral_rank_score(best_h_adm):
 				best_h_adm = h_adm
+		var hf_q_disg: bool = bool(hf.get("qship_disguised", true))
 		for sh in (hf["ships"] as Array):
 			if h_ships_all.size() < g.MAX_SHIPS_PER_SIDE:
 				h_ships_all.append(sh)
 				h_ship_fleet_idx.append(hf_idx)
+				h_ship_q_disguised.append(hf_q_disg if hf.has("qship_disguised") else bool((sh as Dictionary).get("qship_disguised", (sh as Dictionary).get("q_disguised", true))))
 	if p_ships_all.is_empty() or h_ships_all.is_empty():
 		g.active_strategic_encounter.clear()
 		return
@@ -344,8 +355,8 @@ func _start_strategic_battle(enc: Dictionary) -> void:
 	# Stamp exact strategic UIDs, ship names, persistent hull/ammo, BuPers officers & BuRes tech onto spawned ships
 	g.active_friendly_admiral = best_p_adm.duplicate(true)
 	g.active_hostile_admiral = best_h_adm.duplicate(true)
-	_apply_strategic_fleet_state(g.friendlies, p_ships_all, p_faction)
-	_apply_strategic_fleet_state(g.hostiles, h_ships_all, h_faction)
+	_apply_strategic_fleet_state(g.friendlies, p_ships_all, p_faction, p_ship_q_disguised)
+	_apply_strategic_fleet_state(g.hostiles, h_ships_all, h_faction, h_ship_q_disguised)
 	if not carry_sats.is_empty():
 		g.sensor_assets_ops.spawn_system_satellites(carry_sats)
 	# Build 204: Carry persistent 4X system minefields into the tactical battle
@@ -388,17 +399,20 @@ func _start_strategic_battle(enc: Dictionary) -> void:
 				continue
 			var to_enemy_ang: float = (h_cent - Vector2(fcd["pos"])).angle()
 			var off_sign_c: float = 1.0 if (f_idx_c % 2 == 0) else -1.0
-			fcd["heading"] = to_enemy_ang + off_sign_c * deg_to_rad(s_rng.randf_range(45.0, 85.0))
+			var f_ang_c: float = wrapf(to_enemy_ang + off_sign_c * deg_to_rad(s_rng.randf_range(45.0, 85.0)), -PI, PI)
+			fcd["facing"] = f_ang_c
+			fcd["plan_facing"] = f_ang_c
 			fcd["vel"] = Vector2(fcd.get("vel", Vector2.ZERO)) * 0.55
 			fcd["alert"] = "high"
 			f_idx_c += 1
 		# Hostile ambushers start pre-aligned broadside-on along the ambush vector
-		var amb_broadside: float = (f_cent - h_cent).angle() + PI * 0.5
+		var amb_broadside: float = wrapf((f_cent - h_cent).angle() + PI * 0.5, -PI, PI)
 		for hs_a in g.hostiles:
 			var had: Dictionary = hs_a as Dictionary
 			if not bool(had.get("alive", false)):
 				continue
-			had["heading"] = amb_broadside
+			had["facing"] = amb_broadside
+			had["plan_facing"] = amb_broadside
 		g._log("[color=#ff6666]AMBUSHED — CAUGHT OFF GUARD:[/color] Enemy task force closed on a flanking vector (%s)." % str(enc.get("caught_off_guard_reason", "unexpected contact")))
 	elif surprise_tier == "unaware" or surprise_tier == "alerted":
 		# Check for a hostile/neutral station anchor to orbit when At Ease
@@ -418,33 +432,39 @@ func _start_strategic_battle(enc: Dictionary) -> void:
 				continue
 			var to_player_ang: float = (f_cent - Vector2(hs_d["pos"])).angle()
 			if surprise_tier == "unaware":
+				var h_ang_s: float = 0.0
 				if has_station_anchor:
 					var orb_ang: float = (TAU * float(h_idx_s) / float(maxi(1, g.hostiles.size()))) + s_rng.randf_range(-0.25, 0.25)
 					var orb_r: float = s_rng.randf_range(16.0, 32.0)
 					hs_d["pos"] = station_anchor + Vector2.from_angle(orb_ang) * orb_r
-					hs_d["heading"] = orb_ang + PI * 0.5
+					h_ang_s = wrapf(orb_ang + PI * 0.5, -PI, PI)
 				else:
 					var off_sign: float = 1.0 if (h_idx_s % 2 == 0) else -1.0
-					hs_d["heading"] = to_player_ang + off_sign * deg_to_rad(s_rng.randf_range(105.0, 165.0))
+					h_ang_s = wrapf(to_player_ang + off_sign * deg_to_rad(s_rng.randf_range(105.0, 165.0)), -PI, PI)
+				hs_d["facing"] = h_ang_s
+				hs_d["plan_facing"] = h_ang_s
 				var spd_v: Vector2 = Vector2(hs_d.get("vel", Vector2.ZERO))
-				hs_d["vel"] = Vector2.from_angle(float(hs_d["heading"])) * minf(spd_v.length() * 0.35, 1.8)
+				hs_d["vel"] = Vector2.from_angle(h_ang_s) * minf(spd_v.length() * 0.35, 1.8)
 				hs_d["alert"] = "ease"
 			else:
 				var off_sign2: float = 1.0 if (h_idx_s % 2 == 0) else -1.0
-				hs_d["heading"] = to_player_ang + off_sign2 * deg_to_rad(s_rng.randf_range(40.0, 75.0))
+				var h_ang_a: float = wrapf(to_player_ang + off_sign2 * deg_to_rad(s_rng.randf_range(40.0, 75.0)), -PI, PI)
+				hs_d["facing"] = h_ang_a
+				hs_d["plan_facing"] = h_ang_a
 				hs_d["vel"] = Vector2(hs_d.get("vel", Vector2.ZERO)) * 0.60
 			h_idx_s += 1
 		# Translate 4X crossing-the-T / flanking approach into pre-aligned broadside posture & tighter opening range
 		if ambush_geom == "crossing_t":
 			var p_to_h: Vector2 = h_cent - f_cent
-			var broad_ang: float = p_to_h.angle() + PI * 0.5
+			var broad_ang: float = wrapf(p_to_h.angle() + PI * 0.5, -PI, PI)
 			var close_shift: Vector2 = p_to_h * (0.12 if surprise_tier == "unaware" else 0.05)
 			for fs_t in g.friendlies:
 				var ftd: Dictionary = fs_t as Dictionary
 				if not bool(ftd.get("alive", false)):
 					continue
 				ftd["pos"] = Vector2(ftd["pos"]) + close_shift
-				ftd["heading"] = broad_ang
+				ftd["facing"] = broad_ang
+				ftd["plan_facing"] = broad_ang
 		if surprise_tier == "unaware":
 			g.ai_search_point = Vector2(s_rng.randf_range(-160.0, 160.0), s_rng.randf_range(-140.0, 140.0))
 			var loc_txt := "in relaxed station orbit" if has_station_anchor else "in relaxed cruise formation"
@@ -461,7 +481,9 @@ func _start_strategic_battle(enc: Dictionary) -> void:
 			if not bool(fmd.get("alive", false)):
 				continue
 			fmd["pos"] = Vector2(fmd["pos"]) + Vector2(md_rng.randf_range(-6.0, 6.0), md_rng.randf_range(-6.0, 6.0))
-			fmd["heading"] = float(fmd.get("heading", 0.0)) + deg_to_rad(md_rng.randf_range(-14.0, 14.0))
+			var md_ang: float = wrapf(float(fmd.get("facing", 0.0)) + deg_to_rad(md_rng.randf_range(-14.0, 14.0)), -PI, PI)
+			fmd["facing"] = md_ang
+			fmd["plan_facing"] = md_ang
 			fmd["vel"] = Vector2(fmd.get("vel", Vector2.ZERO)) * 0.55
 		g._log("[color=#ffaa55]HYPER-DROP EXIT:[/color] Astrogation scatter & wedge spin-up active on Turn 1.")
 	g.BattleStateType.rebuild_spatial_grids(g)
@@ -486,7 +508,7 @@ func _start_strategic_battle(enc: Dictionary) -> void:
 		for hs_item in (g.hostiles as Array):
 			var hs: Dictionary = hs_item
 			var hsid: String = str(hs.get("id", ""))
-			if pre_id > 0 and (has_icpt or not bool(hs.get("qship_disguised", false))):
+			if pre_id > 0 and (has_icpt or not g.QShipOpsType.is_disguised(hs)):
 				g._contact_number(hsid)
 				var cur_id: int = int(g.identified_contacts.get(hsid, 0))
 				if pre_id > cur_id:
@@ -634,7 +656,7 @@ func _place_fleet_groups_in_zones(ships: Array, ship_fleet_idx: Array, side_zone
 				s_ref["plan_facing"] = f_rad
 
 
-func _apply_strategic_fleet_state(tac_ships: Array, strat_ships: Array, faction_id: String = "") -> void:
+func _apply_strategic_fleet_state(tac_ships: Array, strat_ships: Array, faction_id: String = "", q_disg_flags: Array = []) -> void:
 	var emp: Dictionary = g.strategic_state.empires.get(faction_id, {}) if g.strategic_state != null else {}
 	var tmods = g.BuResType.tactical_mods(emp)
 	var mp_boons: Dictionary = g.MinorPolitiesType.boons_for(g.strategic_state, faction_id) if g.strategic_state != null and faction_id != "" else {}
@@ -644,14 +666,18 @@ func _apply_strategic_fleet_state(tac_ships: Array, strat_ships: Array, faction_
 	var emp_pol: Dictionary = emp.get("politics", {}) as Dictionary
 	var statesec_active := (faction_id == "haven" and int(emp_pol.get("statesec_commissar_months", 0)) > 0)
 	var strat_by_uid: Dictionary = {}
-	for ss_item in strat_ships:
-		var ss_d: Dictionary = ss_item
+	var q_disg_by_uid: Dictionary = {}
+	for si in range(strat_ships.size()):
+		var ss_d: Dictionary = strat_ships[si]
 		var suid := str(ss_d.get("uid", ""))
 		if suid != "":
 			strat_by_uid[suid] = ss_d
+			if si < q_disg_flags.size():
+				q_disg_by_uid[suid] = bool(q_disg_flags[si])
 	for i in range(tac_ships.size()):
 		var ts: Dictionary = tac_ships[i]
 		var ss: Dictionary = {}
+		var resolved_idx: int = i
 		var existing_uid := str(ts.get("strategic_uid", ""))
 		if existing_uid != "" and strat_by_uid.has(existing_uid):
 			ss = strat_by_uid[existing_uid]
@@ -659,8 +685,10 @@ func _apply_strategic_fleet_state(tac_ships: Array, strat_ships: Array, faction_
 			var slot_i := int(ts.get("slot", i))
 			if slot_i >= 0 and slot_i < strat_ships.size():
 				ss = strat_ships[slot_i]
+				resolved_idx = slot_i
 			elif i < strat_ships.size():
 				ss = strat_ships[i]
+				resolved_idx = i
 		if ss.is_empty():
 			continue
 		ts["strategic_uid"] = str(ss["uid"])
@@ -706,7 +734,8 @@ func _apply_strategic_fleet_state(tac_ships: Array, strat_ships: Array, faction_
 		if g.QShipOpsType.is_qship(ts) or bool(ss.get("q_ship", false)):
 			ts["q_ship"] = true
 			ts["q_real_name"] = str(ss["name"])
-			var start_disg := bool(ss.get("qship_disguised", ss.get("q_disguised", true)))
+			var ss_uid_q: String = str(ss.get("uid", ""))
+			var start_disg: bool = bool(q_disg_by_uid[ss_uid_q]) if (ss_uid_q != "" and q_disg_by_uid.has(ss_uid_q)) else (bool(q_disg_flags[resolved_idx]) if resolved_idx < q_disg_flags.size() else bool(ss.get("qship_disguised", ss.get("q_disguised", true))))
 			g.QShipOpsType.init_ship_qship(ts, ts.get("data", {}), start_disg)
 		if ss.has("ordnance") and typeof(ss["ordnance"]) == TYPE_DICTIONARY and not (ss["ordnance"] as Dictionary).is_empty():
 			var s_ord: Dictionary = ss["ordnance"]

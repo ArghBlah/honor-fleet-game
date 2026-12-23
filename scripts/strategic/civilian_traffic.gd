@@ -264,6 +264,18 @@ static func step_days(state, dt_days: float) -> void:
 				if float(rec["wait_days"]) <= 0.0:
 					if kind == "trader":
 						_assign_next_trade_route(state, rec)
+					elif kind == "colony":
+						var claim_tgt: String = str(rec.get("claim_target_sys", ""))
+						if cur_id == claim_tgt:
+							_complete_colony_delivery(state, rec, cur_id)
+							destroyed = true
+						else:
+							var repath: Array = state.shortest_path(cur_id, claim_tgt, str(rec.get("faction", "")))
+							if not repath.is_empty():
+								rec["route"] = repath
+								_begin_civ_leg(state, rec, spd)
+							else:
+								destroyed = true
 					else:
 						_assign_next_prospector_target(state, rec)
 		if not destroyed:
@@ -344,7 +356,7 @@ static func spawn_colony_convoy(state, faction_id: String, origin_sys_id: String
 	if state == null or not state.systems.has(origin_sys_id) or not state.systems.has(target_sys_id):
 		return {}
 	var path: Array = state.shortest_path(origin_sys_id, target_sys_id, faction_id)
-	if path.size() < 2:
+	if path.is_empty():
 		return {}
 	var cid: int = int(state.next_civ_id)
 	state.next_civ_id = cid + 1
@@ -363,7 +375,7 @@ static func spawn_colony_convoy(state, faction_id: String, origin_sys_id: String
 		"transit_progress": 0.0,
 		"transit_days": 0.0,
 		"transit_wormhole": false,
-		"route": path.slice(1),
+		"route": path,
 		"world_pos": start_pos,
 		"trade_cr": 65,
 		"wait_days": 0.0,

@@ -5,6 +5,7 @@ extends RefCounted
 
 const BuLogType = preload("res://scripts/strategic/bulog_system.gd")
 const BuPersType = preload("res://scripts/strategic/bupers_system.gd")
+const BuResType = preload("res://scripts/strategic/bures_system.gd")
 const TradeLanesType = preload("res://scripts/strategic/trade_lanes.gd")
 const MissileTypesType = preload("res://scripts/combat/missile_types.gd")
 
@@ -455,8 +456,7 @@ static func compute_rescue_odds(state, rec: Dictionary) -> int:
 	elif adj_den:
 		odds += 8
 	var emp: Dictionary = state.empires.get(fid, {})
-	var tech: Dictionary = emp.get("tech", {}) as Dictionary
-	var sens_lv: int = int(tech.get("sensors", 1))
+	var sens_lv: int = maxi(1, int(BuResType.field_level(emp, "sensors")))
 	odds += mini(14, sens_lv * 3)
 	return clampi(odds, 35, 92)
 

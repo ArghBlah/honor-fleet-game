@@ -226,14 +226,14 @@ static func _existing_names_map(state, faction_id: String) -> Dictionary:
 	if state == null:
 		return out
 	var bp := ensure_empire_bupers(state, faction_id)
-	for bucket_k in ["reserve", "candidates", "admirals", "kia", "retired"]:
+	for bucket_k in ["officer_pool", "candidate_pool", "kia", "retired"]:
 		var arr: Array = bp.get(bucket_k, []) as Array
 		for raw_o in arr:
 			if typeof(raw_o) == TYPE_DICTIONARY:
 				var nm := str((raw_o as Dictionary).get("name", ""))
 				if nm != "":
 					out[nm] = true
-	for raw_f in state.fleets:
+	for raw_f in state.fleets.values():
 		if typeof(raw_f) != TYPE_DICTIONARY:
 			continue
 		var flt: Dictionary = raw_f

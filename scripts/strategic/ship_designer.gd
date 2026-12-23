@@ -97,12 +97,12 @@ const HULL_FRAMES := {
 
 # Maps historical book classes to their hull frame & approximate refit-compatible baseline
 const BOOK_CLASS_FRAME := {
-	"falcon": "dd", "bastogne": "dd", "dolch": "dd", "gryf": "dd", "cheslav": "dd", "roland_ddp": "dd",
+	"falcon": "dd", "bastogne": "dd", "dolch": "dd", "gryf": "dd", "cheslav": "dd", "roland_ddp": "dd", "pathfinder": "dd",
 	"courageous": "cl", "brilliance": "cl", "nachtschatten": "cl", "wroclaw": "cl",
 	"apollo": "cl", "conqueror": "cl", "liberator": "cl",
 	"crusader": "ca", "prince_consort": "ca", "telmach": "ca", "emden": "ca",
-	"star_knight": "ca", "sword": "ca", "jarmon": "ca",
-	"reliant": "bc", "silesia": "bc", "mendelssohn": "bc",
+	"star_knight": "bc", "sword": "bc", "jarmon": "bc",
+	"reliant": "bb", "silesia": "bb", "mendelssohn": "bb",
 	"mars_b": "bb",
 	"astra": "sd", "medusa_sdp": "sd",
 	"minotaur_clac": "clac",

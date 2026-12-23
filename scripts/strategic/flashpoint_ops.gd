@@ -31,7 +31,7 @@ const SCENARIOS := [
 		"reward_cr": 140,
 		"reward_spares": 30,
 		"reward_approval": 3.0,
-		"reward_bloc": "commerce",
+		"reward_bloc": "merchants",
 		"failure_hook": "scandal",
 		"brief": "Customs picket sensors flagged an unregistered heavy freighter running dark through the hyper-limit with armed corsair escorts. Intercept and seize the contraband before they make the alpha wall.",
 		"stakes_win": "+140 Cr · +30 Spares · +3% Commerce · Officer Renown",
@@ -474,6 +474,53 @@ static func _apply_capture_hook(state, pf: String, fp: Dictionary, sys_id: Strin
 	var den_sys: String = PirateOpsType._pick_holding_den(state, sys_id)
 	var den_name: String = str((state.systems.get(den_sys, {}) as Dictionary).get("name", den_sys))
 	var off_data: Dictionary = (fp.get("officer_raw", {}) as Dictionary).duplicate(true)
+	if oid != "":
+		var bp_cap: Dictionary = BuPersType.ensure_empire_bupers(state, pf)
+		var pool_cap: Array = bp_cap.get("officer_pool", []) as Array
+		for pi in range(pool_cap.size() - 1, -1, -1):
+			var po_v: Variant = pool_cap[pi]
+			if typeof(po_v) == TYPE_DICTIONARY and str((po_v as Dictionary).get("id", "")) == oid:
+				off_data = (po_v as Dictionary).duplicate(true)
+				pool_cap.remove_at(pi)
+		bp_cap["officer_pool"] = pool_cap
+		for flt_v in state.fleets.values():
+			if typeof(flt_v) != TYPE_DICTIONARY:
+				continue
+			var flt_c: Dictionary = flt_v
+			if str(flt_c.get("faction", "")) != pf:
+				continue
+			var cur_sys_c: String = str(flt_c.get("system_id", sys_id))
+			if cur_sys_c == "" or not state.systems.has(cur_sys_c):
+				cur_sys_c = BuPersType.capital_of(state, pf)
+			for sh_v in (flt_c.get("ships", []) as Array):
+				if typeof(sh_v) != TYPE_DICTIONARY:
+					continue
+				var sh_c: Dictionary = sh_v
+				var cap_v: Variant = sh_c.get("captain", {})
+				if typeof(cap_v) == TYPE_DICTIONARY and str((cap_v as Dictionary).get("id", "")) == oid:
+					var cur_co: Dictionary = cap_v
+					off_data = cur_co.duplicate(true)
+					sh_c["last_relieved_co_align"] = BuPersType.officer_alignment(cur_co)
+					sh_c["captain"] = {
+						"id": BuPersType._next_officer_uid(state, pf),
+						"name": "Acting CO",
+						"role": "CO",
+						"grade": "POOR",
+						"personality": "steady",
+						"character_id": "",
+						"rarity": "Acting",
+						"perk": "",
+						"drawback": "",
+						"traits": [],
+						"xp": 0,
+						"battles": 0,
+						"casualty": "",
+						"wia_months": 0,
+						"hire_cost": 0,
+						"salary": 0,
+						"acting": true,
+						"location_sys_id": cur_sys_c,
+					}
 	if off_data.is_empty():
 		off_data = {
 			"id": oid if oid != "" else "fp_cap_%d" % nid,
@@ -515,7 +562,7 @@ static func _apply_scar_hook(state, fp: Dictionary, sys_n: String, oid: String, 
 
 
 static func _apply_scandal_hook(state, pf: String, fp: Dictionary, sys_n: String, oid: String, oname: String) -> String:
-	var bloc: String = str(fp.get("reward_bloc", "commerce"))
+	var bloc: String = str(fp.get("reward_bloc", "merchants"))
 	DomesticFactionsType.adjust_bloc(state, pf, bloc, -6.0)
 	DomesticFactionsType.nudge_admiralty_lean(state, pf, -8.0)
 	DomesticFactionsType.sync_empire_approval(state, pf)

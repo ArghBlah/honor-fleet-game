@@ -80,6 +80,7 @@ static func reset_host(g: Control) -> void:
 	g.trails = {}
 	g.trail_timer = 0.0
 	g.missile_trail_timer = 0.0
+	g.fading_missile_trails.clear()
 	if g.vector_vfx != null:
 		g.vector_vfx.reset()
 

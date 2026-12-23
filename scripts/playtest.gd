@@ -75,7 +75,7 @@ const SHIMMER_S := 0.7           # Build 75: how long a sidewall (or wedge) shim
 const SHIMMER_COL := Color(0.82, 0.78, 1.0)
 const MUZZLE_FLASH_S := 0.25     # Build 75: beam muzzle flash on the firing ship's hull
 const MISSILE_TRAIL_STEP := 0.2  # Build 75: game seconds between missile drive trail points
-const MISSILE_TRAIL_MAX := 10    # 2 s of trail; it shrinks away once the drive is off
+const MISSILE_TRAIL_MAX := 24    # Build 301: 4.8 s of wake; older segments fade out gradually instead of disappearing abruptly
 const MISSILE_TRAIL_COL := Color(1.0, 0.92, 0.7)
 const FRIENDLY_MSL_COL := Color(0.28, 0.92, 1.0)         # Build 95: cyan swept darts for friendly missiles
 const FRIENDLY_MSL_COAST_COL := Color(0.45, 0.72, 0.88)
@@ -235,7 +235,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "300"
+const BUILD_LABEL := "301"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -494,6 +494,7 @@ var contact_numbers: Dictionary = {}      # Build 74: enemy ship id -> "Contact 
 var enemy_identified: Dictionary = {}     # Build 75: your ship id -> best ID_* stage the enemy's sensors reached
 var shimmer_effects: Array = []           # Build 75: sidewall / wedge shimmers after hits
 var missile_trail_timer := 0.0
+var fading_missile_trails: Array = []  # Build 301: lingering wakes of impacted/disarmed/intercepted salvos
 var ecm_effects: Array = []
 var pd_effects: Array = []
 var fx_sparks: Array = []                # Build 89: light-show sparks (ECM, decoys, PD, CM kills)

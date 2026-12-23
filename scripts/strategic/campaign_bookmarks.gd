@@ -175,9 +175,10 @@ static func apply_post_slice2(state, bookmark_id: String) -> void:
 	var mh_key: String = str(state.diplo_key("manticore", "haven"))
 	if bool(bdef.get("manticore_haven_war", false)):
 		state.diplomacy[mh_key] = "war"
+		state.treaties[mh_key] = "war"
 	var mh_rel := float(bdef.get("manticore_haven_rel", 0.0))
 	if absf(mh_rel) > 0.1:
-		state.relations[mh_key] = clampf(mh_rel, -100.0, 100.0)
+		state.relations[mh_key] = roundi(clampf(mh_rel, -100.0, 100.0))
 
 	# 4. Grayson alignment
 	if typeof(state.minor_polities) == TYPE_DICTIONARY and state.minor_polities.has("grayson"):
@@ -191,9 +192,15 @@ static func apply_post_slice2(state, bookmark_id: String) -> void:
 			gr["patron_faction"] = "manticore"
 
 	# 5. Capital Orbital Fort tier upgrades for late-war bookmarks
-	var fort_t := clampi(int(bdef.get("capital_fort_tier", 0)), 0, 3)
+	var fort_t: int = clampi(int(bdef.get("capital_fort_tier", 0)), 0, 3)
 	if fort_t > 0:
-		for sid_raw in state.systems.keys():
-			var s_d: Dictionary = state.systems[str(sid_raw)]
-			if bool(s_d.get("is_capital", false)) and state.PLAYABLE_FACTIONS.has(str(s_d.get("owner", ""))):
-				s_d["orbital_fort_tier"] = maxi(int(s_d.get("orbital_fort_tier", 0)), fort_t)
+		for fid_raw in state.PLAYABLE_FACTIONS:
+			var fid: String = str(fid_raw)
+			if not state.empires.has(fid):
+				continue
+			var emp_c: Dictionary = state.empires[fid]
+			var cap_sid: String = str(emp_c.get("capital", ""))
+			if cap_sid != "" and state.systems.has(cap_sid):
+				var s_d: Dictionary = state.systems[cap_sid]
+				s_d["fort_tier"] = maxi(int(state.get_system_fort_tier(s_d)), fort_t)
+				s_d["station"] = true

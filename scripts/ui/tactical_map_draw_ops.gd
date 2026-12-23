@@ -306,6 +306,8 @@ func draw_map() -> void:
 	var frnd_trail_col: Color = g.FRIENDLY_MSL_TRAIL_COL
 	var host_trail_col: Color = g.HOSTILE_MSL_TRAIL_COL
 	var show_salvo_tel: bool = bool(g.map_overlay.layer_enabled("salvo_telemetry"))
+	var now_t: float = float(g.game_time)
+	var trail_life: float = maxf(0.4, float(g.MISSILE_TRAIL_MAX) * float(g.MISSILE_TRAIL_STEP))
 	for m_item in missiles_arr:
 		var m: Dictionary = m_item
 		if bool(m["dead"]) or (bool(g._is_hostile_salvo(m)) and not bool(g._detected(m))):
@@ -336,46 +338,60 @@ func draw_map() -> void:
 		var missile_dir: Vector2 = m_vel.normalized() if m_vel.length_squared() > 0.000001 else Vector2.RIGHT
 		var missile_perp := Vector2(-missile_dir.y, missile_dir.x)
 		var trail: Array = m.get("trail", [])
-		if not trail.is_empty():
-			var t_count: int = trail.size()
+		var trail_times: Array = m.get("trail_times", [])
+		var t_count: int = trail.size()
+		var has_t_times: bool = (trail_times.size() == t_count and t_count > 0)
+		if t_count > 0:
 			var m_seed: float = float(int(m["id"])) * 1.13
 			var prev_tp: Vector2 = mid_screen + (Vector2(trail[0]) - mid_world) * px
 			var prev_sm: Vector2 = prev_tp
+			var last_age_frac: float = clampf(1.0 - (now_t - float(trail_times[0])) / trail_life, 0.0, 1.0) if has_t_times else (1.0 / float(t_count + 1))
 			for ti in range(1, t_count):
-				var frac: float = float(ti) / float(t_count)
+				var age_frac: float = clampf(1.0 - (now_t - float(trail_times[ti])) / trail_life, 0.0, 1.0) if has_t_times else (float(ti) / float(t_count))
+				var seg_fade: float = age_frac * age_frac
 				var cur_tp: Vector2 = mid_screen + (Vector2(trail[ti]) - mid_world) * px
-				msl_trail_pts.append(prev_tp)
-				msl_trail_pts.append(cur_tp)
-				msl_trail_cols.append(Color(trail_base_col, 0.52 * frac))
-				if m_powered:
-					var curl_amp: float = (1.0 - frac) * clampf(2.0 + px * 0.065, 1.6, 5.4)
+				if seg_fade > 0.004:
+					msl_trail_pts.append(prev_tp)
+					msl_trail_pts.append(cur_tp)
+					msl_trail_cols.append(Color(trail_base_col, 0.56 * seg_fade))
+				if m_powered or age_frac > 0.08:
+					var curl_amp: float = (1.0 - age_frac) * clampf(2.0 + px * 0.065, 1.6, 5.4)
 					var cur_sm: Vector2 = cur_tp + missile_perp * (sin(float(ti) * 1.45 + m_seed) * curl_amp)
-					msl_smoke_pts.append(prev_sm)
-					msl_smoke_pts.append(cur_sm)
-					msl_smoke_cols.append(Color(0.86, 0.90, 0.92, 0.36 * frac))
+					if seg_fade > 0.004:
+						msl_smoke_pts.append(prev_sm)
+						msl_smoke_pts.append(cur_sm)
+						msl_smoke_cols.append(Color(0.86, 0.90, 0.92, (0.38 if m_powered else 0.24) * seg_fade))
 					prev_sm = cur_sm
 				prev_tp = cur_tp
-			msl_trail_pts.append(prev_tp)
-			msl_trail_pts.append(ms)
-			msl_trail_cols.append(Color(trail_base_col, 0.72))
+				last_age_frac = age_frac
+			var head_fade: float = 1.0 if m_powered else (last_age_frac * last_age_frac)
+			if head_fade > 0.004:
+				msl_trail_pts.append(prev_tp)
+				msl_trail_pts.append(ms)
+				msl_trail_cols.append(Color(trail_base_col, 0.72 * head_fade))
 			if m_powered:
 				msl_smoke_pts.append(prev_sm)
 				msl_smoke_pts.append(ms - missile_dir * (missile_len * 0.45))
 				msl_smoke_cols.append(Color(0.92, 0.95, 0.97, 0.44))
-		var launch_age: float = maxf(0.0, float(g.game_time) - float(m.get("launch_time", 0.0)))
+		var launch_age: float = maxf(0.0, now_t - float(m.get("launch_time", 0.0)))
 		if m_powered and launch_age < 2.6 and px >= 1.2:
 			_draw_missile_launch_eruption(m, ms, missile_dir, mid_world, mid_screen, px, launch_age, col)
-		if m_powered and px >= 2.2 and not trail.is_empty():
-			var puff_step: int = maxi(1, int(trail.size() / 6))
-			for pi in range(0, trail.size(), puff_step):
-				var p_frac: float = float(pi + 1) / float(trail.size() + 1)
+		if px >= 2.2 and t_count > 0:
+			var puff_step: int = maxi(1, int(t_count / 6))
+			for pi in range(0, t_count, puff_step):
+				var p_age: float = clampf(1.0 - (now_t - float(trail_times[pi])) / trail_life, 0.0, 1.0) if has_t_times else (float(pi + 1) / float(t_count + 1))
+				if not m_powered and p_age <= 0.12:
+					continue
+				var p_fade: float = p_age * p_age
+				if p_fade <= 0.01:
+					continue
 				var pt_s: Vector2 = mid_screen + (Vector2(trail[pi]) - mid_world) * px
-				var puff_r: float = clampf((1.25 - p_frac * 0.65) * (2.2 + px * 0.06), 2.0, 11.5)
+				var puff_r: float = clampf((1.28 - p_age * 0.65) * (2.2 + px * 0.06), 2.0, 11.5)
 				if use_realistic_missiles:
 					var p_seed: float = float(int(m["id"]) * 11 + pi * 5) * 0.63
-					g.titanic_vfx_layer.add_smoke_puff(pt_s, puff_r * 1.45, p_seed, Color(0.84, 0.88, 0.92, 0.34 * p_frac), clampf(1.0 - p_frac * 0.72, 0.14, 0.92), p_seed, 0.25 * p_frac)
+					g.titanic_vfx_layer.add_smoke_puff(pt_s, puff_r * 1.45, p_seed, Color(0.84, 0.88, 0.92, (0.34 if m_powered else 0.22) * p_fade), clampf(1.0 - p_age * 0.72, 0.14, 0.92), p_seed, 0.25 * p_fade)
 				else:
-					g.draw_circle(pt_s, puff_r, Color(0.84, 0.88, 0.92, 0.16 * p_frac))
+					g.draw_circle(pt_s, puff_r, Color(0.84, 0.88, 0.92, (0.16 if m_powered else 0.10) * p_fade))
 		if use_realistic_missiles:
 			var is_probe_m: bool = bool(m.get("probe", false))
 			var salvo_n: int = int(m["n"])
@@ -511,6 +527,39 @@ func draw_map() -> void:
 		elif not crowded or bool(m.get("linked", false)) or tgt_is_sel or str((m["shooter"] as Dictionary).get("id", "")) == sel_ship:
 			msl_labels.append([ms + Vector2(8, -6), "%s×%d" % [ltag, int(m["n"])], col])
 
+	# Build 301: Render lingering wakes of impacted, disarmed, and intercepted salvos into the same batches.
+	for fm_item in (g.fading_missile_trails as Array):
+		var fm: Dictionary = fm_item
+		var f_pts: Array = fm.get("trail", [])
+		var f_ts: Array = fm.get("trail_times", [])
+		var fc: int = f_pts.size()
+		if fc < 2 or f_ts.size() != fc:
+			continue
+		var f_base_col: Color = host_trail_col if bool(fm.get("hostile", false)) else frnd_trail_col
+		var f_pow: bool = bool(fm.get("powered", true))
+		var f_seed: float = float(int(fm.get("id", 0))) * 1.13
+		var f_prev: Vector2 = mid_screen + (Vector2(f_pts[0]) - mid_world) * px
+		var f_prev_sm: Vector2 = f_prev
+		for fi in range(1, fc):
+			var f_age: float = clampf(1.0 - (now_t - float(f_ts[fi])) / trail_life, 0.0, 1.0)
+			if f_age <= 0.06:
+				f_prev = mid_screen + (Vector2(f_pts[fi]) - mid_world) * px
+				f_prev_sm = f_prev
+				continue
+			var f_fade: float = f_age * f_age
+			var f_cur: Vector2 = mid_screen + (Vector2(f_pts[fi]) - mid_world) * px
+			var f_seg: Vector2 = f_cur - f_prev
+			var f_perp: Vector2 = Vector2(-f_seg.y, f_seg.x).normalized() if f_seg.length_squared() > 0.01 else Vector2.UP
+			msl_trail_pts.append(f_prev)
+			msl_trail_pts.append(f_cur)
+			msl_trail_cols.append(Color(f_base_col, 0.44 * f_fade))
+			var f_curl: float = (1.0 - f_age) * clampf(2.0 + px * 0.065, 1.6, 5.4)
+			var f_sm: Vector2 = f_cur + f_perp * (sin(float(fi) * 1.45 + f_seed) * f_curl)
+			msl_smoke_pts.append(f_prev_sm)
+			msl_smoke_pts.append(f_sm)
+			msl_smoke_cols.append(Color(0.84, 0.88, 0.92, (0.30 if f_pow else 0.18) * f_fade))
+			f_prev = f_cur
+			f_prev_sm = f_sm
 	if not msl_smoke_pts.is_empty():
 		var outer_smoke_cols := PackedColorArray()
 		outer_smoke_cols.resize(msl_smoke_cols.size())

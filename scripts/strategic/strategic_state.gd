@@ -577,6 +577,8 @@ func new_campaign(chosen_faction: String = "manticore", seed_val: int = 0, galax
 	next_convoy_id = 1
 	next_civ_id = 1
 	next_inbox_id = 1
+	next_pow_id = 1
+	pow_roster.clear()
 	systems.clear()
 	hyper_lanes.clear()
 	trade_lanes.clear()
@@ -3283,12 +3285,29 @@ func naval_history_summary(faction_id: String = "") -> Dictionary:
 		for sh_item in (flt.get("ships", []) as Array):
 			var sh: Dictionary = sh_item
 			var sh_name := str(sh.get("name", "Ship"))
-			var wr: Dictionary = sh.get("wardroom", {}) if typeof(sh.get("wardroom", {})) == TYPE_DICTIONARY else {}
-			for role_k in ["CO", "TAC", "EWO", "ATO"]:
-				var off = wr.get(role_k, {})
-				if typeof(off) != TYPE_DICTIONARY or (off as Dictionary).is_empty():
+			var cap_v: Variant = sh.get("captain", {})
+			if typeof(cap_v) == TYPE_DICTIONARY and not (cap_v as Dictionary).is_empty():
+				var cd: Dictionary = cap_v
+				if not bool(cd.get("acting", false)):
+					var cg: String = str(cd.get("grade", "AVG"))
+					var cxp: int = int(cd.get("xp", 0))
+					if cg == "ELITE" or cg == "VETERAN" or cxp >= 40:
+						aces.append({
+							"name": str(cd.get("name", "CO")),
+							"role": "CO",
+							"grade": cg,
+							"xp": cxp,
+							"assignment": sh_name,
+							"score": int(grade_rank.get(cg, 1)) * 1000 + cxp,
+						})
+			var offs_map: Dictionary = sh.get("officers", {}) if typeof(sh.get("officers", {})) == TYPE_DICTIONARY else {}
+			for role_k in ["TAC", "EWO", "ATO", "HELM", "ENG"]:
+				var off_v: Variant = offs_map.get(role_k, {})
+				if typeof(off_v) != TYPE_DICTIONARY or (off_v as Dictionary).is_empty():
 					continue
-				var od: Dictionary = off
+				var od: Dictionary = off_v
+				if bool(od.get("acting", false)):
+					continue
 				var og := str(od.get("grade", "AVG"))
 				var oxp := int(od.get("xp", 0))
 				if og == "ELITE" or og == "VETERAN" or oxp >= 40:

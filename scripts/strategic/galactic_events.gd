@@ -9,6 +9,8 @@ extends RefCounted
 const SpotlightChronicleType = preload("res://scripts/strategic/spotlight_chronicle.gd")
 const DomesticFactionsType = preload("res://scripts/strategic/domestic_factions.gd")
 const DiplomacySystemType = preload("res://scripts/strategic/diplomacy_system.gd")
+const BuLogType = preload("res://scripts/strategic/bulog_system.gd")
+const BuPersType = preload("res://scripts/strategic/bupers_system.gd")
 
 const FIRST_ELIGIBLE_DAY := 120.0
 const COOLDOWN_MIN_DAYS := 240.0
@@ -495,15 +497,18 @@ static func choose_option(state, choice_id: String, timed_out: bool = false) -> 
 	return {"ok": true, "finished": true, "msg": fin_msg}
 
 
-static func _spend_or_grant(emp: Dictionary, cr: float = 0.0, spr: float = 0.0, msl: float = 0.0, crew: int = 0) -> void:
+static func _spend_or_grant(state, pf: String, emp: Dictionary, cr: float = 0.0, spr: float = 0.0, msl: float = 0.0, crew: int = 0) -> void:
 	if cr != 0.0:
-		emp["credits"] = maxf(0.0, float(emp.get("credits", 0.0)) + cr)
+		emp["treasury"] = maxf(0.0, float(emp.get("treasury", 0.0)) + cr)
 	if spr != 0.0:
-		emp["spares"] = maxf(0.0, float(emp.get("spares", 0.0)) + spr)
-	if msl != 0.0:
-		emp["missiles"] = maxf(0.0, float(emp.get("missiles", 0.0)) + msl)
+		emp["spares"] = maxi(0, int(emp.get("spares", 0)) + roundi(spr))
+	if msl > 0.0:
+		BuLogType.add_empire_missiles(emp, "standard", roundi(msl))
+	elif msl < 0.0:
+		BuLogType.take_empire_missiles(emp, "standard", roundi(-msl))
 	if crew != 0:
-		emp["crew_pool"] = maxi(0, int(emp.get("crew_pool", 0)) + crew)
+		var bp: Dictionary = BuPersType.ensure_empire_bupers(state, pf)
+		bp["crew_pool"] = maxi(0, int(bp.get("crew_pool", 0)) + crew)
 
 
 static func _adjust_neutral_relations(state, pf: String, delta: int) -> void:
@@ -522,13 +527,13 @@ static func _apply_choice_effects(state, pf: String, emp: Dictionary, arc_id: St
 	if arc_id == "torch_liberation":
 		if act == 1:
 			if cid == "open_back":
-				_spend_or_grant(emp, -160.0, -40.0)
+				_spend_or_grant(state, pf, emp, -160.0, -40.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "public", 6.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "nobility", -3.0)
 				DomesticFactionsType.nudge_bloc_lean(state, pf, "public", 10.0)
 				return "Openly recognized Torch rebels (-160 Cr, -40 Spr, +6% Public)."
 			elif cid == "covert_aid":
-				_spend_or_grant(emp, -90.0, -25.0)
+				_spend_or_grant(state, pf, emp, -90.0, -25.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "public", 3.0)
 				DomesticFactionsType.nudge_bloc_lean(state, pf, "admiralty", 6.0)
 				return "Dispatched covert ONI arms to Torch (-90 Cr, -25 Spr, +3% Public)."
@@ -539,13 +544,13 @@ static func _apply_choice_effects(state, pf: String, emp: Dictionary, arc_id: St
 				return "Maintained strict neutrality (+3% Merchants, -4% Public)."
 		elif act == 2:
 			if cid == "escort_corridor":
-				_spend_or_grant(emp, -120.0, 0.0, -35.0)
+				_spend_or_grant(state, pf, emp, -120.0, 0.0, -35.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "admiralty", 5.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "public", 4.0)
 				DomesticFactionsType.nudge_bloc_lean(state, pf, "public", 8.0)
 				return "Declared anti-slaver picket corridor (-120 Cr, -35 Msl, +5% Admiralty)."
 			elif cid == "sanctions":
-				_spend_or_grant(emp, -60.0)
+				_spend_or_grant(state, pf, emp, -60.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "public", 4.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "merchants", -4.0)
 				DomesticFactionsType.nudge_bloc_lean(state, pf, "merchants", -8.0)
@@ -556,12 +561,12 @@ static func _apply_choice_effects(state, pf: String, emp: Dictionary, arc_id: St
 				return "Shadowed blockade with recon probes (+3% Merchants, -3% Public)."
 		else:
 			if cid == "naval_compact":
-				_spend_or_grant(emp, 220.0, 0.0, 0.0, 95)
+				_spend_or_grant(state, pf, emp, 220.0, 0.0, 0.0, 95)
 				DomesticFactionsType.adjust_bloc(state, pf, "public", 6.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "admiralty", 4.0)
 				return "Signed Torch Naval Compact (+220 Cr, +95 Crew, +6% Public, +4% Admiralty)."
 			else:
-				_spend_or_grant(emp, 320.0, 55.0)
+				_spend_or_grant(state, pf, emp, 320.0, 55.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "merchants", 6.0)
 				DomesticFactionsType.nudge_bloc_lean(state, pf, "merchants", 10.0)
 				return "Chartered Torch Free-Trade Port (+320 Cr, +55 Spr, +6% Merchants)."
@@ -569,12 +574,12 @@ static func _apply_choice_effects(state, pf: String, emp: Dictionary, arc_id: St
 	elif arc_id == "refugee_crisis":
 		if act == 1:
 			if cid == "full_relief":
-				_spend_or_grant(emp, -140.0, -45.0, 0.0, 65)
+				_spend_or_grant(state, pf, emp, -140.0, -45.0, 0.0, 65)
 				DomesticFactionsType.adjust_bloc(state, pf, "public", 7.0)
 				DomesticFactionsType.nudge_bloc_lean(state, pf, "public", -8.0)
 				return "Mobilized full BuLog relief (-140 Cr, -45 Spr, +65 Crew, +7% Public)."
 			elif cid == "vetted_entry":
-				_spend_or_grant(emp, -60.0, 0.0, 0.0, 35)
+				_spend_or_grant(state, pf, emp, -60.0, 0.0, 0.0, 35)
 				DomesticFactionsType.adjust_bloc(state, pf, "admiralty", 3.0)
 				DomesticFactionsType.nudge_bloc_lean(state, pf, "admiralty", 6.0)
 				return "Admitted vetted technicians (-60 Cr, +35 Crew, +3% Admiralty)."
@@ -585,27 +590,27 @@ static func _apply_choice_effects(state, pf: String, emp: Dictionary, arc_id: St
 				return "Enforced perimeter quarantine (+4% Nobility, -5% Public)."
 		elif act == 2:
 			if cid == "frontier_yards":
-				_spend_or_grant(emp, -100.0, 70.0, 0.0, 55)
+				_spend_or_grant(state, pf, emp, -100.0, 70.0, 0.0, 55)
 				DomesticFactionsType.adjust_bloc(state, pf, "merchants", 5.0)
 				return "Funded frontier yard apprenticeships (-100 Cr, +70 Spr, +55 Crew)."
 			elif cid == "naval_enlist":
-				_spend_or_grant(emp, -50.0, 0.0, 0.0, 110)
+				_spend_or_grant(state, pf, emp, -50.0, 0.0, 0.0, 110)
 				DomesticFactionsType.adjust_bloc(state, pf, "admiralty", 4.0)
 				DomesticFactionsType.nudge_bloc_lean(state, pf, "public", 6.0)
 				return "Fast-tracked spacer enlistments (-50 Cr, +110 Crew, +4% Admiralty)."
 			else:
-				_spend_or_grant(emp, -80.0)
+				_spend_or_grant(state, pf, emp, -80.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "nobility", 4.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "public", -3.0)
 				return "Chartered outward relocation (-80 Cr, +4% Nobility, -3% Public)."
 		else:
 			if cid == "civic_charter":
-				_spend_or_grant(emp, 180.0, 0.0, 0.0, 80)
+				_spend_or_grant(state, pf, emp, 180.0, 0.0, 0.0, 80)
 				DomesticFactionsType.adjust_bloc(state, pf, "public", 6.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "merchants", 4.0)
 				return "Granted Frontier Settlement Charter (+180 Cr, +80 Crew, +6% Public)."
 			else:
-				_spend_or_grant(emp, 280.0, 65.0)
+				_spend_or_grant(state, pf, emp, 280.0, 65.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "admiralty", 5.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "merchants", 5.0)
 				return "Integrated hulls into Reserve Convoy Pool (+280 Cr, +65 Spr)."
@@ -619,42 +624,42 @@ static func _apply_choice_effects(state, pf: String, emp: Dictionary, arc_id: St
 				DomesticFactionsType.nudge_bloc_lean(state, pf, "public", 10.0)
 				return "Rebuked OFS Commission (+6% Admiralty, +5% Public, -3% Merchants)."
 			elif cid == "courteous_delay":
-				_spend_or_grant(emp, -70.0)
+				_spend_or_grant(state, pf, emp, -70.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "nobility", 4.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "merchants", 4.0)
 				return "Stalled delegation in protocol (-70 Cr, +4% Nobility, +4% Merchants)."
 			else:
-				_spend_or_grant(emp, 160.0)
+				_spend_or_grant(state, pf, emp, 160.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "merchants", 5.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "admiralty", -5.0)
 				DomesticFactionsType.nudge_bloc_lean(state, pf, "merchants", 8.0)
 				return "Granted League shipping waivers (+160 Cr, +5% Merchants, -5% Admiralty)."
 		elif act == 2:
 			if cid == "show_flag":
-				_spend_or_grant(emp, -80.0, 0.0, -20.0)
+				_spend_or_grant(state, pf, emp, -80.0, 0.0, -20.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "admiralty", 7.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "nobility", 5.0)
 				DomesticFactionsType.nudge_bloc_lean(state, pf, "nobility", 8.0)
 				return "Staged full-dress fleet review (-80 Cr, -20 Msl, +7% Admiralty)."
 			elif cid == "commercial_counter":
-				_spend_or_grant(emp, -90.0)
+				_spend_or_grant(state, pf, emp, -90.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "merchants", 6.0)
 				DomesticFactionsType.nudge_bloc_lean(state, pf, "merchants", -8.0)
 				return "Rallied local cartels against tariffs (-90 Cr, +6% Merchants)."
 			else:
-				_spend_or_grant(emp, 120.0)
+				_spend_or_grant(state, pf, emp, 120.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "public", 4.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "admiralty", -4.0)
 				DomesticFactionsType.nudge_bloc_lean(state, pf, "public", -6.0)
 				return "Signed narrow liaison memorandum (+120 Cr, +4% Public, -4% Admiralty)."
 		else:
 			if cid == "sovereignty_doctrine":
-				_spend_or_grant(emp, 200.0, 0.0, 50.0)
+				_spend_or_grant(state, pf, emp, 200.0, 0.0, 50.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "admiralty", 6.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "public", 5.0)
 				return "Published Frontier Sovereignty Doctrine (+200 Cr, +50 Msl, +6% Admiralty)."
 			else:
-				_spend_or_grant(emp, 340.0, 40.0)
+				_spend_or_grant(state, pf, emp, 340.0, 40.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "merchants", 7.0)
 				DomesticFactionsType.nudge_bloc_lean(state, pf, "merchants", 8.0)
 				return "Locked in Bilateral Commercial Accord (+340 Cr, +40 Spr, +7% Merchants)."
@@ -662,53 +667,53 @@ static func _apply_choice_effects(state, pf: String, emp: Dictionary, arc_id: St
 	elif arc_id == "junction_toll_standoff":
 		if act == 1:
 			if cid == "hold_tolls":
-				_spend_or_grant(emp, 180.0)
+				_spend_or_grant(state, pf, emp, 180.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "nobility", 6.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "merchants", -5.0)
 				DomesticFactionsType.nudge_bloc_lean(state, pf, "merchants", -8.0)
 				_adjust_neutral_relations(state, pf, -4)
 				return "Enforced full junction dues (+180 Cr, +6% Nobility, -5% Merchants, -4 Neutral Rel)."
 			elif cid == "broker_rebate":
-				_spend_or_grant(emp, -90.0)
+				_spend_or_grant(state, pf, emp, -90.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "merchants", 6.0)
 				DomesticFactionsType.nudge_bloc_lean(state, pf, "merchants", 8.0)
 				_adjust_neutral_relations(state, pf, 5)
 				DiplomacySystemType.adjust_war_exhaustion(state, pf, -3.0)
 				return "Offered volume transit rebates (-90 Cr, +6% Merchants, +5 Neutral Rel, -3% Exh)."
 			else:
-				_spend_or_grant(emp, -70.0, 0.0, -20.0)
+				_spend_or_grant(state, pf, emp, -70.0, 0.0, -20.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "admiralty", 5.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "public", 4.0)
 				DomesticFactionsType.nudge_bloc_lean(state, pf, "public", 6.0)
 				return "Deployed naval customs cutters (-70 Cr, -20 Msl, +5% Admiralty, +4% Public)."
 		elif act == 2:
 			if cid == "board_violators":
-				_spend_or_grant(emp, 90.0, 0.0, -25.0)
+				_spend_or_grant(state, pf, emp, 90.0, 0.0, -25.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "admiralty", 6.0)
 				_adjust_neutral_relations(state, pf, -5)
 				DiplomacySystemType.adjust_war_exhaustion(state, pf, 4.0)
 				return "Boarded blockade runners (+90 Cr net, -25 Msl, +6% Admiralty, -5 Neutral Rel)."
 			elif cid == "convene_board":
-				_spend_or_grant(emp, -110.0)
+				_spend_or_grant(state, pf, emp, -110.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "merchants", 6.0)
 				DomesticFactionsType.nudge_bloc_lean(state, pf, "public", -8.0)
 				_adjust_neutral_relations(state, pf, 6)
 				DiplomacySystemType.adjust_war_exhaustion(state, pf, -5.0)
 				return "Convened maritime arbitration (-110 Cr, +6% Merchants, +6 Neutral Rel, -5% Exh)."
 			else:
-				_spend_or_grant(emp, -40.0, -25.0)
+				_spend_or_grant(state, pf, emp, -40.0, -25.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "nobility", 5.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "public", 4.0)
 				_adjust_neutral_relations(state, pf, 3)
 				return "Granted allied flag exemptions (-40 Cr, -25 Spr, +5% Nobility, +3 Neutral Rel)."
 		else:
 			if cid == "sovereign_tariff":
-				_spend_or_grant(emp, 300.0, 50.0)
+				_spend_or_grant(state, pf, emp, 300.0, 50.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "admiralty", 6.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "nobility", 5.0)
 				return "Codified Sovereign Naval Toll Act (+300 Cr, +50 Spr, +6% Admiralty, +5% Nobility)."
 			else:
-				_spend_or_grant(emp, 240.0, 0.0, 0.0, 65)
+				_spend_or_grant(state, pf, emp, 240.0, 0.0, 0.0, 65)
 				DomesticFactionsType.adjust_bloc(state, pf, "merchants", 7.0)
 				_adjust_neutral_relations(state, pf, 6)
 				DiplomacySystemType.adjust_war_exhaustion(state, pf, -6.0)
@@ -717,14 +722,14 @@ static func _apply_choice_effects(state, pf: String, emp: Dictionary, arc_id: St
 	elif arc_id == "silesian_secession_flashpoint":
 		if act == 1:
 			if cid == "back_protectorate":
-				_spend_or_grant(emp, -150.0, -35.0)
+				_spend_or_grant(state, pf, emp, -150.0, -35.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "admiralty", 6.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "public", 5.0)
 				DomesticFactionsType.nudge_bloc_lean(state, pf, "public", 10.0)
 				_adjust_neutral_relations(state, pf, -4)
 				return "Offered Silesian protectorate guarantee (-150 Cr, -35 Spr, +6% Admiralty)."
 			elif cid == "mediate_autonomy":
-				_spend_or_grant(emp, -80.0)
+				_spend_or_grant(state, pf, emp, -80.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "merchants", 5.0)
 				DomesticFactionsType.nudge_bloc_lean(state, pf, "public", -8.0)
 				_adjust_neutral_relations(state, pf, 6)
@@ -737,33 +742,33 @@ static func _apply_choice_effects(state, pf: String, emp: Dictionary, arc_id: St
 				return "Declared strict non-interference (+4% Nobility, -4% Public, -3% Exh)."
 		elif act == 2:
 			if cid == "interpose_wall":
-				_spend_or_grant(emp, -110.0, 0.0, -40.0)
+				_spend_or_grant(state, pf, emp, -110.0, 0.0, -40.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "admiralty", 7.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "public", 5.0)
 				DomesticFactionsType.nudge_bloc_lean(state, pf, "public", 8.0)
 				DiplomacySystemType.adjust_war_exhaustion(state, pf, 5.0)
 				return "Interposed heavy picket squadron (-110 Cr, -40 Msl, +7% Admiralty, +5% Exh)."
 			elif cid == "evacuate_civilians":
-				_spend_or_grant(emp, -90.0, -30.0, 0.0, 75)
+				_spend_or_grant(state, pf, emp, -90.0, -30.0, 0.0, 75)
 				DomesticFactionsType.adjust_bloc(state, pf, "public", 6.0)
 				DomesticFactionsType.nudge_bloc_lean(state, pf, "public", -6.0)
 				DiplomacySystemType.adjust_war_exhaustion(state, pf, -4.0)
 				return "Extracted civilians and VIPs (-90 Cr, -30 Spr, +75 Crew, +6% Public, -4% Exh)."
 			else:
-				_spend_or_grant(emp, 190.0, 0.0, -30.0)
+				_spend_or_grant(state, pf, emp, 190.0, 0.0, -30.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "merchants", 6.0)
 				DomesticFactionsType.nudge_bloc_lean(state, pf, "merchants", 8.0)
 				_adjust_neutral_relations(state, pf, -3)
 				return "Sold defensive munitions via cutouts (+190 Cr, -30 Msl, +6% Merchants)."
 		else:
 			if cid == "frontier_treaty":
-				_spend_or_grant(emp, 230.0, 0.0, 0.0, 85)
+				_spend_or_grant(state, pf, emp, 230.0, 0.0, 0.0, 85)
 				DomesticFactionsType.adjust_bloc(state, pf, "admiralty", 6.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "public", 5.0)
 				_adjust_neutral_relations(state, pf, 5)
 				return "Ratified Frontier Mutual Security Pact (+230 Cr, +85 Crew, +6% Admiralty)."
 			else:
-				_spend_or_grant(emp, 350.0, 65.0)
+				_spend_or_grant(state, pf, emp, 350.0, 65.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "merchants", 7.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "nobility", 4.0)
 				return "Secured Silesian Reconstruction Concessions (+350 Cr, +65 Spr, +7% Merchants)."
@@ -771,48 +776,48 @@ static func _apply_choice_effects(state, pf: String, emp: Dictionary, arc_id: St
 	elif arc_id == "ghost_rider_breakthrough":
 		if act == 1:
 			if cid == "crash_program":
-				_spend_or_grant(emp, -180.0, -45.0)
+				_spend_or_grant(state, pf, emp, -180.0, -45.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "admiralty", 7.0)
 				DomesticFactionsType.nudge_bloc_lean(state, pf, "nobility", 10.0)
 				return "Authorized crash Ghost Rider trials (-180 Cr, -45 Spr, +7% Admiralty)."
 			elif cid == "joint_testbed":
-				_spend_or_grant(emp, -100.0, -25.0)
+				_spend_or_grant(state, pf, emp, -100.0, -25.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "merchants", 5.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "admiralty", 4.0)
 				DomesticFactionsType.nudge_bloc_lean(state, pf, "admiralty", 6.0)
 				return "Co-developed recon testbed with guilds (-100 Cr, -25 Spr, +5% Merchants)."
 			else:
-				_spend_or_grant(emp, -120.0)
+				_spend_or_grant(state, pf, emp, -120.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "nobility", 5.0)
 				DomesticFactionsType.nudge_bloc_lean(state, pf, "admiralty", 8.0)
 				return "Moved Ghost Rider to ONI black budget (-120 Cr, +5% Nobility)."
 		elif act == 2:
 			if cid == "counter_sweep":
-				_spend_or_grant(emp, -85.0, 0.0, -30.0)
+				_spend_or_grant(state, pf, emp, -85.0, 0.0, -30.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "admiralty", 6.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "public", 6.0)
 				DomesticFactionsType.nudge_bloc_lean(state, pf, "public", 8.0)
 				return "Sprung counter-intel picket trap (-85 Cr, -30 Msl, +6% Admiralty, +6% Public)."
 			elif cid == "spoof_decoys":
-				_spend_or_grant(emp, -75.0, -25.0)
+				_spend_or_grant(state, pf, emp, -75.0, -25.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "nobility", 6.0)
 				DomesticFactionsType.nudge_bloc_lean(state, pf, "admiralty", 8.0)
 				DiplomacySystemType.adjust_war_exhaustion(state, pf, -3.0)
 				return "Seeded falsified telemetry decoys (-75 Cr, -25 Spr, +6% Nobility, -3% Exh)."
 			else:
-				_spend_or_grant(emp, -50.0)
+				_spend_or_grant(state, pf, emp, -50.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "merchants", 5.0)
 				_adjust_neutral_relations(state, pf, 6)
 				DiplomacySystemType.adjust_war_exhaustion(state, pf, -4.0)
 				return "Shared degraded beacon spec (-50 Cr, +6 Neutral Rel, +5% Merchants, -4% Exh)."
 		else:
 			if cid == "combat_rollout":
-				_spend_or_grant(emp, 200.0, 0.0, 75.0, 55)
+				_spend_or_grant(state, pf, emp, 200.0, 0.0, 75.0, 55)
 				DomesticFactionsType.adjust_bloc(state, pf, "admiralty", 8.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "public", 5.0)
 				return "Deployed full Ghost Rider combat network (+200 Cr, +75 Msl, +55 Crew, +8% Admiralty)."
 			else:
-				_spend_or_grant(emp, 360.0, 70.0)
+				_spend_or_grant(state, pf, emp, 360.0, 70.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "merchants", 8.0)
 				_adjust_neutral_relations(state, pf, 5)
 				DiplomacySystemType.adjust_war_exhaustion(state, pf, -5.0)
@@ -822,45 +827,45 @@ static func _apply_choice_effects(state, pf: String, emp: Dictionary, arc_id: St
 		# junction_disruption
 		if act == 1:
 			if cid == "bures_survey":
-				_spend_or_grant(emp, -130.0, -30.0)
+				_spend_or_grant(state, pf, emp, -130.0, -30.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "admiralty", 6.0)
 				DomesticFactionsType.nudge_bloc_lean(state, pf, "admiralty", 10.0)
 				return "Deployed BuRes grav-survey tenders (-130 Cr, -30 Spr, +6% Admiralty)."
 			elif cid == "naval_pickets":
-				_spend_or_grant(emp, -90.0, 0.0, -25.0)
+				_spend_or_grant(state, pf, emp, -90.0, 0.0, -25.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "merchants", 5.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "public", 4.0)
 				return "Doubled detour picket escorts (-90 Cr, -25 Msl, +5% Merchants)."
 			else:
-				_spend_or_grant(emp, 150.0)
+				_spend_or_grant(state, pf, emp, 150.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "merchants", -5.0)
 				DomesticFactionsType.nudge_bloc_lean(state, pf, "merchants", -6.0)
 				return "Imposed emergency priority tolls (+150 Cr, -5% Merchants)."
 		elif act == 2:
 			if cid == "stabilize_net":
-				_spend_or_grant(emp, -110.0, -40.0)
+				_spend_or_grant(state, pf, emp, -110.0, -40.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "merchants", 6.0)
 				DomesticFactionsType.nudge_bloc_lean(state, pf, "nobility", 8.0)
 				return "Overhauled grav-beacon array (-110 Cr, -40 Spr, +6% Merchants)."
 			elif cid == "sweep_detour":
-				_spend_or_grant(emp, 70.0, 0.0, -25.0)
+				_spend_or_grant(state, pf, emp, 70.0, 0.0, -25.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "admiralty", 6.0)
 				DomesticFactionsType.nudge_bloc_lean(state, pf, "public", 8.0)
 				return "Swept detour raiders (+70 Cr net, -25 Msl, +6% Admiralty)."
 			else:
-				_spend_or_grant(emp, -120.0)
+				_spend_or_grant(state, pf, emp, -120.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "merchants", 7.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "public", 5.0)
 				DomesticFactionsType.nudge_bloc_lean(state, pf, "merchants", 6.0)
 				return "Rebated stranded freighters (-120 Cr, +7% Merchants, +5% Public)."
 		else:
 			if cid == "publish_charts":
-				_spend_or_grant(emp, 260.0, 60.0)
+				_spend_or_grant(state, pf, emp, 260.0, 60.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "merchants", 7.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "public", 5.0)
 				return "Published Open Astrogation Charts (+260 Cr, +60 Spr, +7% Merchants)."
 			else:
-				_spend_or_grant(emp, 180.0, 0.0, 60.0)
+				_spend_or_grant(state, pf, emp, 180.0, 0.0, 60.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "admiralty", 7.0)
 				DomesticFactionsType.nudge_bloc_lean(state, pf, "admiralty", 8.0)
 				return "Classified Military Approach Vectors (+180 Cr, +60 Msl, +7% Admiralty)."

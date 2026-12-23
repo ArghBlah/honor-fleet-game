@@ -783,6 +783,8 @@ static func _step_patrol(state, flt: Dictionary, fid: String, dt_days: float, or
 		return
 	if not (flt.get("route", []) as Array).is_empty():
 		return
+	if _has_pending_move_order(state, fid):
+		return
 
 	if hostile_engaged:
 		return
@@ -850,7 +852,25 @@ static func _step_patrol(state, flt: Dictionary, fid: String, dt_days: float, or
 			}
 			return
 		flt["sys_order"] = {}
+		if _has_pending_move_order(state, fid):
+			return
 		state.order_fleet_move(fid, target_sid, true)
+
+
+static func _has_pending_move_order(state, fid: String) -> bool:
+	if state == null or fid == "":
+		return false
+	var oni_d: Dictionary = state.oni if typeof(state.oni) == TYPE_DICTIONARY else {}
+	if oni_d.is_empty():
+		return false
+	for list_k in ["pending_couriers", "pending_radio_orders"]:
+		var arr_v: Variant = oni_d.get(list_k, [])
+		if typeof(arr_v) != TYPE_ARRAY:
+			continue
+		for item in (arr_v as Array):
+			if typeof(item) == TYPE_DICTIONARY and str((item as Dictionary).get("fleet_id", "")) == fid:
+				return true
+	return false
 
 
 # --- 3. PIRATE & RAIDER BACKLINE SKIRT-PAST AI ---
@@ -897,8 +917,9 @@ static func _system_danger_for_raider(state, sys_id: String, flt: Dictionary, ra
 	elif enemy_pwr > raider_pwr * 0.75:
 		penalty += 55.0
 	if owner_id != "" and bool(state.is_hostile(fac, owner_id)):
-		if bool(sys.get("fort", false)):
-			penalty += 28.0
+		var ft_r: int = int(state.get_system_fort_tier(sys))
+		if ft_r >= 1:
+			penalty += 22.0 + 10.0 * float(ft_r)
 		if not SensorNetSystemType.is_system_fouled_for(sys, fac):
 			penalty += 14.0 * float(SensorNetSystemType.effective_sat_count(sys))
 		if owner_id == str(state.player_faction) and system_on_active_patrol(state, sys_id, owner_id):
@@ -985,8 +1006,9 @@ static func _score_raider_target(state, flt: Dictionary, tid: String, hops: int)
 			score -= 38.0
 
 	if is_hostile_owner:
-		if bool(ts.get("fort", false)):
-			score -= 22.0
+		var ft_s: int = int(state.get_system_fort_tier(ts))
+		if ft_s >= 1:
+			score -= 16.0 + 9.0 * float(ft_s)
 		if not SensorNetSystemType.is_system_fouled_for(ts, fac):
 			score -= 8.0 * float(clampi(int(ts.get("sensor_net_tier", 0)), 0, 3))
 		if towner == str(state.player_faction) and system_on_active_patrol(state, tid, towner):
@@ -1199,6 +1221,8 @@ static func _step_raider_in_system(state, flt: Dictionary, fid: String, dt_days:
 		return
 
 	if not (flt.get("route", []) as Array).is_empty():
+		return
+	if _has_pending_move_order(state, fid):
 		return
 
 	# Add fort & active unfouled sensor domes as skirt-past hazards

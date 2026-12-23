@@ -18,25 +18,91 @@ func _init(host: Control) -> void:
 	g = host
 
 
-# Build 75: missile drive trails. A powered salvo keeps its last MISSILE_TRAIL_MAX positions; once
-# its drive is off (ballistic, spent or lost) the trail loses a point each sample until it is gone.
+# Build 75 / Build 301: missile drive trails with timestamped gradual fade-out.
+# Powered salvos keep up to MISSILE_TRAIL_MAX positions; coasting/lost salvos and lingering
+# fading_missile_trails only drop oldest segments once their full trail_life has elapsed so
+# older parts dissolve smoothly to zero opacity instead of popping off.
 func _sample_missile_trails(dt: float) -> void:
 	g.missile_trail_timer += dt
 	if g.missile_trail_timer < g.MISSILE_TRAIL_STEP:
 		return
 	g.missile_trail_timer = 0.0
+	var now_t: float = float(g.game_time)
+	var trail_life: float = maxf(0.4, float(g.MISSILE_TRAIL_MAX) * float(g.MISSILE_TRAIL_STEP))
 	for m in g.missiles:
 		if bool(m["dead"]):
 			continue
 		var history: Array = m.get("trail", [])
+		var times: Array = m.get("trail_times", [])
+		while times.size() < history.size():
+			var back_i: int = history.size() - times.size()
+			times.insert(0, now_t - float(back_i) * float(g.MISSILE_TRAIL_STEP))
+		if times.size() > history.size():
+			times.resize(history.size())
 		var driving: bool = bool(m.get("powered", true)) and not bool(m.get("drive_exhausted", false)) and not bool(m.get("lost", false))
 		if driving:
 			history.append(Vector2(m["pos"]))
-			if history.size() > g.MISSILE_TRAIL_MAX:
+			times.append(now_t)
+			while history.size() > g.MISSILE_TRAIL_MAX:
 				history.remove_at(0)
-		elif not history.is_empty():
-			history.remove_at(0)
+				times.remove_at(0)
+		else:
+			while not times.is_empty() and (now_t - float(times[0])) >= trail_life:
+				history.remove_at(0)
+				times.remove_at(0)
 		m["trail"] = history
+		m["trail_times"] = times
+	var fading: Array = g.fading_missile_trails
+	if not fading.is_empty():
+		var keep_f: Array = []
+		for f_item in fading:
+			var fd: Dictionary = f_item
+			var f_pts: Array = fd.get("trail", [])
+			var f_ts: Array = fd.get("trail_times", [])
+			while not f_ts.is_empty() and (now_t - float(f_ts[0])) >= trail_life:
+				f_pts.remove_at(0)
+				f_ts.remove_at(0)
+			if f_pts.size() >= 2:
+				fd["trail"] = f_pts
+				fd["trail_times"] = f_ts
+				keep_f.append(fd)
+		g.fading_missile_trails = keep_f
+
+
+func _archive_fading_trail(m: Dictionary) -> void:
+	if bool(m.get("probe", false)):
+		return
+	var hist: Array = m.get("trail", [])
+	if hist.is_empty():
+		return
+	var hostile_m: bool = bool(g._is_hostile_salvo(m))
+	if hostile_m and not bool(g._detected(m)):
+		return
+	var now_t: float = float(g.game_time)
+	var raw_ts: Array = m.get("trail_times", [])
+	var pts_copy: Array = hist.duplicate()
+	var ts_copy: Array = raw_ts.duplicate()
+	while ts_copy.size() < pts_copy.size():
+		var back_i: int = pts_copy.size() - ts_copy.size()
+		ts_copy.insert(0, now_t - float(back_i) * float(g.MISSILE_TRAIL_STEP))
+	if ts_copy.size() > pts_copy.size():
+		ts_copy.resize(pts_copy.size())
+	var end_p: Vector2 = Vector2(m["pos"])
+	if Vector2(pts_copy[pts_copy.size() - 1]).distance_squared_to(end_p) > 0.01:
+		pts_copy.append(end_p)
+		ts_copy.append(now_t)
+	if pts_copy.size() < 2:
+		return
+	var fading: Array = g.fading_missile_trails
+	if fading.size() >= 96:
+		fading.remove_at(0)
+	fading.append({
+		"id": int(m.get("id", 0)),
+		"hostile": hostile_m,
+		"powered": bool(m.get("powered", true)),
+		"trail": pts_copy,
+		"trail_times": ts_copy,
+	})
 
 
 # Build 93: step linked sub-salvos toward their shared rendezvous point; once all surviving siblings
@@ -183,6 +249,7 @@ func _step_missiles(dt: float) -> void:
 	var keep: Array = []
 	for m in g.missiles:
 		if bool(m["dead"]):
+			_archive_fading_trail(m)
 			continue
 		if m.has("stand_down_t") and g.game_time >= float(m["stand_down_t"]):
 			m["dead"] = true
@@ -193,6 +260,7 @@ func _step_missiles(dt: float) -> void:
 				g.tactical_audio.play("missile_disarm", Vector2(m["pos"]), 0.90)
 			g._record_event("missile_deactivated", {"salvo_id": int(m["id"]), "count": m_cnt, "source": sd_from, "side": str(m.get("side", ""))})
 			g._log("[color=#80f5d8]Salvo #%d (%d missile%s) receives %s's stand-down signal and deactivates safely.[/color]" % [int(m["id"]), m_cnt, "" if m_cnt == 1 else "s", sd_from])
+			_archive_fading_trail(m)
 			continue
 		# Sub-salvos still flying to / waiting at a linked-salvo rendezvous are stepped by _step_linked_rendezvous.
 		if int(m.get("link_id", 0)) > 0 and not bool(m.get("link_merged", false)):
@@ -256,6 +324,7 @@ func _step_missiles(dt: float) -> void:
 				g.flash.append({"pos": Vector2(m["pos"]), "text": "SELF-DESTRUCT", "age": 0.0})
 				g._record_event("missile_self_destruct", {"salvo_id": int(m["id"]), "reason": "surrender_beacon_no_target"})
 				g._log("[color=#fff38c]Salvo #%d receives the universal surrender beacon with no remaining hostile targets and self-destructs safely.[/color]" % int(m["id"]))
+				_archive_fading_trail(m)
 				continue
 			if bool(m.get("lost", false)):
 				if _drift_lost_salvo(m, dt):
@@ -284,6 +353,7 @@ func _step_missiles(dt: float) -> void:
 			g._log("[color=orange]Salvo #%d exhausts powered endurance %.1f units from %s and continues ballistically on its course.[/color]" % [int(m["id"]), dist, g._shown_name(target)])
 		# Build 99 (Option B): EW / Jammer salvos detonate their EM interference warhead 14 hexes from target.
 		if str(m.get("missile_type", "standard")) == "ew" and bool(m.get("powered", true)) and not g._is_blind_point(target) and float(step_result["dist"]) <= MissileTypesType.EW_BURST_RANGE:
+			_archive_fading_trail(m)
 			_detonate_ew_salvo(m)
 			continue
 		# Build 296: crisp submarine/CIC warning chime once per detected hostile salvo closing inside 28 hexes of a friendly ship.
@@ -298,6 +368,7 @@ func _step_missiles(dt: float) -> void:
 			keep.append(m)
 			continue
 		if outcome == "impact":
+			_archive_fading_trail(m)
 			_resolve_salvo(m)
 			continue
 		# Build 93: exhausted ballistic missiles keep flying along their course until they hit any ship or leave the map.
@@ -312,11 +383,13 @@ func _step_missiles(dt: float) -> void:
 			if g.withdraw_ops.edge_margin(Vector2(m["pos"])) < 0.0:
 				continue
 		if outcome == "drop":
+			_archive_fading_trail(m)
 			continue
 		# Build 91: unthreatened allied ships fire point defense at enemy salvos passing within reach.
 		if not bool(m.get("probe", false)) and not bool(m.get("lost", false)) and not g._is_blind_point(target):
 			_screen_passing_salvo(m)
 			if bool(m["dead"]):
+				_archive_fading_trail(m)
 				continue
 		keep.append(m)
 	g.missiles = keep

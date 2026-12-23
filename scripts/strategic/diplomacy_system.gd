@@ -6,6 +6,7 @@ extends RefCounted
 const PoliticsSystemType = preload("res://scripts/strategic/politics_system.gd")
 const ConquestSystemType = preload("res://scripts/strategic/conquest_system.gd")
 const DomesticFactionsType = preload("res://scripts/strategic/domestic_factions.gd")
+const BuPersType = preload("res://scripts/strategic/bupers_system.gd")
 
 const WAR_APPROVAL_MIN := 35.0
 const WAR_EXHAUSTION_WAR_BLOCK := 85.0
@@ -1162,16 +1163,18 @@ static func propose_pow_exchange(state, from_fac: String, to_fac: String) -> Dic
 	var rel: int = get_relation(state, from_fac, to_fac)
 	var extra_theirs: int = maxi(0, they_hold - we_hold)
 	var ransom_cr: int = extra_theirs * 25
-	if ransom_cr > 0 and int(emp.get("credits", 0)) < ransom_cr:
+	if ransom_cr > 0 and float(emp.get("treasury", 0.0)) < float(ransom_cr):
 		return {"ok": false, "msg": "Cartel exchange requires %d Cr compensation for %d unmatched officer%s." % [ransom_cr, extra_theirs, "" if extra_theirs == 1 else "s"]}
 	if they_hold > we_hold and rel < -65 and we_hold == 0:
 		return {"ok": false, "msg": "%s rejected our cartel proposal — capture enemy officers for leverage or improve relations." % str((state.FACTION_DEFS.get(to_fac, {}) as Dictionary).get("short", to_fac.capitalize()))}
 	if ransom_cr > 0 and not emp.is_empty():
-		emp["credits"] = maxi(0, int(emp.get("credits", 0)) - ransom_cr)
+		emp["treasury"] = maxf(0.0, float(emp.get("treasury", 0.0)) - float(ransom_cr))
 	var keep_roster: Array = []
 	var returned_ours: int = 0
 	var released_theirs: int = 0
-	var res_arr: Array = emp.get("officer_reserve", []) as Array if not emp.is_empty() else []
+	var bp: Dictionary = BuPersType.ensure_empire_bupers(state, from_fac) if not emp.is_empty() else {}
+	var res_arr: Array = bp.get("officer_pool", []) as Array if not bp.is_empty() else []
+	var cap_sys: String = BuPersType.capital_of(state, from_fac) if not bp.is_empty() else ""
 	for p_v in state.pow_roster:
 		var pr: Dictionary = p_v as Dictionary
 		var p_fac: String = str(pr.get("faction", ""))
@@ -1183,6 +1186,8 @@ static func propose_pow_exchange(state, from_fac: String, to_fac: String) -> Dic
 				var od: Dictionary = (od_v as Dictionary).duplicate(true)
 				od["casualty"] = ""
 				od["wia_months"] = 0
+				if cap_sys != "":
+					od["location_sys_id"] = cap_sys
 				res_arr.append(od)
 		elif p_held == from_fac and p_fac == to_fac:
 			released_theirs += 1
@@ -1190,7 +1195,8 @@ static func propose_pow_exchange(state, from_fac: String, to_fac: String) -> Dic
 			keep_roster.append(pr)
 	state.pow_roster = keep_roster
 	if not emp.is_empty():
-		emp["officer_reserve"] = res_arr
+		if not bp.is_empty():
+			bp["officer_pool"] = res_arr
 		if returned_ours > 0:
 			emp["approval"] = clampf(float(emp.get("approval", 60.0)) + minf(4.0, float(returned_ours) * 1.5), 10.0, 100.0)
 	var rel_gain: int = 6 if (released_theirs > 0 and returned_ours == 0) else 4
