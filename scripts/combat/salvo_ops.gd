@@ -189,6 +189,8 @@ func _step_missiles(dt: float) -> void:
 			var m_cnt: int = int(m.get("n", 0))
 			var sd_from: String = str(m.get("stand_down_from", "surrendering ship"))
 			g.flash.append({"pos": Vector2(m["pos"]), "text": "DISARMED", "age": 0.0})
+			if g.tactical_audio != null:
+				g.tactical_audio.play("missile_disarm", Vector2(m["pos"]), 0.90)
 			g._record_event("missile_deactivated", {"salvo_id": int(m["id"]), "count": m_cnt, "source": sd_from, "side": str(m.get("side", ""))})
 			g._log("[color=#80f5d8]Salvo #%d (%d missile%s) receives %s's stand-down signal and deactivates safely.[/color]" % [int(m["id"]), m_cnt, "" if m_cnt == 1 else "s", sd_from])
 			continue

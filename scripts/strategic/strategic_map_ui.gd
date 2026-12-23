@@ -5161,6 +5161,31 @@ func _draw() -> void:
 			if gy >= 0.0:
 				draw_line(Vector2(0.0, gy), Vector2(size.x, gy), grid_col, 1.0)
 			gy += step
+		# Honorverse polar naval chart range rings & azimuth bearings centered on the wormhole hub
+		var hub_sp: Vector2 = size * 0.5
+		for h_sid in state.systems.keys():
+			var hs: Dictionary = state.systems[h_sid] as Dictionary
+			if bool(hs.get("wormhole_hub", false)):
+				hub_sp = _world_to_screen(Vector2(hs["pos"]))
+				break
+		var polar_col := Color(0.36, 0.72, 0.78, 0.20)
+		var ring_scale: float = clampf(map_zoom, 0.65, 1.55)
+		var radii: Array[float] = [140.0, 280.0, 440.0, 620.0]
+		for rr in radii:
+			draw_arc(hub_sp, rr * ring_scale, 0.0, TAU, 96, polar_col, 1.0, true)
+		var main_r: float = 280.0 * ring_scale
+		var outer_r: float = 620.0 * ring_scale
+		for ti in range(24):
+			var ta: float = float(ti) * (TAU / 24.0) - PI * 0.5
+			var tdir := Vector2.from_angle(ta)
+			var is_card: bool = (ti % 6 == 0)
+			if is_card:
+				draw_line(hub_sp + tdir * (18.0 * ring_scale), hub_sp + tdir * outer_r, Color(0.36, 0.72, 0.78, 0.14), 1.0, true)
+				var deg_lbl: String = "%02d°" % (ti * 15)
+				var lbl_p: Vector2 = hub_sp + tdir * (main_r + 14.0)
+				draw_string(font, lbl_p + Vector2(-12.0, 4.0), deg_lbl, HORIZONTAL_ALIGNMENT_CENTER, 24.0, 9, Color(0.45, 0.80, 0.86, 0.42))
+			else:
+				draw_line(hub_sp + tdir * (main_r - 5.0), hub_sp + tdir * (main_r + 5.0), polar_col, 1.0, true)
 	# Subtle background stars
 	var cull_r := Rect2(Vector2(-120.0, -120.0), size + Vector2(240.0, 240.0))
 	for st in star_dots:

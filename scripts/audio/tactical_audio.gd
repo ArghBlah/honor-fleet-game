@@ -42,6 +42,8 @@ const SOUND_KINDS := [
 	"flag_signal",
 	"contact_alert",
 	"incoming_alarm",
+	"surrender_chime",
+	"missile_disarm",
 ]
 
 const STATION_PITCH := {
@@ -85,6 +87,8 @@ const COOLDOWNS_MS := {
 	"flag_signal": 220,
 	"contact_alert": 600,
 	"incoming_alarm": 5000,
+	"surrender_chime": 1200,
+	"missile_disarm": 350,
 }
 
 # Base gain (linear 0..1) per sound kind so capital beams & explosions feel weighty without drowning UI cues.
@@ -119,6 +123,8 @@ const BASE_GAINS := {
 	"flag_signal": 0.42,
 	"contact_alert": 0.46,
 	"incoming_alarm": 0.30,
+	"surrender_chime": 0.36,
+	"missile_disarm": 0.28,
 }
 
 # Priority tiers for voice stealing: high (3) explosions/breakups are never cut off by low (1) PD/CM bursts.
@@ -153,6 +159,8 @@ const PRIORITIES := {
 	"flag_signal": 2,
 	"contact_alert": 2,
 	"incoming_alarm": 2,
+	"surrender_chime": 2,
+	"missile_disarm": 1,
 }
 
 var g: Control
@@ -550,6 +558,8 @@ static func synth_clip(kind: String) -> AudioStreamWAV:
 		"flag_signal": dur = 0.36
 		"contact_alert": dur = 0.38
 		"incoming_alarm": dur = 0.58
+		"surrender_chime": dur = 0.62
+		"missile_disarm": dur = 0.26
 	var total := maxi(128, int(round(dur * float(MIX_RATE))))
 	var buf := PackedFloat32Array()
 	buf.resize(total)
@@ -1104,6 +1114,30 @@ static func synth_clip(kind: String) -> AudioStreamWAV:
 					al_v = (sin(TAU * 510.0 * ta2) * 0.70 + tri2 * 0.22 + sin(TAU * 1020.0 * ta2) * 0.10) * ae2
 				val = tanh(al_v * 1.12)
 
+			"surrender_chime":
+				# 0.62s: Dignified naval 3-note descending chime (880 -> 660 -> 523 Hz).
+				var sc_v: float = 0.0
+				if t < 0.21:
+					var e1: float = minf(1.0, t / 0.010) * exp(-t * 9.0)
+					sc_v = (sin(TAU * 880.0 * t) * 0.78 + sin(TAU * 1760.0 * t) * 0.16) * e1
+				elif t < 0.42:
+					var ts2: float = t - 0.19
+					var e2: float = minf(1.0, ts2 / 0.010) * exp(-ts2 * 9.0)
+					sc_v = (sin(TAU * 660.0 * ts2) * 0.78 + sin(TAU * 1320.0 * ts2) * 0.15) * e2
+				else:
+					var ts3: float = t - 0.39
+					var e3: float = minf(1.0, ts3 / 0.010) * exp(-ts3 * 8.0)
+					sc_v = (sin(TAU * 523.0 * ts3) * 0.80 + sin(TAU * 1046.0 * ts3) * 0.14) * e3
+				val = tanh(sc_v * 1.08)
+
+			"missile_disarm":
+				# 0.26s: Crisp descending electronic stand-down chirp (1150 -> 420 Hz) + soft relay click.
+				var md_f: float = lerpf(1150.0, 420.0, clampf(t / 0.22, 0.0, 1.0))
+				ph1 += TAU * md_f * inv_sr
+				var md_env: float = minf(1.0, t / 0.005) * exp(-t * 11.5)
+				var md_clk: float = s_rng.randf_range(-1.0, 1.0) * exp(-t * 220.0) * 0.22
+				val = tanh((sin(ph1) * 0.82 * md_env + md_clk) * 1.1)
+
 		buf[i] = val
 
 	# Subtle early-reflection comb delay for acoustic weight on capital weapons, hull impacts, explosions & bulkheads.
@@ -1126,7 +1160,7 @@ static func synth_clip(kind: String) -> AudioStreamWAV:
 			_apply_early_reflections(buf, 14.0, 0.18, 29.0, 0.10)
 		"cookoff":
 			_apply_early_reflections(buf, 15.0, 0.22, 33.0, 0.12)
-		"flag_signal", "contact_alert", "incoming_alarm":
+		"flag_signal", "contact_alert", "incoming_alarm", "surrender_chime":
 			_apply_early_reflections(buf, 26.0, 0.16, 52.0, 0.09)
 
 	# Peak-normalize cleanly to 0.84 so every clip hits hard without digital clipping.

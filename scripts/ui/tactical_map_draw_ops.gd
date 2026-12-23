@@ -1970,6 +1970,32 @@ func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font, lag_s: float
 					g.draw_line(crn, v_pt, ret_glow, 4.5, true)
 					g.draw_line(crn, h_pt, ret_col, 1.9, true)
 					g.draw_line(crn, v_pt, ret_col, 1.9, true)
+			# Build 299: Mockup-style close-zoom sidewall callout bar on selected living friendly warship
+			if is_primary and not is_host and bool(s.get("alive", false)) and not is_q_disg and not bool(s.get("is_lac_squadron", false)):
+				var sw_down_c: bool = DamageResolverType.sidewalls_down(s)
+				var sw_lost_c: Dictionary = s.get("sidewall_lost", {}) as Dictionary
+				var pt_c: Array = DamageResolverType.sidewall_track(s, "port")
+				var st_c: Array = DamageResolverType.sidewall_track(s, "starboard")
+				var p_steps_c: int = maxi(1, pt_c.size() - 1)
+				var s_steps_c: int = maxi(1, st_c.size() - 1)
+				var p_frac_c: float = 0.0 if sw_down_c else clampf(1.0 - float(mini(int(sw_lost_c.get("port", 0)), p_steps_c)) / float(p_steps_c), 0.0, 1.0)
+				var s_frac_c: float = 0.0 if sw_down_c else clampf(1.0 - float(mini(int(sw_lost_c.get("starboard", 0)), s_steps_c)) / float(s_steps_c), 0.0, 1.0)
+				var sw_frac_c: float = (p_frac_c + s_frac_c) * 0.5
+				var sw_pct_c: int = roundi(sw_frac_c * 100.0)
+				var sw_col_c := Color(0.36, 0.92, 0.88, 0.95) if sw_pct_c >= 60 else (Color(0.98, 0.76, 0.28, 0.95) if sw_pct_c >= 30 else Color(0.96, 0.30, 0.28, 0.95))
+				var sw_anchor: Vector2 = sc + right_b * (half_len * 0.32) - fwd_b * (half_len * 0.14)
+				var sw_elbow: Vector2 = sw_anchor + Vector2(18.0, 22.0)
+				var sw_box_p: Vector2 = sw_elbow + Vector2(8.0, -11.0)
+				var sw_rect := Rect2(sw_box_p, Vector2(96.0, 22.0))
+				g.draw_circle(sw_anchor, 2.6, sw_col_c)
+				g.draw_line(sw_anchor, sw_elbow, Color(sw_col_c.r, sw_col_c.g, sw_col_c.b, 0.70), 1.1, true)
+				g.draw_line(sw_elbow, Vector2(sw_rect.position.x, sw_elbow.y), Color(sw_col_c.r, sw_col_c.g, sw_col_c.b, 0.70), 1.1, true)
+				g.draw_rect(sw_rect, Color(0.03, 0.07, 0.10, 0.86))
+				g.draw_rect(sw_rect, Color(sw_col_c.r, sw_col_c.g, sw_col_c.b, 0.65), false, 1.0)
+				g.draw_string(font, sw_rect.position + Vector2(6.0, 10.0), "SIDEWALL %d%%" % sw_pct_c, HORIZONTAL_ALIGNMENT_LEFT, 86.0, 9, Color(0.84, 0.96, 0.96, 0.95))
+				var sw_bar_bg := Rect2(sw_rect.position + Vector2(6.0, 14.0), Vector2(84.0, 4.0))
+				g.draw_rect(sw_bar_bg, Color(0.10, 0.18, 0.22, 0.92))
+				g.draw_rect(Rect2(sw_bar_bg.position, Vector2(sw_bar_bg.size.x * sw_frac_c, sw_bar_bg.size.y)), sw_col_c)
 		else:
 			var ret_r: float = ring + (5.0 if ship_key in lg else 3.0)
 			var ret_arm: float = clampf(ret_r * 0.42, 7.0, 16.0)

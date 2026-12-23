@@ -1,6 +1,6 @@
-# *Honor of the Fleet* — Master Development Roadmap (Current Live Build: Build 298)
+# *Honor of the Fleet* — Master Development Roadmap (Current Live Build: Build 299)
 
-*Last Updated: 2026-12-23 (Current Live Build: **Build 298**)*  
+*Last Updated: 2026-12-23 (Current Live Build: **Build 299**)*  
 *Canonical References: `docs/HONORVERSE_LORE_BIBLE.md` · `docs/HONORVERSE_CANON_ROADMAP.md`*
 
 ### Standing Architecture & Repo Rules
@@ -163,16 +163,22 @@
 - **Build 298 — Ship Sprite Library Wave 2B: 9 New `1024px` Hull Sprites (`52/52`, 100% Coverage)** *(Completed — Build 298)*
   - Generated, processed, and visually verified the final 9 faction×tier hulls: `andermani/clac`, `silesia/{waller,podnought,clac}`, `solarian/{clac,lac}`, `grayson/{clac,lac}`, and `pirates/battlecruiser` (`43 → 52` total `.webp` sprites on disk; auto-routed via `ShipSpriteLibrary`).
 
+- **Build 299 — Hull Shader Clarity & Warm/Cool 3D Lighting, Close-Zoom Sidewall Callout, Polar 4X Chart Grid & Surrender/Disarm Audio Cues** *(Completed — Build 299)*
+  - Added zero-extra-fetch interior unsharp-mask clarity pass and warm-starlight key / cool-fill 3D shading in `shaders/ship_hull.gdshader`.
+  - Added mockup-style close-zoom `SIDEWALL XX%` leader-line callout bar on the selected friendly warship in `scripts/ui/tactical_map_draw_ops.gd`.
+  - Enhanced optional 4X `Grid` toggle with Honorverse polar naval chart range rings, cardinal spokes, and degree ticks around the wormhole hub (`scripts/strategic/strategic_map_ui.gd`).
+  - Added dedicated `surrender_chime` and `missile_disarm` cues wired into `scripts/combat/strike_ops.gd` and `scripts/combat/salvo_ops.gd`.
+
 ---
 
-## What's Next — Visual & Audio First Roadmap (Build 299+)
+## What's Next — Visual & Audio First Roadmap (Build 300+)
 
 *Priority order updated per owner direction: **Visual & Audio development first**, gameplay/4X features deferred until after.*
 
 ### Priority 1 — Visual & Audio Track (Next Up)
-1. **Build 299 (Next) — High-Res `1024px` Remaster of Original 26 Core Ship & Station Sprites**
-   - Upgrade legacy `512px`/`256px` Manticore, Haven, Andermani, Silesia, Pirate, Misc, and Station sprites up to crisp `1024px` parity with the new Wave 1/2 sprites.
-2. **Build 300 — Visual & Audio Finishing Pass (Live Playtest Driven)**
+1. **Build 300+ (Awaits Image Quota Reset ~5:17 PM local) — High-Res `1024px` Remaster of Original 26 Core Ship & Station Sprites**
+   - Upgrade legacy `512px`/`256px` sprites in clean batches: Wave 3A (RMN Manticore `7`), Wave 3B (Haven/Andermani/Silesia core `11`), Wave 3C (Stations/Misc/Pirates `8`).
+2. **Visual & Audio Finishing Pass (Live Playtest Driven)**
    - Custom hero-class flagship sprites, UI/theme visual refinements, and SFX volume/balance tweaks from live playtesting.
 
 ### Priority 2 — Deferred Gameplay & 4X Strategy Track (Later)

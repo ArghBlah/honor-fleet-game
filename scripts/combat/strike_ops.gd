@@ -41,6 +41,8 @@ func _strike_colors(s: Dictionary, reason: String, fleet_order: bool = true) -> 
 	else:
 		g.enemy_identified[str(s["id"])] = g.ID_NAMED
 	g._log("[color=yellow]%s strikes her colors (%s).[/color]" % [s["name"], reason])
+	if g.tactical_audio != null:
+		g.tactical_audio.play("surrender_chime", Vector2(s.get("pos", Vector2.ZERO)), 1.0)
 	if g.has_method("_chatter_emit"):
 		if not g._is_hostile(s):
 			g._chatter_emit("strike_colors", s, {"detail": reason, "force": true})

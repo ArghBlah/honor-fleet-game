@@ -67,6 +67,10 @@ void fragment() {
 	if (final_a < 0.02) {
 		discard;
 	}
+	// 1b. Zero-cost interior unsharp-mask clarity pass using the 4 neighbor taps already fetched
+	vec3 avg_nb = (t_l.rgb + t_r.rgb + t_u.rgb + t_d.rgb) * 0.25;
+	float interior_mask = clamp(1.0 - edge_mask * 1.4, 0.0, 1.0);
+	albedo = clamp(albedo + (albedo - avg_nb) * (0.28 * interior_mask), vec3(0.0), vec3(1.0));
 
 	// 2. 4-tap Sobel surface normal from plate luminance height
 	float h_l = lum_of(t_l.rgb) * t_l.a;
@@ -87,8 +91,9 @@ void fragment() {
 	vec3 half_v = normalize(l3 + view_dir);
 
 	float ndl = clamp(dot(nrm, l3) * 0.5 + 0.5, 0.0, 1.0);
-	float diff = mix(0.68, 1.24, ndl);
-	float spec = pow(max(dot(nrm, half_v), 0.0), 18.0) * 0.28;
+	// Warm starlight key + cool deep-space fill for richer metallic 3D separation
+	vec3 diff_rgb = mix(vec3(0.60, 0.72, 0.88), vec3(1.25, 1.20, 1.12), ndl);
+	float spec = pow(max(dot(nrm, half_v), 0.0), 22.0) * 0.34;
 	// Subtle rim catchlight facing the system star
 	float rim = edge_mask * clamp(dot(vec2(gx, gy), l_loc) * 0.5 + 0.5, 0.0, 1.0) * 0.16;
 
@@ -103,7 +108,7 @@ void fragment() {
 	vec3 emissive_add = albedo * (em_mask * pwr_alive * pwr_flick * (hdr_emissive - 1.0));
 
 	// 4. Progressive procedural battle damage (scorch blotches + glowing molten fracture cracks)
-	vec3 dmg_rgb = albedo * diff + vec3(spec + rim);
+	vec3 dmg_rgb = albedo * diff_rgb + vec3(spec) * vec3(1.0, 0.96, 0.90) + vec3(rim) * vec3(0.76, 0.90, 1.0);
 	if (hull_frac < 0.78) {
 		float dmg_amt = clamp((0.78 - hull_frac) / 0.78, 0.0, 1.0);
 		float n_scorch = fbm2(UV * 6.5 + vec2(dmg_seed * 1.31, dmg_seed * 0.77));
