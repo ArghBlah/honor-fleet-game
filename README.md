@@ -14,17 +14,17 @@ A 2D Honorverse grand-strategy (4X WEGO) and SITS 2.0 tactical naval warfare gam
 - `scripts/` — Strictly-typed GDScript 4.8 source (`combat/`, `strategic/`, `ui/`, `audio/`, `scenarios/`, `replay/`).
 - `shaders/` — Forward+/Metal 4 CanvasItem shaders (hull lighting, impeller wedges, sidewall ripples, GPU missiles, explosions, smoke, shockwaves).
 - `data/` — Ship specs, pilot JSONs, and rules data (`ships.tsv`, per-faction JSONs).
-- `assets/` — Installed art and audio (`portraits/` 74, `ships/` 19 hero plates, `ship_sprites/` 43 top-down hulls, `intro/` 4 fleet paintings, `audio/cic_chatter/` 28 VHF radio clips).
+- `assets/` — Installed art and audio (`portraits/` 74, `ships/` 19 hero plates, `ship_sprites/` 43 top-down hulls, `intro/` 4 fleet paintings, `audio/cic_chatter/` 48 VHF radio clips).
 - `tools/` — Offline asset & audit utilities (`process_ship_sprite.py`, `generate_cic_chatter.py`, `ui_audit.gd`).
 - `docs/` — Roadmaps, canon lore bible, design references, and build history archives.
 
 ## Key Documentation
 
-- **`docs/MASTER_ROADMAP.md`** — Current live build status (**Build 295**) and upcoming development roadmap.
+- **`docs/MASTER_ROADMAP.md`** — Current live build status (**Build 297**) and upcoming development roadmap.
 - **`GEMINI_HANDOFF.md`** — Compact architecture map, asset counts, and project summary.
 - **`AGENTS.md`** — Engineering, GDScript 4.8 strict typing, formatting, and UI rules.
 - **`PROJECT_NOTES.md`** — Living build history and status (top section; older Builds 1–180 live in `docs/BUILD_HISTORY_ARCHIVE.md`).
 
 ## Status
 
-**Live Build: 295** — Features a full 4X WEGO campaign across 4 historical bookmarks (`1900 / 1905 / 1919 / 1921 PD`), 30 Quick Tactical Battle scenarios, full canon Phases `C1`–`C6`, Forward+/Metal shader VFX & hull breakup physics, ambient CIC & VHF radio intercom chatter, and light-speed missile stand-down on surrender. See `docs/MASTER_ROADMAP.md` for upcoming Wave 2B/endgame milestones.
+**Live Build: 297** — Features a full 4X WEGO campaign across 4 historical bookmarks (`1900 / 1905 / 1919 / 1921 PD`), 30 Quick Tactical Battle scenarios, full canon Phases `C1`–`C6`, Forward+/Metal shader VFX & hull breakup physics, 48-clip multi-station VHF radio intercom chatter + 4X Admiralty soundscape, and light-speed missile stand-down on surrender. See `docs/MASTER_ROADMAP.md` for upcoming Wave 2B/remaster milestones.

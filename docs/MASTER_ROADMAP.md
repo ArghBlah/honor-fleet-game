@@ -1,6 +1,6 @@
-# *Honor of the Fleet* — Master Development Roadmap (Current Live Build: Build 296)
+# *Honor of the Fleet* — Master Development Roadmap (Current Live Build: Build 297)
 
-*Last Updated: 2026-12-23 (Current Live Build: **Build 296**)*  
+*Last Updated: 2026-12-23 (Current Live Build: **Build 297**)*  
 *Canonical References: `docs/HONORVERSE_LORE_BIBLE.md` · `docs/HONORVERSE_CANON_ROADMAP.md`*
 
 ### Standing Architecture & Repo Rules
@@ -156,19 +156,23 @@
   - Unified starlight rim crescents, nightside terminator shading, and directional drop shadows on tactical asteroids/moons driven by `BattlespaceBackdrop.get_light_dir()` (`scripts/ui/tactical_terrain_ops.gd`).
   - Dynamic combat intensity modulation on the Ambient CIC soundscape (gentle volume/pitch swell under active missiles, close threats, and overthrust) plus a new crisp submarine/CIC dual-tone `incoming_alarm` warning chime (`scripts/audio/tactical_audio.gd`, `scripts/combat/salvo_ops.gd`, `scripts/playtest.gd`).
 
+- **Build 297 — 48-Clip Multi-Station VHF CIC Radio Chatter + 4X Admiralty Soundscape & UI Audio Cues** *(Completed — Build 297)*
+  - Expanded authentic spoken VHF intercom chatter from `28` → `48` clips (`12` per intensity tier) with Honorverse callouts and alternating close-bridge vs. distant engineering/DC handset EQ profiles (`tools/generate_cic_chatter.py --only-missing`, `scripts/audio/tactical_audio.gd`).
+  - Added gentle Admiralty CIC ambient hum on the 4X Galaxy Map (`0.085` gain, `0.965` pitch) plus subtle 4X audio feedback cues (`ui_click`, `ui_commit`, `comms_order`, `comms_chirp`, `contact_alert`) wired into `scripts/strategic/strategic_map_ui.gd`.
+
 ---
 
-## What's Next — Visual & Audio First Roadmap (Build 297+)
+## What's Next — Visual & Audio First Roadmap (Build 298+)
 
 *Priority order updated per owner direction: **Visual & Audio development first**, gameplay/4X features deferred until after.*
 
 ### Priority 1 — Visual & Audio Track (Next Up)
-1. **Build 297 (Next) — Complete High-Res `1024px` Ship Sprite Library (Wave 2B)**
+1. **Build 298 (Next) — Complete High-Res `1024px` Ship Sprite Library (Wave 2B)**
    - Generate, process (`tools/process_ship_sprite.py`), and verify the remaining **9** faction×tier sprites (`43 → 52` total for 100% coverage): `andermani/clac`, `silesia/{waller,podnought,clac}`, `solarian/{clac,lac}`, `grayson/{clac,lac}`, and `pirates/battlecruiser`.
-2. **Build 298 — High-Res `1024px` Remaster of Original 26 Core Ship & Station Sprites**
+2. **Build 299 — High-Res `1024px` Remaster of Original 26 Core Ship & Station Sprites**
    - Upgrade legacy `512px`/`256px` Manticore, Haven, Andermani, Silesia, Pirate, Misc, and Station sprites up to crisp `1024px` parity with the new Wave 1/2 sprites.
-3. **Build 299 — Visual & Audio Finishing Pass (Live Playtest Driven)**
-   - Expanded CIC radio callout variety, optional faction-specific voice/accent flavor, UI/theme visual refinements, custom hero-class flagship sprites, and SFX volume/balance tweaks from live playtesting.
+3. **Build 300 — Visual & Audio Finishing Pass (Live Playtest Driven)**
+   - Custom hero-class flagship sprites, UI/theme visual refinements, and SFX volume/balance tweaks from live playtesting.
 
 ### Priority 2 — Deferred Gameplay & 4X Strategy Track (Later)
 4. **4X Right-Click Menu Cleanup & Admiralty QoL (Critic Fix #3)**

@@ -164,6 +164,7 @@ var players: Array = []
 var ambient_player: AudioStreamPlayer = null
 var _ambient_stream: AudioStreamWAV = null
 var _ambient_active: bool = false
+var _ambient_strategic: bool = false
 var _ambient_intensity: float = 0.0
 var chatter_bg_player: AudioStreamPlayer = null
 var _chatter_clips: Dictionary = {"calm": [], "active": [], "enemy_hit": [], "friendly_hit": []}
@@ -212,7 +213,7 @@ func setup() -> void:
 	if chatter_bg_player == null:
 		for tier_k in ["calm", "active", "enemy_hit", "friendly_hit"]:
 			var list_c: Array = []
-			for vi in range(1, 8):
+			for vi in range(1, 13):
 				var wav_p: String = "res://assets/audio/cic_chatter/%s/chatter_%02d.wav" % [str(tier_k), vi]
 				var loaded_w: AudioStreamWAV = _load_wav_direct(wav_p)
 				if loaded_w != null:
@@ -298,8 +299,9 @@ func step_cic_chatter(delta: float, in_battle: bool, sim_running: bool, missiles
 	_chatter_timer = rng.randf_range(wait_lo, wait_hi)
 
 
-func sync_ambient(in_battle: bool, combat_heat: float = 0.0, delta: float = 0.0) -> void:
+func sync_ambient(in_battle: bool, combat_heat: float = 0.0, delta: float = 0.0, is_strategic: bool = false) -> void:
 	_ambient_active = in_battle
+	_ambient_strategic = is_strategic
 	if ambient_player == null:
 		return
 	var target_h: float = clampf(combat_heat, 0.0, 1.0)
@@ -307,11 +309,15 @@ func sync_ambient(in_battle: bool, combat_heat: float = 0.0, delta: float = 0.0)
 		_ambient_intensity = lerpf(_ambient_intensity, target_h, minf(1.0, delta * 1.8))
 	else:
 		_ambient_intensity = target_h
-	var should_play: bool = enabled and master_volume > 0.005 and in_battle and not (g != null and bool(g.replay_mode))
+	var should_play: bool = enabled and master_volume > 0.005 and (in_battle or is_strategic) and not (g != null and bool(g.replay_mode))
 	if should_play:
-		var amb_gain: float = lerpf(0.14, 0.20, _ambient_intensity)
-		ambient_player.volume_db = linear_to_db(clampf(amb_gain * master_volume, 0.005, 0.28))
-		ambient_player.pitch_scale = lerpf(0.985, 1.045, _ambient_intensity)
+		if in_battle:
+			var amb_gain: float = lerpf(0.14, 0.20, _ambient_intensity)
+			ambient_player.volume_db = linear_to_db(clampf(amb_gain * master_volume, 0.005, 0.28))
+			ambient_player.pitch_scale = lerpf(0.985, 1.045, _ambient_intensity)
+		else:
+			ambient_player.volume_db = linear_to_db(clampf(0.085 * master_volume, 0.005, 0.16))
+			ambient_player.pitch_scale = 0.965
 		if not ambient_player.playing:
 			ambient_player.play()
 	elif ambient_player.playing:
@@ -323,14 +329,14 @@ func set_enabled(on: bool) -> void:
 	if not on:
 		stop_all()
 	else:
-		sync_ambient(_ambient_active)
+		sync_ambient(_ambient_active, _ambient_intensity, 0.0, _ambient_strategic)
 
 
 func set_master_volume(v: float) -> void:
 	var clean_v: float = v if is_finite(v) else 0.85
 	master_volume = clampf(clean_v, 0.0, 1.0)
 	if ambient_player != null and ambient_player.playing:
-		var amb_gain: float = lerpf(0.14, 0.20, _ambient_intensity)
+		var amb_gain: float = lerpf(0.14, 0.20, _ambient_intensity) if _ambient_active else 0.085
 		ambient_player.volume_db = linear_to_db(clampf(amb_gain * master_volume, 0.005, 0.28))
 
 

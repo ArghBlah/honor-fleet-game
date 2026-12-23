@@ -2710,9 +2710,22 @@ func _open_fleet_org_modal(fid: String) -> void:
 	_enforce_modal_z_order()
 
 
+var _audio: Variant = null
+
+
+func set_audio_engine(aud: Variant) -> void:
+	_audio = aud
+
+
+func _play_sfx(kind: String, intensity: float = 0.85) -> void:
+	if _audio != null and _audio.has_method("play"):
+		_audio.play(kind, null, intensity)
+
+
 func _open_bureau(tab_id: String) -> void:
 	if state == null or bureau_drawer == null or encounter_panel.visible:
 		return
+	_play_sfx("ui_click", 0.80)
 	if bureau_drawer.visible and bureau_drawer.active_tab == tab_id:
 		bureau_drawer.close_drawer()
 		_refresh_top_bar()
@@ -2737,6 +2750,7 @@ func _open_oni_dossiers() -> void:
 func _dispatch_move_toast(flt: Dictionary, target_sys_id: String, verb: String = "dispatched") -> void:
 	if state == null or not state.systems.has(target_sys_id):
 		return
+	_play_sfx("comms_order", 0.78)
 	var sname: String = str((state.systems[target_sys_id] as Dictionary)["name"])
 	var pend: String = OniSystemType.pending_order_summary(state, str(flt.get("id", "")))
 	if pend != "":
@@ -2787,6 +2801,7 @@ func _start_command_cycle(days: float) -> void:
 	if dispatch_bubble_bar != null:
 		dispatch_bubble_bar.close_popovers()
 	CommandCycleType.start_cycle(state, days)
+	_play_sfx("ui_commit", 0.85)
 	sim_paused = false
 	_sync_orrery_clock()
 
@@ -2862,6 +2877,7 @@ func _open_cycle_briefing() -> void:
 			"counts": {},
 		}
 	cycle_briefing_modal.open_briefing(state, brief)
+	_play_sfx("comms_chirp", 0.85)
 	_enforce_modal_z_order()
 	_sync_orrery_clock()
 
@@ -3179,6 +3195,7 @@ func _show_encounter_modal(enc: Dictionary) -> void:
 	if encounter_dossier_panel != null:
 		encounter_dossier_panel.populate(state, enc, dossier)
 	encounter_panel.visible = true
+	_play_sfx("contact_alert", 0.90)
 	_enforce_modal_z_order()
 	GameSettingsType.apply_scale_to_tree(encounter_panel)
 
@@ -3322,6 +3339,7 @@ func _process(delta: float) -> void:
 			_refresh_all(true)
 			if cycle_briefing_modal != null:
 				cycle_briefing_modal.open_briefing(state, brief)
+				_play_sfx("comms_chirp", 0.85)
 				_enforce_modal_z_order()
 			_sync_orrery_clock()
 		else:

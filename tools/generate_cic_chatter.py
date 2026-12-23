@@ -31,6 +31,11 @@ CLIPS = {
 		("Tessa", 176, "Reactor output balanced. Capacitors fully charged."),
 		("Rishi", 190, "Long-range telemetry nominal. Signal to noise ratio green."),
 		("Daniel", 182, "All stations report green board. Awaiting flag orders."),
+		("Samantha", 182, "Gravitic sensors sweeping clear. No hostile emissions."),
+		("Karen", 184, "Wall formation aligned. Station keeping within tolerance."),
+		("Moira", 178, "Tactical plot refreshed. Standing by for flag signal."),
+		("Tessa", 180, "Sidewall emitters balanced port and starboard. Green board."),
+		("Rishi", 186, "Communications net nominal. Laser links locked across division."),
 	],
 	"active": [
 		("Daniel", 214, "Vampires inbound! Counter-missile tubes cycling to rapid."),
@@ -40,6 +45,11 @@ CLIPS = {
 		("Tessa", 208, "Pods rolling clear, standby for drive ignition."),
 		("Rishi", 218, "Time to intercept thirty seconds, firing solutions converging."),
 		("Daniel", 216, "Missile tracking steady. Refreshing fire control plots."),
+		("Samantha", 216, "Broadside batteries tracking! Stand by for beam range!"),
+		("Karen", 220, "Rolling ship to bring starboard broadside to bear!"),
+		("Moira", 214, "Telemetry link steady, guiding pods onto intercept vector."),
+		("Tessa", 222, "Enemy salvos maneuvering! Re-tasking counter-missile arrays!"),
+		("Rishi", 218, "Point defense lasers hot! Engaging incoming wave!"),
 	],
 	"enemy_hit": [
 		("Daniel", 224, "Direct hits confirmed! Hostile sidewall collapsing."),
@@ -49,6 +59,11 @@ CLIPS = {
 		("Tessa", 236, "Multiple penetrations! Enemy hull integrity dropping fast."),
 		("Rishi", 222, "Salvo impact verified. Shifting fire to next contact."),
 		("Daniel", 230, "Heavy damage confirmed! Keep rolling pods, press the advantage."),
+		("Samantha", 228, "Grasers on target! Ripping through their forward armor!"),
+		("Karen", 224, "Hostile drive wedge breaking up! Target dead in space!"),
+		("Moira", 232, "Broadside volley landed! Secondary hull fires spotted!"),
+		("Tessa", 226, "Good hit on the lead cruiser! Their fire control is offline!"),
+		("Rishi", 230, "Warheads home! Hostile formation scattering under fire!"),
 	],
 	"friendly_hit": [
 		("Daniel", 242, "Port sidewall down! Brace for impact!"),
@@ -58,6 +73,11 @@ CLIPS = {
 		("Tessa", 244, "Broadside battery offline! Emergency bulkheads sealing!"),
 		("Rishi", 252, "Direct hit aft! Losing impeller node pressure!"),
 		("Daniel", 246, "Incoming impacts! Seal compartments, all hands brace!"),
+		("Samantha", 246, "Starboard sidewall collapsing! Diverting emergency power!"),
+		("Karen", 242, "Secondary fires deck six! Seal the bulkhead doors!"),
+		("Moira", 250, "Laser cluster three destroyed! Damage control to midships!"),
+		("Tessa", 244, "Hull integrity dropping! Roll wedge toward the threat!"),
+		("Rishi", 248, "Direct graser strike! Rerouting bridge telemetry now!"),
 	],
 }
 
@@ -159,12 +179,20 @@ def process_radio_dsp(samples: list, tier: str, seed_idx: int) -> list:
 	if not sig:
 		return []
 
-	# 1. Tight military VHF / cockpit headset bandpass (380 Hz - 2450 Hz) + 1450 Hz presence peak
-	hp1 = biquad_coeffs("hp", 380.0, 0.75)
-	hp2 = biquad_coeffs("hp", 380.0, 0.75)
-	lp1 = biquad_coeffs("lp", 2450.0, 0.75)
-	lp2 = biquad_coeffs("lp", 2450.0, 0.75)
-	pk = biquad_coeffs("peak", 1450.0, 1.3, 4.5)
+	# 1. Multi-station VHF / headset EQ profile (odd = close bridge headset, even = distant engineering/DC handset)
+	is_distant = (seed_idx % 2 == 0)
+	if is_distant:
+		hp1 = biquad_coeffs("hp", 460.0, 0.78)
+		hp2 = biquad_coeffs("hp", 460.0, 0.78)
+		lp1 = biquad_coeffs("lp", 2100.0, 0.78)
+		lp2 = biquad_coeffs("lp", 2100.0, 0.78)
+		pk = biquad_coeffs("peak", 1250.0, 1.35, 3.8)
+	else:
+		hp1 = biquad_coeffs("hp", 380.0, 0.75)
+		hp2 = biquad_coeffs("hp", 380.0, 0.75)
+		lp1 = biquad_coeffs("lp", 2450.0, 0.75)
+		lp2 = biquad_coeffs("lp", 2450.0, 0.75)
+		pk = biquad_coeffs("peak", 1450.0, 1.3, 4.5)
 	sig = apply_biquad(sig, hp1)
 	sig = apply_biquad(sig, hp2)
 	sig = apply_biquad(sig, lp1)
@@ -176,6 +204,7 @@ def process_radio_dsp(samples: list, tier: str, seed_idx: int) -> list:
 	att = 0.020
 	rel = 0.0025
 	comp = [0.0] * len(sig)
+	sat_drive = 2.45 if is_distant else 2.15
 	for i, x in enumerate(sig):
 		ax = abs(x)
 		if ax > rms_env:
@@ -183,7 +212,7 @@ def process_radio_dsp(samples: list, tier: str, seed_idx: int) -> list:
 		else:
 			rms_env += rel * (ax - rms_env)
 		gain = min(3.2, 0.16 / max(0.035, rms_env))
-		comp[i] = math.tanh(x * gain * 2.15)
+		comp[i] = math.tanh(x * gain * sat_drive)
 
 	# 3. Subtle keyed carrier static bed + occasional tiny radio crackles
 	noise_level = 0.030
@@ -193,6 +222,8 @@ def process_radio_dsp(samples: list, tier: str, seed_idx: int) -> list:
 		noise_level = 0.036
 	elif tier == "calm":
 		noise_level = 0.026
+	if is_distant:
+		noise_level += 0.008
 	raw_noise = [rng.uniform(-1.0, 1.0) for _ in range(len(comp))]
 	bp_noise = biquad_coeffs("bp", 1350.0, 0.9)
 	filt_noise = apply_biquad(raw_noise, bp_noise)
@@ -234,10 +265,13 @@ def process_radio_dsp(samples: list, tier: str, seed_idx: int) -> list:
 	return combined
 
 
-def stage_say() -> None:
+def stage_say(only_missing: bool = False) -> None:
 	RAW_DIR.mkdir(parents=True, exist_ok=True)
 	for tier, items in CLIPS.items():
 		for idx, (voice, rate, phrase) in enumerate(items, start=1):
+			out_wav = OUT_ROOT / tier / f"chatter_{idx:02d}.wav"
+			if only_missing and out_wav.exists():
+				continue
 			aiff = RAW_DIR / f"{tier}_{idx:02d}.aiff"
 			wav = RAW_DIR / f"{tier}_{idx:02d}.wav"
 			subprocess.run(
@@ -253,15 +287,17 @@ def stage_say() -> None:
 			print(f"[say] {wav.name} ({voice} @{rate}wpm)")
 
 
-def stage_dsp() -> None:
+def stage_dsp(only_missing: bool = False) -> None:
 	for tier, items in CLIPS.items():
 		for idx in range(1, len(items) + 1):
+			out_wav = OUT_ROOT / tier / f"chatter_{idx:02d}.wav"
+			if only_missing and out_wav.exists():
+				continue
 			raw_wav = RAW_DIR / f"{tier}_{idx:02d}.wav"
 			if not raw_wav.exists():
 				raise FileNotFoundError(f"Missing raw WAV: {raw_wav}")
 			samples = read_wav_mono(raw_wav)
 			proc = process_radio_dsp(samples, tier, idx)
-			out_wav = OUT_ROOT / tier / f"chatter_{idx:02d}.wav"
 			write_wav_mono(out_wav, proc)
 			dur = len(proc) / float(SAMPLE_RATE)
 			max_amp = int(max((abs(x) for x in proc), default=0.0) * 32767.0)
@@ -271,11 +307,12 @@ def stage_dsp() -> None:
 def main() -> None:
 	parser = argparse.ArgumentParser(description="Generate CIC radio intercom chatter WAV clips.")
 	parser.add_argument("--stage", choices=["say", "dsp", "all"], default="all")
+	parser.add_argument("--only-missing", action="store_true", help="Skip clips that already exist under assets/audio/cic_chatter/.")
 	args = parser.parse_args()
 	if args.stage in ("say", "all"):
-		stage_say()
+		stage_say(args.only_missing)
 	if args.stage in ("dsp", "all"):
-		stage_dsp()
+		stage_dsp(args.only_missing)
 	if args.stage == "all" and RAW_DIR.exists():
 		shutil.rmtree(RAW_DIR, ignore_errors=True)
 
