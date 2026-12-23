@@ -284,6 +284,11 @@ func _step_missiles(dt: float) -> void:
 		if str(m.get("missile_type", "standard")) == "ew" and bool(m.get("powered", true)) and not g._is_blind_point(target) and float(step_result["dist"]) <= MissileTypesType.EW_BURST_RANGE:
 			_detonate_ew_salvo(m)
 			continue
+		# Build 296: crisp submarine/CIC warning chime once per detected hostile salvo closing inside 28 hexes of a friendly ship.
+		if not bool(m.get("danger_alerted", false)) and g._is_hostile_salvo(m) and not g._is_blind_point(target) and not g._is_hostile(target) and bool(target.get("alive", false)) and float(step_result["dist"]) <= 28.0 and g._detected(m):
+			m["danger_alerted"] = true
+			if g.tactical_audio != null:
+				g.tactical_audio.play("incoming_alarm", Vector2(m["pos"]), 0.95)
 		var outcome: String = str(step_result["outcome"])
 		if outcome == "impact" and g._is_blind_point(target):
 			# A coasting blind salvo drifted through its aim point: there is nothing there to hit.

@@ -1,6 +1,6 @@
-# *Honor of the Fleet* — Master Development Roadmap (Current Live Build: Build 295)
+# *Honor of the Fleet* — Master Development Roadmap (Current Live Build: Build 296)
 
-*Last Updated: 2026-12-23 (Current Live Build: **Build 295**)*  
+*Last Updated: 2026-12-23 (Current Live Build: **Build 296**)*  
 *Canonical References: `docs/HONORVERSE_LORE_BIBLE.md` · `docs/HONORVERSE_CANON_ROADMAP.md`*
 
 ### Standing Architecture & Repo Rules
@@ -149,20 +149,33 @@
   - Added light-speed `DISARM` stand-down broadcasts from surrendering ships (`scripts/combat/strike_ops.gd`, `scripts/combat/sensor_assets_ops.gd`) to their active salvos (all side salvos on fleet surrender / last ship) and staged missile pods (`scripts/combat/pod_ops.gd`).
   - Deactivates salvos and unignited pods safely upon light-speed signal arrival (`scripts/combat/salvo_ops.gd`, `scripts/combat/pod_ops.gd`), and holds battle end briefly (`stand_down_resolve_until` in `scripts/playtest.gd` / `scripts/combat/battle_state.gd`) so final enemy stand-down signals visibly finish resolving.
 
+- **Build 296 — Mockup-Style Tactical VFX, Starlight Asteroid Shading, Dynamic Combat Ambient CIC & Incoming Vampire Alarm** *(Completed — Build 296)*
+  - Multi-barrel broadside/chase beam muzzle starbursts (2–4 staggered firing batteries) and multi-cluster PD tracer fans in `scripts/ui/tactical_map_draw_ops.gd`.
+  - Richer 12-step curved missile launch smoke wakes with sunlit vapor ribbons, GPU puff trails, and directional launch-port starburst flares; persistent hull damage smoke plumes lowered to standard tactical zoom (`half_len >= 12px`, `hull < 84%`).
+  - Twin-layer plasma detonation splashes, 2–3 billowing smoke clouds, and 8–18 flying molten debris streaks with hot leading tips on hull breaches and beam impacts (`scripts/ui/vector_vfx.gd`, `scripts/ui/tactical_map_draw_ops.gd`).
+  - Unified starlight rim crescents, nightside terminator shading, and directional drop shadows on tactical asteroids/moons driven by `BattlespaceBackdrop.get_light_dir()` (`scripts/ui/tactical_terrain_ops.gd`).
+  - Dynamic combat intensity modulation on the Ambient CIC soundscape (gentle volume/pitch swell under active missiles, close threats, and overthrust) plus a new crisp submarine/CIC dual-tone `incoming_alarm` warning chime (`scripts/audio/tactical_audio.gd`, `scripts/combat/salvo_ops.gd`, `scripts/playtest.gd`).
+
 ---
 
-## What's Next — Upcoming Development Roadmap (Build 296+)
+## What's Next — Visual & Audio First Roadmap (Build 297+)
 
-1. **Complete High-Res `1024px` Ship Sprite Library (Wave 2B + Optional Remaster)**
+*Priority order updated per owner direction: **Visual & Audio development first**, gameplay/4X features deferred until after.*
+
+### Priority 1 — Visual & Audio Track (Next Up)
+1. **Build 297 (Next) — Complete High-Res `1024px` Ship Sprite Library (Wave 2B)**
    - Generate, process (`tools/process_ship_sprite.py`), and verify the remaining **9** faction×tier sprites (`43 → 52` total for 100% coverage): `andermani/clac`, `silesia/{waller,podnought,clac}`, `solarian/{clac,lac}`, `grayson/{clac,lac}`, and `pirates/battlecruiser`.
-   - *Optional follow-up:* `1024px` remaster of the original 26 lower-res (`512px`/`256px`) Manticore, Haven, Andermani, Silesia, Pirate, Misc, and Station sprites.
-2. **4X Right-Click Menu Cleanup & Admiralty QoL (Critic Fix #3)**
+2. **Build 298 — High-Res `1024px` Remaster of Original 26 Core Ship & Station Sprites**
+   - Upgrade legacy `512px`/`256px` Manticore, Haven, Andermani, Silesia, Pirate, Misc, and Station sprites up to crisp `1024px` parity with the new Wave 1/2 sprites.
+3. **Build 299 — Visual & Audio Finishing Pass (Live Playtest Driven)**
+   - Expanded CIC radio callout variety, optional faction-specific voice/accent flavor, UI/theme visual refinements, custom hero-class flagship sprites, and SFX volume/balance tweaks from live playtesting.
+
+### Priority 2 — Deferred Gameplay & 4X Strategy Track (Later)
+4. **4X Right-Click Menu Cleanup & Admiralty QoL (Critic Fix #3)**
    - Group secondary fleet right-click commands into clean `Special Ops ▸` and `Fleet Doctrine ▸` sub-menus (pending owner sign-off on exact split) and streamline late-game repetitive admiralty chores.
-3. **ONI / Espionage & Mesan Shadow-Ops** *(formerly Deferred Build 291)*
+5. **ONI / Espionage & Mesan Shadow-Ops** *(formerly Deferred Build 291)*
    - Deepen intelligence inside existing ONI/Diplomacy views (zero new top-level Bureaus, no scrolling): recon probes & deep-space listening posts, shipyard/fleet strength fog-of-war uncertainty, counter-intel & tech espionage operations, and late-war Mesan Alignment destabilization events (especially for the 1921 PD bookmark).
-4. **Solarian League & Late-War Endgame** *(formerly Deferred Build 292)*
+6. **Solarian League & Late-War Endgame** *(formerly Deferred Build 292)*
    - Full SLN Frontier Fleet & OFS escalation arcs, Talbott Cluster annexation crises, and multi-alliance coalition diplomacy for the 1919 PD (*Operation Thunderbolt*) and 1921 PD (*The Solarian Crisis*) eras.
-5. **Tactical Visual & Audio Finishing Touches (Optional Polish)**
-   - Mockup-inspired combat polish (turret-aligned muzzle glow, persistent beam/impact hull burn marks, further CIC radio/SFX volume tuning from live playtesting).
-6. **Full 4X + SITS Balance, Performance & 4-Bookmark QA Pass**
+7. **Full 4X + SITS Balance, Performance & 4-Bookmark QA Pass**
    - Live playtest tuning across all 4 historical bookmarks (`1900 / 1905 / 1919 / 1921 PD`), AI defense industry & yard-charter balance, save/load regression checks, and large-fleet (`24v24–48v48`) M3 performance verification.

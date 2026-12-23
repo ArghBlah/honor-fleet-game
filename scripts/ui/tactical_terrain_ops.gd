@@ -207,9 +207,11 @@ func _pick_clear_pos(rng: RandomNumberGenerator, center: Vector2, r_min: float, 
 	return Vector2.INF
 
 
-func draw_terrain_and_los(g: Control, mid_world: Vector2, mid_screen: Vector2, px: float, view: Rect2, font: Font) -> void:
+func draw_terrain_and_los(g: Control, mid_world: Vector2, mid_screen: Vector2, px: float, view: Rect2, font: Font, light_dir: Vector2 = Vector2(0.75, -0.55)) -> void:
 	if _occluders.is_empty() or px <= 0.01:
 		return
+	var ldir: Vector2 = light_dir.normalized() if light_dir.length_squared() > 0.0001 else Vector2(0.75, -0.55)
+	var lang: float = ldir.angle()
 
 	# 1. Compute unclosed LOS sensor shadow wedges & perimeter arcs for the selected/active friendly ship.
 	var active_ship: Dictionary = _resolve_sensor_ship(g)
@@ -230,8 +232,8 @@ func draw_terrain_and_los(g: Control, mid_world: Vector2, mid_screen: Vector2, p
 			continue
 		var tex: Texture2D = _load_tex(str(occ["tex_id"]))
 		var rot: float = float(occ["rot"])
-		# Subtle drop shadow opposite upper-right sunlight for 2.5D depth
-		g.draw_circle(sc + Vector2(-r_px * 0.12, r_px * 0.14), r_px * 0.94, Color(0.005, 0.014, 0.022, 0.42))
+		# Unified starlight drop shadow opposite the system sun vector
+		g.draw_circle(sc - ldir * (r_px * 0.16), r_px * 0.94, Color(0.005, 0.014, 0.022, 0.42))
 		if tex != null:
 			var side: float = r_px * 2.18
 			var dest := Rect2(Vector2(-side * 0.5, -side * 0.5), Vector2(side, side))
@@ -241,6 +243,9 @@ func draw_terrain_and_los(g: Control, mid_world: Vector2, mid_screen: Vector2, p
 		else:
 			g.draw_circle(sc, r_px, Color(0.24, 0.28, 0.32, 0.92))
 			g.draw_arc(sc, r_px, 0.0, TAU, 28, Color(0.55, 0.65, 0.72, 0.65), 1.2, true)
+		# Starlight rim highlight crescent + opposite nightside terminator shading
+		g.draw_arc(sc, r_px * 0.96, lang - 1.05, lang + 1.05, 18, Color(0.88, 0.94, 1.0, 0.28), maxf(1.2, r_px * 0.06), true)
+		g.draw_arc(sc, r_px * 0.92, lang + PI - 1.15, lang + PI + 1.15, 18, Color(0.01, 0.02, 0.04, 0.34), maxf(1.4, r_px * 0.10), true)
 
 		# Subtle tactical contour ring & label when hovered or zoomed close
 		var ring_col: Color = Color(0.45, 0.90, 0.86, 0.24) if is_frontier else Color(0.55, 0.75, 0.92, 0.22)

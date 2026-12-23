@@ -183,7 +183,7 @@ func draw_map() -> void:
 		if _terrain_ops == null:
 			_terrain_ops = TacticalTerrainOpsType.new()
 		_terrain_ops.ensure_for_context(g, _backdrop.get_context_key(), _backdrop.get_spec())
-		_terrain_ops.draw_terrain_and_los(g, mid_world, mid_screen, px, view, font)
+		_terrain_ops.draw_terrain_and_los(g, mid_world, mid_screen, px, view, font, _backdrop.get_light_dir())
 	g.sensor_assets_ops._draw_minefields(mid_world, mid_screen, px, font)
 	_draw_move_orders(mid_world, mid_screen, px, font)
 	_draw_initial_bearing_cone(mid_world, mid_screen, px, font)
@@ -1940,7 +1940,7 @@ func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font, lag_s: float
 			g.titanic_vfx_layer.add_impeller_wedge(sc, use_facing, half_len, w_col, thrust_i, w_phase, 1.0 if is_roll else 0.0, w_hdr)
 	if g.vector_vfx != null:
 		g.vector_vfx.draw_hull_breaches(g, s, sc, use_facing, half_len)
-	if cad_hull_frac < 0.78 and half_len >= 18.0:
+	if cad_hull_frac < 0.84 and half_len >= 12.0:
 		_draw_hull_damage_plumes(s, sc, use_facing, half_len, cad_hull_frac)
 	var ring: float = maxf(14.0, half_len + 4.0)
 	if int(s.get("q_alpha_cycles", 0)) > 0:
@@ -2184,33 +2184,38 @@ func _draw_missile_launch_eruption(m: Dictionary, ms: Vector2, missile_dir: Vect
 		var p1: Vector2 = port_s + port_out * kick_dist
 		var p2: Vector2 = ms - missile_dir * clampf(kick_dist * 0.65, 10.0, 42.0) + port_out * (kick_dist * 0.25)
 		var pts := PackedVector2Array()
-		var steps: int = 8
+		var steps: int = 12
 		for k in range(steps + 1):
 			var t: float = float(k) / float(steps)
 			var it: float = 1.0 - t
 			var bp: Vector2 = it * it * it * port_s + 3.0 * it * it * t * p1 + 3.0 * it * t * t * p2 + t * t * t * ms
 			pts.append(bp)
-		# Billowing smoke ribbon & turbulent GPU vapor puffs along the curved turn-in wake
+		# Billowing sunlit smoke ribbon & turbulent GPU vapor puffs along the curved turn-in wake
 		var use_gpu_smoke: bool = g.titanic_vfx_layer != null and bool(g.titanic_vfx_layer.visible)
-		g.draw_polyline(pts, Color(0.84, 0.88, 0.92, 0.24 * fade), clampf(1.2 + px * 0.032, 1.2, 3.6), true)
+		g.draw_polyline(pts, Color(0.76, 0.82, 0.88, 0.16 * fade), clampf(2.4 + px * 0.055, 2.4, 6.4), true)
+		g.draw_polyline(pts, Color(0.90, 0.93, 0.96, 0.30 * fade), clampf(1.2 + px * 0.030, 1.2, 3.2), true)
 		for k in range(1, steps):
 			var puff_t: float = float(k) / float(steps)
-			var pr: float = clampf((1.0 - puff_t * 0.45) * (3.2 + launch_age * 3.0), 2.4, 15.0)
+			var pr: float = clampf((1.0 - puff_t * 0.35) * (3.6 + launch_age * 3.8), 2.8, 18.0)
 			if use_gpu_smoke:
 				var puff_seed: float = float(int(m.get("id", 0)) * 7 + si * 13 + k) * 0.71
-				var ember_k: float = clampf((1.0 - launch_age / 0.9) * (1.0 - puff_t * 0.65), 0.0, 0.72)
-				g.titanic_vfx_layer.add_smoke_puff(pts[k], pr * 1.45, puff_seed, Color(0.82, 0.86, 0.90, 0.42 * fade * (1.0 - puff_t * 0.35)), clampf(0.18 + launch_age * 0.28, 0.0, 0.92), puff_seed, ember_k)
+				var ember_k: float = clampf((1.0 - launch_age / 0.95) * (1.0 - puff_t * 0.62), 0.0, 0.85)
+				var smoke_col := Color(0.88, 0.90, 0.93, 0.48 * fade * (1.0 - puff_t * 0.32)).lerp(Color(0.68, 0.74, 0.82, 0.38 * fade), puff_t * 0.5)
+				g.titanic_vfx_layer.add_smoke_puff(pts[k], pr * 1.55, puff_seed, smoke_col, clampf(0.16 + launch_age * 0.30, 0.0, 0.94), puff_seed, ember_k)
 			else:
-				g.draw_circle(pts[k], pr, Color(0.82, 0.86, 0.90, 0.16 * fade * (1.0 - puff_t * 0.4)))
-		# Tube-launch ignition flare at the broadside port during first 0.75s
+				g.draw_circle(pts[k], pr, Color(0.84, 0.88, 0.92, 0.18 * fade * (1.0 - puff_t * 0.35)))
+		# Tube-launch directional starburst flare at the broadside port during first 0.75s
 		if launch_age < 0.75:
 			var fl_a: float = clampf(1.0 - launch_age / 0.75, 0.0, 1.0)
-			var fl_r: float = clampf(half_len * 0.16, 3.0, 11.0) * fl_a
+			var fl_r: float = clampf(half_len * 0.18, 3.2, 12.5) * fl_a
 			if use_gpu_smoke:
-				g.titanic_vfx_layer.add_fireball(port_s, fl_r * 2.2, float(si) * 0.9, Color(1.0, 0.84, 0.52, 0.95 * fl_a), 1.0 - fl_a, float(si) * 3.7, 2.2, 2.0)
+				g.titanic_vfx_layer.add_fireball(port_s, fl_r * 2.4, float(si) * 0.9, Color(1.0, 0.86, 0.56, 0.96 * fl_a), 1.0 - fl_a, float(si) * 3.7, 2.3, 2.0)
 			else:
-				g.draw_circle(port_s, fl_r * 1.9, Color(1.0, 0.55, 0.18, 0.36 * fl_a))
-				g.draw_circle(port_s, fl_r, Color(1.0, 0.95, 0.80, 0.92 * fl_a))
+				g.draw_circle(port_s, fl_r * 2.0, Color(1.0, 0.55, 0.18, 0.40 * fl_a))
+				g.draw_circle(port_s, fl_r, Color(1.0, 0.96, 0.84, 0.94 * fl_a))
+			var sp_side := Vector2(-port_out.y, port_out.x)
+			g.draw_line(port_s - port_out * (fl_r * 0.5), port_s + port_out * (fl_r * 2.8), Color(1.0, 0.94, 0.76, 0.88 * fl_a), maxf(1.2, fl_r * 0.24), true)
+			g.draw_line(port_s - sp_side * (fl_r * 1.15), port_s + sp_side * (fl_r * 1.15), Color(1.0, 0.86, 0.56, 0.72 * fl_a), maxf(1.0, fl_r * 0.18), true)
 		# Individual streaking micro-missile dart near the front of the curve
 		if launch_age < 1.35:
 			var tip_p: Vector2 = pts[steps - 1]
@@ -2230,8 +2235,11 @@ func _draw_sprite_weapon_flashes(s: Dictionary, sc: Vector2, facing: float, half
 	var use_gpu_fx: bool = g.titanic_vfx_layer != null and bool(g.titanic_vfx_layer.visible)
 	var base_r: float = clampf(half_len * 0.14, 3.2, 12.0)
 
-	# 1. Active beam broadside muzzle flash on the firing flank
+	# 1. Active multi-barrel broadside muzzle starbursts along the firing flank
+	var beam_drawn: int = 0
 	for fx_v in (g.beam_effects as Array):
+		if beam_drawn >= 3:
+			break
 		var fx: Dictionary = fx_v
 		var f_sh: Dictionary = fx.get("from", {}) as Dictionary
 		if str(f_sh.get("id", "")) != sid:
@@ -2243,20 +2251,40 @@ func _draw_sprite_weapon_flashes(s: Dictionary, sc: Vector2, facing: float, half
 		if flash_a <= 0.04:
 			continue
 		var to_t: Vector2 = (Vector2(t_sh.get("pos", Vector2.ZERO)) - ship_w).normalized()
+		if to_t.length_squared() < 0.0001:
+			to_t = fwd
 		var side_sign: float = 1.0 if to_t.dot(right) >= 0.0 else -1.0
-		var muz_s: Vector2 = sc + right * (side_sign * half_len * 0.16) + fwd * (half_len * 0.06)
 		var is_graser: bool = bool(fx.get("graser", false))
 		var is_et: bool = bool(fx.get("energy_torpedo", false))
-		var fcol := Color(0.95, 0.45, 1.0, 0.92 * flash_a) if is_et else (Color(1.0, 0.88, 0.42, 0.92 * flash_a) if is_graser else Color(0.55, 0.92, 1.0, 0.92 * flash_a))
-		if use_gpu_fx:
-			g.titanic_vfx_layer.add_fireball(muz_s, base_r * 1.9 * flash_a, to_t.angle(), fcol, 1.0 - flash_a, float(sid.hash() & 63), 2.1, 2.0)
-		else:
-			g.draw_circle(muz_s, base_r * 1.2 * flash_a, Color(fcol.r, fcol.g, fcol.b, 0.40 * flash_a))
-			g.draw_circle(muz_s, base_r * 0.55 * flash_a, Color(1.0, 0.98, 0.92, 0.95 * flash_a))
-		break
+		var fcol := Color(0.95, 0.45, 1.0, 0.95 * flash_a) if is_et else (Color(1.0, 0.88, 0.42, 0.95 * flash_a) if is_graser else Color(0.55, 0.94, 1.0, 0.95 * flash_a))
+		var core_col := Color(1.0, 0.99, 0.94, 0.96 * flash_a)
+		var turret_n: int = clampi(int(fx.get("count", 2)), 2, 4) if half_len >= 18.0 else 2
+		var perp_t := Vector2(-to_t.y, to_t.x)
+		var in_chase: bool = absf(to_t.dot(fwd)) > 0.78
+		for ti in range(turret_n):
+			var u: float = (float(ti) / float(maxi(1, turret_n - 1))) - 0.5
+			var muz_s: Vector2
+			if in_chase:
+				var end_sign: float = 1.0 if to_t.dot(fwd) >= 0.0 else -1.0
+				muz_s = sc + fwd * (end_sign * half_len * 0.78) + right * (u * half_len * 0.28)
+			else:
+				muz_s = sc + right * (side_sign * half_len * 0.19) + fwd * (u * half_len * 0.54)
+			var tr_r: float = base_r * (0.85 + 0.20 * float((ti + beam_drawn) % 2)) * flash_a
+			if use_gpu_fx:
+				g.titanic_vfx_layer.add_fireball(muz_s, tr_r * 2.15, to_t.angle(), fcol, 1.0 - flash_a, float((sid.hash() + ti * 17) & 63), 2.25, 2.0)
+			else:
+				g.draw_circle(muz_s, tr_r * 1.35, Color(fcol.r, fcol.g, fcol.b, 0.42 * flash_a))
+			g.draw_circle(muz_s, tr_r * 0.52, core_col)
+			# Crisp directional muzzle-cone flare & star-spike cross
+			g.draw_line(muz_s - to_t * (tr_r * 0.45), muz_s + to_t * (tr_r * 3.1), fcol, maxf(1.2, tr_r * 0.28), true)
+			g.draw_line(muz_s - perp_t * (tr_r * 1.25), muz_s + perp_t * (tr_r * 1.25), Color(core_col.r, core_col.g, core_col.b, 0.78 * flash_a), maxf(1.0, tr_r * 0.16), true)
+		beam_drawn += 1
 
-	# 2. Active PD intercept bursts & crisp laser-cluster tracer lines
+	# 2. Active multi-cluster PD intercept bursts & crisp laser tracer fans
+	var pd_drawn: int = 0
 	for pfx_v in (g.pd_effects as Array):
+		if pd_drawn >= 2:
+			break
 		var pfx: Dictionary = pfx_v
 		var p_sh: Dictionary = pfx.get("ship", {}) as Dictionary
 		if str(p_sh.get("id", "")) != sid:
@@ -2265,19 +2293,29 @@ func _draw_sprite_weapon_flashes(s: Dictionary, sc: Vector2, facing: float, half
 		if pd_a <= 0.04:
 			continue
 		var pd_aim_w: Vector2 = Vector2(pfx["target_pos"]) if pfx.has("target_pos") else Vector2.INF
-		var mount_s: Vector2 = sc + fwd * (half_len * 0.30)
 		var aim_d: Vector2 = fwd if pd_aim_w == Vector2.INF else (pd_aim_w - ship_w).normalized()
-		var muz_p: Vector2 = mount_s + aim_d * clampf(half_len * 0.10, 3.0, 9.0)
-		if use_gpu_fx:
-			g.titanic_vfx_layer.add_fireball(muz_p, base_r * 1.25 * pd_a, aim_d.angle(), Color(0.55, 0.96, 1.0, 0.90 * pd_a), 1.0 - pd_a, 11.3, 2.0, 1.0)
-		else:
-			g.draw_circle(muz_p, base_r * 0.72 * pd_a, Color(0.55, 0.96, 1.0, 0.85 * pd_a))
-		if pd_aim_w != Vector2.INF and px > 0.001:
-			var tgt_s: Vector2 = mid_screen + (pd_aim_w - mid_world) * px
-			var tracer_col := Color(0.68, 0.96, 1.0, 0.78 * pd_a) if not is_host else Color(1.0, 0.72, 0.42, 0.78 * pd_a)
-			g.draw_line(muz_p, tgt_s, tracer_col, 1.5, true)
-			g.draw_circle(tgt_s, 3.4 * pd_a, Color(1.0, 0.88, 0.48, 0.90 * pd_a))
-		break
+		if aim_d.length_squared() < 0.0001:
+			aim_d = fwd
+		var side_pd: float = 1.0 if aim_d.dot(right) >= 0.0 else -1.0
+		var cluster_n: int = 3 if half_len >= 22.0 else 2
+		var tgt_s: Vector2 = (mid_screen + (pd_aim_w - mid_world) * px) if (pd_aim_w != Vector2.INF and px > 0.001) else Vector2.INF
+		var tracer_col := Color(0.72, 0.96, 1.0, 0.82 * pd_a) if not is_host else Color(1.0, 0.74, 0.42, 0.82 * pd_a)
+		for ci in range(cluster_n):
+			var cu: float = (float(ci) / float(maxi(1, cluster_n - 1))) - 0.5
+			var mount_s: Vector2 = sc + fwd * (0.24 * half_len + cu * half_len * 0.42) + right * (side_pd * half_len * 0.14)
+			var muz_p: Vector2 = mount_s + aim_d * clampf(half_len * 0.08, 2.5, 8.0)
+			if use_gpu_fx:
+				g.titanic_vfx_layer.add_fireball(muz_p, base_r * 1.2 * pd_a, aim_d.angle(), Color(0.65, 0.96, 1.0, 0.92 * pd_a), 1.0 - pd_a, 11.3 + float(ci) * 3.1, 2.1, 1.0)
+			else:
+				g.draw_circle(muz_p, base_r * 0.68 * pd_a, Color(0.65, 0.96, 1.0, 0.86 * pd_a))
+			g.draw_circle(muz_p, base_r * 0.30 * pd_a, Color(1.0, 0.98, 0.92, 0.94 * pd_a))
+			if tgt_s != Vector2.INF:
+				var j_off := Vector2(-aim_d.y, aim_d.x) * (cu * 7.0 * (1.0 - pd_a * 0.5))
+				g.draw_line(muz_p, tgt_s + j_off, tracer_col, 1.45, true)
+		if tgt_s != Vector2.INF:
+			g.draw_circle(tgt_s, 4.2 * pd_a, Color(1.0, 0.86, 0.46, 0.92 * pd_a))
+			g.draw_circle(tgt_s, 2.1 * pd_a, Color(1.0, 0.99, 0.92, 0.96 * pd_a))
+		pd_drawn += 1
 
 
 func _draw_ship_turrets(s: Dictionary, sc: Vector2, facing: float, half_len: float, is_host: bool, px: float) -> void:
@@ -2467,15 +2505,21 @@ func _draw_beam_impact_scorch(impact_pt: Vector2, origin_pt: Vector2, age: float
 	g.draw_circle(impact_pt, base_r * 0.52, Color(1.0, 0.99, 0.94, 0.95 * fade))
 	var back_dir: Vector2 = (origin_pt - impact_pt).normalized() if origin_pt.distance_squared_to(impact_pt) > 0.1 else Vector2.RIGHT
 	var base_ang: float = back_dir.angle()
+	var use_gpu_imp: bool = g.titanic_vfx_layer != null and bool(g.titanic_vfx_layer.visible)
+	if use_gpu_imp:
+		g.titanic_vfx_layer.add_fireball(impact_pt, base_r * 3.8 * (0.75 + 0.55 * t), base_ang, Color(mid_col.r, mid_col.g, mid_col.b, 0.92 * fade), t, base_ang * 3.7, 2.35, 2.0)
+		var puff_drift: Vector2 = back_dir * (base_r * (0.8 + t * 2.6))
+		g.titanic_vfx_layer.add_smoke_puff(impact_pt + puff_drift, base_r * (1.8 + t * 3.2), base_ang * 2.1, Color(0.54, 0.58, 0.64, 0.50 * fade), t, base_ang * 5.3, clampf(0.75 - t * 0.9, 0.0, 0.8))
 	if px >= 22.0:
 		g.draw_arc(impact_pt, base_r * (1.45 + t * 1.35), base_ang - 1.05, base_ang + 1.05, 14, Color(mid_col.r, mid_col.g, mid_col.b, 0.52 * fade), maxf(1.2, zoom_scale * 0.85), true)
-	var spark_n: int = 6 if (is_graser or is_et or px >= 40.0) else 4
+	var spark_n: int = 10 if (is_graser or is_et or px >= 40.0) else 7
 	for si in range(spark_n):
-		var spread: float = (float(si) / float(maxi(1, spark_n - 1)) - 0.5) * 1.95
+		var spread: float = (float(si) / float(maxi(1, spark_n - 1)) - 0.5) * 2.15
 		var s_ang: float = base_ang + spread + sin(float(si) * 2.7 + age * 12.0) * 0.08
 		var s_dir: Vector2 = Vector2.from_angle(s_ang)
-		var travel: float = base_r * (1.2 + t * (3.1 + float(si % 3) * 0.75))
-		var tail_len: float = base_r * (0.65 + (1.0 - t) * 0.85)
+		var travel: float = base_r * (1.25 + t * (3.7 + float(si % 3) * 0.85))
+		var tail_len: float = base_r * (0.85 + (1.0 - t) * 1.05)
 		var p_tip: Vector2 = impact_pt + s_dir * travel
 		var p_tail: Vector2 = impact_pt + s_dir * maxf(0.0, travel - tail_len)
-		g.draw_line(p_tail, p_tip, Color(1.0, 0.96, 0.86, 0.88 * fade), maxf(1.0, zoom_scale * 0.7), true)
+		var scol: Color = Color(1.0, 0.96, 0.84, 0.92 * fade) if (si % 2 == 0) else Color(1.0, 0.68, 0.24, 0.88 * fade)
+		g.draw_line(p_tail, p_tip, scol, maxf(1.1, zoom_scale * 0.78), true)

@@ -235,7 +235,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "295"
+const BUILD_LABEL := "296"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -4094,12 +4094,31 @@ func _process(delta: float) -> void:
 	var overlay_blocks_tac: bool = (main_menu_ui != null and main_menu_ui.visible) or (strategic_ui != null and strategic_ui.visible)
 	if tactical_audio != null:
 		var in_tac_audio: bool = (not overlay_blocks_tac) and (not replay_mode) and state != "edit_scenario" and not PauseMenuOverlayType.is_open() and not SettingsOverlayType.is_open()
-		tactical_audio.sync_ambient(in_tac_audio)
 		var live_msl_n: int = 0
+		var threat_close: bool = false
 		if in_tac_audio:
 			for m_a in missiles:
-				if not bool((m_a as Dictionary)["dead"]):
-					live_msl_n += 1
+				var ma: Dictionary = m_a as Dictionary
+				if bool(ma["dead"]):
+					continue
+				live_msl_n += 1
+				if not threat_close and _is_hostile_salvo(ma):
+					var mt: Dictionary = ma.get("target", {}) as Dictionary
+					if not mt.is_empty() and not _is_hostile(mt) and Vector2(ma["pos"]).distance_to(Vector2(mt.get("pos", Vector2.ZERO))) <= 35.0:
+						threat_close = true
+		var combat_heat: float = 0.0
+		if in_tac_audio and state == "exec":
+			combat_heat = 0.25
+			if live_msl_n > 0:
+				combat_heat += 0.35
+			if threat_close:
+				combat_heat += 0.35
+			for f_ot in friendlies:
+				if bool((f_ot as Dictionary).get("alive", false)) and bool((f_ot as Dictionary).get("overthrust", false)):
+					combat_heat += 0.25
+					break
+			combat_heat = clampf(combat_heat, 0.0, 1.0)
+		tactical_audio.sync_ambient(in_tac_audio, combat_heat, delta)
 		tactical_audio.step_cic_chatter(delta, in_tac_audio, state == "exec", live_msl_n)
 	if tactical_header != null:
 		tactical_header.visible = not overlay_blocks_tac

@@ -428,18 +428,27 @@ func record_hull_breach(ship: Dictionary, side: String, hull_damage: int, hits: 
 		var out_dir := lpos.rotated(float(ship.get("facing", 0.0))).normalized()
 		var impact_w := ship_pos + out_dir * 0.45
 		if breakup_vfx != null:
-			var imp_scale: float = clampf(0.45 + float(hull_damage) * 0.018, 0.45, 1.45)
-			breakup_vfx.add_fireball(impact_w, ship_vel * 0.4 + out_dir * 0.12, imp_scale * 0.35, imp_scale * 1.15, 0.42, Color(1.0, 0.88, 0.56, 0.96), 2.3, 2.0)
-			breakup_vfx.add_smoke_puff(impact_w, ship_vel * 0.35 + out_dir * vfx_rng.randf_range(0.14, 0.42), imp_scale * 0.32, imp_scale * 1.35, vfx_rng.randf_range(1.25, 2.25), Color(0.56, 0.60, 0.66, 0.58), 0.78)
+			var imp_scale: float = clampf(0.48 + float(hull_damage) * 0.020, 0.48, 1.55)
+			# Twin-layer plasma detonation: hot white pinch core + wider fiery amber bloom
+			breakup_vfx.add_fireball(impact_w, ship_vel * 0.4 + out_dir * 0.14, imp_scale * 0.25, imp_scale * 0.85, 0.26, Color(1.0, 0.96, 0.82, 0.98), 2.5, 2.0)
+			breakup_vfx.add_fireball(impact_w, ship_vel * 0.38 + out_dir * 0.10, imp_scale * 0.42, imp_scale * 1.38, 0.50, Color(1.0, 0.72, 0.28, 0.94), 2.2, 2.0)
+			# 2-3 billowing dark/ember smoke plumes drifting off the impact site
+			var cloud_n: int = 3 if hull_damage >= 24 else 2
+			for _cl in range(cloud_n):
+				var c_dir: Vector2 = out_dir.rotated(vfx_rng.randf_range(-0.65, 0.65))
+				var c_spd: float = vfx_rng.randf_range(0.14, 0.48)
+				var c_col := Color(0.50, 0.54, 0.60, 0.62) if _cl == 0 else Color(0.32, 0.34, 0.38, 0.52)
+				breakup_vfx.add_smoke_puff(impact_w, ship_vel * 0.35 + c_dir * c_spd, imp_scale * 0.34, imp_scale * vfx_rng.randf_range(1.25, 1.75), vfx_rng.randf_range(1.5, 2.8), c_col, 0.85 if _cl == 0 else 0.52)
 		else:
 			_add_impact_puff(impact_w, ship_vel * 0.35 + out_dir * vfx_rng.randf_range(0.08, 0.32), clampf(6.0 + float(hull_damage) * 0.14, 6.0, 18.0), vfx_rng.randf_range(0.85, 1.45))
-		var shard_n := clampi(5 + int(hull_damage / 9), 5, 12)
+		var shard_n := clampi(8 + int(hull_damage / 6), 8, 18)
 		for _sh in range(shard_n):
-			var spread_a := out_dir.angle() + vfx_rng.randf_range(-1.05, 1.05)
-			var s_vel := ship_vel * 0.4 + Vector2.from_angle(spread_a) * vfx_rng.randf_range(0.75, 2.85)
-			var is_hot := vfx_rng.randf() < 0.68
-			var s_col := Color(2.6, vfx_rng.randf_range(1.15, 1.85), 0.38) if is_hot else Color(0.85, 0.92, 0.98)
-			_add_ember(impact_w, s_vel, s_col, vfx_rng.randf_range(0.45, 1.25))
+			var spread_a := out_dir.angle() + vfx_rng.randf_range(-1.15, 1.15)
+			var is_hot := vfx_rng.randf() < 0.72
+			var spd_s: float = vfx_rng.randf_range(1.15, 3.65) if is_hot else vfx_rng.randf_range(0.85, 2.35)
+			var s_vel := ship_vel * 0.4 + Vector2.from_angle(spread_a) * spd_s
+			var s_col := Color(2.6, vfx_rng.randf_range(1.05, 1.85), 0.34) if is_hot else Color(0.86, 0.92, 0.98)
+			_add_ember(impact_w, s_vel, s_col, vfx_rng.randf_range(0.55, 1.55))
 		for _v in range(3):
 			_add_vent_body(ship_pos, ship_vel + out_dir * vfx_rng.randf_range(0.18, 0.75) + Vector2.from_angle(vfx_rng.randf_range(0.0, TAU)) * 0.15, _v == 0)
 	add_warp_impulse(Vector2(ship.get("pos", Vector2.ZERO)), clampf(8.0 + float(hull_damage) * 0.35, 8.0, 26.0), 22.0, Color(1.0, 0.55, 0.25))
@@ -1324,8 +1333,10 @@ func draw_neon_layer(canvas: CanvasItem) -> void:
 		var edir := ev.normalized() if ev.length_squared() > 0.001 else Vector2.RIGHT
 		var ec: Color = e["col"]
 		flame_pts.append(es)
-		flame_pts.append(es - edir * clampf(3.0 + px * 0.08, 3.0, 10.0))
-		flame_cols.append(Color(ec.r, ec.g, ec.b, 0.85 * fade_e))
+		flame_pts.append(es - edir * clampf(4.0 + px * 0.11, 4.0, 14.0))
+		flame_cols.append(Color(ec.r, ec.g, ec.b, 0.90 * fade_e))
+		if fade_e > 0.55:
+			canvas.draw_circle(es, clampf(1.2 + px * 0.02, 1.2, 2.6), Color(1.0, 0.96, 0.84, 0.88 * fade_e))
 
 	if not flame_pts.is_empty():
 		canvas.draw_multiline_colors(flame_pts, flame_cols, 2.2)

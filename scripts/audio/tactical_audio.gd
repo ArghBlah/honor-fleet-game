@@ -41,6 +41,7 @@ const SOUND_KINDS := [
 	"cookoff",
 	"flag_signal",
 	"contact_alert",
+	"incoming_alarm",
 ]
 
 const STATION_PITCH := {
@@ -83,6 +84,7 @@ const COOLDOWNS_MS := {
 	"cookoff": 100,
 	"flag_signal": 220,
 	"contact_alert": 600,
+	"incoming_alarm": 5000,
 }
 
 # Base gain (linear 0..1) per sound kind so capital beams & explosions feel weighty without drowning UI cues.
@@ -116,6 +118,7 @@ const BASE_GAINS := {
 	"cookoff": 0.58,
 	"flag_signal": 0.42,
 	"contact_alert": 0.46,
+	"incoming_alarm": 0.30,
 }
 
 # Priority tiers for voice stealing: high (3) explosions/breakups are never cut off by low (1) PD/CM bursts.
@@ -149,6 +152,7 @@ const PRIORITIES := {
 	"cookoff": 2,
 	"flag_signal": 2,
 	"contact_alert": 2,
+	"incoming_alarm": 2,
 }
 
 var g: Control
@@ -160,6 +164,7 @@ var players: Array = []
 var ambient_player: AudioStreamPlayer = null
 var _ambient_stream: AudioStreamWAV = null
 var _ambient_active: bool = false
+var _ambient_intensity: float = 0.0
 var chatter_bg_player: AudioStreamPlayer = null
 var _chatter_clips: Dictionary = {"calm": [], "active": [], "enemy_hit": [], "friendly_hit": []}
 var _enemy_hit_heat: float = 0.0
@@ -293,13 +298,20 @@ func step_cic_chatter(delta: float, in_battle: bool, sim_running: bool, missiles
 	_chatter_timer = rng.randf_range(wait_lo, wait_hi)
 
 
-func sync_ambient(in_battle: bool) -> void:
+func sync_ambient(in_battle: bool, combat_heat: float = 0.0, delta: float = 0.0) -> void:
 	_ambient_active = in_battle
 	if ambient_player == null:
 		return
+	var target_h: float = clampf(combat_heat, 0.0, 1.0)
+	if delta > 0.0:
+		_ambient_intensity = lerpf(_ambient_intensity, target_h, minf(1.0, delta * 1.8))
+	else:
+		_ambient_intensity = target_h
 	var should_play: bool = enabled and master_volume > 0.005 and in_battle and not (g != null and bool(g.replay_mode))
 	if should_play:
-		ambient_player.volume_db = linear_to_db(clampf(0.15 * master_volume, 0.005, 0.25))
+		var amb_gain: float = lerpf(0.14, 0.20, _ambient_intensity)
+		ambient_player.volume_db = linear_to_db(clampf(amb_gain * master_volume, 0.005, 0.28))
+		ambient_player.pitch_scale = lerpf(0.985, 1.045, _ambient_intensity)
 		if not ambient_player.playing:
 			ambient_player.play()
 	elif ambient_player.playing:
@@ -318,7 +330,8 @@ func set_master_volume(v: float) -> void:
 	var clean_v: float = v if is_finite(v) else 0.85
 	master_volume = clampf(clean_v, 0.0, 1.0)
 	if ambient_player != null and ambient_player.playing:
-		ambient_player.volume_db = linear_to_db(clampf(0.15 * master_volume, 0.005, 0.25))
+		var amb_gain: float = lerpf(0.14, 0.20, _ambient_intensity)
+		ambient_player.volume_db = linear_to_db(clampf(amb_gain * master_volume, 0.005, 0.28))
 
 
 func stop_all() -> void:
@@ -530,6 +543,7 @@ static func synth_clip(kind: String) -> AudioStreamWAV:
 		"cookoff": dur = 0.48
 		"flag_signal": dur = 0.36
 		"contact_alert": dur = 0.38
+		"incoming_alarm": dur = 0.58
 	var total := maxi(128, int(round(dur * float(MIX_RATE))))
 	var buf := PackedFloat32Array()
 	buf.resize(total)
@@ -1070,6 +1084,20 @@ static func synth_clip(kind: String) -> AudioStreamWAV:
 					ping_v = sin(TAU * 1480.0 * tp2) * pe2
 				val = tanh(ping_v * 1.15)
 
+			"incoming_alarm":
+				# 0.58s: Submarine/CIC dual-tone tactical incoming-vampire warning chime (640 Hz -> 510 Hz).
+				var al_v: float = 0.0
+				if t < 0.27:
+					var ae1: float = minf(1.0, t / 0.012) * exp(-t * 8.5)
+					var tri1: float = asin(sin(TAU * 640.0 * t)) * (2.0 / PI)
+					al_v = (sin(TAU * 640.0 * t) * 0.68 + tri1 * 0.22 + sin(TAU * 1280.0 * t) * 0.12) * ae1
+				else:
+					var ta2: float = t - 0.25
+					var ae2: float = minf(1.0, ta2 / 0.012) * exp(-ta2 * 7.2)
+					var tri2: float = asin(sin(TAU * 510.0 * ta2)) * (2.0 / PI)
+					al_v = (sin(TAU * 510.0 * ta2) * 0.70 + tri2 * 0.22 + sin(TAU * 1020.0 * ta2) * 0.10) * ae2
+				val = tanh(al_v * 1.12)
+
 		buf[i] = val
 
 	# Subtle early-reflection comb delay for acoustic weight on capital weapons, hull impacts, explosions & bulkheads.
@@ -1092,7 +1120,7 @@ static func synth_clip(kind: String) -> AudioStreamWAV:
 			_apply_early_reflections(buf, 14.0, 0.18, 29.0, 0.10)
 		"cookoff":
 			_apply_early_reflections(buf, 15.0, 0.22, 33.0, 0.12)
-		"flag_signal", "contact_alert":
+		"flag_signal", "contact_alert", "incoming_alarm":
 			_apply_early_reflections(buf, 26.0, 0.16, 52.0, 0.09)
 
 	# Peak-normalize cleanly to 0.84 so every clip hits hard without digital clipping.
