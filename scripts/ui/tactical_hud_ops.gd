@@ -771,6 +771,7 @@ func _build_ui() -> void:
 		{"k": "formation_guides", "lbl": "Form Guides", "tip": "Always show formation anchor crosses & settled station rings."},
 		{"k": "ship_labels", "lbl": "Labels", "tip": "Show name labels on all ships (selected & hovered ships always show labels)."},
 		{"k": "perf_readout", "lbl": "FPS", "tip": "Show bottom-right build & performance readout."},
+		{"k": "salvo_telemetry", "lbl": "Telemetry", "tip": "Show projected salvo flight paths, TTI intercept reticles, drive burn-out ticks, and Apollo/Ghost Rider FTL relay arcs."},
 	]:
 		var mld: Dictionary = ml_spec
 		var lk: String = str(mld["k"])

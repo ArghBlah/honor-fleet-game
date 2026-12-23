@@ -1,6 +1,6 @@
-# *Honor of the Fleet* — Master Development Roadmap (Builds 268–283)
+# *Honor of the Fleet* — Master Development Roadmap (Builds 268–292)
 
-*Last Updated: 2026-12-22 (Current Live Build: **Build 283**)*  
+*Last Updated: 2026-12-22 (Current Live Build: **Build 284**)*  
 *Canonical References: `docs/HONORVERSE_LORE_BIBLE.md` · `docs/HONORVERSE_CANON_ROADMAP.md`*
 
 ### Standing Architecture & Repo Rules
@@ -87,3 +87,36 @@
 - **Build 283 — Phase C2: Complete Canon Uniform & Character Portrait Pipeline (Wave C2-A + C2-B)** *(Completed — Build 283)*
   - Generated and verified all 36 remaining `320x400` WEBP portraits (8 uniform-accurate faction/polity/pirate templates + 28 named canon character portraits including `honor_harrington_scarred.webp`), bringing `assets/portraits/` to 74 portraits total.
   - Wired deterministic `CANON_CHARACTER_PORTRAITS` & `PORTRAIT_GENDER` registries in `PortraitLibrary` and pinned canon portrait IDs across `OfficerTraits`, `HighCommand`, `DomesticFactions`, `MinorPolities`, and `SpotlightChronicle`.
+
+---
+
+### Wave 2: SITS Tactical Depth, 4X Strategic Polish & Visual/Audio Finish (Builds 284–292)
+
+- **Build 284 — SITS Missile Telemetry, Layered PD Breakdown & Ghost Rider / Apollo Relay Arcs** *(Completed — Build 284)*
+  - Live dashed lead-intercept salvo flight paths, time-to-impact (`T-Xs`) intercept reticles, and amber drive burn-out (`BO`) ticks on the tactical map (`salvo_telemetry` toggleable overlay layer).
+  - Full layered interception breakdown in the combat log and impact telemetry events (`Launched -> Arrived: CM -X · Screen PD -X · ECM -X · Ship PD -X · Escort PD -X => N hits, XX% intercepted`).
+  - Clean curved FTL telemetry arcs for **Apollo** fire-control relays (`-2`/`-3 MQL`) and **Ghost Rider / Recon Probe** spotting & data-link nets.
+
+- **Build 285 — SITS LAC & Carrier Wing Command**
+  - Dedicated CLAC strike-wing launch/recovery doctrines (CAP screen vs. alpha strike vs. standoff recon) and visual wing formations.
+
+- **Build 286 — Battle After-Action Report (AAR) Overhaul**
+  - Per-ship damage dealt/taken, missile expenditure & PD hit rates, officer XP/promotion highlights, and medal/citation awards feeding straight back into 4X chronicles.
+
+- **Build 287 — 4X Convoy Warfare, Commerce Raiding & Q-Ship Patrols**
+  - Active freighter lanes with raid/escort interception reports, Silesian/Havenite commerce-raider pressure, and automated Q-Ship ambush patrols inside BuOps/BuLog.
+
+- **Build 288 — ONI / Espionage & Mesan Shadow-Ops**
+  - Deepen intelligence inside existing Ops/Diplomacy views—recon probes, shipyard/fleet strength fog-of-war, tech espionage, and late-war Mesan destabilization events (especially for the 1921 PD Solarian bookmark).
+
+- **Build 289 — Solarian League & Late-War Endgame**
+  - Full SLN Frontier Fleet escalation arcs, Talbott Cluster annexation crises, and multi-alliance coalition diplomacy for 1919/1921 PD eras.
+
+- **Build 290 — Ship Sprite Expansion**
+  - Fill remaining faction/class sprite gaps beyond the current 26 painted `.webp` hulls (Solarian, Grayson, Haven podnoughts/CLACs, Andermani capital ships).
+
+- **Build 291 — Audio / SFX & Ambient CIC Polish**
+  - Procedural or curated UI clicks, radar pings, missile launch/PD chatter, and subtle CIC ambience.
+
+- **Build 292 — 4X & SITS Balance / QA Pass**
+  - Full playtest pass across all 4 historical bookmarks (1900–1921 PD), AI defense industry/charter tuning, and save/load regression checks.

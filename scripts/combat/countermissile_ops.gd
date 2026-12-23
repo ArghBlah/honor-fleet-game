@@ -861,6 +861,8 @@ func _step_cms(dt: float) -> void:
 			# The array's probable kills are looked up on the active defense table (C5.13).
 			var kills := DefenseResolverType.active_kills(active_rows, int(salvo["n"]), probable, int(salvo["mql"]) + DamageResolverType.roll_2d10_minus(g.damage_rng))
 			salvo["n"] = int(salvo["n"]) - kills
+			if kills > 0:
+				salvo["cm_kills"] = int(salvo.get("cm_kills", 0)) + kills
 			g.light_show_ops._fx_cm_burst(salvo, kills, lock)
 			if g.tactical_audio != null and (str(cm.get("side", "friendly")) == "friendly" or bool(g._detected(salvo))):
 				g.tactical_audio.play("cm_intercept", Vector2(salvo["pos"]), clampf(0.78 + float(kills) * 0.04, 0.78, 1.25))
@@ -875,7 +877,11 @@ func _step_cms(dt: float) -> void:
 			if int(salvo["n"]) <= 0:
 				salvo["dead"] = true
 				g._record_event("salvo_destroyed", {"salvo_id": int(salvo["id"]), "stage": "countermissile"})
-				g._log("Salvo #%d is destroyed before impact." % salvo["id"])
+				var cm_tot: int = int(salvo.get("cm_kills", kills))
+				var scr_tot: int = int(salvo.get("screen_pd_kills", 0))
+				var n_init: int = maxi(int(salvo.get("n_initial", kills)), cm_tot + scr_tot)
+				g._log("[color=#80ff99]Salvo #%d intercepted before impact (%d launched: CM -%d%s => 0 hits, 100%% intercepted).[/color]" % [
+					int(salvo["id"]), n_init, cm_tot, (" · Screen PD -%d" % scr_tot) if scr_tot > 0 else ""])
 			continue
 		cm["vel"] = (Vector2(salvo["pos"]) - Vector2(cm["pos"])).normalized() * cm_speed
 		cm["pos"] = Vector2(cm["pos"]) + Vector2(cm["vel"]) * dt

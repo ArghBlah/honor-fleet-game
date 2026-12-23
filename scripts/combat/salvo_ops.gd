@@ -108,6 +108,8 @@ func _step_linked_rendezvous(dt: float) -> void:
 		var master: Dictionary = members[0]
 		var total_n: int = 0
 		var total_init: int = 0
+		var total_cm_k: int = 0
+		var total_scr_pd: int = 0
 		var mql_weighted: float = 0.0
 		var size_weighted: float = 0.0
 		var min_endur: float = float(master.get("powered_seconds_remaining", 30.0))
@@ -118,6 +120,8 @@ func _step_linked_rendezvous(dt: float) -> void:
 			var sn: int = int(sub["n"])
 			total_n += sn
 			total_init += int(sub.get("n_initial", sn))
+			total_cm_k += int(sub.get("cm_kills", 0))
+			total_scr_pd += int(sub.get("screen_pd_kills", 0))
 			mql_weighted += float(int(sub["mql"])) * float(sn)
 			size_weighted += float(int(sub["size"])) * float(sn)
 			min_endur = minf(min_endur, float(sub.get("powered_seconds_remaining", min_endur)))
@@ -132,6 +136,8 @@ func _step_linked_rendezvous(dt: float) -> void:
 			master["pos"] = avg_pos / float(total_n)
 			master["n"] = total_n
 			master["n_initial"] = total_init
+			master["cm_kills"] = total_cm_k
+			master["screen_pd_kills"] = total_scr_pd
 			master["mql"] = maxi(1, roundi(mql_weighted / float(total_n)))
 			master["size"] = maxi(1, roundi(size_weighted / float(total_n)))
 			master["powered_seconds_remaining"] = min_endur
@@ -607,6 +613,8 @@ func _spawn_salvo(shooter: Dictionary, target: Dictionary, tubes: Array, probe: 
 		"retarget_mql": off_bore and ballistic,
 		"n": n,
 		"n_initial": n,
+		"cm_kills": 0,
+		"screen_pd_kills": 0,
 		"mql": mql,
 		"size": missile_size,
 		"alpha_mult": QShipOpsType.alpha_damage_mult(shooter),
@@ -695,6 +703,8 @@ func _spawn_pod_wave_salvo(shooter: Dictionary, target: Dictionary, count: int, 
 		"retarget_mql": false,
 		"n": count,
 		"n_initial": count,
+		"cm_kills": 0,
+		"screen_pd_kills": 0,
 		"mql": mql,
 		"size": missile_size,
 		"alpha_mult": QShipOpsType.alpha_damage_mult(shooter),
@@ -793,7 +803,10 @@ func _resolve_salvo(m: Dictionary) -> void:
 	n -= ecm
 	# Countermissiles are resolved in flight by _step_cms(). Do not apply the
 	# target's CM track again at impact, or the same defense is counted twice.
-	var cm: int = 0
+	var cm_k: int = int(m.get("cm_kills", 0))
+	var scr_pd: int = int(m.get("screen_pd_kills", 0))
+	var arrived: int = int(m["n"])
+	var n_init: int = maxi(arrived + cm_k + scr_pd, int(m.get("n_initial", arrived)))
 	var pd_closing := 0.0
 	if from_point != null:
 		var to_tgt: Vector2 = Vector2(target.get("pos", Vector2.ZERO)) - Vector2(from_point)
@@ -822,13 +835,13 @@ func _resolve_salvo(m: Dictionary) -> void:
 			g._log("[color=%s]ToT SATURATION (Wave %d): %s's point defense overloaded (-%d%% PD%s)![/color]" % [
 				sat_col, prior_waves + 1, g._shown_name(target), sat_pct, ", -1 MQL" if prior_waves >= 2 else ""])
 	var pd_result: Dictionary = {"kills": 0} if surprised else _fire_point_defense(target, n, mql, on_wedge, from_point, false, pd_sat_scale, pd_closing)
-	var pd: int = int(pd_result["kills"])
-	n -= pd
+	var ship_pd: int = int(pd_result["kills"])
+	n -= ship_pd
 	var escort_pd: int = 0
 	if n > 0:
 		escort_pd = g._escort_point_defense(target, n, mql, from_point)
 		n -= escort_pd
-		pd += escort_pd
+	var pd: int = ship_pd + escort_pd
 	var hits: int = maxi(0, n)
 	# Build 131: Offensive salvos engaging or hitting a defender suppress its layered PD against boarding craft.
 	if not bool(m.get("probe", false)) and (pd > 0 or hits > 0):
@@ -857,19 +870,59 @@ func _resolve_salvo(m: Dictionary) -> void:
 		g.tactical_audio.play("sidewall_hit", Vector2(target["pos"]), 0.95)
 	if hits > 0:
 		g._add_shimmer(target, str(result["side"]), hits)
-	g._record_event("missile_impact", {"salvo_id": int(m["id"]), "shooter_id": str((m.get("shooter", {}) as Dictionary).get("id", "")), "target_id": str(target["id"]), "arrived": int(m["n"]), "ecm_kills": ecm, "pd_kills": pd, "hits": hits, "hull_damage": int(result["hull_damage"]), "locations": result["locations"], "side": str(result["side"])})
+	var total_intercepted: int = maxi(0, n_init - hits)
+	var int_pct: int = roundi(100.0 * float(total_intercepted) / float(maxi(1, n_init)))
+	g._record_event("missile_impact", {
+		"salvo_id": int(m["id"]),
+		"shooter_id": str((m.get("shooter", {}) as Dictionary).get("id", "")),
+		"target_id": str(target["id"]),
+		"launched": n_init,
+		"arrived": arrived,
+		"cm_kills": cm_k,
+		"screen_pd_kills": scr_pd,
+		"ecm_kills": ecm,
+		"ship_pd_kills": ship_pd,
+		"escort_pd_kills": escort_pd,
+		"pd_kills": pd,
+		"intercept_pct": int_pct,
+		"hits": hits,
+		"hull_damage": int(result["hull_damage"]),
+		"locations": result["locations"],
+		"side": str(result["side"]),
+	})
 	g._flash(target, "-%d" % int(result["hull_damage"]))
 	var locations: PackedStringArray = result["locations"]
 	var location_text: String = ", ".join(locations) if not locations.is_empty() else "none"
-	var wedge_note: String = " Wedge interposed." if on_wedge else ""
-	g._log("Impact on %s (%s side): %d missiles arrived.%s ECM %d, PD %d. %d hit." % [
-		g._shown_name(target), str(result["side"]) if str(result["side"]) != "" else "unknown", int(m["n"]), wedge_note, ecm, pd, hits])
+	# Build 284: Full layered defense breakdown (CM -> Screen PD -> ECM -> Ship PD -> Escort PD => Hits).
+	var layers := PackedStringArray()
+	if cm_k > 0:
+		layers.append("CM -%d" % cm_k)
+	if scr_pd > 0:
+		layers.append("Screen PD -%d" % scr_pd)
+	if ecm > 0:
+		layers.append("ECM -%d" % ecm)
+	if ship_pd > 0:
+		layers.append("Ship PD -%d" % ship_pd)
+	if escort_pd > 0:
+		layers.append("Escort PD -%d" % escort_pd)
+	var layer_str: String = " · ".join(layers) if not layers.is_empty() else "no active intercepts"
+	var ctx_tags := PackedStringArray()
+	if on_wedge:
+		ctx_tags.append("Wedge")
+	if surprised:
+		ctx_tags.append("Surprised")
+	if pd_sat_scale < 0.99:
+		ctx_tags.append("ToT")
+	var ctx_note: String = " [%s]" % ", ".join(ctx_tags) if not ctx_tags.is_empty() else ""
+	var side_lbl: String = str(result["side"]) if str(result["side"]) != "" else "unknown"
+	g._log("Impact on %s (%s%s): %d launched (%d arrived) — %s => %d hit%s (%d%% intercepted)." % [
+		g._shown_name(target), side_lbl, ctx_note, n_init, arrived, layer_str, hits, "" if hits == 1 else "s", int_pct])
 	g._log_damage(target, result, location_text)
 	if bool(m["probe"]):
 		var shooter: Dictionary = m["shooter"]
 		shooter["intel"] = mini(g.INTEL_CAP, int(shooter["intel"]) + 1)
 		g._log("[color=cyan]Probe data: enemy ECM stopped %d, countermissiles %d, point defense %d. Intel level now %d (-1 MQL on future salvos).[/color]" % [
-			ecm, cm, pd, int(shooter["intel"])])
+			ecm, cm_k, pd, int(shooter["intel"])])
 	m["dead"] = true
 
 
@@ -996,6 +1049,8 @@ func _screen_passing_salvo(m: Dictionary) -> void:
 		m["screen_pd_by"] = screened_by
 		var kills: int = int(r["kills"])
 		m["n"] = maxi(0, int(m["n"]) - kills)
+		if kills > 0:
+			m["screen_pd_kills"] = int(m.get("screen_pd_kills", 0)) + kills
 		g.wardroom_campaign_ops._xp(ally, "ATO", kills)
 		var mlabel: String = str(r.get("mount", "")).replace("_", " ")
 		g._log("[color=#9fd8ff]%s screens %s: %s PD engages passing salvo #%d (%.1f hexes, power %.2f); %d destroyed (%d left).[/color]" % [
@@ -1004,4 +1059,8 @@ func _screen_passing_salvo(m: Dictionary) -> void:
 			m["dead"] = true
 			g._record_event("salvo_destroyed", {"salvo_id": int(m["id"]), "stage": "screen_pd"})
 			g.flash.append({"pos": mpos, "text": "screened!", "age": 0.0})
-			g._log("[color=#80ff99]Salvo #%d destroyed by %s's screening point defense![/color]" % [int(m["id"]), g._shown_name(ally)])
+			var s_init: int = maxi(1, int(m.get("n_initial", kills)))
+			var s_cm_k: int = int(m.get("cm_kills", 0))
+			var s_pd_k: int = int(m.get("screen_pd_kills", kills))
+			var s_cm_part: String = ("CM -%d · " % s_cm_k) if s_cm_k > 0 else ""
+			g._log("[color=#80ff99]Salvo #%d destroyed by %s's screening point defense (%d launched: %sScreen PD -%d => 0 hits, 100%% intercepted)![/color]" % [int(m["id"]), g._shown_name(ally), s_init, s_cm_part, s_pd_k])

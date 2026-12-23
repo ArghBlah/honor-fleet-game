@@ -32,6 +32,7 @@ const PRESET_DEFAULTS := {
 		"ship_labels": true,         # smart anti-overlap ship labels
 		"healthy_stamina": false,    # hide stamina bar when crew stamina > 85%
 		"perf_readout": true,
+		"salvo_telemetry": true,
 		"salvo_label_limit": 4,
 	},
 	"minimal": {
@@ -44,6 +45,7 @@ const PRESET_DEFAULTS := {
 		"ship_labels": false,        # only selected & hovered ships show name labels
 		"healthy_stamina": false,
 		"perf_readout": false,
+		"salvo_telemetry": false,
 		"salvo_label_limit": 0,      # only selected/hovered/linked salvos show labels
 	},
 	"full": {
@@ -56,6 +58,7 @@ const PRESET_DEFAULTS := {
 		"ship_labels": true,
 		"healthy_stamina": true,
 		"perf_readout": true,
+		"salvo_telemetry": true,
 		"salvo_label_limit": 8,
 	},
 }
@@ -70,6 +73,7 @@ const LAYER_KEYS: Array[String] = [
 	"ship_labels",
 	"healthy_stamina",
 	"perf_readout",
+	"salvo_telemetry",
 ]
 
 var preset: String = "clean"

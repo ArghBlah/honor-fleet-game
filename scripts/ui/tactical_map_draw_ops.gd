@@ -8,6 +8,7 @@ const ContactManagerType = preload("res://scripts/sensors/contact_manager.gd")
 const ControlGroupsType = preload("res://scripts/combat/control_groups.gd")
 const DamageResolverType = preload("res://scripts/damage_resolver.gd")
 const DefenseResolverType = preload("res://scripts/combat/defense_resolver.gd")
+const FireControlLinksType = preload("res://scripts/combat/fire_control_links.gd")
 const FiringArcsType = preload("res://scripts/combat/firing_arcs.gd")
 const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
 const LightSpeedType = preload("res://scripts/combat/light_speed.gd")
@@ -162,6 +163,7 @@ func draw_map() -> void:
 		_draw_ping(p_item as Dictionary, mid_world, mid_screen, px, font)
 	for pr_item in (g.probes as Array):
 		g._draw_probe(pr_item as Dictionary, mid_world, mid_screen, px, font)
+	_draw_relay_telemetry(mid_world, mid_screen, px, view, font)
 	g._draw_probe_killers(mid_world, mid_screen, px)
 	g.withdraw_ops._draw_edge(mid_world, mid_screen, px, font)
 	g.sensor_assets_ops._draw_light_signals(mid_world, mid_screen, px, font)
@@ -265,6 +267,7 @@ func draw_map() -> void:
 	var host_coast_col: Color = g.HOSTILE_MSL_COAST_COL
 	var frnd_trail_col: Color = g.FRIENDLY_MSL_TRAIL_COL
 	var host_trail_col: Color = g.HOSTILE_MSL_TRAIL_COL
+	var show_salvo_tel: bool = bool(g.map_overlay.layer_enabled("salvo_telemetry"))
 	for m_item in missiles_arr:
 		var m: Dictionary = m_item
 		if bool(m["dead"]) or (bool(g._is_hostile_salvo(m)) and not bool(g._detected(m))):
@@ -375,11 +378,12 @@ func draw_map() -> void:
 		var is_sel_or_hover: bool = (int(m["id"]) == sel_id or ms.distance_to(hover_pt) <= 14.0)
 		var tgt_is_sel: bool = (str(tgt.get("id", "")) == sel_ship)
 		var leak_tag: String = ""
+		var leak_n: int = 0
 		var lbl_col: Color = col
 		if hostile_msl and not tgt.is_empty() and bool(tgt.get("alive", false)) and (d <= 56.0 or is_sel_or_hover or tgt_is_sel):
 			var rem_m: float = maxf(0.0, float(m["n"]) - float(g.countermissile_ops._cm_in_flight_kills(int(m["id"]))))
 			var proj_leakers: float = float(g.countermissile_ops._terminal_leakers(m, tgt, rem_m))
-			var leak_n: int = roundi(proj_leakers)
+			leak_n = roundi(proj_leakers)
 			if leak_n >= 4:
 				leak_tag = " [~%d LEAK]" % leak_n
 				lbl_col = Color(1.0, 0.36, 0.32, 0.96)
@@ -389,15 +393,47 @@ func draw_map() -> void:
 			else:
 				leak_tag = " [OK]"
 				lbl_col = Color(0.52, 0.94, 0.78, 0.90)
-			if d <= 36.0 or tgt_is_sel or is_sel_or_hover:
+			if not show_salvo_tel and (d <= 36.0 or tgt_is_sel or is_sel_or_hover):
 				var tgt_s: Vector2 = mid_screen + (Vector2(tgt["pos"]) - mid_world) * px
 				var vec_a: float = 0.34 if (leak_n >= 1 and eta <= 10.0) else 0.16
 				g.draw_line(ms, tgt_s, Color(lbl_col.r, lbl_col.g, lbl_col.b, vec_a), 1.1)
 			if leak_n >= 1 and eta <= 6.0:
 				var pulse_r: float = 8.5 + 3.0 * sin(float(g.game_time) * 9.0)
 				g.draw_arc(ms, pulse_r, 0.0, TAU, 16, Color(lbl_col.r, lbl_col.g, lbl_col.b, 0.85), 1.6)
+		# Build 284: Live Salvo Telemetry — dashed lead-intercept flight path, burn-out tick, and T-Xs intercept reticle.
+		if show_salvo_tel and not tgt.is_empty() and bool(tgt.get("alive", false)) and not bool(m.get("lost", false)):
+			var shooter_is_sel: bool = str((m["shooter"] as Dictionary).get("id", "")) == sel_ship
+			var draw_tel_path: bool = is_sel_or_hover or tgt_is_sel or shooter_is_sel or (hostile_msl and d <= 64.0) or (not crowded and bool(m.get("linked", false)))
+			if draw_tel_path:
+				var tgt_vel_w: Vector2 = Vector2(tgt.get("vel", Vector2.ZERO))
+				var lead_t: float = clampf(eta, 0.0, 25.0)
+				var intercept_w: Vector2 = Vector2(tgt["pos"]) + tgt_vel_w * lead_t
+				var intercept_s: Vector2 = mid_screen + (intercept_w - mid_world) * px
+				var tel_col: Color = lbl_col if hostile_msl else Color(0.45, 0.92, 1.0, 0.85)
+				var tel_a: float = 0.56 if is_sel_or_hover else (0.38 if (hostile_msl and leak_n >= 1) else 0.24)
+				var tel_seg: PackedVector2Array = VectorVfxType.clip_segment_to_rect(ms, intercept_s, view)
+				if tel_seg.size() >= 2:
+					g.draw_dashed_line(tel_seg[0], tel_seg[1], Color(tel_col.r, tel_col.g, tel_col.b, tel_a), 1.35 if is_sel_or_hover else 1.05, 6.0, false)
+				var pwr_rem_bo: float = float(m.get("powered_seconds_remaining", 0.0))
+				if m_powered and not bool(m.get("drive_exhausted", false)) and pwr_rem_bo > 0.0 and eta > pwr_rem_bo:
+					var bo_frac: float = clampf(pwr_rem_bo / maxf(0.01, eta), 0.05, 0.95)
+					var bo_s: Vector2 = ms.lerp(intercept_s, bo_frac)
+					if view.has_point(bo_s):
+						var bo_dir: Vector2 = (intercept_s - ms).normalized() if ms.distance_squared_to(intercept_s) > 1.0 else missile_dir
+						var bo_perp := Vector2(-bo_dir.y, bo_dir.x)
+						var bo_col := Color(1.0, 0.76, 0.26, 0.85)
+						g.draw_line(bo_s - bo_perp * 5.0, bo_s + bo_perp * 5.0, bo_col, 1.6, true)
+						if is_sel_or_hover:
+							g.draw_string(font, bo_s + Vector2(6.0, -4.0), "BO", HORIZONTAL_ALIGNMENT_LEFT, -1, 9, bo_col)
+				if view.has_point(intercept_s) and ms.distance_to(intercept_s) >= 18.0:
+					var ret_r: float = 4.5 if is_sel_or_hover else 3.2
+					var ret_c := Color(tel_col.r, tel_col.g, tel_col.b, minf(0.92, tel_a + 0.35))
+					g.draw_polyline(PackedVector2Array([intercept_s + Vector2(0.0, -ret_r), intercept_s + Vector2(ret_r, 0.0), intercept_s + Vector2(0.0, ret_r), intercept_s + Vector2(-ret_r, 0.0), intercept_s + Vector2(0.0, -ret_r)]), ret_c, 1.25)
+					if is_sel_or_hover or (hostile_msl and eta <= 18.0 and (tgt_is_sel or leak_n >= 1)):
+						g.draw_string(font, intercept_s + Vector2(7.0, 4.0), "T-%.0fs" % eta, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, ret_c)
 		if is_sel_or_hover:
-			msl_labels.append([ms + Vector2(8, -6), "%s#%d  ×%d  %d hexes  %.0fs%s" % [ltag, int(m["id"]), int(m["n"]), int(round(d)), eta, leak_tag], lbl_col])
+			var pwr_tag: String = " · BURN-OUT" if bool(m.get("drive_exhausted", false)) else (" · COAST" if not m_powered else " · PWR %.0fs" % float(m.get("powered_seconds_remaining", 0.0)))
+			msl_labels.append([ms + Vector2(8, -6), "%s#%d  ×%d  %d hexes  %.0fs%s%s" % [ltag, int(m["id"]), int(m["n"]), int(round(d)), eta, pwr_tag, leak_tag], lbl_col])
 		elif hostile_msl and (d <= 56.0 or tgt_is_sel):
 			msl_labels.append([ms + Vector2(8, -6), "%s×%d · %.0fs%s" % [ltag, int(m["n"]), eta, leak_tag], lbl_col])
 		elif not crowded or bool(m.get("linked", false)) or tgt_is_sel or str((m["shooter"] as Dictionary).get("id", "")) == sel_ship:
@@ -706,6 +742,117 @@ func draw_map() -> void:
 		g.titanic_vfx_layer.commit_frame()
 	if g.vector_vfx != null:
 		g.vector_vfx.sync_overlay(mid_world, mid_screen, px, map_h)
+
+
+# Build 284: Curved dashed quadratic-Bezier telemetry arc for Apollo FTL fire-control & Ghost Rider probe relays.
+func _draw_curved_dashed_arc(a: Vector2, b: Vector2, bend: float, col: Color, width: float = 1.35, steps: int = 16) -> void:
+	var chord: Vector2 = b - a
+	var chord_len: float = chord.length()
+	if chord_len < 12.0:
+		return
+	var perp := Vector2(-chord.y, chord.x) / chord_len
+	var ctrl: Vector2 = (a + b) * 0.5 + perp * (clampf(chord_len * 0.14, 10.0, 56.0) * bend)
+	var prev: Vector2 = a
+	for si in range(1, steps + 1):
+		var t: float = float(si) / float(steps)
+		var it: float = 1.0 - t
+		var pt: Vector2 = it * it * a + 2.0 * it * t * ctrl + t * t * b
+		if (si % 2) == 1:
+			g.draw_line(prev, pt, col, width, true)
+		prev = pt
+
+
+# Build 284: Draw Ghost Rider recon probe relay links and Apollo FTL fire-control telemetry arcs.
+func _draw_relay_telemetry(mid_world: Vector2, mid_screen: Vector2, px: float, view: Rect2, font: Font) -> void:
+	if bool(g.replay_mode) or not bool(g.map_overlay.layer_enabled("salvo_telemetry")):
+		return
+	var sel_ship: String = str(g.selected_ship)
+	var active: Dictionary = g._active_friendly()
+	var friendlies_arr: Array = g.friendlies
+	var hostiles_arr: Array = g.hostiles
+	# 1) Ghost Rider / Recon Probe relay arcs: friendly probe -> parent/nearest friendly ship & probe -> spotted hostile.
+	for pr_item in (g.probes as Array):
+		var pr: Dictionary = pr_item
+		if str(pr.get("side", "friendly")) != "friendly" or not bool(pr.get("alive", true)):
+			continue
+		var pr_w: Vector2 = Vector2(pr.get("pos", Vector2.ZERO))
+		var pr_s: Vector2 = mid_screen + (pr_w - mid_world) * px
+		var is_gr: bool = bool(pr.get("ghost_rider", false)) or str(pr.get("kind", "")).to_lower().find("ghost") >= 0
+		var relay_col: Color = Color(0.42, 0.96, 1.0, 0.52) if is_gr else Color(0.40, 0.88, 0.95, 0.34)
+		var owner_sh: Dictionary = g._ship(str(pr.get("owner_id", "")))
+		if owner_sh.is_empty() or not bool(owner_sh.get("alive", false)):
+			owner_sh = active
+		if not owner_sh.is_empty() and bool(owner_sh.get("alive", false)):
+			var ow_s: Vector2 = mid_screen + (Vector2(owner_sh["pos"]) - mid_world) * px
+			if view.intersects(Rect2(pr_s, Vector2.ZERO).expand(ow_s)):
+				_draw_curved_dashed_arc(ow_s, pr_s, 1.0, relay_col, 1.25, 16)
+				if is_gr or str(owner_sh.get("id", "")) == sel_ship:
+					var mid_lbl: Vector2 = (ow_s + pr_s) * 0.5 + Vector2(6.0, -6.0)
+					if view.has_point(mid_lbl):
+						g.draw_string(font, mid_lbl, "GHOST RIDER" if is_gr else "PROBE RELAY", HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(relay_col.r, relay_col.g, relay_col.b, 0.82))
+		var pr_range: float = float(pr.get("sensor_range", float(g.PROBE_SENSOR_RANGE)))
+		for h_item in hostiles_arr:
+			var h: Dictionary = h_item
+			if not bool(h.get("alive", false)) or not bool(g._detected_ship(h)):
+				continue
+			var h_w: Vector2 = Vector2(h["pos"])
+			if pr_w.distance_to(h_w) <= pr_range:
+				var h_s: Vector2 = mid_screen + (h_w - mid_world) * px
+				if view.intersects(Rect2(pr_s, Vector2.ZERO).expand(h_s)):
+					_draw_curved_dashed_arc(pr_s, h_s, -0.75, Color(0.50, 0.96, 1.0, 0.42), 1.1, 14)
+	# 2) Apollo FTL Fire-Control relay arcs: Apollo-equipped friendly ship -> in-flight friendly salvos & shared consort.
+	var apollo_nodes: Array = []
+	for s_item in friendlies_arr:
+		var sh: Dictionary = s_item
+		if bool(sh.get("alive", false)) and FireControlLinksType.has_apollo(sh):
+			apollo_nodes.append(sh)
+	if apollo_nodes.is_empty():
+		return
+	var apollo_col := Color(0.98, 0.84, 0.36, 0.52)
+	var apollo_lbl_col := Color(1.0, 0.90, 0.48, 0.88)
+	for ap_item in apollo_nodes:
+		var ap_sh: Dictionary = ap_item
+		var ap_id: String = str(ap_sh.get("id", ""))
+		var ap_w: Vector2 = Vector2(ap_sh["pos"])
+		var ap_s: Vector2 = mid_screen + (ap_w - mid_world) * px
+		var ap_sel: bool = (ap_id == sel_ship)
+		var arc_drawn: int = 0
+		for m_item in (g.missiles as Array):
+			var m: Dictionary = m_item
+			if bool(m.get("dead", false)) or bool(m.get("lost", false)) or bool(g._is_hostile_salvo(m)):
+				continue
+			var m_w: Vector2 = Vector2(m["pos"])
+			var m_dist: float = ap_w.distance_to(m_w)
+			if m_dist < 18.0 or m_dist > FireControlLinksType.APOLLO_SHARE_RANGE_HEX:
+				continue
+			var shooter_d: Dictionary = m.get("shooter", {}) as Dictionary
+			if str(shooter_d.get("id", "")) != ap_id and not ap_sel:
+				continue
+			var m_s: Vector2 = mid_screen + (m_w - mid_world) * px
+			if not view.intersects(Rect2(ap_s, Vector2.ZERO).expand(m_s)):
+				continue
+			_draw_curved_dashed_arc(ap_s, m_s, 1.0 if (int(m["id"]) % 2) == 0 else -1.0, apollo_col, 1.35, 16)
+			if arc_drawn == 0:
+				var tgt_d: Dictionary = m.get("target", {}) as Dictionary
+				var full_r: float = ap_w.distance_to(Vector2(tgt_d.get("pos", m_w))) if not tgt_d.is_empty() else m_dist
+				var ap_bonus_txt: String = "APOLLO FTL (-3 MQL)" if full_r >= 140.0 else ("APOLLO FTL (-2 MQL)" if full_r >= 60.0 else "APOLLO FTL (-1 MQL)")
+				var ap_mid: Vector2 = (ap_s + m_s) * 0.5 + Vector2(6.0, -8.0)
+				if view.has_point(ap_mid):
+					g.draw_string(font, ap_mid, ap_bonus_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, apollo_lbl_col)
+			arc_drawn += 1
+			if arc_drawn >= 4:
+				break
+		if ap_sel:
+			for al_item in friendlies_arr:
+				var al: Dictionary = al_item
+				var al_id: String = str(al.get("id", ""))
+				if al_id == ap_id or not bool(al.get("alive", false)):
+					continue
+				var al_w: Vector2 = Vector2(al["pos"])
+				if ap_w.distance_to(al_w) <= FireControlLinksType.APOLLO_SHARE_RANGE_HEX:
+					var al_s: Vector2 = mid_screen + (al_w - mid_world) * px
+					if view.intersects(Rect2(ap_s, Vector2.ZERO).expand(al_s)):
+						_draw_curved_dashed_arc(ap_s, al_s, 0.65, Color(0.98, 0.84, 0.36, 0.26), 1.0, 12)
 
 
 func _draw_initial_bearing_cone(mid_world: Vector2, mid_screen: Vector2, px: float, font: Font) -> void:
