@@ -440,7 +440,7 @@ func build_post_battle_wings(carrier: Dictionary) -> Array:
 			if bool(s.get("alive", false)) and bool(s.get("is_lac_squadron", false)) and str(s.get("lac_parent_id", "")) == cid:
 				sync_craft_alive(s)
 				var ca := clampi(int(s.get("craft_alive", 6)), 1, 6)
-				var mmax := maxi(1, int(s.get("mag_max", 1)))
+				var mmax := maxi(1, int(s.get("magazine_max", 1)))
 				var mpct := clampf(100.0 * float(int(s.get("magazine", 0))) / float(mmax), 0.0, 100.0)
 				out.append({
 					"class_id": str(s.get("class_id", "basic_lac")),

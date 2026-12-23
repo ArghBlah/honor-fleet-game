@@ -136,9 +136,9 @@ func _sync_group_formation(group_num: int, keep_course: bool = true) -> void:
 	var grp_leads: Dictionary = g.group_leads
 	var forms: Dictionary = g.formations
 	var old_fid: int = int(grp_forms.get(group_num, 0))
-	var old_type: String = str((g.deploy as Dictionary).get("formation", "line_abreast"))
-	if old_type == "none":
-		old_type = "line_abreast"
+	var old_type: String = str((g.deploy as Dictionary).get("formation", "abreast"))
+	if old_type == "none" or old_type == "line_abreast":
+		old_type = "abreast"
 	var old_spacing: float = float((g.deploy as Dictionary).get("formation_spacing", float(g.FORMATION_DEFAULT_SPACING)))
 	if grp_layouts.has(group_num):
 		var saved_lay: Dictionary = grp_layouts[group_num]
@@ -858,7 +858,7 @@ func _on_formation_spacing_changed(v: float) -> void:
 	form["spacing"] = v
 	var gn: int = int(form.get("group_num", 0))
 	if gn > 0:
-		(g.group_formation_layouts as Dictionary)[gn] = {"type": str(form.get("type", "line_abreast")), "spacing": v}
+		(g.group_formation_layouts as Dictionary)[gn] = {"type": str(form.get("type", "abreast")), "spacing": v}
 	# New spacing, new stations: re-plan so the change costs the least movement.
 	var fid: int = int(active["formation_id"])
 	_plan_formation(fid, g._formation_members(form, g.ship_index), true)

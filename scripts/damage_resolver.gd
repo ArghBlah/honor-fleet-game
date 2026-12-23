@@ -122,12 +122,23 @@ static func nearer_end(ship: Dictionary, from_point) -> String:
 
 # The side an attack lands on: forward, aft, port, starboard, "wedge" when it comes from the
 # broadside the ship has rolled its wedge toward, or "" when unknown.
+# Decoupled from weapon mounts so unarmed ships, stations, and unmounted arcs resolve accurately.
 static func incoming_side(ship: Dictionary, from_point) -> String:
-	var mount := facing_mount(ship, from_point)
-	if mount == "":
+	if from_point == null or not ship.has("pos") or not ship.has("facing"):
 		return ""
-	var side: String = SIDE_FOR_MOUNT.get(mount, "")
-	if side != "" and side == str(ship.get("wedge_side", "")):
+	var origin := Vector2(ship["pos"])
+	var source := Vector2(from_point)
+	if origin.is_equal_approx(source):
+		return ""
+	var s_data: Dictionary = ship.get("data", {}) if typeof(ship.get("data", null)) == TYPE_DICTIONARY else {}
+	var side := ""
+	for mname in FiringArcsType.MOUNT_SECTORS.keys():
+		if FiringArcsType.mount_bears(float(ship["facing"]), origin, source, str(mname), s_data):
+			side = str(SIDE_FOR_MOUNT.get(str(mname), ""))
+			break
+	if side == "":
+		return ""
+	if side == str(ship.get("wedge_side", "")):
 		return "wedge"
 	return side
 
@@ -521,6 +532,7 @@ static func _resolve_book(ship: Dictionary, hits: Array, rng: RandomNumberGenera
 	result["facing_mount"] = mount
 	var sidewall := sidewall_value(ship, side)
 	var broadside := side == "port" or side == "starboard"
+	var has_sidewall_facing: bool = broadside or BUBBLE_SIDEWALL.has(_class_id(ship))
 	var sw_track: Array = sidewall_track(ship, side)
 	var sw_lost_base: int = int(ship.get("sidewall_lost", {}).get(wall_side(ship, side), 0))
 	var pending_burns := 0
@@ -531,7 +543,7 @@ static func _resolve_book(ship: Dictionary, hits: Array, rng: RandomNumberGenera
 		# Build 204 (SITS C6.342): Grav Lance strips sidewall boxes directly at point-blank range.
 		if bool(hd.get("grav_lance", false)):
 			var strip_n: int = maxi(1, int(hd.get("strip_boxes", 2)))
-			if broadside and not sidewalls_down(ship) and sidewall_boxes_left(ship, side) - pending_burns > 0:
+			if has_sidewall_facing and not sidewalls_down(ship) and sidewall_boxes_left(ship, side) - pending_burns > 0:
 				var avail_sw: int = maxi(0, sidewall_boxes_left(ship, side) - pending_burns)
 				pending_burns += mini(strip_n, avail_sw)
 				result["penetrated"] = int(result["penetrated"]) + 1
@@ -540,7 +552,7 @@ static func _resolve_book(ship: Dictionary, hits: Array, rng: RandomNumberGenera
 			continue
 		# Build 204 (SITS C6.341): Energy Torpedo has no effect against an intact sidewall.
 		var is_et: bool = bool(hd.get("energy_torpedo", false))
-		if is_et and broadside and not sidewalls_down(ship) and sidewall_boxes_left(ship, side) - pending_burns > 0:
+		if is_et and has_sidewall_facing and not sidewalls_down(ship) and sidewall_boxes_left(ship, side) - pending_burns > 0:
 			result["deflected"] = int(result["deflected"]) + 1
 			continue
 		var roll := roll_2d10_minus(rng)
@@ -549,14 +561,14 @@ static func _resolve_book(ship: Dictionary, hits: Array, rng: RandomNumberGenera
 			# C6.213 + Build 92 guard: a natural 0 burns a sidewall box on an active broadside; on
 			# bow/stern or sidewall-down it only scores a direct SI hit when the warhead isn't heavily
 			# out-scaled (damage >= scale - 1), otherwise it chews outer hull instead.
-			if broadside and not sidewalls_down(ship) and sidewall_boxes_left(ship, side) - pending_burns > 0:
+			if has_sidewall_facing and not sidewalls_down(ship) and sidewall_boxes_left(ship, side) - pending_burns > 0:
 				pending_burns += 1
 			elif base_dmg >= scale - 1:
 				_si_hit(ship, rng, result)
 			else:
 				_apply_cell(ship, "hull", mount, side, rng, result, state)
 		var eff_sw: int = sidewall
-		if broadside and not sw_track.is_empty():
+		if has_sidewall_facing and not sw_track.is_empty():
 			if sidewalls_down(ship):
 				eff_sw = int(sw_track[sw_track.size() - 1])
 			else:
@@ -609,7 +621,7 @@ static func _resolve_book(ship: Dictionary, hits: Array, rng: RandomNumberGenera
 				break
 		if bool(result["destroyed"]):
 			break
-	if pending_burns > 0 and broadside:
+	if pending_burns > 0 and has_sidewall_facing:
 		_lose_sidewall(ship, side, pending_burns)
 		result["sidewall_lost"] += pending_burns
 	return result

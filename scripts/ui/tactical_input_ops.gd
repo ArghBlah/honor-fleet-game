@@ -647,7 +647,6 @@ func _box_select(mode: String = "replace") -> void:
 		var hship: Dictionary = g._helm_ship()
 		var t_slider: Range = g.thrust_slider
 		t_slider.set_value_no_signal(clampf(float(hship["plan_thrust"]) * float(hship["max_speed"]) / maxf(0.001, float(g._group_slowest())) * 100.0, 0.0, 100.0))
-		g._on_thrust_changed(t_slider.value)
 		g._sync_launch_spin(int(g._current_launch_capacity()), true)
 	if mode == "remove":
 		if action == "removed":
@@ -698,10 +697,21 @@ func _input(event: InputEvent) -> void:
 			g.get_viewport().set_input_as_handled()
 			return
 	var cur_state: String = str(g.state)
-	if cur_state == "edit_scenario" and kev.pressed and not kev.echo and kev.keycode == KEY_Z and (kev.ctrl_pressed or kev.meta_pressed):
-		if g.scenario_editor != null:
-			g.scenario_editor.undo()
-		g.get_viewport().set_input_as_handled()
+	if g.deploy_popup != null and bool(g.deploy_popup.visible):
+		if kev.pressed and not kev.echo and kev.keycode == KEY_ESCAPE:
+			g.deploy_popup.hide()
+			g.get_viewport().set_input_as_handled()
+		return
+	if g.wardroom_popup != null and bool(g.wardroom_popup.visible):
+		if kev.pressed and not kev.echo and kev.keycode == KEY_ESCAPE:
+			g.wardroom_popup.hide()
+			g.get_viewport().set_input_as_handled()
+		return
+	if cur_state == "edit_scenario":
+		if kev.pressed and not kev.echo and kev.keycode == KEY_Z and (kev.ctrl_pressed or kev.meta_pressed):
+			if g.scenario_editor != null:
+				g.scenario_editor.undo()
+			g.get_viewport().set_input_as_handled()
 		return
 	if kev.pressed and not kev.echo and GameSettingsType.hotkey_matches(kev, "commit_turn"):
 		if not bool(g.replay_mode):
@@ -778,6 +788,17 @@ func _input(event: InputEvent) -> void:
 			return
 		if g.wardroom_popup != null and bool(g.wardroom_popup.visible):
 			g.wardroom_popup.hide()
+			g.get_viewport().set_input_as_handled()
+			return
+		if g.intel_briefing_panel != null and bool(g.intel_briefing_panel.visible):
+			g.intel_briefing_panel.visible = false
+			g.get_viewport().set_input_as_handled()
+			return
+		if g.orders_drawer_panel != null and bool(g.orders_drawer_panel.visible):
+			if g.tactical_hud_ops != null:
+				g.tactical_hud_ops.close_orders_drawer()
+			else:
+				g.orders_drawer_panel.visible = false
 			g.get_viewport().set_input_as_handled()
 			return
 		g.strategic_bridge_ops._open_pause_menu("tactical")

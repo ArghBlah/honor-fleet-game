@@ -58,6 +58,10 @@ func _init() -> void:
 
 
 func refresh_cic_theme() -> void:
+	if not data.is_empty():
+		set_data(data)
+	else:
+		_sync_tab_layout()
 	queue_redraw()
 
 
@@ -201,7 +205,7 @@ func _sync_tab_layout() -> void:
 			var co_spot := bool(co_info.get("is_spotlight", false)) or bool(co_info.get("rare", false))
 			var co_cas := str(co_info.get("casualty", ""))
 			var co_side := str(data.get("side", "friendly"))
-			var co_sig := "%s|%s|%s|%s|%s|%s|%s|%s" % [co_pid, co_fac, co_lbl, co_scar, co_spot, co_cas, co_side, str(bool(co_info.get("rare", false)))]
+			var co_sig := "%s|%s|%s|%s|%s|%s|%s|%s|%s" % [co_pid, co_fac, co_lbl, co_scar, co_spot, co_cas, co_side, str(bool(co_info.get("rare", false))), CicThemeType.active_palette()]
 			if co_sig != _last_co_port_sig:
 				_last_co_port_sig = co_sig
 				var bcol: Color = Color(0.86, 0.72, 0.40) if show_status_co else (Color(1.0, 0.84, 0.35) if bool(co_info.get("rare", false)) else (CicThemeType.token("alert") if co_side == "hostile" else CicThemeType.token("accent_primary")))
@@ -222,7 +226,7 @@ func _sync_tab_layout() -> void:
 			var adm_spot := bool(adm_info.get("is_spotlight", false))
 			var adm_cas := str(adm_info.get("casualty", ""))
 			var adm_side := str(data.get("side", "friendly"))
-			var adm_sig := "%s|%s|%s|%s|%s|%s|%s" % [adm_pid, adm_fac, adm_name, adm_scar, adm_spot, adm_cas, adm_side]
+			var adm_sig := "%s|%s|%s|%s|%s|%s|%s|%s" % [adm_pid, adm_fac, adm_name, adm_scar, adm_spot, adm_cas, adm_side, CicThemeType.active_palette()]
 			if adm_sig != _last_adm_port_sig:
 				_last_adm_port_sig = adm_sig
 				var acol := Color(1.0, 0.86, 0.36) if adm_side != "hostile" else Color(1.0, 0.45, 0.38)

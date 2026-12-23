@@ -1,6 +1,6 @@
-# *Honor of the Fleet* — Master Development Roadmap (Current Live Build: Build 301)
+# *Honor of the Fleet* — Master Development Roadmap (Current Live Build: Build 302)
 
-*Last Updated: 2026-12-23 (Current Live Build: **Build 301**)*  
+*Last Updated: 2026-12-23 (Current Live Build: **Build 302**)*  
 *Canonical References: `docs/HONORVERSE_LORE_BIBLE.md` · `docs/HONORVERSE_CANON_ROADMAP.md`*
 
 ### Standing Architecture & Repo Rules
@@ -179,18 +179,21 @@
   - **4X Layer 100% High-Bug-Free (Shards 08–12):** Fixed `StrategicBridgeOps` dead `"heading"` writes (`facing`/`plan_facing`) & Q-ship disguise pass-through; fixed `PatrolOps` radio/courier order-delay freeze & log spam + dead `"fort"` key; fixed `CampaignBookmarks` 1919/1921 war treaty persistence & capital `fort_tier` upgrades; reset `pow_roster`/`next_pow_id` & fixed dead `"wardroom"` key in `StrategicState`; fixed `EmpireAi` dead `"fort"` key & `SystemOrreryData` `"depot_level"` mismatch; fixed `DiplomacySystem` POW exchange `treasury`/`officer_pool` keys; fixed `ShipDesigner.BOOK_CLASS_FRAME` BC/BB/Pathfinder classifications; fixed `BuPersSystem._existing_names_map()` keys & `fleets.values()` iteration; fixed `GalacticEvents._spend_or_grant()` treasury/spares/missiles/crew sync; fixed `CivilianTraffic` 1-hop colony convoy spawning & idle fallback; fixed `FlashpointOps` `"commerce"` → `"merchants"` bloc ID & capture-hook CO relief without duplication; fixed `PirateOps.compute_rescue_odds()` to read `BuResType.field_level(emp, "sensors")`.
   - **Gradual Missile Trail Fade-Out:** Expanded `MISSILE_TRAIL_MAX` (`10 → 24`, `4.8s` wake) with per-point `trail_times` timestamps, smooth quadratic age falloff (`age_frac * age_frac`) for coasting/powered wakes, and batched `fading_missile_trails` snapshots so impacted, disarmed, and intercepted missile wakes dissolve gradually instead of popping off.
 
+- **Build 302 — Pod Ignition Animation Origin Fix + All 17 Remaining Tactical High-Severity Bugs (Shards 01–07)** *(Completed — Build 302)*
+  - **0 Critical & 0 High-Severity Bugs Across All 168 Audited Files!**
+  - **Pod Ignition Origin Fix:** Stamped `"launch_origin": spawn_pos` and `"launch_out_dir": dir` on pod wave salvos (`SalvoOps._spawn_pod_wave_salvo`) and gave pod waves compact cluster-centered ignition plumes & starburst flares in `TacticalMapDrawOps._draw_missile_launch_eruption()` (never falling back to `shooter["pos"]`).
+  - **Tactical High-Bug Sweep:** Fixed `playtest.gd` (`_ready()` load/init ordering, `_enemy_at()`/`_enemy_at_for_menu()` `_displayed_ship_pos()`, CM dead-shooter guard); `DamageResolver` (mount-decoupled `incoming_side()`, bubble sidewall facings); `SalvoOps` (silent undetected hostile pod waves, off-bore `retarget_mql` preservation); `LacOps` (`magazine_max`); `CountermissileOps` (dead/empty shooter & salvo guard); `SensorAssetsOps` (hijacked satellite ownership & side-verified `_probe_receiver()`); `FlagshipSignals` (clear `"dest"` keys, no stacking `sync_roll_*` bonus); `FormationOps`/`FormationPlanner` (`"abreast"` fallback); `SensorContactOps` (LAC standoff-recon multiplier in `_update_contacts()`); `TacticalInputOps` (no box-select throttle mutation, modal hotkey blocking, `Esc` drawer close); `ShipCardOps`/`ShipCard` (safe `alive` `.get()`, full palette-switch refresh); `ScenarioEditorOps` (drag release over panel, dynamic >6-ship fleet popup + clean import); `ScenarioRuntime` (`duel_commander` hidden-enemy leak & `ship_overrides` respect).
+
 ---
 
-## What's Next — Development Roadmap (Build 302+)
+## What's Next — Development Roadmap (Build 303+)
 
 *Art Status Clarification: **`52/52` (100% faction × tier coverage)** is complete (`74/74` portraits, `19/19` hero plates, `52/52` ship sprites, `4/4` intro paintings). **Queued after image quota resets (~5:17 PM local):** the `1024px` Remaster of the original 26 legacy `512px`/`256px` ship & station sprites (**Wave 3A:** 7 RMN Manticore hulls, **Wave 3B:** 11 Haven/Andermani/Silesia core hulls, **Wave 3C:** 8 Stations/Misc/Pirates).*
 
 ### Priority 1 — Full Code Review Remediation & Apple Silicon M3 60 FPS Performance (`code_review_report.md`)
-1. **Build 302 (Next) — Remaining Tactical High-Severity Bugs (Shards 01–07)**
-   - Fix `_ready()` settings init order, `_enemy_at()` displayed-pos hit test, unarmed `incoming_side()`, `lac_ops` ammo export, `countermissile_ops` destroyed shooter guard, `salvo_ops` undetected pod log leak, `sensor_assets_ops` hijacked satellite `parent_id`, `flagship_signals`, `formation_ops`, `sensor_contact_ops`, `ship_card`, `scenario_editor_ops`, and `scenario_runtime` leaks.
-2. **Build 303 — Apple Silicon M3 60 FPS Performance Pass**
+1. **Build 303 (Next) — Apple Silicon M3 60 FPS Performance Pass**
    - Resolve all 8 High + key Medium `_draw()`/`_process()`/material-batching/spatial/caching bottlenecks.
-3. **Build 304+ — Medium & Low Findings Cleanup Sweep**
+2. **Build 304+ — Medium & Low Findings Cleanup Sweep**
    - Systematically clear every remaining genuine Medium and Low finding in `code_review_report.md`.
 
 ### Priority 2 — Queued Art Remaster (When Image Quota Resets ~5:17 PM Local)

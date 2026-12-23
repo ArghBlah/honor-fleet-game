@@ -2254,29 +2254,30 @@ func _draw_silence(s: Dictionary, sc: Vector2, font: Font) -> void:
 # ---------- Mockup Close-Up VFX: Broadside Missile Eruption & Tracking Turrets ----------
 
 func _draw_missile_launch_eruption(m: Dictionary, ms: Vector2, missile_dir: Vector2, mid_world: Vector2, mid_screen: Vector2, px: float, launch_age: float, col: Color) -> void:
+	var is_pod_w: bool = bool(m.get("pod_wave", false))
 	var shooter_v: Variant = m.get("shooter", {})
-	if not (shooter_v is Dictionary):
+	var shooter: Dictionary = shooter_v as Dictionary if shooter_v is Dictionary else {}
+	if is_pod_w and not m.has("launch_origin"):
 		return
-	var shooter: Dictionary = shooter_v as Dictionary
-	if shooter.is_empty():
+	if not is_pod_w and shooter.is_empty():
 		return
-	var origin_w: Vector2 = Vector2(m.get("launch_origin", shooter.get("pos", Vector2.ZERO)))
+	var origin_w: Vector2 = Vector2(m["launch_origin"]) if m.has("launch_origin") else Vector2(shooter.get("pos", Vector2.ZERO))
 	var origin_s: Vector2 = mid_screen + (origin_w - mid_world) * px
 	var out_dir: Vector2 = Vector2(m.get("launch_out_dir", missile_dir))
 	if out_dir.length_squared() < 0.0001:
 		out_dir = missile_dir
 	else:
 		out_dir = out_dir.normalized()
-	var facing: float = float(shooter.get("facing", 0.0))
-	var fwd := Vector2(cos(facing), sin(facing))
-	var half_len: float = float(g._ship_screen_half_length(shooter, px))
+	var fwd := Vector2(-out_dir.y, out_dir.x) if is_pod_w else Vector2(cos(float(shooter.get("facing", 0.0))), sin(float(shooter.get("facing", 0.0))))
+	var half_len: float = clampf(px * 2.4, 6.0, 20.0) if is_pod_w else float(g._ship_screen_half_length(shooter, px))
 	var fade: float = clampf(1.0 - launch_age / 2.6, 0.0, 1.0)
 	var sub_count: int = clampi(int(m.get("n", 4)), 2, 6)
-	var spread_len: float = clampf(half_len * 0.62, 6.0, 48.0)
-	var kick_dist: float = clampf(half_len * 0.95 + 14.0, 14.0, 72.0)
+	var spread_len: float = clampf(px * 2.2, 4.0, 22.0) if is_pod_w else clampf(half_len * 0.62, 6.0, 48.0)
+	var kick_dist: float = clampf(px * 1.8 + 10.0, 10.0, 36.0) if is_pod_w else clampf(half_len * 0.95 + 14.0, 14.0, 72.0)
+	var port_out_off: float = clampf(px * 0.4, 1.5, 6.0) if is_pod_w else clampf(half_len * 0.24, 3.0, 22.0)
 	for si in range(sub_count):
 		var u: float = (float(si) / float(maxi(1, sub_count - 1))) - 0.5
-		var port_s: Vector2 = origin_s + fwd * (u * spread_len) + out_dir * clampf(half_len * 0.24, 3.0, 22.0)
+		var port_s: Vector2 = origin_s + fwd * (u * spread_len) + out_dir * port_out_off
 		var fan_angle: float = u * 0.45
 		var port_out: Vector2 = out_dir.rotated(fan_angle)
 		var p1: Vector2 = port_s + port_out * kick_dist

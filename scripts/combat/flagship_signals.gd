@@ -88,6 +88,9 @@ static func execute_signal(g: Control, signal_id: String) -> bool:
 			var sh: Dictionary = sh_item
 			sh["plan_facing"] = hdg
 			sh["waypoints"] = []
+			sh.erase("dest")
+			sh.erase("dest_has_facing")
+			sh.erase("dest_facing")
 			sh["standing_order"] = "none"
 			var fid: int = int(sh.get("formation_id", 0))
 			if fid > 0 and not updated_forms.has(fid) and (g.formations as Dictionary).has(fid):
@@ -96,6 +99,9 @@ static func execute_signal(g: Control, signal_id: String) -> bool:
 				if not anc.is_empty():
 					anc["plan_facing"] = hdg
 					anc["waypoints"] = []
+					anc.erase("dest")
+					anc.erase("dest_has_facing")
+					anc.erase("dest_facing")
 				updated_forms[fid] = true
 		g._log("[color=#70f0ff]FLAGSHIP SIGNAL (%s -> %s): TURN TOGETHER onto heading %d deg.[/color]" % [flag_name, scope_lbl, deg_i])
 		g._record_event("flagship_signal", {"signal": signal_id, "flagship": flag_name, "count": ships.size(), "heading_deg": deg_i})
@@ -120,6 +126,9 @@ static func execute_signal(g: Control, signal_id: String) -> bool:
 				sh["pre_coast_thrust"] = float(sh["plan_thrust"])
 			sh["coast"] = true
 			sh["waypoints"] = []
+			sh.erase("dest")
+			sh.erase("dest_has_facing")
+			sh.erase("dest_facing")
 			sh["standing_order"] = "none"
 			var fid: int = int(sh.get("formation_id", 0))
 			if fid > 0 and not updated_f.has(fid) and (g.formations as Dictionary).has(fid):
@@ -129,6 +138,9 @@ static func execute_signal(g: Control, signal_id: String) -> bool:
 					anc["plan_facing"] = hdg_b
 					anc["coast"] = true
 					anc["waypoints"] = []
+					anc.erase("dest")
+					anc.erase("dest_has_facing")
+					anc.erase("dest_facing")
 				updated_f[fid] = true
 		g._log("[color=#70f0ff]FLAGSHIP SIGNAL (%s -> %s): FLEET BROADSIDE on %s (heading %d deg, coasting in unison).[/color]" % [
 			flag_name, scope_lbl, g._shown_name(aim_tgt), deg_b])
@@ -142,9 +154,12 @@ static func execute_signal(g: Control, signal_id: String) -> bool:
 			var sh: Dictionary = sh_item
 			if str(sh.get("wedge_side", "")) == side_str and float(sh.get("wedge_roll_left", 0.0)) <= 0.0:
 				continue
+			if str(sh.get("wedge_target", "")) == side_str and float(sh.get("wedge_roll_left", 0.0)) > 0.0:
+				continue
+			var prev_target: String = str(sh.get("wedge_target", ""))
 			g._order_wedge(sh, side_str)
-			if float(sh.get("wedge_roll_left", 0.0)) > 0.0:
-				# Flagship synchronization cadence reduces coordinated roll time by 10%.
+			if prev_target != side_str and str(sh.get("wedge_target", "")) == side_str and float(sh.get("wedge_roll_left", 0.0)) > 0.0:
+				# Flagship synchronization cadence reduces coordinated roll time by 10% (applied once per roll).
 				sh["wedge_roll_left"] = maxf(0.5, float(sh["wedge_roll_left"]) * 0.90)
 				rolled += 1
 		var side_lbl: String = "LEVEL" if side_str == "" else side_str.to_upper()
@@ -174,6 +189,9 @@ static func execute_signal(g: Control, signal_id: String) -> bool:
 			sh["plan_thrust"] = 1.0
 			sh["coast"] = false
 			sh["waypoints"] = []
+			sh.erase("dest")
+			sh.erase("dest_has_facing")
+			sh.erase("dest_facing")
 			sh["standing_order"] = "none"
 			sh["auto_wedge"] = "cautious"
 			sh["cm_posture"] = "heavy"
@@ -186,6 +204,9 @@ static func execute_signal(g: Control, signal_id: String) -> bool:
 					anc["plan_thrust"] = 1.0
 					anc["coast"] = false
 					anc["waypoints"] = []
+					anc.erase("dest")
+					anc.erase("dest_has_facing")
+					anc.erase("dest_facing")
 				updated_fd[fid] = true
 		g._log("[color=#ffd27a]FLAGSHIP SIGNAL (%s -> %s): EMERGENCY DISENGAGE — full thrust away from enemy threat, Cautious auto-wedge & Heavy CM![/color]" % [
 			flag_name, scope_lbl])

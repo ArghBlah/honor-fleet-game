@@ -608,12 +608,15 @@ func _probe_by_id(id: String) -> Dictionary:
 	return {}
 
 
-# The ship a probe reports to: its own ship, or the side's senior surviving ship.
+# The ship a probe reports to: its own ship (if still on the same side), or the side's senior surviving ship.
 func _probe_receiver(pr: Dictionary) -> Dictionary:
-	var own = g._ship(str(pr["parent_id"]))
-	if not own.is_empty() and bool(own["alive"]):
-		return own
-	return g._side_decider(g.hostiles if str(pr["side"]) == "hostile" else g.friendlies)
+	var pr_side: String = str(pr.get("side", "friendly"))
+	var own: Dictionary = g._ship(str(pr.get("parent_id", "")))
+	if not own.is_empty() and bool(own.get("alive", false)):
+		var own_side: String = "hostile" if bool(g._is_hostile(own)) else "friendly"
+		if own_side == pr_side:
+			return own
+	return g._side_decider(g.hostiles if pr_side == "hostile" else g.friendlies)
 
 
 # Build 67: your probes and satellites that have not used up their pulse, the selected ship's first,
@@ -911,7 +914,10 @@ func _step_sat_hacks() -> void:
 		var chance: float = _hack_chance(hacker, mode)
 		if randf() < chance:
 			if mode == "takeover":
+				var new_owner: Dictionary = hacker if (not hacker.is_empty() and bool(hacker.get("alive", false))) else g._side_decider(g.hostiles if side == "hostile" else g.friendlies)
 				pr["side"] = side
+				pr["parent_id"] = str(new_owner.get("id", ""))
+				pr["parent_name"] = str(new_owner.get("name", ""))
 				pr["known"] = {}
 				pr["reports"] = []
 				pr["pulse_queued"] = false
@@ -919,6 +925,8 @@ func _step_sat_hacks() -> void:
 				pr["spoofed_until"] = -1.0
 				pr["hacked_by"] = side
 				pr["spotted"] = true
+				pr.erase("hack_lockout_until_friendly")
+				pr.erase("hack_lockout_until_hostile")
 				if side == "friendly":
 					g._log("[color=#6ee7b7]EWO SUCCESS: %s hijacked enemy satellite %s! It now reports to your fleet.[/color]" % [str(hacker["name"]), str(pr["id"])])
 				else:

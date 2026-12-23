@@ -77,6 +77,9 @@ static func slot_offsets(type: String, count: int, spacing: float) -> Array:
 							offset = Vector2(-diag, diag)
 						_:
 							offset = Vector2(-diag, -diag)
+			_:
+				if type != "none":
+					offset = Vector2(0.0, side * rank * spacing)
 		out.append(offset)
 	return out
 

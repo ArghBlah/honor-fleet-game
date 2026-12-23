@@ -785,6 +785,8 @@ func _prompt_incoming(salvo: Dictionary, how: String) -> void:
 
 
 func _launch_cm(shooter: Dictionary, salvo: Dictionary, share_pct: int) -> bool:
+	if shooter.is_empty() or not bool(shooter.get("alive", false)) or salvo.is_empty() or bool(salvo.get("dead", false)):
+		return false
 	var now: float = float(g.game_time)
 	if not StealthType.defenses_on(shooter, now):
 		g._log("[color=#9fb4c8]%s has its countermissile fire control down (stealth); no launch until its defences are back.[/color]" % str(g._shown_name(shooter)))

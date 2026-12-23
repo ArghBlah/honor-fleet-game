@@ -235,7 +235,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "301"
+const BUILD_LABEL := "302"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -878,15 +878,18 @@ func _ready() -> void:
 	_style_checkboxes(self)
 	campaign = CampaignStateType.new()
 	campaign.load_from_disk()
+	# Build 302: load persisted settings and initialize strategic_state before _new_game() / map_overlay sync.
+	GameSettingsType.load_settings()
+	if map_overlay != null:
+		map_overlay.set_preset(GameSettingsType.map_preset())
+	strategic_state = StrategicStateType.new()
+	_sync_audio_volume_from_settings()
 	deployment_ops._restore_deploy()
 	_new_game()
 	# Build 91: fit/maximize inside the usable desktop rect (checked immediately and after OS decorations settle).
 	call_deferred("_fit_window_to_screen")
 	get_tree().create_timer(0.2).timeout.connect(_fit_window_to_screen)
-	# Build 108/110/121: boot into the Main Menu Launcher & load persisted UI text-scale + audio volume settings.
-	GameSettingsType.load_settings()
-	_sync_audio_volume_from_settings()
-	strategic_state = StrategicStateType.new()
+	# Build 108/110/121: boot into the Main Menu Launcher.
 	strategic_ui = StrategicMapUIType.new()
 	strategic_ui.set_build_label(BUILD_LABEL)
 	if tactical_audio != null:
@@ -4408,7 +4411,7 @@ func _enemy_at(p: Vector2) -> Dictionary:
 	for e in hostiles:
 		if not bool(e["alive"]) or not _detected_ship(e):
 			continue
-		var d := p.distance_to(last_mid_screen + (Vector2(e["pos"]) - last_mid_world) * last_px)
+		var d := p.distance_to(last_mid_screen + (_displayed_ship_pos(e) - last_mid_world) * last_px)
 		if d < best:
 			best = d
 			found = e
@@ -4425,7 +4428,7 @@ func _enemy_at_for_menu(p: Vector2) -> Dictionary:
 	for e in hostiles:
 		if not bool(e.get("struck", false)) or bool(e.get("captured", false)):
 			continue
-		var d := p.distance_to(last_mid_screen + (Vector2(e["pos"]) - last_mid_world) * last_px)
+		var d := p.distance_to(last_mid_screen + (_displayed_ship_pos(e) - last_mid_world) * last_px)
 		if d < best:
 			best = d
 			found = e
@@ -5469,6 +5472,8 @@ func _run_queue() -> void:
 				_log("Countermissile launch missed: that salvo has already landed or been destroyed.")
 			else:
 				var cm_shooter: Dictionary = _ship(str(q.get("shooter", "")))
+				if cm_shooter.is_empty() or not bool(cm_shooter.get("alive", false)):
+					continue
 				_launch_cm(cm_shooter, salvo, int(q["n"]))
 
 

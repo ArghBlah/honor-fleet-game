@@ -340,10 +340,14 @@ func _step_missiles(dt: float) -> void:
 			m, Vector2(target["pos"]), Vector2(target["vel"]), g.game_time, dt, g.MISSILE_SPEED, g.start_range)
 		if bool(step_result["activated"]):
 			if bool(m.get("retarget_mql", false)):
-				# An off-bore salvo lying in wait sets up its attack now, at the current range.
+				# An off-bore salvo lying in wait sets up its attack now, preserving launch-time type/scenario/retarget MQL mods.
 				var src: Dictionary = m["shooter"]
 				var r_now: int = int(round(Vector2(m["pos"]).distance_to(Vector2(target["pos"]))))
-				m["mql"] = maxi(1, _launch_mql(src, r_now) - int(src["intel"]))
+				var src_alive: bool = not src.is_empty() and bool(src.get("alive", false))
+				var base_mql: int = _launch_mql(src, r_now) if src_alive else int(m.get("mql", 6))
+				var intel_b: int = int(src.get("intel", m.get("shooter_intel", 0))) if src_alive else int(m.get("shooter_intel", 0))
+				var extra_mql: int = int(m.get("launch_extra_mql", MissileTypesType.mql_mod(str(m.get("missile_type", "standard"))))) + int(m.get("retargeted", 0))
+				m["mql"] = maxi(1, base_mql + extra_mql - intel_b)
 				m["launch_r"] = r_now
 			g._record_event("missile_activation", {"salvo_id": int(m["id"]), "target_id": str(target["id"]), "scheduled_time": float(m["activation_time"]), "actual_time": g.game_time})
 			g._log("Salvo #%d activates at mission %.2f s (scheduled %.2f) and acquires %s." % [int(m["id"]), g.game_time, float(m["activation_time"]), g._shown_name(target)])
@@ -642,7 +646,7 @@ func _launch(shooter: Dictionary, target: Dictionary, n_req: int, probe: bool = 
 	var off_penalty: int = 0 if (ballistic or n_off <= 0) else roundi(float(g.OFF_BORE_MQL_PENALTY) * float(n_off) / float(maxi(1, n)))
 	var off_only: bool = n_arc == 0 and n_off > 0
 	var type_mql: int = MissileTypesType.mql_mod(missile_type) + (g.scenario_rt.missile_mql_mod(Vector2(shooter["pos"]), Vector2(target["pos"])) if g.scenario_rt != null else 0) + (g.scenario_rt.fort_mql_bonus(Vector2(shooter["pos"]), "hostile" if g._is_hostile(shooter) else "friendly") if g.scenario_rt != null else 0)
-	_spawn_salvo(shooter, target, combined_tubes, probe, ballistic, activation_delay, maxi(1, mql + off_penalty + type_mql), off_only, link_id, missile_type)
+	_spawn_salvo(shooter, target, combined_tubes, probe, ballistic, activation_delay, maxi(1, mql + off_penalty + type_mql), off_only, link_id, missile_type, type_mql)
 
 
 # The tubes in a list that still have enough ammo in their mount's magazine for m_cost rounds per tube.
@@ -677,7 +681,7 @@ func _mount_direction(sh: Dictionary, mount: String) -> Vector2:
 	return Vector2.from_angle(f)
 
 
-func _spawn_salvo(shooter: Dictionary, target: Dictionary, tubes: Array, probe: bool, ballistic: bool, activation_delay: float, mql: int, off_bore: bool, link_id: int = 0, missile_type: String = "standard") -> void:
+func _spawn_salvo(shooter: Dictionary, target: Dictionary, tubes: Array, probe: bool, ballistic: bool, activation_delay: float, mql: int, off_bore: bool, link_id: int = 0, missile_type: String = "standard", extra_mql: int = 0) -> void:
 	# The launch flare ends silent running (Build 65) and unmasks disguised Q-Ships with Surprise Alpha-Strike (Build 121).
 	if not tubes.is_empty():
 		g._break_silence(shooter, "a missile launch")
@@ -714,6 +718,8 @@ func _spawn_salvo(shooter: Dictionary, target: Dictionary, tubes: Array, probe: 
 		"ballistic": ballistic,
 		"off_bore": off_bore,
 		"retarget_mql": off_bore and ballistic,
+		"launch_extra_mql": extra_mql,
+		"shooter_intel": int(shooter.get("intel", 0)),
 		"n": n,
 		"n_initial": n,
 		"cm_kills": 0,
@@ -801,6 +807,8 @@ func _spawn_pod_wave_salvo(shooter: Dictionary, target: Dictionary, count: int, 
 		"drift_velocity": Vector2(shooter.get("vel", Vector2.ZERO)),
 		"powered": true,
 		"launch_time": g.game_time,
+		"launch_origin": spawn_pos,
+		"launch_out_dir": dir,
 		"activation_time": g.game_time,
 		"ballistic": false,
 		"off_bore": false,
@@ -843,7 +851,7 @@ func _spawn_pod_wave_salvo(shooter: Dictionary, target: Dictionary, count: int, 
 			g._prompt_incoming(salvo, "launch")
 		else:
 			g._log("[color=yellow]Enemy missile pods ignite! Wave #%d (%d missiles) streaking toward %s.[/color]" % [int(salvo["id"]), count, g._shown_name(target)])
-	else:
+	elif not g._is_hostile(shooter):
 		var mt_lbl: String = MissileTypesType.display_name(missile_type)
 		var tag_s: String = " (%s)" % mt_lbl if missile_type != "standard" else ""
 		g._log("[color=#ffe070]%s pod wave #%d ignites: %d missiles%s at range %d, MQL %d![/color]" % [

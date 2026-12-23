@@ -874,7 +874,7 @@ func _open_rename_dialog(item: Dictionary) -> void:
 func handle_gui_input(event: InputEvent) -> bool:
 	if g.state != "edit_scenario":
 		return false
-	if panel != null and panel.visible and event is InputEventMouse:
+	if drag_mode == "" and panel != null and panel.visible and event is InputEventMouse:
 		var mpos: Vector2 = (event as InputEventMouse).position
 		if panel.get_global_rect().has_point(mpos):
 			return false
@@ -1201,7 +1201,19 @@ func _open_fleets_popup() -> void:
 		col.add_child(sh)
 		var cur_f: Array = draft.get(side_s + "_fleet", [])
 		var cur_ov: Array = (draft.get("ship_overrides", {}) as Dictionary).get(side_s, [])
-		for i in range(6):
+		var row_cnt: int = maxi(6, cur_f.size())
+		sh.text = "%s SHIPS (%d slots)" % [side_s.to_upper(), row_cnt]
+		var rows_parent: VBoxContainer = col
+		if row_cnt > 6:
+			var scroller := ScrollContainer.new()
+			scroller.custom_minimum_size = Vector2(440, 260)
+			scroller.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+			var inner_col := VBoxContainer.new()
+			inner_col.add_theme_constant_override("separation", 4)
+			scroller.add_child(inner_col)
+			col.add_child(scroller)
+			rows_parent = inner_col
+		for i in range(row_cnt):
 			var r := HBoxContainer.new()
 			r.add_theme_constant_override("separation", 4)
 			var ship_opt := OptionButton.new()
@@ -1250,7 +1262,7 @@ func _open_fleets_popup() -> void:
 					co_opt.select(ci + 1)
 			r.add_child(co_opt)
 
-			col.add_child(r)
+			rows_parent.add_child(r)
 			(slot_widgets[side_s] as Array).append({"ship": ship_opt, "hull": hull_opt, "mag": mag_opt, "mode": mode_opt, "co": co_opt})
 
 	var btn_row := HBoxContainer.new()
@@ -1258,8 +1270,10 @@ func _open_fleets_popup() -> void:
 	var copy_cur := Button.new()
 	copy_cur.text = "Import Current Deployment Fleets"
 	copy_cur.pressed.connect(func() -> void:
+		_push_undo()
 		draft["friendly_fleet"] = Array(g.deploy.get("friendly", [])).duplicate()
 		draft["hostile_fleet"] = Array(g.deploy.get("hostile", [])).duplicate()
+		draft["ship_overrides"] = {"friendly": [], "hostile": []}
 		fleets_popup.hide()
 		_open_fleets_popup()
 	)

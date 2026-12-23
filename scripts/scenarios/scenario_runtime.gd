@@ -272,23 +272,36 @@ func apply_after_fleet_build() -> void:
 			if t_pkg.has("accel_mult"):
 				sd["max_accel"] = float(sd.get("max_accel", 1.0)) * float(t_pkg["accel_mult"])
 
-	# Apply named enemy commander for Duel objectives.
+	# Apply named enemy commander for Duel objectives without leaking hidden-enemy flagship identity.
+	var is_hidden_sc: bool = bool(active.get("hidden_enemies", false))
 	for obj in objectives:
 		if str(obj["kind"]) == "duel_commander" and not g.hostiles.is_empty():
 			var cid := str(obj.get("commander_id", "iron_duke"))
 			var rchar: Dictionary = OfficerTraitsType.character_info(cid)
 			if not rchar.is_empty():
-				var flag: Dictionary = g.hostiles[0]
-				flag["captain"] = {
-					"name": str(rchar["name"]),
-					"personality": str(rchar["personality"]),
-					"character_id": cid,
-					"known": true,
-					"casualty": "",
-				}
+				var flag: Dictionary = {}
+				for h_item in g.hostiles:
+					var hs_d: Dictionary = h_item
+					var h_cap: Dictionary = hs_d.get("captain", {}) as Dictionary
+					if str(h_cap.get("character_id", "")) == cid:
+						flag = hs_d
+						break
+				if flag.is_empty():
+					flag = g.hostiles[0]
+					flag["captain"] = {
+						"name": str(rchar["name"]),
+						"personality": str(rchar["personality"]),
+						"character_id": cid,
+						"known": not is_hidden_sc,
+						"casualty": "",
+					}
+				else:
+					var existing_cap: Dictionary = flag["captain"] as Dictionary
+					existing_cap["known"] = not is_hidden_sc
 				obj["target_id"] = str(flag["id"])
-				g._log("[color=#ffd27a]Intelligence alert: %s Commander %s is aboard enemy flagship %s![/color]" % [
-					str(rchar["rarity"]), str(rchar["name"]), str(flag["name"])])
+				if not is_hidden_sc:
+					g._log("[color=#ffd27a]Intelligence alert: %s Commander %s is aboard enemy flagship %s![/color]" % [
+						str(rchar["rarity"]), str(rchar["name"]), str(flag["name"])])
 
 	# Distribute fleets across custom scenario deployment zones (with optional per-zone facing)
 	# and rebuild starting formations per zone so multi-zone fleets never pull toward a shared

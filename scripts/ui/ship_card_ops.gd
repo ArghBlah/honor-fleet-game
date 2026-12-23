@@ -803,7 +803,7 @@ func _update_status() -> void:
 	g._refresh_timeline()
 	var active_f: Dictionary = g._active_friendly()
 	var estimate_target: Dictionary = g._target_of(active_f)
-	if st == "plan" and bool(active_f["alive"]) and not estimate_target.is_empty():
+	if st == "plan" and bool(active_f.get("alive", false)) and not estimate_target.is_empty():
 		var estimate_shooter: Dictionary = active_f
 		var group_capacity: int = 0
 		if g.sync_mode_option.selected == 1:
@@ -854,7 +854,7 @@ func _update_status() -> void:
 					link_ok += 1
 			estimate_tiles.append({"label": "LINKED SALVO", "value": "%d/%d ships in comms" % [link_ok, link_all], "warn": link_ok < 2})
 		g.estimate_strip.set_tiles((g._phase_tiles() as Array) + estimate_tiles)
-	elif st == "plan" and bool(active_f["alive"]):
+	elif st == "plan" and bool(active_f.get("alive", false)):
 		# Build 82: no contact (blind fire): still show how many tubes are ready and the salvo size.
 		var blind_capacity: int = int(g._group_launch_capacity_at(float(g.time_slider.value)))
 		g._sync_launch_spin(blind_capacity, false)
@@ -913,9 +913,9 @@ func _update_status() -> void:
 	g.ballistic_check.disabled = rep_mode
 	g.off_bore_check.disabled = rep_mode
 	if g.broadside_btn != null:
-		g.broadside_btn.disabled = rep_mode or st != "plan" or not bool(active_f["alive"])
+		g.broadside_btn.disabled = rep_mode or st != "plan" or not bool(active_f.get("alive", false))
 	if g.strike_btn != null:
-		g.strike_btn.disabled = rep_mode or st != "plan" or not bool(active_f["alive"])
+		g.strike_btn.disabled = rep_mode or st != "plan" or not bool(active_f.get("alive", false))
 	if g.withdraw_btn != null:
 		var flag_ship: Dictionary = g._side_decider(g.friendlies)
 		g.withdraw_btn.text = "Cancel withdrawal" if bool(g.withdraw_ops._any_withdrawing("friendly")) else "Withdraw fleet"
@@ -932,7 +932,7 @@ func _update_status() -> void:
 			g.demand_btn.text = "Demand surrender"
 		g.demand_btn.disabled = rep_mode or st != "plan" or not (g.pending_demand as Dictionary).is_empty() or (not bool(g.demand_queued) and (demand_wait > 0 or not bool(g._enemy_on_sensors())))
 	if g.maneuver_btn != null:
-		g.maneuver_btn.disabled = rep_mode or st != "plan" or not bool(active_f["alive"])
+		g.maneuver_btn.disabled = rep_mode or st != "plan" or not bool(active_f.get("alive", false))
 		g.maneuver_option.disabled = rep_mode
 	g.wait_arc_check.disabled = rep_mode
 	g.activation_spin.editable = not rep_mode
@@ -1010,7 +1010,7 @@ func _update_status() -> void:
 		var alert_index: int = (g.ALERT_LEVELS as Array).find(g._alert(active_f))
 		if alert_index >= 0 and g.alert_option.selected != alert_index:
 			g.alert_option.select(alert_index)
-		g.alert_option.disabled = rep_mode or not bool(active_f["alive"])
+		g.alert_option.disabled = rep_mode or not bool(active_f.get("alive", false))
 	if g.ping_btn != null:
 		g._refresh_probe_buttons()
 		var pinger: Dictionary = active_f

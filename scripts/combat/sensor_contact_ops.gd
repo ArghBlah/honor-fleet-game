@@ -607,7 +607,8 @@ func _update_contacts(dt: float) -> void:
 			var is_sc: bool = _is_scout_ship(obs)
 			var is_bt: bool = DefenseResolverType.ew_mode(obs) == "burn_through"
 			var sc_sen: float = SCOUT_SENSOR_MULT if is_sc else 1.0
-			var wm: float = obs_tech_sen * adm_sen * ew_sen * ew_mode_sen * sc_sen
+			var lac_sen: float = float(g.LacOpsType.wing_sensor_mult(obs))
+			var wm: float = obs_tech_sen * adm_sen * ew_sen * ew_mode_sen * sc_sen * lac_sen
 			w_mult[wi] = wm
 			w_scout[wi] = 1 if is_sc else 0
 			w_burn[wi] = 1 if is_bt else 0
