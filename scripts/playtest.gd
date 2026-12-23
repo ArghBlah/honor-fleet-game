@@ -235,7 +235,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "287"
+const BUILD_LABEL := "290"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -7823,6 +7823,8 @@ func _ship_explodes(s: Dictionary) -> void:
 	_log("[color=#ff5a3c]%s explodes (%s)! Everything within %d hexes is hit by the blast.[/color]" % [_shown_name(s), why, int(ShipExplosionType.BLAST_RADIUS)])
 	pending_blasts.append({"pos": Vector2(s["pos"]), "heft": heft, "source": s})
 	explosion_effects.append({"pos": Vector2(s["pos"]), "age": 0.0, "duration": 1.8, "heft": heft})
+	if vector_vfx != null:
+		vector_vfx.trigger_ship_explosion(s, heft, bool(s.get("reactor_breach", false)), ShipExplosionType.BLAST_RADIUS)
 	if tactical_audio != null:
 		tactical_audio.play("ship_explode", Vector2(s["pos"]), clampf(0.95 + heft * 0.45, 0.95, 1.4))
 
@@ -7869,44 +7871,46 @@ func _resolve_blast(b: Dictionary) -> void:
 	queue_redraw()
 
 
-# Contained tactile explosion: sharp white-gold core flash, tight incandescent fireball,
-# expanding grey-white dust/vapor puff cloud, and crisp kinetic shockwave ring.
+# Contained tactile explosion: GPU fireball/smoke/shockwave shaders handle volumetric blasts when
+# vector_vfx is active; this overlay keeps the crisp tactical blast-radius ring & kinetic armor sparks.
 func _draw_explosions(mid_world: Vector2, mid_screen: Vector2, px: float) -> void:
 	var max_fill_r := minf(size.x, size.y) * 0.42
+	var gpu_blasts: bool = vector_vfx != null and titanic_vfx_layer != null and bool(titanic_vfx_layer.visible)
 	for fx in explosion_effects:
 		var c: Vector2 = mid_screen + (Vector2(fx["pos"]) - mid_world) * px
 		var t := clampf(float(fx["age"]) / float(fx["duration"]), 0.0, 1.0)
 		var edge := ShipExplosionType.BLAST_RADIUS * px
 		var grow := 1.0 - pow(1.0 - t, 3.0)
 		var heft_f := 1.0 + float(fx["heft"])
-		# 1. Soft expanding dust & vapor cloud puff (persists gently as core fades)
-		var puff_r := clampf(lerpf(8.0, minf(max_fill_r * 0.65, edge * 0.48), grow) * (0.75 + 0.25 * heft_f), 6.0, max_fill_r)
-		var puff_a := 0.24 * sin(t * PI) * (1.0 - t * 0.35)
-		if puff_a > 0.01:
-			draw_circle(c, puff_r, Color(0.68, 0.74, 0.78, puff_a))
-			draw_circle(c + Vector2(puff_r * 0.22, -puff_r * 0.16), puff_r * 0.62, Color(0.58, 0.64, 0.70, puff_a * 0.78))
-		# 2. Sharp incandescent white-gold initial flash
-		if t < 0.18:
-			var flash_k := 1.0 - t / 0.18
-			draw_circle(c, minf(max_fill_r, lerpf(6.0, 28.0, t / 0.18) * heft_f), Color(1.0, 0.98, 0.90, 0.96 * flash_k))
-		# 3. Tight contained amber-orange core fireball + radial armor sparks
 		var core := clampf(edge * 0.26 * grow, 4.5, max_fill_r * 0.55)
-		var core_fade := pow(1.0 - t, 1.40)
-		draw_circle(c, core * 1.45, Color(1.0, 0.44, 0.10, 0.24 * core_fade))
-		draw_circle(c, core, Color(1.0, 0.56, 0.16, 0.62 * core_fade))
-		draw_circle(c, core * 0.52, Color(1.0, 0.94, 0.64, 0.86 * core_fade))
+		if not gpu_blasts:
+			# 1. Legacy fallback dust & vapor cloud puff
+			var puff_r := clampf(lerpf(8.0, minf(max_fill_r * 0.65, edge * 0.48), grow) * (0.75 + 0.25 * heft_f), 6.0, max_fill_r)
+			var puff_a := 0.24 * sin(t * PI) * (1.0 - t * 0.35)
+			if puff_a > 0.01:
+				draw_circle(c, puff_r, Color(0.68, 0.74, 0.78, puff_a))
+				draw_circle(c + Vector2(puff_r * 0.22, -puff_r * 0.16), puff_r * 0.62, Color(0.58, 0.64, 0.70, puff_a * 0.78))
+			# 2. Legacy incandescent white-gold initial flash
+			if t < 0.18:
+				var flash_k := 1.0 - t / 0.18
+				draw_circle(c, minf(max_fill_r, lerpf(6.0, 28.0, t / 0.18) * heft_f), Color(1.0, 0.98, 0.90, 0.96 * flash_k))
+			# 3. Legacy amber-orange core fireball
+			var core_fade := pow(1.0 - t, 1.40)
+			draw_circle(c, core * 1.45, Color(1.0, 0.44, 0.10, 0.24 * core_fade))
+			draw_circle(c, core, Color(1.0, 0.56, 0.16, 0.62 * core_fade))
+			draw_circle(c, core * 0.52, Color(1.0, 0.94, 0.64, 0.86 * core_fade))
+		# 4. Radial kinetic armor sparks & crisp tactical blast-radius indicator
 		var spark_fade := pow(1.0 - t, 1.25)
 		if spark_fade > 0.04:
 			var fx_wpos: Vector2 = Vector2(fx["pos"])
 			var s_seed: float = fx_wpos.x * 0.37 + fx_wpos.y * 0.73
-			for si in range(12):
-				var sa := s_seed + float(si) * (TAU / 12.0) + sin(float(si) * 2.3) * 0.18
+			for si in range(16):
+				var sa := s_seed + float(si) * (TAU / 16.0) + sin(float(si) * 2.3) * 0.18
 				var sdir := Vector2.from_angle(sa)
-				var s_dist := lerpf(core * 0.4, maxf(14.0, edge * 0.78), grow) * (0.68 + 0.32 * fposmod(float(si) * 0.618, 1.0))
-				var s_len := clampf(6.0 + s_dist * 0.16, 5.0, 16.0) * spark_fade
-				draw_line(c + sdir * maxf(0.0, s_dist - s_len), c + sdir * s_dist, Color(1.0, 0.76, 0.34, 0.88 * spark_fade), 1.35, true)
-		# 4. Crisp shockwave ring & outer blast-radius indicator
-		draw_arc(c, maxf(6.0, edge * grow), 0.0, TAU, 64, Color(1.0, 0.58, 0.26, 0.76 * (1.0 - t)), 1.8, true)
+				var s_dist := lerpf(core * 0.4, maxf(16.0, edge * 0.84), grow) * (0.64 + 0.36 * fposmod(float(si) * 0.618, 1.0))
+				var s_len := clampf(7.0 + s_dist * 0.17, 5.0, 18.0) * spark_fade
+				draw_line(c + sdir * maxf(0.0, s_dist - s_len), c + sdir * s_dist, Color(1.0, 0.80, 0.38, 0.90 * spark_fade), 1.5, true)
+		draw_arc(c, maxf(6.0, edge * grow), 0.0, TAU, 64, Color(1.0, 0.58, 0.26, 0.62 * (1.0 - t)), 1.6, true)
 		draw_arc(c, edge, 0.0, TAU, 64, Color(0.95, 0.48, 0.24, 0.22 * (1.0 - t)), 1.0, true)
 
 

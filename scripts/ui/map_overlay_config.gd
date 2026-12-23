@@ -31,8 +31,8 @@ const PRESET_DEFAULTS := {
 		"wheel_full": false,         # compact heading ring; degree labels expand on hover
 		"ship_labels": true,         # smart anti-overlap ship labels
 		"healthy_stamina": false,    # hide stamina bar when crew stamina > 85%
-		"perf_readout": true,
-		"salvo_telemetry": true,
+		"perf_readout": false,
+		"salvo_telemetry": false,
 		"salvo_label_limit": 4,
 	},
 	"minimal": {

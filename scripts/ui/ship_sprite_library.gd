@@ -45,9 +45,13 @@ static func _normalize_navy_key(raw: String) -> String:
 	if raw.contains("civilian") or raw.contains("registered") or raw == "civ" or raw == "misc":
 		return "misc"
 	match raw:
-		"rmn", "manticore", "grayson", "gsn":
+		"grayson", "gsn":
+			return "grayson"
+		"sln", "solarian", "solarian_league":
+			return "solarian"
+		"rmn", "manticore":
 			return "manticore"
-		"prn", "rhn", "haven", "pn", "sln", "solarian", "solarian_league":
+		"prn", "rhn", "haven", "pn":
 			return "haven"
 		"ian", "andermani":
 			return "andermani"
@@ -137,13 +141,52 @@ static func load_sprite(faction_id: String, tier_id: String, class_id: String = 
 		var fb_tex: Texture2D = _try_load_exact("%s/%s" % [fac, fb_tier])
 		if fb_tex != null:
 			return fb_tex
-	# 5. Cross-faction fallback for rare specialized classes (CLAC / LAC / podnought)
+	# 5. Allied/sister-navy fallback before generic Manticore fallback (Grayson -> Manticore, Solarian -> Haven)
+	if fac == "grayson":
+		if cid != "":
+			var g_cid_tex: Texture2D = _try_load_exact("manticore/%s" % cid)
+			if g_cid_tex != null:
+				return g_cid_tex
+		var g_ft_tex: Texture2D = _try_load_exact("manticore/%s" % tier)
+		if g_ft_tex != null:
+			return g_ft_tex
+	elif fac == "solarian":
+		if cid != "":
+			var s_cid_tex: Texture2D = _try_load_exact("haven/%s" % cid)
+			if s_cid_tex != null:
+				return s_cid_tex
+		var s_ft_tex: Texture2D = _try_load_exact("haven/%s" % tier)
+		if s_ft_tex != null:
+			return s_ft_tex
+		for sfb_item in fallbacks:
+			var sfb_tex: Texture2D = _try_load_exact("haven/%s" % str(sfb_item))
+			if sfb_tex != null:
+				return sfb_tex
+	# 6. Cross-faction fallback for rare specialized classes (CLAC / LAC / podnought)
 	var m_tex: Texture2D = _try_load_exact("manticore/%s" % tier)
 	if m_tex != null:
 		return m_tex
 	if tier == "merchant" or tier == "platform":
 		return _try_load_exact("misc/merchant")
 	return _try_load_exact("manticore/escort")
+
+
+static func sprite_draw_dims(tier: String, tex: Texture2D, half_len: float) -> Vector2:
+	var tw: float = float(tex.get_width())
+	var th: float = float(tex.get_height())
+	if tw <= 0.0 or th <= 0.0:
+		return Vector2.ZERO
+	var draw_w: float = half_len * 2.55
+	var draw_h: float = draw_w * (th / tw)
+	if tier == "station" or tier == "platform":
+		var side: float = half_len * 1.95
+		draw_w = side
+		draw_h = side * (th / tw)
+	elif tier == "lac":
+		var lac_side: float = half_len * 2.25
+		draw_w = lac_side
+		draw_h = lac_side * (th / tw)
+	return Vector2(draw_w, draw_h)
 
 
 static func draw_ship(
@@ -213,12 +256,9 @@ static func draw_ship(
 	# 2. Main starkly lit hull sprite
 	canvas.draw_set_transform(center, facing, Vector2.ONE)
 	canvas.draw_texture_rect(tex, dest, false, mod)
-	# 3. Crisp sunlit bow/bridge highlight & impact rim flash when zoomed in
-	if half_len >= 13.0 and mod.a > 0.5:
-		var nav_col := Color(0.86, 0.96, 1.0, 0.52 * mod.a)
-		canvas.draw_circle(Vector2(half_len * 0.28, -draw_h * 0.06), clampf(half_len * 0.045, 0.9, 2.2), nav_col)
-		if hit_flash > 0.05:
-			canvas.draw_circle(Vector2.ZERO, half_len * 0.36, Color(1.0, 0.84, 0.56, 0.24 * clampf(hit_flash, 0.0, 1.0)))
+	# 3. Crisp impact rim flash when zoomed in
+	if half_len >= 13.0 and mod.a > 0.5 and hit_flash > 0.05:
+		canvas.draw_circle(Vector2.ZERO, half_len * 0.36, Color(1.0, 0.84, 0.56, 0.24 * clampf(hit_flash, 0.0, 1.0)))
 	canvas.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 	return true
 

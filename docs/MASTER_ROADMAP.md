@@ -1,6 +1,6 @@
 # *Honor of the Fleet* — Master Development Roadmap (Builds 268–293)
 
-*Last Updated: 2026-12-22 (Current Live Build: **Build 287**)*  
+*Last Updated: 2026-12-22 (Current Live Build: **Build 290**)*  
 *Canonical References: `docs/HONORVERSE_LORE_BIBLE.md` · `docs/HONORVERSE_CANON_ROADMAP.md`*
 
 ### Standing Architecture & Repo Rules
@@ -109,17 +109,26 @@
   - Expanded Silesian/Havenite/Pirate commerce-raider AI in `patrol_ops.gd` & `strategic_state.gd` to actively hunt matured freighter lanes and unescorted traders while taking disguised Q-Ship bait for surprise ambush battles and prize bounties.
   - Bundled Basilisk Station Sweep fix in `boarding_ops.gd`, `scenario_runtime.gd`, and `playtest.gd`: standard **Board** button + right-click now targets suspicious merchants and crippled ships directly on the tactical map (auto-queuing shuttle launch once within 22 hexes, even for ships without assault craft).
 
-- **Build 288 — ONI / Espionage & Mesan Shadow-Ops**
+- **Build 288 — Ship Explosion VFX, UV-Sliced Hull Breakup, GPU Smoke/Shockwave Shaders & Clean-Mode Polish (Pass #1 / Build 291 pulled forward)** *(Completed — Build 288)*
+  - Added `shaders/explosion_fireball.gdshader`, `shaders/smoke_puff.gdshader`, and `shaders/shockwave_overlay.gdshader` (`hint_screen_texture`, up to 8 waves in 1 draw call behind HUD Controls).
+  - New pure `scripts/combat/ship_breakup_vfx.gd` slicing destroyed painted hulls into 3–6 spinning UV-mapped textured sections with glowing molten fracture seams, multi-stage reactor detonations, staggered secondary cook-offs, and decaying camera micro-shake.
+  - Upgraded `TitanicMultiMeshLayer` with GPU smoke & HDR fireball passes, replaced missile launch / damage plume / breach flat circles with turbulent GPU smoke & incandescent impact bursts, removed flat vector turrets & static nav dots from painted ship sprites (firing-only flashes & PD tracers instead), and defaulted `Clean` mode `salvo_telemetry` + `perf_readout` OFF (lead-intercept shown strictly on selected/hovered salvo).
+
+- **Build 289 — Shader-Lit Ship Hulls, Animated Impeller Wedges, Sidewall Ripple Shader & Faction Routing (Pass #2A)** *(Completed — Build 289)*
+  - Added `shaders/ship_hull.gdshader`, `shaders/impeller_wedge.gdshader`, and `shaders/sidewall_ripple.gdshader` plus pooled `scripts/ui/ship_sprite_layer.gd`.
+  - Dynamic Sobel starlight lighting driven by `BattlespaceBackdrop.get_light_dir()`, alpha edge-defringing, HDR emissive strip isolation, progressive battle scorch/molten cracks, curved flank sidewall ripples tinted by emitter loss, exterior impeller shimmer bands, deferred crisp `LabelOverlayCanvas`, and `grayson/` + `solarian/` sprite routing with sister-navy fallbacks.
+
+- **Build 290 — High-Res `1024px` Ship Sprite Pipeline: Wave 1 (`solarian/` & `grayson/`) + Pause-Freeze Fix & GPU Missiles** *(Completed — Build 290)*
+  - Added reusable `tools/process_ship_sprite.py` (pure Python stdlib + `sips` + `cwebp`: edge-seeded BFS alpha removal, soft feathering, speckle-safe tight crop, WebP encoding).
+  - Generated and visually verified 8 new `~1024px` right-facing top-down hulls: `solarian/{waller,battlecruiser,cruiser,escort}.webp` and `grayson/{waller,battlecruiser,cruiser,escort}.webp` (34 sprites total on disk, up from 26), auto-routed via Build 289's `ShipSpriteLibrary`.
+  - Fixed pause-mode mouse-move animation twitching by driving `ship_hull`, `impeller_wedge`, `missile_body`, and `draw_neon_layer` strictly from `g.game_time` (and freezing idle `vector_vfx` drift); reshaped `impeller_wedge.gdshader` into sleek concentric curved shimmer arcs; added `shaders/missile_body.gdshader` multi-missile clusters/CMs/probes + smoke trails in **Hull Sprites** mode while preserving classic vector triangles/diamonds in **Vector (CAD)** / **Legacy** modes.
+  - *Next (Build 290 Wave 2):* Remaining specialized hulls (`solarian`/`grayson` `podnought`/`clac`/`lac`, `haven` `podnought`/`clac`/`lac`, `andermani`/`silesia` capitals, `pirates` cruisers) + `1024px` remaster of the original 26 `512px`/`256px` hulls & stations.
+
+- **Build 291 (Deferred) — ONI / Espionage & Mesan Shadow-Ops**
   - Deepen intelligence inside existing Ops/Diplomacy views—recon probes, shipyard/fleet strength fog-of-war, tech espionage, and late-war Mesan destabilization events (especially for the 1921 PD Solarian bookmark).
 
-- **Build 289 — Solarian League & Late-War Endgame**
+- **Build 292 (Deferred) — Solarian League & Late-War Endgame**
   - Full SLN Frontier Fleet escalation arcs, Talbott Cluster annexation crises, and multi-alliance coalition diplomacy for 1919/1921 PD eras.
-
-- **Build 290 — Ship Sprite Expansion**
-  - Fill remaining faction/class sprite gaps beyond the current 26 painted `.webp` hulls (Solarian, Grayson, Haven podnoughts/CLACs, Andermani capital ships).
-
-- **Build 291 — Ship Explosion VFX & Hull Breakup Physics**
-  - Multi-stage reactor/magazine detonation flashes, structural hull fracture into spinning physical debris chunks & drifting hull sections, secondary cook-off sparks, and shockwave distortion on the SITS tactical map.
 
 - **Build 292 — Audio / SFX & Ambient CIC Polish**
   - Procedural or curated UI clicks, radar pings, missile launch/PD chatter, and subtle CIC ambience.

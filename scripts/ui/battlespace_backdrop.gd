@@ -48,6 +48,12 @@ func get_spec() -> Dictionary:
 	return _spec
 
 
+func get_light_dir() -> Vector2:
+	var raw_ld: Variant = _spec.get("light_dir", Vector2(0.75, -0.55))
+	var ld: Vector2 = raw_ld if typeof(raw_ld) == TYPE_VECTOR2 else Vector2(0.75, -0.55)
+	return ld.normalized() if ld.length_squared() > 0.0001 else Vector2(0.75, -0.55).normalized()
+
+
 func get_context_key() -> String:
 	return _context_key
 

@@ -4,6 +4,10 @@ class_name VectorVfx
 extends RefCounted
 
 const ShipSilhouetteType = preload("res://scripts/ui/ship_silhouette.gd")
+const ShipBreakupVfxType = preload("res://scripts/combat/ship_breakup_vfx.gd")
+const ShipSpriteLibraryType = preload("res://scripts/ui/ship_sprite_library.gd")
+const ShipSpriteLayerType = preload("res://scripts/ui/ship_sprite_layer.gd")
+const SHOCKWAVE_SHADER = preload("res://shaders/shockwave_overlay.gdshader")
 
 const MAX_BREACHES_PER_SHIP := 14
 const MAX_EMBERS := 420
@@ -24,9 +28,32 @@ class NeonCanvas:
 			owner_vfx.draw_neon_layer(self)
 
 
+class ShockwaveCanvas:
+	extends Node2D
+	var vp_size := Vector2(1920.0, 1080.0)
+
+	func _draw() -> void:
+		draw_rect(Rect2(Vector2.ZERO, vp_size), Color.WHITE)
+
+
+class LabelOverlayCanvas:
+	extends Node2D
+	var host_ctrl: Control = null
+
+	func _draw() -> void:
+		if host_ctrl != null and host_ctrl.tactical_map_draw_ops != null:
+			host_ctrl.tactical_map_draw_ops.draw_deferred_ship_labels(self)
+
+
 var g: Control
 var world_env: WorldEnvironment
+var ship_sprite_layer: ShipSpriteLayerType
 var neon_canvas: NeonCanvas
+var back_buffer_copy: BackBufferCopy
+var shockwave_canvas: ShockwaveCanvas
+var label_overlay_canvas: LabelOverlayCanvas
+var shockwave_mat: ShaderMaterial
+var breakup_vfx: ShipBreakupVfxType = ShipBreakupVfxType.new()
 var bloom_enabled := true
 var warp_grid_enabled := true
 
@@ -85,6 +112,16 @@ func reset() -> void:
 	warp_waves = []
 	impact_puffs = []
 	puff_cursor = 0
+	if breakup_vfx != null:
+		breakup_vfx.reset()
+	if ship_sprite_layer != null:
+		ship_sprite_layer.clear_all()
+	if back_buffer_copy != null:
+		back_buffer_copy.visible = false
+	if shockwave_canvas != null:
+		shockwave_canvas.visible = false
+	if label_overlay_canvas != null:
+		label_overlay_canvas.queue_redraw()
 
 
 # ---------- GPU HDR 2D Bloom & Additive Neon Layer Setup ----------
@@ -115,6 +152,10 @@ func setup_gpu_bloom() -> void:
 		env.set_glow_level(3, 0.0)
 		world_env.environment = env
 		g.add_child(world_env)
+	if ship_sprite_layer == null:
+		ship_sprite_layer = ShipSpriteLayerType.new()
+		ship_sprite_layer.name = "ShaderShipSpriteLayer"
+		g.add_child(ship_sprite_layer)
 	if neon_canvas == null:
 		neon_canvas = NeonCanvas.new()
 		neon_canvas.owner_vfx = self
@@ -122,8 +163,36 @@ func setup_gpu_bloom() -> void:
 		mat.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
 		neon_canvas.material = mat
 		g.add_child(neon_canvas)
-		# Place strictly behind all UI Controls (index 0) so additive bloom never washes out buttons/HUD.
-		g.move_child(neon_canvas, 0)
+	if back_buffer_copy == null:
+		back_buffer_copy = BackBufferCopy.new()
+		back_buffer_copy.name = "ShockwaveBackBuffer"
+		back_buffer_copy.copy_mode = BackBufferCopy.COPY_MODE_VIEWPORT
+		back_buffer_copy.visible = false
+		g.add_child(back_buffer_copy)
+	if shockwave_canvas == null:
+		shockwave_canvas = ShockwaveCanvas.new()
+		shockwave_canvas.name = "ShockwaveOverlay"
+		shockwave_mat = ShaderMaterial.new()
+		shockwave_mat.shader = SHOCKWAVE_SHADER
+		shockwave_canvas.material = shockwave_mat
+		shockwave_canvas.visible = false
+		g.add_child(shockwave_canvas)
+	if label_overlay_canvas == null:
+		label_overlay_canvas = LabelOverlayCanvas.new()
+		label_overlay_canvas.name = "TacticalLabelOverlay"
+		label_overlay_canvas.host_ctrl = g
+		g.add_child(label_overlay_canvas)
+	# Deterministic z-order strictly behind all HUD Controls:
+	# 0: ship_sprite_layer | 1: neon_canvas | 2: titanic_vfx_layer | 3: BackBufferCopy | 4: ShockwaveOverlay | 5: LabelOverlayCanvas
+	g.move_child(ship_sprite_layer, 0)
+	g.move_child(neon_canvas, 1)
+	var next_idx: int = 2
+	if g.titanic_vfx_layer != null and g.titanic_vfx_layer.get_parent() == g:
+		g.move_child(g.titanic_vfx_layer, next_idx)
+		next_idx += 1
+	g.move_child(back_buffer_copy, next_idx)
+	g.move_child(shockwave_canvas, next_idx + 1)
+	g.move_child(label_overlay_canvas, next_idx + 2)
 
 
 func set_bloom_enabled(on: bool) -> void:
@@ -149,10 +218,17 @@ func sync_overlay(mid_world: Vector2, mid_screen: Vector2, px: float, map_h: flo
 	cam_mid_screen = mid_screen
 	cam_px = px
 	cam_map_h = map_h
+	var show_battle_vfx: bool = not bool(g.replay_mode) and str(g.state) != "edit_scenario" and (g.main_menu_ui == null or not bool(g.main_menu_ui.visible)) and (g.strategic_ui == null or not bool(g.strategic_ui.visible))
+	if ship_sprite_layer != null:
+		ship_sprite_layer.visible = show_battle_vfx
 	if neon_canvas != null:
-		neon_canvas.visible = not bool(g.replay_mode) and str(g.state) != "edit_scenario"
+		neon_canvas.visible = show_battle_vfx
 		if neon_canvas.visible:
 			neon_canvas.queue_redraw()
+	if label_overlay_canvas != null:
+		label_overlay_canvas.visible = show_battle_vfx
+		if label_overlay_canvas.visible:
+			label_overlay_canvas.queue_redraw()
 
 
 func has_wreck(ship_id: String) -> bool:
@@ -346,19 +422,24 @@ func record_hull_breach(ship: Dictionary, side: String, hull_damage: int, hits: 
 			list[vfx_rng.randi_range(0, list.size() - 1)] = breach
 		else:
 			list.append(breach)
-		# Spawn immediate close-zoom venting frost, tactile dust/vapor puff & flying ablative armor shards!
+		# Spawn immediate close-zoom venting frost, GPU turbulent impact puff, hot core flash & flying armor shards!
 		var ship_pos := Vector2(ship.get("pos", Vector2.ZERO))
 		var ship_vel := Vector2(ship.get("vel", Vector2.ZERO))
 		var out_dir := lpos.rotated(float(ship.get("facing", 0.0))).normalized()
 		var impact_w := ship_pos + out_dir * 0.45
-		_add_impact_puff(impact_w, ship_vel * 0.35 + out_dir * vfx_rng.randf_range(0.08, 0.32), clampf(6.0 + float(hull_damage) * 0.14, 6.0, 18.0), vfx_rng.randf_range(0.85, 1.45))
-		var shard_n := clampi(4 + int(hull_damage / 10), 4, 9)
+		if breakup_vfx != null:
+			var imp_scale: float = clampf(0.45 + float(hull_damage) * 0.018, 0.45, 1.45)
+			breakup_vfx.add_fireball(impact_w, ship_vel * 0.4 + out_dir * 0.12, imp_scale * 0.35, imp_scale * 1.15, 0.42, Color(1.0, 0.88, 0.56, 0.96), 2.3, 2.0)
+			breakup_vfx.add_smoke_puff(impact_w, ship_vel * 0.35 + out_dir * vfx_rng.randf_range(0.14, 0.42), imp_scale * 0.32, imp_scale * 1.35, vfx_rng.randf_range(1.25, 2.25), Color(0.56, 0.60, 0.66, 0.58), 0.78)
+		else:
+			_add_impact_puff(impact_w, ship_vel * 0.35 + out_dir * vfx_rng.randf_range(0.08, 0.32), clampf(6.0 + float(hull_damage) * 0.14, 6.0, 18.0), vfx_rng.randf_range(0.85, 1.45))
+		var shard_n := clampi(5 + int(hull_damage / 9), 5, 12)
 		for _sh in range(shard_n):
-			var spread_a := out_dir.angle() + vfx_rng.randf_range(-0.95, 0.95)
-			var s_vel := ship_vel * 0.4 + Vector2.from_angle(spread_a) * vfx_rng.randf_range(0.65, 2.45)
-			var is_hot := vfx_rng.randf() < 0.62
-			var s_col := Color(2.5, vfx_rng.randf_range(1.15, 1.85), 0.38) if is_hot else Color(0.85, 0.92, 0.98)
-			_add_ember(impact_w, s_vel, s_col, vfx_rng.randf_range(0.45, 1.15))
+			var spread_a := out_dir.angle() + vfx_rng.randf_range(-1.05, 1.05)
+			var s_vel := ship_vel * 0.4 + Vector2.from_angle(spread_a) * vfx_rng.randf_range(0.75, 2.85)
+			var is_hot := vfx_rng.randf() < 0.68
+			var s_col := Color(2.6, vfx_rng.randf_range(1.15, 1.85), 0.38) if is_hot else Color(0.85, 0.92, 0.98)
+			_add_ember(impact_w, s_vel, s_col, vfx_rng.randf_range(0.45, 1.25))
 		for _v in range(3):
 			_add_vent_body(ship_pos, ship_vel + out_dir * vfx_rng.randf_range(0.18, 0.75) + Vector2.from_angle(vfx_rng.randf_range(0.0, TAU)) * 0.15, _v == 0)
 	add_warp_impulse(Vector2(ship.get("pos", Vector2.ZERO)), clampf(8.0 + float(hull_damage) * 0.35, 8.0, 26.0), 22.0, Color(1.0, 0.55, 0.25))
@@ -370,46 +451,77 @@ func spawn_ship_breakup(ship: Dictionary, col: Color, exploded: bool) -> void:
 		return
 	wrecked_ship_ids[sid] = true
 	var tons: int = int(g._ship_tons(ship)) if g != null else 150000
+	var heft: float = ShipSilhouetteType.heft(tons)
 	var pos := Vector2(ship.get("pos", Vector2.ZERO))
 	var vel := Vector2(ship.get("vel", Vector2.ZERO))
 	var facing := float(ship.get("facing", 0.0))
 	var ship_name := str(ship.get("name", "Ship"))
-	var pieces := make_wreck_polygons(tons, exploded, vfx_rng)
-	for i in range(pieces.size()):
-		var pc: Dictionary = pieces[i]
-		var sep_dir := Vector2(pc["local_off"]).rotated(facing)
-		if sep_dir.length_squared() < 0.001:
-			sep_dir = Vector2.from_angle(vfx_rng.randf_range(0.0, TAU))
-		else:
-			sep_dir = sep_dir.normalized()
-		var kick := vfx_rng.randf_range(0.65, 1.95) if exploded else vfx_rng.randf_range(0.25, 0.85)
-		var sec_times: Array = []
-		for k in range(3 if exploded else 2):
-			sec_times.append(vfx_rng.randf_range(0.4 + float(k) * 1.1, 1.3 + float(k) * 1.6))
-		var chunk := {
-			"ship_id": sid,
-			"name": ship_name if i == 0 else "",
-			"tons": tons,
-			"col": col.darkened(0.32),
-			"pos": pos + sep_dir * vfx_rng.randf_range(0.25, 0.85),
-			"vel": vel * 0.72 + sep_dir * kick,
-			"facing": facing,
-			"spin": vfx_rng.randf_range(-0.65, 0.65) * (1.8 if exploded else 1.0),
-			"poly": pc["poly"],
-			"burn_edge": Vector2(pc["burn_edge"]),
-			"age": 0.0,
-			"fire_life": vfx_rng.randf_range(16.0, 26.0),
-			"sec_times": sec_times,
-			"sec_flash": 0.0,
-		}
-		wreck_chunks.append(chunk)
-	if wreck_chunks.size() > MAX_WRECK_CHUNKS:
-		wreck_chunks = wreck_chunks.slice(wreck_chunks.size() - MAX_WRECK_CHUNKS)
-	# Dramatic Geometry Wars space-time shockwave + venting bodies!
+	if breakup_vfx != null:
+		var is_host: bool = bool(g._is_hostile(ship)) if g != null else false
+		var fb_fac: String = str(g._side_faction(is_host)) if g != null else "manticore"
+		var fac: String = ShipSpriteLibraryType.resolve_faction(ship, fb_fac)
+		var tier: String = ShipSpriteLibraryType.resolve_tier(ship, tons, false)
+		var data_raw: Variant = ship.get("data", {})
+		var data_d: Dictionary = data_raw if typeof(data_raw) == TYPE_DICTIONARY else {}
+		var cid: String = str(data_d.get("id", ship.get("class_id", "")))
+		breakup_vfx.spawn_breakup(sid, ship_name, fac, tier, cid, tons, pos, vel, facing, col, exploded, heft)
+	else:
+		var pieces := make_wreck_polygons(tons, exploded, vfx_rng)
+		for i in range(pieces.size()):
+			var pc: Dictionary = pieces[i]
+			var sep_dir := Vector2(pc["local_off"]).rotated(facing)
+			if sep_dir.length_squared() < 0.001:
+				sep_dir = Vector2.from_angle(vfx_rng.randf_range(0.0, TAU))
+			else:
+				sep_dir = sep_dir.normalized()
+			var kick := vfx_rng.randf_range(0.65, 1.95) if exploded else vfx_rng.randf_range(0.25, 0.85)
+			var sec_times: Array = []
+			for k in range(3 if exploded else 2):
+				sec_times.append(vfx_rng.randf_range(0.4 + float(k) * 1.1, 1.3 + float(k) * 1.6))
+			var chunk := {
+				"ship_id": sid,
+				"name": ship_name if i == 0 else "",
+				"tons": tons,
+				"col": col.darkened(0.32),
+				"pos": pos + sep_dir * vfx_rng.randf_range(0.25, 0.85),
+				"vel": vel * 0.72 + sep_dir * kick,
+				"facing": facing,
+				"spin": vfx_rng.randf_range(-0.65, 0.65) * (1.8 if exploded else 1.0),
+				"poly": pc["poly"],
+				"burn_edge": Vector2(pc["burn_edge"]),
+				"age": 0.0,
+				"fire_life": vfx_rng.randf_range(16.0, 26.0),
+				"sec_times": sec_times,
+				"sec_flash": 0.0,
+			}
+			wreck_chunks.append(chunk)
+		if wreck_chunks.size() > MAX_WRECK_CHUNKS:
+			wreck_chunks = wreck_chunks.slice(wreck_chunks.size() - MAX_WRECK_CHUNKS)
+	# Dramatic space-time shockwave, radial armor shrapnel sparks & venting bodies!
+	var burst_n: int = 22 if exploded else 10
+	for _b in range(burst_n):
+		var ba: float = vfx_rng.randf_range(0.0, TAU)
+		var b_vel: Vector2 = vel * 0.45 + Vector2.from_angle(ba) * vfx_rng.randf_range(0.8, 3.8 if exploded else 2.2)
+		var b_col := Color(2.8, vfx_rng.randf_range(1.1, 2.0), 0.35) if vfx_rng.randf() < 0.75 else Color(0.85, 0.94, 1.0)
+		_add_ember(pos, b_vel, b_col, vfx_rng.randf_range(0.55, 1.45))
 	add_warp_impulse(pos, 52.0 if exploded else 28.0, 56.0 if exploded else 34.0, Color(1.0, 0.65, 0.25) if exploded else Color(0.55, 0.9, 1.0))
 	for j in range(8 if exploded else 5):
 		var a := vfx_rng.randf_range(0.0, TAU)
 		_add_vent_body(pos, vel * 0.5 + Vector2.from_angle(a) * vfx_rng.randf_range(0.25, 1.1), j < 3)
+
+
+func trigger_ship_explosion(ship: Dictionary, heft: float, is_reactor_breach: bool, blast_radius_hx: float = 28.0) -> void:
+	var pos := Vector2(ship.get("pos", Vector2.ZERO))
+	var vel := Vector2(ship.get("vel", Vector2.ZERO))
+	if breakup_vfx != null:
+		breakup_vfx.trigger_detonation(pos, vel, heft, blast_radius_hx, is_reactor_breach, true)
+	add_warp_impulse(pos, 58.0, maxf(36.0, blast_radius_hx * 2.1), Color(1.0, 0.62, 0.22))
+
+
+func get_camera_shake_offset() -> Vector2:
+	if breakup_vfx == null:
+		return Vector2.ZERO
+	return breakup_vfx.get_shake_offset(visual_time)
 
 
 func _add_impact_puff(pos: Vector2, vel: Vector2, max_r_px: float, life: float) -> void:
@@ -487,7 +599,9 @@ func _add_vent_body(pos: Vector2, vel: Vector2, is_body: bool) -> void:
 # ---------- Per-Frame Real-Time Visual Step ----------
 
 func step(delta: float, sim_running: bool) -> void:
-	visual_time += delta
+	var urgent_now: bool = breakup_vfx != null and breakup_vfx.has_urgent_vfx()
+	if sim_running or urgent_now:
+		visual_time += delta
 	# Step warp waves (in-place compaction — zero per-frame Array allocation)
 	if not warp_waves.is_empty():
 		var write_w := 0
@@ -499,24 +613,48 @@ func step(delta: float, sim_running: bool) -> void:
 				warp_waves[write_w] = w
 				write_w += 1
 		warp_waves.resize(write_w)
-	# Cool molten breach rims & spawn trailing hull-fire embers on damaged ships
-	var sim_dt := delta if sim_running else delta * 0.2
-	for sid in breaches_by_ship.keys():
-		var list: Array = breaches_by_ship[sid]
-		var ship: Dictionary = g._ship(str(sid)) if g != null else {}
-		var emit_ok := not ship.is_empty() and (bool(ship.get("alive", false)) or bool(ship.get("struck", false))) and not bool(ship.get("withdrawn", false))
-		for b in list:
-			if float(b["heat"]) > 0.0:
-				b["heat"] = maxf(0.0, float(b["heat"]) - delta / BREACH_COOL_S)
-			if emit_ok and vfx_rng.randf() < clampf(delta * 4.2 * float(b["fire"]), 0.0, 0.85):
-				var world_off := Vector2(b["local"]).rotated(float(ship["facing"])) * 0.9
-				var spos := Vector2(ship["pos"]) + world_off
-				var svel := Vector2(ship["vel"])
-				var trail_v := -svel * 0.35 + Vector2.from_angle(vfx_rng.randf_range(0.0, TAU)) * vfx_rng.randf_range(0.15, 0.55)
-				var is_arc := vfx_rng.randf() < 0.18
-				var ecol := Color(0.7, 1.9, 2.8) if is_arc else Color(2.6, vfx_rng.randf_range(0.85, 1.55), 0.25)
-				_add_ember(spos, trail_v, ecol, vfx_rng.randf_range(0.7, 1.8))
-	# Drift & spin broken wreck chunks + trigger secondary hull explosions!
+	# Cool molten breach rims & spawn trailing hull-fire embers on damaged ships (frozen when paused)
+	var sim_dt: float = delta if sim_running else 0.0
+	if sim_running:
+		for sid in breaches_by_ship.keys():
+			var list: Array = breaches_by_ship[sid]
+			var ship: Dictionary = g._ship(str(sid)) if g != null else {}
+			var emit_ok := not ship.is_empty() and (bool(ship.get("alive", false)) or bool(ship.get("struck", false))) and not bool(ship.get("withdrawn", false))
+			for b in list:
+				if float(b["heat"]) > 0.0:
+					b["heat"] = maxf(0.0, float(b["heat"]) - delta / BREACH_COOL_S)
+				if emit_ok and vfx_rng.randf() < clampf(delta * 4.2 * float(b["fire"]), 0.0, 0.85):
+					var world_off := Vector2(b["local"]).rotated(float(ship["facing"])) * 0.9
+					var spos := Vector2(ship["pos"]) + world_off
+					var svel := Vector2(ship["vel"])
+					var trail_v := -svel * 0.35 + Vector2.from_angle(vfx_rng.randf_range(0.0, TAU)) * vfx_rng.randf_range(0.15, 0.55)
+					var is_arc := vfx_rng.randf() < 0.18
+					var ecol := Color(0.7, 1.9, 2.8) if is_arc else Color(2.6, vfx_rng.randf_range(0.85, 1.55), 0.25)
+					_add_ember(spos, trail_v, ecol, vfx_rng.randf_range(0.7, 1.8))
+	# Step decoupled UV-sliced breakup engine (runs when sim active or finishing an active blast/shake)
+	var breakup_active: bool = false
+	if breakup_vfx != null and (sim_running or urgent_now):
+		breakup_active = breakup_vfx.step(delta, sim_dt)
+		for ae_v in breakup_vfx.pending_audio_events:
+			var ae: Dictionary = ae_v as Dictionary
+			var aep: Vector2 = Vector2(ae.get("pos", Vector2.ZERO))
+			add_warp_impulse(aep, 14.0, 18.0, Color(1.0, 0.55, 0.2))
+			if g != null and g.tactical_audio != null:
+				g.tactical_audio.play("hull_impact", aep, 0.72)
+			for _ak in range(8):
+				var aa: float = vfx_rng.randf_range(0.0, TAU)
+				_add_ember(aep, Vector2.from_angle(aa) * vfx_rng.randf_range(0.55, 2.2), Color(2.8, 1.4, 0.3), vfx_rng.randf_range(0.55, 1.35))
+		for ch_b_v in breakup_vfx.wreck_chunks:
+			var ch_b: Dictionary = ch_b_v as Dictionary
+			if float(ch_b["age"]) < float(ch_b["fire_life"]) and vfx_rng.randf() < clampf(delta * 4.5, 0.0, 0.75):
+				var seam_b: PackedVector2Array = ch_b["seam_pts"]
+				if not seam_b.is_empty():
+					var sp_idx: int = vfx_rng.randi_range(0, seam_b.size() - 1)
+					var s_off: Vector2 = seam_b[sp_idx].rotated(float(ch_b["facing"])) * 0.45
+					var bpos_b: Vector2 = Vector2(ch_b["pos"]) + s_off
+					var evel_b: Vector2 = Vector2(ch_b["vel"]) * 0.3 + Vector2.from_angle(vfx_rng.randf_range(0.0, TAU)) * vfx_rng.randf_range(0.15, 0.70)
+					_add_ember(bpos_b, evel_b, Color(2.4, vfx_rng.randf_range(0.7, 1.4), 0.2), vfx_rng.randf_range(0.75, 1.85))
+	# Drift & spin legacy fallback broken wreck chunks + trigger secondary hull explosions!
 	for ch in wreck_chunks:
 		ch["age"] = float(ch["age"]) + sim_dt
 		ch["pos"] = Vector2(ch["pos"]) + Vector2(ch["vel"]) * sim_dt
@@ -577,8 +715,9 @@ func step(delta: float, sim_running: bool) -> void:
 				impact_puffs[write_p] = pf
 				write_p += 1
 		impact_puffs.resize(write_p)
-	if g != null and (not warp_waves.is_empty() or not embers.is_empty() or not wreck_chunks.is_empty() or not impact_puffs.is_empty()):
-		if sim_running or not warp_waves.is_empty() or not impact_puffs.is_empty():
+	var has_urgent: bool = breakup_vfx != null and breakup_vfx.has_urgent_vfx()
+	if g != null and (breakup_active or not warp_waves.is_empty() or not embers.is_empty() or not wreck_chunks.is_empty() or not impact_puffs.is_empty()):
+		if sim_running or has_urgent or not warp_waves.is_empty() or not impact_puffs.is_empty():
 			g.queue_redraw()
 		else:
 			# Build 105: throttle idle ember/wreck redraws during planning to ~20 Hz.
@@ -741,27 +880,164 @@ func draw_hull_breaches(canvas: CanvasItem, ship: Dictionary, sc: Vector2, facin
 		canvas.draw_polyline(ring, rim_col, rim_w)
 
 
-# ---------- 3. Multi-Piece Broken Wreck Chunks (Base Layer) ----------
+# ---------- 3. UV-Sliced Textured Hull Wreck Chunks (Base Layer) ----------
+
+func _chunk_sprite_dims(tier: String, tex: Texture2D, half_len: float) -> Vector2:
+	var tw: float = float(tex.get_width())
+	var th: float = float(tex.get_height())
+	if tw <= 0.0 or th <= 0.0:
+		return Vector2(half_len * 2.55, half_len)
+	var draw_w: float = half_len * 2.55
+	var draw_h: float = draw_w * (th / tw)
+	if tier == "station" or tier == "platform":
+		var side: float = half_len * 1.95
+		draw_w = side
+		draw_h = side * (th / tw)
+	elif tier == "lac":
+		var lac_side: float = half_len * 2.25
+		draw_w = lac_side
+		draw_h = lac_side * (th / tw)
+	return Vector2(draw_w, draw_h)
+
 
 func draw_wreck_chunks(canvas: CanvasItem, mid_world: Vector2, mid_screen: Vector2, px: float, view: Rect2, font: Font) -> void:
+	var ship_scale: float = float(g._ship_scale(px))
+	if breakup_vfx != null and not breakup_vfx.wreck_chunks.is_empty():
+		for ch_v in breakup_vfx.wreck_chunks:
+			var ch: Dictionary = ch_v as Dictionary
+			var cs: Vector2 = mid_screen + (Vector2(ch["pos"]) - mid_world) * px
+			if not view.has_point(cs):
+				continue
+			var half_len: float = float(g._ship_half_length(int(ch["tons"]), ship_scale))
+			var facing: float = float(ch["facing"])
+			var age_c: float = float(ch["age"])
+			var cool_t: float = clampf(age_c / 18.0, 0.0, 1.0)
+			var local_pts: PackedVector2Array = ch["local_pts"]
+			var uvs: PackedVector2Array = ch["uvs"]
+			if local_pts.size() < 3:
+				continue
+			var fac: String = str(ch.get("faction", "manticore"))
+			var tier: String = str(ch.get("tier", "cruiser"))
+			var cid: String = str(ch.get("class_id", ""))
+			var tex: Texture2D = ShipSpriteLibraryType.load_sprite(fac, tier, cid)
+			var dims: Vector2 = _chunk_sprite_dims(tier, tex, half_len) if tex != null else Vector2(half_len * 2.55, half_len * 1.0)
+			var half_d: Vector2 = dims * 0.5
+			var cos_f: float = cos(facing)
+			var sin_f: float = sin(facing)
+			var screen_pts := PackedVector2Array()
+			screen_pts.resize(local_pts.size())
+			for pi in range(local_pts.size()):
+				var lp: Vector2 = local_pts[pi]
+				var sx_l: float = lp.x * half_d.x
+				var sy_l: float = lp.y * half_d.y
+				screen_pts[pi] = Vector2(cs.x + sx_l * cos_f - sy_l * sin_f, cs.y + sx_l * sin_f + sy_l * cos_f)
+			# Darken hull progressively as power dies & armor chars
+			var shade: float = lerpf(0.86, 0.42, cool_t)
+			var base_tint: Color = ch.get("tint_col", Color.WHITE) as Color
+			var chunk_mod := Color(
+				lerpf(shade, base_tint.r * shade, 0.16),
+				lerpf(shade * 0.94, base_tint.g * shade * 0.94, 0.16),
+				lerpf(shade * 0.90, base_tint.b * shade * 0.90, 0.16),
+				0.94
+			)
+			if tex != null:
+				canvas.draw_polygon(screen_pts, PackedColorArray([chunk_mod]), uvs, tex)
+			else:
+				canvas.draw_colored_polygon(screen_pts, base_tint.darkened(0.45))
+			# Crisp faint charred hull outline for readability against dark deep space
+			var closed := screen_pts.duplicate()
+			closed.append(screen_pts[0])
+			canvas.draw_polyline(closed, Color(0.16, 0.18, 0.22, 0.55), 1.0)
+			var label_name: String = str(ch.get("name", ""))
+			if label_name != "":
+				canvas.draw_string(font, cs + Vector2(maxf(12.0, half_len * 0.5), 4.0), "%s (wreck)" % label_name, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.62, 0.66, 0.72, 0.78))
 	if wreck_chunks.is_empty():
 		return
-	var ship_scale: float = float(g._ship_scale(px))
-	for ch in wreck_chunks:
-		var cs: Vector2 = mid_screen + (Vector2(ch["pos"]) - mid_world) * px
-		if not view.has_point(cs):
+	for ch_leg_v in wreck_chunks:
+		var ch_leg: Dictionary = ch_leg_v as Dictionary
+		var cs_leg: Vector2 = mid_screen + (Vector2(ch_leg["pos"]) - mid_world) * px
+		if not view.has_point(cs_leg):
 			continue
-		var half_len: float = float(g._ship_half_length(int(ch["tons"]), ship_scale))
-		var facing := float(ch["facing"])
-		var placed := ShipSilhouetteType.place_points(ch["poly"], cs, facing, half_len)
-		var col: Color = ch["col"]
-		canvas.draw_colored_polygon(placed, Color(col.r, col.g, col.b, 0.82))
-		var closed := placed.duplicate()
-		closed.append(placed[0])
-		canvas.draw_polyline(closed, Color(0.55, 0.58, 0.65, 0.55), 1.0)
-		var label_name := str(ch.get("name", ""))
-		if label_name != "":
-			canvas.draw_string(font, cs + Vector2(maxf(12.0, half_len * 0.5), 4.0), "%s (wreck)" % label_name, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.62, 0.66, 0.72, 0.78))
+		var hl_leg: float = float(g._ship_half_length(int(ch_leg["tons"]), ship_scale))
+		var fac_leg: float = float(ch_leg["facing"])
+		var placed: PackedVector2Array = ShipSilhouetteType.place_points(ch_leg["poly"], cs_leg, fac_leg, hl_leg)
+		var col_leg: Color = ch_leg["col"] as Color
+		canvas.draw_colored_polygon(placed, Color(col_leg.r, col_leg.g, col_leg.b, 0.82))
+		var closed_leg := placed.duplicate()
+		closed_leg.append(placed[0])
+		canvas.draw_polyline(closed_leg, Color(0.55, 0.58, 0.65, 0.55), 1.0)
+		var lbl_leg: String = str(ch_leg.get("name", ""))
+		if lbl_leg != "":
+			canvas.draw_string(font, cs_leg + Vector2(maxf(12.0, hl_leg * 0.5), 4.0), "%s (wreck)" % lbl_leg, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.62, 0.66, 0.72, 0.78))
+
+
+func sync_gpu_vfx(titanic_layer: Node, mid_world: Vector2, mid_screen: Vector2, px: float, map_h: float, view: Rect2) -> void:
+	if breakup_vfx == null or g == null:
+		return
+	# 1. Push procedural turbulent smoke & HDR fireballs into TitanicMultiMeshLayer (2 draw calls total)
+	if titanic_layer != null:
+		for sp_v in breakup_vfx.smoke_puffs:
+			var sp: Dictionary = sp_v as Dictionary
+			var s_pos: Vector2 = mid_screen + (Vector2(sp["pos"]) - mid_world) * px
+			if not view.has_point(s_pos):
+				continue
+			var t_s: float = clampf(float(sp["age"]) / maxf(0.1, float(sp["life"])), 0.0, 1.0)
+			var r_s: float = lerpf(float(sp["r0"]), float(sp["r1"]), 1.0 - pow(1.0 - t_s, 2.1)) * px
+			titanic_layer.add_smoke_puff(s_pos, r_s, float(sp["rot"]), sp["col"] as Color, t_s, float(sp["seed"]), float(sp["ember"]))
+		for fb_v in breakup_vfx.fireballs:
+			var fb: Dictionary = fb_v as Dictionary
+			var f_pos: Vector2 = mid_screen + (Vector2(fb["pos"]) - mid_world) * px
+			if not view.has_point(f_pos):
+				continue
+			var t_f: float = clampf(float(fb["age"]) / maxf(0.05, float(fb["life"])), 0.0, 1.0)
+			var r_f: float = lerpf(float(fb["r0"]), float(fb["r1"]), 1.0 - pow(1.0 - t_f, 2.4)) * px
+			titanic_layer.add_fireball(f_pos, r_f, float(fb["rot"]), fb["col"] as Color, t_f, float(fb["seed"]), float(fb["hdr"]), float(fb["mode"]))
+	# 2. Update screen-space shockwave refraction overlay (0 GPU cost when calm)
+	if back_buffer_copy == null or shockwave_canvas == null or shockwave_mat == null:
+		return
+	var hide_sw: bool = breakup_vfx.shockwaves.is_empty() or bool(g.replay_mode) or str(g.state) == "edit_scenario" or (g.main_menu_ui != null and bool(g.main_menu_ui.visible)) or (g.strategic_ui != null and bool(g.strategic_ui.visible))
+	if hide_sw:
+		back_buffer_copy.visible = false
+		shockwave_canvas.visible = false
+		return
+	var vp: Viewport = g.get_viewport()
+	var vp_sz: Vector2 = vp.get_visible_rect().size if vp != null else g.size
+	if vp_sz.y <= 1.0:
+		return
+	var aspect_val: float = vp_sz.x / vp_sz.y
+	var arr_waves: Array[Vector4] = []
+	var arr_cols: Array[Vector4] = []
+	var max_n: int = mini(ShipBreakupVfxType.MAX_SHOCKWAVES, breakup_vfx.shockwaves.size())
+	var active_n: int = 0
+	for wi in range(max_n):
+		var sw: Dictionary = breakup_vfx.shockwaves[wi] as Dictionary
+		var t_w: float = clampf(float(sw["age"]) / maxf(0.1, float(sw["duration"])), 0.0, 1.0)
+		var sc_w: Vector2 = mid_screen + (Vector2(sw["pos"]) - mid_world) * px
+		if sc_w.x < -vp_sz.x * 0.5 or sc_w.x > vp_sz.x * 1.5 or sc_w.y < -vp_sz.y * 0.5 or sc_w.y > map_h + vp_sz.y * 0.5:
+			continue
+		var grow_w: float = 1.0 - pow(1.0 - t_w, 2.3)
+		var r_uv: float = (float(sw["max_radius"]) * px * grow_w) / vp_sz.y
+		var str_w: float = float(sw["strength"]) * pow(1.0 - t_w, 1.25)
+		var wc: Color = sw["col"] as Color
+		var thick_uv: float = maxf(0.014, r_uv * float(sw.get("thickness_frac", 0.22)))
+		arr_waves.append(Vector4(sc_w.x / vp_sz.x, sc_w.y / vp_sz.y, r_uv, str_w))
+		arr_cols.append(Vector4(wc.r, wc.g, wc.b, thick_uv))
+		active_n += 1
+	if active_n <= 0:
+		back_buffer_copy.visible = false
+		shockwave_canvas.visible = false
+		return
+	while arr_waves.size() < 8:
+		arr_waves.append(Vector4.ZERO)
+		arr_cols.append(Vector4.ZERO)
+	shockwave_mat.set_shader_parameter("wave_count", active_n)
+	shockwave_mat.set_shader_parameter("waves", arr_waves)
+	shockwave_mat.set_shader_parameter("wave_colors", arr_cols)
+	shockwave_mat.set_shader_parameter("aspect", aspect_val)
+	shockwave_canvas.vp_size = Vector2(vp_sz.x, maxf(vp_sz.y, map_h))
+	back_buffer_copy.visible = true
+	shockwave_canvas.visible = true
+	shockwave_canvas.queue_redraw()
 
 
 func draw_impact_puffs(canvas: CanvasItem, mid_world: Vector2, mid_screen: Vector2, px: float, view: Rect2) -> void:
@@ -869,7 +1145,7 @@ func draw_neon_layer(canvas: CanvasItem) -> void:
 		if not view.has_point(sc):
 			continue
 		var hl: float = float(g._ship_screen_half_length(s, px))
-		var pulse := 0.8 + 0.2 * sin(visual_time * 18.0)
+		var pulse := 0.8 + 0.2 * sin(float(g.game_time) * 18.0)
 		var ot_col := Color(1.8 * hdr_boost, 1.15 * hdr_boost, 0.35 * hdr_boost, 0.42 * pulse)
 		var ot_w := ShipSilhouetteType.place_points(ShipSilhouetteType.wedge(int(g._ship_tons(s))), sc, float(s["facing"]), hl * 1.18)
 		canvas.draw_colored_polygon(ot_w, ot_col)
@@ -968,7 +1244,8 @@ func draw_neon_layer(canvas: CanvasItem) -> void:
 			var lpos := Vector2(b["local"])
 			var rot_l := Vector2(lpos.x * cos_f - lpos.y * sin_f, lpos.x * sin_f + lpos.y * cos_f)
 			var bp := sc + rot_l * hl
-			var flick := 0.65 + 0.35 * sin(visual_time * 24.0 + float(b["phase"]))
+			var anim_t: float = float(g.game_time)
+			var flick := 0.65 + 0.35 * sin(anim_t * 24.0 + float(b["phase"]))
 			var flen := clampf(hl * 0.24 * float(b["fire"]) * flick, 3.0, 22.0)
 			var ldir: Vector2 = rot_l.normalized() if rot_l.length_squared() > 0.0001 else Vector2(cos_f, sin_f)
 			var fdir := (sweep * 0.7 + ldir * 0.5).normalized()
@@ -976,13 +1253,50 @@ func draw_neon_layer(canvas: CanvasItem) -> void:
 			flame_pts.append(bp + fdir * flen)
 			flame_cols.append(Color(2.2 * hdr_boost, 0.95 * hdr_boost, 0.22 * hdr_boost, 0.85 * flick))
 			# Intermittent blue-white electrical arcs along damaged bulkheads
-			if sin(visual_time * 31.0 + float(b["phase"]) * 3.0) > 0.86:
-				var arc_end := bp + Vector2.from_angle(float(b["phase"]) + visual_time * 9.0) * (flen * 0.85)
+			if sin(anim_t * 31.0 + float(b["phase"]) * 3.0) > 0.86:
+				var arc_end := bp + Vector2.from_angle(float(b["phase"]) + anim_t * 9.0) * (flen * 0.85)
 				flame_pts.append(bp)
 				flame_pts.append(arc_end)
 				flame_cols.append(Color(0.8 * hdr_boost, 1.8 * hdr_boost, 2.6 * hdr_boost, 0.9))
 
-	# Burning edges & secondary micro-explosions on drifting broken hull pieces
+	# Glowing molten torn seams & secondary micro-explosions on UV-sliced textured wreck chunks
+	if breakup_vfx != null and not breakup_vfx.wreck_chunks.is_empty():
+		var ship_scale_n: float = float(g._ship_scale(px))
+		var hot_seam := Color(2.4 * hdr_boost, 0.82 * hdr_boost, 0.22 * hdr_boost, 0.92)
+		var cool_seam := Color(0.35, 0.14, 0.08, 0.35)
+		for ch_n_v in breakup_vfx.wreck_chunks:
+			var ch_n: Dictionary = ch_n_v as Dictionary
+			var cs_n: Vector2 = mid_screen + (Vector2(ch_n["pos"]) - mid_world) * px
+			if not view.has_point(cs_n):
+				continue
+			var hl_n: float = float(g._ship_half_length(int(ch_n["tons"]), ship_scale_n))
+			var seam_pts: PackedVector2Array = ch_n["seam_pts"]
+			var age_n: float = float(ch_n["age"])
+			var heat_n: float = clampf(1.0 - age_n / maxf(1.0, float(ch_n.get("seam_cool_s", 16.0))), 0.0, 1.0)
+			if seam_pts.size() >= 2 and heat_n > 0.05:
+				var fac_n: String = str(ch_n.get("faction", "manticore"))
+				var tier_n: String = str(ch_n.get("tier", "cruiser"))
+				var cid_n: String = str(ch_n.get("class_id", ""))
+				var tex_n: Texture2D = ShipSpriteLibraryType.load_sprite(fac_n, tier_n, cid_n)
+				var dims_n: Vector2 = _chunk_sprite_dims(tier_n, tex_n, hl_n) if tex_n != null else Vector2(hl_n * 2.55, hl_n)
+				var half_dn: Vector2 = dims_n * 0.5
+				var f_n: float = float(ch_n["facing"])
+				var cf_n: float = cos(f_n)
+				var sf_n: float = sin(f_n)
+				var scol_n: Color = cool_seam.lerp(hot_seam, heat_n)
+				for si_n in range(seam_pts.size() - 1):
+					var p0_l: Vector2 = seam_pts[si_n]
+					var p1_l: Vector2 = seam_pts[si_n + 1]
+					var a_s := Vector2(cs_n.x + p0_l.x * half_dn.x * cf_n - p0_l.y * half_dn.y * sf_n, cs_n.y + p0_l.x * half_dn.x * sf_n + p0_l.y * half_dn.y * cf_n)
+					var b_s := Vector2(cs_n.x + p1_l.x * half_dn.x * cf_n - p1_l.y * half_dn.y * sf_n, cs_n.y + p1_l.x * half_dn.x * sf_n + p1_l.y * half_dn.y * cf_n)
+					flame_pts.append(a_s)
+					flame_pts.append(b_s)
+					flame_cols.append(scol_n)
+			var sf_n_fl: float = float(ch_n["sec_flash"])
+			if sf_n_fl > 0.01:
+				canvas.draw_circle(cs_n, clampf(hl_n * 0.45 * sf_n_fl, 4.0, 26.0), Color(2.6 * hdr_boost, 1.45 * hdr_boost, 0.35 * hdr_boost, sf_n_fl))
+
+	# Burning edges & secondary micro-explosions on legacy drifting broken hull pieces
 	for ch in wreck_chunks:
 		var cs: Vector2 = mid_screen + (Vector2(ch["pos"]) - mid_world) * px
 		if not view.has_point(cs):
@@ -991,7 +1305,7 @@ func draw_neon_layer(canvas: CanvasItem) -> void:
 		var b_pt := cs + Vector2(ch["burn_edge"]).rotated(float(ch["facing"])) * hl_c
 		if float(ch["age"]) < float(ch["fire_life"]):
 			var fade_f := 1.0 - float(ch["age"]) / float(ch["fire_life"])
-			var flick2 := 0.6 + 0.4 * sin(visual_time * 21.0 + float(ch["facing"]) * 4.0)
+			var flick2 := 0.6 + 0.4 * sin(float(g.game_time) * 21.0 + float(ch["facing"]) * 4.0)
 			var f_end := b_pt + Vector2.from_angle(float(ch["facing"]) + PI * 0.5) * clampf(hl_c * 0.28 * flick2, 3.0, 18.0)
 			flame_pts.append(b_pt)
 			flame_pts.append(f_end)
