@@ -40,7 +40,7 @@ func _export_replay_debug(replay_record) -> void:
 	latest.store_string(json_text)
 	latest.close()
 	# Build 195: pack all cycles lazily once at battle end instead of every 10s turn to eliminate per-turn hitches.
-	var cache: Array = g.replay_cycle_json_cache
+	var cache: PackedStringArray = g.replay_cycle_json_cache
 	cache.clear()
 	var total_dur: float = 0.0
 	var history: Array = g.replay_history

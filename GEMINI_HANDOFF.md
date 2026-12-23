@@ -1,6 +1,6 @@
-# Honor of the Fleet — Compact Handoff Guide (Build 299)
+# Honor of the Fleet — Compact Handoff Guide (Build 300)
 
-Read this lightweight file alongside `AGENTS.md` and `docs/MASTER_ROADMAP.md` when starting a new chat. Full current status & recent builds (181–299) live in `PROJECT_NOTES.md`, while Builds 1–180 are archived in `docs/BUILD_HISTORY_ARCHIVE.md`.
+Read this lightweight file alongside `AGENTS.md` and `docs/MASTER_ROADMAP.md` when starting a new chat. Full current status & recent builds (181–300) live in `PROJECT_NOTES.md`, while Builds 1–180 are archived in `docs/BUILD_HISTORY_ARCHIVE.md`.
 
 ## 1. Project Overview & Current State
 - **Game:** *Honor of the Fleet* — Godot 4.8 2D vector-graphics Honorverse naval warfare game combining a SITS 2.0 tactical engine (`scripts/playtest.gd`, `scripts/combat/*`, `scripts/ui/*`) with an **Interruptible Command-Cycle WEGO** 4X grand-strategy campaign layer (`scripts/strategic/*`, `scripts/strategic/ui/*`).
@@ -45,12 +45,16 @@ Read this lightweight file alongside `AGENTS.md` and `docs/MASTER_ROADMAP.md` wh
 - **Builds 288–291 (Forward+/Metal Shaders, Explosions/Breakup VFX, `1024px` Hull Sprites & GPU Missiles):** 3 explosion/smoke/shockwave shaders + UV-sliced `ship_breakup_vfx.gd` + Clean-mode declutter (288); `ship_hull`, `impeller_wedge`, `sidewall_ripple` shaders + pooled `ship_sprite_layer.gd` + deferred crisp labels (289); `tools/process_ship_sprite.py` + `8` Solarian/Grayson `1024px` core hulls + pause-frozen clocks + `missile_body.gdshader` GPU missiles (290); `8` Wave 2A podnought/CLAC/LAC/raider hulls (291).
 - **Builds 292–299 (Quick Tactical UI, Authentic Radio Intercom Audio, Class-Scaled Dock, Surrender Stand-Down, Mockup VFX, 4X Audio, `52/52` Sprites & Shader/Chart Polish):** Full-height 10-row Quick Tactical scenario browser + larger fonts + seamless looping **Ambient CIC** soundscape + 5 tactical SFX cues + drawer anti-auto-close + `andermani/lac.webp` (292); static non-movable `OPTIONS` drawer with `14px` clearance & `contact_alert` (293); `BattleAar` string-casualty crash fix + `_draw_probe()` triangulation guard + restored `DISPLAY & AUDIO OPTIONS` drawer + class-scaled `FleetSilhouetteDock` anchored above bottom bar + `28` real VHF radio-processed CIC chatter `.wav` clips silent when paused (294); `50%` quieter PD audio (`0.68 -> 0.34`) + light-speed `DISARM` missile/pod stand-down on surrender with `stand_down_resolve_until` battle-end hold (295); multi-barrel beam/PD muzzle starbursts, 12-step curved launch smoke wakes, twin-layer hull breach fireballs + debris streaks, starlight-aligned asteroid rim lighting, dynamic combat Ambient CIC swell & `incoming_alarm` chime (296); expanded `48`-clip multi-station CIC radio chatter + gentle 4X Admiralty Ambient CIC hum & UI feedback cues (297); final 9 Wave 2B `1024px` hull sprites completing **`52/52`** 100% faction × tier coverage (298); `ship_hull.gdshader` unsharp-mask clarity & warm/cool 3D shading + close-zoom `SIDEWALL XX%` leader-line callout + polar 4X chart range rings on `Grid` toggle + `surrender_chime` & `missile_disarm` audio cues (299).
 
-## 6. Remaining Backlog & Decisions (Build 300+ — Art Locked)
-- **Art Status:** Raster art is **complete & locked — no further image generation planned** (`74/74` portraits, `19/19` hero plates, `52/52` faction × tier ship sprites, `4/4` intro paintings). Optional `1024px` remaster of legacy 26 sprites is paused.
-- **Priority 1 — Stability, Bugs & M3 60 FPS Performance:**
-  - **Build 300+ (Next):** Player-selected fixes from the Build 299 full-codebase audit (`code_review_report.md`: Critical 2D `z_index` & crash fixes, High-severity combat/4X dead-key & state bugs, and M3 `_draw()`/`_process()`/batching optimizations).
-  - **Code-Only Visual & Audio Polish:** Shader, VFX, UI, and audio tuning from live playtesting.
-- **Priority 2 — Deferred Gameplay & 4X Track (Later):**
+## 6. Remaining Backlog & Decisions (Build 301+)
+- **Art Status:** **`52/52` (100% faction × tier coverage)** complete (`74/74` portraits, `19/19` hero plates, `52/52` ship sprites, `4/4` intro paintings). **Queued after image quota resets (~5:17 PM local):** `1024px` Remaster of the original 26 legacy ship & station sprites (**Wave 3A:** 7 RMN Manticore hulls, **Wave 3B:** 11 Haven/Andermani/Silesia core hulls, **Wave 3C:** 8 Stations/Misc/Pirates).
+- **Priority 1 — Full Code Review Fixes & M3 60 FPS Performance (`code_review_report.md`):**
+  - **Build 300 *(Completed)*:** All 3 Critical fixes (`z_index = 0` pass ordering, Scenario Editor `open({})`, Replay `PackedStringArray` cache) + top combat & UI soft-lock fixes (`eff_sw`, `beam_fire`, `skip_boarded`, immediate blast victims, 4X `_input()`/`_open_poi_context_menu()`, `StarSystemView` `ZOOM_MIN`, `ScenarioRuntime` inspection popup, `StrikeOps` partial surrender).
+  - **Build 301 (Next):** 4X dead-key, state, save/load & strategic High-severity bug pass.
+  - **Build 302:** Remaining tactical High-severity bugs.
+  - **Build 303:** Apple Silicon M3 60 FPS performance pass.
+  - **Build 304+:** Remaining Medium & Low findings cleanup sweep.
+- **Priority 2 — Queued Art Remaster:** 26 legacy sprites → `1024px` (Waves 3A/3B/3C) once image quota resets (~5:17 PM local).
+- **Priority 3 — Deferred Gameplay & 4X Track (Later):**
   - 4X Right-Click Menu Cleanup (Critic Fix #3), ONI / Espionage & Mesan Shadow-Ops, Solarian League & Late-War Endgame, and Final 4-Bookmark Balance & QA Pass.
 - **Explicitly Dropped (Owner Decisions):** In-battle fleet logistics/resupply (stays strictly on the 4X layer), Boards of Inquiry/Courts-Martial, and Institutional Doctrine.
 

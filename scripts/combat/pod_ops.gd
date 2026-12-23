@@ -505,7 +505,7 @@ func _resolve_pod_target(pod: Dictionary, shooter: Dictionary) -> Dictionary:
 		var fallback: Dictionary = g._target_of(shooter)
 		if not fallback.is_empty():
 			return fallback
-		var nearest: Dictionary = g._nearest_enemy(shooter)
+		var nearest: Dictionary = g._nearest_enemy(shooter, false, true)
 		if not nearest.is_empty():
 			return nearest
 	return {}

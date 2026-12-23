@@ -8,6 +8,8 @@ extends Node2D
 const SHIP_HULL_SHADER = preload("res://shaders/ship_hull.gdshader")
 const INITIAL_POOL := 32
 
+var _shadows_root: Node2D = null
+var _hulls_root: Node2D = null
 var _hull_sprites: Array[Sprite2D] = []
 var _shadow_sprites: Array[Sprite2D] = []
 var _hull_mats: Array[ShaderMaterial] = []
@@ -21,6 +23,14 @@ var _hdr_emissive: float = 1.65
 func _init() -> void:
 	z_index = 0
 	top_level = false
+	_shadows_root = Node2D.new()
+	_shadows_root.name = "ShipShadowsRoot"
+	_shadows_root.z_index = 0
+	add_child(_shadows_root)
+	_hulls_root = Node2D.new()
+	_hulls_root.name = "ShipHullsRoot"
+	_hulls_root.z_index = 0
+	add_child(_hulls_root)
 	_ensure_capacity(INITIAL_POOL)
 
 
@@ -31,7 +41,7 @@ func _ensure_capacity(needed: int) -> void:
 		sh.visible = false
 		sh.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 		sh.z_index = 0
-		add_child(sh)
+		_shadows_root.add_child(sh)
 		_shadow_sprites.append(sh)
 
 		var mat := ShaderMaterial.new()
@@ -41,8 +51,8 @@ func _ensure_capacity(needed: int) -> void:
 		sp.visible = false
 		sp.material = mat
 		sp.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
-		sp.z_index = 1
-		add_child(sp)
+		sp.z_index = 0
+		_hulls_root.add_child(sp)
 		_hull_sprites.append(sp)
 		_hull_mats.append(mat)
 

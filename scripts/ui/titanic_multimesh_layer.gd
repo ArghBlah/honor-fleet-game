@@ -171,7 +171,7 @@ void fragment() {
 	missile_mm_node.name = "TitanicMissileBodyMM"
 	missile_mm_node.multimesh = _missile_mm
 	missile_mm_node.material = _missile_mat
-	missile_mm_node.z_index = 1
+	missile_mm_node.z_index = 0
 	add_child(missile_mm_node)
 
 	# 3b. Curved sidewall & wedge harmonic impact ripple pass
@@ -187,7 +187,7 @@ void fragment() {
 	sidewall_mm_node.name = "TitanicSidewallRippleMM"
 	sidewall_mm_node.multimesh = _sidewall_mm
 	sidewall_mm_node.material = _sidewall_mat
-	sidewall_mm_node.z_index = 1
+	sidewall_mm_node.z_index = 0
 	add_child(sidewall_mm_node)
 
 	# 4. Additive HDR fireball / fusion flash / impact core pass (draws on top of smoke)
@@ -203,7 +203,7 @@ void fragment() {
 	fireball_mm_node.name = "TitanicFireballMM"
 	fireball_mm_node.multimesh = _fireball_mm
 	fireball_mm_node.material = _fireball_mat
-	fireball_mm_node.z_index = 1
+	fireball_mm_node.z_index = 0
 	add_child(fireball_mm_node)
 
 

@@ -521,6 +521,8 @@ static func _resolve_book(ship: Dictionary, hits: Array, rng: RandomNumberGenera
 	result["facing_mount"] = mount
 	var sidewall := sidewall_value(ship, side)
 	var broadside := side == "port" or side == "starboard"
+	var sw_track: Array = sidewall_track(ship, side)
+	var sw_lost_base: int = int(ship.get("sidewall_lost", {}).get(wall_side(ship, side), 0))
 	var pending_burns := 0
 	var penetrating: Array = []
 	var depth_mod := MISSILE_DEPTH_MOD if kind == "missile" else 0
@@ -553,7 +555,13 @@ static func _resolve_book(ship: Dictionary, hits: Array, rng: RandomNumberGenera
 				_si_hit(ship, rng, result)
 			else:
 				_apply_cell(ship, "hull", mount, side, rng, result, state)
-		var eff_sw: int = 0 if (broadside and (sidewalls_down(ship) or sidewall_boxes_left(ship, side) - pending_burns <= 0)) else sidewall
+		var eff_sw: int = sidewall
+		if broadside and not sw_track.is_empty():
+			if sidewalls_down(ship):
+				eff_sw = int(sw_track[sw_track.size() - 1])
+			else:
+				var eff_idx: int = mini(sw_lost_base + pending_burns, sw_track.size() - 1)
+				eff_sw = int(sw_track[eff_idx])
 		var depth := penetration_depth(base_dmg + depth_mod, scale, eff_sw, roll)
 		if depth < 1:
 			result["deflected"] += 1

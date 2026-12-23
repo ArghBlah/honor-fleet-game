@@ -1,6 +1,6 @@
-# *Honor of the Fleet* — Master Development Roadmap (Current Live Build: Build 299)
+# *Honor of the Fleet* — Master Development Roadmap (Current Live Build: Build 300)
 
-*Last Updated: 2026-12-23 (Current Live Build: **Build 299**)*  
+*Last Updated: 2026-12-23 (Current Live Build: **Build 300**)*  
 *Canonical References: `docs/HONORVERSE_LORE_BIBLE.md` · `docs/HONORVERSE_CANON_ROADMAP.md`*
 
 ### Standing Architecture & Repo Rules
@@ -169,24 +169,40 @@
   - Enhanced optional 4X `Grid` toggle with Honorverse polar naval chart range rings, cardinal spokes, and degree ticks around the wormhole hub (`scripts/strategic/strategic_map_ui.gd`).
   - Added dedicated `surrender_chime` and `missile_disarm` cues wired into `scripts/combat/strike_ops.gd` and `scripts/combat/salvo_ops.gd`.
 
+- **Build 300 — Senior Code Review Audit Pass #1: Critical Pass-Ordering/Crash Fixes & High-Severity Combat/UI Soft-Locks** *(Completed — Build 300)*
+  - Fixed 2D `z_index = 1` pass-ordering breakage (`ShipSpriteLayer` split into `_shadows_root`/`_hulls_root` at `z_index = 0`, `TitanicMultiMeshLayer` passes at `z_index = 0`, `VectorVfx.setup_gpu_bloom()` order `ship_sprite_layer → titanic_vfx_layer → neon_canvas → back_buffer_copy → shockwave_canvas → label_overlay_canvas`), hid live overlays during Replay snapshots, guarded empty `_helm_ship()`/`_active_friendly()` draw calls, and stabilized skirmish backdrop context keys across LAC launches.
+  - Fixed Main Menu Scenario Editor crash (`scenario_editor.enter_editor` → `open({})`) and battle-end replay export crash (`PackedStringArray` cache typing in `replay_ops.gd`).
+  - Fixed `DamageResolver._resolve_book()` downed/exhausted sidewall track lookup and mid-salvo `pending_burns` stepping; moved `beam_fire` telemetry emission after `apply_beam_hits()` with true attacker side, `mount_side`, `shots`, `hits`, and post-mitigation hull damage; added opt-in `skip_boarded` guard to `_nearest_enemy()` across firing/targeting paths; extracted `_process_destroyed_ships()` so blast victims resolve immediately after `_resolve_blast()`.
+  - Fixed 4X `_input()` modal guard (`_is_modal_blocking()`), stale galaxy context IDs in `_open_poi_context_menu()`, `StarSystemView` seamless zoom-out reachability (`ZOOM_MIN := 0.32`, clamped `exit_z_p`), `ScenarioRuntime` merchant inspection popup dismiss/clear soft-lock, and `StrikeOps` partial-surrender pause soft-lock.
+
 ---
 
-## What's Next — Code-Only Development Roadmap (Build 300+)
+## What's Next — Development Roadmap (Build 301+)
 
-*Updated per owner direction: **Raster Art is Complete & Locked — No Further Image Generation Planned** (`74/74` portraits, `19/19` hero plates, `52/52` faction × tier ship sprites, `4/4` intro paintings). Optional `1024px` remastering of the original 26 legacy sprites and custom hero-class flagship plates are paused / not planned.*
+*Art Status Clarification: **`52/52` (100% faction × tier coverage)** is complete (`74/74` portraits, `19/19` hero plates, `52/52` ship sprites, `4/4` intro paintings). **Queued after image quota resets (~5:17 PM local):** the `1024px` Remaster of the original 26 legacy `512px`/`256px` ship & station sprites (**Wave 3A:** 7 RMN Manticore hulls, **Wave 3B:** 11 Haven/Andermani/Silesia core hulls, **Wave 3C:** 8 Stations/Misc/Pirates).*
 
-### Priority 1 — Stability, Bug Fixes & Apple Silicon M3 60 FPS Performance
-1. **Build 300+ (Next) — Senior Code Review Bug & M3 60 FPS Performance Pass**
-   - Apply player-selected fixes from the Build 299 full-codebase audit (`code_review_report.md`): Critical 2D `z_index` pass-ordering & crash fixes, High-severity combat/4X dead-key & state bugs, and M3 `_draw()`/`_process()`/material-batching optimizations.
-2. **Code-Only Visual & Audio Polish**
-   - Shader, VFX, UI layout, and audio refinements driven by live playtesting (zero image generation).
+### Priority 1 — Full Code Review Remediation & Apple Silicon M3 60 FPS Performance (`code_review_report.md`)
+1. **Build 301 (Next) — 4X Dead-Key, State, Save/Load & Strategic High-Severity Bug Pass**
+   - Fix all remaining High bugs from Shards 08–10 (`galactic_events`, `diplomacy_system`, `pirate_ops`, `strategic_bridge_ops`, `patrol_ops`, `campaign_bookmarks`, `strategic_state`, `empire_ai`, `ship_designer`, `bupers_system`, `civilian_traffic`, `flashpoint_ops`).
+2. **Build 302 — Remaining Tactical High-Severity Bugs (Shards 01–07)**
+   - Fix `_ready()` settings init order, `_enemy_at()` displayed-pos hit test, unarmed `incoming_side()`, `lac_ops` ammo export, `countermissile_ops` destroyed shooter guard, `salvo_ops` undetected pod log leak, `sensor_assets_ops` hijacked satellite `parent_id`, `flagship_signals`, `formation_ops`, `sensor_contact_ops`, `ship_card`, `scenario_editor_ops`, and `scenario_runtime` leaks.
+3. **Build 303 — Apple Silicon M3 60 FPS Performance Pass**
+   - Resolve all 8 High + key Medium `_draw()`/`_process()`/material-batching/spatial/caching bottlenecks.
+4. **Build 304+ — Medium & Low Findings Cleanup Sweep**
+   - Systematically clear every remaining genuine Medium and Low finding in `code_review_report.md`.
 
-### Priority 2 — Deferred Gameplay & 4X Strategy Track (Later)
-3. **4X Right-Click Menu Cleanup & Admiralty QoL (Critic Fix #3)**
+### Priority 2 — Queued Art Remaster (When Image Quota Resets ~5:17 PM Local)
+5. **1024px Legacy Sprite Remaster (Waves 3A / 3B / 3C — 26 Sprites)**
+   - **Wave 3A:** 7 RMN Manticore hulls (`waller`, `podnought`, `battlecruiser`, `cruiser`, `escort`, `clac`, `lac`).
+   - **Wave 3B:** 11 Haven / Andermani / Silesia core hulls.
+   - **Wave 3C:** 8 Stations / Misc / Pirates.
+
+### Priority 3 — Deferred Gameplay & 4X Strategy Track (Later)
+6. **4X Right-Click Menu Cleanup & Admiralty QoL (Critic Fix #3)**
    - Group secondary fleet right-click commands into clean `Special Ops ▸` and `Fleet Doctrine ▸` sub-menus (pending owner sign-off on exact split) and streamline late-game repetitive admiralty chores.
-4. **ONI / Espionage & Mesan Shadow-Ops** *(formerly Deferred Build 291)*
+7. **ONI / Espionage & Mesan Shadow-Ops** *(formerly Deferred Build 291)*
    - Deepen intelligence inside existing ONI/Diplomacy views (zero new top-level Bureaus, no scrolling): recon probes & deep-space listening posts, shipyard/fleet strength fog-of-war uncertainty, counter-intel & tech espionage operations, and late-war Mesan Alignment destabilization events (especially for the 1921 PD bookmark).
-5. **Solarian League & Late-War Endgame** *(formerly Deferred Build 292)*
+8. **Solarian League & Late-War Endgame** *(formerly Deferred Build 292)*
    - Full SLN Frontier Fleet & OFS escalation arcs, Talbott Cluster annexation crises, and multi-alliance coalition diplomacy for the 1919 PD (*Operation Thunderbolt*) and 1921 PD (*The Solarian Crisis*) eras.
-6. **Full 4X + SITS Balance, Performance & 4-Bookmark QA Pass**
+9. **Full 4X + SITS Balance, Performance & 4-Bookmark QA Pass**
    - Live playtest tuning across all 4 historical bookmarks (`1900 / 1905 / 1919 / 1921 PD`), AI defense industry & yard-charter balance, save/load regression checks, and large-fleet (`24v24–48v48`) M3 performance verification.

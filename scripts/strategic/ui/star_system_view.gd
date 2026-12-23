@@ -22,7 +22,7 @@ signal poi_context_menu_requested(screen_pos: Vector2, poi_info: Dictionary)
 signal empty_clicked()
 signal sensor_net_changed(msg: String)
 
-const ZOOM_MIN := 0.42
+const ZOOM_MIN := 0.32
 const ZOOM_MAX := 2.40
 
 var state: StrategicStateType = null
@@ -794,7 +794,7 @@ func _process(delta: float) -> void:
 			cam_center = _zoom_anchor_world - (_zoom_anchor_screen - size * 0.5) / maxf(0.05, cam_zoom)
 		moved_cam = true
 	var fit_z_p: float = _fit_zoom()
-	var exit_z_p: float = fit_z_p * 0.58
+	var exit_z_p: float = maxf(ZOOM_MIN + 0.02, fit_z_p * 0.58)
 	var fade_start_z_p: float = fit_z_p * 0.80
 	var out_alpha_p: float = clampf((cam_zoom - exit_z_p) / maxf(0.05, fade_start_z_p - exit_z_p), 0.0, 1.0)
 	_apply_chrome_alpha(_entry_fade * out_alpha_p)

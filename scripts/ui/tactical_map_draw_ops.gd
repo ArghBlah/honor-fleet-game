@@ -53,6 +53,16 @@ func draw_map() -> void:
 	if g.titanic_vfx_layer != null:
 		g.titanic_vfx_layer.visible = show_battle_layers
 		g.titanic_vfx_layer.begin_frame()
+	if g.vector_vfx != null:
+		if g.vector_vfx.neon_canvas != null:
+			g.vector_vfx.neon_canvas.visible = show_battle_layers
+		if g.vector_vfx.label_overlay_canvas != null:
+			g.vector_vfx.label_overlay_canvas.visible = show_battle_layers
+		if not show_battle_layers:
+			if g.vector_vfx.back_buffer_copy != null:
+				g.vector_vfx.back_buffer_copy.visible = false
+			if g.vector_vfx.shockwave_canvas != null:
+				g.vector_vfx.shockwave_canvas.visible = false
 	if g.vector_vfx != null and g.vector_vfx.ship_sprite_layer != null:
 		g.vector_vfx.ship_sprite_layer.visible = show_battle_layers
 		var l_dir: Vector2 = _backdrop.get_light_dir() if _backdrop != null else Vector2(0.75, -0.55).normalized()
@@ -87,6 +97,15 @@ func draw_map() -> void:
 	if g.vector_vfx != null and not bool(g.replay_mode) and cur_state != "edit_scenario":
 		g.vector_vfx.draw_warp_grid(g, mid_world, mid_screen, px, map_h)
 	if bool(g.replay_mode) and g.replay_log != null:
+		if g.vector_vfx != null:
+			if g.vector_vfx.neon_canvas != null:
+				g.vector_vfx.neon_canvas.visible = false
+			if g.vector_vfx.label_overlay_canvas != null:
+				g.vector_vfx.label_overlay_canvas.visible = false
+			if g.vector_vfx.back_buffer_copy != null:
+				g.vector_vfx.back_buffer_copy.visible = false
+			if g.vector_vfx.shockwave_canvas != null:
+				g.vector_vfx.shockwave_canvas.visible = false
 		_draw_replay_snapshot(map_h, mid_screen, px, font)
 		return
 
@@ -758,7 +777,9 @@ func draw_map() -> void:
 		if not bool(g._is_hostile(sw)) or bool(g._detected_ship(sw)):
 			_draw_wedge(sw, Vector2(screen[str(sw["id"])]))
 	if cur_state == "plan" and bool(active.get("alive", false)) and not ringed.is_empty() and not bool(g._is_hostile(ringed)):
-		_draw_wheel(mid_screen + (Vector2((g._helm_ship() as Dictionary)["pos"]) - mid_world) * px, font)
+		var helm_s: Dictionary = g._helm_ship()
+		if not helm_s.is_empty() and helm_s.has("pos"):
+			_draw_wheel(mid_screen + (Vector2(helm_s["pos"]) - mid_world) * px, font)
 	var tl_hover: bool = g.timeline_strip != null and bool(g.timeline_strip.visible) and (g.timeline_strip.get_global_rect() as Rect2).has_point(g.get_global_mouse_position())
 	if cur_state == "plan" and bool(g._any_alive(friendlies_arr)) and bool(g.map_overlay.show_ghost_paths(tl_hover)):
 		_draw_ghosts(mid_world, mid_screen, px, font)
@@ -1081,8 +1102,10 @@ func _draw_move_orders(mid_world: Vector2, mid_screen: Vector2, px: float, font:
 		if m_pending:
 			return
 	if bool(g.probe_aiming) and m_pending:
-		var ship_s: Vector2 = mid_screen + (Vector2((g._active_friendly() as Dictionary)["pos"]) - mid_world) * px
-		g.draw_dashed_line(ship_s, Vector2(g.move_end_screen), Color(0.4, 0.95, 1.0, 0.9), 1.5, 5.0)
+		var act_p: Dictionary = g._active_friendly()
+		if not act_p.is_empty() and act_p.has("pos"):
+			var ship_s: Vector2 = mid_screen + (Vector2(act_p["pos"]) - mid_world) * px
+			g.draw_dashed_line(ship_s, Vector2(g.move_end_screen), Color(0.4, 0.95, 1.0, 0.9), 1.5, 5.0)
 		return
 	var col := Color(0.46, 0.92, 0.96) if CicThemeType.active_palette() == "frontier" else Color(0.55, 1.0, 0.62)
 	var forms: Dictionary = g.formations

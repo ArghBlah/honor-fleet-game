@@ -106,7 +106,7 @@ static func execute_signal(g: Control, signal_id: String) -> bool:
 			return false
 		var aim_tgt: Dictionary = g._target_of(flag)
 		if aim_tgt.is_empty():
-			aim_tgt = g._nearest_enemy(flag)
+			aim_tgt = g._nearest_enemy(flag, false, true)
 		if aim_tgt.is_empty():
 			return false
 		var pick: Dictionary = g._best_broadside_heading(flag, aim_tgt)

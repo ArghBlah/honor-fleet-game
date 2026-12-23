@@ -187,17 +187,18 @@ func _compute_context_key(g: Control) -> String:
 		var sc: Dictionary = sc_v as Dictionary
 		return "sc|%s|%s" % [str(sc.get("id", "")), str(sc.get("name", ""))]
 	var dep_v: Variant = g.get("deploy")
-	var dep_range: int = int(round(float((dep_v as Dictionary).get("range", 200.0)))) if dep_v is Dictionary else 200
-	var fr_v: Variant = g.get("friendlies")
-	var hs_v: Variant = g.get("hostiles")
-	var fr_n: int = (fr_v as Array).size() if fr_v is Array else 0
-	var hs_n: int = (hs_v as Array).size() if hs_v is Array else 0
-	var first_name: String = ""
-	if fr_v is Array and not (fr_v as Array).is_empty():
-		var f0: Variant = (fr_v as Array)[0]
-		if f0 is Dictionary:
-			first_name = str((f0 as Dictionary).get("name", ""))
-	return "skirmish|%d|%dv%d|%s" % [dep_range, fr_n, hs_n, first_name]
+	var dep_d: Dictionary = dep_v as Dictionary if dep_v is Dictionary else {}
+	var dep_range: int = int(round(float(dep_d.get("range", 200.0))))
+	var dep_fr: Array = dep_d.get("friendly", []) if dep_d.get("friendly", []) is Array else []
+	var dep_hs: Array = dep_d.get("hostile", []) if dep_d.get("hostile", []) is Array else []
+	var first_path: String = str(dep_fr[0]) if not dep_fr.is_empty() else ""
+	if first_path == "":
+		var fr_v: Variant = g.get("friendlies")
+		if fr_v is Array and not (fr_v as Array).is_empty():
+			var f0: Variant = (fr_v as Array)[0]
+			if f0 is Dictionary:
+				first_path = str((f0 as Dictionary).get("name", ""))
+	return "skirmish|%d|%dv%d|%s" % [dep_range, dep_fr.size(), dep_hs.size(), first_path]
 
 
 func _apply_cached_bundle(bundle: Dictionary) -> void:

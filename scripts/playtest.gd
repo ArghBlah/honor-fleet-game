@@ -235,7 +235,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "299"
+const BUILD_LABEL := "300"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -931,7 +931,7 @@ func _ready() -> void:
 		main_menu_ui.visible = false
 		active_strategic_encounter.clear()
 		if scenario_editor != null:
-			scenario_editor.enter_editor({})
+			scenario_editor.open({})
 	)
 	add_child(main_menu_ui)
 	pause_menu_ui = PauseMenuOverlayType.new()
@@ -1836,18 +1836,22 @@ func _on_flagship_lost(lost_ship: Dictionary) -> void:
 
 
 # Nearest living enemy of a ship. With only_known, friendlies only consider enemies their sensors hold.
-func _nearest_enemy(s: Dictionary, only_known: bool = false) -> Dictionary:
+# With skip_boarded, ships that have the shooter's own boarding party aboard are excluded.
+func _nearest_enemy(s: Dictionary, only_known: bool = false, skip_boarded: bool = false) -> Dictionary:
 	var s_pos := Vector2(s["pos"])
+	var shooter_side: String = "hostile" if _is_hostile(s) else "friendly"
 	if not only_known:
 		var grid: SpatialGrid = spatial_grid_friendly if _is_hostile(s) else spatial_grid_hostile
 		if grid != null and grid.size() > 0:
 			var near := grid.nearest(s_pos, 240.0)
-			if not near.is_empty():
+			if not near.is_empty() and (not skip_boarded or not _boarders_aboard(near, shooter_side)):
 				return near
 	var best := {}
 	var best_d2 := INF
 	for e in _enemies_of(s):
 		if not bool(e["alive"]):
+			continue
+		if skip_boarded and _boarders_aboard(e, shooter_side):
 			continue
 		if only_known and not _is_hostile(s) and not contact_manager.is_currently_detected("friendly", str(e["id"])):
 			continue
@@ -1866,7 +1870,7 @@ func _target_of(s: Dictionary) -> Dictionary:
 		var picked := _ship(str(s.get("ai_target_id", "")))
 		if not picked.is_empty() and bool(picked["alive"]) and not _boarders_aboard(picked, "hostile"):
 			return picked
-		return _nearest_enemy(s)
+		return _nearest_enemy(s, false, true)
 	var own := _ship(str(s.get("order_target_id", "")))
 	if not own.is_empty() and bool(own["alive"]) and _ship_holds(s, own) and not _boarders_aboard(own, "friendly"):
 		return own
@@ -5258,7 +5262,7 @@ func _step(dt: float) -> void:
 	for shooter in fleet:
 		if not bool(shooter["alive"]):
 			continue
-		var beam_target := _nearest_enemy(shooter)
+		var beam_target := _nearest_enemy(shooter, false, true)
 		if not beam_target.is_empty() and Vector2(shooter["pos"]).distance_to(Vector2(beam_target["pos"])) <= float(_beam_reach(shooter)) + 0.5:
 			_try_fire_beams(shooter, beam_target)
 	trail_timer += dt
@@ -5324,47 +5328,13 @@ func _step(dt: float) -> void:
 				debris_pieces[write_deb] = dp
 				write_deb += 1
 		debris_pieces.resize(write_deb)
-	for s in fleet:
-		# Book damage kills through Structural Integrity (C6.421); the simple model still uses hull.
-		var lost: bool = bool(s.get("destroyed", false)) or (int(s["hull"]) <= 0 and not bool(s.get("book_damage", false)))
-		if s["alive"] and lost:
-			var was_side_flag: bool = (str(s.get("id", "")) == str(_side_flagship(_is_hostile(s)).get("id", "")))
-			s["alive"] = false
-			s["destroyed_turn"] = turn
-			battle_end_pending = not _any_alive(friendlies) or (not _any_alive(hostiles) and (scenario_rt == null or not scenario_rt.should_suppress_default_battle_end()))
-			_record_event("ship_destroyed", {"ship_id": str(s["id"]), "name": str(s["name"]), "battle_end_pending": battle_end_pending})
-			_log("[color=red]%s is destroyed at T+%.2f. The committed cycle will continue to T+10.00.[/color]" % [_shown_name(s), cycle_t])
-			if not _is_hostile(s):
-				_chatter_emit("abandon_ship", s, {"force": true, "world_pos": Vector2(s["pos"])})
-				var pruned_groups := ControlGroupsType.prune_dead(control_groups, group_leads, _alive_map())
-				for raw_pg in pruned_groups:
-					_sync_group_formation(int(raw_pg), true)
-			else:
-				var killer_rep := _nearest_living_friendly(Vector2(s["pos"]))
-				if not killer_rep.is_empty():
-					_chatter_emit("enemy_destroyed", killer_rep, {"target_name": _shown_name(s)})
-					_trigger_command_moment(killer_rep, "command_press_advantage", {"target_name": _shown_name(s)})
-			if was_side_flag:
-				_on_flagship_lost(s)
-			# Build 70/71: the wreck may blow up and damage everything within the green ring. A ship
-			# killed by a blast doesn't explode itself (no chain reactions).
-			var did_explode := ShipExplosionType.explodes_on_death(bool(s.get("blast_victim", false)), damage_rng) or bool(s.get("reactor_breach", false))
-			if did_explode:
-				_ship_explodes(s)
-			_spawn_escape_pods_and_debris(s, did_explode)
-		elif _is_hulk(s) and lost:
-			# Build 77: missiles still in flight when she struck have finished the hulk off.
-			s["struck"] = false
-			s["captured"] = false
-			s["destroyed_turn"] = turn
-			s.erase("boarding")
-			_record_event("ship_destroyed", {"ship_id": str(s["id"]), "name": str(s["name"]), "battle_end_pending": battle_end_pending, "hulk": true})
-			_log("[color=red]The struck hulk of %s breaks up under fire that was already on its way.[/color]" % _shown_name(s))
+	_process_destroyed_ships()
 	if not pending_blasts.is_empty():
 		var blasts := pending_blasts
 		pending_blasts = []
 		for b in blasts:
 			_resolve_blast(b)
+		_process_destroyed_ships()
 	if stand_down_resolve_until > 0.0:
 		if not _has_pending_missile_stand_downs() or game_time >= stand_down_resolve_until:
 			stand_down_resolve_until = -1.0
@@ -7505,7 +7475,7 @@ func _on_roll_pods_pressed() -> void:
 			continue
 		var tgt: Dictionary = _target_of(sh)
 		if tgt.is_empty():
-			tgt = _nearest_enemy(sh)
+			tgt = _nearest_enemy(sh, false, true)
 		if not hold_on and tgt.is_empty():
 			continue
 		var ig_delay: float = float(activation_spin.value)
@@ -7581,7 +7551,7 @@ func _auto_roll_friendly_pods() -> void:
 			continue
 		var tgt: Dictionary = _target_of(sh)
 		if tgt.is_empty():
-			tgt = _nearest_enemy(sh)
+			tgt = _nearest_enemy(sh, false, true)
 		if not hold_on and tgt.is_empty():
 			continue
 		var ig_delay: float = float(activation_spin.value) if activation_spin != null else 10.0
@@ -7613,7 +7583,7 @@ func _on_ignite_pods_pressed() -> void:
 	var act: Dictionary = _active_friendly()
 	var tgt: Dictionary = _target_of(act) if not act.is_empty() else {}
 	if tgt.is_empty() and not act.is_empty():
-		tgt = _nearest_enemy(act)
+		tgt = _nearest_enemy(act, false, true)
 	if tgt.is_empty():
 		for eh in hostiles:
 			if bool((eh as Dictionary).get("alive", false)):
@@ -7899,6 +7869,45 @@ func _ship_explodes(s: Dictionary) -> void:
 		vector_vfx.trigger_ship_explosion(s, heft, bool(s.get("reactor_breach", false)), ShipExplosionType.BLAST_RADIUS)
 	if tactical_audio != null:
 		tactical_audio.play("ship_explode", Vector2(s["pos"]), clampf(0.95 + heft * 0.45, 0.95, 1.4))
+
+
+func _process_destroyed_ships() -> void:
+	for s in fleet:
+		# Book damage kills through Structural Integrity (C6.421); the simple model still uses hull.
+		var lost: bool = bool(s.get("destroyed", false)) or (int(s["hull"]) <= 0 and not bool(s.get("book_damage", false)))
+		if s["alive"] and lost:
+			var was_side_flag: bool = (str(s.get("id", "")) == str(_side_flagship(_is_hostile(s)).get("id", "")))
+			s["alive"] = false
+			s["destroyed_turn"] = turn
+			battle_end_pending = not _any_alive(friendlies) or (not _any_alive(hostiles) and (scenario_rt == null or not scenario_rt.should_suppress_default_battle_end()))
+			_record_event("ship_destroyed", {"ship_id": str(s["id"]), "name": str(s["name"]), "battle_end_pending": battle_end_pending})
+			_log("[color=red]%s is destroyed at T+%.2f. The committed cycle will continue to T+10.00.[/color]" % [_shown_name(s), cycle_t])
+			if not _is_hostile(s):
+				_chatter_emit("abandon_ship", s, {"force": true, "world_pos": Vector2(s["pos"])})
+				var pruned_groups := ControlGroupsType.prune_dead(control_groups, group_leads, _alive_map())
+				for raw_pg in pruned_groups:
+					_sync_group_formation(int(raw_pg), true)
+			else:
+				var killer_rep := _nearest_living_friendly(Vector2(s["pos"]))
+				if not killer_rep.is_empty():
+					_chatter_emit("enemy_destroyed", killer_rep, {"target_name": _shown_name(s)})
+					_trigger_command_moment(killer_rep, "command_press_advantage", {"target_name": _shown_name(s)})
+			if was_side_flag:
+				_on_flagship_lost(s)
+			# Build 70/71: the wreck may blow up and damage everything within the green ring. A ship
+			# killed by a blast doesn't explode itself (no chain reactions).
+			var did_explode := ShipExplosionType.explodes_on_death(bool(s.get("blast_victim", false)), damage_rng) or bool(s.get("reactor_breach", false))
+			if did_explode:
+				_ship_explodes(s)
+			_spawn_escape_pods_and_debris(s, did_explode)
+		elif _is_hulk(s) and lost:
+			# Build 77: missiles still in flight when she struck have finished the hulk off.
+			s["struck"] = false
+			s["captured"] = false
+			s["destroyed_turn"] = turn
+			s.erase("boarding")
+			_record_event("ship_destroyed", {"ship_id": str(s["id"]), "name": str(s["name"]), "battle_end_pending": battle_end_pending, "hulk": true})
+			_log("[color=red]The struck hulk of %s breaks up under fire that was already on its way.[/color]" % _shown_name(s))
 
 
 func _resolve_blast(b: Dictionary) -> void:

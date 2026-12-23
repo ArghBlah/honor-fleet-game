@@ -138,9 +138,21 @@ func fire_beams(shooter: Dictionary, target: Dictionary) -> void:
 			g.tactical_audio.play("beam_graser" if has_graser else "beam_laser", Vector2(shooter["pos"]), clampf(0.85 + float(hits.size()) * 0.08, 0.85, 1.35))
 		if not bool(g._is_hostile(shooter)) and g.has_method("_chatter_emit"):
 			g._chatter_emit("beams_fired", shooter, {"target_name": str(g._shown_name(target)), "count": hits.size()})
-		g._record_event("beam_fire", {"ship_id": str(shooter["id"]), "target_id": str(target["id"]), "beams": hits.size(), "damage": total, "side": side})
 		g._log("%s beams fire on %s at range %d: %d beams, %d damage total." % [str(g._shown_name(shooter)), str(g._shown_name(target)), r, hits.size(), total])
 		var result := DamageResolverType.apply_beam_hits(target, hits, g.damage_rng, Vector2(shooter["pos"]))
+		var shooter_side: String = "hostile" if bool(g._is_hostile(shooter)) else "friendly"
+		var hull_dmg: int = int(result.get("hull_damage", 0))
+		g._record_event("beam_fire", {
+			"ship_id": str(shooter["id"]),
+			"target_id": str(target["id"]),
+			"beams": hits.size(),
+			"shots": hits.size(),
+			"hits": int(result.get("penetrated", 0)),
+			"hull_damage": hull_dmg,
+			"damage": hull_dmg,
+			"side": shooter_side,
+			"mount_side": side,
+		})
 		g._add_shimmer(target, str(result["side"]), hits.size())
 		if int(result["hull_damage"]) > 0:
 			g._flash(target, "-%d" % int(result["hull_damage"]))

@@ -182,17 +182,17 @@ func setup_gpu_bloom() -> void:
 		label_overlay_canvas.name = "TacticalLabelOverlay"
 		label_overlay_canvas.host_ctrl = g
 		g.add_child(label_overlay_canvas)
-	# Deterministic z-order strictly behind all HUD Controls:
-	# 0: ship_sprite_layer | 1: neon_canvas | 2: titanic_vfx_layer | 3: BackBufferCopy | 4: ShockwaveOverlay | 5: LabelOverlayCanvas
+	# Deterministic z-order strictly behind all HUD Controls (all z_index = 0):
+	# 0: ship_sprite_layer | 1: titanic_vfx_layer | 2: neon_canvas | 3: BackBufferCopy | 4: ShockwaveOverlay | 5: LabelOverlayCanvas
 	g.move_child(ship_sprite_layer, 0)
-	g.move_child(neon_canvas, 1)
-	var next_idx: int = 2
+	var next_idx: int = 1
 	if g.titanic_vfx_layer != null and g.titanic_vfx_layer.get_parent() == g:
 		g.move_child(g.titanic_vfx_layer, next_idx)
 		next_idx += 1
-	g.move_child(back_buffer_copy, next_idx)
-	g.move_child(shockwave_canvas, next_idx + 1)
-	g.move_child(label_overlay_canvas, next_idx + 2)
+	g.move_child(neon_canvas, next_idx)
+	g.move_child(back_buffer_copy, next_idx + 1)
+	g.move_child(shockwave_canvas, next_idx + 2)
+	g.move_child(label_overlay_canvas, next_idx + 3)
 
 
 func set_bloom_enabled(on: bool) -> void:

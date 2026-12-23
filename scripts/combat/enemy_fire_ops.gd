@@ -361,7 +361,7 @@ func _run_ai_fire_plan(ai: Dictionary) -> void:
 		order["fired"] = true
 		var target = g._ship(str(order["target_id"]))
 		if target.is_empty() or not bool(target.get("alive", false)):
-			target = g._nearest_enemy(ai)
+			target = g._nearest_enemy(ai, false, true)
 			if target.is_empty():
 				continue
 		# The ballistic choice was made at cycle start. Re-check the range now that the salvo is fired.

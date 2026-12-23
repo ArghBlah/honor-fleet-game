@@ -20,11 +20,11 @@ A 2D Honorverse grand-strategy (4X WEGO) and SITS 2.0 tactical naval warfare gam
 
 ## Key Documentation
 
-- **`docs/MASTER_ROADMAP.md`** — Current live build status (**Build 299**) and upcoming development roadmap.
+- **`docs/MASTER_ROADMAP.md`** — Current live build status (**Build 300**) and upcoming development roadmap.
 - **`GEMINI_HANDOFF.md`** — Compact architecture map, asset counts, and project summary.
 - **`AGENTS.md`** — Engineering, GDScript 4.8 strict typing, formatting, and UI rules.
 - **`PROJECT_NOTES.md`** — Living build history and status (top section; older Builds 1–180 live in `docs/BUILD_HISTORY_ARCHIVE.md`).
 
 ## Status
 
-**Live Build: 299** — Features a full 4X WEGO campaign across 4 historical bookmarks (`1900 / 1905 / 1919 / 1921 PD`), 30 Quick Tactical Battle scenarios, full canon Phases `C1`–`C6`, **52/52** top-down hull sprites (100% faction × tier coverage, art complete/locked), Forward+/Metal shader VFX & hull breakup physics, 48-clip multi-station VHF radio intercom chatter + 4X Admiralty soundscape, polar chart grid, and light-speed missile stand-down on surrender. See `docs/MASTER_ROADMAP.md` for upcoming code-only bug/performance & 4X milestones.
+**Live Build: 300** — Features a full 4X WEGO campaign across 4 historical bookmarks (`1900 / 1905 / 1919 / 1921 PD`), 30 Quick Tactical Battle scenarios, full canon Phases `C1`–`C6`, **52/52** top-down hull sprites (100% faction × tier coverage; 26 legacy sprites queued for `1024px` remaster after image quota reset), Forward+/Metal shader VFX & hull breakup physics, 48-clip multi-station VHF radio intercom chatter + 4X Admiralty soundscape, polar chart grid, light-speed missile stand-down on surrender, and Build 300 Critical/High bug & soft-lock fixes. See `docs/MASTER_ROADMAP.md` for upcoming milestones.

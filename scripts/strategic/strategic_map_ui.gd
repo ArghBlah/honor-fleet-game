@@ -307,9 +307,7 @@ func _input(event: InputEvent) -> void:
 				_both_cam_pan = false
 	if not visible or state == null:
 		return
-	if SettingsOverlayType.is_open() or PauseMenuOverlayType.is_open():
-		return
-	if (quick_convoy_modal != null and quick_convoy_modal.visible) or (neutral_supply_panel != null and neutral_supply_panel.visible) or (ship_dossier != null and ship_dossier.visible) or (fleet_org_modal != null and fleet_org_modal.visible) or (victory_modal != null and victory_modal.visible) or (cycle_briefing_modal != null and cycle_briefing_modal.visible):
+	if _is_modal_blocking():
 		return
 	var focus_owner: Control = get_viewport().gui_get_focus_owner()
 	if focus_owner is LineEdit or focus_owner is TextEdit:
@@ -2301,6 +2299,8 @@ func _open_poi_context_menu(mpos: Vector2, poi_info: Dictionary) -> void:
 	_ctx_poi_info = poi_info.duplicate(true)
 	var pkind := str(poi_info.get("kind", "empty"))
 	var sid := str(poi_info.get("sys_id", system_view_sys_id))
+	_ctx_sys_id = sid
+	_ctx_fleet_id = str(poi_info.get("id", "")) if pkind == "fleet" else ""
 	_ctx_target_kind = pkind
 	_ctx_target_id = str(poi_info.get("id", sid))
 	map_context_menu.clear()

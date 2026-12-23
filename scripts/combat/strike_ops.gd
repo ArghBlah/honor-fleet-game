@@ -490,11 +490,16 @@ func _on_enemy_demand_custom(action: StringName) -> void:
 		return
 	if enemy_demand_dialog != null and is_instance_valid(enemy_demand_dialog):
 		enemy_demand_dialog.hide()
+	var prev_st: String = _enemy_demand_prev_state
 	_enemy_demand_prev_state = ""
 	var flag: Dictionary = g._side_decider(g.friendlies)
 	if not flag.is_empty() and bool(flag.get("alive", false)):
 		_strike_colors(flag, "accepted enemy surrender demand", true)
 		if bool(g.battle_end_pending):
 			g._end_game()
+		elif prev_st == "exec" and str(g.state) == "pause":
+			g.state = "exec"
+	elif prev_st == "exec" and str(g.state) == "pause":
+		g.state = "exec"
 	g._update_status()
 	g.queue_redraw()

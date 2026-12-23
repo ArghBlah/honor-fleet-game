@@ -35,6 +35,7 @@ var first_contact_happened := false
 var inspect_popup: PopupPanel
 var inspect_target_id := ""
 var inspect_ship_id := ""
+var _inspect_resolved := false
 var action_btn_rect := Rect2()
 var action_btn_info := {}
 var back_editor_rect := Rect2()
@@ -62,9 +63,16 @@ func clear() -> void:
 	scenario_end_reason = ""
 	active_transfers = []
 	first_contact_happened = false
+	inspect_target_id = ""
+	inspect_ship_id = ""
+	_inspect_resolved = false
+	if inspect_popup != null and is_instance_valid(inspect_popup):
+		inspect_popup.queue_free()
+	inspect_popup = null
 	action_btn_rect = Rect2()
 	action_btn_info = {}
 	back_editor_rect = Rect2()
+	test_mode_active = false
 
 
 func load_scenario(sc: Dictionary) -> void:
@@ -879,6 +887,7 @@ func _complete_transfer(tx: Dictionary, ship: Dictionary) -> void:
 func _open_inspect_decision(ship: Dictionary, trader: Dictionary) -> void:
 	inspect_target_id = str(trader["id"])
 	inspect_ship_id = str(ship["id"])
+	_inspect_resolved = false
 	var truth := str(trader.get("truth", "innocent"))
 	var finding := ""
 	match truth:
@@ -924,6 +933,10 @@ Captain's decision:" % [str(ship["name"]), str(trader["name"]), finding]
 	b_des.pressed.connect(_resolve_inspect_decision.bind("destroy"))
 	row.add_child(b_des)
 	box.add_child(row)
+	inspect_popup.popup_hide.connect(func() -> void:
+		if not _inspect_resolved:
+			_resolve_inspect_decision("release")
+	)
 	g.add_child(inspect_popup)
 	if g.state == "exec":
 		g.state = "pause"
@@ -932,10 +945,16 @@ Captain's decision:" % [str(ship["name"]), str(trader["name"]), finding]
 
 
 func _resolve_inspect_decision(choice: String) -> void:
-	if inspect_popup != null:
+	if _inspect_resolved:
+		return
+	_inspect_resolved = true
+	if inspect_popup != null and is_instance_valid(inspect_popup):
 		inspect_popup.hide()
 	var trader := _trader_by_id(inspect_target_id)
 	if trader.is_empty():
+		if g.state == "pause" and str(g.pause_reason) == "merchant inspection":
+			g.state = "exec"
+			g._update_status()
 		return
 	var truth := str(trader.get("truth", "innocent"))
 	var req_delta := 0
