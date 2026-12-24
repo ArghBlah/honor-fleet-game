@@ -122,6 +122,29 @@ static func pick_major_fleet_move(state, flt: Dictionary) -> bool:
 				flt["ai_wait"] = 12.0
 				return true
 
+	# Priority 1.5: Execute Assigned Frontier Claim & Guard Active Claim Station (Build 317)
+	var claim_tgt: String = str(flt.get("ai_claim_target", ""))
+	if claim_tgt != "":
+		if cur_s == claim_tgt:
+			var chk_c: Dictionary = FrontierOpsType.can_start_claim_station(state, fid, cur_s)
+			flt.erase("ai_claim_target")
+			if bool(chk_c.get("ok", false)):
+				FrontierOpsType.start_claim_station(state, fid, cur_s)
+				flt["ai_wait"] = 12.0
+				return true
+		elif state.systems.has(claim_tgt) and str((state.systems[claim_tgt] as Dictionary).get("owner", "")) == "" and not state.claim_projects.has(claim_tgt) and not bool((state.systems[claim_tgt] as Dictionary).get("pirate_base_alive", false)):
+			if state.order_fleet_move(flt_id, claim_tgt):
+				flt["ai_wait"] = 12.0
+				return true
+			flt.erase("ai_claim_target")
+		else:
+			flt.erase("ai_claim_target")
+	if state.claim_projects.has(cur_s):
+		var cp_here: Dictionary = state.claim_projects[cur_s] as Dictionary
+		if str(cp_here.get("faction", "")) == fid and _friendly_committed_power(state, fid, cur_s, flt_id) < 40.0:
+			flt["ai_wait"] = 12.0
+			return true
+
 	# Priority 2: Finish In-System Siege / Pirate Base Assault
 	var cur_enemy_pwr: float = _hostile_power_in(state, fid, cur_s)
 	if cur_enemy_pwr <= 0.01:

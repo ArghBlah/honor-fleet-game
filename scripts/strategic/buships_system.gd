@@ -1735,21 +1735,21 @@ static func monthly_ai_production(state) -> void:
 				continue
 
 		# AI Tier-2 shipyard expansion gated on unlocked Era II+ hulls or high treasury surplus
-		var can_upgrade_t2: bool = has_modern_era or float(emp.get("treasury", 0.0)) > 3000.0
-		if can_upgrade_t2 and float(emp.get("treasury", 0.0)) >= 2400.0 and int(emp.get("spares", 0)) >= 380 and state.rng.randf() < 0.15:
+		var can_upgrade_t2: bool = has_modern_era or float(emp.get("treasury", 0.0)) > 2200.0
+		if can_upgrade_t2 and float(emp.get("treasury", 0.0)) >= 1400.0 and int(emp.get("spares", 0)) >= 260 and state.rng.randf() < 0.15:
 			for y_up in yard_ids:
 				var ys_up: Dictionary = state.systems[y_up] as Dictionary
 				if int(ys_up.get("yard_tier", 1)) < 2:
 					upgrade_shipyard_tier(state, fid, str(y_up))
 					break
 		# Build 282: Wartime AI Private Yard Charter surge vs. Peacetime Defense Industry investment
-		if at_war and float(emp.get("treasury", 0.0)) >= 1400.0 and state.rng.randf() < 0.20:
+		if at_war and float(emp.get("treasury", 0.0)) >= 950.0 and state.rng.randf() < 0.20:
 			for y_ch in yard_ids:
 				var ys_ch: Dictionary = state.systems[y_ch] as Dictionary
 				if float(ys_ch.get("charter_days_left", 0.0)) <= PRIVATE_CHARTER_RENEW_WINDOW:
 					charter_private_yard(state, fid, str(y_ch))
 					break
-		elif (not at_war) and float(emp.get("treasury", 0.0)) >= 1800.0 and int(emp.get("spares", 0)) >= 280 and state.rng.randf() < 0.18:
+		elif (not at_war) and float(emp.get("treasury", 0.0)) >= 1050.0 and int(emp.get("spares", 0)) >= 220 and state.rng.randf() < 0.18:
 			for sid_h_raw in state.systems.keys():
 				var sid_h: String = str(sid_h_raw)
 				var sh_sys: Dictionary = state.systems[sid_h] as Dictionary

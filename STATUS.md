@@ -2,8 +2,8 @@
 
 > **Single Source of Truth:** Every new Gemini or Antigravity chat reads **`AGENTS.md` + `STATUS.md`** first and updates **`STATUS.md` + `PROJECT_NOTES.md`** at the end of every build. Never duplicate backlog/status across other docs.
 
-- **Live Build:** 316
-- **Last Feature Commit:** Build 316 (`main` → `ssh-origin/main`)
+- **Live Build:** 317
+- **Last Feature Commit:** Build 317 (`main` → `ssh-origin/main`)
 - **Installed Assets:** `74/74` portraits · `19/19` hero plates · `52/52` ship sprites (100% faction × tier coverage; `52/52` hi-res `1024px`) · `4/4` intro paintings · `48` VHF CIC radio clips
 - **Code Audit Status (168 files):** **0 Critical Bugs · 0 High Bugs · 0 High Perf · 0 Remaining Medium Perf** (Medium/Low bug & code cleanup remaining)
 - **Automated Gatekeeper:** `python3 tools/check_build.py` (checks build sync, LF/tabs, clean staging, Godot `--check-only`)
@@ -12,7 +12,7 @@
 
 ## In-Progress Handoff
 
-*(Empty — last build `316` completed cleanly and pushed. When pausing mid-task or low on tokens, write: current build/commit, half-done work, exact next step + files, and open decisions here.)*
+*(Empty — last build `317` completed cleanly and pushed. When pausing mid-task or low on tokens, write: current build/commit, half-done work, exact next step + files, and open decisions here.)*
 
 ---
 
@@ -42,11 +42,11 @@ Routing tags: **`[Gemini · Small]`** = incremental single-area change · **`[An
 
 *(Older build history: Builds 181–298 in `PROJECT_NOTES.md`, Builds 1–180 in `docs/archive/BUILD_HISTORY_ARCHIVE.md`.)*
 
-- **Build 316:** 4-Bookmark QA & Balance Pass #1 (Mesan Cell Spawning Fix, Sensor Net Upkeep Rebalance & Late-War Mobilization Budgets) — ran 365-day headless QA simulations across all 4 historical bookmarks (`1900 / 1905 / 1919 / 1921 PD`), fixing a silent array-aliasing bug in `oni_system.gd` (`ensure_mesa_shadow()` replacing `ms["cells"]` mid-`_spawn_mesa_cell()`) that prevented Mesan Shadow Cells from ever persisting; rebalanced `SensorNetSystem.TIER_DEFS` monthly upkeep (`8/20/42 → 3/7/14 Cr/mo`) so starting sensor nets no longer push all major empires into structural Day-0 deficit; and added `budget_mult` wartime mobilization scaling (`0.94x / 1.00x / 1.22x / 1.32x`) in `campaign_bookmarks.gd` so late-war capital fleets start fiscally healthy with 0 AI bankruptcies across all 4 bookmarks.
+- **Build 317:** 4-Bookmark QA & Balance Pass #2 (AI Frontier Expansion, Claim Station Cost Rebalance & AI Defense Industry/Charter Tuning) — ran 3-year (`1,095`-day) headless QA across all 4 bookmarks (4,380 simulated days, 0 runtime errors), fixing two blockers that kept AI frontier expansion at 0 systems: rebalanced Claim Space Station costs (`2400→750 Cr`, `480→160 Spares`, `360→180d`) so claims fit within starting empire depot spares caps (`360–500`), tagged dispatched AI claim fleets (`ai_claim_target`) in `frontier_ops.gd` with Priority 1.5 execution + active claim guard in `empire_ai.gd`, and tuned AI Tier-2 shipyard, Private Yard Charter, and Defense Industry thresholds in `buships_system.gd` (`2400→1400 Cr`, `1400→950 Cr`, `1800→1050 Cr`).
+- **Build 316 (`5957454`):** 4-Bookmark QA & Balance Pass #1 (Mesan Cell Spawning Fix, Sensor Net Upkeep Rebalance & Late-War Mobilization Budgets) — ran 365-day headless QA simulations across all 4 historical bookmarks (`1900 / 1905 / 1919 / 1921 PD`), fixing a silent array-aliasing bug in `oni_system.gd` (`ensure_mesa_shadow()` replacing `ms["cells"]` mid-`_spawn_mesa_cell()`) that prevented Mesan Shadow Cells from ever persisting; rebalanced `SensorNetSystem.TIER_DEFS` monthly upkeep (`8/20/42 → 3/7/14 Cr/mo`) so starting sensor nets no longer push all major empires into structural Day-0 deficit; and added `budget_mult` wartime mobilization scaling (`0.94x / 1.00x / 1.22x / 1.32x`) in `campaign_bookmarks.gd` so late-war capital fleets start fiscally healthy with 0 AI bankruptcies across all 4 bookmarks.
 - **Build 315 (`da5544b`):** Medium & Low Code Review Cleanup Pass #3 (Runtime Error Elimination & Zero-Vector Hardening) — eliminated all 4 production runtime `SCRIPT ERROR`/Engine errors surfaced by `headless_tests.gd` (`comms_log_panel.gd` non-Dict `speaker_portrait` guard, `buships_panel.gd` `is_inside_tree()` guard before `get_viewport_rect()`, `bulog_panel.gd` `.get("desc", "")` safe lookups, and `strategic_state.gd` missing `system_id` guard in `apply_tactical_result()`) and hardened 6 remaining unguarded `.normalized()` zero-vector edge cases across `withdraw_ops.gd`, `patrol_ops.gd`, `tactical_map_draw_ops.gd`, and `playtest.gd`.
 - **Build 314 (`d4d9d65`):** Ship Sprite Remaster Wave 3C (Final 8 Stations, Misc & Pirates — `52/52` Hi-Res Complete) — faithfully remastered the final 8 legacy `512px`/`256px` sprites (`misc/{merchant,platform}`, `pirates/{escort,station}`, `stations/{depot,fort,shipyard,station}`) at 2K into crisp `1024px` transparent RGBA `.webp` sprites (with enclosed interior space voids cleanly opened on `pirates/station` and `stations/depot`), and added `--no-rotate` to `tools/process_ship_sprite.py` so vertical/square orbital stations and drydocks preserve exact orientation (`52/52` sprites now hi-res `1024px`).
 - **Build 313 (`cc58520`):** Pod-Cloud Launch Origin Fix, Pre-Battle Placement Formation Sync & Ship Sprite Remaster Wave 3B — spatially clustered igniting pods into 1–4 real pod-cloud wave salvos with per-pod eruption plumes (`pod_origins`) and forward ignition streaks (`pod_ops.gd`, `salvo_ops.gd`, `tactical_map_draw_ops.gd`, `playtest.gd`); wired pre-battle placement formation/spacing dropdowns to immediately arrange selected ships, active control group, or full friendly fleet and persist into battle layouts (`tactical_input_ops.gd`, `tactical_hud_ops.gd`); faithfully remastered all 11 Haven, Andermani, and Silesia core hull sprites to `1024px` (`44/52` sprites now hi-res).
-- **Build 312 (`906d05b`):** Ship Sprite Remaster Wave 3A — faithfully remastered all 7 legacy `512px` RMN Manticore hull sprites (`waller`, `podnought`, `clac`, `battlecruiser`, `cruiser`, `escort`, `lac`) at 2K and processed them via `tools/process_ship_sprite.py` (`--hard-thresh 12 --soft-thresh 28`) into crisp `1024px` transparent RGBA `.webp` sprites (`33/52` sprites now hi-res).
 
 ---
 

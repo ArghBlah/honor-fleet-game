@@ -8,9 +8,9 @@ const BuPersType = preload("res://scripts/strategic/bupers_system.gd")
 const PirateOpsType = preload("res://scripts/strategic/pirate_ops.gd")
 const CivilianTrafficType = preload("res://scripts/strategic/civilian_traffic.gd")
 
-const CLAIM_COST_CR := 2400
-const CLAIM_COST_SPARES := 480
-const CLAIM_BUILD_DAYS := 360.0
+const CLAIM_COST_CR := 750
+const CLAIM_COST_SPARES := 160
+const CLAIM_BUILD_DAYS := 180.0
 const COLONY_CONVOY_INTERVAL_DAYS := 22.0
 const RAID_COOLDOWN_DAYS := 30.0
 const RAID_PENALTY_MONTHS := 4
@@ -461,9 +461,9 @@ static func _ai_frontier_claim_tick(state) -> void:
 				at_war = true
 				break
 		var treas := float(emp.get("treasury", 0.0))
-		if at_war and treas < float(CLAIM_COST_CR) + 1200.0:
+		if at_war and treas < float(CLAIM_COST_CR) + 600.0:
 			continue
-		if treas < float(CLAIM_COST_CR) + 380.0 or int(emp.get("spares", 0)) < CLAIM_COST_SPARES + 45:
+		if treas < float(CLAIM_COST_CR) + 220.0 or int(emp.get("spares", 0)) < CLAIM_COST_SPARES + 45:
 			continue
 		var active_claims := 0
 		for csid in state.claim_projects.keys():
@@ -534,9 +534,10 @@ static func _ai_frontier_claim_tick(state) -> void:
 			if str(flt.get("transit_to", "")) != "" or not (flt.get("route", []) as Array).is_empty():
 				continue
 			var cur_s := str(flt.get("system_id", ""))
-			if state.claim_projects.has(cur_s):
+			if state.claim_projects.has(cur_s) or str(flt.get("ai_claim_target", "")) != "":
 				continue
-			state.order_fleet_move(str(flt_id), target_sid)
+			if state.order_fleet_move(str(flt_id), target_sid):
+				flt["ai_claim_target"] = target_sid
 			break
 
 
