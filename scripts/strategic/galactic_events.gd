@@ -11,6 +11,7 @@ const DomesticFactionsType = preload("res://scripts/strategic/domestic_factions.
 const DiplomacySystemType = preload("res://scripts/strategic/diplomacy_system.gd")
 const BuLogType = preload("res://scripts/strategic/bulog_system.gd")
 const BuPersType = preload("res://scripts/strategic/bupers_system.gd")
+const SolarianCrisisType = preload("res://scripts/strategic/solarian_crisis.gd")
 
 const FIRST_ELIGIBLE_DAY := 120.0
 const COOLDOWN_MIN_DAYS := 240.0
@@ -61,6 +62,18 @@ const ARC_DEFS := [
 		"title": "The Ghost Rider Recon Breakthrough",
 		"short_title": "Ghost Rider Recon",
 		"preferred_systems": ["manticore", "hancock", "trevors_star", "new_berlin"],
+	},
+	{
+		"arc_id": "talbott_annexation_crisis",
+		"title": "Talbott Cluster Annexation Crisis",
+		"short_title": "Talbott Crisis",
+		"preferred_systems": ["lynx", "talbott", "manticore", "new_berlin"],
+	},
+	{
+		"arc_id": "grand_alliance_summit",
+		"title": "1919/1921 PD Grand Alliance Summit",
+		"short_title": "Grand Alliance",
+		"preferred_systems": ["manticore", "new_berlin", "haven", "trevors_star"],
 	},
 ]
 
@@ -135,10 +148,14 @@ static func _pick_arc_def(state, ch: Dictionary) -> Dictionary:
 	for h_item in hist:
 		if typeof(h_item) == TYPE_DICTIONARY:
 			done_ids.append(str((h_item as Dictionary).get("arc_id", "")))
+	var late_war_ready: bool = float(state.day_float) >= 180.0 or SolarianCrisisType.get_pressure(state) >= 25.0
 	var fresh: Array = []
 	for a_item in ARC_DEFS:
 		var ad: Dictionary = a_item
-		if not done_ids.has(str(ad["arc_id"])):
+		var aid: String = str(ad["arc_id"])
+		if (aid == "talbott_annexation_crisis" or aid == "grand_alliance_summit") and not late_war_ready:
+			continue
+		if not done_ids.has(aid):
 			fresh.append(ad)
 	var pool: Array = fresh if not fresh.is_empty() else ARC_DEFS
 	var idx: int = int(state.rng.randi_range(0, pool.size() - 1))
@@ -405,7 +422,7 @@ static func get_act_brief(ev: Dictionary) -> Dictionary:
 				],
 			}
 
-	else:
+	elif arc_id == "junction_disruption":
 		# junction_disruption
 		if act == 1:
 			return {
@@ -440,6 +457,77 @@ static func get_act_brief(ev: Dictionary) -> Dictionary:
 					{"id": "classify_vectors", "label": "Classify Military Approach Vectors (+180 Cr, +60 Msl)", "detail": "+7% Admiralty · +8 Reformers · Lasting tactical edge", "color": Color(0.55, 0.92, 1.0)},
 				],
 			}
+
+	elif arc_id == "talbott_annexation_crisis":
+		if act == 1:
+			return {
+				"act": 1,
+				"act_label": "ACT I — LYNX TERMINUS PLEBISCITE",
+				"body": "Constitutional delegates from the Talbott Cluster have arrived through the Lynx Wormhole Terminus near %s, petitioning for formal annexation to escape Solarian League OFS 'protectorship' debt traps." % sys_n,
+				"choices": [
+					{"id": "back_annexation", "label": "Endorse Full Constitutional Annexation (-120 Cr)", "detail": "+12% OFS Pressure · +7% Public & Frontier · +5% Admiralty · Sets Talbott integration in motion", "color": Color(0.45, 1.0, 0.68)},
+					{"id": "trade_protectorate", "label": "Propose Autonomous Trade Protectorate (-60 Cr)", "detail": "+4% OFS Pressure · +6% Merchant Cartels · Calms Old Chicago mandarins", "color": Color(0.55, 0.92, 1.0)},
+					{"id": "defer_plebiscite", "label": "Defer Petition to Diplomatic Committee", "detail": "-8% OFS Pressure · +4% Nobility · -5% Public & Frontier", "color": Color(0.92, 0.80, 0.52)},
+				],
+			}
+		elif act == 2:
+			var lead_t: String = "Outraged by your annexation vote near %s, Solarian Frontier Fleet Battlecruiser Squadron 11 has crossed the Verge into the Talbott approaches, demanding immediate withdrawal of your naval survey pickets." % sys_n if c1 == "back_annexation" else "Sensing hesitation over Talbott near %s, OFS bureaucrats have dispatched a Frontier Fleet cruiser division to impose League customs tariffs at the Lynx terminus." % sys_n
+			return {
+				"act": 2,
+				"act_label": "ACT II — SLN FRONTIER FLEET STANDOFF",
+				"body": lead_t,
+				"choices": [
+					{"id": "hold_lynx", "label": "Deploy Podnought Deterrent Wall (-100 Cr, -35 Msl)", "detail": "+10% OFS Pressure · +8% Admiralty · +6% Public · Forces SLN battlecruisers to stand down", "color": Color(0.45, 1.0, 0.68)},
+					{"id": "old_chicago_backchannel", "label": "Open Old Chicago Back-Channel (-110 Cr)", "detail": "-12% OFS Pressure · +5% Merchant Cartels · +4% Neutral Relations", "color": Color(0.55, 0.92, 1.0)},
+					{"id": "yield_customs", "label": "Grant Temporary OFS Transit Inspection (+140 Cr)", "detail": "-14% OFS Pressure · -6% Admiralty · +4% Merchants", "color": Color(0.92, 0.80, 0.52)},
+				],
+			}
+		else:
+			return {
+				"act": 3,
+				"act_label": "ACT III — THE TALBOTT QUADRANT SETTLEMENT",
+				"body": "With the Lynx standoff resolved near %s, the Talbott Constitutional Convention awaits final ratification — a decision that will define your standing with the Solarian League for the rest of the war." % sys_n,
+				"choices": [
+					{"id": "ratify_quadrant", "label": "Ratify Talbott Quadrant Charter (+220 Cr, +60 Msl)", "detail": "+8% OFS Pressure · +7% Admiralty · +7% Public · Secures Talbott as Star Empire quadrant", "color": Color(0.45, 1.0, 0.68)},
+					{"id": "free_port_charter", "label": "Establish Lynx Free-Port Accord (+340 Cr, +50 Spr)", "detail": "-10% OFS Pressure · +8% Merchant Cartels · Stabilizes Verge trade", "color": Color(0.55, 0.92, 1.0)},
+				],
+			}
+
+	elif arc_id == "grand_alliance_summit":
+		if act == 1:
+			return {
+				"act": 1,
+				"act_label": "ACT I — SECRET ENVOYS ON THE VERGE",
+				"body": "Alarmed by Solarian League OFS expansion and Mesan shadow-ops, senior envoys from neighboring star nations have requested a covert strategic summit near %s to draft a 1919/1921 PD Grand Alliance charter." % sys_n,
+				"choices": [
+					{"id": "host_summit", "label": "Host Full Tri-Empire Strategic Summit (-130 Cr)", "detail": "+8 Neutral Relations · -8% OFS Pressure · +6% Admiralty · Builds Grand Alliance trust", "color": Color(0.45, 1.0, 0.68)},
+					{"id": "bilateral_liaison", "label": "Send Naval Intelligence Liaisons Only (-70 Cr)", "detail": "+4 Neutral Relations · +5% Nobility · Preserves strategic ambiguity", "color": Color(0.55, 0.92, 1.0)},
+					{"id": "go_it_alone", "label": "Decline Entangling Coalitions (+120 Cr)", "detail": "+6% OFS Pressure · +5% Nobility · -5 Neutral Relations", "color": Color(0.92, 0.80, 0.52)},
+				],
+			}
+		elif act == 2:
+			var lead_g: String = "Coalition delegates near %s now press for a shared multi-drive missile and Ghost Rider sensor standard — requiring your BuRes labs to open classified telemetry vaults." % sys_n if c1 == "host_summit" else "Even without a formal summit at %s, allied naval attachés urge joint convoy escorts to counter Solarian League OFS tariff pressure." % sys_n
+			return {
+				"act": 2,
+				"act_label": "ACT II — JOINT DOCTRINE & SENSOR PACT",
+				"body": lead_g,
+				"choices": [
+					{"id": "share_telemetry", "label": "Share Joint Podnought & Sensor Specs (-90 Cr, -25 Spr)", "detail": "+10 Neutral Relations · -8% OFS Pressure · +6% Admiralty · Accelerates allied R&D", "color": Color(0.45, 1.0, 0.68)},
+					{"id": "convoy_escort_pact", "label": "Sign Mutual Convoy Escort Protocol (-80 Cr)", "detail": "+6 Neutral Relations · +6% Merchant Cartels · Offsets OFS trade sanctions", "color": Color(0.55, 0.92, 1.0)},
+					{"id": "guard_secrets", "label": "Keep BuRes Designs Strictly Classified (+110 Cr)", "detail": "+5% Admiralty · -4 Neutral Relations · Protects domestic edge", "color": Color(0.92, 0.80, 0.52)},
+				],
+			}
+		else:
+			return {
+				"act": 3,
+				"act_label": "ACT III — THE GRAND ALLIANCE CHARTER",
+				"body": "The draft Grand Alliance Treaty sits ready for signature near %s. Ratifying it will rally friendly star nations against Old Chicago's OFS pressure and unlock joint fleet logistics." % sys_n,
+				"choices": [
+					{"id": "sign_grand_alliance", "label": "Ratify the Grand Alliance Charter (+240 Cr, +70 Msl)", "detail": "-12% OFS Pressure · +10 Neutral Relations · +7% Public & Admiralty · Cements coalition", "color": Color(0.45, 1.0, 0.68)},
+					{"id": "commercial_entente", "label": "Sign Verge Commercial Entente (+360 Cr, +60 Spr)", "detail": "-8% OFS Pressure · +8% Merchant Cartels · +6 Neutral Relations", "color": Color(0.55, 0.92, 1.0)},
+				],
+			}
+	return {}
 
 
 static func choose_option(state, choice_id: String, timed_out: bool = false) -> Dictionary:
@@ -618,40 +706,46 @@ static func _apply_choice_effects(state, pf: String, emp: Dictionary, arc_id: St
 	elif arc_id == "solarian_intervention":
 		if act == 1:
 			if cid == "firm_pushback":
+				SolarianCrisisType.adjust_pressure(state, 10.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "admiralty", 6.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "public", 5.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "merchants", -3.0)
 				DomesticFactionsType.nudge_bloc_lean(state, pf, "public", 10.0)
-				return "Rebuked OFS Commission (+6% Admiralty, +5% Public, -3% Merchants)."
+				return "Rebuked OFS Commission (+10% OFS Pressure, +6% Admiralty, +5% Public, -3% Merchants)."
 			elif cid == "courteous_delay":
 				_spend_or_grant(state, pf, emp, -70.0)
+				SolarianCrisisType.adjust_pressure(state, -6.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "nobility", 4.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "merchants", 4.0)
-				return "Stalled delegation in protocol (-70 Cr, +4% Nobility, +4% Merchants)."
+				return "Stalled delegation in protocol (-70 Cr, -6% OFS Pressure, +4% Nobility)."
 			else:
 				_spend_or_grant(state, pf, emp, 160.0)
+				SolarianCrisisType.adjust_pressure(state, -10.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "merchants", 5.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "admiralty", -5.0)
 				DomesticFactionsType.nudge_bloc_lean(state, pf, "merchants", 8.0)
-				return "Granted League shipping waivers (+160 Cr, +5% Merchants, -5% Admiralty)."
+				return "Granted League shipping waivers (+160 Cr, -10% OFS Pressure, +5% Merchants)."
 		elif act == 2:
 			if cid == "show_flag":
 				_spend_or_grant(state, pf, emp, -80.0, 0.0, -20.0)
+				SolarianCrisisType.adjust_pressure(state, 8.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "admiralty", 7.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "nobility", 5.0)
 				DomesticFactionsType.nudge_bloc_lean(state, pf, "nobility", 8.0)
-				return "Staged full-dress fleet review (-80 Cr, -20 Msl, +7% Admiralty)."
+				return "Staged full-dress fleet review (-80 Cr, -20 Msl, +8% OFS Pressure, +7% Admiralty)."
 			elif cid == "commercial_counter":
 				_spend_or_grant(state, pf, emp, -90.0)
+				SolarianCrisisType.adjust_pressure(state, -4.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "merchants", 6.0)
 				DomesticFactionsType.nudge_bloc_lean(state, pf, "merchants", -8.0)
-				return "Rallied local cartels against tariffs (-90 Cr, +6% Merchants)."
+				return "Rallied local cartels against tariffs (-90 Cr, -4% OFS Pressure, +6% Merchants)."
 			else:
 				_spend_or_grant(state, pf, emp, 120.0)
+				SolarianCrisisType.adjust_pressure(state, -9.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "public", 4.0)
 				DomesticFactionsType.adjust_bloc(state, pf, "admiralty", -4.0)
 				DomesticFactionsType.nudge_bloc_lean(state, pf, "public", -6.0)
-				return "Signed narrow liaison memorandum (+120 Cr, +4% Public, -4% Admiralty)."
+				return "Signed narrow liaison memorandum (+120 Cr, -9% OFS Pressure, +4% Public)."
 		else:
 			if cid == "sovereignty_doctrine":
 				_spend_or_grant(state, pf, emp, 200.0, 0.0, 50.0)
@@ -822,6 +916,110 @@ static func _apply_choice_effects(state, pf: String, emp: Dictionary, arc_id: St
 				_adjust_neutral_relations(state, pf, 5)
 				DiplomacySystemType.adjust_war_exhaustion(state, pf, -5.0)
 				return "Licensed Ghost Rider hyper-beacon tech (+360 Cr, +70 Spr, +8% Merchants, -5% Exh)."
+
+	elif arc_id == "talbott_annexation_crisis":
+		if act == 1:
+			if cid == "back_annexation":
+				_spend_or_grant(state, pf, emp, -120.0)
+				SolarianCrisisType.adjust_pressure(state, 12.0)
+				DomesticFactionsType.adjust_bloc(state, pf, "public", 7.0)
+				DomesticFactionsType.adjust_bloc(state, pf, "admiralty", 5.0)
+				return "Endorsed Talbott Constitutional Annexation (-120 Cr, +12% OFS Pressure, +7% Public)."
+			elif cid == "trade_protectorate":
+				_spend_or_grant(state, pf, emp, -60.0)
+				SolarianCrisisType.adjust_pressure(state, 4.0)
+				DomesticFactionsType.adjust_bloc(state, pf, "merchants", 6.0)
+				return "Proposed Talbott Trade Protectorate (-60 Cr, +4% OFS Pressure, +6% Merchants)."
+			else:
+				SolarianCrisisType.adjust_pressure(state, -8.0)
+				DomesticFactionsType.adjust_bloc(state, pf, "nobility", 4.0)
+				DomesticFactionsType.adjust_bloc(state, pf, "public", -5.0)
+				return "Deferred Talbott petition (-8% OFS Pressure, +4% Nobility, -5% Public)."
+		elif act == 2:
+			if cid == "hold_lynx":
+				_spend_or_grant(state, pf, emp, -100.0, 0.0, -35.0)
+				SolarianCrisisType.adjust_pressure(state, 10.0)
+				SolarianCrisisType.record_incursion_repelled(state)
+				DomesticFactionsType.adjust_bloc(state, pf, "admiralty", 8.0)
+				DomesticFactionsType.adjust_bloc(state, pf, "public", 6.0)
+				return "Podnought wall held Lynx against SLN (-100 Cr, -35 Msl, +10% OFS Pressure, +8% Admiralty)."
+			elif cid == "old_chicago_backchannel":
+				_spend_or_grant(state, pf, emp, -110.0)
+				SolarianCrisisType.adjust_pressure(state, -12.0)
+				DomesticFactionsType.adjust_bloc(state, pf, "merchants", 5.0)
+				_adjust_neutral_relations(state, pf, 4)
+				return "Opened Old Chicago back-channel (-110 Cr, -12% OFS Pressure, +5% Merchants)."
+			else:
+				_spend_or_grant(state, pf, emp, 140.0)
+				SolarianCrisisType.adjust_pressure(state, -14.0)
+				DomesticFactionsType.adjust_bloc(state, pf, "admiralty", -6.0)
+				DomesticFactionsType.adjust_bloc(state, pf, "merchants", 4.0)
+				return "Granted temporary OFS inspection (+140 Cr, -14% OFS Pressure, -6% Admiralty)."
+		else:
+			if cid == "ratify_quadrant":
+				_spend_or_grant(state, pf, emp, 220.0, 0.0, 60.0)
+				SolarianCrisisType.adjust_pressure(state, 8.0)
+				SolarianCrisisType.set_talbott_status(state, "annexed")
+				DomesticFactionsType.adjust_bloc(state, pf, "admiralty", 7.0)
+				DomesticFactionsType.adjust_bloc(state, pf, "public", 7.0)
+				return "Ratified Talbott Quadrant Charter (+220 Cr, +60 Msl, +8% OFS Pressure)."
+			else:
+				_spend_or_grant(state, pf, emp, 340.0, 50.0)
+				SolarianCrisisType.adjust_pressure(state, -10.0)
+				SolarianCrisisType.set_talbott_status(state, "protectorate")
+				DomesticFactionsType.adjust_bloc(state, pf, "merchants", 8.0)
+				return "Signed Lynx Free-Port Accord (+340 Cr, +50 Spr, -10% OFS Pressure)."
+
+	elif arc_id == "grand_alliance_summit":
+		if act == 1:
+			if cid == "host_summit":
+				_spend_or_grant(state, pf, emp, -130.0)
+				_adjust_neutral_relations(state, pf, 8)
+				SolarianCrisisType.adjust_pressure(state, -8.0)
+				DomesticFactionsType.adjust_bloc(state, pf, "admiralty", 6.0)
+				return "Hosted Tri-Empire Strategic Summit (-130 Cr, +8 Neutral Rel, -8% OFS Pressure)."
+			elif cid == "bilateral_liaison":
+				_spend_or_grant(state, pf, emp, -70.0)
+				_adjust_neutral_relations(state, pf, 4)
+				DomesticFactionsType.adjust_bloc(state, pf, "nobility", 5.0)
+				return "Dispatched naval intelligence liaisons (-70 Cr, +4 Neutral Rel, +5% Nobility)."
+			else:
+				_spend_or_grant(state, pf, emp, 120.0)
+				SolarianCrisisType.adjust_pressure(state, 6.0)
+				DomesticFactionsType.adjust_bloc(state, pf, "nobility", 5.0)
+				_adjust_neutral_relations(state, pf, -5)
+				return "Declined coalition talks (+120 Cr, +6% OFS Pressure, -5 Neutral Rel)."
+		elif act == 2:
+			if cid == "share_telemetry":
+				_spend_or_grant(state, pf, emp, -90.0, -25.0)
+				_adjust_neutral_relations(state, pf, 10)
+				SolarianCrisisType.adjust_pressure(state, -8.0)
+				DomesticFactionsType.adjust_bloc(state, pf, "admiralty", 6.0)
+				return "Shared joint podnought & sensor telemetry (-90 Cr, -25 Spr, +10 Neutral Rel, -8% OFS)."
+			elif cid == "convoy_escort_pact":
+				_spend_or_grant(state, pf, emp, -80.0)
+				_adjust_neutral_relations(state, pf, 6)
+				DomesticFactionsType.adjust_bloc(state, pf, "merchants", 6.0)
+				return "Signed mutual convoy escort protocol (-80 Cr, +6 Neutral Rel, +6% Merchants)."
+			else:
+				_spend_or_grant(state, pf, emp, 110.0)
+				DomesticFactionsType.adjust_bloc(state, pf, "admiralty", 5.0)
+				_adjust_neutral_relations(state, pf, -4)
+				return "Kept BuRes designs classified (+110 Cr, +5% Admiralty, -4 Neutral Rel)."
+		else:
+			if cid == "sign_grand_alliance":
+				_spend_or_grant(state, pf, emp, 240.0, 0.0, 70.0)
+				SolarianCrisisType.adjust_pressure(state, -12.0)
+				_adjust_neutral_relations(state, pf, 10)
+				DomesticFactionsType.adjust_bloc(state, pf, "admiralty", 7.0)
+				DomesticFactionsType.adjust_bloc(state, pf, "public", 7.0)
+				return "Ratified the Grand Alliance Charter (+240 Cr, +70 Msl, -12% OFS Pressure, +10 Neutral Rel)."
+			else:
+				_spend_or_grant(state, pf, emp, 360.0, 60.0)
+				SolarianCrisisType.adjust_pressure(state, -8.0)
+				_adjust_neutral_relations(state, pf, 6)
+				DomesticFactionsType.adjust_bloc(state, pf, "merchants", 8.0)
+				return "Signed Verge Commercial Entente (+360 Cr, +60 Spr, -8% OFS Pressure)."
 
 	else:
 		# junction_disruption

@@ -7,6 +7,7 @@ const PoliticsSystemType = preload("res://scripts/strategic/politics_system.gd")
 const ConquestSystemType = preload("res://scripts/strategic/conquest_system.gd")
 const DomesticFactionsType = preload("res://scripts/strategic/domestic_factions.gd")
 const BuPersType = preload("res://scripts/strategic/bupers_system.gd")
+const SolarianCrisisType = preload("res://scripts/strategic/solarian_crisis.gd")
 
 const WAR_APPROVAL_MIN := 35.0
 const WAR_EXHAUSTION_WAR_BLOCK := 85.0
@@ -259,6 +260,10 @@ static func declare_war(state, attacker: String, target: String, defensive_overr
 	var prev_treaty := get_treaty(state, attacker, target)
 	set_treaty(state, attacker, target, "war")
 	_purge_incompatible_diplomacy(state, attacker, target, "war")
+	if attacker == str(state.player_faction):
+		SolarianCrisisType.remove_from_grand_alliance(state, target)
+	elif target == str(state.player_faction):
+		SolarianCrisisType.remove_from_grand_alliance(state, attacker)
 	adjust_relation(state, attacker, target, -55)
 	var a_emp: Dictionary = state.empires[attacker]
 	var appr_hit := -5.0 if (prev_treaty == "trade" or prev_treaty == "nap") else -2.0
@@ -807,9 +812,24 @@ static func respond_to_proposal(state, proposal_id: String, accept: bool) -> Dic
 	(state.diplomatic_inbox as Array).remove_at(idx)
 	var pf := str(state.player_faction)
 	var ff := str(prop.get("from_faction", ""))
+	var kind := str(prop.get("kind", ""))
+	if kind == "ofs_ultimatum":
+		var cr_req: int = maxi(0, int(prop.get("cr_amount", 150)))
+		if accept:
+			if state.empires.has(pf):
+				var p_emp_ofs: Dictionary = state.empires[pf]
+				p_emp_ofs["treasury"] = maxf(0.0, float(p_emp_ofs.get("treasury", 0.0)) - float(cr_req))
+				p_emp_ofs["approval"] = clampf(float(p_emp_ofs.get("approval", 60.0)) - 4.0, 5.0, 100.0)
+			SolarianCrisisType.adjust_pressure(state, -15.0)
+			DomesticFactionsType.adjust_bloc(state, pf, "admiralty", -4.0)
+			DomesticFactionsType.adjust_bloc(state, pf, "merchants", 4.0)
+			return {"ok": true, "msg": "Paid %d Cr OFS tariff indemnity (-15%% OFS Pressure, -4%% Approval)." % cr_req}
+		SolarianCrisisType.adjust_pressure(state, 14.0)
+		DomesticFactionsType.adjust_bloc(state, pf, "admiralty", 5.0)
+		DomesticFactionsType.adjust_bloc(state, pf, "public", 5.0)
+		return {"ok": true, "msg": "Defied Solarian OFS Ultimatum (+14%% OFS Pressure, +5%% Admiralty & Public)!"}
 	if not _is_major_empire(state, ff):
 		return {"ok": false, "msg": "Diplomatic proposal is no longer valid."}
-	var kind := str(prop.get("kind", ""))
 	var f_name := str((state.FACTION_DEFS[ff] as Dictionary)["name"])
 	var tr_now := get_treaty(state, pf, ff)
 	if kind == "peace_offer":

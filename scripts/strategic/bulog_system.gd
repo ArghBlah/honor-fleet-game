@@ -11,6 +11,7 @@ const ShipDesignerType = preload("res://scripts/strategic/ship_designer.gd")
 const MissileTypesType = preload("res://scripts/combat/missile_types.gd")
 const TradeLanesType = preload("res://scripts/strategic/trade_lanes.gd")
 const DomesticFactionsType = preload("res://scripts/strategic/domestic_factions.gd")
+const SolarianCrisisType = preload("res://scripts/strategic/solarian_crisis.gd")
 
 const FOCUS_ORDER := ["balanced", "munitions", "spares", "commerce", "hull_parts"]
 const ORDNANCE_LINE_ORDER := ["standard", "mixed", "extended", "stealth", "ew", "probe"]
@@ -835,6 +836,7 @@ static func projected_monthly_output(state, faction_id: String) -> Dictionary:
 	var pol: Dictionary = emp.get("politics", {})
 	if int(pol.get("trade_subsidy_months", 0)) > 0:
 		trade_bonus_mult += 0.20
+	trade_bonus_mult *= SolarianCrisisType.trade_tariff_mult(state, faction_id)
 	total_cr *= trade_bonus_mult
 	return {
 		"econ_cr": total_cr,

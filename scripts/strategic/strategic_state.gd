@@ -27,6 +27,7 @@ const ConvoyWarfareType = preload("res://scripts/strategic/convoy_warfare.gd")
 const PirateOpsType = preload("res://scripts/strategic/pirate_ops.gd")
 const HighCommandType = preload("res://scripts/strategic/high_command.gd")
 const DomesticFactionsType = preload("res://scripts/strategic/domestic_factions.gd")
+const SolarianCrisisType = preload("res://scripts/strategic/solarian_crisis.gd")
 const SpotlightChronicleType = preload("res://scripts/strategic/spotlight_chronicle.gd")
 const FlashpointOpsType = preload("res://scripts/strategic/flashpoint_ops.gd")
 const GalacticEventsType = preload("res://scripts/strategic/galactic_events.gd")
@@ -305,6 +306,7 @@ var convoy_warfare: Dictionary = {}   # Build 287: Convoy warfare ledger, raider
 var pirate_ops: Dictionary = {}    # Build 136: ransoms, Black Market lots & pirate escalation
 var high_command: Dictionary = {}  # Build 138: government-appointed First Space Lord per empire
 var domestic_factions: Dictionary = {}  # Build 147: 4 domestic blocs, Admiralty Mandates & AI home-front cracks
+var solarian_crisis: Dictionary = {}  # Build 307: Solarian League OFS escalation, Talbott Cluster & Grand Alliance
 var empires: Dictionary = {}       # faction_id -> Dictionary
 var fleets: Dictionary = {}        # fleet_id -> Dictionary
 var diplomacy: Dictionary = {}     # "f1|f2" -> "peace" | "war" | "truce"
@@ -588,6 +590,7 @@ func new_campaign(chosen_faction: String = "manticore", seed_val: int = 0, galax
 	pirate_ops.clear()
 	high_command.clear()
 	domestic_factions.clear()
+	solarian_crisis.clear()
 	_adj_cache.clear()
 	_custom_power_cache.clear()
 	empires.clear()
@@ -670,6 +673,7 @@ func _init_slice2_systems() -> void:
 	DiplomacySystemType.init_diplomacy(self)
 	PoliticsSystemType.init_all(self)
 	DomesticFactionsType.init_all(self)
+	SolarianCrisisType.init_crisis(self)
 	SpotlightChronicleType.init_chronicle(self)
 	OniSystemType.init_oni(self)
 	MinorPolitiesType.init_polities(self)
@@ -1849,6 +1853,7 @@ func _run_monthly_tick() -> void:
 	PoliticsSystemType.monthly_tick(self)
 	HighCommandType.monthly_tick(self)
 	DomesticFactionsType.monthly_tick(self)
+	SolarianCrisisType.monthly_tick(self)
 	OniSystemType.monthly_tick(self)
 	MinorPolitiesType.monthly_tick(self)
 	ConquestSystemType.monthly_tick(self)
@@ -2987,6 +2992,7 @@ func to_dict() -> Dictionary:
 		"pirate_ops": pirate_ops.duplicate(true),
 		"high_command": high_command.duplicate(true),
 		"domestic_factions": domestic_factions.duplicate(true),
+		"solarian_crisis": solarian_crisis.duplicate(true),
 		"empires": empires,
 		"fleets": flt_out,
 		"diplomacy": diplomacy,
@@ -3225,6 +3231,7 @@ func from_dict(d: Dictionary) -> bool:
 	SpotlightChronicleType.ensure_chronicle(self)
 	DiplomacySystemType.sanitize_state(self, d)
 	DomesticFactionsType.sanitize_state(self, d)
+	SolarianCrisisType.sanitize_state(self, d)
 	OniSystemType.sanitize_state(self, d)
 	PoliticsSystemType.sanitize_loaded(self)
 	SensorNetSystemType.sanitize_state(self)

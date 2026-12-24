@@ -5,6 +5,7 @@ extends RefCounted
 
 const MinorPolitiesType = preload("res://scripts/strategic/minor_polities.gd")
 const DomesticFactionsType = preload("res://scripts/strategic/domestic_factions.gd")
+const SolarianCrisisType = preload("res://scripts/strategic/solarian_crisis.gd")
 
 const FIELD_ORDER := ["propulsion", "missiles", "energy", "defenses", "sensors", "logistics"]
 const MAX_LEVEL := 5
@@ -306,7 +307,8 @@ static func effective_monthly_rp_pool(state, emp: Dictionary, faction_id: String
 		diff_mult = float(DIFFICULTY_AI_RD_MULT.get(diff_k, 1.0))
 	var doc_m: Dictionary = DomesticFactionsType.empire_doctrine_modifiers(state, faction_id) if state != null else {}
 	var bures_doc_m := float(doc_m.get("bures_mult", 1.0))
-	return raw_pool * f_mult * s_mult * diff_mult * bures_doc_m
+	var ga_rd_m: float = SolarianCrisisType.grand_alliance_rd_mult(state, faction_id) if state != null else 1.0
+	return raw_pool * f_mult * s_mult * diff_mult * bures_doc_m * ga_rd_m
 
 
 static func next_level_threshold(current_level: int, cost_mult: float = 1.0) -> float:

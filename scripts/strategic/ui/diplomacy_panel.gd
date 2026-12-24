@@ -13,6 +13,7 @@ const CicPagedListType = preload("res://scripts/ui/cic_paged_list.gd")
 const CicWidgetsType = preload("res://scripts/ui/cic_widgets.gd")
 const CicThemeType = preload("res://scripts/ui/cic_theme.gd")
 const OniType = preload("res://scripts/strategic/oni_system.gd")
+const SolarianCrisisType = preload("res://scripts/strategic/solarian_crisis.gd")
 
 
 class _LeanTugBar extends Control:
@@ -78,8 +79,12 @@ var active_subtab := "major"
 
 var major_tab_btn: Button
 var polities_tab_btn: Button
+var solarian_tab_btn: Button
 var major_container: HBoxContainer
 var polities_container: VBoxContainer
+var solarian_container: HBoxContainer
+var solarian_left_box: VBoxContainer
+var solarian_right_box: VBoxContainer
 var polities_summary_lbl: Label
 var polities_pager: CicPagedListType
 var polities_box: Container
@@ -147,6 +152,15 @@ func _build_ui() -> void:
 		refresh(state)
 	)
 	sub_bar.add_child(polities_tab_btn)
+	solarian_tab_btn = Button.new()
+	solarian_tab_btn.text = "Solarian League & Grand Alliance"
+	solarian_tab_btn.tooltip_text = "Track Solarian League OFS escalation, Talbott Cluster annexation plebiscite, and 1919/1921 PD Grand Alliance coalition diplomacy."
+	solarian_tab_btn.pressed.connect(func() -> void:
+		active_subtab = "solarian"
+		_update_subtab_vis()
+		refresh(state)
+	)
+	sub_bar.add_child(solarian_tab_btn)
 
 	var cols := HBoxContainer.new()
 	cols.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -320,19 +334,44 @@ func _build_ui() -> void:
 	polities_pager.attach_pager_to(mp_hdr)
 	polities_container.add_child(polities_pager)
 	polities_box = polities_pager.content_box as Container
+
+	# Build 307: Solarian League OFS Escalation, Talbott Crisis & Grand Alliance Sub-Tab (no-scroll 2-column)
+	solarian_container = HBoxContainer.new()
+	solarian_container.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	solarian_container.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	solarian_container.add_theme_constant_override("separation", 10)
+	solarian_container.visible = false
+	add_child(solarian_container)
+
+	solarian_left_box = VBoxContainer.new()
+	solarian_left_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	solarian_left_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	solarian_left_box.add_theme_constant_override("separation", 8)
+	solarian_container.add_child(solarian_left_box)
+
+	solarian_right_box = VBoxContainer.new()
+	solarian_right_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	solarian_right_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	solarian_right_box.add_theme_constant_override("separation", 8)
+	solarian_container.add_child(solarian_right_box)
+
 	_update_politics_subview()
 	_update_subtab_vis()
 
 
 func _update_subtab_vis() -> void:
 	if major_container != null:
-		major_container.visible = (active_subtab != "polities")
+		major_container.visible = (active_subtab == "major")
 	if polities_container != null:
 		polities_container.visible = (active_subtab == "polities")
+	if solarian_container != null:
+		solarian_container.visible = (active_subtab == "solarian")
 	if major_tab_btn != null:
-		major_tab_btn.modulate = Color(0.55, 1.0, 0.80) if active_subtab != "polities" else Color(0.75, 0.82, 0.90)
+		major_tab_btn.modulate = Color(0.55, 1.0, 0.80) if active_subtab == "major" else Color(0.75, 0.82, 0.90)
 	if polities_tab_btn != null:
 		polities_tab_btn.modulate = Color(1.0, 0.88, 0.42) if active_subtab == "polities" else Color(0.75, 0.82, 0.90)
+	if solarian_tab_btn != null:
+		solarian_tab_btn.modulate = Color(1.0, 0.62, 0.36) if active_subtab == "solarian" else Color(0.75, 0.82, 0.90)
 
 
 func open_polities_view(st: StrategicStateType) -> void:
@@ -412,14 +451,23 @@ func refresh(st: StrategicStateType) -> void:
 	if _confirm_war_fid != "" and (not state.empires.has(_confirm_war_fid) or DiplomacyType.get_treaty(state, pf, _confirm_war_fid) == "war"):
 		_confirm_war_fid = ""
 
-	if active_subtab == "polities":
-		_refresh_minor_polities(pf)
-		GameSettingsType.apply_scale_to_tree(self)
-		return
 	if polities_tab_btn != null:
 		var p_boons: Dictionary = MinorPolitiesType.boons_for(state, pf)
 		var p_allies: Array = p_boons.get("ally_names", [])
 		polities_tab_btn.text = "Minor Polities (%d Allies)" % p_allies.size() if not p_allies.is_empty() else "Minor Polities (6)"
+	if solarian_tab_btn != null:
+		var ofs_t: int = SolarianCrisisType.get_tier(state)
+		var ofs_p: int = int(round(SolarianCrisisType.get_pressure(state)))
+		var ga_n: int = SolarianCrisisType.grand_alliance_members(state).size()
+		solarian_tab_btn.text = "Solarian League (T%d · %d%% | GA %d)" % [ofs_t, ofs_p, ga_n]
+	if active_subtab == "polities":
+		_refresh_minor_polities(pf)
+		GameSettingsType.apply_scale_to_tree(self)
+		return
+	if active_subtab == "solarian":
+		_refresh_solarian_view(pf)
+		GameSettingsType.apply_scale_to_tree(self)
+		return
 
 	# 1. Incoming Diplomatic Inbox
 	CicWidgetsType.clear_children(inbox_box)
@@ -452,8 +500,9 @@ func refresh(st: StrategicStateType) -> void:
 			bhb.add_theme_constant_override("separation", 8)
 			vb.add_child(bhb)
 			var cap_pid := str(prop["id"])
+			var is_ofs := (str(prop.get("kind", "")) == "ofs_ultimatum")
 			var acc_b := Button.new()
-			acc_b.text = "Accept"
+			acc_b.text = "Pay Indemnity" if is_ofs else "Accept"
 			acc_b.modulate = Color(0.45, 1.0, 0.72)
 			acc_b.pressed.connect(func() -> void:
 				var res := DiplomacyType.respond_to_proposal(state, cap_pid, true)
@@ -461,7 +510,7 @@ func refresh(st: StrategicStateType) -> void:
 			)
 			bhb.add_child(acc_b)
 			var rej_b := Button.new()
-			rej_b.text = "Reject"
+			rej_b.text = "Defy OFS" if is_ofs else "Reject"
 			rej_b.modulate = Color(1.0, 0.52, 0.45)
 			rej_b.pressed.connect(func() -> void:
 				var res := DiplomacyType.respond_to_proposal(state, cap_pid, false)
@@ -1966,3 +2015,200 @@ func _refresh_minor_polities(pf: String) -> void:
 				act_h.add_child(sub_btn)
 	if polities_pager != null:
 		polities_pager.sync_pages()
+
+
+func _refresh_solarian_view(pf: String) -> void:
+	if solarian_left_box == null or solarian_right_box == null or state == null:
+		return
+	CicWidgetsType.clear_children(solarian_left_box)
+	CicWidgetsType.clear_children(solarian_right_box)
+	var sc: Dictionary = SolarianCrisisType.ensure_crisis(state)
+	var p_val: float = float(sc.get("ofs_pressure", 0.0))
+	var tier: int = SolarianCrisisType.get_tier(state)
+	var t_info: Dictionary = SolarianCrisisType.tier_info(tier)
+	var t_col: Color = t_info.get("color", Color(0.55, 0.90, 1.0)) as Color
+	var drift: float = SolarianCrisisType.monthly_drift_estimate(state)
+	var tariff_m: float = SolarianCrisisType.trade_tariff_mult(state, pf)
+	var tariff_pct: int = int(round((tariff_m - 1.0) * 100.0))
+	var rd_m: float = SolarianCrisisType.grand_alliance_rd_mult(state, pf)
+	var rd_pct: int = int(round((rd_m - 1.0) * 100.0))
+
+	# LEFT 1: Solarian League OFS & Frontier Fleet Escalation Card
+	var ofs_card := PanelContainer.new()
+	ofs_card.add_theme_stylebox_override("panel", _card_style(t_col, true))
+	solarian_left_box.add_child(ofs_card)
+	var ov := VBoxContainer.new()
+	ov.add_theme_constant_override("separation", 6)
+	ofs_card.add_child(ov)
+	var ohdr := HBoxContainer.new()
+	ohdr.add_theme_constant_override("separation", 8)
+	ov.add_child(ohdr)
+	var otitle := Label.new()
+	otitle.text = "SOLARIAN LEAGUE — OFFICE OF FRONTIER SECURITY (OFS)"
+	otitle.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	otitle.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	otitle.add_theme_font_size_override("font_size", 13)
+	otitle.add_theme_color_override("font_color", t_col)
+	ohdr.add_child(otitle)
+	var obadge := Label.new()
+	_style_ofs_badge(obadge, "TIER %d · %s (%d%%)" % [tier, str(t_info.get("label", "")), int(round(p_val))], t_col)
+	ohdr.add_child(obadge)
+
+	var pbar := ProgressBar.new()
+	pbar.min_value = 0.0
+	pbar.max_value = 100.0
+	pbar.value = p_val
+	pbar.show_percentage = false
+	pbar.custom_minimum_size = Vector2(0.0, 12.0)
+	pbar.modulate = t_col
+	ov.add_child(pbar)
+
+	var odesc := Label.new()
+	odesc.text = "%s  |  Monthly Drift: %+.1f%%/mo  |  Trade Impact: %+d%%  |  SLN Incursions Repelled: %d" % [
+		str(t_info.get("summary", "")), drift, tariff_pct, int(sc.get("sln_incursions_repelled", 0))]
+	odesc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	odesc.add_theme_font_size_override("font_size", 11)
+	odesc.add_theme_color_override("font_color", Color(0.84, 0.92, 0.98))
+	ov.add_child(odesc)
+
+	var oact := HBoxContainer.new()
+	oact.add_theme_constant_override("separation", 8)
+	ov.add_child(oact)
+	var cd_left: int = int(ceil(SolarianCrisisType.envoy_cooldown_left(state)))
+	var envoy_btn := Button.new()
+	envoy_btn.text = "Send Old Chicago Envoy (-120 Cr, -16%% OFS)" if cd_left <= 0 else "Old Chicago Envoy (%dd cd)" % cd_left
+	envoy_btn.disabled = (cd_left > 0)
+	envoy_btn.modulate = Color(0.55, 0.95, 1.0)
+	envoy_btn.tooltip_text = "Dispatch a diplomatic delegation to Old Chicago to pacify OFS mandarins (-16%% OFS Pressure, 90d cooldown)."
+	envoy_btn.pressed.connect(func() -> void:
+		var res: Dictionary = SolarianCrisisType.send_old_chicago_envoy(state)
+		changed.emit(str(res.get("msg", "")))
+	)
+	oact.add_child(envoy_btn)
+
+	# LEFT 2: Talbott Cluster Annexation Crisis Card
+	var tal_st: String = str(sc.get("talbott_status", "inactive"))
+	var tal_card := PanelContainer.new()
+	tal_card.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	tal_card.add_theme_stylebox_override("panel", _card_style(Color(0.96, 0.78, 0.36, 0.85), true))
+	solarian_left_box.add_child(tal_card)
+	var tv := VBoxContainer.new()
+	tv.add_theme_constant_override("separation", 6)
+	tal_card.add_child(tv)
+	var ttitle := Label.new()
+	ttitle.text = "TALBOTT CLUSTER ANNEXATION CRISIS (LYNX TERMINUS)"
+	ttitle.add_theme_font_size_override("font_size", 13)
+	ttitle.add_theme_color_override("font_color", Color(1.0, 0.88, 0.48))
+	tv.add_child(ttitle)
+	var tstatus := Label.new()
+	tstatus.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	tstatus.add_theme_font_size_override("font_size", 11)
+	tstatus.add_theme_color_override("font_color", Color(0.84, 0.92, 0.98))
+	if tal_st == "inactive":
+		tstatus.text = "Status: DORMANT — The Talbott Cluster constitutional plebiscite activates once campaign reaches Day 150 or OFS Pressure reaches 35%."
+	elif tal_st == "plebiscite":
+		tstatus.text = "Status: PLEBISCITE ACTIVE — Talbott Cluster delegates have petitioned to join your Star Empire to escape Solarian OFS debt-protectorship. Choose your constitutional response below."
+	elif tal_st == "annexed":
+		tstatus.text = "Status: ANNEXED QUADRANT — The Talbott Cluster is formally integrated into your Star Empire. Old Chicago's OFS mandarins remain bitterly resentful."
+	else:
+		tstatus.text = "Status: AUTONOMOUS PROTECTORATE — The Talbott Cluster operates under a free-port trade charter, enriching Verge commerce while limiting OFS provocation."
+	tv.add_child(tstatus)
+
+	if tal_st == "plebiscite":
+		var tact := HBoxContainer.new()
+		tact.add_theme_constant_override("separation", 8)
+		tv.add_child(tact)
+		var annex_btn := Button.new()
+		annex_btn.text = "Annex Talbott (-150 Cr, +18%% OFS)"
+		annex_btn.modulate = Color(0.55, 1.0, 0.72)
+		annex_btn.tooltip_text = "Formally annex the Talbott Cluster (+6%% Public, +5%% Admiralty, claims Talbott if on map, +18%% OFS Pressure)."
+		annex_btn.pressed.connect(func() -> void:
+			var res: Dictionary = SolarianCrisisType.resolve_talbott_plebiscite(state, "annex")
+			changed.emit(str(res.get("msg", "")))
+		)
+		tact.add_child(annex_btn)
+		var prot_btn := Button.new()
+		prot_btn.text = "Trade Protectorate (+50 Cr Net, +6%% OFS)"
+		prot_btn.modulate = Color(0.55, 0.92, 1.0)
+		prot_btn.tooltip_text = "Establish an Autonomous Trade Protectorate (+50 Cr net trade charter, +5%% Merchants, +6%% OFS Pressure)."
+		prot_btn.pressed.connect(func() -> void:
+			var res: Dictionary = SolarianCrisisType.resolve_talbott_plebiscite(state, "protectorate")
+			changed.emit(str(res.get("msg", "")))
+		)
+		tact.add_child(prot_btn)
+
+	# RIGHT: 1919/1921 PD Grand Alliance Coalition Panel
+	var ga_card := PanelContainer.new()
+	ga_card.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	ga_card.add_theme_stylebox_override("panel", _card_style(Color(0.38, 0.86, 0.98, 0.86), true))
+	solarian_right_box.add_child(ga_card)
+	var gv := VBoxContainer.new()
+	gv.add_theme_constant_override("separation", 8)
+	ga_card.add_child(gv)
+	var gtitle := Label.new()
+	gtitle.text = "1919/1921 PD GRAND ALLIANCE COALITION"
+	gtitle.add_theme_font_size_override("font_size", 13)
+	gtitle.add_theme_color_override("font_color", Color(0.58, 0.96, 1.0))
+	gv.add_child(gtitle)
+	var gsum := Label.new()
+	var ga_members: Array = SolarianCrisisType.grand_alliance_members(state)
+	gsum.text = "Active Coalition Allies: %d  |  Joint BuRes R&D Bonus: +%d%%  |  OFS Tariff Offset: +%d%% trade recovery" % [
+		ga_members.size(), rd_pct, ga_members.size() * 4]
+	gsum.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	gsum.add_theme_font_size_override("font_size", 11)
+	gsum.add_theme_color_override("font_color", Color(0.84, 0.94, 1.0))
+	gv.add_child(gsum)
+
+	for other_v in state.PLAYABLE_FACTIONS:
+		var fid: String = str(other_v)
+		if fid == pf or not state.empires.has(fid):
+			continue
+		var r_emp: Dictionary = state.empires[fid]
+		var in_ga: bool = SolarianCrisisType.is_in_grand_alliance(state, fid)
+		var rel: int = DiplomacyType.get_relation(state, pf, fid)
+		var tr_s: String = DiplomacyType.get_treaty(state, pf, fid)
+		var row_p := PanelContainer.new()
+		row_p.add_theme_stylebox_override("panel", _card_style(Color(0.42, 1.0, 0.72, 0.85) if in_ga else Color(0.26, 0.44, 0.62, 0.72)))
+		gv.add_child(row_p)
+		var rh := HBoxContainer.new()
+		rh.add_theme_constant_override("separation", 8)
+		row_p.add_child(rh)
+		var rv := VBoxContainer.new()
+		rv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		rv.add_theme_constant_override("separation", 2)
+		rh.add_child(rv)
+		var rl := Label.new()
+		rl.text = "%s (%s) — Rel %+d · Treaty: %s" % [str(r_emp.get("name", fid)), str(r_emp.get("short", fid.to_upper())), rel, tr_s.capitalize()]
+		rl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		rl.add_theme_font_size_override("font_size", 12)
+		rl.add_theme_color_override("font_color", Color(0.55, 1.0, 0.76) if in_ga else Color(0.88, 0.94, 1.0))
+		rv.add_child(rl)
+		var sub := Label.new()
+		if in_ga:
+			sub.text = "GRAND ALLIANCE MEMBER · Joint Sensor Pact & +6%% BuRes R&D active."
+			sub.add_theme_color_override("font_color", Color(0.58, 0.96, 0.78))
+		else:
+			var chk: Dictionary = SolarianCrisisType.can_invite_grand_alliance(state, fid)
+			sub.text = "Eligible for Grand Alliance Charter (+6%% R&D, -6%% OFS Pressure)." if bool(chk.get("ok", false)) else str(chk.get("msg", "Not eligible"))
+			sub.add_theme_color_override("font_color", Color(0.74, 0.84, 0.94))
+		sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		sub.add_theme_font_size_override("font_size", 11)
+		rv.add_child(sub)
+		if not in_ga:
+			var chk2: Dictionary = SolarianCrisisType.can_invite_grand_alliance(state, fid)
+			var inv_b := Button.new()
+			inv_b.text = "Invite to Alliance"
+			inv_b.disabled = not bool(chk2.get("ok", false))
+			inv_b.modulate = Color(0.50, 1.0, 0.78)
+			var cap_fid: String = fid
+			inv_b.pressed.connect(func() -> void:
+				var res: Dictionary = SolarianCrisisType.invite_grand_alliance(state, cap_fid)
+				changed.emit(str(res.get("msg", "")))
+			)
+			rh.add_child(inv_b)
+
+
+func _style_ofs_badge(lbl: Label, txt: String, col: Color) -> void:
+	lbl.text = txt
+	lbl.add_theme_font_size_override("font_size", 12)
+	lbl.add_theme_color_override("font_color", col)
