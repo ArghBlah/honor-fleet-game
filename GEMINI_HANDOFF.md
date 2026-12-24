@@ -1,60 +1,70 @@
-# Honor of the Fleet — Compact Handoff Guide (Build 303)
+# Honor of the Fleet — Evergreen Architecture & Prompt Playbook
 
-Read this lightweight file alongside `AGENTS.md` and `docs/MASTER_ROADMAP.md` when starting a new chat. Full current status & recent builds (181–303) live in `PROJECT_NOTES.md`, while Builds 1–180 are archived in `docs/BUILD_HISTORY_ARCHIVE.md`.
+> **Looking for the current build #, Playtest Inbox, or Active Work Queue?**  
+> Read **[`STATUS.md`](STATUS.md)** — it is the single live scoreboard. This file is strictly an **evergreen** reference map and workflow guide so it never goes stale between builds.
 
-## 1. Project Overview & Current State
-- **Game:** *Honor of the Fleet* — Godot 4.8 2D vector-graphics Honorverse naval warfare game combining a SITS 2.0 tactical engine (`scripts/playtest.gd`, `scripts/combat/*`, `scripts/ui/*`) with an **Interruptible Command-Cycle WEGO** 4X grand-strategy campaign layer (`scripts/strategic/*`, `scripts/strategic/ui/*`).
-- **Repository:** `eriksr/honor-fleet-game` (private), local path `~/Documents/GitHub/honor-fleet-game`.
+---
 
-## 2. How to Work With the Owner (Gemini Desktop Workflow)
-- **Plain English:** The owner is not a software developer. Keep explanations clear and non-technical, ask before making major design changes, and make reasonable small choices directly (stating what you chose).
-- **Read Local Source First:** Always read the exact current `.gd` file(s) directly from `~/Documents/GitHub/honor-fleet-game` before making edits — never guess existing code from memory or copy from GitHub web UI (which strips tabs).
-- **Edit Files In Place Cleanly:** Edit `.gd` files directly in the workspace using tabs-only indentation and Unix LF (`\n`) line endings, and verify with Godot `--headless --check-only` / `--quit-after 3 res://scenes/playtest.tscn` (`/Applications/Godot.app/Contents/MacOS/Godot` on Mac) when terminal tools are available.
-- **Every Build Checklist:**
-  1. Bump `BUILD_LABEL` in `scripts/playtest.gd` (e.g., `"295"` -> `"296"`).
-  2. Prepend a concise Build History bullet + update the `Latest build:` line in `PROJECT_NOTES.md` (reading/editing only the top ~250 lines).
-  3. Explicitly note that visual/runtime behavior is unconfirmed until run in Godot, and include a short, plain-English **"What to Check in Godot"** list.
+## 1. "One Fact, One File" Doc Map
 
-## 3. Strict Engineering & UI Rules (Non-Negotiable)
-- **Godot 4.8 Strict Typing:** Never use `:=` on untyped `Dictionary.get()`, untyped `Array`/`Dictionary` indexing (`arr[i]`, `dict["k"]`), or untyped host references (`g.*`). Always declare explicit types or wrap in casts (`str()`, `int()`, `float()`, `bool()`, `Vector2()`, `Color()`).
-- **Formatting:** **Tabs only** for indentation in all `.gd` files. Never spaces, never CRLF (`\r\n`) — Unix LF (`\n`) only.
-- **No Shadowing / No Self-Ref:** Never shadow built-in `Object`/`Node`/`Control` names (`tr`, `get`, `set`, `name`, `position`, `size`, `visible`, `scale`, `rotation`, `modulate`) or member variables. Never reference a script's own `class_name` inside itself; preload peers via `const FooType = preload("res://scripts/...")`.
-- **No-Scroll UI Policy:** Minimize scrolling across all strategic Bureaus, docks, and modals (use `CicPagedList`). The **only** permitted scrollable lists are in **battle mode**: (1) ship lists when many ships are present, (2) ship bridge squawks, and (3) action logs.
-- **Zero New Top-Level Bureaus:** Integrate new 4X features into existing Bureaus (`Fleets`, `BuPers`, `BuShips`, `BuLog`, `BuRes`, `Budget`, `Diplo`, `ONI`).
-- **Character & Flashpoint Rules:** Never assign Flag Officers to small-unit Flashpoints. Preserve `portrait_id`, `scarred`, `is_spotlight`, `battles`, and `battle_record` on officers, Nemeses, Minor Polity envoys, and Domestic Bloc reps.
-- **Architecture & Safety:** Keep new 4X simulation logic in pure `RefCounted` classes under `scripts/strategic/` (`to_dict()` / `from_dict()`), keep strategic UI modular under `scripts/strategic/ui/`, and avoid growing `scripts/playtest.gd`. Do **not** write new headless tests (Owner standing rule).
+| File | Single Job |
+|---|---|
+| `STATUS.md` | **Live scoreboard** — Build #, Playtest Inbox, Active Work Queue (`[Gemini]` / `[Antigravity]`), In-Progress Handoff, Last 5 Builds |
+| `AGENTS.md` | **Immutable rules** — Godot 4.8 strict typing, tabs/LF, UI boundaries, mandatory build closeout |
+| `GEMINI_HANDOFF.md` *(this file)* | **Evergreen architecture map + copy-paste boilerplate prompts** |
+| `PROJECT_NOTES.md` | **Append-only build history** (Builds 181+; top 50 lines only!) |
+| `docs/MASTER_ROADMAP.md` | **High-level future milestones & completed eras** |
+| `docs/HONORVERSE_LORE_BIBLE.md` | Canonical ship/uniform/character lore reference |
+| `docs/archive/` | Completed design plans & Builds 1–180 archive (**do not treat as unfinished work**) |
+| `tools/check_build.py` | Automated build-number sync, LF/tabs hygiene, clean staging & Godot `--check-only` gatekeeper |
 
-## 4. Architecture & Module Map
-- **Tactical Core:** `scripts/playtest.gd` (`8,724` lines), `scripts/combat/` (`battle_state.gd`, `battle_aar.gd`, `ship_breakup_vfx.gd`, `flagship_signals.gd`, `formation_ops.gd`, `salvo_ops.gd`, `missile_controller.gd`, `defense_resolver.gd`, `sensor_contact_ops.gd`, `countermissile_ops.gd`, `sensor_assets_ops.gd`, `fire_control_links.gd`, `lac_ops.gd`, `pod_ops.gd`, `beam_ops.gd`, `strike_ops.gd`, `cm_planner.gd`, `spatial_grid.gd`, `character_names.gd`, etc.), `scripts/replay/` (`replay_ops.gd`), `scripts/audio/` (`tactical_audio.gd`).
-- **Tactical UI, Shaders & Art Loaders:** `scripts/ui/` (`main_menu_overlay.gd`, `tactical_input_ops.gd`, `battlespace_backdrop.gd`, `ship_cad_renderer.gd`, `ship_sprite_library.gd`, `ship_sprite_layer.gd`, `ship_art_library.gd`, `texture_cache_loader.gd`, `ship_plate_preview.gd`, `ship_card.gd`, `ship_card_ops.gd`, `fleet_silhouette_dock.gd`, `tactical_radar.gd`, `tactical_hud_ops.gd`, `tactical_map_draw_ops.gd`, `titanic_multimesh_layer.gd`, `vector_vfx.gd`, `deployment_ops.gd`, `portrait_library.gd`, `portrait_frame.gd`, `cic_theme.gd`, `cic_paged_list.gd`, `cic_widgets.gd`, `game_settings.gd`, etc.), `shaders/` (`7` Forward+/Metal shaders: `ship_hull`, `impeller_wedge`, `sidewall_ripple`, `missile_body`, `explosion_fireball`, `smoke_puff`, `shockwave_overlay`), `tools/` (`process_ship_sprite.py`, `generate_cic_chatter.py`, `ui_audit.gd`).
-- **4X Campaign Core:** `scripts/strategic/` (`strategic_state.gd`, `command_cycle.gd`, `campaign_bookmarks.gd`, `convoy_warfare.gd`, `autonomous_detachments.gd`, `empire_ai.gd`, `patrol_ops.gd`, `in_system_movement.gd`, `system_orrery_data.gd`, `fog_of_war.gd`, `sensor_net_system.gd`, `trade_lanes.gd`, `budget_ledger.gd`, `buships_system.gd`, `diplomacy_system.gd`, `frontier_ops.gd`, `logistics_convoys.gd`, `battle_dossier.gd`, `galactic_events.gd`, `flashpoint_ops.gd`, `character_cast.gd`, `oni_system.gd`, `bures_system.gd`, `fleet_ops.gd`).
-- **4X UI Panels:** `scripts/strategic/strategic_map_ui.gd` + modular overlays in `scripts/strategic/ui/` (`cycle_briefing_modal.gd`, `star_system_view.gd`, `bupers_panel.gd`, `ship_designer_panel.gd`, `battle_dossier_panel.gd`, `diplomacy_panel.gd`, `oni_panel.gd`, `bulog_panel.gd`, `budget_panel.gd`, `dispatch_bubble_bar.gd`, etc.).
-- **Installed Assets:** `assets/portraits/` (`74/74` Keith Parkinson oil-on-linen `.webp` portraits, 4:5); `assets/ships/` (`19/19` oil-on-linen `640×360` `.webp` hero plates); `assets/ship_sprites/` (`52/52` transparent RGBA top-down `.webp` hull sprites — **100%** faction × tier coverage including 26 new `1024px` Wave 1 & Wave 2A/2B hulls); `assets/intro/` (`4/4` `1344×756` oil-on-linen fleet battle paintings); `assets/audio/cic_chatter/` (`48` VHF radio-processed multi-station `.wav` CIC intercom clips across 4 intensity tiers).
+---
 
-## 5. Recently Built (Builds 180–295)
-- **Builds 180–211 (Foundations, Admiralty Sim & Intro):** Holographic CAD ships + `19/19` hero plates, `PatrolOps` & `Investigate System`, goal-driven 4X AI, Auto ToT + Overthrust + custom CM rules, pre-battle ONI Dossiers, enemy tactical parity, satellite hacking & Gravitic Pulse, *Pathfinder* Scout, False-Flag prizes, persistent minefields, Energy Torpedoes/Grav Lances, Shakedown cruises, Crew Fatigue & Auto-Rotate patrols, Prize Disposition, POW Roster/Exchanges, SITS 2.0 SSD audit, Living CIC Intro, and two-column Quick Tactical Scenario Browser.
-- **Builds 212–218 (Interruptible Command-Cycle WEGO):** `command_cycle.gd` + zero-scroll `cycle_briefing_modal.gd` with click-to-expand accordion rows, comms-aware mid-cycle overrides & Gravitic Pulse FTL, visual hop-by-hop Radio Relay wavefront packets + `ORDERS INBOUND` notices, slowest-ship fleet speed enforcement, and `autonomous_detachments.gd` (`[DET]` task forces with auto-rejoin).
-- **Builds 219–224 (Visuals, Sprites, Local Backdrops & `▶ To Contact`):** Opaque Quick Battle setup + crisp fonts, spherical `640×640` `BattlespaceBackdrop` planets + Auto-Roll Pods + `tools/ui_audit.gd`, `22/22` top-down `.webp` hull sprites with 3-way Ship Graphics setting, 4X Orrery-linked local-area tactical backdrops, `▶ To Contact` fast-forward + `diplomatic_gauntlet` extraction win, and `4/4` `1344×756` intro fleet battle paintings with Star Nation `AUTO-CYCLE` pause.
-- **Builds 225–231 (4X Polish, Fast-Pass Kinematics & Light Speed):** Dispatch bubble jump-to buttons & Cabinet treaty approval (`evaluate_government_approval`), Q-ship anti-piracy incentives + `2.3x` tactical speed cap lift with `-35%` high-closure CM/PD penalty, *High-Speed Pass Proving Ground* scenario, neutral port pause/focus + gender-aligned portraits/names + daily depot auto-repair + detachment alerts toggle, Political Inquiry officer portrait/stats dossier, Energy Torpedo `g.damage_rng` crash fix, and `24 hex/s` (`4x` missile speed) light-speed tuning.
-- **Builds 232–233 (Vistas, Scaled Spawns, Stealth/Surprise & Retreat Fix):** Deep-contrast backdrop vistas (ring-plane gas giants, dense asteroid fields) + Backdrop Intensity setting, scale-tiered starting ranges + initial intel Bearing Cone, 3-tier Surprise Posture (`unaware`/`alerted`/`prepared`) with At Ease station-orbit spawns, Orrery terrain masking, Hyper-Drop Turn-1 scatter, CO-trait diversion AI, and fixed retreated ships cleanly escaping to a friendly system without re-triggering battle.
-- **Builds 234–235 (Apple Silicon M3 Performance, Metal Forward+ HDR & `BattleState` Refactor):** Switched renderer to native Metal `forward_plus`, async `WorkerThreadPool` backdrop baking + 6-entry LRU cache, `SpatialGrid` broadphase in `sensor_contact_ops.gd`, `var g: Control` static typing across 26 ops/VFX scripts, shared `TextureCacheLoader`, `tactical_audio.gd` voice cache, `FRAME_SIM_BUDGET_US = 10000`, Metal HDR bloom calibration + zero-allocation VFX compaction + `draw_multiline_colors()` beam batching, and centralized `scripts/combat/battle_state.gd` lifecycle/reset manager.
-- **Builds 236–237 (Ship Progression, Campaign Scale/Difficulty, Randomized Wormholes, BuRes Rebalance & AI Modernization):** Fixed `scrap_prize_ship()` treasury bug, scaled `VICTORY_HEGEMONY_BUDGET` by campaign scale, normalized ship role labels (`Astra SD (Heavy Auxiliary)`, `Conqueror Heavy CL`, `Apollo CL (Legacy)`, `Gryf FG`, `Cheslav DD`), added Campaign Scale / Difficulty / Randomize Wormholes to `StrategicState` and the intro 4X setup panel; added BuRes flat lab floor + faction/scale/difficulty RP multipliers, "lucky early 50–99%, guaranteed 100%" breakthrough curve, `hull_unlock_status()` across BuRes/BuShips/ShipDesigner, canonical `Roland DD(P)` & `Medusa SD(P)` blueprints, campaign-scaled build times, BuShips header `Hide Locked` toggle + Era filter strip + crew-shortfall mothball hints, dynamic AI R&D, T2 yard gating & peacetime Era I retirement, and `empire_ai.gd` pirate-storm/rally tuning.
-- **Builds 238–239 (BuRes Pacing Balance, Per-Class Firing Arcs, All-Faction Tenders/Minelayers & `FormationOps` Modularization):** Tuned BuRes lab floor (`18.0`) and faction RP multipliers (`manticore 1.28`, `andermani 1.08`, `silesia 0.94`, `haven 0.80`); completed `FIRING_ARCS_REVIEW.md` Phase 3 with calibrated per-class `mounts.<name>.arc` across all 42 pilot JSONs + `FiringArcs` / `DamageResolver` / `_draw_arcs()` fixes; added dedicated `"engineering": true` tenders/minelayers (`Vauban`, `Vulcan`, `Korsarz`, `Daedalus`); extracted 32 formation/move-order functions into `scripts/combat/formation_ops.gd`.
-- **Builds 268–283 (Canon Integration Phases C1–C6, Multi-Fleet Selection, Defense Industry & 74/74 Portraits):** Canon galaxy/orrery/ship naming (`C1`, Build 268); multi-fleet marquee selection & undercrewed alerts (270); custom renaming & BuPers Veteran Recall (271–272); canon officers/leaders/rivalries (`C3`, 273); 10 iconic Honorverse battle scenarios (`C4-A/B`, 274/276/278/280) + Flagship Signals (280) + orbital forts/station sprites (275) + escort screening (277); canon BuRes tech & faction flavor (`C5`, 279); 4 historical bookmarks `1900–1921 PD` (`C6`, 281); Defense Industry Investment & Private Yard Charters (282); completed `74/74` Keith Parkinson portrait pipeline (`C2`, 283).
-- **Builds 284–287 (Missile Telemetry, LAC Wings, Battle AAR & Convoy Warfare):** Dashed lead-intercept telemetry, layered PD/CM/ECM breakdowns & Apollo/Ghost Rider FTL arcs (284); CLAC wing doctrines & RTB recovery (285); `battle_aar.gd` overhaul with XP/promotions/medals (286); `convoy_warfare.gd` ledger & Q-ship ambush patrols + Basilisk boarding fix (287).
-- **Builds 288–291 (Forward+/Metal Shaders, Explosions/Breakup VFX, `1024px` Hull Sprites & GPU Missiles):** 3 explosion/smoke/shockwave shaders + UV-sliced `ship_breakup_vfx.gd` + Clean-mode declutter (288); `ship_hull`, `impeller_wedge`, `sidewall_ripple` shaders + pooled `ship_sprite_layer.gd` + deferred crisp labels (289); `tools/process_ship_sprite.py` + `8` Solarian/Grayson `1024px` core hulls + pause-frozen clocks + `missile_body.gdshader` GPU missiles (290); `8` Wave 2A podnought/CLAC/LAC/raider hulls (291).
-- **Builds 292–299 (Quick Tactical UI, Authentic Radio Intercom Audio, Class-Scaled Dock, Surrender Stand-Down, Mockup VFX, 4X Audio, `52/52` Sprites & Shader/Chart Polish):** Full-height 10-row Quick Tactical scenario browser + larger fonts + seamless looping **Ambient CIC** soundscape + 5 tactical SFX cues + drawer anti-auto-close + `andermani/lac.webp` (292); static non-movable `OPTIONS` drawer with `14px` clearance & `contact_alert` (293); `BattleAar` string-casualty crash fix + `_draw_probe()` triangulation guard + restored `DISPLAY & AUDIO OPTIONS` drawer + class-scaled `FleetSilhouetteDock` anchored above bottom bar + `28` real VHF radio-processed CIC chatter `.wav` clips silent when paused (294); `50%` quieter PD audio (`0.68 -> 0.34`) + light-speed `DISARM` missile/pod stand-down on surrender with `stand_down_resolve_until` battle-end hold (295); multi-barrel beam/PD muzzle starbursts, 12-step curved launch smoke wakes, twin-layer hull breach fireballs + debris streaks, starlight-aligned asteroid rim lighting, dynamic combat Ambient CIC swell & `incoming_alarm` chime (296); expanded `48`-clip multi-station CIC radio chatter + gentle 4X Admiralty Ambient CIC hum & UI feedback cues (297); final 9 Wave 2B `1024px` hull sprites completing **`52/52`** 100% faction × tier coverage (298); `ship_hull.gdshader` unsharp-mask clarity & warm/cool 3D shading + close-zoom `SIDEWALL XX%` leader-line callout + polar 4X chart range rings on `Grid` toggle + `surrender_chime` & `missile_disarm` audio cues (299).
+## 2. Copy-Paste Boilerplate Prompts
 
-## 6. Remaining Backlog & Decisions (Build 304+)
-- **Art Status:** **`52/52` (100% faction × tier coverage)** complete (`74/74` portraits, `19/19` hero plates, `52/52` ship sprites, `4/4` intro paintings). **Queued after image quota resets (~5:17 PM local):** `1024px` Remaster of the original 26 legacy ship & station sprites (**Wave 3A:** 7 RMN Manticore hulls, **Wave 3B:** 11 Haven/Andermani/Silesia core hulls, **Wave 3C:** 8 Stations/Misc/Pirates).
-- **Priority 1 — Full Code Review Fixes & M3 60 FPS Performance (`code_review_report.md`):**
-  - **Builds 300–303 *(Completed)*:** **0 Critical Bugs, 0 High Bugs, & 0 High Performance Bottlenecks left across all 168 files** + gradual missile trail fade-out + pod ignition origin fix + shared-material `instance uniform` ship shader batching.
-  - **Build 304+ (Next):** Remaining Medium Performance (4X/HUD/Orrery/Deployment), Medium Bug, and Low findings cleanup sweep.
-- **Priority 2 — Queued Art Remaster:** 26 legacy sprites → `1024px` (Waves 3A/3B/3C) once image quota resets (~5:17 PM local).
-- **Priority 3 — Deferred Gameplay & 4X Track (Later):**
-  - 4X Right-Click Menu Cleanup (Critic Fix #3), ONI / Espionage & Mesan Shadow-Ops, Solarian League & Late-War Endgame, and Final 4-Bookmark Balance & QA Pass.
-- **Explicitly Dropped (Owner Decisions):** In-battle fleet logistics/resupply (stays strictly on the 4X layer), Boards of Inquiry/Courts-Martial, and Institutional Doctrine.
+### A. Session Opener *(Paste before every request in a new Gemini or Antigravity chat — or save as a Gemini Gem!)*
+```text
+PROJECT WORKFLOW RULES — READ BEFORE DOING ANYTHING:
+1. Context First: Read `AGENTS.md` and `STATUS.md` before proposing or changing code. Do NOT read all of `PROJECT_NOTES.md` (only top 50 lines if needed) and do NOT treat files in `docs/archive/` as unfinished work.
+2. Verify Against Reality: Before claiming any feature is missing or built, check the actual source files on disk (trust code + `STATUS.md` over older docs).
+3. One Clean Scope: Work strictly on the task(s) I name below. If I mention a "note for future," log it under `## Playtest Inbox` in `STATUS.md` so it is never lost.
+4. No Silent Drift (Mandatory Build Closeout): A build is NOT done until you have completed ALL of the following:
+   - Bump `BUILD_LABEL` in `scripts/playtest.gd`.
+   - Update `STATUS.md`: update Live Build #, mark finished tasks `[x]` (or remove resolved Playtest Inbox items), update `Last 5 Builds`, and note any unfinished follow-up under `## In-Progress Handoff`.
+   - Prepend a 1-bullet summary to `PROJECT_NOTES.md` (and update `docs/MASTER_ROADMAP.md` ONLY if a major milestone finished).
+   - Run `python3 tools/check_build.py` (LF/tabs, doc build-number sync, Godot `--check-only`, clean git staging) and fix any failures.
+   - Commit ONLY intended files (never `.godot/`, `*.import`, `*.uid`, `*.translation`, `.DS_Store`, `data/rmn/daedalus_pilot.json`, `docs/Honor_Harrington_ePub/`) and push via `git push ssh-origin main`.
+5. Plain-English Closeout Receipt: End with (a) what changed, (b) confirmation of `check_build.py` + commit hash, and (c) a short "What to Check in Godot" list (reminding me visual/runtime behavior is verified in Godot).
 
-## 7. Quick "Where to Look First" Guide
-- **WEGO / Cycles / Detachments / Comms:** Read `GEMINI_HANDOFF.md` + `AGENTS.md` + `command_cycle.gd`, `autonomous_detachments.gd`, `oni_system.gd`, `cycle_briefing_modal.gd`, `strategic_map_ui.gd`.
-- **Tactical Combat / `playtest.gd`:** Read `GEMINI_HANDOFF.md` + `AGENTS.md` + relevant sections of `scripts/playtest.gd` + target `scripts/combat/*.gd` or `scripts/ui/*.gd` file(s).
+MY REQUEST FOR THIS SESSION:
+[Write your task here]
+```
+
+### B. Token-Saver / Emergency Handoff Closer *(Paste when a chat gets long or tokens run low)*
+```text
+PAUSE & HANDOFF: Do not start new work. Update the `## In-Progress Handoff` section at the top of `STATUS.md` with: (1) exact current build & commit, (2) what is half-done or verified, (3) exact next step + files to touch, and (4) any open bugs/decisions. Commit `STATUS.md` if changed, then stop so I can continue cleanly in a fresh chat.
+```
+
+---
+
+## 3. Working With the Owner
+- **Plain English:** The owner is not a software developer. Keep explanations clear and non-technical, ask before major design changes, and make reasonable small choices directly (stating what you chose).
+- **Division of Labor:**
+  - **Google Gemini (`[Gemini]`):** Incremental single-area features, tuning, content/scenarios, small bugs, UI tweaks.
+  - **Google Antigravity (`[Antigravity]`):** Multi-file refactors, shaders/VFX/sprites/audio pipelines, performance passes, full audits, reconciliation sweeps every ~10 Gemini builds.
+- **Read Local Source First:** Always read the exact current `.gd` file(s) from disk before editing — never guess code from memory or copy from GitHub web UI (which strips tabs).
+
+---
+
+## 4. Evergreen Architecture & Module Map
+- **Entry Scene:** `scenes/playtest.tscn` → `scripts/playtest.gd` (tactical canvas + host wiring).
+- **Tactical Combat (`scripts/combat/`):** `battle_state.gd`, `battle_aar.gd`, `ship_breakup_vfx.gd`, `flagship_signals.gd`, `formation_ops.gd`, `formation_planner.gd`, `salvo_ops.gd`, `missile_controller.gd`, `defense_resolver.gd`, `sensor_contact_ops.gd`, `countermissile_ops.gd`, `sensor_assets_ops.gd`, `fire_control_links.gd`, `lac_ops.gd`, `pod_ops.gd`, `beam_ops.gd`, `boarding_ops.gd`, `strike_ops.gd`, `ship_menu_ops.gd`, `enemy_fire_ops.gd`, `engineering_ops.gd`, `damage_control_ops.gd`, `cm_planner.gd`, `fire_distribution.gd`, `escape_pods.gd`, `missile_types.gd`, `officer_traits.gd`, `stealth.gd`, `silent_running.gd`, `spatial_grid.gd`, `character_names.gd`.
+- **Core Rules (`scripts/`):** `damage_resolver.gd`, `hit_location_grid.gd`, `ship_damage_state.gd`, `campaign_state.gd`.
+- **Replay & Audio:** `scripts/replay/` (`replay_ops.gd`, `cycle_event_log.gd`), `scripts/audio/tactical_audio.gd`.
+- **Scenarios:** `scripts/scenarios/` (`scenario_data.gd`, `scenario_runtime.gd`, `scenario_editor_ops.gd`).
+- **Tactical UI & Art Loaders (`scripts/ui/`):** `main_menu_overlay.gd`, `tactical_input_ops.gd`, `battlespace_backdrop.gd`, `tactical_terrain_ops.gd`, `ship_cad_renderer.gd`, `ship_sprite_library.gd`, `ship_sprite_layer.gd`, `ship_art_library.gd`, `texture_cache_loader.gd`, `ship_plate_preview.gd`, `ship_card.gd`, `ship_card_ops.gd`, `fleet_silhouette_dock.gd`, `tactical_radar.gd`, `tactical_hud_ops.gd`, `tactical_map_draw_ops.gd`, `titanic_multimesh_layer.gd`, `vector_vfx.gd`, `deployment_ops.gd`, `portrait_library.gd`, `portrait_frame.gd`, `cic_theme.gd`, `cic_paged_list.gd`, `cic_widgets.gd`, `floating_panel.gd`, `map_overlay_config.gd`, `game_settings.gd`.
+- **Forward+/Metal Shaders (`shaders/`):** `ship_hull.gdshader` (`instance uniform` single-material batching), `impeller_wedge.gdshader`, `sidewall_ripple.gdshader`, `missile_body.gdshader`, `explosion_fireball.gdshader`, `smoke_puff.gdshader`, `shockwave_overlay.gdshader`.
+- **4X Campaign Core (`scripts/strategic/`):** `strategic_state.gd`, `strategic_bridge_ops.gd`, `command_cycle.gd`, `campaign_bookmarks.gd`, `convoy_warfare.gd`, `autonomous_detachments.gd`, `empire_ai.gd`, `patrol_ops.gd`, `in_system_movement.gd`, `system_orrery_data.gd`, `fog_of_war.gd`, `sensor_net_system.gd`, `trade_lanes.gd`, `budget_ledger.gd`, `buships_system.gd`, `bupers_system.gd`, `bulog_system.gd`, `bures_system.gd`, `diplomacy_system.gd`, `frontier_ops.gd`, `logistics_convoys.gd`, `battle_dossier.gd`, `galactic_events.gd`, `flashpoint_ops.gd`, `character_cast.gd`, `oni_system.gd`, `pirate_ops.gd`, `ship_designer.gd`, `civilian_traffic.gd`, `fleet_ops.gd`.
+- **4X UI Panels (`scripts/strategic/ui/`):** `strategic_map_ui.gd` + modular overlays (`cycle_briefing_modal.gd`, `star_system_view.gd`, `bupers_panel.gd`, `ship_designer_panel.gd`, `buships_panel.gd`, `battle_dossier_panel.gd`, `diplomacy_panel.gd`, `oni_panel.gd`, `bulog_panel.gd`, `budget_panel.gd`, `dispatch_bubble_bar.gd`, `fleet_org_modal.gd`, `ship_dossier_modal.gd`).
+- **Offline Utilities (`tools/`):** `check_build.py` (build gatekeeper), `process_ship_sprite.py` (sprite cutout/WebP processor), `generate_cic_chatter.py` (VHF radio chatter generator), `ui_audit.gd` / `run_ui_audit.sh`.
+- **Installed Assets (`assets/`):** `portraits/` (`74/74` Keith Parkinson oil-on-linen `.webp`), `ships/` (`19/19` hero plates), `ship_sprites/` (`52/52` top-down hulls — 100% faction × tier coverage), `intro/` (`4/4` fleet paintings), `audio/cic_chatter/` (`48` VHF radio intercom `.wav` clips), `terrain/`, `fonts/`.

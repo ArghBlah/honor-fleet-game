@@ -1,13 +1,12 @@
-# *Honor of the Fleet* — Master Development Roadmap (Current Live Build: Build 303)
+# *Honor of the Fleet* — Long-Term Milestones & Completed Era Archive
 
-*Last Updated: 2026-12-23 (Current Live Build: **Build 303**)*  
-*Canonical References: `docs/HONORVERSE_LORE_BIBLE.md` · `docs/HONORVERSE_CANON_ROADMAP.md`*
+> **Looking for the current live Build #, Playtest Inbox, or Active Work Queue?**  
+> See **[`STATUS.md`](../STATUS.md)** (the single live scoreboard). This file holds **high-level long-term milestones and completed era summaries** only.
 
-### Standing Architecture & Repo Rules
-- Strict GDScript 4.8 typing, tabs-only indentation, Unix LF, zero variable shadowing.
-- Zero new top-level Bureaus; zero-scroll strategic UI.
-- Locked Keith Parkinson chiaroscuro oil-on-linen `4:5` portrait pipeline (`assets/portraits/<faction>/`).
-- Never stage `.godot/`, `docs/Honor_Harrington_ePub/`, `data/rmn/daedalus_pilot.json`, or `.import`/`.uid` files.
+*Canonical References: `docs/HONORVERSE_LORE_BIBLE.md` · `docs/archive/HONORVERSE_CANON_ROADMAP.md`*
+
+### Standing Rules
+- Engineering, typing, formatting, and build-closeout rules live in `AGENTS.md`.
 - Explicitly retired/dropped ideas (do not re-add): in-battle fleet resupply, Boards of Inquiry / Courts-Martial, Institutional Doctrine.
 
 ---
@@ -191,26 +190,11 @@
 
 ---
 
-## What's Next — Development Roadmap (Build 304+)
+## Upcoming Long-Term Milestones *(Tracked Live in `STATUS.md`)*
 
-*Art Status Clarification: **`52/52` (100% faction × tier coverage)** is complete (`74/74` portraits, `19/19` hero plates, `52/52` ship sprites, `4/4` intro paintings). **Queued after image quota resets (~5:17 PM local):** the `1024px` Remaster of the original 26 legacy `512px`/`256px` ship & station sprites (**Wave 3A:** 7 RMN Manticore hulls, **Wave 3B:** 11 Haven/Andermani/Silesia core hulls, **Wave 3C:** 8 Stations/Misc/Pirates).*
-
-### Priority 1 — Remaining Code Review Cleanup (`code_review_report.md`)
-1. **Build 304+ (Next) — Medium & Low Findings Cleanup Sweep**
-   - Systematically clear remaining verified Medium Performance (4X/HUD/Orrery/Deployment), Medium Bug, and Low findings in `code_review_report.md`.
-
-### Priority 2 — Queued Art Remaster (When Image Quota Resets ~5:17 PM Local)
-5. **1024px Legacy Sprite Remaster (Waves 3A / 3B / 3C — 26 Sprites)**
-   - **Wave 3A:** 7 RMN Manticore hulls (`waller`, `podnought`, `battlecruiser`, `cruiser`, `escort`, `clac`, `lac`).
-   - **Wave 3B:** 11 Haven / Andermani / Silesia core hulls.
-   - **Wave 3C:** 8 Stations / Misc / Pirates.
-
-### Priority 3 — Deferred Gameplay & 4X Strategy Track (Later)
-6. **4X Right-Click Menu Cleanup & Admiralty QoL (Critic Fix #3)**
-   - Group secondary fleet right-click commands into clean `Special Ops ▸` and `Fleet Doctrine ▸` sub-menus (pending owner sign-off on exact split) and streamline late-game repetitive admiralty chores.
-7. **ONI / Espionage & Mesan Shadow-Ops** *(formerly Deferred Build 291)*
-   - Deepen intelligence inside existing ONI/Diplomacy views (zero new top-level Bureaus, no scrolling): recon probes & deep-space listening posts, shipyard/fleet strength fog-of-war uncertainty, counter-intel & tech espionage operations, and late-war Mesan Alignment destabilization events (especially for the 1921 PD bookmark).
-8. **Solarian League & Late-War Endgame** *(formerly Deferred Build 292)*
-   - Full SLN Frontier Fleet & OFS escalation arcs, Talbott Cluster annexation crises, and multi-alliance coalition diplomacy for the 1919 PD (*Operation Thunderbolt*) and 1921 PD (*The Solarian Crisis*) eras.
-9. **Full 4X + SITS Balance, Performance & 4-Bookmark QA Pass**
-   - Live playtest tuning across all 4 historical bookmarks (`1900 / 1905 / 1919 / 1921 PD`), AI defense industry & yard-charter balance, save/load regression checks, and large-fleet (`24v24–48v48`) M3 performance verification.
+1. **Code Review Medium & Low Polish** — Remaining Medium Performance (4X/HUD/Orrery/Deployment), Medium Bug, and Low cleanup items from the 168-file audit.
+2. **26-Sprite `1024px` Legacy Remaster (Waves 3A / 3B / 3C)** — Optional high-res upgrade of the original 26 legacy ship & station sprites (**Wave 3A:** 7 RMN Manticore hulls, **Wave 3B:** 11 Haven/Andermani/Silesia core hulls, **Wave 3C:** 8 Stations/Misc/Pirates) once image quota resets.
+3. **4X Right-Click Menu Cleanup & Admiralty QoL (Critic Fix #3)** — Group secondary fleet right-click commands into clean `Special Ops ▸` and `Fleet Doctrine ▸` sub-menus (pending owner sign-off on exact split) and streamline late-game admiralty chores.
+4. **ONI / Espionage & Mesan Shadow-Ops** — Deepen intelligence inside existing ONI/Diplomacy views (zero new top-level Bureaus, no scrolling): recon probes & deep-space listening posts, shipyard/fleet strength fog-of-war uncertainty, counter-intel & tech espionage operations, and late-war Mesan Alignment destabilization events (especially for the 1921 PD bookmark).
+5. **Solarian League & Late-War Endgame** — Full SLN Frontier Fleet & OFS escalation arcs, Talbott Cluster annexation crises, and multi-alliance coalition diplomacy for the 1919 PD (*Operation Thunderbolt*) and 1921 PD (*The Solarian Crisis*) eras.
+6. **Full 4X + SITS Balance, Performance & 4-Bookmark QA Pass** — Live playtest tuning across all 4 historical bookmarks (`1900 / 1905 / 1919 / 1921 PD`), AI defense industry & yard-charter balance, save/load regression checks, and large-fleet (`24v24–48v48`) M3 performance verification.

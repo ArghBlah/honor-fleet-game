@@ -11,20 +11,27 @@ A 2D Honorverse grand-strategy (4X WEGO) and SITS 2.0 tactical naval warfare gam
 ## Folder Layout
 
 - `scenes/` — Scene files (`.tscn`), including `playtest.tscn` (the main game entry point).
-- `scripts/` — Strictly-typed GDScript 4.8 source (`combat/`, `strategic/`, `ui/`, `audio/`, `scenarios/`, `replay/`).
+- `scripts/` — Strictly-typed GDScript 4.8 source (`combat/`, `strategic/`, `ui/`, `audio/`, `scenarios/`, `replay/`, `sensors/`).
 - `shaders/` — Forward+/Metal 4 CanvasItem shaders (hull lighting, impeller wedges, sidewall ripples, GPU missiles, explosions, smoke, shockwaves).
 - `data/` — Ship specs, pilot JSONs, and rules data (`ships.tsv`, per-faction JSONs).
-- `assets/` — Installed art and audio (`portraits/` 74, `ships/` 19 hero plates, `ship_sprites/` 52 top-down hulls [100% faction × tier coverage], `intro/` 4 fleet paintings, `audio/cic_chatter/` 48 VHF radio clips).
-- `tools/` — Offline asset & audit utilities (`process_ship_sprite.py`, `generate_cic_chatter.py`, `ui_audit.gd`).
-- `docs/` — Roadmaps, canon lore bible, design references, and build history archives.
+- `assets/` — Installed art and audio (`portraits/` 74, `ships/` 19 hero plates, `ship_sprites/` 52 top-down hulls, `intro/` 4 fleet paintings, `audio/cic_chatter/` 48 VHF radio clips).
+- `tools/` — Offline utilities (`check_build.py` gatekeeper, `process_ship_sprite.py`, `generate_cic_chatter.py`, `ui_audit.gd`).
+- `docs/` — Long-term roadmap, canon lore bible, reference PDFs/design doc, and `docs/archive/` (completed plans & Builds 1–180).
 
-## Key Documentation
+## Key Documentation ("One Fact, One File")
 
-- **`docs/MASTER_ROADMAP.md`** — Current live build status (**Build 303**) and upcoming development roadmap.
-- **`GEMINI_HANDOFF.md`** — Compact architecture map, asset counts, and project summary.
-- **`AGENTS.md`** — Engineering, GDScript 4.8 strict typing, formatting, and UI rules.
-- **`PROJECT_NOTES.md`** — Living build history and status (top section; older Builds 1–180 live in `docs/BUILD_HISTORY_ARCHIVE.md`).
+- **`STATUS.md`** — **Single live scoreboard** (current Build #, Playtest Inbox, Active Work Queue, Last 5 Builds).
+- **`AGENTS.md`** — Engineering, GDScript 4.8 strict typing, formatting, and mandatory build closeout rules.
+- **`GEMINI_HANDOFF.md`** — Evergreen architecture/module map and copy-paste session prompts.
+- **`PROJECT_NOTES.md`** — Append-only build history (Builds 181+; older Builds 1–180 live in `docs/archive/BUILD_HISTORY_ARCHIVE.md`).
+- **`docs/MASTER_ROADMAP.md`** — High-level long-term milestones and completed era summaries.
 
-## Status
+## Automated Build Gatekeeper
 
-**Live Build: 303** — Features a full 4X WEGO campaign across 4 historical bookmarks (`1900 / 1905 / 1919 / 1921 PD`), 30 Quick Tactical Battle scenarios, full canon Phases `C1`–`C6`, **52/52** top-down hull sprites (100% faction × tier coverage; 26 legacy sprites queued for `1024px` remaster after image quota reset), Forward+/Metal shader VFX & shared-material `instance uniform` ship batching, hull breakup physics, gradual fading missile trails, cluster-centered pod ignition flares, 48-clip multi-station VHF radio intercom chatter + 4X Admiralty soundscape, polar chart grid, light-speed missile stand-down on surrender, and **0 Critical / 0 High bugs & 0 High perf bottlenecks** across the full 168-file audit. See `docs/MASTER_ROADMAP.md` for upcoming milestones.
+Run before committing any build:
+
+```bash
+python3 tools/check_build.py
+```
+
+Verifies build-number sync across `playtest.gd`, `STATUS.md`, and `PROJECT_NOTES.md`, Unix LF + tabs-only hygiene, clean git staging, and Godot 4.8 `--check-only` compilation on modified scripts.

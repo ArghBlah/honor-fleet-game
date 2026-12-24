@@ -1,8 +1,13 @@
-# Godot 4 editor cache. Godot rebuilds it when the project opens, so it never belongs in git.
+# Godot 4 editor cache & auto-generated import/translation metadata.
+# Godot rebuilds all of these when the project opens, so they never belong in git.
 .godot/
+*.import
+*.uid
+*.translation
 
 # macOS and Windows system files
 .DS_Store
+**/.DS_Store
 Thumbs.db
 desktop.ini
 
@@ -18,3 +23,6 @@ desktop.ini
 
 # Automated UI/UX screenshot & bounds audit output
 tools/ui_audit_out/
+
+# Local reference books (kept on disk, never committed to git)
+docs/Honor_Harrington_ePub/
