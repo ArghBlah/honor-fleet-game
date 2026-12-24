@@ -1456,12 +1456,17 @@ func _build_ui() -> void:
 	g.place_formation_option = OptionButton.new()
 	for i in range(1, g.FORMATION_TYPES.size()):
 		g.place_formation_option.add_item(str(g.FORMATION_TYPES[i][1]), i)
+	g.place_formation_option.tooltip_text = "Choose a formation to apply to the selected ships, active group, or whole fleet."
+	g.place_formation_option.item_selected.connect(func(_idx: int) -> void: g._on_place_form_pressed())
 	place_row.add_child(g.place_formation_option)
 	g.place_spacing_spin = SpinBox.new()
 	g.place_spacing_spin.min_value = 4.0
 	g.place_spacing_spin.max_value = 60.0
 	g.place_spacing_spin.step = 1.0
 	g.place_spacing_spin.value = float(g.FORMATION_DEFAULT_SPACING)
+	g.place_spacing_spin.suffix = " hx"
+	g.place_spacing_spin.tooltip_text = "Spacing in hexes; updates the selected ships, active group, or whole fleet immediately."
+	g.place_spacing_spin.value_changed.connect(func(_val: float) -> void: g._on_place_form_pressed())
 	place_row.add_child(g.place_spacing_spin)
 	g.place_preset_btn = MenuButton.new()
 	g.place_preset_btn.text = "Presets ▾"
@@ -1470,8 +1475,8 @@ func _build_ui() -> void:
 	g.place_preset_btn.get_popup().id_pressed.connect(func(id: int) -> void: g._on_formation_preset_picked(id, true))
 	place_row.add_child(g.place_preset_btn)
 	var form_btn := Button.new()
-	form_btn.text = "Form up selected"
-	form_btn.tooltip_text = "Ctrl/Cmd-click two or more ships, pick a formation, then press this."
+	form_btn.text = "Form up"
+	form_btn.tooltip_text = "Apply the chosen formation and spacing to the selected ships, active group, or whole fleet."
 	form_btn.pressed.connect(g._on_place_form_pressed)
 	place_row.add_child(form_btn)
 	var start_btn := Button.new()

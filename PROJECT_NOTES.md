@@ -5,9 +5,11 @@
 - **Evergreen architecture map & boilerplate prompts:** see `GEMINI_HANDOFF.md`.
 - **Older Builds 1–180:** archived in `docs/archive/BUILD_HISTORY_ARCHIVE.md`.
 
-- Latest build: 312 (**Build 312: Ship Sprite Remaster Wave 3A — 7 RMN Manticore `1024px` Hulls**; `BUILD_LABEL` in `scripts/playtest.gd` reads `312`).
+- Latest build: 313 (**Build 313: Pod-Cloud Launch Origin Fix, Pre-Battle Placement Formation Sync & Ship Sprite Remaster Wave 3B**; `BUILD_LABEL` in `scripts/playtest.gd` reads `313`).
 
-### Build history (recent: Builds 181–312)
+### Build history (recent: Builds 181–313)
+
+- **Build 313 — Pod-Cloud Launch Origin Fix, Pre-Battle Placement Formation Sync & Ship Sprite Remaster Wave 3B (`scripts/combat/{pod_ops,salvo_ops}.gd`, `scripts/ui/{tactical_map_draw_ops,tactical_input_ops,tactical_hud_ops}.gd`, `scripts/playtest.gd`, `assets/ship_sprites/{andermani/{battlecruiser,cruiser,escort},haven/{battlecruiser,cruiser,escort,waller},silesia/{battlecruiser,cruiser,escort,lac}}.webp`):** Fixes pod-launched missile waves visually erupting from a single centroid near the mother ship by spatially clustering igniting pods along `perp` into 1–4 real pod-cloud waves (`pod_ops.gd`), forwarding real `pod_origins` world positions into `_spawn_pod_wave_salvo()` (`salvo_ops.gd`, `playtest.gd`), anchoring `_draw_missile_launch_eruption()` smoke ribbons and ignition starbursts directly to up to 10 sampled pod world positions (`tactical_map_draw_ops.gd`), and extending forward pod ignition streaks (`STREAK_LIFE_S = 0.90`). Upgrades pre-battle placement (`tactical_input_ops.gd`, `tactical_hud_ops.gd`) so picking a formation or spacing immediately arranges the selected ships, active control group, or entire friendly fleet and persists into battle-mode formation controls & `group_formation_layouts`. Faithfully remasters all 11 legacy `512px` Haven, Andermani, and Silesia core hull sprites at 2K into crisp `1024px` transparent `.webp` sprites (`44/52` sprites now hi-res; Wave 3C 8 Stations/Misc/Pirates remain queued).
 
 - **Build 312 — Ship Sprite Remaster Wave 3A: 7 RMN Manticore `1024px` Hulls (`assets/ship_sprites/manticore/{waller,podnought,clac,battlecruiser,cruiser,escort,lac}.webp`, `scripts/playtest.gd`):** Faithfully remasters all 7 legacy `512px` Royal Manticoran Navy top-down hull sprites at 2K (preserving exact silhouettes, bow-right `+X` orientation, turret/bay layouts, and RMN grey-white/navy/gold/cyan livery) and processes them through `tools/process_ship_sprite.py` (`--max-dim 1024 --hard-thresh 12 --soft-thresh 28`) into crisp transparent RGBA `.webp` sprites (`33/52` sprites now hi-res; Waves 3B and 3C remain queued).
 

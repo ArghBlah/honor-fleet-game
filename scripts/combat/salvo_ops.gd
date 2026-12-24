@@ -790,8 +790,8 @@ func _spawn_salvo(shooter: Dictionary, target: Dictionary, tubes: Array, probe: 
 		g._shown_name(shooter), n, tag, r, mql, intel_note, int(shooter["magazine"]), int(shooter["magazine_max"])])
 
 
-# Build 120: Spawn a unified powered wave salvo from igniting missile pods at `spawn_pos`.
-func _spawn_pod_wave_salvo(shooter: Dictionary, target: Dictionary, count: int, missile_type: String, spawn_pos: Vector2, link_id: int = 0) -> Dictionary:
+# Build 120 / Build 313: Spawn a unified powered wave salvo from igniting missile pods at `spawn_pos`.
+func _spawn_pod_wave_salvo(shooter: Dictionary, target: Dictionary, count: int, missile_type: String, spawn_pos: Vector2, link_id: int = 0, pod_origins: Array = []) -> Dictionary:
 	if count <= 0 or shooter.is_empty() or target.is_empty():
 		return {}
 	var tgt_pos: Vector2 = Vector2(target.get("pos", spawn_pos + Vector2.RIGHT * 20.0))
@@ -810,6 +810,9 @@ func _spawn_pod_wave_salvo(shooter: Dictionary, target: Dictionary, count: int, 
 		"launch_time": g.game_time,
 		"launch_origin": spawn_pos,
 		"launch_out_dir": dir,
+		"pod_origins": pod_origins.duplicate(),
+		"trail": [spawn_pos],
+		"trail_times": [g.game_time],
 		"activation_time": g.game_time,
 		"ballistic": false,
 		"off_bore": false,

@@ -399,7 +399,24 @@ func _begin_placement() -> void:
 	g._log("[color=#aaaaaa]Zone debug: anchor %s, enemy %s, %d corners, first corner %s.[/color]" % [str(p_anchor.round()), str(e_anchor.round()), corners.size(), first_corner_str])
 	var p_panel: Control = g.place_panel
 	p_panel.visible = true
-	g._log("[color=#9fd8ff]Placement: drag ships inside the zone. Ctrl/Cmd-click several ships, pick a formation and press Form up. The L button beside a group sets its lead. Start battle when ready.[/color]")
+	# Build 313: Sync placement formation & spacing controls with current starting formation.
+	var start_form: Dictionary = {}
+	for fs_item in (g.friendlies as Array):
+		var f_of: Dictionary = g._formation_of(fs_item as Dictionary)
+		if not f_of.is_empty():
+			start_form = f_of
+			break
+	if not start_form.is_empty():
+		var sf_type: String = str(start_form.get("type", ""))
+		var f_types: Array = g.FORMATION_TYPES
+		for fi in range(1, f_types.size()):
+			if str((f_types[fi] as Array)[0]) == sf_type:
+				if g.place_formation_option != null:
+					g.place_formation_option.select(fi - 1)
+				break
+		if g.place_spacing_spin != null and start_form.has("spacing"):
+			g.place_spacing_spin.set_value_no_signal(float(start_form["spacing"]))
+	g._log("[color=#9fd8ff]Placement: drag ships inside the zone, or pick a formation & spacing to arrange your selected ships, active group, or fleet immediately. Start battle when ready.[/color]")
 	g._update_status()
 	g.queue_redraw()
 
@@ -511,21 +528,58 @@ func _fit_formation(offsets: Array, origin: Vector2, facing: float) -> Array:
 	return fallback
 
 
-# Places the selected ships in the chosen formation around the first selected ship (the guide).
-func _on_place_form_pressed() -> void:
-	if str(g.state) != "place":
-		return
+# Build 313: Resolve the friendly ships that placement formation/spacing applies to:
+# 1) Selected multi-ship launch_group (>= 2), else 2) Selected ship's control group (>= 2),
+# else 3) Entire living friendly fleet. Places the preferred lead/selected ship at index 0.
+func _placement_target_ships() -> Array:
 	var members: Array = []
+	var sel_id: String = str(g.selected_ship)
 	for key_item in (g.launch_group as Array):
 		var s: Dictionary = g._ship(str(key_item))
 		if not s.is_empty() and bool(s["alive"]) and not bool(g._is_hostile(s)):
 			members.append(s)
+	var target_gn: int = 0
+	if members.size() < 2 and sel_id != "":
+		target_gn = ControlGroupsType.group_of(g.control_groups, sel_id)
+		if target_gn > 0:
+			members.clear()
+			for gk in ((g.control_groups as Dictionary).get(target_gn, []) as Array):
+				var gs: Dictionary = g._ship(str(gk))
+				if not gs.is_empty() and bool(gs["alive"]) and not bool(g._is_hostile(gs)):
+					members.append(gs)
 	if members.size() < 2:
-		g._log("Select at least two ships (Ctrl/Cmd-click) before forming up.")
+		members.clear()
+		for fs_item in (g.friendlies as Array):
+			var fs: Dictionary = fs_item
+			if bool(fs.get("alive", false)) and not bool(g._is_hostile(fs)):
+				members.append(fs)
+	if members.size() >= 2:
+		var pref_id: String = ""
+		if target_gn > 0:
+			pref_id = str((g.group_leads as Dictionary).get(target_gn, ""))
+		if pref_id == "":
+			pref_id = sel_id
+		if pref_id != "":
+			for idx in range(1, members.size()):
+				if str((members[idx] as Dictionary).get("id", "")) == pref_id:
+					var guide_s: Dictionary = members[idx]
+					members.remove_at(idx)
+					members.insert(0, guide_s)
+					break
+	return members
+
+
+# Places the selected ships (or active group / whole fleet) in the chosen formation and spacing.
+func _on_place_form_pressed() -> void:
+	if str(g.state) != "place":
+		return
+	var members: Array = _placement_target_ships()
+	if members.size() < 2:
 		return
 	var f_opt: OptionButton = g.place_formation_option
 	var f_types: Array = g.FORMATION_TYPES
-	var f_type: String = str((f_types[f_opt.selected + 1] as Array)[0])
+	var f_idx: int = clampi(f_opt.selected + 1, 1, f_types.size() - 1)
+	var f_type: String = str((f_types[f_idx] as Array)[0])
 	var sp_spin: SpinBox = g.place_spacing_spin
 	var spacing: float = float(sp_spin.value)
 	var guide: Dictionary = members[0]
@@ -536,10 +590,35 @@ func _on_place_form_pressed() -> void:
 	for k in range(members.size()):
 		(members[k] as Dictionary)["pos"] = placed[k]
 	g._form_up(members, f_type, spacing, true)
+	var member_ids: Dictionary = {}
 	for s_item in members:
 		var sm: Dictionary = s_item
 		sm["formation_settled"] = true
-	g._log("Placed %d ships in %s, guided by %s." % [members.size(), str(g._formation_name(f_type)).to_lower(), str(guide["name"])])
+		member_ids[str(sm["id"])] = true
+	# Build 313: Persist chosen formation & spacing into battle controls and control-group layouts
+	# so Start Battle preserves the exact setting for every affected group/fleet.
+	if g.formation_option != null:
+		g.formation_option.select(f_idx)
+	if g.formation_spacing_spin != null:
+		g.formation_spacing_spin.set_value_no_signal(spacing)
+	var cgroups: Dictionary = g.control_groups
+	var grp_layouts: Dictionary = g.group_formation_layouts
+	for gn_raw in cgroups.keys():
+		var gn: int = int(gn_raw)
+		var g_list: Array = cgroups[gn_raw] as Array
+		var alive_in_g: int = 0
+		var all_in_members: bool = true
+		for gk in g_list:
+			var gs: Dictionary = g._ship(str(gk))
+			if gs.is_empty() or not bool(gs.get("alive", false)):
+				continue
+			alive_in_g += 1
+			if not member_ids.has(str(gk)):
+				all_in_members = false
+				break
+		if alive_in_g >= 2 and all_in_members:
+			grp_layouts[gn] = {"type": f_type, "spacing": spacing}
+	g._log("Placed %d ships in %s (%.0f hx spacing), guided by %s." % [members.size(), str(g._formation_name(f_type)).to_lower(), spacing, str(guide["name"])])
 	g.queue_redraw()
 
 

@@ -2319,14 +2319,22 @@ func _draw_missile_launch_eruption(m: Dictionary, ms: Vector2, missile_dir: Vect
 	var fwd := Vector2(-out_dir.y, out_dir.x) if is_pod_w else Vector2(cos(float(shooter.get("facing", 0.0))), sin(float(shooter.get("facing", 0.0))))
 	var half_len: float = clampf(px * 2.4, 6.0, 20.0) if is_pod_w else float(g._ship_screen_half_length(shooter, px))
 	var fade: float = clampf(1.0 - launch_age / 2.6, 0.0, 1.0)
-	var sub_count: int = clampi(int(m.get("n", 4)), 2, 6)
+	var pod_orig_arr: Array = m.get("pod_origins", []) as Array if is_pod_w else []
+	var has_pod_origins: bool = is_pod_w and not pod_orig_arr.is_empty()
+	var sub_count: int = mini(pod_orig_arr.size(), 10) if has_pod_origins else clampi(int(m.get("n", 4)), 2, 6)
 	var spread_len: float = clampf(px * 2.2, 4.0, 22.0) if is_pod_w else clampf(half_len * 0.62, 6.0, 48.0)
 	var kick_dist: float = clampf(px * 1.8 + 10.0, 10.0, 36.0) if is_pod_w else clampf(half_len * 0.95 + 14.0, 14.0, 72.0)
 	var port_out_off: float = clampf(px * 0.4, 1.5, 6.0) if is_pod_w else clampf(half_len * 0.24, 3.0, 22.0)
 	for si in range(sub_count):
 		var u: float = (float(si) / float(maxi(1, sub_count - 1))) - 0.5
-		var port_s: Vector2 = origin_s + fwd * (u * spread_len) + out_dir * port_out_off
-		var fan_angle: float = u * 0.45
+		var port_s: Vector2
+		if has_pod_origins:
+			var p_idx: int = int(floor(float(si) * float(pod_orig_arr.size()) / float(maxi(1, sub_count))))
+			p_idx = clampi(p_idx, 0, pod_orig_arr.size() - 1)
+			port_s = mid_screen + (Vector2(pod_orig_arr[p_idx]) - mid_world) * px
+		else:
+			port_s = origin_s + fwd * (u * spread_len) + out_dir * port_out_off
+		var fan_angle: float = u * (0.24 if has_pod_origins else 0.45)
 		var port_out: Vector2 = out_dir.rotated(fan_angle)
 		var p1: Vector2 = port_s + port_out * kick_dist
 		var p2: Vector2 = ms - missile_dir * clampf(kick_dist * 0.65, 10.0, 42.0) + port_out * (kick_dist * 0.25)

@@ -13,7 +13,7 @@ const DEFAULT_MISSILES_PER_POD := 10
 const EJECT_DURATION := 1.6
 const EJECT_STAGGER := 0.18
 const SPENT_FADE_S := 12.0
-const STREAK_LIFE_S := 0.45
+const STREAK_LIFE_S := 0.90
 const POD_DETECT_MULT := 0.25         # un-ignited drifting pods detected inside 25% of SENSOR_RANGE
 const POD_INTERCEPT_RANGE := 12.0     # close-range enemy PD/lasers pick off drifting pods <= 12 hexes
 const POD_INTERCEPT_INTERVAL := 1.0   # seconds between close-in pod interception bursts per defender
@@ -878,42 +878,81 @@ func _ignite_pod_group(group: Array) -> void:
 	var launch_dir: Vector2 = (tgt_pos - centroid).normalized() if centroid.distance_squared_to(tgt_pos) > 0.001 else Vector2.RIGHT
 	var perp: Vector2 = Vector2(-launch_dir.y, launch_dir.x)
 
-	# Split into 1 wave salvo (<= 120 missiles) or 2 crisp wave salvos (> 120 missiles).
-	var wave_counts: Array = []
-	var wave_origins: Array = []
-	if total_missiles <= MAX_WAVE_SALVO_MISSILES:
-		wave_counts.append(total_missiles)
-		wave_origins.append(centroid)
-	else:
-		var half_n: int = int(total_missiles / 2)
-		wave_counts.append(half_n)
-		wave_counts.append(total_missiles - half_n)
-		wave_origins.append(centroid + perp * 1.4)
-		wave_origins.append(centroid - perp * 1.4)
+	# Build 313: Cluster igniting pods spatially along the cross-track axis (perp) so each wave
+	# salvo spawns at the true world centroid of its pod cluster and records real pod_origins
+	# for per-pod eruption plumes and launch streaks instead of collapsing onto the mother ship.
+	var sorted_pods: Array = group.duplicate()
+	sorted_pods.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return (Vector2(a["pos"]) - centroid).dot(perp) < (Vector2(b["pos"]) - centroid).dot(perp)
+	)
+	var span_perp: float = 0.0
+	if sorted_pods.size() >= 2:
+		var first_p: Vector2 = Vector2((sorted_pods[0] as Dictionary)["pos"])
+		var last_p: Vector2 = Vector2((sorted_pods[sorted_pods.size() - 1] as Dictionary)["pos"])
+		span_perp = absf((last_p - first_p).dot(perp))
+	var num_waves: int = 1
+	if total_missiles > MAX_WAVE_SALVO_MISSILES:
+		num_waves = clampi(int(ceil(float(total_missiles) / float(MAX_WAVE_SALVO_MISSILES))), 2, 4)
+	elif sorted_pods.size() >= 6 and span_perp >= 10.0:
+		num_waves = 2
+	num_waves = mini(num_waves, sorted_pods.size())
+
+	var clusters: Array = []
+	var pods_per_wave: float = float(sorted_pods.size()) / float(num_waves)
+	for wi in range(num_waves):
+		var start_i: int = int(round(float(wi) * pods_per_wave))
+		var end_i: int = sorted_pods.size() if wi == num_waves - 1 else int(round(float(wi + 1) * pods_per_wave))
+		if end_i <= start_i:
+			continue
+		var c_pods: Array = []
+		var c_origins: Array = []
+		var c_sum: Vector2 = Vector2.ZERO
+		var c_msl: int = 0
+		for pi in range(start_i, end_i):
+			var cp: Dictionary = sorted_pods[pi]
+			var cpos: Vector2 = Vector2(cp["pos"])
+			c_pods.append(cp)
+			c_origins.append(cpos)
+			c_sum += cpos
+			c_msl += int(cp.get("missiles", DEFAULT_MISSILES_PER_POD))
+		var c_centroid: Vector2 = c_sum / float(c_pods.size())
+		clusters.append({
+			"pods": c_pods,
+			"origins": c_origins,
+			"centroid": c_centroid,
+			"missiles": c_msl,
+		})
 
 	if g != null and not shooter.is_empty() and not target.is_empty() and g.has_method("_spawn_pod_wave_salvo"):
-		for wi in range(wave_counts.size()):
-			g._spawn_pod_wave_salvo(shooter, target, int(wave_counts[wi]), mtype, Vector2(wave_origins[wi]), link_id)
+		for cl_v in clusters:
+			var cl: Dictionary = cl_v
+			g._spawn_pod_wave_salvo(shooter, target, int(cl["missiles"]), mtype, Vector2(cl["centroid"]), link_id, cl["origins"] as Array)
 
 	var streak_col: Color = Color(1.0, 0.94, 0.62) if side_str == "friendly" else Color(1.0, 0.56, 0.24)
-	var flash_step: int = maxi(1, int(ceil(float(group.size()) / 16.0)))
-	for idx in range(group.size()):
-		var pod: Dictionary = group[idx]
-		var ppos: Vector2 = Vector2(pod["pos"])
-		var dest_origin: Vector2 = Vector2(wave_origins[idx % wave_origins.size()])
-		pod["state"] = "spent"
-		pod["spent_age"] = 0.0
-		pod["vel"] = Vector2(pod.get("base_vel", Vector2.ZERO)) - launch_dir * 0.45 + Vector2(pod.get("fan_vel", Vector2.ZERO)) * 0.3
-		pod_launch_streaks.append({
-			"from": ppos,
-			"to": dest_origin,
-			"col": streak_col,
-			"age": 0.0,
-			"life": STREAK_LIFE_S,
-			"side": side_str,
-		})
-		if g != null and g.vector_vfx != null and (idx % flash_step == 0):
-			g.vector_vfx.spawn_pod_ignite_flash(ppos, streak_col)
+	var flash_step: int = maxi(1, int(ceil(float(group.size()) / 18.0)))
+	var pod_idx: int = 0
+	for cl_v in clusters:
+		var cl: Dictionary = cl_v
+		var cl_center: Vector2 = Vector2(cl["centroid"])
+		var cl_dir: Vector2 = (tgt_pos - cl_center).normalized() if cl_center.distance_squared_to(tgt_pos) > 0.001 else launch_dir
+		for p_v in (cl["pods"] as Array):
+			var pod: Dictionary = p_v
+			var ppos: Vector2 = Vector2(pod["pos"])
+			var streak_tip: Vector2 = ppos.lerp(cl_center, 0.35) + cl_dir * 3.6
+			pod["state"] = "spent"
+			pod["spent_age"] = 0.0
+			pod["vel"] = Vector2(pod.get("base_vel", Vector2.ZERO)) - cl_dir * 0.45 + Vector2(pod.get("fan_vel", Vector2.ZERO)) * 0.3
+			pod_launch_streaks.append({
+				"from": ppos,
+				"to": streak_tip,
+				"col": streak_col,
+				"age": 0.0,
+				"life": STREAK_LIFE_S,
+				"side": side_str,
+			})
+			if g != null and g.vector_vfx != null and (pod_idx % flash_step == 0):
+				g.vector_vfx.spawn_pod_ignite_flash(ppos, streak_col)
+			pod_idx += 1
 
 	if g != null and g.tactical_audio != null:
 		g.tactical_audio.play("pod_ignite", centroid, clampf(0.85 + float(group.size()) * 0.035, 0.85, 1.4))
