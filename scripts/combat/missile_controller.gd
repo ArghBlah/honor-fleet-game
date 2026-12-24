@@ -35,7 +35,8 @@ static func estimate_flight_time(shooter_pos: Vector2, shooter_vel: Vector2, tar
 	var launch_pos := shooter_pos + shooter_vel * maxf(0.0, launch_delay)
 	var target_at_launch := target_pos + target_vel * maxf(0.0, launch_delay)
 	var coast_time := maxf(0.0, activation_delay) if ballistic else 0.0
-	var launch_dir := (target_at_launch - launch_pos).normalized()
+	var launch_delta := target_at_launch - launch_pos
+	var launch_dir := launch_delta.normalized() if launch_delta.length_squared() > 1e-6 else Vector2.RIGHT
 	var coast_velocity := shooter_vel + launch_dir * ballistic_launch_speed
 	var activation_pos := launch_pos + coast_velocity * coast_time
 	var target_at_activation := target_pos + target_vel * (maxf(0.0, launch_delay) + coast_time)
@@ -248,7 +249,8 @@ static func step_salvo(m: Dictionary, target_pos: Vector2, target_vel: Vector2, 
 		m["pos"] = Vector2(m["pos"]) + Vector2(m["vel"]) * dt
 		if not bool(m.get("drive_exhausted", false)) and game_time >= float(m.get("activation_time", game_time)):
 			m["powered"] = true
-			var activation_dir: Vector2 = (target_pos - Vector2(m["pos"])).normalized()
+			var act_delta: Vector2 = target_pos - Vector2(m["pos"])
+			var activation_dir: Vector2 = act_delta.normalized() if act_delta.length_squared() > 1e-6 else (Vector2(m["vel"]).normalized() if Vector2(m["vel"]).length_squared() > 1e-6 else Vector2.RIGHT)
 			m["vel"] = Vector2(m.get("drift_velocity", Vector2.ZERO)) + activation_dir * drive_speed
 			activated = true
 		if bool(m.get("drive_exhausted", false)):

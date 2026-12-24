@@ -889,7 +889,9 @@ func _step_cms(dt: float) -> void:
 				g._log("[color=#80ff99]Salvo #%d intercepted before impact (%d launched: CM -%d%s => 0 hits, 100%% intercepted).[/color]" % [
 					int(salvo["id"]), n_init, cm_tot, (" · Screen PD -%d" % scr_tot) if scr_tot > 0 else ""])
 			continue
-		cm["vel"] = (Vector2(salvo["pos"]) - Vector2(cm["pos"])).normalized() * cm_speed
+		var cm_delta: Vector2 = Vector2(salvo["pos"]) - Vector2(cm["pos"])
+		var cm_dir: Vector2 = cm_delta.normalized() if cm_delta.length_squared() > 1e-6 else (Vector2(cm["vel"]).normalized() if Vector2(cm["vel"]).length_squared() > 1e-6 else Vector2.RIGHT)
+		cm["vel"] = cm_dir * cm_speed
 		cm["pos"] = Vector2(cm["pos"]) + Vector2(cm["vel"]) * dt
 		cms_arr[write_cm] = cm
 		write_cm += 1

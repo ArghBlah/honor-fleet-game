@@ -583,7 +583,8 @@ func _draw_minefields(mid_world: Vector2, mid_screen: Vector2, px: float, font: 
 		if field.is_empty():
 			continue
 		var at2: Vector2 = mid_screen + (Vector2(k["pos"]) - mid_world) * px
-		var heading := (Vector2(field["pos"]) - Vector2(k["pos"])).normalized()
+		var strike_delta: Vector2 = Vector2(field["pos"]) - Vector2(k["pos"])
+		var heading := strike_delta.normalized() if strike_delta.length_squared() > 1e-6 else Vector2.RIGHT
 		g.draw_line(at2 - heading * 10.0, at2, Color(1.0, 0.55, 0.3), 2.5)
 		g.draw_string(font, at2 + Vector2(6, -4), "×%d" % int(k["n"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(1.0, 0.55, 0.3))
 

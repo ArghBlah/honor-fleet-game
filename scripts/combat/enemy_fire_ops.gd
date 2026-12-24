@@ -216,7 +216,8 @@ func _ai_broadside_setup(ship: Dictionary, target: Dictionary, range_now: float)
 	if int(best["count"]) <= now:
 		return none
 	if range_now > g.AI_FIRE_RANGE:
-		var to_target: Vector2 = (believed - Vector2(ship["pos"])).normalized()
+		var to_delta: Vector2 = believed - Vector2(ship["pos"])
+		var to_target: Vector2 = to_delta.normalized() if to_delta.length_squared() > 1e-6 else Vector2.RIGHT
 		var closing: float = (Vector2(ship["vel"]) - Vector2(target["vel"])).dot(to_target)
 		# Build 92: don't cut engines out of firing range if under missile attack or closing slowly; close at full burn first.
 		if closing < 1.2 or _ai_under_fire(ship):
@@ -331,7 +332,8 @@ func _ai_under_fire(ai: Dictionary) -> bool:
 func _ai_fire_decision(ai: Dictionary, target: Dictionary, range_now: float) -> Dictionary:
 	if range_now <= g.AI_FIRE_RANGE:
 		return {"fire": true, "ballistic": range_now > g.AI_BALLISTIC_MIN_RANGE, "delay": g.AI_COMMON_ACTIVATION_DELAY, "why": ""}
-	var to_target: Vector2 = (Vector2(target["pos"]) - Vector2(ai["pos"])).normalized()
+	var fire_delta: Vector2 = Vector2(target["pos"]) - Vector2(ai["pos"])
+	var to_target: Vector2 = fire_delta.normalized() if fire_delta.length_squared() > 1e-6 else Vector2.RIGHT
 	var closing: float = (Vector2(ai["vel"]) - Vector2(target["vel"])).dot(to_target)
 	var under_fire: bool = _ai_under_fire(ai)
 	# Build 92: missiles eject at BALLISTIC_LAUNCH_SPEED (~3 hex/s) on top of ship velocity, so even a

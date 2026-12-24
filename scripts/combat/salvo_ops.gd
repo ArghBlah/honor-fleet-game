@@ -227,7 +227,8 @@ func _step_linked_rendezvous(dt: float) -> void:
 		if ship_names.size() > 1:
 			master["owner"] = "%s (+%d linked)" % [ship_names[0], ship_names.size() - 1]
 		var tgt: Dictionary = master["target"]
-		var dir_to_tgt: Vector2 = (Vector2(tgt["pos"]) - Vector2(master["pos"])).normalized()
+		var rv_delta: Vector2 = Vector2(tgt["pos"]) - Vector2(master["pos"])
+		var dir_to_tgt: Vector2 = rv_delta.normalized() if rv_delta.length_squared() > 1e-6 else (Vector2(master.get("vel", Vector2.RIGHT)).normalized() if Vector2(master.get("vel", Vector2.RIGHT)).length_squared() > 1e-6 else Vector2.RIGHT)
 		if bool(grp.get("ballistic", false)) and g.game_time < float(master.get("activation_time", 0.0)):
 			master["powered"] = false
 			master["vel"] = Vector2(master.get("drift_velocity", Vector2.ZERO)) + dir_to_tgt * g.BALLISTIC_LAUNCH_SPEED

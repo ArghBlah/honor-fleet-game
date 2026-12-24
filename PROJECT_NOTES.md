@@ -5,9 +5,11 @@
 - **Evergreen architecture map & boilerplate prompts:** see `GEMINI_HANDOFF.md`.
 - **Older Builds 1–180:** archived in `docs/archive/BUILD_HISTORY_ARCHIVE.md`.
 
-- Latest build: 309 (**Build 309: Medium & Low Code Review Cleanup Pass #1 — 4X Strategic Layer**; `BUILD_LABEL` in `scripts/playtest.gd` reads `309`).
+- Latest build: 310 (**Build 310: Medium & Low Code Review Cleanup Pass #2 — Tactical Combat Layer**; `BUILD_LABEL` in `scripts/playtest.gd` reads `310`).
 
-### Build history (recent: Builds 181–309)
+### Build history (recent: Builds 181–310)
+
+- **Build 310 — Medium & Low Code Review Cleanup Pass #2 (`scripts/combat/{countermissile_ops,missile_controller,salvo_ops,sensor_assets_ops,enemy_fire_ops}.gd`, `scripts/playtest.gd`):** Audited all 94 combat, UI, scenario, and replay scripts with Godot 4.8 `--check-only` (**0 warnings/errors**) and hardened 7 coincident-position zero-vector `.normalized()` edge cases across countermissile homing (`countermissile_ops.gd`), ballistic missile flight-time estimation & activation (`missile_controller.gd`), linked-salvo rendezvous release (`salvo_ops.gd`), mine-strike vector drawing (`sensor_assets_ops.gd`), and AI closing-rate calculations (`enemy_fire_ops.gd`).
 
 - **Build 309 — Medium & Low Code Review Cleanup Pass #1 (`scripts/strategic/{conquest_system,solarian_crisis,strategic_state,patrol_ops,strategic_bridge_ops}.gd`, `scripts/playtest.gd`):** Fixes 5 verified 4X Strategic Medium/Low bugs: replaces invalid `"none"` treaty values with `"peace"` in `ConquestSystem` (`on_empire_eliminated` & victory treaty check); restores `state.treaties` lookup in `SolarianCrisis.can_invite_grand_alliance()` so Trade/NAP partners properly receive the `+15` relation threshold discount; restricts POW capture creation in `StrategicState.apply_tactical_result()` to `PLAYABLE_FACTIONS` (preventing unexchangeable `solarian`/`neutral` POW records); excludes `solarian` fleets from `PatrolOps.is_raider_fleet()` so SLN invasion fleets are never hijacked by raider patrol logic; and detaches debrief portrait cards with `remove_child()` before `queue_free()` in `StrategicBridgeOps._populate_debrief_portraits()`.
 
