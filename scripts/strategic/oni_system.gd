@@ -286,13 +286,17 @@ static func ensure_mesa_shadow(state, oni_dict: Dictionary = {}) -> Dictionary:
 	ms["next_cell_id"] = maxi(1, int(ms.get("next_cell_id", 1)))
 	if not ms.has("cells") or typeof(ms["cells"]) != TYPE_ARRAY:
 		ms["cells"] = []
+	var orig_cells: Array = ms["cells"] as Array
+	var needs_rebuild: bool = orig_cells.size() > MESA_MAX_CELLS
 	var clean_cells: Array = []
-	for c_item in (ms["cells"] as Array):
+	for c_item in orig_cells:
 		if typeof(c_item) != TYPE_DICTIONARY:
+			needs_rebuild = true
 			continue
 		var cd: Dictionary = c_item as Dictionary
 		var ckind: String = str(cd.get("kind", "manpower_cell"))
 		if not MESA_CELL_DEFS.has(ckind):
+			needs_rebuild = true
 			continue
 		cd["kind"] = ckind
 		cd["id"] = str(cd.get("id", "mesa_%d" % int(ms["next_cell_id"])))
@@ -304,7 +308,8 @@ static func ensure_mesa_shadow(state, oni_dict: Dictionary = {}) -> Dictionary:
 		clean_cells.append(cd)
 		if clean_cells.size() >= MESA_MAX_CELLS:
 			break
-	ms["cells"] = clean_cells
+	if needs_rebuild:
+		ms["cells"] = clean_cells
 	return ms
 
 
@@ -452,7 +457,7 @@ static func _spawn_mesa_cell(state, ms: Dictionary) -> Dictionary:
 		"detected": det_on_entry,
 		"planted_day": float(state.day_float),
 	}
-	cells.append(cell)
+	(ms["cells"] as Array).append(cell)
 	if det_on_entry:
 		state.add_log("ONI SHADOW ALERT: Detected %s operating in %s! Purge in ONI or run a Mesan Counter-Sweep." % [str(cell["label"]), tgt_name], "alert")
 	return cell

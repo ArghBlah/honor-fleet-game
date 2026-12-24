@@ -21,6 +21,7 @@ const BOOKMARK_DEFS := {
 		"desc": "Pre-war cold peace & border friction around Basilisk Station. Era I tech (Lv 0), leaner starting treasuries (0.88x), Grayson unaligned, and a slow-burn buildup before the First Havenite War.",
 		"treasury_mult": 0.88,
 		"treasury_flat": 0.0,
+		"budget_mult": 0.94,
 		"manticore_haven_war": false,
 		"manticore_haven_rel": -20.0,
 		"grayson_ally_manticore": false,
@@ -37,6 +38,7 @@ const BOOKMARK_DEFS := {
 		"desc": "Classic outbreak of the First Havenite War. Standard Era I fleets, balanced treasuries, and full tech progression from Beta-Node Impeller Rings to Podnoughts & Apollo.",
 		"treasury_mult": 1.0,
 		"treasury_flat": 0.0,
+		"budget_mult": 1.0,
 		"manticore_haven_war": false,
 		"manticore_haven_rel": 0.0,
 		"grayson_ally_manticore": false,
@@ -53,6 +55,7 @@ const BOOKMARK_DEFS := {
 		"desc": "Second Havenite War erupts! Manticore & Haven start AT WAR, Grayson is Allied to Manticore, empires begin with Mid-War Era II/III BuRes tech (Grayson Compensators, Podnought SD(P)s, FTL Pulse Nets), +250 Cr war chest, and flagship reinforcements.",
 		"treasury_mult": 1.0,
 		"treasury_flat": 250.0,
+		"budget_mult": 1.22,
 		"manticore_haven_war": true,
 		"manticore_haven_rel": -85.0,
 		"grayson_ally_manticore": true,
@@ -79,6 +82,7 @@ const BOOKMARK_DEFS := {
 		"desc": "Peak late-war super-tech showdown! Manticore & Haven locked in total war, Grayson Allied to Manticore, Era III/IV BuRes unlocked (Apollo/Keyhole FTL FC, Ghost Rider Drones, SD(P)s, CLACs & Strike LACs), T2 capital forts, +450 Cr war chest, and late-war capital divisions.",
 		"treasury_mult": 1.0,
 		"treasury_flat": 450.0,
+		"budget_mult": 1.32,
 		"manticore_haven_war": true,
 		"manticore_haven_rel": -95.0,
 		"grayson_ally_manticore": true,
@@ -147,15 +151,18 @@ static func apply_post_slice2(state, bookmark_id: String) -> void:
 	if clean_id == DEFAULT_BOOKMARK:
 		return
 
-	# 1. Treasury adjustments
+	# 1. Treasury & wartime mobilization annual budget adjustments
 	var t_mult := float(bdef.get("treasury_mult", 1.0))
 	var t_flat := float(bdef.get("treasury_flat", 0.0))
+	var b_mult := float(bdef.get("budget_mult", 1.0))
 	for fid_raw in state.PLAYABLE_FACTIONS:
 		var fid := str(fid_raw)
 		if not state.empires.has(fid):
 			continue
 		var emp: Dictionary = state.empires[fid]
 		emp["treasury"] = maxf(100.0, float(emp.get("treasury", 500.0)) * t_mult + t_flat)
+		if absf(b_mult - 1.0) > 0.001:
+			emp["annual_budget"] = roundf(maxf(400.0, float(emp.get("annual_budget", 1000.0)) * b_mult))
 
 	# 2. Starting BuRes breakthrough levels
 	var bures_map: Dictionary = bdef.get("bures_levels", {}) as Dictionary
