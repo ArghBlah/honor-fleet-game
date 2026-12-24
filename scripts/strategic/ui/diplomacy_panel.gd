@@ -587,7 +587,9 @@ func refresh(st: StrategicStateType) -> void:
 		var nl := Label.new()
 		nl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		nl.clip_text = true
+		nl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		nl.text = "%s (%s)" % [emp_name, emp_short]
+		nl.tooltip_text = nl.text
 		nl.add_theme_font_size_override("font_size", 16)
 		nl.add_theme_color_override("font_color", fcol)
 		CicThemeType.apply_bold(nl)
@@ -657,6 +659,7 @@ func refresh(st: StrategicStateType) -> void:
 
 		var oni_l := Label.new()
 		oni_l.clip_text = true
+		oni_l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		oni_l.add_theme_font_size_override("font_size", 12)
 		oni_l.mouse_filter = Control.MOUSE_FILTER_PASS
 		if not oni_d.is_empty():
@@ -684,6 +687,7 @@ func refresh(st: StrategicStateType) -> void:
 
 		var mood_l := Label.new()
 		mood_l.clip_text = true
+		mood_l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		mood_l.add_theme_font_size_override("font_size", 12)
 		if tr_s == "war":
 			var l_sc_m: int = roundi(float(war_lev.get("score", 0.0)))
@@ -734,6 +738,8 @@ func refresh(st: StrategicStateType) -> void:
 			var elbl := Label.new()
 			elbl.text = "ENVOY IN TALKS: %s (%dd remaining)" % [str(pend_env["label"]), ceili(maxf(0.1, float(pend_env["days_left"])))]
 			elbl.clip_text = true
+			elbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+			elbl.tooltip_text = elbl.text
 			elbl.add_theme_font_size_override("font_size", 11)
 			elbl.add_theme_color_override("font_color", Color(1.0, 0.88, 0.42))
 			env_strip.add_child(elbl)
@@ -974,7 +980,65 @@ func _refresh_politics(pf: String, emp: Dictionary) -> void:
 		b_outer.add_theme_constant_override("separation", 6)
 		bcard.add_child(b_outer)
 
-		# Top Row: 4:5 PortraitFrame + Header/Loyalty/Doctrine
+		var b_disp: String = str(b.get("name", bid.capitalize()))
+		var b_title: String = b_disp
+		var b_leader: String = ""
+		var paren_i: int = b_disp.find(" (")
+		if paren_i > 0:
+			b_title = b_disp.substr(0, paren_i).strip_edges()
+			b_leader = b_disp.substr(paren_i + 2).trim_suffix(")").strip_edges()
+
+		# Full-Width Card Header Strip (prevents mid-word truncation next to portrait)
+		var bhb_strip := CicWidgetsType.make_header_strip(b_col, 8.0, 4.0)
+		b_outer.add_child(bhb_strip)
+		var bhb_v := VBoxContainer.new()
+		bhb_v.add_theme_constant_override("separation", 1)
+		bhb_strip.add_child(bhb_v)
+		var bhb := HBoxContainer.new()
+		bhb.add_theme_constant_override("separation", 6)
+		bhb_v.add_child(bhb)
+		var bnl := Label.new()
+		bnl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		bnl.clip_text = true
+		bnl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		bnl.text = b_title
+		bnl.tooltip_text = b_disp
+		bnl.mouse_filter = Control.MOUSE_FILTER_PASS
+		bnl.add_theme_font_size_override("font_size", 14)
+		bnl.add_theme_color_override("font_color", b_col)
+		CicThemeType.apply_bold(bnl)
+		bhb.add_child(bnl)
+		bhb.add_child(CicWidgetsType.make_stat_pill("", "%d%%" % wt, Color(0.55, 0.84, 1.0), "Cabinet Voting Weight: %d%%" % wt, false))
+		var bstat := Label.new()
+		bstat.add_theme_font_size_override("font_size", 13)
+		CicThemeType.apply_bold(bstat)
+		if c_act:
+			bstat.text = "%d%% · CRACK %dd" % [roundi(loy), c_days]
+			bstat.tooltip_text = str(DomesticFactionsType.CRACK_EFFECT_LABELS.get(bid, "Unrest"))
+			bstat.mouse_filter = Control.MOUSE_FILTER_PASS
+			bstat.add_theme_color_override("font_color", Color(1.0, 0.45, 0.38))
+		elif fuse_d > 0.5:
+			var f_rem := maxi(1, ceili(75.0 - fuse_d))
+			bstat.text = "%d%% · FUSE %dd" % [roundi(loy), f_rem]
+			bstat.add_theme_color_override("font_color", Color(1.0, 0.82, 0.36))
+		elif rally_d > 0:
+			bstat.text = "%d%% · SHIELD %dd" % [roundi(loy), rally_d]
+			bstat.add_theme_color_override("font_color", Color(0.52, 0.96, 0.84))
+		else:
+			bstat.text = "%d%%" % roundi(loy)
+			bstat.add_theme_color_override("font_color", b_col)
+		bhb.add_child(bstat)
+		if b_leader != "":
+			var bsub := Label.new()
+			bsub.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			bsub.clip_text = true
+			bsub.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+			bsub.text = b_leader
+			bsub.add_theme_font_size_override("font_size", 11)
+			bsub.add_theme_color_override("font_color", Color(0.74, 0.84, 0.94))
+			bhb_v.add_child(bsub)
+
+		# Middle Row: 4:5 PortraitFrame + Loyalty Bar & Doctrine
 		var b_top := HBoxContainer.new()
 		b_top.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b_top.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -982,9 +1046,8 @@ func _refresh_politics(pf: String, emp: Dictionary) -> void:
 		b_outer.add_child(b_top)
 
 		var bp_frame := PortraitFrameType.new()
-		var b_disp := str(b.get("name", bid.capitalize()))
-		bp_frame.configure(str(b.get("portrait_id", DomesticFactionsType.BLOC_PORTRAITS.get(bid, ""))), pf, b_disp, b_col, Vector2(116.0, 145.0), c_act, false, false, bid)
-		bp_frame.set_fill_height_aspect(true, 112.0, 152.0)
+		bp_frame.configure(str(b.get("portrait_id", DomesticFactionsType.BLOC_PORTRAITS.get(bid, ""))), pf, b_disp, b_col, Vector2(104.0, 130.0), c_act, false, false, bid)
+		bp_frame.set_fill_height_aspect(true, 96.0, 136.0)
 		var b_axis: Dictionary = DomesticFactionsType.BLOC_LEAN_AXES.get(bid, {})
 		var b_lsc := float(b.get("lean_score", adm_lean_sc if bid == "admiralty" else 0.0))
 		var b_doc: Dictionary = DomesticFactionsType.bloc_doctrine_info(bid, b_lsc)
@@ -1023,40 +1086,6 @@ func _refresh_politics(pf: String, emp: Dictionary) -> void:
 		bvb.add_theme_constant_override("separation", 5)
 		b_top.add_child(bvb)
 
-		var bhb_strip := CicWidgetsType.make_header_strip(b_col, 8.0, 5.0)
-		bvb.add_child(bhb_strip)
-		var bhb := HBoxContainer.new()
-		bhb.add_theme_constant_override("separation", 5)
-		bhb_strip.add_child(bhb)
-		var bnl := Label.new()
-		bnl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		bnl.clip_text = true
-		bnl.text = b_disp
-		bnl.add_theme_font_size_override("font_size", 15)
-		bnl.add_theme_color_override("font_color", b_col)
-		CicThemeType.apply_bold(bnl)
-		bhb.add_child(bnl)
-		bhb.add_child(CicWidgetsType.make_stat_pill("", "%d%%" % wt, Color(0.55, 0.84, 1.0), "Cabinet Voting Weight: %d%%" % wt, false))
-		var bstat := Label.new()
-		bstat.add_theme_font_size_override("font_size", 14)
-		CicThemeType.apply_bold(bstat)
-		if c_act:
-			bstat.text = "%d%% · CRACK %dd" % [roundi(loy), c_days]
-			bstat.tooltip_text = str(DomesticFactionsType.CRACK_EFFECT_LABELS.get(bid, "Unrest"))
-			bstat.mouse_filter = Control.MOUSE_FILTER_PASS
-			bstat.add_theme_color_override("font_color", Color(1.0, 0.45, 0.38))
-		elif fuse_d > 0.5:
-			var f_rem := maxi(1, ceili(75.0 - fuse_d))
-			bstat.text = "%d%% · FUSE %dd" % [roundi(loy), f_rem]
-			bstat.add_theme_color_override("font_color", Color(1.0, 0.82, 0.36))
-		elif rally_d > 0:
-			bstat.text = "%d%% · SHIELD %dd" % [roundi(loy), rally_d]
-			bstat.add_theme_color_override("font_color", Color(0.52, 0.96, 0.84))
-		else:
-			bstat.text = "%d%%" % roundi(loy)
-			bstat.add_theme_color_override("font_color", b_col)
-		bhb.add_child(bstat)
-
 		var bpb := ProgressBar.new()
 		bpb.min_value = 0.0
 		bpb.max_value = 100.0
@@ -1092,6 +1121,7 @@ func _refresh_politics(pf: String, emp: Dictionary) -> void:
 
 		var hint_l: Label = Label.new()
 		hint_l.clip_text = true
+		hint_l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		hint_l.add_theme_font_size_override("font_size", 11)
 		if doc_tier == "APEX":
 			hint_l.text = "APEX DOCTRINE ACTIVE"
@@ -1111,6 +1141,8 @@ func _refresh_politics(pf: String, emp: Dictionary) -> void:
 				r_hint = str(b_axis.get("right", "Right"))
 			hint_l.text = "Next Tier: Shift ±35 for T1 (%s / %s)" % [l_hint, r_hint]
 			hint_l.add_theme_color_override("font_color", Color(0.64, 0.74, 0.86))
+		hint_l.tooltip_text = hint_l.text
+		hint_l.mouse_filter = Control.MOUSE_FILTER_PASS
 		bvb.add_child(hint_l)
 
 		# Bottom Row (FULL WIDTH underneath portrait+header): ◀ Wing + _LeanTugBar + Wing ▶
@@ -1640,6 +1672,7 @@ func _refresh_minor_polities(pf: String) -> void:
 		var name_l := Label.new()
 		name_l.text = str(pdef["name"])
 		name_l.clip_text = true
+		name_l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		name_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		name_l.add_theme_font_size_override("font_size", 16)
 		name_l.add_theme_color_override("font_color", Color(0.45, 1.0, 0.72) if is_ally else (Color(1.0, 0.45, 0.38) if is_hostile else Color(0.94, 0.98, 1.0)))

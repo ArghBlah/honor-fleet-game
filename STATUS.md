@@ -2,8 +2,8 @@
 
 > **Single Source of Truth:** Every new Gemini or Antigravity chat reads **`AGENTS.md` + `STATUS.md`** first and updates **`STATUS.md` + `PROJECT_NOTES.md`** at the end of every build. Never duplicate backlog/status across other docs.
 
-- **Live Build:** 304
-- **Last Feature Commit:** Build 304 (`main` → `ssh-origin/main`)
+- **Live Build:** 305
+- **Last Feature Commit:** Build 305 (`main` → `ssh-origin/main`)
 - **Installed Assets:** `74/74` portraits · `19/19` hero plates · `52/52` ship sprites (100% faction × tier coverage) · `4/4` intro paintings · `48` VHF CIC radio clips
 - **Code Audit Status (168 files):** **0 Critical Bugs · 0 High Bugs · 0 High Perf · 0 Remaining Medium Perf** (Medium/Low bug & code cleanup remaining)
 - **Automated Gatekeeper:** `python3 tools/check_build.py` (checks build sync, LF/tabs, clean staging, Godot `--check-only`)
@@ -12,7 +12,7 @@
 
 ## In-Progress Handoff
 
-*(Empty — last build `304` completed cleanly and pushed. When pausing mid-task or low on tokens, write: current build/commit, half-done work, exact next step + files, and open decisions here.)*
+*(Empty — last build `305` completed cleanly and pushed. When pausing mid-task or low on tokens, write: current build/commit, half-done work, exact next step + files, and open decisions here.)*
 
 ---
 
@@ -42,11 +42,11 @@ Routing tags: **`[Gemini · Small]`** = incremental single-area change · **`[An
 
 *(Older build history: Builds 181–298 in `PROJECT_NOTES.md`, Builds 1–180 in `docs/archive/BUILD_HISTORY_ARCHIVE.md`.)*
 
-- **Build 304:** Remaining Medium Performance Pass — cached 4X nebula/starbloom textures, single-source Dijkstra, `fleet_power()` custom-design cache, dispatch/diplomacy rebuild guards, `CicWidgetsType.clear_children()` across Bureau panels/modals, and tactical LAC/CM/sensor/HUD loop hoisting.
+- **Build 305:** Diplomacy Coalition Bloc card header layout fix (full-width header strip with split bloc title + representative subtitle so names never clip next to portraits) + `OVERRUN_TRIM_ELLIPSIS` & hover tooltips on clipped Bureau headers (`diplomacy_panel`, `budget_panel`, `bures_panel`, `oni_panel`).
+- **Build 304 (`8bfc859`):** Remaining Medium Performance Pass — cached 4X nebula/starbloom textures, single-source Dijkstra, `fleet_power()` custom-design cache, dispatch/diplomacy rebuild guards, `CicWidgetsType.clear_children()` across Bureau panels/modals, and tactical LAC/CM/sensor/HUD loop hoisting.
 - **Build 303 (`67c0565`):** Apple Silicon M3 60 FPS Performance Pass — all 8 High + 5 core tactical Medium perf bottlenecks cleared; single shared-material `instance uniform` `ship_hull.gdshader` batching.
 - **Build 302 (`87c860e`):** Pod ignition animation origin fix (flares/smoke now erupt at the pods, not mother ship) + all 17 remaining tactical High bugs (**0 Critical / 0 High Bugs left**).
 - **Build 301 (`13ee86b`):** All 14 remaining 4X High bugs (Shards 08–10, 4X layer 100% High-bug-free) + gradual timestamped missile trail fade-out (`MISSILE_TRAIL_MAX = 24`).
-- **Build 300 (`298f4b0`):** All 3 Critical audit bugs (`z_index = 0` pass ordering, Scenario Editor `open({})`, Replay `PackedStringArray` cache) + top combat & UI soft-lock fixes.
 
 ---
 

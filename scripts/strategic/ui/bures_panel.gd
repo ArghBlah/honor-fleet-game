@@ -193,6 +193,7 @@ func _build_ui() -> void:
 		title_l.text = str(fdef["label"])
 		title_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		title_l.clip_text = true
+		title_l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		title_l.add_theme_font_size_override("font_size", 15)
 		title_l.add_theme_color_override("font_color", Color(0.94, 0.98, 1.0))
 		CicThemeType.apply_bold(title_l)

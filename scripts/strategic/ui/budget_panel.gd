@@ -62,6 +62,7 @@ func _build_ui() -> void:
 	debt_stage_lbl.text = "FISCAL HEALTH: SOLVENT"
 	debt_stage_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	debt_stage_lbl.clip_text = true
+	debt_stage_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	debt_stage_lbl.add_theme_font_size_override("font_size", 15)
 	debt_stage_lbl.add_theme_color_override("font_color", Color(0.45, 1.0, 0.65))
 	CicThemeType.apply_bold(debt_stage_lbl)

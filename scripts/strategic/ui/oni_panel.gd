@@ -1219,6 +1219,8 @@ func _refresh_dossiers() -> void:
 		h1.text = "%s (%s)" % [str(d["name"]), str(d["short"])]
 		h1.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		h1.clip_text = true
+		h1.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		h1.tooltip_text = h1.text
 		h1.add_theme_font_size_override("font_size", 15)
 		h1.add_theme_color_override("font_color", fcol)
 		CicThemeType.apply_bold(h1)
@@ -1336,6 +1338,8 @@ func _refresh_ops(pf: String) -> void:
 			h1.text = "%s (%s)" % [str(op["label"]), tgt_lbl]
 			h1.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			h1.clip_text = true
+			h1.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+			h1.tooltip_text = h1.text
 			h1.add_theme_font_size_override("font_size", 13)
 			h1.add_theme_color_override("font_color", Color(0.94, 0.96, 1.0))
 			CicThemeType.apply_bold(h1)
