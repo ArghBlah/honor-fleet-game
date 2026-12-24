@@ -913,6 +913,19 @@ func _refresh_politics(pf: String, emp: Dictionary) -> void:
 		if lom_mo > 0:
 			var lom_tip := "Privateer Letters of Marque active (%d mo left): +65 Cr/mo anti-piracy bounty revenue." % lom_mo
 			gov_pills_row.add_child(CicWidgetsType.make_stat_pill("credits", "Letters of Marque (%dmo)" % lom_mo, Color(0.45, 1.0, 0.72), lom_tip, true))
+		var ms_d: Dictionary = OniType.mesa_status_summary(state)
+		var m_pol: Array = ms_d.get("political_cells", []) as Array
+		var m_dip: Array = ms_d.get("diplomatic_cells", []) as Array
+		var m_cnt: int = m_pol.size() + m_dip.size()
+		if m_cnt > 0:
+			var m_tips: PackedStringArray = PackedStringArray(["Mesan Alignment covert interference detected — purge in ONI!"])
+			for mc_item in m_pol:
+				var mcd: Dictionary = mc_item as Dictionary
+				m_tips.append("• %s targeting %s (-2%% Loyalty/mo)" % [str(mcd.get("label", "Whisper Cell")), str(mcd.get("target_name", "Cabinet"))])
+			for md_item in m_dip:
+				var mdd: Dictionary = md_item as Dictionary
+				m_tips.append("• %s at %s (-2 Relations/mo)" % [str(mdd.get("label", "Provocateur")), str(mdd.get("target_name", "Embassy"))])
+			gov_pills_row.add_child(CicWidgetsType.make_stat_pill("oni", "Mesa Cell (%d)" % m_cnt, Color(1.0, 0.42, 0.68), "\n".join(m_tips), true))
 		if rescind_acad_btn != null:
 			rescind_acad_btn.visible = acad_fast
 			gov_pills_row.move_child(rescind_acad_btn, -1)

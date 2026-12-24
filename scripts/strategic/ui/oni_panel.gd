@@ -52,6 +52,8 @@ var dos_list_box: VBoxContainer
 var comms_radio_btn: Button
 var comms_courier_btn: Button
 var comms_status_lbl: Label
+var mesa_status_lbl: Label
+var mesa_purge_btn: Button
 var pirate_summary_lbl: Label
 
 # Mode 2: Covert Operations & Timed Naval Prep Quests
@@ -220,8 +222,39 @@ func _build_ui() -> void:
 	comms_status_lbl.add_theme_color_override("font_color", Color(0.84, 0.93, 1.0))
 	comms_hb.add_child(comms_status_lbl)
 
+	# Build 306: Compact 1-row Mesan Alignment Shadow-Ops counter-intel strip
+	var mesa_p := PanelContainer.new()
+	mesa_p.add_theme_stylebox_override("panel", CicWidgetsType.make_card_style(Color(0.94, 0.44, 0.72, 0.86), 0.14, 3, 12.0, 6.0))
+	dos_root.add_child(mesa_p)
+	var mesa_hb := HBoxContainer.new()
+	mesa_hb.add_theme_constant_override("separation", 8)
+	mesa_p.add_child(mesa_hb)
+	var mesa_hdr := Label.new()
+	mesa_hdr.text = "MESA SHADOW-OPS"
+	mesa_hdr.add_theme_font_size_override("font_size", 12)
+	mesa_hdr.add_theme_color_override("font_color", Color(1.0, 0.56, 0.82))
+	CicThemeType.apply_bold(mesa_hdr)
+	mesa_hb.add_child(mesa_hdr)
+	mesa_status_lbl = Label.new()
+	mesa_status_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	mesa_status_lbl.clip_text = true
+	mesa_status_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	mesa_status_lbl.mouse_filter = Control.MOUSE_FILTER_PASS
+	mesa_status_lbl.add_theme_font_size_override("font_size", 12)
+	mesa_status_lbl.add_theme_color_override("font_color", Color(0.92, 0.86, 0.98))
+	mesa_hb.add_child(mesa_status_lbl)
+	mesa_purge_btn = Button.new()
+	mesa_purge_btn.text = "Purge Cell"
+	mesa_purge_btn.pressed.connect(func() -> void:
+		if state == null:
+			return
+		var res: Dictionary = OniType.purge_mesa_cell(state, state.player_faction)
+		changed.emit(str(res.get("msg", "")))
+	)
+	mesa_hb.add_child(mesa_purge_btn)
+
 	var pir_p := PanelContainer.new()
-	pir_p.add_theme_stylebox_override("panel", CicWidgetsType.make_card_style(Color(0.95, 0.42, 0.85, 0.82), 0.0, 3, 12.0, 8.0))
+	pir_p.add_theme_stylebox_override("panel", CicWidgetsType.make_card_style(Color(0.95, 0.42, 0.85, 0.82), 0.0, 3, 12.0, 6.0))
 	dos_root.add_child(pir_p)
 	pirate_summary_lbl = Label.new()
 	pirate_summary_lbl.add_theme_font_size_override("font_size", 12)
@@ -623,17 +656,17 @@ func _update_stage_preview() -> void:
 	var odef: Dictionary = OniType.OP_DEFS[ok]
 	var base_odds := OniType.compute_op_odds(state, {"op_kind": ok, "funding_tier": fk, "quest_completed": false})
 	var q_odds := OniType.compute_op_odds(state, {"op_kind": ok, "funding_tier": fk, "quest_completed": true})
-	var is_sweep := (ok == "syndicate_sweep")
+	var is_self_op: bool = (ok == "syndicate_sweep" or ok == "mesa_counter_sweep" or ok == "tech_counter_leak")
 	var dim_col := Color(0.55, 0.58, 0.64, 0.72)
-	tgt_emp_opt.disabled = is_sweep
-	tgt_emp_opt.modulate = dim_col if is_sweep else Color.WHITE
-	tgt_emp_opt.tooltip_text = "Syndicate Sweep targets hidden frontier Pirate Bases rather than a major empire." if is_sweep else "Select rival empire to target."
+	tgt_emp_opt.disabled = is_self_op
+	tgt_emp_opt.modulate = dim_col if is_self_op else Color.WHITE
+	tgt_emp_opt.tooltip_text = "Domestic/frontier counter-intel operation — no rival empire target needed." if is_self_op else "Select rival empire to target."
 	if tgt_emp_lbl != null:
-		tgt_emp_lbl.modulate = dim_col if is_sweep else Color.WHITE
-	var sys_dis := is_sweep or not bool(odef["needs_system"])
+		tgt_emp_lbl.modulate = dim_col if is_self_op else Color.WHITE
+	var sys_dis := is_self_op or not bool(odef["needs_system"])
 	tgt_sys_opt.disabled = sys_dis
 	tgt_sys_opt.modulate = dim_col if sys_dis else Color.WHITE
-	tgt_sys_opt.tooltip_text = "Syndicate Sweep searches frontier pirate dens automatically — no target system needed." if is_sweep else ("Not required for empire-wide R&D espionage." if sys_dis else "Select target enemy star system.")
+	tgt_sys_opt.tooltip_text = "Targets concealed networks automatically — no target system needed." if is_self_op else ("Not required for empire-wide operations." if sys_dis else "Select target enemy star system.")
 	if tgt_sys_lbl != null:
 		tgt_sys_lbl.modulate = dim_col if sys_dis else Color.WHITE
 	op_preview_lbl.text = "%s\nBase Odds: %d%% Success / %d%% Blown-Cover Risk  ->  With Naval Prep Quest: %d%% Success / %d%% Risk!" % [
@@ -822,6 +855,12 @@ func refresh(st: StrategicStateType) -> void:
 		telemetry_pills_box.add_child(CicWidgetsType.make_stat_pill("oni", "Intel ±%d%%" % err_p, Color(0.82, 0.64, 1.0), "Current monthly dossier estimate error band (lower = sharper intel)."))
 		telemetry_pills_box.add_child(CicWidgetsType.make_stat_pill("radar_dish", "Beacons %d/%d" % [b_cnt, b_max], Color(0.45, 0.96, 1.0), "Active stealth ONI recon beacons / Recon Network capacity."))
 		telemetry_pills_box.add_child(CicWidgetsType.make_stat_pill("spy_mask", "Ops %d/%d" % [active_cnt, slots], Color(0.55, 1.0, 0.78), "Active covert operations / concurrent ONI slot capacity."))
+		var ms_sum: Dictionary = OniType.mesa_status_summary(state)
+		var m_det_n: int = (ms_sum.get("detected_cells", []) as Array).size()
+		if m_det_n > 0:
+			telemetry_pills_box.add_child(CicWidgetsType.make_stat_pill("oni", "Mesa %d Cell%s" % [m_det_n, "s" if m_det_n > 1 else ""], Color(1.0, 0.42, 0.68), "Active Mesan Alignment covert cell(s) detected in your territory — purge in Intel Dossiers or Covert Ops!", true))
+		elif bool(ms_sum.get("alignment_exposed", false)):
+			telemetry_pills_box.add_child(CicWidgetsType.make_stat_pill("oni", "Mesa Exposed", Color(0.48, 0.96, 0.78), "Mesan Alignment covert network exposed (100%%) — infiltration frequency permanently halved."))
 		telemetry_pills_box.add_child(CicWidgetsType.make_stat_pill("credits", "%d Cr" % treas_i, Color(1.0, 0.86, 0.42), "Available Imperial Treasury for ONI budgets & Directorate upgrades."))
 
 	var r_cnt: int = PirateOpsType.pending_ransom_count(state, pf)
@@ -1259,10 +1298,51 @@ func _refresh_dossiers() -> void:
 		if str((state.fleets[flt_id] as Dictionary).get("faction", "")) == "pirates":
 			pir_fleets += 1
 	_refresh_comms_strip()
+	_refresh_mesa_strip()
 	pirate_summary_lbl.text = "Frontier Corsair Threat: %d Active Raider Pack(s)  ·  %d Confirmed Pirate Base(s)  ·  %d Suspected Uncharted Hideout(s)" % [
 		pir_fleets, disc_bases, hidden_bases]
 	if dos_pager != null:
 		dos_pager.sync_pages()
+
+
+func _refresh_mesa_strip() -> void:
+	if state == null or mesa_status_lbl == null or mesa_purge_btn == null:
+		return
+	var ms: Dictionary = OniType.mesa_status_summary(state)
+	var det_cells: Array = ms.get("detected_cells", []) as Array
+	var threat_i: int = roundi(float(ms.get("threat", 0.0)))
+	var exp_i: int = roundi(float(ms.get("exposure", 0.0)))
+	var purged_n: int = int(ms.get("cells_purged", 0))
+	var exposed: bool = bool(ms.get("alignment_exposed", false))
+	var cost_i: int = roundi(float(ms.get("purge_cost_cr", OniType.MESA_PURGE_COST_CR)))
+	var emp_d: Dictionary = state.empires.get(state.player_faction, {}) as Dictionary
+	var can_pay: bool = float(emp_d.get("treasury", 0.0)) >= float(cost_i)
+	var tip_lines: PackedStringArray = PackedStringArray([
+		"Mesan Alignment Shadow Network",
+		"• Shadow Threat: %d%%  ·  Alignment Exposure: %d%% (%s)" % [threat_i, exp_i, "EXPOSED" if exposed else "Covert"],
+		"• Neutralized Cells: %d  ·  Upgrading Counter-Intel detects & blocks infiltrations faster." % purged_n,
+	])
+	if det_cells.is_empty():
+		mesa_status_lbl.text = "Threat %d%% · Exposure %d%%%s · No Active Cells Detected (Purged: %d)" % [threat_i, exp_i, " [EXPOSED]" if exposed else "", purged_n]
+		mesa_status_lbl.add_theme_color_override("font_color", Color(0.52, 0.96, 0.80) if exposed else Color(0.84, 0.90, 0.98))
+		mesa_purge_btn.text = "Aligned Clear"
+		mesa_purge_btn.disabled = true
+		mesa_purge_btn.modulate = Color(0.72, 0.78, 0.86)
+		tip_lines.append("• Stage 'Mesan Alignment Counter-Sweep' in Covert Ops to raise Exposure toward 100%.")
+	else:
+		var c0: Dictionary = det_cells[0] as Dictionary
+		mesa_status_lbl.text = "ALERT: %d Cell(s) — %s (%s) · Exposure %d%%" % [det_cells.size(), str(c0.get("label", "Mesan Cell")), str(c0.get("target_name", "Sector")), exp_i]
+		mesa_status_lbl.add_theme_color_override("font_color", Color(1.0, 0.48, 0.64))
+		mesa_purge_btn.text = "Purge Cell (%d Cr)" % cost_i
+		mesa_purge_btn.disabled = not can_pay
+		mesa_purge_btn.modulate = Color(1.0, 0.52, 0.74) if can_pay else Color(0.72, 0.76, 0.82)
+		for c_raw in det_cells:
+			var cd: Dictionary = c_raw as Dictionary
+			var cdef: Dictionary = OniType.MESA_CELL_DEFS.get(str(cd.get("kind", "")), {}) as Dictionary
+			tip_lines.append("• ACTIVE: %s in %s — %s" % [str(cd.get("label", "Cell")), str(cd.get("target_name", "Sector")), str(cdef.get("effect", "Sabotage"))])
+	var full_tip: String = "\n".join(tip_lines)
+	mesa_status_lbl.tooltip_text = full_tip
+	mesa_purge_btn.tooltip_text = full_tip
 
 
 func _refresh_comms_strip() -> void:

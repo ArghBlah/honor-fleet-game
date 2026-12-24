@@ -2,8 +2,8 @@
 
 > **Single Source of Truth:** Every new Gemini or Antigravity chat reads **`AGENTS.md` + `STATUS.md`** first and updates **`STATUS.md` + `PROJECT_NOTES.md`** at the end of every build. Never duplicate backlog/status across other docs.
 
-- **Live Build:** 305
-- **Last Feature Commit:** Build 305 (`main` → `ssh-origin/main`)
+- **Live Build:** 306
+- **Last Feature Commit:** Build 306 (`main` → `ssh-origin/main`)
 - **Installed Assets:** `74/74` portraits · `19/19` hero plates · `52/52` ship sprites (100% faction × tier coverage) · `4/4` intro paintings · `48` VHF CIC radio clips
 - **Code Audit Status (168 files):** **0 Critical Bugs · 0 High Bugs · 0 High Perf · 0 Remaining Medium Perf** (Medium/Low bug & code cleanup remaining)
 - **Automated Gatekeeper:** `python3 tools/check_build.py` (checks build sync, LF/tabs, clean staging, Godot `--check-only`)
@@ -12,7 +12,7 @@
 
 ## In-Progress Handoff
 
-*(Empty — last build `305` completed cleanly and pushed. When pausing mid-task or low on tokens, write: current build/commit, half-done work, exact next step + files, and open decisions here.)*
+*(Empty — last build `306` completed cleanly and pushed. When pausing mid-task or low on tokens, write: current build/commit, half-done work, exact next step + files, and open decisions here.)*
 
 ---
 
@@ -32,7 +32,7 @@ Routing tags: **`[Gemini · Small]`** = incremental single-area change · **`[An
 - [x] **[Antigravity · Milestone]** **Build 304 — Remaining Medium Performance Pass** — 4X map `_draw()` texture caching & dispatch bar rebuild guards (`strategic_map_ui.gd`, `dispatch_bubble_bar.gd`), `diplomacy_panel.gd` duplicate refreshes + subtab gating, `CicWidgetsType.clear_children()` across Bureau panels & modals, single-source Dijkstra (`strategic_state.gd`, `patrol_ops.gd`), `fleet_power()` custom-design cache, plus `lac_ops`, `countermissile_ops`, `sensor_contact_ops`, `tactical_hud_ops`, and `main_menu_overlay` Medium Perf items.
 - [ ] **[Gemini · Incremental]** **Build 305+ — Remaining Medium & Low Code Review Cleanup** — Systematically clear verified Medium Bug & Low items from the Build 299 audit in small focused builds.
 - [ ] **[Gemini · Small]** **4X Right-Click Menu Cleanup (Critic Fix #3)** — Group secondary fleet right-click commands into `Special Ops ▸` and `Fleet Doctrine ▸` sub-menus (pending owner sign-off on exact split).
-- [ ] **[Antigravity · Milestone]** **ONI / Espionage & Mesan Shadow-Ops** — Deepen recon/counter-intel/tech espionage and Mesan destabilization inside existing ONI & Diplomacy views (zero new top-level Bureaus, no scrollbars).
+- [x] **[Antigravity · Milestone]** **ONI / Espionage & Mesan Shadow-Ops** — Deepened counter-intel, disinformation/mole-hunt espionage, and Mesan Alignment covert cell destabilization + exposure inside existing ONI & Diplomacy views (zero new top-level Bureaus, zero scrollbars).
 - [ ] **[Antigravity · Milestone]** **Solarian League & Late-War Endgame** — Full SLN Frontier Fleet & OFS escalation arcs, Talbott Cluster crises, and 1919/1921 PD coalition diplomacy.
 - [ ] **[Gemini · Incremental]** **Final 4X + SITS Balance & 4-Bookmark QA Pass** — Live playtest tuning across `1900 / 1905 / 1919 / 1921 PD`, defense industry/yard charters, and `24v24–48v48` M3 checks.
 
@@ -42,11 +42,11 @@ Routing tags: **`[Gemini · Small]`** = incremental single-area change · **`[An
 
 *(Older build history: Builds 181–298 in `PROJECT_NOTES.md`, Builds 1–180 in `docs/archive/BUILD_HISTORY_ARCHIVE.md`.)*
 
-- **Build 305:** Diplomacy Coalition Bloc card header layout fix (full-width header strip with split bloc title + representative subtitle so names never clip next to portraits) + `OVERRUN_TRIM_ELLIPSIS` & hover tooltips on clipped Bureau headers (`diplomacy_panel`, `budget_panel`, `bures_panel`, `oni_panel`).
+- **Build 306:** ONI / Espionage & Mesan Shadow-Ops — bookmark-scaled Mesan Alignment covert cells (`manpower_cell`, `diplomatic_provocateur`, `whisper_campaign`, `yard_mole`), 100% Alignment Exposure milestone, 2 new ONI covert counter-ops (`mesa_counter_sweep`, `tech_counter_leak`), direct ONI purge strip, and Diplomacy Mesa Cell warning pills.
+- **Build 305 (`11f60eb`):** Diplomacy Coalition Bloc card header layout fix (full-width header strip with split bloc title + representative subtitle so names never clip next to portraits) + `OVERRUN_TRIM_ELLIPSIS` & hover tooltips on clipped Bureau headers (`diplomacy_panel`, `budget_panel`, `bures_panel`, `oni_panel`).
 - **Build 304 (`8bfc859`):** Remaining Medium Performance Pass — cached 4X nebula/starbloom textures, single-source Dijkstra, `fleet_power()` custom-design cache, dispatch/diplomacy rebuild guards, `CicWidgetsType.clear_children()` across Bureau panels/modals, and tactical LAC/CM/sensor/HUD loop hoisting.
 - **Build 303 (`67c0565`):** Apple Silicon M3 60 FPS Performance Pass — all 8 High + 5 core tactical Medium perf bottlenecks cleared; single shared-material `instance uniform` `ship_hull.gdshader` batching.
 - **Build 302 (`87c860e`):** Pod ignition animation origin fix (flares/smoke now erupt at the pods, not mother ship) + all 17 remaining tactical High bugs (**0 Critical / 0 High Bugs left**).
-- **Build 301 (`13ee86b`):** All 14 remaining 4X High bugs (Shards 08–10, 4X layer 100% High-bug-free) + gradual timestamped missile trail fade-out (`MISSILE_TRAIL_MAX = 24`).
 
 ---
 

@@ -5,9 +5,11 @@
 - **Evergreen architecture map & boilerplate prompts:** see `GEMINI_HANDOFF.md`.
 - **Older Builds 1–180:** archived in `docs/archive/BUILD_HISTORY_ARCHIVE.md`.
 
-- Latest build: 305 (**Build 305: Diplomacy Coalition Bloc Card Header Fix & Bureau Ellipsis Polish**; `BUILD_LABEL` in `scripts/playtest.gd` reads `305`).
+- Latest build: 306 (**Build 306: ONI / Espionage & Mesan Shadow-Ops**; `BUILD_LABEL` in `scripts/playtest.gd` reads `306`).
 
-### Build history (recent: Builds 181–305)
+### Build history (recent: Builds 181–306)
+
+- **Build 306 — ONI / Espionage & Mesan Shadow-Ops (`scripts/strategic/oni_system.gd`, `scripts/strategic/ui/{oni_panel,diplomacy_panel}.gd`, `scripts/playtest.gd`):** Adds the **Mesan Alignment Shadow-Ops** simulation (`state.oni["mesa_shadow"]`) and deepens ONI counter-intelligence inside existing ONI & Diplomacy views (zero new Bureaus, zero scrollbars): bookmark-scaled Shadow Threat (`1900/1905/1919/1921 PD`), organic monthly infiltration & Counter-Intel detection/foiling of 4 covert cell types (`manpower_cell`, `diplomatic_provocateur`, `whisper_campaign`, `yard_mole`), a 100% **Mesan Alignment Exposed** milestone (`+12` Relations with major powers, `+6%` Gov Approval, halved future infiltration rate), direct counter-intel cell purge (`110 Cr`, `85 Cr` at Counter-Intel Lv 2+), 2 new ONI covert operations (`mesa_counter_sweep` & `tech_counter_leak`), a compact 1-row `MESA SHADOW-OPS` strip + telemetry pill in `OniPanel`, and live `Mesa Cell` warning pills in `DiplomacyPanel` when political or diplomatic cells are active.
 
 - **Build 305 — Diplomacy Coalition Bloc Card Header Fix & Bureau Ellipsis Polish (`scripts/strategic/ui/{diplomacy_panel,budget_panel,bures_panel,oni_panel}.gd`, `scripts/playtest.gd`):** Fixes mid-word header truncation on the 2×2 Coalition Bloc cards in `DiplomacyPanel` by promoting `bhb_strip` to a full-width card header above the portrait/body row, splitting `"Bloc Name (Leader)"` into a bold primary title alongside the cabinet-weight pill + loyalty status and a compact 11pt leader subtitle underneath, and adjusting portrait fill-height bounds (`96–136px`) to stay zero-scroll; also adds `TextServer.OVERRUN_TRIM_ELLIPSIS` (and full tooltips) to all `clip_text` headers/hints across `diplomacy_panel.gd`, `budget_panel.gd`, `bures_panel.gd`, and `oni_panel.gd`.
 

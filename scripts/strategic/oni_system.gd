@@ -53,7 +53,29 @@ const CAP_DEFS := {
 	},
 }
 
-const OP_ORDER := ["intel_intercept", "foul_sensors", "sabotage_munitions", "sabotage_spares", "slipway_sabotage", "steal_research", "false_flag_lure", "parliamentary_pressure", "syndicate_sweep"]
+const MESA_PURGE_COST_CR := 110.0
+const MESA_MAX_CELLS := 3
+const MESA_CELL_ORDER := ["manpower_cell", "diplomatic_provocateur", "whisper_campaign", "yard_mole"]
+const MESA_CELL_DEFS := {
+	"manpower_cell": {
+		"label": "Manpower/Jessyk Smuggling Ring",
+		"effect": "-14 Cr/mo trade siphon & frontier unrest",
+	},
+	"diplomatic_provocateur": {
+		"label": "Alignment Diplomatic Provocateur",
+		"effect": "-2 Relations/mo with target major power",
+	},
+	"whisper_campaign": {
+		"label": "Parliamentary Whisper Cell",
+		"effect": "-2% Loyalty/mo on infiltrated Coalition Bloc",
+	},
+	"yard_mole": {
+		"label": "Drydock Telemetry Mole",
+		"effect": "-4 Spares/mo & covert BuRes/BuShips telemetry leak",
+	},
+}
+
+const OP_ORDER := ["intel_intercept", "foul_sensors", "sabotage_munitions", "sabotage_spares", "slipway_sabotage", "steal_research", "false_flag_lure", "parliamentary_pressure", "syndicate_sweep", "mesa_counter_sweep", "tech_counter_leak"]
 const OP_DEFS := {
 	"intel_intercept": {
 		"label": "Naval Traffic & Comms Intercept",
@@ -160,6 +182,30 @@ const OP_DEFS := {
 		"needs_system": false,
 		"desc": "Infiltrate frontier smuggling rings to unmask hidden Pirate Bases and locate enemy logistics networks (15d op).",
 	},
+	"mesa_counter_sweep": {
+		"label": "Mesan Alignment Counter-Sweep",
+		"base_success": 60,
+		"base_risk": 16,
+		"exec_days": 18.0,
+		"quest_kind": "courier_drop",
+		"quest_bonus": 24,
+		"quest_risk_reduce": 12,
+		"needs_system": false,
+		"desc": "Track Manpower Inc. & Jessyk cutouts to neutralize an active Mesan Shadow Cell, gain +22% Alignment Exposure, and seize 80–160 Cr in covert slush funds (18d op).",
+	},
+	"tech_counter_leak": {
+		"label": "ONI Disinformation & Mole Hunt [Counter-Intel Lv 1]",
+		"base_success": 58,
+		"base_risk": 18,
+		"exec_days": 20.0,
+		"quest_kind": "recon_loiter",
+		"quest_bonus": 24,
+		"quest_risk_reduce": 14,
+		"needs_system": false,
+		"req_cap": "counter_intel",
+		"req_level": 1,
+		"desc": "Feed poisoned fire-control telemetry to rival spies: purges any Drydock Telemetry Mole, gains +15% Alignment Exposure, and advances BuRes Naval Sensors progress (20d op).",
+	},
 }
 
 
@@ -206,7 +252,263 @@ static func ensure_oni(state) -> Dictionary:
 		o["recon_beacons"] = {}
 	if not o.has("fleet_sightings") or typeof(o["fleet_sightings"]) != TYPE_DICTIONARY:
 		o["fleet_sightings"] = {}
+	ensure_mesa_shadow(state, o)
 	return o
+
+
+static func ensure_mesa_shadow(state, oni_dict: Dictionary = {}) -> Dictionary:
+	var o: Dictionary = oni_dict if not oni_dict.is_empty() else (state.oni if (state != null and typeof(state.oni) == TYPE_DICTIONARY) else {})
+	if not o.has("mesa_shadow") or typeof(o["mesa_shadow"]) != TYPE_DICTIONARY:
+		var base_threat: float = 20.0
+		if state != null:
+			var sy: int = int(state.start_year)
+			if sy >= 1921:
+				base_threat = 60.0
+			elif sy >= 1919:
+				base_threat = 42.0
+			elif sy <= 1900:
+				base_threat = 12.0
+		o["mesa_shadow"] = {
+			"threat": base_threat,
+			"exposure": 0.0,
+			"cells": [],
+			"cells_purged": 0,
+			"alignment_exposed": false,
+			"last_infil_month": -1,
+			"next_cell_id": 1,
+		}
+	var ms: Dictionary = o["mesa_shadow"] as Dictionary
+	ms["threat"] = clampf(float(ms.get("threat", 20.0)), 0.0, 100.0)
+	ms["exposure"] = clampf(float(ms.get("exposure", 0.0)), 0.0, 100.0)
+	ms["cells_purged"] = maxi(0, int(ms.get("cells_purged", 0)))
+	ms["alignment_exposed"] = bool(ms.get("alignment_exposed", false)) or float(ms["exposure"]) >= 100.0
+	ms["last_infil_month"] = int(ms.get("last_infil_month", -1))
+	ms["next_cell_id"] = maxi(1, int(ms.get("next_cell_id", 1)))
+	if not ms.has("cells") or typeof(ms["cells"]) != TYPE_ARRAY:
+		ms["cells"] = []
+	var clean_cells: Array = []
+	for c_item in (ms["cells"] as Array):
+		if typeof(c_item) != TYPE_DICTIONARY:
+			continue
+		var cd: Dictionary = c_item as Dictionary
+		var ckind: String = str(cd.get("kind", "manpower_cell"))
+		if not MESA_CELL_DEFS.has(ckind):
+			continue
+		cd["kind"] = ckind
+		cd["id"] = str(cd.get("id", "mesa_%d" % int(ms["next_cell_id"])))
+		cd["label"] = str(cd.get("label", (MESA_CELL_DEFS[ckind] as Dictionary)["label"]))
+		cd["target_id"] = str(cd.get("target_id", ""))
+		cd["target_name"] = str(cd.get("target_name", "Sector"))
+		cd["detected"] = bool(cd.get("detected", false))
+		cd["planted_day"] = float(cd.get("planted_day", 0.0))
+		clean_cells.append(cd)
+		if clean_cells.size() >= MESA_MAX_CELLS:
+			break
+	ms["cells"] = clean_cells
+	return ms
+
+
+static func _add_mesa_exposure(state, ms: Dictionary, delta: float) -> String:
+	var was_exp: bool = bool(ms.get("alignment_exposed", false))
+	ms["exposure"] = clampf(float(ms.get("exposure", 0.0)) + delta, 0.0, 100.0)
+	if not was_exp and float(ms["exposure"]) >= 100.0:
+		ms["alignment_exposed"] = true
+		ms["threat"] = maxf(8.0, float(ms.get("threat", 20.0)) * 0.5)
+		var pf: String = str(state.player_faction)
+		for other_raw in state.PLAYABLE_FACTIONS:
+			var ofac: String = str(other_raw)
+			if ofac != pf and state.empires.has(ofac):
+				DiplomacyType.adjust_relation(state, pf, ofac, 12)
+		if state.empires.has(pf):
+			var p_emp: Dictionary = state.empires[pf] as Dictionary
+			p_emp["approval"] = clampf(float(p_emp.get("approval", 60.0)) + 6.0, 5.0, 100.0)
+		var expo_msg: String = "MESAN ALIGNMENT EXPOSED (100%%): ONI published verified Alignment dossiers to rival capitals (+12 Relations with major powers, +6%% Gov Approval, Mesan infiltration rate halved)!"
+		state.add_log(expo_msg, "intel")
+		return " " + expo_msg
+	return ""
+
+
+static func mesa_purge_cost(state) -> float:
+	var ci_lv: int = capability_level(state, "counter_intel")
+	return 85.0 if ci_lv >= 2 else MESA_PURGE_COST_CR
+
+
+static func mesa_status_summary(state) -> Dictionary:
+	if state == null:
+		return {"threat": 0.0, "exposure": 0.0, "alignment_exposed": false, "active_cells": 0, "detected_cells": [], "cells_purged": 0, "diplomatic_cells": [], "political_cells": [], "purge_cost_cr": MESA_PURGE_COST_CR}
+	var o: Dictionary = ensure_oni(state)
+	var ms: Dictionary = ensure_mesa_shadow(state, o)
+	var cells: Array = ms["cells"] as Array
+	var det: Array = []
+	var dip_c: Array = []
+	var pol_c: Array = []
+	for c_item in cells:
+		var cd: Dictionary = c_item as Dictionary
+		if bool(cd.get("detected", false)):
+			det.append(cd)
+			var ck: String = str(cd.get("kind", ""))
+			if ck == "diplomatic_provocateur":
+				dip_c.append(cd)
+			elif ck == "whisper_campaign":
+				pol_c.append(cd)
+	return {
+		"threat": float(ms.get("threat", 20.0)),
+		"exposure": float(ms.get("exposure", 0.0)),
+		"alignment_exposed": bool(ms.get("alignment_exposed", false)),
+		"active_cells": cells.size(),
+		"detected_cells": det,
+		"cells_purged": int(ms.get("cells_purged", 0)),
+		"diplomatic_cells": dip_c,
+		"political_cells": pol_c,
+		"purge_cost_cr": mesa_purge_cost(state),
+	}
+
+
+static func purge_mesa_cell(state, faction_id: String, cell_id: String = "", free_op: bool = false) -> Dictionary:
+	if state == null or not state.empires.has(faction_id):
+		return {"ok": false, "msg": "Invalid empire."}
+	var o: Dictionary = ensure_oni(state)
+	var ms: Dictionary = ensure_mesa_shadow(state, o)
+	var cells: Array = ms["cells"] as Array
+	var pick_idx: int = -1
+	for i in range(cells.size()):
+		var cd: Dictionary = cells[i] as Dictionary
+		if cell_id != "" and str(cd.get("id", "")) == cell_id:
+			pick_idx = i
+			break
+		if cell_id == "" and (free_op or bool(cd.get("detected", false))):
+			pick_idx = i
+			break
+	if pick_idx < 0:
+		return {"ok": false, "msg": "No detected Mesan Shadow Cells active to purge."}
+	var cost: float = 0.0 if free_op else mesa_purge_cost(state)
+	var emp: Dictionary = state.empires[faction_id] as Dictionary
+	if cost > 0.0 and float(emp.get("treasury", 0.0)) < cost:
+		return {"ok": false, "msg": "Need %d Cr for ONI counter-intel raid." % roundi(cost)}
+	if cost > 0.0:
+		emp["treasury"] = float(emp["treasury"]) - cost
+	var removed: Dictionary = cells[pick_idx] as Dictionary
+	cells.remove_at(pick_idx)
+	ms["cells_purged"] = int(ms.get("cells_purged", 0)) + 1
+	ms["threat"] = maxf(6.0, float(ms.get("threat", 20.0)) - 10.0)
+	var exp_gain: float = 22.0 if free_op else 18.0
+	var expo_note: String = _add_mesa_exposure(state, ms, exp_gain)
+	var msg: String = "ONI COUNTER-INTEL: Neutralized %s (%s) — +%d%% Alignment Exposure!%s" % [
+		str(removed.get("label", "Mesan Cell")), str(removed.get("target_name", "Sector")), roundi(exp_gain), expo_note]
+	if not free_op:
+		state.add_log(msg, "intel")
+	return {"ok": true, "msg": msg, "cell": removed}
+
+
+static func _spawn_mesa_cell(state, ms: Dictionary) -> Dictionary:
+	var pf: String = str(state.player_faction)
+	var cells: Array = ms["cells"] as Array
+	if cells.size() >= MESA_MAX_CELLS:
+		return {}
+	var kind_pick: String = str(MESA_CELL_ORDER[int(state.rng.randi_range(0, MESA_CELL_ORDER.size() - 1))])
+	var tgt_id: String = ""
+	var tgt_name: String = "Frontier Sector"
+	if kind_pick == "diplomatic_provocateur":
+		var rivals: Array = []
+		for r_raw in state.PLAYABLE_FACTIONS:
+			var rf: String = str(r_raw)
+			if rf != pf and state.empires.has(rf):
+				rivals.append(rf)
+		if not rivals.is_empty():
+			tgt_id = str(rivals[int(state.rng.randi_range(0, rivals.size() - 1))])
+			tgt_name = str((state.FACTION_DEFS.get(tgt_id, {}) as Dictionary).get("short", tgt_id.to_upper())) + " Embassy"
+	elif kind_pick == "whisper_campaign":
+		var df: Dictionary = DomesticFactionsType.ensure_empire_factions(state, pf)
+		var blocs: Dictionary = df.get("blocs", {}) as Dictionary
+		var b_keys: Array = DomesticFactionsType.BLOC_ORDER
+		tgt_id = str(b_keys[int(state.rng.randi_range(0, b_keys.size() - 1))])
+		var b_full: String = str((blocs.get(tgt_id, {}) as Dictionary).get("name", tgt_id.capitalize()))
+		var pi: int = b_full.find(" (")
+		tgt_name = b_full.substr(0, pi) if pi > 0 else b_full
+	else:
+		var my_sys: Array = []
+		var my_yards: Array = []
+		for sid_raw in state.systems.keys():
+			var sid: String = str(sid_raw)
+			var sd: Dictionary = state.systems[sid] as Dictionary
+			if str(sd.get("owner", "")) == pf:
+				my_sys.append(sid)
+				if bool(sd.get("shipyard", false)):
+					my_yards.append(sid)
+		var pool: Array = my_yards if (kind_pick == "yard_mole" and not my_yards.is_empty()) else my_sys
+		if not pool.is_empty():
+			tgt_id = str(pool[int(state.rng.randi_range(0, pool.size() - 1))])
+			tgt_name = str((state.systems[tgt_id] as Dictionary).get("name", tgt_id))
+	var cid_n: int = int(ms.get("next_cell_id", 1))
+	ms["next_cell_id"] = cid_n + 1
+	var ci_lv: int = capability_level(state, "counter_intel")
+	var det_on_entry: bool = int(state.rng.randi_range(1, 100)) <= (35 + ci_lv * 20)
+	var cell: Dictionary = {
+		"id": "mesa_%d" % cid_n,
+		"kind": kind_pick,
+		"label": str((MESA_CELL_DEFS[kind_pick] as Dictionary)["label"]),
+		"target_id": tgt_id,
+		"target_name": tgt_name,
+		"detected": det_on_entry,
+		"planted_day": float(state.day_float),
+	}
+	cells.append(cell)
+	if det_on_entry:
+		state.add_log("ONI SHADOW ALERT: Detected %s operating in %s! Purge in ONI or run a Mesan Counter-Sweep." % [str(cell["label"]), tgt_name], "alert")
+	return cell
+
+
+static func _step_mesa_monthly(state) -> void:
+	if state == null:
+		return
+	var o: Dictionary = ensure_oni(state)
+	var ms: Dictionary = ensure_mesa_shadow(state, o)
+	var pf: String = str(state.player_faction)
+	if not state.empires.has(pf):
+		return
+	var p_emp: Dictionary = state.empires[pf] as Dictionary
+	var ci_lv: int = capability_level(state, "counter_intel")
+	var cells: Array = ms["cells"] as Array
+	# 1. Apply active cell penalties & roll Counter-Intel detection on hidden cells
+	for c_item in cells:
+		var cd: Dictionary = c_item as Dictionary
+		var ck: String = str(cd.get("kind", "manpower_cell"))
+		var tid: String = str(cd.get("target_id", ""))
+		if ck == "manpower_cell":
+			p_emp["treasury"] = maxf(0.0, float(p_emp.get("treasury", 0.0)) - 14.0)
+		elif ck == "diplomatic_provocateur" and tid != "" and state.empires.has(tid):
+			DiplomacyType.adjust_relation(state, pf, tid, -2)
+		elif ck == "whisper_campaign" and tid != "":
+			var df: Dictionary = DomesticFactionsType.ensure_empire_factions(state, pf)
+			var blocs: Dictionary = df.get("blocs", {}) as Dictionary
+			if blocs.has(tid):
+				var bd: Dictionary = blocs[tid] as Dictionary
+				bd["loyalty"] = clampf(float(bd.get("loyalty", 70.0)) - 2.0, 5.0, 100.0)
+		elif ck == "yard_mole":
+			p_emp["spares"] = maxi(0, int(p_emp.get("spares", 0)) - 4)
+		if not bool(cd.get("detected", false)):
+			var det_roll: int = int(state.rng.randi_range(1, 100))
+			if det_roll <= (30 + ci_lv * 22):
+				cd["detected"] = true
+				state.add_log("ONI COUNTER-INTEL: Unmasked covert %s in %s! Purge in ONI to stop ongoing damage." % [str(cd["label"]), str(cd["target_name"])], "alert")
+	# 2. Drift Shadow Threat upward during wartime; roll organic cell infiltration every >= 2 months
+	var at_war: bool = _faction_at_war(state, pf)
+	var drift: float = (2.5 if at_war else 1.0) * (0.5 if bool(ms["alignment_exposed"]) else 1.0)
+	ms["threat"] = clampf(float(ms["threat"]) + drift, 5.0, 100.0)
+	var cur_m: int = int(state.last_month_tick)
+	var last_m: int = int(ms.get("last_infil_month", -1))
+	if cur_m >= 2 and (cur_m - last_m) >= 2 and cells.size() < MESA_MAX_CELLS:
+		var infil_pct: float = (14.0 + float(ms["threat"]) * 0.28) - float(ci_lv) * 10.0
+		if bool(ms["alignment_exposed"]):
+			infil_pct *= 0.5
+		infil_pct = clampf(infil_pct, 5.0, 48.0)
+		if float(state.rng.randi_range(1, 100)) <= infil_pct:
+			ms["last_infil_month"] = cur_m
+			if ci_lv >= 2 and int(state.rng.randi_range(1, 100)) <= (18 + ci_lv * 10):
+				var exp_msg: String = _add_mesa_exposure(state, ms, 8.0)
+				state.add_log("ONI COUNTER-INTEL FOIL: Intercepted a Mesan Alignment infiltration attempt (+8%% Exposure)!%s" % exp_msg, "intel")
+			else:
+				_spawn_mesa_cell(state, ms)
 
 
 static func capability_level(state, cap_id: String) -> int:
@@ -571,7 +873,7 @@ static func stage_operation(state, faction_id: String, op_kind: String, target_f
 		return {"ok": false, "msg": "Requires %s Level %d in the ONI Directorates & Upgrades tab." % [req_lbl, req_lv]}
 	var clean_target_fac := target_faction
 	var clean_target_sys := target_sys_id
-	if op_kind == "syndicate_sweep":
+	if op_kind == "syndicate_sweep" or op_kind == "mesa_counter_sweep" or op_kind == "tech_counter_leak":
 		clean_target_fac = ""
 		clean_target_sys = ""
 	else:
@@ -850,6 +1152,41 @@ static func _finish_executing_operation(state, op_id: String) -> Dictionary:
 				p_emp3["approval"] = clampf(float(p_emp3["approval"]) + 3.0, 5.0, 100.0)
 				generate_monthly_dossiers(state)
 				outcome_txt = "SUCCESS: ONI disrupted frontier smuggling rings (+3%% Gov Approval & refreshed sector dossiers)."
+		elif kind == "mesa_counter_sweep":
+			var ms_op: Dictionary = ensure_mesa_shadow(state, o)
+			var slush: int = int(state.rng.randi_range(80, 160))
+			var p_emp_m: Dictionary = state.empires[pf] as Dictionary
+			p_emp_m["treasury"] = float(p_emp_m.get("treasury", 0.0)) + float(slush)
+			var pr: Dictionary = purge_mesa_cell(state, pf, "", true)
+			if bool(pr.get("ok", false)):
+				outcome_txt = "SUCCESS: %s Seized %d Cr in Manpower/Jessyk slush funds!" % [str(pr["msg"]), slush]
+			else:
+				var exp_m2: String = _add_mesa_exposure(state, ms_op, 14.0)
+				p_emp_m["approval"] = clampf(float(p_emp_m.get("approval", 60.0)) + 3.0, 5.0, 100.0)
+				outcome_txt = "SUCCESS: ONI probed Alignment cutouts (+14%% Exposure, +%d Cr seized, +3%% Gov Approval).%s" % [slush, exp_m2]
+		elif kind == "tech_counter_leak":
+			var ms_t: Dictionary = ensure_mesa_shadow(state, o)
+			var mole_purged: String = ""
+			for mc_item in (ms_t["cells"] as Array):
+				var mcd: Dictionary = mc_item as Dictionary
+				if str(mcd.get("kind", "")) == "yard_mole":
+					var pm_r: Dictionary = purge_mesa_cell(state, pf, str(mcd["id"]), true)
+					if bool(pm_r.get("ok", false)):
+						mole_purged = " Purged Drydock Telemetry Mole!"
+					break
+			var exp_t: String = _add_mesa_exposure(state, ms_t, 15.0)
+			var p_emp_t: Dictionary = state.empires[pf] as Dictionary
+			var br_t: Dictionary = BuResType.ensure_empire_bures(p_emp_t, pf)
+			var inv_t: Dictionary = br_t["invested"] as Dictionary
+			var lvls_t: Dictionary = br_t["levels"] as Dictionary
+			var sensor_note: String = ""
+			if int(lvls_t.get("sensors", 0)) < BuResType.MAX_LEVEL:
+				inv_t["sensors"] = float(inv_t.get("sensors", 0.0)) + 120.0
+				sensor_note = "+120 BuRes Sensors momentum"
+			else:
+				p_emp_t["treasury"] = float(p_emp_t.get("treasury", 0.0)) + 90.0
+				sensor_note = "+90 Cr counter-telemetry licensing"
+			outcome_txt = "SUCCESS: ONI fed poisoned fire-control telemetry to rival spies (+15%% Alignment Exposure, %s).%s%s" % [sensor_note, mole_purged, exp_t]
 	else:
 		outcome_txt = "FAILED: ONI operatives could not complete %s (%d%% odds)." % [str(op["label"]), succ_pct]
 
@@ -918,6 +1255,7 @@ static func monthly_tick(state) -> void:
 	if not beacons.is_empty() and state.empires.has(pf):
 		var upk: float = float(beacons.size() * RECON_BEACON_UPKEEP_CR)
 		(state.empires[pf] as Dictionary)["treasury"] = maxf(0.0, float((state.empires[pf] as Dictionary).get("treasury", 0.0)) - upk)
+	_step_mesa_monthly(state)
 	var last_m: int = int(o.get("last_dossier_month", -3))
 	if int(state.last_month_tick) - last_m >= 3 or (o["dossiers"] as Dictionary).is_empty():
 		generate_monthly_dossiers(state)
@@ -945,7 +1283,8 @@ static func sanitize_state(state, d: Dictionary) -> void:
 		var qsid := str(op.get("quest_sys_id", ""))
 		if not state.systems.has(qsid):
 			op["quest_sys_id"] = fallback_sys
-		if str(op.get("op_kind", "")) == "syndicate_sweep":
+		var ok_san: String = str(op.get("op_kind", ""))
+		if ok_san == "syndicate_sweep" or ok_san == "mesa_counter_sweep" or ok_san == "tech_counter_leak":
 			op["target_faction"] = ""
 			op["target_sys_id"] = ""
 		clean_ops.append(op)
