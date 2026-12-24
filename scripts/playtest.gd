@@ -235,7 +235,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "318"
+const BUILD_LABEL := "319"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -7194,8 +7194,8 @@ func _spawn_salvo(shooter: Dictionary, target: Dictionary, tubes: Array, probe: 
 
 
 # Build 120: Spawn a unified powered wave salvo from igniting missile pods at `spawn_pos`.
-func _spawn_pod_wave_salvo(shooter: Dictionary, target: Dictionary, count: int, missile_type: String, spawn_pos: Vector2, link_id: int = 0, pod_origins: Array = []) -> Dictionary:
-	return salvo_ops._spawn_pod_wave_salvo(shooter, target, count, missile_type, spawn_pos, link_id, pod_origins)
+func _spawn_pod_wave_salvo(shooter: Dictionary, target: Dictionary, count: int, missile_type: String, spawn_pos: Vector2, link_id: int = 0, pod_origins: Array = [], drift_vel: Vector2 = Vector2.INF) -> Dictionary:
+	return salvo_ops._spawn_pod_wave_salvo(shooter, target, count, missile_type, spawn_pos, link_id, pod_origins, drift_vel)
 
 
 # Build 121: Tactical Audio Volume Sync & Q-Ship Unmask / Ambush AI Helpers.

@@ -790,13 +790,14 @@ func _spawn_salvo(shooter: Dictionary, target: Dictionary, tubes: Array, probe: 
 		g._shown_name(shooter), n, tag, r, mql, intel_note, int(shooter["magazine"]), int(shooter["magazine_max"])])
 
 
-# Build 120 / Build 313: Spawn a unified powered wave salvo from igniting missile pods at `spawn_pos`.
-func _spawn_pod_wave_salvo(shooter: Dictionary, target: Dictionary, count: int, missile_type: String, spawn_pos: Vector2, link_id: int = 0, pod_origins: Array = []) -> Dictionary:
+# Build 120 / Build 313 / Build 319: Spawn a unified powered wave salvo from igniting missile pods at `spawn_pos`.
+func _spawn_pod_wave_salvo(shooter: Dictionary, target: Dictionary, count: int, missile_type: String, spawn_pos: Vector2, link_id: int = 0, pod_origins: Array = [], drift_vel: Vector2 = Vector2.INF) -> Dictionary:
 	if count <= 0 or shooter.is_empty() or target.is_empty():
 		return {}
 	var tgt_pos: Vector2 = Vector2(target.get("pos", spawn_pos + Vector2.RIGHT * 20.0))
 	var r: int = int(round(spawn_pos.distance_to(tgt_pos)))
 	var dir: Vector2 = (tgt_pos - spawn_pos).normalized() if spawn_pos.distance_squared_to(tgt_pos) > 0.001 else Vector2.RIGHT
+	var eff_drift: Vector2 = drift_vel if drift_vel.is_finite() else Vector2(shooter.get("vel", Vector2.ZERO))
 	var missile_size: int = int(shooter.get("missile_size", 7))
 	var mql: int = maxi(1, _launch_mql(shooter, r) + MissileTypesType.mql_mod(missile_type) - int(shooter.get("intel", 0)))
 	var tech_dict: Dictionary = shooter.get("strategic_tech", {})
@@ -805,7 +806,7 @@ func _spawn_pod_wave_salvo(shooter: Dictionary, target: Dictionary, count: int, 
 		"id": g.next_id,
 		"pos": spawn_pos,
 		"vel": dir * g.MISSILE_SPEED,
-		"drift_velocity": Vector2(shooter.get("vel", Vector2.ZERO)),
+		"drift_velocity": eff_drift,
 		"powered": true,
 		"launch_time": g.game_time,
 		"launch_origin": spawn_pos,

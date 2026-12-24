@@ -13,13 +13,16 @@ const DEFAULT_MISSILES_PER_POD := 10
 const EJECT_DURATION := 1.6
 const EJECT_STAGGER := 0.18
 const SPENT_FADE_S := 12.0
-const STREAK_LIFE_S := 0.90
+const STREAK_LIFE_S := 1.25
 const POD_DETECT_MULT := 0.25         # un-ignited drifting pods detected inside 25% of SENSOR_RANGE
 const POD_INTERCEPT_RANGE := 12.0     # close-range enemy PD/lasers pick off drifting pods <= 12 hexes
 const POD_INTERCEPT_INTERVAL := 1.0   # seconds between close-in pod interception bursts per defender
 const POD_INTERCEPT_MAX_PER_TICK := 2
 const IGNITE_WINDOW_S := 0.15         # pods igniting within 0.15 s merge into one wave salvo
-const MAX_WAVE_SALVO_MISSILES := 120  # split massive barrages (> 120 msl) into 2 crisp wave salvos
+const MAX_WAVE_SALVO_MISSILES := 120  # split massive barrages (> 120 msl) into crisp wave salvos
+const POD_CLUSTER_RADIUS := 14.0      # Build 319: 2D spatial clustering radius (hexes)
+const POD_CLUSTER_MAX_SPAN := 14.0    # Build 319: max 2D span of a single wave cluster before bisection
+const POD_BADGE_CLUSTER_RADIUS := 18.0
 const MAX_STAGED_PER_SHIP := 60       # performance safety cap per ship for cold-staged pod stacks
 const MINEFIELD_STOP_SPEED := 0.15    # speed (hex/s) below which a cold pod cloud counts as a stationary minefield
 const AI_POD_MAX_RANGE := 148.0
@@ -878,55 +881,39 @@ func _ignite_pod_group(group: Array) -> void:
 	var launch_dir: Vector2 = (tgt_pos - centroid).normalized() if centroid.distance_squared_to(tgt_pos) > 0.001 else Vector2.RIGHT
 	var perp: Vector2 = Vector2(-launch_dir.y, launch_dir.x)
 
-	# Build 313: Cluster igniting pods spatially along the cross-track axis (perp) so each wave
-	# salvo spawns at the true world centroid of its pod cluster and records real pod_origins
-	# for per-pod eruption plumes and launch streaks instead of collapsing onto the mother ship.
-	var sorted_pods: Array = group.duplicate()
-	sorted_pods.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
-		return (Vector2(a["pos"]) - centroid).dot(perp) < (Vector2(b["pos"]) - centroid).dot(perp)
-	)
-	var span_perp: float = 0.0
-	if sorted_pods.size() >= 2:
-		var first_p: Vector2 = Vector2((sorted_pods[0] as Dictionary)["pos"])
-		var last_p: Vector2 = Vector2((sorted_pods[sorted_pods.size() - 1] as Dictionary)["pos"])
-		span_perp = absf((last_p - first_p).dot(perp))
-	var num_waves: int = 1
-	if total_missiles > MAX_WAVE_SALVO_MISSILES:
-		num_waves = clampi(int(ceil(float(total_missiles) / float(MAX_WAVE_SALVO_MISSILES))), 2, 4)
-	elif sorted_pods.size() >= 6 and span_perp >= 10.0:
-		num_waves = 2
-	num_waves = mini(num_waves, sorted_pods.size())
-
+	# Build 319: True 2D spatial clustering (connected components + recursive dominant-axis
+	# bisection) so pods drifted far ahead of the fleet ALWAYS spawn their own wave salvos
+	# right at the forward pods instead of averaging down-range with rear pods near the ship.
+	var raw_clusters: Array = _cluster_pods_2d(group, POD_CLUSTER_RADIUS, POD_CLUSTER_MAX_SPAN, MAX_WAVE_SALVO_MISSILES, launch_dir)
 	var clusters: Array = []
-	var pods_per_wave: float = float(sorted_pods.size()) / float(num_waves)
-	for wi in range(num_waves):
-		var start_i: int = int(round(float(wi) * pods_per_wave))
-		var end_i: int = sorted_pods.size() if wi == num_waves - 1 else int(round(float(wi + 1) * pods_per_wave))
-		if end_i <= start_i:
+	for rc_v in raw_clusters:
+		var c_pods: Array = rc_v as Array
+		if c_pods.is_empty():
 			continue
-		var c_pods: Array = []
 		var c_origins: Array = []
 		var c_sum: Vector2 = Vector2.ZERO
+		var c_vel_sum: Vector2 = Vector2.ZERO
 		var c_msl: int = 0
-		for pi in range(start_i, end_i):
-			var cp: Dictionary = sorted_pods[pi]
+		for cp_v in c_pods:
+			var cp: Dictionary = cp_v as Dictionary
 			var cpos: Vector2 = Vector2(cp["pos"])
-			c_pods.append(cp)
 			c_origins.append(cpos)
 			c_sum += cpos
+			c_vel_sum += Vector2(cp.get("base_vel", Vector2.ZERO))
 			c_msl += int(cp.get("missiles", DEFAULT_MISSILES_PER_POD))
-		var c_centroid: Vector2 = c_sum / float(c_pods.size())
+		var inv_n: float = 1.0 / float(c_pods.size())
 		clusters.append({
 			"pods": c_pods,
 			"origins": c_origins,
-			"centroid": c_centroid,
+			"centroid": c_sum * inv_n,
+			"vel": c_vel_sum * inv_n,
 			"missiles": c_msl,
 		})
 
 	if g != null and not shooter.is_empty() and not target.is_empty() and g.has_method("_spawn_pod_wave_salvo"):
 		for cl_v in clusters:
 			var cl: Dictionary = cl_v
-			g._spawn_pod_wave_salvo(shooter, target, int(cl["missiles"]), mtype, Vector2(cl["centroid"]), link_id, cl["origins"] as Array)
+			g._spawn_pod_wave_salvo(shooter, target, int(cl["missiles"]), mtype, Vector2(cl["centroid"]), link_id, cl["origins"] as Array, Vector2(cl["vel"]))
 
 	var streak_col: Color = Color(1.0, 0.94, 0.62) if side_str == "friendly" else Color(1.0, 0.56, 0.24)
 	var flash_step: int = maxi(1, int(ceil(float(group.size()) / 18.0)))
@@ -938,7 +925,7 @@ func _ignite_pod_group(group: Array) -> void:
 		for p_v in (cl["pods"] as Array):
 			var pod: Dictionary = p_v
 			var ppos: Vector2 = Vector2(pod["pos"])
-			var streak_tip: Vector2 = ppos.lerp(cl_center, 0.35) + cl_dir * 3.6
+			var streak_tip: Vector2 = ppos.lerp(cl_center, 0.25) + cl_dir * 4.2
 			pod["state"] = "spent"
 			pod["spent_age"] = 0.0
 			pod["vel"] = Vector2(pod.get("base_vel", Vector2.ZERO)) - cl_dir * 0.45 + Vector2(pod.get("fan_vel", Vector2.ZERO)) * 0.3
@@ -959,6 +946,97 @@ func _ignite_pod_group(group: Array) -> void:
 	if g != null and side_str != "hostile" and not shooter.is_empty() and g.has_method("_chatter_emit"):
 		var t_label: String = str(g._shown_name(target)) if not target.is_empty() else "target"
 		g._chatter_emit("pods_ignited", shooter, {"count": total_missiles, "target_name": t_label})
+
+
+# Build 319: Partition pods into tight 2D spatial clusters via connected components (within `radius`),
+# then recursively bisect any elongated or oversized cluster along its dominant 2D spread axis.
+func _cluster_pods_2d(pods: Array, radius: float, max_span: float, max_missiles: int, launch_dir: Vector2) -> Array:
+	if pods.size() <= 1:
+		return [pods.duplicate()] if pods.size() == 1 else []
+	var fwd: Vector2 = launch_dir.normalized() if launch_dir.length_squared() > 0.0001 else Vector2.RIGHT
+	var perp: Vector2 = Vector2(-fwd.y, fwd.x)
+	var r_sq: float = radius * radius
+	var n: int = pods.size()
+	var visited: Array[bool] = []
+	visited.resize(n)
+	visited.fill(false)
+	var pending: Array = []
+	for i in range(n):
+		if visited[i]:
+			continue
+		visited[i] = true
+		var comp: Array = []
+		var q: Array[int] = [i]
+		var head: int = 0
+		while head < q.size():
+			var idx: int = q[head]
+			head += 1
+			var p_a: Dictionary = pods[idx] as Dictionary
+			comp.append(p_a)
+			var pos_a: Vector2 = Vector2(p_a["pos"])
+			for j in range(n):
+				if visited[j]:
+					continue
+				var p_b: Dictionary = pods[j] as Dictionary
+				if pos_a.distance_squared_to(Vector2(p_b["pos"])) <= r_sq:
+					visited[j] = true
+					q.append(j)
+		pending.append(comp)
+
+	var out: Array = []
+	while not pending.is_empty():
+		var cl: Array = pending.pop_back() as Array
+		if cl.size() <= 1:
+			if not cl.is_empty():
+				out.append(cl)
+			continue
+		var min_f: float = INF
+		var max_f: float = -INF
+		var min_p: float = INF
+		var max_p: float = -INF
+		var cl_msl: int = 0
+		for pv in cl:
+			var pd: Dictionary = pv as Dictionary
+			var ppos: Vector2 = Vector2(pd["pos"])
+			var pf: float = ppos.dot(fwd)
+			var pp: float = ppos.dot(perp)
+			if pf < min_f:
+				min_f = pf
+			if pf > max_f:
+				max_f = pf
+			if pp < min_p:
+				min_p = pp
+			if pp > max_p:
+				max_p = pp
+			cl_msl += int(pd.get("missiles", DEFAULT_MISSILES_PER_POD))
+		var span_f: float = max_f - min_f
+		var span_p: float = max_p - min_p
+		var need_split: bool = (max_span > 0.0 and (span_f > max_span or span_p > max_span)) or (max_missiles > 0 and cl_msl > max_missiles)
+		if not need_split:
+			out.append(cl)
+			continue
+		var axis: Vector2 = fwd if span_f >= span_p else perp
+		cl.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+			return Vector2(a["pos"]).dot(axis) < Vector2(b["pos"]).dot(axis)
+		)
+		var split_at: int = int(cl.size() / 2)
+		var best_gap: float = 0.0
+		var best_idx: int = -1
+		for k in range(1, cl.size()):
+			var gap: float = Vector2((cl[k] as Dictionary)["pos"]).dot(axis) - Vector2((cl[k - 1] as Dictionary)["pos"]).dot(axis)
+			if gap > best_gap:
+				best_gap = gap
+				best_idx = k
+		if best_idx > 0 and best_idx < cl.size() and best_gap >= 2.0:
+			split_at = best_idx
+		var left_part: Array = cl.slice(0, split_at)
+		var right_part: Array = cl.slice(split_at)
+		if left_part.is_empty() or right_part.is_empty():
+			out.append(cl)
+		else:
+			pending.append(right_part)
+			pending.append(left_part)
+	return out
 
 
 # ---------- 100% GPU-Batched Rendering (RenderingServer + draw_multiline_colors) ----------
@@ -1088,8 +1166,8 @@ func draw_pods(canvas: CanvasItem) -> void:
 	if not _line_pts.is_empty():
 		canvas.draw_multiline_colors(_line_pts, _line_cols, 1.8)
 
-	# Build 125: One compact cluster badge per friendly cold-staged pod cloud (zero per-pod text clutter!).
-	var hold_clusters: Dictionary = {}
+	# Build 125 / Build 319: One compact cluster badge per spatially distinct friendly cold-staged pod cloud.
+	var hold_by_ship: Dictionary = {}
 	for p_item in active_pods:
 		var pod: Dictionary = p_item
 		if bool(pod.get("dead", false)) or str(pod.get("side", "friendly")) != "friendly":
@@ -1099,33 +1177,41 @@ func draw_pods(canvas: CanvasItem) -> void:
 		var pst: String = str(pod.get("state", ""))
 		if pst != "ejecting" and pst != "drifting":
 			continue
+		if pst == "ejecting" and float(pod.get("eject_age", 0.0)) < 0.0:
+			continue
 		var sid_c: String = str(pod.get("ship_id", ""))
-		if not hold_clusters.has(sid_c):
-			hold_clusters[sid_c] = {"sum_pos": Vector2.ZERO, "pods": 0, "msl": 0, "stationary": true}
-		var cl: Dictionary = hold_clusters[sid_c]
-		cl["sum_pos"] = Vector2(cl["sum_pos"]) + Vector2(pod["pos"])
-		cl["pods"] = int(cl["pods"]) + 1
-		cl["msl"] = int(cl["msl"]) + int(pod.get("missiles", DEFAULT_MISSILES_PER_POD))
-		if Vector2(pod.get("base_vel", Vector2.ZERO)).length() >= MINEFIELD_STOP_SPEED:
-			cl["stationary"] = false
-	if not hold_clusters.is_empty():
+		if not hold_by_ship.has(sid_c):
+			hold_by_ship[sid_c] = []
+		(hold_by_ship[sid_c] as Array).append(pod)
+	if not hold_by_ship.is_empty():
 		var font := ThemeDB.fallback_font
-		for cl_val in hold_clusters.values():
-			var cl: Dictionary = cl_val
-			var cnt: int = int(cl["pods"])
-			if cnt <= 0:
-				continue
-			var wp_c: Vector2 = Vector2(cl["sum_pos"]) / float(cnt)
-			var sp_c: Vector2 = mid_screen + (wp_c - mid_world) * px
-			if not view.has_point(sp_c):
-				continue
-			var mode_lbl: String = "MINEFIELD" if bool(cl["stationary"]) else "HOLD"
-			var txt: String = "%d POD%s · %s (%d)" % [cnt, "" if cnt == 1 else "S", mode_lbl, int(cl["msl"])]
-			var tsz: Vector2 = font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 10)
-			var box := Rect2(sp_c + Vector2(-tsz.x * 0.5 - 5.0, -24.0), Vector2(tsz.x + 10.0, 16.0))
-			canvas.draw_rect(box, Color(0.03, 0.08, 0.13, 0.82), true)
-			canvas.draw_rect(box, Color(0.42, 0.88, 1.0, 0.72), false, 1.0)
-			canvas.draw_string(font, box.position + Vector2(5.0, 12.0), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.65, 0.95, 1.0, 0.95))
+		for ship_pods_v in hold_by_ship.values():
+			var badge_clusters: Array = _cluster_pods_2d(ship_pods_v as Array, POD_BADGE_CLUSTER_RADIUS, 26.0, 0, Vector2.RIGHT)
+			for bc_v in badge_clusters:
+				var bc: Array = bc_v as Array
+				var cnt: int = bc.size()
+				if cnt <= 0:
+					continue
+				var sum_p: Vector2 = Vector2.ZERO
+				var msl_tot: int = 0
+				var all_stat: bool = true
+				for bp_v in bc:
+					var bp: Dictionary = bp_v as Dictionary
+					sum_p += Vector2(bp["pos"])
+					msl_tot += int(bp.get("missiles", DEFAULT_MISSILES_PER_POD))
+					if Vector2(bp.get("base_vel", Vector2.ZERO)).length() >= MINEFIELD_STOP_SPEED:
+						all_stat = false
+				var wp_c: Vector2 = sum_p / float(cnt)
+				var sp_c: Vector2 = mid_screen + (wp_c - mid_world) * px
+				if not view.has_point(sp_c):
+					continue
+				var mode_lbl: String = "MINEFIELD" if all_stat else "HOLD"
+				var txt: String = "%d POD%s · %s (%d)" % [cnt, "" if cnt == 1 else "S", mode_lbl, msl_tot]
+				var tsz: Vector2 = font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 10)
+				var box := Rect2(sp_c + Vector2(-tsz.x * 0.5 - 5.0, -24.0), Vector2(tsz.x + 10.0, 16.0))
+				canvas.draw_rect(box, Color(0.03, 0.08, 0.13, 0.82), true)
+				canvas.draw_rect(box, Color(0.42, 0.88, 1.0, 0.72), false, 1.0)
+				canvas.draw_string(font, box.position + Vector2(5.0, 12.0), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.65, 0.95, 1.0, 0.95))
 
 
 # ---------- Timeline Markers (Gold Hexagonal Markers for TimelineStrip) ----------
