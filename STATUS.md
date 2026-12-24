@@ -12,7 +12,18 @@
 
 ## In-Progress Handoff
 
-*(Empty — last build `320` completed cleanly and pushed. When pausing mid-task or low on tokens, write: current build/commit, half-done work, exact next step + files, and open decisions here.)*
+- **Current Build & Commit:** **Build 320** (`802e716` on `main` → `ssh-origin/main`; clean working tree except untouched `M data/rmn/daedalus_pilot.json` — never commit or revert it).
+- **Verified / Half-Done:**
+  - **Build 320 (`802e716`) — BuLog Tab-Switch Crash Fix:** Complete and verified in headless Godot 4.8 across all 4 bookmarks, all 7 Bureau tabs (`BuPers → BuLog`), and all 3 `BuLogPanel` modes (`0` `SCRIPT ERROR`s); `python3 tools/check_build.py` passed 4/4. Awaiting live playtest confirmation in Godot.
+  - **Build 319 (`7aacf1e`) — Drifted Missile Pod 2D Spatial Clustering & Launch Origin Fix:** Complete and verified in headless Godot 4.8 (4/4 pod-launch test cases passed, `0` `SCRIPT ERROR`s). Awaiting live visual confirmation in Godot that missiles visibly launch from forward-drifted pod clouds.
+  - Nothing is half-done on disk.
+- **Exact Next Step + Files to Touch:**
+  - Confirm Build 319 (drifted pod launches in battle) and Build 320 (4X `BuPers → BuLog` tab switch + Defense Industry tooltips) in live Godot playtest, and address any playtest findings first.
+  - Otherwise, continue the remaining queued item: **Remaining Medium & Low Code Review Cleanup (`Build 305+`)** — audit/clear the next batch of verified Medium/Low items across `scripts/` (checking `STATUS.md` + `PROJECT_NOTES.md` and running `python3 tools/check_build.py` before committing).
+- **Open Bugs / Decisions:**
+  - **Pending visual confirmation:** Build 319 drifted-pod launch origin visuals (`scripts/combat/pod_ops.gd`, `scripts/combat/salvo_ops.gd`, `scripts/ui/tactical_map_draw_ops.gd`) and Build 320 BuLog panel (`scripts/strategic/ui/bulog_panel.gd`, `scripts/strategic/bulog_system.gd`).
+  - **Known untouched local file:** `data/rmn/daedalus_pilot.json` is intentionally modified locally — exclude from all commits.
+  - **Optional tech debt (unscheduled):** `scripts/tests/headless_tests.gd` has 36 stale API test failures from older builds if the owner ever wants that legacy test harness modernized.
 
 ---
 
