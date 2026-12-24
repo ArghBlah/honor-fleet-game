@@ -5,9 +5,11 @@
 - **Evergreen architecture map & boilerplate prompts:** see `GEMINI_HANDOFF.md`.
 - **Older Builds 1–180:** archived in `docs/archive/BUILD_HISTORY_ARCHIVE.md`.
 
-- Latest build: 311 (**Build 311: 4X Fleet Right-Click Menu Cleanup — Critic Fix #3**; `BUILD_LABEL` in `scripts/playtest.gd` reads `311`).
+- Latest build: 312 (**Build 312: Ship Sprite Remaster Wave 3A — 7 RMN Manticore `1024px` Hulls**; `BUILD_LABEL` in `scripts/playtest.gd` reads `312`).
 
-### Build history (recent: Builds 181–311)
+### Build history (recent: Builds 181–312)
+
+- **Build 312 — Ship Sprite Remaster Wave 3A: 7 RMN Manticore `1024px` Hulls (`assets/ship_sprites/manticore/{waller,podnought,clac,battlecruiser,cruiser,escort,lac}.webp`, `scripts/playtest.gd`):** Faithfully remasters all 7 legacy `512px` Royal Manticoran Navy top-down hull sprites at 2K (preserving exact silhouettes, bow-right `+X` orientation, turret/bay layouts, and RMN grey-white/navy/gold/cyan livery) and processes them through `tools/process_ship_sprite.py` (`--max-dim 1024 --hard-thresh 12 --soft-thresh 28`) into crisp transparent RGBA `.webp` sprites (`33/52` sprites now hi-res; Waves 3B and 3C remain queued).
 
 - **Build 311 — 4X Fleet Right-Click Menu Cleanup / Critic Fix #3 (`scripts/strategic/strategic_map_ui.gd`, `scripts/playtest.gd`):** Refactors `_open_map_context_menu()` with two reusable child `PopupMenu` sub-menus (`Special Ops ▸` for satellite hacks, shakedown cruises, courier intercept/board, minefield sweeping, sensor hack purge, false flag, and detachment recall; `Fleet Doctrine ▸` for patrol route/pause/auto-rotate/clear, autonomous detachments, and ROE selection) while keeping core movement, docking, investigation, BuLog convoys, star-system view, inspect, and fleet split/hold commands 1 click away at top level with all existing action IDs preserved.
 
