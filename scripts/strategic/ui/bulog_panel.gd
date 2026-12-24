@@ -767,26 +767,30 @@ func _refresh_production(pf: String, emp: Dictionary, proj: Dictionary) -> void:
 			for ikind in ["ordnance", "spares"]:
 				var idef: Dictionary = BuLogType.INDUSTRY_DEFS[ikind]
 				var cur_ilv: int = ord_lv if ikind == "ordnance" else fnd_lv
+				var upkeep_lv: int = int(idef.get("upkeep_per_lv", 0))
 				var ibtn := Button.new()
 				ibtn.add_theme_font_size_override("font_size", 11)
 				if job_busy and job_kind == ikind:
 					var tgt_ilv: int = int(ijob.get("target_level", cur_ilv + 1))
-					ibtn.text = "%s Lv%d (%dd)" % [str(idef["short"]), tgt_ilv, job_dleft]
-					ibtn.tooltip_text = "Constructing %s Lv %d at %s (%d days remaining)." % [str(idef["label"]), tgt_ilv, str(r["name"]), job_dleft]
+					ibtn.text = "%s Lv%d (%dd)" % [str(idef.get("short", ikind)), tgt_ilv, job_dleft]
+					ibtn.tooltip_text = "Constructing %s Lv %d at %s (%d days remaining)." % [str(idef.get("label", ikind)), tgt_ilv, str(r["name"]), job_dleft]
 					ibtn.disabled = true
 				elif cur_ilv >= BuLogType.MAX_INDUSTRY_LEVEL:
-					ibtn.text = "%s Max" % str(idef["short"])
+					ibtn.text = "%s Max" % str(idef.get("short", ikind))
 					ibtn.tooltip_text = "%s Lv %d (Maximum) at %s.\n• %s\n• Annual upkeep: %d Cr/yr." % [
-						str(idef["label"]), cur_ilv, str(r["name"]), str(idef.get("desc", "")), cur_ilv * int(idef["upkeep_cr"])]
+						str(idef.get("label", ikind)), cur_ilv, str(r["name"]), str(idef.get("desc", "")), cur_ilv * upkeep_lv]
 					ibtn.disabled = true
 				else:
 					var ic: Dictionary = BuLogType.industry_upgrade_cost(ikind, cur_ilv)
+					var ic_cr: int = int(ic.get("cr", 0))
+					var ic_spr: int = int(ic.get("spares", 0))
+					var ic_days: int = roundi(float(ic.get("days", 120.0)))
 					var nxt_ilv: int = cur_ilv + 1
-					ibtn.text = "%s Lv%d (%dCr)" % [str(idef["short"]), nxt_ilv, int(ic["cr"])]
+					ibtn.text = "%s Lv%d (%dCr)" % [str(idef.get("short", ikind)), nxt_ilv, ic_cr]
 					ibtn.tooltip_text = "Build %s Lv %d at %s (%d Cr, %d Spares, %d days):\n• %s\n• Annual upkeep: +%d Cr/yr (Total %d Cr/yr)." % [
-						str(idef["label"]), nxt_ilv, str(r["name"]), int(ic["cr"]), int(ic["spares"]), roundi(float(ic["days"])), str(idef.get("desc", "")), int(idef["upkeep_cr"]), nxt_ilv * int(idef["upkeep_cr"])]
+						str(idef.get("label", ikind)), nxt_ilv, str(r["name"]), ic_cr, ic_spr, ic_days, str(idef.get("desc", "")), upkeep_lv, nxt_ilv * upkeep_lv]
 					ibtn.add_theme_color_override("font_color", Color(0.55, 0.92, 1.0) if ikind == "ordnance" else Color(0.55, 1.0, 0.78))
-					ibtn.disabled = job_busy or float(emp["treasury"]) < float(ic["cr"]) or int(emp["spares"]) < int(ic["spares"])
+					ibtn.disabled = job_busy or float(emp.get("treasury", 0.0)) < float(ic_cr) or int(emp.get("spares", 0)) < ic_spr
 					var cap_isid: String = sid
 					var cap_ikind: String = ikind
 					ibtn.pressed.connect(func() -> void:
