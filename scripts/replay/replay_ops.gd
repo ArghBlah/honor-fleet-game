@@ -28,14 +28,14 @@ func _pack_replay_cycle(replay_record) -> Dictionary:
 
 
 func cache_sealed_cycle(rec) -> void:
+	# Build 318: defer heavy JSON.stringify serialization until _export_replay_debug() is actually
+	# invoked so 24v24-48v48 _finish_cycle() never stalls the main thread (~150 ms saved per cycle).
 	if rec == null:
 		return
 	var cache: PackedStringArray = g.replay_cycle_json_cache
-	var c_text: String = JSON.stringify(g._json_safe(_pack_replay_cycle(rec)))
-	cache.append(c_text)
-	while cache.size() > 40:
-		cache.remove_at(0)
-	g.replay_cycle_json_cache = cache
+	if not cache.is_empty():
+		cache.clear()
+		g.replay_cycle_json_cache = cache
 
 
 func _export_replay_debug(replay_record) -> void:

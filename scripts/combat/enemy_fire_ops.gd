@@ -78,15 +78,24 @@ func _ai_doctrine(s: Dictionary) -> Dictionary:
 	}
 
 # Best single-salvo tube count an enemy ship can bring to bear (Build 90, Option 1: no artificial 10-missile cap).
-func _ai_salvo_cap(s: Dictionary, target_pos: Vector2 = Vector2.INF) -> int:
-	var surviving = int(g._effective_launcher_boxes(s).size())
+func _ai_salvo_cap(s: Dictionary, _target_pos: Vector2 = Vector2.INF) -> int:
+	# Build 318: max bearing tubes depends only on mount arc geometry (independent of target_pos);
+	# evaluate 16 canonical relative bearings against precomputed mount arcs instead of 72 full heading lookups.
+	var arc_info: Dictionary = g._mount_arc_specs(s)
+	var surviving: int = int(arc_info["total"])
 	if surviving <= 0:
 		return 0
-	var aim_pos = target_pos
-	if not aim_pos.is_finite():
-		var t = g._ship(str(s.get("ai_target_id", "")))
-		aim_pos = Vector2(t["pos"]) if not t.is_empty() else Vector2(s["pos"]) + Vector2.RIGHT
-	var best_n = int(_ai_best_heading(s, aim_pos)["count"])
+	var specs: Array = arc_info["specs"]
+	var best_n := 0
+	for k in range(16):
+		var rel := -PI + float(k) * (TAU / 16.0)
+		var c := 0
+		for sp in specs:
+			var hw: float = float(sp["half_rad"])
+			if hw >= PI - 0.001 or absf(wrapf(rel - float(sp["center"]), -PI, PI)) <= hw:
+				c += int(sp["count"])
+		if c > best_n:
+			best_n = c
 	return maxi(1, best_n) if best_n > 0 else surviving
 
 # Missiles an enemy ship would put out this cycle (as _ai_plan plans its salvos).
@@ -164,13 +173,10 @@ const LONG_SHOT_MIN_THROUGH := 0.10    # Build 92: lowered from 0.25 so enemy sh
 # The heading (5 degree steps, nearest the current facing on ties) that brings the most surviving
 # tubes to bear on a point. Tubes are counted per mount, so this costs a handful of checks a step.
 func _ai_best_heading(ship: Dictionary, at: Vector2) -> Dictionary:
-	var per_mount := {}
-	var total := 0
-	for launcher in g._effective_launcher_boxes(ship):
-		var mount: String = g._mount_for_tube(ship, str(launcher["id"]))
-		per_mount[mount] = int(per_mount.get(mount, 0)) + 1
-		total += 1
-	var dummy := {"pos": at}
+	# Build 318: precompute mount arc sectors once and run pure-float sector tests.
+	var arc_info: Dictionary = g._mount_arc_specs(ship)
+	var specs: Array = arc_info["specs"]
+	var total: int = int(arc_info["total"])
 	var current := float(ship["facing"])
 	var to_at_ang: float = (at - Vector2(ship["pos"])).angle()
 	var sw_lost_d: Dictionary = ship.get("sidewall_lost", {}) as Dictionary
@@ -182,12 +188,13 @@ func _ai_best_heading(ship: Dictionary, at: Vector2) -> Dictionary:
 	var best := current
 	for step in range(0, 360, BROADSIDE_STEP_DEG):
 		var heading := deg_to_rad(float(step))
-		var count := 0
-		for mount in per_mount.keys():
-			if g._mount_bears_at(ship, str(mount), dummy, heading):
-				count += int(per_mount[mount])
-		# Prefer presenting the fresher, less-damaged sidewall toward the enemy on equal or near-equal broadsides
 		var rel_ang: float = wrapf(to_at_ang - heading, -PI, PI)
+		var count := 0
+		for sp in specs:
+			var hw: float = float(sp["half_rad"])
+			if hw >= PI - 0.001 or absf(wrapf(rel_ang - float(sp["center"]), -PI, PI)) <= hw:
+				count += int(sp["count"])
+		# Prefer presenting the fresher, less-damaged sidewall toward the enemy on equal or near-equal broadsides
 		var sw_pen: float = 0.0
 		if absf(rel_ang) > 0.35 and absf(rel_ang) < PI - 0.35:
 			sw_pen = float(stbd_lost if rel_ang > 0.0 else port_lost) * 0.65

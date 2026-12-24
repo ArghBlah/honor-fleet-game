@@ -133,10 +133,16 @@ func _refresh_tick_defense_caches() -> void:
 	var tick_ql: Dictionary = g.tick_queued_leakers
 	var tick_auto_cm: Dictionary = g.tick_threat_auto_cm
 	var tick_scr_pd: Dictionary = g.tick_threat_screen_pd
+	var by_target: Dictionary = g.tick_salvos_by_target
+	var enemy_for_f: Array = g.tick_enemy_salvos_for_friendly
+	var enemy_for_h: Array = g.tick_enemy_salvos_for_hostile
 	tick_cm_kills.clear()
 	tick_ql.clear()
 	tick_auto_cm.clear()
 	tick_scr_pd.clear()
+	by_target.clear()
+	enemy_for_f.clear()
+	enemy_for_h.clear()
 	var cms_arr: Array = g.cms
 	for cm in cms_arr:
 		if bool(cm["alive"]):
@@ -153,12 +159,21 @@ func _refresh_tick_defense_caches() -> void:
 		if bool(g._is_blind_point(target)) or not bool(target.get("alive", false)):
 			continue
 		var target_hostile: bool = bool(g._is_hostile(target))
-		if bool(g._is_hostile_salvo(m)) == target_hostile:
+		var salvo_hostile: bool = bool(g._is_hostile_salvo(m))
+		if salvo_hostile == target_hostile:
 			continue
 		if not target_hostile and not m.has("detected_at"):
 			continue
-		var d_sq := Vector2(m["pos"]).distance_squared_to(Vector2(target["pos"]))
+		if salvo_hostile:
+			enemy_for_f.append(m)
+		else:
+			enemy_for_h.append(m)
 		var tid := str(target["id"])
+		if not by_target.has(tid):
+			by_target[tid] = [m]
+		else:
+			(by_target[tid] as Array).append(m)
+		var d_sq := Vector2(m["pos"]).distance_squared_to(Vector2(target["pos"]))
 		if d_sq <= auto_r_sq:
 			tick_auto_cm[tid] = true
 		if d_sq <= scr_r_sq:
@@ -200,48 +215,65 @@ func _cm_options(ship: Dictionary, cover: bool, ward_id: String) -> Array:
 	var queue_leakers := {}
 	var sid := str(ship["id"])
 	var hostile_ship: bool = bool(g._is_hostile(ship))
+	var use_cache: bool = bool(g.tick_caches_valid)
+	var cand_salvos: Array = (g.tick_enemy_salvos_for_hostile if hostile_ship else g.tick_enemy_salvos_for_friendly) if use_cache else g.missiles
+	if cand_salvos.is_empty():
+		return out
 	var self_threatened := _ship_under_threat(ship, AUTO_CM_RANGE)
 	var now: float = float(g.game_time)
 	var ship_pos: Vector2 = Vector2(ship["pos"])
 	var auto_range_sq: float = AUTO_CM_RANGE * AUTO_CM_RANGE
-	var missiles: Array = g.missiles
-	for m in missiles:
-		if m["dead"] or bool(m.get("lost", false)) or bool(m.get("probe", false)):
-			continue
-		if bool(g._is_hostile_salvo(m)) == hostile_ship:
-			continue   # our own side's salvo
-		if not hostile_ship and not m.has("detected_at"):
+	var skip_key := "auto_cm_skip_%s" % sid
+	var wait_key := "auto_cm_wait_%s" % sid
+	# Build 318: hoist ship-invariant lock-time parameters outside the salvo loop.
+	var lock_req_pwr := 0.0
+	var lock_req_bal := 0.0
+	if not hostile_ship:
+		var ato_g: String = str(g._grade(ship, "ATO"))
+		var alert_m: int = int(g._alert_mod(ship))
+		var hawk: bool = bool(g._has_trait(ship, "hawkeye"))
+		var bonus: float = OfficerTraitsType.ato_lock_mod(ship) + (MissileTypesType.EW_FOUL_CM_LOCK_BONUS_S if _sensors_fouled(ship) else 0.0) + DefenseResolverType.ew_cm_lock_mod(ship)
+		lock_req_pwr = DefenseResolverType.cm_lock_time(ship, true, ato_g, alert_m, hawk, bonus)
+		lock_req_bal = DefenseResolverType.cm_lock_time(ship, false, ato_g, alert_m, hawk, bonus)
+	var ql_map: Dictionary = g.tick_queued_leakers if use_cache else queue_leakers
+	for m in cand_salvos:
+		if not use_cache:
+			if m["dead"] or bool(m.get("lost", false)) or bool(m.get("probe", false)):
+				continue
+			if bool(g._is_hostile_salvo(m)) == hostile_ship:
+				continue   # our own side's salvo
+			if not hostile_ship and not m.has("detected_at"):
+				continue
+		var m_pos: Vector2 = Vector2(m["pos"])
+		if m_pos.distance_squared_to(ship_pos) > auto_range_sq:
 			continue
 		var target: Dictionary = m["target"]
-		if bool(g._is_blind_point(target)) or not bool(target.get("alive", false)):
+		if not use_cache and (bool(g._is_blind_point(target)) or not bool(target.get("alive", false))):
 			continue
 		var tid := str(target.get("id", ""))
 		var aimed_self := tid == sid
 		var screening := (not aimed_self) and (not cover) and (tid != ward_id) and (not self_threatened)
 		if not aimed_self and not cover and tid != ward_id and not screening:
 			continue
-		if Vector2(m["pos"]).distance_squared_to(ship_pos) > auto_range_sq:
-			continue
-		if bool(m.get("auto_cm_skip_%s" % sid, false)):
+		if bool(m.get(skip_key, false)):
 			continue
 		if not hostile_ship:
-			var lock_req := DefenseResolverType.cm_lock_time(ship, bool(m.get("powered", true)), str(g._grade(ship, "ATO")), int(g._alert_mod(ship)), bool(g._has_trait(ship, "hawkeye")), OfficerTraitsType.ato_lock_mod(ship) + (MissileTypesType.EW_FOUL_CM_LOCK_BONUS_S if _sensors_fouled(ship) else 0.0) + DefenseResolverType.ew_cm_lock_mod(ship))
+			var lock_req := lock_req_pwr if bool(m.get("powered", true)) else lock_req_bal
 			if now - float(m["detected_at"]) < lock_req:
 				continue
-			if now < float(m.get("auto_cm_wait_%s" % sid, 0.0)):
+			if now < float(m.get(wait_key, 0.0)):
 				continue
-		if bool(g._caught_by_surprise(ship, m)) or DamageResolverType.is_wedge_hit(ship, Vector2(m["pos"])):
+		if bool(g._caught_by_surprise(ship, m)) or DamageResolverType.is_wedge_hit(ship, m_pos):
 			continue
 		# Build 87/91: leakers are judged with every salvo aimed at the ship in arrival order, using
 		# the facing mount's SITS pd_track value and per-mount PD cooldown.
-		var ql_map: Dictionary = g.tick_queued_leakers if bool(g.tick_caches_valid) else queue_leakers
 		if not ql_map.has(tid):
 			ql_map[tid] = _queued_leakers(target)
 		var leakers := float((ql_map[tid] as Dictionary).get(int(m["id"]), 0.0))
 		if leakers <= 0.0:
 			continue
 		var speed := maxf(1.0, Vector2(m.get("vel", Vector2.ZERO)).length())
-		var eta := Vector2(m["pos"]).distance_to(Vector2(target["pos"])) / speed
+		var eta := m_pos.distance_to(Vector2(target["pos"])) / speed
 		out.append({"salvo": m, "leakers": leakers, "eta": eta, "self": aimed_self, "screen": screening, "target_id": tid})
 	return out
 
@@ -279,21 +311,28 @@ func _terminal_leakers(m: Dictionary, target: Dictionary, left: float) -> float:
 # and each facing mount's SITS pd_track cooldown as the real resolution does, returning {salvo id: leakers}.
 func _queued_leakers(target: Dictionary) -> Dictionary:
 	var inbound: Array = []
-	var missiles: Array = g.missiles
+	var tid := str(target["id"])
+	var use_cache: bool = bool(g.tick_caches_valid)
+	var src_salvos: Array = (g.tick_salvos_by_target.get(tid, []) as Array) if use_cache else g.missiles
 	var target_hostile: bool = bool(g._is_hostile(target))
-	for m in missiles:
-		if m["dead"] or bool(m.get("lost", false)) or bool(m.get("probe", false)):
-			continue
-		if bool(g._is_hostile_salvo(m)) == target_hostile:
-			continue
-		if str((m["target"] as Dictionary).get("id", "")) != str(target["id"]):
-			continue
+	var target_pos: Vector2 = Vector2(target["pos"])
+	for m in src_salvos:
+		if not use_cache:
+			if m["dead"] or bool(m.get("lost", false)) or bool(m.get("probe", false)):
+				continue
+			if bool(g._is_hostile_salvo(m)) == target_hostile:
+				continue
+			if str((m["target"] as Dictionary).get("id", "")) != tid:
+				continue
 		var left := int(round(maxf(0.0, float(m["n"]) - _cm_in_flight_kills(int(m["id"])))))
 		if left <= 0:
 			continue
 		var speed := maxf(1.0, Vector2(m.get("vel", Vector2.ZERO)).length())
-		inbound.append({"m": m, "left": left, "eta": Vector2(m["pos"]).distance_to(Vector2(target["pos"])) / speed})
-	inbound.sort_custom(func(a, b) -> bool: return float(a["eta"]) < float(b["eta"]))
+		inbound.append({"m": m, "left": left, "eta": Vector2(m["pos"]).distance_to(target_pos) / speed})
+	if inbound.is_empty():
+		return {}
+	if inbound.size() > 1:
+		inbound.sort_custom(func(a, b) -> bool: return float(a["eta"]) < float(b["eta"]))
 	var now: float = float(g.game_time)
 	var ecm_boxes_left: int = (target.get("data", {}).get("defenses_ship", {}).get("ecm_track", []) as Array).size() - int(DamageResolverType.ensure_state(target).defense_box_losses("ecm_track"))
 	var tgt_fouled := _sensors_fouled(target)

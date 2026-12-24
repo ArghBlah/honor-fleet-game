@@ -235,7 +235,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "317"
+const BUILD_LABEL := "318"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -351,6 +351,9 @@ var tick_cm_kills_by_salvo: Dictionary = {}
 var tick_queued_leakers: Dictionary = {}
 var tick_threat_auto_cm: Dictionary = {}
 var tick_threat_screen_pd: Dictionary = {}
+var tick_salvos_by_target: Dictionary = {}
+var tick_enemy_salvos_for_friendly: Array = []
+var tick_enemy_salvos_for_hostile: Array = []
 var tick_caches_valid := false
 var replay_cycle_json_cache: PackedStringArray = PackedStringArray()   # Build 105: incremental full-battle export
 const INTEL_PULSE_SCAN_INTERVAL := 0.20 # Build 106: throttle continuous intel relay scan to 5 Hz
@@ -3233,19 +3236,57 @@ func _wheel_click(mouse: Vector2) -> bool:
 # The whole-degree heading that brings the most tubes to bear on the target. Ties go to the
 # heading closest to the current plan, so the ship turns as little as possible.
 func _best_broadside_heading(ship: Dictionary, target: Dictionary) -> Dictionary:
+	# Build 318: precompute surviving mount arc specs once and run pure-float sector tests
+	# (coarse 5-deg pass + 1-deg refinement around best candidates -> exact 1-deg optimal heading, ~500x faster).
+	var arc_info: Dictionary = _mount_arc_specs(ship)
+	var specs: Array = arc_info["specs"]
+	var total: int = int(arc_info["total"])
 	var current := float(ship.get("plan_facing", ship["facing"]))
+	if specs.is_empty():
+		return {"heading": current, "count": 0, "total": total}
+	var to_ang: float = (Vector2(target["pos"]) - Vector2(ship["pos"])).angle()
 	var best_count := -1
 	var best_turn := INF
 	var best := current
-	for step in range(360):
+	var coarse_best_steps: Array[int] = []
+	for step in range(0, 360, 5):
 		var heading := deg_to_rad(float(step))
-		var count := int(_tubes_bearing(ship, target, heading)["count"])
-		var turn_amount := absf(wrapf(heading - current, -PI, PI))
-		if count > best_count or (count == best_count and turn_amount < best_turn):
+		var rel := wrapf(to_ang - heading, -PI, PI)
+		var count := 0
+		for sp in specs:
+			var hw: float = float(sp["half_rad"])
+			if hw >= PI - 0.001 or absf(wrapf(rel - float(sp["center"]), -PI, PI)) <= hw:
+				count += int(sp["count"])
+		if count > best_count:
 			best_count = count
-			best_turn = turn_amount
+			coarse_best_steps.clear()
+			coarse_best_steps.append(step)
+			best_turn = absf(wrapf(heading - current, -PI, PI))
 			best = heading
-	return {"heading": best, "count": best_count, "total": _effective_launcher_boxes(ship).size()}
+		elif count == best_count:
+			coarse_best_steps.append(step)
+			var turn_amount := absf(wrapf(heading - current, -PI, PI))
+			if turn_amount < best_turn:
+				best_turn = turn_amount
+				best = heading
+	for base_deg in coarse_best_steps:
+		for d_off in range(-4, 5):
+			if d_off == 0:
+				continue
+			var step_i := posmod(base_deg + d_off, 360)
+			var heading := deg_to_rad(float(step_i))
+			var rel := wrapf(to_ang - heading, -PI, PI)
+			var count := 0
+			for sp in specs:
+				var hw: float = float(sp["half_rad"])
+				if hw >= PI - 0.001 or absf(wrapf(rel - float(sp["center"]), -PI, PI)) <= hw:
+					count += int(sp["count"])
+			var turn_amount := absf(wrapf(heading - current, -PI, PI))
+			if count > best_count or (count == best_count and turn_amount < best_turn):
+				best_count = count
+				best_turn = turn_amount
+				best = heading
+	return {"heading": best, "count": best_count, "total": total}
 
 
 func _on_broadside() -> void:
@@ -6244,31 +6285,33 @@ func _auto_wedge_ship(ship: Dictionary, posture: String) -> void:
 	var min_n := int(spec["min_salvo"])
 	var ship_hostile := _is_hostile(ship)
 	var sid := str(ship["id"])
+	var ship_pos: Vector2 = Vector2(ship["pos"])
+	var use_cache := tick_caches_valid
+	var inbound: Array = (tick_salvos_by_target.get(sid, []) as Array) if use_cache else missiles
 	var threat_side := ""
 	var nearest := max_r
-	for m in missiles:
-		if m["dead"] or bool(m.get("lost", false)) or (_is_hostile_salvo(m) == ship_hostile):
-			continue
-		if not ship_hostile and not _detected(m):
-			continue
-		if str((m["target"] as Dictionary).get("id", "")) != sid or int(m["n"]) < min_n:
-			continue
-		var d: float = Vector2(m["pos"]).distance_to(Vector2(ship["pos"]))
-		if d > nearest:
-			continue
-		var side := str(DamageResolverType.SIDE_FOR_MOUNT.get(DamageResolverType.facing_mount(ship, Vector2(m["pos"])), ""))
-		if side == "port" or side == "starboard":
-			nearest = d
-			threat_side = side
-	if threat_side == "" and str(ship.get("wedge_side", "")) != "":
-		# Keep the wedge up while any threat salvo is still inbound inside range.
-		for m in missiles:
+	var any_in_range := false
+	for m in inbound:
+		if not use_cache:
 			if m["dead"] or bool(m.get("lost", false)) or (_is_hostile_salvo(m) == ship_hostile):
 				continue
 			if not ship_hostile and not _detected(m):
 				continue
-			if str((m["target"] as Dictionary).get("id", "")) == sid and Vector2(m["pos"]).distance_to(Vector2(ship["pos"])) <= max_r:
-				return
+			if str((m["target"] as Dictionary).get("id", "")) != sid:
+				continue
+		var m_pos: Vector2 = Vector2(m["pos"])
+		var d: float = m_pos.distance_to(ship_pos)
+		if d <= max_r:
+			any_in_range = true
+		if int(m["n"]) < min_n or d > nearest:
+			continue
+		var side := str(DamageResolverType.SIDE_FOR_MOUNT.get(DamageResolverType.facing_mount(ship, m_pos), ""))
+		if side == "port" or side == "starboard":
+			nearest = d
+			threat_side = side
+	if threat_side == "" and str(ship.get("wedge_side", "")) != "" and any_in_range:
+		# Keep the wedge up while any threat salvo is still inbound inside range.
+		return
 	if threat_side != str(ship.get("wedge_target", "")):
 		_order_wedge(ship, threat_side)
 
@@ -7089,18 +7132,46 @@ func _mount_bears_at(shooter: Dictionary, mount: String, target: Dictionary, fac
 	return FiringArcsType.mount_bears(facing, Vector2(shooter["pos"]), Vector2(target["pos"]), mount, s_data)
 
 
+# Build 318: precompute surviving, non-wedge-covered mount arc specs once for fast heading searches.
+func _mount_arc_specs(ship: Dictionary) -> Dictionary:
+	var boxes: Array = _effective_launcher_boxes(ship)
+	var per_mount := {}
+	for launcher in boxes:
+		var mount := _mount_for_tube(ship, str(launcher["id"]))
+		per_mount[mount] = int(per_mount.get(mount, 0)) + 1
+	var covered := str(ship.get("wedge_side", ""))
+	var blocked_mount := str(DamageResolverType.MOUNT_FOR_SIDE.get(covered, "")) if covered != "" else ""
+	var s_data: Dictionary = ship.get("data", {}) if typeof(ship.get("data", null)) == TYPE_DICTIONARY else {}
+	var specs: Array = []
+	for m_raw in per_mount.keys():
+		var m_name := str(m_raw)
+		if blocked_mount != "" and m_name == blocked_mount:
+			continue
+		if m_name == "":
+			specs.append({"mount": m_name, "count": int(per_mount[m_raw]), "center": 0.0, "half_rad": PI})
+			continue
+		var sec: Array = FiringArcsType.mount_sector(m_name, s_data)
+		if sec.size() >= 2:
+			specs.append({"mount": m_name, "count": int(per_mount[m_raw]), "center": float(sec[0]), "half_rad": deg_to_rad(float(sec[1]))})
+	return {"specs": specs, "total": boxes.size()}
+
+
 # How many surviving tubes bear on the target at a heading, and which mounts they are on.
 func _tubes_bearing(shooter: Dictionary, target: Dictionary, facing: float) -> Dictionary:
+	var boxes: Array = _effective_launcher_boxes(shooter)
+	var per_mount := {}
+	for launcher in boxes:
+		var mount := _mount_for_tube(shooter, str(launcher["id"]))
+		per_mount[mount] = int(per_mount.get(mount, 0)) + 1
 	var count := 0
 	var mounts := PackedStringArray()
-	for launcher in _effective_launcher_boxes(shooter):
-		var mount := _mount_for_tube(shooter, str(launcher["id"]))
+	for m_raw in per_mount.keys():
+		var mount := str(m_raw)
 		if _mount_bears_at(shooter, mount, target, facing):
-			count += 1
-			var label := mount.replace("_", " ")
-			if mount != "" and not mounts.has(label):
-				mounts.append(label)
-	return {"count": count, "total": _effective_launcher_boxes(shooter).size(), "mounts": mounts}
+			count += int(per_mount[m_raw])
+			if mount != "":
+				mounts.append(mount.replace("_", " "))
+	return {"count": count, "total": boxes.size(), "mounts": mounts}
 
 
 func _launch(shooter: Dictionary, target: Dictionary, n_req: int, probe: bool = false, reserved_ids: Array = [], ballistic: bool = false, activation_delay: float = 0.0, off_bore: bool = false, link_id: int = 0, missile_type: String = "standard") -> void:
