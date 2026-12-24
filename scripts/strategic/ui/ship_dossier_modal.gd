@@ -469,8 +469,7 @@ func refresh() -> void:
 	var sys_name := str((state.systems.get(str(flt["system_id"]), {}) as Dictionary).get("name", "?"))
 	title_lbl.text = "%s — %s%s  (%s @ %s)" % [str(ship["name"]), state.class_label_for(cid), badges, str(flt["name"]), sys_name]
 
-	for ch in bars_box.get_children():
-		ch.queue_free()
+	CicWidgetsType.clear_children(bars_box)
 	var hull_p := float(ship.get("hull_pct", 100.0))
 	var mag_p := float(ship.get("mag_pct", 100.0))
 	var cm_p := float(ship.get("cm_pct", 100.0))
@@ -689,8 +688,7 @@ func _refresh_lac_roster(ship: Dictionary, _flt: Dictionary, prof: Dictionary, e
 	var max_b := int(prof.get("lac_bays_max", 6))
 	var lr := int(prof.get("lac_launch_rate", 3))
 	lac_hdr_lbl.text = "LAC WING ROSTER (%d / %d bays · Launch %d sqns/cyc)" % [wings.size(), max_b, lr]
-	for ch in lac_list_box.get_children():
-		ch.queue_free()
+	CicWidgetsType.clear_children(lac_list_box)
 	if wings.is_empty():
 		var empty_l := Label.new()
 		empty_l.text = "  No LAC squadrons embarked. Build LACs at a shipyard or embark from Empire Pool."

@@ -336,8 +336,7 @@ func refresh(st: StrategicStateType) -> void:
 		designer_panel.refresh(state)
 		return
 	var pf := state.player_faction
-	for ch in yard_selector_row.get_children():
-		ch.queue_free()
+	CicWidgetsType.clear_children(yard_selector_row)
 	var owned_yards: Array = []
 	for sid in state.systems.keys():
 		var s: Dictionary = state.systems[sid]
@@ -355,12 +354,9 @@ func refresh(st: StrategicStateType) -> void:
 			charter_btn.visible = false
 		if fleet_opt != null:
 			fleet_opt.clear()
-		for ch in catalog_box.get_children():
-			ch.queue_free()
-		for ch in queue_box.get_children():
-			ch.queue_free()
-		for ch in drydock_box.get_children():
-			ch.queue_free()
+		CicWidgetsType.clear_children(catalog_box)
+		CicWidgetsType.clear_children(queue_box)
+		CicWidgetsType.clear_children(drydock_box)
 		var no_cat := Label.new()
 		no_cat.text = "Recapture or construct a friendly shipyard to commission warships."
 		no_cat.add_theme_font_size_override("font_size", 11)
@@ -508,8 +504,7 @@ func refresh(st: StrategicStateType) -> void:
 
 
 func _refresh_catalog(sys: Dictionary, emp: Dictionary, bp: Dictionary, spd: float) -> void:
-	for ch in catalog_box.get_children():
-		ch.queue_free()
+	CicWidgetsType.clear_children(catalog_box)
 	var fdef: Dictionary = StrategicStateType.FACTION_DEFS[state.player_faction]
 	var pool: Array = []
 	# Show player-designed custom warship classes first!
@@ -642,8 +637,7 @@ func _on_panel_resized() -> void:
 
 
 func _refresh_queue(sys: Dictionary, spd: float) -> void:
-	for ch in queue_box.get_children():
-		ch.queue_free()
+	CicWidgetsType.clear_children(queue_box)
 	var q: Array = sys.get("build_queue", [])
 	if q.is_empty():
 		var e := Label.new()
@@ -726,8 +720,7 @@ func _refresh_queue(sys: Dictionary, spd: float) -> void:
 
 
 func _refresh_drydock(sys: Dictionary, spd: float) -> void:
-	for ch in drydock_box.get_children():
-		ch.queue_free()
+	CicWidgetsType.clear_children(drydock_box)
 	var pipe: Dictionary = BuShipsType.fleet_upgrade_pipeline_summary(state, state.player_faction, selected_yard_sys)
 	var bays_used: int = int(pipe.get("bays_used", 0))
 	var bays_max: int = int(pipe.get("bays_max", 1))
@@ -737,8 +730,7 @@ func _refresh_drydock(sys: Dictionary, spd: float) -> void:
 		drydock_header_lbl.text = "DRYDOCK & REFIT PIPELINE  ·  Bays: %d/%d%s" % [bays_used, bays_max, wait_txt]
 	# Build 262: One-click Fleet Upgrade Pipeline bar (Batch SLEP + Class-to-Class / Custom Upgrades)
 	if pipeline_bar != null:
-		for pch in pipeline_bar.get_children():
-			pch.queue_free()
+		CicWidgetsType.clear_children(pipeline_bar)
 		var slep_cnt: int = int(pipe.get("slep_count", 0))
 		var cpaths: Array = pipe.get("class_paths", []) as Array
 		if slep_cnt > 0 or not cpaths.is_empty():

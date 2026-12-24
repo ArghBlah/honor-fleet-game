@@ -30,9 +30,7 @@ func _admiral_rank_score(adm: Dictionary) -> int:
 
 
 func _clear_children() -> void:
-	for ch in get_children():
-		remove_child(ch)
-		ch.queue_free()
+	CicWidgetsType.clear_children(self)
 
 
 func _make_badge_lbl(txt: String, col: Color, tip: String = "") -> PanelContainer:

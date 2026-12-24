@@ -412,9 +412,17 @@ func refresh(st: StrategicStateType) -> void:
 	if _confirm_war_fid != "" and (not state.empires.has(_confirm_war_fid) or DiplomacyType.get_treaty(state, pf, _confirm_war_fid) == "war"):
 		_confirm_war_fid = ""
 
+	if active_subtab == "polities":
+		_refresh_minor_polities(pf)
+		GameSettingsType.apply_scale_to_tree(self)
+		return
+	if polities_tab_btn != null:
+		var p_boons: Dictionary = MinorPolitiesType.boons_for(state, pf)
+		var p_allies: Array = p_boons.get("ally_names", [])
+		polities_tab_btn.text = "Minor Polities (%d Allies)" % p_allies.size() if not p_allies.is_empty() else "Minor Polities (6)"
+
 	# 1. Incoming Diplomatic Inbox
-	for ch in inbox_box.get_children():
-		ch.queue_free()
+	CicWidgetsType.clear_children(inbox_box)
 	var inbox_arr: Array = state.diplomatic_inbox
 	if inbox_arr.is_empty():
 		var none_l := Label.new()
@@ -464,8 +472,7 @@ func refresh(st: StrategicStateType) -> void:
 		inbox_pager.sync_pages()
 
 	# 2. Rival Empire Cards (3 Heroic Dossier Cards)
-	for ch in empires_box.get_children():
-		ch.queue_free()
+	CicWidgetsType.clear_children(empires_box)
 	var oni_root: Dictionary = OniType.ensure_oni(state)
 	var oni_dossiers: Dictionary = oni_root.get("dossiers", {}) as Dictionary
 	for other in state.PLAYABLE_FACTIONS:
@@ -846,7 +853,6 @@ func refresh(st: StrategicStateType) -> void:
 
 	# 3. Internal Politics & Government Petitions
 	_refresh_politics(pf, emp)
-	_refresh_minor_polities(pf)
 	GameSettingsType.apply_scale_to_tree(self)
 
 
@@ -865,6 +871,7 @@ func _refresh_politics(pf: String, emp: Dictionary) -> void:
 	if gov_pills_row != null:
 		for ch in gov_pills_row.get_children():
 			if ch != rescind_acad_btn:
+				gov_pills_row.remove_child(ch)
 				ch.queue_free()
 		var appr_col := Color(0.45, 1.0, 0.72) if appr >= 65.0 else (Color(0.42, 0.88, 1.0) if war_ok else Color(1.0, 0.38, 0.34))
 		var appr_tip := "Weighted Cabinet Approval: %d%%\nBudget Multiplier: %.2fx%s" % [roundi(appr), mult, sub_note]
@@ -906,8 +913,7 @@ func _refresh_politics(pf: String, emp: Dictionary) -> void:
 
 	# Sub-view 1: Coalition Blocs (2x2 GridContainer)
 	if blocs_grid != null:
-		for ch in blocs_grid.get_children():
-			ch.queue_free()
+		CicWidgetsType.clear_children(blocs_grid)
 	var df: Dictionary = DomesticFactionsType.ensure_empire_factions(state, pf)
 	var blocs: Dictionary = df.get("blocs", {})
 	var adm_lean_sc := float(df.get("admiralty_lean_score", 0.0))
@@ -1136,7 +1142,6 @@ func _refresh_politics(pf: String, emp: Dictionary) -> void:
 			left_btn.pressed.connect(func() -> void:
 				var dres: Dictionary = DomesticFactionsType.issue_policy_directive(state, state.player_faction, cap_bid, -1)
 				changed.emit(str(dres.get("msg", "")))
-				refresh(state)
 			)
 			lhb.add_child(left_btn)
 
@@ -1161,7 +1166,6 @@ func _refresh_politics(pf: String, emp: Dictionary) -> void:
 			right_btn.pressed.connect(func() -> void:
 				var dres: Dictionary = DomesticFactionsType.issue_policy_directive(state, state.player_faction, cap_bid, 1)
 				changed.emit(str(dres.get("msg", "")))
-				refresh(state)
 			)
 			lhb.add_child(right_btn)
 
@@ -1180,8 +1184,7 @@ func _refresh_politics(pf: String, emp: Dictionary) -> void:
 			)
 
 	# Sub-view 2: Active WAC Inquiry + Admiralty Mandates + 4 Admiralty Petitions
-	for ch in petitions_box.get_children():
-		ch.queue_free()
+	CicWidgetsType.clear_children(petitions_box)
 	var ch_d: Dictionary = SpotlightChronicleType.ensure_chronicle(state)
 	var inqs_arr: Array = ch_d.get("inquiries", [])
 	var mand_arr: Array = df.get("mandates", [])
@@ -1345,7 +1348,6 @@ func _refresh_politics(pf: String, emp: Dictionary) -> void:
 			ib.pressed.connect(func() -> void:
 				var ires := SpotlightChronicleType.resolve_inquiry(state, cap_iid, cap_ck)
 				changed.emit(str(ires.get("msg", "")))
-				refresh(state)
 			)
 			ibrow.add_child(ib)
 	for m_item in mand_arr:
@@ -1539,8 +1541,7 @@ func _refresh_minor_polities(pf: String) -> void:
 		polities_summary_lbl.text = "ACTIVE ALLIES (100 Inf — Full Boon + Docking): %s   |   FRIENDLY (50+ Inf — Half Boon): %s" % [a_txt, f_txt]
 	if polities_tab_btn != null:
 		polities_tab_btn.text = "Minor Polities (%d Allies)" % allies.size() if not allies.is_empty() else "Minor Polities (6)"
-	for ch in polities_box.get_children():
-		ch.queue_free()
+	CicWidgetsType.clear_children(polities_box)
 	for sid_raw in MinorPolitiesType.POLITY_ORDER:
 		var sid := str(sid_raw)
 		var pdef: Dictionary = MinorPolitiesType.POLITY_DEFS[sid]

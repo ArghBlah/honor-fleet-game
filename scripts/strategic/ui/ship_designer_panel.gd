@@ -334,8 +334,7 @@ func refresh(st: StrategicStateType) -> void:
 
 
 func _refresh_saved_list() -> void:
-	for ch in saved_list_box.get_children():
-		ch.queue_free()
+	CicWidgetsType.clear_children(saved_list_box)
 	var any := false
 	for did in state.custom_designs.keys():
 		var cd: Dictionary = state.custom_designs[did]
@@ -421,8 +420,7 @@ func _refresh_editor() -> void:
 	space_bar.max_value = float(s_max)
 	space_bar.value = float(mini(s_used, s_max))
 
-	for ch in slots_box.get_children():
-		ch.queue_free()
+	CicWidgetsType.clear_children(slots_box)
 	var bm_max := maxi(0, int(int(fdef["max_bm"]) / 2)) if is_pod else int(fdef["max_bm"])
 	var bg_max := 0 if (is_lac and not clac_unlocked) else int(fdef["max_bg"])
 	var cgw_max := 0 if (is_lac and not clac_unlocked) else int(fdef["max_cg_w"])

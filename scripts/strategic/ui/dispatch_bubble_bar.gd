@@ -60,6 +60,8 @@ var _blink_t: float = 0.0
 var _oni_banner_cb: CheckBox
 var _hover_tip_card: MilspecPanelType
 var _hover_tip_lbl: RichTextLabel
+var _last_log_count: int = -1
+var _last_log_sig: String = ""
 
 
 func _init() -> void:
@@ -455,6 +457,8 @@ func reset_for_state(st: StrategicStateType) -> void:
 	open_card_sig = ""
 	_history_open = false
 	_filter_open = false
+	_last_log_count = -1
+	_last_log_sig = ""
 	if dispatch_card != null:
 		dispatch_card.visible = false
 	if history_card != null:
@@ -490,8 +494,14 @@ func sync_from_state(st: StrategicStateType) -> void:
 	if state == null:
 		return
 	var logs: Array = state.events_log
+	var log_cnt: int = logs.size()
+	var top_sig: String = _ev_sig(logs[0] as Dictionary) if (log_cnt > 0 and typeof(logs[0]) == TYPE_DICTIONARY) else ""
+	if log_cnt == _last_log_count and top_sig == _last_log_sig:
+		return
+	_last_log_count = log_cnt
+	_last_log_sig = top_sig
 	var added := false
-	var scan := mini(18, logs.size())
+	var scan := mini(18, log_cnt)
 	var fresh_items: Array = []
 	for i in range(scan):
 		if typeof(logs[i]) != TYPE_DICTIONARY:
@@ -512,9 +522,10 @@ func sync_from_state(st: StrategicStateType) -> void:
 			active_bubbles.resize(MAX_ACTIVE_BUBBLES)
 	if added:
 		_rebuild_strip()
-	_refresh_history()
+	if _history_open:
+		_refresh_history()
 	if _history_btn != null:
-		_history_btn.text = "Log (%d)" % logs.size()
+		_history_btn.text = "Log (%d)" % log_cnt
 
 
 func dismiss_bubble(sig: String) -> void:

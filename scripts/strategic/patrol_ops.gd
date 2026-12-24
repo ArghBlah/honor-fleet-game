@@ -235,6 +235,8 @@ static func toggle_auto_rotate(state, fleet_id: String) -> Dictionary:
 static func find_nearest_friendly_port(state, faction_id: String, from_sys_id: String, need_yard: bool) -> String:
 	if state == null or from_sys_id == "":
 		return ""
+	var sp: Dictionary = state.shortest_paths_from(from_sys_id, faction_id)
+	var prev_map: Dictionary = sp["prev"] as Dictionary
 	var best_sid: String = ""
 	var best_score: float = INF
 	for sid_k in state.systems.keys():
@@ -247,10 +249,16 @@ static func find_nearest_friendly_port(state, faction_id: String, from_sys_id: S
 			continue
 		var dist_hops: float = 0.0
 		if sid != from_sys_id:
-			var p_arr: Array = state.shortest_path(from_sys_id, sid, faction_id)
-			if p_arr.is_empty():
+			if not prev_map.has(sid):
 				continue
-			dist_hops = float(p_arr.size())
+			var hops: int = 0
+			var step_id: String = sid
+			while step_id != from_sys_id and prev_map.has(step_id):
+				hops += 1
+				step_id = str(prev_map[step_id])
+			if step_id != from_sys_id:
+				continue
+			dist_hops = float(hops)
 		var score: float = dist_hops - (0.35 if has_yard else 0.0)
 		if score < best_score:
 			best_score = score

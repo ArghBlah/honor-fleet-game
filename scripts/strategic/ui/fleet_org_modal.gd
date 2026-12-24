@@ -279,8 +279,7 @@ func refresh() -> void:
 	_selected_uids = valid_uids
 
 	# Rebuild ship checkbox list
-	for ch in ship_list_box.get_children():
-		ch.queue_free()
+	CicWidgetsType.clear_children(ship_list_box)
 	for sh_item in ships:
 		var sd: Dictionary = sh_item
 		var uid := str(sd.get("uid", ""))

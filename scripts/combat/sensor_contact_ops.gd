@@ -832,6 +832,8 @@ func _spawn_contact_pulses() -> void:
 		(groups[key]["observers"] as Array).append(str(ev[2]))
 	var pulse_until: Dictionary = g.contact_pulse_until
 	var l_sigs: Array = g.light_signals
+	var living_f: Array = g._living(g.friendlies as Array)
+	var living_h: Array = g._living(g.hostiles as Array)
 	for key in groups.keys():
 		var grp: Dictionary = groups[key]
 		var side: String = str(grp["side"])
@@ -839,7 +841,7 @@ func _spawn_contact_pulses() -> void:
 		if target.is_empty():
 			continue
 		var observers: Array = grp["observers"]
-		var rx_list: Array = g._living((g.friendlies as Array) if side == "friendly" else (g.hostiles as Array))
+		var rx_list: Array = living_f if side == "friendly" else living_h
 		for rx_item in rx_list:
 			var receiver: Dictionary = rx_item
 			var rid: String = str(receiver["id"])

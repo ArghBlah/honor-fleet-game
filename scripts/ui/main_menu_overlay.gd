@@ -1823,9 +1823,7 @@ func _reload_skirmish_scenarios() -> void:
 	_skirmish_row_btns.clear()
 	if _skirmish_paged_list == null or _skirmish_paged_list.content_box == null:
 		return
-	for ch in _skirmish_paged_list.content_box.get_children():
-		_skirmish_paged_list.content_box.remove_child(ch)
-		ch.queue_free()
+	CicWidgetsType.clear_children(_skirmish_paged_list.content_box)
 	for i in range(_skirmish_scenarios.size()):
 		var sc: Dictionary = _skirmish_scenarios[i]
 		var is_builtin: bool = bool(sc.get("builtin", true))

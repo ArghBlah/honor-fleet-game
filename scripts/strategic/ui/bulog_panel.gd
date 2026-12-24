@@ -596,8 +596,7 @@ func refresh(st: StrategicStateType) -> void:
 	var msl_mo := int(proj["missiles"])
 	var spr_mo := int(proj["spares"])
 	if summary_pills_box != null:
-		for ch in summary_pills_box.get_children():
-			ch.queue_free()
+		CicWidgetsType.clear_children(summary_pills_box)
 		summary_pills_box.add_child(CicWidgetsType.make_stat_pill("credits", "+%d Cr/mo" % cr_mo, Color(1.0, 0.86, 0.44), "Projected monthly Empire economic yield from controlled star systems."))
 		summary_pills_box.add_child(CicWidgetsType.make_stat_pill("missiles", "+%d Msl/mo" % msl_mo, Color(0.55, 0.92, 1.0), "Projected monthly total Missile production across all Naval Depots."))
 		summary_pills_box.add_child(CicWidgetsType.make_stat_pill("spares", "+%d Spr/mo" % spr_mo, Color(0.55, 1.0, 0.78), "Projected monthly Spares production across controlled systems and depots."))
@@ -636,8 +635,7 @@ func refresh(st: StrategicStateType) -> void:
 
 
 func _refresh_production(pf: String, emp: Dictionary, proj: Dictionary) -> void:
-	for ch in sys_list_box.get_children():
-		ch.queue_free()
+	CicWidgetsType.clear_children(sys_list_box)
 	for row_item in (proj["by_system"] as Array):
 		var r: Dictionary = row_item
 		var sid := str(r["sys_id"])
@@ -881,8 +879,7 @@ func _refresh_production(pf: String, emp: Dictionary, proj: Dictionary) -> void:
 		sys_pager.sync_pages()
 
 	# Orbiting fleet resupply list
-	for ch in resupply_box.get_children():
-		ch.queue_free()
+	CicWidgetsType.clear_children(resupply_box)
 	var any_flt := false
 	for flt_id in state.fleets.keys():
 		var flt: Dictionary = state.fleets[flt_id]
@@ -989,8 +986,7 @@ func _refresh_convoys(pf: String) -> void:
 	dispatch_btn.disabled = _origin_ids.is_empty() or _dest_specs.is_empty()
 
 	# Active friendly convoys list
-	for ch in active_convoys_box.get_children():
-		ch.queue_free()
+	CicWidgetsType.clear_children(active_convoys_box)
 	var my_count := 0
 	for cid in state.convoys.keys():
 		var cnv: Dictionary = state.convoys[cid]
@@ -1080,8 +1076,7 @@ func _refresh_warfare(_pf: String) -> void:
 	warfare_pressure_lbl.add_theme_color_override("font_color", t_col)
 
 	# 1. Q-Ship Ambush Patrols
-	for ch in qship_list_box.get_children():
-		ch.queue_free()
+	CicWidgetsType.clear_children(qship_list_box)
 	var qships: Array = ConvoyWarfareType.player_qship_fleets(state)
 	for q_item in qships:
 		var qd: Dictionary = q_item
@@ -1134,8 +1129,7 @@ func _refresh_warfare(_pf: String) -> void:
 		qship_pager.sync_pages()
 
 	# 2. Active Freighter Lanes
-	for ch in lane_list_box.get_children():
-		ch.queue_free()
+	CicWidgetsType.clear_children(lane_list_box)
 	var lanes: Array = ConvoyWarfareType.active_freighter_lanes(state)
 	for l_item in lanes:
 		var ld: Dictionary = l_item
@@ -1175,8 +1169,7 @@ func _refresh_warfare(_pf: String) -> void:
 		lane_pager.sync_pages()
 
 	# 3. Raid & Escort Interception Reports
-	for ch in report_list_box.get_children():
-		ch.queue_free()
+	CicWidgetsType.clear_children(report_list_box)
 	var reps: Array = cw.get("reports", []) as Array
 	for r_item in reps:
 		var rd: Dictionary = r_item

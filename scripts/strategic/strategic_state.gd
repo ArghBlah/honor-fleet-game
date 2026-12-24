@@ -335,6 +335,7 @@ var pending_breakthrough_pause: bool = false # Build 153: auto-pause on player B
 var command_cycle: Dictionary = {} # Build 212: Phase 1 WEGO Command-Cycle state & batched briefing
 var rng := RandomNumberGenerator.new()
 var _adj_cache: Dictionary = {}
+var _custom_power_cache: Dictionary = {}
 var _sys_fleets_cache: Dictionary = {}
 var _sys_fleets_frame: int = -1
 var pow_roster: Array = []
@@ -472,6 +473,7 @@ func register_custom_design(raw_design: Dictionary) -> Dictionary:
 		next_design_id += 1
 		clean["id"] = did
 	custom_designs[did] = clean
+	_custom_power_cache.clear()
 	if fid == player_faction:
 		add_log("BuShips DESIGN APPROVED: %s (%s, %d kt, %d Cr, %dd build) added to shipyard catalog." % [
 			class_label_for(did), str(ev["frame_label"]), roundi(float(ev["tons"]) / 1000.0), int(ev["cost_cr"]), roundi(float(ev["build_days"]))], "info")
@@ -587,6 +589,7 @@ func new_campaign(chosen_faction: String = "manticore", seed_val: int = 0, galax
 	high_command.clear()
 	domestic_factions.clear()
 	_adj_cache.clear()
+	_custom_power_cache.clear()
 	empires.clear()
 	fleets.clear()
 	diplomacy.clear()
@@ -1379,8 +1382,13 @@ func fleet_power(flt: Dictionary) -> float:
 		var cid := str(sh_d["class_id"])
 		var base_p := float(CLASS_POWER.get(cid, 25.0))
 		if custom_designs.has(cid):
-			var ev := ShipDesignerType.evaluate_design(custom_designs[cid] as Dictionary, emp)
-			base_p = float(ev["combat_power"])
+			var ckey: String = "%s|%s" % [cid, fid]
+			if _custom_power_cache.has(ckey):
+				base_p = float(_custom_power_cache[ckey])
+			else:
+				var ev := ShipDesignerType.evaluate_design(custom_designs[cid] as Dictionary, emp)
+				base_p = float(ev["combat_power"])
+				_custom_power_cache[ckey] = base_p
 		var hp_m := clampf(float(sh_d.get("hull_pct", 100.0)) / 100.0, 0.15, 1.0)
 		var ammo_m := 0.45 + 0.55 * clampf(float(sh_d.get("mag_pct", 100.0)) / 100.0, 0.0, 1.0)
 		var staff_m := BuPersType.ship_crew_power_mult(sh_d, self, fid)
@@ -1416,43 +1424,56 @@ func leg_travel_days(from_id: String, to_id: String, faction_id: String = "") ->
 	return {"days": best_days, "wormhole": best_wh}
 
 
-# Dijkstra shortest-time path across both hyper-lanes and wormhole termini.
-func shortest_path(from_id: String, to_id: String, faction_id: String = "") -> Array:
-	if from_id == to_id or not systems.has(from_id) or not systems.has(to_id):
-		return []
-	var speed_mult := 1.15 if faction_id == "andermani" else 1.0
+# Single-source Dijkstra shortest-time tree across both hyper-lanes and wormhole termini.
+func shortest_paths_from(from_id: String, faction_id: String = "", stop_at_id: String = "") -> Dictionary:
+	var dist_map: Dictionary = {}
+	var prev_map: Dictionary = {}
+	if not systems.has(from_id):
+		return {"dist": dist_map, "prev": prev_map}
+	dist_map[from_id] = 0.0
+	var speed_mult: float = 1.15 if faction_id == "andermani" else 1.0
 	if faction_id != "" and empires.has(faction_id):
 		speed_mult *= BuResType.transit_speed_mult(empires[faction_id] as Dictionary)
-	var hyper_spd := HYPER_UNITS_PER_DAY * speed_mult
-	var dist_map := {from_id: 0.0}
-	var prev_map := {}
+	var hyper_spd: float = HYPER_UNITS_PER_DAY * speed_mult
 	var unvisited: Array = systems.keys()
 	while not unvisited.is_empty():
-		var cur := ""
-		var cur_d := INF
+		var cur: String = ""
+		var cur_d: float = INF
 		for u in unvisited:
-			var d := float(dist_map.get(u, INF))
+			var d: float = float(dist_map.get(u, INF))
 			if d < cur_d:
 				cur_d = d
 				cur = str(u)
-		if cur == "" or cur == to_id or cur_d == INF:
+		if cur == "" or (stop_at_id != "" and cur == stop_at_id) or cur_d == INF:
 			break
 		unvisited.erase(cur)
 		for nb in neighbors_of(cur):
-			var nxt := str(nb["to"])
-			var edge_d := WORMHOLE_TRANSIT_DAYS if bool(nb["wormhole"]) else maxf(1.2, float(nb["dist"]) / hyper_spd)
-			var alt := cur_d + edge_d
+			var nxt: String = str(nb["to"])
+			var edge_d: float = WORMHOLE_TRANSIT_DAYS if bool(nb["wormhole"]) else maxf(1.2, float(nb["dist"]) / hyper_spd)
+			var alt: float = cur_d + edge_d
 			if alt < float(dist_map.get(nxt, INF)):
 				dist_map[nxt] = alt
 				prev_map[nxt] = cur
-	if not prev_map.has(to_id):
+	return {"dist": dist_map, "prev": prev_map}
+
+
+func reconstruct_path(from_id: String, to_id: String, prev_map: Dictionary) -> Array:
+	if from_id == to_id or not prev_map.has(to_id):
 		return []
 	var path: Array = []
-	var step_id := to_id
+	var step_id: String = to_id
 	while step_id != from_id:
 		path.push_front(step_id)
 		step_id = str(prev_map[step_id])
 	return path
+
+
+# Dijkstra shortest-time path across both hyper-lanes and wormhole termini.
+func shortest_path(from_id: String, to_id: String, faction_id: String = "") -> Array:
+	if from_id == to_id or not systems.has(from_id) or not systems.has(to_id):
+		return []
+	var sp: Dictionary = shortest_paths_from(from_id, faction_id, to_id)
+	return reconstruct_path(from_id, to_id, sp["prev"] as Dictionary)
 
 
 func order_fleet_move(fleet_id: String, target_sys_id: String, keep_mission: bool = false) -> bool:
@@ -1781,6 +1802,7 @@ func _ai_pick_next_move(flt: Dictionary) -> void:
 
 
 func _run_monthly_tick() -> void:
+	_custom_power_cache.clear()
 	for fid in PLAYABLE_FACTIONS:
 		var emp: Dictionary = empires[fid]
 		var proj := BuLogType.projected_monthly_output(self, fid)
@@ -2253,21 +2275,24 @@ func _retreat_fleet(flt: Dictionary, from_sys: String) -> void:
 	OniSystemType.cancel_pending_radio_order(self, fid)
 	# 1. Prefer shortest path to the nearest reachable friendly-owned system (excluding from_sys)
 	var retreat_path: Array = []
-	var best_friendly_days := INF
+	var sp_retreat: Dictionary = shortest_paths_from(from_sys, fac)
+	var ret_dist: Dictionary = sp_retreat["dist"] as Dictionary
+	var ret_prev: Dictionary = sp_retreat["prev"] as Dictionary
+	var best_friendly_sid: String = ""
+	var best_friendly_days: float = INF
 	for sid_k in systems.keys():
-		var sid := str(sid_k)
-		if sid == from_sys:
+		var sid: String = str(sid_k)
+		if sid == from_sys or not ret_prev.has(sid):
 			continue
 		var ts_f: Dictionary = systems[sid] as Dictionary
 		if str(ts_f.get("owner", "")) != fac:
 			continue
-		var cand_path := shortest_path(from_sys, sid, fac)
-		if cand_path.is_empty():
-			continue
-		var cand_days := FleetSyncType.path_travel_days(self, from_sys, cand_path, fac)
+		var cand_days: float = float(ret_dist.get(sid, INF))
 		if cand_days < best_friendly_days:
 			best_friendly_days = cand_days
-			retreat_path = cand_path
+			best_friendly_sid = sid
+	if best_friendly_sid != "":
+		retreat_path = reconstruct_path(from_sys, best_friendly_sid, ret_prev)
 	# 2. Fallback to best immediate neighbor if no friendly-owned system is reachable
 	if retreat_path.is_empty():
 		var nbs := neighbors_of(from_sys)
@@ -3041,6 +3066,7 @@ func from_dict(d: Dictionary) -> bool:
 	var raw_lanes = d.get("hyper_lanes", [])
 	hyper_lanes = (raw_lanes as Array).duplicate(true) if typeof(raw_lanes) == TYPE_ARRAY else []
 	_rebuild_adj_cache()
+	_custom_power_cache.clear()
 	var raw_tl = d.get("trade_lanes", {})
 	trade_lanes = TradeLanesType.sanitize_dict(self, raw_tl as Dictionary) if typeof(raw_tl) == TYPE_DICTIONARY else {}
 	var raw_cw = d.get("convoy_warfare", {})

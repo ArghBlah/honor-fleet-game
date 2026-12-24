@@ -89,6 +89,9 @@ var sim_speed := 2.0          # Playback speed during Command Cycle execution (1
 var anim_t := 0.0
 var ui_anim_t: float = 0.0
 var star_dots: Array = []
+var _neb_a_tex: GradientTexture2D
+var _neb_b_tex: GradientTexture2D
+var _bloom_tex_cache: Dictionary = {}
 var show_cic_grid := false
 var _hover_world_pos: Vector2 = Vector2.ZERO
 var fleet_drawer_open := false
@@ -5142,10 +5145,12 @@ func _draw() -> void:
 	# Deep galactic petrol-slate backdrop + subtle nebula vignette washes
 	draw_rect(Rect2(Vector2.ZERO, size), CicThemeType.token("bg_space"))
 	if is_frontier:
-		var neb_a: GradientTexture2D = CicWidgetsType.make_radial_glow_texture(Color(0.08, 0.23, 0.27, 0.26), Color(0.04, 0.13, 0.17, 0.12), Color(0.0, 0.0, 0.0, 0.0), 128)
-		var neb_b: GradientTexture2D = CicWidgetsType.make_radial_glow_texture(Color(0.14, 0.15, 0.20, 0.20), Color(0.05, 0.09, 0.14, 0.09), Color(0.0, 0.0, 0.0, 0.0), 128)
-		draw_texture_rect(neb_a, Rect2(size * Vector2(0.05, 0.02), size * Vector2(0.72, 0.80)), false)
-		draw_texture_rect(neb_b, Rect2(size * Vector2(0.32, 0.22), size * Vector2(0.64, 0.72)), false)
+		if _neb_a_tex == null:
+			_neb_a_tex = CicWidgetsType.make_radial_glow_texture(Color(0.08, 0.23, 0.27, 0.26), Color(0.04, 0.13, 0.17, 0.12), Color(0.0, 0.0, 0.0, 0.0), 128)
+		if _neb_b_tex == null:
+			_neb_b_tex = CicWidgetsType.make_radial_glow_texture(Color(0.14, 0.15, 0.20, 0.20), Color(0.05, 0.09, 0.14, 0.09), Color(0.0, 0.0, 0.0, 0.0), 128)
+		draw_texture_rect(_neb_a_tex, Rect2(size * Vector2(0.05, 0.02), size * Vector2(0.72, 0.80)), false)
+		draw_texture_rect(_neb_b_tex, Rect2(size * Vector2(0.32, 0.22), size * Vector2(0.64, 0.72)), false)
 	# Clean dark space backdrop (no polar reticle or concentric rings)
 	# Optional subtle CIC tactical azimuth grid
 	if show_cic_grid:
@@ -5206,7 +5211,11 @@ func _draw() -> void:
 			if is_frontier:
 				var bloom_col := Color(0.95, 0.68, 0.24, 1.0) if is_contested else Color(fcol.r, fcol.g, fcol.b, 1.0)
 				var bloom_r := (34.0 if (is_yard or is_contested) else 22.0) * clampf(map_zoom, 0.65, 1.45)
-				var b_tex: GradientTexture2D = CicWidgetsType.make_radial_glow_texture(Color(bloom_col.r, bloom_col.g, bloom_col.b, 0.34 if is_contested else 0.22), Color(bloom_col.r, bloom_col.g, bloom_col.b, 0.10), Color(0.0, 0.0, 0.0, 0.0), 64)
+				var bkey: String = "%s|%d" % [bloom_col.to_html(false), 1 if is_contested else 0]
+				var b_tex: GradientTexture2D = _bloom_tex_cache.get(bkey, null) as GradientTexture2D
+				if b_tex == null:
+					b_tex = CicWidgetsType.make_radial_glow_texture(Color(bloom_col.r, bloom_col.g, bloom_col.b, 0.34 if is_contested else 0.22), Color(bloom_col.r, bloom_col.g, bloom_col.b, 0.10), Color(0.0, 0.0, 0.0, 0.0), 64)
+					_bloom_tex_cache[bkey] = b_tex
 				draw_texture_rect(b_tex, Rect2(sp - Vector2(bloom_r, bloom_r), Vector2(bloom_r * 2.0, bloom_r * 2.0)), false)
 				if owner_id != "neutral":
 					var orbit_r: float = (22.0 if is_yard else 16.0) * clampf(map_zoom, 0.72, 1.35)

@@ -374,11 +374,15 @@ func _cm_expected_kills(ship: Dictionary, m: Dictionary, share: int, left: int) 
 # posture's cap and the countermissiles above the reserve. 0 = hold.
 func _cm_share_for(ship: Dictionary, m: Dictionary, posture: String, leakers: float, max_share_override: int = 100) -> int:
 	var left := int(round(maxf(0.0, float(m["n"]) - _cm_in_flight_kills(int(m["id"])))))
+	var exp_lock: float = CmPlannerType.expected_lock(str(g._grade(ship, "ATO")), _sensors_fouled(ship))
+	var active_rows: Array = g.active_rows
+	var mql_eff: int = int(m["mql"]) + 3
 	var kills: Array = []
 	var costs: Array = []
 	for i in range(10):
 		var share := (i + 1) * 10
-		kills.append(_cm_expected_kills(ship, m, share, left))
+		var probable: float = _cm_probable(ship, float(share)) * exp_lock
+		kills.append(float(DefenseResolverType.active_kills(active_rows, left, probable, mql_eff)))
 		costs.append(int(g._cm_cost(share)))
 	if posture == "custom":
 		var tbl: Dictionary = CmPlannerType.sanitize_custom_table(ship.get("cm_table", {}))

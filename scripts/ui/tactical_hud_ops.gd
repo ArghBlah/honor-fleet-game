@@ -41,6 +41,7 @@ var g: Control
 var cmd_icon_cache: Dictionary = {}
 var _orders_section: VBoxContainer
 var _orders_btns: Dictionary = {}
+var _orders_btn_active_state: Dictionary = {}
 var _drawer_title_lbl: Label
 var _drawer_pages: Dictionary = {}
 var _active_drawer: String = ""
@@ -2014,6 +2015,7 @@ func _build_orders_grid() -> VBoxContainer:
 		["options", "OPTIONS", "options", CMD_FORM_COL, "Toggle full Weapons, Defense & Ship AI Options window."],
 	]
 	_orders_btns.clear()
+	_orders_btn_active_state.clear()
 	for sp_v in specs:
 		var sp: Array = sp_v
 		var btn := _make_order_tile(str(sp[0]), str(sp[1]), str(sp[2]), sp[3] as Color, str(sp[4]))
@@ -2357,10 +2359,13 @@ func _position_orders_drawer() -> void:
 func _sync_order_tile_styles() -> void:
 	for k in _orders_btns.keys():
 		var btn: Button = _orders_btns[k]
-		var accent: Color = btn.get_meta("order_accent", CMD_SENSORS_COL) as Color
 		var is_on: bool = (_active_drawer == k)
 		if k == "options" and g.options_btn != null:
 			is_on = bool(g.options_btn.button_pressed)
+		if _orders_btn_active_state.has(k) and bool(_orders_btn_active_state[k]) == is_on:
+			continue
+		_orders_btn_active_state[k] = is_on
+		var accent: Color = btn.get_meta("order_accent", CMD_SENSORS_COL) as Color
 		_style_order_tile(btn, is_on, accent)
 
 

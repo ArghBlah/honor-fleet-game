@@ -530,10 +530,10 @@ func _threat_dir_for_carrier(carrier: Dictionary) -> Vector2:
 	return Vector2.RIGHT.rotated(float(carrier.get("facing", 0.0)))
 
 
-func _wing_station_world(carrier: Dictionary, sq: Dictionary, slot_idx: int, wing_n: int, doc: String) -> Dictionary:
+func _wing_station_world(carrier: Dictionary, sq: Dictionary, slot_idx: int, wing_n: int, doc: String, threat_dir_in: Vector2 = Vector2.ZERO, has_alpha_tgt: bool = false, alpha_tgt_in: Dictionary = {}) -> Dictionary:
 	var cpos := Vector2(carrier.get("pos", Vector2.ZERO))
 	var cvel := Vector2(carrier.get("vel", Vector2.ZERO))
-	var threat_dir := _threat_dir_for_carrier(carrier)
+	var threat_dir: Vector2 = threat_dir_in if threat_dir_in.length_squared() > 0.001 else _threat_dir_for_carrier(carrier)
 	if doc == "cap_screen":
 		var spread_deg := 34.0 if wing_n <= 4 else 28.0
 		var fan := (float(slot_idx) - float(maxi(1, wing_n) - 1) * 0.5) * deg_to_rad(spread_deg)
@@ -553,7 +553,9 @@ func _wing_station_world(carrier: Dictionary, sq: Dictionary, slot_idx: int, win
 		return {"pos": st_r, "vel": cvel, "face": picket_dir.angle()}
 	# Alpha Strike: V-chevron attack formation closing onto target at ALPHA_STRIKE_RANGE_HEX
 	var tgt: Dictionary = {}
-	if g != null and str(carrier.get("side", "friendly")) == "friendly":
+	if has_alpha_tgt:
+		tgt = alpha_tgt_in
+	elif g != null and str(carrier.get("side", "friendly")) == "friendly":
 		tgt = g._target_of(carrier)
 		if tgt.is_empty() or not bool(tgt.get("alive", false)) or not bool(g._detected_ship(tgt)):
 			tgt = _nearest_enemy_for(carrier)
@@ -625,6 +627,16 @@ func _step_wing_formations(dt: float) -> void:
 			if not bool(sq_a.get("lac_rtb", false)) and wing_doctrine(sq_a) == "alpha_strike":
 				alpha_sqns.append(sq_a)
 		var coh_r2 := ALPHA_COHERENCE_HEX * ALPHA_COHERENCE_HEX
+		var carrier_threat_dir: Vector2 = _threat_dir_for_carrier(carrier)
+		var carrier_alpha_tgt: Dictionary = {}
+		var has_carrier_alpha: bool = not alpha_sqns.is_empty()
+		if has_carrier_alpha:
+			if cside == "friendly":
+				carrier_alpha_tgt = g._target_of(carrier)
+				if carrier_alpha_tgt.is_empty() or not bool(carrier_alpha_tgt.get("alive", false)) or not bool(g._detected_ship(carrier_alpha_tgt)):
+					carrier_alpha_tgt = _nearest_enemy_for(carrier)
+			else:
+				carrier_alpha_tgt = _nearest_enemy_for(carrier)
 
 		for i in range(wing.size()):
 			var sq: Dictionary = wing[i]
@@ -672,7 +684,7 @@ func _step_wing_formations(dt: float) -> void:
 					if DefenseResolverType.ew_mode(sq) == "passive":
 						sq["ew_mode"] = "jamming"
 
-			var st := _wing_station_world(carrier, sq, i, wing.size(), sq_doc)
+			var st := _wing_station_world(carrier, sq, i, wing.size(), sq_doc, carrier_threat_dir, has_carrier_alpha, carrier_alpha_tgt)
 			_steer_squadron_to(sq, Vector2(st["pos"]), Vector2(st["vel"]), float(st["face"]))
 
 		if any_rtb_near and cd_left <= 0.0 and effective_launch_rate(carrier) > 0:

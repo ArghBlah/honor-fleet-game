@@ -217,8 +217,7 @@ func refresh() -> void:
 		tab_history_btn.text = "Naval History Ledger (%d)" % h_count if h_count > 0 else "Naval History Ledger"
 		tab_history_btn.modulate = Color(1.0, 0.88, 0.45) if _active_tab == "history" else Color(0.70, 0.78, 0.86)
 
-	for ch in tracks_box.get_children():
-		ch.queue_free()
+	CicWidgetsType.clear_children(tracks_box)
 
 	var owned_sys := int(obj["owned_systems"])
 	var surv_r := int(obj["surviving_rivals"])
