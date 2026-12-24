@@ -208,10 +208,12 @@
   - Cleared verified 4X Strategic & Tactical Combat Medium/Low bugs (`conquest_system`, `solarian_crisis`, `strategic_state`, `patrol_ops`, `strategic_bridge_ops`, and 7 zero-vector `.normalized()` guards across combat ops; 0 Godot `--check-only` warnings across all 94 tactical/UI/scenario/replay scripts).
   - Grouped secondary 4X fleet/system right-click commands into native `Special Ops ▸` and `Fleet Doctrine ▸` sub-menus in `strategic_map_ui.gd` (Critic Fix #3).
 
+- **Builds 312–314 — 26-Sprite `1024px` Legacy Remaster (Waves 3A / 3B / 3C, `52/52` Hi-Res Complete)** *(Completed — Builds 312–314)*
+  - Faithfully remastered all 26 legacy `512px`/`256px` ship and station sprites at 2K into crisp `1024px` transparent RGBA `.webp` sprites: Wave 3A (7 RMN Manticore hulls, Build 312), Wave 3B (11 Haven/Andermani/Silesia core hulls + pod-cloud launch origin fix & pre-battle placement formation sync, Build 313), and Wave 3C (8 Stations/Misc/Pirates + `--no-rotate` station preservation in `tools/process_ship_sprite.py`, Build 314). All `52/52` ship & station sprites are now hi-res `1024px`.
+
 ---
 
 ## Upcoming Long-Term Milestones *(Tracked Live in `STATUS.md`)*
 
 1. **Code Review Remaining Low Polish** — Any remaining Low cleanup items from the 168-file audit.
-2. **26-Sprite `1024px` Legacy Remaster (Waves 3A / 3B / 3C)** — Optional high-res upgrade of the original 26 legacy ship & station sprites (**Wave 3A:** 7 RMN Manticore hulls, **Wave 3B:** 11 Haven/Andermani/Silesia core hulls, **Wave 3C:** 8 Stations/Misc/Pirates).
-3. **Full 4X + SITS Balance, Performance & 4-Bookmark QA Pass** — Live playtest tuning across all 4 historical bookmarks (`1900 / 1905 / 1919 / 1921 PD`), AI defense industry & yard-charter balance, save/load regression checks, and large-fleet (`24v24–48v48`) M3 performance verification.
+2. **Full 4X + SITS Balance, Performance & 4-Bookmark QA Pass** — Live playtest tuning across all 4 historical bookmarks (`1900 / 1905 / 1919 / 1921 PD`), AI defense industry & yard-charter balance, save/load regression checks, and large-fleet (`24v24–48v48`) M3 performance verification.

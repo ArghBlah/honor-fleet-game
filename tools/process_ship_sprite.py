@@ -187,7 +187,7 @@ def remove_background_bfs(w: int, h: int, rgba: bytearray, hard_thresh: float = 
 				rgba[i + 2] = int(rgba[i + 2] * shade)
 
 
-def crop_and_orient(w: int, h: int, rgba: bytearray, margin: int = 12, flip_x: bool = False):
+def crop_and_orient(w: int, h: int, rgba: bytearray, margin: int = 12, flip_x: bool = False, no_rotate: bool = False):
 	# Ignore sparse low-alpha border speckles when computing the tight hull bounding box
 	row_counts = [0] * h
 	col_counts = [0] * w
@@ -217,7 +217,7 @@ def crop_and_orient(w: int, h: int, rgba: bytearray, margin: int = 12, flip_x: b
 			si = (sy * w + sx) * 4
 			di = (cy * cw + cx) * 4
 			cropped[di:di + 4] = rgba[si:si + 4]
-	if ch > cw:
+	if ch > cw and not no_rotate:
 		rot = bytearray(cw * ch * 4)
 		nw, nh = ch, cw
 		for y in range(ch):
@@ -231,7 +231,7 @@ def crop_and_orient(w: int, h: int, rgba: bytearray, margin: int = 12, flip_x: b
 	return cw, ch, cropped
 
 
-def process_sprite(src: pathlib.Path, dst: pathlib.Path, max_dim: int = 1024, flip_x: bool = False, hard_thresh: float = 28.0, soft_thresh: float = 60.0) -> None:
+def process_sprite(src: pathlib.Path, dst: pathlib.Path, max_dim: int = 1024, flip_x: bool = False, no_rotate: bool = False, hard_thresh: float = 28.0, soft_thresh: float = 60.0) -> None:
 	dst.parent.mkdir(parents=True, exist_ok=True)
 	with tempfile.TemporaryDirectory() as td:
 		td_p = pathlib.Path(td)
@@ -240,7 +240,7 @@ def process_sprite(src: pathlib.Path, dst: pathlib.Path, max_dim: int = 1024, fl
 		subprocess.run(["/usr/bin/sips", "-s", "format", "png", str(src), "--out", str(tmp_in)], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 		w, h, rgba = decode_png_rgba(tmp_in)
 		remove_background_bfs(w, h, rgba, hard_thresh=hard_thresh, soft_thresh=soft_thresh)
-		cw, ch, cropped = crop_and_orient(w, h, rgba, margin=12, flip_x=flip_x)
+		cw, ch, cropped = crop_and_orient(w, h, rgba, margin=12, flip_x=flip_x, no_rotate=no_rotate)
 		encode_png_rgba(tmp_out, cw, ch, cropped)
 		if max(cw, ch) > max_dim:
 			subprocess.run(["/usr/bin/sips", "-Z", str(max_dim), str(tmp_out)], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -258,10 +258,11 @@ def main() -> None:
 	ap.add_argument("dst", type=pathlib.Path)
 	ap.add_argument("--max-dim", type=int, default=1024)
 	ap.add_argument("--flip-x", action="store_true")
+	ap.add_argument("--no-rotate", action="store_true")
 	ap.add_argument("--hard-thresh", type=float, default=28.0)
 	ap.add_argument("--soft-thresh", type=float, default=60.0)
 	args = ap.parse_args()
-	process_sprite(args.src, args.dst, max_dim=args.max_dim, flip_x=args.flip_x, hard_thresh=args.hard_thresh, soft_thresh=args.soft_thresh)
+	process_sprite(args.src, args.dst, max_dim=args.max_dim, flip_x=args.flip_x, no_rotate=args.no_rotate, hard_thresh=args.hard_thresh, soft_thresh=args.soft_thresh)
 
 
 if __name__ == "__main__":
