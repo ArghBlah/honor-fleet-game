@@ -158,6 +158,24 @@ const FACTION_DEFS := {
 		"crew_bonus": 0.88,
 		"ship_pool": ["liberator", "gryf", "cheslav", "bastogne"],
 	},
+	"solarian": {
+		"name": "Solarian League Navy",
+		"short": "SLN",
+		"prefix": "SLNS",
+		"color": Color(1.0, 0.72, 0.24),
+		"pros": "Vast Battle Fleet wallers & OFS Frontier Fleet task forces",
+		"cons": "Rigid Old Chicago bureaucracy & outdated pre-pod doctrine",
+		"annual_budget": 0,
+		"start_treasury": 0,
+		"start_missiles": 3000,
+		"start_spares": 500,
+		"start_approval": 60.0,
+		"trade_mult": 1.0,
+		"yard_mult": 1.0,
+		"upkeep_mult": 0.5,
+		"crew_bonus": 0.96,
+		"ship_pool": ["medusa_sdp", "conqueror", "prince_consort", "apollo", "courageous", "falcon"],
+	},
 }
 
 const CLASS_POWER := {
@@ -243,6 +261,11 @@ const SHIP_NAMES := {
 		"Isaiah MacKenzie", "Ararat", "Glory", "Glorious", "Austin Grayson", "Edward Esterhaus",
 		"Intrepid", "Erastus", "Saul", "Joseph", "Vengeance", "Krashnark", "Bacchante", "Huan-Ti",
 		"Kutuzov", "Thunder of God", "Cyclone", "Joseph Buckley", "Belle Poule", "Jean Bart"
+	],
+	"solarian": [
+		"Jean Bart", "Aegis", "Sovereign", "Indomitable", "Bellerophon", "Triumph", "Centurion", "Imperator",
+		"Augustus", "Old Chicago", "Beowulf", "Maya", "Valkyrie", "Vigilant", "Invincible", "Colossus",
+		"Leviathan", "Praetorian", "Dominion", "Valiant"
 	],
 }
 
@@ -491,6 +514,10 @@ func is_hostile(f1: String, f2: String) -> bool:
 		return false
 	if f1 == "pirates" or f2 == "pirates":
 		return true
+	if f1 == "solarian":
+		return SolarianCrisisType.is_hostile_to_solarian(self, f2)
+	if f2 == "solarian":
+		return SolarianCrisisType.is_hostile_to_solarian(self, f1)
 	return str(diplomacy.get(diplo_key(f1, f2), "peace")) == "war"
 
 
@@ -1332,6 +1359,10 @@ func _create_fleet(faction_id: String, fleet_name: String, sys_id: String, role:
 	return flt
 
 
+func spawn_crisis_fleet(faction_id: String, fleet_name: String, sys_id: String, role: String, class_ids: Array) -> Dictionary:
+	return _create_fleet(faction_id, fleet_name, sys_id, role, class_ids)
+
+
 static func is_qship_class(class_id: String) -> bool:
 	return class_id == "wayfarer_q"
 
@@ -1759,7 +1790,13 @@ func _ai_pick_next_move(flt: Dictionary) -> void:
 	if PatrolOpsType.is_raider_fleet(self, flt):
 		if PatrolOpsType.pick_raider_move(self, flt):
 			return
-	if fid != "pirates" and EmpireAiType.pick_major_fleet_move(self, flt):
+	if fid == "solarian":
+		var sln_pick: String = SolarianCrisisType.pick_sln_invasion_target(self, flt)
+		if sln_pick != "":
+			order_fleet_move(str(flt["id"]), sln_pick)
+			flt["ai_wait"] = rng.randf_range(8.0, 14.0)
+			return
+	if fid != "pirates" and fid != "solarian" and EmpireAiType.pick_major_fleet_move(self, flt):
 		return
 	var cur_s := str(flt["system_id"])
 	var nbs := neighbors_of(cur_s)
@@ -2469,6 +2506,8 @@ func auto_resolve_pending() -> Dictionary:
 			OniSystemType.notify_trojan_capture(self, sys_ow)
 	if won and (str(enc.get("hostile_faction", "")) == "pirates" or enc_kind == "pirate_base"):
 		MinorPolitiesType.notify_event(self, player_faction, "clear_pirates")
+	if won and str(enc.get("hostile_faction", "")) == "solarian":
+		SolarianCrisisType.on_sln_fleet_defeated(self)
 	if is_q_ambush:
 		var bounty_cr := mini(260, maxi(65, h_lost.size() * 65)) if won else 0
 		if won and bounty_cr > 0:
@@ -2719,6 +2758,8 @@ func apply_tactical_result(enc: Dictionary, result: Dictionary) -> String:
 			OniSystemType.notify_trojan_capture(self, sys_ow2)
 	if pirate_cleared or (won and str(enc_d.get("hostile_faction", "")) == "pirates"):
 		MinorPolitiesType.notify_event(self, player_faction, "clear_pirates")
+	if won and str(enc_d.get("hostile_faction", "")) == "solarian":
+		SolarianCrisisType.on_sln_fleet_defeated(self)
 	if bool(enc_d.get("qship_ambush", false)):
 		var q_bounty_t := mini(260, maxi(65, h_lost * 65)) if won else 0
 		if won and q_bounty_t > 0:

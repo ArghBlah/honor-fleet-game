@@ -65,6 +65,10 @@ static func make_default(bookmark_id: String = "1905_haven_war") -> Dictionary:
 		"alert_tier": tier_for_pressure(pressure),
 		"talbott_status": talbott_s,
 		"grand_alliance": [],
+		"kowtowed_factions": [],
+		"invasion_active": false,
+		"sln_spawn_cooldown_months": 0,
+		"sln_expedition_seq": 1,
 		"envoy_cooldown_until": 0.0,
 		"ultimatum_cooldown_months": 2,
 		"sln_incursions_repelled": 0,
@@ -100,6 +104,17 @@ static func ensure_crisis(state) -> Dictionary:
 			if state.PLAYABLE_FACTIONS.has(fs) and fs != str(state.player_faction) and not ga_clean.has(fs):
 				ga_clean.append(fs)
 	sc["grand_alliance"] = ga_clean
+	var kt_raw: Variant = sc.get("kowtowed_factions", [])
+	var kt_clean: Array = []
+	if typeof(kt_raw) == TYPE_ARRAY:
+		for k_v in (kt_raw as Array):
+			var ks: String = str(k_v)
+			if state.PLAYABLE_FACTIONS.has(ks) and not kt_clean.has(ks):
+				kt_clean.append(ks)
+	sc["kowtowed_factions"] = kt_clean
+	sc["invasion_active"] = bool(sc.get("invasion_active", false))
+	sc["sln_spawn_cooldown_months"] = maxi(0, int(sc.get("sln_spawn_cooldown_months", 0)))
+	sc["sln_expedition_seq"] = maxi(1, int(sc.get("sln_expedition_seq", 1)))
 	sc["envoy_cooldown_until"] = maxf(0.0, float(sc.get("envoy_cooldown_until", 0.0)))
 	sc["ultimatum_cooldown_months"] = maxi(0, int(sc.get("ultimatum_cooldown_months", 0)))
 	sc["sln_incursions_repelled"] = maxi(0, int(sc.get("sln_incursions_repelled", 0)))
@@ -213,8 +228,86 @@ static func remove_from_grand_alliance(state, faction_id: String) -> void:
 		sc["grand_alliance"] = ga
 
 
+static func is_kowtowed(state, faction_id: String) -> bool:
+	if state == null or faction_id == "":
+		return false
+	var sc: Dictionary = ensure_crisis(state)
+	return (sc.get("kowtowed_factions", []) as Array).has(faction_id)
+
+
+static func is_hostile_to_solarian(state, faction_id: String) -> bool:
+	if state == null or not state.PLAYABLE_FACTIONS.has(faction_id):
+		return false
+	return not is_kowtowed(state, faction_id)
+
+
+static func active_sln_fleets(state) -> Array:
+	var out: Array = []
+	if state == null:
+		return out
+	for flt_v in state.fleets.values():
+		var flt: Dictionary = flt_v
+		if str(flt.get("faction", "")) == "solarian" and not (flt.get("ships", []) as Array).is_empty():
+			out.append(flt)
+	return out
+
+
+static func kowtow_to_ofs(state) -> Dictionary:
+	if state == null:
+		return {"ok": false, "msg": "No active campaign."}
+	var sc: Dictionary = ensure_crisis(state)
+	var pf: String = str(state.player_faction)
+	var kt: Array = sc.get("kowtowed_factions", []) as Array
+	if kt.has(pf):
+		return {"ok": false, "msg": "Already paying OFS tribute to Old Chicago."}
+	kt.append(pf)
+	sc["kowtowed_factions"] = kt
+	sc["grand_alliance"] = []
+	adjust_pressure(state, -20.0)
+	DomesticFactionsType.adjust_bloc(state, pf, "admiralty", -8.0)
+	DomesticFactionsType.adjust_bloc(state, pf, "public", -6.0)
+	DomesticFactionsType.adjust_bloc(state, pf, "merchants", 4.0)
+	DomesticFactionsType.sync_empire_approval(state, pf)
+	state.add_log("OFS SUBMISSION: Agreed to Old Chicago tribute (-15%% trade, -8%% Admiralty). SLN Frontier Fleets will stand down against our hulls.", "politics")
+	return {"ok": true, "msg": "Submitted to OFS tribute (-15%% trade, SLN fleets stand down against you)."}
+
+
+static func repudiate_kowtow(state) -> Dictionary:
+	if state == null:
+		return {"ok": false, "msg": "No active campaign."}
+	var sc: Dictionary = ensure_crisis(state)
+	var pf: String = str(state.player_faction)
+	var kt: Array = sc.get("kowtowed_factions", []) as Array
+	if not kt.has(pf):
+		return {"ok": false, "msg": "You have not submitted to Old Chicago."}
+	kt.erase(pf)
+	sc["kowtowed_factions"] = kt
+	adjust_pressure(state, 15.0)
+	DomesticFactionsType.adjust_bloc(state, pf, "admiralty", 6.0)
+	DomesticFactionsType.adjust_bloc(state, pf, "public", 6.0)
+	DomesticFactionsType.sync_empire_approval(state, pf)
+	state.add_log("OFS TRIBUTE REPUDIATED: Defied Old Chicago (+15%% OFS Pressure, +6%% Admiralty & Public)! SLN Frontier Fleets are now hostile!", "alert")
+	return {"ok": true, "msg": "Repudiated OFS tribute! SLN Frontier Fleets will treat you as hostile."}
+
+
+static func on_sln_fleet_defeated(state) -> void:
+	if state == null:
+		return
+	var pf: String = str(state.player_faction)
+	record_incursion_repelled(state)
+	adjust_pressure(state, -12.0)
+	DomesticFactionsType.adjust_bloc(state, pf, "admiralty", 5.0)
+	DomesticFactionsType.adjust_bloc(state, pf, "public", 4.0)
+	DomesticFactionsType.sync_empire_approval(state, pf)
+	state.add_log("SLN EXPEDITION REPELLED: Shattered a Solarian Frontier Fleet (-12%% OFS Pressure, +5%% Admiralty, +4%% Public)!", "combat")
+
+
 static func trade_tariff_mult(state, faction_id: String) -> float:
-	if state == null or faction_id != str(state.player_faction):
+	if state == null or not state.PLAYABLE_FACTIONS.has(faction_id):
+		return 1.0
+	if is_kowtowed(state, faction_id):
+		return 0.85
+	if faction_id != str(state.player_faction):
 		return 1.0
 	var sc: Dictionary = ensure_crisis(state)
 	var tier: int = int(sc.get("alert_tier", 0))
@@ -326,10 +419,14 @@ static func can_invite_grand_alliance(state, target_fid: String) -> Dictionary:
 	if target_fid == pf or not state.PLAYABLE_FACTIONS.has(target_fid) or not state.empires.has(target_fid):
 		return {"ok": false, "msg": "Invalid empire."}
 	var sc: Dictionary = ensure_crisis(state)
+	if is_kowtowed(state, pf):
+		return {"ok": false, "msg": "Repudiate OFS tribute before leading the Grand Alliance."}
+	if is_kowtowed(state, target_fid):
+		return {"ok": false, "msg": "Cannot invite an empire that kow-towed to Old Chicago."}
 	if is_in_grand_alliance(state, target_fid):
 		return {"ok": false, "msg": "Already a member of the Grand Alliance."}
 	var dk: String = str(state.diplo_key(pf, target_fid))
-	var tr: String = str(state.treaties.get(dk, "peace"))
+	var tr: String = str(state.diplomacy.get(dk, "peace"))
 	if tr == "war":
 		return {"ok": false, "msg": "Cannot invite an empire you are currently at war with."}
 	var cur_yr: int = int(state.start_year) + int(floorf(float(state.day_float) / float(state.DAYS_PER_YEAR)))
@@ -399,11 +496,11 @@ static func monthly_tick(state) -> void:
 	for mem_v in ga:
 		var mf: String = str(mem_v)
 		var dk: String = str(state.diplo_key(pf, mf))
-		if str(state.treaties.get(dk, "peace")) != "war":
+		if str(state.diplomacy.get(dk, "peace")) != "war" and not is_kowtowed(state, mf):
 			kept_ga.append(mf)
 		else:
 			var m_name: String = str((state.FACTION_DEFS.get(mf, {}) as Dictionary).get("name", mf.capitalize()))
-			state.add_log("GRAND ALLIANCE RUPTURE: %s withdrew from the Coalition upon outbreak of war!" % m_name, "alert")
+			state.add_log("GRAND ALLIANCE RUPTURE: %s withdrew from the Coalition!" % m_name, "alert")
 	sc["grand_alliance"] = kept_ga
 
 	# Organic OFS tension drift
@@ -447,3 +544,103 @@ static func monthly_tick(state) -> void:
 			if (state.diplomatic_inbox as Array).size() > 8:
 				(state.diplomatic_inbox as Array).resize(8)
 			state.add_log("SOLARIAN LEAGUE DISPATCH: OFS issued a %d Cr transit ultimatum — answer in Diplomacy!" % amt, "alert")
+
+	# Build 308: Tier 3 Solarian League Frontier Fleet 4X Map Invasion
+	var sp_cd: int = maxi(0, int(sc.get("sln_spawn_cooldown_months", 0)) - 1)
+	sc["sln_spawn_cooldown_months"] = sp_cd
+	if tier >= 3:
+		if not bool(sc.get("invasion_active", false)):
+			sc["invasion_active"] = true
+			_evaluate_ai_kowtow_stances(state, sc)
+			state.add_log("SOLARIAN LEAGUE INVASION: Battle Fleet & OFS Frontier Fleet squadrons have crossed the Verge to punish defiant star nations!", "alert")
+		var live_sln: Array = active_sln_fleets(state)
+		if live_sln.size() < 2 and sp_cd <= 0:
+			_spawn_sln_invasion_fleet(state, sc)
+			sc["sln_spawn_cooldown_months"] = 4
+
+
+static func _evaluate_ai_kowtow_stances(state, sc: Dictionary) -> void:
+	var pf: String = str(state.player_faction)
+	var kt: Array = sc.get("kowtowed_factions", []) as Array
+	var ga: Array = sc.get("grand_alliance", []) as Array
+	for fid_v in state.PLAYABLE_FACTIONS:
+		var fid: String = str(fid_v)
+		if fid == pf or kt.has(fid) or ga.has(fid) or not state.empires.has(fid):
+			continue
+		var emp: Dictionary = state.empires[fid]
+		var appr: float = float(emp.get("approval", 60.0))
+		var exh: float = float(emp.get("war_exhaustion", 0.0))
+		# Strained or weary AI empires are more likely to kow-tow to Old Chicago
+		var kowtow_p: float = 0.22
+		if appr < 52.0 or exh > 45.0:
+			kowtow_p = 0.55
+		if float(state.rng.randf()) < kowtow_p:
+			kt.append(fid)
+			var ename: String = str((state.FACTION_DEFS.get(fid, {}) as Dictionary).get("name", fid.capitalize()))
+			state.add_log("DIPLOMATIC CAPITULATION: %s agreed to kow-tow to Old Chicago's OFS demands to avoid SLN attack!" % ename, "politics")
+	sc["kowtowed_factions"] = kt
+
+
+static func _spawn_sln_invasion_fleet(state, sc: Dictionary) -> void:
+	var rim_prefs: Array = ["talbott", "lynx", "silesia", "sidemore", "hancock", "marsh"]
+	var entry_sys: String = ""
+	for sid_v in rim_prefs:
+		var sid: String = str(sid_v)
+		if state.systems.has(sid):
+			entry_sys = sid
+			break
+	if entry_sys == "":
+		var keys: Array = state.systems.keys()
+		if keys.is_empty():
+			return
+		entry_sys = str(keys[state.rng.randi_range(0, keys.size() - 1)])
+	var seq: int = int(sc.get("sln_expedition_seq", 1))
+	sc["sln_expedition_seq"] = seq + 1
+	var fleet_names: Array = ["SLN Battle Fleet XI", "SLN Task Force 496", "SLN Frontier Battlecruiser Div", "SLN Eleventh Fleet Detachment"]
+	var fname: String = str(fleet_names[(seq - 1) % fleet_names.size()])
+	if seq > fleet_names.size():
+		fname = "%s (%d)" % [fname, seq]
+	var hulls: Array = ["conqueror", "prince_consort", "prince_consort", "apollo", "courageous", "falcon"]
+	if seq >= 2:
+		hulls = ["medusa_sdp", "conqueror", "prince_consort", "prince_consort", "apollo", "courageous", "falcon"]
+	state.spawn_crisis_fleet("solarian", fname, entry_sys, "attack", hulls)
+	var sname: String = str((state.systems[entry_sys] as Dictionary).get("name", entry_sys))
+	state.add_log("SLN FLEET SPOTTED: %s (%d warships) entered %s — hunting all empires that refused to kow-tow!" % [fname, hulls.size(), sname], "alert")
+
+
+static func pick_sln_invasion_target(state, flt: Dictionary) -> String:
+	if state == null:
+		return ""
+	var cur_s: String = str(flt.get("system_id", ""))
+	if cur_s == "" or not state.systems.has(cur_s):
+		return ""
+	var sp: Dictionary = state.shortest_paths_from(cur_s)
+	var dists: Dictionary = sp.get("dist", {}) as Dictionary
+	var best_sys: String = ""
+	var best_score: float = 1e18
+	# Priority 1: nearest system with a defiant empire's fleet or owned by a defiant empire
+	for sid_v in state.systems.keys():
+		var sid: String = str(sid_v)
+		if sid == cur_s or not dists.has(sid):
+			continue
+		var sys_d: Dictionary = state.systems[sid]
+		var ow: String = str(sys_d.get("owner", ""))
+		var has_defiant_flt: bool = false
+		for oflt_v in state.fleets_in_system(sid):
+			var ofac: String = str((oflt_v as Dictionary).get("faction", ""))
+			if is_hostile_to_solarian(state, ofac):
+				has_defiant_flt = true
+				break
+		var defiant_owner: bool = is_hostile_to_solarian(state, ow)
+		if not has_defiant_flt and not defiant_owner:
+			continue
+		var d_val: float = float(dists.get(sid, 999.0))
+		var sc_val: float = d_val - (1.2 if has_defiant_flt else 0.0) - (0.5 if bool(sys_d.get("shipyard", false)) else 0.0)
+		if sc_val < best_score:
+			best_score = sc_val
+			best_sys = sid
+	if best_sys != "":
+		var path: Array = state.reconstruct_path(cur_s, best_sys, sp)
+		if path.size() >= 2:
+			return str(path[1])
+	return ""

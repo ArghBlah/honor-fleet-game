@@ -198,8 +198,11 @@
 - **Build 306 — ONI / Espionage & Mesan Shadow-Ops** *(Completed — Build 306, `08530e2`)*
   - Added bookmark-scaled Mesan Alignment Shadow-Ops (`state.oni["mesa_shadow"]`) with 4 organic covert cell types (`manpower_cell`, `diplomatic_provocateur`, `whisper_campaign`, `yard_mole`), 100% Alignment Exposure milestone, direct counter-intel cell purge, 2 new ONI covert counter-ops (`mesa_counter_sweep`, `tech_counter_leak`), a compact 1-row `MESA SHADOW-OPS` strip in `OniPanel`, and live `Mesa Cell` warning pills in `DiplomacyPanel`.
 
-- **Build 307 — Solarian League & Late-War Endgame** *(Completed — Build 307)*
+- **Build 307 — Solarian League & Late-War Endgame** *(Completed — Build 307, `1c9f37e`)*
   - Added `scripts/strategic/solarian_crisis.gd` tracking bookmark-scaled Solarian League OFS Pressure (`0–100%`, Tiers 0–3), BuLog trade tariff penalties offset by Grand Alliance allies (`+4%` recovery per ally), joint Grand Alliance BuRes R&D bonus (`+6%` per ally), Old Chicago Envoy (`120 Cr`, `90d` cd, `-16%` OFS pressure), Talbott Cluster constitutional plebiscite (`Annex` vs `Autonomous Trade Protectorate`), Tier 2+ OFS Inbox Ultimata (`Pay Indemnity` vs `Defy OFS`), 2 new late-war 3-Act Galactic Event arcs (`talbott_annexation_crisis` & `grand_alliance_summit`, plus OFS hooks in `solarian_intervention`), and a zero-scroll `Solarian League & Grand Alliance` sub-tab in `DiplomacyPanel`.
+
+- **Build 308 — Solarian League 4X Map Invasion Fleets & Kow-Tow Stances** *(Completed — Build 308)*
+  - Added live Tier 3 `"solarian"` (`SLN`) Frontier Fleet invasion expeditions onto the 4X map (`FACTION_DEFS["solarian"]` + `SHIP_NAMES["solarian"]`) that hunt and attack every major empire that refused to kow-tow to Old Chicago, AI + player Kow-Tow / Repudiate OFS Tribute stances (`-15%` tribute trade tariff vs. full defiance), SLN fleet defeat rewards (`-12%` OFS pressure, `+5%` Admiralty, `+4%` Public), and live SLN invasion fleet tracking + `[DEFIANT]`/`[KOW-TOWED]` stance badges in `DiplomacyPanel`.
 
 ---
 

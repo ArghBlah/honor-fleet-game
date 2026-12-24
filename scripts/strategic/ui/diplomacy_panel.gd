@@ -2050,8 +2050,10 @@ func _refresh_solarian_view(pf: String) -> void:
 	otitle.add_theme_font_size_override("font_size", 13)
 	otitle.add_theme_color_override("font_color", t_col)
 	ohdr.add_child(otitle)
+	var p_kowtow: bool = SolarianCrisisType.is_kowtowed(state, pf)
+	var stance_tag: String = "KOW-TOWED" if p_kowtow else "DEFIANT"
 	var obadge := Label.new()
-	_style_ofs_badge(obadge, "TIER %d · %s (%d%%)" % [tier, str(t_info.get("label", "")), int(round(p_val))], t_col)
+	_style_ofs_badge(obadge, "TIER %d · %s (%d%%) · %s" % [tier, str(t_info.get("label", "")), int(round(p_val)), stance_tag], t_col)
 	ohdr.add_child(obadge)
 
 	var pbar := ProgressBar.new()
@@ -2071,6 +2073,24 @@ func _refresh_solarian_view(pf: String) -> void:
 	odesc.add_theme_color_override("font_color", Color(0.84, 0.92, 0.98))
 	ov.add_child(odesc)
 
+	var sln_live: Array = SolarianCrisisType.active_sln_fleets(state)
+	var sln_lbl := Label.new()
+	if not sln_live.is_empty():
+		var locs: PackedStringArray = PackedStringArray()
+		for sf_v in sln_live:
+			var sf: Dictionary = sf_v
+			var sid_s: String = str(sf.get("system_id", ""))
+			var sname_s: String = str((state.systems.get(sid_s, {}) as Dictionary).get("name", sid_s))
+			locs.append("%s (%d ships @ %s)" % [str(sf.get("name", "SLN Fleet")), (sf.get("ships", []) as Array).size(), sname_s])
+		sln_lbl.text = "ACTIVE SLN INVASION FLEETS (%d): %s — attacking all empires that refused to kow-tow!" % [sln_live.size(), ", ".join(locs)]
+		sln_lbl.add_theme_color_override("font_color", Color(1.0, 0.48, 0.36))
+	else:
+		sln_lbl.text = "SLN Frontier Fleet Status: No active invasion squadrons on map (Tier 3 at 80%% OFS triggers 4X map invasion)."
+		sln_lbl.add_theme_color_override("font_color", Color(0.70, 0.82, 0.92))
+	sln_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	sln_lbl.add_theme_font_size_override("font_size", 11)
+	ov.add_child(sln_lbl)
+
 	var oact := HBoxContainer.new()
 	oact.add_theme_constant_override("separation", 8)
 	ov.add_child(oact)
@@ -2085,6 +2105,25 @@ func _refresh_solarian_view(pf: String) -> void:
 		changed.emit(str(res.get("msg", "")))
 	)
 	oact.add_child(envoy_btn)
+	var kt_btn := Button.new()
+	if p_kowtow:
+		kt_btn.text = "Repudiate OFS Tribute (Defy SLN)"
+		kt_btn.modulate = Color(1.0, 0.62, 0.38)
+		kt_btn.tooltip_text = "Break free from Old Chicago's tribute (+15%% OFS Pressure, +6%% Admiralty & Public). SLN Frontier Fleets will immediately turn hostile!"
+		kt_btn.pressed.connect(func() -> void:
+			var res: Dictionary = SolarianCrisisType.repudiate_kowtow(state)
+			changed.emit(str(res.get("msg", "")))
+		)
+	else:
+		kt_btn.text = "Kow-Tow to OFS (-15%% Trade)"
+		kt_btn.disabled = (p_val < 45.0 and sln_live.is_empty())
+		kt_btn.modulate = Color(0.98, 0.80, 0.42)
+		kt_btn.tooltip_text = "Submit to Old Chicago's OFS demands (-15%% trade tribute, -8%% Admiralty, dissolves Grand Alliance) so SLN invasion fleets will not attack you. Available at >=45%% OFS Pressure or during invasion."
+		kt_btn.pressed.connect(func() -> void:
+			var res: Dictionary = SolarianCrisisType.kowtow_to_ofs(state)
+			changed.emit(str(res.get("msg", "")))
+		)
+	oact.add_child(kt_btn)
 
 	# LEFT 2: Talbott Cluster Annexation Crisis Card
 	var tal_st: String = str(sc.get("talbott_status", "inactive"))
@@ -2104,8 +2143,8 @@ func _refresh_solarian_view(pf: String) -> void:
 	tstatus.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	tstatus.add_theme_font_size_override("font_size", 11)
 	tstatus.add_theme_color_override("font_color", Color(0.84, 0.92, 0.98))
-	if tal_st == "inactive":
-		tstatus.text = "Status: DORMANT — The Talbott Cluster constitutional plebiscite activates once campaign reaches Day 150 or OFS Pressure reaches 35%."
+	if tal_st == "inactive" or tal_st == "unclaimed":
+		tstatus.text = "Status: DORMANT — The Talbott Cluster constitutional plebiscite activates once OFS Pressure reaches 35% or the 1919 PD era arrives."
 	elif tal_st == "plebiscite":
 		tstatus.text = "Status: PLEBISCITE ACTIVE — Talbott Cluster delegates have petitioned to join your Star Empire to escape Solarian OFS debt-protectorship. Choose your constitutional response below."
 	elif tal_st == "annexed":
@@ -2178,10 +2217,12 @@ func _refresh_solarian_view(pf: String) -> void:
 		rv.add_theme_constant_override("separation", 2)
 		rh.add_child(rv)
 		var rl := Label.new()
-		rl.text = "%s (%s) — Rel %+d · Treaty: %s" % [str(r_emp.get("name", fid)), str(r_emp.get("short", fid.to_upper())), rel, tr_s.capitalize()]
+		var is_kt: bool = SolarianCrisisType.is_kowtowed(state, fid)
+		var st_s: String = "KOW-TOWED" if is_kt else "DEFIANT"
+		rl.text = "%s (%s) — Rel %+d · %s · [%s]" % [str(r_emp.get("name", fid)), str(r_emp.get("short", fid.to_upper())), rel, tr_s.capitalize(), st_s]
 		rl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		rl.add_theme_font_size_override("font_size", 12)
-		rl.add_theme_color_override("font_color", Color(0.55, 1.0, 0.76) if in_ga else Color(0.88, 0.94, 1.0))
+		rl.add_theme_color_override("font_color", Color(0.98, 0.78, 0.42) if is_kt else (Color(0.55, 1.0, 0.76) if in_ga else Color(0.88, 0.94, 1.0)))
 		rv.add_child(rl)
 		var sub := Label.new()
 		if in_ga:
