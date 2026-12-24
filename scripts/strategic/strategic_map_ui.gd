@@ -224,6 +224,8 @@ var bottom_telemetry_bar: PanelContainer
 var _telem_left_lbl: Label
 var _telem_right_lbl: Label
 var map_context_menu: PopupMenu
+var map_ctx_specops_menu: PopupMenu
+var map_ctx_doctrine_menu: PopupMenu
 var quick_convoy_modal: QuickConvoyModalType
 var neutral_supply_panel: MilspecPanelType
 var neutral_supply_lbl: Label
@@ -1365,10 +1367,18 @@ func _build_hud() -> void:
 	inspector_actions_box.add_theme_constant_override("separation", 3)
 	bsp_cols.add_child(inspector_actions_box)
 
-	# Right-click Context Menu
+	# Right-click Context Menu + Critic Fix #3 Sub-Menus (Special Ops / Fleet Doctrine)
 	map_context_menu = PopupMenu.new()
 	map_context_menu.id_pressed.connect(_on_context_menu_id_pressed)
 	add_child(map_context_menu)
+	map_ctx_specops_menu = PopupMenu.new()
+	map_ctx_specops_menu.name = "SpecialOpsSubmenu"
+	map_ctx_specops_menu.id_pressed.connect(_on_context_menu_id_pressed)
+	map_context_menu.add_child(map_ctx_specops_menu)
+	map_ctx_doctrine_menu = PopupMenu.new()
+	map_ctx_doctrine_menu.name = "FleetDoctrineSubmenu"
+	map_ctx_doctrine_menu.id_pressed.connect(_on_context_menu_id_pressed)
+	map_context_menu.add_child(map_ctx_doctrine_menu)
 
 	# In-Situ BuLog Fast Transport Dispatch Modal
 	quick_convoy_modal = QuickConvoyModalType.new()
@@ -2180,6 +2190,10 @@ func _open_map_context_menu(mpos: Vector2, kind: String, target_id: String, extr
 	_ctx_sys_id = sys_id
 	_ctx_fleet_id = flt_id
 	map_context_menu.clear()
+	if map_ctx_specops_menu != null:
+		map_ctx_specops_menu.clear()
+	if map_ctx_doctrine_menu != null:
+		map_ctx_doctrine_menu.clear()
 	if sys_id != "":
 		var s: Dictionary = state.systems.get(sys_id, {})
 		if not s.is_empty():
@@ -2202,36 +2216,38 @@ func _open_map_context_menu(mpos: Vector2, kind: String, target_id: String, extr
 							else:
 								map_context_menu.add_item("Move & Dock at %s (%s)" % [st_lbl_ctx, sname], 45)
 					map_context_menu.add_item("Investigate System (%s)" % sname, 6)
+					# Patrol waypoint toggle grouped under Fleet Doctrine sub-menu
 					var pat_d: Dictionary = PatrolOpsType.ensure_patrol(state, sel_flt)
 					var wps_ctx: Array = pat_d.get("waypoints", []) as Array
 					if wps_ctx.has(sys_id):
-						map_context_menu.add_item("Remove from Patrol (%s)" % sname, 7)
+						map_ctx_doctrine_menu.add_item("Remove from Patrol (%s)" % sname, 7)
 					else:
-						map_context_menu.add_item("Add to Patrol Route (%s)" % sname, 7)
+						map_ctx_doctrine_menu.add_item("Add to Patrol Route (%s)" % sname, 7)
+					# Secondary in-system ops grouped under Special Ops sub-menu
 					if str(sel_flt.get("transit_to", "")) == "" and str(sel_flt.get("system_id", "")) == sys_id:
 						var s_own_h: String = str(s.get("owner", ""))
 						if s_own_h != "" and s_own_h != state.player_faction and SensorNetSystemType.effective_sat_count(s) > 0:
-							map_context_menu.add_item("Hack %s Satellites (Lv 1: Ghost Transit)" % sname, 30)
+							map_ctx_specops_menu.add_item("Hack %s Satellites (Lv 1: Ghost Transit)" % sname, 30)
 							if SensorNetSystemType.can_traffic_tap(state, state.player_faction):
-								map_context_menu.add_item("Hack %s Satellites (Lv 2: Ghost + Traffic Tap)" % sname, 31)
+								map_ctx_specops_menu.add_item("Hack %s Satellites (Lv 2: Ghost + Traffic Tap)" % sname, 31)
 							else:
-								map_context_menu.add_item("Hack %s Satellites (Lv 2 Tap — Needs ONI SIGINT Lv 2)" % sname, 31)
+								map_ctx_specops_menu.add_item("Hack %s Satellites (Lv 2 Tap — Needs ONI SIGINT Lv 2)" % sname, 31)
 							if SensorNetSystemType.can_signal_tamper(state, state.player_faction):
-								map_context_menu.add_item("Hack %s Satellites (Lv 3: Signal Tampering)" % sname, 38)
+								map_ctx_specops_menu.add_item("Hack %s Satellites (Lv 3: Signal Tampering)" % sname, 38)
 							else:
-								map_context_menu.add_item("Hack %s Satellites (Lv 3 Tamper — Needs SIGINT Lv 3)" % sname, 38)
+								map_ctx_specops_menu.add_item("Hack %s Satellites (Lv 3 Tamper — Needs SIGINT Lv 3)" % sname, 38)
 						if state.is_system_friendly_port(state.player_faction, sys_id) and state.fleet_needs_shakedown(sel_flt) and not bool(sel_flt.get("shakedown_active", false)):
-							map_context_menu.add_item("Conduct Shakedown Cruise (90d) in %s" % sname, 37)
+							map_ctx_specops_menu.add_item("Conduct Shakedown Cruise (90d) in %s" % sname, 37)
 						if _find_hostile_courier_in_sys(sys_id) != "":
-							map_context_menu.add_item("Attack & Destroy Enemy Messenger Boat", 32)
-							map_context_menu.add_item("Board & Capture Enemy Messenger Boat", 33)
+							map_ctx_specops_menu.add_item("Attack & Destroy Enemy Messenger Boat", 32)
+							map_ctx_specops_menu.add_item("Board & Capture Enemy Messenger Boat", 33)
 						var has_h_mf: bool = false
 						for mf_ctx in (s.get("minefields", []) as Array):
 							if str((mf_ctx as Dictionary).get("faction", "")) != state.player_faction:
 								has_h_mf = true
 								break
 						if has_h_mf:
-							map_context_menu.add_item("Sweep Hostile Minefields (%s)" % sname, 35)
+							map_ctx_specops_menu.add_item("Sweep Hostile Minefields (%s)" % sname, 35)
 			var owner_id := str(s.get("owner", ""))
 			var can_convoy := (owner_id == state.player_faction) or (not state.is_hostile(state.player_faction, owner_id))
 			if not can_convoy:
@@ -2247,7 +2263,7 @@ func _open_map_context_menu(mpos: Vector2, kind: String, target_id: String, extr
 			if owner_id == state.player_faction and bool(s.get("shipyard", false)):
 				map_context_menu.add_item("Open BuShips (%s)" % str(s.get("yard_name", "Shipyard")), 4)
 			if owner_id == state.player_faction and str(s.get("sensor_hacked_by", "")) != "" and bool(s.get("sensor_hack_detected", false)):
-				map_context_menu.add_item("Purge Sensor Net Hack (%d Cr)" % SensorNetSystemType.HACK_PURGE_CR, 34)
+				map_ctx_specops_menu.add_item("Purge Sensor Net Hack (%d Cr)" % SensorNetSystemType.HACK_PURGE_CR, 34)
 	if sys_id != "" and flt_id != "":
 		map_context_menu.add_separator()
 	if flt_id != "":
@@ -2262,27 +2278,34 @@ func _open_map_context_menu(mpos: Vector2, kind: String, target_id: String, extr
 			if is_mine and (str(flt["transit_to"]) != "" or float(flt.get("sync_hold_days", 0.0)) > 0.01 or PatrolOpsType.is_investigating(flt)):
 				map_context_menu.add_item("Hold / Cancel Route", 13)
 			if is_mine and PatrolOpsType.has_patrol(flt):
-				map_context_menu.add_item("Pause Patrol" if PatrolOpsType.is_patrolling(flt) else "Resume Patrol", 14)
+				map_ctx_doctrine_menu.add_item("Pause Patrol" if PatrolOpsType.is_patrolling(flt) else "Resume Patrol", 14)
 				var pat_ar: Dictionary = PatrolOpsType.ensure_patrol(state, flt)
-				map_context_menu.add_item("Disable Auto-Rotate (Wear/Fatigue)" if bool(pat_ar.get("auto_rotate", false)) else "Enable Auto-Rotate (Wear/Fatigue)", 44)
-				map_context_menu.add_item("Clear Patrol Route", 15)
+				map_ctx_doctrine_menu.add_item("Disable Auto-Rotate (Wear/Fatigue)" if bool(pat_ar.get("auto_rotate", false)) else "Enable Auto-Rotate (Wear/Fatigue)", 44)
+				map_ctx_doctrine_menu.add_item("Clear Patrol Route", 15)
 			if is_mine:
 				if AutonomousDetachmentsType.is_detachment(flt):
-					map_context_menu.add_item("Recall Detachment to Parent Fleet", 47)
+					map_ctx_specops_menu.add_item("Recall Detachment to Parent Fleet", 47)
 				else:
-					map_context_menu.add_item("Disable Autonomous Detachments" if AutonomousDetachmentsType.is_enabled(flt) else "Enable Autonomous Detachments", 46)
+					map_ctx_doctrine_menu.add_item("Disable Autonomous Detachments" if AutonomousDetachmentsType.is_enabled(flt) else "Enable Autonomous Detachments", 46)
 				var cur_ff_m: String = str(flt.get("false_flag_faction", ""))
 				var cand_ff_m: String = state.fleet_false_flag_candidate(flt)
 				if cur_ff_m != "":
-					map_context_menu.add_item("Strike False Flag (%s)" % cur_ff_m.capitalize(), 36)
+					map_ctx_specops_menu.add_item("Strike False Flag (%s)" % cur_ff_m.capitalize(), 36)
 				elif cand_ff_m != "":
-					map_context_menu.add_item("Hoist False Flag (%s Colors)" % cand_ff_m.capitalize(), 36)
-				map_context_menu.add_separator()
+					map_ctx_specops_menu.add_item("Hoist False Flag (%s Colors)" % cand_ff_m.capitalize(), 36)
+				if map_ctx_doctrine_menu.item_count > 0:
+					map_ctx_doctrine_menu.add_separator()
 				var cur_roe_m: String = state.get_fleet_roe(flt)
 				for r_idx in range(StrategicStateType.ROE_ORDER.size()):
 					var r_code: String = str(StrategicStateType.ROE_ORDER[r_idx])
 					var r_pfx: String = "✓ " if r_code == cur_roe_m else "   "
-					map_context_menu.add_item("%sROE: %s" % [r_pfx, state.roe_label(r_code)], 40 + r_idx)
+					map_ctx_doctrine_menu.add_item("%sROE: %s" % [r_pfx, state.roe_label(r_code)], 40 + r_idx)
+	if (map_ctx_specops_menu != null and map_ctx_specops_menu.item_count > 0) or (map_ctx_doctrine_menu != null and map_ctx_doctrine_menu.item_count > 0):
+		map_context_menu.add_separator()
+		if map_ctx_specops_menu != null and map_ctx_specops_menu.item_count > 0:
+			map_context_menu.add_submenu_item("Special Ops", "SpecialOpsSubmenu")
+		if map_ctx_doctrine_menu != null and map_ctx_doctrine_menu.item_count > 0:
+			map_context_menu.add_submenu_item("Fleet Doctrine", "FleetDoctrineSubmenu")
 	if map_context_menu.item_count <= 0:
 		return
 	map_context_menu.reset_size()

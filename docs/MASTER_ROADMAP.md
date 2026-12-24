@@ -201,14 +201,17 @@
 - **Build 307 — Solarian League & Late-War Endgame** *(Completed — Build 307, `1c9f37e`)*
   - Added `scripts/strategic/solarian_crisis.gd` tracking bookmark-scaled Solarian League OFS Pressure (`0–100%`, Tiers 0–3), BuLog trade tariff penalties offset by Grand Alliance allies (`+4%` recovery per ally), joint Grand Alliance BuRes R&D bonus (`+6%` per ally), Old Chicago Envoy (`120 Cr`, `90d` cd, `-16%` OFS pressure), Talbott Cluster constitutional plebiscite (`Annex` vs `Autonomous Trade Protectorate`), Tier 2+ OFS Inbox Ultimata (`Pay Indemnity` vs `Defy OFS`), 2 new late-war 3-Act Galactic Event arcs (`talbott_annexation_crisis` & `grand_alliance_summit`, plus OFS hooks in `solarian_intervention`), and a zero-scroll `Solarian League & Grand Alliance` sub-tab in `DiplomacyPanel`.
 
-- **Build 308 — Solarian League 4X Map Invasion Fleets & Kow-Tow Stances** *(Completed — Build 308)*
+- **Build 308 — Solarian League 4X Map Invasion Fleets & Kow-Tow Stances** *(Completed — Build 308, `6587df3`)*
   - Added live Tier 3 `"solarian"` (`SLN`) Frontier Fleet invasion expeditions onto the 4X map (`FACTION_DEFS["solarian"]` + `SHIP_NAMES["solarian"]`) that hunt and attack every major empire that refused to kow-tow to Old Chicago, AI + player Kow-Tow / Repudiate OFS Tribute stances (`-15%` tribute trade tariff vs. full defiance), SLN fleet defeat rewards (`-12%` OFS pressure, `+5%` Admiralty, `+4%` Public), and live SLN invasion fleet tracking + `[DEFIANT]`/`[KOW-TOWED]` stance badges in `DiplomacyPanel`.
+
+- **Builds 309–311 — Code Review Cleanup Passes #1–#2 & 4X Right-Click Menu Cleanup (Critic Fix #3)** *(Completed — Builds 309–311)*
+  - Cleared verified 4X Strategic & Tactical Combat Medium/Low bugs (`conquest_system`, `solarian_crisis`, `strategic_state`, `patrol_ops`, `strategic_bridge_ops`, and 7 zero-vector `.normalized()` guards across combat ops; 0 Godot `--check-only` warnings across all 94 tactical/UI/scenario/replay scripts).
+  - Grouped secondary 4X fleet/system right-click commands into native `Special Ops ▸` and `Fleet Doctrine ▸` sub-menus in `strategic_map_ui.gd` (Critic Fix #3).
 
 ---
 
 ## Upcoming Long-Term Milestones *(Tracked Live in `STATUS.md`)*
 
-1. **Code Review Medium & Low Polish** — Remaining Medium Bug and Low cleanup items from the 168-file audit (0 Critical/High bugs and 0 High/Medium perf items remain).
+1. **Code Review Remaining Low Polish** — Any remaining Low cleanup items from the 168-file audit.
 2. **26-Sprite `1024px` Legacy Remaster (Waves 3A / 3B / 3C)** — Optional high-res upgrade of the original 26 legacy ship & station sprites (**Wave 3A:** 7 RMN Manticore hulls, **Wave 3B:** 11 Haven/Andermani/Silesia core hulls, **Wave 3C:** 8 Stations/Misc/Pirates).
-3. **4X Right-Click Menu Cleanup & Admiralty QoL (Critic Fix #3)** — Group secondary fleet right-click commands into clean `Special Ops ▸` and `Fleet Doctrine ▸` sub-menus (pending owner sign-off on exact split) and streamline late-game admiralty chores.
-4. **Full 4X + SITS Balance, Performance & 4-Bookmark QA Pass** — Live playtest tuning across all 4 historical bookmarks (`1900 / 1905 / 1919 / 1921 PD`), AI defense industry & yard-charter balance, save/load regression checks, and large-fleet (`24v24–48v48`) M3 performance verification.
+3. **Full 4X + SITS Balance, Performance & 4-Bookmark QA Pass** — Live playtest tuning across all 4 historical bookmarks (`1900 / 1905 / 1919 / 1921 PD`), AI defense industry & yard-charter balance, save/load regression checks, and large-fleet (`24v24–48v48`) M3 performance verification.

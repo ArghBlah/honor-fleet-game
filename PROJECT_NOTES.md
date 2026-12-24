@@ -5,9 +5,11 @@
 - **Evergreen architecture map & boilerplate prompts:** see `GEMINI_HANDOFF.md`.
 - **Older Builds 1–180:** archived in `docs/archive/BUILD_HISTORY_ARCHIVE.md`.
 
-- Latest build: 310 (**Build 310: Medium & Low Code Review Cleanup Pass #2 — Tactical Combat Layer**; `BUILD_LABEL` in `scripts/playtest.gd` reads `310`).
+- Latest build: 311 (**Build 311: 4X Fleet Right-Click Menu Cleanup — Critic Fix #3**; `BUILD_LABEL` in `scripts/playtest.gd` reads `311`).
 
-### Build history (recent: Builds 181–310)
+### Build history (recent: Builds 181–311)
+
+- **Build 311 — 4X Fleet Right-Click Menu Cleanup / Critic Fix #3 (`scripts/strategic/strategic_map_ui.gd`, `scripts/playtest.gd`):** Refactors `_open_map_context_menu()` with two reusable child `PopupMenu` sub-menus (`Special Ops ▸` for satellite hacks, shakedown cruises, courier intercept/board, minefield sweeping, sensor hack purge, false flag, and detachment recall; `Fleet Doctrine ▸` for patrol route/pause/auto-rotate/clear, autonomous detachments, and ROE selection) while keeping core movement, docking, investigation, BuLog convoys, star-system view, inspect, and fleet split/hold commands 1 click away at top level with all existing action IDs preserved.
 
 - **Build 310 — Medium & Low Code Review Cleanup Pass #2 (`scripts/combat/{countermissile_ops,missile_controller,salvo_ops,sensor_assets_ops,enemy_fire_ops}.gd`, `scripts/playtest.gd`):** Audited all 94 combat, UI, scenario, and replay scripts with Godot 4.8 `--check-only` (**0 warnings/errors**) and hardened 7 coincident-position zero-vector `.normalized()` edge cases across countermissile homing (`countermissile_ops.gd`), ballistic missile flight-time estimation & activation (`missile_controller.gd`), linked-salvo rendezvous release (`salvo_ops.gd`), mine-strike vector drawing (`sensor_assets_ops.gd`), and AI closing-rate calculations (`enemy_fire_ops.gd`).
 
