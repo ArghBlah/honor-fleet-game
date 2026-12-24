@@ -2721,14 +2721,15 @@ func apply_tactical_result(enc: Dictionary, result: Dictionary) -> String:
 		prize_note = " CAPTURED PRIZE(S): %s joined %s!" % [", ".join(p_n_list), str(dest_pf["name"])]
 		add_log("PRIZE CAPTURED: Marines seized %s — escorted into %s (+%.1f%% Gov Approval)!" % [
 			", ".join(p_n_list), str(dest_pf["name"]), float(captured_prizes.size()) * 3.5], "econ")
+	var enc_sid: String = str(enc_d.get("system_id", ""))
 	if won:
 		for hf_id in hf_ids:
-			if fleets.has(hf_id):
-				_retreat_fleet(fleets[hf_id], str(enc_d["system_id"]))
+			if fleets.has(hf_id) and enc_sid != "":
+				_retreat_fleet(fleets[hf_id], enc_sid)
 	else:
 		for pf_id in pf_ids:
-			if fleets.has(pf_id):
-				_retreat_fleet(fleets[pf_id], str(enc_d["system_id"]))
+			if fleets.has(pf_id) and enc_sid != "":
+				_retreat_fleet(fleets[pf_id], enc_sid)
 	var special_note := ""
 	var enc_kind := str(enc_d.get("encounter_kind", "fleet"))
 	var pirate_cleared := false
@@ -2749,11 +2750,11 @@ func apply_tactical_result(enc: Dictionary, result: Dictionary) -> String:
 		if st_uid != "" and h_status.has(st_uid):
 			var bst: Dictionary = h_status[st_uid]
 			base_killed = bool(bst.get("captured", false)) or ((not bool(bst.get("alive", false))) and (not bool(bst.get("withdrawn", false))))
-		if base_killed:
-			special_note = FrontierOpsType.resolve_pirate_base_destroyed(self, str(enc_d["system_id"]), player_faction)
+		if base_killed and enc_sid != "":
+			special_note = FrontierOpsType.resolve_pirate_base_destroyed(self, enc_sid, player_faction)
 			pirate_cleared = true
 	elif won:
-		var sys_ow2 := str((systems.get(str(enc_d["system_id"]), {}) as Dictionary).get("owner", ""))
+		var sys_ow2 := str((systems.get(enc_sid, {}) as Dictionary).get("owner", ""))
 		if sys_ow2 == str(enc_d.get("hostile_faction", "")):
 			OniSystemType.notify_trojan_capture(self, sys_ow2)
 	if pirate_cleared or (won and str(enc_d.get("hostile_faction", "")) == "pirates"):

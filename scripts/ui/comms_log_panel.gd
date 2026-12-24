@@ -398,7 +398,8 @@ func rebuild(entries: Array) -> void:
 	for e_item in filtered:
 		var ed: Dictionary = e_item
 		_append_entry_to_feed(ed, 1.0)
-		if typeof(ed.get("speaker_portrait", {})) == TYPE_DICTIONARY and not (ed["speaker_portrait"] as Dictionary).is_empty():
+		var sp_v: Variant = ed.get("speaker_portrait", null)
+		if typeof(sp_v) == TYPE_DICTIONARY and not (sp_v as Dictionary).is_empty():
 			latest_sp = ed
 	if not latest_sp.is_empty():
 		_update_speaker_portrait(latest_sp)

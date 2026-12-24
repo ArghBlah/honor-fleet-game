@@ -2378,7 +2378,8 @@ func _draw_missile_launch_eruption(m: Dictionary, ms: Vector2, missile_dir: Vect
 		# Individual streaking micro-missile dart near the front of the curve
 		if launch_age < 1.35:
 			var tip_p: Vector2 = pts[steps - 1]
-			var tip_d: Vector2 = (pts[steps] - pts[steps - 2]).normalized()
+			var tip_delta: Vector2 = pts[steps] - pts[steps - 2]
+			var tip_d: Vector2 = tip_delta.normalized() if tip_delta.length_squared() > 0.0001 else missile_dir
 			g.draw_line(tip_p - tip_d * 5.0, tip_p + tip_d * 4.0, Color(col, 0.92 * fade), 1.8, true)
 
 
@@ -2551,14 +2552,16 @@ func _draw_ship_turrets(s: Dictionary, sc: Vector2, facing: float, half_len: flo
 		var is_firing_this: bool = false
 		var flash_a: float = 0.0
 		if kind == "beam" and beam_aim_w != Vector2.INF:
-			var to_t: Vector2 = (beam_aim_w - ship_w).normalized()
+			var beam_delta: Vector2 = beam_aim_w - ship_w
+			var to_t: Vector2 = beam_delta.normalized() if beam_delta.length_squared() > 0.0001 else aim_dir
 			if to_t.dot(right * float(mt["side"])) >= -0.15:
 				aim_dir = to_t
 				if beam_firing:
 					is_firing_this = true
 					flash_a = beam_flash_a
 		elif kind == "pd" and pd_aim_w != Vector2.INF:
-			aim_dir = (pd_aim_w - ship_w).normalized()
+			var pd_delta: Vector2 = pd_aim_w - ship_w
+			aim_dir = pd_delta.normalized() if pd_delta.length_squared() > 0.0001 else fwd
 			if pd_firing:
 				is_firing_this = true
 				flash_a = pd_flash_a

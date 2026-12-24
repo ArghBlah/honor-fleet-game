@@ -285,7 +285,7 @@ func _build_ui() -> void:
 	dv.add_child(custom_ord_box)
 	for mt in MissileTypesType.ORDER:
 		var m_spec: Dictionary = MissileTypesType.SPECS[mt]
-		var tip_txt := "%s (%s)\n%s" % [str(m_spec["name"]), "STD" if mt == "standard" else str(m_spec["tag"]), str(m_spec["desc"])]
+		var tip_txt := "%s (%s)\n%s" % [str(m_spec["name"]), "STD" if mt == "standard" else str(m_spec["tag"]), str(m_spec.get("desc", ""))]
 		var ml := Label.new()
 		ml.text = "Std:" if mt == "standard" else "%s:" % MissileTypesType.short_tag(mt)
 		ml.mouse_filter = Control.MOUSE_FILTER_STOP
@@ -488,7 +488,7 @@ func _update_cargo_desc() -> void:
 			if custom_ord_spins.has(mt):
 				man_p[mt] = int((custom_ord_spins[mt] as SpinBox).value)
 	var load_d := LogisticsConvoysType.compute_load_days(ck, man_p)
-	cargo_desc_lbl.text = "%s  (Cargo loading time at dock: %.1f days)" % [str(pk["desc"]), load_d]
+	cargo_desc_lbl.text = "%s  (Cargo loading time at dock: %.1f days)" % [str(pk.get("desc", "")), load_d]
 	if dispatch_btn != null:
 		dispatch_btn.text = "Load & Dispatch (%.1fd)" % load_d
 	if custom_ord_box != null:
@@ -710,7 +710,7 @@ func _refresh_production(pf: String, emp: Dictionary, proj: Dictionary) -> void:
 			var fdef: Dictionary = BuLogType.FOCUS_DEFS[fid_f]
 			var fb := Button.new()
 			fb.text = str(fdef["label"])
-			fb.tooltip_text = str(fdef["desc"])
+			fb.tooltip_text = str(fdef.get("desc", ""))
 			fb.modulate = Color(0.45, 1.0, 0.72) if str(fid_f) == cur_foc else Color(0.76, 0.82, 0.88)
 			var cap_sid := sid
 			var cap_foc := str(fid_f)
@@ -777,14 +777,14 @@ func _refresh_production(pf: String, emp: Dictionary, proj: Dictionary) -> void:
 				elif cur_ilv >= BuLogType.MAX_INDUSTRY_LEVEL:
 					ibtn.text = "%s Max" % str(idef["short"])
 					ibtn.tooltip_text = "%s Lv %d (Maximum) at %s.\n• %s\n• Annual upkeep: %d Cr/yr." % [
-						str(idef["label"]), cur_ilv, str(r["name"]), str(idef["desc"]), cur_ilv * int(idef["upkeep_cr"])]
+						str(idef["label"]), cur_ilv, str(r["name"]), str(idef.get("desc", "")), cur_ilv * int(idef["upkeep_cr"])]
 					ibtn.disabled = true
 				else:
 					var ic: Dictionary = BuLogType.industry_upgrade_cost(ikind, cur_ilv)
 					var nxt_ilv: int = cur_ilv + 1
 					ibtn.text = "%s Lv%d (%dCr)" % [str(idef["short"]), nxt_ilv, int(ic["cr"])]
 					ibtn.tooltip_text = "Build %s Lv %d at %s (%d Cr, %d Spares, %d days):\n• %s\n• Annual upkeep: +%d Cr/yr (Total %d Cr/yr)." % [
-						str(idef["label"]), nxt_ilv, str(r["name"]), int(ic["cr"]), int(ic["spares"]), roundi(float(ic["days"])), str(idef["desc"]), int(idef["upkeep_cr"]), nxt_ilv * int(idef["upkeep_cr"])]
+						str(idef["label"]), nxt_ilv, str(r["name"]), int(ic["cr"]), int(ic["spares"]), roundi(float(ic["days"])), str(idef.get("desc", "")), int(idef["upkeep_cr"]), nxt_ilv * int(idef["upkeep_cr"])]
 					ibtn.add_theme_color_override("font_color", Color(0.55, 0.92, 1.0) if ikind == "ordnance" else Color(0.55, 1.0, 0.78))
 					ibtn.disabled = job_busy or float(emp["treasury"]) < float(ic["cr"]) or int(emp["spares"]) < int(ic["spares"])
 					var cap_isid: String = sid
@@ -808,7 +808,7 @@ func _refresh_production(pf: String, emp: Dictionary, proj: Dictionary) -> void:
 			var mo_y := int(o_bd.get(mt, 0))
 			var rate_x := MissileTypesType.prod_mult(mt)
 			var tip_o := "%s (%s) — Production Speed: %.2fx\n%s\nDrag slider to allocate %s's missile factory output (all 5 types auto-balance to 100%%)." % [
-				str(m_sp["name"]), "STD" if mt == "standard" else str(m_sp["tag"]), rate_x, str(m_sp["desc"]), str(r["name"])]
+				str(m_sp["name"]), "STD" if mt == "standard" else str(m_sp["tag"]), rate_x, str(m_sp.get("desc", "")), str(r["name"])]
 			var cell := HBoxContainer.new()
 			cell.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			cell.add_theme_constant_override("separation", 3)
@@ -975,7 +975,7 @@ func _refresh_convoys(pf: String) -> void:
 		var m_sp2: Dictionary = MissileTypesType.SPECS[mt]
 		var avail_q := int(emp_st2.get(mt, 0))
 		var full_tip := "%s (%s) — Available in Stockpile: %d\n%s" % [
-			str(m_sp2["name"]), "STD" if mt == "standard" else str(m_sp2["tag"]), avail_q, str(m_sp2["desc"])]
+			str(m_sp2["name"]), "STD" if mt == "standard" else str(m_sp2["tag"]), avail_q, str(m_sp2.get("desc", ""))]
 		if custom_ord_labels.has(mt):
 			(custom_ord_labels[mt] as Label).tooltip_text = full_tip
 		if custom_ord_spins.has(mt):

@@ -1283,7 +1283,8 @@ static func _step_raider_in_system(state, flt: Dictionary, fid: String, dt_days:
 					var raw_o: Variant = flt.get("sys_order", {})
 					var okind: String = str((raw_o as Dictionary).get("kind", "")) if typeof(raw_o) == TYPE_DICTIONARY else ""
 					if okind != "skirt":
-						var dir_to: Vector2 = (d_pos - cur_p).normalized()
+						var d_delta: Vector2 = d_pos - cur_p
+						var dir_to: Vector2 = d_delta.normalized() if d_delta.length_squared() > 0.0001 else Vector2.RIGHT
 						var perp: Vector2 = dir_to.orthogonal()
 						var bp: Vector2 = Vector2(blocked_by["pos"])
 						var br: float = float(blocked_by["r"]) + 28.0

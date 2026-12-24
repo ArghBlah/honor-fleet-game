@@ -57,7 +57,8 @@ func edge_margin(p: Vector2) -> float:
 # The edge a ship at p should make for: the nearest one that does not face the enemy. Returns
 # {"normal": outward unit vector, "dist": hexes to it}.
 func choose_edge(p: Vector2, enemy_at: Vector2) -> Dictionary:
-	var to_enemy := (enemy_at - p).normalized()
+	var to_enemy_delta: Vector2 = enemy_at - p
+	var to_enemy: Vector2 = to_enemy_delta.normalized() if to_enemy_delta.length_squared() > 0.0001 else Vector2.ZERO
 	var best := {"normal": Vector2.LEFT, "dist": INF}
 	var c := centre()
 	for candidate in [Vector2.RIGHT, Vector2.LEFT, Vector2.DOWN, Vector2.UP]:
@@ -68,7 +69,9 @@ func choose_edge(p: Vector2, enemy_at: Vector2) -> Dictionary:
 		if dist < float(best["dist"]):
 			best = {"normal": n, "dist": dist}
 	if float(best["dist"]) == INF:
-		best = {"normal": (p - enemy_at).normalized(), "dist": half_size()}
+		var away_delta: Vector2 = p - enemy_at
+		var away_n: Vector2 = away_delta.normalized() if away_delta.length_squared() > 0.0001 else Vector2.LEFT
+		best = {"normal": away_n, "dist": half_size()}
 	return best
 
 

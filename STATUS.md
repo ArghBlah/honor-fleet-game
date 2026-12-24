@@ -2,8 +2,8 @@
 
 > **Single Source of Truth:** Every new Gemini or Antigravity chat reads **`AGENTS.md` + `STATUS.md`** first and updates **`STATUS.md` + `PROJECT_NOTES.md`** at the end of every build. Never duplicate backlog/status across other docs.
 
-- **Live Build:** 314
-- **Last Feature Commit:** Build 314 (`main` → `ssh-origin/main`)
+- **Live Build:** 315
+- **Last Feature Commit:** Build 315 (`main` → `ssh-origin/main`)
 - **Installed Assets:** `74/74` portraits · `19/19` hero plates · `52/52` ship sprites (100% faction × tier coverage; `52/52` hi-res `1024px`) · `4/4` intro paintings · `48` VHF CIC radio clips
 - **Code Audit Status (168 files):** **0 Critical Bugs · 0 High Bugs · 0 High Perf · 0 Remaining Medium Perf** (Medium/Low bug & code cleanup remaining)
 - **Automated Gatekeeper:** `python3 tools/check_build.py` (checks build sync, LF/tabs, clean staging, Godot `--check-only`)
@@ -12,7 +12,7 @@
 
 ## In-Progress Handoff
 
-*(Empty — last build `314` completed cleanly and pushed. When pausing mid-task or low on tokens, write: current build/commit, half-done work, exact next step + files, and open decisions here.)*
+*(Empty — last build `315` completed cleanly and pushed. When pausing mid-task or low on tokens, write: current build/commit, half-done work, exact next step + files, and open decisions here.)*
 
 ---
 
@@ -42,11 +42,11 @@ Routing tags: **`[Gemini · Small]`** = incremental single-area change · **`[An
 
 *(Older build history: Builds 181–298 in `PROJECT_NOTES.md`, Builds 1–180 in `docs/archive/BUILD_HISTORY_ARCHIVE.md`.)*
 
-- **Build 314:** Ship Sprite Remaster Wave 3C (Final 8 Stations, Misc & Pirates — `52/52` Hi-Res Complete) — faithfully remastered the final 8 legacy `512px`/`256px` sprites (`misc/{merchant,platform}`, `pirates/{escort,station}`, `stations/{depot,fort,shipyard,station}`) at 2K into crisp `1024px` transparent RGBA `.webp` sprites (with enclosed interior space voids cleanly opened on `pirates/station` and `stations/depot`), and added `--no-rotate` to `tools/process_ship_sprite.py` so vertical/square orbital stations and drydocks preserve exact orientation (`52/52` sprites now hi-res `1024px`).
+- **Build 315:** Medium & Low Code Review Cleanup Pass #3 (Runtime Error Elimination & Zero-Vector Hardening) — eliminated all 4 production runtime `SCRIPT ERROR`/Engine errors surfaced by `headless_tests.gd` (`comms_log_panel.gd` non-Dict `speaker_portrait` guard, `buships_panel.gd` `is_inside_tree()` guard before `get_viewport_rect()`, `bulog_panel.gd` `.get("desc", "")` safe lookups, and `strategic_state.gd` missing `system_id` guard in `apply_tactical_result()`) and hardened 6 remaining unguarded `.normalized()` zero-vector edge cases across `withdraw_ops.gd`, `patrol_ops.gd`, `tactical_map_draw_ops.gd`, and `playtest.gd`.
+- **Build 314 (`d4d9d65`):** Ship Sprite Remaster Wave 3C (Final 8 Stations, Misc & Pirates — `52/52` Hi-Res Complete) — faithfully remastered the final 8 legacy `512px`/`256px` sprites (`misc/{merchant,platform}`, `pirates/{escort,station}`, `stations/{depot,fort,shipyard,station}`) at 2K into crisp `1024px` transparent RGBA `.webp` sprites (with enclosed interior space voids cleanly opened on `pirates/station` and `stations/depot`), and added `--no-rotate` to `tools/process_ship_sprite.py` so vertical/square orbital stations and drydocks preserve exact orientation (`52/52` sprites now hi-res `1024px`).
 - **Build 313 (`cc58520`):** Pod-Cloud Launch Origin Fix, Pre-Battle Placement Formation Sync & Ship Sprite Remaster Wave 3B — spatially clustered igniting pods into 1–4 real pod-cloud wave salvos with per-pod eruption plumes (`pod_origins`) and forward ignition streaks (`pod_ops.gd`, `salvo_ops.gd`, `tactical_map_draw_ops.gd`, `playtest.gd`); wired pre-battle placement formation/spacing dropdowns to immediately arrange selected ships, active control group, or full friendly fleet and persist into battle layouts (`tactical_input_ops.gd`, `tactical_hud_ops.gd`); faithfully remastered all 11 Haven, Andermani, and Silesia core hull sprites to `1024px` (`44/52` sprites now hi-res).
 - **Build 312 (`906d05b`):** Ship Sprite Remaster Wave 3A — faithfully remastered all 7 legacy `512px` RMN Manticore hull sprites (`waller`, `podnought`, `clac`, `battlecruiser`, `cruiser`, `escort`, `lac`) at 2K and processed them via `tools/process_ship_sprite.py` (`--hard-thresh 12 --soft-thresh 28`) into crisp `1024px` transparent RGBA `.webp` sprites (`33/52` sprites now hi-res).
 - **Build 311 (`a1bdf34`):** 4X Right-Click Menu Cleanup (Critic Fix #3) — grouped secondary fleet/system right-click commands in `strategic_map_ui.gd` into native `Special Ops ▸` (satellite hacks, shakedown cruise, messenger boat intercept/board, mine sweeping, sensor hack purge, false flag, detachment recall) and `Fleet Doctrine ▸` (patrol route/pause/auto-rotate/clear, autonomous detachments, ROE selector) sub-menus while keeping core movement/dock/supply/inspect actions 1 click away.
-- **Build 310 (`e511ded`):** Medium & Low Code Review Cleanup Pass #2 (Tactical Combat Layer) — verified 0 Godot `--check-only` warnings across all 94 combat/UI/scenario/replay scripts and guarded zero-vector `.normalized()` edge cases in `countermissile_ops.gd`, `missile_controller.gd`, `salvo_ops.gd`, `sensor_assets_ops.gd`, and `enemy_fire_ops.gd`.
 
 ---
 

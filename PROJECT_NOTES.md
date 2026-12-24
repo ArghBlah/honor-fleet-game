@@ -5,9 +5,11 @@
 - **Evergreen architecture map & boilerplate prompts:** see `GEMINI_HANDOFF.md`.
 - **Older Builds 1–180:** archived in `docs/archive/BUILD_HISTORY_ARCHIVE.md`.
 
-- Latest build: 314 (**Build 314: Ship Sprite Remaster Wave 3C — Final 8 Stations, Misc & Pirates (`52/52` Hi-Res Complete)**; `BUILD_LABEL` in `scripts/playtest.gd` reads `314`).
+- Latest build: 315 (**Build 315: Medium & Low Code Review Cleanup Pass #3 — Runtime Error Elimination & Zero-Vector Hardening**; `BUILD_LABEL` in `scripts/playtest.gd` reads `315`).
 
-### Build history (recent: Builds 181–314)
+### Build history (recent: Builds 181–315)
+
+- **Build 315 — Medium & Low Code Review Cleanup Pass #3: Runtime Error Elimination & Zero-Vector Hardening (`scripts/ui/{comms_log_panel,tactical_map_draw_ops}.gd`, `scripts/strategic/ui/{buships_panel,bulog_panel}.gd`, `scripts/strategic/{strategic_state,patrol_ops}.gd`, `scripts/combat/withdraw_ops.gd`, `scripts/playtest.gd`):** Eliminates all 4 production runtime `SCRIPT ERROR`/Engine errors surfaced by `headless_tests.gd` (non-Dictionary `speaker_portrait` guard in `comms_log_panel.gd`, `is_inside_tree()` guard before `get_viewport_rect()` in `buships_panel.gd`, safe `.get("desc", "")` lookups across `bulog_panel.gd`, and safe `system_id` fallback in `strategic_state.gd` `apply_tactical_result()`), and hardens 6 remaining unguarded `.normalized()` zero-vector edge cases in `withdraw_ops.gd` (`choose_edge`), `patrol_ops.gd` (`_step_raider_in_system`), `tactical_map_draw_ops.gd` (`_draw_missile_launch_eruption`, `_draw_ship_turrets`), and `playtest.gd` (`_draw_probe_killers`).
 
 - **Build 314 — Ship Sprite Remaster Wave 3C: Final 8 Stations, Misc & Pirates (`52/52` Hi-Res Complete) (`assets/ship_sprites/{misc/{merchant,platform},pirates/{escort,station},stations/{depot,fort,shipyard,station}}.webp`, `tools/process_ship_sprite.py`, `scripts/playtest.gd`):** Completes the 26-Sprite `1024px` Legacy Remaster milestone by faithfully remastering the final 8 legacy `512px`/`256px` sprites (`misc/{merchant,platform}`, `pirates/{escort,station}`, `stations/{depot,fort,shipyard,station}`) at 2K into crisp `1024px` transparent RGBA `.webp` sprites (with enclosed interior space voids cleared on `pirates/station` and `stations/depot` so stars show through cleanly), and adds `--no-rotate` to `tools/process_ship_sprite.py` so vertical/square orbital stations and drydocks preserve exact original orientation (`52/52` ship & station sprites are now hi-res `1024px`).
 

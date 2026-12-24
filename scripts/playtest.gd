@@ -235,7 +235,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "314"
+const BUILD_LABEL := "315"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -4977,7 +4977,8 @@ func _draw_probe_killers(mid_world: Vector2, mid_screen: Vector2, px: float) -> 
 			if not visible_to_you:
 				continue
 		var at: Vector2 = mid_screen + (Vector2(k["pos"]) - mid_world) * px
-		var heading := (Vector2(pr["pos"]) - Vector2(k["pos"])).normalized()
+		var pk_delta: Vector2 = Vector2(pr["pos"]) - Vector2(k["pos"])
+		var heading: Vector2 = pk_delta.normalized() if pk_delta.length_squared() > 0.0001 else Vector2.RIGHT
 		var col := Color(0.4, 0.95, 1.0) if str(k["side"]) == "friendly" else Color(1.0, 0.55, 0.3)
 		draw_line(at - heading * 8.0, at, col, 2.0)
 		draw_circle(at, 2.0, col)

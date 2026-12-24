@@ -620,8 +620,10 @@ func _sync_catalog_page_capacity() -> void:
 	var avail_h: float = 0.0
 	if _catalog_panel != null and _catalog_panel.size.y > 120.0:
 		avail_h = _catalog_panel.size.y - 82.0
-	else:
+	elif is_inside_tree():
 		avail_h = maxf(330.0, get_viewport_rect().size.y - 318.0)
+	else:
+		avail_h = 330.0
 	var row_h: float = roundf(54.0 * GameSettingsType.text_scale()) + 4.0
 	var per_page: int = clampi(int(floor(avail_h / maxf(40.0, row_h))), 6, 18)
 	cat_pager.items_per_page = per_page
