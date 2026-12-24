@@ -426,8 +426,8 @@ static func can_invite_grand_alliance(state, target_fid: String) -> Dictionary:
 	if is_in_grand_alliance(state, target_fid):
 		return {"ok": false, "msg": "Already a member of the Grand Alliance."}
 	var dk: String = str(state.diplo_key(pf, target_fid))
-	var tr: String = str(state.diplomacy.get(dk, "peace"))
-	if tr == "war":
+	var tr: String = str(state.treaties.get(dk, str(state.diplomacy.get(dk, "peace"))))
+	if tr == "war" or str(state.diplomacy.get(dk, "peace")) == "war":
 		return {"ok": false, "msg": "Cannot invite an empire you are currently at war with."}
 	var cur_yr: int = int(state.start_year) + int(floorf(float(state.day_float) / float(state.DAYS_PER_YEAR)))
 	var p: float = float(sc.get("ofs_pressure", 0.0))

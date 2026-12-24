@@ -2595,7 +2595,7 @@ func apply_tactical_result(enc: Dictionary, result: Dictionary) -> String:
 					HighCommandType.handle_flagship_destroyed(self, pf, uid, str(sh["name"]))
 					var p_won_chk: bool = str(result.get("outcome", "lost")) == "won"
 					var hf_captor: String = str(enc_d.get("hostile_faction", ""))
-					if not p_won_chk and hf_captor != "" and hf_captor != "pirates" and rng.randf() < 0.45:
+					if not p_won_chk and PLAYABLE_FACTIONS.has(hf_captor) and rng.randf() < 0.45:
 						var cap_p_v = sh.get("captain", {})
 						if typeof(cap_p_v) == TYPE_DICTIONARY and not (cap_p_v as Dictionary).is_empty() and str((cap_p_v as Dictionary).get("casualty", "")) != "kia":
 							_record_pow_capture(cap_p_v as Dictionary, "CO", player_faction, hf_captor, str(sh["name"]))
@@ -2668,7 +2668,7 @@ func apply_tactical_result(enc: Dictionary, result: Dictionary) -> String:
 						captured_prizes.append(prize_rec)
 						var e_cap_v = sh.get("captain", {})
 						var e_orig_f: String = str(enc_d.get("hostile_faction", "haven"))
-						if e_orig_f != "" and e_orig_f != "pirates" and typeof(e_cap_v) == TYPE_DICTIONARY and not (e_cap_v as Dictionary).is_empty():
+						if PLAYABLE_FACTIONS.has(e_orig_f) and typeof(e_cap_v) == TYPE_DICTIONARY and not (e_cap_v as Dictionary).is_empty():
 							_record_pow_capture(e_cap_v as Dictionary, "CO", e_orig_f, player_faction, str(sh["name"]))
 						h_lost += 1
 					else:

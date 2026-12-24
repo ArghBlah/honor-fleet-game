@@ -454,7 +454,7 @@ static func _handle_empire_eliminated(state, loser_id: String, winner_id: String
 		if o_str != loser_id:
 			var dk: String = str(state.diplo_key(loser_id, o_str))
 			state.diplomacy[dk] = "peace"
-			state.treaties[dk] = "none"
+			state.treaties[dk] = "peace"
 			clear_hostilities_between(state, loser_id, o_str)
 	if winner_id == str(state.player_faction):
 		var vs := ensure_victory_state(state)
@@ -518,7 +518,7 @@ static func evaluate_objectives(state, faction_id: String = "") -> Dictionary:
 		if _count_owned_systems(state, o_str) > 0:
 			surviving_rivals += 1
 			var dk: String = str(state.diplo_key(fid, o_str))
-			var tr_s := str(state.treaties.get(dk, "none"))
+			var tr_s := str(state.treaties.get(dk, "peace"))
 			if str(state.diplomacy.get(dk, "peace")) != "war" and (tr_s == "trade" or tr_s == "nap"):
 				allied_rivals += 1
 	var proj := BuLogType.projected_monthly_output(state, fid)

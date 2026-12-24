@@ -889,6 +889,8 @@ static func is_raider_fleet(state, flt: Dictionary) -> bool:
 	var fac: String = str(flt.get("faction", ""))
 	if fac == "pirates":
 		return true
+	if fac == "solarian":
+		return false
 	if state == null or fac == str(state.player_faction):
 		return false
 	var role_s: String = str(flt.get("role", "patrol"))

@@ -5,9 +5,11 @@
 - **Evergreen architecture map & boilerplate prompts:** see `GEMINI_HANDOFF.md`.
 - **Older Builds 1–180:** archived in `docs/archive/BUILD_HISTORY_ARCHIVE.md`.
 
-- Latest build: 308 (**Build 308: Solarian League 4X Map Invasion Fleets & Kow-Tow Stances**; `BUILD_LABEL` in `scripts/playtest.gd` reads `308`).
+- Latest build: 309 (**Build 309: Medium & Low Code Review Cleanup Pass #1 — 4X Strategic Layer**; `BUILD_LABEL` in `scripts/playtest.gd` reads `309`).
 
-### Build history (recent: Builds 181–308)
+### Build history (recent: Builds 181–309)
+
+- **Build 309 — Medium & Low Code Review Cleanup Pass #1 (`scripts/strategic/{conquest_system,solarian_crisis,strategic_state,patrol_ops,strategic_bridge_ops}.gd`, `scripts/playtest.gd`):** Fixes 5 verified 4X Strategic Medium/Low bugs: replaces invalid `"none"` treaty values with `"peace"` in `ConquestSystem` (`on_empire_eliminated` & victory treaty check); restores `state.treaties` lookup in `SolarianCrisis.can_invite_grand_alliance()` so Trade/NAP partners properly receive the `+15` relation threshold discount; restricts POW capture creation in `StrategicState.apply_tactical_result()` to `PLAYABLE_FACTIONS` (preventing unexchangeable `solarian`/`neutral` POW records); excludes `solarian` fleets from `PatrolOps.is_raider_fleet()` so SLN invasion fleets are never hijacked by raider patrol logic; and detaches debrief portrait cards with `remove_child()` before `queue_free()` in `StrategicBridgeOps._populate_debrief_portraits()`.
 
 - **Build 308 — Solarian League 4X Map Invasion Fleets & Kow-Tow Stances (`scripts/strategic/{solarian_crisis,strategic_state}.gd`, `scripts/strategic/ui/diplomacy_panel.gd`, `scripts/playtest.gd`):** Upgrades the Tier 3 Solarian League Crisis into a live 4X map invasion: adds `solarian` (`Solarian League Navy`, `SLN`, `SLNS`) to `FACTION_DEFS` & `SHIP_NAMES` (automatically using the existing Solarian 1024px ship sprites, admiral portraits, and officer names), tracks per-empire `kowtowed_factions` stances (AI major empires evaluate Defiant vs. Kow-Tow when Tier 3 triggers; player can explicitly **Kow-Tow to OFS** for `-15%` trade tribute to stand SLN fleets down or **Repudiate OFS Tribute** to fight), spawns up to 2 live SLN Frontier Fleet expeditions on the Verge that actively hunt and attack every empire that refused to kow-tow via Dijkstra routing, awards `-12%` OFS pressure & Admiralty/Public loyalty on defeating SLN fleets in tactical or autoresolve combat, fixes `state.treaties` → `state.diplomacy` lookups in `solarian_crisis.gd`, and displays active SLN invasion fleet locations + empire `[DEFIANT]`/`[KOW-TOWED]` badges in `DiplomacyPanel`.
 

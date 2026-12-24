@@ -984,6 +984,7 @@ func _populate_debrief_portraits(won: bool, all_withdrew: bool, h_surv: int) -> 
 	if g.strategic_result_portraits == null:
 		return
 	for ch in g.strategic_result_portraits.get_children():
+		g.strategic_result_portraits.remove_child(ch)
 		ch.queue_free()
 	var cards_added := 0
 	var p_fac := str(g.strategic_state.player_faction) if g.strategic_state != null else "manticore"
