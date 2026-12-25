@@ -2361,6 +2361,38 @@ func _set_dive_chrome_alpha(alpha: float, slide_px: float = 0.0) -> void:
 		right_command_panel.modulate.a = clampf(alpha, 0.0, 1.0)
 
 
+func _prepare_orrery_for_dive(sys_id: String) -> void:
+	if star_system_view == null or state == null or not state.systems.has(sys_id):
+		return
+	var s_d: Dictionary = state.systems[sys_id] as Dictionary
+	var prev_sel_sys: String = selected_sys_id
+	system_view_sys_id = sys_id
+	selected_sys_id = ""
+	star_system_view._external_dive_control = true
+	star_system_view._skip_entry_fade_once = true
+	star_system_view.clock_paused = sim_paused
+	star_system_view.clock_speed = sim_speed
+	star_system_view.modal_blocking = _is_modal_blocking()
+	star_system_view.open_system(state, sys_id, selected_fleet_id, false)
+	if top_bar != null:
+		star_system_view.layout_bars(top_bar.offset_bottom + 6.0)
+	var fit_z_p: float = star_system_view._fit_zoom()
+	star_system_view.cam_zoom = fit_z_p * 0.76
+	star_system_view.target_cam_zoom = fit_z_p
+	star_system_view.modulate.a = 0.0
+	star_system_view.apply_dive_chrome(0.0, 6.0)
+	var stars_arr: Array = star_system_view.orrery.get("stars", []) as Array
+	if not stars_arr.is_empty():
+		var st0: Dictionary = stars_arr[0] as Dictionary
+		_dive_bloom_color = Color(st0.get("color", Color(1.0, 0.94, 0.76, 1.0)))
+	else:
+		_dive_bloom_color = StrategicStateType.faction_color(str(s_d.get("owner", "manticore")))
+	_dive_bloom_tex = null
+	if map_tools_panel != null:
+		map_tools_panel.visible = false
+	selected_sys_id = prev_sel_sys
+
+
 func _start_dive_in(sys_id: String, start_from_scroll: bool = false) -> void:
 	if state == null or not state.systems.has(sys_id):
 		return
@@ -2374,10 +2406,9 @@ func _start_dive_in(sys_id: String, start_from_scroll: bool = false) -> void:
 	_dive_start_cam = cam_world
 	_dive_start_zoom = map_zoom
 	_pre_dive_zoom = clampf(map_zoom, 0.55, 1.45)
-	_dive_t = 0.10 if (start_from_scroll and map_zoom > 1.75) else 0.0
-	_dive_orrery_ready = false
+	_dive_t = 0.08 if (start_from_scroll and map_zoom > 1.75) else 0.0
+	_dive_orrery_ready = true
 	_dive_bloom_alpha = 0.0
-	_dive_bloom_color = Color(1.0, 0.92, 0.72, 1.0)
 	_cam_pan_lerping = false
 	_zoom_anchor_active = false
 	_auto_enter_sys_id = ""
@@ -2385,8 +2416,7 @@ func _start_dive_in(sys_id: String, start_from_scroll: bool = false) -> void:
 	_rmb_click_down = false
 	_both_cam_pan = false
 	_box_selecting = false
-	if star_system_view != null:
-		star_system_view._external_dive_control = true
+	_prepare_orrery_for_dive(sys_id)
 	queue_redraw()
 
 
@@ -2413,6 +2443,11 @@ func _start_dive_out(seamless_scroll: bool = false) -> void:
 		star_system_view.dragging = false
 		star_system_view._rmb_down = false
 		star_system_view._both_cam_pan = false
+		var stars_out: Array = star_system_view.orrery.get("stars", []) as Array
+		if not stars_out.is_empty():
+			var st0_o: Dictionary = stars_out[0] as Dictionary
+			_dive_bloom_color = Color(st0_o.get("color", Color(1.0, 0.94, 0.76, 1.0)))
+			_dive_bloom_tex = null
 	queue_redraw()
 
 
@@ -2438,16 +2473,21 @@ func _complete_dive_immediately() -> void:
 	if right_command_panel != null:
 		right_command_panel.modulate.a = 1.0
 	if dir_was == 1:
-		if not _dive_orrery_ready and sid_was != "" and state != null and state.systems.has(sid_was):
-			open_system_view(sid_was, false, true)
-		elif star_system_view != null:
+		system_view_active = true
+		system_view_sys_id = sid_was
+		selected_sys_id = ""
+		if sid_was != "" and state != null and state.systems.has(sid_was):
+			cam_world = Vector2((state.systems[sid_was] as Dictionary)["pos"])
+		if star_system_view != null:
 			var fit_z_f: float = star_system_view._fit_zoom()
 			star_system_view.cam_zoom = fit_z_f
 			star_system_view.target_cam_zoom = fit_z_f
 			star_system_view.visible = true
 			star_system_view.modulate.a = 1.0
 			star_system_view.queue_redraw()
+		_sync_modal_backdrop()
 		_sync_panel_visibility()
+		_refresh_inspector()
 	else:
 		close_system_view(false, false, true)
 		if sid_was != "" and state != null and state.systems.has(sid_was):
@@ -2470,106 +2510,78 @@ func _step_dive(delta: float) -> void:
 	var star_pos := Vector2.ZERO
 	if _dive_sys_id != "" and state.systems.has(_dive_sys_id):
 		star_pos = Vector2((state.systems[_dive_sys_id] as Dictionary)["pos"])
-	_dive_bloom_pos = size * 0.5
 	if _dive_dir == 1:
-		# Phase 1 (0.00-0.18s): Cubic-out optical zoom toward clicked star; adjacent labels/lanes fade to 25%
+		# Continuous Galaxy pan/zoom underneath while Orrery cross-dissolves seamlessly on top
+		var p_pan: float = _ease_out_cubic(clampf(_dive_t / 0.22, 0.0, 1.0))
+		var p_gal_z: float = _ease_out_cubic(clampf(_dive_t / 0.32, 0.0, 1.0))
+		cam_world = _dive_start_cam.lerp(star_pos, p_pan)
+		map_zoom = lerpf(_dive_start_zoom, maxf(_dive_start_zoom * 1.9, 2.85), p_gal_z)
+		target_map_zoom = map_zoom
 		if _dive_t < 0.18:
-			var p1: float = _ease_out_cubic(_dive_t / 0.18)
-			cam_world = _dive_start_cam.lerp(star_pos, p1)
-			map_zoom = lerpf(_dive_start_zoom, maxf(_dive_start_zoom * 1.4, 3.20), p1)
-			target_map_zoom = map_zoom
-			_galaxy_dive_fade = lerpf(1.0, 0.25, p1)
-			_dive_bloom_alpha = 0.0
-			_dive_bloom_pos = _world_to_screen(star_pos)
-			queue_redraw()
-		# Phase 2 (0.18-0.32s): Star-corona glow bloom & cross-dissolve while Orrery expands 0.72x -> 0.96x
-		elif _dive_t < 0.32:
-			var p2: float = clampf((_dive_t - 0.18) / 0.14, 0.0, 1.0)
-			if not _dive_orrery_ready:
-				_dive_orrery_ready = true
-				open_system_view(_dive_sys_id, false, true)
-				if star_system_view != null:
-					star_system_view._external_dive_control = true
-					star_system_view.modulate.a = 0.0
-					_set_dive_chrome_alpha(0.0, 8.0)
-			_galaxy_dive_fade = lerpf(0.25, 0.0, p2)
-			_dive_bloom_alpha = sin(p2 * PI) * 0.92
-			if star_system_view != null:
-				var fit_z2: float = star_system_view._fit_zoom()
-				star_system_view.cam_zoom = lerpf(fit_z2 * 0.72, fit_z2 * 0.96, _ease_out_cubic(p2))
-				star_system_view.target_cam_zoom = star_system_view.cam_zoom
-				star_system_view.modulate.a = smoothstep(0.0, 1.0, p2)
-				star_system_view.queue_redraw()
-			queue_redraw()
-		# Phase 3 (0.32-0.45s): Settle 0.96x -> 1.0x as chrome fades/slides in
+			_galaxy_dive_fade = lerpf(1.0, 0.25, _dive_t / 0.18)
 		else:
-			var p3: float = clampf((_dive_t - 0.32) / 0.13, 0.0, 1.0)
-			var ep3: float = _ease_out_cubic(p3)
-			_dive_bloom_alpha = lerpf(0.25, 0.0, p3)
-			_galaxy_dive_fade = 0.0
-			if star_system_view != null:
-				var fit_z3: float = star_system_view._fit_zoom()
-				star_system_view.cam_zoom = lerpf(fit_z3 * 0.96, fit_z3, ep3)
-				star_system_view.target_cam_zoom = star_system_view.cam_zoom
-				star_system_view.modulate.a = 1.0
-				_set_dive_chrome_alpha(ep3, (1.0 - ep3) * 8.0)
-				star_system_view.queue_redraw()
+			_galaxy_dive_fade = lerpf(0.25, 0.0, clampf((_dive_t - 0.18) / 0.14, 0.0, 1.0))
+		_dive_bloom_pos = _world_to_screen(star_pos)
+		if _dive_t >= 0.16 and _dive_t <= 0.34:
+			var pb: float = (_dive_t - 0.16) / 0.18
+			_dive_bloom_alpha = sin(pb * PI) * 0.30
+		else:
+			_dive_bloom_alpha = 0.0
+		if star_system_view != null:
+			var fit_z_in: float = star_system_view._fit_zoom()
+			var p_orr_a: float = smoothstep(0.16, 0.34, _dive_t)
+			var p_orr_z: float = _ease_out_cubic(clampf((_dive_t - 0.16) / 0.29, 0.0, 1.0))
+			star_system_view.modulate.a = p_orr_a
+			star_system_view.cam_zoom = lerpf(fit_z_in * 0.76, fit_z_in, p_orr_z)
+			star_system_view.target_cam_zoom = star_system_view.cam_zoom
+			var p_chr: float = _ease_out_cubic(clampf((_dive_t - 0.30) / 0.15, 0.0, 1.0))
+			_set_dive_chrome_alpha(p_chr, (1.0 - p_chr) * 6.0)
+			star_system_view.queue_redraw()
+		queue_redraw()
 	else:
-		# Symmetrical Zoom-Out Reverse
-		if _dive_t < 0.13:
-			var o1: float = clampf(_dive_t / 0.13, 0.0, 1.0)
-			var eo1: float = _ease_out_cubic(o1)
-			_dive_bloom_alpha = lerpf(0.0, 0.25, o1)
-			if star_system_view != null:
-				var fit_zo: float = star_system_view._fit_zoom()
-				star_system_view.cam_zoom = lerpf(fit_zo, fit_zo * 0.72, eo1)
-				star_system_view.target_cam_zoom = star_system_view.cam_zoom
-				_set_dive_chrome_alpha(1.0 - eo1, eo1 * 8.0)
-				star_system_view.queue_redraw()
-		elif _dive_t < 0.27:
-			var o2: float = clampf((_dive_t - 0.13) / 0.14, 0.0, 1.0)
-			_dive_bloom_alpha = sin(o2 * PI) * 0.88
-			system_view_active = false
-			cam_world = star_pos
-			map_zoom = lerpf(3.20, 2.40, o2)
-			target_map_zoom = map_zoom
-			_galaxy_dive_fade = lerpf(0.0, 0.25, o2)
-			if star_system_view != null:
-				star_system_view.modulate.a = 1.0 - smoothstep(0.0, 1.0, o2)
-				star_system_view.queue_redraw()
-			queue_redraw()
+		# Symmetrical Zoom-Out Reverse (zero white flash, Galaxy drawn cleanly underneath)
+		var p_chr_out: float = _ease_out_cubic(clampf(_dive_t / 0.14, 0.0, 1.0))
+		if star_system_view != null:
+			var fit_zo: float = star_system_view._fit_zoom()
+			var p_oz: float = _ease_out_cubic(clampf(_dive_t / 0.28, 0.0, 1.0))
+			star_system_view.cam_zoom = lerpf(fit_zo, fit_zo * 0.76, p_oz)
+			star_system_view.target_cam_zoom = star_system_view.cam_zoom
+			star_system_view.modulate.a = 1.0 - smoothstep(0.12, 0.30, _dive_t)
+			_set_dive_chrome_alpha(1.0 - p_chr_out, p_chr_out * 6.0)
+			star_system_view.queue_redraw()
+		if _dive_t >= 0.12 and _dive_t <= 0.30:
+			var pbo: float = (_dive_t - 0.12) / 0.18
+			_dive_bloom_alpha = sin(pbo * PI) * 0.26
 		else:
-			var o3: float = clampf((_dive_t - 0.27) / 0.18, 0.0, 1.0)
-			var eo3: float = _ease_out_cubic(o3)
-			if star_system_view != null and star_system_view.visible:
-				star_system_view.close_system()
 			_dive_bloom_alpha = 0.0
-			_galaxy_dive_fade = lerpf(0.25, 1.0, eo3)
-			cam_world = star_pos
-			map_zoom = lerpf(2.40, _dive_end_zoom, eo3)
-			target_map_zoom = map_zoom
-			_dive_bloom_pos = _world_to_screen(star_pos)
-			queue_redraw()
+		cam_world = star_pos
+		var p_gz_out: float = _ease_out_cubic(clampf((_dive_t - 0.14) / 0.31, 0.0, 1.0))
+		map_zoom = lerpf(2.65, _dive_end_zoom, p_gz_out)
+		target_map_zoom = map_zoom
+		_galaxy_dive_fade = smoothstep(0.14, 0.42, _dive_t)
+		_dive_bloom_pos = _world_to_screen(star_pos)
+		queue_redraw()
 	if _dive_fx_overlay != null:
 		_dive_fx_overlay.queue_redraw()
 
 
 func _draw_dive_fx_overlay() -> void:
-	if _dive_fx_overlay == null or _dive_bloom_alpha <= 0.01:
+	if _dive_fx_overlay == null or _dive_bloom_alpha <= 0.005:
 		return
 	if _dive_bloom_tex == null:
+		var bc: Color = _dive_bloom_color
 		_dive_bloom_tex = CicWidgetsType.make_radial_glow_texture(
-			Color(1.0, 0.99, 0.92, 0.95),
-			Color(0.55, 0.92, 0.96, 0.45),
+			Color(lerpf(bc.r, 1.0, 0.5), lerpf(bc.g, 0.96, 0.5), lerpf(bc.b, 0.80, 0.5), 0.30),
+			Color(0.45, 0.88, 0.86, 0.11),
 			Color(0.0, 0.0, 0.0, 0.0),
 			128
 		)
-	var r: float = maxf(size.x, size.y) * 0.48 * (0.45 + 0.55 * _dive_bloom_alpha)
+	var r: float = lerpf(42.0, 118.0, clampf(_dive_bloom_alpha / 0.30, 0.0, 1.0))
 	_dive_fx_overlay.draw_texture_rect(
 		_dive_bloom_tex,
 		Rect2(_dive_bloom_pos - Vector2(r, r), Vector2(r * 2.0, r * 2.0)),
 		false,
-		Color(1.0, 1.0, 1.0, _dive_bloom_alpha)
+		Color(1.0, 1.0, 1.0, clampf(_dive_bloom_alpha / 0.30, 0.0, 1.0))
 	)
 
 
@@ -5795,7 +5807,7 @@ func _get_cached_single_hover_path(from_h: String, to_h: String) -> Array:
 func _draw() -> void:
 	_quest_charm_rects.clear()
 	_flashpoint_charm_rect = Rect2()
-	if not visible or state == null or system_view_active:
+	if not visible or state == null or (system_view_active and not _dive_active):
 		return
 	if _pending_initial_fit and size.x > 120.0 and size.y > 120.0:
 		_pending_initial_fit = false

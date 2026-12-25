@@ -127,6 +127,17 @@ func _run_audit() -> void:
 
 		var sui: Variant = playtest.get("strategic_ui")
 		if sui != null and _want_shot("orrery_overview"):
+			# Build 323 regression check: run 3 full zoom-dive enter/exit cycles before capturing
+			for _cyc in range(3):
+				if sui.has_method("_start_dive_in"):
+					sui.call("_start_dive_in", "manticore", false)
+					for _step_i in range(10):
+						sui.call("_step_dive", 0.05)
+					await _wait_frames(2)
+					sui.call("_start_dive_out", false)
+					for _step_o in range(10):
+						sui.call("_step_dive", 0.05)
+					await _wait_frames(2)
 			if sui.has_method("open_system_view"):
 				sui.call("open_system_view", "manticore", false, true)
 			sui.set("selected_fleet_id", "")
@@ -139,6 +150,10 @@ func _run_audit() -> void:
 					ssv_ov.call("refresh_from_state")
 				if ssv_ov.has_method("queue_redraw"):
 					ssv_ov.call("queue_redraw")
+				var bp_ctrl: Control = ssv_ov.get("breadcrumb_panel") as Control
+				var tp_ctrl: Control = ssv_ov.get("toggles_panel") as Control
+				if bp_ctrl != null and tp_ctrl != null:
+					print("ORRERY_BAR_HEIGHTS_AFTER_3_DIVES breadcrumb_h=%.1f toggles_h=%.1f" % [bp_ctrl.size.y, tp_ctrl.size.y])
 			if sui.has_method("_sync_panel_visibility"):
 				sui.call("_sync_panel_visibility")
 			if sui.has_method("_refresh_inspector"):

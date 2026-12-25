@@ -125,6 +125,7 @@ var _scratch_lit := PackedVector2Array()
 var _placed_label_rects: Array = []
 var _skip_entry_fade_once: bool = false
 var _external_dive_control: bool = false
+var _base_bar_top: float = 58.0
 
 
 func _place_orrery_label_rect(base_rect: Rect2, anchor: Vector2) -> Rect2:
@@ -188,6 +189,8 @@ func _build_overlay_bars() -> void:
 	breadcrumb_panel = MilspecPanelType.new(true, true, 10.0, 6.0)
 	breadcrumb_panel.anchor_left = 0.0
 	breadcrumb_panel.anchor_top = 0.0
+	breadcrumb_panel.anchor_bottom = 0.0
+	breadcrumb_panel.grow_vertical = Control.GROW_DIRECTION_END
 	breadcrumb_panel.offset_left = 10.0
 	breadcrumb_panel.offset_top = 58.0
 	breadcrumb_panel.mouse_filter = Control.MOUSE_FILTER_STOP
@@ -218,7 +221,9 @@ func _build_overlay_bars() -> void:
 	toggles_panel.anchor_left = 1.0
 	toggles_panel.anchor_right = 1.0
 	toggles_panel.anchor_top = 0.0
+	toggles_panel.anchor_bottom = 0.0
 	toggles_panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	toggles_panel.grow_vertical = Control.GROW_DIRECTION_END
 	toggles_panel.offset_left = -12.0
 	toggles_panel.offset_right = -12.0
 	toggles_panel.offset_top = 58.0
@@ -487,13 +492,21 @@ func refresh_cic_theme() -> void:
 	queue_redraw()
 
 
+func _position_top_bar_ctrl(ctrl: Control, y_pos: float) -> void:
+	if ctrl == null:
+		return
+	var min_h: float = maxf(34.0, ctrl.get_combined_minimum_size().y)
+	ctrl.offset_top = y_pos
+	ctrl.offset_bottom = y_pos + min_h
+
+
 func layout_bars(top_offset: float) -> void:
-	if breadcrumb_panel != null:
-		breadcrumb_panel.offset_top = top_offset
-	if toggles_panel != null:
-		toggles_panel.offset_top = top_offset
+	_base_bar_top = top_offset
+	_position_top_bar_ctrl(breadcrumb_panel, _base_bar_top)
+	_position_top_bar_ctrl(toggles_panel, _base_bar_top)
 	if fouling_panel != null:
-		fouling_panel.offset_top = top_offset
+		fouling_panel.offset_top = _base_bar_top
+		fouling_panel.reset_size()
 
 
 func set_right_inset(px: float) -> void:
@@ -541,10 +554,8 @@ func apply_dive_chrome(alpha: float, slide_px: float = 0.0) -> void:
 		sensor_panel.modulate.a = cl_a
 	if fouling_panel != null:
 		fouling_panel.modulate.a = cl_a
-	if breadcrumb_panel != null and absf(slide_px) > 0.01:
-		breadcrumb_panel.position.y = breadcrumb_panel.offset_top + slide_px
-	if toggles_panel != null and absf(slide_px) > 0.01:
-		toggles_panel.position.y = toggles_panel.offset_top + slide_px
+	_position_top_bar_ctrl(breadcrumb_panel, _base_bar_top + slide_px)
+	_position_top_bar_ctrl(toggles_panel, _base_bar_top + slide_px)
 
 
 func _apply_chrome_alpha(a: float) -> void:
@@ -599,6 +610,8 @@ func open_system(st: StrategicStateType, sys_id: String, p_selected_fleet_id: St
 		cam_zoom = fit_z
 		target_cam_zoom = fit_z
 	_apply_chrome_alpha(_entry_fade)
+	_position_top_bar_ctrl(breadcrumb_panel, _base_bar_top)
+	_position_top_bar_ctrl(toggles_panel, _base_bar_top)
 	refresh_from_state()
 	visible = true
 	queue_redraw()
@@ -719,6 +732,8 @@ func close_system() -> void:
 	_exiting_to_galaxy = false
 	_entry_fade = 1.0
 	_apply_chrome_alpha(1.0)
+	_position_top_bar_ctrl(breadcrumb_panel, _base_bar_top)
+	_position_top_bar_ctrl(toggles_panel, _base_bar_top)
 
 
 func refresh_from_state() -> void:
