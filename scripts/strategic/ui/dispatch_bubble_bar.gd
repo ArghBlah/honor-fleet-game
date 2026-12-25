@@ -870,7 +870,7 @@ func _show_hover_tip(btn: Button, cat: String, date_s: String, body_txt: String)
 	_hover_tip_lbl.text = "[color=#%s][b]%s[/b][/color]%s\n%s\n[color=#7f96ac]Left-click: Inspect  ·  Right-click: Dismiss[/color]" % [
 		hdr_hex, _category_title(cat), d_part, body_txt]
 	_hover_tip_card.size = Vector2(310.0, 0.0)
-	var vp_w := get_viewport_rect().size.x
+	var vp_w: float = get_viewport_rect().size.x if is_inside_tree() else 1920.0
 	var gpos := btn.global_position
 	var tip_x := clampf(gpos.x, 8.0, maxf(8.0, vp_w - 324.0))
 	var tip_y := gpos.y + btn.size.y + 6.0

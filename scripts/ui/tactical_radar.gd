@@ -100,8 +100,8 @@ func _draw() -> void:
 		if bool(t.get("station", false)):
 			draw_rect(Rect2(tp - Vector2(2.5, 2.5), Vector2(5.0, 5.0)), Color(0.55, 0.82, 0.90, 0.75), false, 1.0)
 		else:
-			var tr: float = clampf(float(t.get("r", 8.0)) / _world_radius * rad, 1.5, 5.5)
-			draw_circle(tp, tr, Color(0.45, 0.52, 0.56, 0.45))
+			var t_rad: float = clampf(float(t.get("r", 8.0)) / _world_radius * rad, 1.5, 5.5)
+			draw_circle(tp, t_rad, Color(0.45, 0.52, 0.56, 0.45))
 
 	# Camera viewport box (clamped inside radar circle)
 	if _view_rect_w.size.x > 0.0 and _view_rect_w.size.y > 0.0:

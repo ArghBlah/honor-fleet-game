@@ -46,9 +46,9 @@ func update_fleet(entries: Array, vel_label: String) -> void:
 
 func _get_tooltip(at_position: Vector2) -> String:
 	for tr_v in _tile_rects:
-		var tr: Dictionary = tr_v
-		if (tr["rect"] as Rect2).has_point(at_position):
-			return str(tr["tip"])
+		var tile_rec: Dictionary = tr_v
+		if (tile_rec["rect"] as Rect2).has_point(at_position):
+			return str(tile_rec["tip"])
 	return ""
 
 
@@ -57,9 +57,9 @@ func _gui_input(event: InputEvent) -> void:
 		var mm: InputEventMouseMotion = event
 		var new_hov := ""
 		for tr_v in _tile_rects:
-			var tr: Dictionary = tr_v
-			if (tr["rect"] as Rect2).has_point(mm.position):
-				new_hov = str(tr["id"])
+			var tile_rec: Dictionary = tr_v
+			if (tile_rec["rect"] as Rect2).has_point(mm.position):
+				new_hov = str(tile_rec["id"])
 				break
 		if new_hov != _hover_id:
 			_hover_id = new_hov
@@ -68,9 +68,9 @@ func _gui_input(event: InputEvent) -> void:
 		var mb: InputEventMouseButton = event
 		if mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT:
 			for tr_v in _tile_rects:
-				var tr: Dictionary = tr_v
-				if (tr["rect"] as Rect2).has_point(mb.position):
-					var sid: String = str(tr["id"])
+				var tile_rec: Dictionary = tr_v
+				if (tile_rec["rect"] as Rect2).has_point(mb.position):
+					var sid: String = str(tile_rec["id"])
 					if mb.double_click:
 						ship_double_clicked.emit(sid)
 					else:

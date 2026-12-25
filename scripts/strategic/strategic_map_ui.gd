@@ -6960,7 +6960,9 @@ func _draw_telemetry_leader_bracket(sys_id: String, font: Font, font_bold: Font)
 	var attach_pt := Vector2(b_rect.end.x if flip_left else b_rect.position.x, b_rect.position.y + box_h * 0.42)
 	var knee_x: float = (b_rect.end.x + 22.0) if flip_left else (b_rect.position.x - 22.0)
 	var knee_pt := Vector2(knee_x, attach_pt.y)
-	var anchor_start := sp + (knee_pt - sp).normalized() * br_r
+	var lead_v: Vector2 = knee_pt - sp
+	var lead_dir: Vector2 = lead_v.normalized() if lead_v.length_squared() > 1e-6 else (Vector2(-1.0, 0.0) if flip_left else Vector2(1.0, 0.0))
+	var anchor_start: Vector2 = sp + lead_dir * br_r
 	var l_col := Color(accent.r, accent.g, accent.b, 0.80)
 	draw_line(anchor_start, knee_pt, l_col, 1.2, true)
 	draw_line(knee_pt, attach_pt, l_col, 1.2, true)

@@ -1469,8 +1469,8 @@ func draw_terrain_and_entities(mid_world: Vector2, mid_screen: Vector2, px: floa
 					for ei in range(bv_n):
 						var pa_e: Vector2 = b_verts[ei]
 						var pb_e: Vector2 = b_verts[(ei + 1) % bv_n]
-						var mid_n: Vector2 = (pa_e + pb_e).normalized()
-						if mid_n.dot(Vector2(-0.72, -0.68)) > 0.25:
+						var mid_raw: Vector2 = pa_e + pb_e
+						if mid_raw.length_squared() > 1e-6 and mid_raw.normalized().dot(Vector2(-0.72, -0.68)) > 0.25:
 							g.draw_line(_scratch_poly[ei], _scratch_poly[(ei + 1) % bv_n], Color(0.76, 0.74, 0.70, 0.62), 1.35, true)
 				var mql_p := ScenarioDataType.terrain_mql_penalty("asteroid", dens)
 				var a_lbl: String = "%s (%s · +%d MQL)" % [str(t_item["name"]).to_upper(), dens.capitalize(), mql_p]

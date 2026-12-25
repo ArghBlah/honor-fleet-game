@@ -1851,7 +1851,7 @@ func _reload_skirmish_scenarios() -> void:
 func _sync_skirmish_page_density() -> void:
 	if _skirmish_paged_list == null:
 		return
-	var vh: float = get_viewport_rect().size.y
+	var vh: float = get_viewport_rect().size.y if is_inside_tree() else size.y
 	if vh <= 0.0:
 		vh = size.y
 	var want_per: int = 8 if (vh > 0.0 and vh <= 780.0) else (10 if (vh > 0.0 and vh <= 920.0) else 14)

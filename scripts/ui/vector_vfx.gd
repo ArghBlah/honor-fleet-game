@@ -425,7 +425,8 @@ func record_hull_breach(ship: Dictionary, side: String, hull_damage: int, hits: 
 		# Spawn immediate close-zoom venting frost, GPU turbulent impact puff, hot core flash & flying armor shards!
 		var ship_pos := Vector2(ship.get("pos", Vector2.ZERO))
 		var ship_vel := Vector2(ship.get("vel", Vector2.ZERO))
-		var out_dir := lpos.rotated(float(ship.get("facing", 0.0))).normalized()
+		var out_raw: Vector2 = lpos.rotated(float(ship.get("facing", 0.0)))
+		var out_dir: Vector2 = out_raw.normalized() if out_raw.length_squared() > 1e-6 else Vector2.from_angle(float(ship.get("facing", 0.0)))
 		var impact_w := ship_pos + out_dir * 0.45
 		if breakup_vfx != null:
 			var imp_scale: float = clampf(0.48 + float(hull_damage) * 0.020, 0.48, 1.55)

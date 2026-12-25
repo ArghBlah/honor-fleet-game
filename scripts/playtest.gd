@@ -235,7 +235,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "326"
+const BUILD_LABEL := "327"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -1002,7 +1002,7 @@ func _fit_window_to_screen() -> void:
 # Build 82: every checkbox gets a white outlined box (the default dark one was hard to see).
 func _checkbox_icon(checked: bool, alpha: float) -> ImageTexture:
 	var n := 18
-	var img := Image.create(n, n, false, Image.FORMAT_RGBA8)
+	var img := Image.create_empty(n, n, false, Image.FORMAT_RGBA8)
 	img.fill(Color(0, 0, 0, 0))
 	var edge := Color(1, 1, 1, alpha)
 	var fill := Color(0.45, 0.85, 1.0, alpha)

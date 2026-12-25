@@ -247,7 +247,7 @@ func _process(_delta: float) -> void:
 # Applies a size and keeps the frame on screen (its title bar at least).
 func _fit(want: Vector2) -> void:
 	var th := _title_h()
-	var view := get_viewport_rect().size
+	var view: Vector2 = get_viewport_rect().size if is_inside_tree() else Vector2(1920.0, 1080.0)
 	want.x = minf(maxf(want.x, MIN_SIZE.x), view.x)
 	if not minimized:
 		want.y = minf(maxf(want.y, maxf(MIN_SIZE.y, th + 24.0)), view.y)

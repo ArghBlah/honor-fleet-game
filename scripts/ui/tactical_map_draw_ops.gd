@@ -848,13 +848,13 @@ func draw_map() -> void:
 	var aim: Dictionary = g._target_of(active) if not active.is_empty() else {}
 	if not aim.is_empty() and bool(g._detected_ship(aim)) and bool(g._is_hostile(aim)):
 		var tc: Vector2 = Vector2(screen[str(aim["id"])])
-		var tr: float = maxf(18.0, float(g._ship_screen_half_length(aim, px)) + 8.0)
-		var t_arm: float = clampf(tr * 0.38, 6.0, 14.0)
+		var tgt_r: float = maxf(18.0, float(g._ship_screen_half_length(aim, px)) + 8.0)
+		var t_arm: float = clampf(tgt_r * 0.38, 6.0, 14.0)
 		var t_col := Color(1.0, 0.34, 0.28, 0.92)
 		var t_glow := Color(1.0, 0.30, 0.24, 0.26)
 		for sx in [-1.0, 1.0]:
 			for sy in [-1.0, 1.0]:
-				var corner := tc + Vector2(sx * tr, sy * tr)
+				var corner := tc + Vector2(sx * tgt_r, sy * tgt_r)
 				var h_end := corner - Vector2(sx * t_arm, 0.0)
 				var v_end := corner - Vector2(0.0, sy * t_arm)
 				g.draw_line(corner, h_end, t_glow, 4.2, true)
@@ -870,7 +870,7 @@ func draw_map() -> void:
 			aim_tag = "AIM: WPN"
 		if aim_tag != "":
 			var at_w: float = font.get_string_size(aim_tag, HORIZONTAL_ALIGNMENT_LEFT, -1, 9).x + 10.0
-			var at_r := Rect2(tc.x + tr + 4.0, tc.y - tr - 2.0, at_w, 14.0)
+			var at_r := Rect2(tc.x + tgt_r + 4.0, tc.y - tgt_r - 2.0, at_w, 14.0)
 			g.draw_rect(at_r, Color(0.14, 0.05, 0.04, 0.90), true)
 			g.draw_rect(at_r, t_col, false, 1.0)
 			g.draw_string(font, Vector2(at_r.position.x + 5.0, at_r.end.y - 3.5), aim_tag, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(1.0, 0.82, 0.56, 0.98))

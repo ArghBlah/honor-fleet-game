@@ -426,15 +426,15 @@ static func can_invite_grand_alliance(state, target_fid: String) -> Dictionary:
 	if is_in_grand_alliance(state, target_fid):
 		return {"ok": false, "msg": "Already a member of the Grand Alliance."}
 	var dk: String = str(state.diplo_key(pf, target_fid))
-	var tr: String = str(state.treaties.get(dk, str(state.diplomacy.get(dk, "peace"))))
-	if tr == "war" or str(state.diplomacy.get(dk, "peace")) == "war":
+	var treaty_s: String = str(state.treaties.get(dk, str(state.diplomacy.get(dk, "peace"))))
+	if treaty_s == "war" or str(state.diplomacy.get(dk, "peace")) == "war":
 		return {"ok": false, "msg": "Cannot invite an empire you are currently at war with."}
 	var cur_yr: int = int(state.start_year) + int(floorf(float(state.day_float) / float(state.DAYS_PER_YEAR)))
 	var p: float = float(sc.get("ofs_pressure", 0.0))
 	if p < 25.0 and cur_yr < 1919:
 		return {"ok": false, "msg": "Requires OFS Tension >= 25% (Tier 1 Sanctions) or year >= 1919 PD."}
 	var rel: int = int(state.relations.get(dk, 0))
-	var min_rel: int = 15 if (tr == "trade" or tr == "nap") else 25
+	var min_rel: int = 15 if (treaty_s == "trade" or treaty_s == "nap") else 25
 	if rel < min_rel:
 		return {"ok": false, "msg": "Need Relations >= %+d with %s (currently %+d)." % [min_rel, str((state.FACTION_DEFS[target_fid] as Dictionary)["short"]), rel]}
 	return {"ok": true, "msg": "Eligible to sign the Grand Alliance Coalition Compact (+6% joint BuRes R&D, shared Sensor Net, -0.8%/mo OFS drift)."}
@@ -582,7 +582,7 @@ static func _evaluate_ai_kowtow_stances(state, sc: Dictionary) -> void:
 
 
 static func _spawn_sln_invasion_fleet(state, sc: Dictionary) -> void:
-	var rim_prefs: Array = ["talbott", "lynx", "silesia", "sidemore", "hancock", "marsh"]
+	var rim_prefs: Array = ["talbott", "lynx", "silesia", "sidmore", "hancock", "marsh"]
 	var entry_sys: String = ""
 	for sid_v in rim_prefs:
 		var sid: String = str(sid_v)

@@ -43,9 +43,50 @@ func load_from_disk() -> void:
 			var parsed = JSON.parse_string(file.get_as_text())
 			file.close()
 			if typeof(parsed) == TYPE_DICTIONARY:
-				data = parsed
+				data = _sanitize_data(parsed as Dictionary)
 	if data.is_empty():
 		data = {"battles": 0, "requisition": 0, "ships": {}}
+
+
+static func _sanitize_data(raw: Dictionary) -> Dictionary:
+	var clean_ships: Dictionary = {}
+	var raw_ships = raw.get("ships", {})
+	if typeof(raw_ships) == TYPE_DICTIONARY:
+		var rsd: Dictionary = raw_ships as Dictionary
+		for sk_v in rsd.keys():
+			var sv = rsd[sk_v]
+			if typeof(sv) != TYPE_DICTIONARY:
+				continue
+			var sd: Dictionary = sv as Dictionary
+			var clean_offs: Dictionary = {}
+			var raw_offs = sd.get("officers", {})
+			if typeof(raw_offs) == TYPE_DICTIONARY:
+				var rod: Dictionary = raw_offs as Dictionary
+				for rk_v in rod.keys():
+					var rv = rod[rk_v]
+					if typeof(rv) != TYPE_DICTIONARY:
+						continue
+					var od: Dictionary = (rv as Dictionary).duplicate(true)
+					var g_str: String = str(od.get("grade", "AVG"))
+					od["grade"] = g_str if GRADE_ORDER.has(g_str) else "AVG"
+					od["xp"] = maxi(0, int(od.get("xp", 0)))
+					od["battles"] = clampi(int(od.get("battles", 0)), 0, 100000)
+					od["traits"] = (od.get("traits", []) as Array).duplicate(true) if typeof(od.get("traits", [])) == TYPE_ARRAY else []
+					clean_offs[str(rk_v)] = od
+			var clean_dry: Dictionary = (sd.get("drydock", {}) as Dictionary).duplicate(true) if typeof(sd.get("drydock", {})) == TYPE_DICTIONARY else {}
+			var clean_traits: Array = (sd.get("traits", []) as Array).duplicate(true) if typeof(sd.get("traits", [])) == TYPE_ARRAY else []
+			clean_ships[str(sk_v)] = {
+				"officers": clean_offs,
+				"xp": clampi(int(sd.get("xp", 0)), 0, 1000000),
+				"battles": clampi(int(sd.get("battles", 0)), 0, 100000),
+				"drydock": clean_dry,
+				"traits": clean_traits,
+			}
+	return {
+		"battles": clampi(int(raw.get("battles", 0)), 0, 100000),
+		"requisition": clampi(int(raw.get("requisition", 0)), 0, 999999),
+		"ships": clean_ships,
+	}
 
 
 func save() -> bool:

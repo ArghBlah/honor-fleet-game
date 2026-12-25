@@ -913,10 +913,10 @@ func _paint_ring_horizon_vista_img(seed_val: int, spec: Dictionary) -> Image:
 			var ring_front: bool = ry > -p_rad * 0.16
 			var ring_col := Color(0.0, 0.0, 0.0, 0.0)
 			if r_ellip >= ring_in and r_ellip <= ring_out:
-				var tr: float = (r_ellip - ring_in) / maxf(1.0, ring_out - ring_in)
-				var b_wave: float = 0.48 + 0.28 * sin(tr * 46.0) + 0.16 * cos(tr * 112.0) + 0.08 * sin(tr * 210.0)
-				var cassini: float = 0.12 if (tr > 0.52 and tr < 0.60) else (0.35 if (tr > 0.24 and tr < 0.27) else 1.0)
-				var edge_f: float = sin(clampf(tr, 0.0, 1.0) * PI)
+				var ring_t: float = (r_ellip - ring_in) / maxf(1.0, ring_out - ring_in)
+				var b_wave: float = 0.48 + 0.28 * sin(ring_t * 46.0) + 0.16 * cos(ring_t * 112.0) + 0.08 * sin(ring_t * 210.0)
+				var cassini: float = 0.12 if (ring_t > 0.52 and ring_t < 0.60) else (0.35 if (ring_t > 0.24 and ring_t < 0.27) else 1.0)
+				var edge_f: float = sin(clampf(ring_t, 0.0, 1.0) * PI)
 				var grain: float = 0.85 + 0.30 * _hash_2d(x, y, seed_val + 77)
 				var ra: float = clampf(b_wave * cassini * edge_f * grain * 0.44, 0.0, 0.56)
 				if ra > 0.012:

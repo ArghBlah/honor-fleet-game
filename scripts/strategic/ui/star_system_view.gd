@@ -988,11 +988,11 @@ func _update_visual_fleet_kinematics(delta: float) -> void:
 		vf["pos"] = cur_p
 		vf["dir"] = cur_d
 		vf["speed"] = lerpf(float(vf["speed"]), spd_f, clampf(delta * 6.0, 0.0, 1.0))
-		var tr: Array = vf["trail"] as Array
-		if tr.is_empty() or Vector2(tr[tr.size() - 1]).distance_to(cur_p) >= 3.2:
-			tr.append(cur_p)
-			while tr.size() > 14:
-				tr.pop_front()
+		var trail_pts: Array = vf["trail"] as Array
+		if trail_pts.is_empty() or Vector2(trail_pts[trail_pts.size() - 1]).distance_to(cur_p) >= 3.2:
+			trail_pts.append(cur_p)
+			while trail_pts.size() > 14:
+				trail_pts.pop_front()
 	for old_id in _vis_fleets.keys().duplicate():
 		if not active_ids.has(old_id):
 			_vis_fleets.erase(old_id)
@@ -1866,7 +1866,8 @@ func _draw() -> void:
 					var tf_k: float = clampf(float(tk) / maxf(0.1, eta_d), 0.08, 0.94)
 					var uk: float = 1.0 - tf_k
 					var tk_p: Vector2 = uk * uk * fp + 2.0 * uk * tf_k * ctrl_scr + tf_k * tf_k * tp_scr
-					var tang_k: Vector2 = (2.0 * uk * (ctrl_scr - fp) + 2.0 * tf_k * (tp_scr - ctrl_scr)).normalized()
+					var tang_raw: Vector2 = 2.0 * uk * (ctrl_scr - fp) + 2.0 * tf_k * (tp_scr - ctrl_scr)
+					var tang_k: Vector2 = tang_raw.normalized() if tang_raw.length_squared() > 1e-6 else Vector2.RIGHT
 					var perp_k: Vector2 = tang_k.orthogonal()
 					draw_line(tk_p - perp_k * 4.0, tk_p + perp_k * 4.0, ocol, 1.2, true)
 				if is_sel or is_hov:

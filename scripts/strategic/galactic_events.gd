@@ -25,13 +25,13 @@ const ARC_DEFS := [
 		"arc_id": "torch_liberation",
 		"title": "The Torch Slave-World Uprising",
 		"short_title": "Torch Uprising",
-		"preferred_systems": ["torch", "erewhon", "silesia", "sidemore"],
+		"preferred_systems": ["torch", "erewhon", "silesia", "sidmore"],
 	},
 	{
 		"arc_id": "refugee_crisis",
 		"title": "Frontier Refugee Armada",
 		"short_title": "Refugee Armada",
-		"preferred_systems": ["trevors_star", "basilisk", "marsh_drift", "hancock"],
+		"preferred_systems": ["trevors_star", "basilisk", "marsh", "hancock"],
 	},
 	{
 		"arc_id": "solarian_intervention",
@@ -55,7 +55,7 @@ const ARC_DEFS := [
 		"arc_id": "silesian_secession_flashpoint",
 		"title": "Silesian Frontier Secession Flashpoint",
 		"short_title": "Silesian Secession",
-		"preferred_systems": ["silesia", "sidemore", "erewhon", "basilisk"],
+		"preferred_systems": ["silesia", "sidmore", "erewhon", "basilisk"],
 	},
 	{
 		"arc_id": "ghost_rider_breakthrough",
@@ -606,8 +606,8 @@ static func _adjust_neutral_relations(state, pf: String, delta: int) -> void:
 		var os: String = str(other_v)
 		if os == pf or os == "pirates":
 			continue
-		var tr: String = DiplomacySystemType.get_treaty(state, pf, os)
-		if tr != "war":
+		var treaty_s: String = DiplomacySystemType.get_treaty(state, pf, os)
+		if treaty_s != "war":
 			DiplomacySystemType.adjust_relation(state, pf, os, delta)
 
 

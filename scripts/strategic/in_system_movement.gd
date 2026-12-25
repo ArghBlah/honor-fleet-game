@@ -704,55 +704,62 @@ static func serialize_fleet_in_system(flt: Dictionary) -> void:
 		flt["_return_dock"] = rd
 
 
+static func _safe_vec2(raw, fallback: Vector2) -> Vector2:
+	if typeof(raw) == TYPE_DICTIONARY:
+		var vd: Dictionary = raw as Dictionary
+		var vx: float = float(vd.get("x", fallback.x))
+		var vy: float = float(vd.get("y", fallback.y))
+		if is_finite(vx) and is_finite(vy):
+			return Vector2(vx, vy)
+		return fallback
+	elif typeof(raw) == TYPE_VECTOR2:
+		var v: Vector2 = raw
+		if is_finite(v.x) and is_finite(v.y):
+			return v
+		return fallback
+	return fallback
+
+
 static func deserialize_fleet_in_system(flt: Dictionary) -> void:
 	var sp_raw = flt.get("sys_pos", null)
-	if typeof(sp_raw) == TYPE_DICTIONARY:
-		var spd: Dictionary = sp_raw
-		flt["sys_pos"] = Vector2(float(spd.get("x", 0.0)), float(spd.get("y", 0.0)))
-	elif typeof(sp_raw) != TYPE_VECTOR2:
+	if typeof(sp_raw) == TYPE_DICTIONARY or typeof(sp_raw) == TYPE_VECTOR2:
+		flt["sys_pos"] = _safe_vec2(sp_raw, Vector2.ZERO)
+	else:
 		flt.erase("sys_pos")
 	var dp_raw = flt.get("depart_sys_pos", null)
-	if typeof(dp_raw) == TYPE_DICTIONARY:
-		var dpd: Dictionary = dp_raw
-		flt["depart_sys_pos"] = Vector2(float(dpd.get("x", 0.0)), float(dpd.get("y", 0.0)))
-	elif typeof(dp_raw) != TYPE_VECTOR2:
+	if typeof(dp_raw) == TYPE_DICTIONARY or typeof(dp_raw) == TYPE_VECTOR2:
+		flt["depart_sys_pos"] = _safe_vec2(dp_raw, Vector2.ZERO)
+	else:
 		flt.erase("depart_sys_pos")
-	flt["hyper_cooldown_days"] = clampf(float(flt.get("hyper_cooldown_days", 0.0)), 0.0, 15.0)
-	flt["hyper_spool_days"] = clampf(float(flt.get("hyper_spool_days", 0.0)), 0.0, 5.0)
+	var hc_raw: float = float(flt.get("hyper_cooldown_days", 0.0))
+	flt["hyper_cooldown_days"] = clampf(hc_raw, 0.0, 15.0) if is_finite(hc_raw) else 0.0
+	var hs_raw: float = float(flt.get("hyper_spool_days", 0.0))
+	flt["hyper_spool_days"] = clampf(hs_raw, 0.0, 5.0) if is_finite(hs_raw) else 0.0
 	flt["hold_station"] = bool(flt.get("hold_station", false))
-	var sv_raw = flt.get("sys_vel_dir", null)
-	if typeof(sv_raw) == TYPE_DICTIONARY:
-		var svd: Dictionary = sv_raw
-		flt["sys_vel_dir"] = Vector2(float(svd.get("x", 0.0)), float(svd.get("y", -1.0)))
-	elif typeof(sv_raw) != TYPE_VECTOR2:
-		flt["sys_vel_dir"] = Vector2.UP
-	flt["sys_speed"] = clampf(float(flt.get("sys_speed", 0.0)), 0.0, 1.0)
-	flt["loiter_angle"] = float(flt.get("loiter_angle", 0.0))
+	var sv_vec: Vector2 = _safe_vec2(flt.get("sys_vel_dir", null), Vector2.UP)
+	flt["sys_vel_dir"] = sv_vec.normalized() if sv_vec.length_squared() > 1e-6 else Vector2.UP
+	var ss_raw: float = float(flt.get("sys_speed", 0.0))
+	flt["sys_speed"] = clampf(ss_raw, 0.0, 1.0) if is_finite(ss_raw) else 0.0
+	var la_f: float = float(flt.get("loiter_angle", 0.0))
+	flt["loiter_angle"] = wrapf(la_f, -PI, PI) if is_finite(la_f) else 0.0
 	var la_raw = flt.get("loiter_anchor", null)
-	if typeof(la_raw) == TYPE_DICTIONARY:
-		var lad: Dictionary = la_raw
-		flt["loiter_anchor"] = Vector2(float(lad.get("x", 0.0)), float(lad.get("y", 0.0)))
-	elif typeof(la_raw) != TYPE_VECTOR2:
+	if typeof(la_raw) == TYPE_DICTIONARY or typeof(la_raw) == TYPE_VECTOR2:
+		flt["loiter_anchor"] = _safe_vec2(la_raw, Vector2.ZERO)
+	else:
 		flt.erase("loiter_anchor")
 	var ord_raw = flt.get("sys_order", {})
 	if typeof(ord_raw) == TYPE_DICTIONARY:
 		var ord: Dictionary = (ord_raw as Dictionary).duplicate(true)
 		var tp_raw = ord.get("target_pos", null)
-		if typeof(tp_raw) == TYPE_DICTIONARY:
-			var tpd: Dictionary = tp_raw
-			ord["target_pos"] = Vector2(float(tpd.get("x", 0.0)), float(tpd.get("y", 0.0)))
+		if typeof(tp_raw) == TYPE_DICTIONARY or typeof(tp_raw) == TYPE_VECTOR2:
+			ord["target_pos"] = _safe_vec2(tp_raw, Vector2.ZERO)
 		flt["sys_order"] = ord
 	else:
 		flt["sys_order"] = {}
 	var rd_raw = flt.get("_return_dock", null)
 	if typeof(rd_raw) == TYPE_DICTIONARY:
 		var rd: Dictionary = (rd_raw as Dictionary).duplicate(true)
-		var rp_raw = rd.get("pos", null)
-		if typeof(rp_raw) == TYPE_DICTIONARY:
-			var rpd: Dictionary = rp_raw
-			rd["pos"] = Vector2(float(rpd.get("x", 0.0)), float(rpd.get("y", 0.0)))
-		elif typeof(rp_raw) != TYPE_VECTOR2:
-			rd["pos"] = Vector2.ZERO
+		rd["pos"] = _safe_vec2(rd.get("pos", null), Vector2.ZERO)
 		flt["_return_dock"] = rd
 	elif rd_raw != null:
 		flt.erase("_return_dock")
