@@ -122,22 +122,162 @@ Currently `RANDOM_FRONTIER_NAMES` in `strategic_state.gd` mixes Honorverse names
 
 ---
 
-## 5. Iconic Canon Battles -> Playable SITS Quick Scenarios
+## 5. Significant Honorverse Battles, Tactics & Gameplay Evolution
 
-The game currently has 6 tactical scenarios in `scripts/scenarios/scenario_data.gd`. Below are **10 iconic battles from the books** tailored to SITS tactical gameplay (covering small-ship duels, Q-ship ambushes, escort fights, and fleet wall-of-battle clashes):
+A chronological catalog of the **16 most significant battles** across the 16 parsed Honorverse books, detailing the exact tactics employed in each engagement and how those tactics can evolve both the **SITS tactical battle view** and the **4X strategic layer** so the player can execute them organically.
 
-| # | Scenario Name | Book Source | Forces & Tactical Setup | Signature SITS Gameplay Twist |
-| :--- | :--- | :--- | :--- | :--- |
-| 1 | **First Battle of Basilisk** | *On Basilisk Station* | `HMS Fearless` (modified CL with grav lance/energy torpedoes) vs. Havenite Q-ship `PNS Sirius` (disguised freighter). | Close-range ambush & crippled-ship knife-fight; player must close past missile range and survive heavy hull damage. |
-| 2 | **First Battle of Yeltsin** | *The Honor of the Queen* | `HMS Fearless` (CA) + `HMS Troubadour` + `HMS Apollo` + Grayson CLs vs. Masadan/Havenite BC `Thunder of God` & escorts. | Asymmetric escort defense of Grayson orbital stations against a superior battlecruiser. |
-| 3 | **Battle of Hancock Station** | *The Short Victorious War* | Rear Admiral Mark Sarnow's RMN battlecruisers (`HMS Nike`, etc.) vs. Havenite raid force. | High-speed battlecruiser maneuver warfare and sensor-feint ambush around a forward logistics station. |
-| 4 | **Fourth Battle of Yeltsin** | *Flag in Exile* | Honor Harrington's Grayson/RMN wall + Q-ships/LACs vs. massive Havenite SD/DN assault wave. | Classic Wall-of-Battle slugfest with defensive orbital forts and long-range missile attrition. |
-| 5 | **The Silesian Q-Ship Trap** | *Honor Among Enemies* | `HMAMC Wayfarer` (Q-ship with hidden LACs) vs. Andre Warnecke's pirate cruiser pack. | Merchant-transponder deception! Stay disguised until point-blank, then drop the façade and unleash hidden broadsides/LACs. |
-| 6 | **Breakout from Cerberus** | *Echoes of Honor* | Captured Havenite battlecruiser/auxiliary (`PNS Tepes` / `Manticore` escapees) vs. StateSec orbital picket. | Fighting withdrawal from a prison system with limited magazines and damaged impellers. |
-| 7 | **Battle of Sidemore** | *War of Honor* | RMN/Grayson detached squadron holding Sidemore Station against surprise Havenite Operation Thunderbolt strike. | Desperate outnumbered delaying action to protect civilian/station evacuation. |
-| 8 | **Battle of Monica** | *Shadow of Saganami* | Captain Aivars Terekhov's `HMS Hexapuma` + light cruiser/DD squadron vs. Monican battlecruiser force (ex-SLN hulls). | Outgunned light-cruiser squadron using superior fire control, EW, and precision broadside focus to kill heavier BCs. |
-| 9 | **Battle of Spindle** | *Mission of Honor* / *Shadow* | RMN/Grayson modern pod-layer / MDM force vs. SLN Admiral Crandall's arrogant wall of legacy battlecruisers. | Extreme-range multi-drive missile (MDM) & Ghost Rider recon showcase against an enemy flying into a trap. |
-| 10 | **First Battle of Manticore** | *At All Costs* | Massive RMN/Grayson Home Fleet vs. Havenite Eighth/Second Fleet dual-pronged strike on Manticore. | Grand climax Wall-of-Battle scenario with podnoughts, CLACs, and multi-squadron coordination. |
+### 5.1 Chronological Battle & Tactics Breakdown
+
+#### 1. First Battle of Basilisk (*On Basilisk Station*, 1900 PD)
+- **Forces:** `HMS Fearless` (CL-56, modified with experimental grav lance & energy torpedoes, CDR Honor Harrington) vs. Havenite Q-ship `PNS Sirius` (disguised heavy freighter).
+- **Tactics Employed:**
+  - **Closing Through a Superior Missile Envelope:** Stripped of standard missile broadsides, *Fearless* could not trade salvos at range. Honor used **surprise, planet/horizon masking, and full-burn vector closure** to reach short-range energy/grav-lance distance.
+  - **Grav Lance + Energy Torpedo One-Two Punch:** Used the grav lance to **collapse the enemy's sidewall**, immediately followed by energy torpedoes into the unshielded hull.
+  - **Deliberate Wedge/Hull Damage Management:** Accepted punishing incoming fire across non-vital sections while keeping the forward throat and key drives alive long enough to close to knife-fighting range.
+- **Game Evolution Hook:** **SITS:** Specialty close-range brawler doctrine (grav-lance sidewall-breaker + high-yield short-range follow-up) and planetary/horizon line-of-sight masking.
+
+#### 2. First Battle of Yeltsin (*The Honor of the Queen*, 1903 PD)
+- **Forces:** `HMS Fearless` (CA-286), `HMS Troubadour`, `HMS Apollo`, `HMS Maddox` + Grayson CLs vs. Masadan/Havenite BC `Thunder of God` and cruiser escorts.
+- **Tactics Employed:**
+  - **Sacrificial Destroyer/Cruiser Screen:** Lighter ships aggressively interposed themselves between the enemy battlecruiser and Grayson's vulnerable orbital stations.
+  - **Wedge Interposition (Shielding Allies):** Positioning an intact impeller wedge directly between an enemy salvo and a crippled friendly ship/station to absorb/deflect fire.
+  - **Rolling Ship to Present Fresh Broadside & Sidewall:** Deliberately rotating a damaged hull 180° to bring the undamaged port/starboard sidewall and intact weapons batteries to bear.
+- **Game Evolution Hook:** **SITS:** Explicit **"Roll Ship / Swap Broadside"** maneuver and **"Interpose Wedge"** escort order for screening stations or crippled flagships.
+
+#### 3. Second Battle of Yeltsin & Raid on Blackbird Base (*The Honor of the Queen*, 1903 PD)
+- **Forces:** `HMS Fearless` (CA-286, Honor Harrington) vs. Masadan/PN secret shipyard at Blackbird & `Thunder of God` / `PNS Saladin`.
+- **Tactics Employed:**
+  - **Ballistic / Silent Drift Approach:** Dropping the impeller wedge early and coasting in on pure inertia ("going ballistic") to eliminate the massive gravitic wedge signature and achieve total tactical surprise.
+  - **Surprise Infrastructure Strike:** Crippling a hidden orbital refit base before docked warships could spin up wedges or scramble defenses.
+  - **Multi-Vector Pursuit Trap:** Luring pursuing enemy squadrons onto predictable high-G vectors into a prepared kill-box.
+- **Game Evolution Hook:** **SITS:** **"Go Ballistic / Silent Drift"** toggle (zero thrust, near-zero gravitic signature, delayed wedge spin-up on reveal). **4X:** Covert strike raids on hidden pirate/enemy frontier bases before garrison fleets can undock.
+
+#### 4. Battle of Hancock Station & Operation Icarus (*The Short Victorious War*, 1905 PD)
+- **Forces:** RADM Mark Sarnow's RMN Battlecruiser Squadron (`HMS Nike`, etc.) vs. Havenite `Operation Icarus` multi-axis raid (Parnell / Theisman).
+- **Tactics Employed:**
+  - **4X Multi-Axis Strategic Feint:** Haven struck simultaneously along two axes (Yeltsin and Hancock) to force Manticore to split its reserves and mask the true main effort.
+  - **Decoy Signature & Hyper-Limit Ambush:** Sarnow baited the incoming Havenite force by spoofing a weaker/damaged defending footprint while hiding his heavy battlecruisers in system clutter/flanking vectors.
+  - **Battlecruiser Speed-Envelope Kiting & Crossing the T:** Using superior RMN acceleration and missile range to bleed the heavier enemy force while refusing close-range energy combat.
+- **Game Evolution Hook:** **4X:** Coordinated multi-system **Synchronized Distraction / Main-Effort Operations** (extending `FleetSync`). **SITS:** **Electronic Decoy / False Footprint** deployment to bait AI fleets onto bad approach vectors.
+
+#### 5. Third & Fourth Battles of Yeltsin (*Flag in Exile*, 1907 PD)
+- **Forces:** White Haven's RMN Wall (Third Yeltsin); Honor Harrington's Grayson Space Navy Wall + orbital forts vs. massive Havenite SD/DN assault wave (Fourth Yeltsin).
+- **Tactics Employed:**
+  - **Towed Missile Pod Flushing (Early Pod Doctrine):** Superdreadnoughts towed external missile pods astern and flushed them simultaneously—unleashing **3,200+ missiles in a single opening salvo** across 5.5 million km before the enemy could respond.
+  - **Rolling the Wall / Belly-Up Wedge Shielding:** Crippled superdreadnoughts pulled out of the line and **rolled belly-up to interpose their impenetrable impeller wedge** against incoming Manticoran fire, shielding damaged sisters behind them.
+  - **High-G Compensator Maneuver Edge:** Grayson's superior inertial compensators allowed tighter turns and faster vector shifts in the wall of battle.
+  - **Orbital Fort Kill-Zone Integration:** Anchoring the defending wall to stationary orbital fortresses to multiply cooperative point-defense overlap and salvo density.
+- **Game Evolution Hook:** **SITS:** **Towed / Deployable Missile Pod** release button for opening alpha-salvos; **Wall-of-Battle Rotation** (damaged ships drop back and roll wedge-up to screen the line); **Orbital Fort PD-Link** synergy.
+
+#### 6. The Silesian Q-Ship Operations (*Honor Among Enemies*, 1908–1909 PD)
+- **Forces:** `HMAMC Wayfarer` (armed merchant cruiser / Q-ship with hidden LAC bay, Honor Harrington) vs. Andre Warnecke's pirate cruiser pack & Havenite commerce raiders (`PNS Vaubon`).
+- **Tactics Employed:**
+  - **Merchant Transponder Deception:** Masquerading as a slow, vulnerable freighter to draw raiders inside point-blank range where they could not escape.
+  - **Concealed Broadside Reveal & Hidden LAC Swarm:** Dropping disguise panels simultaneously to deliver a devastating point-blank alpha strike while launching concealed Light Attack Craft (LACs) from cargo bays.
+  - **Sacrificial Escape-Pod / Drone Decoys:** Launching high-G unarmed courier/decoy drones to confuse raider sensors and draw off pursuit.
+- **Game Evolution Hook:** **SITS:** **Drop Disguise / Surprise Reveal** stance for Q-ships (bonus Turn-1 accuracy & enemy wedge-reaction delay) + hidden internal LAC launch. **4X:** Already partially supported by Q-Ship transponder toggle—can add Silesian **Anti-Piracy Bait Contracts**.
+
+#### 7. Battle of Adler (*In Enemy Hands*, 1911 PD)
+- **Forces:** Honor Harrington's escort squadron (`HMS Prince Adrian` + escorts + merchant convoy) vs. RADM Lester Tourville's superior Havenite battlecruiser/cruiser ambush force.
+- **Tactics Employed:**
+  - **Hyper-Translation Ambush (Tourville):** Dropping out of hyperspace at calculated close vectors to trap a convoy before it could reach the hyper-limit.
+  - **Convoy Scatter & Sacrificial Rearguard:** Ordering merchantmen to scatter on divergent max-accel hyper-limit vectors while the escort flagship turned back to pin the raiders and buy time.
+  - **Honorary Surrender to Preserve Crew:** Striking colors once the strategic objective (convoy escape) was achieved and further resistance meant needless slaughter.
+- **Game Evolution Hook:** **SITS:** **Convoy Scatter** tactical order (merchants auto-sprint on diverging escape vectors toward map edges) + **Fighting Withdrawal / Surrender-for-POW** option to save veteran officers for later POW exchange instead of guaranteed KIA.
+
+#### 8. Eighth Fleet CLAC Debut & Breakout from Cerberus (*Echoes of Honor*, 1912–1913 PD)
+- **Forces:** `HMS Minotaur` (CLAC) + Shrike/Ferret LAC wings vs. Havenite wallers; Honor's prison-break force hijacking `PNS Tepes` / supply freighter at Cerberus (Hades).
+- **Tactics Employed:**
+  - **Standoff Carrier (CLAC) Doctrine:** Keeping the vulnerable carrier outside enemy missile range while launching massive wings of **Shrike (graser-armed)** and **Ferret (missile-armed)** LACs.
+  - **LAC Ballistic Stealth Approach & Saturation:** LAC wings coasting dark to close range, firing massed Ferret missile barrages to saturate PD, followed by Shrike energy-range kill-passes.
+  - **Trojan-Horse IFF Spoofing (Cerberus):** Using captured enemy transponders and stolen comm codes to slip past orbital pickets before making a damaged-impeller fighting breakout.
+- **Game Evolution Hook:** **SITS:** Split LAC wing roles (**Ferret Missile-Saturation** vs. **Shrike Graser-Strike** + **Ballistic Coasting** toggle). **4X:** False-flag/stolen-IFF covert transit (already seeded in Build 204—expand with **POW Prison-Break Raid** missions).
+
+#### 9. Operation Buttercup (*Ashes of Victory*, 1914–1915 PD)
+- **Forces:** White Haven's Eighth Fleet (`SD(P)` Podnoughts + `CLAC`s + Ghost Rider recon) vs. Havenite home-sector walls (Trevor's Star, Barnett, Lovat).
+- **Tactics Employed:**
+  - **Combined-Arms Pod-Wall Blitzkrieg:** Synchronizing **Ghost Rider FTL recon drones** (seeing the enemy from light-minutes away), **SD(P) pod-walls** (launching multi-thousand-missile barrages from beyond enemy return-fire range), and **CLAC LAC screens** (mopping up crippled hulls).
+  - **4X Wormhole-Anchored Operational Tempo:** Using the Manticore Wormhole Junction to surge logistics, fresh pods, and reinforcements faster than Haven could redeploy via conventional hyperspace.
+- **Game Evolution Hook:** **4X:** **Logistics Pod-Replenishment Chains** (podnoughts burn enormous missile stocks per battle, making forward BuLog supply convoys decisive). **SITS:** **Ghost Rider Recon Drone** deployment extending sensor burn-through and missile lock range far beyond shipboard radar.
+
+#### 10. Operation Thunderbolt & Battle of Sidemore (*War of Honor*, 1919 PD)
+- **Forces:** Republic of Haven's surprise theater-wide offensive (Theisman, Giscard, Tourville) vs. Manticoran/Grayson/Andermani garrisons at Sidemore, Zanzibar, Trevor's Star, Marsh, and Grendelsbane.
+- **Tactics Employed:**
+  - **4X Theater-Wide Simultaneous Surprise Strike:** Launching synchronized hyper-jumps across half a dozen star systems so every attack lands within hours of each other, paralyzing enemy strategic reserves.
+  - **Secret Shipyard Tech Parity (Bolthole):** Concealing a hidden deep-space yard (`Bolthole`) to build modern `SD(P)`s and `CLAC`s in secret until the opening day of the war.
+  - **Bow-Wall / Stern-Wall Fighting Retreat (Sidemore):** Honor's outnumbered squadron used narrow bow/stern profiles ("presenting the throat" / bow-wall shielding) to minimize targetable cross-section while conducting a disciplined fighting withdrawal.
+- **Game Evolution Hook:** **4X:** **Multi-Target Synchronized War-Opening Strikes** + **Hidden/Uncharted Shipyard Construction**. **SITS:** **Bow-Wall / Stern-Wall Posture** (trades broadside firing arcs for dramatically reduced incoming hit probability and stronger forward/aft mitigation).
+
+#### 11. Battle of Monica (*Shadow of Saganami*, 1920 PD)
+- **Forces:** CAPT Aivars Terekhov's `HMS Hexapuma` (heavy cruiser) + `HMS Warlock`, `HMS Artemis`, `HMS Troubadour`, and destroyers vs. Monican ex-SLN battlecruisers & orbital base `Eroica`.
+- **Tactics Employed:**
+  - **Hyper-Limit Micro-Drop Assault:** Translating directly onto the enemy's orbital anchorage with zero warning, catching enemy battlecruisers with cold wedges and unready fire control.
+  - **Overwhelming Focus-Fire Alpha Strike:** Outgunned light/heavy cruisers concentrated every tube and Ghost Rider-guided salvo onto one heavier battlecruiser at a time, killing them before they could bring superior tonnage to bear.
+  - **Precision Station Neutralization:** Stripping orbital base defenses before forcing surrender.
+- **Game Evolution Hook:** **4X/SITS:** **Hyper-Limit Micro-Drop** entry vector (already partially present—can add **Cold-Wedge Turn-1 Vulnerability** on ambushed stationary garrisons) + **Squadron Focus-Fire Target Painting**.
+
+#### 12. Battle of Lovat (*At All Costs*, 1920 PD)
+- **Forces:** Honor Harrington's Eighth Fleet (`SD(P)`s + `CLAC`s) vs. Admirals Javier Giscard & Lester Tourville (Havenite `SD(P)`s + `CLAC`s).
+- **Tactics Employed:**
+  - **Peer-to-Peer Podnought Missile Storms:** Both sides firing tens of thousands of Multi-Drive Missiles (MDMs) at extreme range, turning battles into EW, countermissile (CM), and point-defense saturation duels.
+  - **Telemetry-Safe Staggered Salvos (Time-on-Target):** Careful salvo spacing so Wave 2's impeller wedges do not sever telemetry control links to Wave 1's countermissiles—versus risky compressed double-waves that trade CM control for overwhelming saturation.
+  - **Deep EW & Decoy Screening:** Flooding battlespace with sensor ghosts, jamming drones, and counter-recon LAC sweeps to blind enemy Ghost Rider platforms.
+- **Game Evolution Hook:** **SITS:** **Salvo Spacing Mode** toggle (**Staggered / Telemetry-Safe** for max CM accuracy vs. **Compressed Saturation Wave** for max PD overload at the cost of reduced CM intercept).
+
+#### 13. First Battle of Manticore / Operation Beatrice (*At All Costs*, 1921 PD)
+- **Forces:** Havenite Second & Eighth Fleets (Tourville + Giscard) vs. RMN Home Fleet, Eighth Fleet (Honor), and Grayson Allied Wall around Manticore.
+- **Tactics Employed:**
+  - **Dual-Pronged Converging Pincer:** Two massive enemy fleets arriving from opposite vectors to split the defender's wall and overwhelm point-defense arcs from two directions.
+  - **System-Defense Pod Arrays (Moriarty / Fixed Pods):** Pre-deployed stealth missile pod fields anchored throughout the home system, fired remotely to shred invading formations before they reach the inner planets.
+  - **Converging Allied Counter-Pincer:** Reinforcing fleets dropping in behind the attackers to crush them between Home Fleet and Eighth Fleet.
+  - **Point-Blank Energy Brawl After Magazine Exhaustion:** Once millions of pod missiles were expended, surviving superdreadnoughts closed to brutal graser/laser range.
+- **Game Evolution Hook:** **4X:** **Pre-Deployed System-Defense Pod Fields** (fortification upgrade alongside orbital forts & mines). **SITS:** **Multi-Vector Reinforcement Entry** (allied fleets entering from opposite map edges mid-battle) + **Dry-Magazine Energy-Range Transition**.
+
+#### 14. Battle of Spindle (*Mission of Honor*, 1921 PD)
+- **Forces:** ADM Michelle Henke's RMN/GSN pod-laying force vs. SLN ADM Sandra Crandall's legacy battlecruiser wall.
+- **Tactics Employed:**
+  - **Apollo FTL Missile-Control Standoff:** Using FTL grav-pulse relays (`Apollo`) to guide multi-drive missiles from far beyond the enemy's maximum sensor and weapon range—destroying an entire task force without taking a single hit in return.
+  - **Surgical Disabling Salvos:** Programming missile warheads to target specific subsystems (impeller rings, weapons bays) to cripple ships and force surrender rather than total annihilation.
+- **Game Evolution Hook:** **SITS:** **Apollo FTL Fire-Control** late-game tech (extends guided missile lock range across the entire tactical map when Ghost Rider drones are active) + **Target Subsystem Priority** (**Hull Kill** vs. **Disable Impellers / Force Surrender**).
+
+#### 15. Operation Oyster Bay (*Mission of Honor*, 1921 PD)
+- **Forces:** Mesan Alignment stealth strike vs. Manticoran (`HMSS Hephaestus`, `Vulcan`, `Weyland`) and Grayson orbital shipyards.
+- **Tactics Employed:**
+  - **Undetectable Stealth Infrastructure Strike:** Bypassing conventional battlefleets entirely using exotic stealth drives ("spider drive") to assassinate economic and shipyard capacity in a single surprise blow.
+- **Game Evolution Hook:** **4X:** High-stakes **ONI Counter-Intelligence & Home-System Defense** (incentivizing counter-intel investment, dispersed secondary shipyards, and orbital defense grids rather than putting 100% of yard capacity in one capital system).
+
+#### 16. Battle of Beowulf / Solarian Eleventh Fleet Crisis (*A Rising Thunder*, 1922 PD)
+- **Forces:** Grand Alliance (Manticore + Republic of Haven + Grayson) vs. SLN Eleventh Fleet (ADM Massimo Filareta).
+- **Tactics Employed:**
+  - **Wormhole Terminus Denial & Strategic Blockade:** Closing junction termini to choke enemy power projection and isolate forward fleets.
+  - **Coalition Deterrence & Precision Surrender-Forcing:** Demonstrating overwhelming standoff missile superiority with non-lethal/disabling warning salvos to compel a massive enemy fleet to strike colors intact.
+- **Game Evolution Hook:** **4X:** **Wormhole Terminus Lockout / Embargo** diplomatic & strategic action. **SITS:** **Demand Surrender** mid-battle hail when enemy morale/power ratio collapses under standoff fire, yielding intact prize ships or POWs without burning remaining magazines.
+
+---
+
+### 5.2 Player Tactical Playbook — How Battles Inform SITS & 4X Evolution
+
+Every tactic above maps cleanly into **12 reusable player mechanics** across the SITS battle view and 4X strategic layer:
+
+#### A. SITS Tactical Battle-View Evolution
+| Tactic | Canon Source | Proposed Player Control / Mechanic |
+| :--- | :--- | :--- |
+| **1. Roll Ship (Swap Broadside)** | *1st Yeltsin*, *4th Yeltsin* | Manual order to rotate a ship 180° (1-turn maneuver): brings fresh undamaged sidewall & intact broadside tubes to bear while shielding damaged side. |
+| **2. Interpose Wedge (Screen Ally)** | *1st Yeltsin*, *3rd/4th Yeltsin* | Escort/crippled-waller stance: positions ship's impenetrable wedge belly between an incoming salvo vector and a designated ally or station. |
+| **3. Bow-Wall / Stern-Wall Posture** | *Sidemore*, *Basilisk* | Narrow-profile facing stance: sacrifices broadside fire for sharply reduced hit cross-section and bow/stern defense bonus during charges or fighting retreats. |
+| **4. Go Ballistic (Silent Drift)** | *Blackbird Base*, *CLAC Strikes* | Cuts impeller wedge to drift on pure momentum: drops sensor signature near zero for surprise approaches, at the cost of zero maneuver and 1-turn wedge spin-up on reveal. |
+| **5. Flush Towed / Deployed Pods** | *4th Yeltsin*, *Buttercup*, *Lovat* | Active alpha-strike ability for pod-equipped ships: dumps external missile pods for a massive 3x–5x opening salvo, then reverts to normal tube rate once pods are spent. |
+| **6. Salvo Spacing (Safe vs. Saturation)** | *Lovat*, *1st Manticore* | Fire-control toggle: **Staggered (Telemetry-Safe)** preserves full CM intercept accuracy; **Compressed Saturation** stacks waves to overwhelm enemy PD but degrades own CM telemetry. |
+| **7. Q-Ship Disguise & Reveal** | *Silesian Q-Ships*, *1st Basilisk* | Start battle disguised as a civilian freighter; trigger **Drop Disguise** at point-blank range for Turn-1 surprise alpha bonus + hidden LAC launch. |
+| **8. Ghost Rider + Apollo Standoff** | *Buttercup*, *Spindle*, *Beowulf* | Deploy recon drones (`Ghost Rider`) to extend sensor/lock range; late-game `Apollo` FTL link removes long-range guidance decay for extreme-range MDM strikes. |
+| **9. Surgical Subsystem Targeting & Surrender Hail** | *Spindle*, *Beowulf*, *Adler* | Target mode (**Destroy Hull** vs. **Disable Impellers/Weapons**) paired with a **Demand Surrender** hail when an enemy is crippled/outclassed—capturing intact prizes/POWs and saving ammo. |
+
+#### B. 4X Strategic-View Evolution
+| Strategic Tactic | Canon Source | Proposed 4X Player Control / Mechanic |
+| :--- | :--- | :--- |
+| **10. Multi-Axis Synchronized Strikes & Feints** | *Operation Icarus*, *Operation Thunderbolt* | Expand `FleetSync` to link a **Feint Force** + **Main Effort** across 2–3 systems arriving on the exact same day to split AI defenders. |
+| **11. System-Defense Pod Fields & Fortified Hubs** | *1st Manticore*, *4th Yeltsin* | Build pre-deployed stealth **System-Defense Pod Arrays** in key systems (alongside orbital forts/mines) that automatically fire opening barrages in tactical defense battles. |
+| **12. Wormhole Terminus Lockout & Dispersed Yards** | *Beowulf*, *Bolthole*, *Oyster Bay* | Diplomatic/military **Close Wormhole Terminus** toggle to choke rival trade/reinforcements, plus **Hidden Frontier Shipyards** (`Bolthole`) to hedge against covert infrastructure raids. |
 
 ---
 

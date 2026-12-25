@@ -12,7 +12,7 @@
 
 ## In-Progress Handoff
 
-- **Current Build & Commit:** **Build 329**, working over Build 328 (`e9a8c81`) (untouched `M data/rmn/daedalus_pilot.json` and `M docs/HONORVERSE_LORE_BIBLE.md` — never commit or revert either).
+- **Current Build & Commit:** **Build 329**, working over Build 328 (`e9a8c81`).
 - **Verified / Half-Done:**
   - **Build 329 — Orrery Label De-Collision, 4 Forward Tie-In Mechanics, Legacy Test Suite Repair & Doc Sync:** Implemented and verified via `check_build.py`, `headless_tests.gd` (all checks green), and Metal 4.0 GPU Orrery/Tactical audit shots.
   - **Build 328 (`e9a8c81`) — Tactical Station & Shipyard Zoom Scaling + Ship-to-Station Scale Rebalance:** Verified on Metal 4.0 GPU screenshots and confirmed live by owner.
@@ -24,7 +24,6 @@
 - **Open Bugs / Decisions:**
   - **Soundtrack track (paused):** Resume when owner chooses to proceed with Suno/Udio takes or a fallback option (local M3 AI, CC-BY orchestral, or MIDI + FluidSynth).
   - **Pending live confirmation:** Build 321 Quick Play Drills 1 & 2, Swap Broadside, and Wayfarer Hidden LAC Bay; Build 329 Orrery label spacing, Targeted Aim (`AIM: DRV`/`AIM: WPN`), Bow/Stern Wall, Wedge Interposition, and Wormhole Lockout.
-  - **Known untouched local files:** `data/rmn/daedalus_pilot.json` and `docs/HONORVERSE_LORE_BIBLE.md` — exclude from all commits.
 
 ---
 
