@@ -178,10 +178,14 @@ static func sprite_draw_dims(tier: String, tex: Texture2D, half_len: float) -> V
 		return Vector2.ZERO
 	var draw_w: float = half_len * 2.55
 	var draw_h: float = draw_w * (th / tw)
-	if tier == "station" or tier == "platform":
-		var side: float = half_len * 1.95
+	if tier == "station":
+		var side: float = half_len * 3.35
 		draw_w = side
 		draw_h = side * (th / tw)
+	elif tier == "platform":
+		var pside: float = half_len * 2.15
+		draw_w = pside
+		draw_h = pside * (th / tw)
 	elif tier == "lac":
 		var lac_side: float = half_len * 2.25
 		draw_w = lac_side
@@ -221,10 +225,14 @@ static func draw_ship(
 	# Keep sprite proportions exact while scaling longest axis to match tactical half_len
 	var draw_w: float = half_len * 2.55
 	var draw_h: float = draw_w * (th / tw)
-	if tier == "station" or tier == "platform":
-		var side: float = half_len * 1.95
+	if tier == "station":
+		var side: float = half_len * 3.35
 		draw_w = side
 		draw_h = side * (th / tw)
+	elif tier == "platform":
+		var pside: float = half_len * 2.15
+		draw_w = pside
+		draw_h = pside * (th / tw)
 	elif tier == "lac":
 		var lac_side: float = half_len * 2.25
 		draw_w = lac_side
@@ -282,6 +290,21 @@ static func load_station_sprite(infra_kind: String) -> Texture2D:
 	return null
 
 
+static func station_draw_dims(infra_kind: String, radius_px: float) -> Vector2:
+	if radius_px <= 0.5:
+		return Vector2.ZERO
+	var tex: Texture2D = load_station_sprite(infra_kind)
+	if tex == null:
+		return Vector2.ZERO
+	var tw: float = float(tex.get_width())
+	var th: float = float(tex.get_height())
+	if tw <= 0.0 or th <= 0.0:
+		return Vector2.ZERO
+	var max_dim: float = maxf(tw, th)
+	var max_side: float = radius_px * 2.0
+	return Vector2(max_side * (tw / max_dim), max_side * (th / max_dim))
+
+
 static func draw_station(
 	canvas: CanvasItem,
 	infra_kind: String,
@@ -299,9 +322,10 @@ static func draw_station(
 	var th: float = float(tex.get_height())
 	if tw <= 0.0 or th <= 0.0:
 		return false
-	var side: float = radius_px * 2.55
-	var draw_w: float = side
-	var draw_h: float = side * (th / tw)
+	var max_dim: float = maxf(tw, th)
+	var max_side: float = radius_px * 2.0
+	var draw_w: float = max_side * (tw / max_dim)
+	var draw_h: float = max_side * (th / max_dim)
 	var mod := Color(
 		lerpf(1.06, tint_col.r * 1.06, 0.26),
 		lerpf(1.06, tint_col.g * 1.06, 0.26),
@@ -309,7 +333,7 @@ static func draw_station(
 		clampf(tint_col.a, 0.25, 1.0)
 	)
 	var dest := Rect2(Vector2(-draw_w * 0.5, -draw_h * 0.5), Vector2(draw_w, draw_h))
-	var shadow_off := Vector2(-clampf(radius_px * 0.14, 1.5, 5.0), clampf(radius_px * 0.16, 1.8, 5.6))
+	var shadow_off := Vector2(-clampf(radius_px * 0.08, 2.0, 12.0), clampf(radius_px * 0.10, 2.5, 14.0))
 	canvas.draw_set_transform(center + shadow_off, rot_rad, Vector2.ONE)
 	canvas.draw_texture_rect(tex, dest, false, Color(0.0, 0.012, 0.022, 0.44 * mod.a))
 	canvas.draw_set_transform(center, rot_rad, Vector2.ONE)

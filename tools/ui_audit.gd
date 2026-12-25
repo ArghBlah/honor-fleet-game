@@ -156,6 +156,56 @@ func _run_audit() -> void:
 			await _wait_frames(6)
 			screens.append(await _capture_screen("04b_tactical_combat_vfx", playtest, true))
 
+	# 4d. Close-Up Tactical Station & Shipyard Zoom Verification Capture
+	if _want_shot("tactical_station_zoom"):
+		if mm != null and mm is CanvasItem:
+			(mm as CanvasItem).visible = false
+		var all_sc_st: Array = ScenarioDataType.load_all_scenarios()
+		var mant_sc: Dictionary = {}
+		for sc_raw in all_sc_st:
+			var sc_st: Dictionary = sc_raw
+			if str(sc_st.get("id", "")) == "canon_first_battle_of_manticore":
+				mant_sc = sc_st
+				break
+		if not mant_sc.is_empty() and sbridge != null and sbridge.has_method("_start_scenario_battle"):
+			sbridge.call("_start_scenario_battle", mant_sc)
+			await _wait_frames(4)
+			if playtest.has_method("_on_start_battle_pressed"):
+				playtest.call("_on_start_battle_pressed")
+			else:
+				playtest.set("state", "plan")
+			await _wait_frames(4)
+			var fr_st: Array = playtest.get("friendlies") as Array
+			if not fr_st.is_empty():
+				var small_idx: int = 0
+				var big_idx: int = 0
+				var min_tons: int = 2147483647
+				var max_tons: int = -1
+				for i_sh in range(fr_st.size()):
+					var sh_d: Dictionary = fr_st[i_sh] as Dictionary
+					var t_sh: int = int(playtest.call("_ship_tons", sh_d))
+					if t_sh > 0 and t_sh < min_tons:
+						min_tons = t_sh
+						small_idx = i_sh
+					if t_sh > max_tons:
+						max_tons = t_sh
+						big_idx = i_sh
+				var sh_big: Dictionary = fr_st[big_idx] as Dictionary
+				sh_big["pos"] = Vector2(-143.0, 44.0)
+				sh_big["facing"] = -0.15
+				if small_idx != big_idx:
+					var sh_sm: Dictionary = fr_st[small_idx] as Dictionary
+					sh_sm["pos"] = Vector2(-144.0, 56.0)
+					sh_sm["facing"] = -0.25
+			playtest.set("cam_follow", false)
+			playtest.set("cam_pos", Vector2(-156.0, 47.0))
+			playtest.set("zoom", 16.0)
+			playtest.set("_zoom_target", -1.0)
+			if playtest.has_method("queue_redraw"):
+				playtest.call("queue_redraw")
+			await _wait_frames(6)
+			screens.append(await _capture_screen("04d_tactical_station_zoom", playtest, true))
+
 	# 4c. Scenario Editor Overlay Capture
 	if _want_shot("scenario_editor"):
 		if mm != null and mm is CanvasItem:

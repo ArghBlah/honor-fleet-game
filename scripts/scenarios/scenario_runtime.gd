@@ -1382,6 +1382,18 @@ func _fail_obj(obj: Dictionary, reason: String) -> void:
 
 # ---------- Map Drawing (Elliptical Terrain, Reinforcements, Traders, Objectives HUD) ----------
 
+func _draw_station_label(c: Vector2, half_h: float, label_txt: String, col: Color, font: Font) -> void:
+	var txt_sz: Vector2 = font.get_string_size(label_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 11)
+	var pad_x: float = 6.0
+	var box_w: float = txt_sz.x + pad_x * 2.0
+	var box_h: float = 16.0
+	var box_pos := Vector2(c.x - box_w * 0.5, c.y + half_h + 6.0)
+	var br := Rect2(box_pos, Vector2(box_w, box_h))
+	g.draw_rect(br, Color(0.016, 0.042, 0.066, 0.84), true)
+	g.draw_rect(br, Color(col.r, col.g, col.b, 0.42), false, 1.0)
+	g.draw_string(font, Vector2(box_pos.x + pad_x, box_pos.y + 12.0), label_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, col)
+
+
 func draw_terrain_and_entities(mid_world: Vector2, mid_screen: Vector2, px: float, font: Font) -> void:
 	if not is_active():
 		return
@@ -1479,79 +1491,100 @@ func draw_terrain_and_entities(mid_world: Vector2, mid_screen: Vector2, px: floa
 				g.draw_rect(Rect2(a_pos.x - 4.0, a_pos.y - 11.0, a_sz.x + 8.0, 14.0), Color(0.016, 0.040, 0.062, 0.72), true)
 				g.draw_string(font, a_pos, a_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.84, 0.80, 0.74, 0.86))
 			"station":
-				var sr := maxf(10.0, minf(26.0, max_r_px * 0.52))
+				var ship_sc: float = float(g._ship_scale(px))
+				var rad_mult: float = clampf(maxf(radii.x, radii.y) / 16.0, 0.88, 1.22)
 				var ikind: String = str(t_item.get("infra_kind", ""))
 				var o_side: String = str(t_item.get("owner_side", "neutral"))
 				var s_rng: float = float(t_item.get("sensor_range", 0.0))
 				var is_f: bool = bool(t_item.get("fouled", false))
+				var ftier: int = clampi(int(t_item.get("tier", 1)), 1, 3)
+				var sr: float = clampf(ship_sc * 3.9 * rad_mult, 24.0, 540.0)
+				if ikind == "shipyard":
+					sr = clampf(ship_sc * 5.2 * rad_mult, 28.0, 640.0)
+				elif ikind == "depot":
+					sr = clampf(ship_sc * 4.2 * rad_mult, 25.0, 560.0)
+				elif ikind == "fort":
+					sr = clampf(ship_sc * (3.4 + float(ftier - 1) * 0.55) * rad_mult, 24.0, 560.0)
+				elif ikind == "claim_station":
+					sr = clampf(ship_sc * 2.9 * rad_mult, 20.0, 420.0)
 				if o_side == "friendly" and s_rng > 1.0 and not is_f:
 					g.draw_arc(c, s_rng * px, 0.0, TAU, 64, Color(0.36, 0.88, 1.0, 0.09), 1.0, true)
-				if ikind == "shipyard":
-					var y_col := Color(0.98, 0.82, 0.34, 0.96) if o_side != "hostile" else Color(1.0, 0.56, 0.32, 0.96)
-					var drew_y: bool = ShipSpriteLibraryType.draw_station(g, "shipyard", c, sr * 1.15, y_col, 0.0)
-					if drew_y:
-						g.draw_arc(c, sr * 1.32, 0.0, TAU, 36, Color(y_col.r, y_col.g, y_col.b, 0.42), 1.2, true)
-					else:
-						var d_pts := PackedVector2Array([c + Vector2(0.0, -sr), c + Vector2(sr, 0.0), c + Vector2(0.0, sr), c + Vector2(-sr, 0.0)])
-						g.draw_colored_polygon(d_pts, Color(y_col.r, y_col.g, y_col.b, 0.24))
-						d_pts.append(d_pts[0])
-						g.draw_polyline(d_pts, y_col, 1.8, true)
-					g.draw_string(font, c + Vector2(sr * 1.45 + 4.0, 4.0), "SHIPYARD: %s" % str(t_item["name"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, y_col)
-				elif ikind == "depot":
-					var d_col := Color(0.34, 0.94, 0.64, 0.95) if o_side != "hostile" else Color(1.0, 0.58, 0.36, 0.95)
-					var drew_d: bool = ShipSpriteLibraryType.draw_station(g, "depot", c, sr * 1.05, d_col, 0.0)
-					if drew_d:
-						g.draw_arc(c, sr * 1.24, 0.0, TAU, 32, Color(d_col.r, d_col.g, d_col.b, 0.40), 1.2, true)
-					else:
-						var box_r := Rect2(c - Vector2(sr * 0.78, sr * 0.78), Vector2(sr * 1.56, sr * 1.56))
-						g.draw_rect(box_r, Color(d_col.r, d_col.g, d_col.b, 0.22), true)
-						g.draw_rect(box_r, d_col, false, 1.8)
-					g.draw_string(font, c + Vector2(sr * 1.38 + 4.0, 4.0), "DEPOT: %s" % str(t_item["name"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, d_col)
-				elif ikind == "fort":
-					var ftier: int = clampi(int(t_item.get("tier", 1)), 1, 3)
-					var f_col := Color(0.45, 0.92, 1.0, 0.98) if o_side == "friendly" else (Color(1.0, 0.45, 0.36, 0.98) if o_side == "hostile" else Color(0.76, 0.86, 0.96, 0.92))
-					if is_f:
-						f_col = Color(0.88, 0.45, 0.88, 0.92)
-					var f_scale: float = 1.08 + float(ftier - 1) * 0.14
-					var drew_f: bool = ShipSpriteLibraryType.draw_station(g, "fort", c, sr * f_scale, f_col, 0.0)
-					if drew_f:
-						g.draw_arc(c, sr * (f_scale + 0.18), 0.0, TAU, 40, Color(f_col.r, f_col.g, f_col.b, 0.52), 1.4, true)
-					else:
-						var f_pts := PackedVector2Array()
-						for k in range(8):
-							f_pts.append(c + Vector2.from_angle(TAU * float(k) / 8.0) * (sr * f_scale))
-						g.draw_colored_polygon(f_pts, Color(f_col.r, f_col.g, f_col.b, 0.34))
-						f_pts.append(f_pts[0])
-						g.draw_polyline(f_pts, f_col, 2.0, true)
-					if not is_f and (o_side == "friendly" or o_side == "hostile"):
-						g.draw_arc(c, fort_aura_range(ftier) * px, 0.0, TAU, 56, Color(f_col, 0.16), 1.0, true)
-					var fmql: int = fort_mql_bonus_for_tier(ftier)
-					var f_tag := "%s [FOULED]" % str(t_item["name"]) if is_f else "ORBITAL FORT: %s [T%d · PD · %d MQL]" % [str(t_item["name"]), ftier, fmql]
-					g.draw_string(font, c + Vector2(sr * (f_scale + 0.32) + 4.0, 4.0), f_tag, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, f_col)
-				elif ikind == "claim_station":
-					var c_col := Color(0.42, 0.94, 0.98, 0.95) if o_side != "hostile" else Color(1.0, 0.56, 0.36, 0.95)
-					var drew_c: bool = ShipSpriteLibraryType.draw_station(g, "station", c, sr * 0.98, c_col, 0.0)
-					if drew_c:
-						g.draw_arc(c, sr * 1.18, 0.0, TAU, 28, Color(c_col.r, c_col.g, c_col.b, 0.42), 1.2, true)
-					else:
-						g.draw_arc(c, sr * 0.9, 0.0, TAU, 24, c_col, 1.7, true)
-						g.draw_line(c + Vector2(-sr * 0.5, 0.0), c + Vector2(sr * 0.5, 0.0), c_col, 1.3)
-						g.draw_line(c + Vector2(0.0, -sr * 0.5), c + Vector2(0.0, sr * 0.5), c_col, 1.3)
-					g.draw_string(font, c + Vector2(sr * 1.32 + 4.0, 4.0), "CLAIM STATION: %s" % str(t_item["name"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, c_col)
-				else:
-					var st_col := Color(0.72, 0.96, 1.0, 0.95) if o_side != "hostile" else Color(1.0, 0.56, 0.36, 0.95)
-					var drew_s: bool = ShipSpriteLibraryType.draw_station(g, "station", c, sr * 1.08, st_col, 0.0)
-					if drew_s:
-						g.draw_arc(c, sr * 1.26, 0.0, TAU, 36, Color(st_col.r, st_col.g, st_col.b, 0.42), 1.2, true)
-					else:
-						var pts := PackedVector2Array()
-						for k in range(8):
-							pts.append(c + Vector2.from_angle(TAU * float(k) / 8.0) * sr)
-						g.draw_colored_polygon(pts, Color(0.28, 0.62, 0.75, 0.45))
-						pts.append(pts[0])
-						g.draw_polyline(pts, Color(0.65, 0.95, 1.0, 0.95), 1.8, true)
+				if ikind == "fort" and not is_f and (o_side == "friendly" or o_side == "hostile"):
+					var f_aura_col := Color(0.45, 0.92, 1.0, 0.16) if o_side == "friendly" else Color(1.0, 0.45, 0.36, 0.16)
+					g.draw_arc(c, fort_aura_range(ftier) * px, 0.0, TAU, 56, f_aura_col, 1.0, true)
+				elif ikind != "shipyard" and ikind != "depot" and ikind != "fort" and ikind != "claim_station":
 					g.draw_arc(c, STATION_DOCK_RANGE * px, 0.0, TAU, 48, Color(0.55, 0.95, 0.85, 0.30), 1.0, true)
-					g.draw_string(font, c + Vector2(sr * 1.40 + 4.0, 4.0), "STATION: %s" % str(t_item["name"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, st_col)
+				var st_in_view: bool = true
+				if g.is_inside_tree():
+					var vp_r: Rect2 = g.get_viewport_rect()
+					st_in_view = vp_r.grow(sr * 1.4 + 160.0).has_point(c)
+				if st_in_view:
+					var ring_a: float = lerpf(0.38, 0.14, clampf((sr - 48.0) / 160.0, 0.0, 1.0))
+					var ring_segs: int = 64 if sr >= 64.0 else 36
+					var tex_kind: String = ikind if (ikind == "shipyard" or ikind == "depot" or ikind == "fort") else "station"
+					var st_dims: Vector2 = ShipSpriteLibraryType.station_draw_dims(tex_kind, sr)
+					var lbl_half_h: float = (st_dims.y * 0.5) if st_dims.y > 0.5 else sr
+					if ikind == "shipyard":
+						var y_col := Color(0.98, 0.82, 0.34, 0.96) if o_side != "hostile" else Color(1.0, 0.56, 0.32, 0.96)
+						var drew_y: bool = ShipSpriteLibraryType.draw_station(g, "shipyard", c, sr, y_col, 0.0)
+						if drew_y:
+							g.draw_arc(c, sr * 1.08, 0.0, TAU, ring_segs, Color(y_col.r, y_col.g, y_col.b, ring_a), 1.2, true)
+						else:
+							var d_pts := PackedVector2Array([c + Vector2(0.0, -sr), c + Vector2(sr, 0.0), c + Vector2(0.0, sr), c + Vector2(-sr, 0.0)])
+							g.draw_colored_polygon(d_pts, Color(y_col.r, y_col.g, y_col.b, 0.24))
+							d_pts.append(d_pts[0])
+							g.draw_polyline(d_pts, y_col, 1.8, true)
+						_draw_station_label(c, lbl_half_h, "SHIPYARD: %s" % str(t_item["name"]), y_col, font)
+					elif ikind == "depot":
+						var d_col := Color(0.34, 0.94, 0.64, 0.95) if o_side != "hostile" else Color(1.0, 0.58, 0.36, 0.95)
+						var drew_d: bool = ShipSpriteLibraryType.draw_station(g, "depot", c, sr, d_col, 0.0)
+						if drew_d:
+							g.draw_arc(c, sr * 1.08, 0.0, TAU, ring_segs, Color(d_col.r, d_col.g, d_col.b, ring_a), 1.2, true)
+						else:
+							var box_r := Rect2(c - Vector2(sr * 0.78, sr * 0.78), Vector2(sr * 1.56, sr * 1.56))
+							g.draw_rect(box_r, Color(d_col.r, d_col.g, d_col.b, 0.22), true)
+							g.draw_rect(box_r, d_col, false, 1.8)
+						_draw_station_label(c, lbl_half_h, "DEPOT: %s" % str(t_item["name"]), d_col, font)
+					elif ikind == "fort":
+						var f_col := Color(0.45, 0.92, 1.0, 0.98) if o_side == "friendly" else (Color(1.0, 0.45, 0.36, 0.98) if o_side == "hostile" else Color(0.76, 0.86, 0.96, 0.92))
+						if is_f:
+							f_col = Color(0.88, 0.45, 0.88, 0.92)
+						var drew_f: bool = ShipSpriteLibraryType.draw_station(g, "fort", c, sr, f_col, 0.0)
+						if drew_f:
+							g.draw_arc(c, sr * 1.08, 0.0, TAU, ring_segs, Color(f_col.r, f_col.g, f_col.b, ring_a * 1.15), 1.4, true)
+						else:
+							var f_pts := PackedVector2Array()
+							for k in range(8):
+								f_pts.append(c + Vector2.from_angle(TAU * float(k) / 8.0) * sr)
+							g.draw_colored_polygon(f_pts, Color(f_col.r, f_col.g, f_col.b, 0.34))
+							f_pts.append(f_pts[0])
+							g.draw_polyline(f_pts, f_col, 2.0, true)
+						var fmql: int = fort_mql_bonus_for_tier(ftier)
+						var f_tag := "%s [FOULED]" % str(t_item["name"]) if is_f else "ORBITAL FORT: %s [T%d · PD · %d MQL]" % [str(t_item["name"]), ftier, fmql]
+						_draw_station_label(c, lbl_half_h, f_tag, f_col, font)
+					elif ikind == "claim_station":
+						var c_col := Color(0.42, 0.94, 0.98, 0.95) if o_side != "hostile" else Color(1.0, 0.56, 0.36, 0.95)
+						var drew_c: bool = ShipSpriteLibraryType.draw_station(g, "station", c, sr, c_col, 0.0)
+						if drew_c:
+							g.draw_arc(c, sr * 1.08, 0.0, TAU, ring_segs, Color(c_col.r, c_col.g, c_col.b, ring_a), 1.2, true)
+						else:
+							g.draw_arc(c, sr * 0.9, 0.0, TAU, 24, c_col, 1.7, true)
+							g.draw_line(c + Vector2(-sr * 0.5, 0.0), c + Vector2(sr * 0.5, 0.0), c_col, 1.3)
+							g.draw_line(c + Vector2(0.0, -sr * 0.5), c + Vector2(0.0, sr * 0.5), c_col, 1.3)
+						_draw_station_label(c, lbl_half_h, "CLAIM STATION: %s" % str(t_item["name"]), c_col, font)
+					else:
+						var st_col := Color(0.72, 0.96, 1.0, 0.95) if o_side != "hostile" else Color(1.0, 0.56, 0.36, 0.95)
+						var drew_s: bool = ShipSpriteLibraryType.draw_station(g, "station", c, sr, st_col, 0.0)
+						if drew_s:
+							g.draw_arc(c, sr * 1.08, 0.0, TAU, ring_segs, Color(st_col.r, st_col.g, st_col.b, ring_a), 1.2, true)
+						else:
+							var pts := PackedVector2Array()
+							for k in range(8):
+								pts.append(c + Vector2.from_angle(TAU * float(k) / 8.0) * sr)
+							g.draw_colored_polygon(pts, Color(0.28, 0.62, 0.75, 0.45))
+							pts.append(pts[0])
+							g.draw_polyline(pts, Color(0.65, 0.95, 1.0, 0.95), 1.8, true)
+						_draw_station_label(c, lbl_half_h, "STATION: %s" % str(t_item["name"]), st_col, font)
 			"jump_point":
 				g.draw_circle(c, max_r_px, Color(0.25, 0.85, 1.0, 0.08))
 				g.draw_arc(c, max_r_px, 0.0, TAU, 64, Color(0.45, 0.95, 1.0, 0.72), 2.0, true)
@@ -1599,7 +1632,7 @@ func draw_terrain_and_entities(mid_world: Vector2, mid_screen: Vector2, px: floa
 				g.draw_line(a, b, Color(tcol, 0.28), 1.2)
 		var ts: Vector2 = mid_screen + (Vector2(trader["pos"]) - mid_world) * px
 		var face: float = float(trader.get("facing", 0.0))
-		var half_len: float = clampf(px * (1.25 if role == "vip" else 1.0), 11.0, 26.0)
+		var half_len: float = clampf(float(g._ship_scale(px)) * (1.22 if role == "vip" else 1.02) * 1.15, 11.0, 260.0)
 		var hull := ShipSilhouetteType.place_points(ShipSilhouetteType.transport_outline(), ts, face, half_len)
 		if role == "vip":
 			g.draw_arc(ts, half_len * 1.28, 0.0, TAU, 28, Color(tcol, 0.35), 1.2, true)

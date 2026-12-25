@@ -13,10 +13,10 @@ extends RefCounted
 
 const LOG_SMALL := 4.6     # log10 tons that draws at SCALE_SMALL (40,000 t)
 const LOG_BIG := 6.9       # log10 tons that draws at SCALE_BIG (~8,000,000 t)
-const SCALE_SMALL := 0.65
-const SCALE_BIG := 1.9
-const SCALE_MIN := 0.5
-const SCALE_MAX := 2.0
+const SCALE_SMALL := 0.56
+const SCALE_BIG := 1.92
+const SCALE_MIN := 0.44
+const SCALE_MAX := 2.45
 
 
 static func size_factor(tons: int) -> float:
