@@ -235,7 +235,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "320"
+const BUILD_LABEL := "321"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -2083,6 +2083,8 @@ const SPACING_CHOICES := [3, 5, 8, 12, 20, 30]
 const MENU_CANCEL_MOVE := 1
 const MENU_BROADSIDE := 2
 const MENU_UNDO_WAYPOINT := 3
+const MENU_SWAP_BROADSIDE := 4
+var swap_broadside_ordered := false
 const MENU_FORMATION := 100      # + index into FORMATION_TYPES
 const MENU_SPACING := 200        # + index into SPACING_CHOICES
 const MENU_WEDGE := 300          # + 0 level, 1 port, 2 starboard
@@ -3233,11 +3235,11 @@ func _wheel_click(mouse: Vector2) -> bool:
 	return tactical_input_ops._wheel_click(mouse)
 
 
-# The whole-degree heading that brings the most tubes to bear on the target. Ties go to the
-# heading closest to the current plan, so the ship turns as little as possible.
+# The whole-degree heading that brings the most tubes to bear on the target. Ties prefer the
+# broadside with more surviving sidewall boxes, then the heading closest to the current plan.
 func _best_broadside_heading(ship: Dictionary, target: Dictionary) -> Dictionary:
-	# Build 318: precompute surviving mount arc specs once and run pure-float sector tests
-	# (coarse 5-deg pass + 1-deg refinement around best candidates -> exact 1-deg optimal heading, ~500x faster).
+	# Build 318/321: precompute surviving mount arc specs once and run pure-float sector tests
+	# (coarse 5-deg pass + 1-deg refinement around best candidates -> exact 1-deg optimal heading).
 	var arc_info: Dictionary = _mount_arc_specs(ship)
 	var specs: Array = arc_info["specs"]
 	var total: int = int(arc_info["total"])
@@ -3245,7 +3247,10 @@ func _best_broadside_heading(ship: Dictionary, target: Dictionary) -> Dictionary
 	if specs.is_empty():
 		return {"heading": current, "count": 0, "total": total}
 	var to_ang: float = (Vector2(target["pos"]) - Vector2(ship["pos"])).angle()
+	var port_sw: int = DamageResolverType.sidewall_boxes_left(ship, "port")
+	var stbd_sw: int = DamageResolverType.sidewall_boxes_left(ship, "starboard")
 	var best_count := -1
+	var best_sw := -1
 	var best_turn := INF
 	var best := current
 	var coarse_best_steps: Array[int] = []
@@ -3257,15 +3262,17 @@ func _best_broadside_heading(ship: Dictionary, target: Dictionary) -> Dictionary
 			var hw: float = float(sp["half_rad"])
 			if hw >= PI - 0.001 or absf(wrapf(rel - float(sp["center"]), -PI, PI)) <= hw:
 				count += int(sp["count"])
-		if count > best_count:
+		var sw_left: int = port_sw if rel < 0.0 else stbd_sw
+		var turn_amount := absf(wrapf(heading - current, -PI, PI))
+		if count > best_count or (count == best_count and sw_left > best_sw):
 			best_count = count
+			best_sw = sw_left
 			coarse_best_steps.clear()
 			coarse_best_steps.append(step)
-			best_turn = absf(wrapf(heading - current, -PI, PI))
+			best_turn = turn_amount
 			best = heading
-		elif count == best_count:
+		elif count == best_count and sw_left == best_sw:
 			coarse_best_steps.append(step)
-			var turn_amount := absf(wrapf(heading - current, -PI, PI))
 			if turn_amount < best_turn:
 				best_turn = turn_amount
 				best = heading
@@ -3281,9 +3288,11 @@ func _best_broadside_heading(ship: Dictionary, target: Dictionary) -> Dictionary
 				var hw: float = float(sp["half_rad"])
 				if hw >= PI - 0.001 or absf(wrapf(rel - float(sp["center"]), -PI, PI)) <= hw:
 					count += int(sp["count"])
+			var sw_left: int = port_sw if rel < 0.0 else stbd_sw
 			var turn_amount := absf(wrapf(heading - current, -PI, PI))
-			if count > best_count or (count == best_count and turn_amount < best_turn):
+			if count > best_count or (count == best_count and (sw_left > best_sw or (sw_left == best_sw and turn_amount < best_turn))):
 				best_count = count
+				best_sw = sw_left
 				best_turn = turn_amount
 				best = heading
 	return {"heading": best, "count": best_count, "total": total}
@@ -3328,6 +3337,48 @@ func _on_broadside() -> void:
 	if turned == 0:
 		_log("Broadside needs a contact: none of the selected ships holds an enemy on its sensors yet.")
 		return
+	thrust_slider.set_value_no_signal(0.0)
+	_update_status()
+	queue_redraw()
+
+
+# Build 321: Rotate selected ship(s) 180 deg onto the opposite broadside while coasting cleanly.
+func _on_swap_broadside() -> void:
+	if state != "plan":
+		return
+	_detach_solo()
+	var ships: Array = []
+	for entry in _launch_group_ships():
+		if not ships.has(entry["ship"]):
+			ships.append(entry["ship"])
+	for ship in _move_group():
+		if not ships.has(ship):
+			ships.append(ship)
+	if ships.is_empty():
+		var act_f: Dictionary = _active_friendly()
+		if not act_f.is_empty():
+			ships = [act_f]
+	var swapped := 0
+	for ship in ships:
+		if not bool(ship.get("alive", false)):
+			continue
+		swapped += 1
+		var cur_hdg: float = float(ship.get("plan_facing", ship["facing"]))
+		var new_hdg: float = wrapf(cur_hdg + PI, -PI, PI)
+		ship["plan_facing"] = new_hdg
+		if float(ship.get("plan_thrust", 0.0)) > 0.01:
+			ship["pre_coast_thrust"] = float(ship["plan_thrust"])
+		ship["coast"] = true
+		var sw_ship: Dictionary = _formation_guide(_active_friendly()) if str(ship.get("id", "")).begins_with("formation-") else ship
+		var p_left: int = DamageResolverType.sidewall_boxes_left(sw_ship, "port")
+		var p_max: int = DamageResolverType.sidewall_track(sw_ship, "port").size()
+		var s_left: int = DamageResolverType.sidewall_boxes_left(sw_ship, "starboard")
+		var s_max: int = DamageResolverType.sidewall_track(sw_ship, "starboard").size()
+		_log("%s swapping broadside (180° -> %d deg): Port SW %d/%d, Starboard SW %d/%d. Drive off: coasting at %.1f hexes/s." % [
+			str(ship["name"]), int(round(rad_to_deg(new_hdg))), p_left, p_max, s_left, s_max, Vector2(ship["vel"]).length()])
+	if swapped == 0:
+		return
+	swap_broadside_ordered = true
 	thrust_slider.set_value_no_signal(0.0)
 	_update_status()
 	queue_redraw()
@@ -7258,6 +7309,7 @@ func _trigger_qship_unmask(ship: Dictionary, reason: String = "manual", spotter_
 		_log("[color=orange]COVER BLOWN! %s closed within 8 hexes and penetrated %s's disguise — %s unmasks without surprise bonus![/color]" % [who_s, disg_n, real_n])
 		_flash(ship, "COVER BLOWN!")
 	last_ship_card_sig = ""
+	_refresh_lac_controls()
 	_update_status()
 	queue_redraw()
 
@@ -7378,14 +7430,21 @@ func _refresh_lac_controls() -> void:
 	var rtb_n: int = lac_ops.recalled_count(act) if lac_ops != null else 0
 	var bmax: int = int(act.get("lac_bays_max", 6))
 	var rate: int = lac_ops.effective_launch_rate(act) if lac_ops != null else 0
-	var can_act: bool = (state == "plan") and rate > 0
+	var q_sealed: bool = QShipOpsType.is_disguised(act)
+	var can_act: bool = (state == "plan") and rate > 0 and not q_sealed
 	if lac_doctrine_option != null:
 		var doc_idx: int = LacOpsType.WING_DOCTRINES.find(LacOpsType.wing_doctrine(act))
 		if doc_idx >= 0 and lac_doctrine_option.selected != doc_idx:
 			lac_doctrine_option.select(doc_idx)
 		lac_doctrine_option.disabled = (state != "plan")
-	lac_launch_btn.text = "Launch LACs (%d/%d)" % [mini(emb_n, rate), emb_n]
-	lac_launch_btn.disabled = not can_act or emb_n <= 0
+	if q_sealed:
+		lac_launch_btn.text = "LAC Bays Sealed (%d)" % emb_n
+		lac_launch_btn.disabled = true
+		lac_launch_btn.tooltip_text = "Concealed LAC bays are sealed behind false merchant hull panels while disguised. Click Unmask Q-Ship first."
+	else:
+		lac_launch_btn.text = "Launch LACs (%d/%d)" % [mini(emb_n, rate), emb_n]
+		lac_launch_btn.disabled = not can_act or emb_n <= 0
+		lac_launch_btn.tooltip_text = "Launch up to this carrier's launch rate of embarked 6-craft LAC squadrons under the active Wing Doctrine."
 	if lac_recall_btn != null:
 		var is_recalling: bool = bool(act.get("lac_rtb", false)) or (dep_n > 0 and rtb_n >= dep_n)
 		lac_recall_btn.text = "Cancel RTB (%d)" % rtb_n if is_recalling else ("Recall Wing (%d)" % dep_n if dep_n > 0 else "Recall Wing")

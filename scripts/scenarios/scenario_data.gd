@@ -1332,6 +1332,122 @@ static func builtin_scenarios() -> Array:
 				{"kind": "duel_commander", "target_id": "", "reward_req": 30, "commander_id": "lester_tourville", "label": "Force Admiral Lester Tourville's flagship RHNS Sovereign of Space out of action"},
 			],
 		},
+		{
+			"id": "drill_fresh_broadside",
+			"name": "Drill: Roll Ship & Fresh Broadside",
+			"description": "Quick Play Tactical Drill 1 — HMS Prince Consort (CA) enters a 46-hex cruiser duel against PNS Conqueror (CL) with her port sidewall already battered (4/5 boxes lost). Roll Wedge: Port to shield the damaged port side, execute Swap Broadside (180° Fresh Sidewall) to swing your fresh starboard wall toward the enemy, then level your wedge and fire a starboard missile salvo to win the duel.",
+			"builtin": true,
+			"stakes": "ordinary",
+			"hidden_enemies": false,
+			"friendly_fleet": ["prince_consort"],
+			"hostile_fleet": ["conqueror"],
+			"ship_overrides": {
+				"friendly": [
+					{"name": "HMS Prince Consort (CA)", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": "", "sidewall_lost": {"port": 4}},
+				],
+				"hostile": [
+					{"name": "PNS Conqueror (CL)", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": ""},
+				],
+			},
+			"zones": [
+				{"id": "fz_drill1", "side": "friendly", "name": "RMN Damaged Port Approach", "facing_deg": 90.0, "rect": {"x": -33.0, "y": -10.0, "w": 20.0, "h": 20.0}},
+				{"id": "hz_drill1", "side": "hostile", "name": "PRN Cruiser Contact", "facing_deg": 180.0, "rect": {"x": 13.0, "y": -10.0, "w": 20.0, "h": 20.0}},
+			],
+			"reinforcements": [],
+			"terrain": [],
+			"traders": [],
+			"crippled_ships": [],
+			"primary_objective": {
+				"kind": "defeat_enemies", "target_id": "", "turns_needed": 1, "commander_id": "",
+				"label": "Defeat or force the surrender of PNS Conqueror",
+			},
+			"optional_objectives": [],
+			"guided_steps": [
+				{
+					"id": "roll_port",
+					"title": "Roll Wedge: Port",
+					"hint": "Right-click HMS Prince Consort -> Wedge -> Port to shield damaged port SW.",
+					"check": "wedge_rolled_port",
+				},
+				{
+					"id": "swap_broadside",
+					"title": "Swap Broadside (180° Fresh Sidewall)",
+					"hint": "Right-click -> Swap Broadside (180° Fresh Sidewall) to turn fresh stbd wall.",
+					"check": "swap_broadside_ordered",
+				},
+				{
+					"id": "fire_starboard",
+					"title": "Wedge: Level & fire starboard salvo",
+					"hint": "Set Wedge: Level, execute turn, and fire a starboard missile salvo.",
+					"check": "starboard_salvo_fired",
+				},
+				{
+					"id": "win_duel",
+					"title": "Win the cruiser duel",
+					"hint": "Press your fresh starboard broadside advantage to defeat PNS Conqueror.",
+					"check": "defeat_enemies",
+				},
+			],
+		},
+		{
+			"id": "drill_qship_ambush",
+			"name": "Drill: Wayfarer Q-Ship & Hidden LACs",
+			"description": "Quick Play Tactical Drill 2 — HMAMC Wayfarer cruises disguised as lone merchantman MV Wayfarer with 2 concealed LAC squadrons sealed behind false hull panels while a 3-ship pirate pack closes from 36 hexes to board. Bait the lead raider inside 22 hexes (stay >8 hexes!), Unmask Q-Ship for Surprise Alpha (-2 MQL, +25% dmg, Crew Shock), scramble your hidden LACs, and crush the raiders.",
+			"builtin": true,
+			"stakes": "ordinary",
+			"hidden_enemies": false,
+			"friendly_fleet": ["wayfarer_q"],
+			"hostile_fleet": ["telmach", "cheslav", "gryf"],
+			"ship_overrides": {
+				"friendly": [
+					{"name": "HMAMC Wayfarer (Q-Ship)", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": ""},
+				],
+				"hostile": [
+					{"name": "PSN Reaver (CA)", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": ""},
+					{"name": "PSN Cutlass (DD)", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": ""},
+					{"name": "PSN Jackal (FG)", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": ""},
+				],
+			},
+			"zones": [
+				{"id": "fz_drill2", "side": "friendly", "name": "Wayfarer Merchant Lane", "facing_deg": 0.0, "rect": {"x": -28.0, "y": -10.0, "w": 20.0, "h": 20.0}},
+				{"id": "hz_drill2", "side": "hostile", "name": "Pirate Raider Pack", "facing_deg": 180.0, "rect": {"x": 8.0, "y": -18.0, "w": 20.0, "h": 36.0}},
+			],
+			"reinforcements": [],
+			"terrain": [],
+			"traders": [],
+			"crippled_ships": [],
+			"primary_objective": {
+				"kind": "defeat_enemies", "target_id": "", "turns_needed": 1, "commander_id": "",
+				"label": "Destroy or rout the pirate raider pack",
+			},
+			"optional_objectives": [],
+			"guided_steps": [
+				{
+					"id": "bait_22",
+					"title": "Hold disguise & bait lead pirate < 22 hx",
+					"hint": "Hold fire while disguised until lead raider closes inside 22 hx (stay >8 hx).",
+					"check": "qship_bait_close_22",
+				},
+				{
+					"id": "unmask_surprise",
+					"title": "Unmask Q-Ship for Surprise Alpha",
+					"hint": "Click Unmask Q-Ship (-2 MQL, +25% dmg, Crew Shock) before close-scan blow.",
+					"check": "qship_unmasked_surprise",
+				},
+				{
+					"id": "scramble_lacs",
+					"title": "Scramble concealed LAC squadrons",
+					"hint": "Click Launch LACs in carrier controls to scramble Wayfarer's 2 hidden wings.",
+					"check": "qship_lac_launched",
+				},
+				{
+					"id": "alpha_win",
+					"title": "Fire alpha salvo & defeat pirates",
+					"hint": "Fire your Surprise Alpha salvo and finish off all three pirate raiders.",
+					"check": "qship_alpha_salvo_and_win",
+				},
+			],
+		},
 	]
 
 

@@ -694,8 +694,11 @@ func _spawn_salvo(shooter: Dictionary, target: Dictionary, tubes: Array, probe: 
 	var m_cost: int = MissileTypesType.mag_cost(missile_type)
 	var cd_mult: float = MissileTypesType.cooldown_mult(missile_type)
 	MissileTypesType.consume_stock(shooter, missile_type, n * m_cost)
+	var used_mounts: Array[String] = []
 	for launcher in tubes:
 		var mount: String = g._mount_for_tube(shooter, str(launcher["id"]))
+		if mount != "" and not used_mounts.has(mount):
+			used_mounts.append(mount)
 		DamageResolverType.take_ammo(shooter, mount, m_cost)
 		launcher["ready_at"] = g.game_time + g.LAUNCHER_COOLDOWN * cd_mult
 		out_dir += _mount_direction(shooter, mount)
@@ -728,6 +731,7 @@ func _spawn_salvo(shooter: Dictionary, target: Dictionary, tubes: Array, probe: 
 		"mql": mql,
 		"size": missile_size,
 		"alpha_mult": QShipOpsType.alpha_damage_mult(shooter),
+		"mounts": used_mounts,
 		"powered_seconds_max": powered_endurance,
 		"powered_seconds_remaining": powered_endurance,
 		"drive_exhausted": false,

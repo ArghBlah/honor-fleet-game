@@ -7,6 +7,7 @@ class_name LacOps
 extends RefCounted
 
 const DefenseResolverType = preload("res://scripts/combat/defense_resolver.gd")
+const QShipOpsType = preload("res://scripts/combat/qship_ops.gd")
 const SilentRunningType = preload("res://scripts/combat/silent_running.gd")
 
 const RECOVERY_RANGE_HEX := 6.0
@@ -163,6 +164,8 @@ func effective_launch_rate(carrier: Dictionary) -> int:
 		return 0
 	if not bool(carrier.get("alive", false)) or bool(carrier.get("destroyed", false)) or bool(carrier.get("withdrawn", false)):
 		return 0
+	if QShipOpsType.is_disguised(carrier):
+		return 0
 	if g != null and g.has_method("_bridge_state"):
 		var bs: Dictionary = g._bridge_state(carrier)
 		if bool(bs.get("gone", false)):
@@ -278,6 +281,9 @@ func toggle_wing_recall(carrier: Dictionary, force_state: int = -1) -> bool:
 
 func launch_squadrons(carrier: Dictionary, count: int = 0) -> int:
 	if g == null or carrier.is_empty() or not bool(carrier.get("clac_carrier", false)):
+		return 0
+	if QShipOpsType.is_disguised(carrier):
+		g._log("[color=orange]%s cannot launch LACs while disguised — concealed bays are sealed behind false merchant hull panels. Unmask Q-Ship first![/color]" % str(carrier.get("name", "Q-Ship")))
 		return 0
 	var rate: int = effective_launch_rate(carrier)
 	if rate <= 0:

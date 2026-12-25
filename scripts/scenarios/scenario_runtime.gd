@@ -28,6 +28,8 @@ var reinforcements: Array = []
 var reinf_flashes: Array = []       # {"pos": Vector2, "age": float, "duration": float, "side": String}
 var fort_pd_flashes: Array = []     # {"from": Vector2, "to": Vector2, "side": String, "age": float, "duration": float}
 var objectives: Array = []
+var guided_steps: Array = []        # Build 321: optional self-guided tactical drill checklist
+var _drill_alpha_salvo_fired := false
 var primary_status := "active"      # "active" | "won" | "lost"
 var scenario_end_reason := ""
 var active_transfers: Array = []
@@ -63,6 +65,10 @@ func clear() -> void:
 	reinf_flashes = []
 	fort_pd_flashes = []
 	objectives = []
+	guided_steps = []
+	_drill_alpha_salvo_fired = false
+	if g != null:
+		g.set("swap_broadside_ordered", false)
 	primary_status = "active"
 	scenario_end_reason = ""
 	active_transfers = []
@@ -222,6 +228,19 @@ func load_scenario(sc: Dictionary) -> void:
 	objectives.append(_make_obj(prim, true))
 	for opt in active.get("optional_objectives", []):
 		objectives.append(_make_obj(opt, false))
+	var gs_raw: Variant = active.get("guided_steps", [])
+	if typeof(gs_raw) == TYPE_ARRAY:
+		for st_item in (gs_raw as Array):
+			if typeof(st_item) != TYPE_DICTIONARY:
+				continue
+			var st_d: Dictionary = st_item as Dictionary
+			guided_steps.append({
+				"id": str(st_d.get("id", "step_%d" % (guided_steps.size() + 1))),
+				"title": str(st_d.get("title", "")),
+				"hint": str(st_d.get("hint", "")),
+				"check": str(st_d.get("check", "")),
+				"done": false,
+			})
 
 
 func _make_obj(src: Dictionary, is_primary: bool) -> Dictionary:
@@ -407,7 +426,25 @@ func _apply_side_overrides(ships: Array, ov_list: Array) -> void:
 		var s: Dictionary = ships[i]
 		var custom_name := str(ov.get("name", "")).strip_edges()
 		if custom_name != "":
-			s["name"] = custom_name
+			if g.QShipOpsType.is_disguised(s):
+				s["q_real_name"] = custom_name
+			else:
+				s["name"] = custom_name
+		var sw_ov_v: Variant = ov.get("sidewall_lost", {})
+		if typeof(sw_ov_v) == TYPE_DICTIONARY:
+			var sw_ov: Dictionary = sw_ov_v as Dictionary
+			if not sw_ov.is_empty():
+				if not s.has("sidewall_lost") or typeof(s["sidewall_lost"]) != TYPE_DICTIONARY:
+					s["sidewall_lost"] = {}
+				var sw_map: Dictionary = s["sidewall_lost"] as Dictionary
+				for side_k_raw in sw_ov.keys():
+					var side_k := str(side_k_raw).strip_edges().to_lower()
+					if side_k != "port" and side_k != "starboard":
+						continue
+					var wall_k: String = g.DamageResolverType.wall_side(s, side_k)
+					var track_len: int = g.DamageResolverType.sidewall_track(s, wall_k).size()
+					if track_len > 0:
+						sw_map[wall_k] = clampi(int(sw_ov[side_k_raw]), 0, track_len)
 		var hull_pct := clampi(int(ov.get("hull_pct", 100)), 20, 100)
 		if hull_pct < 100:
 			var hmax := int(s.get("hull_max", s.get("hull", 100)))
@@ -1233,6 +1270,94 @@ func _evaluate_objectives(end_of_cycle: bool) -> void:
 			primary_status = "lost"
 			g.battle_end_pending = true
 			g._log("[color=red]SCENARIO DEFEAT: %s[/color]" % scenario_end_reason)
+	_evaluate_guided_steps()
+
+
+func _evaluate_guided_steps() -> void:
+	if guided_steps.is_empty() or g == null:
+		return
+	for m_item in g.missiles:
+		if typeof(m_item) != TYPE_DICTIONARY:
+			continue
+		var m: Dictionary = m_item as Dictionary
+		if str(m.get("side", "")) == "friendly" and not bool(m.get("probe", false)) and float(m.get("alpha_mult", 1.0)) > 1.05:
+			_drill_alpha_salvo_fired = true
+			break
+	var total_steps: int = guided_steps.size()
+	for idx in range(total_steps):
+		var step_d: Dictionary = guided_steps[idx]
+		if bool(step_d.get("done", false)):
+			continue
+		var chk: String = str(step_d.get("check", ""))
+		if _check_guided_step(chk):
+			step_d["done"] = true
+			g._log("[color=#55f0ff]DRILL STEP %d/%d COMPLETE: %s[/color]" % [idx + 1, total_steps, str(step_d.get("title", ""))])
+
+
+func _check_guided_step(chk: String) -> bool:
+	match chk:
+		"wedge_rolled_port":
+			for f_item in g.friendlies:
+				var f: Dictionary = f_item
+				if not bool(f.get("alive", false)):
+					continue
+				if str(f.get("wedge_side", "")) == "port" or str(f.get("wedge_target", "")) == "port":
+					return true
+			return false
+		"swap_broadside_ordered":
+			return bool(g.get("swap_broadside_ordered"))
+		"starboard_salvo_fired":
+			for m_item in g.missiles:
+				if typeof(m_item) != TYPE_DICTIONARY:
+					continue
+				var m: Dictionary = m_item as Dictionary
+				if str(m.get("side", "")) != "friendly" or bool(m.get("probe", false)):
+					continue
+				var mounts_v: Variant = m.get("mounts", [])
+				if typeof(mounts_v) == TYPE_ARRAY and (mounts_v as Array).has("starboard_broadside"):
+					var sh_v: Variant = m.get("shooter", {})
+					if typeof(sh_v) == TYPE_DICTIONARY:
+						var sh: Dictionary = sh_v as Dictionary
+						if str(sh.get("wedge_side", "")) == "" and str(sh.get("wedge_target", "")) == "":
+							return true
+					else:
+						return true
+			return false
+		"defeat_enemies":
+			return primary_status == "won" or (not g._any_alive(g.hostiles) and not has_pending_hostile_reinforcements())
+		"qship_bait_close_22":
+			for f_item in g.friendlies:
+				var f: Dictionary = f_item
+				if not bool(f.get("alive", false)) or not g.QShipOpsType.is_disguised(f):
+					continue
+				var fpos := Vector2(f.get("pos", Vector2.ZERO))
+				for h_item in g.hostiles:
+					var h: Dictionary = h_item
+					if not bool(h.get("alive", false)) or bool(h.get("withdrawn", false)):
+						continue
+					var dist_h: float = fpos.distance_to(Vector2(h.get("pos", Vector2.ZERO)))
+					if dist_h <= 22.0 and dist_h > g.QShipOpsType.CLOSE_SCAN_RANGE:
+						return true
+			return false
+		"qship_unmasked_surprise":
+			for f_item in g.friendlies:
+				var f: Dictionary = f_item
+				if not bool(f.get("alive", false)) or not g.QShipOpsType.is_qship(f):
+					continue
+				if not g.QShipOpsType.is_disguised(f) and int(f.get("q_alpha_cycles", 0)) > 0:
+					return true
+			return false
+		"qship_lac_launched":
+			for f_item in g.friendlies:
+				var f: Dictionary = f_item
+				if bool(f.get("alive", false)) and bool(f.get("is_lac_squadron", false)):
+					return true
+				if g.QShipOpsType.is_qship(f) and g.lac_ops != null and g.lac_ops.deployed_count(f) > 0:
+					return true
+			return false
+		"qship_alpha_salvo_and_win":
+			return primary_status == "won" or (not g._any_alive(g.hostiles) and not has_pending_hostile_reinforcements())
+	return false
 
 
 func _complete_obj(obj: Dictionary) -> void:
@@ -1508,8 +1633,10 @@ func draw_objectives_hud(font: Font) -> void:
 	back_editor_rect = Rect2()
 	if not is_active() or g.state == "edit_scenario":
 		return
+	if not guided_steps.is_empty():
+		_evaluate_guided_steps()
 	var interact := available_interaction()
-	if bool(g.get("roster_drawer_collapsed")) and interact.is_empty():
+	if bool(g.get("roster_drawer_collapsed")) and interact.is_empty() and guided_steps.is_empty():
 		return
 	var pal: Dictionary = CicThemeType.palette_def()
 	var c_bg: Color = pal.get("bg_panel", Color(0.05, 0.09, 0.16, 0.90))
@@ -1522,9 +1649,19 @@ func draw_objectives_hud(font: Font) -> void:
 	if g.roster_frame != null and g.roster_frame.visible:
 		panel_x = g.roster_frame.position.x
 		panel_y = g.roster_frame.position.y + g.roster_frame.size.y + 8.0
-	var panel_w := 300.0
+	var has_drill: bool = not guided_steps.is_empty()
+	var panel_w := 326.0 if has_drill else 300.0
 	var line_h := 20.0
-	var extra_h := (32.0 if not interact.is_empty() else 0.0) + (32.0 if test_mode_active else 0.0)
+	var active_step_idx := -1
+	var drill_h := 0.0
+	if has_drill:
+		for si in range(guided_steps.size()):
+			if not bool((guided_steps[si] as Dictionary).get("done", false)):
+				active_step_idx = si
+				break
+		var active_hint_h := 14.0 if (active_step_idx >= 0 and str((guided_steps[active_step_idx] as Dictionary).get("hint", "")) != "") else 0.0
+		drill_h = 22.0 + float(guided_steps.size()) * 17.0 + active_hint_h + 4.0
+	var extra_h := drill_h + (32.0 if not interact.is_empty() else 0.0) + (32.0 if test_mode_active else 0.0)
 	var panel_h := 36.0 + float(objectives.size()) * (line_h + 14.0) + extra_h + 6.0
 	var rect := Rect2(panel_x, panel_y, panel_w, panel_h)
 	g.draw_rect(rect, Color(c_bg.r, c_bg.g, c_bg.b, 0.90))
@@ -1545,6 +1682,29 @@ func draw_objectives_hud(font: Font) -> void:
 		if str(obj.get("detail", "")) != "":
 			g.draw_string(font, Vector2(panel_x + 22.0, y + 14.0), str(obj["detail"]), HORIZONTAL_ALIGNMENT_LEFT, panel_w - 28.0, 10, Color(0.68, 0.76, 0.86))
 		y += line_h + 14.0
+	if has_drill:
+		g.draw_line(Vector2(panel_x + 10.0, y - 8.0), Vector2(panel_x + panel_w - 10.0, y - 8.0), Color(c_edge.r, c_edge.g, c_edge.b, 0.55), 1.0)
+		g.draw_string(font, Vector2(panel_x + 10.0, y + 6.0), "TACTICAL DRILL", HORIZONTAL_ALIGNMENT_LEFT, panel_w - 20.0, 10, c_accent)
+		y += 22.0
+		for si in range(guided_steps.size()):
+			var step_d: Dictionary = guided_steps[si]
+			var is_done: bool = bool(step_d.get("done", false))
+			var is_active_step: bool = (si == active_step_idx)
+			var s_title: String = str(step_d.get("title", ""))
+			if is_done:
+				g.draw_string(font, Vector2(panel_x + 10.0, y), "[✓] %s" % s_title, HORIZONTAL_ALIGNMENT_LEFT, panel_w - 20.0, 11, Color(0.45, 1.0, 0.62))
+				y += 17.0
+			elif is_active_step:
+				g.draw_string(font, Vector2(panel_x + 10.0, y), "[▶] %s" % s_title, HORIZONTAL_ALIGNMENT_LEFT, panel_w - 20.0, 11, Color(1.0, 0.88, 0.38))
+				y += 17.0
+				var s_hint: String = str(step_d.get("hint", ""))
+				if s_hint != "":
+					g.draw_string(font, Vector2(panel_x + 22.0, y - 3.0), s_hint, HORIZONTAL_ALIGNMENT_LEFT, panel_w - 28.0, 10, Color(0.58, 0.90, 1.0))
+					y += 14.0
+			else:
+				g.draw_string(font, Vector2(panel_x + 10.0, y), "[ ] %s" % s_title, HORIZONTAL_ALIGNMENT_LEFT, panel_w - 20.0, 11, Color(0.54, 0.62, 0.72))
+				y += 17.0
+		y += 4.0
 	if not interact.is_empty():
 		action_btn_rect = Rect2(panel_x + 10.0, y - 4.0, panel_w - 20.0, 26.0)
 		action_btn_info = interact

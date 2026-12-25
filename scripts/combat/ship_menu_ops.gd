@@ -108,6 +108,7 @@ func _open_ship_menu(key: String, at: Vector2) -> void:
 	else:
 		g.ship_menu.add_item("Cancel move orders", g.MENU_CANCEL_MOVE)
 	g.ship_menu.add_icon_item(g._icon("broadside"), "Broadside to the enemy", g.MENU_BROADSIDE)
+	g.ship_menu.add_icon_item(g._icon("broadside"), "Swap Broadside (180° Fresh Sidewall)", g.MENU_SWAP_BROADSIDE)
 
 	# Build 280: SITS Flagship Signals submenu — coordinated fleet-wide orders.
 	var sig_rcpts: Array = FlagshipSignalsType.signal_recipients(g)
@@ -439,6 +440,8 @@ func _on_ship_menu(id: int) -> void:
 		g._undo_last_waypoint()
 	elif id == g.MENU_BROADSIDE:
 		g._on_broadside()
+	elif id == g.MENU_SWAP_BROADSIDE:
+		g._on_swap_broadside()
 	elif id == g.MENU_ENG_DRIVE_PRIO:
 		g._toggle_drive_priority()
 	elif id == g.MENU_ENG_OVERTHRUST:
