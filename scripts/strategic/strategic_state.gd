@@ -44,8 +44,8 @@ const PREBATTLE_SAVE_PATH := "user://strategic_campaign_prebattle.json"
 const START_YEAR := 1905
 const DAYS_PER_MONTH := 30
 const DAYS_PER_YEAR := 360
-const WORMHOLE_TRANSIT_DAYS := 0.25
-const HYPER_UNITS_PER_DAY := 32.0
+const WORMHOLE_TRANSIT_DAYS := 0.50
+const HYPER_UNITS_PER_DAY := 24.0
 
 const PLAYABLE_FACTIONS := ["manticore", "haven", "andermani", "silesia"]
 
@@ -355,6 +355,8 @@ var chronicle: Dictionary = {}          # Build 149: Admiralty Chronicle Slice B
 var events_log: Array = []         # [{"day": int, "text": String, "kind": String}]
 var pending_encounter: Dictionary = {}
 var pending_system_alert: Dictionary = {} # Build 129: auto-pause alert on detected hostile arrival
+var pending_border_alert: Dictionary = {} # Build 322: smart auto-slow callout on sensor contact / border crossing
+var recent_wormhole_pulses: Array = []    # Build 322: transient 0.5d wormhole transit pulse rings
 var pending_neutral_supply_prompt: Dictionary = {} # Build 137: player prompt for neutral-port markup supplies
 var pending_breakthrough_pause: bool = false # Build 153: auto-pause on player BuRes breakthrough
 var command_cycle: Dictionary = {} # Build 212: Phase 1 WEGO Command-Cycle state & batched briefing
@@ -644,6 +646,8 @@ func new_campaign(chosen_faction: String = "manticore", seed_val: int = 0, galax
 	events_log.clear()
 	pending_encounter.clear()
 	pending_system_alert.clear()
+	pending_border_alert.clear()
+	recent_wormhole_pulses.clear()
 	pending_neutral_supply_prompt.clear()
 	pending_breakthrough_pause = false
 	command_cycle = CommandCycleType.make_default()
@@ -1452,7 +1456,7 @@ func leg_travel_days(from_id: String, to_id: String, faction_id: String = "") ->
 		speed_mult *= BuResType.transit_speed_mult(empires[faction_id] as Dictionary)
 	for nb in neighbors_of(from_id):
 		if str(nb["to"]) == to_id:
-			var d := WORMHOLE_TRANSIT_DAYS if bool(nb["wormhole"]) else maxf(1.2, float(nb["dist"]) / (HYPER_UNITS_PER_DAY * speed_mult))
+			var d := WORMHOLE_TRANSIT_DAYS if bool(nb["wormhole"]) else maxf(1.8, float(nb["dist"]) / (HYPER_UNITS_PER_DAY * speed_mult))
 			if d < best_days:
 				best_days = d
 				best_wh = bool(nb["wormhole"])
@@ -1484,7 +1488,7 @@ func shortest_paths_from(from_id: String, faction_id: String = "", stop_at_id: S
 		unvisited.erase(cur)
 		for nb in neighbors_of(cur):
 			var nxt: String = str(nb["to"])
-			var edge_d: float = WORMHOLE_TRANSIT_DAYS if bool(nb["wormhole"]) else maxf(1.2, float(nb["dist"]) / hyper_spd)
+			var edge_d: float = WORMHOLE_TRANSIT_DAYS if bool(nb["wormhole"]) else maxf(1.8, float(nb["dist"]) / hyper_spd)
 			var alt: float = cur_d + edge_d
 			if alt < float(dist_map.get(nxt, INF)):
 				dist_map[nxt] = alt
@@ -1613,30 +1617,80 @@ func _begin_next_leg(flt: Dictionary) -> void:
 	flt.erase("_last_intercept_id")
 	flt.erase("_return_dock")
 	var leg_days := float(leg["days"])
-	if not bool(leg["wormhole"]):
+	var is_wh_leg := bool(leg["wormhole"])
+	if not is_wh_leg:
 		var adm_b := BuPersType.admiral_bonuses_for_fleet(flt)
 		var fsl_t: float = float(HighCommandType.fsl_bonuses(self, str(flt["faction"])).get("transit_mult", 1.0))
 		var cls_spd: float = InSystemMovementType.fleet_class_speed_mult(flt)
 		var t_mult := maxf(0.45, float(adm_b.get("transit_mult", 1.0)) * fsl_t * cls_spd)
 		if absf(t_mult - 1.0) > 0.001:
-			leg_days = maxf(1.2, leg_days / t_mult)
+			leg_days = maxf(1.8, leg_days / t_mult)
 		if route.is_empty():
 			var ev_def: Dictionary = InSystemMovementType.entry_vector_def(str(flt.get("entry_vector", "direct")))
 			var ev_mult: float = float(ev_def.get("transit_mult", 1.0))
 			if ev_mult > 1.001:
 				leg_days *= ev_mult
+	else:
+		_push_wormhole_pulse(from_s, next_s, str(flt["faction"]), "depart")
+	var leg_fac: String = str(flt["faction"])
+	if leg_fac != player_faction and is_hostile(player_faction, leg_fac) and systems.has(next_s) and systems.has(from_s):
+		var dst_owner: String = str((systems[next_s] as Dictionary).get("owner", ""))
+		if dst_owner == player_faction and pending_border_alert.is_empty():
+			var src_vis: Dictionary = FogOfWarType.system_visibility(self, player_faction, from_s)
+			if bool(src_vis.get("visible", false)):
+				pending_border_alert = {
+					"kind": "border_crossing",
+					"system_id": next_s,
+					"system_name": str((systems[next_s] as Dictionary).get("name", next_s)),
+					"from_name": str((systems[from_s] as Dictionary).get("name", from_s)),
+					"fleet_id": str(flt.get("id", "")),
+					"fleet_name": str(flt.get("name", "Hostile Fleet")),
+					"faction": leg_fac,
+					"entry": "Wormhole" if is_wh_leg else "Hyperlane",
+				}
 	flt["transit_from"] = from_s
 	flt["transit_to"] = next_s
-	flt["transit_wormhole"] = bool(leg["wormhole"])
+	flt["transit_wormhole"] = is_wh_leg
 	flt["transit_progress"] = 0.0
 	flt["transit_days"] = leg_days
 	invalidate_fleet_cache()
+
+
+func _push_wormhole_pulse(sys_id: String, peer_id: String, faction_id: String, kind: String) -> void:
+	if sys_id == "":
+		return
+	recent_wormhole_pulses.append({
+		"sys_id": sys_id,
+		"peer_id": peer_id,
+		"faction": faction_id,
+		"born_day": day_float,
+		"kind": kind,
+	})
+	while recent_wormhole_pulses.size() > 16:
+		recent_wormhole_pulses.pop_front()
+
+
+func _is_adjacent_to_faction(sys_id: String, faction_id: String) -> bool:
+	for nb in neighbors_of(sys_id):
+		var to_id: String = str(nb.get("to", ""))
+		if systems.has(to_id) and str((systems[to_id] as Dictionary).get("owner", "")) == faction_id:
+			return true
+	return false
 
 
 func step_days(dt_days: float) -> Dictionary:
 	if dt_days <= 0.0 or not pending_encounter.is_empty():
 		return pending_encounter
 	day_float += dt_days
+	# Prune expired wormhole transit pulse rings (> 1.6 days old)
+	if not recent_wormhole_pulses.is_empty():
+		var keep_pulses: Array = []
+		for p_raw in recent_wormhole_pulses:
+			if typeof(p_raw) == TYPE_DICTIONARY:
+				var pd_w: Dictionary = p_raw
+				if day_float - float(pd_w.get("born_day", 0.0)) <= 1.6:
+					keep_pulses.append(pd_w)
+		recent_wormhole_pulses = keep_pulses
 	# 0. Tick coordinated fleet launch holds & messenger boat courier dispatches
 	var sync_launched: Array = FleetSyncType.step_holds(self, dt_days)
 	OniSystemType.step_courier_dispatches(self, dt_days)
@@ -1665,6 +1719,8 @@ func step_days(dt_days: float) -> Dictionary:
 				flt["transit_days"] = 0.0
 				flt["world_pos"] = p1
 				# Build 129: Physically spawn arriving fleet at Hyper-Limit or Wormhole Terminus
+				if was_wh:
+					_push_wormhole_pulse(arrived_id, prev_from, str(flt["faction"]), "arrive")
 				var arr_pos: Vector2 = InSystemMovementType.place_on_arrival(self, flt, arrived_id, prev_from, was_wh)
 				invalidate_fleet_cache()
 				var arr_sys: Dictionary = systems[arrived_id]
@@ -1695,6 +1751,18 @@ func step_days(dt_days: float) -> Dictionary:
 								"fleet_name": str(flt["name"]),
 								"faction": flt_fac,
 								"entry": entry_lbl,
+							}
+					elif pending_border_alert.is_empty():
+						var adj_vis: Dictionary = FogOfWarType.system_visibility(self, player_faction, arrived_id)
+						if bool(adj_vis.get("visible", false)) and _is_adjacent_to_faction(arrived_id, player_faction):
+							pending_border_alert = {
+								"kind": "sensor_contact",
+								"system_id": arrived_id,
+								"system_name": s_name,
+								"fleet_id": str(flt["id"]),
+								"fleet_name": str(flt["name"]),
+								"faction": flt_fac,
+								"entry": "Wormhole Terminus" if was_wh else "Hyper-Limit",
 							}
 				if not arrived_systems.has(arrived_id):
 					arrived_systems.append(arrived_id)
@@ -3280,6 +3348,8 @@ func from_dict(d: Dictionary) -> bool:
 	FogOfWarType.sanitize_state(self)
 	pending_encounter.clear()
 	pending_system_alert.clear()
+	pending_border_alert.clear()
+	recent_wormhole_pulses.clear()
 	pending_neutral_supply_prompt.clear()
 	pending_breakthrough_pause = false
 	var raw_cmd_cycle = d.get("command_cycle", {})

@@ -112,6 +112,12 @@ static func ensure_fleet_pos(state, flt: Dictionary, orrery_cache: Dictionary = 
 		if cur_p.length() > 1.0:
 			if not flt.has("sys_vel_dir") or typeof(flt["sys_vel_dir"]) != TYPE_VECTOR2:
 				flt["sys_vel_dir"] = Vector2.UP
+			if not flt.has("sys_speed"):
+				flt["sys_speed"] = 0.0
+			if not flt.has("loiter_angle"):
+				flt["loiter_angle"] = cur_p.angle()
+			if not flt.has("loiter_anchor") or typeof(flt["loiter_anchor"]) != TYPE_VECTOR2:
+				flt["loiter_anchor"] = cur_p
 			if not flt.has("sys_order") or typeof(flt["sys_order"]) != TYPE_DICTIONARY:
 				flt["sys_order"] = {}
 			return cur_p
@@ -125,12 +131,17 @@ static func ensure_fleet_pos(state, flt: Dictionary, orrery_cache: Dictionary = 
 	var ring_r := clampf(prim_r + (34.0 if is_owner else 58.0), 92.0, hl_r - 48.0)
 	var h_ang := float(abs(hash(fid + "::" + sid)) % 360) * (PI / 180.0)
 	var pos := Vector2.from_angle(h_ang) * ring_r
+	var anchor_p: Vector2 = pos
 	if is_owner and state != null and sid != "":
 		var home_st: Dictionary = pick_best_service_station(state, flt, sid, orrery_cache)
 		if not home_st.is_empty():
-			pos = Vector2(home_st["pos"]) + Vector2.from_angle(h_ang) * 14.0
+			anchor_p = Vector2(home_st["pos"])
+			pos = anchor_p + Vector2.from_angle(h_ang) * 20.0
 	flt["sys_pos"] = pos
 	flt["sys_vel_dir"] = Vector2.from_angle(h_ang + PI * 0.5)
+	flt["sys_speed"] = 0.0
+	flt["loiter_angle"] = h_ang
+	flt["loiter_anchor"] = anchor_p
 	if not flt.has("sys_order") or typeof(flt["sys_order"]) != TYPE_DICTIONARY:
 		flt["sys_order"] = {}
 	return pos
@@ -548,6 +559,26 @@ static func step_days(state, dt_days: float) -> void:
 					flt["sys_order"] = ord
 
 			if kind == "" or kind == "spool_hyper":
+				# Build 322: Calm station loiter orbits (smooth gentle orbit around docked station or anchor)
+				var cur_spd_idle: float = clampf(float(flt.get("sys_speed", 0.0)), 0.0, 1.0)
+				flt["sys_speed"] = maxf(0.0, cur_spd_idle - 3.6 * dt_days)
+				if kind == "":
+					var dock_info: Dictionary = fleet_docked_station(state, flt, orr_cache)
+					var l_anchor: Vector2 = Vector2(dock_info["pos"]) if bool(dock_info.get("docked", false)) else Vector2(flt.get("loiter_anchor", cur_p))
+					var l_rad: float = 20.0 if bool(dock_info.get("docked", false)) else 14.0
+					if cur_p.distance_to(l_anchor) > 42.0:
+						l_anchor = cur_p
+						flt["loiter_anchor"] = l_anchor
+					var l_ang: float = float(flt.get("loiter_angle", (cur_p - l_anchor).angle())) + 0.34 * dt_days
+					flt["loiter_angle"] = l_ang
+					var tgt_orb: Vector2 = l_anchor + Vector2.from_angle(l_ang) * l_rad
+					var blend_t: float = clampf(1.0 - exp(-2.8 * dt_days), 0.0, 1.0)
+					flt["sys_pos"] = cur_p.lerp(tgt_orb, blend_t)
+					var tang_dir: Vector2 = Vector2.from_angle(l_ang + PI * 0.5)
+					var prev_vd: Vector2 = Vector2(flt.get("sys_vel_dir", tang_dir))
+					var cur_a: float = prev_vd.angle() if prev_vd.length_squared() > 0.001 else tang_dir.angle()
+					var next_a: float = cur_a + clampf(wrapf(tang_dir.angle() - cur_a, -PI, PI), -3.2 * dt_days, 3.2 * dt_days)
+					flt["sys_vel_dir"] = Vector2.from_angle(next_a)
 				continue
 
 			# Resolve dynamic target position for tracking orders
@@ -572,20 +603,43 @@ static func step_days(state, dt_days: float) -> void:
 			if kind == "attack_fleet" and fac == str(state.player_faction):
 				max_step *= 1.18
 			if dist > 2.0:
-				var dir := delta / dist
-				flt["sys_vel_dir"] = dir
+				var desired_dir := delta / dist
+				# Build 322: Smooth heading slerp (no instant direction snapping)
+				var raw_vd: Variant = flt.get("sys_vel_dir", desired_dir)
+				var cur_vd: Vector2 = Vector2(raw_vd) if typeof(raw_vd) == TYPE_VECTOR2 and (raw_vd as Vector2).length_squared() > 0.001 else desired_dir
+				var cur_ang: float = cur_vd.angle()
+				var ang_diff: float = wrapf(desired_dir.angle() - cur_ang, -PI, PI)
+				var max_turn: float = 5.2 * dt_days
+				var next_ang: float = cur_ang + clampf(ang_diff, -max_turn, max_turn)
+				var smooth_dir: Vector2 = Vector2.from_angle(next_ang)
+				flt["sys_vel_dir"] = smooth_dir
 				if kind == "escort" and dist <= 22.0:
+					flt["sys_speed"] = maxf(0.0, float(flt.get("sys_speed", 0.0)) - 4.0 * dt_days)
 					continue
-				if dist <= max_step:
+				# Build 322: Eased acceleration & smooth braking curve approaching waypoint
+				var brake_frac: float = clampf(dist / 42.0, 0.16, 1.0)
+				var eased_tgt: float = brake_frac * brake_frac * (3.0 - 2.0 * brake_frac)
+				eased_tgt = clampf(maxf(0.18, eased_tgt), 0.18, 1.0)
+				var cur_spd: float = clampf(float(flt.get("sys_speed", 0.2)), 0.0, 1.0)
+				var rate: float = 2.8 if eased_tgt > cur_spd else 4.2
+				cur_spd = move_toward(cur_spd, eased_tgt, rate * dt_days)
+				flt["sys_speed"] = cur_spd
+				var move_step: float = max_step * cur_spd
+				# Blend slightly toward desired_dir so tight turns still make forward progress
+				var move_dir: Vector2 = smooth_dir.lerp(desired_dir, 0.55).normalized()
+				if dist <= move_step:
 					flt["sys_pos"] = dest
+					flt["loiter_anchor"] = dest
 				else:
-					flt["sys_pos"] = cur_p + dir * max_step
+					flt["sys_pos"] = cur_p + move_dir * move_step
 
 			# Check arrival actions for POI orders
 			var new_dist := Vector2(flt["sys_pos"]).distance_to(dest)
 			if kind == "move" or kind == "orbit" or kind == "retreat_hyper" or kind == "sweep" or kind == "skirt" or kind == "depart_burn":
 				if new_dist <= 10.0:
 					flt["sys_order"] = {}
+					flt["loiter_anchor"] = Vector2(flt["sys_pos"])
+					flt["loiter_angle"] = 0.0
 			elif kind == "dock" and new_dist <= DOCK_ORBIT_RADIUS:
 				var st_lbl: String = str(ord.get("label", "Station")).replace("Dock at ", "")
 				flt["sys_order"] = {}
@@ -631,6 +685,11 @@ static func serialize_fleet_in_system(flt: Dictionary) -> void:
 	if flt.has("sys_vel_dir") and typeof(flt["sys_vel_dir"]) == TYPE_VECTOR2:
 		var sv := Vector2(flt["sys_vel_dir"])
 		flt["sys_vel_dir"] = {"x": sv.x, "y": sv.y}
+	if flt.has("loiter_anchor") and typeof(flt["loiter_anchor"]) == TYPE_VECTOR2:
+		var la := Vector2(flt["loiter_anchor"])
+		flt["loiter_anchor"] = {"x": la.x, "y": la.y}
+	flt["sys_speed"] = clampf(float(flt.get("sys_speed", 0.0)), 0.0, 1.0)
+	flt["loiter_angle"] = float(flt.get("loiter_angle", 0.0))
 	if flt.has("sys_order") and typeof(flt["sys_order"]) == TYPE_DICTIONARY:
 		var ord: Dictionary = (flt["sys_order"] as Dictionary).duplicate(true)
 		if ord.has("target_pos") and typeof(ord["target_pos"]) == TYPE_VECTOR2:
@@ -667,6 +726,14 @@ static func deserialize_fleet_in_system(flt: Dictionary) -> void:
 		flt["sys_vel_dir"] = Vector2(float(svd.get("x", 0.0)), float(svd.get("y", -1.0)))
 	elif typeof(sv_raw) != TYPE_VECTOR2:
 		flt["sys_vel_dir"] = Vector2.UP
+	flt["sys_speed"] = clampf(float(flt.get("sys_speed", 0.0)), 0.0, 1.0)
+	flt["loiter_angle"] = float(flt.get("loiter_angle", 0.0))
+	var la_raw = flt.get("loiter_anchor", null)
+	if typeof(la_raw) == TYPE_DICTIONARY:
+		var lad: Dictionary = la_raw
+		flt["loiter_anchor"] = Vector2(float(lad.get("x", 0.0)), float(lad.get("y", 0.0)))
+	elif typeof(la_raw) != TYPE_VECTOR2:
+		flt.erase("loiter_anchor")
 	var ord_raw = flt.get("sys_order", {})
 	if typeof(ord_raw) == TYPE_DICTIONARY:
 		var ord: Dictionary = (ord_raw as Dictionary).duplicate(true)

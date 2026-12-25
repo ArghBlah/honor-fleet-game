@@ -11,11 +11,18 @@ const CicPagedListType = preload("res://scripts/ui/cic_paged_list.gd")
 
 var _res_tag := "1280x720"
 var _target_size := Vector2i(1280, 720)
+var _shot_filter: PackedStringArray = PackedStringArray()
 
 
 func _initialize() -> void:
 	_parse_args()
 	_run_audit.call_deferred()
+
+
+func _want_shot(shot_id: String) -> bool:
+	if _shot_filter.is_empty():
+		return true
+	return _shot_filter.has(shot_id.strip_edges().to_lower())
 
 
 func _parse_args() -> void:
@@ -28,6 +35,13 @@ func _parse_args() -> void:
 				var h: int = maxi(600, int(parts[1]))
 				_target_size = Vector2i(w, h)
 				_res_tag = "%dx%d" % [w, h]
+		elif args[i] == "--shots" and i + 1 < args.size():
+			_shot_filter = PackedStringArray()
+			var raw_list: PackedStringArray = args[i + 1].split(",")
+			for item in raw_list:
+				var tok: String = item.strip_edges().to_lower()
+				if tok != "":
+					_shot_filter.append(tok)
 
 
 func _wait_frames(n: int) -> void:
@@ -61,49 +75,111 @@ func _run_audit() -> void:
 	await _wait_frames(6)
 
 	var screens: Array = []
+	var mm: Variant = playtest.get("main_menu_ui")
+	var sbridge: Variant = playtest.get("strategic_bridge_ops")
 
 	# 1. Intro Main Menu
-	screens.append(await _capture_screen("01_intro_menu", playtest, false))
+	if _want_shot("intro_menu"):
+		screens.append(await _capture_screen("01_intro_menu", playtest, false))
 
 	# 2. Intro Quick Battle Scenario Browser
-	var mm: Variant = playtest.get("main_menu_ui")
-	if mm != null and mm.has_method("open_stage"):
-		mm.call("open_stage", "skirmish")
-		await _wait_frames(6)
-		screens.append(await _capture_screen("02_intro_quick_battle", playtest, false))
+	if _want_shot("intro_quick_battle"):
+		if mm != null and mm.has_method("open_stage"):
+			mm.call("open_stage", "skirmish")
+			await _wait_frames(6)
+			screens.append(await _capture_screen("02_intro_quick_battle", playtest, false))
 
 	# 3. Quick Battle Deployment Overlay (opaque setup screen)
-	if mm != null and mm is CanvasItem:
-		(mm as CanvasItem).visible = false
-	var dep_ops: Variant = playtest.get("deployment_ops")
-	if dep_ops != null and dep_ops.has_method("_on_deploy_pressed"):
-		playtest.set("selected_scenario", {})
-		dep_ops.call("_on_deploy_pressed")
-		await _wait_frames(6)
-		screens.append(await _capture_screen("03_deploy_overlay", playtest, false))
-		var dep_pop: Variant = playtest.get("deploy_popup")
-		if dep_pop != null and dep_pop is CanvasItem:
-			(dep_pop as CanvasItem).visible = false
+	if _want_shot("deploy_overlay"):
+		if mm != null and mm is CanvasItem:
+			(mm as CanvasItem).visible = false
+		var dep_ops: Variant = playtest.get("deployment_ops")
+		if dep_ops != null and dep_ops.has_method("_on_deploy_pressed"):
+			playtest.set("selected_scenario", {})
+			dep_ops.call("_on_deploy_pressed")
+			await _wait_frames(6)
+			screens.append(await _capture_screen("03_deploy_overlay", playtest, false))
+			var dep_pop: Variant = playtest.get("deploy_popup")
+			if dep_pop != null and dep_pop is CanvasItem:
+				(dep_pop as CanvasItem).visible = false
 
 	# 4. Tactical Battle: The Basilisk Station Sweep (orbital planet backdrop + Auto-Roll HUD)
-	var all_sc: Array = ScenarioDataType.load_all_scenarios()
-	var basilisk_sc: Dictionary = {}
-	for sc_raw in all_sc:
-		var sc: Dictionary = sc_raw
-		if str(sc.get("id", "")) == "basilisk_station_sweep":
-			basilisk_sc = sc
-			break
-	var sbridge: Variant = playtest.get("strategic_bridge_ops")
-	if not basilisk_sc.is_empty() and sbridge != null and sbridge.has_method("_start_scenario_battle"):
-		sbridge.call("_start_scenario_battle", basilisk_sc)
-		await _wait_frames(8)
-		screens.append(await _capture_screen("04_tactical_basilisk", playtest, true))
+	if _want_shot("tactical_basilisk"):
+		var all_sc: Array = ScenarioDataType.load_all_scenarios()
+		var basilisk_sc: Dictionary = {}
+		for sc_raw in all_sc:
+			var sc: Dictionary = sc_raw
+			if str(sc.get("id", "")) == "basilisk_station_sweep":
+				basilisk_sc = sc
+				break
+		if not basilisk_sc.is_empty() and sbridge != null and sbridge.has_method("_start_scenario_battle"):
+			sbridge.call("_start_scenario_battle", basilisk_sc)
+			await _wait_frames(8)
+			screens.append(await _capture_screen("04_tactical_basilisk", playtest, true))
 
-	# 5. 4X Strategic Map (Manticore campaign)
-	if sbridge != null and sbridge.has_method("_on_menu_new_strategic_campaign"):
+	# 5-7. 4X Strategic Campaign Captures (Galaxy Map + Manticore Orrery Overview & Fleet Selected)
+	var need_strat: bool = _want_shot("strategic_4x") or _want_shot("orrery_overview") or _want_shot("orrery_fleet_selected")
+	if need_strat and sbridge != null and sbridge.has_method("_on_menu_new_strategic_campaign"):
 		sbridge.call("_on_menu_new_strategic_campaign", "manticore", {})
 		await _wait_frames(10)
-		screens.append(await _capture_screen("05_strategic_4x", playtest, false))
+		if _want_shot("strategic_4x"):
+			screens.append(await _capture_screen("05_strategic_4x", playtest, false))
+
+		var sui: Variant = playtest.get("strategic_ui")
+		if sui != null and _want_shot("orrery_overview"):
+			if sui.has_method("open_system_view"):
+				sui.call("open_system_view", "manticore", false, true)
+			sui.set("selected_fleet_id", "")
+			sui.set("fleet_drawer_open", false)
+			sui.set("selected_sys_id", "")
+			var ssv_ov: Variant = sui.get("star_system_view")
+			if ssv_ov != null:
+				ssv_ov.set("selected_fleet_id", "")
+				if ssv_ov.has_method("refresh_from_state"):
+					ssv_ov.call("refresh_from_state")
+				if ssv_ov.has_method("queue_redraw"):
+					ssv_ov.call("queue_redraw")
+			if sui.has_method("_sync_panel_visibility"):
+				sui.call("_sync_panel_visibility")
+			if sui.has_method("_refresh_inspector"):
+				sui.call("_refresh_inspector")
+			if sui.has_method("queue_redraw"):
+				sui.call("queue_redraw")
+			await _wait_frames(8)
+			screens.append(await _capture_screen("06_orrery_overview", playtest, false))
+
+		if sui != null and _want_shot("orrery_fleet_selected"):
+			if sui.has_method("open_system_view"):
+				sui.call("open_system_view", "manticore", false, true)
+			var st_obj: Variant = sui.get("state")
+			var pick_fid: String = ""
+			if st_obj != null and st_obj.has_method("fleets_in_system"):
+				var flts_raw: Variant = st_obj.call("fleets_in_system", "manticore")
+				if typeof(flts_raw) == TYPE_ARRAY:
+					for flt_item in (flts_raw as Array):
+						if typeof(flt_item) == TYPE_DICTIONARY:
+							var fd: Dictionary = flt_item
+							if str(fd.get("faction", "")) == "manticore":
+								pick_fid = str(fd.get("id", ""))
+								break
+			sui.set("selected_fleet_id", pick_fid)
+			sui.set("fleet_drawer_open", false)
+			sui.set("selected_sys_id", "")
+			var ssv_sel: Variant = sui.get("star_system_view")
+			if ssv_sel != null:
+				ssv_sel.set("selected_fleet_id", pick_fid)
+				if ssv_sel.has_method("refresh_from_state"):
+					ssv_sel.call("refresh_from_state")
+				if ssv_sel.has_method("queue_redraw"):
+					ssv_sel.call("queue_redraw")
+			if sui.has_method("_sync_panel_visibility"):
+				sui.call("_sync_panel_visibility")
+			if sui.has_method("_refresh_inspector"):
+				sui.call("_refresh_inspector")
+			if sui.has_method("queue_redraw"):
+				sui.call("queue_redraw")
+			await _wait_frames(8)
+			screens.append(await _capture_screen("07_orrery_fleet_selected", playtest, false))
 
 	var report: Dictionary = {
 		"resolution": _res_tag,

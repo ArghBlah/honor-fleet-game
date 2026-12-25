@@ -57,7 +57,10 @@ const CURATED_SYSTEMS := {
 			{"name": "Manticore (HMSS Hephaestus)", "type": "terran", "orbit_r": 112.0, "radius": 9.5, "moons": 1, "habitable": true, "primary": true},
 			{"name": "Sphinx (HMSS Vulcan)", "type": "alpine", "orbit_r": 166.0, "radius": 8.8, "moons": 2, "habitable": true, "primary": false},
 			{"name": "Gryphon (HMSS Weyland)", "type": "ice", "orbit_r": 224.0, "radius": 7.6, "moons": 1, "habitable": true, "primary": false},
-			{"name": "Unicorn Belt", "type": "gas_giant", "orbit_r": 292.0, "radius": 13.5, "moons": 3, "habitable": false, "primary": false, "ringed": true},
+			{"name": "Unicorn IV", "type": "gas_giant", "orbit_r": 318.0, "radius": 13.5, "moons": 3, "habitable": false, "primary": false, "ringed": true},
+		],
+		"belts": [
+			{"name": "Unicorn Belt", "inner_r": 254.0, "outer_r": 292.0},
 		],
 	},
 	"haven": {
@@ -221,6 +224,87 @@ const CURATED_SYSTEMS := {
 }
 
 
+static func _make_craggy_poly(rng: RandomNumberGenerator, radius: float, vert_count: int) -> PackedVector2Array:
+	var pts := PackedVector2Array()
+	for vi in range(vert_count):
+		var a: float = (float(vi) / float(vert_count)) * TAU + rng.randf_range(-0.18, 0.18)
+		var rr: float = radius * rng.randf_range(0.58, 1.16)
+		pts.append(Vector2.from_angle(a) * rr)
+	return pts
+
+
+# Build 322: Deterministic rocky sunlit 2D asteroid belt generator (boulders, rubble shards, mineral specks & dust wisps).
+static func _build_rocky_belt(rng: RandomNumberGenerator, belt_name: String, inner_r: float, outer_r: float) -> Dictionary:
+	var mid_r: float = (inner_r + outer_r) * 0.5
+	var half_w: float = maxf(8.0, (outer_r - inner_r) * 0.5)
+	var boulders: Array = []
+	var shards: Array = []
+	var specks: Array = []
+	var wisps: Array = []
+
+	for _wi in range(22):
+		var wa: float = rng.randf_range(0.0, TAU)
+		var wr: float = mid_r + rng.randf_range(-half_w * 0.55, half_w * 0.55)
+		wisps.append({
+			"angle": wa,
+			"r": wr,
+			"rad": rng.randf_range(26.0, 48.0),
+			"alpha": rng.randf_range(0.055, 0.105),
+		})
+
+	for _bi in range(52):
+		var ba: float = rng.randf_range(0.0, TAU)
+		var gauss: float = (rng.randf() + rng.randf() + rng.randf()) / 3.0 - 0.5
+		var br: float = mid_r + gauss * (half_w * 1.9)
+		var bsz: float = rng.randf_range(3.2, 6.6)
+		var warm: float = rng.randf_range(-0.06, 0.08)
+		boulders.append({
+			"angle": ba,
+			"r": br,
+			"size": bsz,
+			"rot": rng.randf_range(0.0, TAU),
+			"rot_spd": rng.randf_range(-0.18, 0.18),
+			"tint": Color(clampf(0.46 + warm, 0.30, 0.62), clampf(0.42 + warm * 0.7, 0.28, 0.58), clampf(0.38 + warm * 0.4, 0.26, 0.54), 1.0),
+			"verts": _make_craggy_poly(rng, bsz, 7),
+		})
+
+	for _si in range(118):
+		var sa: float = rng.randf_range(0.0, TAU)
+		var gauss_s: float = (rng.randf() + rng.randf()) * 0.5 - 0.5
+		var sr: float = mid_r + gauss_s * (half_w * 2.1)
+		var ssz: float = rng.randf_range(1.4, 3.0)
+		var tint_v: float = rng.randf_range(0.42, 0.68)
+		shards.append({
+			"angle": sa,
+			"r": sr,
+			"size": ssz,
+			"rot": rng.randf_range(0.0, TAU),
+			"tint": Color(tint_v, tint_v * 0.92, tint_v * 0.82, rng.randf_range(0.62, 0.90)),
+			"verts": _make_craggy_poly(rng, ssz, rng.randi_range(4, 5)),
+		})
+
+	for _pi in range(160):
+		var pa: float = rng.randf_range(0.0, TAU)
+		var pr: float = mid_r + rng.randf_range(-half_w * 1.15, half_w * 1.15)
+		specks.append({
+			"angle": pa,
+			"r": pr,
+			"size": rng.randf_range(0.75, 1.45),
+			"alpha": rng.randf_range(0.28, 0.64),
+		})
+
+	return {
+		"kind": "asteroid_belt",
+		"name": belt_name,
+		"inner_r": inner_r,
+		"outer_r": outer_r,
+		"boulders": boulders,
+		"shards": shards,
+		"specks": specks,
+		"wisps": wisps,
+	}
+
+
 static func _make_system_rng(sys_id: String, galaxy_seed: int) -> RandomNumberGenerator:
 	var rng := RandomNumberGenerator.new()
 	var h := hash("%s::%d::orrery_v1" % [sys_id, galaxy_seed])
@@ -361,14 +445,14 @@ static func _get_or_build_static_geo(state, sys_id: String, sys: Dictionary) -> 
 	var prim_base_ang := float(prim_planet.get("base_angle", 0.6))
 
 	var hazards: Array = []
+	if cur_key != "":
+		var cur_belts: Dictionary = CURATED_SYSTEMS[cur_key] as Dictionary
+		for b_raw in (cur_belts.get("belts", []) as Array):
+			var bd: Dictionary = b_raw as Dictionary
+			hazards.append(_build_rocky_belt(rng, str(bd.get("name", "%s Belt" % sys_name)), float(bd.get("inner_r", 240.0)), float(bd.get("outer_r", 276.0))))
 	if terrain == "asteroid":
 		var belt_r := clampf(prim_orbit_r + 74.0, 170.0, hyper_limit_r - 58.0)
-		var rocks: Array = []
-		for r_i in range(44):
-			var ra := float(r_i) * (TAU / 44.0) + rng.randf_range(-0.06, 0.06)
-			var rr := belt_r + rng.randf_range(-14.0, 14.0)
-			rocks.append({"angle": ra, "r": rr, "size": rng.randf_range(1.6, 3.8)})
-		hazards.append({"kind": "asteroid_belt", "name": "%s Asteroid Belt" % sys_name, "inner_r": belt_r - 16.0, "outer_r": belt_r + 16.0, "rocks": rocks})
+		hazards.append(_build_rocky_belt(rng, "%s Asteroid Belt" % sys_name, belt_r - 19.0, belt_r + 19.0))
 	elif terrain == "nebula":
 		var clouds: Array = []
 		for c_i in range(4):
@@ -668,6 +752,15 @@ static func collect_live_entities(state, sys_id: String, orrery: Dictionary, sim
 		var raw_pat: Variant = flt.get("patrol", {})
 		var is_pat: bool = typeof(raw_pat) == TYPE_DICTIONARY and bool((raw_pat as Dictionary).get("active", false)) and not bool((raw_pat as Dictionary).get("paused", false))
 		var sp_days: float = float(flt.get("hyper_spool_days", 0.0))
+		var spd_frac: float = clampf(float(flt.get("sys_speed", 0.0)), 0.0, 1.0)
+		var eta_d: float = 0.0
+		if not ord_copy.is_empty():
+			var okind_e: String = str(ord_copy.get("kind", ""))
+			if okind_e != "" and okind_e != "hold":
+				var tgt_p_e: Vector2 = Vector2(ord_copy.get("target_pos", pos))
+				var dist_e: float = pos.distance_to(tgt_p_e)
+				var base_s_e: float = 92.0 * maxf(0.50, 1.0 - (0.38 if bool(flt.get("silent_approach", false)) else 0.0))
+				eta_d = dist_e / maxf(24.0, base_s_e)
 		out_fleets.append({
 			"id": fid,
 			"name": str(flt.get("name", fid)),
@@ -675,6 +768,8 @@ static func collect_live_entities(state, sys_id: String, orrery: Dictionary, sim
 			"ship_count": (flt.get("ships", []) as Array).size(),
 			"pos": pos,
 			"vel_dir": vdir,
+			"speed_frac": spd_frac,
+			"eta_days": eta_d,
 			"sys_order": ord_copy,
 			"sensor_radius": FogOfWarType.fleet_sensor_radius(state, flt) if fac == pf else 0.0,
 			"in_transit": false,

@@ -48,12 +48,18 @@ const BattleDossierPanelType = preload("res://scripts/strategic/ui/battle_dossie
 const CommandCycleType = preload("res://scripts/strategic/command_cycle.gd")
 const CycleBriefingModalType = preload("res://scripts/strategic/ui/cycle_briefing_modal.gd")
 const AutonomousDetachmentsType = preload("res://scripts/strategic/autonomous_detachments.gd")
+const GalaxyMapGeometryType = preload("res://scripts/strategic/galaxy_map_geometry.gd")
+const FleetShipRowType = preload("res://scripts/strategic/ui/fleet_ship_row.gd")
 
 const FAST_HEAVY_INTERVAL := 0.28
 const GALAXY_ZOOM_MIN := 0.34
 const GALAXY_ZOOM_MAX := 4.10
 const ORRERY_PREVIEW_START := 1.45
 const ORRERY_HANDOFF_ZOOM := 3.55
+const GALAXY_BASE_DAYS_PER_SEC := 0.50
+const ORRERY_BASE_DAYS_PER_SEC := 0.25
+const SPEED_STEPS: Array[float] = [0.5, 1.0, 2.0, 4.0]
+const DIVE_DURATION := 0.45
 
 signal command_battle_requested(encounter: Dictionary)
 signal main_menu_requested()
@@ -85,14 +91,45 @@ var _flashpoint_charm_rect: Rect2 = Rect2()
 var _hover_flashpoint_charm: bool = false
 var sync_selected_ids: Array = []
 var sim_paused := true
-var sim_speed := 2.0          # Playback speed during Command Cycle execution (1x = 1.5 game days / real second)
+var sim_speed := 1.0          # Playback speed multiplier (1x = 0.50 d/s Galaxy, 0.25 d/s Orrery)
 var anim_t := 0.0
 var ui_anim_t: float = 0.0
 var star_dots: Array = []
 var _neb_a_tex: GradientTexture2D
 var _neb_b_tex: GradientTexture2D
+var _dust_c_tex: GradientTexture2D
+var _dust_d_tex: GradientTexture2D
 var _bloom_tex_cache: Dictionary = {}
-var show_cic_grid := false
+var _territory_cache: Dictionary = {}
+var _territory_cache_sig: String = ""
+var _pending_initial_fit: bool = false
+var _cam_target_world := Vector2.ZERO
+var _cam_pan_lerping: bool = false
+var show_cic_grid := true
+# Build 322: 0.45s Galaxy <-> Orrery Zoom-Dive Transition state
+var _dive_active: bool = false
+var _dive_dir: int = 1
+var _dive_t: float = 0.0
+var _dive_sys_id: String = ""
+var _dive_start_cam := Vector2.ZERO
+var _dive_start_zoom: float = 1.0
+var _dive_end_zoom: float = 1.0
+var _pre_dive_zoom: float = 1.0
+var _dive_orrery_ready: bool = false
+var _dive_bloom_alpha: float = 0.0
+var _dive_bloom_pos := Vector2.ZERO
+var _dive_bloom_color := Color(1.0, 0.92, 0.72, 1.0)
+var _galaxy_dive_fade: float = 1.0
+var _dive_fx_overlay: Control = null
+var _dive_bloom_tex: GradientTexture2D = null
+# Build 322: Smart Auto-Slow / Soft-Pause corner callout
+var auto_slow_panel: MilspecPanelType = null
+var _auto_slow_hdr_lbl: Label = null
+var _auto_slow_body_lbl: Label = null
+var _auto_slow_focus_btn: Button = null
+var _auto_slow_sys_id: String = ""
+var _auto_slow_timer: float = 0.0
+var _auto_slow_is_soft_pause: bool = false
 var _hover_world_pos: Vector2 = Vector2.ZERO
 var fleet_drawer_open := false
 var _ctx_target_kind := ""
@@ -170,9 +207,15 @@ var _right_cmd_banner: PanelContainer
 var right_cmd_title_lbl: Label
 var _cmd_portrait_frame: PortraitFrameType
 var _cmd_flagship_lbl: Label
+var _cmd_supply_pill: PanelContainer
+var _cmd_supply_lbl: Label
 var _cmd_readiness_bar: CicWidgetsType.SegmentedPipBar
 var _cmd_ordnance_bar: CicWidgetsType.SegmentedPipBar
 var _cmd_silhouette_strip: CicWidgetsType.ShipSilhouetteStrip
+var _cmd_action_intercept_btn: Button
+var _cmd_action_patrol_btn: Button
+var _cmd_action_dock_btn: Button
+var _cmd_action_hyper_btn: Button
 var fleet_detail_box: VBoxContainer
 var fleet_officer_card: MilspecPanelType
 var fleet_officer_lbl: Label
@@ -299,9 +342,24 @@ func _notification(what: int) -> void:
 		drag_panning = false
 		_rmb_click_down = false
 		_both_cam_pan = false
+		if _dive_active:
+			_complete_dive_immediately()
+	elif what == NOTIFICATION_RESIZED and _pending_initial_fit and state != null and size.x > 120.0 and size.y > 120.0:
+		_pending_initial_fit = false
+		_fit_galaxy_view(true)
 
 
 func _input(event: InputEvent) -> void:
+	# Build 322: Instant click or Esc skip during 0.45s Galaxy <-> Orrery zoom-dive (zero stuck input)
+	if _dive_active:
+		if event is InputEventKey and (event as InputEventKey).pressed and (event as InputEventKey).keycode == KEY_ESCAPE:
+			_complete_dive_immediately()
+			get_viewport().set_input_as_handled()
+			return
+		elif event is InputEventMouseButton and (event as InputEventMouseButton).pressed and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
+			_complete_dive_immediately()
+			get_viewport().set_input_as_handled()
+			return
 	if event is InputEventMouseButton:
 		var mb: InputEventMouseButton = event
 		if not mb.pressed:
@@ -371,18 +429,31 @@ func set_build_label(lbl: String) -> void:
 func bind_state(st: StrategicStateType) -> void:
 	state = st
 	sim_paused = true
-	sim_speed = 2.0
+	sim_speed = 1.0
+	if _dive_active:
+		_dive_active = false
+		_dive_bloom_alpha = 0.0
+		_galaxy_dive_fade = 1.0
+	_cam_pan_lerping = false
+	_territory_cache.clear()
+	_territory_cache_sig = ""
 	if st != null:
 		CommandCycleType.ensure_state(st)
-	var sys_n := st.systems.size() if st != null else 30
-	var init_zoom := 1.0 if sys_n <= 40 else (0.74 if sys_n <= 60 else 0.58)
+	var fit_d: Dictionary = GalaxyMapGeometryType.compute_network_fit(st.systems if st != null else {}, size, 28.0, 28.0, 114.0, 42.0)
+	var init_zoom: float = float(fit_d.get("zoom", 1.0))
 	map_zoom = init_zoom
 	target_map_zoom = init_zoom
+	cam_world = Vector2(fit_d.get("center", Vector2.ZERO))
+	_cam_target_world = cam_world
+	_pending_initial_fit = (size.x < 120.0 or size.y < 120.0)
 	selected_sys_id = ""
 	selected_fleet_id = ""
 	fleet_drawer_open = false
 	system_view_active = false
 	system_view_sys_id = ""
+	_auto_slow_timer = 0.0
+	if auto_slow_panel != null:
+		auto_slow_panel.visible = false
 	_zoom_in_star_notches = 0
 	_zoom_anchor_active = false
 	_auto_enter_sys_id = ""
@@ -437,24 +508,40 @@ func bind_state(st: StrategicStateType) -> void:
 		dispatch_bubble_bar.reset_for_state(st)
 	_dismiss_missing_prospector_banner()
 	_init_seen_log_tracking()
-	_center_on_capital(false)
+	_fit_galaxy_view(true)
 	_apply_responsive_layout(true)
 	_refresh_all(true)
 	refresh_cic_theme()
 	queue_redraw()
 
 
-func _center_on_capital(select_sys: bool = false) -> void:
+func _fit_galaxy_view(instant: bool = true) -> void:
 	if state == null:
+		return
+	var fit_d: Dictionary = GalaxyMapGeometryType.compute_network_fit(state.systems, size, 28.0, 28.0, 114.0, 42.0)
+	var fit_c: Vector2 = Vector2(fit_d.get("center", Vector2.ZERO))
+	var fit_z: float = float(fit_d.get("zoom", 1.0))
+	_zoom_anchor_active = false
+	_auto_enter_sys_id = ""
+	target_map_zoom = fit_z
+	_cam_target_world = fit_c
+	if instant:
+		cam_world = fit_c
+		map_zoom = fit_z
+		_cam_pan_lerping = false
+	else:
+		_cam_pan_lerping = true
+
+
+func _center_on_capital(select_sys: bool = false) -> void:
+	_fit_galaxy_view(false)
+	if state == null or not select_sys:
 		return
 	for sid in state.systems.keys():
 		var s: Dictionary = state.systems[sid]
 		if str(s["owner"]) == state.player_faction and bool(s["shipyard"]):
-			cam_world = Vector2(s["pos"])
-			if select_sys:
-				selected_sys_id = str(sid)
+			selected_sys_id = str(sid)
 			return
-	cam_world = Vector2.ZERO
 
 
 func _panel_style(bg: Color = Color(0.0, 0.0, 0.0, 0.0), border: Color = Color(0.0, 0.0, 0.0, 0.0)) -> StyleBoxFlat:
@@ -500,22 +587,23 @@ func _build_hud() -> void:
 	# Full-bleed Star System Orbital Orrery View (mounted at child index 0 behind all CIC HUD chrome)
 	star_system_view = StarSystemViewType.new()
 	star_system_view.exit_to_galaxy.connect(func() -> void:
-		close_system_view(true, false)
+		_start_dive_out(false)
 	)
 	star_system_view.exit_to_galaxy_seamless.connect(func() -> void:
-		close_system_view(true, true)
+		_start_dive_out(true)
 	)
 	star_system_view.jump_to_system.connect(func(target_sid: String) -> void:
 		if state != null and state.systems.has(target_sid):
-			open_system_view(target_sid)
+			open_system_view(target_sid, false, true)
 	)
 	star_system_view.fleet_selected.connect(func(fid: String) -> void:
 		if state != null and state.fleets.has(fid):
 			selected_fleet_id = fid
-			fleet_drawer_open = true
+			fleet_drawer_open = false
 			_invalidate_hover_route_cache()
 			_refresh_fleet_list()
 			_refresh_inspector()
+			_sync_panel_visibility()
 	)
 	star_system_view.system_body_selected.connect(func(sid: String, body_info: Dictionary) -> void:
 		if state != null and state.systems.has(sid):
@@ -540,6 +628,13 @@ func _build_hud() -> void:
 		_refresh_all(true)
 	)
 	add_child(star_system_view)
+
+	# Build 322: Pass-through overlay for the Phase 2 Zoom-Dive star-corona glow bloom
+	_dive_fx_overlay = Control.new()
+	_dive_fx_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_dive_fx_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_dive_fx_overlay.draw.connect(_draw_dive_fx_overlay)
+	add_child(_dive_fx_overlay)
 
 	# 2-Tier Full-Width Strategic Console Header (Falling Frontier CIC aesthetic)
 	top_bar = MilspecPanelType.new(false, false, 10.0, 4.0)
@@ -822,10 +917,9 @@ func _build_hud() -> void:
 	tools_hb.add_child(z_out)
 	var z_rst := Button.new()
 	z_rst.text = "Center"
+	z_rst.tooltip_text = "Auto-center and zoom-to-fit the star network"
 	z_rst.pressed.connect(func() -> void:
-		var sn := state.systems.size() if state != null else 30
-		target_map_zoom = 1.0 if sn <= 40 else (0.74 if sn <= 60 else 0.58)
-		_center_on_capital(false)
+		_fit_galaxy_view(false)
 		queue_redraw()
 	)
 	tools_hb.add_child(z_rst)
@@ -998,44 +1092,113 @@ func _build_hud() -> void:
 	fleet_detail_box.add_theme_constant_override("separation", 5)
 	rcp_v.add_child(fleet_detail_box)
 
-	# Framed Flag Officer Portrait + Officer/Flagship identity block
-	var port_center := CenterContainer.new()
-	port_center.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	fleet_detail_box.add_child(port_center)
-	_cmd_portrait_frame = PortraitFrameType.new()
-	_cmd_portrait_frame.configure("", "manticore", "FLAG OFFICER", Color(0.74, 0.62, 0.36, 0.95), Vector2(126.0, 148.0))
-	port_center.add_child(_cmd_portrait_frame)
+	# Build 322: Compact Flag Admiral Portrait + Identity + SUPPLY pill badge (sleek horizontal header)
+	var cmd_hdr_hb := HBoxContainer.new()
+	cmd_hdr_hb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	cmd_hdr_hb.add_theme_constant_override("separation", 8)
+	fleet_detail_box.add_child(cmd_hdr_hb)
 
-	fleet_officer_card = MilspecPanelType.new(true, false, 6.0, 4.0)
+	_cmd_portrait_frame = PortraitFrameType.new()
+	_cmd_portrait_frame.configure("", "manticore", "FLAG OFFICER", Color(0.74, 0.62, 0.36, 0.95), Vector2(78.0, 92.0))
+	cmd_hdr_hb.add_child(_cmd_portrait_frame)
+
+	fleet_officer_card = MilspecPanelType.new(true, false, 6.0, 5.0)
 	fleet_officer_card.bracket_length = 0.0
-	fleet_detail_box.add_child(fleet_officer_card)
+	fleet_officer_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	fleet_officer_card.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	cmd_hdr_hb.add_child(fleet_officer_card)
 	var off_v := VBoxContainer.new()
-	off_v.add_theme_constant_override("separation", 1)
+	off_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	off_v.add_theme_constant_override("separation", 3)
 	fleet_officer_card.add_child(off_v)
 	fleet_officer_lbl = Label.new()
 	fleet_officer_lbl.text = "SENIOR CAPTAIN"
 	fleet_officer_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	fleet_officer_lbl.add_theme_font_size_override("font_size", 12)
+	fleet_officer_lbl.add_theme_font_size_override("font_size", 11)
 	CicThemeType.apply_bold(fleet_officer_lbl)
 	off_v.add_child(fleet_officer_lbl)
 	_cmd_flagship_lbl = Label.new()
 	_cmd_flagship_lbl.text = "FLAGSHIP: —"
 	_cmd_flagship_lbl.clip_text = true
-	_cmd_flagship_lbl.add_theme_font_size_override("font_size", 10)
+	_cmd_flagship_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_cmd_flagship_lbl.add_theme_font_size_override("font_size", 9)
 	_cmd_flagship_lbl.add_theme_color_override("font_color", CicThemeType.token("text_muted"))
 	CicThemeType.apply_mono(_cmd_flagship_lbl)
 	off_v.add_child(_cmd_flagship_lbl)
 
-	fleet_stats_card = MilspecPanelType.new(true, false, 6.0, 5.0)
+	# SUPPLY pill badge with rich hover tooltip
+	_cmd_supply_pill = PanelContainer.new()
+	_cmd_supply_pill.mouse_filter = Control.MOUSE_FILTER_STOP
+	_cmd_supply_pill.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	var sup_sb := StyleBoxFlat.new()
+	sup_sb.bg_color = Color(0.08, 0.24, 0.20, 0.92)
+	sup_sb.border_color = Color(0.32, 0.88, 0.72, 0.82)
+	sup_sb.set_border_width_all(1)
+	sup_sb.set_corner_radius_all(2)
+	sup_sb.content_margin_left = 6.0
+	sup_sb.content_margin_right = 6.0
+	sup_sb.content_margin_top = 2.0
+	sup_sb.content_margin_bottom = 2.0
+	_cmd_supply_pill.add_theme_stylebox_override("panel", sup_sb)
+	_cmd_supply_lbl = Label.new()
+	_cmd_supply_lbl.text = "SUPPLY: FULL"
+	_cmd_supply_lbl.add_theme_font_size_override("font_size", 9)
+	_cmd_supply_lbl.add_theme_color_override("font_color", Color(0.52, 0.98, 0.82))
+	CicThemeType.apply_bold(_cmd_supply_lbl)
+	_cmd_supply_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_cmd_supply_pill.add_child(_cmd_supply_lbl)
+	off_v.add_child(_cmd_supply_pill)
+
+	# Compact 4-button Tactical Action Strip: Intercept | Patrol | Dock | Hyper-Jump
+	var act_strip := HBoxContainer.new()
+	act_strip.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	act_strip.add_theme_constant_override("separation", 3)
+	fleet_detail_box.add_child(act_strip)
+
+	_cmd_action_intercept_btn = Button.new()
+	_cmd_action_intercept_btn.text = "Intercept"
+	_cmd_action_intercept_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_cmd_action_intercept_btn.add_theme_font_size_override("font_size", 10)
+	_cmd_action_intercept_btn.tooltip_text = "Order fleet to intercept the nearest detected hostile fleet in system (or sweep locally)."
+	_cmd_action_intercept_btn.pressed.connect(_on_quick_fleet_intercept)
+	act_strip.add_child(_cmd_action_intercept_btn)
+
+	_cmd_action_patrol_btn = Button.new()
+	_cmd_action_patrol_btn.text = "Patrol"
+	_cmd_action_patrol_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_cmd_action_patrol_btn.add_theme_font_size_override("font_size", 10)
+	_cmd_action_patrol_btn.tooltip_text = "Toggle active gravitic patrol sweep in the current system."
+	_cmd_action_patrol_btn.pressed.connect(_on_quick_fleet_patrol)
+	act_strip.add_child(_cmd_action_patrol_btn)
+
+	_cmd_action_dock_btn = Button.new()
+	_cmd_action_dock_btn.text = "Dock"
+	_cmd_action_dock_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_cmd_action_dock_btn.add_theme_font_size_override("font_size", 10)
+	_cmd_action_dock_btn.tooltip_text = "Dock at the best friendly shipyard, depot, or station in this system for repairs and rearming."
+	_cmd_action_dock_btn.pressed.connect(_on_quick_fleet_dock)
+	act_strip.add_child(_cmd_action_dock_btn)
+
+	_cmd_action_hyper_btn = Button.new()
+	_cmd_action_hyper_btn.text = "Hyper-Jump"
+	_cmd_action_hyper_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_cmd_action_hyper_btn.add_theme_font_size_override("font_size", 10)
+	_cmd_action_hyper_btn.tooltip_text = "Burn to the Hyper-Limit perimeter to prepare for hyperspace transit."
+	_cmd_action_hyper_btn.pressed.connect(_on_quick_fleet_hyper_jump)
+	act_strip.add_child(_cmd_action_hyper_btn)
+
+	fleet_stats_card = MilspecPanelType.new(true, false, 6.0, 4.0)
 	fleet_stats_card.bracket_length = 0.0
 	fleet_detail_box.add_child(fleet_stats_card)
 	var st_v := VBoxContainer.new()
-	st_v.add_theme_constant_override("separation", 5)
+	st_v.add_theme_constant_override("separation", 3)
 	fleet_stats_card.add_child(st_v)
 
-	_cmd_readiness_bar = CicWidgetsType.SegmentedPipBar.new(100.0, 20, Color(0.32, 0.80, 0.72, 1.0), "FLEET READINESS", true, 9.0)
+	_cmd_readiness_bar = CicWidgetsType.SegmentedPipBar.new(100.0, 18, Color(0.32, 0.80, 0.72, 1.0), "HULL READINESS", true, 7.0)
+	_cmd_readiness_bar.mouse_filter = Control.MOUSE_FILTER_STOP
 	st_v.add_child(_cmd_readiness_bar)
-	_cmd_ordnance_bar = CicWidgetsType.SegmentedPipBar.new(100.0, 20, Color(0.88, 0.62, 0.24, 1.0), "ORDNANCE CAPACITY", true, 9.0)
+	_cmd_ordnance_bar = CicWidgetsType.SegmentedPipBar.new(100.0, 18, Color(0.88, 0.62, 0.24, 1.0), "ORDNANCE MAGAZINES", true, 7.0)
+	_cmd_ordnance_bar.mouse_filter = Control.MOUSE_FILTER_STOP
 	st_v.add_child(_cmd_ordnance_bar)
 
 	# Hidden legacy label/fill handles kept so zero external refs break
@@ -1060,7 +1223,8 @@ func _build_hud() -> void:
 	CicThemeType.apply_mono(fleet_status_lbl)
 	st_v.add_child(fleet_status_lbl)
 
-	_cmd_silhouette_strip = CicWidgetsType.ShipSilhouetteStrip.new([], Color(0.68, 0.78, 0.84, 0.92), 6, 2)
+	_cmd_silhouette_strip = CicWidgetsType.ShipSilhouetteStrip.new([], Color(0.68, 0.78, 0.84, 0.92), 6, 1)
+	_cmd_silhouette_strip.visible = false
 	st_v.add_child(_cmd_silhouette_strip)
 
 	fleet_entry_row = HBoxContainer.new()
@@ -1209,7 +1373,7 @@ func _build_hud() -> void:
 	_inspector_ships_hdr_lbl.add_theme_color_override("font_color", CicThemeType.token("accent_primary"))
 	sh_hdr_row.add_child(_inspector_ships_hdr_lbl)
 
-	inspector_ships_pager = CicPagedListType.new(5, 1, 3)
+	inspector_ships_pager = CicPagedListType.new(6, 1, 3)
 	fleet_detail_box.add_child(inspector_ships_pager)
 	inspector_ships_pager.attach_pager_to(sh_hdr_row)
 	inspector_ships_box = inspector_ships_pager.content_box as VBoxContainer
@@ -1611,6 +1775,69 @@ func _build_hud() -> void:
 	neutral_supply_recon_btn.add_theme_color_override("font_color", Color(0.45, 1.0, 0.65))
 	neutral_supply_recon_btn.pressed.connect(_return_to_neutral_supply_decision)
 	ns_recon_row.add_child(neutral_supply_recon_btn)
+
+	# Build 322: Crisp corner Auto-Slow / Soft-Pause alert callout (bottom-right, inset left of right_command_panel)
+	auto_slow_panel = MilspecPanelType.new(true, true, 10.0, 7.0)
+	auto_slow_panel.bracket_length = 5.0
+	auto_slow_panel.anchor_left = 1.0
+	auto_slow_panel.anchor_right = 1.0
+	auto_slow_panel.anchor_top = 1.0
+	auto_slow_panel.anchor_bottom = 1.0
+	auto_slow_panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	auto_slow_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	auto_slow_panel.offset_left = -356.0
+	auto_slow_panel.offset_right = -12.0
+	auto_slow_panel.offset_top = -34.0
+	auto_slow_panel.offset_bottom = -34.0
+	auto_slow_panel.custom_minimum_size = Vector2(318.0, 0.0)
+	auto_slow_panel.visible = false
+	add_child(auto_slow_panel)
+	var as_v := VBoxContainer.new()
+	as_v.add_theme_constant_override("separation", 3)
+	auto_slow_panel.add_child(as_v)
+	var as_hr := HBoxContainer.new()
+	as_hr.add_theme_constant_override("separation", 6)
+	as_v.add_child(as_hr)
+	_auto_slow_hdr_lbl = Label.new()
+	_auto_slow_hdr_lbl.text = "AUTO-SLOW 0.5x"
+	_auto_slow_hdr_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_auto_slow_hdr_lbl.add_theme_font_size_override("font_size", 11)
+	_auto_slow_hdr_lbl.add_theme_color_override("font_color", Color(0.96, 0.68, 0.22))
+	CicThemeType.apply_bold(_auto_slow_hdr_lbl)
+	as_hr.add_child(_auto_slow_hdr_lbl)
+	_auto_slow_focus_btn = Button.new()
+	_auto_slow_focus_btn.text = "Focus"
+	_auto_slow_focus_btn.add_theme_font_size_override("font_size", 10)
+	_auto_slow_focus_btn.pressed.connect(func() -> void:
+		if state != null and _auto_slow_sys_id != "" and state.systems.has(_auto_slow_sys_id):
+			if system_view_active:
+				open_system_view(_auto_slow_sys_id, false, true)
+			else:
+				_cam_target_world = Vector2((state.systems[_auto_slow_sys_id] as Dictionary)["pos"])
+				_cam_pan_lerping = true
+				selected_sys_id = _auto_slow_sys_id
+				_refresh_inspector()
+				_sync_panel_visibility()
+				queue_redraw()
+		if auto_slow_panel != null:
+			auto_slow_panel.visible = false
+	)
+	as_hr.add_child(_auto_slow_focus_btn)
+	var as_close := Button.new()
+	as_close.text = "✕"
+	as_close.custom_minimum_size = Vector2(20.0, 18.0)
+	as_close.add_theme_font_size_override("font_size", 10)
+	as_close.pressed.connect(func() -> void:
+		_auto_slow_timer = 0.0
+		if auto_slow_panel != null:
+			auto_slow_panel.visible = false
+	)
+	as_hr.add_child(as_close)
+	_auto_slow_body_lbl = Label.new()
+	_auto_slow_body_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_auto_slow_body_lbl.add_theme_font_size_override("font_size", 10)
+	_auto_slow_body_lbl.add_theme_color_override("font_color", CicThemeType.token("text_main"))
+	as_v.add_child(_auto_slow_body_lbl)
 
 	# Build 151: Detached Character Flashpoint Briefing Modal
 	flashpoint_panel = MilspecPanelType.new(false, true, 16.0, 14.0)
@@ -2082,7 +2309,8 @@ func _close_system_panel() -> void:
 func _sync_panel_visibility() -> void:
 	var has_flt := (state != null and selected_fleet_id != "" and state.fleets.has(selected_fleet_id))
 	var has_sys := (state != null and selected_sys_id != "" and state.systems.has(selected_sys_id))
-	var show_left := fleet_drawer_open or has_flt
+	# Build 322: Keep left Fleet List tucked closed on single-fleet selection so canvas breathes cleanly
+	var show_left := fleet_drawer_open or sync_selected_ids.size() >= 2
 	var cue_top := (top_bar.offset_bottom + 6.0) if top_bar != null else 72.0
 	var bubble_top := cue_top + (56.0 if system_view_active else 0.0)
 	if dispatch_bubble_bar != null:
@@ -2100,8 +2328,12 @@ func _sync_panel_visibility() -> void:
 	if fleet_detail_box != null:
 		fleet_detail_box.visible = has_flt
 	if star_system_view != null:
-		var rc_w: float = absf(right_command_panel.offset_left - right_command_panel.offset_right) if right_command_panel != null else 312.0
+		var rc_w: float = absf(right_command_panel.offset_left - right_command_panel.offset_right) if right_command_panel != null else 336.0
 		star_system_view.set_right_inset((rc_w + 22.0) if has_flt else 12.0)
+	if auto_slow_panel != null:
+		var rc_inset: float = (absf(right_command_panel.offset_left - right_command_panel.offset_right) + 22.0) if (has_flt and right_command_panel != null) else 12.0
+		auto_slow_panel.offset_right = -rc_inset
+		auto_slow_panel.offset_left = -rc_inset - 332.0
 	if bottom_system_panel != null:
 		bottom_system_panel.visible = has_sys
 		if left_fleet_panel != null and show_left:
@@ -2117,7 +2349,231 @@ func _sync_panel_visibility() -> void:
 	_refresh_bottom_telemetry()
 
 
-func open_system_view(sys_id: String, seamless: bool = false) -> void:
+func _ease_out_cubic(t: float) -> float:
+	var inv: float = 1.0 - clampf(t, 0.0, 1.0)
+	return 1.0 - inv * inv * inv
+
+
+func _set_dive_chrome_alpha(alpha: float, slide_px: float = 0.0) -> void:
+	if star_system_view != null:
+		star_system_view.apply_dive_chrome(alpha, slide_px)
+	if right_command_panel != null:
+		right_command_panel.modulate.a = clampf(alpha, 0.0, 1.0)
+
+
+func _start_dive_in(sys_id: String, start_from_scroll: bool = false) -> void:
+	if state == null or not state.systems.has(sys_id):
+		return
+	if _dive_active:
+		_complete_dive_immediately()
+	if system_view_active and system_view_sys_id == sys_id:
+		return
+	_dive_active = true
+	_dive_dir = 1
+	_dive_sys_id = sys_id
+	_dive_start_cam = cam_world
+	_dive_start_zoom = map_zoom
+	_pre_dive_zoom = clampf(map_zoom, 0.55, 1.45)
+	_dive_t = 0.10 if (start_from_scroll and map_zoom > 1.75) else 0.0
+	_dive_orrery_ready = false
+	_dive_bloom_alpha = 0.0
+	_dive_bloom_color = Color(1.0, 0.92, 0.72, 1.0)
+	_cam_pan_lerping = false
+	_zoom_anchor_active = false
+	_auto_enter_sys_id = ""
+	drag_panning = false
+	_rmb_click_down = false
+	_both_cam_pan = false
+	_box_selecting = false
+	if star_system_view != null:
+		star_system_view._external_dive_control = true
+	queue_redraw()
+
+
+func _start_dive_out(seamless_scroll: bool = false) -> void:
+	if not system_view_active or state == null:
+		return
+	if _dive_active:
+		_complete_dive_immediately()
+	_dive_active = true
+	_dive_dir = -1
+	_dive_sys_id = system_view_sys_id
+	_dive_t = 0.0
+	_dive_orrery_ready = true
+	_dive_end_zoom = 1.65 if seamless_scroll else clampf(_pre_dive_zoom, 0.55, 1.45)
+	_dive_bloom_alpha = 0.0
+	_cam_pan_lerping = false
+	_zoom_anchor_active = false
+	_auto_enter_sys_id = ""
+	drag_panning = false
+	_rmb_click_down = false
+	_both_cam_pan = false
+	if star_system_view != null:
+		star_system_view._external_dive_control = true
+		star_system_view.dragging = false
+		star_system_view._rmb_down = false
+		star_system_view._both_cam_pan = false
+	queue_redraw()
+
+
+func _complete_dive_immediately() -> void:
+	if not _dive_active:
+		return
+	var dir_was: int = _dive_dir
+	var sid_was: String = _dive_sys_id
+	var end_z: float = _dive_end_zoom
+	_dive_active = false
+	_dive_bloom_alpha = 0.0
+	_galaxy_dive_fade = 1.0
+	drag_panning = false
+	_rmb_click_down = false
+	_both_cam_pan = false
+	_box_selecting = false
+	_zoom_anchor_active = false
+	_auto_enter_sys_id = ""
+	if star_system_view != null:
+		star_system_view._external_dive_control = false
+		star_system_view.modulate.a = 1.0
+		star_system_view.apply_dive_chrome(1.0, 0.0)
+	if right_command_panel != null:
+		right_command_panel.modulate.a = 1.0
+	if dir_was == 1:
+		if not _dive_orrery_ready and sid_was != "" and state != null and state.systems.has(sid_was):
+			open_system_view(sid_was, false, true)
+		elif star_system_view != null:
+			var fit_z_f: float = star_system_view._fit_zoom()
+			star_system_view.cam_zoom = fit_z_f
+			star_system_view.target_cam_zoom = fit_z_f
+			star_system_view.visible = true
+			star_system_view.modulate.a = 1.0
+			star_system_view.queue_redraw()
+		_sync_panel_visibility()
+	else:
+		close_system_view(false, false, true)
+		if sid_was != "" and state != null and state.systems.has(sid_was):
+			cam_world = Vector2((state.systems[sid_was] as Dictionary)["pos"])
+		map_zoom = end_z
+		target_map_zoom = end_z
+		_sync_panel_visibility()
+	if _dive_fx_overlay != null:
+		_dive_fx_overlay.queue_redraw()
+	queue_redraw()
+
+
+func _step_dive(delta: float) -> void:
+	if not _dive_active or state == null:
+		return
+	_dive_t += delta
+	if _dive_t >= DIVE_DURATION:
+		_complete_dive_immediately()
+		return
+	var star_pos := Vector2.ZERO
+	if _dive_sys_id != "" and state.systems.has(_dive_sys_id):
+		star_pos = Vector2((state.systems[_dive_sys_id] as Dictionary)["pos"])
+	_dive_bloom_pos = size * 0.5
+	if _dive_dir == 1:
+		# Phase 1 (0.00-0.18s): Cubic-out optical zoom toward clicked star; adjacent labels/lanes fade to 25%
+		if _dive_t < 0.18:
+			var p1: float = _ease_out_cubic(_dive_t / 0.18)
+			cam_world = _dive_start_cam.lerp(star_pos, p1)
+			map_zoom = lerpf(_dive_start_zoom, maxf(_dive_start_zoom * 1.4, 3.20), p1)
+			target_map_zoom = map_zoom
+			_galaxy_dive_fade = lerpf(1.0, 0.25, p1)
+			_dive_bloom_alpha = 0.0
+			_dive_bloom_pos = _world_to_screen(star_pos)
+			queue_redraw()
+		# Phase 2 (0.18-0.32s): Star-corona glow bloom & cross-dissolve while Orrery expands 0.72x -> 0.96x
+		elif _dive_t < 0.32:
+			var p2: float = clampf((_dive_t - 0.18) / 0.14, 0.0, 1.0)
+			if not _dive_orrery_ready:
+				_dive_orrery_ready = true
+				open_system_view(_dive_sys_id, false, true)
+				if star_system_view != null:
+					star_system_view._external_dive_control = true
+					star_system_view.modulate.a = 0.0
+					_set_dive_chrome_alpha(0.0, 8.0)
+			_galaxy_dive_fade = lerpf(0.25, 0.0, p2)
+			_dive_bloom_alpha = sin(p2 * PI) * 0.92
+			if star_system_view != null:
+				var fit_z2: float = star_system_view._fit_zoom()
+				star_system_view.cam_zoom = lerpf(fit_z2 * 0.72, fit_z2 * 0.96, _ease_out_cubic(p2))
+				star_system_view.target_cam_zoom = star_system_view.cam_zoom
+				star_system_view.modulate.a = smoothstep(0.0, 1.0, p2)
+				star_system_view.queue_redraw()
+			queue_redraw()
+		# Phase 3 (0.32-0.45s): Settle 0.96x -> 1.0x as chrome fades/slides in
+		else:
+			var p3: float = clampf((_dive_t - 0.32) / 0.13, 0.0, 1.0)
+			var ep3: float = _ease_out_cubic(p3)
+			_dive_bloom_alpha = lerpf(0.25, 0.0, p3)
+			_galaxy_dive_fade = 0.0
+			if star_system_view != null:
+				var fit_z3: float = star_system_view._fit_zoom()
+				star_system_view.cam_zoom = lerpf(fit_z3 * 0.96, fit_z3, ep3)
+				star_system_view.target_cam_zoom = star_system_view.cam_zoom
+				star_system_view.modulate.a = 1.0
+				_set_dive_chrome_alpha(ep3, (1.0 - ep3) * 8.0)
+				star_system_view.queue_redraw()
+	else:
+		# Symmetrical Zoom-Out Reverse
+		if _dive_t < 0.13:
+			var o1: float = clampf(_dive_t / 0.13, 0.0, 1.0)
+			var eo1: float = _ease_out_cubic(o1)
+			_dive_bloom_alpha = lerpf(0.0, 0.25, o1)
+			if star_system_view != null:
+				var fit_zo: float = star_system_view._fit_zoom()
+				star_system_view.cam_zoom = lerpf(fit_zo, fit_zo * 0.72, eo1)
+				star_system_view.target_cam_zoom = star_system_view.cam_zoom
+				_set_dive_chrome_alpha(1.0 - eo1, eo1 * 8.0)
+				star_system_view.queue_redraw()
+		elif _dive_t < 0.27:
+			var o2: float = clampf((_dive_t - 0.13) / 0.14, 0.0, 1.0)
+			_dive_bloom_alpha = sin(o2 * PI) * 0.88
+			system_view_active = false
+			cam_world = star_pos
+			map_zoom = lerpf(3.20, 2.40, o2)
+			target_map_zoom = map_zoom
+			_galaxy_dive_fade = lerpf(0.0, 0.25, o2)
+			if star_system_view != null:
+				star_system_view.modulate.a = 1.0 - smoothstep(0.0, 1.0, o2)
+				star_system_view.queue_redraw()
+			queue_redraw()
+		else:
+			var o3: float = clampf((_dive_t - 0.27) / 0.18, 0.0, 1.0)
+			var eo3: float = _ease_out_cubic(o3)
+			if star_system_view != null and star_system_view.visible:
+				star_system_view.close_system()
+			_dive_bloom_alpha = 0.0
+			_galaxy_dive_fade = lerpf(0.25, 1.0, eo3)
+			cam_world = star_pos
+			map_zoom = lerpf(2.40, _dive_end_zoom, eo3)
+			target_map_zoom = map_zoom
+			_dive_bloom_pos = _world_to_screen(star_pos)
+			queue_redraw()
+	if _dive_fx_overlay != null:
+		_dive_fx_overlay.queue_redraw()
+
+
+func _draw_dive_fx_overlay() -> void:
+	if _dive_fx_overlay == null or _dive_bloom_alpha <= 0.01:
+		return
+	if _dive_bloom_tex == null:
+		_dive_bloom_tex = CicWidgetsType.make_radial_glow_texture(
+			Color(1.0, 0.99, 0.92, 0.95),
+			Color(0.55, 0.92, 0.96, 0.45),
+			Color(0.0, 0.0, 0.0, 0.0),
+			128
+		)
+	var r: float = maxf(size.x, size.y) * 0.48 * (0.45 + 0.55 * _dive_bloom_alpha)
+	_dive_fx_overlay.draw_texture_rect(
+		_dive_bloom_tex,
+		Rect2(_dive_bloom_pos - Vector2(r, r), Vector2(r * 2.0, r * 2.0)),
+		false,
+		Color(1.0, 1.0, 1.0, _dive_bloom_alpha)
+	)
+
+
+func open_system_view(sys_id: String, seamless: bool = false, instant: bool = false) -> void:
 	if state == null or not state.systems.has(sys_id):
 		return
 	system_view_active = true
@@ -2128,19 +2584,8 @@ func open_system_view(sys_id: String, seamless: bool = false) -> void:
 	drag_panning = false
 	_rmb_click_down = false
 	_both_cam_pan = false
-	selected_sys_id = sys_id
-	# Build 130: Auto-select a local friendly fleet stationed in this system so right-click POI orders work immediately
-	var cur_local := false
-	if selected_fleet_id != "" and state.fleets.has(selected_fleet_id):
-		var cur_f: Dictionary = state.fleets[selected_fleet_id]
-		if str(cur_f.get("faction", "")) == state.player_faction and str(cur_f.get("system_id", "")) == sys_id and str(cur_f.get("transit_to", "")) == "":
-			cur_local = true
-	if not cur_local:
-		for flt_item in state.fleets_in_system(sys_id):
-			var fd: Dictionary = flt_item
-			if str(fd.get("faction", "")) == state.player_faction and str(fd.get("transit_to", "")) == "":
-				selected_fleet_id = str(fd.get("id", ""))
-				break
+	# Build 322: Leave bottom_system_panel closed on entry until player clicks a planet/station
+	selected_sys_id = ""
 	var s: Dictionary = state.systems[sys_id]
 	cam_world = Vector2(s["pos"])
 	var modal_busy: bool = _is_modal_blocking()
@@ -2148,7 +2593,9 @@ func open_system_view(sys_id: String, seamless: bool = false) -> void:
 		star_system_view.clock_paused = sim_paused
 		star_system_view.clock_speed = sim_speed
 		star_system_view.modal_blocking = modal_busy
-		star_system_view.open_system(state, sys_id, selected_fleet_id, seamless)
+		if instant:
+			star_system_view._skip_entry_fade_once = true
+		star_system_view.open_system(state, sys_id, selected_fleet_id, seamless and not instant)
 		if top_bar != null:
 			star_system_view.layout_bars(top_bar.offset_bottom + 6.0)
 	_sync_modal_backdrop()
@@ -2157,8 +2604,8 @@ func open_system_view(sys_id: String, seamless: bool = false) -> void:
 	queue_redraw()
 
 
-func close_system_view(reset_zoom: bool = true, seamless: bool = false) -> void:
-	if not system_view_active:
+func close_system_view(reset_zoom: bool = true, seamless: bool = false, instant: bool = false) -> void:
+	if not system_view_active and not (star_system_view != null and star_system_view.visible):
 		return
 	var prev_sid: String = system_view_sys_id
 	system_view_active = false
@@ -2167,17 +2614,111 @@ func close_system_view(reset_zoom: bool = true, seamless: bool = false) -> void:
 	_auto_enter_sys_id = ""
 	if prev_sid != "" and state != null and state.systems.has(prev_sid):
 		cam_world = Vector2((state.systems[prev_sid] as Dictionary)["pos"])
-	if seamless:
-		map_zoom = 2.95
-		target_map_zoom = 2.20
-	elif reset_zoom and (map_zoom > 1.85 or target_map_zoom > 1.85):
-		map_zoom = 2.55
-		target_map_zoom = 1.20
+	if not instant:
+		if seamless:
+			map_zoom = 2.95
+			target_map_zoom = 2.20
+		elif reset_zoom and (map_zoom > 1.85 or target_map_zoom > 1.85):
+			map_zoom = 2.55
+			target_map_zoom = 1.20
 	if star_system_view != null:
 		star_system_view.close_system()
 	_sync_panel_visibility()
 	_refresh_inspector()
 	queue_redraw()
+
+
+func _on_quick_fleet_intercept() -> void:
+	if state == null or selected_fleet_id == "" or not state.fleets.has(selected_fleet_id):
+		return
+	var flt: Dictionary = state.fleets[selected_fleet_id]
+	if str(flt.get("faction", "")) != state.player_faction:
+		return
+	var sid: String = str(flt.get("system_id", ""))
+	if sid == "" or str(flt.get("transit_to", "")) != "":
+		_show_toast("Cannot intercept while in hyperspace transit.")
+		return
+	var my_pos: Vector2 = InSystemMovementType.ensure_fleet_pos(state, flt)
+	var best_id: String = ""
+	var best_d: float = INF
+	for other_raw in state.fleets_in_system(sid):
+		var od: Dictionary = other_raw as Dictionary
+		var ofac: String = str(od.get("faction", ""))
+		if ofac == state.player_faction or not state.is_hostile_in_system(state.player_faction, ofac, sid):
+			continue
+		var opos: Vector2 = InSystemMovementType.ensure_fleet_pos(state, od)
+		var d: float = my_pos.distance_to(opos)
+		if d < best_d:
+			best_d = d
+			best_id = str(od.get("id", ""))
+	if best_id != "":
+		var res: Dictionary = state.order_fleet_in_system(selected_fleet_id, "attack_fleet", best_id)
+		_show_toast(str(res.get("msg", "Intercept plotted.")))
+	else:
+		var sres: Dictionary = PatrolOpsType.order_investigate_system(state, selected_fleet_id, sid)
+		_show_toast(str(sres.get("msg", "No hostile contact — initiating gravitic sweep.")))
+	_play_sfx("comms_order", 0.85)
+	_refresh_all(true)
+	if star_system_view != null and star_system_view.visible:
+		star_system_view.refresh_from_state()
+
+
+func _on_quick_fleet_patrol() -> void:
+	if state == null or selected_fleet_id == "" or not state.fleets.has(selected_fleet_id):
+		return
+	var flt: Dictionary = state.fleets[selected_fleet_id]
+	if str(flt.get("faction", "")) != state.player_faction:
+		return
+	if PatrolOpsType.is_investigating(flt):
+		PatrolOpsType.cancel_investigate(flt)
+		_show_toast("%s patrol sweep cancelled." % str(flt.get("name", "Fleet")))
+	else:
+		var cur_sid: String = str(flt["transit_to"]) if str(flt.get("transit_to", "")) != "" else str(flt.get("system_id", ""))
+		var res: Dictionary = PatrolOpsType.order_investigate_system(state, selected_fleet_id, cur_sid)
+		_show_toast(str(res.get("msg", "Patrol sweep ordered.")))
+	_play_sfx("comms_order", 0.85)
+	_refresh_all(true)
+	if star_system_view != null and star_system_view.visible:
+		star_system_view.refresh_from_state()
+
+
+func _on_quick_fleet_dock() -> void:
+	if state == null or selected_fleet_id == "" or not state.fleets.has(selected_fleet_id):
+		return
+	var flt: Dictionary = state.fleets[selected_fleet_id]
+	if str(flt.get("faction", "")) != state.player_faction:
+		return
+	var sid: String = str(flt.get("system_id", ""))
+	if sid == "" or str(flt.get("transit_to", "")) != "":
+		_show_toast("Cannot dock while in hyperspace transit.")
+		return
+	var st_d: Dictionary = InSystemMovementType.pick_best_service_station(state, flt, sid)
+	if st_d.is_empty():
+		_show_toast("No friendly shipyard or depot available in this system.")
+		return
+	var res: Dictionary = state.order_fleet_in_system(selected_fleet_id, "dock", str(st_d.get("id", "")), Vector2(st_d.get("pos", Vector2.ZERO)), "Dock at %s" % str(st_d.get("name", "Station")))
+	_show_toast(str(res.get("msg", "Docking vector plotted.")))
+	_play_sfx("comms_order", 0.85)
+	_refresh_all(true)
+	if star_system_view != null and star_system_view.visible:
+		star_system_view.refresh_from_state()
+
+
+func _on_quick_fleet_hyper_jump() -> void:
+	if state == null or selected_fleet_id == "" or not state.fleets.has(selected_fleet_id):
+		return
+	var flt: Dictionary = state.fleets[selected_fleet_id]
+	if str(flt.get("faction", "")) != state.player_faction:
+		return
+	if str(flt.get("transit_to", "")) != "":
+		_show_toast("Fleet is already in hyperspace transit.")
+		return
+	var res: Dictionary = state.order_fleet_in_system(selected_fleet_id, "retreat_hyper")
+	_show_toast(str(res.get("msg", "Burning to Hyper-Limit.")))
+	_play_sfx("comms_order", 0.85)
+	_refresh_all(true)
+	if star_system_view != null and star_system_view.visible:
+		star_system_view.refresh_from_state()
 
 
 func _open_map_context_menu(mpos: Vector2, kind: String, target_id: String, extra_fleet_id: String = "", extra_sys_id: String = "") -> void:
@@ -2865,15 +3406,42 @@ func _toggle_cycle_pause_or_start() -> void:
 			_start_command_cycle(CommandCycleType.CYCLE_SHORT_DAYS)
 
 
+func _format_speed_label(spd: float) -> String:
+	if spd <= 0.65:
+		return "0.5x"
+	if spd <= 1.25:
+		return "1x"
+	if spd <= 2.5:
+		return "2x"
+	return "4x"
+
+
 func _cycle_playback_speed() -> void:
-	var choices := [1.0, 2.0, 4.0, 8.0]
 	var idx: int = 0
-	for i in range(choices.size()):
-		if is_equal_approx(float(choices[i]), sim_speed):
-			idx = (i + 1) % choices.size()
+	for i in range(SPEED_STEPS.size()):
+		if is_equal_approx(float(SPEED_STEPS[i]), sim_speed):
+			idx = (i + 1) % SPEED_STEPS.size()
 			break
-	var next_spd: float = float(choices[idx])
+	var next_spd: float = float(SPEED_STEPS[idx])
 	_set_clock(next_spd)
+
+
+func _show_auto_slow_callout(hdr: String, body: String, sys_id: String, is_soft_pause: bool) -> void:
+	if auto_slow_panel == null:
+		return
+	_auto_slow_sys_id = sys_id
+	_auto_slow_is_soft_pause = is_soft_pause
+	_auto_slow_timer = 0.0 if is_soft_pause else 9.0
+	var col: Color = Color(0.96, 0.36, 0.34) if is_soft_pause else Color(0.96, 0.68, 0.22)
+	if _auto_slow_hdr_lbl != null:
+		_auto_slow_hdr_lbl.text = hdr
+		_auto_slow_hdr_lbl.add_theme_color_override("font_color", col)
+	if _auto_slow_body_lbl != null:
+		_auto_slow_body_lbl.text = body
+	if _auto_slow_focus_btn != null:
+		_auto_slow_focus_btn.visible = (sys_id != "" and state != null and state.systems.has(sys_id))
+	auto_slow_panel.visible = true
+	_sync_panel_visibility()
 
 
 func _open_cycle_briefing() -> void:
@@ -2915,9 +3483,9 @@ func _set_clock(spd: float) -> void:
 		sim_paused = true
 		_refresh_all(true)
 	else:
-		sim_speed = clampf(spd, 1.0, 8.0)
+		sim_speed = clampf(spd, 0.5, 4.0)
 		if sim_paused:
-			_show_toast("Cycle playback speed set to %dx." % roundi(sim_speed))
+			_show_toast("Cycle playback speed set to %s." % _format_speed_label(sim_speed))
 	_sync_orrery_clock()
 
 
@@ -2958,7 +3526,13 @@ func _update_speed_buttons() -> void:
 		exec_30d_btn.add_theme_stylebox_override("normal", _make_compact_top_btn_style(false))
 		exec_30d_btn.add_theme_color_override("font_color", CicThemeType.token("text_dim") if has_active else CicThemeType.token("accent_primary"))
 	if cycle_speed_btn != null:
-		cycle_speed_btn.text = "%dx" % roundi(sim_speed)
+		cycle_speed_btn.text = _format_speed_label(sim_speed)
+		var base_dps_t: float = ORRERY_BASE_DAYS_PER_SEC if system_view_active else GALAXY_BASE_DAYS_PER_SEC
+		cycle_speed_btn.tooltip_text = "Playback speed (%s = %.2f days/sec in %s). Steps: 0.5x / 1x / 2x / 4x (Keys 1-4)." % [
+			_format_speed_label(sim_speed),
+			base_dps_t * sim_speed,
+			"Orrery" if system_view_active else "Galaxy Map",
+		]
 		cycle_speed_btn.add_theme_stylebox_override("normal", _make_compact_top_btn_style(not sim_paused))
 		cycle_speed_btn.add_theme_color_override("font_color", CicThemeType.token("accent_primary") if not sim_paused else CicThemeType.token("text_main"))
 	if briefing_btn != null:
@@ -3240,6 +3814,13 @@ func _process(delta: float) -> void:
 	_sync_modal_backdrop()
 	if not is_equal_approx(GameSettingsType.text_scale(), _last_layout_scale):
 		_apply_responsive_layout(false)
+	if _dive_active:
+		_step_dive(minf(delta, 0.05))
+		return
+	if _auto_slow_timer > 0.0:
+		_auto_slow_timer -= delta
+		if _auto_slow_timer <= 0.0 and not _auto_slow_is_soft_pause and auto_slow_panel != null:
+			auto_slow_panel.visible = false
 	if toast_timer > 0.0:
 		toast_timer -= delta
 		if toast_timer <= 0.0 and status_toast_lbl != null:
@@ -3261,6 +3842,12 @@ func _process(delta: float) -> void:
 			need_galaxy_redraw = true
 	if not system_view_active:
 		_preview_refresh_accum += delta
+		if _cam_pan_lerping:
+			cam_world = cam_world.lerp(_cam_target_world, 1.0 - exp(-10.0 * delta))
+			if cam_world.distance_to(_cam_target_world) < 0.75:
+				cam_world = _cam_target_world
+				_cam_pan_lerping = false
+			queue_redraw()
 		if _auto_enter_sys_id != "" and state.systems.has(_auto_enter_sys_id):
 			var target_sp: Vector2 = Vector2((state.systems[_auto_enter_sys_id] as Dictionary)["pos"])
 			cam_world = cam_world.lerp(target_sp, 1.0 - exp(-9.0 * delta))
@@ -3287,7 +3874,7 @@ func _process(delta: float) -> void:
 			if handoff_sid != "" and state.systems.has(handoff_sid):
 				_auto_enter_sys_id = ""
 				_zoom_anchor_active = false
-				open_system_view(handoff_sid, true)
+				_start_dive_in(handoff_sid, true)
 				return
 		var focus_ctrl := get_viewport().gui_get_focus_owner()
 		if not (focus_ctrl is LineEdit or focus_ctrl is TextEdit):
@@ -3302,6 +3889,7 @@ func _process(delta: float) -> void:
 				pan.y += 1.0
 			if pan != Vector2.ZERO:
 				_zoom_anchor_active = false
+				_cam_pan_lerping = false
 				_auto_enter_sys_id = ""
 				cam_world += pan.normalized() * (340.0 / maxf(0.35, map_zoom)) * minf(delta, 0.1)
 				queue_redraw()
@@ -3316,7 +3904,8 @@ func _process(delta: float) -> void:
 			CommandCycleType.start_cycle(state, CommandCycleType.CYCLE_SHORT_DAYS)
 		var prev_head_sig: String = CommandCycleType.event_sig(state.events_log[0] as Dictionary) if not state.events_log.is_empty() else ""
 		var safe_dt := minf(delta, 0.1)
-		var clamp_res: Dictionary = CommandCycleType.clamp_step_days(state, safe_dt * 1.5 * sim_speed)
+		var base_dps: float = ORRERY_BASE_DAYS_PER_SEC if system_view_active else GALAXY_BASE_DAYS_PER_SEC
+		var clamp_res: Dictionary = CommandCycleType.clamp_step_days(state, safe_dt * base_dps * sim_speed)
 		var step_dt: float = float(clamp_res.get("dt", 0.0))
 		var enc := state.step_days(step_dt)
 		var log_scan: Dictionary = CommandCycleType.ingest_new_logs(state, prev_head_sig)
@@ -3337,9 +3926,32 @@ func _process(delta: float) -> void:
 				CommandCycleType.pause_mid_cycle(state, "red_alert", alrt_msg)
 				sim_paused = true
 				halted_mid_cycle = true
-				_show_toast("RED ALERT (PAUSED): %s" % alrt_msg)
+				_show_auto_slow_callout("SOFT-PAUSE · HOSTILE INCURSION", alrt_msg, alrt_sid, true)
+				_play_sfx("contact_alert", 0.72)
 			else:
+				if sim_speed > 0.5:
+					sim_speed = 0.5
 				CommandCycleType.record_item(state, "combat", "warn", "Sensor Contact", alrt_msg, alrt_sid, "")
+				_show_auto_slow_callout("AUTO-SLOW 0.5x · SENSOR CONTACT", alrt_msg, alrt_sid, false)
+				_play_sfx("comms_chirp", 0.65)
+		if not state.pending_border_alert.is_empty():
+			var balrt: Dictionary = state.pending_border_alert.duplicate(true)
+			state.pending_border_alert.clear()
+			var b_kind: String = str(balrt.get("kind", "sensor_contact"))
+			var b_sid: String = str(balrt.get("system_id", ""))
+			var b_msg: String = ""
+			var b_hdr: String = ""
+			if b_kind == "border_crossing":
+				b_hdr = "AUTO-SLOW 0.5x · BORDER CROSSING"
+				b_msg = "%s inbound from %s to %s (%s)." % [str(balrt.get("fleet_name", "Hostile")), str(balrt.get("from_name", "?")), str(balrt.get("system_name", "?")), str(balrt.get("entry", "Hyperlane"))]
+			else:
+				b_hdr = "AUTO-SLOW 0.5x · SENSOR COVERAGE"
+				b_msg = "%s detected entering %s via %s." % [str(balrt.get("fleet_name", "Hostile")), str(balrt.get("system_name", "?")), str(balrt.get("entry", "Hyper-Limit"))]
+			if sim_speed > 0.5:
+				sim_speed = 0.5
+			CommandCycleType.record_item(state, "intel", "warn", b_hdr, b_msg, b_sid, "")
+			_show_auto_slow_callout(b_hdr, b_msg, b_sid, false)
+			_play_sfx("comms_chirp", 0.60)
 		if bool(log_scan.get("war_declared", false)) and not halted_mid_cycle:
 			CommandCycleType.pause_mid_cycle(state, "war_declared", str(log_scan.get("war_detail", "War declared!")))
 			sim_paused = true
@@ -3440,7 +4052,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				get_viewport().set_input_as_handled()
 				return
 			if system_view_active:
-				close_system_view()
+				_start_dive_out(false)
 				get_viewport().set_input_as_handled()
 				return
 			sim_paused = true
@@ -3452,26 +4064,26 @@ func _unhandled_input(event: InputEvent) -> void:
 			return
 		if GameSettingsType.hotkey_matches(kev, "strat_system_back"):
 			if system_view_active:
-				close_system_view()
+				_start_dive_out(false)
 				get_viewport().set_input_as_handled()
 		elif GameSettingsType.hotkey_matches(kev, "strat_center_capital"):
-			_center_on_capital(false)
+			_fit_galaxy_view(false)
 			queue_redraw()
 			get_viewport().set_input_as_handled()
 		elif GameSettingsType.hotkey_matches(kev, "strat_speed_pause"):
 			_set_clock(0.0)
 			get_viewport().set_input_as_handled()
 		elif GameSettingsType.hotkey_matches(kev, "strat_speed_1"):
-			_set_clock(1.0)
+			_set_clock(0.5)
 			get_viewport().set_input_as_handled()
 		elif GameSettingsType.hotkey_matches(kev, "strat_speed_2"):
-			_set_clock(2.0)
+			_set_clock(1.0)
 			get_viewport().set_input_as_handled()
 		elif GameSettingsType.hotkey_matches(kev, "strat_speed_4"):
-			_set_clock(4.0)
+			_set_clock(2.0)
 			get_viewport().set_input_as_handled()
 		elif GameSettingsType.hotkey_matches(kev, "strat_speed_8"):
-			_set_clock(8.0)
+			_set_clock(4.0)
 			get_viewport().set_input_as_handled()
 
 
@@ -3561,12 +4173,7 @@ func _gui_input(event: InputEvent) -> void:
 					queue_redraw()
 				elif hit_sys != "":
 					if mb.double_click:
-						selected_sys_id = hit_sys
-						_auto_enter_sys_id = hit_sys
-						_zoom_anchor_active = false
-						target_map_zoom = 3.75
-						_refresh_inspector()
-						queue_redraw()
+						_start_dive_in(hit_sys, false)
 					else:
 						selected_sys_id = hit_sys
 						_invalidate_hover_route_cache()
@@ -3675,6 +4282,7 @@ func _gui_input(event: InputEvent) -> void:
 			return
 		if drag_panning:
 			_zoom_anchor_active = false
+			_cam_pan_lerping = false
 			_auto_enter_sys_id = ""
 			cam_world = drag_start_cam - (mm.position - drag_start_mouse) / maxf(0.35, map_zoom)
 			queue_redraw()
@@ -4058,7 +4666,7 @@ func _refresh_top_bar() -> void:
 		_top_title_lbl.text = "HONOR OF THE FLEET // %s" % str(emp["name"]).to_upper()
 	if fleet_panel_title != null:
 		fleet_panel_title.text = "[ FLEET STATUS | %s ]" % str(emp["name"]).to_upper()
-	var run_tag: String = "PAUSED" if sim_paused else "RUNNING %.0fx" % sim_speed
+	var run_tag: String = "PAUSED" if sim_paused else "RUNNING %s" % _format_speed_label(sim_speed)
 	date_lbl.text = "DATE: %s  ·  %s" % [state.date_string().replace(" PD · ", " P.D. · "), run_tag]
 	var debt_cr := float(emp.get("debt_cr", 0.0))
 	var f_stage := BudgetLedgerType.fiscal_stage(emp)
@@ -4156,7 +4764,8 @@ func _refresh_bottom_telemetry() -> void:
 		view_tag = "SYSTEM ORRERY · %s" % str((state.systems[system_view_sys_id] as Dictionary).get("name", system_view_sys_id)).to_upper()
 	_telem_left_lbl.text = "COORDINATES: %6.3f : %6.3f  |  MAP VIEW: %s" % [cx, cy, view_tag]
 	var grid_ly: float = clampf(4.2 / maxf(0.25, map_zoom), 0.4, 24.0)
-	var st_tag: String = "PAUSED" if sim_paused else "ACTIVE %.0fx" % sim_speed
+	var base_dps_lbl: String = "0.25 d/s" if system_view_active else "0.50 d/s"
+	var st_tag: String = "PAUSED" if sim_paused else "ACTIVE %s (%s)" % [_format_speed_label(sim_speed), base_dps_lbl]
 	var sec_tag: String = "SECTOR CORE"
 	if state != null:
 		var sid_t: String = selected_sys_id if selected_sys_id != "" else (system_view_sys_id if system_view_active else "")
@@ -4394,7 +5003,7 @@ func _refresh_inspector() -> void:
 			if p_id == "":
 				p_id = PortraitLibraryType.assign_officer_portrait_id(flt_fac, "ADM" if not flt_adm.is_empty() else "CO", str(flt_adm.get("char_id", "")), p_uid, {}, str(flt_adm.get("gender", "")))
 			var p_border: Color = Color(0.76, 0.64, 0.36, 0.96) if is_mine else StrategicStateType.faction_color(flt_fac)
-			_cmd_portrait_frame.configure(p_id, flt_fac, p_name, p_border, Vector2(126.0, 148.0), bool(flt_adm.get("scarred", false)), bool(flt_adm.get("rare", false)))
+			_cmd_portrait_frame.configure(p_id, flt_fac, p_name, p_border, Vector2(78.0, 92.0), bool(flt_adm.get("scarred", false)), bool(flt_adm.get("rare", false)))
 		if _cmd_flagship_lbl != null:
 			if not ships_arr.is_empty():
 				var flag_d: Dictionary = ships_arr[0]
@@ -4432,9 +5041,39 @@ func _refresh_inspector() -> void:
 		var avg_hull := hull_sum / cnt_sh
 		var avg_mag := mag_sum / cnt_sh
 		if _cmd_readiness_bar != null:
-			_cmd_readiness_bar.set_state(avg_hull, Color(0.32, 0.80, 0.72, 1.0), "FLEET READINESS")
+			_cmd_readiness_bar.set_state(avg_hull, Color(0.32, 0.80, 0.72, 1.0), "HULL READINESS")
+			_cmd_readiness_bar.tooltip_text = "Average Fleet Hull Integrity: %d%% across %d ship(s).\nRepairs automatically while docked at friendly shipyards or depots." % [roundi(avg_hull), ships_arr.size()]
 		if _cmd_ordnance_bar != null:
-			_cmd_ordnance_bar.set_state(avg_mag, Color(0.88, 0.62, 0.24, 1.0), "ORDNANCE CAPACITY")
+			_cmd_ordnance_bar.set_state(avg_mag, Color(0.88, 0.62, 0.24, 1.0), "ORDNANCE MAGAZINES")
+			_cmd_ordnance_bar.tooltip_text = "Average Missile Magazine Fill: %d%% across %d ship(s).\nReplenishes from system depots or BuLog supply convoys." % [roundi(avg_mag), ships_arr.size()]
+		if _cmd_supply_pill != null and _cmd_supply_lbl != null:
+			var refit_sup: Dictionary = BuShipsType.fleet_refit_eta(state, flt) if is_mine else {}
+			var at_port: bool = bool(refit_sup.get("at_friendly_port", false))
+			var sup_col: Color = Color(0.32, 0.90, 0.72) if avg_mag >= 75.0 else (Color(0.96, 0.72, 0.24) if avg_mag >= 40.0 else Color(0.96, 0.36, 0.32))
+			var sup_txt: String = "SUPPLY: %d%%" % roundi(avg_mag)
+			if at_port and avg_mag >= 98.0 and avg_hull >= 98.0:
+				sup_txt = "SUPPLY: FULL · DOCKED"
+			elif at_port:
+				sup_txt = "SUPPLY: %d%% · DOCKED" % roundi(avg_mag)
+			_cmd_supply_lbl.text = sup_txt
+			_cmd_supply_lbl.add_theme_color_override("font_color", sup_col.lightened(0.18))
+			var pill_sb: StyleBoxFlat = _cmd_supply_pill.get_theme_stylebox("panel") as StyleBoxFlat
+			if pill_sb != null:
+				pill_sb.bg_color = Color(sup_col.r * 0.22, sup_col.g * 0.22, sup_col.b * 0.22, 0.92)
+				pill_sb.border_color = Color(sup_col.r, sup_col.g, sup_col.b, 0.85)
+			var raw_sl: String = str(refit_sup.get("supply_label", "Observed"))
+			var raw_rf: String = str(refit_sup.get("summary", ""))
+			_cmd_supply_pill.tooltip_text = "Fleet Supply Status: %s\nAverage Hull: %d%%  ·  Ordnance: %d%%%s\nDock at a friendly depot/shipyard or dispatch a BuLog convoy to resupply." % [
+				raw_sl, roundi(avg_hull), roundi(avg_mag), ("\n" + raw_rf) if raw_rf != "" else ""]
+		if _cmd_action_intercept_btn != null:
+			_cmd_action_intercept_btn.disabled = not is_mine or str(flt["transit_to"]) != ""
+		if _cmd_action_patrol_btn != null:
+			_cmd_action_patrol_btn.disabled = not is_mine
+			_cmd_action_patrol_btn.text = "End Patrol" if PatrolOpsType.is_investigating(flt) else "Patrol"
+		if _cmd_action_dock_btn != null:
+			_cmd_action_dock_btn.disabled = not is_mine or str(flt["transit_to"]) != ""
+		if _cmd_action_hyper_btn != null:
+			_cmd_action_hyper_btn.disabled = not is_mine or str(flt["transit_to"]) != ""
 		if _cmd_silhouette_strip != null:
 			_cmd_silhouette_strip.set_classes(cmd_classes, Color(0.68, 0.78, 0.84, 0.92))
 		if fleet_hull_lbl != null and fleet_hull_fill != null:
@@ -4573,22 +5212,18 @@ func _refresh_inspector() -> void:
 					var scs_r: Dictionary = BuPersType.ship_crew_status(sd)
 					if bool(scs_r.get("undercrewed", false)):
 						st_tags += " " + str(scs_r.get("tag", ""))
-					var sbtn := Button.new()
-					sbtn.alignment = HORIZONTAL_ALIGNMENT_LEFT
-					sbtn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-					sbtn.clip_text = true
-					sbtn.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-					sbtn.text = "%s (%s) · %d%%H %d%%M%s" % [
-						str(sd["name"]), state.class_label_for(str(sd["class_id"])),
-						roundi(float(sd["hull_pct"])), roundi(float(sd["mag_pct"])), st_tags]
-					if bool(scs_r.get("undercrewed", false)):
-						sbtn.add_theme_color_override("font_color", scs_r.get("color", Color(1.0, 0.78, 0.30)) as Color)
-						sbtn.tooltip_text = "Undercrewed (%d%% ratings) — open Ship Dossier or replenish in BuPers." % roundi(float(scs_r.get("crew_pct", 100.0)))
-					else:
-						sbtn.tooltip_text = "Open full Ship Status Dossier"
+					var warn_col_r := (scs_r.get("color", Color(1.0, 0.78, 0.30)) as Color) if bool(scs_r.get("undercrewed", false)) else Color(0.0, 0.0, 0.0, 0.0)
+					var srow := FleetShipRowType.new(
+						sd,
+						flt_fac,
+						state.class_label_for(str(sd["class_id"])),
+						st_tags,
+						StrategicStateType.faction_color(flt_fac),
+						warn_col_r
+					)
 					var cap_uid := str(sd["uid"])
-					sbtn.pressed.connect(func() -> void: _open_ship_dossier(cap_uid))
-					inspector_ships_box.add_child(sbtn)
+					srow.pressed.connect(func() -> void: _open_ship_dossier(cap_uid))
+					inspector_ships_box.add_child(srow)
 		elif inspector_ships_box != null:
 			if _inspector_ships_hdr_lbl != null:
 				_inspector_ships_hdr_lbl.text = "OBSERVED ORDER OF BATTLE (%d):" % ships_arr.size()
@@ -4798,12 +5433,12 @@ func _refresh_inspector() -> void:
 				sv_btn.text = "← Galaxy Map [M]"
 				sv_btn.tooltip_text = "Return to the Strategic Galaxy Map [M]."
 				sv_btn.add_theme_color_override("font_color", CicThemeType.token("accent_primary"))
-				sv_btn.pressed.connect(func() -> void: close_system_view())
+				sv_btn.pressed.connect(func() -> void: _start_dive_out(false))
 			else:
 				sv_btn.text = "System View"
 				sv_btn.tooltip_text = "Enter tactical Star System View for orbital inspection."
 				sv_btn.add_theme_color_override("font_color", CicThemeType.token("accent_primary"))
-				sv_btn.pressed.connect(func() -> void: open_system_view(cap_sid_btn))
+				sv_btn.pressed.connect(func() -> void: _start_dive_in(cap_sid_btn, false))
 			row1.add_child(sv_btn)
 			var can_convoy_here := (owner_id == state.player_faction) or (not state.is_hostile(state.player_faction, owner_id))
 			if not can_convoy_here:
@@ -5162,58 +5797,96 @@ func _draw() -> void:
 	_flashpoint_charm_rect = Rect2()
 	if not visible or state == null or system_view_active:
 		return
+	if _pending_initial_fit and size.x > 120.0 and size.y > 120.0:
+		_pending_initial_fit = false
+		_fit_galaxy_view(true)
 	var font: Font = CicThemeType.mono_font()
 	var font_bold: Font = CicThemeType.mono_bold_font()
 	var is_frontier: bool = CicThemeType.active_palette() == "frontier"
-	# Deep galactic petrol-slate backdrop + subtle nebula vignette washes
+	var dive_fade: float = clampf(_galaxy_dive_fade, 0.0, 1.0)
+	# Deep galactic petrol-slate backdrop + subtle deep-space dust wisps with gentle parallax
 	draw_rect(Rect2(Vector2.ZERO, size), CicThemeType.token("bg_space"))
 	if is_frontier:
 		if _neb_a_tex == null:
-			_neb_a_tex = CicWidgetsType.make_radial_glow_texture(Color(0.08, 0.23, 0.27, 0.26), Color(0.04, 0.13, 0.17, 0.12), Color(0.0, 0.0, 0.0, 0.0), 128)
+			_neb_a_tex = CicWidgetsType.make_radial_glow_texture(Color(0.08, 0.23, 0.27, 0.24), Color(0.04, 0.13, 0.17, 0.11), Color(0.0, 0.0, 0.0, 0.0), 128)
 		if _neb_b_tex == null:
-			_neb_b_tex = CicWidgetsType.make_radial_glow_texture(Color(0.14, 0.15, 0.20, 0.20), Color(0.05, 0.09, 0.14, 0.09), Color(0.0, 0.0, 0.0, 0.0), 128)
-		draw_texture_rect(_neb_a_tex, Rect2(size * Vector2(0.05, 0.02), size * Vector2(0.72, 0.80)), false)
-		draw_texture_rect(_neb_b_tex, Rect2(size * Vector2(0.32, 0.22), size * Vector2(0.64, 0.72)), false)
-	# Clean dark space backdrop (no polar reticle or concentric rings)
-	# Optional subtle CIC tactical azimuth grid
+			_neb_b_tex = CicWidgetsType.make_radial_glow_texture(Color(0.14, 0.15, 0.21, 0.18), Color(0.05, 0.09, 0.14, 0.08), Color(0.0, 0.0, 0.0, 0.0), 128)
+		if _dust_c_tex == null:
+			_dust_c_tex = CicWidgetsType.make_radial_glow_texture(Color(0.18, 0.28, 0.34, 0.13), Color(0.08, 0.16, 0.22, 0.055), Color(0.0, 0.0, 0.0, 0.0), 128)
+		if _dust_d_tex == null:
+			_dust_d_tex = CicWidgetsType.make_radial_glow_texture(Color(0.24, 0.19, 0.14, 0.11), Color(0.10, 0.09, 0.10, 0.045), Color(0.0, 0.0, 0.0, 0.0), 128)
+		var par_off: Vector2 = -cam_world * 0.22 * clampf(map_zoom, 0.6, 1.4)
+		draw_texture_rect(_neb_a_tex, Rect2(size * Vector2(0.02, 0.00) + par_off * 0.4, size * Vector2(0.76, 0.84)), false)
+		draw_texture_rect(_neb_b_tex, Rect2(size * Vector2(0.30, 0.20) + par_off * 0.3, size * Vector2(0.68, 0.74)), false)
+		draw_texture_rect(_dust_c_tex, Rect2(size * Vector2(0.16, 0.28) + par_off * 0.55, size * Vector2(0.56, 0.52)), false)
+		draw_texture_rect(_dust_d_tex, Rect2(size * Vector2(0.46, 0.08) + par_off * 0.45, size * Vector2(0.48, 0.46)), false)
+	# Whisper-faint (3-5% opacity max) polar sector coordinate grid beneath territory washes
 	if show_cic_grid:
-		var grid_col: Color = CicThemeType.token("grid_line")
-		var step: float = 48.0
+		var step: float = 64.0
 		var gx: float = fmod(-cam_world.x * map_zoom + size.x * 0.5, step)
+		var cart_col := Color(0.46, 0.78, 0.82, 0.028 * dive_fade)
 		while gx <= size.x:
 			if gx >= 0.0:
-				draw_line(Vector2(gx, 0.0), Vector2(gx, size.y), grid_col, 1.0)
+				draw_line(Vector2(gx, 0.0), Vector2(gx, size.y), cart_col, 1.0)
 			gx += step
 		var gy: float = fmod(-cam_world.y * map_zoom + size.y * 0.5, step)
 		while gy <= size.y:
 			if gy >= 0.0:
-				draw_line(Vector2(0.0, gy), Vector2(size.x, gy), grid_col, 1.0)
+				draw_line(Vector2(0.0, gy), Vector2(size.x, gy), cart_col, 1.0)
 			gy += step
-		# Honorverse polar naval chart range rings & azimuth bearings centered on the wormhole hub
 		var hub_sp: Vector2 = size * 0.5
 		for h_sid in state.systems.keys():
 			var hs: Dictionary = state.systems[h_sid] as Dictionary
 			if bool(hs.get("wormhole_hub", false)):
 				hub_sp = _world_to_screen(Vector2(hs["pos"]))
 				break
-		var polar_col := Color(0.36, 0.72, 0.78, 0.20)
-		var ring_scale: float = clampf(map_zoom, 0.65, 1.55)
-		var radii: Array[float] = [140.0, 280.0, 440.0, 620.0]
+		var polar_col := Color(0.46, 0.84, 0.86, 0.042 * dive_fade)
+		var spoke_col_g := Color(0.46, 0.84, 0.86, 0.032 * dive_fade)
+		var card_col_g := Color(0.46, 0.84, 0.86, 0.046 * dive_fade)
+		var ring_scale: float = clampf(map_zoom, 0.55, 1.65)
+		var radii: Array[float] = [160.0, 320.0, 480.0, 660.0]
 		for rr in radii:
 			draw_arc(hub_sp, rr * ring_scale, 0.0, TAU, 96, polar_col, 1.0, true)
-		var main_r: float = 280.0 * ring_scale
-		var outer_r: float = 620.0 * ring_scale
-		for ti in range(24):
-			var ta: float = float(ti) * (TAU / 24.0) - PI * 0.5
+		var main_r: float = 320.0 * ring_scale
+		var outer_r: float = 680.0 * ring_scale
+		for ti in range(12):
+			var ta: float = float(ti) * (TAU / 12.0) - PI * 0.5
 			var tdir := Vector2.from_angle(ta)
-			var is_card: bool = (ti % 6 == 0)
+			var is_card: bool = (ti % 3 == 0)
+			draw_line(hub_sp + tdir * (22.0 * ring_scale), hub_sp + tdir * outer_r, card_col_g if is_card else spoke_col_g, 1.0, true)
 			if is_card:
-				draw_line(hub_sp + tdir * (18.0 * ring_scale), hub_sp + tdir * outer_r, Color(0.36, 0.72, 0.78, 0.14), 1.0, true)
-				var deg_lbl: String = "%02d°" % (ti * 15)
+				var deg_lbl: String = "%02d°" % (ti * 30)
 				var lbl_p: Vector2 = hub_sp + tdir * (main_r + 14.0)
-				draw_string(font, lbl_p + Vector2(-12.0, 4.0), deg_lbl, HORIZONTAL_ALIGNMENT_CENTER, 24.0, 9, Color(0.45, 0.80, 0.86, 0.42))
-			else:
-				draw_line(hub_sp + tdir * (main_r - 5.0), hub_sp + tdir * (main_r + 5.0), polar_col, 1.0, true)
+				draw_string(font, lbl_p + Vector2(-12.0, 4.0), deg_lbl, HORIZONTAL_ALIGNMENT_CENTER, 24.0, 9, Color(0.55, 0.84, 0.86, 0.22 * dive_fade))
+	# Build 322: Soft translucent Voronoi faction territory washes & outer borders
+	if dive_fade > 0.05:
+		var sig_parts := PackedStringArray()
+		for tsid in state.systems.keys():
+			sig_parts.append("%s:%s" % [str(tsid), str((state.systems[tsid] as Dictionary).get("owner", ""))])
+		var cur_sig: String = "|".join(sig_parts)
+		if cur_sig != _territory_cache_sig or _territory_cache.is_empty():
+			_territory_cache_sig = cur_sig
+			_territory_cache = GalaxyMapGeometryType.build_faction_territories(state.systems)
+		var terr_cells: Array = _territory_cache.get("cells", []) as Array
+		for tc_raw in terr_cells:
+			var tc: Dictionary = tc_raw as Dictionary
+			var towner: String = str(tc.get("owner", ""))
+			var wcol: Color = GalaxyMapGeometryType.faction_wash_color(towner)
+			var poly_w: PackedVector2Array = tc.get("poly", PackedVector2Array()) as PackedVector2Array
+			if poly_w.size() >= 3:
+				var poly_s := PackedVector2Array()
+				for wp in poly_w:
+					poly_s.append(_world_to_screen(wp))
+				var fill_a: float = (0.048 if towner == "neutral" else 0.088) * dive_fade
+				draw_colored_polygon(poly_s, Color(wcol.r, wcol.g, wcol.b, fill_a))
+			var bsegs: Array = tc.get("border_segs", []) as Array
+			var bd_a: float = (0.16 if towner == "neutral" else 0.30) * dive_fade
+			var bd_w: float = 1.0 if towner == "neutral" else 1.35
+			var bd_col := Color(wcol.r, wcol.g, wcol.b, bd_a)
+			for seg_raw in bsegs:
+				var seg_a: Array = seg_raw as Array
+				if seg_a.size() >= 2:
+					draw_line(_world_to_screen(Vector2(seg_a[0])), _world_to_screen(Vector2(seg_a[1])), bd_col, bd_w, true)
 	# Subtle background stars
 	var cull_r := Rect2(Vector2(-120.0, -120.0), size + Vector2(240.0, 240.0))
 	for st in star_dots:
@@ -5362,13 +6035,20 @@ func _draw() -> void:
 						var cp_w: Vector2 = mid_w + wdir * (float(ci_w - 1) * 5.0)
 						var chev := PackedVector2Array([cp_w - wdir * 3.5 + wperp * 1.9, cp_w + wdir * 2.0, cp_w - wdir * 3.5 - wperp * 1.9])
 						draw_polyline(chev, wh_col, 1.1, true)
-					if not labeled_wh and map_zoom >= 0.75 and wa.distance_to(wb) > 110.0:
-						labeled_wh = true
-						var tag_p: Vector2 = wa.lerp(wb, 0.56) + wperp * 5.5
-						var tag_r := Rect2(tag_p.x - 54.0, tag_p.y - 8.0, 108.0, 15.0)
-						draw_rect(tag_r, Color(0.020, 0.052, 0.074, 0.86), true)
-						draw_rect(tag_r, Color(0.46, 0.76, 0.80, 0.55), false, 1.0)
-						draw_string(font, Vector2(tag_r.position.x, tag_r.position.y + 11.0), "WORMHOLE CONDUIT", HORIZONTAL_ALIGNMENT_CENTER, tag_r.size.x, 9, Color(0.76, 0.90, 0.92, 0.92))
+					if not labeled_wh and map_zoom >= 1.15 and wa.distance_to(wb) > 250.0:
+						var mid_wh_chk: Vector2 = wa.lerp(wb, 0.56)
+						var clear_wh: bool = true
+						for c_sid_w in state.systems.keys():
+							if _world_to_screen(Vector2((state.systems[c_sid_w] as Dictionary)["pos"])).distance_to(mid_wh_chk) < 58.0:
+								clear_wh = false
+								break
+						if clear_wh:
+							labeled_wh = true
+							var tag_p: Vector2 = mid_wh_chk + wperp * 5.5
+							var tag_r := Rect2(tag_p.x - 54.0, tag_p.y - 8.0, 108.0, 15.0)
+							draw_rect(tag_r, Color(0.020, 0.052, 0.074, 0.86 * dive_fade), true)
+							draw_rect(tag_r, Color(0.46, 0.76, 0.80, 0.55 * dive_fade), false, 1.0)
+							draw_string(font, Vector2(tag_r.position.x, tag_r.position.y + 11.0), "WORMHOLE CONDUIT", HORIZONTAL_ALIGNMENT_CENTER, tag_r.size.x, 9, Color(0.76, 0.90, 0.92, 0.92 * dive_fade))
 				wi += 2
 		else:
 			var wh_pulse := 0.55 + 0.35 * sin(anim_t * 3.0)
@@ -5376,6 +6056,38 @@ func _draw() -> void:
 			draw_multiline(wh_pts, Color(1.0, 0.88, 0.42, 0.88), 1.5)
 	if not pulse_pts.is_empty():
 		draw_multiline_colors(pulse_pts, pulse_cols, 2.0)
+	# Build 322: Animated glowing convoy pips gliding smoothly along active Trade Lanes & Wormhole conduits
+	var convoy_flow_t: float = anim_t * 0.068 + ui_anim_t * 0.018
+	var cp_lane_idx: int = 0
+	for lane_p in state.hyper_lanes:
+		var la_p: String = str(lane_p["a"])
+		var lb_p: String = str(lane_p["b"])
+		var pa_p: Vector2 = _world_to_screen(Vector2((state.systems[la_p] as Dictionary)["pos"]))
+		var pb_p: Vector2 = _world_to_screen(Vector2((state.systems[lb_p] as Dictionary)["pos"]))
+		var seg_l_p: float = pa_p.distance_to(pb_p)
+		if seg_l_p < 42.0:
+			cp_lane_idx += 1
+			continue
+		var is_wh_p: bool = bool(lane_p["wormhole"])
+		var linfo_p: Dictionary = TradeLanesType.lane_stage_readonly(state, la_p, lb_p)
+		var stg_p: int = int(linfo_p.get("stage", 0))
+		var val_p: float = float(linfo_p.get("value", 0.0))
+		if is_wh_p or stg_p >= 1 or val_p >= 12.0:
+			var pip_cnt: int = 2 if (is_wh_p or stg_p >= 2) else 1
+			if stg_p >= 3:
+				pip_cnt = 3
+			var p_dir_vec: Vector2 = (pb_p - pa_p) / maxf(1.0, seg_l_p)
+			var pip_col: Color = Color(0.45, 0.96, 1.0, 0.92 * dive_fade) if is_wh_p else Color(0.98, 0.80, 0.34, (0.62 + 0.10 * float(stg_p)) * dive_fade)
+			for p_k in range(pip_cnt):
+				var frac_p: float = fmod(convoy_flow_t * (2.1 if is_wh_p else 1.0) + float(cp_lane_idx) * 0.29 + float(p_k) / float(pip_cnt), 1.0)
+				if (cp_lane_idx + p_k) % 2 == 1:
+					frac_p = 1.0 - frac_p
+				var p_pos: Vector2 = pa_p.lerp(pb_p, frac_p)
+				var move_sign: float = -1.0 if ((cp_lane_idx + p_k) % 2 == 1) else 1.0
+				draw_line(p_pos - p_dir_vec * (9.0 * move_sign), p_pos, Color(pip_col.r, pip_col.g, pip_col.b, pip_col.a * 0.36), 1.8, true)
+				draw_circle(p_pos, 4.0, Color(pip_col.r, pip_col.g, pip_col.b, pip_col.a * 0.24))
+				draw_circle(p_pos, 1.8, Color(0.98, 0.99, 1.0, pip_col.a))
+		cp_lane_idx += 1
 	# Active synchronized fleet holding routes + multi-fleet hover preview
 	for fid_s in state.fleets.keys():
 		var flt_s: Dictionary = state.fleets[fid_s]
@@ -5478,12 +6190,15 @@ func _draw() -> void:
 				if state.systems.has(sid_w):
 					var wp_scr := _world_to_screen(Vector2((state.systems[sid_w] as Dictionary)["pos"]))
 					draw_string(font_bold, wp_scr + Vector2(-24.0, -14.0), "P%d" % (wi_b + 1), HORIZONTAL_ALIGNMENT_CENTER, 48.0, GameSettingsType.scaled_px(9), pat_col)
-	# Star system nodes (precompute visibility once & hoist active Flashpoint outside loop)
+	# Star system nodes (precompute visibility once & collect screen-space label de-clutter items)
 	var vis_by_sys: Dictionary = {}
 	for sid_v in state.systems.keys():
 		var sv_k := str(sid_v)
 		vis_by_sys[sv_k] = FogOfWarType.system_visibility(state, state.player_faction, sv_k)
 	var fp_d := FlashpointOpsType.active_flashpoint(state)
+	var declutter_items: Array = []
+	var star_obstacles: Array = []
+	var pending_labels: Dictionary = {}
 	for sid in state.systems.keys():
 		var s: Dictionary = state.systems[sid]
 		var sp := _world_to_screen(Vector2(s["pos"]))
@@ -5492,10 +6207,22 @@ func _draw() -> void:
 		var owner_id := str(s["owner"])
 		var col := Color(0.48, 0.56, 0.66) if owner_id == "" else StrategicStateType.faction_color(owner_id)
 		var base_r := 8.5 if bool(s["shipyard"]) else (6.5 if owner_id != "" else 5.0)
+		var obs_idx: int = star_obstacles.size()
+		var obs_r: float = base_r + (14.0 if bool(s["wormhole_hub"]) else 5.0)
+		var extra_right: float = 0.0
+		var extra_top: float = 0.0
+		for flt_obs in state.fleets_in_system(str(sid)):
+			if FogOfWarType.is_fleet_visible_galaxy(state, state.player_faction, flt_obs as Dictionary):
+				extra_right = 28.0
+				extra_top = 18.0
+				break
+		star_obstacles.append(Rect2(sp.x - obs_r, sp.y - obs_r - extra_top, obs_r * 2.0 + extra_right, obs_r * 2.0 + extra_top))
 		var vis_g: Dictionary = vis_by_sys.get(str(sid), {}) as Dictionary
 		var sys_vis := bool(vis_g.get("visible", false))
 		var vis_reason := str(vis_g.get("reason", "dark"))
-		var vis_alpha := 0.92 if sys_vis else 0.44
+		var is_dive_focus: bool = (_dive_active and str(sid) == _dive_sys_id)
+		var node_fade: float = 1.0 if is_dive_focus else dive_fade
+		var vis_alpha := (0.92 if sys_vis else 0.44) * node_fade
 		# Crisp outer orbital telemetry ring around each star system node
 		draw_arc(sp, base_r + 3.2, 0.0, TAU, 28, Color(col.r, col.g, col.b, vis_alpha * 0.48), 1.0, true)
 		if str(sid) == selected_sys_id:
@@ -5509,54 +6236,76 @@ func _draw() -> void:
 		elif str(sid) == hover_sys_id:
 			draw_arc(sp, base_r + 6.5, 0.0, TAU, 28, Color(0.95, 0.78, 0.34, 0.88), 1.3, true)
 		draw_circle(sp, base_r, Color(col.r, col.g, col.b, vis_alpha))
-		draw_circle(sp, base_r * 0.48, Color(0.95, 0.99, 1.0, 0.96 if sys_vis else 0.52))
+		draw_circle(sp, base_r * 0.48, Color(0.95, 0.99, 1.0, (0.96 if sys_vis else 0.52) * node_fade))
 		if vis_reason == "oni_intercept":
-			draw_string(font, sp + Vector2(-30.0, -base_r - 12.0), "[ONI]", HORIZONTAL_ALIGNMENT_CENTER, 60.0, GameSettingsType.scaled_px(8), Color(0.95, 0.52, 1.0, 0.92))
+			draw_string(font, sp + Vector2(-30.0, -base_r - 12.0), "[ONI]", HORIZONTAL_ALIGNMENT_CENTER, 60.0, GameSettingsType.scaled_px(8), Color(0.95, 0.52, 1.0, 0.92 * node_fade))
 		elif vis_reason == "sensor_pact":
-			draw_string(font, sp + Vector2(-30.0, -base_r - 12.0), "[PACT]", HORIZONTAL_ALIGNMENT_CENTER, 60.0, GameSettingsType.scaled_px(8), Color(0.45, 0.92, 1.0, 0.88))
+			draw_string(font, sp + Vector2(-30.0, -base_r - 12.0), "[PACT]", HORIZONTAL_ALIGNMENT_CENTER, 60.0, GameSettingsType.scaled_px(8), Color(0.45, 0.92, 1.0, 0.88 * node_fade))
 		if bool(s["shipyard"]):
 			# Crisp outer shipyard diamond ring
 			var dr := base_r + 4.5
 			var d_poly := PackedVector2Array([sp + Vector2(0, -dr), sp + Vector2(dr, 0), sp + Vector2(0, dr), sp + Vector2(-dr, 0), sp + Vector2(0, -dr)])
-			draw_polyline(d_poly, Color(0.55, 1.0, 0.72, 0.95), 1.6)
+			draw_polyline(d_poly, Color(0.55, 1.0, 0.72, 0.95 * node_fade), 1.6)
 		if bool(s["wormhole_hub"]):
-			draw_arc(sp, base_r + 9.0, 0.0, TAU, 24, Color(1.0, 0.88, 0.40, 0.85), 1.5)
+			# Build 322: Luminous concentric gravitic lensing rings on Wormhole Junction hubs
+			var l_rot: float = ui_anim_t * 0.55
+			draw_circle(sp, base_r + 22.0, Color(0.32, 0.90, 1.0, 0.08 * node_fade))
+			draw_circle(sp, base_r + 14.0, Color(0.98, 0.86, 0.40, 0.10 * node_fade))
+			draw_arc(sp, base_r + 9.0, 0.0, TAU, 28, Color(0.46, 0.96, 1.0, 0.88 * node_fade), 1.6, true)
+			draw_arc(sp, base_r + 13.5, l_rot, l_rot + TAU * 0.72, 24, Color(1.0, 0.88, 0.42, 0.82 * node_fade), 1.3, true)
+			draw_arc(sp, base_r + 17.5, -l_rot * 0.7, -l_rot * 0.7 + TAU * 0.58, 22, Color(0.42, 0.94, 1.0, 0.48 * node_fade), 1.0, true)
+		# Build 322: Visible 0.5d wormhole transit pulse rings on active departure/arrival stars
+		for wp_raw_g in state.recent_wormhole_pulses:
+			if typeof(wp_raw_g) == TYPE_DICTIONARY:
+				var wpd_g: Dictionary = wp_raw_g
+				if str(wpd_g.get("sys_id", "")) == str(sid):
+					var age_wg: float = float(state.day_float) - float(wpd_g.get("born_day", 0.0))
+					if age_wg >= 0.0 and age_wg <= 1.6:
+						var wfg: float = age_wg / 1.6
+						draw_arc(sp, base_r + 8.0 + wfg * 34.0, 0.0, TAU, 28, Color(0.46, 0.98, 1.0, (1.0 - wfg) * 0.76 * node_fade), 2.0 * (1.0 - wfg * 0.45), true)
 		if str(s.get("terrain", "open")) == "asteroid":
 			var belt_r := (base_r + 11.5) * clampf(map_zoom, 0.75, 1.45)
-			draw_arc(sp, belt_r, 0.0, TAU, 28, Color(0.68, 0.62, 0.52, 0.22), 1.0)
 			var rot_base := anim_t * 0.28 + float(str(sid).hash() % 360) * 0.01745
-			for k in range(12):
-				var ang_a := rot_base + float(k) * (TAU / 12.0)
-				var rr := belt_r + (1.4 if (k % 2) == 0 else -1.2)
+			for k in range(14):
+				var ang_a := rot_base + float(k) * (TAU / 14.0)
+				var rr := belt_r + (1.6 if (k % 2) == 0 else -1.4)
 				var ap := sp + Vector2(cos(ang_a), sin(ang_a)) * rr
-				draw_circle(ap, 1.5 if (k % 3) == 0 else 1.1, Color(0.78, 0.72, 0.60, 0.62))
+				draw_circle(ap, 1.6 if (k % 3) == 0 else 1.1, Color(0.78, 0.72, 0.60, 0.68 * node_fade))
 		if owner_id == "neutral" and MinorPolitiesType.is_minor_polity(str(sid)):
 			var mp_draw := MinorPolitiesType.get_polity(state, str(sid))
 			var pat_f := str(mp_draw.get("patron_faction", ""))
 			if pat_f != "":
 				var p_col := StrategicStateType.faction_color(pat_f)
-				draw_arc(sp, base_r + 8.5, 0.0, TAU, 24, Color(p_col.r, p_col.g, p_col.b, 0.90), 2.0)
+				draw_arc(sp, base_r + 8.5, 0.0, TAU, 24, Color(p_col.r, p_col.g, p_col.b, 0.90 * node_fade), 2.0)
 				var pat_tag := "ALLY" if pat_f == state.player_faction else str((StrategicStateType.FACTION_DEFS.get(pat_f, {}) as Dictionary).get("short", pat_f))
-				draw_string(font, sp + Vector2(-36.0, -base_r - 12.0), pat_tag, HORIZONTAL_ALIGNMENT_CENTER, 72.0, GameSettingsType.scaled_px(8), p_col)
+				draw_string(font, sp + Vector2(-36.0, -base_r - 12.0), pat_tag, HORIZONTAL_ALIGNMENT_CENTER, 72.0, GameSettingsType.scaled_px(8), Color(p_col.r, p_col.g, p_col.b, node_fade))
 			var qinfo := _minor_polity_delivery_quest_info(str(sid))
 			if not qinfo.is_empty():
 				var q_rdy := bool(qinfo.get("can_afford", false))
-				var q_hov := (_hover_quest_charm_sid == str(sid))
-				var q_txt := "★ %d %s (+%d)" % [int(qinfo.get("need", 0)), str(qinfo.get("res_short", "Spr")), int(qinfo.get("reward_inf", 35))]
-				var q_fsize := GameSettingsType.scaled_px(9)
-				var q_tw := font.get_string_size(q_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, q_fsize).x
-				var q_w := maxf(76.0, q_tw + 14.0)
-				var q_h := maxf(18.0, float(q_fsize) + 8.0)
-				var q_y_off := (-base_r - 36.0) if pat_f != "" else (-base_r - 24.0)
-				var q_rect := Rect2(sp.x - q_w * 0.5, sp.y + q_y_off - q_h * 0.5, q_w, q_h)
-				_quest_charm_rects[str(sid)] = q_rect
-				var q_pulse := 0.72 + 0.28 * sin(anim_t * 4.2)
-				var q_bg := Color(0.06, 0.22, 0.16, 0.94 if q_hov else 0.88) if q_rdy else Color(0.18, 0.14, 0.06, 0.92 if q_hov else 0.84)
-				var q_bd := Color(0.38, 1.0, 0.72, 1.0 if q_hov else q_pulse) if q_rdy else Color(0.95, 0.72, 0.30, 0.95 if q_hov else 0.78)
-				var q_fg := Color(0.75, 1.0, 0.86) if q_rdy else Color(1.0, 0.86, 0.55)
-				draw_rect(q_rect, q_bg, true)
-				draw_rect(q_rect, q_bd, false, 1.8 if q_hov else 1.2)
-				draw_string(font, Vector2(q_rect.position.x, q_rect.position.y + q_h * 0.5 + float(q_fsize) * 0.36), q_txt, HORIZONTAL_ALIGNMENT_CENTER, q_w, q_fsize, q_fg)
+				var q_hov := (_hover_quest_charm_sid == str(sid)) or (hover_sys_id == str(sid)) or (selected_sys_id == str(sid))
+				var q_pulse := 0.72 + 0.28 * sin(ui_anim_t * 3.8)
+				var q_bg := Color(0.06, 0.22, 0.16, (0.94 if q_hov else 0.88) * node_fade) if q_rdy else Color(0.18, 0.14, 0.06, (0.92 if q_hov else 0.84) * node_fade)
+				var q_bd := Color(0.38, 1.0, 0.72, (1.0 if q_hov else q_pulse) * node_fade) if q_rdy else Color(0.95, 0.72, 0.30, (0.95 if q_hov else 0.78) * node_fade)
+				var q_fg := Color(0.75, 1.0, 0.86, node_fade) if q_rdy else Color(1.0, 0.86, 0.55, node_fade)
+				if q_hov:
+					var q_txt := "★ %d %s (+%d)" % [int(qinfo.get("need", 0)), str(qinfo.get("res_short", "Spr")), int(qinfo.get("reward_inf", 35))]
+					var q_fsize := GameSettingsType.scaled_px(9)
+					var q_tw := font.get_string_size(q_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, q_fsize).x
+					var q_w := maxf(76.0, q_tw + 14.0)
+					var q_h := maxf(18.0, float(q_fsize) + 8.0)
+					var q_rect := Rect2(sp.x - q_w * 0.5, sp.y - base_r - 28.0 - q_h * 0.5, q_w, q_h)
+					_quest_charm_rects[str(sid)] = q_rect
+					draw_rect(q_rect, q_bg, true)
+					draw_rect(q_rect, q_bd, false, 1.6)
+					draw_string(font, Vector2(q_rect.position.x, q_rect.position.y + q_h * 0.5 + float(q_fsize) * 0.36), q_txt, HORIZONTAL_ALIGNMENT_CENTER, q_w, q_fsize, q_fg)
+				else:
+					# Compact tucked star badge so floating pills never cover neighboring stars
+					var qb_sz: float = 15.0
+					var qb_r := Rect2(sp.x - base_r - qb_sz - 1.0, sp.y - base_r - qb_sz * 0.65, qb_sz, qb_sz)
+					_quest_charm_rects[str(sid)] = qb_r
+					draw_rect(qb_r, q_bg, true)
+					draw_rect(qb_r, q_bd, false, 1.1)
+					draw_string(font_bold, Vector2(qb_r.position.x, qb_r.end.y - 3.0), "★", HORIZONTAL_ALIGNMENT_CENTER, qb_sz, 9, q_fg)
 		if not fp_d.is_empty() and str(fp_d.get("system_id", "")) == str(sid):
 			var fp_txt := "⚡ %s (%dd)" % [str(fp_d.get("short_title", "Flashpoint")), ceili(float(fp_d.get("days_left", 0.0)))]
 			var fp_fsize := GameSettingsType.scaled_px(9)
@@ -5637,11 +6386,31 @@ func _draw() -> void:
 				sub_tag = "// NEUTRAL"
 			elif owner_id != "":
 				sub_tag = "// %s" % str((StrategicStateType.FACTION_DEFS.get(owner_id, {}) as Dictionary).get("short", owner_id.to_upper()))
-			var tx_x: float = sp.x + base_r + 9.0
-			var tx_y: float = sp.y + 3.0
-			draw_string(font_bold, Vector2(tx_x, tx_y), lbl_u, HORIZONTAL_ALIGNMENT_LEFT, -1, lbl_sz, Color(0.90, 0.96, 0.98, 0.96 if sys_vis else 0.60))
-			if sub_tag != "" and map_zoom >= 0.65:
-				draw_string(font, Vector2(tx_x, tx_y + float(sub_sz) + 2.0), sub_tag, HORIZONTAL_ALIGNMENT_LEFT, -1, sub_sz, Color(0.58, 0.72, 0.76, 0.78 if sys_vis else 0.44))
+			var tw_u: float = font_bold.get_string_size(lbl_u, HORIZONTAL_ALIGNMENT_LEFT, -1, lbl_sz).x
+			var tw_s: float = font.get_string_size(sub_tag, HORIZONTAL_ALIGNMENT_LEFT, -1, sub_sz).x if (sub_tag != "" and map_zoom >= 0.65) else 0.0
+			var box_w: float = maxf(tw_u, tw_s) + 4.0
+			var box_h: float = float(lbl_sz) + (float(sub_sz) + 4.0 if tw_s > 0.0 else 3.0)
+			var prio: int = 10 if (str(sid) == selected_sys_id or str(sid) == hover_sys_id) else (8 if bool(s.get("wormhole_hub", false)) else (6 if bool(s.get("shipyard", false)) else (4 if owner_id != "" else 2)))
+			declutter_items.append({
+				"id": str(sid),
+				"anchor": sp,
+				"r": base_r,
+				"w": box_w,
+				"h": box_h,
+				"priority": prio,
+				"obs_idx": obs_idx,
+			})
+			pending_labels[str(sid)] = {
+				"sp": sp,
+				"r": base_r,
+				"col": col,
+				"lbl_u": lbl_u,
+				"lbl_sz": lbl_sz,
+				"sub_tag": sub_tag if (sub_tag != "" and map_zoom >= 0.65) else "",
+				"sub_sz": sub_sz,
+				"sys_vis": sys_vis,
+				"fade": node_fade,
+			}
 		else:
 			var lbl_sz_o: int = GameSettingsType.scaled_px(11)
 			var tw_o: float = font.get_string_size(lbl_raw, HORIZONTAL_ALIGNMENT_LEFT, -1, lbl_sz_o).x
@@ -5651,6 +6420,30 @@ func _draw() -> void:
 			draw_rect(plate_r, Color(0.018, 0.045, 0.068, 0.78), true)
 			draw_line(plate_r.position, Vector2(plate_r.end.x, plate_r.position.y), Color(col.r, col.g, col.b, 0.42 if sys_vis else 0.20), 1.0)
 			draw_string(font, Vector2(plate_r.position.x, plate_r.position.y + float(lbl_sz_o) + 1.0), lbl_raw, HORIZONTAL_ALIGNMENT_CENTER, plate_w, lbl_sz_o, Color(0.92, 0.96, 1.0, 0.94 if sys_vis else 0.58))
+	# Draw de-cluttered Frontier star labels with subtle leader lines when displaced
+	if is_frontier and not declutter_items.is_empty():
+		var placed_lbls: Dictionary = GalaxyMapGeometryType.declutter_screen_labels(declutter_items, star_obstacles, size, 5.0)
+		for pl_sid in placed_lbls.keys():
+			var pl_d: Dictionary = placed_lbls[pl_sid] as Dictionary
+			var p_info: Dictionary = pending_labels[pl_sid] as Dictionary
+			var rect_l: Rect2 = pl_d["rect"] as Rect2
+			var sp_l: Vector2 = p_info["sp"] as Vector2
+			var l_fade: float = float(p_info["fade"])
+			var l_vis: bool = bool(p_info["sys_vis"])
+			var l_col: Color = p_info["col"] as Color
+			var r_val_l: float = float(p_info["r"])
+			if str(pl_sid) == "manticore" and rect_l.position.x >= sp_l.x - 4.0 and absf(rect_l.position.y - sp_l.y) < r_val_l + 24.0:
+				rect_l.position.y = sp_l.y + r_val_l + 22.0
+				rect_l.position.x = sp_l.x - rect_l.size.x * 0.5
+			if bool(pl_d.get("displaced", false)):
+				var edge_p := Vector2(clampf(sp_l.x, rect_l.position.x, rect_l.end.x), clampf(sp_l.y, rect_l.position.y, rect_l.end.y))
+				draw_line(sp_l, edge_p, Color(l_col.r, l_col.g, l_col.b, 0.34 * l_fade), 1.0, true)
+			var l_sz_d: int = int(p_info["lbl_sz"])
+			draw_string(font_bold, Vector2(rect_l.position.x + 1.0, rect_l.position.y + float(l_sz_d)), str(p_info["lbl_u"]), HORIZONTAL_ALIGNMENT_LEFT, -1, l_sz_d, Color(0.90, 0.96, 0.98, (0.96 if l_vis else 0.60) * l_fade))
+			var st_d: String = str(p_info["sub_tag"])
+			if st_d != "":
+				var s_sz_d: int = int(p_info["sub_sz"])
+				draw_string(font, Vector2(rect_l.position.x + 1.0, rect_l.position.y + float(l_sz_d) + float(s_sz_d) + 2.0), st_d, HORIZONTAL_ALIGNMENT_LEFT, -1, s_sz_d, Color(0.58, 0.72, 0.76, (0.78 if l_vis else 0.44) * l_fade))
 	# Build 112/129: Autonomous Civilian Traders & Frontier Prospectors (FoW-filtered)
 	for civ_item in state.civilian_ships:
 		if typeof(civ_item) != TYPE_DICTIONARY:
@@ -5976,6 +6769,10 @@ func _draw() -> void:
 			var px_scale: float = lerpf(0.065, fit_z, pow(preview_t, 1.55))
 			var sp_focus: Vector2 = _world_to_screen(Vector2((state.systems[focus_sid] as Dictionary)["pos"]))
 			StarSystemViewType.draw_orrery_preview(self, _preview_orrery, live_prev, sp_focus, px_scale, smoothstep(0.0, 1.0, preview_t), anim_t)
+	# Build 322: Falling Frontier-style thin angled leader-line hover/selection telemetry bracket
+	var focus_br_sid: String = hover_sys_id if (hover_sys_id != "" and state.systems.has(hover_sys_id)) else (selected_sys_id if (selected_sys_id != "" and state.systems.has(selected_sys_id)) else "")
+	if focus_br_sid != "" and not _dive_active and dive_fade > 0.65:
+		_draw_telemetry_leader_bracket(focus_br_sid, font, font_bold)
 	# Build 270: Left-click-drag marquee multi-fleet selection box
 	if _box_selecting and _box_start.distance_to(_box_end) >= 6.0:
 		var mrect: Rect2 = Rect2(_box_start, _box_end - _box_start).abs()
@@ -5999,6 +6796,73 @@ func _draw() -> void:
 		draw_rect(m_pill, Color(0.02, 0.05, 0.08, 0.92), true)
 		draw_rect(m_pill, mcol, false, 1.1)
 		draw_string(font_bold, Vector2(m_pill.position.x, m_pill.position.y + 12.0), m_txt, HORIZONTAL_ALIGNMENT_CENTER, m_w, m_sz, mcol)
+
+func _draw_telemetry_leader_bracket(sys_id: String, font: Font, font_bold: Font) -> void:
+	if state == null or not state.systems.has(sys_id):
+		return
+	var s: Dictionary = state.systems[sys_id] as Dictionary
+	var sp: Vector2 = _world_to_screen(Vector2(s["pos"]))
+	var owner_id: String = str(s.get("owner", ""))
+	var is_sel_br: bool = (sys_id == selected_sys_id and hover_sys_id != sys_id)
+	var accent: Color = Color(0.455, 0.898, 0.835, 0.92) if is_sel_br else Color(0.961, 0.643, 0.165, 0.94)
+	var ow_short: String = "UNCLAIMED" if owner_id == "" else str((StrategicStateType.FACTION_DEFS.get(owner_id, {}) as Dictionary).get("short", owner_id.to_upper()))
+	var line1: String = "%s // %s" % [str(s.get("name", sys_id)).to_upper(), ow_short]
+	var badges := PackedStringArray()
+	if bool(s.get("shipyard", false)):
+		badges.append("YARD")
+	if bool(s.get("wormhole_hub", false)):
+		badges.append("WH HUB")
+	var sn_t: int = int(s.get("sensor_net_tier", 0))
+	if sn_t > 0:
+		badges.append("SENS T%d" % sn_t)
+	var ft_t: int = int(state.get_system_fort_tier(s))
+	if ft_t > 0:
+		badges.append("FORT T%d" % ft_t)
+	var flt_cnt_br: int = 0
+	for flt_v in state.fleets_in_system(sys_id):
+		var fd_v: Dictionary = flt_v as Dictionary
+		if FogOfWarType.is_fleet_visible_galaxy(state, state.player_faction, fd_v):
+			flt_cnt_br += 1
+	if flt_cnt_br > 0:
+		badges.append("%d FLT" % flt_cnt_br)
+	var line2: String = "ECON %d · MSL %d · SPR %d" % [int(s.get("econ", 0)), int(s.get("msl_prod", 0)), int(s.get("spares_prod", 0))]
+	if not badges.is_empty():
+		line2 += "  |  " + " · ".join(badges)
+	var w1: float = font_bold.get_string_size(line1, HORIZONTAL_ALIGNMENT_LEFT, -1, 10).x
+	var w2: float = font.get_string_size(line2, HORIZONTAL_ALIGNMENT_LEFT, -1, 9).x
+	var box_w: float = maxf(184.0, maxf(w1, w2) + 16.0)
+	var box_h: float = 36.0
+	var flip_left: bool = (sp.x + 28.0 + box_w > size.x - 16.0)
+	var flip_up: bool = (sp.y - 34.0 - box_h < 76.0)
+	var elbow_x: float = sp.x + (-22.0 if flip_left else 22.0)
+	var elbow_y: float = sp.y + (22.0 if flip_up else -22.0)
+	var box_x: float = (elbow_x - box_w - 6.0) if flip_left else (elbow_x + 6.0)
+	var box_y: float = elbow_y if flip_up else (elbow_y - box_h * 0.5)
+	box_x = clampf(box_x, 12.0, maxf(12.0, size.x - box_w - 12.0))
+	box_y = clampf(box_y, 76.0, maxf(76.0, size.y - box_h - 32.0))
+	var b_rect := Rect2(box_x, box_y, box_w, box_h)
+	# Crisp corner lock ticks around the star
+	var br_r: float = 14.0
+	draw_line(sp + Vector2(-br_r, -br_r), sp + Vector2(-br_r + 5.0, -br_r), accent, 1.3, true)
+	draw_line(sp + Vector2(-br_r, -br_r), sp + Vector2(-br_r, -br_r + 5.0), accent, 1.3, true)
+	draw_line(sp + Vector2(br_r, -br_r), sp + Vector2(br_r - 5.0, -br_r), accent, 1.3, true)
+	draw_line(sp + Vector2(br_r, -br_r), sp + Vector2(br_r, -br_r + 5.0), accent, 1.3, true)
+	draw_line(sp + Vector2(-br_r, br_r), sp + Vector2(-br_r + 5.0, br_r), accent, 1.3, true)
+	draw_line(sp + Vector2(-br_r, br_r), sp + Vector2(-br_r, br_r - 5.0), accent, 1.3, true)
+	draw_line(sp + Vector2(br_r, br_r), sp + Vector2(br_r - 5.0, br_r), accent, 1.3, true)
+	draw_line(sp + Vector2(br_r, br_r), sp + Vector2(br_r, br_r - 5.0), accent, 1.3, true)
+	# Thin angled leader line + shelf
+	var anchor_start := sp + Vector2(-br_r * 0.7 if flip_left else br_r * 0.7, br_r * 0.7 if flip_up else -br_r * 0.7)
+	var shelf_end := Vector2(b_rect.end.x if flip_left else b_rect.position.x, b_rect.position.y)
+	draw_line(anchor_start, Vector2(elbow_x, shelf_end.y), Color(accent.r, accent.g, accent.b, 0.78), 1.0, true)
+	draw_line(Vector2(elbow_x, shelf_end.y), shelf_end, Color(accent.r, accent.g, accent.b, 0.78), 1.0, true)
+	# Sleek translucent telemetry box
+	draw_rect(b_rect, Color(0.043, 0.086, 0.110, 0.91), true)
+	draw_rect(b_rect, Color(accent.r, accent.g, accent.b, 0.36), false, 1.0)
+	draw_line(b_rect.position, Vector2(b_rect.end.x, b_rect.position.y), accent, 1.5)
+	draw_string(font_bold, Vector2(b_rect.position.x + 8.0, b_rect.position.y + 14.0), line1, HORIZONTAL_ALIGNMENT_LEFT, box_w - 14.0, 10, Color(0.92, 0.97, 0.97, 0.98))
+	draw_string(font, Vector2(b_rect.position.x + 8.0, b_rect.position.y + 28.0), line2, HORIZONTAL_ALIGNMENT_LEFT, box_w - 14.0, 9, Color(0.62, 0.78, 0.80, 0.94))
+
 
 func _find_hostile_courier_in_sys(sys_id: String) -> String:
 	var oni_d: Dictionary = OniSystemType.ensure_oni(state)

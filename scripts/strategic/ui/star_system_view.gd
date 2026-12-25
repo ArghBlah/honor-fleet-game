@@ -111,6 +111,49 @@ var _hover_sat_idx: int = -1
 var _queued_repo_positions: Dictionary = {}
 var _repo_ping_r: float = 98.0
 var _right_inset: float = 12.0
+var _sensor_panel_docked_left: bool = false
+var _vis_fleets: Dictionary = {} # fid -> {"pos": Vector2, "dir": Vector2, "trail": Array, "speed": float}
+var _belt_wisp_tex: GradientTexture2D = null
+var _sensor_dome_tex_cyan: GradientTexture2D = null
+var _sensor_dome_tex_foul: GradientTexture2D = null
+var _neb_tex_a: GradientTexture2D = null
+var _neb_tex_b: GradientTexture2D = null
+var _star_bloom_cache: Dictionary = {}
+var _atmo_tex: GradientTexture2D = null
+var _scratch_poly := PackedVector2Array()
+var _scratch_lit := PackedVector2Array()
+var _placed_label_rects: Array = []
+var _skip_entry_fade_once: bool = false
+var _external_dive_control: bool = false
+
+
+func _place_orrery_label_rect(base_rect: Rect2, anchor: Vector2) -> Rect2:
+	var r: Rect2 = base_rect
+	var min_y: float = 104.0
+	var max_y: float = maxf(240.0, size.y - 36.0)
+	var min_x: float = 12.0
+	var max_x: float = maxf(300.0, size.x - 12.0)
+	r.position.x = clampf(r.position.x, min_x, maxf(min_x, max_x - r.size.x))
+	r.position.y = clampf(r.position.y, min_y, maxf(min_y, max_y - r.size.y))
+	for step_i in range(9):
+		var tries: int = 1 if step_i == 0 else 2
+		for ti in range(tries):
+			var dy: float = 0.0 if step_i == 0 else (float(step_i) * (r.size.y + 3.0) * (1.0 if ti == 0 else -1.0))
+			var cand := Rect2(r.position.x, clampf(r.position.y + dy, min_y, maxf(min_y, max_y - r.size.y)), r.size.x, r.size.y)
+			var test_c: Rect2 = cand.grow(2.0)
+			var hit: bool = false
+			for pr_raw in _placed_label_rects:
+				if test_c.intersects(pr_raw as Rect2):
+					hit = true
+					break
+			if not hit:
+				_placed_label_rects.append(cand)
+				if cand.position.distance_to(base_rect.position) > 10.0:
+					var edge_pt := Vector2(clampf(anchor.x, cand.position.x, cand.end.x), clampf(anchor.y, cand.position.y, cand.end.y))
+					draw_line(anchor, edge_pt, Color(0.45, 0.80, 0.84, 0.30), 1.0, true)
+				return cand
+	_placed_label_rects.append(r)
+	return r
 
 
 func _init() -> void:
@@ -455,12 +498,58 @@ func layout_bars(top_offset: float) -> void:
 
 func set_right_inset(px: float) -> void:
 	_right_inset = maxf(12.0, px)
-	if sensor_panel != null:
+	if sensor_panel == null:
+		return
+	# Build 322: Dock sensor_panel cleanly bottom-left when a right-edge Fleet Panel is open (zero overlap!)
+	var dock_left: bool = _right_inset > 48.0
+	if dock_left != _sensor_panel_docked_left:
+		_sensor_panel_docked_left = dock_left
+		if dock_left:
+			sensor_panel.anchor_left = 0.0
+			sensor_panel.anchor_right = 0.0
+			sensor_panel.anchor_top = 1.0
+			sensor_panel.anchor_bottom = 1.0
+			sensor_panel.grow_horizontal = Control.GROW_DIRECTION_END
+			sensor_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+			sensor_panel.offset_left = 12.0
+			sensor_panel.offset_right = 280.0
+			sensor_panel.offset_top = -34.0
+			sensor_panel.offset_bottom = -34.0
+		else:
+			sensor_panel.anchor_left = 1.0
+			sensor_panel.anchor_right = 1.0
+			sensor_panel.anchor_top = 0.5
+			sensor_panel.anchor_bottom = 0.5
+			sensor_panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+			sensor_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
+			sensor_panel.offset_right = -12.0
+			sensor_panel.offset_left = -280.0
+			sensor_panel.offset_top = 0.0
+			sensor_panel.offset_bottom = 0.0
+	elif not dock_left:
 		sensor_panel.offset_right = -_right_inset
 		sensor_panel.offset_left = -_right_inset
 
 
+func apply_dive_chrome(alpha: float, slide_px: float = 0.0) -> void:
+	var cl_a: float = clampf(alpha, 0.0, 1.0)
+	if breadcrumb_panel != null:
+		breadcrumb_panel.modulate.a = cl_a
+	if toggles_panel != null:
+		toggles_panel.modulate.a = cl_a
+	if sensor_panel != null:
+		sensor_panel.modulate.a = cl_a
+	if fouling_panel != null:
+		fouling_panel.modulate.a = cl_a
+	if breadcrumb_panel != null and absf(slide_px) > 0.01:
+		breadcrumb_panel.position.y = breadcrumb_panel.offset_top + slide_px
+	if toggles_panel != null and absf(slide_px) > 0.01:
+		toggles_panel.position.y = toggles_panel.offset_top + slide_px
+
+
 func _apply_chrome_alpha(a: float) -> void:
+	if _external_dive_control:
+		return
 	var cl_a: float = clampf(a, 0.0, 1.0)
 	if breadcrumb_panel != null:
 		breadcrumb_panel.modulate.a = cl_a
@@ -473,10 +562,10 @@ func _apply_chrome_alpha(a: float) -> void:
 
 
 func _fit_zoom() -> float:
-	var vp := size if size.x > 64.0 and size.y > 64.0 else Vector2(1280.0, 720.0)
+	var vp := size if size.x > 64.0 and size.y > 64.0 else Vector2(1920.0, 1080.0)
 	var hl_r := float(orrery.get("hyper_limit_radius", SystemOrreryDataType.HYPER_LIMIT_RADIUS))
-	var avail := minf(vp.x * 0.44, (vp.y - 120.0) * 0.44)
-	return clampf(avail / maxf(240.0, hl_r + 54.0), 0.72, 1.35)
+	var avail := minf(vp.x * 0.42, (vp.y - 196.0) * 0.45)
+	return clampf(avail / maxf(240.0, hl_r + 62.0), 0.70, 1.24)
 
 
 func open_system(st: StrategicStateType, sys_id: String, p_selected_fleet_id: String = "", seamless: bool = false) -> void:
@@ -495,9 +584,15 @@ func open_system(st: StrategicStateType, sys_id: String, p_selected_fleet_id: St
 	orrery = SystemOrreryDataType.build_system_orrery(state, sys_id)
 	cam_center = Vector2.ZERO
 	var fit_z: float = _fit_zoom()
-	if seamless:
+	_vis_fleets.clear()
+	if _skip_entry_fade_once:
+		_skip_entry_fade_once = false
+		_entry_fade = 1.0
+		cam_zoom = fit_z
+		target_cam_zoom = fit_z
+	elif seamless:
 		_entry_fade = 0.0
-		cam_zoom = fit_z * 0.92
+		cam_zoom = fit_z * 0.72
 		target_cam_zoom = fit_z
 	else:
 		_entry_fade = 1.0
@@ -766,7 +861,8 @@ func _process(delta: float) -> void:
 		return
 	var moved_cam := false
 	if not clock_paused:
-		anim_time += delta * maxf(0.25, clock_speed)
+		# Build 322: Calmer Orrery pacing synced to ~0.25 game-days/sec base
+		anim_time += delta * clampf(clock_speed * 0.55, 0.22, 2.4)
 	var focus_ctrl := get_viewport().gui_get_focus_owner()
 	if not (focus_ctrl is LineEdit or focus_ctrl is TextEdit):
 		var pan_v := Vector2.ZERO
@@ -782,26 +878,29 @@ func _process(delta: float) -> void:
 			_zoom_anchor_active = false
 			cam_center += pan_v.normalized() * (ORRERY_PAN_PX_PER_S * delta / maxf(0.25, cam_zoom))
 			moved_cam = true
-	if _entry_fade < 1.0:
-		_entry_fade = minf(1.0, _entry_fade + delta * 5.2)
-		moved_cam = true
-	if absf(cam_zoom - target_cam_zoom) > 0.0008:
-		cam_zoom = lerpf(cam_zoom, target_cam_zoom, 1.0 - exp(-14.0 * delta))
-		if absf(cam_zoom - target_cam_zoom) <= 0.0008:
-			cam_zoom = target_cam_zoom
-			_zoom_anchor_active = false
-		if _zoom_anchor_active:
-			cam_center = _zoom_anchor_world - (_zoom_anchor_screen - size * 0.5) / maxf(0.05, cam_zoom)
-		moved_cam = true
-	var fit_z_p: float = _fit_zoom()
-	var exit_z_p: float = maxf(ZOOM_MIN + 0.02, fit_z_p * 0.58)
-	var fade_start_z_p: float = fit_z_p * 0.80
-	var out_alpha_p: float = clampf((cam_zoom - exit_z_p) / maxf(0.05, fade_start_z_p - exit_z_p), 0.0, 1.0)
-	_apply_chrome_alpha(_entry_fade * out_alpha_p)
-	if not _exiting_to_galaxy and cam_zoom <= exit_z_p and target_cam_zoom <= exit_z_p + 0.02:
-		_exiting_to_galaxy = true
-		emit_signal("exit_to_galaxy_seamless")
-		return
+	if not _external_dive_control:
+		if _entry_fade < 1.0:
+			_entry_fade = minf(1.0, _entry_fade + delta * 5.2)
+			moved_cam = true
+		if absf(cam_zoom - target_cam_zoom) > 0.0008:
+			cam_zoom = lerpf(cam_zoom, target_cam_zoom, 1.0 - exp(-14.0 * delta))
+			if absf(cam_zoom - target_cam_zoom) <= 0.0008:
+				cam_zoom = target_cam_zoom
+				_zoom_anchor_active = false
+			if _zoom_anchor_active:
+				cam_center = _zoom_anchor_world - (_zoom_anchor_screen - size * 0.5) / maxf(0.05, cam_zoom)
+			moved_cam = true
+		var fit_z_p: float = _fit_zoom()
+		var exit_z_p: float = maxf(ZOOM_MIN + 0.02, fit_z_p * 0.58)
+		var fade_start_z_p: float = fit_z_p * 0.80
+		var out_alpha_p: float = clampf((cam_zoom - exit_z_p) / maxf(0.05, fade_start_z_p - exit_z_p), 0.0, 1.0)
+		_apply_chrome_alpha(_entry_fade * out_alpha_p)
+		if not _exiting_to_galaxy and cam_zoom <= exit_z_p and target_cam_zoom <= exit_z_p + 0.02:
+			_exiting_to_galaxy = true
+			emit_signal("exit_to_galaxy_seamless")
+			return
+	# Build 322: Smooth 60fps visual fleet interpolation & wake trails
+	_update_visual_fleet_kinematics(delta)
 	if not clock_paused or moved_cam or live_entities.is_empty():
 		if live_entities.is_empty():
 			_entity_refresh_accum = 0.0
@@ -812,6 +911,53 @@ func _process(delta: float) -> void:
 				_entity_refresh_accum = 0.0
 				live_entities = SystemOrreryDataType.collect_live_entities(state, active_sys_id, orrery, anim_time)
 		queue_redraw()
+
+
+func _update_visual_fleet_kinematics(delta: float) -> void:
+	var flts: Array = live_entities.get("fleets", []) as Array
+	var active_ids: Dictionary = {}
+	var pos_alpha: float = 1.0 - exp(-12.0 * delta)
+	var dir_alpha: float = 1.0 - exp(-10.0 * delta)
+	for f_item in flts:
+		var fd: Dictionary = f_item
+		var fid: String = str(fd.get("id", ""))
+		if fid == "":
+			continue
+		active_ids[fid] = true
+		var tgt_p: Vector2 = Vector2(fd.get("pos", Vector2.ZERO))
+		var tgt_d: Vector2 = Vector2(fd.get("vel_dir", Vector2.UP))
+		if tgt_d.length_squared() < 0.001:
+			tgt_d = Vector2.UP
+		else:
+			tgt_d = tgt_d.normalized()
+		var spd_f: float = float(fd.get("speed_frac", 0.0))
+		if bool(fd.get("in_transit", false)):
+			spd_f = 1.0
+		if not _vis_fleets.has(fid):
+			_vis_fleets[fid] = {"pos": tgt_p, "dir": tgt_d, "trail": [tgt_p], "speed": spd_f}
+			continue
+		var vf: Dictionary = _vis_fleets[fid] as Dictionary
+		var cur_p: Vector2 = Vector2(vf["pos"])
+		var cur_d: Vector2 = Vector2(vf["dir"])
+		if cur_p.distance_to(tgt_p) > 95.0:
+			cur_p = tgt_p
+			vf["trail"] = [tgt_p]
+		else:
+			cur_p = cur_p.lerp(tgt_p, pos_alpha)
+		var ca: float = cur_d.angle()
+		var da: float = wrapf(tgt_d.angle() - ca, -PI, PI)
+		cur_d = Vector2.from_angle(ca + da * dir_alpha)
+		vf["pos"] = cur_p
+		vf["dir"] = cur_d
+		vf["speed"] = lerpf(float(vf["speed"]), spd_f, clampf(delta * 6.0, 0.0, 1.0))
+		var tr: Array = vf["trail"] as Array
+		if tr.is_empty() or Vector2(tr[tr.size() - 1]).distance_to(cur_p) >= 3.2:
+			tr.append(cur_p)
+			while tr.size() > 14:
+				tr.pop_front()
+	for old_id in _vis_fleets.keys().duplicate():
+		if not active_ids.has(old_id):
+			_vis_fleets.erase(old_id)
 
 
 func _world_to_screen(w: Vector2) -> Vector2:
@@ -1095,6 +1241,7 @@ func _gui_input(event: InputEvent) -> void:
 func _draw() -> void:
 	if not visible or orrery.is_empty():
 		return
+	_placed_label_rects.clear()
 	var font_reg: Font = CicThemeType.mono_font()
 	var font_bold: Font = CicThemeType.mono_bold_font()
 	var bg_col: Color = CicThemeType.token("bg_space")
@@ -1108,45 +1255,47 @@ func _draw() -> void:
 
 	# 1. Deep-space petrol-slate backdrop, subtle nebula vignette & sparse crisp starfield
 	draw_rect(Rect2(Vector2.ZERO, size), bg_col, true)
-	var neb_tex_a: GradientTexture2D = CicWidgetsType.make_radial_glow_texture(Color(0.08, 0.22, 0.26, 0.24), Color(0.04, 0.13, 0.17, 0.11), Color(0.0, 0.0, 0.0, 0.0), 128)
-	var neb_tex_b: GradientTexture2D = CicWidgetsType.make_radial_glow_texture(Color(0.14, 0.16, 0.22, 0.18), Color(0.06, 0.10, 0.15, 0.08), Color(0.0, 0.0, 0.0, 0.0), 128)
-	draw_texture_rect(neb_tex_a, Rect2(size * Vector2(0.08, 0.04), size * Vector2(0.68, 0.78)), false)
-	draw_texture_rect(neb_tex_b, Rect2(size * Vector2(0.32, 0.22), size * Vector2(0.62, 0.72)), false)
+	if _neb_tex_a == null:
+		_neb_tex_a = CicWidgetsType.make_radial_glow_texture(Color(0.08, 0.22, 0.26, 0.22), Color(0.04, 0.13, 0.17, 0.10), Color(0.0, 0.0, 0.0, 0.0), 128)
+	if _neb_tex_b == null:
+		_neb_tex_b = CicWidgetsType.make_radial_glow_texture(Color(0.14, 0.16, 0.22, 0.16), Color(0.06, 0.10, 0.15, 0.07), Color(0.0, 0.0, 0.0, 0.0), 128)
+	draw_texture_rect(_neb_tex_a, Rect2(size * Vector2(0.08, 0.04), size * Vector2(0.68, 0.78)), false)
+	draw_texture_rect(_neb_tex_b, Rect2(size * Vector2(0.32, 0.22), size * Vector2(0.62, 0.72)), false)
 	for st_i in _stars_bg:
 		var sd: Dictionary = st_i
 		var sp := Vector2(float(sd["nx"]) * size.x, float(sd["ny"]) * size.y)
-		draw_circle(sp, float(sd["sz"]) * 0.85, Color(0.84, 0.92, 0.96, float(sd["al"]) * 0.85))
+		draw_circle(sp, float(sd["sz"]) * 0.85, Color(0.84, 0.92, 0.96, float(sd["al"]) * 0.82))
 
 	var center := _world_to_screen(Vector2.ZERO)
 	var hl_r := float(orrery.get("hyper_limit_radius", SystemOrreryDataType.HYPER_LIMIT_RADIUS))
 	var hl_px := hl_r * cam_zoom
 
-	# Graduated polar astrolabe: 12 azimuth spokes + perpendicular ruler ticks on cardinal axes
-	var spoke_col := Color(grid_col.r, grid_col.g, grid_col.b, 0.24)
-	var card_col := Color(accent_p.r, accent_p.g, accent_p.b, 0.22)
+	# Whisper-faint (3-5% opacity max) polar astrolabe grid
+	var spoke_col := Color(grid_col.r, grid_col.g, grid_col.b, 0.032)
+	var card_col := Color(accent_p.r, accent_p.g, accent_p.b, 0.046)
 	for spk in range(12):
 		var sa := float(spk) * (TAU / 12.0)
 		var is_card := (spk % 3 == 0)
 		var s_dir := Vector2.from_angle(sa)
 		var p_in := center + s_dir * (36.0 * cam_zoom)
-		var p_out := center + s_dir * (hl_px + (26.0 if is_card else 14.0) * cam_zoom)
+		var p_out := center + s_dir * (hl_px + (24.0 if is_card else 12.0) * cam_zoom)
 		draw_line(p_in, p_out, card_col if is_card else spoke_col, 1.0, false)
 		if is_card:
 			var s_perp := s_dir.orthogonal()
-			var tick_step: float = maxf(24.0, hl_px / 8.0)
+			var tick_step: float = maxf(28.0, hl_px / 7.0)
 			var t_dist: float = tick_step
 			while t_dist < hl_px - 6.0:
 				var tp := center + s_dir * t_dist
-				draw_line(tp - s_perp * 4.5, tp + s_perp * 4.5, Color(accent_p.r, accent_p.g, accent_p.b, 0.30), 1.0, false)
+				draw_line(tp - s_perp * 3.5, tp + s_perp * 3.5, Color(accent_p.r, accent_p.g, accent_p.b, 0.048), 1.0, false)
 				t_dist += tick_step
-	# Cardinal degree callouts (00° / 90° / 180° / 270°)
-	var deg_col := Color(txt_muted.r, txt_muted.g, txt_muted.b, 0.72)
-	draw_string(font_reg, center + Vector2(-10.0, -hl_px - 26.0), "00°", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, deg_col)
-	draw_string(font_reg, center + Vector2(hl_px + 12.0, 4.0), "90°", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, deg_col)
-	draw_string(font_reg, center + Vector2(-13.0, hl_px + 20.0), "180°", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, deg_col)
-	draw_string(font_reg, center + Vector2(-hl_px - 34.0, 4.0), "270°", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, deg_col)
+	# Subtle cardinal degree callouts (00° / 90° / 180° / 270°)
+	var deg_col := Color(txt_muted.r, txt_muted.g, txt_muted.b, 0.34)
+	draw_string(font_reg, center + Vector2(-10.0, -hl_px - 22.0), "00°", HORIZONTAL_ALIGNMENT_LEFT, -1, 9, deg_col)
+	draw_string(font_reg, center + Vector2(hl_px + 10.0, 4.0), "90°", HORIZONTAL_ALIGNMENT_LEFT, -1, 9, deg_col)
+	draw_string(font_reg, center + Vector2(-12.0, hl_px + 18.0), "180°", HORIZONTAL_ALIGNMENT_LEFT, -1, 9, deg_col)
+	draw_string(font_reg, center + Vector2(-hl_px - 32.0, 4.0), "270°", HORIZONTAL_ALIGNMENT_LEFT, -1, 9, deg_col)
 
-	# 2. Navigational Hazards (Nebula Clouds & Asteroid Belts)
+	# 2. Navigational Hazards (Nebula Clouds & Real Rocky Sunlit 2D Asteroid Belts)
 	for hz_item in (orrery.get("hazards", []) as Array):
 		var hz: Dictionary = hz_item
 		var hkind := str(hz.get("kind", ""))
@@ -1159,44 +1308,50 @@ func _draw() -> void:
 				draw_circle(cp, cr, Color(0.46, 0.24, 0.78, ca))
 				draw_circle(cp, cr * 0.62, Color(0.62, 0.36, 0.92, ca * 0.85))
 		elif hkind == "asteroid_belt":
-			var in_r := float(hz.get("inner_r", 160.0)) * cam_zoom
-			var out_r := float(hz.get("outer_r", 192.0)) * cam_zoom
-			draw_arc(center, in_r, 0.0, TAU, 72, Color(0.66, 0.56, 0.42, 0.22), 1.0, true)
-			draw_arc(center, out_r, 0.0, TAU, 72, Color(0.66, 0.56, 0.42, 0.22), 1.0, true)
-			for rk_item in (hz.get("rocks", []) as Array):
-				var rk: Dictionary = rk_item
-				var ra := float(rk["angle"]) + anim_time * 0.004
-				var rr := float(rk["r"]) * cam_zoom
-				var rpos := center + Vector2.from_angle(ra) * rr
-				draw_circle(rpos, maxf(1.2, float(rk["size"]) * cam_zoom * 0.72), Color(0.76, 0.68, 0.54, 0.52))
+			_draw_rocky_asteroid_belt(center, hz, font_reg, font_bold)
 
-	# 3. Concentric Planetary Orbit Rings
+	# 3. Hairline Planetary Orbit Rings with Fine Degree Ticks
 	if show_orbits:
 		for p_item in (orrery.get("planets", []) as Array):
 			var pd: Dictionary = p_item
 			var orb_px := float(pd.get("orbit_r", 120.0)) * cam_zoom
 			var is_sel_p := (str(pd.get("id", "")) == selected_body_id)
-			var orb_col := Color(accent_p.r, accent_p.g, accent_p.b, 0.46) if is_sel_p else Color(grid_col.r, grid_col.g, grid_col.b, 0.62)
-			draw_arc(center, orb_px, 0.0, TAU, 84, orb_col, 1.3 if is_sel_p else 1.0, true)
+			var orb_col := Color(accent_p.r, accent_p.g, accent_p.b, 0.44) if is_sel_p else Color(accent_p.r, accent_p.g, accent_p.b, 0.14)
+			draw_arc(center, orb_px, 0.0, TAU, 96, orb_col, 1.2 if is_sel_p else 1.0, true)
+			# Fine 15-degree hairline tick marks
+			for ti_o in range(24):
+				var ta_o: float = float(ti_o) * (TAU / 24.0)
+				var td_o := Vector2.from_angle(ta_o)
+				var t_half: float = 4.5 if (ti_o % 6 == 0) else 2.4
+				var t_alpha: float = 0.28 if (ti_o % 6 == 0) else 0.13
+				if is_sel_p:
+					t_alpha *= 1.8
+				draw_line(center + td_o * (orb_px - t_half), center + td_o * (orb_px + t_half), Color(accent_p.r, accent_p.g, accent_p.b, minf(0.75, t_alpha)), 1.0, true)
 
-	# 4. Hyper-Limit Perimeter Ring & Directional Hyper-Lane Exit Arrows
+	# 4. Glowing Dashed Hyper-Limit Perimeter Ring & Directional Hyper-Lane Exit Arrows
 	if show_hyper_limit:
 		var segs := 64
-		var hl_col := Color(accent_p.r, accent_p.g, accent_p.b, 0.42)
+		var hl_glow_col := Color(accent_p.r, accent_p.g, accent_p.b, 0.14)
+		var hl_col := Color(accent_p.r, accent_p.g, accent_p.b, 0.62)
 		for s_i in range(segs):
 			if s_i % 2 == 1:
 				continue
 			var a0 := (float(s_i) / float(segs)) * TAU
 			var a1 := (float(s_i) + 0.72) / float(segs) * TAU
-			draw_arc(center, hl_px, a0, a1, 4, hl_col, 1.6, true)
+			draw_arc(center, hl_px, a0, a1, 4, hl_glow_col, 5.0, true)
+			draw_arc(center, hl_px, a0, a1, 4, hl_col, 1.8, true)
 		# Crisp degree ticks around the Hyper-Limit Perimeter ring (Falling Frontier orbital telemetry)
 		for d_i in range(24):
 			var da: float = float(d_i) * (TAU / 24.0)
 			var dd := Vector2.from_angle(da)
 			var t_len: float = 7.0 if (d_i % 3 == 0) else 3.5
-			draw_line(center + dd * (hl_px - t_len), center + dd * (hl_px + 2.0), Color(accent_p.r, accent_p.g, accent_p.b, 0.52 if (d_i % 3 == 0) else 0.28), 1.0, true)
+			draw_line(center + dd * (hl_px - t_len), center + dd * (hl_px + 2.0), Color(accent_p.r, accent_p.g, accent_p.b, 0.56 if (d_i % 3 == 0) else 0.28), 1.0, true)
 		var hl_lbl := "HYPER-LIMIT PERIMETER · %.1f LM" % float(orrery.get("hyper_limit_lm", 20.0))
-		draw_string(font_bold, center + Vector2(-98.0, -hl_px - 12.0), hl_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(accent_p.r, accent_p.g, accent_p.b, 0.85))
+		var hl_w: float = font_bold.get_string_size(hl_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10).x
+		var hl_rect := Rect2(center.x - hl_w * 0.5 - 6.0, center.y - hl_px - 19.0, hl_w + 12.0, 14.0)
+		draw_rect(hl_rect, Color(0.016, 0.042, 0.064, 0.84), true)
+		draw_rect(hl_rect, Color(accent_p.r, accent_p.g, accent_p.b, 0.34), false, 1.0)
+		draw_string(font_bold, Vector2(hl_rect.position.x + 6.0, hl_rect.end.y - 3.5), hl_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(accent_p.r, accent_p.g, accent_p.b, 0.92))
 
 		# Directional Exit Arrows to Neighboring Star Systems
 		for ex_item in (orrery.get("hyper_exits", []) as Array):
@@ -1244,9 +1399,20 @@ func _draw() -> void:
 		var pulse := 1.0 + 0.14 * sin(anim_time * 3.0)
 		var wh_r := (16.0 if bool(wh_node.get("is_hub", false)) else 12.0) * pulse
 		draw_circle(wh_p, wh_r * 1.45, Color(0.28, 0.86, 1.0, 0.14))
+		draw_arc(wh_p, wh_r * 1.32, -anim_time * 0.5, -anim_time * 0.5 + TAU * 0.86, 28, Color(0.42, 0.94, 1.0, 0.42), 1.2, true)
 		draw_arc(wh_p, wh_r, anim_time * 0.9, anim_time * 0.9 + TAU * 0.78, 24, Color(0.98, 0.86, 0.36, 0.95), 2.2 if wh_sel else 1.7, true)
 		draw_arc(wh_p, wh_r * 0.62, -anim_time * 1.3, -anim_time * 1.3 + TAU * 0.72, 18, Color(0.44, 0.96, 1.0, 0.92), 1.6, true)
 		draw_circle(wh_p, 3.6, Color(1.0, 0.98, 0.86, 1.0))
+		# Build 322: Visible 0.5d wormhole transit pulse rings inside the Orrery
+		if state != null:
+			for wp_raw in state.recent_wormhole_pulses:
+				if typeof(wp_raw) == TYPE_DICTIONARY:
+					var wpd: Dictionary = wp_raw
+					if str(wpd.get("sys_id", "")) == active_sys_id:
+						var age_w: float = float(state.day_float) - float(wpd.get("born_day", 0.0))
+						if age_w >= 0.0 and age_w <= 1.6:
+							var wf: float = age_w / 1.6
+							draw_arc(wh_p, wh_r + wf * 64.0 * cam_zoom, 0.0, TAU, 36, Color(0.48, 0.98, 1.0, (1.0 - wf) * 0.72), 2.2 * (1.0 - wf * 0.5), true)
 		var wh_lbl := str(wh_node.get("name", "Wormhole")).to_upper()
 		var wh_w: float = font_bold.get_string_size(wh_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10).x
 		var wh_pos := Vector2(wh_p.x - wh_w * 0.5, wh_p.y + wh_r + 14.0)
@@ -1263,7 +1429,11 @@ func _draw() -> void:
 		var sr := maxf(8.0, float(sd.get("radius", 22.0)) * cam_zoom)
 		var scol := Color(sd.get("color", Color(1.0, 0.92, 0.68, 1.0)))
 		var bloom_r: float = sr * 3.4
-		var s_tex: GradientTexture2D = CicWidgetsType.make_radial_glow_texture(Color(1.0, 0.99, 0.94, 0.92), Color(scol.r, scol.g, scol.b, 0.42), Color(scol.r, scol.g, scol.b, 0.0), 128)
+		var b_key: String = scol.to_html(false)
+		var s_tex: GradientTexture2D = _star_bloom_cache.get(b_key, null) as GradientTexture2D
+		if s_tex == null:
+			s_tex = CicWidgetsType.make_radial_glow_texture(Color(1.0, 0.99, 0.94, 0.92), Color(scol.r, scol.g, scol.b, 0.42), Color(scol.r, scol.g, scol.b, 0.0), 128)
+			_star_bloom_cache[b_key] = s_tex
 		draw_texture_rect(s_tex, Rect2(sp - Vector2(bloom_r, bloom_r), Vector2(bloom_r * 2.0, bloom_r * 2.0)), false)
 		draw_circle(sp, sr * 0.92, scol)
 		draw_circle(sp, sr * 0.54, Color(1.0, 1.0, 0.97, 0.96))
@@ -1292,28 +1462,29 @@ func _draw() -> void:
 		var sun_ang: float = to_star.angle()
 		if bool(pd.get("ringed", false)):
 			draw_arc(pp, pr * 1.72, 0.18, TAU - 0.18, 28, Color(pcol.r, pcol.g, pcol.b, 0.44), 1.8, true)
-		# Nightside base sphere
-		draw_circle(pp, pr, pcol.darkened(0.68))
+		# Nightside base sphere (deeper shadow contrast for crisp crescent terminator)
+		draw_circle(pp, pr, pcol.darkened(0.76))
 		# Dayside lit hemisphere facing the system star
-		var lit_pts := PackedVector2Array()
+		_scratch_lit.clear()
 		var seg_p: int = 16
+		var perp_v := to_star.orthogonal()
 		for k in range(seg_p + 1):
 			var a_k: float = sun_ang - PI * 0.5 + (float(k) / float(seg_p)) * PI
-			lit_pts.append(pp + Vector2.from_angle(a_k) * pr)
+			_scratch_lit.append(pp + Vector2.from_angle(a_k) * pr)
 		for k in range(seg_p, -1, -1):
 			var t_k: float = -1.0 + 2.0 * (float(k) / float(seg_p))
-			var perp_v := to_star.orthogonal()
-			var term_pt: Vector2 = pp + perp_v * (t_k * pr) + to_star * (sqrt(maxf(0.0, 1.0 - t_k * t_k)) * pr * 0.18)
-			lit_pts.append(term_pt)
-		draw_colored_polygon(lit_pts, pcol)
-		# Bright specular crescent on starward limb
-		draw_arc(pp, pr * 0.94, sun_ang - 1.15, sun_ang + 1.15, 16, pcol.lightened(0.45), 1.4, true)
+			var term_pt: Vector2 = pp + perp_v * (t_k * pr) + to_star * (sqrt(maxf(0.0, 1.0 - t_k * t_k)) * pr * 0.28)
+			_scratch_lit.append(term_pt)
+		draw_colored_polygon(_scratch_lit, pcol.lightened(0.08))
+		# Warm sunlit specular crescent rim facing the central star
+		draw_arc(pp, pr * 0.94, sun_ang - 1.08, sun_ang + 1.08, 18, Color(1.0, 0.96, 0.86, 0.82), 1.6, true)
 		# Subtle outer silhouette ring
-		draw_arc(pp, pr, 0.0, TAU, 24, Color(pcol.r, pcol.g, pcol.b, 0.48), 1.0, true)
+		draw_arc(pp, pr, 0.0, TAU, 24, Color(pcol.r, pcol.g, pcol.b, 0.42), 1.0, true)
 		if bool(pd.get("primary", false)) or bool(pd.get("habitable", false)):
-			var atmo_tex: GradientTexture2D = CicWidgetsType.make_radial_glow_texture(Color(0.36, 0.84, 0.92, 0.0), Color(0.36, 0.84, 0.92, 0.22), Color(0.0, 0.0, 0.0, 0.0), 64)
-			var ar_p: float = pr * 1.45
-			draw_texture_rect(atmo_tex, Rect2(pp - Vector2(ar_p, ar_p), Vector2(ar_p * 2.0, ar_p * 2.0)), false)
+			if _atmo_tex == null:
+				_atmo_tex = CicWidgetsType.make_radial_glow_texture(Color(0.36, 0.84, 0.92, 0.0), Color(0.36, 0.84, 0.92, 0.22), Color(0.0, 0.0, 0.0, 0.0), 64)
+			var ar_p: float = pr * 1.48
+			draw_texture_rect(_atmo_tex, Rect2(pp - Vector2(ar_p, ar_p), Vector2(ar_p * 2.0, ar_p * 2.0)), false)
 		if bool(pd.get("primary", false)):
 			draw_arc(pp, pr + 4.5, 0.0, TAU, 24, Color(accent_p.r, accent_p.g, accent_p.b, 0.55), 1.0, true)
 		if is_p_sel:
@@ -1328,12 +1499,12 @@ func _draw() -> void:
 		var is_prim_p: bool = bool(pd.get("primary", false))
 		var pl_font: Font = font_bold if (is_prim_p or is_p_sel) else font_reg
 		var pl_sz: int = 11 if is_prim_p else 10
-		var pl_pos: Vector2 = pp + Vector2(pr + 8.0, 4.0)
 		var pl_w: float = pl_font.get_string_size(pl_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, pl_sz).x
-		var pl_rect := Rect2(pl_pos.x - 4.0, pl_pos.y - float(pl_sz) - 0.5, pl_w + 8.0, float(pl_sz) + 4.5)
+		var raw_pl_rect := Rect2(pp.x + pr + 8.0 - 4.0, pp.y + 4.0 - float(pl_sz) - 0.5, pl_w + 8.0, float(pl_sz) + 4.5)
+		var pl_rect: Rect2 = _place_orrery_label_rect(raw_pl_rect, pp)
 		draw_rect(pl_rect, Color(0.016, 0.040, 0.062, 0.86), true)
 		draw_rect(pl_rect, Color(accent_p.r, accent_p.g, accent_p.b, 0.38 if (is_prim_p or is_p_sel) else 0.20), false, 1.0)
-		draw_string(pl_font, pl_pos, pl_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, pl_sz, txt_main if (is_prim_p or is_p_sel) else txt_muted)
+		draw_string(pl_font, Vector2(pl_rect.position.x + 4.0, pl_rect.end.y - 3.5), pl_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, pl_sz, txt_main if (is_prim_p or is_p_sel) else txt_muted)
 
 	# 8. Orbital Installations (Shipyard, BuLog Depot, Fort, Claim Station, Discovered Pirate Base)
 	for inst_item in (orrery.get("installations", []) as Array):
@@ -1373,12 +1544,12 @@ func _draw() -> void:
 			draw_arc(ip, 14.0, 0.0, TAU, 20, accent_s, 1.4, true)
 		var inst_lbl := str(inst.get("name", ""))
 		var inst_font: Font = font_bold if i_sel else font_reg
-		var inst_pos: Vector2 = ip + Vector2(12.0, 4.0)
 		var inst_w: float = inst_font.get_string_size(inst_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10).x
-		var inst_rect := Rect2(inst_pos.x - 4.0, inst_pos.y - 10.5, inst_w + 8.0, 14.5)
+		var raw_inst_rect := Rect2(ip.x + 12.0 - 4.0, ip.y + 4.0 - 10.5, inst_w + 8.0, 14.5)
+		var inst_rect: Rect2 = _place_orrery_label_rect(raw_inst_rect, ip)
 		draw_rect(inst_rect, Color(0.016, 0.040, 0.062, 0.86), true)
 		draw_line(inst_rect.position, Vector2(inst_rect.position.x, inst_rect.end.y), icol, 2.0)
-		draw_string(inst_font, inst_pos, inst_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, txt_main if i_sel else icol)
+		draw_string(inst_font, Vector2(inst_rect.position.x + 4.0, inst_rect.end.y - 3.5), inst_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, txt_main if i_sel else icol)
 
 	# 8b. System Sensor Satellite Arrays, Baseline Planet/Depot/Station Sensors & Custom Placement Preview
 	var fouled_days := float(orrery.get("sensor_fouled_days", 0.0))
@@ -1405,29 +1576,36 @@ func _draw() -> void:
 				var wh_sr := FogOfWarType.WORMHOLE_SENSOR_RADIUS * cam_zoom
 				draw_arc(wh_sc, wh_sr, 0.0, TAU, 28, Color(0.96, 0.84, 0.42, 0.18), 1.0, true)
 		var sats: Array = orrery.get("satellites", [])
+		if _sensor_dome_tex_cyan == null:
+			_sensor_dome_tex_cyan = CicWidgetsType.make_radial_glow_texture(Color(0.36, 0.92, 0.88, 0.13), Color(0.32, 0.84, 0.80, 0.055), Color(0.0, 0.0, 0.0, 0.0), 128)
+		if _sensor_dome_tex_foul == null:
+			_sensor_dome_tex_foul = CicWidgetsType.make_radial_glow_texture(Color(0.96, 0.42, 0.86, 0.14), Color(0.88, 0.32, 0.78, 0.05), Color(0.0, 0.0, 0.0, 0.0), 128)
 		for sat_item in sats:
 			var sat: Dictionary = sat_item
 			var sp_s := _world_to_screen(Vector2(sat["pos"]))
 			var pr_px := float(sat.get("ping_radius", 110.0)) * cam_zoom
 			var is_fouled := bool(sat.get("fouled", false)) or fouled_days > 0.01
 			var sat_col := Color(0.96, 0.42, 0.86, 0.95) if is_fouled else Color(0.32, 0.84, 0.80, 0.90)
+			# Translucent cyan radial sensor-coverage dome
+			var dome_tex: GradientTexture2D = _sensor_dome_tex_foul if is_fouled else _sensor_dome_tex_cyan
+			draw_texture_rect(dome_tex, Rect2(sp_s - Vector2(pr_px, pr_px), Vector2(pr_px * 2.0, pr_px * 2.0)), false)
 			var dash_segs := 32
-			var ring_a: float = 0.32 if not is_fouled else 0.44
+			var ring_a: float = 0.24 if not is_fouled else 0.42
 			for ds_i in range(dash_segs):
 				if ds_i % 2 == 1:
 					continue
 				var da0: float = (float(ds_i) / float(dash_segs)) * TAU
 				var da1: float = ((float(ds_i) + 0.68) / float(dash_segs)) * TAU
 				draw_arc(sp_s, pr_px, da0, da1, 3, Color(sat_col.r, sat_col.g, sat_col.b, ring_a), 1.1, true)
-			draw_arc(sp_s, pr_px * 0.5, 0.0, TAU, 32, Color(sat_col.r, sat_col.g, sat_col.b, 0.11), 1.0, true)
+			draw_arc(sp_s, pr_px * 0.5, 0.0, TAU, 32, Color(sat_col.r, sat_col.g, sat_col.b, 0.07), 1.0, true)
 			for qi_s in range(8):
 				var qd_s := Vector2.from_angle(float(qi_s) * (PI * 0.25))
-				var t_in: float = 4.5 if (qi_s % 2 == 0) else 2.5
-				var t_out: float = 4.0 if (qi_s % 2 == 0) else 2.0
-				draw_line(sp_s + qd_s * (pr_px - t_in), sp_s + qd_s * (pr_px + t_out), Color(sat_col.r, sat_col.g, sat_col.b, 0.50 if (qi_s % 2 == 0) else 0.30), 1.0, true)
+				var t_in: float = 4.0 if (qi_s % 2 == 0) else 2.2
+				var t_out: float = 3.5 if (qi_s % 2 == 0) else 1.8
+				draw_line(sp_s + qd_s * (pr_px - t_in), sp_s + qd_s * (pr_px + t_out), Color(sat_col.r, sat_col.g, sat_col.b, 0.34 if (qi_s % 2 == 0) else 0.18), 1.0, true)
 			var p_phase := fmod(anim_time * (0.42 if not is_fouled else 0.95) + float(sat.get("phase", 0.0)), 1.0)
 			var wave_r := maxf(6.0, pr_px * p_phase)
-			var wave_a := (1.0 - p_phase) * (0.42 if not is_fouled else 0.55)
+			var wave_a := (1.0 - p_phase) * (0.34 if not is_fouled else 0.50)
 			draw_arc(sp_s, wave_r, 0.0, TAU, 28, Color(sat_col.r, sat_col.g, sat_col.b, wave_a), 1.3, true)
 			var b_pts := PackedVector2Array([sp_s + Vector2(0, -4.5), sp_s + Vector2(4.5, 0), sp_s + Vector2(0, 4.5), sp_s + Vector2(-4.5, 0), sp_s + Vector2(0, -4.5)])
 			draw_polyline(b_pts, sat_col, 1.5, true)
@@ -1517,7 +1695,12 @@ func _draw() -> void:
 			if bool(cd.get("surveying", false)):
 				var sr_p := 6.0 + fmod(anim_time * 12.0, 14.0)
 				draw_arc(cp, sr_p, 0.0, TAU, 16, Color(0.32, 0.90, 0.84, 0.55), 1.2, true)
-			draw_string(font_reg, cp + Vector2(7.0, 3.0), str(cd.get("name", "")), HORIZONTAL_ALIGNMENT_LEFT, -1, 9, ccol)
+			var civ_txt: String = str(cd.get("name", ""))
+			var civ_w: float = font_reg.get_string_size(civ_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 9).x
+			var raw_civ_r := Rect2(cp.x + 7.0, cp.y - 7.0, civ_w + 6.0, 12.5)
+			var civ_r: Rect2 = _place_orrery_label_rect(raw_civ_r, cp)
+			draw_rect(civ_r, Color(0.016, 0.040, 0.062, 0.74), true)
+			draw_string(font_reg, Vector2(civ_r.position.x + 3.0, civ_r.end.y - 2.5), civ_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, ccol)
 
 		for cnv_item in (live_entities.get("convoys", []) as Array):
 			var cv: Dictionary = cnv_item
@@ -1557,15 +1740,38 @@ func _draw() -> void:
 		var t_lbl := "%s (Buoy %d/%d · %.0fd)" % [str(td_ship.get("name", "Sensor Tender")), mini(s_dep + 1, s_tot), s_tot, ceilf(float(td_ship.get("days_left", 0.0)))]
 		draw_string(font_reg, tp + Vector2(9.0, 3.0), t_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, t_col)
 
-	# 11. Live Naval Fleets (always visible for command clarity)
+	# 11. Live Naval Fleets (smooth visual kinematics, curved trajectory arcs, drive-plume wakes)
 	for f_item in (live_entities.get("fleets", []) as Array):
 		var fd: Dictionary = f_item
 		var fid := str(fd["id"])
 		var fac := str(fd.get("faction", ""))
-		var fp := _world_to_screen(Vector2(fd["pos"]))
+		var vis_pos_w: Vector2 = Vector2(fd["pos"])
+		var vis_dir: Vector2 = Vector2(fd.get("vel_dir", Vector2.UP))
+		var vis_trail: Array = []
+		var vis_spd: float = float(fd.get("speed_frac", 0.0))
+		if _vis_fleets.has(fid):
+			var vf_d: Dictionary = _vis_fleets[fid] as Dictionary
+			vis_pos_w = Vector2(vf_d["pos"])
+			vis_dir = Vector2(vf_d["dir"])
+			vis_trail = vf_d["trail"] as Array
+			vis_spd = float(vf_d["speed"])
+		var fp := _world_to_screen(vis_pos_w)
 		var fcol := StrategicStateType.faction_color(fac)
 		var is_sel := (fid == selected_fleet_id)
 		var is_hov := (fid == hover_fleet_id)
+		# Soft drive-plume wake behind moving / in-transit fleets
+		if vis_trail.size() >= 2 and (vis_spd > 0.04 or bool(fd.get("in_transit", false))):
+			var t_cnt: int = vis_trail.size()
+			for ti_w in range(t_cnt - 1):
+				var pa_w: Vector2 = _world_to_screen(Vector2(vis_trail[ti_w]))
+				var pb_w: Vector2 = _world_to_screen(Vector2(vis_trail[ti_w + 1]))
+				var frac_w: float = float(ti_w + 1) / float(t_cnt)
+				draw_line(pa_w, pb_w, Color(fcol.r, fcol.g, fcol.b, frac_w * frac_w * 0.42), 1.0 + frac_w * 2.2, true)
+		if vis_spd > 0.08 or bool(fd.get("in_transit", false)):
+			var stern_dir: Vector2 = -vis_dir.normalized() if vis_dir.length_squared() > 0.001 else Vector2.DOWN
+			var plume_len: float = (12.0 + vis_spd * 12.0) * clampf(cam_zoom, 0.7, 1.3)
+			draw_line(fp + stern_dir * 4.0, fp + stern_dir * plume_len, Color(fcol.r, fcol.g, fcol.b, 0.36), 3.4, true)
+			draw_line(fp + stern_dir * 4.0, fp + stern_dir * (plume_len * 0.65), Color(0.92, 0.99, 1.0, 0.72), 1.5, true)
 		# Build 129/184: Friendly fleet sensor ring & active-sweep sonar arc
 		var srad := float(fd.get("sensor_radius", 0.0))
 		var is_swp := bool(fd.get("sweeping", false))
@@ -1577,8 +1783,8 @@ func _draw() -> void:
 			var ping_frac: float = fmod(anim_time * 0.55, 1.0)
 			draw_arc(fp, sr_px * ping_frac, 0.0, TAU, 32, Color(0.35, 0.96, 1.0, 0.45 * (1.0 - ping_frac)), 1.3, true)
 		elif show_sensors and srad > 1.0:
-			draw_arc(fp, srad * cam_zoom, 0.0, TAU, 36, Color(fcol.r, fcol.g, fcol.b, 0.24 if is_sel else 0.12), 1.0, true)
-		# Build 129/184: Active in-system order vector & reticle
+			draw_arc(fp, srad * cam_zoom, 0.0, TAU, 36, Color(fcol.r, fcol.g, fcol.b, 0.20 if is_sel else 0.10), 1.0, true)
+		# Build 322: Curved dashed quadratic Bézier maneuver trajectory arc with ETA tick marks
 		var ord_d: Dictionary = fd.get("sys_order", {})
 		var ord_kind := str(ord_d.get("kind", ""))
 		if ord_kind != "" and ord_kind != "hold":
@@ -1589,16 +1795,44 @@ func _draw() -> void:
 				if typeof(tf_raw) == TYPE_VECTOR2:
 					t_wpos = tf_raw as Vector2
 			var tp_scr := _world_to_screen(t_wpos)
-			var ocol := Color(1.0, 0.36, 0.32, 0.85) if (ord_kind == "attack" or ord_kind == "attack_fleet" or ord_kind == "raid" or ord_kind == "capture") else (Color(1.0, 0.84, 0.34, 0.82) if (ord_kind == "hyper" or ord_kind == "retreat_hyper") else (Color(0.98, 0.56, 0.28, 0.82) if ord_kind == "skirt" else (Color(0.45, 1.0, 0.86, 0.85) if ord_kind == "sweep" else Color(0.42, 0.92, 1.0, 0.72))))
-			draw_dashed_line(fp, tp_scr, ocol, 1.5 if is_sel else 1.1, 6.0)
-			draw_arc(tp_scr, 6.5, 0.0, TAU, 16, ocol, 1.3, true)
+			var ocol := Color(1.0, 0.36, 0.32, 0.88) if (ord_kind == "attack" or ord_kind == "attack_fleet" or ord_kind == "raid" or ord_kind == "capture") else (Color(1.0, 0.84, 0.34, 0.85) if (ord_kind == "hyper" or ord_kind == "retreat_hyper") else (Color(0.98, 0.56, 0.28, 0.84) if ord_kind == "skirt" else (Color(0.45, 1.0, 0.86, 0.88) if ord_kind == "sweep" else Color(0.45, 0.92, 0.96, 0.78))))
+			var arc_dist: float = fp.distance_to(tp_scr)
+			var bend: float = clampf(arc_dist * 0.34, 22.0, 128.0)
+			var dir_norm: Vector2 = vis_dir.normalized() if vis_dir.length_squared() > 0.001 else Vector2.UP
+			var ctrl_scr: Vector2 = fp.lerp(tp_scr, 0.42) + dir_norm * bend * 0.45
+			var arc_segs: int = 24
+			var prev_a: Vector2 = fp
+			for ai in range(1, arc_segs + 1):
+				var ta_b: float = float(ai) / float(arc_segs)
+				var u_b: float = 1.0 - ta_b
+				var pt_b: Vector2 = u_b * u_b * fp + 2.0 * u_b * ta_b * ctrl_scr + ta_b * ta_b * tp_scr
+				if ai % 2 == 1:
+					draw_line(prev_a, pt_b, ocol, 1.7 if is_sel else 1.2, true)
+				prev_a = pt_b
+			var eta_d: float = float(fd.get("eta_days", 0.0))
+			if eta_d > 0.15 and arc_dist > 34.0:
+				var tick_cnt: int = mini(6, int(floorf(eta_d)))
+				for tk in range(1, tick_cnt + 1):
+					var tf_k: float = clampf(float(tk) / maxf(0.1, eta_d), 0.08, 0.94)
+					var uk: float = 1.0 - tf_k
+					var tk_p: Vector2 = uk * uk * fp + 2.0 * uk * tf_k * ctrl_scr + tf_k * tf_k * tp_scr
+					var tang_k: Vector2 = (2.0 * uk * (ctrl_scr - fp) + 2.0 * tf_k * (tp_scr - ctrl_scr)).normalized()
+					var perp_k: Vector2 = tang_k.orthogonal()
+					draw_line(tk_p - perp_k * 4.0, tk_p + perp_k * 4.0, ocol, 1.2, true)
+				if is_sel or is_hov:
+					var eta_lbl: String = "ETA %.1fd" % eta_d
+					var ew: float = font_bold.get_string_size(eta_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 9).x
+					var er := Rect2(tp_scr.x + 10.0, tp_scr.y - 16.0, ew + 8.0, 13.0)
+					draw_rect(er, Color(0.016, 0.040, 0.062, 0.88), true)
+					draw_rect(er, ocol, false, 1.0)
+					draw_string(font_bold, Vector2(er.position.x + 4.0, er.end.y - 3.0), eta_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, ocol)
+			draw_arc(tp_scr, 6.5, 0.0, TAU, 16, ocol, 1.4, true)
 		var sz := 9.0 if (is_sel or is_hov) else 7.5
 		if bool(fd.get("qship_disguised", false)):
 			var q_pts := PackedVector2Array([fp + Vector2(0, -sz), fp + Vector2(sz, 0), fp + Vector2(0, sz), fp + Vector2(-sz, 0)])
 			draw_colored_polygon(q_pts, Color(0.96, 0.76, 0.28, 1.0))
 		else:
-			var vdir := Vector2(fd.get("vel_dir", Vector2.UP))
-			var ang_rot := vdir.angle() + PI * 0.5
+			var ang_rot := vis_dir.angle() + PI * 0.5
 			var f_pts := PackedVector2Array([
 				fp + Vector2(0, -sz).rotated(ang_rot),
 				fp + Vector2(sz * 0.85, sz * 0.78).rotated(ang_rot),
@@ -1652,12 +1886,13 @@ func _draw() -> void:
 		elif inb_kind == "courier":
 			f_lbl += " [COURIER INBOUND %.1fd]" % maxf(0.1, inb_days)
 		var fl_sz: int = 11 if is_sel else 10
-		var fl_pos: Vector2 = fp + Vector2(12.0, -4.0)
 		var fl_w: float = font_bold.get_string_size(f_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, fl_sz).x
-		var fl_rect := Rect2(fl_pos.x - 4.0, fl_pos.y - float(fl_sz), fl_w + 8.0, float(fl_sz) + 4.0)
-		draw_rect(fl_rect, Color(0.016, 0.040, 0.062, 0.82), true)
-		draw_line(fl_rect.position, Vector2(fl_rect.position.x, fl_rect.end.y), fcol, 2.0)
-		draw_string(font_bold, fl_pos, f_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, fl_sz, txt_main if is_sel else fcol)
+		var raw_fl_rect := Rect2(fp.x - fl_w - 22.0, fp.y - 14.0 - float(fl_sz), fl_w + 8.0, float(fl_sz) + 4.0)
+		var fl_rect: Rect2 = _place_orrery_label_rect(raw_fl_rect, fp + Vector2(-6.0, -6.0))
+		draw_line(fp + Vector2(-6.0, -6.0), Vector2(fl_rect.end.x, fl_rect.position.y + fl_rect.size.y * 0.5), Color(fcol.r, fcol.g, fcol.b, 0.55), 1.0, true)
+		draw_rect(fl_rect, Color(0.016, 0.040, 0.062, 0.88), true)
+		draw_line(Vector2(fl_rect.end.x, fl_rect.position.y), fl_rect.end, fcol, 2.0)
+		draw_string(font_bold, Vector2(fl_rect.position.x + 4.0, fl_rect.end.y - 3.0), f_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, fl_sz, txt_main if is_sel else fcol)
 		if is_hov and state != null and state.fleets.has(fid):
 			var live_f: Dictionary = state.fleets[fid] as Dictionary
 			var pwr_val: int = roundi(float(state.fleet_power(live_f)))
@@ -1679,6 +1914,79 @@ func _draw() -> void:
 			draw_rect(hs_rect, Color(0.014, 0.036, 0.056, 0.90), true)
 			draw_rect(hs_rect, Color(fcol.r, fcol.g, fcol.b, 0.55), false, 1.0)
 			draw_string(font_reg, Vector2(hs_rect.position.x + 4.0, hs_rect.end.y - 3.0), hov_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.84, 0.94, 0.96, 0.96))
+
+
+func _draw_rocky_asteroid_belt(center: Vector2, hz: Dictionary, font_reg: Font, font_bold: Font) -> void:
+	# 1. Soft mineral dust wisps around the annulus (cached radial glow texture)
+	if _belt_wisp_tex == null:
+		_belt_wisp_tex = CicWidgetsType.make_radial_glow_texture(Color(0.62, 0.54, 0.44, 0.22), Color(0.46, 0.40, 0.34, 0.09), Color(0.0, 0.0, 0.0, 0.0), 64)
+	for w_raw in (hz.get("wisps", []) as Array):
+		var w_d: Dictionary = w_raw as Dictionary
+		var wa: float = float(w_d["angle"]) + anim_time * 0.0022
+		var wr: float = float(w_d["r"]) * cam_zoom
+		var w_pos: Vector2 = center + Vector2.from_angle(wa) * wr
+		var w_rad: float = float(w_d["rad"]) * cam_zoom
+		draw_texture_rect(_belt_wisp_tex, Rect2(w_pos - Vector2(w_rad, w_rad), Vector2(w_rad * 2.0, w_rad * 2.0)), false, Color(1.0, 1.0, 1.0, float(w_d["alpha"]) * 3.8))
+	# 2. Fine mineral gravel specks
+	for sp_raw in (hz.get("specks", []) as Array):
+		var sp_d: Dictionary = sp_raw as Dictionary
+		var pa: float = float(sp_d["angle"]) + anim_time * 0.0038
+		var pr: float = float(sp_d["r"]) * cam_zoom
+		var p_pos: Vector2 = center + Vector2.from_angle(pa) * pr
+		draw_circle(p_pos, maxf(0.7, float(sp_d["size"]) * cam_zoom * 0.78), Color(0.72, 0.65, 0.56, float(sp_d["alpha"])))
+	# 3. Medium angular rubble shards (directionally lit facing central star)
+	for sh_raw in (hz.get("shards", []) as Array):
+		var sh_d: Dictionary = sh_raw as Dictionary
+		var sa: float = float(sh_d["angle"]) + anim_time * 0.0032
+		var sr: float = float(sh_d["r"]) * cam_zoom
+		var s_pos: Vector2 = center + Vector2.from_angle(sa) * sr
+		var s_rot: float = float(sh_d["rot"]) + anim_time * 0.015
+		var s_verts: PackedVector2Array = sh_d["verts"] as PackedVector2Array
+		_scratch_poly.clear()
+		for sv in s_verts:
+			_scratch_poly.append(s_pos + sv.rotated(s_rot) * cam_zoom)
+		if _scratch_poly.size() >= 3:
+			draw_colored_polygon(_scratch_poly, Color(sh_d["tint"]))
+	# 4. Major craggy boulders with basalt shadow side + sunlit starward highlight facet
+	for b_raw in (hz.get("boulders", []) as Array):
+		var bd: Dictionary = b_raw as Dictionary
+		var ba: float = float(bd["angle"]) + anim_time * 0.0028
+		var br: float = float(bd["r"]) * cam_zoom
+		var b_pos: Vector2 = center + Vector2.from_angle(ba) * br
+		var b_rot: float = float(bd["rot"]) + anim_time * float(bd["rot_spd"])
+		var b_verts: PackedVector2Array = bd["verts"] as PackedVector2Array
+		var b_tint: Color = Color(bd["tint"])
+		var to_sun: Vector2 = (center - b_pos).normalized() if center.distance_to(b_pos) > 1.0 else Vector2.LEFT
+		_scratch_poly.clear()
+		_scratch_lit.clear()
+		var v_cnt: int = b_verts.size()
+		for vi in range(v_cnt):
+			var wv: Vector2 = b_verts[vi].rotated(b_rot) * cam_zoom
+			_scratch_poly.append(b_pos + wv)
+			var sun_dot: float = wv.normalized().dot(to_sun) if wv.length_squared() > 0.01 else 0.0
+			if sun_dot > -0.15:
+				_scratch_lit.append(b_pos + wv * 0.92)
+		if _scratch_poly.size() >= 3:
+			draw_colored_polygon(_scratch_poly, b_tint.darkened(0.45))
+			# Bright sunlit core offset starward for instant 3D rocky relief
+			var sun_off: Vector2 = to_sun * maxf(0.8, float(bd["size"]) * cam_zoom * 0.24)
+			var lit_face := PackedVector2Array()
+			for vi2 in range(v_cnt):
+				lit_face.append(b_pos + sun_off * 0.65 + b_verts[vi2].rotated(b_rot) * cam_zoom * 0.64)
+			draw_colored_polygon(lit_face, b_tint.lightened(0.30))
+			if _scratch_lit.size() >= 2:
+				draw_polyline(_scratch_lit, Color(0.96, 0.90, 0.78, 0.66), 1.0, true)
+	# Subtle belt name label along upper-left annulus
+	var belt_name: String = str(hz.get("name", "Asteroid Belt")).to_upper()
+	var mid_r_b: float = (float(hz.get("inner_r", 240.0)) + float(hz.get("outer_r", 276.0))) * 0.5 * cam_zoom
+	var lbl_b_pos: Vector2 = center + Vector2.from_angle(-2.46) * (mid_r_b + 6.0)
+	var bw: float = font_bold.get_string_size(belt_name, HORIZONTAL_ALIGNMENT_LEFT, -1, 9).x
+	var brect := Rect2(lbl_b_pos.x - bw * 0.5 - 5.0, lbl_b_pos.y - 10.0, bw + 10.0, 13.0)
+	draw_rect(brect, Color(0.016, 0.040, 0.062, 0.80), true)
+	draw_rect(brect, Color(0.76, 0.68, 0.52, 0.34), false, 1.0)
+	draw_string(font_bold, Vector2(brect.position.x + 5.0, brect.end.y - 3.0), belt_name, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.84, 0.78, 0.66, 0.90))
+	if font_reg != null:
+		pass
 
 
 # Build 176: Seamless miniature Orrery preview drawn directly on the Galaxy canvas as the player zooms in.

@@ -44,7 +44,7 @@ const PALETTES := {
 		"text_muted": Color(0.545, 0.659, 0.682, 1.0),     # #8ba8ae
 		"text_dim": Color(0.349, 0.459, 0.486, 1.0),       # #59757c
 		"bracket": Color(0.455, 0.898, 0.835, 0.85),       # #74e5d5
-		"grid_line": Color(0.369, 0.788, 0.749, 0.07),
+		"grid_line": Color(0.369, 0.788, 0.749, 0.042),
 	},
 	"manticore": {
 		"id": "manticore",
