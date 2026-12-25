@@ -32,7 +32,11 @@
 
 Drop quick bugs, visual tweaks, or ideas here after running the game in Godot. Move to **Last 5 Builds** once shipped.
 
-*(Inbox clear — Visual Polish Pass A–D master spec locked in `docs/VISUAL_POLISH_PASS_SPEC.md` and queued below!)*
+- [ ] **[Future · 4X Economy & War Causality]** Revisit economic cause-and-effect so empires never declare war arbitrarily (inspired by *The Grainbound* "Why Your Fantasy War Feels Fake" / Calder economic fracture model). Add visible **Casus Belli / Grievance** chains (debt desperation, wormhole toll/lockout squeezes, raid pressure, frontier disputes) and an escalation ladder (`Economic Strain → Diplomatic Protest / Tariff Squeeze → Ultimatum / Skirmish → War`) instead of simple `rel <= -65` + `not in_debt` dice rolls (`scripts/strategic/diplomacy_system.gd`).
+- [ ] **[Future · 4X Pirates]** Reduce starting Day-1 pirate presence (currently 3×3-ship squadrons = 9 ships in `scripts/strategic/strategic_state.gd`) to scarce/light early raiders; tie pirate count, strength, and escalation directly to trade-lane expansion & freighter prosperity (`scripts/strategic/pirate_ops.gd`); make pirate AI elusive hit-and-fade commerce raiders that avoid straight-up fleet brawls.
+- [ ] **[Future · 4X Battle Maps & Volumetric Terrain]** Enrich 4X tactical battle backgrounds (star/planet/ringed horizons, system-specific scenery) and procedural multi-feature terrain based on Orrery battle location (`scripts/strategic/battle_carryover.gd`); add volumetric shader nebulae and denser multi-cluster asteroid fields that meaningfully degrade LOS, sensor range, beam reach, and missile accuracy (`scripts/scenarios/scenario_runtime.gd`, `scripts/ui/tactical_terrain_ops.gd`).
+- [ ] **[Future · Tactical VFX & Honorverse Bomb-Pumped Lasers]** Overhaul missile detonation VFX into canon Honorverse standoff **bomb-pumped X-ray laser warheads** (bright standoff pinch flash + sheaf of razor-sharp X-ray laser lances hitting the sidewall/hull); replace flat purple EW burst circles with crackling static/chaff interference fields (`scripts/playtest.gd`); upgrade Point Defense into distinct outer Countermissile starbursts + inner rapid multi-battery laser-cluster strobe webs (`scripts/ui/tactical_map_draw_ops.gd`, `scripts/ui/vector_vfx.gd`).
+- [ ] **[Future · Guided Tutorial Drills]** Add dedicated Quick Play drills to test & teach **Terrain/LOS** (Nebula + Asteroid Ambush) and **Layered Defense / EW / Bomb-Pumped Laser VFX** (`scripts/scenarios/scenario_data.gd`).
 
 ---
 
