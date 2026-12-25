@@ -235,7 +235,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "324"
+const BUILD_LABEL := "325"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -387,6 +387,8 @@ var banner := ""
 var _plain_regex: RegEx = null
 var last_player_screen := Vector2.ZERO
 var zoom := 1.0
+var _zoom_target := -1.0
+var _zoom_anchor_screen := Vector2.ZERO
 var estimate_strip: Control
 var cms: Array = []
 var next_id := 1
@@ -4254,6 +4256,19 @@ func _process(delta: float) -> void:
 	light_show_ops._fx_step(delta)
 	if vector_vfx != null:
 		vector_vfx.step(delta, state == "exec")
+	# Build 325 (Pass C): Critically damped smooth tactical wheel zoom easing
+	if _zoom_target > 0.0 and absf(_zoom_target - zoom) > 0.001:
+		var old_z_e: float = zoom
+		zoom = lerpf(zoom, _zoom_target, 1.0 - exp(-16.0 * minf(delta, 0.1)))
+		if absf(_zoom_target - zoom) <= 0.001:
+			zoom = _zoom_target
+		var w_under_e: Vector2 = last_mid_world + (_zoom_anchor_screen - last_mid_screen) / maxf(0.0001, last_px)
+		var new_px_e: float = last_px * zoom / maxf(0.0001, old_z_e)
+		cam_pos = w_under_e - (_zoom_anchor_screen - last_mid_screen) / maxf(0.0001, new_px_e)
+		last_px = new_px_e
+		queue_redraw()
+	elif _zoom_target > 0.0:
+		_zoom_target = -1.0
 	var pan := Vector2.ZERO
 	# While a box is being typed in, the arrow keys move its cursor, not the camera.
 	if not _typing_in_field() and not (wardroom_popup != null and wardroom_popup.visible):
@@ -8584,14 +8599,11 @@ func _broadside_angle(sh: Dictionary, side: String) -> float:
 
 
 func _zoom_at(mouse: Vector2, factor: float) -> void:
-	# Keep the world point under the mouse fixed while zooming.
-	var old_zoom := zoom
-	zoom = clampf(zoom * factor, ZOOM_MIN, ZOOM_MAX)
-	var world_under: Vector2 = last_mid_world + (mouse - last_mid_screen) / last_px
-	var new_px := last_px * zoom / old_zoom
-	cam_pos = world_under - (mouse - last_mid_screen) / new_px
+	# Keep the world point under the mouse fixed while smoothly easing toward the target zoom.
+	var base_z: float = _zoom_target if _zoom_target > 0.0 else zoom
+	_zoom_target = clampf(base_z * factor, ZOOM_MIN, ZOOM_MAX)
+	_zoom_anchor_screen = mouse
 	cam_follow = false
-	last_px = new_px
 	queue_redraw()
 
 

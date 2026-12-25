@@ -119,8 +119,50 @@ func _run_audit() -> void:
 			await _wait_frames(8)
 			screens.append(await _capture_screen("04_tactical_basilisk", playtest, true))
 
-	# 5-7. 4X Strategic Campaign Captures (Galaxy Map + Hover Callout + Manticore Orrery Overview & Fleet Selected)
-	var need_strat: bool = _want_shot("strategic_4x") or _want_shot("strategic_4x_hover") or _want_shot("orrery_overview") or _want_shot("orrery_fleet_selected")
+	# 4b. Mid-Action SITS Tactical Combat VFX Capture (post-placement, active execution)
+	if _want_shot("tactical_combat_vfx"):
+		if mm != null and mm is CanvasItem:
+			(mm as CanvasItem).visible = false
+		var all_sc_c: Array = ScenarioDataType.load_all_scenarios()
+		var basilisk_c: Dictionary = {}
+		for sc_raw in all_sc_c:
+			var sc_c: Dictionary = sc_raw
+			if str(sc_c.get("id", "")) == "basilisk_station_sweep":
+				basilisk_c = sc_c
+				break
+		if not basilisk_c.is_empty() and sbridge != null and sbridge.has_method("_start_scenario_battle"):
+			sbridge.call("_start_scenario_battle", basilisk_c)
+			await _wait_frames(4)
+			if playtest.has_method("_on_start_battle_pressed"):
+				playtest.call("_on_start_battle_pressed")
+			else:
+				playtest.set("state", "plan")
+			await _wait_frames(4)
+			# Fire an opening salvo if any hostile is in range or set battle active and step a few frames
+			if playtest.has_method("_on_commit_pressed"):
+				playtest.call("_on_commit_pressed")
+			await _wait_frames(18)
+			screens.append(await _capture_screen("04b_tactical_combat_vfx", playtest, true))
+
+	# 4c. Scenario Editor Overlay Capture
+	if _want_shot("scenario_editor"):
+		if mm != null and mm is CanvasItem:
+			(mm as CanvasItem).visible = false
+		var se_obj: Variant = playtest.get("scenario_editor")
+		if se_obj != null and se_obj.has_method("open"):
+			se_obj.call("open", {})
+			await _wait_frames(6)
+			screens.append(await _capture_screen("04c_scenario_editor", playtest, true))
+			if se_obj.has_method("close"):
+				se_obj.call("close")
+
+	# 5-7. 4X Strategic Campaign Captures (Galaxy Map + Hover Callout + Manticore Orrery + Bureaus)
+	var bureau_tabs: Array[String] = ["buships", "bulog", "bupers", "diplomacy", "oni"]
+	var need_any_bureau: bool = false
+	for bt in bureau_tabs:
+		if _want_shot("bureau_" + bt):
+			need_any_bureau = true
+	var need_strat: bool = _want_shot("strategic_4x") or _want_shot("strategic_4x_hover") or _want_shot("orrery_overview") or _want_shot("orrery_fleet_selected") or need_any_bureau
 	if need_strat and sbridge != null and sbridge.has_method("_on_menu_new_strategic_campaign"):
 		sbridge.call("_on_menu_new_strategic_campaign", "manticore", {})
 		await _wait_frames(10)
@@ -133,6 +175,20 @@ func _run_audit() -> void:
 			await _wait_frames(4)
 			screens.append(await _capture_screen("05b_strategic_4x_hover", playtest, false))
 			sui.set("hover_sys_id", "")
+		if sui != null and need_any_bureau:
+			var bdraw: Variant = sui.get("bureau_drawer")
+			var st_b: Variant = sui.get("state")
+			if bdraw != null and bdraw.has_method("open_tab"):
+				var b_idx: int = 1
+				for bt in bureau_tabs:
+					if _want_shot("bureau_" + bt):
+						bdraw.call("open_tab", bt, st_b, true)
+						await _wait_frames(6)
+						screens.append(await _capture_screen("08_%d_bureau_%s" % [b_idx, bt], playtest, false))
+					b_idx += 1
+				if bdraw.has_method("close_drawer"):
+					bdraw.call("close_drawer", true)
+				await _wait_frames(2)
 		if sui != null and _want_shot("orrery_overview"):
 			# Build 323 regression check: run 3 full zoom-dive enter/exit cycles before capturing
 			for _cyc in range(3):

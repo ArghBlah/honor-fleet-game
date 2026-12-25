@@ -51,6 +51,9 @@ var _content_card: MilspecPanelType
 var _close_btn: Button
 var feedback_lbl: Label
 var _last_header_scale := -1.0
+var _base_offset_top: float = 48.0
+var _base_offset_bottom: float = -28.0
+var _anim_tween: Tween
 
 
 func _init() -> void:
@@ -63,7 +66,7 @@ func _init() -> void:
 	offset_left = 10.0
 	offset_right = -10.0
 	offset_top = 48.0
-	offset_bottom = -10.0
+	offset_bottom = -28.0
 
 
 func _ready() -> void:
@@ -147,9 +150,27 @@ func _build_ui() -> void:
 		content.add_child(pn)
 
 
+func set_vertical_bounds(top_px: float, bottom_px: float = -10.0) -> void:
+	_base_offset_top = top_px
+	_base_offset_bottom = bottom_px
+	if _anim_tween == null or not _anim_tween.is_valid():
+		offset_top = _base_offset_top
+		offset_bottom = _base_offset_bottom
+
+
+func _kill_anim_tween() -> void:
+	if _anim_tween != null and _anim_tween.is_valid():
+		_anim_tween.kill()
+	_anim_tween = null
+
+
 func reset_for_state(st: StrategicStateType) -> void:
+	_kill_anim_tween()
 	state = st
 	visible = false
+	modulate.a = 1.0
+	offset_top = _base_offset_top
+	offset_bottom = _base_offset_bottom
 	if feedback_lbl != null:
 		feedback_lbl.text = ""
 		feedback_lbl.tooltip_text = ""
@@ -160,15 +181,44 @@ func reset_for_state(st: StrategicStateType) -> void:
 				pn.call("reset_for_state", st)
 
 
-func open_tab(tab_id: String, st: StrategicStateType = null) -> void:
+func open_tab(tab_id: String, st: StrategicStateType = null, instant: bool = false) -> void:
 	if st != null:
 		state = st
 	if TAB_LABELS.has(tab_id):
 		active_tab = tab_id
-	visible = true
+	var was_open: bool = visible
 	feedback_lbl.text = ""
 	feedback_lbl.tooltip_text = ""
+	_kill_anim_tween()
+	visible = true
 	refresh_active()
+	if instant or not is_inside_tree():
+		modulate.a = 1.0
+		offset_top = _base_offset_top
+		offset_bottom = _base_offset_bottom
+		if _content_card != null:
+			_content_card.modulate.a = 1.0
+	elif was_open:
+		modulate.a = 1.0
+		offset_top = _base_offset_top
+		offset_bottom = _base_offset_bottom
+		if _content_card != null:
+			_content_card.modulate.a = 0.35
+			_anim_tween = create_tween()
+			_anim_tween.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+			_anim_tween.tween_property(_content_card, "modulate:a", 1.0, 0.09)
+	else:
+		modulate.a = 0.0
+		offset_top = _base_offset_top + 18.0
+		offset_bottom = _base_offset_bottom + 18.0
+		if _content_card != null:
+			_content_card.modulate.a = 1.0
+		_anim_tween = create_tween()
+		_anim_tween.set_parallel(true)
+		_anim_tween.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+		_anim_tween.tween_property(self, "modulate:a", 1.0, 0.14)
+		_anim_tween.tween_property(self, "offset_top", _base_offset_top, 0.14)
+		_anim_tween.tween_property(self, "offset_bottom", _base_offset_bottom, 0.14)
 	tab_changed.emit(active_tab)
 
 
@@ -184,9 +234,28 @@ func open_oni_dossiers(st: StrategicStateType = null) -> void:
 	open_tab("oni", st)
 
 
-func close_drawer() -> void:
-	visible = false
-	closed.emit()
+func close_drawer(instant: bool = false) -> void:
+	_kill_anim_tween()
+	if instant or not visible or not is_inside_tree():
+		visible = false
+		modulate.a = 1.0
+		offset_top = _base_offset_top
+		offset_bottom = _base_offset_bottom
+		closed.emit()
+		return
+	_anim_tween = create_tween()
+	_anim_tween.set_parallel(true)
+	_anim_tween.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN)
+	_anim_tween.tween_property(self, "modulate:a", 0.0, 0.11)
+	_anim_tween.tween_property(self, "offset_top", _base_offset_top + 14.0, 0.11)
+	_anim_tween.tween_property(self, "offset_bottom", _base_offset_bottom + 14.0, 0.11)
+	_anim_tween.finished.connect(func() -> void:
+		visible = false
+		modulate.a = 1.0
+		offset_top = _base_offset_top
+		offset_bottom = _base_offset_bottom
+		closed.emit()
+	)
 
 
 func refresh(st: StrategicStateType = null) -> void:
@@ -198,9 +267,13 @@ func refresh(st: StrategicStateType = null) -> void:
 
 
 func refresh_cic_theme() -> void:
-	var outer_sb := CicThemeType.make_panel_style(false, true, 14.0, 12.0)
-	outer_sb.bg_color = CicThemeType.token("bg_space")
-	outer_sb.bg_color.a = 0.98
+	# Build 325 (Pass C): Translucent Frontier CIC glassmorphic Bureau backdrop
+	var outer_sb: StyleBoxFlat = CicThemeType.make_panel_style(false, false, 14.0, 12.0)
+	var pan_c: Color = CicThemeType.token("bg_panel")
+	outer_sb.bg_color = Color(pan_c.r, pan_c.g, pan_c.b, 0.90)
+	outer_sb.border_color = CicThemeType.token("border_main")
+	outer_sb.set_border_width_all(1)
+	outer_sb.border_width_top = 2
 	add_theme_stylebox_override("panel", outer_sb)
 	if _header_card != null:
 		_header_card.refresh_cic_theme()

@@ -46,6 +46,9 @@ var show_hyper_limit: bool = true
 const ORRERY_PAN_PX_PER_S := 460.0
 
 var cam_center: Vector2 = Vector2.ZERO
+var _cam_target_center: Vector2 = Vector2.ZERO
+var _cam_pan_lerping: bool = false
+var _cam_pan_vel: Vector2 = Vector2.ZERO
 var cam_zoom: float = 1.0
 var target_cam_zoom: float = 1.0
 var dragging: bool = false
@@ -289,7 +292,9 @@ func _build_overlay_bars() -> void:
 	btn_center.tooltip_text = "Reset system camera"
 	btn_center.pressed.connect(func() -> void:
 		_zoom_anchor_active = false
-		cam_center = Vector2.ZERO
+		_cam_pan_vel = Vector2.ZERO
+		_cam_target_center = Vector2.ZERO
+		_cam_pan_lerping = true
 		target_cam_zoom = _fit_zoom()
 		_zoom_out_notches = 0
 		queue_redraw()
@@ -594,6 +599,9 @@ func open_system(st: StrategicStateType, sys_id: String, p_selected_fleet_id: St
 	_exiting_to_galaxy = false
 	orrery = SystemOrreryDataType.build_system_orrery(state, sys_id)
 	cam_center = Vector2.ZERO
+	_cam_target_center = Vector2.ZERO
+	_cam_pan_lerping = false
+	_cam_pan_vel = Vector2.ZERO
 	var fit_z: float = _fit_zoom()
 	_vis_fleets.clear()
 	if _skip_entry_fade_once:
@@ -879,8 +887,8 @@ func _process(delta: float) -> void:
 		# Build 322: Calmer Orrery pacing synced to ~0.25 game-days/sec base
 		anim_time += delta * clampf(clock_speed * 0.55, 0.22, 2.4)
 	var focus_ctrl := get_viewport().gui_get_focus_owner()
+	var pan_v := Vector2.ZERO
 	if not (focus_ctrl is LineEdit or focus_ctrl is TextEdit):
-		var pan_v := Vector2.ZERO
 		if Input.is_key_pressed(KEY_LEFT) or Input.is_key_pressed(KEY_A):
 			pan_v.x -= 1.0
 		if Input.is_key_pressed(KEY_RIGHT) or Input.is_key_pressed(KEY_D):
@@ -889,10 +897,25 @@ func _process(delta: float) -> void:
 			pan_v.y -= 1.0
 		if Input.is_key_pressed(KEY_DOWN) or Input.is_key_pressed(KEY_S):
 			pan_v.y += 1.0
-		if pan_v != Vector2.ZERO:
-			_zoom_anchor_active = false
-			cam_center += pan_v.normalized() * (ORRERY_PAN_PX_PER_S * delta / maxf(0.25, cam_zoom))
-			moved_cam = true
+	var dt_pan_o: float = minf(delta, 0.1)
+	if pan_v != Vector2.ZERO:
+		_zoom_anchor_active = false
+		_cam_pan_lerping = false
+		var target_ov: Vector2 = pan_v.normalized() * (ORRERY_PAN_PX_PER_S / maxf(0.25, cam_zoom))
+		_cam_pan_vel = _cam_pan_vel.lerp(target_ov, 1.0 - exp(-14.0 * dt_pan_o))
+	elif _cam_pan_vel.length_squared() > 0.25:
+		_cam_pan_vel *= exp(-12.0 * dt_pan_o)
+		if _cam_pan_vel.length() < 2.0:
+			_cam_pan_vel = Vector2.ZERO
+	if _cam_pan_vel != Vector2.ZERO:
+		cam_center += _cam_pan_vel * dt_pan_o
+		moved_cam = true
+	if _cam_pan_lerping:
+		cam_center = cam_center.lerp(_cam_target_center, 1.0 - exp(-10.0 * delta))
+		if cam_center.distance_to(_cam_target_center) < 0.75:
+			cam_center = _cam_target_center
+			_cam_pan_lerping = false
+		moved_cam = true
 	if not _external_dive_control:
 		if _entry_fade < 1.0:
 			_entry_fade = minf(1.0, _entry_fade + delta * 5.2)
@@ -1233,12 +1256,16 @@ func _gui_input(event: InputEvent) -> void:
 			_rmb_down = false
 			dragging = false
 			_zoom_anchor_active = false
+			_cam_pan_lerping = false
+			_cam_pan_vel = Vector2.ZERO
 			cam_center -= mm.relative / maxf(0.05, cam_zoom)
 			queue_redraw()
 			accept_event()
 			return
 		if dragging:
 			_zoom_anchor_active = false
+			_cam_pan_lerping = false
+			_cam_pan_vel = Vector2.ZERO
 			cam_center -= mm.relative / maxf(0.05, cam_zoom)
 			queue_redraw()
 			accept_event()

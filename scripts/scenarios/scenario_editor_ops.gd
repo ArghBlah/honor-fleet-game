@@ -6,6 +6,7 @@ extends RefCounted
 
 const ScenarioDataType = preload("res://scripts/scenarios/scenario_data.gd")
 const OfficerTraitsType = preload("res://scripts/combat/officer_traits.gd")
+const CicThemeType = preload("res://scripts/ui/cic_theme.gd")
 
 const TOOLS := [
 	["select", "Select / Move / Resize (drag object or handle)"],
@@ -239,13 +240,13 @@ func _build_panel() -> void:
 	panel = PanelContainer.new()
 	panel.position = Vector2(12, 48)
 	panel.custom_minimum_size = Vector2(375, 0)
-	var style := StyleBoxFlat.new()
-	style.bg_color = Color(0.05, 0.08, 0.14, 0.94)
-	style.border_color = Color(0.32, 0.62, 0.92, 0.85)
-	style.set_border_width_all(1)
-	style.set_corner_radius_all(6)
-	style.set_content_margin_all(10)
+	var style: StyleBoxFlat = CicThemeType.make_panel_style(false, true, 10.0, 10.0)
+	style.bg_color = Color(style.bg_color.r, style.bg_color.g, style.bg_color.b, 0.90)
+	style.border_width_top = 2
 	panel.add_theme_stylebox_override("panel", style)
+	var ed_theme := Theme.new()
+	CicThemeType.apply_cic_theme_styles(ed_theme)
+	panel.theme = ed_theme
 
 	var vbox := VBoxContainer.new()
 	vbox.add_theme_constant_override("separation", 6)
@@ -253,9 +254,10 @@ func _build_panel() -> void:
 
 	var top_bar := HBoxContainer.new()
 	var hdr := Label.new()
-	hdr.text = "SCENARIO EDITOR (Build 101)"
+	hdr.text = "SCENARIO EDITOR"
 	hdr.add_theme_font_size_override("font_size", 15)
-	hdr.add_theme_color_override("font_color", Color(0.55, 0.90, 1.0))
+	hdr.add_theme_color_override("font_color", CicThemeType.token("accent_primary"))
+	CicThemeType.apply_bold(hdr)
 	hdr.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top_bar.add_child(hdr)
 	undo_btn = Button.new()
@@ -1174,6 +1176,12 @@ func _open_fleets_popup() -> void:
 	if (g.ship_catalog as Array).is_empty():
 		g._load_ship_catalog()
 	fleets_popup = PopupPanel.new()
+	var fl_sb: StyleBoxFlat = CicThemeType.make_panel_style(false, true, 12.0, 10.0)
+	fl_sb.bg_color = Color(fl_sb.bg_color.r, fl_sb.bg_color.g, fl_sb.bg_color.b, 0.94)
+	fleets_popup.add_theme_stylebox_override("panel", fl_sb)
+	var fl_th := Theme.new()
+	CicThemeType.apply_cic_theme_styles(fl_th)
+	fleets_popup.theme = fl_th
 	var box := VBoxContainer.new()
 	box.custom_minimum_size = Vector2(920, 0)
 	box.add_theme_constant_override("separation", 8)
@@ -1182,7 +1190,8 @@ func _open_fleets_popup() -> void:
 	var hdr := Label.new()
 	hdr.text = "SCENARIO FLEETS & PER-SHIP STARTING OVERRIDES"
 	hdr.add_theme_font_size_override("font_size", 16)
-	hdr.add_theme_color_override("font_color", Color(1.0, 0.85, 0.4))
+	hdr.add_theme_color_override("font_color", CicThemeType.token("accent_secondary"))
+	CicThemeType.apply_bold(hdr)
 	box.add_child(hdr)
 	box.add_child(_lbl("Leave slots empty to let players pick any fleet at Deployment. Add ships here to lock exact forces, starting damage, magazines, stealth starts, or Rare Commanders."))
 
@@ -1325,6 +1334,12 @@ func _open_objectives_popup() -> void:
 	if obj_popup != null:
 		obj_popup.queue_free()
 	obj_popup = PopupPanel.new()
+	var obj_sb: StyleBoxFlat = CicThemeType.make_panel_style(false, true, 12.0, 10.0)
+	obj_sb.bg_color = Color(obj_sb.bg_color.r, obj_sb.bg_color.g, obj_sb.bg_color.b, 0.94)
+	obj_popup.add_theme_stylebox_override("panel", obj_sb)
+	var obj_th := Theme.new()
+	CicThemeType.apply_cic_theme_styles(obj_th)
+	obj_popup.theme = obj_th
 	var box := VBoxContainer.new()
 	box.custom_minimum_size = Vector2(580, 0)
 	box.add_theme_constant_override("separation", 8)
@@ -1333,7 +1348,8 @@ func _open_objectives_popup() -> void:
 	var hdr := Label.new()
 	hdr.text = "SCENARIO OBJECTIVES & WIN CONDITION"
 	hdr.add_theme_font_size_override("font_size", 16)
-	hdr.add_theme_color_override("font_color", Color(1.0, 0.85, 0.4))
+	hdr.add_theme_color_override("font_color", CicThemeType.token("accent_secondary"))
+	CicThemeType.apply_bold(hdr)
 	box.add_child(hdr)
 
 	var targets := _collect_target_choices()

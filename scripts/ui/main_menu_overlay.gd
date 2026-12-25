@@ -1654,7 +1654,7 @@ func _build_skirmish_stage(parent: Control) -> void:
 	CicThemeType.apply_bold(_skirmish_list_hdr_lbl)
 	list_hdr.add_child(_skirmish_list_hdr_lbl)
 
-	_skirmish_paged_list = CicPagedListType.new(10, 1, 6)
+	_skirmish_paged_list = CicPagedListType.new(13, 1, 5)
 	_skirmish_paged_list.set_pager_font_size(13)
 	_skirmish_paged_list.attach_pager_to(list_hdr)
 	list_v.add_child(_skirmish_paged_list)
@@ -1844,7 +1844,20 @@ func _reload_skirmish_scenarios() -> void:
 		btn.pressed.connect(func() -> void: _select_skirmish(cap_i))
 		_skirmish_paged_list.content_box.add_child(btn)
 		_skirmish_row_btns.append(btn)
+	_sync_skirmish_page_density()
 	_skirmish_paged_list.sync_pages(true)
+
+
+func _sync_skirmish_page_density() -> void:
+	if _skirmish_paged_list == null:
+		return
+	var vh: float = get_viewport_rect().size.y
+	if vh <= 0.0:
+		vh = size.y
+	var want_per: int = 8 if (vh > 0.0 and vh <= 780.0) else (10 if (vh > 0.0 and vh <= 920.0) else 14)
+	if _skirmish_paged_list.items_per_page != want_per:
+		_skirmish_paged_list.items_per_page = want_per
+		_skirmish_paged_list.sync_pages(false)
 
 
 func _format_ship_key(raw_key: String) -> String:
@@ -2143,6 +2156,8 @@ func open_stage(stage_id: String) -> void:
 		campaign_card.visible = (clean_s == "campaign")
 	if skirmish_card != null:
 		skirmish_card.visible = (clean_s == "skirmish")
+		if clean_s == "skirmish":
+			_sync_skirmish_page_density()
 	if idle_box != null:
 		idle_box.visible = (clean_s == "idle")
 	if _rail_stage_lbl != null:

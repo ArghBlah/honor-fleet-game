@@ -2,10 +2,15 @@ extends RefCounted
 # Deployment dialog, ship catalog, and scenario fleet pickers (extracted from playtest.gd, Build 146).
 
 const ShipPlatePreviewType = preload("res://scripts/ui/ship_plate_preview.gd")
+const CicThemeType = preload("res://scripts/ui/cic_theme.gd")
+const MilspecPanelType = preload("res://scripts/ui/milspec_panel.gd")
 
 var g: Control
 var _deploy_previews: Dictionary = {}
 var _deploy_preview_slot: Dictionary = {"friendly": 0, "hostile": 0}
+var _deploy_stars: Array = []
+var _deploy_neb_a: GradientTexture2D
+var _deploy_neb_b: GradientTexture2D
 
 
 func _init(host: Control) -> void:
@@ -203,15 +208,42 @@ func _on_deploy_pressed() -> void:
 func _build_deploy_popup() -> void:
 	if g.ship_catalog.is_empty():
 		_load_ship_catalog()
-	# Build 219: Persistent, 100% opaque full-screen overlay instead of a transient PopupPanel,
-	# so clicking away to another macOS window never dismisses the Quick Battle setup screen
-	# and nothing behind it bleeds through.
-	var overlay := ColorRect.new()
+	# Build 325 (Pass C): Unified Frontier CIC glassmorphic full-screen overlay with subtle starfield & grid.
+	var overlay := Control.new()
 	overlay.name = "DeployOverlay"
 	overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
-	overlay.color = Color(0.018, 0.028, 0.050, 1.0)
 	overlay.mouse_filter = Control.MOUSE_FILTER_STOP
 	overlay.visible = false
+	_ensure_deploy_backdrop_assets()
+	overlay.draw.connect(func() -> void:
+		var sz: Vector2 = overlay.size
+		if sz.x < 10.0 or sz.y < 10.0:
+			return
+		var bg_c: Color = CicThemeType.token("bg_space")
+		overlay.draw_rect(Rect2(Vector2.ZERO, sz), bg_c, true)
+		if _deploy_neb_a != null:
+			overlay.draw_texture_rect(_deploy_neb_a, Rect2(-sz.x * 0.10, -sz.y * 0.12, sz.x * 0.72, sz.y * 0.76), false)
+		if _deploy_neb_b != null:
+			overlay.draw_texture_rect(_deploy_neb_b, Rect2(sz.x * 0.42, sz.y * 0.34, sz.x * 0.68, sz.y * 0.74), false)
+		# Whisper-faint (3-4%) Cartesian + polar CIC grid
+		var grid_c := Color(0.455, 0.898, 0.835, 0.032)
+		var step_g: float = 64.0
+		var gx: float = step_g * 0.5
+		while gx < sz.x:
+			overlay.draw_line(Vector2(gx, 0.0), Vector2(gx, sz.y), grid_c, 1.0)
+			gx += step_g
+		var gy: float = step_g * 0.5
+		while gy < sz.y:
+			overlay.draw_line(Vector2(0.0, gy), Vector2(sz.x, gy), grid_c, 1.0)
+			gy += step_g
+		var ctr := sz * 0.5
+		var ring_c := Color(0.455, 0.898, 0.835, 0.042)
+		for rr in [180.0, 340.0, 520.0, 720.0]:
+			overlay.draw_arc(ctr, rr, 0.0, TAU, 96, ring_c, 1.0, true)
+		for st_raw in _deploy_stars:
+			var sd: Dictionary = st_raw
+			overlay.draw_circle(Vector2(float(sd["fx"]) * sz.x, float(sd["fy"]) * sz.y), float(sd["r"]), Color(0.82, 0.92, 0.96, float(sd["a"])))
+	)
 	g.deploy_popup = overlay
 
 	var center := CenterContainer.new()
@@ -219,34 +251,36 @@ func _build_deploy_popup() -> void:
 	center.mouse_filter = Control.MOUSE_FILTER_STOP
 	overlay.add_child(center)
 
-	var panel := PanelContainer.new()
-	var panel_sb := StyleBoxFlat.new()
-	panel_sb.bg_color = Color(0.040, 0.064, 0.108, 1.0)
-	panel_sb.border_color = Color(0.220, 0.741, 0.973, 0.85)
-	panel_sb.set_border_width_all(2)
-	panel_sb.set_corner_radius_all(4)
-	panel_sb.content_margin_left = 20.0
-	panel_sb.content_margin_right = 20.0
-	panel_sb.content_margin_top = 16.0
-	panel_sb.content_margin_bottom = 16.0
-	panel.add_theme_stylebox_override("panel", panel_sb)
+	var vp_sz: Vector2 = g.get_viewport_rect().size
+	var is_compact_vp: bool = (vp_sz.y > 0.0 and vp_sz.y <= 760.0)
+	var box_w: float = clampf(vp_sz.x - 64.0, 920.0, 1040.0) if vp_sz.x > 0.0 else 1040.0
+	var list_h: float = minf(float(g.DEPLOY_LIST_HEIGHT), 186.0) if is_compact_vp else float(g.DEPLOY_LIST_HEIGHT)
+	var col_w: float = (box_w - 22.0) * 0.5
+
+	var panel := MilspecPanelType.new(false, true, 18.0, 14.0)
+	panel.bracket_length = 8.0
+	var deploy_theme := Theme.new()
+	CicThemeType.apply_cic_theme_styles(deploy_theme)
+	panel.theme = deploy_theme
 	center.add_child(panel)
 
 	var box := VBoxContainer.new()
-	box.custom_minimum_size = Vector2(1040, 0)
-	box.add_theme_constant_override("separation", 10)
+	box.custom_minimum_size = Vector2(box_w, 0.0)
+	box.add_theme_constant_override("separation", 7 if is_compact_vp else 10)
 	panel.add_child(box)
 	var title := Label.new()
-	title.text = "DEPLOYMENT"
-	title.add_theme_font_size_override("font_size", 20)
-	title.add_theme_color_override("font_color", Color(1.0, 0.85, 0.4))
+	title.text = "DEPLOYMENT // TACTICAL ORDER OF BATTLE"
+	title.add_theme_font_size_override("font_size", 18 if is_compact_vp else 20)
+	title.add_theme_color_override("font_color", CicThemeType.token("accent_secondary"))
+	CicThemeType.apply_bold(title)
 	box.add_child(title)
 	# Build 100: Scenario pick list + Scenario Editor button right at the top of pre-battle deployment.
 	var scen_row := HBoxContainer.new()
 	scen_row.add_theme_constant_override("separation", 8)
 	var scen_lbl := Label.new()
 	scen_lbl.text = "Scenario:"
-	scen_lbl.add_theme_color_override("font_color", Color(0.55, 0.88, 1.0))
+	scen_lbl.add_theme_color_override("font_color", CicThemeType.token("accent_primary"))
+	CicThemeType.apply_bold(scen_lbl)
 	scen_row.add_child(scen_lbl)
 	g.deploy_scenario_option = OptionButton.new()
 	g.deploy_scenario_option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -255,6 +289,8 @@ func _build_deploy_popup() -> void:
 	var edit_scen_btn := Button.new()
 	edit_scen_btn.text = "Scenario Editor..."
 	edit_scen_btn.tooltip_text = "Open the visual Scenario Editor to draw custom deployment zones, place terrain/traders/minefields, set objectives, and save new scenarios."
+	edit_scen_btn.add_theme_stylebox_override("normal", CicThemeType.make_button_style("normal", false))
+	edit_scen_btn.add_theme_stylebox_override("hover", CicThemeType.make_button_style("hover", false))
 	edit_scen_btn.pressed.connect(func() -> void:
 		if g.scenario_editor != null:
 			g.scenario_editor.open(g.selected_scenario)
@@ -263,7 +299,8 @@ func _build_deploy_popup() -> void:
 	g.deploy_scenario_del_btn = Button.new()
 	g.deploy_scenario_del_btn.text = "Delete"
 	g.deploy_scenario_del_btn.tooltip_text = "Delete the selected custom scenario (built-in scenarios cannot be deleted)."
-	g.deploy_scenario_del_btn.add_theme_color_override("font_color", Color(1.0, 0.5, 0.45))
+	g.deploy_scenario_del_btn.add_theme_stylebox_override("normal", CicThemeType.make_button_style("normal", false))
+	g.deploy_scenario_del_btn.add_theme_color_override("font_color", CicThemeType.token("alert"))
 	g.deploy_scenario_del_btn.pressed.connect(func() -> void:
 		if g.selected_scenario.is_empty() or bool(g.selected_scenario.get("builtin", false)):
 			return
@@ -275,25 +312,16 @@ func _build_deploy_popup() -> void:
 	scen_row.add_child(g.deploy_scenario_del_btn)
 	box.add_child(scen_row)
 	var desc_frame := PanelContainer.new()
-	var desc_sb := StyleBoxFlat.new()
-	desc_sb.bg_color = Color(0.024, 0.040, 0.072, 1.0)
-	desc_sb.border_color = Color(0.220, 0.741, 0.973, 0.40)
+	var desc_sb: StyleBoxFlat = CicThemeType.make_panel_style(true, false, 12.0, 7.0)
+	desc_sb.border_color = CicThemeType.token("border_main")
 	desc_sb.border_width_left = 3
-	desc_sb.border_width_top = 1
-	desc_sb.border_width_right = 1
-	desc_sb.border_width_bottom = 1
-	desc_sb.set_corner_radius_all(3)
-	desc_sb.content_margin_left = 12.0
-	desc_sb.content_margin_right = 12.0
-	desc_sb.content_margin_top = 8.0
-	desc_sb.content_margin_bottom = 8.0
 	desc_frame.add_theme_stylebox_override("panel", desc_sb)
 	g.deploy_scenario_desc = Label.new()
 	g.deploy_scenario_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	g.deploy_scenario_desc.custom_minimum_size = Vector2(1012, 0)
-	g.deploy_scenario_desc.add_theme_font_size_override("font_size", 15)
-	g.deploy_scenario_desc.add_theme_constant_override("line_spacing", 4)
-	g.deploy_scenario_desc.add_theme_color_override("font_color", Color(0.90, 0.94, 0.98, 1.0))
+	g.deploy_scenario_desc.custom_minimum_size = Vector2(box_w - 28.0, 0.0)
+	g.deploy_scenario_desc.add_theme_font_size_override("font_size", 14 if is_compact_vp else 15)
+	g.deploy_scenario_desc.add_theme_constant_override("line_spacing", 3)
+	g.deploy_scenario_desc.add_theme_color_override("font_color", CicThemeType.token("text_main"))
 	desc_frame.add_child(g.deploy_scenario_desc)
 	box.add_child(desc_frame)
 	g.deploy_override_fleets_check = CheckBox.new()
@@ -312,16 +340,17 @@ func _build_deploy_popup() -> void:
 	_deploy_preview_slot = {"friendly": 0, "hostile": 0}
 	for side_entry in DEPLOY_SIDES:
 		var side := str(side_entry[0])
-		var side_color := Color(1.0, 0.5, 0.4) if side == "hostile" else Color(0.45, 0.85, 1.0)
+		var side_color: Color = CicThemeType.token("alert") if side == "hostile" else CicThemeType.token("accent_primary")
 		var column := VBoxContainer.new()
 		column.add_theme_constant_override("separation", 4)
 		sides_row.add_child(column)
 		var heading := Label.new()
 		heading.text = "%s (up to %d)" % [str(side_entry[1]).to_upper(), g.MAX_SHIPS_PER_SIDE]
 		heading.add_theme_color_override("font_color", side_color)
+		CicThemeType.apply_bold(heading)
 		column.add_child(heading)
 		var scroll := ScrollContainer.new()
-		scroll.custom_minimum_size = Vector2(500, g.DEPLOY_LIST_HEIGHT)
+		scroll.custom_minimum_size = Vector2(col_w, list_h)
 		scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 		column.add_child(scroll)
 		var list := GridContainer.new()
@@ -337,7 +366,7 @@ func _build_deploy_popup() -> void:
 			label.add_theme_color_override("font_color", side_color)
 			list.add_child(label)
 			var option := OptionButton.new()
-			option.custom_minimum_size = Vector2(440, 0)
+			option.custom_minimum_size = Vector2(col_w - 60.0, 0.0)
 			option.fit_to_longest_item = false
 			option.clip_text = true
 			option.add_item("— none —")
@@ -444,6 +473,7 @@ func _build_deploy_popup() -> void:
 	g.deploy_formation_spacing.max_value = 40.0
 	g.deploy_formation_spacing.step = 1.0
 	g.deploy_formation_spacing.suffix = " hx apart"
+	g.deploy_formation_spacing.custom_minimum_size = Vector2(118.0, 0.0)
 	g.deploy_formation_spacing.value = g.FORMATION_DEFAULT_SPACING
 	form_row.add_child(g.deploy_formation_spacing)
 	grid.add_child(form_row)
@@ -459,23 +489,67 @@ func _build_deploy_popup() -> void:
 	g.deploy_info.bbcode_enabled = true
 	g.deploy_info.fit_content = true
 	g.deploy_info.scroll_active = false
-	g.deploy_info.custom_minimum_size = Vector2(1020, 0)
-	g.deploy_info.add_theme_font_size_override("normal_font_size", 14)
-	g.deploy_info.add_theme_font_size_override("bold_font_size", 14)
+	g.deploy_info.custom_minimum_size = Vector2(box_w - 20.0, 0.0)
+	g.deploy_info.add_theme_font_size_override("normal_font_size", 13 if is_compact_vp else 14)
+	g.deploy_info.add_theme_font_size_override("bold_font_size", 13 if is_compact_vp else 14)
 	box.add_child(g.deploy_info)
 	var buttons := HBoxContainer.new()
 	buttons.alignment = BoxContainer.ALIGNMENT_END
+	buttons.add_theme_constant_override("separation", 8)
 	var cancel := Button.new()
 	cancel.text = "Keep current battle"
+	cancel.add_theme_stylebox_override("normal", CicThemeType.make_button_style("normal", false))
+	cancel.add_theme_stylebox_override("hover", CicThemeType.make_button_style("hover", false))
 	cancel.pressed.connect(func() -> void: g.deploy_popup.hide())
 	buttons.add_child(cancel)
 	g.deploy_go_button = Button.new()
-	g.deploy_go_button.text = "Deploy"
-	g.deploy_go_button.add_theme_color_override("font_color", Color(0.5, 1.0, 0.6))
+	g.deploy_go_button.text = "Deploy →"
+	g.deploy_go_button.custom_minimum_size = Vector2(128.0, 32.0)
+	g.deploy_go_button.add_theme_stylebox_override("normal", CicThemeType.make_button_style("normal", true))
+	g.deploy_go_button.add_theme_stylebox_override("hover", CicThemeType.make_button_style("hover", true))
+	g.deploy_go_button.add_theme_color_override("font_color", CicThemeType.token("good"))
+	CicThemeType.apply_bold(g.deploy_go_button)
 	g.deploy_go_button.pressed.connect(g.strategic_bridge_ops._on_deploy_confirmed)
 	buttons.add_child(g.deploy_go_button)
 	box.add_child(buttons)
 	g.add_child(g.deploy_popup)
+
+
+func _ensure_deploy_backdrop_assets() -> void:
+	if _deploy_stars.is_empty():
+		var rng := RandomNumberGenerator.new()
+		rng.seed = 19051224
+		for _i in range(96):
+			_deploy_stars.append({
+				"fx": rng.randf(),
+				"fy": rng.randf(),
+				"r": rng.randf_range(0.7, 1.8),
+				"a": rng.randf_range(0.14, 0.52),
+			})
+	if _deploy_neb_a == null:
+		var ga := Gradient.new()
+		ga.set_color(0, Color(0.14, 0.42, 0.46, 0.14))
+		ga.set_color(1, Color(0.02, 0.05, 0.08, 0.0))
+		ga.add_point(0.45, Color(0.08, 0.24, 0.28, 0.07))
+		_deploy_neb_a = GradientTexture2D.new()
+		_deploy_neb_a.gradient = ga
+		_deploy_neb_a.fill = GradientTexture2D.FILL_RADIAL
+		_deploy_neb_a.fill_from = Vector2(0.5, 0.5)
+		_deploy_neb_a.fill_to = Vector2(0.98, 0.5)
+		_deploy_neb_a.width = 160
+		_deploy_neb_a.height = 160
+	if _deploy_neb_b == null:
+		var gb := Gradient.new()
+		gb.set_color(0, Color(0.48, 0.30, 0.12, 0.09))
+		gb.set_color(1, Color(0.02, 0.05, 0.08, 0.0))
+		gb.add_point(0.45, Color(0.24, 0.16, 0.08, 0.04))
+		_deploy_neb_b = GradientTexture2D.new()
+		_deploy_neb_b.gradient = gb
+		_deploy_neb_b.fill = GradientTexture2D.FILL_RADIAL
+		_deploy_neb_b.fill_from = Vector2(0.5, 0.5)
+		_deploy_neb_b.fill_to = Vector2(0.98, 0.5)
+		_deploy_neb_b.width = 160
+		_deploy_neb_b.height = 160
 
 
 # Catalog paths currently picked for one side, skipping "none" rows.

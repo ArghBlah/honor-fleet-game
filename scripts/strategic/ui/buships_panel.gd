@@ -201,7 +201,7 @@ func _build_ui() -> void:
 		selected_target_fleet = str(fleet_opt.get_item_metadata(idx))
 	)
 	lh.add_child(fleet_opt)
-	cat_pager = CicPagedListType.new(7, 1, 4)
+	cat_pager = CicPagedListType.new(10, 1, 4)
 	cat_pager.attach_pager_to(lh)
 	var era_bar := HBoxContainer.new()
 	era_bar.add_theme_constant_override("separation", 5)
@@ -624,7 +624,7 @@ func _sync_catalog_page_capacity() -> void:
 		avail_h = maxf(330.0, get_viewport_rect().size.y - 318.0)
 	else:
 		avail_h = 330.0
-	var row_h: float = roundf(54.0 * GameSettingsType.text_scale()) + 4.0
+	var row_h: float = roundf(48.0 * GameSettingsType.text_scale()) + 4.0
 	var per_page: int = clampi(int(floor(avail_h / maxf(40.0, row_h))), 6, 18)
 	cat_pager.items_per_page = per_page
 

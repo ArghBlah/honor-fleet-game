@@ -105,6 +105,7 @@ var _territory_cache_sig: String = ""
 var _pending_initial_fit: bool = false
 var _cam_target_world := Vector2.ZERO
 var _cam_pan_lerping: bool = false
+var _cam_pan_vel := Vector2.ZERO
 var show_cic_grid := true
 # Build 322: 0.45s Galaxy <-> Orrery Zoom-Dive Transition state
 var _dive_active: bool = false
@@ -866,7 +867,9 @@ func _build_hud() -> void:
 				open_system_view(sid)
 			else:
 				var s: Dictionary = state.systems[sid]
-				cam_world = Vector2(s["pos"])
+				_cam_target_world = Vector2(s["pos"])
+				_cam_pan_lerping = true
+				_cam_pan_vel = Vector2.ZERO
 				selected_sys_id = sid
 				_refresh_inspector()
 				queue_redraw()
@@ -2018,7 +2021,9 @@ func _build_hud() -> void:
 				open_system_view(sid)
 			else:
 				var s: Dictionary = state.systems[sid]
-				cam_world = Vector2(s["pos"])
+				_cam_target_world = Vector2(s["pos"])
+				_cam_pan_lerping = true
+				_cam_pan_vel = Vector2.ZERO
 				selected_sys_id = sid
 				_refresh_inspector()
 				queue_redraw()
@@ -2144,7 +2149,7 @@ func _apply_responsive_layout(force: bool = false) -> void:
 	top_bar.offset_bottom = bar_h
 	var cue_top := top_bar.offset_bottom + 6.0
 	if bureau_drawer != null:
-		bureau_drawer.offset_top = cue_top
+		bureau_drawer.set_vertical_bounds(cue_top, -28.0)
 	if star_system_view != null:
 		star_system_view.layout_bars(cue_top)
 	var bubble_top := cue_top + (56.0 if system_view_active else 0.0)
@@ -2257,7 +2262,9 @@ func _dismiss_missing_prospector_banner() -> void:
 func _on_missing_prospector_banner_clicked() -> void:
 	if state != null and _missing_prospector_sys_id != "" and state.systems.has(_missing_prospector_sys_id):
 		var s: Dictionary = state.systems[_missing_prospector_sys_id]
-		cam_world = Vector2(s["pos"])
+		_cam_target_world = Vector2(s["pos"])
+		_cam_pan_lerping = true
+		_cam_pan_vel = Vector2.ZERO
 		selected_sys_id = _missing_prospector_sys_id
 		_refresh_inspector()
 		queue_redraw()
@@ -3889,8 +3896,8 @@ func _process(delta: float) -> void:
 				_start_dive_in(handoff_sid, true)
 				return
 		var focus_ctrl := get_viewport().gui_get_focus_owner()
+		var pan := Vector2.ZERO
 		if not (focus_ctrl is LineEdit or focus_ctrl is TextEdit):
-			var pan := Vector2.ZERO
 			if Input.is_key_pressed(KEY_LEFT) or Input.is_key_pressed(KEY_A):
 				pan.x -= 1.0
 			if Input.is_key_pressed(KEY_RIGHT) or Input.is_key_pressed(KEY_D):
@@ -3899,12 +3906,21 @@ func _process(delta: float) -> void:
 				pan.y -= 1.0
 			if Input.is_key_pressed(KEY_DOWN) or Input.is_key_pressed(KEY_S):
 				pan.y += 1.0
-			if pan != Vector2.ZERO:
-				_zoom_anchor_active = false
-				_cam_pan_lerping = false
-				_auto_enter_sys_id = ""
-				cam_world += pan.normalized() * (340.0 / maxf(0.35, map_zoom)) * minf(delta, 0.1)
-				queue_redraw()
+		var dt_pan: float = minf(delta, 0.1)
+		var max_spd_w: float = 380.0 / maxf(0.35, map_zoom)
+		if pan != Vector2.ZERO:
+			_zoom_anchor_active = false
+			_cam_pan_lerping = false
+			_auto_enter_sys_id = ""
+			var target_v: Vector2 = pan.normalized() * max_spd_w
+			_cam_pan_vel = _cam_pan_vel.lerp(target_v, 1.0 - exp(-14.0 * dt_pan))
+		elif _cam_pan_vel.length_squared() > 0.25:
+			_cam_pan_vel *= exp(-12.0 * dt_pan)
+			if _cam_pan_vel.length() < 2.0:
+				_cam_pan_vel = Vector2.ZERO
+		if _cam_pan_vel != Vector2.ZERO:
+			cam_world += _cam_pan_vel * dt_pan
+			queue_redraw()
 	if not state.pending_encounter.is_empty() and encounter_panel != null and not encounter_panel.visible and not _encounter_recon_active:
 		_show_encounter_modal(state.pending_encounter)
 		_refresh_all(true)
