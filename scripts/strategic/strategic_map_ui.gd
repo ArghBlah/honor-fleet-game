@@ -6274,6 +6274,13 @@ func _draw() -> void:
 			var dr := base_r + 4.5
 			var d_poly := PackedVector2Array([sp + Vector2(0, -dr), sp + Vector2(dr, 0), sp + Vector2(0, dr), sp + Vector2(-dr, 0), sp + Vector2(0, -dr)])
 			draw_polyline(d_poly, Color(0.55, 1.0, 0.72, 0.95 * node_fade), 1.6)
+		# Build 326 (Pass D): Covert hidden yard marker (e.g. Bolthole) — dashed amber-violet inner diamond bracket
+		if (str(sid) == "bolthole" or bool(s.get("covert_yard", false))) and (sys_vis or owner_id == state.player_faction):
+			var cdr: float = base_r + 9.0
+			var cv_col := Color(0.86, 0.46, 0.96, 0.82 * node_fade)
+			var cv_pts: Array[Vector2] = [sp + Vector2(0, -cdr), sp + Vector2(cdr, 0), sp + Vector2(0, cdr), sp + Vector2(-cdr, 0)]
+			for cvi in range(4):
+				draw_dashed_line(cv_pts[cvi], cv_pts[(cvi + 1) % 4], cv_col, 1.35, 4.0, false)
 		if bool(s["wormhole_hub"]):
 			# Build 322/324: Luminous concentric gravitic lensing rings (paused-frozen via anim_t)
 			var l_rot: float = anim_t * 0.55
@@ -6282,6 +6289,13 @@ func _draw() -> void:
 			draw_arc(sp, base_r + 9.0, 0.0, TAU, 28, Color(0.46, 0.96, 1.0, 0.88 * node_fade), 1.6, true)
 			draw_arc(sp, base_r + 13.5, l_rot, l_rot + TAU * 0.72, 24, Color(1.0, 0.88, 0.42, 0.82 * node_fade), 1.3, true)
 			draw_arc(sp, base_r + 17.5, -l_rot * 0.7, -l_rot * 0.7 + TAU * 0.58, 22, Color(0.42, 0.94, 1.0, 0.48 * node_fade), 1.0, true)
+			# Build 326 (Pass D): Wormhole Lockout barrier ring when transit is interdicted/locked
+			if bool(s.get("wormhole_locked", false)) or float(s.get("wormhole_lockout_days", 0.0)) > 0.01:
+				var lock_col := Color(1.0, 0.34, 0.28, 0.92 * node_fade)
+				for li in range(6):
+					var la0: float = float(li) * (TAU / 6.0) + 0.12
+					draw_arc(sp, base_r + 22.5, la0, la0 + (TAU / 6.0) - 0.24, 6, lock_col, 2.2, true)
+				draw_string(font_bold, sp + Vector2(-34.0, base_r + 33.0), "WH LOCKED", HORIZONTAL_ALIGNMENT_CENTER, 68.0, GameSettingsType.scaled_px(8), lock_col)
 		# Build 322: Visible 0.5d wormhole transit pulse rings on active departure/arrival stars
 		for wp_raw_g in state.recent_wormhole_pulses:
 			if typeof(wp_raw_g) == TYPE_DICTIONARY:

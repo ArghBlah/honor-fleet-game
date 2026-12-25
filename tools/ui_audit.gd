@@ -141,7 +141,19 @@ func _run_audit() -> void:
 			# Fire an opening salvo if any hostile is in range or set battle active and step a few frames
 			if playtest.has_method("_on_commit_pressed"):
 				playtest.call("_on_commit_pressed")
-			await _wait_frames(18)
+			# Seed live Pass D visual effects (rolled wedge, venting sparks on damaged hull, diamond PD burst)
+			var fr_arr: Array = playtest.get("friendlies") as Array
+			if not fr_arr.is_empty():
+				var f0: Dictionary = fr_arr[0] as Dictionary
+				f0["wedge_side"] = "starboard"
+				f0["bow_wall"] = true
+				f0["hull_hits"] = int(round(float(f0.get("hull_max", 100)) * 0.62))
+			var ls_ops: Variant = playtest.get("light_show_ops")
+			if ls_ops != null and not fr_arr.is_empty():
+				var f_pos: Vector2 = Vector2((fr_arr[0] as Dictionary).get("pos", Vector2.ZERO))
+				ls_ops.call("_fx_cm_burst", {"id": 99999, "pos": f_pos + Vector2(18.0, -10.0), "side": "friendly", "shooter": fr_arr[0]}, 6, 1.0)
+				ls_ops.call("_fx_pd_show", fr_arr[0], 10, 4, f_pos + Vector2(22.0, -8.0))
+			await _wait_frames(6)
 			screens.append(await _capture_screen("04b_tactical_combat_vfx", playtest, true))
 
 	# 4c. Scenario Editor Overlay Capture
@@ -185,6 +197,38 @@ func _run_audit() -> void:
 						bdraw.call("open_tab", bt, st_b, true)
 						await _wait_frames(6)
 						screens.append(await _capture_screen("08_%d_bureau_%s" % [b_idx, bt], playtest, false))
+						# Build 326: BuPers 3-page recruitment desk clip regression check
+						if bt == "bupers":
+							var bp_panel: Control = (bdraw.get("panels") as Dictionary).get("bupers", null) as Control
+							if bp_panel != null:
+								var cand_p: Variant = bp_panel.get("cand_pager")
+								var total_p: int = int(cand_p.get("_total_pages")) if cand_p != null else 1
+								for pi in range(maxi(1, total_p)):
+									if cand_p != null:
+										cand_p.set("page_idx", pi)
+										cand_p.call("sync_pages", false)
+									await _wait_frames(3)
+									var bp_rect: Rect2 = bp_panel.get_global_rect()
+									var clipped_btns: int = 0
+									var stack_nodes: Array[Node] = [bp_panel]
+									while not stack_nodes.is_empty():
+										var cur_n: Node = stack_nodes.pop_back()
+										if cur_n is CanvasItem and not (cur_n as CanvasItem).is_visible_in_tree():
+											continue
+										if cur_n is Button:
+											var br: Rect2 = (cur_n as Control).get_global_rect()
+											if br.end.y > bp_rect.end.y + 2.0:
+												clipped_btns += 1
+										for ch_n in cur_n.get_children():
+											stack_nodes.append(ch_n)
+									print("BUPERS_LAYOUT_CHECK page=%d/%d panel_bottom=%.1f clipped_buttons=%d" % [pi + 1, maxi(1, total_p), bp_rect.end.y, clipped_btns])
+									if pi == 1:
+										screens.append(await _capture_screen("08_3b_bureau_bupers_p2", playtest, false))
+									elif pi == 2:
+										screens.append(await _capture_screen("08_3c_bureau_bupers_p3", playtest, false))
+								if cand_p != null:
+									cand_p.set("page_idx", 0)
+									cand_p.call("sync_pages", false)
 					b_idx += 1
 				if bdraw.has_method("close_drawer"):
 					bdraw.call("close_drawer", true)

@@ -264,3 +264,46 @@ func _draw_light_show(mid_world: Vector2, mid_screen: Vector2, px: float) -> voi
 		if not spark_pts.is_empty():
 			g.draw_multiline_colors(spark_pts, spark_glow_cols, 4.5)
 			g.draw_multiline_colors(spark_pts, spark_core_cols, 1.4)
+	# Build 326 (Pass D): Crisp geometric white/cyan 4-point diamond PD/CM intercept bursts
+	if not g.fx_rings.is_empty():
+		var burst_pts := PackedVector2Array()
+		var burst_cols := PackedColorArray()
+		for r_d in g.fx_rings:
+			var age_d: float = float(r_d["age"])
+			var life_d: float = float(r_d["life"])
+			if age_d < 0.0 or age_d > life_d * 0.55 or int(r_d["sides"]) < 6:
+				continue
+			var cd: Vector2 = _fx_centre(r_d, mid_world, mid_screen, px) + Vector2(r_d["off"]) * grow
+			if not view.has_point(cd):
+				continue
+			var fd: float = clampf(1.0 - age_d / maxf(0.01, life_d * 0.55), 0.0, 1.0)
+			var sr_d: float = lerpf(5.0, 16.0, 1.0 - fd) * grow
+			var cr_d: float = sr_d * 0.42
+			var dcol_outer := Color(0.55, 0.96, 1.0, fd * 0.88)
+			var dcol_core := Color(1.0, 1.0, 1.0, fd * 0.96)
+			# Fine axial star-cross spikes
+			burst_pts.append(cd + Vector2(-sr_d, 0.0))
+			burst_pts.append(cd + Vector2(sr_d, 0.0))
+			burst_cols.append(dcol_outer)
+			burst_pts.append(cd + Vector2(0.0, -sr_d))
+			burst_pts.append(cd + Vector2(0.0, sr_d))
+			burst_cols.append(dcol_outer)
+			# Tight rotated white-cyan diamond core
+			var dp0 := cd + Vector2(0.0, -cr_d)
+			var dp1 := cd + Vector2(cr_d, 0.0)
+			var dp2 := cd + Vector2(0.0, cr_d)
+			var dp3 := cd + Vector2(-cr_d, 0.0)
+			burst_pts.append(dp0)
+			burst_pts.append(dp1)
+			burst_cols.append(dcol_core)
+			burst_pts.append(dp1)
+			burst_pts.append(dp2)
+			burst_cols.append(dcol_core)
+			burst_pts.append(dp2)
+			burst_pts.append(dp3)
+			burst_cols.append(dcol_core)
+			burst_pts.append(dp3)
+			burst_pts.append(dp0)
+			burst_cols.append(dcol_core)
+		if not burst_pts.is_empty():
+			g.draw_multiline_colors(burst_pts, burst_cols, 1.6)

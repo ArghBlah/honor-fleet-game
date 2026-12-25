@@ -122,6 +122,15 @@ void fragment() {
 			float crack_pulse = 0.78 + 0.22 * sin(sim_time * 8.5 + dmg_seed * 2.0);
 			dmg_rgb += vec3(2.15, 0.78, 0.16) * (crack_mask * dmg_amt * crack_pulse);
 		}
+		// Build 326 (Pass D): Subtle venting sparks & electrical arc flicker on crippled hulls (<60%)
+		if (hull_frac < 0.60) {
+			float crip_amt = clamp((0.60 - hull_frac) / 0.60, 0.0, 1.0);
+			float tick_s = floor(sim_time * 8.5 + dmg_seed);
+			float spark_n = hash21(floor(UV * 20.0) + vec2(tick_s * 1.7, tick_s * 3.1));
+			float spark_on = step(0.965 - 0.025 * crip_amt, spark_n) * scorch_mask;
+			vec3 spark_col = hash21(vec2(tick_s, spark_n)) > 0.45 ? vec3(0.75, 1.75, 2.20) : vec3(2.10, 1.32, 0.42);
+			dmg_rgb += spark_col * (spark_on * crip_amt);
+		}
 	}
 
 	// 5. Gentle faction lighting tint + crisp incandescent impact hit flash

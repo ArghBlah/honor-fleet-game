@@ -612,7 +612,17 @@ func draw_map() -> void:
 		g.draw_multiline_colors(msl_smoke_pts, outer_smoke_cols, clampf(6.2 + px * 0.11, 6.2, 13.5))
 		g.draw_multiline_colors(msl_smoke_pts, msl_smoke_cols, clampf(2.8 + px * 0.055, 2.8, 6.8))
 	if not msl_trail_pts.is_empty():
-		g.draw_multiline_colors(msl_trail_pts, msl_trail_cols, clampf(1.3 + px * 0.022, 1.3, 2.8))
+		# Build 326 (Pass D): Luminous halo pass beneath crisp core missile salvo trails
+		var halo_cols := PackedColorArray()
+		var core_cols := PackedColorArray()
+		halo_cols.resize(msl_trail_cols.size())
+		core_cols.resize(msl_trail_cols.size())
+		for ti_h in range(msl_trail_cols.size()):
+			var tc_h: Color = msl_trail_cols[ti_h]
+			halo_cols[ti_h] = Color(tc_h.r, tc_h.g, tc_h.b, tc_h.a * 0.34)
+			core_cols[ti_h] = Color(minf(1.0, tc_h.r + 0.25), minf(1.0, tc_h.g + 0.25), minf(1.0, tc_h.b + 0.20), minf(1.0, tc_h.a * 1.15))
+		g.draw_multiline_colors(msl_trail_pts, halo_cols, clampf(4.2 + px * 0.06, 4.2, 8.8))
+		g.draw_multiline_colors(msl_trail_pts, core_cols, clampf(1.45 + px * 0.025, 1.45, 3.0))
 	if not tri_idx.is_empty():
 		RenderingServer.canvas_item_add_triangle_array(g.get_canvas_item(), tri_idx, tri_pts, tri_cols)
 	if not msl_outline_pts.is_empty():
@@ -851,6 +861,19 @@ func draw_map() -> void:
 				g.draw_line(corner, v_end, t_glow, 4.2, true)
 				g.draw_line(corner, h_end, t_col, 1.8, true)
 				g.draw_line(corner, v_end, t_col, 1.8, true)
+		# Build 326 (Pass D): AIM: DRV / AIM: WPN reticle tag when active ship targets a specific subsystem
+		var aim_raw: String = str(active.get("aim_mode", active.get("target_part", ""))).to_lower()
+		var aim_tag: String = ""
+		if aim_raw in ["drive", "drv", "impellers"]:
+			aim_tag = "AIM: DRV"
+		elif aim_raw in ["weapons", "wpn", "broadside"]:
+			aim_tag = "AIM: WPN"
+		if aim_tag != "":
+			var at_w: float = font.get_string_size(aim_tag, HORIZONTAL_ALIGNMENT_LEFT, -1, 9).x + 10.0
+			var at_r := Rect2(tc.x + tr + 4.0, tc.y - tr - 2.0, at_w, 14.0)
+			g.draw_rect(at_r, Color(0.14, 0.05, 0.04, 0.90), true)
+			g.draw_rect(at_r, t_col, false, 1.0)
+			g.draw_string(font, Vector2(at_r.position.x + 5.0, at_r.end.y - 3.5), aim_tag, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(1.0, 0.82, 0.56, 0.98))
 
 	for fl_item in (g.flash as Array):
 		var fl: Dictionary = fl_item
@@ -1921,19 +1944,43 @@ func _draw_arcs(sh: Dictionary, sc: Vector2, px: float, col: Color) -> void:
 func _draw_wedge(sh: Dictionary, sc: Vector2) -> void:
 	if not bool(sh.get("alive", false)):
 		return
+	var is_host_w: bool = bool(g._is_hostile(sh))
+	var px_w: float = float(g.last_px)
+	var arc_r: float = maxf(20.0, float(g._ship_screen_half_length(sh, px_w)) * 0.94 + 6.0)
+	var facing_w: float = float(sh.get("facing", 0.0))
+	var is_powered: bool = not bool(sh.get("coast", false)) and not StealthType.is_dark(sh)
+	# Build 326 (Pass D): Soft directional flank impeller glow arcs (Mockup 1 aerospace clarity)
+	if is_powered and px_w >= 1.2:
+		var flk_col: Color = Color(0.95, 0.38, 0.32) if is_host_w else Color(0.32, 0.92, 0.90)
+		var flk_half: float = deg_to_rad(46.0)
+		for side_sign in [-1.0, 1.0]:
+			var fc_a: float = facing_w + side_sign * PI * 0.5
+			g.draw_arc(sc, arc_r, fc_a - flk_half, fc_a + flk_half, 18, Color(flk_col.r, flk_col.g, flk_col.b, 0.14), 5.2, true)
+			g.draw_arc(sc, arc_r, fc_a - flk_half * 0.88, fc_a + flk_half * 0.88, 16, Color(flk_col.r, flk_col.g, flk_col.b, 0.48), 1.6, true)
+	# Build 326 (Pass D): Bow-Wall / Stern-Wall directional crescent shimmer tie-in
+	if is_powered and bool(sh.get("bow_wall", false)):
+		var bw_h: float = deg_to_rad(32.0)
+		g.draw_arc(sc, arc_r + 2.0, facing_w - bw_h, facing_w + bw_h, 14, Color(0.56, 0.96, 1.0, 0.62), 2.4, true)
+	if is_powered and bool(sh.get("stern_wall", false)):
+		var sw_h: float = deg_to_rad(32.0)
+		g.draw_arc(sc, arc_r + 2.0, facing_w + PI - sw_h, facing_w + PI + sw_h, 14, Color(0.56, 0.96, 1.0, 0.56), 2.2, true)
+	# Active rolled / rolling impeller wedge barrier highlight
 	var covered: String = str(sh.get("wedge_side", ""))
 	var rolling: bool = float(sh.get("wedge_roll_left", 0.0)) > 0.0
 	var side: String = str(sh.get("wedge_target", "")) if rolling else covered
-	if side == "":
-		return
-	var centre: float = float(g._broadside_angle(sh, side))
-	var half: float = deg_to_rad(60.0)
-	if rolling:
-		for i in range(6):
-			var a0: float = centre - half + (2.0 * half) * float(i) / 6.0
-			g.draw_arc(sc, 24.0, a0, a0 + half / 6.0, 4, Color(1.0, 0.95, 0.6, 0.45), 2.0)
-	else:
-		g.draw_arc(sc, 24.0, centre - half, centre + half, 24, Color(1.0, 0.95, 0.6, 0.9), 4.0)
+	if side != "":
+		var centre: float = float(g._broadside_angle(sh, side))
+		var half: float = deg_to_rad(58.0)
+		if rolling:
+			for i in range(6):
+				var a0: float = centre - half + (2.0 * half) * float(i) / 6.0
+				g.draw_arc(sc, arc_r + 2.5, a0, a0 + half / 6.0, 4, Color(1.0, 0.88, 0.42, 0.52), 2.2, true)
+		else:
+			g.draw_arc(sc, arc_r + 2.5, centre - half, centre + half, 24, Color(1.0, 0.86, 0.36, 0.24), 6.8, true)
+			g.draw_arc(sc, arc_r + 2.5, centre - half, centre + half, 24, Color(1.0, 0.95, 0.62, 0.92), 3.0, true)
+		# Forward tie-in: Wedge Interposition double deflection arc
+		if bool(sh.get("wedge_interpose", false)) or str(sh.get("interpose_target_id", "")) != "":
+			g.draw_arc(sc, arc_r + 8.0, centre - half * 0.82, centre + half * 0.82, 20, Color(0.55, 0.96, 1.0, 0.72), 1.8, true)
 
 
 func _draw_range_ring(_s: Dictionary, radius: float, col: Color, label: String, c: Vector2, _mid_world: Vector2, _mid_screen: Vector2, px: float, font: Font) -> void:
@@ -2113,6 +2160,22 @@ func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font, lag_s: float
 				ShipCadRendererType.draw_ship(g, s, tons, sc, use_facing, half_len, col, fac_str, false, spr_wedge, cad_flash, cad_hull_frac)
 				if half_len >= 16.0:
 					_draw_ship_turrets(s, sc, use_facing, half_len, is_host, l_px)
+			# Build 326 (Pass D): Deterministic venting sparks & smoke puffs on crippled ships (<55% hull)
+			if cad_hull_frac < 0.55 and l_px >= 2.2:
+				var dmg_t: float = float(g.game_time)
+				var s_hash: float = float(absi(hash(str(s.get("id", "")))) % 97) * 0.37
+				var fwd_d := Vector2.from_angle(use_facing)
+				var rgt_d := Vector2(-fwd_d.y, fwd_d.x)
+				var spark_cnt: int = 5 if cad_hull_frac < 0.32 else 3
+				for sp_i in range(spark_cnt):
+					var ph: float = fmod(dmg_t * (1.35 + float(sp_i) * 0.22) + s_hash + float(sp_i) * 0.41, 1.0)
+					var station_off: Vector2 = fwd_d * (half_len * (0.45 - float(sp_i) * 0.24)) + rgt_d * (half_len * (0.14 if sp_i % 2 == 0 else -0.14))
+					var drift_p: Vector2 = sc + station_off - fwd_d * (ph * 18.0) + rgt_d * (sin(ph * 6.0 + s_hash) * 4.5)
+					var p_a: float = (1.0 - ph) * 0.72
+					g.draw_circle(drift_p, 1.5 + ph * 3.8, Color(0.55, 0.52, 0.50, p_a * 0.34))
+					if ph < 0.42:
+						var sc_col := Color(1.0, 0.72, 0.28, (1.0 - ph / 0.42) * 0.92) if sp_i % 2 == 0 else Color(0.66, 0.94, 1.0, (1.0 - ph / 0.42) * 0.88)
+						g.draw_circle(drift_p, 1.6, sc_col)
 	elif use_cad:
 		var cad_wedge: float = float(g._wedge_strength(s))
 		if is_q_disg:
