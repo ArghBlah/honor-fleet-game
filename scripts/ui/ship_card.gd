@@ -752,8 +752,9 @@ func _chips(font: Font, chips: Array, origin: Vector2, max_width: float) -> void
 		draw_rect(rect, Color(color.r, color.g, color.b, 0.7), false, 1.0)
 		draw_string(font, Vector2(x + 6.0, y + 13.0), text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, CHIP_SIZE, color)
 		var tip := str(chip.get("tooltip", ""))
-		if tip != "":
-			_tooltips.append({"rect": rect, "text": tip})
+		if tip == "":
+			tip = "%s — active ship status indicator." % text
+		_tooltips.append({"rect": rect, "text": tip})
 		x += w + 4.0
 
 
@@ -931,6 +932,12 @@ func _lamp(font: Font, pos: Vector2, label: String, is_ready: bool, remaining: f
 	draw_circle(pos + Vector2(4.0, -4.0), 4.0, color)
 	var text := "%s  ready" % label if is_ready else "%s  %.1f s" % [label, remaining]
 	draw_string(font, pos + Vector2(13.0, 0.0), text, HORIZONTAL_ALIGNMENT_LEFT, 150.0, SMALL_SIZE, c_title)
+	var lamp_tip: String
+	if label == "ECM":
+		lamp_tip = "ECM Jamming Suite: %s\nProvides active electronic countermeasures against incoming missile seekers." % ("Ready to engage" if is_ready else "Cycling — %.1f s remaining" % remaining)
+	else:
+		lamp_tip = "Countermissile (CM) Launchers: %s\nIntercepts incoming enemy missiles before they reach point-defense laser range." % ("Ready to fire" if is_ready else "Reloading — %.1f s remaining" % remaining)
+	_tooltips.append({"rect": Rect2(pos.x - 2.0, pos.y - 14.0, 148.0, 18.0), "text": lamp_tip})
 
 
 # Build 94: BOARDING section — shows active boarding progress (control bar, Marines vs defenders,

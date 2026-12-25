@@ -235,7 +235,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "323"
+const BUILD_LABEL := "324"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -5232,7 +5232,7 @@ func _draw_probe(pr: Dictionary, mid_world: Vector2, mid_screen: Vector2, px: fl
 	elif friendly and bool(pr.get("pulse_queued", false)):
 		tag += "  PULSE SET"
 	elif is_sat and bool(pr.get("inherited", false)):
-		tag += "  left from an earlier battle"
+		tag += " · BUOY"
 	elif is_sat and game_time < float(pr.get("next_pulse_t", -1.0)):
 		tag += " (recharging %d s)" % int(ceil(float(pr["next_pulse_t"]) - game_time))
 	elif bool(pr["pulse_used"]):

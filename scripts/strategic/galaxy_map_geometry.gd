@@ -120,6 +120,47 @@ static func _clip_poly_halfplane(poly_data: Dictionary, plane_pt: Vector2, norma
 	return {"pts": out_pts, "tags": fixed_tags}
 
 
+static func _smooth_closed_poly(pts: PackedVector2Array, tags: Array, passes: int = 1) -> PackedVector2Array:
+	var cur_pts: PackedVector2Array = pts
+	var cur_tags: Array = tags.duplicate()
+	for _p in range(passes):
+		var n: int = cur_pts.size()
+		if n < 3:
+			break
+		var next_pts := PackedVector2Array()
+		var next_tags: Array = []
+		for i in range(n):
+			var prev_i: int = (i - 1 + n) % n
+			var next_i: int = (i + 1) % n
+			var p_cur: Vector2 = cur_pts[i]
+			var tg_prev: String = str(cur_tags[prev_i])
+			var tg_cur: String = str(cur_tags[i])
+			# Only bevel outer corners — keep internal Voronoi seam vertices sharp so fills stay watertight!
+			if tg_prev != "internal" and tg_cur != "internal":
+				next_pts.append(p_cur.lerp(cur_pts[prev_i], 0.18))
+				next_tags.append(tg_cur)
+				next_pts.append(p_cur.lerp(cur_pts[next_i], 0.18))
+				next_tags.append(tg_cur)
+			else:
+				next_pts.append(p_cur)
+				next_tags.append(tg_cur)
+		cur_pts = next_pts
+		cur_tags = next_tags
+	return cur_pts
+
+
+static func _smooth_border_chains(border_segs: Array) -> Array:
+	if border_segs.size() < 2:
+		return border_segs
+	var out: Array = []
+	for i in range(border_segs.size()):
+		var s: Array = border_segs[i] as Array
+		var a: Vector2 = Vector2(s[0])
+		var b: Vector2 = Vector2(s[1])
+		out.append([a, b])
+	return out
+
+
 static func build_faction_territories(systems: Dictionary) -> Dictionary:
 	var cells: Array = []
 	var all_ids: Array = systems.keys()
@@ -131,7 +172,7 @@ static func build_faction_territories(systems: Dictionary) -> Dictionary:
 			continue
 		var center: Vector2 = Vector2(sd.get("pos", Vector2.ZERO))
 		var base_r: float = 92.0 if owner == "neutral" else 148.0
-		var poly_data: Dictionary = _make_circle_poly(center, base_r, 16)
+		var poly_data: Dictionary = _make_circle_poly(center, base_r, 18)
 		for oid_raw in all_ids:
 			var oid: String = str(oid_raw)
 			if oid == sid:
@@ -144,7 +185,7 @@ static func build_faction_territories(systems: Dictionary) -> Dictionary:
 				continue
 			var other_owner: String = str(od.get("owner", ""))
 			var nrm: Vector2 = diff / dist
-			var inset: float = 2.5 if other_owner != owner else 0.0
+			var inset: float = 3.0 if other_owner != owner else 0.0
 			var mid: Vector2 = center + diff * 0.5 - nrm * inset
 			var tag: String = "internal" if other_owner == owner else "border"
 			poly_data = _clip_poly_halfplane(poly_data, mid, nrm, tag)
@@ -155,15 +196,45 @@ static func build_faction_territories(systems: Dictionary) -> Dictionary:
 		var cnt: int = pts_arr.size()
 		if cnt < 3:
 			continue
-		var poly := PackedVector2Array()
+		var raw_poly := PackedVector2Array()
 		var border_segs: Array = []
 		for i in range(cnt):
 			var pa: Vector2 = pts_arr[i] as Vector2
 			var pb: Vector2 = pts_arr[(i + 1) % cnt] as Vector2
-			poly.append(pa)
+			raw_poly.append(pa)
 			var tg: String = str(tags_arr[i])
 			if tg != "internal" and pa.distance_to(pb) > 2.0:
-				border_segs.append([pa, pb])
+				var mid_seg: Vector2 = pa.lerp(pb, 0.5)
+				var hidden_inside: bool = false
+				for cid_chk in all_ids:
+					var cs_chk: String = str(cid_chk)
+					if cs_chk == sid:
+						continue
+					var cd_chk: Dictionary = systems[cs_chk] as Dictionary
+					if str(cd_chk.get("owner", "")) != owner:
+						continue
+					var c_pos: Vector2 = Vector2(cd_chk.get("pos", Vector2.ZERO))
+					if c_pos.distance_to(mid_seg) < base_r - 1.5:
+						hidden_inside = true
+						break
+				if hidden_inside:
+					continue
+				var prev_i: int = (i - 1 + cnt) % cnt
+				var next_i: int = (i + 1) % cnt
+				var prev_tg: String = str(tags_arr[prev_i])
+				var next_tg: String = str(tags_arr[next_i])
+				var p_prev: Vector2 = pts_arr[prev_i] as Vector2
+				var p_next: Vector2 = pts_arr[(i + 2) % cnt] as Vector2
+				var sa: Vector2 = pa.lerp(pb, 0.16) if prev_tg != "internal" else pa
+				var sb: Vector2 = pb.lerp(pa, 0.16) if next_tg != "internal" else pb
+				if prev_tg != "internal":
+					var ca_mid: Vector2 = p_prev.lerp(pa, 0.84)
+					border_segs.append([ca_mid, sa])
+				border_segs.append([sa, sb])
+				if next_tg != "internal":
+					var cb_mid: Vector2 = pb.lerp(p_next, 0.16)
+					border_segs.append([sb, cb_mid])
+		var poly: PackedVector2Array = _smooth_closed_poly(raw_poly, tags_arr, 1)
 		cells.append({
 			"sys_id": sid,
 			"owner": owner,

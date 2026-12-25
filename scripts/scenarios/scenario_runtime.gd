@@ -46,6 +46,8 @@ var test_mode_active := false
 var _scratch_poly := PackedVector2Array()
 var _scratch_ring := PackedVector2Array()
 var _scratch_lit := PackedVector2Array()
+var _asteroid_dust_tex: GradientTexture2D
+var _asteroid_field_cache: Dictionary = {}
 
 
 func _init(host: Control) -> void:
@@ -1416,50 +1418,66 @@ func draw_terrain_and_entities(mid_world: Vector2, mid_screen: Vector2, px: floa
 				g.draw_rect(Rect2(n_pos.x - 4.0, n_pos.y - 11.0, n_sz.x + 8.0, 15.0), Color(0.016, 0.040, 0.062, 0.72), true)
 				g.draw_string(font, n_pos, n_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.76, 0.84, 0.96, 0.84))
 			"asteroid":
-				var au_out: PackedVector2Array = t_item.get("unit_outer", PackedVector2Array())
-				var au_in: PackedVector2Array = t_item.get("unit_inner", PackedVector2Array())
-				var a_outer: PackedVector2Array = _transform_unit_ellipse(au_out, c, px, _scratch_poly) if not au_out.is_empty() else ScenarioDataType.ellipse_points(c, r_px, rot, 48)
-				g.draw_colored_polygon(a_outer, Color(0.46, 0.40, 0.34, 0.085))
-				var ao_n: int = a_outer.size()
-				_scratch_ring.resize(ao_n + 1)
-				for ri_k in range(ao_n):
-					_scratch_ring[ri_k] = a_outer[ri_k]
-				_scratch_ring[ao_n] = a_outer[0]
-				g.draw_polyline(_scratch_ring, Color(0.76, 0.67, 0.55, 0.42), 1.3, true)
-				var a_inner: PackedVector2Array = _transform_unit_ellipse(au_in, c, px, _scratch_poly) if not au_in.is_empty() else ScenarioDataType.ellipse_points(c, r_px * 0.72, rot, 40)
-				g.draw_colored_polygon(a_inner, Color(0.56, 0.48, 0.40, 0.065))
-				for dk in t_item.get("dust", []):
-					var dp: Vector2 = mid_screen + (Vector2(t_item["pos"]) + Vector2(dk["off"]) - mid_world) * px
-					g.draw_circle(dp, clampf(float(dk["sz"]) * (0.35 + px * 0.03), 0.9, 2.6), Color(0.68, 0.60, 0.52, float(dk["a"])))
-				for rk in t_item.get("rocks", []):
-					var rp: Vector2 = mid_screen + (Vector2(t_item["pos"]) + Vector2(rk["off"]) - mid_world) * px
-					var r_rad: float = clampf(float(rk["sz"]) * (0.48 + px * 0.055), 2.2, 8.8)
-					var r_verts_v: Variant = rk.get("verts", null)
-					if r_verts_v is PackedVector2Array and (r_verts_v as PackedVector2Array).size() >= 3:
-						var r_verts: PackedVector2Array = r_verts_v as PackedVector2Array
-						var rv_n: int = r_verts.size()
-						_scratch_poly.resize(rv_n)
-						_scratch_ring.resize(rv_n + 1)
-						for rvi in range(rv_n):
-							var pt: Vector2 = rp + r_verts[rvi] * r_rad
-							_scratch_poly[rvi] = pt
-							_scratch_ring[rvi] = pt
-						_scratch_ring[rv_n] = _scratch_poly[0]
-						var tint: float = float(rk.get("tint", 1.0))
-						var rock_col := Color(clampf(0.30 * tint, 0.16, 0.44), clampf(0.27 * tint, 0.14, 0.40), clampf(0.24 * tint, 0.12, 0.36), 0.92)
-						g.draw_colored_polygon(_scratch_poly, rock_col)
-						g.draw_polyline(_scratch_ring, Color(0.14, 0.12, 0.11, 0.85), 1.0, true)
-						var lit_idx_v: Variant = rk.get("lit_idx", null)
-						if lit_idx_v is PackedInt32Array and (lit_idx_v as PackedInt32Array).size() >= 2:
-							var lit_idx_arr: PackedInt32Array = lit_idx_v as PackedInt32Array
-							_scratch_lit.resize(lit_idx_arr.size())
-							for li_k in range(lit_idx_arr.size()):
-								_scratch_lit[li_k] = _scratch_poly[lit_idx_arr[li_k]]
-							g.draw_polyline(_scratch_lit, Color(0.86, 0.78, 0.66, 0.78), 1.35, true)
-					else:
-						g.draw_circle(rp, r_rad * 0.75, Color(0.68, 0.62, 0.54, 0.82))
+				var ast_d: Dictionary = _get_asteroid_cluster_data(t_item)
+				var d_tex: GradientTexture2D = _ensure_asteroid_dust_tex()
+				var field_w_pos: Vector2 = Vector2(t_item["pos"])
+				# 1. Soft mineral dust haze clouds (no hard ellipse outline border!)
+				for cl_raw in (ast_d["clouds"] as Array):
+					var cl: Dictionary = cl_raw as Dictionary
+					var cp: Vector2 = mid_screen + (field_w_pos + Vector2(cl["off"]) - mid_world) * px
+					var cr: float = maxf(34.0, max_r_px * float(cl["scale"]))
+					g.draw_texture_rect(d_tex, Rect2(cp - Vector2(cr, cr), Vector2(cr * 2.0, cr * 2.0)), false, Color(1.0, 1.0, 1.0, float(cl["a"])))
+				# Optional faint dashed perimeter ONLY when tactical arcs pinned (keeps space organic otherwise)
+				if bool(g.get("arcs_pinned")):
+					var au_out: PackedVector2Array = t_item.get("unit_outer", PackedVector2Array())
+					var a_outer: PackedVector2Array = _transform_unit_ellipse(au_out, c, px, _scratch_poly) if not au_out.is_empty() else ScenarioDataType.ellipse_points(c, r_px, rot, 48)
+					var ao_n: int = a_outer.size()
+					for ri_k in range(0, ao_n, 2):
+						g.draw_line(a_outer[ri_k], a_outer[(ri_k + 1) % ao_n], Color(0.76, 0.67, 0.55, 0.28), 1.0, true)
+				# 2. Scattered rubble & mineral gravel shards
+				for sh_raw in (ast_d["shards"] as Array):
+					var sh_d: Dictionary = sh_raw as Dictionary
+					var sp_r: Vector2 = mid_screen + (field_w_pos + Vector2(sh_d["off"]) - mid_world) * px
+					var s_sz: float = clampf(float(sh_d["sz"]) * (0.55 + px * 0.045), 1.1, 4.2)
+					var sh_c := Color(0.70, 0.64, 0.56, float(sh_d["a"])) if bool(sh_d["bright"]) else Color(0.32, 0.30, 0.28, float(sh_d["a"]))
+					g.draw_circle(sp_r, s_sz, sh_c)
+				# 3. Hero craggy sunlit 2D boulders (directional upper-left sun facet + shadow base + rim)
+				for bd_raw in (ast_d["boulders"] as Array):
+					var bd: Dictionary = bd_raw as Dictionary
+					var bp: Vector2 = mid_screen + (field_w_pos + Vector2(bd["off"]) - mid_world) * px
+					var b_rad: float = clampf(float(bd["sz"]) * (0.42 + px * 0.095), 3.6, 22.0)
+					var b_verts: PackedVector2Array = bd["verts"] as PackedVector2Array
+					var b_lit: PackedVector2Array = bd["lit"] as PackedVector2Array
+					var bv_n: int = b_verts.size()
+					_scratch_poly.resize(bv_n)
+					_scratch_ring.resize(bv_n + 1)
+					_scratch_lit.resize(bv_n)
+					for bvi in range(bv_n):
+						var pt_b: Vector2 = bp + b_verts[bvi] * b_rad
+						_scratch_poly[bvi] = pt_b
+						_scratch_ring[bvi] = pt_b
+						_scratch_lit[bvi] = bp + b_lit[bvi] * b_rad
+					_scratch_ring[bv_n] = _scratch_poly[0]
+					var bt: float = float(bd["tint"])
+					var shadow_col := Color(clampf(0.14 * bt, 0.09, 0.22), clampf(0.16 * bt, 0.10, 0.24), clampf(0.18 * bt, 0.11, 0.26), 0.96)
+					var sunlit_col := Color(clampf(0.42 * bt, 0.28, 0.56), clampf(0.40 * bt, 0.26, 0.54), clampf(0.37 * bt, 0.24, 0.50), 0.90)
+					g.draw_colored_polygon(_scratch_poly, shadow_col)
+					g.draw_colored_polygon(_scratch_lit, sunlit_col)
+					g.draw_line(bp + (bd["crag_a"] as Vector2) * b_rad, bp + (bd["crag_b"] as Vector2) * b_rad, Color(0.08, 0.09, 0.10, 0.72), 1.0, true)
+					g.draw_polyline(_scratch_ring, Color(0.10, 0.11, 0.12, 0.88), 1.0, true)
+					# Crisp upper-left sunlit rim highlight
+					for ei in range(bv_n):
+						var pa_e: Vector2 = b_verts[ei]
+						var pb_e: Vector2 = b_verts[(ei + 1) % bv_n]
+						var mid_n: Vector2 = (pa_e + pb_e).normalized()
+						if mid_n.dot(Vector2(-0.72, -0.68)) > 0.25:
+							g.draw_line(_scratch_poly[ei], _scratch_poly[(ei + 1) % bv_n], Color(0.76, 0.74, 0.70, 0.62), 1.35, true)
 				var mql_p := ScenarioDataType.terrain_mql_penalty("asteroid", dens)
-				g.draw_string(font, c + Vector2(-42.0, -r_px.y - 6.0), "%s (%s Asteroids · +%d MQL)" % [str(t_item["name"]), dens.capitalize(), mql_p], HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.88, 0.80, 0.70, 0.88))
+				var a_lbl: String = "%s (%s · +%d MQL)" % [str(t_item["name"]).to_upper(), dens.capitalize(), mql_p]
+				var a_sz: Vector2 = font.get_string_size(a_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10)
+				var a_pos: Vector2 = c + Vector2(-a_sz.x * 0.5, -r_px.y - 6.0)
+				g.draw_rect(Rect2(a_pos.x - 4.0, a_pos.y - 11.0, a_sz.x + 8.0, 14.0), Color(0.016, 0.040, 0.062, 0.72), true)
+				g.draw_string(font, a_pos, a_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.84, 0.80, 0.74, 0.86))
 			"station":
 				var sr := maxf(10.0, minf(26.0, max_r_px * 0.52))
 				var ikind: String = str(t_item.get("infra_kind", ""))
@@ -1627,6 +1645,113 @@ func draw_terrain_and_entities(mid_world: Vector2, mid_screen: Vector2, px: floa
 		g.draw_string(font, tx_mid + Vector2(6.0, -4.0), "BOARDING (%.0fs)" % maxf(0.0, float(tx_d["left"])), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.55, 1.0, 0.80, 0.96))
 
 
+func _ensure_asteroid_dust_tex() -> GradientTexture2D:
+	if _asteroid_dust_tex != null:
+		return _asteroid_dust_tex
+	var grad := Gradient.new()
+	grad.set_color(0, Color(0.62, 0.52, 0.40, 0.22))
+	grad.set_color(1, Color(0.18, 0.22, 0.26, 0.0))
+	grad.add_point(0.48, Color(0.40, 0.36, 0.32, 0.08))
+	var gt := GradientTexture2D.new()
+	gt.gradient = grad
+	gt.fill = GradientTexture2D.FILL_RADIAL
+	gt.fill_from = Vector2(0.5, 0.5)
+	gt.fill_to = Vector2(0.98, 0.5)
+	gt.width = 96
+	gt.height = 96
+	_asteroid_dust_tex = gt
+	return gt
+
+
+func _get_asteroid_cluster_data(t_item: Dictionary) -> Dictionary:
+	var key: String = "%s|%s|%s" % [str(t_item.get("name", "")), str(t_item.get("pos", Vector2.ZERO)), str(t_item.get("radius", Vector2.ONE))]
+	if _asteroid_field_cache.has(key):
+		return _asteroid_field_cache[key] as Dictionary
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash(key)
+	var rad_raw: Variant = t_item.get("radius", Vector2(20.0, 14.0))
+	var rad_v: Vector2 = Vector2(20.0, 14.0)
+	if typeof(rad_raw) == TYPE_VECTOR2:
+		rad_v = rad_raw as Vector2
+	elif typeof(rad_raw) == TYPE_FLOAT or typeof(rad_raw) == TYPE_INT:
+		var rf: float = float(rad_raw)
+		rad_v = Vector2(rf, rf)
+	if rad_v.length() < 1.0:
+		rad_v = Vector2(20.0, 14.0)
+	var rot_f: float = float(t_item.get("rotation", 0.0))
+	var ca: float = cos(rot_f)
+	var sa: float = sin(rot_f)
+	var clouds: Array = []
+	for ci in range(8):
+		var t_c: float = rng.randf_range(-0.78, 0.78)
+		var l_off := Vector2(t_c * rad_v.x, rng.randf_range(-0.42, 0.42) * rad_v.y)
+		var w_off := Vector2(l_off.x * ca - l_off.y * sa, l_off.x * sa + l_off.y * ca)
+		clouds.append({"off": w_off, "scale": rng.randf_range(0.36, 0.68), "a": rng.randf_range(0.38, 0.72)})
+	var boulders: Array = []
+	var b_count: int = clampi(int(rad_v.x * 0.45) + 10, 12, 24)
+	for bi in range(b_count):
+		var is_hero: bool = (bi < 7)
+		var ang_b: float = rng.randf_range(0.0, TAU)
+		var dist_b: float = sqrt(rng.randf()) * (0.76 if is_hero else 0.96)
+		var lb := Vector2(cos(ang_b) * rad_v.x * dist_b, sin(ang_b) * rad_v.y * dist_b)
+		var wb := Vector2(lb.x * ca - lb.y * sa, lb.x * sa + lb.y * ca)
+		var vc: int = rng.randi_range(7, 10)
+		var verts := PackedVector2Array()
+		var lit_verts := PackedVector2Array()
+		var base_ang_rot: float = rng.randf_range(0.0, TAU)
+		for vi in range(vc):
+			var va: float = base_ang_rot + (float(vi) / float(vc)) * TAU + rng.randf_range(-0.18, 0.18)
+			var vr: float = rng.randf_range(0.68, 1.12)
+			var vp := Vector2(cos(va), sin(va)) * vr
+			verts.append(vp)
+			# Sunlit upper-left hemisphere facet
+			var lit_proj: float = vp.dot(Vector2(-0.72, -0.68))
+			if lit_proj > -0.10:
+				lit_verts.append(vp)
+			else:
+				lit_verts.append(vp * 0.18 + Vector2(-0.22, -0.22))
+		var crag_a: Vector2 = verts[0] * rng.randf_range(0.18, 0.42)
+		var crag_b: Vector2 = verts[vc / 2] * rng.randf_range(0.15, 0.46)
+		boulders.append({
+			"off": wb,
+			"sz": rng.randf_range(12.0, 23.0) if is_hero else rng.randf_range(5.5, 11.5),
+			"verts": verts,
+			"lit": lit_verts,
+			"crag_a": crag_a,
+			"crag_b": crag_b,
+			"tint": rng.randf_range(0.84, 1.14),
+		})
+	var shards: Array = []
+	for si in range(52):
+		var ang_s: float = rng.randf_range(0.0, TAU)
+		var dist_s: float = sqrt(rng.randf()) * 1.05
+		var ls := Vector2(cos(ang_s) * rad_v.x * dist_s, sin(ang_s) * rad_v.y * dist_s)
+		var ws := Vector2(ls.x * ca - ls.y * sa, ls.x * sa + ls.y * ca)
+		shards.append({"off": ws, "sz": rng.randf_range(1.3, 3.6), "a": rng.randf_range(0.40, 0.88), "bright": rng.randf() > 0.45})
+	var built: Dictionary = {"clouds": clouds, "boulders": boulders, "shards": shards}
+	_asteroid_field_cache[key] = built
+	return built
+
+
+func _wrap_text_lines(font: Font, raw_text: String, max_w: float, font_size: int) -> Array[String]:
+	var lines: Array[String] = []
+	if raw_text == "":
+		return lines
+	var words: PackedStringArray = raw_text.split(" ", false)
+	var cur: String = ""
+	for w_raw in words:
+		var w: String = str(w_raw)
+		var cand: String = w if cur == "" else (cur + " " + w)
+		if cur != "" and font.get_string_size(cand, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x > max_w:
+			lines.append(cur)
+			cur = w
+		else:
+			cur = cand
+	if cur != "":
+		lines.append(cur)
+	return lines
+
+
 func draw_objectives_hud(font: Font) -> void:
 	action_btn_rect = Rect2()
 	action_btn_info = {}
@@ -1643,16 +1768,33 @@ func draw_objectives_hud(font: Font) -> void:
 	var c_edge: Color = pal.get("border_main", Color(0.28, 0.55, 0.82, 0.72))
 	var c_accent: Color = pal.get("border_accent", Color(0.35, 0.90, 1.0, 0.92))
 	var c_prim: Color = pal.get("accent_primary", Color(0.55, 0.88, 1.0))
-	# Build 134: Position cleanly below Fleet Roster (never hidden behind it).
-	var panel_x := 30.0
+	# Build 134 / Build 324: Unified left-rail SCENARIO card with full word-wrapping and bottom clamping.
+	var panel_x := 24.0
 	var panel_y := 38.0
+	var panel_w := 300.0
 	if g.roster_frame != null and g.roster_frame.visible:
 		panel_x = g.roster_frame.position.x
-		panel_y = g.roster_frame.position.y + g.roster_frame.size.y + 8.0
+		panel_y = g.roster_frame.position.y + g.roster_frame.size.y + 10.0
+		panel_w = maxf(280.0, g.roster_frame.size.x)
+	var max_bottom_y: float = (g.comms_frame.position.y - 10.0) if (g.comms_frame != null and g.comms_frame.visible) else (g.size.y - 110.0)
 	var has_drill: bool = not guided_steps.is_empty()
-	var panel_w := 326.0 if has_drill else 300.0
-	var line_h := 20.0
+	if has_drill:
+		panel_w = maxf(panel_w, 316.0)
 	var active_step_idx := -1
+	var obj_blocks: Array = []
+	var content_h: float = 34.0
+	for obj in objectives:
+		var st := str(obj["status"])
+		var col := Color(0.45, 1.0, 0.62) if st == "completed" else (Color(1.0, 0.45, 0.4) if st == "failed" else (Color(0.92, 0.97, 0.98) if bool(obj["primary"]) else Color(0.68, 0.84, 0.88)))
+		var prefix := "[PRI]" if bool(obj["primary"]) else "[OPT]"
+		var mark := "DONE " if st == "completed" else ("FAIL " if st == "failed" else "")
+		var main_lines: Array[String] = _wrap_text_lines(font, "%s %s%s" % [prefix, mark, str(obj["label"])], panel_w - 22.0, 11)
+		var det_txt: String = str(obj.get("detail", ""))
+		var det_lines: Array[String] = []
+		if det_txt != "":
+			det_lines = _wrap_text_lines(font, det_txt, panel_w - 30.0, 9)
+		obj_blocks.append({"main": main_lines, "detail": det_lines, "col": col})
+		content_h += float(main_lines.size()) * 14.5 + float(det_lines.size()) * 12.5 + 6.0
 	var drill_h := 0.0
 	if has_drill:
 		for si in range(guided_steps.size()):
@@ -1660,59 +1802,70 @@ func draw_objectives_hud(font: Font) -> void:
 				active_step_idx = si
 				break
 		var active_hint_h := 14.0 if (active_step_idx >= 0 and str((guided_steps[active_step_idx] as Dictionary).get("hint", "")) != "") else 0.0
-		drill_h = 22.0 + float(guided_steps.size()) * 17.0 + active_hint_h + 4.0
-	var extra_h := drill_h + (32.0 if not interact.is_empty() else 0.0) + (32.0 if test_mode_active else 0.0)
-	var panel_h := 36.0 + float(objectives.size()) * (line_h + 14.0) + extra_h + 6.0
+		drill_h = 20.0 + float(guided_steps.size()) * 16.0 + active_hint_h + 4.0
+	var extra_h := drill_h + (30.0 if not interact.is_empty() else 0.0) + (30.0 if test_mode_active else 0.0)
+	var panel_h := content_h + extra_h + 8.0
+	if panel_y + panel_h > max_bottom_y and panel_y < max_bottom_y - 40.0:
+		panel_h = max_bottom_y - panel_y
 	var rect := Rect2(panel_x, panel_y, panel_w, panel_h)
 	g.draw_rect(rect, Color(c_bg.r, c_bg.g, c_bg.b, 0.90))
 	g.draw_rect(rect, c_edge, false, 1.0)
+	g.draw_line(rect.position, Vector2(rect.end.x, rect.position.y), Color(c_accent.r, c_accent.g, c_accent.b, 0.72), 1.5)
 	var k := 6.0
 	g.draw_line(rect.position, rect.position + Vector2(k, 0.0), c_accent, 1.5)
 	g.draw_line(rect.position, rect.position + Vector2(0.0, k), c_accent, 1.5)
 	g.draw_line(Vector2(rect.end.x, rect.position.y), Vector2(rect.end.x - k, rect.position.y), c_accent, 1.5)
 	g.draw_line(Vector2(rect.end.x, rect.position.y), Vector2(rect.end.x, rect.position.y + k), c_accent, 1.5)
-	g.draw_string(font, Vector2(panel_x + 10.0, panel_y + 20.0), "SCENARIO: %s" % str(active.get("name", "")).to_upper(), HORIZONTAL_ALIGNMENT_LEFT, panel_w - 20.0, 11, c_prim)
-	var y := panel_y + 38.0
-	for obj in objectives:
-		var st := str(obj["status"])
-		var col := Color(0.45, 1.0, 0.62) if st == "completed" else (Color(1.0, 0.45, 0.4) if st == "failed" else (Color(1.0, 0.88, 0.42) if bool(obj["primary"]) else Color(0.75, 0.85, 0.96)))
-		var prefix := "[PRI]" if bool(obj["primary"]) else "[OPT]"
-		var mark := "DONE " if st == "completed" else ("FAIL " if st == "failed" else "")
-		g.draw_string(font, Vector2(panel_x + 10.0, y), "%s %s%s" % [prefix, mark, str(obj["label"])], HORIZONTAL_ALIGNMENT_LEFT, panel_w - 20.0, 11, col)
-		if str(obj.get("detail", "")) != "":
-			g.draw_string(font, Vector2(panel_x + 22.0, y + 14.0), str(obj["detail"]), HORIZONTAL_ALIGNMENT_LEFT, panel_w - 28.0, 10, Color(0.68, 0.76, 0.86))
-		y += line_h + 14.0
-	if has_drill:
-		g.draw_line(Vector2(panel_x + 10.0, y - 8.0), Vector2(panel_x + panel_w - 10.0, y - 8.0), Color(c_edge.r, c_edge.g, c_edge.b, 0.55), 1.0)
-		g.draw_string(font, Vector2(panel_x + 10.0, y + 6.0), "TACTICAL DRILL", HORIZONTAL_ALIGNMENT_LEFT, panel_w - 20.0, 10, c_accent)
+	g.draw_string(font, Vector2(panel_x + 11.0, panel_y + 19.0), "SCENARIO: %s" % str(active.get("name", "")).to_upper(), HORIZONTAL_ALIGNMENT_LEFT, panel_w - 22.0, 11, c_prim)
+	g.draw_line(Vector2(panel_x + 10.0, panel_y + 25.0), Vector2(panel_x + panel_w - 10.0, panel_y + 25.0), Color(c_edge.r, c_edge.g, c_edge.b, 0.45), 1.0)
+	var y := panel_y + 40.0
+	for blk_raw in obj_blocks:
+		var blk: Dictionary = blk_raw as Dictionary
+		var b_col: Color = blk["col"] as Color
+		for ml in (blk["main"] as Array):
+			if y > rect.end.y - 8.0:
+				break
+			g.draw_string(font, Vector2(panel_x + 11.0, y), str(ml), HORIZONTAL_ALIGNMENT_LEFT, panel_w - 22.0, 11, b_col)
+			y += 14.5
+		for dl in (blk["detail"] as Array):
+			if y > rect.end.y - 8.0:
+				break
+			g.draw_string(font, Vector2(panel_x + 19.0, y), str(dl), HORIZONTAL_ALIGNMENT_LEFT, panel_w - 28.0, 9, Color(0.62, 0.74, 0.80, 0.90))
+			y += 12.5
+		y += 6.0
+	if has_drill and y + 20.0 < rect.end.y:
+		g.draw_line(Vector2(panel_x + 10.0, y - 4.0), Vector2(panel_x + panel_w - 10.0, y - 4.0), Color(c_edge.r, c_edge.g, c_edge.b, 0.55), 1.0)
+		g.draw_string(font, Vector2(panel_x + 11.0, y + 8.0), "TACTICAL DRILL", HORIZONTAL_ALIGNMENT_LEFT, panel_w - 22.0, 10, c_accent)
 		y += 22.0
 		for si in range(guided_steps.size()):
+			if y > rect.end.y - 8.0:
+				break
 			var step_d: Dictionary = guided_steps[si]
 			var is_done: bool = bool(step_d.get("done", false))
 			var is_active_step: bool = (si == active_step_idx)
 			var s_title: String = str(step_d.get("title", ""))
 			if is_done:
-				g.draw_string(font, Vector2(panel_x + 10.0, y), "[✓] %s" % s_title, HORIZONTAL_ALIGNMENT_LEFT, panel_w - 20.0, 11, Color(0.45, 1.0, 0.62))
-				y += 17.0
+				g.draw_string(font, Vector2(panel_x + 11.0, y), "[✓] %s" % s_title, HORIZONTAL_ALIGNMENT_LEFT, panel_w - 22.0, 11, Color(0.45, 1.0, 0.62))
+				y += 16.0
 			elif is_active_step:
-				g.draw_string(font, Vector2(panel_x + 10.0, y), "[▶] %s" % s_title, HORIZONTAL_ALIGNMENT_LEFT, panel_w - 20.0, 11, Color(1.0, 0.88, 0.38))
-				y += 17.0
+				g.draw_string(font, Vector2(panel_x + 11.0, y), "[▶] %s" % s_title, HORIZONTAL_ALIGNMENT_LEFT, panel_w - 22.0, 11, Color(1.0, 0.88, 0.38))
+				y += 16.0
 				var s_hint: String = str(step_d.get("hint", ""))
-				if s_hint != "":
-					g.draw_string(font, Vector2(panel_x + 22.0, y - 3.0), s_hint, HORIZONTAL_ALIGNMENT_LEFT, panel_w - 28.0, 10, Color(0.58, 0.90, 1.0))
+				if s_hint != "" and y < rect.end.y - 6.0:
+					g.draw_string(font, Vector2(panel_x + 20.0, y - 2.0), s_hint, HORIZONTAL_ALIGNMENT_LEFT, panel_w - 28.0, 10, Color(0.58, 0.90, 1.0))
 					y += 14.0
 			else:
-				g.draw_string(font, Vector2(panel_x + 10.0, y), "[ ] %s" % s_title, HORIZONTAL_ALIGNMENT_LEFT, panel_w - 20.0, 11, Color(0.54, 0.62, 0.72))
-				y += 17.0
+				g.draw_string(font, Vector2(panel_x + 11.0, y), "[ ] %s" % s_title, HORIZONTAL_ALIGNMENT_LEFT, panel_w - 22.0, 11, Color(0.54, 0.62, 0.72))
+				y += 16.0
 		y += 4.0
-	if not interact.is_empty():
+	if not interact.is_empty() and y + 24.0 <= rect.end.y:
 		action_btn_rect = Rect2(panel_x + 10.0, y - 4.0, panel_w - 20.0, 26.0)
 		action_btn_info = interact
 		g.draw_rect(action_btn_rect, Color(0.14, 0.36, 0.54, 0.92))
 		g.draw_rect(action_btn_rect, Color(0.48, 0.88, 1.0, 0.95), false, 1.4)
 		g.draw_string(font, Vector2(action_btn_rect.position.x + 8.0, action_btn_rect.position.y + 17.0), str(interact["label"]), HORIZONTAL_ALIGNMENT_LEFT, action_btn_rect.size.x - 16.0, 11, Color(0.95, 0.98, 1.0))
-		y += 32.0
-	if test_mode_active:
+		y += 30.0
+	if test_mode_active and y + 24.0 <= rect.end.y:
 		back_editor_rect = Rect2(panel_x + 10.0, y - 4.0, panel_w - 20.0, 26.0)
 		g.draw_rect(back_editor_rect, Color(0.28, 0.22, 0.08, 0.92))
 		g.draw_rect(back_editor_rect, Color(1.0, 0.82, 0.35, 0.92), false, 1.4)

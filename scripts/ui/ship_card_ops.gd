@@ -222,115 +222,126 @@ func _ship_chips(sh: Dictionary) -> Array:
 		# Build 94: show struck/captured status, damage, SI, and boarding progress on hulks.
 		if bool(sh.get("captured", false)):
 			var cap_by: String = str(sh.get("captured_by", "friendly"))
-			chips.append({"text": "PRIZE CREW %d" % roundi(float(sh.get("prize_crew", 0.0))), "kind": "good" if cap_by == "friendly" else "bad"})
+			var pc_n: int = roundi(float(sh.get("prize_crew", 0.0)))
+			chips.append({"text": "PRIZE CREW %d" % pc_n, "kind": "good" if cap_by == "friendly" else "bad", "tooltip": "Captured vessel held by %d prize-crew Marines (%s)." % [pc_n, "friendly" if cap_by == "friendly" else "hostile"]})
 			if float(sh.get("holdouts", 0.0)) >= 1.0 and float(g.game_time) < float(sh.get("holdout_until", 0.0)):
-				chips.append({"text": "HOLDOUTS ~%d" % roundi(float(sh.get("holdouts", 0.0))), "kind": "warn"})
+				var ho_n: int = roundi(float(sh.get("holdouts", 0.0)))
+				chips.append({"text": "HOLDOUTS ~%d" % ho_n, "kind": "warn", "tooltip": "Estimated %d surviving enemy defenders resisting inside the hull." % ho_n})
 		else:
-			chips.append({"text": "STRUCK COLORS", "kind": "warn"})
+			chips.append({"text": "STRUCK COLORS", "kind": "warn", "tooltip": "Ship has surrendered and stopped fighting; safe to board and claim as a prize."})
 		if sh.has("boarding"):
 			var bf: Dictionary = sh["boarding"]
 			var b_pct: int = roundi(float(bf.get("control", 0.0)))
 			var b_kind: String = "good" if str(bf.get("side", "")) == "friendly" else "bad"
-			chips.append({"text": "BOARDERS %d%%" % b_pct, "kind": b_kind})
+			chips.append({"text": "BOARDERS %d%%" % b_pct, "kind": b_kind, "tooltip": "Internal boarding control: %d%% held by %s Marines (50%% takes the bridge)." % [b_pct, str(bf.get("side", "friendly"))]})
 			if float(bf.get("control", 0.0)) >= 50.0:
-				chips.append({"text": "BRIDGE TAKEN", "kind": b_kind})
+				chips.append({"text": "BRIDGE TAKEN", "kind": b_kind, "tooltip": "Boarding party controls the bridge (50%+ control); victory imminent."})
 		var in_craft: int = 0
 		for bc in g.boarding_craft:
 			if str(bc.get("target_id", "")) == str(sh["id"]) and str(bc.get("mode", "")) == "attack":
 				in_craft += 1
 		if in_craft > 0:
-			chips.append({"text": "INBOUND %d CRAFT" % in_craft, "kind": "info"})
+			chips.append({"text": "INBOUND %d CRAFT" % in_craft, "kind": "info", "tooltip": "%d boarding assault craft currently en route to this hull." % in_craft})
 		var h_dis: String = str(g._disabled_reason(sh))
 		if h_dis != "":
-			chips.append({"text": h_dis.to_upper(), "kind": "bad"})
+			chips.append({"text": h_dis.to_upper(), "kind": "bad", "tooltip": "Critical casualty: %s." % h_dis})
 		if DamageResolverType.uses_book_model(sh):
 			var h_si: Array = sh["data"].get("internals", {}).get("structural_integrity", [])
 			var h_si_left: int = maxi(0, h_si.size() - int(sh.get("si_hits", 0)))
-			chips.append({"text": "SI %d/%d" % [h_si_left, h_si.size()], "kind": "bad" if h_si_left * 3 <= h_si.size() else "warn"})
+			chips.append({"text": "SI %d/%d" % [h_si_left, h_si.size()], "kind": "bad" if h_si_left * 3 <= h_si.size() else "warn", "tooltip": "Structural Integrity: %d / %d boxes intact. Reaching 0 destroys the hull." % [h_si_left, h_si.size()]})
 		return chips
 	var disabled: String = str(g._disabled_reason(sh))
 	if disabled != "":
-		chips.append({"text": disabled.to_upper(), "kind": "bad"})
+		chips.append({"text": disabled.to_upper(), "kind": "bad", "tooltip": "Critical ship casualty: %s." % disabled})
 	var rolling: bool = float(sh.get("wedge_roll_left", 0.0)) > 0.0
 	if rolling:
-		chips.append({"text": "ROLLING", "kind": "warn"})
+		chips.append({"text": "ROLLING", "kind": "warn", "tooltip": "Impeller wedge actively rolling (%.1f s left) to protect the exposed broadside." % float(sh.get("wedge_roll_left", 0.0))})
 	elif str(sh.get("wedge_side", "")) != "":
-		chips.append({"text": "WEDGE %s" % ("PORT" if str(sh["wedge_side"]) == "port" else "STBD"), "kind": "info"})
+		var ws_txt: String = "PORT" if str(sh["wedge_side"]) == "port" else "STBD"
+		chips.append({"text": "WEDGE %s" % ws_txt, "kind": "info", "tooltip": "Impeller wedge tilted to %s — impenetrable against attacks on that flank, opening the opposite broadside." % ws_txt})
 	if bool(sh.get("coast", false)):
-		chips.append({"text": "COAST", "kind": "info"})
+		chips.append({"text": "COAST", "kind": "info", "tooltip": "Wedge powered down to coast ballistically — eliminates impeller signature while sacrificing acceleration and sidewalls."})
 	if sh.has("boarding"):
 		var bf_live: Dictionary = sh["boarding"]
+		var b_live_pct: int = roundi(float(bf_live.get("control", 0.0)))
 		var b_live_kind: String = "good" if str(bf_live.get("side", "")) == "friendly" else "bad"
-		chips.append({"text": "BOARDERS %d%%" % roundi(float(bf_live.get("control", 0.0))), "kind": b_live_kind})
+		chips.append({"text": "BOARDERS %d%%" % b_live_pct, "kind": b_live_kind, "tooltip": "Active boarding combat: %d%% ship control held by %s Marines." % [b_live_pct, str(bf_live.get("side", "friendly"))]})
 		if float(bf_live.get("control", 0.0)) >= 50.0:
-			chips.append({"text": "BRIDGE TAKEN", "kind": b_live_kind})
+			chips.append({"text": "BRIDGE TAKEN", "kind": b_live_kind, "tooltip": "Boarding party controls the bridge (50%+ control)."})
 	if int(sh.get("craft_left", 0)) > 0 and (not bool(g._is_hostile(sh)) or int(g._id_stage(sh)) >= int(g.ID_NAMED)):
-		chips.append({"text": "CRAFT %d" % int(sh["craft_left"]), "kind": "info"})
+		var cr_n: int = int(sh["craft_left"])
+		chips.append({"text": "CRAFT %d" % cr_n, "kind": "info", "tooltip": "Embarked Boarding Craft / Pinnaces: %d ready to launch against crippled or struck targets." % cr_n})
 	if SilentRunningType.is_silent(sh):
-		chips.append({"text": "SILENT", "kind": "info"})
+		chips.append({"text": "SILENT", "kind": "info", "tooltip": "Silent Running active: emissions minimized to shrink detection signature radius."})
 	elif SilentRunningType.is_waking(sh):
-		chips.append({"text": "GOING LOUD %ds" % int(ceil(SilentRunningType.wake_left(sh, float(g.game_time)))), "kind": "warn"})
+		var wl_s: int = int(ceil(SilentRunningType.wake_left(sh, float(g.game_time))))
+		chips.append({"text": "GOING LOUD %ds" % wl_s, "kind": "warn", "tooltip": "Exiting Silent Running: active sensors & full systems online in %d s." % wl_s})
 	if StealthType.is_dark(sh) and not bool(g._is_hostile(sh)):
-		chips.append({"text": "DARK", "kind": "info"})
+		chips.append({"text": "DARK", "kind": "info", "tooltip": "Full Stealth Dark Mode: weapons, wedge, and active sensors offline for minimum signature."})
 	elif StealthType.is_waking(sh) and not bool(g._is_hostile(sh)):
 		var wake_step: Dictionary = StealthType.next_step(sh, float(g.game_time))
-		chips.append({"text": "WAKING: %s %ds" % [str(wake_step.get("what", "")).to_upper(), int(ceil(float(wake_step.get("left", 0.0))))], "kind": "warn"})
+		var wk_s: int = int(ceil(float(wake_step.get("left", 0.0))))
+		chips.append({"text": "WAKING: %s %ds" % [str(wake_step.get("what", "")).to_upper(), wk_s], "kind": "warn", "tooltip": "Bringing %s online from Dark Mode (%d s remaining)." % [str(wake_step.get("what", "systems")), wk_s]})
 	if bool(sh.get("escort_ok", false)):
 		var e_res: int = int(sh.get("escort_pd_reserve", 0))
-		chips.append({"text": "ESCORT" if e_res <= 0 else "ESCORT (HOLD %d%%)" % e_res, "kind": "good"})
+		chips.append({"text": "ESCORT" if e_res <= 0 else "ESCORT (HOLD %d%%)" % e_res, "kind": "good", "tooltip": "Escort Point-Defense Screen active — shares PD & CM fire with nearby consort ships%s." % (" (holding %d%% CM reserve)." % e_res if e_res > 0 else ".")})
 	if bool(sh.get("overthrust", false)):
-		chips.append({"text": "OVERTHRUST", "kind": "warn"})
+		chips.append({"text": "OVERTHRUST", "kind": "warn", "tooltip": "Impeller Overthrust active: higher acceleration & turn rate at risk of node stress."})
 	if int(sh.get("overthrust_streak", 0)) > 0 and not bool(g._is_hostile(sh)):
-		chips.append({"text": "NODES HOT (+%d%%)" % (int(sh["overthrust_streak"]) * 10), "kind": "warn"})
+		var hot_pct: int = int(sh["overthrust_streak"]) * 10
+		chips.append({"text": "NODES HOT (+%d%%)" % hot_pct, "kind": "warn", "tooltip": "Overheated impeller nodes: +%d%% cumulative burnout risk on continued overthrust." % hot_pct})
 	var dc_p: String = EngineeringOpsType.dc_priority(sh)
 	if dc_p != "balanced" and not bool(g._is_hostile(sh)):
-		chips.append({"text": EngineeringOpsType.dc_priority_chip(dc_p), "kind": "info"})
+		chips.append({"text": EngineeringOpsType.dc_priority_chip(dc_p), "kind": "info", "tooltip": "Damage Control priority focus: %s." % dc_p.capitalize()})
 	if not bool(g._is_hostile(sh)):
 		var dc_tm: String = EngineeringOpsType.dc_triage_mode(sh)
 		if dc_tm == "stabilize":
-			chips.append({"text": "DC: STABILIZE", "kind": "info"})
+			chips.append({"text": "DC: STABILIZE", "kind": "info", "tooltip": "Damage Control Stabilize triage: reduces secondary shock and keeps crippled systems online."})
 		elif dc_tm == "surge":
 			var sb_n: int = EngineeringOpsType.dc_triage_party_bonus(sh, str(g._grade(sh, "ENG")))
-			chips.append({"text": "DC: SURGE +%dP" % sb_n, "kind": "warn"})
+			chips.append({"text": "DC: SURGE +%dP" % sb_n, "kind": "warn", "tooltip": "Damage Control Surge: +%d temporary repair parties deployed at elevated fatigue cost." % sb_n})
 	var rig_cnt: int = (sh.get("jury_rigs", []) as Array).size()
 	if rig_cnt > 0 and not bool(g._is_hostile(sh)):
-		chips.append({"text": "RIGS %d" % rig_cnt, "kind": "warn"})
+		chips.append({"text": "RIGS %d" % rig_cnt, "kind": "warn", "tooltip": "%d active jury-rigged field repair%s — monitor for imminent stress failure." % [rig_cnt, "" if rig_cnt == 1 else "s"]})
 	if bool(g._sensors_fouled(sh)):
-		chips.append({"text": "FOULED %ds" % int(ceil(float(sh["sensors_fouled_until"]) - float(g.game_time))), "kind": "bad"})
+		var fl_s: int = int(ceil(float(sh["sensors_fouled_until"]) - float(g.game_time)))
+		chips.append({"text": "FOULED %ds" % fl_s, "kind": "bad", "tooltip": "Sensors jammed/fouled for %d s — target lock & detection range severely degraded." % fl_s})
 	var ewm: String = DefenseResolverType.ew_mode(sh)
 	if ewm == "jamming" and (not bool(g._is_hostile(sh)) or int(g._id_stage(sh)) >= 2):
-		chips.append({"text": "EW: JAMMING", "kind": "good" if not bool(g._is_hostile(sh)) else "warn"})
+		chips.append({"text": "EW: JAMMING", "kind": "good" if not bool(g._is_hostile(sh)) else "warn", "tooltip": "Active EW Jamming: +2 self ECM & +1 umbrella ECM to nearby friendly ships."})
 	elif ewm == "burn_through" and (not bool(g._is_hostile(sh)) or int(g._id_stage(sh)) >= 2):
-		chips.append({"text": "EW: BURN-THRU", "kind": "info"})
+		chips.append({"text": "EW: BURN-THRU", "kind": "info", "tooltip": "EW Burn-Through mode: +40% target track strength against stealth/jamming."})
 	if not bool(g._is_hostile(sh)):
 		var dec_m: String = DefenseResolverType.decoy_mode(sh)
 		if dec_m == "heavy":
-			chips.append({"text": "DECOY: HVY", "kind": "info"})
+			chips.append({"text": "DECOY: HVY", "kind": "info", "tooltip": "Heavy Decoy doctrine: deploys extra counter-seeker decoys against incoming salvos."})
 		elif dec_m == "hold":
-			chips.append({"text": "DECOY: HOLD", "kind": "warn"})
+			chips.append({"text": "DECOY: HOLD", "kind": "warn", "tooltip": "Hold Decoy doctrine: conserves decoy launchers until critical threats."})
 	if bool(g._is_tired(sh)) and not bool(g._is_hostile(sh)):
-		chips.append({"text": "TIRED", "kind": "warn"})
+		chips.append({"text": "TIRED", "kind": "warn", "tooltip": "Crew fatigue elevated — reaction time and fire-control accuracy slightly degraded."})
 	var aw_chip: String = str(sh.get("auto_wedge", "manual"))
 	if aw_chip != "manual" and not bool(g._is_hostile(sh)):
-		chips.append({"text": "AUTO-WEDGE %s" % aw_chip.substr(0, 3).to_upper(), "kind": "info"})
+		chips.append({"text": "AUTO-WEDGE %s" % aw_chip.substr(0, 3).to_upper(), "kind": "info", "tooltip": "Automatic impeller wedge rolling mode: %s." % aw_chip.capitalize()})
 	var so_chip: String = str(sh.get("standing_order", "none"))
 	if so_chip != "none" and not bool(g._is_hostile(sh)):
 		if so_chip == "screen":
 			var scr_ward: Dictionary = g._escort_partner(sh)
 			var ward_lbl: String = str(scr_ward.get("name", "FLAG")).to_upper() if not scr_ward.is_empty() else "FLAG"
-			chips.append({"text": "SCRN: %s" % ward_lbl, "kind": "good"})
+			chips.append({"text": "SCRN: %s" % ward_lbl, "kind": "good", "tooltip": "Standing Order: Screening %s with escort point-defense coverage." % ward_lbl})
 		else:
-			chips.append({"text": "ORDER: %s" % so_chip.to_upper(), "kind": "good"})
+			chips.append({"text": "ORDER: %s" % so_chip.to_upper(), "kind": "good", "tooltip": "Active standing order: %s." % so_chip.capitalize()})
 	if bool(sh.get("ai_withdraw", false)):
-		chips.append({"text": "WITHDRAWING", "kind": "warn"})
+		chips.append({"text": "WITHDRAWING", "kind": "warn", "tooltip": "Ship is disengaging toward the map boundary to exit battle."})
 	var form: Dictionary = g._formation_of(sh)
 	if not form.is_empty():
 		var lead: Dictionary = g._formation_guide(sh)
 		var is_guide: bool = not lead.is_empty() and str(lead["id"]) == str(sh["id"])
-		chips.append({"text": "%s%s" % [str(g._formation_name(str(form["type"]))).to_upper(), "  LEAD" if is_guide else ""], "kind": "info"})
+		var fm_name: String = str(g._formation_name(str(form["type"]))).to_upper()
+		chips.append({"text": "%s%s" % [fm_name, "  LEAD" if is_guide else ""], "kind": "info", "tooltip": "Formation: %s (%s). Coordinated station-keeping for mutual PD & fire control." % [fm_name, "Formation Guide" if is_guide else "Follower"]})
 	var bridge: Dictionary = g._bridge_state(sh)
 	if not bool(bridge["gone"]) and bool(bridge["impaired"]):
-		chips.append({"text": "BRIDGE %+d" % int(bridge["penalty"]), "kind": "warn"})
+		var b_pen: int = int(bridge["penalty"])
+		chips.append({"text": "BRIDGE %+d" % b_pen, "kind": "warn", "tooltip": "Bridge damaged: %+d modifier to command checks and fire-control coordination." % b_pen})
 	if DamageResolverType.uses_book_model(sh):
 		var si_track: Array = sh["data"].get("internals", {}).get("structural_integrity", [])
 		var si_left: int = maxi(0, si_track.size() - int(sh.get("si_hits", 0)))
@@ -339,10 +350,10 @@ func _ship_chips(sh: Dictionary) -> Array:
 			si_kind = "bad"
 		elif si_left * 3 <= si_track.size() * 2:
 			si_kind = "warn"
-		chips.append({"text": "SI %d/%d" % [si_left, si_track.size()], "kind": si_kind})
+		chips.append({"text": "SI %d/%d" % [si_left, si_track.size()], "kind": si_kind, "tooltip": "Structural Integrity (SI): %d / %d intact. Reaching 0 breaks the ship's spine." % [si_left, si_track.size()]})
 		var port: int = DamageResolverType.sidewall_value(sh, "port")
 		var stbd: int = DamageResolverType.sidewall_value(sh, "starboard")
-		chips.append({"text": "SW P%+d  S%+d" % [port, stbd], "kind": "warn" if mini(port, stbd) < 0 else "info"})
+		chips.append({"text": "SW P%+d  S%+d" % [port, stbd], "kind": "warn" if mini(port, stbd) < 0 else "info", "tooltip": "Sidewall Strength (SW): Port %+d · Starboard %+d hit-roll modifier against incoming beams & missiles." % [port, stbd]})
 	return chips
 
 

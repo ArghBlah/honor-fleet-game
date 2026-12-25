@@ -105,6 +105,8 @@ func _run_audit() -> void:
 
 	# 4. Tactical Battle: The Basilisk Station Sweep (orbital planet backdrop + Auto-Roll HUD)
 	if _want_shot("tactical_basilisk"):
+		if mm != null and mm is CanvasItem:
+			(mm as CanvasItem).visible = false
 		var all_sc: Array = ScenarioDataType.load_all_scenarios()
 		var basilisk_sc: Dictionary = {}
 		for sc_raw in all_sc:
@@ -117,15 +119,20 @@ func _run_audit() -> void:
 			await _wait_frames(8)
 			screens.append(await _capture_screen("04_tactical_basilisk", playtest, true))
 
-	# 5-7. 4X Strategic Campaign Captures (Galaxy Map + Manticore Orrery Overview & Fleet Selected)
-	var need_strat: bool = _want_shot("strategic_4x") or _want_shot("orrery_overview") or _want_shot("orrery_fleet_selected")
+	# 5-7. 4X Strategic Campaign Captures (Galaxy Map + Hover Callout + Manticore Orrery Overview & Fleet Selected)
+	var need_strat: bool = _want_shot("strategic_4x") or _want_shot("strategic_4x_hover") or _want_shot("orrery_overview") or _want_shot("orrery_fleet_selected")
 	if need_strat and sbridge != null and sbridge.has_method("_on_menu_new_strategic_campaign"):
 		sbridge.call("_on_menu_new_strategic_campaign", "manticore", {})
 		await _wait_frames(10)
+		var sui: Variant = playtest.get("strategic_ui")
 		if _want_shot("strategic_4x"):
 			screens.append(await _capture_screen("05_strategic_4x", playtest, false))
-
-		var sui: Variant = playtest.get("strategic_ui")
+		if sui != null and _want_shot("strategic_4x_hover"):
+			sui.set("hover_sys_id", "manticore")
+			sui.call("queue_redraw")
+			await _wait_frames(4)
+			screens.append(await _capture_screen("05b_strategic_4x_hover", playtest, false))
+			sui.set("hover_sys_id", "")
 		if sui != null and _want_shot("orrery_overview"):
 			# Build 323 regression check: run 3 full zoom-dive enter/exit cycles before capturing
 			for _cyc in range(3):

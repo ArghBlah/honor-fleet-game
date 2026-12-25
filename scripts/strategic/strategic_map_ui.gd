@@ -5892,8 +5892,8 @@ func _draw() -> void:
 				var fill_a: float = (0.048 if towner == "neutral" else 0.088) * dive_fade
 				draw_colored_polygon(poly_s, Color(wcol.r, wcol.g, wcol.b, fill_a))
 			var bsegs: Array = tc.get("border_segs", []) as Array
-			var bd_a: float = (0.16 if towner == "neutral" else 0.30) * dive_fade
-			var bd_w: float = 1.0 if towner == "neutral" else 1.35
+			var bd_a: float = (0.22 if towner == "neutral" else 0.42) * dive_fade
+			var bd_w: float = 1.15 if towner == "neutral" else 1.65
 			var bd_col := Color(wcol.r, wcol.g, wcol.b, bd_a)
 			for seg_raw in bsegs:
 				var seg_a: Array = seg_raw as Array
@@ -6069,7 +6069,7 @@ func _draw() -> void:
 	if not pulse_pts.is_empty():
 		draw_multiline_colors(pulse_pts, pulse_cols, 2.0)
 	# Build 322: Animated glowing convoy pips gliding smoothly along active Trade Lanes & Wormhole conduits
-	var convoy_flow_t: float = anim_t * 0.068 + ui_anim_t * 0.018
+	var convoy_flow_t: float = anim_t * 0.078
 	var cp_lane_idx: int = 0
 	for lane_p in state.hyper_lanes:
 		var la_p: String = str(lane_p["a"])
@@ -6259,8 +6259,8 @@ func _draw() -> void:
 			var d_poly := PackedVector2Array([sp + Vector2(0, -dr), sp + Vector2(dr, 0), sp + Vector2(0, dr), sp + Vector2(-dr, 0), sp + Vector2(0, -dr)])
 			draw_polyline(d_poly, Color(0.55, 1.0, 0.72, 0.95 * node_fade), 1.6)
 		if bool(s["wormhole_hub"]):
-			# Build 322: Luminous concentric gravitic lensing rings on Wormhole Junction hubs
-			var l_rot: float = ui_anim_t * 0.55
+			# Build 322/324: Luminous concentric gravitic lensing rings (paused-frozen via anim_t)
+			var l_rot: float = anim_t * 0.55
 			draw_circle(sp, base_r + 22.0, Color(0.32, 0.90, 1.0, 0.08 * node_fade))
 			draw_circle(sp, base_r + 14.0, Color(0.98, 0.86, 0.40, 0.10 * node_fade))
 			draw_arc(sp, base_r + 9.0, 0.0, TAU, 28, Color(0.46, 0.96, 1.0, 0.88 * node_fade), 1.6, true)
@@ -6295,7 +6295,7 @@ func _draw() -> void:
 			if not qinfo.is_empty():
 				var q_rdy := bool(qinfo.get("can_afford", false))
 				var q_hov := (_hover_quest_charm_sid == str(sid)) or (hover_sys_id == str(sid)) or (selected_sys_id == str(sid))
-				var q_pulse := 0.72 + 0.28 * sin(ui_anim_t * 3.8)
+				var q_pulse := 0.78 + 0.22 * sin(anim_t * 3.8)
 				var q_bg := Color(0.06, 0.22, 0.16, (0.94 if q_hov else 0.88) * node_fade) if q_rdy else Color(0.18, 0.14, 0.06, (0.92 if q_hov else 0.84) * node_fade)
 				var q_bd := Color(0.38, 1.0, 0.72, (1.0 if q_hov else q_pulse) * node_fade) if q_rdy else Color(0.95, 0.72, 0.30, (0.95 if q_hov else 0.78) * node_fade)
 				var q_fg := Color(0.75, 1.0, 0.86, node_fade) if q_rdy else Color(1.0, 0.86, 0.55, node_fade)
@@ -6402,7 +6402,8 @@ func _draw() -> void:
 			var tw_s: float = font.get_string_size(sub_tag, HORIZONTAL_ALIGNMENT_LEFT, -1, sub_sz).x if (sub_tag != "" and map_zoom >= 0.65) else 0.0
 			var box_w: float = maxf(tw_u, tw_s) + 4.0
 			var box_h: float = float(lbl_sz) + (float(sub_sz) + 4.0 if tw_s > 0.0 else 3.0)
-			var prio: int = 10 if (str(sid) == selected_sys_id or str(sid) == hover_sys_id) else (8 if bool(s.get("wormhole_hub", false)) else (6 if bool(s.get("shipyard", false)) else (4 if owner_id != "" else 2)))
+			# Build 324: Hover/selection-independent priority so neighboring star labels never jump on hover
+			var prio: int = 8 if bool(s.get("wormhole_hub", false)) else (6 if bool(s.get("shipyard", false)) else (4 if owner_id != "" else 2))
 			declutter_items.append({
 				"id": str(sid),
 				"anchor": sp,
@@ -6613,7 +6614,7 @@ func _draw() -> void:
 			var pc: Dictionary = pending_comms_by_fleet[str(fid)]
 			var is_rad: bool = (str(pc.get("kind", "radio")) == "radio")
 			var pc_col: Color = Color(0.32, 0.94, 1.0, 0.95) if is_rad else Color(0.98, 0.86, 0.42, 0.95)
-			var pc_pulse: float = 0.5 + 0.5 * sin(ui_anim_t * 6.5)
+			var pc_pulse: float = 0.5 + 0.5 * sin(anim_t * 6.5)
 			draw_arc(fp, 14.0 + pc_pulse * 4.5, 0.0, TAU, 24, Color(pc_col.r, pc_col.g, pc_col.b, 0.35 + 0.55 * (1.0 - pc_pulse)), 1.6)
 			var inb_fmt: String = "⇣ ORDERS INBOUND (%.1fd)" if is_rad else "⇣ COURIER INBOUND (%.1fd)"
 			var inb_lbl: String = inb_fmt % maxf(0.1, float(pc.get("days", 0.1)))
@@ -6648,7 +6649,7 @@ func _draw() -> void:
 				var cb_sz: int = GameSettingsType.scaled_px(8)
 				var cb_w: float = font_bold.get_string_size(cb_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, cb_sz).x + 8.0
 				var cb_r := Rect2(fp.x + 10.0, fp.y + 9.0, cb_w, 12.5)
-				var cb_alpha: float = (0.72 + 0.28 * sin(ui_anim_t * 5.2)) if str(fcs_m.get("severity", "")) == "crit" else 0.94
+				var cb_alpha: float = (0.78 + 0.22 * sin(anim_t * 5.2)) if str(fcs_m.get("severity", "")) == "crit" else 0.94
 				draw_rect(cb_r, Color(0.08, 0.03, 0.03, 0.92), true)
 				draw_rect(cb_r, Color(cb_col.r, cb_col.g, cb_col.b, cb_alpha), false, 1.1)
 				draw_string(font_bold, Vector2(cb_r.position.x, cb_r.position.y + 9.5), cb_txt, HORIZONTAL_ALIGNMENT_CENTER, cb_w, cb_sz, Color(cb_col.r, cb_col.g, cb_col.b, cb_alpha))
@@ -6721,7 +6722,7 @@ func _draw() -> void:
 		draw_colored_polygon(dart_pts, cr_col)
 		draw_string(font, cr_sp + Vector2(8.0, 3.0), "COURIER", HORIZONTAL_ALIGNMENT_LEFT, -1, GameSettingsType.scaled_px(9), cr_col)
 	# Build 216: Hop-by-hop Radio Relay Signals moving along star-system sensor relays
-	var sig_pulse: float = 0.5 + 0.5 * sin(ui_anim_t * 8.0)
+	var sig_pulse: float = 0.5 + 0.5 * sin(anim_t * 8.0)
 	for ro_v in p_rad_list:
 		if typeof(ro_v) != TYPE_DICTIONARY:
 			continue
@@ -6809,6 +6810,37 @@ func _draw() -> void:
 		draw_rect(m_pill, mcol, false, 1.1)
 		draw_string(font_bold, Vector2(m_pill.position.x, m_pill.position.y + 12.0), m_txt, HORIZONTAL_ALIGNMENT_CENTER, m_w, m_sz, mcol)
 
+func _format_callout_sys_title(raw_name: String) -> String:
+	var up: String = raw_name.strip_edges().to_upper()
+	for sfx in [" SYSTEM", " BELT", " TERMINUS", " STATION", " REACH", " DRIFT", " FRINGE", " GATE", " NINE"]:
+		if up.ends_with(sfx):
+			return up
+	return up + " SYSTEM"
+
+
+func _callout_yard_name(sys_id: String, s: Dictionary) -> String:
+	var explicit_y: String = str(s.get("shipyard_name", ""))
+	if explicit_y != "":
+		return explicit_y.to_upper()
+	match sys_id:
+		"manticore":
+			return "HMSS HEPHAESTUS"
+		"haven":
+			return "NOUVEAU PARIS YARDS"
+		"bolthole":
+			return "BOLTHOLE YARDS"
+		"new_berlin":
+			return "POTSDAM ORBITAL YARDS"
+		"silesia":
+			return "SIDMORE DOCKS"
+		"grayson":
+			return "BLACKBIRD YARD"
+		"trevors_star":
+			return "SAN MARTIN DOCKS"
+		_:
+			return "ORBITAL SHIPYARD"
+
+
 func _draw_telemetry_leader_bracket(sys_id: String, font: Font, font_bold: Font) -> void:
 	if state == null or not state.systems.has(sys_id):
 		return
@@ -6816,64 +6848,100 @@ func _draw_telemetry_leader_bracket(sys_id: String, font: Font, font_bold: Font)
 	var sp: Vector2 = _world_to_screen(Vector2(s["pos"]))
 	var owner_id: String = str(s.get("owner", ""))
 	var is_sel_br: bool = (sys_id == selected_sys_id and hover_sys_id != sys_id)
-	var accent: Color = Color(0.455, 0.898, 0.835, 0.92) if is_sel_br else Color(0.961, 0.643, 0.165, 0.94)
+	var accent: Color = Color(0.455, 0.898, 0.835, 0.92)
+	var top_bar: Color = accent if is_sel_br else Color(0.56, 0.96, 0.90, 0.96)
+	var line1: String = _format_callout_sys_title(str(s.get("name", sys_id)))
 	var ow_short: String = "UNCLAIMED" if owner_id == "" else str((StrategicStateType.FACTION_DEFS.get(owner_id, {}) as Dictionary).get("short", owner_id.to_upper()))
-	var line1: String = "%s // %s" % [str(s.get("name", sys_id)).to_upper(), ow_short]
-	var badges := PackedStringArray()
-	if bool(s.get("shipyard", false)):
-		badges.append("YARD")
+	var is_capital: bool = (sys_id == "manticore" or sys_id == "haven" or sys_id == "new_berlin" or sys_id == "silesia" or bool(s.get("capital", false)))
+	var has_yard: bool = bool(s.get("shipyard", false))
+	var line2: String = ""
+	if owner_id == "neutral":
+		var polity_lbl: String = str(s.get("name", sys_id)).to_upper()
+		if MinorPolitiesType.is_minor_polity(sys_id):
+			var mp_c: Dictionary = MinorPolitiesType.get_polity(state, sys_id)
+			polity_lbl = str(mp_c.get("name", polity_lbl)).to_upper()
+		line2 = "INDEPENDENT · %s" % polity_lbl
+	elif owner_id == "":
+		line2 = "UNCLAIMED FRONTIER · ECON %d" % int(s.get("econ", 0))
+	elif is_capital and has_yard:
+		line2 = "%s CAPITAL · %s" % [ow_short, _callout_yard_name(sys_id, s)]
+	elif is_capital:
+		line2 = "%s CAPITAL · ECON %d" % [ow_short, int(s.get("econ", 0))]
+	elif has_yard:
+		line2 = "%s SHIPYARD · %s" % [ow_short, _callout_yard_name(sys_id, s)]
+	else:
+		line2 = "%s SYSTEM · ECON %d · MSL %d" % [ow_short, int(s.get("econ", 0)), int(s.get("msl_prod", 0))]
+	var caps := PackedStringArray()
 	if bool(s.get("wormhole_hub", false)):
-		badges.append("WH HUB")
-	var sn_t: int = int(s.get("sensor_net_tier", 0))
-	if sn_t > 0:
-		badges.append("SENS T%d" % sn_t)
-	var ft_t: int = int(state.get_system_fort_tier(s))
-	if ft_t > 0:
-		badges.append("FORT T%d" % ft_t)
+		caps.append("WORMHOLE HUB")
 	var flt_cnt_br: int = 0
 	for flt_v in state.fleets_in_system(sys_id):
 		var fd_v: Dictionary = flt_v as Dictionary
 		if FogOfWarType.is_fleet_visible_galaxy(state, state.player_faction, fd_v):
 			flt_cnt_br += 1
 	if flt_cnt_br > 0:
-		badges.append("%d FLT" % flt_cnt_br)
-	var line2: String = "ECON %d · MSL %d · SPR %d" % [int(s.get("econ", 0)), int(s.get("msl_prod", 0)), int(s.get("spares_prod", 0))]
-	if not badges.is_empty():
-		line2 += "  |  " + " · ".join(badges)
-	var w1: float = font_bold.get_string_size(line1, HORIZONTAL_ALIGNMENT_LEFT, -1, 10).x
-	var w2: float = font.get_string_size(line2, HORIZONTAL_ALIGNMENT_LEFT, -1, 9).x
-	var box_w: float = maxf(184.0, maxf(w1, w2) + 16.0)
-	var box_h: float = 36.0
-	var flip_left: bool = (sp.x + 28.0 + box_w > size.x - 16.0)
-	var flip_up: bool = (sp.y - 34.0 - box_h < 76.0)
-	var elbow_x: float = sp.x + (-22.0 if flip_left else 22.0)
-	var elbow_y: float = sp.y + (22.0 if flip_up else -22.0)
-	var box_x: float = (elbow_x - box_w - 6.0) if flip_left else (elbow_x + 6.0)
-	var box_y: float = elbow_y if flip_up else (elbow_y - box_h * 0.5)
-	box_x = clampf(box_x, 12.0, maxf(12.0, size.x - box_w - 12.0))
-	box_y = clampf(box_y, 76.0, maxf(76.0, size.y - box_h - 32.0))
+		caps.append("%d FLEET%s" % [flt_cnt_br, "" if flt_cnt_br == 1 else "S"])
+	var sn_t: int = int(s.get("sensor_net_tier", 0))
+	if sn_t > 0:
+		caps.append("T%d SENSOR NET" % sn_t)
+	var ft_t: int = int(state.get_system_fort_tier(s))
+	if ft_t > 0:
+		caps.append("FORT T%d" % ft_t)
+	if str(s.get("blockaded_by", "")) != "":
+		caps.append("BLOCKADED")
+	if not (s.get("siege", {}) as Dictionary).is_empty():
+		caps.append("UNDER SIEGE")
+	if caps.size() < 2:
+		caps.append("ECON %d · MSL %d · SPR %d" % [int(s.get("econ", 0)), int(s.get("msl_prod", 0)), int(s.get("spares_prod", 0))])
+	var line3: String = " · ".join(caps)
+	var sz1: int = GameSettingsType.scaled_px(14)
+	var sz2: int = GameSettingsType.scaled_px(11)
+	var sz3: int = GameSettingsType.scaled_px(11)
+	var w1: float = font_bold.get_string_size(line1, HORIZONTAL_ALIGNMENT_LEFT, -1, sz1).x
+	var w2: float = font.get_string_size(line2, HORIZONTAL_ALIGNMENT_LEFT, -1, sz2).x
+	var w3: float = font.get_string_size(line3, HORIZONTAL_ALIGNMENT_LEFT, -1, sz3).x
+	var pad_x: float = 13.0
+	var box_w: float = maxf(290.0, maxf(w1, maxf(w2, w3)) + pad_x * 2.0)
+	var box_h: float = 76.0
+	var lead_gap: float = 20.0
+	var elbow_off: float = 28.0
+	var flip_left: bool = (sp.x + elbow_off + lead_gap + box_w > size.x - 16.0)
+	var prefer_left: bool = (sp.x - elbow_off - lead_gap - box_w >= 16.0) and (sp.x > size.x * 0.20 and sp.x < size.x * 0.56)
+	if prefer_left:
+		flip_left = true
+	var flip_up: bool = (sp.y - 84.0 - box_h < 92.0)
+	var elbow_x: float = sp.x + (-elbow_off if flip_left else elbow_off)
+	var box_x: float = (elbow_x - box_w - lead_gap) if flip_left else (elbow_x + lead_gap)
+	var box_y: float = (sp.y + 34.0) if flip_up else (sp.y - box_h * 0.5 - 12.0)
+	box_x = clampf(box_x, 16.0, maxf(16.0, size.x - box_w - 16.0))
+	box_y = clampf(box_y, 92.0, maxf(92.0, size.y - box_h - 32.0))
 	var b_rect := Rect2(box_x, box_y, box_w, box_h)
 	# Crisp corner lock ticks around the star
-	var br_r: float = 14.0
-	draw_line(sp + Vector2(-br_r, -br_r), sp + Vector2(-br_r + 5.0, -br_r), accent, 1.3, true)
-	draw_line(sp + Vector2(-br_r, -br_r), sp + Vector2(-br_r, -br_r + 5.0), accent, 1.3, true)
-	draw_line(sp + Vector2(br_r, -br_r), sp + Vector2(br_r - 5.0, -br_r), accent, 1.3, true)
-	draw_line(sp + Vector2(br_r, -br_r), sp + Vector2(br_r, -br_r + 5.0), accent, 1.3, true)
-	draw_line(sp + Vector2(-br_r, br_r), sp + Vector2(-br_r + 5.0, br_r), accent, 1.3, true)
-	draw_line(sp + Vector2(-br_r, br_r), sp + Vector2(-br_r, br_r - 5.0), accent, 1.3, true)
-	draw_line(sp + Vector2(br_r, br_r), sp + Vector2(br_r - 5.0, br_r), accent, 1.3, true)
-	draw_line(sp + Vector2(br_r, br_r), sp + Vector2(br_r, br_r - 5.0), accent, 1.3, true)
-	# Thin angled leader line + shelf
-	var anchor_start := sp + Vector2(-br_r * 0.7 if flip_left else br_r * 0.7, br_r * 0.7 if flip_up else -br_r * 0.7)
-	var shelf_end := Vector2(b_rect.end.x if flip_left else b_rect.position.x, b_rect.position.y)
-	draw_line(anchor_start, Vector2(elbow_x, shelf_end.y), Color(accent.r, accent.g, accent.b, 0.78), 1.0, true)
-	draw_line(Vector2(elbow_x, shelf_end.y), shelf_end, Color(accent.r, accent.g, accent.b, 0.78), 1.0, true)
-	# Sleek translucent telemetry box
-	draw_rect(b_rect, Color(0.043, 0.086, 0.110, 0.91), true)
-	draw_rect(b_rect, Color(accent.r, accent.g, accent.b, 0.36), false, 1.0)
-	draw_line(b_rect.position, Vector2(b_rect.end.x, b_rect.position.y), accent, 1.5)
-	draw_string(font_bold, Vector2(b_rect.position.x + 8.0, b_rect.position.y + 14.0), line1, HORIZONTAL_ALIGNMENT_LEFT, box_w - 14.0, 10, Color(0.92, 0.97, 0.97, 0.98))
-	draw_string(font, Vector2(b_rect.position.x + 8.0, b_rect.position.y + 28.0), line2, HORIZONTAL_ALIGNMENT_LEFT, box_w - 14.0, 9, Color(0.62, 0.78, 0.80, 0.94))
+	var br_r: float = 16.0
+	draw_line(sp + Vector2(-br_r, -br_r), sp + Vector2(-br_r + 5.5, -br_r), accent, 1.35, true)
+	draw_line(sp + Vector2(-br_r, -br_r), sp + Vector2(-br_r, -br_r + 5.5), accent, 1.35, true)
+	draw_line(sp + Vector2(br_r, -br_r), sp + Vector2(br_r - 5.5, -br_r), accent, 1.35, true)
+	draw_line(sp + Vector2(br_r, -br_r), sp + Vector2(br_r, -br_r + 5.5), accent, 1.35, true)
+	draw_line(sp + Vector2(-br_r, br_r), sp + Vector2(-br_r + 5.5, br_r), accent, 1.35, true)
+	draw_line(sp + Vector2(-br_r, br_r), sp + Vector2(-br_r, br_r - 5.5), accent, 1.35, true)
+	draw_line(sp + Vector2(br_r, br_r), sp + Vector2(br_r - 5.5, br_r), accent, 1.35, true)
+	draw_line(sp + Vector2(br_r, br_r), sp + Vector2(br_r, br_r - 5.5), accent, 1.35, true)
+	# Thin angled leader line from star ring to box side midpoint (Mockup 3 style)
+	var attach_pt := Vector2(b_rect.end.x if flip_left else b_rect.position.x, b_rect.position.y + box_h * 0.42)
+	var knee_x: float = (b_rect.end.x + 22.0) if flip_left else (b_rect.position.x - 22.0)
+	var knee_pt := Vector2(knee_x, attach_pt.y)
+	var anchor_start := sp + (knee_pt - sp).normalized() * br_r
+	var l_col := Color(accent.r, accent.g, accent.b, 0.80)
+	draw_line(anchor_start, knee_pt, l_col, 1.2, true)
+	draw_line(knee_pt, attach_pt, l_col, 1.2, true)
+	draw_circle(anchor_start, 2.2, accent)
+	# Large, crisp Mockup 3 translucent 3-line callout box
+	draw_rect(b_rect, Color(0.039, 0.082, 0.110, 0.93), true)
+	draw_rect(b_rect, Color(accent.r, accent.g, accent.b, 0.72), false, 1.3)
+	draw_line(b_rect.position, Vector2(b_rect.end.x, b_rect.position.y), top_bar, 2.0)
+	draw_string(font_bold, Vector2(b_rect.position.x + pad_x, b_rect.position.y + 24.0), line1, HORIZONTAL_ALIGNMENT_LEFT, box_w - pad_x * 2.0, sz1, Color(0.93, 0.97, 0.98, 0.99))
+	draw_string(font, Vector2(b_rect.position.x + pad_x, b_rect.position.y + 45.0), line2, HORIZONTAL_ALIGNMENT_LEFT, box_w - pad_x * 2.0, sz2, Color(0.72, 0.86, 0.88, 0.95))
+	draw_string(font, Vector2(b_rect.position.x + pad_x, b_rect.position.y + 64.0), line3, HORIZONTAL_ALIGNMENT_LEFT, box_w - pad_x * 2.0, sz3, Color(0.52, 0.78, 0.81, 0.94))
 
 
 func _find_hostile_courier_in_sys(sys_id: String) -> String:

@@ -214,8 +214,7 @@ func draw_map() -> void:
 
 	for p_item in (g.pings as Array):
 		_draw_ping(p_item as Dictionary, mid_world, mid_screen, px, font)
-	for pr_item in (g.probes as Array):
-		g._draw_probe(pr_item as Dictionary, mid_world, mid_screen, px, font)
+	_draw_probes_clustered(mid_world, mid_screen, px, font)
 	_draw_relay_telemetry(mid_world, mid_screen, px, view, font)
 	g._draw_probe_killers(mid_world, mid_screen, px)
 	g.withdraw_ops._draw_edge(mid_world, mid_screen, px, font)
@@ -920,9 +919,9 @@ func _paint_ship_labels(canvas: CanvasItem, frame_lbls: Array, placed_lbls: Dict
 			var box_rect := Rect2(lpos.x - 5.0, lpos.y - box_h + 4.0, box_w, box_h)
 			var is_host_l: bool = bool(litem.get("is_hostile", false))
 			var is_sel_l: bool = bool(litem.get("selected", false))
-			var pill_bg: Color = Color(0.11, 0.04, 0.05, 0.86) if is_host_l else Color(0.03, 0.07, 0.09, 0.86)
-			var pill_bdr: Color = Color(0.94, 0.34, 0.30, 0.90) if is_host_l else (Color(0.56, 0.96, 0.94, 0.95) if is_sel_l else Color(lcol.r, lcol.g, lcol.b, 0.65))
-			var txt_col: Color = Color(1.0, 0.64, 0.58, 0.98) if is_host_l else (Color(0.94, 0.99, 0.98, 1.0) if is_sel_l else Color(0.84, 0.94, 0.94, 0.94))
+			var pill_bg: Color = Color(0.11, 0.03, 0.04, 0.88) if is_host_l else Color(0.035, 0.086, 0.110, 0.88)
+			var pill_bdr: Color = Color(0.94, 0.29, 0.26, 0.90) if is_host_l else (Color(0.56, 0.96, 0.94, 0.96) if is_sel_l else Color(0.43, 0.89, 0.84, 0.72))
+			var txt_col: Color = Color(1.0, 0.62, 0.57, 0.98) if is_host_l else (Color(0.95, 0.99, 0.99, 1.0) if is_sel_l else Color(0.88, 0.96, 0.96, 0.95))
 			var anc: Vector2 = Vector2(litem.get("anchor", lpos))
 			var anc_r: float = float(litem.get("ring", 14.0))
 			var box_mid_l := Vector2(box_rect.position.x, box_rect.position.y + box_rect.size.y * 0.5)
@@ -937,7 +936,7 @@ func _paint_ship_labels(canvas: CanvasItem, frame_lbls: Array, placed_lbls: Dict
 			canvas.draw_rect(box_rect, pill_bg)
 			canvas.draw_rect(box_rect, pill_bdr, false, 1.15 if is_sel_l else 1.0)
 			canvas.draw_string(font, Vector2(box_rect.position.x + 5.0, lpos.y), ltxt, HORIZONTAL_ALIGNMENT_LEFT, -1, lfsize, txt_col)
-			if is_sel_l and not is_host_l and px >= 5.5:
+			if is_sel_l and not is_host_l and px >= 8.5:
 				var hp_pct: int = int(litem.get("hull_pct", 100))
 				var sw_pos := Vector2(anc.x + anc_r + 10.0, anc.y + anc_r * 0.72 + 12.0)
 				var sw_rect := Rect2(sw_pos.x, sw_pos.y - 12.0, 92.0, 20.0)
@@ -953,6 +952,116 @@ func _paint_ship_labels(canvas: CanvasItem, frame_lbls: Array, placed_lbls: Dict
 				canvas.draw_rect(Rect2(sw_rect.position.x + 5.0, sw_rect.position.y + 14.0, 82.0 * clampf(float(hp_pct) / 100.0, 0.0, 1.0), 3.0), hp_col)
 		else:
 			canvas.draw_string(font, lpos, ltxt, HORIZONTAL_ALIGNMENT_LEFT, -1, lfsize, lcol)
+
+
+func _draw_probes_clustered(mid_world: Vector2, mid_screen: Vector2, px: float, font: Font) -> void:
+	var probes_arr: Array = g.probes as Array
+	if probes_arr.is_empty():
+		return
+	var collapse_active: bool = (px < 10.5)
+	var cluster_candidates: Array = []
+	var solo_probes: Array = []
+	var hover_pt: Vector2 = Vector2(g.map_hover)
+	var cur_t: float = float(g.game_time)
+	for pr_raw in probes_arr:
+		var pr: Dictionary = pr_raw as Dictionary
+		var is_friendly: bool = (str(pr.get("side", "")) == "friendly")
+		var is_sat: bool = (str(pr.get("kind", "probe")) == "sat")
+		var is_alert: bool = bool(pr.get("fouled", false)) or float(pr.get("spoofed_until", -1.0)) > cur_t or str(pr.get("hacked_by", "")) != "" or bool(pr.get("pulse_queued", false))
+		var pw: Vector2 = Vector2(pr.get("pos", Vector2.ZERO))
+		if not pw.is_finite() or not is_finite(px) or px <= 0.0:
+			continue
+		var sp: Vector2 = mid_screen + (pw - mid_world) * px
+		if collapse_active and is_friendly and is_sat and not is_alert:
+			cluster_candidates.append({"pr": pr, "sp": sp})
+		else:
+			solo_probes.append(pr)
+	# Cluster friendly orbital buoys within 120px screen radius (Mockup 1 "5 BUOYS" pill)
+	var used: PackedInt32Array = PackedInt32Array()
+	used.resize(cluster_candidates.size())
+	var hovered_tip: Array = []
+	var p_clip := Rect2(-float(g.VIEW_MARGIN), -float(g.VIEW_MARGIN), float(g.size.x) + 2.0 * float(g.VIEW_MARGIN), float(g.size.y) + 2.0 * float(g.VIEW_MARGIN))
+	for i in range(cluster_candidates.size()):
+		if used[i] != 0:
+			continue
+		var grp: Array = [cluster_candidates[i]]
+		used[i] = 1
+		var sum_sp: Vector2 = (cluster_candidates[i] as Dictionary)["sp"] as Vector2
+		for j in range(i + 1, cluster_candidates.size()):
+			if used[j] != 0:
+				continue
+			var sp_j: Vector2 = (cluster_candidates[j] as Dictionary)["sp"] as Vector2
+			var cent_now: Vector2 = sum_sp / float(grp.size())
+			if cent_now.distance_to(sp_j) <= 135.0:
+				used[j] = 1
+				grp.append(cluster_candidates[j])
+				sum_sp += sp_j
+		if grp.size() < 2:
+			solo_probes.append((grp[0] as Dictionary)["pr"])
+			continue
+		var centroid: Vector2 = sum_sp / float(grp.size())
+		var buoy_col := Color(0.56, 0.86, 0.90, 0.82)
+		# Draw subtle combined sensor perimeter ring (keep quiet & clean)
+		var max_sr_px: float = 0.0
+		for mem_raw in grp:
+			var m_pr: Dictionary = (mem_raw as Dictionary)["pr"] as Dictionary
+			var sr_v: float = float(m_pr.get("sensor_range", float(g.PROBE_SENSOR_RANGE))) * px
+			if sr_v > max_sr_px:
+				max_sr_px = sr_v
+		if max_sr_px >= 16.0 and VectorVfxType.circle_perimeter_intersects_rect(centroid, max_sr_px, p_clip):
+			g.draw_arc(centroid, max_sr_px, 0.0, TAU, 64, Color(0.42, 0.88, 0.94, 0.08), 1.0, true)
+		var badge_txt: String = "%d BUOYS" % grp.size()
+		var tw: float = font.get_string_size(badge_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 10).x
+		var pill_r := Rect2(centroid.x + 9.0, centroid.y - 8.0, tw + 12.0, 16.0)
+		var is_hov: bool = pill_r.grow(6.0).has_point(hover_pt) or centroid.distance_to(hover_pt) <= 22.0
+		if is_hov:
+			# Show faint dots at member buoys' true positions on hover
+			for mem_raw in grp:
+				var mp: Vector2 = (mem_raw as Dictionary)["sp"] as Vector2
+				g.draw_line(centroid, mp, Color(0.45, 0.90, 0.96, 0.34), 1.0, true)
+				g.draw_circle(mp, 3.0, Color(0.45, 0.94, 1.0, 0.82))
+		# Clean tactical buoy/antenna icon
+		g.draw_circle(centroid, 4.2, Color(0.05, 0.14, 0.18, 0.92))
+		g.draw_arc(centroid, 4.2, 0.0, TAU, 16, Color(0.72, 0.94, 0.96, 0.96 if is_hov else 0.78), 1.3, true)
+		g.draw_line(centroid + Vector2(0.0, -4.2), centroid + Vector2(0.0, -9.0), buoy_col, 1.2, true)
+		g.draw_circle(centroid + Vector2(0.0, -9.5), 1.6, Color(0.72, 0.98, 1.0, 0.95))
+		# Compact muted pill badge
+		g.draw_rect(pill_r, Color(0.035, 0.082, 0.106, 0.90 if is_hov else 0.78), true)
+		g.draw_rect(pill_r, Color(0.48, 0.88, 0.92, 0.88 if is_hov else 0.38), false, 1.0)
+		g.draw_string(font, Vector2(pill_r.position.x + 6.0, pill_r.end.y - 4.0), badge_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.88, 0.96, 0.96, 0.98 if is_hov else 0.86))
+		if is_hov:
+			hovered_tip.append({"pos": pill_r.position + Vector2(0.0, pill_r.size.y + 6.0), "grp": grp})
+	for spr_raw in solo_probes:
+		g._draw_probe(spr_raw as Dictionary, mid_world, mid_screen, px, font)
+	# Render hover tooltip listing every buoy in the hovered cluster
+	for ht_raw in hovered_tip:
+		var ht: Dictionary = ht_raw as Dictionary
+		var grp_t: Array = ht["grp"] as Array
+		var lines: Array[String] = ["ORBITAL SENSOR CLUSTER (%d BUOYS)" % grp_t.size()]
+		for m_raw in grp_t:
+			var m_d: Dictionary = (m_raw as Dictionary)["pr"] as Dictionary
+			var b_id: String = str(m_d.get("id", "S?"))
+			var b_sr: int = roundi(float(m_d.get("sensor_range", float(g.PROBE_SENSOR_RANGE))))
+			var b_stat: String = "Inherited" if bool(m_d.get("inherited", false)) else ("Pulsed" if bool(m_d.get("pulse_used", false)) else "Ready")
+			if cur_t < float(m_d.get("next_pulse_t", -1.0)):
+				b_stat = "Recharging %ds" % int(ceil(float(m_d["next_pulse_t"]) - cur_t))
+			lines.append("%s · Sensor %d hx · %s" % [b_id, b_sr, b_stat])
+		var max_w: float = 0.0
+		for ln in lines:
+			var lw: float = font.get_string_size(ln, HORIZONTAL_ALIGNMENT_LEFT, -1, 10).x
+			if lw > max_w:
+				max_w = lw
+		var tp: Vector2 = ht["pos"] as Vector2
+		var t_rect := Rect2(tp.x, tp.y, max_w + 18.0, float(lines.size()) * 14.5 + 12.0)
+		if t_rect.end.x > float(g.size.x) - 12.0:
+			t_rect.position.x = float(g.size.x) - t_rect.size.x - 12.0
+		if t_rect.end.y > float(g.size.y) - 12.0:
+			t_rect.position.y = tp.y - t_rect.size.y - 26.0
+		g.draw_rect(t_rect, Color(0.035, 0.078, 0.106, 0.95), true)
+		g.draw_rect(t_rect, Color(0.46, 0.90, 0.86, 0.78), false, 1.1)
+		for li in range(lines.size()):
+			var lcol_t := Color(0.88, 0.98, 0.98, 0.98) if li == 0 else Color(0.68, 0.84, 0.88, 0.94)
+			g.draw_string(font, Vector2(t_rect.position.x + 9.0, t_rect.position.y + 16.0 + float(li) * 14.5), lines[li], HORIZONTAL_ALIGNMENT_LEFT, -1, 10, lcol_t)
 
 
 func _submit_sprite_hull(s: Dictionary, tons: int, sc: Vector2, facing: float, half_len: float, tint_col: Color, fac_str: String, is_disguised_qship: bool, wedge_frac: float, hit_flash: float, hull_frac: float) -> bool:
@@ -2144,7 +2253,7 @@ func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font, lag_s: float
 		var cls_raw: String = str(g._class_label(s)) if (not is_host or int(g._id_stage(s)) >= 1) else ""
 		var cls_parts: PackedStringArray = cls_raw.split(" ", false)
 		var cls_tag: String = cls_parts[cls_parts.size() - 1] if not cls_parts.is_empty() else cls_raw
-		var cls_sfx: String = (" | " + cls_tag) if (cls_tag != "" and cls_tag != "?") else ""
+		var cls_sfx: String = (" · " + cls_tag) if (cls_tag != "" and cls_tag != "?") else ""
 		var full_lbl: String = (g_badge + str(g._shown_name(s)) + cls_sfx + q_tag + lag_note).to_upper() if CicThemeType.active_palette() == "frontier" else (g_badge + str(g._shown_name(s)) + q_tag + lag_note)
 		var f_sz: int = 12 if CicThemeType.active_palette() == "frontier" else 14
 		var lsz: Vector2 = font.get_string_size(full_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, f_sz)
@@ -2175,7 +2284,8 @@ func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font, lag_s: float
 			var ja0: float = jam_rot + float(ji) * (TAU / 6.0)
 			g.draw_arc(sc, jam_r, ja0, ja0 + 0.55, 8, jam_col, 1.8)
 		var jam_y: float = 46.0 if (not is_host and (StealthType.active(s) or SilentRunningType.mode(s) != "loud")) else 32.0
-		g.draw_string(font, sc + Vector2(12, jam_y), "EW JAM %ds" % maxi(1, jam_left), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.88, 0.56, 1.0, 0.95))
+		if is_sel_s or is_hov_s or l_px >= 8.5:
+			g.draw_string(font, sc + Vector2(12, jam_y), "EW JAM %ds" % maxi(1, jam_left), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.88, 0.56, 1.0, 0.95))
 	var ewm: String = DefenseResolverType.ew_mode(s)
 	if ewm != "passive" and (not is_host or int(g._id_stage(s)) >= 2):
 		var ew_r: float = ring + 8.5
@@ -2185,7 +2295,7 @@ func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font, lag_s: float
 			for eji in range(4):
 				var ea0: float = ew_rot + float(eji) * (TAU / 4.0)
 				g.draw_arc(sc, ew_r, ea0, ea0 + 0.75, 10, ej_col, 1.6)
-			if not bool(g._sensors_fouled(s)):
+			if not bool(g._sensors_fouled(s)) and (is_sel_s or is_hov_s or l_px >= 8.5):
 				g.draw_string(font, sc + Vector2(12, 32.0), "JAM +2", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(1.0, 0.78, 0.34, 0.92))
 			if not is_host and (sel_ship == ship_key or is_hov_s):
 				var umb_px: float = DefenseResolverType.EW_UMBRELLA_RANGE * l_px
@@ -2201,11 +2311,11 @@ func _draw_ship(s: Dictionary, sc: Vector2, col: Color, font: Font, lag_s: float
 			for ebi in range(2):
 				var eb0: float = ew_rot + float(ebi) * PI
 				g.draw_arc(sc, ew_r + 1.0, eb0, eb0 + 1.05, 12, eb_col, 1.6)
-			if not bool(g._sensors_fouled(s)):
+			if not bool(g._sensors_fouled(s)) and (is_sel_s or is_hov_s or l_px >= 8.5):
 				g.draw_string(font, sc + Vector2(12, 32.0), "BURN", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.45, 0.94, 1.0, 0.92))
 	if not is_host:
 		var dmode_map: String = DefenseResolverType.decoy_mode(s)
-		if dmode_map != "auto":
+		if dmode_map != "auto" and (is_sel_s or is_hov_s or l_px >= 8.5):
 			var dec_tag: String = "DEC:HVY" if dmode_map == "heavy" else "DEC:HOLD"
 			var dec_col := Color(0.54, 0.88, 1.0, 0.88) if dmode_map == "heavy" else Color(1.0, 0.72, 0.32, 0.90)
 			var dec_y: float = 44.0 if (ewm != "passive" or bool(g._sensors_fouled(s))) else 32.0

@@ -1774,22 +1774,22 @@ func _build_panel_frames() -> void:
 		g.options_frame.size.x = opt_max_w
 		g.options_frame.user_sized = false
 	g.options_frame.visible = false
-	# Build 124 / Build 133: Compact 3-line fade Bridge Comms ticker in lower-left (click ▲ Log to expand).
+	# Build 124 / Build 133 / Build 324: Compact 2-line bottom-left Bridge Comms ticker (click ▲ Log to expand).
 	g.comms_panel = CommsLogPanelType.new()
 	g.comms_panel.ship_clicked.connect(g._focus_on_ship_id)
 	g.comms_frame = FloatingPanelType.new()
 	g.add_child(g.comms_frame)
-	var comms_w: float = clampf(view.x * 0.28, 340.0, 460.0)
-	var comms_h: float = 156.0
-	var comms_y: float = maxf(60.0, view.y - float(g.PANEL_H) - comms_h - 54.0)
-	g.comms_frame.setup("comms", "BRIDGE COMMS", Color(0.42, 0.88, 1.0), g.comms_panel, Vector2(10.0, comms_y), comms_w, [], comms_h)
-	g.comms_frame.max_auto_h = minf(free_h * 0.55, 340.0)
+	var comms_w: float = clampf(view.x * 0.24, 300.0, 380.0)
+	var comms_h: float = 88.0
+	var comms_y: float = maxf(60.0, view.y - float(g.PANEL_H) - comms_h - 10.0)
+	g.comms_frame.setup("comms", "BRIDGE COMMS", Color(0.42, 0.88, 1.0), g.comms_panel, Vector2(12.0, comms_y), comms_w, [], comms_h)
+	g.comms_frame.max_auto_h = minf(free_h * 0.55, 320.0)
 	if bool(g.comms_panel.compact_mode):
-		g.comms_frame.size.y = 156.0
+		g.comms_frame.size = Vector2(comms_w, 88.0)
 	g.comms_panel.compact_toggled.connect(func(is_compact: bool) -> void:
 		if g.comms_frame == null:
 			return
-		var target_h: float = 156.0 if is_compact else 280.0
+		var target_h: float = 88.0 if is_compact else 260.0
 		var bottom_y: float = g.comms_frame.position.y + g.comms_frame.size.y
 		g.comms_frame.size.y = target_h
 		g.comms_frame.position.y = maxf(38.0, bottom_y - target_h)
@@ -1941,29 +1941,54 @@ func _layout_tactical_hud() -> void:
 		if g.options_frame.position.y + 40.0 > view.y - cmd_h:
 			g.options_frame.position.y = maxf(10.0, view.y - cmd_h - minf(g.options_frame.size.y, 260.0) - 8.0)
 	var bottom_bar_h: float = _effective_bottom_bar_h(view, cmd_h)
-	var dock_top: float = view.y - bottom_bar_h - 12.0
-	var radar_top: float = dock_top
+	var is_compact_comms: bool = g.comms_panel != null and bool(g.comms_panel.compact_mode)
+	var comms_w: float = clampf(view.x * 0.24, 300.0, minf(380.0, view.x - 24.0))
+	var comms_h: float = 88.0 if is_compact_comms else 256.0
+	var comms_top_y: float = maxf(54.0, view.y - bottom_bar_h - comms_h - 10.0)
+	if g.comms_frame != null:
+		g.comms_frame.default_w = comms_w
+		g.comms_frame.default_pos = Vector2(12.0, comms_top_y)
+		g.comms_frame.max_auto_h = minf(free_h * 0.48, 280.0)
+		if not g.comms_frame.locked:
+			if is_compact_comms and not g.comms_frame.minimized and g.comms_frame.size.y > 108.0:
+				g.comms_frame.size.y = comms_h
+			if not g.comms_frame.minimized:
+				g.comms_frame.position = Vector2(12.0, maxf(54.0, view.y - bottom_bar_h - g.comms_frame.size.y - 10.0))
+			comms_top_y = g.comms_frame.position.y
+		else:
+			if g.comms_frame.position.x + g.comms_frame.size.x > view.x:
+				g.comms_frame.position.x = maxf(8.0, view.x - g.comms_frame.size.x - 8.0)
+			if g.comms_frame.position.y + g.comms_frame.size.y > view.y - bottom_bar_h - 6.0:
+				g.comms_frame.position.y = maxf(54.0, view.y - bottom_bar_h - g.comms_frame.size.y - 8.0)
+			comms_top_y = g.comms_frame.position.y
+	# Build 324: Place radar & silhouette dock neatly BESIDE Bridge Comms so left rail never collides
+	var right_edge_limit: float = (g.card_frame.position.x - 10.0) if (g.card_frame != null and g.card_frame.visible) else (view.x - 16.0)
+	var aux_x: float = (g.comms_frame.position.x + g.comms_frame.size.x + 10.0) if (g.comms_frame != null and g.comms_frame.visible) else 12.0
 	if g.tactical_radar != null:
-		var radar_h: float = maxf(96.0, g.tactical_radar.custom_minimum_size.y)
-		radar_top = maxf(60.0, view.y - bottom_bar_h - radar_h - 12.0)
-		g.tactical_radar.position = Vector2(10.0, radar_top)
+		var radar_h: float = maxf(88.0, g.tactical_radar.custom_minimum_size.y)
+		var radar_w: float = maxf(88.0, g.tactical_radar.custom_minimum_size.x)
+		var radar_top: float = maxf(60.0, view.y - bottom_bar_h - radar_h - 10.0)
+		g.tactical_radar.position = Vector2(aux_x, radar_top)
+		if aux_x + radar_w <= right_edge_limit:
+			aux_x += radar_w + 8.0
 	if g.fleet_silhouette_dock != null:
 		var dock_h: float = maxf(62.0, g.fleet_silhouette_dock.custom_minimum_size.y)
-		dock_top = maxf(60.0, view.y - bottom_bar_h - dock_h - 12.0)
-		var dock_x: float = 114.0 if g.tactical_radar != null else 10.0
-		g.fleet_silhouette_dock.position = Vector2(dock_x, dock_top)
-	var lower_left_top: float = minf(dock_top, radar_top)
-	if g.comms_frame != null:
-		var cw: float = clampf(view.x * 0.28, 320.0, minf(460.0, view.x - 24.0))
-		var ch: float = g.comms_frame.size.y if not g.comms_frame.minimized else 190.0
-		var cy: float = maxf(54.0, lower_left_top - ch - 8.0)
-		g.comms_frame.default_w = cw
-		g.comms_frame.default_pos = Vector2(10.0, cy)
-		g.comms_frame.max_auto_h = minf(free_h * 0.48, 280.0)
-		if g.comms_frame.position.x + g.comms_frame.size.x > view.x:
-			g.comms_frame.position.x = maxf(8.0, view.x - g.comms_frame.size.x - 8.0)
-		if g.comms_frame.position.y + g.comms_frame.size.y > lower_left_top - 4.0:
-			g.comms_frame.position.y = maxf(54.0, lower_left_top - minf(g.comms_frame.size.y, 220.0) - 8.0)
+		var dock_w: float = g.fleet_silhouette_dock.custom_minimum_size.x
+		var dock_top: float = maxf(60.0, view.y - bottom_bar_h - dock_h - 10.0)
+		g.fleet_silhouette_dock.position = Vector2(aux_x, dock_top)
+		g.fleet_silhouette_dock.visible = (aux_x + minf(dock_w, 160.0) <= right_edge_limit)
+	# Cap FLEET height so SCENARIO objectives card always has clean breathing room above BRIDGE COMMS
+	if g.roster_frame != null:
+		var avail_left_h: float = maxf(140.0, comms_top_y - 38.0 - 10.0)
+		var scenario_reserve: float = 176.0 if (g.scenario_rt != null and bool(g.scenario_rt.is_active())) else 0.0
+		g.roster_frame.max_auto_h = clampf(avail_left_h - scenario_reserve, 120.0, free_h * 0.56)
+		g.roster_frame.default_pos = Vector2(24.0, 38.0)
+		if not g.roster_frame.locked and g.roster_frame.position.x < 40.0:
+			g.roster_frame.position.x = 24.0
+		if g.roster_frame.position.x + g.roster_frame.size.x > view.x:
+			g.roster_frame.position.x = maxf(0.0, view.x - g.roster_frame.size.x)
+		if g.roster_frame.position.y < 34.0 or g.roster_frame.position.y > maxf(38.0, view.y - 40.0):
+			g.roster_frame.position.y = 38.0
 	if g.orders_drawer_panel != null and g.orders_drawer_panel.visible:
 		_position_orders_drawer()
 	if g.intel_briefing_panel != null and g.intel_briefing_panel.visible:

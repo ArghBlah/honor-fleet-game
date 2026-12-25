@@ -11,8 +11,8 @@ const PortraitFrameType = preload("res://scripts/ui/portrait_frame.gd")
 signal ship_clicked(ship_id: String)
 signal compact_toggled(is_compact: bool)
 
-const TICKER_MAX_LINES := 3
-const TICKER_ALPHAS := [0.46, 0.74, 1.0]
+const TICKER_MAX_LINES := 2
+const TICKER_ALPHAS := [0.72, 1.0]
 
 var alerts_only := false
 var compact_mode := true
@@ -32,10 +32,10 @@ var _cached_entries: Array = []
 
 
 func _init() -> void:
-	custom_minimum_size = Vector2(300.0, 74.0)
+	custom_minimum_size = Vector2(300.0, 58.0)
 	size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	size_flags_vertical = Control.SIZE_EXPAND_FILL
-	add_theme_constant_override("separation", 3)
+	add_theme_constant_override("separation", 2)
 
 
 func _ready() -> void:
@@ -199,10 +199,12 @@ func _apply_mode_ui() -> void:
 		_alerts_btn.visible = not compact_mode
 	if _clear_btn != null:
 		_clear_btn.visible = not compact_mode
-	custom_minimum_size = Vector2(300.0, 124.0 if compact_mode else 232.0)
+	custom_minimum_size = Vector2(300.0, 58.0 if compact_mode else 232.0)
+	if _speaker_box != null and compact_mode:
+		_speaker_box.visible = false
 	if _feed != null:
 		_feed.scroll_active = true
-		_feed.custom_minimum_size = Vector2(280.0, 96.0 if compact_mode else 200.0)
+		_feed.custom_minimum_size = Vector2(260.0, 34.0 if compact_mode else 200.0)
 
 
 func refresh_cic_theme() -> void:
@@ -369,7 +371,7 @@ func _update_speaker_portrait(e: Dictionary) -> void:
 	if _speaker_lbl != null:
 		_speaker_lbl.text = stn
 		_speaker_lbl.add_theme_color_override("font_color", bcol)
-	_speaker_box.visible = true
+	_speaker_box.visible = not compact_mode
 
 
 func rebuild(entries: Array) -> void:

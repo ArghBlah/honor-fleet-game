@@ -1243,14 +1243,21 @@ func _gui_input(event: InputEvent) -> void:
 			queue_redraw()
 			accept_event()
 		else:
-			hover_exit_id = _pick_exit_at(mm.position)
-			hover_fleet_id = _pick_fleet_at(mm.position)
-			var hi := _pick_install_at(mm.position)
-			hover_install_id = str(hi.get("id", "")) if not hi.is_empty() else ""
-			var hp := _pick_planet_at(mm.position)
-			hover_planet_id = str(hp.get("id", "")) if not hp.is_empty() else ""
-			hover_wormhole = _is_over_wormhole(mm.position)
-			queue_redraw()
+			var next_exit: String = _pick_exit_at(mm.position)
+			var next_fleet: String = _pick_fleet_at(mm.position)
+			var hi: Dictionary = _pick_install_at(mm.position)
+			var next_inst: String = str(hi.get("id", "")) if not hi.is_empty() else ""
+			var hp: Dictionary = _pick_planet_at(mm.position)
+			var next_pl: String = str(hp.get("id", "")) if not hp.is_empty() else ""
+			var next_wh: bool = _is_over_wormhole(mm.position)
+			var hov_changed: bool = (next_exit != hover_exit_id) or (next_fleet != hover_fleet_id) or (next_inst != hover_install_id) or (next_pl != hover_planet_id) or (next_wh != hover_wormhole) or _placing_buoys or _repositioning_buoys
+			hover_exit_id = next_exit
+			hover_fleet_id = next_fleet
+			hover_install_id = next_inst
+			hover_planet_id = next_pl
+			hover_wormhole = next_wh
+			if hov_changed:
+				queue_redraw()
 
 
 func _draw() -> void:
@@ -1514,8 +1521,9 @@ func _draw() -> void:
 		var is_prim_p: bool = bool(pd.get("primary", false))
 		var pl_font: Font = font_bold if (is_prim_p or is_p_sel) else font_reg
 		var pl_sz: int = 11 if is_prim_p else 10
-		var pl_w: float = pl_font.get_string_size(pl_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, pl_sz).x
-		var raw_pl_rect := Rect2(pp.x + pr + 8.0 - 4.0, pp.y + 4.0 - float(pl_sz) - 0.5, pl_w + 8.0, float(pl_sz) + 4.5)
+		# Build 324: Measure with fixed font_bold/11 so hovering never shifts neighbor labels
+		var pl_w: float = font_bold.get_string_size(pl_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 11).x
+		var raw_pl_rect := Rect2(pp.x + pr + 8.0 - 4.0, pp.y + 4.0 - 11.5, pl_w + 8.0, 15.5)
 		var pl_rect: Rect2 = _place_orrery_label_rect(raw_pl_rect, pp)
 		draw_rect(pl_rect, Color(0.016, 0.040, 0.062, 0.86), true)
 		draw_rect(pl_rect, Color(accent_p.r, accent_p.g, accent_p.b, 0.38 if (is_prim_p or is_p_sel) else 0.20), false, 1.0)
@@ -1559,7 +1567,7 @@ func _draw() -> void:
 			draw_arc(ip, 14.0, 0.0, TAU, 20, accent_s, 1.4, true)
 		var inst_lbl := str(inst.get("name", ""))
 		var inst_font: Font = font_bold if i_sel else font_reg
-		var inst_w: float = inst_font.get_string_size(inst_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10).x
+		var inst_w: float = font_bold.get_string_size(inst_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10).x
 		var raw_inst_rect := Rect2(ip.x + 12.0 - 4.0, ip.y + 4.0 - 10.5, inst_w + 8.0, 14.5)
 		var inst_rect: Rect2 = _place_orrery_label_rect(raw_inst_rect, ip)
 		draw_rect(inst_rect, Color(0.016, 0.040, 0.062, 0.86), true)
@@ -1901,8 +1909,8 @@ func _draw() -> void:
 		elif inb_kind == "courier":
 			f_lbl += " [COURIER INBOUND %.1fd]" % maxf(0.1, inb_days)
 		var fl_sz: int = 11 if is_sel else 10
-		var fl_w: float = font_bold.get_string_size(f_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, fl_sz).x
-		var raw_fl_rect := Rect2(fp.x - fl_w - 22.0, fp.y - 14.0 - float(fl_sz), fl_w + 8.0, float(fl_sz) + 4.0)
+		var fl_w: float = font_bold.get_string_size(f_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 11).x
+		var raw_fl_rect := Rect2(fp.x - fl_w - 22.0, fp.y - 25.0, fl_w + 8.0, 15.0)
 		var fl_rect: Rect2 = _place_orrery_label_rect(raw_fl_rect, fp + Vector2(-6.0, -6.0))
 		draw_line(fp + Vector2(-6.0, -6.0), Vector2(fl_rect.end.x, fl_rect.position.y + fl_rect.size.y * 0.5), Color(fcol.r, fcol.g, fcol.b, 0.55), 1.0, true)
 		draw_rect(fl_rect, Color(0.016, 0.040, 0.062, 0.88), true)
