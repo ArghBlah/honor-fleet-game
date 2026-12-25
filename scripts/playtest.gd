@@ -235,7 +235,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "328"
+const BUILD_LABEL := "329"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -1449,6 +1449,12 @@ func _make_ship(path: String, pos: Vector2, facing: float) -> Dictionary:
 		"wedge_side": "",        # broadside the wedge currently covers: "", "port" or "starboard"
 		"wedge_target": "",      # where the helm is rolling the wedge to
 		"wedge_roll_left": 0.0,  # game seconds until the roll completes
+		"aim_mode": "",          # Build 329: "", "drive" (AIM: DRV), or "weapons" (AIM: WPN)
+		"bow_wall_capable": int(data.get("era", 1)) >= 2 or int(data.get("pod_roll_rate", 0)) > 0 or int(data.get("lac_launch_rate", 0)) > 0 or str(data.get("faction", "")).to_lower() == "grayson",
+		"bow_wall": int(data.get("era", 1)) >= 2 or int(data.get("pod_roll_rate", 0)) > 0 or int(data.get("lac_launch_rate", 0)) > 0 or str(data.get("faction", "")).to_lower() == "grayson",
+		"stern_wall": false,
+		"wedge_interpose": false,
+		"interpose_target_id": "",
 	}
 	if pod_ops != null:
 		pod_ops.init_ship_pods(ship, data)
@@ -2100,6 +2106,10 @@ const MENU_ENG_OVERTHRUST := 950 # Build 99: Engineer Emergency Overthrust
 const MENU_ENG_DRIVE_PRIO := 951 # Build 99: Engineer Priority Impeller Repair
 const MENU_SCREEN_CONSORT := 1000 # Build 277: Assign friendly escort to screen a specific consort
 const MENU_FLAGSHIP_SIGNAL := 1100 # Build 280: Coordinated SITS Flagship Signals
+const MENU_AIM_MODE := 1200      # Build 329: + 0 standard, 1 drive (AIM: DRV), 2 weapons (AIM: WPN)
+const MENU_BOW_WALL := 1210      # Build 329: Toggle Bow Wall aspect hardening
+const MENU_STERN_WALL := 1211    # Build 329: Toggle Stern Wall aspect hardening
+const MENU_WEDGE_INTERPOSE := 1212 # Build 329: Toggle Wedge Interposition for screened consort
 
 
 func _steer_destinations(lookup: Dictionary, live: bool, anchors: Dictionary) -> void:
@@ -6297,11 +6307,124 @@ func _set_standing_order(order_kind: String) -> void:
 				ship["auto_wedge"] = "balanced"
 		else:
 			ship.erase("consort_id")
+			ship["wedge_interpose"] = false
+			ship["interpose_target_id"] = ""
 			if order_kind != "none" and str(ship.get("auto_wedge", "manual")) == "manual":
 				ship["auto_wedge"] = str(ship.get("standing_posture", "balanced"))
 	var label := str({"none": "Manual", "engage": "Engage target", "screen": "Screen flagship", "standoff": "Stand off"}.get(order_kind, order_kind))
 	_log("[color=#9fd8ff]%s standing order: %s.[/color]" % [_ship_names(ships), label])
 	_update_status()
+
+
+# Build 329: Targeted Subsystem Aim ("", "drive", or "weapons")
+func _set_aim_mode(mode: String) -> void:
+	var norm: String = mode if mode in ["drive", "weapons"] else ""
+	var ships: Array = _posture_ships()
+	if ships.is_empty():
+		return
+	for ship_item in ships:
+		(ship_item as Dictionary)["aim_mode"] = norm
+	var desc_m: String = "Standard center-mass"
+	if norm == "drive":
+		desc_m = "Drives / Impellers (AIM: DRV — +1 MQL / -1 beam depth)"
+	elif norm == "weapons":
+		desc_m = "Weapons / Broadside (AIM: WPN — +1 MQL / -1 beam depth)"
+	_log("[color=#ffd27a]%s fire-control aim: %s.[/color]" % [_ship_names(ships), desc_m])
+	_update_status()
+	queue_redraw()
+
+
+# Build 329: Bow Wall aspect hardening (-2 fwd pen, blocks forward chase mount)
+func _toggle_bow_wall() -> void:
+	var ships: Array = _posture_ships()
+	if ships.is_empty():
+		return
+	var target_on: bool = not bool((ships[0] as Dictionary).get("bow_wall", false))
+	var changed: Array = []
+	for ship_item in ships:
+		var sd: Dictionary = ship_item
+		if not bool(sd.get("bow_wall_capable", false)):
+			continue
+		sd["bow_wall"] = target_on
+		changed.append(sd)
+	if changed.is_empty():
+		_log("[color=#f59e0b]Bow Wall requires Defenses Lv 1 or an Era II+ hull.[/color]")
+		return
+	_log("[color=#74e5d5]%s: Bow Wall %s (-2 forward pen, forward chase %s).[/color]" % [
+		_ship_names(changed), "RAISED" if target_on else "LOWERED", "BLOCKED" if target_on else "OPEN"])
+	_update_status()
+	queue_redraw()
+
+
+# Build 329: Stern Wall aspect hardening (-2 aft pen, blocks aft chase mount)
+func _toggle_stern_wall() -> void:
+	var ships: Array = _posture_ships()
+	if ships.is_empty():
+		return
+	var target_on: bool = not bool((ships[0] as Dictionary).get("stern_wall", false))
+	var changed: Array = []
+	for ship_item in ships:
+		var sd: Dictionary = ship_item
+		if not bool(sd.get("bow_wall_capable", false)):
+			continue
+		sd["stern_wall"] = target_on
+		changed.append(sd)
+	if changed.is_empty():
+		_log("[color=#f59e0b]Stern Wall requires Defenses Lv 1 or an Era II+ hull.[/color]")
+		return
+	_log("[color=#74e5d5]%s: Stern Wall %s (-2 aft pen, aft chase %s).[/color]" % [
+		_ship_names(changed), "RAISED" if target_on else "LOWERED", "BLOCKED" if target_on else "OPEN"])
+	_update_status()
+	queue_redraw()
+
+
+# Build 329: Wedge Interposition — screening escort rolls wedge to shield consort
+func _toggle_wedge_interpose() -> void:
+	var ships: Array = _posture_ships()
+	if ships.is_empty():
+		return
+	var target_on: bool = not bool((ships[0] as Dictionary).get("wedge_interpose", false))
+	for ship_item in ships:
+		var sd: Dictionary = ship_item
+		if target_on:
+			if str(sd.get("standing_order", "none")) != "screen":
+				sd["standing_order"] = "screen"
+				sd["escort_partner"] = true
+				sd["cm_cover"] = true
+			var ward: Dictionary = _escort_partner(sd)
+			sd["wedge_interpose"] = true
+			sd["interpose_target_id"] = str(ward.get("id", ""))
+		else:
+			sd["wedge_interpose"] = false
+			sd["interpose_target_id"] = ""
+	_log("[color=#66f2ff]%s: Wedge Interposition %s.[/color]" % [_ship_names(ships), "ENABLED (shields screened consort)" if target_on else "OFF"])
+	_update_status()
+	queue_redraw()
+
+
+# Build 329: Find an alive powered ally actively interposing its rolled wedge within 6 hx of target.
+func _find_wedge_interposer(target: Dictionary, _from_point: Vector2) -> Dictionary:
+	if target.is_empty():
+		return {}
+	var tid: String = str(target.get("id", ""))
+	var t_pos: Vector2 = Vector2(target.get("pos", Vector2.ZERO))
+	var allies: Array = hostiles if _is_hostile(target) else friendlies
+	for ally_raw in allies:
+		var ally: Dictionary = ally_raw
+		if str(ally.get("id", "")) == tid:
+			continue
+		if not bool(ally.get("alive", false)) or bool(ally.get("struck", false)) or StealthType.active(ally):
+			continue
+		if not bool(ally.get("wedge_interpose", false)):
+			continue
+		if str(ally.get("wedge_side", "")) == "" or float(ally.get("wedge_roll_left", 0.0)) > 0.0:
+			continue
+		if Vector2(ally.get("pos", Vector2.ZERO)).distance_to(t_pos) > 6.0:
+			continue
+		var ip_id: String = str(ally.get("interpose_target_id", ""))
+		if ip_id == tid or str(_escort_partner(ally).get("id", "")) == tid:
+			return ally
+	return {}
 
 
 # Build 277: Assign selected friendly escort(s) to screen a specific consort (or auto-flagship when consort_id == "").
@@ -6410,6 +6533,13 @@ func _step_standing_orders() -> void:
 		if order_kind == "screen":
 			var ward := _escort_partner(s)
 			if not ward.is_empty() and bool(ward["alive"]):
+				if bool(s.get("wedge_interpose", false)):
+					s["interpose_target_id"] = str(ward["id"])
+					var ip_threat: Dictionary = _nearest_held(ward)
+					if not ip_threat.is_empty():
+						var ip_side: String = str(DamageResolverType.SIDE_FOR_MOUNT.get(DamageResolverType.facing_mount(s, Vector2(ip_threat["pos"])), ""))
+						if (ip_side == "port" or ip_side == "starboard") and ip_side != str(s.get("wedge_target", "")):
+							_order_wedge(s, ip_side)
 				# Build 277: Maintain automatic +1 EW Jamming Umbrella within 6 hexes of the screened consort.
 				var ward_pos: Vector2 = Vector2(ward["pos"])
 				if not SilentRunningType.is_silent(s) and Vector2(s["pos"]).distance_to(ward_pos) <= DefenseResolverType.EW_UMBRELLA_RANGE:
@@ -7194,6 +7324,11 @@ func _mount_bears_at(shooter: Dictionary, mount: String, target: Dictionary, fac
 	var covered := str(shooter.get("wedge_side", ""))
 	if covered != "" and mount == str(DamageResolverType.MOUNT_FOR_SIDE.get(covered, "")):
 		return false
+	# Build 329: Raised Bow/Stern Walls block the corresponding hammerhead chase mount.
+	if bool(shooter.get("bow_wall", false)) and mount == "forward_hammerhead":
+		return false
+	if bool(shooter.get("stern_wall", false)) and mount == "aft_hammerhead":
+		return false
 	var s_data: Dictionary = shooter.get("data", {}) if typeof(shooter.get("data", null)) == TYPE_DICTIONARY else {}
 	return FiringArcsType.mount_bears(facing, Vector2(shooter["pos"]), Vector2(target["pos"]), mount, s_data)
 
@@ -7207,11 +7342,17 @@ func _mount_arc_specs(ship: Dictionary) -> Dictionary:
 		per_mount[mount] = int(per_mount.get(mount, 0)) + 1
 	var covered := str(ship.get("wedge_side", ""))
 	var blocked_mount := str(DamageResolverType.MOUNT_FOR_SIDE.get(covered, "")) if covered != "" else ""
+	var bw_blk: bool = bool(ship.get("bow_wall", false))
+	var sw_blk: bool = bool(ship.get("stern_wall", false))
 	var s_data: Dictionary = ship.get("data", {}) if typeof(ship.get("data", null)) == TYPE_DICTIONARY else {}
 	var specs: Array = []
 	for m_raw in per_mount.keys():
 		var m_name := str(m_raw)
 		if blocked_mount != "" and m_name == blocked_mount:
+			continue
+		if bw_blk and m_name == "forward_hammerhead":
+			continue
+		if sw_blk and m_name == "aft_hammerhead":
 			continue
 		if m_name == "":
 			specs.append({"mount": m_name, "count": int(per_mount[m_raw]), "center": 0.0, "half_rad": PI})

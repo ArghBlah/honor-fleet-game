@@ -20,6 +20,8 @@ const EMENU_BOARD := 5
 const EMENU_DEMAND := 6
 const EMENU_PING := 7
 const EMENU_CLEAR := 8
+const EMENU_AIM_DRIVE := 9
+const EMENU_AIM_WEAPONS := 10
 
 var g: Control
 var enemy_menu: PopupMenu
@@ -36,6 +38,7 @@ var cm_sub: PopupMenu
 var alert_sub: PopupMenu
 var eng_sub: PopupMenu
 var signal_sub: PopupMenu
+var aim_sub: PopupMenu
 
 
 func _init(host: Control) -> void:
@@ -70,6 +73,7 @@ func _build_ship_menu() -> void:
 	alert_sub = _make_submenu("AlertSub")
 	eng_sub = _make_submenu("EngSub")
 	signal_sub = _make_submenu("FlagshipSignalSub")
+	aim_sub = _make_submenu("AimModeSub")
 
 
 func _open_ship_menu(key: String, at: Vector2) -> void:
@@ -94,6 +98,7 @@ func _open_ship_menu(key: String, at: Vector2) -> void:
 	alert_sub.clear()
 	eng_sub.clear()
 	signal_sub.clear()
+	aim_sub.clear()
 
 	g.ship_menu.add_separator("%s%s" % [active["name"], group_note])
 	var has_wps: bool = false
@@ -149,7 +154,40 @@ func _open_ship_menu(key: String, at: Vector2) -> void:
 		wedge_sub.set_item_checked(wedge_sub.get_item_index(g.MENU_WEDGE + i), is_w)
 		if is_w:
 			current_wedge_label = wedge_names[i]
+	# Build 329: Bow/Stern Wall & Wedge Interposition toggles inside Wedge submenu
+	wedge_sub.add_separator("Aspect Hardening & Interposition")
+	var bw_cap: bool = bool(active.get("bow_wall_capable", false))
+	wedge_sub.add_check_item("Bow Wall (-2 fwd pen, blocks bow chase)" if bw_cap else "Bow Wall (Requires Defenses Lv 1 / Era II hull)", g.MENU_BOW_WALL)
+	wedge_sub.set_item_checked(wedge_sub.get_item_index(g.MENU_BOW_WALL), bool(active.get("bow_wall", false)))
+	wedge_sub.set_item_disabled(wedge_sub.get_item_index(g.MENU_BOW_WALL), not bw_cap)
+	wedge_sub.add_check_item("Stern Wall (-2 aft pen, blocks aft chase)" if bw_cap else "Stern Wall (Requires Defenses Lv 1 / Era II hull)", g.MENU_STERN_WALL)
+	wedge_sub.set_item_checked(wedge_sub.get_item_index(g.MENU_STERN_WALL), bool(active.get("stern_wall", false)))
+	wedge_sub.set_item_disabled(wedge_sub.get_item_index(g.MENU_STERN_WALL), not bw_cap)
+	var alive_fr_cnt: int = 0
+	for f_cnt_raw in (g.friendlies as Array):
+		if bool((f_cnt_raw as Dictionary).get("alive", false)):
+			alive_fr_cnt += 1
+	wedge_sub.add_check_item("Wedge Interpose (Roll wedge to shield consort)", g.MENU_WEDGE_INTERPOSE)
+	wedge_sub.set_item_checked(wedge_sub.get_item_index(g.MENU_WEDGE_INTERPOSE), bool(active.get("wedge_interpose", false)))
+	wedge_sub.set_item_disabled(wedge_sub.get_item_index(g.MENU_WEDGE_INTERPOSE), alive_fr_cnt < 2)
 	g.ship_menu.add_submenu_node_item("Wedge: %s" % current_wedge_label, wedge_sub)
+
+	# Build 329: Targeted Subsystem Aim submenu (AIM: DRV / AIM: WPN)
+	var cur_aim: String = str(active.get("aim_mode", ""))
+	var aim_ids: Array[String] = ["", "drive", "weapons"]
+	var aim_labels: Array[String] = [
+		"Standard (center-mass)",
+		"Target Drives — AIM: DRV (+1 MQL / -1 beam depth)",
+		"Target Weapons — AIM: WPN (+1 MQL / -1 beam depth)",
+	]
+	var aim_short: String = "Standard"
+	for ai in range(aim_ids.size()):
+		aim_sub.add_radio_check_item(aim_labels[ai], g.MENU_AIM_MODE + ai)
+		var is_ai: bool = (cur_aim == aim_ids[ai])
+		aim_sub.set_item_checked(aim_sub.get_item_index(g.MENU_AIM_MODE + ai), is_ai)
+		if is_ai:
+			aim_short = ["Standard", "Drives (DRV)", "Weapons (WPN)"][ai]
+	g.ship_menu.add_submenu_node_item("Target aim: %s" % aim_short, aim_sub)
 
 	var aw_cur = str(active.get("auto_wedge", "manual"))
 	var aw_ids = ["manual", "aggressive", "balanced", "cautious"]
@@ -291,6 +329,8 @@ func _open_enemy_target_menu(enemy: Dictionary, screen_pos: Vector2, global_at: 
 		enemy_menu.add_item("Launch EW / Jammer Salvo (%d aboard)" % total_ew, EMENU_FIRE_EW)
 		enemy_menu.set_item_disabled(enemy_menu.get_item_index(EMENU_FIRE_EW), total_ew <= 0)
 		enemy_menu.add_separator("Tactical Actions")
+		enemy_menu.add_item("Aim at Drives (AIM: DRV — +1 MQL / -1 beam depth)", EMENU_AIM_DRIVE)
+		enemy_menu.add_item("Aim at Weapons (AIM: WPN — +1 MQL / -1 beam depth)", EMENU_AIM_WEAPONS)
 		enemy_menu.add_item("Demand Surrender (light-speed ultimatum)", EMENU_DEMAND)
 		enemy_menu.add_item("Active Ping / Illuminate Target", EMENU_PING)
 
@@ -355,6 +395,12 @@ func _on_enemy_menu(id: int) -> void:
 	elif id == EMENU_BOARD:
 		g.player_target_id = e_id
 		g.boarding_ops._queue_board_target(enemy, grp)
+	elif id == EMENU_AIM_DRIVE:
+		g.player_target_id = e_id
+		g._set_aim_mode("drive")
+	elif id == EMENU_AIM_WEAPONS:
+		g.player_target_id = e_id
+		g._set_aim_mode("weapons")
 	elif id == EMENU_DEMAND:
 		g.player_target_id = e_id
 		g.strike_ops._on_demand_pressed()
@@ -446,6 +492,17 @@ func _on_ship_menu(id: int) -> void:
 		g._toggle_drive_priority()
 	elif id == g.MENU_ENG_OVERTHRUST:
 		g._toggle_overthrust()
+	elif id == g.MENU_BOW_WALL:
+		g._toggle_bow_wall()
+	elif id == g.MENU_STERN_WALL:
+		g._toggle_stern_wall()
+	elif id == g.MENU_WEDGE_INTERPOSE:
+		g._toggle_wedge_interpose()
+	elif id >= g.MENU_AIM_MODE:
+		var a_idx: int = id - g.MENU_AIM_MODE
+		var a_modes: Array[String] = ["", "drive", "weapons"]
+		if a_idx >= 0 and a_idx < a_modes.size():
+			g._set_aim_mode(a_modes[a_idx])
 	elif id >= g.MENU_FLAGSHIP_SIGNAL:
 		var sig_idx: int = id - g.MENU_FLAGSHIP_SIGNAL
 		if sig_idx >= 0 and sig_idx < FlagshipSignalsType.SIGNAL_ORDER.size():

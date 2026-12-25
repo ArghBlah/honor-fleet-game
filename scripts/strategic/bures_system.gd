@@ -634,4 +634,5 @@ static func tactical_mods(emp: Dictionary) -> Dictionary:
 		"apollo": apollo_unlocked(emp),
 		"clac": clac_unlocked(emp),
 		"gravitic_pulse": gravitic_pulse_unlocked(emp),
+		"bow_wall": def_lv >= 1,
 	}

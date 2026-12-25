@@ -1448,6 +1448,83 @@ func neighbors_of(sys_id: String) -> Array:
 	return []
 
 
+const WORMHOLE_LOCKOUT_COST_CR := 80
+const WORMHOLE_LOCKOUT_DAYS := 30.0
+
+
+func has_wormhole_link(sys_id: String) -> bool:
+	if not systems.has(sys_id):
+		return false
+	var sys: Dictionary = systems[sys_id]
+	if bool(sys.get("wormhole_hub", false)):
+		return true
+	for nb in neighbors_of(sys_id):
+		if bool((nb as Dictionary).get("wormhole", false)):
+			return true
+	return false
+
+
+func is_wormhole_locked(sys_id: String) -> bool:
+	if not systems.has(sys_id):
+		return false
+	var s: Dictionary = systems[sys_id]
+	return bool(s.get("wormhole_locked", false)) or float(s.get("wormhole_lockout_days", 0.0)) > 0.01
+
+
+func is_wormhole_blocked_for(from_id: String, to_id: String, faction_id: String) -> bool:
+	if faction_id == "":
+		return false
+	for sid_chk in [from_id, to_id]:
+		if not systems.has(sid_chk):
+			continue
+		var sd: Dictionary = systems[sid_chk]
+		if not (bool(sd.get("wormhole_locked", false)) or float(sd.get("wormhole_lockout_days", 0.0)) > 0.01):
+			continue
+		var lf: String = str(sd.get("wormhole_lockout_faction", ""))
+		if lf != "" and faction_id != lf and DiplomacySystemType.get_treaty(self, faction_id, lf) != "alliance":
+			return true
+	return false
+
+
+func enforce_wormhole_lockout(fleet_id: String, sys_id: String) -> Dictionary:
+	if not fleets.has(fleet_id) or not systems.has(sys_id):
+		return {"ok": false, "msg": "Invalid fleet or system."}
+	var flt: Dictionary = fleets[fleet_id]
+	if str(flt.get("transit_to", "")) != "" or str(flt.get("system_id", "")) != sys_id:
+		return {"ok": false, "msg": "Fleet must be stationed in the system to enforce a Wormhole Lockout."}
+	if not has_wormhole_link(sys_id):
+		return {"ok": false, "msg": "This system has no Wormhole terminus to interdict."}
+	var fac: String = str(flt.get("faction", ""))
+	if not empires.has(fac):
+		return {"ok": false, "msg": "Invalid empire."}
+	var emp: Dictionary = empires[fac]
+	if float(emp.get("treasury", 0.0)) < float(WORMHOLE_LOCKOUT_COST_CR):
+		return {"ok": false, "msg": "Insufficient funds (%d Cr required for Wormhole Lockout)." % WORMHOLE_LOCKOUT_COST_CR}
+	emp["treasury"] = float(emp.get("treasury", 0.0)) - float(WORMHOLE_LOCKOUT_COST_CR)
+	var sd: Dictionary = systems[sys_id]
+	sd["wormhole_locked"] = true
+	sd["wormhole_lockout_days"] = WORMHOLE_LOCKOUT_DAYS
+	sd["wormhole_lockout_faction"] = fac
+	var msg: String = "Wormhole Lockout enforced at %s for %.0f days (%d Cr)." % [str(sd.get("name", sys_id)), WORMHOLE_LOCKOUT_DAYS, WORMHOLE_LOCKOUT_COST_CR]
+	add_log(msg, "intel")
+	return {"ok": true, "msg": msg}
+
+
+func lift_wormhole_lockout(faction_id: String, sys_id: String) -> Dictionary:
+	if not systems.has(sys_id):
+		return {"ok": false, "msg": "Invalid system."}
+	var sd: Dictionary = systems[sys_id]
+	var lf: String = str(sd.get("wormhole_lockout_faction", ""))
+	if lf != "" and faction_id != lf:
+		return {"ok": false, "msg": "Only the enforcing faction can lift this Wormhole Lockout."}
+	sd["wormhole_locked"] = false
+	sd["wormhole_lockout_days"] = 0.0
+	sd["wormhole_lockout_faction"] = ""
+	var msg: String = "Wormhole Lockout lifted at %s — terminus reopened." % str(sd.get("name", sys_id))
+	add_log(msg, "move")
+	return {"ok": true, "msg": msg}
+
+
 func leg_travel_days(from_id: String, to_id: String, faction_id: String = "") -> Dictionary:
 	var best_days := INF
 	var best_wh := false
@@ -1456,10 +1533,13 @@ func leg_travel_days(from_id: String, to_id: String, faction_id: String = "") ->
 		speed_mult *= BuResType.transit_speed_mult(empires[faction_id] as Dictionary)
 	for nb in neighbors_of(from_id):
 		if str(nb["to"]) == to_id:
-			var d := WORMHOLE_TRANSIT_DAYS if bool(nb["wormhole"]) else maxf(1.8, float(nb["dist"]) / (HYPER_UNITS_PER_DAY * speed_mult))
+			var is_wh: bool = bool(nb["wormhole"])
+			if is_wh and is_wormhole_blocked_for(from_id, to_id, faction_id):
+				continue
+			var d := WORMHOLE_TRANSIT_DAYS if is_wh else maxf(1.8, float(nb["dist"]) / (HYPER_UNITS_PER_DAY * speed_mult))
 			if d < best_days:
 				best_days = d
-				best_wh = bool(nb["wormhole"])
+				best_wh = is_wh
 	return {"days": best_days, "wormhole": best_wh}
 
 
@@ -1488,7 +1568,10 @@ func shortest_paths_from(from_id: String, faction_id: String = "", stop_at_id: S
 		unvisited.erase(cur)
 		for nb in neighbors_of(cur):
 			var nxt: String = str(nb["to"])
-			var edge_d: float = WORMHOLE_TRANSIT_DAYS if bool(nb["wormhole"]) else maxf(1.8, float(nb["dist"]) / hyper_spd)
+			var is_wh_e: bool = bool(nb["wormhole"])
+			if is_wh_e and is_wormhole_blocked_for(cur, nxt, faction_id):
+				continue
+			var edge_d: float = WORMHOLE_TRANSIT_DAYS if is_wh_e else maxf(1.8, float(nb["dist"]) / hyper_spd)
 			var alt: float = cur_d + edge_d
 			if alt < float(dist_map.get(nxt, INF)):
 				dist_map[nxt] = alt
@@ -1608,8 +1691,19 @@ func _begin_next_leg(flt: Dictionary) -> void:
 	var next_s := str(route.pop_front())
 	var leg := leg_travel_days(from_s, next_s, str(flt["faction"]))
 	if float(leg["days"]) == INF:
-		flt["route"] = []
-		return
+		var final_dest: String = str(route[route.size() - 1]) if not route.is_empty() else next_s
+		var reroute: Array = shortest_path(from_s, final_dest, str(flt["faction"]))
+		if not reroute.is_empty():
+			flt["route"] = reroute
+			if str(flt.get("faction", "")) == player_faction:
+				add_log("%s blocked by Wormhole Lockout — rerouting via hyper-space." % str(flt.get("name", "Fleet")), "alert")
+			next_s = str((flt["route"] as Array).pop_front())
+			leg = leg_travel_days(from_s, next_s, str(flt["faction"]))
+		if float(leg["days"]) == INF:
+			flt["route"] = []
+			if str(flt.get("faction", "")) == player_faction:
+				add_log("%s halted — no open route due to Wormhole Lockout." % str(flt.get("name", "Fleet")), "alert")
+			return
 	var dep_pos: Vector2 = InSystemMovementType.ensure_fleet_pos(self, flt)
 	flt["depart_sys_pos"] = dep_pos
 	flt["hyper_spool_days"] = 0.0
@@ -1682,6 +1776,17 @@ func step_days(dt_days: float) -> Dictionary:
 	if dt_days <= 0.0 or not pending_encounter.is_empty():
 		return pending_encounter
 	day_float += dt_days
+	# Build 329: Tick down Wormhole Lockout timers
+	for sid_wh in systems.keys():
+		var sd_wh: Dictionary = systems[sid_wh]
+		var wh_d: float = float(sd_wh.get("wormhole_lockout_days", 0.0))
+		if wh_d > 0.0:
+			wh_d = maxf(0.0, wh_d - dt_days)
+			sd_wh["wormhole_lockout_days"] = wh_d
+			if wh_d <= 0.0:
+				sd_wh["wormhole_locked"] = false
+				sd_wh["wormhole_lockout_faction"] = ""
+				add_log("Wormhole Lockout expired at %s — terminus reopened." % str(sd_wh.get("name", sid_wh)), "move")
 	# Prune expired wormhole transit pulse rings (> 1.6 days old)
 	if not recent_wormhole_pulses.is_empty():
 		var keep_pulses: Array = []
@@ -3175,6 +3280,10 @@ func from_dict(d: Dictionary) -> bool:
 			s["pos"] = Vector2(float(sp.get("x", 0.0)), float(sp.get("y", 0.0)))
 		elif typeof(sp_raw) != TYPE_VECTOR2:
 			s["pos"] = Vector2.ZERO
+		# Build 329: Clamp Wormhole Lockout fields on load
+		var wh_ld: float = clampf(float(s.get("wormhole_lockout_days", 0.0)), 0.0, 365.0)
+		s["wormhole_lockout_days"] = wh_ld
+		s["wormhole_locked"] = bool(s.get("wormhole_locked", false)) or wh_ld > 0.01
 		systems[str(sid)] = s
 	if systems.is_empty():
 		return false

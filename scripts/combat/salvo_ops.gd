@@ -708,6 +708,9 @@ func _spawn_salvo(shooter: Dictionary, target: Dictionary, tubes: Array, probe: 
 	if off_bore and ballistic and out_dir.length() > 0.01:
 		dir = out_dir.normalized()
 	var missile_size: int = int(shooter["missile_size"])
+	var aim_mode_s: String = str(shooter.get("aim_mode", "")).strip_edges().to_lower()
+	if aim_mode_s in ["drive", "weapons"]:
+		mql += 1
 	var powered_endurance: float = MissileControllerType.powered_endurance_for_size(missile_size) * MissileTypesType.endurance_mult(missile_type) * float((shooter.get("strategic_tech", {}) as Dictionary).get("endurance_mult", 1.0))
 	var salvo: Dictionary = {
 		"id": g.next_id,
@@ -724,6 +727,7 @@ func _spawn_salvo(shooter: Dictionary, target: Dictionary, tubes: Array, probe: 
 		"retarget_mql": off_bore and ballistic,
 		"launch_extra_mql": extra_mql,
 		"shooter_intel": int(shooter.get("intel", 0)),
+		"aim_mode": aim_mode_s,
 		"n": n,
 		"n_initial": n,
 		"cm_kills": 0,
@@ -803,7 +807,8 @@ func _spawn_pod_wave_salvo(shooter: Dictionary, target: Dictionary, count: int, 
 	var dir: Vector2 = (tgt_pos - spawn_pos).normalized() if spawn_pos.distance_squared_to(tgt_pos) > 0.001 else Vector2.RIGHT
 	var eff_drift: Vector2 = drift_vel if drift_vel.is_finite() else Vector2(shooter.get("vel", Vector2.ZERO))
 	var missile_size: int = int(shooter.get("missile_size", 7))
-	var mql: int = maxi(1, _launch_mql(shooter, r) + MissileTypesType.mql_mod(missile_type) - int(shooter.get("intel", 0)))
+	var aim_mode_pw: String = str(shooter.get("aim_mode", "")).strip_edges().to_lower()
+	var mql: int = maxi(1, _launch_mql(shooter, r) + MissileTypesType.mql_mod(missile_type) - int(shooter.get("intel", 0)) + (1 if aim_mode_pw in ["drive", "weapons"] else 0))
 	var tech_dict: Dictionary = shooter.get("strategic_tech", {})
 	var powered_endurance: float = MissileControllerType.powered_endurance_for_size(missile_size) * MissileTypesType.endurance_mult(missile_type) * float(tech_dict.get("endurance_mult", 1.0))
 	var salvo: Dictionary = {
@@ -822,6 +827,7 @@ func _spawn_pod_wave_salvo(shooter: Dictionary, target: Dictionary, count: int, 
 		"ballistic": false,
 		"off_bore": false,
 		"retarget_mql": false,
+		"aim_mode": aim_mode_pw,
 		"n": count,
 		"n_initial": count,
 		"cm_kills": 0,
@@ -965,6 +971,16 @@ func _resolve_salvo(m: Dictionary) -> void:
 		n -= escort_pd
 	var pd: int = ship_pd + escort_pd
 	var hits: int = maxi(0, n)
+	# Build 329: Wedge Interposition — screening ally with rolled wedge deflects ~35% of arriving warheads.
+	var interpose_k: int = 0
+	if hits >= 2:
+		var interposer_m: Dictionary = g._find_wedge_interposer(target, from_point)
+		if not interposer_m.is_empty():
+			interpose_k = mini(hits - 1, maxi(1, floori(float(hits) * 0.35)))
+			hits -= interpose_k
+			g._log("[color=#66f2ff]WEDGE INTERPOSITION: %s shields %s, deflecting %d warhead(s) off its wedge![/color]" % [str(g._shown_name(interposer_m)), str(g._shown_name(target)), interpose_k])
+			if g.tactical_audio != null and (not g._is_hostile(target) or g._detected_ship(target)):
+				g.tactical_audio.play("sidewall_hit", Vector2(interposer_m["pos"]), 0.85)
 	# Build 131: Offensive salvos engaging or hitting a defender suppress its layered PD against boarding craft.
 	if not bool(m.get("probe", false)) and (pd > 0 or hits > 0):
 		target["pd_suppressed_until"] = maxf(float(target.get("pd_suppressed_until", -1.0)), g.game_time + BoardingType.SALVO_SUPPRESS_S)
@@ -976,7 +992,7 @@ func _resolve_salvo(m: Dictionary) -> void:
 	var alpha_m: float = float(m.get("alpha_mult", 1.0))
 	if alpha_m > 1.001:
 		eff_msl_size = maxi(eff_msl_size + 1, int(round(float(eff_msl_size) * alpha_m)))
-	var result: Dictionary = DamageResolverType.apply_hits(target, hits, eff_msl_size, g.damage_rng, from_point)
+	var result: Dictionary = DamageResolverType.apply_hits(target, hits, eff_msl_size, g.damage_rng, from_point, str(m.get("aim_mode", "")))
 	# Build 68: teach the fire planner what a missile that gets past the active defences is worth
 	# (sidewalls and armour included, so hits that do nothing count too).
 	if hits > 0:
@@ -1007,6 +1023,7 @@ func _resolve_salvo(m: Dictionary) -> void:
 		"ecm_kills": ecm,
 		"ship_pd_kills": ship_pd,
 		"escort_pd_kills": escort_pd,
+		"interpose_kills": interpose_k,
 		"pd_kills": pd,
 		"intercept_pct": int_pct,
 		"hits": hits,

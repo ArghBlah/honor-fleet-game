@@ -2808,6 +2808,13 @@ func _open_map_context_menu(mpos: Vector2, kind: String, target_id: String, extr
 								break
 						if has_h_mf:
 							map_ctx_specops_menu.add_item("Sweep Hostile Minefields (%s)" % sname, 35)
+						if state.has_wormhole_link(sys_id):
+							if state.is_wormhole_locked(sys_id):
+								var lock_rem_d: float = float(s.get("wormhole_lockout_days", 0.0))
+								if str(s.get("wormhole_lockout_faction", "")) == state.player_faction:
+									map_ctx_specops_menu.add_item("Lift Wormhole Lockout (%s · %.0fd left)" % [sname, lock_rem_d], 48)
+							else:
+								map_ctx_specops_menu.add_item("Enforce Wormhole Lockout (%d Cr · 30d)" % StrategicStateType.WORMHOLE_LOCKOUT_COST_CR, 48)
 			var owner_id := str(s.get("owner", ""))
 			var can_convoy := (owner_id == state.player_faction) or (not state.is_hostile(state.player_faction, owner_id))
 			if not can_convoy:
@@ -3091,6 +3098,19 @@ func _on_context_menu_id_pressed(id: int) -> void:
 			if fid_ctx != "" and state.fleets.has(fid_ctx):
 				var rec_res: Dictionary = AutonomousDetachmentsType.recall_detachment(state, fid_ctx)
 				_show_toast(str(rec_res.get("msg", "")))
+				_invalidate_hover_route_cache()
+				_refresh_all(true)
+				queue_redraw()
+		48:
+			if state.systems.has(sid_ctx):
+				var wh_res: Dictionary
+				if state.is_wormhole_locked(sid_ctx):
+					wh_res = state.lift_wormhole_lockout(state.player_faction, sid_ctx)
+				elif selected_fleet_id != "" and state.fleets.has(selected_fleet_id):
+					wh_res = state.enforce_wormhole_lockout(selected_fleet_id, sid_ctx)
+				else:
+					wh_res = {"ok": false, "msg": "Select a stationed fleet to enforce Wormhole Lockout."}
+				_show_toast(str(wh_res.get("msg", "")))
 				_invalidate_hover_route_cache()
 				_refresh_all(true)
 				queue_redraw()
@@ -5290,6 +5310,8 @@ func _refresh_inspector() -> void:
 			sys_parts.append("[color=#7aff9a][b]SHIPYARD:[/b] %s (Drydock & Rearm)[/color]" % str(s["yard_name"]))
 		if bool(s["wormhole_hub"]):
 			sys_parts.append("[color=#ffe066][b]WORMHOLE JUNCTION HUB[/b] (+Transit Commerce)[/color]")
+		if state.is_wormhole_locked(selected_sys_id):
+			sys_parts.append("[color=#ff5a52][b]WORMHOLE LOCKOUT ACTIVE[/b] (%.0fd remaining)[/color]" % ceilf(float(s.get("wormhole_lockout_days", 0.0))))
 		if bool(s.get("pirate_base_alive", false)) and bool(s.get("den_discovered", false)):
 			sys_parts.append("[color=#ff66dd][b]PIRATE BASE DETECTED![/b] (Armed Schronienie Station)[/color]")
 		if state.claim_projects.has(selected_sys_id):
@@ -6289,13 +6311,13 @@ func _draw() -> void:
 			draw_arc(sp, base_r + 9.0, 0.0, TAU, 28, Color(0.46, 0.96, 1.0, 0.88 * node_fade), 1.6, true)
 			draw_arc(sp, base_r + 13.5, l_rot, l_rot + TAU * 0.72, 24, Color(1.0, 0.88, 0.42, 0.82 * node_fade), 1.3, true)
 			draw_arc(sp, base_r + 17.5, -l_rot * 0.7, -l_rot * 0.7 + TAU * 0.58, 22, Color(0.42, 0.94, 1.0, 0.48 * node_fade), 1.0, true)
-			# Build 326 (Pass D): Wormhole Lockout barrier ring when transit is interdicted/locked
-			if bool(s.get("wormhole_locked", false)) or float(s.get("wormhole_lockout_days", 0.0)) > 0.01:
-				var lock_col := Color(1.0, 0.34, 0.28, 0.92 * node_fade)
-				for li in range(6):
-					var la0: float = float(li) * (TAU / 6.0) + 0.12
-					draw_arc(sp, base_r + 22.5, la0, la0 + (TAU / 6.0) - 0.24, 6, lock_col, 2.2, true)
-				draw_string(font_bold, sp + Vector2(-34.0, base_r + 33.0), "WH LOCKED", HORIZONTAL_ALIGNMENT_CENTER, 68.0, GameSettingsType.scaled_px(8), lock_col)
+		# Build 326/329: Wormhole Lockout barrier ring on any locked hub or terminus
+		if state.is_wormhole_locked(str(sid)) and state.has_wormhole_link(str(sid)):
+			var lock_col := Color(1.0, 0.34, 0.28, 0.92 * node_fade)
+			for li in range(6):
+				var la0: float = float(li) * (TAU / 6.0) + 0.12
+				draw_arc(sp, base_r + 22.5, la0, la0 + (TAU / 6.0) - 0.24, 6, lock_col, 2.2, true)
+			draw_string(font_bold, sp + Vector2(-34.0, base_r + 33.0), "WH LOCKED", HORIZONTAL_ALIGNMENT_CENTER, 68.0, GameSettingsType.scaled_px(8), lock_col)
 		# Build 322: Visible 0.5d wormhole transit pulse rings on active departure/arrival stars
 		for wp_raw_g in state.recent_wormhole_pulses:
 			if typeof(wp_raw_g) == TYPE_DICTIONARY:

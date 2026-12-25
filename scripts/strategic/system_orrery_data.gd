@@ -562,6 +562,8 @@ static func build_system_orrery(state, sys_id: String) -> Dictionary:
 			"angle": wh_ang,
 			"orbit_r": wh_r,
 			"destinations": wh_destinations,
+			"wormhole_locked": bool(sys.get("wormhole_locked", false)),
+			"wormhole_lockout_days": float(sys.get("wormhole_lockout_days", 0.0)),
 		}
 
 	# Orbital Installations (Shipyard, Depot, Fort/Station, Claim Station, Discovered Pirate Base)

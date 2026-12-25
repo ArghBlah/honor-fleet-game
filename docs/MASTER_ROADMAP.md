@@ -211,9 +211,33 @@
 - **Builds 312–314 — 26-Sprite `1024px` Legacy Remaster (Waves 3A / 3B / 3C, `52/52` Hi-Res Complete)** *(Completed — Builds 312–314)*
   - Faithfully remastered all 26 legacy `512px`/`256px` ship and station sprites at 2K into crisp `1024px` transparent RGBA `.webp` sprites: Wave 3A (7 RMN Manticore hulls, Build 312), Wave 3B (11 Haven/Andermani/Silesia core hulls + pod-cloud launch origin fix & pre-battle placement formation sync, Build 313), and Wave 3C (8 Stations/Misc/Pirates + `--no-rotate` station preservation in `tools/process_ship_sprite.py`, Build 314). All `52/52` ship & station sprites are now hi-res `1024px`.
 
+- **Builds 315–318 — Code Review Pass #3, 4-Bookmark QA & SITS `24v24–48v48` Stress Pass** *(Completed — Builds 315–318)*
+  - Cleared runtime errors and zero-vector edge cases (Build 315); ran 365-day & 3-year headless QA across `1900 / 1905 / 1919 / 1921 PD` bookmarks fixing Mesan cell spawning, sensor net upkeep, mobilization budgets, AI frontier claims, and industry/charter tuning (Builds 316–317); and profiled/optimized `24v24–48v48` SITS combat hot paths (`replay_ops`, `_mount_arc_specs`, per-target salvo bucketing, Build 318).
+
+- **Builds 319–321 — Pod 2D Spatial Clustering, BuLog Crash Fix, Guided Drills, Swap Broadside & Wayfarer LAC Bay** *(Completed — Builds 319–321)*
+  - Upgraded missile pod grouping to true 2D spatial clustering at drifted cloud origins (Build 319); fixed BuLog `upkeep_cr` crash (Build 320); added Quick Play Drills 1–2, `Swap Broadside (180° Fresh Sidewall)`, and `HMAMC Wayfarer` concealed LAC bay unlocked on unmasking (Build 321).
+
+- **Builds 322–326 — 4-Pass 2D Visual & UX Polish Masterwork (`docs/VISUAL_POLISH_PASS_SPEC.md`)** *(Completed — Builds 322–326)*
+  - **Pass A (Builds 322–323):** Deliberate 4X pacing (`0.50 d/s` Galaxy / `0.25 d/s` Orrery), Voronoi territory washes, living convoy pips, rocky sunlit 2D asteroid belts, right-docked Selected Fleet Panel with real top-down ship rows, and `0.45s` zoom-dive transition without flashbang or chrome growth.
+  - **Pass B (Build 324):** Paused-hover stability, 3-line Mockup 3 callout brackets, unified SITS left rail, clustered `N BUOYS` pills, rocky sunlit boulders, and live-numeric ShipCard tooltips.
+  - **Pass C (Build 325):** Unified Deployment Overlay & Scenario Editor onto `Frontier CIC` glassmorphism, tightened pagination (`sparse_pagers=0`), Bureau drawer slide/fade transitions, damped camera easing, and expanded `tools/ui_audit.gd`.
+  - **Pass D (Build 326):** Permanent `BuPersPanel` layout lock (`clipped_buttons=0`), directional impeller/bow-stern/interposition arcs, `AIM: DRV`/`AIM: WPN` reticle tags, diamond PD bursts, crippled hull sparks, `WH LOCKED` rings, and covert `Bolthole` brackets.
+
+- **Build 327 — Final Medium & Low Code Review Cleanup Pass (#4)** *(Completed — Build 327)*
+  - Cleared all remaining audit items across 16 scripts (**0 Open Audit Findings** across all 168 audited files).
+
+- **Build 328 — Tactical Station & Shipyard Zoom Scaling + Ship-to-Station Scale Rebalance** *(Completed — Build 328)*
+  - Unlocked `_ship_scale(px)`-driven zoom scaling (up to `640px`) for orbital stations, shipyards, forts, and depots, added `ShipSpriteLibrary.station_draw_dims()` / `draw_station()`, rebalanced ship-to-station mass curves, and added 8 missing `data/class_mass.tsv` entries.
+
+- **Build 329 — Orrery Label De-Collision, 4 Forward Tie-In Gameplay Mechanics & Legacy Test Suite Repair** *(Completed — Build 329)*
+  - Registered `MANTICORE WORMHOLE JUNCTION` and central star labels with `_place_orrery_label_rect()` (plus horizontal fallback shifts and stable non-pulsing offsets) so orbiting bodies like `Unicorn IV` never overlap.
+  - Wired all 4 Build 326 forward tie-in visual hooks into real gameplay: **Targeted Subsystem Aim** (`AIM: DRV`/`AIM: WPN` in `DamageResolver`/`SalvoOps`/`BeamOps`/`ShipMenuOps`), **Bow/Stern Wall** aspect hardening (Defenses Lv 1 / Era II+ chase-mount trade-off), **Wedge Interposition** (escort wedge deflection for screened consorts), and **Wormhole Lockout** interdiction (80 Cr / 30d lockout blocking non-allied routing & transit with Orrery/Galaxy visuals).
+  - Repaired all 39 stale assertions in `scripts/tests/headless_tests.gd` (733 passed, 0 failed).
+
 ---
 
 ## Upcoming Long-Term Milestones *(Tracked Live in `STATUS.md`)*
 
-1. **Code Review Remaining Low Polish** — Any remaining Low cleanup items from the 168-file audit.
-2. **Full 4X + SITS Balance, Performance & 4-Bookmark QA Pass** — Live playtest tuning across all 4 historical bookmarks (`1900 / 1905 / 1919 / 1921 PD`), AI defense industry & yard-charter balance, save/load regression checks, and large-fleet (`24v24–48v48`) M3 performance verification.
+All planned core 4X, SITS 2.0, art pipeline, code audit, and visual polish milestones through **Build 329** are complete.
+
+- **Optional Future Track — Adaptive Orchestral Soundtrack:** Pre-production blueprint complete (8-track adaptive orchestral plan); **paused** per owner direction.

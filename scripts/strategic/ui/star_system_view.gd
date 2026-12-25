@@ -156,6 +156,22 @@ func _place_orrery_label_rect(base_rect: Rect2, anchor: Vector2) -> Rect2:
 					var edge_pt := Vector2(clampf(anchor.x, cand.position.x, cand.end.x), clampf(anchor.y, cand.position.y, cand.end.y))
 					draw_line(anchor, edge_pt, Color(0.45, 0.80, 0.84, 0.30), 1.0, true)
 				return cand
+	var h_step: float = r.size.x + 12.0
+	for hs_i in range(1, 3):
+		for sx_s in [-1.0, 1.0]:
+			var dx_h: float = float(hs_i) * h_step * sx_s
+			var cand_h := Rect2(clampf(r.position.x + dx_h, min_x, maxf(min_x, max_x - r.size.x)), r.position.y, r.size.x, r.size.y)
+			var test_h: Rect2 = cand_h.grow(2.0)
+			var hit_h: bool = false
+			for pr_raw_h in _placed_label_rects:
+				if test_h.intersects(pr_raw_h as Rect2):
+					hit_h = true
+					break
+			if not hit_h:
+				_placed_label_rects.append(cand_h)
+				var edge_h := Vector2(clampf(anchor.x, cand_h.position.x, cand_h.end.x), clampf(anchor.y, cand_h.position.y, cand_h.end.y))
+				draw_line(anchor, edge_h, Color(0.45, 0.80, 0.84, 0.30), 1.0, true)
+				return cand_h
 	_placed_label_rects.append(r)
 	return r
 
@@ -1462,13 +1478,24 @@ func _draw() -> void:
 						if age_w >= 0.0 and age_w <= 1.6:
 							var wf: float = age_w / 1.6
 							draw_arc(wh_p, wh_r + wf * 64.0 * cam_zoom, 0.0, TAU, 36, Color(0.48, 0.98, 1.0, (1.0 - wf) * 0.72), 2.2 * (1.0 - wf * 0.5), true)
-		var wh_lbl := str(wh_node.get("name", "Wormhole")).to_upper()
+		# Build 329: Wormhole Lockout barrier ring inside the Orrery
+		var wh_locked: bool = bool(wh_node.get("wormhole_locked", false)) or float(wh_node.get("wormhole_lockout_days", 0.0)) > 0.01
+		if wh_locked:
+			var wh_lock_col := Color(1.0, 0.34, 0.28, 0.92)
+			for li in range(6):
+				var la0: float = float(li) * (TAU / 6.0) + 0.12
+				draw_arc(wh_p, wh_r * 1.62, la0, la0 + (TAU / 6.0) - 0.24, 6, wh_lock_col, 2.2, true)
+		var base_wh_r: float = 16.0 if bool(wh_node.get("is_hub", false)) else 12.0
+		var wh_lbl: String = str(wh_node.get("name", "Wormhole")).to_upper()
+		if wh_locked:
+			wh_lbl += " · LOCKED"
 		var wh_w: float = font_bold.get_string_size(wh_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10).x
-		var wh_pos := Vector2(wh_p.x - wh_w * 0.5, wh_p.y + wh_r + 14.0)
-		var wh_rect := Rect2(wh_pos.x - 5.0, wh_pos.y - 10.5, wh_w + 10.0, 14.5)
-		draw_rect(wh_rect, Color(0.016, 0.040, 0.062, 0.86), true)
-		draw_rect(wh_rect, Color(0.98, 0.86, 0.36, 0.42), false, 1.0)
-		draw_string(font_bold, wh_pos, wh_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.98, 0.88, 0.44, 0.95))
+		var wh_base_y: float = wh_p.y + base_wh_r * 1.14 + 14.0
+		var raw_wh_rect := Rect2(wh_p.x - wh_w * 0.5 - 5.0, wh_base_y - 10.5, wh_w + 10.0, 14.5)
+		var wh_rect: Rect2 = _place_orrery_label_rect(raw_wh_rect, wh_p)
+		draw_rect(wh_rect, Color(0.12, 0.024, 0.024, 0.90) if wh_locked else Color(0.016, 0.040, 0.062, 0.86), true)
+		draw_rect(wh_rect, Color(1.0, 0.34, 0.28, 0.72) if wh_locked else Color(0.98, 0.86, 0.36, 0.42), false, 1.0)
+		draw_string(font_bold, Vector2(wh_rect.position.x + 5.0, wh_rect.end.y - 3.5), wh_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(1.0, 0.52, 0.46, 0.98) if wh_locked else Color(0.98, 0.88, 0.44, 0.95))
 
 	# 6. Primary / Binary Star(s) with smooth radial starbloom corona
 	var stars: Array = orrery.get("stars", [])
@@ -1494,10 +1521,11 @@ func _draw() -> void:
 			star_lbl = "%s A/B · BINARY" % str(orrery.get("system_name", "")).to_upper()
 		var sl_w: float = font_bold.get_string_size(star_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10).x
 		var sl_y: float = center.y + maxf(28.0, 36.0 * cam_zoom) + 18.0
-		var sl_rect := Rect2(center.x - sl_w * 0.5 - 5.0, sl_y - 11.0, sl_w + 10.0, 15.0)
+		var raw_sl_rect := Rect2(center.x - sl_w * 0.5 - 5.0, sl_y - 11.0, sl_w + 10.0, 15.0)
+		var sl_rect: Rect2 = _place_orrery_label_rect(raw_sl_rect, center)
 		draw_rect(sl_rect, Color(0.016, 0.040, 0.062, 0.82), true)
 		draw_rect(sl_rect, Color(accent_p.r, accent_p.g, accent_p.b, 0.30), false, 1.0)
-		draw_string(font_bold, Vector2(center.x - sl_w * 0.5, sl_y), star_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, txt_muted)
+		draw_string(font_bold, Vector2(sl_rect.position.x + 5.0, sl_rect.end.y - 4.0), star_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, txt_muted)
 
 	# 7. Planets & Moons (with directional day/night shading facing the primary star)
 	for p_item in (orrery.get("planets", []) as Array):

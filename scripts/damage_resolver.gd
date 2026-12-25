@@ -76,6 +76,17 @@ const DEFAULT_END_ARMOR := 1
 # Build 92 (HOUSE): -1 penetration depth on missile warheads so exteriors, weapons and hull get
 # chewed up before core SI kills destroy nearly-intact ships.
 const MISSILE_DEPTH_MOD := -1
+# Build 329: Targeted Subsystem Aim hit-table code sets.
+const DRIVE_AIM_CODES := ["fwd", "2fwd", "aft", "2aft", "piv", "rol"]
+const WEAPON_AIM_CODES := ["M", "MB", "L", "G", "ET", "pod", "mag"]
+
+
+static func _path_has_aim_code(path: Array, codes: Array) -> bool:
+	for cell_raw in path:
+		var cell_d: Dictionary = cell_raw as Dictionary
+		if codes.has(str(cell_d.get("code", ""))):
+			return true
+	return false
 
 
 static func ensure_state(ship: Dictionary):
@@ -201,10 +212,19 @@ static func sidewall_value(ship: Dictionary, side: String) -> int:
 	if (side == "forward" or side == "aft") and not BUBBLE_SIDEWALL.has(_class_id(ship)):
 		var hl: Dictionary = ship.get("data", {}).get("hit_location", {})
 		var key := "bow_armor" if side == "forward" else "stern_armor"
+		var end_val: int = DEFAULT_END_ARMOR
 		if hl.has(key):
-			return int(hl[key])
-		var ends: Array = SHIP_BOOK_END_ARMOR.get(_class_id(ship), [DEFAULT_END_ARMOR, DEFAULT_END_ARMOR])
-		return int(ends[0 if side == "forward" else 1])
+			end_val = int(hl[key])
+		else:
+			var ends: Array = SHIP_BOOK_END_ARMOR.get(_class_id(ship), [DEFAULT_END_ARMOR, DEFAULT_END_ARMOR])
+			end_val = int(ends[0 if side == "forward" else 1])
+		# Build 329: Active Bow/Stern Wall lowers penetration by 2 (at the cost of blocking chase mounts).
+		if not sidewalls_down(ship):
+			if side == "forward" and bool(ship.get("bow_wall", false)):
+				return maxi(-2, end_val - 2)
+			if side == "aft" and bool(ship.get("stern_wall", false)):
+				return maxi(-2, end_val - 2)
+		return end_val
 	var track := sidewall_track(ship, side)
 	if track.is_empty():
 		return 0
@@ -461,20 +481,20 @@ static func cells_reached(path: Array, points: int, core_armor: int, can_take: C
 # ---------- damage entry points ----------
 
 # Missile warheads. from_point: where the salvo comes from. Pass null when unknown.
-static func apply_hits(ship: Dictionary, hit_count: int, missile_size: int, rng: RandomNumberGenerator, from_point = null) -> Dictionary:
+static func apply_hits(ship: Dictionary, hit_count: int, missile_size: int, rng: RandomNumberGenerator, from_point = null, aim_mode: String = "") -> Dictionary:
 	if uses_book_model(ship):
 		var hits: Array = []
 		for i in range(hit_count):
 			hits.append({"damage": missile_size, "span": 1})
-		return _resolve_book(ship, hits, rng, from_point, "missile")
-	return _resolve_house_missiles(ship, hit_count, missile_size, rng, from_point)
+		return _resolve_book(ship, hits, rng, from_point, "missile", aim_mode)
+	return _resolve_house_missiles(ship, hit_count, missile_size, rng, from_point, aim_mode)
 
 
 # Beam hits: one entry per beam, each {"damage": int, "span": int}. Damage is already adjusted for range.
-static func apply_beam_hits(ship: Dictionary, hits: Array, rng: RandomNumberGenerator, from_point) -> Dictionary:
+static func apply_beam_hits(ship: Dictionary, hits: Array, rng: RandomNumberGenerator, from_point, aim_mode: String = "") -> Dictionary:
 	if uses_book_model(ship):
-		return _resolve_book(ship, hits, rng, from_point, "beam")
-	return _resolve_house_beams(ship, hits, rng, from_point)
+		return _resolve_book(ship, hits, rng, from_point, "beam", aim_mode)
+	return _resolve_house_beams(ship, hits, rng, from_point, aim_mode)
 
 
 static func _new_result(hit_count: int, model: String) -> Dictionary:
@@ -505,7 +525,7 @@ static func _new_result(hit_count: int, model: String) -> Dictionary:
 	}
 
 
-static func _resolve_book(ship: Dictionary, hits: Array, rng: RandomNumberGenerator, from_point, kind: String) -> Dictionary:
+static func _resolve_book(ship: Dictionary, hits: Array, rng: RandomNumberGenerator, from_point, kind: String, aim_mode: String = "") -> Dictionary:
 	ship["book_damage"] = true
 	var result := _new_result(hits.size(), "book")
 	var state: ShipDamageState = ensure_state(ship)
@@ -537,7 +557,9 @@ static func _resolve_book(ship: Dictionary, hits: Array, rng: RandomNumberGenera
 	var sw_lost_base: int = int(ship.get("sidewall_lost", {}).get(wall_side(ship, side), 0))
 	var pending_burns := 0
 	var penetrating: Array = []
-	var depth_mod := MISSILE_DEPTH_MOD if kind == "missile" else 0
+	var norm_aim: String = aim_mode.strip_edges().to_lower()
+	var aim_active: bool = norm_aim in ["drive", "weapons"]
+	var depth_mod: int = MISSILE_DEPTH_MOD if kind == "missile" else (-1 if aim_active else 0)
 	for hit in hits:
 		var hd: Dictionary = hit as Dictionary
 		# Build 204 (SITS C6.342): Grav Lance strips sidewall boxes directly at point-blank range.
@@ -610,6 +632,19 @@ static func _resolve_book(ship: Dictionary, hits: Array, rng: RandomNumberGenera
 			else:
 				lane = shifted
 		var can_take := func(code: String) -> bool: return _can_take(ship, code, eff_mount, eff_side)
+		# Build 329: Targeted Subsystem Aim (best-of-2 lane roll + +/-1 nudge toward desired system codes)
+		if aim_active:
+			var aim_codes: Array = DRIVE_AIM_CODES if norm_aim == "drive" else WEAPON_AIM_CODES
+			if not _path_has_aim_code(grid.path(eff_side, lane, 0), aim_codes):
+				var alt_lane: int = roll_2d10_plus(rng)
+				if _path_has_aim_code(grid.path(eff_side, alt_lane, 0), aim_codes):
+					lane = alt_lane
+				else:
+					for nudge in [-1, 1]:
+						var n_lane: int = clampi(lane + int(nudge), 2, 20)
+						if n_lane != lane and _path_has_aim_code(grid.path(eff_side, n_lane, 0), aim_codes):
+							lane = n_lane
+							break
 		var reach := floori(float(int(hit["span"])) / 2.0)
 		for shift in range(-reach, reach + 1):
 			var cells := cells_reached(grid.path(eff_side, lane, shift), int(hit["depth"]), core_armor, can_take)
@@ -798,7 +833,7 @@ static func _si_hit(ship: Dictionary, rng: RandomNumberGenerator, result: Dictio
 
 # ---------- simple house model (ships without book data, and the headless tests) ----------
 
-static func _resolve_house_missiles(ship: Dictionary, hit_count: int, missile_size: int, rng: RandomNumberGenerator, from_point) -> Dictionary:
+static func _resolve_house_missiles(ship: Dictionary, hit_count: int, missile_size: int, rng: RandomNumberGenerator, from_point, aim_mode: String = "") -> Dictionary:
 	var state: ShipDamageState = ensure_state(ship)
 	var grid = ship.get("hit_grid")
 	# HOUSE: each hit does ceil(size / 4) hull boxes, doubled on core codes.
@@ -806,11 +841,14 @@ static func _resolve_house_missiles(ship: Dictionary, hit_count: int, missile_si
 	var mount := facing_mount(ship, from_point)
 	var result := _new_result(hit_count, "house")
 	result["facing_mount"] = mount
+	var norm_aim_m: String = aim_mode.strip_edges().to_lower()
 	for _index in range(hit_count):
 		var rolled := {"roll": 0, "code": "hull"}
 		if grid != null and grid.has_method("roll_location"):
 			rolled = grid.roll_location(rng)
 		var code := str(rolled["code"])
+		if not (code in ShipDamageStateType.CORE_CODES) and norm_aim_m in ["drive", "weapons"] and rng.randf() < 0.35:
+			code = ("fwd" if rng.randf() < 0.5 else "aft") if norm_aim_m == "drive" else ("M" if rng.randf() < 0.6 else "L")
 		var damage := per_hit * (2 if code in ShipDamageStateType.CORE_CODES else 1)
 		state.record_hit(code, int(rolled["roll"]), damage)
 		result["hull_damage"] += damage
@@ -837,7 +875,7 @@ static func _resolve_house_missiles(ship: Dictionary, hit_count: int, missile_si
 	return result
 
 
-static func _resolve_house_beams(ship: Dictionary, hits: Array, rng: RandomNumberGenerator, from_point) -> Dictionary:
+static func _resolve_house_beams(ship: Dictionary, hits: Array, rng: RandomNumberGenerator, from_point, aim_mode: String = "") -> Dictionary:
 	var state: ShipDamageState = ensure_state(ship)
 	var grid = ship.get("hit_grid")
 	var mount := facing_mount(ship, from_point)
@@ -845,6 +883,7 @@ static func _resolve_house_beams(ship: Dictionary, hits: Array, rng: RandomNumbe
 	result["facing_mount"] = mount
 	var side_h: String = incoming_side(ship, from_point)
 	var broad_h: bool = (side_h == "port" or side_h == "starboard")
+	var norm_aim_b: String = aim_mode.strip_edges().to_lower()
 	for hit in hits:
 		var hd: Dictionary = hit as Dictionary
 		if bool(hd.get("grav_lance", false)):
@@ -863,6 +902,8 @@ static func _resolve_house_beams(ship: Dictionary, hits: Array, rng: RandomNumbe
 		var code := "hull"
 		if grid != null and grid.has_method("roll_location"):
 			code = str(grid.roll_location(rng)["code"])
+		if not (code in ShipDamageStateType.CORE_CODES) and norm_aim_b in ["drive", "weapons"] and rng.randf() < 0.35:
+			code = ("fwd" if rng.randf() < 0.5 else "aft") if norm_aim_b == "drive" else ("M" if rng.randf() < 0.6 else "L")
 		if code in ShipDamageStateType.CORE_CODES:
 			boxes *= 2
 			result["core_hits"] += 1

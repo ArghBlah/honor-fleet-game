@@ -139,7 +139,22 @@ func fire_beams(shooter: Dictionary, target: Dictionary) -> void:
 		if not bool(g._is_hostile(shooter)) and g.has_method("_chatter_emit"):
 			g._chatter_emit("beams_fired", shooter, {"target_name": str(g._shown_name(target)), "count": hits.size()})
 		g._log("%s beams fire on %s at range %d: %d beams, %d damage total." % [str(g._shown_name(shooter)), str(g._shown_name(target)), r, hits.size(), total])
-		var result := DamageResolverType.apply_beam_hits(target, hits, g.damage_rng, Vector2(shooter["pos"]))
+		# Build 329: Wedge Interposition — screening ally with rolled wedge deflects half of beam shots.
+		var interposer: Dictionary = g._find_wedge_interposer(target, Vector2(shooter["pos"]))
+		var deflected_ip: int = 0
+		if not interposer.is_empty() and not hits.is_empty():
+			deflected_ip = mini(hits.size(), ceili(float(hits.size()) * 0.5))
+			for _di in range(deflected_ip):
+				hits.pop_back()
+			g._log("[color=#66f2ff]WEDGE INTERPOSITION: %s deflects %d beam shot(s) aimed at %s onto its impeller wedge![/color]" % [str(g._shown_name(interposer)), deflected_ip, str(g._shown_name(target))])
+			if g.tactical_audio != null:
+				g.tactical_audio.play("sidewall_hit", Vector2(interposer["pos"]), 0.85)
+		var result: Dictionary
+		if hits.is_empty() and deflected_ip > 0:
+			result = {"model": "book", "hits": 0, "penetrated": 0, "deflected": deflected_ip, "hull_damage": 0, "side": side, "locations": PackedStringArray()}
+		else:
+			var aim_m_b: String = str(shooter.get("aim_mode", ""))
+			result = DamageResolverType.apply_beam_hits(target, hits, g.damage_rng, Vector2(shooter["pos"]), aim_m_b)
 		var shooter_side: String = "hostile" if bool(g._is_hostile(shooter)) else "friendly"
 		var hull_dmg: int = int(result.get("hull_damage", 0))
 		g._record_event("beam_fire", {

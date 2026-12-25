@@ -776,6 +776,11 @@ func _apply_strategic_fleet_state(tac_ships: Array, strat_ships: Array, faction_
 		var c_pct := clampf(float(ss.get("cm_pct", 100.0)), 0.0, 100.0) / 100.0
 		ts["cm_magazine"] = roundi(float(ts["cm_magazine_max"]) * c_pct)
 		ts["strategic_tech"] = tmods.duplicate()
+		# Build 329: Enable Bow/Stern Wall aspect hardening for Defenses Lv 1+ or Grayson hulls.
+		var bw_cap: bool = bool(tmods.get("bow_wall", false)) or faction_id == "grayson"
+		ts["bow_wall_capable"] = bw_cap
+		ts["bow_wall"] = bw_cap
+		ts["stern_wall"] = false
 		ts["max_accel"] = float(ts.get("max_accel", 1.0)) * float(tmods.get("accel_mult", 1.0)) * accel_boon_mult
 		ts["statesec_commissar"] = statesec_active
 		# Build 206: Mild combat teething penalties for unseasoned [SHAKEDOWN] ships
