@@ -3,7 +3,7 @@
 > **Single Source of Truth:** Every new Gemini or Antigravity chat reads **`AGENTS.md` + `STATUS.md`** first and updates **`STATUS.md` + `PROJECT_NOTES.md`** at the end of every build. Never duplicate backlog/status across other docs.
 
 - **Live Build:** 328
-- **Last Feature Commit:** Build 328 (`main` → `ssh-origin/main`)
+- **Last Feature Commit:** Build 328 (`e9a8c81`, `main` → `ssh-origin/main`)
 - **Installed Assets:** `74/74` portraits · `19/19` hero plates · `52/52` ship sprites (100% faction × tier coverage; `52/52` hi-res `1024px`) · `4/4` intro paintings · `48` VHF CIC radio clips
 - **Code Audit Status (168 files):** **0 Critical Bugs · 0 High Bugs · 0 High Perf · 0 Remaining Medium Perf · 0 Open Audit Findings** (Passes #1–#4 complete across Builds 309, 310, 315, 327)
 - **Automated Gatekeeper:** `python3 tools/check_build.py` (checks build sync, LF/tabs, clean staging, Godot `--check-only`)
@@ -12,18 +12,21 @@
 
 ## In-Progress Handoff
 
-- **Current Build & Commit:** **Build 328** (pending push on `main` → `ssh-origin/main`; clean working tree except untouched `M data/rmn/daedalus_pilot.json` and `M docs/HONORVERSE_LORE_BIBLE.md` — never commit or revert either).
+- **Current Build & Commit:** **Build 328 (`e9a8c81`)**, pushed to `ssh-origin/main` (clean working tree except untouched `M data/rmn/daedalus_pilot.json` and `M docs/HONORVERSE_LORE_BIBLE.md` — never commit or revert either).
 - **Verified / Half-Done:**
-  - **Build 328 — Tactical Station & Shipyard Zoom Scaling + Ship-to-Station Scale Rebalance:** Unlocked zoom-coupled scaling for orbital shipyards, depots, forts, claim stations, generic stations, and traders in `scenario_runtime.gd` (replacing the hard `26px` cap with `_ship_scale(px)`-driven sizing up to `640px`, viewport culling, fading perimeter rings, and sleek bottom-center label badges); fitted station sprites cleanly to their longest axis via `ShipSpriteLibrary.station_draw_dims()` / `draw_station()`; expanded `tier == "station"` (`1.95x → 3.35x`) and `tier == "platform"` (`1.95x → 2.15x`) in `ship_sprite_library.gd`; refined `ShipSilhouette` mass curve (`SCALE_SMALL 0.65→0.56`, `SCALE_MIN 0.5→0.44`, `SCALE_MAX 2.0→2.45`); added the 8 missing `data/class_mass.tsv` entries (including `schronienie` at `15,000,000 t`); and added `tactical_station_zoom` to `tools/ui_audit.gd`.
-  - **Build 327 (`8184eaf`) — Final Medium & Low Code Review Cleanup Pass (#4):** Complete (0 Open Audit Findings).
-  - **Builds 322–326 — Visual Polish Masterwork (Passes A–D) + BuPers Layout Fix:** All complete and pushed (`0d4a637`, `7c218f6`, `4e24918`, `4046da1`, `0d4102a`).
-  - Nothing is half-done on disk.
+  - **Build 328 (`e9a8c81`) — Tactical Station & Shipyard Zoom Scaling + Ship-to-Station Scale Rebalance:** Verified on Metal 4.0 GPU screenshots and confirmed live by owner.
+  - **Build 327 (`8184eaf`) — Final Medium & Low Code Review Cleanup Pass (#4):** Complete (0 Open Audit Findings across 168 files).
+  - **Builds 322–326 — Visual Polish Masterwork (Passes A–D) + Permanent BuPers Layout Fix:** Complete and pushed (`0d4a637`, `7c218f6`, `4e24918`, `4046da1`, `0d4102a`).
+  - **Soundtrack Pre-Production (discussion only, no files created yet):** Defined an 8-track adaptive orchestral blueprint inspired by *Masters of the Air*, *1917*, *The Post*, *Preparations for Battle (Glory)*, and *Battlestar Galactica*; gave the owner 3 starter Suno/Udio instrumental test prompts (Main Theme, Admiralty Chart, Missiles Inbound). Nothing is half-done on disk.
 - **Exact Next Step + Files to Touch:**
-  - All Active Work Queue milestones and code-audit passes are **COMPLETE**. Next priorities: owner live-playtest feedback or new gameplay milestones from owner direction.
+  - Await owner feedback on the Suno/Udio test takes (or choice of fallback: local M3 open-source AI, CC-BY orchestral tracks, or custom MIDI + FluidSynth).
+  - Once keeper audio tracks are placed in `assets/audio/music/`: trim/seamless-loop/normalize (`-16 LUFS`) to `.ogg` via `/opt/homebrew/bin/ffmpeg`, then wire an adaptive music engine (`scripts/audio/tactical_audio.gd` or `scripts/audio/music_manager.gd`), Music volume setting (`scripts/ui/game_settings.gd`, `scripts/ui/tactical_hud_ops.gd`, `scripts/ui/main_menu_overlay.gd`), and minimal state hooks (`scripts/playtest.gd`, `scripts/strategic/strategic_map_ui.gd`).
 - **Open Bugs / Decisions:**
-  - **Pending live confirmation:** Build 322 Pass A motion/feel (`0.45s` zoom-dive, eased fleet kinematics, auto-slow corner callout) plus Build 321 Quick Play Drills 1 & 2, Swap Broadside, and Wayfarer Hidden LAC Bay.
-  - **Known untouched local files:** `data/rmn/daedalus_pilot.json` and `docs/HONORVERSE_LORE_BIBLE.md` are intentionally modified locally — exclude from all commits.
-  - **Optional tech debt (unscheduled):** `scripts/tests/headless_tests.gd` has 36 stale API test failures from older builds if the owner ever wants that legacy test harness modernized.
+  - **Soundtrack source decision:** Testing Option 1 (Suno/Udio free-tier instrumental prompts); note licensing consideration if the game is ever sold commercially.
+  - **Minor visual polish item (low priority):** Orrery `MANTICORE WORMHOLE JUNCTION` label can briefly overlap `Unicorn IV` when that body orbits adjacent to the junction (`scripts/strategic/ui/star_system_view.gd`).
+  - **Pending live confirmation:** Build 321 Quick Play Drills 1 & 2, Swap Broadside, and Wayfarer Hidden LAC Bay.
+  - **Known untouched local files:** `data/rmn/daedalus_pilot.json` and `docs/HONORVERSE_LORE_BIBLE.md` — exclude from all commits.
+  - **Optional tech debt (unscheduled):** `scripts/tests/headless_tests.gd` has 36 stale API test failures from older builds.
 
 ---
 
