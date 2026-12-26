@@ -12,6 +12,7 @@ const SensorNetSystemType = preload("res://scripts/strategic/sensor_net_system.g
 const FogOfWarType = preload("res://scripts/strategic/fog_of_war.gd")
 const DomesticFactionsType = preload("res://scripts/strategic/domestic_factions.gd")
 const PirateOpsType = preload("res://scripts/strategic/pirate_ops.gd")
+const EmpireIdentityType = preload("res://scripts/strategic/empire_identity.gd")
 
 const MAX_STAGED_OPS := 2
 const QUEST_DEADLINE_DAYS := 55.0
@@ -27,6 +28,22 @@ const FUNDING_TIERS := {
 	"heavy": {"label": "Heavy (240 Cr · +12% / -10% Risk)", "cost_cr": 240, "success_bonus": 12, "risk_reduce": 10},
 	"black": {"label": "Black-Budget (380 Cr · +22% / -18% Risk)", "cost_cr": 380, "success_bonus": 22, "risk_reduce": 18},
 }
+
+
+static func op_cost_for(faction_id: String, funding_tier: String) -> int:
+	var f_def: Dictionary = FUNDING_TIERS.get(funding_tier, FUNDING_TIERS["standard"])
+	return roundi(float(f_def.get("cost_cr", 120)) * EmpireIdentityType.get_float(faction_id, "oni_cost_mult", 1.0))
+
+
+static func funding_tier_label(faction_id: String, funding_tier: String) -> String:
+	var f_def: Dictionary = FUNDING_TIERS.get(funding_tier, FUNDING_TIERS["standard"])
+	var c: int = op_cost_for(faction_id, funding_tier)
+	var sb: int = int(f_def.get("success_bonus", 0))
+	var rr: int = int(f_def.get("risk_reduce", 0))
+	var base_name: String = "Standard" if funding_tier == "standard" else ("Heavy" if funding_tier == "heavy" else "Black-Budget")
+	if sb == 0 and rr == 0:
+		return "%s (%d Cr)" % [base_name, c]
+	return "%s (%d Cr · +%d%% / -%d%% Risk)" % [base_name, c, sb, rr]
 
 # Build 143: Upgradeable ONI Institutional Directorates (Levels 0..3)
 const MAX_CAP_LEVEL := 3
@@ -826,7 +843,8 @@ static func compute_op_odds(state, op: Dictionary) -> Dictionary:
 	var ci_lv := capability_level(state, "counter_intel") if op_fac == str(state.player_faction) else 0
 	var bo_lv := capability_level(state, "black_ops") if op_fac == str(state.player_faction) else 0
 	var is_black_op := okind in ["sabotage_munitions", "sabotage_spares", "slipway_sabotage", "parliamentary_pressure"]
-	var succ := int(op_def["base_success"]) + int(f_def["success_bonus"]) + slv * 4 + polity_succ + dc_lv * 5 + (bo_lv * 6 if is_black_op else 0)
+	var id_succ: int = roundi(EmpireIdentityType.get_float(op_fac, "oni_succ_bonus", 0.0) * 100.0)
+	var succ := int(op_def["base_success"]) + int(f_def["success_bonus"]) + slv * 4 + polity_succ + id_succ + dc_lv * 5 + (bo_lv * 6 if is_black_op else 0)
 	var risk := int(op_def["base_risk"]) - int(f_def["risk_reduce"]) - slv * 3 - ci_lv * 6
 	if bool(op.get("quest_completed", false)):
 		succ += int(op_def["quest_bonus"])
@@ -892,7 +910,7 @@ static func stage_operation(state, faction_id: String, op_kind: String, target_f
 			if str(ts.get("owner", "")) != clean_target_fac:
 				return {"ok": false, "msg": "Target system must belong to the chosen rival empire."}
 	var f_def: Dictionary = FUNDING_TIERS[funding_tier]
-	var cost := float(f_def["cost_cr"])
+	var cost := float(op_cost_for(faction_id, funding_tier))
 	var emp: Dictionary = state.empires[faction_id]
 	if float(emp["treasury"]) < cost:
 		return {"ok": false, "msg": "Need %d Cr to fund this ONI operation." % roundi(cost)}
@@ -1025,7 +1043,8 @@ static func execute_operation(state, op_id: String, force_succ_roll: int = -1, f
 				return {"ok": false, "msg": "Operation is already infiltrating target (%dd remaining)." % ceili(maxf(0.1, float(op.get("exec_days_left", 1.0))))}
 			var odef: Dictionary = OP_DEFS.get(str(op.get("op_kind", "")), OP_DEFS["sabotage_munitions"])
 			var bo_mult := maxf(0.60, 1.0 - 0.12 * float(capability_level(state, "black_ops")))
-			var dur := maxf(5.0, float(odef.get("exec_days", 25.0)) * bo_mult)
+			var id_exec: float = EmpireIdentityType.get_float(str(op.get("faction", state.player_faction)), "oni_exec_days_mult", 1.0)
+			var dur := maxf(4.0, float(odef.get("exec_days", 25.0)) * bo_mult * id_exec)
 			op["status"] = "executing"
 			op["exec_days_total"] = dur
 			op["exec_days_left"] = dur

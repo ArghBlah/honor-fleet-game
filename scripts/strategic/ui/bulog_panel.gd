@@ -736,7 +736,7 @@ func _refresh_production(pf: String, emp: Dictionary, proj: Dictionary) -> void:
 			ubtn.tooltip_text = "Tier 3 Fleet Base (Maximum): +50%% local Missiles & Spares output, +%d Msl / +%d Spr storage cap (%d Cr/yr depot upkeep)." % [max_mcap, max_scap, max_upkeep]
 			ubtn.disabled = true
 		else:
-			var uc := BuLogType.depot_upgrade_cost(depot_lv)
+			var uc := BuLogType.depot_upgrade_cost(depot_lv, state.player_faction)
 			var next_lv := depot_lv + 1
 			var build_d := roundi(float(uc.get("days", 150.0)))
 			var next_upkeep := int(BuLogType.DEPOT_ANNUAL_UPKEEP_BY_TIER.get(next_lv, 180))

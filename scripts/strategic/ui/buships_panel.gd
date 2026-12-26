@@ -6,6 +6,7 @@ const StrategicStateType = preload("res://scripts/strategic/strategic_state.gd")
 const BuShipsType = preload("res://scripts/strategic/buships_system.gd")
 const BuPersType = preload("res://scripts/strategic/bupers_system.gd")
 const BuResType = preload("res://scripts/strategic/bures_system.gd")
+const EmpireIdentityType = preload("res://scripts/strategic/empire_identity.gd")
 const ShipDesignerPanelType = preload("res://scripts/strategic/ui/ship_designer_panel.gd")
 const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
 const CicPagedListType = preload("res://scripts/ui/cic_paged_list.gd")
@@ -33,6 +34,7 @@ var slipway_pips: CicWidgetsType.LevelPips
 var expand_btn: Button
 var tier_btn: Button
 var charter_btn: Button
+var privateer_btn: Button
 var fleet_opt: OptionButton
 var hide_locked_btn: Button
 var era_filter_btns: Dictionary = {}
@@ -150,6 +152,18 @@ func _build_ui() -> void:
 		changed.emit(str(res.get("msg", "")))
 	)
 	top.add_child(charter_btn)
+
+	privateer_btn = Button.new()
+	privateer_btn.text = "Hire Privateers"
+	privateer_btn.add_theme_color_override("font_color", Color(0.45, 0.96, 0.68))
+	privateer_btn.visible = false
+	privateer_btn.pressed.connect(func() -> void:
+		if state == null:
+			return
+		var res := BuShipsType.hire_privateer_squadron(state, state.player_faction, selected_yard_sys)
+		changed.emit(str(res.get("msg", "")))
+	)
+	top.add_child(privateer_btn)
 
 	var cols := HBoxContainer.new()
 	cols.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -444,15 +458,30 @@ func refresh(st: StrategicStateType) -> void:
 	if charter_btn != null:
 		charter_btn.visible = true
 		var cname: String = BuShipsType.private_charter_name(pf)
+		var c_cost: int = BuShipsType.private_charter_cost(pf)
+		var disc_pct: int = roundi((1.0 - BuShipsType.private_charter_escort_discount(pf)) * 100.0)
 		if ch_rem > BuShipsType.PRIVATE_CHARTER_RENEW_WINDOW:
 			charter_btn.text = "Charter Active (%dd)" % ceili(ch_rem)
 			charter_btn.disabled = true
-			charter_btn.tooltip_text = "%s contracted at %s (%d days left):\n• +1 temporary construction slipway\n• +20%% build & drydock repair speed\n• -10%% Credit cost on Era I/II escorts & cruisers (1-slip hulls)\nRenewable when <=60d remain." % [cname, str(sys.get("yard_name", "Shipyard")), ceili(ch_rem)]
+			charter_btn.tooltip_text = "%s contracted at %s (%d days left):\n• +1 temporary construction slipway\n• +20%% build & drydock repair speed\n• -%d%% Credit cost on Era I/II escorts & cruisers (1-slip hulls)\nRenewable when <=60d remain." % [cname, str(sys.get("yard_name", "Shipyard")), ceili(ch_rem), disc_pct]
 		else:
 			var act_lbl: String = "Renew Charter" if ch_active else "Charter Yard"
-			charter_btn.text = "%s (%d Cr)" % [act_lbl, BuShipsType.PRIVATE_CHARTER_CR]
-			charter_btn.disabled = float(emp["treasury"]) < float(BuShipsType.PRIVATE_CHARTER_CR)
-			charter_btn.tooltip_text = "Contract %s for 1 year (%d Cr, 360 days):\n• +1 temporary construction slipway\n• +20%% build & drydock repair speed\n• -10%% Credit cost on Era I/II escorts & cruisers (1-slip hulls)." % [cname, BuShipsType.PRIVATE_CHARTER_CR]
+			charter_btn.text = "%s (%d Cr)" % [act_lbl, c_cost]
+			charter_btn.disabled = float(emp["treasury"]) < float(c_cost)
+			charter_btn.tooltip_text = "Contract %s for 1 year (%d Cr, 360 days):\n• +1 temporary construction slipway\n• +20%% build & drydock repair speed\n• -%d%% Credit cost on Era I/II escorts & cruisers (1-slip hulls)." % [cname, c_cost, disc_pct]
+	if privateer_btn != null:
+		var can_priv: bool = EmpireIdentityType.get_bool(pf, "can_hire_privateers", false)
+		privateer_btn.visible = can_priv
+		if can_priv:
+			var p_cost: int = EmpireIdentityType.get_int(pf, "privateer_cost", 320)
+			var p_cd: float = BuShipsType.privateer_cooldown_remaining(state, pf)
+			if p_cd > 0.01:
+				privateer_btn.text = "Privateers (%dd)" % ceili(p_cd)
+				privateer_btn.disabled = true
+			else:
+				privateer_btn.text = "Hire Privateers (%d Cr)" % p_cost
+				privateer_btn.disabled = float(emp["treasury"]) < float(p_cost)
+			privateer_btn.tooltip_text = "Silesian Shadow Fleet: Commission an instant combat-ready Privateer Squadron (1 Light Cruiser + 1 Destroyer, shakedown complete) at this shipyard (%d Cr, 180-day cooldown)." % p_cost
 
 	# Build 271: Target fleet dropdown lists ALL active player fleets for automatic delivery (+ Reserve Fleet fallback)
 	fleet_opt.clear()
@@ -542,9 +571,10 @@ func _refresh_catalog(sys: Dictionary, emp: Dictionary, bp: Dictionary, spd: flo
 		elif era_filter == "era3" and hull_era < 3:
 			continue
 		shown_cnt += 1
-		var base_cr := int(spec["cost_cr"])
 		var cr_c := roundi(BuShipsType.ship_credit_cost_at_yard(state, sys, cid, state.player_faction))
-		var disc_tag := " [-10% Charter]" if cr_c < base_cr else ""
+		var has_ch_disc: bool = BuShipsType.is_charter_active(sys) and int(spec.get("era_tier", 1)) <= 2 and int(spec.get("slip_weight", 1)) <= 1
+		var ch_disc_pct: int = roundi((1.0 - BuShipsType.private_charter_escort_discount(state.player_faction)) * 100.0)
+		var disc_tag := (" [-%d%% Charter]" % ch_disc_pct) if has_ch_disc else ""
 		var sp_c := int(spec["cost_spares"])
 		var crew_c := int(spec["crew_req"])
 		var eff_days := roundi(BuShipsType.effective_build_days(state, float(spec["build_days"])) / maxf(0.25, spd))

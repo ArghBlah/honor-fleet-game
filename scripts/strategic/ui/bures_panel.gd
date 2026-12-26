@@ -4,6 +4,7 @@ extends VBoxContainer
 
 const StrategicStateType = preload("res://scripts/strategic/strategic_state.gd")
 const BuResType = preload("res://scripts/strategic/bures_system.gd")
+const EmpireIdentityType = preload("res://scripts/strategic/empire_identity.gd")
 const CicWidgetsType = preload("res://scripts/ui/cic_widgets.gd")
 const CicThemeType = preload("res://scripts/ui/cic_theme.gd")
 
@@ -16,6 +17,7 @@ var _dragging_fields: Dictionary = {}
 
 var budget_slider: HSlider
 var top_pills_hb: HBoxContainer
+var license_btn: Button
 var fields_grid: GridContainer
 var field_widgets: Dictionary = {}
 var log_box: RichTextLabel
@@ -156,6 +158,24 @@ func _build_ui() -> void:
 		changed.emit("BuRes allocations set to national naval doctrine.")
 	)
 	top.add_child(doc_btn)
+
+	license_btn = Button.new()
+	license_btn.text = "License Tech"
+	license_btn.custom_minimum_size = Vector2(0.0, 30.0)
+	license_btn.add_theme_font_size_override("font_size", 12)
+	license_btn.add_theme_color_override("font_color", Color(0.45, 0.96, 0.68))
+	CicThemeType.apply_bold(license_btn)
+	license_btn.visible = false
+	license_btn.pressed.connect(func() -> void:
+		if state == null:
+			return
+		var tgt_f: String = _pick_license_field()
+		if tgt_f == "":
+			return
+		var res := BuResType.purchase_tech_license(state, state.player_faction, tgt_f)
+		changed.emit(str(res.get("msg", "")))
+	)
+	top.add_child(license_btn)
 
 	fields_grid = GridContainer.new()
 	fields_grid.columns = 2
@@ -386,6 +406,22 @@ func refresh(st: StrategicStateType) -> void:
 	var pf := state.player_faction
 	var emp: Dictionary = state.empires[pf]
 	var br := BuResType.ensure_empire_bures(emp, pf)
+	if license_btn != null:
+		var can_lic: bool = EmpireIdentityType.get_bool(pf, "can_license_tech", false)
+		license_btn.visible = can_lic
+		if can_lic:
+			var lic_cost: int = EmpireIdentityType.get_int(pf, "tech_license_cost", 260)
+			var lic_rp: int = roundi(EmpireIdentityType.get_float(pf, "tech_license_rp", 45.0))
+			var cd_rem: float = BuResType.tech_license_cooldown_remaining(state, pf)
+			var tgt_f: String = _pick_license_field()
+			var tgt_lbl: String = str((BuResType.FIELD_DEFS.get(tgt_f, {}) as Dictionary).get("short", "Tech")) if tgt_f != "" else "All Mastered"
+			if cd_rem > 0.01:
+				license_btn.text = "License Tech (%dd)" % ceili(cd_rem)
+				license_btn.disabled = true
+			else:
+				license_btn.text = "License %s (+%d RP · %d Cr)" % [tgt_lbl, lic_rp, lic_cost]
+				license_btn.disabled = (tgt_f == "" or float(emp.get("treasury", 0.0)) < float(lic_cost))
+			license_btn.tooltip_text = "Silesian Mercantile Doctrine: Purchase foreign %s patents (+%d RP for %d Cr, 180-day cooldown). Targets your highest-allocated non-mastered discipline." % [tgt_lbl, lic_rp, lic_cost]
 	var disc: Array = br["discoveries"]
 	if disc.is_empty():
 		log_box.text = "[color=#7f94aa]No breakthroughs yet. Fund BuRes labs and advance campaign months to trigger discoveries.[/color]"
@@ -397,3 +433,24 @@ func refresh(st: StrategicStateType) -> void:
 			lines.append("[color=#7a8fa6][%s][/color] [color=#ffd266][b]%s Lv.%d — %s:[/b][/color] %s" % [
 				str(d["date"]), fshort, int(d["level"]), str(d["name"]), str(d["effect"])])
 		log_box.text = "\n".join(lines)
+
+
+func _pick_license_field() -> String:
+	if state == null or not state.empires.has(state.player_faction):
+		return ""
+	var pf: String = str(state.player_faction)
+	var emp: Dictionary = state.empires[pf]
+	var br: Dictionary = BuResType.ensure_empire_bures(emp, pf)
+	var levels: Dictionary = br["levels"]
+	var alloc: Dictionary = br["alloc"]
+	var best_f := ""
+	var best_pct := -1.0
+	for f_v in BuResType.FIELD_ORDER:
+		var fid := str(f_v)
+		if int(levels.get(fid, 0)) >= BuResType.MAX_LEVEL:
+			continue
+		var pct: float = float(alloc.get(fid, 0.0))
+		if pct > best_pct:
+			best_pct = pct
+			best_f = fid
+	return best_f

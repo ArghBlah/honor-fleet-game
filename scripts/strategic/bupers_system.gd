@@ -11,6 +11,7 @@ const MinorPolitiesType = preload("res://scripts/strategic/minor_polities.gd")
 const SpotlightChronicleType = preload("res://scripts/strategic/spotlight_chronicle.gd")
 const PortraitLibraryType = preload("res://scripts/ui/portrait_library.gd")
 const CharacterNamesType = preload("res://scripts/combat/character_names.gd")
+const EmpireIdentityType = preload("res://scripts/strategic/empire_identity.gd")
 
 const CAPITAL_MAP := {
 	"manticore": "manticore",
@@ -1977,12 +1978,13 @@ static func record_fleet_admiral_battle(state, flt: Dictionary, won: bool, sys_n
 	append_battle_record(adm, state, sys_name, flt_label, won, opponent_label)
 
 
-static func award_post_battle_officer_growth(state, ship: Dictionary, won: bool, is_player_ship: bool, sys_name: String = "", opponent_label: String = "") -> Array:
+static func award_post_battle_officer_growth(state, ship: Dictionary, won: bool, is_player_ship: bool, sys_name: String = "", opponent_label: String = "", faction_id: String = "") -> Array:
 	var events: Array = []
 	if ship.is_empty():
 		return events
 	var ship_name := str(ship.get("name", "Warship"))
-	var base_xp := 3 if won else 2
+	var eff_fac: String = faction_id if faction_id != "" else (str(state.player_faction) if (is_player_ship and state != null) else "")
+	var base_xp := (3 if won else 2) + EmpireIdentityType.get_int(eff_fac, "officer_xp_bonus", 0)
 	var targets: Array = []
 	var raw_cap: Variant = ship.get("captain", {})
 	if typeof(raw_cap) == TYPE_DICTIONARY and not (raw_cap as Dictionary).is_empty():
@@ -2029,7 +2031,7 @@ static func award_post_battle_officer_growth(state, ship: Dictionary, won: bool,
 					if bool(tinfo.get("good", false)) and not cur_traits.has(tid):
 						avail.append(tid)
 				if not avail.is_empty():
-					var chance := FAST_LEARNER_TRAIT_CHANCE if fl else STANDARD_TRAIT_CHANCE
+					var chance := (FAST_LEARNER_TRAIT_CHANCE if fl else STANDARD_TRAIT_CHANCE) + EmpireIdentityType.get_float(eff_fac, "officer_trait_bonus", 0.0)
 					if float(state.rng.randf()) < chance:
 						var pick_tid := str(avail[state.rng.randi_range(0, avail.size() - 1)])
 						cur_traits.append(pick_tid)

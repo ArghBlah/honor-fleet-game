@@ -8,6 +8,7 @@ const BuLogType = preload("res://scripts/strategic/bulog_system.gd")
 const BuResType = preload("res://scripts/strategic/bures_system.gd")
 const ShipDesignerType = preload("res://scripts/strategic/ship_designer.gd")
 const MissileTypesType = preload("res://scripts/combat/missile_types.gd")
+const EmpireIdentityType = preload("res://scripts/strategic/empire_identity.gd")
 
 const MAX_SLIPS_PER_YARD := 6
 const UPGRADE_TIER2_CR := 650
@@ -226,11 +227,20 @@ static func effective_slip_capacity(sys: Dictionary) -> int:
 	return clampi(int(sys.get("build_slips", 2)), 1, MAX_SLIPS_PER_YARD) + (1 if is_charter_active(sys) else 0)
 
 
+static func private_charter_cost(faction_id: String) -> int:
+	return roundi(float(PRIVATE_CHARTER_CR) * EmpireIdentityType.get_float(faction_id, "charter_cost_mult", 1.0))
+
+
+static func private_charter_escort_discount(faction_id: String) -> float:
+	return EmpireIdentityType.get_float(faction_id, "charter_escort_discount", PRIVATE_CHARTER_ESCORT_DISCOUNT)
+
+
 static func ship_credit_cost_at_yard(state, sys: Dictionary, class_id: String, faction_id: String = "") -> float:
 	var spec: Dictionary = class_spec_for_state(state, class_id, faction_id)
-	var base_cr: float = float(spec.get("cost_cr", 200.0))
+	var eff_fac: String = faction_id if faction_id != "" else str(sys.get("owner", ""))
+	var base_cr: float = float(roundi(float(spec.get("cost_cr", 200.0)) * EmpireIdentityType.get_float(eff_fac, "ship_cost_mult", 1.0)))
 	if is_charter_active(sys) and int(spec.get("era_tier", 1)) <= 2 and int(spec.get("slip_weight", 1)) <= 1:
-		return float(roundi(base_cr * PRIVATE_CHARTER_ESCORT_DISCOUNT))
+		return float(roundi(base_cr * private_charter_escort_discount(eff_fac)))
 	return base_cr
 
 
@@ -246,14 +256,16 @@ static func charter_private_yard(state, faction_id: String, sys_id: String) -> D
 	var emp: Dictionary = state.empires[faction_id]
 	if float(emp.get("debt_cr", 0.0)) > 0.01 and int(emp.get("debt_months", 0)) >= 4:
 		return {"ok": false, "msg": "Emergency Austerity active: Parliament has frozen new yard charters until debt is cleared!"}
-	if float(emp.get("treasury", 0.0)) < float(PRIVATE_CHARTER_CR):
-		return {"ok": false, "msg": "Need %d Cr to charter %s." % [PRIVATE_CHARTER_CR, private_charter_name(faction_id)]}
-	emp["treasury"] = float(emp["treasury"]) - float(PRIVATE_CHARTER_CR)
+	var c_cost: int = private_charter_cost(faction_id)
+	if float(emp.get("treasury", 0.0)) < float(c_cost):
+		return {"ok": false, "msg": "Need %d Cr to charter %s." % [c_cost, private_charter_name(faction_id)]}
+	emp["treasury"] = float(emp["treasury"]) - float(c_cost)
 	s["charter_days_left"] = PRIVATE_CHARTER_DAYS
 	var cname: String = private_charter_name(faction_id)
 	var yname: String = str(s.get("yard_name", s.get("name", "Shipyard")))
+	var disc_pct: int = roundi((1.0 - private_charter_escort_discount(faction_id)) * 100.0)
 	if faction_id == str(state.player_faction):
-		state.add_log("BuShips CHARTER: %s contracted at %s for 1 yr (+1 slipway, +20%% build/repair speed, -10%% escort/cruiser Cr)." % [cname, yname], "econ")
+		state.add_log("BuShips CHARTER: %s contracted at %s for 1 yr (%d Cr · +1 slipway, +20%% build/repair speed, -%d%% escort/cruiser Cr)." % [cname, yname, c_cost, disc_pct], "econ")
 	return {"ok": true, "msg": "%s chartered at %s (360d)." % [cname, yname]}
 
 
@@ -2026,3 +2038,50 @@ static func reverse_engineer_prize_ship(state, faction_id: String, sys_id: Strin
 	if faction_id == state.player_faction:
 		state.add_log(msg, "info")
 	return {"ok": true, "field": best_field, "leveled_up": leveled_up, "msg": msg}
+
+
+# Build 340: Silesian Confederacy signature lever — Hire Privateer Squadron (instant 2-ship patrol squadron)
+static func privateer_cooldown_remaining(state, faction_id: String) -> float:
+	if state == null or not state.empires.has(faction_id):
+		return 0.0
+	var emp: Dictionary = state.empires[faction_id]
+	var cd_day: float = float(emp.get("privateer_cd_day", -1.0))
+	return maxf(0.0, cd_day - float(state.day_float))
+
+
+static func hire_privateer_squadron(state, faction_id: String, sys_id: String = "") -> Dictionary:
+	if state == null or not state.empires.has(faction_id):
+		return {"ok": false, "msg": "Invalid empire."}
+	if not EmpireIdentityType.get_bool(faction_id, "can_hire_privateers", false):
+		return {"ok": false, "msg": "Privateer letters of marque are not available under this empire's doctrine."}
+	var rem: float = privateer_cooldown_remaining(state, faction_id)
+	if rem > 0.01:
+		return {"ok": false, "msg": "Privateer recruitment on cooldown (%d days remaining)." % ceili(rem)}
+	var emp: Dictionary = state.empires[faction_id]
+	var cost_cr: int = EmpireIdentityType.get_int(faction_id, "privateer_cost", 320)
+	if float(emp.get("treasury", 0.0)) < float(cost_cr):
+		return {"ok": false, "msg": "Need %d Cr to commission a Privateer Squadron." % cost_cr}
+	var target_sys: String = sys_id
+	if target_sys == "" or not state.systems.has(target_sys) or str((state.systems[target_sys] as Dictionary).get("owner", "")) != faction_id:
+		target_sys = ""
+		for sid_k in state.systems.keys():
+			var s_d: Dictionary = state.systems[sid_k]
+			if str(s_d.get("owner", "")) == faction_id:
+				if target_sys == "" or bool(s_d.get("shipyard", false)):
+					target_sys = str(sid_k)
+					if bool(s_d.get("shipyard", false)):
+						break
+	if target_sys == "":
+		return {"ok": false, "msg": "No friendly star system available to muster privateers."}
+	var cd_days: float = EmpireIdentityType.get_float(faction_id, "privateer_cooldown_days", 180.0)
+	emp["treasury"] = float(emp.get("treasury", 0.0)) - float(cost_cr)
+	emp["privateer_cd_day"] = float(state.day_float) + cd_days
+	var flt: Dictionary = state._create_fleet(faction_id, "Privateer Squadron", target_sys, "patrol", ["wroclaw", "cheslav"])
+	for sh_v in (flt.get("ships", []) as Array):
+		var sh_d: Dictionary = sh_v
+		sh_d["shakedown_done"] = true
+	state.invalidate_fleet_cache()
+	var sname: String = str((state.systems[target_sys] as Dictionary).get("name", target_sys))
+	if faction_id == str(state.player_faction):
+		state.add_log("PRIVATEER MARQUE: Hired Privateer Squadron (CL + DD) at %s for %d Cr (%d-day cooldown)." % [sname, cost_cr, roundi(cd_days)], "econ")
+	return {"ok": true, "fleet_id": str(flt.get("id", "")), "msg": "Privateer Squadron mustered at %s!" % sname}

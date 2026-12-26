@@ -7,6 +7,7 @@ const BuShipsType = preload("res://scripts/strategic/buships_system.gd")
 const BuLogType = preload("res://scripts/strategic/bulog_system.gd")
 const BuPersType = preload("res://scripts/strategic/bupers_system.gd")
 const MinorPolitiesType = preload("res://scripts/strategic/minor_polities.gd")
+const EmpireIdentityType = preload("res://scripts/strategic/empire_identity.gd")
 
 const CAPITAL_SYSTEMS := {
 	"manticore": "manticore",
@@ -383,14 +384,17 @@ static func _complete_conquest(state, sys_id: String, winner_id: String, loser_i
 		s["slipways"] = maxi(1, cur_slips - 1)
 	BuLogType.init_systems(state)
 	BuShipsType.init_shipyards(state)
-	# War spoils & political impact
-	var spoils_cr := 400 if (was_cap or was_yard) else 180
-	var appr_win := 12.0 if was_cap else 6.0
+	# War spoils & political impact (Build 340: asymmetric conquest bonuses e.g. Haven expansion relief)
+	var spoils_cr := (400 if (was_cap or was_yard) else 180) + EmpireIdentityType.get_int(winner_id, "conquest_cr_bonus", 0)
+	var appr_win := (12.0 if was_cap else 6.0) + EmpireIdentityType.get_float(winner_id, "conquest_approval_bonus", 0.0)
 	var appr_lose := -16.0 if was_cap else -8.0
 	if state.empires.has(winner_id):
 		var w_emp: Dictionary = state.empires[winner_id]
 		w_emp["treasury"] = float(w_emp["treasury"]) + float(spoils_cr)
 		w_emp["approval"] = clampf(float(w_emp["approval"]) + appr_win, 5.0, 100.0)
+		var debt_rel: int = EmpireIdentityType.get_int(winner_id, "conquest_debt_relief", 0)
+		if debt_rel > 0 and int(w_emp.get("debt_months", 0)) > 0:
+			w_emp["debt_months"] = maxi(0, int(w_emp.get("debt_months", 0)) - debt_rel)
 	if state.empires.has(loser_id) and state.PLAYABLE_FACTIONS.has(loser_id):
 		var l_emp: Dictionary = state.empires[loser_id]
 		l_emp["approval"] = clampf(float(l_emp["approval"]) + appr_lose, 5.0, 100.0)

@@ -6,6 +6,7 @@ const StrategicStateType = preload("res://scripts/strategic/strategic_state.gd")
 const BudgetLedgerType = preload("res://scripts/strategic/budget_ledger.gd")
 const BuPersType = preload("res://scripts/strategic/bupers_system.gd")
 const BuResType = preload("res://scripts/strategic/bures_system.gd")
+const EmpireIdentityType = preload("res://scripts/strategic/empire_identity.gd")
 const CicWidgetsType = preload("res://scripts/ui/cic_widgets.gd")
 const CicThemeType = preload("res://scripts/ui/cic_theme.gd")
 
@@ -287,6 +288,9 @@ func _refresh_statement_and_rd() -> Dictionary:
 			var rw_pill_col := Color(0.45, 1.0, 0.72) if runway_mo < 0.0 else (Color(1.0, 0.40, 0.36) if runway_mo < 6.0 else Color(1.0, 0.78, 0.34))
 			summary_pills_hb.add_child(CicWidgetsType.make_stat_pill("clock_days", rw_pill_txt, rw_pill_col, "Treasury Runway: %s." % ("Self-sustaining surplus" if runway_mo < 0.0 else "%.1f months at current burn" % runway_mo), true))
 			summary_pills_hb.add_child(CicWidgetsType.make_stat_pill("clock_days", "New Year: %dd" % days_to_yr, Color(0.45, 0.88, 1.0), "Days remaining until the next Annual Government Settlement.", true))
+			var pf_id: String = str(state.player_faction)
+			var f_col: Color = (StrategicStateType.FACTION_DEFS.get(pf_id, {}) as Dictionary).get("color", Color(0.55, 0.88, 1.0)) as Color
+			summary_pills_hb.add_child(CicWidgetsType.make_stat_pill("star", EmpireIdentityType.get_short_tag(pf_id), f_col, EmpireIdentityType.build_tooltip(pf_id), true))
 
 		debt_info_box.text = "[b]Debt:[/b] [color=%s]%d Cr[/color] (10%%/yr interest: +%d Cr at Year-End)   ·   [b]Months in Debt:[/b] %d\n%s" % [
 			stage_hex, roundi(debt_cr), roundi(debt_int), debt_mo, pen_txt]

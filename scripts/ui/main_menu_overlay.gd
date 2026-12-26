@@ -14,6 +14,7 @@ const ShipArtLibraryType = preload("res://scripts/ui/ship_art_library.gd")
 const PortraitLibraryType = preload("res://scripts/ui/portrait_library.gd")
 const ScenarioDataType = preload("res://scripts/scenarios/scenario_data.gd")
 const CampaignBookmarksType = preload("res://scripts/strategic/campaign_bookmarks.gd")
+const EmpireIdentityType = preload("res://scripts/strategic/empire_identity.gd")
 
 signal new_campaign_requested(faction_id: String, galaxy_opts: Dictionary)
 signal continue_campaign_requested()
@@ -2320,8 +2321,10 @@ func _select_faction(fid: String) -> void:
 		emp_name_lbl.text = str(fd["name"])
 		emp_name_lbl.add_theme_color_override("font_color", CicThemeType.token("text_main"))
 	if emp_prefix_lbl != null:
-		emp_prefix_lbl.text = "Hull Prefix: %s" % str(fd.get("prefix", "HMS"))
-		emp_prefix_lbl.add_theme_color_override("font_color", CicThemeType.token("text_dim"))
+		var id_title: String = EmpireIdentityType.get_title(fid)
+		emp_prefix_lbl.text = "%s  ·  Hull Prefix: %s" % [id_title, str(fd.get("prefix", "HMS"))]
+		emp_prefix_lbl.tooltip_text = EmpireIdentityType.build_tooltip(fid)
+		emp_prefix_lbl.add_theme_color_override("font_color", fcol.lerp(CicThemeType.token("text_main"), 0.35))
 
 	var trade_pct := roundi(float(fd.get("trade_mult", 1.0)) * 100.0)
 	var yard_pct := roundi(float(fd.get("yard_mult", 1.0)) * 100.0)

@@ -3,6 +3,8 @@
 class_name DomesticFactions
 extends RefCounted
 
+const EmpireIdentityType = preload("res://scripts/strategic/empire_identity.gd")
+
 const BLOC_ORDER := ["merchants", "nobility", "admiralty", "public"]
 const MAX_ACTIVE_MANDATES := 2
 const MANDATE_CADENCE_DAYS := 85.0
@@ -645,7 +647,7 @@ static func on_battle_outcome(state, faction_id: String, won: bool, ships_lost: 
 	if not state.PLAYABLE_FACTIONS.has(faction_id):
 		return
 	var base := (4.5 if enemy_faction != "pirates" else 3.5) if won else -6.0
-	var loss_pen := float(ships_lost) * 2.5
+	var loss_pen := float(ships_lost) * 2.5 * EmpireIdentityType.get_float(faction_id, "casualty_scrutiny_mult", 1.0)
 	var prize_b := float(prizes) * 3.5
 	var net := base - loss_pen + prize_b
 	var weights := {

@@ -22,6 +22,7 @@ const MissileTypesType = preload("res://scripts/combat/missile_types.gd")
 const SensorNetSystemType = preload("res://scripts/strategic/sensor_net_system.gd")
 const FogOfWarType = preload("res://scripts/strategic/fog_of_war.gd")
 const InSystemMovementType = preload("res://scripts/strategic/in_system_movement.gd")
+const EmpireIdentityType = preload("res://scripts/strategic/empire_identity.gd")
 const TradeLanesType = preload("res://scripts/strategic/trade_lanes.gd")
 const ConvoyWarfareType = preload("res://scripts/strategic/convoy_warfare.gd")
 const PirateOpsType = preload("res://scripts/strategic/pirate_ops.gd")
@@ -55,8 +56,8 @@ const FACTION_DEFS := {
 		"short": "RMN",
 		"prefix": "HMS",
 		"color": Color(0.28, 0.86, 1.0),
-		"pros": "Wormhole Junction Trade (+35% income)  ·  Elite Naval Academy (+1 crew quality)  ·  Advanced Missiles",
-		"cons": "Small starting fleet  ·  Expensive hulls  ·  Sensitive Parliamentary oversight",
+		"pros": "Coalition Diplomat (-25% envoy time/polity cost, +16% trade pacts, +10 Cabinet)  ·  Junction Trade (+35%)  ·  Elite Academy",
+		"cons": "Small starting fleet  ·  +8% hull cost  ·  +35% Parliamentary casualty scrutiny",
 		"annual_budget": 1800,
 		"start_treasury": 900,
 		"start_missiles": 2400,
@@ -73,7 +74,7 @@ const FACTION_DEFS := {
 		"short": "PN",
 		"prefix": "PNS",
 		"color": Color(1.0, 0.34, 0.30),
-		"pros": "Massive Shipyard Throughput (+35% build/repair)  ·  Largest starting fleet  ·  Heavy Wallers",
+		"pros": "Industrial Mass (+35% yard speed, -12% hull cost)  ·  StatSec ONI (-22% cost, +8% odds)  ·  Conquest Spoils & Debt Relief",
 		"cons": "Strained economy (-15% trade)  ·  High fleet upkeep  ·  Restless domestic politics",
 		"annual_budget": 3850,
 		"start_treasury": 750,
@@ -91,8 +92,8 @@ const FACTION_DEFS := {
 		"short": "IAN",
 		"prefix": "SMS",
 		"color": Color(0.96, 0.74, 0.26),
-		"pros": "Disciplined Cruiser Doctrine (+15% patrol speed)  ·  Steady Imperial budget  ·  Balanced industry",
-		"cons": "No native Wormhole Junction  ·  Moderate capital ship tonnage",
+		"pros": "Staff Logistics (-25% depot cost/upkeep, +1 supply reach, -35% wear)  ·  Realpolitik Ultimatums  ·  Officer Growth (+1 XP)",
+		"cons": "No native Wormhole Junction  ·  +15% minor-polity wooing cost  ·  Moderate capital tonnage",
 		"annual_budget": 2350,
 		"start_treasury": 850,
 		"start_missiles": 2200,
@@ -109,7 +110,7 @@ const FACTION_DEFS := {
 		"short": "SCN",
 		"prefix": "SCS",
 		"color": Color(0.38, 0.88, 0.54),
-		"pros": "Sprawling commercial trade lanes  ·  Low upkeep  ·  Central galactic position",
+		"pros": "Free-Port Transit (+15% border econ)  ·  -30% Charters & Privateer Squadrons  ·  Foreign Tech Licensing (+45 RP)",
 		"cons": "Heavy pirate infestation  ·  Decentralized government  ·  Lighter ship classes",
 		"annual_budget": 1600,
 		"start_treasury": 820,
@@ -2097,7 +2098,7 @@ func _run_monthly_tick() -> void:
 		if not is_friendly_p or out_of_spares or sup_status == "cut_off":
 			var doc_w: Dictionary = DomesticFactionsType.empire_doctrine_modifiers(self, flt_fac)
 			var base_wear := 3.0 if out_of_spares else 1.5
-			var wear_rate: float = base_wear * maxf(0.35, sup_wear_m) * float(doc_w.get("wear_mult", 1.0))
+			var wear_rate: float = base_wear * maxf(0.35, sup_wear_m) * float(doc_w.get("wear_mult", 1.0)) * EmpireIdentityType.get_float(flt_fac, "wear_mult", 1.0)
 			var worn_any := false
 			var hull_sum := 0.0
 			var active_cnt := 0
@@ -2646,7 +2647,7 @@ func auto_resolve_pending() -> Dictionary:
 			p_surv += (pf["ships"] as Array).size()
 			BuPersType.record_fleet_admiral_battle(self, pf, won, enc_sys_name, opp_short_p)
 			for surv_p in (pf["ships"] as Array):
-				BuPersType.award_post_battle_officer_growth(self, surv_p as Dictionary, won, true, enc_sys_name, opp_short_p)
+				BuPersType.award_post_battle_officer_growth(self, surv_p as Dictionary, won, true, enc_sys_name, opp_short_p, str(pf.get("faction", player_faction)))
 	for hf_item in h_flts:
 		var hf: Dictionary = hf_item
 		var h_res := _damage_fleet_auto(hf, h_sev, true)
@@ -2658,7 +2659,7 @@ func auto_resolve_pending() -> Dictionary:
 			h_surv += (hf["ships"] as Array).size()
 			BuPersType.record_fleet_admiral_battle(self, hf, not won, enc_sys_name, opp_short_h)
 			for surv_h in (hf["ships"] as Array):
-				BuPersType.award_post_battle_officer_growth(self, surv_h as Dictionary, not won, false, enc_sys_name, opp_short_h)
+				BuPersType.award_post_battle_officer_growth(self, surv_h as Dictionary, not won, false, enc_sys_name, opp_short_h, str(hf.get("faction", "")))
 	invalidate_fleet_cache()
 	BuShipsType.cleanup_orphaned_jobs(self)
 	if not p_flts.is_empty() and p_surv == 0:
@@ -2795,7 +2796,7 @@ func apply_tactical_result(enc: Dictionary, result: Dictionary) -> String:
 			var pf_xp: Dictionary = fleets[pf_id_xp]
 			BuPersType.record_fleet_admiral_battle(self, pf_xp, won, tac_sys_name, tac_opp_p)
 			for sh_xp in (pf_xp.get("ships", []) as Array):
-				var ev_arr: Array = BuPersType.award_post_battle_officer_growth(self, sh_xp as Dictionary, won, true, tac_sys_name, tac_opp_p)
+				var ev_arr: Array = BuPersType.award_post_battle_officer_growth(self, sh_xp as Dictionary, won, true, tac_sys_name, tac_opp_p, str(pf_xp.get("faction", player_faction)))
 				for ev_s in ev_arr:
 					player_promo_events.append(str(ev_s))
 	var dest_pf: Dictionary = {}
@@ -2887,7 +2888,7 @@ func apply_tactical_result(enc: Dictionary, result: Dictionary) -> String:
 			enemy_fleets_left += 1
 			BuPersType.record_fleet_admiral_battle(self, hf, not won, tac_sys_name, tac_opp_h)
 			for sh_hxp in updated_h:
-				BuPersType.award_post_battle_officer_growth(self, sh_hxp as Dictionary, not won, false, tac_sys_name, tac_opp_h)
+				BuPersType.award_post_battle_officer_growth(self, sh_hxp as Dictionary, not won, false, tac_sys_name, tac_opp_h, str(hf.get("faction", "")))
 	BuShipsType.cleanup_orphaned_jobs(self)
 	var prize_note := ""
 	if not captured_prizes.is_empty() and not dest_pf.is_empty():

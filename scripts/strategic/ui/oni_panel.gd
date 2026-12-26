@@ -677,6 +677,11 @@ func _refresh_target_systems() -> void:
 func _update_stage_preview() -> void:
 	if state == null or op_preview_lbl == null:
 		return
+	if fund_opt != null:
+		for fi in range(OniType.FUNDING_ORDER.size()):
+			var fk_s: String = str(OniType.FUNDING_ORDER[fi])
+			if fi < fund_opt.item_count:
+				fund_opt.set_item_text(fi, OniType.funding_tier_label(state.player_faction, fk_s))
 	var ok_idx := clampi(op_kind_opt.selected, 0, OniType.OP_ORDER.size() - 1)
 	var fk_idx := clampi(fund_opt.selected, 0, OniType.FUNDING_ORDER.size() - 1)
 	var ok := str(OniType.OP_ORDER[ok_idx])

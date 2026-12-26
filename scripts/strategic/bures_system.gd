@@ -6,6 +6,7 @@ extends RefCounted
 const MinorPolitiesType = preload("res://scripts/strategic/minor_polities.gd")
 const DomesticFactionsType = preload("res://scripts/strategic/domestic_factions.gd")
 const SolarianCrisisType = preload("res://scripts/strategic/solarian_crisis.gd")
+const EmpireIdentityType = preload("res://scripts/strategic/empire_identity.gd")
 
 const FIELD_ORDER := ["propulsion", "missiles", "energy", "defenses", "sensors", "logistics"]
 const MAX_LEVEL := 5
@@ -645,3 +646,42 @@ static func tactical_mods(emp: Dictionary) -> Dictionary:
 		"gravitic_pulse": gravitic_pulse_unlocked(emp),
 		"bow_wall": def_lv >= 1,
 	}
+
+
+# Build 340: Silesian Confederacy signature lever — License Foreign Tech (convert treasury into immediate RP)
+static func tech_license_cooldown_remaining(state, faction_id: String) -> float:
+	if state == null or not state.empires.has(faction_id):
+		return 0.0
+	var emp: Dictionary = state.empires[faction_id]
+	var cd_day: float = float(emp.get("tech_license_cd_day", -1.0))
+	return maxf(0.0, cd_day - float(state.day_float))
+
+
+static func purchase_tech_license(state, faction_id: String, field: String) -> Dictionary:
+	if state == null or not state.empires.has(faction_id):
+		return {"ok": false, "msg": "Invalid empire."}
+	if not EmpireIdentityType.get_bool(faction_id, "can_license_tech", false):
+		return {"ok": false, "msg": "Foreign technology licensing is not available under this empire's doctrine."}
+	if not FIELD_DEFS.has(field):
+		return {"ok": false, "msg": "Unknown research field."}
+	var emp: Dictionary = state.empires[faction_id]
+	var br: Dictionary = ensure_empire_bures(emp, faction_id)
+	var levels: Dictionary = br["levels"]
+	if int(levels.get(field, 0)) >= MAX_LEVEL:
+		return {"ok": false, "msg": "%s is already mastered (Lv %d)." % [str((FIELD_DEFS[field] as Dictionary)["short"]), MAX_LEVEL]}
+	var rem: float = tech_license_cooldown_remaining(state, faction_id)
+	if rem > 0.01:
+		return {"ok": false, "msg": "Tech licensing on cooldown (%d days remaining)." % ceili(rem)}
+	var cost_cr: int = EmpireIdentityType.get_int(faction_id, "tech_license_cost", 260)
+	if float(emp.get("treasury", 0.0)) < float(cost_cr):
+		return {"ok": false, "msg": "Need %d Cr to license foreign technology." % cost_cr}
+	var rp_gain: float = EmpireIdentityType.get_float(faction_id, "tech_license_rp", 45.0)
+	var cd_days: float = EmpireIdentityType.get_float(faction_id, "tech_license_cooldown_days", 180.0)
+	emp["treasury"] = float(emp.get("treasury", 0.0)) - float(cost_cr)
+	emp["tech_license_cd_day"] = float(state.day_float) + cd_days
+	var invested: Dictionary = br["invested"]
+	invested[field] = float(invested.get(field, 0.0)) + rp_gain
+	var flbl: String = str((FIELD_DEFS[field] as Dictionary)["short"])
+	if faction_id == str(state.player_faction):
+		state.add_log("BURES LICENSING: Purchased foreign %s patents (+%d RP for %d Cr; %d-day cooldown)." % [flbl, roundi(rp_gain), cost_cr, roundi(cd_days)], "tech")
+	return {"ok": true, "msg": "Licensed foreign %s patents (+%d RP)." % [flbl, roundi(rp_gain)], "rp_gain": rp_gain, "cost_cr": cost_cr}

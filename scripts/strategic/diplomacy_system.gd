@@ -9,12 +9,17 @@ const DomesticFactionsType = preload("res://scripts/strategic/domestic_factions.
 const BuPersType = preload("res://scripts/strategic/bupers_system.gd")
 const SolarianCrisisType = preload("res://scripts/strategic/solarian_crisis.gd")
 const BudgetLedgerType = preload("res://scripts/strategic/budget_ledger.gd")
+const EmpireIdentityType = preload("res://scripts/strategic/empire_identity.gd")
 
 const WAR_APPROVAL_MIN := 35.0
 const WAR_EXHAUSTION_WAR_BLOCK := 85.0
 const TRUCE_DAYS := 180.0
 const THREAT_COOLDOWN_DAYS := 120.0
 const TRADE_PACT_BONUS_PER_PARTNER := 0.12
+
+
+static func trade_pact_bonus_for(faction_id: String) -> float:
+	return EmpireIdentityType.get_float(faction_id, "trade_pact_bonus", TRADE_PACT_BONUS_PER_PARTNER)
 const MAX_INBOX_ITEMS := 8
 const TARIFF_TRADE_PENALTY := 0.08
 const BLOC_MOTION_COOLDOWN_DAYS := 75.0
@@ -642,6 +647,10 @@ static func evaluate_government_approval(state, proposer: String, target: String
 			reasons.append("Naval Superiority: %+d" % roundi(p_mod))
 			if absf(m_mod) >= 1.0:
 				reasons.append("Free-Trade Merchants: %+d" % roundi(m_mod))
+	var id_bonus: float = EmpireIdentityType.get_float(proposer, "diplo_approval_bonus", 0.0)
+	if absf(id_bonus) >= 0.5:
+		score_f += id_bonus
+		reasons.append("Diplomatic Corps Tradition: %+d" % roundi(id_bonus))
 	var score := clampi(roundi(score_f), 0, 100)
 	var approved := score >= threshold
 	var sum_s := "Cabinet Support: %d/%d — %s" % [score, threshold, "APPROVED" if approved else "BLOCKED"]
@@ -662,7 +671,7 @@ static func _queue_envoy(state, proposer: String, target: String, kind: String) 
 			var r_txt := ", ".join(PackedStringArray(r_arr))
 			state.add_log("DIPLOMACY: Cabinet declined Admiralty recommendation for %s with %s (%d/50 — %s)." % [lbl_blk, t_name_blk, int(gov["score"]), r_txt], "info")
 			return {"ok": false, "gov_declined": true, "msg": "Cabinet declined %s (%d/50). Shift Coalition Blocs via Policy Directives or raise Admiralty Standing." % [lbl_blk, int(gov["score"])]}
-	var dur := float(ENVOY_DAYS.get(kind, 20.0))
+	var dur := maxf(4.0, float(ENVOY_DAYS.get(kind, 20.0)) * EmpireIdentityType.get_float(proposer, "envoy_days_mult", 1.0))
 	var lbl := str(ENVOY_LABELS.get(kind, kind.capitalize()))
 	var rec := {
 		"proposer": proposer,
@@ -989,7 +998,8 @@ static func _resolve_envoy(state, d: Dictionary) -> void:
 		cool_grievances(state, proposer, target, 24.0)
 		set_escalation_stage(state, proposer, target, 0)
 		adjust_relation(state, proposer, target, 12)
-		state.add_log("DIPLOMACY: Signed Trade Pact with %s (+12%% monthly trade income, +12 Relations)!" % t_name, "econ")
+		var tb_pct: int = roundi(trade_pact_bonus_for(proposer) * 100.0)
+		state.add_log("DIPLOMACY: Signed Trade Pact with %s (+%d%% monthly trade income, +12 Relations)!" % [t_name, tb_pct], "econ")
 	elif kind == "nap":
 		if tr_now == "war" or tr_now == "nap" or tr_now == "trade":
 			return
@@ -1046,16 +1056,19 @@ static func _resolve_envoy(state, d: Dictionary) -> void:
 	elif kind == "threat":
 		if tr_now == "war" or tr_now == "truce" or truce_remaining_days(state, proposer, target) > 0.5:
 			return
-		state.threat_cooldowns["%s|%s" % [proposer, target]] = float(state.day_float) + THREAT_COOLDOWN_DAYS
+		var threat_cd: float = EmpireIdentityType.get_float(proposer, "threat_cooldown_days", THREAT_COOLDOWN_DAYS)
+		state.threat_cooldowns["%s|%s" % [proposer, target]] = float(state.day_float) + threat_cd
 		if tr_now == "trade" or tr_now == "nap":
 			set_treaty(state, proposer, target, "peace")
 		var p_pow2 := empire_total_power(state, proposer)
 		var t_pow2 := empire_total_power(state, target)
-		var new_rel := adjust_relation(state, proposer, target, -22)
+		var rel_pen: int = EmpireIdentityType.get_int(proposer, "threat_rel_penalty", -22)
+		var new_rel := adjust_relation(state, proposer, target, rel_pen)
 		add_grievance(state, proposer, target, "border_threat", "Coercive Border Ultimatum", 18.0)
 		if get_escalation_stage(state, proposer, target) < 2:
 			set_escalation_stage(state, proposer, target, 2)
-		if p_pow2 >= t_pow2 * 1.25:
+		var pow_ratio: float = EmpireIdentityType.get_float(proposer, "threat_power_ratio", 1.25)
+		if p_pow2 >= t_pow2 * pow_ratio:
 			if new_rel <= -65 and p_pow2 < t_pow2 * 1.65 and float(state.rng.randf()) < 0.25:
 				set_escalation_stage(state, proposer, target, 3)
 				declare_war(state, target, proposer, true)
@@ -1063,21 +1076,22 @@ static func _resolve_envoy(state, d: Dictionary) -> void:
 			var t_emp: Dictionary = state.empires[target]
 			var p_emp: Dictionary = state.empires[proposer]
 			var avail_cr := maxi(0, floori(float(t_emp.get("treasury", 0.0))))
-			var trib := mini(avail_cr, mini(220, roundi(float(avail_cr) * 0.25)))
+			var conc_m: float = EmpireIdentityType.get_float(proposer, "threat_concession_mult", 1.0)
+			var trib := mini(avail_cr, mini(roundi(220.0 * conc_m), roundi(float(avail_cr) * 0.25 * conc_m)))
 			t_emp["treasury"] = maxf(0.0, float(t_emp["treasury"]) - float(trib))
 			p_emp["treasury"] = float(p_emp["treasury"]) + float(trib)
 			if trib > 0:
 				p_emp["approval"] = clampf(float(p_emp["approval"]) + 2.0, 5.0, 100.0)
-				state.add_log("DIPLOMATIC DEMAND: %s yielded to our ultimatum (+%d Cr concessions, -22 Relations)." % [t_name, trib], "econ")
+				state.add_log("DIPLOMATIC DEMAND: %s yielded to our ultimatum (+%d Cr concessions, %d Relations)." % [t_name, trib, rel_pen], "econ")
 			else:
-				state.add_log("DIPLOMATIC DEMAND: %s yielded, but their treasury was empty (0 Cr extracted, -22 Relations)." % t_name, "info")
+				state.add_log("DIPLOMATIC DEMAND: %s yielded, but their treasury was empty (0 Cr extracted, %d Relations)." % [t_name, rel_pen], "info")
 		else:
 			if new_rel <= -65 and truce_remaining_days(state, proposer, target) <= 0.1:
 				declare_war(state, target, proposer, true)
 			elif new_rel <= -50 and truce_remaining_days(state, proposer, target) <= 0.1 and float(state.rng.randf()) < 0.30:
 				declare_war(state, target, proposer, true)
 			else:
-				state.add_log("DIPLOMATIC DEMAND: %s defied our ultimatum (-22 Relations)." % t_name, "alert")
+				state.add_log("DIPLOMATIC DEMAND: %s defied our ultimatum (%d Relations)." % [t_name, rel_pen], "alert")
 
 
 static func push_inbox_proposal(state, from_fac: String, kind: String, title: String, body: String, cr_amount: int = 0) -> void:
@@ -1166,7 +1180,8 @@ static func respond_to_proposal(state, proposal_id: String, accept: bool) -> Dic
 		if accept:
 			set_treaty(state, pf, ff, "trade")
 			adjust_relation(state, pf, ff, 12)
-			state.add_log("DIPLOMACY: Accepted Trade Pact with %s (+12%% monthly trade income)." % f_name, "econ")
+			var tb_acc: int = roundi(trade_pact_bonus_for(pf) * 100.0)
+			state.add_log("DIPLOMACY: Accepted Trade Pact with %s (+%d%% monthly trade income)." % [f_name, tb_acc], "econ")
 			return {"ok": true, "msg": "Signed Trade Pact with %s!" % f_name}
 		adjust_relation(state, pf, ff, -6)
 		return {"ok": true, "msg": "Declined %s Trade Pact." % f_name}

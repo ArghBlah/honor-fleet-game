@@ -12,6 +12,7 @@ const MissileTypesType = preload("res://scripts/combat/missile_types.gd")
 const TradeLanesType = preload("res://scripts/strategic/trade_lanes.gd")
 const DomesticFactionsType = preload("res://scripts/strategic/domestic_factions.gd")
 const SolarianCrisisType = preload("res://scripts/strategic/solarian_crisis.gd")
+const EmpireIdentityType = preload("res://scripts/strategic/empire_identity.gd")
 
 const FOCUS_ORDER := ["balanced", "munitions", "spares", "commerce", "hull_parts"]
 const ORDNANCE_LINE_ORDER := ["standard", "mixed", "extended", "stealth", "ew", "probe"]
@@ -421,9 +422,18 @@ static func set_system_ordnance_line(state, faction_id: String, sys_id: String, 
 	return {"ok": true, "msg": "%s ordnance factories retooled to %s." % [str(s["name"]), lbl]}
 
 
-static func depot_upgrade_cost(cur_level: int) -> Dictionary:
+static func depot_upgrade_cost(cur_level: int, faction_id: String = "") -> Dictionary:
 	var nxt := cur_level + 1
-	return DEPOT_UPGRADE_COSTS.get(nxt, {})
+	var raw: Dictionary = DEPOT_UPGRADE_COSTS.get(nxt, {})
+	if raw.is_empty() or faction_id == "":
+		return raw
+	var cm: float = EmpireIdentityType.get_float(faction_id, "depot_cost_mult", 1.0)
+	if absf(cm - 1.0) < 0.001:
+		return raw
+	var out: Dictionary = raw.duplicate()
+	out["cr"] = roundi(float(raw.get("cr", 0)) * cm)
+	out["spares"] = roundi(float(raw.get("spares", 0)) * cm)
+	return out
 
 
 static func upgrade_depot(state, faction_id: String, sys_id: String) -> Dictionary:
@@ -439,7 +449,7 @@ static func upgrade_depot(state, faction_id: String, sys_id: String) -> Dictiona
 	var cur_job: Dictionary = s.get("depot_build_job", {})
 	if not cur_job.is_empty():
 		return {"ok": false, "msg": "%s already has a depot construction project underway." % str(s["name"])}
-	var cost: Dictionary = depot_upgrade_cost(cur_lv)
+	var cost: Dictionary = depot_upgrade_cost(cur_lv, faction_id)
 	var cr_c := float(cost.get("cr", 1800))
 	var sp_c := int(cost.get("spares", 360))
 	var days_c := float(cost.get("days", 150.0))
@@ -773,6 +783,17 @@ static func system_monthly_output(state, sys: Dictionary, faction_id: String) ->
 	var wh_mult: float = 1.28 if is_wh_hub else 1.0
 	var wh_tolls_cr: float = (18.0 * status_mult) if is_wh_hub else 0.0
 	var econ_cr := (float(sys.get("econ", 0)) * float(fdef.get("trade_mult", 1.0)) * 0.19 * float(f_spec["econ_mult"]) * status_mult * polity_econ * float(doc_m.get("econ_mult", 1.0)) * wh_mult) + wh_tolls_cr + lane_cr_eff
+	var fp_b: float = EmpireIdentityType.get_float(faction_id, "free_port_transit_bonus", 0.0)
+	if fp_b > 0.001:
+		var has_ext_nb := false
+		for nb_v in (sys.get("neighbors", []) as Array):
+			var nb_s: Dictionary = state.systems.get(str(nb_v), {})
+			var nb_own: String = str(nb_s.get("owner", ""))
+			if nb_own != "" and nb_own != faction_id:
+				has_ext_nb = true
+				break
+		if has_ext_nb:
+			econ_cr *= (1.0 + fp_b)
 	var base_msl := float(sys.get("msl_prod", 0)) * float(f_spec["msl_mult"]) * depot_msl_mult * ord_msl_mult * 0.75 * tech_yield * raid_msl_mult * status_mult * float(doc_m.get("msl_mult", 1.0))
 	var bd := MissileTypesType.empty_stocks()
 	for mt in MissileTypesType.ORDER:
@@ -838,7 +859,7 @@ static func projected_monthly_output(state, faction_id: String) -> Dictionary:
 			var dk: String = str(state.diplo_key(faction_id, o_str))
 			if str(state.treaties.get(dk, "")) == "trade":
 				pacts += 1
-	trade_bonus_mult += float(pacts) * 0.12
+	trade_bonus_mult += float(pacts) * EmpireIdentityType.get_float(faction_id, "trade_pact_bonus", 0.12)
 	var emp: Dictionary = state.empires.get(faction_id, {})
 	var pol: Dictionary = emp.get("politics", {})
 	if int(pol.get("trade_subsidy_months", 0)) > 0:
@@ -874,7 +895,7 @@ static func annual_depot_upkeep(state, faction_id: String) -> int:
 			var def_lv := 1 if bool(sys.get("shipyard", false)) else 0
 			var lv := clampi(int(sys.get("depot_level", def_lv)), 0, MAX_DEPOT_LEVEL)
 			total += int(DEPOT_ANNUAL_UPKEEP_BY_TIER.get(lv, 0))
-	return total
+	return roundi(float(total) * EmpireIdentityType.get_float(faction_id, "depot_upkeep_mult", 1.0))
 
 
 static func annual_industry_upkeep(state, faction_id: String) -> int:
@@ -1013,21 +1034,23 @@ static func evaluate_fleet_supply_line(state, flt: Dictionary) -> Dictionary:
 		out["wear_mult"] = 1.75
 		out["supply_hops"] = 99
 		return out
-	var reach := 2 + maxi(0, best_tier - 1)
+	var reach := 2 + maxi(0, best_tier - 1) + EmpireIdentityType.get_int(fac, "supply_reach_bonus", 0)
+	var away_rep_m: float = EmpireIdentityType.get_float(fac, "away_repair_mult", 1.0)
+	var away_wear_m: float = EmpireIdentityType.get_float(fac, "wear_mult", 1.0)
 	out["supply_hops"] = best_hops
 	out["depot_tier"] = best_tier
 	if best_hops <= reach:
 		out["status"] = "extended"
 		out["label"] = "Extended Line (%d hop%s)" % [best_hops, "" if best_hops == 1 else "s"]
-		out["repair_mult"] = 0.85
+		out["repair_mult"] = minf(1.25, 0.85 * away_rep_m)
 		out["rearm_mult"] = 0.80
-		out["wear_mult"] = 0.75
+		out["wear_mult"] = 0.75 * away_wear_m
 	else:
 		out["status"] = "strained"
 		out["label"] = "Strained Line (%d hops)" % best_hops
-		out["repair_mult"] = 0.55
+		out["repair_mult"] = minf(1.0, 0.55 * away_rep_m)
 		out["rearm_mult"] = 0.55
-		out["wear_mult"] = 1.25
+		out["wear_mult"] = 1.25 * away_wear_m
 	return out
 
 

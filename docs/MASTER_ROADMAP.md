@@ -262,13 +262,14 @@
 - **Build 339 — 6 New Mastered Soundtrack Tracks (`16` Total) + Roman Numeral Suffixes & Incremental Mastering** *(Completed — Build 339)*
   - Mastered 6 newly added soundtrack MP3s (`3 Intro`, `5 4X`, `8 Battle` total) to `-16.0 LUFS / -1.5 dBTP` without re-encoding prior tracks, upgraded `tools/prepare_music.py` with `--only-untracked` as the safe default, and normalized ` (2)`–` (5)` suffixes into Roman numerals (`II`–`V`) in `MusicManager._parse_context_and_title()`.
 
+- **Build 340 — Asymmetric 4-Empire Identity & Doctrine Overhaul** *(Completed — Build 340)*
+  - Added pure `RefCounted` `EmpireIdentity` (`scripts/strategic/empire_identity.gd`) giving **Manticore** (Coalition Diplomat & Tech-Trade Hub), **Haven** (Industrial Mass & Covert Escalation), **Andermani** (Precision Logistics & Realpolitik), and **Silesia** (Mercantile Wealth & Shadow Fleet, with **Hire Privateer Squadron** & **License Foreign Tech**) distinct strategic strengths, trade-offs, and signature levers across all 4X Bureaus with zero new top-level tabs and zero scrollbars.
+
 ---
 
 ## Upcoming Long-Term Milestones *(Tracked Live in `STATUS.md`)*
 
-1. **Asymmetric 4-Empire Identity & Doctrine Overhaul**
-   - Deepen strategic differentiation across the 4 playable empires (**Manticore**, **Haven**, **Andermani**, **Silesia**) with distinct strengths, constraints, and signature levers across Diplomacy, Economy/Trade, Intelligence/ONI, Naval Industry/Logistics, and Domestic Politics inside existing Bureaus (zero new top-level tabs, zero scrollbars).
+1. **Automated "Watch & Learn" Guided Showcase Scenarios**
+   - Build a hands-free scripted tactical showcase mode in Quick Play that pauses at key moments to explain what is happening and advances on player readiness, covering both **Game System Lessons** (interactive demonstrations of core SITS mechanics) and **Famous Honorverse Book Battles** (narrated spectacles showing how iconic engagements unfold and how players can execute the same tactics themselves).
 2. **Major Portrait Roster Expansion (`74 → 150+` Portraits)**
    - At least double the `320×400` WEBP chiaroscuro portrait roster across all empires (`manticore`, `haven`, `andermani`, `silesia`, `solarian`, `polities`, `civilians`, `pirates`) so fleet COs, admirals, and political actors stay varied throughout long campaigns.
-3. **Automated "Watch & Learn" Guided Showcase Scenarios**
-   - Build a hands-free scripted tactical showcase mode in Quick Play that pauses at key moments to explain what is happening and advances on player readiness, covering both **Game System Lessons** (interactive demonstrations of core SITS mechanics) and **Famous Honorverse Book Battles** (narrated spectacles showing how iconic engagements unfold and how players can execute the same tactics themselves).

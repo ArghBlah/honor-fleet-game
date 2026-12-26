@@ -5,6 +5,7 @@ class_name MinorPolities
 extends RefCounted
 
 const MissileTypesType = preload("res://scripts/combat/missile_types.gd")
+const EmpireIdentityType = preload("res://scripts/strategic/empire_identity.gd")
 
 const POLITY_ORDER := ["grayson", "erewhon", "zanzibar", "alizon", "trevors_star", "torch"]
 
@@ -237,6 +238,34 @@ static func _has_pending_envoy(p: Dictionary, faction_id: String, kind_prefix: S
 	return false
 
 
+static func envoy_cost_for(faction_id: String) -> int:
+	return maxi(20, roundi(float(ENVOY_COST_CR) * EmpireIdentityType.get_float(faction_id, "polity_cost_mult", 1.0)))
+
+
+static func envoy_days_for(faction_id: String) -> float:
+	return maxf(4.0, ENVOY_TRANSIT_DAYS * EmpireIdentityType.get_float(faction_id, "envoy_days_mult", 1.0))
+
+
+static func envoy_inf_for(faction_id: String) -> float:
+	return ENVOY_INF_GAIN * EmpireIdentityType.get_float(faction_id, "polity_inf_mult", 1.0)
+
+
+static func aid_credits_cost_for(faction_id: String) -> int:
+	return maxi(40, roundi(float(AID_CREDITS_COST) * EmpireIdentityType.get_float(faction_id, "polity_cost_mult", 1.0)))
+
+
+static func aid_spares_cost_for(faction_id: String) -> int:
+	return maxi(15, roundi(float(AID_SPARES_COST) * EmpireIdentityType.get_float(faction_id, "polity_cost_mult", 1.0)))
+
+
+static func aid_days_for(faction_id: String) -> float:
+	return maxf(4.0, AID_TRANSIT_DAYS * EmpireIdentityType.get_float(faction_id, "envoy_days_mult", 1.0))
+
+
+static func aid_inf_for(faction_id: String) -> float:
+	return AID_INF_GAIN * EmpireIdentityType.get_float(faction_id, "polity_inf_mult", 1.0)
+
+
 static func send_envoy(state, faction_id: String, sys_id: String) -> Dictionary:
 	if not POLITY_DEFS.has(sys_id) or not state.empires.has(faction_id) or not state.PLAYABLE_FACTIONS.has(faction_id):
 		return {"ok": false, "msg": "Invalid minor polity or empire."}
@@ -254,24 +283,27 @@ static func send_envoy(state, faction_id: String, sys_id: String) -> Dictionary:
 	if _has_pending_envoy(p, faction_id, "envoy"):
 		return {"ok": false, "msg": "An envoy is already en route to %s." % str(p["name"])}
 	var emp: Dictionary = state.empires[faction_id]
-	if float(emp.get("treasury", 0.0)) < float(ENVOY_COST_CR):
-		return {"ok": false, "msg": "Need %d Cr to dispatch a diplomatic envoy." % ENVOY_COST_CR}
-	emp["treasury"] = float(emp["treasury"]) - float(ENVOY_COST_CR)
+	var e_cost: int = envoy_cost_for(faction_id)
+	var e_days: float = envoy_days_for(faction_id)
+	var e_inf: float = envoy_inf_for(faction_id)
+	if float(emp.get("treasury", 0.0)) < float(e_cost):
+		return {"ok": false, "msg": "Need %d Cr to dispatch a diplomatic envoy." % e_cost}
+	emp["treasury"] = float(emp["treasury"]) - float(e_cost)
 	var cds: Dictionary = p["envoy_cd_day"]
 	cds[faction_id] = float(state.day_float) + ENVOY_COOLDOWN_DAYS
 	var pend: Array = p["pending_envoys"]
 	pend.append({
 		"faction": faction_id,
 		"kind": "envoy",
-		"days_left": ENVOY_TRANSIT_DAYS,
-		"days_total": ENVOY_TRANSIT_DAYS,
-		"inf_gain": ENVOY_INF_GAIN,
+		"days_left": e_days,
+		"days_total": e_days,
+		"inf_gain": e_inf,
 	})
 	if faction_id == str(state.player_faction):
 		state.add_log("POLITY DIPLOMACY: Dispatched envoy to %s (%d Cr · arrives in %dd for +%d Influence)." % [
-			str(p["name"]), ENVOY_COST_CR, roundi(ENVOY_TRANSIT_DAYS), roundi(ENVOY_INF_GAIN)], "info")
-	return {"ok": true, "days": ENVOY_TRANSIT_DAYS, "msg": "Dispatched envoy to %s (%dd transit, +%d Influence)." % [
-		str(p["name"]), roundi(ENVOY_TRANSIT_DAYS), roundi(ENVOY_INF_GAIN)]}
+			str(p["name"]), e_cost, roundi(e_days), roundi(e_inf)], "info")
+	return {"ok": true, "days": e_days, "msg": "Dispatched envoy to %s (%dd transit, +%d Influence)." % [
+		str(p["name"]), roundi(e_days), roundi(e_inf)]}
 
 
 static func send_aid(state, faction_id: String, sys_id: String, aid_kind: String) -> Dictionary:
@@ -293,32 +325,36 @@ static func send_aid(state, faction_id: String, sys_id: String, aid_kind: String
 	if _has_pending_envoy(p, faction_id, "aid_"):
 		return {"ok": false, "msg": "An aid shipment is already en route to %s." % str(p["name"])}
 	var emp: Dictionary = state.empires[faction_id]
+	var a_cr: int = aid_credits_cost_for(faction_id)
+	var a_sp: int = aid_spares_cost_for(faction_id)
+	var a_days: float = aid_days_for(faction_id)
+	var a_inf: float = aid_inf_for(faction_id)
 	var cost_label := ""
 	if aid_kind == "credits":
-		if float(emp.get("treasury", 0.0)) < float(AID_CREDITS_COST):
-			return {"ok": false, "msg": "Need %d Cr to send financial aid." % AID_CREDITS_COST}
-		emp["treasury"] = float(emp["treasury"]) - float(AID_CREDITS_COST)
-		cost_label = "%d Cr" % AID_CREDITS_COST
+		if float(emp.get("treasury", 0.0)) < float(a_cr):
+			return {"ok": false, "msg": "Need %d Cr to send financial aid." % a_cr}
+		emp["treasury"] = float(emp["treasury"]) - float(a_cr)
+		cost_label = "%d Cr" % a_cr
 	else:
-		if int(emp.get("spares", 0)) < AID_SPARES_COST:
-			return {"ok": false, "msg": "Need %d Spares to send industrial aid." % AID_SPARES_COST}
-		emp["spares"] = int(emp["spares"]) - AID_SPARES_COST
-		cost_label = "%d Spares" % AID_SPARES_COST
+		if int(emp.get("spares", 0)) < a_sp:
+			return {"ok": false, "msg": "Need %d Spares to send industrial aid." % a_sp}
+		emp["spares"] = int(emp["spares"]) - a_sp
+		cost_label = "%d Spares" % a_sp
 	var cds: Dictionary = p["aid_cd_day"]
 	cds[faction_id] = float(state.day_float) + AID_COOLDOWN_DAYS
 	var pend: Array = p["pending_envoys"]
 	pend.append({
 		"faction": faction_id,
 		"kind": "aid_%s" % aid_kind,
-		"days_left": AID_TRANSIT_DAYS,
-		"days_total": AID_TRANSIT_DAYS,
-		"inf_gain": AID_INF_GAIN,
+		"days_left": a_days,
+		"days_total": a_days,
+		"inf_gain": a_inf,
 	})
 	if faction_id == str(state.player_faction):
 		state.add_log("POLITY AID: Dispatched %s aid package to %s (arrives in %dd for +%d Influence)." % [
-			cost_label, str(p["name"]), roundi(AID_TRANSIT_DAYS), roundi(AID_INF_GAIN)], "econ")
-	return {"ok": true, "days": AID_TRANSIT_DAYS, "msg": "Sent %s aid to %s (%dd transit, +%d Influence)." % [
-		cost_label, str(p["name"]), roundi(AID_TRANSIT_DAYS), roundi(AID_INF_GAIN)]}
+			cost_label, str(p["name"]), roundi(a_days), roundi(a_inf)], "econ")
+	return {"ok": true, "days": a_days, "msg": "Sent %s aid to %s (%dd transit, +%d Influence)." % [
+		cost_label, str(p["name"]), roundi(a_days), roundi(a_inf)]}
 
 
 static func fulfill_delivery_quest(state, faction_id: String, sys_id: String) -> Dictionary:
