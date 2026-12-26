@@ -380,6 +380,33 @@ func _run_audit() -> void:
 			await _wait_frames(8)
 			screens.append(await _capture_screen("07_orrery_fleet_selected", playtest, false))
 
+	# 8. Build 337: Settings Audio & Music Manager capture + all-track loader check
+	if _want_shot("settings_audio"):
+		var st_ui: Variant = playtest.get("settings_ui")
+		var mm_obj: Variant = playtest.get("music_manager")
+		if mm_obj != null and mm_obj.has_method("get_tracks"):
+			var tr_list: Array = mm_obj.call("get_tracks") as Array
+			var ok_cnt: int = 0
+			for tr_raw in tr_list:
+				var tr_d: Dictionary = tr_raw as Dictionary
+				var strm: AudioStream = mm_obj.call("load_track_stream", str(tr_d.get("id", ""))) as AudioStream
+				if strm != null and strm.get_length() > 60.0:
+					ok_cnt += 1
+				else:
+					print("MUSIC_LOAD_FAIL id=%s path=%s len=%s" % [str(tr_d.get("id", "")), str(tr_d.get("path", "")), str(strm.get_length() if strm != null else -1.0)])
+			print("MUSIC_TRACKS_CHECK total=%d loaded_ok=%d" % [tr_list.size(), ok_cnt])
+		if st_ui != null and st_ui.has_method("open_modal"):
+			st_ui.call("open_modal", "audio")
+			playtest.move_child(st_ui as Node, playtest.get_child_count() - 1)
+			await _wait_frames(6)
+			var card_n: Control = st_ui.get("_main_card") as Control
+			var vp_h: float = root.get_visible_rect().size.y
+			if card_n != null:
+				print("SETTINGS_AUDIO_CHECK card_h=%.1f card_bottom=%.1f vp_h=%.1f" % [card_n.size.y, card_n.get_global_rect().end.y, vp_h])
+			screens.append(await _capture_screen("09_settings_audio", playtest, false))
+			if st_ui.has_method("close_modal"):
+				st_ui.call("close_modal")
+
 	var report: Dictionary = {
 		"resolution": _res_tag,
 		"viewport_size": {"x": int(win.size.x), "y": int(win.size.y)},

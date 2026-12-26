@@ -33,6 +33,7 @@ const ScenarioRuntimeType = preload("res://scripts/scenarios/scenario_runtime.gd
 const ScenarioEditorOpsType = preload("res://scripts/scenarios/scenario_editor_ops.gd") # Build 100
 const VectorVfxType = preload("res://scripts/ui/vector_vfx.gd")            # Build 104
 const TacticalAudioType = preload("res://scripts/audio/tactical_audio.gd") # Build 107
+const MusicManagerType = preload("res://scripts/audio/music_manager.gd")   # Build 337
 const BeamOpsType = preload("res://scripts/combat/beam_ops.gd")            # Build 107
 const PodOpsType = preload("res://scripts/combat/pod_ops.gd")              # Build 120
 const LacOpsType = preload("res://scripts/combat/lac_ops.gd")              # Build 145
@@ -140,6 +141,7 @@ var scenario_rt: ScenarioRuntimeType
 var scenario_editor: ScenarioEditorOpsType
 var vector_vfx: VectorVfxType
 var tactical_audio: TacticalAudioType
+var music_manager: MusicManagerType
 var beam_ops: BeamOpsType
 var pod_ops: PodOpsType
 var lac_ops: LacOpsType
@@ -235,7 +237,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "336"
+const BUILD_LABEL := "337"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -863,6 +865,7 @@ func _ready() -> void:
 	titanic_vfx_layer = TitanicMultiMeshLayerType.new()
 	add_child(titanic_vfx_layer)
 	tactical_audio = TacticalAudioType.new(self)
+	music_manager = MusicManagerType.new(self)
 	beam_ops = BeamOpsType.new(self)
 	pod_ops = PodOpsType.new(self)
 	lac_ops = LacOpsType.new(self)
@@ -881,6 +884,7 @@ func _ready() -> void:
 	_build_ui()
 	vector_vfx.setup_gpu_bloom()
 	tactical_audio.setup()
+	music_manager.setup()
 	_style_checkboxes(self)
 	campaign = CampaignStateType.new()
 	campaign.load_from_disk()
@@ -956,6 +960,9 @@ func _ready() -> void:
 	settings_ui = SettingsOverlayType.new()
 	settings_ui.scale_changed.connect(func(_s: float) -> void: strategic_bridge_ops._apply_ui_text_scale())
 	settings_ui.sfx_volume_changed.connect(func(_v: float) -> void: _sync_audio_volume_from_settings())
+	settings_ui.audio_volumes_changed.connect(_sync_audio_volume_from_settings)
+	if music_manager != null:
+		settings_ui.bind_music_manager(music_manager)
 	settings_ui.map_preset_changed.connect(_on_map_preset_changed)
 	settings_ui.backdrop_intensity_changed.connect(func(_m: String) -> void: queue_redraw())
 	settings_ui.ship_cad_changed.connect(func(_enabled: bool) -> void:
@@ -4252,6 +4259,15 @@ func _process(delta: float) -> void:
 		var in_strat_audio: bool = (strategic_ui != null and strategic_ui.visible) and not (main_menu_ui != null and main_menu_ui.visible) and not PauseMenuOverlayType.is_open() and not SettingsOverlayType.is_open()
 		tactical_audio.sync_ambient(in_tac_audio, combat_heat, delta, in_strat_audio)
 		tactical_audio.step_cic_chatter(delta, in_tac_audio, state == "exec", live_msl_n)
+	if music_manager != null:
+		var music_ctx: String = "intro"
+		if main_menu_ui != null and main_menu_ui.visible:
+			music_ctx = "intro"
+		elif strategic_ui != null and strategic_ui.visible:
+			music_ctx = "4x"
+		else:
+			music_ctx = "battle"
+		music_manager.step(delta, music_ctx)
 	if tactical_header != null:
 		tactical_header.visible = not overlay_blocks_tac
 	if overlay_blocks_tac and estimate_strip != null:
@@ -7425,11 +7441,13 @@ func _spawn_pod_wave_salvo(shooter: Dictionary, target: Dictionary, count: int, 
 	return salvo_ops._spawn_pod_wave_salvo(shooter, target, count, missile_type, spawn_pos, link_id, pod_origins, drift_vel)
 
 
-# Build 121: Tactical Audio Volume Sync & Q-Ship Unmask / Ambush AI Helpers.
+# Build 121 / Build 337: 4-Channel Audio Volume Sync & Q-Ship Unmask / Ambush AI Helpers.
 func _sync_audio_volume_from_settings() -> void:
 	var vol := GameSettingsType.sfx_volume()
 	if tactical_audio != null:
-		tactical_audio.set_master_volume(vol)
+		tactical_audio.sync_volumes_from_settings()
+	if music_manager != null:
+		music_manager.sync_volume_from_settings()
 	if audio_vol_slider != null:
 		audio_vol_slider.set_value_no_signal(roundf(vol * 100.0))
 

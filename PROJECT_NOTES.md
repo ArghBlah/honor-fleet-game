@@ -5,9 +5,11 @@
 - **Evergreen architecture map & boilerplate prompts:** see `GEMINI_HANDOFF.md`.
 - **Older Builds 1–180:** archived in `docs/archive/BUILD_HISTORY_ARCHIVE.md`.
 
-- Latest build: 336 (**Build 336: Diplomacy Bureau Vertical Height Polish & `MASTER_ROADMAP.md` Sync (Builds 330–335)**; `BUILD_LABEL` in `scripts/playtest.gd` reads `336`).
+- Latest build: 337 (**Build 337: Adaptive Orchestral Soundtrack, 4-Channel Audio Mixer & Stellaris-Style Music Manager**; `BUILD_LABEL` in `scripts/playtest.gd` reads `337`).
 
-### Build history (recent: Builds 181–336)
+### Build history (recent: Builds 181–337)
+
+- **Build 337 — Adaptive Orchestral Soundtrack, 4-Channel Audio Mixer & Stellaris-Style Music Manager (`assets/music/*.mp3`, `tools/prepare_music.py`, `scripts/audio/{music_manager,tactical_audio}.gd`, `scripts/ui/{game_settings,settings_overlay,tactical_hud_ops}.gd`, `scripts/playtest.gd`, `tools/ui_audit.gd`):** Added `tools/prepare_music.py` and mastered all 10 user-supplied tracks (`2 Intro`, `4 4X`, `4 Battle`; silence trimmed, 2-pass EBU R128 `-16.0 LUFS / -1.5 dBTP`, gentle edge fades, 44.1 kHz `libmp3lame -q:a 3` VBR MP3 with Xing headers, `41.04 → 36.33 MB`); created dual-deck equal-power crossfading `MusicManager` with context auto-switching (`INTRO` / `4X GALAXY` / `BATTLE`) and graceful `2.4s` looping directly from `res://assets/music/` without `.import` files; expanded `GameSettings` & `TacticalAudio` to 4 independent channels (`Master`, `Music`, `SFX`, `Radio Chatter`); and upgraded `SettingsOverlay` into a 3-tab modal (`Display` | `Audio & Music` | `Hotkeys & Keybindings`) featuring a Now Playing console, Prev/Play-Pause/Next controls, `Context: Auto/All`, `Loop: Playlist/Track`, and a 2×5 full playlist with per-track enable checkboxes (`MUSIC_TRACKS_CHECK total=10 loaded_ok=10`, `738 passed / 0 failed`).
 
 - **Build 336 — Diplomacy Bureau Vertical Height Polish & `MASTER_ROADMAP.md` Sync (`scripts/strategic/ui/diplomacy_panel.gd`, `tools/ui_audit.gd`, `docs/MASTER_ROADMAP.md`, `scripts/playtest.gd`):** Eliminated bottom clipping on the 3rd rival card (`Silesian Confederacy`) and bottom Coalition Bloc row (`Admiralty Board` / `Commons & Frontier Worlds`) by removing `set_fill_height_aspect` vertical ratcheting on rival (`124×155`), Coalition Bloc (`112×140`), and Minor Polity (`116×145`) portrait frames, tightening card padding/separations/headers/action buttons (`26px`), paging incoming dispatches `1/page`, and adding `clip_contents` guards (verified on Metal 4.0 GPU at `1920x1080` & `1280x720` via new 3-subtab `DIPLOMACY_LAYOUT_CHECK`: `clipped_buttons=0`, `overflows=0`, `sparse_pagers=0`); synced `docs/MASTER_ROADMAP.md` completed-era archive through Build 335.
 

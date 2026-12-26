@@ -11,9 +11,15 @@ const SETTINGS_PATH := "user://honor_fleet_settings.json"
 const MIN_TEXT_SCALE := 0.85
 const MAX_TEXT_SCALE := 1.60
 const DEFAULT_TEXT_SCALE := 1.15   # Comfortable default for 1920x1080 monitors
+const DEFAULT_MASTER_VOLUME := 0.85
+const DEFAULT_MUSIC_VOLUME := 0.65
 const DEFAULT_SFX_VOLUME := 0.85
+const DEFAULT_CHATTER_VOLUME := 0.80
 const DEFAULT_CHATTER_CALLOUTS := true
 const DEFAULT_CHATTER_SFX := true
+const DEFAULT_MUSIC_CONTEXT_MODE := "auto"
+const VALID_MUSIC_CONTEXT_MODES := ["auto", "all"]
+const DEFAULT_MUSIC_REPEAT_ONE := false
 const DEFAULT_MAP_PRESET := "clean"
 const VALID_MAP_PRESETS := ["clean", "minimal", "full"]
 const DEFAULT_UI_PALETTE := "frontier"
@@ -54,9 +60,15 @@ const VALID_FORMATION_TYPES := ["abreast", "ahead", "wedge", "echelon", "screen"
 
 static var _loaded := false
 static var _text_scale := DEFAULT_TEXT_SCALE
+static var _master_volume := DEFAULT_MASTER_VOLUME
+static var _music_volume := DEFAULT_MUSIC_VOLUME
 static var _sfx_volume := DEFAULT_SFX_VOLUME
+static var _chatter_volume := DEFAULT_CHATTER_VOLUME
 static var _chatter_callouts := DEFAULT_CHATTER_CALLOUTS
 static var _chatter_sfx := DEFAULT_CHATTER_SFX
+static var _music_context_mode := DEFAULT_MUSIC_CONTEXT_MODE
+static var _music_repeat_one := DEFAULT_MUSIC_REPEAT_ONE
+static var _music_disabled_tracks: Array = []
 static var _map_preset := DEFAULT_MAP_PRESET
 static var _ui_palette := DEFAULT_UI_PALETTE
 static var _hotkeys: Dictionary = {}
@@ -71,9 +83,15 @@ static var _backdrop_intensity := DEFAULT_BACKDROP_INTENSITY
 static func load_settings() -> void:
 	_loaded = true
 	_text_scale = DEFAULT_TEXT_SCALE
+	_master_volume = DEFAULT_MASTER_VOLUME
+	_music_volume = DEFAULT_MUSIC_VOLUME
 	_sfx_volume = DEFAULT_SFX_VOLUME
+	_chatter_volume = DEFAULT_CHATTER_VOLUME
 	_chatter_callouts = DEFAULT_CHATTER_CALLOUTS
 	_chatter_sfx = DEFAULT_CHATTER_SFX
+	_music_context_mode = DEFAULT_MUSIC_CONTEXT_MODE
+	_music_repeat_one = DEFAULT_MUSIC_REPEAT_ONE
+	_music_disabled_tracks = []
 	_map_preset = DEFAULT_MAP_PRESET
 	_ui_palette = DEFAULT_UI_PALETTE
 	_hotkeys = HotkeyConfigType.default_bindings()
@@ -99,15 +117,26 @@ static func load_settings() -> void:
 		_text_scale = clampf(raw_scale, MIN_TEXT_SCALE, MAX_TEXT_SCALE)
 	else:
 		_text_scale = DEFAULT_TEXT_SCALE
+	var raw_master: float = float(d.get("master_volume", DEFAULT_MASTER_VOLUME))
+	_master_volume = clampf(raw_master, 0.0, 1.0) if is_finite(raw_master) else DEFAULT_MASTER_VOLUME
+	var raw_music: float = float(d.get("music_volume", DEFAULT_MUSIC_VOLUME))
+	_music_volume = clampf(raw_music, 0.0, 1.0) if is_finite(raw_music) else DEFAULT_MUSIC_VOLUME
 	var raw_vol: float = float(d.get("sfx_volume", DEFAULT_SFX_VOLUME))
 	if is_finite(raw_vol):
 		_sfx_volume = clampf(raw_vol, 0.0, 1.0)
 	else:
 		_sfx_volume = DEFAULT_SFX_VOLUME
+	var raw_chat_vol: float = float(d.get("chatter_volume", DEFAULT_CHATTER_VOLUME))
+	_chatter_volume = clampf(raw_chat_vol, 0.0, 1.0) if is_finite(raw_chat_vol) else DEFAULT_CHATTER_VOLUME
 	var raw_callouts = d.get("chatter_callouts", DEFAULT_CHATTER_CALLOUTS)
 	_chatter_callouts = bool(raw_callouts) if typeof(raw_callouts) == TYPE_BOOL else DEFAULT_CHATTER_CALLOUTS
 	var raw_csfx = d.get("chatter_sfx", DEFAULT_CHATTER_SFX)
 	_chatter_sfx = bool(raw_csfx) if typeof(raw_csfx) == TYPE_BOOL else DEFAULT_CHATTER_SFX
+	var raw_mcm: String = str(d.get("music_context_mode", DEFAULT_MUSIC_CONTEXT_MODE)).strip_edges().to_lower()
+	_music_context_mode = raw_mcm if raw_mcm in VALID_MUSIC_CONTEXT_MODES else DEFAULT_MUSIC_CONTEXT_MODE
+	var raw_mr1 = d.get("music_repeat_one", DEFAULT_MUSIC_REPEAT_ONE)
+	_music_repeat_one = bool(raw_mr1) if typeof(raw_mr1) == TYPE_BOOL else DEFAULT_MUSIC_REPEAT_ONE
+	_music_disabled_tracks = _sanitize_track_id_list(d.get("music_disabled_tracks", []))
 	var raw_mp := str(d.get("map_preset", DEFAULT_MAP_PRESET)).strip_edges().to_lower()
 	_map_preset = raw_mp if raw_mp in VALID_MAP_PRESETS else DEFAULT_MAP_PRESET
 	var saved_ver: int = int(d.get("version", 0))
@@ -147,9 +176,15 @@ static func save_settings() -> bool:
 	f.store_string(JSON.stringify({
 		"version": 13,
 		"text_scale": _text_scale,
+		"master_volume": _master_volume,
+		"music_volume": _music_volume,
 		"sfx_volume": _sfx_volume,
+		"chatter_volume": _chatter_volume,
 		"chatter_callouts": _chatter_callouts,
 		"chatter_sfx": _chatter_sfx,
+		"music_context_mode": _music_context_mode,
+		"music_repeat_one": _music_repeat_one,
+		"music_disabled_tracks": _music_disabled_tracks,
 		"map_preset": _map_preset,
 		"ui_palette": _ui_palette,
 		"hotkeys": _hotkeys,
@@ -238,6 +273,49 @@ static func set_text_scale(val: float, persist: bool = true) -> float:
 	return _text_scale
 
 
+static func _sanitize_track_id_list(raw) -> Array:
+	var out: Array = []
+	if typeof(raw) != TYPE_ARRAY:
+		return out
+	for item in (raw as Array):
+		var tid: String = str(item).strip_edges().to_lower().substr(0, 80)
+		if tid != "" and not out.has(tid):
+			out.append(tid)
+		if out.size() >= 128:
+			break
+	return out
+
+
+static func master_volume() -> float:
+	if not _loaded:
+		load_settings()
+	return _master_volume
+
+
+static func set_master_volume(v: float, persist: bool = true) -> float:
+	_loaded = true
+	var clean_v: float = v if is_finite(v) else DEFAULT_MASTER_VOLUME
+	_master_volume = clampf(clean_v, 0.0, 1.0)
+	if persist:
+		save_settings()
+	return _master_volume
+
+
+static func music_volume() -> float:
+	if not _loaded:
+		load_settings()
+	return _music_volume
+
+
+static func set_music_volume(v: float, persist: bool = true) -> float:
+	_loaded = true
+	var clean_v: float = v if is_finite(v) else DEFAULT_MUSIC_VOLUME
+	_music_volume = clampf(clean_v, 0.0, 1.0)
+	if persist:
+		save_settings()
+	return _music_volume
+
+
 static func sfx_volume() -> float:
 	if not _loaded:
 		load_settings()
@@ -251,6 +329,96 @@ static func set_sfx_volume(v: float, persist: bool = true) -> float:
 	if persist:
 		save_settings()
 	return _sfx_volume
+
+
+static func chatter_volume() -> float:
+	if not _loaded:
+		load_settings()
+	return _chatter_volume
+
+
+static func set_chatter_volume(v: float, persist: bool = true) -> float:
+	_loaded = true
+	var clean_v: float = v if is_finite(v) else DEFAULT_CHATTER_VOLUME
+	_chatter_volume = clampf(clean_v, 0.0, 1.0)
+	if persist:
+		save_settings()
+	return _chatter_volume
+
+
+static func effective_sfx_volume() -> float:
+	return clampf(master_volume() * sfx_volume(), 0.0, 1.0)
+
+
+static func effective_chatter_volume() -> float:
+	return clampf(master_volume() * chatter_volume(), 0.0, 1.0)
+
+
+static func effective_music_volume() -> float:
+	return clampf(master_volume() * music_volume(), 0.0, 1.0)
+
+
+static func music_context_mode() -> String:
+	if not _loaded:
+		load_settings()
+	return _music_context_mode
+
+
+static func set_music_context_mode(mode: String, persist: bool = true) -> String:
+	_loaded = true
+	var clean_m: String = mode.strip_edges().to_lower()
+	_music_context_mode = clean_m if clean_m in VALID_MUSIC_CONTEXT_MODES else DEFAULT_MUSIC_CONTEXT_MODE
+	if persist:
+		save_settings()
+	return _music_context_mode
+
+
+static func music_repeat_one() -> bool:
+	if not _loaded:
+		load_settings()
+	return _music_repeat_one
+
+
+static func set_music_repeat_one(on: bool, persist: bool = true) -> bool:
+	_loaded = true
+	_music_repeat_one = bool(on)
+	if persist:
+		save_settings()
+	return _music_repeat_one
+
+
+static func music_disabled_tracks() -> Array:
+	if not _loaded:
+		load_settings()
+	return _music_disabled_tracks.duplicate()
+
+
+static func is_music_track_enabled(track_id: String) -> bool:
+	if not _loaded:
+		load_settings()
+	return not _music_disabled_tracks.has(track_id.strip_edges().to_lower())
+
+
+static func set_music_track_enabled(track_id: String, enabled: bool, persist: bool = true) -> Array:
+	_loaded = true
+	var tid: String = track_id.strip_edges().to_lower().substr(0, 80)
+	if tid != "":
+		if enabled:
+			_music_disabled_tracks.erase(tid)
+		elif not _music_disabled_tracks.has(tid) and _music_disabled_tracks.size() < 128:
+			_music_disabled_tracks.append(tid)
+		if persist:
+			save_settings()
+	return _music_disabled_tracks.duplicate()
+
+
+static func reset_music_settings(persist: bool = true) -> void:
+	_loaded = true
+	_music_context_mode = DEFAULT_MUSIC_CONTEXT_MODE
+	_music_repeat_one = DEFAULT_MUSIC_REPEAT_ONE
+	_music_disabled_tracks = []
+	if persist:
+		save_settings()
 
 
 static func chatter_callouts_enabled() -> bool:

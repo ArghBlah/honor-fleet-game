@@ -743,9 +743,8 @@ func _build_ui() -> void:
 	g.audio_vol_slider.tooltip_text = "Master SFX volume (0-100%)."
 	_style_slider(g.audio_vol_slider)
 	g.audio_vol_slider.value_changed.connect(func(v: float) -> void:
-		var vol: float = GameSettingsType.set_sfx_volume(v / 100.0, true)
-		if g.tactical_audio != null:
-			g.tactical_audio.set_master_volume(vol)
+		GameSettingsType.set_sfx_volume(v / 100.0, true)
+		g._sync_audio_volume_from_settings()
 	)
 	sfx_pair.add_child(g.audio_vol_slider)
 	opt_ship_vis.add_child(sfx_pair)

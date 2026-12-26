@@ -9,10 +9,12 @@ const CicThemeType = preload("res://scripts/ui/cic_theme.gd")
 const CicWidgetsType = preload("res://scripts/ui/cic_widgets.gd")
 const MilspecPanelType = preload("res://scripts/ui/milspec_panel.gd")
 const TacticalAudioType = preload("res://scripts/audio/tactical_audio.gd")
+const MusicManagerType = preload("res://scripts/audio/music_manager.gd")
 const CicPagedListType = preload("res://scripts/ui/cic_paged_list.gd")
 
 signal scale_changed(new_scale: float)
 signal sfx_volume_changed(new_vol: float)
+signal audio_volumes_changed()
 signal map_preset_changed(new_preset: String)
 signal backdrop_intensity_changed(new_mode: String)
 signal ship_cad_changed(enabled: bool)
@@ -33,8 +35,10 @@ var _capturing_action := ""
 var _counted_capturing := false
 
 var _tab_display_btn: Button
+var _tab_audio_btn: Button
 var _tab_hotkeys_btn: Button
 var _display_page: VBoxContainer
+var _audio_page: VBoxContainer
 var _hotkeys_page: VBoxContainer
 var _hk_pager: CicPagedListType
 var _hotkey_hint_lbl: Label
@@ -48,10 +52,32 @@ var scale_slider: HSlider
 var pct_lbl: Label
 var preset_btns: Dictionary = {}
 var preview_box: RichTextLabel
+var master_slider: HSlider
+var master_pct_lbl: Label
+var music_slider: HSlider
+var music_pct_lbl: Label
 var sfx_slider: HSlider
 var sfx_pct_lbl: Label
+var chatter_slider: HSlider
+var chatter_pct_lbl: Label
 var chatter_callouts_check: CheckBox
 var chatter_sfx_check: CheckBox
+var _music_mgr: MusicManagerType = null
+var _music_hdr_lbl: Label
+var _np_card: MilspecPanelType
+var _np_title_lbl: Label
+var _np_ctx_lbl: Label
+var _np_time_lbl: Label
+var _np_progress: ProgressBar
+var _np_prev_btn: Button
+var _np_play_btn: Button
+var _np_next_btn: Button
+var _np_ctx_mode_btn: Button
+var _np_loop_btn: Button
+var _playlist_pager: CicPagedListType
+var _playlist_cards: Dictionary = {}
+var _playlist_built_count: int = -1
+var _np_time_accum: float = 0.0
 var ship_cad_check: CheckBox = null
 var ship_mode_btns: Dictionary = {}
 var map_preset_btns: Dictionary = {}
@@ -139,12 +165,12 @@ func _build_ui() -> void:
 	center.set_anchors_preset(Control.PRESET_FULL_RECT)
 	add_child(center)
 
-	_main_card = MilspecPanelType.new(false, true, 18.0, 16.0)
-	_main_card.custom_minimum_size = Vector2(760.0, 0.0)
+	_main_card = MilspecPanelType.new(false, true, 18.0, 14.0)
+	_main_card.custom_minimum_size = Vector2(860.0, 0.0)
 	center.add_child(_main_card)
 
 	var vb := VBoxContainer.new()
-	vb.add_theme_constant_override("separation", 10)
+	vb.add_theme_constant_override("separation", 8)
 	_main_card.add_child(vb)
 
 	_hdr_strip = CicWidgetsType.make_header_strip(CicThemeType.token("accent_primary"), 10.0, 6.0)
@@ -163,29 +189,37 @@ func _build_ui() -> void:
 	close_top.pressed.connect(close_modal)
 	hdr.add_child(close_top)
 
-	# Build 141: Top settings tab bar (Display & Audio | Hotkeys).
+	# Build 141 / Build 337: Top 3-tab settings bar (Display | Audio & Music | Hotkeys).
 	var tab_row := HBoxContainer.new()
 	tab_row.add_theme_constant_override("separation", 8)
 	vb.add_child(tab_row)
 	_tab_display_btn = Button.new()
-	_tab_display_btn.text = "Display & Audio"
+	_tab_display_btn.text = "Display"
 	_tab_display_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_tab_display_btn.custom_minimum_size = Vector2(0.0, 32.0)
+	_tab_display_btn.custom_minimum_size = Vector2(0.0, 30.0)
 	_tab_display_btn.focus_mode = Control.FOCUS_NONE
 	_tab_display_btn.pressed.connect(func() -> void: set_active_tab("display"))
 	tab_row.add_child(_tab_display_btn)
 
+	_tab_audio_btn = Button.new()
+	_tab_audio_btn.text = "Audio & Music"
+	_tab_audio_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_tab_audio_btn.custom_minimum_size = Vector2(0.0, 30.0)
+	_tab_audio_btn.focus_mode = Control.FOCUS_NONE
+	_tab_audio_btn.pressed.connect(func() -> void: set_active_tab("audio"))
+	tab_row.add_child(_tab_audio_btn)
+
 	_tab_hotkeys_btn = Button.new()
 	_tab_hotkeys_btn.text = "Hotkeys & Keybindings"
 	_tab_hotkeys_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_tab_hotkeys_btn.custom_minimum_size = Vector2(0.0, 32.0)
+	_tab_hotkeys_btn.custom_minimum_size = Vector2(0.0, 30.0)
 	_tab_hotkeys_btn.focus_mode = Control.FOCUS_NONE
 	_tab_hotkeys_btn.pressed.connect(func() -> void: set_active_tab("hotkeys"))
 	tab_row.add_child(_tab_hotkeys_btn)
 
 	vb.add_child(HSeparator.new())
 
-	# --- Page 1: Display & Audio ---
+	# --- Page 1: Display ---
 	_display_page = VBoxContainer.new()
 	_display_page.add_theme_constant_override("separation", 10)
 	vb.add_child(_display_page)
@@ -289,94 +323,6 @@ func _build_ui() -> void:
 	preview_box.add_theme_font_size_override("normal_font_size", 12)
 	_prev_card.add_child(preview_box)
 
-	_display_page.add_child(HSeparator.new())
-
-	_audio_hdr_lbl = Label.new()
-	_audio_hdr_lbl.text = "COMBAT AUDIO (44.1 kHz War DSP)"
-	_audio_hdr_lbl.add_theme_font_size_override("font_size", 14)
-	_audio_hdr_lbl.add_theme_color_override("font_color", CicThemeType.token("accent_primary"))
-	CicThemeType.apply_bold(_audio_hdr_lbl)
-	_display_page.add_child(_audio_hdr_lbl)
-
-	var a_row := HBoxContainer.new()
-	a_row.add_theme_constant_override("separation", 10)
-	_display_page.add_child(a_row)
-	var a_lbl := Label.new()
-	a_lbl.text = "Combat Audio Volume:"
-	a_row.add_child(a_lbl)
-	sfx_slider = HSlider.new()
-	sfx_slider.min_value = 0.0
-	sfx_slider.max_value = 100.0
-	sfx_slider.step = 5.0
-	sfx_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	sfx_slider.drag_started.connect(func() -> void:
-		_dragging_sfx_slider = true
-	)
-	sfx_slider.value_changed.connect(func(v: float) -> void:
-		if updating_ui:
-			return
-		_apply_sfx_volume(v / 100.0, not _dragging_sfx_slider)
-	)
-	sfx_slider.drag_ended.connect(func(val_changed: bool) -> void:
-		_dragging_sfx_slider = false
-		if _dirty_save or val_changed:
-			GameSettingsType.save_settings()
-			_dirty_save = false
-	)
-	a_row.add_child(sfx_slider)
-	sfx_pct_lbl = Label.new()
-	sfx_pct_lbl.custom_minimum_size = Vector2(58.0, 0.0)
-	sfx_pct_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	sfx_pct_lbl.add_theme_color_override("font_color", Color(1.0, 0.88, 0.45))
-	CicThemeType.apply_bold(sfx_pct_lbl)
-	a_row.add_child(sfx_pct_lbl)
-
-	var aud_row := HBoxContainer.new()
-	aud_row.add_theme_constant_override("separation", 6)
-	_display_page.add_child(aud_row)
-	var aud_lbl := Label.new()
-	aud_lbl.text = "Audition:"
-	aud_lbl.add_theme_color_override("font_color", Color(0.76, 0.84, 0.92))
-	aud_row.add_child(aud_lbl)
-	var audition_specs: Array = [
-		{"kind": "beam_graser", "label": "Graser"},
-		{"kind": "missile_launch", "label": "Missile"},
-		{"kind": "pd_chatter", "label": "PD Gatling"},
-		{"kind": "ew_burst", "label": "EW Burst"},
-		{"kind": "comms_warning", "label": "Radio Alert"},
-		{"kind": "ship_explode", "label": "Core Blast"},
-	]
-	for spec_item in audition_specs:
-		var spec_d: Dictionary = spec_item
-		var akind := str(spec_d["kind"])
-		var abtn := Button.new()
-		abtn.text = str(spec_d["label"])
-		abtn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		abtn.pressed.connect(func() -> void: audition_sound(akind))
-		aud_row.add_child(abtn)
-		audition_btns[akind] = abtn
-
-	var chat_row := HBoxContainer.new()
-	chat_row.add_theme_constant_override("separation", 16)
-	_display_page.add_child(chat_row)
-	chatter_callouts_check = CheckBox.new()
-	chatter_callouts_check.text = "Floating Ship Callouts"
-	chatter_callouts_check.tooltip_text = "Show brief radio speech pills above speaking ships during battle."
-	chatter_callouts_check.toggled.connect(func(on: bool) -> void:
-		if updating_ui:
-			return
-		GameSettingsType.set_chatter_callouts_enabled(on, true)
-	)
-	chat_row.add_child(chatter_callouts_check)
-	chatter_sfx_check = CheckBox.new()
-	chatter_sfx_check.text = "Bridge Radio Cues / Voice"
-	chatter_sfx_check.tooltip_text = "Play severity & station-distinct CIC radio cues and alerts (or voice clips when installed in res://audio/voices/)."
-	chatter_sfx_check.toggled.connect(func(on: bool) -> void:
-		if updating_ui:
-			return
-		GameSettingsType.set_chatter_sfx_enabled(on, true)
-	)
-	chat_row.add_child(chatter_sfx_check)
 	var ship_mode_row := HBoxContainer.new()
 	ship_mode_row.add_theme_constant_override("separation", 6)
 	_display_page.add_child(ship_mode_row)
@@ -455,7 +401,222 @@ func _build_ui() -> void:
 		backdrop_row.add_child(bbtn)
 		backdrop_intensity_btns[bi_id] = bbtn
 
-	# --- Page 2: Hotkeys & Keybindings ---
+	# --- Page 2: Audio & Music Manager (Build 337) ---
+	_audio_page = VBoxContainer.new()
+	_audio_page.add_theme_constant_override("separation", 8)
+	_audio_page.visible = false
+	vb.add_child(_audio_page)
+
+	_audio_hdr_lbl = Label.new()
+	_audio_hdr_lbl.text = "AUDIO MIXER (MASTER · MUSIC · SFX · RADIO CHATTER)"
+	_audio_hdr_lbl.add_theme_font_size_override("font_size", 13)
+	_audio_hdr_lbl.add_theme_color_override("font_color", CicThemeType.token("accent_primary"))
+	CicThemeType.apply_bold(_audio_hdr_lbl)
+	_audio_page.add_child(_audio_hdr_lbl)
+
+	var mixer_grid := GridContainer.new()
+	mixer_grid.columns = 2
+	mixer_grid.add_theme_constant_override("h_separation", 20)
+	mixer_grid.add_theme_constant_override("v_separation", 6)
+	_audio_page.add_child(mixer_grid)
+
+	var m_pair: Dictionary = _make_volume_row("Master Volume:", "master")
+	mixer_grid.add_child(m_pair["row"] as Control)
+	master_slider = m_pair["slider"] as HSlider
+	master_pct_lbl = m_pair["pct"] as Label
+
+	var mu_pair: Dictionary = _make_volume_row("Music Volume:", "music")
+	mixer_grid.add_child(mu_pair["row"] as Control)
+	music_slider = mu_pair["slider"] as HSlider
+	music_pct_lbl = mu_pair["pct"] as Label
+
+	var s_pair: Dictionary = _make_volume_row("SFX Volume:", "sfx")
+	mixer_grid.add_child(s_pair["row"] as Control)
+	sfx_slider = s_pair["slider"] as HSlider
+	sfx_pct_lbl = s_pair["pct"] as Label
+
+	var c_pair: Dictionary = _make_volume_row("Radio Chatter:", "chatter")
+	mixer_grid.add_child(c_pair["row"] as Control)
+	chatter_slider = c_pair["slider"] as HSlider
+	chatter_pct_lbl = c_pair["pct"] as Label
+
+	var aud_chat_row := HBoxContainer.new()
+	aud_chat_row.add_theme_constant_override("separation", 8)
+	_audio_page.add_child(aud_chat_row)
+	chatter_callouts_check = CheckBox.new()
+	chatter_callouts_check.text = "Floating Callouts"
+	chatter_callouts_check.add_theme_font_size_override("font_size", 11)
+	chatter_callouts_check.tooltip_text = "Show brief radio speech pills above speaking ships during battle."
+	chatter_callouts_check.toggled.connect(func(on: bool) -> void:
+		if updating_ui:
+			return
+		GameSettingsType.set_chatter_callouts_enabled(on, true)
+	)
+	aud_chat_row.add_child(chatter_callouts_check)
+	chatter_sfx_check = CheckBox.new()
+	chatter_sfx_check.text = "Radio Voice/Cues"
+	chatter_sfx_check.add_theme_font_size_override("font_size", 11)
+	chatter_sfx_check.tooltip_text = "Play CIC VHF radio chatter clips, severity cues, and bridge alerts."
+	chatter_sfx_check.toggled.connect(func(on: bool) -> void:
+		if updating_ui:
+			return
+		GameSettingsType.set_chatter_sfx_enabled(on, true)
+		audio_volumes_changed.emit()
+	)
+	aud_chat_row.add_child(chatter_sfx_check)
+	var sp_aud := Control.new()
+	sp_aud.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	aud_chat_row.add_child(sp_aud)
+	var aud_lbl := Label.new()
+	aud_lbl.text = "Audition:"
+	aud_lbl.add_theme_font_size_override("font_size", 11)
+	aud_lbl.add_theme_color_override("font_color", Color(0.76, 0.84, 0.92))
+	aud_chat_row.add_child(aud_lbl)
+	for spec_item in [
+		{"kind": "beam_graser", "label": "Graser"},
+		{"kind": "missile_launch", "label": "Missile"},
+		{"kind": "pd_chatter", "label": "PD"},
+		{"kind": "comms_warning", "label": "Radio"},
+		{"kind": "ship_explode", "label": "Blast"},
+	]:
+		var spec_d: Dictionary = spec_item
+		var akind := str(spec_d["kind"])
+		var abtn := Button.new()
+		abtn.text = str(spec_d["label"])
+		abtn.custom_minimum_size = Vector2(0.0, 24.0)
+		abtn.add_theme_font_size_override("font_size", 11)
+		abtn.pressed.connect(func() -> void: audition_sound(akind))
+		aud_chat_row.add_child(abtn)
+		audition_btns[akind] = abtn
+
+	_audio_page.add_child(HSeparator.new())
+
+	var mu_hdr_row := HBoxContainer.new()
+	mu_hdr_row.add_theme_constant_override("separation", 8)
+	_audio_page.add_child(mu_hdr_row)
+	_music_hdr_lbl = Label.new()
+	_music_hdr_lbl.text = "ADMIRALTY SOUNDTRACK — MUSIC MANAGER"
+	_music_hdr_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_music_hdr_lbl.add_theme_font_size_override("font_size", 13)
+	_music_hdr_lbl.add_theme_color_override("font_color", CicThemeType.token("accent_primary"))
+	CicThemeType.apply_bold(_music_hdr_lbl)
+	mu_hdr_row.add_child(_music_hdr_lbl)
+
+	# Now Playing console (Stellaris-style)
+	_np_card = MilspecPanelType.new(true, false, 12.0, 8.0)
+	_np_card.bracket_length = 6.0
+	_audio_page.add_child(_np_card)
+	var np_vb := VBoxContainer.new()
+	np_vb.add_theme_constant_override("separation", 5)
+	_np_card.add_child(np_vb)
+	var np_top := HBoxContainer.new()
+	np_top.add_theme_constant_override("separation", 8)
+	np_vb.add_child(np_top)
+	var np_tag := Label.new()
+	np_tag.text = "NOW PLAYING:"
+	np_tag.add_theme_font_size_override("font_size", 11)
+	np_tag.add_theme_color_override("font_color", CicThemeType.token("text_muted"))
+	CicThemeType.apply_bold(np_tag)
+	np_top.add_child(np_tag)
+	_np_title_lbl = Label.new()
+	_np_title_lbl.text = "No Track Loaded"
+	_np_title_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_np_title_lbl.clip_text = true
+	_np_title_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_np_title_lbl.add_theme_font_size_override("font_size", 14)
+	CicThemeType.apply_bold(_np_title_lbl)
+	np_top.add_child(_np_title_lbl)
+	_np_ctx_lbl = Label.new()
+	_np_ctx_lbl.text = "INTRO"
+	_np_ctx_lbl.add_theme_font_size_override("font_size", 11)
+	CicThemeType.apply_bold(_np_ctx_lbl)
+	np_top.add_child(_np_ctx_lbl)
+	_np_time_lbl = Label.new()
+	_np_time_lbl.text = "0:00 / 0:00"
+	_np_time_lbl.custom_minimum_size = Vector2(82.0, 0.0)
+	_np_time_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_np_time_lbl.add_theme_font_size_override("font_size", 11)
+	_np_time_lbl.add_theme_color_override("font_color", CicThemeType.token("text_muted"))
+	np_top.add_child(_np_time_lbl)
+
+	_np_progress = ProgressBar.new()
+	_np_progress.min_value = 0.0
+	_np_progress.max_value = 100.0
+	_np_progress.value = 0.0
+	_np_progress.show_percentage = false
+	_np_progress.custom_minimum_size = Vector2(0.0, 7.0)
+	np_vb.add_child(_np_progress)
+
+	var np_ctrl := HBoxContainer.new()
+	np_ctrl.add_theme_constant_override("separation", 6)
+	np_vb.add_child(np_ctrl)
+	_np_prev_btn = Button.new()
+	_np_prev_btn.text = "⏮ Prev"
+	_np_prev_btn.custom_minimum_size = Vector2(82.0, 28.0)
+	_np_prev_btn.focus_mode = Control.FOCUS_NONE
+	_np_prev_btn.tooltip_text = "Previous track (or restart if >4s in)."
+	_np_prev_btn.pressed.connect(func() -> void:
+		if _music_mgr != null:
+			_music_mgr.prev_track()
+	)
+	np_ctrl.add_child(_np_prev_btn)
+	_np_play_btn = Button.new()
+	_np_play_btn.text = "⏸ Pause"
+	_np_play_btn.custom_minimum_size = Vector2(96.0, 28.0)
+	_np_play_btn.focus_mode = Control.FOCUS_NONE
+	_np_play_btn.tooltip_text = "Play or pause soundtrack playback."
+	_np_play_btn.pressed.connect(func() -> void:
+		if _music_mgr != null:
+			_music_mgr.toggle_play_pause()
+	)
+	np_ctrl.add_child(_np_play_btn)
+	_np_next_btn = Button.new()
+	_np_next_btn.text = "⏭ Next"
+	_np_next_btn.custom_minimum_size = Vector2(82.0, 28.0)
+	_np_next_btn.focus_mode = Control.FOCUS_NONE
+	_np_next_btn.tooltip_text = "Crossfade to the next enabled track."
+	_np_next_btn.pressed.connect(func() -> void:
+		if _music_mgr != null:
+			_music_mgr.next_track()
+	)
+	np_ctrl.add_child(_np_next_btn)
+	var np_sp := Control.new()
+	np_sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	np_ctrl.add_child(np_sp)
+	_np_ctx_mode_btn = Button.new()
+	_np_ctx_mode_btn.text = "Context: Auto"
+	_np_ctx_mode_btn.custom_minimum_size = Vector2(126.0, 28.0)
+	_np_ctx_mode_btn.focus_mode = Control.FOCUS_NONE
+	_np_ctx_mode_btn.tooltip_text = "Auto: switch smoothly between Intro, 4X Galaxy, and Battle tracks.\nAll: cycle continuously across every enabled track regardless of screen."
+	_np_ctx_mode_btn.pressed.connect(func() -> void:
+		var next_m: String = "all" if GameSettingsType.music_context_mode() == "auto" else "auto"
+		if _music_mgr != null:
+			_music_mgr.set_context_mode(next_m)
+		else:
+			GameSettingsType.set_music_context_mode(next_m, true)
+		_refresh_music_ui()
+	)
+	np_ctrl.add_child(_np_ctx_mode_btn)
+	_np_loop_btn = Button.new()
+	_np_loop_btn.text = "Loop: Playlist"
+	_np_loop_btn.custom_minimum_size = Vector2(120.0, 28.0)
+	_np_loop_btn.focus_mode = Control.FOCUS_NONE
+	_np_loop_btn.tooltip_text = "Toggle between looping the active playlist or gracefully looping the current track."
+	_np_loop_btn.pressed.connect(func() -> void:
+		var next_r: bool = not GameSettingsType.music_repeat_one()
+		if _music_mgr != null:
+			_music_mgr.set_repeat_one(next_r)
+		else:
+			GameSettingsType.set_music_repeat_one(next_r, true)
+		_refresh_music_ui()
+	)
+	np_ctrl.add_child(_np_loop_btn)
+
+	_playlist_pager = CicPagedListType.new(10, 2, 5)
+	_playlist_pager.attach_pager_to(mu_hdr_row)
+	_audio_page.add_child(_playlist_pager)
+
+	# --- Page 3: Hotkeys & Keybindings ---
 	_hotkeys_page = VBoxContainer.new()
 	_hotkeys_page.add_theme_constant_override("separation", 8)
 	_hotkeys_page.visible = false
@@ -566,6 +727,10 @@ func _build_ui() -> void:
 		_apply_scale(GameSettingsType.DEFAULT_TEXT_SCALE, false)
 		GameSettingsType.set_chatter_callouts_enabled(GameSettingsType.DEFAULT_CHATTER_CALLOUTS, false)
 		GameSettingsType.set_chatter_sfx_enabled(GameSettingsType.DEFAULT_CHATTER_SFX, false)
+		GameSettingsType.set_master_volume(GameSettingsType.DEFAULT_MASTER_VOLUME, false)
+		GameSettingsType.set_music_volume(GameSettingsType.DEFAULT_MUSIC_VOLUME, false)
+		GameSettingsType.set_chatter_volume(GameSettingsType.DEFAULT_CHATTER_VOLUME, false)
+		GameSettingsType.reset_music_settings(false)
 		var def_mode: String = GameSettingsType.set_ship_render_mode(GameSettingsType.DEFAULT_SHIP_RENDER_MODE, false)
 		var def_cad: bool = (def_mode != "legacy")
 		var def_mp := GameSettingsType.set_map_preset(GameSettingsType.DEFAULT_MAP_PRESET, false)
@@ -573,6 +738,7 @@ func _build_ui() -> void:
 		var def_pal := GameSettingsType.set_ui_palette(GameSettingsType.DEFAULT_UI_PALETTE, false)
 		GameSettingsType.reset_hotkeys(false)
 		_apply_sfx_volume(GameSettingsType.DEFAULT_SFX_VOLUME, true)
+		audio_volumes_changed.emit()
 		ship_cad_changed.emit(def_cad)
 		map_preset_changed.emit(def_mp)
 		backdrop_intensity_changed.emit(def_bi)
@@ -588,11 +754,283 @@ func _build_ui() -> void:
 	foot.add_child(_done_btn)
 
 
+func _make_volume_row(label_txt: String, channel: String) -> Dictionary:
+	var row := HBoxContainer.new()
+	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_theme_constant_override("separation", 8)
+	var lbl := Label.new()
+	lbl.text = label_txt
+	lbl.custom_minimum_size = Vector2(118.0, 0.0)
+	lbl.add_theme_font_size_override("font_size", 12)
+	row.add_child(lbl)
+	var sl := HSlider.new()
+	sl.min_value = 0.0
+	sl.max_value = 100.0
+	sl.step = 5.0
+	sl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sl.drag_started.connect(func() -> void: _dragging_sfx_slider = true)
+	sl.value_changed.connect(func(v: float) -> void:
+		if updating_ui:
+			return
+		_apply_channel_volume(channel, v / 100.0, not _dragging_sfx_slider)
+	)
+	sl.drag_ended.connect(func(val_changed: bool) -> void:
+		_dragging_sfx_slider = false
+		if _dirty_save or val_changed:
+			GameSettingsType.save_settings()
+			_dirty_save = false
+	)
+	row.add_child(sl)
+	var pct := Label.new()
+	pct.custom_minimum_size = Vector2(46.0, 0.0)
+	pct.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	pct.add_theme_font_size_override("font_size", 12)
+	pct.add_theme_color_override("font_color", Color(1.0, 0.88, 0.45))
+	CicThemeType.apply_bold(pct)
+	row.add_child(pct)
+	return {"row": row, "slider": sl, "pct": pct}
+
+
+func _apply_channel_volume(channel: String, vol: float, persist: bool = true) -> void:
+	match channel:
+		"master":
+			GameSettingsType.set_master_volume(vol, persist)
+		"music":
+			GameSettingsType.set_music_volume(vol, persist)
+		"chatter":
+			GameSettingsType.set_chatter_volume(vol, persist)
+		_:
+			var clamped_sfx: float = GameSettingsType.set_sfx_volume(vol, persist)
+			sfx_volume_changed.emit(clamped_sfx)
+	_dirty_save = not persist
+	refresh()
+	audio_volumes_changed.emit()
+
+
+func bind_music_manager(mm: MusicManagerType) -> void:
+	_music_mgr = mm
+	if _music_mgr != null:
+		if not _music_mgr.track_changed.is_connected(_on_music_changed):
+			_music_mgr.track_changed.connect(_on_music_changed)
+		if not _music_mgr.playback_state_changed.is_connected(_on_music_state_changed):
+			_music_mgr.playback_state_changed.connect(_on_music_state_changed)
+	_playlist_built_count = -1
+	_refresh_music_ui()
+
+
+func _on_music_changed(_info: Dictionary) -> void:
+	_refresh_music_ui()
+
+
+func _on_music_state_changed(_is_playing: bool) -> void:
+	_refresh_music_ui()
+
+
+static func _ctx_color(ctx: String) -> Color:
+	match ctx:
+		"intro":
+			return Color(1.0, 0.78, 0.34)
+		"battle":
+			return Color(1.0, 0.44, 0.38)
+		_:
+			return Color(0.42, 0.88, 1.0)
+
+
+func _rebuild_playlist() -> void:
+	if _playlist_pager == null:
+		return
+	var cbox: Container = _playlist_pager.content_box
+	CicWidgetsType.clear_children(cbox)
+	_playlist_cards.clear()
+	var tracks: Array = _music_mgr.get_tracks() if _music_mgr != null else []
+	_playlist_built_count = tracks.size()
+	if tracks.is_empty():
+		var empty_l := Label.new()
+		empty_l.text = "No soundtrack files found in assets/music/."
+		empty_l.add_theme_font_size_override("font_size", 12)
+		empty_l.add_theme_color_override("font_color", CicThemeType.token("text_muted"))
+		cbox.add_child(empty_l)
+		_playlist_pager.sync_pages()
+		return
+	for tr_raw in tracks:
+		var tr_d: Dictionary = tr_raw as Dictionary
+		var tid: String = str(tr_d.get("id", ""))
+		var title: String = str(tr_d.get("title", tid))
+		var ctx: String = str(tr_d.get("context", "4x"))
+		var dur_s: float = float(tr_d.get("duration", 0.0))
+		var c_col: Color = _ctx_color(ctx)
+
+		var card := PanelContainer.new()
+		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var hb := HBoxContainer.new()
+		hb.add_theme_constant_override("separation", 5)
+		card.add_child(hb)
+
+		var en_cb := CheckBox.new()
+		en_cb.button_pressed = bool(tr_d.get("enabled", true))
+		en_cb.focus_mode = Control.FOCUS_NONE
+		en_cb.tooltip_text = "Include '%s' in automatic playlist rotation." % title
+		var cap_tid: String = tid
+		en_cb.toggled.connect(func(on: bool) -> void:
+			if updating_ui:
+				return
+			if _music_mgr != null:
+				_music_mgr.set_track_enabled(cap_tid, on)
+			else:
+				GameSettingsType.set_music_track_enabled(cap_tid, on, true)
+			_refresh_music_ui()
+		)
+		hb.add_child(en_cb)
+
+		var tag_l := Label.new()
+		tag_l.text = "INTRO" if ctx == "intro" else ("BATTLE" if ctx == "battle" else "4X")
+		tag_l.custom_minimum_size = Vector2(46.0, 0.0)
+		tag_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		tag_l.add_theme_font_size_override("font_size", 10)
+		tag_l.add_theme_color_override("font_color", c_col)
+		CicThemeType.apply_bold(tag_l)
+		hb.add_child(tag_l)
+
+		var play_b := Button.new()
+		play_b.flat = true
+		play_b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		play_b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		play_b.clip_text = true
+		play_b.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		play_b.custom_minimum_size = Vector2(0.0, 24.0)
+		play_b.focus_mode = Control.FOCUS_NONE
+		play_b.add_theme_font_size_override("font_size", 12)
+		play_b.text = title
+		play_b.tooltip_text = "Play '%s' (%s)" % [title, MusicManagerType.context_label(ctx)]
+		play_b.pressed.connect(func() -> void:
+			if _music_mgr != null:
+				_music_mgr.play_track_by_id(cap_tid)
+		)
+		hb.add_child(play_b)
+
+		var dur_l := Label.new()
+		dur_l.text = MusicManagerType.format_time(dur_s) if dur_s > 0.1 else "--:--"
+		dur_l.custom_minimum_size = Vector2(36.0, 0.0)
+		dur_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		dur_l.add_theme_font_size_override("font_size", 11)
+		dur_l.add_theme_color_override("font_color", CicThemeType.token("text_muted"))
+		hb.add_child(dur_l)
+
+		cbox.add_child(card)
+		_playlist_cards[tid] = {
+			"card": card,
+			"cb": en_cb,
+			"btn": play_b,
+			"dur": dur_l,
+			"title": title,
+			"ctx": ctx,
+		}
+	_playlist_pager.sync_pages()
+
+
+func _refresh_music_ui() -> void:
+	if _np_title_lbl == null:
+		return
+	var tracks: Array = _music_mgr.get_tracks() if _music_mgr != null else []
+	if tracks.size() != _playlist_built_count:
+		_rebuild_playlist()
+	var prim: Color = CicThemeType.token("accent_primary")
+	var txt_main: Color = CicThemeType.token("text_main")
+	var muted: Color = CicThemeType.token("text_muted")
+	var cur: Dictionary = _music_mgr.current_track_info() if _music_mgr != null else {}
+	var cur_id: String = str(cur.get("id", ""))
+	var is_playing: bool = (_music_mgr != null and _music_mgr.is_playing())
+	if cur.is_empty():
+		_np_title_lbl.text = "No Track Active"
+		_np_ctx_lbl.text = "—"
+		_np_ctx_lbl.add_theme_color_override("font_color", muted)
+	else:
+		var c_ctx: String = str(cur.get("context", "4x"))
+		_np_title_lbl.text = str(cur.get("title", "Unknown"))
+		_np_title_lbl.add_theme_color_override("font_color", prim if is_playing else txt_main)
+		_np_ctx_lbl.text = MusicManagerType.context_label(c_ctx)
+		_np_ctx_lbl.add_theme_color_override("font_color", _ctx_color(c_ctx))
+	if _np_play_btn != null:
+		_np_play_btn.text = "⏸ Pause" if is_playing else "▶ Play"
+	if _np_ctx_mode_btn != null:
+		var is_auto: bool = (GameSettingsType.music_context_mode() == "auto")
+		_np_ctx_mode_btn.text = "Context: Auto" if is_auto else "Context: All"
+		_np_ctx_mode_btn.add_theme_color_override("font_color", prim if is_auto else Color(1.0, 0.84, 0.36))
+	if _np_loop_btn != null:
+		var r1: bool = GameSettingsType.music_repeat_one()
+		_np_loop_btn.text = "Loop: Track" if r1 else "Loop: Playlist"
+		_np_loop_btn.add_theme_color_override("font_color", Color(0.45, 1.0, 0.72) if r1 else txt_main)
+	if _music_hdr_lbl != null:
+		var en_cnt: int = 0
+		for t_raw in tracks:
+			if bool((t_raw as Dictionary).get("enabled", true)):
+				en_cnt += 1
+		_music_hdr_lbl.text = "ADMIRALTY SOUNDTRACK — %d / %d TRACKS ENABLED" % [en_cnt, tracks.size()]
+	var prev_upd: bool = updating_ui
+	updating_ui = true
+	for t_raw in tracks:
+		var td: Dictionary = t_raw as Dictionary
+		var tid: String = str(td.get("id", ""))
+		if not _playlist_cards.has(tid):
+			continue
+		var entry: Dictionary = _playlist_cards[tid] as Dictionary
+		var card: PanelContainer = entry["card"] as PanelContainer
+		var cb: CheckBox = entry["cb"] as CheckBox
+		var pb: Button = entry["btn"] as Button
+		var dl: Label = entry["dur"] as Label
+		var is_cur: bool = (tid == cur_id)
+		var is_en: bool = bool(td.get("enabled", true))
+		cb.set_pressed_no_signal(is_en)
+		var d_s: float = float(td.get("duration", 0.0))
+		dl.text = MusicManagerType.format_time(d_s) if d_s > 0.1 else "--:--"
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = CicThemeType.token("bg_elevated")
+		sb.border_color = prim if is_cur else CicThemeType.token("border_main")
+		sb.border_width_left = 3 if is_cur else 1
+		sb.border_width_top = 1
+		sb.border_width_right = 1
+		sb.border_width_bottom = 1
+		sb.set_corner_radius_all(3)
+		sb.content_margin_left = 6.0
+		sb.content_margin_right = 8.0
+		sb.content_margin_top = 3.0
+		sb.content_margin_bottom = 3.0
+		card.add_theme_stylebox_override("panel", sb)
+		var prefix: String = ("▶ " if is_playing else "⏸ ") if is_cur else ""
+		pb.text = prefix + str(entry["title"])
+		pb.add_theme_color_override("font_color", prim if is_cur else (txt_main if is_en else muted))
+	updating_ui = prev_upd
+	_update_now_playing_time()
+
+
+func _update_now_playing_time() -> void:
+	if _np_time_lbl == null or _np_progress == null:
+		return
+	var pos: float = _music_mgr.playback_position_sec() if _music_mgr != null else 0.0
+	var dur: float = _music_mgr.current_duration_sec() if _music_mgr != null else 0.0
+	_np_time_lbl.text = "%s / %s" % [MusicManagerType.format_time(pos), MusicManagerType.format_time(dur)]
+	_np_progress.value = clampf((pos / dur) * 100.0, 0.0, 100.0) if dur > 0.1 else 0.0
+
+
+func _process(delta: float) -> void:
+	if not visible or _active_tab != "audio" or _music_mgr == null:
+		return
+	_np_time_accum += delta
+	if _np_time_accum >= 0.25:
+		_np_time_accum = 0.0
+		_update_now_playing_time()
+
+
 func set_active_tab(tab_id: String) -> void:
 	_set_capturing_action("")
-	_active_tab = "hotkeys" if tab_id == "hotkeys" else "display"
+	if tab_id == "hotkeys" or tab_id == "audio":
+		_active_tab = tab_id
+	else:
+		_active_tab = "display"
 	if _display_page != null:
 		_display_page.visible = _active_tab == "display"
+	if _audio_page != null:
+		_audio_page.visible = _active_tab == "audio"
 	if _hotkeys_page != null:
 		_hotkeys_page.visible = _active_tab == "hotkeys"
 	if _active_tab == "hotkeys" and _hk_pager != null:
@@ -685,14 +1123,40 @@ func refresh_cic_theme() -> void:
 		var d_act := _active_tab == "display"
 		_tab_display_btn.add_theme_stylebox_override("normal", CicThemeType.make_button_style("normal", d_act))
 		_tab_display_btn.add_theme_color_override("font_color", prim if d_act else txt_main)
+	if _tab_audio_btn != null:
+		var a_act := _active_tab == "audio"
+		_tab_audio_btn.add_theme_stylebox_override("normal", CicThemeType.make_button_style("normal", a_act))
+		_tab_audio_btn.add_theme_color_override("font_color", prim if a_act else txt_main)
 	if _tab_hotkeys_btn != null:
 		var h_act := _active_tab == "hotkeys"
 		_tab_hotkeys_btn.add_theme_stylebox_override("normal", CicThemeType.make_button_style("normal", h_act))
 		_tab_hotkeys_btn.add_theme_color_override("font_color", prim if h_act else txt_main)
+	if _music_hdr_lbl != null:
+		_music_hdr_lbl.add_theme_color_override("font_color", prim)
+	if _np_card != null:
+		_np_card.refresh_cic_theme()
+	if _np_progress != null:
+		_np_progress.modulate = Color(1.0, 1.0, 1.0, 1.0)
+		var np_bg := StyleBoxFlat.new()
+		np_bg.bg_color = Color(0.06, 0.10, 0.15, 0.95)
+		np_bg.border_color = CicThemeType.token("border_main")
+		np_bg.set_border_width_all(1)
+		np_bg.set_corner_radius_all(2)
+		var np_fg := StyleBoxFlat.new()
+		np_fg.bg_color = prim
+		np_fg.set_corner_radius_all(2)
+		_np_progress.add_theme_stylebox_override("background", np_bg)
+		_np_progress.add_theme_stylebox_override("fill", np_fg)
 	if pct_lbl != null:
 		pct_lbl.add_theme_color_override("font_color", sec)
+	if master_pct_lbl != null:
+		master_pct_lbl.add_theme_color_override("font_color", sec)
+	if music_pct_lbl != null:
+		music_pct_lbl.add_theme_color_override("font_color", sec)
 	if sfx_pct_lbl != null:
 		sfx_pct_lbl.add_theme_color_override("font_color", sec)
+	if chatter_pct_lbl != null:
+		chatter_pct_lbl.add_theme_color_override("font_color", sec)
 	if palette_desc_lbl != null:
 		palette_desc_lbl.add_theme_color_override("font_color", muted)
 	if _done_btn != null:
@@ -735,7 +1199,7 @@ func audition_sound(kind: String) -> AudioStreamWAV:
 	if _audition_player == null:
 		_audition_player = AudioStreamPlayer.new()
 		add_child(_audition_player)
-	var vol := GameSettingsType.sfx_volume()
+	var vol: float = GameSettingsType.effective_chatter_volume() if kind.begins_with("comms_") else GameSettingsType.effective_sfx_volume()
 	if is_inside_tree() and vol > 0.005:
 		var base_g := float(TacticalAudioType.BASE_GAINS.get(kind, 0.65))
 		var gain := clampf(base_g * vol, 0.01, 0.96)
@@ -749,10 +1213,12 @@ func audition_sound(kind: String) -> AudioStreamWAV:
 
 func open_modal(initial_tab: String = "") -> void:
 	_set_capturing_action("")
-	if initial_tab != "":
-		_active_tab = "hotkeys" if initial_tab == "hotkeys" else "display"
+	if initial_tab == "hotkeys" or initial_tab == "audio" or initial_tab == "display":
+		_active_tab = initial_tab
 	if _display_page != null:
 		_display_page.visible = _active_tab == "display"
+	if _audio_page != null:
+		_audio_page.visible = _active_tab == "audio"
 	if _hotkeys_page != null:
 		_hotkeys_page.visible = _active_tab == "hotkeys"
 	if _active_tab == "hotkeys" and _hk_pager != null:
@@ -789,11 +1255,27 @@ func refresh() -> void:
 		var b: Button = item["btn"]
 		var match_p := is_equal_approx(float(item["scale"]), sc)
 		b.modulate = Color(0.45, 1.0, 0.72) if match_p else Color(0.80, 0.86, 0.92)
+	if master_slider != null and master_pct_lbl != null:
+		var mvol: float = GameSettingsType.master_volume()
+		var mpct: int = roundi(mvol * 100.0)
+		master_slider.value = float(mpct)
+		master_pct_lbl.text = "%d%%" % mpct
+	if music_slider != null and music_pct_lbl != null:
+		var muvol: float = GameSettingsType.music_volume()
+		var mupct: int = roundi(muvol * 100.0)
+		music_slider.value = float(mupct)
+		music_pct_lbl.text = "%d%%" % mupct
 	if sfx_slider != null and sfx_pct_lbl != null:
 		var svol := GameSettingsType.sfx_volume()
 		var spct := roundi(svol * 100.0)
 		sfx_slider.value = float(spct)
 		sfx_pct_lbl.text = "%d%%" % spct
+	if chatter_slider != null and chatter_pct_lbl != null:
+		var cvol: float = GameSettingsType.chatter_volume()
+		var cpct: int = roundi(cvol * 100.0)
+		chatter_slider.value = float(cpct)
+		chatter_pct_lbl.text = "%d%%" % cpct
+	_refresh_music_ui()
 	if chatter_callouts_check != null:
 		chatter_callouts_check.set_pressed_no_signal(GameSettingsType.chatter_callouts_enabled())
 	if chatter_sfx_check != null:

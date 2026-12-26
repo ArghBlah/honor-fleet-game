@@ -166,6 +166,8 @@ const PRIORITIES := {
 var g: Control
 var enabled := true
 var master_volume := 0.85
+var sfx_volume := 0.85
+var chatter_volume := 0.80
 var streams: Dictionary = {}
 var _voice_cache: Dictionary = {}
 var players: Array = []
@@ -196,8 +198,16 @@ func _init(host: Control = null) -> void:
 	rng.randomize()
 
 
+func _eff_sfx() -> float:
+	return clampf(master_volume * sfx_volume, 0.0, 1.0)
+
+
+func _eff_chatter() -> float:
+	return clampf(master_volume * chatter_volume, 0.0, 1.0)
+
+
 func setup() -> void:
-	master_volume = clampf(GameSettingsType.sfx_volume(), 0.0, 1.0)
+	sync_volumes_from_settings()
 	if g == null:
 		return
 	if streams.is_empty():
@@ -247,7 +257,8 @@ func step_cic_chatter(delta: float, in_battle: bool, sim_running: bool, missiles
 	_friendly_hit_heat = maxf(0.0, _friendly_hit_heat - delta * (decay_mult / 7.5))
 	if chatter_bg_player == null:
 		return
-	var allowed: bool = enabled and master_volume > 0.005 and in_battle and sim_running and not (g != null and bool(g.replay_mode)) and GameSettingsType.chatter_sfx_enabled()
+	var eff_chat: float = _eff_chatter()
+	var allowed: bool = enabled and eff_chat > 0.005 and in_battle and sim_running and not (g != null and bool(g.replay_mode)) and GameSettingsType.chatter_sfx_enabled()
 	if not allowed:
 		if chatter_bg_player.playing:
 			chatter_bg_player.stop()
@@ -301,7 +312,7 @@ func step_cic_chatter(delta: float, in_battle: bool, sim_running: bool, missiles
 			gain_t = 0.16
 			wait_lo = 10.0
 			wait_hi = 18.0
-	chatter_bg_player.volume_db = linear_to_db(clampf(gain_t * master_volume, 0.005, 0.50))
+	chatter_bg_player.volume_db = linear_to_db(clampf(gain_t * _eff_chatter(), 0.005, 0.50))
 	chatter_bg_player.pitch_scale = rng.randf_range(0.98, 1.02)
 	chatter_bg_player.play()
 	_chatter_timer = rng.randf_range(wait_lo, wait_hi)
@@ -317,14 +328,15 @@ func sync_ambient(in_battle: bool, combat_heat: float = 0.0, delta: float = 0.0,
 		_ambient_intensity = lerpf(_ambient_intensity, target_h, minf(1.0, delta * 1.8))
 	else:
 		_ambient_intensity = target_h
-	var should_play: bool = enabled and master_volume > 0.005 and (in_battle or is_strategic) and not (g != null and bool(g.replay_mode))
+	var eff_sfx: float = _eff_sfx()
+	var should_play: bool = enabled and eff_sfx > 0.005 and (in_battle or is_strategic) and not (g != null and bool(g.replay_mode))
 	if should_play:
 		if in_battle:
 			var amb_gain: float = lerpf(0.14, 0.20, _ambient_intensity)
-			ambient_player.volume_db = linear_to_db(clampf(amb_gain * master_volume, 0.005, 0.28))
+			ambient_player.volume_db = linear_to_db(clampf(amb_gain * eff_sfx, 0.005, 0.28))
 			ambient_player.pitch_scale = lerpf(0.985, 1.045, _ambient_intensity)
 		else:
-			ambient_player.volume_db = linear_to_db(clampf(0.085 * master_volume, 0.005, 0.16))
+			ambient_player.volume_db = linear_to_db(clampf(0.085 * eff_sfx, 0.005, 0.16))
 			ambient_player.pitch_scale = 0.965
 		if not ambient_player.playing:
 			ambient_player.play()
@@ -340,12 +352,35 @@ func set_enabled(on: bool) -> void:
 		sync_ambient(_ambient_active, _ambient_intensity, 0.0, _ambient_strategic)
 
 
+func sync_volumes_from_settings() -> void:
+	master_volume = clampf(GameSettingsType.master_volume(), 0.0, 1.0)
+	sfx_volume = clampf(GameSettingsType.sfx_volume(), 0.0, 1.0)
+	chatter_volume = clampf(GameSettingsType.chatter_volume(), 0.0, 1.0)
+	var eff_sfx: float = _eff_sfx()
+	if ambient_player != null and ambient_player.playing:
+		if eff_sfx <= 0.005:
+			ambient_player.stop()
+		else:
+			var amb_gain: float = lerpf(0.14, 0.20, _ambient_intensity) if _ambient_active else 0.085
+			ambient_player.volume_db = linear_to_db(clampf(amb_gain * eff_sfx, 0.005, 0.28))
+	var eff_chat: float = _eff_chatter()
+	if chatter_bg_player != null and chatter_bg_player.playing:
+		if eff_chat <= 0.005:
+			chatter_bg_player.stop()
+		else:
+			chatter_bg_player.volume_db = linear_to_db(clampf(0.22 * eff_chat, 0.005, 0.50))
+
+
 func set_master_volume(v: float) -> void:
 	var clean_v: float = v if is_finite(v) else 0.85
 	master_volume = clampf(clean_v, 0.0, 1.0)
+	var eff_sfx: float = _eff_sfx()
 	if ambient_player != null and ambient_player.playing:
-		var amb_gain: float = lerpf(0.14, 0.20, _ambient_intensity) if _ambient_active else 0.085
-		ambient_player.volume_db = linear_to_db(clampf(amb_gain * master_volume, 0.005, 0.28))
+		if eff_sfx <= 0.005:
+			ambient_player.stop()
+		else:
+			var amb_gain: float = lerpf(0.14, 0.20, _ambient_intensity) if _ambient_active else 0.085
+			ambient_player.volume_db = linear_to_db(clampf(amb_gain * eff_sfx, 0.005, 0.28))
 
 
 func stop_all() -> void:
@@ -367,7 +402,8 @@ func stop_all() -> void:
 
 # Play a tactical SFX at an optional world position (pass null for global HUD/ping cues).
 func play(kind: String, world_pos = null, intensity: float = 1.0, pitch_override: float = 0.0) -> void:
-	if not enabled or master_volume <= 0.005 or players.is_empty():
+	var ch_vol: float = _eff_chatter() if kind.begins_with("comms_") else _eff_sfx()
+	if not enabled or ch_vol <= 0.005 or players.is_empty():
 		return
 	if g != null and bool(g.replay_mode):
 		return
@@ -394,7 +430,7 @@ func play(kind: String, world_pos = null, intensity: float = 1.0, pitch_override
 			var zoom_lift := clampf(0.88 + float(g.last_px) * 0.004, 0.88, 1.15)
 			spatial_gain = zoom_lift
 	var base_g := float(BASE_GAINS.get(kind, 0.45))
-	var final_gain := clampf(base_g * clampf(intensity, 0.45, 1.45) * spatial_gain * master_volume, 0.0, 0.96)
+	var final_gain := clampf(base_g * clampf(intensity, 0.45, 1.45) * spatial_gain * ch_vol, 0.0, 0.96)
 	if final_gain <= 0.01:
 		return
 	var prio := priority_of(kind)
@@ -421,7 +457,8 @@ func play(kind: String, world_pos = null, intensity: float = 1.0, pitch_override
 # Voice-ready chatter playback hook: plays a real voice clip from res://audio/voices/ if present,
 # otherwise routes to severity/station-distinct procedural military CIC radio cues.
 func play_chatter(entry: Dictionary) -> void:
-	if not enabled or master_volume <= 0.005 or players.is_empty():
+	var eff_chat: float = _eff_chatter()
+	if not enabled or eff_chat <= 0.005 or players.is_empty():
 		return
 	if not GameSettingsType.chatter_sfx_enabled():
 		return
@@ -458,7 +495,7 @@ func play_chatter(entry: Dictionary) -> void:
 				if vidx < voice_started_ms.size():
 					voice_started_ms[vidx] = Time.get_ticks_msec()
 				p.stream = vstream
-				p.volume_db = linear_to_db(clampf(0.75 * master_volume, 0.01, 0.96))
+				p.volume_db = linear_to_db(clampf(0.75 * eff_chat, 0.01, 0.96))
 				p.pitch_scale = 1.0
 				p.play()
 				return

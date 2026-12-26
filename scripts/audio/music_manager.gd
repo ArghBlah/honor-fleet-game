@@ -1,0 +1,665 @@
+# Build 337: Adaptive Orchestral Soundtrack Engine with Dual-Deck Equal-Power Crossfading.
+# Auto-discovers tracks under res://assets/music/ (Intro_*, 4X_*, Battle_*), plays gapless
+# OGG Vorbis (or MP3 fallback) directly without requiring .import files, and exposes
+# Stellaris-style playlist & transport controls for SettingsOverlay.
+class_name MusicManager
+extends RefCounted
+
+const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
+
+signal track_changed(info: Dictionary)
+signal playback_state_changed(is_playing: bool)
+
+const MUSIC_DIR := "res://assets/music"
+const CONTEXT_ORDER := ["intro", "4x", "battle"]
+const CONTEXT_LABELS := {
+	"intro": "INTRO",
+	"4x": "4X GALAXY",
+	"battle": "BATTLE",
+}
+const CONTEXT_XFADE_SEC := 1.8
+const LOOP_XFADE_SEC := 2.4
+const MANUAL_XFADE_SEC := 0.45
+const MUSIC_MAX_LINEAR := 0.72
+const STREAM_CACHE_MAX := 3
+
+var g: Control
+var _deck_a: AudioStreamPlayer
+var _deck_b: AudioStreamPlayer
+var _active_deck: int = 0
+var _tracks: Array[Dictionary] = []
+var _stream_cache: Dictionary = {}
+var _stream_lru: Array[String] = []
+var _current_track_id: String = ""
+var _current_context: String = ""
+var _manual_context_override: bool = false
+var _paused: bool = false
+var _base_linear: float = 0.45
+var _xfade_active: bool = false
+var _xfade_t: float = 0.0
+var _xfade_dur: float = 1.8
+var _fade_in_only: bool = false
+var _deck_a_gain: float = 0.0
+var _deck_b_gain: float = 0.0
+var _history: Array[String] = []
+var _rng := RandomNumberGenerator.new()
+
+
+func _init(host: Control = null) -> void:
+	g = host
+	_rng.randomize()
+
+
+func setup() -> void:
+	scan_tracks()
+	sync_volume_from_settings()
+	if g == null:
+		return
+	if _deck_a == null:
+		_deck_a = AudioStreamPlayer.new()
+		_deck_a.name = "MusicDeckA"
+		_deck_a.volume_db = -80.0
+		g.add_child(_deck_a)
+	if _deck_b == null:
+		_deck_b = AudioStreamPlayer.new()
+		_deck_b.name = "MusicDeckB"
+		_deck_b.volume_db = -80.0
+		g.add_child(_deck_b)
+
+
+static func format_time(sec: float) -> String:
+	var s: int = maxi(0, int(floor(sec if is_finite(sec) else 0.0)))
+	var mins: int = s / 60
+	var rem: int = s % 60
+	return "%d:%02d" % [mins, rem]
+
+
+static func context_label(ctx: String) -> String:
+	return str(CONTEXT_LABELS.get(ctx, ctx.to_upper()))
+
+
+static func _make_track_id(stem: String) -> String:
+	var lower: String = stem.to_lower()
+	var out: String = ""
+	var prev_us: bool = false
+	for i in range(lower.length()):
+		var ch: String = lower[i]
+		var code: int = ch.unicode_at(0)
+		var is_alnum: bool = (code >= 97 and code <= 122) or (code >= 48 and code <= 57)
+		if is_alnum:
+			out += ch
+			prev_us = false
+		elif not prev_us and out != "":
+			out += "_"
+			prev_us = true
+	return out.trim_suffix("_")
+
+
+static func _parse_context_and_title(stem: String) -> Dictionary:
+	var low: String = stem.to_lower()
+	var ctx: String = "4x"
+	var raw_title: String = stem
+	if low.begins_with("intro_"):
+		ctx = "intro"
+		raw_title = stem.substr(6)
+	elif low.begins_with("4x_"):
+		ctx = "4x"
+		raw_title = stem.substr(3)
+	elif low.begins_with("battle_"):
+		ctx = "battle"
+		raw_title = stem.substr(7)
+	raw_title = raw_title.replace("_", " ").strip_edges()
+	var roman_map: Dictionary = {"-2": " II", "-3": " III", "-4": " IV", "-5": " V"}
+	for suf_k in roman_map.keys():
+		var suf: String = str(suf_k)
+		if raw_title.ends_with(suf):
+			raw_title = raw_title.substr(0, raw_title.length() - suf.length()).strip_edges() + str(roman_map[suf_k])
+			break
+	if raw_title == "":
+		raw_title = stem
+	return {"context": ctx, "title": raw_title}
+
+
+static func _probe_ogg_duration(res_path: String) -> float:
+	var f: FileAccess = FileAccess.open(res_path, FileAccess.READ)
+	if f == null:
+		return 0.0
+	var total_len: int = f.get_length()
+	if total_len < 64:
+		f.close()
+		return 0.0
+	var head_sz: int = mini(4096, total_len)
+	var head: PackedByteArray = f.get_buffer(head_sz)
+	# Locate Vorbis identification header ("\x01vorbis") and read 32-bit LE sample rate at +12
+	var sample_rate: int = 0
+	for i in range(head.size() - 16):
+		if head[i] == 1 and head[i + 1] == 118 and head[i + 2] == 111 and head[i + 3] == 114 and head[i + 4] == 98 and head[i + 5] == 105 and head[i + 6] == 115:
+			sample_rate = int(head.decode_u32(i + 12))
+			break
+	if sample_rate <= 0:
+		f.close()
+		return 0.0
+	var tail_sz: int = mini(65536, total_len)
+	f.seek(total_len - tail_sz)
+	var tail: PackedByteArray = f.get_buffer(tail_sz)
+	f.close()
+	var last_granule: int = -1
+	for i in range(tail.size() - 14, -1, -1):
+		if tail[i] == 79 and tail[i + 1] == 103 and tail[i + 2] == 103 and tail[i + 3] == 83:
+			var gran: int = tail.decode_s64(i + 6)
+			if gran > 0:
+				last_granule = gran
+				break
+	if last_granule <= 0:
+		return 0.0
+	return float(last_granule) / float(sample_rate)
+
+
+static func _probe_mp3_duration(res_path: String) -> float:
+	var f: FileAccess = FileAccess.open(res_path, FileAccess.READ)
+	if f == null:
+		return 0.0
+	var total_len: int = f.get_length()
+	if total_len < 128:
+		f.close()
+		return 0.0
+	var buf: PackedByteArray = f.get_buffer(mini(16384, total_len))
+	f.close()
+	var offset: int = 0
+	# Skip ID3v2 header if present (syncsafe 28-bit size)
+	if buf.size() >= 10 and buf[0] == 73 and buf[1] == 68 and buf[2] == 51:
+		var id3_sz: int = ((buf[6] & 0x7F) << 21) | ((buf[7] & 0x7F) << 14) | ((buf[8] & 0x7F) << 7) | (buf[9] & 0x7F)
+		offset = 10 + id3_sz
+	if offset + 4 >= buf.size():
+		return 0.0
+	# Find first MPEG audio frame sync (0xFF, 0xE0+)
+	var sr_table_v1: Array[int] = [44100, 48000, 32000, 0]
+	var br_table_v1l3: Array[int] = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0]
+	var frame_off: int = -1
+	var sr: int = 44100
+	var spf: int = 1152
+	var br_kbps: int = 160
+	var ch_mode: int = 0
+	var ver_bits: int = 3
+	for i in range(offset, mini(buf.size() - 4, offset + 2048)):
+		if buf[i] == 0xFF and (buf[i + 1] & 0xE0) == 0xE0:
+			var b1: int = buf[i + 1]
+			var b2: int = buf[i + 2]
+			var b3: int = buf[i + 3]
+			var v: int = (b1 >> 3) & 3
+			var layer: int = (b1 >> 1) & 3
+			var br_i: int = (b2 >> 4) & 15
+			var sr_i: int = (b2 >> 2) & 3
+			if v != 1 and layer == 1 and br_i > 0 and br_i < 15 and sr_i < 3:
+				frame_off = i
+				ver_bits = v
+				sr = sr_table_v1[sr_i] if v == 3 else (sr_table_v1[sr_i] / 2 if v == 2 else sr_table_v1[sr_i] / 4)
+				spf = 1152 if v == 3 else 576
+				br_kbps = br_table_v1l3[br_i]
+				ch_mode = (b3 >> 6) & 3
+				break
+	if frame_off < 0 or sr <= 0:
+		return 0.0
+	# Check Xing/Info VBR frame count header for exact duration
+	var side_len: int = (32 if ch_mode != 3 else 17) if ver_bits == 3 else (17 if ch_mode != 3 else 9)
+	var xing_pos: int = frame_off + 4 + side_len
+	if xing_pos + 12 <= buf.size():
+		var tag: String = buf.slice(xing_pos, xing_pos + 4).get_string_from_ascii()
+		if tag == "Xing" or tag == "Info":
+			var flags: int = (buf[xing_pos + 4] << 24) | (buf[xing_pos + 5] << 16) | (buf[xing_pos + 6] << 8) | buf[xing_pos + 7]
+			if (flags & 1) != 0:
+				var frames: int = (buf[xing_pos + 8] << 24) | (buf[xing_pos + 9] << 16) | (buf[xing_pos + 10] << 8) | buf[xing_pos + 11]
+				if frames > 0:
+					return float(frames * spf) / float(sr)
+	# Fallback CBR estimate
+	if br_kbps > 0:
+		return float(maxi(0, total_len - frame_off)) * 8.0 / float(br_kbps * 1000)
+	return 0.0
+
+
+func scan_tracks() -> Array[Dictionary]:
+	_tracks.clear()
+	var dir: DirAccess = DirAccess.open(MUSIC_DIR)
+	if dir == null:
+		return _tracks
+	var by_stem: Dictionary = {}
+	dir.list_dir_begin()
+	var fname: String = dir.get_next()
+	while fname != "":
+		if not dir.current_is_dir() and not fname.begins_with("."):
+			var low: String = fname.to_lower()
+			var ext: String = ""
+			if low.ends_with(".ogg"):
+				ext = "ogg"
+			elif low.ends_with(".mp3"):
+				ext = "mp3"
+			if ext != "":
+				var stem: String = fname.substr(0, fname.length() - 4)
+				var stem_key: String = stem.to_lower()
+				# Prefer mastered .ogg over raw .mp3 if both share the same stem
+				if not by_stem.has(stem_key) or ext == "ogg":
+					var parsed: Dictionary = _parse_context_and_title(stem)
+					var res_path: String = "%s/%s" % [MUSIC_DIR, fname]
+					var dur: float = _probe_ogg_duration(res_path) if ext == "ogg" else _probe_mp3_duration(res_path)
+					by_stem[stem_key] = {
+						"id": _make_track_id(stem),
+						"stem": stem,
+						"title": str(parsed["title"]),
+						"context": str(parsed["context"]),
+						"path": res_path,
+						"ext": ext,
+						"duration": dur,
+					}
+		fname = dir.get_next()
+	dir.list_dir_end()
+	var raw_list: Array[Dictionary] = []
+	for k in by_stem.keys():
+		raw_list.append(by_stem[k] as Dictionary)
+	raw_list.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		var ia: int = CONTEXT_ORDER.find(str(a["context"]))
+		var ib: int = CONTEXT_ORDER.find(str(b["context"]))
+		if ia < 0:
+			ia = 99
+		if ib < 0:
+			ib = 99
+		if ia != ib:
+			return ia < ib
+		return str(a["title"]).to_lower() < str(b["title"]).to_lower()
+	)
+	_tracks = raw_list
+	return _tracks
+
+
+func get_tracks() -> Array:
+	var out: Array = []
+	for tr_d in _tracks:
+		var copy: Dictionary = tr_d.duplicate()
+		copy["enabled"] = GameSettingsType.is_music_track_enabled(str(tr_d["id"]))
+		copy["is_current"] = (str(tr_d["id"]) == _current_track_id)
+		out.append(copy)
+	return out
+
+
+func _find_track(track_id: String) -> Dictionary:
+	for tr_d in _tracks:
+		if str(tr_d["id"]) == track_id:
+			return tr_d
+	return {}
+
+
+func current_track_info() -> Dictionary:
+	var tr_d: Dictionary = _find_track(_current_track_id)
+	if tr_d.is_empty():
+		return {}
+	var copy: Dictionary = tr_d.duplicate()
+	copy["enabled"] = GameSettingsType.is_music_track_enabled(_current_track_id)
+	copy["is_current"] = true
+	return copy
+
+
+func load_track_stream(track_id: String) -> AudioStream:
+	var tr_d: Dictionary = _find_track(track_id)
+	if tr_d.is_empty():
+		return null
+	return _load_track_stream(tr_d)
+
+
+func _load_track_stream(tr_d: Dictionary) -> AudioStream:
+	var tid: String = str(tr_d["id"])
+	if _stream_cache.has(tid):
+		_stream_lru.erase(tid)
+		_stream_lru.append(tid)
+		return _stream_cache[tid] as AudioStream
+	var res_path: String = str(tr_d["path"])
+	if not FileAccess.file_exists(res_path):
+		return null
+	var bytes: PackedByteArray = FileAccess.get_file_as_bytes(res_path)
+	if bytes.is_empty():
+		return null
+	var stream: AudioStream = null
+	var ext: String = str(tr_d["ext"])
+	if ext == "ogg":
+		var ogg: AudioStreamOggVorbis = AudioStreamOggVorbis.load_from_buffer(bytes)
+		if ogg != null:
+			ogg.loop = false
+			stream = ogg
+	else:
+		var mp3: AudioStreamMP3 = AudioStreamMP3.new()
+		mp3.data = bytes
+		mp3.loop = false
+		stream = mp3
+	if stream == null:
+		return null
+	# Refresh duration with exact decoder length if previously unknown
+	var real_len: float = stream.get_length()
+	if real_len > 0.1:
+		for i in range(_tracks.size()):
+			if str(_tracks[i]["id"]) == tid:
+				_tracks[i]["duration"] = real_len
+				break
+	_stream_cache[tid] = stream
+	_stream_lru.append(tid)
+	while _stream_lru.size() > STREAM_CACHE_MAX:
+		var old_id: String = _stream_lru.pop_front()
+		if old_id != _current_track_id and _stream_cache.has(old_id):
+			_stream_cache.erase(old_id)
+	return stream
+
+
+func _active_player() -> AudioStreamPlayer:
+	return _deck_a if _active_deck == 0 else _deck_b
+
+
+func _inactive_player() -> AudioStreamPlayer:
+	return _deck_b if _active_deck == 0 else _deck_a
+
+
+func _apply_deck_db(player: AudioStreamPlayer, gain01: float) -> void:
+	if player == null:
+		return
+	var eff: float = clampf(gain01 * _base_linear, 0.0, 1.0)
+	if eff <= 0.001:
+		player.volume_db = -80.0
+	else:
+		player.volume_db = linear_to_db(eff)
+
+
+func sync_volume_from_settings() -> void:
+	_base_linear = clampf(GameSettingsType.effective_music_volume() * MUSIC_MAX_LINEAR, 0.0, 1.0)
+	_apply_deck_db(_deck_a, _deck_a_gain)
+	_apply_deck_db(_deck_b, _deck_b_gain)
+
+
+func _eligible_pool(ctx: String) -> Array[Dictionary]:
+	var mode: String = GameSettingsType.music_context_mode()
+	var pool: Array[Dictionary] = []
+	if mode == "auto" and ctx != "":
+		for tr_d in _tracks:
+			if str(tr_d["context"]) == ctx and GameSettingsType.is_music_track_enabled(str(tr_d["id"])):
+				pool.append(tr_d)
+	# If all tracks in current context are unchecked (or mode == "all"), fall back to all enabled tracks
+	if pool.is_empty():
+		for tr_d in _tracks:
+			if GameSettingsType.is_music_track_enabled(str(tr_d["id"])):
+				pool.append(tr_d)
+	return pool
+
+
+func _start_track(tr_d: Dictionary, xfade_sec: float, record_history: bool = true) -> bool:
+	if tr_d.is_empty() or _deck_a == null or _deck_b == null:
+		return false
+	var tid: String = str(tr_d["id"])
+	var stream: AudioStream = _load_track_stream(tr_d)
+	if stream == null:
+		return false
+	if record_history and _current_track_id != "" and _current_track_id != tid:
+		_history.append(_current_track_id)
+		if _history.size() > 24:
+			_history.pop_front()
+	var old_deck_idx: int = _active_deck
+	var old_p: AudioStreamPlayer = _active_player()
+	var new_deck_idx: int = 1 - _active_deck
+	var new_p: AudioStreamPlayer = _inactive_player()
+
+	var old_playing: bool = (old_p != null and old_p.playing and not _paused)
+	new_p.stop()
+	new_p.stream = stream
+	new_p.stream_paused = _paused
+	new_p.pitch_scale = 1.0
+	_active_deck = new_deck_idx
+	_current_track_id = tid
+
+	if old_playing and xfade_sec > 0.05:
+		_xfade_active = true
+		_fade_in_only = false
+		_xfade_t = 0.0
+		_xfade_dur = xfade_sec
+		if new_deck_idx == 0:
+			_deck_a_gain = 0.0
+			_deck_b_gain = maxf(0.05, _deck_b_gain)
+		else:
+			_deck_b_gain = 0.0
+			_deck_a_gain = maxf(0.05, _deck_a_gain)
+		_apply_deck_db(new_p, 0.0)
+		new_p.play(0.0)
+	elif xfade_sec > 0.05 and not _paused:
+		if old_p != null:
+			old_p.stop()
+		_xfade_active = true
+		_fade_in_only = true
+		_xfade_t = 0.0
+		_xfade_dur = minf(xfade_sec, 1.0)
+		if new_deck_idx == 0:
+			_deck_a_gain = 0.0
+			_deck_b_gain = 0.0
+		else:
+			_deck_b_gain = 0.0
+			_deck_a_gain = 0.0
+		_apply_deck_db(new_p, 0.0)
+		new_p.play(0.0)
+	else:
+		if old_p != null and old_deck_idx != new_deck_idx:
+			old_p.stop()
+		_xfade_active = false
+		_fade_in_only = false
+		_deck_a_gain = 1.0 if new_deck_idx == 0 else 0.0
+		_deck_b_gain = 1.0 if new_deck_idx == 1 else 0.0
+		_apply_deck_db(_deck_a, _deck_a_gain)
+		_apply_deck_db(_deck_b, _deck_b_gain)
+		new_p.play(0.0)
+
+	track_changed.emit(current_track_info())
+	playback_state_changed.emit(is_playing())
+	return true
+
+
+func step(delta: float, active_context: String) -> void:
+	if _tracks.is_empty() or _deck_a == null or _deck_b == null:
+		return
+	var ctx_changed: bool = (active_context != "" and active_context != _current_context)
+	if ctx_changed:
+		var was_empty: bool = (_current_context == "")
+		_current_context = active_context
+		if was_empty or (GameSettingsType.music_context_mode() == "auto" and not _paused):
+			_manual_context_override = false
+			var cur_d: Dictionary = _find_track(_current_track_id)
+			var already_matching: bool = (not cur_d.is_empty() and str(cur_d["context"]) == active_context and GameSettingsType.is_music_track_enabled(_current_track_id))
+			if was_empty or not already_matching:
+				var pool_c: Array[Dictionary] = _eligible_pool(active_context)
+				if not pool_c.is_empty():
+					var pick_i: int = _rng.randi_range(0, pool_c.size() - 1)
+					_start_track(pool_c[pick_i], 0.8 if was_empty else CONTEXT_XFADE_SEC, not was_empty)
+
+	# Advance active crossfade
+	if _xfade_active and not _paused:
+		_xfade_t = minf(1.0, _xfade_t + delta / maxf(0.05, _xfade_dur))
+		var in_g: float = sin(_xfade_t * PI * 0.5)
+		var out_g: float = 0.0 if _fade_in_only else cos(_xfade_t * PI * 0.5)
+		if _active_deck == 0:
+			_deck_a_gain = in_g
+			_deck_b_gain = out_g
+		else:
+			_deck_b_gain = in_g
+			_deck_a_gain = out_g
+		_apply_deck_db(_deck_a, _deck_a_gain)
+		_apply_deck_db(_deck_b, _deck_b_gain)
+		if _xfade_t >= 1.0:
+			_xfade_active = false
+			_fade_in_only = false
+			var off_p: AudioStreamPlayer = _inactive_player()
+			if off_p != null and off_p.playing:
+				off_p.stop()
+
+	if _paused or _current_track_id == "":
+		return
+
+	# Monitor active track end for graceful looping / playlist progression
+	var act_p: AudioStreamPlayer = _active_player()
+	if act_p == null:
+		return
+	var dur: float = current_duration_sec()
+	if not act_p.playing:
+		_advance_auto(LOOP_XFADE_SEC)
+	elif not _xfade_active and dur > LOOP_XFADE_SEC * 2.5:
+		var pos: float = act_p.get_playback_position()
+		if pos >= dur - LOOP_XFADE_SEC:
+			_advance_auto(LOOP_XFADE_SEC)
+
+
+func _advance_auto(xfade_sec: float) -> void:
+	var pool: Array[Dictionary] = _eligible_pool(_current_context if not _manual_context_override else "")
+	if pool.is_empty():
+		return
+	if GameSettingsType.music_repeat_one() or pool.size() == 1:
+		var same: Dictionary = _find_track(_current_track_id)
+		if not same.is_empty() and GameSettingsType.is_music_track_enabled(_current_track_id):
+			_start_track(same, xfade_sec, false)
+			return
+		_start_track(pool[0], xfade_sec, false)
+		return
+	var idx: int = -1
+	for i in range(pool.size()):
+		if str(pool[i]["id"]) == _current_track_id:
+			idx = i
+			break
+	var next_i: int = (idx + 1) % pool.size() if idx >= 0 else 0
+	_start_track(pool[next_i], xfade_sec, true)
+
+
+func toggle_play_pause() -> void:
+	set_paused(not _paused)
+
+
+func set_paused(p: bool) -> void:
+	_paused = p
+	if _deck_a != null:
+		_deck_a.stream_paused = p
+	if _deck_b != null:
+		_deck_b.stream_paused = p
+	if not p and _active_player() != null and not _active_player().playing:
+		if _current_track_id != "":
+			var cur_d: Dictionary = _find_track(_current_track_id)
+			if not cur_d.is_empty():
+				_start_track(cur_d, 0.35, false)
+		else:
+			_advance_auto(0.35)
+	playback_state_changed.emit(is_playing())
+
+
+func is_paused() -> bool:
+	return _paused
+
+
+func is_playing() -> bool:
+	if _paused or _active_player() == null:
+		return false
+	return _active_player().playing
+
+
+func next_track() -> void:
+	if _tracks.is_empty():
+		return
+	var pool: Array[Dictionary] = _eligible_pool(_current_context if not _manual_context_override else "")
+	if pool.is_empty():
+		pool = _tracks
+	var idx: int = -1
+	for i in range(pool.size()):
+		if str(pool[i]["id"]) == _current_track_id:
+			idx = i
+			break
+	var next_i: int = (idx + 1) % pool.size() if idx >= 0 else 0
+	_paused = false
+	_start_track(pool[next_i], MANUAL_XFADE_SEC, true)
+
+
+func prev_track() -> void:
+	if _tracks.is_empty():
+		return
+	# Restart current track if more than 4 seconds in (standard player UX)
+	if playback_position_sec() > 4.0 and _current_track_id != "":
+		var cur_d: Dictionary = _find_track(_current_track_id)
+		if not cur_d.is_empty():
+			_paused = false
+			_start_track(cur_d, 0.25, false)
+			return
+	while not _history.is_empty():
+		var prev_id: String = _history.pop_back()
+		var pd: Dictionary = _find_track(prev_id)
+		if not pd.is_empty():
+			_paused = false
+			_start_track(pd, MANUAL_XFADE_SEC, false)
+			return
+	var pool: Array[Dictionary] = _eligible_pool(_current_context if not _manual_context_override else "")
+	if pool.is_empty():
+		pool = _tracks
+	var idx: int = -1
+	for i in range(pool.size()):
+		if str(pool[i]["id"]) == _current_track_id:
+			idx = i
+			break
+	var prev_i: int = (idx - 1 + pool.size()) % pool.size() if idx >= 0 else pool.size() - 1
+	_paused = false
+	_start_track(pool[prev_i], MANUAL_XFADE_SEC, false)
+
+
+func play_track_by_id(track_id: String) -> bool:
+	var tr_d: Dictionary = _find_track(track_id)
+	if tr_d.is_empty():
+		return false
+	_paused = false
+	if GameSettingsType.music_context_mode() == "auto" and str(tr_d["context"]) != _current_context:
+		_manual_context_override = true
+	else:
+		_manual_context_override = false
+	return _start_track(tr_d, MANUAL_XFADE_SEC, true)
+
+
+func set_track_enabled(track_id: String, enabled: bool) -> void:
+	GameSettingsType.set_music_track_enabled(track_id, enabled, true)
+	# Ensure at least one track remains enabled if the user tries to uncheck the active one and alternatives exist
+	if not enabled and track_id == _current_track_id:
+		var pool: Array[Dictionary] = _eligible_pool(_current_context if not _manual_context_override else "")
+		if not pool.is_empty():
+			_start_track(pool[0], MANUAL_XFADE_SEC, false)
+	track_changed.emit(current_track_info())
+
+
+func set_context_mode(mode: String) -> void:
+	var clean_m: String = GameSettingsType.set_music_context_mode(mode, true)
+	if clean_m == "auto":
+		_manual_context_override = false
+	track_changed.emit(current_track_info())
+
+
+func set_repeat_one(on: bool) -> void:
+	GameSettingsType.set_music_repeat_one(on, true)
+	track_changed.emit(current_track_info())
+
+
+func playback_position_sec() -> float:
+	var act_p: AudioStreamPlayer = _active_player()
+	if act_p == null or not act_p.playing:
+		return 0.0
+	return maxf(0.0, act_p.get_playback_position())
+
+
+func current_duration_sec() -> float:
+	var act_p: AudioStreamPlayer = _active_player()
+	if act_p != null and act_p.stream != null:
+		var sl: float = act_p.stream.get_length()
+		if sl > 0.1:
+			return sl
+	var tr_d: Dictionary = _find_track(_current_track_id)
+	return float(tr_d.get("duration", 0.0))
+
+
+func stop_all() -> void:
+	_xfade_active = false
+	_fade_in_only = false
+	if _deck_a != null:
+		_deck_a.stop()
+	if _deck_b != null:
+		_deck_b.stop()
+	_deck_a_gain = 0.0
+	_deck_b_gain = 0.0
+	playback_state_changed.emit(false)

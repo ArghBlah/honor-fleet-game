@@ -250,10 +250,14 @@
   - Added the bilateral Grievance/Casus Belli ledger, punitive Tariff Squeeze, 4-step Escalation Ladder (`L0 Normal → L4 Open War`), and Domestic Bloc War Pressure motions (`budget_ledger.gd`, `diplomacy_system.gd`, `domestic_factions.gd`, `diplomacy_panel.gd`).
   - Generalized `BudgetLedger.fiscal_desperation_info()` to every empire, added Wormhole Junction transit tolls (`1.28×` base econ + `+18 Cr/mo`, scaled by blockade/occupation; `bulog_system.gd`), and weighted `junction_envy`, instigator selection, and Domestic Bloc War Pressure toward wealthy Wormhole Junction holders.
 
+- **Build 336 — Diplomacy Bureau Vertical Height Polish & `MASTER_ROADMAP.md` Sync** *(Completed — Build 336)*
+  - Removed portrait `set_fill_height_aspect` ratcheting, tightened card vertical budgets across Rival Empire, Coalition Bloc, and Minor Polity cards, paged incoming dispatches `1/page`, and added a 3-subtab `DIPLOMACY_LAYOUT_CHECK` regression check (`clipped_buttons=0` at `1920x1080` and `1280x720`).
+
+- **Build 337 — Adaptive Orchestral Soundtrack, 4-Channel Audio Mixer & Stellaris-Style Music Manager** *(Completed — Build 337)*
+  - Mastered 10 user-supplied tracks (`2 Intro`, `4 4X`, `4 Battle`; `-16.0 LUFS / -1.5 dBTP`, dead silence trimmed, gentle fades, `libmp3lame` VBR MP3) via `tools/prepare_music.py`, wired dual-deck equal-power crossfading `MusicManager` directly from `assets/music/`, added independent `Master` / `Music` / `SFX` / `Radio Chatter` volume channels, and shipped the 3-tab **Audio & Music** Settings console with transport controls and full playlist toggles.
+
 ---
 
 ## Upcoming Long-Term Milestones *(Tracked Live in `STATUS.md`)*
 
-All planned core 4X, SITS 2.0, art pipeline, code audit, and visual polish milestones through **Build 335** are complete.
-
-- **Optional Future Track — Adaptive Orchestral Soundtrack:** Pre-production blueprint complete (8-track adaptive orchestral plan); **paused** per owner direction.
+All planned core 4X, SITS 2.0, art pipeline, code audit, visual polish, and adaptive soundtrack milestones through **Build 337** are complete.
