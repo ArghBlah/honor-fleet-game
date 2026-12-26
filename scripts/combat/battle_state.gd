@@ -65,6 +65,7 @@ static func reset_host(g: Control) -> void:
 
 	# 4. VFX, trails & timed effect buffers
 	g.beam_effects = []
+	g.laser_head_effects = []
 	g.explosion_effects = []
 	g.ew_burst_effects = []
 	g.shimmer_effects = []

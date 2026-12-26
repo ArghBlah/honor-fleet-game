@@ -144,6 +144,16 @@ func _fx_cm_burst(salvo: Dictionary, kills: int, lock: float) -> void:
 	_fx_burst({}, at, Vector2.ZERO, clampi(6 + kills * 4, 6, 40), 60.0, 260.0, FX_CM_NEON, 0.7, 1.6)
 	_fx_ring({}, at, Vector2.ZERO, FX_CM_NEON[0], 12, 4.0, minf(30.0 + kills * 3.0, 60.0), 0.6, 1.5, 0.0, 1.6)
 	_fx_ring({}, at, Vector2.ZERO, FX_CM_NEON[2], 5, 2.0, minf(18.0 + kills * 2.0, 40.0), 0.5, -4.0, 0.06, 1.2)
+	# Build 331: Miniature mid-air missile intercept flash & smoke puffs for each destroyed cluster
+	if g.vector_vfx != null and g.vector_vfx.breakup_vfx != null:
+		var pop_n: int = clampi(kills, 1, 5)
+		var is_host_s: bool = bool(g._is_hostile_salvo(salvo))
+		for pi in range(pop_n):
+			var pop_off: Vector2 = Vector2.from_angle(randf() * TAU) * randf_range(0.0, 2.2)
+			var pop_w: Vector2 = at + pop_off
+			var pop_col := Color(0.58, 0.96, 1.0, 0.96) if is_host_s else Color(1.0, 0.80, 0.42, 0.96)
+			g.vector_vfx.breakup_vfx.add_fireball(pop_w, Vector2.ZERO, 0.45, 1.85, 0.34, pop_col, 2.2, 2.0)
+			g.vector_vfx.breakup_vfx.add_smoke_puff(pop_w, Vector2.from_angle(randf() * TAU) * 0.25, 0.55, 2.4, 1.35, Color(0.76, 0.82, 0.90, 0.46), 0.30)
 	if lock < 1.0:
 		_fx_burst({}, at, Vector2.ZERO, 5, 15.0, 60.0, [Color(0.6, 0.65, 0.75)], 0.4, 1.0)
 

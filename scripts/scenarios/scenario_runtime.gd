@@ -30,6 +30,10 @@ var fort_pd_flashes: Array = []     # {"from": Vector2, "to": Vector2, "side": S
 var objectives: Array = []
 var guided_steps: Array = []        # Build 321: optional self-guided tactical drill checklist
 var _drill_alpha_salvo_fired := false
+var _drill_ew_fired := false
+var _drill_cm_intercepted := false
+var _drill_pd_or_laser_head := false
+var _drill_terrain_cover := false
 var primary_status := "active"      # "active" | "won" | "lost"
 var scenario_end_reason := ""
 var active_transfers: Array = []
@@ -70,6 +74,10 @@ func clear() -> void:
 	objectives = []
 	guided_steps = []
 	_drill_alpha_salvo_fired = false
+	_drill_ew_fired = false
+	_drill_cm_intercepted = false
+	_drill_pd_or_laser_head = false
+	_drill_terrain_cover = false
 	if g != null:
 		g.set("swap_broadside_ordered", false)
 	primary_status = "active"
@@ -1322,7 +1330,43 @@ func _evaluate_guided_steps() -> void:
 		var m: Dictionary = m_item as Dictionary
 		if str(m.get("side", "")) == "friendly" and not bool(m.get("probe", false)) and float(m.get("alpha_mult", 1.0)) > 1.05:
 			_drill_alpha_salvo_fired = true
-			break
+		if str(m.get("side", "")) == "friendly" and str(m.get("missile_type", "")) == "ew":
+			_drill_ew_fired = true
+	if not (g.ew_burst_effects as Array).is_empty():
+		for ewb_r in (g.ew_burst_effects as Array):
+			if not bool((ewb_r as Dictionary).get("hostile", true)):
+				_drill_ew_fired = true
+				break
+	if not (g.cms as Array).is_empty():
+		for cm_r in (g.cms as Array):
+			if str((cm_r as Dictionary).get("side", "")) == "friendly":
+				_drill_cm_intercepted = true
+				break
+	if not (g.pd_effects as Array).is_empty():
+		for pd_r in (g.pd_effects as Array):
+			var pds_d: Dictionary = (pd_r as Dictionary).get("ship", {}) as Dictionary
+			if not pds_d.is_empty() and not bool(g._is_hostile(pds_d)):
+				_drill_pd_or_laser_head = true
+				break
+	if not (g.laser_head_effects as Array).is_empty():
+		for lh_r in (g.laser_head_effects as Array):
+			if not bool((lh_r as Dictionary).get("hostile", true)):
+				_drill_pd_or_laser_head = true
+				break
+	if not _drill_terrain_cover and not terrain.is_empty():
+		for f_tc in g.friendlies:
+			var ftd: Dictionary = f_tc
+			if not bool(ftd.get("alive", false)):
+				continue
+			var fpos_t: Vector2 = Vector2(ftd.get("pos", Vector2.ZERO))
+			for ti_r in terrain:
+				var tid: Dictionary = ti_r
+				var tk: String = str(tid.get("kind", ""))
+				if (tk == "nebula" or tk == "asteroid") and ScenarioDataType.point_in_terrain(fpos_t, Vector2(tid["pos"]), Vector2(tid["radii"]), float(tid.get("rotation_deg", 0.0))):
+					_drill_terrain_cover = true
+					break
+			if _drill_terrain_cover:
+				break
 	var total_steps: int = guided_steps.size()
 	for idx in range(total_steps):
 		var step_d: Dictionary = guided_steps[idx]
@@ -1397,6 +1441,20 @@ func _check_guided_step(chk: String) -> bool:
 			return false
 		"qship_alpha_salvo_and_win":
 			return primary_status == "won" or (not g._any_alive(g.hostiles) and not has_pending_hostile_reinforcements())
+		"terrain_cover_used":
+			return _drill_terrain_cover
+		"enemy_spotted_in_terrain":
+			for h_sp in g.hostiles:
+				var hsd: Dictionary = h_sp
+				if bool(hsd.get("alive", false)) and bool(g._detected_ship(hsd)):
+					return true
+			return false
+		"drill_ew_fired":
+			return _drill_ew_fired
+		"drill_cm_intercepted":
+			return _drill_cm_intercepted
+		"drill_pd_or_laser_head":
+			return _drill_pd_or_laser_head
 	return false
 
 

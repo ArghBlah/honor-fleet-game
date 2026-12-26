@@ -852,8 +852,33 @@ func _launch_cm(shooter: Dictionary, salvo: Dictionary, share_pct: int) -> bool:
 	# What this array should kill, so other ships don't double up on a salvo already covered (Build 70).
 	var left := int(round(maxf(0.0, float(salvo["n"]) - _cm_in_flight_kills(int(salvo["id"])))))
 	var expected := _cm_expected_kills(shooter, salvo, share, left)
+	# Build 331: Proportional multi-CM volley count (2..12 smaller missiles, capped by surviving CM launcher capacity & salvo ammo)
+	var usable_cm_boxes: int = maxi(1, DefenseResolverType.cm_boxes(shooter).size() - int(DamageResolverType.ensure_state(shooter).defense_box_losses("cm_track")))
+	var max_launch_vis: int = maxi(2, mini(used, usable_cm_boxes * 2))
+	var salvo_n_in: int = maxi(1, int(salvo.get("n", 1)))
+	var vis_cnt: int = clampi(maxi(2, ceili(float(salvo_n_in) * 0.65)), 2, mini(12, max_launch_vis))
+	var cm_id: int = int(g.next_id)
+	g.next_id = cm_id + 1
 	var cms_arr: Array = g.cms
-	cms_arr.append({"pos": shooter["pos"], "vel": Vector2.ZERO, "n": used, "probable": probable, "expected": expected, "ato": str(g._grade(shooter, "ATO")), "salvo_id": salvo["id"], "owner": shooter["name"], "owner_id": str(shooter["id"]), "side": "hostile" if bool(g._is_hostile(shooter)) else "friendly", "alive": true})
+	cms_arr.append({
+		"id": cm_id,
+		"pos": shooter["pos"],
+		"vel": Vector2.ZERO,
+		"n": used,
+		"visual_count": vis_cnt,
+		"trail": [Vector2(shooter["pos"])],
+		"trail_times": [now],
+		"trail_accum": 0.0,
+		"launch_time": now,
+		"probable": probable,
+		"expected": expected,
+		"ato": str(g._grade(shooter, "ATO")),
+		"salvo_id": salvo["id"],
+		"owner": shooter["name"],
+		"owner_id": str(shooter["id"]),
+		"side": "hostile" if bool(g._is_hostile(shooter)) else "friendly",
+		"alive": true,
+	})
 	if bool(g.tick_caches_valid):
 		var l_sid := int(salvo["id"])
 		var tick_cm_kills: Dictionary = g.tick_cm_kills_by_salvo
@@ -872,6 +897,35 @@ func _cm_probable(ship: Dictionary, share_pct: float) -> float:
 	return DefenseResolverType.cm_probable(ship, share_pct, str(g._grade(ship, "ATO")))
 
 
+func _archive_cm_trail(cm: Dictionary) -> void:
+	var hist: Array = cm.get("trail", []) as Array
+	if hist.size() < 2:
+		return
+	var raw_ts: Array = cm.get("trail_times", []) as Array
+	var pts_copy: Array = hist.duplicate()
+	var ts_copy: Array = raw_ts.duplicate()
+	var now_t: float = float(g.game_time)
+	while ts_copy.size() < pts_copy.size():
+		ts_copy.insert(0, now_t - float(pts_copy.size() - ts_copy.size()) * 0.14)
+	if ts_copy.size() > pts_copy.size():
+		ts_copy.resize(pts_copy.size())
+	var end_p: Vector2 = Vector2(cm.get("pos", Vector2.ZERO))
+	if Vector2(pts_copy[pts_copy.size() - 1]).distance_squared_to(end_p) > 0.01:
+		pts_copy.append(end_p)
+		ts_copy.append(now_t)
+	var fading: Array = g.fading_missile_trails
+	if fading.size() >= 96:
+		fading.remove_at(0)
+	fading.append({
+		"id": int(cm.get("id", 0)),
+		"hostile": str(cm.get("side", "friendly")) == "hostile",
+		"powered": true,
+		"is_cm": true,
+		"trail": pts_copy,
+		"trail_times": ts_copy,
+	})
+
+
 func _step_cms(dt: float) -> void:
 	var write_cm := 0
 	var cms_arr: Array = g.cms
@@ -884,9 +938,11 @@ func _step_cms(dt: float) -> void:
 			continue
 		var salvo: Dictionary = _find_salvo(int(cm["salvo_id"]))
 		if salvo.is_empty():
+			_archive_cm_trail(cm)
 			continue
 		var dist: float = Vector2(cm["pos"]).distance_to(Vector2(salvo["pos"]))
 		if dist <= cm_intercept:
+			_archive_cm_trail(cm)
 			# Build 70: the array may lose lock on the way in (poor crew, fouled sensors), and only
 			# part of it reaches the salvo.
 			var cm_owner: Dictionary = g._ship(str(cm.get("owner_id", "")))
@@ -932,6 +988,19 @@ func _step_cms(dt: float) -> void:
 		var cm_dir: Vector2 = cm_delta.normalized() if cm_delta.length_squared() > 1e-6 else (Vector2(cm["vel"]).normalized() if Vector2(cm["vel"]).length_squared() > 1e-6 else Vector2.RIGHT)
 		cm["vel"] = cm_dir * cm_speed
 		cm["pos"] = Vector2(cm["pos"]) + Vector2(cm["vel"]) * dt
+		var t_acc: float = float(cm.get("trail_accum", 0.0)) + dt
+		if t_acc >= 0.14:
+			t_acc = 0.0
+			var tr_arr: Array = cm.get("trail", []) as Array
+			var ts_arr: Array = cm.get("trail_times", []) as Array
+			tr_arr.append(Vector2(cm["pos"]))
+			ts_arr.append(float(g.game_time))
+			while tr_arr.size() > 14:
+				tr_arr.remove_at(0)
+				ts_arr.remove_at(0)
+			cm["trail"] = tr_arr
+			cm["trail_times"] = ts_arr
+		cm["trail_accum"] = t_acc
 		cms_arr[write_cm] = cm
 		write_cm += 1
 	cms_arr.resize(write_cm)

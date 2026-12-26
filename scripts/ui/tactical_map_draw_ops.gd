@@ -247,6 +247,8 @@ func draw_map() -> void:
 	var tri_idx: PackedInt32Array = g._batch_tri_idx
 	if not cms_arr.is_empty():
 		var cm_trail_pts := PackedVector2Array()
+		var cm_smoke_pts := PackedVector2Array()
+		var cm_smoke_cols := PackedColorArray()
 		var cm_trail_cols := PackedColorArray()
 		var cm_cross_pts := PackedVector2Array()
 		var cm_cross_cols := PackedColorArray()
@@ -255,44 +257,108 @@ func draw_map() -> void:
 		tri_pts.clear()
 		tri_cols.clear()
 		tri_idx.clear()
-		var cm_r: float = 3.5
-		var cm_len: float = clampf(9.0 + px * 0.14, 9.0, 22.0)
-		var cm_w: float = clampf(3.2 + px * 0.05, 3.2, 8.5)
-		var cm_hdr: float = 1.75 if msl_bloom else 1.15
-		var cm_cross_col := Color(1.0, 1.0, 1.0, 0.6)
+		var cm_len: float = clampf(7.5 + px * 0.14, 7.5, 22.0)
+		var cm_w: float = clampf(2.6 + px * 0.045, 2.6, 7.2)
+		var cm_hdr: float = 1.85 if msl_bloom else 1.20
+		var cm_trail_life: float = 2.4
+		var now_cm_t: float = float(g.game_time)
 		var host_cm_col: Color = g.HOSTILE_CM_COL
 		var frnd_cm_col: Color = g.FRIENDLY_CM_COL
 		for cm_item in cms_arr:
 			var cm: Dictionary = cm_item
 			var cs: Vector2 = mid_screen + (Vector2(cm["pos"]) - mid_world) * px
-			if not view.has_point(cs):
+			if not view.grow(80.0).has_point(cs):
 				continue
 			var cm_hostile: bool = str(cm.get("side", "friendly")) == "hostile"
 			var cm_col: Color = host_cm_col if cm_hostile else frnd_cm_col
 			var cm_vel: Vector2 = Vector2(cm["vel"])
 			var cm_dir: Vector2 = cm_vel.normalized() if cm_vel.length_squared() > 0.0001 else Vector2.RIGHT
-			if cm_vel.length_squared() > 0.0001:
-				var cm_back: Vector2 = cs - cm_dir * (10.0 if use_realistic_missiles else 12.0)
+			var cm_perp := Vector2(-cm_dir.y, cm_dir.x)
+			# Build 331: Curled smoke plume + bright wake trail along CM flight path
+			var cm_tr: Array = cm.get("trail", []) as Array
+			var cm_ts: Array = cm.get("trail_times", []) as Array
+			var cm_tc: int = cm_tr.size()
+			if cm_tc > 0:
+				var cm_seed: float = float(int(cm.get("id", 0))) * 1.71
+				var prev_ct: Vector2 = mid_screen + (Vector2(cm_tr[0]) - mid_world) * px
+				var prev_csm: Vector2 = prev_ct
+				for cti in range(1, cm_tc):
+					var c_age: float = clampf(1.0 - (now_cm_t - float(cm_ts[cti])) / cm_trail_life, 0.0, 1.0) if cm_ts.size() == cm_tc else (float(cti) / float(cm_tc))
+					var c_fade: float = c_age * c_age
+					var cur_ct: Vector2 = mid_screen + (Vector2(cm_tr[cti]) - mid_world) * px
+					if c_fade > 0.01:
+						cm_trail_pts.append(prev_ct)
+						cm_trail_pts.append(cur_ct)
+						cm_trail_cols.append(Color(cm_col, 0.50 * c_fade))
+						var curl_c: float = (1.0 - c_age) * clampf(1.5 + px * 0.05, 1.2, 4.2)
+						var cur_csm: Vector2 = cur_ct + cm_perp * (sin(float(cti) * 1.65 + cm_seed) * curl_c)
+						cm_smoke_pts.append(prev_csm)
+						cm_smoke_pts.append(cur_csm)
+						cm_smoke_cols.append(Color(0.86, 0.91, 0.95, 0.34 * c_fade))
+						prev_csm = cur_csm
+					prev_ct = cur_ct
+				cm_trail_pts.append(prev_ct)
 				cm_trail_pts.append(cs)
-				cm_trail_pts.append(cm_back)
-				cm_trail_cols.append(Color(cm_col, 0.42 if use_realistic_missiles else 0.65))
-			if use_realistic_missiles:
-				g.titanic_vfx_layer.add_missile_body(cs, cm_dir.angle(), cm_len, cm_w, cm_col, true, float(g.game_time), 1.0, cm_hdr)
-			else:
-				cm_halo_pts.append(cs + Vector2(-5.5, 0.0))
-				cm_halo_pts.append(cs + Vector2(5.5, 0.0))
-				cm_halo_cols.append(Color(cm_col, 0.22))
-				_append_quad_tri(cs + Vector2(0.0, -cm_r), cs + Vector2(cm_r, 0.0), cs + Vector2(0.0, cm_r), cs + Vector2(-cm_r, 0.0), cm_col)
-				cm_cross_pts.append(cs + Vector2(-5.0, 0.0))
-				cm_cross_pts.append(cs + Vector2(5.0, 0.0))
-				cm_cross_cols.append(cm_cross_col)
-				cm_cross_pts.append(cs + Vector2(0.0, -5.0))
-				cm_cross_pts.append(cs + Vector2(0.0, 5.0))
-				cm_cross_cols.append(cm_cross_col)
+				cm_trail_cols.append(Color(cm_col, 0.65))
+				cm_smoke_pts.append(prev_csm)
+				cm_smoke_pts.append(cs - cm_dir * (cm_len * 0.45))
+				cm_smoke_cols.append(Color(0.92, 0.96, 0.99, 0.38))
+				if use_realistic_missiles and px >= 2.0:
+					var cp_step: int = maxi(1, int(cm_tc / 4))
+					for cpi in range(0, cm_tc, cp_step):
+						var cp_age: float = clampf(1.0 - (now_cm_t - float(cm_ts[cpi])) / cm_trail_life, 0.0, 1.0) if cm_ts.size() == cm_tc else (float(cpi + 1) / float(cm_tc + 1))
+						var cp_fade: float = cp_age * cp_age
+						if cp_fade > 0.05:
+							var cpt_s: Vector2 = mid_screen + (Vector2(cm_tr[cpi]) - mid_world) * px
+							var cp_r: float = clampf((1.15 - cp_age * 0.55) * (1.4 + px * 0.038), 1.3, 6.8)
+							var cp_seed: float = float(int(cm.get("id", 0)) * 7 + cpi * 3) * 0.49
+							g.titanic_vfx_layer.add_smoke_puff(cpt_s, cp_r * 1.4, cp_seed, Color(0.84, 0.90, 0.95, 0.28 * cp_fade), clampf(1.0 - cp_age * 0.72, 0.16, 0.88), cp_seed, 0.20 * cp_fade)
+			elif cm_vel.length_squared() > 0.0001:
+				cm_trail_pts.append(cs)
+				cm_trail_pts.append(cs - cm_dir * 12.0)
+				cm_trail_cols.append(Color(cm_col, 0.55))
+			# Build 331: Proportional multi-CM volley in staggered V-chevron intercept formation
+			var vis_n: int = clampi(int(cm.get("visual_count", mini(6, maxi(2, int(cm.get("n", 4)))))), 2, 12)
+			if px < 1.6:
+				vis_n = mini(vis_n, 4)
+			var spread_cm: float = clampf(2.8 + px * 0.075, 2.8, 9.5)
+			for ci in range(vis_n):
+				var row_i: int = int(ceil(float(ci) * 0.5))
+				var side_s: float = 0.0 if ci == 0 else (-1.0 if (ci % 2 == 1) else 1.0)
+				var sub_off: Vector2 = (-cm_dir * (float(row_i) * spread_cm * 0.85)) + (cm_perp * (side_s * float(row_i) * spread_cm * 0.62))
+				var sub_cs: Vector2 = cs + sub_off
+				if use_realistic_missiles:
+					g.titanic_vfx_layer.add_missile_body(sub_cs, cm_dir.angle(), cm_len, cm_w, cm_col, true, now_cm_t + float(ci) * 0.27, 1.0, cm_hdr)
+				else:
+					var dart_l: float = clampf(3.6 + px * 0.09, 3.6, 8.2)
+					var dart_w: float = dart_l * 0.42
+					var d_nose: Vector2 = sub_cs + cm_dir * dart_l
+					var d_l: Vector2 = sub_cs - cm_dir * (dart_l * 0.65) + cm_perp * dart_w
+					var d_r: Vector2 = sub_cs - cm_dir * (dart_l * 0.65) - cm_perp * dart_w
+					var d_base: int = tri_pts.size()
+					tri_pts.append(d_nose)
+					tri_pts.append(d_l)
+					tri_pts.append(d_r)
+					tri_cols.append(cm_col.lightened(0.25))
+					tri_cols.append(cm_col)
+					tri_cols.append(cm_col)
+					tri_idx.append(d_base)
+					tri_idx.append(d_base + 1)
+					tri_idx.append(d_base + 2)
+			if px >= 3.0 and cms_arr.size() <= 16:
+				g.draw_string(font, cs + Vector2(8.0, -5.0), "CM ×%d" % vis_n, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(cm_col.r, cm_col.g, cm_col.b, 0.78))
+		if not cm_smoke_pts.is_empty():
+			var cm_smoke_outer := PackedColorArray()
+			cm_smoke_outer.resize(cm_smoke_cols.size())
+			for csi in range(cm_smoke_cols.size()):
+				var csc: Color = cm_smoke_cols[csi]
+				cm_smoke_outer[csi] = Color(csc.r, csc.g, csc.b, csc.a * 0.40)
+			g.draw_multiline_colors(cm_smoke_pts, cm_smoke_outer, clampf(3.8 + px * 0.075, 3.8, 8.2))
+			g.draw_multiline_colors(cm_smoke_pts, cm_smoke_cols, clampf(1.8 + px * 0.04, 1.8, 4.2))
 		if not cm_halo_pts.is_empty():
 			g.draw_multiline_colors(cm_halo_pts, cm_halo_cols, 10.0)
 		if not cm_trail_pts.is_empty():
-			g.draw_multiline_colors(cm_trail_pts, cm_trail_cols, 1.5)
+			g.draw_multiline_colors(cm_trail_pts, cm_trail_cols, 1.45)
 		if not tri_idx.is_empty():
 			RenderingServer.canvas_item_add_triangle_array(g.get_canvas_item(), tri_idx, tri_pts, tri_cols)
 		if not cm_cross_pts.is_empty():
@@ -578,18 +644,20 @@ func draw_map() -> void:
 		var fc: int = f_pts.size()
 		if fc < 2 or f_ts.size() != fc:
 			continue
-		var f_base_col: Color = host_trail_col if bool(fm.get("hostile", false)) else frnd_trail_col
+		var is_cm_f: bool = bool(fm.get("is_cm", false))
+		var f_base_col: Color = (Color(1.0, 0.72, 0.42) if bool(fm.get("hostile", false)) else Color(0.55, 0.96, 1.0)) if is_cm_f else (host_trail_col if bool(fm.get("hostile", false)) else frnd_trail_col)
+		var f_alpha_m: float = 0.72 if is_cm_f else 1.0
 		var f_pow: bool = bool(fm.get("powered", true))
 		var f_seed: float = float(int(fm.get("id", 0))) * 1.13
 		var f_prev: Vector2 = mid_screen + (Vector2(f_pts[0]) - mid_world) * px
 		var f_prev_sm: Vector2 = f_prev
 		for fi in range(1, fc):
-			var f_age: float = clampf(1.0 - (now_t - float(f_ts[fi])) / trail_life, 0.0, 1.0)
+			var f_age: float = clampf(1.0 - (now_t - float(f_ts[fi])) / (2.4 if is_cm_f else trail_life), 0.0, 1.0)
 			if f_age <= 0.06:
 				f_prev = mid_screen + (Vector2(f_pts[fi]) - mid_world) * px
 				f_prev_sm = f_prev
 				continue
-			var f_fade: float = f_age * f_age
+			var f_fade: float = f_age * f_age * f_alpha_m
 			var f_cur: Vector2 = mid_screen + (Vector2(f_pts[fi]) - mid_world) * px
 			var f_seg: Vector2 = f_cur - f_prev
 			var f_perp: Vector2 = Vector2(-f_seg.y, f_seg.x).normalized() if f_seg.length_squared() > 0.01 else Vector2.UP
@@ -670,6 +738,7 @@ func draw_map() -> void:
 			_draw_beam_impact_scorch(b, a, float(effect["age"]), float(effect["duration"]), bool(effect.get("graser", false)), bool(effect.get("energy_torpedo", false)), bool(effect.get("grav_lance", false)), int(effect.get("count", 1)), px)
 	if not fallback_beam_pts.is_empty():
 		g.draw_multiline_colors(fallback_beam_pts, fallback_beam_cols, 2.4)
+	_draw_laser_head_detonations(mid_world, mid_screen, px, view)
 	g._draw_explosions(mid_world, mid_screen, px)
 	g._draw_ew_bursts_pods_and_debris(mid_world, mid_screen, px, view, font)
 	if g.pod_ops != null:
@@ -1981,6 +2050,14 @@ func _draw_wedge(sh: Dictionary, sc: Vector2) -> void:
 		# Forward tie-in: Wedge Interposition double deflection arc
 		if bool(sh.get("wedge_interpose", false)) or str(sh.get("interpose_target_id", "")) != "":
 			g.draw_arc(sc, arc_r + 8.0, centre - half * 0.82, centre + half * 0.82, 20, Color(0.55, 0.96, 1.0, 0.72), 1.8, true)
+	# Build 331: Broken magenta-violet static interference ring on EW-fouled ships
+	if float(sh.get("sensors_fouled_until", -1.0)) > float(g.game_time):
+		var ew_t: float = float(g.game_time)
+		var ew_r: float = arc_r + 12.0 + 1.5 * sin(ew_t * 14.0)
+		var ew_col := Color(0.92, 0.44, 1.0, 0.68 + 0.22 * sin(ew_t * 11.0))
+		for ei in range(6):
+			var ea0: float = float(ei) * (TAU / 6.0) + sin(ew_t * 7.0 + float(ei) * 1.9) * 0.14
+			g.draw_arc(sc, ew_r, ea0, ea0 + (TAU / 14.0), 4, ew_col, 1.5, true)
 
 
 func _draw_range_ring(_s: Dictionary, radius: float, col: Color, label: String, c: Vector2, _mid_world: Vector2, _mid_screen: Vector2, px: float, font: Font) -> void:
@@ -2612,40 +2689,99 @@ func _draw_sprite_weapon_flashes(s: Dictionary, sc: Vector2, facing: float, half
 			g.draw_line(muz_s - perp_t * (tr_r * 1.25), muz_s + perp_t * (tr_r * 1.25), Color(core_col.r, core_col.g, core_col.b, 0.78 * flash_a), maxf(1.0, tr_r * 0.16), true)
 		beam_drawn += 1
 
-	# 2. Active multi-cluster PD intercept bursts & crisp laser tracer fans (pre-indexed O(1))
+	# 2. Build 331: Rapid laser-cluster PD strobe web — tiny laser beams lancing out at missiles (pre-indexed O(1))
 	var pd_drawn: int = 0
 	var ship_pds: Array = _frame_pds_by_ship.get(sid, [])
+	var pd_glow_pts := PackedVector2Array()
+	var pd_glow_cols := PackedColorArray()
+	var pd_core_pts := PackedVector2Array()
+	var pd_core_cols := PackedColorArray()
+	var pd_diam_pts := PackedVector2Array()
+	var pd_diam_cols := PackedColorArray()
 	for pfx_v in ship_pds:
-		if pd_drawn >= 2:
+		if pd_drawn >= 6:
 			break
 		var pfx: Dictionary = pfx_v
-		var pd_a: float = clampf(1.0 - float(pfx.get("age", 0.0)) / maxf(0.05, float(pfx.get("duration", 0.55))), 0.0, 1.0)
-		if pd_a <= 0.04:
+		var pfx_age: float = float(pfx.get("age", 0.0))
+		var pfx_dur: float = maxf(0.10, float(pfx.get("duration", 0.75)))
+		if pfx_age > pfx_dur:
 			continue
 		var pd_aim_w: Vector2 = Vector2(pfx["target_pos"]) if pfx.has("target_pos") else Vector2.INF
 		var aim_d: Vector2 = fwd if pd_aim_w == Vector2.INF else (pd_aim_w - ship_w).normalized()
 		if aim_d.length_squared() < 0.0001:
 			aim_d = fwd
 		var side_pd: float = 1.0 if aim_d.dot(right) >= 0.0 else -1.0
-		var cluster_n: int = 3 if half_len >= 22.0 else 2
-		var tgt_s: Vector2 = (mid_screen + (pd_aim_w - mid_world) * px) if (pd_aim_w != Vector2.INF and px > 0.001) else Vector2.INF
-		var tracer_col := Color(0.72, 0.96, 1.0, 0.82 * pd_a) if not is_host else Color(1.0, 0.74, 0.42, 0.82 * pd_a)
-		for ci in range(cluster_n):
-			var cu: float = (float(ci) / float(maxi(1, cluster_n - 1))) - 0.5
-			var mount_s: Vector2 = sc + fwd * (0.24 * half_len + cu * half_len * 0.42) + right * (side_pd * half_len * 0.14)
-			var muz_p: Vector2 = mount_s + aim_d * clampf(half_len * 0.08, 2.5, 8.0)
-			if use_gpu_fx:
-				g.titanic_vfx_layer.add_fireball(muz_p, base_r * 1.2 * pd_a, aim_d.angle(), Color(0.65, 0.96, 1.0, 0.92 * pd_a), 1.0 - pd_a, 11.3 + float(ci) * 3.1, 2.1, 1.0)
-			else:
-				g.draw_circle(muz_p, base_r * 0.68 * pd_a, Color(0.65, 0.96, 1.0, 0.86 * pd_a))
-			g.draw_circle(muz_p, base_r * 0.30 * pd_a, Color(1.0, 0.98, 0.92, 0.94 * pd_a))
-			if tgt_s != Vector2.INF:
-				var j_off := Vector2(-aim_d.y, aim_d.x) * (cu * 7.0 * (1.0 - pd_a * 0.5))
-				g.draw_line(muz_p, tgt_s + j_off, tracer_col, 1.45, true)
-		if tgt_s != Vector2.INF:
-			g.draw_circle(tgt_s, 4.2 * pd_a, Color(1.0, 0.86, 0.46, 0.92 * pd_a))
-			g.draw_circle(tgt_s, 2.1 * pd_a, Color(1.0, 0.99, 0.92, 0.96 * pd_a))
+		var perp_pd := Vector2(-aim_d.y, aim_d.x)
+		var cluster_n: int = clampi(3 if half_len >= 18.0 else 2, 2, 5)
+		var beam_cnt: int = clampi(maxi(5, int(pfx.get("shots", 2)) * 2), 5, 14)
+		var pd_kills: int = int(pfx.get("kills", 0))
+		var max_pd_px: float = maxf(65.0, half_len * 5.2)
+		var base_tgt_s: Vector2 = sc + aim_d * clampf(half_len * 3.6, 36.0, 140.0)
+		if pd_aim_w != Vector2.INF and px > 0.001:
+			var raw_tgt_s: Vector2 = mid_screen + (pd_aim_w - mid_world) * px
+			var raw_d: float = sc.distance_to(raw_tgt_s)
+			if raw_d >= 16.0 and raw_d <= max_pd_px:
+				base_tgt_s = raw_tgt_s
+			elif raw_d > max_pd_px:
+				base_tgt_s = sc + aim_d * max_pd_px
+		var pd_rng := RandomNumberGenerator.new()
+		pd_rng.seed = absi(int(pfx.get("seed", 1337)))
+		var glow_base := Color(0.45, 0.96, 1.0) if not is_host else Color(1.0, 0.72, 0.32)
+		for bi in range(beam_cnt):
+			var lat_off: float = pd_rng.randf_range(-24.0, 24.0)
+			var dep_off: float = pd_rng.randf_range(-18.0, 18.0)
+			var p_start: float = float(bi % 5) * 0.11
+			var p_len: float = 0.24
+			if pfx_age < p_start or pfx_age > p_start + p_len:
+				continue
+			var lt_p: float = clampf((pfx_age - p_start) / p_len, 0.0, 1.0)
+			var ba: float = sin(lt_p * PI)
+			if ba <= 0.06:
+				continue
+			var cu_idx: int = bi % cluster_n
+			var cu: float = (float(cu_idx) / float(maxi(1, cluster_n - 1))) - 0.5
+			var mount_s: Vector2 = sc + fwd * (0.20 * half_len + cu * half_len * 0.50) + right * (side_pd * half_len * 0.16)
+			var muz_p: Vector2 = mount_s + aim_d * clampf(half_len * 0.07, 2.0, 7.0)
+			var tip_s: Vector2 = base_tgt_s + perp_pd * lat_off + aim_d * dep_off
+			pd_glow_pts.append(muz_p)
+			pd_glow_pts.append(tip_s)
+			pd_glow_cols.append(Color(glow_base.r, glow_base.g, glow_base.b, 0.52 * ba))
+			pd_core_pts.append(muz_p)
+			pd_core_pts.append(tip_s)
+			pd_core_cols.append(Color(1.0, 1.0, 0.96, 0.96 * ba))
+			# Tiny hull laser-cluster turret pinhole flash
+			g.draw_circle(muz_p, maxf(1.5, base_r * 0.34) * ba, Color(1.0, 0.98, 0.92, 0.92 * ba))
+			# Crisp 4-point diamond intercept burst where PD kills a missile
+			if bi < pd_kills:
+				var dr_p: float = clampf(5.5 * ba + 2.0, 2.5, 8.0)
+				var dcol_p := Color(1.0, 0.98, 0.90, 0.96 * ba)
+				var dcol_g := Color(glow_base.r, glow_base.g, glow_base.b, 0.85 * ba)
+				pd_diam_pts.append(tip_s + Vector2(-dr_p, 0.0))
+				pd_diam_pts.append(tip_s + Vector2(dr_p, 0.0))
+				pd_diam_cols.append(dcol_g)
+				pd_diam_pts.append(tip_s + Vector2(0.0, -dr_p))
+				pd_diam_pts.append(tip_s + Vector2(0.0, dr_p))
+				pd_diam_cols.append(dcol_g)
+				var cr_p: float = dr_p * 0.45
+				pd_diam_pts.append(tip_s + Vector2(0.0, -cr_p))
+				pd_diam_pts.append(tip_s + Vector2(cr_p, 0.0))
+				pd_diam_cols.append(dcol_p)
+				pd_diam_pts.append(tip_s + Vector2(cr_p, 0.0))
+				pd_diam_pts.append(tip_s + Vector2(0.0, cr_p))
+				pd_diam_cols.append(dcol_p)
+				pd_diam_pts.append(tip_s + Vector2(0.0, cr_p))
+				pd_diam_pts.append(tip_s + Vector2(-cr_p, 0.0))
+				pd_diam_cols.append(dcol_p)
+				pd_diam_pts.append(tip_s + Vector2(-cr_p, 0.0))
+				pd_diam_pts.append(tip_s + Vector2(0.0, -cr_p))
+				pd_diam_cols.append(dcol_p)
+				g.draw_circle(tip_s, maxf(1.8, 3.6 * ba), Color(1.0, 0.88, 0.50, 0.90 * ba))
 		pd_drawn += 1
+	if not pd_glow_pts.is_empty():
+		g.draw_multiline_colors(pd_glow_pts, pd_glow_cols, 2.8)
+		g.draw_multiline_colors(pd_core_pts, pd_core_cols, 1.1)
+	if not pd_diam_pts.is_empty():
+		g.draw_multiline_colors(pd_diam_pts, pd_diam_cols, 1.4)
 
 
 func _draw_ship_turrets(s: Dictionary, sc: Vector2, facing: float, half_len: float, is_host: bool, px: float) -> void:
@@ -2834,3 +2970,92 @@ func _draw_beam_impact_scorch(impact_pt: Vector2, origin_pt: Vector2, age: float
 		var p_tail: Vector2 = impact_pt + s_dir * maxf(0.0, travel - tail_len)
 		var scol: Color = Color(1.0, 0.96, 0.84, 0.92 * fade) if (si % 2 == 0) else Color(1.0, 0.68, 0.24, 0.88 * fade)
 		g.draw_line(p_tail, p_tip, scol, maxf(1.1, zoom_scale * 0.78), true)
+
+
+# Build 331: Honorverse standoff bomb-pumped X-ray laser warhead detonations.
+# Each warhead triggers a blinding standoff pinch flash outside the target and fires a sheaf
+# of razor-sharp X-ray laser lances into the sidewall/hull.
+func _draw_laser_head_detonations(mid_world: Vector2, mid_screen: Vector2, px: float, view: Rect2) -> void:
+	var fx_list: Array = g.laser_head_effects
+	if fx_list.is_empty():
+		return
+	var lh_glow_pts := PackedVector2Array()
+	var lh_glow_cols := PackedColorArray()
+	var lh_core_pts := PackedVector2Array()
+	var lh_core_cols := PackedColorArray()
+	var pinch_pts := PackedVector2Array()
+	var pinch_cols := PackedColorArray()
+	var use_gpu_lh: bool = g.titanic_vfx_layer != null and bool(g.titanic_vfx_layer.visible)
+	for lh_raw in fx_list:
+		var lh: Dictionary = lh_raw as Dictionary
+		var tgt: Dictionary = lh.get("target", {}) as Dictionary
+		if tgt.is_empty():
+			continue
+		if bool(g._is_hostile(tgt)) and not bool(g._detected_ship(tgt)):
+			continue
+		var tc: Vector2 = mid_screen + (Vector2(tgt.get("pos", Vector2.ZERO)) - mid_world) * px
+		if not view.grow(140.0).has_point(tc):
+			continue
+		var ship_hl: float = maxf(12.0, float(g._ship_screen_half_length(tgt, px)))
+		var from_dir: Vector2 = Vector2(lh.get("from_dir", Vector2.RIGHT))
+		if from_dir.length_squared() < 0.0001:
+			from_dir = Vector2.RIGHT
+		var is_host_lh: bool = bool(lh.get("hostile", false))
+		var beam_tint: Color = Color(1.0, 0.78, 0.34) if is_host_lh else Color(0.42, 0.96, 1.0)
+		var pen_n: int = int(lh.get("penetrated", 0))
+		var age_lh: float = float(lh.get("age", 0.0))
+		var det_n: int = clampi(int(lh.get("hits", 1)), 1, 10)
+		var lh_rng := RandomNumberGenerator.new()
+		lh_rng.seed = absi(int(lh.get("seed", 17)) * 41)
+		for hi in range(det_n):
+			var stagger: float = float(hi) * 0.032
+			var lt: float = clampf((age_lh - stagger) / 0.62, 0.0, 1.0)
+			if age_lh < stagger or lt >= 1.0:
+				continue
+			var ang_off: float = lh_rng.randf_range(-0.62, 0.62)
+			var stand_r: float = ship_hl * lh_rng.randf_range(1.45, 2.65)
+			var pinch_dir: Vector2 = from_dir.rotated(ang_off)
+			var pinch_s: Vector2 = tc + pinch_dir * stand_r
+			var perp_p := Vector2(-pinch_dir.y, pinch_dir.x)
+			# 1. Blinding standoff nuclear pinch flash
+			if lt < 0.38:
+				var pf: float = 1.0 - lt / 0.38
+				var star_r: float = lerpf(6.0, 22.0, 1.0 - pf) * clampf(px / 10.0, 0.85, 1.65)
+				pinch_pts.append(pinch_s + Vector2(-star_r, 0.0))
+				pinch_pts.append(pinch_s + Vector2(star_r, 0.0))
+				pinch_cols.append(Color(beam_tint.r, beam_tint.g, beam_tint.b, 0.92 * pf))
+				pinch_pts.append(pinch_s + Vector2(0.0, -star_r))
+				pinch_pts.append(pinch_s + Vector2(0.0, star_r))
+				pinch_cols.append(Color(beam_tint.r, beam_tint.g, beam_tint.b, 0.92 * pf))
+				var diag_r: float = star_r * 0.62
+				pinch_pts.append(pinch_s + Vector2(-diag_r, -diag_r))
+				pinch_pts.append(pinch_s + Vector2(diag_r, diag_r))
+				pinch_cols.append(Color(1.0, 1.0, 0.96, 0.88 * pf))
+				pinch_pts.append(pinch_s + Vector2(-diag_r, diag_r))
+				pinch_pts.append(pinch_s + Vector2(diag_r, -diag_r))
+				pinch_cols.append(Color(1.0, 1.0, 0.96, 0.88 * pf))
+				g.draw_circle(pinch_s, maxf(3.0, star_r * 0.40), Color(1.0, 0.99, 0.95, 0.96 * pf))
+				if use_gpu_lh:
+					g.titanic_vfx_layer.add_fireball(pinch_s, maxf(10.0, star_r * 1.15), ang_off, Color(beam_tint.r, beam_tint.g, beam_tint.b, 0.90 * pf), lt, float(hi) * 2.7, 2.5, 2.0)
+			# 2. Sheaf of 4 razor-sharp bomb-pumped X-ray laser lances
+			if lt >= 0.03 and lt <= 0.72:
+				var bf: float = sin(clampf((lt - 0.03) / 0.69, 0.0, 1.0) * PI)
+				for li in range(4):
+					var aim_lat: float = (float(li) - 1.5) * ship_hl * 0.24 + lh_rng.randf_range(-2.5, 2.5)
+					var hit_depth: float = ship_hl * (0.28 if hi < pen_n else 0.78)
+					var aim_s: Vector2 = tc + pinch_dir * hit_depth + perp_p * aim_lat
+					lh_glow_pts.append(pinch_s)
+					lh_glow_pts.append(aim_s)
+					lh_glow_cols.append(Color(beam_tint.r, beam_tint.g, beam_tint.b, 0.62 * bf))
+					lh_core_pts.append(pinch_s)
+					lh_core_pts.append(aim_s)
+					lh_core_cols.append(Color(1.0, 1.0, 0.98, 0.98 * bf))
+					# 3. Hull molten spark vs sidewall cyan deflection flare
+					if lt >= 0.08:
+						var imp_col: Color = Color(1.0, 0.74, 0.30, 0.90 * bf) if hi < pen_n else Color(0.42, 0.96, 1.0, 0.85 * bf)
+						g.draw_circle(aim_s, maxf(1.8, 3.8 * bf), imp_col)
+	if not lh_glow_pts.is_empty():
+		g.draw_multiline_colors(lh_glow_pts, lh_glow_cols, 3.4)
+		g.draw_multiline_colors(lh_core_pts, lh_core_cols, 1.15)
+	if not pinch_pts.is_empty():
+		g.draw_multiline_colors(pinch_pts, pinch_cols, 1.65)

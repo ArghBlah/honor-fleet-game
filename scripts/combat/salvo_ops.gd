@@ -900,6 +900,8 @@ func _detonate_ew_salvo(m: Dictionary) -> void:
 		if Vector2(cm.get("pos", Vector2.ZERO)).distance_to(burst_pos) <= MissileTypesType.EW_FOUL_RADIUS:
 			if g.damage_rng.randi_range(1, 100) <= MissileTypesType.EW_CM_DISRUPT_PCT:
 				cm["alive"] = false
+				if g.countermissile_ops != null:
+					g.countermissile_ops._archive_cm_trail(cm)
 				disrupted_cms += 1
 	g.ew_burst_effects.append({"pos": burst_pos, "age": 0.0, "duration": 2.4, "radius": MissileTypesType.EW_FOUL_RADIUS, "hostile": shooter_hostile})
 	if g.vector_vfx != null:
@@ -998,6 +1000,21 @@ func _resolve_salvo(m: Dictionary) -> void:
 	if hits > 0:
 		g.hit_damage_sum += float(result["hull_damage"])
 		g.hit_damage_count += hits
+	# Build 331: Standoff Honorverse Bomb-Pumped X-Ray Laser warhead detonation VFX
+	if hits > 0 and not bool(m.get("probe", false)) and str(m.get("missile_type", "standard")) != "ew" and (not g._is_hostile(target) or g._detected_ship(target)):
+		var tgt_pos_lh: Vector2 = Vector2(target["pos"])
+		var from_dir_lh: Vector2 = (from_point - tgt_pos_lh).normalized() if tgt_pos_lh.distance_squared_to(from_point) > 0.001 else Vector2.RIGHT
+		(g.laser_head_effects as Array).append({
+			"target": target,
+			"from_dir": from_dir_lh,
+			"hits": hits,
+			"penetrated": int(result.get("penetrated", 0)),
+			"hull_damage": int(result.get("hull_damage", 0)),
+			"hostile": bool(g._is_hostile_salvo(m)),
+			"seed": int(m["id"]),
+			"age": 0.0,
+			"duration": 0.90,
+		})
 	if int(result["hull_damage"]) > 0:
 		g._stamina_hit(target, hits)
 		if g.vector_vfx != null:
@@ -1141,7 +1158,8 @@ func _fire_point_defense(ship: Dictionary, missiles_n: int, mql: int, on_wedge: 
 	var frac: float = float(result.get("fraction", 1.0))
 	if g.tactical_audio != null and (not g._is_hostile(ship) or g._detected_ship(ship)):
 		g.tactical_audio.play("pd_chatter", Vector2(ship["pos"]), clampf(0.78 + float(boxes) * 0.08, 0.78, 1.30))
-	g.pd_effects.append({"ship": ship, "age": 0.0, "duration": 0.55, "shots": boxes, "target_pos": from_point})
+	var pd_seed: int = int(floor(float(g.game_time) * 100.0)) + boxes * 31 + kills * 7
+	g.pd_effects.append({"ship": ship, "age": 0.0, "duration": 0.75, "shots": boxes, "kills": kills, "salvo_n": missiles_n, "seed": pd_seed, "target_pos": from_point})
 	g.light_show_ops._fx_pd_show(ship, boxes, kills, from_point)
 	g._record_event("point_defense_fire", {"ship_id": str(ship["id"]), "boxes": boxes, "power": power, "kills": kills, "mount": mount, "share": roundi(frac * 100.0)})
 	if not silent_if_busy:

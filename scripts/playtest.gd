@@ -235,7 +235,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "330"
+const BUILD_LABEL := "331"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -488,6 +488,7 @@ var battle_end_pending := false
 var stand_down_resolve_until := -1.0
 var contact_manager = ContactManagerType.new()
 var beam_effects: Array = []
+var laser_head_effects: Array = []   # Build 331: standoff bomb-pumped X-ray laser warhead detonations
 var explosion_effects: Array = []
 var ew_burst_effects: Array = []     # Build 99 (Option B): expanding violet EM interference bubbles
 var escape_pods: Array = []          # Build 99 (Option A): drifting escape pod clusters from destroyed ships
@@ -4256,6 +4257,8 @@ func _process(delta: float) -> void:
 	if bridge_chatter != null and bridge_chatter.step_callouts(delta):
 		need_fx_redraw = true
 	if _step_timed_effects(beam_effects, delta):
+		need_fx_redraw = true
+	if _step_timed_effects(laser_head_effects, delta):
 		need_fx_redraw = true
 	if _step_timed_effects(ecm_effects, delta):
 		need_fx_redraw = true
@@ -8296,16 +8299,64 @@ func _draw_explosions(mid_world: Vector2, mid_screen: Vector2, px: float) -> voi
 # Build 99 (Options A & B): draw expanding violet EW interference bursts, tumbling hull debris,
 # and blinking escape pod lifeboats on the battle map.
 func _draw_ew_bursts_pods_and_debris(mid_world: Vector2, mid_screen: Vector2, px: float, view: Rect2, font: Font) -> void:
+	# Build 331: Multi-layered crackling EW / Jammer burst (core flash, wave rings, static arcs, chaff motes)
 	var max_ew_r := minf(size.x, size.y) * 0.45
+	var static_pts := PackedVector2Array()
+	var static_cols := PackedColorArray()
+	var arc_tick: int = floori(game_time * 16.0)
 	for ewf in ew_burst_effects:
 		var c: Vector2 = mid_screen + (Vector2(ewf["pos"]) - mid_world) * px
-		var t := clampf(float(ewf["age"]) / float(ewf["duration"]), 0.0, 1.0)
-		var r_full := float(ewf["radius"]) * px
-		var grow := 1.0 - pow(1.0 - t, 2.5)
-		var col := Color(0.78, 0.45, 1.0)
-		draw_circle(c, clampf(r_full * grow, 6.0, max_ew_r), Color(col, 0.10 * (1.0 - t)))
-		draw_arc(c, maxf(6.0, r_full * grow), 0.0, TAU, 56, Color(col, 0.85 * (1.0 - t)), 2.0)
-		draw_arc(c, r_full, 0.0, TAU, 56, Color(col, 0.25 * (1.0 - t)), 1.0)
+		if not view.grow(max_ew_r).has_point(c):
+			continue
+		var t: float = clampf(float(ewf["age"]) / maxf(0.05, float(ewf["duration"])), 0.0, 1.0)
+		var fade: float = 1.0 - t
+		var r_full: float = clampf(float(ewf["radius"]) * px, 10.0, max_ew_r)
+		var grow: float = 1.0 - pow(1.0 - t, 2.5)
+		var r_cur: float = maxf(8.0, r_full * grow)
+		var col_mag := Color(0.84, 0.36, 1.0)
+		var col_cyan := Color(0.46, 0.88, 1.0)
+		# Translucent ionization wash + dual expanding shock rings
+		draw_circle(c, r_cur, Color(col_mag.r, col_mag.g, col_mag.b, 0.11 * fade))
+		draw_arc(c, r_cur, 0.0, TAU, 56, Color(col_mag.r, col_mag.g, col_mag.b, 0.88 * fade), 2.2, true)
+		var r_inner: float = maxf(4.0, r_full * clampf((t - 0.08) * 1.15, 0.0, 1.0))
+		if t > 0.08:
+			draw_arc(c, r_inner, 0.0, TAU, 44, Color(col_cyan.r, col_cyan.g, col_cyan.b, 0.52 * fade), 1.4, true)
+		# Outer dashed ECM interference perimeter ring
+		for di in range(18):
+			var da0: float = float(di) * (TAU / 18.0) + game_time * 0.25
+			draw_arc(c, r_full, da0, da0 + (TAU / 36.0), 4, Color(col_mag.r, col_mag.g, col_mag.b, 0.32 * fade), 1.2, true)
+		# Core white-magenta EMP ignition flash
+		if t < 0.30:
+			var ft: float = 1.0 - t / 0.30
+			draw_circle(c, maxf(6.0, r_full * 0.26 * (1.0 - ft * 0.35)), Color(1.0, 0.92, 1.0, 0.82 * ft))
+			if titanic_vfx_layer != null:
+				titanic_vfx_layer.add_fireball(c, maxf(18.0, r_full * 0.55 * (1.0 - ft * 0.3)), float(arc_tick) * 0.4, Color(0.90, 0.42, 1.0, 0.85 * ft), 1.0 - ft, float(int(ewf.get("radius", 20))) + 1.3, 2.3, 2.0)
+		# 8 radial crackling static lightning forks (frozen when paused via game_time)
+		var e_rng := RandomNumberGenerator.new()
+		e_rng.seed = absi(int(round(Vector2(ewf["pos"]).x * 13.0 + Vector2(ewf["pos"]).y * 7.0)) + arc_tick * 97)
+		for fi in range(8):
+			var base_a: float = float(fi) * (TAU / 8.0) + e_rng.randf_range(-0.22, 0.22)
+			var cur_p: Vector2 = c + Vector2.from_angle(base_a) * (r_cur * 0.14)
+			var seg_len: float = (r_cur * 0.78) / 4.0
+			for si in range(4):
+				var next_a: float = base_a + e_rng.randf_range(-0.38, 0.38)
+				var nxt_p: Vector2 = cur_p + Vector2.from_angle(next_a) * (seg_len * e_rng.randf_range(0.75, 1.28))
+				static_pts.append(cur_p)
+				static_pts.append(nxt_p)
+				static_cols.append(Color(0.96, 0.86, 1.0, 0.82 * fade) if (si % 2 == 0) else Color(col_cyan.r, col_cyan.g, col_cyan.b, 0.72 * fade))
+				cur_p = nxt_p
+		# 20 swirling ionized chaff flecks
+		var c_rng := RandomNumberGenerator.new()
+		c_rng.seed = absi(int(round(Vector2(ewf["pos"]).x * 29.0 + Vector2(ewf["pos"]).y * 17.0)))
+		for mi in range(20):
+			var ma: float = c_rng.randf_range(0.0, TAU) + game_time * c_rng.randf_range(-0.45, 0.45)
+			var mr: float = r_cur * c_rng.randf_range(0.18, 0.96)
+			var mp: Vector2 = c + Vector2.from_angle(ma) * mr
+			var glint: float = 0.45 + 0.55 * sin(game_time * 9.0 + float(mi) * 1.7)
+			var mc: Color = Color(1.0, 0.94, 1.0, 0.80 * fade * glint) if (mi % 3 == 0) else (Color(col_cyan.r, col_cyan.g, col_cyan.b, 0.65 * fade * glint) if (mi % 3 == 1) else Color(col_mag.r, col_mag.g, col_mag.b, 0.62 * fade * glint))
+			draw_circle(mp, c_rng.randf_range(1.1, 2.2), mc)
+	if not static_pts.is_empty():
+		draw_multiline_colors(static_pts, static_cols, 1.35)
 	if not debris_pieces.is_empty():
 		var deb_pts := PackedVector2Array()
 		var deb_cols := PackedColorArray()

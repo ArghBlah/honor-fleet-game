@@ -1459,6 +1459,123 @@ static func builtin_scenarios() -> Array:
 				},
 			],
 		},
+		{
+			"id": "drill_terrain_ambush",
+			"category": "tutorial",
+			"name": "Drill: Nebula & Asteroid LOS Ambush",
+			"description": "Quick Play Tactical Drill 3 — Learn how nebulae and dense asteroid fields shape naval combat. An RMN patrol (HMS Courageous CL, HMS Falcon DD) hunts a hidden Havenite cruiser force across a dense dust veil and flanking rocky shoals. Use cover to mask your approach, spot the ambushers, and win the engagement.",
+			"builtin": true,
+			"stakes": "ordinary",
+			"hidden_enemies": true,
+			"friendly_fleet": ["courageous", "falcon"],
+			"hostile_fleet": ["conqueror", "brilliance"],
+			"ship_overrides": {
+				"friendly": [
+					{"name": "HMS Courageous (CL)", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": ""},
+					{"name": "HMS Falcon (DD)", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": ""},
+				],
+				"hostile": [
+					{"name": "PNS Conqueror (CL)", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": ""},
+					{"name": "PNS Brilliance (DD)", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": ""},
+				],
+			},
+			"zones": [
+				{"id": "fz_drill3", "side": "friendly", "name": "Western Patrol Entry", "facing_deg": 0.0, "rect": {"x": -105.0, "y": -24.0, "w": 28.0, "h": 48.0}},
+				{"id": "hz_drill3", "side": "hostile", "name": "Eastern Cloud Ambush", "facing_deg": 180.0, "rect": {"x": 65.0, "y": -28.0, "w": 30.0, "h": 56.0}},
+			],
+			"reinforcements": [],
+			"terrain": [
+				{"id": "neb_d3", "kind": "nebula", "name": "Ion Veil", "shape": "ellipse", "density": "dense", "pos": {"x": 0.0, "y": -4.0}, "radius": 44.0, "radius_x": 42.0, "radius_y": 55.0, "rotation_deg": 0.0},
+				{"id": "ast_d3", "kind": "asteroid", "name": "Ambush Shoals", "shape": "ellipse", "density": "dense", "pos": {"x": -16.0, "y": 46.0}, "radius": 32.0, "radius_x": 46.0, "radius_y": 22.0, "rotation_deg": -15.0},
+			],
+			"traders": [],
+			"crippled_ships": [],
+			"primary_objective": {
+				"kind": "defeat_enemies", "target_id": "", "turns_needed": 1, "commander_id": "",
+				"label": "Locate and defeat the Havenite patrol",
+			},
+			"optional_objectives": [],
+			"guided_steps": [
+				{
+					"id": "use_cover",
+					"title": "Use Nebula or Asteroid cover",
+					"hint": "Move a ship inside the Ion Veil or Ambush Shoals to mask your approach.",
+					"check": "terrain_cover_used",
+				},
+				{
+					"id": "spot_patrol",
+					"title": "Detect the Havenite patrol",
+					"hint": "Push past the dust or send a sensor probe/ping to spot at least one enemy ship.",
+					"check": "enemy_spotted_in_terrain",
+				},
+				{
+					"id": "win_drill3",
+					"title": "Defeat the enemy patrol",
+					"hint": "Exploit your terrain ambush position to win the battle.",
+					"check": "defeat_enemies",
+				},
+			],
+		},
+		{
+			"id": "drill_layered_defense",
+			"category": "tutorial",
+			"name": "Drill: Layered Defense, EW & Laser Heads",
+			"description": "Quick Play Tactical Drill 4 — Showcase of Honorverse missile warfare & layered defenses. HMS Star Knight (CA) and HMS Falcon (DD) face PNS Sword (CA) and PNS Bastogne (DD) at 50 hexes. Launch an EW Jammer salvo, watch proportional multi-CM volleys with smoke plumes intercept incoming salvos, see laser-cluster PD beams lance at vampires, and strike home with standoff bomb-pumped X-ray laser warheads.",
+			"builtin": true,
+			"stakes": "ordinary",
+			"hidden_enemies": false,
+			"friendly_fleet": ["star_knight", "falcon"],
+			"hostile_fleet": ["sword", "bastogne"],
+			"ship_overrides": {
+				"friendly": [
+					{"name": "HMS Star Knight (CA)", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": ""},
+					{"name": "HMS Falcon (DD)", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": ""},
+				],
+				"hostile": [
+					{"name": "PNS Sword (CA)", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": ""},
+					{"name": "PNS Bastogne (DD)", "hull_pct": 100, "impeller_damage": 0, "mag_pct": 100, "start_mode": "normal", "commander_id": ""},
+				],
+			},
+			"zones": [
+				{"id": "fz_drill4", "side": "friendly", "name": "RMN Missile Line", "facing_deg": 0.0, "rect": {"x": -38.0, "y": -18.0, "w": 22.0, "h": 36.0}},
+				{"id": "hz_drill4", "side": "hostile", "name": "PRN Missile Squadron", "facing_deg": 180.0, "rect": {"x": 16.0, "y": -18.0, "w": 22.0, "h": 36.0}},
+			],
+			"reinforcements": [],
+			"terrain": [],
+			"traders": [],
+			"crippled_ships": [],
+			"primary_objective": {
+				"kind": "defeat_enemies", "target_id": "", "turns_needed": 1, "commander_id": "",
+				"label": "Win the layered missile & EW exchange",
+			},
+			"optional_objectives": [],
+			"guided_steps": [
+				{
+					"id": "ew_salvo",
+					"title": "Fire an EW Jammer salvo",
+					"hint": "Right-click an enemy ship -> Launch EW / Jammer Salvo (or pick EW in Missiles).",
+					"check": "drill_ew_fired",
+				},
+				{
+					"id": "cm_volley",
+					"title": "Intercept with Countermissiles",
+					"hint": "Execute a turn so incoming salvos trigger multi-CM intercept volleys.",
+					"check": "drill_cm_intercepted",
+				},
+				{
+					"id": "pd_or_lh",
+					"title": "Trigger Laser-Cluster PD or Laser Heads",
+					"hint": "Watch friendly PD laser beams engage or fire missiles for standoff X-ray strikes.",
+					"check": "drill_pd_or_laser_head",
+				},
+				{
+					"id": "win_drill4",
+					"title": "Win the missile duel",
+					"hint": "Use layered defenses and EW jamming to destroy or rout the Havenite squadron.",
+					"check": "defeat_enemies",
+				},
+			],
+		},
 	]
 
 
