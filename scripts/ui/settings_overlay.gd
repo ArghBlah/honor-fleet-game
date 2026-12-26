@@ -327,13 +327,13 @@ func _build_ui() -> void:
 	ship_mode_row.add_theme_constant_override("separation", 6)
 	_display_page.add_child(ship_mode_row)
 	var sm_lbl := Label.new()
-	sm_lbl.text = "Ship Graphics:"
+	sm_lbl.text = "Tactical Graphics:"
 	sm_lbl.add_theme_color_override("font_color", Color(0.76, 0.84, 0.92))
 	ship_mode_row.add_child(sm_lbl)
 	for sm_spec in [
-		{"id": "cad", "label": "Vector (CAD)", "tip": "Faction-distinct multi-layer holographic CAD vector hulls."},
-		{"id": "sprite", "label": "Hull Sprites", "tip": "Top-down painted orthographic hull sprites for all classes and factions."},
-		{"id": "legacy", "label": "Legacy", "tip": "Classic flat dumbbell tactical silhouettes."},
+		{"id": "cad", "label": "Vector (CAD)", "tip": "Faction-distinct multi-layer holographic CAD vector hulls, vector ordnance, and tactical terrain contours."},
+		{"id": "sprite", "label": "Sprites", "tip": "Top-down painted 1024px sprites for hulls, missiles, pods, and terrain."},
+		{"id": "legacy", "label": "Legacy", "tip": "Classic flat dumbbell silhouettes, vector ordnance, and tactical terrain contours."},
 	]:
 		var smd: Dictionary = sm_spec
 		var smid: String = str(smd["id"])

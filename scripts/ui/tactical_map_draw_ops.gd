@@ -15,6 +15,7 @@ const LightSpeedType = preload("res://scripts/combat/light_speed.gd")
 const MapOverlayConfigType = preload("res://scripts/ui/map_overlay_config.gd")
 const MissileTypesType = preload("res://scripts/combat/missile_types.gd")
 const OfficerPersonalityType = preload("res://scripts/combat/officer_personality.gd")
+const OrdnanceSpriteLibraryType = preload("res://scripts/ui/ordnance_sprite_library.gd")
 const QShipOpsType = preload("res://scripts/combat/qship_ops.gd")
 const ShipCadRendererType = preload("res://scripts/ui/ship_cad_renderer.gd")
 const ShipSilhouetteType = preload("res://scripts/ui/ship_silhouette.gd")
@@ -240,6 +241,7 @@ func draw_map() -> void:
 		g.draw_multiline_colors(ship_trail_pts, ship_trail_cols, 1.5)
 
 	var use_realistic_missiles: bool = (GameSettingsType.ship_render_mode() == "sprite") and g.titanic_vfx_layer != null and bool(g.titanic_vfx_layer.visible)
+	var use_ordnance_sprites: bool = (GameSettingsType.ship_render_mode() == "sprite")
 	var msl_bloom: bool = g.vector_vfx != null and bool(g.vector_vfx.bloom_enabled)
 	var cms_arr: Array = g.cms
 	var tri_pts: PackedVector2Array = g._batch_tri_pts
@@ -327,7 +329,10 @@ func draw_map() -> void:
 				var side_s: float = 0.0 if ci == 0 else (-1.0 if (ci % 2 == 1) else 1.0)
 				var sub_off: Vector2 = (-cm_dir * (float(row_i) * spread_cm * 0.85)) + (cm_perp * (side_s * float(row_i) * spread_cm * 0.62))
 				var sub_cs: Vector2 = cs + sub_off
-				if use_realistic_missiles:
+				if use_ordnance_sprites and OrdnanceSpriteLibraryType.draw_missile(g, "cm", sub_cs, cm_dir.angle(), cm_len * 1.25, cm_col, true, now_cm_t + float(ci) * 0.27):
+					if use_realistic_missiles:
+						g.titanic_vfx_layer.add_salvo_glow(sub_cs - cm_dir * (cm_len * 0.5), cm_len * 0.85, Color(cm_col.r, cm_col.g, cm_col.b, 0.42))
+				elif use_realistic_missiles:
 					g.titanic_vfx_layer.add_missile_body(sub_cs, cm_dir.angle(), cm_len, cm_w, cm_col, true, now_cm_t + float(ci) * 0.27, 1.0, cm_hdr)
 				else:
 					var dart_l: float = clampf(3.6 + px * 0.09, 3.6, 8.2)
@@ -489,7 +494,7 @@ func draw_map() -> void:
 					g.titanic_vfx_layer.add_smoke_puff(pt_s, puff_r * 1.45, p_seed, Color(0.84, 0.88, 0.92, (0.34 if m_powered else 0.22) * p_fade), clampf(1.0 - p_age * 0.72, 0.14, 0.92), p_seed, 0.25 * p_fade)
 				else:
 					g.draw_circle(pt_s, puff_r, Color(0.84, 0.88, 0.92, (0.16 if m_powered else 0.10) * p_fade))
-		if use_realistic_missiles:
+		if use_ordnance_sprites:
 			var is_probe_m: bool = bool(m.get("probe", false))
 			var salvo_n: int = int(m["n"])
 			var cluster_n: int = 1
@@ -507,6 +512,7 @@ func draw_map() -> void:
 			var r_w: float = clampf(4.6 + px * 0.08, 4.6, 13.0)
 			var m_hdr: float = 1.90 if msl_bloom else 1.20
 			var m_var: float = 2.0 if is_probe_m else 0.0
+			var m_kind: String = "probe" if is_probe_m else "antiship"
 			var spread_lat: float = clampf(3.2 + px * 0.08, 3.2, 11.0)
 			var spread_back: float = clampf(3.6 + px * 0.09, 3.6, 12.5)
 			for ci in range(cluster_n):
@@ -516,7 +522,11 @@ func draw_map() -> void:
 					var side_s: float = 1.0 if (ci % 2 == 1) else -1.0
 					sub_off = missile_perp * (side_s * float(rank) * spread_lat) - missile_dir * (float(rank) * spread_back)
 				var sub_pos: Vector2 = ms + sub_off
-				g.titanic_vfx_layer.add_missile_body(sub_pos, m_ang, r_len, r_w, col, m_powered, float(g.game_time) + float(int(m["id"]) + ci) * 0.37, m_var, m_hdr)
+				if OrdnanceSpriteLibraryType.draw_missile(g, m_kind, sub_pos, m_ang, r_len * 1.15, col, m_powered, now_t + float(int(m["id"]) + ci) * 0.37):
+					if use_realistic_missiles and m_powered:
+						g.titanic_vfx_layer.add_salvo_glow(sub_pos - missile_dir * (r_len * 0.46), r_len * 0.72, Color(col.r, col.g, col.b, 0.38))
+				elif use_realistic_missiles:
+					g.titanic_vfx_layer.add_missile_body(sub_pos, m_ang, r_len, r_w, col, m_powered, now_t + float(int(m["id"]) + ci) * 0.37, m_var, m_hdr)
 		else:
 			if m_powered and px >= 2.0:
 				var motor_pt: Vector2 = ms - missile_dir * (missile_len * 0.48)

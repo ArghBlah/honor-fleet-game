@@ -8,6 +8,7 @@ extends RefCounted
 const TextureCacheLoaderType = preload("res://scripts/ui/texture_cache_loader.gd")
 const CicThemeType = preload("res://scripts/ui/cic_theme.gd")
 const VectorVfxType = preload("res://scripts/ui/vector_vfx.gd")
+const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
 
 const TERRAIN_ROOT := "res://assets/terrain/"
 const EXTENSIONS := [".webp", ".png"]
@@ -244,6 +245,7 @@ func draw_terrain_and_los(g: Control, mid_world: Vector2, mid_screen: Vector2, p
 	# 2. Draw realistic starkly lit terrain sprites on top of the sensor shadow base so rock limbs
 	# cleanly anchor the tangent rays.
 	var is_frontier: bool = CicThemeType.active_palette() == "frontier"
+	var use_sprite_terrain: bool = (GameSettingsType.ship_render_mode() == "sprite")
 	var hover_pt: Vector2 = Vector2(g.map_hover)
 	for occ_v in _occluders:
 		var occ: Dictionary = occ_v as Dictionary
@@ -253,22 +255,46 @@ func draw_terrain_and_los(g: Control, mid_world: Vector2, mid_screen: Vector2, p
 		var r_px: float = maxf(3.0, wrad * px)
 		if not view.grow(r_px + 20.0).has_point(sc):
 			continue
-		var tex: Texture2D = _load_tex(str(occ["tex_id"]))
+		var tex: Texture2D = _load_tex(str(occ["tex_id"])) if use_sprite_terrain else null
 		var rot: float = float(occ["rot"])
-		# Unified starlight drop shadow opposite the system sun vector
-		g.draw_circle(sc - ldir * (r_px * 0.16), r_px * 0.94, Color(0.005, 0.014, 0.022, 0.42))
-		if tex != null:
+		if use_sprite_terrain and tex != null:
+			# Unified starlight drop shadow opposite the system sun vector
+			g.draw_circle(sc - ldir * (r_px * 0.16), r_px * 0.94, Color(0.005, 0.014, 0.022, 0.42))
 			var side: float = r_px * 2.18
 			var dest := Rect2(Vector2(-side * 0.5, -side * 0.5), Vector2(side, side))
 			g.draw_set_transform(sc, rot, Vector2.ONE)
 			g.draw_texture_rect(tex, dest, false, Color(0.94, 0.97, 1.0, 0.96))
 			g.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+			# Starlight rim highlight crescent + opposite nightside terminator shading
+			g.draw_arc(sc, r_px * 0.96, lang - 1.05, lang + 1.05, 18, Color(0.88, 0.94, 1.0, 0.28), maxf(1.2, r_px * 0.06), true)
+			g.draw_arc(sc, r_px * 0.92, lang + PI - 1.15, lang + PI + 1.15, 18, Color(0.01, 0.02, 0.04, 0.34), maxf(1.4, r_px * 0.10), true)
 		else:
-			g.draw_circle(sc, r_px, Color(0.24, 0.28, 0.32, 0.92))
-			g.draw_arc(sc, r_px, 0.0, TAU, 28, Color(0.55, 0.65, 0.72, 0.65), 1.2, true)
-		# Starlight rim highlight crescent + opposite nightside terminator shading
-		g.draw_arc(sc, r_px * 0.96, lang - 1.05, lang + 1.05, 18, Color(0.88, 0.94, 1.0, 0.28), maxf(1.2, r_px * 0.06), true)
-		g.draw_arc(sc, r_px * 0.92, lang + PI - 1.15, lang + PI + 1.15, 18, Color(0.01, 0.02, 0.04, 0.34), maxf(1.4, r_px * 0.10), true)
+			# Vector (CAD) & Legacy mode: crisp tactical vector terrain contours & crater markings
+			var v_fill := Color(0.06, 0.10, 0.14, 0.86)
+			var v_edge: Color = Color(0.46, 0.88, 0.86, 0.82) if is_frontier else Color(0.52, 0.78, 0.96, 0.78)
+			var v_inner := Color(v_edge.r, v_edge.g, v_edge.b, 0.34)
+			if str(occ["kind"]) == "moon":
+				g.draw_circle(sc, r_px, v_fill)
+				g.draw_arc(sc, r_px, 0.0, TAU, 32, v_edge, 1.4, true)
+				if r_px >= 9.0:
+					g.draw_arc(sc + Vector2.from_angle(rot + 0.6) * (r_px * 0.32), r_px * 0.24, 0.0, TAU, 16, v_inner, 1.0, true)
+					g.draw_arc(sc + Vector2.from_angle(rot + 2.5) * (r_px * 0.42), r_px * 0.16, 0.0, TAU, 14, v_inner, 1.0, true)
+					g.draw_arc(sc + Vector2.from_angle(rot + 4.4) * (r_px * 0.26), r_px * 0.14, 0.0, TAU, 12, v_inner, 1.0, true)
+			else:
+				var poly := PackedVector2Array()
+				var v_cnt: int = 8
+				for vi in range(v_cnt):
+					var va: float = rot + (TAU * float(vi) / float(v_cnt))
+					var vr: float = r_px * (0.82 + 0.22 * sin(rot * 3.1 + float(vi) * 2.37))
+					poly.append(sc + Vector2.from_angle(va) * vr)
+				g.draw_colored_polygon(poly, v_fill)
+				var poly_cl := poly.duplicate()
+				poly_cl.append(poly[0])
+				g.draw_polyline(poly_cl, v_edge, 1.35, true)
+				if r_px >= 9.0:
+					g.draw_arc(sc + Vector2.from_angle(rot + 1.1) * (r_px * 0.22), r_px * 0.19, 0.0, TAU, 12, v_inner, 1.0, true)
+					g.draw_arc(sc + Vector2.from_angle(rot + 3.8) * (r_px * 0.30), r_px * 0.13, 0.0, TAU, 10, v_inner, 1.0, true)
+			g.draw_arc(sc, r_px * 0.96, lang - 0.95, lang + 0.95, 16, Color(0.86, 0.96, 1.0, 0.42), 1.4, true)
 
 		# Subtle tactical contour ring & label when hovered or zoomed close
 		var ring_col: Color = Color(0.45, 0.90, 0.86, 0.24) if is_frontier else Color(0.55, 0.75, 0.92, 0.22)

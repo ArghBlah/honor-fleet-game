@@ -8,6 +8,8 @@ extends RefCounted
 const MissileTypesType = preload("res://scripts/combat/missile_types.gd")
 const MissileControllerType = preload("res://scripts/combat/missile_controller.gd")
 const LightSpeedType = preload("res://scripts/combat/light_speed.gd")
+const GameSettingsType = preload("res://scripts/ui/game_settings.gd")
+const OrdnanceSpriteLibraryType = preload("res://scripts/ui/ordnance_sprite_library.gd")
 
 const DEFAULT_MISSILES_PER_POD := 10
 const EJECT_DURATION := 1.6
@@ -1061,6 +1063,7 @@ func draw_pods(canvas: CanvasItem) -> void:
 	_line_pts.clear()
 	_line_cols.clear()
 
+	var use_pod_sprites: bool = (GameSettingsType.ship_render_mode() == "sprite")
 	var pod_r: float = clampf(px * 0.26, 3.0, 8.0)
 	var v_base: int = 0
 
@@ -1109,6 +1112,8 @@ func draw_pods(canvas: CanvasItem) -> void:
 					fill_col = Color(0.18, 0.72, 0.88, 0.62 + 0.26 * pulse).lerp(Color(1.0, 0.92, 0.48, 0.96), hot)
 					edge_col = Color(0.65, 0.96, 1.0, 0.92).lerp(Color(1.0, 0.95, 0.65, 1.0), hot)
 
+		if use_pod_sprites and OrdnanceSpriteLibraryType.draw_pod(canvas, sp, facing, pod_r, fill_col, edge_col, draw_nose):
+			continue
 		# Hexagonal capsule elongated slightly along facing axis (zero per-pod alloc/trig).
 		var c_ang: float = cos(facing)
 		var s_ang: float = sin(facing)
