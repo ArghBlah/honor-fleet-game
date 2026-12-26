@@ -1,18 +1,26 @@
 #!/usr/bin/env python3
-"""Master Honor of the Fleet MP3 soundtrack tracks into gapless OGG Vorbis files.
+"""Master Honor of the Fleet soundtrack tracks to the Build 337 audio standard.
 
-Steps per track in assets/music/*.mp3:
+Steps per selected track in assets/music/*.mp3:
   1. Trim dead leading/trailing silence (below -55 dB) preserving tiny natural tails.
-  2. Apply 2-pass EBU R128 loudness normalization to -16.0 LUFS / -1.5 dBTP headroom.
+  2. Apply 2-pass linear EBU R128 loudness normalization to -16.0 LUFS / -1.5 dBTP headroom.
   3. Apply gentle 25ms fade-in and 0.40s tail fade-out for zero-click loop/crossfade edges.
-  4. Encode to 44.1 kHz stereo OGG Vorbis (-q:a 5) and set 0644 permissions.
+  4. Encode to 44.1 kHz stereo OGG Vorbis (-q:a 5) when libvorbis is available, or VBR MP3
+     (libmp3lame -q:a 3 with Xing header + ID3v2.3) otherwise, and set 0644 permissions.
+
+Usage:
+  python3 tools/prepare_music.py --only-untracked [--backup-dir /tmp/hf_music_raw_backup]
+  python3 tools/prepare_music.py "assets/music/Battle_Apex Tactical.mp3" ...
+  python3 tools/prepare_music.py --all
 """
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -31,18 +39,32 @@ MP3_VBR_QUALITY = "3"
 SAMPLE_RATE = "44100"
 
 
+def find_bin(name: str) -> str:
+    found = shutil.which(name)
+    if found:
+        return found
+    for candidate in (f"/opt/homebrew/bin/{name}", f"/usr/local/bin/{name}"):
+        if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+            return candidate
+    return name
+
+
+FFMPEG = find_bin("ffmpeg")
+FFPROBE = find_bin("ffprobe")
+
+
+def run(cmd: list[str], cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, check=False)
+
+
 def has_ffmpeg_encoder(name: str) -> bool:
-    res = run(["ffmpeg", "-hide_banner", "-encoders"])
+    res = run([FFMPEG, "-hide_banner", "-encoders"])
     return f" {name} " in res.stdout
-
-
-def run(cmd: list[str]) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(cmd, capture_output=True, text=True, check=False)
 
 
 def probe_duration(path: Path) -> float:
     res = run([
-        "ffprobe", "-v", "quiet", "-print_format", "json",
+        FFPROBE, "-v", "quiet", "-print_format", "json",
         "-show_format", str(path),
     ])
     if res.returncode != 0:
@@ -54,7 +76,7 @@ def probe_duration(path: Path) -> float:
 def measure_audio(path: Path) -> tuple[float, str, str]:
     dur = probe_duration(path)
     res = run([
-        "ffmpeg", "-hide_banner", "-i", str(path),
+        FFMPEG, "-hide_banner", "-i", str(path),
         "-af", "ebur128=peak=true", "-f", "null", "-",
     ])
     lufs = re.findall(r"I:\s+([-\d.]+)\s+LUFS", res.stderr)
@@ -72,7 +94,7 @@ def master_track(src: Path, dst: Path, tmp_dir: Path, use_ogg: bool) -> None:
         "areverse"
     )
     r1 = run([
-        "ffmpeg", "-y", "-hide_banner", "-v", "error",
+        FFMPEG, "-y", "-hide_banner", "-v", "error",
         "-i", str(src), "-af", trim_filter,
         "-ar", SAMPLE_RATE, "-ac", "2", "-c:a", "pcm_s16le",
         str(trim_wav),
@@ -87,7 +109,7 @@ def master_track(src: Path, dst: Path, tmp_dir: Path, use_ogg: bool) -> None:
     # 2. First pass EBU R128 loudness analysis
     ln_pass1 = f"loudnorm=I={TARGET_I}:TP={TARGET_TP}:LRA={TARGET_LRA}:print_format=json"
     r2 = run([
-        "ffmpeg", "-hide_banner", "-i", str(trim_wav),
+        FFMPEG, "-hide_banner", "-i", str(trim_wav),
         "-af", ln_pass1, "-f", "null", "-",
     ])
     if r2.returncode != 0:
@@ -116,7 +138,7 @@ def master_track(src: Path, dst: Path, tmp_dir: Path, use_ogg: bool) -> None:
         else ["-c:a", "libmp3lame", "-q:a", MP3_VBR_QUALITY, "-write_xing", "1", "-id3v2_version", "3"]
     )
     r3 = run([
-        "ffmpeg", "-y", "-hide_banner", "-v", "error",
+        FFMPEG, "-y", "-hide_banner", "-v", "error",
         "-i", str(trim_wav),
         "-af", ln_pass2,
         "-ar", SAMPLE_RATE, "-ac", "2",
@@ -132,18 +154,103 @@ def master_track(src: Path, dst: Path, tmp_dir: Path, use_ogg: bool) -> None:
     trim_wav.unlink(missing_ok=True)
 
 
-def main() -> int:
+def discover_untracked_mp3s() -> list[Path]:
+    res = run(["git", "ls-files", "--others", "--exclude-standard", "assets/music"], cwd=ROOT)
+    if res.returncode != 0:
+        raise RuntimeError(f"git ls-files failed: {res.stderr}")
+    paths: list[Path] = []
+    for line in res.stdout.splitlines():
+        rel = line.strip()
+        if rel.lower().endswith(".mp3"):
+            p = ROOT / rel
+            if p.is_file():
+                paths.append(p)
+    return sorted(paths)
+
+
+def resolve_input_files(raw_args: list[str]) -> list[Path]:
+    resolved: list[Path] = []
+    for arg in raw_args:
+        p = Path(arg)
+        if not p.is_file():
+            alt = MUSIC_DIR / arg
+            if alt.is_file():
+                p = alt
+            else:
+                alt_root = ROOT / arg
+                if alt_root.is_file():
+                    p = alt_root
+        if not p.is_file():
+            raise FileNotFoundError(f"Audio file not found: {arg}")
+        resolved.append(p.resolve())
+    return resolved
+
+
+def parse_args(argv: list[str]) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Master Honor of the Fleet soundtrack tracks (-16.0 LUFS / -1.5 dBTP)."
+    )
+    parser.add_argument(
+        "files",
+        nargs="*",
+        help="Specific .mp3 file path(s) or filename(s) in assets/music/ to master.",
+    )
+    parser.add_argument(
+        "--only-untracked",
+        action="store_true",
+        help="Process only untracked .mp3 files in assets/music/ (avoids re-encoding committed tracks).",
+    )
+    parser.add_argument(
+        "--all",
+        action="store_true",
+        help="Process all .mp3 files in assets/music/ (re-encodes everything; use with caution).",
+    )
+    parser.add_argument(
+        "--backup-dir",
+        type=Path,
+        default=None,
+        help="Optional directory to copy raw originals into before mastering.",
+    )
+    parser.add_argument(
+        "--force-mp3",
+        action="store_true",
+        help="Encode VBR MP3 even if libvorbis is available.",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(sys.argv[1:] if argv is None else argv)
     if not MUSIC_DIR.is_dir():
         print(f"ERROR: {MUSIC_DIR} not found", file=sys.stderr)
         return 1
-    mp3s = sorted(MUSIC_DIR.glob("*.mp3"))
+
+    if args.files:
+        mp3s = resolve_input_files(args.files)
+    elif args.only_untracked:
+        mp3s = discover_untracked_mp3s()
+    elif args.all:
+        mp3s = sorted(MUSIC_DIR.glob("*.mp3"))
+    else:
+        # Default safely to untracked files so accidental runs never double-compress committed tracks.
+        mp3s = discover_untracked_mp3s()
+        if not mp3s:
+            print("No untracked .mp3 files in assets/music/. Pass explicit file paths or --all to re-encode.")
+            return 0
+
     if not mp3s:
-        print("No .mp3 files found in assets/music/")
+        print("No matching .mp3 files found to process.")
         return 0
 
-    use_ogg = has_ffmpeg_encoder("libvorbis")
+    if args.backup_dir is not None:
+        args.backup_dir.mkdir(parents=True, exist_ok=True)
+        for src in mp3s:
+            shutil.copy2(src, args.backup_dir / src.name)
+        print(f"Backed up {len(mp3s)} raw file(s) to {args.backup_dir}")
+
+    use_ogg = (not args.force_mp3) and has_ffmpeg_encoder("libvorbis")
     target_label = "OGG Vorbis (libvorbis -q:a 5)" if use_ogg else "VBR MP3 (libmp3lame -q:a 3, fallback: no libvorbis)"
-    print(f"Mastering {len(mp3s)} track(s) -> {target_label} (-16 LUFS / -1.5 dBTP)...")
+    print(f"Mastering {len(mp3s)} track(s) -> {target_label} (-16.0 LUFS / -1.5 dBTP)...")
     total_src_bytes = 0
     total_dst_bytes = 0
     with tempfile.TemporaryDirectory(prefix="hf_music_") as tmp:
@@ -158,7 +265,7 @@ def main() -> int:
             total_src_bytes += sb
             total_dst_bytes += db
             print(
-                f"  {dst.name:34s} | {s_dur:6.2f}s -> {d_dur:6.2f}s | "
+                f"  {dst.name:36s} | {s_dur:6.2f}s -> {d_dur:6.2f}s | "
                 f"I: {s_i:>5s} -> {d_i:>5s} LUFS | Pk: {s_pk:>5s} -> {d_pk:>5s} dB | "
                 f"{sb/1e6:4.2f}MB -> {db/1e6:4.2f}MB"
             )

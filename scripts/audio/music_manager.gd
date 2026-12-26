@@ -109,7 +109,16 @@ static func _parse_context_and_title(stem: String) -> Dictionary:
 		ctx = "battle"
 		raw_title = stem.substr(7)
 	raw_title = raw_title.replace("_", " ").strip_edges()
-	var roman_map: Dictionary = {"-2": " II", "-3": " III", "-4": " IV", "-5": " V"}
+	var roman_map: Dictionary = {
+		"-2": " II",
+		"-3": " III",
+		"-4": " IV",
+		"-5": " V",
+		"(2)": " II",
+		"(3)": " III",
+		"(4)": " IV",
+		"(5)": " V",
+	}
 	for suf_k in roman_map.keys():
 		var suf: String = str(suf_k)
 		if raw_title.ends_with(suf):
