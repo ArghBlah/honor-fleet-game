@@ -234,10 +234,26 @@
   - Wired all 4 Build 326 forward tie-in visual hooks into real gameplay: **Targeted Subsystem Aim** (`AIM: DRV`/`AIM: WPN` in `DamageResolver`/`SalvoOps`/`BeamOps`/`ShipMenuOps`), **Bow/Stern Wall** aspect hardening (Defenses Lv 1 / Era II+ chase-mount trade-off), **Wedge Interposition** (escort wedge deflection for screened consorts), and **Wormhole Lockout** interdiction (80 Cr / 30d lockout blocking non-allied routing & transit with Orrery/Galaxy visuals).
   - Repaired all 39 stale assertions in `scripts/tests/headless_tests.gd` (733 passed, 0 failed).
 
+- **Build 330 — Centered Solid Merchant Inspection Modal, Civilian Spaceships & Quick Battle `TUTORIALS` Category** *(Completed — Build 330)*
+  - Replaced Basilisk's translucent popup with a centered, opaque, battle-pausing `PanelContainer` modal; upgraded close-orbit civilian background traffic to 3 spaceship silhouettes with ion plumes; and added a `TUTORIALS` switcher in Quick Tactical Battle.
+
+- **Build 331 — Honorverse Combat VFX Overhaul + Tutorial Drills 3 & 4** *(Completed — Build 331)*
+  - Upgraded countermissiles to proportional V-chevron multi-missile volleys with smoke plumes, added canon standoff bomb-pumped X-ray laser warhead detonations, rapid laser-cluster PD strobe webs, crackling EW jammer bursts, and Tutorial Drills 3–4 (`Nebula & Asteroid LOS Ambush`, `Layered Defense, EW & Laser Heads`).
+
+- **Build 332 — `playtest.gd` Crash Fix, Honorverse EW Wavefront VFX & 4X Battle Map Richness / Volumetric Terrain** *(Completed — Build 332)*
+  - Hardened empty/missing Dictionary `id` reads in `playtest.gd`/`salvo_ops.gd`, replaced spinning polygon EW visuals with directed EM jamming wavefront arcs and radar-static ticks, and shipped Orrery-anchored volumetric FBM nebulae, density-scaled asteroid clusters with solid rock LOS occluders, `toxic_venusian`/`crimson_dusk` themes, secondary moons, and full terrain combat modifiers.
+
+- **Build 333 — Massive Battlespace Terrain Scaling + Scarce Trade-Driven Pirates & Capture-for-Intel Den Hunt** *(Completed — Build 333)*
+  - Scaled procedural 4X and key scenario nebulae & asteroid fields (`2×–2.5×` radii), reduced Day-1 pirate spawns tied to the Galactic Trade-Wealth Index with elusive hit-and-fade commerce-raider AI, and implemented the **Capture-for-Intel Pirate Den Hunt** (`DEN SUSPECT ?` triangulation reticles, `Investigate System`, `Interrogate Crew`, ONI Den Hunt strip).
+
+- **Builds 334–335 — 4X Economic Cause & Effect, Domestic Bloc War Pressure & Wormhole Junction Economic Gravity** *(Completed — Builds 334–335)*
+  - Added the bilateral Grievance/Casus Belli ledger, punitive Tariff Squeeze, 4-step Escalation Ladder (`L0 Normal → L4 Open War`), and Domestic Bloc War Pressure motions (`budget_ledger.gd`, `diplomacy_system.gd`, `domestic_factions.gd`, `diplomacy_panel.gd`).
+  - Generalized `BudgetLedger.fiscal_desperation_info()` to every empire, added Wormhole Junction transit tolls (`1.28×` base econ + `+18 Cr/mo`, scaled by blockade/occupation; `bulog_system.gd`), and weighted `junction_envy`, instigator selection, and Domestic Bloc War Pressure toward wealthy Wormhole Junction holders.
+
 ---
 
 ## Upcoming Long-Term Milestones *(Tracked Live in `STATUS.md`)*
 
-All planned core 4X, SITS 2.0, art pipeline, code audit, and visual polish milestones through **Build 329** are complete.
+All planned core 4X, SITS 2.0, art pipeline, code audit, and visual polish milestones through **Build 335** are complete.
 
 - **Optional Future Track — Adaptive Orchestral Soundtrack:** Pre-production blueprint complete (8-track adaptive orchestral plan); **paused** per owner direction.

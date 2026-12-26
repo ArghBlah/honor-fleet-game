@@ -5,9 +5,11 @@
 - **Evergreen architecture map & boilerplate prompts:** see `GEMINI_HANDOFF.md`.
 - **Older Builds 1–180:** archived in `docs/archive/BUILD_HISTORY_ARCHIVE.md`.
 
-- Latest build: 335 (**Build 335: Universal Fiscal Desperation Curve & Wormhole Junction Economic Gravity**; `BUILD_LABEL` in `scripts/playtest.gd` reads `335`).
+- Latest build: 336 (**Build 336: Diplomacy Bureau Vertical Height Polish & `MASTER_ROADMAP.md` Sync (Builds 330–335)**; `BUILD_LABEL` in `scripts/playtest.gd` reads `336`).
 
-### Build history (recent: Builds 181–335)
+### Build history (recent: Builds 181–336)
+
+- **Build 336 — Diplomacy Bureau Vertical Height Polish & `MASTER_ROADMAP.md` Sync (`scripts/strategic/ui/diplomacy_panel.gd`, `tools/ui_audit.gd`, `docs/MASTER_ROADMAP.md`, `scripts/playtest.gd`):** Eliminated bottom clipping on the 3rd rival card (`Silesian Confederacy`) and bottom Coalition Bloc row (`Admiralty Board` / `Commons & Frontier Worlds`) by removing `set_fill_height_aspect` vertical ratcheting on rival (`124×155`), Coalition Bloc (`112×140`), and Minor Polity (`116×145`) portrait frames, tightening card padding/separations/headers/action buttons (`26px`), paging incoming dispatches `1/page`, and adding `clip_contents` guards (verified on Metal 4.0 GPU at `1920x1080` & `1280x720` via new 3-subtab `DIPLOMACY_LAYOUT_CHECK`: `clipped_buttons=0`, `overflows=0`, `sparse_pagers=0`); synced `docs/MASTER_ROADMAP.md` completed-era archive through Build 335.
 
 - **Build 335 — Universal Fiscal Desperation Curve & Wormhole Junction Economic Gravity (`scripts/strategic/{bulog_system,budget_ledger,diplomacy_system,domestic_factions}.gd`, `scripts/strategic/ui/diplomacy_panel.gd`, `scripts/playtest.gd`):** Generalized the Build 334 fiscal desperation curve so **any** empire facing structural deficits, thin reserves, debt, or lacking a Wormhole Junction compared to richer rivals climbs the curve and drives expansionism (`budget_ledger.gd`; canonical Haven Legislaturalist dole overhead only applies when not randomized & lacking a hub); added Wormhole Junction transit tolls (`1.28×` base econ + `+18 Cr/mo`, scaled by blockade/occupation; `bulog_system.gd`); weighted the Escalation Ladder, `junction_envy` grievances, instigator selection, and Domestic Bloc War Pressure toward seizing wealthy **Wormhole Junction** holders (`diplomacy_system.gd`, `domestic_factions.gd`); and updated Diplomacy tooltips (`diplomacy_panel.gd`).
 

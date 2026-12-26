@@ -111,14 +111,14 @@ var petitions_box: VBoxContainer
 func _init() -> void:
 	size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	size_flags_vertical = Control.SIZE_EXPAND_FILL
-	add_theme_constant_override("separation", 8)
+	add_theme_constant_override("separation", 6)
 
 
 func _ready() -> void:
 	_build_ui()
 
 
-func _card_style(border: Color = Color(0.24, 0.48, 0.68, 0.72), is_hero: bool = false) -> StyleBoxFlat:
+func _card_style(border: Color = Color(0.24, 0.48, 0.68, 0.72), is_hero: bool = false, pad_y: float = -1.0) -> StyleBoxFlat:
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = Color(0.042, 0.066, 0.118, 0.96) if is_hero else Color(0.03, 0.05, 0.09, 0.92)
 	sb.border_color = border
@@ -126,8 +126,9 @@ func _card_style(border: Color = Color(0.24, 0.48, 0.68, 0.72), is_hero: bool = 
 	sb.set_corner_radius_all(4)
 	sb.content_margin_left = 12.0 if is_hero else 8.0
 	sb.content_margin_right = 12.0 if is_hero else 8.0
-	sb.content_margin_top = 10.0 if is_hero else 6.0
-	sb.content_margin_bottom = 10.0 if is_hero else 6.0
+	var py: float = pad_y if pad_y >= 0.0 else (10.0 if is_hero else 6.0)
+	sb.content_margin_top = py
+	sb.content_margin_bottom = py
 	return sb
 
 
@@ -137,6 +138,8 @@ func _build_ui() -> void:
 	add_child(sub_bar)
 	major_tab_btn = Button.new()
 	major_tab_btn.text = "Major Powers & Government"
+	major_tab_btn.custom_minimum_size = Vector2(0.0, 28.0)
+	major_tab_btn.add_theme_font_size_override("font_size", 12)
 	major_tab_btn.pressed.connect(func() -> void:
 		active_subtab = "major"
 		_update_subtab_vis()
@@ -145,6 +148,8 @@ func _build_ui() -> void:
 	sub_bar.add_child(major_tab_btn)
 	polities_tab_btn = Button.new()
 	polities_tab_btn.text = "Minor Polities (City-States)"
+	polities_tab_btn.custom_minimum_size = Vector2(0.0, 28.0)
+	polities_tab_btn.add_theme_font_size_override("font_size", 12)
 	polities_tab_btn.tooltip_text = "Court Grayson, Erewhon, Zanzibar, Alizon, Trevor's Star & Torch for unique Empire Boons and Patron Quests — or subjugate them by force."
 	polities_tab_btn.pressed.connect(func() -> void:
 		active_subtab = "polities"
@@ -154,6 +159,8 @@ func _build_ui() -> void:
 	sub_bar.add_child(polities_tab_btn)
 	solarian_tab_btn = Button.new()
 	solarian_tab_btn.text = "Solarian League & Grand Alliance"
+	solarian_tab_btn.custom_minimum_size = Vector2(0.0, 28.0)
+	solarian_tab_btn.add_theme_font_size_override("font_size", 12)
 	solarian_tab_btn.tooltip_text = "Track Solarian League OFS escalation, Talbott Cluster annexation plebiscite, and 1919/1921 PD Grand Alliance coalition diplomacy."
 	solarian_tab_btn.pressed.connect(func() -> void:
 		active_subtab = "solarian"
@@ -163,24 +170,26 @@ func _build_ui() -> void:
 	sub_bar.add_child(solarian_tab_btn)
 
 	var cols := HBoxContainer.new()
+	cols.clip_contents = true
 	cols.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	cols.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	cols.add_theme_constant_override("separation", 10)
+	cols.add_theme_constant_override("separation", 8)
 	major_container = cols
 	add_child(cols)
 
 	# LEFT COLUMN: Foreign Relations, Treaties & Incoming AI Proposals
 	var left_v := VBoxContainer.new()
+	left_v.clip_contents = true
 	left_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	left_v.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	left_v.add_theme_constant_override("separation", 8)
+	left_v.add_theme_constant_override("separation", 6)
 	cols.add_child(left_v)
 
 	var inbox_panel := PanelContainer.new()
-	inbox_panel.add_theme_stylebox_override("panel", _card_style(Color(1.0, 0.76, 0.34, 0.85)))
+	inbox_panel.add_theme_stylebox_override("panel", _card_style(Color(1.0, 0.76, 0.34, 0.85), false, 4.0))
 	left_v.add_child(inbox_panel)
 	var iv := VBoxContainer.new()
-	iv.add_theme_constant_override("separation", 5)
+	iv.add_theme_constant_override("separation", 3)
 	inbox_panel.add_child(iv)
 	var ihdr := HBoxContainer.new()
 	ihdr.add_theme_constant_override("separation", 6)
@@ -188,9 +197,11 @@ func _build_ui() -> void:
 	var il := Label.new()
 	il.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	il.text = "INCOMING FOREIGN DISPATCHES & PROPOSALS"
+	il.add_theme_font_size_override("font_size", 12)
 	il.add_theme_color_override("font_color", Color(1.0, 0.86, 0.45))
+	CicThemeType.apply_bold(il)
 	ihdr.add_child(il)
-	inbox_pager = CicPagedListType.new(2, 1, 4)
+	inbox_pager = CicPagedListType.new(1, 1, 3)
 	inbox_pager.size_flags_vertical = Control.SIZE_FILL
 	inbox_pager.content_box.size_flags_vertical = Control.SIZE_FILL
 	inbox_pager.attach_pager_to(ihdr)
@@ -198,12 +209,15 @@ func _build_ui() -> void:
 	inbox_box = inbox_pager.content_box as VBoxContainer
 
 	var emp_panel := PanelContainer.new()
+	emp_panel.clip_contents = true
 	emp_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	emp_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	emp_panel.add_theme_stylebox_override("panel", _card_style(Color(0.28, 0.58, 0.84, 0.78)))
+	emp_panel.add_theme_stylebox_override("panel", _card_style(Color(0.28, 0.58, 0.84, 0.78), false, 5.0))
 	left_v.add_child(emp_panel)
 	var ev := VBoxContainer.new()
-	ev.add_theme_constant_override("separation", 6)
+	ev.clip_contents = true
+	ev.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	ev.add_theme_constant_override("separation", 4)
 	emp_panel.add_child(ev)
 	var ehdr := HBoxContainer.new()
 	ehdr.add_theme_constant_override("separation", 6)
@@ -211,31 +225,38 @@ func _build_ui() -> void:
 	var el := Label.new()
 	el.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	el.text = "INTER-EMPIRE DIPLOMACY — RELATIONS & TREATIES"
+	el.add_theme_font_size_override("font_size", 12)
 	el.add_theme_color_override("font_color", Color(0.58, 0.90, 1.0))
+	CicThemeType.apply_bold(el)
 	ehdr.add_child(el)
-	empires_pager = CicPagedListType.new(3, 1, 5)
+	empires_pager = CicPagedListType.new(3, 1, 4)
 	empires_pager.attach_pager_to(ehdr)
 	ev.add_child(empires_pager)
 	empires_box = empires_pager.content_box as VBoxContainer
 
 	# RIGHT COLUMN: Internal Politics & Admiralty Petitions to Government
 	var right_p := PanelContainer.new()
+	right_p.clip_contents = true
 	right_p.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	right_p.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	right_p.add_theme_stylebox_override("panel", _card_style(Color(0.45, 0.78, 0.62, 0.80)))
+	right_p.add_theme_stylebox_override("panel", _card_style(Color(0.45, 0.78, 0.62, 0.80), false, 5.0))
 	cols.add_child(right_p)
 	var rv := VBoxContainer.new()
-	rv.add_theme_constant_override("separation", 8)
+	rv.clip_contents = true
+	rv.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	rv.add_theme_constant_override("separation", 5)
 	right_p.add_child(rv)
 
 	gov_header_lbl = Label.new()
 	gov_header_lbl.text = "INTERNAL POLITICS & GOVERNMENT PETITIONS"
+	gov_header_lbl.add_theme_font_size_override("font_size", 12)
 	gov_header_lbl.add_theme_color_override("font_color", Color(0.52, 1.0, 0.74))
+	CicThemeType.apply_bold(gov_header_lbl)
 	rv.add_child(gov_header_lbl)
 
 	gov_pills_row = HBoxContainer.new()
 	gov_pills_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	gov_pills_row.add_theme_constant_override("separation", 6)
+	gov_pills_row.add_theme_constant_override("separation", 5)
 	rv.add_child(gov_pills_row)
 
 	rescind_acad_btn = Button.new()
@@ -253,6 +274,7 @@ func _build_ui() -> void:
 	gov_pills_row.add_child(rescind_acad_btn)
 
 	cabinet_bar = CicWidgetsType.CabinetBar.new()
+	cabinet_bar.custom_minimum_size = Vector2(200.0, 14.0)
 	rv.add_child(cabinet_bar)
 
 	var pol_toggle_hb := HBoxContainer.new()
@@ -260,6 +282,8 @@ func _build_ui() -> void:
 	rv.add_child(pol_toggle_hb)
 	blocs_view_btn = Button.new()
 	blocs_view_btn.text = "Coalition Blocs (2×2)"
+	blocs_view_btn.custom_minimum_size = Vector2(0.0, 26.0)
+	blocs_view_btn.add_theme_font_size_override("font_size", 12)
 	blocs_view_btn.tooltip_text = "Inspect the 4 Domestic Coalition Blocs, internal faction leans, doctrines & Policy Directives."
 	blocs_view_btn.pressed.connect(func() -> void:
 		_politics_view = "blocs"
@@ -268,6 +292,8 @@ func _build_ui() -> void:
 	pol_toggle_hb.add_child(blocs_view_btn)
 	mandates_view_btn = Button.new()
 	mandates_view_btn.text = "Mandates & Petitions"
+	mandates_view_btn.custom_minimum_size = Vector2(0.0, 26.0)
+	mandates_view_btn.add_theme_font_size_override("font_size", 12)
 	mandates_view_btn.tooltip_text = "Review active WAC Political Inquiries, Admiralty Mandates & Admiralty Petitions to Government."
 	mandates_view_btn.pressed.connect(func() -> void:
 		_politics_view = "mandates"
@@ -276,9 +302,10 @@ func _build_ui() -> void:
 	pol_toggle_hb.add_child(mandates_view_btn)
 
 	blocs_container = VBoxContainer.new()
+	blocs_container.clip_contents = true
 	blocs_container.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	blocs_container.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	blocs_container.add_theme_constant_override("separation", 6)
+	blocs_container.add_theme_constant_override("separation", 4)
 	rv.add_child(blocs_container)
 	blocs_hdr_lbl = Label.new()
 	blocs_hdr_lbl.add_theme_font_size_override("font_size", 11)
@@ -287,7 +314,7 @@ func _build_ui() -> void:
 	blocs_grid = GridContainer.new()
 	blocs_grid.columns = 2
 	blocs_grid.add_theme_constant_override("h_separation", 6)
-	blocs_grid.add_theme_constant_override("v_separation", 6)
+	blocs_grid.add_theme_constant_override("v_separation", 5)
 	blocs_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	blocs_grid.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	blocs_container.add_child(blocs_grid)
@@ -487,10 +514,10 @@ func refresh(st: StrategicStateType) -> void:
 			var is_border := (p_kind == "border_demand")
 			var pc := PanelContainer.new()
 			var p_bcol: Color = Color(1.0, 0.78, 0.28, 0.92) if is_motion else Color(1.0, 0.68, 0.30, 0.90)
-			pc.add_theme_stylebox_override("panel", _card_style(p_bcol))
+			pc.add_theme_stylebox_override("panel", _card_style(p_bcol, false, 4.0))
 			inbox_box.add_child(pc)
 			var vb := VBoxContainer.new()
-			vb.add_theme_constant_override("separation", 4)
+			vb.add_theme_constant_override("separation", 3)
 			pc.add_child(vb)
 			var tl := Label.new()
 			tl.text = str(prop["title"])
@@ -507,6 +534,8 @@ func refresh(st: StrategicStateType) -> void:
 			var cap_pid := str(prop["id"])
 			var acc_b := Button.new()
 			acc_b.text = "Pay Indemnity" if is_ofs else ("Endorse Motion" if is_motion else ("Concede" if is_border else "Accept"))
+			acc_b.custom_minimum_size = Vector2(0.0, 26.0)
+			acc_b.add_theme_font_size_override("font_size", 11)
 			acc_b.modulate = Color(1.0, 0.74, 0.34) if is_motion else Color(0.45, 1.0, 0.72)
 			acc_b.pressed.connect(func() -> void:
 				var res := DiplomacyType.respond_to_proposal(state, cap_pid, true)
@@ -515,6 +544,8 @@ func refresh(st: StrategicStateType) -> void:
 			bhb.add_child(acc_b)
 			var rej_b := Button.new()
 			rej_b.text = "Defy OFS" if is_ofs else ("Counsel Restraint" if is_motion else ("Defy" if is_border else "Reject"))
+			rej_b.custom_minimum_size = Vector2(0.0, 26.0)
+			rej_b.add_theme_font_size_override("font_size", 11)
 			rej_b.modulate = Color(0.45, 0.94, 0.80) if is_motion else Color(1.0, 0.52, 0.45)
 			rej_b.pressed.connect(func() -> void:
 				var res := DiplomacyType.respond_to_proposal(state, cap_pid, false)
@@ -561,17 +592,18 @@ func refresh(st: StrategicStateType) -> void:
 					live_sys += 1
 
 		var pc := PanelContainer.new()
+		pc.clip_contents = true
 		pc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		pc.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		var emp_glow: float = 0.30 if tr_s == "war" else (0.18 if (tr_s == "trade" or tr_s == "nap") else 0.0)
-		var card_sb: StyleBoxFlat = CicWidgetsType.make_card_style(emp_border, emp_glow, 3, 12.0, 10.0)
+		var card_sb: StyleBoxFlat = CicWidgetsType.make_card_style(emp_border, emp_glow, 3, 10.0, 6.0)
 		pc.add_theme_stylebox_override("panel", card_sb)
 		empires_box.add_child(pc)
 
 		var main_row := HBoxContainer.new()
 		main_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		main_row.size_flags_vertical = Control.SIZE_EXPAND_FILL
-		main_row.add_theme_constant_override("separation", 12)
+		main_row.add_theme_constant_override("separation", 10)
 		pc.add_child(main_row)
 
 		# Left: 4:5 PortraitFrame with built-in bottom status ribbon
@@ -606,8 +638,7 @@ func refresh(st: StrategicStateType) -> void:
 			dos_stats.append({"text": "ONI Telemetry: %d Star Systems (no recent dossier scan)." % live_sys, "color": Color(0.68, 0.76, 0.86)})
 
 		var emp_pf := PortraitFrameType.new()
-		emp_pf.configure("%s/flag_01" % fid, fid, emp_short, emp_border, Vector2(128.0, 160.0), tr_s == "war", false, false, fid)
-		emp_pf.set_fill_height_aspect(true, 124.0, 178.0)
+		emp_pf.configure("%s/flag_01" % fid, fid, emp_short, emp_border, Vector2(124.0, 155.0), tr_s == "war", false, false, fid)
 		emp_pf.set_dossier({
 			"title": emp_name,
 			"subtitle": "Major Star Empire · %s" % PoliticsType.gov_body_name(fid),
@@ -636,11 +667,11 @@ func refresh(st: StrategicStateType) -> void:
 		var vb := VBoxContainer.new()
 		vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		vb.size_flags_vertical = Control.SIZE_EXPAND_FILL
-		vb.add_theme_constant_override("separation", 6)
+		vb.add_theme_constant_override("separation", 4)
 		main_row.add_child(vb)
 
 		# Zone 1: Tinted Header Strip
-		var hdr_strip := CicWidgetsType.make_header_strip(fcol, 10.0, 5.0)
+		var hdr_strip := CicWidgetsType.make_header_strip(fcol, 8.0, 3.0)
 		vb.add_child(hdr_strip)
 		var hdr := HBoxContainer.new()
 		hdr.add_theme_constant_override("separation", 6)
@@ -652,7 +683,7 @@ func refresh(st: StrategicStateType) -> void:
 		nl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		nl.text = "%s (%s)" % [emp_name, emp_short]
 		nl.tooltip_text = nl.text
-		nl.add_theme_font_size_override("font_size", 16)
+		nl.add_theme_font_size_override("font_size", 14)
 		nl.add_theme_color_override("font_color", fcol)
 		CicThemeType.apply_bold(nl)
 		hdr.add_child(nl)
@@ -691,10 +722,11 @@ func refresh(st: StrategicStateType) -> void:
 		# Zone 2: Relations & Recessed CIC Intel Telemetry Box
 		var mid_vb := VBoxContainer.new()
 		mid_vb.size_flags_vertical = Control.SIZE_EXPAND_FILL
-		mid_vb.add_theme_constant_override("separation", 6)
+		mid_vb.add_theme_constant_override("separation", 4)
 		vb.add_child(mid_vb)
 
 		var rel_bar := CicWidgetsType.RelationsBar.new(rel, tr_s == "war")
+		rel_bar.custom_minimum_size = Vector2(150.0, 15.0)
 		rel_bar.tooltip_text = "Relations with %s: %+d\nThresholds: NAP >= -10 · Trade Pact >= +10 · Sensor Pact >= +15 (+5 w/ NAP/Trade) · War Risk <= -25" % [emp_name, rel]
 		mid_vb.add_child(rel_bar)
 
@@ -708,15 +740,15 @@ func refresh(st: StrategicStateType) -> void:
 		intel_sb.set_corner_radius_all(3)
 		intel_sb.content_margin_left = 10.0
 		intel_sb.content_margin_right = 10.0
-		intel_sb.content_margin_top = 7.0
-		intel_sb.content_margin_bottom = 7.0
+		intel_sb.content_margin_top = 5.0
+		intel_sb.content_margin_bottom = 5.0
 		intel_box.add_theme_stylebox_override("panel", intel_sb)
 		mid_vb.add_child(intel_box)
 
 		var intel_vb: VBoxContainer = VBoxContainer.new()
 		intel_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		intel_vb.size_flags_vertical = Control.SIZE_EXPAND_FILL
-		intel_vb.add_theme_constant_override("separation", 4)
+		intel_vb.add_theme_constant_override("separation", 2)
 		intel_box.add_child(intel_vb)
 
 		var oni_l := Label.new()
@@ -835,8 +867,8 @@ func refresh(st: StrategicStateType) -> void:
 		if tr_s == "war":
 			var pbtn := Button.new()
 			pbtn.disabled = env_busy
-			pbtn.custom_minimum_size = Vector2(0.0, 32.0)
-			pbtn.add_theme_font_size_override("font_size", 12)
+			pbtn.custom_minimum_size = Vector2(0.0, 26.0)
+			pbtn.add_theme_font_size_override("font_size", 11)
 			CicThemeType.apply_bold(pbtn)
 			var p_rep := int(war_lev.get("reparations_cr", 0))
 			var p_tip := "Recommend an armistice envoy for a 6-month Peace Truce (~35 days transit & negotiations).\nCurrent Leverage: %+d (%s)%s" % [
@@ -855,8 +887,8 @@ func refresh(st: StrategicStateType) -> void:
 			if tr_s != "trade":
 				var tbtn := Button.new()
 				tbtn.disabled = env_busy
-				tbtn.custom_minimum_size = Vector2(0.0, 32.0)
-				tbtn.add_theme_font_size_override("font_size", 12)
+				tbtn.custom_minimum_size = Vector2(0.0, 26.0)
+				tbtn.add_theme_font_size_override("font_size", 11)
 				CicThemeType.apply_bold(tbtn)
 				_apply_gov_rec_style(tbtn, DiplomacyType.evaluate_government_approval(state, pf, fid, "trade"), "Trade", "Recommend a mutual Trade Pact (+12% monthly trade income; ~28 days; requires Relations >= +10).")
 				tbtn.pressed.connect(func() -> void:
@@ -867,8 +899,8 @@ func refresh(st: StrategicStateType) -> void:
 			if tr_s != "nap" and tr_s != "trade":
 				var nbtn := Button.new()
 				nbtn.disabled = env_busy
-				nbtn.custom_minimum_size = Vector2(0.0, 32.0)
-				nbtn.add_theme_font_size_override("font_size", 12)
+				nbtn.custom_minimum_size = Vector2(0.0, 26.0)
+				nbtn.add_theme_font_size_override("font_size", 11)
 				CicThemeType.apply_bold(nbtn)
 				_apply_gov_rec_style(nbtn, DiplomacyType.evaluate_government_approval(state, pf, fid, "nap"), "NAP", "Recommend a Non-Aggression Pact (+15 Relations; ~18 days; requires Relations >= -10).")
 				nbtn.pressed.connect(func() -> void:
@@ -879,8 +911,8 @@ func refresh(st: StrategicStateType) -> void:
 			if not sp_active:
 				var sbtn := Button.new()
 				sbtn.disabled = env_busy
-				sbtn.custom_minimum_size = Vector2(0.0, 32.0)
-				sbtn.add_theme_font_size_override("font_size", 12)
+				sbtn.custom_minimum_size = Vector2(0.0, 26.0)
+				sbtn.add_theme_font_size_override("font_size", 11)
 				CicThemeType.apply_bold(sbtn)
 				_apply_gov_rec_style(sbtn, DiplomacyType.evaluate_government_approval(state, pf, fid, "sensor_pact"), "Sensors", "Recommend a mutual Sensor & Traffic Sharing Pact (~14 days; requires Relations >= +15, or +5 with NAP/Trade).")
 				sbtn.pressed.connect(func() -> void:
@@ -891,8 +923,8 @@ func refresh(st: StrategicStateType) -> void:
 			if tr_s != "truce":
 				var tf_btn := Button.new()
 				tf_btn.text = "End Tariffs" if cb_tariff else "Tariffs"
-				tf_btn.custom_minimum_size = Vector2(0.0, 32.0)
-				tf_btn.add_theme_font_size_override("font_size", 12)
+				tf_btn.custom_minimum_size = Vector2(0.0, 26.0)
+				tf_btn.add_theme_font_size_override("font_size", 11)
 				tf_btn.modulate = Color(0.45, 0.96, 0.78) if cb_tariff else Color(1.0, 0.72, 0.34)
 				tf_btn.tooltip_text = ("Lift the punitive Tariff Squeeze on %s (+8 Relations, cools grievances & eases cross-border trade)." % emp_name) if cb_tariff else ("Impose a punitive Tariff Squeeze on %s (-8%% Empire Trade, -35%% cross-border lanes, Escalation -> L2, -10 Relations)." % emp_name)
 				tf_btn.pressed.connect(func() -> void:
@@ -902,8 +934,8 @@ func refresh(st: StrategicStateType) -> void:
 				act_hb.add_child(tf_btn)
 			var dbtn := Button.new()
 			dbtn.disabled = env_busy
-			dbtn.custom_minimum_size = Vector2(0.0, 32.0)
-			dbtn.add_theme_font_size_override("font_size", 12)
+			dbtn.custom_minimum_size = Vector2(0.0, 26.0)
+			dbtn.add_theme_font_size_override("font_size", 11)
 			_apply_gov_rec_style(dbtn, DiplomacyType.evaluate_government_approval(state, pf, fid, "threat"), "Threat", "Recommend a border ultimatum leveraging naval superiority to extract Credit concessions (~10 days; -22 Relations; risks war!).")
 			dbtn.pressed.connect(func() -> void:
 				var res := DiplomacyType.issue_threat_demand(state, state.player_faction, cap_fid)
@@ -920,8 +952,8 @@ func refresh(st: StrategicStateType) -> void:
 			wbtn.text = "Confirm War?" if is_confirming else "Declare War"
 			wbtn.modulate = Color(1.0, 0.24, 0.20) if is_confirming else Color(1.0, 0.45, 0.40)
 			wbtn.disabled = not w_ok
-			wbtn.custom_minimum_size = Vector2(0.0, 32.0)
-			wbtn.add_theme_font_size_override("font_size", 12)
+			wbtn.custom_minimum_size = Vector2(0.0, 26.0)
+			wbtn.add_theme_font_size_override("font_size", 11)
 			wbtn.tooltip_text = ("Click again to formally DECLARE WAR on %s!" % emp_name) if is_confirming else str(w_chk["msg"])
 			wbtn.pressed.connect(func() -> void:
 				if _confirm_war_fid != cap_fid:
@@ -939,8 +971,8 @@ func refresh(st: StrategicStateType) -> void:
 		if pow_we > 0 or pow_they > 0:
 			var pow_btn := Button.new()
 			pow_btn.text = "POW (%d/%d)" % [pow_they, pow_we]
-			pow_btn.custom_minimum_size = Vector2(0.0, 32.0)
-			pow_btn.add_theme_font_size_override("font_size", 12)
+			pow_btn.custom_minimum_size = Vector2(0.0, 26.0)
+			pow_btn.add_theme_font_size_override("font_size", 11)
 			CicThemeType.apply_bold(pow_btn)
 			pow_btn.modulate = Color(0.70, 0.94, 1.0)
 			pow_btn.tooltip_text = "Propose Cartel POW Exchange (They hold %d of ours · We hold %d of theirs). Returns rescued officers to BuPers Reserve." % [pow_they, pow_we]
@@ -1100,17 +1132,18 @@ func _refresh_politics(pf: String, emp: Dictionary) -> void:
 		var b_col := Color(1.0, 0.36, 0.32) if c_act else (Color(1.0, 0.78, 0.34) if fuse_d > 0.5 else (Color(0.45, 0.96, 0.72) if loy >= 65.0 else Color(0.45, 0.86, 1.0)))
 
 		var bcard := PanelContainer.new()
+		bcard.clip_contents = true
 		bcard.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		bcard.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		var b_glow: float = 0.30 if c_act else (0.18 if fuse_d > 0.5 else 0.0)
-		var b_sb: StyleBoxFlat = CicWidgetsType.make_card_style(Color(b_col.r, b_col.g, b_col.b, 0.84), b_glow, 3, 12.0, 10.0)
+		var b_sb: StyleBoxFlat = CicWidgetsType.make_card_style(Color(b_col.r, b_col.g, b_col.b, 0.84), b_glow, 3, 10.0, 6.0)
 		bcard.add_theme_stylebox_override("panel", b_sb)
 		blocs_grid.add_child(bcard)
 
 		var b_outer := VBoxContainer.new()
 		b_outer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b_outer.size_flags_vertical = Control.SIZE_EXPAND_FILL
-		b_outer.add_theme_constant_override("separation", 6)
+		b_outer.add_theme_constant_override("separation", 4)
 		bcard.add_child(b_outer)
 
 		var b_disp: String = str(b.get("name", bid.capitalize()))
@@ -1122,7 +1155,7 @@ func _refresh_politics(pf: String, emp: Dictionary) -> void:
 			b_leader = b_disp.substr(paren_i + 2).trim_suffix(")").strip_edges()
 
 		# Full-Width Card Header Strip (prevents mid-word truncation next to portrait)
-		var bhb_strip := CicWidgetsType.make_header_strip(b_col, 8.0, 4.0)
+		var bhb_strip := CicWidgetsType.make_header_strip(b_col, 8.0, 3.0)
 		b_outer.add_child(bhb_strip)
 		var bhb_v := VBoxContainer.new()
 		bhb_v.add_theme_constant_override("separation", 1)
@@ -1137,13 +1170,13 @@ func _refresh_politics(pf: String, emp: Dictionary) -> void:
 		bnl.text = b_title
 		bnl.tooltip_text = b_disp
 		bnl.mouse_filter = Control.MOUSE_FILTER_PASS
-		bnl.add_theme_font_size_override("font_size", 14)
+		bnl.add_theme_font_size_override("font_size", 13)
 		bnl.add_theme_color_override("font_color", b_col)
 		CicThemeType.apply_bold(bnl)
 		bhb.add_child(bnl)
 		bhb.add_child(CicWidgetsType.make_stat_pill("", "%d%%" % wt, Color(0.55, 0.84, 1.0), "Cabinet Voting Weight: %d%%" % wt, false))
 		var bstat := Label.new()
-		bstat.add_theme_font_size_override("font_size", 13)
+		bstat.add_theme_font_size_override("font_size", 12)
 		CicThemeType.apply_bold(bstat)
 		if c_act:
 			bstat.text = "%d%% · CRACK %dd" % [roundi(loy), c_days]
@@ -1175,12 +1208,11 @@ func _refresh_politics(pf: String, emp: Dictionary) -> void:
 		var b_top := HBoxContainer.new()
 		b_top.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b_top.size_flags_vertical = Control.SIZE_EXPAND_FILL
-		b_top.add_theme_constant_override("separation", 10)
+		b_top.add_theme_constant_override("separation", 8)
 		b_outer.add_child(b_top)
 
 		var bp_frame := PortraitFrameType.new()
-		bp_frame.configure(str(b.get("portrait_id", DomesticFactionsType.BLOC_PORTRAITS.get(bid, ""))), pf, b_disp, b_col, Vector2(104.0, 130.0), c_act, false, false, bid)
-		bp_frame.set_fill_height_aspect(true, 96.0, 136.0)
+		bp_frame.configure(str(b.get("portrait_id", DomesticFactionsType.BLOC_PORTRAITS.get(bid, ""))), pf, b_disp, b_col, Vector2(112.0, 140.0), c_act, false, false, bid)
 		var b_axis: Dictionary = DomesticFactionsType.BLOC_LEAN_AXES.get(bid, {})
 		var b_lsc := float(b.get("lean_score", adm_lean_sc if bid == "admiralty" else 0.0))
 		var b_doc: Dictionary = DomesticFactionsType.bloc_doctrine_info(bid, b_lsc)
@@ -1216,7 +1248,7 @@ func _refresh_politics(pf: String, emp: Dictionary) -> void:
 		var bvb := VBoxContainer.new()
 		bvb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		bvb.size_flags_vertical = Control.SIZE_EXPAND_FILL
-		bvb.add_theme_constant_override("separation", 5)
+		bvb.add_theme_constant_override("separation", 4)
 		b_top.add_child(bvb)
 
 		var bpb := ProgressBar.new()
@@ -1224,7 +1256,7 @@ func _refresh_politics(pf: String, emp: Dictionary) -> void:
 		bpb.max_value = 100.0
 		bpb.value = loy
 		bpb.show_percentage = false
-		bpb.custom_minimum_size = Vector2(0.0, 9.0)
+		bpb.custom_minimum_size = Vector2(0.0, 8.0)
 		bpb.modulate = b_col
 		bvb.add_child(bpb)
 
@@ -1240,22 +1272,24 @@ func _refresh_politics(pf: String, emp: Dictionary) -> void:
 		doc_sb.set_corner_radius_all(3)
 		doc_sb.content_margin_left = 7.0
 		doc_sb.content_margin_right = 7.0
-		doc_sb.content_margin_top = 5.0
-		doc_sb.content_margin_bottom = 5.0
+		doc_sb.content_margin_top = 4.0
+		doc_sb.content_margin_bottom = 4.0
 		doc_pc.add_theme_stylebox_override("panel", doc_sb)
 		doc_pc.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		bvb.add_child(doc_pc)
 		var doc_l := Label.new()
 		doc_l.text = "[%s · %s] %s" % [doc_tier, doc_title, doc_sum]
 		doc_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		doc_l.add_theme_font_size_override("font_size", 12)
+		doc_l.add_theme_font_size_override("font_size", 11)
 		doc_l.add_theme_color_override("font_color", d_col)
+		doc_l.tooltip_text = doc_l.text
+		doc_l.mouse_filter = Control.MOUSE_FILTER_PASS
 		doc_pc.add_child(doc_l)
 
 		var hint_l: Label = Label.new()
 		hint_l.clip_text = true
 		hint_l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-		hint_l.add_theme_font_size_override("font_size", 11)
+		hint_l.add_theme_font_size_override("font_size", 10)
 		if doc_tier == "APEX":
 			hint_l.text = "APEX DOCTRINE ACTIVE"
 			hint_l.add_theme_color_override("font_color", Color(1.0, 0.84, 0.42))
@@ -1294,7 +1328,7 @@ func _refresh_politics(pf: String, emp: Dictionary) -> void:
 			var dir_status := ("Cooldown: %dd remaining" % ceili(dir_cd)) if dir_cd > 0.5 else (("Requires %d Cr" % roundi(DomesticFactionsType.DIRECTIVE_COST_CR)) if dir_cr < DomesticFactionsType.DIRECTIVE_COST_CR else "Ready")
 			var left_btn := Button.new()
 			left_btn.flat = false
-			left_btn.custom_minimum_size = Vector2(0.0, 28.0)
+			left_btn.custom_minimum_size = Vector2(0.0, 26.0)
 			left_btn.text = ("◀ %s" % l_tag) if l_tag != "" else ("◀ %s" % l_wing)
 			left_btn.disabled = not dir_ready
 			left_btn.add_theme_font_size_override("font_size", 11)
@@ -1311,14 +1345,14 @@ func _refresh_politics(pf: String, emp: Dictionary) -> void:
 			lhb.add_child(left_btn)
 
 			var tug := _LeanTugBar.new(b_lsc)
-			tug.custom_minimum_size = Vector2(36.0, 22.0)
+			tug.custom_minimum_size = Vector2(36.0, 20.0)
 			tug.tooltip_text = "%s Internal Pressure: %s (%+.0f)\nActive Doctrine: [%s · %s] %s\nThresholds: Consensus -24..+24 | T1 ±35 | T2 ±70 | APEX ±90\nLeft (-100): %s  |  Right (+100): %s\n%s" % [
 				b_disp, wing_now, b_lsc, doc_tier, doc_title, doc_sum, l_wing, r_wing, str(b_axis.get("desc", ""))]
 			lhb.add_child(tug)
 
 			var right_btn := Button.new()
 			right_btn.flat = false
-			right_btn.custom_minimum_size = Vector2(0.0, 28.0)
+			right_btn.custom_minimum_size = Vector2(0.0, 26.0)
 			right_btn.text = ("%s ▶" % r_tag) if r_tag != "" else ("%s ▶" % r_wing)
 			right_btn.disabled = not dir_ready
 			right_btn.add_theme_font_size_override("font_size", 11)
@@ -1734,23 +1768,23 @@ func _refresh_minor_polities(pf: String) -> void:
 			border_c = Color(0.50, 0.56, 0.64, 0.65)
 
 		var pc := PanelContainer.new()
+		pc.clip_contents = true
 		pc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		pc.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		var mp_glow: float = 0.28 if quest_ready else (0.20 if is_ally else (0.26 if is_hostile else 0.0))
-		var card_sb: StyleBoxFlat = CicWidgetsType.make_card_style(border_c, mp_glow, 3 if (quest_ready or is_ally or is_hostile) else 1, 12.0, 10.0)
+		var card_sb: StyleBoxFlat = CicWidgetsType.make_card_style(border_c, mp_glow, 3 if (quest_ready or is_ally or is_hostile) else 1, 10.0, 6.0)
 		pc.add_theme_stylebox_override("panel", card_sb)
 		polities_box.add_child(pc)
 
 		var p_row := HBoxContainer.new()
 		p_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		p_row.size_flags_vertical = Control.SIZE_EXPAND_FILL
-		p_row.add_theme_constant_override("separation", 12)
+		p_row.add_theme_constant_override("separation", 10)
 		pc.add_child(p_row)
 
 		# Left flush full-height 4:5 PortraitFrame with built-in status ribbon
 		var mp_frame := PortraitFrameType.new()
-		mp_frame.configure(str(pdef.get("portrait_id", "")), "", str(pdef.get("short", sid)), border_c, Vector2(132.0, 165.0), is_hostile, is_ally, false, sid)
-		mp_frame.set_fill_height_aspect(true, 124.0, 180.0)
+		mp_frame.configure(str(pdef.get("portrait_id", "")), "", str(pdef.get("short", sid)), border_c, Vector2(116.0, 145.0), is_hostile, is_ally, false, sid)
 		var mp_stats: Array = []
 		if status_s == "conquered":
 			mp_stats.append({"text": "Subjugated by force — Patron Boons permanently lost.", "color": Color(1.0, 0.56, 0.48)})
@@ -1792,11 +1826,11 @@ func _refresh_minor_polities(pf: String) -> void:
 		var vb := VBoxContainer.new()
 		vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		vb.size_flags_vertical = Control.SIZE_EXPAND_FILL
-		vb.add_theme_constant_override("separation", 5)
+		vb.add_theme_constant_override("separation", 4)
 		p_row.add_child(vb)
 
 		# 1. Tinted Header Strip
-		var mp_hdr_strip := CicWidgetsType.make_header_strip(border_c, 8.0, 5.0)
+		var mp_hdr_strip := CicWidgetsType.make_header_strip(border_c, 8.0, 3.0)
 		vb.add_child(mp_hdr_strip)
 		var top_h := HBoxContainer.new()
 		top_h.add_theme_constant_override("separation", 6)
@@ -1807,7 +1841,7 @@ func _refresh_minor_polities(pf: String) -> void:
 		name_l.clip_text = true
 		name_l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		name_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		name_l.add_theme_font_size_override("font_size", 16)
+		name_l.add_theme_font_size_override("font_size", 14)
 		name_l.add_theme_color_override("font_color", Color(0.45, 1.0, 0.72) if is_ally else (Color(1.0, 0.45, 0.38) if is_hostile else Color(0.94, 0.98, 1.0)))
 		CicThemeType.apply_bold(name_l)
 		top_h.add_child(name_l)
@@ -2001,8 +2035,8 @@ func _refresh_minor_polities(pf: String) -> void:
 			var env_btn := Button.new()
 			env_btn.text = "Envoy %dd" % ceili(env_cd) if env_cd > 0.5 else "Envoy 80Cr (+14)"
 			env_btn.disabled = is_hostile or env_cd > 0.5
-			env_btn.custom_minimum_size = Vector2(0.0, 32.0)
-			env_btn.add_theme_font_size_override("font_size", 12)
+			env_btn.custom_minimum_size = Vector2(0.0, 26.0)
+			env_btn.add_theme_font_size_override("font_size", 11)
 			CicThemeType.apply_bold(env_btn)
 			env_btn.tooltip_text = "Send Diplomatic Envoy (80 Cr · 12d transit · +14 Inf · 60d cd)"
 			env_btn.pressed.connect(func() -> void:
@@ -2023,8 +2057,8 @@ func _refresh_minor_polities(pf: String) -> void:
 			var aid_cr_btn := Button.new()
 			aid_cr_btn.text = "Aid %dd" % ceili(aid_cd) if aid_cd > 0.5 else "Aid 150Cr (+22)"
 			aid_cr_btn.disabled = is_hostile or aid_cd > 0.5
-			aid_cr_btn.custom_minimum_size = Vector2(0.0, 32.0)
-			aid_cr_btn.add_theme_font_size_override("font_size", 12)
+			aid_cr_btn.custom_minimum_size = Vector2(0.0, 26.0)
+			aid_cr_btn.add_theme_font_size_override("font_size", 11)
 			CicThemeType.apply_bold(aid_cr_btn)
 			aid_cr_btn.tooltip_text = "Grant 150 Cr Aid (14d transit · +22 Inf · 90d cd)"
 			aid_cr_btn.pressed.connect(func() -> void:
@@ -2044,8 +2078,8 @@ func _refresh_minor_polities(pf: String) -> void:
 			var aid_sp_btn := Button.new()
 			aid_sp_btn.text = "Spr %dd" % ceili(aid_cd) if aid_cd > 0.5 else "50 Spr (+22)"
 			aid_sp_btn.disabled = is_hostile or aid_cd > 0.5
-			aid_sp_btn.custom_minimum_size = Vector2(0.0, 32.0)
-			aid_sp_btn.add_theme_font_size_override("font_size", 12)
+			aid_sp_btn.custom_minimum_size = Vector2(0.0, 26.0)
+			aid_sp_btn.add_theme_font_size_override("font_size", 11)
 			CicThemeType.apply_bold(aid_sp_btn)
 			aid_sp_btn.tooltip_text = "Send 50 Spares Aid (14d transit · +22 Inf · 90d cd)"
 			aid_sp_btn.pressed.connect(func() -> void:
@@ -2071,8 +2105,8 @@ func _refresh_minor_polities(pf: String) -> void:
 				var armed := (_confirm_subjugate_sid == sid)
 				sub_btn.text = "Confirm?" if armed else "⚔ War"
 				sub_btn.modulate = Color(1.0, 0.34, 0.30) if armed else Color(1.0, 0.60, 0.50)
-				sub_btn.custom_minimum_size = Vector2(0.0, 32.0)
-				sub_btn.add_theme_font_size_override("font_size", 12)
+				sub_btn.custom_minimum_size = Vector2(0.0, 26.0)
+				sub_btn.add_theme_font_size_override("font_size", 11)
 				sub_btn.tooltip_text = "Declare subjugation war (-8%% Gov Approval, -20 major empire relations, forfeits Patron Boon). Defeat their Home Guard Squadron and launch an Orbital Siege to seize direct control!"
 				sub_btn.pressed.connect(func() -> void:
 					if _confirm_subjugate_sid != cap_sid:

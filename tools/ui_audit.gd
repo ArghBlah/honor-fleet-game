@@ -279,6 +279,33 @@ func _run_audit() -> void:
 								if cand_p != null:
 									cand_p.set("page_idx", 0)
 									cand_p.call("sync_pages", false)
+						# Build 336: Diplomacy 3-subtab vertical clip regression check
+						if bt == "diplomacy":
+							var dip_panel: Control = (bdraw.get("panels") as Dictionary).get("diplomacy", null) as Control
+							if dip_panel != null:
+								var dip_tabs: Array[String] = ["major", "polities", "solarian"]
+								for st_tab in dip_tabs:
+									dip_panel.set("active_subtab", st_tab)
+									dip_panel.call("_update_subtab_vis")
+									dip_panel.call("refresh", st_b)
+									await _wait_frames(3)
+									var dip_rect: Rect2 = dip_panel.get_global_rect()
+									var d_clipped_btns: int = 0
+									var d_stack: Array[Node] = [dip_panel]
+									while not d_stack.is_empty():
+										var dn: Node = d_stack.pop_back()
+										if dn is CanvasItem and not (dn as CanvasItem).is_visible_in_tree():
+											continue
+										if dn is Button:
+											var dbr: Rect2 = (dn as Control).get_global_rect()
+											if dbr.end.y > dip_rect.end.y + 2.0:
+												d_clipped_btns += 1
+										for dch in dn.get_children():
+											d_stack.append(dch)
+									print("DIPLOMACY_LAYOUT_CHECK subtab=%s panel_bottom=%.1f clipped_buttons=%d" % [st_tab, dip_rect.end.y, d_clipped_btns])
+								dip_panel.set("active_subtab", "major")
+								dip_panel.call("_update_subtab_vis")
+								dip_panel.call("refresh", st_b)
 					b_idx += 1
 				if bdraw.has_method("close_drawer"):
 					bdraw.call("close_drawer", true)
