@@ -256,8 +256,19 @@
 - **Build 337 — Adaptive Orchestral Soundtrack, 4-Channel Audio Mixer & Stellaris-Style Music Manager** *(Completed — Build 337)*
   - Mastered 10 user-supplied tracks (`2 Intro`, `4 4X`, `4 Battle`; `-16.0 LUFS / -1.5 dBTP`, dead silence trimmed, gentle fades, `libmp3lame` VBR MP3) via `tools/prepare_music.py`, wired dual-deck equal-power crossfading `MusicManager` directly from `assets/music/`, added independent `Master` / `Music` / `SFX` / `Radio Chatter` volume channels, and shipped the 3-tab **Audio & Music** Settings console with transport controls and full playlist toggles.
 
+- **Build 338 — `1024px` Ordnance & Terrain Sprites, Unified Sprites vs. Vector Toggle & 4 Ship Sprite Upscales** *(Completed — Build 338)*
+  - Upgraded `assets/terrain/{asteroid_a,asteroid_b,moon_cratered}.webp` to `1024×1024`, added 4 painted `1024px` ordnance sprites (`assets/ordnance/{missile_antiship,missile_cm,missile_probe,missile_pod}.webp`) via `OrdnanceSpriteLibrary`, unified the `Tactical Graphics` (`Vector (CAD)` | `Sprites` | `Legacy`) toggle across ships, ordnance, and terrain, and upscaled the final 4 under-1024px ship sprites (`solarian/lac`, `grayson/cruiser`, `andermani/lac`, `solarian/escort`) to strict `1024px` max edge.
+
+- **Build 339 — 6 New Mastered Soundtrack Tracks (`16` Total) + Roman Numeral Suffixes & Incremental Mastering** *(Completed — Build 339)*
+  - Mastered 6 newly added soundtrack MP3s (`3 Intro`, `5 4X`, `8 Battle` total) to `-16.0 LUFS / -1.5 dBTP` without re-encoding prior tracks, upgraded `tools/prepare_music.py` with `--only-untracked` as the safe default, and normalized ` (2)`–` (5)` suffixes into Roman numerals (`II`–`V`) in `MusicManager._parse_context_and_title()`.
+
 ---
 
 ## Upcoming Long-Term Milestones *(Tracked Live in `STATUS.md`)*
 
-All planned core 4X, SITS 2.0, art pipeline, code audit, visual polish, and adaptive soundtrack milestones through **Build 337** are complete.
+1. **Asymmetric 4-Empire Identity & Doctrine Overhaul**
+   - Deepen strategic differentiation across the 4 playable empires (**Manticore**, **Haven**, **Andermani**, **Silesia**) with distinct strengths, constraints, and signature levers across Diplomacy, Economy/Trade, Intelligence/ONI, Naval Industry/Logistics, and Domestic Politics inside existing Bureaus (zero new top-level tabs, zero scrollbars).
+2. **Major Portrait Roster Expansion (`74 → 150+` Portraits)**
+   - At least double the `320×400` WEBP chiaroscuro portrait roster across all empires (`manticore`, `haven`, `andermani`, `silesia`, `solarian`, `polities`, `civilians`, `pirates`) so fleet COs, admirals, and political actors stay varied throughout long campaigns.
+3. **Automated "Watch & Learn" Guided Showcase Scenarios**
+   - Build a hands-free scripted tactical showcase mode in Quick Play that pauses at key moments to explain what is happening and advances on player readiness, covering both **Game System Lessons** (interactive demonstrations of core SITS mechanics) and **Famous Honorverse Book Battles** (narrated spectacles showing how iconic engagements unfold and how players can execute the same tactics themselves).
