@@ -265,11 +265,12 @@
 - **Build 340 — Asymmetric 4-Empire Identity & Doctrine Overhaul** *(Completed — Build 340)*
   - Added pure `RefCounted` `EmpireIdentity` (`scripts/strategic/empire_identity.gd`) giving **Manticore** (Coalition Diplomat & Tech-Trade Hub), **Haven** (Industrial Mass & Covert Escalation), **Andermani** (Precision Logistics & Realpolitik), and **Silesia** (Mercantile Wealth & Shadow Fleet, with **Hire Privateer Squadron** & **License Foreign Tech**) distinct strategic strengths, trade-offs, and signature levers across all 4X Bureaus with zero new top-level tabs and zero scrollbars.
 
+- **Build 341 — Automated "Watch & Learn" Guided Showcase Scenarios** *(Completed — Build 341)*
+  - Added pure `RefCounted` `ShowcaseDirector` (`scripts/scenarios/showcase_director.gd`) and zero-scrollbar `ShowcaseOverlay` (`scripts/ui/showcase_overlay.gd`) under Quick Battle `WATCH (6)` with 3 **System Lessons** (*Broadside Rolls & Salvo Discipline*, *Stealth & Nebula Ambush*, *Pod-Layers & LAC Wings*) and 3 **Famous Book Battle Spectacles** (*On Basilisk Station*, *Battle of Yeltsin's Star*, *Hancock Station Pod-Layer Ambush*) that pause at key tactical beats with **What's Happening** & **How to Pull It Off** commentary, pilot the friendly fleet automatically, advance on `Continue ▶` / `Space`, and support `1×`/`2×` speed and one-click **Take Command** anytime.
+
 ---
 
 ## Upcoming Long-Term Milestones *(Tracked Live in `STATUS.md`)*
 
-1. **Automated "Watch & Learn" Guided Showcase Scenarios**
-   - Build a hands-free scripted tactical showcase mode in Quick Play that pauses at key moments to explain what is happening and advances on player readiness, covering both **Game System Lessons** (interactive demonstrations of core SITS mechanics) and **Famous Honorverse Book Battles** (narrated spectacles showing how iconic engagements unfold and how players can execute the same tactics themselves).
-2. **Major Portrait Roster Expansion (`74 → 150+` Portraits)**
+1. **Major Portrait Roster Expansion (`74 → 150+` Portraits)**
    - At least double the `320×400` WEBP chiaroscuro portrait roster across all empires (`manticore`, `haven`, `andermani`, `silesia`, `solarian`, `polities`, `civilians`, `pirates`) so fleet COs, admirals, and political actors stay varied throughout long campaigns.

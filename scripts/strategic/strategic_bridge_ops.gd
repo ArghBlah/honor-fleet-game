@@ -1191,6 +1191,7 @@ func _start_scenario_battle(sc: Dictionary) -> void:
 		if spawned_sats > 0 and g.gravitic_pulse_override:
 			g._log("[color=#66ffe6]GRAVITIC PULSE NETWORK ONLINE: %d pre-deployed sensor buoys active (0.0 s FTL pulse & telemetry lag).[/color]" % spawned_sats)
 	g._begin_placement()
+	g._start_showcase_if_applicable(sc)
 
 
 # Build 101: hyper-translate a scenario reinforcement wave onto the map mid-battle!

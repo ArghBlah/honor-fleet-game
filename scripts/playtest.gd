@@ -31,6 +31,8 @@ const EscapePodsType = preload("res://scripts/combat/escape_pods.gd")       # Bu
 const ScenarioDataType = preload("res://scripts/scenarios/scenario_data.gd") # Build 100
 const ScenarioRuntimeType = preload("res://scripts/scenarios/scenario_runtime.gd") # Build 100
 const ScenarioEditorOpsType = preload("res://scripts/scenarios/scenario_editor_ops.gd") # Build 100
+const ShowcaseDirectorType = preload("res://scripts/scenarios/showcase_director.gd") # Build 341
+const ShowcaseOverlayType = preload("res://scripts/ui/showcase_overlay.gd") # Build 341
 const VectorVfxType = preload("res://scripts/ui/vector_vfx.gd")            # Build 104
 const TacticalAudioType = preload("res://scripts/audio/tactical_audio.gd") # Build 107
 const MusicManagerType = preload("res://scripts/audio/music_manager.gd")   # Build 337
@@ -139,6 +141,8 @@ var ship_card_ops: ShipCardOpsType
 var countermissile_ops: CountermissileOpsType
 var scenario_rt: ScenarioRuntimeType
 var scenario_editor: ScenarioEditorOpsType
+var showcase_director: ShowcaseDirectorType
+var showcase_overlay: ShowcaseOverlayType
 var vector_vfx: VectorVfxType
 var tactical_audio: TacticalAudioType
 var music_manager: MusicManagerType
@@ -237,7 +241,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "340"
+const BUILD_LABEL := "341"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -899,6 +903,15 @@ func _ready() -> void:
 	# Build 91: fit/maximize inside the usable desktop rect (checked immediately and after OS decorations settle).
 	call_deferred("_fit_window_to_screen")
 	get_tree().create_timer(0.2).timeout.connect(_fit_window_to_screen)
+	# Build 341: Automated Watch & Learn Guided Showcase Director + Overlay.
+	showcase_director = ShowcaseDirectorType.new()
+	showcase_overlay = ShowcaseOverlayType.new()
+	showcase_overlay.continue_pressed.connect(_on_showcase_continue)
+	showcase_overlay.take_command_pressed.connect(_on_showcase_take_command)
+	showcase_overlay.pause_toggle_pressed.connect(_on_showcase_pause_toggle)
+	showcase_overlay.speed_toggle_pressed.connect(_on_showcase_speed_toggle)
+	showcase_overlay.exit_pressed.connect(_on_showcase_exit)
+	add_child(showcase_overlay)
 	# Build 108/110/121: boot into the Main Menu Launcher.
 	strategic_ui = StrategicMapUIType.new()
 	strategic_ui.set_build_label(BUILD_LABEL)
@@ -1052,6 +1065,10 @@ func _make_background() -> void:
 
 func _new_game() -> void:
 	pause_reason = ""
+	if showcase_director != null:
+		showcase_director.reset()
+		if showcase_overlay != null:
+			showcase_overlay.sync(showcase_director.status(), sim_speed)
 	BattleStateType.reset_host(self)
 	if log_box != null:
 		log_box.clear()
@@ -4201,6 +4218,15 @@ func _box_select(mode: String = "replace") -> void:
 
 
 func _input(event: InputEvent) -> void:
+	if showcase_director != null and showcase_director.is_active() and showcase_director.paused_on_beat:
+		if event is InputEventKey:
+			var ke := event as InputEventKey
+			if ke.pressed and not ke.echo and (ke.keycode == KEY_SPACE or ke.keycode == KEY_ENTER or ke.keycode == KEY_KP_ENTER):
+				var blocked := (main_menu_ui != null and main_menu_ui.visible) or (strategic_ui != null and strategic_ui.visible)
+				if not blocked and not _typing_in_field():
+					_on_showcase_continue()
+					get_viewport().set_input_as_handled()
+					return
 	if tactical_input_ops != null:
 		tactical_input_ops._input(event)
 
@@ -6819,6 +6845,18 @@ func _finish_cycle() -> void:
 		_log("[b]Turn %d: planning.[/b] Range %d." % [turn, _range()])
 		time_slider.value = 0.0
 		_sync_launch_spin(_current_launch_capacity(), launch_spin_auto_full)
+		if showcase_director != null and showcase_director.is_active():
+			var sc_step: String = showcase_director.on_cycle_finished()
+			if sc_step == "continue":
+				showcase_director.issue_friendly_orders(self)
+				if showcase_overlay != null:
+					showcase_overlay.sync(showcase_director.status(), sim_speed)
+				_on_commit()
+				return
+			if showcase_overlay != null:
+				showcase_overlay.sync(showcase_director.status(), sim_speed)
+			_update_status()
+			return
 		if approach_active:
 			approach_cycles += 1
 			var c_reason := _approach_interrupt_reason()
@@ -6833,7 +6871,88 @@ func _finish_cycle() -> void:
 		_update_status()
 
 
+func _start_showcase_if_applicable(sc: Dictionary) -> void:
+	if showcase_director == null or showcase_overlay == null:
+		return
+	if not ScenarioDataType.is_showcase_scenario(sc):
+		showcase_director.reset()
+		showcase_overlay.sync(showcase_director.status(), sim_speed)
+		return
+	if not showcase_director.start_from_scenario(sc):
+		return
+	_on_start_battle_pressed()
+	cam_follow = true
+	showcase_overlay.sync(showcase_director.status(), sim_speed)
+	_update_status()
+	queue_redraw()
+
+
+func _on_showcase_continue() -> void:
+	if showcase_director == null or not showcase_director.is_active():
+		return
+	if state == "pause":
+		showcase_director.paused_on_beat = false
+		state = "exec"
+		if showcase_overlay != null:
+			showcase_overlay.sync(showcase_director.status(), sim_speed)
+		_update_status()
+		return
+	showcase_director.resume_from_beat()
+	showcase_director.issue_friendly_orders(self)
+	if showcase_overlay != null:
+		showcase_overlay.sync(showcase_director.status(), sim_speed)
+	_on_commit()
+
+
+func _on_showcase_pause_toggle() -> void:
+	if showcase_director == null or not showcase_director.is_active():
+		return
+	if state == "exec":
+		state = "pause"
+		showcase_director.paused_on_beat = true
+		if showcase_overlay != null:
+			showcase_overlay.sync(showcase_director.status(), sim_speed)
+		_update_status()
+	elif state == "pause":
+		showcase_director.paused_on_beat = false
+		state = "exec"
+		if showcase_overlay != null:
+			showcase_overlay.sync(showcase_director.status(), sim_speed)
+		_update_status()
+
+
+func _on_showcase_take_command() -> void:
+	if showcase_director == null or not showcase_director.is_active():
+		return
+	showcase_director.take_command()
+	if showcase_overlay != null:
+		showcase_overlay.sync(showcase_director.status(), sim_speed)
+	if state == "pause":
+		state = "exec"
+	_log("[color=#ffd878]COMMAND TRANSFERRED:[/color] You now have full tactical control of the fleet.")
+	_update_status()
+
+
+func _on_showcase_speed_toggle() -> void:
+	var next_spd: float = 2.0 if sim_speed < 1.5 else 1.0
+	_set_sim_speed(next_spd, "showcase speed")
+	if showcase_director != null and showcase_overlay != null:
+		showcase_overlay.sync(showcase_director.status(), sim_speed)
+
+
+func _on_showcase_exit() -> void:
+	if showcase_director != null:
+		showcase_director.reset()
+		if showcase_overlay != null:
+			showcase_overlay.sync(showcase_director.status(), sim_speed)
+	_open_main_menu()
+
+
 func _end_game() -> void:
+	if showcase_director != null and showcase_director.is_active():
+		showcase_director.reset()
+		if showcase_overlay != null:
+			showcase_overlay.sync(showcase_director.status(), sim_speed)
 	if not bool(battle_saved):
 		battle_saved = true
 		call_deferred("_campaign_after_battle")

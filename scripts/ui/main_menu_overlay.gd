@@ -244,6 +244,7 @@ var _skirmish_list_hdr_lbl: Label
 var _skirmish_category: String = "scenarios"
 var _skirmish_cat_scenarios_btn: Button
 var _skirmish_cat_tutorials_btn: Button
+var _skirmish_cat_showcase_btn: Button
 var _skirmish_visible_indices: Array[int] = []
 var _skirmish_custom_btn: Button
 var _skirmish_paged_list: CicPagedListType
@@ -1648,28 +1649,41 @@ func _build_skirmish_stage(parent: Control) -> void:
 
 	list_v.add_child(HSeparator.new())
 
-	# Build 330: Separate Scenarios vs Tutorials category switcher
+	# Build 330/341: Separate Scenarios vs Tutorials vs Watch & Learn category switcher
 	var cat_row := HBoxContainer.new()
-	cat_row.add_theme_constant_override("separation", 6)
+	cat_row.add_theme_constant_override("separation", 5)
 	list_v.add_child(cat_row)
 
 	_skirmish_cat_scenarios_btn = Button.new()
 	_skirmish_cat_scenarios_btn.text = "SCENARIOS"
+	_skirmish_cat_scenarios_btn.clip_text = true
 	_skirmish_cat_scenarios_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_skirmish_cat_scenarios_btn.custom_minimum_size = Vector2(0.0, 30.0)
-	_skirmish_cat_scenarios_btn.add_theme_font_size_override("font_size", 12)
+	_skirmish_cat_scenarios_btn.add_theme_font_size_override("font_size", 11)
 	CicThemeType.apply_bold(_skirmish_cat_scenarios_btn)
 	_skirmish_cat_scenarios_btn.pressed.connect(func() -> void: _set_skirmish_category("scenarios"))
 	cat_row.add_child(_skirmish_cat_scenarios_btn)
 
 	_skirmish_cat_tutorials_btn = Button.new()
 	_skirmish_cat_tutorials_btn.text = "TUTORIALS"
+	_skirmish_cat_tutorials_btn.clip_text = true
 	_skirmish_cat_tutorials_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_skirmish_cat_tutorials_btn.custom_minimum_size = Vector2(0.0, 30.0)
-	_skirmish_cat_tutorials_btn.add_theme_font_size_override("font_size", 12)
+	_skirmish_cat_tutorials_btn.add_theme_font_size_override("font_size", 11)
 	CicThemeType.apply_bold(_skirmish_cat_tutorials_btn)
 	_skirmish_cat_tutorials_btn.pressed.connect(func() -> void: _set_skirmish_category("tutorials"))
 	cat_row.add_child(_skirmish_cat_tutorials_btn)
+
+	_skirmish_cat_showcase_btn = Button.new()
+	_skirmish_cat_showcase_btn.text = "WATCH & LEARN"
+	_skirmish_cat_showcase_btn.clip_text = true
+	_skirmish_cat_showcase_btn.tooltip_text = "Automated Watch & Learn System Lessons and Famous Book Battles"
+	_skirmish_cat_showcase_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_skirmish_cat_showcase_btn.custom_minimum_size = Vector2(0.0, 30.0)
+	_skirmish_cat_showcase_btn.add_theme_font_size_override("font_size", 11)
+	CicThemeType.apply_bold(_skirmish_cat_showcase_btn)
+	_skirmish_cat_showcase_btn.pressed.connect(func() -> void: _set_skirmish_category("showcase"))
+	cat_row.add_child(_skirmish_cat_showcase_btn)
 
 	var list_hdr := HBoxContainer.new()
 	list_hdr.add_theme_constant_override("separation", 6)
@@ -1845,7 +1859,12 @@ func _build_skirmish_stage(parent: Control) -> void:
 
 
 func _set_skirmish_category(cat: String) -> void:
-	_skirmish_category = "tutorials" if cat == "tutorials" else "scenarios"
+	if cat == "tutorials":
+		_skirmish_category = "tutorials"
+	elif cat == "showcase":
+		_skirmish_category = "showcase"
+	else:
+		_skirmish_category = "scenarios"
 	_rebuild_skirmish_list()
 	if not _skirmish_visible_indices.is_empty():
 		if not _skirmish_visible_indices.has(_selected_skirmish_idx):
@@ -1862,25 +1881,41 @@ func _reload_skirmish_scenarios() -> void:
 func _rebuild_skirmish_list() -> void:
 	var scen_count: int = 0
 	var tut_count: int = 0
+	var show_count: int = 0
 	for sc_c_raw in _skirmish_scenarios:
-		if ScenarioDataType.is_tutorial_scenario(sc_c_raw as Dictionary):
+		var sc_c: Dictionary = sc_c_raw as Dictionary
+		if ScenarioDataType.is_showcase_scenario(sc_c):
+			show_count += 1
+		elif ScenarioDataType.is_tutorial_scenario(sc_c):
 			tut_count += 1
 		else:
 			scen_count += 1
+	var is_scen_cat: bool = (_skirmish_category == "scenarios")
 	var is_tut_cat: bool = (_skirmish_category == "tutorials")
+	var is_show_cat: bool = (_skirmish_category == "showcase")
 	var prim: Color = CicThemeType.token("accent_primary")
 	var sec: Color = CicThemeType.token("accent_secondary")
+	var show_col: Color = Color("#ffd878")
 	var muted: Color = CicThemeType.token("text_muted")
 	if _skirmish_cat_scenarios_btn != null:
 		_skirmish_cat_scenarios_btn.text = "SCENARIOS (%d)" % scen_count
-		_skirmish_cat_scenarios_btn.add_theme_stylebox_override("normal", CicThemeType.make_button_style("normal", not is_tut_cat))
-		_skirmish_cat_scenarios_btn.add_theme_color_override("font_color", prim if not is_tut_cat else muted)
+		_skirmish_cat_scenarios_btn.add_theme_stylebox_override("normal", CicThemeType.make_button_style("normal", is_scen_cat))
+		_skirmish_cat_scenarios_btn.add_theme_color_override("font_color", prim if is_scen_cat else muted)
 	if _skirmish_cat_tutorials_btn != null:
 		_skirmish_cat_tutorials_btn.text = "TUTORIALS (%d)" % tut_count
 		_skirmish_cat_tutorials_btn.add_theme_stylebox_override("normal", CicThemeType.make_button_style("normal", is_tut_cat))
 		_skirmish_cat_tutorials_btn.add_theme_color_override("font_color", sec if is_tut_cat else muted)
+	if _skirmish_cat_showcase_btn != null:
+		_skirmish_cat_showcase_btn.text = "WATCH (%d)" % show_count
+		_skirmish_cat_showcase_btn.add_theme_stylebox_override("normal", CicThemeType.make_button_style("normal", is_show_cat))
+		_skirmish_cat_showcase_btn.add_theme_color_override("font_color", show_col if is_show_cat else muted)
 	if _skirmish_list_hdr_lbl != null:
-		_skirmish_list_hdr_lbl.text = ("TUTORIALS (%d)" % tut_count) if is_tut_cat else ("SCENARIOS (%d)" % scen_count)
+		if is_show_cat:
+			_skirmish_list_hdr_lbl.text = "WATCH & LEARN SHOWCASES (%d)" % show_count
+		elif is_tut_cat:
+			_skirmish_list_hdr_lbl.text = "TUTORIALS (%d)" % tut_count
+		else:
+			_skirmish_list_hdr_lbl.text = "SCENARIOS (%d)" % scen_count
 	_skirmish_row_btns.clear()
 	_skirmish_visible_indices.clear()
 	if _skirmish_paged_list == null or _skirmish_paged_list.content_box == null:
@@ -1890,15 +1925,25 @@ func _rebuild_skirmish_list() -> void:
 	var drill_n: int = 0
 	for i in range(_skirmish_scenarios.size()):
 		var sc: Dictionary = _skirmish_scenarios[i]
+		var is_show: bool = ScenarioDataType.is_showcase_scenario(sc)
 		var is_tut: bool = ScenarioDataType.is_tutorial_scenario(sc)
-		if is_tut != is_tut_cat:
-			continue
+		if is_show_cat:
+			if not is_show:
+				continue
+		elif is_tut_cat:
+			if not is_tut:
+				continue
+		else:
+			if is_tut or is_show:
+				continue
 		shown_n += 1
 		var is_builtin: bool = bool(sc.get("builtin", true))
 		var f_arr: Array = sc.get("friendly_fleet", [])
 		var h_arr: Array = sc.get("hostile_fleet", [])
 		var prefix_tag: String = "%02d" % shown_n if is_builtin else "★"
-		if is_tut:
+		if is_show:
+			prefix_tag = "BK" if str(sc.get("showcase_kind", "")) == "book" else "LS"
+		elif is_tut:
 			if str(sc.get("id", "")).begins_with("drill_"):
 				drill_n += 1
 				prefix_tag = "D%d" % drill_n
@@ -1912,7 +1957,11 @@ func _rebuild_skirmish_list() -> void:
 		btn.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		btn.add_theme_font_size_override("font_size", 14)
 		var s_name: String = str(sc.get("name", "Scenario"))
-		btn.text = "%s · %s\n      %d vs %d ships" % [prefix_tag, s_name, f_arr.size(), h_arr.size()]
+		if is_show:
+			var beats_n: int = (sc.get("showcase_beats", []) as Array).size()
+			btn.text = "%s · %s\n      %d beats · %d vs %d ships" % [prefix_tag, s_name, beats_n, f_arr.size(), h_arr.size()]
+		else:
+			btn.text = "%s · %s\n      %d vs %d ships" % [prefix_tag, s_name, f_arr.size(), h_arr.size()]
 		btn.tooltip_text = s_name
 		var cap_i: int = i
 		btn.pressed.connect(func() -> void: _select_skirmish(cap_i))
@@ -2166,8 +2215,12 @@ func _select_skirmish(idx: int) -> void:
 	if _skirmish_portrait_tag != null:
 		_skirmish_portrait_tag.text = str(SHOWCASE_DATA.get(fid, SHOWCASE_DATA["manticore"])["short"])
 
+	var is_show_sc: bool = ScenarioDataType.is_showcase_scenario(sc)
 	var tags: PackedStringArray = PackedStringArray()
-	if ScenarioDataType.is_tutorial_scenario(sc):
+	if is_show_sc:
+		tags.append("WATCH & LEARN · BOOK BATTLE SPECTACLE" if str(sc.get("showcase_kind", "")) == "book" else "WATCH & LEARN · SYSTEM LESSON")
+		tags.append("AUTOMATED · TAKE COMMAND ANYTIME")
+	elif ScenarioDataType.is_tutorial_scenario(sc):
 		tags.append("TUTORIAL · GUIDED DRILL" if not (sc.get("guided_steps", []) as Array).is_empty() else "TUTORIAL · TACTICAL PROVING GROUND")
 	elif bool(sc.get("canon", false)):
 		tags.append("CANON BATTLE · HONORVERSE")
@@ -2200,9 +2253,9 @@ func _select_skirmish(idx: int) -> void:
 	if _skirmish_map_lbl != null:
 		_skirmish_map_lbl.text = _format_map_summary(sc)
 	if _skirmish_customize_btn != null:
-		_skirmish_customize_btn.visible = true
+		_skirmish_customize_btn.visible = not is_show_sc
 	if _deploy_skirmish_btn != null:
-		_deploy_skirmish_btn.text = "Deploy Scenario →"
+		_deploy_skirmish_btn.text = "▶ Watch Showcase" if is_show_sc else "Deploy Scenario →"
 
 
 func _on_skirmish_deploy_pressed() -> void:

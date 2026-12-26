@@ -4,6 +4,8 @@
 class_name ScenarioData
 extends RefCounted
 
+const ShowcaseDirectorType = preload("res://scripts/scenarios/showcase_director.gd")
+
 const USER_DIR := "user://scenarios"
 const TERRAIN_MAX_RADIUS := 250.0
 const TERRAIN_MIN_RADIUS := 8.0
@@ -36,6 +38,12 @@ static func is_tutorial_scenario(sc: Dictionary) -> bool:
 	if str(sc.get("category", "")).to_lower() == "tutorial":
 		return true
 	return str(sc.get("id", "")).begins_with("drill_")
+
+
+static func is_showcase_scenario(sc: Dictionary) -> bool:
+	if str(sc.get("category", "")).to_lower() == "showcase":
+		return true
+	return str(sc.get("id", "")).begins_with("showcase_")
 
 
 static func slugify(title: String) -> String:
@@ -1614,6 +1622,11 @@ static func load_all_scenarios() -> Array:
 		var bid := str(b["id"])
 		by_id[bid] = b
 		order.append(bid)
+	for s_raw in ShowcaseDirectorType.builtin_showcase_scenarios():
+		var s: Dictionary = s_raw as Dictionary
+		var sid := str(s["id"])
+		by_id[sid] = s
+		order.append(sid)
 	var dir := DirAccess.open(USER_DIR)
 	if dir != null:
 		var files := dir.get_files()
