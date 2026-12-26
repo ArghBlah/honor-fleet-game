@@ -323,7 +323,7 @@ func _rebuild_for_context(g: Control) -> void:
 func _build_ambient_traffic(seed_val: int) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed_val
-	# Subtle distant freighter / shuttle drive plumes & faint orbital beacon strobes (alpha <= 0.22)
+	# Build 330: Distinct tiny civilian spaceships (freighter, liner, shuttle) + orbital beacons
 	for _i in range(10):
 		var lane_y: float = rng.randf_range(0.14, 0.86)
 		var dir_x: float = 1.0 if rng.randf() < 0.5 else -1.0
@@ -335,6 +335,8 @@ func _build_ambient_traffic(seed_val: int) -> void:
 			"vy": rng.randf_range(-0.0008, 0.0008),
 			"phase": rng.randf_range(0.0, 100.0),
 			"warm": rng.randf() < 0.45,
+			"hull_style": rng.randi_range(0, 2),
+			"scale": rng.randf_range(0.85, 1.30),
 		})
 	for _b in range(4):
 		_ambient_traffic.append({
@@ -348,7 +350,7 @@ func _build_ambient_traffic(seed_val: int) -> void:
 
 func _draw_ambient_traffic(g: Control, g_size: Vector2, map_h: float, mid_world: Vector2, bi_mult: float) -> void:
 	var t_s: float = float(g.get("game_time")) if g != null and g.get("game_time") != null else 0.0
-	var alpha_cap: float = clampf(0.18 * bi_mult, 0.06, 0.22)
+	var alpha_cap: float = clampf(0.28 * bi_mult, 0.12, 0.36)
 	var par_x: float = clampf(-mid_world.x * 0.04, -g_size.x * 0.08, g_size.x * 0.08)
 	var par_y: float = clampf(-mid_world.y * 0.04, -map_h * 0.08, map_h * 0.08)
 	for item_v in _ambient_traffic:
@@ -356,16 +358,69 @@ func _draw_ambient_traffic(g: Control, g_size: Vector2, map_h: float, mid_world:
 		if str(item["kind"]) == "ship":
 			var sx: float = fposmod(float(item["x0"]) + float(item["vx"]) * (t_s + float(item["phase"])), 1.0) * g_size.x + par_x
 			var sy: float = fposmod(float(item["y0"]) + float(item["vy"]) * (t_s + float(item["phase"])), 1.0) * map_h + par_y
-			var col := Color(0.95, 0.78, 0.52, alpha_cap) if bool(item["warm"]) else Color(0.56, 0.84, 1.0, alpha_cap)
-			var tail_dir := Vector2(-signf(float(item["vx"])) * 8.0, 0.0)
-			g.draw_line(Vector2(sx, sy), Vector2(sx, sy) + tail_dir, Color(col.r, col.g, col.b, alpha_cap * 0.55), 1.0, true)
-			g.draw_circle(Vector2(sx, sy), 1.35, col)
+			var p := Vector2(sx, sy)
+			var vel_v := Vector2(float(item["vx"]), float(item["vy"]))
+			var fwd: Vector2 = vel_v.normalized() if vel_v.length_squared() > 0.0000001 else Vector2.RIGHT
+			var perp := Vector2(-fwd.y, fwd.x)
+			var sc: float = float(item.get("scale", 1.0))
+			var h_style: int = int(item.get("hull_style", 0))
+			var glow_col := Color(0.96, 0.78, 0.48, alpha_cap) if bool(item["warm"]) else Color(0.54, 0.86, 1.0, alpha_cap)
+			var body_col := Color(0.20, 0.27, 0.34, alpha_cap * 0.95)
+			var rim_col := Color(glow_col.r, glow_col.g, glow_col.b, alpha_cap * 0.82)
+			var hl: float = 6.2 * sc
+			var pts: PackedVector2Array
+			if h_style == 0:
+				# Bulk cargo freighter with twin side cargo pods
+				pts = PackedVector2Array([
+					p + fwd * (hl * 1.10),
+					p + fwd * (hl * 0.55) + perp * (1.8 * sc),
+					p + fwd * (hl * 0.40) + perp * (3.2 * sc),
+					p - fwd * (hl * 0.55) + perp * (3.2 * sc),
+					p - fwd * (hl * 0.85) + perp * (2.0 * sc),
+					p - fwd * (hl * 0.85) - perp * (2.0 * sc),
+					p - fwd * (hl * 0.55) - perp * (3.2 * sc),
+					p + fwd * (hl * 0.40) - perp * (3.2 * sc),
+					p + fwd * (hl * 0.55) - perp * (1.8 * sc),
+				])
+			elif h_style == 1:
+				# Sleek passenger liner with swept rear fins
+				pts = PackedVector2Array([
+					p + fwd * (hl * 1.35),
+					p + fwd * (hl * 0.45) + perp * (1.6 * sc),
+					p - fwd * (hl * 0.45) + perp * (2.0 * sc),
+					p - fwd * (hl * 0.95) + perp * (3.6 * sc),
+					p - fwd * (hl * 0.80) + perp * (1.2 * sc),
+					p - fwd * (hl * 0.80) - perp * (1.2 * sc),
+					p - fwd * (hl * 0.95) - perp * (3.6 * sc),
+					p - fwd * (hl * 0.45) - perp * (2.0 * sc),
+					p + fwd * (hl * 0.45) - perp * (1.6 * sc),
+				])
+			else:
+				# Orbital shuttle / tug with blunt bow and wide stern drive block
+				pts = PackedVector2Array([
+					p + fwd * (hl * 0.90) + perp * (1.1 * sc),
+					p + fwd * (hl * 0.15) + perp * (2.2 * sc),
+					p - fwd * (hl * 0.70) + perp * (3.0 * sc),
+					p - fwd * (hl * 0.70) - perp * (3.0 * sc),
+					p + fwd * (hl * 0.15) - perp * (2.2 * sc),
+					p + fwd * (hl * 0.90) - perp * (1.1 * sc),
+				])
+			# Soft ion engine plume trail behind stern
+			var stern_p: Vector2 = p - fwd * (hl * 0.78)
+			g.draw_line(stern_p, stern_p - fwd * (8.5 * sc), Color(glow_col.r, glow_col.g, glow_col.b, alpha_cap * 0.55), maxf(1.2, 1.8 * sc), true)
+			g.draw_colored_polygon(pts, body_col)
+			var loop_pts: PackedVector2Array = pts.duplicate()
+			loop_pts.append(pts[0])
+			g.draw_polyline(loop_pts, rim_col, 1.0, true)
+			# Tiny bow nav/cockpit glint and stern thruster core
+			g.draw_circle(p + fwd * (hl * 0.65), maxf(0.9, 1.1 * sc), Color(0.92, 0.97, 1.0, alpha_cap * 0.90))
+			g.draw_circle(stern_p, maxf(1.1, 1.3 * sc), Color(glow_col.r, glow_col.g, glow_col.b, alpha_cap * 0.95))
 		else:
 			var bx: float = float(item["x0"]) * g_size.x + par_x
 			var by: float = float(item["y0"]) * map_h + par_y
 			var pulse: float = pow(0.5 + 0.5 * sin(t_s * (TAU / float(item["period"])) + float(item["phase"])), 4.0)
 			if pulse > 0.12:
-				var ba: float = alpha_cap * pulse
+				var ba: float = alpha_cap * pulse * 0.75
 				g.draw_circle(Vector2(bx, by), 2.8, Color(0.45, 0.85, 1.0, ba * 0.45))
 				g.draw_circle(Vector2(bx, by), 1.2, Color(0.85, 0.96, 1.0, ba))
 

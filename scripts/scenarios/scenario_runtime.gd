@@ -34,10 +34,11 @@ var primary_status := "active"      # "active" | "won" | "lost"
 var scenario_end_reason := ""
 var active_transfers: Array = []
 var first_contact_happened := false
-var inspect_popup: PopupPanel
+var inspect_popup: Control
 var inspect_target_id := ""
 var inspect_ship_id := ""
 var _inspect_resolved := false
+var _inspect_prev_state := "exec"
 var action_btn_rect := Rect2()
 var action_btn_info := {}
 var back_editor_rect := Rect2()
@@ -78,6 +79,7 @@ func clear() -> void:
 	inspect_target_id = ""
 	inspect_ship_id = ""
 	_inspect_resolved = false
+	_inspect_prev_state = "exec"
 	if inspect_popup != null and is_instance_valid(inspect_popup):
 		inspect_popup.queue_free()
 	inspect_popup = null
@@ -1003,51 +1005,86 @@ func _open_inspect_decision(ship: Dictionary, trader: Dictionary) -> void:
 			finding = "Boarding party report: disguised commerce raider / Q-ship with concealed missile pods and armed mercenaries!"
 		_:
 			finding = "Boarding party report: manifest checks out — civilian agricultural freight and medical supplies (innocent neutral)."
-	if inspect_popup != null:
+	if inspect_popup != null and is_instance_valid(inspect_popup):
 		inspect_popup.queue_free()
-	inspect_popup = PopupPanel.new()
+		inspect_popup = null
+	# Build 330: Full-screen centered opaque modal so boarding inspection never overlaps top HUD
+	var overlay := Control.new()
+	overlay.name = "MerchantInspectModal"
+	overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	overlay.mouse_filter = Control.MOUSE_FILTER_STOP
+	overlay.z_index = 220
+
+	var dim := ColorRect.new()
+	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	dim.color = Color(0.01, 0.025, 0.04, 0.72)
+	dim.mouse_filter = Control.MOUSE_FILTER_STOP
+	overlay.add_child(dim)
+
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	overlay.add_child(center)
+
+	var card := PanelContainer.new()
+	card.custom_minimum_size = Vector2(560.0, 0.0)
+	var card_style := StyleBoxFlat.new()
+	card_style.bg_color = Color(0.045, 0.082, 0.122, 1.0)
+	card_style.border_color = Color(0.95, 0.76, 0.32, 0.95)
+	card_style.set_border_width_all(2)
+	card_style.set_corner_radius_all(6)
+	card_style.set_content_margin_all(20)
+	card.add_theme_stylebox_override("panel", card_style)
+	center.add_child(card)
+
 	var box := VBoxContainer.new()
-	box.custom_minimum_size = Vector2(520, 0)
-	box.add_theme_constant_override("separation", 10)
-	inspect_popup.add_child(box)
+	box.add_theme_constant_override("separation", 12)
+	card.add_child(box)
+
 	var hdr := Label.new()
 	hdr.text = "BOARDING INSPECTION: %s" % str(trader["name"])
-	hdr.add_theme_font_size_override("font_size", 17)
+	hdr.add_theme_font_size_override("font_size", 18)
 	hdr.add_theme_color_override("font_color", Color(1.0, 0.85, 0.4))
 	box.add_child(hdr)
+
+	box.add_child(HSeparator.new())
+
 	var body := Label.new()
 	body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	body.text = "%s's Marines have boarded %s.
-
-%s
-
-Captain's decision:" % [str(ship["name"]), str(trader["name"]), finding]
+	body.add_theme_font_size_override("font_size", 14)
+	body.add_theme_color_override("font_color", Color(0.94, 0.97, 1.0, 1.0))
+	body.text = "%s's Marines have boarded %s.\n\n%s\n\nCaptain's decision:" % [str(ship["name"]), str(trader["name"]), finding]
 	box.add_child(body)
+
 	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 8)
+	row.alignment = BoxContainer.ALIGNMENT_END
+	row.add_theme_constant_override("separation", 10)
 	var b_let := Button.new()
 	b_let.text = "Release & Let Go"
+	b_let.custom_minimum_size = Vector2(0.0, 38.0)
 	b_let.pressed.connect(_resolve_inspect_decision.bind("release"))
 	row.add_child(b_let)
 	var b_det := Button.new()
 	b_det.text = "Detain / Seize Prize"
+	b_det.custom_minimum_size = Vector2(0.0, 38.0)
 	b_det.pressed.connect(_resolve_inspect_decision.bind("detain"))
 	row.add_child(b_det)
 	var b_des := Button.new()
 	b_des.text = "Destroy Vessel"
+	b_des.custom_minimum_size = Vector2(0.0, 38.0)
 	b_des.add_theme_color_override("font_color", Color(1.0, 0.48, 0.42))
 	b_des.pressed.connect(_resolve_inspect_decision.bind("destroy"))
 	row.add_child(b_des)
 	box.add_child(row)
-	inspect_popup.popup_hide.connect(func() -> void:
-		if not _inspect_resolved:
-			_resolve_inspect_decision("release")
-	)
-	g.add_child(inspect_popup)
-	if g.state == "exec":
-		g.state = "pause"
-		g.pause_reason = "merchant inspection"
-	inspect_popup.popup_centered()
+
+	inspect_popup = overlay
+	if g != null:
+		g.add_child(inspect_popup)
+		if str(g.state) != "pause":
+			_inspect_prev_state = str(g.state)
+			g.state = "pause"
+			g.pause_reason = "merchant inspection"
+			g._update_status()
 
 
 func _resolve_inspect_decision(choice: String) -> void:
@@ -1055,11 +1092,12 @@ func _resolve_inspect_decision(choice: String) -> void:
 		return
 	_inspect_resolved = true
 	if inspect_popup != null and is_instance_valid(inspect_popup):
-		inspect_popup.hide()
+		inspect_popup.queue_free()
+	inspect_popup = null
 	var trader := _trader_by_id(inspect_target_id)
 	if trader.is_empty():
-		if g.state == "pause" and str(g.pause_reason) == "merchant inspection":
-			g.state = "exec"
+		if g != null and str(g.state) == "pause" and str(g.pause_reason) == "merchant inspection":
+			g.state = _inspect_prev_state if _inspect_prev_state != "" else "exec"
 			g._update_status()
 		return
 	var truth := str(trader.get("truth", "innocent"))
@@ -1095,8 +1133,8 @@ func _resolve_inspect_decision(choice: String) -> void:
 		g.campaign.save()
 	g._record_event("scenario_inspect", {"trader_id": str(trader["id"]), "truth": truth, "decision": choice})
 	_evaluate_objectives(false)
-	if g.state == "pause":
-		g.state = "exec"
+	if g != null and str(g.state) == "pause" and str(g.pause_reason) == "merchant inspection":
+		g.state = _inspect_prev_state if _inspect_prev_state != "" else "exec"
 	g._update_status()
 	g.queue_redraw()
 

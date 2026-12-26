@@ -240,6 +240,10 @@ var _skirmish_h_lbl: Label
 var _skirmish_scenarios: Array = []
 var _skirmish_list_card: MilspecPanelType
 var _skirmish_list_hdr_lbl: Label
+var _skirmish_category: String = "scenarios"
+var _skirmish_cat_scenarios_btn: Button
+var _skirmish_cat_tutorials_btn: Button
+var _skirmish_visible_indices: Array[int] = []
 var _skirmish_custom_btn: Button
 var _skirmish_paged_list: CicPagedListType
 var _skirmish_row_btns: Array = []
@@ -1643,6 +1647,29 @@ func _build_skirmish_stage(parent: Control) -> void:
 
 	list_v.add_child(HSeparator.new())
 
+	# Build 330: Separate Scenarios vs Tutorials category switcher
+	var cat_row := HBoxContainer.new()
+	cat_row.add_theme_constant_override("separation", 6)
+	list_v.add_child(cat_row)
+
+	_skirmish_cat_scenarios_btn = Button.new()
+	_skirmish_cat_scenarios_btn.text = "SCENARIOS"
+	_skirmish_cat_scenarios_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_skirmish_cat_scenarios_btn.custom_minimum_size = Vector2(0.0, 30.0)
+	_skirmish_cat_scenarios_btn.add_theme_font_size_override("font_size", 12)
+	CicThemeType.apply_bold(_skirmish_cat_scenarios_btn)
+	_skirmish_cat_scenarios_btn.pressed.connect(func() -> void: _set_skirmish_category("scenarios"))
+	cat_row.add_child(_skirmish_cat_scenarios_btn)
+
+	_skirmish_cat_tutorials_btn = Button.new()
+	_skirmish_cat_tutorials_btn.text = "TUTORIALS"
+	_skirmish_cat_tutorials_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_skirmish_cat_tutorials_btn.custom_minimum_size = Vector2(0.0, 30.0)
+	_skirmish_cat_tutorials_btn.add_theme_font_size_override("font_size", 12)
+	CicThemeType.apply_bold(_skirmish_cat_tutorials_btn)
+	_skirmish_cat_tutorials_btn.pressed.connect(func() -> void: _set_skirmish_category("tutorials"))
+	cat_row.add_child(_skirmish_cat_tutorials_btn)
+
 	var list_hdr := HBoxContainer.new()
 	list_hdr.add_theme_constant_override("separation", 6)
 	list_v.add_child(list_hdr)
@@ -1816,20 +1843,66 @@ func _build_skirmish_stage(parent: Control) -> void:
 	_reload_skirmish_scenarios()
 
 
+func _set_skirmish_category(cat: String) -> void:
+	_skirmish_category = "tutorials" if cat == "tutorials" else "scenarios"
+	_rebuild_skirmish_list()
+	if not _skirmish_visible_indices.is_empty():
+		if not _skirmish_visible_indices.has(_selected_skirmish_idx):
+			_select_skirmish(_skirmish_visible_indices[0])
+		else:
+			_select_skirmish(_selected_skirmish_idx)
+
+
 func _reload_skirmish_scenarios() -> void:
 	_skirmish_scenarios = ScenarioDataType.load_all_scenarios()
+	_rebuild_skirmish_list()
+
+
+func _rebuild_skirmish_list() -> void:
+	var scen_count: int = 0
+	var tut_count: int = 0
+	for sc_c_raw in _skirmish_scenarios:
+		if ScenarioDataType.is_tutorial_scenario(sc_c_raw as Dictionary):
+			tut_count += 1
+		else:
+			scen_count += 1
+	var is_tut_cat: bool = (_skirmish_category == "tutorials")
+	var prim: Color = CicThemeType.token("accent_primary")
+	var sec: Color = CicThemeType.token("accent_secondary")
+	var muted: Color = CicThemeType.token("text_muted")
+	if _skirmish_cat_scenarios_btn != null:
+		_skirmish_cat_scenarios_btn.text = "SCENARIOS (%d)" % scen_count
+		_skirmish_cat_scenarios_btn.add_theme_stylebox_override("normal", CicThemeType.make_button_style("normal", not is_tut_cat))
+		_skirmish_cat_scenarios_btn.add_theme_color_override("font_color", prim if not is_tut_cat else muted)
+	if _skirmish_cat_tutorials_btn != null:
+		_skirmish_cat_tutorials_btn.text = "TUTORIALS (%d)" % tut_count
+		_skirmish_cat_tutorials_btn.add_theme_stylebox_override("normal", CicThemeType.make_button_style("normal", is_tut_cat))
+		_skirmish_cat_tutorials_btn.add_theme_color_override("font_color", sec if is_tut_cat else muted)
 	if _skirmish_list_hdr_lbl != null:
-		_skirmish_list_hdr_lbl.text = "SCENARIOS (%d)" % _skirmish_scenarios.size()
+		_skirmish_list_hdr_lbl.text = ("TUTORIALS (%d)" % tut_count) if is_tut_cat else ("SCENARIOS (%d)" % scen_count)
 	_skirmish_row_btns.clear()
+	_skirmish_visible_indices.clear()
 	if _skirmish_paged_list == null or _skirmish_paged_list.content_box == null:
 		return
 	CicWidgetsType.clear_children(_skirmish_paged_list.content_box)
+	var shown_n: int = 0
+	var drill_n: int = 0
 	for i in range(_skirmish_scenarios.size()):
 		var sc: Dictionary = _skirmish_scenarios[i]
+		var is_tut: bool = ScenarioDataType.is_tutorial_scenario(sc)
+		if is_tut != is_tut_cat:
+			continue
+		shown_n += 1
 		var is_builtin: bool = bool(sc.get("builtin", true))
 		var f_arr: Array = sc.get("friendly_fleet", [])
 		var h_arr: Array = sc.get("hostile_fleet", [])
-		var prefix_tag := "%02d" % (i + 1) if is_builtin else "★"
+		var prefix_tag: String = "%02d" % shown_n if is_builtin else "★"
+		if is_tut:
+			if str(sc.get("id", "")).begins_with("drill_"):
+				drill_n += 1
+				prefix_tag = "D%d" % drill_n
+			else:
+				prefix_tag = "TR"
 		var btn := Button.new()
 		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		btn.clip_text = true
@@ -1844,6 +1917,7 @@ func _reload_skirmish_scenarios() -> void:
 		btn.pressed.connect(func() -> void: _select_skirmish(cap_i))
 		_skirmish_paged_list.content_box.add_child(btn)
 		_skirmish_row_btns.append(btn)
+		_skirmish_visible_indices.append(i)
 	_sync_skirmish_page_density()
 	_skirmish_paged_list.sync_pages(true)
 
@@ -2047,7 +2121,8 @@ func _select_skirmish(idx: int) -> void:
 
 	for i in range(_skirmish_row_btns.size()):
 		var rb: Button = _skirmish_row_btns[i]
-		var is_sel := (i == _selected_skirmish_idx)
+		var real_idx: int = _skirmish_visible_indices[i] if i < _skirmish_visible_indices.size() else i
+		var is_sel := (real_idx == _selected_skirmish_idx)
 		rb.add_theme_stylebox_override("normal", CicThemeType.make_button_style("normal", is_sel))
 		rb.add_theme_color_override("font_color", prim if is_sel else muted)
 
@@ -2091,7 +2166,9 @@ func _select_skirmish(idx: int) -> void:
 		_skirmish_portrait_tag.text = str(SHOWCASE_DATA.get(fid, SHOWCASE_DATA["manticore"])["short"])
 
 	var tags: PackedStringArray = PackedStringArray()
-	if bool(sc.get("canon", false)):
+	if ScenarioDataType.is_tutorial_scenario(sc):
+		tags.append("TUTORIAL · GUIDED DRILL" if not (sc.get("guided_steps", []) as Array).is_empty() else "TUTORIAL · TACTICAL PROVING GROUND")
+	elif bool(sc.get("canon", false)):
 		tags.append("CANON BATTLE · HONORVERSE")
 	else:
 		tags.append("SET-PIECE SCENARIO" if bool(sc.get("builtin", true)) else "CUSTOM SCENARIO")
@@ -2480,6 +2557,13 @@ func refresh_cic_theme() -> void:
 		(scard as MilspecPanelType).refresh_cic_theme()
 
 	_select_faction(selected_faction)
+	var is_tut_cat_th: bool = (_skirmish_category == "tutorials")
+	if _skirmish_cat_scenarios_btn != null:
+		_skirmish_cat_scenarios_btn.add_theme_stylebox_override("normal", CicThemeType.make_button_style("normal", not is_tut_cat_th))
+		_skirmish_cat_scenarios_btn.add_theme_color_override("font_color", prim if not is_tut_cat_th else CicThemeType.token("text_muted"))
+	if _skirmish_cat_tutorials_btn != null:
+		_skirmish_cat_tutorials_btn.add_theme_stylebox_override("normal", CicThemeType.make_button_style("normal", is_tut_cat_th))
+		_skirmish_cat_tutorials_btn.add_theme_color_override("font_color", sec if is_tut_cat_th else CicThemeType.token("text_muted"))
 	if skirmish_card != null and skirmish_card.visible:
 		_select_skirmish(_selected_skirmish_idx)
 	queue_redraw()

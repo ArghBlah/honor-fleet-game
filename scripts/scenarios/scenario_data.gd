@@ -32,6 +32,12 @@ static func objective_label(kind: String) -> String:
 	return kind
 
 
+static func is_tutorial_scenario(sc: Dictionary) -> bool:
+	if str(sc.get("category", "")).to_lower() == "tutorial":
+		return true
+	return str(sc.get("id", "")).begins_with("drill_")
+
+
 static func slugify(title: String) -> String:
 	var s := title.strip_edges().to_lower()
 	var out := ""
@@ -565,6 +571,7 @@ static func builtin_scenarios() -> Array:
 		},
 		{
 			"id": "gravitic_pulse_net",
+			"category": "tutorial",
 			"name": "Gravitic Pulse Sensor Net (FTL Recon Showcase)",
 			"description": "Build 205 Gravitic Pulse Showcase: 5 pre-deployed friendly [GP] satellites span the battlespace with zero light-speed lag for instant pulse orders and real-time sensor returns. Your RMN picket (Star Knight BC, Crusader CA, Apollo CL, and Pathfinder SC Manned Scout) faces a Havenite raiding group closing across a dust cloud — pulse your [GP] net, deploy extra GP Sats, and intercept them.",
 			"builtin": true,
@@ -600,6 +607,7 @@ static func builtin_scenarios() -> Array:
 		},
 			{
 			"id": "high_speed_pass_range",
+			"category": "tutorial",
 			"name": "High-Speed Pass Proving Ground (Long-Range GP Net)",
 			"description": "Build 227 High-Speed Pass Showcase: Two fast battlecruiser and cruiser squadrons start 640 hexes apart across open space blanketed by 17 friendly Gravitic Pulse [GP] sensor satellites (0.0 s FTL lag) so you can track the enemy from Turn 1. Build high closing velocity, use ▶ To Contact or full burn to close the gap, and test Honorverse fast-pass missile exchanges and high-closure CM/PD degradation.",
 			"builtin": true,
@@ -762,6 +770,7 @@ static func builtin_scenarios() -> Array:
 		},
 		{
 			"id": "veteran_vs_raw_benchmark",
+			"category": "tutorial",
 			"name": "Crew Experience Benchmark: Veteran vs. Raw",
 			"description": "Mirrored 5-ship squadrons (1 Star Knight CA, 2 Courageous CLs, 2 Falcon DDs) in open space. Your squadron is crewed by Veteran/Elite officers and ratings; the opposing squadron is entirely Raw/Poor — built to directly benchmark MQL, ECM, PD, DC, and crew stamina effectiveness.",
 			"builtin": true,
@@ -1334,6 +1343,7 @@ static func builtin_scenarios() -> Array:
 		},
 		{
 			"id": "drill_fresh_broadside",
+			"category": "tutorial",
 			"name": "Drill: Roll Ship & Fresh Broadside",
 			"description": "Quick Play Tactical Drill 1 — HMS Prince Consort (CA) enters a 46-hex cruiser duel against PNS Conqueror (CL) with her port sidewall already battered (4/5 boxes lost). Roll Wedge: Port to shield the damaged port side, execute Swap Broadside (180° Fresh Sidewall) to swing your fresh starboard wall toward the enemy, then level your wedge and fire a starboard missile salvo to win the duel.",
 			"builtin": true,
@@ -1391,6 +1401,7 @@ static func builtin_scenarios() -> Array:
 		},
 		{
 			"id": "drill_qship_ambush",
+			"category": "tutorial",
 			"name": "Drill: Wayfarer Q-Ship & Hidden LACs",
 			"description": "Quick Play Tactical Drill 2 — HMAMC Wayfarer cruises disguised as lone merchantman MV Wayfarer with 2 concealed LAC squadrons sealed behind false hull panels while a 3-ship pirate pack closes from 36 hexes to board. Bait the lead raider inside 22 hexes (stay >8 hexes!), Unmask Q-Ship for Surprise Alpha (-2 MQL, +25% dmg, Crew Shock), scramble your hidden LACs, and crush the raiders.",
 			"builtin": true,
