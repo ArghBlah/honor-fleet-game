@@ -838,6 +838,16 @@ static func projected_monthly_output(state, faction_id: String) -> Dictionary:
 	var pol: Dictionary = emp.get("politics", {})
 	if int(pol.get("trade_subsidy_months", 0)) > 0:
 		trade_bonus_mult += 0.20
+	var tariff_cnt: int = 0
+	if typeof(state.tariff_squeezes) == TYPE_DICTIONARY:
+		for other_t in state.PLAYABLE_FACTIONS:
+			var ot_str := str(other_t)
+			if ot_str != faction_id:
+				var tk: String = str(state.diplo_key(faction_id, ot_str))
+				if bool((state.tariff_squeezes as Dictionary).get(tk, false)):
+					tariff_cnt += 1
+	if tariff_cnt > 0:
+		trade_bonus_mult = maxf(0.65, trade_bonus_mult - 0.08 * float(tariff_cnt))
 	trade_bonus_mult *= SolarianCrisisType.trade_tariff_mult(state, faction_id)
 	total_cr *= trade_bonus_mult
 	return {
@@ -846,6 +856,7 @@ static func projected_monthly_output(state, faction_id: String) -> Dictionary:
 		"missile_breakdown": total_bd,
 		"spares": total_spr,
 		"trade_bonus_mult": trade_bonus_mult,
+		"tariff_squeezes": tariff_cnt,
 		"by_system": rows,
 	}
 

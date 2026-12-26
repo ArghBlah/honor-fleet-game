@@ -920,6 +920,78 @@ static func respond_to_mandate(state, faction_id: String, mandate_id: String, ch
 	return {"ok": false, "msg": "Unknown response."}
 
 
+# Build 334: Pure leaf-module helper evaluating domestic bloc war pressure against a specific rival.
+# Reads state.grievances / state.escalation_levels / state.tariff_squeezes directly (zero circular preloads).
+static func compute_bloc_war_pressure(state, faction_id: String, rival_id: String) -> Dictionary:
+	var fallback := {
+		"pressure": 0.0,
+		"label": "Calm",
+		"driving_blocs": [],
+		"summary": "Calm (0%)",
+	}
+	if state == null or faction_id == "" or rival_id == "" or faction_id == rival_id:
+		return fallback
+	if not state.empires.has(faction_id):
+		return fallback
+	var emp: Dictionary = state.empires[faction_id]
+	var df: Dictionary = ensure_empire_factions(state, faction_id)
+	var blocs: Dictionary = df.get("blocs", {})
+	var p_d: Dictionary = blocs.get("public", {})
+	var m_d: Dictionary = blocs.get("merchants", {})
+	var a_d: Dictionary = blocs.get("admiralty", {})
+
+	var p_lean: float = float(p_d.get("lean_score", 0.0))
+	var m_lean: float = float(m_d.get("lean_score", 0.0))
+	var a_loy: float = float(a_d.get("loyalty", float(emp.get("approval", 60.0))))
+
+	var dk: String = str(state.diplo_key(faction_id, rival_id))
+	var g_score: float = 0.0
+	if typeof(state.grievances) == TYPE_DICTIONARY:
+		var raw_g = (state.grievances as Dictionary).get(dk, {})
+		if typeof(raw_g) == TYPE_DICTIONARY:
+			g_score = clampf(float((raw_g as Dictionary).get("score", 0.0)), 0.0, 100.0)
+	var stage: int = 0
+	if typeof(state.escalation_levels) == TYPE_DICTIONARY:
+		stage = clampi(int((state.escalation_levels as Dictionary).get(dk, 0)), 0, 4)
+	var tariff_active: bool = false
+	if typeof(state.tariff_squeezes) == TYPE_DICTIONARY:
+		tariff_active = bool((state.tariff_squeezes as Dictionary).get(dk, false))
+
+	var driving: Array[String] = []
+	var p_hawk: float = maxf(0.0, p_lean) * 0.42
+	if p_hawk >= 10.0:
+		driving.append("Public Hawks")
+	var m_prot: float = maxf(0.0, -m_lean) * 0.28 + (10.0 if tariff_active else 0.0)
+	if m_prot >= 10.0:
+		driving.append("Protectionist Cartels")
+	var a_push: float = 0.0
+	if g_score >= 15.0:
+		a_push = clampf((a_loy - 45.0) * 0.30, 0.0, 16.0) + (8.0 if stage >= 2 else 0.0)
+	if a_push >= 10.0:
+		driving.append("Admiralty")
+	var n_push: float = (16.0 if (faction_id == "haven" and int(emp.get("debt_months", 0)) >= 1) else 0.0) + (12.0 if g_score >= 30.0 else 0.0)
+	if n_push >= 10.0:
+		driving.append("Legislaturalists" if faction_id == "haven" else "Great Houses")
+
+	var context_mult: float = clampf(0.20 + g_score / 55.0 + float(stage) * 0.22, 0.20, 1.25)
+	var pressure: float = clampf((p_hawk + m_prot + a_push + n_push) * context_mult, 0.0, 100.0)
+	var lbl: String = "Calm"
+	if pressure >= 70.0:
+		lbl = "War Fever"
+	elif pressure >= 45.0:
+		lbl = "Hawkish Pressure"
+	elif pressure >= 25.0:
+		lbl = "Restive"
+	var dr_txt: String = ", ".join(PackedStringArray(driving)) if not driving.is_empty() else "No dominant bloc"
+	var summary: String = "%s (%d%% — %s)" % [lbl, roundi(pressure), dr_txt]
+	return {
+		"pressure": pressure,
+		"label": lbl,
+		"driving_blocs": driving,
+		"summary": summary,
+	}
+
+
 static func monthly_tick(state) -> void:
 	if state == null:
 		return
@@ -974,8 +1046,36 @@ static func monthly_tick(state) -> void:
 			if of_s != f_str and of_s != "pirates" and state.is_hostile(f_str, of_s):
 				at_war = true
 				break
-		nudge_bloc_lean(state, f_str, "merchants", -3.0 if (blockaded_cnt > 0 or at_war) else 1.8)
-		nudge_bloc_lean(state, f_str, "public", 4.0 if at_war else (-2.5 if float(emp.get("debt_cr", 0.0)) > 0.1 else -1.2))
+		# Build 334: Check highest peaceful bilateral grievance & escalation stage without circular preloads
+		var max_g: float = 0.0
+		var max_stg: int = 0
+		if state != null and typeof(state.grievances) == TYPE_DICTIONARY and typeof(state.escalation_levels) == TYPE_DICTIONARY:
+			for rival_v in state.PLAYABLE_FACTIONS:
+				var r_str := str(rival_v)
+				if r_str == f_str:
+					continue
+				var dk: String = str(state.diplo_key(f_str, r_str))
+				if str(state.treaties.get(dk, "peace")) == "war":
+					continue
+				var g_rec_v = (state.grievances as Dictionary).get(dk, {})
+				if typeof(g_rec_v) == TYPE_DICTIONARY:
+					max_g = maxf(max_g, float((g_rec_v as Dictionary).get("score", 0.0)))
+				max_stg = maxi(max_stg, int((state.escalation_levels as Dictionary).get(dk, 0)))
+		var haven_dole_stress: bool = (f_str == "haven" and (float(emp.get("debt_cr", 0.0)) > 0.1 or float(emp.get("treasury", 0.0)) < 600.0))
+		if at_war:
+			nudge_bloc_lean(state, f_str, "merchants", -3.0)
+			nudge_bloc_lean(state, f_str, "public", 4.0)
+		elif max_g >= 18.0 or max_stg >= 1 or haven_dole_stress:
+			var hawk_push: float = clampf(2.2 + max_g * 0.04 + float(max_stg) * 0.6, 2.2, 4.5)
+			var prot_push: float = clampf(1.8 + float(max_stg) * 0.45, 1.8, 3.2)
+			nudge_bloc_lean(state, f_str, "public", hawk_push)
+			nudge_bloc_lean(state, f_str, "merchants", -prot_push)
+		elif max_g < 12.0 and max_stg == 0:
+			nudge_bloc_lean(state, f_str, "merchants", 2.0)
+			nudge_bloc_lean(state, f_str, "public", -2.5 if float(emp.get("debt_cr", 0.0)) > 0.1 else -1.5)
+		else:
+			nudge_bloc_lean(state, f_str, "merchants", -3.0 if blockaded_cnt > 0 else 1.8)
+			nudge_bloc_lean(state, f_str, "public", -2.5 if float(emp.get("debt_cr", 0.0)) > 0.1 else -1.2)
 		nudge_bloc_lean(state, f_str, "nobility", 1.5 if tech_sum >= 6 else -1.0)
 		sync_empire_approval(state, f_str)
 		# Quarterly market-driven Mandate generation for the player empire
@@ -1036,12 +1136,22 @@ static func _maybe_spawn_mandate(state, faction_id: String, df: Dictionary) -> v
 		var b_sid := _pick_border_system(state, faction_id)
 		if b_sid != "":
 			var bname := str((state.systems[b_sid] as Dictionary).get("name", b_sid))
+			var deter_reason := "Great House peers demand a visible naval deterrent guarding the approaches to %s." % bname
+			if typeof(state.escalation_levels) == TYPE_DICTIONARY:
+				for rv_v in state.PLAYABLE_FACTIONS:
+					var rv_s := str(rv_v)
+					if rv_s == faction_id:
+						continue
+					var dkr: String = str(state.diplo_key(faction_id, rv_s))
+					if str(state.treaties.get(dkr, "peace")) != "war" and int((state.escalation_levels as Dictionary).get(dkr, 0)) >= 2:
+						deter_reason = "Hawks and Great House peers demand naval deterrence at %s amid the active border crisis." % bname
+						break
 			chosen = {
 				"kind": "deter_rival",
 				"bloc_id": "nobility",
 				"secondary_bloc_id": "admiralty",
 				"title": "Border Deterrence: %s" % bname,
-				"reason": "Great House peers demand a visible naval deterrent guarding the approaches to %s." % bname,
+				"reason": deter_reason,
 				"target_sys_id": b_sid,
 				"need_days": 14.0,
 				"reward_cr": 120.0,

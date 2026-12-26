@@ -337,6 +337,10 @@ var relations: Dictionary = {}     # Build 113: "f1|f2" -> int (-100..+100)
 var treaties: Dictionary = {}      # Build 113: "f1|f2" -> "peace"|"trade"|"nap"|"truce"|"war"
 var truce_until_day: Dictionary = {} # Build 113: "f1|f2" -> float day
 var threat_cooldowns: Dictionary = {} # Build 117: "proposer|target" -> float day
+var grievances: Dictionary = {}    # Build 334: "f1|f2" -> {"score": float, "reasons": Array[Dictionary]}
+var escalation_levels: Dictionary = {} # Build 334: "f1|f2" -> int (0..4)
+var tariff_squeezes: Dictionary = {}   # Build 334: "f1|f2" -> bool
+var bloc_motion_cooldowns: Dictionary = {} # Build 334: "faction|rival" -> float day
 var next_inbox_id := 1
 var diplomatic_inbox: Array = []   # Build 113: incoming AI diplomatic offers/demands
 var pending_diplomacy: Array = []  # Build 114: outbound diplomatic envoys currently negotiating
@@ -629,6 +633,10 @@ func new_campaign(chosen_faction: String = "manticore", seed_val: int = 0, galax
 	treaties.clear()
 	truce_until_day.clear()
 	threat_cooldowns.clear()
+	grievances.clear()
+	escalation_levels.clear()
+	tariff_squeezes.clear()
+	bloc_motion_cooldowns.clear()
 	diplomatic_inbox.clear()
 	pending_diplomacy.clear()
 	sensor_pacts.clear()
@@ -3217,6 +3225,10 @@ func to_dict() -> Dictionary:
 		"treaties": treaties,
 		"truce_until_day": truce_until_day,
 		"threat_cooldowns": threat_cooldowns,
+		"grievances": grievances.duplicate(true),
+		"escalation_levels": escalation_levels.duplicate(true),
+		"tariff_squeezes": tariff_squeezes.duplicate(true),
+		"bloc_motion_cooldowns": bloc_motion_cooldowns.duplicate(true),
 		"diplomatic_inbox": diplomatic_inbox,
 		"pending_diplomacy": pending_diplomacy,
 		"sensor_pacts": sensor_pacts.duplicate(true),
@@ -3707,8 +3719,12 @@ func _step_false_flag_fleets(dt_days: float) -> void:
 			flt["false_flag_faction"] = ""
 			if empires.has(ff_fac) and ff_fac != f_fac:
 				DiplomacySystemType.adjust_relation(self, f_fac, ff_fac, -18)
+				if PLAYABLE_FACTIONS.has(f_fac) and PLAYABLE_FACTIONS.has(ff_fac):
+					DiplomacySystemType.add_grievance(self, f_fac, ff_fac, "border_incident", "Armed Frontier Skirmish", 18.0)
 			if empires.has(s_own) and s_own != f_fac and s_own != ff_fac:
 				DiplomacySystemType.adjust_relation(self, f_fac, s_own, -8)
+				if PLAYABLE_FACTIONS.has(f_fac) and PLAYABLE_FACTIONS.has(s_own):
+					DiplomacySystemType.add_grievance(self, f_fac, s_own, "border_intrusion", "Unauthorized System Raid", 10.0)
 			if f_fac == player_faction:
 				add_log("FALSE FLAG BLOWN! %s was unmasked flying %s colors in %s (diplomatic penalty -18 with %s)!" % [str(flt["name"]), ff_fac.capitalize(), str(sys["name"]), ff_fac.capitalize()], "alert")
 

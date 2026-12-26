@@ -481,8 +481,13 @@ func refresh(st: StrategicStateType) -> void:
 	else:
 		for item in (state.diplomatic_inbox as Array):
 			var prop: Dictionary = item
+			var p_kind: String = str(prop.get("kind", ""))
+			var is_ofs := (p_kind == "ofs_ultimatum")
+			var is_motion := (p_kind == "bloc_war_motion")
+			var is_border := (p_kind == "border_demand")
 			var pc := PanelContainer.new()
-			pc.add_theme_stylebox_override("panel", _card_style(Color(1.0, 0.68, 0.30, 0.90)))
+			var p_bcol: Color = Color(1.0, 0.78, 0.28, 0.92) if is_motion else Color(1.0, 0.68, 0.30, 0.90)
+			pc.add_theme_stylebox_override("panel", _card_style(p_bcol))
 			inbox_box.add_child(pc)
 			var vb := VBoxContainer.new()
 			vb.add_theme_constant_override("separation", 4)
@@ -500,18 +505,17 @@ func refresh(st: StrategicStateType) -> void:
 			bhb.add_theme_constant_override("separation", 8)
 			vb.add_child(bhb)
 			var cap_pid := str(prop["id"])
-			var is_ofs := (str(prop.get("kind", "")) == "ofs_ultimatum")
 			var acc_b := Button.new()
-			acc_b.text = "Pay Indemnity" if is_ofs else "Accept"
-			acc_b.modulate = Color(0.45, 1.0, 0.72)
+			acc_b.text = "Pay Indemnity" if is_ofs else ("Endorse Motion" if is_motion else ("Concede" if is_border else "Accept"))
+			acc_b.modulate = Color(1.0, 0.74, 0.34) if is_motion else Color(0.45, 1.0, 0.72)
 			acc_b.pressed.connect(func() -> void:
 				var res := DiplomacyType.respond_to_proposal(state, cap_pid, true)
 				changed.emit(str(res.get("msg", "")))
 			)
 			bhb.add_child(acc_b)
 			var rej_b := Button.new()
-			rej_b.text = "Defy OFS" if is_ofs else "Reject"
-			rej_b.modulate = Color(1.0, 0.52, 0.45)
+			rej_b.text = "Defy OFS" if is_ofs else ("Counsel Restraint" if is_motion else ("Defy" if is_border else "Reject"))
+			rej_b.modulate = Color(0.45, 0.94, 0.80) if is_motion else Color(1.0, 0.52, 0.45)
 			rej_b.pressed.connect(func() -> void:
 				var res := DiplomacyType.respond_to_proposal(state, cap_pid, false)
 				changed.emit(str(res.get("msg", "")))
@@ -536,6 +540,14 @@ func refresh(st: StrategicStateType) -> void:
 		var tr_lbl := str(DiplomacyType.TREATY_LABELS.get(tr_s, tr_s.capitalize()))
 		var tr_rem := DiplomacyType.truce_remaining_days(state, pf, fid)
 		var sp_active := DiplomacyType.has_sensor_pact(state, pf, fid)
+		var cb_info: Dictionary = DiplomacyType.get_casus_belli_info(state, pf, fid)
+		var bp_us: Dictionary = DomesticFactionsType.compute_bloc_war_pressure(state, pf, fid)
+		var bp_them: Dictionary = DomesticFactionsType.compute_bloc_war_pressure(state, fid, pf)
+		var fd_them: Dictionary = BudgetLedgerType.fiscal_desperation_info(state, fid)
+		var cb_stg: int = int(cb_info.get("stage", 0))
+		var cb_stg_lbl: String = str(cb_info.get("stage_label", "Normal"))
+		var cb_sc: int = roundi(float(cb_info.get("score", 0.0)))
+		var cb_tariff: bool = bool(cb_info.get("tariff_active", false))
 		var fcol := StrategicStateType.faction_color(fid)
 		var emp_border: Color = Color(1.0, 0.36, 0.32, 0.88) if tr_s == "war" else Color(fcol.r, fcol.g, fcol.b, 0.72)
 
@@ -567,6 +579,7 @@ func refresh(st: StrategicStateType) -> void:
 		var dos_stats: Array = [
 			{"text": "Treaty Status: %s%s" % [tr_lbl, (" (%dd left)" % ceili(tr_rem)) if (tr_s == "truce" and tr_rem > 0.5) else ""], "color": Color(1.0, 0.45, 0.38) if tr_s == "war" else Color(0.58, 0.90, 1.0)},
 			{"text": "Relations: %+d  ·  Sensor Pact: %s" % [rel, "Active" if sp_active else "None"], "color": Color(0.45, 1.0, 0.72) if rel >= 15 else (Color(1.0, 0.52, 0.44) if rel <= -25 else Color(0.84, 0.92, 0.98))},
+			{"text": "Escalation: L%d %s · Grievances: %d%s" % [cb_stg, cb_stg_lbl, cb_sc, " · TARIFFS" if cb_tariff else ""], "color": Color(1.0, 0.46, 0.36) if cb_stg >= 3 else (Color(1.0, 0.72, 0.34) if cb_stg >= 2 else (Color(0.95, 0.86, 0.48) if cb_stg == 1 else Color(0.68, 0.88, 0.98)))},
 		]
 		if not oni_d.is_empty():
 			dos_stats.append({
@@ -738,6 +751,7 @@ func refresh(st: StrategicStateType) -> void:
 		mood_l.clip_text = true
 		mood_l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		mood_l.add_theme_font_size_override("font_size", 12)
+		mood_l.mouse_filter = Control.MOUSE_FILTER_PASS
 		if tr_s == "war":
 			var l_sc_m: int = roundi(float(war_lev.get("score", 0.0)))
 			var we_them: int = roundi(float(war_lev.get("we_b", 0.0)))
@@ -747,25 +761,39 @@ func refresh(st: StrategicStateType) -> void:
 			var lost_m: int = int(war_lev.get("ships_lost", 0))
 			var toll_s: String = (" · Toll %d/%d" % [sunk_m, lost_m]) if (sunk_m + lost_m) > 0 else ""
 			mood_l.text = "Exhaustion: Enemy %d%% (%s) · Ours %d%% · Lev %s (%+d)%s" % [we_them, we_them_lbl, we_us, str(war_lev.get("label", "Even")), l_sc_m, toll_s]
+			mood_l.tooltip_text = "Active Casus Belli: %s" % str(cb_info.get("headline", "Open War"))
 			mood_l.add_theme_color_override("font_color", Color(0.58, 0.96, 0.78) if l_sc_m >= 12 else Color(1.0, 0.62, 0.56))
-		elif tr_s == "truce":
-			mood_l.text = "Armistice holds; patrols shadowing frontier limits."
-			mood_l.add_theme_color_override("font_color", Color(0.95, 0.84, 0.54))
-		elif tr_s == "trade":
-			mood_l.text = "Trade lanes open; naval posture watchful."
-			mood_l.add_theme_color_override("font_color", Color(0.66, 0.92, 0.78))
-		elif tr_s == "nap":
-			mood_l.text = "Treaties stabilizing border traffic."
-			mood_l.add_theme_color_override("font_color", Color(0.68, 0.88, 0.98))
-		elif rel <= -20:
-			mood_l.text = "Hostile patrols probing frontier lanes."
-			mood_l.add_theme_color_override("font_color", Color(0.98, 0.72, 0.44))
-		elif rel >= 15:
-			mood_l.text = "Diplomatic channels cordial; merchant traffic steady."
-			mood_l.add_theme_color_override("font_color", Color(0.68, 0.90, 0.86))
 		else:
-			mood_l.text = "Watchful neutrality along contested star lanes."
-			mood_l.add_theme_color_override("font_color", Color(0.66, 0.76, 0.86))
+			var top_c: String = str(cb_info.get("top_causes", "No active grievances"))
+			var bp_us_p: int = roundi(float(bp_us.get("pressure", 0.0)))
+			var bp_th_p: int = roundi(float(bp_them.get("pressure", 0.0)))
+			var max_bp: int = maxi(bp_us_p, bp_th_p)
+			var stg_tag: String = "L%d %s" % [cb_stg, cb_stg_lbl.to_upper() if cb_stg >= 2 else cb_stg_lbl]
+			mood_l.text = "%s · Griev %d · Blocs %d%% — %s" % [stg_tag, cb_sc, max_bp, top_c]
+			if cb_stg >= 3:
+				mood_l.add_theme_color_override("font_color", Color(1.0, 0.44, 0.34))
+			elif cb_stg == 2:
+				mood_l.add_theme_color_override("font_color", Color(1.0, 0.68, 0.30))
+			elif cb_stg == 1:
+				mood_l.add_theme_color_override("font_color", Color(0.98, 0.84, 0.42))
+			else:
+				mood_l.add_theme_color_override("font_color", Color(0.68, 0.88, 0.96))
+			var tip_lines := PackedStringArray([
+				"Escalation Ladder: L%d %s (Index %d/100)" % [cb_stg, cb_stg_lbl, roundi(float(cb_info.get("escalation_index", 0.0)))],
+				"Tariff Squeeze: %s" % ("ACTIVE (-8% Empire Trade / -35% Cross-Border Lanes)" if cb_tariff else "None"),
+				"Grievance Ledger (%d/100):" % cb_sc,
+			])
+			var r_list: Array = cb_info.get("reasons", []) as Array
+			if r_list.is_empty():
+				tip_lines.append("• None — trade & peace dividend active")
+			else:
+				for rv in r_list:
+					var rd: Dictionary = rv as Dictionary
+					tip_lines.append("• %s (+%d)" % [str(rd.get("label", "Friction")), roundi(float(rd.get("weight", 0.0)))])
+			tip_lines.append("%s Fiscal State: %s — %s" % [emp_short, str(fd_them.get("label", "Solvent")), str(fd_them.get("summary", "Solvent Treasury"))])
+			tip_lines.append("Our Bloc War Pressure: %s" % str(bp_us.get("summary", "Calm (0%)")))
+			tip_lines.append("%s Bloc War Pressure: %s" % [emp_short, str(bp_them.get("summary", "Calm (0%)"))])
+			mood_l.tooltip_text = "\n".join(tip_lines)
 		intel_vb.add_child(mood_l)
 
 		var cap_fid := fid
@@ -854,6 +882,18 @@ func refresh(st: StrategicStateType) -> void:
 					changed.emit(str(res.get("msg", "")))
 				)
 				act_hb.add_child(sbtn)
+			if tr_s != "truce":
+				var tf_btn := Button.new()
+				tf_btn.text = "End Tariffs" if cb_tariff else "Tariffs"
+				tf_btn.custom_minimum_size = Vector2(0.0, 32.0)
+				tf_btn.add_theme_font_size_override("font_size", 12)
+				tf_btn.modulate = Color(0.45, 0.96, 0.78) if cb_tariff else Color(1.0, 0.72, 0.34)
+				tf_btn.tooltip_text = ("Lift the punitive Tariff Squeeze on %s (+8 Relations, cools grievances & eases cross-border trade)." % emp_name) if cb_tariff else ("Impose a punitive Tariff Squeeze on %s (-8%% Empire Trade, -35%% cross-border lanes, Escalation -> L2, -10 Relations)." % emp_name)
+				tf_btn.pressed.connect(func() -> void:
+					var res: Dictionary = DiplomacyType.lift_tariff_squeeze(state, state.player_faction, cap_fid) if cb_tariff else DiplomacyType.impose_tariff_squeeze(state, state.player_faction, cap_fid)
+					changed.emit(str(res.get("msg", "")))
+				)
+				act_hb.add_child(tf_btn)
 			var dbtn := Button.new()
 			dbtn.disabled = env_busy
 			dbtn.custom_minimum_size = Vector2(0.0, 32.0)
@@ -944,6 +984,31 @@ func _refresh_politics(pf: String, emp: Dictionary) -> void:
 			var we_lbl: String = str(we_tier.get("label", "Steady"))
 			var we_tip: String = "National War Exhaustion: %d%% (%s)\n• Driven by battle casualties, enemy blockades, debt, and prolonged multi-front wars.\n• >= 60%% drains monthly Government Approval (-1.5%%/mo; -3%%/mo at >= 80%%).\n• >= 85%% blocks new offensive war declarations; boosts Cabinet Peace support." % [roundi(my_we), we_lbl]
 			gov_pills_row.add_child(CicWidgetsType.make_stat_pill("shield_check", "Exhaustion %d%% · %s" % [roundi(my_we), we_lbl], we_col, we_tip, true))
+		var fd_pf: Dictionary = BudgetLedgerType.fiscal_desperation_info(state, pf)
+		var fd_pf_sc: float = float(fd_pf.get("score", 0.0))
+		if fd_pf_sc >= 25.0:
+			var fd_col: Color = Color(1.0, 0.42, 0.34) if fd_pf_sc >= 55.0 else Color(1.0, 0.78, 0.34)
+			var fd_tip: String = "Imperial Fiscal Stress: %d%% (%s)\n• %s\n• Debt Pressure: %d · Runway Pressure: %d · Dole Pressure: %d" % [
+				roundi(fd_pf_sc), str(fd_pf.get("label", "Budget Strain")), str(fd_pf.get("summary", "")),
+				roundi(float(fd_pf.get("debt_pressure", 0.0))), roundi(float(fd_pf.get("runway_pressure", 0.0))), roundi(float(fd_pf.get("dole_pressure", 0.0)))]
+			gov_pills_row.add_child(CicWidgetsType.make_stat_pill("credits", "%s %d%%" % [str(fd_pf.get("label", "Strain")), roundi(fd_pf_sc)], fd_col, fd_tip, true))
+		var top_bp_val: float = 0.0
+		var top_bp_short: String = ""
+		var top_bp_info: Dictionary = {}
+		for rv_p in state.PLAYABLE_FACTIONS:
+			var rvs: String = str(rv_p)
+			if rvs == pf or not state.empires.has(rvs) or DiplomacyType.get_treaty(state, pf, rvs) == "war":
+				continue
+			var bpi: Dictionary = DomesticFactionsType.compute_bloc_war_pressure(state, pf, rvs)
+			var bpv: float = float(bpi.get("pressure", 0.0))
+			if bpv > top_bp_val:
+				top_bp_val = bpv
+				top_bp_short = str((state.FACTION_DEFS.get(rvs, {}) as Dictionary).get("short", rvs.to_upper()))
+				top_bp_info = bpi
+		if top_bp_val >= 25.0:
+			var bp_col: Color = Color(1.0, 0.42, 0.34) if top_bp_val >= 60.0 else Color(1.0, 0.76, 0.34)
+			var bp_tip: String = "Highest Domestic Bloc War Pressure: %s vs %s\n• At >= 45%%, Hawks & Protectionists submit Parliamentary/Senate motions demanding sanctions or war footing." % [str(top_bp_info.get("summary", "")), top_bp_short]
+			gov_pills_row.add_child(CicWidgetsType.make_stat_pill("shield_check", "Hawks %d%% (%s)" % [roundi(top_bp_val), top_bp_short], bp_col, bp_tip, true))
 		var heg_i: Dictionary = DiplomacyType.hegemon_threat_info(state, pf)
 		if bool(heg_i.get("is_hegemon", false)):
 			var wary_a: Array = heg_i.get("wary_empires", []) as Array

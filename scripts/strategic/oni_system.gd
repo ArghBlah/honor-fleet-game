@@ -1136,6 +1136,7 @@ static func _finish_executing_operation(state, op_id: String) -> Dictionary:
 				var ofid := str(other_f)
 				if ofid != pf and ofid != tf and state.empires.has(ofid):
 					DiplomacyType.adjust_relation(state, tf, ofid, -18)
+					DiplomacyType.add_grievance(state, tf, ofid, "espionage", "Exposed Border Provocation", 16.0)
 					impacted += 1
 			var tf_s := str((state.FACTION_DEFS.get(tf, {}) as Dictionary).get("short", tf.to_upper()))
 			outcome_txt = "SUCCESS: ONI False-Flag Lure implicated %s in border provocations (-18 Relations across %d rival capitals)!" % [tf_s, impacted]
@@ -1203,6 +1204,7 @@ static func _finish_executing_operation(state, op_id: String) -> Dictionary:
 		var ci_mult := maxf(0.25, 1.0 - 0.25 * float(ci_lv))
 		var rel_hit := -maxi(6, roundi(25.0 * ci_mult))
 		DiplomacyType.adjust_relation(state, pf, tf, rel_hit)
+		DiplomacyType.add_grievance(state, pf, tf, "espionage", "Exposed ONI Covert Ops", 16.0)
 		retaliation_txt = " COVER BLOWN (%d Relations with %s)!" % [rel_hit, str((state.FACTION_DEFS[tf] as Dictionary)["short"])]
 		# Enemy counter-intelligence retaliation strike against a player border depot!
 		var p_systems: Array = []

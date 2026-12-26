@@ -8,6 +8,7 @@ const ConquestSystemType = preload("res://scripts/strategic/conquest_system.gd")
 const DomesticFactionsType = preload("res://scripts/strategic/domestic_factions.gd")
 const BuPersType = preload("res://scripts/strategic/bupers_system.gd")
 const SolarianCrisisType = preload("res://scripts/strategic/solarian_crisis.gd")
+const BudgetLedgerType = preload("res://scripts/strategic/budget_ledger.gd")
 
 const WAR_APPROVAL_MIN := 35.0
 const WAR_EXHAUSTION_WAR_BLOCK := 85.0
@@ -15,6 +16,16 @@ const TRUCE_DAYS := 180.0
 const THREAT_COOLDOWN_DAYS := 120.0
 const TRADE_PACT_BONUS_PER_PARTNER := 0.12
 const MAX_INBOX_ITEMS := 8
+const TARIFF_TRADE_PENALTY := 0.08
+const BLOC_MOTION_COOLDOWN_DAYS := 75.0
+
+const ESCALATION_LABELS := {
+	0: "Normal",
+	1: "Economic Strain",
+	2: "Tariff Squeeze",
+	3: "Border Crisis",
+	4: "Open War",
+}
 
 const TREATY_LABELS := {
 	"peace": "Peace",
@@ -56,6 +67,14 @@ static func init_diplomacy(state) -> void:
 		state.pending_diplomacy = []
 	if typeof(state.sensor_pacts) != TYPE_DICTIONARY:
 		state.sensor_pacts = {}
+	if typeof(state.grievances) != TYPE_DICTIONARY:
+		state.grievances = {}
+	if typeof(state.escalation_levels) != TYPE_DICTIONARY:
+		state.escalation_levels = {}
+	if typeof(state.tariff_squeezes) != TYPE_DICTIONARY:
+		state.tariff_squeezes = {}
+	if typeof(state.bloc_motion_cooldowns) != TYPE_DICTIONARY:
+		state.bloc_motion_cooldowns = {}
 	var pf_list: Array = state.PLAYABLE_FACTIONS
 	for fid_v in pf_list:
 		var fid_s := str(fid_v)
@@ -93,6 +112,239 @@ static func init_diplomacy(state) -> void:
 				state.relations[k] = base_rel
 			else:
 				state.relations[k] = clampi(int(state.relations[k]), -100, 100)
+			if str(state.treaties[k]) == "war":
+				state.escalation_levels[k] = 4
+			elif not state.escalation_levels.has(k):
+				if int(state.relations[k]) <= -30:
+					state.escalation_levels[k] = 1
+					if not state.grievances.has(k):
+						var r_lbl: String = "Legislaturalist Expansionism & Border Tension" if ((f1 == "haven" and f2 == "manticore") or (f1 == "manticore" and f2 == "haven")) else "Longstanding Frontier Friction"
+						add_grievance(state, f1, f2, "historical_rivalry", r_lbl, 22.0)
+				else:
+					state.escalation_levels[k] = 0
+			else:
+				state.escalation_levels[k] = clampi(int(state.escalation_levels[k]), 0, 3)
+
+
+static func add_grievance(state, f1: String, f2: String, kind: String, label: String, weight: float) -> float:
+	if state == null or f1 == f2 or not _is_major_empire(state, f1) or not _is_major_empire(state, f2):
+		return 0.0
+	if typeof(state.grievances) != TYPE_DICTIONARY:
+		state.grievances = {}
+	var k: String = str(state.diplo_key(f1, f2))
+	var rec: Dictionary = {}
+	var existing_v = (state.grievances as Dictionary).get(k, {})
+	if typeof(existing_v) == TYPE_DICTIONARY:
+		rec = (existing_v as Dictionary).duplicate(true)
+	var reasons_arr: Array = []
+	var raw_rs = rec.get("reasons", [])
+	if typeof(raw_rs) == TYPE_ARRAY:
+		for rv in (raw_rs as Array):
+			if typeof(rv) == TYPE_DICTIONARY:
+				reasons_arr.append((rv as Dictionary).duplicate(true))
+	var add_w: float = clampf(weight, 0.5, 55.0)
+	var merged := false
+	for item in reasons_arr:
+		var rd: Dictionary = item
+		if str(rd.get("kind", "")) == kind:
+			rd["weight"] = clampf(float(rd.get("weight", 0.0)) + add_w * 0.65, 0.5, 55.0)
+			rd["label"] = label
+			rd["day"] = maxi(0, int(state.day_float))
+			merged = true
+			break
+	if not merged:
+		reasons_arr.append({
+			"kind": kind,
+			"label": label,
+			"weight": add_w,
+			"day": maxi(0, int(state.day_float)),
+		})
+	reasons_arr.sort_custom(func(a, b) -> bool:
+		return float((a as Dictionary).get("weight", 0.0)) > float((b as Dictionary).get("weight", 0.0))
+	)
+	if reasons_arr.size() > 5:
+		reasons_arr.resize(5)
+	var total_w: float = 0.0
+	for item_s in reasons_arr:
+		total_w += float((item_s as Dictionary).get("weight", 0.0))
+	var sc: float = clampf(total_w, 0.0, 100.0)
+	state.grievances[k] = {"score": sc, "reasons": reasons_arr}
+	return sc
+
+
+static func cool_grievances(state, f1: String, f2: String, amount: float) -> void:
+	if state == null or amount <= 0.0 or f1 == f2 or typeof(state.grievances) != TYPE_DICTIONARY:
+		return
+	var k: String = str(state.diplo_key(f1, f2))
+	if not (state.grievances as Dictionary).has(k):
+		return
+	var rec: Dictionary = state.grievances[k]
+	var raw_rs = rec.get("reasons", [])
+	if typeof(raw_rs) != TYPE_ARRAY:
+		state.grievances[k] = {"score": 0.0, "reasons": []}
+		return
+	var cur_total: float = 0.0
+	for rv in (raw_rs as Array):
+		if typeof(rv) == TYPE_DICTIONARY:
+			cur_total += float((rv as Dictionary).get("weight", 0.0))
+	if cur_total <= 0.01:
+		state.grievances[k] = {"score": 0.0, "reasons": []}
+		return
+	var keep_frac: float = clampf((cur_total - amount) / cur_total, 0.0, 1.0)
+	var kept: Array = []
+	var new_total: float = 0.0
+	for rv2 in (raw_rs as Array):
+		if typeof(rv2) != TYPE_DICTIONARY:
+			continue
+		var rd: Dictionary = (rv2 as Dictionary).duplicate(true)
+		var nw: float = float(rd.get("weight", 0.0)) * keep_frac
+		if nw >= 1.0:
+			rd["weight"] = nw
+			kept.append(rd)
+			new_total += nw
+	state.grievances[k] = {"score": clampf(new_total, 0.0, 100.0), "reasons": kept}
+
+
+static func get_grievance_score(state, f1: String, f2: String) -> float:
+	if state == null or f1 == f2 or typeof(state.grievances) != TYPE_DICTIONARY:
+		return 0.0
+	var k: String = str(state.diplo_key(f1, f2))
+	var rec_v = (state.grievances as Dictionary).get(k, {})
+	if typeof(rec_v) == TYPE_DICTIONARY:
+		return clampf(float((rec_v as Dictionary).get("score", 0.0)), 0.0, 100.0)
+	return 0.0
+
+
+static func get_grievance_reasons(state, f1: String, f2: String) -> Array:
+	if state == null or f1 == f2 or typeof(state.grievances) != TYPE_DICTIONARY:
+		return []
+	var k: String = str(state.diplo_key(f1, f2))
+	var rec_v = (state.grievances as Dictionary).get(k, {})
+	if typeof(rec_v) == TYPE_DICTIONARY:
+		var raw_rs = (rec_v as Dictionary).get("reasons", [])
+		if typeof(raw_rs) == TYPE_ARRAY:
+			return raw_rs as Array
+	return []
+
+
+static func get_escalation_stage(state, f1: String, f2: String) -> int:
+	if state == null or f1 == f2 or f1 == "" or f2 == "":
+		return 0
+	if get_treaty(state, f1, f2) == "war":
+		return 4
+	if typeof(state.escalation_levels) != TYPE_DICTIONARY:
+		return 0
+	var k: String = str(state.diplo_key(f1, f2))
+	return clampi(int((state.escalation_levels as Dictionary).get(k, 0)), 0, 3)
+
+
+static func set_escalation_stage(state, f1: String, f2: String, stage: int) -> void:
+	if state == null or f1 == f2 or f1 == "" or f2 == "":
+		return
+	if typeof(state.escalation_levels) != TYPE_DICTIONARY:
+		state.escalation_levels = {}
+	var k: String = str(state.diplo_key(f1, f2))
+	state.escalation_levels[k] = clampi(stage, 0, 4)
+
+
+static func has_tariff_squeeze(state, f1: String, f2: String) -> bool:
+	if state == null or f1 == f2 or f1 == "" or f2 == "":
+		return false
+	if typeof(state.tariff_squeezes) != TYPE_DICTIONARY:
+		return false
+	var k: String = str(state.diplo_key(f1, f2))
+	return bool((state.tariff_squeezes as Dictionary).get(k, false))
+
+
+static func impose_tariff_squeeze(state, proposer: String, target: String) -> Dictionary:
+	if not _is_major_empire(state, proposer) or not _is_major_empire(state, target) or proposer == target:
+		return {"ok": false, "msg": "Invalid empire."}
+	var tr_now: String = get_treaty(state, proposer, target)
+	if tr_now == "war":
+		return {"ok": false, "msg": "Already at war with this empire."}
+	if tr_now == "truce" or truce_remaining_days(state, proposer, target) > 0.5:
+		return {"ok": false, "msg": "Cannot impose tariffs during an active peace truce."}
+	if has_tariff_squeeze(state, proposer, target):
+		return {"ok": false, "msg": "Tariff Squeeze is already active."}
+	if typeof(state.tariff_squeezes) != TYPE_DICTIONARY:
+		state.tariff_squeezes = {}
+	var k: String = str(state.diplo_key(proposer, target))
+	state.tariff_squeezes[k] = true
+	if tr_now == "trade":
+		set_treaty(state, proposer, target, "peace")
+	if get_escalation_stage(state, proposer, target) < 2:
+		set_escalation_stage(state, proposer, target, 2)
+	add_grievance(state, proposer, target, "tariff_squeeze", "Punitive Tariff Squeeze", 18.0)
+	adjust_relation(state, proposer, target, -10)
+	DomesticFactionsType.nudge_bloc_lean(state, proposer, "merchants", -8.0)
+	DomesticFactionsType.nudge_bloc_lean(state, proposer, "public", 6.0)
+	var p_name: String = str((state.FACTION_DEFS[proposer] as Dictionary)["name"])
+	var t_name: String = str((state.FACTION_DEFS[target] as Dictionary)["name"])
+	state.add_log("TARIFF SQUEEZE: %s imposed punitive trade tariffs on %s (-8%% Empire Trade, -35%% Cross-Border Lanes, Escalation -> L2)!" % [p_name, t_name], "alert")
+	return {"ok": true, "msg": "Imposed Tariff Squeeze on %s (Escalation -> L2, -10 Rel)." % t_name}
+
+
+static func lift_tariff_squeeze(state, proposer: String, target: String) -> Dictionary:
+	if not _is_major_empire(state, proposer) or not _is_major_empire(state, target) or proposer == target:
+		return {"ok": false, "msg": "Invalid empire."}
+	if not has_tariff_squeeze(state, proposer, target):
+		return {"ok": false, "msg": "No Tariff Squeeze is active."}
+	var k: String = str(state.diplo_key(proposer, target))
+	state.tariff_squeezes.erase(k)
+	cool_grievances(state, proposer, target, 14.0)
+	adjust_relation(state, proposer, target, 8)
+	if get_escalation_stage(state, proposer, target) == 2:
+		set_escalation_stage(state, proposer, target, 1)
+	DomesticFactionsType.nudge_bloc_lean(state, proposer, "merchants", 6.0)
+	var p_name: String = str((state.FACTION_DEFS[proposer] as Dictionary)["name"])
+	var t_name: String = str((state.FACTION_DEFS[target] as Dictionary)["name"])
+	state.add_log("TRADE DE-ESCALATION: %s lifted punitive tariffs against %s (+8 Relations)." % [p_name, t_name], "econ")
+	return {"ok": true, "msg": "Lifted Tariff Squeeze on %s (+8 Rel, cooled grievances)." % t_name}
+
+
+static func get_casus_belli_info(state, f1: String, f2: String) -> Dictionary:
+	var g_sc: float = get_grievance_score(state, f1, f2)
+	var stg: int = get_escalation_stage(state, f1, f2)
+	var stg_lbl: String = str(ESCALATION_LABELS.get(stg, "Normal"))
+	var tariff_act: bool = has_tariff_squeeze(state, f1, f2)
+	var reasons: Array = get_grievance_reasons(state, f1, f2)
+	var top_arr := PackedStringArray()
+	for i in range(mini(3, reasons.size())):
+		var rd: Dictionary = reasons[i] as Dictionary
+		top_arr.append(str(rd.get("label", "Friction")))
+	var top_causes: String = " + ".join(top_arr) if not top_arr.is_empty() else "No active grievances"
+	var fd1: Dictionary = BudgetLedgerType.fiscal_desperation_info(state, f1)
+	var fd2: Dictionary = BudgetLedgerType.fiscal_desperation_info(state, f2)
+	var bp1: Dictionary = DomesticFactionsType.compute_bloc_war_pressure(state, f1, f2)
+	var bp2: Dictionary = DomesticFactionsType.compute_bloc_war_pressure(state, f2, f1)
+	var rel: int = get_relation(state, f1, f2)
+	var tr: String = get_treaty(state, f1, f2)
+	var truce_rem: float = truce_remaining_days(state, f1, f2)
+	var desp_drive: float = maxf(
+		float(fd1.get("score", 0.0)) * 0.36 if bool(fd1.get("is_expansionist_driver", false)) else 0.0,
+		float(fd2.get("score", 0.0)) * 0.36 if bool(fd2.get("is_expansionist_driver", false)) else 0.0
+	)
+	var bloc_drive: float = maxf(float(bp1.get("pressure", 0.0)), float(bp2.get("pressure", 0.0))) * 0.28
+	var rel_drive: float = clampf(float(-rel - 10) * 0.35, 0.0, 26.0)
+	var peace_damp: float = (18.0 if tr == "trade" else (12.0 if tr == "nap" else 0.0)) + (25.0 if truce_rem > 0.1 else 0.0)
+	if not bool(fd1.get("is_expansionist_driver", false)) and not bool(fd2.get("is_expansionist_driver", false)) and g_sc < 18.0:
+		peace_damp += 12.0
+	var esc_idx: float = clampf(g_sc * 0.72 + desp_drive + bloc_drive + rel_drive - peace_damp, 0.0, 100.0)
+	var headline: String = top_causes if not top_arr.is_empty() else "Opportunistic Escalation"
+	return {
+		"score": g_sc,
+		"stage": stg,
+		"stage_label": stg_lbl,
+		"tariff_active": tariff_act,
+		"reasons": reasons,
+		"top_causes": top_causes,
+		"headline": headline,
+		"fiscal_f1": fd1,
+		"fiscal_f2": fd2,
+		"bloc_pressure_f1": bp1,
+		"bloc_pressure_f2": bp2,
+		"escalation_index": esc_idx,
+	}
 
 
 static func get_relation(state, f1: String, f2: String) -> int:
@@ -258,7 +510,13 @@ static func declare_war(state, attacker: String, target: String, defensive_overr
 	elif get_treaty(state, attacker, target) == "war":
 		return {"ok": false, "msg": "Already at war."}
 	var prev_treaty := get_treaty(state, attacker, target)
+	var prev_stage: int = get_escalation_stage(state, attacker, target)
+	var cb: Dictionary = get_casus_belli_info(state, attacker, target)
+	var g_sc: float = float(cb.get("score", 0.0))
+	var justified: bool = (prev_stage >= 2 or g_sc >= 35.0)
+	var unprovoked: bool = (prev_stage == 0 and g_sc < 15.0 and not defensive_override)
 	set_treaty(state, attacker, target, "war")
+	set_escalation_stage(state, attacker, target, 4)
 	_purge_incompatible_diplomacy(state, attacker, target, "war")
 	if attacker == str(state.player_faction):
 		SolarianCrisisType.remove_from_grand_alliance(state, target)
@@ -266,12 +524,24 @@ static func declare_war(state, attacker: String, target: String, defensive_overr
 		SolarianCrisisType.remove_from_grand_alliance(state, attacker)
 	adjust_relation(state, attacker, target, -55)
 	var a_emp: Dictionary = state.empires[attacker]
-	var appr_hit := -5.0 if (prev_treaty == "trade" or prev_treaty == "nap") else -2.0
+	var appr_hit: float = 0.0
 	if not defensive_override:
+		if justified:
+			appr_hit = 0.0
+		elif unprovoked:
+			appr_hit = -6.0
+		else:
+			appr_hit = -5.0 if (prev_treaty == "trade" or prev_treaty == "nap") else -2.0
 		a_emp["approval"] = clampf(float(a_emp["approval"]) + appr_hit, 5.0, 100.0)
 	var a_name := str((state.FACTION_DEFS[attacker] as Dictionary)["name"])
 	var t_name := str((state.FACTION_DEFS[target] as Dictionary)["name"])
-	state.add_log("WAR DECLARED: %s declared war on %s!" % [a_name, t_name], "alert")
+	var cb_head: String = str(cb.get("headline", "Border Tension"))
+	if justified or defensive_override:
+		state.add_log("WAR DECLARED (CASUS BELLI): %s declared war on %s — %s!" % [a_name, t_name, cb_head], "alert")
+	elif unprovoked:
+		state.add_log("WAR DECLARED: %s declared war on %s! [Unprovoked War: -6%% Approval]" % [a_name, t_name], "alert")
+	else:
+		state.add_log("WAR DECLARED: %s declared war on %s!" % [a_name, t_name], "alert")
 	return {"ok": true, "msg": "War declared against %s!" % t_name}
 
 
@@ -622,6 +892,10 @@ static func _enact_peace_truce(state, f1: String, f2: String) -> void:
 	set_treaty(state, f1, f2, "truce")
 	var k: String = str(state.diplo_key(f1, f2))
 	state.truce_until_day[k] = float(state.day_float) + TRUCE_DAYS
+	set_escalation_stage(state, f1, f2, 0)
+	if typeof(state.tariff_squeezes) == TYPE_DICTIONARY:
+		state.tariff_squeezes.erase(k)
+	cool_grievances(state, f1, f2, 65.0)
 	_purge_incompatible_diplomacy(state, f1, f2, "truce")
 	ConquestSystemType.clear_hostilities_between(state, f1, f2)
 	adjust_relation(state, f1, f2, 30)
@@ -691,6 +965,11 @@ static func _resolve_envoy(state, d: Dictionary) -> void:
 			state.add_log("DIPLOMACY: %s declined our Trade Pact proposal (Relations %+d; need +10)." % [t_name, rel], "alert")
 			return
 		set_treaty(state, proposer, target, "trade")
+		var tk_t: String = str(state.diplo_key(proposer, target))
+		if typeof(state.tariff_squeezes) == TYPE_DICTIONARY:
+			state.tariff_squeezes.erase(tk_t)
+		cool_grievances(state, proposer, target, 24.0)
+		set_escalation_stage(state, proposer, target, 0)
 		adjust_relation(state, proposer, target, 12)
 		state.add_log("DIPLOMACY: Signed Trade Pact with %s (+12%% monthly trade income, +12 Relations)!" % t_name, "econ")
 	elif kind == "nap":
@@ -700,6 +979,11 @@ static func _resolve_envoy(state, d: Dictionary) -> void:
 			state.add_log("DIPLOMACY: %s rejected our Non-Aggression Pact (Relations %+d; need -10)." % [t_name, rel], "alert")
 			return
 		set_treaty(state, proposer, target, "nap")
+		var tk_n: String = str(state.diplo_key(proposer, target))
+		if typeof(state.tariff_squeezes) == TYPE_DICTIONARY:
+			state.tariff_squeezes.erase(tk_n)
+		cool_grievances(state, proposer, target, 24.0)
+		set_escalation_stage(state, proposer, target, 0)
 		adjust_relation(state, proposer, target, 15)
 		state.add_log("DIPLOMACY: Signed Non-Aggression Pact with %s (+15 Relations)!" % t_name, "info")
 	elif kind == "sensor_pact":
@@ -750,8 +1034,12 @@ static func _resolve_envoy(state, d: Dictionary) -> void:
 		var p_pow2 := empire_total_power(state, proposer)
 		var t_pow2 := empire_total_power(state, target)
 		var new_rel := adjust_relation(state, proposer, target, -22)
+		add_grievance(state, proposer, target, "border_threat", "Coercive Border Ultimatum", 18.0)
+		if get_escalation_stage(state, proposer, target) < 2:
+			set_escalation_stage(state, proposer, target, 2)
 		if p_pow2 >= t_pow2 * 1.25:
 			if new_rel <= -65 and p_pow2 < t_pow2 * 1.65 and float(state.rng.randf()) < 0.25:
+				set_escalation_stage(state, proposer, target, 3)
 				declare_war(state, target, proposer, true)
 				return
 			var t_emp: Dictionary = state.empires[target]
@@ -887,15 +1175,61 @@ static func respond_to_proposal(state, proposal_id: String, accept: bool) -> Dic
 			p_emp["treasury"] = maxf(0.0, float(p_emp["treasury"]) - float(paid))
 			f_emp["treasury"] = float(f_emp["treasury"]) + float(paid)
 			p_emp["approval"] = clampf(float(p_emp["approval"]) - 4.0, 5.0, 100.0)
+			cool_grievances(state, pf, ff, 20.0)
+			var cur_bd_s: int = get_escalation_stage(state, pf, ff)
+			if cur_bd_s > 0:
+				set_escalation_stage(state, pf, ff, cur_bd_s - 1)
 			adjust_relation(state, pf, ff, 18)
 			return {"ok": true, "msg": "Paid %d Cr border concession to %s (-4%% Approval, averted immediate crisis)." % [paid, f_name]}
 		adjust_relation(state, pf, ff, -18)
+		add_grievance(state, pf, ff, "ultimatum_defied", "Defied Border Ultimatum", 22.0)
+		set_escalation_stage(state, pf, ff, 3)
 		var p_emp2: Dictionary = state.empires[pf]
 		p_emp2["approval"] = clampf(float(p_emp2["approval"]) + 2.0, 5.0, 100.0)
 		if get_relation(state, pf, ff) <= -65 and truce_remaining_days(state, pf, ff) <= 0.1:
 			declare_war(state, ff, pf, true)
 			return {"ok": true, "msg": "Defied %s's demand — they DECLARED WAR!" % f_name}
-		return {"ok": true, "msg": "Defied %s's border demand (+2%% Approval, -18 Relations)." % f_name}
+		return {"ok": true, "msg": "Defied %s's border demand (+2%% Approval, -18 Relations, Escalation -> L3)." % f_name}
+	elif kind == "bloc_war_motion":
+		if tr_now == "war":
+			return {"ok": false, "msg": "Parliamentary motion regarding %s is obsolete — hostilities are underway." % f_name}
+		var req_stg: int = clampi(int(prop.get("cr_amount", 2)), 2, 4)
+		var cur_stg_m: int = get_escalation_stage(state, pf, ff)
+		if accept:
+			DomesticFactionsType.adjust_bloc(state, pf, "public", 6.0)
+			DomesticFactionsType.adjust_bloc(state, pf, "admiralty", 6.0)
+			DomesticFactionsType.adjust_bloc(state, pf, "merchants", 4.0)
+			DomesticFactionsType.nudge_bloc_lean(state, pf, "public", 6.0)
+			if cur_stg_m < 2 or req_stg == 2:
+				impose_tariff_squeeze(state, pf, ff)
+				return {"ok": true, "msg": "Endorsed Tariff Squeeze motion against %s (+6%% Public/Admiralty, Escalation -> L2)." % f_name}
+			elif cur_stg_m == 2 or req_stg == 3:
+				add_grievance(state, pf, ff, "parliament_ultimatum", "Parliamentary Border Ultimatum", 16.0)
+				adjust_relation(state, pf, ff, -12)
+				set_escalation_stage(state, pf, ff, 3)
+				state.add_log("BORDER CRISIS: Parliament endorsed a formal ultimatum against %s (Escalation -> L3)!" % f_name, "alert")
+				return {"ok": true, "msg": "Endorsed Border Ultimatum motion against %s (+6%% Public/Admiralty, Escalation -> L3)." % f_name}
+			else:
+				var emp_wf: Dictionary = state.empires[pf]
+				emp_wf["approval"] = clampf(float(emp_wf.get("approval", 50.0)) + 6.0, 5.0, 100.0)
+				state.add_log("WAR FOOTING: %s authorized war readiness against %s (+6%% Approval)!" % [PoliticsSystemType.gov_body_name(pf), f_name], "alert")
+				return {"ok": true, "msg": "Endorsed War Footing motion against %s (+6%% Approval — ready to declare war)." % f_name}
+		else:
+			DomesticFactionsType.adjust_bloc(state, pf, "public", -5.0)
+			var df_r: Dictionary = DomesticFactionsType.ensure_empire_factions(state, pf)
+			var b_map_r: Dictionary = df_r.get("blocs", {})
+			var m_lean_r: float = float((b_map_r.get("merchants", {}) as Dictionary).get("lean_score", 0.0))
+			if m_lean_r >= 0.0:
+				DomesticFactionsType.adjust_bloc(state, pf, "merchants", 3.0)
+			DomesticFactionsType.nudge_bloc_lean(state, pf, "public", -6.0)
+			cool_grievances(state, pf, ff, 15.0)
+			if has_tariff_squeeze(state, pf, ff):
+				var tk_c: String = str(state.diplo_key(pf, ff))
+				state.tariff_squeezes.erase(tk_c)
+			if cur_stg_m > 0:
+				set_escalation_stage(state, pf, ff, cur_stg_m - 1)
+			state.add_log("DE-ESCALATION: Counseled restraint against %s (-5%% Public loyalty, cooled grievances)." % f_name, "info")
+			return {"ok": true, "msg": "Counseled restraint toward %s (-5%% Public, cooled grievances & escalation)." % f_name}
 	return {"ok": false, "msg": "Unknown proposal type."}
 
 
@@ -968,7 +1302,9 @@ static func monthly_tick(state) -> void:
 		var h_name: String = str((state.FACTION_DEFS.get(heg, {}) as Dictionary).get("name", heg.capitalize()))
 		var wary_others: Array = h_info.get("wary_empires", []) as Array
 		for os_v in wary_others:
-			adjust_relation(state, heg, str(os_v), -2)
+			var os_str: String = str(os_v)
+			adjust_relation(state, heg, os_str, -2)
+			add_grievance(state, heg, os_str, "hegemon_threat", "Hegemonic Expansion", 7.0)
 		# Threatened bystanders drift closer and may formalize counter-coalition Non-Aggression Pacts
 		for wi in range(wary_others.size()):
 			for wj in range(wi + 1, wary_others.size()):
@@ -990,6 +1326,9 @@ static func monthly_tick(state) -> void:
 								"%s Proposes Counter-Coalition Pact" % p_ai_name,
 								"Alarmed by %s's rapid expansion, %s proposes a mutual Non-Aggression Pact (+15 Relations) to stabilize our shared border." % [h_name, p_ai_name])
 
+	# 1d. Build 334: 4-Step Escalation Ladder (Economic Strain -> Tariff Squeeze -> Border Crisis -> Open War)
+	active_wars = _step_escalation_ladder(state, pf, pf_list, active_wars)
+
 	# 2. Active & Reactive AI Diplomacy toward the Player
 	var p_pow := empire_total_power(state, pf)
 	for other in pf_list:
@@ -997,7 +1336,6 @@ static func monthly_tick(state) -> void:
 		if ai_f == pf or not state.empires.has(ai_f):
 			continue
 		var ai_emp: Dictionary = state.empires[ai_f]
-		var ai_in_debt := float(ai_emp.get("debt_cr", 0.0)) > 0.01
 		var ai_debt_mo := int(ai_emp.get("debt_months", 0))
 		var ai_pow := empire_total_power(state, ai_f)
 		var tr_now := get_treaty(state, pf, ai_f)
@@ -1021,6 +1359,10 @@ static func monthly_tick(state) -> void:
 				peace_chance = 0.34
 			elif ai_pow < p_pow * 0.65:
 				peace_chance = 0.24
+			# Build 334: AI domestic Hawk war pressure resists premature peace
+			var bp_ai_p: Dictionary = DomesticFactionsType.compute_bloc_war_pressure(state, ai_f, pf)
+			if float(bp_ai_p.get("pressure", 0.0)) >= 55.0 and ai_we < 45.0 and l_sc < 15.0:
+				peace_chance *= 0.35
 			if peace_chance > 0.0 and float(state.rng.randf()) < peace_chance:
 				var rationale: String = "two-front war strain" if ai_wars_n >= 2 else ("heavy fleet losses & %d%% war exhaustion" % roundi(ai_we) if ai_we >= 55.0 else "naval pressure")
 				if rep_offer >= 40:
@@ -1033,25 +1375,13 @@ static func monthly_tick(state) -> void:
 						"%s Offers Peace Treaty" % ai_name,
 						"Under %s, %s seeks a 6-month Truce to end hostilities." % [rationale, ai_name])
 		elif tr_now == "peace" or tr_now == "nap":
-			# Friendly AI offers Trade Pact
-			if rel >= 25 and float(state.rng.randf()) < 0.25:
+			# Friendly AI offers Trade Pact (when not in Tariff Squeeze / Border Crisis)
+			if rel >= 25 and not has_tariff_squeeze(state, pf, ai_f) and get_escalation_stage(state, pf, ai_f) <= 1 and float(state.rng.randf()) < 0.25:
 				push_inbox_proposal(state, ai_f, "trade_offer",
 					"%s Proposes Trade Pact" % ai_name,
 					"%s proposes a mutual Trade Pact (+12%% monthly trade income for both empires)." % ai_name)
-			# Hostile AI issues Border Demand or Declares War
-			elif rel <= -65 and truce_remaining_days(state, pf, ai_f) <= 0.1 and ai_pow >= p_pow * 0.78:
-				var multi_war_other := is_at_war_with_any_major(state, ai_f)
-				var fiscal_hold := ai_in_debt or multi_war_other
-				if (not fiscal_hold or rel <= -85) and float(state.rng.randf()) < 0.30:
-					declare_war(state, ai_f, pf, true)
-					active_wars += 1
-			elif rel <= -35 and not ai_in_debt and float(state.rng.randf()) < 0.22:
-				push_inbox_proposal(state, ai_f, "border_demand",
-					"%s Issues Border Threat & Demand" % ai_name,
-					"%s demands 150 Cr in transit tariffs & border concessions. Refusing will sharply escalate tensions!" % ai_name,
-					150)
 
-	# 3. AI-vs-AI Major-Empire Diplomacy (Wars, Armistices, Trade Pacts)
+	# 3. AI-vs-AI Major-Empire Diplomacy (Armistices & Trade Pacts; wars flow through the 4-step Escalation Ladder)
 	for i in range(pf_list.size()):
 		var f1 := str(pf_list[i])
 		if f1 == pf or not state.empires.has(f1) or not _empire_has_systems(state, f1):
@@ -1079,25 +1409,203 @@ static func monthly_tick(state) -> void:
 					set_treaty(state, f1, f2, "truce")
 					var k_tr: String = str(state.diplo_key(f1, f2))
 					state.truce_until_day[k_tr] = float(state.day_float) + TRUCE_DAYS
+					set_escalation_stage(state, f1, f2, 0)
+					if typeof(state.tariff_squeezes) == TYPE_DICTIONARY:
+						state.tariff_squeezes.erase(k_tr)
+					cool_grievances(state, f1, f2, 55.0)
 					ConquestSystemType.clear_hostilities_between(state, f1, f2)
 					_purge_incompatible_diplomacy(state, f1, f2, "truce")
 					active_wars = maxi(0, active_wars - 1)
 					state.add_log("GALACTIC NEWS: %s and %s signed an armistice (6-month Truce)." % [n1, n2], "info")
 			elif tr_ai == "peace" or tr_ai == "nap":
-				if rel_ai >= 22 and dm1 < 7 and dm2 < 7 and float(state.rng.randf()) < 0.12:
+				if rel_ai >= 22 and not has_tariff_squeeze(state, f1, f2) and get_escalation_stage(state, f1, f2) <= 1 and dm1 < 7 and dm2 < 7 and float(state.rng.randf()) < 0.12:
 					set_treaty(state, f1, f2, "trade")
 					state.add_log("GALACTIC NEWS: %s and %s concluded a bilateral Trade Pact." % [n1, n2], "econ")
-				elif active_wars < 2 and truce_remaining_days(state, f1, f2) <= 0.1 and rel_ai <= -55:
-					var atk := f1 if p1 >= p2 else f2
-					var dfn := f2 if atk == f1 else f1
-					var atk_emp: Dictionary = state.empires[atk]
-					var atk_pow := p1 if atk == f1 else p2
-					var dfn_pow := p2 if atk == f1 else p1
-					if float(atk_emp.get("approval", 50.0)) >= WAR_APPROVAL_MIN and float(atk_emp.get("debt_cr", 0.0)) <= 0.01 and atk_pow >= dfn_pow * 0.90 and not is_at_war_with_any_major(state, atk):
-						if float(state.rng.randf()) < 0.10:
-							var w_res := declare_war(state, atk, dfn, false)
-							if bool(w_res.get("ok", false)):
-								active_wars += 1
+
+
+static func _has_contested_frontier_claim(state, f1: String, f2: String) -> bool:
+	if state == null or typeof(state.claim_projects) != TYPE_DICTIONARY:
+		return false
+	for sid_v in (state.claim_projects as Dictionary).keys():
+		var sid: String = str(sid_v)
+		var cp_v = (state.claim_projects as Dictionary)[sid]
+		if typeof(cp_v) != TYPE_DICTIONARY:
+			continue
+		var claimer: String = str((cp_v as Dictionary).get("faction", ""))
+		if claimer != f1 and claimer != f2:
+			continue
+		var other_f: String = f2 if claimer == f1 else f1
+		for nb_v in state.neighbors_of(sid):
+			var nb_id: String = str((nb_v as Dictionary).get("to", ""))
+			if state.systems.has(nb_id) and str((state.systems[nb_id] as Dictionary).get("owner", "")) == other_f:
+				return true
+	return false
+
+
+static func _has_border_blockade_friction(state, f1: String, f2: String) -> bool:
+	if state == null:
+		return false
+	for sid_v in state.systems.keys():
+		var sys: Dictionary = state.systems[sid_v]
+		var blk_by: String = str(sys.get("blockaded_by", ""))
+		if blk_by != f1 and blk_by != f2:
+			continue
+		var other_f: String = f2 if blk_by == f1 else f1
+		if str(sys.get("owner", "")) == other_f:
+			return true
+		for nb_v in state.neighbors_of(str(sid_v)):
+			var nb_id: String = str((nb_v as Dictionary).get("to", ""))
+			if state.systems.has(nb_id) and str((state.systems[nb_id] as Dictionary).get("owner", "")) == other_f:
+				return true
+	return false
+
+
+static func _step_escalation_ladder(state, pf: String, pf_list: Array, active_wars: int) -> int:
+	var wars_now: int = active_wars
+	for i in range(pf_list.size()):
+		var f1: String = str(pf_list[i])
+		if not state.empires.has(f1) or not _empire_has_systems(state, f1):
+			continue
+		for j in range(i + 1, pf_list.size()):
+			var f2: String = str(pf_list[j])
+			if not state.empires.has(f2) or not _empire_has_systems(state, f2):
+				continue
+			var tr: String = get_treaty(state, f1, f2)
+			if tr == "war":
+				set_escalation_stage(state, f1, f2, 4)
+				continue
+			var k: String = str(state.diplo_key(f1, f2))
+			var truce_rem: float = truce_remaining_days(state, f1, f2)
+			# Natural monthly cooling
+			cool_grievances(state, f1, f2, 5.5 if (tr == "trade" or tr == "nap") else 2.8)
+			# Ongoing structural grievances
+			var fd1: Dictionary = BudgetLedgerType.fiscal_desperation_info(state, f1)
+			var fd2: Dictionary = BudgetLedgerType.fiscal_desperation_info(state, f2)
+			var fd1_sc: float = float(fd1.get("score", 0.0))
+			var fd2_sc: float = float(fd2.get("score", 0.0))
+			if bool(fd1.get("is_expansionist_driver", false)) and fd1_sc >= 38.0:
+				var f1_name_d: String = str((state.FACTION_DEFS[f1] as Dictionary).get("short", f1.capitalize()))
+				add_grievance(state, f1, f2, "fiscal_desperation", "%s Dole & Fiscal Desperation" % f1_name_d, clampf((fd1_sc - 32.0) * 0.14, 3.0, 9.0))
+			if bool(fd2.get("is_expansionist_driver", false)) and fd2_sc >= 38.0:
+				var f2_name_d: String = str((state.FACTION_DEFS[f2] as Dictionary).get("short", f2.capitalize()))
+				add_grievance(state, f1, f2, "fiscal_desperation", "%s Dole & Fiscal Desperation" % f2_name_d, clampf((fd2_sc - 32.0) * 0.14, 3.0, 9.0))
+			if has_tariff_squeeze(state, f1, f2):
+				add_grievance(state, f1, f2, "tariff_squeeze", "Punitive Tariff Squeeze", 3.5)
+			if _has_contested_frontier_claim(state, f1, f2):
+				add_grievance(state, f1, f2, "frontier_claim", "Contested Frontier Claim", 6.0)
+			if _has_border_blockade_friction(state, f1, f2):
+				add_grievance(state, f1, f2, "blockade_friction", "Frontier Blockade Disruption", 6.0)
+
+			var cb: Dictionary = get_casus_belli_info(state, f1, f2)
+			var g_sc: float = float(cb.get("score", 0.0))
+			var esc_idx: float = float(cb.get("escalation_index", 0.0))
+			var cur_stg: int = get_escalation_stage(state, f1, f2)
+			var desp_drive: float = maxf(
+				fd1_sc * 0.36 if bool(fd1.get("is_expansionist_driver", false)) else 0.0,
+				fd2_sc * 0.36 if bool(fd2.get("is_expansionist_driver", false)) else 0.0
+			)
+			var top_causes: String = str(cb.get("top_causes", "Frontier Tension"))
+			var bp1: Dictionary = cb.get("bloc_pressure_f1", {})
+			var bp2: Dictionary = cb.get("bloc_pressure_f2", {})
+			var p1: float = empire_total_power(state, f1)
+			var p2: float = empire_total_power(state, f2)
+			var drive1: float = (fd1_sc if bool(fd1.get("is_expansionist_driver", false)) else 0.0) + float(bp1.get("pressure", 0.0)) + (12.0 if p1 >= p2 else 0.0)
+			var drive2: float = (fd2_sc if bool(fd2.get("is_expansionist_driver", false)) else 0.0) + float(bp2.get("pressure", 0.0)) + (12.0 if p2 > p1 else 0.0)
+			var inst: String = f1 if drive1 >= drive2 else f2
+			var tgt: String = f2 if inst == f1 else f1
+			var inst_pow: float = p1 if inst == f1 else p2
+			var tgt_pow: float = p2 if inst == f1 else p1
+			var inst_fd_sc: float = fd1_sc if inst == f1 else fd2_sc
+			var n1: String = str((state.FACTION_DEFS[f1] as Dictionary)["name"])
+			var n2: String = str((state.FACTION_DEFS[f2] as Dictionary)["name"])
+			var inst_n: String = str((state.FACTION_DEFS[inst] as Dictionary)["name"])
+			var tgt_n: String = str((state.FACTION_DEFS[tgt] as Dictionary)["name"])
+
+			# Upward transitions (max +1 stage per month)
+			if cur_stg == 0 and esc_idx >= 30.0 and (g_sc >= 14.0 or desp_drive >= 14.0):
+				set_escalation_stage(state, f1, f2, 1)
+				adjust_relation(state, f1, f2, -3)
+				state.add_log("DIPLOMATIC STRAIN: %s & %s entered Economic Strain (%s)." % [n1, n2, top_causes], "info")
+			elif cur_stg == 1 and esc_idx >= 50.0 and (g_sc >= 24.0 or desp_drive >= 18.0):
+				state.tariff_squeezes[k] = true
+				if tr == "trade":
+					set_treaty(state, f1, f2, "peace")
+				set_escalation_stage(state, f1, f2, 2)
+				adjust_relation(state, f1, f2, -6)
+				DomesticFactionsType.nudge_bloc_lean(state, inst, "public", 4.0)
+				DomesticFactionsType.nudge_bloc_lean(state, inst, "merchants", -5.0)
+				state.add_log("TARIFF SQUEEZE: %s imposed punitive tariffs & lodged a formal protest against %s (%s)!" % [inst_n, tgt_n, top_causes], "alert")
+			elif cur_stg == 2 and esc_idx >= 70.0 and truce_rem <= 0.1:
+				set_escalation_stage(state, f1, f2, 3)
+				if tgt == pf:
+					push_inbox_proposal(state, inst, "border_demand",
+						"%s Issues Border Crisis Ultimatum" % inst_n,
+						"Driven by %s, %s demands 150 Cr in border concessions. Defying them pushes directly toward open war!" % [top_causes, inst_n],
+						150)
+				else:
+					state.add_log("BORDER CRISIS: %s issued a frontier ultimatum to %s over %s!" % [inst_n, tgt_n, top_causes], "alert")
+			elif cur_stg == 3 and esc_idx >= 82.0 and truce_rem <= 0.1 and inst != pf:
+				var multi_war: bool = is_at_war_with_any_major(state, inst)
+				var power_ok: bool = (inst_pow >= tgt_pow * 0.72 or inst_fd_sc >= 70.0)
+				var is_ai_pair: bool = (f1 != pf and f2 != pf)
+				var war_cap_ok: bool = (not is_ai_pair) or (wars_now < 2)
+				if power_ok and (not multi_war or esc_idx >= 92.0) and war_cap_ok:
+					var wr: Dictionary = declare_war(state, inst, tgt, true)
+					if bool(wr.get("ok", false)):
+						wars_now += 1
+			# Downward cooling transitions
+			elif cur_stg == 3 and esc_idx < 52.0:
+				set_escalation_stage(state, f1, f2, 2)
+				state.add_log("CRISIS EASED: %s & %s stepped down from Border Crisis to Tariff Squeeze." % [n1, n2], "info")
+			elif cur_stg == 2 and esc_idx < 36.0:
+				set_escalation_stage(state, f1, f2, 1)
+				state.tariff_squeezes.erase(k)
+				state.add_log("TARIFFS LIFTED: %s & %s eased back to Economic Strain as grievances cooled." % [n1, n2], "econ")
+			elif cur_stg == 1 and esc_idx < 18.0:
+				set_escalation_stage(state, f1, f2, 0)
+
+	# Player Domestic Bloc War Pressure Motions
+	for rv_v in pf_list:
+		var fid: String = str(rv_v)
+		if fid == pf or not state.empires.has(fid) or not _empire_has_systems(state, fid):
+			continue
+		if get_treaty(state, pf, fid) == "war" or truce_remaining_days(state, pf, fid) > 0.1:
+			continue
+		var stg_pf: int = get_escalation_stage(state, pf, fid)
+		if stg_pf < 1 or stg_pf > 3:
+			continue
+		var bp_pf: Dictionary = DomesticFactionsType.compute_bloc_war_pressure(state, pf, fid)
+		if float(bp_pf.get("pressure", 0.0)) < 45.0:
+			continue
+		var cd_k: String = "%s|%s" % [pf, fid]
+		if float(state.day_float) < float(state.bloc_motion_cooldowns.get(cd_k, -1.0)):
+			continue
+		var dup_motion: bool = false
+		for item in (state.diplomatic_inbox as Array):
+			var ind: Dictionary = item
+			if str(ind.get("kind", "")) == "bloc_war_motion" and str(ind.get("from_faction", "")) == fid:
+				dup_motion = true
+				break
+		if dup_motion:
+			continue
+		var cb_pf: Dictionary = get_casus_belli_info(state, pf, fid)
+		var r_name: String = str((state.FACTION_DEFS[fid] as Dictionary)["name"])
+		var gov_n: String = PoliticsSystemType.gov_body_name(pf)
+		var driving_a: Array = bp_pf.get("driving_blocs", []) as Array
+		var dr_str: String = " & ".join(PackedStringArray(driving_a)) if not driving_a.is_empty() else "Hawks"
+		var next_stg: int = mini(4, stg_pf + 1)
+		var m_title: String = "%s Demand Tariff Squeeze on %s" % [dr_str, r_name]
+		if stg_pf == 2:
+			m_title = "%s Push Border Ultimatum vs %s" % [dr_str, r_name]
+		elif stg_pf == 3:
+			m_title = "%s War Footing Motion Against %s" % [gov_n, r_name]
+		var m_body: String = "Domestic bloc pressure (%d%% — %s) cites %s. Endorse in %s to escalate (L%d), or counsel restraint to cool tensions." % [
+			roundi(float(bp_pf.get("pressure", 0.0))), str(bp_pf.get("label", "Hawkish Pressure")),
+			str(cb_pf.get("top_causes", "mounting grievances")), gov_n, next_stg
+		]
+		push_inbox_proposal(state, fid, "bloc_war_motion", m_title, m_body, next_stg)
+		state.bloc_motion_cooldowns[cd_k] = float(state.day_float) + BLOC_MOTION_COOLDOWN_DAYS
+	return wars_now
 
 
 static func sanitize_state(state, d: Dictionary) -> void:
@@ -1146,6 +1654,47 @@ static func sanitize_state(state, d: Dictionary) -> void:
 		for sk in (raw_sp as Dictionary).keys():
 			if bool((raw_sp as Dictionary)[sk]):
 				state.sensor_pacts[str(sk)] = true
+	state.grievances = {}
+	var raw_gr = d.get("grievances", {})
+	if typeof(raw_gr) == TYPE_DICTIONARY:
+		for gk in (raw_gr as Dictionary).keys():
+			var gv = (raw_gr as Dictionary)[gk]
+			if typeof(gv) != TYPE_DICTIONARY:
+				continue
+			var clean_rs: Array = []
+			var r_list = (gv as Dictionary).get("reasons", [])
+			var sum_w: float = 0.0
+			if typeof(r_list) == TYPE_ARRAY:
+				for rv in (r_list as Array):
+					if typeof(rv) != TYPE_DICTIONARY:
+						continue
+					var rd: Dictionary = rv
+					var w: float = clampf(float(rd.get("weight", 0.0)), 0.0, 60.0)
+					if w >= 0.5:
+						clean_rs.append({
+							"kind": str(rd.get("kind", "friction")),
+							"label": str(rd.get("label", "Friction")),
+							"weight": w,
+							"day": maxi(0, int(rd.get("day", 0))),
+						})
+						sum_w += w
+			state.grievances[str(gk)] = {"score": clampf(sum_w, 0.0, 100.0), "reasons": clean_rs}
+	state.escalation_levels = {}
+	var raw_el = d.get("escalation_levels", {})
+	if typeof(raw_el) == TYPE_DICTIONARY:
+		for ek in (raw_el as Dictionary).keys():
+			state.escalation_levels[str(ek)] = clampi(int((raw_el as Dictionary)[ek]), 0, 4)
+	state.tariff_squeezes = {}
+	var raw_ts = d.get("tariff_squeezes", {})
+	if typeof(raw_ts) == TYPE_DICTIONARY:
+		for tk in (raw_ts as Dictionary).keys():
+			if bool((raw_ts as Dictionary)[tk]):
+				state.tariff_squeezes[str(tk)] = true
+	state.bloc_motion_cooldowns = {}
+	var raw_bm = d.get("bloc_motion_cooldowns", {})
+	if typeof(raw_bm) == TYPE_DICTIONARY:
+		for bk in (raw_bm as Dictionary).keys():
+			state.bloc_motion_cooldowns[str(bk)] = maxf(0.0, float((raw_bm as Dictionary)[bk]))
 	init_diplomacy(state)
 
 

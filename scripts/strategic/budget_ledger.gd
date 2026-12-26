@@ -365,3 +365,78 @@ static func monthly_fiscal_tick(state) -> void:
 					decayed_cnt += 1
 			if is_player:
 				state.add_log("FLEET DECAY & CREW DESERTION (Stage 3: Debt %d Cr, Mo %d): Paychecks bounced! %d active warship(s) suffered -4%% hull & -5%% crew desertion (-2.0%% Approval)!" % [roundi(debt), dm, decayed_cnt], "alert")
+
+
+# Build 334: Calder / Haven Fiscal Desperation Curve — models Haven's structural dole deficit
+# driving expansionist conquest imperatives vs trade-dependent empires favoring defensive austerity.
+static func fiscal_desperation_info(state, faction_id: String) -> Dictionary:
+	var fallback := {
+		"score": 0.0,
+		"label": "Solvent",
+		"is_expansionist_driver": false,
+		"dole_pressure": 0.0,
+		"debt_pressure": 0.0,
+		"runway_pressure": 0.0,
+		"summary": "Solvent treasury",
+	}
+	if state == null or faction_id == "" or not state.empires.has(faction_id):
+		return fallback
+	var emp: Dictionary = state.empires[faction_id]
+	var proj: Dictionary = compute_projection(state, faction_id)
+	var debt_cr: float = float(emp.get("debt_cr", 0.0))
+	var debt_mo: int = int(emp.get("debt_months", 0))
+	var treas: float = float(emp.get("treasury", 0.0))
+	var full_net: float = float(proj.get("full_year_net_est", 0.0))
+	var runway: float = float(proj.get("runway_months", 999.0))
+	var is_haven: bool = (faction_id == "haven")
+	var start_yr: int = int(state.start_year) if "start_year" in state else 1905
+
+	var dole_p: float = 0.0
+	if is_haven:
+		var base_dole: float = clampf(float(state.day_float) / 18.0, 12.0, 34.0) if start_yr <= 1915 else 10.0
+		var deficit_add: float = 12.0 if (full_net < 0.0 or treas < 600.0) else 0.0
+		var occ_relief: int = int(emp.get("conquered_systems_count", 0))
+		if state.systems is Dictionary:
+			var total_owned: int = 0
+			for sid in state.systems.keys():
+				var s_d: Dictionary = state.systems[sid]
+				if str(s_d.get("owner", "")) == "haven" and str(s_d.get("original_owner", "haven")) != "haven":
+					total_owned += 1
+			occ_relief = maxi(occ_relief, total_owned)
+		var relief_p: float = 8.0 if occ_relief >= 2 else (4.0 if occ_relief == 1 else 0.0)
+		dole_p = clampf(base_dole + deficit_add - relief_p, 0.0, 45.0)
+	elif debt_mo >= 4:
+		dole_p = 6.0
+
+	var debt_p: float = clampf(float(debt_mo) * 7.5 + (10.0 if debt_cr > 250.0 else 0.0), 0.0, 40.0)
+	var runway_p: float = 0.0
+	if full_net < 0.0 and runway < 999.0:
+		runway_p = clampf((12.0 - runway) * 2.8, 0.0, 30.0)
+
+	var score: float = clampf(dole_p + debt_p + runway_p, 0.0, 100.0)
+	var is_exp_driver: bool = is_haven
+	var lbl: String = "Solvent"
+	if score >= 72.0:
+		lbl = "Expansionist Imperative" if is_exp_driver else "Fiscal Crisis"
+	elif score >= 50.0:
+		lbl = "Dole Crisis" if is_haven else "Severe Austerity"
+	elif score >= 28.0:
+		lbl = "Budget Strain"
+
+	var summary: String = "Solvent Treasury"
+	if is_haven and score >= 28.0:
+		summary = "Legislaturalist Dole & Deficit (%d%%)" % roundi(score)
+	elif score >= 50.0:
+		summary = "%s — %d Cr Debt (%d%%)" % [lbl, roundi(debt_cr), roundi(score)]
+	elif score >= 28.0:
+		summary = "Deficit / Debt Strain (%d%%)" % roundi(score)
+
+	return {
+		"score": score,
+		"label": lbl,
+		"is_expansionist_driver": is_exp_driver,
+		"dole_pressure": dole_p,
+		"debt_pressure": debt_p,
+		"runway_pressure": runway_p,
+		"summary": summary,
+	}

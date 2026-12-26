@@ -285,11 +285,17 @@ static func monthly_tick(state) -> void:
 		var blk_a := str(sa.get("blockaded_by", "")) != ""
 		var blk_b := str(sb.get("blockaded_by", "")) != ""
 		var at_war: bool = (owa != "" and owb != "" and bool(state.is_hostile(owa, owb)))
+		var tariffed: bool = false
+		if owa != "" and owb != "" and owa != owb and typeof(state.tariff_squeezes) == TYPE_DICTIONARY:
+			var tdk: String = str(state.diplo_key(owa, owb))
+			tariffed = bool((state.tariff_squeezes as Dictionary).get(tdk, false))
 		var decay := 1.2
 		if at_war:
 			decay = 8.0
 		elif blk_a or blk_b:
 			decay = 6.0
+		elif tariffed:
+			decay = 3.2
 		var new_val := maxf(0.0, float(rec.get("value", 0.0)) - decay)
 		var stg := stage_for_value(new_val)
 		rec["value"] = new_val
@@ -357,7 +363,12 @@ static func system_trade_bonus(state, sys_id: String, faction_id: String) -> Dic
 		if stg <= 0:
 			continue
 		var sdef := stage_def(stg)
-		out["econ_cr"] = float(out["econ_cr"]) + float(sdef["cr_per_side"])
+		var cr_side: float = float(sdef["cr_per_side"])
+		if other_owner != "" and faction_id != "" and other_owner != faction_id and typeof(state.tariff_squeezes) == TYPE_DICTIONARY:
+			var sdk: String = str(state.diplo_key(faction_id, other_owner))
+			if bool((state.tariff_squeezes as Dictionary).get(sdk, false)):
+				cr_side *= 0.65
+		out["econ_cr"] = float(out["econ_cr"]) + cr_side
 		out["spares"] = int(out["spares"]) + int(sdef["spares_per_side"])
 		out["approval"] = float(out["approval"]) + float(sdef["approval_per_side"])
 		out["customs_bonus"] = maxf(float(out["customs_bonus"]), float(sdef["customs_bonus"]))
@@ -370,7 +381,7 @@ static func system_trade_bonus(state, sys_id: String, faction_id: String) -> Dic
 			"stage_short": str(sdef["short"]),
 			"stage_name": str(sdef["name"]),
 			"value": val,
-			"cr": float(sdef["cr_per_side"]),
+			"cr": cr_side,
 			"spares": int(sdef["spares_per_side"]),
 		})
 	return out
