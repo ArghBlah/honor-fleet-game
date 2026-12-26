@@ -118,7 +118,8 @@ static func init_diplomacy(state) -> void:
 				if int(state.relations[k]) <= -30:
 					state.escalation_levels[k] = 1
 					if not state.grievances.has(k):
-						var r_lbl: String = "Legislaturalist Expansionism & Border Tension" if ((f1 == "haven" and f2 == "manticore") or (f1 == "manticore" and f2 == "haven")) else "Longstanding Frontier Friction"
+						var rand_wh_g: bool = bool(state.randomize_wormholes) if "randomize_wormholes" in state else false
+						var r_lbl: String = "Strategic Frontier & Trade Rivalry" if rand_wh_g else ("Legislaturalist Expansionism & Border Tension" if ((f1 == "haven" and f2 == "manticore") or (f1 == "manticore" and f2 == "haven")) else "Longstanding Frontier Friction")
 						add_grievance(state, f1, f2, "historical_rivalry", r_lbl, 22.0)
 				else:
 					state.escalation_levels[k] = 0
@@ -315,19 +316,34 @@ static func get_casus_belli_info(state, f1: String, f2: String) -> Dictionary:
 	var top_causes: String = " + ".join(top_arr) if not top_arr.is_empty() else "No active grievances"
 	var fd1: Dictionary = BudgetLedgerType.fiscal_desperation_info(state, f1)
 	var fd2: Dictionary = BudgetLedgerType.fiscal_desperation_info(state, f2)
+	var hub1: String = str(fd1.get("wormhole_hub_name", ""))
+	var hub2: String = str(fd2.get("wormhole_hub_name", ""))
 	var bp1: Dictionary = DomesticFactionsType.compute_bloc_war_pressure(state, f1, f2)
 	var bp2: Dictionary = DomesticFactionsType.compute_bloc_war_pressure(state, f2, f1)
 	var rel: int = get_relation(state, f1, f2)
 	var tr: String = get_treaty(state, f1, f2)
 	var truce_rem: float = truce_remaining_days(state, f1, f2)
-	var desp_drive: float = maxf(
-		float(fd1.get("score", 0.0)) * 0.36 if bool(fd1.get("is_expansionist_driver", false)) else 0.0,
-		float(fd2.get("score", 0.0)) * 0.36 if bool(fd2.get("is_expansionist_driver", false)) else 0.0
-	)
+	var fd1_sc: float = float(fd1.get("score", 0.0))
+	var fd2_sc: float = float(fd2.get("score", 0.0))
+	var econ1: float = BudgetLedgerType._empire_raw_econ_score(state, f1)
+	var econ2: float = BudgetLedgerType._empire_raw_econ_score(state, f2)
+	var d1_drive: float = fd1_sc * 0.34 if bool(fd1.get("is_expansionist_driver", false)) else 0.0
+	if d1_drive > 0.0:
+		if hub2 != "" and hub1 == "":
+			d1_drive += clampf((fd1_sc - 20.0) * 0.30, 6.0, 20.0)
+		elif hub1 == "" and hub2 == "" and econ2 < econ1:
+			d1_drive *= 0.55
+	var d2_drive: float = fd2_sc * 0.34 if bool(fd2.get("is_expansionist_driver", false)) else 0.0
+	if d2_drive > 0.0:
+		if hub1 != "" and hub2 == "":
+			d2_drive += clampf((fd2_sc - 20.0) * 0.30, 6.0, 20.0)
+		elif hub1 == "" and hub2 == "" and econ1 < econ2:
+			d2_drive *= 0.55
+	var desp_drive: float = maxf(d1_drive, d2_drive)
 	var bloc_drive: float = maxf(float(bp1.get("pressure", 0.0)), float(bp2.get("pressure", 0.0))) * 0.28
 	var rel_drive: float = clampf(float(-rel - 10) * 0.35, 0.0, 26.0)
 	var peace_damp: float = (18.0 if tr == "trade" else (12.0 if tr == "nap" else 0.0)) + (25.0 if truce_rem > 0.1 else 0.0)
-	if not bool(fd1.get("is_expansionist_driver", false)) and not bool(fd2.get("is_expansionist_driver", false)) and g_sc < 18.0:
+	if ((hub1 != "" and hub2 != "") or (fd1_sc < 25.0 and fd2_sc < 25.0)) and g_sc < 18.0:
 		peace_damp += 12.0
 	var esc_idx: float = clampf(g_sc * 0.72 + desp_drive + bloc_drive + rel_drive - peace_damp, 0.0, 100.0)
 	var headline: String = top_causes if not top_arr.is_empty() else "Opportunistic Escalation"
@@ -339,6 +355,8 @@ static func get_casus_belli_info(state, f1: String, f2: String) -> Dictionary:
 		"reasons": reasons,
 		"top_causes": top_causes,
 		"headline": headline,
+		"hub_f1": hub1,
+		"hub_f2": hub2,
 		"fiscal_f1": fd1,
 		"fiscal_f2": fd2,
 		"bloc_pressure_f1": bp1,
@@ -1481,14 +1499,22 @@ static func _step_escalation_ladder(state, pf: String, pf_list: Array, active_wa
 			# Ongoing structural grievances
 			var fd1: Dictionary = BudgetLedgerType.fiscal_desperation_info(state, f1)
 			var fd2: Dictionary = BudgetLedgerType.fiscal_desperation_info(state, f2)
+			var hub1: String = str(fd1.get("wormhole_hub_name", ""))
+			var hub2: String = str(fd2.get("wormhole_hub_name", ""))
 			var fd1_sc: float = float(fd1.get("score", 0.0))
 			var fd2_sc: float = float(fd2.get("score", 0.0))
-			if bool(fd1.get("is_expansionist_driver", false)) and fd1_sc >= 38.0:
+			if bool(fd1.get("is_expansionist_driver", false)) and fd1_sc >= 34.0:
 				var f1_name_d: String = str((state.FACTION_DEFS[f1] as Dictionary).get("short", f1.capitalize()))
-				add_grievance(state, f1, f2, "fiscal_desperation", "%s Dole & Fiscal Desperation" % f1_name_d, clampf((fd1_sc - 32.0) * 0.14, 3.0, 9.0))
-			if bool(fd2.get("is_expansionist_driver", false)) and fd2_sc >= 38.0:
+				if hub2 != "" and hub1 == "":
+					add_grievance(state, f1, f2, "junction_envy", "%s Covets %s Wormhole Junction (Fiscal Strain)" % [f1_name_d, hub2], clampf((fd1_sc - 26.0) * 0.18, 4.0, 11.0))
+				elif fd1_sc >= 48.0:
+					add_grievance(state, f1, f2, "fiscal_desperation", "%s Fiscal Desperation" % f1_name_d, clampf((fd1_sc - 42.0) * 0.11, 2.5, 6.5))
+			if bool(fd2.get("is_expansionist_driver", false)) and fd2_sc >= 34.0:
 				var f2_name_d: String = str((state.FACTION_DEFS[f2] as Dictionary).get("short", f2.capitalize()))
-				add_grievance(state, f1, f2, "fiscal_desperation", "%s Dole & Fiscal Desperation" % f2_name_d, clampf((fd2_sc - 32.0) * 0.14, 3.0, 9.0))
+				if hub1 != "" and hub2 == "":
+					add_grievance(state, f1, f2, "junction_envy", "%s Covets %s Wormhole Junction (Fiscal Strain)" % [f2_name_d, hub1], clampf((fd2_sc - 26.0) * 0.18, 4.0, 11.0))
+				elif fd2_sc >= 48.0:
+					add_grievance(state, f1, f2, "fiscal_desperation", "%s Fiscal Desperation" % f2_name_d, clampf((fd2_sc - 42.0) * 0.11, 2.5, 6.5))
 			if has_tariff_squeeze(state, f1, f2):
 				add_grievance(state, f1, f2, "tariff_squeeze", "Punitive Tariff Squeeze", 3.5)
 			if _has_contested_frontier_claim(state, f1, f2):
@@ -1501,16 +1527,22 @@ static func _step_escalation_ladder(state, pf: String, pf_list: Array, active_wa
 			var esc_idx: float = float(cb.get("escalation_index", 0.0))
 			var cur_stg: int = get_escalation_stage(state, f1, f2)
 			var desp_drive: float = maxf(
-				fd1_sc * 0.36 if bool(fd1.get("is_expansionist_driver", false)) else 0.0,
-				fd2_sc * 0.36 if bool(fd2.get("is_expansionist_driver", false)) else 0.0
+				fd1_sc * 0.34 if bool(fd1.get("is_expansionist_driver", false)) else 0.0,
+				fd2_sc * 0.34 if bool(fd2.get("is_expansionist_driver", false)) else 0.0
 			)
+			if bool(fd1.get("is_expansionist_driver", false)) and hub2 != "" and hub1 == "" and fd1_sc >= 28.0:
+				desp_drive = maxf(desp_drive, fd1_sc * 0.34 + clampf((fd1_sc - 20.0) * 0.30, 6.0, 20.0))
+			if bool(fd2.get("is_expansionist_driver", false)) and hub1 != "" and hub2 == "" and fd2_sc >= 28.0:
+				desp_drive = maxf(desp_drive, fd2_sc * 0.34 + clampf((fd2_sc - 20.0) * 0.30, 6.0, 20.0))
 			var top_causes: String = str(cb.get("top_causes", "Frontier Tension"))
 			var bp1: Dictionary = cb.get("bloc_pressure_f1", {})
 			var bp2: Dictionary = cb.get("bloc_pressure_f2", {})
 			var p1: float = empire_total_power(state, f1)
 			var p2: float = empire_total_power(state, f2)
-			var drive1: float = (fd1_sc if bool(fd1.get("is_expansionist_driver", false)) else 0.0) + float(bp1.get("pressure", 0.0)) + (12.0 if p1 >= p2 else 0.0)
-			var drive2: float = (fd2_sc if bool(fd2.get("is_expansionist_driver", false)) else 0.0) + float(bp2.get("pressure", 0.0)) + (12.0 if p2 > p1 else 0.0)
+			var envy1: float = 18.0 if (hub2 != "" and hub1 == "" and fd1_sc >= 28.0) else 0.0
+			var envy2: float = 18.0 if (hub1 != "" and hub2 == "" and fd2_sc >= 28.0) else 0.0
+			var drive1: float = (fd1_sc if bool(fd1.get("is_expansionist_driver", false)) else 0.0) + envy1 + float(bp1.get("pressure", 0.0)) + (12.0 if p1 >= p2 else 0.0)
+			var drive2: float = (fd2_sc if bool(fd2.get("is_expansionist_driver", false)) else 0.0) + envy2 + float(bp2.get("pressure", 0.0)) + (12.0 if p2 > p1 else 0.0)
 			var inst: String = f1 if drive1 >= drive2 else f2
 			var tgt: String = f2 if inst == f1 else f1
 			var inst_pow: float = p1 if inst == f1 else p2

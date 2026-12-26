@@ -769,7 +769,10 @@ static func system_monthly_output(state, sys: Dictionary, faction_id: String) ->
 	var doc_m: Dictionary = DomesticFactionsType.empire_doctrine_modifiers(state, faction_id)
 	var lane_b := TradeLanesType.system_trade_bonus(state, str(sys.get("id", "")), faction_id)
 	var lane_cr_eff: float = float(lane_b["econ_cr"]) * float(doc_m.get("trade_mult", 1.0))
-	var econ_cr := (float(sys.get("econ", 0)) * float(fdef.get("trade_mult", 1.0)) * 0.19 * float(f_spec["econ_mult"]) * status_mult * polity_econ * float(doc_m.get("econ_mult", 1.0))) + lane_cr_eff
+	var is_wh_hub: bool = bool(sys.get("wormhole_hub", false))
+	var wh_mult: float = 1.28 if is_wh_hub else 1.0
+	var wh_tolls_cr: float = (18.0 * status_mult) if is_wh_hub else 0.0
+	var econ_cr := (float(sys.get("econ", 0)) * float(fdef.get("trade_mult", 1.0)) * 0.19 * float(f_spec["econ_mult"]) * status_mult * polity_econ * float(doc_m.get("econ_mult", 1.0)) * wh_mult) + wh_tolls_cr + lane_cr_eff
 	var base_msl := float(sys.get("msl_prod", 0)) * float(f_spec["msl_mult"]) * depot_msl_mult * ord_msl_mult * 0.75 * tech_yield * raid_msl_mult * status_mult * float(doc_m.get("msl_mult", 1.0))
 	var bd := MissileTypesType.empty_stocks()
 	for mt in MissileTypesType.ORDER:
@@ -792,6 +795,8 @@ static func system_monthly_output(state, sys: Dictionary, faction_id: String) ->
 		"spares_foundry_lv": fnd_lv,
 		"industry_build_job": (sys.get("industry_build_job", {}) as Dictionary).duplicate(true),
 		"econ_cr": econ_cr,
+		"wormhole_hub": is_wh_hub,
+		"wh_tolls_cr": wh_tolls_cr,
 		"trade_lane_cr": lane_cr_eff,
 		"trade_lane_spares": int(lane_b["spares"]),
 		"missiles": msl,

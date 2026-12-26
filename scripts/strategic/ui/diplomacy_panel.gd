@@ -791,6 +791,12 @@ func refresh(st: StrategicStateType) -> void:
 					var rd: Dictionary = rv as Dictionary
 					tip_lines.append("• %s (+%d)" % [str(rd.get("label", "Friction")), roundi(float(rd.get("weight", 0.0)))])
 			tip_lines.append("%s Fiscal State: %s — %s" % [emp_short, str(fd_them.get("label", "Solvent")), str(fd_them.get("summary", "Solvent Treasury"))])
+			var cb_hub_them: String = str(cb_info.get("hub_f2", ""))
+			var cb_hub_us: String = str(cb_info.get("hub_f1", ""))
+			if cb_hub_them != "":
+				tip_lines.append("Wormhole Magnet: %s controls %s Junction (+Transit Tolls — prime target for strained rivals)" % [emp_short, cb_hub_them])
+			elif cb_hub_us != "":
+				tip_lines.append("Strategic Prize: We control %s Junction (+Transit Tolls — coveting rivals escalate faster)" % cb_hub_us)
 			tip_lines.append("Our Bloc War Pressure: %s" % str(bp_us.get("summary", "Calm (0%)")))
 			tip_lines.append("%s Bloc War Pressure: %s" % [emp_short, str(bp_them.get("summary", "Calm (0%)"))])
 			mood_l.tooltip_text = "\n".join(tip_lines)
@@ -988,9 +994,9 @@ func _refresh_politics(pf: String, emp: Dictionary) -> void:
 		var fd_pf_sc: float = float(fd_pf.get("score", 0.0))
 		if fd_pf_sc >= 25.0:
 			var fd_col: Color = Color(1.0, 0.42, 0.34) if fd_pf_sc >= 55.0 else Color(1.0, 0.78, 0.34)
-			var fd_tip: String = "Imperial Fiscal Stress: %d%% (%s)\n• %s\n• Debt Pressure: %d · Runway Pressure: %d · Dole Pressure: %d" % [
+			var fd_tip: String = "Imperial Fiscal Stress: %d%% (%s)\n• %s\n• Debt Pressure: %d · Runway Pressure: %d · Structural/Dole Pressure: %d" % [
 				roundi(fd_pf_sc), str(fd_pf.get("label", "Budget Strain")), str(fd_pf.get("summary", "")),
-				roundi(float(fd_pf.get("debt_pressure", 0.0))), roundi(float(fd_pf.get("runway_pressure", 0.0))), roundi(float(fd_pf.get("dole_pressure", 0.0)))]
+				roundi(float(fd_pf.get("debt_pressure", 0.0))), roundi(float(fd_pf.get("runway_pressure", 0.0))), roundi(float(fd_pf.get("structural_pressure", fd_pf.get("dole_pressure", 0.0))))]
 			gov_pills_row.add_child(CicWidgetsType.make_stat_pill("credits", "%s %d%%" % [str(fd_pf.get("label", "Strain")), roundi(fd_pf_sc)], fd_col, fd_tip, true))
 		var top_bp_val: float = 0.0
 		var top_bp_short: String = ""

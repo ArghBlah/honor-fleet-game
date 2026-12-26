@@ -920,8 +920,18 @@ static func respond_to_mandate(state, faction_id: String, mandate_id: String, ch
 	return {"ok": false, "msg": "Unknown response."}
 
 
-# Build 334: Pure leaf-module helper evaluating domestic bloc war pressure against a specific rival.
-# Reads state.grievances / state.escalation_levels / state.tariff_squeezes directly (zero circular preloads).
+static func _empire_has_wormhole_hub(state, fid: String) -> bool:
+	if state == null or fid == "" or typeof(state.systems) != TYPE_DICTIONARY:
+		return false
+	for sid in state.systems.keys():
+		var s_d: Dictionary = state.systems[sid]
+		if str(s_d.get("owner", "")) == fid and bool(s_d.get("wormhole_hub", false)):
+			return true
+	return false
+
+
+# Build 334/335: Pure leaf-module helper evaluating domestic bloc war pressure against a specific rival.
+# Reads state.grievances / state.escalation_levels / state.tariff_squeezes / state.systems directly (zero circular preloads).
 static func compute_bloc_war_pressure(state, faction_id: String, rival_id: String) -> Dictionary:
 	var fallback := {
 		"pressure": 0.0,
@@ -958,10 +968,12 @@ static func compute_bloc_war_pressure(state, faction_id: String, rival_id: Strin
 		tariff_active = bool((state.tariff_squeezes as Dictionary).get(dk, false))
 
 	var driving: Array[String] = []
+	var in_fiscal_strain: bool = int(emp.get("debt_months", 0)) >= 1 or float(emp.get("treasury", 0.0)) < 450.0
+	var rival_has_hub: bool = _empire_has_wormhole_hub(state, rival_id) and not _empire_has_wormhole_hub(state, faction_id)
 	var p_hawk: float = maxf(0.0, p_lean) * 0.42
 	if p_hawk >= 10.0:
 		driving.append("Public Hawks")
-	var m_prot: float = maxf(0.0, -m_lean) * 0.28 + (10.0 if tariff_active else 0.0)
+	var m_prot: float = maxf(0.0, -m_lean) * 0.28 + (10.0 if tariff_active else 0.0) + (8.0 if (in_fiscal_strain and rival_has_hub) else 0.0)
 	if m_prot >= 10.0:
 		driving.append("Protectionist Cartels")
 	var a_push: float = 0.0
@@ -969,7 +981,7 @@ static func compute_bloc_war_pressure(state, faction_id: String, rival_id: Strin
 		a_push = clampf((a_loy - 45.0) * 0.30, 0.0, 16.0) + (8.0 if stage >= 2 else 0.0)
 	if a_push >= 10.0:
 		driving.append("Admiralty")
-	var n_push: float = (16.0 if (faction_id == "haven" and int(emp.get("debt_months", 0)) >= 1) else 0.0) + (12.0 if g_score >= 30.0 else 0.0)
+	var n_push: float = (14.0 if in_fiscal_strain else 0.0) + (10.0 if (in_fiscal_strain and rival_has_hub) else 0.0) + (12.0 if g_score >= 30.0 else 0.0)
 	if n_push >= 10.0:
 		driving.append("Legislaturalists" if faction_id == "haven" else "Great Houses")
 
@@ -1061,11 +1073,11 @@ static func monthly_tick(state) -> void:
 				if typeof(g_rec_v) == TYPE_DICTIONARY:
 					max_g = maxf(max_g, float((g_rec_v as Dictionary).get("score", 0.0)))
 				max_stg = maxi(max_stg, int((state.escalation_levels as Dictionary).get(dk, 0)))
-		var haven_dole_stress: bool = (f_str == "haven" and (float(emp.get("debt_cr", 0.0)) > 0.1 or float(emp.get("treasury", 0.0)) < 600.0))
+		var fiscal_stress: bool = (float(emp.get("debt_cr", 0.0)) > 0.1 or float(emp.get("treasury", 0.0)) < 500.0)
 		if at_war:
 			nudge_bloc_lean(state, f_str, "merchants", -3.0)
 			nudge_bloc_lean(state, f_str, "public", 4.0)
-		elif max_g >= 18.0 or max_stg >= 1 or haven_dole_stress:
+		elif max_g >= 18.0 or max_stg >= 1 or fiscal_stress:
 			var hawk_push: float = clampf(2.2 + max_g * 0.04 + float(max_stg) * 0.6, 2.2, 4.5)
 			var prot_push: float = clampf(1.8 + float(max_stg) * 0.45, 1.8, 3.2)
 			nudge_bloc_lean(state, f_str, "public", hawk_push)

@@ -367,13 +367,46 @@ static func monthly_fiscal_tick(state) -> void:
 				state.add_log("FLEET DECAY & CREW DESERTION (Stage 3: Debt %d Cr, Mo %d): Paychecks bounced! %d active warship(s) suffered -4%% hull & -5%% crew desertion (-2.0%% Approval)!" % [roundi(debt), dm, decayed_cnt], "alert")
 
 
-# Build 334: Calder / Haven Fiscal Desperation Curve — models Haven's structural dole deficit
-# driving expansionist conquest imperatives vs trade-dependent empires favoring defensive austerity.
+# Build 335: Wormhole Junction control helpers — any empire holding a Junction receives transit tolls
+# and becomes a high-value economic prize for fiscally strained rivals.
+static func empire_wormhole_hub_name(state, faction_id: String) -> String:
+	if state == null or faction_id == "" or typeof(state.systems) != TYPE_DICTIONARY:
+		return ""
+	for sid in state.systems.keys():
+		var s_d: Dictionary = state.systems[sid]
+		if str(s_d.get("owner", "")) == faction_id and bool(s_d.get("wormhole_hub", false)):
+			return str(s_d.get("name", sid))
+	return ""
+
+
+static func empire_holds_wormhole_hub(state, faction_id: String) -> bool:
+	return empire_wormhole_hub_name(state, faction_id) != ""
+
+
+static func _empire_raw_econ_score(state, faction_id: String) -> float:
+	if state == null or faction_id == "" or typeof(state.systems) != TYPE_DICTIONARY:
+		return 0.0
+	var total: float = 0.0
+	for sid in state.systems.keys():
+		var s_d: Dictionary = state.systems[sid]
+		if str(s_d.get("owner", "")) == faction_id:
+			var e: float = float(s_d.get("econ", 0.0))
+			if bool(s_d.get("wormhole_hub", false)):
+				e = e * 1.28 + 90.0
+			total += e
+	return total
+
+
+# Build 334/335: Universal Fiscal Desperation Curve — applies equally to ANY empire experiencing
+# structural deficits, thin reserves, debt, or lacking a Wormhole Junction compared to richer rivals.
 static func fiscal_desperation_info(state, faction_id: String) -> Dictionary:
 	var fallback := {
 		"score": 0.0,
 		"label": "Solvent",
 		"is_expansionist_driver": false,
+		"holds_wormhole_hub": false,
+		"wormhole_hub_name": "",
+		"structural_pressure": 0.0,
 		"dole_pressure": 0.0,
 		"debt_pressure": 0.0,
 		"runway_pressure": 0.0,
@@ -388,43 +421,67 @@ static func fiscal_desperation_info(state, faction_id: String) -> Dictionary:
 	var treas: float = float(emp.get("treasury", 0.0))
 	var full_net: float = float(proj.get("full_year_net_est", 0.0))
 	var runway: float = float(proj.get("runway_months", 999.0))
-	var is_haven: bool = (faction_id == "haven")
 	var start_yr: int = int(state.start_year) if "start_year" in state else 1905
+	var rand_wh: bool = bool(state.randomize_wormholes) if "randomize_wormholes" in state else false
+	var hub_name: String = empire_wormhole_hub_name(state, faction_id)
+	var holds_hub: bool = (hub_name != "")
 
-	var dole_p: float = 0.0
-	if is_haven:
-		var base_dole: float = clampf(float(state.day_float) / 18.0, 12.0, 34.0) if start_yr <= 1915 else 10.0
-		var deficit_add: float = 12.0 if (full_net < 0.0 or treas < 600.0) else 0.0
-		var occ_relief: int = int(emp.get("conquered_systems_count", 0))
-		if state.systems is Dictionary:
-			var total_owned: int = 0
-			for sid in state.systems.keys():
-				var s_d: Dictionary = state.systems[sid]
-				if str(s_d.get("owner", "")) == "haven" and str(s_d.get("original_owner", "haven")) != "haven":
-					total_owned += 1
-			occ_relief = maxi(occ_relief, total_owned)
-		var relief_p: float = 8.0 if occ_relief >= 2 else (4.0 if occ_relief == 1 else 0.0)
-		dole_p = clampf(base_dole + deficit_add - relief_p, 0.0, 45.0)
-	elif debt_mo >= 4:
-		dole_p = 6.0
+	var structural_p: float = 0.0
+	if full_net < 0.0:
+		structural_p += 12.0
+	if treas < 500.0:
+		structural_p += 10.0
+	elif treas < 900.0 and full_net < 0.0:
+		structural_p += 5.0
+
+	if not holds_hub and typeof(state.systems) == TYPE_DICTIONARY:
+		var my_econ: float = maxf(1.0, _empire_raw_econ_score(state, faction_id))
+		for other_v in state.PLAYABLE_FACTIONS:
+			var other_id: String = str(other_v)
+			if other_id != faction_id and empire_holds_wormhole_hub(state, other_id):
+				if _empire_raw_econ_score(state, other_id) >= my_econ * 1.25:
+					structural_p += 8.0
+					break
+
+	# Canonical non-randomized historical head-start: Haven's Legislaturalist dole overhead
+	if not rand_wh and faction_id == "haven" and start_yr <= 1915 and not holds_hub:
+		structural_p += clampf(float(state.day_float) / 22.0, 10.0, 22.0)
+
+	# Universal conquest relief for any empire
+	var occ_relief: int = int(emp.get("conquered_systems_count", 0))
+	if typeof(state.systems) == TYPE_DICTIONARY:
+		var total_conq: int = 0
+		for sid in state.systems.keys():
+			var s_d: Dictionary = state.systems[sid]
+			if str(s_d.get("owner", "")) == faction_id and str(s_d.get("original_owner", faction_id)) != faction_id:
+				total_conq += 1
+		occ_relief = maxi(occ_relief, total_conq)
+	structural_p -= minf(8.0, float(occ_relief) * 4.0)
+
+	# Wormhole Junction prosperity cushion when solvent
+	if holds_hub and debt_cr <= 0.01:
+		structural_p -= 10.0
+	structural_p = clampf(structural_p, 0.0, 42.0)
 
 	var debt_p: float = clampf(float(debt_mo) * 7.5 + (10.0 if debt_cr > 250.0 else 0.0), 0.0, 40.0)
 	var runway_p: float = 0.0
 	if full_net < 0.0 and runway < 999.0:
 		runway_p = clampf((12.0 - runway) * 2.8, 0.0, 30.0)
 
-	var score: float = clampf(dole_p + debt_p + runway_p, 0.0, 100.0)
-	var is_exp_driver: bool = is_haven
+	var score: float = clampf(structural_p + debt_p + runway_p, 0.0, 100.0)
+	var is_exp_driver: bool = (score >= 38.0 and not holds_hub) or score >= 68.0
+	var is_canon_dole: bool = (faction_id == "haven" and not rand_wh and not holds_hub)
+
 	var lbl: String = "Solvent"
 	if score >= 72.0:
 		lbl = "Expansionist Imperative" if is_exp_driver else "Fiscal Crisis"
 	elif score >= 50.0:
-		lbl = "Dole Crisis" if is_haven else "Severe Austerity"
+		lbl = "Dole Crisis" if is_canon_dole else "Fiscal Desperation"
 	elif score >= 28.0:
 		lbl = "Budget Strain"
 
-	var summary: String = "Solvent Treasury"
-	if is_haven and score >= 28.0:
+	var summary: String = "Solvent Treasury (%s Junction)" % hub_name if holds_hub else "Solvent Treasury"
+	if is_canon_dole and score >= 28.0:
 		summary = "Legislaturalist Dole & Deficit (%d%%)" % roundi(score)
 	elif score >= 50.0:
 		summary = "%s — %d Cr Debt (%d%%)" % [lbl, roundi(debt_cr), roundi(score)]
@@ -435,7 +492,10 @@ static func fiscal_desperation_info(state, faction_id: String) -> Dictionary:
 		"score": score,
 		"label": lbl,
 		"is_expansionist_driver": is_exp_driver,
-		"dole_pressure": dole_p,
+		"holds_wormhole_hub": holds_hub,
+		"wormhole_hub_name": hub_name,
+		"structural_pressure": structural_p,
+		"dole_pressure": structural_p,
 		"debt_pressure": debt_p,
 		"runway_pressure": runway_p,
 		"summary": summary,
