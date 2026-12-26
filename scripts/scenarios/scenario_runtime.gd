@@ -53,6 +53,7 @@ var _scratch_ring := PackedVector2Array()
 var _scratch_lit := PackedVector2Array()
 var _asteroid_dust_tex: GradientTexture2D
 var _asteroid_field_cache: Dictionary = {}
+var _nebula_vol_cache: Dictionary = {}
 
 
 func _init(host: Control) -> void:
@@ -93,6 +94,8 @@ func clear() -> void:
 	inspect_popup = null
 	action_btn_rect = Rect2()
 	action_btn_info = {}
+	if _nebula_vol_cache.size() > 24:
+		_nebula_vol_cache.clear()
 	back_editor_rect = Rect2()
 	test_mode_active = false
 
@@ -572,22 +575,73 @@ func sensor_range_mult(observer_pos: Vector2, target_pos: Vector2) -> float:
 	return mult
 
 
-func missile_mql_mod(shooter_pos: Vector2, target_pos: Vector2) -> int:
-	if terrain.is_empty():
-		return 0
-	var worst := 0
+func is_terrain_los_blocked(from_pos: Vector2, to_pos: Vector2) -> bool:
+	if terrain.is_empty() or from_pos.distance_to(to_pos) <= 16.0:
+		return false
 	for t_item in terrain:
-		if str(t_item["kind"]) == "asteroid":
-			var pos := Vector2(t_item["pos"])
-			var bound_r: float = float(t_item.get("radius", 0.0))
+		var td: Dictionary = t_item
+		var dens: String = str(td.get("density", "standard"))
+		if dens != "dense":
+			continue
+		var kind: String = str(td.get("kind", ""))
+		if kind != "nebula" and kind != "asteroid":
+			continue
+		var pos: Vector2 = Vector2(td["pos"])
+		var core_r: Vector2 = Vector2(td["radii"]) * (0.60 if kind == "nebula" else 0.52)
+		var rot: float = float(td.get("rotation_deg", 0.0))
+		if ScenarioDataType.point_in_terrain(from_pos, pos, core_r, rot) or ScenarioDataType.point_in_terrain(to_pos, pos, core_r, rot):
+			continue
+		if ScenarioDataType.segment_hits_terrain(from_pos, to_pos, pos, core_r, rot):
+			return true
+	return false
+
+
+func missile_mql_mod(shooter_pos: Vector2, target_pos: Vector2) -> int:
+	var worst: int = 0
+	if not terrain.is_empty():
+		for t_item in terrain:
+			var td: Dictionary = t_item
+			var kind: String = str(td.get("kind", ""))
+			if kind != "asteroid" and kind != "nebula":
+				continue
+			var pos: Vector2 = Vector2(td["pos"])
+			var bound_r: float = float(td.get("radius", 0.0))
 			var seg_d: Vector2 = target_pos - shooter_pos
 			var len_sq: float = seg_d.length_squared()
 			var t_p: float = clampf((pos - shooter_pos).dot(seg_d) / len_sq, 0.0, 1.0) if len_sq > 0.0001 else 0.0
-			if (shooter_pos + seg_d * t_p).distance_squared_to(pos) > bound_r * bound_r:
+			if (shooter_pos + seg_d * t_p).distance_squared_to(pos) > bound_r * bound_r and pos.distance_squared_to(target_pos) > bound_r * bound_r:
 				continue
-			if ScenarioDataType.segment_hits_terrain(shooter_pos, target_pos, pos, Vector2(t_item["radii"]), float(t_item.get("rotation_deg", 0.0))):
-				worst = maxi(worst, ScenarioDataType.terrain_mql_penalty("asteroid", str(t_item.get("density", "standard"))))
+			var radii: Vector2 = Vector2(td["radii"])
+			var rot: float = float(td.get("rotation_deg", 0.0))
+			if ScenarioDataType.point_in_terrain(target_pos, pos, radii, rot) or ScenarioDataType.segment_hits_terrain(shooter_pos, target_pos, pos, radii, rot):
+				worst = maxi(worst, ScenarioDataType.terrain_mql_penalty(kind, str(td.get("density", "standard"))))
+	if g != null and g.tactical_map_draw_ops != null and bool(g.tactical_map_draw_ops.is_los_blocked(shooter_pos, target_pos)):
+		worst = mini(4, worst + 1)
 	return worst
+
+
+func beam_accuracy_mult(shooter_pos: Vector2, target_pos: Vector2) -> float:
+	var mult: float = 1.0
+	if not terrain.is_empty():
+		for t_item in terrain:
+			var td: Dictionary = t_item
+			var kind: String = str(td.get("kind", ""))
+			if kind != "nebula" and kind != "asteroid":
+				continue
+			var pos: Vector2 = Vector2(td["pos"])
+			var bound_r: float = float(td.get("radius", 0.0))
+			var seg_d: Vector2 = target_pos - shooter_pos
+			var len_sq: float = seg_d.length_squared()
+			var t_p: float = clampf((pos - shooter_pos).dot(seg_d) / len_sq, 0.0, 1.0) if len_sq > 0.0001 else 0.0
+			if (shooter_pos + seg_d * t_p).distance_squared_to(pos) > bound_r * bound_r and pos.distance_squared_to(target_pos) > bound_r * bound_r and pos.distance_squared_to(shooter_pos) > bound_r * bound_r:
+				continue
+			var radii: Vector2 = Vector2(td["radii"])
+			var rot: float = float(td.get("rotation_deg", 0.0))
+			if ScenarioDataType.point_in_terrain(target_pos, pos, radii, rot) or ScenarioDataType.point_in_terrain(shooter_pos, pos, radii, rot) or ScenarioDataType.segment_hits_terrain(shooter_pos, target_pos, pos, radii, rot):
+				mult = minf(mult, ScenarioDataType.terrain_beam_accuracy_mult(kind, str(td.get("density", "standard"))))
+	if g != null and g.tactical_map_draw_ops != null and bool(g.tactical_map_draw_ops.is_los_blocked(shooter_pos, target_pos)):
+		mult *= 0.45
+	return maxf(0.25, mult)
 
 
 static func fort_aura_range(tier: int) -> float:
@@ -1503,32 +1557,51 @@ func draw_terrain_and_entities(mid_world: Vector2, mid_screen: Vector2, px: floa
 		var max_r_px := maxf(r_px.x, r_px.y)
 		match kind:
 			"nebula":
-				var alpha_m: float = 0.065 if dens == "dense" else (0.032 if dens == "light" else 0.048)
-				var u_out: PackedVector2Array = t_item.get("unit_outer", PackedVector2Array())
-				var u_ma: PackedVector2Array = t_item.get("unit_mid_a", PackedVector2Array())
-				var u_mb: PackedVector2Array = t_item.get("unit_mid_b", PackedVector2Array())
-				var u_in: PackedVector2Array = t_item.get("unit_inner", PackedVector2Array())
-				var outer: PackedVector2Array = _transform_unit_ellipse(u_out, c, px, _scratch_poly) if not u_out.is_empty() else ScenarioDataType.ellipse_points(c, r_px, rot, 56)
-				g.draw_colored_polygon(outer, Color(0.24, 0.36, 0.56, alpha_m))
-				var n_pts: int = outer.size()
-				for ni in range(0, n_pts, 2):
-					g.draw_line(outer[ni], outer[(ni + 1) % n_pts], Color(0.58, 0.72, 0.92, 0.28), 1.0, true)
-				var mid_a: PackedVector2Array = _transform_unit_ellipse(u_ma, c + Vector2(r_px.x * 0.06, -r_px.y * 0.04), px, _scratch_poly) if not u_ma.is_empty() else ScenarioDataType.ellipse_points(c + Vector2(r_px.x * 0.06, -r_px.y * 0.04), r_px * 0.84, rot + 0.18, 48)
-				g.draw_colored_polygon(mid_a, Color(0.36, 0.28, 0.64, alpha_m * 0.92))
-				var mid_b: PackedVector2Array = _transform_unit_ellipse(u_mb, c + Vector2(-r_px.x * 0.07, r_px.y * 0.05), px, _scratch_poly) if not u_mb.is_empty() else ScenarioDataType.ellipse_points(c + Vector2(-r_px.x * 0.07, r_px.y * 0.05), r_px * 0.66, rot - 0.22, 44)
-				g.draw_colored_polygon(mid_b, Color(0.28, 0.48, 0.62, alpha_m * 0.80))
-				var inner: PackedVector2Array = _transform_unit_ellipse(u_in, c, px, _scratch_poly) if not u_in.is_empty() else ScenarioDataType.ellipse_points(c, r_px * 0.44, rot + 0.35, 36)
-				g.draw_colored_polygon(inner, Color(0.52, 0.36, 0.78, alpha_m * 0.72))
-				var smult := roundi(ScenarioDataType.terrain_sensor_mult("nebula", dens) * 100.0)
-				var n_lbl: String = "%s (%s Nebula · %d%% sens)" % [str(t_item["name"]), dens.capitalize(), smult]
+				var neb_tex: ImageTexture = _get_nebula_volumetric_tex(t_item)
+				var rot_rad: float = deg_to_rad(rot)
+				var draw_sz: Vector2 = r_px * 2.24
+				var gt_neb: float = float(g.get("game_time")) if g != null and g.get("game_time") != null else 0.0
+				var drift_seed: float = float(absi(hash(str(t_item.get("name", "neb")))) % 628) * 0.01
+				var drift_off := Vector2(sin(gt_neb * 0.08 + drift_seed), cos(gt_neb * 0.06 + drift_seed)) * clampf(max_r_px * 0.045, 2.0, 14.0)
+				# Base volumetric FBM cloud pass + softly counter-drifting ionized filament pass
+				g.draw_set_transform(c, rot_rad, Vector2.ONE)
+				g.draw_texture_rect(neb_tex, Rect2(-draw_sz * 0.5, draw_sz), false, Color(1.0, 1.0, 1.0, 0.92))
+				g.draw_set_transform(c + drift_off, rot_rad + 0.08, Vector2.ONE)
+				g.draw_texture_rect(neb_tex, Rect2(-draw_sz * 0.44, draw_sz * 0.88), false, Color(1.0, 1.0, 1.0, 0.48))
+				g.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+				# Subtle ionized dust-mote sparkles inside the cloud
+				var mote_rng := RandomNumberGenerator.new()
+				mote_rng.seed = absi(hash(str(t_item.get("name", "neb")) + "|motes"))
+				var mote_n: int = 16 if dens == "dense" else (11 if dens == "standard" else 7)
+				for mi in range(mote_n):
+					var ma_off: Vector2 = Vector2(mote_rng.randf_range(-0.62, 0.62) * r_px.x, mote_rng.randf_range(-0.62, 0.62) * r_px.y).rotated(rot_rad)
+					var tw_m: float = 0.35 + 0.65 * sin(gt_neb * 1.4 + float(mi) * 1.9 + drift_seed)
+					g.draw_circle(c + ma_off, mote_rng.randf_range(0.9, 1.8), Color(0.76, 0.92, 1.0, 0.24 * tw_m))
+				var hov_neb: bool = Vector2(g.map_hover).distance_to(c) <= max_r_px * 1.05
+				if bool(g.get("arcs_pinned")) or hov_neb:
+					var u_out: PackedVector2Array = t_item.get("unit_outer", PackedVector2Array())
+					var outer: PackedVector2Array = _transform_unit_ellipse(u_out, c, px, _scratch_poly) if not u_out.is_empty() else ScenarioDataType.ellipse_points(c, r_px, rot, 56)
+					var n_pts: int = outer.size()
+					var perim_a: float = 0.38 if bool(g.get("arcs_pinned")) else 0.24
+					for ni in range(0, n_pts, 2):
+						g.draw_line(outer[ni], outer[(ni + 1) % n_pts], Color(0.58, 0.78, 0.96, perim_a), 1.0, true)
+				var smult: int = roundi(ScenarioDataType.terrain_sensor_mult("nebula", dens) * 100.0)
+				var beam_pen_n: int = roundi((1.0 - ScenarioDataType.terrain_beam_accuracy_mult("nebula", dens)) * 100.0)
+				var mql_pen_n: int = ScenarioDataType.terrain_mql_penalty("nebula", dens)
+				var los_tag_n: String = " · LOS block" if dens == "dense" else ""
+				var mql_tag_n: String = (" · +%d MQL" % mql_pen_n) if mql_pen_n > 0 else ""
+				var n_lbl: String = "%s (%s Nebula · %d%% sens%s · -%d%% beam%s)" % [str(t_item["name"]), dens.capitalize(), smult, los_tag_n, beam_pen_n, mql_tag_n]
 				var n_sz: Vector2 = font.get_string_size(n_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10)
 				var n_pos: Vector2 = c + Vector2(-n_sz.x * 0.5, -r_px.y - 6.0)
-				g.draw_rect(Rect2(n_pos.x - 4.0, n_pos.y - 11.0, n_sz.x + 8.0, 15.0), Color(0.016, 0.040, 0.062, 0.72), true)
-				g.draw_string(font, n_pos, n_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.76, 0.84, 0.96, 0.84))
+				g.draw_rect(Rect2(n_pos.x - 4.0, n_pos.y - 11.0, n_sz.x + 8.0, 15.0), Color(0.016, 0.040, 0.062, 0.76), true)
+				g.draw_string(font, n_pos, n_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.76, 0.86, 0.98, 0.88))
 			"asteroid":
 				var ast_d: Dictionary = _get_asteroid_cluster_data(t_item)
 				var d_tex: GradientTexture2D = _ensure_asteroid_dust_tex()
 				var field_w_pos: Vector2 = Vector2(t_item["pos"])
+				var l_dir_a := Vector2(-0.72, -0.68)
+				if g != null and g.tactical_map_draw_ops != null and g.tactical_map_draw_ops.has_method("get_light_dir"):
+					l_dir_a = g.tactical_map_draw_ops.get_light_dir()
 				# 1. Soft mineral dust haze clouds (no hard ellipse outline border!)
 				for cl_raw in (ast_d["clouds"] as Array):
 					var cl: Dictionary = cl_raw as Dictionary
@@ -1549,7 +1622,7 @@ func draw_terrain_and_entities(mid_world: Vector2, mid_screen: Vector2, px: floa
 					var s_sz: float = clampf(float(sh_d["sz"]) * (0.55 + px * 0.045), 1.1, 4.2)
 					var sh_c := Color(0.70, 0.64, 0.56, float(sh_d["a"])) if bool(sh_d["bright"]) else Color(0.32, 0.30, 0.28, float(sh_d["a"]))
 					g.draw_circle(sp_r, s_sz, sh_c)
-				# 3. Hero craggy sunlit 2D boulders (directional upper-left sun facet + shadow base + rim)
+				# 3. Hero craggy sunlit 2D boulders (depth drop shadow + directional sun facet + shadow base + rim)
 				for bd_raw in (ast_d["boulders"] as Array):
 					var bd: Dictionary = bd_raw as Dictionary
 					var bp: Vector2 = mid_screen + (field_w_pos + Vector2(bd["off"]) - mid_world) * px
@@ -1567,25 +1640,27 @@ func draw_terrain_and_entities(mid_world: Vector2, mid_screen: Vector2, px: floa
 						_scratch_lit[bvi] = bp + b_lit[bvi] * b_rad
 					_scratch_ring[bv_n] = _scratch_poly[0]
 					var bt: float = float(bd["tint"])
+					g.draw_circle(bp - l_dir_a * (b_rad * 0.24), b_rad * 0.88, Color(0.01, 0.015, 0.024, 0.36))
 					var shadow_col := Color(clampf(0.14 * bt, 0.09, 0.22), clampf(0.16 * bt, 0.10, 0.24), clampf(0.18 * bt, 0.11, 0.26), 0.96)
-					var sunlit_col := Color(clampf(0.42 * bt, 0.28, 0.56), clampf(0.40 * bt, 0.26, 0.54), clampf(0.37 * bt, 0.24, 0.50), 0.90)
+					var sunlit_col := Color(clampf(0.44 * bt, 0.28, 0.58), clampf(0.41 * bt, 0.26, 0.55), clampf(0.37 * bt, 0.24, 0.50), 0.92)
 					g.draw_colored_polygon(_scratch_poly, shadow_col)
 					g.draw_colored_polygon(_scratch_lit, sunlit_col)
 					g.draw_line(bp + (bd["crag_a"] as Vector2) * b_rad, bp + (bd["crag_b"] as Vector2) * b_rad, Color(0.08, 0.09, 0.10, 0.72), 1.0, true)
 					g.draw_polyline(_scratch_ring, Color(0.10, 0.11, 0.12, 0.88), 1.0, true)
-					# Crisp upper-left sunlit rim highlight
+					# Crisp sunlit rim highlight
 					for ei in range(bv_n):
 						var pa_e: Vector2 = b_verts[ei]
 						var pb_e: Vector2 = b_verts[(ei + 1) % bv_n]
 						var mid_raw: Vector2 = pa_e + pb_e
-						if mid_raw.length_squared() > 1e-6 and mid_raw.normalized().dot(Vector2(-0.72, -0.68)) > 0.25:
-							g.draw_line(_scratch_poly[ei], _scratch_poly[(ei + 1) % bv_n], Color(0.76, 0.74, 0.70, 0.62), 1.35, true)
-				var mql_p := ScenarioDataType.terrain_mql_penalty("asteroid", dens)
-				var a_lbl: String = "%s (%s · +%d MQL)" % [str(t_item["name"]).to_upper(), dens.capitalize(), mql_p]
+						if mid_raw.length_squared() > 1e-6 and mid_raw.normalized().dot(l_dir_a) > 0.25:
+							g.draw_line(_scratch_poly[ei], _scratch_poly[(ei + 1) % bv_n], Color(0.78, 0.76, 0.72, 0.64), 1.35, true)
+				var mql_p: int = ScenarioDataType.terrain_mql_penalty("asteroid", dens)
+				var beam_pen_a: int = roundi((1.0 - ScenarioDataType.terrain_beam_accuracy_mult("asteroid", dens)) * 100.0)
+				var a_lbl: String = "%s (%s · +%d MQL · -%d%% beam)" % [str(t_item["name"]).to_upper(), dens.capitalize(), mql_p, beam_pen_a]
 				var a_sz: Vector2 = font.get_string_size(a_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10)
 				var a_pos: Vector2 = c + Vector2(-a_sz.x * 0.5, -r_px.y - 6.0)
-				g.draw_rect(Rect2(a_pos.x - 4.0, a_pos.y - 11.0, a_sz.x + 8.0, 14.0), Color(0.016, 0.040, 0.062, 0.72), true)
-				g.draw_string(font, a_pos, a_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.84, 0.80, 0.74, 0.86))
+				g.draw_rect(Rect2(a_pos.x - 4.0, a_pos.y - 11.0, a_sz.x + 8.0, 14.0), Color(0.016, 0.040, 0.062, 0.76), true)
+				g.draw_string(font, a_pos, a_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.84, 0.80, 0.74, 0.88))
 			"station":
 				var ship_sc: float = float(g._ship_scale(px))
 				var rad_mult: float = clampf(maxf(radii.x, radii.y) / 16.0, 0.88, 1.22)
@@ -1792,36 +1867,96 @@ func _ensure_asteroid_dust_tex() -> GradientTexture2D:
 	return gt
 
 
+func _get_nebula_volumetric_tex(t_item: Dictionary) -> ImageTexture:
+	var n_name: String = str(t_item.get("name", "nebula"))
+	var dens: String = str(t_item.get("density", "standard"))
+	var rad_v: Vector2 = Vector2(t_item.get("radii", Vector2(40.0, 30.0)))
+	var key: String = "%s|%s|%.0f,%.0f" % [n_name, dens, rad_v.x, rad_v.y]
+	if _nebula_vol_cache.has(key):
+		return _nebula_vol_cache[key] as ImageTexture
+	var sz: int = 224
+	var seed_val: int = absi(hash(key))
+	var n_billow := FastNoiseLite.new()
+	n_billow.seed = seed_val
+	n_billow.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	n_billow.fractal_type = FastNoiseLite.FRACTAL_FBM
+	n_billow.fractal_octaves = 4
+	n_billow.frequency = 0.022
+	var n_ridge := FastNoiseLite.new()
+	n_ridge.seed = seed_val + 317
+	n_ridge.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	n_ridge.fractal_type = FastNoiseLite.FRACTAL_RIDGED
+	n_ridge.fractal_octaves = 3
+	n_ridge.frequency = 0.032
+	var img_b: Image = n_billow.get_image(sz, sz)
+	var img_r: Image = n_ridge.get_image(sz, sz)
+	var out: Image = Image.create_empty(sz, sz, false, Image.FORMAT_RGBA8)
+	var palettes: Array = [
+		[Color(0.24, 0.62, 0.72), Color(0.46, 0.30, 0.74), Color(0.70, 0.90, 0.98)], # Ion Teal-Violet
+		[Color(0.68, 0.42, 0.22), Color(0.54, 0.24, 0.18), Color(0.94, 0.74, 0.46)], # Carina Amber-Rust
+		[Color(0.22, 0.44, 0.78), Color(0.62, 0.26, 0.66), Color(0.74, 0.84, 1.00)], # Graviton Sapphire-Magenta
+		[Color(0.62, 0.38, 0.24), Color(0.28, 0.24, 0.58), Color(0.88, 0.72, 0.56)], # Silesian Copper-Indigo
+	]
+	var pal: Array = palettes[absi(hash(n_name)) % palettes.size()] as Array
+	var col_a: Color = pal[0] as Color
+	var col_b: Color = pal[1] as Color
+	var col_hi: Color = pal[2] as Color
+	var peak_a: float = 0.74 if dens == "dense" else (0.38 if dens == "light" else 0.56)
+	var half: float = float(sz) * 0.5
+	for y in range(sz):
+		var dy: float = (float(y) - half) / half
+		for x in range(sz):
+			var dx: float = (float(x) - half) / half
+			var r_raw: float = sqrt(dx * dx + dy * dy)
+			var fb: float = img_b.get_pixel(x, y).r
+			var fr: float = img_r.get_pixel(x, y).r
+			# Domain-warped radial fade so edges dissolve into wispy tendrils, never hard ovals
+			var warp_r: float = r_raw + (fb - 0.5) * 0.44
+			var mask: float = clampf(1.0 - smoothstep(0.32, 0.96, warp_r), 0.0, 1.0)
+			if mask <= 0.004:
+				out.set_pixel(x, y, Color(0.0, 0.0, 0.0, 0.0))
+				continue
+			var billow: float = smoothstep(0.24, 0.82, fb)
+			var fil: float = smoothstep(0.56, 0.94, fr)
+			var core_col: Color = col_a.lerp(col_b, clampf(fr * 0.85, 0.0, 1.0))
+			core_col = core_col.lerp(col_hi, fil * mask * 0.48)
+			var alpha: float = clampf(mask * (0.30 + billow * 0.58 + fil * 0.34) * peak_a, 0.0, peak_a)
+			out.set_pixel(x, y, Color(core_col.r, core_col.g, core_col.b, alpha))
+	var tex: ImageTexture = ImageTexture.create_from_image(out)
+	_nebula_vol_cache[key] = tex
+	return tex
+
+
 func _get_asteroid_cluster_data(t_item: Dictionary) -> Dictionary:
-	var key: String = "%s|%s|%s" % [str(t_item.get("name", "")), str(t_item.get("pos", Vector2.ZERO)), str(t_item.get("radius", Vector2.ONE))]
+	var dens: String = str(t_item.get("density", "standard"))
+	var rot_deg: float = float(t_item.get("rotation_deg", 0.0))
+	var rad_v: Vector2 = Vector2(t_item.get("radii", Vector2(20.0, 14.0)))
+	if rad_v.length() < 1.0:
+		var rf_fb: float = float(t_item.get("radius", 20.0))
+		rad_v = Vector2(rf_fb, rf_fb)
+	var key: String = "%s|%s|%s|%.1f|%.1f,%.1f" % [str(t_item.get("name", "")), dens, str(t_item.get("pos", Vector2.ZERO)), rot_deg, rad_v.x, rad_v.y]
 	if _asteroid_field_cache.has(key):
 		return _asteroid_field_cache[key] as Dictionary
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash(key)
-	var rad_raw: Variant = t_item.get("radius", Vector2(20.0, 14.0))
-	var rad_v: Vector2 = Vector2(20.0, 14.0)
-	if typeof(rad_raw) == TYPE_VECTOR2:
-		rad_v = rad_raw as Vector2
-	elif typeof(rad_raw) == TYPE_FLOAT or typeof(rad_raw) == TYPE_INT:
-		var rf: float = float(rad_raw)
-		rad_v = Vector2(rf, rf)
-	if rad_v.length() < 1.0:
-		rad_v = Vector2(20.0, 14.0)
-	var rot_f: float = float(t_item.get("rotation", 0.0))
+	var rot_f: float = deg_to_rad(rot_deg)
 	var ca: float = cos(rot_f)
 	var sa: float = sin(rot_f)
+	var cloud_n: int = 18 if dens == "dense" else (10 if dens == "light" else 14)
+	var hero_n: int = 12 if dens == "dense" else (5 if dens == "light" else 8)
+	var b_count: int = rng.randi_range(36, 44) if dens == "dense" else (rng.randi_range(14, 18) if dens == "light" else rng.randi_range(24, 30))
+	var shard_n: int = 125 if dens == "dense" else (55 if dens == "light" else 85)
 	var clouds: Array = []
-	for ci in range(8):
-		var t_c: float = rng.randf_range(-0.78, 0.78)
-		var l_off := Vector2(t_c * rad_v.x, rng.randf_range(-0.42, 0.42) * rad_v.y)
+	for ci in range(cloud_n):
+		var t_c: float = rng.randf_range(-0.80, 0.80)
+		var l_off := Vector2(t_c * rad_v.x, rng.randf_range(-0.46, 0.46) * rad_v.y)
 		var w_off := Vector2(l_off.x * ca - l_off.y * sa, l_off.x * sa + l_off.y * ca)
-		clouds.append({"off": w_off, "scale": rng.randf_range(0.36, 0.68), "a": rng.randf_range(0.38, 0.72)})
+		clouds.append({"off": w_off, "scale": rng.randf_range(0.34, 0.68), "a": rng.randf_range(0.36, 0.72)})
 	var boulders: Array = []
-	var b_count: int = clampi(int(rad_v.x * 0.45) + 10, 12, 24)
 	for bi in range(b_count):
-		var is_hero: bool = (bi < 7)
+		var is_hero: bool = (bi < hero_n)
 		var ang_b: float = rng.randf_range(0.0, TAU)
-		var dist_b: float = sqrt(rng.randf()) * (0.76 if is_hero else 0.96)
+		var dist_b: float = sqrt(rng.randf()) * (0.78 if is_hero else 0.98)
 		var lb := Vector2(cos(ang_b) * rad_v.x * dist_b, sin(ang_b) * rad_v.y * dist_b)
 		var wb := Vector2(lb.x * ca - lb.y * sa, lb.x * sa + lb.y * ca)
 		var vc: int = rng.randi_range(7, 10)
@@ -1851,7 +1986,7 @@ func _get_asteroid_cluster_data(t_item: Dictionary) -> Dictionary:
 			"tint": rng.randf_range(0.84, 1.14),
 		})
 	var shards: Array = []
-	for si in range(52):
+	for si in range(shard_n):
 		var ang_s: float = rng.randf_range(0.0, TAU)
 		var dist_s: float = sqrt(rng.randf()) * 1.05
 		var ls := Vector2(cos(ang_s) * rad_v.x * dist_s, sin(ang_s) * rad_v.y * dist_s)
@@ -1884,6 +2019,8 @@ func _wrap_text_lines(font: Font, raw_text: String, max_w: float, font_size: int
 func draw_objectives_hud(font: Font) -> void:
 	action_btn_rect = Rect2()
 	action_btn_info = {}
+	if _nebula_vol_cache.size() > 24:
+		_nebula_vol_cache.clear()
 	back_editor_rect = Rect2()
 	if not is_active() or g.state == "edit_scenario":
 		return

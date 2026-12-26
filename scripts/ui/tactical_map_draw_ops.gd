@@ -1833,6 +1833,12 @@ func _draw_dotted_link(a: Vector2, b: Vector2, col: Color) -> void:
 	g.draw_dashed_line(Vector2(seg[0]), Vector2(seg[1]), col, 2.0, 5.0, false)
 
 
+func get_light_dir() -> Vector2:
+	if _backdrop != null:
+		return _backdrop.get_light_dir()
+	return Vector2(0.75, -0.55).normalized()
+
+
 func _draw_background(map_h: float, mid_world: Vector2, px: float) -> void:
 	var g_size: Vector2 = g.size
 	if _backdrop == null:

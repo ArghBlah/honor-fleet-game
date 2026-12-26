@@ -126,7 +126,21 @@ func fire_beams(shooter: Dictionary, target: Dictionary) -> void:
 						hits.append({"damage": et_dmg, "span": 5, "energy_torpedo": true, "double_depth": true})
 						total += et_dmg
 	if not hits.is_empty():
-		(g.beam_effects as Array).append({"from": shooter, "to": target, "age": 0.0, "duration": 0.45, "count": hits.size(), "graser": has_graser, "energy_torpedo": et_fired > 0, "grav_lance": gl_fired > 0})
+		var terrain_beam_mult: float = float(g.scenario_rt.beam_accuracy_mult(Vector2(shooter["pos"]), Vector2(target["pos"]))) if g.scenario_rt != null else 1.0
+		var visual_count: int = hits.size()
+		var scattered_n: int = 0
+		if terrain_beam_mult < 0.999:
+			var kept_hits: Array = []
+			var kept_total: int = 0
+			for h_item in hits:
+				if g.damage_rng.randf() <= terrain_beam_mult:
+					kept_hits.append(h_item)
+					kept_total += int((h_item as Dictionary).get("damage", 0))
+				else:
+					scattered_n += 1
+			hits = kept_hits
+			total = kept_total
+		(g.beam_effects as Array).append({"from": shooter, "to": target, "age": 0.0, "duration": 0.45, "count": visual_count, "graser": has_graser, "energy_torpedo": et_fired > 0, "grav_lance": gl_fired > 0})
 		if gl_fired > 0 or et_fired > 0:
 			var sp_tags: PackedStringArray = PackedStringArray()
 			if gl_fired > 0:
@@ -135,10 +149,14 @@ func fire_beams(shooter: Dictionary, target: Dictionary) -> void:
 				sp_tags.append("%d Energy Torpedo%s" % [et_fired, "" if et_fired == 1 else "es"])
 			g._log("[color=#ff9cff]%s fires %s at %s (range %d)!" % [str(shooter["name"]), " + ".join(sp_tags), str(target["name"]), r] + "[/color]")
 		if g.tactical_audio != null and (not bool(g._is_hostile(shooter)) or bool(g._detected_ship(shooter))):
-			g.tactical_audio.play("beam_graser" if has_graser else "beam_laser", Vector2(shooter["pos"]), clampf(0.85 + float(hits.size()) * 0.08, 0.85, 1.35))
+			g.tactical_audio.play("beam_graser" if has_graser else "beam_laser", Vector2(shooter["pos"]), clampf(0.85 + float(visual_count) * 0.08, 0.85, 1.35))
 		if not bool(g._is_hostile(shooter)) and g.has_method("_chatter_emit"):
-			g._chatter_emit("beams_fired", shooter, {"target_name": str(g._shown_name(target)), "count": hits.size()})
-		g._log("%s beams fire on %s at range %d: %d beams, %d damage total." % [str(g._shown_name(shooter)), str(g._shown_name(target)), r, hits.size(), total])
+			g._chatter_emit("beams_fired", shooter, {"target_name": str(g._shown_name(target)), "count": visual_count})
+		if hits.is_empty() and scattered_n > 0:
+			g._log("[color=#9cc0d4]%s beams fire on %s at range %d: all %d shot(s) scattered by terrain![/color]" % [str(g._shown_name(shooter)), str(g._shown_name(target)), r, scattered_n])
+			return
+		var scatter_note: String = (" (%d scattered by terrain)" % scattered_n) if scattered_n > 0 else ""
+		g._log("%s beams fire on %s at range %d: %d beams, %d damage total.%s" % [str(g._shown_name(shooter)), str(g._shown_name(target)), r, hits.size(), total, scatter_note])
 		# Build 329: Wedge Interposition — screening ally with rolled wedge deflects half of beam shots.
 		var interposer: Dictionary = g._find_wedge_interposer(target, Vector2(shooter["pos"]))
 		var deflected_ip: int = 0

@@ -235,7 +235,7 @@ const ECM_COOLDOWN := 1.0      # HOUSE: terminal ECM processing window
 const LAUNCHER_COOLDOWN := 4.0
 const CM_COOLDOWN := 2.0
 const SHIP_CLICK_RADIUS := 26.0   # map pixels; the nearest ship inside this radius is selected
-const BUILD_LABEL := "331"
+const BUILD_LABEL := "332"
 const SPEED_CHOICES := [0.5, 1.0, 2.0, 4.0, 8.0]  # Build 132: 0.5x slow-mo + 1x/2x/4x/8x CIC speed toggles
 
 static func speed_label(sp: float) -> String:
@@ -1112,8 +1112,8 @@ func _new_game() -> void:
 		replay_cycle_option.clear()
 		replay_cycle_option.add_item("No cycles")
 		replay_cycle_option.disabled = true
-	selected_ship = str(_flagship()["id"])
-	player_target_id = str(hostiles[0]["id"]) if not hostiles.is_empty() else ""
+	selected_ship = str(_flagship().get("id", ""))
+	player_target_id = str((hostiles[0] as Dictionary).get("id", "")) if not hostiles.is_empty() else ""
 	deployment_ops._deploy_start_formation()
 	_init_default_control_group()
 	_ai_form_up(true)
@@ -1639,7 +1639,7 @@ func _shown_name(s: Dictionary) -> String:
 		ID_NAMED:
 			return str(s.get("name", "Unknown"))
 		ID_CLASSED:
-			return "%s-class contact %d" % [str(s.get("data", {}).get("name", "unknown")), _contact_number(str(s["id"]))]
+			return "%s-class contact %d" % [str(s.get("data", {}).get("name", "unknown")), _contact_number(str(s.get("id", "")))]
 	return "Contact %d" % _contact_number(str(s.get("id", "")))
 
 
@@ -2362,10 +2362,12 @@ func _launch_group_ships() -> Array:
 
 
 func _ship_launch_capacity_at(ship: Dictionary, launch_time: float, missile_type: String = "") -> int:
+	if ship.is_empty():
+		return 0
 	var mtype := missile_type if missile_type != "" else _selected_missile_type()
 	var m_cost := maxi(1, MissileTypesType.mag_cost(mtype))
 	var tube_count := _reserve_launchers(ship, 999, launch_time).size()
-	var sid := str(ship["id"])
+	var sid: String = str(ship.get("id", ""))
 	var mag_avail := maxi(0, int(ship["magazine"]) - _reserved_missiles(sid))
 	var stock_avail := maxi(0, MissileTypesType.stock_of(ship, mtype) - _reserved_missiles_of_type(sid, mtype))
 	var ammo_tubes := mini(int(mag_avail / m_cost), int(stock_avail / m_cost))
@@ -2579,7 +2581,7 @@ func _on_launch(blind_at = null, focus_target_id: String = "") -> void:
 				link_ships.append(entry["ship"])
 				centroid += Vector2(entry["ship"]["pos"])
 		link_ships_n = link_ships.size()
-		if link_ships_n >= 2:
+		if link_ships_n >= 2 and not link_target.is_empty():
 			centroid /= float(link_ships_n)
 			var to_tgt := Vector2(link_target["pos"]) - centroid
 			var tgt_dist := to_tgt.length()
@@ -2593,7 +2595,7 @@ func _on_launch(blind_at = null, focus_target_id: String = "") -> void:
 			next_link_id += 1
 			link_groups[active_link_id] = {
 				"rv": link_rv,
-				"target_id": str(link_target["id"]),
+				"target_id": str(link_target.get("id", "")),
 				"expected": link_ships_n,
 				"arrived_at": -1.0,
 				"merged": false,
@@ -2631,7 +2633,7 @@ func _on_launch(blind_at = null, focus_target_id: String = "") -> void:
 			order["target_id"] = ""
 			order["wait_for_arc"] = false
 		elif active_link_id > 0:
-			spread_target = str(link_target["id"])
+			spread_target = str(link_target.get("id", ""))
 			order["target_id"] = spread_target
 		elif focus_target_id != "":
 			if not focus_target.is_empty() and bool(focus_target.get("alive", false)) and _ship_holds(entry["ship"], focus_target):
@@ -2774,9 +2776,9 @@ func _select_next() -> void:
 	incoming.sort_custom(func(a, b) -> bool: return a["pos"].distance_to(a["target"]["pos"]) < b["pos"].distance_to(b["target"]["pos"]))
 	var idx := 0
 	for i in range(incoming.size()):
-		if incoming[i]["id"] == selected_id:
+		if int((incoming[i] as Dictionary).get("id", -1)) == selected_id:
 			idx = (i + 1) % incoming.size()
-	selected_id = incoming[idx]["id"]
+	selected_id = int((incoming[idx] as Dictionary).get("id", -1))
 	selection_focus = "salvo"
 	_log("Selected detected incoming salvo #%d." % selected_id)
 	_update_status()
@@ -2871,12 +2873,14 @@ func _queue_add(item: Dictionary, defer_ui: bool = false) -> void:
 	item["order_id"] = next_order_id
 	next_order_id += 1
 	if item["kind"] == "salvo":
-		var queued_ship := _ship(str(item.get("shooter", "")))
-		item["ship_id"] = queued_ship["id"]
+		var queued_ship: Dictionary = _ship(str(item.get("shooter", "")))
+		if queued_ship.is_empty():
+			return
+		item["ship_id"] = str(queued_ship.get("id", ""))
 		var q_mtype := str(item.get("missile_type", "probe" if bool(item.get("probe", false)) else "standard"))
 		var q_cost := maxi(1, MissileTypesType.mag_cost(q_mtype))
 		item["launcher_ids"] = _reserve_launchers(queued_ship, int(item["n"]), float(item["t"]), _order_target(item) if item.has("blind_point") else {})
-		var sid_q := str(queued_ship["id"])
+		var sid_q: String = str(queued_ship.get("id", ""))
 		var mag_available := maxi(0, int(queued_ship["magazine"]) - _reserved_missiles(sid_q))
 		var type_available := maxi(0, MissileTypesType.stock_of(queued_ship, q_mtype) - _reserved_missiles_of_type(sid_q, q_mtype))
 		var max_tubes_ammo := mini(int(mag_available / q_cost), int(type_available / q_cost))
@@ -2892,13 +2896,15 @@ func _queue_add(item: Dictionary, defer_ui: bool = false) -> void:
 				_log("%s: no unreserved launchers will be ready at T+%.1f s." % [queued_ship["name"], float(item["t"])])
 			return
 	if item["kind"] == "cm":
-		var cm_ship := _ship(str(item.get("shooter", "")))
-		item["ship_id"] = cm_ship["id"]
+		var cm_ship: Dictionary = _ship(str(item.get("shooter", "")))
+		if cm_ship.is_empty():
+			return
+		item["ship_id"] = str(cm_ship.get("id", ""))
 		item["cm_cost"] = _cm_cost(int(item["n"]))
-		if _cm_order_conflicts(str(cm_ship["id"]), float(item["t"])):
+		if _cm_order_conflicts(str(cm_ship.get("id", "")), float(item["t"])):
 			_log("%s: countermissile launchers are already reserved within %.1f s of T+%.1f." % [cm_ship["name"], CM_COOLDOWN, float(item["t"])])
 			return
-		var cm_available := int(cm_ship["cm_magazine"]) - _reserved_countermissiles(str(cm_ship["id"]))
+		var cm_available := int(cm_ship["cm_magazine"]) - _reserved_countermissiles(str(cm_ship.get("id", "")))
 		if cm_available < int(item["cm_cost"]):
 			_log("%s: queued CM orders leave only %d CMs; this order needs %d." % [cm_ship["name"], cm_available, int(item["cm_cost"])])
 			return
@@ -2932,11 +2938,13 @@ func _queue_add(item: Dictionary, defer_ui: bool = false) -> void:
 
 
 func _detected(salvo: Dictionary) -> bool:
+	if salvo.is_empty() or not salvo.has("id"):
+		return false
 	if not _is_hostile_salvo(salvo):
 		return false
 	if salvo.has("_det_f"):
 		return bool(salvo["_det_f"])
-	var contact_id := "salvo-%d" % int(salvo["id"])
+	var contact_id: String = "salvo-%d" % int(salvo.get("id", -1))
 	if contact_manager.is_currently_detected("friendly", contact_id):
 		return true
 	if game_time <= float(salvo.get("ping_reveal_until_friendly", -1.0)):
@@ -2953,7 +2961,8 @@ func _detected(salvo: Dictionary) -> bool:
 
 
 func _on_launch_cm() -> void:
-	if not _active_friendly()["alive"]:
+	var af: Dictionary = _active_friendly()
+	if af.is_empty() or not bool(af.get("alive", false)):
 		return
 	var salvo: Dictionary = _find_salvo(selected_id)
 	if salvo.is_empty():
@@ -2962,13 +2971,13 @@ func _on_launch_cm() -> void:
 	if not _detected(salvo):
 		var base_det_r := SENSOR_RANGE if bool(salvo.get("powered", true)) else PASSIVE_BALLISTIC_MISSILE_RANGE
 		var detect_range := base_det_r * MissileTypesType.detect_mult(str(salvo.get("missile_type", "standard")))
-		_log("Salvo #%d is not detected yet (detection range %d)." % [salvo["id"], int(detect_range)])
+		_log("Salvo #%d is not detected yet (detection range %d)." % [int(salvo.get("id", -1)), int(detect_range)])
 		return
 	if state == "exec" or state == "pause":
 		# Reactive: the countermissiles go out now, while the turn is running or paused.
-		_launch_cm(_active_friendly(), salvo, int(cm_spin.value))
+		_launch_cm(af, salvo, int(cm_spin.value))
 		return
-	_queue_add({"t": time_slider.value, "kind": "cm", "salvo_id": selected_id, "n": int(cm_spin.value), "shooter": selected_ship})
+	_queue_add({"t": time_slider.value, "kind": "cm", "salvo_id": selected_id, "n": int(cm_spin.value), "shooter": str(af.get("id", ""))})
 
 
 func _on_messages_toggled(on: bool) -> void:
@@ -3444,11 +3453,14 @@ func _on_queue_maneuver() -> void:
 		for key in launch_group:
 			keys.append(str(key))
 	else:
-		keys.append(str(_active_friendly()["id"]))
+		var af_m: Dictionary = _active_friendly()
+		if af_m.is_empty():
+			return
+		keys.append(str(af_m.get("id", "")))
 	var formations_done := {}
 	for key in keys:
 		var ship: Dictionary = _ship(str(key))
-		if not bool(ship["alive"]):
+		if ship.is_empty() or not bool(ship.get("alive", false)):
 			continue
 		# In a formation a helm order is one order for the whole formation, given to its anchor.
 		var helm := ship
@@ -3458,7 +3470,7 @@ func _on_queue_maneuver() -> void:
 				continue
 			formations_done[fid] = true
 			helm = formations[fid]["anchor"]
-		var item := {"kind": "maneuver", "maneuver": kind, "t": t, "shooter": key, "ship_id": str(ship["id"])}
+		var item := {"kind": "maneuver", "maneuver": kind, "t": t, "shooter": key, "ship_id": str(ship.get("id", ""))}
 		var before := _planned_heading_at(helm, key, t)
 		match kind:
 			"turn":
@@ -3502,6 +3514,8 @@ func _on_queue_maneuver() -> void:
 
 # Carries out a maneuver order. live is false when the path preview runs it on a copy.
 func _apply_maneuver(ship: Dictionary, q: Dictionary, live: bool) -> void:
+	if ship.is_empty():
+		return
 	var kind := str(q.get("maneuver", ""))
 	# In a formation, helm orders for any member go to the formation's anchor and every ship keeps
 	# station on it. The lead ship's bridge and crew carry the order out. (Prediction copies get
@@ -3566,7 +3580,7 @@ func _apply_maneuver(ship: Dictionary, q: Dictionary, live: bool) -> void:
 			var form_what := _maneuver_name(kind)
 			if kind in ["turn", "turn_back", "broadside"]:
 				form_what += ", heading %d deg" % int(round(rad_to_deg(wrapf(float(helm["plan_facing"]), -PI, PI))))
-			_record_event("maneuver", {"ship_id": str(bridge_ship["id"]), "maneuver": kind, "heading_deg": rad_to_deg(float(helm["plan_facing"]))})
+			_record_event("maneuver", {"ship_id": str(bridge_ship.get("id", "")), "maneuver": kind, "heading_deg": rad_to_deg(float(helm["plan_facing"]))})
 			_log("%s: %s (order #%d)." % [helm["name"], form_what, int(q.get("order_id", 0))])
 		return
 	match kind:
@@ -3605,7 +3619,7 @@ func _apply_maneuver(ship: Dictionary, q: Dictionary, live: bool) -> void:
 					wedge_side = "starboard"
 				_order_wedge(ship, wedge_side)
 	if live:
-		_record_event("maneuver", {"ship_id": str(ship["id"]), "maneuver": kind, "heading_deg": rad_to_deg(float(ship["plan_facing"]))})
+		_record_event("maneuver", {"ship_id": str(ship.get("id", "")), "maneuver": kind, "heading_deg": rad_to_deg(float(ship["plan_facing"]))})
 		var what := _maneuver_name(kind)
 		if kind in ["turn", "turn_back", "broadside"]:
 			what += ", heading %d deg" % int(round(rad_to_deg(wrapf(float(ship["plan_facing"]), -PI, PI))))
@@ -4004,7 +4018,9 @@ func _group_names(keys: Array) -> String:
 
 # Group numbers this ship belongs to, shown as a badge on its card.
 func _group_badge(sh: Dictionary) -> String:
-	var key := str(sh["id"])
+	if sh.is_empty():
+		return ""
+	var key: String = str(sh.get("id", ""))
 	var numbers: Array = control_groups.keys()
 	numbers.sort()
 	var member_of := PackedStringArray()
@@ -4661,15 +4677,16 @@ func _fire_manual_salvos() -> void:
 		if not bool(s["alive"]):
 			continue
 		var target := _manual_fire_target(s)
-		if spread.has(str(s["id"])) and _ship_holds(s, _ship(str(spread[str(s["id"])]))):
-			target = _ship(str(spread[str(s["id"])]))
+		var sid_m: String = str(s.get("id", ""))
+		if spread.has(sid_m) and _ship_holds(s, _ship(str(spread[sid_m]))):
+			target = _ship(str(spread[sid_m]))
 		if target.is_empty():
 			_log("%s has no target to fire on." % s["name"])
 			continue
 		var free_tubes: Array = []
 		for launcher in _effective_launcher_boxes(s):
-			var lid := str(launcher["id"])
-			if float(launcher["ready_at"]) <= game_time + QUEUE_EPSILON and not _launcher_held_by_queue(str(s["id"]), lid):
+			var lid: String = str((launcher as Dictionary).get("id", ""))
+			if float(launcher["ready_at"]) <= game_time + QUEUE_EPSILON and not _launcher_held_by_queue(sid_m, lid):
 				free_tubes.append(lid)
 		if free_tubes.is_empty():
 			_log("%s: no free tube is ready for the manual salvo (all cycling or held for queued salvos)." % s["name"])
@@ -4690,7 +4707,7 @@ func _fire_manual_salvos() -> void:
 			continue
 		if custom_n > 0:
 			wanted = mini(wanted, custom_n)
-		_record_event("manual_fire", {"ship_id": str(s["id"]), "target_id": str(target["id"]), "tubes": wanted})
+		_record_event("manual_fire", {"ship_id": sid_m, "target_id": str(target.get("id", "")), "tubes": wanted})
 		var man_mtype := _selected_missile_type()
 		_launch(s, target, wanted, man_mtype == "probe", free_tubes, false, 0.0, off_bore, 0, man_mtype)
 
@@ -4978,10 +4995,10 @@ func _step_probes(dt: float) -> void:
 				"lag": lag,
 				"origin": Vector2(pr["pos"]),
 				"side": side,
-				"probe_id": str(pr["id"]),
+				"probe_id": str(pr.get("id", "")),
 				"probe_word": _probe_word(pr),
-				"parent_id": str(pr["parent_id"]),
-				"dest_id": str(receiver["id"]),
+				"parent_id": str(pr.get("parent_id", "")),
+				"dest_id": str(receiver.get("id", "")),
 			})
 	# Out of power.
 	var keep_probes: Array = []
@@ -5077,7 +5094,7 @@ func _step_probe_killers(dt: float) -> void:
 				campaign.save()
 		var surviving_probes: Array = []
 		for q_item in probes:
-			if not destroyed.has(str((q_item as Dictionary)["id"])):
+			if not destroyed.has(str((q_item as Dictionary).get("id", ""))):
 				surviving_probes.append(q_item)
 		probes = surviving_probes
 
@@ -6468,7 +6485,7 @@ func _issue_flagship_signal(signal_id: String) -> void:
 
 # Build 96: unified auto-defense wedge roll logic shared by AI ships and player ships with an auto-wedge posture.
 func _auto_wedge_ship(ship: Dictionary, posture: String) -> void:
-	if not bool(ship["alive"]) or float(ship.get("wedge_roll_left", 0.0)) > 0.0 or StealthType.active(ship):
+	if ship.is_empty() or not bool(ship.get("alive", false)) or float(ship.get("wedge_roll_left", 0.0)) > 0.0 or StealthType.active(ship):
 		return
 	var spec := DefenseResolverType.wedge_thresholds(posture)
 	if not bool(spec.get("enabled", false)):
@@ -6476,7 +6493,7 @@ func _auto_wedge_ship(ship: Dictionary, posture: String) -> void:
 	var max_r := float(spec["range"])
 	var min_n := int(spec["min_salvo"])
 	var ship_hostile := _is_hostile(ship)
-	var sid := str(ship["id"])
+	var sid: String = str(ship.get("id", ""))
 	var ship_pos: Vector2 = Vector2(ship["pos"])
 	var use_cache := tick_caches_valid
 	var inbound: Array = (tick_salvos_by_target.get(sid, []) as Array) if use_cache else missiles
@@ -6531,13 +6548,13 @@ func _step_standing_orders() -> void:
 		var target := _target_of(s)
 		var posture := str(s.get("standing_posture", "balanced"))
 		var in_form := not _formation_of(s).is_empty()
-		var is_guide := in_form and str(_formation_guide(s).get("id", "")) == str(s["id"])
+		var is_guide := in_form and str(_formation_guide(s).get("id", "")) == str(s.get("id", ""))
 		var free_helm: bool = not s.has("dest") and (not in_form or is_guide)
 		if order_kind == "screen":
 			var ward := _escort_partner(s)
-			if not ward.is_empty() and bool(ward["alive"]):
+			if not ward.is_empty() and bool(ward.get("alive", false)):
 				if bool(s.get("wedge_interpose", false)):
-					s["interpose_target_id"] = str(ward["id"])
+					s["interpose_target_id"] = str(ward.get("id", ""))
 					var ip_threat: Dictionary = _nearest_held(ward)
 					if not ip_threat.is_empty():
 						var ip_side: String = str(DamageResolverType.SIDE_FOR_MOUNT.get(DamageResolverType.facing_mount(s, Vector2(ip_threat["pos"])), ""))
@@ -6551,7 +6568,7 @@ func _step_standing_orders() -> void:
 				if not s.has("dest"):
 					if in_form:
 						_leave_formation(s)
-					var ward_id: String = str(ward["id"])
+					var ward_id: String = str(ward.get("id", ""))
 					var toward: Vector2 = Vector2.ZERO
 					var best_salvo_d: float = INF
 					for m_item in missiles:
@@ -6577,7 +6594,7 @@ func _step_standing_orders() -> void:
 							continue
 						var fo_ward: Dictionary = _escort_partner(fo)
 						if str(fo_ward.get("id", "")) == ward_id:
-							if str(fo["id"]) == str(s["id"]):
+							if str(fo.get("id", "")) == str(s.get("id", "")):
 								esc_idx = esc_count
 							esc_count += 1
 					var fan_angle: float = (float(esc_idx) - float(maxi(1, esc_count) - 1) * 0.5) * deg_to_rad(26.0)
@@ -7128,7 +7145,7 @@ func _broadside_fc_summary(target: Dictionary) -> Dictionary:
 
 # Who is engaged first: the chosen target, then doctrine-weighted threat / damage / range.
 func _fire_priority(target: Dictionary, chosen_id: String, centre: Vector2, most_tubes: int, mode: String = "balanced") -> float:
-	if str(target["id"]) == chosen_id:
+	if str(target.get("id", "")) == chosen_id:
 		return 1000.0
 	var hurt := 1.0 - _apparent_health(target)
 	var threat := _apparent_threat(target) / float(maxi(1, most_tubes))
@@ -7150,7 +7167,7 @@ func _spread_fire(volley: Array, candidates: Array, chosen: Dictionary, share: f
 	var chosen_id := str(chosen.get("id", ""))
 	var listed := false
 	for t in candidates:
-		if str(t["id"]) == chosen_id:
+		if str((t as Dictionary).get("id", "")) == chosen_id:
 			listed = true
 	if not chosen.is_empty() and not listed:
 		candidates = candidates + [chosen]
@@ -7168,12 +7185,12 @@ func _spread_fire(volley: Array, candidates: Array, chosen: Dictionary, share: f
 	var through := {}
 	for v in volley:
 		var sh: Dictionary = v["ship"]
-		shooters.append({"id": str(sh["id"]), "missiles": int(v["missiles"])})
+		shooters.append({"id": str(sh.get("id", "")), "missiles": int(v["missiles"])})
 		for t in candidates:
-			through["%s|%s" % [sh["id"], t["id"]]] = _through_fraction(sh, t, int(v["missiles"]))
+			through["%s|%s" % [str(sh.get("id", "")), str((t as Dictionary).get("id", ""))]] = _through_fraction(sh, t, int(v["missiles"]))
 	var targets: Array = []
 	for t in candidates:
-		targets.append({"id": str(t["id"]), "need": _hits_to_destroy(t, size_avg), "priority": _fire_priority(t, chosen_id, centre, most_tubes, mode)})
+		targets.append({"id": str((t as Dictionary).get("id", "")), "need": _hits_to_destroy(t, size_avg), "priority": _fire_priority(t, chosen_id, centre, most_tubes, mode)})
 	return FireDistributionType.plan(shooters, targets, through, share)
 
 
@@ -8409,12 +8426,14 @@ func _draw_ew_bursts_pods_and_debris(mid_world: Vector2, mid_screen: Vector2, px
 
 
 func _add_shimmer(target: Dictionary, side: String, hits: int) -> void:
-	if hits > 0 and not target.is_empty():
+	if target.is_empty():
+		return
+	if hits > 0:
 		target["cad_hit_until_ms"] = Time.get_ticks_msec() + 360
 	if hits <= 0 or not (side in ["port", "starboard", "wedge"]):
 		return
 	# Keep the list short in big fights: one shimmer per ship and side, refreshed by new hits.
-	var target_id := str(target["id"])
+	var target_id: String = str(target.get("id", ""))
 	for fx in shimmer_effects:
 		if str(fx["ship_id"]) == target_id and str(fx["side"]) == side:
 			fx["age"] = 0.0
@@ -8514,12 +8533,13 @@ func _escort_partner(s: Dictionary) -> Dictionary:
 		if not consort.is_empty() and bool(consort.get("alive", false)):
 			return consort
 	var flag := _flagship()
-	if not flag.is_empty() and str(flag["id"]) != str(s["id"]):
+	var s_id_ep: String = str(s.get("id", ""))
+	if not flag.is_empty() and str(flag.get("id", "")) != s_id_ep:
 		return flag
 	var best := {}
 	var best_d := INF
 	for other in friendlies:
-		if str(other["id"]) == str(s["id"]) or not bool(other["alive"]):
+		if str((other as Dictionary).get("id", "")) == s_id_ep or not bool(other.get("alive", false)):
 			continue
 		var d: float = Vector2(s["pos"]).distance_to(Vector2(other["pos"]))
 		if d < best_d:
@@ -8828,8 +8848,8 @@ func _predict(t: float) -> Dictionary:
 	var copies := {}
 	var paths := {}
 	for s in fleet:
-		if bool(s["alive"]):
-			var sid := str(s["id"])
+		if bool(s.get("alive", false)):
+			var sid: String = str(s.get("id", ""))
 			copies[sid] = _light(s)
 			paths[sid] = PackedVector2Array([copies[sid]["pos"]])
 	# Build 303: adaptive substep (0.2s in large 24+ ship battles) keeps _predict() smooth on M3.
@@ -8860,8 +8880,9 @@ func _predict(t: float) -> Dictionary:
 			var copy: Dictionary = copies[str(q.get("shooter", ""))]
 			var preview_q := q.duplicate()
 			var aim := _order_target(q)
-			if not aim.is_empty() and copies.has(str(aim["id"])):
-				preview_q["_preview_target"] = copies[str(aim["id"])]
+			var aim_id_p: String = str(aim.get("id", ""))
+			if not aim.is_empty() and aim_id_p != "" and copies.has(aim_id_p):
+				preview_q["_preview_target"] = copies[aim_id_p]
 			var mover_fid := int(copy.get("formation_id", 0))
 			if anchor_copies.has(mover_fid):
 				preview_q["_preview_anchor"] = anchor_copies[mover_fid]

@@ -143,34 +143,199 @@ static func build_battle_carryover(state, enc: Dictionary, dir_plan: Dictionary)
 	var sc_terrain: Array = []
 	var summary_notes := PackedStringArray()
 
-	# 1. System Terrain (Asteroid / Nebula)
+	# 1. System Terrain & Orrery-Anchored Multi-Feature Generation (Build 332)
 	var t_kind: String = str(sys_d.get("terrain", "open"))
-	if t_kind == "asteroid":
+	var sim_day: float = float(state.day_float) if state.get("day_float") != null else 0.0
+	var planets_orr: Array = orrery.get("planets", []) as Array
+	var nearest_pl: Dictionary = {}
+	var nearest_pl_dist: float = 999999.0
+	for pl_raw in planets_orr:
+		if pl_raw is Dictionary:
+			var pl_d: Dictionary = pl_raw as Dictionary
+			var pl_pos: Vector2 = SystemOrreryDataType.planet_pos_at(pl_d, sim_day)
+			var d_pl: float = battle_orrery_pos.distance_to(pl_pos)
+			if d_pl < nearest_pl_dist:
+				nearest_pl_dist = d_pl
+				nearest_pl = pl_d
+	var hyper_r_orr: float = float(orrery.get("hyper_limit_radius", 360.0))
+	var at_hyper_limit: bool = battle_orrery_pos.length() >= (hyper_r_orr - 58.0)
+	var scenery_ctx: Dictionary = {
+		"nearest_planet_name": str(nearest_pl.get("name", "")),
+		"nearest_planet_type": str(nearest_pl.get("type", "")),
+		"ringed": bool(nearest_pl.get("ringed", false)),
+		"moons": int(nearest_pl.get("moons", 0)),
+		"habitable": bool(nearest_pl.get("habitable", false)),
+		"system_terrain": t_kind,
+		"nearest_dist": nearest_pl_dist,
+	}
+
+	var t_rng := RandomNumberGenerator.new()
+	t_rng.seed = absi(hash("4x_terr|%s|%d,%d" % [sys_id, roundi(battle_orrery_pos.x * 0.1), roundi(battle_orrery_pos.y * 0.1)]))
+	var axis_deg: float = rad_to_deg(tac_axis)
+	var perp_tac: Vector2 = Vector2.from_angle(tac_axis + PI * 0.5)
+	var fwd_tac: Vector2 = Vector2.from_angle(tac_axis)
+	var gen_names := PackedStringArray()
+
+	if t_kind == "nebula":
+		var core_side: float = 1.0 if t_rng.randf() < 0.5 else -1.0
+		var core_pos: Vector2 = _nudge_clear_of_centers(tac_mid + perp_tac * (core_side * t_rng.randf_range(6.0, 18.0)) + fwd_tac * t_rng.randf_range(-10.0, 10.0), all_zone_centers, 26.0)
+		var core_rx: float = t_rng.randf_range(46.0, 58.0)
+		var core_ry: float = t_rng.randf_range(30.0, 42.0)
 		sc_terrain.append({
-			"id": "ast_sys",
-			"kind": "asteroid",
-			"name": "%s Belt" % sys_name,
-			"shape": "ellipse",
-			"density": "standard",
-			"pos": {"x": 0.0, "y": -10.0},
-			"radius": 32.0,
-			"radius_x": 38.0,
-			"radius_y": 24.0,
-			"rotation_deg": 12.0,
-		})
-	elif t_kind == "nebula":
-		sc_terrain.append({
-			"id": "neb_sys",
+			"id": "neb_core",
 			"kind": "nebula",
-			"name": "%s Veil" % sys_name,
+			"name": "%s Core Veil" % sys_name,
 			"shape": "ellipse",
-			"density": "standard",
-			"pos": {"x": 0.0, "y": 5.0},
-			"radius": 44.0,
-			"radius_x": 52.0,
-			"radius_y": 36.0,
-			"rotation_deg": -10.0,
+			"density": "dense",
+			"pos": {"x": core_pos.x, "y": core_pos.y},
+			"radius": maxf(core_rx, core_ry),
+			"radius_x": core_rx,
+			"radius_y": core_ry,
+			"rotation_deg": axis_deg + t_rng.randf_range(-30.0, 30.0),
 		})
+		gen_names.append("%s Core Veil" % sys_name)
+		var pocket_n: int = t_rng.randi_range(1, 2)
+		for pi in range(pocket_n):
+			var p_side: float = -core_side if pi == 0 else core_side
+			var p_off: Vector2 = perp_tac * (p_side * t_rng.randf_range(28.0, 50.0)) + fwd_tac * t_rng.randf_range(-32.0, 32.0)
+			var p_pos: Vector2 = _nudge_clear_of_centers(tac_mid + p_off, all_zone_centers, 26.0)
+			var p_rx: float = t_rng.randf_range(34.0, 46.0)
+			var p_ry: float = t_rng.randf_range(22.0, 30.0)
+			var p_dens: String = "standard" if pi == 0 else "light"
+			var p_name: String = "%s Ion Pocket %s" % [sys_name, "Alpha" if pi == 0 else "Beta"]
+			sc_terrain.append({
+				"id": "neb_p_%d" % pi,
+				"kind": "nebula",
+				"name": p_name,
+				"shape": "ellipse",
+				"density": p_dens,
+				"pos": {"x": p_pos.x, "y": p_pos.y},
+				"radius": maxf(p_rx, p_ry),
+				"radius_x": p_rx,
+				"radius_y": p_ry,
+				"rotation_deg": axis_deg + t_rng.randf_range(-42.0, 42.0),
+			})
+			gen_names.append(p_name)
+		if t_rng.randf() < 0.45:
+			var d_pos: Vector2 = _nudge_clear_of_centers(tac_mid - perp_tac * (core_side * t_rng.randf_range(38.0, 58.0)) + fwd_tac * t_rng.randf_range(-20.0, 20.0), all_zone_centers, 26.0)
+			var d_rx: float = t_rng.randf_range(30.0, 40.0)
+			var d_ry: float = t_rng.randf_range(16.0, 22.0)
+			var d_name: String = "%s Dust Shoal" % sys_name
+			sc_terrain.append({
+				"id": "ast_neb_flank",
+				"kind": "asteroid",
+				"name": d_name,
+				"shape": "ellipse",
+				"density": "light",
+				"pos": {"x": d_pos.x, "y": d_pos.y},
+				"radius": maxf(d_rx, d_ry),
+				"radius_x": d_rx,
+				"radius_y": d_ry,
+				"rotation_deg": axis_deg + t_rng.randf_range(-28.0, 28.0),
+			})
+			gen_names.append(d_name)
+	elif t_kind == "asteroid":
+		var ridge_side: float = 1.0 if t_rng.randf() < 0.5 else -1.0
+		var r_pos: Vector2 = _nudge_clear_of_centers(tac_mid + perp_tac * (ridge_side * t_rng.randf_range(4.0, 16.0)) + fwd_tac * t_rng.randf_range(-10.0, 10.0), all_zone_centers, 26.0)
+		var r_rx: float = t_rng.randf_range(42.0, 56.0)
+		var r_ry: float = t_rng.randf_range(20.0, 28.0)
+		var r_dens: String = "dense" if t_rng.randf() < 0.55 else "standard"
+		var r_name: String = "%s Main Ridge" % sys_name
+		sc_terrain.append({
+			"id": "ast_ridge",
+			"kind": "asteroid",
+			"name": r_name,
+			"shape": "ellipse",
+			"density": r_dens,
+			"pos": {"x": r_pos.x, "y": r_pos.y},
+			"radius": maxf(r_rx, r_ry),
+			"radius_x": r_rx,
+			"radius_y": r_ry,
+			"rotation_deg": axis_deg + t_rng.randf_range(-38.0, 38.0),
+		})
+		gen_names.append(r_name)
+		var shoal_n: int = t_rng.randi_range(1, 2)
+		for si in range(shoal_n):
+			var s_side: float = -ridge_side if si == 0 else ridge_side
+			var s_off: Vector2 = perp_tac * (s_side * t_rng.randf_range(30.0, 54.0)) + fwd_tac * t_rng.randf_range(-34.0, 34.0)
+			var s_pos: Vector2 = _nudge_clear_of_centers(tac_mid + s_off, all_zone_centers, 26.0)
+			var s_rx: float = t_rng.randf_range(28.0, 40.0)
+			var s_ry: float = t_rng.randf_range(16.0, 24.0)
+			var s_dens: String = "standard" if si == 0 else "light"
+			var s_name: String = "%s Belt Cluster %s" % [sys_name, "North" if s_side < 0.0 else "South"]
+			sc_terrain.append({
+				"id": "ast_shoal_%d" % si,
+				"kind": "asteroid",
+				"name": s_name,
+				"shape": "ellipse",
+				"density": s_dens,
+				"pos": {"x": s_pos.x, "y": s_pos.y},
+				"radius": maxf(s_rx, s_ry),
+				"radius_x": s_rx,
+				"radius_y": s_ry,
+				"rotation_deg": axis_deg + t_rng.randf_range(-48.0, 48.0),
+			})
+			gen_names.append(s_name)
+	else:
+		var orr_hazards: Array = orrery.get("hazards", []) as Array
+		var has_haz_ast: bool = false
+		var has_haz_neb: bool = false
+		for hz_v in orr_hazards:
+			var hz_txt: String = str(hz_v).to_lower()
+			if hz_txt.find("asteroid") >= 0 or hz_txt.find("belt") >= 0 or hz_txt.find("debris") >= 0:
+				has_haz_ast = true
+			if hz_txt.find("nebula") >= 0 or hz_txt.find("dust") >= 0:
+				has_haz_neb = true
+		var near_ringed: bool = not nearest_pl.is_empty() and bool(nearest_pl.get("ringed", false)) and nearest_pl_dist <= 95.0 and not at_hyper_limit
+		if has_haz_ast or has_haz_neb or near_ringed:
+			var feat_n: int = t_rng.randi_range(1, 2)
+			for fi in range(feat_n):
+				var f_side: float = 1.0 if (fi % 2 == 0) else -1.0
+				if fi == 0 and t_rng.randf() < 0.5:
+					f_side = -1.0
+				var f_pos: Vector2 = _nudge_clear_of_centers(tac_mid + perp_tac * (f_side * t_rng.randf_range(26.0, 50.0)) + fwd_tac * t_rng.randf_range(-24.0, 24.0), all_zone_centers, 26.0)
+				var is_neb_f: bool = (has_haz_neb and not has_haz_ast and not near_ringed) or (has_haz_neb and fi == 1)
+				var f_rx: float = t_rng.randf_range(30.0, 42.0)
+				var f_ry: float = t_rng.randf_range(18.0, 26.0)
+				var f_dens: String = "standard" if (fi == 0 and (has_haz_ast or has_haz_neb)) else "light"
+				var f_name: String = "Lagrangian Dust Veil" if is_neb_f else ("Ring Debris Shoal" if near_ringed else "Moonlet Cluster")
+				sc_terrain.append({
+					"id": "orr_feat_%d" % fi,
+					"kind": "nebula" if is_neb_f else "asteroid",
+					"name": f_name,
+					"shape": "ellipse",
+					"density": f_dens,
+					"pos": {"x": f_pos.x, "y": f_pos.y},
+					"radius": maxf(f_rx, f_ry),
+					"radius_x": f_rx,
+					"radius_y": f_ry,
+					"rotation_deg": axis_deg + t_rng.randf_range(-35.0, 35.0),
+				})
+				gen_names.append(f_name)
+		elif not nearest_pl.is_empty() and nearest_pl_dist <= 85.0 and not at_hyper_limit:
+			var pl_type_l: String = str(nearest_pl.get("type", "")).to_lower()
+			var local_ok: bool = bool(nearest_pl.get("habitable", false)) or pl_type_l in ["rocky", "ice", "arid", "terran", "ocean", "alpine"]
+			if local_ok and t_rng.randf() < 0.55:
+				var m_side: float = 1.0 if t_rng.randf() < 0.5 else -1.0
+				var m_pos: Vector2 = _nudge_clear_of_centers(tac_mid + perp_tac * (m_side * t_rng.randf_range(32.0, 52.0)) + fwd_tac * t_rng.randf_range(-20.0, 20.0), all_zone_centers, 26.0)
+				var m_rx: float = t_rng.randf_range(26.0, 34.0)
+				var m_ry: float = t_rng.randf_range(16.0, 22.0)
+				var m_name: String = "Moonlet Cluster"
+				sc_terrain.append({
+					"id": "orr_moonlet",
+					"kind": "asteroid",
+					"name": m_name,
+					"shape": "ellipse",
+					"density": "light",
+					"pos": {"x": m_pos.x, "y": m_pos.y},
+					"radius": maxf(m_rx, m_ry),
+					"radius_x": m_rx,
+					"radius_y": m_ry,
+					"rotation_deg": axis_deg + t_rng.randf_range(-30.0, 30.0),
+				})
+				gen_names.append(m_name)
+	if not gen_names.is_empty():
+		summary_notes.append("[color=#b7d4e8]Battlespace terrain: %d feature(s) (%s) — degrades sensors, LOS, missiles & beams.[/color]" % [gen_names.size(), ", ".join(gen_names)])
 
 	# 2. Orbital Infrastructure Carryover (skip for detached Flashpoints)
 	if enc_kind != "flashpoint":
@@ -322,6 +487,7 @@ static func build_battle_carryover(state, enc: Dictionary, dir_plan: Dictionary)
 		"satellites": battle_sats,
 		"terrain": sc_terrain,
 		"summary_notes": summary_notes,
+		"scenery_context": scenery_ctx,
 	}
 
 

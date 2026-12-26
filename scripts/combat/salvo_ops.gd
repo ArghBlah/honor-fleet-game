@@ -1011,7 +1011,7 @@ func _resolve_salvo(m: Dictionary) -> void:
 			"penetrated": int(result.get("penetrated", 0)),
 			"hull_damage": int(result.get("hull_damage", 0)),
 			"hostile": bool(g._is_hostile_salvo(m)),
-			"seed": int(m["id"]),
+			"seed": int(m.get("id", -1)),
 			"age": 0.0,
 			"duration": 0.90,
 		})
@@ -1030,9 +1030,9 @@ func _resolve_salvo(m: Dictionary) -> void:
 	var total_intercepted: int = maxi(0, n_init - hits)
 	var int_pct: int = roundi(100.0 * float(total_intercepted) / float(maxi(1, n_init)))
 	g._record_event("missile_impact", {
-		"salvo_id": int(m["id"]),
+		"salvo_id": int(m.get("id", -1)),
 		"shooter_id": str((m.get("shooter", {}) as Dictionary).get("id", "")),
-		"target_id": str(target["id"]),
+		"target_id": str(target.get("id", "")),
 		"launched": n_init,
 		"arrived": arrived,
 		"cm_kills": cm_k,

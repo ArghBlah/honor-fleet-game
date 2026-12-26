@@ -115,13 +115,34 @@ func ensure_for_context(g: Control, context_key: String, spec: Dictionary) -> vo
 						var rx: float = float(td.get("radius_x", td.get("radius", 10.0)))
 						var ry: float = float(td.get("radius_y", td.get("radius", 10.0)))
 						var rot_rad: float = deg_to_rad(float(td.get("rotation_deg", 0.0)))
-						if (tkind == "asteroid" or tkind == "asteroids") and rx >= 26.0:
-							# Populate 3 crisp rock occluders inside the scenario's asteroid belt ellipse
-							var offsets: Array[float] = [-0.48, 0.0, 0.48]
-							for oi in range(offsets.size()):
-								var local_p := Vector2(rx * offsets[oi], rng.randf_range(-ry * 0.35, ry * 0.35))
-								var w_p: Vector2 = tpos + local_p.rotated(rot_rad)
-								var r_rock: float = clampf(minf(ry * 0.48, 12.5) * rng.randf_range(0.75, 1.15), 5.0, 13.0)
+						if (tkind == "asteroid" or tkind == "asteroids") and rx >= 20.0:
+							# Populate density-scaled rock occluders inside the scenario's asteroid belt ellipse
+							var tdens: String = str(td.get("density", "standard")).to_lower()
+							var rock_n: int = 5 if tdens == "dense" else (3 if tdens == "light" else 4)
+							var placed_local: Array[Vector2] = []
+							for oi in range(rock_n):
+								var frac_x: float = 0.0 if rock_n == 1 else lerpf(-0.62, 0.62, float(oi) / float(rock_n - 1))
+								var w_p: Vector2 = Vector2.INF
+								var r_rock: float = clampf(minf(ry * 0.46, 12.5) * rng.randf_range(0.75, 1.15), 5.0, 13.0)
+								for _try_r in range(10):
+									var local_p := Vector2(rx * (frac_x + rng.randf_range(-0.14, 0.14)), rng.randf_range(-ry * 0.44, ry * 0.44))
+									var cand_p: Vector2 = tpos + local_p.rotated(rot_rad)
+									var clear_ok: bool = true
+									for sp_c in ship_positions:
+										if cand_p.distance_to(sp_c) < (14.0 + r_rock):
+											clear_ok = false
+											break
+									if clear_ok:
+										for prev_lp in placed_local:
+											if cand_p.distance_to(prev_lp) < (r_rock * 1.9 + 4.0):
+												clear_ok = false
+												break
+									if clear_ok:
+										w_p = cand_p
+										break
+								if not w_p.is_finite():
+									continue
+								placed_local.append(w_p)
 								_occluders.append({
 									"pos": w_p,
 									"radius": r_rock,

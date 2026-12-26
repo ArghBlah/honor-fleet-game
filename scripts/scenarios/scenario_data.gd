@@ -1724,12 +1724,31 @@ static func terrain_sensor_mult(kind: String, density: String) -> float:
 
 
 static func terrain_mql_penalty(kind: String, density: String) -> int:
-	if kind != "asteroid":
-		return 0
-	match density:
-		"light": return 1
-		"dense": return 3
-	return 2
+	if kind == "asteroid":
+		match density:
+			"light": return 1
+			"dense": return 3
+		return 2
+	if kind == "nebula":
+		match density:
+			"light": return 0
+			"dense": return 2
+		return 1
+	return 0
+
+
+static func terrain_beam_accuracy_mult(kind: String, density: String) -> float:
+	if kind == "nebula":
+		match density:
+			"light": return 0.85
+			"dense": return 0.55
+		return 0.72
+	if kind == "asteroid":
+		match density:
+			"light": return 0.85
+			"dense": return 0.50
+		return 0.70
+	return 1.0
 
 
 static func point_in_circle(pt: Vector2, center: Vector2, radius: float) -> bool:

@@ -26,6 +26,7 @@ var _sun_tex: ImageTexture = null
 var _sun2_tex: ImageTexture = null
 var _planet_tex: ImageTexture = null
 var _moon_tex: ImageTexture = null
+var _moon2_tex: ImageTexture = null
 var _star_far_tex: ImageTexture = null
 var _star_mid_tex: ImageTexture = null
 var _star_near_tex: ImageTexture = null
@@ -147,6 +148,15 @@ func draw_background(g: Control, g_size: Vector2, map_h: float, mid_world: Vecto
 			clampf(-mid_world.y * m_parallax, -map_h * 0.20, map_h * 0.20)
 		)
 		g.draw_texture_rect(_moon_tex, Rect2(m_center - Vector2(m_diam * 0.5, m_diam * 0.5), Vector2(m_diam, m_diam)), false, vista_mod)
+	if _moon2_tex != null:
+		var m2_anchor: Vector2 = _spec.get("moon2_anchor", Vector2(0.68, 0.72)) as Vector2
+		var m2_diam: float = min_dim * float(_spec.get("moon2_diam_frac", 0.048))
+		var m2_parallax: float = float(_spec.get("planet_parallax", 0.05)) * 1.65
+		var m2_center := Vector2(g_size.x * m2_anchor.x, map_h * m2_anchor.y) + Vector2(
+			clampf(-mid_world.x * m2_parallax, -g_size.x * 0.22, g_size.x * 0.22),
+			clampf(-mid_world.y * m2_parallax, -map_h * 0.22, map_h * 0.22)
+		)
+		g.draw_texture_rect(_moon2_tex, Rect2(m2_center - Vector2(m2_diam * 0.5, m2_diam * 0.5), Vector2(m2_diam, m2_diam)), false, vista_mod)
 
 	# 6b. Subtle distant orbital traffic corridor & station beacons in close-orbit inhabited systems
 	if not _ambient_traffic.is_empty():
@@ -209,6 +219,7 @@ func _apply_cached_bundle(bundle: Dictionary) -> void:
 	_planet_tex = bundle.get("planet", null) as ImageTexture
 	_vista_wh_tex = bundle.get("vista_wh", null) as ImageTexture
 	_moon_tex = bundle.get("moon", null) as ImageTexture
+	_moon2_tex = bundle.get("moon2", null) as ImageTexture
 	_asteroid_far_tex = bundle.get("asteroid_far", null) as ImageTexture
 	_asteroid_tex = bundle.get("asteroid", null) as ImageTexture
 	_asteroid_near_tex = bundle.get("asteroid_near", null) as ImageTexture
@@ -244,6 +255,7 @@ func _poll_pending_bake(g: Control) -> void:
 		"planet": ImageTexture.create_from_image(imgs["planet"] as Image) if imgs.get("planet", null) is Image else null,
 		"vista_wh": ImageTexture.create_from_image(imgs["vista_wh"] as Image) if imgs.get("vista_wh", null) is Image else null,
 		"moon": ImageTexture.create_from_image(imgs["moon"] as Image) if imgs.get("moon", null) is Image else null,
+		"moon2": ImageTexture.create_from_image(imgs["moon2"] as Image) if imgs.get("moon2", null) is Image else null,
 		"asteroid_far": ImageTexture.create_from_image(imgs["asteroid_far"] as Image) if imgs.get("asteroid_far", null) is Image else null,
 		"asteroid": ImageTexture.create_from_image(imgs["asteroid"] as Image) if imgs.get("asteroid", null) is Image else null,
 		"asteroid_near": ImageTexture.create_from_image(imgs["asteroid_near"] as Image) if imgs.get("asteroid_near", null) is Image else null,
@@ -280,6 +292,7 @@ func _rebuild_for_context(g: Control) -> void:
 	_planet_tex = null
 	_vista_wh_tex = null
 	_moon_tex = null
+	_moon2_tex = null
 	_asteroid_far_tex = null
 	_asteroid_tex = null
 	_asteroid_near_tex = null
@@ -309,6 +322,8 @@ func _rebuild_for_context(g: Control) -> void:
 			out_imgs["vista_wh"] = _paint_wormhole_vista_img(seed_val + 617, spec_copy)
 		if bool(spec_copy.get("has_moon", false)):
 			out_imgs["moon"] = _paint_moon_img(seed_val + 313, 144, spec_copy.get("light_dir", Vector2(0.75, -0.55)) as Vector2)
+		if bool(spec_copy.get("has_moon2", false)):
+			out_imgs["moon2"] = _paint_moon_img(seed_val + 521, 96, spec_copy.get("light_dir", Vector2(0.75, -0.55)) as Vector2)
 		if bool(spec_copy.get("has_asteroids", false)):
 			var l2: Vector2 = spec_copy.get("light_dir", Vector2(0.75, -0.55)) as Vector2
 			var dens: float = float(spec_copy.get("asteroid_density", 1.0))
@@ -432,6 +447,7 @@ func _classify_context(g: Control) -> Dictionary:
 	var has_wormhole: bool = false
 	var inhabited: bool = false
 	var star_type: String = "G"
+	var sys_owner: String = ""
 	var seed_str: String = _context_key
 	var forced_style: String = ""
 	var local_override: Dictionary = {}
@@ -454,6 +470,7 @@ func _classify_context(g: Control) -> Dictionary:
 				if raw_sys is Dictionary:
 					sys = raw_sys as Dictionary
 		star_type = str(sys.get("star_type", sys.get("type", "G"))).to_upper()
+		sys_owner = str(sys.get("owner", "")).to_lower()
 		var haz_str: String = str(sys.get("hazard", sys.get("hazards", ""))).to_lower()
 		if haz_str.find("nebula") >= 0 or haz_str.find("dust") >= 0:
 			has_nebula = true
@@ -610,7 +627,7 @@ func _classify_context(g: Control) -> Dictionary:
 		else:
 			var orbit_styles: Array[String] = [
 				"terran_manticore", "oceanic_archipelago", "desert_dune",
-				"martian_rust", "cryo_europa", "jovian_amber", "neptunian_cobalt"
+				"martian_rust", "cryo_europa", "toxic_venusian", "crimson_dusk", "jovian_amber", "neptunian_cobalt"
 			]
 			planet_style = orbit_styles[rng.randi_range(0, 3)] if inhabited else orbit_styles[rng.randi_range(0, orbit_styles.size() - 1)]
 	elif scale_tier == "mid_system":
@@ -623,20 +640,20 @@ func _classify_context(g: Control) -> Dictionary:
 		else:
 			var mid_styles: Array[String] = [
 				"jovian_amber", "saturnian_gold", "neptunian_cobalt", "emerald_giant",
-				"terran_manticore", "martian_rust", "volcanic_ember", "cryo_europa"
+				"terran_manticore", "martian_rust", "volcanic_ember", "cryo_europa", "toxic_venusian", "crimson_dusk"
 			]
 			planet_style = mid_styles[rng.randi_range(0, mid_styles.size() - 1)]
 			if planet_style == "saturnian_gold" or planet_style == "emerald_giant":
 				has_rings = true
 	else:
-		has_planet = rng.randf() < 0.52
-		planet_diam_frac = rng.randf_range(0.11, 0.18)
+		has_planet = rng.randf() < (0.72 if not enc.is_empty() else 0.56)
+		planet_diam_frac = rng.randf_range(0.10, 0.16)
 		planet_parallax = 0.032
 		has_rings = has_planet and (rng.randf() < 0.55)
 		has_moon = false
 		var deep_styles: Array[String] = [
 			"neptunian_cobalt", "saturnian_gold", "jovian_amber",
-			"emerald_giant", "volcanic_ember", "cryo_europa", "martian_rust"
+			"emerald_giant", "volcanic_ember", "cryo_europa", "martian_rust", "toxic_venusian", "crimson_dusk"
 		]
 		planet_style = deep_styles[rng.randi_range(0, deep_styles.size() - 1)]
 
@@ -651,19 +668,39 @@ func _classify_context(g: Control) -> Dictionary:
 	elif has_planet and has_rings and is_gas_style and (scale_tier == "mid_system" or scale_tier == "close_orbit"):
 		vista_mode = "ring_horizon"
 
-	# 8 Homeworld-inspired rich cosmic color-field palettes (saturated deep tones, strict CIC luminance cap)
+	# 12 Homeworld-inspired rich cosmic color-field palettes (faction-weighted for 4X, strict CIC luminance cap)
 	var neb_palettes: Array = [
-		[Color(0.05, 0.18, 0.36), Color(0.18, 0.08, 0.30), Color(0.08, 0.22, 0.30)], # Homeworld Sapphire & Violet
-		[Color(0.04, 0.22, 0.26), Color(0.28, 0.14, 0.05), Color(0.10, 0.18, 0.28)], # Carina Teal & Burnished Gold
-		[Color(0.18, 0.07, 0.28), Color(0.30, 0.08, 0.16), Color(0.08, 0.14, 0.30)], # Hiigara Crimson & Indigo
-		[Color(0.05, 0.22, 0.20), Color(0.08, 0.13, 0.32), Color(0.18, 0.24, 0.14)], # Veil Emerald & Deep Cobalt
-		[Color(0.26, 0.09, 0.06), Color(0.06, 0.15, 0.30), Color(0.26, 0.16, 0.07)], # Kharak Ochre & Void Blue
-		[Color(0.22, 0.12, 0.05), Color(0.12, 0.08, 0.24), Color(0.16, 0.18, 0.24)], # Horsehead Amber & Smoke
-		[Color(0.04, 0.14, 0.28), Color(0.06, 0.22, 0.32), Color(0.09, 0.12, 0.24)], # Manticore Deep Azure
-		[Color(0.06, 0.09, 0.18), Color(0.12, 0.09, 0.18), Color(0.09, 0.13, 0.22)], # Quiet Interstellar Void
+		[Color(0.05, 0.18, 0.36), Color(0.18, 0.08, 0.30), Color(0.08, 0.22, 0.30)], # 0: Sapphire & Violet
+		[Color(0.04, 0.22, 0.26), Color(0.28, 0.14, 0.05), Color(0.10, 0.18, 0.28)], # 1: Carina Teal & Burnished Gold
+		[Color(0.18, 0.07, 0.28), Color(0.30, 0.08, 0.16), Color(0.08, 0.14, 0.30)], # 2: Haven Crimson & Indigo
+		[Color(0.05, 0.22, 0.20), Color(0.08, 0.13, 0.32), Color(0.18, 0.24, 0.14)], # 3: Andermani Emerald & Cobalt
+		[Color(0.26, 0.09, 0.06), Color(0.06, 0.15, 0.30), Color(0.26, 0.16, 0.07)], # 4: Kharak Ochre & Void Blue
+		[Color(0.22, 0.12, 0.05), Color(0.12, 0.08, 0.24), Color(0.16, 0.18, 0.24)], # 5: Silesia Amber & Smoke
+		[Color(0.04, 0.14, 0.28), Color(0.06, 0.22, 0.32), Color(0.09, 0.12, 0.24)], # 6: Manticore Deep Azure
+		[Color(0.06, 0.09, 0.18), Color(0.12, 0.09, 0.18), Color(0.09, 0.13, 0.22)], # 7: Quiet Interstellar Void
+		[Color(0.05, 0.16, 0.34), Color(0.24, 0.20, 0.08), Color(0.08, 0.20, 0.32)], # 8: Manticore Azure & Gold
+		[Color(0.28, 0.10, 0.08), Color(0.24, 0.16, 0.06), Color(0.14, 0.08, 0.16)], # 9: Havenite Crimson-Amber
+		[Color(0.06, 0.14, 0.32), Color(0.16, 0.20, 0.28), Color(0.10, 0.18, 0.30)], # 10: Solarian Sapphire-Silver
+		[Color(0.20, 0.11, 0.08), Color(0.04, 0.20, 0.22), Color(0.12, 0.14, 0.18)], # 11: Frontier Burnt-Sienna & Teal
 	]
-	var pal: Array = neb_palettes[rng.randi_range(0, neb_palettes.size() - 1)] as Array
-	var neb_strength: float = 0.62 if has_nebula else (0.44 if scale_tier == "deep_space" else 0.32)
+	var pal_idx: int = rng.randi_range(0, neb_palettes.size() - 1)
+	if not enc.is_empty() and rng.randf() < 0.72:
+		if sys_owner == "manticore":
+			pal_idx = 8 if rng.randf() < 0.55 else 6
+		elif sys_owner == "haven":
+			pal_idx = 9 if rng.randf() < 0.55 else 2
+		elif sys_owner == "silesia":
+			pal_idx = 5 if rng.randf() < 0.55 else 4
+		elif sys_owner == "andermani":
+			pal_idx = 3 if rng.randf() < 0.55 else 1
+		elif sys_owner == "solarian":
+			pal_idx = 10 if rng.randf() < 0.65 else 0
+		elif sys_owner == "":
+			pal_idx = 11 if rng.randf() < 0.60 else 7
+	var pal: Array = neb_palettes[pal_idx] as Array
+	var neb_strength: float = 0.62 if has_nebula else (0.48 if (scale_tier == "deep_space" and not enc.is_empty()) else (0.44 if scale_tier == "deep_space" else 0.32))
+	var has_moon2: bool = bool(local_override.get("has_moon2", false)) and has_moon and scale_tier != "deep_space"
+	var moon2_anchor := Vector2(1.0 - moon_anchor.x, clampf(moon_anchor.y + 0.42, 0.18, 0.84))
 
 	var wh_anchor := Vector2(0.76, 0.28) if sun_anchor.x < 0.5 else Vector2(0.24, 0.28)
 
@@ -699,8 +736,12 @@ func _classify_context(g: Control) -> Dictionary:
 		"has_moon": has_moon,
 		"moon_anchor": moon_anchor,
 		"moon_diam_frac": rng.randf_range(0.062, 0.092) if scale_tier == "close_orbit" else rng.randf_range(0.045, 0.072),
+		"has_moon2": has_moon2,
+		"moon2_anchor": moon2_anchor,
+		"moon2_diam_frac": rng.randf_range(0.036, 0.056),
 		"has_asteroids": has_asteroids,
 		"asteroid_density": 1.25 if has_asteroids else 0.0,
+		"is_4x_deep": (scale_tier == "deep_space" and not enc.is_empty()),
 	}
 
 
@@ -866,10 +907,11 @@ func _paint_nebula_and_galaxy_img(seed_val: int, spec: Dictionary) -> Image:
 			var f2: float = img_n2.get_pixel(x, y).r
 			var f3: float = img_n3.get_pixel(x, y).r
 
-			# Sweeping painterly galactic dust band
+			# Sweeping painterly galactic dust band (stronger in 4X deep-space intercepts)
+			var band_boost: float = 0.42 if bool(spec.get("is_4x_deep", false)) else 0.30
 			var band_y: float = band_offset + (vx - 0.5) * band_slope + (f1 - 0.5) * 0.15
 			var band_dist: float = absf(vy - band_y)
-			var band_glow: float = exp(-band_dist * band_dist * 14.0) * (0.38 + 0.62 * f2) * 0.30
+			var band_glow: float = exp(-band_dist * band_dist * 14.0) * (0.38 + 0.62 * f2) * band_boost
 
 			# Bold color-field clouds + dark absorption rifts for deep Homeworld contrast
 			var cloud_a: float = smoothstep(0.28, 0.84, f1) * strength
@@ -1266,6 +1308,28 @@ func _paint_planet_img(seed_val: int, sz: int, spec: Dictionary) -> Image:
 			land_high = Color(0.90, 0.94, 0.98)
 			atmo_c = Color(0.56, 0.84, 1.00)
 			twilight_c = Color(0.42, 0.62, 0.82)
+		"toxic_venusian":
+			has_clouds = true
+			has_ocean_spec = false
+			deep_c = Color(0.28, 0.24, 0.10)
+			shallow_c = Color(0.46, 0.40, 0.16)
+			land_low = Color(0.62, 0.54, 0.22)
+			land_mid = Color(0.76, 0.68, 0.32)
+			land_high = Color(0.44, 0.56, 0.30)
+			atmo_c = Color(0.88, 0.80, 0.36)
+			twilight_c = Color(0.56, 0.66, 0.28)
+			ring_c = Color(0.74, 0.68, 0.44)
+		"crimson_dusk":
+			has_clouds = false
+			has_ocean_spec = false
+			deep_c = Color(0.18, 0.08, 0.09)
+			shallow_c = Color(0.34, 0.16, 0.13)
+			land_low = Color(0.48, 0.24, 0.16)
+			land_mid = Color(0.64, 0.36, 0.22)
+			land_high = Color(0.78, 0.52, 0.34)
+			atmo_c = Color(0.94, 0.42, 0.28)
+			twilight_c = Color(0.88, 0.24, 0.18)
+			ring_c = Color(0.70, 0.48, 0.40)
 		_:
 			pass
 
@@ -1398,16 +1462,16 @@ func _paint_planet_img(seed_val: int, sz: int, spec: Dictionary) -> Image:
 				var twi: float = exp(-pow((ndotl - 0.02) / 0.13, 2.0)) * (0.35 + 0.65 * (1.0 - nz))
 				shaded = shaded.lerp(twilight_c, clampf(twi * 0.26, 0.0, 0.30))
 
-				if inhabited and not is_gas and ndotl < -0.08 and elev > 0.51 and elev < 0.68 and cloud_alpha < 0.35:
+				if inhabited and not is_gas and ndotl < -0.10 and elev > 0.50 and elev < 0.70 and cloud_alpha < 0.38:
 					var h_city: float = _hash_2d(x, y, seed_val + 99)
-					var cluster_mask: float = smoothstep(0.56, 0.74, n_fine)
-					if h_city > (0.985 - cluster_mask * 0.035):
-						var night_f: float = smoothstep(-0.08, -0.30, ndotl) * (1.0 - cloud_alpha * 1.6)
-						var ci: float = clampf(night_f * 0.62, 0.0, 0.65)
+					var cluster_mask: float = smoothstep(0.52, 0.72, n_fine)
+					if h_city > (0.981 - cluster_mask * 0.044):
+						var night_f: float = smoothstep(-0.10, -0.32, ndotl) * (1.0 - cloud_alpha * 1.5)
+						var ci: float = clampf(night_f * 0.74, 0.0, 0.76)
 						shaded = Color(
 							clampf(shaded.r + 1.00 * ci, 0.0, 1.0),
-							clampf(shaded.g + 0.78 * ci, 0.0, 1.0),
-							clampf(shaded.b + 0.40 * ci, 0.0, 1.0),
+							clampf(shaded.g + 0.80 * ci, 0.0, 1.0),
+							clampf(shaded.b + 0.42 * ci, 0.0, 1.0),
 							1.0
 						)
 				elif style == "volcanic_ember" and ndotl < 0.12 and n_fine > 0.78:
@@ -1663,10 +1727,21 @@ static func _resolve_4x_local_area(state, enc: Dictionary, orrery: Dictionary) -
 	if not nearest_planet.is_empty() and str(out.get("scale_tier", "deep_space")) != "deep_space":
 		var ptype: String = str(nearest_planet.get("type", "terran"))
 		var ringed: bool = bool(nearest_planet.get("ringed", false))
-		out["planet_style"] = _map_orrery_planet_style(ptype, ringed)
+		var pl_hab: bool = bool(nearest_planet.get("habitable", false))
+		var pl_style: String = _map_orrery_planet_style(ptype, ringed)
+		var pl_hash: int = absi(str(nearest_planet.get("name", "")).hash()) % 100
+		if not pl_hab and (ptype == "arid" or ptype == "rocky") and pl_hash < 35:
+			pl_style = "toxic_venusian"
+		elif not pl_hab and out.has("sun_color"):
+			var sc_l: Color = out["sun_color"] as Color
+			if sc_l.r > 0.92 and sc_l.b < 0.62 and pl_hash < 55:
+				pl_style = "crimson_dusk"
+		out["planet_style"] = pl_style
 		out["has_rings"] = ringed
-		out["has_moon"] = int(nearest_planet.get("moons", 0)) >= 1
-		out["inhabited"] = bool(nearest_planet.get("habitable", false)) or bool(nearest_planet.get("primary", false))
+		var m_cnt: int = int(nearest_planet.get("moons", 0))
+		out["has_moon"] = m_cnt >= 1
+		out["has_moon2"] = m_cnt >= 2
+		out["inhabited"] = pl_hab or bool(nearest_planet.get("primary", false))
 
 	var hazards: Array = orrery.get("hazards", []) as Array
 	for hz_item in hazards:
