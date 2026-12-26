@@ -12,16 +12,23 @@
 
 ## In-Progress Handoff
 
-- **Current Build & Commit:** **Build 335**, working over Build 334 (`1663a55`).
+- **Current Build & Commit:** **Build 335** (`7c2883f` on `main` & `ssh-origin/main`), working over Build 334 (`1663a55`).
 - **Verified / Half-Done:**
-  - **Build 335 — Universal Fiscal Desperation Curve & Wormhole Junction Economic Gravity:** Generalized fiscal desperation so **any** empire facing structural deficits, thin reserves, debt, or lacking a Wormhole Junction climbs the curve and generates expansionist pressure (`budget_ledger.gd`); added Wormhole Junction transit tolls (`1.28×` base econ + `+18 Cr/mo`, scaled by blockade/occupation; `bulog_system.gd`); weighted the Escalation Ladder & grievances so fiscally strained empires prioritize seizing wealthy **Wormhole Junction** holders in both canonical and randomized-wormhole campaigns (`diplomacy_system.gd`, `domestic_factions.gd`); and updated Diplomacy tooltips (`diplomacy_panel.gd`).
-  - **Build 334 (`1663a55`) — 4X Economic Cause & Effect + Domestic Bloc War Pressure:** Shipped the bilateral Grievance/Casus Belli ledger, Tariff Squeeze, 4-step Escalation Ladder, Domestic Bloc War Pressure motions, and Diplomacy UI integration.
-  - **Soundtrack Pre-Production — PAUSED per owner request:** Blueprint complete; paused with no files created in `assets/audio/music/`.
+  - **Nothing half-done** — all 4 approved 4X/VFX milestones + Build 335 refinement are complete, committed, and pushed.
+  - **Build 335 (`7c2883f`) — Universal Fiscal Desperation Curve & Wormhole Junction Economic Gravity:** Verified (`check_build.py` passed, `738 passed / 0 failed` headless, Metal 4.0 GPU `bureau_diplomacy` & `strategic_4x` audit `0` script errors, `overflows=0`). Added Wormhole Junction transit tolls (`1.28×` base econ + `+18 Cr/mo`, scaled by blockade/occupation; `bulog_system.gd`), generalized `fiscal_desperation_info()` to **every** empire (`budget_ledger.gd`), added `junction_envy` & target-gravity weighting in Escalation Ladder and Domestic Bloc War Pressure (`diplomacy_system.gd`, `domestic_factions.gd`), and updated Diplomacy tooltips (`diplomacy_panel.gd`).
+  - **Build 334 (`1663a55`) — 4X Economic Cause & Effect + Domestic Bloc War Pressure:** Verified (`738 passed / 0 failed`, GPU audit clean). Shipped bilateral Grievance/Casus Belli ledger, Tariff Squeeze, 4-step Escalation Ladder (`L0–L4`), Domestic Bloc War Pressure motions, and Diplomacy UI integration.
+  - **Builds 331–333 (`9d475a6`, `ea97709`, `1c8e377`):** Shipped Honorverse combat VFX overhaul + Drills 3–4, crash fix + directional EM wavefronts + volumetric FBM nebulae / 4X battle map richness, massive terrain scaling, and scarce trade-driven pirates + Capture-for-Intel den hunt.
+  - **Soundtrack Pre-Production — PAUSED per owner request:** Blueprint complete; no files created in `assets/audio/music/`.
 - **Exact Next Step + Files to Touch:**
-  - All 4 approved 4X/VFX milestones + Build 335 refinement are shipped! Next candidates: Owner's **Playtest Inbox** item (future ECM/PD/CM VFX polish pass) or resuming Soundtrack Pre-Production when requested.
+  - **Active Work Queue is 100% cleared (0 open items).** Pick any one of these clean next tasks in the fresh chat:
+    1. **Diplomacy Bureau Vertical Height Polish** (`scripts/strategic/ui/diplomacy_panel.gd`): Tighten card/grid vertical budgets so the 3rd rival card (`Silesian Confederacy`) and bottom Coalition Bloc row (`Admiralty Board` / `Commons & Frontier Worlds`) fit cleanly inside `BureauDrawer` at `1920x1080` with zero bottom clipping (same style as Build 326's `BuPersPanel` fix).
+    2. **ECM / PD / CM Combat VFX Polish Pass** (*Playtest Inbox item*; `scripts/ui/light_show_ops.gd`, `scripts/ui/tactical_map_draw_ops.gd`, `scripts/combat/countermissile_ops.gd`): Further refine directional EW arcs, intercept feel, and missile/CM clusters once live-tested.
+    3. **Tiny Doc Sync** (`docs/MASTER_ROADMAP.md`): Fold Builds 330–335 into the completed-era archive (currently synced through Build 329).
 - **Open Bugs / Decisions:**
+  - **Minor pre-existing UI polish note:** In `bureau_diplomacy` at `1920x1080`, `scroll_violations=3` and slight bottom clipping on the 3rd rival card + bottom row of Coalition Bloc cards (logged above as next task #1; unrelated to Builds 334–335 logic).
   - **Soundtrack track (paused):** Resume when owner chooses to proceed with Suno/Udio takes or a fallback option (local M3 AI, CC-BY orchestral, or MIDI + FluidSynth).
-  - **Pending live confirmation:** Build 321 Drills 1–2 / Swap Broadside / Wayfarer LAC Bay; Build 329 Orrery labels & 4 tie-in mechanics; Build 330 Basilisk modal & `TUTORIALS`; Build 331–332 VFX & 4X scenery; Build 333 massive nebulae/asteroids, scarce trade-driven pirates & Capture-for-Intel den hunt; Build 334–335 universal fiscal desperation curve, Wormhole Junction transit tolls/target gravity, escalation ladder, Tariff Squeeze & domestic bloc war pressure.
+  - **Untouched local file:** `data/rmn/daedalus_pilot.json` remains unstaged in working tree (do not stage unless explicitly requested).
+  - **Pending live confirmation in Godot:** Build 321 (Drills 1–2, Swap Broadside, Wayfarer LAC bay); Build 329 (Orrery labels & 4 tie-in mechanics); Build 330 (Basilisk solid centered modal & `TUTORIALS`); Builds 331–333 (combat VFX, massive nebulae/asteroids, scarce trade-driven pirates & Capture-for-Intel den hunt); Builds 334–335 (universal fiscal desperation curve, Wormhole Junction transit tolls/target gravity, escalation ladder, Tariff Squeeze & domestic bloc war pressure).
 
 ---
 
